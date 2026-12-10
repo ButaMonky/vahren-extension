@@ -292,7 +292,7 @@ func _append_active_gimmicks() -> void:
 
 
 # 画面の下見と通常戦闘で、同じ表示先に描く順で演出を並べる。
-func _update_cutscene_layers(at: float, play_audio: bool) -> void:
+func _update_cutscene_layers(at: float, play_audio: bool, suppress_covering: bool) -> void:
 	var active := BattleCutscene.active_layers(_cutscene_cues, at)
 	var legacy := -1
 	var legacy_time := 0.0
@@ -304,7 +304,7 @@ func _update_cutscene_layers(at: float, play_audio: bool) -> void:
 		else:
 			wanted[cue.index] = true
 	if legacy != -1 or _cutscene_item != -1:
-		_update_cutscene(legacy, legacy_time, play_audio)
+		_update_cutscene(legacy, legacy_time, play_audio, suppress_covering)
 	for index: int in _cutscene_overlays.keys():
 		if not wanted.has(index):
 			var canvas: CutsceneCanvas = _cutscene_overlays[index]
@@ -419,7 +419,7 @@ func _pause_cutscene(canvas: CutsceneCanvas) -> void:
 
 
 # 従来の演出は同じ表示部品を使い回す。重ねる演出より下に置く。
-func _update_cutscene(index: int, local_time: float, play_audio: bool) -> void:
+func _update_cutscene(index: int, local_time: float, play_audio: bool, suppress_covering: bool) -> void:
 	if index == -1:
 		_pause_cutscene(_cutscene)
 		_cutscene_item = -1
@@ -431,6 +431,11 @@ func _update_cutscene(index: int, local_time: float, play_audio: bool) -> void:
 	if _cutscene_item != index:
 		_cutscene_item = index
 		_present_cutscene(_cutscene, _items[index].tr.shot)
+	# 通常戦闘の決着後は、結果を隠す従来の全面演出だけ音ごと止める。
+	if suppress_covering and _cutscene.draws_opaque_backdrop():
+		if _cutscene.visible:
+			_pause_cutscene(_cutscene)
+		return
 	_cutscene.show()
 	_cutscene.seek(local_time, play_audio)
 
@@ -557,7 +562,7 @@ func _clock_number(value: Variant, upper: float) -> bool:
 
 # ---------- 毎フレーム ----------
 # t = 戦闘が始まってからの秒（計算の刻み＋端数）
-func update(t: float, delta: float, play_cutscene_audio := true, playback_speed := 1.0) -> void:
+func update(t: float, delta: float, play_cutscene_audio := true, playback_speed := 1.0, suppress_covering := false) -> void:
 	_append_active_gimmicks()
 	_refresh_ground_particles(t)
 	var weather_strength := {}
@@ -605,7 +610,7 @@ func update(t: float, delta: float, play_cutscene_audio := true, playback_speed 
 				for sp in it["sprites"]:
 					_move_sprite(sp, tl, tr)
 	if not _cutscene_cues.is_empty():
-		_update_cutscene_layers(t, play_cutscene_audio)
+		_update_cutscene_layers(t, play_cutscene_audio, suppress_covering)
 	# 雷
 	var flash := 0.0
 	var latest_bolt := -1
