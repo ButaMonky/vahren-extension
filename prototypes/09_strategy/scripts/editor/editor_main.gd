@@ -3522,6 +3522,19 @@ func _build_ui() -> void:
 	set_mode(mode)
 
 
+# 素材を作るモードのタブの前に区切り線を引き、下に琥珀色の帯を敷いて組を見分けやすくする。
+func _draw_mode_groups() -> void:
+	var first := -1
+	for k in _mode_tabs.tab_count:
+		if EditorModes.MODES[k].id in EditorModes.MAKER_MODES:
+			if first < 0: first = k
+			var r := _mode_tabs.get_tab_rect(k)
+			_mode_tabs.draw_rect(Rect2(r.position.x, r.end.y - 3, r.size.x, 3), Color(0.85, 0.62, 0.25, 0.85))
+	if first > 0:
+		var x := _mode_tabs.get_tab_rect(first).position.x - 1
+		_mode_tabs.draw_line(Vector2(x, 4), Vector2(x, _mode_tabs.size.y - 4), Color(0.85, 0.62, 0.25), 2.0)
+
+
 # 道具を置く左右の列を分け、地図の中央には入力を通す。
 func _build_mode_layout(layout: VBoxContainer) -> void:
 	var tab_panel := PanelContainer.new()
@@ -3539,6 +3552,11 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	tab_panel.add_child(_mode_tabs)
 	for definition in EditorModes.MODES:
 		_mode_tabs.add_tab(definition.name)
+	# #815：「この地図を作るモード」と「素材そのものを作るモード」を区切り線と色で2組に分ける。
+	for k in _mode_tabs.tab_count:
+		var maker: bool = EditorModes.MODES[k].id in EditorModes.MAKER_MODES
+		_mode_tabs.set_tab_tooltip(k, ("素材を作る：この地図ではなく、地形・物・動きの素材そのものを作ります（どの地図でも使えます）" if maker else "この地図を編集します"))
+	_mode_tabs.draw.connect(_draw_mode_groups)
 	_mode_tabs.tab_changed.connect(_on_mode_tab)
 	var quick_panel := PanelContainer.new()
 	var quick_style := _panel_style(Color(0.13, 0.14, 0.17))

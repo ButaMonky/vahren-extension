@@ -14,6 +14,9 @@ const MODES := [
 	{"id": "motion_maker", "name": "ボーン・動き", "key": KEY_9, "tools": ["tool_motion_maker"], "bottom": ""},
 ]
 
+# 地図ではなく素材そのものを作るモード（タブで別の組に見せる）
+const MAKER_MODES := ["terrain_maker", "object_maker", "motion_maker"]
+
 
 # 共通の道具は、タブの順で最初に見つかるモードを返す。
 static func mode_of_tool(script_name: String) -> String:
