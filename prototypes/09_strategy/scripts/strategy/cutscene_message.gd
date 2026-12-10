@@ -7,11 +7,31 @@ const DEFAULTS := {"x": 160.0, "y": 768.0, "width": 1600.0, "height": 240.0, "pa
 	"name_color": "#203048f0", "text_color": "#ffffffff", "radius": 12.0, "show_name": true,
 	"image": "", "slice": 24.0}
 const WAIT_TAG := "<w"
+# #1108：台詞1行だけ窓の見た目を変えられる項目（大きさ・位置・文字送りは帯で共通）。
+const LINE_STYLE_KEYS := ["color", "border_color", "name_color", "text_color", "image", "show_name"]
 
 
 # 設定されていない項目だけ既定の窓から補う。
 static func settings(track: Dictionary) -> Dictionary:
 	return DEFAULTS.merged(track.get("properties", {}), true)
+
+
+# 台詞の行に「この行だけの窓」があれば、帯の窓に重ねる。
+static func line_settings(track: Dictionary, row: Dictionary) -> Dictionary:
+	var own: Variant = row.get("style", {})
+	return settings(track).merged(own, true) if own is Dictionary else settings(track)
+
+
+static func _line_style_problem(row: Dictionary) -> String:
+	var own: Variant = row.get("style", {})
+	if not own is Dictionary:
+		return "台詞「%s」の窓の見た目を確認してください。" % row.id
+	for key: Variant in own:
+		if key not in LINE_STYLE_KEYS or typeof(own[key]) != typeof(DEFAULTS[key]):
+			return "台詞「%s」の窓の見た目「%s」を確認してください。" % [row.id, str(key)]
+		if key != "image" and DEFAULTS[key] is String and not Color.html_is_valid(own[key]):
+			return "台詞「%s」の窓の色「%s」を確認してください。" % [row.id, str(key)]
+	return ""
 
 
 # 時刻が前後したり、台詞を出し終わる前に次の行へ移ったりする設定を知らせる。
@@ -45,6 +65,9 @@ static func problem(track: Dictionary) -> String:
 				or not row.get("voice", "") is String or row.get("wait", "click") not in ["click", "none"] \
 				or not row.get("expressions", {}) is Dictionary:
 			return "台詞の名前・本文・ID・声・表情・送り方を確認してください。"
+		var own_style := _line_style_problem(row)
+		if not own_style.is_empty():
+			return own_style
 		for target: Variant in row.get("expressions", {}):
 			if not target is String or not row.expressions[target] is String:
 				return "台詞から切り替える立ち絵と表情を確認してください。"

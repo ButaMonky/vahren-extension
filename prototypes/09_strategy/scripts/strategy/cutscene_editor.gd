@@ -3498,8 +3498,9 @@ func _message_settings(track: Dictionary) -> void:
 	_fields.add_child(rows)
 	var lines: Array = track.get("lines", [])
 	for line: Dictionary in lines:
-		rows.add_item("%.2f 秒   %s   %s%s" % [float(line.at), line.get("speaker", ""),
-			line.text.replace("\n", " ").left(42), "  ♪" if not String(line.get("voice", "")).is_empty() else ""])
+		rows.add_item("%.2f 秒   %s   %s%s%s" % [float(line.at), line.get("speaker", ""),
+			line.text.replace("\n", " ").left(42), "  ♪" if not String(line.get("voice", "")).is_empty() else "",
+			"  ◇窓" if not line.get("style", {}).is_empty() else ""])
 		rows.set_item_tooltip(rows.item_count - 1, line.text)
 	rows.item_selected.connect(func(index: int): seek(float(track.start) + float(lines[index].at)))
 	rows.item_activated.connect(func(index: int): _message_line_dialog(track, index))
@@ -3581,6 +3582,30 @@ func _message_line_dialog(track: Dictionary, index: int) -> void:
 	wait.text = "読み終わったらクリックを待つ"
 	wait.button_pressed = line.get("wait", "click") == "click"
 	form.add_child(wait)
+	# #1108：この台詞だけ窓の見た目を変える（空欄の項目は帯の見た目のまま）。
+	var own_style: Dictionary = line.get("style", {})
+	var own := CheckBox.new()
+	own.name = &"MessageLineOwnStyle"
+	own.text = "この台詞だけ窓の見た目を変える（◇）"
+	own.button_pressed = not own_style.is_empty()
+	form.add_child(own)
+	var own_box := VBoxContainer.new()
+	own_box.name = &"MessageLineStyleFields"
+	own_box.visible = own.button_pressed
+	form.add_child(own_box)
+	own.toggled.connect(func(on: bool): own_box.visible = on)
+	var own_labels := {"color": "背景色", "border_color": "枠の色", "text_color": "文字色", "name_color": "名前欄の色", "image": "窓の画像"}
+	var own_fields := {}
+	for key: String in own_labels:
+		var field := _message_text(own_box, own_labels[key] + "（空欄は帯のまま）", String(own_style.get(key, "")), "MessageLineStyle_" + key)
+		field.placeholder_text = str(style[key])
+		own_fields[key] = field
+	var own_name := OptionButton.new()
+	own_name.name = &"MessageLineStyle_show_name"
+	for choice: String in ["名前の表示は帯のまま", "名前を出す", "名前を隠す"]:
+		own_name.add_item(choice)
+	own_name.select(0 if not own_style.has("show_name") else (1 if own_style.show_name else 2))
+	_message_field(own_box, "話し手の名前", own_name)
 	var error := _message_error(form)
 	dialog.confirmed.connect(func():
 		var candidate := track.duplicate(true)
@@ -3595,13 +3620,23 @@ func _message_line_dialog(track: Dictionary, index: int) -> void:
 		var row := {"id": line.get("id", "line-%d" % Time.get_ticks_usec()), "at": at.value, "speaker": speaker.text,
 			"text": words.text, "voice": voice.text.strip_edges(), "expressions": overrides,
 			"wait": "click" if wait.button_pressed else "none"}
+		if own.button_pressed:
+			var chosen := {}
+			for key: String in own_fields:
+				var value: String = own_fields[key].text.strip_edges()
+				if not value.is_empty():
+					chosen[key] = value
+			if own_name.selected > 0:
+				chosen.show_name = own_name.selected == 1
+			if not chosen.is_empty():
+				row.style = chosen
 		candidate.lines.append(row)
 		candidate.lines.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.at < b.at)
 		error.text = _apply_message(track, candidate, "台詞を編集")
 		if error.text.is_empty():
 			seek(float(track.start) + at.value)
 			dialog.queue_free())
-	dialog.popup_centered(Vector2i(650, 490))
+	dialog.popup_centered(Vector2i(650, 560))
 	words.grab_focus()
 
 
