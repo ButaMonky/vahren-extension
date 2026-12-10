@@ -29,6 +29,7 @@ func start_editor() -> void:
 	ed.files.recent_path = temp_dir.path_join("recent.json")
 	ed.files.backup_dir = temp_dir.path_join("backups")
 	ed._height_ui.settings.storage_path = temp_dir.path_join("settings.json")
+	ed._height_ui._paint.step_limit = 0.0  # 一筆の量の制限（#809）を外し、描画の高さちょうどで比べる
 	root.add_child(ed)
 	ed.set_mode("height")
 	await settle()
