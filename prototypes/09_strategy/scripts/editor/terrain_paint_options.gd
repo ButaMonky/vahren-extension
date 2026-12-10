@@ -36,6 +36,18 @@ static func build(ed, wb, box: VBoxContainer, config: Dictionary, changed: Calla
 	accumulate.button_pressed = config.get("accumulate", false)
 	accumulate.toggled.connect(_set_option.bind("accumulate", config, changed))
 	box.add_child(accumulate)
+	# #811：水などの液体を塗るとき、塗った所をまわりより少し低くして岸を作る。
+	var dig := CheckBox.new()
+	dig.name = "TerrainDigWater"
+	dig.text = "水を塗ると少し掘る（岸を作る）"
+	dig.tooltip_text = "水・浅瀬・マグマ・毒沼などを塗ると、一筆で塗った所を同じ水面にそろえ、まわりより「掘る深さ」だけ低くします。\nすでに水だった所はその水面に合わせます。"
+	dig.button_pressed = config.get("dig_water", true)
+	dig.toggled.connect(_set_option.bind("dig_water", config, changed))
+	box.add_child(dig)
+	var depth: SpinBox = wb._number(config.get("dig_depth", 2), 1, 64)
+	depth.name = "TerrainDigDepth"
+	depth.value_changed.connect(func(value: float): _set_option(roundi(value), "dig_depth", config, changed))
+	wb._row(box, "掘る深さ", depth)
 	var target: OptionButton = wb._choice(["すべて", "未設定の所だけ", "この地形の上だけ", "この地形以外"])
 	target.name = "TerrainTarget"
 	target.select(maxi(0, TARGETS.find(config.get("target", "all"))))

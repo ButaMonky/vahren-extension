@@ -9,7 +9,8 @@ var paint_target := preload("terrain_target.gd").new()
 var _ground_fill := preload("ground_fill.gd").new()
 
 var config: Dictionary = {"scatter": 100, "seed": 1, "accumulate": false, "target": "all",
-	"ids": [], "fill": "selection", "gradient_shape": "linear", "gradient_map": 0}
+	"ids": [], "fill": "selection", "gradient_shape": "linear", "gradient_map": 0,
+	"dig_water": true, "dig_depth": 2}
 var _pass := 0
 var _seed := 1
 var _last_seed := 1

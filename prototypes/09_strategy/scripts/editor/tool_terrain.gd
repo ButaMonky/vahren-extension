@@ -199,6 +199,8 @@ func repeat_interval() -> float:
 func begin_stroke(c: Vector2i) -> void:
 	super.begin_stroke(c)
 	paint_engine.begin()
+	_dug.clear()
+	_dig_level = 256
 
 
 # 選択範囲に合わせて一筆分の結果を履歴にまとめる。
@@ -230,11 +232,52 @@ func apply(sites: Array[Vector2i]) -> void:
 		"airbrush": paint_engine.airbrush(editor,targets,current,AIR_INTERVAL)
 		"stamp": paint_engine.stamp(editor,targets,start)
 		_: paint_engine.paint(editor,targets,current,erasing)
+	if paint_kind in ["brush", "pencil", "airbrush"]: _dig_water(targets)
 
 
 # エアブラシはフレーム数にかかわらず、各マスに筆先を重ねた時間を記録する。
 func spray(sites: Array[Vector2i], seconds: float) -> void:
-	paint_engine.airbrush(editor,editor.symmetry_cells(sites),current,seconds)
+	var targets: Array[Vector2i] = editor.symmetry_cells(sites)
+	paint_engine.airbrush(editor,targets,current,seconds)
+	_dig_water(targets)
+
+
+var _dug := {}         # この一筆で掘ったマス
+var _dig_level := 256  # この一筆の水面の高さ
+
+func _liquid(id: String) -> bool:
+	var tiles = editor.tileset
+	if tiles == null: return false
+	var layer: int = tiles.layer_of(id)
+	return layer >= 0 and layer < tiles.layer_liquid.size() and tiles.layer_liquid[layer]
+
+# #811：液体を塗ったら、その一筆で塗った所を同じ水面にそろえ、まわりより少し低くする（岸ができる）。
+# 水面＝この一筆で塗ったマスの「元の高さ − 掘る深さ」（元から液体だったマスは元の高さ）のいちばん低い値。
+func _dig_water(cells: Array[Vector2i]) -> void:
+	if erasing or not bool(settings.get("dig_water", true)) or not _liquid(current): return
+	if editor.layer_stack.layers.size() > 1: return  # 複数レイヤーでは高さの書き先がちがうので掘らない
+	var m = editor.map
+	var depth := maxi(1, int(settings.get("dig_depth", 2)))
+	var fresh: Array[Vector2i] = []
+	var lowered := false
+	for c in cells:
+		if not m.in_bounds(c) or _dug.has(c) or m.effective_terrain_at(c) != current: continue
+		var i: int = m.idx(c)
+		var before: Array = editor._stroke.get(i, [])
+		var h0: int = int(before[1]) if before.size() > 1 else int(m.heights[i])
+		var old_id: String = current
+		if before.size() > 0:
+			old_id = String(before[3]) if before.size() > 3 and String(before[3]) != "" else String(before[0])
+		var level := h0 if _liquid(old_id) else maxi(0, h0 - depth)
+		_dug[c] = true
+		fresh.append(c)
+		if level < _dig_level:
+			_dig_level = level
+			lowered = true
+	if fresh.is_empty(): return
+	var targets: Array = _dug.keys() if lowered else fresh
+	for c: Vector2i in targets:
+		editor.set_cell(c, "", _dig_level, -1)
 
 
 # Ctrl＋クリックで描画地形を拾う。スタンプでは同じ位置を写し元として記憶する。
