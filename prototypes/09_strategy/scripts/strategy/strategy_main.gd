@@ -28,6 +28,7 @@ const SLOTS := 6
 var _workshop_scenario := {}
 var _automatic_events_pending := false
 var _workshop_portable_work := {}
+var _workshop_session := {}  # 試遊前の保存先・未保存の印（#1183）。_workshop_scenario と一緒に捨てる
 var _story_view: StoryView
 var _game_title_backdrop: TextureRect
 
@@ -1093,6 +1094,7 @@ func _start_catalog_scenario(game_id: String, choice: Dictionary) -> void:
 	Bridge.trial_play = false
 	_workshop_scenario = {} if game_id == "standard" and choice.id == "standard" else scenario
 	_workshop_portable_work = portable
+	_workshop_session = {}
 	Bridge.game_scenario_id = choice.id if registered else ""
 	_start_new(String(choice.faction), String(choice.get("person", "")))
 
@@ -1163,15 +1165,32 @@ func _open_title() -> void:
 	_button(vb, "「潮を越えて、石の砦へ」を遊ぶ", _open_builtin_story_file.bind(HARBOR_CAMPAIGN))
 	_button(vb, "「返し潮の灯台」を遊ぶ", _open_builtin_story_file.bind(RETURNING_TIDE_CAMPAIGN))
 	if not _workshop_scenario.is_empty():
-		_button(vb, "標準のシナリオへ", func():
-			Bridge.trial_play = false
-			_workshop_scenario = {}
-			_workshop_portable_work = {}
-			_open_title())
+		_button(vb, "標準のシナリオへ", _request_standard_scenario).name = "ToStandardScenario"
 	_button(vb, "設定", _open_settings)
 	_button(vb, "サウンドテスト", func(): get_tree().change_scene_to_file("res://scenes/sound_test.tscn"))
 	_button(vb, "ヘルプ", _open_help)
 	_finish_dialog(vb)
+
+
+# 未保存の作品を試遊中に持っているときは、捨てる前に確かめる。
+func _request_standard_scenario() -> void:
+	if not bool(_workshop_session.get("dirty", false)):
+		_discard_workshop_scenario()
+		return
+	var vb := _open_dialog("標準のシナリオへ", 640, false)
+	var message := _label(vb, "保存していない変更があります。捨てて標準のシナリオへ戻りますか？")
+	message.name = "DiscardMessage"
+	_button(vb, "戻る", _discard_workshop_scenario).name = "DiscardConfirm"
+	_button(vb, "やめる", _open_title).name = "DiscardCancel"
+	_finish_dialog(vb)
+
+
+func _discard_workshop_scenario() -> void:
+	Bridge.trial_play = false
+	_workshop_scenario = {}
+	_workshop_portable_work = {}
+	_workshop_session = {}
+	_open_title()
 
 
 func _open_city_workshop(with_bridge := false, with_watergate := false) -> void:
@@ -1193,6 +1212,7 @@ func _open_builtin_story(scenario: Dictionary) -> void:
 	Bridge.trial_play = false
 	_workshop_scenario = scenario
 	_workshop_portable_work = {}
+	_workshop_session = {}
 	_open_title()
 
 
@@ -1200,6 +1220,7 @@ func _open_strategy_workshop(from_launcher := false) -> void:
 	var workshop := StrategyMapEditor.new()
 	workshop.initial_data = _workshop_scenario
 	workshop.initial_portable_work = _workshop_portable_work
+	workshop.initial_session = _workshop_session
 	workshop.close_requested.connect(func() -> void:
 		workshop.queue_free()
 		if from_launcher:
@@ -1207,6 +1228,7 @@ func _open_strategy_workshop(from_launcher := false) -> void:
 	workshop.play_requested.connect(func(data: Dictionary):
 		_workshop_scenario = data
 		_workshop_portable_work = workshop.portable_work
+		_workshop_session = workshop.work_session()
 		Bridge.trial_play = true  # #1275：試遊の保存は試遊用の枠へ
 		workshop.queue_free()
 		_open_title())
@@ -1989,6 +2011,7 @@ func _system_item(id: String) -> void:
 			if not Bridge.game_profile.is_empty():
 				_workshop_scenario = {}
 				_workshop_portable_work = {}
+				_workshop_session = {}
 			_open_entry_title()
 
 
