@@ -154,6 +154,22 @@ func set_event_start(seconds: float) -> void:
 	editor.end_meta_edit()
 
 
+# 空欄は項目を消し、ほかの台本の編集と同じ履歴に記録する。
+func set_event_result_signal(value: String) -> String:
+	var event := doc()
+	var signal_name: String = editor.DataLoader.normalize_gimmick_result_signal(value)
+	if event.is_empty() or event.get("result_signal", null) == signal_name \
+			or (signal_name.is_empty() and not event.has("result_signal")):
+		return signal_name
+	editor.begin_meta_edit()
+	if signal_name.is_empty():
+		event.erase("result_signal")
+	else:
+		event.result_signal = signal_name
+	editor.end_meta_edit()
+	return signal_name
+
+
 func set_event_trigger(area: String, object_name: String, lua: String) -> void:
 	var event := doc()
 	if lua.strip_edges().is_empty() and area.is_empty() and object_name.is_empty():
@@ -549,7 +565,9 @@ func _build_props() -> void:
 			_props.add_child(editor.make_note(problem))
 		_props.add_child(editor.make_note(String(tr.get("shot_name", "演出を選んでください。"))))
 		_props.add_child(editor._button("演出を読み込む…", _choose_cutscene_file.bind(tr)))
+		_add_cutscene_placement(tr)
 		_add_cutscene_order(tr)
+		_add_cutscene_cast(tr)
 		var pause := CheckBox.new()
 		pause.name = "BattleCutscenePause"
 		pause.text = "演出中は戦闘を止める"
@@ -586,6 +604,100 @@ func _build_props() -> void:
 				fields.add_child(editor.make_label(item[1]))
 				fields.add_child(field)
 			fields.add_child(editor.make_note("作品の「人材」「兵種」「戦闘の技」で使うIDを指定します。人材と兵種を空欄にすると変身しません。"))
+			var persistent := CheckBox.new()
+			persistent.name = &"BattleAwakeningPersistent"
+			persistent.text = "戦闘後も兵種・技を引き継ぐ"
+			persistent.button_pressed = tr.get("awakening_persistent", false) == true
+			persistent.tooltip_text = "変身した本人が生きて戻ると、次の出撃でも新しい兵種と技を使います。"
+			persistent.toggled.connect(func(enabled: bool): _set_field(tr, "awakening_persistent", enabled))
+			fields.add_child(persistent)
+
+
+# 画面の前後と、戦場内に表示する場合の支点と幅を決める。
+func _add_cutscene_placement(track: Dictionary) -> void:
+	const MODES := ["top", "under_hud", "world"]
+	var picker := OptionButton.new()
+	picker.name = "BattleCutscenePlacement"
+	picker.add_item("操作表示（HUD）の上")
+	picker.add_item("操作表示（HUD）の下・天気の上")
+	picker.add_item("戦場内（マスに固定）")
+	var placement := BattleCutscene.placement(track)
+	picker.select(MODES.find(placement))
+	picker.item_selected.connect(func(index: int):
+		_set_field(track, "cutscene_placement", MODES[index])
+		_build_props())
+	_props.add_child(editor.make_label("演出の表示先"))
+	_props.add_child(picker)
+	if placement != "world":
+		return
+	var middle := [floori(editor.map.width * 0.5), floori(editor.map.height * 0.5)]
+	var cell: Variant = track.get("cutscene_world_cell", middle)
+	if not cell is Array or cell.size() != 2:
+		cell = middle
+	var row := HBoxContainer.new()
+	for axis in 2:
+		var limit: int = editor.map.width if axis == 0 else editor.map.height
+		var coordinate := _spin(float(cell[axis]), 0, limit - 1, 1, func(value: float):
+			cell[axis] = roundi(value)
+			_set_field(track, "cutscene_world_cell", cell.duplicate()))
+		coordinate.name = ["BattleCutsceneWorldX", "BattleCutsceneWorldY"][axis]
+		coordinate.prefix = ["横", "縦"][axis]
+		coordinate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(coordinate)
+	_props.add_child(row)
+	_props.add_child(editor.make_label("戦場内での幅（px）"))
+	var width := _spin(BattleCutscene.world_size(track).x, 32, 1920, 1,
+		func(value: float): _set_field(track, "cutscene_world_width", value))
+	width.name = "BattleCutsceneWorldWidth"
+	_props.add_child(width)
+	_props.add_child(editor.make_note("マスの中央に置き、戦場と一緒に動きます。地面がないマスには表示されません。"))
+
+
+# 台本にあるボーンの立ち絵から差し替える素材を選び、出撃した人材をIDで指定する。
+func _add_cutscene_cast(track: Dictionary) -> void:
+	var cast := FoldableContainer.new()
+	cast.title = "戦闘に出た人材の立ち絵を使う"
+	cast.folded = String(track.get("cast_person", "")).is_empty()
+	var fields := VBoxContainer.new()
+	cast.add_child(fields)
+	_props.add_child(cast)
+	var person := LineEdit.new()
+	person.name = "BattleCutsceneCastPerson"
+	person.placeholder_text = "人材ID（空欄なら台本の立ち絵）"
+	person.text = String(track.get("cast_person", ""))
+	var save := func():
+		var value := person.text.strip_edges()
+		if track.get("cast_person", "") != value:
+			_set_field(track, "cast_person", value)
+	person.text_submitted.connect(func(_text: String): save.call())
+	person.focus_exited.connect(save)
+	fields.add_child(editor.make_label("立ち絵を使う人材"))
+	fields.add_child(person)
+	var choices := OptionButton.new()
+	choices.name = "BattleCutsceneCastPortrait"
+	choices.add_item("台本の立ち絵を差し替えない")
+	choices.set_item_metadata(0, "")
+	var current := String(track.get("cast_portrait", ""))
+	var sources := {}
+	for row: Variant in track.get("shot", {}).get("tracks", []):
+		if not row is Dictionary or not row.get("id") is String:
+			continue
+		var path := String(row.get("source", ""))
+		if row.get("kind") != "portrait" or path.get_extension().to_lower() != "json":
+			continue
+		if not sources.has(path):
+			choices.add_item(String(row.get("name", row.id)) + "（" + path.get_file() + "）")
+			choices.set_item_metadata(choices.item_count - 1, row.id)
+			sources[path] = choices.item_count - 1
+		if row.id == current:
+			choices.select(sources[path])
+	if not current.is_empty() and choices.selected == 0:
+		fields.add_child(editor.make_note("前に選んだ立ち絵の帯が見つかりません。差し替える帯を選び直してください。"))
+	choices.item_selected.connect(func(index: int):
+		_set_field(track, "cast_portrait", choices.get_item_metadata(index)))
+	fields.add_child(editor.make_label("差し替える立ち絵"))
+	fields.add_child(choices)
+	fields.add_child(editor.make_note("同じ素材を使う帯をまとめて差し替えます。人材に必要な動き・表情がなければ台本の立ち絵を使います。"))
 
 
 # 重ねたい演出だけに順番を保存する。
@@ -686,7 +798,10 @@ func _set_field(tr: Dictionary, k: String, v) -> void:
 	if k == "anim" and tr.get(k) != v:
 		tr.erase(GimmickSprites.FIELD)
 		tr.erase(GimmickSprites.ORIGIN)
-	tr[k] = v
+	if k == "result_signal" and v == "":
+		tr.erase(k)
+	else:
+		tr[k] = v
 	editor.end_meta_edit()
 	changed()
 
@@ -707,12 +822,20 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 	var kind: String = f["kind"]
 	_props.add_child(editor.make_label(String(f["label"])))
 	match kind:
-		"text":
+		"text", "result_signal":
 			var field := LineEdit.new()
 			field.name = "GimmickTrack_" + k
 			field.text = String(tr.get(k, ""))
+			if kind == "result_signal":
+				field.placeholder_text = "空欄で合図なし"
+				field.tooltip_text = "差し替えが起きた場合だけ記録します。UTF-8で64バイトまで。"
 			var save := func() -> void:
+				if not field.is_inside_tree():
+					return
 				var value := field.text.strip_edges()
+				if kind == "result_signal":
+					value = editor.DataLoader.normalize_gimmick_result_signal(value)
+					field.text = value
 				if tr.get(k, "") != value:
 					_set_field(tr, k, value)
 			field.text_submitted.connect(func(_text: String) -> void: save.call())
@@ -722,13 +845,14 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 			_props.add_child(_spin(float(tr.get(k, 0)), f["min"], f["max"], f["step"], func(v: float) -> void: _set_field(tr, k, v)))
 		"bool":
 			var cb := CheckBox.new()
+			cb.name = "GimmickTrack_" + k
 			cb.text = "はい"
 			cb.button_pressed = bool(tr.get(k, false))
 			cb.toggled.connect(func(on: bool) -> void: _set_field(tr, k, on))
 			_props.add_child(cb)
 		"choice":
 			var ob := OptionButton.new()
-			if tr.type in ["person_march", "person_arrival"]:
+			if tr.type in ["person_march", "person_arrival", "person_skill_area", "defeated_skill", "battle_finish"]:
 				ob.name = "GimmickTrack_" + k
 			var cs := Schema.choices(String(f["choices"]), editor)
 			var carried := k == "anim" and GimmickSprites.has_reference(tr)
@@ -1028,10 +1152,14 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 				continue
 		var col := Schema.color(String(tr["type"]))
 		var a := 0.9 if sel or (_preview and tr["type"] == "hazard") else 0.3
-		if tr["type"] in ["person_march", "person_arrival"] and sel:
+		var aims_at_area: bool = tr.type != "defeated_skill" or String(tr.get("target", "")).is_empty()
+		if aims_at_area and tr["type"] in ["person_march", "person_arrival", "person_skill_area", "defeated_skill"] and sel:
 			var destination: Rect2i = editor.map.areas.get(tr.get("area", ""), Rect2i())
 			if destination.has_area():
 				editor.draw_ground_rect(node, destination, Color(col, a), Color(col, 0.15), surface)
+				if tr.type in ["person_skill_area", "defeated_skill"]:
+					var center := Vector2(destination.position) + Vector2(destination.size) * 0.5
+					editor.draw_ground_circle(node, center, 0.4, Color(col, a), Color(col, 0.3), surface)
 		for k in ["area", "rect"]:
 			if tr.has(k) and tr[k] is Array and tr[k].size() == 2 and tr[k][0] is Array:
 				var r: Array = tr[k]

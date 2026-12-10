@@ -23,7 +23,7 @@ func _run() -> void:
 	if not _check(_press(editor, "作品の検査…"), "作品検査を開く"):
 		_finish()
 		return
-	var dialog := _dialog(editor)
+	var dialog := _inspection(editor)
 	var list := _list(dialog)
 	var chapter_issues := []
 	for i in list.item_count:
@@ -52,7 +52,7 @@ func _run() -> void:
 		var info: Array = FIELDS[key]
 		if not _check(_press(editor, "作品の検査…"), "検査を開き直す"):
 			break
-		dialog = _dialog(editor)
+		dialog = _inspection(editor)
 		list = _list(dialog)
 		var index := -1
 		for i in list.item_count:
@@ -79,7 +79,7 @@ func _run() -> void:
 		_press(event_editor, "地図に戻る")
 		await process_frame
 	_press(editor, "作品の検査…")
-	dialog = _dialog(editor)
+	dialog = _inspection(editor)
 	_check(_issue(_list(dialog), "event", "route_repair", "battle") == -1, "再検査で修正済みの行が消える")
 	_close(dialog)
 	var story: Dictionary = editor.doc.data.events[0]
@@ -98,7 +98,7 @@ func _run() -> void:
 func _repair_empty_timeout(editor: Editor, story: Dictionary) -> void:
 	story.nodes[0].timeout = ""
 	_press(editor, "作品の検査…")
-	var dialog := _dialog(editor)
+	var dialog := _inspection(editor)
 	if not _jump(dialog, _issue(_list(dialog), "event", "route_repair", "battle")):
 		return
 	for frame: int in range(3):
