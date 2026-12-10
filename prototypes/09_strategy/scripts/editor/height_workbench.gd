@@ -59,6 +59,8 @@ var _paint := {
 	"mode": "normal", "opacity": 1.0, "hardness": 1.0, "aspect": 1.0, "angle": 0.0,
 	"air_incremental": true, "spacing": 10.0, "step_limit": 2.0, "incremental": false, "factor": 0.5, "smoothing": false, "smooth_strength": 0.5,
 }
+# #810：高さを描く道具で、水などの液体のマスの高さを変えない（既定オン）。
+var protect_water := true
 var gradient_curve := preload("repeat_curve.gd").new()
 var gradient_curved := false
 var _extra := {
@@ -855,6 +857,13 @@ func _paint_mode() -> void:
 			_paint.mode = Catalog.MODE_IDS[i]
 			factor.get_parent().visible = _paint.mode == "multiply")
 	_paint_number(_preview, "不透明度", "PaintOpacity", "opacity", 0, 100, 1, "%", 100)
+	var water := CheckBox.new()
+	water.name = "PaintProtectWater"
+	water.text = "水のマスは変えない"
+	water.tooltip_text = "水・浅瀬・マグマ・毒沼など、水面が平らな地形のマスの高さを変えません。\n堀や池のまわりの土地を盛るときに、水が宙に浮かないようにします。水の高さも変えたいときは外します。"
+	water.button_pressed = protect_water
+	water.toggled.connect(func(on: bool) -> void: protect_water = on)
+	_preview.add_child(water)
 	if selected_id in STEP_TOOLS:
 		var step := _paint_number(_preview, "一筆で変える高さ", "PaintStepLimit", "step_limit", 0, 255, 1)
 		step.tooltip_text = "一回なぞるごとに、描画の高さへ向けてこの量まで近づけます。\n描画の高さより高く（低く）はなりません。0 にすると一気に描画の高さまで変えます。"

@@ -84,7 +84,7 @@ func _selection(ed) -> PackedFloat32Array:
 			mask.fill(1.0)
 		for i in ed.mask.size():
 			if ed.mask[i]: mask[i] = 0.0
-	return mask
+	return Stroke.protect_liquid(ed, mask)
 
 
 # 偶数幅の筆先は従来どおり半マスずらす。
