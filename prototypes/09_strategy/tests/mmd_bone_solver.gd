@@ -20,8 +20,11 @@ func _initialize() -> void:
 
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
+	# MMD_NATIVE=0 で GDScript 版、それ以外は C++ 版（あれば）で試す。
+	Solver.use_native = OS.get_environment("MMD_NATIVE") != "0"
 	var data := Reader.load_file(PMX)
 	var s := Solver.new(data)
+	print("骨の計算：", "C++ 版" if s.native != null else "GDScript 版")
 	s.solve()
 	_check(_pos(s, "左手首").is_equal_approx(Vector3(8, 14.5, 0)) and _pos(s, "頭").is_equal_approx(Vector3(0, 16, 0)), "姿勢なし：骨は元の位置")
 	_check(s.order[0] == 0 and s.order[s.order.size() - 2] == 18 and s.order[s.order.size() - 1] == 19, "計算の順：変形階層 → 番号（階層 1 の IK の骨は最後）")
@@ -40,17 +43,21 @@ func _run() -> void:
 	s.solve()
 	_check(_rot(s, "左目").is_equal_approx(look) and _rot(s, "右目").is_equal_approx(look), "付与：両目の回転を左目・右目が受け取る")
 	data.bones[22].append.ratio = 0.5
+	s.reload_model()
 	s.solve()
 	_check(_angle(_rot(s, "右目")) > deg_to_rad(12.4) and _angle(_rot(s, "右目")) < deg_to_rad(12.6), "付与の割合 50%%：半分だけ回る（%.1f 度）" % rad_to_deg(_angle(_rot(s, "右目"))))
 	data.bones[22].append.ratio = -1.0
+	s.reload_model()
 	s.solve()
 	_check(_rot(s, "右目").is_equal_approx(look.inverse()), "付与の割合 -100%：逆に回る")
 	data.bones[22].append.ratio = 1.0
 	data.bones[22].append.translate = true
+	s.reload_model()
 	s.set_bone_by_name("両目", Vector3(0.3, 0, 0), look)
 	s.solve()
 	_check((_local(s, "右目").origin - (data.bones[22].position - data.bones[5].position)).is_equal_approx(Vector3(0.3, 0, 0)), "付与（移動）：両目の移動を右目が受け取る")
 	data.bones[22].append.translate = false
+	s.reload_model()
 	s.clear_pose()
 
 	# 固定軸：左腕捩は X 軸の回りにしか回らない。
@@ -90,7 +97,7 @@ func _run() -> void:
 	var s2 := Solver.new(data)
 	s2.set_bone_by_name("左足ＩＫ", Vector3(0, 3, -2), Quaternion.IDENTITY)
 	s2.solve()
-	_check(_rot(s2, "右目").is_equal_approx(s2.ik_rotate[13]) and _angle(s2.ik_rotate[13]) > 0.2, "変形階層：IK の後の骨は、IK の回転を付与で受け取る")
+	_check(_rot(s2, "右目").is_equal_approx(_rot(s2, "左ひざ")) and _angle(_rot(s2, "左ひざ")) > 0.2, "変形階層：IK の後の骨は、IK の回転を付与で受け取る")
 	data.bones[22].append.parent = 20
 	data.bones[22].layer = 0
 	s.clear_pose()

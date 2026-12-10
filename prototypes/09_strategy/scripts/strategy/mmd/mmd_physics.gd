@@ -79,7 +79,21 @@ func _setup(model: Dictionary, options: Dictionary) -> bool:
 		joints.append({"a": int(j.a), "b": int(j.b), "transform": joint_transform(j),
 			"move_lower": j.move_lower, "move_upper": j.move_upper, "rotate_lower": j.rotate_lower, "rotate_upper": j.rotate_upper,
 			"spring_move": j.spring_move, "spring_rotate": j.spring_rotate})
-	return native.setup(descs, joints, options)
+	if not native.setup(descs, joints, options):
+		return false
+	# 骨の計算が C++ 版のときに、剛体と骨の受け渡しを C++ の中でできるよう、つながりを渡しておく。
+	var off := PackedFloat32Array()
+	var rst := PackedFloat32Array()
+	for i in count:
+		off.append_array(_flat(offsets[i]))
+		rst.append_array(_flat(rest[i]))
+	native.bind_rig(bones, kinds, off, rst, PackedInt32Array(driven.keys()))
+	return true
+
+
+static func _flat(x: Transform3D) -> PackedFloat32Array:
+	var b := x.basis
+	return PackedFloat32Array([b.x.x, b.y.x, b.z.x, b.x.y, b.y.y, b.z.y, b.x.z, b.y.z, b.z.z, x.origin.x, x.origin.y, x.origin.z])
 
 
 # 骨の全体の姿勢から、剛体の置き場所。

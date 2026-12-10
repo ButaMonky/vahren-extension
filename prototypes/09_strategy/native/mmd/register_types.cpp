@@ -1,5 +1,6 @@
-// MMD の物理の GDExtension の入り口（戦闘の .dll とは別の小さな .dll / .so）。
+// MMD の物理と骨の計算の GDExtension の入り口（戦闘の .dll とは別の小さな .dll / .so）。
 #include "mmd_physics_native.h"
+#include "mmd_solver_native.h"
 
 #include <gdextension_interface.h>
 #include <godot_cpp/core/class_db.hpp>
@@ -13,6 +14,7 @@ static void initialize_mmd_module(ModuleInitializationLevel p_level) {
 		return;
 	}
 	GDREGISTER_CLASS(MmdPhysicsNative);
+	GDREGISTER_CLASS(MmdSolverNative);
 }
 
 static void uninitialize_mmd_module(ModuleInitializationLevel p_level) {
