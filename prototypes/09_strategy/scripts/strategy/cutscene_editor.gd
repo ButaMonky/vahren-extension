@@ -6966,9 +6966,15 @@ func _choose_asset(track: Dictionary) -> void:
 			_rebuild()
 			_label("音声を開けませんでした。WAV・OGG・MP3 の音声を選んでください。")
 		else:
-			track.source = source
-			_rebuild()
-			_changed("素材ファイルを変更")
+			var problem := Canvas.asset_problem(track.kind, path)
+			if problem.is_empty():
+				track.source = source
+				_rebuild()
+				_changed("素材ファイルを変更")
+			else:
+				# 読めない素材では、今の素材・キー・編集履歴を変えない（#1199 #1202）。
+				_rebuild()
+				_label(problem)
 		chooser.queue_free())
 	chooser.canceled.connect(chooser.queue_free)
 	add_child(chooser)

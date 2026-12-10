@@ -25,6 +25,8 @@ const MAP_HISTORY_LIMIT := 40
 var doc := Document.new()
 var initial_data := {}
 var initial_portable_work := {}
+# 試遊から戻る時に、保存先と未保存の印を復元する（#1183）。work_session() の値。
+var initial_session := {}
 var portable_work := {}
 var selected := ""
 var action := "select"
@@ -53,6 +55,10 @@ var _battle_switch_picker: Button
 var _battle_map_event: EventEditor
 var _battle_map_return: Button
 var _project_issues: ProjectInspector.IssuePanel
+# 終了の呼び出し。試験で差し替える（空なら get_tree().quit()）。
+var quit_action := Callable()
+const CONFIRM_GROUP := &"strategy_confirm_dialog"
+var _quit_dialog: ConfirmationDialog
 
 
 class MapCanvas extends Control:
@@ -332,7 +338,26 @@ func _ready() -> void:
 		doc.begin_trial_edit(initial_data, initial_portable_work)
 		_set_document(DEFAULT)
 		portable_work = initial_portable_work
+		_restore_session(initial_session)
 	set_action("select")
+
+
+# 試遊へ出る前の作業状態。戻った時に保存先と未保存の印を元へ戻すために使う。
+func work_session() -> Dictionary:
+	return {"path": _path, "map_saved": _map_saved.duplicate(true), "dirty": _dirty,
+		"portable_work": portable_work.duplicate(true)}
+
+
+func _restore_session(session: Dictionary) -> void:
+	if session.is_empty():
+		return
+	_path = String(session.get("path", _path))
+	_map_saved = session.get("map_saved", _map_saved).duplicate(true)
+	portable_work = session.get("portable_work", portable_work).duplicate(true)
+	# 演出の取り消し履歴は戻さないが、未保存の印は失わない。
+	if bool(session.get("dirty", false)):
+		_edit_state.other_dirty = true
+	refresh_title()
 
 
 func set_action(value: String) -> void:
@@ -1132,7 +1157,17 @@ func _options(title: String, items: Dictionary, value: String, change: Callable)
 
 
 # 上書き保存。保存先がない・同梱の見本（res://）・修復中は、名前を付けて保存にする。
+# 入力中（Enter前）の数値欄を確定してから保存する。画面に見えている値と保存内容を合わせる（#1271）。
+# 数式として読めない文字は SpinBox が値を変えないので、不正値は確定されない。
+func _commit_focused_number() -> void:
+	var owner := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	var field := owner.get_parent() as SpinBox if owner is LineEdit else null
+	if field != null and field.get_line_edit() == owner:
+		field.apply()
+
+
 func _quick_save() -> void:
+	_commit_focused_number()
 	if _path.is_empty() or _path.begins_with("res://") or not _repair_previous.is_empty():
 		_show_file(true)
 		return
@@ -1317,6 +1352,8 @@ func _change_base_owner(owner: String, base: Dictionary) -> void:
 
 
 func _choose_file(save: bool) -> void:
+	if save:
+		_commit_focused_number()
 	if not save and not _repair_previous.is_empty():
 		_status.text = "修復を完了するか、修復を取り消してから別の作品を開いてください。"
 		return
@@ -1495,6 +1532,83 @@ func _play() -> void:
 	play_requested.emit(doc.data.duplicate(true))
 
 
+# ウィンドウの［×］など、OSの終了要求。未保存なら［閉じる］と同じ確認を出す（#1266）。
+# 編集中は自動終了を止め、エディターが消えたら元に戻す。タイトル等の終了は変えない。
+func _enter_tree() -> void:
+	get_tree().auto_accept_quit = false
+
+
+func _exit_tree() -> void:
+	get_tree().auto_accept_quit = true
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_request_quit()
+
+
+func _request_quit() -> void:
+	if is_instance_valid(_quit_dialog):
+		return
+	if _needs_quit_confirm():
+		_show_quit_confirm()
+	else:
+		_quit_app()
+
+
+func _needs_quit_confirm() -> bool:
+	return _dirty or not _repair_previous.is_empty() or _has_pending_person_draft()
+
+
+# 人材窓の、まだ作品へ入れていない下書き（新規・複製）。窓の判定を再利用する。
+func _has_pending_person_draft() -> bool:
+	for child in get_children():
+		if child.has_method("_has_pending") and not child.is_queued_for_deletion() and child._has_pending():
+			return true
+	return false
+
+
+func _quit_app() -> void:
+	if quit_action.is_valid():
+		quit_action.call()
+	else:
+		get_tree().quit()
+
+
+func _show_quit_confirm() -> void:
+	# 開いている［閉じる］等の確認窓は、この確認に一本化する（二重に出さない）。
+	for child in get_children():
+		if child.is_in_group(CONFIRM_GROUP):
+			child.hide()
+			child.queue_free()
+	var dialog := ConfirmationDialog.new()
+	dialog.name = "StrategyQuitConfirm"
+	# 人材窓など別の exclusive な窓が開いていても出せるよう、非 exclusive にする。
+	dialog.exclusive = false
+	dialog.dialog_text = "保存していない変更があります。終了しますか？"
+	dialog.ok_button_text = "捨てて終了"
+	dialog.cancel_button_text = "やめる"
+	if not _path.is_empty():
+		dialog.add_button("保存して終了", false, "save")
+		dialog.custom_action.connect(_quit_custom_action.bind(dialog))
+	dialog.confirmed.connect(_quit_app)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	_quit_dialog = dialog
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+func _quit_custom_action(action_name: StringName, dialog: ConfirmationDialog) -> void:
+	if action_name != &"save":
+		return
+	_save(_path)
+	if _needs_quit_confirm():
+		return  # 保存できなかった時（や人材の下書きが残る時）は終了せず、確認窓は開いたまま。再度選べる
+	dialog.queue_free()
+	_quit_app()
+
+
 func _close() -> void:
 	if not _repair_previous.is_empty():
 		_request_cancel_repair()
@@ -1507,6 +1621,7 @@ func _close() -> void:
 
 func _confirm(title: String, callback: Callable) -> void:
 	var dialog := ConfirmationDialog.new()
+	dialog.add_to_group(CONFIRM_GROUP)
 	dialog.dialog_text = title
 	dialog.confirmed.connect(callback)
 	dialog.confirmed.connect(dialog.queue_free)
