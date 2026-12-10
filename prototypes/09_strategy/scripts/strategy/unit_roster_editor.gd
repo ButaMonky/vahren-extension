@@ -35,7 +35,7 @@ const STATS := [
 	["speed", "UnitSpeed", "移動の速さ（マス/秒）", 0.05],
 	["range", "UnitRange", "射程（マス）", 0.05],
 	["cooldown", "UnitCooldown", "攻撃の間隔（秒）", 0.05],
-	["radius", "UnitRadius", "足元の半径（マス）", 0.05],
+	["radius", "UnitRadius", "足元の半径（マス）", 0.01],
 ]
 
 signal edited

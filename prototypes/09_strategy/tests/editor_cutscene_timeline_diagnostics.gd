@@ -49,6 +49,7 @@ func _run() -> void:
 	root.add_child(editor)
 	await process_frame
 	var before: Dictionary = editor.doc.data.duplicate(true)
+	before.events[0].nodes[0].shot.layer_order = "free"
 	for expected in [[1, 1.75, "鐘"], [0, 2.5, "広場の全景"]]:
 		editor._inspect_project()
 		var dialog := editor.get_child(-1) as Inspector
@@ -125,6 +126,13 @@ func _run() -> void:
 			positions[warning.time] = warning.message
 	_check(positions.has(2.0) and "visible" in positions[2.0], "子の重なりを親の表示開始時刻へ写す")
 	_check(positions.has(2.25) and "inner_bell" in positions[2.25], "子の音切れを親の帯と時刻に対応させる")
+	var legacy := data.duplicate(true)
+	var unordered: Dictionary = legacy.events[0].nodes[0].shot
+	unordered.erase("layer_order")
+	unordered.tracks.append({"id": "back", "kind": "background", "start": 0.0, "end": 6.0})
+	var moved := Inspector.inspect(legacy)
+	_check(moved.size() == 2 and moved.all(func(issue: Dictionary) -> bool: return issue.get("track") == 1)
+		and not unordered.has("layer_order"), "検査の移動先が、旧演出を開いた後の帯の段を指す")
 	editor.queue_free()
 	await process_frame
 	DirAccess.remove_absolute(path)

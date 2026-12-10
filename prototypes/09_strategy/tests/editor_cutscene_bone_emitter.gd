@@ -55,18 +55,18 @@ func _author_bone(source: String) -> bool:
 	root.add_child(edit)
 	edit.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	edit.edit_shot(shot)
-	edit.select_track(5)
+	edit.select_track(Workbench.KeyTools.track_index(edit.shot, "smoke"))
 	_open_bones(edit)
 	if not _check(_pick_bone(edit, "StoryEmitterPortrait", "torch")
 			and _pick_bone(edit, "StoryEmitterBone", SOURCE_BONE), "発生元の立ち絵の帯と松明の先端の骨を画面で選ぶ"):
 		edit.queue_free()
 		await process_frame
 		return false
-	_check(edit.shot.tracks[5].get("bone_emitter") == LINK, "選んだ帯と骨のIDを残す")
-	edit.select_track(4)
+	_check(edit._current().get("bone_emitter") == LINK, "選んだ帯と骨のIDを残す")
+	edit.select_track(Workbench.KeyTools.track_index(edit.shot, "torch"))
 	var remove := edit.find_child("StoryTrackRemove", true, false) as Button
 	_check(remove != null and remove.disabled, "使っている立ち絵を外す前に、発生元を変えるように案内")
-	edit.select_track(5)
+	edit.select_track(Workbench.KeyTools.track_index(edit.shot, "smoke"))
 	edit.seek(FRESH_AT)
 	var screenshot := await _pixels()
 	var points := _smoke(edit._canvas)
@@ -81,7 +81,7 @@ func _author_bone(source: String) -> bool:
 		var shifted := _smoke(edit._canvas)
 		var delta := Vector2(shifted[0].x, shifted[0].y) - Vector2(points[0].x, points[0].y) if shifted.size() == 2 else Vector2.ZERO
 		_check(absf(delta.length() - 32.0) < 0.01 and is_equal_approx(edit.time, FRESH_AT)
-			and not Cuts.channels_for(edit.shot.tracks[5]).has("x"), "停止中も骨の倍率とずれを反映し、通常の位置キー欄は閉じる")
+			and not Cuts.channels_for(edit._current()).has("x"), "停止中も骨の倍率とずれを反映し、通常の位置キー欄は閉じる")
 		_check(edit.undo_edit() and _smoke(edit._canvas) == points, "位置のずれを一回で元に戻す")
 	edit.seek(1.17)
 	var children := _particles(edit._canvas, "ash")
@@ -101,9 +101,9 @@ func _author_bone(source: String) -> bool:
 	_check(Rig.save_file(rig_path, broken) == OK, "骨を削除した動きファイルを保存")
 	var issues := Diagnostics.inspect(edit.shot, {})
 	_check(issues.any(func(issue: Dictionary) -> bool:
-		return issue.track == 5 and SOURCE_BONE in String(issue.message)), "検査で使用箇所の帯と消えた骨へ案内する")
+		return issue.track == Workbench.KeyTools.track_index(edit.shot, "smoke") and SOURCE_BONE in String(issue.message)), "検査で使用箇所の帯と消えた骨へ案内する")
 	edit.edit_shot(edit.shot)
-	edit.select_track(5)
+	edit.select_track(Workbench.KeyTools.track_index(edit.shot, "smoke"))
 	_open_bones(edit)
 	edit.seek(FRESH_AT)
 	var note := edit.find_child("StoryEmitterBoneStatus", true, false) as Label
@@ -115,7 +115,8 @@ func _author_bone(source: String) -> bool:
 	edit.queue_free()
 	await process_frame
 	return _check(saved and doc.open(source.path_join(SOURCE)) == OK
-		and doc.data.events[0].nodes[0].shot.tracks[5].bone_emitter.bone == SOURCE_BONE, "使用する骨を保存して開き直す")
+		and doc.data.events[0].nodes[0].shot.tracks.any(func(track: Dictionary) -> bool:
+			return track.id == "smoke" and track.get("bone_emitter", {}).get("bone") == SOURCE_BONE), "使用する骨を保存して開き直す")
 
 
 func _import_bone(folder: String, source: String) -> String:

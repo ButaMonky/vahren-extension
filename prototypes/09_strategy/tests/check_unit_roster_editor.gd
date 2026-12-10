@@ -63,6 +63,22 @@ func _run() -> void:
 		and unit.ranged == true and kinds.get_item_metadata(kinds.get_selected_items()[0]) == id,
 		"能力・動き方を編集し、名前を変えてもIDを保つ")
 
+	var radius := window.find_child("UnitRadius", true, false) as SpinBox
+	if _check(radius != null and radius.editable, "作品の兵種の足元の半径を編集できる"):
+		_check(is_equal_approx(radius.min_value, 0.05) and is_equal_approx(radius.max_value, 5.0),
+			"足元の半径の入力範囲は0.05〜5.0")
+		var path := "user://roster-radius-%d.json" % Time.get_ticks_usec()
+		for value: float in [0.42, 0.56]:
+			radius.get_line_edit().text = "%.2f" % value
+			radius.apply()
+			var restored := Editor.Document.new()
+			_check(is_equal_approx(radius.value, value) and is_equal_approx(unit.radius, value),
+				"足元の半径 %.2f を入力欄から指定できる" % value)
+			_check(editor.doc.save(path) == OK and restored.open(path) == OK
+				and is_equal_approx(restored.data.unit_defs[id].radius, value),
+				"足元の半径 %.2f を保存して読み直せる" % value)
+		DirAccess.remove_absolute(path)
+
 	var motion := window.find_child("UnitMotionChoose", true, false) as Button
 	if _check(motion != null, "兵種共通の動きを別のファイルから選べる"):
 		motion.pressed.emit()

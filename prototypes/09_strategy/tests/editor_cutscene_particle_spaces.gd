@@ -50,10 +50,10 @@ func _assign_spaces(source: String) -> bool:
 	root.add_child(editor)
 	editor.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	editor.edit_shot(shot)
-	editor.select_track(5)
+	editor.select_track(Workbench.KeyTools.track_index(editor.shot, "snow"))
 	_open_settings(editor)
 	_check(_choose(editor, "StoryParticleSpace", "画面に固定"), "雪の帯で画面固定を選ぶ")
-	editor.select_track(7)
+	editor.select_track(Workbench.KeyTools.track_index(editor.shot, "smoke"))
 	if not _check(_choose(editor, "StoryParticleSpace", "戦場の地点・マス"), "煙を戦場の座標にする"):
 		editor.queue_free()
 		return false
@@ -108,7 +108,8 @@ func _particle(id: String, at: Vector2, color: Color) -> Dictionary:
 func _map_with_particles(folder: String, source: String) -> String:
 	var author := Editor.Document.new()
 	_check(author.open(source.path_join(SOURCE)) == OK
-		and author.data.events[0].nodes[0].shot.tracks[7].anchor.point == "river", "名前付き地点を再読込")
+		and author.data.events[0].nodes[0].shot.tracks.any(func(track: Dictionary) -> bool:
+			return track.id == "smoke" and track.get("anchor", {}).get("point") == "river"), "名前付き地点を再読込")
 	change_scene_to_file("res://scenes/editor.tscn")
 	await scene_changed
 	var ed := current_scene

@@ -92,12 +92,19 @@ bool Battle::set_area_burst_repeat(int type, int count, double interval) {
 		return false;
 	}
 	AreaBurstDef &def = types[type].area_burst;
-	if (def.windup <= 0) {
+	if (def.windup <= 0 || def.arc_height > 0) {
 		return false;
 	}
 	def.pulse_count = count;
 	def.pulse_interval = interval;
 	return true;
+}
+
+// 次の刻みの開始前に呼ぶ。残りが0以下なら次の刻みで通常の勝敗順を適用する。
+void Battle::change_deadline(int seconds) {
+	if (winner != -1 || seconds == 0 || seconds < -3600 || seconds > 3600) return;
+	const int limit = std::max(rules.time_limit_ticks, 3600 * rules.tick_rate);
+	deadline_override = std::max(tick + 1, std::min(limit, deadline_ticks() + seconds * rules.tick_rate));
 }
 
 void Battle::begin(uint64_t seed) {
@@ -111,6 +118,7 @@ void Battle::begin(uint64_t seed) {
 	piercings.clear();
 	ricochets.clear();
 	chains.clear();
+	arcs.clear();
 	fields.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
@@ -118,9 +126,12 @@ void Battle::begin(uint64_t seed) {
 	impacts.clear();
 	launches.clear();
 	beams.clear();
+	scripted_casts.clear();
+	defeated_skills_enabled = false;
 	squads.clear();
 	events.clear();
 	tick = 0;
+	deadline_override = -1;
 	winner = -1;
 	for (double &p : prof) {
 		p = 0;
@@ -136,6 +147,9 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	u.id = (int)units.size();
 	u.team = sq.team;
 	u.type = type;
+	u.field_occurrences = {};
+	u.terminal_child_occurrences = {};
+	u.chain_occurrences.clear();
 	u.squad = sq.id;
 	u.summon_source = summon_source;
 	u.pos = fixed ? p : landing(p,t.fly ? 1 : t.mt);
@@ -152,6 +166,92 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	sq.members.push_back(u.id);
 	units.push_back(u);
 	return u.id;
+}
+
+// 本人の番号と部隊を維持し、能力と攻撃だけを次の姿へ切り替える。
+bool Battle::transform_unit(int id, int type) {
+	if (winner != -1 || id < 0 || id >= (int)units.size() || type < 0 || type >= (int)types.size()) {
+		return false;
+	}
+	Unit &u = units[id];
+	if (!u.alive || u.fixed || u.summon_source >= 0 || u.type == type) {
+		return false;
+	}
+	const UnitType &t = types[type];
+	const int mt = t.fly ? 1 : (layer(t.mt) != nullptr ? t.mt : 0);
+	if (mt != u.mt && (!in_map(u.pos) || !walkable(cidx(u.pos), mt))) {
+		return false;
+	}
+	const float health_fraction = u.hp / u.max_hp;
+	u.type = type;
+	u.field_occurrences = {};
+	u.terminal_child_occurrences = {};
+	u.chain_occurrences.clear();
+	u.mt = mt;
+	u.fly = t.fly;
+	u.radius = t.radius;
+	u.max_hp = t.hp;
+	u.hp = u.max_hp * health_fraction;
+	u.cooldown = 0.0f;
+	u.target = -1;
+	u.next_search = tick;
+	u.strike = {};
+	u.volley = {};
+	if (u.area_burst.start_tick >= 0) {
+		u.area_burst = {};
+		pending_area_bursts--;
+	}
+	if (u.summon_start >= 0) {
+		u.summon_start = u.summon_due = u.summon_profile = -1;
+		pending_summons--;
+	}
+	// 弾や設置技の計算は発射元の型を参照する。以前の攻撃へ新しい能力値を混ぜない。
+	auto remove_source = [id](auto &attacks) {
+		attacks.erase(std::remove_if(attacks.begin(), attacks.end(),
+				[id](const auto &attack) { return attack.source == id; }), attacks.end());
+	};
+	remove_source(shots);
+	remove_source(piercings);
+	remove_source(beams);
+	remove_source(ricochets);
+	remove_source(chains);
+	remove_source(fields);
+	projectile_grid_tick = -1;
+	Squad &squad = squads[u.squad];
+	if (squad.leader == id) {
+		squad.path.clear();
+		squad.path_i = 0;
+		squad.path_tick = -1000;
+	}
+	has_fixed_strikes |= t.fixed_strike.duration > 0 && !t.ranged;
+	has_ally_healers |= t.ally_heal_amount > 0;
+	has_projectile_volleys |= t.projectile_volley.count > 0;
+	return true;
+}
+
+// 戦闘開始後の部隊には、現在の地図で足場と効果を設定する。
+int Battle::deploy_reserve(int team, int leader, Vec2 pos, Vec2 facing,
+		const std::vector<int> &troops, int form, bool hold) {
+	if (winner != -1 || team < 0 || team > 1 || leader < 0 || leader >= (int)types.size()
+			|| !std::isfinite(pos.x) || !std::isfinite(pos.y) || !in_map(pos)
+			|| !std::isfinite(facing.x) || !std::isfinite(facing.y)) return -1;
+	for (int type : troops) {
+		if (type < 0 || type >= (int)types.size()) return -1;
+	}
+	const UnitType &def = types[leader];
+	if (!walkable(cidx(pos), def.fly ? 1 : def.mt)) return -1;
+	const int first = (int)units.size();
+	const int squad = add_squad(team, leader, pos, facing);
+	squads[squad].form = form;
+	squads[squad].hold = hold;
+	add_troops(squad, troops);
+	for (int i = first; i < (int)units.size(); ++i) {
+		Unit &unit = units[i];
+		unit.h = hts[cidx(unit.pos)];
+		unit.effects = effects_at(unit.pos, unit.fly);
+	}
+	next.resize(units.size(), -1);
+	return squad;
 }
 
 int Battle::add_squad(int team, int leader_type, Vec2 pos, Vec2 facing) {
@@ -278,6 +378,7 @@ Vec2 Battle::slot_world(const Squad &sq, Vec2 leader_pos, Vec2 slot) const {
 // ---- 命令 ----
 void Battle::order_move(int squad, Vec2 p) {
 	Squad &sq = squads[squad];
+	sq.follow_person = sq.follow_target = -1;
 	sq.manual = true;
 	sq.order = ORDER_MOVE;
 	sq.goal = landing(p,units[sq.leader].mt);
@@ -287,10 +388,41 @@ void Battle::order_move(int squad, Vec2 p) {
 
 void Battle::order_attack(int squad, int target) {
 	Squad &sq = squads[squad];
+	sq.follow_person = sq.follow_target = -1;
 	sq.manual = true;
 	sq.order = ORDER_ATTACK;
 	sq.target_squad = target;
 	sq.path_tick = -1000;
+}
+
+// 指名した本人同士をつなぐ。後任部隊長への対象変更は行わない。
+void Battle::order_follow(int person, int target) {
+	if (winner != -1 || person < 0 || target < 0 || person >= (int)units.size() || target >= (int)units.size()) return;
+	const Unit &actor = units[person];
+	const Unit &guide = units[target];
+	if (!actor.alive || !guide.alive || actor.fixed || guide.fixed || actor.squad == guide.squad) return;
+	Squad &sq = squads[actor.squad];
+	release_squad(sq.id);
+	sq.manual = true;
+	sq.follow_person = person;
+	sq.follow_target = target;
+}
+
+void Battle::stop_follow(int person) {
+	if (person < 0 || person >= (int)units.size()) return;
+	const int squad = units[person].squad;
+	if (squads[squad].follow_person == person) release_squad(squad);
+}
+
+void Battle::release_squad(int squad) {
+	if (squad < 0 || squad >= (int)squads.size()) return;
+	Squad &sq = squads[squad];
+	sq.manual = false;
+	sq.order = ORDER_NONE;
+	sq.target_squad = -1;
+	sq.follow_person = sq.follow_target = -1;
+	sq.path.clear();
+	sq.path_i = 0;
 }
 
 // ---- 地図の下調べ ----
@@ -429,6 +561,8 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 			const Vec2 before=u.pos;
 			update_unit(u, casts);
 			if (u.fly && in_map(u.pos) && walk[cidx(u.pos)]==2 && (u.pos-before).length_sq()<1e-12f) u.pos=landing(u.pos,u.mt);
+		} else if (u.defeat_anchor && (u.volley.active() || !scripted_casts.empty())) {
+			update_defeated_skill(u, casts);
 		}
 	}
 	double t3 = now_us();
@@ -460,12 +594,16 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	if (pending_area_bursts > 0) {
 		advance_area_bursts();
 	}
+	if (!arcs.empty()) {
+		advance_arc_shots();
+	}
 	if (!fields.empty()) {
 		advance_ground_fields();
 	}
-	if (has_ally_healers) {
+	if (has_ally_healers || !scripted_casts.empty()) {
 		resolve_ally_heals(casts);
 	}
+	scripted_casts.clear();
 	double t4 = now_us();
 	prof[0] += t1 - t0;
 	prof[1] += t2 - t1;
@@ -480,30 +618,43 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	}
 	check_end();
 	if (winner != -1) {
-		shots.clear();
-		piercings.clear();
-		ricochets.clear();
-		chains.clear();
-		fields.clear();
-		if (has_projectile_volleys) {
-			for (Unit &u : units) {
-				u.volley = {};
-			}
-		}
-		if (pending_area_bursts > 0) {
-			for (Unit &u : units) {
-				u.area_burst = {};
-			}
-			pending_area_bursts = 0;
-		}
-		if (pending_summons > 0) {
-			for (Unit &u : units) {
-				u.summon_start = u.summon_due = -1;
-			}
-			pending_summons = 0;
-		}
+		clear_pending_actions();
 	} else if (pending_summons > 0) {
 		resolve_summon_waves();
+	}
+}
+
+// 台本の結果も、全滅・時間切れと同じように未完了の攻撃を取り消す。
+void Battle::resolve_battle(int team) {
+	if (winner == -1 && (team == 0 || team == 1)) {
+		winner = team;
+		clear_pending_actions();
+	}
+}
+
+void Battle::clear_pending_actions() {
+	shots.clear();
+	piercings.clear();
+	ricochets.clear();
+	chains.clear();
+	arcs.clear();
+	fields.clear();
+	if (has_projectile_volleys) {
+		for (Unit &u : units) {
+			u.volley = {};
+		}
+	}
+	if (pending_area_bursts > 0) {
+		for (Unit &u : units) {
+			u.area_burst = {};
+		}
+		pending_area_bursts = 0;
+	}
+	if (pending_summons > 0) {
+		for (Unit &u : units) {
+			u.summon_start = u.summon_due = u.summon_profile = -1;
+		}
+		pending_summons = 0;
 	}
 }
 
@@ -630,6 +781,7 @@ void Battle::update_squad(Squad &sq) {
 	if (!units[sq.leader].alive) {
 		promote(sq);
 		if (!sq.alive) {
+			if (sq.follow_target >= 0) release_squad(sq.id);
 			return;
 		}
 	}
@@ -637,6 +789,7 @@ void Battle::update_squad(Squad &sq) {
 	if (leader.fixed) {
 		return;   // 建物の部隊は何もしない
 	}
+	if (sq.follow_target >= 0 && update_follow(sq, leader)) return;
 	// CPU の部隊は、ときどき一番近い敵の部隊を選び直す
 	if (auto_team[sq.team] && !sq.manual && !sq.hold && (tick + sq.id * 7) % 60 == 1) {
 		int best = -1;
@@ -671,6 +824,7 @@ void Battle::update_squad(Squad &sq) {
 				sq.manual = false;
 			}
 			sq.path.clear();
+			sq.path_i = 0;
 			return;
 		}
 		Vec2 tgt = units[squads[sq.target_squad].leader].pos;
@@ -683,6 +837,31 @@ void Battle::update_squad(Squad &sq) {
 			make_path(sq, leader);
 		}
 	}
+}
+
+// 相手の近くでは待ち、十分に進んだときだけ既存の経路探索をやり直す。
+bool Battle::update_follow(Squad &sq, const Unit &leader) {
+	const Unit &guide = units[sq.follow_target];
+	if (!units[sq.follow_person].alive || !guide.alive) {
+		release_squad(sq.id);
+		return false;
+	}
+	const Vec2 offset = guide.pos - leader.pos;
+	const float distance = offset.length();
+	if (distance <= 1.8f) {
+		sq.order = ORDER_NONE;
+		sq.path.clear();
+		sq.path_i = 0;
+		return true;
+	}
+	if (sq.order == ORDER_MOVE && sq.path_tick >= 0 && tick - sq.path_tick < 8) return true;
+	const Vec2 goal = landing(guide.pos - offset * (1.4f / distance), leader.mt);
+	if (sq.order != ORDER_MOVE || sq.path_tick < 0 || sq.goal.distance_to(goal) >= 0.8f) {
+		sq.order = ORDER_MOVE;
+		sq.goal = goal;
+		make_path(sq, leader);
+	}
+	return true;
 }
 
 void Battle::promote(Squad &sq) {
@@ -755,30 +934,41 @@ static int ground_field_ticks(double seconds, int rate) {
 }
 
 // 弾種を選んだあと、単発も連射中の一発も同じ飛び道具を作る。
-void Battle::launch_projectile(const Unit &source, const Unit &target, const UnitType &type) {
+void Battle::launch_projectile(const Unit &source, int target, const UnitType &type, int profile, double angle) {
+	Vec2 launch_facing = source.facing;
 	ProjectileLaunchKind kind;
 	if (type.homing.speed > 0) {
-		shots.push_back({source.id, target.id, tick, source.pos, type.homing.distance});
+		shots.push_back({source.id, target, tick, source.pos, type.homing.distance, -1, -1, -1, 1, profile});
 		kind = ProjectileLaunchKind::homing;
 	} else if (type.piercing.speed > 0 || type.ricochet.speed > 0) {
 		Vec2 direction = source.facing.normalized();
 		if (direction.length_sq() == 0.0f) {
 			direction = {1, 0};
 		}
+		if (angle != 0) {
+			const double c = std::cos(angle), s = std::sin(angle);
+			direction = {float(direction.x * c - direction.y * s), float(direction.x * s + direction.y * c)};
+			launch_facing = direction;
+		}
 		if (type.piercing.speed > 0) {
-			piercings.push_back({source.id, tick, source.pos, direction});
+			PiercingShot shot{source.id, tick, source.pos, direction, 0, 0, {}, profile, nullptr};
+			if (type.piercing.rehit_distance > 0) {
+				shot.cast_profile = profile < 0 ? source.type : profile;
+				shot.hit_distances = std::make_unique<std::array<double, PIERCING_SHOT_MAX_HITS>>();
+			}
+			piercings.push_back(std::move(shot));
 			kind = ProjectileLaunchKind::piercing;
 		} else {
 			ricochets.push_back({source.id, tick, type.ricochet.max_bounces, source.pos.x, source.pos.y,
-					type.ricochet.distance, direction});
+					type.ricochet.distance, direction, profile});
 			kind = ProjectileLaunchKind::ricochet;
 		}
 	} else {
-		chains.push_back({source.id, target.id, tick, 0, source.pos, type.chain.distance});
+		chains.push_back({source.id, target, tick, 0, source.pos, type.chain.distance, {}, profile});
 		kind = ProjectileLaunchKind::chain;
 	}
 	if (type.projectile_muzzle || type.record_projectile_launch) {
-		launches.push_back({source.id, kind, source.pos, source.facing});
+		launches.push_back({source.id, kind, source.pos, launch_facing, profile});
 	}
 }
 
@@ -803,16 +993,37 @@ void Battle::advance_projectile_volley(Unit &source, const UnitType &type) {
 	ProjectileVolley &volley = source.volley;
 	const ProjectileVolleyDef &def = type.projectile_volley;
 	while (volley.remaining > 0 && tick >= volley.next_shot) {
-		const Unit &target = units[volley.target];
-		if (source.fixed || !target.alive || target.team == source.team || !can_attack(source, target)) {
+		const Unit *target = volley.point_aim ? nullptr : &units[volley.target];
+		const bool in_reach = target ? target->alive && target->team != source.team && can_attack(source, *target, 0, false, volley.cast_profile)
+				: can_aim_at(source, volley.point, volley.cast_profile);
+		if (source.fixed || !in_reach) {
 			finish_projectile_volley(source, type);
 			return;
 		}
-		const Vec2 direction = target.pos - source.pos;
+		const Vec2 direction = (target ? target->pos : volley.point) - source.pos;
 		if (direction.length_sq() > 0.0f) {
 			source.facing = direction.normalized();
 		}
-		launch_projectile(source, target, type);
+		// 弾の向きだけを照準の両側へ振る。使用者の向きと射程判定は照準を使う。
+		const int shot = def.count - volley.remaining;
+		double arc = 0;
+		if (def.fan_random) {
+			arc = double(rng.randf()) - 0.5;
+		} else if (def.count > 1) {
+			arc = double(shot) / (def.count - 1) - 0.5;
+		}
+		const double angle = arc * def.fan_degrees * (3.14159265358979323846 / 180.0);
+		launch_projectile(source, volley.target, type, volley.cast_profile, angle);
+		// 時間差では初弾の後、一斉射では全弾が同じ発射点から出た後に動かす。
+		const bool step_after_shot = def.interval == 0 ? volley.remaining == 1 : shot == 0;
+		if (step_after_shot && def.launch_step != 0 && source.alive && direction.length_sq() > 0) {
+			const float clearance = target ? source.radius + target->radius : 0;
+			const float travel = std::min(def.launch_step, std::max(0.0f, direction.length() - clearance));
+			const Vec2 goal = source.pos + source.facing * travel;
+			if (lunge_path_open(source, goal) && walk[cidx(goal)] != 2) {
+				source.pos = goal;
+			}
+		}
 		if (--volley.remaining == 0) {
 			finish_projectile_volley(source, type);
 			return;
@@ -823,29 +1034,178 @@ void Battle::advance_projectile_volley(Unit &source, const UnitType &type) {
 	}
 }
 
+// 予約は次の刻みだけに効く。同じ本人へ複数来たときは台本の先頭を使う。
+void Battle::queue_person_skill(int caster, int target, int profile) {
+	if (winner != -1 || caster < 0 || target < 0 ||
+			caster >= (int)units.size() || target >= (int)units.size() || profile < -1 || profile >= (int)types.size() ||
+			!units[caster].alive || units[caster].fixed || !units[target].alive) return;
+	if (!scripted_cast(caster)) scripted_casts.push_back({caster, target, {}, profile});
+}
+
+void Battle::queue_person_skill_at(int caster, Vec2 point, int profile) {
+	if (winner != -1 || caster < 0 || caster >= (int)units.size() || !in_map(point) || profile < -1 || profile >= (int)types.size() ||
+			!units[caster].alive || units[caster].fixed || scripted_cast(caster)) return;
+	scripted_casts.push_back({caster, -1, point, profile});
+}
+
+// その戦場で倒れた本人だけ。戦場切替で以前の地点を失効させる。
+void Battle::queue_defeated_skill(int caster, int target, Vec2 point, int profile) {
+	if (!defeated_skills_enabled || winner != -1 || caster < 0 || caster >= (int)units.size() ||
+			target < -1 || target >= (int)units.size() || profile < -1 || profile >= (int)types.size() ||
+			!units[caster].defeat_anchor || units[caster].alive || !in_map(units[caster].pos) ||
+			(target < 0 && !in_map(point)) || scripted_cast(caster)) return;
+	scripted_casts.push_back({caster, target, point, profile});
+}
+
+const Battle::ScriptedCast *Battle::scripted_cast(int caster) const {
+	for (const ScriptedCast &order : scripted_casts) {
+		if (order.caster == caster) return &order;
+	}
+	return nullptr;
+}
+
+// 通常の照準と台本の照準で、溜めから命中へ進む処理を共有する。
+// 各弾や溜めに今回使う技を残す。術者の兵種は変更しない。
+void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int profile) {
+	const UnitType &t = types[profile < 0 ? u.type : profile];
+	if (t.fixed_strike.duration > 0 && !t.ranged) {
+		u.strike = {};
+		u.strike.start_tick = tick;
+		u.strike.target = target->id;
+		u.strike.point = point;
+		u.strike.cast_profile = profile;
+		has_fixed_strikes = true;
+		if (lunge > 0) {
+			u.strike.lunge = true;
+			u.strike.lunge_origin = u.pos;
+			const float gap = std::max(0.0f, (point - u.pos).length() - u.radius - target->radius);
+			u.strike.lunge_offset = u.facing * std::min(lunge, gap);
+		}
+	} else if (t.homing.speed > 0 || t.piercing.speed > 0 || t.ricochet.speed > 0 || t.chain.speed > 0) {
+		const ProjectileVolleyDef &volley = t.projectile_volley;
+		if (volley.count > 0) {
+			const int first = tick + projectile_volley_ticks(volley.windup, rules.tick_rate);
+			has_projectile_volleys = true;
+			u.volley = {target ? target->id : -1, tick, first, volley.count, -1, target ? Vec2{} : point, !target, profile};
+			advance_projectile_volley(u, t);
+			return;
+		}
+		launch_projectile(u, target ? target->id : -1, t, profile);
+	} else if (t.instant_beam.width > 0) {
+		launch_instant_beam(u, t, profile);
+	} else if (t.area_burst.windup > 0) {
+		// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
+		const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
+		if (t.area_burst.arc_height > 0) {
+			// 垂直落下は発動時に確定した着弾点の真上に現れる。
+			const Vec2 origin = t.area_burst.arc_drop ? point : u.pos;
+			arcs.push_back({u.id, profile < 0 ? u.type : profile, tick, tick + delay, origin, point,
+				hts[cidx(origin)], hts[cidx(point)]});
+		} else {
+			u.area_burst = {tick, tick + delay, point, t.area_burst.radius, 0, profile};
+			pending_area_bursts++;
+		}
+	} else if (t.ground_field.duration > 0) {
+		const int expiry = tick + ground_field_ticks(t.ground_field.duration, rules.tick_rate);
+		const int cast_type = t.ground_field.is_orbiting() && profile < 0 ? u.type : profile;
+		fields.push_back({u.id, tick, expiry, tick, 0, point, t.ground_field,
+				GROUND_FIELD_SOURCE_EFFECT, false, false, -1, -1, 1, cast_type});
+	} else if (t.summon_wave.unit_type >= 0 && u.summon_source < 0) {
+		if (u.summon_alive >= t.summon_wave.alive_cap) {
+			return;
+		}
+		const int delay = std::max(1, (int)std::ceil(t.summon_wave.windup * rules.tick_rate - 1e-7));
+		u.summon_start = tick;
+		u.summon_profile = profile;
+		u.summon_due = tick + delay;
+		pending_summons++;
+	} else {
+		attack(u, *target, false, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
+	}
+	u.cooldown = t.cooldown * u.m_cooldown;
+}
+
+// 戦闘不能の本人には、命令で新しく始めた技だけを進める。
+void Battle::update_defeated_skill(Unit &source, const SkillCastGate &casts) {
+	if (source.volley.active()) {
+		if (source.volley.recovery_end < 0) {
+			const int profile = source.volley.cast_profile;
+			advance_projectile_volley(source, types[profile < 0 ? source.type : profile]);
+			return;
+		}
+		if (tick < source.volley.recovery_end) return;
+		source.volley = {};
+	}
+	const ScriptedCast *order = scripted_cast(source.id);
+	if (!order || source.area_burst.start_tick >= 0 || source.summon_start >= 0) return;
+	const UnitType &type = types[order->profile < 0 ? source.type : order->profile];
+	const bool projectile = type.homing.speed > 0 || type.piercing.speed > 0 ||
+			type.ricochet.speed > 0 || type.chain.speed > 0;
+	const bool summon = type.summon_wave.unit_type >= 0;
+	if (type.ally_heal_amount > 0 || type.ground_field.is_orbiting() || (!type.ranged && type.fixed_strike.duration > 0) ||
+			(!projectile && !summon && type.instant_beam.width <= 0 &&
+			 type.area_burst.windup <= 0 && type.ground_field.duration <= 0)) return;
+	Unit *target = order->target < 0 ? nullptr : &units[order->target];
+	const Vec2 point = target ? target->pos : order->point;
+	const bool in_reach = target ? target->alive && target->team != source.team &&
+			can_attack(source, *target, 0, false, order->profile)
+			: can_aim_at(source, point, order->profile) || (summon && (point - source.pos).length_sq() == 0);
+	if (!in_reach || !casts.permits(source, target, tick, order->profile)) return;
+	const Vec2 delta = point - source.pos;
+	if (delta.length_sq() > 0) source.facing = delta.normalized();
+	start_attack(source, target, point, 0, order->profile);
+}
+
 // ---- 1体ぶんの行動 ----
 void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
-	if (u.volley.target >= 0) {
-		if (u.volley.recovery_end < 0) {
-			advance_projectile_volley(u, t);
-			return;
-		}
-		if (tick < u.volley.recovery_end) {
+	if (u.volley.active()) {
+		const UnitType &cast_type = types[u.volley.cast_profile < 0 ? u.type : u.volley.cast_profile];
+		if (u.volley.recovery_end < 0 || tick < u.volley.recovery_end) {
+			const ProjectileVolleyDef &def = cast_type.projectile_volley;
+			const bool winding_up = u.volley.remaining == def.count && tick < u.volley.next_shot;
+			if (u.volley.recovery_end < 0) {
+				advance_projectile_volley(u, cast_type);
+			}
+			// 最終弾または中断で硬直に入った刻みから、硬直中の移動率を使う。
+			const float phase_percent = u.volley.recovery_end >= 0 ? def.recovery_move_percent
+					: winding_up ? def.windup_move_percent : -1.0f;
+			const float percent = phase_percent >= 0.0f ? phase_percent : def.move_percent;
+			Squad &sq = squads[u.squad];
+			if (percent > 0 && !u.fixed && sq.order == ORDER_MOVE) {
+				const Vec2 aim = u.facing;
+				move_in_formation(u, sq, percent / 100.0f);
+				u.facing = aim;
+			}
 			return;
 		}
 		u.volley = {};
 	}
 	if (u.strike.start_tick >= 0 && u.strike.lunge) {
-		advance_lunge(u, t.fixed_strike);
+		advance_lunge(u, types[u.strike.cast_profile < 0 ? u.type : u.strike.cast_profile].fixed_strike);
 	}
 	if (u.fixed || u.strike.start_tick >= 0 || u.area_burst.start_tick >= 0 || u.summon_start >= 0) {
 		return;
 	}
 	Squad &sq = squads[u.squad];
-	bool is_leader = sq.leader == u.id;
 	const float lunge = u.fly || t.ranged ? 0.0f : t.fixed_strike.lunge_distance;
+	const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(u.id);
+	if (order) {
+		const UnitType &chosen = types[order->profile < 0 ? u.type : order->profile];
+		if (chosen.ally_heal_amount > 0) return;  // 回復の段階で指定した相手を扱う。
+		Unit *target = order->target < 0 ? nullptr : &units[order->target];
+		const Vec2 point = target ? target->pos : order->point;
+		const float step = u.fly || chosen.ranged ? 0.0f : chosen.fixed_strike.lunge_distance;
+		const bool in_reach = target ? target->alive && target->team != u.team &&
+				can_attack(u, *target, step, false, order->profile) : can_aim_at(u, point, order->profile);
+		if (u.cooldown <= 0 && in_reach && casts.permits(u, target, tick, order->profile)) {
+			const Vec2 delta = point - u.pos;
+			if (delta.length_sq() > 0) u.facing = delta.normalized();
+			start_attack(u, target, point, step, order->profile);
+		}
+		return;
+	}
 	int tgt = t.ally_heal_amount > 0 ? -1 : u.target;
 	if (tgt >= 0 && !units[tgt].alive) {
 		tgt = -1;
@@ -865,7 +1225,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	if (tgt >= 0) {
 		Unit &o = units[tgt];
 		if (can_attack(u, o, lunge)) {
-			if (u.cooldown <= 0.0f && !casts.permits(u, o, tick)) {
+			if (u.cooldown <= 0.0f && !casts.permits(u, &o, tick)) {
 				return;
 			}
 			Vec2 d = o.pos - u.pos;
@@ -873,52 +1233,12 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 				u.facing = d.normalized();
 			}
 			if (u.cooldown <= 0.0f) {
-				if (t.fixed_strike.duration > 0 && !t.ranged) {
-					u.strike = {};
-					u.strike.start_tick = tick;
-					u.strike.target = o.id;
-					u.strike.point = o.pos;
-					if (lunge > 0) {
-						u.strike.lunge = true;
-						u.strike.lunge_origin = u.pos;
-						const float gap = std::max(0.0f, d.length() - u.radius - o.radius);
-						u.strike.lunge_offset = u.facing * std::min(lunge, gap);
-					}
-				} else if (t.homing.speed > 0 || t.piercing.speed > 0 || t.ricochet.speed > 0 || t.chain.speed > 0) {
-					const ProjectileVolleyDef &volley = t.projectile_volley;
-					if (volley.count > 0) {
-						const int first = tick + projectile_volley_ticks(volley.windup, rules.tick_rate);
-						u.volley = {o.id, tick, first, volley.count, -1};
-						advance_projectile_volley(u, t);
-						return;
-					}
-					launch_projectile(u, o, t);
-				} else if (t.instant_beam.width > 0) {
-					launch_instant_beam(u, t);
-				} else if (t.area_burst.windup > 0) {
-					// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
-					const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
-					u.area_burst = { tick, tick + delay, o.pos, t.area_burst.radius };
-					pending_area_bursts++;
-				} else if (t.ground_field.duration > 0) {
-					const int expiry = tick + ground_field_ticks(t.ground_field.duration, rules.tick_rate);
-					fields.push_back({u.id, tick, expiry, tick, 0, o.pos, t.ground_field});
-				} else if (t.summon_wave.unit_type >= 0 && u.summon_source < 0) {
-					if (u.summon_alive >= t.summon_wave.alive_cap) {
-						return;
-					}
-					const int delay = std::max(1, (int)std::ceil(t.summon_wave.windup * rules.tick_rate - 1e-7));
-					u.summon_start = tick;
-					u.summon_due = tick + delay;
-					pending_summons++;
-				} else {
-					attack(u, o);
-				}
-				u.cooldown = t.cooldown * u.m_cooldown;
+				start_attack(u, &o, o.pos, lunge);
 			}
 			return;
 		}
-		if (!t.ranged) {
+		// 追従中は射程外の別の敵へ部隊を引っぱらない。
+		if (!t.ranged && sq.follow_target < 0) {
 			if (u.fly || std::abs(u.h - o.h) <= rules.melee_max_height_diff) {
 				move_to(u, o.pos, 1.0f);
 				return;
@@ -932,7 +1252,12 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 			}
 		}
 	}
-	if (is_leader) {
+	move_in_formation(u, sq, 1.0f);
+}
+
+// 連射中も、部隊の道順・隊形・地面の通行判定を通常の移動と共用する。
+void Battle::move_in_formation(Unit &u, Squad &sq, float mult) {
+	if (sq.leader == u.id) {
 		if (sq.order == ORDER_NONE) {
 			return;
 		}
@@ -940,7 +1265,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		if (u.pos.distance_to(g) > 0.3f) {
 			Vec2 dir = (g - u.pos).normalized();
 			sq.facing = (sq.facing * 0.9f + dir * 0.1f).normalized();
-			move_to(u, g, 0.85f);
+			move_to(u, g, 0.85f * mult);
 		} else if (sq.order == ORDER_MOVE && sq.path_i >= (int)sq.path.size()) {
 			sq.order = ORDER_NONE;
 		}
@@ -949,7 +1274,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		Vec2 slot_pos = slot_world(sq, leader.pos, u.slot);
 		float d = u.pos.distance_to(slot_pos);
 		if (d > 0.25f) {
-			move_to(u, slot_pos, d < 3.0f ? 1.0f : 1.25f);
+			move_to(u, slot_pos, (d < 3.0f ? 1.0f : 1.25f) * mult);
 		}
 	}
 }
@@ -1010,8 +1335,8 @@ void Battle::advance_lunge(Unit &u, const FixedStrike &def) {
 }
 
 void Battle::resolve_fixed_strike(Unit &u) {
-	const FixedStrike &def = types[u.type].fixed_strike;
 	StrikeState &strike = u.strike;
+	const FixedStrike &def = types[strike.cast_profile < 0 ? u.type : strike.cast_profile].fixed_strike;
 	const int elapsed = tick - strike.start_tick;
 	// Even a hit window shorter than a simulation tick gets one tick to connect.
 	const int first = strike.lunge ? (int)std::ceil(def.lunge_hit_start * rules.tick_rate - 1e-7)
@@ -1025,9 +1350,9 @@ void Battle::resolve_fixed_strike(Unit &u) {
 		Unit &target = units[strike.target];
 		const float radius = def.radius + target.radius;
 		if (target.alive && target.team != u.team &&
-				(target.pos - strike.point).length_sq() <= radius * radius && can_attack(u, target, 0.0f, strike.lunge)) {
+				(target.pos - strike.point).length_sq() <= radius * radius && can_attack(u, target, 0.0f, strike.lunge, strike.cast_profile)) {
 			strike.hit = true;
-			attack(u, target);
+			attack(u, target, false, 1, 0, GROUND_FIELD_SOURCE_EFFECT, strike.cast_profile);
 		}
 	}
 	if (elapsed >= std::max(last, (int)std::ceil(def.duration * rules.tick_rate))) {
@@ -1050,9 +1375,32 @@ static Flight fly_toward(Vec2 &pos, float &left, const Unit &target, float reque
 	return left > 0.0f ? Flight::moving : Flight::expired;
 }
 
+// 発射からの秒数で丸める。端数を含む周期を整数刻みに固定しない。
+static bool flight_interval_elapsed(int age, double period) {
+	return std::floor((age + 1e-7) / period) > std::floor((age - 1 + 1e-7) / period);
+}
+
 // 発射順で動かし、相手の移動が済んだ位置まで追う。消えた相手を選び直さない。
+// 指定技を初めて使った人材にだけ、その技専用の派生順を持たせる。
+static CastProfileCursor &profile_cursor(Unit &source, int profile) {
+	for (auto &entry : source.cast_cursors) {
+		if (entry.profile == profile) return entry;
+	}
+	source.cast_cursors.push_back({profile, {}, {}, {}});
+	return source.cast_cursors.back();
+}
+
 void Battle::advance_homing_shots() {
 	size_t kept = 0;
+	int child_count = -1;
+	const auto count_children = [&]() {
+		if (child_count < 0) {
+			child_count = (int)std::count_if(shots.begin(), shots.end(), [](const HomingShot &entry) {
+				return entry.child_type >= 0;
+			});
+		}
+	};
+	std::vector<HomingShot> children;
 	std::vector<int> victims;
 	for (HomingShot shot : shots) {
 		Unit &source = units[shot.source];
@@ -1061,30 +1409,176 @@ void Battle::advance_homing_shots() {
 			continue;
 		}
 		if (shot.launched != tick) {
-			const UnitType &type = types[source.type];
-			const HomingDef &def = type.homing;
+			const bool child = shot.child_type >= 0;
+			const int type_index = child ? shot.child_type : (shot.cast_profile < 0 ? source.type : shot.cast_profile);
+			const UnitType &type = types[type_index];
+			const HomingChildOption *option = child ? type.child_option(shot.child_slot) : nullptr;
+			const HomingChainOption *chain = shot.chain_option >= 0 ? &type.chain_options[shot.chain_option] : nullptr;
+			const HomingDef &def = chain ? chain->homing : (option ? option->homing : (child ? type.homing_child : type.homing));
 			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
+			const Vec2 landing = target.pos;
+			if (child) {
+				const float child_power = chain ? shot.chain_scale : type.child_power(shot.child_slot);
+				const int effect = chain ? chain->effect : (option ? option->effect : type.homing_child_effect);
+				if (result == Flight::hit) {
+					const int flags = HIT_HOMING_CHILD | ((shot.child_slot + 1) << HOMING_CHILD_SLOT_SHIFT)
+							| ((shot.chain_option + 1) << HOMING_CHAIN_SLOT_SHIFT);
+					attack(source, target, true, child_power, flags, effect, shot.cast_profile);
+					if (def.impact_radius > 0) {
+						area_victims(source, landing, def.impact_radius, target.id, victims);
+						const float factor = child_power * def.impact_factor;
+						const float power = std::max(1.0f, type.atk * source.m_atk * factor);
+						impacts.push_back({landing, def.impact_radius, power, -1, true});
+						for (int id : victims) {
+							attack(source, units[id], true, factor, HIT_SECONDARY | flags, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+						}
+					}
+				}
+				const int profile = chain ? chain->next_profile :
+						(option ? option->next_profile : type.homing_child_next_profile);
+				if (profile >= 0) {
+					count_children();
+					const int channel = result == Flight::hit ? 0 : (result == Flight::expired ? 1 : 2);
+					emit_homing_chain(shot.source, shot.child_type, shot.target, channel == 0 ? landing : shot.pos,
+							profile, channel, tick - shot.launched, child_power, child_count, children, victims, shot.cast_profile);
+				}
+				if (result == Flight::moving) shots[kept++] = shot;
+				continue;  // 子弾は親の派生を繰り返さない。
+			}
+			const int channel = result == Flight::hit ? 0 : (result == Flight::expired ? 1 : 2);
+			const bool mixed = !type.mixed_homing[channel].order.empty();
+			const int options = (int)type.homing_child_options.size();
+			const double child_period = type.homing_child_interval * rules.tick_rate;
+			const int age = tick - shot.launched;
+			if (!mixed && result == Flight::moving && (options > 0 || type.homing_child.speed > 0)
+					&& flight_interval_elapsed(age, child_period)) {
+				count_children();
+				if (child_count < HOMING_CHILD_LIMIT) {
+					int first = -1;
+					int last = -1;
+					if (options > 0) {
+						if (type.homing_child_mode == CHILD_TOGETHER) {
+							first = 0;
+							last = options - 1;
+						} else {
+							const int occurrence = (int)std::floor((age + 1e-7) / child_period) - 1;
+							first = type.homing_child_mode == CHILD_RANDOM
+									? (int)((uint64_t(rng.next_u32()) * options) >> 32) : occurrence % options;
+							last = first;
+						}
+					}
+					// 同時発射を一部だけ出さない。全候補を置ける枠がある場合だけ実行する。
+					if (last - first + 1 <= HOMING_CHILD_LIMIT - child_count) {
+						for (int slot = first; slot <= last; ++slot) {
+							const HomingDef &next = slot < 0 ? type.homing_child : type.homing_child_options[slot].homing;
+							children.push_back({shot.source, shot.target, tick, shot.pos, next.distance, type_index, slot, -1, 1, shot.cast_profile});
+							++child_count;
+						}
+					}
+				}
+			}
 			if (result == Flight::hit) {
-				const Vec2 landing = target.pos;
-				attack(source, target, true);
-				if (type.impact_field.radius > 0) {
+				attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+			}
+			const GroundFieldGroup &group = type.field_groups[channel];
+			if (!mixed && !group.options.empty()) {
+				const double period = std::max(1.0, group.time * rules.tick_rate);
+				if (channel != 2 || flight_interval_elapsed(age, period)) {
+					const int count = (int)group.options.size();
+					const uint32_t occurrence = channel == 2 ? (uint32_t)std::floor((age + 1e-7) / period) - 1 :
+							(shot.cast_profile < 0 ? source.field_occurrences : profile_cursor(source, shot.cast_profile).fields)[channel]++;
+					const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
+						return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
+					});
+					const int needed = group.mode == CHILD_TOGETHER ? count : 1;
+					if (needed <= IMPACT_FIELD_LIMIT - reserved) {
+						const int first = group.mode == CHILD_TOGETHER ? 0 : (group.mode == CHILD_RANDOM
+								? (int)((uint64_t(rng.next_u32()) * count) >> 32) : (int)(occurrence % count));
+						const int start = tick + (channel != 2 && group.time > 0
+								? ground_field_ticks(group.time, rules.tick_rate) : 0);
+						const Vec2 center = channel == 0 ? landing : shot.pos;
+						for (int slot = first; slot < first + needed; ++slot) {
+							const GroundFieldOption &option = group.options[slot];
+							const int expiry = start + ground_field_ticks(option.def.duration, rules.tick_rate);
+							fields.push_back({source.id, start, expiry, start, 0, center, option.def,
+									option.effect, channel == 1, channel == 2, slot, -1, 1, shot.cast_profile});
+						}
+					}
+				}
+			} else if (!mixed) {
+				const bool range_end = result == Flight::expired && type.range_end_field.radius > 0;
+				const bool legacy_trigger = type.impact_field_on_range_end ? result == Flight::expired : result == Flight::hit;
+				bool in_flight = false;
+				if (result == Flight::moving && type.flight_field.radius > 0) {
+					const double period = type.flight_field_interval * rules.tick_rate;
+					const int age = tick - shot.launched;
+					in_flight = flight_interval_elapsed(age, period);
+				}
+				const GroundFieldDef &field = in_flight ? type.flight_field :
+						(range_end ? type.range_end_field : type.impact_field);
+				if ((in_flight || range_end || legacy_trigger) && field.radius > 0) {
 					const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
 						return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
 					});
 					if (reserved < IMPACT_FIELD_LIMIT) {
-						const int delay = type.impact_field_delay > 0 ? ground_field_ticks(type.impact_field_delay, rules.tick_rate) : 0;
+						const double wait = in_flight ? 0 : (range_end ? type.range_end_field_delay : type.impact_field_delay);
+						const int delay = wait > 0 ? ground_field_ticks(wait, rules.tick_rate) : 0;
 						const int start = tick + delay;
-						const int expiry = start + ground_field_ticks(type.impact_field.duration, rules.tick_rate);
-						fields.push_back({source.id, start, expiry, start, 0, landing,
-								type.impact_field, type.impact_field_effect});
+						const int expiry = start + ground_field_ticks(field.duration, rules.tick_rate);
+						const Vec2 center = result == Flight::hit ? landing : shot.pos;
+						const int effect = in_flight ? type.flight_field_effect :
+								(range_end ? type.range_end_field_effect : type.impact_field_effect);
+						fields.push_back({source.id, start, expiry, start, 0, center, field, effect, range_end, in_flight, -1, -1, 1, shot.cast_profile});
 					}
 				}
-				if (def.impact_radius > 0) {
-					area_victims(source, landing, def.impact_radius, target.id, victims);
-					const float power = std::max(1.0f, types[source.type].atk * source.m_atk * def.impact_factor);
-					impacts.push_back({landing, def.impact_radius, power, -1, true});
-					for (int id : victims) {
-						attack(source, units[id], true, def.impact_factor, HIT_SECONDARY);
+			}
+			if (result == Flight::hit && def.impact_radius > 0) {
+				area_victims(source, landing, def.impact_radius, target.id, victims);
+				const float power = std::max(1.0f, type.atk * source.m_atk * def.impact_factor);
+				impacts.push_back({landing, def.impact_radius, power, -1, true});
+				for (int id : victims) {
+					attack(source, units[id], true, def.impact_factor, HIT_SECONDARY, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+				}
+			}
+			if (mixed) {
+				if (channel != 2 || flight_interval_elapsed(age, std::max(1.0, type.mixed_homing[channel].interval * rules.tick_rate))) {
+					count_children();
+					emit_mixed_homing(shot, channel == 0 ? landing : shot.pos, channel, age, child_count, children, victims);
+				}
+			} else if (channel < 2 && !type.terminal_children[channel].options.empty()) {
+				const TerminalHomingChildren &group = type.terminal_children[channel];
+				const int count = (int)group.options.size();
+				const int needed = group.mode == CHILD_TOGETHER ? count : 1;
+				const uint32_t occurrence = group.mode == CHILD_ORDERED ? (shot.cast_profile < 0 ? source.terminal_child_occurrences :
+						profile_cursor(source, shot.cast_profile).terminals)[channel]++ : 0;
+				count_children();
+				if (needed <= HOMING_CHILD_LIMIT - child_count) {
+					const int first = group.mode == CHILD_TOGETHER ? 0 : (group.mode == CHILD_RANDOM
+							? (int)((uint64_t(rng.next_u32()) * count) >> 32) : (int)(occurrence % count));
+					const Vec2 center = channel == 0 ? landing : shot.pos;
+					const float target_gap = std::max(0.0f, center.distance_to(target.pos) - target.radius);
+					float fallback_range = 0;
+					for (int slot = first; slot < first + needed; ++slot) {
+						const float distance = group.options[slot].homing.distance;
+						if (!target.alive || target_gap > distance) fallback_range = std::max(fallback_range, distance);
+					}
+					std::pair<float, int> fallback{std::numeric_limits<float>::infinity(), -1};
+					if (fallback_range > 0) {
+						area_victims(source, center, fallback_range, target.id, victims);
+						for (int id : victims) {
+							const Unit &other = units[id];
+							const float gap = std::max(0.0f, center.distance_to(other.pos) - other.radius);
+							fallback = std::min(fallback, {gap, id});
+						}
+					}
+					for (int slot = first; slot < first + needed; ++slot) {
+						const HomingDef &next = group.options[slot].homing;
+						int aim = target.alive && target_gap <= next.distance ? target.id : -1;
+						if (aim < 0 && fallback.first <= next.distance) aim = fallback.second;
+						if (aim < 0) continue;
+						const int encoded = (channel + 1) * HOMING_CHILD_OPTIONS + slot;
+						children.push_back({source.id, aim, tick, center, next.distance, type_index, encoded, -1, 1, shot.cast_profile});
+						++child_count;
 					}
 				}
 			}
@@ -1095,6 +1589,203 @@ void Battle::advance_homing_shots() {
 		shots[kept++] = shot;
 	}
 	shots.resize(kept);
+	shots.insert(shots.end(), children.begin(), children.end());
+}
+
+bool UnitType::has_ground_expiry() const {
+	if (ground_field.next_profile >= 0 || impact_field.next_profile >= 0 ||
+			range_end_field.next_profile >= 0 || flight_field.next_profile >= 0) return true;
+	for (const auto &group : field_groups) {
+		for (const auto &option : group.options) if (option.def.next_profile >= 0) return true;
+	}
+	for (const auto &option : chain_options) if (option.field.next_profile >= 0) return true;
+	return false;
+}
+
+bool UnitType::valid_homing_chain() const {
+	if (chain_profiles.size() > HOMING_CHAIN_PROFILE_LIMIT || chain_options.size() > HOMING_CHAIN_OPTION_LIMIT) return false;
+	const auto known = [&](int id) { return id == -1 || (id >= 0 && id < (int)chain_profiles.size()); };
+	if (!known(homing_child_next_profile) || !known(ground_field.next_profile) ||
+			!known(impact_field.next_profile) || !known(range_end_field.next_profile) || !known(flight_field.next_profile)) return false;
+	for (const auto &group : field_groups) {
+		for (const auto &option : group.options) if (!known(option.def.next_profile)) return false;
+	}
+	for (const auto &option : homing_child_options) if (!known(option.next_profile)) return false;
+	for (const auto &group : terminal_children) {
+		for (const auto &option : group.options) if (!known(option.next_profile)) return false;
+	}
+	std::array<int, HOMING_CHAIN_PROFILE_LIMIT> depth{};
+	std::array<bool, HOMING_CHAIN_OPTION_LIMIT> seen{};
+	for (int profile = 0; profile < (int)chain_profiles.size(); ++profile) {
+		const auto &channels = chain_profiles[profile].groups;
+		bool has_group = false;
+		for (int channel = 0; channel < 3; ++channel) {
+			if (channels[channel].size() > 2) return false;
+			for (const auto &group : channels[channel]) {
+				has_group = true;
+				if (group.options.empty() || group.options.size() > HOMING_CHILD_OPTIONS ||
+						group.mode < CHILD_ORDERED || group.mode > CHILD_TOGETHER ||
+						!(channel == 2 ? group.interval >= 0.1 && group.interval <= 10 : group.interval == 0)) return false;
+				for (int index : group.options) {
+					if (index < 0 || index >= (int)chain_options.size() || seen[index]) return false;
+					seen[index] = true;
+					const auto &option = chain_options[index];
+					const int next = option.homing.speed > 0 ? option.next_profile : option.field.next_profile;
+					if (next < -1 || next >= profile ||
+							!(option.delay >= 0 && option.delay <= 10 && (channel != 2 || option.delay == 0))) return false;
+					if (option.homing.speed > 0) {
+						if (!(option.power >= 0.05f && option.power <= 2 && option.homing.speed >= 0.1f && option.homing.speed <= 120
+								&& option.homing.distance >= 0.1f && option.homing.distance <= 120 && option.field.radius == 0
+								&& (option.homing.impact_radius == 0 || (option.homing.impact_radius >= 0.05f
+								&& option.homing.impact_radius <= 8 && option.homing.impact_factor >= 0.01f
+								&& option.homing.impact_factor <= 2)))) return false;
+					} else if (!(option.field.radius >= 0.25f && option.field.radius <= 8 && option.field.duration >= 0.1
+							&& option.field.duration <= 20 && option.field.interval >= 0.1 && option.field.interval <= 5
+							&& option.field.interval <= option.field.duration && option.field.atk_factor >= 0.05f
+							&& option.field.atk_factor <= 10 && option.next_profile == -1)) return false;
+					depth[profile] = std::max(depth[profile], next < 0 ? 1 : 1 + depth[next]);
+				}
+			}
+		}
+		if (!has_group || depth[profile] > HOMING_CHAIN_DEPTH_LIMIT ||
+				(depth[profile] == HOMING_CHAIN_DEPTH_LIMIT && profile != ground_field.next_profile)) return false;
+	}
+	return std::count(seen.begin(), seen.end(), true) == (int)chain_options.size();
+}
+
+void Battle::emit_homing_chain(int source_id, int type_index, int target_id, Vec2 center,
+		int profile, int channel, int age, float power, int &child_count,
+		std::vector<HomingShot> &children, std::vector<int> &victims, int cast_profile) {
+	Unit &source = units[source_id];
+	const Unit *target = target_id >= 0 ? &units[target_id] : nullptr;
+	const bool has_target = target && target->alive && target->team != source.team;
+	const UnitType &type = types[type_index];
+	const auto &groups = type.chain_profiles[profile].groups[channel];
+	for (int group_index = 0; group_index < (int)groups.size(); ++group_index) {
+		const auto &group = groups[group_index];
+		const double period = std::max(1.0, group.interval * rules.tick_rate);
+		if (channel == 2 && !flight_interval_elapsed(age, period)) continue;
+		uint32_t occurrence = 0;
+		if (group.mode == CHILD_ORDERED) {
+			if (channel == 2) occurrence = (uint32_t)std::floor((age + 1e-7) / period) - 1;
+			else {
+				auto &cursors = cast_profile < 0 ? source.chain_occurrences : profile_cursor(source, cast_profile).chains;
+				if (cursors.size() <= (size_t)profile) cursors.resize(profile + 1);
+				occurrence = cursors[profile][channel * 2 + group_index]++;
+			}
+		}
+		const int count = (int)group.options.size();
+		const int first = group.mode == CHILD_TOGETHER ? 0 : (group.mode == CHILD_RANDOM
+				? (int)((uint64_t(rng.next_u32()) * count) >> 32) : (int)(occurrence % count));
+		const int end = group.mode == CHILD_TOGETHER ? count : first + 1;
+		int field_count = 0;
+		float fallback_range = 0;
+		const float gap = channel == 2 || !has_target ? 0 : std::max(0.0f, center.distance_to(target->pos) - target->radius);
+		for (int index = first; index < end; ++index) {
+			const auto &option = type.chain_options[group.options[index]];
+			if (option.field.radius > 0) ++field_count;
+			else if (!has_target || gap > option.homing.distance) {
+				fallback_range = std::max(fallback_range, option.homing.distance);
+			}
+		}
+		if (end - first - field_count > HOMING_CHILD_LIMIT - child_count) continue;
+		if (field_count > 0) {
+			const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
+				return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
+			});
+			if (field_count > IMPACT_FIELD_LIMIT - reserved) continue;
+		}
+		std::pair<float, int> fallback{std::numeric_limits<float>::infinity(), -1};
+		if (fallback_range > 0) {
+			area_victims(source, center, fallback_range, target_id, victims);
+			for (int id : victims) {
+				const Unit &other = units[id];
+				fallback = std::min(fallback, {std::max(0.0f, center.distance_to(other.pos) - other.radius), id});
+			}
+		}
+		for (int index = first; index < end; ++index) {
+			const int slot = group.options[index];
+			const auto &option = type.chain_options[slot];
+			if (option.field.radius > 0) {
+				auto def = option.field;
+				def.atk_factor *= power;
+				const int start = tick + int(target_id < 0) + (option.delay > 0 ? ground_field_ticks(option.delay, rules.tick_rate) : 0);
+				fields.push_back({source_id, start, start + ground_field_ticks(def.duration, rules.tick_rate),
+						start, 0, center, def, option.effect, channel == 1, channel == 2, -1, slot, power, cast_profile});
+			} else {
+				int aim = has_target && gap <= option.homing.distance ? target_id : -1;
+				if (aim < 0 && fallback.first <= option.homing.distance) aim = fallback.second;
+				if (aim < 0) continue;
+				children.push_back({source_id, aim, tick, center, option.homing.distance,
+						type_index, -1, slot, power * option.power, cast_profile});
+				++child_count;
+			}
+		}
+	}
+}
+
+void Battle::emit_mixed_homing(const HomingShot &shot, Vec2 center, int channel, int age,
+		int &child_count, std::vector<HomingShot> &children, std::vector<int> &victims) {
+	Unit &source = units[shot.source];
+	const Unit &target = units[shot.target];
+	const int type_index = shot.cast_profile < 0 ? source.type : shot.cast_profile;
+	const UnitType &type = types[type_index];
+	const MixedHomingGroup &group = type.mixed_homing[channel];
+	const int count = (int)group.order.size();
+	const double period = std::max(1.0, group.interval * rules.tick_rate);
+	const uint32_t occurrence = group.mode != CHILD_ORDERED ? 0 : (channel == 2
+			? (uint32_t)std::floor((age + 1e-7) / period) - 1 : (shot.cast_profile < 0 ? source.field_occurrences : profile_cursor(source, shot.cast_profile).fields)[channel]++);
+	const int first = group.mode == CHILD_TOGETHER ? 0 : (group.mode == CHILD_RANDOM
+			? (int)((uint64_t(rng.next_u32()) * count) >> 32) : (int)(occurrence % count));
+	const int end = group.mode == CHILD_TOGETHER ? count : first + 1;
+	const int field_count = (int)std::count_if(group.order.begin() + first, group.order.begin() + end, [](int entry) {
+		return entry > 0;
+	});
+	if (end - first - field_count > HOMING_CHILD_LIMIT - child_count) return;
+	if (field_count > 0) {
+		const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
+			return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
+		});
+		if (field_count > IMPACT_FIELD_LIMIT - reserved) return;
+	}
+
+	const int route = channel == 2 ? 0 : channel + 1;
+	const float gap = channel == 2 ? 0 : std::max(0.0f, center.distance_to(target.pos) - target.radius);
+	float fallback_range = 0;
+	if (channel != 2) {
+		for (int index = first; index < end; ++index) {
+			const int entry = group.order[index];
+			if (entry > 0) continue;
+			const int slot = route * HOMING_CHILD_OPTIONS - entry - 1;
+			const float distance = type.child_option(slot)->homing.distance;
+			if (!target.alive || gap > distance) fallback_range = std::max(fallback_range, distance);
+		}
+	}
+	std::pair<float, int> fallback{std::numeric_limits<float>::infinity(), -1};
+	if (fallback_range > 0) {
+		area_victims(source, center, fallback_range, target.id, victims);
+		for (int id : victims) {
+			const Unit &other = units[id];
+			fallback = std::min(fallback, {std::max(0.0f, center.distance_to(other.pos) - other.radius), id});
+		}
+	}
+	for (int index = first; index < end; ++index) {
+		const int entry = group.order[index];
+		if (entry > 0) {
+			const int slot = entry - 1;
+			const GroundFieldOption &option = type.field_groups[channel].options[slot];
+			fields.push_back({source.id, tick, tick + ground_field_ticks(option.def.duration, rules.tick_rate),
+					tick, 0, center, option.def, option.effect, channel == 1, channel == 2, slot, -1, 1, shot.cast_profile});
+		} else {
+			const int slot = route * HOMING_CHILD_OPTIONS - entry - 1;
+			const HomingDef &next = type.child_option(slot)->homing;
+			int aim = target.alive && gap <= next.distance ? target.id : -1;
+			if (aim < 0 && fallback.first <= next.distance) aim = fallback.second;
+			if (aim < 0) continue;
+			children.push_back({source.id, aim, tick, center, next.distance, type_index, slot, -1, 1, shot.cast_profile});
+			++child_count;
+		}
+	}
 }
 
 // 歩く処理の区画と分け、ユニットの高さ・通常の索敵には触れない。
@@ -1163,7 +1854,7 @@ double Battle::straight_projectile_limit(Vec2 origin, Vec2 direction, double dis
 // 貫通弾と光線で候補の絞り込みと接触順を共用する。光線では幅の半分を体の円に足す。
 void Battle::straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
 		double end, double half_width, float max_radius, const PiercingShot *shot,
-		std::vector<std::pair<double, int>> &contacts) const {
+		std::vector<std::pair<double, int>> &contacts, bool sorted) const {
 	const double dx = direction.x, dy = direction.y;
 	const double x0 = origin.x + dx * start, x1 = origin.x + dx * end;
 	const double y0 = origin.y + dy * start, y1 = origin.y + dy * end;
@@ -1195,7 +1886,7 @@ void Battle::straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 
 			}
 		}
 	}
-	std::sort(contacts.begin(), contacts.end());
+	if (sorted) std::sort(contacts.begin(), contacts.end());
 }
 
 // 発動の可否と命中に同じ地図端の補正を使う。
@@ -1214,8 +1905,9 @@ InstantBeam Battle::make_instant_beam(const Unit &source, const UnitType &type, 
 }
 
 // 発動時の向きと発射点を固定し、移動後の同じ刻みで判定する。
-void Battle::launch_instant_beam(const Unit &source, const UnitType &type) {
-	const InstantBeam beam = make_instant_beam(source, type, source.facing);
+void Battle::launch_instant_beam(const Unit &source, const UnitType &type, int profile) {
+	InstantBeam beam = make_instant_beam(source, type, source.facing);
+	beam.cast_profile = profile;
 	if (beam.distance > 0) {
 		beams.push_back(beam);
 	}
@@ -1230,7 +1922,7 @@ void Battle::resolve_instant_beams() {
 		straight_projectile_contacts(source, beam.origin, beam.direction, 0, beam.distance,
 				beam.width * 0.5, max_radius, nullptr, contacts);
 		for (const auto &entry : contacts) {
-			attack(source, units[entry.second], true);
+			attack(source, units[entry.second], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, beam.cast_profile);
 		}
 	}
 }
@@ -1240,34 +1932,74 @@ void Battle::advance_piercing_shots() {
 	size_t kept = 0;
 	float max_radius = -1;
 	std::vector<std::pair<double, int>> contacts;
-	for (PiercingShot shot : piercings) {
+	for (PiercingShot &entry : piercings) {
+		PiercingShot shot = std::move(entry);
 		if (shot.launched == tick) {
-			piercings[kept++] = shot;
+			piercings[kept++] = std::move(shot);
 			continue;
 		}
 		if (max_radius < 0) {
 			max_radius = prepare_projectile_grid();
 		}
 		Unit &source = units[shot.source];
-		const PiercingDef &def = types[source.type].piercing;
+		const PiercingDef &def = types[shot.cast_profile < 0 ? source.type : shot.cast_profile].piercing;
 		const double limit = straight_projectile_limit(shot.origin, shot.direction, def.distance);
 		const double end = std::min(limit, shot.traveled + (double)def.speed / rules.tick_rate);
-		straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
-				max_radius, &shot, contacts);
-		for (const auto &entry : contacts) {
-			Unit &target = units[entry.second];
-			attack(source, target, true);
-			shot.hit_ids[shot.hit_count++] = target.id;
-			if (shot.hit_count == def.max_hits) {
-				break;
+		if (shot.hit_distances) {
+			resolve_piercing_rehits(shot, source, def, end, max_radius, contacts);
+		} else {
+			straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
+					max_radius, &shot, contacts);
+			for (const auto &contact : contacts) {
+				Unit &target = units[contact.second];
+				attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+				shot.hit_ids[shot.hit_count++] = target.id;
+				if (shot.hit_count == def.max_hits) break;
 			}
 		}
 		if (shot.hit_count < def.max_hits && end < limit) {
 			shot.traveled = end;
-			piercings[kept++] = shot;
+			piercings[kept++] = std::move(shot);
 		}
 	}
 	piercings.resize(kept);
+}
+
+// 各相手について次に当たる位置だけ保持し、手前から同時なら番号順に判定する。
+void Battle::resolve_piercing_rehits(PiercingShot &shot, Unit &source, const PiercingDef &def, double end,
+		float max_radius, std::vector<std::pair<double, int>> &contacts) {
+	straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
+			max_radius, nullptr, contacts, false);
+	auto contact_from = [&](const Unit &target, double start) {
+		return projectile_contact(shot.direction, shot.origin.x, shot.origin.y, start, end, target.pos, target.radius);
+	};
+	auto &hit_distances = *shot.hit_distances;
+	for (auto &[contact, target] : contacts) {
+		for (int i = shot.hit_count - 1; i >= 0; --i) {
+			if (shot.hit_ids[i] != target) continue;
+			const double eligible = hit_distances[i] + def.rehit_distance;
+			if (eligible > contact) contact = contact_from(units[target], eligible);
+			break;
+		}
+	}
+	const std::greater<> nearest_first;
+	std::make_heap(contacts.begin(), contacts.end(), nearest_first);
+	while (shot.hit_count < def.max_hits && !contacts.empty() && contacts.front().first <= end) {
+		std::pop_heap(contacts.begin(), contacts.end(), nearest_first);
+		const auto [distance, id] = contacts.back();
+		contacts.pop_back();
+		Unit &target = units[id];
+		if (!target.alive) continue;
+		attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+		hit_distances[shot.hit_count] = distance;
+		shot.hit_ids[shot.hit_count++] = id;
+		if (!target.alive || shot.hit_count == def.max_hits) continue;
+		const double next = contact_from(target, distance + def.rehit_distance);
+		if (next <= end) {
+			contacts.emplace_back(next, id);
+			std::push_heap(contacts.begin(), contacts.end(), nearest_first);
+		}
+	}
 }
 
 // 線が入ったマスだけを順に調べる。穴や通れないマスは止め、外周の反射とは分ける。
@@ -1344,7 +2076,7 @@ void Battle::advance_ricochet_shots() {
 		}
 		const float max_radius = prepare_projectile_grid();
 		Unit &source = units[shot.source];
-		double budget = std::min(shot.distance_left, (double)types[source.type].ricochet.speed / rules.tick_rate);
+		double budget = std::min(shot.distance_left, (double)types[shot.cast_profile < 0 ? source.type : shot.cast_profile].ricochet.speed / rules.tick_rate);
 		while (budget > 0) {
 			const double dx = shot.direction.x, dy = shot.direction.y;
 			const double edge_x = dx == 0 ? infinity : ((dx > 0 ? W : 0) - shot.x) / dx;
@@ -1354,7 +2086,7 @@ void Battle::advance_ricochet_shots() {
 			const double obstacle = ricochet_obstacle(shot, segment);
 			const int target = first_ricochet_target(shot, std::min(segment, obstacle), obstacle, max_radius);
 			if (target >= 0) {
-				attack(source, units[target], true);
+				attack(source, units[target], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
 				shot.distance_left = 0;
 				break;
 			}
@@ -1425,14 +2157,14 @@ void Battle::advance_chain_shots() {
 			continue;
 		}
 		if (shot.launched != tick) {
-			const ChainDef &def = types[source.type].chain;
+			const ChainDef &def = types[shot.cast_profile < 0 ? source.type : shot.cast_profile].chain;
 			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
 			if (result == Flight::expired) {
 				continue;
 			}
 			if (result == Flight::hit) {
 				const Vec2 landing = target.pos;
-				attack(source, target, true);
+				attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
 				if (shot.hop_index >= def.max_hops) {
 					continue;
 				}
@@ -1461,7 +2193,8 @@ void Battle::advance_area_bursts() {
 		if (cast.start_tick < 0 || tick < cast.impact_tick) {
 			continue;
 		}
-		const AreaBurstDef &def = types[source.type].area_burst;
+		const UnitType &type = types[cast.cast_profile < 0 ? source.type : cast.cast_profile];
+		const AreaBurstDef &def = type.area_burst;
 		const int next_pulse = cast.pulse_index + 1;
 		if (next_pulse < def.pulse_count) {
 			// 毎回、開始からの時刻を丸める。間隔の丸め誤差を次の回へ持ち越さない。
@@ -1473,17 +2206,33 @@ void Battle::advance_area_bursts() {
 			source.area_burst = {};
 			pending_area_bursts--;
 		}
-		// 景観物へはダメージの基準値を渡す。兵への命中や乱数とは独立。
-		const float damage = std::max(1.0f, types[source.type].atk * source.m_atk);
-		impacts.push_back({ cast.center, cast.radius, damage, source.id });
-		for (Unit &target : units) {
-			if (!target.alive || target.team == source.team) {
-				continue;
-			}
-			const float radius = cast.radius + target.radius;
-			if ((target.pos - cast.center).length_sq() <= radius * radius) {
-				attack(source, target, true);
-			}
+		resolve_area_impact(source, cast.cast_profile, cast.center, cast.radius);
+	}
+}
+
+// 弾は発射時の地点へ飛び、途中では接触せず、穴への着弾は取り消す。
+void Battle::advance_arc_shots() {
+	size_t kept = 0;
+	for (const ArcShot shot : arcs) {
+		if (tick < shot.impact_tick) {
+			arcs[kept++] = shot;
+		} else if (walk[cidx(shot.landing)] != 2) {
+			resolve_area_impact(units[shot.source], shot.type, shot.landing, types[shot.type].area_burst.radius);
+		}
+	}
+	arcs.resize(kept);
+}
+
+// 景観物にはダメージの基準値を渡し、敵への判定は番号順に行う。
+void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float radius) {
+	const UnitType &type = types[profile < 0 ? source.type : profile];
+	const float damage = std::max(1.0f, type.atk * source.m_atk);
+	impacts.push_back({center, radius, damage, source.id, false, profile});
+	for (Unit &target : units) {
+		if (!target.alive || target.team == source.team) continue;
+		const float extent = radius + target.radius;
+		if ((target.pos - center).length_sq() <= extent * extent) {
+			attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
 		}
 	}
 }
@@ -1514,30 +2263,61 @@ void Battle::area_victims(Unit &source, Vec2 center, float radius, int excluded,
 	std::sort(victims.begin(), victims.end());
 }
 
-// 中心は設置時のまま。周期の刻みだけ、移動後の相手を番号順に判定する。
+// 設置技は中心を固定する。周回技は移動後の術者を基準に、発動からの時間で中心を決める。
 void Battle::advance_ground_fields() {
 	size_t kept = 0;
 	std::vector<int> victims;
+	std::vector<GroundField> expired;
 	for (GroundField field : fields) {
+		Unit &source = units[field.source];
+		const bool orbiting = field.def.is_orbiting();
+		if (orbiting) {
+			if (!source.alive) continue;
+			constexpr double TAU = 6.28318530717958647692;
+			const double angle = TAU * (tick - field.start_tick) / (field.def.orbit_period * rules.tick_rate);
+			const Vec2 offset(static_cast<float>(std::cos(angle)), static_cast<float>(std::sin(angle)));
+			field.center = source.pos + offset * field.def.orbit_radius;
+		}
+		const bool in_bounds = !orbiting || in_map(field.center);
 		if (tick >= field.expire_tick) {
+			if (field.def.next_profile >= 0 && in_bounds) expired.push_back(field);
 			continue;
 		}
-		if (tick == field.next_tick) {
-			Unit &source = units[field.source];
-			const float radius = field.def.radius;
-			area_victims(source, field.center, radius, -1, victims);
-			const float power = std::max(1.0f, types[source.type].atk * source.m_atk * field.def.atk_factor);
-			impacts.push_back({field.center, radius, power});
-			for (int id : victims) {
-				const int flags = field.effect_override == GROUND_FIELD_SOURCE_EFFECT ? 0 : HIT_IMPACT_FIELD;
-				attack(source, units[id], true, field.def.atk_factor, flags, field.effect_override);
-			}
+		const bool pulse = tick == field.next_tick;
+		if (pulse) {
 			const double elapsed = ++field.pulse_index * field.def.interval;
 			field.next_tick = std::max(tick + 1, field.start_tick + ground_field_ticks(elapsed, rules.tick_rate));
+		}
+		if (pulse && in_bounds) {
+			const float radius = field.def.radius;
+			area_victims(source, field.center, radius, -1, victims);
+			const float power = std::max(1.0f, types[field.cast_profile < 0 ? source.type : field.cast_profile].atk * source.m_atk * field.def.atk_factor);
+			impacts.push_back({field.center, radius, power});
+			for (int id : victims) {
+				const int flags = field.effect_override == GROUND_FIELD_SOURCE_EFFECT ? 0 :
+						HIT_IMPACT_FIELD | (field.range_end ? HIT_RANGE_END_FIELD : 0)
+						| (field.in_flight ? HIT_FLIGHT_FIELD : 0)
+						| ((field.option_slot + 1) << HOMING_CHILD_SLOT_SHIFT)
+						| ((field.chain_option + 1) << HOMING_CHAIN_SLOT_SHIFT);
+				attack(source, units[id], true, field.def.atk_factor, flags, field.effect_override, field.cast_profile);
+			}
 		}
 		fields[kept++] = field;
 	}
 	fields.resize(kept);
+	if (!expired.empty()) {
+		// 後から足した設置技は次の刻みから判定する。消える技と同じ配列を走査中には変更しない。
+		int child_count = (int)std::count_if(shots.begin(), shots.end(), [](const HomingShot &entry) {
+			return entry.child_type >= 0;
+		});
+		std::vector<HomingShot> children;
+		for (const GroundField &field : expired) {
+			const Unit &source = units[field.source];
+			emit_homing_chain(field.source, field.cast_profile < 0 ? source.type : field.cast_profile,
+					-1, field.center, field.def.next_profile, 1, 0, field.followup_power, child_count, children, victims, field.cast_profile);
+		}
+		shots.insert(shots.end(), children.begin(), children.end());
+	}
 }
 
 // この刻みの攻撃で傷ついた兵も対象にする。治った相手は次の回復者が選び直す。
@@ -1549,7 +2329,11 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 		}
 	}
 	for (Unit &caster : units) {
-		const UnitType &type = types[caster.type];
+		const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(caster.id);
+		const int profile = order ? order->profile : -1;
+		const UnitType &type = types[profile < 0 ? caster.type : profile];
+		if (order && (caster.volley.active() || caster.strike.start_tick >= 0 ||
+				caster.area_burst.start_tick >= 0 || caster.summon_start >= 0)) continue;
 		if (type.ally_heal_amount <= 0 || !caster.alive || caster.fixed || caster.cooldown > 0 ||
 				caster.team < 0 || caster.team >= (int)wounded.size()) {
 			continue;
@@ -1558,6 +2342,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 		Unit *best = nullptr;
 		float best_loss = 0, best_gap = 0;
 		for (Unit *target : wounded[caster.team]) {
+			if (order && target->id != order->target) continue;
 			const float loss = target->max_hp - target->hp;
 			if (loss <= 0 || loss < best_loss) {
 				continue;
@@ -1571,7 +2356,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 			best_loss = loss;
 			best_gap = gap;
 		}
-		if (best == nullptr || !casts.permits(caster, *best, tick)) {
+		if (best == nullptr || !casts.permits(caster, best, tick, profile)) {
 			continue;
 		}
 		const float before = best->hp;
@@ -1585,7 +2370,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 			caster.facing = direction.normalized();
 		}
 		caster.cooldown = type.cooldown * caster.m_cooldown;
-		events.push_back({EV_HEAL, caster.id, best->id, 0, recovered});
+		events.push_back({EV_HEAL, caster.id, best->id, 0, recovered, profile});
 	}
 }
 
@@ -1635,7 +2420,9 @@ void Battle::resolve_summon_waves() {
 		}
 		source.summon_start = source.summon_due = -1;
 		pending_summons--;
-		const SummonWave &wave = types[source.type].summon_wave;
+		const int profile = source.summon_profile;
+		const SummonWave &wave = types[profile < 0 ? source.type : profile].summon_wave;
+		source.summon_profile = -1;
 		const int count = std::min(wave.count, wave.alive_cap - source.summon_alive);
 		if (count <= 0 || wave.unit_type >= (int)types.size()) {
 			continue;
@@ -1655,6 +2442,7 @@ void Battle::resolve_summon_waves() {
 		for (size_t i = 0; i < spots.size(); i++) {
 			const int unit = add_unit(squad, wave.unit_type, spots[i], (int)id);
 			Unit &child = units[unit];
+			child.summon_source_profile = profile;
 			child.h = hts[cidx(child.pos)];
 			child.effects = effects_at(child.pos, child.fly);
 			if (i == 0) {
@@ -1669,17 +2457,31 @@ void Battle::resolve_summon_waves() {
 	}
 }
 
-bool Battle::can_attack(const Unit &u, const Unit &o, float reach_bonus, bool current_height) const {
-	const UnitType &t = types[u.type];
-	if (t.instant_beam.width > 0) {
-		// 照準には軸方向の距離を使い、軸から外れた体も幅に接触すれば命中する。
-		const Vec2 delta = o.pos - u.pos;
-		const Vec2 heading = delta.length_sq() > 0 ? delta.normalized() : u.facing;
-		const InstantBeam beam = make_instant_beam(u, t, heading);
-		const Vec2 shift = beam.origin - u.pos;
-		const double end = shift.x * beam.direction.x + shift.y * beam.direction.y + beam.distance + beam.width * 0.5;
-		return beam.distance > 0 && delta.length() - o.radius <= end;
-	}
+// 光線の発射点のずれを、人材・地点の両方の射程に含める。
+bool Battle::beam_reaches(const Unit &source, const UnitType &type, Vec2 point, float radius) const {
+	const Vec2 delta = point - source.pos;
+	const Vec2 heading = delta.length_sq() > 0 ? delta.normalized() : source.facing;
+	const InstantBeam beam = make_instant_beam(source, type, heading);
+	const Vec2 shift = beam.origin - source.pos;
+	const double end = shift.x * beam.direction.x + shift.y * beam.direction.y + beam.distance + beam.width * 0.5;
+	return beam.distance > 0 && delta.length() - radius <= end;
+}
+
+bool Battle::can_aim_at(const Unit &source, Vec2 point, int profile) const {
+	if (!in_map(point)) return false;
+	const UnitType &type = types[profile < 0 ? source.type : profile];
+	if (!type.ranged || type.homing.speed > 0 || type.chain.speed > 0) return false;
+	const bool straight = type.piercing.speed > 0 || type.ricochet.speed > 0;
+	if (!straight && type.instant_beam.width > 0) return beam_reaches(source, type, point, 0);
+	if (!straight && type.area_burst.windup <= 0 && type.ground_field.duration <= 0) return false;
+	const int height_difference = std::max(0, source.h - hts[cidx(point)]);
+	const float reach = type.reach + source.m_range + rules.ranged_range_per_step * (float)height_difference;
+	return source.pos.distance_to(point) - source.radius <= reach;
+}
+
+bool Battle::can_attack(const Unit &u, const Unit &o, float reach_bonus, bool current_height, int profile) const {
+	const UnitType &t = types[profile < 0 ? u.type : profile];
+	if (t.instant_beam.width > 0) return beam_reaches(u, t, o.pos, o.radius);
 	float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
 	const int dh = current_height ? hts[cidx(u.pos)] - hts[cidx(o.pos)] : u.h - o.h;
 	float reach = t.reach + u.m_range + reach_bonus;
@@ -1691,8 +2493,8 @@ bool Battle::can_attack(const Unit &u, const Unit &o, float reach_bonus, bool cu
 	return gap <= reach;
 }
 
-void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int extra_flags, int effect_override) {
-	const UnitType &t = types[u.type];
+void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int extra_flags, int effect_override, int profile) {
+	const UnitType &t = types[profile < 0 ? u.type : profile];
 	const UnitType &ot = types[o.type];
 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
 	float base = std::max(1.0f, t.atk * u.m_atk * atk_factor - (ot.def + o.m_def));
@@ -1706,6 +2508,7 @@ void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int ex
 	e.b = o.id;
 	e.flags = (t.ranged ? 1 : 0) | (dh > 0 ? 2 : 0) | (impact_only ? HIT_IMPACT_ONLY : 0) | extra_flags;
 	e.value = dmg;
+	e.cast_profile = profile;
 	events.push_back(e);
 	const int effect = effect_override == GROUND_FIELD_SOURCE_EFFECT ? t.on_hit_effect : effect_override;
 	if (o.hp <= 0.0f) {
@@ -1725,12 +2528,53 @@ bool Battle::set_unit_type_on_hit_effect(int type, int def) {
 	return true;
 }
 
-bool Battle::set_unit_type_impact_field_effect(int type, int def) {
-	if (type < 0 || type >= (int)types.size() || types[type].impact_field.radius <= 0
-			|| def < 0 || def >= (int)effect_defs.size()) {
+bool Battle::set_unit_type_chain_effect(int type, int slot, int def) {
+	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()) return false;
+	auto &options = types[type].chain_options;
+	if (slot < 0 || slot >= (int)options.size()) return false;
+	options[slot].effect = def;
+	return true;
+}
+
+bool Battle::set_unit_type_homing_child_slot_effect(int type, int slot, int def) {
+	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()) return false;
+	auto &info = types[type];
+	if (slot < 0 || slot >= HOMING_CHILD_OPTIONS * 3) return false;
+	const int route = slot / HOMING_CHILD_OPTIONS;
+	auto &options = route == 0 ? info.homing_child_options : info.terminal_children[route - 1].options;
+	slot %= HOMING_CHILD_OPTIONS;
+	if (slot < 0 || slot >= (int)options.size()) return false;
+	options[slot].effect = def;
+	return true;
+}
+
+bool Battle::set_unit_type_homing_child_effect(int type, int def) {
+	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()
+			|| types[type].homing_child.speed <= 0) return false;
+	types[type].homing_child_effect = def;
+	return true;
+}
+
+bool Battle::set_unit_type_field_option_effect(int type, int channel, int slot, int def) {
+	if (type < 0 || type >= (int)types.size() || channel < 0 || channel >= 3
+			|| def < 0 || def >= (int)effect_defs.size()) return false;
+	auto &options = types[type].field_groups[channel].options;
+	if (slot < 0 || slot >= (int)options.size()) return false;
+	options[slot].effect = def;
+	return true;
+}
+
+bool Battle::set_unit_type_impact_field_effect(int type, int def, int channel) {
+	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()) {
 		return false;
 	}
-	types[type].impact_field_effect = def;
+	UnitType &unit_type = types[type];
+	const GroundFieldDef &field = channel == 2 ? unit_type.flight_field :
+			(channel == 1 ? unit_type.range_end_field : unit_type.impact_field);
+	if (field.radius <= 0) return false;
+	int &effect = channel == 2 ? unit_type.flight_field_effect :
+			(channel == 1 ? unit_type.range_end_field_effect : unit_type.impact_field_effect);
+	effect = def;
 	return true;
 }
 
@@ -1975,25 +2819,53 @@ std::vector<int> Battle::regions_of(int mt) const {
 	return std::vector<int>(W * H, -1);
 }
 
-void Battle::kill(Unit &o) {
+// 死亡と撤退で共通の、まだ発動していない攻撃の取り消し。
+void Battle::deactivate_unit(Unit &o) {
 	o.volley = {};
 	if (o.alive && o.summon_source >= 0) {
 		units[o.summon_source].summon_alive--;
 	}
 	if (o.summon_start >= 0) {
-		o.summon_start = o.summon_due = -1;
+		o.summon_start = o.summon_due = o.summon_profile = -1;
 		pending_summons--;
 	}
 	o.alive = false;
-	o.hp = 0.0f;
 	if (o.area_burst.start_tick >= 0) {
 		o.area_burst = {};
 		pending_area_bursts--;
 	}
+}
+
+void Battle::kill(Unit &o) {
+	if (defeated_skills_enabled && o.alive && !o.fixed) o.defeat_anchor = true;
+	deactivate_unit(o);
+	o.hp = 0.0f;
 	Event d;
 	d.type = EV_DEATH;
 	d.a = o.id;
 	events.push_back(d);
+}
+
+// 配置番号と生存者の体力は維持し、死亡通知を発生させず戦場から外す。
+bool Battle::withdraw_squad(int squad) {
+	if (winner != -1 || squad < 0 || squad >= (int)squads.size()) return false;
+	Squad &sq = squads[squad];
+	if (!sq.alive || sq.withdrawn || sq.team > 1) return false;
+	if (std::any_of(sq.members.begin(), sq.members.end(), [&](int id) { return units[id].fixed; })) return false;
+	bool evacuated = false;
+	for (int id : sq.members) {
+		Unit &unit = units[id];
+		if (!unit.alive) continue;
+		deactivate_unit(unit);
+		unit.strike = {};
+		evacuated = true;
+	}
+	if (!evacuated) return false;
+	release_squad(squad);
+	sq.path_i = 0;
+	sq.alive = false;
+	sq.withdrawn = true;
+	return true;
 }
 
 void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std::vector<uint8_t> &p_walk,
@@ -2012,6 +2884,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	piercings.clear();
 	ricochets.clear();
 	chains.clear();
+	arcs.clear();
 	fields.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
@@ -2019,7 +2892,9 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	impacts.clear();
 	launches.clear();
 	beams.clear();
+	scripted_casts.clear();
 	for (Unit &u : units) {
+		u.defeat_anchor = false;
 		if (u.id < (int)positions.size()) {
 			u.pos = landing(positions[u.id],u.mt);
 		}
@@ -2027,7 +2902,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 		u.volley = {};
 		u.strike = {};
 		u.area_burst = {};
-		u.summon_start = u.summon_due = -1;
+		u.summon_start = u.summon_due = u.summon_profile = -1;
 	}
 	head.assign(W * H, -1);
 	build_edges(0);
@@ -2268,7 +3143,7 @@ void Battle::check_end() {
 		winner = 1;
 	} else if (alive[1] == 0) {
 		winner = 0;
-	} else if (tick >= rules.time_limit_ticks) {
+	} else if (tick >= deadline_ticks()) {
 		winner = 2;
 	}
 }
@@ -2294,6 +3169,17 @@ std::string Battle::checksum() const {
 	};
 	mix(tick);
 	mix(winner);
+	for (const Squad &sq : squads) {
+		if (sq.withdrawn) {
+			mix(-1);
+			mix(sq.id);
+		}
+		if (sq.follow_target >= 0) {
+			mix(-2);
+			mix(sq.follow_person);
+			mix(sq.follow_target);
+		}
+	}
 	for (const Unit &u : units) {
 		mix((int64_t)std::llround(u.pos.x * 100000.0));
 		mix((int64_t)std::llround(u.pos.y * 100000.0));
@@ -2306,6 +3192,9 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(shot.pos.x * 100000.0));
 		mix((int64_t)std::llround(shot.pos.y * 100000.0));
 		mix((int64_t)std::llround(shot.left * 100000.0));
+		if (shot.child_type >= 0) mix(shot.child_type);
+		if (shot.child_slot >= 0) mix(shot.child_slot);
+		if (shot.chain_option >= 0) mix(shot.chain_option);
 	}
 	for (const PiercingShot &shot : piercings) {
 		mix(shot.source);
@@ -2318,6 +3207,7 @@ std::string Battle::checksum() const {
 		mix(shot.hit_count);
 		for (int i = 0; i < shot.hit_count; i++) {
 			mix(shot.hit_ids[i]);
+			if (shot.hit_distances) mix((int64_t)std::llround((*shot.hit_distances)[i] * 100000.0));
 		}
 	}
 	for (const RicochetShot &shot : ricochets) {
@@ -2345,7 +3235,7 @@ std::string Battle::checksum() const {
 	if (has_projectile_volleys) {
 		for (const Unit &u : units) {
 			const ProjectileVolley &volley = u.volley;
-			if (volley.target < 0) {
+			if (!volley.active()) {
 				continue;
 			}
 			mix(u.id);
@@ -2354,6 +3244,10 @@ std::string Battle::checksum() const {
 			mix(volley.next_shot);
 			mix(volley.remaining);
 			mix(volley.recovery_end);
+			if (volley.point_aim) {
+				mix((int64_t)std::llround(volley.point.x * 100000.0));
+				mix((int64_t)std::llround(volley.point.y * 100000.0));
+			}
 		}
 	}
 	for (const GroundField &field : fields) {
@@ -2366,6 +3260,10 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(field.center.y * 100000.0));
 		mix((int64_t)std::llround(field.def.radius * 100000.0));
 		if (field.effect_override != GROUND_FIELD_SOURCE_EFFECT) mix(field.effect_override);
+		if (field.range_end) mix(HIT_RANGE_END_FIELD);
+		if (field.in_flight) mix(HIT_FLIGHT_FIELD);
+	if (field.option_slot >= 0) mix(field.option_slot);
+	if (field.chain_option >= 0) mix(field.chain_option);
 	}
 	if (pending_area_bursts > 0) {
 		for (const Unit &u : units) {
@@ -2388,6 +3286,45 @@ std::string Battle::checksum() const {
 			mix(u.summon_start);
 			mix(u.summon_due);
 		}
+	}
+	// 従来の戦闘は従来の照合値。指定技が作った状態だけ識別子を足す。
+	for (const Unit &u : units) {
+		if (u.defeat_anchor) { mix(u.id); mix(0xdefea7); }
+		if (u.volley.cast_profile >= 0) { mix(u.id); mix(u.volley.cast_profile); }
+		if (u.strike.cast_profile >= 0) { mix(u.id); mix(u.strike.cast_profile); }
+		if (u.area_burst.cast_profile >= 0) { mix(u.id); mix(u.area_burst.cast_profile); }
+		if (u.summon_profile >= 0) { mix(u.id); mix(u.summon_profile); }
+		if (u.summon_source_profile >= 0) { mix(u.id); mix(u.summon_source_profile); }
+		for (const auto &cursor : u.cast_cursors) {
+			mix(u.id);
+			mix(cursor.profile);
+			for (uint32_t value : cursor.fields) mix(value);
+			for (uint32_t value : cursor.terminals) mix(value);
+			for (const auto &row : cursor.chains) for (uint32_t value : row) mix(value);
+		}
+	}
+	const auto mix_profiles = [&mix](const auto &entries) {
+		for (const auto &entry : entries) if (entry.cast_profile >= 0) {
+			mix(entry.source);
+			mix(entry.cast_profile);
+		}
+	};
+	mix_profiles(shots);
+	mix_profiles(piercings);
+	mix_profiles(ricochets);
+	mix_profiles(chains);
+	mix_profiles(fields);
+	for (const ArcShot &shot : arcs) {
+		mix(shot.source);
+		mix(shot.type);
+		mix(shot.start_tick);
+		mix(shot.impact_tick);
+		mix((int64_t)std::llround(shot.origin.x * 100000.0));
+		mix((int64_t)std::llround(shot.origin.y * 100000.0));
+		mix((int64_t)std::llround(shot.landing.x * 100000.0));
+		mix((int64_t)std::llround(shot.landing.y * 100000.0));
+		mix(shot.start_height);
+		mix(shot.end_height);
 	}
 	char buf[64];
 	std::snprintf(buf, sizeof(buf), "tick=%d winner=%d hash=%016llx", tick, winner, (unsigned long long)h);

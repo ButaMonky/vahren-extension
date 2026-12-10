@@ -45,7 +45,10 @@ func _author(folder: String) -> void:
 	_check(editor.doc.data.factions.size() == starting_factions, "キャンセルで開いていた作品が残る")
 	_press(editor, "新規")
 	warning = _latest(editor, "ConfirmationDialog") as ConfirmationDialog
-	warning.confirmed.emit()
+	warning.get_ok_button().pressed.emit()
+	await process_frame
+	if not _check(preload("res://tests/strategy_menu_test_input.gd").start_blank_world(editor), "新規の背景に白紙を選べる"):
+		return
 	await process_frame
 	_check(editor.doc.data.bases.is_empty() and editor.doc.data.factions.is_empty()
 		and editor.doc.data.persons.is_empty() and editor.doc.data.roads.is_empty(),

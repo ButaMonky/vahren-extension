@@ -1,6 +1,9 @@
 # 戦略の演出画面とゲームで同じ時刻を使う。再生前の状態は読まず、時刻から全項目を求める。
 extends RefCounted
 
+const Motion := preload("cutscene_motion.gd")
+const Clock := preload("cutscene_clock.gd")
+
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Bursts := preload("cutscene_particle_bursts.gd")
 const Followups := preload("cutscene_particle_followups.gd")
@@ -28,6 +31,8 @@ const DISTORTION_FIELDS := {
 	"feather": ["縁のぼかし", 0.0, 256.0, 1.0],
 }
 const PARTICLE := "particle"
+const GPU_PARTICLE := "gpu_particle"
+const Gpu := preload("cutscene_gpu_particles.gd")
 const PARTICLE_SPACES := {"camera": "演出カメラ", "screen": "画面に固定", "battle": "戦場の地点・マス"}
 const CAMERA_SHAKE := "camera_shake"
 const EMITTER_DEFAULT := {"rate": 18, "lifetime": 1.25, "angle": 0.0, "spread": 54.0,
@@ -85,29 +90,42 @@ const PARTICLE_BLENDS := {"normal": "通常", "add": "加算"}
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FrameClip := preload("cutscene_frame_clip.gd")
 const FRAME_CLIP := "frame_clip"
+const Message := preload("cutscene_message.gd")
 const KINDS := {
-	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕",
+	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕", Message.KIND: "メッセージ窓",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
-	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", COMPOSITION: "演出の参照",
+	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", GPU_PARTICLE: "GPU粒子", COMPOSITION: "演出の参照",
 }
 const AUDIO_GROUPS := {"voice": "台詞", "music": "音楽", "sfx": "効果音"}
 const AUDIO_MIX_FIELDS := ["voice", "music", "sfx", "duck_music"]
+const FIGURE_OUTLINE_MAX := 24.0
+const EXPRESSION_MOTION_CHANNELS := ["expression_motion", "gaze_motion", "blink_motion", "mouth_open_motion"]
+const EXPRESSION_PROGRESS_CHANNELS := ["expression_progress", "gaze_progress", "blink_progress", "mouth_open_progress"]
+const EXPRESSION_PARAMETERS_MAX := 12
+const EXPRESSION_PARAMETER_NAME_MAX := 32
 const CHANNELS := {
-	FRAME_CLIP: {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0},
+	FRAME_CLIP: {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
+		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
 	"background": {"x": 0.0, "y": 0.0, "scale": 1.0, "opacity": 1.0},
 	"portrait": {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
-		"clip": "idle", "expression": "", "mouth": "", "facing": "near", "silhouette": 0.0},
+		"clip": "idle", "expression": "", "mouth": "", "facing": "near", "silhouette": 0.0,
+		"expression_motion": "", "expression_progress": 0.0,
+		"gaze_motion": "", "gaze_progress": 0.0, "blink_motion": "", "blink_progress": 0.0,
+		"mouth_open_motion": "", "mouth_open_progress": 0.0,
+		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
 	CAMERA_SHAKE: {},
 	"caption": {"text": "", "speaker": "", "x": 960.0, "y": 930.0, "opacity": 1.0,
 		"line_width": 0.0, "color": "#ffffffff", "outline_color": "#000000ff", "outline_size": 7.0,
 		"reveal_speed": 0.0},
 	"audio": {"volume": 1.0, "pan": 0.0},
-	COMPOSITION: {"opacity": 1.0, "x": 960.0, "y": 540.0, "scale": 1.0, "rotation": 0.0},
+	COMPOSITION: {"opacity": 1.0, "x": 960.0, "y": 540.0, "scale": 1.0, "rotation": 0.0,
+		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
 	"effect": {"color": "#FFFFFF00", "opacity": 1.0},
 	REGION_GRAYSCALE: {"strength": 100.0},
 	REGION_DISTORTION: {"amount": 12.0, "wavelength": 80.0, "rate": 0.7, "angle": 0.0, "feather": 24.0},
 	REGION_GLOW: {"strength": 100.0, "radius": 24.0, "threshold": 65.0, "feather": 16.0},
+	GPU_PARTICLE: {"x": 960.0, "y": 540.0, "scale": 1.0, "opacity": 1.0},
 	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
 }
 const CAPTION_FIELDS := {
@@ -117,7 +135,10 @@ const CAPTION_FIELDS := {
 }
 const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", FRAME_CLIP: "portraits", "caption": "captions",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
-	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles"}
+	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles", GPU_PARTICLE: "gpu_particles"}
+const LEGACY_KIND_RANK := {"background": 0, "portrait": 1, FRAME_CLIP: 1, COMPOSITION: 2,
+	PARTICLE: 3, GPU_PARTICLE: 3, "effect": 4, REGION_DISTORTION: 5, REGION_GRAYSCALE: 6, REGION_GLOW: 7, "caption": 8, Message.KIND: 8}
+
 const BACKGROUND_PAN_FOLLOW_MAX := 2.0
 const CAMERA_ZOOM_MIN := 0.1
 const CAMERA_ZOOM_MAX := 12.0
@@ -194,6 +215,44 @@ static func validate(shot: Variant) -> String:
 
 
 # 全体のトラック数も数え、幅広い枝に分けても上限を超えないようにする。
+# 絵を描く帯だけを旧順位に並べ、音とカメラは元の段に置く。
+static func upgrade_layer_order(shot: Dictionary, depth := 0) -> Dictionary:
+	if depth > COMPOSITION_MAX_DEPTH or not shot.get("tracks") is Array:
+		return shot
+	var tracks: Array = shot.tracks
+	var upgraded := tracks.duplicate()
+	var needs_order := not shot.has("layer_order")
+	if needs_order:
+		var drawing: Array[Dictionary] = []
+		for index in tracks.size():
+			var track: Variant = tracks[index]
+			if track is Dictionary and LEGACY_KIND_RANK.has(track.get("kind")):
+				drawing.append({"index": index, "rank": LEGACY_KIND_RANK[track.kind]})
+		var ranked := drawing.duplicate()
+		ranked.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return a.index < b.index if a.rank == b.rank else a.rank < b.rank)
+		for index in drawing.size():
+			upgraded[drawing[index].index] = tracks[ranked[index].index]
+	var changed := needs_order
+	for index in upgraded.size():
+		var track: Variant = upgraded[index]
+		if not track is Dictionary or track.get("kind") != COMPOSITION or not track.get("shot") is Dictionary:
+			continue
+		var child := upgrade_layer_order(track.shot, depth + 1)
+		if not is_same(track.shot, child):
+			var updated: Dictionary = track.duplicate()
+			updated.shot = child
+			upgraded[index] = updated
+			changed = true
+	if not changed:
+		return shot
+	var result := shot.duplicate()
+	if needs_order:
+		result.layer_order = "free"
+	result.tracks = upgraded
+	return result
+
+
 static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 	if depth > COMPOSITION_MAX_DEPTH:
 		return "演出の入れ子は%d段までです。" % COMPOSITION_MAX_DEPTH
@@ -201,6 +260,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		return "演出の長さを指定してください。"
 	if not shot.get("tracks") is Array:
 		return "演出のトラックがありません。"
+	if shot.get("layer_order", "free") != "free":
+		return "演出のレイヤーの順番を確認してください。"
 	var mix: Variant = shot.get("audio_mix", {})
 	if not mix is Dictionary:
 		return "演出の音量は区分ごとに指定してください。"
@@ -223,6 +284,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 	for track in shot.tracks:
 		if not track is Dictionary or not track.get("id") is String or track.id.is_empty() or used.has(track.id):
 			return "トラックのIDが空か重複しています。"
+		if not track.get("locked", false) is bool or not track.get("name", "") is String:
+			return "演出のレイヤーの鍵と名前を確認してください。"
 		var kind: Variant = track.get("kind")
 		var start: Variant = track.get("start")
 		var end: Variant = track.get("end")
@@ -244,6 +307,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "分割グループ「%s」に種類の異なるトラックがあります。" % group_id
 		group.spans.append([float(start), float(end)])
 		groups[group_id] = group
+		if not track.get("run_during_wait", false) is bool:
+			return "クリック待ちの間の動きはチェックで指定してください。"
 		if track.has("source_clock") and kind not in ["audio", COMPOSITION]:
 			return "トラック「%s」には素材の読み始めを指定できません。" % track.id
 		if kind == "audio" and not _valid_source_in(track):
@@ -252,6 +317,13 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の音の区分を確認してください。" % track.id
 		if not track.get("source", "") is String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
+		if kind == GPU_PARTICLE:
+			var problem := Gpu.validate(track.get("gpu"))
+			if not problem.is_empty():
+				return "帯「%s」：%s" % [track.id, problem]
+			var source := String(track.get("source", ""))
+			if not Gpu.png_path(source) or (track.gpu.get("emitter", {}).get("kind") == "image" and source.is_empty()):
+				return "帯「%s」の発生源にPNGを指定してください。" % track.id
 		if track.has("pan_follow"):
 			var follow: Variant = track.pan_follow
 			if kind != "background" or not _num(follow) or follow < 0.0 or follow > BACKGROUND_PAN_FOLLOW_MAX:
@@ -333,14 +405,22 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		var key_map: Variant = track.get("keys", {})
 		if not props is Dictionary or not key_map is Dictionary:
 			return "トラック「%s」の項目を確認してください。" % track.id
-		var schema: Dictionary = CHANNELS[kind]
+		if track.has("expression_parameters") and (kind != "portrait" or not _valid_expression_parameters(track.expression_parameters)):
+			return "トラック「%s」の表情の項目には、重複しないIDと名前を指定してください。" % track.id
+		if kind == Message.KIND:
+			var message_problem := Message.problem(track)
+			if not message_problem.is_empty() or not key_map.is_empty():
+				return "帯「%s」：%s" % [track.id, message_problem if not message_problem.is_empty() else "台詞は行の設定で編集してください。"]
+			used[track.id] = true
+			continue
+		var schema := _track_channels(track)
 		for prop in props:
 			if not schema.has(prop) or not _value_matches(prop, props[prop], schema[prop], kind):
 				return "トラック「%s」の値を確認してください。" % track.id
 		for prop in key_map:
 			# PNGへ切り替えた間も、形に戻すときのぼかしキーは保持する。
 			var mask_key: bool = track.has("mask") and MASK_CHANNELS.has(prop)
-			if (not schema.has(prop) and not mask_key) or not _keys_match(prop, key_map[prop], schema.get(prop, 0.0), horizon, kind):
+			if (not schema.has(prop) and not mask_key) or not _keys_match(prop, key_map[prop], schema.get(prop, 0.0), horizon, kind, true):
 				return "トラック「%s」のキーを確認してください。" % track.id
 		used[track.id] = true
 	var trails := 0
@@ -361,6 +441,7 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 static func _marker_problem(markers: Variant, duration: float) -> String:
 	if not markers is Array:
 		return "演出の目印は一覧で指定してください。"
+	var stops := {}
 	for index: int in markers.size():
 		var marker: Variant = markers[index]
 		if not marker is Dictionary:
@@ -371,13 +452,25 @@ static func _marker_problem(markers: Variant, duration: float) -> String:
 		var time: Variant = marker.get("time")
 		if not _num(time) or float(time) < 0.0 or float(time) > duration:
 			return "目印「%s」の時刻は演出の開始から終了までの範囲で指定してください。" % name
+		match marker.get("kind", "label"):
+			"label":
+				pass
+			"stop":
+				var wait: Variant = marker.get("preview_wait", 1.0)
+				if not _num(wait) or float(wait) < 0.0 or float(wait) > 60.0:
+					return "目印「%s」の下見の待ち時間は0〜60秒で指定してください。" % name
+				if stops.has(float(time)):
+					return "同じ時刻にクリック待ちは1つだけ置けます。"
+				stops[float(time)] = true
+			_:
+				return "目印「%s」の種類は ラベル か クリック待ち を指定してください。" % name
 	return ""
 
 
 # 編集欄には、帯の既存の項目に現在のマスクで使える基準値を足す。
 static func channels_for(track: Dictionary) -> Dictionary:
 	var kind: Variant = track.get("kind")
-	var channels: Dictionary = CHANNELS.get(kind, {}).duplicate()
+	var channels := _track_channels(track)
 	if track.has("bone_emitter"):
 		# 解除したときに戻せるよう、座標のキー自体は作品に残す。
 		channels.erase("x")
@@ -391,6 +484,72 @@ static func channels_for(track: Dictionary) -> Dictionary:
 			var field := channel.trim_prefix("mask_")
 			channels[channel] = mask.get(field, MASK_DEFAULTS[field])
 	return channels
+
+
+# 宣言した表情だけをタイムライン・下見・実行の共通の項目に足す。
+static func _track_channels(track: Dictionary) -> Dictionary:
+	var channels: Dictionary = CHANNELS.get(track.get("kind"), {}).duplicate()
+	if track.get("kind") == "portrait":
+		for parameter: Dictionary in track.get("expression_parameters", []):
+			channels[expression_motion_channel(parameter.id)] = ""
+			channels[expression_progress_channel(parameter.id)] = 0.0
+	return channels
+
+
+# 表示名を変えても、動きのキーは同じIDで残る。
+static func expression_motion_channel(id: String) -> String:
+	return "face_%s_motion" % id
+
+
+static func expression_progress_channel(id: String) -> String:
+	return "face_%s_progress" % id
+
+
+static func is_expression_motion_channel(prop: String) -> bool:
+	return prop in EXPRESSION_MOTION_CHANNELS or (prop.begins_with("face_") and prop.ends_with("_motion"))
+
+
+static func is_expression_progress_channel(prop: String) -> bool:
+	return prop in EXPRESSION_PROGRESS_CHANNELS or (prop.begins_with("face_") and prop.ends_with("_progress"))
+
+
+# 指定の動き・位置チャンネルを持つ軸を返す。固定の項目や未宣言の軸は空。
+static func expression_parameter(track: Dictionary, prop: String) -> Dictionary:
+	for parameter: Dictionary in track.get("expression_parameters", []):
+		if prop == expression_motion_channel(parameter.id) or prop == expression_progress_channel(parameter.id):
+			return parameter
+	return {}
+
+
+# IDは英小文字から始まり、英小文字・数字・下線の32文字まで。
+static func _valid_expression_parameter_id(id: Variant) -> bool:
+	if not id is String or id.is_empty() or id.length() > 32:
+		return false
+	for index: int in id.length():
+		var code: int = id.unicode_at(index)
+		if not (code >= 97 and code <= 122) and not (index > 0 and (code == 95 or (code >= 48 and code <= 57))):
+			return false
+	return true
+
+
+# 名前は表に一意に表示する。宣言の並びは描画で重ねる順番。
+static func _valid_expression_parameters(parameters: Variant) -> bool:
+	if not parameters is Array or parameters.size() > EXPRESSION_PARAMETERS_MAX:
+		return false
+	var ids := {}
+	var names := {}
+	for parameter: Variant in parameters:
+		if not parameter is Dictionary or not _valid_expression_parameter_id(parameter.get("id")):
+			return false
+		var name: Variant = parameter.get("name")
+		if not name is String or name.is_empty() or name != name.strip_edges() or name.length() > EXPRESSION_PARAMETER_NAME_MAX:
+			return false
+		var normalized_name: String = name.to_lower()
+		if ids.has(parameter.id) or names.has(normalized_name):
+			return false
+		ids[parameter.id] = true
+		names[normalized_name] = true
+	return true
 
 
 # 有限の舞台座標を使う。PNGを選んだ場合は、透過を読む画像が必要。
@@ -440,10 +599,19 @@ static func _media_time(track: Dictionary, at: float) -> float:
 static func _composition_problem(track: Dictionary, depth: int, count: Array[int]) -> String:
 	if not _valid_source_in(track):
 		return "入れ子の素材を読み始める時刻を確認してください。"
+	if not track.get("loop", false) is bool:
+		return "入れ子の繰り返しはチェックで指定してください。"
+	if track.has("loop_end") and (not _num(track.loop_end) or float(track.loop_end) <= 0.0):
+		return "入れ子の繰り返しの終点を確認してください。"
 	if track.has("shot") == track.has("shot_ref"):
 		return "入れ子は参照する演出か、埋め込んだ演出の片方を指定してください。"
 	if track.has("shot"):
-		return _validate(track.shot, depth + 1, count)
+		var problem := _validate(track.shot, depth + 1, count)
+		if problem.is_empty() and track.get("loop", false):
+			var length := float(track.shot.duration)
+			if not _valid_composition_loop(track, length):
+				return "入れ子の繰り返し範囲は元の演出の中に指定してください。"
+		return problem
 	var reference: Variant = track.shot_ref
 	if not reference is Dictionary or reference.size() != 2:
 		return "参照するイベントと演出のIDを指定してください。"
@@ -543,8 +711,22 @@ static func _valid_particle_lifetime(emitter: Dictionary) -> bool:
 	return true
 
 
+# 従来の表情の上に、視線・まばたき・口の順でキーを重ねる。
+static func expression_axes(pose: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for i in range(1, EXPRESSION_MOTION_CHANNELS.size()):
+		var clip: String = pose.get(EXPRESSION_MOTION_CHANNELS[i], "")
+		if not clip.is_empty():
+			result.append({"clip": clip, "progress": pose.get(EXPRESSION_PROGRESS_CHANNELS[i], 0.0)})
+	for parameter: Dictionary in pose.get("expression_parameters", []):
+		var clip: String = pose.get(expression_motion_channel(parameter.id), "")
+		if not clip.is_empty():
+			result.append({"clip": clip, "progress": pose.get(expression_progress_channel(parameter.id), 0.0)})
+	return result
+
+
 static func is_color_channel(prop: String) -> bool:
-	return prop in ["color", "outline_color"]
+	return prop in ["color", "outline_color", "figure_outline_color"]
 
 
 static func is_discrete_channel(prop: String, value: Variant) -> bool:
@@ -554,6 +736,12 @@ static func is_discrete_channel(prop: String, value: Variant) -> bool:
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
 	if MASK_CHANNELS.has(prop):
 		return _valid_mask_number(prop, value)
+	if is_expression_progress_channel(prop):
+		return _num(value) and value >= 0.0 and value <= 100.0
+	if prop == "figure_outline_size":
+		return _num(value) and value >= 0.0 and value <= FIGURE_OUTLINE_MAX
+	if prop == "figure_outline_color":
+		return value is String and Color.html_is_valid(value)
 	if kind == COMPOSITION:
 		if prop == "opacity":
 			return _num(value) and value >= 0.0 and value <= 1.0
@@ -579,11 +767,12 @@ static func _value_matches(prop: String, value: Variant, example: Variant, kind:
 	return _num(value)
 
 
-static func _keys_match(prop: String, keys: Variant, example: Variant, duration: float, kind: String) -> bool:
+static func _keys_match(prop: String, keys: Variant, example: Variant, duration: float, kind: String, motion := false) -> bool:
 	if not keys is Array:
 		return false
 	var previous := -1.0
-	for key in keys:
+	for index in keys.size():
+		var key: Variant = keys[index]
 		if not key is Array or key.size() < 2 or key.size() > 4 or not _num(key[0]) or not _value_matches(prop, key[1], example, kind):
 			return false
 		var time := float(key[0])
@@ -591,7 +780,16 @@ static func _keys_match(prop: String, keys: Variant, example: Variant, duration:
 			return false
 		previous = time
 		var ease: Variant = key[2] if key.size() >= 3 else "linear"
-		if ease not in EASINGS or (prop == "reveal_speed" and key.size() >= 3 and ease != "step"):
+		if ease not in EASINGS:
+			if not motion or ease not in Motion.METHODS or is_discrete_channel(prop, example):
+				return false
+			if index == keys.size() - 1 and ease not in Motion.ENDLESS:
+				return false
+			if ease in Motion.ENDLESS and not _num(key[1]):
+				return false
+			if not Motion.valid_settings(ease, key[3] if key.size() == 4 else null).is_empty():
+				return false
+		if prop == "reveal_speed" and key.size() >= 3 and ease != "step":
 			return false
 		if ease == "curve":
 			if key.size() != 4 or not key[3] is Array or key[3].size() != 4:
@@ -610,28 +808,43 @@ static func camera_at(track: Dictionary, at: float) -> Dictionary:
 	for channel: String in track.get("keys", {}):
 		var keys: Array = track.keys[channel]
 		if not keys.is_empty():
-			pose[channel] = Keyframes.sample(keys, key_time)
+			pose[channel] = Motion.sample(keys, key_time, track.get("split_group", track.id))
 	return pose
 
 
-static func sample(shot: Dictionary, time: float, include_trails := true, origins: BoneEmitters.Origins = null) -> Dictionary:
+static func sample(shot: Dictionary, time: float, include_trails := true, origins: BoneEmitters.Origins = null, clock := {}) -> Dictionary:
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
 	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
-		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "compositions": [],
-		"camera": CHANNELS.camera.duplicate()}
+		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "gpu_particles": [], "compositions": [],
+		"camera": CHANNELS.camera.duplicate(), "order": [], "order_is_free": shot.get("layer_order") == "free"}
 	var camera_shake := Vector2.ZERO
 	var has_followup := false
+	var timeline := Clock.BirthTimeline.new(clock) if not clock.is_empty() else null
+	var dialogue := {}
+	var expressions := {}
+	for track: Dictionary in shot.get("tracks", []):
+		if track.kind != Message.KIND:
+			continue
+		var row := Message.line_at(track, at)
+		if not row.is_empty():
+			dialogue[track.id] = row
+			expressions.merge(row.get("expressions", {}), true)
 	for track: Dictionary in shot.get("tracks", []):
 		var start := float(track.start)
 		var end := float(track.end)
 		var kind: String = track.kind
 		if at < start or at > end or (at == end and (end < duration or kind == COMPOSITION)):
 			continue
-		if kind == "camera":
-			result.camera = camera_at(track, at)
+		if kind == Message.KIND:
+			if dialogue.has(track.id):
+				_sample_message(track, dialogue[track.id], at, clock, result)
 			continue
-		var key_time := at - key_origin(track)
+		var travel := Motion.key_time(track, at, clock)
+		if kind == "camera":
+			result.camera = camera_at(track, travel)
+			continue
+		var key_time := travel - key_origin(track)
 		if kind == CAMERA_SHAKE:
 			camera_shake += Shake.offset(track.get("shake", {}), key_time, _key_horizon(track),
 				track.get("split_group", track.id))
@@ -639,9 +852,13 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
 			continue
 		var pose := _track_pose(track, key_time)
+		if kind == "portrait" and expressions.has(track.id):
+			pose.expression = expressions[track.id]
 		if kind == COMPOSITION:
 			var previous_frames: int = result.compositions.size()
 			_sample_composition(track, at, key_time, pose, result.compositions)
+			if result.compositions.size() > previous_frames:
+				result.order.append({"kind": kind, "slot": previous_frames, "id": track.id})
 			if include_trails and result.compositions.size() > previous_frames and track.has("trail"):
 				_attach_trails(shot, track, at, result.compositions.back())
 		else:
@@ -668,7 +885,11 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				pose.erase("caption_characters")
 			elif kind == PARTICLE:
 				if track.has("bone_emitter") and origins != null:
-					frame.bone_origin = origins.resolve(shot, track)
+					var series := origins.resolve(shot, track)
+					frame.bone_origin = series
+					if series != null and timeline != null and (track.get("run_during_wait", false) or series.source.get("run_during_wait", false)):
+						frame.bone_birth_clock = BoneEmitters.BirthClock.new(timeline, track)
+						frame.bone_wait_history = timeline.completed_wait_signature(at)
 				has_followup = has_followup or track.has("followup")
 				if track.get("blend", "normal") == "add":
 					frame.blend = "add"
@@ -684,12 +905,42 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				frame.offset = _media_time(track, at)
 				if track.has("split_group"):
 					frame.playback_id = track.split_group
-			result[ARRAY_KEYS[kind]].append(frame)
+			var items: Array = result[ARRAY_KEYS[kind]]
+			if LEGACY_KIND_RANK.has(kind):
+				result.order.append({"kind": kind, "slot": items.size(), "id": track.id})
+			items.append(frame)
 	if has_followup:
-		_sample_followups(shot, at, result, origins)
+		_sample_followups(shot, at, result, origins, clock, timeline)
 	if camera_shake != Vector2.ZERO:
 		result[CAMERA_SHAKE] = camera_shake
 	return result
+
+
+# 台詞の帯の重なり順を保ち、声は通常の台詞バスへ送る。
+static func _sample_message(track: Dictionary, row: Dictionary, at: float, clock: Dictionary, result: Dictionary) -> void:
+	var style := Message.settings(track)
+	var local := maxf(0.0, at - float(track.start) - float(row.at))
+	var words := Message.reveal(row.text, Message.reveal_rate(track, row, float(clock.get("text_speed", 1.0))), local)
+	var arrived: bool = clock.get("message_wait", {}) == {"message": track.id, "line": row.id}
+	if arrived or local + 0.000001 >= float(words.duration):
+		words.visible = -1
+	var pose: Dictionary = CHANNELS.caption.duplicate()
+	pose.merge({"text": words.text, "speaker": row.get("speaker", "") if style.show_name else "",
+		"x": style.x + style.padding, "y": style.y + style.padding + 40.0, "line_width": style.width - 2.0 * style.padding,
+		"color": Color.html(style.text_color), "outline_color": Color.TRANSPARENT, "outline_size": 0.0}, true)
+	result.order.append({"kind": "caption", "slot": result.captions.size(), "id": track.id})
+	result.captions.append({"id": track.id, "source": "", "track": track, "pose": pose, "visible_characters": words.visible, "message": style,
+		"line_id": row.id, "voice": row.get("voice", ""), "wait": row.get("wait", "click")})
+	var voice: String = row.get("voice", "")
+	if not voice.is_empty():
+		var elapsed := float(clock.get("e", at))
+		var offset := local
+		if clock.has("e"):
+			var timeline := Clock.BirthTimeline.new(clock)
+			offset = maxf(0.0, elapsed - timeline.elapsed_on_arrival(float(track.start) + float(row.at)))
+		result.audio.append({"id": track.id, "playback_id": "%d:%s%s" % [track.id.length(), track.id, row.id],
+			"source": voice, "offset": offset, "audio_clock": elapsed,
+			"message_voice": true, "line_id": row.id, "pose": CHANNELS.audio, "track": {"audio_group": "voice"}})
 
 
 # この立ち絵を消すと発生元が失われるため、先に使用中の粒子帯を確認する。
@@ -708,6 +959,10 @@ static func _bone_portrait_pose(portrait: Dictionary, at: float) -> Dictionary:
 	var elapsed := at - key_origin(portrait)
 	var pose := _track_pose(portrait, elapsed)
 	pose.offset = elapsed
+	var drivers := expression_axes(pose)
+	if not pose.expression_motion.is_empty():
+		drivers.push_front({"clip": pose.expression_motion, "progress": pose.expression_progress})
+	pose.bone_expression_drivers = drivers
 	return pose
 
 
@@ -726,8 +981,10 @@ static func valid_trail(value: Variant) -> bool:
 # 立ち絵の現在と過去で、動きや表情の切替、補間を共通にする。
 static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
 	var kind: String = track.kind
-	var pose: Dictionary = CHANNELS[kind].duplicate()
+	var pose := _track_channels(track)
 	pose.merge(track.get("properties", {}), true)
+	if kind == "portrait" and track.has("expression_parameters"):
+		pose.expression_parameters = track.expression_parameters
 	var caption_onset := 0.0
 	for prop: String in track.get("keys", {}):
 		if MASK_CHANNELS.has(prop):
@@ -744,11 +1001,13 @@ static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
 				elif prop == "text":
 					caption_onset = float(previous[0])
 		else:
-			pose[prop] = Keyframes.sample(keys, key_time)
+			pose[prop] = Motion.sample(keys, key_time, track.get("split_group", track.id))
 	if pose.get("color") is String:
 		pose["color"] = Color(pose.color)
 	if pose.get("outline_color") is String:
 		pose["outline_color"] = Color(pose.outline_color)
+	if pose.get("figure_outline_color") is String:
+		pose["figure_outline_color"] = Color(pose.figure_outline_color)
 	if kind == "caption":
 		pose.caption_characters = _caption_character_limit(track, key_time, caption_onset)
 	return pose
@@ -823,19 +1082,46 @@ static func _caption_character_limit(track: Dictionary, at: float, onset: float)
 	return floori(count + maxf(at - cursor, 0.0) * speed + 0.0000001)
 
 
-# 子の再生位置は親の帯から直接計算し、子の終わりでは画面から外す。
+# 分割済みの帯でも、繰り返し範囲は元の帯を読み始めた位置から求める。
+static func composition_loop_start(track: Dictionary) -> float:
+	if track.has("source_clock"):
+		return float(track.source_clock[1])
+	return float(track.get("source_in", 0.0))
+
+
+static func _valid_composition_loop(track: Dictionary, length: float) -> bool:
+	var finish := float(track.get("loop_end", length))
+	return finish <= length and finish > composition_loop_start(track)
+
+
+# 子の再生位置は親の帯から直接求める。繰り返す帯は範囲の頭へ戻る。
 static func _sample_composition(track: Dictionary, at: float, key_time: float, pose: Dictionary, output: Array) -> void:
 	var child: Variant = track.get("shot")
 	if track.has("shot_ref") or not child is Dictionary or not _num(child.get("duration")) or not _valid_source_in(track):
 		return
-	var local_time := _media_time(track, at)
-	if local_time >= 0.0 and local_time < float(child.duration):
+	var length := float(child.duration)
+	var looping: bool = track.get("loop", false)
+	var independent: bool = looping and track.get("run_during_wait", false)
+	var local_time := _media_time(track, key_time + key_origin(track) if independent else at)
+	if looping and _valid_composition_loop(track, length):
+		var begin := composition_loop_start(track)
+		local_time = begin + fposmod(local_time - begin, float(track.get("loop_end", length)) - begin)
+	if local_time >= 0.0 and local_time < length:
 		var frame := {"id": track.id, "shot": child, "time": local_time, "opacity": clampf(float(pose.opacity), 0.0, 1.0),
 			"mask": _sample_mask(track, key_time), "blend": track.get("blend", "normal"),
-			"placement": composition_placement(pose)}
+			"placement": composition_placement(pose), "outline": figure_outline(pose)}
 		if track.has("split_group"):
 			frame.playback_id = track.split_group
+		if independent:
+			frame.independent_clock = true
 		output.append(frame)
+
+
+# 色が透明な帯は、太さの設定が残っていても追加の描画面を使わない。
+static func figure_outline(pose: Dictionary) -> Dictionary:
+	var width := float(pose.get("figure_outline_size", 0.0))
+	var color: Color = pose.get("figure_outline_color", Color.TRANSPARENT)
+	return {"width": width, "color": color} if width > 0.0 and color.a > 0.0 else {}
 
 
 # 子の座標を、子の中心を回転・拡大の支点として親の舞台へ写す。
@@ -861,7 +1147,7 @@ static func _sample_mask(track: Dictionary, offset: float) -> Dictionary:
 			mask[field] = 0.0
 		else:
 			var keys: Array = key_map.get(channel, [])
-			mask[field] = float(mask[field]) if keys.is_empty() else Keyframes.sample(keys, offset)
+			mask[field] = float(mask[field]) if keys.is_empty() else Motion.sample(keys, offset, track.get("split_group", track.id))
 	return mask
 
 
@@ -873,16 +1159,20 @@ static func particle_followup_plan(shot: Dictionary) -> Dictionary:
 
 
 # 他の帯の描画が終わった後でも、子の横縦位置は出生時の親から求める。
-static func _sample_followups(shot: Dictionary, at: float, result: Dictionary, origins: BoneEmitters.Origins) -> void:
+static func _sample_followups(shot: Dictionary, at: float, result: Dictionary, origins: BoneEmitters.Origins,
+		clock: Dictionary, timeline: Clock.BirthTimeline) -> void:
 	var plan := particle_followup_plan(shot)
 	var payloads := {}
 	if plan.problem.is_empty():
-		payloads = _followup_payloads(plan, at, shot, origins)
+		payloads = _followup_payloads(plan, at, shot, origins, clock, timeline)
 	for frame: Dictionary in result.particles:
 		if not frame.track.has("followup"):
 			continue
 		var payload: Dictionary = payloads.get(frame.id, {})
 		frame.followup = payload
+		if payload.has("key_time") and frame.offset != payload.key_time:
+			frame.offset = payload.key_time
+			frame.pose = _track_pose(frame.track, payload.key_time)
 		frame.erase("space")
 		frame.erase("anchor")
 		if payload.get("space", "camera") != "camera":
@@ -893,19 +1183,29 @@ static func _sample_followups(shot: Dictionary, at: float, result: Dictionary, o
 
 
 # 親の元の出生から追い、表示順とは独立に浅い段から新しい粒を作る。
-static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, origins: BoneEmitters.Origins) -> Dictionary:
+static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, origins: BoneEmitters.Origins,
+		clock: Dictionary, timeline: Clock.BirthTimeline) -> Dictionary:
 	var births := {}
 	var states := {}
+	var clocks := {}
+	var times := {}
 	for root: String in plan.roots:
 		var track: Dictionary = plan.tracks[root]
-		var state := _followup_state(track)
+		var schedule := BoneEmitters.BirthClock.new(timeline, track) if timeline != null else null
+		var now := Motion.key_time(track, at, clock)
+		clocks[root] = schedule
+		times[root] = now
+		var state := _followup_timed_state(track, schedule)
 		states[root] = state
 		var records := []
 		var attached := track.has("bone_emitter")
 		var series: BoneEmitters.Series = origins.resolve(shot, track) if attached and origins != null else null
 		if not attached or series != null:
-			for event: Array in Followups.root_births(track, state.origin, at - float(plan.roots[root]), at):
-				var point: Variant = series.at(event[0]) if attached else null
+			var timed := {"emitter": track.emitter, "start": state.start, "end": state.end}
+			for event: Array in Followups.root_births(timed, state.origin, now - float(plan.roots[root]), now):
+				var point: Variant = null
+				if attached:
+					point = series.at(event[0]) if schedule == null else schedule.at(series, event[0])
 				if not attached or point != null:
 					records.append(_followup_birth(state, event[0], event[1], point))
 		births[root] = records
@@ -914,10 +1214,12 @@ static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, or
 	for node: Dictionary in plan.ordered:
 		var track: Dictionary = plan.tracks[node.id]
 		var parent: Dictionary = plan.tracks[node.link.parent]
-		var state := _followup_state(track)
+		var schedule: BoneEmitters.BirthClock = clocks[node.root]
+		var now: float = times[node.root]
+		var state := _followup_timed_state(track, schedule, true)
 		states[node.id] = state
 		var children := []
-		var earliest := maxf(float(track.start), at - float(plan.windows[node.id]))
+		var earliest := maxf(state.start, now - float(plan.windows[node.id]))
 		var when_dying: bool = node.link.on == "death"
 		var removals: Dictionary = ends.get(parent.id, {})
 		if when_dying:
@@ -929,13 +1231,13 @@ static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, or
 				if time + float(record.life) < earliest:
 					continue
 				if not removals.has(record.ordinal):
-					removals[record.ordinal] = _followup_death(states[parent.id], record, minf(float(parent.end), at))
+					removals[record.ordinal] = _followup_death(states[parent.id], record, minf(states[parent.id].end, now))
 				var death: Dictionary = removals[record.ordinal]
-				if death.is_empty() or float(death.time) >= float(parent.end):
+				if death.is_empty() or float(death.time) >= states[parent.id].end:
 					continue
 				time = death.time
 				pos = death.point
-			if time < earliest or time >= float(track.end) or time > at:
+			if time < earliest or time >= state.end or time > now:
 				continue
 			for i in int(node.link.count):
 				children.append(_followup_birth(state, time, Followups.child_ordinal(record.ordinal, i), pos))
@@ -943,11 +1245,12 @@ static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, or
 		if at < float(track.start) or at > float(track.end):
 			continue
 		var root: Dictionary = plan.tracks[node.root]
-		var payload := {"points":PackedVector3Array(), "ages":[], "sizes":[], "space":root.get("space", "camera")}
+		var payload := {"points":PackedVector3Array(), "ages":[], "sizes":[], "space":root.get("space", "camera"),
+			"key_time":now - float(state.origin)}
 		if payload.space == "battle":
 			payload.anchor = root.anchor.duplicate()
 		for record: Dictionary in children:
-			var elapsed := at - float(record.birth)
+			var elapsed := now - float(record.birth)
 			if elapsed >= float(record.life):
 				continue
 			var pos: Variant = _followup_position(state, record, elapsed)
@@ -959,6 +1262,16 @@ static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, or
 			payload.sizes.append(record.scale)
 		payloads[node.id] = payload
 	return payloads
+
+
+# 連鎖全体で根の時計を使い、子の帯の開始と終了もその時計に移す。
+static func _followup_timed_state(track: Dictionary, schedule: BoneEmitters.BirthClock, child := false) -> Dictionary:
+	var state := _followup_state(track)
+	state.start = float(track.start) if schedule == null else schedule.band_time(float(track.start))
+	state.end = float(track.end) if schedule == null else schedule.band_time(float(track.end))
+	if child and schedule != null:
+		state.origin = schedule.band_time(state.origin)
+	return state
 
 
 # 消す壁があるときは寿命より早い接触も調べ、同じ元粒の消滅を複数の子で使う。
@@ -989,6 +1302,7 @@ static func _followup_state(track: Dictionary) -> Dictionary:
 	return {"emitter":emitter, "seed":int(emitter.seed), "origin":key_origin(track),
 		"position":Vector2(base.get("x", CHANNELS.particle.x), base.get("y", CHANNELS.particle.y)),
 		"key_x":keys.get("x", []), "key_y":keys.get("y", []),
+		"track_id":track.get("split_group", track.id),
 		"removes":segments.any(func(segment: Dictionary) -> bool: return segment.response == "remove"),
 		"acceleration":acceleration, "drag":float(emitter.get("drag", 0.0)),
 		"direction":deg_to_rad(float(emitter.angle)) - PI * 0.5, "spread":deg_to_rad(float(emitter.spread)),
@@ -1006,9 +1320,9 @@ static func _followup_birth(state: Dictionary, time: float, ordinal: int, parent
 	if parent_position == null:
 		var at := time - float(state.origin)
 		if not state.key_x.is_empty():
-			point.x = Keyframes.sample(state.key_x, at)
+			point.x = Motion.sample(state.key_x, at, state.track_id)
 		if not state.key_y.is_empty():
-			point.y = Keyframes.sample(state.key_y, at)
+			point.y = Motion.sample(state.key_y, at, state.track_id)
 	if not state.emission.is_empty():
 		point += Emission.offset(state.emission, state.axes, ordinal, seed)
 	var angle := float(state.direction) + (_particle_scatter(ordinal, seed) - 0.5) * float(state.spread)
@@ -1076,6 +1390,7 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 		return points
 	var attached := track.has("bone_emitter")
 	var bone_origin: BoneEmitters.Series = frame.get("bone_origin")
+	var birth_clock: BoneEmitters.BirthClock = frame.get("bone_birth_clock")
 	if attached and bone_origin == null:
 		return PackedVector3Array()
 	var emitter: Dictionary = track.emitter
@@ -1157,16 +1472,17 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 			var angle := direction + (_particle_scatter(i, seed) - 0.5) * spread
 			heading = Vector2.from_angle(angle)
 			if attached:
-				var anchored: Variant = bone_origin.at(born_from + birth)
+				var when := born_from + birth
+				var anchored: Variant = bone_origin.at(when) if birth_clock == null else birth_clock.at(bone_origin, when)
 				if anchored == null:
 					continue
 				position = anchored
 			else:
 				position = origin
 				if not key_x.is_empty():
-					position.x = Keyframes.sample(key_x, birth)
+					position.x = Motion.sample(key_x, birth, track.get("split_group", track.id))
 				if not key_y.is_empty():
-					position.y = Keyframes.sample(key_y, birth)
+					position.y = Motion.sample(key_y, birth, track.get("split_group", track.id))
 			if shaped:
 				position += Emission.offset(emission, axes, i, seed)
 			if capacity > 0:
