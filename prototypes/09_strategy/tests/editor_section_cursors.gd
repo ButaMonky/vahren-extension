@@ -44,6 +44,7 @@ func button(pos: Vector2, pressed: bool, index := MOUSE_BUTTON_LEFT) -> void:
 
 func _initialize() -> void:
 	ed = load("res://scenes/editor.tscn").instantiate()
+	ed.section_open = true  # #813：断面の窓は閉じて始まる。この試験は開いた窓を使う
 	root.add_child(ed)
 	await settle()
 	root.size = Vector2i(1920, 1080)

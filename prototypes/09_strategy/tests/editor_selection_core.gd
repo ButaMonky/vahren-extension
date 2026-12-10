@@ -15,6 +15,9 @@ func _initialize() -> void:
 	DirAccess.make_dir_recursive_absolute(temp_dir)
 	test_mask_values()
 	await start_editor()
+	ed.section_open = true  # #813：断面の窓は閉じて始まる。この試験は開いた窓を使う
+	ed._select_tool(ed.tool_i)
+	await settle()
 	await fresh_map()
 	await shapes_and_modifiers()
 	await handles_and_fields()

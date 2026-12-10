@@ -50,6 +50,7 @@ func _initialize() -> void:
 	root.size = Vector2i(1920, 1080)
 	var old_mouse := root.get_mouse_position()
 	ed = load("res://scenes/editor.tscn").instantiate()
+	ed.section_open = true  # #813：断面の窓は閉じて始まる。この試験は開いた窓を使う
 	root.add_child(ed)
 	await settle()
 	ed.new_tab(W, H)

@@ -96,6 +96,7 @@ var locked := false  # 以前の地図タブの状態との互換用。断面の
 var line_a := UNSET
 var line_b := UNSET
 var _row := 0
+var opened_once := false  # 一度開いたら、位置は作者の決めたままにする
 var _col := 0
 var _picking := false
 var _dragging := false

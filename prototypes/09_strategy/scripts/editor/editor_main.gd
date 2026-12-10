@@ -114,6 +114,8 @@ var _original_docs := {}            # 外部台本は変更されたものだけ
 var gimmick_docs: Array = []        # マップギミックの台本 {"path": data からの相対パス, "data": 中身}
 var _bottom_dock: PanelContainer
 var _section: SectionView
+# 断面の窓は閉じた状態で始め、ウィンドウ→断面の窓で開いたら道具を替えても開いたままにする（#813）。
+var section_open := false
 var _record_bar: PanelContainer
 var _recording = null
 
@@ -3351,7 +3353,7 @@ func _select_tool(i: int) -> void:
 		tool_i = i
 		tools[i].activate()
 	match definition.bottom:
-		"section": set_bottom_panel(tools[i].curve_panel() if script_name == "tool_shape" else _section)
+		"section": set_bottom_panel(tools[i].curve_panel() if script_name == "tool_shape" else (_section if section_open else null))
 		"": set_bottom_panel(null)
 	if mode in ["height","terrain","object"]: _height_ui.sync_tool(script_name)
 	_last_tool[mode] = i
