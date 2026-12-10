@@ -931,6 +931,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_F5:
 			if core != null:
 				if Bridge.save_game(QUICK_SLOT):
+					_hide_save_failure()
 					core.add_log(("（試遊用の枠にすばやくセーブしました：スロット %d。通常プレイのセーブは変わりません）" if Bridge.trial_play
 						else "（すばやくセーブしました：スロット %d）") % QUICK_SLOT)
 					_refresh()
@@ -2114,6 +2115,7 @@ func _open_slots(saving: bool, from_title := false) -> void:
 		_button(vb, "%s %d：%s" % ["すばやく" if i == QUICK_SLOT else "スロット", i, info], func():
 			if saving:
 				if Bridge.save_game(slot):
+					_hide_save_failure()
 					core.add_log("（スロット %d にセーブしました）" % slot)
 					_close_dialog()
 				else:
