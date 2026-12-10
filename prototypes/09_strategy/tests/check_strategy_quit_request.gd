@@ -82,6 +82,7 @@ func _run() -> void:
 	# 保存して終了が失敗（書けない場所）: 終了せず、確認窓は開いたまま
 	var good_path: String = editor._path
 	editor._path = "user://no_such_dir/x.json"
+	editor._disk_hash = ""  # 保存先を差し替える試験用（#1267: 指紋は保存先ごと）
 	editor.mark_dirty()
 	before = quits
 	editor.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
@@ -92,6 +93,7 @@ func _run() -> void:
 	_dialog(editor).canceled.emit()
 	await process_frame
 	editor._path = good_path
+	editor._disk_hash = FileAccess.get_sha256(good_path)
 	# 人材窓が開いたまま（exclusive）でも確認が操作できる
 	editor._save(good_path)
 	editor._open_people()
