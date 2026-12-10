@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push origin prototypes-02-09*)",
+      "Bash(git push origin main*)",
+      "Bash(git reset*)",
+      "Bash(git stash*)",
+      "Bash(git rebase*)",
+      "Bash(git commit --amend*)",
+      "Bash(git clean*)",
+      "Bash(git checkout -- *)",
+      "Bash(git branch -D*)"
+    ]
+  }
+}

@@ -45,6 +45,10 @@
 - 戦略の順番は勢力の行動順の値（ID順に依存しない）。内政・設定・ヘルプはデータで追加できる。現行機能の詳細や旧試作の記録は上記参照資料へ。
 - 試作01〜08は現在の作業対象にせず記録として保持。地図の既存形式 vahren-map 版1と保存・読込互換を守る。
 
+## Claude の担当の分け方
+- Claude Code の作業は、モデル別の担当（`.claude/agents/`：architect＝Opus、implementer・reviewer＝Sonnet、lightweight-worker・test-runner・explorer＝Haiku）に分ける。
+- Haiku で済む作業は Haiku から始め、同じ方法で2回失敗したら上へ引き継ぐ。設計・保存形式・戦闘の計算は最初から architect。くわしくは `docs/agents/README.md`。
+
 ## Codexとの共同作業・安全
 - GitHubで受け渡す。Claudeが詳細仕様書（JSON例、型付き関数、画面部品、合格試験）を作成してpush。Codexは指定の作業ブランチで実装・報告・PR提出し、Claude等の独立担当が報告・差分・試験を確認する。Codex担当中のファイルは変更しない。
 - #228 に担当、起点、ブランチ、変更可能ファイル、試験、依存、PR、引き継ぎを記録する。作業前に競合を確認し、同じファイル・画面の並列変更を避ける。作業はGitHubの最新から、独立した清潔なコピーで。pullはff-only。reset、stash、rebase、amend、force push、本線への直接pushは禁止。
