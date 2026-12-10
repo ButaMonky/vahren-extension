@@ -12,7 +12,7 @@
 
 ## 確かめたこと（作業用の環境）
 - 作った ZIP（124 MB）の中の `game/` を、Linux 版の Godot で `--path` 起動：タイトル画面（ゲームを選ぶ）が出る。曲・絵の元ファイルが読め、`res://library` に書け、C++ の部品（PaintNative・AudioNative）と LuaAPI が読み込める。
-- 同じ `game/` に試験を写して動かした：editor_new_map_dialog 6/0、editor_map_tabs 86/0（新しい地図・タブ・保存）。soak_strategy_ui（戦略の通し）は報告の時点の結果を PR に書く。
+- 同じ `game/` に試験を写して動かした：editor_new_map_dialog 6/0、editor_map_tabs 86/0（新しい地図・タブ・保存）。soak_strategy_ui（戦略の通し）は、ZIP 版も本線も最後の「戦闘画面で1回戦う」所で20分以上進まなかった（本線でも同じなので ZIP の問題ではない。別に調べる）。
 - Windows の実機での起動はまだ（作業用の環境に Windows が無い）。作者に試してもらう。
 
 ## まだのもの
