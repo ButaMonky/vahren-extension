@@ -1,23 +1,58 @@
 # 再生する場面と、プレイヤーの操作を待つ場面を同じ演出画面で渡す。
 extends Control
 
+const Cuts := preload("cutscene_sample.gd")
+
 signal changed(state: Dictionary)
 signal finished
 signal battle_requested(base: String)
 
 const Flow := preload("scenario_event.gd")
 const Canvas := preload("cutscene_canvas.gd")
+const Rig := preload("res://scripts/motion_rig.gd")
+const WorldMapPreview := preload("scenario_world_map_preview.gd")
+const StrategyData := preload("strategy_data.gd")
 const Composition := preload("cutscene_composition.gd")
+const Clock := preload("cutscene_clock.gd")
+const DialogueRead := preload("scenario_dialogue_read.gd")
+const TEXT_CLICK_WAIT := "クリックで次へ"
+const TEXT_SKIP_SHOT := "演出を飛ばす"
 
 var flow := Flow.new()
 var preview := false
+var world_change_preview := ""
+var world_change_map := {}
 var project: Dictionary = {}
+var dialogue_work_id := ""
+var dialogue_receipt_path := "user://read_lines.cfg"
 var _document := {}
 var _canvas: Control
 var _footer: VBoxContainer
 var _footer_margin: MarginContainer
 var _clock := 0.0
+var _stops := PackedFloat64Array()
+var _stop_state := Clock.State.new()
+var _continue: Button
 var _shot_active := false
+var _dialogue_index := 0
+var _dialogue_voice: AudioStreamPlayer
+var _history_voice: AudioStreamPlayer
+var _conversation_bar: HBoxContainer
+var _auto: CheckButton
+var _skip: CheckButton
+var _history: AcceptDialog
+var _hide_window: CheckButton
+var _curtain := false
+var _ctrl_skip := false
+var _receipt := DialogueRead.new()
+var _lines_read: Array[Dictionary] = []
+var _line := {}
+var _line_node := ""
+var _waiting_since := 0.0
+var _voice_seconds := 0.0
+var _message_scale := 1.0
+var _stop_details: Array = []
+var _has_messages := false
 
 
 func _ready() -> void:
@@ -26,7 +61,14 @@ func _ready() -> void:
 	_canvas = Canvas.new()
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_canvas)
+	_dialogue_voice = AudioStreamPlayer.new()
+	_dialogue_voice.name = &"ScenarioDialogueVoice"
+	add_child(_dialogue_voice)
+	visibility_changed.connect(func():
+		if not is_visible_in_tree():
+			_stop_dialogue_voice())
 	_footer_margin = MarginContainer.new()
+	_footer_margin.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(_footer_margin)
 	_layout_footer(false)
 	for side in ["left", "right", "top", "bottom"]:
@@ -40,24 +82,147 @@ func _ready() -> void:
 	_footer_margin.add_child(plate)
 	_footer = VBoxContainer.new()
 	plate.add_child(_footer)
+	_history_voice = AudioStreamPlayer.new()
+	_history_voice.name = &"StoryDialogueHistoryVoice"
+	add_child(_history_voice)
+	_make_conversation_bar()
 	set_process(false)
+
+
+func _exit_tree() -> void:
+	_stop_dialogue_voice()
 
 
 func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 	_document = document
+	_line_node = ""
+	_line = {}
+	_lines_read.clear()
+	var owner := project if not project.is_empty() else {"events": [document]}
+	_receipt.open("" if preview else dialogue_receipt_path, DialogueRead.work_key(owner, dialogue_work_id))
 	var ok := flow.resume(document, previous) if not previous.is_empty() else flow.start(document, facts)
-	_show_current()
+	_show_current(previous.get("shot_clock", {}), previous.get("dialogue_index", 0))
 	return ok
 
 
 func _process(delta: float) -> void:
-	if not _shot_active:
+	if is_instance_valid(_history) or _curtain:
 		return
-	var length := float(flow.current().shot.duration)
-	_clock = minf(_clock + delta, length)
-	_canvas.seek(_clock, _clock < length)
-	if _clock >= length:
+	if _shot_active:
+		var length := float(flow.current().shot.duration)
+		var active_clock := _stop_state
+		Clock.advance(_stop_state, _stops, length, delta)
+		_apply_clock()
+		if active_clock == _stop_state and _shot_active and _on_message_wait():
+			if not _stop_state.waiting and _skip_line() and not _line.ready:
+				_reveal_current_line()
+			if _stop_state.waiting and (_skip_line() or (_auto.button_pressed and not _ctrl_skip and _stop_state.waits[_stop_state.next_stop] >= _auto_delay())):
+				_continue_shot()
+	elif not _line.is_empty() and flow.current().get("kind") == "dialogue":
+		_waiting_since += delta
+		if _skip_line() or (_auto.button_pressed and not _ctrl_skip and _waiting_since >= _auto_delay()):
+			_advance_dialogue(flow.current_id, _dialogue_index)
+
+
+func _apply_clock() -> void:
+	_clock = _stop_state.t
+	var clock := {} if _stops.is_empty() else {
+		"e": _stop_state.e, "stops": _stops, "waits": _stop_state.waits,
+		"play_loops": _stop_state.waiting and not _stop_state.finished}
+	if _has_messages:
+		clock.text_speed = _message_scale
+		if _stop_state.waiting:
+			var marker: Dictionary = _stop_details[_stop_state.next_stop]
+			if marker.has("message"):
+				clock.message_wait = {"message": marker.message, "line": marker.line}
+		if _skip_line():
+			clock.skip_voice = {"message": _line.get("track"), "line": _line.get("id")}
+	_canvas.seek(_clock, not _stop_state.waiting and not _stop_state.finished, clock)
+	if _has_messages:
+		_observe_message()
+	if _stop_state.finished:
 		_advance()
+	elif not _stops.is_empty() or _has_messages:
+		if not _stops.is_empty():
+			_continue.visible = _stop_state.waiting
+			_continue.modulate.a = 0.55 + 0.45 * absf(cos(_stop_state.e * TAU))
+		_emit_state()
+
+
+func _continue_shot() -> void:
+	if _shot_active and _stop_state.waiting:
+		if _on_message_wait():
+			_mark_dialogue_line()
+		Clock.release(_stop_state)
+		_apply_clock()
+
+
+func _input(event: InputEvent) -> void:
+	if not is_visible_in_tree() or is_instance_valid(_history):
+		return
+	if event is InputEventKey and event.keycode == KEY_CTRL:
+		_ctrl_skip = event.pressed
+	if _conversation_bar.visible and event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			get_viewport().set_input_as_handled()
+			_hide_window.button_pressed = not _curtain
+			return
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP and not _lines_read.is_empty():
+			get_viewport().set_input_as_handled()
+			_open_dialogue_history()
+			return
+	var focus := get_viewport().gui_get_focus_owner()
+	var focused_control := focus != null and _conversation_bar.is_ancestor_of(focus)
+	if not focused_control and not event.is_echo() and event.is_action_pressed("ui_accept") and _accept_dialogue_action():
+		get_viewport().set_input_as_handled()
+	elif _conversation_bar.visible and event is InputEventKey and event.pressed and not event.is_echo() and event.keycode == KEY_DELETE:
+		get_viewport().set_input_as_handled()
+		_hide_window.button_pressed = not _curtain
+
+
+func _gui_input(event: InputEvent) -> void:
+	if not event is InputEventMouseButton or not event.pressed or is_instance_valid(_history):
+		return
+	if event.button_index == MOUSE_BUTTON_LEFT and _accept_dialogue_action():
+		accept_event()
+
+
+# 文字送りの途中では、その台詞の待ちまで時計を進める。次の操作で待ちを解除する。
+func _accept_dialogue_action() -> bool:
+	if _curtain:
+		_hide_window.button_pressed = false
+		return true
+	if _shot_active:
+		if _stop_state.waiting:
+			_continue_shot()
+			return true
+		if not _line.is_empty() and not _line.ready and _on_message_wait():
+			return _reveal_current_line()
+	elif not _line.is_empty() and flow.current().get("kind") == "dialogue":
+		_advance_dialogue(flow.current_id, _dialogue_index)
+		return true
+	return false
+
+
+# 途中で手動の目印を越えずに、今回の自動待ちへ移る。
+func _reveal_current_line() -> bool:
+	var next := _stops[_stop_state.next_stop]
+	if next < _stop_state.t:
+		return false
+	Clock.advance(_stop_state, _stops, float(flow.current().shot.duration), next - _stop_state.t)
+	_apply_clock()
+	return true
+
+
+func _emit_state() -> void:
+	var state := {"event": _document.get("id", ""), "node": flow.current_id, "context": flow.context.duplicate(true)}
+	if _shot_active and (not _stops.is_empty() or _has_messages):
+		state.shot_clock = _stop_state.to_dict()
+		if _has_messages:
+			state.shot_clock.text_speed = _message_scale
+	if flow.problem.is_empty() and flow.current().get("kind") == "dialogue":
+		state.dialogue_index = _dialogue_index
+	changed.emit(state)
 
 
 func _advance() -> void:
@@ -65,8 +230,17 @@ func _advance() -> void:
 	_show_current()
 
 
-func _show_current() -> void:
+func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -> void:
+	_stop_dialogue_voice()
 	var node := flow.current()
+	if _line_node != String(node.get("id", "")):
+		_line_node = String(node.get("id", ""))
+		_lines_read.clear()
+	_line = {}
+	_conversation_bar.hide()
+	_hide_window.set_pressed_no_signal(false)
+	_set_dialogue_hidden(false)
+	_has_messages = false
 	var was_playing := _shot_active
 	_shot_active = false
 	set_process(false)
@@ -76,30 +250,65 @@ func _show_current() -> void:
 		_footer.remove_child(child)
 		child.queue_free()
 	_layout_footer(false)
-	changed.emit({"event": _document.get("id", ""), "node": flow.current_id, "context": flow.context.duplicate(true)})
+	_continue = null
+	if node.get("kind") not in ["shot", "dialogue"] or not flow.problem.is_empty():
+		_emit_state()
 	if not flow.problem.is_empty():
 		_text(flow.problem)
 		_button("閉じる", func(): finished.emit())
 		return
+	if preview and not world_change_preview.is_empty():
+		_show_world_change_preview(world_change_preview)
+		world_change_preview = ""
+	if preview and not world_change_map.is_empty():
+		var compare := _button("地図で変更前・変更後を比べる…", _open_world_comparison.bind(world_change_map))
+		compare.name = &"ScenarioWorldMapCompare"
+		compare.set_meta("change", world_change_map)
+		world_change_map = {}
 	match node.get("kind", ""):
 		"shot":
 			var owner := project if not project.is_empty() else {"events": [_document]}
 			var origin := {"event": _document.get("id", ""), "node": node.id}
 			var resolved := Composition.resolve(node.shot, owner, origin)
 			if not resolved.problem.is_empty():
+				_emit_state()
 				_text(resolved.problem)
 				_button("次へ", _advance)
 				return
-			_canvas.present(resolved.shot)
+			var scene := Cuts.upgrade_layer_order(resolved.shot)
+			_canvas.present(scene)
 			_layout_footer(true)
-			_clock = 0.0
+			_has_messages = scene.tracks.any(func(track: Dictionary) -> bool: return track.kind == Cuts.Message.KIND)
+			if _has_messages:
+				_show_conversation_bar()
+			var selected_speed := float(_setting("text_speed", 100)) / 100.0 if resume_clock.is_empty() else 1.0
+			_message_scale = clampf(float(resume_clock.get("text_speed", selected_speed)) if not preview else 1.0, 0.5, 2.0)
+			_stop_details = Clock.effective_stops(resolved.shot, _message_scale)
+			_stops.clear()
+			for marker: Dictionary in _stop_details:
+				_stops.append(float(marker.time))
+			_stop_state = Clock.State.new() if _stops.is_empty() and not _has_messages else Clock.State.from_dict(resume_clock, float(resolved.shot.duration))
+			if _stop_state.next_stop < 0 or _stop_state.next_stop > _stops.size() \
+					or (_stop_state.waiting and _stop_state.next_stop == _stops.size()):
+				_stop_state = Clock.State.new()
 			_shot_active = true
 			set_process(true)
-			_button("次へ", _advance)
+			if not _stops.is_empty():
+				_continue = _button("▼", _continue_shot)
+				_continue.tooltip_text = TEXT_CLICK_WAIT
+				_button(TEXT_SKIP_SHOT, _advance)
+				Clock.advance(_stop_state, _stops, float(resolved.shot.duration), 0.0)
+				_apply_clock()
+			else:
+				_button("次へ", _advance)
+				if _has_messages:
+					Clock.advance(_stop_state, _stops, float(resolved.shot.duration), 0.0)
+					_apply_clock()
+				else:
+					_clock = 0.0
+					_emit_state()
 		"dialogue":
-			_text(String(node.get("speaker", "")), 23)
-			_text(node.text)
-			_button("次へ", _advance)
+			_show_dialogue(node, dialogue_index)
 		"choice":
 			_text(node.text)
 			for index in node.options.size():
@@ -111,6 +320,9 @@ func _show_current() -> void:
 			if preview:
 				_button("勝利した場合", resolve_battle.bind(true))
 				_button("敗北した場合", resolve_battle.bind(false))
+				_button("撤退した場合", resolve_battle.bind(false, true))
+				_button("時間切れ（攻め側）", resolve_battle.bind(false, false, true))
+				_button("時間切れ（守り側）", resolve_battle.bind(true, false, true))
 			else:
 				_button("戦略地図へ", func(): battle_requested.emit(node.base))
 		"end":
@@ -118,6 +330,298 @@ func _show_current() -> void:
 			_button("閉じる", func(): finished.emit())
 		_:
 			finished.emit()
+
+
+func _show_dialogue(node: Dictionary, index: Variant) -> void:
+	var lines := Flow.dialogue_lines(node)
+	_dialogue_index = 0
+	# JSONの数値も受け付け、台詞が削られた作品では残っている最後の行まで戻す。
+	if (index is int or index is float) and is_finite(float(index)) and floorf(float(index)) == float(index):
+		_dialogue_index = int(clampf(float(index), 0.0, lines.size() - 1))
+	var line: Dictionary = lines[_dialogue_index]
+	var person := Flow.dialogue_person(line, project)
+	var portrait := _dialogue_portrait(person, line.get("expression", ""))
+	var content := _footer if portrait == null else _layout_dialogue_portrait(portrait, line.get("portrait_side", "left"))
+	var speaker: Variant = person.get("name", "")
+	var displayed: String = speaker if speaker is String and not speaker.is_empty() else line.speaker
+	_text(displayed, 23, &"ScenarioDialogueSpeaker", content)
+	_text(line.text, 20, &"ScenarioDialogueText", content)
+	var next := _button("次へ", _advance_dialogue.bind(node.id, _dialogue_index), CONNECT_ONE_SHOT, content)
+	next.name = &"ScenarioDialogueNext"
+	_enter_dialogue_line({"track": "dialogue", "id": "%d:%s" % [_dialogue_index, String(line.text).sha256_text()], "speaker": displayed,
+		"text": line.text, "voice": line.get("voice", ""), "ready": true})
+	_show_conversation_bar()
+	if not _skip_line():
+		_play_dialogue_voice(_line.voice)
+	_voice_seconds = _dialogue_voice.stream.get_length() if _dialogue_voice.stream != null else 0.0
+	set_process(true)
+	_emit_state()
+
+
+# 台詞の帯を再生するときと簡易会話で、同じ操作を同じ場所に出す。
+func _make_conversation_bar() -> void:
+	_conversation_bar = HBoxContainer.new()
+	add_child(_conversation_bar)
+	_conversation_bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	_conversation_bar.offset_left = -422.0
+	_conversation_bar.offset_top = -51.0
+	_conversation_bar.offset_right = -22.0
+	_conversation_bar.offset_bottom = -15.0
+	_conversation_bar.alignment = BoxContainer.ALIGNMENT_END
+	_auto = _conversation_toggle("StoryDialogueAuto", "オート", "文字と声を待って次へ進みます。")
+	_skip = _conversation_toggle("StoryDialogueSkip", "既読送り", "既読の台詞を送ります。Ctrlを押している間も使えます。")
+	_auto.toggled.connect(func(on: bool):
+		if on:
+			_skip.set_pressed_no_signal(false))
+	_skip.toggled.connect(func(on: bool):
+		if on:
+			_auto.set_pressed_no_signal(false))
+	_button("履歴", _open_dialogue_history, 0, _conversation_bar).name = &"StoryDialogueHistory"
+	_hide_window = _conversation_toggle("StoryDialogueHide", "窓を隠す", "右クリックまたはDeleteでも切り替えられます。")
+	_hide_window.toggled.connect(_set_dialogue_hidden)
+	_conversation_bar.hide()
+
+
+func _conversation_toggle(id: String, title: String, tip: String) -> CheckButton:
+	var control := CheckButton.new()
+	control.name = id
+	control.text = title
+	control.tooltip_text = tip
+	_conversation_bar.add_child(control)
+	return control
+
+
+func _show_conversation_bar() -> void:
+	_footer_margin.offset_bottom = -47.0
+	_footer_margin.offset_top -= 47.0
+	_conversation_bar.show()
+
+
+func _set_dialogue_hidden(hidden: bool) -> void:
+	_curtain = hidden
+	_canvas.set_dialogue_hidden(hidden)
+	_footer_margin.visible = not hidden
+	_hide_window.text = "窓を戻す" if hidden else "窓を隠す"
+	_pause_conversation_audio()
+
+
+# 台本の待ち位置と表示中の台詞が同じものかを調べる。汎用の待ちは手動で進める。
+func _on_message_wait() -> bool:
+	if not _has_messages or _line.is_empty() or _stop_state.next_stop >= _stop_details.size():
+		return false
+	var marker: Dictionary = _stop_details[_stop_state.next_stop]
+	return marker.get("message") == _line.track and marker.get("line") == _line.id
+
+
+# 同じ時刻に台詞が重なる場合、最前面にある帯を画面の送りに使う。
+func _observe_message() -> void:
+	var current := {}
+	for frame: Dictionary in _canvas._pose.get("captions", []):
+		if frame.has("message"):
+			var marker: Dictionary = _stop_details[_stop_state.next_stop] if _stop_state.waiting else {}
+			current = {"track": frame.id, "id": frame.line_id, "speaker": frame.pose.speaker,
+				"text": frame.pose.text, "voice": frame.voice, "ready": frame.visible_characters == -1,
+				"wait": frame.wait}
+			if marker.get("message") == frame.id and marker.get("line") == frame.line_id:
+				break
+	if current.is_empty():
+		_mark_completed_nowait()
+		_line = {}
+	elif current.track != _line.get("track") or current.id != _line.get("id"):
+		_mark_completed_nowait()
+		_enter_dialogue_line(current)
+		_voice_seconds = _canvas.audio_source_length(Rig.image_path(Canvas.SOURCE_BASE, current.voice)) if not String(current.voice).is_empty() else 0.0
+	else:
+		_line.ready = current.ready
+	if _skip_line() and not _line.is_empty():
+		_canvas.stop_message_voice(_line.track, _line.id)
+
+
+func _enter_dialogue_line(line: Dictionary) -> void:
+	_line = line
+	_line.seen = _receipt.is_seen(str(_document.get("id", "")), flow.current_id, line.track, line.id)
+	_waiting_since = 0.0
+	if not _lines_read.any(func(other: Dictionary) -> bool: return other.track == line.track and other.id == line.id):
+		_lines_read.append(line.duplicate())
+
+
+func _mark_completed_nowait() -> void:
+	if _line.get("wait") == "none" and _line.ready:
+		_mark_dialogue_line()
+
+
+func _mark_dialogue_line() -> void:
+	if not _line.is_empty():
+		_receipt.mark(str(_document.get("id", "")), flow.current_id, _line.track, _line.id)
+
+
+func _skip_line() -> bool:
+	return not _line.is_empty() and (_ctrl_skip or _skip.button_pressed) \
+		and (_line.get("seen", false) or bool(_setting("skip_unread", false)))
+
+
+func _auto_delay() -> float:
+	var reading := clampf(float(_setting("auto_wait", 1.5)), 0.0, 5.0) + String(_line.text).length() * 0.05
+	var voice_wait := _voice_seconds
+	if _shot_active:
+		for frame: Dictionary in _canvas._pose.get("audio", []):
+			if frame.get("message_voice", false) and frame.id == _line.track and frame.line_id == _line.id:
+				var played_before_pause := float(frame.offset) - _stop_state.waits[_stop_state.next_stop]
+				voice_wait = maxf(0.0, _voice_seconds - played_before_pause)
+				break
+	return maxf(reading, voice_wait)
+
+
+func _setting(key: String, fallback: Variant) -> Variant:
+	var bridge := get_node_or_null("/root/Bridge")
+	return bridge.setting(key, fallback) if bridge != null else fallback
+
+
+# 台本の時計と再生中の音を止め、選んだ過去の台詞だけを別のプレーヤーで聞く。
+func _open_dialogue_history() -> void:
+	if _lines_read.is_empty() or is_instance_valid(_history):
+		return
+	_history = AcceptDialog.new()
+	_history.name = &"StoryDialogueHistoryWindow"
+	_history.title = "会話の履歴"
+	_history.ok_button_text = "会話に戻る"
+	_history.exclusive = true
+	_history.transient = true
+	_history.confirmed.connect(_close_dialogue_history)
+	_history.canceled.connect(_close_dialogue_history)
+	add_child(_history)
+	var layout := VBoxContainer.new()
+	_history.add_child(layout)
+	var list := ItemList.new()
+	list.name = &"StoryDialogueHistoryList"
+	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list.custom_minimum_size = Vector2(590, 218)
+	layout.add_child(list)
+	var body := RichTextLabel.new()
+	body.fit_content = false
+	body.custom_minimum_size.y = 110
+	layout.add_child(body)
+	var replay := _button("声を再生", _replay_history_voice.bind(list), 0, layout)
+	replay.name = &"StoryDialogueHistoryReplay"
+	for line: Dictionary in _lines_read:
+		list.add_item(("%s  %s" % [line.speaker, line.text]).replace("\n", " "))
+		list.set_item_tooltip(list.item_count - 1, line.text)
+	list.item_selected.connect(_select_history_line.bind(body, replay))
+	list.item_activated.connect(func(_index: int): _replay_history_voice(list))
+	var last := list.item_count - 1
+	list.select(last)
+	list.ensure_current_is_visible()
+	_select_history_line(last, body, replay)
+	_pause_conversation_audio()
+	_history.popup_centered(Vector2i(760, 470))
+
+
+func _select_history_line(index: int, body: RichTextLabel, replay: Button) -> void:
+	var entry: Dictionary = _lines_read[index]
+	body.text = ("%s\n\n%s" % [entry.speaker, entry.text]).strip_edges()
+	replay.disabled = String(entry.voice).is_empty()
+
+
+func _replay_history_voice(list: ItemList) -> void:
+	var selected := list.get_selected_items()
+	if not selected.is_empty():
+		var stream := load_dialogue_voice(_lines_read[selected[0]].voice)
+		if stream != null:
+			_history_voice.stream = stream
+			_history_voice.play()
+
+
+func _close_dialogue_history() -> void:
+	if not is_instance_valid(_history):
+		return
+	_history_voice.stop()
+	_history_voice.stream = null
+	_history.queue_free()
+	_history = null
+	_pause_conversation_audio()
+	_ctrl_skip = Input.is_physical_key_pressed(KEY_CTRL)
+
+
+func _pause_conversation_audio() -> void:
+	var paused := _curtain or is_instance_valid(_history)
+	_dialogue_voice.stream_paused = paused
+	_canvas.pause_dialogue_audio(paused)
+
+
+func _play_dialogue_voice(source: String) -> void:
+	var stream := load_dialogue_voice(source)
+	if stream != null:
+		_dialogue_voice.stream = stream
+		_dialogue_voice.play()
+
+
+static func load_dialogue_voice(source: String) -> AudioStream:
+	if source.strip_edges().is_empty():
+		return null
+	var stream := Canvas.load_audio(Rig.image_path(Canvas.SOURCE_BASE, source))
+	# 読み込んだ素材のループが有効でも、台詞では一度だけ鳴らす。
+	if stream is AudioStreamWAV and stream.loop_mode != AudioStreamWAV.LOOP_DISABLED:
+		stream = stream.duplicate() as AudioStreamWAV
+		stream.loop_mode = AudioStreamWAV.LOOP_DISABLED
+	elif (stream is AudioStreamOggVorbis or stream is AudioStreamMP3) and stream.loop:
+		stream = stream.duplicate() as AudioStream
+		stream.loop = false
+	return stream
+
+
+func _stop_dialogue_voice() -> void:
+	if is_instance_valid(_dialogue_voice):
+		_dialogue_voice.stop()
+		_dialogue_voice.stream = null
+
+
+# 選んだ表情が欠けているときは、既定の絵が読める場合だけ表示する。
+func _dialogue_portrait(person: Dictionary, expression: String) -> Texture2D:
+	var portraits: Variant = person.get("portraits", {})
+	if not portraits is Dictionary:
+		return null
+	if not expression.is_empty() and expression != "default":
+		var selected := _read_dialogue_portrait(portraits.get(expression))
+		if selected != null:
+			return selected
+	return _read_dialogue_portrait(portraits.get("default"))
+
+
+func _read_dialogue_portrait(path: Variant) -> Texture2D:
+	return Rig.read_image(Canvas.SOURCE_BASE, path) if path is String else null
+
+
+func _layout_dialogue_portrait(texture: Texture2D, side: String) -> VBoxContainer:
+	var row := HBoxContainer.new()
+	row.name = &"ScenarioDialoguePortraitRow"
+	row.add_theme_constant_override("separation", 16)
+	_footer.add_child(row)
+	var portrait := TextureRect.new()
+	portrait.name = &"ScenarioDialoguePortrait"
+	portrait.texture = texture
+	portrait.custom_minimum_size = Vector2(148.0, 148.0)
+	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	portrait.size_flags_vertical = Control.SIZE_SHRINK_END
+	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(portrait)
+	var content := VBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(content)
+	if side == "right":
+		row.move_child(portrait, -1)
+	return content
+
+
+func _advance_dialogue(node_id: String, index: int) -> void:
+	var node := flow.current()
+	if not flow.problem.is_empty() or node.get("kind") != "dialogue" or node.id != node_id or index != _dialogue_index:
+		return
+	_mark_dialogue_line()
+	if index + 1 < Flow.dialogue_lines(node).size():
+		_show_current({}, index + 1)
+	else:
+		_advance()
 
 
 # 演出中は「次へ」だけを右下に置き、舞台の字幕と重なる幅を減らす。
@@ -129,24 +633,77 @@ func _layout_footer(shot_only: bool) -> void:
 	_footer_margin.offset_bottom = 0.0
 
 
-func resolve_battle(won: bool) -> void:
-	flow.resolve_battle(won)
+# 下見の変更が多い場合も、その下の操作を隠さず一覧だけをスクロールできる。
+func _show_world_change_preview(notice: String) -> void:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size.y = 26.0 * mini(notice.count("\n") + 1, 4)
+	var label := Label.new()
+	label.text = notice
+	label.add_theme_font_size_override("font_size", 16)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(label)
+	_footer.add_child(scroll)
+
+
+# 効果の直前と直後を並べる。下見の台本は、窓を閉じてから進める。
+func _open_world_comparison(change: Dictionary) -> void:
+	var window := Window.new()
+	window.name = &"ScenarioWorldCompareWindow"
+	window.title = "戦略地図の変更前・変更後"
+	window.transient = true
+	window.exclusive = true
+	window.min_size = Vector2i(740, 370)
+	window.close_requested.connect(window.queue_free)
+	add_child(window)
+	var body := MarginContainer.new()
+	for side: String in ["left", "top", "right", "bottom"]:
+		body.add_theme_constant_override("margin_" + side, 8)
+	window.add_child(body)
+	body.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var layout := VBoxContainer.new()
+	body.add_child(layout)
+	var map := WorldMapPreview.new()
+	map.name = &"ScenarioWorldCompareMap"
+	map.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(map)
+	var back := Button.new()
+	back.text = "下見に戻る"
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back.pressed.connect(window.queue_free)
+	layout.add_child(back)
+	map.show_maps(change.before, change.after, StrategyData.map_texture(String(project.get("map_image", "strategy/world.png"))))
+	window.size = Vector2i(1250, 475)
+	window.popup_centered()
+
+
+# 下見と実戦からの帰還で、同じ結果の分岐を使う。
+func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: Array = [],
+		people: Dictionary = {}) -> void:
+	flow.resolve_battle(won, withdrew, timed_out, signals, people)
 	_show_current()
 
 
-func _text(value: String, font_size := 20) -> void:
-	if value.is_empty():
+func _text(value: String, font_size := 20, id: StringName = &"", parent: Container = null) -> void:
+	if value.is_empty() and id.is_empty():
 		return
 	var label := Label.new()
+	if not id.is_empty():
+		label.name = id
 	label.text = value
+	label.visible = not value.is_empty()
 	label.add_theme_font_size_override("font_size", font_size)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_footer.add_child(label)
+	var container := _footer if parent == null else parent
+	container.add_child(label)
 
 
-func _button(title: String, callback: Callable) -> void:
+func _button(title: String, callback: Callable, flags := 0, parent: Container = null) -> Button:
 	var b := Button.new()
 	b.text = title
 	b.custom_minimum_size.y = 36
-	b.pressed.connect(callback)
-	_footer.add_child(b)
+	b.pressed.connect(callback, flags)
+	var container := _footer if parent == null else parent
+	container.add_child(b)
+	return b

@@ -31,10 +31,11 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 	else:
 		payload[WORK_ID] = Crypto.new().generate_random_bytes(16).hex_encode()
 	for ref: Dictionary in _references(payload):
-		if ref.kind == "frame_png" and not _exists(_source_path(ref), ref.kind):
-			problem = "%s の画像を開けません：%s" % [ref.label, ref.path]
+		var kind: String = ref.get("pack_kind", ref.kind)
+		if kind in ["frame_png", "gpu_font", "dialogue_audio"] and not _exists(_source_path(ref), kind):
+			problem = "%s の素材を開けません：%s" % [ref.label, ref.path]
 			return ERR_INVALID_DATA
-		ref.owner[ref.key] = _pack_external(ref.path, ref.kind)
+		ref.owner[ref.key] = _pack_external(ref.path, kind)
 		if not problem.is_empty():
 			return ERR_INVALID_DATA
 	if DirAccess.dir_exists_absolute(folder) or FileAccess.file_exists(folder):
@@ -95,16 +96,17 @@ func resolve(data: Dictionary, root: String, allow_missing := false, check_map_h
 	for ref: Dictionary in _references(data):
 		var resolved := _resolve_path(ref.path, ref.kind, root, allow_missing, check_map_header)
 		ref.owner[ref.key] = resolved
-		if ref.kind == "frame_png" and ref.path.begins_with(PREFIX) and _embedded_frame_missing(ref, resolved):
+		var kind: String = ref.get("pack_kind", ref.kind)
+		if kind in ["frame_png", "gpu_font", "dialogue_audio"] and ref.path.begins_with(PREFIX) and _embedded_asset_missing(ref, resolved, kind):
 			if allow_missing:
 				has_missing = true
 			else:
-				problem = "%s の画像を開けません：%s" % [ref.label, ref.path]
+				problem = "%s の%sを開けません：%s" % [ref.label, "書体" if ref.kind == "gpu_font" else "画像", ref.path]
 
 
-func _embedded_frame_missing(ref: Dictionary, resolved: String) -> bool:
+func _embedded_asset_missing(ref: Dictionary, resolved: String, kind: String) -> bool:
 	var missing_only: bool = problem == "作品のフォルダーに素材が見つかりません：" + ref.path
-	return (problem.is_empty() or missing_only) and not _exists(resolved, ref.kind)
+	return (problem.is_empty() or missing_only) and not _exists(resolved, kind)
 
 
 # 参照と使用箇所を同時に集め、壊れた親素材と動きの部品を区別する。
@@ -112,7 +114,7 @@ static func missing_uses(data: Dictionary, root: String) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for ref: Dictionary in _references(data):
 		var source := _source_path(ref)
-		if not _exists(source, ref.kind):
+		if not _exists(source, ref.get("pack_kind", ref.kind)):
 			_add_missing(result, ref, root)
 		elif ref.kind == "rig":
 			_collect_rig_missing(result, ref, source, root)
@@ -148,6 +150,10 @@ static func _source_path(ref: Dictionary) -> String:
 static func _exists(path: String, kind: String) -> bool:
 	if kind == "frame_png":
 		return Cuts.FrameClip.readable_png(path)
+	if kind == "gpu_font":
+		return Cuts.Gpu.load_font(path) != null
+	if kind == "dialogue_audio":
+		return Canvas.load_audio(path) != null
 	if FileAccess.file_exists(path):
 		return true
 	if kind == "image":
@@ -252,6 +258,47 @@ static func stored_path(path: String, root: String) -> String:
 	return path
 
 
+# 戦闘を起動する前に、ゲーム用地図として読める基本構造か調べる。
+static func exported_battle_map_problem(path: String) -> String:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return "戦場ファイルを読み取れません。" if FileAccess.file_exists(path) else "戦場ファイルが見つかりません。"
+	var json := JSON.new()
+	if json.parse(file.get_as_text()) != OK:
+		return "JSONの構文に誤りがあります（%d行）。" % (json.get_error_line() + 1)
+	var map: Variant = json.data
+	if not map is Dictionary or map.get("format") != "vahren-map" or map.has("editor_layers"):
+		return "マップエディターから書き出したゲーム用の地図を選んでください。"
+	var version: Variant = map.get("version")
+	if version != 1 and version != 2:
+		return "地図の版が対応範囲外です（版1・2のみ）。"
+	if not _valid_battle_map_header(map):
+		return "地図の幅と高さが正しくありません。"
+	var dimensions: Array = map["size"]
+	var width := int(dimensions[0])
+	var height := int(dimensions[1])
+	if width < 1 or height < 1:
+		return "地図の幅と高さが正しくありません。"
+	var terrain: Variant = map.get("terrain")
+	var levels: Variant = map.get("height")
+	var palette: Variant = map.get("terrain_palette")
+	if not terrain is Array or not levels is Array or not palette is Dictionary \
+			or terrain.size() < height or levels.size() < height or not map.get("edge", []) is Array:
+		return "地形と高さの行、または地形の記号表がありません。"
+	var seen := {}
+	for y in height:
+		var row: Variant = terrain[y]
+		if not row is String or row.length() < width or not levels[y] is String:
+			return "地形と高さの行が正しくありません（地図の%d行目）。" % (y + 1)
+		if seen.has(row):
+			continue
+		for symbol: String in row.left(width):
+			if not palette.has(symbol):
+				return "地形の記号「%s」が記号表にありません（地図の%d行目）。" % [symbol, y + 1]
+		seen[row] = true
+	return ""
+
+
 # 修復に使う地図はゲーム用の書き出しに限り、埋め込み演出も検査する。
 func replacement_map_problem(path: String) -> String:
 	if not FileAccess.file_exists(path):
@@ -323,6 +370,9 @@ func replacement_problem(kind: String, path: String) -> String:
 		"audio":
 			if Canvas.load_audio(path) == null:
 				return "開けるWAV・OGG・MP3の音声を選んでください。"
+		"gpu_font":
+			if Cuts.Gpu.load_font(path) == null:
+				return "開けるTTF・OTF・TTCの書体を選んでください。"
 		"rig":
 			if path.get_extension().to_lower() != "json":
 				return "ボーン・動きから保存したJSONを選んでください。"
@@ -472,6 +522,10 @@ static func _update_paths(data: Dictionary, convert: Callable) -> void:
 static func _references(data: Dictionary) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	_ref(out, data, "map_image", "image", {"route": "repair_background", "id": "", "slot": "map_image", "label": "戦略地図／背景画像"})
+	for faction: Dictionary in data.get("factions", []):
+		for key: String in ["flag", "crest"]:
+			_ref(out, faction, key, "image", {"route": "repair_faction", "id": faction.id,
+				"slot": key, "label": "勢力「%s」／%s" % [faction.name, "旗" if key == "flag" else "紋章"]})
 	for base: Dictionary in data.get("bases", []):
 		var switch: Variant = base.get(BATTLE_SWITCH_SLOT)
 		if switch is Dictionary:
@@ -492,12 +546,31 @@ static func _references(data: Dictionary) -> Array[Dictionary]:
 		var id := String(person.get("id", ""))
 		_ref(out, person, "leader_motion", "rig", {"route": "repair_rig", "id": id, "slot": "leader_motion",
 			"label": "人材「%s」／動き" % person.get("name", id)})
+		var portraits: Variant = person.get("portraits")
+		if portraits is Dictionary:
+			for face: String in portraits:
+				var label := "基本" if face == "default" else face
+				# 修復ではほかの画像と同じ欄を使い、作品にはPNG本体を同梱する。
+				_ref(out, portraits, face, "image", {"route": "repair_person_portrait", "id": id, "slot": face,
+					"pack_kind": "frame_png", "label": "人材「%s」／顔の絵「%s」" % [person.get("name", id), label]})
 	for event: Dictionary in data.get("events", []):
 		for node: Dictionary in event.nodes:
+			if node.kind not in ["shot", "dialogue"]:
+				continue
+			var context := {"route": "repair_event", "id": event.id, "node": node.id,
+				"slot": node.id, "label": "イベント「%s」／場面「%s」" % [event.get("name", event.id), node.get("title", node.id)]}
 			if node.kind == "shot":
-				var context := {"route": "repair_event", "id": event.id, "node": node.id,
-					"slot": node.id, "label": "イベント「%s」／場面「%s」" % [event.get("name", event.id), node.get("title", node.id)]}
 				_shot_fields(out, node.shot, context)
+			elif node.get("lines") is Array:
+				for index: int in node.lines.size():
+					var row: Variant = node.lines[index]
+					if row is Dictionary:
+						var use := context.duplicate()
+						use.dialogue_line = index
+						use.pack_kind = "dialogue_audio"
+						use.slot = "%s/lines/%d" % [node.id, index]
+						use.label = "%s／台詞%d" % [context.label, index + 1]
+						_ref(out, row, "voice", "audio", _with_field(use, "voice", "音声"))
 	return out
 
 
@@ -530,6 +603,19 @@ static func _shot_fields(out: Array[Dictionary], shot: Dictionary, parent: Dicti
 				_ref(out, track, "source", "rig" if rig else "image", _with_field(context, "source", "立ち絵の動き" if rig else "立ち絵画像"))
 			"audio":
 				_ref(out, track, "source", "audio", _with_field(context, "source", "音声"))
+			Cuts.Message.KIND:
+				var lines: Variant = track.get("lines", [])
+				if lines is Array:
+					for index_line in lines.size():
+						var line: Variant = lines[index_line]
+						if line is Dictionary:
+							_ref(out, line, "voice", "audio", _with_field(context, "line/%d/voice" % index_line, "台詞の声"))
+				var settings: Variant = track.get("properties", {})
+				if settings is Dictionary:
+					_ref(out, settings, "image", "image", _with_field(context, "message/image", "メッセージ窓の画像"))
+			Cuts.GPU_PARTICLE:
+				for field: Dictionary in Cuts.Gpu.asset_fields(track):
+					_ref(out, field.owner, field.key, field.get("kind", "image"), _with_field(context, field.slot, field.label))
 			Cuts.FRAME_CLIP:
 				var clip: Variant = track.get("frame_clip")
 				if not clip is Dictionary or not clip.get("images") is Array:
@@ -567,8 +653,10 @@ static func _ref(out: Array[Dictionary], owner: Dictionary, key: Variant, kind: 
 # ゲーム本体の相対参照と res:// は別環境にもある。外部ファイルだけをコピーする。
 func _pack_external(path: String, kind: String) -> String:
 	# 台帳付きの素材は本体の res:// にあっても作品へ同梱する。
-	if kind == "frame_png":
-		return _plan_copy(ProjectSettings.globalize_path(Rig.image_path(Canvas.SOURCE_BASE, path)).simplify_path(), "image")
+	if kind in ["frame_png", "gpu_font", "dialogue_audio"]:
+		var source := ProjectSettings.globalize_path(Rig.image_path(Canvas.SOURCE_BASE, path)).simplify_path()
+		var copy_kind: String = {"frame_png": "image", "dialogue_audio": "audio"}.get(kind, kind)
+		return _plan_copy(source, copy_kind)
 	if path.begins_with("res://") or (not path.is_absolute_path() and not path.begins_with("user://")):
 		# 本体にある地図は従来の参照を保つ。同梱画像のある自作地図だけ一緒に運ぶ。
 		if kind == "map":

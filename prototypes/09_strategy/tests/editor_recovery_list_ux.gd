@@ -48,11 +48,14 @@ func _run() -> void:
 	check("保存した版より新しいと分かる", info.newer and info.text.contains("保存した版より新しい"))
 	check("ツールチップに元のファイルの場所", info.tooltip.contains(source))
 	# 名前がなければ元のファイル名で補う。元のファイルより古い・見つからない場合も結果を出す。
+	var other_dir := folder.path_join("other")
+	DirAccess.make_dir_absolute(other_dir)
+	var other_source := other_dir.path_join("valley.json")
 	var nameless := folder.path_join("doc5-1-1.work.json")
 	_write(nameless, "{}")
-	_write(nameless.trim_suffix(".work.json") + ".meta", JSON.stringify({"name": "", "source": source, "size": [4, 4]}))
+	_write(nameless.trim_suffix(".work.json") + ".meta", JSON.stringify({"name": "", "source": other_source, "size": [4, 4]}))
 	OS.delay_msec(1100)
-	_write(source, "{\"later\": true}")
+	_write(other_source, "{\"later\": true}")
 	var older: Dictionary = Autosave.describe(nameless)
 	check("名前がなければ元のファイル名で補う", older.text.begins_with("valley"))
 	check("元のファイルより古い自動保存はそう出す", older.text.contains("保存した版より古い") and not older.newer)
@@ -119,6 +122,8 @@ func _run() -> void:
 	await process_frame
 	for file in DirAccess.get_files_at(folder):
 		DirAccess.remove_absolute(folder.path_join(file))
+	DirAccess.remove_absolute(other_source)
+	DirAccess.remove_absolute(other_dir)
 	DirAccess.remove_absolute(folder)
 	print("復元できる作業の窓　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))

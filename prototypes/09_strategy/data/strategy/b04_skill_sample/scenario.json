@@ -1,0 +1,255 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "portable_assets": 1,
+  "name": "鈴の渡し場・技の稽古",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "shed",
+      "name": "稽古小屋",
+      "x": 500,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 80,
+      "tags": [],
+      "maps": {
+        "default": "./assets/yard.json"
+      },
+      "owner": "ferrymen"
+    },
+    {
+      "id": "yard",
+      "name": "鈴の渡し場",
+      "x": 780,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 80,
+      "tags": [],
+      "maps": {
+        "default": "./assets/yard.json"
+      },
+      "owner": "partners"
+    }
+  ],
+  "roads": [
+    [
+      "shed",
+      "yard"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "ferrymen",
+      "name": "渡し守",
+      "color": "#4389c2",
+      "initiative": 100,
+      "money": 0,
+      "capital": "shed"
+    },
+    {
+      "id": "partners",
+      "name": "稽古相手",
+      "color": "#ad6557",
+      "initiative": 30,
+      "money": 0,
+      "capital": "yard"
+    }
+  ],
+  "persons": [
+    {
+      "id": "mio",
+      "name": "ミオ",
+      "faction": "ferrymen",
+      "base": "shed",
+      "leader": "b04_healer",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0,
+      "battle_skill": "b04_heal"
+    },
+    {
+      "id": "suzu",
+      "name": "スズ",
+      "faction": "ferrymen",
+      "base": "shed",
+      "leader": "b04_marking",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0,
+      "battle_skill": "b04_mark"
+    },
+    {
+      "id": "nagi",
+      "name": "ナギ",
+      "faction": "ferrymen",
+      "base": "shed",
+      "leader": "b04_shooter",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0,
+      "battle_skill": "b04_volley"
+    },
+    {
+      "id": "ao",
+      "name": "アオ",
+      "faction": "partners",
+      "base": "yard",
+      "leader": "b04_partner",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    }
+  ],
+  "unit_defs": {
+    "b04_healer": {
+      "name": "手当て役",
+      "hp": 100,
+      "atk": 0,
+      "def": 0,
+      "range": 0.1,
+      "ranged": true,
+      "cooldown": 0.8,
+      "speed": 1,
+      "move": "foot",
+      "radius": 0.45,
+      "chip": {
+        "w": 32,
+        "h": 32,
+        "foot_x": 16,
+        "foot_y": 30,
+        "image": "res://assets/chips/soldier_%d.png"
+      }
+    },
+    "b04_marking": {
+      "name": "印を付ける役",
+      "hp": 130,
+      "atk": 15,
+      "def": 0,
+      "range": 7,
+      "ranged": true,
+      "cooldown": 2,
+      "speed": 1,
+      "move": "foot",
+      "radius": 0.45,
+      "chip": {
+        "w": 32,
+        "h": 32,
+        "foot_x": 16,
+        "foot_y": 30,
+        "image": "res://assets/chips/archer_%d.png"
+      }
+    },
+    "b04_shooter": {
+      "name": "連射役",
+      "hp": 130,
+      "atk": 12,
+      "def": 0,
+      "range": 7,
+      "ranged": true,
+      "cooldown": 2,
+      "speed": 1,
+      "move": "foot",
+      "radius": 0.45,
+      "chip": {
+        "w": 32,
+        "h": 32,
+        "foot_x": 16,
+        "foot_y": 30,
+        "image": "res://assets/chips/archer_%d.png"
+      }
+    },
+    "b04_partner": {
+      "name": "稽古相手",
+      "hp": 500,
+      "atk": 14,
+      "def": 0,
+      "range": 6,
+      "ranged": true,
+      "cooldown": 1.2,
+      "speed": 1,
+      "move": "foot",
+      "radius": 0.45,
+      "chip": {
+        "w": 32,
+        "h": 32,
+        "foot_x": 16,
+        "foot_y": 30,
+        "image": "res://assets/chips/knight_%d.png"
+      }
+    }
+  },
+  "effect_defs": {
+    "b04_damp": {
+      "name": "ぬれた足取り",
+      "color": "#7ed6e5",
+      "stack": "refresh",
+      "max_stacks": 1,
+      "duration_sec": 1.2,
+      "speed_mul": 0.5
+    },
+    "b04_guard": {
+      "name": "息を整える",
+      "color": "#efca71",
+      "stack": "refresh",
+      "max_stacks": 1,
+      "duration_sec": 3,
+      "def_add": 4
+    }
+  },
+  "battle_skills": {
+    "b04_heal": {
+      "name": "渡し守の手当て",
+      "kind": "ally_heal",
+      "reach": 7,
+      "amount": 18,
+      "cast_lua": "return target_hp() <= target_max_hp() - 10"
+    },
+    "b04_mark": {
+      "name": "水の印",
+      "kind": "homing_shot",
+      "reach": 7,
+      "speed": 14,
+      "distance": 12,
+      "cast_lua": "return battle_tick() <= 60",
+      "on_hit_lua": "if hit_damage() >= 1 then apply_status(\"b04_damp\") end"
+    },
+    "b04_dispel": {
+      "name": "守りをほどく鈴",
+      "kind": "homing_shot",
+      "reach": 7,
+      "speed": 14,
+      "distance": 12,
+      "cast_lua": "return battle_tick() <= 60",
+      "on_hit_lua": "if hit_damage() >= 1 then remove_status(\"b04_guard\") end"
+    },
+    "b04_volley": {
+      "name": "鈴の三連射",
+      "kind": "homing_shot",
+      "reach": 7,
+      "speed": 14,
+      "distance": 12,
+      "cast_lua": "return battle_tick() <= 60",
+      "projectile_volley": {
+        "windup": 0.2,
+        "shot_count": 3,
+        "shot_interval": 0.2,
+        "recovery": 0.3
+      }
+    }
+  }
+}

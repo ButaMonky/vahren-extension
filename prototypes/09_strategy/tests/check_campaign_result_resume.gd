@@ -62,6 +62,7 @@ func _check_campaign(units: Array, expect_win: bool) -> void:
 		return
 	attack.seed = 41902
 	game.core.weather["center"] = "clear"
+	var initial_experience := _experience(game)
 	game._fight(attack, Battle.build_stage(game.core, attack, "attack"))
 	await scene_changed
 	var battle := current_scene
@@ -71,6 +72,8 @@ func _check_campaign(units: Array, expect_win: bool) -> void:
 		sim.step()
 	_check(sim.winner in [0, 1, 2] and (sim.winner == 0) == expect_win,
 		"普通の戦闘画面で予定の勝敗になる")
+	var winning_person := "pilot" if expect_win else "keeper"
+	var surviving_winner: bool = sim.battle_person_state(winning_person) == "alive"
 	battle._back_to_strategy()
 	await scene_changed
 	game = current_scene
@@ -79,9 +82,10 @@ func _check_campaign(units: Array, expect_win: bool) -> void:
 	var experience := _experience(game)
 	_check(game.dialog != null and game._story_view == null and game.core.story.get("waiting", false),
 		"戦闘の結果を閉じるまでは物語の続きを出さない")
-	_check(owner == ("blue" if expect_win else "wild")
-		and (experience.pilot if expect_win else experience.keeper) > (4 if expect_win else 0),
-		"領地と経験値を戦闘結果に反映する")
+	var prior: int = initial_experience[winning_person]
+	var current: int = experience[winning_person]
+	_check(owner == ("blue" if expect_win else "wild") and (current > prior if surviving_winner else current == prior),
+		"領地と、生存した勝利側の本人にだけ付く経験値を戦闘結果に反映する")
 	_press_key(game, KEY_F5)
 
 	game = await _open_title()

@@ -3,6 +3,7 @@
 extends RefCounted
 
 const MotionRig := preload("res://scripts/motion_rig.gd")
+enum NativeEvent { HIT = 0, DEATH = 1, HAZARD = 3, EFFECT = 4 }
 const CORNERS := Vector4i(0, 1, 2, 3)
 const MESH_CELLS := [
 	Vector4i(0, 1, 4, 3), Vector4i(1, 2, 5, 4),
@@ -28,6 +29,10 @@ var _seen_units := 0
 var _states := {}
 var _last_tick := -1
 var _strikes := {}
+var _hit_durations := {}
+var _hit_starts := {}
+var _defeat_durations := {}
+var _defeat_times := {}
 
 
 func reset(sim) -> void:
@@ -36,7 +41,49 @@ func reset(sim) -> void:
 	_strikes.clear()
 	_last_tick = -1
 	_seen_units = 0
+	_hit_durations.clear()
+	_hit_starts.clear()
+	_defeat_durations.clear()
+	_defeat_times.clear()
+	for kind: int in sim.motion_rigs:
+		var hit: Dictionary = sim.motion_rigs[kind].data.clips.get("hit", {})
+		if not hit.is_empty():
+			_hit_durations[kind] = float(hit.duration)
+		var defeat: Dictionary = sim.motion_rigs[kind].data.clips.get("defeat", {})
+		if not defeat.is_empty():
+			_defeat_durations[kind] = float(defeat.duration)
 	_sync_units(sim)
+
+
+# 1描画で数刻み進むときも、被弾した刻みを取りこぼさない。
+func on_step(sim) -> void:
+	if _hit_durations.is_empty() and _defeat_durations.is_empty():
+		return
+	var events: PackedFloat32Array = sim.native.get_events()
+	for offset in range(0, events.size(), 5):
+		var kind := int(events[offset])
+		if kind == NativeEvent.DEATH:
+			var unit := int(events[offset + 1])
+			if unit >= 0 and unit < sim.n and sim.alive[unit] == 0 and _defeat_durations.has(sim.utype[unit]):
+				_defeat_times[unit] = 0.0
+			continue
+		var amount := events[offset + 4]
+		if not ((kind in [NativeEvent.HIT, NativeEvent.HAZARD] and amount > 0.0)
+				or (kind == NativeEvent.EFFECT and amount < 0.0)):
+			continue
+		var target := int(events[offset + 2])
+		if target >= 0 and target < sim.n and sim.alive[target] != 0 and _hit_durations.has(sim.utype[target]):
+			_hit_starts[target] = sim.tick
+
+
+func _hit_elapsed(unit: int, rig_type: int, tick: int, step_seconds: float) -> float:
+	if not _hit_starts.has(unit):
+		return -1.0
+	var elapsed := float(tick - int(_hit_starts[unit])) * step_seconds
+	if elapsed >= float(_hit_durations.get(rig_type, 0.0)):
+		_hit_starts.erase(unit)
+		return -1.0
+	return elapsed
 
 
 func _sync_units(sim) -> void:
@@ -44,6 +91,18 @@ func _sync_units(sim) -> void:
 		if sim.motion_rigs.has(sim.utype[unit]):
 			_units.append(unit)
 	_seen_units = sim.n
+
+
+func unit_transformed(view, unit: int) -> void:
+	_units.erase(unit)
+	_hit_starts.erase(unit)
+	_defeat_times.erase(unit)
+	_strikes.erase(unit)
+	if view.sim.motion_rigs.has(view.sim.utype[unit]):
+		_units.append(unit)
+		_units.sort()
+	elif _units.is_empty() and view.batcher.has_method("set_motion_parts"):
+		view.batcher.set_motion_parts({})
 
 
 func append_atlas_images(sim, images: Array) -> Dictionary:
@@ -54,6 +113,10 @@ func append_atlas_images(sim, images: Array) -> Dictionary:
 	var used_types := {}
 	for unit: int in _units:
 		used_types[sim.utype[unit]] = true
+	# 演出からの変身と召喚に備え、まだ出ていない兵種も取り込む。
+	for kind: int in sim.awakening_types.values():
+		if sim.motion_rigs.has(kind):
+			used_types[kind] = true
 	# 戦闘中の増員に備え、召喚できる兵種の絵も開始時に取り込む。
 	for definition: Dictionary in sim.types:
 		var wave: Dictionary = definition.get("summon_wave", {})
@@ -200,26 +263,40 @@ func update(view, delta: float) -> void:
 	var shared_poses := {}
 	var deform: bool = view.batcher.has_method("supports_motion_corner_pins")
 	for unit: int in _units:
-		if sim.alive[unit] == 0:
-			continue
-		var pos: Vector2 = sim.pos[unit]
-		var state: Dictionary = _states.get(unit, {"pos": pos, "walking": false, "time": 0.0, "walk_weight": 0.0})
 		var rig_type: int = sim.utype[unit]
+		var fallen: bool = sim.alive[unit] == 0
+		var defeat_time := -1.0
+		if fallen:
+			_hit_starts.erase(unit)
+			if not _defeat_times.has(unit):
+				continue
+			defeat_time = _defeat_times[unit]
+			if defeat_time >= float(_defeat_durations[rig_type]):
+				_defeat_times.erase(unit)
+				continue
+			# 決着して計算が止まった後も、最後に倒れたユニットを描画時間で再生する。
+			_defeat_times[unit] = defeat_time + delta
 		var rig: Dictionary = sim.motion_rigs[rig_type]
-		if tick_changed:
-			state.walking = state.pos.distance_squared_to(pos) > 0.00001
-			state.pos = pos
-		# 画面の外でも歩き具合を進め、途中で立ち止まったら現在の姿勢から戻す。
-		var target_weight := 1.0 if state.walking else 0.0
-		if state.walk_weight != target_weight:
-			var clip: Dictionary = rig.data.clips.get("walk" if state.walking else "idle", {})
-			var seconds := float(clip.get("blend_seconds", 0.0))
-			if seconds > 0.0:
-				state.walk_weight = move_toward(state.walk_weight, target_weight, delta / seconds)
-			else:
-				state.walk_weight = target_weight
-		state.time = fmod(state.time + delta, 3600.0)
-		_states[unit] = state
+		var state: Dictionary
+		var hit_time := -1.0
+		if not fallen:
+			hit_time = _hit_elapsed(unit, rig_type, sim.tick, sim.dt)
+			var pos: Vector2 = sim.pos[unit]
+			state = _states.get(unit, {"pos": pos, "walking": false, "time": 0.0, "walk_weight": 0.0})
+			if tick_changed:
+				state.walking = state.pos.distance_squared_to(pos) > 0.00001
+				state.pos = pos
+			# 画面の外でも歩き具合を進め、途中で立ち止まったら現在の姿勢から戻す。
+			var target_weight := 1.0 if state.walking else 0.0
+			if state.walk_weight != target_weight:
+				var clip: Dictionary = rig.data.clips.get("walk" if state.walking else "idle", {})
+				var seconds := float(clip.get("blend_seconds", 0.0))
+				if seconds > 0.0:
+					state.walk_weight = move_toward(state.walk_weight, target_weight, delta / seconds)
+				else:
+					state.walk_weight = target_weight
+			state.time = fmod(state.time + delta, 3600.0)
+			_states[unit] = state
 		var foot: Vector2 = view.foot_of(unit)
 		if not view.cull_rect.grow(160.0).has_point(foot):
 			continue
@@ -228,7 +305,9 @@ func update(view, delta: float) -> void:
 		var facing := pose_facing(direction)
 		var pose: Dictionary
 		var pose_key := []
-		if _strikes.has(unit):
+		if fallen:
+			pose = MotionRig.sample(rig.data, "defeat", defeat_time, facing)
+		elif _strikes.has(unit):
 			var strike: Array = _strikes[unit]
 			var locked: Vector2 = strike[0]
 			var screen: Vector2 = view.world(locked.x, locked.y,
@@ -237,6 +316,8 @@ func update(view, delta: float) -> void:
 			var authored: Array = spear.to
 			var locked_target := Vector2(screen.x * mirror, screen.y + float(authored[1]))
 			pose = MotionRig.sample(rig.data, "spear", strike[1], facing, locked_target)
+		elif hit_time >= 0.0:
+			pose = MotionRig.sample(rig.data, "hit", hit_time, facing)
 		else:
 			# 同じ再生時刻でも、歩きへ移る途中の割合が違えば別の姿勢になる。
 			pose_key = [rig_type, state.walk_weight, state.time, facing, mirror]

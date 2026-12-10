@@ -1,0 +1,393 @@
+{
+ "persons": [
+  {
+   "id": "saya",
+   "name": "櫂のサヤ",
+   "faction": "boat_union",
+   "base": "west_quay",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_oar_thrust"
+  },
+  {
+   "id": "nagi",
+   "name": "縄手のナギ",
+   "faction": "boat_union",
+   "base": "west_slip",
+   "leader": "tide_bow",
+   "troop": "archer",
+   "troops": 7,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0,
+   "battle_skill": "tide_rope_line"
+  },
+  {
+   "id": "fumi",
+   "name": "走り舟のフミ",
+   "faction": "boat_union",
+   "base": "west_quay",
+   "leader": "tide_runner",
+   "troop": "soldier",
+   "troops": 0,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_scout_flare"
+  },
+  {
+   "id": "w_line",
+   "name": "西の陣番",
+   "faction": "boat_union",
+   "base": "west_quay",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_brace"
+  },
+  {
+   "id": "w_reserve",
+   "name": "西の予備番",
+   "faction": "boat_union",
+   "base": "west_slip",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_brace"
+  },
+  {
+   "id": "toma",
+   "name": "灯守のトウマ",
+   "faction": "beacon_watch",
+   "base": "east_lodge",
+   "leader": "tide_bow",
+   "troop": "archer",
+   "troops": 7,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0,
+   "battle_skill": "tide_beacon_arrow"
+  },
+  {
+   "id": "ino",
+   "name": "石切りのイノ",
+   "faction": "beacon_watch",
+   "base": "east_slip",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_lamp_mend"
+  },
+  {
+   "id": "sui",
+   "name": "走り火のスイ",
+   "faction": "beacon_watch",
+   "base": "east_lodge",
+   "leader": "tide_runner",
+   "troop": "soldier",
+   "troops": 0,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_scout_flare"
+  },
+  {
+   "id": "e_line",
+   "name": "東の陣番",
+   "faction": "beacon_watch",
+   "base": "east_lodge",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_brace"
+  },
+  {
+   "id": "e_reserve",
+   "name": "東の予備番",
+   "faction": "beacon_watch",
+   "base": "east_slip",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_brace"
+  },
+  {
+   "id": "osagi",
+   "name": "番頭のオサギ",
+   "faction": "shore_watch",
+   "base": "salt_store",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_watch_hook"
+  },
+  {
+   "id": "ren",
+   "name": "副番のレン",
+   "faction": "shore_watch",
+   "base": "signal_post",
+   "leader": "tide_bow",
+   "troop": "archer",
+   "troops": 7,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0,
+   "battle_skill": "tide_watch_signal"
+  },
+  {
+   "id": "w_patrol",
+   "name": "西の見張り役",
+   "faction": "shore_watch",
+   "base": "west_reed",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_watch_hook"
+  },
+  {
+   "id": "e_patrol",
+   "name": "東の見張り役",
+   "faction": "shore_watch",
+   "base": "east_flat",
+   "leader": "tide_bow",
+   "troop": "archer",
+   "troops": 7,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0,
+   "battle_skill": "tide_watch_signal"
+  },
+  {
+   "id": "haku",
+   "name": "引き上げ役のハク",
+   "faction": "shore_watch",
+   "base": "salt_store",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_watch_hook"
+  },
+  {
+   "id": "razu",
+   "name": "狭潮のラズ",
+   "faction": "sill_order",
+   "base": "shoal_mooring",
+   "leader": "tide_keep_guard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_sill_surge"
+  },
+  {
+   "id": "muro",
+   "name": "門守のムロ",
+   "faction": "sill_order",
+   "base": "shoal_mooring",
+   "leader": "tide_bow",
+   "troop": "archer",
+   "troops": 7,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0,
+   "battle_skill": "tide_gate_shot"
+  }
+ ],
+ "unit_defs": {
+  "tide_vanguard": {
+   "name": "入り江の前衛",
+   "hp": 122,
+   "atk": 18,
+   "def": 6,
+   "range": 0.9,
+   "ranged": false,
+   "cooldown": 1.15,
+   "speed": 2.1,
+   "move": "foot",
+   "radius": 0.5,
+   "chip": {
+    "w": 32,
+    "h": 32,
+    "foot_x": 16,
+    "foot_y": 30,
+    "image": "res://assets/chips/knight_%d.png"
+   }
+  },
+  "tide_bow": {
+   "name": "入り江の射手",
+   "hp": 88,
+   "atk": 15,
+   "def": 4,
+   "range": 5.6,
+   "ranged": true,
+   "cooldown": 1.45,
+   "speed": 1.9,
+   "move": "foot",
+   "radius": 0.45,
+   "chip": {
+    "w": 32,
+    "h": 32,
+    "foot_x": 16,
+    "foot_y": 30,
+    "image": "res://assets/chips/archer_%d.png"
+   }
+  },
+  "tide_runner": {
+   "name": "岬の伝令",
+   "hp": 54,
+   "atk": 9,
+   "def": 2,
+   "range": 0.45,
+   "ranged": false,
+   "cooldown": 1.3,
+   "speed": 2.65,
+   "move": "foot",
+   "radius": 0.42,
+   "chip": {
+    "w": 32,
+    "h": 32,
+    "foot_x": 16,
+    "foot_y": 30,
+    "image": "res://assets/chips/soldier_%d.png"
+   }
+  },
+  "tide_keep_guard": {
+   "name": "灯台城の指揮兵",
+   "hp": 155,
+   "atk": 19,
+   "def": 7,
+   "range": 0.55,
+   "ranged": false,
+   "cooldown": 1.9,
+   "speed": 1.55,
+   "move": "foot",
+   "radius": 0.56,
+   "chip": {
+    "w": 32,
+    "h": 32,
+    "foot_x": 16,
+    "foot_y": 30,
+    "image": "res://assets/chips/knight_%d.png"
+   }
+  }
+ },
+ "battle_skills": {
+  "tide_oar_thrust": {
+   "name": "櫂返し",
+   "kind": "fixed_strike",
+   "reach": 2.25,
+   "radius": 0.48,
+   "duration": 0.8,
+   "hit_start": 0.24,
+   "hit_end": 0.38
+  },
+  "tide_rope_line": {
+   "name": "綱渡しの矢",
+   "kind": "piercing_shot",
+   "reach": 5.8,
+   "speed": 11,
+   "distance": 8.5,
+   "max_hits": 2
+  },
+  "tide_scout_flare": {
+   "name": "先触れの火",
+   "kind": "homing_shot",
+   "reach": 4,
+   "speed": 8,
+   "distance": 6
+  },
+  "tide_brace": {
+   "name": "杭番の受け突き",
+   "kind": "fixed_strike",
+   "reach": 1.85,
+   "radius": 0.5,
+   "duration": 0.82,
+   "hit_start": 0.29,
+   "hit_end": 0.46
+  },
+  "tide_beacon_arrow": {
+   "name": "三灯の矢",
+   "kind": "piercing_shot",
+   "reach": 6.4,
+   "speed": 12,
+   "distance": 10,
+   "max_hits": 2
+  },
+  "tide_lamp_mend": {
+   "name": "石積みの手当て",
+   "kind": "ally_heal",
+   "reach": 4.5,
+   "amount": 16
+  },
+  "tide_watch_hook": {
+   "name": "見張り鉤",
+   "kind": "fixed_strike",
+   "reach": 1.9,
+   "radius": 0.5,
+   "duration": 0.9,
+   "hit_start": 0.33,
+   "hit_end": 0.49
+  },
+  "tide_watch_signal": {
+   "name": "潮目の火矢",
+   "kind": "homing_shot",
+   "reach": 5.5,
+   "speed": 8.5,
+   "distance": 8.5
+  },
+  "tide_sill_surge": {
+   "name": "返し潮の波紋",
+   "kind": "area_burst",
+   "reach": 5.4,
+   "radius": 1.35,
+   "windup": 0.65
+  },
+  "tide_gate_shot": {
+   "name": "潮門の迎え矢",
+   "kind": "piercing_shot",
+   "reach": 6.1,
+   "speed": 11,
+   "distance": 8.8,
+   "max_hits": 2
+  }
+ }
+}

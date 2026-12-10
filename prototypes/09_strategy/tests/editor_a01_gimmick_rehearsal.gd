@@ -1,0 +1,254 @@
+# 三つの台本をマップギミック画面で作り、時間軸と保存を確かめる。
+extends SceneTree
+
+const FIXTURE := "res://data/maps/a01_gimmick_rehearsal.json"
+const Schema := preload("res://scripts/editor/gimmick_schema.gd")
+const NAMES := ["木柵裏の盛り土", "渡り場の踏み段", "東端の岩棚"]
+const CELLS := [Vector2i(6, 5), Vector2i(12, 8), Vector2i(18, 11)]
+const HEIGHTS := [12, 16, 20]
+const TERRAIN := ["grass", "dirt", "rock"]
+const BASE := [4, 4, 4]
+
+var _editor
+var _viewport_input := "--viewport-input" in OS.get_cmdline_user_args()
+var _passed := 0
+var _failed := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	root.mode = Window.MODE_WINDOWED
+	root.borderless = true
+	root.size = Vector2i(1920, 1080)
+	var path := OS.get_temp_dir().path_join("vahren-a01-%d.work.json" % OS.get_process_id())
+	var fixture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(FIXTURE))
+	_editor = load("res://scenes/editor.tscn").instantiate()
+	_editor.files.recent_path = OS.get_temp_dir().path_join("vahren-a01-recent-%d.json" % OS.get_process_id())
+	root.add_child(_editor)
+	await _settle()
+	_editor._open_path(FIXTURE)
+	_editor.set_mode("gimmick")
+	await _settle()
+	print("A01_DISPLAY ", DisplayServer.get_name(), " viewport=", root.get_visible_rect().size, " viewport_input=", _viewport_input)
+	var tool = _editor.tools[_editor._tool_numbers.tool_gimmick]
+	if _check(_names() == NAMES, "見本から埋め込んだ3イベントを表示"):
+		await _ensemble(tool)
+
+	fixture.erase("gimmicks")
+	fixture.erase("gimmick_scripts")
+	_editor._open_dict(fixture)
+	_editor.set_mode("gimmick")
+	await _settle()
+	if _check(_names().is_empty(), "同じ地形を空のイベント一覧で開く"):
+		for i in NAMES.size():
+			if not await _create_event(tool, i):
+				break
+	if _check(_names() == NAMES and _tracks_match(), "作者の操作で3つの台本を独立して設定"):
+		await _individual(tool)
+		await _ensemble(tool, true)
+		_check(_heights() == HEIGHTS, "地形が変化した下見のまま")
+		if _check(_editor._save(path), "作業ファイルを保存"):
+			_editor.close_tab(_editor.doc_i, true)
+			_editor._open_path(path)
+			_editor.set_mode("gimmick")
+			await _settle()
+			_check(_names() == NAMES and _tracks_match() and _heights() == BASE, "保存を開くと元の地形と3イベントを維持")
+			await _ensemble(tool)
+	_editor.queue_free()
+	await _settle()
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(_editor_recent_path())
+	print("三つのイベントの下見：成功 %d、失敗 %d" % [_passed, _failed])
+	quit(int(_failed != 0))
+
+
+func _editor_recent_path() -> String:
+	return OS.get_temp_dir().path_join("vahren-a01-recent-%d.json" % OS.get_process_id())
+
+
+# 画面にある新規・名前・開始秒・トラック追加・記録開始と決定のハンドラを使う。
+func _create_event(tool, index: int) -> bool:
+	var add := _editor.find_child("GimmickEventNew", true, false) as Button
+	if not _check(add != null and not add.disabled, "新規イベントを追加できる"):
+		return false
+	add.pressed.emit()
+	var name_field := _editor.find_child("GimmickEventName", true, false) as LineEdit
+	name_field.text = NAMES[index]
+	name_field.text_submitted.emit(name_field.text)
+	var list := _editor.find_child("GimmickEventList", true, false) as ItemList
+	var starts: Array[Node] = list.get_parent().find_children("*", "SpinBox", true, false)
+	if not _check(starts.size() == 1, "選択中の台本に開始秒の欄がある"):
+		return false
+	(starts[0] as SpinBox).value = index * 3.0
+	var type_index := Schema.TYPES.find(Schema.info("terrain"))
+	tool._add_track.get_popup().id_pressed.emit(type_index)
+	var record := _button(tool._props, "変化後の形を描く")
+	if not _check(record != null, "地形の変化を記録するボタンがある"):
+		return false
+	record.pressed.emit()
+	_editor.begin_edit()
+	_editor.set_cell(CELLS[index], TERRAIN[index], HEIGHTS[index], -1)
+	_editor.end_edit()
+	var apply := _button(_editor._record_bar, "決定")
+	apply.pressed.emit()
+	await _settle()
+	return _check(_heights() == BASE and tool.doc().name == NAMES[index] and tool.tracks()[0].cells.size() == 1,
+		"%d件目の1マスの差だけが保存対象で、元の地形は戻る" % (index + 1))
+
+
+func _individual(tool) -> void:
+	for index in [0, 1, 2, 0]:
+		if not await _select_event(index):
+			return
+		_check(is_zero_approx(tool.time) and _heights() == BASE, "別の台本を選ぶと個別の下見は0秒に戻る")
+		var expected := BASE.duplicate()
+		expected[index] = HEIGHTS[index]
+		_check(await _drag(tool, 2.4) == expected, "個別の再生位置をドラッグ中に選んだ地形だけ変わる")
+		_check(await _drag(tool, 0.1) == BASE, "同じ台本を逆方向にドラッグ中に地形が戻る")
+
+
+func _ensemble(tool, keep_preview := false) -> void:
+	var toggle := _editor.find_child("GimmickEnsemblePreview", true, false) as CheckButton
+	if not _check(toggle != null and not toggle.disabled, "戦闘全体の下見を選べる"):
+		return
+	if tool.ensemble_preview:
+		await _toggle(toggle)
+	await _toggle(toggle)
+	if not _check(tool.ensemble_preview, "戦闘全体の下見に切り替わる"):
+		return
+	_check(await _drag(tool, 2.4) == [12, 4, 4], "戦闘2.4秒では最初の台本だけ")
+	_check(await _drag(tool, 5.4) == [12, 16, 4], "戦闘5.4秒では二つ目まで")
+	_check(await _drag(tool, 8.6) == HEIGHTS, "戦闘8.6秒では三つの地形が変化")
+	_check(_terrains() == TERRAIN, "高さと同じ時刻に地面の種類を変更")
+	if await _select_event(1):
+		_check(absf(tool.time - 8.6) < 0.02 and _heights() == HEIGHTS,
+			"全体の下見で台本を選び直しても時刻と地形を保つ")
+	_check(await _drag(tool, 0.1) == BASE and _terrains() == ["grass", "grass", "grass"],
+		"後ろから巻き戻すと高さと地面の種類を同時に復元")
+	if keep_preview:
+		_check(await _drag(tool, 8.6) == HEIGHTS, "三つの変化が揃う時刻へもう一度進む")
+		return
+	await _toggle(toggle)
+	_check(not tool.ensemble_preview and _heights() == BASE, "下見を終えると元の地形のまま")
+
+
+func _select_event(index: int) -> bool:
+	var list := _editor.find_child("GimmickEventList", true, false) as ItemList
+	if not _check(list != null and list.item_count == NAMES.size(), "イベント一覧に3項目がある"):
+		return false
+	if _viewport_input:
+		var at := list.get_global_transform_with_canvas() * list.get_item_rect(index).get_center()
+		await _click(at)
+	else:
+		list.item_selected.emit(index)
+		await _settle()
+	return _check(list.is_selected(index), "一覧から台本「%s」を選ぶ" % NAMES[index])
+
+
+# 同じビューポートに押下とドラッグを送り、離すより前に現在の地図を読む。
+func _drag(tool, seconds: float) -> Array:
+	var timeline: Control = tool._timeline
+	timeline.fit_event()
+	var origin := timeline.get_global_rect().position if _viewport_input else Vector2.ZERO
+	origin.y += 10
+	var before: Vector2 = origin + Vector2(timeline.t_to_x(maxf(0.08, tool.time)), 0)
+	var after: Vector2 = origin + Vector2(timeline.t_to_x(seconds), 0)
+	_send(_mouse(before, true), timeline)
+	var drag := InputEventMouseMotion.new()
+	drag.position = after
+	drag.global_position = after
+	drag.relative = after - before
+	drag.button_mask = MOUSE_BUTTON_MASK_LEFT
+	_send(drag, timeline)
+	var while_held := _heights()
+	_check(absf(tool.time - seconds) < 0.02, "ドラッグ中に再生位置%.2f秒へ動く" % seconds)
+	_send(_mouse(after, false), timeline)
+	await _settle()
+	return while_held
+
+
+func _toggle(button: CheckButton) -> void:
+	if _viewport_input:
+		await _click(button.get_global_rect().get_center())
+	else:
+		button.button_pressed = not button.button_pressed
+		await _settle()
+
+
+func _click(at: Vector2) -> void:
+	if DisplayServer.get_name() != "headless":
+		root.warp_mouse(at)
+	var motion := InputEventMouseMotion.new()
+	motion.position = at
+	motion.global_position = at
+	root.push_input(motion, true)
+	await process_frame
+	root.push_input(_mouse(at, true), true)
+	root.push_input(_mouse(at, false), true)
+	await _settle()
+
+
+func _send(event: InputEvent, timeline: Control) -> void:
+	if _viewport_input:
+		root.push_input(event, true)
+	else:
+		timeline._gui_input(event)
+
+
+func _mouse(at: Vector2, down: bool) -> InputEventMouseButton:
+	var event := InputEventMouseButton.new()
+	event.position = at
+	event.global_position = at
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = down
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	return event
+
+
+func _settle() -> void:
+	for frame in 3:
+		await process_frame
+
+
+func _button(parent: Node, caption: String) -> Button:
+	for button: Button in parent.find_children("*", "Button", true, false):
+		if button.text == caption:
+			return button
+	return null
+
+
+func _names() -> Array:
+	return _editor.gimmick_docs.map(func(entry): return entry.data.name)
+
+
+func _heights() -> Array:
+	return CELLS.map(func(cell): return _editor.map.h_at(cell))
+
+
+func _terrains() -> Array:
+	return CELLS.map(func(cell): return _editor.map.terrain[_editor.map.idx(cell)])
+
+
+func _tracks_match() -> bool:
+	for i in NAMES.size():
+		var doc: Dictionary = _editor.gimmick_docs[i].data
+		if float(doc.start.t) != i * 3.0 or doc.tracks.size() != 1 or doc.tracks[0].type != "terrain":
+			return false
+		var cells: Array = doc.tracks[0].cells
+		if cells.size() != 1 or Vector2i(int(cells[0][0]), int(cells[0][1])) != CELLS[i] \
+			or int(cells[0][2]) != HEIGHTS[i] - BASE[i] or cells[0][3] != ("" if i == 0 else TERRAIN[i]):
+			return false
+	return true
+
+
+func _check(condition: bool, label: String) -> bool:
+	if condition:
+		_passed += 1
+		print("OK ", label)
+	else:
+		_failed += 1
+		print("NG ", label)
+	return condition

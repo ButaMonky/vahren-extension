@@ -6,6 +6,24 @@ const EffectData := preload("res://scripts/effect_data.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const Document := preload("scenario_authoring.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
+const Equipment := preload("scenario_equipment.gd")
+const FormationStrip := preload("formation_strip.gd")
+const UnitChips := preload("res://scripts/formation_unit_chip.gd")
+const FORMATION_CHIP_LIMIT := 24
+const BATTLE_MOTION_TITLES := {"idle": "待機", "walk": "歩き", "spear": "槍突き", "hit": "被弾", "defeat": "倒れる"}
+const MISSING_MOTION_NOTES := {
+	"idle": "待機の動きは未設定です。戦闘では骨の基本姿勢で立ちます。",
+	"walk": "歩きの動きは未設定です。戦闘では骨の基本姿勢で移動します。",
+	"spear": "槍突きの動きは未設定です。ボーンの槍突きは発動しません。",
+	"hit": "被弾の動きは未設定です。戦闘ではそれまでの動きを続けます。",
+	"defeat": "倒れる動きは未設定です。戦闘では死亡時にすぐ表示が消えます。",
+}
+const FORMATION_STATS := [
+	["hp", "体力", 1.0],
+	["atk", "攻撃", 1.0],
+	["def", "守り", 0.0],
+	["speed", "移動の速さ（マス/秒）", 1.0],
+]
 const WINDOW_SETTINGS := "user://unit-roster-editor.cfg"
 const DEFAULT_WINDOW := Vector2i(1380, 850)
 const MINIMUM_WINDOW := Vector2i(1020, 620)
@@ -17,7 +35,7 @@ const STATS := [
 	["speed", "UnitSpeed", "移動の速さ（マス/秒）", 0.05],
 	["range", "UnitRange", "射程（マス）", 0.05],
 	["cooldown", "UnitCooldown", "攻撃の間隔（秒）", 0.05],
-	["radius", "UnitRadius", "足元の半径（マス）", 0.05],
+	["radius", "UnitRadius", "足元の半径（マス）", 0.01],
 ]
 
 signal edited
@@ -32,6 +50,7 @@ var _defs: ItemList
 var _preview: RecruitPreview
 var _preview_facing: OptionButton
 var _preview_motion: OptionButton
+var _preview_replay: Button
 var _preview_note: Label
 var _unit_search: LineEdit
 var _unit_scope: OptionButton
@@ -47,6 +66,12 @@ var _leader: OptionButton
 var _troop: OptionButton
 var _notice: Label
 var _remove_reason: Label
+var _formation: VBoxContainer
+var _formation_chips: FormationStrip
+var _formation_summary: Label
+var _formation_overrides: Label
+var _formation_values := {}
+var _unit_chips := UnitChips.new()
 
 
 # 兵種に登録されている絵とボーンを、同じ表示位置と足元で下見する。
@@ -54,6 +79,8 @@ class RecruitPreview extends Control:
 	var motion_path := ""
 	var rig := {}
 	var chip: Texture2D
+	var chip_path := ""
+	var missing_part_paths := PackedStringArray()
 	var foot := Vector2.ZERO
 	var facing := "near"
 	var clip := ""
@@ -69,10 +96,10 @@ class RecruitPreview extends Control:
 			rig = MotionRig.load_file(motion_path) if not motion_path.is_empty() else {}
 			_art.clear()
 		var source: Dictionary = unit.get("chip", {})
-		var texture_path := String(source.get("image", ""))
-		if "%d" in texture_path:
-			texture_path = texture_path % 0
-		chip = MotionRig.read_image("", texture_path)
+		chip_path = String(source.get("image", ""))
+		if "%d" in chip_path:
+			chip_path = chip_path % 0
+		chip = MotionRig.read_image("", chip_path)
 		foot = Vector2(float(source.get("foot_x", 0)), float(source.get("foot_y", 0)))
 		set_process(not rig.is_empty())
 		queue_redraw()
@@ -86,15 +113,20 @@ class RecruitPreview extends Control:
 		facing = direction
 		clip = clip_id
 		seconds = 0.0
+		set_process(not rig.is_empty() and not _defeat_finished())
 		_fit_box = Rect2()
+		missing_part_paths.clear()
 		if not rig.is_empty():
 			var interval: Dictionary = rig.get("clips", {}).get(clip, {})
 			var duration := float(interval.get("duration", 0.0))
 			for fraction: float in [0.0, 0.25, 0.5, 0.75, 0.999]:
-				var pose := MotionRig.sample(rig, clip, duration * fraction, facing)
+				var pose := _sample_at(duration * fraction)
 				for part: Dictionary in pose.parts:
 					var image := _texture(part.image)
 					if image == null:
+						var path := MotionRig.image_path(motion_path, part.image)
+						if not missing_part_paths.has(path):
+							missing_part_paths.append(path)
 						continue
 					var geometry := RigArt.part_geometry(part, image.get_size())
 					for point: Vector2 in geometry.points:
@@ -105,10 +137,26 @@ class RecruitPreview extends Control:
 	func sample_pose() -> Dictionary:
 		if rig.is_empty():
 			return {}
-		var definition: Dictionary = rig.get("clips", {}).get(clip, {})
-		var duration := float(definition.get("duration", 0.0))
-		var at := fposmod(seconds, duration) if duration > 0.0 else 0.0
-		return MotionRig.sample(rig, clip, at, facing)
+		return _sample_at(seconds)
+
+
+	func _duration(id: String) -> float:
+		return float(rig.get("clips", {}).get(id, {}).get("duration", 0.0))
+
+
+	func _defeat_finished() -> bool:
+		return clip == "defeat" and seconds >= _duration(clip)
+
+
+	func _sample_at(time: float) -> Dictionary:
+		var id := clip
+		var duration := _duration(id)
+		if id == "hit" and time >= duration:
+			time -= duration
+			id = "idle"
+			duration = _duration(id)
+		var at := fposmod(time, duration) if duration > 0.0 and id not in ["hit", "defeat"] else time
+		return MotionRig.sample(rig, id, at, facing)
 
 
 	func _texture(path: String) -> Texture2D:
@@ -120,28 +168,47 @@ class RecruitPreview extends Control:
 	func _process(delta: float) -> void:
 		if is_visible_in_tree():
 			seconds += delta
+			if _defeat_finished():
+				set_process(false)
 			queue_redraw()
+
+
+	func _uses_chip(pose: Dictionary) -> bool:
+		if clip == "defeat":
+			return false
+		if rig.is_empty():
+			return true
+		if pose.get("has_hidden_parts", false):
+			return false
+		for part: Dictionary in pose.parts:
+			if _texture(part.image) != null:
+				return false
+		return true
 
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#19232d"))
 		var origin := Vector2(size.x * 0.5, size.y * 0.76)
 		draw_line(Vector2(14, origin.y), Vector2(size.x - 14, origin.y), Color("#435361"))
-		var fit := Rect2(-foot, chip.get_size()) if chip != null else Rect2()
-		if not rig.is_empty():
-			fit = _fit_box
+		if _defeat_finished():
+			return
+		var pose := sample_pose()
+		var use_chip := _uses_chip(pose)
+		var fit := _fit_box
+		if use_chip:
+			fit = Rect2(-foot, chip.get_size()) if chip != null else Rect2()
 		if not fit.has_area():
 			return
 		var scale := clampf(minf((size.x - 36.0) / fit.size.x, (size.y * 0.68) / fit.size.y), 0.10, 5.0)
 		origin.x -= fit.get_center().x * scale
 		origin.y -= fit.end.y * scale
 		var transform := Transform2D(0.0, Vector2.ONE * scale, 0.0, origin)
-		if rig.is_empty():
+		if use_chip:
 			draw_set_transform_matrix(transform)
 			draw_texture(chip, -foot)
 			draw_set_transform_matrix(Transform2D.IDENTITY)
 			return
-		for part: Dictionary in sample_pose().parts:
+		for part: Dictionary in pose.parts:
 			var image := _texture(part.image)
 			if image != null:
 				RigArt.draw_part(self, part, image, transform)
@@ -225,6 +292,7 @@ func _ready() -> void:
 	_leader.item_selected.connect(_assign.bind("leader", _leader))
 	_troop = _picker(right, "配下の兵種", &"RosterTroop")
 	_troop.item_selected.connect(_assign.bind("troop", _troop))
+	_build_formation(right)
 	_notice = _label(layout, "")
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var people: Array = scenario.get("persons", [])
@@ -278,7 +346,10 @@ func _build_preview(parent: HBoxContainer) -> void:
 	_preview_facing.item_selected.connect(_restart_preview)
 	_preview_motion = _picker(controls, "動き", &"RosterPreviewMotion")
 	_preview_motion.item_selected.connect(_restart_preview)
+	_preview_replay = _button(controls, "最初から", &"RosterReplayMotion", _restart_preview.bind(0))
 	_preview_note = _label(column, "")
+	_preview_note.name = &"RosterPreviewSources"
+	_preview_note.mouse_filter = Control.MOUSE_FILTER_PASS
 	_preview_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
@@ -287,27 +358,60 @@ func _refresh_preview(unit: Dictionary) -> void:
 	var previous: Variant = _preview_motion.get_selected_metadata()
 	_preview.configure(unit)
 	var clips := {}
-	var titles := {"idle": "待機", "walk": "歩き", "spear": "槍を突く"}
-	for id: String in _preview.rig.get("clips", {}):
-		clips[id] = titles.get(id, id)
+	var authored: Dictionary = _preview.rig.get("clips", {})
+	if not _preview.rig.is_empty():
+		for id: String in BATTLE_MOTION_TITLES:
+			clips[id] = BATTLE_MOTION_TITLES[id] if authored.has(id) else "%s（未設定）" % BATTLE_MOTION_TITLES[id]
+		for id: String in authored:
+			if not clips.has(id):
+				clips[id] = id
 	var active_clip := String(previous) if previous is String and clips.has(previous) else ""
 	if active_clip.is_empty() and not clips.is_empty():
 		active_clip = String(clips.keys()[0])
 	_set_items(_preview_motion, clips, active_clip)
 	_preview_facing.disabled = _preview.rig.is_empty()
 	_preview_motion.disabled = clips.is_empty()
-	if not _preview.has_visual():
-		_preview_note.text = "一覧で兵種を選ぶと絵が出ます。" if unit.is_empty() else "兵種の絵を読めません。"
-	elif _preview.rig.is_empty():
-		_preview_note.text = "兵種の画像　動きの指定で、歩きや攻撃を下見できます。"
-	else:
-		_preview_note.text = "選んだ動きを繰り返し表示します。"
+
 	_restart_preview(0)
 
 
 func _restart_preview(_index: int) -> void:
-	var clip_id: Variant = _preview_motion.get_selected_metadata()
-	_preview.play(String(_preview_facing.get_selected_metadata()), String(clip_id) if clip_id is String else "")
+	var selected: Variant = _preview_motion.get_selected_metadata()
+	var clip_id := String(selected) if selected is String else ""
+	var authored: Dictionary = _preview.rig.get("clips", {})
+	_preview_replay.disabled = not authored.has(clip_id)
+	_preview.play(String(_preview_facing.get_selected_metadata()), clip_id)
+	var sources := PackedStringArray()
+	if not _preview.motion_path.is_empty():
+		sources.append("動き: " + _preview.motion_path)
+	if not _preview.chip_path.is_empty():
+		sources.append("兵種の画像: " + _preview.chip_path)
+	var fallback := "兵種の画像を表示" if _preview.chip != null else "代わりの画像もありません"
+	if not _preview.motion_path.is_empty() and _preview.rig.is_empty():
+		_preview_note.text = "動きのファイルを読めません。" + fallback + "。"
+	elif not _preview.missing_part_paths.is_empty():
+		var remaining := "表示が消えます" if clip_id == "defeat" else fallback
+		_preview_note.text = "この向きで読めない部品が %d 件。描ける部品がないときは%s。" % [
+			_preview.missing_part_paths.size(), remaining]
+		for path: String in _preview.missing_part_paths:
+			sources.append("読めない部品: " + path)
+	elif not _preview.rig.is_empty():
+		if not authored.has(clip_id):
+			_preview_note.text = MISSING_MOTION_NOTES.get(clip_id, "")
+		elif clip_id == "spear" and not authored[clip_id].has("spear"):
+			_preview_note.text = "槍先と命中時間が未設定です。下見だけ再生できます。"
+		elif clip_id == "hit":
+			_preview_note.text = "被弾の動きを1回再生し、下見では待機に戻ります。"
+		elif clip_id == "defeat":
+			_preview_note.text = "倒れる動きを1回再生し、終わると表示が消えます。"
+		else:
+			_preview_note.text = "選んだ動きを繰り返し表示します。"
+	elif _preview.chip != null:
+		_preview_note.text = "兵種の画像を表示。ボーン・動きは未指定です。"
+	else:
+		_preview_note.text = "兵種の画像を読めません。" if not _preview.chip_path.is_empty() else "兵種の画像は未指定です。"
+	_preview_note.tooltip_text = "\n".join(sources)
+	_preview_note.mouse_default_cursor_shape = Control.CURSOR_ARROW if sources.is_empty() else Control.CURSOR_HELP
 
 
 func _unit_selected() -> bool:
@@ -352,6 +456,7 @@ func _duplicate_unit() -> void:
 
 # 元の兵種は閲覧だけにして、作品内の複製に変更を記録する。
 func _rebuild_fields() -> void:
+	_refresh_formation(_person())
 	for child: Node in _fields.get_children():
 		_fields.remove_child(child)
 		child.queue_free()
@@ -410,7 +515,8 @@ func _rebuild_fields() -> void:
 	if writable:
 		move.item_selected.connect(func(index: int):
 			unit.move = String(move.get_item_metadata(index))
-			edited.emit())
+			edited.emit()
+			_refresh_formation(_person()))
 	_label(grid, "攻撃")
 	var ranged := CheckButton.new()
 	ranged.name = "UnitRanged"
@@ -520,6 +626,7 @@ func _write_stat(value: float, unit: Dictionary, key: String, result: Label) -> 
 	unit[key] = value
 	_update_delta(result, unit, key)
 	edited.emit()
+	_refresh_formation(_person())
 
 
 # 複製時の値があるときだけ、作者用に差を符号付きで示す。
@@ -664,6 +771,7 @@ func _refresh_assignments() -> void:
 	_set_items(_troop, names, String(person.get("troop", "")))
 	_leader.disabled = person.is_empty()
 	_troop.disabled = person.is_empty()
+	_refresh_formation(person)
 	_update_delete()
 
 
@@ -673,8 +781,108 @@ func _assign(index: int, role: String, picker: OptionButton) -> void:
 		return
 	person[role] = String(picker.get_item_metadata(index))
 	edited.emit()
+	_refresh_formation(person)
 	_update_delete()
 	_notice.text = "配属を変更しました。"
+
+
+# 兵種の編集とは別に、選んだ人材の部隊と装備込みの値を表示する。
+func _build_formation(parent: Container) -> void:
+	_formation = VBoxContainer.new()
+	_formation.name = &"RosterFormation"
+	parent.add_child(_formation)
+	_formation.add_child(HSeparator.new())
+	_label(_formation, "配属した部隊").add_theme_font_size_override("font_size", 18)
+	_formation_summary = _label(_formation, "")
+	_formation_summary.name = &"RosterFormationSummary"
+	_formation_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_formation_chips = FormationStrip.new()
+	_formation_chips.name = &"RosterFormationChips"
+	_formation.add_child(_formation_chips)
+	_formation_overrides = _label(_formation, "")
+	_formation_overrides.name = &"RosterFormationOverrides"
+	_formation_overrides.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var values := GridContainer.new()
+	values.columns = 3
+	values.add_theme_constant_override("h_separation", 12)
+	_formation.add_child(values)
+	for heading: String in ["隊長の能力", "兵種の値", "装備込み"]:
+		_label(values, heading)
+	for stat: Array in FORMATION_STATS:
+		_label(values, stat[1])
+		var base := _label(values, "")
+		base.name = "RosterFormation" + stat[0] + "Base"
+		base.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		var equipped := _label(values, "")
+		equipped.name = "RosterFormation" + stat[0] + "Equipped"
+		equipped.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_formation_values[stat[0]] = [base, equipped]
+
+
+# 戦闘と同じ方法で装備込みの能力を出し、技と動きは作品に書かれた指定を表示する。
+func _refresh_formation(person: Dictionary) -> void:
+	_formation.visible = not person.is_empty()
+	if person.is_empty():
+		return
+	var leader_id: String = person.get("leader", "")
+	var troop_id: String = person.get("troop", "")
+	var leader := _unit_for(leader_id)
+	var troop := _unit_for(troop_id)
+	var leader_name := String(leader.get("name", leader_id))
+	var troop_name := String(troop.get("name", troop_id))
+	var count := maxi(0, int(person.get("troops", 0)))
+	var level := int(person.get("level", 1))
+	var gear := Equipment.resolve(person.get("equipment", {}), scenario.get("equipment_defs", {}))
+	var equipped := Equipment.apply(leader, gear)
+	for stat: Array in FORMATION_STATS:
+		var labels: Array = _formation_values[stat[0]]
+		var base: float = float(leader.get(stat[0], stat[2]))
+		var final_value: float = float(equipped.get(stat[0], stat[2]))
+		labels[0].text = "―" if leader.is_empty() else String.num(base, 2).trim_suffix(".0")
+		labels[1].text = "―" if leader.is_empty() else String.num(final_value, 2).trim_suffix(".0")
+		labels[1].modulate = Color("#abe8ca") if not is_equal_approx(base, final_value) else Color.WHITE
+
+	var faction := _formation_record_name("factions", person.get("faction", ""), "在野")
+	var base_name := _formation_record_name("bases", person.get("base", ""), "未配置")
+	var roster_line := "隊長　%s Lv%d　／　配下　%s %d人" % [leader_name, level, troop_name, count]
+	_formation_summary.text = "所属　%s　／　初期配置　%s\n%s\n移動　隊長 %s　／　配下 %s" % [
+		faction, base_name, roster_line, _formation_move(leader), _formation_move(troop)]
+	if count >= FORMATION_CHIP_LIMIT:
+		_formation_summary.text += "\nチップは先頭%d体を表示" % FORMATION_CHIP_LIMIT
+	var visible_troops := mini(count, FORMATION_CHIP_LIMIT - 1)
+	var captain_chip := _unit_chips.texture({leader_id: leader}, leader_id, 0)
+	var troop_chip := _unit_chips.texture({troop_id: troop}, troop_id, 0) if count > 0 else null
+	_formation_chips.setup(captain_chip, troop_chip, String(person.get("name", "")), leader_name, troop_name, level, visible_troops)
+
+	var skill_id: String = person.get("battle_skill", "")
+	var skill: Dictionary = scenario.get("battle_skills", {}).get(skill_id, {})
+	var skill_label := "兵種の攻撃"
+	if not skill_id.is_empty():
+		skill_label = "兵種の攻撃（%s が見つからない）" % skill_id if skill.is_empty() else "%s（人材指定）" % skill.get("name", skill_id)
+	var default_motion := String(leader.get("motion", ""))
+	var motion: String = person.get("leader_motion", "")
+	var motion_label := "兵種の画像" if default_motion.is_empty() else "兵種の動き（%s）" % default_motion.get_file()
+	if not motion.is_empty():
+		motion_label = "%s（人材指定）／ 既定は%s" % [motion.get_file(), motion_label]
+	var gear_names := PackedStringArray()
+	for item: Dictionary in gear:
+		gear_names.append(item.name)
+	var gear_label := "装備なし" if gear_names.is_empty() else "装備　" + "、".join(gear_names)
+	_formation_overrides.text = "攻撃　%s\n動きの設定　%s\n%s" % [skill_label, motion_label, gear_label]
+
+
+# 作品内の表示名を使い、参照先が残っていない場合はそのIDを表示する。
+func _formation_record_name(group: String, id: String, empty_label: String) -> String:
+	for record: Dictionary in scenario.get(group, []):
+		if record.id == id:
+			return String(record.get("name", id))
+	return empty_label if id.is_empty() else id
+
+
+# 戦場で使う移動の種類の名前を表示する。
+func _formation_move(unit: Dictionary) -> String:
+	var id: String = unit.get("move", "foot")
+	return "―" if unit.is_empty() else String(_move_types.get(id, {}).get("name", id))
 
 
 func _person() -> Dictionary:
