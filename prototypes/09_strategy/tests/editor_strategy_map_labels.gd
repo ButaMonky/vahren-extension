@@ -111,6 +111,18 @@ func _run() -> void:
 	region.text = "east"
 	region.text_changed.emit("east")
 	_check(editor.doc.data.bases[0].region == "east", "新しい地方は名前を打って作れる")
+	var help := editor._inspector.find_child("StrategyBaseRegionHelp", true, false) as Label
+	_check(help != null and help.text.contains("天気"), "#852 地方が何に使われるか（天気）を書く")
+	var tint := editor._inspector.find_child("StrategyRegionTint", true, false) as CheckBox
+	_check(tint != null and not canvas.show_regions, "#852 地方の色分けは切り替えで、最初は消えている")
+	tint.button_pressed = true
+	await process_frame
+	await process_frame
+	var shot: Image = root.get_texture().get_image()
+	var spot: Vector2 = canvas.global_position + canvas.map_to_local(Vector2(world.bases[2].x, world.bases[2].y)) + Vector2(30, 0)
+	var color: Color = shot.get_pixelv(Vector2i(spot))
+	_check(canvas.show_regions and canvas.region_color("north") != canvas.region_color("east"), "#852 色分けをつけると地方ごとに別の色")
+	_check(color.s > 0.12, "#852 拠点のまわりが地方の色で塗られる（%s）" % color)
 	editor.queue_free()
 	await process_frame
 	print("戦略地図の名前と拠点の欄　成功 %d、失敗 %d" % [_passed, _failed])
