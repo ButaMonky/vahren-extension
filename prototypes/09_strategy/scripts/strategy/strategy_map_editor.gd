@@ -25,6 +25,8 @@ const MAP_HISTORY_LIMIT := 40
 var doc := Document.new()
 var initial_data := {}
 var initial_portable_work := {}
+# 試遊から戻る時に、保存先と未保存の印を復元する（#1183）。work_session() の値。
+var initial_session := {}
 var portable_work := {}
 var selected := ""
 var action := "select"
@@ -332,7 +334,26 @@ func _ready() -> void:
 		doc.begin_trial_edit(initial_data, initial_portable_work)
 		_set_document(DEFAULT)
 		portable_work = initial_portable_work
+		_restore_session(initial_session)
 	set_action("select")
+
+
+# 試遊へ出る前の作業状態。戻った時に保存先と未保存の印を元へ戻すために使う。
+func work_session() -> Dictionary:
+	return {"path": _path, "map_saved": _map_saved.duplicate(true), "dirty": _dirty,
+		"portable_work": portable_work.duplicate(true)}
+
+
+func _restore_session(session: Dictionary) -> void:
+	if session.is_empty():
+		return
+	_path = String(session.get("path", _path))
+	_map_saved = session.get("map_saved", _map_saved).duplicate(true)
+	portable_work = session.get("portable_work", portable_work).duplicate(true)
+	# 演出の取り消し履歴は戻さないが、未保存の印は失わない。
+	if bool(session.get("dirty", false)):
+		_edit_state.other_dirty = true
+	refresh_title()
 
 
 func set_action(value: String) -> void:
