@@ -36,6 +36,13 @@ BONES = [
     ("左腕捩", "arm twist_L", (3.5, 14.5, 0), 6, {"fixed_axis": (1, 0, 0)}),
 ]
 B = {b[0]: i for i, b in enumerate(BONES)}
+# 揺れ物の試験用（box_doll_hair.pmx だけ）：頭の後ろに垂れる髪の房 3 本と、物理の後で動く先端。
+HAIR = [
+    ("髪1", "hair1", (0, 17, 1.6), B["頭"], {}),
+    ("髪2", "hair2", (0, 15, 1.6), len(BONES), {}),
+    ("髪3", "hair3", (0, 13, 1.6), len(BONES) + 1, {}),
+    ("髪先", "hair tip", (0, 11, 1.6), len(BONES) + 2, {"after_physics": True}),
+]
 
 
 class Mesh:
@@ -68,7 +75,7 @@ class Mesh:
         return first
 
 
-def build_mesh():
+def build_mesh(hair=False):
     m = Mesh()
     m.materials = [("体", (0.95, 0.75, 0.8), 0), ("顔", (1.0, 0.88, 0.78), 0), ("目", (0.1, 0.1, 0.2), 0), ("口", (0.85, 0.2, 0.25), 0)]
     m.box((-1.5, 10, -1), (1.5, 15, 1), ("BDEF1", B["上半身"]), 0)
@@ -85,6 +92,10 @@ def build_mesh():
     m.box((0.3, 16.8, -1.2), (0.7, 17.2, -1.1), ("BDEF1", B["左目"]), 2)
     m.box((-0.7, 16.8, -1.2), (-0.3, 17.2, -1.1), ("BDEF1", B["右目"]), 2)
     mouth = m.box((-0.4, 16.0, -1.2), (0.4, 16.2, -1.1), ("BDEF1", B["頭"]), 3)
+    if hair:
+        for k in range(3):
+            y = 17 - 2 * k
+            m.box((-0.35, y - 2, 1.25), (0.35, y, 1.95), ("BDEF1", len(BONES) + k), 0)
     # 材質ごとに三角形をまとめる。
     ordered = []
     counts = []
@@ -105,8 +116,9 @@ def text(s):
     return struct.pack("<i", len(b)) + b
 
 
-def write_pmx(path):
-    m, indices, morph_a, mouth_verts = build_mesh()
+def write_pmx(path, hair=False):
+    bones = BONES + HAIR if hair else BONES
+    m, indices, morph_a, mouth_verts = build_mesh(hair)
     out = bytearray()
     out += b"PMX " + struct.pack("<f", 2.0)
     # 0 文字コード（0=UTF16）、1 追加UV、2 頂点・3 テクスチャ・4 材質・5 骨・6 表情・7 剛体の番号の大きさ
@@ -136,9 +148,11 @@ def write_pmx(path):
         out += struct.pack("<bbB", -1, -1, 0)  # テクスチャ、スフィア、スフィアの重ね方
         out += struct.pack("<Bb", 1, 0)  # 共有トゥーン 0 番
         out += text("") + struct.pack("<i", count)
-    out += struct.pack("<i", len(BONES))
-    for name, en, pos, parent, extra in BONES:
+    out += struct.pack("<i", len(bones))
+    for name, en, pos, parent, extra in bones:
         flags = 0x0002 | 0x0008 | 0x0010  # 回せる・見える・操作できる
+        if extra.get("after_physics"):
+            flags |= 0x1000
         if extra.get("move"):
             flags |= 0x0004
         if "ik" in extra:
@@ -180,12 +194,23 @@ def write_pmx(path):
     out += text("表情") + text("Exp") + struct.pack("<Bi", 1, len(morphs)) + b"".join(struct.pack("<Bb", 1, k) for k in range(len(morphs)))
     body = [B["センター"], B["上半身"], B["頭"]]
     out += text("体") + text("body") + struct.pack("<Bi", 0, len(body)) + b"".join(struct.pack("<Bb", 0, k) for k in body)
-    # 剛体 2 つ（頭・上半身）とジョイント 1 つ
-    out += struct.pack("<i", 2)
-    for name, bone, shape, size, pos, mode in (("頭", B["頭"], 0, (1.3, 0, 0), (0, 16.8, 0), 0), ("上半身", B["上半身"], 1, (1.5, 2.5, 1), (0, 12.5, 0), 0)):
-        out += text(name) + text("") + struct.pack("<bBH B3f3f3f 5f B", bone, 0, 0xFFFF, shape, *size, *pos, 0, 0, 0, 1.0, 0.5, 0.5, 0.0, 0.5, mode)
-    out += struct.pack("<i", 1)
-    out += text("首") + text("") + struct.pack("<B bb 3f3f 3f3f3f3f 3f3f", 0, 0, 1, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -0.2, -0.2, -0.2, 0.2, 0.2, 0.2, 0, 0, 0, 0, 0, 0)
+    # 剛体：頭・上半身（骨追従）。髪のときは髪の房 3 つ（髪1・髪2 は物理＋骨位置合わせ、髪3 は物理）を足す。
+    bodies = [("頭", B["頭"], 0, (1.3, 0, 0), (0, 16.8, 0), (0, 0, 0), 0, 0, 0xFFFF), ("上半身", B["上半身"], 1, (1.5, 2.5, 1), (0, 12.5, 0), (0, 0, 0), 0, 0, 0xFFFF)]
+    joints = [("首", 0, 1, (0, 15, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0), (-0.2, -0.2, -0.2), (0.2, 0.2, 0.2), (0, 0, 0), (0, 0, 0))]
+    if hair:
+        for k in range(3):
+            # 髪の房はグループ 1、髪どうしはぶつからない。カプセルは縦向き（半径 0.35、高さ 1.2）。
+            bodies.append(("髪%d" % (k + 1), len(BONES) + k, 2, (0.35, 1.2, 0), (0, 16 - 2 * k, 1.6), (0, 0, 0), 2 if k < 2 else 1, 1, 0xFFFF & ~(1 << 1)))
+            a = 0 if k == 0 else 1 + k
+            joints.append(("髪%d" % (k + 1), a, 2 + k, (0, 17 - 2 * k, 1.6), (0, 0, 0), (0, 0, 0), (0, 0, 0),
+                           (-math.radians(60), -math.radians(20), -math.radians(30)), (math.radians(60), math.radians(20), math.radians(30)), (0, 0, 0), (5, 5, 5)))
+    out += struct.pack("<i", len(bodies))
+    for name, bone, shape, size, pos, rot, mode, group, mask in bodies:
+        mass = 1.0 if mode == 0 else 0.4
+        out += text(name) + text("") + struct.pack("<bBH B3f3f3f 5f B", bone, group, mask, shape, *size, *pos, *rot, mass, 0.5, 0.5, 0.0, 0.5, mode)
+    out += struct.pack("<i", len(joints))
+    for name, a, b, pos, rot, mlo, mhi, rlo, rhi, sm, sr in joints:
+        out += text(name) + text("") + struct.pack("<B bb 3f3f 3f3f3f3f 3f3f", 0, a, b, *pos, *rot, *mlo, *mhi, *rlo, *rhi, *sm, *sr)
     path.write_bytes(out)
     return len(m.verts), len(indices)
 
@@ -345,6 +370,7 @@ def write_sphere_png(path):
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     v, i = write_pmx(OUT / "box_doll.pmx")
+    write_pmx(OUT / "box_doll_hair.pmx", hair=True)
     write_pmd(OUT / "box_doll.pmd")
     write_vpd(OUT / "box_doll_pose.vpd")
     write_vmd(OUT / "box_doll_motion.vmd")

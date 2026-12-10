@@ -9,6 +9,7 @@ extends Node3D
 const Reader := preload("res://scripts/strategy/mmd/mmd_reader.gd")
 const Solver := preload("res://scripts/strategy/mmd/mmd_bone_solver.gd")
 const Vpd := preload("res://scripts/strategy/mmd/mmd_vpd.gd")
+const Physics := preload("res://scripts/strategy/mmd/mmd_physics.gd")
 const TOON := preload("res://shaders/mmd_toon.gdshader")
 const EDGE := preload("res://shaders/mmd_edge.gdshader")
 # 共有トゥーン（0〜9）の陰の色。MMD 同梱の絵は使わず、同じ役割の階調を自前で作る（明るい側は白、陰はこの色）。
@@ -25,6 +26,8 @@ var solver: RefCounted
 # 描き方："mmd"（トゥーン・スフィア・輪郭。MMD と同じ見た目）／"standard"（Godot の標準の材質）。build の前に決める。
 var shading := "mmd"
 var edges := true
+# 物理（髪・スカートの揺れ）。enable_physics() で入れる。無ければ揺れない。
+var physics: RefCounted
 var _morph_weights := {}
 var _materials := {}  # 材質の番号 → StandardMaterial3D（面の無い材質は入らない）
 var _base_colors := {}
@@ -75,14 +78,39 @@ func clear_pose() -> void:
 
 
 # 付けた姿勢と表情から、MMD の手順で骨を計算して Skeleton3D へ書く。
-func update_pose() -> void:
+# dt：物理をすすめる秒（0 なら物理は止まったまま）。
+func update_pose(dt := 0.0, reset := false) -> void:
 	solver.set_morph_weights(_morph_weights)
-	solver.solve()
+	solver.solve(physics, dt, reset)
 	solver.write_to(skeleton, scale_factor)
 
 
+# 物理を入れる。剛体が無い・C++ の部品が無いときは false。
+func enable_physics(options := {}) -> bool:
+	physics = Physics.create(model, options)
+	if physics != null:
+		reset_physics()
+	return physics != null
+
+
+func disable_physics() -> void:
+	physics = null
+	update_pose()
+
+
+# 剛体を今の姿勢に置き直し、settle 秒だけ止まったまま物理をすすめて落ち着かせる（時間を巻き戻したとき・ポーズを変えたとき）。
+func reset_physics(settle := 1.0) -> void:
+	if physics == null:
+		return
+	update_pose(0.0, true)
+	var steps := int(round(settle * 60.0))
+	for i in steps:
+		update_pose(1.0 / 60.0)
+
+
 # VMD（動き）の frame（30 フレーム = 1 秒）の姿勢・表情・IK の入り切りを当てる。
-func apply_vmd(vmd: RefCounted, frame: float) -> void:
+# dt：前の呼び出しからの秒（物理をすすめる。再生なら 1/30 など、飛んだときは 0 にして reset_physics を呼ぶ）。
+func apply_vmd(vmd: RefCounted, frame: float, dt := 0.0) -> void:
 	solver.clear_pose()
 	for bone_name: String in vmd.bones:
 		var value: Variant = vmd.sample_bone(bone_name, frame)
@@ -97,7 +125,7 @@ func apply_vmd(vmd: RefCounted, frame: float) -> void:
 		if index >= 0:
 			solver.ik_enabled[index] = ik[ik_name]
 	_apply_morphs()
-	update_pose()
+	update_pose(dt)
 
 
 # VPD（ポーズのファイル）を読んで当てる。見つからなかった骨・表情の名前を返す。
@@ -118,6 +146,7 @@ func apply_vpd(path: String) -> Dictionary:
 			missing.append(morph_name)
 	_apply_morphs()
 	update_pose()
+	reset_physics()
 	return {"missing": missing, "bones": pose.bones.size(), "morphs": pose.morphs.size()}
 
 
