@@ -89,6 +89,8 @@ const HitLog := preload("res://scripts/battle_hit_log.gd")
 var _hit_log: HitLog
 var _save_status: Label
 var _save_prepare_ms := 0.0
+var _can_retreat := true
+var _personal_defense := false
 
 
 func _ready() -> void:
@@ -104,6 +106,10 @@ func _ready() -> void:
 		return
 	if not req.is_empty():
 		seed_value = int(req["stage"]["_seed"]) & 0x7fffffff
+		if Bridge.core != null and int(req.stage.get("_attack_team", PLAYER_TEAM)) != PLAYER_TEAM:
+			var attack: Dictionary = req.attack
+			_personal_defense = not String(req.stage.get("_player_person", "")).is_empty() and attack.defenders.size() > 1
+			_can_retreat = not _personal_defense and not Bridge.core.retreat_destinations(attack.to, attack.defender).is_empty()
 	tileset = TilesetRes.new()
 	tileset.setup(data["tileset"])
 	_tile_world=String(data.map.get("world",""))
@@ -417,12 +423,17 @@ func _sync_tiles_for(world:String) -> void:
 	tileset.setup(DataLoader.Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json"),layers))
 
 
-# 戦略画面へ戻る。決着がついていなければ「退却」（守り側の勝ち扱い）
+# 戦略画面へ戻る。手動で退却した場合は相手の勝ちとする。
 func _back_to_strategy() -> void:
+	var withdrawing: bool = sim.winner == -1
+	if withdrawing and not _can_retreat:
+		if is_instance_valid(_save_status):
+			_save_status.text = "本人の命令では味方全体を退却させられません。" if _personal_defense else "つながる自領がないため退却できません。"
+		return
 	var stage: Dictionary = Bridge.battle_request["stage"]
 	var res := StrategyBattle.collect(sim, stage)
-	if sim.winner == -1:
-		res["winner"] = "defend"
+	if withdrawing:
+		res["winner"] = "defend" if int(stage._attack_team) == PLAYER_TEAM else "attack"
 		res["retreat"] = true
 	Bridge.battle_result = res
 	get_tree().change_scene_to_file("res://scenes/strategy.tscn")
@@ -438,7 +449,14 @@ func _update_hud() -> void:
 	var seconds: int = sim.remaining_seconds()
 	var back := ""
 	if not Bridge.battle_request.is_empty():
-		back = "[Enter] 退却して戦略画面へ　" if sim.winner == -1 else "[Enter] 戦略画面へ戻る　"
+		if sim.winner != -1:
+			back = "[Enter] 戦略画面へ戻る　"
+		elif _can_retreat:
+			back = "[Enter] 退却して戦略画面へ　"
+		elif _personal_defense:
+			back = "味方全体の退却は指示できません　"
+		else:
+			back = "退却不可（退却先なし）　"
 	hud.text = ("試作09 %s　｜　%s　｜　残り %d:%02d　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms・地形の描き直し %.1f ms（%d 回）\n" +
 		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s　｜　[F8] 命中ログ\n" +
 		"[左クリック/ドラッグ] 部隊を選ぶ　[右クリック] 移動・攻撃　[Ctrl+A] 全部選ぶ　[Esc] やめる　[C] 青の CPU 切替\n" +
@@ -452,8 +470,11 @@ func _update_hud() -> void:
 			locked += 1
 			if view.selected.has(squad):
 				selected_locked += 1
+	if _personal_defense:
+		hud.text = hud.text.replace("　[C] 青の CPU 切替", "")
 	if locked > 0:
-		hud.text += "\n台本が操作中 %d 部隊（選択中 %d）" % [locked, selected_locked]
+		var label := "指揮対象外" if _personal_defense else "台本が操作中"
+		hud.text += "\n%s %d 部隊（選択中 %d）" % [label, locked, selected_locked]
 
 
 func _apply_zoom() -> void:
@@ -515,7 +536,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_N: _restart(randi() % 100000)
 			KEY_G: view.set_grid(not view.show_grid)
 			KEY_Z: view.set_zones(not view.show_zones)
-			KEY_C: sim.set_auto(PLAYER_TEAM, not sim.auto_teams[PLAYER_TEAM])
+			KEY_C:
+				if not _personal_defense:
+					sim.set_auto(PLAYER_TEAM, not sim.auto_teams[PLAYER_TEAM])
 			KEY_ESCAPE: view.selected = {}
 			KEY_A:
 				if event.ctrl_pressed:
@@ -564,6 +587,9 @@ func _unit_at(wp: Vector2, tm: int) -> int:
 		if sim.alive[i] == 0 or (tm >= 0 and sim.team[i] != tm):
 			continue
 		var chip: Dictionary = sim.types[sim.utype[i]]["chip"]
+		# 城門などはユニットとして計算されるが、兵のチップは持たない。
+		if chip.is_empty():
+			continue
 		var foot: Vector2 = view.foot_of(i)
 		var r := Rect2(foot - Vector2(float(chip["foot_x"]), float(chip["foot_y"])), Vector2(float(chip["w"]), float(chip["h"]))).grow(2)
 		if r.has_point(wp):
@@ -574,11 +600,24 @@ func _unit_at(wp: Vector2, tm: int) -> int:
 	return best
 
 
+# 人材プレイでは、台本が操作権を変更しても本人の部隊に限定する。
+func _player_owns_squad(squad: int) -> bool:
+	return _personal_squad_is_owned(data.stage, sim.stage_squad_ids, squad)
+
+
+static func _personal_squad_is_owned(stage: Dictionary, squad_ids: PackedInt32Array, squad: int) -> bool:
+	var person: String = stage.get("_player_person", "")
+	if person.is_empty():
+		return true
+	var slot: int = stage.get("_owners", []).find(person)
+	return squad >= 0 and slot >= 0 and slot < squad_ids.size() and squad_ids[slot] == squad
+
+
 func _click_select(wp: Vector2, add: bool) -> void:
 	var u := _unit_at(wp, PLAYER_TEAM)
 	if not add:
 		view.selected = {}
-	if u >= 0:
+	if u >= 0 and _player_owns_squad(sim.squad_of[u]):
 		view.selected[sim.squad_of[u]] = true
 
 
@@ -589,7 +628,7 @@ func _box_select(a: Vector2, b: Vector2, add: bool) -> void:
 	var inv := get_viewport().get_canvas_transform().affine_inverse()
 	var r := Rect2(inv * a, Vector2.ZERO).expand(inv * b)
 	for s in sim.squad_n:
-		if sim.squad_alive[s] == 0 or sim.squad_team[s] != PLAYER_TEAM:
+		if sim.squad_alive[s] == 0 or sim.squad_team[s] != PLAYER_TEAM or not _player_owns_squad(s):
 			continue
 		for id in sim.squad_members[s]:
 			if sim.alive[id] == 1 and r.has_point(view.foot_of(id)):
@@ -600,7 +639,7 @@ func _box_select(a: Vector2, b: Vector2, add: bool) -> void:
 func _select_all() -> void:
 	view.selected = {}
 	for s in sim.squad_n:
-		if sim.squad_alive[s] == 1 and sim.squad_team[s] == PLAYER_TEAM:
+		if sim.squad_alive[s] == 1 and sim.squad_team[s] == PLAYER_TEAM and _player_owns_squad(s):
 			view.selected[s] = true
 
 
@@ -611,7 +650,7 @@ func _command(wp: Vector2) -> void:
 	var ids: Array = []
 	for squad: int in view.selected:
 		if squad >= 0 and squad < sim.squad_n and sim.squad_alive[squad] == 1 \
-				and sim.squad_team[squad] == PLAYER_TEAM and not sim.player_locked_squads.has(squad):
+				and sim.squad_team[squad] == PLAYER_TEAM and _player_owns_squad(squad) and not sim.player_locked_squads.has(squad):
 			ids.append(squad)
 	if ids.is_empty():
 		return
@@ -621,7 +660,7 @@ func _command(wp: Vector2) -> void:
 		for sid in ids:
 			sim.order_attack(sid, sim.squad_of[enemy])
 		return
-	var p: Vector2 = view.screen_to_map(wp)
+	var p: Vector2 = view.command_ground_at(wp)
 	p = Vector2(clampf(p.x, 0.5, sim.map.width - 0.5), clampf(p.y, 0.5, sim.map.height - 0.5))
 	# 選んだ部隊の重心から見た向きに対して、横に並べる
 	var center := Vector2.ZERO
