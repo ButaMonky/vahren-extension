@@ -44,6 +44,7 @@ const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"�
 	"pan":"左右の位置", "speaker":"話者名", "outline_color":"縁取りの色", "mask_x":"マスクの横位置", "mask_y":"マスクの縦位置", "mask_width":"マスクの幅",
 	"mask_height":"マスクの高さ", "mask_feather":"マスクのぼかし"}
 const TRACK_MIN_LENGTH := 0.01
+const SHORT_CAPTION_LENGTH := 2.0  # #1213：「ここから字幕」の既定の長さ（秒）
 const HISTORY_LIMIT := 64
 const MARKER_FPS := 60.0
 const MARKER_TIME_EPSILON := 0.000001
@@ -1060,6 +1061,10 @@ func _ready() -> void:
 		_kinds.set_item_metadata(_kinds.item_count - 1, kind)
 	bar.add_child(_kinds)
 	_button(bar, "トラックを足す", func(): add_track(String(_kinds.get_selected_metadata()))).name = "StoryTrackAdd"
+	# #1213：再生位置から短い字幕を足す（普通の「トラックを足す」は全尺のまま）。
+	var short := _button(bar, "＋ ここから字幕", add_short_caption)
+	short.name = "StoryShortCaptionAdd"
+	short.tooltip_text = "再生位置から%.0f秒の字幕の帯を足します（場面の最後を越える分は短くします）。" % SHORT_CAPTION_LENGTH
 	_composition_status = Label.new()
 	_composition_status.name = "StoryCompositionStatus"
 	_composition_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1884,6 +1889,27 @@ func add_track(kind: String, insert_at := -1) -> void:
 	_settings_open = true
 	select_track(index)
 	_changed("トラックを追加（%s）" % Cuts.KINDS[kind], before)
+
+
+# #1213：再生位置から既定の長さ（最後を越えるなら最後まで）の字幕を足し、選ぶ。再生位置は動かさない。
+func add_short_caption() -> void:
+	if shot.is_empty():
+		return
+	var duration := float(shot.duration)
+	var finish := minf(time + SHORT_CAPTION_LENGTH, duration)
+	if finish - time < TRACK_MIN_LENGTH:
+		_show_track_status("場面の最後なので、ここからは字幕を置けません。再生位置を前に戻してください。")
+		return
+	var before := _edit_view()
+	var track := _new_track("caption")
+	track.start = time
+	track.end = finish
+	shot.tracks.append(track)
+	_update_kind_choice()
+	_settings_open = true
+	select_track(shot.tracks.size() - 1)
+	_show_track_status("")
+	_changed("トラックを追加（%s・再生位置から）" % Cuts.KINDS["caption"], before)
 
 
 # 選んだ場面に、手動の追加と同じ長さ・初期値の帯を作る。
