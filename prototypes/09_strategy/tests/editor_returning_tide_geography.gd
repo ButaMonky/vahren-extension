@@ -27,7 +27,7 @@ func _run() -> void:
 	var game := await _title()
 	if _check(_press(game.dialog, "戦略地図を作る"), "タイトルから制作用の地図を開く"):
 		var editor = game.get_child(game.get_child_count() - 1)
-		if _check(_press(editor, "新規") and editor.doc.data.bases.is_empty()
+		if _check(_start_strategy_test_work(editor) and editor.doc.data.bases.is_empty()
 				and editor.doc.data.factions.is_empty(), "拠点も勢力も空の作品から始める"):
 			await _author(editor, image_copy, out)
 	_remove_tree(_folder)
@@ -80,7 +80,7 @@ func _author(editor, image_copy: String, out: String) -> void:
 		return
 	_last_file(editor).file_selected.emit(work)
 	await process_frame
-	if not _check(_press(editor, "新規") and _press(editor, "開く…"), "空に戻し、先ほどの作品を開き直す"):
+	if not _check(_start_strategy_test_work(editor) and _press(editor, "開く…"), "空に戻し、先ほどの作品を開き直す"):
 		return
 	_last_file(editor).file_selected.emit(work)
 	await process_frame

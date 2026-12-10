@@ -1,0 +1,149 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "name": "灯台の盟約",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "port",
+      "name": "渡し守の港",
+      "x": 485,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 80,
+      "owner": "ferrymen",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "battle_time_limit_sec": 3,
+      "tags": []
+    },
+    {
+      "id": "tower",
+      "name": "北岬の灯台",
+      "x": 755,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 90,
+      "owner": "coast",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "tags": []
+    }
+  ],
+  "roads": [
+    [
+      "port",
+      "tower"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "ferrymen",
+      "name": "渡し守",
+      "capital": "port",
+      "color": "#4389c2",
+      "initiative": 55,
+      "money": 0
+    },
+    {
+      "id": "coast",
+      "name": "北岬の番所",
+      "capital": "tower",
+      "color": "#9b9b8a",
+      "initiative": 20,
+      "money": 0,
+      "neutral": true
+    },
+    {
+      "id": "lanterns",
+      "name": "灯台衆",
+      "color": "#d9b563",
+      "initiative": 100,
+      "money": 0,
+      "dormant": true
+    }
+  ],
+  "persons": [
+    {
+      "id": "mio",
+      "name": "ミオ",
+      "faction": "ferrymen",
+      "base": "port",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "toki",
+      "name": "トキ",
+      "faction": "coast",
+      "base": "tower",
+      "leader": "knight",
+      "troop": "knight",
+      "troops": 7,
+      "level": 4,
+      "cost": 0,
+      "skills": []
+    }
+  ],
+  "intro_events": {
+    "ferrymen": "uprising"
+  },
+  "events": [
+    {
+      "id": "uprising",
+      "name": "北岬の決起",
+      "start": "news",
+      "nodes": [
+        {
+          "id": "news",
+          "kind": "dialogue",
+          "speaker": "ミオ",
+          "text": "北岬から使いが来た。トキは灯台に新しい旗を掲げるという。",
+          "next": "found"
+        },
+        {
+          "id": "found",
+          "kind": "lua_effect",
+          "lua": "activate_faction(\"lanterns\", \"tower\")\ntransfer_base(\"tower\", \"coast\", \"lanterns\")\ntransfer_person(\"toki\", \"coast\", \"lanterns\")\nset_faction_leader(\"lanterns\", \"toki\")",
+          "next": "flag"
+        },
+        {
+          "id": "flag",
+          "kind": "dialogue",
+          "speaker": "ミオ",
+          "text": "灯台に新しい旗が上がった。",
+          "next": "verify"
+        },
+        {
+          "id": "verify",
+          "kind": "branch",
+          "lua": "return base_owner(\"tower\") == \"lanterns\"",
+          "yes": "watch",
+          "no": "unchanged"
+        },
+        {
+          "id": "watch",
+          "kind": "end",
+          "text": "灯台衆の旗が上がった。渡し守は、次の月に備えて港を守る。"
+        },
+        {
+          "id": "unchanged",
+          "kind": "end",
+          "text": "灯台には北岬の番所の旗が残っている。"
+        }
+      ]
+    }
+  ]
+}
