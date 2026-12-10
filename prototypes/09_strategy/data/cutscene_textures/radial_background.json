@@ -1,0 +1,42 @@
+{
+	"format": "vahren-texture",
+	"version": 1,
+	"name": "放射状の背景",
+	"note": "紫の放射の筋が中心から外へ流れる背景。",
+	"size": [
+		960,
+		540
+	],
+	"filters": [
+		{
+			"type": "fill",
+			"properties": {
+				"color": "#000000ff"
+			}
+		},
+		{
+			"type": "radial_streaks",
+			"properties": {
+				"count": 180,
+				"inner": 0,
+				"length_min": 60,
+				"length_max": 180,
+				"width": 70,
+				"speed": 0.3,
+				"variance": 70,
+				"color_a": "#5a2cffff",
+				"color_b": "#f0c8ffff",
+				"intensity": 120,
+				"seed": 7
+			}
+		},
+		{
+			"type": "glow",
+			"properties": {
+				"strength": 30,
+				"range": 16,
+				"threshold": 50
+			}
+		}
+	]
+}

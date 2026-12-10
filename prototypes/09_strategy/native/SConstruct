@@ -24,4 +24,19 @@ if env["platform"] == "windows":
 else:
     target = "../bin/libbattle.linux.x86_64.so"
 library = env.SharedLibrary(target, source=sources)
-Default(library)
+if ARGUMENTS.get("mmd", "no") != "yes":
+    Default(library)
+
+# ---- MMD の物理（別の小さな .dll / .so：Bullet を使う）----
+# scons mmd=yes ... で組み立てる（戦闘の .dll の作り直しとは分ける）
+if ARGUMENTS.get("mmd", "no") == "yes":
+    import glob as _glob
+    menv = env.Clone()
+    menv.Append(CPPPATH=["third_party/bullet/src/", "mmd/"])
+    bullet = [f for f in _glob.glob("third_party/bullet/src/**/*.cpp", recursive=True)]
+    msources = [menv.SharedObject(f, CCFLAGS=menv["CCFLAGS"] + ["-w"]) for f in bullet] + Glob("mmd/*.cpp")
+    if env["platform"] == "windows":
+        mtarget = "../bin/libmmd_physics.windows.x86_64.dll"
+    else:
+        mtarget = "../bin/libmmd_physics.linux.x86_64.so"
+    Default(menv.SharedLibrary(mtarget, source=msources))

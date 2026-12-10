@@ -7,3 +7,4 @@
 | ma_reverb_node + verblib（miniaudio の extras） | 0.5 | リバーブ（Freeverb が元） | Public Domain / MIT-0 |
 | Signalsmith Stretch | 1.x（2026-10 時点） | 速さを変えずに音の高さを変える | MIT（`signalsmith/LICENSE_stretch.txt`） |
 | Signalsmith Linear（fft.h・stft.h） | 0.6.6 | Stretch が使う FFT | MIT（`signalsmith/LICENSE_linear.txt`） |
+| Bullet Physics（bulletphysics/bullet3） | 3.25 | MMD の物理（剛体・ジョイント）。LinearMath・BulletCollision・BulletDynamics だけ | zlib（`bullet/LICENSE.txt`） |
