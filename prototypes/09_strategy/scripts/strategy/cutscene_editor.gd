@@ -130,6 +130,8 @@ var _track_up: Button
 var _track_down: Button
 var _track_split: Button
 var _reveal_band: Button  # #1220
+var _follow_play: CheckBox  # #1209
+var follow_suspended := false  # 再生中に作者が横に動かしたら、その再生のあいだは追わない
 var _trim_start: Button   # #1221：選んだ帯の開始を再生位置へ
 var _trim_end: Button     # #1221：選んだ帯の終了を再生位置へ
 var _motion_edit_button: Button
@@ -410,6 +412,8 @@ class Timeline extends Control:
 			_view_start = anchor - ratio * _visible_duration()
 		else:
 			_view_start -= amount * _visible_duration() * 0.18
+			if workbench._playing:
+				workbench.follow_suspended = true
 		clamp_view()
 		queue_redraw()
 
@@ -1178,6 +1182,13 @@ func _ready() -> void:
 	_reveal_band = _button(views, "選択へ", reveal_selected_band)
 	_reveal_band.name = &"StoryRevealSelected"
 	_reveal_band.tooltip_text = "選んでいる帯の行が見えるところまで、タイムラインを縦に送ります。選択・再生位置・編集は変わりません。"
+	# #1209：拡大したまま再生するとき、再生線が表示の外へ出たら横に送って追う。
+	_follow_play = CheckBox.new()
+	_follow_play.name = &"StoryFollowPlayhead"
+	_follow_play.text = "追従"
+	_follow_play.button_pressed = true
+	_follow_play.tooltip_text = "再生中に再生線が表示の外へ出たら、拡大率はそのままで横に送ります。\n再生中にホイールで横に動かすと、その再生のあいだは追いません（次に再生を始めると戻ります）。一時停止中・クリック待ちでは動きません。"
+	views.add_child(_follow_play)
 	_track_status = Label.new()
 	_track_status.name = &"StoryTrackStatus"
 	_track_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1845,6 +1856,8 @@ func _toggle() -> void:
 
 
 func _set_playing(enabled: bool) -> void:
+	if enabled and not _playing:
+		follow_suspended = false
 	_playing = enabled
 	_play.text = "Ⅱ 一時停止" if _playing else "▶ 再生"
 	_play.tooltip_text = ("再生を一時停止します。" if _playing else "演出を再生します。") + TEXT_SPACE_HINT
@@ -1864,7 +1877,19 @@ func _process(delta: float) -> void:
 	else:
 		_play.text = "Ⅱ 一時停止"
 		_play.tooltip_text = "再生を一時停止します。" + TEXT_SPACE_HINT
+		_follow_playhead()
 	_render_time()
+
+
+# #1209：再生線が横の表示の外に出たときだけ、再生線が左寄りに来るよう送る。
+func _follow_playhead() -> void:
+	if _follow_play == null or not _follow_play.button_pressed or follow_suspended or not _playing:
+		return
+	var visible: float = _timeline._visible_duration()
+	if time < _timeline._view_start or time > _timeline._view_start + visible:
+		_timeline._view_start = time - visible * 0.1
+		_timeline.clamp_view()
+		_timeline.queue_redraw()
 
 
 func add_track(kind: String, insert_at := -1) -> void:
