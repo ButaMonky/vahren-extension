@@ -1,0 +1,117 @@
+{
+	"format": "vahren-texture",
+	"version": 1,
+	"name": "幾何学模様の背景",
+	"note": "紺の地に、斜線・ドット・三角・輪・十字の模様。",
+	"size": [
+		640,
+		360
+	],
+	"filters": [
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "circle",
+				"size": 70,
+				"center_x": 18,
+				"center_y": 72,
+				"color": "#ff5fc8ff"
+			}
+		},
+		{
+			"type": "pattern",
+			"properties": {
+				"pattern": "stripes",
+				"spacing": 10,
+				"width": 40,
+				"angle": 45,
+				"color": "#ffffffff",
+				"opacity": 70
+			}
+		},
+		{
+			"type": "fill",
+			"properties": {
+				"color": "#1b1f6eff",
+				"behind": true
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "polygon",
+				"sides": 3,
+				"size": 46,
+				"center_x": 70,
+				"center_y": 30,
+				"stroke": true,
+				"line_width": 4,
+				"rotation": 15,
+				"color": "#7ff5ffff"
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "ring",
+				"size": 22,
+				"thickness": 9,
+				"center_x": 40,
+				"center_y": 25,
+				"color": "#8f8cffff"
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "rect",
+				"size": 34,
+				"aspect": 100,
+				"center_x": 82,
+				"center_y": 70,
+				"stroke": true,
+				"line_width": 4,
+				"rotation": 20,
+				"color": "#5ff0ffff"
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "rect",
+				"size": 14,
+				"aspect": 30,
+				"center_x": 55,
+				"center_y": 60,
+				"corner": 3,
+				"copies": 2,
+				"copy_rotation": 90,
+				"anchor_x": 55,
+				"anchor_y": 60,
+				"color": "#ffe14bff"
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "circle",
+				"size": 13,
+				"center_x": 10,
+				"center_y": 18,
+				"color": "#ffe14bff"
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "line",
+				"size": 60,
+				"line_width": 3,
+				"center_x": 62,
+				"center_y": 92,
+				"rotation": 60,
+				"color": "#ffb0ffff"
+			}
+		}
+	]
+}

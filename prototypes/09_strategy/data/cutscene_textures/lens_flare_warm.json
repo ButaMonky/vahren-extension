@@ -1,0 +1,39 @@
+{
+	"format": "vahren-texture",
+	"version": 1,
+	"name": "レンズフレア（暖色）",
+	"note": "左上の光から、六角のゴーストが画面の中心を通る線に並ぶ。",
+	"size": [
+		960,
+		540
+	],
+	"filters": [
+		{
+			"type": "fill",
+			"properties": {
+				"color": "#07080cff"
+			}
+		},
+		{
+			"type": "lens_flare",
+			"properties": {
+				"center_x": 22,
+				"center_y": 22,
+				"rays": 16,
+				"ray_length": 60,
+				"ray_width": 0.5,
+				"core": 8,
+				"streak": 60,
+				"ghosts": 7,
+				"ghost_size": 9,
+				"halo_radius": 40,
+				"halo_width": 3,
+				"sparkles": 0,
+				"color": "#ffc070ff",
+				"streak_color": "#ffa850ff",
+				"intensity": 120,
+				"seed": 2
+			}
+		}
+	]
+}

@@ -895,6 +895,8 @@ func _save_before_close(doc: MapDoc) -> void:
 
 # タブ自体は保ったまま、渡された地図で編集内容と履歴を初期化する。
 func _open_dict(m: Dictionary) -> void:
+	# 置くときに浮かせる高さは地図ごとの道具の設定。別の地図を開いたら物の定義のまま（-1）に戻す（#814）。
+	place_lift = -1
 	_load_map(m)
 	layer_stack = preload("layer_stack.gd").new()
 	layer_stack.reset(self)
@@ -2539,6 +2541,8 @@ func _update_status() -> void:
 	if _height_ui.surface_preview.active(self):
 		_height_ui.surface_preview.refresh(self)
 		s += "　｜　崖の面 %d か所" % _height_ui.surface_preview.count
+	# 前の上の帯の右にあった地図の大きさは、どのモードでも下の帯に出す（#755、作者の決定）。
+	s += "　｜　地図 %d×%d マス" % [map.width, map.height]
 	s += "　｜　描き直し %.1f ms" % view.patch_ms
 	var ts: String = tools[tool_i].status_text()
 	if ts != "":
@@ -3259,7 +3263,7 @@ func set_mode(id: String, requested_tool := -1) -> void:
 		return
 	var definition: Dictionary = EditorModes.MODES[index]
 	mode = id
-	_top_bar.get_parent().visible = mode not in ["height", "terrain", "object", "motion_maker"]
+	_top_bar.get_parent().visible = mode not in ["height", "terrain", "object", "motion_maker"] + _height_ui.MAP_MENU_MODES
 	_map_tabs.visible = mode != "motion_maker"
 	_status.get_parent().visible = mode != "motion_maker"
 	_top_bar.get_node("TerrainFileMenu").visible = mode=="terrain"
@@ -3441,7 +3445,7 @@ func _build_ui() -> void:
 	# 上の帯
 	var top := PanelContainer.new()
 	top.custom_minimum_size = Vector2(0, 44)
-	top.add_theme_stylebox_override("panel", _panel_style(Color(0.13, 0.14, 0.17, 0.96)))
+	top.add_theme_stylebox_override("panel", _panel_style(Color(0.13, 0.14, 0.17)))
 	layout.add_child(top)
 	var bar := HBoxContainer.new()
 	_top_bar = bar
@@ -3503,7 +3507,7 @@ func _build_ui() -> void:
 	# 下の帯
 	var bottom := PanelContainer.new()
 	bottom.custom_minimum_size.y = 60
-	bottom.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.11, 0.13, 0.96)))
+	bottom.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.11, 0.13)))
 	layout.add_child(bottom)
 	_status = Label.new()
 	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -3520,7 +3524,7 @@ func _build_ui() -> void:
 func _build_mode_layout(layout: VBoxContainer) -> void:
 	var tab_panel := PanelContainer.new()
 	var tab_background := StyleBoxFlat.new()
-	tab_background.bg_color = Color(0.13, 0.14, 0.17, 0.96)
+	tab_background.bg_color = Color(0.13, 0.14, 0.17)
 	tab_panel.add_theme_stylebox_override("panel", tab_background)
 	layout.add_child(tab_panel)
 	_mode_tabs = TabBar.new()
@@ -3535,7 +3539,7 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 		_mode_tabs.add_tab(definition.name)
 	_mode_tabs.tab_changed.connect(_on_mode_tab)
 	var quick_panel := PanelContainer.new()
-	var quick_style := _panel_style(Color(0.13, 0.14, 0.17, 0.96))
+	var quick_style := _panel_style(Color(0.13, 0.14, 0.17))
 	quick_style.content_margin_top = 0
 	quick_style.content_margin_bottom = 0
 	quick_panel.add_theme_stylebox_override("panel", quick_style)
@@ -3566,7 +3570,7 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	layout.add_child(middle)
 	var left := PanelContainer.new()
 	left.custom_minimum_size.x = TOOL_STRIP_W
-	var side_style := _panel_style(Color(0.13, 0.14, 0.17, 0.94))
+	var side_style := _panel_style(Color(0.13, 0.14, 0.17))
 	var strip_style: StyleBoxFlat = side_style.duplicate()
 	strip_style.content_margin_left = 0
 	strip_style.content_margin_right = 0
@@ -3621,7 +3625,7 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	_bottom_dock = PanelContainer.new()
 	_bottom_dock.name = "BottomDock"
 	_bottom_dock.custom_minimum_size.y = 300
-	_bottom_dock.add_theme_stylebox_override("panel", _panel_style(Color(0.11, 0.12, 0.14, 0.97)))
+	_bottom_dock.add_theme_stylebox_override("panel", _panel_style(Color(0.11, 0.12, 0.14)))
 	layout.add_child(_bottom_dock)
 	_section = SectionView.new()
 	_section.name = "SectionView"
@@ -3670,7 +3674,7 @@ func _message(s: String) -> void:
 func open_data_window(tab := -1) -> void:
 	if is_instance_valid(data_window):
 		if tab >= 0: data_window.get_node("Tabs").current_tab = tab
-		data_window.popup_centered()
+		_popup_data_window()
 		return
 	data_window = AcceptDialog.new()
 	data_window.title = "データ"
@@ -3682,13 +3686,29 @@ func open_data_window(tab := -1) -> void:
 		var panel = panel_script.new()
 		panel.editor = self
 		if panel_script == PANELS[0]: _map_panel = panel
+		# 中身が長いタブはタブの中でスクロールし、窓の高さを中身に合わせて伸ばさない（#772）。
+		var scroll := ScrollContainer.new()
+		scroll.name = panel.title
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		tabs.add_child(scroll)
 		var box := VBoxContainer.new()
-		box.name = panel.title
-		tabs.add_child(box)
+		box.name = "Content"
+		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(box)
 		panel.build(box)
 	_ui.add_child(data_window)
 	if tab >= 0: tabs.current_tab = tab
-	data_window.popup_centered()
+	_popup_data_window()
+
+
+# 画面の 85% までの大きさで真ん中に開く。OK ボタンが画面の外に出ないようにする（#772）。
+func _popup_data_window() -> void:
+	var screen := get_viewport().get_visible_rect().size
+	var limit := Vector2i((screen * 0.85).floor())
+	data_window.max_size = limit
+	data_window.popup_centered_clamped(Vector2i(960, 720), 0.85)
+	data_window.size = data_window.size.min(limit)
+	data_window.position = Vector2i(((screen - Vector2(data_window.size)) * 0.5).floor())
 
 
 # 高さモードのメニューとショートカットを同じ操作に結び付ける。
