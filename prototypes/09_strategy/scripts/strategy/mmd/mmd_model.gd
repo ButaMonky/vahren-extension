@@ -9,6 +9,11 @@ extends Node3D
 const Reader := preload("res://scripts/strategy/mmd/mmd_reader.gd")
 const Solver := preload("res://scripts/strategy/mmd/mmd_bone_solver.gd")
 const Vpd := preload("res://scripts/strategy/mmd/mmd_vpd.gd")
+const TOON := preload("res://shaders/mmd_toon.gdshader")
+const EDGE := preload("res://shaders/mmd_edge.gdshader")
+# 共有トゥーン（0〜9）の陰の色。MMD 同梱の絵は使わず、同じ役割の階調を自前で作る（明るい側は白、陰はこの色）。
+const SHARED_TOON_SHADOWS := [Color(0.80, 0.80, 0.80), Color(0.84, 0.78, 0.76), Color(0.76, 0.76, 0.84), Color(0.88, 0.82, 0.70),
+	Color(0.70, 0.70, 0.70), Color(0.86, 0.74, 0.76), Color(0.82, 0.76, 0.72), Color(0.74, 0.80, 0.78), Color(0.60, 0.60, 0.66), Color(0.90, 0.86, 0.84)]
 # MMD の 1 単位はだいたい 8 cm（身長 20 単位前後のモデルが 1.6 m ほどになる）。
 const DEFAULT_SCALE := 0.08
 
@@ -17,17 +22,21 @@ var skeleton: Skeleton3D
 var mesh_instance: MeshInstance3D
 var scale_factor := DEFAULT_SCALE
 var solver: RefCounted
+# 描き方："mmd"（トゥーン・スフィア・輪郭。MMD と同じ見た目）／"standard"（Godot の標準の材質）。build の前に決める。
+var shading := "mmd"
+var edges := true
 var _morph_weights := {}
 var _materials := {}  # 材質の番号 → StandardMaterial3D（面の無い材質は入らない）
 var _base_colors := {}
 
 
-static func from_file(path: String, unit := DEFAULT_SCALE) -> Node3D:
+static func from_file(path: String, unit := DEFAULT_SCALE, shading_mode := "mmd") -> Node3D:
 	var data := Reader.load_file(path)
 	if data.has("problem"):
 		push_warning(data.problem)
 		return null
 	var node := new()
+	node.shading = shading_mode
 	node.build(data, unit)
 	return node
 
@@ -157,6 +166,7 @@ func _build_mesh() -> ArrayMesh:
 	var skin_bones: PackedInt32Array = model.skin_bones
 	var skin_weights: PackedFloat32Array = model.skin_weights
 	var indices: PackedInt32Array = model.indices
+	var edge_scale: PackedFloat32Array = model.get("edge_scale", PackedFloat32Array())
 	var base_dir := String(model.get("path", "")).get_base_dir()
 	var start := 0
 	for mi in model.materials.size():
@@ -166,6 +176,7 @@ func _build_mesh() -> ArrayMesh:
 		var sv := PackedVector3Array()
 		var sn := PackedVector3Array()
 		var su := PackedVector2Array()
+		var se := PackedVector2Array()  # 輪郭の太さの倍率（x）
 		var sb := PackedInt32Array()
 		var sw := PackedFloat32Array()
 		var si := PackedInt32Array()
@@ -178,6 +189,7 @@ func _build_mesh() -> ArrayMesh:
 					sv.append(to_godot(positions[idx], scale_factor))
 					sn.append(Vector3(normals[idx].x, normals[idx].y, -normals[idx].z))
 					su.append(uvs[idx])
+					se.append(Vector2(edge_scale[idx] if idx < edge_scale.size() else 1.0, 0.0))
 					var total := 0.0
 					for j in 4:
 						total += maxf(skin_weights[idx * 4 + j], 0.0) if skin_bones[idx * 4 + j] >= 0 else 0.0
@@ -195,6 +207,7 @@ func _build_mesh() -> ArrayMesh:
 		arrays[Mesh.ARRAY_VERTEX] = sv
 		arrays[Mesh.ARRAY_NORMAL] = sn
 		arrays[Mesh.ARRAY_TEX_UV] = su
+		arrays[Mesh.ARRAY_TEX_UV2] = se
 		arrays[Mesh.ARRAY_BONES] = sb
 		arrays[Mesh.ARRAY_WEIGHTS] = sw
 		arrays[Mesh.ARRAY_INDEX] = si
@@ -215,9 +228,9 @@ func _build_mesh() -> ArrayMesh:
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, blends)
 		var surface := mesh.get_surface_count() - 1
 		mesh.surface_set_name(surface, String(mat.name))
-		var made := _make_material(mat, base_dir, mi)
+		var made: Material = _make_toon_material(mat, base_dir, mi) if shading == "mmd" else _make_material(mat, base_dir, mi)
 		_materials[mi] = made
-		_base_colors[mi] = made.albedo_color
+		_base_colors[mi] = made.albedo_color if made is StandardMaterial3D else made.get_shader_parameter("diffuse")
 		mesh.surface_set_material(surface, made)
 	return mesh
 
@@ -253,6 +266,90 @@ func _make_material(mat: Dictionary, base_dir: String, order: int) -> StandardMa
 
 
 static var _texture_cache := {}
+static var _toon_shaders := {}
+static var _shared_toons := {}
+
+
+# MMD の描き方の材質。色は MMD と同じ式（環境色＋拡散色）× 絵 × スフィア × トゥーン ＋ 照り。
+func _make_toon_material(mat: Dictionary, base_dir: String, order: int) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	var diffuse: Color = mat.diffuse
+	var translucent := diffuse.a < 0.999
+	var tex := int(mat.get("texture", -1))
+	if tex >= 0 and tex < model.textures.size():
+		var image := _load_texture(base_dir, String(model.textures[tex]))
+		if image != null:
+			m.set_shader_parameter("use_texture", true)
+			m.set_shader_parameter("albedo_texture", ImageTexture.create_from_image(image))
+			translucent = translucent or _has_translucency(image)
+	m.shader = _toon_shader(translucent, bool(mat.get("double_sided", false)))
+	m.set_shader_parameter("diffuse", diffuse)
+	m.set_shader_parameter("ambient", mat.get("ambient", Color.BLACK))
+	m.set_shader_parameter("specular_color", mat.get("specular", Color.BLACK))
+	m.set_shader_parameter("specular_power", float(mat.get("specularity", 0.0)))
+	var sphere := int(mat.get("sphere", -1))
+	var sphere_mode := int(mat.get("sphere_mode", 0))
+	if sphere >= 0 and sphere < model.textures.size() and (sphere_mode == 1 or sphere_mode == 2):
+		var sph := _load_texture(base_dir, String(model.textures[sphere]))
+		if sph != null:
+			m.set_shader_parameter("sphere_mode", sphere_mode)
+			m.set_shader_parameter("sphere_texture", ImageTexture.create_from_image(sph))
+	m.set_shader_parameter("toon_texture", _toon_texture(mat, base_dir))
+	if translucent:
+		# MMD は材質を番号の順に、混ぜながら描く。
+		m.render_priority = clampi(order - 128, -128, 127)
+	if edges and bool(mat.get("edge", false)) and float(mat.get("edge_size", 0.0)) > 0.0:
+		var e := ShaderMaterial.new()
+		e.shader = EDGE
+		e.set_shader_parameter("edge_color", mat.get("edge_color", Color.BLACK))
+		e.set_shader_parameter("edge_size", float(mat.edge_size))
+		m.next_pass = e
+	return m
+
+
+static func _toon_shader(translucent: bool, double_sided: bool) -> Shader:
+	var key := "%s%s" % [translucent, double_sided]
+	if not _toon_shaders.has(key):
+		var extra := ""
+		var modes := []
+		if translucent:
+			extra += "#define MMD_ALPHA\n"
+			modes.append("depth_draw_always")
+		if double_sided:
+			modes.append("cull_disabled")
+		var code := TOON.code
+		if not modes.is_empty():
+			code = code.replace("render_mode ambient_light_disabled, specular_disabled;", "render_mode ambient_light_disabled, specular_disabled, %s;" % ", ".join(modes))
+		var shader := Shader.new()
+		shader.code = code.replace("//@VARIANT", extra)
+		_toon_shaders[key] = shader
+	return _toon_shaders[key]
+
+
+# トゥーンの階調。共有（0〜9）は自前の階調、そうでなければモデルの絵。無ければ白（陰なし）。
+func _toon_texture(mat: Dictionary, base_dir: String) -> Texture2D:
+	var index := int(mat.get("toon", -1))
+	if bool(mat.get("toon_shared", true)):
+		return shared_toon(index)
+	if index >= 0 and index < model.textures.size():
+		var image := _load_texture(base_dir, String(model.textures[index]))
+		if image != null:
+			return ImageTexture.create_from_image(image)
+	return shared_toon(-1)
+
+
+# 共有トゥーンの階調（縦 64）：上半分は白、真ん中で少しぼかして、下半分は陰の色。-1 は全部白。
+static func shared_toon(index: int) -> ImageTexture:
+	if _shared_toons.has(index):
+		return _shared_toons[index]
+	var shadow: Color = SHARED_TOON_SHADOWS[index] if index >= 0 and index < SHARED_TOON_SHADOWS.size() else Color.WHITE
+	var image := Image.create(4, 64, false, Image.FORMAT_RGB8)
+	for y in 64:
+		var k := smoothstep(0.42, 0.58, (y + 0.5) / 64.0)
+		image.fill_rect(Rect2i(0, y, 4, 1), Color.WHITE.lerp(shadow, k))
+	var tex := ImageTexture.create_from_image(image)
+	_shared_toons[index] = tex
+	return tex
 
 
 # 絵を読む（同じ絵は 1 回だけ）。大文字小文字が違う名前（Windows で作られたモデル）も探す。
@@ -322,6 +419,7 @@ func _apply_morphs() -> void:
 				mesh_instance.set_blend_shape_value(idx, float(vertex.get(m._shape, 0.0)))
 	for i: int in _materials:
 		var color: Color = _base_colors[i]
+		var target: Material = _materials[i]
 		for entry: Array in material.get(i, []):
 			var o: Dictionary = entry[0]
 			var w: float = entry[1]
@@ -330,7 +428,10 @@ func _apply_morphs() -> void:
 				color = Color(color.r * lerpf(1.0, d.r, w), color.g * lerpf(1.0, d.g, w), color.b * lerpf(1.0, d.b, w), color.a * lerpf(1.0, d.a, w))
 			else:
 				color = Color(color.r + d.r * w, color.g + d.g * w, color.b + d.b * w, color.a + d.a * w)
-		_materials[i].albedo_color = color
+		if target is StandardMaterial3D:
+			target.albedo_color = color
+		else:
+			target.set_shader_parameter("diffuse", color)
 
 
 # グループの表情は中の表情へ割合を掛けて広げる（深さ 8 まで。自分を含むと止める）。

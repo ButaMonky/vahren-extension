@@ -324,10 +324,29 @@ def write_vmd(path):
     path.write_bytes(out)
 
 
+def write_sphere_png(path):
+    """試験用のスフィアの絵（32×32）：真ん中が白く、外へ行くほど黒い。自作。"""
+    import zlib
+    size = 32
+    rows = b""
+    for y in range(size):
+        row = b"\x00"
+        for x in range(size):
+            d = math.hypot(x + 0.5 - 16, y + 0.5 - 16) / 16.0
+            v = max(0, min(255, int(255 * (1.0 - d))))
+            row += bytes([v, v, v])
+        rows += row
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
+    path.write_bytes(png)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     v, i = write_pmx(OUT / "box_doll.pmx")
     write_pmd(OUT / "box_doll.pmd")
     write_vpd(OUT / "box_doll_pose.vpd")
     write_vmd(OUT / "box_doll_motion.vmd")
+    write_sphere_png(OUT / "box_sphere.png")
     print("PMX: 頂点 %d、面の番号 %d" % (v, i))
