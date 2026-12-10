@@ -16,9 +16,6 @@ const Loader := preload("res://scripts/data_loader.gd")
 
 var issues: Array[Dictionary] = []
 var repair_title := ""
-var _list: ItemList
-var _jump: Button
-var _filter: OptionButton
 
 # 遊べなくなる「誤り」と、直した方がよい「注意」を分けて見せる（VS Code の問題欄と同じ考え方）。
 const SEVERITY_NAMES := {"error": "誤り", "warning": "注意"}
@@ -29,107 +26,176 @@ const ROUTE_NAMES := {"base": "拠点", "new_base": "拠点", "faction": "勢力
 
 
 static func severity_of(issue: Dictionary) -> String:
-	if issue.has("severity"):
-		return String(issue.severity)
-	return "warning" if issue.has("track") else "error"
+	return IssuePanel.severity_of(issue)
 
 
 static func category_of(issue: Dictionary) -> String:
-	if issue.has("track"):
-		return "演出"
-	return String(ROUTE_NAMES.get(String(issue.get("route", "")), "作品"))
+	return IssuePanel.category_of(issue)
 
 
 static func summary(found: Array[Dictionary]) -> String:
-	var errors := found.filter(func(issue: Dictionary) -> bool: return severity_of(issue) == "error").size()
-	return "誤り %d・注意 %d" % [errors, found.size() - errors]
+	return IssuePanel.summary(found)
 
 
+# 欠落素材の修復は専用の窓から一件ずつ開く。
 func _ready() -> void:
 	title = "作品の検査" if repair_title.is_empty() else "欠落素材を修復"
 	ok_button_text = "閉じる"
 	confirmed.connect(queue_free)
 	canceled.connect(queue_free)
-	var layout := VBoxContainer.new()
-	layout.custom_minimum_size = Vector2(690, 260)
-	add_child(layout)
-	var note := Label.new()
-	note.name = "StrategyProjectSummary"
-	note.text = "確認する項目はありません。" if issues.is_empty() else "確認する項目 %d 件（%s）" % [issues.size(), summary(issues)]
-	if not repair_title.is_empty():
-		note.text = "作品「%s」　欠落素材の使用箇所 %d 件" % [repair_title, issues.size()]
-	var top := HBoxContainer.new()
-	layout.add_child(top)
-	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(note)
-	_filter = OptionButton.new()
-	_filter.name = "StrategyProjectFilter"
-	for caption: String in ["すべて", "誤りだけ", "注意だけ"]:
-		_filter.add_item(caption)
-	_filter.tooltip_text = "誤り＝遊べなくなる所。注意＝遊べるが直した方がよい所。"
-	_filter.item_selected.connect(func(_i: int): _fill())
-	_filter.visible = repair_title.is_empty() and not issues.is_empty()
-	top.add_child(_filter)
-	_list = ItemList.new()
-	_list.name = "StrategyProjectIssues"
-	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_list.custom_minimum_size.y = 165
-	_list.item_activated.connect(_follow)
-	_list.item_selected.connect(_select_issue)
-	layout.add_child(_list)
-	_jump = Button.new()
-	_jump.text = "問題の場所へ"
-	_jump.pressed.connect(_open_selected)
-	_jump.disabled = true
-	layout.add_child(_jump)
-	_fill()
+	var panel := IssuePanel.new()
+	panel.repair_title = repair_title
+	panel.issues = issues
+	panel.custom_minimum_size = Vector2(690, 260)
+	panel.fix_requested.connect(func(issue: Dictionary):
+		hide()
+		fix_requested.emit(issue)
+		queue_free())
+	add_child(panel)
 
 
-func _fill() -> void:
-	_list.clear()
-	var wanted: String = ["", "error", "warning"][_filter.selected if _filter.selected >= 0 else 0]
-	for issue: Dictionary in issues:
-		var severity := severity_of(issue)
-		if not wanted.is_empty() and severity != wanted:
-			continue
-		var text := String(issue.message)
-		if repair_title.is_empty():
-			# 文が種類の名前で始まるなら、種類は重ねて書かない。
+# 通常の検査では同じ一覧を下欄で使い、編集から戻った後も絞り込みを保つ。
+class IssuePanel extends VBoxContainer:
+	signal fix_requested(issue: Dictionary)
+	signal refresh_requested
+	const CATEGORIES := ["すべての種類", "拠点", "勢力", "人材", "兵種", "装備", "技", "イベント", "演出", "地図", "作品"]
+
+	var issues: Array[Dictionary] = []
+	var repair_title := ""
+	var docked := false
+	var _list: ItemList
+	var _note: Label
+	var _jump: Button
+	var _filter: OptionButton
+	var _category: OptionButton
+
+	static func severity_of(issue: Dictionary) -> String:
+		if issue.has("severity"):
+			return String(issue.severity)
+		return "warning" if issue.has("track") else "error"
+
+
+	static func category_of(issue: Dictionary) -> String:
+		if issue.has("track"):
+			return "演出"
+		return String(ROUTE_NAMES.get(String(issue.get("route", "")), "作品"))
+
+
+	static func summary(found: Array[Dictionary]) -> String:
+		var errors := found.filter(func(issue: Dictionary) -> bool: return severity_of(issue) == "error").size()
+		return "誤り %d・注意 %d" % [errors, found.size() - errors]
+
+	func _ready() -> void:
+		var top := HBoxContainer.new()
+		add_child(top)
+		_note = Label.new()
+		_note.name = "StrategyProjectSummary"
+		_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_note.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		top.add_child(_note)
+		_filter = _options(top, &"StrategyProjectFilter", ["すべて", "誤りだけ", "注意だけ"])
+		_filter.tooltip_text = "誤り＝遊べなくなる所。注意＝遊べるが直した方がよい所。"
+		_category = _options(top, &"StrategyProjectCategory", CATEGORIES)
+		_category.visible = docked
+		_jump = Button.new()
+		_jump.text = "問題の場所へ"
+		_jump.pressed.connect(_open_selected)
+		if docked:
+			top.add_child(_jump)
+			var refresh := Button.new()
+			refresh.name = &"StrategyProjectRefresh"
+			refresh.text = "もう一度検査"
+			refresh.pressed.connect(refresh_requested.emit)
+			top.add_child(refresh)
+			var close := Button.new()
+			close.name = &"StrategyProjectClose"
+			close.text = "閉じる"
+			close.pressed.connect(hide)
+			top.add_child(close)
+		_list = ItemList.new()
+		_list.name = "StrategyProjectIssues"
+		_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_list.custom_minimum_size.y = 165
+		_list.item_activated.connect(_follow)
+		_list.item_selected.connect(_select_issue)
+		add_child(_list)
+		if not docked:
+			add_child(_jump)
+		_fill()
+
+	func _options(parent: Container, control_name: StringName, captions: Array) -> OptionButton:
+		var options := OptionButton.new()
+		options.name = control_name
+		for caption: String in captions:
+			options.add_item(caption)
+		options.item_selected.connect(func(_index: int): _fill())
+		parent.add_child(options)
+		return options
+
+	func replace_issues(found: Array[Dictionary]) -> void:
+		issues = found
+		_fill()
+
+	func reset() -> void:
+		_filter.select(0)
+		_category.select(0)
+		replace_issues([])
+		hide()
+
+	func _fill() -> void:
+		var selection := _list.get_selected_items()
+		var previous: Dictionary = {} if selection.is_empty() else _list.get_item_metadata(selection[0])
+		_list.clear()
+		_filter.visible = repair_title.is_empty() and (docked or not issues.is_empty())
+		_note.text = "確認する項目はありません。" if issues.is_empty() else "確認する項目 %d 件（%s）" % [issues.size(), summary(issues)]
+		if not repair_title.is_empty():
+			_note.text = "作品「%s」　欠落素材の使用箇所 %d 件" % [repair_title, issues.size()]
+		var wanted: String = ["", "error", "warning"][maxi(0, _filter.selected)]
+		var category_index := maxi(0, _category.selected)
+		var selected_index := 0
+		for issue: Dictionary in issues:
+			var severity := severity_of(issue)
 			var category := category_of(issue)
-			text = "［%s］%s" % [SEVERITY_NAMES[severity], text if text.begins_with(category) else "%s：%s" % [category, text]]
-		_list.add_item(text)
-		var index := _list.item_count - 1
-		_list.set_item_metadata(index, issue)
-		var can_jump := not String(issue.get("route", "")).is_empty()
-		_list.set_item_tooltip(index, String(issue.message) + ("\nダブルクリックで問題の場所へ" if can_jump else ""))
-		if repair_title.is_empty():
-			_list.set_item_custom_fg_color(index, SEVERITY_COLORS[severity])
-	if _list.item_count > 0:
-		_list.select(0)
-		_select_issue(0)
-	else:
-		_jump.disabled = true
+			if not wanted.is_empty() and severity != wanted:
+				continue
+			if category_index > 0 and category != CATEGORIES[category_index]:
+				continue
+			var message := String(issue.message)
+			var text := message
+			if repair_title.is_empty():
+				var subject := message if message.begins_with(category) else "%s：%s" % [category, message]
+				text = "%s ［%s］%s" % ["●" if severity == "error" else "▲", SEVERITY_NAMES[severity], subject]
+			_list.add_item(text)
+			var index := _list.item_count - 1
+			_list.set_item_metadata(index, issue)
+			var can_jump := not String(issue.get("route", "")).is_empty()
+			_list.set_item_tooltip(index, message + ("\nダブルクリックで問題の場所へ" if can_jump else ""))
+			if repair_title.is_empty():
+				_list.set_item_custom_fg_color(index, SEVERITY_COLORS[severity])
+			if issue == previous:
+				selected_index = index
+		if _list.item_count > 0:
+			_list.select(selected_index)
+			_list.ensure_current_is_visible()
+			_select_issue(selected_index)
+		else:
+			_jump.disabled = true
+		if not issues.is_empty() and _list.item_count != issues.size():
+			_note.text += "　表示 %d 件" % _list.item_count
 
+	func _select_issue(index: int) -> void:
+		var issue: Dictionary = _list.get_item_metadata(index)
+		_jump.disabled = String(issue.route).is_empty()
 
-func _select_issue(index: int) -> void:
-	var issue: Dictionary = _list.get_item_metadata(index)
-	_jump.disabled = String(issue.route).is_empty()
+	func _open_selected() -> void:
+		var selection := _list.get_selected_items()
+		if not selection.is_empty():
+			_follow(selection[0])
 
-
-func _open_selected() -> void:
-	var selection := _list.get_selected_items()
-	if not selection.is_empty():
-		_follow(selection[0])
-
-
-# 先に一覧を閉じ、押した場所を既存の編集画面で開く。
-func _follow(index: int) -> void:
-	var issue: Dictionary = _list.get_item_metadata(index)
-	if String(issue.route).is_empty():
-		return
-	hide()
-	fix_requested.emit(issue)
-	queue_free()
+	func _follow(index: int) -> void:
+		var issue: Dictionary = _list.get_item_metadata(index)
+		if not String(issue.route).is_empty():
+			fix_requested.emit(issue)
 
 
 # 作品の状態だけを調べ、変更はそれぞれの編集画面に任せる。
@@ -233,7 +299,7 @@ static func _inspect_factions(out: Array[Dictionary], factions: Dictionary, base
 		var entry: Dictionary = factions[id]
 		var capital: Variant = entry.get("capital", "")
 		var label := "勢力「%s」" % entry.get("name", id)
-		var human_start: bool = not entry.get("neutral", false)
+		var human_start: bool = not entry.get("neutral", false) and not entry.get("dormant", false)
 		if human_start and owned.has(id):
 			playable = true
 		if capital != "" and (not bases.has(capital) or bases[capital].get("owner", "") != id):
@@ -247,7 +313,7 @@ static func _inspect_factions(out: Array[Dictionary], factions: Dictionary, base
 	if not playable:
 		var id := ""
 		for candidate: String in factions:
-			if not factions[candidate].get("neutral", false):
+			if not factions[candidate].get("neutral", false) and not factions[candidate].get("dormant", false):
 				id = candidate
 				break
 		_add(out, "faction", id, "試遊の準備　拠点を持つ、遊べる勢力を一つ以上作ってください。")
@@ -291,8 +357,11 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 				_inspect_mask_files(out, id, node_id, scene, node.shot, 0)
 				var ordered := Cuts.upgrade_layer_order(node.shot)
 				for warning in Timing.inspect(ordered, audio_lengths):
-					timing_warnings.append({"route": "event", "severity": "warning", "id": id, "node": node_id, "track": warning.track,
-						"time": warning.time, "message": "%s　%.2f秒　%s" % [scene, warning.time, warning.message]})
+					var tracks: Array = ordered.get("tracks", [])
+					var index: int = warning.track
+					var track_id := String(tracks[index].get("id", "")) if index >= 0 and index < tracks.size() else ""
+					timing_warnings.append({"route": "event", "severity": "warning", "id": id, "node": node_id, "track": index,
+						"track_id": track_id, "time": warning.time, "message": "%s　%.2f秒　%s" % [scene, warning.time, warning.message]})
 			if node.get("kind") == "battle":
 				_inspect_battle_links(out, id, scene, node, bases, nodes)
 				continue
