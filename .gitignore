@@ -33,3 +33,6 @@ _to_delete/
 *.os
 .sconsign.dblite
 __pycache__/
+
+# 配布用 ZIP の作業場所（tools/release/build_release.sh）
+/build/
