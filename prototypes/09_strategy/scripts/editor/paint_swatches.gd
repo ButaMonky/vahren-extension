@@ -64,6 +64,7 @@ func refresh() -> void:
 		slider.bar.queue_redraw()
 		square.text = ("白" if absolute >= 128 else "黒") if mask_edit else "%+d" % relative
 		square.tooltip_text = ("%s：%d" % [slider.prefix, absolute]) if mask_edit else ("%s：%+d〔%d〕" % [caption, relative, absolute])
+		if not mask_edit and i == 0: square.tooltip_text += "\n筆はこの高さを上限（下げるときは下限）として、一筆ごとに少しずつ近づけます。"
 		square.icon = null
 		var tone := absolute / 255.0
 		var fill := StyleBoxFlat.new()

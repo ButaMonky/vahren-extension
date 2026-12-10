@@ -36,6 +36,7 @@ vx::PaintOptions settings(const Dictionary &d, Vector2i size = {}) {
 	p.diameter = number(d, "diameter", p.diameter);
 	p.opacity = number(d, "opacity", p.opacity);
 	p.flow = number(d, "flow", p.flow);
+	p.step_limit = number(d, "step_limit", p.step_limit);
 	p.hardness = number(d, "hardness", p.hardness);
 	p.aspect = number(d, "aspect", p.aspect);
 	p.angle = number(d, "angle", p.angle);

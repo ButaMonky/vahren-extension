@@ -73,6 +73,7 @@ func prepare(ed, weights: PackedFloat32Array, config: Dictionary) -> bool:
 		gray.resize(mask_before.size())
 		for i in gray.size(): gray[i]=roundi(255*mask_before[i])
 		config.target=ed.layer_stack.groups.foreground
+		config.step_limit=0.0  # マスクの濃さは一筆で決めた濃さにする
 		if config.get("tool","brush")=="eraser": config.tool="brush"; config.target=ed.layer_stack.groups.background
 		return engine.begin(layer.size,gray,0,weights,config)
 	if ed.layer_stack.groups.group_id(layer)!="": return false
