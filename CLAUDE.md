@@ -65,6 +65,10 @@
 - BATCH-05：カーブで高さを決める「形を作る」道具で、丘・土手・斜面・棚田を作れる。「形の保存」でカーブと設定を名前付きで保存し、呼び戻せる。
 - BATCH-06 で複数の地図をタブで開き、選んだ範囲を別の地図へ写したり切り取って貼ったりできるようになった。断面では一点や区間を上下に動かし、周囲に広げる半径と幅を調整できる。
 
+## Claude の担当の分け方
+- Claude Code の作業は、モデル別の担当（`.claude/agents/`：architect＝Opus、implementer・reviewer＝Sonnet、lightweight-worker・test-runner・explorer＝Haiku）に分ける。
+- Haiku で済む作業は Haiku から始め、同じ方法で2回失敗したら上へ引き継ぐ。設計・保存形式・戦闘の計算は最初から architect。くわしくは `docs/agents/README.md`。
+
 ## Codex との共同作業
 - Codex（OpenAI）も同じリポジトリで作業する。受け渡しは GitHub（Codex は自分用のコピーで作業することがある）。Codex 向けの説明書は `AGENTS.md`、きまりは `docs/codex/README.md`。
 - Claude が仕様書（`docs/codex/tasks/`）と合格の試験を書いて push し、Codex は指定の `codex/...` ブランチで作業して報告書（`docs/codex/reports/`）を書き、push してプルリクエストを出す。Claude はブランチを取ってきて報告書と差分を読み、試験を回して確認する。
