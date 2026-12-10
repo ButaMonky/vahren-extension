@@ -2087,11 +2087,11 @@ func _place_new_track(track: Dictionary, insert_at := -1) -> int:
 		Layers.shift_from(shot, layer, 1)
 		track.layer = layer
 	else:
-		track.layer = clampi(Layers.max_layer(shot) + 1, Layers.LAYER_MIN, Layers.LAYER_MAX)
+		track.layer = clampi(Layers.max_layer(shot) + 1, Layers.LAYER_MIN, Layers.limit(shot, 1))
 		if Layers.overlaps(shot, track.layer, float(track.start), float(track.end)):
 			# 最後の段まで使っているときは、重ならない一番手前の空き段へ置く。
 			var free := Layers.free_layer(shot, float(track.start), float(track.end))
-			track.layer = free if free > 0 else Layers.LAYER_MAX
+			track.layer = free if free > 0 else Layers.limit(shot, 1)
 	shot.tracks.append(track)
 	Layers.sort(shot)
 	_last_placed = shot.tracks.find(track)
@@ -2270,7 +2270,7 @@ func _move_selected_track(direction: int) -> void:
 	for index in indices:
 		var track: Dictionary = shot.tracks[index]
 		var target := Layers.of(shot, track) + direction
-		if target < Layers.LAYER_MIN or target > Layers.LAYER_MAX:
+		if target < Layers.LAYER_MIN or target > Layers.limit(shot):
 			_show_track_status("これより先の段はありません。")
 			return
 		if Layers.overlaps(shot, target, float(track.start), float(track.end), ids):
@@ -2399,12 +2399,12 @@ func _layer_menu_action(id: int, layer: int) -> void:
 	var last := maxi(1, Layers.max_layer(shot))
 	match id:
 		0: _move_layer(layer, maxi(1, layer - 1))
-		1: _move_layer(layer, mini(Layers.LAYER_MAX, layer + 1))
+		1: _move_layer(layer, mini(Layers.limit(shot), layer + 1))
 		2: _move_layer(layer, 1)
 		3: _move_layer(layer, last)
 		4:
 			if not Layers.can_shift_down(shot, layer):
-				_show_track_status("最後の段（%d）まで使っているので、段を挿入できません。" % Layers.LAYER_MAX)
+				_show_track_status("最後の段（%d）まで使っているので、段を挿入できません。先に一番下の物を上の空いた段へ移してください。" % Layers.limit(shot))
 				return
 			var before := _edit_view()
 			Layers.shift_from(shot, layer, 1)
@@ -2574,7 +2574,7 @@ func _sync_timeline() -> void:
 	var layer := Layers.of(shot, _current()) if selected >= 0 else 0
 	_action_state(_track_up, no_track if selected < 0 else "すでに一番上の段です。" if layer <= Layers.LAYER_MIN else "",
 		"選んだ物を1つ上の段（奥）へ移します（Ctrl+↑）。")
-	_action_state(_track_down, no_track if selected < 0 else "すでに一番下の段です。" if layer >= Layers.LAYER_MAX else "",
+	_action_state(_track_down, no_track if selected < 0 else "すでに一番下の段です。" if layer >= Layers.limit(shot) else "",
 		"選んだ物を1つ下の段（手前）へ移します（Ctrl+↓）。")
 	_sync_split_button()
 	_timeline.sync_rows()

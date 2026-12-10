@@ -70,6 +70,32 @@ func run() -> void:
 	await process_frame
 	check(Cuts.validate(board.shot).is_empty() and board.shot.tracks.map(func(t: Dictionary) -> String: return "%s@%d" % [t.id, int(t.layer)]) == ["a@1", "b@1", "c@3"],
 		"保存して開き直しても段と時間が残る")
+	# 7) 段を持たない古い演出が101本（全部が重なる）でも、全部が見えて、足しても検査を通る（古い形式に本数の制限は無い）
+	var legacy: Array = []
+	for i in 101:
+		legacy.append(band("t%d" % i, null, 0.0, 2.0))
+	board.edit_shot({"duration": 2.0, "tracks": legacy})
+	await process_frame
+	check(Cuts.validate(board.shot).is_empty() and Layers.max_layer(board.shot) == 101 and Layers.row_count(board.shot) >= 101,
+		"段の無い101本は、101段まで全部見える：%s" % Cuts.validate(board.shot))
+	board.add_track("caption")
+	await process_frame
+	check(board.shot.tracks.size() == 102 and Cuts.validate(board.shot).is_empty(), "101本の演出に1本足しても検査を通る：%s" % Cuts.validate(board.shot))
+	# 8) 段1〜100が全部使われていても、足すと重ならない段へ置き、段の挿入は何も変えずに断る
+	var full: Array = []
+	for i in 100:
+		full.append(band("f%d" % i, i + 1, 0.0, 2.0))
+	board.edit_shot({"duration": 2.0, "tracks": full})
+	await process_frame
+	var full_before: Array = board.shot.tracks.duplicate(true)
+	board._layer_menu_action(4, 2)
+	await process_frame
+	check(board.shot.tracks == full_before, "満杯の段の挿入は、段も帯も変えない")
+	board.add_track("caption")
+	await process_frame
+	check(board.shot.tracks.size() == 101 and Cuts.validate(board.shot).is_empty(), "満杯でも足せて、検査を通る：%s" % Cuts.validate(board.shot))
+	board.undo_edit()
+	check(board.shot.tracks == full_before, "取り消すと満杯の状態に戻る")
 	print("演出の段の端と不正な値　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))
 
