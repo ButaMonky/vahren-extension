@@ -1,0 +1,139 @@
+{
+	"format": "vahren-texture",
+	"version": 1,
+	"name": "衝撃波の輪",
+	"note": "作者が見せた AE の「かんたんな衝撃波テクスチャのつくり方」と同じ手順。輪：帯→ゆがみ→方向ブラー→極座標。マスク：ノイズ→放射ブラー→ぼかし→レベル補正。ルミナンスキーマットで合わせ、レベル補正で明るくして着色する。",
+	"size": [
+		512,
+		512
+	],
+	"filters": [
+		{
+			"type": "fill",
+			"properties": {
+				"color": "#ffffffff"
+			}
+		},
+		{
+			"type": "linear_wipe",
+			"properties": {
+				"completion": 56,
+				"angle": 0,
+				"feather": 2
+			}
+		},
+		{
+			"type": "linear_wipe",
+			"properties": {
+				"completion": 38,
+				"angle": 180,
+				"feather": 2
+			}
+		},
+		{
+			"type": "turbulent_displace",
+			"properties": {
+				"amount": 26,
+				"size": 5,
+				"complexity": 4,
+				"seed": 2
+			}
+		},
+		{
+			"type": "wave_warp",
+			"properties": {
+				"wave": "semicircle",
+				"height": 16,
+				"width": 9,
+				"angle": 90
+			}
+		},
+		{
+			"type": "wave_warp",
+			"properties": {
+				"wave": "noise",
+				"height": 34,
+				"width": 7,
+				"angle": 90,
+				"seed": 4
+			}
+		},
+		{
+			"type": "directional_blur",
+			"properties": {
+				"angle": 0,
+				"length": 70
+			}
+		},
+		{
+			"type": "polar",
+			"properties": {
+				"mode": "rect_to_polar"
+			}
+		},
+		{
+			"type": "matte",
+			"properties": {
+				"mode": "luma",
+				"filters": [
+					{
+						"type": "noise",
+						"properties": {
+							"size": 18,
+							"contrast": 380,
+							"brightness": -60,
+							"complexity": 5,
+							"seed": 3
+						}
+					},
+					{
+						"type": "radial_blur",
+						"properties": {
+							"amount": 85,
+							"fading": true
+						}
+					},
+					{
+						"type": "blur",
+						"properties": {
+							"range": 3
+						}
+					},
+					{
+						"type": "levels",
+						"properties": {
+							"input_black": 5,
+							"input_white": 90
+						}
+					}
+				]
+			}
+		},
+		{
+			"type": "levels",
+			"properties": {
+				"input_black": 0,
+				"input_white": 140,
+				"gamma": 1.2,
+				"alpha": true
+			}
+		},
+		{
+			"type": "colorize",
+			"properties": {
+				"dark": "#000000ff",
+				"mid": "#b8730fff",
+				"bright": "#fff3c2ff",
+				"use_alpha": true
+			}
+		},
+		{
+			"type": "glow",
+			"properties": {
+				"strength": 50,
+				"range": 10,
+				"threshold": 45
+			}
+		}
+	]
+}

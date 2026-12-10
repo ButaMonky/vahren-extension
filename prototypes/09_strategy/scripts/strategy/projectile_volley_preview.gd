@@ -26,6 +26,7 @@ var _allowed_shots: int
 var _starts_cast := false
 var _has_fan := false
 var _moves := false
+var _movement_terrain: String
 var _interrupt_release := -1
 var _battle: Object
 var _casters := PackedByteArray([1])
@@ -34,7 +35,7 @@ var _settled := false
 
 
 # 発動開始を0刻みにそろえ、指定の変化を一度だけ起こす。
-func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int, followups := {}, hit_case := false, force_range_end := false) -> void:
+func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int, followups := {}, hit_case := false, force_range_end := false, movement_terrain := "flat") -> void:
 	_skill = skill.duplicate(true)
 	_followups = Skill.expand_mixed_followups(followups.duplicate(true))
 	var ground_duration := float(skill.get("duration", 0.0)) if skill.kind == "ground_field" else 0.0
@@ -46,7 +47,8 @@ func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int
 		_skill.projectile_volley = {"windup": 0.0, "shot_count": 1, "shot_interval": 0.1, "recovery": 0.1}
 	var volley: Dictionary = _skill.projectile_volley
 	_has_fan = Skill.volley_has_spread(volley)
-	_moves = float(volley.get("move_percent", 0.0)) > 0.0
+	_moves = Skill.volley_can_move(volley)
+	_movement_terrain = movement_terrain
 	_starts_cast = allowed_shots > 0 or (_moves and change_at > 0)
 	if (_has_fan or _moves) and change_at >= 0 and allowed_shots < int(volley.shot_count):
 		_interrupt_release = ceili((float(volley.windup) + float(volley.shot_interval) * allowed_shots) * 30.0 - 1e-7)
@@ -83,8 +85,17 @@ func _new_battle() -> Object:
 	costs.resize(heights.size())
 	walk.fill(1)
 	costs.fill(10)
-	battle.set_map(board.x, board.y, heights, walk, costs, heights)
-	battle.set_rules({"tick_rate": 30, "time_limit_sec": 1800})
+	if _movement_terrain != "flat":
+		# 照準の手前に、移動と踏み込みが横切る低い段差または高い崖を置く。
+		var lip := floori(origin.x) + 1
+		var rise := 2 if _movement_terrain == "slope" else 24
+		for y in board.y:
+			for x in range(lip, board.x):
+				heights[y * board.x + x] = rise
+	var terrain_effects := PackedInt32Array()
+	terrain_effects.resize(heights.size())
+	battle.set_map(board.x, board.y, heights, walk, costs, terrain_effects)
+	battle.set_rules({"tick_rate": 30, "time_limit_sec": 1800, "max_step": 6})
 	var caster_def := Skill.apply({
 		"hp": 100, "atk": 10, "radius": 0.25, "speed": 3.0 if _moves else 0.0, "cooldown": 0.0}, _skill)
 	# 実戦はハザードより先に発射を判定する。変化の刻み以降の弾を用意しないことで、

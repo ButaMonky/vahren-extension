@@ -1,0 +1,159 @@
+{
+	"format": "vahren-texture",
+	"version": 1,
+	"name": "丸と点がはじける",
+	"note": "輪が広がって消え、まわりの点が外へ飛ぶ。真ん中の丸がぽんと出る（時間 0〜1 秒）。",
+	"size": [
+		640,
+		360
+	],
+	"filters": [
+		{
+			"type": "fill",
+			"properties": {
+				"color": "#3d4148ff"
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "ring",
+				"color": "#25c7ffff"
+			},
+			"keys": {
+				"size": [
+					[
+						0.0,
+						10,
+						"out"
+					],
+					[
+						0.8,
+						150,
+						"linear"
+					]
+				],
+				"thickness": [
+					[
+						0.0,
+						12,
+						"linear"
+					],
+					[
+						0.8,
+						0,
+						"linear"
+					]
+				]
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "circle",
+				"size": 10,
+				"color": "#25c7ffff",
+				"copies": 8,
+				"copy_rotation": 45,
+				"center_y": 50
+			},
+			"keys": {
+				"center_y": [
+					[
+						0.0,
+						50,
+						"out"
+					],
+					[
+						0.7,
+						10,
+						"linear"
+					]
+				],
+				"size": [
+					[
+						0.0,
+						0,
+						"linear"
+					],
+					[
+						0.2,
+						12,
+						"linear"
+					],
+					[
+						0.7,
+						0,
+						"linear"
+					]
+				]
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "circle",
+				"color": "#1aa3ffff"
+			},
+			"keys": {
+				"size": [
+					[
+						0.0,
+						0,
+						"out"
+					],
+					[
+						0.35,
+						48,
+						"inout"
+					],
+					[
+						0.5,
+						40,
+						"linear"
+					]
+				]
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "line",
+				"line_width": 5,
+				"color": "#ffb020ff",
+				"center_x": 50,
+				"center_y": 50,
+				"rotation": 0,
+				"copies": 6,
+				"copy_rotation": 60,
+				"stroke": true
+			},
+			"keys": {
+				"size": [
+					[
+						0.0,
+						0,
+						"out"
+					],
+					[
+						0.5,
+						120,
+						"linear"
+					]
+				],
+				"trim_start": [
+					[
+						0.25,
+						0,
+						"in"
+					],
+					[
+						0.6,
+						100,
+						"linear"
+					]
+				]
+			}
+		}
+	]
+}

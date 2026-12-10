@@ -6,6 +6,7 @@ const CombatSkill := preload("res://scripts/combat_skill.gd")
 
 # 通常戦闘と試験戦闘で、人材の戦闘設定を同じ方法で部隊に渡す。
 static func apply_person(squad: Dictionary, person: Dictionary, skills: Dictionary, equipment: Dictionary, catalog: Dictionary) -> void:
+	squad["leader_level"] = int(person.get("level", 1))
 	if not String(person.get("leader_motion", "")).is_empty():
 		squad["leader_motion"] = person["leader_motion"]
 	var skill: Variant = skills.get(person.get("battle_skill", ""))

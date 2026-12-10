@@ -13,6 +13,7 @@
 #include <functional>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -126,6 +127,7 @@ constexpr int PIERCING_SHOT_MAX_HITS = 32;
 struct PiercingDef {
 	float speed = 0, distance = 0;
 	int max_hits = 3;
+	double rehit_distance = 0;
 };
 
 struct PiercingShot {
@@ -135,6 +137,7 @@ struct PiercingShot {
 	int hit_count = 0;
 	std::array<int, PIERCING_SHOT_MAX_HITS> hit_ids{};
 	int cast_profile = -1;
+	std::unique_ptr<std::array<double, PIERCING_SHOT_MAX_HITS>> hit_distances;
 
 	Vec2 position() const { return origin + direction * (float)traveled; }
 };
@@ -192,6 +195,8 @@ struct ProjectileVolleyDef {
 	bool fan_random = false;
 	float move_percent = 0;
 	float launch_step = 0;
+	// -1 は従来の発技中の移動率を使う。明示した 0 は停止。
+	float windup_move_percent = -1, recovery_move_percent = -1;
 };
 
 // 戦闘画面が発射の刻みを拾うための知らせ。弾の衝突や移動には使わない。
@@ -216,6 +221,14 @@ struct AreaBurstDef {
 	double windup = 0;
 	int pulse_count = 1;
 	double pulse_interval = 0;
+	float arc_height = 0;
+	bool arc_drop = false;
+};
+
+struct ArcShot {
+	int source, type, start_tick, impact_tick;
+	Vec2 origin, landing;
+	int start_height, end_height;
 };
 
 struct GroundFieldDef {
@@ -223,6 +236,9 @@ struct GroundFieldDef {
 	double duration = 0, interval = 0;
 	float atk_factor = 1;
 	int next_profile = -1;
+	float orbit_radius = 0;
+	double orbit_period = 0;
+	bool is_orbiting() const { return orbit_radius > 0; }
 };
 
 struct GroundFieldOption {
@@ -599,9 +615,14 @@ public:
 	const std::vector<ChainShot> &chain_shots() const { return chains; }
 	const std::vector<ProjectileLaunch> &projectile_launches() const { return launches; }
 	int area_burst_count() const { return pending_area_bursts; }
+	const std::vector<ArcShot> &arc_shots() const { return arcs; }
+	const AreaBurstDef &arc_definition(const ArcShot &shot) const { return types[shot.type].area_burst; }
 	int summon_cast_count() const { return pending_summons; }
 	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
 	const std::vector<GroundField> &ground_fields() const { return fields; }
+	bool ground_field_visible(const GroundField &field) const {
+		return field.start_tick <= tick && (!field.def.is_orbiting() || (units[field.source].alive && in_map(field.center)));
+	}
 	// 台本で変更した後の絶対期限。従来の初期ルールは変えない。
 	int deadline_override = -1;
 	int deadline_ticks() const { return deadline_override < 0 ? rules.time_limit_ticks : deadline_override; }
@@ -657,6 +678,7 @@ private:
 	int pending_summons = 0;
 	std::vector<AreaImpact> impacts;
 	std::vector<GroundField> fields;
+	std::vector<ArcShot> arcs;
 
 	// 空間グリッド（1マス = 1区画）
 	std::vector<int> head, next;
@@ -735,7 +757,9 @@ private:
 	double straight_projectile_limit(Vec2 origin, Vec2 direction, double distance) const;
 	void straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
 			double end, double half_width, float max_radius, const PiercingShot *shot,
-			std::vector<std::pair<double, int>> &contacts) const;
+			std::vector<std::pair<double, int>> &contacts, bool sorted = true) const;
+	void resolve_piercing_rehits(PiercingShot &shot, Unit &source, const PiercingDef &def, double end,
+			float max_radius, std::vector<std::pair<double, int>> &contacts);
 	double ricochet_obstacle(const RicochetShot &shot, double limit) const;
 	int first_ricochet_target(const RicochetShot &shot, double travel, double obstacle, float max_radius) const;
 	void advance_ricochet_shots();
@@ -745,6 +769,8 @@ private:
 	void advance_projectile_volley(Unit &source, const UnitType &type);
 	void finish_projectile_volley(Unit &source, const UnitType &type);
 	void advance_area_bursts();
+	void advance_arc_shots();
+	void resolve_area_impact(Unit &source, int profile, Vec2 center, float radius);
 	void advance_ground_fields();
 	void resolve_ally_heals(const SkillCastGate &casts);
 	void resolve_summon_waves();
