@@ -128,6 +128,8 @@ var _track_picker: OptionButton
 var _track_up: Button
 var _track_down: Button
 var _track_split: Button
+var _trim_start: Button   # #1221：選んだ帯の開始を再生位置へ
+var _trim_end: Button     # #1221：選んだ帯の終了を再生位置へ
 var _motion_edit_button: Button
 var frame_library_root := FrameClip.Library.ROOT
 var _track_status: Label
@@ -1153,6 +1155,12 @@ func _ready() -> void:
 	_track_split.name = &"StoryTrackSplit"
 	_track_split.disabled = true
 	_track_split.tooltip_text = "選んだ帯を再生位置で前後に分けます。左右にそれぞれ0.01秒以上残る位置で使えます。"
+	_trim_start = _button(views, "開始をここに", _trim_current_track.bind(true))
+	_trim_start.name = &"StoryTrimStart"
+	_trim_end = _button(views, "終了をここに", _trim_current_track.bind(false))
+	_trim_end.name = &"StoryTrimEnd"
+	for trim in [_trim_start, _trim_end]:
+		trim.disabled = true
 	_build_preview_controls(views)
 	_build_key_controls(views, bottom)
 	_make_marker_controls(views)
@@ -2160,6 +2168,40 @@ func _split_current_track() -> void:
 	_changed("トラックを分割", before)
 
 
+# #1221：選んだ字幕の帯の、再生位置より前（または後）を一度で取り除く。残す帯のID・キーの見た目は保つ。
+func _trim_current_track(keep_after: bool) -> void:
+	var track := _current()
+	if track.is_empty() or (_trim_start.disabled if keep_after else _trim_end.disabled):
+		return
+	var result := Cuts.split_track(shot, selected, time, _id(String(track.kind)))
+	var problem: String = result.problem
+	if not problem.is_empty():
+		_show_track_status(problem)
+		return
+	var pieces: Array = result.shot.tracks
+	var kept: Dictionary = pieces[selected + 1] if keep_after else pieces[selected]
+	kept.id = track.id
+	if not track.has("split_group"):
+		kept.erase("split_group")
+	var tracks: Array = shot.tracks.duplicate()
+	tracks[selected] = kept
+	var output := shot.duplicate()
+	output.tracks = tracks
+	problem = Cuts.validate(output)
+	if problem.is_empty():
+		problem = Composition.replacement_problem(output, _project, _origin)
+	if not problem.is_empty():
+		_show_track_status(problem)
+		return
+	var before := _edit_view()
+	pause()
+	shot.tracks = tracks
+	selected_key = -1
+	_show_track_status("")
+	_rebuild()
+	_changed("帯の開始を再生位置へ" if keep_after else "帯の終了を再生位置へ", before)
+
+
 # シーク中はボタンの有効状態だけを更新し、編集欄を作り直さない。
 func _sync_split_button() -> void:
 	var track := _current()
@@ -2171,6 +2213,15 @@ func _sync_split_button() -> void:
 	elif time < float(track.start) + TRACK_MIN_LENGTH - 0.000001 or time > float(track.end) - TRACK_MIN_LENGTH + 0.000001:
 		reason = "再生位置を帯の中に置き、左右に0.01秒以上残してください。"
 	_action_state(_track_split, reason, "選んだ帯を再生位置で前後に分けます。")
+	var trim_reason := reason
+	if trim_reason.is_empty() and track.get("locked", false):
+		trim_reason = "鍵をかけた帯は切り詰められません。"
+	elif trim_reason.is_empty() and track.kind != "caption":
+		trim_reason = "今は字幕の帯だけ切り詰められます（音や入れ子の演出は読み出し位置の確認が済んでから）。"
+	if trim_reason.begins_with("先に分割"):
+		trim_reason = "先に切り詰める帯を選んでください。"
+	_action_state(_trim_start, trim_reason, "選んだ帯の、再生位置より前を取り除きます（開始を再生位置にします）。")
+	_action_state(_trim_end, trim_reason, "選んだ帯の、再生位置より後を取り除きます（終了を再生位置にします）。")
 
 
 func _show_track_status(reason: String) -> void:
