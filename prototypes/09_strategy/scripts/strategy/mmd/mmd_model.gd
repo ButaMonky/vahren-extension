@@ -28,6 +28,9 @@ var shading := "mmd"
 var edges := true
 # 物理（髪・スカートの揺れ）。enable_physics() で入れる。無ければ揺れない。
 var physics: RefCounted
+var _motion: RefCounted  # VMD の補間の C++ 版
+var _motion_source: RefCounted
+var _motion_morph_names: Array = []
 var _morph_weights := {}
 var _materials := {}  # 材質の番号 → StandardMaterial3D（面の無い材質は入らない）
 var _base_colors := {}
@@ -112,12 +115,20 @@ func reset_physics(settle := 1.0) -> void:
 # dt：前の呼び出しからの秒（物理をすすめる。再生なら 1/30 など、飛んだときは 0 にして reset_physics を呼ぶ）。
 func apply_vmd(vmd: RefCounted, frame: float, dt := 0.0) -> void:
 	solver.clear_pose()
-	for bone_name: String in vmd.bones:
-		var value: Variant = vmd.sample_bone(bone_name, frame)
-		if value != null:
-			solver.set_bone_by_name(bone_name, value[0], value[1])
-	for morph_name: String in vmd.morphs:
-		_morph_weights[morph_name] = vmd.sample_morph(morph_name, frame)
+	var motion := _native_motion(vmd)
+	if motion != null and motion.apply_to(solver.native, frame):
+		# C++ 版で補間して、骨の計算（C++ 版）へそのまま渡す。
+		var weights: PackedFloat32Array = motion.sample_morphs(frame)
+		var names: Array = _motion_morph_names
+		for i in names.size():
+			_morph_weights[names[i]] = weights[i]
+	else:
+		for bone_name: String in vmd.bones:
+			var value: Variant = vmd.sample_bone(bone_name, frame)
+			if value != null:
+				solver.set_bone_by_name(bone_name, value[0], value[1])
+		for morph_name: String in vmd.morphs:
+			_morph_weights[morph_name] = vmd.sample_morph(morph_name, frame)
 	var ik: Dictionary = vmd.sample_ik(frame).ik
 	solver.ik_enabled.clear()
 	for ik_name: String in ik:
@@ -126,6 +137,26 @@ func apply_vmd(vmd: RefCounted, frame: float, dt := 0.0) -> void:
 			solver.ik_enabled[index] = ik[ik_name]
 	_apply_morphs()
 	update_pose(dt)
+
+
+# VMD の補間の C++ 版（MmdMotionNative）。骨の計算が C++ 版のときだけ使う。同じ VMD なら作り直さない。
+func _native_motion(vmd: RefCounted) -> RefCounted:
+	if solver.native == null or not ClassDB.class_exists("MmdMotionNative"):
+		return null
+	if _motion_source != vmd:
+		_motion_source = vmd
+		_motion = ClassDB.instantiate("MmdMotionNative")
+		var tracks := []
+		var index := PackedInt32Array()
+		for bone_name: String in vmd.bones:
+			tracks.append(vmd.bones[bone_name])
+			index.append(solver.find_bone(bone_name))
+		_motion_morph_names = vmd.morphs.keys()
+		var morph_tracks := []
+		for morph_name: String in _motion_morph_names:
+			morph_tracks.append(vmd.morphs[morph_name])
+		_motion.setup(tracks, index, morph_tracks)
+	return _motion
 
 
 # VPD（ポーズのファイル）を読んで当てる。見つからなかった骨・表情の名前を返す。
