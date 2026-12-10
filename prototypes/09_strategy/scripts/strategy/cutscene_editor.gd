@@ -2073,7 +2073,7 @@ var _last_placed := -1
 
 # 新しい帯を段に置く。右クリックの「物の追加」なら、その段と時間に置く。
 # それ以外は、使っている段の一番下（＝一番手前）に新しい段を作って置く。
-# insert_at（旧：配列の位置）は「その帯の段に新しい段を差し込む」意味にする。
+# insert_at（配列の位置）は「その帯の段に新しい段を差し込む」意味にする。
 func _place_new_track(track: Dictionary, insert_at := -1) -> int:
 	Layers.normalize(shot)
 	if not _pending_place.is_empty():
@@ -2081,14 +2081,17 @@ func _place_new_track(track: Dictionary, insert_at := -1) -> int:
 		track.start = float(_pending_place.start)
 		track.end = float(_pending_place.end)
 		_pending_place = {}
-	elif insert_at >= 0 and insert_at < shot.tracks.size():
+	elif insert_at >= 0 and insert_at < shot.tracks.size() \
+			and Layers.can_shift_down(shot, Layers.of(shot, shot.tracks[insert_at])):
 		var layer := Layers.of(shot, shot.tracks[insert_at])
 		Layers.shift_from(shot, layer, 1)
 		track.layer = layer
 	else:
 		track.layer = clampi(Layers.max_layer(shot) + 1, Layers.LAYER_MIN, Layers.LAYER_MAX)
 		if Layers.overlaps(shot, track.layer, float(track.start), float(track.end)):
-			track.layer = Layers.LAYER_MAX
+			# 最後の段まで使っているときは、重ならない一番手前の空き段へ置く。
+			var free := Layers.free_layer(shot, float(track.start), float(track.end))
+			track.layer = free if free > 0 else Layers.LAYER_MAX
 	shot.tracks.append(track)
 	Layers.sort(shot)
 	_last_placed = shot.tracks.find(track)
@@ -2294,7 +2297,7 @@ func _move_selected_track(direction: int) -> void:
 
 
 func _move_bands_to(slot: int) -> void:
-	# 旧：帯の並べ替え。段の方式では「その段の位置へ、選んだ帯の段ごと移す」。
+	# 帯のドラッグ移動。段の方式では「その段の位置へ、選んだ帯の段ごと移す」（_move_layer へ回す）。
 	var current := _current()
 	if current.is_empty() or current.get("locked", false):
 		return
@@ -2400,6 +2403,9 @@ func _layer_menu_action(id: int, layer: int) -> void:
 		2: _move_layer(layer, 1)
 		3: _move_layer(layer, last)
 		4:
+			if not Layers.can_shift_down(shot, layer):
+				_show_track_status("最後の段（%d）まで使っているので、段を挿入できません。" % Layers.LAYER_MAX)
+				return
 			var before := _edit_view()
 			Layers.shift_from(shot, layer, 1)
 			Layers.sort(shot)

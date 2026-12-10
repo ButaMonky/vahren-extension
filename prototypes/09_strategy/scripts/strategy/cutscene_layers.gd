@@ -17,6 +17,12 @@ static func layered(shot: Dictionary) -> bool:
 	return shot.get("tracks", []).any(func(t: Variant) -> bool: return t is Dictionary and t.has("layer"))
 
 
+# 段の値が 1〜LAYER_MAX の整数か（JSON は数値を小数で返すので 2.0 も許す）。
+static func valid_value(value: Variant) -> bool:
+	return (value is int or (value is float and is_equal_approx(value, roundf(value)))) \
+			and int(value) >= LAYER_MIN and int(value) <= LAYER_MAX
+
+
 static func of(shot: Dictionary, track: Dictionary) -> int:
 	if track.has("layer"):
 		return int(track.layer)
@@ -32,7 +38,8 @@ static func normalize(shot: Dictionary) -> bool:
 		return false
 	var tracks: Array = shot.tracks
 	var changed := false
-	var missing := tracks.any(func(t: Variant) -> bool: return t is Dictionary and not t.has("layer"))
+	# 段が無い帯と、段の値が不正な帯（手書き JSON の 0・負・文字・上限超え）は、段を振り直す。
+	var missing := tracks.any(func(t: Variant) -> bool: return t is Dictionary and not valid_value(t.get("layer")))
 	if missing and not layered(shot):
 		for index in tracks.size():
 			tracks[index].layer = index + 1
@@ -41,9 +48,10 @@ static func normalize(shot: Dictionary) -> bool:
 		# 段のある演出に、段の無い帯が混じったとき（手で書いた JSON など）は、一番下の段へ1本ずつ足す。
 		var next := 0
 		for track: Dictionary in tracks:
-			next = maxi(next, layer_of(track))
+			if valid_value(track.get("layer")):
+				next = maxi(next, layer_of(track))
 		for track: Dictionary in tracks:
-			if not track.has("layer"):
+			if not valid_value(track.get("layer")):
 				next = mini(next + 1, LAYER_MAX)
 				track.layer = next
 		changed = true
@@ -121,8 +129,7 @@ static func problem(shot: Dictionary) -> String:
 		if not track.has("layer"):
 			continue  # 段の無い帯は配列の順のまま描く（エディターで開くと一番下の段に置き直す）
 		var value: Variant = track.get("layer")
-		if not (value is int or (value is float and is_equal_approx(value, roundf(value)))) \
-				or int(value) < LAYER_MIN or int(value) > LAYER_MAX:
+		if not valid_value(value):
 			return "帯「%s」の段は %d〜%d の整数で指定してください。" % [track.get("id", ""), LAYER_MIN, LAYER_MAX]
 		var layer := int(value)
 		if layer < previous:
@@ -135,6 +142,22 @@ static func problem(shot: Dictionary) -> String:
 		list.append([float(track.get("start", 0.0)), float(track.get("end", 0.0)), track.get("id", "")])
 		spans[layer] = list
 	return ""
+
+
+# 段 from 以降を1段ずつ後ろへずらしても、最後の段（LAYER_MAX）を超えないか。
+static func can_shift_down(shot: Dictionary, from: int) -> bool:
+	for track: Dictionary in shot.get("tracks", []):
+		if of(shot, track) >= from and of(shot, track) >= LAYER_MAX:
+			return false
+	return true
+
+
+# 重ならずに置ける、一番手前（番号の大きい）の空き段。無ければ 0。
+static func free_layer(shot: Dictionary, start: float, end: float) -> int:
+	for layer in range(LAYER_MAX, LAYER_MIN - 1, -1):
+		if not overlaps(shot, layer, start, end):
+			return layer
+	return 0
 
 
 # 段 from 以降を amount だけずらす（段の挿入・削除用）。
