@@ -91,6 +91,7 @@ const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FrameClip := preload("cutscene_frame_clip.gd")
 const FRAME_CLIP := "frame_clip"
 const Message := preload("cutscene_message.gd")
+const Layers := preload("cutscene_layers.gd")
 const KINDS := {
 	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕", Message.KIND: "メッセージ窓",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
@@ -272,6 +273,9 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 	var marker_problem := _marker_problem(shot.get("markers", []), float(shot.duration))
 	if not marker_problem.is_empty():
 		return marker_problem
+	var layer_problem := Layers.problem(shot)
+	if not layer_problem.is_empty():
+		return layer_problem
 	count[0] += shot.tracks.size()
 	if depth > 0 and count[0] > COMPOSITION_MAX_TRACKS:
 		return "入れ子を含めたトラックは%d本までです。" % COMPOSITION_MAX_TRACKS

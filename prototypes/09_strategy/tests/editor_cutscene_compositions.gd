@@ -95,7 +95,7 @@ func _author(source: String) -> bool:
 		editor.queue_free()
 		return false
 	var wide := {"event": "large", "node": "wide"}
-	shot.tracks.append({"id":"limit", "kind":"composition", "start":0.0, "end":1.0, "shot_ref":wide})
+	shot.tracks.append({"id":"limit", "kind":"composition", "start":0.0, "end":1.0, "layer": 99, "shot_ref":wide})
 	_check(workbench._check_composition(wide).contains("512"), "帯を足す前に参照を含む全体の上限を知らせる")
 	shot.tracks.pop_back()
 	var offset := workbench.find_child("StoryCompositionSourceIn", true, false) as SpinBox

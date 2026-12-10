@@ -1,0 +1,154 @@
+# 演出の「段（レイヤー）」の決まり。AviUtl（拡張編集）と同じく、1つの段に物を時間をずらして何個でも置ける。
+# 帯の配列は段の番号順に並べ、配列の後ろ（＝下の段）ほど手前に描く。
+extends RefCounted
+
+const LAYER_MIN := 1
+const LAYER_MAX := 100
+const SPARE_ROWS := 3  # タイムラインで、使っている段の下に空けて見せる段の数
+const MIN_ROWS := 6
+
+
+static func layer_of(track: Dictionary) -> int:
+	return int(track.get("layer", 0))
+
+
+# 段を持たない古い演出は、開いただけでは書き換えない。そのあいだは「1本ずつ別の段」とみなす。
+static func layered(shot: Dictionary) -> bool:
+	return shot.get("tracks", []).any(func(t: Variant) -> bool: return t is Dictionary and t.has("layer"))
+
+
+static func of(shot: Dictionary, track: Dictionary) -> int:
+	if track.has("layer"):
+		return int(track.layer)
+	if layered(shot):
+		return 0
+	return shot.get("tracks", []).find(track) + 1
+
+
+# 段を持たない古い帯は、1本ずつ別の段に置く（今までの並び＝重なり順を保つ）。
+# そのあと段の番号順に並べ替える。並びが変わったら true。
+static func normalize(shot: Dictionary) -> bool:
+	if not shot.get("tracks") is Array:
+		return false
+	var tracks: Array = shot.tracks
+	var changed := false
+	var missing := tracks.any(func(t: Variant) -> bool: return t is Dictionary and not t.has("layer"))
+	if missing and not layered(shot):
+		for index in tracks.size():
+			tracks[index].layer = index + 1
+		changed = true
+	elif missing:
+		# 段のある演出に、段の無い帯が混じったとき（手で書いた JSON など）は、一番下の段へ1本ずつ足す。
+		var next := 0
+		for track: Dictionary in tracks:
+			next = maxi(next, layer_of(track))
+		for track: Dictionary in tracks:
+			if not track.has("layer"):
+				next = mini(next + 1, LAYER_MAX)
+				track.layer = next
+		changed = true
+	return sort(shot) or changed
+
+
+# 段の番号で安定に並べ替える（同じ段の中は今の順を保つ）。
+static func sort(shot: Dictionary) -> bool:
+	var tracks: Array = shot.get("tracks", [])
+	var keyed := []
+	for index in tracks.size():
+		keyed.append([layer_of(tracks[index]), index, tracks[index]])
+	keyed.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] if a[0] != b[0] else a[1] < b[1])
+	var changed := false
+	for index in keyed.size():
+		if keyed[index][1] != index:
+			changed = true
+		tracks[index] = keyed[index][2]
+	return changed
+
+
+static func max_layer(shot: Dictionary) -> int:
+	var result := 0
+	for track: Dictionary in shot.get("tracks", []):
+		result = maxi(result, of(shot, track))
+	return result
+
+
+static func row_count(shot: Dictionary) -> int:
+	return clampi(maxi(MIN_ROWS, max_layer(shot) + SPARE_ROWS), 1, LAYER_MAX)
+
+
+# 指定の段・時間に、ほかの帯（exclude の id を除く）が重なるか。
+static func overlaps(shot: Dictionary, layer: int, start: float, end: float, exclude := []) -> bool:
+	for track: Dictionary in shot.get("tracks", []):
+		if of(shot, track) != layer or String(track.get("id", "")) in exclude:
+			continue
+		if float(track.start) < end - 0.000001 and start < float(track.end) - 0.000001:
+			return true
+	return false
+
+
+# その時刻を含む帯の番号。無ければ -1。
+static func track_at(shot: Dictionary, layer: int, at: float) -> int:
+	var tracks: Array = shot.get("tracks", [])
+	for index in tracks.size():
+		var track: Dictionary = tracks[index]
+		if of(shot, track) == layer and at >= float(track.start) and at <= float(track.end):
+			return index
+	return -1
+
+
+# その時刻から置ける区間（次の帯の始まりまで）を返す。置けなければ空。
+static func free_span(shot: Dictionary, layer: int, at: float, length: float) -> PackedFloat64Array:
+	var limit := float(shot.get("duration", 0.0))
+	if track_at(shot, layer, at) >= 0 or at >= limit:
+		return PackedFloat64Array()
+	var end := minf(limit, at + length)
+	for track: Dictionary in shot.get("tracks", []):
+		if of(shot, track) == layer and float(track.start) > at:
+			end = minf(end, float(track.start))
+	return PackedFloat64Array([at, end]) if end - at > 0.0 else PackedFloat64Array()
+
+
+# 段の中身の確かめ。段は 1〜LAYER_MAX、同じ段の帯は時間が重ならず、配列は段の番号順。
+static func problem(shot: Dictionary) -> String:
+	var tracks: Array = shot.get("tracks", [])
+	if not tracks.any(func(t: Variant) -> bool: return t is Dictionary and t.has("layer")):
+		return ""
+	var previous := 0
+	var spans := {}
+	for track: Variant in tracks:
+		if not track is Dictionary:
+			continue
+		if not track.has("layer"):
+			continue  # 段の無い帯は配列の順のまま描く（エディターで開くと一番下の段に置き直す）
+		var value: Variant = track.get("layer")
+		if not (value is int or (value is float and is_equal_approx(value, roundf(value)))) \
+				or int(value) < LAYER_MIN or int(value) > LAYER_MAX:
+			return "帯「%s」の段は %d〜%d の整数で指定してください。" % [track.get("id", ""), LAYER_MIN, LAYER_MAX]
+		var layer := int(value)
+		if layer < previous:
+			return "帯は段の番号の順に並べてください。"
+		previous = layer
+		for span: Array in spans.get(layer, []):
+			if float(track.get("start", 0.0)) < span[1] - 0.000001 and span[0] < float(track.get("end", 0.0)) - 0.000001:
+				return "段%dで帯「%s」と「%s」の時間が重なっています。" % [layer, span[2], track.get("id", "")]
+		var list: Array = spans.get(layer, [])
+		list.append([float(track.get("start", 0.0)), float(track.get("end", 0.0)), track.get("id", "")])
+		spans[layer] = list
+	return ""
+
+
+# 段 from 以降を amount だけずらす（段の挿入・削除用）。
+static func shift_from(shot: Dictionary, from: int, amount: int) -> void:
+	for track: Dictionary in shot.get("tracks", []):
+		if of(shot, track) >= from:
+			track.layer = clampi(of(shot, track) + amount, LAYER_MIN, LAYER_MAX)
+
+
+# 2つの段の中身を入れ替える。
+static func swap(shot: Dictionary, a: int, b: int) -> void:
+	for track: Dictionary in shot.get("tracks", []):
+		if of(shot, track) == a:
+			track.layer = b
+		elif of(shot, track) == b:
+			track.layer = a
+	sort(shot)
