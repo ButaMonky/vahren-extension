@@ -2539,6 +2539,8 @@ func _update_status() -> void:
 	if _height_ui.surface_preview.active(self):
 		_height_ui.surface_preview.refresh(self)
 		s += "　｜　崖の面 %d か所" % _height_ui.surface_preview.count
+	# 前の上の帯の右にあった地図の大きさは、どのモードでも下の帯に出す（#755、作者の決定）。
+	s += "　｜　地図 %d×%d マス" % [map.width, map.height]
 	s += "　｜　描き直し %.1f ms" % view.patch_ms
 	var ts: String = tools[tool_i].status_text()
 	if ts != "":
@@ -3259,7 +3261,7 @@ func set_mode(id: String, requested_tool := -1) -> void:
 		return
 	var definition: Dictionary = EditorModes.MODES[index]
 	mode = id
-	_top_bar.get_parent().visible = mode not in ["height", "terrain", "object", "motion_maker"]
+	_top_bar.get_parent().visible = mode not in ["height", "terrain", "object", "motion_maker"] + _height_ui.MAP_MENU_MODES
 	_map_tabs.visible = mode != "motion_maker"
 	_status.get_parent().visible = mode != "motion_maker"
 	_top_bar.get_node("TerrainFileMenu").visible = mode=="terrain"
