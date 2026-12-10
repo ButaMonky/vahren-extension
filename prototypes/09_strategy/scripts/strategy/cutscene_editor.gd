@@ -384,6 +384,13 @@ class Timeline extends Control:
 		_zoom = 1.0
 
 
+	# 横の表示だけを場面全体に戻す。再生位置・選択・開いた行・縦の位置は変えない。
+	func fit_view() -> void:
+		_view_start = 0.0
+		_zoom = 1.0
+		queue_redraw()
+
+
 	func _step() -> float:
 		return RulerScale.interval(_timeline_width() / _visible_duration())
 
@@ -1139,6 +1146,10 @@ func _ready() -> void:
 	_build_preview_controls(views)
 	_build_key_controls(views, bottom)
 	_make_marker_controls(views)
+	# #1206：拡大したあと、横の表示だけを場面全体（0秒〜最後）に戻す。
+	var fit := _button(views, "全体", func() -> void: _timeline.fit_view())
+	fit.name = &"StoryTimelineFit"
+	fit.tooltip_text = "時間軸の横の表示を、場面の最初から最後までに戻します。再生位置・選択・編集は変わりません。"
 	_track_status = Label.new()
 	_track_status.name = &"StoryTrackStatus"
 	_track_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
