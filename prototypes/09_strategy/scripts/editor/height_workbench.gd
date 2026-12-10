@@ -141,7 +141,7 @@ func setup(ed, layout: VBoxContainer) -> void:
 
 # 試作を出すモードだけ、詳細の折りたたみを左の設定欄へ移す。
 func activate(on: bool) -> void:
-	var menu_mode := String(editor.mode) if editor.mode in ["terrain","object"] else "height"
+	var menu_mode := String(editor.mode) if editor.mode in ["terrain","object"] else ("map" if editor.mode in MAP_MENU_MODES else "height")
 	if _menu_mode != menu_mode:
 		_menu_mode = menu_mode
 		_rebuild_menus()
@@ -157,8 +157,10 @@ func activate(on: bool) -> void:
 		if not left_brush: brush_parent.move_child(editor._brush_number,2)
 	_terrain_quick.visible = terrain
 	_target_row.visible = terrain and is_surface_tool()
-	_tab_back.visible = on
-	menu_bar.visible = on
+	# 地図のタブの帯は、どのモードでも不透明にする（後ろの地図が透けないように。#770）。
+	_tab_back.visible = true
+	# 区域・配置・ギミック・素材でも同じメニューの帯を出す（#755）。中身はそのモードで使える物に絞る。
+	menu_bar.visible = on or editor.mode in MAP_MENU_MODES
 	_left.visible = on
 	resources.visible = on
 	_old_scroll.visible = not on
@@ -217,6 +219,11 @@ func _heading(caption: String) -> Label:
 
 
 # タブを替えたら、その地図で実行できる項目を持つメニューに入れ替える。
+# 高さ・地形・物のほかに、同じメニューの帯を出すモード（#755）。
+const MAP_MENU_MODES := ["region", "gimmick", "assets"]
+const MAP_MENU_CATEGORIES := ["ファイル", "編集", "表示", "地図", "ウィンドウ", "ヘルプ"]
+
+
 func _rebuild_menus() -> void:
 	for child in menu_bar.get_children():
 		if child is MenuButton:
@@ -226,6 +233,7 @@ func _rebuild_menus() -> void:
 	for category: String in Catalog.MENUS:
 		if editor.mode == "terrain" and category == "色": continue
 		if editor.mode == "object" and category in ["選択","レイヤー","色","フィルター"]: continue
+		if editor.mode in MAP_MENU_MODES and category not in MAP_MENU_CATEGORIES: continue
 		var menu := MenuButton.new()
 		menu.text = category
 		menu.switch_on_hover = true
@@ -242,6 +250,7 @@ func _rebuild_menus() -> void:
 func _menu_items(category: String) -> Array:
 	var result: Array = Catalog.MENUS[category].duplicate()
 	if editor.mode == "object": return _object_menu_items(category, result)
+	if editor.mode in MAP_MENU_MODES: return _map_menu_items(category)
 	if editor.mode != "terrain": return result
 	match category:
 		"ファイル":
@@ -424,6 +433,8 @@ func _menu_choice(item: int, category: String) -> void:
 		_choose_view(Catalog.VIEWS.find(caption))
 	elif category == "表示" and caption in Catalog.OVERLAYS:
 		editor.height_command("overlay", Catalog.OVERLAYS.find(caption))
+	elif category == "ウィンドウ" and caption == "データ":
+		editor.open_data_window()
 	elif caption == "エディターの設定":
 		settings.popup_centered()
 	elif caption == "履歴":
@@ -1137,6 +1148,25 @@ func sync_brush_size(diameter: int) -> void:
 # ---- 物のモード ----
 
 # 物のモードで使うメニューの項目。高さや地形の値を書き換える項目は出さない。
+# 区域・配置・ギミック・素材のメニュー。前の上の帯のボタン（新規・開く・保存・書き出し・元に戻す・
+# やり直し・データ・真上・マス目・大きさ・最近・試験戦闘）を全部含め、高さの道具だけの操作は出さない。
+func _map_menu_items(category: String) -> Array:
+	match category:
+		"ファイル":
+			return ["新規作成", "開く", "最近開いたファイル", "自動保存から開く", "保存", "名前を付けて保存", "閉じる", "すべて閉じる", "ゲーム用の地図を書き出す", "名前を付けてゲーム用の地図を書き出す"]
+		"編集":
+			return ["元に戻す", "やり直し", "エディターの設定", "キー操作の一覧"]
+		"表示":
+			return ["マス目", "真上/斜め", "拡大", "縮小", "1:1", "画面に合わせる", "中央に"]
+		"地図":
+			return ["キャンバスサイズの変更", "地図の設定", "地図の検査", "試験戦闘"]
+		"ウィンドウ":
+			return ["データ", "地形の種類", "効果", "ミニマップ"]
+		"ヘルプ":
+			return Catalog.MENUS["ヘルプ"].duplicate()
+	return []
+
+
 func _object_menu_items(category: String, result: Array) -> Array:
 	match category:
 		"ファイル":

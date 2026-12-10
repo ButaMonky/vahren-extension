@@ -1,0 +1,39 @@
+{
+	"format": "vahren-texture",
+	"version": 1,
+	"name": "レンズフレア（青）",
+	"note": "右上の青い光、横に長い筋。",
+	"size": [
+		960,
+		540
+	],
+	"filters": [
+		{
+			"type": "fill",
+			"properties": {
+				"color": "#05070dff"
+			}
+		},
+		{
+			"type": "lens_flare",
+			"properties": {
+				"center_x": 72,
+				"center_y": 24,
+				"rays": 10,
+				"ray_length": 35,
+				"ray_width": 0.4,
+				"core": 6,
+				"streak": 180,
+				"ghosts": 6,
+				"ghost_size": 12,
+				"halo_radius": 55,
+				"halo_width": 2,
+				"sparkles": 0,
+				"color": "#a8ccffff",
+				"streak_color": "#6f9dffff",
+				"intensity": 120,
+				"seed": 9
+			}
+		}
+	]
+}

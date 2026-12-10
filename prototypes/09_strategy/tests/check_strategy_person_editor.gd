@@ -20,7 +20,11 @@ func _run() -> void:
 	var editor := Editor.new()
 	root.add_child(editor)
 	await process_frame
-	_check(_press(editor, "新規") and editor.doc.data.persons.is_empty(), "新規の作品から始める")
+	if not _check(_press(editor, "新規") and preload("res://tests/strategy_menu_test_input.gd").start_blank_world(editor)
+			and editor.doc.data.persons.is_empty(), "背景に白紙を選び、新規の作品から始める"):
+		_finish()
+		return
+	await process_frame
 	if not _check(_press(editor, "人材…"), "戦略地図から人材を作る画面へ入る"):
 		_finish()
 		return
@@ -85,15 +89,22 @@ func _run() -> void:
 		var capacity := int(troops.max_value)
 		troops.value = capacity
 		command.button_pressed = false
-		_check(troops.value == capacity, "統率を外しても下書きで入力した初期兵を勝手に減らさない")
-		dialog.resume_person(FIXTURE_ID)
+		_check(troops.value == capacity and mine.troops == capacity and mine.skills == ["legacy_author"],
+				"統率を外すと作品へ反映し、入力した初期兵数と未知の技能を保つ")
+		_check(_press(dialog, "元に戻す") and mine.skills == expected and mine.troops == capacity
+				and _press(dialog, "元に戻す") and mine.troops == 4 and mine.skills == expected,
+				"技能の変更と初期兵数の変更を別々に取り消す")
 		archery.button_pressed = true
-		_check(mine.skills == expected, "適用するまで下書きの技能は作品に書かない")
 		expected.append("archery")
+		_check(mine.skills == expected, "弓術を選ぶとすぐに作品へ反映し、元の技能も残る")
 	_text(name_field, "霧の案内役")
-	apply_button.pressed.emit()
-	_check(mine.name == "霧の案内役" and mine.id == FIXTURE_ID and mine.skills == expected,
-		"選んだ弓術を適用し、参照IDと既存の技能を保つ")
+	_check(not apply_button.is_visible_in_tree() and mine.name == "霧の案内役" and mine.id == FIXTURE_ID and mine.skills == expected,
+		"既存人材は名前を打った時点で反映し、参照IDと技能を保つ")
+	var people_list := _find(dialog, "StrategyPersonList") as ItemList
+	_check(people_list.get_item_text(0).contains("霧の案内役"), "打ち直した名前が人材一覧にもその場で出る")
+	_text(name_field, "霧の案内役 ")
+	_check(mine.name == "霧の案内役" and not dialog.title.contains("未適用"),
+			"既存人材の名前の末尾に空白を入れても追加前の下書きとして扱わない")
 	var skills_capture := OS.get_environment("VAHREN_INITIAL_STRATEGY_SKILLS_CAPTURE")
 	if not skills_capture.is_empty() and DisplayServer.get_name() != "headless":
 		await process_frame
@@ -118,10 +129,10 @@ func _run() -> void:
 		await process_frame
 		await RenderingServer.frame_post_draw
 		dialog.get_texture().get_image().save_png(capture)
-	_text(name_field, "未適用の名前")
+	_text(name_field, "旅の修理長")
 	dialog.canceled.emit()
 	await process_frame
-	_check(neutral.name == "旅の修理工", "適用せず閉じた入力は反映しない")
+	_check(neutral.name == "旅の修理長", "作った人材の名前は窓を閉じた後も作品に残る")
 
 	var path := "user://person-authoring-%d.json" % Time.get_ticks_usec()
 	editor._save(path)
