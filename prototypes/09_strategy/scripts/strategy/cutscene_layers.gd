@@ -130,7 +130,7 @@ static func free_span(shot: Dictionary, layer: int, at: float, length: float) ->
 	return PackedFloat64Array([at, end]) if end - at > 0.0 else PackedFloat64Array()
 
 
-# 段の中身の確かめ。段は 1〜LAYER_MAX、同じ段の帯は時間が重ならず、配列は段の番号順。
+# 段の中身の確かめ。段は 1〜LAYER_HARD_MAX、同じ段の帯は時間が重ならず、配列は段の番号順。
 static func problem(shot: Dictionary) -> String:
 	var tracks: Array = shot.get("tracks", [])
 	if not tracks.any(func(t: Variant) -> bool: return t is Dictionary and t.has("layer")):
@@ -158,7 +158,7 @@ static func problem(shot: Dictionary) -> String:
 	return ""
 
 
-# 段 from 以降を1段ずつ後ろへずらしても、最後の段（LAYER_MAX）を超えないか。
+# 段 from 以降を1段ずつ後ろへずらしても、最後の段（limit）を超えないか。
 static func can_shift_down(shot: Dictionary, from: int) -> bool:
 	for track: Dictionary in shot.get("tracks", []):
 		if of(shot, track) >= from and of(shot, track) >= limit(shot):
