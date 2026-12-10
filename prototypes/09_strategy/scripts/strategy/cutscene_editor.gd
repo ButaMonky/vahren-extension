@@ -18,6 +18,7 @@ const TEXT_SPACE_HINT := "\nタイムラインを選んでいる間は Space で
 const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置けます。"
 const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
+const Layers := preload("cutscene_layers.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const GpuPresets := preload("cutscene_gpu_presets.gd")
 const GpuCurves := preload("cutscene_gpu_curve_editor.gd")
@@ -84,6 +85,7 @@ var _key_paste_here: Button
 var _key_stretch: Button
 var _key_band_stretch: Button
 var _band_selection := {}
+var _pending_place := {}  # 右クリックの「物の追加」で決めた段と時間 {layer, start, end}
 # 地図の編集画面と共有し、演出の窓を開き直しても保存時点を引き継ぐ。
 var saved_shots := {}
 var _saved_model := {}
@@ -293,6 +295,7 @@ class Timeline extends Control:
 	const EDGE_HIT := 6.0
 	enum BandHit { OUTSIDE, BODY, LEFT_EDGE, RIGHT_EDGE }
 	const WAVE_BUDGET_USEC := 1600
+	const FPS := 60.0
 	var workbench
 	var dragging := false
 	var marker_drag := -1
@@ -316,6 +319,8 @@ class Timeline extends Control:
 	var _order_drag := false
 	var _order_target := -1
 	var _drag_key_x := -1.0
+	var _hit_track := -1
+	var _band_layer := -1
 	var _range_track := ""
 	var _range_prop := ""
 
@@ -397,6 +402,13 @@ class Timeline extends Control:
 		queue_redraw()
 
 
+	static func _seconds_text(seconds: float) -> String:
+		var value := String.num(seconds, 3)
+		if "." in value:
+			value = value.rstrip("0").trim_suffix(".")
+		return value + "秒"
+
+
 	func _step() -> float:
 		return RulerScale.interval(_timeline_width() / _visible_duration())
 
@@ -428,17 +440,38 @@ class Timeline extends Control:
 
 
 	# 表示する行を帯の番号とは別に持つ。開いた複数の帯の項目も同じ操作に通す。
+	# 1行＝1つの段（AviUtl の Layer）。段の中の物は時間をずらして何個でも並ぶ。
+	# 開いた物の項目行は、その段の行のすぐ下に出す。
 	func sync_rows() -> void:
 		rows.clear()
 		_band_slots.clear()
 		var tracks: Array = workbench.shot.get("tracks", [])
-		for index in tracks.size():
-			var track: Dictionary = tracks[index]
-			_band_slots.append(rows.size())
-			rows.append({"track": index, "prop": ""})
-			if _expanded.has(track.id):
-				for prop: String in Cuts.channels_for(track):
-					rows.append({"track": index, "prop": prop})
+		_band_slots.resize(tracks.size())
+		for layer in range(Layers.LAYER_MIN, Layers.row_count(workbench.shot) + 1):
+			var slot := rows.size()
+			var members: Array[int] = []
+			for index in tracks.size():
+				if Layers.of(workbench.shot, tracks[index]) == layer:
+					members.append(index)
+					_band_slots[index] = slot
+			var lead := -1
+			if workbench.selected in members:
+				lead = workbench.selected
+			elif not members.is_empty():
+				lead = members[0]
+			rows.append({"track": lead, "prop": "", "layer": layer, "members": members})
+			for index in members:
+				if _expanded.has(tracks[index].id):
+					for prop: String in Cuts.channels_for(tracks[index]):
+						rows.append({"track": index, "prop": prop, "layer": layer, "members": [] as Array[int]})
+
+
+	# 段の行の位置（項目行を除く）。
+	func layer_slot(layer: int) -> int:
+		for index in rows.size():
+			if String(rows[index].prop).is_empty() and int(rows[index].layer) == layer:
+				return index
+		return -1
 
 
 	func _row_data(point: Vector2) -> Dictionary:
@@ -459,16 +492,34 @@ class Timeline extends Control:
 			or point.x < LABELS or point.y - HEADER - row * ROW < 3.0 \
 			or point.y - HEADER - row * ROW > ROW - 4.0:
 			return BandHit.OUTSIDE
-		var track: Dictionary = workbench.shot.tracks[row_data.track]
-		if track.get("locked", false):
-			return BandHit.OUTSIDE
-		var left := pixel(track.start)
-		var right := pixel(track.end)
-		var to_left := absf(point.x - left)
-		var to_right := absf(point.x - right)
-		if minf(to_left, to_right) <= EDGE_HIT:
-			return BandHit.LEFT_EDGE if to_left <= to_right else BandHit.RIGHT_EDGE
-		return BandHit.BODY if point.x > left and point.x < right else BandHit.OUTSIDE
+		_hit_track = -1
+		var body := -1
+		var best_edge := EDGE_HIT
+		var edge_hit := BandHit.OUTSIDE
+		for index: int in row_data.members:
+			var track: Dictionary = workbench.shot.tracks[index]
+			if track.get("locked", false):
+				continue
+			var left := pixel(track.start)
+			var right := pixel(track.end)
+			var to_left := absf(point.x - left)
+			var to_right := absf(point.x - right)
+			if to_left <= best_edge:
+				best_edge = to_left
+				edge_hit = BandHit.LEFT_EDGE
+				_hit_track = index
+			if to_right < best_edge:
+				best_edge = to_right
+				edge_hit = BandHit.RIGHT_EDGE
+				_hit_track = index
+			if point.x > left and point.x < right:
+				body = index
+		if edge_hit != BandHit.OUTSIDE:
+			return edge_hit
+		if body >= 0:
+			_hit_track = body
+			return BandHit.BODY
+		return BandHit.OUTSIDE
 
 
 	func _get_cursor_shape(point: Vector2) -> int:
@@ -504,6 +555,8 @@ class Timeline extends Control:
 		if point.x < LABELS and workbench._display == 0:
 			var row := _row_data(point)
 			if not row.is_empty() and String(row.prop).is_empty():
+				if int(row.track) < 0:
+					return "段%d（空き）\n右の空いた所を右クリックすると、物を追加できます。" % int(row.layer)
 				var button := _layer_button(point)
 				if button >= 0:
 					return Terms.text(ROW_BUTTONS[button])
@@ -511,13 +564,15 @@ class Timeline extends Control:
 				var label: String = workbench._preview_track_label(track)
 				if track.kind == Cuts.REGION_GLOW:
 					label += "\n発光の帯は、今は段の位置に関係なく字幕以外の全部にかかります。"
-				return label + "\n下のレイヤーが手前です。呼び名を変えても並びは同じです。"
+				return "段%d：%s\n下の段ほど手前に描きます。1つの段に物を時間をずらして何個でも置けます。" % [int(row.layer), label]
 		return tooltip_text
 
 
 	# 帯の仮の位置はガイドだけで示し、マウスを離したときに一度だけ編集する。
 	func _start_band_drag(point: Vector2, hit: BandHit) -> void:
-		_band_row = _row_data(point).track
+		_band_hit(point)
+		_band_row = _hit_track
+		_band_layer = Layers.of(workbench.shot, workbench.shot.tracks[_band_row])
 		_band_action = hit
 		_band_pointer = point.x
 		var track: Dictionary = workbench.shot.tracks[_band_row]
@@ -533,7 +588,14 @@ class Timeline extends Control:
 		elif event.shift_pressed and not event.alt_pressed:
 			var anchor := float(track.end) if _band_action == BandHit.RIGHT_EDGE else float(track.start)
 			delta = snappedf(anchor + delta, _step()) - anchor
-		_band_guide = workbench._band_drag_time(track, _band_action, delta)
+		if _band_action == BandHit.BODY:
+			# 縦に動かすと別の段へ移せる（離したときに重なりを確かめる）。
+			var row := _row_data(event.position)
+			if not row.is_empty():
+				_band_layer = int(row.layer)
+			elif event.position.y >= HEADER:
+				_band_layer = Layers.row_count(workbench.shot)
+		_band_guide = workbench._band_drag_time(track, _band_action, delta, _band_layer)
 		queue_redraw()
 
 
@@ -568,7 +630,7 @@ class Timeline extends Control:
 				_update_band_guide(event)
 				var row := _band_row
 				_band_row = -1
-				workbench._commit_band_drag(row, _band_action, _band_guide, time_at(event.position.x))
+				workbench._commit_band_drag(row, _band_action, _band_guide, time_at(event.position.x), _band_layer)
 				accept_event()
 				return
 			if not event.pressed and marker_drag >= 0:
@@ -614,7 +676,7 @@ class Timeline extends Control:
 							return
 				else:
 					var row := _row_data(event.position)
-					if not row.is_empty() and String(row.prop).is_empty():
+					if not row.is_empty() and String(row.prop).is_empty() and event.position.x < LABELS and int(row.track) >= 0:
 						workbench.select_track(row.track)
 				dragging = event.position.x >= LABELS
 			if dragging:
@@ -668,14 +730,23 @@ class Timeline extends Control:
 		if row.is_empty():
 			return false
 		var index: int = row.track
-		var track: Dictionary = workbench.shot.tracks[index]
-		var locked: bool = track.get("locked", false)
 		var prop: String = row.prop
 		if event.button_index == MOUSE_BUTTON_RIGHT:
-			if prop.is_empty() and event.position.x < LABELS:
-				workbench._open_layer_menu(index)
+			if not prop.is_empty():
+				return false
+			if event.position.x < LABELS:
+				workbench._open_layer_menu(index, int(row.layer))
 				return true
-			return false
+			# 物の上なら物のメニュー、空いた所なら「物の追加」。
+			if _band_hit(event.position) != BandHit.OUTSIDE:
+				workbench._open_band_menu(_hit_track)
+			else:
+				workbench._open_add_menu(int(row.layer), time_at(event.position.x))
+			return true
+		if index < 0:
+			return event.position.x < LABELS
+		var track: Dictionary = workbench.shot.tracks[index]
+		var locked: bool = track.get("locked", false)
 		if not prop.is_empty():
 			if locked:
 				return true
@@ -704,7 +775,7 @@ class Timeline extends Control:
 				_expanded[track.id] = true
 			workbench._sync_timeline()
 		elif button > 0 and not event.is_command_or_control_pressed():
-			workbench._layer_action(index, button)
+			workbench._layer_action(index, button, int(row.layer) if button in [1, 3] else -1)
 		elif not locked:
 			if event.double_click:
 				workbench._rename_layer(track)
@@ -714,9 +785,6 @@ class Timeline extends Control:
 					workbench._select_band(index, add)
 				else:
 					workbench.select_track(index)
-				if not add:
-					_order_pointer = event.position
-					_order_drag = true
 		return true
 
 
@@ -777,9 +845,12 @@ class Timeline extends Control:
 			return
 		var font := get_theme_default_font()
 		var last := _view_start + _visible_duration()
-		for mark in RulerScale.marks(_view_start, last, _timeline_width() / _visible_duration()):
+		for mark in RulerScale.marks(_view_start, last, _timeline_width() / _visible_duration(), FPS):
 			var x := pixel(mark.at)
 			var label: String = mark.text
+			if not label.is_empty():
+				# フレーム（60）と秒を並べて出す。
+				label = "%d  %s" % [roundi(float(mark.at) * FPS), _seconds_text(float(mark.at))]
 			draw_line(Vector2(x, 22), Vector2(x, size.y), Color("#354350"))
 			if not label.is_empty() and x + 5 + font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x <= size.x:
 				draw_string(font, Vector2(x + 3, 18), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#bbcad6"))
@@ -795,7 +866,10 @@ class Timeline extends Control:
 			var right := pixel(maxf(_key_range_start, _key_range_end))
 			draw_rect(Rect2(left, HEADER, maxf(1, right - left), size.y - HEADER), Color(0.91, 0.67, 0.28, 0.22))
 		if _band_row >= 0:
-			var guide := Rect2(pixel(_band_guide[0]), HEADER + _band_row * ROW + 3.0,
+			var guide_slot := layer_slot(_band_layer) if _band_layer >= 1 else _band_slots[_band_row]
+			if guide_slot < 0:
+				guide_slot = _band_slots[_band_row]
+			var guide := Rect2(pixel(_band_guide[0]), HEADER + guide_slot * ROW + 3.0,
 				maxf(1.0, pixel(_band_guide[1]) - pixel(_band_guide[0])), ROW - 7.0)
 			guide = guide.intersection(Rect2(LABELS, HEADER, _timeline_width(), size.y - HEADER))
 			if guide.has_area():
@@ -843,51 +917,69 @@ class Timeline extends Control:
 
 	func _draw_bands(font: Font) -> void:
 		var tracks_by_id := {}
-		for i in workbench.shot.tracks.size():
-			var track: Dictionary = workbench.shot.tracks[i]
-			var top: float = HEADER + _band_slots[i] * ROW
-			var shade := Color("#253948") if i == workbench.selected else Color("#202a35")
+		var tracks: Array = workbench.shot.tracks
+		for slot in rows.size():
+			var item := rows[slot]
+			if not String(item.prop).is_empty():
+				continue
+			var top: float = HEADER + slot * ROW
+			var members: Array = item.members
+			var active: bool = workbench.selected in members
+			var shade := Color("#253948") if active else (Color("#202a35") if slot % 2 == 0 else Color("#1d2731"))
 			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
-			var ink := Color("#9adcc7") if i == workbench.selected else Color("#5d9f9b")
-			var state: String = workbench._preview_state(track)
-			if not state.is_empty():
-				ink = Color("#ffd283") if state == "単独" else Color("#77838a")
-			var band := Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7)
-			if band.end.x > LABELS and band.position.x < size.x:
-				if track.kind == "audio":
-					_draw_audio_band(font, track, band, ink)
-				else:
-					draw_rect(band, Color(ink, 0.55))
-				if track.kind == Cuts.Message.KIND:
-					_draw_message_marks(track, band)
+			for i: int in members:
+				var track: Dictionary = tracks[i]
+				var selected: bool = i == workbench.selected
+				var ink := Color("#9adcc7") if selected else Color("#5d9f9b")
+				var state: String = workbench._preview_state(track)
+				if not state.is_empty():
+					ink = Color("#ffd283") if state == "単独" else Color("#77838a")
+				var band := Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7)
+				if band.end.x > LABELS and band.position.x < size.x:
+					if track.kind == "audio":
+						_draw_audio_band(font, track, band, ink)
+					else:
+						draw_rect(band, Color(ink, 0.55))
+					if track.kind == Cuts.Message.KIND:
+						_draw_message_marks(track, band)
+					var shown := band.intersection(Rect2(LABELS, top, size.x - LABELS, ROW))
+					if shown.size.x > 18.0:
+						draw_string(font, Vector2(shown.position.x + 4, top + 16), "%s%s%s" % [
+							"↻ " if track.get("loop", false) else "",
+							"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "",
+							workbench._preview_track_label(track)], 0, shown.size.x - 6, 13,
+							Color("#0f1a20") if track.kind != "audio" else Color.WHITE)
+					if selected or workbench._band_selection.has(track.id):
+						draw_rect(band, Color("#ffdf9d"), false, 2.0)
+				if track.get("locked", false):
+					var visible_band := band.intersection(Rect2(LABELS, top, size.x - LABELS, ROW))
+					for x in range(floori(visible_band.position.x), floori(visible_band.end.x) - 6, 8):
+						draw_line(Vector2(x, band.end.y), Vector2(x + 6, band.position.y), Color("#a7a0b285"))
+				if selected:
+					var origin := Cuts.key_origin(track)
+					for pair: Array in track.get("keys", {}).get(workbench.channel, []):
+						var at := origin + float(pair[0])
+						if workbench._time_in_track(track, at) and pixel(at) >= LABELS:
+							draw_circle(Vector2(pixel(at), top + 11), 3, Color("#ffdf9d"))
+				if not workbench._key_selection.is_empty():
+					tracks_by_id[track.id] = [Cuts.key_origin(track), top + 11]
+			# 左の見出し：段の番号と、段ごとの表示・鍵。
 			draw_rect(Rect2(0, top, LABELS, ROW - 1), shade)
-			var marked: bool = workbench._band_selection.has(track.id)
-			var label_ink := Color("#ffdf9d") if marked else Color.WHITE
-			if marked:
-				draw_rect(Rect2(1, top + 1, LABELS - 3, ROW - 2), Color("#c4934c"), false, 1.0)
-			_draw_row_actions(font, track, top)
-			if track.get("locked", false):
-				var visible_band := band.intersection(Rect2(LABELS, top, size.x - LABELS, ROW))
-				for x in range(floori(visible_band.position.x), floori(visible_band.end.x) - 6, 8):
-					draw_line(Vector2(x, band.end.y), Vector2(x + 6, band.position.y), Color("#a7a0b285"))
-			draw_string(font, Vector2(103, top + 17), "%02d  %s%s%s" % [i + 1, "↻ " if track.get("loop", false) else "",
-				"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "", workbench._preview_track_label(track)], 0, LABELS - 108, 14, label_ink)
-			if i == workbench.selected:
-				var origin := Cuts.key_origin(track)
-				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
-					var at := origin + float(pair[0])
-					if workbench._time_in_track(track, at) and pixel(at) >= LABELS:
-						draw_circle(Vector2(pixel(at), top + 11), 3, ink)
-			if not workbench._key_selection.is_empty():
-				tracks_by_id[track.id] = [Cuts.key_origin(track), top + 11]
+			var lead: int = item.track
+			if lead >= 0:
+				_draw_row_actions(font, tracks[lead], top, members)
+			var heading := "Layer %d" % int(item.layer)
+			if members.size() == 1:
+				heading += "  " + workbench._preview_track_label(tracks[lead])
+			elif members.size() > 1:
+				heading += "  （%d個）" % members.size()
+			draw_string(font, Vector2(103, top + 17), heading, 0, LABELS - 108, 14,
+				Color.WHITE if lead >= 0 else Color("#6f8291"))
 		for row in rows.size():
 			var item := rows[row]
 			if not String(item.prop).is_empty():
-				_draw_channel_row(font, workbench.shot.tracks[item.track], item.prop, HEADER + row * ROW,
+				_draw_channel_row(font, tracks[item.track], item.prop, HEADER + row * ROW,
 					item.track == workbench.selected and item.prop == workbench.channel)
-		if _order_target >= 0:
-			var line_y := HEADER + (rows.size() if _order_target == _band_slots.size() else _band_slots[_order_target]) * ROW
-			draw_line(Vector2(0, line_y), Vector2(size.x, line_y), Color("#ffce7e"), 2.0)
 		for ref: Array in workbench._key_selection:
 			var slot: Array = tracks_by_id.get(ref[0], [])
 			if not slot.is_empty():
@@ -910,8 +1002,10 @@ class Timeline extends Control:
 						stop + Vector2(4, 0), stop + Vector2(0, 4)]), Color("#ffe394"))
 
 
-	func _draw_row_actions(font: Font, track: Dictionary, top: float) -> void:
+	func _draw_row_actions(font: Font, track: Dictionary, top: float, members: Array = []) -> void:
 		var audio: bool = track.kind == "audio"
+		if members.size() > 1:
+			audio = false
 		var labels := ["▼" if _expanded.has(track.id) else "▶", "表", "音", "鍵", "単"]
 		var on := [_expanded.has(track.id), not workbench._preview_hidden_ids.has(track.id),
 			not workbench._preview_muted_ids.has(track.id), track.get("locked", false), workbench._preview_solo_id == track.id]
@@ -1241,6 +1335,8 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	var upgraded := Cuts.upgrade_layer_order(value)
 	if not is_same(value, upgraded):
 		value.merge(upgraded, true)
+	if Layers.layered(value):
+		Layers.normalize(value)
 	shot = value
 	_timeline.dragging = false
 	_project = project_data
@@ -1916,8 +2012,7 @@ func add_track(kind: String, insert_at := -1) -> void:
 		track.lines = []
 	elif kind == Cuts.GPU_PARTICLE:
 		track.gpu = {"emitter": {"kind": "point"}}
-	var index: int = shot.tracks.size() if insert_at < 0 else clampi(insert_at, 0, shot.tracks.size())
-	shot.tracks.insert(index, track)
+	var index := _place_new_track(track, insert_at)
 	_update_kind_choice()
 	_settings_open = true
 	select_track(index)
@@ -1960,10 +2055,10 @@ func add_short_caption() -> void:
 	var track := _new_track("caption")
 	track.start = time
 	track.end = finish
-	shot.tracks.append(track)
+	var index := _place_new_track(track)
 	_update_kind_choice()
 	_settings_open = true
-	select_track(shot.tracks.size() - 1)
+	select_track(index)
 	_show_track_status("")
 	_changed("トラックを追加（%s・再生位置から）" % Cuts.KINDS["caption"], before)
 
@@ -1972,6 +2067,89 @@ func add_short_caption() -> void:
 func _new_track(kind: String, source := "") -> Dictionary:
 	return {"id": _id(kind), "kind": kind, "start": 0.0, "end": shot.duration,
 		"source": source, "properties": {}, "keys": {}}
+
+
+var _last_placed := -1
+
+# 新しい帯を段に置く。右クリックの「物の追加」なら、その段と時間に置く。
+# それ以外は、使っている段の一番下（＝一番手前）に新しい段を作って置く。
+# insert_at（配列の位置）は「その帯の段に新しい段を差し込む」意味にする。
+func _place_new_track(track: Dictionary, insert_at := -1) -> int:
+	Layers.normalize(shot)
+	if not _pending_place.is_empty():
+		track.layer = int(_pending_place.layer)
+		track.start = float(_pending_place.start)
+		track.end = float(_pending_place.end)
+		_pending_place = {}
+	elif insert_at >= 0 and insert_at < shot.tracks.size() \
+			and Layers.can_shift_down(shot, Layers.of(shot, shot.tracks[insert_at])):
+		var layer := Layers.of(shot, shot.tracks[insert_at])
+		Layers.shift_from(shot, layer, 1)
+		track.layer = layer
+	else:
+		track.layer = clampi(Layers.max_layer(shot) + 1, Layers.LAYER_MIN, Layers.LAYER_MAX)
+		if Layers.overlaps(shot, track.layer, float(track.start), float(track.end)):
+			# 最後の段まで使っているときは、重ならない一番手前の空き段へ置く。
+			var free := Layers.free_layer(shot, float(track.start), float(track.end))
+			track.layer = free if free > 0 else Layers.LAYER_MAX
+	shot.tracks.append(track)
+	Layers.sort(shot)
+	_last_placed = shot.tracks.find(track)
+	return _last_placed
+
+
+# 空いた段の右クリック：その時刻から置ける長さで「物の追加」をする。
+func _open_add_menu(layer: int, at: float) -> void:
+	var span := Layers.free_span(shot, layer, at, maxf(1.0, minf(3.0, float(shot.duration) - at)))
+	if span.is_empty() or span[1] - span[0] < TRACK_MIN_LENGTH:
+		_show_track_status("ここには置けません（ほかの物と重なるか、場面の最後です）。")
+		return
+	var popup := PopupMenu.new()
+	popup.name = &"StoryAddObjectMenu"
+	var kinds: Array = []
+	for kind: String in Cuts.KINDS:
+		if kind == Cuts.REGION_GRAYSCALE and _has_grayscale():
+			continue
+		if REGION_EFFECTS.has(kind) and _region_effect_count(kind) >= int(REGION_EFFECTS[kind].limit):
+			continue
+		kinds.append(kind)
+		popup.add_item("%sを追加" % Cuts.KINDS[kind], kinds.size() - 1)
+	popup.id_pressed.connect(func(id: int) -> void:
+		_pending_place = {"layer": layer, "start": span[0], "end": span[1]}
+		add_track(kinds[id])
+		_pending_place = {})
+	popup.popup_hide.connect(popup.queue_free)
+	add_child(popup)
+	popup.position = Vector2i(get_screen_position() + get_local_mouse_position())
+	popup.popup()
+
+
+# 帯の右クリック：選んで、削除・分割・段の移動を出す。
+func _open_band_menu(index: int) -> void:
+	var track: Dictionary = shot.tracks[index]
+	if track.get("locked", false):
+		return
+	select_track(index)
+	var popup := PopupMenu.new()
+	popup.name = &"StoryBandMenu"
+	popup.add_item("削除", 0)
+	popup.add_item("再生位置で分割", 1)
+	popup.add_item("1つ上の段へ", 2)
+	popup.add_item("1つ下の段へ", 3)
+	popup.id_pressed.connect(_band_menu_action.bind(String(track.id)))
+	popup.popup_hide.connect(popup.queue_free)
+	add_child(popup)
+	popup.position = Vector2i(get_screen_position() + get_local_mouse_position())
+	popup.popup()
+
+
+func _band_menu_action(id: int, track_id: String) -> void:
+	select_track(KeyTools.track_index(shot, track_id))
+	match id:
+		0: _remove_track_at(KeyTools.track_index(shot, track_id))
+		1: _split_current_track()
+		2: _move_selected_track(-1)
+		3: _move_selected_track(1)
 
 
 # ドロップ一回の画像を各一枚の立ち絵として追加し、履歴も一件にまとめる。
@@ -2000,9 +2178,9 @@ func _drop_portraits(paths: PackedStringArray) -> void:
 	for path in images:
 		var track := _new_track("portrait", ProjectSettings.localize_path(path))
 		track.name = path.get_file().get_basename()
-		shot.tracks.append(track)
+		_place_new_track(track)
 	_settings_open = true
-	select_track(shot.tracks.size() - 1)
+	select_track(_last_placed)
 	_changed("画像を立ち絵の帯として追加", before, true)
 
 
@@ -2088,53 +2266,99 @@ func _move_selected_track(direction: int) -> void:
 	var indices := _moving_layers()
 	if indices.is_empty():
 		return
-	if direction < 0 and indices.front() > 0:
-		_move_bands_to(indices.front() - 1)
-	elif direction > 0 and indices.back() < shot.tracks.size() - 1:
-		_move_bands_to(indices.back() + 2)
+	var ids: Array = indices.map(func(i: int) -> String: return shot.tracks[i].id)
+	for index in indices:
+		var track: Dictionary = shot.tracks[index]
+		var target := Layers.of(shot, track) + direction
+		if target < Layers.LAYER_MIN or target > Layers.LAYER_MAX:
+			_show_track_status("これより先の段はありません。")
+			return
+		if Layers.overlaps(shot, target, float(track.start), float(track.end), ids):
+			if indices.size() == 1:
+				# 移す先がふさがっていれば、段ごと入れ替える（重なり順を1つ変える操作として使える）。
+				var swap_before := _edit_view()
+				Layers.normalize(shot)
+				var from := Layers.of(shot, track)
+				Layers.swap(shot, from, target)
+				selected = KeyTools.track_index(shot, track.id)
+				_changed("段を入れ替え", swap_before)
+				return
+			_show_track_status("移す先の段で、ほかの物と時間が重なります。")
+			return
+	var before := _edit_view()
+	Layers.normalize(shot)
+	var primary: String = _current().id
+	for index in indices:
+		shot.tracks[index].layer = Layers.of(shot, shot.tracks[index]) + direction
+	Layers.sort(shot)
+	selected = KeyTools.track_index(shot, primary)
+	_changed("段を移す", before)
+
 
 
 func _move_bands_to(slot: int) -> void:
-	var indices := _moving_layers()
-	if indices.is_empty():
+	# 帯のドラッグ移動。段の方式では「その段の位置へ、選んだ帯の段ごと移す」（_move_layer へ回す）。
+	var current := _current()
+	if current.is_empty() or current.get("locked", false):
 		return
-	var primary: String = _current().id
-	var moving := []
-	var rest := []
-	var insert := 0
-	for index in shot.tracks.size():
-		if index in indices:
-			moving.append(shot.tracks[index])
-		else:
-			rest.append(shot.tracks[index])
-			if index < slot:
-				insert += 1
-	var arranged := rest.slice(0, insert) + moving + rest.slice(insert)
-	if arranged == shot.tracks:
+	var from := Layers.of(shot, current)
+	var to := clampi(slot + 1, Layers.LAYER_MIN, Layers.row_count(shot))
+	_move_layer(from, to)
+
+
+# 段 from の中身を段 to へ移し、間の段を1つずつずらす。
+func _move_layer(from: int, to: int) -> void:
+	if from == to:
 		return
 	var before := _edit_view()
-	shot.tracks = arranged
-	selected = KeyTools.track_index(shot, primary)
-	_changed("レイヤーを並べ替え", before)
+	Layers.normalize(shot)
+	var primary: String = _current().get("id", "")
+	for track: Dictionary in shot.tracks:
+		var layer := Layers.of(shot, track)
+		if layer == from:
+			track.layer = to
+		elif from < to and layer > from and layer <= to:
+			track.layer = layer - 1
+		elif from > to and layer >= to and layer < from:
+			track.layer = layer + 1
+	Layers.sort(shot)
+	selected = KeyTools.track_index(shot, primary) if not primary.is_empty() else -1
+	_changed("段を並べ替え", before)
 
 
-func _layer_action(index: int, button: int) -> void:
+
+func _layer_action(index: int, button: int, layer := -1) -> void:
+	var members: Array = [index]
+	if layer >= 1:
+		members = range(shot.tracks.size()).filter(func(i: int) -> bool: return Layers.of(shot, shot.tracks[i]) == layer)
+	if members.is_empty() or index < 0:
+		return
 	var track: Dictionary = shot.tracks[index]
 	var audio: bool = track.kind == "audio"
 	if button == 3:
 		var before := _edit_view()
-		track.locked = not track.get("locked", false)
-		if track.locked:
-			_band_selection.erase(track.id)
-			for ref: Array in _key_selection.keys():
-				if ref[0] == track.id:
-					_key_selection.erase(ref)
-			if selected == index:
-				select_track(-1)
+		var lock: bool = not track.get("locked", false)
+		for i: int in members:
+			var member: Dictionary = shot.tracks[i]
+			member.locked = lock
+			if lock:
+				_band_selection.erase(member.id)
+				for ref: Array in _key_selection.keys():
+					if ref[0] == member.id:
+						_key_selection.erase(ref)
+				if selected == i:
+					select_track(-1)
 		_changed(Terms.text("layer.lock"), before)
-	elif button == 1 and not audio:
-		if not _preview_hidden_ids.erase(track.id):
-			_preview_hidden_ids[track.id] = true
+	elif button == 1:
+		var hide: bool = not _preview_hidden_ids.has(track.id)
+		for i: int in members:
+			var member: Dictionary = shot.tracks[i]
+			if member.kind == "audio":
+				continue
+			if hide:
+				_preview_hidden_ids[member.id] = true
+			else:
+				_preview_hidden_ids.erase(member.id)
 		_refresh_track_preview()
 	elif button == 2 and audio:
 		if not _preview_muted_ids.erase(track.id):
@@ -2145,37 +2369,60 @@ func _layer_action(index: int, button: int) -> void:
 		_refresh_track_preview()
 
 
-func _open_layer_menu(index: int) -> void:
-	var track: Dictionary = shot.tracks[index]
-	var locked: bool = track.get("locked", false)
-	if not locked:
-		if not _band_selection.has(track.id):
-			_select_band(index, false)
-		else:
-			select_track(index)
+
+func _open_layer_menu(index: int, layer := -1) -> void:
+	if layer < 1:
+		layer = Layers.of(shot, shot.tracks[index]) if index >= 0 else 1
+	var locked: bool = index >= 0 and shot.tracks[index].get("locked", false)
+	if index >= 0 and not locked:
+		select_track(index)
 	var popup := PopupMenu.new()
 	popup.name = &"StoryLayerMenu"
-	for label: String in ["1つ上へ", "1つ下へ", Terms.text("layer.to_back"), Terms.text("layer.to_front"), "段を挿入", "段を削除"]:
+	for label: String in ["段を1つ上へ", "段を1つ下へ", Terms.text("layer.to_back"), Terms.text("layer.to_front"), "段を挿入", "段を削除"]:
 		popup.add_item(label)
-	popup.set_item_tooltip(4, "上の種類欄で選んだ種類をこの段へ挿入します。")
+	popup.set_item_tooltip(4, "この段の上に空の段を差し込みます。")
+	popup.set_item_tooltip(5, "この段の物を全部消し、下の段を詰めます。")
 	if locked:
 		for item in [0, 1, 2, 3, 5]:
 			popup.set_item_disabled(item, true)
-	popup.id_pressed.connect(_layer_menu_action.bind(index))
+	popup.id_pressed.connect(_layer_menu_action.bind(layer))
 	popup.popup_hide.connect(popup.queue_free)
 	add_child(popup)
 	popup.position = Vector2i(get_screen_position() + get_local_mouse_position())
 	popup.popup()
 
 
-func _layer_menu_action(id: int, index: int) -> void:
+
+func _layer_menu_action(id: int, layer: int) -> void:
+	if id in [4, 5]:
+		Layers.normalize(shot)
+	var last := maxi(1, Layers.max_layer(shot))
 	match id:
-		0: _move_selected_track(-1)
-		1: _move_selected_track(1)
-		2: _move_bands_to(0)
-		3: _move_bands_to(shot.tracks.size())
-		4: add_track(String(_kinds.get_selected_metadata()), index)
-		5: _remove_track_at(index)
+		0: _move_layer(layer, maxi(1, layer - 1))
+		1: _move_layer(layer, mini(Layers.LAYER_MAX, layer + 1))
+		2: _move_layer(layer, 1)
+		3: _move_layer(layer, last)
+		4:
+			if not Layers.can_shift_down(shot, layer):
+				_show_track_status("最後の段（%d）まで使っているので、段を挿入できません。" % Layers.LAYER_MAX)
+				return
+			var before := _edit_view()
+			Layers.shift_from(shot, layer, 1)
+			Layers.sort(shot)
+			_changed("段を挿入", before)
+		5:
+			var members: Array = shot.tracks.filter(func(t: Dictionary) -> bool: return Layers.of(shot, t) == layer)
+			if members.any(func(t: Dictionary) -> bool: return t.get("locked", false) or _feeds_particles(t.id) or Cuts.bone_emitter_uses(shot, t.id)):
+				_show_track_status("鍵のかかった物や、ほかの物が使っている物があるので、この段は消せません。")
+				return
+			var before := _edit_view()
+			shot.tracks = shot.tracks.filter(func(t: Dictionary) -> bool: return Layers.of(shot, t) != layer)
+			Layers.shift_from(shot, layer + 1, -1)
+			Layers.sort(shot)
+			_update_kind_choice()
+			select_track(-1)
+			_changed("段を削除", before)
+
 
 
 func _rename_layer(track: Dictionary) -> void:
@@ -2323,12 +2570,12 @@ func _select_display(value: int) -> void:
 
 func _sync_timeline() -> void:
 	_timeline.clamp_view()
-	var count: int = shot.get("tracks", []).size()
-	var no_track := "先に移動する帯を選んでください。"
-	_action_state(_track_up, no_track if selected < 0 else "すでに一番上の帯です。" if selected == 0 else "",
-		"選んだ帯を一つ奥へ移します（Ctrl+↑）。")
-	_action_state(_track_down, no_track if selected < 0 else "すでに一番下の帯です。" if selected >= count - 1 else "",
-		"選んだ帯を一つ手前へ移します（Ctrl+↓）。")
+	var no_track := "先に移動する物を選んでください。"
+	var layer := Layers.of(shot, _current()) if selected >= 0 else 0
+	_action_state(_track_up, no_track if selected < 0 else "すでに一番上の段です。" if layer <= Layers.LAYER_MIN else "",
+		"選んだ物を1つ上の段（奥）へ移します（Ctrl+↑）。")
+	_action_state(_track_down, no_track if selected < 0 else "すでに一番下の段です。" if layer >= Layers.LAYER_MAX else "",
+		"選んだ物を1つ下の段（手前）へ移します（Ctrl+↓）。")
 	_sync_split_button()
 	_timeline.sync_rows()
 	var rows: int = _current_channels().size() if _display == 1 else _timeline.rows.size()
@@ -4394,10 +4641,21 @@ func _track_timing_limits(track: Dictionary) -> Dictionary:
 
 
 # 物の重なりを避ける条件と、キーが収まる長さは数値欄と同じにする。
-func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float) -> PackedFloat64Array:
+func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1) -> PackedFloat64Array:
 	var first := float(track.start)
 	var last := float(track.end)
 	var limits := _track_timing_limits(track)
+	# 同じ段のとなりの物にぶつかる所で止める。
+	var layer := Layers.of(shot, track)
+	for other: Dictionary in shot.tracks:
+		if target_layer >= 1 and target_layer != layer:
+			break
+		if other.id == track.id or Layers.of(shot, other) != layer:
+			continue
+		if float(other.end) <= first + 0.000001:
+			limits.start_min = maxf(limits.start_min, float(other.end))
+		elif float(other.start) >= last - 0.000001:
+			limits.end_max = minf(limits.end_max, float(other.start))
 	match action:
 		Timeline.BandHit.LEFT_EDGE:
 			return PackedFloat64Array([clampf(first + delta, limits.start_min, limits.start_max), last])
@@ -4409,11 +4667,16 @@ func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float) 
 
 
 # ドラッグを一回の履歴にし、元の位置で離したクリックは再生位置だけを変える。
-func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64Array, at: float) -> void:
+func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64Array, at: float, layer := -1) -> void:
 	var track: Dictionary = shot.tracks[row]
 	var before := _edit_view()
 	select_track(row)
-	if is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
+	var to_layer := layer >= Layers.LAYER_MIN and layer != Layers.of(shot, track) and action == Timeline.BandHit.BODY
+	if to_layer:
+		if Layers.overlaps(shot, layer, guide[0], guide[1], [track.id]):
+			_show_track_status("移す先の段で、ほかの物と時間が重なります。")
+			return
+	elif is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
 		seek(at)
 		return
 	var label := "トラックを時刻方向に移動"
@@ -4427,6 +4690,12 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			track.source_clock = [maxf(0.0, origin), float(clock[1]) - minf(0.0, origin)]
 		track.start = float(guide[0])
 		track.end = float(guide[1])
+		if to_layer:
+			Layers.normalize(shot)
+			track.layer = layer
+			Layers.sort(shot)
+			selected = KeyTools.track_index(shot, track.id)
+			label = "物を別の段へ移動"
 	else:
 		var edge := "start" if action == Timeline.BandHit.LEFT_EDGE else "end"
 		_apply_track_edge(track, edge, guide[0] if edge == "start" else guide[1])
@@ -5916,6 +6185,8 @@ func _choose_composition(track: Dictionary = {}, insert_at := -1) -> void:
 func _check_composition(reference: Dictionary, track: Dictionary = {}) -> String:
 	var end := minf(1.0, float(shot.duration))
 	var candidate := {"id": _id(Cuts.COMPOSITION), "kind": Cuts.COMPOSITION, "start": 0.0, "end": end}
+	if Layers.layered(shot):
+		candidate.layer = Layers.max_layer(shot) + 1
 	if not track.is_empty():
 		candidate = track.duplicate()
 		candidate.erase("shot")
@@ -5936,8 +6207,7 @@ func _set_composition(reference: Dictionary, length: float, track: Dictionary, i
 		var start := clampf(time, 0.0, maxf(0.0, float(shot.duration) - minf(length, 0.01)))
 		track = {"id": _id(Cuts.COMPOSITION), "kind": Cuts.COMPOSITION, "start": start,
 			"end": minf(float(shot.duration), start + length), "source_in": 0.0}
-		var index: int = shot.tracks.size() if insert_at < 0 else clampi(insert_at, 0, shot.tracks.size())
-		shot.tracks.insert(index, track)
+		_place_new_track(track, insert_at)
 	track["shot_ref"] = reference
 	_settings_open = true
 	select_track(shot.tracks.find(track))

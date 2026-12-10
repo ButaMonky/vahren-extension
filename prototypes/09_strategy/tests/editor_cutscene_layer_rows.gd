@@ -35,7 +35,8 @@ func run() -> void:
 	var split: VSplitContainer = board.find_child("StoryTimelineSplit", true, false)
 	split.split_offset = -270
 	await process_frame
-	check(timeline.rows.size() == 4, "閉じた状態は1段に帯1本")
+	check(timeline.rows.size() >= 6 and timeline.rows.slice(0, 4).all(func(r: Dictionary) -> bool: return r.members.size() == 1)
+		and timeline.rows.slice(4).all(func(r: Dictionary) -> bool: return r.members.is_empty()), "古い演出は1本ずつ別の段、下に空いた段")
 	await capture("closed")
 	click(timeline, point(timeline, "letter", 10.0))
 	click(timeline, point(timeline, "bell", 10.0))
@@ -47,10 +48,13 @@ func run() -> void:
 	check(board.undo_edit() and board.shot.tracks[1].keys.x[0][0] == 0.5, "中間点の移動を取り消せる")
 	await capture("expanded")
 	click(timeline, point(timeline, "letter", 125.0))
-	var to := point(timeline, "tint", 125.0) + Vector2(0, 8)
-	drag(timeline, point(timeline, "letter", 125.0), to)
-	check(ids(board) == ["sky", "bell", "tint", "letter"] and board._current().id == "letter", "帯の名前をドラッグし、選択とIDを保って移動")
+	var to := Vector2(timeline.pixel(3.0), timeline.HEADER + (timeline.layer_slot(5) + 0.5) * timeline.ROW)
+	drag(timeline, point(timeline, "letter", timeline.pixel(3.0)), to)
+	check(ids(board) == ["sky", "bell", "tint", "letter"] and board._current().id == "letter" and board.shot.tracks[3].layer == 5,
+		"物を縦にドラッグして空いた段へ移し、選択とIDを保つ")
 	check(board.undo_edit() and ids(board) == ["sky", "letter", "bell", "tint"], "ドラッグを取り消せる")
+	drag(timeline, point(timeline, "letter", timeline.pixel(3.0)), point(timeline, "bell", timeline.pixel(3.0)))
+	check(ids(board) == ["sky", "letter", "bell", "tint"] and int(board.shot.tracks[1].get("layer", 2)) == 2, "ほかの物と重なる段へは移らない")
 	click(timeline, point(timeline, "letter", 125.0))
 	var shortcut := InputEventKey.new()
 	shortcut.keycode = KEY_DOWN
@@ -66,11 +70,6 @@ func run() -> void:
 		menu.hide()
 		check(ids(board).back() == "letter", "メニューで一番手前へ移す")
 		board.undo_edit()
-	click(timeline, point(timeline, "letter", 125.0))
-	click(timeline, point(timeline, "bell", 125.0), true)
-	drag(timeline, point(timeline, "letter", 125.0), point(timeline, "tint", 125.0) + Vector2(0, 8))
-	check(ids(board) == ["sky", "tint", "letter", "bell"], "複数のレイヤーが順番を保って一緒に動く")
-	board.undo_edit()
 
 	click(timeline, point(timeline, "letter", 30.0))
 	check(board._preview_hidden_ids.has("letter") and board._canvas._pose.captions.is_empty(), "表示ボタンは下見だけから帯を外す")
@@ -117,7 +116,7 @@ func band(id: String, kind: String, source: String) -> Dictionary:
 func row(timeline: Control, id: String, prop := "") -> int:
 	for index in timeline.rows.size():
 		var item: Dictionary = timeline.rows[index]
-		if timeline.workbench.shot.tracks[item.track].id == id and item.prop == prop:
+		if int(item.track) >= 0 and timeline.workbench.shot.tracks[item.track].id == id and item.prop == prop:
 			return index
 	return -1
 
