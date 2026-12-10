@@ -4,6 +4,7 @@ extends RefCounted
 
 const LAYER_MIN := 1
 const LAYER_MAX := 100
+const LAYER_HARD_MAX := 10000  # 手書き JSON などで書ける段の番号の上限（これを超える値は不正）
 const SPARE_ROWS := 3  # タイムラインで、使っている段の下に空けて見せる段の数
 const MIN_ROWS := 6
 
@@ -17,14 +18,20 @@ static func layered(shot: Dictionary) -> bool:
 	return shot.get("tracks", []).any(func(t: Variant) -> bool: return t is Dictionary and t.has("layer"))
 
 
-# 段の上限。基本は LAYER_MAX だが、段を持たない古い演出は帯の本数ぶんの段が要る（古い形式に本数の制限は無い）ので、
-# 帯の本数が LAYER_MAX を超えるときは本数まで広げる。extra は「これから足す帯」の数。
+# 追加・挿入のときの「最後の段」。基本は LAYER_MAX だが、段を持たない古い演出は帯の本数ぶんの段が要る
+# （古い形式に本数の制限は無い）ので、帯の本数や、今使っている一番下の段が LAYER_MAX を超えるときはそこまで広げる。
+# 帯を消して本数が減っても、使っている段は不正にならない（正しい段の範囲は LAYER_HARD_MAX まで）。
+# extra は「これから足す帯」の数。
 static func limit(shot: Dictionary, extra := 0) -> int:
-	return maxi(LAYER_MAX, shot.get("tracks", []).size() + extra)
+	var used := 0
+	for track: Variant in shot.get("tracks", []):
+		if track is Dictionary and valid_value(track.get("layer")):
+			used = maxi(used, int(track.layer))
+	return mini(maxi(maxi(LAYER_MAX, used), shot.get("tracks", []).size() + extra), LAYER_HARD_MAX)
 
 
-# 段の値が 1〜上限の整数か（JSON は数値を小数で返すので 2.0 も許す）。
-static func valid_value(value: Variant, upper := LAYER_MAX) -> bool:
+# 段の値が 1〜LAYER_HARD_MAX の整数か（JSON は数値を小数で返すので 2.0 も許す）。
+static func valid_value(value: Variant, upper := LAYER_HARD_MAX) -> bool:
 	return (value is int or (value is float and is_equal_approx(value, roundf(value)))) \
 			and int(value) >= LAYER_MIN and int(value) <= upper
 
@@ -45,7 +52,7 @@ static func normalize(shot: Dictionary) -> bool:
 	var tracks: Array = shot.tracks
 	var changed := false
 	# 段が無い帯と、段の値が不正な帯（手書き JSON の 0・負・文字・上限超え）は、段を振り直す。
-	var upper := limit(shot)
+	var upper := LAYER_HARD_MAX
 	var missing := tracks.any(func(t: Variant) -> bool: return t is Dictionary and not valid_value(t.get("layer"), upper))
 	if missing and not layered(shot):
 		for index in tracks.size():
@@ -88,7 +95,7 @@ static func max_layer(shot: Dictionary) -> int:
 
 
 static func row_count(shot: Dictionary) -> int:
-	return clampi(maxi(MIN_ROWS, max_layer(shot) + SPARE_ROWS), 1, limit(shot))
+	return clampi(maxi(MIN_ROWS, max_layer(shot) + SPARE_ROWS), 1, LAYER_HARD_MAX)
 
 
 # 指定の段・時間に、ほかの帯（exclude の id を除く）が重なるか。
@@ -136,8 +143,8 @@ static func problem(shot: Dictionary) -> String:
 		if not track.has("layer"):
 			continue  # 段の無い帯は配列の順のまま描く（エディターで開くと一番下の段に置き直す）
 		var value: Variant = track.get("layer")
-		if not valid_value(value, limit(shot)):
-			return "帯「%s」の段は %d〜%d の整数で指定してください。" % [track.get("id", ""), LAYER_MIN, limit(shot)]
+		if not valid_value(value):
+			return "帯「%s」の段は %d〜%d の整数で指定してください。" % [track.get("id", ""), LAYER_MIN, LAYER_HARD_MAX]
 		var layer := int(value)
 		if layer < previous:
 			return "帯は段の番号の順に並べてください。"

@@ -24,8 +24,8 @@ func run() -> void:
 	var board := Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	# 1) 手書き JSON の不正な段（0・負・文字・上限超え）は、開くときに最下段へ振り直して見えるようにする
-	board.edit_shot({"duration": 10.0, "tracks": [band("ok", 2), band("zero", 0), band("neg", -3), band("text", "x"), band("big", 150)]})
+	# 1) 手書き JSON の不正な段（0・負・文字・1万超え）は、開くときに最下段へ振り直して見えるようにする
+	board.edit_shot({"duration": 10.0, "tracks": [band("ok", 2), band("zero", 0), band("neg", -3), band("text", "x"), band("big", 20000)]})
 	await process_frame
 	var layers: Array = board.shot.tracks.map(func(t: Dictionary) -> int: return int(t.layer))
 	check(Cuts.validate(board.shot).is_empty(), "不正な段は開くと直り、検査を通る：%s" % Cuts.validate(board.shot))
@@ -96,6 +96,19 @@ func run() -> void:
 	check(board.shot.tracks.size() == 101 and Cuts.validate(board.shot).is_empty(), "満杯でも足せて、検査を通る：%s" % Cuts.validate(board.shot))
 	board.undo_edit()
 	check(board.shot.tracks == full_before, "取り消すと満杯の状態に戻る")
+	# 9) 101段まで使っている演出から1本消しても、残りの段は不正にならない（本数が減っても段は変わらない）
+	var wide: Array = []
+	for i in 101:
+		wide.append(band("w%d" % i, i + 1, 0.0, 2.0))
+	board.edit_shot({"duration": 2.0, "tracks": wide})
+	await process_frame
+	board.shot.tracks.remove_at(0)
+	check(Cuts.validate(board.shot).is_empty() and Layers.valid_value(101), "1本消しても段101の帯は不正にならない：%s" % Cuts.validate(board.shot))
+	var kept: Array = board.shot.tracks.map(func(t: Dictionary) -> int: return int(t.layer))
+	board.edit_shot(board.shot)
+	await process_frame
+	check(board.shot.tracks.map(func(t: Dictionary) -> int: return int(t.layer)) == kept, "開き直しても段は書き換わらない")
+	check(not Layers.valid_value(Layers.LAYER_HARD_MAX + 1) and Layers.valid_value(Layers.LAYER_HARD_MAX), "段の番号の絶対の上限")
 	print("演出の段の端と不正な値　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))
 
