@@ -15,6 +15,8 @@ const FrameClipEditor := preload("frame_clip_editor.gd")
 const HISTORY_LIMIT := 200
 
 var world := "共通"
+var last_imported := ""     # #863：最後に取り込んだ物（「今すぐ置く」に使う）
+var last_import_note := ""
 var tab := 0                    # 0 物 1 コマ送りの絵 2 音 3 地形タイル
 var selected := ""
 var _queries := PackedStringArray(["", "", "", ""])
@@ -252,7 +254,18 @@ func build_options(box: VBoxContainer) -> void:
 
 	match tab:
 		0:
+			# #863：取り込む先の世界と、取り込んだ後どこに出るかを前後で知らせる。
+			var into: Label = editor.make_note("取り込む先の世界：「%s」（上の「世界」で変えられます）。取り込んだ絵は、物の分類「取り込んだ物」になります。" % world)
+			into.name = "AssetImportTarget"
+			box.add_child(into)
 			box.add_child(editor._button("＋ 画像を取り込む（PNG、いくつでも）", func() -> void: _ask_files(["*.png ; PNG 画像"], _import_objects)))
+			if not last_imported.is_empty() and lib["objects"].has(last_imported):
+				var done: Label = editor.make_note(last_import_note)
+				done.name = "AssetImportDone"
+				box.add_child(done)
+				var place: Button = editor._button("今すぐ置く（物モードへ）", place_now.bind(last_imported))
+				place.name = "AssetPlaceNow"
+				box.add_child(place)
 		1:
 			box.add_child(editor._button("＋ 連番PNGを1つのアニメーションにする", func() -> void: _ask_files(["*.png ; 連番PNG"], _import_sequence)))
 			box.add_child(editor._button("＋ コマ送りの絵を取り込む（横に並んだ PNG）", func() -> void: _ask_files(["*.png ; PNG 画像"], _import_anims)))
@@ -497,9 +510,23 @@ func _import_objects(paths: PackedStringArray) -> void:
 	if not _save(lib, fresh):
 		return
 	selected = next_selected
+	last_imported = next_selected
+	last_import_note = "PNG画像を%d枚、世界「%s」に取り込みました。物モードのパレットに足すと置けます（分類「取り込んだ物」）。" % [fresh.size(), world]
 	editor.reload_library()
 	editor._select_tool(editor.tool_i)
-	_show("PNG画像を%d枚取り込みました" % fresh.size())
+	_show(last_import_note)
+
+
+# #863：取り込んだ物を物モードのパレットに足して選び、すぐ置けるようにする。
+func place_now(id: String) -> void:
+	editor.set_mode("object")
+	var palette = editor._height_ui.object_palette
+	palette.sync_world(editor)  # 取り込んだ直後の定義を読み直してから足す
+	palette.add(id)
+	var tool = editor.tools[editor._tool_numbers.tool_object]
+	tool.current = id
+	editor._select_tool(editor._tool_numbers.tool_object)
+	editor._message("「%s」を選びました。地図をクリックすると置けます。" % String(editor.map.object_defs.get(id, {}).get("name", id)))
 
 
 func _unique_id(base: String, used: Dictionary) -> String:
