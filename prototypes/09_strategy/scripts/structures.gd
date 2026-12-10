@@ -19,23 +19,47 @@ var sim:
 	get: return _sim_ref.get_ref() if _sim_ref != null else null
 	set(value): _sim_ref = weakref(value) if value != null else null
 var list: Array = []         # {"ob": 物, "unit": ユニットの番号, "state": "normal"/"damaged"/"burning"/"broken"}
-var _type_of := {}           # 物の id → 兵種の番号
+var _type_of := {}           # 通常の物IDまたは守備側の耐久設定 → 兵種の番号
 var swap_teams := false      # 持ち主の 0 と 1 を入れ替える（戦略で守り側が青のとき）
+var fortification_percent := 100
+
+
+func configure_fortification(value: Variant) -> void:
+	fortification_percent = 100
+	if (value is int or value is float) and value >= 25 and value <= 400 and floorf(value) == value:
+		fortification_percent = int(value)
+
+
+# 配置時の陣営1が城の守り手。見ている側に応じた陣営番号の交換より先に判定する。
+func _type_key(ob: Dictionary) -> Variant:
+	var def: Dictionary = ob.def
+	if fortification_percent == 100 or ob.get("team") != 1:
+		return String(ob.id)
+	var gate: String = def.get("gate", "closed" if def.get("closed_in_battle", false) else "")
+	if gate.is_empty() and def.get("category", "") != "城":
+		return String(ob.id)
+	# 同じIDでも切替先で素材定義が異なるときは、そちらの耐久・防御・大きさを使う。
+	return [String(ob.id), float(def.hp), float(def.get("armor", 2)), def.get("cells", [[0, 0]]).size()]
 
 
 # 兵種の登録（native.begin の前に呼ぶ）
 func add_types(map, types: Array, type_ids: Array) -> void:
 	for ob in map.objects:
 		var def: Dictionary = ob["def"]
-		if not def.has("hp") or def.get("scenery", false) or _type_of.has(String(ob["id"])):
+		if not def.has("hp") or def.get("scenery", false):
+			continue
+		var key: Variant = _type_key(ob)
+		if _type_of.has(key):
 			continue
 		var cells: Array = def.get("cells", [[0, 0]])
 		var r := 0.45 * sqrt(float(cells.size()))
 		var t := {"name": String(def.get("name", ob["id"])), "hp": float(def["hp"]), "atk": 0, "def": float(def.get("armor", 2)),
 			"range": 0.0, "ranged": false, "cooldown": 1.0, "speed": 0.0, "move": "foot", "radius": r, "chip": {}}
-		_type_of[String(ob["id"])] = types.size()
+		if key is Array:
+			t.hp *= fortification_percent / 100.0
+		_type_of[key] = types.size()
 		types.append(t)
-		type_ids.append("物:" + String(ob["id"]))
+		type_ids.append(("守備物:" if key is Array else "物:") + String(ob["id"]))
 		sim.native.add_unit_type(t)
 
 
@@ -50,7 +74,7 @@ func add_units(map, after_switch := false) -> void:
 		var team := int(ob.get("team", 2))
 		if swap_teams and team < 2:
 			team = 1 - team
-		var type: int = _type_of[String(ob["id"])]
+		var type: int = _type_of[_type_key(ob)]
 		var sid: int
 		if after_switch:
 			sid = sim.native.add_fixed_structure(team, type, p, bool(def.get("siege_target", false)))
@@ -101,7 +125,7 @@ func bind_checkpoint_start(map, rows: Array, registered: Dictionary) -> void:
 		var team := int(ob.get("team", 2))
 		if swap_teams and team < 2:
 			team = 1 - team
-		list.append({"ob": ob, "squad": row[0], "unit": row[1], "type": _type_of[ob.id],
+		list.append({"ob": ob, "squad": row[0], "unit": row[1], "type": _type_of[_type_key(ob)],
 			"team": team, "state": row[2]})
 
 
