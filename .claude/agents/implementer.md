@@ -21,7 +21,7 @@ color: blue
 - GDScript は型を書く（`:=` で型が決まらない値に注意）。長いラムダは名前つきの関数＋`.bind()` にする。
 - 合格の試験を回してから終える。試験を回すだけなら test-runner に頼んでもよいと親に伝える。
 - git は `add` `commit` まで（日本語で何を・なぜ。最後に親から渡された Co-Authored-By 行）。push と取り込みは親がする。
-- git の禁止（全担当共通）：force push、本線（prototypes-02-09）への直接 push、`reset --hard`、`clean`、`checkout -- <ファイル>`、`branch -D`、`rebase`、`stash drop/clear`、無断の merge。主なものは `.claude/settings.json` の deny で止めてある。
+- git の禁止（全担当共通、CLAUDE.md と同じ）：reset・stash・rebase・amend・force push・本線（prototypes-02-09）への直接 push・`clean`・`checkout -- <ファイル>`・`branch -D`・無断の merge。pull は `--ff-only`。主なものは `.claude/settings.json` の deny で止めてある。
 - 終える前に `git diff --stat <元のブランチ>...HEAD` で、さわってよいファイルの外を変えていないか確かめ、結果を返事に書く。
 - 設計の分かれ道・保存形式の変更・戦闘の計算の変更に当たったら、作らずに選択肢を書いて止まる（architect が決める）。
 - 同じ方法で2回失敗したら止めて、試したことを返す（親が architect へ回す）。

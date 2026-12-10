@@ -28,4 +28,4 @@ color: green
 - 原因の推測は1行まで。直し方は書かない（親の仕事）。
 - 同じ試験が同じ理由で2回止まったら、それ以上やり直さずに報告する。
 - 書き込みの禁止は道具の設定（Write/Edit なし）と、この指示で守る。Bash でファイルを書く・消す・git を書き換えることもしない。
-- git の禁止（全担当共通）：force push、本線（prototypes-02-09）への直接 push、`reset --hard`、`clean`、`checkout -- <ファイル>`、`branch -D`、`rebase`、`stash drop/clear`、無断の merge。主なものは `.claude/settings.json` の deny で止めてある。
+- git の禁止（全担当共通、CLAUDE.md と同じ）：reset・stash・rebase・amend・force push・本線（prototypes-02-09）への直接 push・`clean`・`checkout -- <ファイル>`・`branch -D`・無断の merge。pull は `--ff-only`。主なものは `.claude/settings.json` の deny で止めてある。

@@ -21,4 +21,4 @@ color: cyan
   3. 分からなかったこと
 - 同じ探し方で2回見つからなければ、そこで止めて「見つからない・試した方法」を返す（親が上位の担当へ回す）。
 - 書き込みの禁止は道具の設定（Write/Edit なし）と、この指示で守る。Bash でファイルを書く・消す・git を書き換えることもしない。
-- git の禁止（全担当共通）：force push、本線（prototypes-02-09）への直接 push、`reset --hard`、`clean`、`checkout -- <ファイル>`、`branch -D`、`rebase`、`stash drop/clear`、無断の merge。主なものは `.claude/settings.json` の deny で止めてある。
+- git の禁止（全担当共通、CLAUDE.md と同じ）：reset・stash・rebase・amend・force push・本線（prototypes-02-09）への直接 push・`clean`・`checkout -- <ファイル>`・`branch -D`・無断の merge。pull は `--ff-only`。主なものは `.claude/settings.json` の deny で止めてある。

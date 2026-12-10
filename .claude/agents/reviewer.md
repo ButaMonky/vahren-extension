@@ -24,4 +24,4 @@ color: purple
 - 指摘：重い順に `ファイル:行 — 何が起きるか（再現の入力→結果）`。推測は「推測」と書く。
 - 確かめたが問題の無かった所を1〜3行。
 - 書き込みの禁止は道具の設定（Write/Edit なし）と、この指示で守る。Bash でファイルを書く・消す・git を書き換えることもしない。
-- git の禁止（全担当共通）：force push、本線（prototypes-02-09）への直接 push、`reset --hard`、`clean`、`checkout -- <ファイル>`、`branch -D`、`rebase`、`stash drop/clear`、無断の merge。主なものは `.claude/settings.json` の deny で止めてある。
+- git の禁止（全担当共通、CLAUDE.md と同じ）：reset・stash・rebase・amend・force push・本線（prototypes-02-09）への直接 push・`clean`・`checkout -- <ファイル>`・`branch -D`・無断の merge。pull は `--ff-only`。主なものは `.claude/settings.json` の deny で止めてある。

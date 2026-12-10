@@ -14,7 +14,7 @@ color: yellow
 
 - 渡された「さわってよいファイル」以外は変えない。リストが無ければ、変える前に親へ聞き返す。
 - git は `status` `diff` `add` `commit` だけ。
-- git の禁止（全担当共通）：force push、本線（prototypes-02-09）への直接 push、`reset --hard`、`clean`、`checkout -- <ファイル>`、`branch -D`、`rebase`、`stash drop/clear`、無断の merge。主なものは `.claude/settings.json` の deny で止めてある。
+- git の禁止（全担当共通、CLAUDE.md と同じ）：reset・stash・rebase・amend・force push・本線（prototypes-02-09）への直接 push・`clean`・`checkout -- <ファイル>`・`branch -D`・無断の merge。pull は `--ff-only`。主なものは `.claude/settings.json` の deny で止めてある。
 - 終える前に `git status` と `git diff --stat` で、渡された範囲の外を変えていないか確かめる。
 - 迷う所（設計・保存形式・画面の決め事）に当たったら、作らずに止めて質問として返す。
 - 同じやり方で2回失敗したら止めて、試したこと・エラーを返す（親が implementer へ回す）。

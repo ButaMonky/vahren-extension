@@ -20,7 +20,7 @@
 
 - effort は考える量の目安。high ほど深く考え、その分トークンを多く使う。
 - plan モードは、ファイルを読むだけで変えない動作モード。ただし読む担当にも Bash があるので、Bash で書かないことは指示で守る（完全な強制ではない）。
-- git の破壊的な操作（force push、本線への直接 push、`reset --hard`、`clean`、`checkout -- <ファイル>`、`branch -D`、`rebase`、`stash drop/clear`）は、`.claude/settings.json` の deny で全担当（メインの会話も）止める。無断の merge も禁止。
+- git の破壊的な操作（reset・stash・rebase・amend・force push・本線への直接 push・`clean`・`checkout -- <ファイル>`・`branch -D`。CLAUDE.md と同じ）は、`.claude/settings.json` の deny で全担当（メインの会話も）止める。無断の merge も禁止。
 - 書く担当（implementer・lightweight-worker）は `isolation: worktree`（使い捨ての作業コピー）で動き、正本のフォルダを直接いじらない。終える前に `git diff --stat` で範囲の外を変えていないか確かめる。
 - architect は自分の設計を自分だけで監査しない。取り込みの判定の前に reviewer を通す。
 - 定義ファイルは `.claude/agents/<担当>.md` に置く。
@@ -50,7 +50,7 @@
 - 次の決まりは省かない：仕様書（docs/codex/tasks/）、担当の記録、さわってよいファイルの指定、独立レビュー。
 - 同じファイルを同時に複数の担当に渡さない。
 - 書き込む担当は、独立した作業コピーで作業する。作業コピーは worktree（同じ repo から別フォルダを作る git の機能）か別 clone のどちらかを使う。正本のフォルダを直接いじらない。
-- git の破壊的操作はしない：force push、reset --hard、本線への直接 push、無断の merge。
+- git の破壊的操作はしない（上の 2 の一覧、CLAUDE.md と同じ）。
 - 節約のために、品質や完成条件を下げない。
 
 ## 6. 使ったモデルの確かめ方
