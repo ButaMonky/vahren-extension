@@ -9,6 +9,7 @@ extends RefCounted
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Trigger := preload("res://scripts/gimmick_trigger.gd")
 const ObjectTracks := preload("res://scripts/gimmick_object_tracks.gd")
+const Data := preload("res://scripts/data_loader.gd")
 
 # 計算本体がこの係を所有するので、逆向きの参照では寿命を延ばさない。
 var _sim_ref: WeakRef
@@ -26,6 +27,7 @@ var _pending: Array[Dictionary] = []
 var _object_changes: Array[Dictionary] = []
 var _person_orders: Dictionary[int, Array] = {}
 var _first_order_tick := 1
+var _result_signals: Dictionary[String, int] = {}
 var object_track_changed := false # 下見では物の描画一覧も更新する
 var _preview_floods: Array = []
 var _preview_slides: Array = []
@@ -119,6 +121,7 @@ func _reset_tracks(list: Array, base_tick: int) -> void:
 	_person_orders.clear()
 	_first_order_tick = base_tick + 1
 	gimmicks.clear()
+	_result_signals.clear()
 	_floods.clear()
 	_slides.clear()
 	_pending.clear()
@@ -146,6 +149,7 @@ func _activate(data: Dictionary, start: int) -> void:
 	gimmicks.append({"data": data, "start": start})
 	if sim != null:
 		_queue_person_orders(data, start, _first_order_tick)
+		_queue_result_signal(data, start)
 	for tr in data.get("tracks", []):
 		match String(tr["type"]):
 			"flood":
@@ -184,7 +188,9 @@ func restore_person_orders(after_tick: int, base_tick: int) -> void:
 static func has_battle_result(programs: Array) -> bool:
 	for program: Dictionary in programs:
 		for track: Dictionary in program.get("tracks", []):
-			if track.get("type") in ["battle_finish", "person_withdraw", "person_follow", "person_release"]:
+			if track.get("type") in ["battle_finish", "person_withdraw", "person_follow", "person_release", "person_hold", "person_control"]:
+				return true
+			if track.get("awakening_persistent") == true and not preload("battle_cutscene.gd").awakening(track).is_empty():
 				return true
 	return false
 
@@ -222,7 +228,7 @@ func _queue_person_orders(data: Dictionary, start: int, earliest: int) -> void:
 				and (seconds is float or seconds is int) and is_finite(float(seconds))
 				and absf(float(seconds)) <= 3600 and float(seconds) == floorf(float(seconds))):
 				continue
-		elif track.get("type") in ["person_skill", "defeated_skill", "person_withdraw", "person_follow", "person_release"]:
+		elif track.get("type") in ["person_skill", "defeated_skill", "person_withdraw", "person_follow", "person_release", "person_hold", "person_control"]:
 			var time: Variant = track.get("at")
 			var person: Variant = track.get("person")
 			var target: Variant = track.get("target", "")
@@ -230,6 +236,10 @@ func _queue_person_orders(data: Dictionary, start: int, earliest: int) -> void:
 				and person is String and not person.is_empty() and target is String):
 				continue
 			if track.type in ["person_skill", "person_follow"] and target.is_empty():
+				continue
+			if track.type == "person_hold" and not track.get("hold") is bool:
+				continue
+			if track.type == "person_control" and not track.get("allow") is bool:
 				continue
 			if track.type == "defeated_skill" and not track.get("area", "") is String:
 				continue
@@ -258,6 +268,12 @@ func _step_person_orders(tick: int) -> void:
 			continue
 		if track.type == "person_release":
 			sim.stop_following_person(track.person)
+			continue
+		if track.type == "person_hold":
+			sim.set_person_hold(track.person, track.hold)
+			continue
+		if track.type == "person_control":
+			sim.set_person_control(track.person, track.allow)
 			continue
 		if track.type == "person_withdraw":
 			sim.withdraw_person_squad(track.person)
@@ -299,6 +315,7 @@ func _activate_pending(tick: int) -> void:
 	var buildings := {}
 	var person_lookup := Callable(sim, "battle_person_state")
 	var person_area_lookup := Callable(sim, "battle_person_in_area")
+	var chapter_value_lookup := Callable(sim, "battle_chapter_value")
 	for structure: Dictionary in sim.structures.list:
 		buildings[structure.unit] = true
 	for entry in _pending:
@@ -315,7 +332,7 @@ func _activate_pending(tick: int) -> void:
 			if not counts.has(key):
 				counts[key] = _count_units(bounds, object, buildings)
 			var count: Array = counts[key]
-			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2], person_lookup, person_area_lookup):
+			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2], person_lookup, person_area_lookup, chapter_value_lookup):
 				_activate(entry.data, tick + int(entry.delay))
 				continue
 			problem = monitor.problem
@@ -607,16 +624,38 @@ func _step_object_changes(tick: int, out: Dictionary) -> void:
 		object_track_changed = true
 		if sim != null:
 			sim.object_cells_changed.append_array(cells)
+			var signal_id := Data.normalize_gimmick_result_signal(entry.track.get("result_signal"))
+			if not signal_id.is_empty():
+				sim.record_battle_signal(signal_id)
 		for cell in cells:
 			var i: int = map.idx(cell)
 			out[i] = [map.heights[i], ""]
 	_object_changes = remaining
 
 
+# 台本の開始刻みまで合図を保留する。同名なら先に始まる台本の時刻を使う。
+func _queue_result_signal(data: Dictionary, start: int) -> void:
+	var signal_id: String = data.get("result_signal", "")
+	if not signal_id.is_empty():
+		_result_signals[signal_id] = mini(start, _result_signals.get(signal_id, start))
+
+
+func restore_result_signals(after_tick: int) -> void:
+	_result_signals.clear()
+	for entry: Dictionary in gimmicks:
+		if int(entry.start) > after_tick or after_tick == 0:
+			_queue_result_signal(entry.data, entry.start)
+
+
 # ---------- 毎刻み ----------
 # 刻み tick の地形の変化を求めて、地図と C++ の計算の両方に入れる
 func step(tick: int) -> void:
 	_activate_pending(tick)
+	if not _result_signals.is_empty():
+		for signal_id: String in _result_signals.keys():
+			if _result_signals[signal_id] <= tick:
+				sim.record_battle_signal(signal_id)
+				_result_signals.erase(signal_id)
 	var battle = sim
 	var out := {}   # マスの番号 → [高さ, 地形（空なら変えない）]
 	_step_object_changes(tick, out)

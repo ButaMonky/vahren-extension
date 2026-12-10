@@ -28,6 +28,8 @@ const TYPES := [
 	["person_withdraw", "人材の部隊を撤退させる", "#a9cbe4", "指定時刻に、人材の部隊の生存者が戦場を離れる。本人が倒れていても後任の隊長と残った兵は帰還する"],
 	["person_follow", "人材の部隊を追従させる", "#98cdb5", "指定した部隊が味方または敵の人材本人を追う。プレイヤーや台本が別の移動を命じたとき、または追従先の本人が倒れるか撤退したときに追従を終える"],
 	["person_release", "部隊の追従を解除する", "#c3cdb5", "指定した部隊の追従を終え、通常の行動に戻す"],
+	["person_hold", "部隊の待機・解除", "#c3cdb5", "待機を始めると現在の移動を取り消し、自動進軍を止める。待機中も手動命令や近くの敵への応戦はできる。解除すると自動進軍を再び許可する"],
+	["person_control", "部隊の操作権", "#c9b5df", "人材IDで出撃時の部隊を指定し、プレイヤーの移動・攻撃命令を禁止または許可する。すでに出した命令は続き、台本やAIからも命令できる。隊長が交代しても同じ部隊に適用する"],
 ]
 const EASES := ["linear", "in", "out", "inout", "step"]
 const EASE_NAMES := ["一定", "ゆっくり始まる", "ゆっくり終わる", "両方ゆっくり", "急に変わる"]
@@ -74,6 +76,8 @@ static func make(type: String, t: float, map) -> Dictionary:
 		"person_withdraw": return {"type": type, "at": t, "person": ""}
 		"person_follow": return {"type": type, "at": t, "person": "", "target": ""}
 		"person_release": return {"type": type, "at": t, "person": ""}
+		"person_hold": return {"type": type, "at": t, "person": "", "hold": true}
+		"person_control": return {"type": type, "at": t, "person": "", "allow": false}
 		"person_march", "person_arrival": return {"type": type, "at": t, "person": "", "area": ""}
 		"hazard": return {"type": type, "t0": t, "t1": t + 3, "shape": "rect", "rect": area, "dps": 20, "push": [0, 0]}
 	return {"type": type}
@@ -138,7 +142,7 @@ static func marks(tr: Dictionary) -> Array:
 		return [["deadline_change_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] == "battle_finish":
 		return [["battle_finish_at", 0, float(tr.get("at", 0.0))]]
-	if tr["type"] in ["person_march", "person_arrival", "person_skill", "person_skill_area", "defeated_skill", "person_withdraw", "person_follow", "person_release"]:
+	if tr["type"] in ["person_march", "person_arrival", "person_skill", "person_skill_area", "defeated_skill", "person_withdraw", "person_follow", "person_release", "person_hold", "person_control"]:
 		return [["person_march_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] == "lightning":
 		for i in tr["at"].size():
@@ -240,6 +244,14 @@ static func fields(type: String) -> Array:
 		"person_release":
 			return [{"key": "at", "label": "追従を終える時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
 				{"key": "person", "label": "追従を解除する部隊の人材ID", "kind": "text"}]
+		"person_hold":
+			return [{"key": "at", "label": "待機・解除の時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "部隊を率いる人材ID", "kind": "text"},
+				{"key": "hold", "label": "自動進軍を止める（外すと解除）", "kind": "bool"}]
+		"person_control":
+			return [{"key": "at", "label": "操作権を切り替える時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "出撃時の隊長の人材ID", "kind": "text"},
+				{"key": "allow", "label": "プレイヤー操作を許可", "kind": "bool"}]
 		"person_march", "person_arrival":
 			return [{"key": "at", "label": "時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
 				{"key": "person", "label": "人材ID", "kind": "text"},
@@ -290,7 +302,8 @@ static func fields(type: String) -> Array:
 				{"key": "object", "label": "名前付きの物（個別に変える場合）", "kind": "choice", "choices": "named_objects"},
 				{"key": "area", "label": "区域（物の指定が空のとき）", "kind": "choice", "choices": "named_areas"},
 				{"key": "from", "label": "変更前の素材で絞る", "kind": "choice", "choices": "object_materials"},
-				{"key": "to", "label": "変更後の素材", "kind": "choice", "choices": "object_materials"}]
+				{"key": "to", "label": "変更後の素材", "kind": "choice", "choices": "object_materials"},
+				{"key": "result_signal", "label": "差し替え成功時に章へ返す合図", "kind": "result_signal"}]
 		"hazard":
 			return [{"key": "t0", "label": "始まり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.0333333333333333},
 				{"key": "t1", "label": "終わり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.0333333333333333},

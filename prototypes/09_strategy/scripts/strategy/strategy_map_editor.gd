@@ -35,7 +35,7 @@ var _actions := {}
 var _path := ""
 var _edit_state := EventEditor.EditState.new()
 var _dirty: bool:
-	get: return _edit_state.is_dirty() or not _same_geometry(doc.data, _map_saved)
+	get: return _edit_state.is_dirty() or not _same_map_state(doc.data, _map_saved)
 var _map_saved := {}
 var _map_undo: Array[Dictionary] = []
 var _map_redo: Array[Dictionary] = []
@@ -52,6 +52,7 @@ var _battle_map_picker: Button
 var _battle_switch_picker: Button
 var _battle_map_event: EventEditor
 var _battle_map_return: Button
+var _project_issues: ProjectInspector.IssuePanel
 
 
 class MapCanvas extends Control:
@@ -307,6 +308,13 @@ func _ready() -> void:
 	_inspector = VBoxContainer.new()
 	_inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_inspector)
+	_project_issues = ProjectInspector.IssuePanel.new()
+	_project_issues.name = &"StrategyProjectInspectDock"
+	_project_issues.docked = true
+	_project_issues.hide()
+	_project_issues.refresh_requested.connect(_refresh_project_issues)
+	_project_issues.fix_requested.connect(_follow_current_project_issue)
+	layout.add_child(_project_issues)
 	_status = _label(layout, "", 16)
 	if initial_data.is_empty():
 		_load(DEFAULT)
@@ -423,13 +431,17 @@ func mark_dirty() -> void:
 func _map_state() -> Dictionary:
 	var state := {"bases": doc.data.get("bases", []).duplicate(true),
 		"roads": doc.data.get("roads", []).duplicate(true), "selected": selected}
+	if doc.data.has("map_image"):
+		state["map_image"] = doc.data.map_image
 	for key in ["retreat_routes", "closed_roads"]:
 		if doc.data.has(key):
 			state[key] = doc.data[key].duplicate(true)
 	return state
 
 
-func _same_geometry(a: Dictionary, b: Dictionary) -> bool:
+func _same_map_state(a: Dictionary, b: Dictionary) -> bool:
+	if a.get("map_image") != b.get("map_image"):
+		return false
 	if a.get("roads", []) != b.get("roads", []) or a.get("retreat_routes") != b.get("retreat_routes"):
 		return false
 	if a.get("closed_roads", []) != b.get("closed_roads", []):
@@ -445,7 +457,7 @@ func _same_geometry(a: Dictionary, b: Dictionary) -> bool:
 
 
 func _record_map_edit(before: Dictionary) -> void:
-	if not _repair_previous.is_empty() or _same_geometry(doc.data, before):
+	if not _repair_previous.is_empty() or _same_map_state(doc.data, before):
 		return
 	_map_undo.append({"before": before, "after": _map_state()})
 	if _map_undo.size() > MAP_HISTORY_LIMIT:
@@ -468,8 +480,8 @@ func _change_map_history(forward: bool) -> void:
 	var change: Dictionary = source.back()
 	var expected: Dictionary = change.before if forward else change.after
 	var target: Dictionary = change.after if forward else change.before
-	if not _same_geometry(doc.data, expected):
-		_status.text = "別の操作で拠点の位置や接続が変わったため、履歴を適用できません。"
+	if not _same_map_state(doc.data, expected):
+		_status.text = "別の操作で地図が変わったため、履歴を適用できません。"
 		return
 	if not _apply_map_state(target, expected):
 		_status.text = "本拠地・人材・イベントが使っている拠点を履歴で消すことはできません。"
@@ -517,6 +529,12 @@ func _apply_map_state(state: Dictionary, previous: Dictionary) -> bool:
 			doc.data[key] = state[key].duplicate(true)
 		else:
 			doc.data.erase(key)
+	if state.get("map_image") != previous.get("map_image"):
+		if state.has("map_image"):
+			doc.data.map_image = state.map_image
+		else:
+			doc.data.erase("map_image")
+		map_canvas.background = StrategyData.map_texture(String(state.get("map_image", "")))
 	selected = state.selected
 	_repair_map_slot = "default"
 	return true
@@ -533,6 +551,7 @@ func _refresh() -> void:
 	_label(_inspector, "拠点", 21)
 	if base.is_empty():
 		_label(_inspector, "地図の拠点を選ぶ", 16)
+		_button(_inspector, "地図の絵を替える…", _choose_background)
 	else:
 		var id_label := _label(_inspector, "ID：" + String(base.id), 13)
 		id_label.name = "StrategyBaseId"
@@ -543,8 +562,8 @@ func _refresh() -> void:
 		name_field.text_submitted.connect(func(_text: String): name_field.release_focus())
 		if _focus_name_once:
 			_focus_name_once = false
-			name_field.call_deferred("grab_focus")
-			name_field.call_deferred("select_all")
+			name_field.grab_focus()
+			name_field.select_all()
 		_region_field(base)
 		_options("形", {"castle": "城", "fort": "砦", "town": "町", "village": "村"},
 			String(base.get("kind", "town")), _set_base_kind.bind(base))
@@ -556,19 +575,22 @@ func _refresh() -> void:
 		var owner := _options("持ち主", owners, String(base.get("owner", "")), _change_base_owner.bind(base))
 		owner.name = "StrategyBaseOwner"
 		_monthly_income_setting(base)
+		_garrison_capacity_setting(base)
+		_fortification_setting(base)
 		var battle_map := String(base.get("maps", {}).get(_repair_map_slot, ""))
 		var map_label := "戦う地図" if _repair_map_slot == "default" else "戦う地図（%s）" % _repair_map_slot
 		_show_battle_map_preview(map_label, battle_map)
 		_battle_map_picker = _button(_inspector, "ゲーム用の地図を選ぶ…",
 			_choose_battle_map.bind(base, battle_map, _repair_map_slot))
 		_battle_map_picker.name = "StrategyBaseMapPicker"
+		_chapter_battlefield_settings(base)
 		_battle_time_setting(base)
 		_battle_switch_settings(base)
 		_button(_inspector, "この拠点を削除…", _confirm_remove)
 	map_canvas.queue_redraw()
 
 
-# 作品全体の名前を、拠点の設定と独立して変更する。
+# 作品全体の名前と出撃上限を、拠点の設定と独立して変更する。
 func _open_project_settings() -> void:
 	var settings := ConfirmationDialog.new()
 	settings.name = "StrategyProjectSettings"
@@ -584,7 +606,12 @@ func _open_project_settings() -> void:
 	field.custom_minimum_size.x = 420
 	form.add_child(field)
 	settings.register_text_enter(field)
-	settings.confirmed.connect(_apply_project_name.bind(field, settings))
+	var main := _sortie_limit_field(form, "出撃する本隊の部隊数上限（0は無制限）",
+			&"StrategyMainSortieLimit", "main_sortie_limit")
+	var support := _sortie_limit_field(form, "援軍の派遣元1拠点あたりの部隊数上限（0は無制限）",
+			&"StrategyReinforcementOriginLimit", "reinforcement_origin_limit")
+	var starts := _person_start_fields(form)
+	settings.confirmed.connect(_apply_project_settings.bind(field, main, support, starts, settings))
 	settings.canceled.connect(settings.queue_free)
 	add_child(settings)
 	settings.popup_centered()
@@ -592,11 +619,132 @@ func _open_project_settings() -> void:
 	field.select_all()
 
 
-# 適用を選んだときだけ作品名を書き換える。
-func _apply_project_name(field: LineEdit, settings: ConfirmationDialog) -> void:
-	var value := field.text
-	if value != String(doc.data.get("name", "")):
-		doc.data.name = value
+func _sortie_limit_field(form: Container, title: String, node_name: StringName, key: String) -> SpinBox:
+	_label(form, title, 16)
+	var field := SpinBox.new()
+	field.name = node_name
+	field.max_value = StrategyData.Core.SORTIE_LIMIT_MAX
+	field.step = 1
+	field.rounded = true
+	field.value = doc.data.get(key, 0)
+	form.add_child(field)
+	return field
+
+
+func _person_start_fields(form: Container) -> VBoxContainer:
+	_label(form, "本人として開始できる人材（複数選択）", 16)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	form.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.name = "StrategyPersonStarts"
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	var initial: Array = doc.data.get("person_starts", [])
+	var problems := Document.person_start_problems(doc.data)
+	var people := {}
+	for person: Dictionary in doc.data.persons:
+		people[person.get("id")] = person
+	# 既存の登録を先頭に並べ、元の順序を保つ。削除後も登録を外せる。
+	var ids := initial.duplicate()
+	for id in problems:
+		if problems[id] == "" and id not in initial:
+			ids.append(id)
+	for id in ids:
+		var person: Dictionary = people.get(id, {})
+		var row := HBoxContainer.new()
+		list.add_child(row)
+		var choice := CheckBox.new()
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.set_meta("person_id", id)
+		choice.button_pressed = id in initial
+		var reason: String = problems.get(id, "人材が見つかりません。")
+		var status := "在野" if person.get("faction", "") == "" else "家臣"
+		choice.text = "%s（%s）" % [person.get("name", id), status] if reason.is_empty() else "%s（要確認）" % id
+		choice.tooltip_text = str(id) if reason.is_empty() else reason
+		choice.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		row.add_child(choice)
+		choice.toggled.connect(_show_person_intro.bind(row, id))
+		if choice.button_pressed:
+			_show_person_intro(true, row, id)
+	if ids.is_empty():
+		_label(list, "開始できる人材がいません。", 15)
+	scroll.custom_minimum_size.y = minf(144, list.get_combined_minimum_size().y)
+	return list
+
+
+func _show_person_intro(checked: bool, row: Container, id: String) -> void:
+	var selector := row.get_node_or_null("PersonIntro") as OptionButton
+	if selector != null:
+		selector.visible = checked
+		return
+	if not checked:
+		return
+	selector = OptionButton.new()
+	selector.name = "PersonIntro"
+	selector.tooltip_text = "この人材で遊び始めたときに開く章"
+	selector.fit_to_longest_item = false
+	selector.custom_minimum_size.x = 160
+	selector.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	selector.add_item("開始時の章：なし")
+	selector.set_item_metadata(0, "")
+	var previous: String = doc.data.get("person_intro_events", {}).get(id, "")
+	for event: Dictionary in doc.data.get("events", []):
+		selector.add_item(String(event.get("name", event.id)))
+		var index := selector.item_count - 1
+		selector.set_item_metadata(index, event.id)
+		if event.id == previous:
+			selector.select(index)
+	if not previous.is_empty() and selector.selected == 0:
+		selector.add_item("%s（章が見つかりません）" % previous)
+		var missing := selector.item_count - 1
+		selector.set_item_metadata(missing, previous)
+		selector.select(missing)
+	row.add_child(selector)
+
+
+# 適用時にだけ変更し、省略できる項目を使わない旧作品の保存形式を保つ。
+func _apply_project_settings(field: LineEdit, main: SpinBox, support: SpinBox, starts: VBoxContainer, settings: ConfirmationDialog) -> void:
+	var changed := field.text != String(doc.data.get("name", ""))
+	if changed:
+		doc.data.name = field.text
+	var limits := {"main_sortie_limit": main, "reinforcement_origin_limit": support}
+	for key: String in limits:
+		var input: SpinBox = limits[key]
+		input.apply()
+		var count := int(input.value)
+		if count == doc.data.get(key, 0):
+			continue
+		if count == 0:
+			doc.data.erase(key)
+		else:
+			doc.data[key] = count
+		changed = true
+	var selected_starts: Array[String] = []
+	var intros := {}
+	for choice: CheckBox in starts.find_children("*", "CheckBox", true, false):
+		if not choice.button_pressed:
+			continue
+		var id: String = choice.get_meta("person_id")
+		selected_starts.append(id)
+		var intro := choice.get_parent().get_node("PersonIntro") as OptionButton
+		var event_id: String = intro.get_selected_metadata()
+		if not event_id.is_empty() or doc.data.get("person_intro_events", {}).get(id) == "":
+			intros[id] = event_id
+	if selected_starts != doc.data.get("person_starts", []):
+		if selected_starts.is_empty():
+			doc.data.erase("person_starts")
+		else:
+			doc.data.person_starts = selected_starts
+		changed = true
+	if intros != doc.data.get("person_intro_events", {}):
+		if intros.is_empty():
+			doc.data.erase("person_intro_events")
+		else:
+			doc.data.person_intro_events = intros
+		changed = true
+	if changed:
 		mark_dirty()
 	settings.queue_free()
 
@@ -720,6 +868,45 @@ func _fortress_visibility_setting(base: Dictionary) -> void:
 
 
 # この拠点を持つ勢力が毎月受け取る額を、既存の収入の項目に保存する。
+func _fortification_setting(base: Dictionary) -> void:
+	_label(_inspector, "城壁・門の耐久（100%が標準）", 15)
+	var value := SpinBox.new()
+	value.name = &"StrategyBaseFortification"
+	value.min_value = StrategyData.Core.MIN_FORTIFICATION_PERCENT
+	value.max_value = StrategyData.Core.MAX_FORTIFICATION_PERCENT
+	value.step = 1
+	value.suffix = "%"
+	value.value = int(base.get("fortification_percent", 100))
+	value.tooltip_text = "守備側が所有する門と城カテゴリの耐久物に適用します。"
+	value.editable = _repair_previous.is_empty()
+	value.value_changed.connect(func(percent: float):
+		if percent == 100:
+			base.erase("fortification_percent")
+		else:
+			base.fortification_percent = int(percent)
+		mark_dirty())
+	_inspector.add_child(value)
+
+
+func _garrison_capacity_setting(base: Dictionary) -> void:
+	_label(_inspector, "駐留上限（0は無制限）", 15)
+	var capacity := SpinBox.new()
+	capacity.name = &"StrategyBaseGarrisonCapacity"
+	capacity.max_value = StrategyData.Core.MAX_GARRISON_CAPACITY
+	capacity.step = 1
+	capacity.suffix = "部隊"
+	capacity.tooltip_text = "移動・登用などで新しく受け入れられる部隊数です。すでにいる部隊は上限を下げても残ります。"
+	capacity.editable = _repair_previous.is_empty()
+	capacity.value = int(base.get("garrison_capacity", 0))
+	capacity.value_changed.connect(func(value: float):
+		if value == 0:
+			base.erase("garrison_capacity")
+		else:
+			base.garrison_capacity = int(value)
+		mark_dirty())
+	_inspector.add_child(capacity)
+
+
 func _monthly_income_setting(base: Dictionary) -> void:
 	_label(_inspector, "月ごとの収入", 15)
 	var income := SpinBox.new()
@@ -760,6 +947,55 @@ func _set_battle_time(seconds: float, base: Dictionary) -> void:
 	else:
 		base[BattleTime.BASE_FIELD] = int(seconds)
 	mark_dirty()
+
+
+func _chapter_battlefield_settings(base: Dictionary) -> void:
+	var section := VBoxContainer.new()
+	_inspector.add_child(section)
+	var toggle := CheckButton.new()
+	toggle.text = "次の出撃で使う戦場"
+	toggle.tooltip_text = "ここで戦場を登録し、章のLuaの set_battlefield で切り替えます。"
+	_inspector.add_child(toggle)
+	_inspector.move_child(toggle, section.get_index())
+	var maps: Dictionary = base.get("maps", {})
+	var slots: Array[String] = []
+	for slot: String in maps:
+		if slot.begins_with("chapter:"):
+			slots.append(slot)
+	slots.sort()
+	var target := LineEdit.new()
+	target.name = &"StrategyChapterBattlefieldId"
+	target.placeholder_text = "戦場ID（例 rebuilt）"
+	target.tooltip_text = "英数字と下線を使えます。先頭は英字か下線です。"
+	target.editable = _repair_previous.is_empty()
+	section.add_child(target)
+	var add := _button(section, "戦場を登録…", func():
+		var id := target.text.strip_edges()
+		if not id.is_valid_identifier():
+			_status.text = "戦場IDは英字か下線で始め、英数字と下線で指定してください。"
+			return
+		var slot := "chapter:" + id
+		_choose_battle_map(base, String(maps.get(slot, "")), slot))
+	add.name = &"StrategyChapterBattlefieldAdd"
+	add.disabled = not _repair_previous.is_empty()
+	for slot: String in slots:
+		var id := slot.trim_prefix("chapter:")
+		var path := String(maps[slot])
+		var row := HBoxContainer.new()
+		section.add_child(row)
+		var button := _button(row, id + " を選び直す…", _choose_battle_map.bind(base, path, slot))
+		button.tooltip_text = path
+		var remove := _button(row, "削除", func():
+			maps.erase(slot)
+			mark_dirty()
+			_refresh())
+		remove.disabled = not _repair_previous.is_empty()
+		var label := _label(section, path.get_file(), 14)
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.tooltip_text = path
+	toggle.button_pressed = not slots.is_empty()
+	section.visible = toggle.button_pressed
+	toggle.toggled.connect(func(visible: bool): section.visible = visible)
 
 
 func _battle_switch_settings(base: Dictionary) -> void:
@@ -929,7 +1165,7 @@ func _build_author_menu(layout: VBoxContainer) -> void:
 		["元に戻す", _change_map_history.bind(false)], ["やり直す", _change_map_history.bind(true)],
 	])
 	_author_menu(bar, "StrategyDataMenu", "データ", [
-		["勢力…", _open_factions], ["人材…", _open_people], ["人材の動き…", _open_person_motion],
+		["勢力…", _open_factions], ["人材…", _open_people], ["人材の動き…", _open_person_motion], ["人材の顔…", _open_person_portraits],
 		["兵種と配属…", _open_unit_roster], ["装備…", _open_equipment],
 		["技を作る…", _open_combat_skills], ["効果を作る…", _open_effects],
 	])
@@ -999,16 +1235,45 @@ func _request_new() -> void:
 		_status.text = "修復を完了するか、修復を取り消してから新規作成してください。"
 		return
 	if _dirty:
-		_confirm("保存していない変更があります。新しい作品を作りますか？", _begin_new)
+		_confirm("保存していない変更があります。新しい作品を作りますか？", _show_new_background)
 	else:
-		_begin_new()
+		_show_new_background()
 
 
-func _begin_new() -> void:
+# 背景が決まるまでは開いている作品を切り替えない。
+func _show_new_background(problem := "") -> void:
+	var dialog := AcceptDialog.new()
+	dialog.name = &"StrategyNewMapBackground"
+	dialog.title = "新しい作品"
+	dialog.ok_button_text = "取り消す"
+	var choices := VBoxContainer.new()
+	choices.custom_minimum_size.x = 360
+	dialog.add_child(choices)
+	_label(choices, "戦略地図の背景を選ぶ" if problem.is_empty() else problem, 17)
+	_button(choices, "地図の絵を選ぶ…", func():
+		dialog.hide()
+		dialog.queue_free()
+		_choose_background(true))
+	_button(choices, "見本の島で始める", _start_new_from_choice.bind(dialog, "strategy/world.png"))
+	_button(choices, "白紙で始める", _start_new_from_choice.bind(dialog, ""))
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+func _start_new_from_choice(dialog: AcceptDialog, background: String) -> void:
+	dialog.hide()
+	dialog.queue_free()
+	_begin_new(background)
+
+
+func _begin_new(background := "strategy/world.png", texture: Texture2D = null) -> void:
 	doc.begin_new()
-	_set_document("")
+	doc.data.map_image = background
+	_set_document("", texture)
 	set_action("select")
-	_status.text = "新しい作品を開きました。拠点や勢力を足せます。"
+	_status.text = "新しい作品を開きました。「拠点を足す」で地図に最初の拠点を置けます。"
 
 
 func _open_factions(faction_id := "") -> void:
@@ -1144,7 +1409,8 @@ func _finish_repair(refresh := true) -> void:
 		_refresh()
 
 
-func _set_document(path: String) -> void:
+func _set_document(path: String, texture: Texture2D = null) -> void:
+	_project_issues.reset()
 	if is_instance_valid(_battle_map_event):
 		_battle_map_event.queue_free()
 	_battle_map_event = null
@@ -1160,7 +1426,7 @@ func _set_document(path: String) -> void:
 	map_canvas.drag = ""
 	map_canvas.drag_before = {}
 	_refresh_map_history()
-	map_canvas.background = StrategyData.map_texture(String(doc.data.get("map_image", "")))
+	map_canvas.background = texture if texture != null else StrategyData.map_texture(String(doc.data.get("map_image", "")))
 	map_canvas.zoom = 1.0
 	map_canvas.pan = Vector2.ZERO
 	_refresh()
@@ -1168,7 +1434,10 @@ func _set_document(path: String) -> void:
 
 
 func _save(path: String) -> void:
-	if doc.save(path) != OK:
+	var result := doc.save(path)
+	if result != OK:
+		if result == ERR_INVALID_DATA and _repair_previous.is_empty():
+			_inspect_project()
 		_status.text = doc.problem if not doc.problem.is_empty() else "シナリオを保存できませんでした。"
 		return
 	_path = path
@@ -1190,6 +1459,8 @@ func _play() -> void:
 	if validation.is_empty():
 		validation = doc.validate_switch_maps()
 	if not validation.is_empty():
+		if _repair_previous.is_empty():
+			_inspect_project()
 		_status.text = validation
 		return
 	var owners := {}
@@ -1268,7 +1539,8 @@ func _open_effects() -> void:
 	window.scenario = doc.data
 	window.edited.connect(mark_dirty)
 	add_child(window)
-	window.popup_centered()
+	# 画面の 85% に収める（下の端が見えなくならないように、#842）。
+	window.popup_centered_clamped(Vector2i(820, 620), 0.85)
 
 
 # 人材から来た場合だけ、技を閉じると元の人材の窓に戻す。
@@ -1298,6 +1570,18 @@ func _open_combat_skills(person_id := "", skill_id := "", return_to: Window = nu
 func _resume_person_after_combat_skill(window: Window, person_id: String) -> void:
 	if is_instance_valid(window) and window.is_inside_tree() and not window.is_queued_for_deletion():
 		window.resume_person(person_id)
+
+
+func _open_person_portraits() -> void:
+	var people: Array = doc.data.get("persons", [])
+	if people.is_empty():
+		_status.text = "このシナリオには人材がいません。"
+		return
+	var window := preload("scenario_person_portrait_editor.gd").new()
+	window.people = people
+	window.portraits_changed.connect(mark_dirty)
+	add_child(window)
+	window.popup_centered()
 
 
 func _open_person_motion() -> void:
@@ -1425,6 +1709,8 @@ func _focus_event_issue(events: EventEditor, issue: Dictionary) -> void:
 	if scene < 0:
 		return
 	events.select_node(scene)
+	if issue.has("dialogue_line"):
+		events.focus_dialogue_line(int(issue.dialogue_line))
 	var track: int = issue.get("track", -1)
 	if nodes[scene].kind == "shot" and track >= 0 and track < nodes[scene].shot.get("tracks", []).size():
 		events._shot.select_track(track)
@@ -1432,18 +1718,34 @@ func _focus_event_issue(events: EventEditor, issue: Dictionary) -> void:
 			events._shot.seek(issue.time)
 
 
-# 確認のたびに、編集中の作品から新しい一覧を作る。
+# 欠落素材の修復を続ける間だけ、専用の窓を開く。
 func _inspect_project() -> void:
-	var window := ProjectInspector.new()
 	if not _repair_previous.is_empty():
-		window.issues = doc.asset_issues()
-		if not window.issues.is_empty():
+		var missing := doc.asset_issues()
+		if not missing.is_empty():
+			var window := ProjectInspector.new()
+			window.issues = missing
 			window.repair_title = String(doc.data.name)
-	if window.issues.is_empty():
-		window.issues = ProjectInspector.inspect(doc.data)
-	window.fix_requested.connect(_go_to_project_issue, CONNECT_DEFERRED)
-	add_child(window)
-	window.popup_centered(Vector2i(720, 360))
+			window.fix_requested.connect(_go_to_project_issue, CONNECT_DEFERRED)
+			add_child(window)
+			window.popup_centered(Vector2i(720, 360))
+			return
+	_refresh_project_issues()
+	_project_issues.show()
+
+
+func _refresh_project_issues() -> void:
+	_project_issues.replace_issues(ProjectInspector.inspect(doc.data))
+
+
+# 修正や帯の並べ替えで古くなった行から、別の場所へ誤って移らない。
+func _follow_current_project_issue(issue: Dictionary) -> void:
+	var current := ProjectInspector.inspect(doc.data)
+	if not current.has(issue):
+		_project_issues.replace_issues(current)
+		_status.text = "変更を検査に反映しました。一覧から場所を選び直してください。"
+		return
+	_go_to_project_issue(issue)
 
 
 # 一覧にあった場所を、作者が普段使う編集画面で選ぶ。
@@ -1473,7 +1775,7 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 					scroll.ensure_control_visible.call_deferred(_battle_switch_picker)
 				elif issue.route == "repair_embedded":
 					_open_asset_repair(issue)
-		"repair_event", "repair_rig", "repair_background":
+		"repair_event", "repair_rig", "repair_background", "repair_faction", "repair_person_portrait":
 			_open_asset_repair(issue)
 		"new_base": set_action("add")
 		"faction": _open_factions(id)
@@ -1493,6 +1795,8 @@ func _open_asset_repair(issue: Dictionary) -> void:
 	var preview: EventEditor = null
 	if issue.has("node") and issue.route != "repair_embedded":
 		preview = _open_events(issue.id, issue.node, int(issue.get("track", -1)))
+		if preview != null and issue.has("dialogue_line"):
+			preview.focus_dialogue_line(int(issue.dialogue_line))
 	var window := AssetRepairEditor.new()
 	window.issue = issue
 	window.apply_replacement = _apply_asset_replacement.bind(issue, preview)
@@ -1568,7 +1872,8 @@ func _apply_battle_map(path: String, base: Dictionary, slot: String) -> void:
 		_refresh()
 		_status.text = "戦闘中の切替先を指定しました　" + path.get_file()
 		return
-	var problem := Document.Assets.exported_battle_map_problem(path)
+	var problem := Document.Assets.new().replacement_map_problem(path) if slot.begins_with("chapter:") \
+		else Document.Assets.exported_battle_map_problem(path)
 	if not problem.is_empty():
 		_status.text = problem
 		return
@@ -1577,7 +1882,7 @@ func _apply_battle_map(path: String, base: Dictionary, slot: String) -> void:
 	base.maps = maps
 	mark_dirty()
 	_refresh()
-	_status.text = "戦う地図を指定しました　" + path.get_file()
+	_status.text = ("章で使う戦場を登録しました　" if slot.begins_with("chapter:") else "戦う地図を指定しました　") + path.get_file()
 
 
 func _is_exported_map(data: Variant) -> bool:
@@ -1587,7 +1892,7 @@ func _is_exported_map(data: Variant) -> bool:
 	return version == 1 or version == 2
 
 
-func _choose_background() -> void:
+func _choose_background(for_new := false) -> void:
 	var dialog := FileDialog.new()
 	dialog.title = "戦略地図の背景を選ぶ"
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -1596,14 +1901,23 @@ func _choose_background() -> void:
 	dialog.file_selected.connect(func(path: String):
 		var localized := ProjectSettings.localize_path(path)
 		var texture := StrategyData.map_texture(localized)
+		dialog.hide()
+		dialog.queue_free()
 		if texture == null:
-			_status.text = "背景のPNGを開けませんでした。"
-		else:
+			if for_new:
+				_show_new_background("背景のPNGを開けませんでした。")
+			else:
+				_status.text = "背景のPNGを開けませんでした。"
+		elif for_new:
+			_begin_new(localized, texture)
+		elif doc.data.get("map_image") != localized:
+			var before := _map_state()
 			doc.data.map_image = localized
 			map_canvas.background = texture
+			_record_map_edit(before)
 			map_canvas.queue_redraw()
-			mark_dirty()
-		dialog.queue_free())
+			_refresh()
+			_status.text = "地図の絵を替えました。")
 	dialog.canceled.connect(dialog.queue_free)
 	add_child(dialog)
 	dialog.popup_centered_ratio(0.65)

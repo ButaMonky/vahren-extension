@@ -52,6 +52,9 @@ func _run() -> void:
 	first.name = "拠点4"
 	_check(editor.next_base_name() == "拠点1", "一番小さい空き番号を使う（拠点2・3・4 があれば拠点1）")
 	editor.map_pressed("", Vector2(1300, 420))
+	var latest := editor.find_child("StrategyBaseName", true, false) as LineEdit
+	_check(latest != null and latest.has_focus() and latest.get_selected_text() == "拠点1",
+			"同じフレームでも追加した名前欄が入力を受け取れる")
 	_check(editor.next_base_name() == "拠点5", "拠点1〜4 が埋まれば拠点5（手で付けた名前とも重ならない）")
 
 	# 選ぶ道具で既にある拠点を選んだときは、名前の欄に勝手に移らない。

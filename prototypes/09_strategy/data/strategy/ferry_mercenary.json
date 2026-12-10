@@ -1,0 +1,153 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "name": "港のひと月契約",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "port",
+      "name": "渡し守の港",
+      "x": 485,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 80,
+      "owner": "ferrymen",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "battle_time_limit_sec": 3,
+      "tags": []
+    },
+    {
+      "id": "tower",
+      "name": "北岬の灯台",
+      "x": 755,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 90,
+      "owner": "coast",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "tags": [],
+      "battle_time_limit_sec": 3
+    }
+  ],
+  "roads": [
+    [
+      "port",
+      "tower"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "ferrymen",
+      "name": "渡し守",
+      "capital": "port",
+      "color": "#4389c2",
+      "initiative": 100,
+      "money": 0
+    },
+    {
+      "id": "coast",
+      "name": "北岬の番所",
+      "capital": "tower",
+      "color": "#9b9b8a",
+      "initiative": 20,
+      "money": 0
+    }
+  ],
+  "persons": [
+    {
+      "id": "mio",
+      "name": "ミオ",
+      "faction": "ferrymen",
+      "base": "port",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "toki",
+      "name": "トキ",
+      "faction": "coast",
+      "base": "tower",
+      "leader": "knight",
+      "troop": "knight",
+      "troops": 7,
+      "level": 4,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "nagi",
+      "name": "ナギ",
+      "faction": "",
+      "base": "port",
+      "leader": "archer",
+      "troop": "archer",
+      "troops": 3,
+      "level": 1,
+      "cost": 25,
+      "skills": []
+    }
+  ],
+  "intro_events": {
+    "ferrymen": "ferry_mercenary"
+  },
+  "events": [
+    {
+      "id": "ferry_mercenary",
+      "name": "渡し守と傭兵の約束",
+      "start": "meeting",
+      "nodes": [
+        {
+          "id": "meeting",
+          "kind": "dialogue",
+          "speaker": "ナギ",
+          "text": "渡し場の守りは、今月だけ引き受けよう。",
+          "next": "contract"
+        },
+        {
+          "id": "contract",
+          "kind": "lua_effect",
+          "lua": "add_faction_money(\"ferrymen\", -25)\nset_mercenary_contract(\"nagi\", \"ferrymen\", 1)",
+          "next": "signed"
+        },
+        {
+          "id": "signed",
+          "kind": "dialogue",
+          "speaker": "ミオ",
+          "text": "北岬へ向かおう。次の月にはナギは在野に戻る。",
+          "next": "verify"
+        },
+        {
+          "id": "verify",
+          "kind": "branch",
+          "lua": "return mercenary_contract_months(\"nagi\") == 1 and person_faction(\"nagi\") == \"ferrymen\"",
+          "yes": "ready",
+          "no": "invalid"
+        },
+        {
+          "id": "ready",
+          "kind": "end",
+          "text": "港からの出撃にナギを選べる。"
+        },
+        {
+          "id": "invalid",
+          "kind": "end",
+          "text": "契約の状態を確認できなかった。"
+        }
+      ]
+    }
+  ]
+}
