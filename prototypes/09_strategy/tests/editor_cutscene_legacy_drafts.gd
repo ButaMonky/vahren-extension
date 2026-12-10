@@ -44,13 +44,14 @@ func _run() -> void:
 func _exercise(author: RefCounted, folder: String, original: String) -> void:
 	var shot: Dictionary = author.data.events[0].nodes[0].shot
 	var before: Dictionary = author.data.duplicate(true)
+	before.events[0].nodes[0].shot.layer_order = "free"
 	var bytes := FileAccess.get_file_as_bytes(original)
 	var work := Workbench.new()
 	root.add_child(work)
 	work.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	work.edited.connect(func(): _edits += 1)
 	work.edit_shot(shot)
-	if not _check(_field(work._fields, "キーがない場合の値") != null,
+	if not _check(_field(work._fields, "基本の値") != null,
 			"旧形式を開くと項目が編集できる"):
 		work.free()
 		return
@@ -72,11 +73,11 @@ func _exercise(author: RefCounted, folder: String, original: String) -> void:
 	_check(work._frame_table.get_root().get_first_child() == null, "キーの省略を空の時間表として開く")
 	work.seek(1.5)
 	_check(_edits == 0 and author.data == before and FileAccess.get_file_as_bytes(original) == bytes,
-		"開く・選ぶ・下見をしても元のシナリオと未編集の状態を保つ")
+		"開く・選ぶ・下見では重ね順の形式だけ補い、保存済みのファイルと未編集の状態を保つ")
 
 	work.select_track(3)
 	_choose(_field(work._fields, "項目") as OptionButton, "字幕の本文")
-	var caption := _field(work._fields, "キーがない場合の値") as TextEdit
+	var caption := _field(work._fields, "基本の値") as TextEdit
 	if _check(caption != null and caption.text.is_empty(), "字幕を既定の空欄から編集できる"):
 		caption.text = "古い作品の字幕"
 		caption.text_changed.emit()

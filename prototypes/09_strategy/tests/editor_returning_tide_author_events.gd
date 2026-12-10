@@ -2,7 +2,7 @@
 extends "res://tests/editor_returning_tide_author_roster.gd"
 
 const Flow := preload("res://scripts/strategy/scenario_event.gd")
-const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
+const Terms := preload("res://scripts/editor/editor_terms.gd")
 const MANIFEST := "検証の対応.json"
 const NEXT_LABEL := {"dialogue": "クリック後", "shot": "次の場面", "lua_effect": "変更した後"}
 const RESULT_LABEL := {"win": "勝った後", "lose": "負けた後",
@@ -16,7 +16,8 @@ func _author_additional_content(editor: Node) -> bool:
 		return false
 	var events = editor.get_child(editor.get_child_count() - 1)
 	for chapter: Dictionary in _reference.events:
-		_create_chapter(events, chapter)
+		if not _create_chapter(events, chapter):
+			return false
 		await process_frame
 	for i in _reference.events.size():
 		var chapter: Dictionary = _reference.events[i]
@@ -47,22 +48,30 @@ func _author_additional_content(editor: Node) -> bool:
 	return true
 
 
-func _create_chapter(events, chapter: Dictionary) -> void:
-	_press(events, "イベントを足す")
+func _create_chapter(events, chapter: Dictionary) -> bool:
+	if not _press(events, "イベントを足す"):
+		return false
 	_chapter_ids[chapter.id] = events._event().id
 	_edit_line(events._fields, "イベント名", _chapter_label(chapter))
 	var ids := {}
-	var used_defaults := {}
+	# 選択中の直後へ場面を足すと結末の行番号が変わるので、最初からある場面はIDを覚える。
+	var defaults := {}
+	for scene: Dictionary in events._event().nodes:
+		defaults[scene.kind] = scene.id
 	for node: Dictionary in chapter.nodes:
-		if node.kind in ["dialogue", "end"] and not used_defaults.has(node.kind):
-			used_defaults[node.kind] = true
-			events.select_node(0 if node.kind == "dialogue" else 1)
-		else:
-			_pick_id(events._new_kind, node.kind)
-			_press(events, "場面を足す")
-		ids[node.id] = events._node().id
-		_edit_line(events._fields, "場面名", node.get("title", node.id))
+		if defaults.has(node.kind):
+			var original_id: String = defaults[node.kind]
+			var scenes: Array = events._event().nodes
+			events.select_node(scenes.find_custom(func(scene: Dictionary) -> bool: return scene.id == original_id))
+			defaults.erase(node.kind)
+		elif not _pick_id(events._new_kind, node.kind) or not _press(events, "場面を足す"):
+			return false
+		var selected: Dictionary = events._node()
+		if selected.get("kind") != node.kind or not _edit_line(events._fields, "場面名", node.get("title", node.id)):
+			return false
+		ids[node.id] = selected.id
 	_node_ids[chapter.id] = ids
+	return true
 
 
 func _chapter_label(chapter: Dictionary) -> String:
@@ -174,17 +183,39 @@ func _author_shot(shot, sample: Dictionary) -> bool:
 		for property: String in track.get("properties", {}):
 			if not _pick_track_channel(shot, property):
 				return false
-			_set_property(_field(fields, "キーがない場合の値"), track.properties[property])
+			_set_property(_field(fields, "基本の値"), track.properties[property])
 		for property: String in track.get("keys", {}):
 			if not _pick_track_channel(shot, property):
 				return false
-			for key: Array in track.keys[property]:
+			var keys: Array = track.keys[property]
+			var final: Array = keys.back()
+			# 旧データは次の点がないキーにも補間名を保存していた。
+			var temporary_end: bool = final[2] != "linear"
+			var extra_at := float(track.start) + float(final[0]) + 0.05
+			if temporary_end:
+				if extra_at > sample.duration:
+					_field(fields, "演出の長さ").value = extra_at
+				if extra_at > track.end:
+					fields.find_child("StoryTrackEnd", true, false).value = extra_at
+				shot.seek(extra_at)
+				fields.find_child("StoryAddChannelKey", true, false).pressed.emit()
+			for index in range(keys.size() - 1, -1, -1):
+				var key: Array = keys[index]
 				shot.seek(float(track.start) + float(key[0]))
 				fields.find_child("StoryAddChannelKey", true, false).pressed.emit()
 				_set_property(_field(fields, "キーの値"), key[1])
-				var ease := fields.find_child("MotionEasePreset", true, false) as OptionButton
-				if not _pick_text(ease, Ease.NAMES[Ease.KINDS.find(key[2])]):
+				if key[2] != "linear":
+					var method := fields.find_child("StoryMotionMethod", true, false) as OptionButton
+					if not _pick_text(method, Terms.text("motion." + String(key[2]))):
+						return false
+			if temporary_end:
+				shot.seek(extra_at)
+				fields.find_child("StoryAddChannelKey", true, false).pressed.emit()
+				if not _press(fields, "このキーを消す"):
 					return false
+				fields.find_child("StoryTrackEnd", true, false).value = track.end
+				if extra_at > sample.duration:
+					_field(fields, "演出の長さ").value = sample.duration
 	return true
 
 

@@ -61,9 +61,13 @@ func _edit_sample(editor: Control) -> bool:
 		return false
 	(dialog.find_child("SkillHealAmount", true, false) as SpinBox).value = HEAL
 	var seek := dialog.find_child("SkillPreviewTime", true, false) as Slider
-	seek.value = 0.1
 	var preview = dialog.find_child("SkillPreview", true, false)
-	_check(preview.heal_preview_health() == PackedFloat64Array([48, 100, 40]), "下見で傷のある味方だけが8回復")
+	seek.value = 0.0
+	var before_heal: PackedFloat64Array = preview.heal_preview_health()
+	seek.value = 0.1
+	_check(before_heal == PackedFloat64Array([40, 100, 40, 100])
+		and preview.heal_preview_health() == PackedFloat64Array([48, 100, 40, 100]),
+		"下見で負傷した味方だけが8回復し、別の味方・敵・術者は変わらない")
 	if not _check(_pick_id(list, "b04_volley") and _press(dialog, "複製"), "ナギの三連射を複製"):
 		return false
 	_skill = dialog._active

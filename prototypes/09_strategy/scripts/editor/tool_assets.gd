@@ -477,6 +477,7 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String, refresh: Cal
 func _import_objects(paths: PackedStringArray) -> void:
 	var lib := _lib()
 	var fresh: Array = []
+	var next_selected := selected
 	for p in paths:
 		var img := Image.load_from_file(p)
 		if img == null:
@@ -489,10 +490,16 @@ func _import_objects(paths: PackedStringArray) -> void:
 		lib["objects"][id] = {"name": p.get_file().get_basename(), "category": "取り込んだ物",
 			"foot": [img.get_width() / 2, img.get_height() - 4], "cells": [[0, 0]], "passable": true}
 		fresh.append([id, img])
-		selected = id
-	_save(lib, fresh)
+		next_selected = id
+	if fresh.is_empty():
+		_show("取り込めるPNG画像がありませんでした")
+		return
+	if not _save(lib, fresh):
+		return
+	selected = next_selected
 	editor.reload_library()
 	editor._select_tool(editor.tool_i)
+	_show("PNG画像を%d枚取り込みました" % fresh.size())
 
 
 func _unique_id(base: String, used: Dictionary) -> String:
@@ -507,58 +514,84 @@ func _unique_id(base: String, used: Dictionary) -> String:
 	return id
 
 
-# ライブラリを書き出す。物の画像は（新しいもの fresh も含めて）アトラスに詰め直す
-func _save(lib: Dictionary, fresh: Array) -> void:
-	var dir := ProjectSettings.globalize_path(_dir())
-	DirAccess.make_dir_recursive_absolute(dir)
-	var old: Image = null
-	if FileAccess.file_exists(_dir() + "/atlas.png"):
-		old = TilesetRes.load_png(_dir() + "/atlas.png")
-	var imgs: Array = []          # [id, Image]
-	for id in lib["objects"]:
-		var def: Dictionary = lib["objects"][id]
-		if def.has("atlas") and old != null:
-			var r: Array = def["atlas"]
-			imgs.append([id, old.get_region(Rect2i(int(r[0]), int(r[1]), int(r[2]), int(r[3])))])
-	for f in fresh:
-		imgs.append(f)
-	if not imgs.is_empty():
-		# 棚の詰め方（高い順に左から）
-		imgs.sort_custom(func(a, b): return (a[1] as Image).get_height() > (b[1] as Image).get_height())
-		var aw := 512
-		var x := 0
-		var y := 0
-		var row_h := 0
-		var pos := {}
-		for e in imgs:
-			var im: Image = e[1]
-			aw = maxi(aw, im.get_width())
-			if x + im.get_width() > aw:
-				x = 0
-				y += row_h + 1
-				row_h = 0
-			pos[e[0]] = Vector2i(x, y)
-			x += im.get_width() + 1
-			row_h = maxi(row_h, im.get_height())
-		var sheet := Image.create_empty(aw, maxi(1, y + row_h), false, Image.FORMAT_RGBA8)
-		sheet.fill(Color(0, 0, 0, 0))
-		for e in imgs:
-			var im: Image = e[1]
-			var p: Vector2i = pos[e[0]]
-			sheet.blit_rect(im, Rect2i(Vector2i.ZERO, im.get_size()), p)
-			lib["objects"][e[0]]["atlas"] = [p.x, p.y, im.get_width(), im.get_height()]
-		sheet.save_png(dir + "/atlas.png")
-		lib["atlas"] = "atlas.png"
-	var f := FileAccess.open(dir + "/library.json", FileAccess.WRITE)
-	if f == null:
-		return
-	f.store_string(_to_text(lib))
-	f.close()
+# 新しい画像を確定した後で台帳を差し替える。途中で終了しても旧台帳が旧画像を開ける。
+func _save(lib: Dictionary, fresh: Array) -> bool:
+	var draft := lib.duplicate(true)
+	var problem := ""
+	if not fresh.is_empty():
+		problem = _extend_object_atlas(draft, fresh)
+	if problem.is_empty():
+		problem = TileLibrary._write(world, draft, Library.root_dir())
+	if not problem.is_empty():
+		_show(problem)
+		return false
 	preload("res://scripts/map_anim_clip.gd").invalidate()
+	return true
 
 
-static func _to_text(lib: Dictionary) -> String:
-	return TileLibrary.to_text(lib)
+# 既存の物と連結画像は位置を維持し、今回の画像だけを空いている帯へまとめる。
+func _extend_object_atlas(lib: Dictionary, fresh: Array) -> String:
+	var dir := ProjectSettings.globalize_path(_dir())
+	if DirAccess.make_dir_recursive_absolute(dir) != OK:
+		return "素材の保存先を作れませんでした"
+	var source := dir.path_join(String(lib.get("atlas", "atlas.png")))
+	var prior: Image = null
+	if FileAccess.file_exists(source):
+		prior = Image.load_from_file(source)
+		if prior == null or prior.is_empty():
+			return "登録済みの物の画像シートを開けませんでした"
+	for def: Dictionary in lib.objects.values():
+		if def.has("atlas") and not _atlas_contains(prior, def.atlas):
+			return "登録済みの物の画像の位置を確認してください"
+		for link: Variant in def.get("links", {}).values():
+			if link is Array and not _atlas_contains(prior, link):
+				return "登録済みの連結画像の位置を確認してください"
+
+	var old_size := prior.get_size() if prior != null else Vector2i.ZERO
+	var width := maxi(512, old_size.x)
+	for row: Array in fresh:
+		width = maxi(width, (row[1] as Image).get_width())
+	# 画像の背が高い順で詰め、同じ取り込みでの余白を減らす。
+	var rows := fresh.duplicate()
+	rows.sort_custom(func(a, b): return (a[1] as Image).get_height() > (b[1] as Image).get_height())
+	var position := Vector2i(0, old_size.y + 1 if old_size.y > 0 else 0)
+	var row_height := 0
+	var placements := {}
+	for row: Array in rows:
+		var image: Image = row[1]
+		if position.x + image.get_width() > width:
+			position = Vector2i(0, position.y + row_height + 1)
+			row_height = 0
+		placements[row[0]] = position
+		position.x += image.get_width() + 1
+		row_height = maxi(row_height, image.get_height())
+	var height := position.y + row_height
+	if width > 16384 or height > 16384:
+		return "物の画像シートが16384ピクセルを超えます"
+	var sheet := Image.create_empty(width, height, false, Image.FORMAT_RGBA8)
+	if prior != null:
+		prior.convert(Image.FORMAT_RGBA8)
+		sheet.blit_rect(prior, Rect2i(Vector2i.ZERO, old_size), Vector2i.ZERO)
+	for row: Array in rows:
+		var image: Image = row[1]
+		var at: Vector2i = placements[row[0]]
+		sheet.blit_rect(image, Rect2i(Vector2i.ZERO, image.get_size()), at)
+		lib.objects[row[0]].atlas = [at.x, at.y, image.get_width(), image.get_height()]
+
+	# 新しい名前なので、保存失敗時でも開いている別の作業の画像には触れない。
+	var atlas_name := "atlas-%s.png" % Crypto.new().generate_random_bytes(16).hex_encode()
+	if sheet.save_png(dir.path_join(atlas_name)) != OK:
+		return "物の画像シートを保存できませんでした"
+	lib.atlas = atlas_name
+	return ""
+
+
+# 地図から読める矩形が、新しいシートにも同じ位置で残ることを確認する。
+static func _atlas_contains(sheet: Image, region: Variant) -> bool:
+	if sheet == null or not region is Array or region.size() != 4:
+		return false
+	var rect := Rect2i(int(region[0]), int(region[1]), int(region[2]), int(region[3]))
+	return rect.has_area() and Rect2i(Vector2i.ZERO, sheet.get_size()).encloses(rect)
 
 
 # ---------- コマ送りの絵 ----------

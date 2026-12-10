@@ -12,12 +12,17 @@ var alt:=false
 var refresh_key:Array=[]
 var viewport_pos := Vector2.INF
 
+# 絵を持たない形（Godot の標準の十字・移動）。docs/editor-cursor-rules.md の「点を打つ道具＝十字」など。
+const SYSTEM_SHAPES := {"cross": Input.CURSOR_CROSS, "move": Input.CURSOR_MOVE}
+
 func apply(id:String) -> void:
 	if id==current:return
 	current=id
-	if id=="arrow":
+	if id=="arrow" or SYSTEM_SHAPES.has(id):
 		Input.set_custom_mouse_cursor(null)
+		Input.set_default_cursor_shape(SYSTEM_SHAPES.get(id, Input.CURSOR_ARROW))
 		return
+	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 	if not textures.has(id):
 		var path := ROOT+id+".svg"
 		var image := Image.new()
@@ -55,6 +60,10 @@ func update(ed) -> void:
 			apply("section-hand" if hit and ed._height_ui.settings.tool_cursors else "arrow")
 			refresh_key.clear()
 			return
+		# 置く・消す・並べる型は十字、動かす型は移動の矢印（地図の上で、マスの中のときだけ）。
+		apply(object_tool_cursor(ed, tool) if ed._height_ui.settings.tool_cursors else "arrow")
+		refresh_key.clear()
+		return
 	if ed.map==null or ed.mode not in ["height","terrain"] or ed._height_ui==null or not ed._height_ui.settings.tool_cursors:
 		apply("arrow");refresh_key.clear();return
 	var id:String=ed._height_ui.selected_id
@@ -67,6 +76,23 @@ func update(ed) -> void:
 	if state==refresh_key:return
 	refresh_key=state
 	apply(resolve(ed,id))
+
+func object_tool_cursor(ed, tool) -> String:
+	if not ed._map_space.get_global_rect().has_point(pos): return "arrow"
+	# 地図が動きを受け取ると欄の「乗せた物」が古いままのことがあるので、本当にその上にあるかも確かめる。
+	var over = ed.get_viewport().gui_get_hovered_control()
+	if over and over != ed._map_space and not ed._map_space.is_ancestor_of(over) and over.get_global_rect().has_point(pos): return "arrow"
+	if ed.minimap.visible and ed.minimap.get_global_rect().has_point(pos): return "arrow"
+	var cell: Vector2i
+	if ed.split_view.enabled:
+		var kind: String = ed.split_view.kind_at(pos)
+		if kind == "": return "arrow"
+		var pane = ed.split_view.pane(kind)
+		cell = pane.pick(pos - pane.global_position)
+	else:
+		cell = ed.ground_cell_at(ed.get_canvas_transform().affine_inverse() * pos)
+	if not ed.map.in_bounds(cell): return "arrow"
+	return "move" if tool.mode == tool.Mode.MOVE else "cross"
 
 func resolve(ed,id:String) -> String:
 	var section=ed._section

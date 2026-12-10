@@ -2,7 +2,10 @@
 # 試験では storage_path を一時ファイルに変えてから窓を開く。
 extends AcceptDialog
 
+const Terms := preload("editor_terms.gd")
+
 signal grouping_changed
+signal term_style_changed
 var storage_path := "user://editor_settings.json"
 const THUMB_SIZES := [48,64,96,128]
 signal thumb_changed
@@ -22,6 +25,7 @@ const SURFACES := ["effective", "ground", "cover"]
 var top_surface := "effective"
 var left_panel := "normal"
 var right_panel := "normal"
+var palette_heights := {}  # パレットごとに見せる段の数（"terrain"・"object"）。#746
 var _picker: OptionButton
 
 
@@ -55,6 +59,10 @@ func _ready() -> void:
 			if prefs.get("terrain_height_shading") is bool: terrain_height_shading = prefs.terrain_height_shading
 			if prefs.get("left_panel") in ["normal","slim","hidden"]: left_panel = prefs.left_panel
 			if prefs.get("right_panel") in ["normal","slim","hidden"]: right_panel = prefs.right_panel
+			if prefs.get("palette_heights") is Dictionary:
+				for key in prefs.palette_heights:
+					if key is String and (prefs.palette_heights[key] is float or prefs.palette_heights[key] is int):
+						palette_heights[key] = clampi(int(prefs.palette_heights[key]), 1, 20)
 			if not prefs.has("right_panel_v2"):
 				if right_panel=="slim":right_panel="normal"
 				_save()
@@ -83,6 +91,23 @@ func _ready() -> void:
 	surface_pick.select(SURFACES.find(top_surface))
 	surface_pick.item_selected.connect(func(i): top_surface = SURFACES[i]; _save())
 	surface_row.add_child(surface_pick)
+	var terms_row := HBoxContainer.new()
+	layout.add_child(terms_row)
+	var terms_label := Label.new()
+	terms_label.text = "画面の言葉"
+	terms_row.add_child(terms_label)
+	var terms_pick := OptionButton.new()
+	terms_pick.name = &"EditorTermStyle"
+	terms_row.add_child(terms_pick)
+	var styles := Terms.styles()
+	var style_ids := styles.keys()
+	for id: String in style_ids:
+		terms_pick.add_item(styles[id])
+	terms_pick.select(style_ids.find(Terms.style()))
+	terms_pick.item_selected.connect(func(index: int):
+		Terms.set_style(style_ids[index], storage_path)
+		term_style_changed.emit()
+		get_tree().call_group("cutscene_terms", "_refresh_term_style"))
 	var enabled:=CheckButton.new()
 	enabled.text="自動保存"
 	enabled.button_pressed=autosave_enabled
@@ -126,7 +151,14 @@ func set_panel_state(side: String, value: String) -> void:
 	_save()
 
 
+# パレットの高さ（見せる段の数）を覚える。
+func set_palette_rows(key: String, rows: int) -> void:
+	if palette_heights.get(key, -1) == rows: return
+	palette_heights[key] = rows
+	_save()
+
+
 func _save() -> void:
 	var file := FileAccess.open(storage_path, FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"precision":precision_settings,"tool_cursors":tool_cursors,"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "top_surface": top_surface, "terrain_height_shading": terrain_height_shading, "left_panel": left_panel, "right_panel_v2":true,"right_panel": right_panel}))
+		file.store_string(JSON.stringify({"precision":precision_settings,"tool_cursors":tool_cursors,"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "top_surface": top_surface, "terrain_height_shading": terrain_height_shading, "left_panel": left_panel, "right_panel_v2":true,"right_panel": right_panel, "term_style": Terms.style(), "palette_heights": palette_heights}))
