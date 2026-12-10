@@ -13,6 +13,8 @@ const TEXT_PREVIEW_WAIT := "下見で待つ秒数"
 const TEXT_PREVIEW_WAIT_HELP := "下見ではこの秒数で進みます。遊ぶ画面ではクリックするまで止まります。"
 const TEXT_SKIP_WAIT := "クリック待ちを飛ばして再生"
 const TEXT_RESUME_WAIT := "▶ 続ける（クリック待ち）"
+# #1214：タイムラインや表を選んでいる間は、Space でも再生・一時停止を切り替えられる。
+const TEXT_SPACE_HINT := "\nタイムラインを選んでいる間は Space でも切り替えられます。"
 const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置けます。"
 const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
@@ -997,7 +999,7 @@ func _ready() -> void:
 	add_child(bar)
 	_play = _button(bar, "▶ 再生", _toggle)
 	_play.custom_minimum_size.x = 96
-	_play.tooltip_text = "演出を再生します。"
+	_play.tooltip_text = "演出を再生します。" + TEXT_SPACE_HINT
 	var first := _button(bar, "|‹ 最初", seek.bind(0.0))
 	first.tooltip_text = "演出の最初へ移ります。"
 	_frame_previous = _button(bar, "‹ 1コマ", _step_timeline_frame.bind(-1))
@@ -1764,7 +1766,7 @@ func _toggle() -> void:
 func _set_playing(enabled: bool) -> void:
 	_playing = enabled
 	_play.text = "Ⅱ 一時停止" if _playing else "▶ 再生"
-	_play.tooltip_text = "再生を一時停止します。" if _playing else "演出を再生します。"
+	_play.tooltip_text = ("再生を一時停止します。" if _playing else "演出を再生します。") + TEXT_SPACE_HINT
 	set_process(_playing)
 
 
@@ -1780,7 +1782,7 @@ func _process(delta: float) -> void:
 		_play.tooltip_text = TEXT_PREVIEW_WAIT_HELP
 	else:
 		_play.text = "Ⅱ 一時停止"
-		_play.tooltip_text = "再生を一時停止します。"
+		_play.tooltip_text = "再生を一時停止します。" + TEXT_SPACE_HINT
 	_render_time()
 
 
@@ -6565,6 +6567,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if focus in [_timeline, _frame_table] and not (event.is_command_or_control_pressed() or event.alt_pressed or event.shift_pressed):
 		if event.keycode in [KEY_PAGEUP, KEY_PAGEDOWN]:
 			_step_timeline_frame(-1 if event.keycode == KEY_PAGEUP else 1)
+			get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_SPACE and not _play.disabled:
+			_toggle()
 			get_viewport().set_input_as_handled()
 			return
 	if not event.is_command_or_control_pressed() or event.alt_pressed:
