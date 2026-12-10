@@ -17,7 +17,7 @@ func _initialize() -> void:
 	await _author()
 	if not map_data.is_empty():
 		await _battle()
-	print("battle dialogue pause: %d passed, %d failed" % [passed, failed])
+	print("戦闘中の会話停止：成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
 
@@ -118,6 +118,14 @@ func _exercise(game: Node, sim: Sim) -> void:
 		await RenderingServer.frame_post_draw
 		var image := root.get_texture().get_image()
 		check(image.get_size() == Vector2i(1920, 1080) and image.save_png(capture) == OK, "会話待ちの画面を1920×1080で記録")
+	# この試験は通常の戦略セーブ枠を持たない。失敗時も会話の操作へ戻れることを確認する。
+	game._build_battle_save_bar()
+	var save := game.get_node("BattleSaveLayer/BattleSaveBar").get_child(0) as Button
+	save.grab_focus()
+	var was_focused := save.has_focus()
+	save.pressed.emit()
+	check(was_focused and not save.has_focus() and view.dialogue_active() and sim.tick == held,
+		"会話中の保存を押した後も Enter が保存ボタンに奪われない")
 	var checkpoint := sim.capture_checkpoint()
 	var view_state: Variant = JSON.parse_string(JSON.stringify({"dialogue": view.dialogue_state()}))
 	var next := _fixture()

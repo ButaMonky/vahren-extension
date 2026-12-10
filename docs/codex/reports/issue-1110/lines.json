@@ -1,0 +1,122 @@
+[
+  {
+    "speaker": "ミオ",
+    "text": "灯台の鐘が鳴らない。渡し船が帰れなくなる。",
+    "expression": "警戒",
+    "voice": "01.wav"
+  },
+  {
+    "speaker": "トキ",
+    "text": "霧が下りる前に、岸へ合図を出そう。",
+    "expression": "警戒",
+    "voice": "02.wav"
+  },
+  {
+    "speaker": "ミオ",
+    "text": "油はここにある。だが塔への道が濡れている。",
+    "expression": "困惑",
+    "voice": "03.wav"
+  },
+  {
+    "speaker": "トキ",
+    "text": "桟橋なら近い。赤い灯を二つ並べられる。",
+    "expression": "安心",
+    "voice": "04.wav"
+  },
+  {
+    "speaker": "ミオ",
+    "text": "沖の船から、桟橋の灯が見えるだろうか。",
+    "expression": "警戒",
+    "voice": "05.wav"
+  },
+  {
+    "speaker": "トキ",
+    "text": "船頭は低い灯を知っている。最初の便で教えた。",
+    "expression": "安心",
+    "voice": "06.wav"
+  },
+  {
+    "speaker": "ミオ",
+    "text": "あの便には、きみも乗っていたな。",
+    "expression": "安心",
+    "voice": "07.wav"
+  },
+  {
+    "speaker": "トキ",
+    "text": "初めての夜勤だった。鐘の音で方角を覚えたよ。",
+    "expression": "安心",
+    "voice": "08.wav"
+  },
+  {
+    "speaker": "ミオ",
+    "text": "今夜は鐘の代わりに、こっちが方角を知らせる。",
+    "expression": "警戒",
+    "voice": "09.wav"
+  },
+  {
+    "speaker": "トキ",
+    "text": "了解。縄と覆いは、もう用意してある。",
+    "expression": "警戒",
+    "voice": "10.wav"
+  },
+  {
+    "speaker": "ミオ",
+    "text": "待って、向こうの波に小さな灯が見える。",
+    "expression": "困惑",
+    "voice": "11.wav"
+  },
+  {
+    "speaker": "トキ",
+    "text": "一度、二度。渡し船の返事だ。まだ沖にいる。",
+    "expression": "警戒",
+    "voice": "12.wav"
+  },
+  {
+    "speaker": "ミオ",
+    "text": "灯台を使えば、沖からでもまっすぐ見える。",
+    "expression": "安心",
+    "voice": "13.wav"
+  },
+  {
+    "speaker": "トキ",
+    "text": "桟橋なら、霧に隠れる前に知らせられる。",
+    "expression": "警戒",
+    "voice": "14.wav"
+  },
+  {
+    "speaker": "ミオ",
+    "text": "どちらを選んでも、もう一人が岸を見張ろう。",
+    "expression": "安心",
+    "voice": "15.wav"
+  },
+  {
+    "speaker": "トキ",
+    "text": "迷ったら、私の笛を聞いて。短く二度吹く。",
+    "expression": "安心",
+    "voice": "16.wav"
+  },
+  {
+    "speaker": "ミオ",
+    "text": "灯が消えたら、決めた場所には戻らない。",
+    "expression": "警戒",
+    "voice": "17.wav"
+  },
+  {
+    "speaker": "トキ",
+    "text": "分かった。船を見失ったら、まず宿に報せる。",
+    "expression": "安心",
+    "voice": "18.wav"
+  },
+  {
+    "speaker": "ミオ",
+    "text": "空が少し明るい。今なら、どちらも間に合う。",
+    "expression": "安心",
+    "voice": "19.wav"
+  },
+  {
+    "speaker": "トキ",
+    "text": "灯台へ行くか、船着場に残るか。決めよう。",
+    "expression": "警戒",
+    "voice": "20.wav"
+  }
+]

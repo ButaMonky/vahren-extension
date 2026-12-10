@@ -36,7 +36,7 @@ func _run() -> void:
 	root.add_child(editor)
 	await process_frame
 	_press(editor, "作品の検査…")
-	var dialog := _dialog(editor)
+	var dialog := _inspection(editor)
 	var list := _list(dialog)
 	var count := 0
 	for i in list.item_count:
@@ -59,7 +59,7 @@ func _run() -> void:
 	var capture := not capture_path.is_empty() and DisplayServer.get_name() != "headless"
 	for slot: String in BROKEN:
 		_press(editor, "作品の検査…")
-		dialog = _dialog(editor)
+		dialog = _inspection(editor)
 		list = _list(dialog)
 		if not _jump(dialog, _map_issue(list, slot)):
 			break
@@ -86,7 +86,7 @@ func _run() -> void:
 		await process_frame
 		_check(base.maps[slot] == MAP and base.maps.default == original, slot + "だけを入れ替える")
 	_press(editor, "作品の検査…")
-	dialog = _dialog(editor)
+	dialog = _inspection(editor)
 	list = _list(dialog)
 	for slot: String in BROKEN:
 		_check(_map_issue(list, slot) < 0, slot + "の修正後は検査から消える")

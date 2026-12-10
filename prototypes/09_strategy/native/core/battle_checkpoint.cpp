@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 3;
+constexpr uint32_t VERSION = 27;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -59,20 +59,87 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(FixedStrike, v.duration, v.hit_start, v.hit_end, v.radius,
 			v.lunge_start, v.lunge_end, v.lunge_hit_start, v.lunge_hit_end, v.lunge_distance)
 	CHECKPOINT_RECORD(HomingDef, v.speed, v.distance, v.impact_radius, v.impact_factor)
-	CHECKPOINT_RECORD(HomingShot, v.source, v.target, v.launched, v.pos, v.left)
+	template <class A, class T> static void record_child_option(A &io, T &v) {
+		io(v.homing, v.effect);
+		if (io.version >= 11) io(v.next_profile);
+	}
+	template <class A> static void record(A &io, const HomingChildOption &v) { record_child_option(io, v); }
+	template <class A> static void record(A &io, HomingChildOption &v) { record_child_option(io, v); }
+	CHECKPOINT_RECORD(TerminalHomingChildren, v.options, v.power, v.mode)
+#define CHECKPOINT_CAST_RECORD(Type, ...) \
+	template <class A, class T> static void record_cast_##Type(A &io, T &v) { \
+		io(__VA_ARGS__); \
+		if (io.version >= 15) io(v.cast_profile); \
+	} \
+	template <class A> static void record(A &io, const Type &v) { record_cast_##Type(io, v); } \
+	template <class A> static void record(A &io, Type &v) { record_cast_##Type(io, v); }
+	template <class A, class T> static void record_homing(A &io, T &v) {
+		io(v.source, v.target, v.launched, v.pos, v.left);
+		if (io.version >= 6) io(v.child_type);
+		if (io.version >= 7) io(v.child_slot);
+		if (io.version >= 11) io(v.chain_option, v.chain_scale);
+		if (io.version >= 15) io(v.cast_profile);
+	}
+	template <class A> static void record(A &io, const HomingShot &v) { record_homing(io, v); }
+	template <class A> static void record(A &io, HomingShot &v) { record_homing(io, v); }
 	CHECKPOINT_RECORD(PiercingDef, v.speed, v.distance, v.max_hits)
-	CHECKPOINT_RECORD(PiercingShot, v.source, v.launched, v.origin, v.direction, v.traveled, v.hit_count, v.hit_ids)
+	template <class A, class T> static void record_piercing(A &io, T &v) {
+		io(v.source, v.launched, v.origin, v.direction, v.traveled, v.hit_count, v.hit_ids);
+		if (io.version >= 15) io(v.cast_profile);
+		if (io.version < 26) return;
+		bool rehit = bool(v.hit_distances);
+		io(rehit);
+		if (!io.valid || !rehit) return;
+		if (v.hit_count < 0 || v.hit_count > PIERCING_SHOT_MAX_HITS) {
+			io.valid = false;
+			return;
+		}
+		if constexpr (!std::is_const_v<T>) v.hit_distances = std::make_unique<std::array<double, PIERCING_SHOT_MAX_HITS>>();
+		for (int i = 0; i < v.hit_count; ++i) io((*v.hit_distances)[i]);
+	}
+	template <class A> static void record(A &io, const PiercingShot &v) { record_piercing(io, v); }
+	template <class A> static void record(A &io, PiercingShot &v) { record_piercing(io, v); }
 	CHECKPOINT_RECORD(InstantBeamDef, v.width, v.forward, v.side)
 	CHECKPOINT_RECORD(RicochetDef, v.speed, v.distance, v.max_bounces)
-	CHECKPOINT_RECORD(RicochetShot, v.source, v.launched, v.bounces_left, v.x, v.y, v.distance_left, v.direction)
+	CHECKPOINT_CAST_RECORD(RicochetShot, v.source, v.launched, v.bounces_left, v.x, v.y, v.distance_left, v.direction)
 	CHECKPOINT_RECORD(ChainDef, v.speed, v.distance, v.hop_range, v.max_hops)
-	CHECKPOINT_RECORD(ChainShot, v.source, v.target, v.launched, v.hop_index, v.pos, v.left, v.hit_ids)
+	CHECKPOINT_CAST_RECORD(ChainShot, v.source, v.target, v.launched, v.hop_index, v.pos, v.left, v.hit_ids)
 	CHECKPOINT_RECORD(ProjectileVolleyDef, v.windup, v.interval, v.recovery, v.count)
-	CHECKPOINT_RECORD(ProjectileVolley, v.target, v.start_tick, v.next_shot, v.remaining, v.recovery_end)
+	template <class A, class T> static void record_volley(A &io, T &v) {
+		io(v.target, v.start_tick, v.next_shot, v.remaining, v.recovery_end);
+		if (io.version >= 14) io(v.point, v.point_aim);
+		if (io.version >= 15) io(v.cast_profile);
+	}
+	template <class A> static void record(A &io, const ProjectileVolley &v) { record_volley(io, v); }
+	template <class A> static void record(A &io, ProjectileVolley &v) { record_volley(io, v); }
 	CHECKPOINT_RECORD(AreaBurstDef, v.radius, v.windup, v.pulse_count, v.pulse_interval)
-	CHECKPOINT_RECORD(GroundFieldDef, v.radius, v.duration, v.interval, v.atk_factor)
-	CHECKPOINT_RECORD_V2(GroundField, (v.source, v.start_tick, v.expire_tick, v.next_tick, v.pulse_index, v.center, v.def),
-			(v.effect_override))
+	CHECKPOINT_RECORD(ArcShot, v.source, v.type, v.start_tick, v.impact_tick, v.origin, v.landing,
+			v.start_height, v.end_height)
+	template <class A, class T> static void record_field_def(A &io, T &v) {
+		io(v.radius, v.duration, v.interval, v.atk_factor);
+		if (io.version >= 12) io(v.next_profile);
+	}
+	template <class A> static void record(A &io, const GroundFieldDef &v) { record_field_def(io, v); }
+	template <class A> static void record(A &io, GroundFieldDef &v) { record_field_def(io, v); }
+	CHECKPOINT_RECORD(GroundFieldOption, v.def, v.effect)
+	CHECKPOINT_RECORD(GroundFieldGroup, v.options, v.time, v.mode)
+	CHECKPOINT_RECORD(MixedHomingGroup, v.order, v.interval, v.mode)
+	CHECKPOINT_RECORD(HomingChainOption, v.field, v.homing, v.power, v.delay, v.effect, v.next_profile)
+	CHECKPOINT_RECORD(HomingChainGroup, v.options, v.interval, v.mode)
+	CHECKPOINT_RECORD(HomingChainProfile, v.groups)
+	template <class A, class T> static void record_ground_field(A &io, T &v) {
+		io(v.source, v.start_tick, v.expire_tick, v.next_tick, v.pulse_index, v.center, v.def);
+		if (io.version >= 2) io(v.effect_override);
+		if (io.version >= 4) io(v.range_end);
+		if (io.version >= 5) io(v.in_flight);
+		if (io.version >= 8) io(v.option_slot);
+		if (io.version >= 11) io(v.chain_option);
+		if (io.version >= 12) io(v.followup_power);
+		if (io.version >= 15) io(v.cast_profile);
+		if (io.version >= 25) io(v.def.orbit_radius, v.def.orbit_period);
+	}
+	template <class A> static void record(A &io, const GroundField &v) { record_ground_field(io, v); }
+	template <class A> static void record(A &io, GroundField &v) { record_ground_field(io, v); }
 	CHECKPOINT_RECORD(SummonWave, v.unit_type, v.count, v.alive_cap, v.windup)
 	template <class A, class T> static void record_unit_type(A &io, T &v) {
 		io(v.fixed_strike, v.homing, v.piercing, v.instant_beam, v.ricochet, v.chain,
@@ -81,6 +148,23 @@ struct BattleCheckpoint {
 				v.projectile_muzzle, v.record_projectile_launch, v.fly, v.mt, v.resist, v.tag_applies);
 		if (io.version >= 2) io(v.impact_field, v.impact_field_delay, v.impact_field_effect);
 		if (io.version >= 3) io(v.impact_field_on_range_end);
+		if (io.version >= 4) io(v.range_end_field, v.range_end_field_delay, v.range_end_field_effect);
+		if (io.version >= 5) io(v.flight_field, v.flight_field_interval, v.flight_field_effect);
+		if (io.version >= 6) io(v.homing_child, v.homing_child_interval, v.homing_child_power, v.homing_child_effect);
+		if (io.version >= 7) io(v.homing_child_options, v.homing_child_mode);
+		if (io.version >= 8) io(v.field_groups);
+		if (io.version >= 9) io(v.terminal_children);
+		if (io.version >= 10) io(v.mixed_homing);
+		if (io.version >= 11) io(v.homing_child_next_profile, v.chain_profiles, v.chain_options);
+		if (io.version >= 19) io(v.projectile_volley.fan_degrees);
+		if (io.version >= 20) io(v.projectile_volley.fan_random);
+		if (io.version >= 21) io(v.projectile_volley.move_percent);
+		if (io.version >= 22) io(v.projectile_volley.launch_step);
+		if (io.version >= 23) io(v.area_burst.arc_height);
+		if (io.version >= 24) io(v.area_burst.arc_drop);
+		if (io.version >= 25) io(v.ground_field.orbit_radius, v.ground_field.orbit_period);
+		if (io.version >= 26) io(v.piercing.rehit_distance);
+		if (io.version >= 27) io(v.projectile_volley.windup_move_percent, v.projectile_volley.recovery_move_percent);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -92,18 +176,35 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(Rules, v.tick_rate, v.max_step, v.uphill_cost, v.uphill_speed, v.downhill_speed,
 			v.melee_max_height_diff, v.high_ground_damage_per_step, v.high_ground_damage_max_steps,
 			v.ranged_range_per_step, v.damage_random, v.retarget_interval_ticks, v.engage_radius, v.time_limit_ticks)
-	CHECKPOINT_RECORD(StrikeState, v.start_tick, v.target, v.point, v.hit, v.lunge_origin,
+	CHECKPOINT_CAST_RECORD(StrikeState, v.start_tick, v.target, v.point, v.hit, v.lunge_origin,
 			v.lunge_offset, v.lunge, v.interrupted)
-	CHECKPOINT_RECORD(AreaBurstState, v.start_tick, v.impact_tick, v.center, v.radius, v.pulse_index)
-	CHECKPOINT_RECORD(Unit, v.volley, v.strike, v.area_burst, v.summon_source, v.summon_alive,
+	CHECKPOINT_CAST_RECORD(AreaBurstState, v.start_tick, v.impact_tick, v.center, v.radius, v.pulse_index)
+	CHECKPOINT_RECORD(CastProfileCursor, v.profile, v.fields, v.terminals, v.chains)
+	template <class A, class T> static void record_unit(A &io, T &v) {
+		io(v.volley, v.strike, v.area_burst, v.summon_source, v.summon_alive,
 			v.summon_start, v.summon_due, v.id, v.team, v.type, v.squad, v.pos, v.facing, v.slot,
 			v.hp, v.max_hp, v.cooldown, v.radius, v.alive, v.fly, v.mt, v.fixed, v.auto_target,
-			v.target, v.next_search, v.h, v.effects, v.active, v.m_speed, v.m_atk, v.m_cooldown, v.m_def, v.m_range)
-	CHECKPOINT_RECORD(Squad, v.form, v.hold, v.id, v.team, v.leader, v.members,
-			v.facing, v.goal, v.order, v.target_squad, v.path, v.path_i, v.path_tick, v.manual, v.alive)
+			v.target, v.next_search, v.h, v.effects, v.active, v.m_speed, v.m_atk, v.m_cooldown, v.m_def, v.m_range);
+		if (io.version >= 8) io(v.field_occurrences);
+		if (io.version >= 9) io(v.terminal_child_occurrences);
+		if (io.version >= 11) io(v.chain_occurrences);
+		if (io.version >= 15) io(v.summon_profile, v.summon_source_profile, v.cast_cursors);
+		if (io.version >= 16) io(v.defeat_anchor);
+	}
+	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
+	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
+	template <class A, class T> static void record_squad(A &io, T &v) {
+		io(v.form, v.hold, v.id, v.team, v.leader, v.members,
+				v.facing, v.goal, v.order, v.target_squad, v.path, v.path_i, v.path_tick, v.manual, v.alive);
+		if (io.version >= 17) io(v.withdrawn);
+		if (io.version >= 18) io(v.follow_person, v.follow_target);
+	}
+	template <class A> static void record(A &io, const Squad &v) { record_squad(io, v); }
+	template <class A> static void record(A &io, Squad &v) { record_squad(io, v); }
 	CHECKPOINT_RECORD(Battle::TerrainCell, v.ground, v.cover)
 #undef CHECKPOINT_RECORD
 #undef CHECKPOINT_RECORD_V2
+#undef CHECKPOINT_CAST_RECORD
 
 	template <class A, class B>
 	static void fields(A &io, B &b) {
@@ -114,6 +215,9 @@ struct BattleCheckpoint {
 		io(b.units, b.squads, b.shots, b.piercings, b.ricochets, b.chains, b.fields,
 				b.has_fixed_strikes, b.has_ally_healers, b.has_projectile_volleys,
 				b.pending_area_bursts, b.pending_summons);
+		if (io.version >= 13) io(b.deadline_override);
+		if (io.version >= 16) io(b.defeated_skills_enabled);
+		if (io.version >= 23) io(b.arcs);
 	}
 
 	struct Writer {
@@ -240,11 +344,18 @@ struct BattleCheckpoint {
 				&& field.atk_factor >= 0.05f && field.atk_factor <= 10.0f;
 	}
 
+	static bool valid_orbit(const GroundFieldDef &field) {
+		return (field.orbit_radius == 0 && field.orbit_period == 0) ||
+				(field.orbit_radius >= 0.5f && field.orbit_radius <= 12.0f &&
+						field.orbit_period >= 0.2 && field.orbit_period <= 10.0 && valid_impact_field(field));
+	}
+
 	static bool validate(const Battle &b) {
 		if (b.W < 1 || b.H < 1 || b.W > 2048 || b.H > 2048
 				|| b.tick < 0 || b.tick > std::numeric_limits<int>::max() - 10000
 				|| b.winner < -1 || b.winner > 2 || b.rules.tick_rate < 1
 				|| b.rules.tick_rate > 1000 || b.rules.retarget_interval_ticks < 1
+				|| b.deadline_override < -1 || b.deadline_override > std::max(b.rules.time_limit_ticks, 3600 * b.rules.tick_rate)
 				|| (b.rng.inc & 1) == 0 || b.extra.size() > 6) return false;
 		const size_t cells = static_cast<size_t>(b.W) * b.H;
 		auto grid = [cells](const auto &values) { return values.size() == cells; };
@@ -280,25 +391,122 @@ struct BattleCheckpoint {
 		for (const auto &cell : b.terrain_cells) {
 			if (!optional_index(cell.ground, kinds) || !optional_index(cell.cover, kinds)) return false;
 		}
+		auto valid_move_override = [](float percent) {
+			return percent == -1.0f || (percent >= 0.0f && percent <= 100.0f);
+		};
 		for (const UnitType &type : b.types) {
 			if (!index(type.mt, b.extra.size() + 2)
 					|| !optional_index(type.summon_wave.unit_type, b.types.size())
 					|| !optional_index(type.on_hit_effect, b.effect_defs.size())
+					|| !optional_index(type.homing_child_effect, b.effect_defs.size())
+					|| (type.homing_child.speed != 0 && (type.homing.speed <= 0 || type.homing_child.speed < 0.1f
+					|| type.homing_child.speed > 120 || type.homing_child.distance < 0.1f || type.homing_child.distance > 120
+					|| type.homing_child_interval < 0.1 || type.homing_child_interval > 10
+					|| type.homing_child_power < 0.05f || type.homing_child_power > 2.0f))
+					|| !optional_index(type.flight_field_effect, b.effect_defs.size())
+					|| (type.flight_field.radius != 0 && (type.homing.speed <= 0 || !valid_impact_field(type.flight_field)
+					|| type.flight_field_interval < 0.1 || type.flight_field_interval > 10))
+					|| !optional_index(type.range_end_field_effect, b.effect_defs.size())
+					|| type.range_end_field_delay < 0 || type.range_end_field_delay > 10
+					|| (type.range_end_field.radius != 0 && (type.homing.speed <= 0 || !valid_impact_field(type.range_end_field)))
 					|| !optional_index(type.impact_field_effect, b.effect_defs.size())
 					|| type.impact_field_delay < 0 || type.impact_field_delay > 10
 					|| (type.impact_field.radius != 0 && (type.homing.speed <= 0 || !valid_impact_field(type.impact_field)))
 					|| type.projectile_volley.count < 0 || type.projectile_volley.count > PROJECTILE_VOLLEY_MAX_SHOTS
+					|| !std::isfinite(type.projectile_volley.fan_degrees) || type.projectile_volley.fan_degrees < 0
+					|| type.projectile_volley.fan_degrees > PROJECTILE_VOLLEY_MAX_FAN_DEGREES
+					|| !std::isfinite(type.projectile_volley.move_percent) || type.projectile_volley.move_percent < 0
+					|| type.projectile_volley.move_percent > 100
+					|| !valid_move_override(type.projectile_volley.windup_move_percent)
+					|| !valid_move_override(type.projectile_volley.recovery_move_percent)
+					|| !std::isfinite(type.projectile_volley.launch_step)
+					|| std::abs(type.projectile_volley.launch_step) > PROJECTILE_VOLLEY_MAX_LAUNCH_STEP
+					|| (type.projectile_volley.fan_random && type.projectile_volley.fan_degrees == 0)
+					|| (type.projectile_volley.fan_degrees > 0 && (type.homing.speed > 0
+					|| (type.piercing.speed <= 0 && type.ricochet.speed <= 0)))
+					|| !valid_orbit(type.ground_field) || (type.ground_field.is_orbiting() && !type.ranged)
+					|| type.area_burst.arc_height < 0 || type.area_burst.arc_height > 64
+					|| (type.area_burst.arc_drop && type.area_burst.arc_height < 1)
+					|| (type.area_burst.arc_height > 0 && (type.area_burst.arc_height < 1
+							|| type.area_burst.windup <= 0 || type.area_burst.windup > 10 || type.area_burst.pulse_count != 1
+							|| type.area_burst.radius <= 0 || type.area_burst.radius > 8))
+					|| (type.piercing.rehit_distance != 0 && (!type.ranged || type.piercing.rehit_distance < 0.05
+							|| type.piercing.rehit_distance > 20 || type.piercing.speed < 0.1f || type.piercing.speed > 120
+							|| type.piercing.distance < 0.1f || type.piercing.distance > 120))
 					|| type.piercing.max_hits < 1 || type.piercing.max_hits > PIERCING_SHOT_MAX_HITS
 					|| type.chain.max_hops < 0 || type.chain.max_hops > CHAIN_SHOT_MAX_HOPS) return false;
+		}
+		for (const UnitType &type : b.types) {
+			if (!type.valid_homing_chain()) return false;
+			for (const auto &option : type.chain_options) {
+				if (!optional_index(option.effect, b.effect_defs.size())) return false;
+			}
+			for (int channel = 0; channel < 3; ++channel) {
+				if (!type.valid_mixed_homing(channel)) return false;
+			}
+			for (size_t channel = 0; channel < type.field_groups.size(); ++channel) {
+				const GroundFieldGroup &group = type.field_groups[channel];
+				if (group.options.empty()) continue;
+				if (type.homing.speed <= 0 || group.options.size() > HOMING_CHILD_OPTIONS
+						|| !(group.time >= (channel == 2 ? 0.1 : 0) && group.time <= 10)
+						|| group.mode < CHILD_ORDERED || group.mode > CHILD_TOGETHER) return false;
+				for (const GroundFieldOption &option : group.options) {
+					if (!valid_impact_field(option.def) || !optional_index(option.effect, b.effect_defs.size())) return false;
+				}
+			}
+			for (const TerminalHomingChildren &group : type.terminal_children) {
+				if (group.options.empty()) continue;
+				if (type.homing.speed <= 0 || group.options.size() > HOMING_CHILD_OPTIONS
+						|| !(group.power >= 0.05f && group.power <= 2.0f)
+						|| group.mode < CHILD_ORDERED || group.mode > CHILD_TOGETHER) return false;
+				for (const HomingChildOption &option : group.options) {
+					const auto &def = option.homing;
+					if (!(def.speed >= 0.1f && def.speed <= 120 && def.distance >= 0.1f && def.distance <= 120)
+							|| !optional_index(option.effect, b.effect_defs.size())) return false;
+				}
+			}
+			if (type.homing_child_options.empty()) continue;
+			if (type.homing_child_options.size() > HOMING_CHILD_OPTIONS || type.homing.speed <= 0
+					|| type.homing_child_mode < CHILD_ORDERED || type.homing_child_mode > CHILD_TOGETHER
+					|| type.homing_child_interval < 0.1 || type.homing_child_interval > 10
+					|| type.homing_child_power < 0.05f || type.homing_child_power > 2.0f) return false;
+			for (const HomingChildOption &option : type.homing_child_options) {
+				if (option.homing.speed < 0.1f || option.homing.speed > 120 || option.homing.distance < 0.1f
+						|| option.homing.distance > 120 || !optional_index(option.effect, b.effect_defs.size())) return false;
+			}
 		}
 		const size_t nu = b.units.size();
 		const size_t ns = b.squads.size();
 		for (const Unit &u : b.units) {
 			if (u.id != &u - b.units.data() || !index(u.type, b.types.size()) || !index(u.squad, ns)
+					|| u.chain_occurrences.size() > b.types[u.type].chain_profiles.size()
 					|| !index(u.mt, b.extra.size() + 2) || !index(u.team, 3)
 					|| (u.alive && !b.in_map(u.pos)) || u.max_hp <= 0 || u.radius < 0
+					|| (u.defeat_anchor && (!b.defeated_skills_enabled || u.alive || u.fixed || !b.in_map(u.pos)))
 					|| !optional_index(u.target, nu) || !optional_index(u.volley.target, nu)
 					|| !optional_index(u.strike.target, nu) || !optional_index(u.summon_source, nu)) return false;
+			const size_t types = b.types.size();
+			if (!optional_index(u.volley.cast_profile, types) || !optional_index(u.strike.cast_profile, types)
+					|| !optional_index(u.area_burst.cast_profile, types) || !optional_index(u.summon_profile, types)
+					|| !optional_index(u.summon_source_profile, types) || (u.summon_source_profile >= 0 && u.summon_source < 0)
+					|| u.cast_cursors.size() > types || (u.volley.cast_profile >= 0 && !u.volley.active())
+					|| (u.strike.cast_profile >= 0 && (u.strike.start_tick < 0 || u.strike.target < 0))
+					|| (u.area_burst.cast_profile >= 0 && u.area_burst.start_tick < 0)
+					|| (u.summon_profile >= 0 && u.summon_start < 0)) return false;
+			for (const CastProfileCursor &cursor : u.cast_cursors) {
+				if (!index(cursor.profile, types) ||
+						cursor.chains.size() > b.types[cursor.profile].chain_profiles.size()) return false;
+			}
+			if (u.volley.point_aim) {
+				const UnitType &type = b.types[u.volley.cast_profile < 0 ? u.type : u.volley.cast_profile];
+				if (u.volley.target != -1 || !b.in_map(u.volley.point) ||
+						(type.piercing.speed <= 0 && type.ricochet.speed <= 0) ||
+						type.homing.speed > 0 || type.chain.speed > 0 || type.projectile_volley.count < 1 ||
+						u.volley.start_tick < 0 || u.volley.start_tick > b.tick ||
+						u.volley.remaining < 0 || u.volley.remaining > type.projectile_volley.count ||
+						(u.volley.remaining > 0 ? u.volley.next_shot <= b.tick || u.volley.recovery_end != -1
+								: u.volley.recovery_end <= b.tick || u.volley.next_shot != -1)) return false;
+			}
 			for (const ActiveEffect &effect : u.active) {
 				if (!index(effect.def, b.effect_defs.size())) return false;
 			}
@@ -307,29 +515,122 @@ struct BattleCheckpoint {
 			if (sq.id != &sq - b.squads.data() || !index(sq.team, 3) || !index(sq.leader, nu)
 					|| !optional_index(sq.target_squad, ns) || sq.order < ORDER_NONE || sq.order > ORDER_ATTACK
 					|| sq.path_i < 0 || static_cast<size_t>(sq.path_i) > sq.path.size()) return false;
+			if (!optional_index(sq.follow_person, nu) || !optional_index(sq.follow_target, nu)
+					|| (sq.follow_person < 0) != (sq.follow_target < 0)) return false;
+			if (sq.follow_person >= 0) {
+				const Squad &target = b.squads[b.units[sq.follow_target].squad];
+				if (sq.members.empty() || sq.members.front() != sq.follow_person
+						|| target.id == sq.id || target.members.empty() || target.members.front() != sq.follow_target
+						|| !sq.manual || b.units[sq.follow_person].fixed || b.units[sq.follow_target].fixed) return false;
+			}
+			bool evacuated = false;
 			for (int member : sq.members) {
 				if (!index(member, nu) || b.units[member].squad != sq.id) return false;
+				if (sq.withdrawn) {
+					const Unit &u = b.units[member];
+					if (u.alive || u.fixed || u.hp < 0 || u.hp > u.max_hp
+							|| (u.hp > 0 && u.defeat_anchor)) return false;
+					evacuated |= u.hp > 0;
+				}
+			}
+			if (sq.withdrawn && (sq.alive || sq.team > 1 || !evacuated)) return false;
+		}
+		for (const ArcShot &shot : b.arcs) {
+			if (!index(shot.source, nu) || !index(shot.type, b.types.size()) || shot.start_tick < 1
+					|| shot.start_tick > b.tick || shot.impact_tick <= b.tick
+					|| shot.impact_tick - shot.start_tick > 10 * b.rules.tick_rate
+					|| !b.in_map(shot.origin) || !b.in_map(shot.landing)
+					|| b.types[shot.type].area_burst.arc_height <= 0) return false;
+			if (b.types[shot.type].area_burst.arc_drop && (shot.origin.x != shot.landing.x
+					|| shot.origin.y != shot.landing.y || shot.start_height != shot.end_height)) return false;
+		}
+		int child_shots = 0;
+		for (const HomingShot &shot : b.shots) {
+			if (!index(shot.source, nu) || !index(shot.target, nu) || !optional_index(shot.child_type, b.types.size())
+					|| !optional_index(shot.cast_profile, b.types.size())) return false;
+			if (shot.chain_option < -1 || !(shot.chain_scale > 0 && shot.chain_scale <= 16)) return false;
+			if (shot.child_type < 0) {
+				if (shot.child_slot != -1 || shot.chain_option != -1) return false;
+			} else if (shot.chain_option >= 0) {
+				const auto &options = b.types[shot.child_type].chain_options;
+				if (++child_shots > HOMING_CHILD_LIMIT || !index(shot.chain_option, options.size())
+						|| options[shot.chain_option].homing.speed <= 0 || shot.child_slot != -1
+						|| shot.child_type != (shot.cast_profile < 0 ? b.units[shot.source].type : shot.cast_profile)) return false;
+			} else {
+				const UnitType &type = b.types[shot.child_type];
+				if (++child_shots > HOMING_CHILD_LIMIT || (shot.child_slot == -1
+							? type.homing_child.speed <= 0 : type.child_option(shot.child_slot) == nullptr)) return false;
 			}
 		}
-		for (const HomingShot &shot : b.shots) {
-			if (!index(shot.source, nu) || !index(shot.target, nu)) return false;
-		}
 		for (const PiercingShot &shot : b.piercings) {
-			if (!index(shot.source, nu) || shot.hit_count < 0 || shot.hit_count > PIERCING_SHOT_MAX_HITS) return false;
+			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || shot.hit_count < 0 || shot.hit_count > PIERCING_SHOT_MAX_HITS) return false;
+			const PiercingDef *def = shot.cast_profile >= 0 ? &b.types[shot.cast_profile].piercing : nullptr;
+			const bool repeated = def && def->rehit_distance > 0;
+			if (repeated != bool(shot.hit_distances)) return false;
+			if (!repeated) continue;
+			if (shot.hit_count >= def->max_hits || shot.traveled < 0 || shot.traveled >= def->distance
+					|| shot.launched < 1 || shot.launched > b.tick || !b.in_map(shot.origin)) return false;
+			const auto &distances = *shot.hit_distances;
+			for (int i = 0; i < shot.hit_count; ++i) {
+				if (!index(shot.hit_ids[i], nu) || shot.hit_ids[i] == shot.source || distances[i] < 0
+						|| distances[i] > shot.traveled || (i > 0 && distances[i] < distances[i - 1])) return false;
+				for (int earlier = i - 1; earlier >= 0; --earlier) {
+					if (shot.hit_ids[earlier] != shot.hit_ids[i]) continue;
+					if (distances[i] < distances[earlier] + def->rehit_distance) return false;
+					break;
+				}
+			}
 		}
 		for (const RicochetShot &shot : b.ricochets) {
-			if (!index(shot.source, nu) || shot.bounces_left < 0 || shot.bounces_left > RICOCHET_SHOT_MAX_BOUNCES) return false;
+			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || shot.bounces_left < 0 || shot.bounces_left > RICOCHET_SHOT_MAX_BOUNCES) return false;
 		}
 		for (const ChainShot &shot : b.chains) {
-			if (!index(shot.source, nu) || !index(shot.target, nu)
+			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || !index(shot.target, nu)
 					|| shot.hop_index < 0 || shot.hop_index > CHAIN_SHOT_MAX_HOPS) return false;
 		}
 		int followups = 0;
 		for (const GroundField &field : b.fields) {
-			if (!index(field.source, nu) || field.def.interval <= 0.0 || field.def.duration <= 0.0
-					|| field.pulse_index < 0 || field.expire_tick < field.start_tick) return false;
+			if (!index(field.source, nu) || !optional_index(field.cast_profile, b.types.size()) || field.def.interval <= 0.0 || field.def.duration <= 0.0
+					|| field.pulse_index < 0 || field.expire_tick < field.start_tick
+					|| !valid_orbit(field.def)
+					|| (field.def.is_orbiting() && (field.cast_profile < 0 || field.option_slot != -1 || field.chain_option != -1
+							|| field.effect_override != GROUND_FIELD_SOURCE_EFFECT || field.start_tick < 1 || field.start_tick > b.tick
+							|| field.expire_tick <= b.tick || field.next_tick <= b.tick
+							|| field.center.x < -field.def.orbit_radius || field.center.x > b.W + field.def.orbit_radius
+							|| field.center.y < -field.def.orbit_radius || field.center.y > b.H + field.def.orbit_radius))
+					|| (field.range_end && field.in_flight)
+					|| ((field.range_end || field.in_flight) && field.effect_override == GROUND_FIELD_SOURCE_EFFECT)) return false;
+			const UnitType &type = b.types[field.cast_profile < 0 ? b.units[field.source].type : field.cast_profile];
+			if (field.option_slot != -1) {
+				const int channel = field.in_flight ? 2 : int(field.range_end);
+				const auto &options = type.field_groups[channel].options;
+				if (!index(field.option_slot, options.size()) || field.effect_override == GROUND_FIELD_SOURCE_EFFECT) return false;
+			}
+			if (field.chain_option < -1 || !optional_index(field.def.next_profile, type.chain_profiles.size())
+					|| !(field.followup_power > 0 && field.followup_power <= 16)) return false;
+			if (field.chain_option >= 0) {
+				const auto &options = type.chain_options;
+				if (!index(field.chain_option, options.size()) || options[field.chain_option].field.radius <= 0
+						|| field.option_slot != -1 || field.effect_override == GROUND_FIELD_SOURCE_EFFECT) return false;
+				const auto &option = options[field.chain_option];
+				if (field.def.radius != option.field.radius || field.def.duration != option.field.duration
+						|| field.def.interval != option.field.interval || field.def.next_profile != option.field.next_profile
+						|| field.effect_override != option.effect) return false;
+			} else {
+				const int channel = field.in_flight ? 2 : int(field.range_end);
+				const GroundFieldDef &definition = field.option_slot >= 0 ?
+						type.field_groups[channel].options[field.option_slot].def :
+						(field.effect_override == GROUND_FIELD_SOURCE_EFFECT ? type.ground_field :
+						(channel == 2 ? type.flight_field : (channel == 1 ? type.range_end_field : type.impact_field)));
+				if (field.def.orbit_radius != definition.orbit_radius || field.def.orbit_period != definition.orbit_period) return false;
+				if ((definition.next_profile >= 0 || field.def.next_profile >= 0 || field.def.is_orbiting()) &&
+						(field.def.next_profile != definition.next_profile || field.def.radius != definition.radius ||
+						field.def.interval != definition.interval || field.def.duration != definition.duration ||
+						field.def.atk_factor != definition.atk_factor || field.followup_power != 1)) return false;
+			}
 			if (field.effect_override != GROUND_FIELD_SOURCE_EFFECT &&
-					(!optional_index(field.effect_override, b.effect_defs.size()) || !valid_impact_field(field.def)
+					(!optional_index(field.effect_override, b.effect_defs.size()) || (field.chain_option < 0 ? !valid_impact_field(field.def) :
+						!(field.def.atk_factor > 0 && field.def.atk_factor <= 160))
 					|| field.start_tick > field.next_tick || !b.in_map(field.center) || ++followups > IMPACT_FIELD_LIMIT)) return false;
 		}
 		return b.pending_area_bursts >= 0 && b.pending_summons >= 0
@@ -350,16 +651,77 @@ struct BattleCheckpoint {
 };
 
 std::vector<uint8_t> Battle::capture_checkpoint() const {
-	if (W < 1 || H < 1 || W > 2048 || H > 2048) return {};
+	if (W < 1 || H < 1 || W > 2048 || H > 2048 || !scripted_casts.empty()) return {};
 	BattleCheckpoint::Writer writer;
 	// 新しい予約を使わない戦闘は従来の環境でも読み込める版のまま保存する。
 	writer.version = 1;
 	for (const UnitType &type : types) {
-		if (type.impact_field_on_range_end) {
-			writer.version = 3;
+		if (!type.homing_child_options.empty()) {
+			writer.version = std::max(writer.version, uint32_t(7));
+		}
+		if (type.homing_child.speed > 0) writer.version = std::max(writer.version, uint32_t(6));
+		else if (type.flight_field.radius > 0) writer.version = std::max(writer.version, uint32_t(5));
+		else if (type.range_end_field.radius > 0) writer.version = std::max(writer.version, uint32_t(4));
+		else if (type.impact_field_on_range_end) writer.version = std::max(writer.version, uint32_t(3));
+		else if (type.impact_field.radius > 0) writer.version = std::max(writer.version, uint32_t(2));
+	}
+	for (const UnitType &type : types) {
+		for (const GroundFieldGroup &group : type.field_groups) {
+			if (!group.options.empty()) writer.version = std::max(writer.version, uint32_t(8));
+		}
+		for (const TerminalHomingChildren &group : type.terminal_children) {
+			if (!group.options.empty()) writer.version = std::max(writer.version, uint32_t(9));
+		}
+		for (const MixedHomingGroup &group : type.mixed_homing) {
+			if (!group.order.empty()) writer.version = std::max(writer.version, uint32_t(10));
+		}
+		if (!type.chain_profiles.empty()) writer.version = std::max(writer.version, uint32_t(11));
+		if (type.has_ground_expiry()) writer.version = 12;
+	}
+	if (deadline_override >= 0) writer.version = 13;
+	for (const Unit &u : units) {
+		if (u.volley.point_aim) writer.version = 14;
+		if (u.volley.cast_profile >= 0 || u.strike.cast_profile >= 0 || u.area_burst.cast_profile >= 0 ||
+				u.summon_profile >= 0 || u.summon_source_profile >= 0 || !u.cast_cursors.empty()) {
+			writer.version = 15;
 			break;
 		}
-		if (type.impact_field.radius > 0) writer.version = 2;
+	}
+	const auto explicit_cast = [](const auto &entry) { return entry.cast_profile >= 0; };
+	if (writer.version < 15 && (std::any_of(shots.begin(), shots.end(), explicit_cast) ||
+			std::any_of(piercings.begin(), piercings.end(), explicit_cast) ||
+			std::any_of(ricochets.begin(), ricochets.end(), explicit_cast) ||
+			std::any_of(chains.begin(), chains.end(), explicit_cast) ||
+			std::any_of(fields.begin(), fields.end(), explicit_cast))) writer.version = 15;
+	if (defeated_skills_enabled) writer.version = 16;
+	if (std::any_of(squads.begin(), squads.end(), [](const Squad &sq) { return sq.withdrawn; })) writer.version = 17;
+	if (std::any_of(squads.begin(), squads.end(), [](const Squad &sq) { return sq.follow_target >= 0; })) writer.version = 18;
+	for (const UnitType &type : types) {
+		if (type.projectile_volley.launch_step != 0) {
+			writer.version = 22;
+			break;
+		}
+		if (type.projectile_volley.move_percent > 0) writer.version = 21;
+		else if (type.projectile_volley.fan_random) writer.version = std::max(writer.version, uint32_t(20));
+		else if (type.projectile_volley.fan_degrees > 0) writer.version = std::max(writer.version, uint32_t(19));
+	}
+	for (const UnitType &type : types) {
+		if (type.area_burst.arc_drop) {
+			writer.version = 24;
+			break;
+		}
+		if (type.area_burst.arc_height > 0) writer.version = 23;
+	}
+	if (std::any_of(types.begin(), types.end(), [](const UnitType &type) { return type.ground_field.is_orbiting(); })) {
+		writer.version = 25;
+	}
+	if (std::any_of(types.begin(), types.end(), [](const UnitType &type) { return type.piercing.rehit_distance > 0; })) {
+		writer.version = 26;
+	}
+	if (std::any_of(types.begin(), types.end(), [](const UnitType &type) {
+			return type.projectile_volley.windup_move_percent >= 0 || type.projectile_volley.recovery_move_percent >= 0;
+		})) {
+		writer.version = 27;
 	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
@@ -382,7 +744,12 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	reader.version = version;
 	Battle candidate;
 	BattleCheckpoint::fields(reader, candidate);
-	if (!reader.valid || reader.remaining != 0 || !BattleCheckpoint::validate(candidate)) return false;
+	if (!reader.valid || reader.remaining != 0) return false;
+	// 旧版では攻撃を中止して経路を消した後も、通過した点の番号が残っていた。
+	for (Squad &sq : candidate.squads) {
+		if (sq.order == ORDER_NONE && sq.path.empty() && sq.path_i > 0) sq.path_i = 0;
+	}
+	if (!BattleCheckpoint::validate(candidate)) return false;
 	if (W > 0) {
 		BattleCheckpoint::Writer before, after;
 		before(W, H, rules, types, effect_defs, terrain_kinds);
