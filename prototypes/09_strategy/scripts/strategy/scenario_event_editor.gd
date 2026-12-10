@@ -1104,14 +1104,30 @@ func _confirm_delete() -> void:
 			if option.next == n.id:
 				_status.text = "この場面に向かう選択肢を変更してから削除してください。"
 				return
+	# #1208：確認窓に消す場面の種類・名前・IDを出し、確定時は確認に出した場面だけを消す。
 	var ask := ConfirmationDialog.new()
-	ask.dialog_text = "選んだ場面を削除しますか？"
+	ask.name = "EventDeleteNodeConfirm"
+	ask.title = "場面を削除"
+	ask.dialog_text = "次の場面を削除しますか？\n\n%s「%s」\nID：%s\n\nCtrl+Z で元に戻せます。" % [
+		Flow.NODE_KINDS.get(n.kind, n.kind), String(n.get("title", n.id)), n.id]
+	ask.ok_button_text = "削除する"
+	ask.cancel_button_text = "やめる"
 	add_child(ask)
+	var target_event := event
+	var target_id: String = n.id
 	ask.confirmed.connect(func():
-		var removed: Dictionary = event.nodes.pop_at(node_index)
-		select_node(mini(node_index, event.nodes.size() - 1))
+		var at := -1
+		for i in target_event.nodes.size():
+			if target_event.nodes[i].id == target_id:
+				at = i
+		if at < 0 or not is_same(_event(), target_event) or target_event.start == target_id:
+			_status.text = "確認しているあいだに場面が変わったので、削除しませんでした。"
+			ask.queue_free()
+			return
+		var removed: Dictionary = target_event.nodes.pop_at(at)
+		select_node(mini(at, target_event.nodes.size() - 1))
 		if removed.kind == "shot":
-			edit_state.forget_shot(event.id, removed.id)
+			edit_state.forget_shot(target_event.id, removed.id)
 		_changed()
 		ask.queue_free())
 	ask.canceled.connect(ask.queue_free)
