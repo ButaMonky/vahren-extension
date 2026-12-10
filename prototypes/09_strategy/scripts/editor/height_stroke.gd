@@ -16,6 +16,32 @@ func settings(ed) -> Dictionary:
 	config.symmetry_center = ed.symmetry_center + Vector2.ONE * 0.5
 	return config
 
+# #810：「水のマスは変えない」がオンなら、液体の地形（水・浅瀬・マグマ・毒沼など）のマスの重みを0にする。
+# 空の配列は「全域1」の意味なので、守るマスがあるときだけ全域1の配列を作ってから0を入れる。
+static func protect_liquid(ed, weights: PackedFloat32Array) -> PackedFloat32Array:
+	if ed._height_ui == null or not ed._height_ui.protect_water: return weights
+	if not ed.layer_stack.groups.editing.is_empty(): return weights  # マスクの濃さを塗るときは守らない
+	var map = ed.map
+	var tiles = ed.tileset
+	if map == null or tiles == null: return weights
+	var liquid := {}
+	var out := weights
+	var copied := false
+	for i in map.terrain.size():
+		var id: String = map.cover.get(i, map.terrain[i])
+		if not liquid.has(id):
+			var layer: int = tiles.layer_of(id)
+			liquid[id] = layer >= 0 and layer < tiles.layer_liquid.size() and tiles.layer_liquid[layer]
+		if not liquid[id]: continue
+		if not copied:
+			out = weights.duplicate()
+			if out.is_empty():
+				out.resize(map.terrain.size())
+				out.fill(1.0)
+			copied = true
+		out[i] = 0.0
+	return out
+
 func _engine():
 	if engine == null and ClassDB.class_exists("PaintNative"):
 		engine = ClassDB.instantiate("PaintNative")
@@ -41,6 +67,7 @@ func start(ed, point: Vector2, text: String) -> bool:
 			weights.fill(1.0)
 		for i in ed.mask.size():
 			if ed.mask[i]: weights[i] = 0.0
+	weights = protect_liquid(ed, weights)
 	if not prepare(ed,weights,options): return false
 	label = text
 	position = point
