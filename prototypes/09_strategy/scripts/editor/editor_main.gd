@@ -895,6 +895,8 @@ func _save_before_close(doc: MapDoc) -> void:
 
 # タブ自体は保ったまま、渡された地図で編集内容と履歴を初期化する。
 func _open_dict(m: Dictionary) -> void:
+	# 置くときに浮かせる高さは地図ごとの道具の設定。別の地図を開いたら物の定義のまま（-1）に戻す（#814）。
+	place_lift = -1
 	_load_map(m)
 	layer_stack = preload("layer_stack.gd").new()
 	layer_stack.reset(self)
