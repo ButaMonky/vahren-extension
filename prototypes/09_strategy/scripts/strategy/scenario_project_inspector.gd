@@ -380,6 +380,8 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 				_add(out, "event", id, label + "　" + invalid)
 			else:
 				valid[id] = event
+		for row: Array in Flow.empty_choice_rows(event):
+			_add(out, "event", id, "%s　選択肢の場面「%s」の %d 行目の文字が空です。プレイヤーに見せる文字を入力するか、その行を外してください。" % [label, row[0], row[1]], row[0])
 	if intro is Dictionary:
 		var first := String(events.keys()[0]) if not events.is_empty() else ""
 		for event: Variant in intro.values():

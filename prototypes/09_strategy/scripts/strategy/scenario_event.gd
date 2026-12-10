@@ -342,6 +342,22 @@ static func dialogue_person(line: Dictionary, project: Dictionary) -> Dictionary
 	return {}
 
 
+# #1223：プレイヤーに見せる文字が空（空白だけも含む）の選択肢を [場面ID, 何行目(1から)] で返す。
+# 下書きとして保存・読み込みはできるように validate では止めず、検査・下見・遊ぶ画面で使う。
+static func empty_choice_rows(document: Variant) -> Array:
+	var rows: Array = []
+	if not document is Dictionary or not document.get("nodes") is Array:
+		return rows
+	for node: Variant in document.nodes:
+		if not node is Dictionary or node.get("kind") != "choice" or not node.get("options") is Array:
+			continue
+		for i in node.options.size():
+			var option: Variant = node.options[i]
+			if option is Dictionary and String(option.get("label", "")).strip_edges().is_empty():
+				rows.append([String(node.get("id", "")), i + 1])
+	return rows
+
+
 static func validate(document: Variant) -> String:
 	if not document is Dictionary or not document.get("start") is String or not document.get("nodes") is Array:
 		return "イベントの開始点と場面を指定してください。"
