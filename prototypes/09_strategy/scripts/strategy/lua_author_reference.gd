@@ -10,6 +10,7 @@ const CONTEXTS := {
 	"terrain": "地形の開始",
 	"gimmick": "ギミックの開始",
 	"period": "周期効果",
+	"pick": "Luaで選ぶ",
 }
 # 利用場所、引数、値の意味、貼り付けて使う本文。
 const EXAMPLES := [
@@ -151,6 +152,22 @@ const EXAMPLES := [
 		'exp_rate_set(hit_attacker(), "連撃", 1.5, 30)'],
 	["hit", "same_side(unit1, unit2)", "同じ陣営なら true。is_alive(unit) は生きていれば true、summon_root(unit) は召喚物を呼んだ一番上のユニットの番号です。",
 		"return is_alive(summon_root(hit_attacker()))"],
+	["hit", "select_units{...}", "対象を選び、ユニット番号の配列を返します。欄は技の target と同じ（shape・radius・side・roles・persons・pick・count など）で、基準 self は hit_attacker() です。命中時と補助の技のかけたときの Lua で使えます。pick = \"lua\" は使えません。",
+		'for _, u in ipairs(select_units{shape = "circle", radius = 4, side = "ally"}) do\n    status_apply(u, "morale_up")\nend'],
+	["hit", "unit_hp(unit)", "ユニットの今の体力です。unit_max_hp(unit) は最大値、unit_alive(unit) は生きていれば true。範囲外の番号や倒れた人は nil（unit_alive は false）です。",
+		"return unit_hp(hit_target()) * 2 <= unit_max_hp(hit_target())"],
+	["hit", "unit_side(unit)", "陣営を 0（青）か 1（赤）で返します。unit_is_leader(unit) は隊長なら true、unit_is_building(unit) は建物なら true です。",
+		"return unit_side(hit_target()) == unit_side(hit_attacker()) and unit_is_leader(hit_target())"],
+	["hit", "unit_person(unit)", "出撃した人材の隊長なら人材ID、それ以外は空文字です。unit_type(unit) は兵種IDを返します。king・archer は作品のIDに置き換えます。",
+		'return unit_person(hit_target()) == "king" or unit_type(hit_target()) == "archer"'],
+	["hit", "unit_pos(unit)", "位置を x, y の2つの数で返します（マス単位）。unit_distance(a, b) は2人の距離です。",
+		"local x, y = unit_pos(hit_target())\nreturn unit_distance(hit_attacker(), hit_target()) <= 3"],
+	["hit", "unit_has_status(unit, effect_id)", "その状態がかかっていれば true です。morale_up は作品にある効果IDに置き換えます。",
+		'if not unit_has_status(hit_target(), "morale_up") then\n    status_apply(hit_target(), "morale_up")\nend'],
+	["hit", "status_apply(unit, effect_id, stacks)", "指定した人に状態をかけます。重ね数は1〜16で省略すると1。Lua が終わったあと書いた順にかけます。1回の実行で状態の要求は64件まで。倒れた人には何もしません。",
+		'status_apply(hit_attacker(), "morale_up", 2)'],
+	["hit", "status_remove(unit, effect_id)", "指定した人の状態を外します。書いた順に status_apply と混ぜて適用します。",
+		'status_remove(hit_target(), "morale_up")'],
 	["terrain", "battle_weather()", "戦闘開始時の天気IDを文字列で返します。add_terrain_effect(効果ID, 重数) で登録済みの地形効果を指定します。",
 		'if battle_weather() == "rain" then\n    add_terrain_effect("slow", 1)\nend'],
 	["terrain", "log(message)", "文字列または数値をログに出します。戻り値なし。terrain_id は現在の地形IDです。",
@@ -183,6 +200,10 @@ const EXAMPLES := [
 		"damage(2 * effect_stacks())"],
 	["period", "apply_status(effect_id)", "周期効果の対象に、継続時間のある状態を1回だけ付けます。slow は作品にある効果IDに置き換えられます。",
 		'apply_status("slow")'],
+	["pick", "select_candidates()", "補助の技の「Luaで選ぶ」本文で、候補の表の配列を返します。1件は {u=番号, hp=, max_hp=, dist=基準からの距離, leader=隊長なら true, person=人材ID, type=兵種ID}、番号の小さい順で最大256件。選んだ番号の配列を return します（count 人まで）。戦場を読む unit_* や select_units はここでは使えません。",
+		"local best\nfor _, c in ipairs(select_candidates()) do\n    if c.leader and (not best or c.hp < best.hp) then best = c end\nend\nreturn best and {best.u} or {}"],
+	["pick", "select_caster()", "「Luaで選ぶ」本文で、技を使う人の番号を返します。",
+		"local chosen = {}\nfor _, c in ipairs(select_candidates()) do\n    if c.u ~= select_caster() then chosen[#chosen + 1] = c.u end\n    if #chosen >= 2 then break end\nend\nreturn chosen"],
 ]
 
 var _contexts := OptionButton.new()
