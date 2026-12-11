@@ -263,6 +263,10 @@ func duplicate_event() -> void:
 	var copy_id := _new_id("event", scenario.events)
 	copy.id = copy_id
 	copy.name = "%s（複製）" % original.get("name", origin_id)
+	# 自動開始の条件は引き継がない。残すと、元と複製が両方とも自動で始まって効果が二重になる（#1269）。
+	var had_trigger := copy.has("trigger_lua")
+	copy.erase("trigger_lua")
+	copy.erase("trigger_priority")
 	for node: Dictionary in copy.nodes:
 		if node.kind == "shot":
 			_move_local_shot_refs(node.shot, origin_id, copy_id, 0)
@@ -270,6 +274,8 @@ func duplicate_event() -> void:
 	scenario.events.insert(index, copy)
 	select_event(index, node_index)
 	_changed()
+	if had_trigger:
+		_status.text = "複製には自動の開始条件を付けていません。必要なら［開始条件（Lua）］を設定してください。"
 
 
 # 参照を外す手順を示し、削除できるイベントだけ確認窓を開く。
