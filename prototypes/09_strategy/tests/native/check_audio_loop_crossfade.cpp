@@ -272,7 +272,7 @@ void check_mixer_transition(double speed) {
 	const auto switched = render_after_release_and_seek(seconds(WIDTH), speed);
 	const int cold_marker = find_left(cold, -0.4375f);
 	const int switched_marker = find_left(switched, -0.4375f);
-	check(cold_marker >= 0 && switched_marker >= 0, "mixer reaches the seek marker in both paths");
+	check(cold_marker >= 0 && cold_marker == switched_marker, "mixer reaches the seek marker at the same frame in both paths");
 	constexpr int compare_frames = 64;
 	if (cold_marker < 0 || switched_marker < 0) return;
 	if (std::max(cold_marker, switched_marker) + MIXER_DELAY + compare_frames > int(cold.size() / 2)) {
