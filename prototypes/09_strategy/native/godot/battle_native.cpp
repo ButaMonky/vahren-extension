@@ -279,6 +279,7 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.speed = (float)t.get("speed", 1);
 	u.radius = (float)t.get("radius", 0.5);
 	u.ranged = (bool)t.get("ranged", false);
+	u.friendly_fire = std::clamp((int)t.get("friendly_fire", 0), 0, 2);   // 0=味方に当たらない 1=味方の建物だけ 2=兵も建物も
 	u.fly = String(t.get("move", "foot")) == "fly";
 	const Variant strike_value = t.get("fixed_strike", Variant());
 	if (strike_value.get_type() == Variant::DICTIONARY) {
