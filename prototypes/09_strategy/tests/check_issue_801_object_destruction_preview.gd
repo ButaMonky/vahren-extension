@@ -101,7 +101,7 @@ func _editor() -> void:
 	_check(tool._preview and not tool.ensemble_preview and editor.map.h_at(CONDITIONAL_CELL) == base_cond + DELTA
 		and editor.map.h_at(TIMED_CELL) == base_timed and not tool._preview_runner.gimmicks[0].data.has("trigger"),
 		"個別下見は選んだ台本だけを条件なしで再生する")
-	_check(editor.map.object_by_event_name(TARGET).get("state", "normal") == "normal"
+	_check(_target_is_intact(editor.map)
 		and editor.map_for_save() == before, "個別下見で物の破壊や編集元への変更は起きない")
 
 	var ensemble := editor.find_child("GimmickEnsemblePreview", true, false) as CheckButton
@@ -140,7 +140,7 @@ func _editor() -> void:
 	_run_trial(editor.launch_args)
 	_check(not FileAccess.file_exists(snapshot_path), "試戦が一時地図を読み取って消費する")
 	_check(tool._preview and tool.ensemble_preview and editor.map.h_at(TIMED_CELL) == base_timed + DELTA
-		and editor.map.object_by_event_name(TARGET).get("state", "normal") == "normal",
+		and _target_is_intact(editor.map),
 		"試戦で壊れた物の状態は作者の下見に混ざらない")
 	var path := "user://object-preview-%d.work.json" % OS.get_process_id()
 	_check(editor.map_for_save() == before and editor._save(path), "試戦後も編集中の元の地図を保存する")
@@ -221,6 +221,12 @@ func _trial() -> void:
 		"対象の台本が一度だけ発動し、試戦の地形に両方の段差が出る")
 	battle.queue_free()
 	await process_frame
+
+
+# 作者地図に対象が存在し、元の物として残っていることを確かめる。
+func _target_is_intact(map: Board) -> bool:
+	var target := map.object_by_event_name(TARGET)
+	return target.get("id") == "snowman_sample" and target.get("state", "normal") == "normal"
 
 
 # 名前付きの物を戦闘内の配置から読み取る。

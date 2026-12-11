@@ -29,7 +29,7 @@ Godot_v4.7.2-stable_win64_console.exe --headless --audio-driver Dummy --path pro
 python tools/check_scope.py --spec docs/codex/tasks/ISSUE-801-object-destruction-preview.md --base c36c17a1
 ```
 
-- 構文検査成功、専用試験23件成功、失敗0を2回。範囲OK 2、NG 0。独立レビューとGitHub検査結果はPRに記録。
+- 構文検査成功、専用試験23件成功、失敗0を2回。範囲OK 2、NG 0。独立レビューで対象の配置が実際に存在することも確認するよう修正。GitHub検査結果はPRに記録。
 - 既存試験は変更なし。
 
 ## 手で確かめる方法
