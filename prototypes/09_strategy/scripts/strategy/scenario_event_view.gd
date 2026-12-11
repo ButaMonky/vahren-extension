@@ -112,9 +112,12 @@ func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 	resume_notice = ""
 	var line_index: Variant = previous.get("dialogue_index", 0)
 	# #1283：保存時の台詞の文面があれば、行番号より文面を優先して同じ台詞へ戻す（古いセーブは行番号のまま）。
+	# #1312：話者も残っていれば、話者と文面の両方が同じ行だけを探す（別人の同じ文へ黙って戻らない）。
 	var saved_text: Variant = previous.get("dialogue_text")
+	var saved_speaker: Variant = previous.get("dialogue_speaker")
 	if ok and saved_text is String and flow.current().get("kind") == "dialogue":
-		var found := saved_line_index(Flow.dialogue_lines(flow.current()), saved_text, line_index)
+		var found := saved_line_index(Flow.dialogue_lines(flow.current()), saved_text, line_index,
+			saved_speaker if saved_speaker is String else null)
 		if found < 0:
 			line_index = 0
 			resume_notice = TEXT_RESUME_FROM_TOP
@@ -132,8 +135,9 @@ func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 
 
 # #1283：場面の中で保存時と同じ文面の行を探す。複数あれば保存時の行番号に最も近い行（同じ近さなら前の行）。
-# 見つからなければ -1。
-static func saved_line_index(lines: Array, saved_text: String, saved_index: Variant) -> int:
+# #1312：saved_speaker（line_speaker_key の値）があれば、話者も同じ行だけを候補にする。
+# null（話者を残していない古いセーブ）なら従来どおり文面だけで探す。見つからなければ -1。
+static func saved_line_index(lines: Array, saved_text: String, saved_index: Variant, saved_speaker: Variant = null) -> int:
 	var origin := 0
 	if (saved_index is int or saved_index is float) and is_finite(float(saved_index)):
 		origin = int(saved_index)
@@ -141,9 +145,22 @@ static func saved_line_index(lines: Array, saved_text: String, saved_index: Vari
 	for i in lines.size():
 		var line: Variant = lines[i]
 		if line is Dictionary and line.get("text") is String and line.text == saved_text:
+			if saved_speaker is String and line_speaker_key(line) != saved_speaker:
+				continue
 			if best < 0 or absi(i - origin) < absi(best - origin):
 				best = i
 	return best
+
+
+# #1312：台詞の行の話者を見分ける文字列。人材ID（person）があれば「person:人材ID」、
+# なければ話し手の名前で「speaker:名前」（語り手などで名前が空なら「speaker:」）。
+# 人材の表示名が新しい版で直っても同じ人と分かるよう、人材IDを名前より優先する。
+static func line_speaker_key(line: Dictionary) -> String:
+	var person: Variant = line.get("person", "")
+	if person is String and not person.is_empty():
+		return "person:" + person
+	var speaker: Variant = line.get("speaker", "")
+	return "speaker:" + (speaker if speaker is String else "")
 
 
 # #1281：クリック待ちを版をまたいで見分ける名前。台詞の待ちは「帯ID/行ID」、作者の目印は名前。
@@ -353,6 +370,8 @@ func _emit_state() -> void:
 		var text: Variant = lines[_dialogue_index].get("text") if _dialogue_index < lines.size() and lines[_dialogue_index] is Dictionary else null
 		if text is String:
 			state.dialogue_text = text
+			# #1312：同じ文を別の人が言う行と取り違えないよう、話者も残す。
+			state.dialogue_speaker = line_speaker_key(lines[_dialogue_index])
 	changed.emit(state)
 
 
