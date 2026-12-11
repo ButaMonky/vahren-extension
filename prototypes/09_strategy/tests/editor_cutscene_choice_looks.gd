@@ -69,6 +69,15 @@ func run() -> void:
 	board.undo_edit()
 	await process_frame
 	check(is_equal_approx(band.items[0].looks.selected.duration, 0.25) or is_equal_approx(board.shot.tracks.back().items[0].looks.selected.duration, 0.25), "元に戻せる")
+	# 止まって見せている最中に見た目を直したら、動きの元の値も作り直される
+	var canvas = board._canvas
+	var state := {"track": String(band.id), "cursor": 0, "selected": -1}
+	canvas.set_choice_state(state)
+	var hash_before: int = canvas._choice_track_hash
+	band = board.shot.tracks.back()
+	band.items[0].looks.hover.x = 1234.0
+	canvas.set_choice_state(state)
+	check(canvas._choice_track_hash != hash_before, "見た目を直すと、同じ状態でも動きを作り直す")
 	print("演出の選択画面の3つの見た目の編集　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))
 

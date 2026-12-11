@@ -2022,7 +2022,8 @@ var _choice_motion: ChoicePlay.Motion = null
 
 
 func set_choice_state(state: Dictionary) -> void:
-	if state == _choice_state:
+	if state == _choice_state and (state.is_empty() or _choice_motion == null \
+			or _choice_track_hash == choice_frame(String(state.get("track", ""))).get("track", {}).hash()):
 		return
 	_choice_state = state.duplicate()
 	if _choice_state.is_empty():
@@ -2033,9 +2034,13 @@ func set_choice_state(state: Dictionary) -> void:
 		if frame.is_empty():
 			_choice_motion = null
 		else:
-			if _choice_motion == null or _choice_motion_track != String(_choice_state.track):
+			# 帯の中身（見た目・項目）が編集で変わったら、動きを作り直して新しい値を使う。
+			var track_hash: int = frame.track.hash()
+			if _choice_motion == null or _choice_motion_track != String(_choice_state.track) \
+					or _choice_track_hash != track_hash:
 				_choice_motion = ChoicePlay.Motion.new(frame.track)
 				_choice_motion_track = String(_choice_state.track)
+				_choice_track_hash = track_hash
 			var names: Array[String] = []
 			for index in frame.track.get("items", []).size():
 				names.append(_choice_look_name(index))
@@ -2045,6 +2050,7 @@ func set_choice_state(state: Dictionary) -> void:
 
 
 var _choice_motion_track := ""
+var _choice_track_hash := 0
 
 
 func _redraw_choice() -> void:
