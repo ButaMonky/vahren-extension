@@ -2051,8 +2051,7 @@ int Battle::first_ricochet_target(const RicochetShot &shot, double travel, doubl
 		for (int x = left; x <= right; x++) {
 			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
 				const Unit &target = units[id];
-				if (!target.alive || target.team == source.team ||
-						(target.fixed && !target.auto_target && !ordered_target(source, target))) {
+				if (!splash_hits(source, target, -1)) {   // 敵側の建物にはすべて当たる（#1314）
 					continue;
 				}
 				const double contact = projectile_contact(shot.direction, shot.x, shot.y, 0, travel, target.pos, target.radius);

@@ -2076,7 +2076,6 @@ func _add_summon_picker(grid: GridContainer, skill: Dictionary, preview: Control
 		edited.emit())
 
 
-# 命中で付く状態を選ぶ。効果なしの技は従来と同じ保存のままにする。
 # 味方への当たり方。0=当たらない（既定） 1=味方の建物だけ 2=味方の兵と建物。
 func _add_friendly_fire_picker(grid: GridContainer, skill: Dictionary) -> void:
 	var label := Label.new()
@@ -2100,6 +2099,7 @@ func _add_friendly_fire_picker(grid: GridContainer, skill: Dictionary) -> void:
 	grid.add_child(options)
 
 
+# 命中で付く状態を選ぶ。効果なしの技は従来と同じ保存のままにする。
 func _add_on_hit_picker(grid: GridContainer, skill: Dictionary) -> void:
 	var label := Label.new()
 	label.text = "命中で付く状態"
