@@ -22,9 +22,10 @@ const SPEEDS := [1, 2, 4]
 const PLAYER_TEAM := 0
 
 
-# 左ドラッグ中の四角を画面に描く
 const MoveLine := preload("res://scripts/battle_move_line.gd")
 
+
+# 左ドラッグ中の四角を画面に描く
 class BoxOverlay extends Control:
 	var start := Vector2.ZERO
 	var now := Vector2.ZERO
@@ -372,6 +373,7 @@ func _process(delta: float) -> void:
 		_acc = 0.0
 		_left_down = false
 		_panning = false
+		_cancel_move_line()
 		if box.active:
 			box.active = false
 			box.queue_redraw()
@@ -719,13 +721,22 @@ func _select_all() -> void:
 			view.selected[s] = true
 
 
+# 右ボタンの長押しを取り消す（会話の開始・ウィンドウの操作外れで離しが届かないとき）
+func _cancel_move_line() -> void:
+	_right_down = false
+	if move_line.active:
+		move_line.active = false
+		move_line.queue_redraw()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_cancel_move_line()
+
+
 # 選択中の自分の部隊のうち、命令できるものの番号（小さい順）。
 func _commandable_selected() -> Array:
-	var ids: Array = []
-	for squad: int in view.selected:
-		if squad >= 0 and squad < sim.squad_n and sim.squad_alive[squad] == 1 \
-				and sim.squad_team[squad] == PLAYER_TEAM and _player_owns_squad(squad) and not sim.player_locked_squads.has(squad):
-			ids.append(squad)
+	var ids := _commandable_selected()
 	ids.sort()
 	return ids
 
@@ -751,14 +762,9 @@ func _command_line(wp_a: Vector2, wp_b: Vector2) -> void:
 func _command(wp: Vector2) -> void:
 	if view.selected.is_empty():
 		return
-	var ids: Array = []
-	for squad: int in view.selected:
-		if squad >= 0 and squad < sim.squad_n and sim.squad_alive[squad] == 1 \
-				and sim.squad_team[squad] == PLAYER_TEAM and _player_owns_squad(squad) and not sim.player_locked_squads.has(squad):
-			ids.append(squad)
+	var ids := _commandable_selected()
 	if ids.is_empty():
 		return
-	ids.sort()
 	var enemy := _unit_at(wp, 1 - PLAYER_TEAM)
 	if enemy >= 0:
 		for sid in ids:
