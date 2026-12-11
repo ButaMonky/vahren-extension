@@ -27,6 +27,8 @@ var dialogue_work_id := ""
 var dialogue_receipt_path := "user://read_lines.cfg"
 var _document := {}
 var _canvas: Control
+const CHOICE_VISIBLE_ROWS := 3  # これより多い選択肢は一覧をスクロールする（#1254）
+const CHOICE_ROW_HEIGHT := 36.0
 var _footer: VBoxContainer
 var _footer_margin: MarginContainer
 var _clock := 0.0
@@ -311,13 +313,27 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -
 			_show_dialogue(node, dialogue_index)
 		"choice":
 			_text(node.text)
+			var shown: Array[int] = []
 			for index in node.options.size():
 				# #1223：文字が空の選択肢は、空白のボタンとしてプレイヤーに押させない。
-				if String(node.options[index].label).strip_edges().is_empty():
-					continue
+				if not String(node.options[index].label).strip_edges().is_empty():
+					shown.append(index)
+			# #1254：選択肢が多いときは、窓の中だけをスクロールして全件を選べるようにする。
+			var holder: Container = null
+			if shown.size() > CHOICE_VISIBLE_ROWS:
+				var scroll := ScrollContainer.new()
+				scroll.name = &"StoryChoiceScroll"
+				scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+				scroll.follow_focus = true
+				scroll.custom_minimum_size.y = CHOICE_VISIBLE_ROWS * (CHOICE_ROW_HEIGHT + 4.0)
+				_footer.add_child(scroll)
+				holder = VBoxContainer.new()
+				holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				scroll.add_child(holder)
+			for index in shown:
 				_button(node.options[index].label, func():
 					flow.choose(index)
-					_show_current())
+					_show_current(), 0, holder)
 		"battle":
 			_text(String(node.get("text", "戦略地図に戻り、指定された拠点へ出撃してください。")))
 			if preview:
