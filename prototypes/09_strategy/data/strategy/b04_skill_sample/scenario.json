@@ -209,6 +209,14 @@
       "max_stacks": 1,
       "duration_sec": 3,
       "def_add": 4
+    },
+    "b04_song": {
+      "name": "渡し唄",
+      "color": "#f2a6c8",
+      "stack": "refresh",
+      "max_stacks": 1,
+      "duration_sec": 2,
+      "atk_mul": 1.2
     }
   },
   "battle_skills": {
@@ -250,6 +258,30 @@
         "shot_interval": 0.2,
         "recovery": 0.3
       }
+    },
+    "b04_song": {
+      "name": "渡し唄",
+      "kind": "ally_buff",
+      "reach": 7,
+      "cooldown": 1,
+      "status": "b04_song",
+      "target": {
+        "shape": "circle",
+        "skip_affected": true,
+        "pick": "nearest",
+        "count": 1
+      }
+    },
+    "b04_cheer": {
+      "name": "渡し場の掛け声",
+      "kind": "ally_buff",
+      "reach": 7,
+      "cooldown": 3,
+      "status": "b04_guard",
+      "target": {
+        "shape": "all"
+      },
+      "on_hit_lua": "exp_add(hit_attacker(), 1)"
     }
   }
 }

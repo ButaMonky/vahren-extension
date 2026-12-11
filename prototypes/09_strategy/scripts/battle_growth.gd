@@ -14,6 +14,7 @@ const RATE_MAX := 100.0    # 1つの倍率の上限
 const EV_HIT := 0
 const EV_DEATH := 1
 const EV_HEAL := 5
+const EV_BUFF := 6   # 補助の技をかけた知らせ（#1383）。経験値は入れない（かけたときの Lua の exp_add で作る）
 
 var rules := {}
 # ユニット番号 → 1体ぶんの記録。
@@ -165,6 +166,7 @@ func read_events(ev: PackedFloat32Array, sim) -> Array:
 			var amount := maxf(0.0, float(ev[k + 4]))
 			if healer >= 0 and amount > 0.0:
 				_gain(healer, amount * float(rules.get("exp_heal", 1.0)), "heal", healer != a, raised)
+		# EV_BUFF（補助）とそれ以外の知らせは読み飛ばす。
 	return raised
 
 

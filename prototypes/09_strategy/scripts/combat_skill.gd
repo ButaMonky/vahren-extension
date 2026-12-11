@@ -36,6 +36,22 @@ const SPLASH_RADIUS_MAX := 8.0
 const SPLASH_POWER_MAX := 200.0
 # 技の欄 exp_steal（当てるたびに相手の本人から奪う経験値、成長④ #1362）の上限。
 const EXP_STEAL_MAX := 10000.0
+# 補助の技（ally_buff、#1383 成長⑤）と対象選び target の値。
+const BUFF_COOLDOWN_MIN := 0.1
+const BUFF_COOLDOWN_MAX := 600.0
+const BUFF_DELAY_MAX := 600.0
+const BUFF_STACKS_MAX := 16
+const BUFF_CAST_WHEN := ["missing", "any"]
+const TARGET_COUNT_MAX := 64
+const TARGET_KEYS := ["base", "base_person", "base_mark", "shape", "radius", "angle", "length", "width", "area",
+	"side", "roles", "include_self", "persons", "unit_types", "in_area", "with_status", "without_status",
+	"skip_affected", "hp_below", "pick", "count", "pick_lua"]
+const TARGET_BASES := ["self", "person", "mark"]
+const TARGET_BASES_RESERVED := ["target", "impact"]
+const TARGET_SHAPES := ["circle", "fan", "line", "area", "all"]
+const TARGET_SIDES := ["ally", "enemy", "both"]
+const TARGET_ROLES := ["leader", "troop", "building"]
+const TARGET_PICKS := ["all", "nearest", "hp_low", "hurt", "random", "lua"]
 const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "instant_beam", "ricochet_shot", "chain_shot", "area_burst", "ground_field"]
 
 
@@ -90,6 +106,11 @@ static func ally_heal(name: String) -> Dictionary:
 	return {"name": name, "kind": "ally_heal", "reach": 6.0, "amount": 25.0}
 
 
+# 味方に状態をかける補助の技の初期値（#1383 成長⑤）。かける状態はエディターで選ぶ。
+static func ally_buff(name: String) -> Dictionary:
+	return {"name": name, "kind": "ally_buff", "reach": 6.0, "cooldown": 10.0, "target": {"shape": "circle"}}
+
+
 # 自分のそばに一時部隊を呼ぶ技の初期値。
 static func summon_wave(name: String, unit_id: String) -> Dictionary:
 	return {"name": name, "kind": "summon_wave", "unit": unit_id, "count": 1,
@@ -128,6 +149,8 @@ static func native_method(kind: String, pulse_count := 1, arc := false, drop := 
 			return &"get_summon_sources"
 		"ally_heal":
 			return &"get_heal_events"
+		"ally_buff":
+			return &"set_unit_type_ally_buff"
 	return &""
 
 
@@ -146,8 +169,9 @@ static func supports_friendly_fire(kind: String) -> bool:
 
 
 # 戦闘が元の攻撃の実命中を識別できる技だけでLuaを使う。
+# 補助の技は「かけたときの Lua」として、かかった1人ずつに同じ形で動かす。
 static func supports_hit_lua(kind: String) -> bool:
-	return accepts_on_hit(kind)
+	return accepts_on_hit(kind) or kind == "ally_buff"
 
 
 # 連射の時刻は弾を飛ばす四つの技で共有する。
@@ -178,6 +202,11 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if not value is Dictionary or not value.get("name") is String or value.name.strip_edges().is_empty():
 		return false
 	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
+		return false
+	# 対象選び target は今は補助の技だけで有効（攻撃・回復の読み替えは⑥）。
+	if value.has("target") and value.get("kind") != "ally_buff":
+		return false
+	if value.get("kind") == "ally_buff" and not _valid_ally_buff(value, effect_defs):
 		return false
 	if value.has("arc_height") and (value.get("kind") != "area_burst"
 			or not _within(value.arc_height, 1.0, 64.0) or not _whole_within(value.get("pulse_count", 1), 1, 1)):
@@ -283,6 +312,8 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 				and _within(value.get("interval"), 0.1, minf(5.0, float(value.duration)))
 		"ally_heal":
 			return _within(value.get("amount"), 1.0, HEAL_AMOUNT_MAX)
+		"ally_buff":
+			return true
 		"summon_wave":
 			return value.get("unit") is String and not value.unit.strip_edges().is_empty() \
 				and _whole_within(value.get("count"), 1, SUMMON_COUNT_MAX) \
@@ -295,6 +326,98 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 				and _within(value.get("hit_end"), float(value.hit_start), float(value.duration)) \
 				and value.hit_start < value.hit_end
 	return false
+
+
+# 補助の技（ally_buff）だけの欄。攻撃用の状態・誤射・経験値の奪取は持てない。
+static func _valid_ally_buff(value: Dictionary, effect_defs: Variant) -> bool:
+	if value.has("on_hit_effect") or value.has("friendly_fire") or value.has("exp_steal"):
+		return false
+	if not _within(value.get("cooldown"), BUFF_COOLDOWN_MIN, BUFF_COOLDOWN_MAX):
+		return false
+	if value.has("first_delay") and not _within(value.first_delay, 0.0, BUFF_DELAY_MAX):
+		return false
+	if value.has("stacks") and not _whole_within(value.stacks, 1, BUFF_STACKS_MAX):
+		return false
+	if value.has("cast_when") and not value.cast_when in BUFF_CAST_WHEN:
+		return false
+	var status: Variant = value.get("status", "")
+	if not status is String or (not status.is_empty() and not buff_status_known(status, effect_defs)):
+		return false
+	if status.is_empty() and not value.has("on_hit_lua"):
+		return false
+	return not value.has("target") or target_problem(value.target, value, effect_defs).is_empty()
+
+
+# 補助の技がかける・絞り込みに使う状態は、続く時間を持つ作品の状態だけ。
+static func buff_status_known(status: String, effect_defs: Variant) -> bool:
+	return not status.is_empty() and effect_defs is Dictionary and _timed_effect(effect_defs.get(status))
+
+
+# 対象選びのブロック（§1.2）の誤りを1つ返す。空なら正しい。エディターの表示にも使う。
+static func target_problem(target: Variant, skill: Dictionary, effect_defs: Variant) -> String:
+	if not target is Dictionary:
+		return "対象の指定は表で書いてください。"
+	for key: Variant in target:
+		if not key is String or not TARGET_KEYS.has(key):
+			return "対象の指定に知らない欄 %s があります。" % str(key)
+	var base: Variant = target.get("base", "self")
+	if base in TARGET_BASES_RESERVED:
+		return "基準 %s は攻撃の読み替え用に予約されています。" % base
+	if not base in TARGET_BASES:
+		return "基準は self・person・mark のどれかです。"
+	if (base == "person") != target.has("base_person") or (base == "mark") != target.has("base_mark"):
+		return "基準 person には base_person、mark には base_mark を書きます（他の基準には書きません）。"
+	for key: String in ["base_person", "base_mark", "area", "in_area"]:
+		if target.has(key) and not _name_text(target[key]):
+			return "%s には名前を書いてください。" % key
+	var shape: Variant = target.get("shape", "circle")
+	if not shape in TARGET_SHAPES:
+		return "形は circle・fan・line・area・all のどれかです。"
+	if (shape == "area") != target.has("area"):
+		return "形 area のときだけ区域名 area を書きます。"
+	if target.has("radius") and not _within(target.radius, 0.05, 64.0):
+		return "半径は 0.05〜64 です。"
+	if target.has("angle") and not _within(target.angle, 1.0, 360.0):
+		return "角度は 1〜360 度です。"
+	if shape == "line" and not (target.has("length") and target.has("width")):
+		return "形 line には長さ length と幅 width が要ります。"
+	if target.has("length") and not _within(target.length, 0.05, 64.0):
+		return "長さは 0.05〜64 です。"
+	if target.has("width") and not _within(target.width, 0.05, 16.0):
+		return "幅は 0.05〜16 です。"
+	if not target.get("side", "ally") in TARGET_SIDES:
+		return "陣営は ally・enemy・both のどれかです。"
+	if target.has("roles"):
+		var roles: Variant = target.roles
+		if not roles is Array or roles.is_empty() or roles.any(func(role: Variant) -> bool: return not role in TARGET_ROLES):
+			return "役割は leader・troop・building の配列です。"
+	for key: String in ["include_self", "skip_affected"]:
+		if target.has(key) and not target[key] is bool:
+			return "%s は true か false です。" % key
+	for key: String in ["persons", "unit_types"]:
+		if target.has(key) and (not target[key] is Array or not target[key].all(func(item: Variant) -> bool: return _name_text(item))):
+			return "%s は名前の配列です。" % key
+	for key: String in ["with_status", "without_status"]:
+		if target.has(key) and (not target[key] is String or not buff_status_known(target[key], effect_defs)):
+			return "%s は作品にある続く時間のある状態です。" % key
+	if target.has("hp_below") and not _within(target.hp_below, 0.0, 100.0):
+		return "体力の割合は 0〜100 です。"
+	var pick: Variant = target.get("pick", "all")
+	if not pick in TARGET_PICKS:
+		return "選び方は all・nearest・hp_low・hurt・random・lua のどれかです。"
+	if target.has("count") and not _whole_within(target.count, 1, TARGET_COUNT_MAX):
+		return "人数は 1〜%d です。" % TARGET_COUNT_MAX
+	if (pick == "lua") != target.has("pick_lua"):
+		return "選び方 lua のときだけ本文 pick_lua を書きます。"
+	if target.has("pick_lua"):
+		var body: Variant = target.pick_lua
+		if not body is String or body.strip_edges().is_empty() or body.to_utf8_buffer().size() > CastLua.SOURCE_LIMIT:
+			return "Luaで選ぶ本文が空か長すぎます。"
+	return ""
+
+
+static func _name_text(value: Variant) -> bool:
+	return value is String and not value.strip_edges().is_empty()
 
 
 # 着弾する親の種類と、実際の予約に使える有限の秒を確かめる。
@@ -1037,6 +1160,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	if supports_volley(skill.kind) and skill.has("projectile_muzzle"):
 		copy["projectile_muzzle"] = skill.projectile_muzzle.duplicate()
 	copy.erase("ally_heal")
+	copy.erase("ally_buff")
+	copy.erase("target")
 	copy.erase("exp_steal")
 	if accepts_on_hit(skill.kind) and skill.has("exp_steal"):
 		copy["exp_steal"] = float(skill.exp_steal)
@@ -1096,6 +1221,13 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				copy.ground_field["orbit_period"] = skill.orbit_period
 		"ally_heal":
 			copy["ally_heal"] = {"amount": float(skill.amount)}
+		"ally_buff":
+			var status := String(skill.get("status", ""))
+			copy["ally_buff"] = {"skill": String(skill.name), "status": status, "stacks": int(skill.get("stacks", 1)),
+				"cast_when_missing": String(skill.get("cast_when", "missing" if not status.is_empty() else "any")) == "missing",
+				"first_delay": float(skill.get("first_delay", 0.0))}
+			copy["target"] = skill.get("target", {"shape": "circle"}).duplicate(true)
+			copy["cooldown"] = float(skill.cooldown)
 		"summon_wave":
 			if not skill.get("summon_particles", {}).is_empty():
 				copy["summon_particles"] = skill.summon_particles.duplicate(true)
