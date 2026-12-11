@@ -83,7 +83,7 @@ func _check_property_detail_sync() -> void:
 
 
 func _check_caption_speed() -> void:
-	var caption := {"id":"caption", "kind":"caption", "start":0.0, "end":4.0,
+	var caption := {"id":"caption", "kind": "text", "start":0.0, "end":4.0,
 		"properties":{"text":"文字送り", "reveal_speed":8.0},
 		"keys":{"reveal_speed":[[0.0, 8.0, "step"], [2.0, 15.0, "step"]]}}
 	_shot.tracks.append(caption)

@@ -458,13 +458,14 @@
               },
               {
                 "id": "街の名前",
-                "kind": "caption",
+                "kind": "text",
                 "start": 0.45,
                 "end": 2.25,
                 "properties": {
                   "text": "潮が戻る前に\n港の明かりを探す。",
                   "x": 505,
-                  "y": 415
+                  "y": 415,
+                  "align": "center"
                 },
                 "keys": {
                   "opacity": [
@@ -483,13 +484,14 @@
               },
               {
                 "id": "灯守の名前",
-                "kind": "caption",
+                "kind": "text",
                 "start": 2.8,
                 "end": 4.85,
                 "properties": {
                   "text": "灯守　ユノ\n三つ鐘の水門を知る案内役",
                   "x": 515,
-                  "y": 422
+                  "y": 422,
+                  "align": "center"
                 },
                 "keys": {
                   "opacity": [
@@ -508,13 +510,14 @@
               },
               {
                 "id": "船着場への合図",
-                "kind": "caption",
+                "kind": "text",
                 "start": 5.18,
                 "end": 7.25,
                 "properties": {
                   "text": "「私が灯を振ったら、\n　岸を離れて」",
                   "x": 1395,
-                  "y": 490
+                  "y": 490,
+                  "align": "center"
                 },
                 "keys": {
                   "opacity": [

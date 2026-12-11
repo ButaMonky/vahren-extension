@@ -126,13 +126,14 @@
               },
               {
                 "id": "voice",
-                "kind": "caption",
+                "kind": "text",
                 "start": 0.4,
                 "end": 3.7,
                 "properties": {
                   "x": 960,
                   "y": 170,
-                  "text": "水鏡の上で、鐘翅の蛾がゆっくりと羽ばたく。"
+                  "text": "水鏡の上で、鐘翅の蛾がゆっくりと羽ばたく。",
+                  "align": "center"
                 },
                 "keys": {
                   "opacity": [
@@ -260,13 +261,14 @@
               },
               {
                 "id": "呼びかけ",
-                "kind": "caption",
+                "kind": "text",
                 "start": 1.83,
                 "end": 4.5,
                 "properties": {
                   "text": "灯が消える前に、帰っておいで。",
                   "x": 434,
-                  "y": 185
+                  "y": 185,
+                  "align": "center"
                 },
                 "keys": {
                   "opacity": [
@@ -567,46 +569,50 @@
               },
               {
                 "id": "測量士の言葉",
-                "kind": "caption",
+                "kind": "text",
                 "start": 0.12,
                 "end": 1.55,
                 "properties": {
                   "x": 1450,
                   "y": 355,
-                  "text": "針は東を指す。"
+                  "text": "針は東を指す。",
+                  "align": "center"
                 }
               },
               {
                 "id": "岬の観測所",
-                "kind": "caption",
+                "kind": "text",
                 "start": 1.7,
                 "end": 3.7,
                 "properties": {
                   "x": 510,
                   "y": 410,
-                  "text": "朝一番の測量に出る。"
+                  "text": "朝一番の測量に出る。",
+                  "align": "center"
                 }
               },
               {
                 "id": "名前と役目",
-                "kind": "caption",
+                "kind": "text",
                 "start": 3.8,
                 "end": 6,
                 "properties": {
                   "x": 1350,
                   "y": 420,
-                  "text": "岬の測量士　ミナ"
+                  "text": "岬の測量士　ミナ",
+                  "align": "center"
                 }
               },
               {
                 "id": "台詞",
-                "kind": "caption",
+                "kind": "text",
                 "start": 4.35,
                 "end": 6,
                 "properties": {
                   "x": 1350,
                   "y": 540,
-                  "text": "「潮の道を、地図にしよう」"
+                  "text": "「潮の道を、地図にしよう」",
+                  "align": "center"
                 },
                 "keys": {
                   "opacity": [

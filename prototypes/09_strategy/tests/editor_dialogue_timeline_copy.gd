@@ -160,7 +160,7 @@ func _copy(editor: Control, event: Dictionary, mode: String) -> Dictionary:
 
 
 func _verify_tracks(shot: Dictionary, pictures: Array, voices: Array) -> bool:
-	var captions := _tracks(shot, "caption")
+	var captions := _tracks(shot, "text")
 	var portraits := _tracks(shot, "portrait")
 	var audio := _tracks(shot, "audio")
 	var waits := DialogueClock.stop_times(shot)
@@ -168,7 +168,7 @@ func _verify_tracks(shot: Dictionary, pictures: Array, voices: Array) -> bool:
 		return false
 	for i in TEXT.size():
 		var properties: Dictionary = captions[i].get("properties", {})
-		if properties.get("speaker") != NAMES[i] or properties.get("text") != TEXT[i] \
+		if captions[i].get("speaker") != NAMES[i] or properties.get("text") != TEXT[i] \
 				or _source(portraits[i].source) != _source(pictures[i]) or _source(audio[i].source) != _source(voices[i]) \
 				or float(captions[i].start) >= waits[i] or waits[i] > float(captions[i].end):
 			return false
@@ -195,7 +195,7 @@ func _play_timeline(work: Dictionary, event: Dictionary, node: Dictionary) -> vo
 		_check(wav != null and player.playing and wav.mix_rate == [8000, 12000][i],
 			"%d行目はその台詞の音声を実際に再生する" % (i + 1))
 		view._process(float(node.shot.duration) + 1.0)
-		var captions: Array = view._canvas._pose.captions
+		var captions: Array = view._canvas._pose.texts
 		var portraits: Array = view._canvas._pose.portraits
 		_check(view._stop_state.waiting and is_equal_approx(view._clock, stops[i]) and view._continue.visible
 			and captions.any(func(frame: Dictionary) -> bool: return frame.pose.text == TEXT[i])

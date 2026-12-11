@@ -15,12 +15,12 @@ func run() -> void:
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	board.edit_shot({"duration": 20.0, "tracks": [{"id": "bg", "kind": "background", "start": 0.0, "end": 20.0, "source": "res://data/strategy/art/watergate-night.png"}]})
 	await process_frame
-	var add := board.find_child("StoryShortCaptionAdd", true, false) as Button
+	var add := board.find_child("StoryShortTextAdd", true, false) as Button
 	check(add != null, "「＋ ここから字幕」がある")
 	board.seek(17.0)
 	add.pressed.emit()
 	var t: Dictionary = board._current()
-	check(t.kind == "caption" and is_equal_approx(float(t.start), 17.0) and is_equal_approx(float(t.end), 19.0), "17秒から2秒の字幕")
+	check(t.kind == "text" and is_equal_approx(float(t.start), 17.0) and is_equal_approx(float(t.end), 19.0), "17秒から2秒の字幕")
 	check(is_equal_approx(board.time, 17.0), "再生位置は動かさない")
 	check(board.shot.tracks.size() == 2 and is_equal_approx(float(board.shot.tracks[0].end), 20.0), "ほかの帯は変えない")
 	check(board.undo_edit() and board.shot.tracks.size() == 1, "取り消し1回で消える")

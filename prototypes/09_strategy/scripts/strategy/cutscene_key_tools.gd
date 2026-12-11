@@ -175,7 +175,7 @@ static func _compatible(entry: Dictionary, track: Dictionary, prop: String) -> b
 			or entry.source == track.get("source", ""))
 	if prop == "opacity":
 		return true
-	return prop in ["x", "y"] and entry.kind in ["portrait", "caption"] and track.kind in ["portrait", "caption"]
+	return prop in ["x", "y"] and entry.kind in ["portrait", "text"] and track.kind in ["portrait", "text"]
 
 
 # 途中まで作った候補は返さず、失敗の理由を返す。

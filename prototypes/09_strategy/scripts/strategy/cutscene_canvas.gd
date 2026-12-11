@@ -17,11 +17,11 @@ const FrameTiming := preload("res://scripts/map_anim_clip.gd")
 const SOURCE_BASE := "res://data/strategy/scenario.json"
 const GPU_HIDDEN_PARTICLE_LIMIT := 400000
 
-const CAPTION_FONT_SIZE := 44
-const CAPTION_LINE_SPACING := 50.0
-const CAPTION_SPEAKER_SIZE := 30
-static var _caption_font: SystemFont
-var _caption_layouts := {}
+const TEXT_FONT_SIZE := 44
+const TEXT_LINE_SPACING := 50.0
+const TEXT_SPEAKER_SIZE := 30
+static var _text_font: SystemFont
+var _text_layouts := {}
 var _message_styles := {}
 var dialogue_hidden := false
 
@@ -49,7 +49,7 @@ var _glows: Array[Dictionary] = []
 var _grayscale_buffer: BackBufferCopy
 var _grayscale_rect: ColorRect
 var _grayscale_material: ShaderMaterial
-var _captions: Control
+var _texts: Control
 var _particle_texture: GradientTexture2D
 var _particle_births := {}
 var _bone_origins := Cuts.bone_origins(_rig)
@@ -83,7 +83,7 @@ func _ready() -> void:
 	set_process(false)
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# 立ち絵、合成した子画面、画面全体の効果、字幕の順に描く。
+	# 立ち絵、合成した子画面、画面全体の効果、テキストの順に描く。
 	_portrait_layer = Control.new()
 	_portrait_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_portrait_layer)
@@ -101,7 +101,7 @@ func _ready() -> void:
 	_ripple_layer = Control.new()
 	_ripple_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_ripple_layer)
-	# 親で描いた背景と立ち絵を読み、その後に字幕を描く順番にする。
+	# 親で描いた背景と立ち絵を読み、その後にテキストを描く順番にする。
 	_grayscale_buffer = BackBufferCopy.new()
 	_grayscale_buffer.name = "GrayscaleBuffer"
 	_grayscale_buffer.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
@@ -116,10 +116,10 @@ func _ready() -> void:
 	_glow_layer = Control.new()
 	_glow_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_glow_layer)
-	_captions = Control.new()
-	_captions.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_captions.draw.connect(_draw_captions)
-	add_child(_captions)
+	_texts = Control.new()
+	_texts.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_texts.draw.connect(_draw_texts)
+	add_child(_texts)
 	resized.connect(_on_resize)
 	get_viewport().size_changed.connect(_sync_screen_effects)
 	set_notify_transform(true)
@@ -151,7 +151,7 @@ func present(document: Dictionary) -> void:
 	_particle_births.clear()
 	_sprite_tracks.clear()
 	_sprite_bank.clear()
-	_caption_layouts.clear()
+	_text_layouts.clear()
 	_message_styles.clear()
 	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
@@ -452,7 +452,7 @@ func _sync_layer_order() -> void:
 	var frames := {}
 	if not _draw_depth.is_empty() and _glow_scene == null:
 		for item: Dictionary in _pose.order:
-			if item.kind not in ["background", "effect", "caption"]:
+			if item.kind not in ["background", "effect", "text", "message_window"]:
 				continue
 			var list: Array = _pose[Cuts.ARRAY_KEYS[item.kind]]
 			if int(item.slot) < list.size():
@@ -560,8 +560,10 @@ func _draw_ordered_band(id: String, painter: CanvasItem) -> void:
 			_draw_background(frame, view, _camera_pose(), painter)
 		"effect":
 			_draw_color_effect(frame, Rect2(view.origin, FRAME * view.x.x), painter)
-		"caption":
-			_draw_caption_frames([frame], painter)
+		"message_window":
+			_draw_window_frames([frame], painter)
+		"text":
+			_draw_text_frames([frame], painter)
 
 
 func _has_glow(frames: Array) -> bool:
@@ -569,14 +571,16 @@ func _has_glow(frames: Array) -> bool:
 		return float(frame.pose.strength) > 0.0 and float(frame.pose.threshold) < 100.0)
 
 
-# 発光より手前の画面を一度だけ描く。字幕は元の画面で最後に描く。
+# 発光より手前の画面を一度だけ描く。テキストは元の画面で最後に描く。
 func _render_glow_scene(frame: Dictionary, resolution: Vector2i, force: bool) -> bool:
 	var resized_now := _glow_scene.size != resolution
 	_resize_surface(_glow_scene, resolution)
 	var content := frame.duplicate()
 	var pose: Dictionary = frame.pose.duplicate()
 	pose.glow_regions = []
+	pose.texts = []
 	pose.captions = []
+	pose.message_windows = []
 	content.pose = pose
 	var painter = _glow_scene.get_child(0)
 	_sync_child_particle_map(painter, _glow_scene_output, _glow_scene)
@@ -626,7 +630,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 		return true
 	if at != seconds and not pose.particles.is_empty():
 		return true
-	for key: String in ["backgrounds", "portraits", "particles", "gpu_particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "captions"]:
+	for key: String in ["backgrounds", "portraits", "particles", "gpu_particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "texts", "message_windows"]:
 		var next: Array = pose[key]
 		var previous: Array = _pose[key]
 		if next.size() != previous.size():
@@ -641,7 +645,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 					or a.get("followup") != b.get("followup") or a.get("bone_origin") != b.get("bone_origin")
 					or a.get("bone_wait_history") != b.get("bone_wait_history")):
 				return true
-			if key == "captions" and (a.visible_characters != b.visible_characters or a.get("message") != b.get("message")):
+			if key == "texts" and (a.visible_characters != b.visible_characters or a.get("message") != b.get("message")):
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
@@ -1141,7 +1145,7 @@ func _on_resize() -> void:
 	_refresh_frame()
 
 
-# 場面を描く順に、画面を読む範囲と字幕も今の時刻にそろえる。
+# 場面を描く順に、画面を読む範囲とテキストも今の時刻にそろえる。
 func _refresh_frame() -> void:
 	queue_redraw()
 	if not _pose.is_empty():
@@ -1186,8 +1190,8 @@ func _refresh_frame() -> void:
 		_foreground.queue_redraw()
 	for painter: Control in _ordered_painters.values():
 		painter.queue_redraw()
-	if _captions != null:
-		_captions.queue_redraw()
+	if _texts != null:
+		_texts.queue_redraw()
 		_sync_screen_effects()
 
 
@@ -1887,27 +1891,37 @@ static func paint_lifetime_particle(node: CanvasItem, texture: Texture2D, center
 		node.draw_colored_polygon(visible, tint, uv, texture)
 
 
-# 字幕は白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。
-func _draw_captions() -> void:
-	if _pose.is_empty() or _pose.captions.is_empty() or (_glow_scene == null and not _draw_depth.is_empty()):
+# テキストは白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。
+func _draw_texts() -> void:
+	if _pose.is_empty() or (_pose.texts.is_empty() and _pose.message_windows.is_empty()) or (_glow_scene == null and not _draw_depth.is_empty()):
 		return
-	_draw_caption_frames(_pose.captions, _captions)
+	_draw_window_frames(_pose.message_windows, _texts)
+	_draw_text_frames(_pose.texts, _texts)
 
 
-func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
+# 窓の物：箱だけを描く。置き場所と大きさは物の設定で決まる。
+func _draw_window_frames(frames: Array, painter: CanvasItem) -> void:
+	if dialogue_hidden or frames.is_empty():
+		return
+	painter.draw_set_transform_matrix(_stage_view())
+	for frame: Dictionary in frames:
+		_draw_message_window(frame.pose, painter)
+
+
+func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 	if dialogue_hidden:
 		return
-	# 戦略・戦闘・入れ子で同じ字幕書体を使う。
-	if _caption_font == null:
-		_caption_font = SystemFont.new()
-		_caption_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
+	# 戦略・戦闘・入れ子で同じテキスト書体を使う。
+	if _text_font == null:
+		_text_font = SystemFont.new()
+		_text_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
 	painter.draw_set_transform_matrix(_stage_view())
 	for frame: Dictionary in frames:
 		var p: Dictionary = frame.pose
 		var message: Dictionary = frame.get("message", {})
 		if not message.is_empty():
 			_draw_message_window(message, painter)
-		var layout := _caption_layout(frame.id, p.text, roundi(p.line_width))
+		var layout := _text_layout(frame.id, p.text, roundi(p.line_width))
 		var limit: int = frame.visible_characters
 		var end := String(p.text).length()
 		if limit >= 0:
@@ -1924,35 +1938,43 @@ func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
 		ink.a *= alpha
 		edge.a *= alpha
 		var thickness := roundi(p.outline_size)
-		if not String(p.speaker).is_empty():
-			if layout.speaker != p.speaker:
-				layout.speaker = p.speaker
-				layout.speaker_width = _caption_line_width(p.speaker, CAPTION_SPEAKER_SIZE)
-			var name_pos := Vector2(p.x - float(layout.speaker_width) * 0.5, p.y - 55.0)
-			if not message.is_empty():
-				var name_box := Rect2(p.x, float(message.y) - 43.0, minf(float(layout.speaker_width) + 36.0, float(message.width) - 2.0 * float(message.padding)), 46.0)
-				painter.draw_rect(name_box, Color.html(message.name_color))
-				name_pos = name_box.position + Vector2(18.0, 33.0)
-			_draw_caption_line(p.speaker, name_pos, CAPTION_SPEAKER_SIZE, thickness, ink, edge, painter)
+		var left: bool = p.get("align", "center") == "left"
+		var speaker: String = frame.get("speaker", "")
+		if not speaker.is_empty():
+			if layout.speaker != speaker:
+				layout.speaker = speaker
+				layout.speaker_width = _text_line_width(speaker, TEXT_SPEAKER_SIZE)
+			var base_y: float = p.y + float(p.get("name_dy", -55.0))
+			var name_pos := Vector2(p.x - float(layout.speaker_width) * 0.5, base_y)
+			var plate: Color = p.get("name_plate_color", Color.TRANSPARENT)
+			if left:
+				name_pos = Vector2(p.x, base_y)
+				if plate.a > 0.0:
+					var name_box := Rect2(p.x, base_y - 33.0, float(layout.speaker_width) + 36.0, 46.0)
+					var plate_color := plate
+					plate_color.a *= alpha
+					painter.draw_rect(name_box, plate_color)
+					name_pos = name_box.position + Vector2(18.0, 33.0)
+			_draw_text_line(speaker, name_pos, TEXT_SPEAKER_SIZE, thickness, ink, edge, painter)
 		for i in layout.lines.size():
 			var line: Dictionary = layout.lines[i]
 			if end <= int(line.start):
 				break
 			var visible := String(p.text).substr(int(line.start), mini(int(line.end), end) - int(line.start))
-			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * CAPTION_LINE_SPACING)
-			if not message.is_empty():
+			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * TEXT_LINE_SPACING)
+			if left:
 				pos.x = p.x
-				if pos.y > float(message.y) + float(message.height) - 12.0:
-					break
-			_draw_caption_line(visible, pos, CAPTION_FONT_SIZE, thickness, ink, edge, painter)
+			if not message.is_empty() and pos.y > float(message.y) + float(message.height) - 12.0:
+				break
+			_draw_text_line(visible, pos, TEXT_FONT_SIZE, thickness, ink, edge, painter)
 
 
-# 会話の窓と字幕だけを隠し、立ち絵や背景は残す。
+# 会話の窓とテキストだけを隠し、立ち絵や背景は残す。
 func set_dialogue_hidden(hidden: bool) -> void:
 	dialogue_hidden = hidden
 	for painter: Control in _ordered_painters.values():
 		painter.queue_redraw()
-	_captions.queue_redraw()
+	_texts.queue_redraw()
 
 
 # スキップを入れたフレームで、その行の声だけを消す。
@@ -1968,10 +1990,15 @@ func pause_dialogue_audio(paused: bool) -> void:
 		player.stream_paused = paused
 
 
-# 編集した窓の色・角丸または画像を、字幕と同じ座標で描く。
+# 編集した窓の色・角丸または画像を、テキストと同じ座標で描く。
 func _draw_message_window(style: Dictionary, painter: CanvasItem) -> void:
-	var key := str(style)
+	var opacity := clampf(float(style.get("opacity", 1.0)), 0.0, 1.0)
+	if opacity <= 0.0:
+		return
+	var key := "%s|%s|%s|%s|%s|%s" % [style.image, style.color, style.border_color, style.radius, style.slice, opacity]
 	if not _message_styles.has(key):
+		if _message_styles.size() > 64:
+			_message_styles.clear()
 		var image: Texture2D = _texture(style.image) if not String(style.image).is_empty() else null
 		var box: StyleBox
 		if image != null:
@@ -1979,11 +2006,16 @@ func _draw_message_window(style: Dictionary, painter: CanvasItem) -> void:
 			skin.texture = image
 			for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 				skin.set_texture_margin(side, minf(float(style.slice), (minf(image.get_width(), image.get_height()) - 1.0) * 0.5))
+			skin.modulate_color = Color(1.0, 1.0, 1.0, opacity)
 			box = skin
 		else:
 			var shape := StyleBoxFlat.new()
-			shape.bg_color = Color.html(style.color)
-			shape.border_color = Color.html(style.border_color)
+			var fill := _window_color(style.color)
+			var edge := _window_color(style.border_color)
+			fill.a *= opacity
+			edge.a *= opacity
+			shape.bg_color = fill
+			shape.border_color = edge
 			shape.set_border_width_all(3)
 			shape.set_corner_radius_all(roundi(style.radius))
 			box = shape
@@ -1991,39 +2023,44 @@ func _draw_message_window(style: Dictionary, painter: CanvasItem) -> void:
 	painter.draw_style_box(_message_styles[key], Rect2(style.x, style.y, style.width, style.height))
 
 
+# 窓の色は文字列（旧メッセージ帯）でも Color（物の設定）でも受ける。
+func _window_color(value: Variant) -> Color:
+	return value if value is Color else Color.html(String(value))
+
+
 # 本文が出そろったときの行位置を先に決め、途中まで表示しても文字が動かないようにする。
-func _caption_layout(id: String, body: String, width: int) -> Dictionary:
-	var cached: Dictionary = _caption_layouts.get(id, {})
+func _text_layout(id: String, body: String, width: int) -> Dictionary:
+	var cached: Dictionary = _text_layouts.get(id, {})
 	if cached.get("body") == body and cached.get("width") == width:
 		return cached
 	var lines: Array[Dictionary] = []
 	var start := 0
 	for paragraph: String in body.split("\n"):
 		if width == 0 or paragraph.is_empty():
-			lines.append({"start": start, "end": start + paragraph.length(), "width": _caption_line_width(paragraph, CAPTION_FONT_SIZE)})
+			lines.append({"start": start, "end": start + paragraph.length(), "width": _text_line_width(paragraph, TEXT_FONT_SIZE)})
 		else:
 			var shaped := TextParagraph.new()
-			shaped.width = maxf(width, CAPTION_FONT_SIZE)
+			shaped.width = maxf(width, TEXT_FONT_SIZE)
 			shaped.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
-			shaped.add_string(paragraph, _caption_font, CAPTION_FONT_SIZE, "ja")
+			shaped.add_string(paragraph, _text_font, TEXT_FONT_SIZE, "ja")
 			for i in shaped.get_line_count():
 				var range_at := shaped.get_line_range(i)
 				lines.append({"start": start + range_at.x, "end": start + range_at.y, "width": shaped.get_line_width(i)})
 		start += paragraph.length() + 1
 	var boundaries: Variant = cached.get("boundaries") if cached.get("body") == body else null
 	var result := {"body": body, "width": width, "lines": lines, "boundaries": boundaries, "speaker": "", "speaker_width": 0.0}
-	_caption_layouts[id] = result
+	_text_layouts[id] = result
 	return result
 
 
-func _caption_line_width(line: String, size_px: int) -> float:
-	return _caption_font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
+func _text_line_width(line: String, size_px: int) -> float:
+	return _text_font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
 
 
-func _draw_caption_line(line: String, pos: Vector2, size_px: int, thickness: int, ink: Color, edge: Color, painter: CanvasItem) -> void:
+func _draw_text_line(line: String, pos: Vector2, size_px: int, thickness: int, ink: Color, edge: Color, painter: CanvasItem) -> void:
 	if thickness > 0 and edge.a > 0.0:
-		painter.draw_string_outline(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, thickness, edge)
-	painter.draw_string(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
+		painter.draw_string_outline(_text_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, thickness, edge)
+	painter.draw_string(_text_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
 
 
 # 表情は動きの文書の見本から選ぶ。

@@ -36,7 +36,7 @@ func run() -> void:
 	var board := Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var track := {"id": "weather", "kind": "caption", "start": 0.0, "end": 8.0,
+	var track := {"id": "weather", "kind": "text", "start": 0.0, "end": 8.0,
 		"properties": {"text": "灯りが回る夜"}, "keys": {"x": [[0.0, 450.0], [3.0, 700.0], [6.0, 500.0]]}}
 	board.edit_shot({"duration": 8.0, "tracks": [track],
 		"markers": [{"time": 2.0, "kind": "stop", "name": "灯りの合図", "preview_wait": 1.5}]})

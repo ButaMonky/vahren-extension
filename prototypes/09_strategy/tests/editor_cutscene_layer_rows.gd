@@ -22,7 +22,7 @@ func run() -> void:
 		await process_frame
 	var fixture := {"duration": 6.0, "layer_order": "free", "tracks": [
 		band("sky", "background", "res://data/strategy/art/watergate-night.png"),
-		band("letter", "caption", ""),
+		band("letter", "text", ""),
 		band("bell", "audio", "res://assets/sounds/rain_loop.wav"),
 		band("tint", "effect", "")]}
 	fixture.tracks[1].properties = {"text": "水門の合図"}
@@ -72,7 +72,7 @@ func run() -> void:
 		board.undo_edit()
 
 	click(timeline, point(timeline, "letter", 30.0))
-	check(board._preview_hidden_ids.has("letter") and board._canvas._pose.captions.is_empty(), "表示ボタンは下見だけから帯を外す")
+	check(board._preview_hidden_ids.has("letter") and board._canvas._pose.texts.is_empty(), "表示ボタンは下見だけから帯を外す")
 	click(timeline, point(timeline, "letter", 30.0))
 	click(timeline, point(timeline, "bell", 50.0))
 	click(timeline, point(timeline, "bell", 90.0))

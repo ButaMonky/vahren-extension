@@ -22,7 +22,7 @@ func _run() -> void:
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var shot := {"duration": 4.0, "tracks": [
-		{"id": "caption", "kind": "caption", "start": 0.0, "end": 4.0,
+		{"id": "caption", "kind": "text", "start": 0.0, "end": 4.0,
 			"properties": {"text": "夜の合図を待つ"}}],
 		"markers": [{"time": 2.6, "name": "灯りの演出"}]}
 	board.edit_shot(shot)

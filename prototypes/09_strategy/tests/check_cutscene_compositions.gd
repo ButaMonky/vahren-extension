@@ -46,8 +46,9 @@ func _check_timing(outer: Dictionary, child: Dictionary) -> void:
 	_check(Cuts.sample(tail, 1.0).compositions.is_empty(), "親の作品自体が終わる時刻にも子を外す")
 	var old := _leaf(1)
 	old.tracks[0].source_in = -1
+	old.tracks[0].kind = "background"
 	old.tracks[0].properties = {"opacity":1.2}
-	_check(Cuts.validate(old).is_empty() and Cuts.sample(old, 2.0).captions.size() == 1,
+	_check(Cuts.validate(old).is_empty() and Cuts.sample(old, 2.0).backgrounds.size() == 1,
 		"古い帯では入れ子の項目を読まず、末尾の挙動と既存の数値を保つ")
 
 
@@ -100,7 +101,7 @@ func _check_limits() -> void:
 func _leaf(count: int) -> Dictionary:
 	var tracks := []
 	for i in count:
-		tracks.append({"id":"caption-%d" % i, "kind":"caption", "start":0.0, "end":2.0})
+		tracks.append({"id":"caption-%d" % i, "kind": "text", "start":0.0, "end":2.0})
 	return {"duration":2.0, "tracks":tracks}
 
 

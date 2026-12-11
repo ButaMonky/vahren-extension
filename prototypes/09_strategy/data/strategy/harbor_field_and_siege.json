@@ -793,7 +793,7 @@
               },
               {
                 "id": "heading",
-                "kind": "caption",
+                "kind": "text",
                 "start": 0.2,
                 "end": 2.3,
                 "properties": {
@@ -803,7 +803,8 @@
                   "line_width": 850,
                   "color": "#ffe69aff",
                   "outline_size": 6,
-                  "reveal_speed": 18
+                  "reveal_speed": 18,
+                  "align": "center"
                 }
               }
             ]
@@ -942,7 +943,7 @@
               },
               {
                 "id": "heading",
-                "kind": "caption",
+                "kind": "text",
                 "start": 0.2,
                 "end": 2.3,
                 "properties": {
@@ -952,7 +953,8 @@
                   "line_width": 850,
                   "color": "#ffe69aff",
                   "outline_size": 6,
-                  "reveal_speed": 18
+                  "reveal_speed": 18,
+                  "align": "center"
                 }
               }
             ]

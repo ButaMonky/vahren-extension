@@ -170,7 +170,7 @@ func _original_shot() -> Dictionary:
 			"properties": {}, "keys": {}},
 		{"id": "立ち絵", "kind": "portrait", "source": portrait_path, "start": 0, "end": 2,
 			"properties": {"x": 910, "y": 620, "scale": 2, "opacity": 0.8}, "keys": {}},
-		{"id": "字幕", "kind": "caption", "start": 0, "end": 2,
+		{"id": "字幕", "kind": "text", "start": 0, "end": 2,
 			"properties": {"x": 700, "y": 535, "text": "範囲の上の字幕"}, "keys": {}},
 	]}
 

@@ -13,7 +13,7 @@ func run() -> void:
 	var board := Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	board.edit_shot({"duration": 6.0, "tracks": [{"id": "letter", "kind": "caption", "source": "", "start": 1.0, "end": 3.0, "properties": {"text": "合図"}}]})
+	board.edit_shot({"duration": 6.0, "tracks": [{"id": "letter", "kind": "text", "source": "", "start": 1.0, "end": 3.0, "properties": {"text": "合図"}}]})
 	await process_frame
 	await process_frame
 	var timeline: Control = board._timeline

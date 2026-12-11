@@ -16,7 +16,7 @@ func run() -> void:
 	board.edit_shot({"duration": 5.0, "markers": [
 		{"id": "m1", "time": 1.0, "name": "扉"},
 		{"id": "m2", "time": 1.0, "name": "扉", "kind": "stop"}],
-		"tracks": [{"id": "c", "kind": "caption", "start": 0.0, "end": 5.0, "properties": {"text": "字幕"}}]})
+		"tracks": [{"id": "c", "kind": "text", "start": 0.0, "end": 5.0, "properties": {"text": "字幕"}}]})
 	await process_frame
 	var list := board.find_child("TimelineMarkerList", true, false) as OptionButton
 	board._refresh_markers()

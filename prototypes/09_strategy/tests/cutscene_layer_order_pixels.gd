@@ -109,7 +109,7 @@ func check_new_order() -> void:
 	drawing = await render_layers([bg, gray, red])
 	check(is_gray(drawing.get_pixelv(corner)) and not is_gray(drawing.get_pixelv(center)),
 		"白黒はその前の背景だけに効く")
-	var caption := make_band("caption", "caption", "", {"text": "赤い台詞", "x": 500.0, "y": 350.0, "color": "#ff0000"})
+	var caption := make_band("caption", "text", "", {"text": "赤い台詞", "x": 500.0, "y": 350.0, "color": "#ff0000"})
 	drawing = await render_layers([bg, red, caption, gray])
 	check(is_gray(drawing.get_pixelv(corner)) and is_gray(drawing.get_pixelv(center))
 		and tinted_pixels(drawing, Rect2i(195, 155, 110, 38)) == 0, "最後に置いた白黒は手前の立ち絵と文字にも効く")

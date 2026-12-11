@@ -45,7 +45,7 @@ const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"�
 	"pan":"左右の位置", "speaker":"話者名", "outline_color":"縁取りの色", "mask_x":"マスクの横位置", "mask_y":"マスクの縦位置", "mask_width":"マスクの幅",
 	"mask_height":"マスクの高さ", "mask_feather":"マスクのぼかし"}
 const TRACK_MIN_LENGTH := 0.01
-const SHORT_CAPTION_LENGTH := 2.0  # #1213：「ここから字幕」の既定の長さ（秒）
+const SHORT_TEXT_LENGTH := 2.0  # #1213：「ここからテキスト」の既定の長さ（秒）
 const HISTORY_LIMIT := 64
 const MARKER_FPS := 60.0
 const MARKER_TIME_EPSILON := 0.000001
@@ -563,7 +563,7 @@ class Timeline extends Control:
 				var track: Dictionary = workbench.shot.tracks[row.track]
 				var label: String = workbench._preview_track_label(track)
 				if track.kind == Cuts.REGION_GLOW:
-					label += "\n発光の帯は、今は段の位置に関係なく字幕以外の全部にかかります。"
+					label += "\n発光の帯は、今は段の位置に関係なくテキスト以外の全部にかかります。"
 				return "段%d：%s\n下の段ほど手前に描きます。1つの段に物を時間をずらして何個でも置けます。" % [int(row.layer), label]
 		return tooltip_text
 
@@ -1137,7 +1137,7 @@ func _ready() -> void:
 	bar.add_child(VSeparator.new())
 	_build_history_controls(bar)
 	_object_guide_mode = _guide_toggle(bar, "StoryObjectGuideMode", "直接操作", true)
-	_object_guide_mode.tooltip_text = "下見で画像や字幕を選び、移動・拡大・回転します。使える操作は帯の種類で変わります。"
+	_object_guide_mode.tooltip_text = "下見で画像やテキストを選び、移動・拡大・回転します。使える操作は帯の種類で変わります。"
 	_object_guide_mode.toggled.connect(func(_on: bool): _sync_preview_bounds())
 	var snap := _guide_toggle(bar, "StoryObjectGuideSnap", "吸着", true)
 	snap.tooltip_text = "画面や他の物の端・中央に吸着します。Altで一時的に外します。"
@@ -1160,10 +1160,10 @@ func _ready() -> void:
 		_kinds.set_item_metadata(_kinds.item_count - 1, kind)
 	bar.add_child(_kinds)
 	_button(bar, "トラックを足す", func(): add_track(String(_kinds.get_selected_metadata()))).name = "StoryTrackAdd"
-	# #1213：再生位置から短い字幕を足す（普通の「トラックを足す」は全尺のまま）。
-	var short := _button(bar, "＋字幕", add_short_caption)
-	short.name = "StoryShortCaptionAdd"
-	short.tooltip_text = "＋ ここから字幕：再生位置から%.0f秒の字幕の帯を足します（場面の最後を越える分は短くします）。" % SHORT_CAPTION_LENGTH
+	# #1213：再生位置から短いテキストを足す（普通の「トラックを足す」は全尺のまま）。
+	var short := _button(bar, "＋テキスト", add_short_text)
+	short.name = "StoryShortTextAdd"
+	short.tooltip_text = "＋ ここからテキスト：再生位置から%.0f秒のテキストの物を足します（場面の最後を越える分は短くします）。" % SHORT_TEXT_LENGTH
 	_composition_status = Label.new()
 	_composition_status.name = "StoryCompositionStatus"
 	_composition_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1254,7 +1254,7 @@ func _ready() -> void:
 	_track_down.name = "StoryTrackDown"
 	for move_button in [_track_up, _track_down]:
 		move_button.disabled = true
-		move_button.tooltip_text = "選んだトラックを移動します。同じ描画の層では一覧の下の行を後に描きます。背景・立ち絵・字幕など、描画の層の順番は固定です。"
+		move_button.tooltip_text = "選んだトラックを移動します。同じ描画の層では一覧の下の行を後に描きます。背景・立ち絵・テキストなど、描画の層の順番は固定です。"
 	_track_split = _button(views, "分割", _split_current_track)
 	_track_split.name = &"StoryTrackSplit"
 	_track_split.disabled = true
@@ -2010,6 +2010,8 @@ func add_track(kind: String, insert_at := -1) -> void:
 		track.emitter = Cuts.EMITTER_DEFAULT.duplicate()
 	elif kind == Cuts.Message.KIND:
 		track.lines = []
+	elif kind == "text":
+		track.properties.text = "テキスト"
 	elif kind == Cuts.GPU_PARTICLE:
 		track.gpu = {"emitter": {"kind": "point"}}
 	var index := _place_new_track(track, insert_at)
@@ -2042,17 +2044,18 @@ func reveal_selected_band() -> bool:
 	return true
 
 
-# #1213：再生位置から既定の長さ（最後を越えるなら最後まで）の字幕を足し、選ぶ。再生位置は動かさない。
-func add_short_caption() -> void:
+# #1213：再生位置から既定の長さ（最後を越えるなら最後まで）のテキストを足し、選ぶ。再生位置は動かさない。
+func add_short_text() -> void:
 	if shot.is_empty():
 		return
 	var duration := float(shot.duration)
-	var finish := minf(time + SHORT_CAPTION_LENGTH, duration)
+	var finish := minf(time + SHORT_TEXT_LENGTH, duration)
 	if finish - time < TRACK_MIN_LENGTH:
-		_show_track_status("場面の最後なので、ここからは字幕を置けません。再生位置を前に戻してください。")
+		_show_track_status("場面の最後なので、ここからはテキストを置けません。再生位置を前に戻してください。")
 		return
 	var before := _edit_view()
-	var track := _new_track("caption")
+	var track := _new_track("text")
+	track.properties.text = "テキスト"
 	track.start = time
 	track.end = finish
 	var index := _place_new_track(track)
@@ -2060,7 +2063,7 @@ func add_short_caption() -> void:
 	_settings_open = true
 	select_track(index)
 	_show_track_status("")
-	_changed("トラックを追加（%s・再生位置から）" % Cuts.KINDS["caption"], before)
+	_changed("トラックを追加（%s・再生位置から）" % Cuts.KINDS["text"], before)
 
 
 # 選んだ場面に、手動の追加と同じ長さ・初期値の帯を作る。
@@ -2497,7 +2500,7 @@ func _split_current_track() -> void:
 	_changed("トラックを分割", before)
 
 
-# #1221：選んだ字幕の帯の、再生位置より前（または後）を一度で取り除く。残す帯のID・キーの見た目は保つ。
+# #1221：選んだテキストの物の、再生位置より前（または後）を一度で取り除く。残す帯のID・キーの見た目は保つ。
 func _trim_current_track(keep_after: bool) -> void:
 	var track := _current()
 	if track.is_empty() or (_trim_start.disabled if keep_after else _trim_end.disabled):
@@ -2547,8 +2550,8 @@ func _sync_split_button() -> void:
 	var trim_reason := reason
 	if trim_reason.is_empty() and track.get("locked", false):
 		trim_reason = "鍵をかけた帯は切り詰められません。"
-	elif trim_reason.is_empty() and track.kind != "caption":
-		trim_reason = "今は字幕の帯だけ切り詰められます（音や入れ子の演出は読み出し位置の確認が済んでから）。"
+	elif trim_reason.is_empty() and track.kind != "text":
+		trim_reason = "今はテキストの物だけ切り詰められます（音や入れ子の演出は読み出し位置の確認が済んでから）。"
 	if trim_reason.begins_with("先に分割"):
 		trim_reason = "先に切り詰める帯を選んでください。"
 	_action_state(_trim_start, trim_reason, "選んだ帯の、再生位置より前を取り除きます（開始を再生位置にします）。")
@@ -2732,13 +2735,20 @@ func _property_title(prop: String, kind: String, track := {}) -> String:
 		return REGION_EFFECTS[kind].fields[prop][0]
 	if kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(prop):
 		return Cuts.COMPOSITION_FIELDS[prop][0]
-	if kind == "caption":
-		if Cuts.CAPTION_FIELDS.has(prop):
-			return Cuts.CAPTION_FIELDS[prop][0]
+	if kind == "text":
+		if Cuts.TEXT_FIELDS.has(prop):
+			return Cuts.TEXT_FIELDS[prop][0]
 		if prop == "text":
-			return "字幕の本文"
+			return "本文"
 		if prop == "color":
 			return "文字の色"
+	if kind == "message_window":
+		if Cuts.WINDOW_FIELDS.has(prop):
+			return Cuts.WINDOW_FIELDS[prop][0]
+		if prop == "color":
+			return "窓の色"
+		if prop == "border_color":
+			return "枠の色"
 	return PROPS.get(prop, prop)
 
 
@@ -3109,8 +3119,9 @@ func _rebuild() -> void:
 		_sync_preview_bounds()
 		return
 	_label(Cuts.KINDS[track.kind] + "　" + track_title(track))
-	var schema: Dictionary = Cuts.channels_for(track)
+	var schema: Dictionary = Cuts.settings_for(track)
 	_build_property_rows(track, schema)
+	schema = Cuts.channels_for(track)
 	if track.kind == "camera":
 		_build_camera_path_controls()
 	if track.kind == Cuts.PARTICLE:
@@ -3128,6 +3139,10 @@ func _rebuild() -> void:
 		_rebuild())
 	if track.kind == Cuts.Message.KIND:
 		_message_settings(track)
+	if track.kind == "text":
+		_text_settings(track)
+	elif track.kind == "message_window":
+		_window_settings(track)
 	if _settings_open:
 		_track_settings(track)
 	if track.kind == "portrait":
@@ -3151,8 +3166,8 @@ func _rebuild() -> void:
 		_timeline.queue_redraw())
 	if track.kind == "audio":
 		channel_picker.name = &"StoryAudioChannel"
-	elif track.kind == "caption":
-		channel_picker.name = &"StoryCaptionChannel"
+	elif track.kind == "text":
+		channel_picker.name = &"StoryTextChannel"
 	elif track.kind == "portrait":
 		channel_picker.name = &"StoryPortraitChannel"
 		channel_picker.fit_to_longest_item = false
@@ -3177,7 +3192,7 @@ func _rebuild() -> void:
 	for i in keys.size():
 		var at := origin + float(keys[i][0])
 		if _time_in_track(track, at):
-			available[str(i)] = _caption_key_label(at, prop, keys[i][1]) if track.kind == "caption" \
+			available[str(i)] = _text_key_label(at, prop, keys[i][1]) if track.kind == "text" \
 				else "%.2f 秒　%s" % [at, str(keys[i][1])]
 	if selected_key >= 0 and not available.has(str(selected_key)):
 		selected_key = -1
@@ -3190,8 +3205,8 @@ func _rebuild() -> void:
 	key_picker.name = &"StoryKeyList"
 	if Cuts.MASK_CHANNELS.has(prop):
 		_mask_key_picker = key_picker
-	elif track.kind == "caption":
-		key_picker.name = &"StoryCaptionKeyList"
+	elif track.kind == "text":
+		key_picker.name = &"StoryTextKeyList"
 	_button(_fields, "再生位置にキーを足す", _insert_keys.bind([channel])).name = &"StoryAddChannelKey"
 	_button(_fields, "全項目にキーを足す", _insert_keys.bind(schema.keys()))
 	if selected_key >= 0 and selected_key < keys.size():
@@ -3211,8 +3226,8 @@ func _rebuild() -> void:
 				_changed("キーの時刻を変更", before))
 		_value("キーの値", key[1], func(v: Variant):
 			key[1] = v
-			if track.kind == "caption":
-				key_picker.set_item_text(key_picker.selected, _caption_key_label(Cuts.key_origin(track) + float(key[0]), prop, v))
+			if track.kind == "text":
+				key_picker.set_item_text(key_picker.selected, _text_key_label(Cuts.key_origin(track) + float(key[0]), prop, v))
 			elif channel == "pan":
 				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%+.1f" % [Cuts.key_origin(track) + float(key[0]), v])
 			elif channel in ["strength", "silhouette"] or Cuts.is_expression_progress_channel(channel):
@@ -3240,6 +3255,10 @@ func _rebuild() -> void:
 func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 	if schema.is_empty():
 		return
+	var no_key: Array = Cuts.no_key_channels(track.kind)
+	# 文字列の設定は、専用の欄（本文・色・画像など）で編集する。
+	var dedicated: Array = ["text", "align", "name_plate_color"] if track.kind == "text" \
+		else (["color", "border_color", "image"] if track.kind == "message_window" else [])
 	var rows := VBoxContainer.new()
 	rows.name = &"StoryPropertyRows"
 	rows.add_theme_constant_override("separation", 2)
@@ -3250,6 +3269,8 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		if not ordered.has(prop):
 			ordered.append(prop)
 	for prop: String in ordered:
+		if prop in dedicated:
+			continue
 		var title := _property_title(prop, track.kind, track)
 		var row := HBoxContainer.new()
 		rows.add_child(row)
@@ -3297,6 +3318,9 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		var key := _button(row, "◇", _add_property_row_key.bind(prop))
 		key.name = "StoryPropertyKey_" + prop
 		key.custom_minimum_size.x = 27.0
+		if prop in no_key:
+			state.visible = false
+			key.visible = false
 		_property_rows[prop] = {"input": input, "state": state, "key": key}
 	_sync_property_rows()
 
@@ -3313,8 +3337,11 @@ func _property_row_range(track: Dictionary, prop: String, value: float) -> Array
 	elif Cuts.MASK_CHANNELS.has(prop):
 		var spec: Vector2 = Cuts.MASK_CHANNELS[prop]
 		bounds = [spec.x, spec.y, 0.01]
-	elif kind == "caption" and Cuts.CAPTION_FIELDS.has(prop):
-		var spec: Array = Cuts.CAPTION_FIELDS[prop]
+	elif kind == "text" and Cuts.TEXT_FIELDS.has(prop):
+		var spec: Array = Cuts.TEXT_FIELDS[prop]
+		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
+	elif kind == "message_window" and Cuts.WINDOW_FIELDS.has(prop):
+		var spec: Array = Cuts.WINDOW_FIELDS[prop]
 		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
 	elif kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(prop):
 		var spec: Array = Cuts.COMPOSITION_FIELDS[prop]
@@ -3369,7 +3396,7 @@ func _sync_property_rows() -> void:
 	var track := _current()
 	if track.is_empty():
 		return
-	var schema: Dictionary = Cuts.channels_for(track)
+	var schema: Dictionary = Cuts.settings_for(track)
 	var within := _time_in_track(track, time)
 	var at := _key_time(track)
 	var sample_at := _property_sample_time(track)
@@ -3456,7 +3483,7 @@ func _edit_property_row(value: float, id: String, prop: String) -> void:
 	if not keys.is_empty() and (not _time_in_track(track, time) or (index < 0 and not _object_auto_key)):
 		_sync_property_rows()
 		return
-	var schema: Dictionary = Cuts.channels_for(track)
+	var schema: Dictionary = Cuts.settings_for(track)
 	var sampled: float = _property_at(track, prop, schema[prop], _property_sample_time(track))
 	var limits := _property_row_range(track, prop, sampled)
 	var before := _edit_view() if _group_view.is_empty() else _group_view
@@ -3576,12 +3603,9 @@ func _motion_number(settings: Dictionary, id: String, label: String, fallback: f
 
 
 # 長い本文や改行を含むキーでも、時刻と先頭の文字を一覧に収める。
-func _caption_key_label(at: float, prop: String, value: Variant) -> String:
+func _text_key_label(at: float, prop: String, value: Variant) -> String:
 	var text := str(value)
-	if prop == "text" or prop == "speaker":
-		var first := text.get_slice("\n", 0)
-		text = first.left(14) + ("…" if text.length() > 14 or first != text else "")
-	elif prop == "reveal_speed":
+	if prop == "reveal_speed":
 		text = "全文" if float(value) == 0.0 else "%s 文字/秒" % String.num(float(value), 1)
 	return "%.2f 秒　%s" % [at, text]
 
@@ -3731,9 +3755,86 @@ func _track_settings(track: Dictionary) -> void:
 		_trail_settings(track)
 		_layer_blend_setting(track, Cuts.LAYER_BLENDS)
 		_mask_settings(track)
-	if track.kind == "caption":
+	if track.kind == "text":
 		var hint := _label("位置は舞台の左上が起点です。行幅0は手動改行のみ、文字送り0は全文表示です。")
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+# テキストの物の設定（本文・話し手・声・表情・揃え・名前の板）。キーは打てない。
+func _text_settings(track: Dictionary) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	_label("本文")
+	var body := TextEdit.new()
+	body.name = &"TextBody"
+	body.custom_minimum_size.y = 94
+	body.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	body.text = String(properties.get("text", ""))
+	body.text_changed.connect(_edit_text_body.bind(body, track))
+	_fields.add_child(body)
+	_text("話し手", String(track.get("speaker", "")), _edit_track_string.bind(track, "speaker", "話し手")).name = &"TextSpeaker"
+	_text("声（音声ファイル）", String(track.get("voice", "")), _edit_track_string.bind(track, "voice", "声")).name = &"TextVoice"
+	var align := _pick("揃え", Cuts.TEXT_ALIGNS, String(properties.get("align", "center")), _edit_text_align.bind(track))
+	align.name = &"TextAlign"
+	_color_input("名前の板の色（左揃えのとき）", String(properties.get("name_plate_color", "#00000000")), _edit_text_plate.bind(track)).name = &"TextNamePlate"
+	var faces: Dictionary = track.get("expressions", {})
+	for other: Dictionary in shot.get("tracks", []):
+		if other.kind != "portrait":
+			continue
+		var row := _text("表情：" + track_title(other), String(faces.get(other.id, "")), _edit_text_expression.bind(track, String(other.id)))
+		row.name = "TextExpression_" + String(other.id)
+		row.placeholder_text = "空なら変えない"
+
+
+func _edit_text_body(body: TextEdit, track: Dictionary) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	properties.text = body.text
+	_changed("テキストの本文を変更")
+
+
+func _edit_track_string(value: String, track: Dictionary, field: String, title: String) -> void:
+	if value.is_empty():
+		track.erase(field)
+	else:
+		track[field] = value
+	_changed(title + "を変更")
+
+
+func _edit_text_align(id: String, track: Dictionary) -> void:
+	var before := _edit_view()
+	var properties: Dictionary = track.get_or_add("properties", {})
+	properties.align = id
+	_changed("テキストの揃えを変更", before)
+
+
+func _edit_text_plate(value: String, track: Dictionary) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	properties.name_plate_color = value
+	_changed("名前の板の色を変更")
+
+
+func _edit_text_expression(value: String, track: Dictionary, portrait: String) -> void:
+	var faces: Dictionary = track.get_or_add("expressions", {})
+	if value.is_empty():
+		faces.erase(portrait)
+		if faces.is_empty():
+			track.erase("expressions")
+	else:
+		faces[portrait] = value
+	_changed("テキストが替える表情を変更")
+
+
+# 窓の物の設定（色・枠の色・画像）。大きさと位置は右の欄の数値で変える。
+func _window_settings(track: Dictionary) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	_color_input("窓の色", String(properties.get("color", Cuts.CHANNELS.message_window.color)), _edit_window_value.bind(track, "color")).name = &"WindowColor"
+	_color_input("枠の色", String(properties.get("border_color", Cuts.CHANNELS.message_window.border_color)), _edit_window_value.bind(track, "border_color")).name = &"WindowBorderColor"
+	_text("窓の画像（空なら色の箱）", String(properties.get("image", "")), _edit_window_value.bind(track, "image")).name = &"WindowImage"
+
+
+func _edit_window_value(value: String, track: Dictionary, field: String) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	properties[field] = value
+	_changed("窓の設定を変更")
 
 
 # 台詞を選ぶと、その行の声と表情も聞ける位置に再生ヘッドを合わせる。
@@ -4543,7 +4644,7 @@ func _camera_shake_settings(track: Dictionary) -> void:
 		var field := _number(spec[0], settings.get(field_name, Cuts.Shake.DEFAULTS[field_name]), spec[1], spec[2],
 			_set_camera_shake.bind(track, field_name), spec[3])
 		field.name = "StoryShake" + field_name.capitalize()
-	_label("同じ時刻の揺れは足し合わせます。字幕と操作欄の位置は変わりません。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_label("同じ時刻の揺れは足し合わせます。テキストと操作欄の位置は変わりません。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 func _set_camera_shake(value: float, track: Dictionary, field_name: String) -> void:
@@ -6087,7 +6188,7 @@ func _composition_source_duration(track: Dictionary) -> float:
 	return 600.0
 
 
-# 選んだ音声帯から、曲線や字幕を保ったまま素材が尽きる時刻を見る。
+# 選んだ音声帯から、曲線やテキストを保ったまま素材が尽きる時刻を見る。
 func _build_audio_source_end() -> void:
 	_audio_source_end_info = _label("")
 	_audio_source_end_info.name = &"StoryAudioSourceEndInfo"
@@ -7147,25 +7248,15 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 		field.name = &"StoryAudioPanKey" if title == "キーの値" else &"StoryAudioPanBase"
 		field.tooltip_text = "−100 は左、0 は中央、100 は右です。"
 		field.get_line_edit().tooltip_text = field.tooltip_text
-	elif track_kind == "caption":
-		var prefix := "StoryCaptionKey_" if title == "キーの値" else "StoryCaptionBase_"
+	elif track_kind == "text" or track_kind == "message_window":
+		var prefix := "StoryTextKey_" if title == "キーの値" else "StoryTextBase_"
 		var name := prefix + channel
-		if Cuts.CAPTION_FIELDS.has(channel):
-			var spec: Array = Cuts.CAPTION_FIELDS[channel]
+		var spec_table: Dictionary = Cuts.TEXT_FIELDS if track_kind == "text" else Cuts.WINDOW_FIELDS
+		if spec_table.has(channel):
+			var spec: Array = spec_table[channel]
 			var field := _number(title, value, spec[1], spec[2], callback, spec[3])
 			field.name = name
 			field.suffix = spec[4]
-		elif channel == "text":
-			_label(title)
-			var body := TextEdit.new()
-			body.name = name
-			body.custom_minimum_size.y = 94
-			body.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-			body.text = value
-			body.text_changed.connect(func(): callback.call(body.text))
-			_fields.add_child(body)
-		elif channel == "speaker":
-			_text(title, value, callback).name = name
 		elif Cuts.is_color_channel(channel):
 			_color_input(title, value, callback).name = name
 		else:

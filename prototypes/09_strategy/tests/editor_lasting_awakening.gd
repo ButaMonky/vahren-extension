@@ -2,7 +2,7 @@
 extends "res://tests/editor_chapter_battlefield.gd"
 
 const SKILL := "harbor_oath_arrow"
-const SHOT := {"duration": 1.0, "tracks": [{"id": "oath", "kind": "caption", "start": 0.0, "end": 1.0,
+const SHOT := {"duration": 1.0, "tracks": [{"id": "oath", "kind": "text", "start": 0.0, "end": 1.0,
 	"properties": {"text": "この港は私が守る。弓を取ろう。"}}],
 	"markers": [{"kind":"stop","time":0.25,"name":"港守の誓い"}]}
 

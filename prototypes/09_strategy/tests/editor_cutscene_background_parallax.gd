@@ -23,7 +23,7 @@ func _run() -> void:
 		{"id": "sky", "kind": "background", "start": 0.0, "end": 2.0, "pan_follow": 0.0},
 		{"id": "hill", "kind": "background", "start": 0.0, "end": 2.0, "pan_follow": 0.5},
 		{"id": "gate", "kind": "background", "start": 0.0, "end": 2.0},
-		{"id": "caption", "kind": "caption", "start": 0.0, "end": 2.0,
+		{"id": "caption", "kind": "text", "start": 0.0, "end": 2.0,
 			"properties": {"text": "山の向こうへ", "x": 960.0, "y": 880.0}},
 	]}
 	_check(Cuts.validate(shot).is_empty(), "背景三層と既存の追従指定を読み込む")
@@ -71,7 +71,7 @@ func _run() -> void:
 	_check(canvas.has_method("_background_camera"), "本番の共通描画で背景ごとにカメラの移動量を計算する")
 	if canvas.has_method("_background_camera"):
 		_check_positions(canvas)
-	_check(Vector2(canvas._pose.captions[0].pose.x, canvas._pose.captions[0].pose.y) == Vector2(960, 880),
+	_check(Vector2(canvas._pose.texts[0].pose.x, canvas._pose.texts[0].pose.y) == Vector2(960, 880),
 		"字幕はカメラの移動で位置を変えない")
 	canvas.queue_free()
 	await process_frame

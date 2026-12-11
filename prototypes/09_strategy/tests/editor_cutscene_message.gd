@@ -48,7 +48,7 @@ func _check_short_rows() -> void:
 	var shot := {"duration": 2.0, "tracks": [message]}
 	var stops := Clock.stop_times(shot)
 	_check(Cuts.validate(shot).is_empty() and stops == PackedFloat64Array([0.0])
-		and Cuts.sample(shot, stops[0]).captions[0].line_id == "first", "短い台詞でも正しい台詞で待ち、負の時刻を作らない")
+		and Cuts.sample(shot, stops[0]).texts[0].line_id == "first", "短い台詞でも正しい台詞で待ち、負の時刻を作らない")
 
 
 func _exercise(voice: String, scenario: String) -> void:
@@ -187,7 +187,7 @@ func _bulk_style_and_undo(board: Control, voice: String) -> bool:
 	var narrator: Dictionary = lines.back()
 	var stop := Cuts.Message.stop_time(track, ROW_COUNT)
 	var pose := Cuts.sample(board.shot, stop)
-	_check(pose.captions.back().pose.text == "確認の声" and pose.captions.back().visible_characters == -1 \
+	_check(pose.texts.back().pose.text == "確認の声" and pose.texts.back().visible_characters == -1 \
 		and pose.audio.back().source == voice and spoken.expressions.get("left_face") == "警戒", "待ちタグが見えず、声と表情が行についていく")
 	_check(stop > float(spoken.at) + 0.19 and is_equal_approx(Clock.stop_times(board.shot)[-1], stop) \
 		and narrator.wait == "none" and narrator.speaker.is_empty(), "クリック待ち1件と、自動で進む無記名の台詞1件を足す")
@@ -302,7 +302,7 @@ func _play(work: Dictionary, chapter: Dictionary) -> void:
 		_check(player._stop_state.waiting and is_equal_approx(player._clock, at) and player._continue.visible,
 			"再生画面は%d行目を表示してクリックを待つ" % (row + 1))
 		var sampled: Dictionary = player._canvas._pose
-		var captions: Array = sampled.get("captions", [])
+		var captions: Array = sampled.get("texts", [])
 		_check(captions.any(func(frame: Dictionary) -> bool:
 			return frame.pose.get("text") == _words(row) and frame.pose.get("speaker") == SPEAKERS[row % 2] \
 				and (frame.visible_characters < 0 or frame.visible_characters >= _words(row).length())), "停止点に%d行目の話し手と本文が出る" % (row + 1))

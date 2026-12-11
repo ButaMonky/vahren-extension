@@ -58,7 +58,7 @@ func _author(source: String) -> bool:
 	var opening := {"duration": 3.0, "tracks": [_track("night", "background", 3.0, source.path_join("night.png"))]}
 	var many := {"duration": 1.0, "tracks": []}
 	for i in 300:
-		many.tracks.append(_track("caption_%d" % i, "caption", 1.0, ""))
+		many.tracks.append(_track("caption_%d" % i, "text", 1.0, ""))
 	fixture.events = [_event("chapter", "水門の章", "opening", opening),
 		_event("clips", "使い回す場面", "scene", scene, [_node("inner", inner)]),
 		_event("large", "上限を確かめる場面", "wide", many)]

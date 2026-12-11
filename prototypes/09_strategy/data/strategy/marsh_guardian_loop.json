@@ -193,35 +193,38 @@
               },
               {
                 "id": "紹介",
-                "kind": "caption",
+                "kind": "text",
                 "start": 0,
                 "end": 9,
                 "properties": {
                   "text": "湿地の番獣　葦殻",
                   "x": 960,
-                  "y": 230
+                  "y": 230,
+                  "align": "center"
                 }
               },
               {
                 "id": "手前の表示",
-                "kind": "caption",
+                "kind": "text",
                 "start": 0,
                 "end": 9,
                 "properties": {
                   "text": "手前向き",
                   "x": 600,
-                  "y": 325
+                  "y": 325,
+                  "align": "center"
                 }
               },
               {
                 "id": "奥の表示",
-                "kind": "caption",
+                "kind": "text",
                 "start": 0,
                 "end": 9,
                 "properties": {
                   "text": "奥向き",
                   "x": 1320,
-                  "y": 325
+                  "y": 325,
+                  "align": "center"
                 }
               }
             ]

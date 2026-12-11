@@ -29,7 +29,7 @@ func _run() -> void:
 		{"kind":"background", "id":"back", "start":0.0, "end":3.0},
 		{"kind":"audio", "id":"voice", "start":0.0, "end":3.0},
 		{"kind":"portrait", "id":"actor", "start":0.0, "end":3.0},
-		{"kind":"caption", "id":"words", "start":0.0, "end":3.0},
+		{"kind": "text", "id":"words", "start":0.0, "end":3.0},
 	]}
 	if _check(author.save(original) == OK and author.open(original) == OK, "省略された欄のある旧作品が仕様上有効"):
 		await _exercise(author, folder, original)
@@ -76,9 +76,9 @@ func _exercise(author: RefCounted, folder: String, original: String) -> void:
 		"開く・選ぶ・下見では重ね順の形式だけ補い、保存済みのファイルと未編集の状態を保つ")
 
 	work.select_track(3)
-	_choose(_field(work._fields, "項目") as OptionButton, "字幕の本文")
-	var caption := _field(work._fields, "基本の値") as TextEdit
-	if _check(caption != null and caption.text.is_empty(), "字幕を既定の空欄から編集できる"):
+	# テキストの本文はキーを打てない項目なので、右パネルの本文欄（TextBody）で編集する。
+	var caption := work._fields.find_child("TextBody", true, false) as TextEdit
+	if _check(caption != null and caption.text.is_empty(), "テキストを既定の空欄から編集できる"):
 		caption.text = "古い作品の字幕"
 		caption.text_changed.emit()
 	_choose(_field(work._fields, "項目") as OptionButton, "不透明度")
@@ -105,8 +105,8 @@ func _exercise(author: RefCounted, folder: String, original: String) -> void:
 		var saved: Dictionary = receiver.data.events[0].nodes[0].shot
 		var tracks: Array = saved.tracks
 		var sample := Cuts.sample(saved, 1.25)
-		_check(tracks[0].source == png and sample.captions[0].pose.text == "古い作品の字幕"
-			and is_equal_approx(float(sample.captions[0].pose.opacity), 0.5),
+		_check(tracks[0].source == png and sample.texts[0].pose.text == "古い作品の字幕"
+			and is_equal_approx(float(sample.texts[0].pose.opacity), 0.5),
 			"素材・設定・キーが保存され、開き直した下見にも反映される")
 		_check(tracks[1] == before.events[0].nodes[0].shot.tracks[1]
 			and tracks[2] == before.events[0].nodes[0].shot.tracks[2],

@@ -298,14 +298,15 @@
        },
        {
         "id": "caption",
-        "kind": "caption",
+        "kind": "text",
         "start": 0.0,
         "end": 3.1,
         "source": "",
         "properties": {
          "x": 960,
          "y": 142,
-         "text": "鐘が鳴る前に"
+         "text": "鐘が鳴る前に",
+         "align": "center"
         },
         "keys": {},
         "title": "表題"
@@ -499,14 +500,15 @@
        },
        {
         "id": "caption",
-        "kind": "caption",
+        "kind": "text",
         "start": 0.0,
         "end": 3.1,
         "source": "",
         "properties": {
          "x": 960,
          "y": 142,
-         "text": "街に灯がともった"
+         "text": "街に灯がともった",
+         "align": "center"
         },
         "keys": {},
         "title": "表題"
@@ -671,14 +673,15 @@
        },
        {
         "id": "caption",
-        "kind": "caption",
+        "kind": "text",
         "start": 0.0,
         "end": 3.1,
         "source": "",
         "properties": {
          "x": 960,
          "y": 142,
-         "text": "橋の向こうに鐘が響く"
+         "text": "橋の向こうに鐘が響く",
+         "align": "center"
         },
         "keys": {},
         "title": "表題"

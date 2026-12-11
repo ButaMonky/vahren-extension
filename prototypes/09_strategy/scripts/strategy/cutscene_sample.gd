@@ -93,7 +93,7 @@ const FRAME_CLIP := "frame_clip"
 const Message := preload("cutscene_message.gd")
 const Layers := preload("cutscene_layers.gd")
 const KINDS := {
-	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕", Message.KIND: "メッセージ窓",
+	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "text": "テキスト", "message_window": "窓", Message.KIND: "メッセージ窓",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", GPU_PARTICLE: "GPU粒子", COMPOSITION: "演出の参照",
 }
@@ -116,9 +116,11 @@ const CHANNELS := {
 		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
 	CAMERA_SHAKE: {},
-	"caption": {"text": "", "speaker": "", "x": 960.0, "y": 930.0, "opacity": 1.0,
+	"text": {"text": "", "x": 960.0, "y": 930.0, "opacity": 1.0, "align": "center",
 		"line_width": 0.0, "color": "#ffffffff", "outline_color": "#000000ff", "outline_size": 7.0,
-		"reveal_speed": 0.0},
+		"reveal_speed": 0.0, "name_dy": -55.0, "name_plate_color": "#00000000"},
+	"message_window": {"x": 160.0, "y": 768.0, "width": 1600.0, "height": 240.0, "radius": 12.0,
+		"color": "#101828e8", "border_color": "#c8d4e0ff", "image": "", "slice": 24.0, "opacity": 1.0},
 	"audio": {"volume": 1.0, "pan": 0.0},
 	COMPOSITION: {"opacity": 1.0, "x": 960.0, "y": 540.0, "scale": 1.0, "rotation": 0.0,
 		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
@@ -129,16 +131,28 @@ const CHANNELS := {
 	GPU_PARTICLE: {"x": 960.0, "y": 540.0, "scale": 1.0, "opacity": 1.0},
 	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
 }
-const CAPTION_FIELDS := {
+const TEXT_FIELDS := {
 	"line_width": ["行幅", 0.0, 1920.0, 1.0, "px"],
 	"outline_size": ["縁取りの太さ", 0.0, 24.0, 1.0, "px"],
 	"reveal_speed": ["文字送りの速さ", 0.0, 120.0, 1.0, "文字/秒"],
+	"name_dy": ["名前の縦の差", -300.0, 300.0, 1.0, "px"],
 }
-const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", FRAME_CLIP: "portraits", "caption": "captions",
+# 窓の数値の範囲（名前、最小、最大、きざみ、単位）。
+const WINDOW_FIELDS := {
+	"width": ["幅", 1.0, 1920.0, 1.0, "px"],
+	"height": ["高さ", 1.0, 1080.0, 1.0, "px"],
+	"radius": ["角の丸み", 0.0, 64.0, 1.0, "px"],
+	"slice": ["画像の枠の幅", 0.0, 256.0, 1.0, "px"],
+}
+const TEXT_ALIGNS := {"center": "中央", "left": "左"}
+# 本文・文字送り・揃え・名前の板はキーを打てない（一つの物の中で変わらない）。
+const TEXT_NO_KEY := ["text", "reveal_speed", "align", "name_dy", "name_plate_color"]
+const WINDOW_NO_KEY := ["radius", "color", "border_color", "image", "slice"]
+const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", FRAME_CLIP: "portraits", "text": "texts", "message_window": "message_windows",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
 	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles", GPU_PARTICLE: "gpu_particles"}
 const LEGACY_KIND_RANK := {"background": 0, "portrait": 1, FRAME_CLIP: 1, COMPOSITION: 2,
-	PARTICLE: 3, GPU_PARTICLE: 3, "effect": 4, REGION_DISTORTION: 5, REGION_GRAYSCALE: 6, REGION_GLOW: 7, "caption": 8, Message.KIND: 8}
+	PARTICLE: 3, GPU_PARTICLE: 3, "effect": 4, REGION_DISTORTION: 5, REGION_GRAYSCALE: 6, REGION_GLOW: 7, "message_window": 8, "text": 8, Message.KIND: 8}
 
 const BACKGROUND_PAN_FOLLOW_MAX := 2.0
 const CAMERA_ZOOM_MIN := 0.1
@@ -417,6 +431,10 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 				return "帯「%s」：%s" % [track.id, message_problem if not message_problem.is_empty() else "台詞は行の設定で編集してください。"]
 			used[track.id] = true
 			continue
+		if kind == "text" or kind == "message_window":
+			var object_problem := _text_object_problem(track, kind)
+			if not object_problem.is_empty():
+				return "トラック「%s」：%s" % [track.id, object_problem]
 		var schema := _track_channels(track)
 		for prop in props:
 			if not schema.has(prop) or not _value_matches(prop, props[prop], schema[prop], kind):
@@ -487,6 +505,26 @@ static func channels_for(track: Dictionary) -> Dictionary:
 				continue
 			var field := channel.trim_prefix("mask_")
 			channels[channel] = mask.get(field, MASK_DEFAULTS[field])
+	for fixed: String in no_key_channels(kind):
+		channels.erase(fixed)
+	return channels
+
+
+# キーを打てない項目（テキストの本文・文字送りなど）の一覧。
+static func no_key_channels(kind: Variant) -> Array:
+	if kind == "text":
+		return TEXT_NO_KEY
+	if kind == "message_window":
+		return WINDOW_NO_KEY
+	return []
+
+
+# 右の欄に並べる全項目：キーを打てる項目に、キーなしの項目も足す。
+static func settings_for(track: Dictionary) -> Dictionary:
+	var channels := channels_for(track)
+	var all := _track_channels(track)
+	for fixed: String in no_key_channels(track.get("kind")):
+		channels[fixed] = all[fixed]
 	return channels
 
 
@@ -730,7 +768,7 @@ static func expression_axes(pose: Dictionary) -> Array[Dictionary]:
 
 
 static func is_color_channel(prop: String) -> bool:
-	return prop in ["color", "outline_color", "figure_outline_color"]
+	return prop in ["color", "outline_color", "figure_outline_color", "name_plate_color", "border_color"]
 
 
 static func is_discrete_channel(prop: String, value: Variant) -> bool:
@@ -755,9 +793,16 @@ static func _value_matches(prop: String, value: Variant, example: Variant, kind:
 		var fields: Dictionary = DISTORTION_FIELDS if kind == REGION_DISTORTION else GLOW_FIELDS
 		var limits: Array = fields[prop]
 		return _num(value) and value >= limits[1] and value <= limits[2]
-	if kind == "caption" and CAPTION_FIELDS.has(prop):
-		var limits: Array = CAPTION_FIELDS[prop]
+	if kind == "text" and TEXT_FIELDS.has(prop):
+		var limits: Array = TEXT_FIELDS[prop]
 		return _num(value) and float(value) >= limits[1] and float(value) <= limits[2]
+	if kind == "message_window" and WINDOW_FIELDS.has(prop):
+		var limits: Array = WINDOW_FIELDS[prop]
+		return _num(value) and float(value) >= limits[1] and float(value) <= limits[2]
+	if kind == "text" and prop == "align":
+		return value is String and TEXT_ALIGNS.has(value)
+	if kind in ["text", "message_window"] and prop == "opacity":
+		return _num(value) and value >= 0.0 and value <= 1.0
 	if kind == "audio" and prop == "pan":
 		return _num(value) and absf(float(value)) <= AUDIO_PAN_LIMIT
 	if prop == "size":
@@ -819,9 +864,11 @@ static func camera_at(track: Dictionary, at: float) -> Dictionary:
 static func sample(shot: Dictionary, time: float, include_trails := true, origins: BoneEmitters.Origins = null, clock := {}) -> Dictionary:
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
-	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
+	var result := {"backgrounds": [], "portraits": [], "texts": [], "message_windows": [], "audio": [], "effects": [],
 		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "gpu_particles": [], "compositions": [],
 		"camera": CHANNELS.camera.duplicate(), "order": [], "order_is_free": shot.get("layer_order") == "free"}
+	# 旧名「captions」は受入試験（編集不可）が読むため、同じ配列を指す別名として②まで残す。
+	result["captions"] = result.texts
 	var camera_shake := Vector2.ZERO
 	var has_followup := false
 	var timeline := Clock.BirthTimeline.new(clock) if not clock.is_empty() else null
@@ -834,6 +881,10 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if not row.is_empty():
 			dialogue[track.id] = row
 			expressions.merge(row.get("expressions", {}), true)
+	# テキストの物は、出ている間だけ立ち絵の表情を替える（後の物が勝つ）。
+	for track: Dictionary in shot.get("tracks", []):
+		if track.kind == "text" and at >= float(track.start) and (at < float(track.end) or (at == float(track.end) and float(track.end) >= duration)):
+			expressions.merge(track.get("expressions", {}), true)
 	for track: Dictionary in shot.get("tracks", []):
 		var start := float(track.start)
 		var end := float(track.end)
@@ -884,9 +935,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 					_attach_trails(shot, track, at, frame)
 					if frame.has("trails"):
 						result["has_portrait_trails"] = true
-			elif kind == "caption":
-				frame.visible_characters = pose.caption_characters
-				pose.erase("caption_characters")
+			elif kind == "text":
+				_sample_text(track, frame, key_time, clock, at, result)
 			elif kind == PARTICLE:
 				if track.has("bone_emitter") and origins != null:
 					var series := origins.resolve(shot, track)
@@ -920,6 +970,70 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	return result
 
 
+# テキストの物：物の始まりから文字を送り、名前・声も同じ物から出す。
+static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, clock: Dictionary, at: float, result: Dictionary) -> void:
+	var pose: Dictionary = frame.pose
+	var body: String = pose.text
+	var authored := float(pose.reveal_speed)
+	var rate := _text_rate(track, body, authored, float(clock.get("text_speed", 1.0)))
+	if body.contains(Message.WAIT_TAG) or rate > 0.0:
+		var words := Message.reveal(body, rate, maxf(key_time, 0.0))
+		pose.text = words.text
+		var complete: bool = rate <= 0.0 or maxf(key_time, 0.0) + 0.000001 >= float(words.duration)
+		frame.visible_characters = -1 if complete else int(words.visible)
+	else:
+		frame.visible_characters = -1
+	frame["speaker"] = track.get("speaker", "")
+	var voice: String = track.get("voice", "")
+	if not voice.is_empty():
+		var elapsed := float(clock.get("e", at))
+		var offset := maxf(0.0, at - float(track.start))
+		if clock.has("e"):
+			offset = maxf(0.0, elapsed - Clock.BirthTimeline.new(clock).elapsed_on_arrival(float(track.start)))
+		result.audio.append({"id": track.id, "playback_id": "%d:%stext-voice" % [track.id.length(), track.id],
+			"source": voice, "offset": offset, "audio_clock": elapsed,
+			"pose": CHANNELS.audio, "track": {"audio_group": "voice"}})
+
+
+# 遊ぶ人の「文字の速さ」を掛け、遅くして終わりに間に合わないときは速める。
+static func _text_rate(track: Dictionary, body: String, authored: float, scale: float) -> float:
+	var scaled := authored * scale
+	if scaled <= 0.0 or scale >= 1.0:
+		return scaled
+	var revealed := Message.reveal(body, authored)
+	var count := String(revealed.text).length()
+	var pauses := float(revealed.duration) - count / authored
+	var available := float(track.end) - float(track.start) - pauses
+	if count == 0 or available <= 0.0:
+		return scaled
+	return maxf(scaled, count / (available - minf(0.05, available * 0.1)))
+
+
+# テキスト・窓の物の設定（話し手・声・表情・キーの不可）を確かめる。
+static func _text_object_problem(track: Dictionary, kind: String) -> String:
+	var no_key: Array = TEXT_NO_KEY if kind == "text" else WINDOW_NO_KEY
+	for prop: Variant in track.get("keys", {}):
+		if prop in no_key:
+			return "「%s」にはキーを打てません。" % str(prop)
+	if kind == "message_window":
+		for stray: String in ["speaker", "voice", "expressions"]:
+			if track.has(stray):
+				return "窓に「%s」は付けられません。" % stray
+		return ""
+	if not track.get("speaker", "") is String or not track.get("voice", "") is String:
+		return "話し手と声の指定を確認してください。"
+	var faces: Variant = track.get("expressions", {})
+	if not faces is Dictionary:
+		return "表情の指定を確認してください。"
+	for target: Variant in faces:
+		if not target is String or not faces[target] is String:
+			return "切り替える立ち絵と表情を確認してください。"
+	var body: Variant = track.get("properties", {}).get("text", "")
+	if not body is String:
+		return "本文を確認してください。"
+	return ""
+
+
 # 台詞の帯の重なり順を保ち、声は通常の台詞バスへ送る。
 static func _sample_message(track: Dictionary, row: Dictionary, at: float, clock: Dictionary, result: Dictionary) -> void:
 	var style := Message.line_settings(track, row)
@@ -928,12 +1042,13 @@ static func _sample_message(track: Dictionary, row: Dictionary, at: float, clock
 	var arrived: bool = clock.get("message_wait", {}) == {"message": track.id, "line": row.id}
 	if arrived or local + 0.000001 >= float(words.duration):
 		words.visible = -1
-	var pose: Dictionary = CHANNELS.caption.duplicate()
+	var pose: Dictionary = CHANNELS.text.duplicate()
 	pose.merge({"text": words.text, "speaker": row.get("speaker", "") if style.show_name else "",
 		"x": style.x + style.padding, "y": style.y + style.padding + 40.0, "line_width": style.width - 2.0 * style.padding,
-		"color": Color.html(style.text_color), "outline_color": Color.TRANSPARENT, "outline_size": 0.0}, true)
-	result.order.append({"kind": "caption", "slot": result.captions.size(), "id": track.id})
-	result.captions.append({"id": track.id, "source": "", "track": track, "pose": pose, "visible_characters": words.visible, "message": style,
+		"color": Color.html(style.text_color), "outline_color": Color.TRANSPARENT, "outline_size": 0.0,
+		"align": "left", "name_dy": -(50.0 + style.padding), "name_plate_color": Color.html(style.name_color)}, true)
+	result.order.append({"kind": "text", "slot": result.texts.size(), "id": track.id})
+	result.texts.append({"id": track.id, "source": "", "track": track, "pose": pose, "visible_characters": words.visible, "message": style, "speaker": pose.speaker,
 		"line_id": row.id, "voice": row.get("voice", ""), "wait": row.get("wait", "click")})
 	var voice: String = row.get("voice", "")
 	if not voice.is_empty():
@@ -989,7 +1104,6 @@ static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
 	pose.merge(track.get("properties", {}), true)
 	if kind == "portrait" and track.has("expression_parameters"):
 		pose.expression_parameters = track.expression_parameters
-	var caption_onset := 0.0
 	for prop: String in track.get("keys", {}):
 		if MASK_CHANNELS.has(prop):
 			continue
@@ -1002,8 +1116,6 @@ static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
 				pose[prop] = previous[1]
 				if prop == "clip":
 					pose["clip_offset"] = key_time - float(previous[0])
-				elif prop == "text":
-					caption_onset = float(previous[0])
 		else:
 			pose[prop] = Motion.sample(keys, key_time, track.get("split_group", track.id))
 	if pose.get("color") is String:
@@ -1012,8 +1124,9 @@ static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
 		pose["outline_color"] = Color(pose.outline_color)
 	if pose.get("figure_outline_color") is String:
 		pose["figure_outline_color"] = Color(pose.figure_outline_color)
-	if kind == "caption":
-		pose.caption_characters = _caption_character_limit(track, key_time, caption_onset)
+	for color_key: String in ["name_plate_color", "border_color"]:
+		if pose.get(color_key) is String:
+			pose[color_key] = Color(pose[color_key])
 	return pose
 
 
@@ -1062,28 +1175,6 @@ static func _attach_trails(shot: Dictionary, track: Dictionary, at: float, frame
 			previous.append(ghost)
 	if not previous.is_empty():
 		frame.trails = previous
-
-
-# 本文を出した時刻から、速度が一定の区間ごとに文字数を足す。0はその時刻から全文表示。
-static func _caption_character_limit(track: Dictionary, at: float, onset: float) -> int:
-	var cursor := onset
-	var count := 0.0
-	var speed := float(track.get("properties", {}).get("reveal_speed", 0.0))
-	for key: Array in track.get("keys", {}).get("reveal_speed", []):
-		var when := float(key[0])
-		if when <= onset:
-			speed = float(key[1])
-			continue
-		if when > at:
-			break
-		if speed == 0.0:
-			return -1
-		count += (when - cursor) * speed
-		cursor = when
-		speed = float(key[1])
-	if speed == 0.0:
-		return -1
-	return floori(count + maxf(at - cursor, 0.0) * speed + 0.0000001)
 
 
 # 分割済みの帯でも、繰り返し範囲は元の帯を読み始めた位置から求める。

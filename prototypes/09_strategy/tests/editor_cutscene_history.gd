@@ -55,7 +55,7 @@ func _track_history(workbench, map) -> bool:
 	workbench.seek(1.25)
 	_check(back.disabled and forward.disabled and not workbench.is_edit_dirty(), "再生位置を動かしても履歴は空")
 	var kinds: OptionButton = workbench.find_child("StoryTrackKind", true, false)
-	if not _check(_choose(kinds, "caption") and _press(workbench, "トラックを足す"), "字幕の帯を操作欄から足す"):
+	if not _check(_choose(kinds, "text") and _press(workbench, "トラックを足す"), "字幕の帯を操作欄から足す"):
 		return false
 	_check(source.tracks.size() == 2 and _position(workbench) == 1 and map._dirty, "追加を作品に反映し、未保存にする")
 	back.pressed.emit()
@@ -65,9 +65,9 @@ func _track_history(workbench, map) -> bool:
 	if not _check(source.tracks.size() == 2 and workbench.selected == 1 and not back.disabled, "やり直すと追加した字幕が選ばれる"):
 		return false
 	_press(workbench, "上へ")
-	_check(source.tracks[0].kind == "caption" and workbench.selected == 0, "並べ替え後も字幕を選ぶ")
+	_check(source.tracks[0].kind == "text" and workbench.selected == 0, "並べ替え後も字幕を選ぶ")
 	workbench.undo_edit()
-	_check(source.tracks[1].kind == "caption" and workbench.selected == 1, "並べ替え前の並びと選択を復元する")
+	_check(source.tracks[1].kind == "text" and workbench.selected == 1, "並べ替え前の並びと選択を復元する")
 	workbench.redo_edit()
 	var edge: SpinBox = workbench.find_child("StoryTrackEnd", true, false)
 	if not _check(edge != null, "字幕の終了欄を開く"):
@@ -208,14 +208,14 @@ func _save_and_switch(workbench, events, map, path: String) -> void:
 	events.select_node(1)
 	_check(not workbench.can_undo_edit() and not workbench.can_redo_edit() and workbench.shot.tracks.is_empty(),
 		"二つ目の場面から最初の場面の編集を取り消せない")
-	workbench.add_track("caption")
+	workbench.add_track("text")
 	workbench.undo_edit()
 	_check(map._dirty and not workbench.is_edit_dirty() and map.doc.data.events[0].nodes[0].shot == first,
 		"二つ目の場面だけを元に戻しても最初の場面の編集は未保存")
 	events.select_node(0)
 	_check(workbench.shot == first and workbench.is_edit_dirty() and not workbench.can_undo_edit(),
 		"最初の場面を開き直すと保存との差は分かり、前の履歴は引き継がない")
-	workbench.add_track("caption")
+	workbench.add_track("text")
 	events.select_node(2)
 	events.select_node(0)
 	_check(workbench.is_edit_dirty() and not workbench.can_undo_edit(), "終了場面を挟んでも前の履歴を持ち越さない")
@@ -266,7 +266,7 @@ func _reuse_removed_id(events, map, path: String) -> void:
 	events.select_node(ending)
 	events.add_node("shot")
 	var id: String = events._node().id
-	events._shot.add_track("caption")
+	events._shot.add_track("text")
 	map._save(path)
 	if not _check(not map._dirty, "字幕のある場面を保存して比較元を作る"):
 		return

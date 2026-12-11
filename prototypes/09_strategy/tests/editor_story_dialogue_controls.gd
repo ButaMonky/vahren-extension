@@ -62,7 +62,7 @@ func _check_nowait_speed() -> void:
 			{"id": "second", "at": 1.2, "text": "次の行", "wait": "none"}]}
 	var shot := {"duration": 3.0, "tracks": [track]}
 	var sampled := Cuts.sample(shot, 1.18, false, null, {"text_speed": 0.5})
-	_check(sampled.captions[0].line_id == "first" and sampled.captions[0].visible_characters == -1,
+	_check(sampled.texts[0].line_id == "first" and sampled.texts[0].visible_characters == -1,
 		"文字速度50％でも待たない行を次の行に切り替わる前に全文出す")
 
 
@@ -261,7 +261,7 @@ func _drive(view: Control, seconds: float) -> void:
 
 
 func _caption(view: Control) -> Dictionary:
-	var captions: Array = view._canvas._pose.get("captions", [])
+	var captions: Array = view._canvas._pose.get("texts", [])
 	return captions.front() if not captions.is_empty() else {}
 
 

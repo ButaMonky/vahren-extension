@@ -4,7 +4,7 @@ const Loader := preload("res://scripts/data_loader.gd")
 const Map := preload("res://scripts/battle_map.gd")
 const Sim := preload("res://scripts/battle_sim.gd")
 const SHOT := {"duration": 1.0, "tracks": [
-	{"id": "words", "kind": "caption", "start": 0.0, "end": 1.0, "properties": {"text": "隊長が倒れた。ここは任せろ。"}}],
+	{"id": "words", "kind": "text", "start": 0.0, "end": 1.0, "properties": {"text": "隊長が倒れた。ここは任せろ。"}}],
 	"markers": [{"kind": "stop", "time": 0.25, "name": "台詞を読む"}]}
 
 var results := {}
@@ -62,7 +62,7 @@ func _fixture() -> Sim:
 	var chained: Dictionary = tracks[0].duplicate(true)
 	chained.name = "続けて始まる"
 	chained.tracks[0].shot = {"duration": 0.50, "tracks": SHOT.tracks}
-	chained.tracks[0].shot.tracks = [{"id": "later", "kind": "caption", "start": 0.0, "end": 0.5,
+	chained.tracks[0].shot.tracks = [{"id": "later", "kind": "text", "start": 0.0, "end": 0.5,
 		"properties": {"text": "戦いに戻るぞ。"}}]
 	tracks.append(chained)
 	var sim := Sim.new()

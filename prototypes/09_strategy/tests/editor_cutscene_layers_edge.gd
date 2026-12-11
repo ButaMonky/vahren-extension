@@ -13,7 +13,7 @@ func _initialize() -> void:
 
 
 func band(id: String, layer: Variant, start := 0.0, end := 3.0) -> Dictionary:
-	var track := {"id": id, "kind": "caption", "start": start, "end": end, "source": "", "properties": {}, "keys": {}}
+	var track := {"id": id, "kind": "text", "start": start, "end": end, "source": "", "properties": {}, "keys": {}}
 	if layer != null:
 		track.layer = layer
 	return track
@@ -49,7 +49,7 @@ func run() -> void:
 	# 4) 段100まで使っているとき、新しい帯は重ならない段へ置く
 	board.edit_shot({"duration": 10.0, "tracks": [band("n100", 100, 0.0, 10.0)]})
 	await process_frame
-	board.add_track("caption")
+	board.add_track("text")
 	await process_frame
 	check(Cuts.validate(board.shot).is_empty() and board.shot.tracks.size() == 2, "段100の帯と重ならない段へ新しい帯を置く：%s" % Cuts.validate(board.shot))
 	# 5) 段の挿入と削除は取り消せる
@@ -78,7 +78,7 @@ func run() -> void:
 	await process_frame
 	check(Cuts.validate(board.shot).is_empty() and Layers.max_layer(board.shot) == 101 and Layers.row_count(board.shot) >= 101,
 		"段の無い101本は、101段まで全部見える：%s" % Cuts.validate(board.shot))
-	board.add_track("caption")
+	board.add_track("text")
 	await process_frame
 	check(board.shot.tracks.size() == 102 and Cuts.validate(board.shot).is_empty(), "101本の演出に1本足しても検査を通る：%s" % Cuts.validate(board.shot))
 	# 8) 段1〜100が全部使われていても、足すと重ならない段へ置き、段の挿入は何も変えずに断る
@@ -91,7 +91,7 @@ func run() -> void:
 	board._layer_menu_action(4, 2)
 	await process_frame
 	check(board.shot.tracks == full_before, "満杯の段の挿入は、段も帯も変えない")
-	board.add_track("caption")
+	board.add_track("text")
 	await process_frame
 	check(board.shot.tracks.size() == 101 and Cuts.validate(board.shot).is_empty(), "満杯でも足せて、検査を通る：%s" % Cuts.validate(board.shot))
 	board.undo_edit()

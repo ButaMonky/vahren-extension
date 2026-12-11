@@ -1,4 +1,4 @@
-# 会話の台詞を、後から個別に直せる字幕・立ち絵・音声とクリック待ちに写す。
+# 会話の台詞を、後から個別に直せるテキスト・立ち絵・音声とクリック待ちに写す。
 extends RefCounted
 
 const Flow := preload("scenario_event.gd")
@@ -54,8 +54,8 @@ static func from_dialogue(node: Dictionary, project: Dictionary, prefer_rig: boo
 			portrait.properties.y = float(portrait.properties.get("y", 0.0)) + 690.0
 			portrait.merge({"kind": "portrait", "id": prefix + "portrait", "name": row + "の立ち絵", "start": start, "end": end})
 			shot.tracks.append(portrait)
-		shot.tracks.append({"kind": "caption", "id": prefix + "caption", "name": row + "の字幕", "start": start, "end": end,
-			"properties": {"speaker": speaker, "text": line.text, "x": 960.0, "y": 810.0, "line_width": 1620.0}})
+		shot.tracks.append({"kind": "text", "id": prefix + "text", "name": row + "のテキスト", "start": start, "end": end,
+			"speaker": speaker, "properties": {"text": line.text, "x": 960.0, "y": 810.0, "line_width": 1620.0}})
 		if not voice.is_empty():
 			shot.tracks.append({"kind": "audio", "id": prefix + "voice", "name": row + "の音声",
 				"audio_group": "voice", "source": _asset_source(voice), "start": start, "end": start + voice_length})

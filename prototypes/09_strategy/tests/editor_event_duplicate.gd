@@ -21,9 +21,9 @@ func _scenario(art: String) -> Dictionary:
 	var data: Dictionary = Loader.load_json("res://data/strategy/city_workshop.json")
 	var local_clip := {"duration": 1.0, "tracks": [
 		{"id":"art", "kind":"background", "start":0.0, "end":1.0, "source":art},
-		{"id":"title", "kind":"caption", "start":0.0, "end":1.0, "properties":{"text":"元の灯り"}}]}
+		{"id":"title", "kind": "text", "start":0.0, "end":1.0, "properties":{"text":"元の灯り"}}]}
 	var outside_clip := {"duration": 1.0, "tracks": [
-		{"id":"subtitle", "kind":"caption", "start":0.0, "end":1.0, "properties":{"text":"別の演出"}}]}
+		{"id":"subtitle", "kind": "text", "start":0.0, "end":1.0, "properties":{"text":"別の演出"}}]}
 	var opening := {"duration": 1.5, "tracks": [
 		{"id":"near", "kind":"composition", "start":0.0, "end":1.0,
 			"shot_ref":{"event":"lantern_story", "node":"local_clip"}},
@@ -141,7 +141,7 @@ func _play_portable(doc, folder: String, id: String, art: String) -> void:
 		_check(_press(player, "次へ") and _press(player, "複製側の選択肢"),
 			"複製側の冒頭から保存した選択肢を選べる")
 		player.set_process(false)
-		var lines: Array = player._canvas._pose.captions
+		var lines: Array = player._canvas._pose.texts
 		_check(not lines.is_empty() and lines[0].pose.text == "別の章の灯り",
 			"選択肢が複製側の演出に進み、変更した文字を描く")
 	player.queue_free()

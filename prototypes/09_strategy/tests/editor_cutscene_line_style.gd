@@ -40,8 +40,8 @@ func run() -> void:
 	var row: Dictionary = message(board).lines[1]
 	check(row.get("style", {}) == {"color": "#802020e0", "show_name": false}, "変えた項目だけを行に保存：%s" % str(row.get("style")))
 	check(not message(board).lines[0].has("style") and message(board).get("properties", {}).get("color", "") == "", "ほかの行と帯の窓は変えない")
-	var first: Dictionary = Cuts.sample(board.shot, 1.0).captions[0]
-	var second: Dictionary = Cuts.sample(board.shot, 5.0).captions[0]
+	var first: Dictionary = Cuts.sample(board.shot, 1.0).texts[0]
+	var second: Dictionary = Cuts.sample(board.shot, 5.0).texts[0]
 	check(first.message.color == Cuts.Message.DEFAULTS.color and first.pose.speaker == "幕番", "1行目はふつうの窓と名前")
 	check(second.message.color == "#802020e0" and second.pose.speaker == "", "2行目だけ赤い窓・名前を隠す")
 	var list := board.find_child("MessageLineList", true, false) as ItemList

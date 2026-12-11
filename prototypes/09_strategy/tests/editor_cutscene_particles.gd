@@ -273,7 +273,7 @@ func _art() -> Dictionary:
 	image.save_png(path)
 	return {"duration": 3.0, "tracks": [
 		{"id": "dock", "kind": "background", "source": path, "start": 0.0, "end": 3.0, "properties": {}, "keys": {}},
-		{"id": "title", "kind": "caption", "start": 0.0, "end": 3.0,
+		{"id": "title", "kind": "text", "start": 0.0, "end": 3.0,
 			"properties": {"x": 960.0, "y": 610.0, "text": "港を照らす火の粉"}, "keys": {}},
 	]}
 

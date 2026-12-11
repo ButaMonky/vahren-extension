@@ -27,7 +27,7 @@ func run() -> void:
 	var parent := {"duration": 8.0, "markers": [{"time": 2.0, "kind": "stop", "name": "門の合図", "preview_wait": 5.0}],
 		"tracks": [{"id": "bell", "title": "灯りの繰り返し", "kind": "composition", "start": 1.0, "end": 8.0,
 			"shot_ref": {"event": "test_event", "node": "child"}}]}
-	var child := {"duration": 4.0, "tracks": [{"id": "title", "kind": "caption", "start": 0.0, "end": 4.0,
+	var child := {"duration": 4.0, "tracks": [{"id": "title", "kind": "text", "start": 0.0, "end": 4.0,
 		"properties": {"text": "門番の灯り", "x": 480.0, "y": 550.0},
 		"keys": {"x": [[0.0, 480.0], [4.0, 1280.0]]}}]}
 	var event := {"id": ORIGIN.event, "name": "門の合図", "start": "parent", "nodes": [

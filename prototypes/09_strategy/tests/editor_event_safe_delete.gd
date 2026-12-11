@@ -34,7 +34,7 @@ func _scenario() -> Dictionary:
 			{"id":"end", "kind":"end", "text":"元の終わり"}]},
 		{"id":SURVIVOR, "name":SURVIVOR_LABEL, "start":"start", "nodes":[
 			{"id":"start", "title":SHOT_LABEL, "kind":"shot", "next":"end",
-				"shot":{"duration":2.0, "tracks":[{"id":"caption", "kind":"caption", "start":0.0, "end":2.0,
+				"shot":{"duration":2.0, "tracks":[{"id":"caption", "kind": "text", "start":0.0, "end":2.0,
 					"properties":{"text":"店の灯りがともる"}}]}},
 			{"id":"end", "title":END_LABEL, "kind":"end", "text":"町で夜を明かした"}]},
 	]
@@ -157,7 +157,7 @@ func _save_and_play(map: Control, folder: String) -> void:
 	root.add_child(player)
 	if _check(player.begin(reopened.data.events[1], {}), "残した台本を再生できる"):
 		player.set_process(false)
-		var caption: Array = player._canvas._pose.captions
+		var caption: Array = player._canvas._pose.texts
 		_check(caption.size() == 1 and caption[0].pose.text == "店の灯りがともる"
 			and _press(player, "次へ") and player.flow.current_id == "end",
 			"削除後も残した台本の演出と結末に進める")

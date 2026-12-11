@@ -27,10 +27,10 @@ func _run() -> void:
 	var work := CutEditor.new()
 	root.add_child(work)
 	work.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var track := {"id":"first", "kind":"caption", "title":"港の灯", "start":1.0, "end":4.0,
+	var track := {"id":"first", "kind": "text", "title":"港の灯", "start":1.0, "end":4.0,
 		"keys":{"text":[[0.8, "灯がつく"], [1.2, "海を照らす"]]}}
 	var shot := {"duration":9.0, "tracks":[track,
-		{"id":"second", "kind":"caption", "title":"港の灯", "start":2.0, "end":6.0},
+		{"id":"second", "kind": "text", "title":"港の灯", "start":2.0, "end":6.0},
 		{"id":"vista", "kind":"background", "title":"水門の夕暮れ", "start":0.0, "end":9.0,
 			"source":"res://assets/illustrations/river_gate_twilight.png"}],
 		"markers":[{"id":"light", "name":"灯す", "time":2.0}]}

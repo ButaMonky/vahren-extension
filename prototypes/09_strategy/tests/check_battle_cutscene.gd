@@ -64,7 +64,7 @@ func _make_source(folder: String) -> bool:
 			"keys": {"opacity": [[0.0, 0.25], [1.0, 0.75]]}},
 		{"id": "actor", "kind": "portrait", "source": "actor.json", "start": 0.0, "end": 2.0},
 		{"id": "bell", "kind": "audio", "source": "bell.wav", "start": 0.0, "end": 2.0},
-		{"id": "caption", "kind": "caption", "start": 0.0, "end": 2.0, "properties": {"text": CUT_TITLE}},
+		{"id": "caption", "kind": "text", "start": 0.0, "end": 2.0, "properties": {"text": CUT_TITLE}},
 	]
 	data.intro_events = {}
 	data.events = [{"id": "chapter", "name": "水路の章", "start": "opening", "nodes": [
@@ -231,7 +231,7 @@ func _matches(view, time: float) -> bool:
 		return false
 	var canvas = view._cutscene
 	return is_equal_approx(canvas.seconds, time) and is_equal_approx(float(canvas._pose.backgrounds[0].pose.opacity), 0.5) \
-		and canvas._pose.captions[0].pose.text == CUT_TITLE and canvas._texture(canvas._pose.backgrounds[0].source) != null
+		and canvas._pose.texts[0].pose.text == CUT_TITLE and canvas._texture(canvas._pose.backgrounds[0].source) != null
 
 
 func _press(parent: Node, label: String) -> bool:
