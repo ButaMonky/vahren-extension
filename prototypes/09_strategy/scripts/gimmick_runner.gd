@@ -259,6 +259,9 @@ func _step_person_orders(tick: int) -> void:
 		return
 	var orders: Array = _person_orders[tick]
 	_person_orders.erase(tick)
+	# 指示は GDScript 側で消費済み（戻らない）なのに、C++ 側の命令・予約は戻すと消えるので区切る（#1427）。
+	if not orders.is_empty():
+		sim.rewind_cut("台本の指示")
 	for track: Dictionary in orders:
 		if track.type == "battle_finish":
 			sim.queue_battle_result(track.side)
@@ -606,8 +609,18 @@ func _add_hazard(tr: Dictionary, start: int) -> void:
 	else:
 		var r: Array = tr["rect"]
 		h["rect"] = Rect2i(int(r[0][0]), int(r[0][1]), int(r[1][0]) - int(r[0][0]) + 1, int(r[1][1]) - int(r[0][1]) + 1)
-	sim.native.add_hazard(h)
+	# C++ は自分の刻み（巻き戻しで戻る）と比べるので、巻き戻した分を引いて渡す。景観は物語の時計のまま（#1427）。
+	var rewound: int = sim._rewound_ticks
+	if rewound == 0:
+		sim.native.add_hazard(h)
+	else:
+		var shifted := h.duplicate()
+		shifted.t0 = int(h.t0) - rewound
+		shifted.t1 = int(h.t1) - rewound
+		sim.native.add_hazard(shifted)
 	sim.scenery.add_hazard(h)
+	# 記録の後に足した当たり判定は戻すと消えるのに、ギミックの開始は戻らないので区切る。
+	sim.rewind_cut("当たり判定のギミック")
 
 
 # 物の通行・足場の変更を地形変更と同じ通知に混ぜる。複数の道具が同じマスに触れても一度だけ送る。

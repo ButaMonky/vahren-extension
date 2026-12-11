@@ -36,7 +36,10 @@ const HOMING_CHILD_SLOT_SHIFT := 8
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
 const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
-const CHECKPOINT_VERSION := 5
+const BattleRewind := preload("res://scripts/battle_rewind.gd")
+# 読める途中保存の最新の版。巻き戻しを使った戦闘だけ版6（rewound_ticks を持つ）で書き、それ以外は版5のまま（#1427）。
+const CHECKPOINT_VERSION := 6
+const CHECKPOINT_BASE_VERSION := 5
 const CHECKPOINT_LIMIT := 128 * 1024 * 1024
 var checkpoint_problem := ""
 var _checkpoint_origin := PackedByteArray()
@@ -63,7 +66,16 @@ var object_cells_changed: Array[Vector2i] = []   # 物が壊れて変わった�
 var rules := {}
 var native                            # BattleNative（C++）
 var dt := 1.0 / 30.0
-var tick := 0
+var tick := 0                         # 物語の時計（巻き戻しても戻らない）。イベント・ギミック・会話・表示・経験値の倍率が使う
+var native_tick := 0                  # C++ の刻み（巻き戻しで戻る）。時間制限・C++ へ渡す刻みに使う（#1427）
+var _rewound_ticks := 0               # 巻き戻した刻みの合計。tick == native_tick + _rewound_ticks
+var _rewind: BattleRewind = null      # 巻き戻しの記録。巻き戻しを使える戦闘だけ作る
+var _rewind_initial := false          # 最初の刻みの前に1件記録する
+var _rewind_request := 0              # この刻みの最後に戻す秒数（0 は要求なし）
+var _rewind_source := -1
+var _rewind_block_until := 0          # 物語の時計でこの刻みまで次の巻き戻しを受け付けない
+var _rewind_loaded_used := 0          # 途中保存から読んだ使用回数
+var rewind_capture_calls := 0         # 巻き戻しの記録で C++ の capture_checkpoint を呼んだ回数（試験用）
 var winner := -1
 var auto_teams := [true, true]
 var types: Array = []                 # 兵種の番号 → 定義（units.json の中身）
@@ -293,7 +305,7 @@ func change_deadline(seconds: int) -> void:
 
 # 残り1刻みでも、画面上は戦闘が続いていると分かる秒数を出す。
 func remaining_seconds() -> int:
-	return ceili(float(maxi(0, time_limit_ticks() - tick)) / rate())
+	return ceili(float(maxi(0, time_limit_ticks() - native_tick)) / rate())
 
 
 func _add_zones() -> void:
@@ -507,6 +519,8 @@ func send_gates(skip_empty := false) -> void:
 # 地面・覆い・足場が変わったマスの道、移動速度、印、効果をまとめて更新する。
 func update_cell_kinds(cells: PackedInt32Array) -> void:
 	if cells.is_empty(): return
+	# 地形はスナップショットで戻るのに GDScript の地図とギミックの進みは戻らないので、巻き戻しを区切る（#1427）
+	rewind_cut("地形の変化")
 	send_gates()
 	scenery.terrain_changed(cells)
 	_select_terrains(cells)
@@ -767,6 +781,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_pull()
 	structures.link_units()
 	siege.setup(self, stage)
+	_setup_rewind()
 
 
 # 出撃した部隊の隊長と兵へ、レベルの能力（レベル L の能力 − 基本値）と兵ごとの伸ばした分を戦闘の計算に渡す。
@@ -909,7 +924,8 @@ func _sync_squad_members(first: int, count: int) -> void:
 
 # C++ から最新の状態を受け取る
 func _pull() -> void:
-	tick = native.get_tick()
+	native_tick = native.get_tick()
+	tick = native_tick + _rewound_ticks
 	winner = native.get_winner()
 	pos = native.get_positions()
 	if pos.size() > n:
@@ -1302,6 +1318,7 @@ func awaken_person(form: Dictionary) -> int:
 	var members: PackedInt32Array = squad_members[squads[0]]
 	if members.is_empty() or not native.transform_unit(members[0], kind):
 		return -1
+	rewind_cut("覚醒")
 	if form.get("persistent") == true and _persistent_awakening_forms.has([form.person, form.unit, form.skill]):
 		_lasting_awakenings[form.person] = {"unit": form.unit, "skill": form.skill}
 	var unit: int = members[0]
@@ -1336,6 +1353,18 @@ func _valid_lasting_awakenings(records: Variant, arrivals: Dictionary) -> bool:
 
 
 func step() -> void:
+	if _rewind == null:
+		_step_battle()
+		return
+	if _rewind_initial:
+		_rewind_initial = false
+		_rewind_record()
+	_step_battle()
+	_rewind_end_of_step()
+
+
+# 1刻み分の計算。巻き戻しの処理（区切りの判定・要求の実行・記録）は step() が途中の return に関係なく最後に1回通す。
+func _step_battle() -> void:
 	var running := winner == -1
 	if running:
 		stage_events.step(tick + 1)
@@ -1367,6 +1396,8 @@ func step() -> void:
 		if _read_area_impacts and not scenery.list.is_empty():
 			scenery.add_area_impacts(native.get_area_impacts())
 		scenery.step(tick, dt, view_events, broken_cells)
+		if not broken_cells.is_empty():
+			rewind_cut("景観が壊れた")
 	structures.step(broken_cells)
 	events.clear()
 	var has_hit_lua := running and not _skill_hit_programs.is_empty()
@@ -2376,6 +2407,7 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 	gimmicks.setup(self, gimmick_list, tick)
 	map.cover_changed.connect(_on_cover_changed)
 	map_switches += 1
+	rewind_cut("地図の切り替え")
 	_pull()
 	if register_structures:
 		structures.link_units()
@@ -2385,6 +2417,143 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 			entry.append(true)
 		_checkpoint_route.append(entry)
 		_remember_checkpoint_map()
+
+# ---------- 戦闘の巻き戻し（#1427 段階①、docs/codex/tasks/BATTLE-REWIND.md） ----------
+# 巻き戻しを使える戦闘（命中時・かけたときの Lua に battle_rewind( がある、または always_record）だけ記録を作る。
+func _setup_rewind() -> void:
+	_rewind = null
+	_rewound_ticks = 0
+	_rewind_initial = false
+	_rewind_request = 0
+	_rewind_source = -1
+	_rewind_block_until = 0
+	_rewind_loaded_used = 0
+	rewind_capture_calls = 0
+	if not rules.has("battle_rewind") and not _uses_rewind_lua():
+		return
+	var candidate := BattleRewind.new()
+	candidate.setup(rules, rate())
+	if not candidate.always_record and (candidate.max_per_battle == 0 or not _uses_rewind_lua()):
+		return
+	_rewind = candidate
+	_rewind_initial = true
+
+
+# 読み込んだ命中時の Lua（補助の技の Lua を含む）の本文に battle_rewind( があるか。
+func _uses_rewind_lua() -> bool:
+	for row: Array in _skill_hit_sources:
+		if String(row[1]).contains("battle_rewind("):
+			return true
+	return false
+
+
+# 戻す要求を受け付ける（すぐには戻さない。この刻みの最後に戻す）。受け付けたら true。
+func request_rewind(seconds: int, source_unit := -1) -> bool:
+	if _rewind == null or winner != -1 or _rewind.stopped or _rewind_request > 0:
+		return false
+	if _rewind.used >= _rewind.max_per_battle or tick < _rewind_block_until:
+		return false
+	if seconds < 1 or seconds > _rewind.keep_sec:
+		return false
+	_rewind_request = seconds
+	_rewind_source = source_unit
+	return true
+
+
+# 今から戻れる秒数（回数切れ・待ち中・勝敗決定後・記録していない戦闘は 0）。
+func rewind_available_seconds() -> int:
+	if _rewind == null or winner != -1 or _rewind.used >= _rewind.max_per_battle or tick < _rewind_block_until:
+		return 0
+	return _rewind.available_seconds(native_tick)
+
+
+# この戦闘で残りの巻き戻しの回数。
+func rewind_left() -> int:
+	return 0 if _rewind == null else maxi(0, _rewind.max_per_battle - _rewind.used)
+
+
+# 区切り：戻すと GDScript 側とずれる出来事が起きた。記録していない戦闘では何もしない。
+func rewind_cut(reason: String) -> void:
+	if _rewind != null:
+		_rewind.cut(reason)
+
+
+# 刻みの最後に毎回1回：ユニット・部隊が増えたかの区切り → 要求の実行 → 記録。
+func _rewind_end_of_step() -> void:
+	if winner != -1:
+		_rewind_request = 0
+		return
+	var last := _rewind.latest()
+	if not last.is_empty() and (native.unit_count() > int(last.units) or native.squad_count() > int(last.squads)):
+		rewind_cut("ユニット・部隊が増えた")
+	if _rewind_request > 0:
+		_apply_rewind_request()
+	if _rewind.want_record(native_tick):
+		_rewind_record()
+
+
+# C++ の状態・経験値・城攻めの計画・耐久物の状態の名前を写して記録に入れる。写せない刻み（発動の予約が残る）は次の刻みで試す。
+func _rewind_record() -> void:
+	rewind_capture_calls += 1
+	var core: PackedByteArray = native.capture_checkpoint()
+	if core.is_empty():
+		return
+	_rewind.push({"native_tick": native_tick, "story_tick": tick, "core": core,
+		"growth": growth.checkpoint_state() if growth != null else {},
+		"siege_plans": siege.plans.duplicate(true), "structures": structures.rewind_states(),
+		"units": native.unit_count(), "squads": native.squad_count(), "bytes": core.size()})
+
+
+# 受け付けた要求をこの刻みの最後に1回だけ実行する。戻した秒数（切り捨て）を返す。0 は戻れなかった。
+func _apply_rewind_request() -> int:
+	var seconds := _rewind_request
+	var source := _rewind_source
+	_rewind_request = 0
+	_rewind_source = -1
+	if _rewind == null or winner != -1:
+		return 0
+	var snapshot := _rewind.pick(native_tick, seconds)
+	if snapshot.is_empty():
+		return 0
+	if int(snapshot.units) != native.unit_count() or int(snapshot.squads) != native.squad_count():
+		push_warning("巻き戻しの記録と今の部隊の数が合わないため戻しません（区切りの漏れ）。")
+		rewind_cut("記録と部隊の数が合わない")
+		return 0
+	var before_left := time_limit_ticks() - native_tick
+	if not native.restore_checkpoint(snapshot.core):
+		push_warning("巻き戻しの記録を読み戻せませんでした。戦闘はそのまま続けます。")
+		return 0
+	var back := native_tick - int(snapshot.native_tick)
+	if growth != null and not growth.restore_checkpoint((snapshot.growth as Dictionary).duplicate(true)):
+		push_warning("巻き戻しの経験値の記録が部隊と合いません。")
+	siege.plans = (snapshot.siege_plans as Dictionary).duplicate(true)
+	var changed_structures := structures.apply_rewind_states(snapshot.structures)
+	for t in 2:
+		native.set_auto_team(t, auto_teams[t])
+	_rewound_ticks += back
+	# 残り時間が戻す前と同じか少し短くなるよう、秒単位で締め切りを補う（プレイヤーに不利な側へ切り捨て）。
+	if time_limit_ticks() > 0 and native.has_method("change_deadline"):
+		var after_left := time_limit_ticks() - int(snapshot.native_tick)
+		var shift := clampi(floori(float(before_left - after_left) / rate()), -3600, 3600)
+		if shift != 0:
+			native.change_deadline(shift)
+	squad_members.clear()
+	_sync_unit_info(0, native.unit_count())
+	_sync_squad_members(0, native.squad_count())
+	_pull()
+	events.clear()
+	order_log.clear()
+	siege.log.clear()
+	# 1秒未満しか戻れなかったとき（区切りの直後など）も、戻ったことが分かるよう 1 とする。
+	var whole_seconds := maxi(1, floori(float(back) / rate()))
+	view_events.append({"type": "rewind", "seconds": whole_seconds, "source": source})
+	for k in changed_structures:
+		view_events.append({"type": "object_state", "index": k, "state": String(structures.list[k].state), "map": map})
+	_rewind.drop_after(int(snapshot.native_tick))
+	_rewind.used += 1
+	_rewind_block_until = tick + maxi(_rewind.cooldown_sec, whole_seconds) * rate()
+	return whole_seconds
+
 
 func record_battle_signal(id: String) -> void:
 	_battle_signals[id] = true
@@ -2550,7 +2719,7 @@ func capture_checkpoint() -> PackedByteArray:
 	for row: Dictionary in gimmicks._pending:
 		pending.append([_checkpoint_programs.find(row.data), int(row.delay)])
 	var payload := {
-		"version": CHECKPOINT_VERSION, "origin": _checkpoint_origin, "native": core,
+		"version": CHECKPOINT_BASE_VERSION, "origin": _checkpoint_origin, "native": core,
 		"route": _checkpoint_route, "effect_names": effect_names,
 		"destinations": _checkpoint_start.get("destinations", PackedByteArray()),
 		"auto": auto_teams, "height": map.heights, "terrain": map.terrain, "cover": map.cover,
@@ -2572,6 +2741,11 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.battle_signals = battle_signals()
 	if growth != null:
 		payload.growth = growth.checkpoint_state()
+	# 巻き戻しを使った戦闘だけ版6にして、物語の時計と C++ の刻みの差を残す（#1427）。
+	if _rewound_ticks != 0:
+		payload.version = 6
+		payload.rewound_ticks = _rewound_ticks
+		payload.rewind_used = _rewind.used if _rewind != null else _rewind_loaded_used
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -2591,6 +2765,8 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		return _checkpoint_error("保存した戦闘データが壊れています。")
 	var state: Variant = bytes_to_var(payload)
 	if not state is Dictionary or not state.get("version") is int or state.version < 1 or state.version > CHECKPOINT_VERSION:
+		return _checkpoint_error("この版の戦闘データを読めません。")
+	if _checkpoint_rewound(state) < 0:
 		return _checkpoint_error("この版の戦闘データを読めません。")
 	_resolve_checkpoint_origin()
 	if state.get("origin") != _checkpoint_origin:
@@ -2615,11 +2791,33 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 			return _checkpoint_error("保存された地図切替の時刻を読めません。")
 		_install_checkpoint_candidate(candidate)
 		_restore_growth(state)
+		_rewind_after_load()
 		return true
 	if not _restore_checkpoint_state(state):
 		return false
 	_restore_growth(state)
+	_rewind_after_load()
 	return true
+
+
+# 版6の巻き戻しの欄を読む。版5以前は 0。版6で欄が無い・0 以下・型違い、使用回数が負・型違いは -1（読み込みを拒否）。
+static func _checkpoint_rewound(state: Dictionary) -> int:
+	if int(state.version) < 6:
+		return 0
+	var rewound: Variant = state.get("rewound_ticks")
+	var used: Variant = state.get("rewind_used", 0)
+	if not rewound is int or rewound <= 0 or rewound > 2000000000 or not used is int or used < 0 or used > 99:
+		return -1
+	return rewound
+
+
+# 途中保存を読んだ後：巻き戻しの記録はファイルに無いので全部捨てる（読み込み直後は巻き戻せない）。使用回数は戻す。
+func _rewind_after_load() -> void:
+	_rewind_request = 0
+	_rewind_block_until = 0
+	if _rewind != null:
+		_rewind.used = _rewind_loaded_used
+		_rewind.cut("途中保存の読み込み")
 
 
 # 経験値の記録を保存の値へ戻す。欄の無い古い途中保存は出撃時の値から始める。
@@ -2703,6 +2901,9 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			restored_locks[squad] = true
 	if not native.restore_checkpoint(state.native):
 		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
+	# 台本の指示・結果の合図の組み直しより前、_pull() より前に、物語の時計との差を戻す（#1427 §3.1）。
+	_rewound_ticks = maxi(0, _checkpoint_rewound(state))
+	_rewind_loaded_used = int(state.get("rewind_used", 0)) if _rewound_ticks > 0 else 0
 	scripted_squad_holds.clear()
 	for squad: int in held:
 		scripted_squad_holds[squad] = true
@@ -2732,8 +2933,9 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		_selected[i] = _terrain_numbers[map.cover.get(i, map.terrain[i])]
 	gimmicks.gimmicks = started
 	var base_tick := 0 if _checkpoint_route.is_empty() else int(_checkpoint_route[-1][1])
-	gimmicks.restore_person_orders(native.get_tick(), base_tick)
-	gimmicks.restore_result_signals(native.get_tick())
+	# 台本の開始刻みは物語の時計なので、C++ の刻みに巻き戻した分を足して渡す。
+	gimmicks.restore_person_orders(native.get_tick() + _rewound_ticks, base_tick)
+	gimmicks.restore_result_signals(native.get_tick() + _rewound_ticks)
 	gimmicks._floods = floods
 	gimmicks._pending = monitors
 	gimmicks._slides = state.slides
@@ -2887,6 +3089,8 @@ func _install_checkpoint_candidate(candidate) -> void:
 	map = candidate.map
 	map.cover_changed.connect(_on_cover_changed)
 	native = candidate.native
+	_rewound_ticks = candidate._rewound_ticks
+	_rewind_loaded_used = candidate._rewind_loaded_used
 	types = candidate.types
 	type_ids = candidate.type_ids
 	_scripted_skill_types = candidate._scripted_skill_types

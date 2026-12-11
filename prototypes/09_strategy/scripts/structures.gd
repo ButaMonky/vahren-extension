@@ -179,8 +179,36 @@ func restore_checkpoint(rows: Array) -> void:
 		list[i].state = rows[i][2]
 
 
+# 巻き戻しの記録用：耐久物の状態の名前だけを list の順に返す（#1427）。
+func rewind_states() -> Array:
+	var names: Array = []
+	for s: Dictionary in list:
+		names.append(String(s.state))
+	return names
+
+
+# 巻き戻しで状態の名前を記録の値へ書き戻す（マスが変わる変化は区切りなので名前だけでよい）。
+#   戻り値：名前が変わった耐久物の番号（表示の通知に使う）。壊れた物は戻さない。
+func apply_rewind_states(names: Array) -> PackedInt32Array:
+	var changed := PackedInt32Array()
+	if names.size() != list.size():
+		return changed
+	for k in list.size():
+		var s: Dictionary = list[k]
+		var st := String(names[k])
+		if st == s.state or s.state == "broken" or st not in CHECKPOINT_STATES:
+			continue
+		s.state = st
+		var ob: Dictionary = s.ob
+		if st != "normal" or ob.has("state"):
+			ob["state"] = st
+		changed.append(k)
+	return changed
+
+
 # 刻みごとに体力を見て、状態を変える。壊れたら地図の物を変える
 func step(broken_cells: Array[Vector2i] = []) -> void:
+	var given := broken_cells.size()
 	for k in list.size():
 		var s: Dictionary = list[k]
 		if s["state"] == "broken":
@@ -215,6 +243,9 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 			broken_cells.append_array(sim.map.object_cells(ob))
 	if broken_cells.is_empty():
 		return
+	# マスが変わるので、巻き戻しはここより前へ戻れない（#1427 の区切り）
+	if broken_cells.size() > given:
+		sim.rewind_cut("耐久物が壊れた")
 	# 壊れた物の性質（通れる・瓦礫の高さ）を地図に入れて、計算にも知らせる
 	sim.map.rebuild_objects()
 	var cells := PackedInt32Array()
