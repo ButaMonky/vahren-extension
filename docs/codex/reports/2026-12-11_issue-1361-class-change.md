@@ -16,7 +16,7 @@
 |---|---:|---:|
 | `check_growth_class_change`（4つ目の検査・正規化・古い保存・存在しない兵種、自動転職と輪、補充・減少・兵種の入れ替え、強さの見積もり、保存の往復、混成の出撃で兵種と能力、戦闘後の並びと兵種、戦果での自動転職、CPU の隊長、転職後の能力＝新兵種＋レベル分＋伸ばした分） | 29 | 0 |
 | `editor_growth_class_change_result`（戦果の画面のボタンを実際のマウス入力で押す：転職先・しない・次の戦果でまた聞く・閉じる） | 9 | 0 |
-| 関係する check_*（49本）と editor_*（4本） | 50本成功 | 3本失敗 |
+| 関係する check_*（52本、新しい試験を含む）と editor_*（4本） | 53本成功 | 3本失敗 |
 
 - 失敗3本：`check_authored_city_bridge`（2件）と `check_returning_tide_portable_f5` は変更前（5f7c91f）でも同じ失敗。`check_reveal` は画面なしでの描画の試験で、この環境では絵が取れず時間切れ（今回の変更と無関係）。
 - 照合値：check_strategy 9d4e0516a15f36f1、check_determinism cb28a9fe94cc8b20（run_tests.ps1 と同じ）。C++ の変更はありません。
