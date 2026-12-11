@@ -31,6 +31,8 @@ var dialogue_receipt_path := "user://read_lines.cfg"
 var resume_notice := ""  # #1283：保存した台詞が見つからず会話の頭から再開したときの知らせ（空なら知らせなし）
 const TEXT_SHOT_RESUME_FROM_TOP := "保存していたクリック待ちが作品の今の版に見つからないため、この演出の最初から再開します。"
 const TEXT_KIND_RESUME_FROM_TOP := "保存していた会話が作品の今の版にないため、この場面の最初から再開します。"
+# #1249：選べる選択肢が1つもない場面（検査を通す前の古い作品）で、止まらずに戻る道を示す。
+const TEXT_NO_CHOICE := "この場面には選べる選択肢がないため、先へ進めません（作品の作り途中の可能性があります）。\n［物語を中断して戦略地図へ］は選んだ値を記録せず、この物語の続きは進みません。"
 var _shot_notice: Control  # #1281 #1313：再開のしかたを知らせる上部の札（次の場面で消す）
 var _document := {}
 var _canvas: Control
@@ -633,6 +635,14 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 				# #1223：文字が空の選択肢は、空白のボタンとしてプレイヤーに押させない。
 				if not Flow.is_blank_label(node.options[index].label):
 					shown.append(index)
+			# #1249：選べる選択肢が1つもない古い作品では、止まったままにせず理由と戻り先を示す（勝敗や選んだ値は記録しない）。
+			if shown.is_empty():
+				_text(TEXT_NO_CHOICE, 18, &"StoryNoChoiceReason")
+				if not preview:
+					var stop := _button("物語を中断して戦略地図へ", func(): abandoned.emit())
+					stop.name = &"StoryNoChoiceAbandon"
+					stop.tooltip_text = "選んだ値は記録せず、この物語の続き（後の場面や次の章）は進みません。"
+				return
 			# #1254：選択肢が多いときは、窓の中だけをスクロールして全件を選べるようにする。
 			var holder: Container = null
 			# 長い選択肢（折り返して何行にもなる）も、同じ上限の窓に入れる（#1256）。

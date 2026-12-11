@@ -346,6 +346,9 @@ static func dialogue_person(line: Dictionary, project: Dictionary) -> Dictionary
 
 # #1248：半角・全角の空白、タブ、改行、見えない空白だけの文字は「空」とみなす。元の文字列は書き換えない。
 static func is_blank_label(text: Variant) -> bool:
+	# #1249：数値など文字でない値は String() で変換できず止まるので、空とはみなさない（形式の誤りは validate が知らせる）。
+	if not text is String and not text is StringName:
+		return false
 	for ch in String(text):
 		if ch.unicode_at(0) not in BLANK_CHARS:
 			return false

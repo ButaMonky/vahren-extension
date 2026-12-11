@@ -376,6 +376,8 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			if node.get("kind") == "battle":
 				_inspect_battle_links(out, id, scene, node, bases, nodes)
 				continue
+			if node.get("kind") == "choice":
+				_inspect_choosable(out, id, label, node_id, node)
 			if node.get("kind") == "end" and (not _chapter_exists(node.get("next_event", ""), events)
 					or node.get("next_event") == id):
 				_add(out, "event", id, scene + "の次章が見つからないか、同じイベントを指しています。", node_id)
@@ -399,6 +401,24 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			if not events.has(event):
 				_add(out, "event", first, "勢力の開始イベントが見つかりません。正しいイベントを開始に指定してください。")
 	return valid
+
+
+# #1249：選べる選択肢（文字が空白だけでないもの）が1つもない場面は、遊ぶ画面で先へ進めないので誤りにする。
+# 選択肢の欄が配列でない・行の形が壊れているときは保存形式の検査（Flow.validate）に任せ、確実なときだけ出す。
+static func _inspect_choosable(out: Array[Dictionary], event: String, label: String, node_id: String, node: Dictionary) -> void:
+	var options: Variant = node.get("options")
+	if not options is Array:
+		return
+	for option: Variant in options:
+		if not option is Dictionary or not option.get("label") is String:
+			return
+		if not Flow.is_blank_label(option.label):
+			return
+	var title := str(node.get("title", ""))
+	var scene := "「%s」（ID：%s）" % [title, node_id] if not title.is_empty() and title != node_id else "「%s」" % node_id
+	var cause := "選択肢が1つもありません" if options.is_empty() else "選択肢の文字がすべて空です"
+	_add(out, "event", event, "%s　選択肢の場面%sに選べる選択肢がありません（%s）。このままでは物語がこの場面で止まります。" % [label, scene, cause]
+		+ "選択肢に文字を入れるか、選択肢を追加するか、場面の種類を変えてください。", node_id)
 
 
 # 戦闘の各欄を分けて案内し、一覧からその選択欄を開けるようにする。
