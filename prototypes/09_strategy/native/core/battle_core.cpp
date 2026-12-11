@@ -2572,6 +2572,7 @@ void Battle::select_targets(const Unit &caster, int profile, const TargetSpec &s
 		if (!spec.types.empty() && !std::binary_search(spec.types.begin(), spec.types.end(), u.type)) continue;
 		if (filter != nullptr && !in_mark_rect(*filter, u.pos)) continue;
 		if (spec.with_status != -1 && find_active(u, spec.with_status) == nullptr) continue;
+		if (spec.without_status < -1) return; // 名前の無い状態（打ち間違い）は誰も選ばない（with_status と同じ扱い）
 		if (spec.without_status != -1 && find_active(u, spec.without_status) != nullptr) continue;
 		if (spec.skip_affected && !buff_missing(u, type.ally_buff)) continue;
 		if (spec.hp_below >= 0 && !(u.hp * 100.0f <= spec.hp_below * u.max_hp)) continue;

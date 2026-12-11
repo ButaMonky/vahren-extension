@@ -775,6 +775,8 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 		for (size_t i = 0; i < types.size(); i++) {
 			candidate.types[i].target = types[i].target;
 			candidate.types[i].ally_buff = types[i].ally_buff;
+			// friendly_fire も型の記録に入らないので、登録した今の値を残す（以前は復元で 0 に戻っていた）。
+			candidate.types[i].friendly_fire = types[i].friendly_fire;
 		}
 		candidate.target_marks = target_marks;
 	}

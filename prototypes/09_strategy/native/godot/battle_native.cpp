@@ -865,7 +865,12 @@ static std::vector<int> dict_ints(const Variant &value) {
 		for (int64_t i = 0; i < ids.size(); i++) out.push_back(ids[i]);
 	} else if (value.get_type() == Variant::ARRAY) {
 		const Array ids = value;
-		for (int64_t i = 0; i < ids.size(); i++) out.push_back((int)(int64_t)ids[i]);
+		for (int64_t i = 0; i < ids.size(); i++) {
+			// 整数で、int に収まるものだけ受ける。それ以外は「誰も当てはまらない」印 -2 にする。
+			const Variant &v = ids[i];
+			const int64_t n = v.get_type() == Variant::INT ? (int64_t)v : INT64_MIN;
+			out.push_back(n >= INT32_MIN && n <= INT32_MAX ? (int)n : -2);
+		}
 	}
 	return out;
 }
@@ -888,7 +893,7 @@ static vx::TargetSpec target_spec_from(const Dictionary &d) {
 			spec.roles = (int)roles;
 		} else {
 			spec.roles = 0;
-			for (int role : dict_ints(roles)) spec.roles |= role;
+			for (int role : dict_ints(roles)) if (role > 0) spec.roles |= role;
 		}
 	}
 	spec.include_self = (bool)d.get("include_self", spec.include_self);
@@ -908,6 +913,8 @@ int BattleNative::add_target_mark(int shape, Vector2 a, Vector2 b) {
 	vx::TargetMark mark;
 	mark.shape = shape;
 	mark.point = vx::Vec2(a.x, a.y);
+	if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(b.x) || !std::isfinite(b.y)) return -1;
+	if (std::fabs(a.x) > 1.0e6f || std::fabs(a.y) > 1.0e6f || std::fabs(b.x) > 1.0e6f || std::fabs(b.y) > 1.0e6f) return -1;
 	if (shape == 1) {
 		mark.x0 = (int)std::floor(a.x);
 		mark.y0 = (int)std::floor(a.y);

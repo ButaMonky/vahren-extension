@@ -160,6 +160,8 @@ int main() {
 		CHECK(same(pick(b, c, named), {king}), "persons で名指しの1人だけ");
 		TargetSpec unknown = all; unknown.persons = {-1};
 		CHECK(pick(b, c, unknown).empty(), "名前の無い人材は誰にも当てはまらない");
+		TargetSpec no_status = all; no_status.without_status = -2;
+		CHECK(pick(b, c, no_status).empty(), "名前の無い状態の without_status は誰にも当てはまらない");
 		b.set_unit_type_target(tb, named);
 		AllyBuffDef def; def.enabled = true; def.effect = eg;
 		b.set_unit_type_ally_buff(tb, def);
@@ -410,6 +412,7 @@ int main() {
 			b.set_unit_type_target(tb, spec);
 			AllyBuffDef def; def.enabled = true; def.effect = es;
 			b.set_unit_type_ally_buff(tb, def);
+			b.types[tb].friendly_fire = 2;
 			b.add_target_mark({0, Vec2(3, 3), 0, 0, 0, 0});
 			b.begin(12);
 			leader(b, 0, tb, Vec2(10, 10));
@@ -433,6 +436,7 @@ int main() {
 				r.units[2].active.size() == b.units[2].active.size(), "往復で待ち時間・状態が同じ");
 		CHECK(r.types[1].ally_buff.enabled && r.types[1].target.persons.size() == 2 && r.target_marks.size() == 1 && r.has_ally_buffers,
 				"復元しても登録し直した補助・対象・目印が残る");
+		CHECK(r.types[1].friendly_fire == 2, "復元しても登録し直した friendly_fire が残る");
 		std::vector<std::pair<int, int>> eb, er;
 		for (int i = 0; i < 60; i++) {
 			b.step(); r.step();
