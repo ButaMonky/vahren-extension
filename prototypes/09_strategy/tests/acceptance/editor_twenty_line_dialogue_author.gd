@@ -80,7 +80,7 @@ func _author() -> void:
 	var numbers := {}
 	for line: Dictionary in lines_now:
 		numbers[_line_number(line, setup)] = true
-	var in_order := numbers.size() == setup.size() and not numbers.has(-1)
+	var in_order: bool = numbers.size() == setup.size() and not numbers.has(-1)
 	if not _check(lines_now.size() == 20 and windows_now.size() == 1 and windows_now[0] == window and in_order \
 			and float(window.start) <= float(lines_now[0].start) + 0.000001 and float(window.end) >= float(lines_now.back().end) - 0.000001,
 			"間に入れる台詞を足して20行にし、窓は1枚のまま全部を覆う"):
