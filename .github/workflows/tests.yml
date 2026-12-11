@@ -1,0 +1,160 @@
+name: Tests and native build
+
+on:
+  pull_request:
+    branches: [prototypes-02-09]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  push:
+    branches: [prototypes-02-09]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: 4.7.2
+  GODOT_BASE: https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable
+  # 公式配布物の SHA-256（取得物と一致しなければ止める）
+  GODOT_SHA256_LINUX: cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4
+  GODOT_SHA256_WIN: 731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953
+
+jobs:
+  # 1. 同梱の bin/ を使って、全試験を Linux と Windows で回す
+  tests:
+    name: Tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-24.04
+          - name: windows
+            os: windows-2022
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install Godot ${{ env.GODOT_VERSION }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $linux = '${{ matrix.name }}' -eq 'linux'
+          $file = if ($linux) { 'Godot_v4.7.2-stable_linux.x86_64.zip' } else { 'Godot_v4.7.2-stable_win64.exe.zip' }
+          $digest = if ($linux) { $env:GODOT_SHA256_LINUX } else { $env:GODOT_SHA256_WIN }
+          $dir = Join-Path $env:RUNNER_TEMP 'godot'
+          Invoke-WebRequest -Uri "$env:GODOT_BASE/$file" -OutFile "$dir.zip"
+          if ((Get-FileHash -LiteralPath "$dir.zip" -Algorithm SHA256).Hash -ne $digest) { throw 'Godot の照合値が違います。' }
+          Expand-Archive -LiteralPath "$dir.zip" -DestinationPath $dir
+          $exe = if ($linux) { Join-Path $dir 'Godot_v4.7.2-stable_linux.x86_64' } else { Join-Path $dir 'Godot_v4.7.2-stable_win64_console.exe' }
+          if ($linux) { chmod +x $exe; sudo apt-get update -qq; sudo apt-get install -y -qq xvfb libgl1 libxcursor1 libxi6 libxinerama1 libxrandr2 libasound2t64 }
+          "GODOT_EXE=$exe" >> $env:GITHUB_ENV
+      - name: Run all tests
+        id: run
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'vahren-tests'
+          "LOG_DIR=$log" >> $env:GITHUB_ENV
+          if ('${{ matrix.name }}' -eq 'linux') {
+            xvfb-run -a -s '-screen 0 1920x1080x24' pwsh -NoProfile -File tools/run_tests.ps1 -Godot $env:GODOT_EXE -LogDir $log
+          } else {
+            ./tools/run_tests.ps1 -Godot $env:GODOT_EXE -LogDir $log
+          }
+      - name: Compare with known failures
+        shell: pwsh
+        run: |
+          ./tools/ci_compare_failures.ps1 -Csv "$env:LOG_DIR/results.csv" -Known .github/known-test-failures.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Fail if the run stopped early
+        if: steps.run.outcome == 'failure'
+        shell: pwsh
+        run: |
+          $total = @(Get-ChildItem prototypes/09_strategy/tests -Filter '*.gd' | Where-Object { $_.BaseName -match '^(editor_|check_)' }).Count
+          $done = @(Import-Csv "$env:LOG_DIR/results.csv" -Encoding UTF8).Count
+          Write-Host "実行した試験 $done 本（editor_/check_ の試験ファイル $total 本）"
+          if ($done -lt $total * 0.9) { Write-Host '::error::試験が途中で止まりました（照合値の変化など）。ログを確認してください。'; exit 1 }
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-logs-${{ matrix.name }}
+          path: ${{ runner.temp }}/vahren-tests/*.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # 2. C++ の部品（GDExtension）を作り直して、照合値が変わらないか確かめる
+  native:
+    name: Native build (Linux .so + Windows .dll cross-compile)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq scons g++ mingw-w64 xvfb libgl1 libasound2t64
+      - name: Build
+        run: tools/build_native.sh prototypes/09_strategy
+      - name: Install Godot
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = Join-Path $env:RUNNER_TEMP 'godot'
+          Invoke-WebRequest -Uri "$env:GODOT_BASE/Godot_v4.7.2-stable_linux.x86_64.zip" -OutFile "$dir.zip"
+          if ((Get-FileHash -LiteralPath "$dir.zip" -Algorithm SHA256).Hash -ne $env:GODOT_SHA256_LINUX) { throw 'Godot の照合値が違います。' }
+          Expand-Archive -LiteralPath "$dir.zip" -DestinationPath $dir
+          $exe = Join-Path $dir 'Godot_v4.7.2-stable_linux.x86_64'
+          chmod +x $exe
+          "GODOT_EXE=$exe" >> $env:GITHUB_ENV
+      - name: Determinism checks with the rebuilt .so
+        shell: pwsh
+        run: |
+          # 組み直した .so で、照合値付きの試験が通ること
+          ./tools/run_tests.ps1 -Godot $env:GODOT_EXE -Tests check_determinism,check_switch,check_strategy,check_climb,check_effects,check_terrain_effects,check_move_types
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-bin
+          path: |
+            prototypes/09_strategy/bin/libbattle.linux.x86_64.so
+            prototypes/09_strategy/bin/libbattle.windows.x86_64.dll
+          if-no-files-found: error
+          retention-days: 7
+
+  # 3. 組み直した Windows 用 .dll が、実際の Windows で読めて照合値も同じか確かめる
+  native-windows-smoke:
+    name: Native .dll smoke test (Windows)
+    needs: native
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-bin
+          path: ${{ runner.temp }}/native-bin
+      - name: Swap in the rebuilt .dll and run determinism checks
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Copy-Item "$env:RUNNER_TEMP/native-bin/libbattle.windows.x86_64.dll" prototypes/09_strategy/bin/libbattle.windows.x86_64.dll -Force
+          $dir = Join-Path $env:RUNNER_TEMP 'godot'
+          Invoke-WebRequest -Uri "$env:GODOT_BASE/Godot_v4.7.2-stable_win64.exe.zip" -OutFile "$dir.zip"
+          if ((Get-FileHash -LiteralPath "$dir.zip" -Algorithm SHA256).Hash -ne $env:GODOT_SHA256_WIN) { throw 'Godot の照合値が違います。' }
+          Expand-Archive -LiteralPath "$dir.zip" -DestinationPath $dir
+          ./tools/run_tests.ps1 -Godot (Join-Path $dir 'Godot_v4.7.2-stable_win64_console.exe') -Tests check_determinism,check_switch,check_strategy,check_climb,check_effects,check_terrain_effects,check_move_types
