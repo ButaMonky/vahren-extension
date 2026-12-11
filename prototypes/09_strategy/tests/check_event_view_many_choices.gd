@@ -51,6 +51,23 @@ func _run() -> void:
 		buttons[23].pressed.emit()
 		_check(many.flow.current_id == "end_23", "末尾の選択肢を選べて、行き先も変わらない")
 	many.free()
+	# #1256：長い選択肢は折り返して、画面の幅に収まる。
+	var long_doc := _doc(2)
+	long_doc.nodes[0].options[0].label = "とても長い選択肢の文章です。".repeat(20)
+	var wide := Player.new()
+	root.add_child(wide)
+	wide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	wide.begin(long_doc, {})
+	await process_frame
+	await process_frame
+	var long_button: Button = null
+	for child: Node in wide._footer.get_children():
+		if child is Button and child.text.begins_with("とても長い"):
+			long_button = child
+	if _check(long_button != null, "長い選択肢のボタンがある"):
+		_check(long_button.get_global_rect().end.x <= wide.size.x + 0.5 and long_button.size.y > 36.0,
+			"長い選択肢は画面の幅で折り返し、全文を読める")
+	wide.free()
 	print("選択肢が多い場面　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 

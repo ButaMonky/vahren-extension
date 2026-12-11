@@ -331,9 +331,13 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -
 				holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				scroll.add_child(holder)
 			for index in shown:
-				_button(node.options[index].label, func():
+				var choice_button := _button(node.options[index].label, func():
 					flow.choose(index)
 					_show_current(), 0, holder)
+				# #1256：長い選択肢は画面の幅で折り返し、末尾まで読めるようにする。
+				choice_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				choice_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				choice_button.tooltip_text = String(node.options[index].label)
 		"battle":
 			_text(String(node.get("text", "戦略地図に戻り、指定された拠点へ出撃してください。")))
 			if preview:
