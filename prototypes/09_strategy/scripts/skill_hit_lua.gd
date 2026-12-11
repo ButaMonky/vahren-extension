@@ -157,7 +157,11 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 		attacker if attacker >= 0 else null, target if target >= 0 else null, lookup if lookup.is_valid() else null])
 	if not result is Dictionary:
 		return {"effect": "", "problem": _problem(result)}
-	result["exp"] = _requests(result.get("exp"))
+	# 経験値の要求が無いときは欄を付けない（従来の戻り値と同じ形）。
+	var requests := _requests(result.get("exp"))
+	result.erase("exp")
+	if not requests.is_empty():
+		result["exp"] = requests
 	var effect: String = result.get("remove", result.get("effect", ""))
 	if not effect.is_empty() and effect not in effects:
 		return {"effect": "", "problem": "続く時間のある効果「%s」が見つかりません。" % effect.left(120)}
