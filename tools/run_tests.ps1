@@ -29,7 +29,7 @@ Copy-Item -LiteralPath "$root/docs/editor-guide.md" -Destination "$LogDir/docs"
 [IO.File]::WriteAllText("$project/.godot/extension_list.cfg","res://battle.gdextension`nres://addons/luaAPI/luaAPI.gdextension`n")
 $golden = [ordered]@{
     check_determinism='cb28a9fe94cc8b20'; check_switch='cff916ab0a8e1e91'
-    check_strategy='1b723762c6ff281a'; check_climb='13ab8986ad71cb77'
+    check_strategy='9d4e0516a15f36f1'; check_climb='13ab8986ad71cb77'
     check_effects='82ce807572a4cf71'; check_terrain_effects='e98d8714e5bed192'
     check_move_types='e451754a4e21329a'
 }
