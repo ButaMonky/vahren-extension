@@ -137,6 +137,11 @@ static func event_issues(data: Dictionary, root: String = "") -> Array[Dictionar
 	return _issue_rows(_missing_references(_event_references(data), root))
 
 
+# 作品に直接設定した素材も、専用修復と同じ使用箇所で通常の検査に出す。
+static func project_issues(data: Dictionary, root: String) -> Array[Dictionary]:
+	return _issue_rows(_missing_references(_project_references(data), root))
+
+
 # 普段の検査でも戦場内部の素材だけを専用の修復一覧と同じ方法で集める。
 static func embedded_issues(data: Dictionary, root: String) -> Array[Dictionary]:
 	var rows := _missing_references(_map_references(data), root)
@@ -201,11 +206,22 @@ static func _exists(path: String, kind: String) -> bool:
 	return false
 
 
+# 部品の索引と照合値は、同じ一回の読込から求める。
+static func _read_rig_revision(path: String) -> Dictionary:
+	var raw := FileAccess.get_file_as_string(path)
+	var parsed: Variant = JSON.parse_string(raw)
+	if parsed is Dictionary and Rig.validate(parsed).is_empty():
+		return {"data": parsed, "revision": raw.sha256_text()}
+	return {}
+
+
 # 動きの文書を使う箇所ごとに、そこで欠けている部品画像を示す。
 static func _collect_rig_missing(out: Array[Dictionary], ref: Dictionary, source: String, root: String) -> void:
-	var rig := Rig.load_file(source)
+	var snapshot := _read_rig_revision(source) if ref.has("project_owner") else {"data": Rig.load_file(source)}
+	var rig: Dictionary = snapshot.get("data", {})
 	if rig.is_empty():
 		return
+	var revision: String = snapshot.get("revision", "")
 	for field: Dictionary in _rig_fields(rig):
 		var path := Rig.image_path(source, field.path)
 		if _exists(path, "image"):
@@ -217,6 +233,10 @@ static func _collect_rig_missing(out: Array[Dictionary], ref: Dictionary, source
 		missing.path = path
 		missing.rig_source = source
 		missing.rig_slot = field.slot
+		if not revision.is_empty():
+			missing.rig_revision = revision
+			if field.has("part_id"):
+				missing.label += "［部品ID %s］" % field.part_id
 		_add_missing(out, missing, root)
 
 
@@ -545,6 +565,9 @@ static func same_use(a: Dictionary, b: Dictionary) -> bool:
 	for key: String in ["id", "node", "kind", "path", "rig_source", "rig_slot"]:
 		if a.get(key) != b.get(key):
 			return false
+	if a.has("project_owner") or b.has("project_owner"):
+		return a.get("slot") == b.get("slot") and a.get("rig_revision") == b.get("rig_revision") \
+			and Composition.same_identity(a.get("project_owner"), b.get("project_owner"))
 	if a.has("map_revision") or b.has("map_revision"):
 		return a.get("map_revision") == b.get("map_revision") and a.get("map_path") == b.get("map_path") \
 			and a.get("slot") == b.get("slot") and Composition.same_identity(a.get("map_owner"), b.get("map_owner"))
@@ -625,9 +648,14 @@ func _replace_rig_images(matches: Array[Dictionary], replacement: String, staged
 	var created: Array[String] = []
 	for source: String in by_source:
 		var instructions: Dictionary = by_source[source]
-		var rig := Rig.load_file(source)
-		if rig.is_empty():
+		var snapshot := _read_rig_revision(source)
+		if snapshot.is_empty():
 			problem = "選んだ動きの文書を開き直せません。"
+			break
+		var rig: Dictionary = snapshot.data
+		var revision: String = snapshot.revision
+		if instructions.uses.any(func(ref: Dictionary) -> bool: return ref.get("rig_revision", revision) != revision):
+			problem = "動きの文書が変わりました。作品の検査から選び直してください。"
 			break
 		for field: Dictionary in _rig_fields(rig):
 			field.owner[field.key] = replacement if instructions.slots.has(field.slot) else Rig.image_path(source, field.path)
@@ -745,29 +773,55 @@ static func _update_paths(data: Dictionary, convert: Callable) -> void:
 
 
 static func _references(data: Dictionary) -> Array[Dictionary]:
-	var out: Array[Dictionary] = []
-	_ref(out, data, "map_image", "image", {"route": "repair_background", "id": "", "slot": "map_image", "label": "戦略地図／背景画像"})
-	for faction: Dictionary in data.get("factions", []):
-		for key: String in ["flag", "crest"]:
-			_ref(out, faction, key, "image", {"route": "repair_faction", "id": faction.id,
-				"slot": key, "label": "勢力「%s」／%s" % [faction.name, "旗" if key == "flag" else "紋章"]})
-	out.append_array(_map_references(data))
-	for id: String in data.get("unit_defs", {}):
-		var unit: Dictionary = data.unit_defs[id]
-		_ref(out, unit, "motion", "rig", {"route": "repair_rig", "id": id, "slot": "motion",
-			"label": "兵種「%s」／動き" % unit.get("name", id)})
-	for person: Dictionary in data.get("persons", []):
-		var id := String(person.get("id", ""))
-		_ref(out, person, "leader_motion", "rig", {"route": "repair_rig", "id": id, "slot": "leader_motion",
-			"label": "人材「%s」／動き" % person.get("name", id)})
-		var portraits: Variant = person.get("portraits")
-		if portraits is Dictionary:
-			for face: String in portraits:
-				var label := "基本" if face == "default" else face
-				# 修復ではほかの画像と同じ欄を使い、作品にはPNG本体を同梱する。
-				_ref(out, portraits, face, "image", {"route": "repair_person_portrait", "id": id, "slot": face,
-					"pack_kind": "frame_png", "label": "人材「%s」／顔の絵「%s」" % [person.get("name", id), label]})
+	var out := _project_references(data, true)
 	out.append_array(_event_references(data))
+	return out
+
+
+# 壊れた入力の検査でも、辞書として読める既存の作品素材だけを列挙する。
+static func _project_references(data: Dictionary, include_maps := false) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	_ref(out, data, "map_image", "image", {"route": "repair_background", "id": "", "slot": "map_image",
+		"label": "戦略地図／背景画像", "project_category": "地図"})
+	var factions: Variant = data.get("factions", [])
+	if factions is Array:
+		for faction: Variant in factions:
+			if not faction is Dictionary or not faction.get("id") is String:
+				continue
+			for key: String in ["flag", "crest"]:
+				_ref(out, faction, key, "image", {"route": "repair_faction", "id": faction.id,
+					"slot": key, "project_category": "勢力", "label": "勢力「%s」［ID %s］／%s" % [
+						faction.get("name", faction.id), faction.id, "旗" if key == "flag" else "紋章"]})
+	if include_maps:
+		out.append_array(_map_references(data))
+	var units: Variant = data.get("unit_defs", {})
+	if units is Dictionary:
+		for id: Variant in units:
+			var unit: Variant = units[id]
+			if not id is String or not unit is Dictionary:
+				continue
+			_ref(out, unit, "motion", "rig", {"route": "repair_rig", "id": id, "slot": "motion",
+				"label": "兵種「%s」［ID %s］／動き" % [unit.get("name", id), id], "project_category": "兵種"})
+	var people: Variant = data.get("persons", [])
+	if people is Array:
+		for person: Variant in people:
+			if not person is Dictionary or not person.get("id", "") is String:
+				continue
+			var person_id: String = person.get("id", "")
+			var caption := "人材「%s」［ID %s］" % [person.get("name", person_id), person_id]
+			_ref(out, person, "leader_motion", "rig", {"route": "repair_rig", "id": person_id,
+				"slot": "leader_motion", "label": caption + "／動き", "project_category": "人材"})
+			var portraits: Variant = person.get("portraits")
+			if portraits is Dictionary:
+				for face: Variant in portraits:
+					if not face is String:
+						continue
+					var label: String = "基本" if face == "default" else face
+					_ref(out, portraits, face, "image", {"route": "repair_person_portrait", "id": person_id, "slot": face,
+						"pack_kind": "frame_png", "label": "%s／顔の絵「%s」" % [caption, label], "project_category": "人材"})
+	for ref: Dictionary in out:
+		if ref.has("project_category"):
+			ref.project_owner = Composition.UseIdentity.new(ref.owner)
 	return out
 
 
@@ -1013,15 +1067,16 @@ static func _rig_fields(rig: Dictionary) -> Array[Dictionary]:
 	for index: int in rig.parts.size():
 		var part: Dictionary = rig.parts[index]
 		for key: String in ["image", "image_far"]:
-			_ref(fields, part, key, "image", {"slot": "parts/%d/%s" % [index, key],
+			_ref(fields, part, key, "image", {"slot": JSON.stringify(["parts", index, key]), "part_id": part.get("id", index + 1),
 				"label": "%s／%s" % [part.get("name", part.get("id", index+1)), "奥" if key == "image_far" else "手前"]})
 	for section: String in ["expressions", "mouths"]:
+		var caption := "表情" if section == "expressions" else "口の形"
 		var choices: Dictionary = rig.get(section, {})
 		for name: String in choices:
 			var choice: Dictionary = choices[name]
 			for id: String in choice:
-				_ref(fields, choice, id, "image", {"slot":"%s/%s/%s" % [section, name, id],
-					"label": "%s／%s" % [name, id]})
+				_ref(fields, choice, id, "image", {"slot": JSON.stringify([section, name, id]),
+					"label": "%s「%s」／%s" % [caption, name, id]})
 	return fields
 
 

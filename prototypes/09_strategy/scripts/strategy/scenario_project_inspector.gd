@@ -84,6 +84,8 @@ class IssuePanel extends VBoxContainer:
 
 
 	static func category_of(issue: Dictionary) -> String:
+		if issue.has("project_category"):
+			return issue.project_category
 		if issue.has("track_path") or issue.has("track"):
 			return "演出"
 		return String(ROUTE_NAMES.get(String(issue.get("route", "")), "作品"))
@@ -247,6 +249,7 @@ static func inspect(data: Dictionary, asset_root := "") -> Array[Dictionary]:
 	var events := _by_id(_records(data.get("events")))
 	_inspect_bases(result, bases, factions)
 	result.append_array(Author.Assets.embedded_issues(data, asset_root))
+	result.append_array(Author.Assets.project_issues(data, asset_root))
 	_inspect_factions(result, factions, bases)
 	_inspect_people(result, _records(data.get("persons")), factions, bases, data)
 	_inspect_skill_effects(result, data)
