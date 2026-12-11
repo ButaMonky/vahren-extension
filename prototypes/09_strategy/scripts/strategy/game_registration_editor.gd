@@ -25,6 +25,10 @@ var _exported_path := ""
 var _exported_input := []
 var _opened_state := ""
 var _discard_dialog: ConfirmationDialog
+# 完了の窓の［フォルダーを開く］が呼ぶ関数（試験ではOS.shell_openの代わりに差し替える）。引数は絶対パス。
+var open_folder: Callable = _default_open_folder
+# ［場所をコピー］が呼ぶ関数（試験で差し替え可能）。
+var copy_text: Callable = _default_copy_text
 
 
 func _ready() -> void:
@@ -311,9 +315,65 @@ func submit(parent: String) -> bool:
 		_problem.text = "%s\n書き出し先：%s" % [installed.problem, _exported_path]
 		return false
 	_problem.text = ""
+	var done_path := _exported_path
+	# 成功したら次の書き出しは別のフォルダーに作る（失敗後の再試行だけが同じフォルダーを使う）。
+	_exported_path = ""
+	_exported_input = []
 	hide()
+	_show_done(String(result.draft.get("name", "")), done_path)
 	registered.emit(String(installed.game.id))
 	return true
+
+
+# 書き出し成功後の完了の窓。この画面が閉じても見えるよう、親（無ければ自分）の子にする。
+func _show_done(game_name: String, game_json: String) -> void:
+	var folder := game_json.get_base_dir()
+	var done := AcceptDialog.new()
+	done.name = "GameRegistrationDone"
+	done.title = "書き出しました"
+	done.ok_button_text = "閉じる"
+	var box := VBoxContainer.new()
+	box.custom_minimum_size.x = 640
+	done.add_child(box)
+	var text := Label.new()
+	text.name = "GameRegistrationDoneText"
+	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text.text = "「%s」を書き出して登録しました。\n\n今回作ったフォルダー：\n%s\n\n友達に渡すときは、このフォルダーを丸ごと渡してください。受け取った人は、中の game.json を［ゲームを登録］で選びます。" % [game_name, folder]
+	box.add_child(text)
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	var open_button := Button.new()
+	open_button.name = "GameRegistrationDoneOpen"
+	open_button.text = "フォルダーを開く"
+	open_button.pressed.connect(_on_done_open.bind(folder))
+	row.add_child(open_button)
+	var copy_button := Button.new()
+	copy_button.name = "GameRegistrationDoneCopy"
+	copy_button.text = "場所をコピー"
+	copy_button.pressed.connect(_on_done_copy.bind(folder))
+	row.add_child(copy_button)
+	done.set_meta("folder", folder)
+	var host: Node = get_parent() if get_parent() != null else self
+	done.confirmed.connect(done.queue_free)
+	done.canceled.connect(done.queue_free)
+	host.add_child(done)
+	done.popup_centered()
+
+
+func _on_done_open(folder: String) -> void:
+	open_folder.call(folder)
+
+
+func _on_done_copy(folder: String) -> void:
+	copy_text.call(folder)
+
+
+static func _default_open_folder(folder: String) -> void:
+	OS.shell_show_in_file_manager(folder)
+
+
+static func _default_copy_text(text: String) -> void:
+	DisplayServer.clipboard_set(text)
 
 
 func _absolute_path(path: String) -> String:
