@@ -165,7 +165,7 @@ func _translated_lua(source: String) -> String:
 
 
 func _author_shot(shot, sample: Dictionary) -> bool:
-	_field(shot._fields, "演出の長さ").value = sample.duration
+	_length_field(shot._fields).value = sample.duration
 	for marker: Dictionary in sample.markers:
 		shot.seek(marker.time)
 		shot.find_child("TimelineMarkerAdd", true, false).pressed.emit()
@@ -181,6 +181,8 @@ func _author_shot(shot, sample: Dictionary) -> bool:
 		if track.has("source"):
 			_edit_line(fields, "素材ファイル", track.source)
 		for property: String in track.get("properties", {}):
+			if _set_dedicated_text_field(fields, track, property):
+				continue
 			if not _pick_track_channel(shot, property):
 				return false
 			_set_property(_field(fields, "基本の値"), track.properties[property])
@@ -194,7 +196,7 @@ func _author_shot(shot, sample: Dictionary) -> bool:
 			var extra_at := float(track.start) + float(final[0]) + 0.05
 			if temporary_end:
 				if extra_at > sample.duration:
-					_field(fields, "演出の長さ").value = extra_at
+					_length_field(fields).value = extra_at
 				if extra_at > track.end:
 					fields.find_child("StoryTrackEnd", true, false).value = extra_at
 				shot.seek(extra_at)
@@ -215,7 +217,37 @@ func _author_shot(shot, sample: Dictionary) -> bool:
 					return false
 				fields.find_child("StoryTrackEnd", true, false).value = track.end
 				if extra_at > sample.duration:
-					_field(fields, "演出の長さ").value = sample.duration
+					_length_field(fields).value = sample.duration
+	return true
+
+
+const ALIGN_LABEL := {"center": "中央", "left": "左"}
+
+
+# 秒とフレームが並ぶ欄では、秒の欄（先頭）を操作する。
+func _length_field(fields: Container) -> SpinBox:
+	var row := _field(fields, "演出の長さ")
+	return row.get_child(0) as SpinBox
+
+
+# テキストの帯の本文・揃え・名前の板の色は、専用の欄で入れる（項目の一覧には出ない）。
+func _set_dedicated_text_field(fields: Container, track: Dictionary, property: String) -> bool:
+	if track.kind != "text" or not property in ["text", "align", "name_plate_color"]:
+		return false
+	var value: Variant = track.properties[property]
+	match property:
+		"text":
+			var body := fields.find_child("TextBody", true, false) as TextEdit
+			body.text = String(value)
+			body.text_changed.emit()
+		"align":
+			var picker := fields.find_child("TextAlign", true, false) as OptionButton
+			_check(_pick_text(picker, ALIGN_LABEL.get(String(value), "")), "テキストの揃え " + String(value) + " を画面の欄で選ぶ")
+		"name_plate_color":
+			var color := fields.find_child("TextNamePlate", true, false) as ColorPickerButton
+			_check(color != null, "名前の板の色の欄がある")
+			if color != null:
+				_set_property(color, value)
 	return true
 
 
