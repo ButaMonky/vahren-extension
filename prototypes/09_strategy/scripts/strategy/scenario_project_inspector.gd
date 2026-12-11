@@ -463,6 +463,23 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 	return valid
 
 
+# #1365：配布の書き出しを止める理由。選べる選択肢がない場面の指摘文（検査と同じ文）を、章・場面ごとに返す。
+static func no_valid_choice_problems(data: Dictionary) -> Array[String]:
+	var found: Array[Dictionary] = []
+	var events := _by_id(_records(data.get("events")))
+	for id: String in events:
+		var event: Dictionary = events[id]
+		var label := "イベント「%s」" % event.get("name", id)
+		var nodes := _by_id(_records(event.get("nodes")))
+		for node_id: String in nodes:
+			if nodes[node_id].get("kind") == "choice":
+				_inspect_choosable(found, id, label, node_id, nodes[node_id])
+	var messages: Array[String] = []
+	for issue: Dictionary in found:
+		messages.append(String(issue.message))
+	return messages
+
+
 # #1249：選べる選択肢（文字が空白だけでないもの）が1つもない場面は、遊ぶ画面で先へ進めないので誤りにする。
 # 選択肢の欄が配列でない・行の形が壊れているときは保存形式の検査（Flow.validate）に任せ、確実なときだけ出す。
 static func _inspect_choosable(out: Array[Dictionary], event: String, label: String, node_id: String, node: Dictionary) -> void:
