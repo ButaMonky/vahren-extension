@@ -604,6 +604,7 @@ func _refresh_buttons() -> void:
 	buttons["roster"].disabled = core == null
 	for cid: String in ["attack", "move", "hire"]:
 		buttons[cid].tooltip_text = _command_reason(cid) if not personal else ""
+	buttons["dom_base"].tooltip_text = _domestic_base_reason() if not personal else ""
 	_refresh_compare_pin()
 	if core == null:
 		hint.text = ""
@@ -642,6 +643,15 @@ func _command_reason(id: String) -> String:
 		if bool(core.persons[pid]["acted"]):
 			return "%s は今月はもう行動しました" % core.persons[pid]["name"]
 	return ""
+
+
+# 内政（拠点）が使えない理由。人材は選ばなくても使えるので、拠点の持ち主だけを見る。
+# 出撃・移動・補充の文言とは分ける（#1339）。使えるなら空文字。
+func _domestic_base_reason() -> String:
+	if core == null or not core.is_player_turn() or dialog != null:
+		return ""
+	var own: bool = selected_base != "" and core.bases[selected_base]["owner"] == core.player_faction()
+	return "" if own else "自勢力の拠点を選ぶと使えます"
 
 
 # 比較は自軍・他勢力を問わず、いま選んだ拠点を固定する。

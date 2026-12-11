@@ -44,6 +44,16 @@ func _run() -> void:
 	ui._refresh_buttons()
 	_check("行動" in ui.buttons["attack"].tooltip_text and "行動" in ui.buttons["move"].tooltip_text, "行動済みの理由が出る")
 	_check(ui.buttons["hire"].tooltip_text.is_empty(), "補充は行動済みでも使える（規則は変えない）")
+	# #1339：内政（拠点）は人材を選ばなくても自勢力の拠点なら使える。
+	var db: Button = ui.buttons["dom_base"]
+	_check(not db.disabled and db.tooltip_text.is_empty(), "内政(拠点): 自勢力の拠点で有効・理由なし")
+	for bid: String in core.base_order:
+		if core.bases[bid]["owner"] != core.player_faction():
+			ui.selected_base = bid
+			ui._refresh_buttons()
+			_check(db.disabled and "自勢力の拠点" in db.tooltip_text, "内政(拠点): %s（%s）で無効かつ理由つき" % [bid, core.bases[bid]["owner"]])
+			if core.bases[bid]["owner"] == "":
+				break
 	bridge.core = null
 	ui.free()
 	await process_frame
