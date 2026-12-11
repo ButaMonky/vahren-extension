@@ -195,7 +195,7 @@ static func _missing_references(refs: Array[Dictionary], root: String, audio_che
 			unreadable.image_unreadable = true
 			_add_missing(result, unreadable, root)
 		elif ref.kind == "map":
-			_collect_map_missing(result, ref, source, root)
+			_collect_map_missing(result, ref, source, root, audio_checks)
 	return result
 
 
@@ -297,7 +297,8 @@ static func _collect_rig_missing(out: Array[Dictionary], ref: Dictionary, source
 
 
 # 戦闘地図に埋め込まれた参照は、地図と使用箇所の案内だけを返す。
-static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, path: String, root: String) -> void:
+static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, path: String, root: String,
+		audio_checks: Dictionary) -> void:
 	base_ref = base_ref.duplicate()
 	base_ref.label = "%s［拠点ID %s］" % [base_ref.label, base_ref.id]
 	var raw := FileAccess.get_file_as_string(path)
@@ -324,10 +325,14 @@ static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, p
 			_add_missing(out, issue, root)
 	for ref: Dictionary in _embedded_fields(path, base_ref, model):
 		var source := _embedded_source(path, ref.path)
-		if not _exists(source, ref.kind):
-			if not ref.path.begins_with("./") or not BattleCutscene.adjacent_asset_path(path, ref.path, true).is_empty():
+		var safe: bool = not ref.path.begins_with("./") or not BattleCutscene.adjacent_asset_path(path, ref.path, true).is_empty()
+		var audio_state := _embedded_audio_state(ref, source, audio_checks) if safe else Timing.AUDIO_READABLE
+		if not safe or audio_state != Timing.AUDIO_READABLE or not _exists(source, ref.kind):
+			if safe:
 				ref.map_revision = raw.sha256_text()
 				ref.map_owner = Composition.UseIdentity.new(base_ref.owner)
+			if audio_state != Timing.AUDIO_READABLE:
+				ref.audio_state = audio_state
 			ref.path = source
 			_add_missing(out, ref, root)
 		elif ref.kind == "rig":
@@ -350,6 +355,33 @@ static func _bundled_sheet_issues(map: Dictionary, path: String) -> Array[Dictio
 
 static func _embedded_source(map: String, asset: String) -> String:
 	return Rig.image_path(map, asset) if asset.begins_with("./") else Rig.image_path(Canvas.SOURCE_BASE, asset)
+
+
+# 戦闘演出の音の帯も、作品の演出と同じ読み方で内容を確認する。
+static func _embedded_audio_state(ref: Dictionary, source: String, audio_checks: Dictionary) -> String:
+	if _checks_timeline_audio(ref):
+		return Timing.audio_source_state(source, audio_checks)
+	return Timing.AUDIO_READABLE
+
+
+# 配布や厳格な読込の前に、地図内で音源を使う箇所を示す。
+func _check_battle_audio(path: String, map: Dictionary, allow_missing := false) -> void:
+	var audio_checks := {}
+	var scope := {"id": "", "slot": "", "label": "戦闘"}
+	for ref: Dictionary in _embedded_fields(path, scope, map):
+		if not _checks_timeline_audio(ref):
+			continue
+		var source := _embedded_source(path, ref.path)
+		if ref.path.begins_with("./") and BattleCutscene.adjacent_asset_path(path, ref.path, true).is_empty():
+			problem = "戦闘の演出素材の場所が正しくありません：" + String(ref.path)
+			return
+		var state := _embedded_audio_state(ref, source, audio_checks)
+		if state == Timing.AUDIO_READABLE:
+			continue
+		if not allow_missing:
+			problem = "%s　%s" % [ref.label, Timing.audio_problem_text(ref.path, state)]
+			return
+		has_missing = true
 
 
 static func _embedded_fields(path: String, base_ref: Dictionary, map: Variant = null) -> Array[Dictionary]:
@@ -508,6 +540,7 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 			return false
 	var found := not sheet.is_empty()
 	var staged_motion: Array[String] = []
+	var audio_checks := {}
 	for ref: Dictionary in _embedded_fields(path, selected, parsed):
 		var relative: bool = ref.path.begins_with("./")
 		var source := _embedded_source(path, ref.path)
@@ -524,7 +557,7 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 				return false
 			found = true
 		elif sheet.is_empty() and ref.slot == issue.slot and ref.kind == issue.kind and _asset_key(source) == _asset_key(issue.path) \
-				and not _exists(source, ref.kind):
+				and (not _exists(source, ref.kind) or _embedded_audio_state(ref, source, audio_checks) != Timing.AUDIO_READABLE):
 			ref.owner[ref.key] = stored
 			found = true
 		elif relative:
@@ -1106,6 +1139,9 @@ func _pack_external(path: String, kind: String) -> String:
 					return path
 				if terrain.changed or terrain.sheets.size() > 0 or GimmickSprites.has_references(model) or ObjectLoops.has_references(model):
 					return _plan_copy(ProjectSettings.globalize_path(source).simplify_path(), kind)
+				_check_battle_audio(source, model)
+				if not problem.is_empty():
+					return path
 				# 地図自体をコピーしない場合も、演出の動きは配布前に開く。
 				for ref: Dictionary in _embedded_fields(source, {"id": "", "slot": "", "label": ""}, model):
 					if ref.kind == "rig":
@@ -1165,6 +1201,9 @@ func _plan_copy(path: String, kind: String) -> String:
 func _pack_battle_map(path: String, entry: Dictionary) -> void:
 	var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not map is Dictionary:
+		return
+	_check_battle_audio(path, map)
+	if not problem.is_empty():
 		return
 	var shots := BattleCutscene.map_shots(map)
 	var sprites := GimmickSprites.plan_map(map, path, true)
@@ -1295,6 +1334,9 @@ func _check_battle_map(path: String, allow_missing := false, check_header := fal
 			if BattleCutscene.adjacent_asset_path(path, asset).is_empty():
 				problem = "戦闘の演出素材の場所が正しくありません：" + asset
 				return
+	_check_battle_audio(path, map, allow_missing)
+	if not problem.is_empty():
+		return
 	var resolved := BattleCutscene.resolve_map(map, path)
 	if not resolved.problem.is_empty():
 		if not allow_missing or not String(resolved.problem).begins_with("戦闘の演出素材が見つかりません："):
