@@ -37,6 +37,13 @@ func _run() -> void:
 	for i in 5:
 		_key(game, KEY_BRACKETLEFT)
 	_check(game.speed_i == 0, "[は下限で止まる")
+	game.view.selected = {mine[0]: true}
+	var ctrl_e := InputEventKey.new()
+	ctrl_e.keycode = KEY_E
+	ctrl_e.ctrl_pressed = true
+	ctrl_e.pressed = true
+	game._unhandled_input(ctrl_e)
+	_check(game.view.selected.keys() == [mine[0]], "Ctrl+Eでは部隊の選択を変えない")
 	print("キー操作の試験：成功 %d / 失敗 %d" % [_passed, _failed])
 	quit(1 if _failed > 0 else 0)
 

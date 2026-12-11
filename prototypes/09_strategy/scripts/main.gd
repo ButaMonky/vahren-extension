@@ -537,10 +537,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_1: speed_i = 0
 			KEY_2: speed_i = 1
 			KEY_3: speed_i = 2
-			KEY_BRACKETLEFT: speed_i = maxi(speed_i - 1, 0)
-			KEY_BRACKETRIGHT: speed_i = mini(speed_i + 1, SPEEDS.size() - 1)
-			KEY_Q: _select_next_squad(-1)
-			KEY_E: _select_next_squad(1)
+			KEY_BRACKETLEFT:
+				if not event.ctrl_pressed:
+					speed_i = maxi(speed_i - 1, 0)
+			KEY_BRACKETRIGHT:
+				if not event.ctrl_pressed:
+					speed_i = mini(speed_i + 1, SPEEDS.size() - 1)
+			KEY_Q:
+				if not event.ctrl_pressed:
+					_select_next_squad(-1)
+			KEY_E:
+				if not event.ctrl_pressed:
+					_select_next_squad(1)
 			KEY_R: _restart(seed_value)
 			KEY_N: _restart(randi() % 100000)
 			KEY_G: view.set_grid(not view.show_grid)
