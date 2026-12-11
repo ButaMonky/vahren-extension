@@ -317,7 +317,7 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -
 			var shown: Array[int] = []
 			for index in node.options.size():
 				# #1223：文字が空の選択肢は、空白のボタンとしてプレイヤーに押させない。
-				if not String(node.options[index].label).strip_edges().is_empty():
+				if not Flow.is_blank_label(node.options[index].label):
 					shown.append(index)
 			# #1254：選択肢が多いときは、窓の中だけをスクロールして全件を選べるようにする。
 			var holder: Container = null
