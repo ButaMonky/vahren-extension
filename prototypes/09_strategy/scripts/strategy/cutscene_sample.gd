@@ -93,7 +93,7 @@ const FRAME_CLIP := "frame_clip"
 const Message := preload("cutscene_message.gd")
 const Layers := preload("cutscene_layers.gd")
 const KINDS := {
-	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "text": "テキスト", "message_window": "窓", Message.KIND: "メッセージ窓",
+	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "text": "テキスト", "message_window": "窓",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", GPU_PARTICLE: "GPU粒子", COMPOSITION: "演出の参照",
 }
@@ -152,7 +152,7 @@ const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", FRAME
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
 	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles", GPU_PARTICLE: "gpu_particles"}
 const LEGACY_KIND_RANK := {"background": 0, "portrait": 1, FRAME_CLIP: 1, COMPOSITION: 2,
-	PARTICLE: 3, GPU_PARTICLE: 3, "effect": 4, REGION_DISTORTION: 5, REGION_GRAYSCALE: 6, REGION_GLOW: 7, "message_window": 8, "text": 8, Message.KIND: 8}
+	PARTICLE: 3, GPU_PARTICLE: 3, "effect": 4, REGION_DISTORTION: 5, REGION_GRAYSCALE: 6, REGION_GLOW: 7, "message_window": 8, "text": 8}
 
 const BACKGROUND_PAN_FOLLOW_MAX := 2.0
 const CAMERA_ZOOM_MIN := 0.1
@@ -425,12 +425,6 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の項目を確認してください。" % track.id
 		if track.has("expression_parameters") and (kind != "portrait" or not _valid_expression_parameters(track.expression_parameters)):
 			return "トラック「%s」の表情の項目には、重複しないIDと名前を指定してください。" % track.id
-		if kind == Message.KIND:
-			var message_problem := Message.problem(track)
-			if not message_problem.is_empty() or not key_map.is_empty():
-				return "帯「%s」：%s" % [track.id, message_problem if not message_problem.is_empty() else "台詞は行の設定で編集してください。"]
-			used[track.id] = true
-			continue
 		if kind == "text" or kind == "message_window":
 			var object_problem := _text_object_problem(track, kind)
 			if not object_problem.is_empty():
@@ -867,20 +861,10 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	var result := {"backgrounds": [], "portraits": [], "texts": [], "message_windows": [], "audio": [], "effects": [],
 		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "gpu_particles": [], "compositions": [],
 		"camera": CHANNELS.camera.duplicate(), "order": [], "order_is_free": shot.get("layer_order") == "free"}
-	# 旧名「captions」は受入試験（編集不可）が読むため、同じ配列を指す別名として②まで残す。
-	result["captions"] = result.texts
 	var camera_shake := Vector2.ZERO
 	var has_followup := false
 	var timeline := Clock.BirthTimeline.new(clock) if not clock.is_empty() else null
-	var dialogue := {}
 	var expressions := {}
-	for track: Dictionary in shot.get("tracks", []):
-		if track.kind != Message.KIND:
-			continue
-		var row := Message.line_at(track, at)
-		if not row.is_empty():
-			dialogue[track.id] = row
-			expressions.merge(row.get("expressions", {}), true)
 	# テキストの物は、出ている間だけ立ち絵の表情を替える（後の物が勝つ）。
 	for track: Dictionary in shot.get("tracks", []):
 		if track.kind == "text" and at >= float(track.start) and (at < float(track.end) or (at == float(track.end) and float(track.end) >= duration)):
@@ -890,10 +874,6 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		var end := float(track.end)
 		var kind: String = track.kind
 		if at < start or at > end or (at == end and (end < duration or kind == COMPOSITION)):
-			continue
-		if kind == Message.KIND:
-			if dialogue.has(track.id):
-				_sample_message(track, dialogue[track.id], at, clock, result)
 			continue
 		var travel := Motion.key_time(track, at, clock)
 		if kind == "camera":
@@ -987,15 +967,20 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 		var chars: int = words.stops[arrived.index].chars
 		frame.visible_characters = -1 if chars >= String(words.text).length() else chars
 	frame["speaker"] = track.get("speaker", "")
+	# 遊ぶ画面が履歴・既読・オートに使う台詞の印（台詞の物だけ）。
+	frame["dialogue"] = Message.is_dialogue(track)
+	frame["line_id"] = Message.LINE_ID
+	frame["voice"] = track.get("voice", "")
+	frame["wait"] = "click" if String(track.get("properties", {}).get("text", "")).contains(Message.PAUSE_TAG) else "none"
 	var voice: String = track.get("voice", "")
 	if not voice.is_empty():
 		var elapsed := float(clock.get("e", at))
 		var offset := maxf(0.0, at - float(track.start))
 		if clock.has("e"):
 			offset = maxf(0.0, elapsed - Clock.BirthTimeline.new(clock).elapsed_on_arrival(float(track.start)))
-		result.audio.append({"id": track.id, "playback_id": "%d:%stext-voice" % [track.id.length(), track.id],
+		result.audio.append({"id": track.id, "playback_id": "%d:%s%s" % [track.id.length(), track.id, Message.LINE_ID],
 			"source": voice, "offset": offset, "audio_clock": elapsed,
-			"pose": CHANNELS.audio, "track": {"audio_group": "voice"}})
+			"message_voice": true, "line_id": Message.LINE_ID, "pose": CHANNELS.audio, "track": {"audio_group": "voice"}})
 
 
 # 遊ぶ人の「文字の速さ」を掛け、遅くして終わりに間に合わないときは速める。
@@ -1029,34 +1014,6 @@ static func _text_object_problem(track: Dictionary, kind: String) -> String:
 	if not body is String:
 		return "本文を確認してください。"
 	return ""
-
-
-# 台詞の帯の重なり順を保ち、声は通常の台詞バスへ送る。
-static func _sample_message(track: Dictionary, row: Dictionary, at: float, clock: Dictionary, result: Dictionary) -> void:
-	var style := Message.line_settings(track, row)
-	var local := maxf(0.0, at - float(track.start) - float(row.at))
-	var words := Message.reveal(row.text, Message.reveal_rate(track, row, float(clock.get("text_speed", 1.0))), local)
-	var arrived: bool = clock.get("message_wait", {}) == {"message": track.id, "line": row.id}
-	if arrived or local + 0.000001 >= float(words.duration):
-		words.visible = -1
-	var pose: Dictionary = CHANNELS.text.duplicate()
-	pose.merge({"text": words.text, "speaker": row.get("speaker", "") if style.show_name else "",
-		"x": style.x + style.padding, "y": style.y + style.padding + 40.0, "line_width": style.width - 2.0 * style.padding,
-		"color": Color.html(style.text_color), "outline_color": Color.TRANSPARENT, "outline_size": 0.0,
-		"align": "left", "name_dy": -(50.0 + style.padding), "name_plate_color": Color.html(style.name_color)}, true)
-	result.order.append({"kind": "text", "slot": result.texts.size(), "id": track.id})
-	result.texts.append({"id": track.id, "source": "", "track": track, "pose": pose, "visible_characters": words.visible, "message": style, "speaker": pose.speaker,
-		"line_id": row.id, "voice": row.get("voice", ""), "wait": row.get("wait", "click")})
-	var voice: String = row.get("voice", "")
-	if not voice.is_empty():
-		var elapsed := float(clock.get("e", at))
-		var offset := local
-		if clock.has("e"):
-			var timeline := Clock.BirthTimeline.new(clock)
-			offset = maxf(0.0, elapsed - timeline.elapsed_on_arrival(float(track.start) + float(row.at)))
-		result.audio.append({"id": track.id, "playback_id": "%d:%s%s" % [track.id.length(), track.id, row.id],
-			"source": voice, "offset": offset, "audio_clock": elapsed,
-			"message_voice": true, "line_id": row.id, "pose": CHANNELS.audio, "track": {"audio_group": "voice"}})
 
 
 # この立ち絵を消すと発生元が失われるため、先に使用中の粒子帯を確認する。

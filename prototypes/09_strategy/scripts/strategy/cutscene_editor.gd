@@ -940,8 +940,6 @@ class Timeline extends Control:
 						_draw_audio_band(font, track, band, ink)
 					else:
 						draw_rect(band, Color(ink, 0.55))
-					if track.kind == Cuts.Message.KIND:
-						_draw_message_marks(track, band)
 					var shown := band.intersection(Rect2(LABELS, top, size.x - LABELS, ROW))
 					if shown.size.x > 18.0:
 						draw_string(font, Vector2(shown.position.x + 4, top + 16), "%s%s%s" % [
@@ -986,21 +984,6 @@ class Timeline extends Control:
 				var x := pixel(float(slot[0]) + float(ref[2]))
 				if x >= LABELS:
 					draw_circle(Vector2(x, slot[1]), 4, Color("#ffbb6e"))
-
-	# 台詞の開始と、本文を読み終えた待ちを別の印で示す。
-	func _draw_message_marks(track: Dictionary, band: Rect2) -> void:
-		var lines: Array = track.get("lines", [])
-		for index in lines.size():
-			var line: Dictionary = lines[index]
-			var x := pixel(float(track.start) + float(line.at))
-			if x >= LABELS and x <= size.x:
-				draw_line(Vector2(x, band.position.y), Vector2(x, band.end.y), Color("#d2fff3"), 1.0)
-			if line.get("wait", "click") == "click":
-				var stop := Vector2(pixel(Cuts.Message.stop_time(track, index)), band.get_center().y)
-				if stop.x >= LABELS and stop.x <= size.x:
-					draw_colored_polygon(PackedVector2Array([stop + Vector2(-4, 0), stop + Vector2(0, -4),
-						stop + Vector2(4, 0), stop + Vector2(0, 4)]), Color("#ffe394"))
-
 
 	func _draw_row_actions(font: Font, track: Dictionary, top: float, members: Array = []) -> void:
 		var audio: bool = track.kind == "audio"
@@ -2008,8 +1991,6 @@ func add_track(kind: String, insert_at := -1) -> void:
 		track.enabled = true
 	elif kind == Cuts.PARTICLE:
 		track.emitter = Cuts.EMITTER_DEFAULT.duplicate()
-	elif kind == Cuts.Message.KIND:
-		track.lines = []
 	elif kind == "text":
 		track.properties.text = "テキスト"
 	elif kind == Cuts.GPU_PARTICLE:
@@ -2540,8 +2521,6 @@ func _sync_split_button() -> void:
 	var reason := ""
 	if track.is_empty():
 		reason = "先に分割する帯を選んでください。"
-	elif track.kind == Cuts.Message.KIND:
-		reason = "メッセージ窓の台詞は行の一覧で分けて編集できます。"
 	elif time < float(track.start) + TRACK_MIN_LENGTH - 0.000001 or time > float(track.end) - TRACK_MIN_LENGTH + 0.000001:
 		reason = "再生位置を帯の中に置き、左右に0.01秒以上残してください。"
 	_action_state(_track_split, reason, "選んだ帯を再生位置で前後に分けます。")
@@ -3137,8 +3116,6 @@ func _rebuild() -> void:
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
 		_settings_open = not _settings_open
 		_rebuild())
-	if track.kind == Cuts.Message.KIND:
-		_message_settings(track)
 	if track.kind == "text":
 		_text_settings(track)
 	elif track.kind == "message_window":
@@ -3775,6 +3752,7 @@ func _text_settings(track: Dictionary) -> void:
 	_text("声（音声ファイル）", String(track.get("voice", "")), _edit_track_string.bind(track, "voice", "声")).name = &"TextVoice"
 	var align := _pick("揃え", Cuts.TEXT_ALIGNS, String(properties.get("align", "center")), _edit_text_align.bind(track))
 	align.name = &"TextAlign"
+	_button(_fields, "台詞をまとめて入力…", _text_paste_dialog.bind(track)).name = &"TextLinesPaste"
 	_color_input("名前の板の色（左揃えのとき）", String(properties.get("name_plate_color", "#00000000")), _edit_text_plate.bind(track)).name = &"TextNamePlate"
 	var faces: Dictionary = track.get("expressions", {})
 	for other: Dictionary in shot.get("tracks", []):
@@ -3837,309 +3815,106 @@ func _edit_window_value(value: String, track: Dictionary, field: String) -> void
 	_changed("窓の設定を変更")
 
 
-# 台詞を選ぶと、その行の声と表情も聞ける位置に再生ヘッドを合わせる。
-func _message_settings(track: Dictionary) -> void:
-	var rows := ItemList.new()
-	rows.name = &"MessageLineList"
-	rows.custom_minimum_size.y = 148
-	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_fields.add_child(rows)
-	var lines: Array = track.get("lines", [])
-	for line: Dictionary in lines:
-		rows.add_item("%.2f 秒   %s   %s%s%s" % [float(line.at), line.get("speaker", ""),
-			line.text.replace("\n", " ").left(42), "  ♪" if not String(line.get("voice", "")).is_empty() else "",
-			"  ◇窓" if not line.get("style", {}).is_empty() else ""])
-		rows.set_item_tooltip(rows.item_count - 1, line.text)
-	rows.item_selected.connect(func(index: int): seek(float(track.start) + float(lines[index].at)))
-	rows.item_activated.connect(func(index: int): _message_line_dialog(track, index))
-	var buttons := HBoxContainer.new()
-	_fields.add_child(buttons)
-	var add := _button(buttons, "台詞を足す…", _message_line_dialog.bind(track, -1))
-	add.name = &"MessageLineAdd"
-	var edit := _button(buttons, "編集…", _message_edit_selection.bind(track, rows))
-	edit.name = &"MessageLineEdit"
-	_button(buttons, "削除", _message_delete_selection.bind(track, rows))
-	var commands := HBoxContainer.new()
-	_fields.add_child(commands)
-	_button(commands, "まとめて入力…", _message_paste_dialog.bind(track)).name = &"MessageLinesPaste"
-	_button(commands, "窓の見た目…", _message_style_dialog.bind(track)).name = &"MessageStyle"
-	for button: Button in buttons.get_children():
-		button.disabled = track.get("locked", false)
-
-
-func _message_edit_selection(track: Dictionary, list: ItemList) -> void:
-	var indices := list.get_selected_items()
-	if not indices.is_empty():
-		_message_line_dialog(track, indices[0])
-
-
-func _message_delete_selection(track: Dictionary, list: ItemList) -> void:
-	var indices := list.get_selected_items()
-	if indices.is_empty():
-		return
-	var candidate := track.duplicate(true)
-	candidate.lines.remove_at(indices[0])
-	_apply_message(track, candidate, "台詞を削除")
-
-
-func _message_line_dialog(track: Dictionary, index: int) -> void:
+# 台詞のまとめ入力：1行ずつのテキストを選んだテキストと同じ段に時間順で並べる（#nowait は <p> なし）。
+func _text_paste_dialog(track: Dictionary) -> void:
 	if track.get("locked", false):
 		return
-	var lines: Array = track.get("lines", [])
-	var line: Dictionary = lines[index] if index >= 0 else {}
-	var style := Cuts.Message.settings(track)
-	var suggested := 0.0 if lines.is_empty() else ceili(Cuts.Message.next_time(lines.back(), style.reveal_speed) * 100.0) / 100.0
-	var dialog := _new_message_dialog("MessageLineDialog", "台詞を編集")
-	var form := VBoxContainer.new()
-	dialog.add_child(form)
-	var at := SpinBox.new()
-	at.custom_minimum_size.x = 156
-	at.min_value = 0.0
-	at.max_value = 599.99
-	at.step = 0.01
-	at.value = float(line.get("at", suggested))
-	at.name = &"MessageLineTime"
-	_message_field(form, "帯の開始から（秒）", at)
-	var speaker := _message_text(form, "話し手", line.get("speaker", ""), "MessageLineSpeaker")
-	var words := TextEdit.new()
-	words.name = &"MessageLineText"
-	words.text = line.get("text", "")
-	words.custom_minimum_size.y = 145
-	words.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-	_message_field(form, "本文", words)
-	var voice := _message_text(form, "声（WAV・OGG・MP3）", line.get("voice", ""), "MessageLineVoice")
-	_button(form, "声のファイルを選ぶ…", _choose_message_path.bind(voice, ["*.wav", "*.ogg", "*.mp3"]))
-	var actor := OptionButton.new()
-	actor.name = &"MessageLinePortrait"
-	actor.add_item("変更しない")
-	actor.set_item_metadata(0, "")
-	var expressions: Dictionary = line.get("expressions", {})
-	for portrait: Dictionary in shot.tracks:
-		if portrait.kind != "portrait":
-			continue
-		actor.add_item(track_title(portrait))
-		actor.set_item_metadata(actor.item_count - 1, portrait.id)
-		if expressions.has(portrait.id) and actor.selected == 0:
-			actor.select(actor.item_count - 1)
-	var initial_actor: String = actor.get_selected_metadata()
-	var expression := _message_text(form, "表情名", expressions.get(initial_actor, ""), "MessageLineExpression")
-	_message_field(form, "表情を切り替える立ち絵", actor)
-	actor.item_selected.connect(func(_item: int): expression.text = expressions.get(actor.get_selected_metadata(), ""))
-	var wait := CheckBox.new()
-	wait.name = &"MessageLineWait"
-	wait.text = "読み終わったらクリックを待つ"
-	wait.button_pressed = line.get("wait", "click") == "click"
-	form.add_child(wait)
-	# #1108：この台詞だけ窓の見た目を変える（空欄の項目は帯の見た目のまま）。
-	var own_style: Dictionary = line.get("style", {})
-	var own := CheckBox.new()
-	own.name = &"MessageLineOwnStyle"
-	own.text = "この台詞だけ窓の見た目を変える（◇）"
-	own.button_pressed = not own_style.is_empty()
-	form.add_child(own)
-	var own_box := VBoxContainer.new()
-	own_box.name = &"MessageLineStyleFields"
-	own_box.visible = own.button_pressed
-	form.add_child(own_box)
-	own.toggled.connect(func(on: bool): own_box.visible = on)
-	var own_labels := {"color": "背景色", "border_color": "枠の色", "text_color": "文字色", "name_color": "名前欄の色", "image": "窓の画像"}
-	var own_fields := {}
-	for key: String in own_labels:
-		var field := _message_text(own_box, own_labels[key] + "（空欄は帯のまま）", String(own_style.get(key, "")), "MessageLineStyle_" + key)
-		field.placeholder_text = str(style[key])
-		own_fields[key] = field
-	var own_name := OptionButton.new()
-	own_name.name = &"MessageLineStyle_show_name"
-	for choice: String in ["名前の表示は帯のまま", "名前を出す", "名前を隠す"]:
-		own_name.add_item(choice)
-	own_name.select(0 if not own_style.has("show_name") else (1 if own_style.show_name else 2))
-	_message_field(own_box, "話し手の名前", own_name)
-	var error := _message_error(form)
-	dialog.confirmed.connect(func():
-		var candidate := track.duplicate(true)
-		candidate.lines = candidate.get("lines", [])
-		if index >= 0:
-			candidate.lines.remove_at(index)
-		var overrides := expressions.duplicate()
-		overrides.erase(initial_actor)
-		var target: String = actor.get_selected_metadata()
-		if not target.is_empty() and not expression.text.strip_edges().is_empty():
-			overrides[target] = expression.text.strip_edges()
-		var row := {"id": line.get("id", "line-%d" % Time.get_ticks_usec()), "at": at.value, "speaker": speaker.text,
-			"text": words.text, "voice": voice.text.strip_edges(), "expressions": overrides,
-			"wait": "click" if wait.button_pressed else "none"}
-		if own.button_pressed:
-			var chosen := {}
-			for key: String in own_fields:
-				var value: String = own_fields[key].text.strip_edges()
-				if not value.is_empty():
-					chosen[key] = value
-			if own_name.selected > 0:
-				chosen.show_name = own_name.selected == 1
-			if not chosen.is_empty():
-				row.style = chosen
-		candidate.lines.append(row)
-		candidate.lines.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.at < b.at)
-		error.text = _apply_message(track, candidate, "台詞を編集")
-		if error.text.is_empty():
-			seek(float(track.start) + at.value)
-			dialog.queue_free())
-	dialog.popup_centered(Vector2i(650, 560))
-	words.grab_focus()
-
-
-# 原稿から台詞を順に追加する。現在の行を置き換える場合は明示して選ぶ。
-func _message_paste_dialog(track: Dictionary) -> void:
-	if track.get("locked", false):
-		return
-	var dialog := _new_message_dialog("MessagePasteDialog", "台詞をまとめて入力")
-	var form := VBoxContainer.new()
-	dialog.add_child(form)
-	var help := Label.new()
-	help.text = "@話し手:表情 を行頭に書き、その後は1行に1台詞です。末尾に #voice=ファイル、#nowait を指定できます。収まらない場合は演出を伸ばします。"
-	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	form.add_child(help)
-	var text := TextEdit.new()
-	text.name = &"MessagePasteText"
-	text.custom_minimum_size.y = 260
-	form.add_child(text)
-	var replace := CheckBox.new()
-	replace.name = &"MessagePasteReplace"
-	replace.text = "今の台詞を置き換える"
-	form.add_child(replace)
-	var error := _message_error(form)
-	dialog.confirmed.connect(func():
-		var candidate := track.duplicate(true)
-		candidate.lines = candidate.get("lines", [])
-		if replace.button_pressed:
-			candidate.lines.clear()
-		var speed: float = Cuts.Message.settings(candidate).reveal_speed
-		var first := 0.0 if candidate.lines.is_empty() else Cuts.Message.next_time(candidate.lines.back(), speed)
-		var names := {}
-		for actor: Dictionary in shot.tracks:
-			if actor.kind == "portrait":
-				var title := track_title(actor)
-				names[title] = "" if names.has(title) else actor.id
-		var rows := Cuts.Message.parse_lines(text.text, names, first, speed)
-		if not rows.problem.is_empty():
-			error.text = rows.problem
-			return
-		candidate.lines.append_array(rows.lines)
-		error.text = _apply_message(track, candidate, "台詞をまとめて入力")
-		if error.text.is_empty():
-			seek(float(track.start) + first)
-			dialog.queue_free())
-	dialog.popup_centered(Vector2i(660, 465))
-	text.grab_focus()
-
-
-# 固定の窓色と画像のどちらも、同じ帯の設定として保存する。
-func _message_style_dialog(track: Dictionary) -> void:
-	if track.get("locked", false):
-		return
-	var dialog := _new_message_dialog("MessageStyleDialog", "メッセージ窓の見た目")
-	var form := VBoxContainer.new()
-	dialog.add_child(form)
-	var current := Cuts.Message.settings(track)
-	var fields := {}
-	var labels := {"x": "左", "y": "上", "width": "幅", "height": "高さ", "padding": "余白", "radius": "角の丸み",
-		"reveal_speed": "文字送り（文字/秒）", "color": "背景色", "border_color": "枠の色", "text_color": "文字色",
-		"name_color": "名前欄の色", "image": "窓の画像（空欄は色で描く）", "slice": "画像の縁の幅"}
-	for key: String in labels:
-		fields[key] = _message_text(form, labels[key], str(current[key]), "MessageStyle_" + key)
-	_button(form, "窓の画像を選ぶ…", _choose_message_path.bind(fields.image, ["*.png"]))
-	var show_name := CheckBox.new()
-	show_name.text = "話し手の名前を表示"
-	show_name.button_pressed = current.show_name
-	form.add_child(show_name)
-	var error := _message_error(form)
-	dialog.confirmed.connect(func():
-		var candidate := track.duplicate(true)
-		candidate.properties = candidate.get("properties", {})
-		for key: String in fields:
-			var value: String = fields[key].text.strip_edges()
-			if current[key] is float or current[key] is int:
-				if not value.is_valid_float():
-					error.text = "「%s」は数値で入力してください。" % labels[key]
-					return
-				candidate.properties[key] = value.to_float()
-			else:
-				candidate.properties[key] = value
-		candidate.properties.show_name = show_name.button_pressed
-		error.text = _apply_message(track, candidate, "メッセージ窓の見た目を変更")
-		if error.text.is_empty():
-			dialog.queue_free())
-	dialog.popup_centered(Vector2i(635, 565))
-
-
-func _new_message_dialog(id: String, title: String) -> AcceptDialog:
 	var dialog := AcceptDialog.new()
-	dialog.name = id
-	dialog.title = title
+	dialog.name = &"TextPasteDialog"
+	dialog.title = "台詞をまとめて入力"
 	dialog.ok_button_text = "適用"
 	dialog.dialog_hide_on_ok = false
 	dialog.canceled.connect(dialog.queue_free)
 	add_child(dialog)
-	return dialog
-
-
-func _message_field(form: VBoxContainer, title: String, field: Control) -> void:
-	var row := HBoxContainer.new()
-	form.add_child(row)
-	var label := Label.new()
-	label.text = title
-	label.custom_minimum_size.x = 238
-	row.add_child(label)
-	row.add_child(field)
-	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-
-
-func _message_text(form: VBoxContainer, title: String, value: String, id: String) -> LineEdit:
-	var field := LineEdit.new()
-	field.name = id
-	field.text = value
-	_message_field(form, title, field)
-	return field
-
-
-func _message_error(form: VBoxContainer) -> Label:
+	var form := VBoxContainer.new()
+	dialog.add_child(form)
+	var help := Label.new()
+	help.text = "@話し手:表情 を行頭に書き、その後は1行に1台詞です。末尾に #voice=ファイル、#nowait（クリックを待たない）を指定できます。選んだテキストの後ろに時間順で並べます。収まらない場合は演出を伸ばします。"
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	form.add_child(help)
+	var text := TextEdit.new()
+	text.name = &"TextPasteText"
+	text.custom_minimum_size.y = 260
+	form.add_child(text)
+	var replace := CheckBox.new()
+	replace.name = &"TextPasteReplace"
+	replace.text = "選んでいるテキストを置き換える"
+	form.add_child(replace)
+	var window := CheckBox.new()
+	window.name = &"TextPasteWindow"
+	window.text = "窓が無ければ置く"
+	window.button_pressed = true
+	form.add_child(window)
 	var error := Label.new()
+	error.name = &"TextPasteError"
 	error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	error.add_theme_color_override("font_color", Color("#ffbdb1"))
 	form.add_child(error)
-	return error
+	dialog.confirmed.connect(_apply_text_paste.bind(track, dialog, text, replace, window, error))
+	dialog.popup_centered(Vector2i(660, 495))
+	text.grab_focus()
 
 
-func _choose_message_path(field: LineEdit, extensions: Array) -> void:
-	var chooser := FileDialog.new()
-	chooser.access = FileDialog.ACCESS_FILESYSTEM
-	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	chooser.filters = PackedStringArray(extensions)
-	chooser.file_selected.connect(func(path: String): field.text = path)
-	chooser.file_selected.connect(chooser.queue_free)
-	chooser.canceled.connect(chooser.queue_free)
-	field.get_window().add_child(chooser)
-	chooser.popup_centered_ratio(0.75)
-
-
-# 行の時刻・素材・表情・クリック待ちを一つの履歴に入れる。
-func _apply_message(track: Dictionary, candidate: Dictionary, description: String) -> String:
-	var duration := float(candidate.end)
-	var speed: float = Cuts.Message.settings(candidate).reveal_speed
-	for row: Dictionary in candidate.get("lines", []):
-		duration = maxf(duration, float(candidate.start) + Cuts.Message.next_time(row, speed))
-	if duration > 600.0:
-		return "演出は600秒までです。"
-	candidate.end = duration
-	var problem := Cuts.Message.problem(candidate)
-	if not problem.is_empty():
-		return problem
+func _apply_text_paste(track: Dictionary, dialog: AcceptDialog, text: TextEdit, replace: CheckBox, window: CheckBox, error: Label) -> void:
+	var names := {}
+	for actor: Dictionary in shot.tracks:
+		if actor.kind == "portrait":
+			var title := track_title(actor)
+			names[title] = "" if names.has(title) else actor.id
+	var parsed := Cuts.Message.parse_script(text.text, names)
+	if not parsed.problem.is_empty():
+		error.text = parsed.problem
+		return
+	Layers.normalize(shot)
+	var layer := Layers.of(shot, track)
+	var first := float(track.start) if replace.button_pressed else float(track.end)
+	var speed: float = Cuts.Message.LINE_DEFAULTS.reveal_speed
+	var placed: Array[Dictionary] = []
+	var at := first
+	for row: Dictionary in parsed.rows:
+		var body := Cuts.Message.script_body(row.text, row.wait)
+		var finish := at + Cuts.Message.read_length(body, speed)
+		var item := {"id": "", "kind": "text", "layer": layer, "start": at, "end": finish, "source": "",
+			"properties": Cuts.Message.LINE_DEFAULTS.merged({"text": body}), "keys": {}}
+		if not String(row.speaker).is_empty():
+			item.speaker = row.speaker
+		if not String(row.voice).is_empty():
+			item.voice = row.voice
+		if not row.expressions.is_empty():
+			item.expressions = row.expressions
+		placed.append(item)
+		at = finish
+	if at > 600.0:
+		error.text = "演出は600秒までです。"
+		return
+	var skip := [String(track.id)] if replace.button_pressed else []
+	if Layers.overlaps(shot, layer, first, at, skip):
+		error.text = "同じ段の後ろに別の物があります。置き場所を空けるか、ほかの段のテキストを選んでください。"
+		return
 	var before := _edit_view()
-	track.merge(candidate, true)
-	shot.duration = maxf(float(shot.duration), duration)
+	var needs_window: bool = window.button_pressed and not shot.tracks.any(func(other: Dictionary) -> bool:
+		return other.kind == "message_window" and float(other.start) < at - 0.000001 and first < float(other.end) - 0.000001)
+	if needs_window and not Layers.can_shift_down(shot, layer):
+		needs_window = false
+	if replace.button_pressed:
+		shot.tracks.erase(track)
+	if needs_window:
+		Layers.shift_from(shot, layer, 1)
+		var box := {"id": _id("message_window"), "kind": "message_window", "layer": layer, "start": first, "end": at,
+			"source": "", "properties": Cuts.Message.WINDOW_DEFAULTS.duplicate(), "keys": {}}
+		shot.tracks.append(box)
+	for item: Dictionary in placed:
+		item.id = _id("text")
+		if needs_window:
+			item.layer = layer + 1
+		shot.tracks.append(item)
+	Layers.sort(shot)
+	shot.duration = maxf(float(shot.duration), at)
 	_rebuild()
-	_changed(description, before, true)
-	return ""
+	select_track(shot.tracks.find(placed[0]))
+	_changed("台詞をまとめて入力", before, true)
+	seek(first)
+	dialog.queue_free()
 
 
 # 立ち絵の表情項目を並べ、対応する動きと位置の編集へ移る。
@@ -4718,11 +4493,6 @@ func _track_timing_limits(track: Dictionary) -> Dictionary:
 	var earliest := 0.0
 	var latest := float(shot.duration)
 	var required := TRACK_MIN_LENGTH
-	if track.kind == Cuts.Message.KIND:
-		var speed: float = Cuts.Message.settings(track).reveal_speed
-		for line: Dictionary in track.get("lines", []):
-			var read := Cuts.Message.reveal(line.text, speed)
-			required = maxf(required, float(line.at) + maxf(TRACK_MIN_LENGTH, float(read.duration)))
 	var group: String = track.get("split_group", "")
 	if not group.is_empty():
 		required = minf(required, float(track.end) - float(track.start))
@@ -6559,11 +6329,6 @@ func _sync_object_guide(track: Dictionary) -> void:
 		return
 	var view: Transform2D = _canvas._stage_view()
 	var items := ObjectGeometry.items(_canvas, shot)
-	var message_ids := {}
-	for band: Dictionary in shot.tracks:
-		if band.kind == Cuts.Message.KIND:
-			message_ids[band.id] = true
-	items = items.filter(func(item: Dictionary) -> bool: return not message_ids.has(item.id))
 	var ids := PackedStringArray()
 	var primary := String(track.get("id", ""))
 	if items.any(func(item: Dictionary) -> bool: return item.id == primary):
