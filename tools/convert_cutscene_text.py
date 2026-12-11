@@ -70,7 +70,7 @@ def convert_caption(track):
     keys = track.get("keys", {})
     if isinstance(keys, dict):
         for name in KEYED_BLOCKERS:
-            if keys.get(name):
+            if name in keys:
                 raise ConversionError("キー「%s」が付いています。" % name)
     result = {}
     properties = track.get("properties", {})
