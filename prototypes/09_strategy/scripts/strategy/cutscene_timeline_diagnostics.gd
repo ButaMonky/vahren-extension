@@ -5,6 +5,12 @@ extends RefCounted
 const Cuts := preload("cutscene_sample.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
+# 音の帯の音源の状態（#1227）。読める／見つからない／ファイルはあるが読めない、の3つ。
+const AUDIO_READABLE := ""
+const AUDIO_MISSING := "missing"
+const AUDIO_UNREADABLE := "unreadable"
+# 中身を確かめられる音声の形式。ほかの拡張子は再生側の扱いが決まっていないので判定しない。
+const AUDIO_EXTENSIONS := ["wav", "ogg", "mp3"]
 
 
 # 同じ作品検査の間は、別の場面で使い回した音も一度だけ開く。
@@ -28,6 +34,11 @@ static func _inspect_range(shot: Dictionary, from: float, until: float, lengths:
 			"camera":
 				cameras.append(i)
 			"audio":
+				# 見つからない・読めない音源は配布でも止めるので「誤り」にする（#1227）。
+				var unusable := audio_source_message(track, lengths)
+				if not unusable.is_empty():
+					warnings.append({"track": i, "time": start, "message": unusable, "severity": "error"})
+					continue
 				var at := _missing_audio_time(track, start, end, lengths)
 				if at >= 0.0:
 					warnings.append({"track": i, "time": at,
@@ -43,8 +54,12 @@ static func _inspect_range(shot: Dictionary, from: float, until: float, lengths:
 					var child_start := Cuts._media_time(track, start)
 					var child_end := minf(track.shot.duration, child_start + (end - start))
 					for warning in _inspect_range(track.shot, child_start, child_end, lengths):
-						warnings.append({"track": i, "time": start + (float(warning.time) - child_start),
-							"message": "「%s」内の%s" % [_title(track), warning.message]})
+						var nested := {"track": i, "time": start + (float(warning.time) - child_start),
+							"message": "「%s」内の%s" % [_title(track), warning.message]}
+						# 埋め込んだ場面の中の「誤り」は、親の一覧でも「誤り」のまま見せる。
+						if warning.has("severity"):
+							nested.severity = warning.severity
+						warnings.append(nested)
 	for i in cameras.size():
 		var index := cameras[i]
 		var camera: Dictionary = shot.tracks[index]
@@ -80,15 +95,81 @@ static func _rig_for_check(source: String, shared: Dictionary) -> Dictionary:
 	return shared[key]
 
 
+# 音の帯の音源が見つからない・読めないとき、作者向けの説明を返す。問題がなければ空（#1227）。
+# 音源が空欄の帯は「意図した無音」なので調べない。
+static func audio_source_message(track: Dictionary, lengths: Dictionary) -> String:
+	var source: Variant = track.get("source", "")
+	if not source is String or not checkable_audio_source(source):
+		return ""
+	var state := audio_source_state(Rig.image_path(Canvas.SOURCE_BASE, source), lengths)
+	if state == AUDIO_READABLE:
+		return ""
+	return "音「%s」の%s" % [_title(track), audio_problem_text(source, state)]
+
+
+# 中身を確かめられる形式の音源だけを調べる（空欄・未知の拡張子は対象外）。
+static func checkable_audio_source(source: String) -> bool:
+	return not source.strip_edges().is_empty() and source.get_extension().to_lower() in AUDIO_EXTENSIONS
+
+
+# 遊ぶ画面と同じ読み方で、音源が「読める／見つからない／あるが読めない」のどれかを返す。
+# 同じ検査の間は、同じファイルを一度だけ開く。
+static func audio_source_state(path: String, lengths: Dictionary) -> String:
+	var key := ["audio_state", path]
+	if not lengths.has(key):
+		lengths[key] = _read_audio_state(path, lengths)
+	return lengths[key]
+
+
+# 取り込み済みの本体素材と、作者が選んだ外部ファイルを同じ基準で調べる。
+static func _read_audio_state(path: String, lengths: Dictionary) -> String:
+	var on_disk := FileAccess.file_exists(path)
+	var imported := ResourceLoader.exists(path, "AudioStream")
+	if not on_disk and not imported:
+		return AUDIO_MISSING
+	# 外部のWAVは、先頭がRIFF/WAVEでなければ読み込みを試さずに「読めない」とする。
+	if on_disk and not imported and path.get_extension().to_lower() == "wav" and not _riff_wave(path):
+		return AUDIO_UNREADABLE
+	var stream := Canvas.load_audio(path)
+	if stream == null:
+		return AUDIO_UNREADABLE
+	lengths[path] = stream.get_length()
+	return AUDIO_READABLE
+
+
+# WAVファイルの先頭12バイトが「RIFF....WAVE」になっているかを見る。
+static func _riff_wave(path: String) -> bool:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return false
+	var head := file.get_buffer(12)
+	file.close()
+	return head.size() == 12 and head.slice(0, 4).get_string_from_ascii() == "RIFF" \
+		and head.slice(8, 12).get_string_from_ascii() == "WAVE"
+
+
+# 見つからない／読めない音源の説明と直し方。作品の検査と配布の書き出しで同じ文を使う。
+static func audio_problem_text(source: String, state: String) -> String:
+	var shown := "「%s」" % source.get_file()
+	if source.get_file() != source:
+		shown += "（%s）" % source
+	var kind := source.get_extension().to_upper()
+	var fix := "同じ場所に正しい%sファイルを置き直すか、帯の音声を選び直してください。" % kind
+	if state == AUDIO_MISSING:
+		return "音声ファイル%sが見つかりません。%s" % [shown, fix]
+	return "音声ファイル%sはありますが、音声として読めません（中身が壊れているか、%sではない形式です）。%s" % [shown, kind, fix]
+
+
 # 分割前の素材時計を含め、音源が尽きた後も音量がある帯を見つける。
 static func _missing_audio_time(track: Dictionary, start: float, end: float, lengths: Dictionary) -> float:
 	var source: String = track.get("source", "")
-	if source.get_extension().to_lower() not in ["wav", "ogg", "mp3"]:
+	if source.get_extension().to_lower() not in AUDIO_EXTENSIONS:
 		return -1.0
 	var path := Rig.image_path(Canvas.SOURCE_BASE, source)
 	if not lengths.has(path):
 		var stream := Canvas.load_audio(path)
 		lengths[path] = stream.get_length() if stream != null else 0.0
+	# 読めない音源は audio_source_message が別に知らせる。ここでは長さ0として扱う。
 	var length: float = lengths[path]
 	if length <= 0.0:
 		return -1.0

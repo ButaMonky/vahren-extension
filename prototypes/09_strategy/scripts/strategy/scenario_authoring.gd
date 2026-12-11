@@ -5,6 +5,7 @@ const Flow := preload("scenario_event.gd")
 const StrategyCore := preload("core.gd")
 const Composition := preload("cutscene_composition.gd")
 const Equipment := preload("scenario_equipment.gd")
+const Growth := preload("res://scripts/growth.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
 const SkillHitLua := preload("res://scripts/skill_hit_lua.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
@@ -377,6 +378,12 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 		var bonus_error := Equipment.bonuses_problem(person.get("battle_bonuses", {}))
 		if not bonus_error.is_empty():
 			return "人材「%s」：%s" % [person.get("name", person.get("id", "")), bonus_error]
+		# 兵1人ずつのレベル（troop_ranks）。長さの違いは読むときにそろえるので誤りにしない。
+		var troop_def: Variant = unit_defs.get(person.get("troop", ""), {}) if person.get("troop", "") is String else {}
+		var ranks_error := Growth.ranks_problem(person.get("troop_ranks"),
+			Growth.level_cap(troop_def if troop_def is Dictionary else {}, Growth.rules_with(value.get("growth", {}), Growth.default_rules())))
+		if not ranks_error.is_empty():
+			return "人材「%s」：%s" % [person.get("name", person.get("id", "")), ranks_error]
 		for field: String in StrategyCore.PERSON_ECONOMY_LABELS:
 			if not StrategyCore.valid_person_money(person.get(field, 0)):
 				return "人材「%s」の初期%sは0〜10億の整数にしてください。" % [

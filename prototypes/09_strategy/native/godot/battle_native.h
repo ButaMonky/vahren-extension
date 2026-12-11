@@ -85,6 +85,8 @@ public:
 			const PackedInt32Array &troops, int form, bool hold);
 	int add_squad(int team, int leader_type, Vector2 pos, Vector2 facing);
 	bool transform_unit(int unit, int type);
+	// 個別の能力の加算（レベルの成長）を置き換える。成功したら true
+	bool set_unit_growth(int unit, double hp, double atk, double def, double speed);
 	int add_fixed_structure(int team, int type, Vector2 pos, bool auto_target);
 	bool retire_fixed_structures(const PackedInt32Array &unit_ids);
 	void add_troops(int squad, const PackedInt32Array &types);

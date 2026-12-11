@@ -7,6 +7,7 @@ extends RefCounted
 const Equipment := preload("scenario_equipment.gd")
 const ScenarioAssets := preload("scenario_assets.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
+const Growth := preload("res://scripts/growth.gd")
 const HIDDEN_FORTRESS := "hidden_until_revealed"
 const FORTRESS_APPROACH := "revealed_from"
 const CHAPTER_HIDDEN := "chapter_hidden"
@@ -112,6 +113,7 @@ func new_game(p_seed: int, person_id := "") -> void:
 		np["exp"] = 0
 		persons[np["id"]] = np
 		person_order.append(np["id"])
+		sync_troop_ranks(np)
 	if not persons.has(player_person_id):
 		player_person_id = ""
 	_opened_roads.clear()
@@ -1338,6 +1340,9 @@ static func base_appearance(base: Dictionary) -> String:
 
 
 func to_dict() -> Dictionary:
+	# 兵1人ずつのレベルは、いつも兵の人数と同じ長さで保存する。
+	for id: String in person_order:
+		sync_troop_ranks(persons[id])
 	var result := {
 		"format": "vahren-strategy-save", "version": 1, "scenario_name": scenario.get("name", ""),
 		"seed": seed_value, "rng_state": str(rng.state), "year": year, "month": month, "round": round_no,
@@ -1501,6 +1506,9 @@ func from_dict(d: Dictionary) -> String:
 	for person: Dictionary in d.persons:
 		if not valid_person_level(person.get("level", 1)):
 			return "保存した人材「%s」のレベルを確認してください。" % person.id
+		var ranks_error := Growth.ranks_problem(person.get("troop_ranks"), troop_level_max(person))
+		if not ranks_error.is_empty():
+			return "保存した人材「%s」：%s" % [person.id, ranks_error]
 		var bonus_error := Equipment.bonuses_problem(person.get("battle_bonuses", {}))
 		if not bonus_error.is_empty():
 			return "保存した人材「%s」：%s" % [person.id, bonus_error]
@@ -1584,8 +1592,12 @@ func from_dict(d: Dictionary) -> String:
 		if p.has("mercenary_contract"): p.mercenary_contract.expires_round = int(p.mercenary_contract.expires_round)
 		if p.has("money"): p.money = int(p.money)
 		p.level = int(p.get("level", 1))
-		for k in ["troops", "exp", "cost"]:
+		for k in ["troops", "cost"]:
 			p[k] = int(p.get(k, 0))
+		# 経験値は小数で貯まることがあるので、整数のときだけ整数に戻す。
+		p.exp = Growth.clean_exp(p.get("exp", 0))
+		# 古い保存（troop_ranks が無い・長さが違う）は兵の人数にそろえて読む。
+		sync_troop_ranks(p)
 	for f in factions:
 		f["money"] = int(f.get("money", 0))
 	for id in base_order:
@@ -1997,8 +2009,9 @@ func hire_troops(pid: String, type: String) -> String:
 	if can <= 0:
 		return "お金が足りません"
 	f["money"] = int(f["money"]) - can * per
+	var new_type: bool = type != p["troop"]
 	p["troop"] = type
-	p["troops"] = current + can
+	set_troop_count(p, current + can, new_type)
 	add_log("%s が %s を %d 人雇った（%d 金）" % [p["name"], troop_name(type), can, can * per])
 	return ""
 
@@ -2101,10 +2114,11 @@ func run_domestic(cid: String, pid: String, bid: String, fid: String) -> String:
 			"remove_skill":
 				p["skills"].erase(e["skill"])
 			"set_troops":
+				var changed_type: bool = String(e["type"]) != p["troop"]
 				p["troop"] = String(e["type"])
-				p["troops"] = max_troops(p) if String(e["count"]) == "max" else int(e["count"])
+				set_troop_count(p, max_troops(p) if String(e["count"]) == "max" else int(e["count"]), changed_type)
 			"add_troops":
-				p["troops"] = clampi(int(p["troops"]) + int(e["value"]), 0, max_troops(p))
+				set_troop_count(p, clampi(int(p["troops"]) + int(e["value"]), 0, max_troops(p)))
 			"add_level":
 				p["level"] = int(p["level"]) + int(e["value"])
 			"add_base":
@@ -2320,7 +2334,8 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 	for id in a["attackers"] + a["defenders"]:
 		var p: Dictionary = persons[id]
 		if surv.has(id):
-			p["troops"] = int(surv[id]["troops"])
+			# 簡易戦闘・実戦とも、減った兵は後ろ（新しい兵）から消す。
+			set_troop_count(p, int(surv[id]["troops"]))
 			# 実戦で戻った兵数は、本人の生存や占領・経験値の扱いと別に残す。
 			if surv[id].get("withdrawn", false) or not bool(surv[id]["leader"]):
 				p["fled"] = true
@@ -2345,7 +2360,7 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 		if old != "" and bool(faction(old).get("neutral", false)):
 			for p in persons_in(to, old):
 				p["base"] = ""
-				p["troops"] = 0
+				set_troop_count(p, 0)
 		add_log("%s が %s を攻め落とした" % [faction_name(a["attacker"]), tname])
 		_check_fall(old)
 	else:
@@ -2379,11 +2394,71 @@ func _return_reinforcement(person: Dictionary, origin: String) -> void:
 
 
 func _gain_exp(p: Dictionary) -> void:
+	if growth_enabled():
+		_gain_growth_exp(p)
+		return
+	# 作品に growth が無いときは従来どおり（勝利で exp_per_win、exp_per_level たまると Lv+1）。
 	p["exp"] = int(p["exp"]) + int(rules.get("exp_per_win", 1))
 	if int(p["exp"]) >= int(rules.get("exp_per_level", 3)):
 		p["exp"] = 0
 		p["level"] = int(p["level"]) + 1
 		add_log("%s のレベルが %d になった" % [p["name"], p["level"]])
+
+
+# 成長の新方式（作品に growth があるとき）：勝った部隊の隊長と生き残った兵に exp_win を足す。
+#   必要量は growth.gd の式（round(exp × exp_mul^(L−1))）。届いたら何段でも上がり、上限で止まる。
+#   段階1では戦闘中の経験値はまだ無いので、勝利の分だけを戦略で足す（実戦の分は段階2で戦闘側へ移す）。
+func _gain_growth_exp(p: Dictionary) -> void:
+	var g := growth_rules()
+	var amount := float(g.exp_win)
+	var leader_def: Dictionary = unit_defs.get(String(p.get("leader", "")), {})
+	var lead := Growth.add_exp(int(p["level"]), float(p.get("exp", 0)), amount, leader_def, g)
+	p["exp"] = lead.exp
+	if int(lead.level) > int(p["level"]):
+		p["level"] = int(lead.level)
+		add_log("%s のレベルが %d になった" % [p["name"], p["level"]])
+	sync_troop_ranks(p)
+	var troop_def := _troop_def(p)
+	for row: Array in p["troop_ranks"]:
+		var next := Growth.add_exp(int(row[0]), float(row[1]), amount, troop_def, g)
+		row[0] = int(next.level)
+		row[1] = next.exp
+
+
+# 作品が成長の新方式（growth）を使うか。作品（シナリオ）に "growth" の表があるときだけ新方式。
+func growth_enabled() -> bool:
+	return scenario.get("growth") is Dictionary
+
+
+# 成長の決まり：既定値 ← rules.json の growth ← 作品の growth の順に重ねる。
+func growth_rules() -> Dictionary:
+	var shared := Growth.rules_with(rules.get("growth", {}))
+	return Growth.rules_with(scenario.get("growth", {}), shared)
+
+
+# 人材が連れている兵種の定義（無ければ空）。
+func _troop_def(p: Dictionary) -> Dictionary:
+	return unit_defs.get(String(p.get("troop", "")), {})
+
+
+# 人材の兵が持てるレベルの上限。
+func troop_level_max(p: Dictionary) -> int:
+	return Growth.level_cap(_troop_def(p), growth_rules())
+
+
+# troop_ranks を兵の人数（troops）と同じ長さにそろえる。足りない分は [1, 0]、余る分は後ろから切る。
+func sync_troop_ranks(p: Dictionary) -> void:
+	p["troop_ranks"] = Growth.normalize_ranks(p.get("troop_ranks"), int(p.get("troops", 0)), troop_level_max(p))
+
+
+# 兵の人数を変え、troop_ranks も合わせる。増えた分は後ろに [new_troop_level, 0]、減る分は後ろから消す。
+# new_type が true（兵種が変わった）なら、今までの兵のレベルは捨てて全員を新しく雇った扱いにする。
+func set_troop_count(p: Dictionary, count: int, new_type := false) -> void:
+	var cap := troop_level_max(p)
+	var ranks: Array = [] if new_type else Growth.normalize_ranks(p.get("troop_ranks"), int(p.get("troops", 0)), cap)
+	var fill := clampi(int(growth_rules().new_troop_level), 1, cap)
+	p["troops"] = maxi(0, count)
+	p["troop_ranks"] = Growth.resize_ranks(ranks, int(p["troops"]), fill)
 
 
 # 戦果に残った本人の兵種と戦闘技を更新する。

@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 27;
+constexpr uint32_t VERSION = 28;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -190,6 +190,8 @@ struct BattleCheckpoint {
 		if (io.version >= 11) io(v.chain_occurrences);
 		if (io.version >= 15) io(v.summon_profile, v.summon_source_profile, v.cast_cursors);
 		if (io.version >= 16) io(v.defeat_anchor);
+		// 版28：個別の能力の加算（古い途中保存は 0 のまま読む）。
+		if (io.version >= 28) io(v.add_hp, v.add_atk, v.add_def, v.add_speed);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -482,6 +484,7 @@ struct BattleCheckpoint {
 					|| u.chain_occurrences.size() > b.types[u.type].chain_profiles.size()
 					|| !index(u.mt, b.extra.size() + 2) || !index(u.team, 3)
 					|| (u.alive && !b.in_map(u.pos)) || u.max_hp <= 0 || u.radius < 0
+					|| !std::isfinite(u.add_hp) || !std::isfinite(u.add_atk) || !std::isfinite(u.add_def) || !std::isfinite(u.add_speed)
 					|| (u.defeat_anchor && (!b.defeated_skills_enabled || u.alive || u.fixed || !b.in_map(u.pos)))
 					|| !optional_index(u.target, nu) || !optional_index(u.volley.target, nu)
 					|| !optional_index(u.strike.target, nu) || !optional_index(u.summon_source, nu)) return false;
@@ -722,6 +725,12 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 			return type.projectile_volley.windup_move_percent >= 0 || type.projectile_volley.recovery_move_percent >= 0;
 		})) {
 		writer.version = 27;
+	}
+	// 個別の能力の加算を使う戦闘だけ版28で保存する（使わない戦闘は従来の版のまま）。
+	if (std::any_of(units.begin(), units.end(), [](const Unit &u) {
+			return u.add_hp != 0.0f || u.add_atk != 0.0f || u.add_def != 0.0f || u.add_speed != 0.0f;
+		})) {
+		writer.version = 28;
 	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);

@@ -46,6 +46,8 @@ var _stops := PackedFloat64Array()
 var _stop_state := Clock.State.new()
 var _choice: ChoicePlay.Session  # 選択画面の帯で止まっている間だけある
 var _choice_tracks := {}
+# #1347：保存から再開した直後の最初の選択画面だけ、保存済みの決定を戻してよい（再開の印）。
+var _resume_choice := false
 var _scene_shot := {}
 var _continue: Button
 var _shot_active := false
@@ -401,13 +403,49 @@ func _sync_choice() -> void:
 		return
 	if _choice == null or _choice.band != marker.choice:
 		_choice = ChoicePlay.open(_choice_tracks[marker.choice])
+		_restore_or_clear_choice(_choice_tracks[marker.choice])
 	_canvas.set_choice_state({"track": _choice.band, "cursor": _choice.cursor, "selected": _choice.selected})
 
 
-# 選べるのは止まっている間だけ。決めたあとの入力は受けない。
+# #1347：選択画面を開いたときの結果の扱い。
+# 保存から再開した直後で、保存に「この選択画面の結果」が残っていれば決定済みとして戻す
+# （決めた後、目印へ移る前に保存した場合）。結果と履歴は記録し直さず、選んだ見た目の待ちから続ける。
+# それ以外（初めて着いた・目印で戻って同じ選択画面にまた着いた）は、前の決定を保存の中の
+# 「待っている選択画面の結果」に残さない。こうしておくと、再開時に結果があれば決定済みと見分けられる。
+# 物語の条件が読む context.choice_results は消さない（前の決定は選び直すまで有効）。
+func _restore_or_clear_choice(track: Dictionary) -> void:
+	var key := ChoicePlay.result_name(track)
+	var saved: Variant = _stop_state.choices.get(key)
+	var results: Variant = flow.context.get("choice_results")
+	if _resume_choice and saved is String and results is Dictionary and results.get(key) == saved:
+		var items: Array = track.get("items", [])
+		for index in items.size():
+			if items[index] is Dictionary and String(items[index].get("value", "")) == saved:
+				_choice.cursor = index
+				_choice.selected = index
+				_choice.timer = 0.0
+				_choice.wait = ChoicePlay.selected_seconds(track, index)
+				return
+	_stop_state.choices.erase(key)
+
+
+# 決定に使う入力（Enter・矢印・左クリック）か。決めた後もこれだけは選択画面で止め、ほかは通す。
+static func is_choice_control(event: InputEvent) -> bool:
+	if event is InputEventMouseButton:
+		return event.button_index == MOUSE_BUTTON_LEFT
+	if not (event is InputEventKey or event is InputEventAction):
+		return false
+	for action in ["ui_accept", "ui_up", "ui_down", "ui_left", "ui_right"]:
+		if event.is_action(action):
+			return true
+	return false
+
+
+# 選べるのは止まっている間だけ。決めたあとは、決定に使う入力だけ受けて何もしない。
+# #1347：それ以外のキー（F5 の保存など）は吸わずに戦略画面へ通す。
 func _choice_input(event: InputEvent) -> bool:
 	if _choice.is_decided():
-		return event is InputEventKey or event is InputEventAction or event is InputEventMouseButton
+		return is_choice_control(event)
 	var track: Dictionary = _choice_tracks[_choice.band]
 	if (event is InputEventKey or event is InputEventAction) and event.pressed and not event.is_echo():
 		if event.is_action_pressed("ui_accept"):
@@ -456,6 +494,8 @@ func _choose_item(index: int) -> void:
 	_lines_read.append({"track": _choice.band, "id": String(item.id), "speaker": "選択",
 		"text": "選んだ：%s" % String(item.get("label", "")), "voice": ""})
 	_sync_choice()
+	# #1347：決めた直後に保存しても決定が入るよう、すぐ今の状態を知らせる。
+	_emit_state()
 
 
 func _tick_choice(delta: float) -> void:
@@ -612,6 +652,8 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 				_stop_state = Clock.State.new()
 			_shot_active = true
 			set_process(true)
+			# #1347：保存から戻した直後の1回だけ、選択画面の決定を保存から戻してよい。
+			_resume_choice = not resume_clock.is_empty()
 			if not _stops.is_empty():
 				_continue = _button("▼", _continue_shot)
 				_continue.tooltip_text = TEXT_CLICK_WAIT
@@ -626,6 +668,7 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 				else:
 					_clock = 0.0
 					_emit_state()
+			_resume_choice = false
 		"dialogue":
 			_show_dialogue(node, dialogue_index)
 		"choice":
