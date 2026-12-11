@@ -1,6 +1,7 @@
 ﻿# エディターの合格試験を一時コピーで実行する。個別実行は -Tests editor_zoom_out。
+# -ShardIndex 0..N-1 -ShardCount N で試験を N 分割した 1 組だけ回す（CI 用）。-ExtraArgs は Godot に足す引数（例 '--audio-driver Dummy'）。
 # ログと結果表は表示した一時フォルダーに残す。音源を使う手動測定は対象外。
-param([string[]]$Tests, [string]$Godot, [string]$LogDir)
+param([string[]]$Tests, [string]$Godot, [string]$LogDir, [string]$ExtraArgs = '', [int]$ShardIndex = 0, [int]$ShardCount = 1)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if (!$Godot) {
@@ -47,6 +48,7 @@ $available = @(Get-ChildItem -LiteralPath "$project/tests" -Filter '*.gd' | Wher
     ($_.BaseName -match '^(editor_|check_)' -or $_.BaseName -in @('paint_core','layer_core','curve_core','noise_core','map_v2','edge_slopes','erosion_core','cover_core','terrain_id_name','lua_trusted')) -and $_.BaseName -notin @('check_audio','check_fx_gap')
 } | ForEach-Object BaseName)
 if (!$Tests) { $Tests = @($golden.Keys) + @($available | Where-Object { !$golden.Contains($_) } | Sort-Object) }
+if ($ShardCount -gt 1) { $all = @($Tests); $Tests = @(for ($i = 0; $i -lt $all.Count; $i++) { if ($i % $ShardCount -eq $ShardIndex) { $all[$i] } }) }
 foreach ($name in $Tests) { if ($name -notin $available) { throw "指定した試験がありません $name" } }
 function Invoke-Godot([string]$Name,[string]$Arguments) {
     $profile = Join-Path $LogDir "profiles/$Name"
@@ -54,7 +56,7 @@ function Invoke-Godot([string]$Name,[string]$Arguments) {
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName=$Godot
     $start.WorkingDirectory=$project
-    $start.Arguments=$Arguments
+    $start.Arguments="$ExtraArgs $Arguments".Trim()
     $start.UseShellExecute=$false
     $start.CreateNoWindow=$true
     $start.RedirectStandardOutput=$true

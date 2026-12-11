@@ -1,0 +1,26 @@
+name: Setup Godot 4.7.2
+description: 公式配布の Godot 4.7.2 を SHA-256 を確かめて入れ、GODOT_EXE に場所を入れる（Linux は xvfb なども入れる）
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        $base = 'https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable'
+        $linux = $IsLinux
+        $file = if ($linux) { 'Godot_v4.7.2-stable_linux.x86_64.zip' } else { 'Godot_v4.7.2-stable_win64.exe.zip' }
+        $digest = if ($linux) { 'cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4' } else { '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953' }
+        $dir = Join-Path $env:RUNNER_TEMP 'godot'
+        Invoke-WebRequest -Uri "$base/$file" -OutFile "$dir.zip"
+        if ((Get-FileHash -LiteralPath "$dir.zip" -Algorithm SHA256).Hash -ne $digest) { throw 'Godot の照合値が違います。' }
+        Expand-Archive -LiteralPath "$dir.zip" -DestinationPath $dir
+        if ($linux) {
+          $exe = Join-Path $dir 'Godot_v4.7.2-stable_linux.x86_64'
+          chmod +x $exe
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1 libxcursor1 libxi6 libxinerama1 libxrandr2 libasound2t64
+        } else {
+          $exe = Join-Path $dir 'Godot_v4.7.2-stable_win64_console.exe'
+        }
+        "GODOT_EXE=$exe" >> $env:GITHUB_ENV

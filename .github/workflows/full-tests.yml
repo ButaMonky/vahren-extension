@@ -1,0 +1,64 @@
+name: Full test suite
+
+# 全試験（約1000本）。1回あたり数時間分かかるので、8 分割して並列に回す。
+# 回るとき：毎週月曜（Linux のみ）／手動（Windows も選べる）／このファイルを変えた PR。
+on:
+  schedule:
+    - cron: '0 18 * * 0'   # 日曜 18:00 UTC = 月曜 03:00 日本時間
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: Windows も回す（Linux の2倍の利用枠を使う）
+        type: boolean
+        default: false
+  pull_request:
+    branches: [prototypes-02-09]
+    paths:
+      - '.github/workflows/full-tests.yml'
+      - 'tools/run_tests.ps1'
+      - 'tools/ci_compare_failures.ps1'
+      - '.github/known-test-failures.txt'
+
+concurrency:
+  group: full-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  full:
+    name: ${{ matrix.os }} shard ${{ matrix.shard }}/8
+    runs-on: ${{ matrix.os == 'windows' && 'windows-2022' || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.windows && '["linux","windows"]' || '["linux"]') }}
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-godot
+      - name: Run this shard
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'vahren-tests'
+          "LOG_DIR=$log" >> $env:GITHUB_ENV
+          $args1 = @('-NoProfile','-File','tools/run_tests.ps1','-Godot',$env:GODOT_EXE,'-LogDir',$log,'-ExtraArgs','--audio-driver Dummy','-ShardIndex','${{ matrix.shard }}','-ShardCount','8')
+          if ($IsLinux) { xvfb-run -a -s '-screen 0 1920x1080x24' pwsh @args1 } else { pwsh @args1 }
+      - name: Compare with known failures
+        shell: pwsh
+        run: |
+          ./tools/ci_compare_failures.ps1 -Csv "$env:LOG_DIR/results.csv" -Known .github/known-test-failures.txt
+          exit $LASTEXITCODE
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-logs-${{ matrix.os }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/vahren-tests/*
+          if-no-files-found: ignore
+          retention-days: 7
