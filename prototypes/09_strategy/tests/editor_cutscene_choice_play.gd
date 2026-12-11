@@ -56,6 +56,8 @@ func _run() -> void:
 	_check(player._choice.cursor == 1, "下キーでカーソルが下の項目へ")
 	_send_action("ui_up")
 	_check(player._choice.cursor == 0, "上キーで戻る")
+	player._advance()
+	_check(player._choice != null and not player._choice.is_decided() and player._stop_state.waiting, "「演出を飛ばす」でも選択画面は飛ばない")
 	player.flow.context["choice_results"] = {"earlier": "a"}
 	_send_action("ui_down")
 	_send_action("ui_accept")
