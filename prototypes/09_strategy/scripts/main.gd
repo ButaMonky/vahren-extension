@@ -287,6 +287,9 @@ var _tab_fade := false   # Tab を押している間、木などを薄くして�
 
 func _process(delta: float) -> void:
 	var in_dialogue := gimmick_view.dialogue_active()
+	# Ctrl を押している間は、クリック待ちの会話をどんどん進める（スキップ）
+	if in_dialogue and Input.is_key_pressed(KEY_CTRL):
+		gimmick_view.continue_dialogue()
 	if not in_dialogue and not paused and sim.winner == -1:
 		in_dialogue = gimmick_view.begin_due_dialogue(sim.tick)
 	if not paused and not in_dialogue:
@@ -462,7 +465,7 @@ func _update_hud() -> void:
 	hud.text = ("試作09 %s　｜　%s　｜　残り %d:%02d　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms・地形の描き直し %.1f ms（%d 回）\n" +
 		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s　｜　[F8] 命中ログ\n" +
 		"[左クリック/ドラッグ] 部隊を選ぶ　[右クリック] 移動・攻撃　[Ctrl+A] 全部選ぶ　[Esc] やめる　[C] 青の CPU 切替\n" +
-		back + "[Space] 一時停止　[1][2][3] 速さ　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
+		back + "[Space] 一時停止　[1][2][3] 速さ　[ と ] で速さ上下　[Q][E] 前後の部隊　[Ctrl 押している間] 会話を飛ばす　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
 		sim.map.name, state, floori(seconds / 60.0), seconds % 60, sim.tick * sim.dt, SPEEDS[speed_i], ZOOMS[zoom_i], _fps, _step_ms, view.sprite_ms, view.patch_ms, view.patch_count,
 		sim.alive_count(0), sim.alive_count(1), view.selected.size(), "入" if sim.auto_teams[PLAYER_TEAM] else "切"]
 	var locked := 0
@@ -534,6 +537,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_1: speed_i = 0
 			KEY_2: speed_i = 1
 			KEY_3: speed_i = 2
+			KEY_BRACKETLEFT:
+				if not event.ctrl_pressed:
+					speed_i = maxi(speed_i - 1, 0)
+			KEY_BRACKETRIGHT:
+				if not event.ctrl_pressed:
+					speed_i = mini(speed_i + 1, SPEEDS.size() - 1)
+			KEY_Q:
+				if not event.ctrl_pressed:
+					_select_next_squad(-1)
+			KEY_E:
+				if not event.ctrl_pressed:
+					_select_next_squad(1)
 			KEY_R: _restart(seed_value)
 			KEY_N: _restart(randi() % 100000)
 			KEY_G: view.set_grid(not view.show_grid)
@@ -636,6 +651,26 @@ func _box_select(a: Vector2, b: Vector2, add: bool) -> void:
 			if sim.alive[id] == 1 and r.has_point(view.foot_of(id)):
 				view.selected[s] = true
 				break
+
+
+# 次（dir=1）／前（dir=-1）の自分の部隊を1つだけ選ぶ。今の選択のつづきから順に回る。
+func _select_next_squad(dir: int) -> void:
+	var mine: Array = []
+	for s in sim.squad_n:
+		if sim.squad_alive[s] == 1 and sim.squad_team[s] == PLAYER_TEAM and _player_owns_squad(s):
+			mine.append(s)
+	if mine.is_empty():
+		return
+	var cur := -1
+	for s: int in view.selected:
+		cur = maxi(cur, s) if dir > 0 else (s if cur == -1 else mini(cur, s))
+	var at := mine.find(cur)
+	var next_i: int
+	if at == -1:
+		next_i = 0 if dir > 0 else mine.size() - 1
+	else:
+		next_i = posmod(at + dir, mine.size())
+	view.selected = {mine[next_i]: true}
 
 
 func _select_all() -> void:
