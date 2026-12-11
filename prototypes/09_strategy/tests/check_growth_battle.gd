@@ -91,6 +91,9 @@ func _verify() -> void:
 	var restored := _fixture(_units(true), 5, [[3, 0], [1, 0, {"atk": 5, "hp": 7}]])
 	if not _check(saving.prepare_checkpoint() and restored.prepare_checkpoint(), "途中保存を準備"):
 		return
+	# 復元先の加算を先に 0 へ戻し、加算が途中保存から読めたことを確かめる。
+	for unit in restored.native.unit_count():
+		restored.native.set_unit_growth(unit, 0.0, 0.0, 0.0, 0.0)
 	_damage(saving, 20)
 	var bytes := saving.capture_checkpoint()
 	if not _check(not bytes.is_empty() and restored.restore_checkpoint(bytes), "加算のある戦闘を保存して復元"):

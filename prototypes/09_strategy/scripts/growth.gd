@@ -131,8 +131,9 @@ static func ranks_problem(ranks: Variant, level_max: int) -> String:
 			return "兵のレベル（troop_ranks）は [レベル, 経験値] か [レベル, 経験値, 伸ばした分] の組で書いてください。"
 		var lv: Variant = row[0]
 		var value: Variant = row[1]
-		if not _whole(lv) or lv < 1 or lv > level_max:
-			return "兵のレベル（troop_ranks）は 1〜%d の整数で書いてください。" % level_max
+		# 上限を超えた分は誤りにせず、読むときに上限へ丸める（作者が後から上限を下げても古い保存が読める）。
+		if not _whole(lv) or lv < 1:
+			return "兵のレベル（troop_ranks）は 1 以上の整数で書いてください。"
 		if not _finite(value) or value < 0:
 			return "兵の経験値（troop_ranks）は 0 以上の数で書いてください。"
 		if row.size() == 3:

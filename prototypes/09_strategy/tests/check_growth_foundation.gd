@@ -71,9 +71,11 @@ func _ranks() -> void:
 		and Growth.resize_ranks([[3, 0], [2, 0]], 1) == [[3, 0]], "補充は後ろへ足し、減らすのは後ろから")
 	_check(Growth.ranks_problem(null, 99).is_empty() and Growth.ranks_problem([[2, 5.5], [1, 0, {"atk": 2, "speed": 0.5}]], 99).is_empty(),
 		"正しい形は誤りにしない")
-	for bad: Variant in ["x", [[1]], [[1.5, 0]], [[0, 0]], [[100, 0]], [[1, -1]], [[1, 0, {"range": 1}]],
+	for bad: Variant in ["x", [[1]], [[1.5, 0]], [[0, 0]], [[1, -1]], [[1, 0, {"range": 1}]],
 			[[1, 0, {"atk": 99999}]], [[1, 0, "atk"]], [[1, 0, {}, 3]]]:
 		_check(not Growth.ranks_problem(bad, 99).is_empty(), "誤りを見つける %s" % JSON.stringify(bad))
+	_check(Growth.ranks_problem([[100, 0]], 99).is_empty() and Growth.normalize_ranks([[100, 5]], 1, 99) == [[99, 5]],
+		"上限を超えたレベルは誤りにせず上限へ丸めて読む")
 	_check(Growth.rank_bonus([2, 0, {"atk": 3}]).atk == 3.0 and Growth.rank_bonus([2, 0]).atk == 0.0, "兵ごとの伸ばした分を読む")
 
 
