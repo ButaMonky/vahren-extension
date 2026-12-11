@@ -13,7 +13,7 @@ static func items(canvas: Canvas, shot: Dictionary) -> Array[Dictionary]:
 	if pose.is_empty() or not canvas.size.x or not canvas.size.y:
 		return result
 	var frames := {}
-	for group in ["backgrounds", "portraits", "captions"]:
+	for group in ["backgrounds", "portraits", "texts", "message_windows"]:
 		for frame: Dictionary in pose.get(group, []):
 			if not frame.has("trail_key"):
 				frames[frame.id] = frame
@@ -47,8 +47,13 @@ static func items(canvas: Canvas, shot: Dictionary) -> Array[Dictionary]:
 				if art.is_empty():
 					continue
 				art.quad = view * canvas._portrait_pose_transform(p, camera) * art.quad
-			"caption":
-				var box := _caption_bounds(canvas, frame)
+			"message_window":
+				var window_box := Rect2(xy, Vector2(float(p.width), float(p.height)))
+				if not window_box.has_area():
+					continue
+				art.quad = view * _corners(window_box)
+			"text":
+				var box := _text_bounds(canvas, frame)
 				if not box.has_area():
 					continue
 				art.quad = view * _corners(box)
@@ -113,17 +118,17 @@ static func _portrait(canvas: Canvas, frame: Dictionary) -> Dictionary:
 	return {"quad": _corners(bounds)} if bounds.has_area() else {}
 
 
-# 字幕はカメラ固定。組版済みの改行・発言者名・表示済みの文字だけを囲む。
-static func _caption_bounds(canvas: Canvas, frame: Dictionary) -> Rect2:
+# テキストはカメラ固定。組版済みの改行・発言者名・表示済みの文字だけを囲む。
+static func _text_bounds(canvas: Canvas, frame: Dictionary) -> Rect2:
 	var p: Dictionary = frame.pose
 	var outline := int(roundf(p.outline_size)) if p.outline_color.a > 0.0 else 0
 	if p.color.a <= 0.0 and outline == 0:
 		return Rect2()
-	if Canvas._caption_font == null:
+	if Canvas._text_font == null:
 		# 描画命令より先に操作枠が求められた場合も、描画と同じ書体で組む。
-		Canvas._caption_font = SystemFont.new()
-		Canvas._caption_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
-	var layout := canvas._caption_layout(frame.id, p.text, roundi(p.line_width))
+		Canvas._text_font = SystemFont.new()
+		Canvas._text_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
+	var layout := canvas._text_layout(frame.id, p.text, roundi(p.line_width))
 	var end := String(p.text).length()
 	if int(frame.visible_characters) >= 0:
 		if layout.boundaries == null:
@@ -135,9 +140,12 @@ static func _caption_bounds(canvas: Canvas, frame: Dictionary) -> Rect2:
 		elif limit < boundaries.size():
 			end = 0 if limit == 0 else boundaries[limit - 1]
 	var bounds := Rect2()
-	if not String(p.speaker).strip_edges().is_empty():
-		var width := canvas._caption_line_width(p.speaker, Canvas.CAPTION_SPEAKER_SIZE)
-		bounds = _line_box(Vector2(p.x - width / 2.0, p.y - 55.0), width, Canvas.CAPTION_SPEAKER_SIZE)
+	var left: bool = p.get("align", "center") == "left"
+	var speaker: String = frame.get("speaker", "")
+	if not speaker.strip_edges().is_empty():
+		var width := canvas._text_line_width(speaker, Canvas.TEXT_SPEAKER_SIZE)
+		var name_y: float = p.y + float(p.get("name_dy", -55.0))
+		bounds = _line_box(Vector2(p.x if left else p.x - width / 2.0, name_y), width, Canvas.TEXT_SPEAKER_SIZE)
 	for i in layout.lines.size():
 		var line: Dictionary = layout.lines[i]
 		if line.start >= end:
@@ -145,12 +153,12 @@ static func _caption_bounds(canvas: Canvas, frame: Dictionary) -> Rect2:
 		var visible := String(p.text).substr(line.start, mini(line.end, end) - int(line.start))
 		if visible.strip_edges().is_empty():
 			continue
-		var at := Vector2(p.x - float(line.width) / 2.0, p.y + i * Canvas.CAPTION_LINE_SPACING)
-		var box := _line_box(at, canvas._caption_line_width(visible, Canvas.CAPTION_FONT_SIZE), Canvas.CAPTION_FONT_SIZE)
+		var at := Vector2(p.x if left else p.x - float(line.width) / 2.0, p.y + i * Canvas.TEXT_LINE_SPACING)
+		var box := _line_box(at, canvas._text_line_width(visible, Canvas.TEXT_FONT_SIZE), Canvas.TEXT_FONT_SIZE)
 		bounds = bounds.merge(box) if bounds.has_area() else box
 	return bounds.grow(outline) if bounds.has_area() else bounds
 
 
 static func _line_box(baseline: Vector2, width: float, font_size: int) -> Rect2:
-	var font := Canvas._caption_font
+	var font := Canvas._text_font
 	return Rect2(baseline - Vector2(0.0, font.get_ascent(font_size)), Vector2(width, font.get_height(font_size)))
