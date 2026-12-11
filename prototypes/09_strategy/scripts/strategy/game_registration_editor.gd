@@ -132,7 +132,7 @@ func _state() -> String:
 		"selected": _selected, "scenarios": _scenarios}, "", true)
 
 
-# 未登録の変更があるか。登録に成功した後は変更なしとして扱う。
+# 未登録の変更があるか（開いた時点の写しと比べる）。登録に成功したときは hide() で閉じるので、この確認は通らない。
 func has_unregistered_changes() -> bool:
 	return _state() != _opened_state
 
