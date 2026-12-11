@@ -2297,7 +2297,10 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 				_open_asset_repair(issue)
 			else:
 				var events := _open_events(id, issue.node, -1, -1.0, issue)
-				events.focus_battle_field(String(issue.get("field", "")))
+				if issue.has("choice_index"):
+					events.focus_choice_destination(issue.choice_index)
+				else:
+					events.focus_battle_field(String(issue.get("field", "")))
 
 
 # 演出の使用箇所を開き、元の参照を示す窓で差し替える。
