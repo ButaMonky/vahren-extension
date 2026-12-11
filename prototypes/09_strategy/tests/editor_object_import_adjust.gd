@@ -32,6 +32,7 @@ func _initialize() -> void:
 	search.text_changed.emit(search.text)
 	var first := _png("object_adjust_first.png", Vector2i(68, 70))
 	var second := _png("object_adjust_second.png", Vector2i(20, 30))
+	var transparent := _png("object_adjust_transparent.png", Vector2i(64, 64), Color.TRANSPARENT)
 	var blocked := folder + "_blocked"
 	var file := FileAccess.open(blocked, FileAccess.WRITE)
 	file.store_string("保存先を作れない場合を再現")
@@ -42,13 +43,25 @@ func _initialize() -> void:
 		"画像保存が失敗したときは調整窓を開かず、取り込み済みにならない")
 	DirAccess.remove_absolute(blocked)
 	tool.world = world
-	tool._import_objects(PackedStringArray([first, second]))
+	tool._import_objects(PackedStringArray([transparent]))
+	await _settle()
+	var transparent_dialog: AcceptDialog = ed.get_node_or_null("ObjectImportAdjust")
+	_check(transparent_dialog == null and not DirAccess.dir_exists_absolute(folder) and tool.last_imported.is_empty(),
+		"完全に透明なPNGだけなら台帳も画像も作らず調整窓を開かない")
+	if transparent_dialog != null:
+		transparent_dialog.queue_free()
+		await _settle()
+	tool.world = world
+	tool._import_objects(PackedStringArray([first, second, transparent]))
 	await _settle()
 	var dialog: AcceptDialog = ed.get_node_or_null("ObjectImportAdjust")
 	_check(dialog != null and dialog.visible, "絞り込み中でも、保存後に同じ窓で調整できる")
 	if dialog != null:
 		var choice: OptionButton = dialog.find_child("ImportedObjects", true, false)
-		_check(choice.item_count == 2 and Library.load_world(world).objects.size() == 2, "画像2枚と見積もりは開いた時点で保存済み")
+		var displayed_world: Label = dialog.find_child("ImportWorld", true, false)
+		_check(displayed_world != null and displayed_world.tooltip_text == world and not choice.fit_to_longest_item,
+			"保存先の世界を確認でき、素材名の長さで調整窓の最小幅が広がらない")
+		_check(choice.item_count == 2 and Library.load_world(world).objects.size() == 2, "完全に透明なPNGを除く画像2枚と見積もりは開いた時点で保存済み")
 		var x: SpinBox = dialog.find_child("FootX", true, false)
 		var depth: SpinBox = dialog.find_child("OccupiedDepth", true, false)
 		var height: SpinBox = dialog.find_child("ObjectHeight", true, false)
@@ -105,6 +118,7 @@ func _initialize() -> void:
 	DirAccess.remove_absolute(folder)
 	DirAccess.remove_absolute(first)
 	DirAccess.remove_absolute(second)
+	DirAccess.remove_absolute(transparent)
 	print("取り込んだ物の調整　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
 
@@ -116,10 +130,10 @@ func _set_number(field: SpinBox, value: int) -> void:
 
 
 # テスト用の単色PNGを作る。
-func _png(filename: String, size: Vector2i) -> String:
+func _png(filename: String, size: Vector2i, color := Color.ORANGE) -> String:
 	var path := ProjectSettings.globalize_path("user://%d_%s" % [OS.get_process_id(), filename])
 	var image := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
-	image.fill(Color.ORANGE)
+	image.fill(color)
 	image.save_png(path)
 	var named := path.get_base_dir().path_join(filename)
 	DirAccess.rename_absolute(path, named)

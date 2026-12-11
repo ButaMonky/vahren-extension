@@ -15,7 +15,7 @@ var _loading := false
 
 
 # 画像と見積もりの保存が終わったあとに開く。
-func open(fresh: Array, definitions: Dictionary, save: Callable) -> void:
+func open(fresh: Array, definitions: Dictionary, source_world: String, save: Callable) -> void:
 	name = "ObjectImportAdjust"
 	title = "取り込んだ物の設定"
 	exclusive = true
@@ -26,11 +26,22 @@ func open(fresh: Array, definitions: Dictionary, save: Callable) -> void:
 	_items = fresh
 	var layout := VBoxContainer.new()
 	add_child(layout)
+	var world_label := Label.new()
+	world_label.name = "ImportWorld"
+	world_label.text = "保存先の世界：%s" % source_world
+	world_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	world_label.tooltip_text = source_world
+	layout.add_child(world_label)
 	var choice := OptionButton.new()
 	choice.name = "ImportedObjects"
+	choice.fit_to_longest_item = false
+	choice.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	for asset: Array in fresh:
 		var id: String = asset[0]
-		choice.add_item("%s（%s）" % [definitions[id].name, id])
+		var asset_name: String = definitions[id].name
+		var caption := asset_name if asset_name == id else "%s（%s）" % [asset_name, id]
+		choice.add_item(caption)
+		choice.get_popup().set_item_tooltip(choice.item_count - 1, caption)
 		_drafts[id] = {"initial": definitions[id].duplicate(true), "changes": {}}
 	layout.add_child(choice)
 	var body := HBoxContainer.new()

@@ -498,8 +498,9 @@ func _import_objects(paths: PackedStringArray) -> void:
 			continue
 		img.convert(Image.FORMAT_RGBA8)
 		var used := img.get_used_rect()
-		if used.size.x > 0:
-			img = img.get_region(used)
+		if not used.has_area():
+			continue
+		img = img.get_region(used)
 		var id := _unique_id(String(p.get_file().get_basename()), lib["objects"])
 		var settings := estimate_object(img.get_size())
 		settings.merge({"name": p.get_file().get_basename(), "category": "取り込んだ物"})
@@ -519,7 +520,7 @@ func _import_objects(paths: PackedStringArray) -> void:
 	_show(last_import_note)
 	var adjustment := ObjectImportAdjust.new()
 	editor.add_child(adjustment)
-	adjustment.open(fresh, lib.objects, _save_import_adjustments.bind(world))
+	adjustment.open(fresh, lib.objects, world, _save_import_adjustments.bind(world))
 
 
 # 絵の幅から占有マス、足元の点、通行の初期値を見積もる（#1065）。
