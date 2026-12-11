@@ -25,10 +25,18 @@ const PANEL_W := 420
 const QUICK_SLOT := 0
 const SLOTS := 6
 
-var _workshop_scenario := {}
+# 試遊中の作品の引き継ぎ。戦闘で戦略画面が作り直されても残るよう、Bridge に置く（#1288）。
+var _workshop_scenario: Dictionary:
+	get: return Bridge.workshop_scenario
+	set(value): Bridge.workshop_scenario = value
 var _automatic_events_pending := false
-var _workshop_portable_work := {}
-var _workshop_session := {}  # 試遊前の保存先・未保存の印（#1183）。_workshop_scenario と一緒に捨てる
+var _workshop_portable_work: Dictionary:
+	get: return Bridge.workshop_portable_work
+	set(value): Bridge.workshop_portable_work = value
+# 試遊前の保存先・未保存の印（#1183）。_workshop_scenario と一緒に捨てる
+var _workshop_session: Dictionary:
+	get: return Bridge.workshop_session
+	set(value): Bridge.workshop_session = value
 var _story_view: StoryView
 var _save_notice_layer: CanvasLayer
 var _save_notice_timer: Timer
