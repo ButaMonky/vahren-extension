@@ -18,6 +18,7 @@ const Clock := preload("cutscene_clock.gd")
 const DialogueRead := preload("scenario_dialogue_read.gd")
 const TEXT_CLICK_WAIT := "クリックで次へ"
 const TEXT_SKIP_SHOT := "演出を飛ばす"
+const TEXT_RESUME_FROM_TOP := "保存していた台詞が作品の今の版に見つからないため、この会話の最初から再開します。"
 
 var flow := Flow.new()
 var preview := false
@@ -26,6 +27,7 @@ var world_change_map := {}
 var project: Dictionary = {}
 var dialogue_work_id := ""
 var dialogue_receipt_path := "user://read_lines.cfg"
+var resume_notice := ""  # #1283：保存した台詞が見つからず会話の頭から再開したときの知らせ（空なら知らせなし）
 var _document := {}
 var _canvas: Control
 const CHOICE_VISIBLE_ROWS := 3  # これより多い選択肢は一覧をスクロールする（#1254）
@@ -105,8 +107,34 @@ func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 	var owner := project if not project.is_empty() else {"events": [document]}
 	_receipt.open("" if preview else dialogue_receipt_path, DialogueRead.work_key(owner, dialogue_work_id))
 	var ok := flow.resume(document, previous) if not previous.is_empty() else flow.start(document, facts)
-	_show_current(previous.get("shot_clock", {}), previous.get("dialogue_index", 0))
+	resume_notice = ""
+	var line_index: Variant = previous.get("dialogue_index", 0)
+	# #1283：保存時の台詞の文面があれば、行番号より文面を優先して同じ台詞へ戻す（古いセーブは行番号のまま）。
+	var saved_text: Variant = previous.get("dialogue_text")
+	if ok and saved_text is String and flow.current().get("kind") == "dialogue":
+		var found := saved_line_index(Flow.dialogue_lines(flow.current()), saved_text, line_index)
+		if found < 0:
+			line_index = 0
+			resume_notice = TEXT_RESUME_FROM_TOP
+		else:
+			line_index = found
+	_show_current(previous.get("shot_clock", {}), line_index)
 	return ok
+
+
+# #1283：場面の中で保存時と同じ文面の行を探す。複数あれば保存時の行番号に最も近い行（同じ近さなら前の行）。
+# 見つからなければ -1。
+static func saved_line_index(lines: Array, saved_text: String, saved_index: Variant) -> int:
+	var origin := 0
+	if (saved_index is int or saved_index is float) and is_finite(float(saved_index)):
+		origin = int(saved_index)
+	var best := -1
+	for i in lines.size():
+		var line: Variant = lines[i]
+		if line is Dictionary and line.get("text") is String and line.text == saved_text:
+			if best < 0 or absi(i - origin) < absi(best - origin):
+				best = i
+	return best
 
 
 func _process(delta: float) -> void:
@@ -226,6 +254,11 @@ func _emit_state() -> void:
 			state.shot_clock.text_speed = _message_scale
 	if flow.problem.is_empty() and flow.current().get("kind") == "dialogue":
 		state.dialogue_index = _dialogue_index
+		# #1283：作品が新しい版になって行がずれても、同じ台詞を探せるよう文面も残す。
+		var lines := Flow.dialogue_lines(flow.current())
+		var text: Variant = lines[_dialogue_index].get("text") if _dialogue_index < lines.size() and lines[_dialogue_index] is Dictionary else null
+		if text is String:
+			state.dialogue_text = text
 	changed.emit(state)
 
 
@@ -389,6 +422,10 @@ func _show_dialogue(node: Dictionary, index: Variant) -> void:
 	var person := Flow.dialogue_person(line, project)
 	var portrait := _dialogue_portrait(person, line.get("expression", ""))
 	var content := _footer if portrait == null else _layout_dialogue_portrait(portrait, line.get("portrait_side", "left"))
+	if not resume_notice.is_empty():
+		# #1283：台詞を黙って飛ばさず会話の頭から再開したことを、再開した最初の行でだけ知らせる。
+		_text(resume_notice, 18, &"ScenarioDialogueResumeNotice", content)
+		resume_notice = ""
 	var speaker: Variant = person.get("name", "")
 	var displayed: String = speaker if speaker is String and not speaker.is_empty() else line.speaker
 	_text(displayed, 23, &"ScenarioDialogueSpeaker", content)
