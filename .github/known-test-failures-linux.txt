@@ -4,7 +4,6 @@
 # 描画の画素比較が Linux の簡易描画でずれる、試験ファイル自体の構文エラー）。仕分けは別の作業で行う。
 # 行頭が # の行と空行は無視する。
 # 全試験は1回失敗した試験をもう一度だけ回し、2回とも失敗したものだけを「失敗」と数える（CI では不安定な試験が多いため）。
-check_authored_city_bridge
 check_authored_scenario_roundtrip
 check_battle_awakening_scene
 check_battle_keys
