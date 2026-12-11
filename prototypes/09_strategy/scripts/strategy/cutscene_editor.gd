@@ -3940,12 +3940,45 @@ func _choice_settings(track: Dictionary) -> void:
 	_number("板の幅（0で無し）", float(plate.width), 0.0, Choice.PLATE_MAX, _set_choice_item.bind(track, index, ["plate", "width"], "板の幅"), 1.0).name = &"ChoicePlateWidth"
 	_number("板の高さ", float(plate.height), 0.0, Choice.PLATE_MAX, _set_choice_item.bind(track, index, ["plate", "height"], "板の高さ"), 1.0).name = &"ChoicePlateHeight"
 	_color_input("板の色", String(plate.color), _set_choice_item.bind(track, index, ["plate", "color"], "板の色")).name = &"ChoicePlateColor"
-	var normal: Dictionary = Choice.LOOK_DEFAULTS.normal.merged(item.get("looks", {}).get("normal", {}), true)
-	_number("位置・横（ふつう）", float(normal.x), -10000.0, 10000.0, _set_choice_item.bind(track, index, ["looks", "normal", "x"], "項目の位置"), 1.0).name = &"ChoiceLookX"
-	_number("位置・縦（ふつう）", float(normal.y), -10000.0, 10000.0, _set_choice_item.bind(track, index, ["looks", "normal", "y"], "項目の位置"), 1.0).name = &"ChoiceLookY"
+	_choice_looks_tab(track, index, item)
 	_text("説明（説明の窓に出す文）", String(item.get("description", "")), _set_choice_item.bind(track, index, ["description"], "項目の説明")).name = &"ChoiceItemDescription"
 	_number("最初のカーソル（0から）", float(properties.get("default_index", 0)), 0.0, float(items.size() - 1), _set_choice_property.bind(track, ["default_index"], "最初のカーソル"), 1.0).name = &"ChoiceDefaultIndex"
 	_text("結果の名前（空なら帯のID）", String(properties.get("result_name", "")), _set_choice_property.bind(track, ["result_name"], "結果の名前")).name = &"ChoiceResultName"
+
+
+var _choice_look_name := "normal"
+const CHOICE_EASING_TITLES := {"linear": "一定の速さ", "in": "ゆっくり始める", "out": "ゆっくり止める", "inout": "両端をゆっくり", "step": "最後に一度で"}
+
+
+# 項目の見た目のタブ（ふつう・カーソル・選んだ）。位置・大きさ・角度・透明度・色と、
+# その見た目へ変わる時の補間と時間（秒とフレーム）。
+func _choice_looks_tab(track: Dictionary, index: int, item: Dictionary) -> void:
+	_label("見た目")
+	var tabs := HBoxContainer.new()
+	_fields.add_child(tabs)
+	for name: String in Choice.LOOK_NAMES:
+		var tab := _button(tabs, String(Choice.LOOK_TITLES[name]), _select_choice_look.bind(name))
+		tab.name = "ChoiceLookTab_" + name
+		tab.toggle_mode = false
+		tab.disabled = name == _choice_look_name
+	var name := _choice_look_name
+	var look: Dictionary = Choice.LOOK_DEFAULTS[name].merged(item.get("looks", {}).get(name, {}), true)
+	var base := ["looks", name]
+	_number("位置・横", float(look.x), -10000.0, 10000.0, _set_choice_item.bind(track, index, base + ["x"], "項目の位置"), 1.0).name = &"ChoiceLookX"
+	_number("位置・縦", float(look.y), -10000.0, 10000.0, _set_choice_item.bind(track, index, base + ["y"], "項目の位置"), 1.0).name = &"ChoiceLookY"
+	_number("大きさ（倍）", float(look.scale), Choice.SCALE_RANGE.x, Choice.SCALE_RANGE.y, _set_choice_item.bind(track, index, base + ["scale"], "項目の大きさ"), 0.01).name = &"ChoiceLookScale"
+	_number("角度（度）", float(look.rotation), -10000.0, 10000.0, _set_choice_item.bind(track, index, base + ["rotation"], "項目の角度"), 1.0).name = &"ChoiceLookRotation"
+	_number("透明度（0〜1）", float(look.opacity), 0.0, 1.0, _set_choice_item.bind(track, index, base + ["opacity"], "項目の透明度"), 0.01).name = &"ChoiceLookOpacity"
+	_color_input("色（かけ合わせる）", String(look.color), _set_choice_item.bind(track, index, base + ["color"], "項目の色")).name = &"ChoiceLookColor"
+	_label("この見た目へ変わる時")
+	_pick("補間", CHOICE_EASING_TITLES, String(look.easing), _set_choice_item.bind(track, index, base + ["easing"], "項目の補間")).name = &"ChoiceLookEasing"
+	_number_with_frames("時間（秒とフレーム）", float(look.duration), 0.0, Choice.DURATION_MAX,
+		_set_choice_item.bind(track, index, base + ["duration"], "項目の時間"), 0.01, &"ChoiceLookDuration")
+
+
+func _select_choice_look(name: String) -> void:
+	_choice_look_name = name
+	_rebuild()
 
 
 func _choice_leaf(root: Dictionary, path: Array) -> Dictionary:
