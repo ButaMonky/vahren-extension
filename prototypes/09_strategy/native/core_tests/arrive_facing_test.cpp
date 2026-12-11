@@ -47,6 +47,16 @@ int main() {
 	b->order_move_facing(-1, Vec2(1, 1), Vec2(0, 1));    // 範囲外でも落ちない
 	b->order_move_facing(99, Vec2(1, 1), Vec2(0, 1));
 	delete b;
+
+	// 別の命令で上書きされたら、向き指定は消える（あとで古い向きが突然効かない）
+	b = make(sq);
+	b->order_move_facing(sq, Vec2(4, 6), Vec2(0, 1));
+	b->order_attack(sq, 1);
+	CHECK(!b->squads[sq].has_arrive_facing, "攻撃命令は向き指定を消す");
+	b->order_move_facing(sq, Vec2(4, 6), Vec2(0, 1));
+	b->order_follow(b->squads[sq].leader, b->squads[1].leader);
+	CHECK(!b->squads[sq].has_arrive_facing, "追従命令は向き指定を消す");
+	delete b;
 	std::printf(fails ? "FAIL\n" : "ok\n");
 	return fails;
 }

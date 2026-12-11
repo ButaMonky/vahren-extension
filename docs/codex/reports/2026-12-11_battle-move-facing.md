@@ -6,3 +6,7 @@
 - ビルド：Linux の .so と Windows の .dll を作り直して同梱（mingw のクロスビルド。Windows 実機では未確認）。
 - 試験：`core_tests/arrive_facing_test.cpp`（C++）、`tests/check_battle_move_facing.gd`（3件）、`tests/check_battle_move_line.gd`（11件）。既存の friendly_fire（C++・GDScript）、勝ち条件、貫通弾の試験も成功。
 - 未対応：実画面の操作確認、前線の幅の調整（部隊数で自動の最小間隔4マス）、隊列（横一列/かたまり）の切替との関係。
+
+## レビュー後の修正
+- 向き指定は、攻撃・追従・解除・地図切替・自動AIの攻撃切替など、移動命令を上書きする全ての所で消す。C++ 試験に「攻撃で上書き」「追従で上書き」を追加。
+- 注意：命令の記録（order_log）は "move" のみで、向きは記録しない。描画の前線の長さは目安（実際の幅は部隊数×間隔）。
