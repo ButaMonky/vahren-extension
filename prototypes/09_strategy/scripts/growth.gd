@@ -3,8 +3,11 @@
 #   レベル L の能力は、毎回「基本値 ＋ (L−1)×1レベル分（上限まで）」の式で求める（足し込みを保存しない）。
 #   兵種の欄：growth（1レベルで上がる量）・growth_pct（基本値の○％、小数は切り捨て）・growth_max（上限）・
 #   level_max・exp・exp_mul・exp_max。人材の growth／growth_pct／growth_max は兵種の値を項目ごとに上書きする。
-#   troop_ranks：兵1人ずつの [レベル, 経験値]。並びは「先に雇った順」。
+#   troop_ranks：兵1人ずつの [レベル, 経験値] または [レベル, 経験値, {"atk": 2, ...}]。並びは「先に雇った順」。
+#     3つ目（省略可）はその兵だけの伸ばした分。項目は hp・atk・def・speed、範囲は人材の battle_bonuses と同じ。
 extends RefCounted
+
+const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 
 const STATS: Array[String] = ["hp", "atk", "def", "speed"]
 const RULES_PATH := "res://data/strategy/rules.json"
@@ -124,15 +127,38 @@ static func ranks_problem(ranks: Variant, level_max: int) -> String:
 	if not ranks is Array:
 		return "兵のレベル（troop_ranks）は一覧で書いてください。"
 	for row: Variant in ranks:
-		if not row is Array or row.size() != 2:
-			return "兵のレベル（troop_ranks）は [レベル, 経験値] の組で書いてください。"
+		if not row is Array or row.size() < 2 or row.size() > 3:
+			return "兵のレベル（troop_ranks）は [レベル, 経験値] か [レベル, 経験値, 伸ばした分] の組で書いてください。"
 		var lv: Variant = row[0]
 		var value: Variant = row[1]
 		if not _whole(lv) or lv < 1 or lv > level_max:
 			return "兵のレベル（troop_ranks）は 1〜%d の整数で書いてください。" % level_max
 		if not _finite(value) or value < 0:
 			return "兵の経験値（troop_ranks）は 0 以上の数で書いてください。"
+		if row.size() == 3:
+			var bonus_error := rank_bonus_problem(row[2])
+			if not bonus_error.is_empty():
+				return "兵の伸ばした分（troop_ranks）：" + bonus_error
 	return ""
+
+
+# 兵1人ずつの伸ばした分の誤り（正しければ空）。項目は hp・atk・def・speed だけ、範囲は battle_bonuses と同じ。
+static func rank_bonus_problem(bonus: Variant) -> String:
+	if not bonus is Dictionary:
+		return "能力補正の形式を確認してください。"
+	for stat: Variant in bonus:
+		if not stat is String or not STATS.has(stat):
+			return "能力補正「%s」の項目か値を確認してください（兵ごとは hp・atk・def・speed だけ）。" % str(stat)
+	return Equipment.bonuses_problem(bonus)
+
+
+# troop_ranks の1件から、その兵だけの伸ばした分 {hp, atk, def, speed} を返す（無ければ全部 0）。
+static func rank_bonus(row: Variant) -> Dictionary:
+	var out := {"hp": 0.0, "atk": 0.0, "def": 0.0, "speed": 0.0}
+	if row is Array and row.size() == 3 and row[2] is Dictionary and rank_bonus_problem(row[2]).is_empty():
+		for stat: String in row[2]:
+			out[stat] = float(row[2][stat])
+	return out
 
 
 # troop_ranks を兵の人数にそろえる。無い・短い → [1, 0] で埋める、長い → 後ろから切る。
@@ -155,11 +181,21 @@ static func resize_ranks(ranks: Array, count: int, fill_level: int = 1) -> Array
 	return out
 
 
-# 1件の [レベル, 経験値] を正しい形にする。
+# 1件の [レベル, 経験値]（または伸ばした分つき）を正しい形にする。
+#   伸ばした分は正しい項目だけ残し、0 の項目は省く。何も残らなければ2つの組にする。
 static func _clean_rank(row: Variant, level_max: int) -> Array:
-	if not row is Array or row.size() != 2 or not _finite(row[0]) or not _finite(row[1]):
+	if not row is Array or row.size() < 2 or row.size() > 3 or not _finite(row[0]) or not _finite(row[1]):
 		return [1, 0]
-	return [clampi(int(row[0]), 1, maxi(1, level_max)), _tidy(maxf(0.0, float(row[1])))]
+	var out: Array = [clampi(int(row[0]), 1, maxi(1, level_max)), _tidy(maxf(0.0, float(row[1])))]
+	if row.size() == 3 and row[2] is Dictionary:
+		var kept := {}
+		for stat: Variant in row[2]:
+			var value: Variant = row[2][stat]
+			if stat is String and STATS.has(stat) and rank_bonus_problem({stat: value}).is_empty() and float(value) != 0.0:
+				kept[stat] = value
+		if not kept.is_empty():
+			out.append(kept)
+	return out
 
 
 # 保存から読んだ経験値を 0 以上の数にする（数でなければ 0）。

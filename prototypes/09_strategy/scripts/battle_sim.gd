@@ -696,15 +696,19 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		if not map.void_cells.is_empty() and map.nearest_land(Vector2i(int(s.x),int(s.y)),"fly").x<0: continue
 		var person := _stage_person(owners, s, squad_i)
 		var troops := PackedInt32Array()
-		var levels: Array[int] = []   # 兵1人ずつのレベル（troops と同じ並び。ranks が無ければ Lv1）
+		# 兵1人ずつの [兵種の定義, レベル, 伸ばした分]（troops と同じ並び。ranks が無ければ Lv1・伸ばし無し）。
+		var troop_growth: Array = []
 		for tr in s["troops"]:
 			var tr_type: int = type_index[String(tr["type"])]
-			var ranks := Growth.normalize_ranks(tr.get("ranks"), int(tr["count"]), Growth.level_cap(types[tr_type], growth_rules))
+			var tr_def: Dictionary = unit_defs.get(String(tr["type"]), types[tr_type])
+			var ranks := Growth.normalize_ranks(tr.get("ranks"), int(tr["count"]), Growth.level_cap(tr_def, growth_rules))
 			for i in int(tr["count"]):
 				troops.append(tr_type)
-				levels.append(int(ranks[i][0]))
+				troop_growth.append([tr_def, int(ranks[i][0]), Growth.rank_bonus(ranks[i])])
 		var facing_vector := Vector2(float(s.facing[0]), float(s.facing[1]))
-		var growth_row := {"squad": s, "leader": leader_types[squad_i], "troops": troops, "levels": levels, "rules": growth_rules}
+		# 隊長のレベル分は装備・本人の補正を入れる前の兵種で求める（補正は Equipment.apply で兵種へ入るので二重に足さない）。
+		var leader_def: Dictionary = unit_defs.get(String(s.get("leader", "")), types[leader_types[squad_i]])
+		var growth_row := {"squad": s, "leader_def": leader_def, "troops": troop_growth, "rules": growth_rules}
 		if requested.has(person) and counts[person] == 1:
 			_reserves[person] = {"slot": squad_i, "team": int(s.team), "leader": leader_types[squad_i],
 				"troops": troops, "facing": facing_vector, "form": int(s.get("formation", "") == "line"),
@@ -738,8 +742,9 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	siege.setup(self, stage)
 
 
-# 出撃した部隊の隊長と兵へ、レベルの能力（レベル L の能力 − 基本値）を戦闘の計算に渡す。
-#   隊長は squad.leader_level と人材の上書き（leader_growth）、兵は ranks のレベルを使う。加算 0 の者には呼ばない。
+# 出撃した部隊の隊長と兵へ、レベルの能力（レベル L の能力 − 基本値）と兵ごとの伸ばした分を戦闘の計算に渡す。
+#   隊長は squad.leader_level と人材の上書き（leader_growth）、兵は ranks のレベルと3つ目の伸ばした分を使う。
+#   加算が全部 0 の者には呼ばない（Lv1・伸ばし無しなら従来の戦闘と同じ）。
 func _apply_squad_growth(sid: int, row: Dictionary) -> void:
 	if row.is_empty() or not native.has_method("set_unit_growth"):
 		return
@@ -750,19 +755,18 @@ func _apply_squad_growth(sid: int, row: Dictionary) -> void:
 	var rules: Dictionary = row.rules
 	var personal: Variant = squad.get("leader_growth", {})
 	var leader_level: Variant = squad.get("leader_level", 1)
-	_set_unit_growth(members[0], types[int(row.leader)], int(leader_level) if Growth.is_number(leader_level) else 1,
-		personal if personal is Dictionary else {}, rules)
-	var troops: PackedInt32Array = row.troops
-	var levels: Array[int] = row.levels
-	for i in mini(levels.size(), members.size() - 1):
-		_set_unit_growth(members[i + 1], types[troops[i]], levels[i], {}, rules)
+	_set_unit_growth(members[0], row.leader_def, int(leader_level) if Growth.is_number(leader_level) else 1,
+		personal if personal is Dictionary else {}, rules, {})
+	var troops: Array = row.troops
+	for i in mini(troops.size(), members.size() - 1):
+		_set_unit_growth(members[i + 1], troops[i][0], int(troops[i][1]), {}, rules, troops[i][2])
 
 
-# 1体ぶんの加算を求めて渡す（Lv1・成長の欄が無い兵種は加算 0 なので何もしない）。
-func _set_unit_growth(unit: int, def: Dictionary, level: int, personal: Dictionary, rules: Dictionary) -> void:
-	if level <= 1:
-		return
+# 1体ぶんの加算（レベル分＋伸ばした分）を求めて渡す。全部 0 なら何もしない。
+func _set_unit_growth(unit: int, def: Dictionary, level: int, personal: Dictionary, rules: Dictionary, extra: Dictionary) -> void:
 	var bonus := Growth.stat_bonus(def, level, personal, rules)
+	for stat: String in Growth.STATS:
+		bonus[stat] = float(bonus[stat]) + float(extra.get(stat, 0.0))
 	if not Growth.is_zero_bonus(bonus):
 		native.set_unit_growth(unit, bonus.hp, bonus.atk, bonus.def, bonus.speed)
 
