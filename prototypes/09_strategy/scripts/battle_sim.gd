@@ -795,6 +795,9 @@ func _apply_level_ups(raised: Array) -> void:
 			_set_unit_growth(unit, info.def, int(info.level), info.personal, growth.rules, info.extra)
 	for row: Array in growth.level_ups:
 		events.append({"type": "level_up", "id": int(row[0]), "level": int(row[1])})
+		# 表示側（main.gd）が「Lv UP」を出すための知らせ。転職の条件に届いていれば印も出す。
+		view_events.append({"type": "level_up", "id": int(row[0]), "level": int(row[1]),
+			"can_change": not growth.can_change(int(row[0])).is_empty()})
 	max_hp = native.get_max_hp()
 	hp = native.get_hp()
 

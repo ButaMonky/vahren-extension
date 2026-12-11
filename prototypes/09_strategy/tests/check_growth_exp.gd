@@ -175,6 +175,9 @@ func _level_up_in_battle() -> void:
 	_check(d_grown > d_plain * 1.2, "レベルアップで与えるダメージが増える（%.1f → %.1f）" % [d_plain, d_grown])
 	_check(not notices.is_empty() and notices[-1].id == blue and notices[-1].level == level, "level_up の通知が出る")
 	_check(level < 3 or grown.growth.can_change(blue) == ["archer"], "change の条件に届くと転職の印")
+	var shown: Array = grown.view_events.filter(func(e: Dictionary) -> bool: return e.type == "level_up" and e.id == blue)
+	_check(not shown.is_empty() and shown[-1].level == level and shown[-1].can_change == (level >= 3),
+		"表示側への知らせ（view_events）にもレベルと転職の印が入る")
 
 
 func _level_max() -> void:
