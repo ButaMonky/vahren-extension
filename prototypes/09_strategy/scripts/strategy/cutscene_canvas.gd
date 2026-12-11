@@ -3,6 +3,7 @@ extends Control
 
 const Cuts := preload("cutscene_sample.gd")
 const Choice := preload("cutscene_choice.gd")
+const ChoicePlay := preload("cutscene_choice_play.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
 const Glow := preload("res://shaders/cutscene_region_glow.gdshader")
@@ -1988,9 +1989,10 @@ func _draw_choice_frames(frames: Array, painter: CanvasItem) -> void:
 			title_ink.a *= band_alpha
 			painter.draw_set_transform_matrix(view)
 			_draw_centered_text(title, Vector2(float(p.title_x), float(p.title_y)) + shift, title_size, title_ink, painter)
-		for entry: Dictionary in frame.track.get("items", []):
-			var item := Choice.filled_item(entry)
-			var look: Dictionary = item.looks.normal
+		var entries: Array = frame.track.get("items", [])
+		for entry_index in entries.size():
+			var item := Choice.filled_item(entries[entry_index])
+			var look: Dictionary = item.looks[_choice_look(frame.track, entry_index)]
 			var tint := Color(String(look.color))
 			tint.a *= clampf(float(look.opacity), 0.0, 1.0) * band_alpha
 			var center := Vector2(float(look.x), float(look.y)) + shift
@@ -2009,6 +2011,44 @@ func _draw_choice_frames(frames: Array, painter: CanvasItem) -> void:
 					painter.draw_texture(texture, -texture.get_size() * 0.5, Color(1, 1, 1, tint.a))
 			var label_ink := Color(ink.r * tint.r, ink.g * tint.g, ink.b * tint.b, ink.a * tint.a)
 			_draw_centered_text(String(item.label), Vector2(float(item.text_dx), float(item.text_dy)), roundi(float(p.font_size)), label_ink, painter)
+
+
+# 止まって選んでいる間のカーソルと決めた項目（段階C で見た目の変わり方を付ける）。
+var _choice_state := {}
+
+
+func set_choice_state(state: Dictionary) -> void:
+	if state == _choice_state:
+		return
+	_choice_state = state.duplicate()
+	for painter: Control in _ordered_painters.values():
+		painter.queue_redraw()
+	_texts.queue_redraw()
+
+
+func _choice_look(track: Dictionary, index: int) -> String:
+	if _choice_state.get("track") != track.get("id"):
+		return "normal"
+	if index == int(_choice_state.get("selected", -1)):
+		return "selected"
+	return "hover" if index == int(_choice_state.get("cursor", -1)) else "normal"
+
+
+# 今の画面にある選択画面の帯（track と、その時刻の設定 pose）。無ければ空。
+func choice_frame(track_id: String) -> Dictionary:
+	for frame: Dictionary in _pose.get("choices", []):
+		if frame.track.get("id") == track_id:
+			return {"track": frame.track, "pose": Choice.filled_properties(frame.pose)}
+	return {}
+
+
+# 画面上の点（グローバル座標）に当たる項目。無ければ -1。
+func choice_hit(track_id: String, global_point: Vector2) -> int:
+	var frame := choice_frame(track_id)
+	if frame.is_empty():
+		return -1
+	var local := get_global_transform_with_canvas().affine_inverse() * global_point
+	return ChoicePlay.item_at(frame.track, frame.pose, _stage_view().affine_inverse() * local)
 
 
 # 文字の真ん中が pos に来るように描く（現在の変換のまま）。

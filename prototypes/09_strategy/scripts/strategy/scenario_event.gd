@@ -10,10 +10,11 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 const LUA_SOURCE_LIMIT := 65536
 const BATTLE_OBJECTIVE_LENGTH := 64
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_economy_facts, person_battle_skills, person_battle_stats, battle_bonus_fields, person_levels, base_visibility, chapter_hidden, chapter_values, battle_signals, retreat_route_status, battle_people = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_economy_facts, person_battle_skills, person_battle_stats, battle_bonus_fields, person_levels, base_visibility, chapter_hidden, chapter_values, battle_signals, retreat_route_status, battle_people, choice_results = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
+    choice_result = function(name) return choice_results[name] end,
     battle_result = function() return result end,
     battle_withdrew = function() return withdrew end,
     battle_timed_out = function() return timed_out end,
@@ -795,6 +796,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 			if id is String:
 				signals[id] = true
 	var people: Variant = facts.get("battle_people", {})
+	var results: Variant = facts.get("choice_results", {})
 	var arguments := [source, String(facts.get("faction", "")),
 		String(facts.get("choice", "")), String(facts.get("battle", "")),
 		world.get("base_owners", {}), world.get("person_bases", {}),
@@ -807,7 +809,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		world.get("fortification_values", {}), world.get("person_units", {}), world.get("person_economy_facts", {"money": {}, "merits": {}, "trust": {}}),
 		world.get("person_battle_skills", {}), world.get("person_battle_bonuses", {}), Equipment.BONUSES,
 		world.get("person_levels", {}), world.get("base_visibility", {}), world.get("chapter_hidden", {}), world.get("chapter_values", {}), signals,
-		world.get("retreat_route_status", {}), people if people is Dictionary else {}]
+		world.get("retreat_route_status", {}), people if people is Dictionary else {}, results if results is Dictionary else {}]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。
