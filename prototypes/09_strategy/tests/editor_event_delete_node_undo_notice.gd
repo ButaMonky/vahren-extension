@@ -25,7 +25,7 @@ func _run() -> void:
 	var ask := _last(events)
 	_check(ask != null and not ask.dialog_text.contains("元に戻せます"), "戻せると誤って案内しない")
 	# #1298：戻し方は「最近削除した場面」に変わった。Ctrl+Z では戻らないことは引き続き書く。
-	_check(ask != null and ask.dialog_text.contains("最近削除した場面") and ask.dialog_text.contains("画面を閉じるまで") and ask.dialog_text.contains("Ctrl+Z では戻りません"), "戻し方（最近削除した場面・画面を閉じるまで）と Ctrl+Z では戻らないことを書く")
+	_check(ask != null and ask.dialog_text.contains("最近削除した場面") and ask.dialog_text.contains("編集を終えるまで") and ask.dialog_text.contains("Ctrl+Z では戻りません"), "戻し方（最近削除した場面・編集を終えるまで）と Ctrl+Z では戻らないことを書く")
 	ask.confirmed.emit()
 	await process_frame
 	_check(_ids(events) == ["ask", "done"], "削除できる")
