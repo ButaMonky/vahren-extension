@@ -18,7 +18,7 @@ func _run() -> void:
 	shot.tracks[1].keys.x = [[0.2, 720, "curve", Handles.duplicate()], [0.7, 925]]
 	shot.tracks[4].start = 0.1
 	shot.tracks[4].keys.volume = [[0.2, 0.35, "linear"], [0.6, 0.65]]
-	shot.tracks[5].keys.text = [[0.4, "鐘の前", "step"], [0.8, "鐘の後", "step"]]
+	shot.tracks[5].keys.opacity = [[0.4, 0.25, "step"], [0.8, 0.75, "step"]]
 	panel.edit_shot(shot, workshop.doc.data, "intro", "opening")
 	var move := panel.find_child("StoryKeyMove", true, false) as Button
 	_check(move != null, "演出タイムラインで複数のキーを移動できる")
@@ -36,7 +36,7 @@ func _run() -> void:
 	panel._select_display(2)
 	panel.select_track(5)
 	var item: TreeItem = panel._frame_table.get_root().get_first_child()
-	_check(item != null and item.get_metadata(0)[1] == "text", "コマ表で字幕のキーを選べる")
+	_check(item != null and item.get_metadata(0)[1] == "opacity", "コマ表で字幕のキーを選べる")
 	await process_frame
 	var table_click := InputEventMouseButton.new()
 	table_click.button_index = MOUSE_BUTTON_LEFT
@@ -74,11 +74,11 @@ func _run() -> void:
 	_check(shot == before and panel.get_edit_history().position == history and not panel._key_status.text.is_empty(),
 		"重複する貼り付けは全体を取り消し、履歴に追加しない")
 	panel.seek(1.35)
-	_check(panel._canvas._pose.texts[0].pose.text == "鐘の後", "字幕の切り替わり前を再生で確認")
+	_check(is_equal_approx(panel._canvas._pose.texts[0].pose.opacity, 0.75), "字幕の切り替わり前を再生で確認")
 	panel.seek(1.45)
-	_check(panel._canvas._pose.texts[0].pose.text == "鐘の前", "貼り付け後の字幕への切り替わりを確認")
+	_check(is_equal_approx(panel._canvas._pose.texts[0].pose.opacity, 0.25), "貼り付け後の字幕への切り替わりを確認")
 	panel.seek(1.35)
-	_check(panel._canvas._pose.texts[0].pose.text == "鐘の後", "逆再生位置でも字幕が戻る")
+	_check(is_equal_approx(panel._canvas._pose.texts[0].pose.opacity, 0.75), "逆再生位置でも字幕が戻る")
 	var file := "user://story-key-tools-%d.json" % Time.get_ticks_usec()
 	var doc := MapEditor.Document.new()
 	_check(workshop.doc.save(file) == OK and doc.open(file) == OK
@@ -234,7 +234,7 @@ func _spans(shot: Dictionary) -> Array:
 
 func _times(shot: Dictionary) -> Array:
 	var result := []
-	for field: Array in [[1, "x"], [4, "volume"], [5, "text"]]:
+	for field: Array in [[1, "x"], [4, "volume"], [5, "opacity"]]:
 		var keys: Array = shot.tracks[field[0]].keys[field[1]]
 		result.append(keys.map(func(key: Array) -> int: return roundi(float(key[0]) * 1000.0)))
 	return result

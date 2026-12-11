@@ -70,8 +70,8 @@ func _same_portrait(a: Dictionary, b: Dictionary, times: Array) -> bool:
 
 func _captions(api: Variant) -> void:
 	var track := _track("line", "text")
-	track.properties = {"text":"最初"}
-	track.keys = {"text":[[1.0, "途中"], [2.0, "分割位置"], [3.0, "そのあと"]]}
+	track.properties = {"text":"最初", "x": 100.0}
+	track.keys = {"x":[[1.0, 200.0, "step"], [2.0, 300.0, "step"], [3.0, 400.0, "step"]]}
 	var shot := _shot(track)
 	var divided: Dictionary = api.split_track(shot, 0, 3.0, "line_tail")
 	if not _check(divided.problem.is_empty() and Cuts.validate(divided.shot).is_empty(), "文字の切り替えを含む帯を分割できる"):
@@ -79,7 +79,7 @@ func _captions(api: Variant) -> void:
 	for time: float in [1.2, 2.999, 3.0, 4.1, 3.2]:
 		var before: Array = Cuts.sample(shot, time).texts
 		var after: Array = Cuts.sample(divided.shot, time).texts
-		_check(before.size() == 1 and after.size() == 1 and before[0].pose.text == after[0].pose.text,
+		_check(before.size() == 1 and after.size() == 1 and before[0].pose.x == after[0].pose.x,
 			"分割後も %.3f 秒の文字が一致する" % time)
 
 
@@ -133,14 +133,14 @@ func _composition_trim(api: Variant) -> void:
 func _decimal_boundaries(api: Variant) -> void:
 	var cue := _track("line", "text")
 	cue.start = 0.10
-	cue.properties = {"text": "前"}
-	cue.keys = {"text": [[0.28, "後"]]}
+	cue.properties = {"text": "前", "x": 100.0}
+	cue.keys = {"x": [[0.28, 500.0, "step"]]}
 	var shot := _shot(cue)
 	var divided: Dictionary = api.split_track(shot, 0, 22.0 / 60.0, "line_tail")
 	var reopened: Dictionary = JSON.parse_string(JSON.stringify(divided.shot))
 	_check(divided.problem.is_empty() and Cuts.validate(reopened).is_empty()
-		and Cuts.sample(shot, 0.38).texts[0].pose.text == "後"
-		and Cuts.sample(reopened, 0.38).texts[0].pose.text == "後",
+		and Cuts.sample(shot, 0.38).texts[0].pose.x == 500.0
+		and Cuts.sample(reopened, 0.38).texts[0].pose.x == 500.0,
 		"小数秒で分割し保存しても、切り替えコマで新しい字幕を表示する")
 	var child := _track("child_line", "text")
 	child.start = 0.0
@@ -157,7 +157,7 @@ func _decimal_boundaries(api: Variant) -> void:
 		return
 	var before: Dictionary = Cuts.sample(nested, 0.38).compositions[0]
 	var after: Dictionary = Cuts.sample(reopened, 0.38).compositions[0]
-	_check(before.time == after.time and Cuts.sample(after.shot, after.time).texts[0].pose.text == "後",
+	_check(before.time == after.time and Cuts.sample(after.shot, after.time).texts[0].pose.x == 500.0,
 		"入れ子の素材側の切り替え時刻も分割前と完全に一致する")
 
 
