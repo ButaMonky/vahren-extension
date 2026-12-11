@@ -176,6 +176,8 @@ const EXAMPLES := [
 		"return units_in_area(0) >= 4"],
 	["gimmick", "units_on_object(team)", "指定した物の上の人数を返します。省略で両側を数えます。入れ替えは台本の「物・足場の差し替え」トラックに設定します。",
 		"return units_on_object() >= 20"],
+	["gimmick", "object_destroyed()", "「物」欄で選んだ耐久物や景観物が戦闘中に壊れたら true です。対象の指定がない場合や、体力がない物を選んだ場合は false です。",
+		"return object_destroyed()"],
 	["gimmick", "unit_count(team)", "区域を指定していれば区域内の人数を返し、それ以外では指定した物の上の人数を返します。勢力を省くと両側を数えます。",
 		"return unit_count() >= 20"],
 	["gimmick", "units_on_footing(team)", "「物・足場の差し替え」トラックで指定した足場の上の人数を数えます。勢力を省くと両側を数えます。",
