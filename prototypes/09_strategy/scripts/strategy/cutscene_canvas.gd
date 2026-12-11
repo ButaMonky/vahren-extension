@@ -2,6 +2,7 @@
 extends Control
 
 const Cuts := preload("cutscene_sample.gd")
+const Choice := preload("cutscene_choice.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
 const Glow := preload("res://shaders/cutscene_region_glow.gdshader")
@@ -452,7 +453,7 @@ func _sync_layer_order() -> void:
 	var frames := {}
 	if not _draw_depth.is_empty() and _glow_scene == null:
 		for item: Dictionary in _pose.order:
-			if item.kind not in ["background", "effect", "text", "message_window"]:
+			if item.kind not in ["background", "effect", "text", "message_window", "choice"]:
 				continue
 			var list: Array = _pose[Cuts.ARRAY_KEYS[item.kind]]
 			if int(item.slot) < list.size():
@@ -564,6 +565,8 @@ func _draw_ordered_band(id: String, painter: CanvasItem) -> void:
 			_draw_window_frames([frame], painter)
 		"text":
 			_draw_text_frames([frame], painter)
+		"choice":
+			_draw_choice_frames([frame], painter)
 
 
 func _has_glow(frames: Array) -> bool:
@@ -580,6 +583,7 @@ func _render_glow_scene(frame: Dictionary, resolution: Vector2i, force: bool) ->
 	pose.glow_regions = []
 	pose.texts = []
 	pose.message_windows = []
+	pose.choices = []
 	content.pose = pose
 	var painter = _glow_scene.get_child(0)
 	_sync_child_particle_map(painter, _glow_scene_output, _glow_scene)
@@ -629,7 +633,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 		return true
 	if at != seconds and not pose.particles.is_empty():
 		return true
-	for key: String in ["backgrounds", "portraits", "particles", "gpu_particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "texts", "message_windows"]:
+	for key: String in ["backgrounds", "portraits", "particles", "gpu_particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "texts", "message_windows", "choices"]:
 		var next: Array = pose[key]
 		var previous: Array = _pose[key]
 		if next.size() != previous.size():
@@ -1892,10 +1896,11 @@ static func paint_lifetime_particle(node: CanvasItem, texture: Texture2D, center
 
 # テキストは白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。
 func _draw_texts() -> void:
-	if _pose.is_empty() or (_pose.texts.is_empty() and _pose.message_windows.is_empty()) or (_glow_scene == null and not _draw_depth.is_empty()):
+	if _pose.is_empty() or (_pose.texts.is_empty() and _pose.message_windows.is_empty() and _pose.choices.is_empty()) or (_glow_scene == null and not _draw_depth.is_empty()):
 		return
 	_draw_window_frames(_pose.message_windows, _texts)
 	_draw_text_frames(_pose.texts, _texts)
+	_draw_choice_frames(_pose.choices, _texts)
 
 
 # 窓の物：箱だけを描く。置き場所と大きさは物の設定で決まる。
@@ -1961,6 +1966,56 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 			if left:
 				pos.x = p.x
 			_draw_text_line(visible, pos, TEXT_FONT_SIZE, thickness, ink, edge, painter)
+
+
+# 選択画面の帯：見出しと項目（ふつうの見た目）を描く。止まって選ぶ動きは段階B。
+func _draw_choice_frames(frames: Array, painter: CanvasItem) -> void:
+	if frames.is_empty():
+		return
+	if _text_font == null:
+		_text_font = SystemFont.new()
+		_text_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
+	var view := _stage_view()
+	for frame: Dictionary in frames:
+		var p: Dictionary = Choice.filled_properties(frame.pose)
+		var band_alpha := clampf(float(p.opacity), 0.0, 1.0)
+		var shift := Vector2(float(p.x), float(p.y))
+		var ink := Color(String(p.text_color))
+		var title := String(p.title)
+		if not title.is_empty():
+			var title_size := roundi(float(p.title_size))
+			var title_ink := ink
+			title_ink.a *= band_alpha
+			painter.draw_set_transform_matrix(view)
+			_draw_centered_text(title, Vector2(float(p.title_x), float(p.title_y)) + shift, title_size, title_ink, painter)
+		for entry: Dictionary in frame.track.get("items", []):
+			var item := Choice.filled_item(entry)
+			var look: Dictionary = item.looks.normal
+			var tint := Color(String(look.color))
+			tint.a *= clampf(float(look.opacity), 0.0, 1.0) * band_alpha
+			var center := Vector2(float(look.x), float(look.y)) + shift
+			var scale := float(look.scale)
+			painter.draw_set_transform_matrix(view * Transform2D(deg_to_rad(float(look.rotation)), Vector2(scale, scale), 0.0, center))
+			var plate: Dictionary = item.plate
+			if float(plate.width) > 0.0 and float(plate.height) > 0.0:
+				var box := StyleBoxFlat.new()
+				var fill := Color(String(plate.color))
+				box.bg_color = Color(fill.r * tint.r, fill.g * tint.g, fill.b * tint.b, fill.a * tint.a)
+				box.set_corner_radius_all(roundi(float(plate.radius)))
+				painter.draw_style_box(box, Rect2(-float(plate.width) * 0.5, -float(plate.height) * 0.5, float(plate.width), float(plate.height)))
+			if not String(item.image).is_empty():
+				var texture: Texture2D = _texture(String(item.image))
+				if texture != null:
+					painter.draw_texture(texture, -texture.get_size() * 0.5, Color(1, 1, 1, tint.a))
+			var label_ink := Color(ink.r * tint.r, ink.g * tint.g, ink.b * tint.b, ink.a * tint.a)
+			_draw_centered_text(String(item.label), Vector2(float(item.text_dx), float(item.text_dy)), roundi(float(p.font_size)), label_ink, painter)
+
+
+# 文字の真ん中が pos に来るように描く（現在の変換のまま）。
+func _draw_centered_text(line: String, pos: Vector2, size_px: int, ink: Color, painter: CanvasItem) -> void:
+	var width := _text_line_width(line, size_px)
+	var baseline := pos.y + _text_font.get_ascent(size_px) * 0.5 - _text_font.get_descent(size_px) * 0.5
+	painter.draw_string(_text_font, Vector2(pos.x - width * 0.5, baseline), line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
 
 
 # 会話の窓とテキストだけを隠し、立ち絵や背景は残す。
