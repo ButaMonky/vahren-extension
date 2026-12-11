@@ -84,7 +84,7 @@ class HolyFlash extends Control:
 
 var data := {}
 var tileset: TilesetRes
-var _tile_world:=""
+var _tile_model: Dictionary = {}
 var sim
 var view
 var camera := Camera2D.new()
@@ -141,7 +141,10 @@ func _ready() -> void:
 			_can_retreat = not _personal_defense and not Bridge.core.retreat_destinations(attack.to, attack.defender).is_empty()
 	tileset = TilesetRes.new()
 	tileset.setup(data["tileset"])
-	_tile_world=String(data.map.get("world",""))
+	_tile_model = {"world": String(data.map.get("world", ""))}
+	for key: String in [DataLoader.TerrainAssets.FIELD, DataLoader.TerrainAssets.ORIGIN]:
+		if data.map.has(key):
+			_tile_model[key] = data.map[key]
 	view = BattleView.new()
 	view.windowed_terrain = true
 	view.restrict_object_atlas = true
@@ -232,7 +235,7 @@ func _setup_battle_view() -> void:
 		_start_hit_log()
 	var m = sim.map
 	view.effect_defs = data["effects"]
-	_sync_tiles_for(m.world)
+	_sync_tiles_for(m)
 	view.setup(sim, tileset)
 	view.selected = {}
 	minimap.setup(view, camera, m.terrain_defs)
@@ -488,7 +491,7 @@ func _process(delta: float) -> void:
 # 地図が切り替わったら（画面が真っ白な間に）表示を作り直す。カメラは同じ地図の位置を映し続ける
 func _rebuild_after_switch() -> void:
 	var at: Vector2 = view.screen_to_map(camera.position)
-	_sync_tiles_for(sim.map.world)
+	_sync_tiles_for(sim.map)
 	view.setup(sim, tileset)
 	view.selected = {}
 	minimap.setup(view, camera, sim.map.terrain_defs)
@@ -501,13 +504,15 @@ func _rebuild_after_switch() -> void:
 	_flash_out = FLASH_OUT
 
 
-# 世界が変わったときのみ素材タイルを読み直す。戦闘を初めからやり直した場合も同じ。
-func _sync_tiles_for(world:String) -> void:
-	if _tile_world==world:return
-	_tile_world=world
-	var layers:=DataLoader.Library.load_tiles(DataLoader.Library.ROOT,world)
-	tileset=TilesetRes.new()
-	tileset.setup(DataLoader.Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json"),layers))
+# 地図に付いたタイルは、世界名が同じでも同梱内容または参照元が変われば読み直す。
+func _sync_tiles_for(battle_map) -> void:
+	var model: Dictionary = battle_map.terrain_asset_model()
+	if _tile_model == model:
+		return
+	_tile_model = model
+	var assets := DataLoader.TerrainAssets
+	tileset = TilesetRes.new()
+	tileset.setup(assets.tileset(model, DataLoader.load_json(assets.TILESET), battle_map.terrain_library_root))
 
 
 # 戦略画面へ戻る。手動で退却した場合は相手の勝ちとする。

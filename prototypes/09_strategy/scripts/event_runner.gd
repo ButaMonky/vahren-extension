@@ -45,8 +45,9 @@ func setup(p_sim, list: Array) -> void:
 								push_warning(resolved.problem)
 						DataLoader.resolve_gimmick_sprites(m, map_path)
 						DataLoader.ObjectLoops.attach_origin(m, map_path)
+						DataLoader.TerrainAssets.attach_origin(m, map_path)
 						maps[path] = m
-						gimmick_files[path] = DataLoader.load_gimmicks(m.get("gimmicks", []), m.get("gimmick_scripts", {}), DataLoader.TerrainWorld.rename_aliases(m.get("world","")))
+						gimmick_files[path] = DataLoader.load_gimmicks(m.get("gimmicks", []), m.get("gimmick_scripts", {}), DataLoader.TerrainAssets.aliases_for(m))
 
 
 # 刻み tick を進める前に呼ぶ（状態は1つ前の刻みのもの）

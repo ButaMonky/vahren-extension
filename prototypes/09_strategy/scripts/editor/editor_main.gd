@@ -65,6 +65,7 @@ var data := {}
 var terrain_library_root:=Library.ROOT
 var common_terrain_defs:Dictionary={}
 var _tile_world:=""
+var _tile_asset_model: Dictionary = {}
 var _tile_root:=Library.ROOT
 var tileset: TilesetRes
 var map: BattleMap
@@ -618,6 +619,12 @@ func _read_tab(path: String, backup: bool) -> int:
 	var sprite_assets := preload("res://scripts/gimmick_sprite_assets.gd")
 	sprite_assets.attach_origin(model, path)
 	DataLoader.ObjectLoops.attach_origin(model, path)
+	DataLoader.TerrainAssets.attach_origin(model, path)
+	var missing_terrain := DataLoader.TerrainAssets.issues(model, path)
+	for issue: Dictionary in missing_terrain:
+		if issue.unsafe:
+			_message(issue.message)
+			return -1
 	var previous := doc_i
 	var i := _add_tab(model, "" if backup else path)
 	if is_work:
@@ -645,6 +652,8 @@ func _read_tab(path: String, backup: bool) -> int:
 		_message(missing[0].message + "　続きは「この地図」の検査で確認できます。")
 	elif not map.object_loop_issues.is_empty():
 		_message(map.object_loop_issues[0].message)
+	elif not missing_terrain.is_empty():
+		_message(missing_terrain[0].message)
 	return i
 
 
@@ -994,10 +1003,12 @@ func reload_tileset() -> void:
 
 # 世界の地形定義と表示用タイルをそろえる。違う世界で使った同名のタイルは再利用しない。
 func _sync_world_assets() -> void:
-	if _tile_world!=map.world or _tile_root!=terrain_library_root:
-		_tile_world=map.world
-		_tile_root=terrain_library_root
-		data.tileset=Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json"),Library.load_tiles(terrain_library_root,map.world))
+	var terrain_model: Dictionary = map.terrain_asset_model()
+	if _tile_world != map.world or _tile_root != terrain_library_root or _tile_asset_model != terrain_model:
+		_tile_world = map.world
+		_tile_root = terrain_library_root
+		_tile_asset_model = terrain_model
+		data.tileset = DataLoader.TerrainAssets.tileset(terrain_model, DataLoader.load_json(DataLoader.TerrainAssets.TILESET), terrain_library_root)
 		tileset=TilesetRes.new()
 		tileset.setup(data.tileset)
 	data.terrains=map.base_terrain_defs
@@ -1010,7 +1021,7 @@ func _sync_world_assets() -> void:
 func refresh_world_terrains() -> void:
 	if map==null:return
 	map.common_terrain_defs=common_terrain_defs
-	map.base_terrain_defs=preload("../terrain_world.gd").resolve(common_terrain_defs,map.world,terrain_library_root,map.terrain_aliases)
+	map.base_terrain_defs = DataLoader.TerrainAssets.definitions(map.terrain_asset_model(), common_terrain_defs, terrain_library_root, map.terrain_aliases)
 	map.refresh_terrain_overrides()
 	_tile_root=""
 	_sync_world_assets()
@@ -1092,7 +1103,7 @@ func _save(path: String) -> bool:
 	# #808：名前を付けていない新しい地図は、保存したファイル名を地図の名前（タブの名前）にする。
 	if map.name.strip_edges().is_empty() or map.name == "新しい地図":
 		map.name = path.get_file().get_basename()
-	var problem: String = files.write_work(path)
+	var problem: String = files.write_work(path, true)
 	if not problem.is_empty():
 		_message("保存できませんでした：%s　%s" % [path, problem])
 		return false
@@ -1146,6 +1157,10 @@ func _export_map(path: String) -> bool:
 		var loops := DataLoader.ObjectLoops.plan_map(model, "", map.common_object_defs)
 		problem = loops.problem
 		plan.sheets.merge(loops.sheets)
+	if problem.is_empty():
+		var terrain := DataLoader.TerrainAssets.plan_map(model, "", false)
+		problem = terrain.problem
+		plan.sheets.merge(terrain.sheets)
 	if problem.is_empty():
 		problem = sprite_assets.write_sheets(plan.sheets, path)
 	if not problem.is_empty():
@@ -1231,7 +1246,8 @@ func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}
 		snapshot[DataLoader.TEST_BATTLE_SETUP_KEY] = test_setup
 		if not trial_work.is_empty():
 			snapshot[DataLoader.TEST_BATTLE_WORK_KEY] = DataLoader.test_battle_work(trial_work)
-	if motion_preview.is_empty() and test_setup.is_empty() and not DataLoader.ObjectLoops.has_references(snapshot):
+	if motion_preview.is_empty() and test_setup.is_empty() and not DataLoader.ObjectLoops.has_references(snapshot) \
+			and not snapshot.has(DataLoader.TerrainAssets.FIELD):
 		file.store_string(BattleMap.dict_to_text(snapshot))
 	else:
 		if not motion_preview.is_empty(): snapshot["_motion_preview"] = motion_preview

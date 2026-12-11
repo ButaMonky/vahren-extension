@@ -29,6 +29,7 @@ static func map_snapshot(source) -> RefCounted:
 	var object_assets: Variant = source._object_loop_bundle
 	map._object_loop_bundle = object_assets.duplicate(true) if object_assets is Dictionary else object_assets
 	map._object_loop_origin = source._object_loop_origin
+	map._terrain_asset_model = source.terrain_asset_model().duplicate(true)
 	map.borders.horizontal=source.borders.horizontal.duplicate()
 	map.borders.vertical=source.borders.vertical.duplicate()
 	return map
