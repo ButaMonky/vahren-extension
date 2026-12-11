@@ -23,6 +23,8 @@ const PLAYER_TEAM := 0
 
 
 # 左ドラッグ中の四角を画面に描く
+const MoveLine := preload("res://scripts/battle_move_line.gd")
+
 class BoxOverlay extends Control:
 	var start := Vector2.ZERO
 	var now := Vector2.ZERO
@@ -33,6 +35,19 @@ class BoxOverlay extends Control:
 		var r := Rect2(start, now - start).abs()
 		draw_rect(r, Color(1, 1, 0.5, 0.12))
 		draw_rect(r, Color(1, 1, 0.5, 0.9), false, 1.0)
+
+
+# 右クリック長押しドラッグで引いている線
+class MoveLineOverlay extends Control:
+	var start := Vector2.ZERO
+	var now := Vector2.ZERO
+	var active := false
+	func _draw() -> void:
+		if not active:
+			return
+		draw_line(start, now, Color(0.5, 1, 0.6, 0.9), 2.0)
+		draw_circle(start, 4.0, Color(0.5, 1, 0.6, 0.9))
+		draw_circle(now, 4.0, Color(0.5, 1, 0.6, 0.9))
 
 
 # マップ切り替えの演出：画面が白く光り、光の筋が広がる（神々しい光）
@@ -80,6 +95,10 @@ var paused := false
 var _acc := 0.0
 var _panning := false
 var _left_down := false
+var _right_down := false
+var _right_start := Vector2.ZERO
+var _right_start_world := Vector2.ZERO
+var move_line := MoveLineOverlay.new()
 var _left_start := Vector2.ZERO
 var _fps_t := 0.0
 var _fps_frames := 0
@@ -139,6 +158,9 @@ func _ready() -> void:
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(box)
+	move_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	move_line.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(move_line)
 	layer.add_child(hud)
 	layer.add_child(minimap)
 	end_label.add_theme_font_override("font", font)
@@ -584,12 +606,29 @@ func _unhandled_input(event: InputEvent) -> void:
 					_click_select(get_global_mouse_position(), mb.shift_pressed)
 				else:
 					_box_select(_left_start, mb.position, mb.shift_pressed)
-		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			_command(get_global_mouse_position())
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				_right_down = true
+				_right_start = mb.position
+				_right_start_world = get_global_mouse_position()
+				move_line.start = mb.position
+				move_line.now = mb.position
+			elif _right_down:
+				_right_down = false
+				move_line.active = false
+				move_line.queue_redraw()
+				if mb.position.distance_to(_right_start) < MoveLine.MIN_DRAG_PX:
+					_command(_right_start_world)
+				else:
+					_command_line(_right_start_world, get_global_mouse_position())
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if _panning:
 			camera.position -= mm.relative / camera.zoom.x
+		if _right_down and mm.position.distance_to(_right_start) >= MoveLine.MIN_DRAG_PX:
+			move_line.active = true
+			move_line.now = mm.position
+			move_line.queue_redraw()
 		if _left_down and mm.position.distance_to(_left_start) >= 6.0:
 			box.active = true
 			box.now = mm.position
@@ -678,6 +717,34 @@ func _select_all() -> void:
 	for s in sim.squad_n:
 		if sim.squad_alive[s] == 1 and sim.squad_team[s] == PLAYER_TEAM and _player_owns_squad(s):
 			view.selected[s] = true
+
+
+# 選択中の自分の部隊のうち、命令できるものの番号（小さい順）。
+func _commandable_selected() -> Array:
+	var ids: Array = []
+	for squad: int in view.selected:
+		if squad >= 0 and squad < sim.squad_n and sim.squad_alive[squad] == 1 \
+				and sim.squad_team[squad] == PLAYER_TEAM and _player_owns_squad(squad) and not sim.player_locked_squads.has(squad):
+			ids.append(squad)
+	ids.sort()
+	return ids
+
+
+# 右クリック長押しドラッグ：引いた線の上に、選んだ部隊を横一列に並べて移動させる。
+func _command_line(wp_a: Vector2, wp_b: Vector2) -> void:
+	var ids := _commandable_selected()
+	if ids.is_empty():
+		return
+	var a: Vector2 = view.command_ground_at(wp_a)
+	var b: Vector2 = view.command_ground_at(wp_b)
+	var positions: Array = []
+	for sid in ids:
+		positions.append(sim.pos[sim.squad_leader[sid]])
+	var dests := MoveLine.assign(a, b, positions)
+	for i in ids.size():
+		var g: Vector2 = dests[i]
+		g = Vector2(clampf(g.x, 0.5, sim.map.width - 0.5), clampf(g.y, 0.5, sim.map.height - 0.5))
+		sim.order_move(ids[i], g)
 
 
 # 右クリック：敵の上なら攻撃、地面なら移動（いくつか選んでいれば横に並べて行き先をずらす）
