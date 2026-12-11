@@ -602,6 +602,8 @@ func _refresh_buttons() -> void:
 	buttons["join"].disabled = not my or not at_person
 	buttons["end"].disabled = not my
 	buttons["roster"].disabled = core == null
+	for cid: String in ["attack", "move", "hire"]:
+		buttons[cid].tooltip_text = _command_reason(cid) if not personal else ""
 	_refresh_compare_pin()
 	if core == null:
 		hint.text = ""
@@ -615,8 +617,31 @@ func _refresh_buttons() -> void:
 		hint.text = "移動先の拠点をクリック（光っている所）。[Esc] やめる"
 	elif personal:
 		hint.text = "本人のいる拠点で仕官するか、移動先を選べます。" if unaffiliated else "本人のいる拠点で、自分の部隊に命令できます。"
+	elif sel.is_empty():
+		hint.text = "あなたの番です。拠点の人材一覧から人材を選ぶと、出撃・移動・補充ができます。"
 	else:
 		hint.text = "あなたの番です。人材を選んで命令しましょう。"
+
+
+# 出撃・移動・兵を補充が使えない（または押すと断られる）理由。使えるなら空文字。
+# 規則は変えず、いまの選び方から画面で分かる理由だけを返す。
+func _command_reason(id: String) -> String:
+	if core == null or not core.is_player_turn() or dialog != null:
+		return ""
+	var own: bool = selected_base != "" and core.bases[selected_base]["owner"] == core.player_faction()
+	if not own:
+		return "自勢力の拠点を選んでください"
+	var sel: Array = _my_selected()
+	if id == "hire":
+		if sel.is_empty():
+			return "兵を補充する人材を一覧から選んでください"
+		return "兵を補充できるのは1人ずつです。人材を1人だけ選んでください" if sel.size() > 1 else ""
+	if sel.is_empty():
+		return "%sする人材を一覧から選んでください" % ("出撃" if id == "attack" else "移動")
+	for pid: String in sel:
+		if bool(core.persons[pid]["acted"]):
+			return "%s は今月はもう行動しました" % core.persons[pid]["name"]
+	return ""
 
 
 # 比較は自軍・他勢力を問わず、いま選んだ拠点を固定する。
