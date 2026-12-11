@@ -406,7 +406,7 @@ static func _inspect_event_assets(out: Array[Dictionary], data: Dictionary, asse
 				missing_audio[scene] = []
 			missing_audio[scene].append(description)
 			issue.message = "%s　%s" % [issue.label, description]
-		else:
+		elif not issue.get("image_unreadable", false):
 			issue.message = "%sが見つかりません。　%s" % [issue.label, issue.original_path]
 		if issue.field == "mask":
 			# マスクの一覧は以前と同じイベントへの行から、素材の差し替えも開く。

@@ -33,11 +33,17 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 		_new_asset_prefix = "add-" + Crypto.new().generate_random_bytes(16).hex_encode() + "-"
 	else:
 		payload[WORK_ID] = Crypto.new().generate_random_bytes(16).hex_encode()
+	var image_checks: Dictionary[String, bool] = {}
 	for ref: Dictionary in _references(payload):
 		var kind: String = ref.get("pack_kind", ref.kind)
 		if kind in ["frame_png", "gpu_font", "dialogue_audio"] and not _exists(_source_path(ref), kind):
 			problem = "%s の素材を開けません：%s" % [ref.label, ref.path]
 			return ERR_INVALID_DATA
+		if _checks_shot_image(ref):
+			var source := _source_path(ref)
+			if _exists(source, "image") and not _checked_image(source, image_checks):
+				problem = "%s の画像を開けません：%s" % [ref.label, ref.path]
+				return ERR_INVALID_DATA
 		# 演出の音の帯は、黙って無音になる配布物を作らないよう中身まで確かめる（#1227）。
 		var audio_problem := _timeline_audio_problem(ref)
 		if not audio_problem.is_empty():
@@ -113,20 +119,28 @@ func _retain_package_assets(source_root: String) -> void:
 
 # 持ち運び用の明示した参照だけを、新しいシナリオの場所から開く。
 func resolve(data: Dictionary, root: String, allow_missing := false, check_map_header := false) -> void:
+	var image_checks: Dictionary[String, bool] = {}
 	for ref: Dictionary in _references(data):
 		var resolved := _resolve_path(ref.path, ref.kind, root, allow_missing, check_map_header)
 		ref.owner[ref.key] = resolved
 		var kind: String = ref.get("pack_kind", ref.kind)
-		if kind in ["frame_png", "gpu_font", "dialogue_audio"] and ref.path.begins_with(PREFIX) and _embedded_asset_missing(ref, resolved, kind):
+		if not ref.path.begins_with(PREFIX):
+			continue
+		if (kind in ["frame_png", "gpu_font", "dialogue_audio"] or _checks_shot_image(ref)) \
+				and _embedded_asset_missing(ref, resolved, kind, image_checks):
 			if allow_missing:
 				has_missing = true
 			else:
 				problem = "%s の%sを開けません：%s" % [ref.label, "書体" if ref.kind == "gpu_font" else "画像", ref.path]
 
 
-func _embedded_asset_missing(ref: Dictionary, resolved: String, kind: String) -> bool:
+func _embedded_asset_missing(ref: Dictionary, resolved: String, kind: String, image_checks: Dictionary[String, bool]) -> bool:
 	var missing_only: bool = problem == "作品のフォルダーに素材が見つかりません：" + ref.path
-	return (problem.is_empty() or missing_only) and not _exists(resolved, kind)
+	if not problem.is_empty() and not missing_only:
+		return false
+	if _checks_shot_image(ref):
+		return not missing_only and not _checked_image(resolved, image_checks)
+	return not _exists(resolved, kind)
 
 
 # 参照と使用箇所を同時に集め、壊れた親素材と動きの部品を区別する。
@@ -153,15 +167,32 @@ static func embedded_issues(data: Dictionary, root: String) -> Array[Dictionary]
 # 共通の素材検査で、素材そのものと動きに含まれる部品を区別する。
 static func _missing_references(refs: Array[Dictionary], root: String) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
+	var image_checks: Dictionary[String, bool] = {}
 	for ref: Dictionary in refs:
 		var source := _source_path(ref)
 		if ref.kind == "rig":
 			_collect_rig_missing(result, ref, source, root)
 		elif not _exists(source, ref.get("pack_kind", ref.kind)):
 			_add_missing(result, ref, root)
+		elif _checks_shot_image(ref) and not _checked_image(source, image_checks):
+			var unreadable := ref.duplicate()
+			unreadable.image_unreadable = true
+			_add_missing(result, unreadable, root)
 		elif ref.kind == "map":
 			_collect_map_missing(result, ref, source, root)
 	return result
+
+
+# 戦略の演出帯には実際に読める画像が必要。同じ画像は検査の一巡につき一度だけ読む。
+static func _checks_shot_image(ref: Dictionary) -> bool:
+	return ref.kind == "image" and ref.has("track_path")
+
+
+static func _checked_image(path: String, readings: Dictionary[String, bool]) -> bool:
+	var key := _asset_key(path)
+	if not readings.has(key):
+		readings[key] = _rig_image_readable(path)
+	return readings[key]
 
 
 # 修復用の一覧には参照先のコンテナを渡さない。
@@ -181,6 +212,8 @@ static func _add_missing(out: Array[Dictionary], ref: Dictionary, root: String) 
 	var problem := ref.duplicate()
 	problem.original_path = stored_path(ref.path, root)
 	problem.message = "%s　%s" % [ref.label, problem.original_path]
+	if ref.get("image_unreadable", false):
+		problem.message = "%sを開けません。　%s" % [ref.label, problem.original_path]
 	out.append(problem)
 
 
