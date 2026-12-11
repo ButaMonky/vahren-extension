@@ -6,6 +6,7 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const Cuts := preload("cutscene_sample.gd")
+const Timing := preload("cutscene_timeline_diagnostics.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
@@ -34,6 +35,11 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 		var kind: String = ref.get("pack_kind", ref.kind)
 		if kind in ["frame_png", "gpu_font", "dialogue_audio"] and not _exists(_source_path(ref), kind):
 			problem = "%s の素材を開けません：%s" % [ref.label, ref.path]
+			return ERR_INVALID_DATA
+		# 演出の音の帯は、黙って無音になる配布物を作らないよう中身まで確かめる（#1227）。
+		var audio_problem := _timeline_audio_problem(ref)
+		if not audio_problem.is_empty():
+			problem = audio_problem
 			return ERR_INVALID_DATA
 		ref.owner[ref.key] = _pack_external(ref.path, kind)
 		if not problem.is_empty():
@@ -79,6 +85,16 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 		if problem.is_empty():
 			problem = "作品を書き出せませんでした。"
 	return result
+
+
+# 音の帯の音源（台詞の声や素材の追加時の確認とは別）が、見つからない・読めないときの理由を返す。
+static func _timeline_audio_problem(ref: Dictionary) -> String:
+	if ref.kind != "audio" or ref.get("field", "") != "source" or not Timing.checkable_audio_source(ref.path):
+		return ""
+	var state := Timing.audio_source_state(_source_path(ref), {})
+	if state == Timing.AUDIO_READABLE:
+		return ""
+	return "%s　%s" % [ref.label, Timing.audio_problem_text(ref.path, state)]
 
 
 # 旧セーブの参照も維持するため、同じ作品の再書き出しでは未使用の素材も同名で残す。
