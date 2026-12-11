@@ -6,6 +6,7 @@ const Loader := preload("res://scripts/data_loader.gd")
 const Strategy := preload("res://scripts/strategy/strategy_data.gd")
 const Author := preload("res://scripts/strategy/scenario_authoring.gd")
 const Growth := preload("res://scripts/growth.gd")
+const Battle := preload("res://scripts/strategy/strategy_battle.gd")
 var passed := 0
 var failed := 0
 
@@ -161,6 +162,9 @@ func _strategy_new_rules() -> void:
 	core._gain_exp(p)
 	_check(p.level == 2 and p.exp == 50, "新方式は exp_win を足し、必要量 100 で Lv+1")
 	_check(p.troop_ranks == [[2, 50], [4, 29, {"atk": 2}]], "生き残った兵にも足す（伸ばした分は残す）")
+	var stage: Dictionary = Battle.build_stage(core, {"from": p.base, "to": p.base, "seed": 1, "attackers": ["p02"], "defenders": []}, "attack")
+	_check(stage.squads[0].troops[0].get("ranks") == p.troop_ranks and stage.get("_growth_rules", {}).get("exp_win") == 150
+		and stage.squads[0].leader_level == 2, "出撃の設定へ兵のレベル・作品の決まり・隊長のレベルを渡す")
 	core.faction(p.faction).money = 100000
 	var err: String = core.hire_troops("p02", String(p.troop))
 	_check(err.is_empty() and (p.troop_ranks as Array).size() == int(p.troops) and p.troop_ranks[2] == [2, 0],
