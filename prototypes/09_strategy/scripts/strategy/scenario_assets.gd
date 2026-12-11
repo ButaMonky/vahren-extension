@@ -43,6 +43,8 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 		if not audio_problem.is_empty():
 			problem = audio_problem
 			return ERR_INVALID_DATA
+		if kind == "rig" and not _is_external_asset(ref.path):
+			_check_builtin_rig(_source_path(ref))
 		ref.owner[ref.key] = _pack_external(ref.path, kind)
 		if not problem.is_empty():
 			return ERR_INVALID_DATA
@@ -153,10 +155,10 @@ static func _missing_references(refs: Array[Dictionary], root: String) -> Array[
 	var result: Array[Dictionary] = []
 	for ref: Dictionary in refs:
 		var source := _source_path(ref)
-		if not _exists(source, ref.get("pack_kind", ref.kind)):
-			_add_missing(result, ref, root)
-		elif ref.kind == "rig":
+		if ref.kind == "rig":
 			_collect_rig_missing(result, ref, source, root)
+		elif not _exists(source, ref.get("pack_kind", ref.kind)):
+			_add_missing(result, ref, root)
 		elif ref.kind == "map":
 			_collect_map_missing(result, ref, source, root)
 	return result
@@ -191,6 +193,8 @@ static func _source_path(ref: Dictionary) -> String:
 
 
 static func _exists(path: String, kind: String) -> bool:
+	if kind == "rig":
+		return not _read_rig_revision(path).is_empty()
 	if kind == "frame_png":
 		return Cuts.FrameClip.readable_png(path)
 	if kind == "gpu_font":
@@ -209,22 +213,23 @@ static func _exists(path: String, kind: String) -> bool:
 # 部品の索引と照合値は、同じ一回の読込から求める。
 static func _read_rig_revision(path: String) -> Dictionary:
 	var raw := FileAccess.get_file_as_string(path)
-	var parsed: Variant = JSON.parse_string(raw)
-	if parsed is Dictionary and Rig.validate(parsed).is_empty():
-		return {"data": parsed, "revision": raw.sha256_text()}
+	var json := JSON.new()
+	if not raw.is_empty() and json.parse(raw) == OK and json.data is Dictionary and Rig.validate(json.data).is_empty():
+		return {"data": json.data, "revision": raw.sha256_text()}
 	return {}
 
 
 # 動きの文書を使う箇所ごとに、そこで欠けている部品画像を示す。
 static func _collect_rig_missing(out: Array[Dictionary], ref: Dictionary, source: String, root: String) -> void:
-	var snapshot := _read_rig_revision(source) if ref.has("project_owner") else {"data": Rig.load_file(source)}
-	var rig: Dictionary = snapshot.get("data", {})
-	if rig.is_empty():
+	var snapshot := _read_rig_revision(source)
+	if snapshot.is_empty():
+		_add_missing(out, ref, root)
 		return
+	var rig: Dictionary = snapshot.data
 	var revision: String = snapshot.get("revision", "")
 	for field: Dictionary in _rig_fields(rig):
 		var path := Rig.image_path(source, field.path)
-		if _exists(path, "image"):
+		if _rig_image_readable(path):
 			continue
 		var missing := ref.duplicate()
 		missing.route = "repair_rig"
@@ -275,18 +280,13 @@ static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, p
 			ref.path = source
 			_add_missing(out, ref, root)
 		elif ref.kind == "rig":
-			var rig := Rig.load_file(source)
-			if rig.is_empty():
-				continue
-			_update_rig_images(rig, func(image: String) -> String:
-				var absolute := Rig.image_path(source, image)
-				if not _exists(absolute, "image"):
-					var missing := ref.duplicate()
-					missing.label = String(ref.label) + "／動きの部品画像"
-					missing.kind = "image"
-					missing.path = absolute
-					_add_missing(out, missing, root)
-				return image)
+			ref.map_revision = raw.sha256_text()
+			ref.map_owner = Composition.UseIdentity.new(base_ref.owner)
+			var rows: Array[Dictionary] = []
+			_collect_rig_missing(rows, ref, source, root)
+			for row: Dictionary in rows:
+				row.route = "repair_embedded"
+				out.append(row)
 
 
 # 同梱画像は各ローダーで再検査し、欠落した正確な欄を返す。
@@ -456,6 +456,7 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 		if sheet.is_empty():
 			return false
 	var found := not sheet.is_empty()
+	var staged_motion: Array[String] = []
 	for ref: Dictionary in _embedded_fields(path, selected, parsed):
 		var relative: bool = ref.path.begins_with("./")
 		var source := _embedded_source(path, ref.path)
@@ -463,8 +464,15 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 			source = BattleCutscene.adjacent_asset_path(path, ref.path, true)
 			if source.is_empty():
 				problem = "戦闘の演出素材の場所が正しくありません：" + String(ref.path)
+				for staged_path: String in staged_motion:
+					DirAccess.remove_absolute(staged_path)
 				return false
-		if sheet.is_empty() and ref.slot == issue.slot and ref.kind == issue.kind and _asset_key(source) == _asset_key(issue.path) \
+		if sheet.is_empty() and ref.slot == issue.slot and ref.kind == "rig" and issue.has("rig_slot") \
+				and _asset_key(source) == _asset_key(issue.rig_source):
+			if not _repair_embedded_rig_part(ref, source, issue, stored, staged_motion):
+				return false
+			found = true
+		elif sheet.is_empty() and ref.slot == issue.slot and ref.kind == issue.kind and _asset_key(source) == _asset_key(issue.path) \
 				and not _exists(source, ref.kind):
 			ref.owner[ref.key] = stored
 			found = true
@@ -475,11 +483,27 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 		return false
 	var destination := _stage_repaired_map(parsed, path, staged, sheet)
 	if destination.is_empty():
+		for staged_path: String in staged_motion:
+			DirAccess.remove_absolute(staged_path)
 		return false
+	staged.append_array(staged_motion)
 	for ref: Dictionary in maps:
 		if is_same(ref, selected) or (replace_all and _asset_key(_source_path(ref)) == _asset_key(path)):
 			ref.owner[ref.key] = destination
 	return true
+
+
+# 戦場から参照した動きも、文書の版と部品欄を照合してから複製を作る。
+func _repair_embedded_rig_part(ref: Dictionary, source: String, issue: Dictionary,
+		replacement: String, staged: Array[String]) -> bool:
+	var rows: Array[Dictionary] = []
+	_collect_rig_missing(rows, ref, source, "")
+	for row: Dictionary in rows:
+		if row.get("rig_slot") == issue.rig_slot and row.get("rig_revision") == issue.rig_revision \
+				and _asset_key(row.path) == _asset_key(issue.path):
+			return _replace_rig_images([row], replacement, staged)
+	problem = "欠落状態が変わりました。作品の検査から選び直してください。"
+	return false
 
 
 # 壊れたPNGでも該当欄を再検査し、検証した画像のバイト列をそのまま書き出す。
@@ -576,11 +600,11 @@ func _stage_repaired_map(map: Dictionary, source: String, staged: Array[String],
 static func same_use(a: Dictionary, b: Dictionary) -> bool:
 	if a.get("asset_route", a.get("route")) != b.get("asset_route", b.get("route")):
 		return false
-	for key: String in ["id", "node", "kind", "path", "rig_source", "rig_slot"]:
+	for key: String in ["id", "node", "kind", "path", "rig_source", "rig_slot", "rig_revision"]:
 		if a.get(key) != b.get(key):
 			return false
 	if a.has("project_owner") or b.has("project_owner"):
-		return a.get("slot") == b.get("slot") and a.get("rig_revision") == b.get("rig_revision") \
+		return a.get("slot") == b.get("slot") \
 			and Composition.same_identity(a.get("project_owner"), b.get("project_owner"))
 	if a.has("map_revision") or b.has("map_revision"):
 		return a.get("map_revision") == b.get("map_revision") and a.get("map_path") == b.get("map_path") \
@@ -634,7 +658,7 @@ func replacement_problem(kind: String, path: String) -> String:
 			if rig.is_empty():
 				return "ボーン・動きから保存したJSONを選んでください。"
 			for field: Dictionary in _rig_fields(rig):
-				if Rig.read_image(path, field.path) == null:
+				if not _rig_image_readable(Rig.image_path(path, field.path)):
 					return "指定した動きの部品画像が開けません：" + String(field.path)
 	return ""
 
@@ -645,6 +669,17 @@ static func _png_signature(path: String) -> bool:
 		return false
 	var file := FileAccess.open(path, FileAccess.READ)
 	return file != null and file.get_buffer(8) == PackedByteArray([137, 80, 78, 71, 13, 10, 26, 10])
+
+
+# 実際に描画できる画像を使う。PNGは拡張子だけを付けた別形式も拒む。
+static func _rig_image_readable(path: String) -> bool:
+	var present := FileAccess.file_exists(path)
+	var image := Image.new()
+	if present and path.get_extension().to_lower() == "png":
+		return _png_signature(path) and image.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) == OK
+	if ResourceLoader.exists(path, "Texture2D"):
+		return ResourceLoader.load(path, "Texture2D") is Texture2D
+	return present and image.load(path) == OK and not image.is_empty()
 
 
 # 元の動きは変更せず、使用元ごとに直した画像を参照する複製を作る。
@@ -977,13 +1012,38 @@ static func _ref(out: Array[Dictionary], owner: Dictionary, key: Variant, kind: 
 
 
 # ゲーム本体の相対参照と res:// は別環境にもある。外部ファイルだけをコピーする。
+# 外部フォルダーにある参照だけを作品の assets に移す。
+static func _is_external_asset(path: String) -> bool:
+	return not path.begins_with("res://") and (path.is_absolute_path() or path.begins_with("user://"))
+
+
+# ゲーム本体の動きは参照を保つが、作者側の素材検査には通す。
+func _check_builtin_rig(path: String, allow_missing := false) -> void:
+	if not problem.is_empty():
+		return
+	var rig: Dictionary = _read_rig_revision(path).get("data", {})
+	if rig.is_empty():
+		if allow_missing:
+			has_missing = true
+		else:
+			problem = "動きのJSONを開けません：" + path
+		return
+	for field: Dictionary in _rig_fields(rig):
+		if not _rig_image_readable(Rig.image_path(path, field.path)):
+			if allow_missing:
+				has_missing = true
+			else:
+				problem = "動きの部品画像を開けません：%s／%s" % [path, field.path]
+			return
+
+
 func _pack_external(path: String, kind: String) -> String:
 	# 台帳付きの素材は本体の res:// にあっても作品へ同梱する。
 	if kind in ["frame_png", "gpu_font", "dialogue_audio"]:
 		var source := ProjectSettings.globalize_path(Rig.image_path(Canvas.SOURCE_BASE, path)).simplify_path()
 		var copy_kind: String = {"frame_png": "image", "dialogue_audio": "audio"}.get(kind, kind)
 		return _plan_copy(source, copy_kind)
-	if path.begins_with("res://") or (not path.is_absolute_path() and not path.begins_with("user://")):
+	if not _is_external_asset(path):
 		# 本体にある地図は従来の参照を保つ。同梱画像のある自作地図だけ一緒に運ぶ。
 		if kind == "map":
 			var source := Loader.battle_map_path(path)
@@ -995,6 +1055,16 @@ func _pack_external(path: String, kind: String) -> String:
 					return path
 				if terrain.changed or terrain.sheets.size() > 0 or GimmickSprites.has_references(model) or ObjectLoops.has_references(model):
 					return _plan_copy(ProjectSettings.globalize_path(source).simplify_path(), kind)
+				# 地図自体をコピーしない場合も、演出の動きは配布前に開く。
+				for ref: Dictionary in _embedded_fields(source, {"id": "", "slot": "", "label": ""}, model):
+					if ref.kind == "rig":
+						var motion: String = ref.path
+						var origin := BattleCutscene.adjacent_asset_path(source, motion, true) if motion.begins_with("./") \
+							else _embedded_source(source, motion)
+						if origin.is_empty():
+							problem = "戦闘の演出の動きの場所が正しくありません：" + motion
+							return path
+						_check_builtin_rig(origin)
 		return path
 	return _plan_copy(ProjectSettings.globalize_path(path).simplify_path(), kind)
 
@@ -1006,11 +1076,9 @@ func _plan_copy(path: String, kind: String) -> String:
 	var retained := "retained|" + path
 	if _copies.has(retained):
 		if kind == "map":
-			var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-			if map is Dictionary:
-				var issues := Loader.TerrainAssets.issues(map, path)
-				if not issues.is_empty():
-					problem = issues[0].message
+			_check_battle_map(path)
+		elif kind == "rig":
+			_check_rig_file(path, path, false)
 		return _copies[retained].relative
 	var key := kind + "|" + path
 	if _copies.has(key):
@@ -1031,7 +1099,7 @@ func _plan_copy(path: String, kind: String) -> String:
 	_copies[key] = entry
 	_reserved[relative] = entry
 	if kind == "rig":
-		var rig := Rig.load_file(path)
+		var rig: Dictionary = _read_rig_revision(path).get("data", {})
 		if rig.is_empty():
 			problem = "動きのJSONを開けません：" + path
 			return path
@@ -1086,6 +1154,8 @@ func _pack_battle_map(path: String, entry: Dictionary) -> void:
 		return
 	for shot: Dictionary in BattleCutscene.map_shots(map):
 		BattleCutscene.change_sources(shot, func(source: String, asset_kind: String) -> String:
+			if asset_kind == "rig" and not _is_external_asset(source):
+				_check_builtin_rig(Rig.image_path(Canvas.SOURCE_BASE, source))
 			var packed := _pack_external(source, asset_kind)
 			return "./" + packed.get_file() if packed.begins_with(PREFIX) else packed)
 	entry.map = map
@@ -1118,6 +1188,9 @@ static func _update_rig_images(rig: Dictionary, convert: Callable) -> void:
 # 動きのファイルと画像は同じ assets の中に置く。
 func _pack_rig_image(image: String, rig: String) -> String:
 	var path := Rig.image_path(rig, image)
+	if not _rig_image_readable(path):
+		problem = "動きの部品画像を開けません：%s／%s" % [rig, image]
+		return image
 	if path.begins_with("res://"):
 		return path
 	var packed := _pack_external(path, "image")
@@ -1141,11 +1214,7 @@ func _resolve_path(path: String, kind: String, root: String, allow_missing: bool
 			else:
 				problem = "作品のフォルダーに素材が見つかりません：" + path
 		elif kind == "rig":
-			var rig := Rig.load_file(absolute)
-			if rig.is_empty():
-				problem = "作品の動きのJSONを開けません：" + path
-			else:
-				_update_rig_images(rig, _check_rig_image.bind(absolute, allow_missing))
+			_check_rig_file(absolute, path, allow_missing)
 		elif kind == "map":
 			_check_battle_map(absolute, allow_missing, check_map_header)
 	return absolute
@@ -1183,15 +1252,11 @@ func _check_battle_map(path: String, allow_missing := false, check_header := fal
 		has_missing = true
 	for shot: Dictionary in BattleCutscene.map_shots(map):
 		BattleCutscene.change_sources(shot, func(source: String, kind: String) -> String:
-			if problem.is_empty() and kind == "rig" and not source.begins_with("res://"):
-				if allow_missing and not FileAccess.file_exists(source):
-					has_missing = true
+			if problem.is_empty() and kind == "rig":
+				if _is_external_asset(source):
+					_check_rig_file(source, source, allow_missing)
 				else:
-					var rig := Rig.load_file(source)
-					if rig.is_empty():
-						problem = "戦闘の演出の動きを開けません：" + source
-					else:
-						_update_rig_images(rig, _check_rig_image.bind(source, allow_missing))
+					_check_builtin_rig(Rig.image_path(Canvas.SOURCE_BASE, source), allow_missing)
 			return source)
 
 
@@ -1215,14 +1280,30 @@ static func _valid_battle_map_header(map: Variant) -> bool:
 		return (edge is float or edge is int) and is_finite(float(edge)) and float(edge) >= 1.0)
 
 
+# 文書が壊れた場合も、制作画面では動き全体を選び直せる。
+func _check_rig_file(source: String, shown_path: String, allow_missing: bool) -> void:
+	var rig: Dictionary = _read_rig_revision(source).get("data", {})
+	if not rig.is_empty():
+		_update_rig_images(rig, _check_rig_image.bind(source, allow_missing))
+	elif allow_missing:
+		has_missing = true
+	else:
+		problem = "作品の動きのJSONを開けません：" + shown_path
+
+
 # 動きのJSONだけが残った場合も、足りない部品を開く前に案内する。
 func _check_rig_image(image: String, rig: String, allow_missing := false) -> String:
-	if problem.is_empty() and not image.begins_with("res://"):
-		if image != image.get_file() or image in [".", ".."] or not image.is_valid_filename():
-			problem = "作品の動きの部品の場所が正しくありません：" + image
-		elif not FileAccess.file_exists(Rig.image_path(rig, image)):
+	if not problem.is_empty():
+		return image
+	if not image.begins_with("res://") and (image != image.get_file() or image in [".", ".."] or not image.is_valid_filename()):
+		problem = "作品の動きの部品の場所が正しくありません：" + image
+	else:
+		var path := Rig.image_path(rig, image)
+		if not _rig_image_readable(path):
 			if allow_missing:
 				has_missing = true
+			elif FileAccess.file_exists(path):
+				problem = "作品の動きの部品画像を開けません：" + image
 			else:
 				problem = "作品の動きの部品が見つかりません：" + image
 	return image
