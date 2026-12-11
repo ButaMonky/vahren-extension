@@ -1136,7 +1136,7 @@ func _confirm_delete() -> void:
 	var ask := ConfirmationDialog.new()
 	ask.name = "EventDeleteNodeConfirm"
 	ask.title = "場面を削除"
-	ask.dialog_text = "次の場面を削除しますか？\n\n%s「%s」\nID：%s\n\n削除した場面は［最近削除した場面…］から戻せます（この画面を閉じるまで）。Ctrl+Z では戻りません。" % [
+	ask.dialog_text = "次の場面を削除しますか？\n\n%s「%s」\nID：%s\n\n削除した場面は［最近削除した場面…］から戻せます（この作品の編集を終えるまで）。Ctrl+Z では戻りません。" % [
 		Flow.NODE_KINDS.get(n.kind, n.kind), String(n.get("title", n.id)), n.id]
 	ask.ok_button_text = "削除する"
 	ask.cancel_button_text = "やめる"
@@ -1172,6 +1172,11 @@ func _remember_deleted_scene(event: Dictionary, node: Dictionary, index: int) ->
 		_deleted_scenes.pop_front()
 
 
+# #1319：持ち主（地図の画面）の保管場所をそのまま使う。画面を開き直しても候補が残る。
+func share_deleted_scenes(storage: Array) -> void:
+	_deleted_scenes = storage
+
+
 # 最近削除した場面を新しい順に返す（一覧の表示と試験用）。
 func deleted_scenes() -> Array:
 	var newest_first := _deleted_scenes.duplicate()
@@ -1202,7 +1207,7 @@ func open_deleted_scenes() -> AcceptDialog:
 	box.custom_minimum_size = Vector2(720, 0)
 	dialog.add_child(box)
 	var note := Label.new()
-	note.text = "この画面を閉じると一覧は消えます（最大%d件。古いものから消えます）。" % DELETED_SCENES_MAX
+	note.text = "この作品の編集を終える（別の作品を開く）と一覧は消えます（最大%d件。古いものから消えます）。" % DELETED_SCENES_MAX
 	box.add_child(note)
 	var list := deleted_scenes()
 	if list.is_empty():

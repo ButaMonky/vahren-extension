@@ -325,23 +325,51 @@ func _fight_and_return(game: Node, attack: Dictionary, stage: Dictionary, siege 
 	return returned
 
 
-# 戦略の通常処理で行動を更新し、野戦の主力を予備隊の拠点へ移す。
+# 戦略の通常処理で行動を更新し、主力を予備隊の拠点（桟橋）へ集めて満員まで補充する。
+# 野戦で元の隊長が倒れた隊は街へ下がるため、街→野戦の地点→桟橋と実際の移動で合流させる。
 func _prepare_siege(game: Node, field: String, slip: String, main: Array) -> Array:
 	var core = game.core
 	var faction: String = core.player_faction()
-	var moving: Array = main.filter(func(id: String) -> bool: return core.persons[id].base == field)
-	if not _check(_next_turn(core) and not moving.is_empty() and core.move(moving, slip).is_empty(),
-			"%s の野戦生存隊が開通した山道を移動" % faction):
+	var gathered := true
+	for turn: int in 4:
+		var away: Array = main.filter(func(id: String) -> bool: return core.persons[id].base != slip)
+		if away.is_empty():
+			break
+		gathered = _next_turn(core)
+		for id: String in away:
+			var step: String = _next_step(core, core.persons[id].base, slip, faction)
+			gathered = gathered and not step.is_empty() and core.move([id], step).is_empty()
+	if not _check(gathered and main.all(func(id: String) -> bool: return core.persons[id].base == slip),
+			"%s の主力が道を通って開通した山道の桟橋へ集まる" % faction):
 		return []
 	if not _check(_next_turn(core), "%s の次の行動で主力と予備隊が出撃可能" % faction):
 		return []
 	var army: Array = core.persons_in(slip, faction).map(func(person: Dictionary) -> String:
-		if person.troops < 7:
+		if person.troops < core.max_troops(person):
 			core.hire_troops(person.id, person.troop)
 		return person.id)
-	_check(army.size() >= 3 and core.can_attack(army, "tide_keep").is_empty(),
-		"%s の主力と予備隊が実際の攻城候補になる" % faction)
+	_check(army.size() >= 3 and army.all(func(id: String) -> bool:
+			return core.persons[id].troops == core.max_troops(core.persons[id]))
+		and core.can_attack(army, "tide_keep").is_empty(),
+		"%s の主力と予備隊が満員の実際の攻城候補になる" % faction)
 	return army
+
+
+# 自勢力の拠点だけを通る最短の道の、次の1歩を返す（無ければ空）。
+func _next_step(core, from: String, goal: String, faction: String) -> String:
+	var previous := {from: ""}
+	var queue: Array = [from]
+	while not queue.is_empty():
+		var here: String = queue.pop_front()
+		if here == goal:
+			while previous[here] != from:
+				here = previous[here]
+			return here
+		for next: String in core.roads[here]:
+			if not previous.has(next) and core.bases[next].owner == faction:
+				previous[next] = here
+				queue.append(next)
+	return ""
 
 
 func _next_turn(core) -> bool:

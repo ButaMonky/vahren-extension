@@ -151,12 +151,26 @@ func _run() -> void:
 		and reopened.data.events[0].nodes == gate.nodes, "戻した場面を含めて保存し、開き直しても一致する")
 	_check(not FileAccess.get_file_as_string(path).contains("deleted"), "最近削除した場面は作品ファイルに保存しない")
 
-	# 画面を閉じると一覧は消える
+	# #1319：イベント編集の画面を閉じて開き直しても、同じ作品を編集しているあいだは一覧が残る。
+	var before_close: int = events.deleted_scenes().size()
 	events.close_requested.emit()
 	await process_frame
 	var again: Control = map._open_events()
 	await process_frame
-	_check(not is_instance_valid(events) and again.deleted_scenes().is_empty(), "画面を開き直すと一覧は空になる")
+	_check(not is_instance_valid(events) and again.deleted_scenes().size() == before_close and before_close == 10,
+		"地図へ戻って開き直しても、削除した場面の一覧が残る")
+	# 保存しても候補は消えず、戻せる。
+	map._save(path, true)
+	await process_frame
+	_check(again.deleted_scenes().size() == before_close, "保存しても復元候補を消さない")
+	again.close_requested.emit()
+	await process_frame
+	# 別の作品を開くと、前の作品の候補は混ざらない。
+	map._load(path)
+	await process_frame
+	var other: Control = map._open_events()
+	await process_frame
+	_check(other.deleted_scenes().is_empty(), "別の作品を開くと、前の作品の復元候補を混ぜない")
 	map.queue_free()
 	await process_frame
 	_remove(folder)

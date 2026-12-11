@@ -91,6 +91,10 @@ func _spin(panel: Container, label: String) -> SpinBox:
 	for i in range(nodes.size() - 1):
 		if nodes[i] is Label and nodes[i].text == label and nodes[i + 1] is SpinBox:
 			return nodes[i + 1]
+		# 時間の欄は秒とフレームを横に並べた行に入っている。先頭が秒の欄。
+		if nodes[i] is Label and nodes[i].text == label and nodes[i + 1] is HBoxContainer \
+				and nodes[i + 1].get_child_count() > 0 and nodes[i + 1].get_child(0) is SpinBox:
+			return nodes[i + 1].get_child(0)
 	return null
 
 

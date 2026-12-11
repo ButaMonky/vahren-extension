@@ -8,6 +8,7 @@ const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
+const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const SquadAuthoring := preload("squad_authoring.gd")
 
 const MAX_TICKS := 20000     # 念のための上限（ふつうは戦闘の決まりの時間切れ 300 秒で終わる。時間切れは守り側の勝ち）
@@ -80,6 +81,9 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	var limit := BattleTime.authored_seconds(to.get(BattleTime.BASE_FIELD))
 	if limit > 0:
 		stage[BattleTime.RULE_FIELD] = limit
+	var objectives := BattleObjectives.clean(to.get(BattleObjectives.BASE_FIELD))
+	if not objectives.is_empty():
+		stage[BattleObjectives.RULE_FIELD] = objectives
 	if switch is Dictionary and not String(switch.get("map", "")).is_empty():
 		stage["events"] = [{"when": {"type": "time", "t": switch.after_sec},
 			"do": [{"type": "switch_map", "map": switch.map, "mode": "keep", "resolve_map_assets": true}]}]

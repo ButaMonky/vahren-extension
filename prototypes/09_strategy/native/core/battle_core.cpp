@@ -385,6 +385,15 @@ void Battle::order_move(int squad, Vec2 p) {
 	sq.goal = landing(p,units[sq.leader].mt);
 	sq.target_squad = -1;
 	sq.path_tick = -1000;
+	sq.has_arrive_facing = false;
+}
+
+void Battle::order_move_facing(int squad, Vec2 p, Vec2 facing) {
+	order_move(squad, p);
+	if (squad < 0 || squad >= (int)squads.size() || squads[squad].leader < 0) return;
+	if (!std::isfinite(facing.x) || !std::isfinite(facing.y) || facing.length_sq() <= 0.0f) return;
+	squads[squad].has_arrive_facing = true;
+	squads[squad].arrive_facing = facing.normalized();
 }
 
 void Battle::order_attack(int squad, int target) {
@@ -393,6 +402,7 @@ void Battle::order_attack(int squad, int target) {
 	sq.follow_person = sq.follow_target = -1;
 	sq.manual = true;
 	sq.order = ORDER_ATTACK;
+	sq.has_arrive_facing = false;
 	sq.target_squad = target;
 	sq.path_tick = -1000;
 }
@@ -421,6 +431,7 @@ void Battle::release_squad(int squad) {
 	Squad &sq = squads[squad];
 	sq.manual = false;
 	sq.order = ORDER_NONE;
+	sq.has_arrive_facing = false;
 	sq.target_squad = -1;
 	sq.follow_person = sq.follow_target = -1;
 	sq.path.clear();
@@ -815,6 +826,7 @@ void Battle::update_squad(Squad &sq) {
 		}
 		if (best >= 0 && (sq.order != ORDER_ATTACK || sq.target_squad != best)) {
 			sq.order = ORDER_ATTACK;
+			sq.has_arrive_facing = false;
 			sq.target_squad = best;
 			sq.path_tick = -1000;
 		}
@@ -822,6 +834,7 @@ void Battle::update_squad(Squad &sq) {
 	if (sq.order == ORDER_ATTACK) {
 		if (sq.target_squad < 0 || !squads[sq.target_squad].alive) {
 			sq.order = ORDER_NONE;
+			sq.has_arrive_facing = false;
 			if (auto_team[sq.team]) {
 				sq.manual = false;
 			}
@@ -852,6 +865,7 @@ bool Battle::update_follow(Squad &sq, const Unit &leader) {
 	const float distance = offset.length();
 	if (distance <= 1.8f) {
 		sq.order = ORDER_NONE;
+		sq.has_arrive_facing = false;
 		sq.path.clear();
 		sq.path_i = 0;
 		return true;
@@ -860,6 +874,7 @@ bool Battle::update_follow(Squad &sq, const Unit &leader) {
 	const Vec2 goal = landing(guide.pos - offset * (1.4f / distance), leader.mt);
 	if (sq.order != ORDER_MOVE || sq.path_tick < 0 || sq.goal.distance_to(goal) >= 0.8f) {
 		sq.order = ORDER_MOVE;
+		sq.has_arrive_facing = false;
 		sq.goal = goal;
 		make_path(sq, leader);
 	}
@@ -1249,6 +1264,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 			if (auto_team[sq.team] && !sq.manual && !sq.hold && o.squad >= 0 && squads[o.squad].alive
 					&& (sq.order != ORDER_ATTACK || sq.target_squad != o.squad)) {
 				sq.order = ORDER_ATTACK;
+				sq.has_arrive_facing = false;
 				sq.target_squad = o.squad;
 				sq.path_tick = -1000;
 			}
@@ -1270,6 +1286,11 @@ void Battle::move_in_formation(Unit &u, Squad &sq, float mult) {
 			move_to(u, g, 0.85f * mult);
 		} else if (sq.order == ORDER_MOVE && sq.path_i >= (int)sq.path.size()) {
 			sq.order = ORDER_NONE;
+			if (sq.has_arrive_facing) {
+				sq.facing = sq.arrive_facing;
+				u.facing = sq.arrive_facing;
+				sq.has_arrive_facing = false;
+			}
 		}
 	} else {
 		const Unit &leader = units[sq.leader];
@@ -2934,6 +2955,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 		sq.path_tick = -1000;
 		if (sq.order == ORDER_MOVE) {
 			sq.order = ORDER_NONE;   // 前の地図での行き先は意味がないので取り消す
+			sq.has_arrive_facing = false;
 		}
 	}
 	for (Unit &u : units) {

@@ -1467,10 +1467,19 @@ func _blocked_battle_reason(target: String) -> String:
 
 
 # #1270：出撃できない戦闘場面から、勝ち負けを偽らずに物語だけを終える。次章へは進まない。
+# #1249：選べる選択肢がない場面からも同じ道で終える。
 func _abandon_story(title: String) -> void:
-	var target: String = String(_story_view.flow.current().get("base", "")) if is_instance_valid(_story_view) else ""
-	core.add_log("物語「%s」を中断した（出撃先の拠点「%s」に出撃できないため）" % [title,
-		core.bases.get(target, {}).get("name", target)])
+	var scene: Dictionary = _story_view.flow.current() if is_instance_valid(_story_view) else {}
+	if scene.get("kind") == "choice":
+		# #1249：選べる選択肢が1つもない場面から中断したとき。
+		var scene_name := str(scene.get("title", ""))
+		if scene_name.is_empty():
+			scene_name = str(scene.get("id", ""))
+		core.add_log("物語「%s」を中断した（選択肢の場面「%s」に選べる選択肢がないため）" % [title, scene_name])
+	else:
+		var target: String = String(scene.get("base", ""))
+		core.add_log("物語「%s」を中断した（出撃先の拠点「%s」に出撃できないため）" % [title,
+			core.bases.get(target, {}).get("name", target)])
 	core.story = {}
 	_close_story()
 	hint.text = "物語を中断しました。戦略地図の操作に戻ります。"

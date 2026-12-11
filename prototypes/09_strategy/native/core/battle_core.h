@@ -508,6 +508,10 @@ struct Squad {
 	bool manual = false, alive = true;
 	bool withdrawn = false;            // 戦闘不能と区別して生存者を戦略へ返す。
 	int follow_person = -1, follow_target = -1;
+	// 移動命令の「着いたときに向く向き」。右クリック長押しドラッグで決める。
+	// 保存（チェックポイント）には入れない。復元すると向きの指定だけが消え、移動は続く。
+	bool has_arrive_facing = false;
+	Vec2 arrive_facing{1, 0};
 };
 
 // 表示側へ渡す「この刻みに起きたこと」
@@ -596,6 +600,8 @@ public:
 	void set_cells(const std::vector<int> &cells, const std::vector<int> &heights, const std::vector<uint8_t> &walk,
 			const std::vector<int> &move_cost, const std::vector<uint32_t> &terrain_effects);
 	void order_move(int squad, Vec2 p);
+	// 移動命令に、着いたときの向きを足す。向きが 0 や非有限なら向きなしの移動命令と同じ。
+	void order_move_facing(int squad, Vec2 p, Vec2 facing);
 	void order_follow(int person, int target);
 	void stop_follow(int person);
 	void order_attack(int squad, int target);

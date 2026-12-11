@@ -22,6 +22,9 @@ const SPEEDS := [1, 2, 4]
 const PLAYER_TEAM := 0
 
 
+const MoveLine := preload("res://scripts/battle_move_line.gd")
+
+
 # 左ドラッグ中の四角を画面に描く
 class BoxOverlay extends Control:
 	var start := Vector2.ZERO
@@ -33,6 +36,27 @@ class BoxOverlay extends Control:
 		var r := Rect2(start, now - start).abs()
 		draw_rect(r, Color(1, 1, 0.5, 0.12))
 		draw_rect(r, Color(1, 1, 0.5, 0.9), false, 1.0)
+
+
+# 右クリック長押しドラッグで引いている線
+class MoveLineOverlay extends Control:
+	var start := Vector2.ZERO
+	var now := Vector2.ZERO
+	var active := false
+	func _draw() -> void:
+		if not active:
+			return
+		var col := Color(1, 0.67, 0, 0.95)
+		var v := now - start
+		if v.length() < 1.0:
+			return
+		var dir := v.normalized()
+		var side := Vector2(-dir.y, dir.x)
+		draw_line(start, now, col, 2.0)
+		draw_line(now, now - dir * 14.0 + side * 7.0, col, 2.0)
+		draw_line(now, now - dir * 14.0 - side * 7.0, col, 2.0)
+		draw_line(start - side * 60.0, start + side * 60.0, col, 2.0)
+		draw_circle(start, 4.0, col)
 
 
 # マップ切り替えの演出：画面が白く光り、光の筋が広がる（神々しい光）
@@ -80,6 +104,10 @@ var paused := false
 var _acc := 0.0
 var _panning := false
 var _left_down := false
+var _right_down := false
+var _right_start := Vector2.ZERO
+var _right_start_world := Vector2.ZERO
+var move_line := MoveLineOverlay.new()
 var _left_start := Vector2.ZERO
 var _fps_t := 0.0
 var _fps_frames := 0
@@ -139,6 +167,9 @@ func _ready() -> void:
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(box)
+	move_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	move_line.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(move_line)
 	layer.add_child(hud)
 	layer.add_child(minimap)
 	end_label.add_theme_font_override("font", font)
@@ -178,6 +209,8 @@ func _ready() -> void:
 
 func _restart(p_seed: int) -> void:
 	seed_value = p_seed
+	# やり直したら前の「勝利／敗北」の表示を消す（残ると、戦闘中に敗北と出続ける）
+	end_label.visible = false
 	var battle_input: Dictionary = Bridge.battle_request.get("stage", data.stage)
 	sim = ActiveBattle.make_sim(data, seed_value, battle_input)
 	if is_instance_valid(_save_status):
@@ -285,6 +318,9 @@ var _tab_fade := false   # Tab を押している間、木などを薄くして�
 
 func _process(delta: float) -> void:
 	var in_dialogue := gimmick_view.dialogue_active()
+	# Ctrl を押している間は、クリック待ちの会話をどんどん進める（スキップ）
+	if in_dialogue and Input.is_key_pressed(KEY_CTRL):
+		gimmick_view.continue_dialogue()
 	if not in_dialogue and not paused and sim.winner == -1:
 		in_dialogue = gimmick_view.begin_due_dialogue(sim.tick)
 	if not paused and not in_dialogue:
@@ -345,6 +381,7 @@ func _process(delta: float) -> void:
 		_acc = 0.0
 		_left_down = false
 		_panning = false
+		_cancel_move_line()
 		if box.active:
 			box.active = false
 			box.queue_redraw()
@@ -460,7 +497,7 @@ func _update_hud() -> void:
 	hud.text = ("試作09 %s　｜　%s　｜　残り %d:%02d　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms・地形の描き直し %.1f ms（%d 回）\n" +
 		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s　｜　[F8] 命中ログ\n" +
 		"[左クリック/ドラッグ] 部隊を選ぶ　[右クリック] 移動・攻撃　[Ctrl+A] 全部選ぶ　[Esc] やめる　[C] 青の CPU 切替\n" +
-		back + "[Space] 一時停止　[1][2][3] 速さ　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
+		back + "[Space] 一時停止　[1][2][3] 速さ　[ と ] で速さ上下　[Q][E] 前後の部隊　[Ctrl 押している間] 会話を飛ばす　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
 		sim.map.name, state, floori(seconds / 60.0), seconds % 60, sim.tick * sim.dt, SPEEDS[speed_i], ZOOMS[zoom_i], _fps, _step_ms, view.sprite_ms, view.patch_ms, view.patch_count,
 		sim.alive_count(0), sim.alive_count(1), view.selected.size(), "入" if sim.auto_teams[PLAYER_TEAM] else "切"]
 	var locked := 0
@@ -532,6 +569,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_1: speed_i = 0
 			KEY_2: speed_i = 1
 			KEY_3: speed_i = 2
+			KEY_BRACKETLEFT:
+				if not event.ctrl_pressed:
+					speed_i = maxi(speed_i - 1, 0)
+			KEY_BRACKETRIGHT:
+				if not event.ctrl_pressed:
+					speed_i = mini(speed_i + 1, SPEEDS.size() - 1)
+			KEY_Q:
+				if not event.ctrl_pressed:
+					_select_next_squad(-1)
+			KEY_E:
+				if not event.ctrl_pressed:
+					_select_next_squad(1)
 			KEY_R: _restart(seed_value)
 			KEY_N: _restart(randi() % 100000)
 			KEY_G: view.set_grid(not view.show_grid)
@@ -567,12 +616,29 @@ func _unhandled_input(event: InputEvent) -> void:
 					_click_select(get_global_mouse_position(), mb.shift_pressed)
 				else:
 					_box_select(_left_start, mb.position, mb.shift_pressed)
-		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			_command(get_global_mouse_position())
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				_right_down = true
+				_right_start = mb.position
+				_right_start_world = _world_of(mb.position)
+				move_line.start = mb.position
+				move_line.now = mb.position
+			elif _right_down:
+				_right_down = false
+				move_line.active = false
+				move_line.queue_redraw()
+				if mb.position.distance_to(_right_start) < MoveLine.MIN_DRAG_PX:
+					_command(_right_start_world)
+				else:
+					_command_line(_right_start_world, _world_of(mb.position))
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if _panning:
 			camera.position -= mm.relative / camera.zoom.x
+		if _right_down and mm.position.distance_to(_right_start) >= MoveLine.MIN_DRAG_PX:
+			move_line.active = true
+			move_line.now = mm.position
+			move_line.queue_redraw()
 		if _left_down and mm.position.distance_to(_left_start) >= 6.0:
 			box.active = true
 			box.now = mm.position
@@ -636,6 +702,26 @@ func _box_select(a: Vector2, b: Vector2, add: bool) -> void:
 				break
 
 
+# 次（dir=1）／前（dir=-1）の自分の部隊を1つだけ選ぶ。今の選択のつづきから順に回る。
+func _select_next_squad(dir: int) -> void:
+	var mine: Array = []
+	for s in sim.squad_n:
+		if sim.squad_alive[s] == 1 and sim.squad_team[s] == PLAYER_TEAM and _player_owns_squad(s):
+			mine.append(s)
+	if mine.is_empty():
+		return
+	var cur := -1
+	for s: int in view.selected:
+		cur = maxi(cur, s) if dir > 0 else (s if cur == -1 else mini(cur, s))
+	var at := mine.find(cur)
+	var next_i: int
+	if at == -1:
+		next_i = 0 if dir > 0 else mine.size() - 1
+	else:
+		next_i = posmod(at + dir, mine.size())
+	view.selected = {mine[next_i]: true}
+
+
 func _select_all() -> void:
 	view.selected = {}
 	for s in sim.squad_n:
@@ -643,18 +729,65 @@ func _select_all() -> void:
 			view.selected[s] = true
 
 
-# 右クリック：敵の上なら攻撃、地面なら移動（いくつか選んでいれば横に並べて行き先をずらす）
-func _command(wp: Vector2) -> void:
-	if view.selected.is_empty():
-		return
+# 画面の位置（イベントの位置）→ 世界の位置。マウスの現在位置に頼らない。
+func _world_of(screen_pos: Vector2) -> Vector2:
+	return get_viewport().get_canvas_transform().affine_inverse() * screen_pos
+
+
+# 右ボタンの長押しを取り消す（会話の開始・ウィンドウの操作外れで離しが届かないとき）
+func _cancel_move_line() -> void:
+	_right_down = false
+	if move_line.active:
+		move_line.active = false
+		move_line.queue_redraw()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_cancel_move_line()
+
+
+# 選択中の自分の部隊のうち、命令できるものの番号（小さい順）。
+func _commandable_selected() -> Array:
 	var ids: Array = []
 	for squad: int in view.selected:
 		if squad >= 0 and squad < sim.squad_n and sim.squad_alive[squad] == 1 \
 				and sim.squad_team[squad] == PLAYER_TEAM and _player_owns_squad(squad) and not sim.player_locked_squads.has(squad):
 			ids.append(squad)
+	ids.sort()
+	return ids
+
+
+# 右クリック長押しドラッグ：押した点が前線の中心、ドラッグの向きが部隊の向き。
+# 選んだ部隊は向きに垂直な前線に横一列に並び、着いたらその向きを向く。
+func _command_line(wp_a: Vector2, wp_b: Vector2) -> void:
+	var ids := _commandable_selected()
 	if ids.is_empty():
 		return
-	ids.sort()
+	var a: Vector2 = view.command_ground_at(wp_a)
+	var b: Vector2 = view.command_ground_at(wp_b)
+	var direction := b - a
+	if direction.length() < 0.001:
+		return
+	direction = direction.normalized()
+	var ends := MoveLine.front_ends(a, direction, ids.size())
+	var positions: Array = []
+	for sid in ids:
+		positions.append(sim.pos[sim.squad_leader[sid]])
+	var dests := MoveLine.assign(ends[0], ends[1], positions)
+	for i in ids.size():
+		var g: Vector2 = dests[i]
+		g = Vector2(clampf(g.x, 0.5, sim.map.width - 0.5), clampf(g.y, 0.5, sim.map.height - 0.5))
+		sim.order_move_facing(ids[i], g, direction)
+
+
+# 右クリック：敵の上なら攻撃、地面なら移動（いくつか選んでいれば横に並べて行き先をずらす）
+func _command(wp: Vector2) -> void:
+	if view.selected.is_empty():
+		return
+	var ids := _commandable_selected()
+	if ids.is_empty():
+		return
 	var enemy := _unit_at(wp, 1 - PLAYER_TEAM)
 	if enemy >= 0:
 		for sid in ids:

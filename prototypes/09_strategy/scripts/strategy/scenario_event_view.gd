@@ -15,6 +15,7 @@ const WorldMapPreview := preload("scenario_world_map_preview.gd")
 const StrategyData := preload("strategy_data.gd")
 const Composition := preload("cutscene_composition.gd")
 const Clock := preload("cutscene_clock.gd")
+const ChoicePlay := preload("cutscene_choice_play.gd")
 const DialogueRead := preload("scenario_dialogue_read.gd")
 const TEXT_CLICK_WAIT := "クリックで次へ"
 const TEXT_SKIP_SHOT := "演出を飛ばす"
@@ -29,7 +30,10 @@ var dialogue_work_id := ""
 var dialogue_receipt_path := "user://read_lines.cfg"
 var resume_notice := ""  # #1283：保存した台詞が見つからず会話の頭から再開したときの知らせ（空なら知らせなし）
 const TEXT_SHOT_RESUME_FROM_TOP := "保存していたクリック待ちが作品の今の版に見つからないため、この演出の最初から再開します。"
-var _shot_notice: Control  # #1281：演出を最初から再開したときの知らせ（次の場面で消す）
+const TEXT_KIND_RESUME_FROM_TOP := "保存していた会話が作品の今の版にないため、この場面の最初から再開します。"
+# #1249：選べる選択肢が1つもない場面（検査を通す前の古い作品）で、止まらずに戻る道を示す。
+const TEXT_NO_CHOICE := "この場面には選べる選択肢がないため、先へ進めません（作品の作り途中の可能性があります）。\n［物語を中断して戦略地図へ］は選んだ値を記録せず、この物語の続きは進みません。"
+var _shot_notice: Control  # #1281 #1313：再開のしかたを知らせる上部の札（次の場面で消す）
 var _document := {}
 var _canvas: Control
 const CHOICE_VISIBLE_ROWS := 3  # これより多い選択肢は一覧をスクロールする（#1254）
@@ -40,6 +44,9 @@ var _footer_margin: MarginContainer
 var _clock := 0.0
 var _stops := PackedFloat64Array()
 var _stop_state := Clock.State.new()
+var _choice: ChoicePlay.Session  # 選択画面の帯で止まっている間だけある
+var _choice_tracks := {}
+var _scene_shot := {}
 var _continue: Button
 var _shot_active := false
 var _dialogue_index := 0
@@ -131,6 +138,13 @@ func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 			and is_finite(float(saved_stop_time)):
 		resume_stop = {"id": saved_stop, "time": float(saved_stop_time)}
 	_show_current(previous.get("shot_clock", {}), line_index, resume_stop)
+	# #1313：会話の途中で保存したのに、今の版では同じ場面IDが会話でなくなっていたら（結末・選択肢・戦闘・演出など）、
+	# 黙って切り替えず、その場面の頭を表示したうえで上部に知らせる。セーブと作品は変えない。
+	if ok and flow.problem.is_empty() and (previous.has("dialogue_index") or previous.has("dialogue_text")) \
+			and flow.current().get("kind") != "dialogue":
+		if is_instance_valid(_shot_notice):
+			_shot_notice.queue_free()
+		_show_shot_notice(TEXT_KIND_RESUME_FROM_TOP, &"ScenarioKindResumeNotice")
 	return ok
 
 
@@ -172,6 +186,8 @@ static func stop_keys(marker: Dictionary) -> PackedStringArray:
 	var title: Variant = marker.get("name")
 	if title is String and not title.is_empty():
 		keys.append("stop:" + title)
+	if marker.has("choice"):
+		keys.append("choice:%s" % str(marker.choice))
 	return keys
 
 
@@ -195,6 +211,8 @@ static func moved_stop_state(saved: Clock.State, stops: PackedFloat64Array, inde
 	var moved := Clock.State.new()
 	moved.duration = duration
 	moved.waits.resize(stops.size())
+	moved.shift = saved.shift
+	moved.choices = saved.choices.duplicate()
 	moved.t = stops[index]
 	if saved.waiting:
 		moved.next_stop = index
@@ -206,8 +224,26 @@ static func moved_stop_state(saved: Clock.State, stops: PackedFloat64Array, inde
 		moved.t = minf(duration, stops[index] + maxf(0.0, saved.t - saved_time))
 		if moved.next_stop < stops.size():
 			moved.t = minf(moved.t, stops[moved.next_stop])
-	moved.e = Clock.elapsed_at(stops, moved.waits, moved.t)
+	moved.e = Clock.elapsed_at(stops, moved.waits, moved.t) + moved.shift
 	return moved
+
+
+# #1316：目印の名前を持たない古いセーブの待ちが、今の版の待ち（stops）と合うかを調べる。
+# 待っている途中なら、保存時の時刻 t と同じ時刻（差が Clock.SAME_STOP 未満）の待ちの番号を返す。
+# クリック済みなら越えた待ちの時刻は残っていないので、今の版で t までにある待ちの数が
+# 保存時に越えた数（next_stop）と同じなら、最後に越えた待ちの番号を返す。合わなければ -1。
+# まだどの待ちにも着いていないセーブ（未クリックかつ next_stop が0）は調べる対象にしない（呼ぶ側で除く）。
+static func legacy_stop_index(saved: Clock.State, stops: PackedFloat64Array) -> int:
+	if saved.waiting:
+		for i in stops.size():
+			if absf(stops[i] - saved.t) < Clock.SAME_STOP:
+				return i
+		return -1
+	var passed := 0
+	for stop in stops:
+		if stop - saved.t < Clock.SAME_STOP:
+			passed += 1
+	return saved.next_stop - 1 if passed == saved.next_stop else -1
 
 
 func _process(delta: float) -> void:
@@ -218,6 +254,8 @@ func _process(delta: float) -> void:
 		var active_clock := _stop_state
 		Clock.advance(_stop_state, _stops, length, delta)
 		_apply_clock()
+		if active_clock == _stop_state and _shot_active:
+			_tick_choice(delta)
 		if active_clock == _stop_state and _shot_active and _on_message_wait():
 			if not _stop_state.waiting and _skip_line() and not _line.ready:
 				_reveal_current_line()
@@ -242,10 +280,26 @@ func _resume_moved_stop(resume_stop: Dictionary, duration: float) -> void:
 		_stop_state = moved_stop_state(_stop_state, _stops, found, saved_time, duration)
 
 
+# #1316：目印の名前がない古いセーブは、保存時の待ちが今の版の待ちと合うときだけ従来どおり戻す。
+# 合わなければ（台本の待ちが動いた・消えた）、旧い位置で黙って続けず、演出の最初から再開して知らせる。
+# 同じ時刻の待ちが前にずれた番号にあるときは、その番号の待ちで待たせる。読み込んだ状態や台本は変えない。
+func _resume_legacy_stop(resume_clock: Dictionary, duration: float) -> void:
+	var saved := Clock.State.from_dict(resume_clock, duration)
+	if not saved.waiting and saved.next_stop <= 0:
+		return
+	var found := legacy_stop_index(saved, _stops)
+	if found < 0:
+		_stop_state = Clock.State.new()
+		_show_shot_notice(TEXT_SHOT_RESUME_FROM_TOP)
+	elif saved.waiting and found != saved.next_stop:
+		_stop_state = moved_stop_state(saved, _stops, found, saved.t, duration)
+
+
 # #1281：演出の上の端に、再開のしかたの知らせを出す（次の場面へ移るまで）。
-func _show_shot_notice(message: String) -> void:
+# #1313：場面の種類が変わったときの知らせも、同じ置き場所に別の名前（id）で出す。
+func _show_shot_notice(message: String, id: StringName = &"ScenarioShotResumeNotice") -> void:
 	var plate := PanelContainer.new()
-	plate.name = &"ScenarioShotResumeNotice"
+	plate.name = id
 	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	plate.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	plate.offset_left = 22.0
@@ -261,6 +315,7 @@ func _show_shot_notice(message: String) -> void:
 
 
 func _apply_clock() -> void:
+	_sync_choice()
 	_clock = _stop_state.t
 	var clock := {} if _stops.is_empty() else {
 		"e": _stop_state.e, "stops": _stops, "waits": _stop_state.waits,
@@ -280,13 +335,13 @@ func _apply_clock() -> void:
 		_advance()
 	elif not _stops.is_empty() or _has_messages:
 		if not _stops.is_empty():
-			_continue.visible = _stop_state.waiting
+			_continue.visible = _stop_state.waiting and _choice == null
 			_continue.modulate.a = 0.55 + 0.45 * absf(cos(_stop_state.e * TAU))
 		_emit_state()
 
 
 func _continue_shot() -> void:
-	if _shot_active and _stop_state.waiting:
+	if _shot_active and _stop_state.waiting and _choice == null:
 		if _on_message_wait():
 			_mark_dialogue_line()
 		Clock.release(_stop_state)
@@ -295,6 +350,9 @@ func _continue_shot() -> void:
 
 func _input(event: InputEvent) -> void:
 	if not is_visible_in_tree() or is_instance_valid(_history):
+		return
+	if _choice != null and _choice_input(event):
+		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.keycode == KEY_CTRL:
 		_ctrl_skip = event.pressed
@@ -321,6 +379,101 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event.button_index == MOUSE_BUTTON_LEFT and _accept_dialogue_action():
 		accept_event()
+
+
+# ---- 演出の中の選択画面（帯 choice）：止まっている間だけ選べる ----
+
+func _choice_marker() -> Dictionary:
+	if _shot_active and _stop_state.waiting and _stop_state.next_stop < _stop_details.size():
+		var marker: Dictionary = _stop_details[_stop_state.next_stop]
+		if marker.has("choice") and _choice_tracks.has(marker.choice):
+			return marker
+	return {}
+
+
+# 選択画面の帯で止まったらカーソルを用意し、離れたら片づける。
+func _sync_choice() -> void:
+	var marker := _choice_marker()
+	if marker.is_empty():
+		if _choice != null:
+			_choice = null
+			_canvas.set_choice_state({})
+		return
+	if _choice == null or _choice.band != marker.choice:
+		_choice = ChoicePlay.open(_choice_tracks[marker.choice])
+	_canvas.set_choice_state({"track": _choice.band, "cursor": _choice.cursor, "selected": _choice.selected})
+
+
+# 選べるのは止まっている間だけ。決めたあとの入力は受けない。
+func _choice_input(event: InputEvent) -> bool:
+	if _choice.is_decided():
+		return event is InputEventKey or event is InputEventAction or event is InputEventMouseButton
+	var track: Dictionary = _choice_tracks[_choice.band]
+	if (event is InputEventKey or event is InputEventAction) and event.pressed and not event.is_echo():
+		if event.is_action_pressed("ui_accept"):
+			_choose_item(_choice.cursor)
+			return true
+		var dir := Vector2.ZERO
+		if event.is_action_pressed("ui_up"):
+			dir = Vector2.UP
+		elif event.is_action_pressed("ui_down"):
+			dir = Vector2.DOWN
+		elif event.is_action_pressed("ui_left"):
+			dir = Vector2.LEFT
+		elif event.is_action_pressed("ui_right"):
+			dir = Vector2.RIGHT
+		if dir != Vector2.ZERO:
+			var frame: Dictionary = _canvas.choice_frame(_choice.band)
+			if not frame.is_empty():
+				_choice.cursor = ChoicePlay.neighbor(ChoicePlay.centers(track, frame.pose), _choice.cursor, dir)
+				_sync_choice()
+			return true
+	elif event is InputEventMouseMotion:
+		var hit: int = _canvas.choice_hit(_choice.band, event.global_position)
+		if hit >= 0 and hit != _choice.cursor:
+			_choice.cursor = hit
+			_sync_choice()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var hit: int = _canvas.choice_hit(_choice.band, event.global_position)
+		if hit >= 0:
+			_choice.cursor = hit
+			_choose_item(hit)
+		return true  # 項目の外のクリックでは待ちを解かない
+	return false
+
+
+# 決めた項目の結果を残し、「選んだ」の見た目の秒数だけ止まったまま待つ。
+func _choose_item(index: int) -> void:
+	var track: Dictionary = _choice_tracks[_choice.band]
+	var item: Dictionary = track.items[index]
+	_choice.selected = index
+	_choice.timer = 0.0
+	_choice.wait = ChoicePlay.selected_seconds(track, index)
+	_stop_state.choices[ChoicePlay.result_name(track)] = String(item.value)
+	var results: Dictionary = flow.context.get("choice_results", {}) if flow.context.get("choice_results") is Dictionary else {}
+	results[ChoicePlay.result_name(track)] = String(item.value)
+	flow.context["choice_results"] = results
+	_lines_read.append({"track": _choice.band, "id": String(item.id), "speaker": "選択",
+		"text": "選んだ：%s" % String(item.get("label", "")), "voice": ""})
+	_sync_choice()
+
+
+func _tick_choice(delta: float) -> void:
+	if _choice == null or not _choice.is_decided():
+		return
+	_choice.timer += delta
+	if _choice.timer < _choice.wait:
+		return
+	var track: Dictionary = _choice_tracks[_choice.band]
+	var goto := String(track.items[_choice.selected].get("goto", ""))
+	var target := Clock.label_time(_scene_shot, goto) if not goto.is_empty() else -1.0
+	_choice = null
+	_canvas.set_choice_state({})
+	if target >= 0.0:
+		Clock.jump(_stop_state, _stops, target)
+	else:
+		Clock.release(_stop_state)
+	_apply_clock()
 
 
 # 文字送りの途中では、その台詞の待ちまで時計を進める。次の操作で待ちを解除する。
@@ -376,6 +529,9 @@ func _emit_state() -> void:
 
 
 func _advance() -> void:
+	# 選択画面は「演出を飛ばす」でも飛ばさない（作者決定 2026-12-11）。
+	if _choice != null and not _choice.is_decided():
+		return
 	flow.next()
 	_show_current()
 
@@ -429,6 +585,12 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 				_button("次へ", _advance)
 				return
 			var scene := Cuts.upgrade_layer_order(resolved.shot)
+			_scene_shot = scene
+			_choice = null
+			_choice_tracks.clear()
+			for track: Dictionary in scene.tracks:
+				if track.kind == "choice":
+					_choice_tracks[track.id] = track
 			_canvas.present(scene)
 			_layout_footer(true)
 			_has_messages = scene.tracks.any(func(track: Dictionary) -> bool: return Cuts.Message.is_dialogue(track))
@@ -443,6 +605,8 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 			_stop_state = Clock.State.new() if _stops.is_empty() and not _has_messages else Clock.State.from_dict(resume_clock, float(resolved.shot.duration))
 			if not resume_stop.is_empty() and not resume_clock.is_empty():
 				_resume_moved_stop(resume_stop, float(resolved.shot.duration))
+			elif not resume_clock.is_empty():
+				_resume_legacy_stop(resume_clock, float(resolved.shot.duration))
 			if _stop_state.next_stop < 0 or _stop_state.next_stop > _stops.size() \
 					or (_stop_state.waiting and _stop_state.next_stop == _stops.size()):
 				_stop_state = Clock.State.new()
@@ -471,6 +635,14 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 				# #1223：文字が空の選択肢は、空白のボタンとしてプレイヤーに押させない。
 				if not Flow.is_blank_label(node.options[index].label):
 					shown.append(index)
+			# #1249：選べる選択肢が1つもない古い作品では、止まったままにせず理由と戻り先を示す（勝敗や選んだ値は記録しない）。
+			if shown.is_empty():
+				_text(TEXT_NO_CHOICE, 18, &"StoryNoChoiceReason")
+				if not preview:
+					var stop := _button("物語を中断して戦略地図へ", func(): abandoned.emit())
+					stop.name = &"StoryNoChoiceAbandon"
+					stop.tooltip_text = "選んだ値は記録せず、この物語の続き（後の場面や次の章）は進みません。"
+				return
 			# #1254：選択肢が多いときは、窓の中だけをスクロールして全件を選べるようにする。
 			var holder: Container = null
 			# 長い選択肢（折り返して何行にもなる）も、同じ上限の窓に入れる（#1256）。

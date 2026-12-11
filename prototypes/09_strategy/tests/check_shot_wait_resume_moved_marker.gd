@@ -1,6 +1,6 @@
 # #1281：演出のクリック待ちで保存したセーブを、目印を動かした・消した・足した新しい版で読んでも、
 # 今の版の待ちの位置で止まることを確かめる。目印が見つからなければ演出の最初から再開して知らせる。
-# 目印のキーがない古いセーブは従来どおり読める。
+# 目印のキーがない古いセーブは、台本が同じなら従来どおり読める（台本が変わったときは #1316）。
 extends SceneTree
 
 const Player := preload("res://scripts/strategy/scenario_event_view.gd")
@@ -120,14 +120,18 @@ func _run() -> void:
 		"(d) 経過分が次の待ちを越えるときは、その待ちで止める")
 	player.free()
 
-	# (e) 目印のキーがない古いセーブは従来どおり保存した位置で戻る。
+	# (e) 目印のキーがない古いセーブ。台本が同じなら従来どおり保存した位置で戻る。
+	# #1316：台本の待ちが動いた・消えた版では旧い位置で黙って続けず、最初から再開して知らせる
+	# （くわしくは check_shot_wait_resume_legacy_save）。
 	var legacy := waiting_save.duplicate(true)
 	legacy.erase("shot_stop_id")
 	legacy.erase("shot_stop_time")
+	player = _open(old_doc, legacy)
+	_check(player._stop_state.to_dict() == legacy.shot_clock and not _has_notice(player), "(e) 台本が同じ古いセーブは従来どおり")
+	player.free()
 	player = _open(moved, legacy)
-	# 従来どおり保存した番号と時刻で戻る（経過時間 e は今の版の待ちの並びで数え直される）。
-	_check(player._clock == 2.0 and player._stop_state.waiting and player._stop_state.next_stop == 0 and not _has_notice(player),
-		"(e) 古いセーブは従来どおりの位置へ戻る")
+	_check(player._clock == 0.0 and not player._stop_state.waiting and _has_notice(player),
+		"(e) #1316：目印が動いた版の古いセーブは最初から再開して知らせる")
 	player.free()
 	var legacy_clicked := clicked_save.duplicate(true)
 	legacy_clicked.erase("shot_stop_id")
@@ -136,7 +140,7 @@ func _run() -> void:
 	_check(player._stop_state.to_dict() == legacy_clicked.shot_clock and not _has_notice(player), "(e) 古いクリック済みのセーブも従来どおり")
 	player.free()
 	player = _open(removed, legacy)
-	_check(player._clock == 0.0 and not _has_notice(player), "(e) 古いセーブには知らせを出さない（従来どおり）")
+	_check(player._clock == 0.0 and _has_notice(player), "(e) #1316：目印を消した版の古いセーブも最初から再開して知らせる")
 	player.free()
 
 	# 台詞の帯の待ち：前に行を足して保存した行の待ちが後ろへずれても、同じ行（帯ID/行ID）の待ちで待つ。

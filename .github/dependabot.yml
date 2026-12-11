@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # GitHub Actions で使う部品（checkout など）の新しい版を、週1回 PR で知らせる
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "CI部品の更新"

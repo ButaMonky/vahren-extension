@@ -2,6 +2,7 @@
 # 台詞の窓（message_window）と台詞のテキストは別の物。旧「メッセージ窓」の帯は②bで廃止した。
 extends RefCounted
 
+const Units := preload("cutscene_time_units.gd")
 const WAIT_TAG := "<w"
 const PAUSE_TAG := "<p>"
 const ESCAPED_TAG := "<<"
@@ -32,8 +33,9 @@ static func reveal_text(source: String, speed: float, elapsed := INF) -> Diction
 		elif source.substr(index, 2) == WAIT_TAG:
 			var close := source.find(">", index + 2)
 			var delay := source.substr(index + 2, close - index - 2) if close >= 0 else ""
-			if close >= 0 and delay.is_valid_float() and is_finite(delay.to_float()) and delay.to_float() >= 0.0:
-				segments.append({"words": words, "delay": delay.to_float(), "stop": false})
+			var seconds := wait_seconds(delay) if close >= 0 else NAN
+			if is_finite(seconds) and seconds >= 0.0:
+				segments.append({"words": words, "delay": seconds, "stop": false})
 				words = ""
 				index = close + 1
 			else:
@@ -61,6 +63,14 @@ static func reveal_text(source: String, speed: float, elapsed := INF) -> Diction
 		if segment.stop:
 			stops.append({"index": stops.size(), "time": total, "chars": chars})
 	return {"text": "".join(parts), "duration": total, "visible": visible, "stops": stops}
+
+
+# <w> の中身：「0.3」は秒、「30f」は60フレーム/秒のフレーム数。読めなければ NAN。
+static func wait_seconds(text: String) -> float:
+	if text.ends_with("f"):
+		var number := text.trim_suffix("f")
+		return Units.from_frames(number.to_int()) if number.is_valid_int() and number.to_int() >= 0 else NAN
+	return text.to_float() if text.is_valid_float() and is_finite(text.to_float()) else NAN
 
 
 # 遊ぶ人の「文字の速さ」を掛け、遅くして終わりに間に合わないときは速める。

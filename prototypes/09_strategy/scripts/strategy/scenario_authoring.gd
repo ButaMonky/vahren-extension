@@ -9,6 +9,7 @@ const Skill := preload("res://scripts/combat_skill.gd")
 const SkillHitLua := preload("res://scripts/skill_hit_lua.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
+const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 const UNIT_FIELDS := {
 	"hp": [1.0, 9999.0], "atk": [0.0, 9999.0], "def": [0.0, 9999.0],
@@ -283,6 +284,8 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 			return switch_problem
 		if base.has(BattleTime.BASE_FIELD) and BattleTime.authored_seconds(base[BattleTime.BASE_FIELD]) == 0:
 			return "拠点「%s」の戦闘の制限時間は1〜%d秒で指定してください。" % [base.id, BattleTime.MAX_AUTHORED_SECONDS]
+		if base.has(BattleObjectives.BASE_FIELD) and not BattleObjectives.valid(base[BattleObjectives.BASE_FIELD]):
+			return "拠点「%s」の戦闘の勝ち条件を確認してください（倒す相手と、勝つ側が要ります）。" % base.id
 		bases[base.id] = true
 	for key in ["roads", "retreat_routes", "closed_roads"]:
 		var links: Variant = value.get(key, [])

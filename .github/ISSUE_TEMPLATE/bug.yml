@@ -1,0 +1,30 @@
+name: 不具合の報告
+description: 動きがおかしいところを知らせる
+labels: [bug]
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順
+      description: 何をしたらそうなったかを、順番に書いてください。
+      placeholder: "1. エディターを開く\n2. ○○を押す\n3. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待した動き
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 実際の動き
+      description: エラーの文言や画面の写真があれば貼ってください。
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 環境
+      description: 例：Windows 11 / Godot 4.7.2 / ブランチ名

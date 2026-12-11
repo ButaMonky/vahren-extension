@@ -19,6 +19,9 @@ const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置�
 const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
 const Layers := preload("cutscene_layers.gd")
+const Choice := preload("cutscene_choice.gd")
+const ChoicePlay := preload("cutscene_choice_play.gd")
+const ChoicePresets := preload("cutscene_choice_presets.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const GpuPresets := preload("cutscene_gpu_presets.gd")
 const GpuCurves := preload("cutscene_gpu_curve_editor.gd")
@@ -32,6 +35,7 @@ const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const PropertySlider := preload("res://scripts/editor/number_slider.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
 const FrameClip := preload("cutscene_frame_clip.gd")
+const Units := preload("cutscene_time_units.gd")
 const ParticlePresets := preload("cutscene_particle_presets.gd")
 const ParticlePreview := preload("cutscene_particle_preview.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
@@ -100,6 +104,7 @@ var _playing := false
 var _preview_clock := Clock.State.new()
 var _preview_stops := PackedFloat64Array()
 var _preview_waits := PackedFloat64Array()
+var _preview_markers: Array = []
 var _skip_waits: CheckBox
 var _settings_open := false
 var _expression_parameters_open := true
@@ -1567,10 +1572,13 @@ func seek(seconds: float) -> void:
 	time = clampf(seconds, 0, duration)
 	_preview_stops.clear()
 	_preview_waits.clear()
+	_preview_markers.clear()
+	_preview_hold = {}
 	if not _skip_waits.button_pressed:
 		for marker: Dictionary in Clock.effective_stops(shot):
+			_preview_markers.append(marker)
 			_preview_stops.append(float(marker.time))
-			_preview_waits.append(float(marker.get("preview_wait", Clock.DEFAULT_WAIT)))
+			_preview_waits.append(_preview_wait_of(marker))
 	_preview_clock = Clock.preview_at(_preview_stops, _preview_waits, duration, time)
 	_render_time()
 
@@ -1584,6 +1592,7 @@ func _render_time() -> void:
 		"e": _preview_clock.e, "stops": _preview_stops, "waits": _preview_clock.waits,
 		"play_loops": _playing and _preview_clock.waiting}
 	_canvas.seek(time, _playing and not _preview_clock.waiting, clock)
+	_sync_preview_choice()
 	_sync_preview_bounds()
 	_sync_property_rows()
 	_timeline.queue_redraw()
@@ -1648,8 +1657,8 @@ func _make_marker_controls(parent: Control) -> void:
 		func(frames: float): _move_selected_marker(frames / MARKER_FPS), 1.0)
 	_marker_frames.name = &"TimelineMarkerFrames"
 	_marker_frames.custom_minimum_size.x = 110.0
-	_marker_frames.suffix = "コマ"
-	_marker_frames.tooltip_text = "1秒を60コマとして指定します。"
+	_marker_frames.suffix = "フレーム"
+	_marker_frames.tooltip_text = "1秒を60フレームとして指定します。"
 	fields.add_child(_marker_frames)
 	_marker_delete = _button(fields, "目印を削除", _delete_marker)
 	_marker_delete.name = &"TimelineMarkerDelete"
@@ -1667,10 +1676,9 @@ func _make_marker_controls(parent: Control) -> void:
 	var wait_label := Label.new()
 	wait_label.text = TEXT_PREVIEW_WAIT
 	waits.add_child(wait_label)
-	_marker_wait = _number_input(Clock.DEFAULT_WAIT, 0.0, 60.0, _change_marker_wait, 0.1)
-	_marker_wait.name = &"TimelineMarkerPreviewWait"
+	_marker_wait = _add_time_pair(waits, Clock.DEFAULT_WAIT, 0.0, 60.0, _change_marker_wait, 0.1,
+		&"TimelineMarkerPreviewWait")
 	_marker_wait.tooltip_text = TEXT_PREVIEW_WAIT_HELP
-	waits.add_child(_marker_wait)
 	_skip_waits = CheckBox.new()
 	_skip_waits.name = &"TimelineSkipWaits"
 	_skip_waits.text = TEXT_SKIP_WAIT
@@ -1720,8 +1728,9 @@ func _refresh_markers() -> void:
 	var is_stop: bool = current.get("kind") == Clock.KIND_STOP
 	_marker_kind.disabled = not enabled
 	_marker_kind.select(1 if is_stop else 0)
-	_marker_wait.editable = is_stop
+	_set_time_pair_editable(_marker_wait, is_stop)
 	_marker_wait.set_value_no_signal(current.get("preview_wait", Clock.DEFAULT_WAIT))
+	_sync_frames(_marker_wait)
 	var at := float(current.get("time", 0.0))
 	_marker_name.text = String(current.get("name", ""))
 	_marker_seconds.set_value_no_signal(at)
@@ -1862,7 +1871,7 @@ func _markers_changed(label: String, before: Dictionary) -> void:
 	_queue_edit(label, before)
 
 
-# 目印のコマ表示と同じ60コマ/秒を使う。再生中の操作は一時停止してから移動する。
+# 目印のフレーム表示と同じ60フレーム/秒を使う。再生中の操作は一時停止してから移動する。
 func _step_timeline_frame(direction: int) -> void:
 	pause()
 	seek(time + float(direction) / MARKER_FPS)
@@ -1923,9 +1932,78 @@ func pause() -> void:
 		_render_time()
 
 
+# 選択画面で止まったときの下見の待ち：帯の preview_wait。
+func _preview_wait_of(marker: Dictionary) -> float:
+	if marker.has("choice"):
+		var track := _choice_track(String(marker.choice))
+		if not track.is_empty():
+			return float(Choice.filled_properties(track.get("properties", {})).preview_wait)
+	return float(marker.get("preview_wait", Clock.DEFAULT_WAIT))
+
+
+func _choice_track(id: String) -> Dictionary:
+	for track: Dictionary in shot.get("tracks", []):
+		if track.get("id") == id and track.get("kind") == Choice.KIND:
+			return track
+	return {}
+
+
+# 下見の待ちを終える。選択画面なら preview_pick の項目を選んだことにして、行き先の目印へ飛ぶ。
+func _release_preview_wait() -> void:
+	var index := _preview_clock.next_stop
+	var marker: Dictionary = _preview_markers[index] if index < _preview_markers.size() else {}
+	var track := _choice_track(String(marker.get("choice", ""))) if marker.has("choice") else {}
+	if track.is_empty():
+		Clock.release(_preview_clock)
+		return
+	if not _preview_hold.is_empty():
+		_finish_preview_hold()
+		return
+	var properties := Choice.filled_properties(track.get("properties", {}))
+	var pick := clampi(int(properties.preview_pick), 0, track.items.size() - 1)
+	_preview_clock.choices[String(properties.result_name) if not String(properties.result_name).is_empty() else String(track.id)] = String(track.items[pick].value)
+	# 選んだ見た目へ変わるあいだ（selected.duration）止まったまま見せてから、行き先へ飛ぶ。
+	_preview_hold = {"track": String(track.id), "pick": pick, "left": ChoicePlay.selected_seconds(track, pick)}
+	if float(_preview_hold.left) <= 0.0:
+		_finish_preview_hold()
+
+
+var _preview_hold := {}
+
+
+func _finish_preview_hold() -> void:
+	var track := _choice_track(String(_preview_hold.get("track", "")))
+	var pick := int(_preview_hold.get("pick", 0))
+	_preview_hold = {}
+	if track.is_empty():
+		Clock.release(_preview_clock)
+		return
+	var goto := String(track.items[pick].get("goto", ""))
+	var target := Clock.label_time(shot, goto) if not goto.is_empty() else -1.0
+	if target >= 0.0:
+		Clock.jump(_preview_clock, _preview_stops, target)
+	else:
+		Clock.release(_preview_clock)
+
+
+# 下見で選択画面に止まっているあいだ、カーソル（または選んだ項目）を舞台に出す。
+func _sync_preview_choice() -> void:
+	var marker: Dictionary = {}
+	if _preview_clock.waiting and _preview_clock.next_stop < _preview_markers.size():
+		marker = _preview_markers[_preview_clock.next_stop]
+	var track := _choice_track(String(marker.get("choice", ""))) if marker.has("choice") else {}
+	if track.is_empty():
+		_preview_hold = {}
+		_canvas.set_choice_state({})
+		return
+	var properties := Choice.filled_properties(track.get("properties", {}))
+	_canvas.set_choice_state({"track": String(track.id), "cursor": int(properties.default_index),
+		"selected": int(_preview_hold.get("pick", -1)) if not _preview_hold.is_empty() else -1})
+
+
 func _toggle() -> void:
 	if _playing and _preview_clock.waiting:
-		Clock.release(_preview_clock)
+		_release_preview_wait()
 		_process(0.0)
 		return
 	if not _playing and time >= shot.duration:
@@ -1946,8 +2024,14 @@ func _set_playing(enabled: bool) -> void:
 func _process(delta: float) -> void:
 	Clock.advance(_preview_clock, _preview_stops, float(shot.duration), delta)
 	time = _preview_clock.t
-	if _preview_clock.waiting and _preview_clock.waits[_preview_clock.next_stop] >= _preview_waits[_preview_clock.next_stop]:
-		Clock.release(_preview_clock)
+	if not _preview_hold.is_empty() and _preview_clock.waiting:
+		_preview_hold.left = float(_preview_hold.left) - delta
+		if float(_preview_hold.left) <= 0.0:
+			_finish_preview_hold()
+		time = _preview_clock.t
+	elif _preview_clock.waiting and _preview_clock.waits[_preview_clock.next_stop] >= _preview_waits[_preview_clock.next_stop]:
+		_release_preview_wait()
+		time = _preview_clock.t
 	if _preview_clock.finished:
 		_set_playing(false)
 	elif _preview_clock.waiting:
@@ -1993,6 +2077,14 @@ func add_track(kind: String, insert_at := -1) -> void:
 		track.emitter = Cuts.EMITTER_DEFAULT.duplicate()
 	elif kind == "text":
 		track.properties.text = "テキスト"
+	elif kind == Choice.KIND:
+		track.properties = Choice.default_properties()
+		track.properties.title = "どちらへ進む？"
+		track.items = [Choice.default_item(0, 2, "item_1", "項目1"), Choice.default_item(1, 2, "item_2", "項目2")]
+		var length := minf(1.0, float(shot.duration))
+		track.start = clampf(time, 0.0, float(shot.duration) - length)
+		track.end = track.start + length
+		_choice_item = 0
 	elif kind == Cuts.GPU_PARTICLE:
 		track.gpu = {"emitter": {"kind": "point"}}
 	var index := _place_new_track(track, insert_at)
@@ -2781,11 +2873,8 @@ func _build_key_controls(quick: Control, parent: Control) -> void:
 	clear.tooltip_text = "キーと帯の複数選択を解除します。"
 	bar = HBoxContainer.new()
 	content.add_child(bar)
-	_key_shift = _number_input(0.0, -600.0, 600.0, func(_value: float): pass, 0.001)
-	_key_shift.name = &"StoryKeyShift"
-	_key_shift.suffix = "秒"
+	_key_shift = _add_time_pair(bar, 0.0, -600.0, 600.0, func(_value: float): pass, 0.001, &"StoryKeyShift")
 	_key_shift.custom_minimum_size.x = 95
-	bar.add_child(_key_shift)
 	_key_move = _button(bar, "キーを移動", _retime_selected_keys.bind(false))
 	_key_move.name = &"StoryKeyMove"
 	_key_move.tooltip_text = "選んだキーを左の秒数だけ移動します。負の数で手前へ。"
@@ -2934,7 +3023,7 @@ func _paste_keys(current_channel: bool) -> void:
 
 func _retime_selected_keys(stretch: bool) -> void:
 	var entries := KeyTools.capture(shot, _key_selection.keys())
-	var offset := 0.0 if stretch else _key_shift.value
+	var offset := 0.0 if stretch else _time_value(_key_shift)
 	var factor := _key_scale.value if stretch else 1.0
 	if offset == 0.0 and factor == 1.0:
 		return
@@ -3120,6 +3209,8 @@ func _rebuild() -> void:
 		_text_settings(track)
 	elif track.kind == "message_window":
 		_window_settings(track)
+	elif track.kind == Choice.KIND:
+		_choice_settings(track)
 	if _settings_open:
 		_track_settings(track)
 	if track.kind == "portrait":
@@ -3195,12 +3286,12 @@ func _rebuild() -> void:
 		if selected_key + 1 < keys.size():
 			last = minf(last, float(keys[selected_key + 1][0]) - 0.01)
 		if first <= last:
-			_number("キーの時刻（秒）", float(key[0]) + origin, first + origin, last + origin, func(v: float):
+			_number_with_frames("キーの時刻", float(key[0]) + origin, first + origin, last + origin, func(v: float):
 				var before := _edit_view()
 				var current_origin := Cuts.key_origin(track)
 				key[0] = clampf(v - current_origin, first, last)
 				seek(current_origin + float(key[0]))
-				_changed("キーの時刻を変更", before))
+				_changed("キーの時刻を変更", before), 0.01, &"StoryKeyTime")
 		_value("キーの値", key[1], func(v: Variant):
 			key[1] = v
 			if track.kind == "text":
@@ -3616,15 +3707,9 @@ func _insert_keys(props: Array) -> void:
 
 
 func _length_field() -> void:
-	_label("演出の長さ")
-	var field := SpinBox.new()
-	field.min_value = 0.1
-	field.max_value = 600.0
-	field.step = 0.01
-	field.value = shot.duration
-	_fields.add_child(field)
-	field.value_changed.connect(_set_shot_duration.bind(field))
-	_watch_spin_edit(field)
+	var holder: Array[SpinBox] = []
+	holder.append(_number_with_frames("演出の長さ", shot.duration, 0.1, 600.0, func(value: float):
+		_set_shot_duration(value, holder[0]), 0.01, &"StoryShotLength"))
 
 
 # 帯や目印の終端を残せる長さにそろえ、入力欄にもその長さを戻す。
@@ -3636,6 +3721,7 @@ func _set_shot_duration(value: float, field: SpinBox) -> void:
 		required = maxf(required, float(marker.time))
 	shot.duration = maxf(required, value)
 	field.set_value_no_signal(shot.duration)
+	_sync_frames(field)
 	_refresh_markers()
 	_changed("演出の長さを変更")
 
@@ -3682,12 +3768,10 @@ func _track_settings(track: Dictionary) -> void:
 	var limits := _track_timing_limits(track)
 	var fields := {}
 	var step := 0.001 if track.has("split_group") else 0.01
-	fields.start = _number("開始（秒）", track.start, limits.start_min, limits.start_max, func(v: float):
-		_set_track_edge(track, "start", v, fields), step)
-	fields.end = _number("終了（秒）", track.end, limits.end_min, limits.end_max, func(v: float):
-		_set_track_edge(track, "end", v, fields), step)
-	fields.start.name = &"StoryTrackStart"
-	fields.end.name = &"StoryTrackEnd"
+	fields.start = _number_with_frames("開始", track.start, limits.start_min, limits.start_max, func(v: float):
+		_set_track_edge(track, "start", v, fields), step, &"StoryTrackStart")
+	fields.end = _number_with_frames("終了", track.end, limits.end_min, limits.end_max, func(v: float):
+		_set_track_edge(track, "end", v, fields), step, &"StoryTrackEnd")
 	if track.has("split_group"):
 		_label("分割した帯は、同じ元の帯から分けた区間と重ならない位置に置けます。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if track.kind in ["background", "portrait", "audio"]:
@@ -3807,6 +3891,219 @@ func _window_settings(track: Dictionary) -> void:
 	_color_input("窓の色", String(properties.get("color", Cuts.CHANNELS.message_window.color)), _edit_window_value.bind(track, "color")).name = &"WindowColor"
 	_color_input("枠の色", String(properties.get("border_color", Cuts.CHANNELS.message_window.border_color)), _edit_window_value.bind(track, "border_color")).name = &"WindowBorderColor"
 	_text("窓の画像（空なら色の箱）", String(properties.get("image", "")), _edit_window_value.bind(track, "image")).name = &"WindowImage"
+
+
+# ---- 選択画面の帯（choice）の右パネル ----
+var _choice_item := 0
+
+
+func _choice_settings(track: Dictionary) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	var items: Array = track.get_or_add("items", [])
+	if items.is_empty():
+		return
+	_choice_item = clampi(_choice_item, 0, items.size() - 1)
+	_pick("プリセット（見本の置き方）", _choice_preset_titles(), String(properties.get("preset", "vertical_list")), _set_choice_preset.bind(track)).name = &"ChoicePreset"
+	_button(_fields, "この形に並べ直す", _arrange_choice.bind(track)).name = &"ChoiceArrange"
+	_label("見出し")
+	_text("見出しの文", String(properties.get("title", "")), _set_choice_property.bind(track, ["title"], "見出しの文")).name = &"ChoiceTitle"
+	_number("見出しの横位置", float(properties.get("title_x", 960.0)), -10000.0, 10000.0, _set_choice_property.bind(track, ["title_x"], "見出しの位置"), 1.0).name = &"ChoiceTitleX"
+	_number("見出しの縦位置", float(properties.get("title_y", 300.0)), -10000.0, 10000.0, _set_choice_property.bind(track, ["title_y"], "見出しの位置"), 1.0).name = &"ChoiceTitleY"
+	_number("見出しの大きさ", float(properties.get("title_size", 40.0)), 1.0, Choice.SIZE_MAX, _set_choice_property.bind(track, ["title_size"], "見出しの大きさ"), 1.0).name = &"ChoiceTitleSize"
+	_number("項目の文字の大きさ", float(properties.get("font_size", 32.0)), 1.0, Choice.SIZE_MAX, _set_choice_property.bind(track, ["font_size"], "文字の大きさ"), 1.0).name = &"ChoiceFontSize"
+	_color_input("文字の色", String(properties.get("text_color", "#ffffffff")), _set_choice_property.bind(track, ["text_color"], "文字の色")).name = &"ChoiceTextColor"
+	_label("項目（%d / %d）" % [items.size(), Choice.ITEM_MAX])
+	var list := HBoxContainer.new()
+	_fields.add_child(list)
+	for i in items.size():
+		var pick := _button(list, str(i + 1), _select_choice_item.bind(i))
+		pick.name = "ChoiceItem_%d" % i
+		pick.tooltip_text = String(items[i].get("label", ""))
+		pick.disabled = i == _choice_item
+	var tools := HBoxContainer.new()
+	_fields.add_child(tools)
+	_button(tools, "追加", _add_choice_item.bind(track, false)).name = &"ChoiceItemAdd"
+	_button(tools, "複製", _add_choice_item.bind(track, true)).name = &"ChoiceItemDuplicate"
+	_button(tools, "削除", _remove_choice_item.bind(track)).name = &"ChoiceItemRemove"
+	_button(tools, "上へ", _move_choice_item.bind(track, -1)).name = &"ChoiceItemUp"
+	_button(tools, "下へ", _move_choice_item.bind(track, 1)).name = &"ChoiceItemDown"
+	var item: Dictionary = items[_choice_item]
+	var index := _choice_item
+	_text("文字", String(item.get("label", "")), _set_choice_item.bind(track, index, ["label"], "項目の文字")).name = &"ChoiceItemLabel"
+	_text("値（結果として残る文字）", String(item.get("value", "")), _set_choice_item.bind(track, index, ["value"], "項目の値")).name = &"ChoiceItemValue"
+	var targets := {"": "（止まった所から続ける）"}
+	for name_text: String in Choice.label_names(shot.get("markers", [])):
+		targets[name_text] = name_text
+	var goto := String(item.get("goto", ""))
+	if not targets.has(goto):
+		targets[goto] = goto + "（無い目印）"
+	_pick("行き先（目印）", targets, goto, _set_choice_item.bind(track, index, ["goto"], "項目の行き先")).name = &"ChoiceItemGoto"
+	_text("絵（PNG、空なら無し）", String(item.get("image", "")), _set_choice_item.bind(track, index, ["image"], "項目の絵")).name = &"ChoiceItemImage"
+	var plate: Dictionary = Choice.PLATE_DEFAULT.merged(item.get("plate", {}), true)
+	_number("板の幅（0で無し）", float(plate.width), 0.0, Choice.PLATE_MAX, _set_choice_item.bind(track, index, ["plate", "width"], "板の幅"), 1.0).name = &"ChoicePlateWidth"
+	_number("板の高さ", float(plate.height), 0.0, Choice.PLATE_MAX, _set_choice_item.bind(track, index, ["plate", "height"], "板の高さ"), 1.0).name = &"ChoicePlateHeight"
+	_color_input("板の色", String(plate.color), _set_choice_item.bind(track, index, ["plate", "color"], "板の色")).name = &"ChoicePlateColor"
+	_choice_looks_tab(track, index, item)
+	_text("説明（説明の窓に出す文）", String(item.get("description", "")), _set_choice_item.bind(track, index, ["description"], "項目の説明")).name = &"ChoiceItemDescription"
+	_number("最初のカーソル（0から）", float(properties.get("default_index", 0)), 0.0, float(items.size() - 1), _set_choice_property.bind(track, ["default_index"], "最初のカーソル"), 1.0).name = &"ChoiceDefaultIndex"
+	_text("結果の名前（空なら帯のID）", String(properties.get("result_name", "")), _set_choice_property.bind(track, ["result_name"], "結果の名前")).name = &"ChoiceResultName"
+
+
+var _choice_look_name := "normal"
+const CHOICE_EASING_TITLES := {"linear": "一定の速さ", "in": "ゆっくり始める", "out": "ゆっくり止める", "inout": "両端をゆっくり", "step": "最後に一度で"}
+
+
+# 項目の見た目のタブ（ふつう・カーソル・選んだ）。位置・大きさ・角度・透明度・色と、
+# その見た目へ変わる時の補間と時間（秒とフレーム）。
+func _choice_looks_tab(track: Dictionary, index: int, item: Dictionary) -> void:
+	_label("見た目")
+	var tabs := HBoxContainer.new()
+	_fields.add_child(tabs)
+	for name: String in Choice.LOOK_NAMES:
+		var tab := _button(tabs, String(Choice.LOOK_TITLES[name]), _select_choice_look.bind(name))
+		tab.name = "ChoiceLookTab_" + name
+		tab.toggle_mode = false
+		tab.disabled = name == _choice_look_name
+	var name := _choice_look_name
+	var look: Dictionary = Choice.LOOK_DEFAULTS[name].merged(item.get("looks", {}).get(name, {}), true)
+	var base := ["looks", name]
+	_number("位置・横", float(look.x), -10000.0, 10000.0, _set_choice_item.bind(track, index, base + ["x"], "項目の位置"), 1.0).name = &"ChoiceLookX"
+	_number("位置・縦", float(look.y), -10000.0, 10000.0, _set_choice_item.bind(track, index, base + ["y"], "項目の位置"), 1.0).name = &"ChoiceLookY"
+	_number("大きさ（倍）", float(look.scale), Choice.SCALE_RANGE.x, Choice.SCALE_RANGE.y, _set_choice_item.bind(track, index, base + ["scale"], "項目の大きさ"), 0.01).name = &"ChoiceLookScale"
+	_number("角度（度）", float(look.rotation), -10000.0, 10000.0, _set_choice_item.bind(track, index, base + ["rotation"], "項目の角度"), 1.0).name = &"ChoiceLookRotation"
+	_number("透明度（0〜1）", float(look.opacity), 0.0, 1.0, _set_choice_item.bind(track, index, base + ["opacity"], "項目の透明度"), 0.01).name = &"ChoiceLookOpacity"
+	_color_input("色（かけ合わせる）", String(look.color), _set_choice_item.bind(track, index, base + ["color"], "項目の色")).name = &"ChoiceLookColor"
+	_label("この見た目へ変わる時")
+	_pick("補間", CHOICE_EASING_TITLES, String(look.easing), _set_choice_item.bind(track, index, base + ["easing"], "項目の補間")).name = &"ChoiceLookEasing"
+	_number_with_frames("時間（秒とフレーム）", float(look.duration), 0.0, Choice.DURATION_MAX,
+		_set_choice_item.bind(track, index, base + ["duration"], "項目の時間"), 0.01, &"ChoiceLookDuration")
+
+
+func _select_choice_look(name: String) -> void:
+	_choice_look_name = name
+	_rebuild()
+
+
+func _choice_preset_titles() -> Dictionary:
+	var titles := {}
+	for name: String in Choice.PRESETS:
+		titles[name] = String(ChoicePresets.TITLES.get(name, name))
+	return titles
+
+
+# 選ぶだけでは並べ直さない（名前を残すだけ）。並べ直しは「この形に並べ直す」。
+func _set_choice_preset(name: String, track: Dictionary) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	properties.preset = name
+	_changed("プリセットを選択")
+
+
+func _arrange_choice(track: Dictionary) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	var name := String(properties.get("preset", "vertical_list"))
+	var bad := ChoicePresets.problem(track, name)
+	if not bad.is_empty():
+		_show_track_status(bad)
+		return
+	var before := _edit_view()
+	ChoicePresets.apply(track, name)
+	_choice_item = clampi(_choice_item, 0, track.items.size() - 1)
+	_changed("プリセットで並べ直し", before)
+	_rebuild()
+
+
+func _choice_leaf(root: Dictionary, path: Array) -> Dictionary:
+	var node := root
+	for step in range(path.size() - 1):
+		node = node.get_or_add(path[step], {})
+	return node
+
+
+func _set_choice_property(value: Variant, track: Dictionary, path: Array, title: String) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	_choice_leaf(properties, path)[path[path.size() - 1]] = value
+	_changed(title + "を変更")
+
+
+func _set_choice_item(value: Variant, track: Dictionary, index: int, path: Array, title: String) -> void:
+	var items: Array = track.get("items", [])
+	if index < 0 or index >= items.size():
+		return
+	_choice_leaf(items[index], path)[path[path.size() - 1]] = value
+	_changed(title + "を変更")
+	if path[0] == "goto":
+		_rebuild()
+
+
+func _select_choice_item(index: int) -> void:
+	_choice_item = index
+	_rebuild()
+
+
+func _new_choice_id(items: Array) -> String:
+	var used := {}
+	for entry: Dictionary in items:
+		used[String(entry.get("id", ""))] = true
+		used[String(entry.get("value", ""))] = true
+	var n := 1
+	while used.has("item_%d" % n):
+		n += 1
+	return "item_%d" % n
+
+
+func _add_choice_item(track: Dictionary, copy: bool) -> void:
+	var items: Array = track.get("items", [])
+	if items.size() >= Choice.ITEM_MAX:
+		_show_track_status("項目は%d個までです。" % Choice.ITEM_MAX)
+		return
+	var id := _new_choice_id(items)
+	var added: Dictionary
+	if copy:
+		added = items[_choice_item].duplicate(true)
+		added.id = id
+		added.value = id
+		added.label = String(added.get("label", "")) + "（複製）"
+	else:
+		added = Choice.default_item(items.size(), items.size() + 1, id, "項目%d" % (items.size() + 1))
+	items.insert(_choice_item + 1, added)
+	_choice_item += 1
+	_fix_choice_indexes(track)
+	_changed("項目を追加")
+	_rebuild()
+
+
+func _remove_choice_item(track: Dictionary) -> void:
+	var items: Array = track.get("items", [])
+	if items.size() <= 1:
+		_show_track_status("項目は1個以上必要です。")
+		return
+	items.remove_at(_choice_item)
+	_choice_item = clampi(_choice_item, 0, items.size() - 1)
+	_fix_choice_indexes(track)
+	_changed("項目を削除")
+	_rebuild()
+
+
+func _move_choice_item(track: Dictionary, step: int) -> void:
+	var items: Array = track.get("items", [])
+	var target := _choice_item + step
+	if target < 0 or target >= items.size():
+		return
+	var moved: Variant = items[_choice_item]
+	items[_choice_item] = items[target]
+	items[target] = moved
+	_choice_item = target
+	_changed("項目の順を変更")
+	_rebuild()
+
+
+# 項目の数が変わったあとも、既定のカーソルと下見の選択が範囲内に収まるようにする。
+func _fix_choice_indexes(track: Dictionary) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	var last: int = track.items.size() - 1
+	for key: String in ["default_index", "preview_pick"]:
+		if properties.has(key):
+			properties[key] = clampi(int(properties[key]), 0, last)
 
 
 func _edit_window_value(value: String, track: Dictionary, field: String) -> void:
@@ -4623,6 +4920,8 @@ func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dict
 	fields.end.min_value = limits.end_min
 	fields.end.max_value = limits.end_max
 	fields.end.set_value_no_signal(track.end)
+	_sync_frames(fields.start)
+	_sync_frames(fields.end)
 	if track.has("split_group"):
 		_rebuild()
 	_changed("トラックの開始を変更" if edge == "start" else "トラックの終了を変更")
@@ -7138,6 +7437,71 @@ func _number(title: String, value: float, minimum: float, maximum: float, callba
 	return field
 
 
+# 時間の欄：秒の欄とフレームの欄を並べ、片方を変えるともう片方が追従する（保存は秒のまま）。
+# 返すのは秒の欄。フレームの欄は <名前>Frames。コードから値を直したときは _sync_frames を呼ぶ。
+func _number_with_frames(title: String, value: float, minimum: float, maximum: float, callback: Callable,
+		step := 0.01, field_name: StringName = &"") -> SpinBox:
+	_label(title)
+	var row := HBoxContainer.new()
+	_fields.add_child(row)
+	return _add_time_pair(row, value, minimum, maximum, callback, step, field_name)
+
+
+func _add_time_pair(parent: Control, value: float, minimum: float, maximum: float, callback: Callable,
+		step := 0.01, field_name: StringName = &"") -> SpinBox:
+	var seconds := _number_input(value, minimum, maximum, Callable(), step)
+	var frames := _number_input(float(Units.to_frames(value)), float(Units.to_frames(minimum)),
+		float(Units.to_frames(maximum)), Callable(), 1.0)
+	seconds.value_changed.connect(_time_seconds_changed.bind(seconds, callback))
+	frames.value_changed.connect(_time_frames_changed.bind(seconds, callback))
+	seconds.suffix = "秒"
+	frames.suffix = "フレーム"
+	frames.tooltip_text = "1秒を60フレームとして指定します。秒の欄と連動します。"
+	seconds.set_meta("frames_field", frames)
+	if field_name != &"":
+		seconds.name = field_name
+		frames.name = StringName(String(field_name) + "Frames")
+	parent.add_child(seconds)
+	parent.add_child(frames)
+	return seconds
+
+
+func _time_seconds_changed(value: float, seconds: SpinBox, callback: Callable) -> void:
+	seconds.remove_meta("exact_seconds")
+	callback.call(value)
+	_sync_frames(seconds)
+
+
+func _time_frames_changed(value: float, seconds: SpinBox, callback: Callable) -> void:
+	var exact := Units.from_frames(roundi(value))
+	seconds.set_value_no_signal(exact)
+	seconds.set_meta("exact_seconds", exact)  # 秒の欄は刻みで丸まるので、フレームで入れた値は別に覚える
+	callback.call(exact)
+	_sync_frames(seconds)
+
+
+# 秒の欄の値・範囲に、フレームの欄を合わせる（signal は出さない）。
+func _sync_frames(seconds: SpinBox) -> void:
+	var frames: SpinBox = seconds.get_meta("frames_field", null)
+	if frames == null:
+		return
+	frames.min_value = float(Units.to_frames(seconds.min_value))
+	frames.max_value = float(Units.to_frames(seconds.max_value))
+	frames.set_value_no_signal(float(Units.to_frames(seconds.value)))
+
+
+# 秒の欄の値。フレームで入れた直後は、丸めない フレーム/60 を返す。
+func _time_value(seconds: SpinBox) -> float:
+	return float(seconds.get_meta("exact_seconds", seconds.value))
+
+
+func _set_time_pair_editable(seconds: SpinBox, enabled: bool) -> void:
+	seconds.editable = enabled
+	var frames: SpinBox = seconds.get_meta("frames_field", null)
+	if frames != null:
+		frames.editable = enabled
+
+
 func _number_input(value: float, minimum: float, maximum: float, callback: Callable, step := 0.01) -> SpinBox:
 	var field := SpinBox.new()
 	field.min_value = minimum
@@ -7145,6 +7509,7 @@ func _number_input(value: float, minimum: float, maximum: float, callback: Calla
 	field.step = step
 	field.value = value
 	field.update_on_text_changed = false
-	field.value_changed.connect(callback)
+	if callback.is_valid():
+		field.value_changed.connect(callback)
 	_watch_spin_edit(field)
 	return field

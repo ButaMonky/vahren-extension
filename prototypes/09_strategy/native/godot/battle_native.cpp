@@ -58,6 +58,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_hazard", "hazard"), &BattleNative::add_hazard);
 	ClassDB::bind_method(D_METHOD("switch_map", "w", "h", "heights", "walk", "move_cost", "terrain_effects", "positions"), &BattleNative::switch_map);
 	ClassDB::bind_method(D_METHOD("order_move", "squad", "p"), &BattleNative::order_move);
+	ClassDB::bind_method(D_METHOD("order_move_facing", "squad", "p", "facing"), &BattleNative::order_move_facing);
 	ClassDB::bind_method(D_METHOD("order_follow", "person", "target"), &BattleNative::order_follow);
 	ClassDB::bind_method(D_METHOD("stop_follow", "person"), &BattleNative::stop_follow);
 	ClassDB::bind_method(D_METHOD("get_following_squads"), &BattleNative::get_following_squads);
@@ -813,6 +814,7 @@ void BattleNative::step_author_lua(const PackedByteArray &effect_mask, const Cal
 }
 
 void BattleNative::order_move(int squad, Vector2 p) { battle.order_move(squad, vx::Vec2(p.x, p.y)); }
+void BattleNative::order_move_facing(int squad, Vector2 p, Vector2 facing) { battle.order_move_facing(squad, vx::Vec2(p.x, p.y), vx::Vec2(facing.x, facing.y)); }
 void BattleNative::order_attack(int squad, int target) { battle.order_attack(squad, target); }
 
 void BattleNative::set_auto_team(int team, bool on) {

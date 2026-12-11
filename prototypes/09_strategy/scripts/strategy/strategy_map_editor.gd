@@ -12,6 +12,7 @@ const ProjectInspector := preload("scenario_project_inspector.gd")
 const AssetRepairEditor := preload("scenario_asset_repair_editor.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
+const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const TerrainWorld := preload("res://scripts/terrain_world.gd")
 const TerrainData := preload("res://scripts/effect_data.gd")
@@ -24,6 +25,8 @@ const ACTIONS := {"select": "選ぶ・動かす", "add": "拠点を足す", "roa
 const MAP_HISTORY_LIMIT := 40
 
 var doc := Document.new()
+# #1319：イベント編集で削除した場面の保管。同じ作品を編集しているあいだ、画面を開き直しても残す（作品ファイルには保存しない）。
+var _deleted_scene_hold: Array = []
 var initial_data := {}
 var initial_portable_work := {}
 # 試遊から戻る時に、保存先と未保存の印を復元する（#1183）。work_session() の値。
@@ -625,6 +628,7 @@ func _refresh() -> void:
 		_battle_map_picker.name = "StrategyBaseMapPicker"
 		_chapter_battlefield_settings(base)
 		_battle_time_setting(base)
+		_battle_objectives_setting(base)
 		_battle_switch_settings(base)
 		_button(_inspector, "この拠点を削除…", _confirm_remove)
 	map_canvas.queue_redraw()
@@ -978,6 +982,95 @@ func _battle_time_setting(base: Dictionary) -> void:
 	time.editable = _repair_previous.is_empty()
 	time.value_changed.connect(_set_battle_time.bind(base))
 	_inspector.add_child(time)
+
+
+# 戦闘の勝ち条件。全滅・時間切れのほかに、どれか1つが成立した時点で決着する。
+func _battle_objectives_setting(base: Dictionary) -> void:
+	_label(_inspector, "戦闘の勝ち条件（全滅・時間切れのほかに）", 15)
+	var section := VBoxContainer.new()
+	section.name = &"StrategyBattleObjectives"
+	_inspector.add_child(section)
+	_fill_battle_objectives(section, base)
+
+
+func _fill_battle_objectives(section: VBoxContainer, base: Dictionary) -> void:
+	for child in section.get_children():
+		section.remove_child(child)
+		child.queue_free()
+	var entries: Array = base.get(BattleObjectives.BASE_FIELD, [])
+	for i in entries.size():
+		var entry: Dictionary = entries[i]
+		var row := HBoxContainer.new()
+		section.add_child(row)
+		var kind := OptionButton.new()
+		kind.add_item("人材を倒す")
+		kind.add_item("目印の部隊を倒す")
+		kind.select(0 if entry.has("person") else 1)
+		kind.disabled = not _repair_previous.is_empty()
+		row.add_child(kind)
+		if entry.has("person"):
+			var people := OptionButton.new()
+			var selected := -1
+			for person: Dictionary in doc.data.get("persons", []):
+				people.add_item("%s（%s）" % [person.get("name", person.get("id")), person.get("id")])
+				people.set_item_metadata(people.item_count - 1, person.get("id"))
+				if person.get("id") == entry.person:
+					selected = people.item_count - 1
+			if selected < 0:
+				people.add_item("（%s：登録されていません）" % entry.person)
+				people.set_item_metadata(people.item_count - 1, entry.person)
+				selected = people.item_count - 1
+			people.select(selected)
+			people.item_selected.connect(func(index: int):
+				entry.person = people.get_item_metadata(index)
+				mark_dirty())
+			row.add_child(people)
+		else:
+			var mark := LineEdit.new()
+			mark.placeholder_text = "目印の名前"
+			mark.text = String(entry.get("mark", ""))
+			mark.custom_minimum_size.x = 140
+			mark.text_changed.connect(func(value: String):
+				entry.mark = value
+				mark_dirty())
+			row.add_child(mark)
+		kind.item_selected.connect(func(index: int):
+			entry.erase("person")
+			entry.erase("mark")
+			if index == 0:
+				var first: Array = doc.data.get("persons", [])
+				entry.person = String(first[0].get("id", "")) if not first.is_empty() else "?"
+			else:
+				entry.mark = "boss"
+			mark_dirty()
+			_fill_battle_objectives(section, base))
+		var winner := OptionButton.new()
+		winner.add_item("倒したら攻め側の勝ち")
+		winner.add_item("倒したら守り側の勝ち")
+		winner.select(0 if entry.get("winner") == "attack" else 1)
+		winner.item_selected.connect(func(index: int):
+			entry.winner = "attack" if index == 0 else "defend"
+			mark_dirty())
+		row.add_child(winner)
+		var remove := Button.new()
+		remove.text = "削除"
+		remove.pressed.connect(func():
+			entries.remove_at(i)
+			if entries.is_empty():
+				base.erase(BattleObjectives.BASE_FIELD)
+			mark_dirty()
+			_fill_battle_objectives(section, base))
+		row.add_child(remove)
+	var add := Button.new()
+	add.text = "＋ 勝ち条件を足す"
+	add.disabled = not _repair_previous.is_empty() or entries.size() >= BattleObjectives.MAX_ENTRIES
+	add.pressed.connect(func():
+		var people: Array = doc.data.get("persons", [])
+		var list: Array = base.get_or_add(BattleObjectives.BASE_FIELD, [])
+		list.append({"kind": "defeat", "person": String(people[0].get("id", "")) if not people.is_empty() else "?", "winner": "attack"})
+		mark_dirty()
+		_fill_battle_objectives(section, base))
+	section.add_child(add)
 
 
 # 既定値に戻した場合は、拠点に秒数を書き込まない。
@@ -1482,6 +1575,7 @@ func _finish_repair(refresh := true) -> void:
 
 func _set_document(path: String, texture: Texture2D = null) -> void:
 	_project_issues.reset()
+	_deleted_scene_hold = []  # 別の作品に切り替えたら、前の作品の復元候補を混ぜない（#1319）
 	if is_instance_valid(_battle_map_event):
 		_battle_map_event.queue_free()
 	_battle_map_event = null
@@ -1859,6 +1953,7 @@ func _open_events(event_id := "", node_id := "", track_index := -1, seek_time :=
 		events = EventEditor.new()
 		events.scenario = doc.data
 		events.edit_state = _edit_state
+		events.share_deleted_scenes(_deleted_scene_hold)  # #1319：地図との往復でも復元候補を残す
 		events.battle_map_requested.connect(_focus_battle_map.bind(events))
 		events.close_requested.connect(func():
 			events._shot.end_edit_session()
