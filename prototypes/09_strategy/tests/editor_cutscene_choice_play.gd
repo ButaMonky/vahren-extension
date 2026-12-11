@@ -56,9 +56,11 @@ func _run() -> void:
 	_check(player._choice.cursor == 1, "下キーでカーソルが下の項目へ")
 	_send_action("ui_up")
 	_check(player._choice.cursor == 0, "上キーで戻る")
+	player.flow.context["choice_results"] = {"earlier": "a"}
 	_send_action("ui_down")
 	_send_action("ui_accept")
 	_check(player._choice.is_decided() and player._choice.selected == 1, "Enter で決まる")
+	_check(player.flow.context.choice_results.get("earlier") == "a", "前の演出の結果が消えない")
 	_check(player._stop_state.choices.get("route") == "south" and player.flow.context.choice_results.route == "south", "結果を記録")
 	_check(player._lines_read.size() == 1 and player._lines_read[0].text == "選んだ：南へ", "履歴に選んだ項目")
 	_send_action("ui_up")

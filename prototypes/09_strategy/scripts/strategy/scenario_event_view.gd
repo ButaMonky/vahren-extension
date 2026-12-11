@@ -448,7 +448,9 @@ func _choose_item(index: int) -> void:
 	_choice.timer = 0.0
 	_choice.wait = ChoicePlay.selected_seconds(track, index)
 	_stop_state.choices[ChoicePlay.result_name(track)] = String(item.value)
-	flow.context["choice_results"] = _stop_state.choices.duplicate()
+	var results: Dictionary = flow.context.get("choice_results", {}) if flow.context.get("choice_results") is Dictionary else {}
+	results[ChoicePlay.result_name(track)] = String(item.value)
+	flow.context["choice_results"] = results
 	_lines_read.append({"track": _choice.band, "id": String(item.id), "speaker": "選択",
 		"text": "選んだ：%s" % String(item.get("label", "")), "voice": ""})
 	_sync_choice()
