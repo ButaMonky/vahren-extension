@@ -66,6 +66,9 @@ var _project_issues: ProjectInspector.IssuePanel
 var quit_action := Callable()
 const CONFIRM_GROUP := &"strategy_confirm_dialog"
 var _quit_dialog: ConfirmationDialog
+# #1207：通常保存が検査で止まったときに、作者が選んで押す下書き保存の段。
+var _draft_row: HBoxContainer
+var _draft_button: Button
 
 
 class MapCanvas extends Control:
@@ -339,6 +342,13 @@ func _ready() -> void:
 	_project_issues.fix_requested.connect(_follow_current_project_issue)
 	layout.add_child(_project_issues)
 	_status = _label(layout, "", 16)
+	_draft_row = HBoxContainer.new()
+	_draft_row.name = &"StrategyRepairDraftRow"
+	layout.add_child(_draft_row)
+	_draft_button = _button(_draft_row, "修復用の下書きとして別に保存…", _request_repair_draft)
+	_draft_button.name = &"StrategyRepairDraftSave"
+	_draft_button.tooltip_text = "検査で保存できない今の状態を、正常な作品とは別の下書きファイルに残します。\n下書きは制作専用で、ゲーム登録・通常の読み込み・配布には使えません。"
+	_draft_row.hide()
 	if initial_data.is_empty():
 		_load(DEFAULT)
 	else:
@@ -352,7 +362,7 @@ func _ready() -> void:
 # 試遊へ出る前の作業状態。戻った時に保存先と未保存の印を元へ戻すために使う。
 func work_session() -> Dictionary:
 	return {"path": _path, "map_saved": _map_saved.duplicate(true), "dirty": _dirty,
-		"portable_work": portable_work.duplicate(true), "disk_hash": _disk_hash}
+		"portable_work": portable_work.duplicate(true), "disk_hash": _disk_hash, "draft": doc.draft.duplicate()}
 
 
 func _restore_session(session: Dictionary) -> void:
@@ -362,6 +372,9 @@ func _restore_session(session: Dictionary) -> void:
 	_map_saved = session.get("map_saved", _map_saved).duplicate(true)
 	_disk_hash = String(session.get("disk_hash", ""))
 	portable_work = session.get("portable_work", portable_work).duplicate(true)
+	# 下書きを編集中に試遊へ出た場合も、戻ったら下書きとして扱う（#1207）。
+	doc.draft = session.get("draft", {}).duplicate()
+	_refresh_draft_controls()
 	# 演出の取り消し履歴は戻さないが、未保存の印は失わない。
 	if bool(session.get("dirty", false)):
 		_edit_state.other_dirty = true
@@ -1272,6 +1285,9 @@ func _quick_save() -> void:
 # 通常保存（保存先＝いま開いているファイル）。同梱の見本は上書きせず別名保存へ回す。
 # 利用者がファイル窓で明示した別名保存は _save(path, true) を使い、ここを通らない。
 func _save_in_place() -> void:
+	if not doc.draft.is_empty():
+		_save_draft_as_work()
+		return
 	if _path.is_empty() or BundledPath.is_bundled(_path) or not _repair_previous.is_empty():
 		_show_file(true)
 		return
@@ -1295,11 +1311,21 @@ func refresh_title() -> void:
 	if _title_label == null:
 		return
 	var file := "新しい作品" if _path.is_empty() else _path.get_file()
+	var drafting := not doc.draft.is_empty()
+	if drafting:
+		var source := String(doc.draft.get("source", ""))
+		file = "【下書きを編集中・制作専用】%s（元：%s）" % [file, source if not source.is_empty() else "なし"]
 	var shown := "%s%s" % [file, "　＊未保存" if _dirty else ""]
 	if shown != _shown_title:
 		_shown_title = shown
 		_title_label.text = shown
 		_title_label.tooltip_text = "未保存の変更があります（Ctrl+S で保存）" if _dirty else (_path if not _path.is_empty() else "")
+		if drafting:
+			_title_label.tooltip_text = "修復用の下書きを編集中です。作品名「%s」、下書きの保存日時 %s。\n［保存］は下書きを上書きせず、検査が通るときだけ通常の作品として名前を付けて保存します。" % [
+				String(doc.draft.get("name", "")), String(doc.draft.get("saved_at", ""))]
+			_title_label.add_theme_color_override("font_color", Color("#ffd29b"))
+		else:
+			_title_label.remove_theme_color_override("font_color")
 
 
 func _label(parent: Container, value: String, fs: int) -> Label:
@@ -1476,6 +1502,10 @@ func _show_file(save: bool) -> void:
 	dialog.current_dir = ProjectSettings.globalize_path("user://" if _path.is_empty() else _path.get_base_dir())
 	if save:
 		dialog.current_file = "scenario.json"
+		# 下書きからの保存は、元の作品（下書きと同じフォルダーの source）を既定の名前にする（#1207）。
+		var source := String(doc.draft.get("source", ""))
+		if not doc.draft.is_empty() and not source.is_empty():
+			dialog.current_file = source
 	dialog.file_selected.connect(func(path: String):
 		dialog.hide()
 		dialog.queue_free()
@@ -1534,7 +1564,7 @@ func _load(path: String) -> void:
 		return
 	var candidate := Document.new()
 	# 読み込みは別の文書で試し、失敗時には編集中の作品を保つ。
-	if candidate.open(path, true, true) != OK:
+	if candidate.open(path, true, true, true) != OK:
 		_status.text = candidate.problem if not candidate.problem.is_empty() else "シナリオを開けませんでした。"
 		return
 	if candidate.repairing_assets:
@@ -1548,6 +1578,10 @@ func _load(path: String) -> void:
 	if candidate.repairing_assets:
 		_status.text = "欠落素材を修復中です。修復版は別名で保存してください。"
 		_inspect_project.call_deferred()
+	elif not candidate.draft.is_empty():
+		_status.text = _draft_opened_message(path)
+		if not _normal_save_problem().is_empty():
+			_inspect_project.call_deferred()
 
 
 # 修復開始前の文書と選択を戻し、作業中の変更は保存しない。
@@ -1610,6 +1644,7 @@ func _set_document(path: String, texture: Texture2D = null) -> void:
 	map_canvas.background = texture if texture != null else StrategyData.map_texture(String(doc.data.get("map_image", "")))
 	map_canvas.zoom = 1.0
 	map_canvas.pan = Vector2.ZERO
+	_refresh_draft_controls()
 	_refresh()
 	_status.text = "開きました　" + path
 
@@ -1660,23 +1695,166 @@ func _conflict_overwrite(action_name: StringName, dialog: ConfirmationDialog, pa
 
 
 func _write_save(path: String) -> void:
+	var left_draft := String(doc.draft.get("path", ""))
 	var result := doc.save(path)
 	if result != OK:
 		if result == ERR_INVALID_DATA and _repair_previous.is_empty():
 			_inspect_project()
 		_status.text = doc.problem if not doc.problem.is_empty() else "シナリオを保存できませんでした。"
+		if result == ERR_INVALID_DATA and not doc.repairing_assets:
+			_offer_repair_draft()
 		return
 	_path = path
 	_disk_hash = _file_hash(path)
 	portable_work = Document.Assets.portable_identity(path) if doc.data.get("portable_assets") == 1 else {}
+	_mark_document_saved()
+	_finish_repair()
+	_refresh_draft_controls()
+	_status.text = "保存しました　" + path
+	if not left_draft.is_empty():
+		_status.text += "　修復用の下書き「%s」はそのまま残しています。不要になったら削除してください。" % left_draft.get_file()
+	refresh_title()
+
+
+# 保存した内容を、未保存の印と取り消し履歴の基準にする。
+func _mark_document_saved() -> void:
 	_edit_state.mark_saved()
 	_map_saved = _map_state()
 	for child in get_children():
 		if child is EventEditor and child.edit_state == _edit_state and not child.is_queued_for_deletion():
 			child.mark_edit_saved()
-	_finish_repair()
-	_status.text = "保存しました　" + path
+
+
+# --- #1207 修復用の下書き ---------------------------------------------------
+# 通常の作品として保存するときと同じ検査。空なら通常保存できる。
+func _normal_save_problem() -> String:
+	var problem := doc.validate_assets()
+	if problem.is_empty():
+		problem = Document.validate(doc.data)
+	return problem
+
+
+# 下書きの段は、下書きを編集中か、通常保存が検査で止まったときだけ見せる。
+func _refresh_draft_controls() -> void:
+	if _draft_button == null:
+		return
+	var drafting := not doc.draft.is_empty()
+	_draft_button.text = "下書きに上書き保存" if drafting else "修復用の下書きとして別に保存…"
+	_draft_row.visible = drafting
+	_shown_title = ""
 	refresh_title()
+
+
+# 保存拒否の案内に、作者が選べる下書き保存を添える。勝手には作らない。
+func _offer_repair_draft() -> void:
+	_refresh_draft_controls()
+	_draft_row.show()
+	var hint := "［下書きに上書き保存］で、この下書きを更新できます。" if not doc.draft.is_empty() \
+		else "［修復用の下書きとして別に保存…］で、正常な作品はそのままに今の状態を別のファイルへ残せます。"
+	_status.text += "　" + hint
+
+
+# 下書きを編集中の［保存］。下書きは上書きせず、検査が通るときだけ通常の作品として名前を付けて保存する。
+func _save_draft_as_work() -> void:
+	var problem := _normal_save_problem()
+	if problem.is_empty():
+		_show_file(true)
+		return
+	if _repair_previous.is_empty():
+		_inspect_project()
+	_status.text = "下書きを編集中です。検査の問題が残っているため、通常の作品としては保存できません。　" + problem
+	_offer_repair_draft()
+
+
+func _request_repair_draft() -> void:
+	_commit_focused_number()
+	if doc.repairing_assets:
+		_status.text = "欠落素材の修復中は下書きを作れません。修復を終えるか、修復を取り消してください。"
+		return
+	var problem := _normal_save_problem()
+	if problem.is_empty():
+		_status.text = "検査を通るため、下書きは不要です。［保存］で通常の作品として保存してください。"
+		return
+	if not doc.draft.is_empty():
+		var own := String(doc.draft.path)
+		if FileAccess.file_exists(own) and not _disk_hash.is_empty() and _file_hash(own) != _disk_hash:
+			_confirm_draft_overwrite(own, problem, "この下書きは、開いた後に別の方法で変更されています。上書きしますか？")
+		else:
+			_write_draft(own, problem)
+		return
+	if _path.is_empty() or BundledPath.is_bundled(_path):
+		_choose_draft_file(problem)
+		return
+	var target := Document.draft_path_for(ProjectSettings.globalize_path(_path))
+	if FileAccess.file_exists(target):
+		if not Document.is_draft_file(target):
+			_status.text = "「%s」は下書きではないため上書きしません。下書きの保存先を選んでください。" % target.get_file()
+			_choose_draft_file(problem)
+		else:
+			_confirm_draft_overwrite(target, problem, "同じ名前の下書き「%s」が既にあります。上書きしますか？\n（元の正常な作品「%s」は変わりません）" % [target.get_file(), _path.get_file()])
+		return
+	_write_draft(target, problem)
+
+
+# 保存先が未定・同梱の見本のときは、下書きの置き場所を作者に選ばせる。
+func _choose_draft_file(problem: String) -> void:
+	var dialog := FileDialog.new()
+	dialog.name = &"StrategyRepairDraftFile"
+	dialog.title = "修復用の下書きを保存（制作専用）"
+	dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.filters = PackedStringArray(["*.json ; 修復用の下書き"])
+	var folder := "user://" if _path.is_empty() or BundledPath.is_bundled(_path) else _path.get_base_dir()
+	dialog.current_dir = ProjectSettings.globalize_path(folder)
+	dialog.current_file = Document.draft_path_for("scenario.json" if _path.is_empty() else _path.get_file())
+	dialog.file_selected.connect(func(path: String):
+		dialog.hide()
+		dialog.queue_free()
+		_write_draft(path, problem))
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered_ratio(0.65)
+
+
+func _confirm_draft_overwrite(path: String, problem: String, message: String) -> void:
+	var dialog := _confirm(message, _write_draft.bind(path, problem))
+	dialog.name = &"StrategyRepairDraftOverwrite"
+	dialog.ok_button_text = "下書きを上書き"
+	dialog.cancel_button_text = "やめる"
+
+
+func _write_draft(path: String, problem: String) -> void:
+	var source := String(doc.draft.get("source", ""))
+	var source_hash := String(doc.draft.get("source_sha256", ""))
+	if doc.draft.is_empty() and not _path.is_empty():
+		source = _path.get_file()
+		source_hash = _file_hash(_path)
+	if doc.save_draft(path, source, source_hash, problem) != OK:
+		_status.text = doc.problem if not doc.problem.is_empty() else "下書きを保存できませんでした。"
+		return
+	_path = String(doc.draft.path)
+	_disk_hash = _file_hash(_path)
+	_mark_document_saved()
+	_refresh_draft_controls()
+	_status.text = "修復用の下書きを保存しました（制作専用）：%s　元の作品「%s」は変更していません。問題を直したら［保存］で通常の作品として保存してください。" % [
+		_path, source if not source.is_empty() else "なし"]
+
+
+# 開いた下書きが、どの作品のものかを示す。元の作品が下書きの後に変わっていれば知らせる。
+func _draft_opened_message(path: String) -> String:
+	var info := doc.draft
+	var source := String(info.get("source", ""))
+	var text := "修復用の下書きを開きました（制作専用）。元の作品：%s　作品名：%s　下書きの保存日時：%s" % [
+		source if not source.is_empty() else "なし", String(info.get("name", "")), String(info.get("saved_at", ""))]
+	if not String(info.get("work_id", "")).is_empty():
+		text += "　作品ID：" + String(info.work_id)
+	var original := ProjectSettings.globalize_path(path).get_base_dir().path_join(source)
+	if not source.is_empty() and FileAccess.file_exists(original) and not String(info.get("source_sha256", "")).is_empty() \
+			and _file_hash(original) != String(info.source_sha256):
+		text += "\n注意：元の作品は、この下書きを作った後に変更されています。上書きする前に内容を確かめてください。"
+	if not String(info.get("problem", "")).is_empty():
+		text += "\n下書きを作ったときの問題：" + String(info.problem)
+	return text + "\n問題を直してから［保存］で、通常の作品として名前を付けて保存できます。"
 
 
 func _play() -> void:
@@ -1793,7 +1971,7 @@ func _close() -> void:
 		close_requested.emit()
 
 
-func _confirm(title: String, callback: Callable) -> void:
+func _confirm(title: String, callback: Callable) -> ConfirmationDialog:
 	var dialog := ConfirmationDialog.new()
 	dialog.add_to_group(CONFIRM_GROUP)
 	dialog.dialog_text = title
@@ -1802,6 +1980,7 @@ func _confirm(title: String, callback: Callable) -> void:
 	dialog.canceled.connect(dialog.queue_free)
 	add_child(dialog)
 	dialog.popup_centered()
+	return dialog
 
 
 # 作った人材を作品に反映した時だけ、シナリオを変更済みにする。

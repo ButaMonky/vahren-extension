@@ -18,6 +18,11 @@ const UNIT_FIELDS := {
 }
 const Assets := preload("scenario_assets.gd")
 const BATTLE_SWITCH_MAX_SECONDS := 300.0
+# #1207：検査で保存できない作業内容を残す、制作専用の下書き。通常の作品（vahren-strategy）とは別の形式名にし、
+# 通常の読み込み・ゲーム登録・配布では受け付けない。制作の［開く…］だけが中身の data を取り出す。
+const DRAFT_FORMAT := "vahren-strategy-draft"
+const DRAFT_SUFFIX := ".下書き"
+const DRAFT_REJECTED := "制作の下書きです（制作専用）。ゲーム登録・通常の読み込み・配布には使えません。制作の［開く…］で開いて直し、［名前を付けて保存…］で通常の作品として保存してください。"
 
 var data := {}
 var problem := ""
@@ -25,10 +30,14 @@ var _portable_root := ""
 var repairing_assets := false
 var _repair_source := ""
 var _staged_rigs: Array[String] = []
+# 修復用の下書きを開いている（または保存した）ときの情報。通常の作品なら空。
+# path（下書きの絶対パス）・source（元の作品のファイル名）・source_sha256・name・work_id・saved_at・problem。
+var draft := {}
 
 
 # 新しい作品の下書きに、ほかの作品の拠点や人物を持ち込まない。
 func begin_new() -> void:
+	draft = {}
 	repairing_assets = false
 	_repair_source = ""
 	_staged_rigs.clear()
@@ -43,6 +52,7 @@ func begin_new() -> void:
 # 試遊のタイトルから編集へ戻る場合も、元の同梱素材の場所を保つ。
 func begin_trial_edit(initial: Dictionary, portable_work: Dictionary) -> void:
 	data = initial.duplicate(true)
+	draft = {}
 	_portable_root = String(portable_work.get("path", "")).get_base_dir()
 
 
@@ -89,7 +99,8 @@ func set_base_owner(base: Dictionary, owner: String) -> bool:
 	return cleared
 
 
-func open(path: String, allow_unresolved_refs := false, allow_missing_assets := false) -> Error:
+# allow_draft は制作の［開く…］だけが使う。下書きの外枠を確かめ、中の作品データを開く。
+func open(path: String, allow_unresolved_refs := false, allow_missing_assets := false, allow_draft := false) -> Error:
 	problem = ""
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
@@ -99,20 +110,30 @@ func open(path: String, allow_unresolved_refs := false, allow_missing_assets := 
 	if result != OK:
 		problem = "%d行目：%s" % [decoded.get_error_line(), decoded.get_error_message()]
 		return result
-	problem = validate(decoded.data, allow_unresolved_refs)
+	var content: Variant = decoded.data
+	var draft_info := {}
+	if allow_draft and content is Dictionary and content.get("format") == DRAFT_FORMAT:
+		problem = draft_problem(content)
+		if not problem.is_empty():
+			return ERR_INVALID_DATA
+		draft_info = _draft_summary(content, path)
+		content = content.data
+	problem = validate(content, allow_unresolved_refs)
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
+	var opened: Dictionary = content
 	var home := ""
 	var needs_repair := false
-	if decoded.data.get("portable_assets") == 1:
+	if opened.get("portable_assets") == 1:
 		home = ProjectSettings.globalize_path(path).get_base_dir().simplify_path()
 		var assets := Assets.new()
-		assets.resolve(decoded.data, home, allow_missing_assets)
+		assets.resolve(opened, home, allow_missing_assets)
 		if not assets.problem.is_empty():
 			problem = assets.problem
 			return ERR_INVALID_DATA
-		needs_repair = assets.has_missing or (allow_missing_assets and not Assets.issues(decoded.data, home).is_empty())
-	data = decoded.data
+		needs_repair = assets.has_missing or (allow_missing_assets and not Assets.issues(opened, home).is_empty())
+	data = opened
+	draft = draft_info
 	_portable_root = home
 	repairing_assets = needs_repair
 	_repair_source = _absolute_file(path) if needs_repair else ""
@@ -151,6 +172,9 @@ func discard_asset_repair() -> void:
 
 
 func save(path: String) -> Error:
+	if is_draft_file(path):
+		problem = "下書きのファイルには通常の作品を保存しません。元の作品の名前など、別のファイル名を選んでください。"
+		return ERR_ALREADY_EXISTS
 	if not _repair_source.is_empty() and _absolute_file(path) == _repair_source:
 		problem = "元の作品を残すため、修復版は別のファイル名か作品フォルダーに保存してください。"
 		return ERR_ALREADY_EXISTS
@@ -175,7 +199,77 @@ func save(path: String) -> Error:
 		_portable_root = ""
 		data.erase("portable_assets")
 		data.erase(Assets.WORK_ID)
+	if result == OK:
+		draft = {}
 	return result
+
+
+# #1207：検査で通常保存できない作業内容を、制作専用の下書きとして別のファイルに書く。
+# 下書きではない既存のファイル（正常な作品など）は上書きしない。編集中のデータは変えない。
+func save_draft(path: String, source: String, source_sha256: String, reason: String) -> Error:
+	problem = ""
+	var destination := ProjectSettings.globalize_path(path).simplify_path()
+	if FileAccess.file_exists(destination) and not is_draft_file(destination):
+		problem = "「%s」は下書きではないため上書きしません。正常な作品を守るため、別の名前を選んでください。" % destination.get_file()
+		return ERR_ALREADY_EXISTS
+	if repairing_assets:
+		problem = "欠落素材の修復中は下書きを作れません。修復を終えるか、修復を取り消してください。"
+		return ERR_UNAVAILABLE
+	# 制作の［開く…］で開き直せない内容は、下書きにしても直せないため書かない。
+	problem = validate(data, true)
+	if not problem.is_empty():
+		problem = "下書きとしても開き直せない問題があるため保存できません。　" + problem
+		return ERR_INVALID_DATA
+	var payload := data.duplicate(true)
+	if not _portable_root.is_empty():
+		if _absolute_file(destination.get_base_dir()) == _absolute_file(_portable_root):
+			Assets.retain_relative_paths(payload, _portable_root)
+		else:
+			payload.erase("portable_assets")
+			payload.erase(Assets.WORK_ID)
+	var envelope := {"format": DRAFT_FORMAT, "version": 1, "source": source, "source_sha256": source_sha256,
+		"name": String(data.get("name", "")), "saved_at": Time.get_datetime_string_from_system(),
+		"problem": reason, "data": payload}
+	if data.get(Assets.WORK_ID) is String:
+		envelope.work_id = data[Assets.WORK_ID]
+	var result := _write_document(destination, envelope)
+	if result == OK:
+		draft = _draft_summary(envelope, destination)
+	return result
+
+
+# 下書きの外枠の形と版。中の作品データは validate で別に確かめる。
+static func draft_problem(envelope: Variant) -> String:
+	if not envelope is Dictionary or envelope.get("format") != DRAFT_FORMAT or envelope.get("version") != 1 \
+			or not envelope.get("data") is Dictionary or not envelope.get("source", "") is String \
+			or not envelope.get("source_sha256", "") is String or not envelope.get("name", "") is String \
+			or not envelope.get("saved_at", "") is String or not envelope.get("problem", "") is String \
+			or not envelope.get("work_id", "") is String:
+		return "修復用の下書きの形式または版が違います。"
+	return ""
+
+
+static func _draft_summary(envelope: Dictionary, path: String) -> Dictionary:
+	return {"path": ProjectSettings.globalize_path(path).simplify_path(),
+		"source": String(envelope.get("source", "")), "source_sha256": String(envelope.get("source_sha256", "")),
+		"name": String(envelope.get("name", "")), "work_id": String(envelope.get("work_id", "")),
+		"saved_at": String(envelope.get("saved_at", "")), "problem": String(envelope.get("problem", ""))}
+
+
+# ファイルの中身が下書きかを調べる。名前だけでは判断しない。
+static func is_draft_file(path: String) -> bool:
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return false
+	var decoded := JSON.new()
+	if decoded.parse(FileAccess.get_file_as_string(path)) != OK:
+		return false
+	return decoded.data is Dictionary and decoded.data.get("format") == DRAFT_FORMAT
+
+
+# 正常版と同じフォルダーに置く下書きの名前（例：シナリオ.json → シナリオ.下書き.json）。
+static func draft_path_for(source_path: String) -> String:
+	var base := source_path.get_basename() if source_path.get_extension().to_lower() == "json" else source_path
+	return base + DRAFT_SUFFIX + ".json"
 
 
 # 元の作品を別表記の同じファイル名で上書きしないよう比較する。
@@ -247,6 +341,8 @@ func validate_switch_maps() -> String:
 
 
 static func validate(value: Variant, allow_unresolved_refs := false) -> String:
+	if value is Dictionary and value.get("format") == DRAFT_FORMAT:
+		return DRAFT_REJECTED
 	if not value is Dictionary or value.get("format") != "vahren-strategy" or value.get("version") != 1:
 		return "戦略シナリオの形式または版が違います。"
 	if value.has(Assets.WORK_ID) and (value.get("portable_assets") != 1 or not Assets.valid_work_id(value[Assets.WORK_ID])):
