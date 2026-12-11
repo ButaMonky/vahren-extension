@@ -70,9 +70,14 @@ static func issues(map: Dictionary, map_path := "") -> Array[Dictionary]:
 		var ref: Variant = use.track[FIELD]
 		var source := String(ref.get("sheet", "")) if ref is Dictionary else ""
 		var display_path := map_path if not map_path.is_empty() else String(use.track.get(ORIGIN, ""))
-		out.append({"event": use.event, "track": use.index, "path": art.get("path", source),
+		var issue := {"event": use.event, "track": use.index, "path": art.get("path", source),
 			"unsafe": unsafe, "message": _label(map, display_path, use) +
-				("の同梱画像の指定が正しくありません。" if unsafe else "の同梱画像を開けません。")})
+				("の同梱画像の指定が正しくありません。" if unsafe else "の同梱画像を開けません。")}
+		if not unsafe:
+			issue.merge({"sheet_field": ["gimmick_scripts", use.script, "tracks", use.index, FIELD, "sheet"],
+				"sheet_path": source, "sheet_frames": int(ref.frames)})
+			issue.message += "［台本ID %s］" % use.script
+		out.append(issue)
 	return out
 
 
