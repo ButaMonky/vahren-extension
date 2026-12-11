@@ -254,7 +254,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		for sound: Dictionary in pose.audio:
 			if not playing and not sound.get("message_voice", false):
 				continue
-			if sound.get("message_voice", false) and clock.get("skip_voice", {}) == {"message": sound.id, "line": sound.line_id}:
+			if sound.get("message_voice", false) and clock.get("skip_voice", {}) == {"text": sound.id}:
 				continue
 			if preview and not _preview_audio_enabled(sound.id):
 				continue
@@ -579,7 +579,6 @@ func _render_glow_scene(frame: Dictionary, resolution: Vector2i, force: bool) ->
 	var pose: Dictionary = frame.pose.duplicate()
 	pose.glow_regions = []
 	pose.texts = []
-	pose.captions = []
 	pose.message_windows = []
 	content.pose = pose
 	var painter = _glow_scene.get_child(0)
@@ -645,7 +644,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 					or a.get("followup") != b.get("followup") or a.get("bone_origin") != b.get("bone_origin")
 					or a.get("bone_wait_history") != b.get("bone_wait_history")):
 				return true
-			if key == "texts" and (a.visible_characters != b.visible_characters or a.get("message") != b.get("message")):
+			if key == "texts" and (a.visible_characters != b.visible_characters):
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
@@ -1918,9 +1917,6 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 	painter.draw_set_transform_matrix(_stage_view())
 	for frame: Dictionary in frames:
 		var p: Dictionary = frame.pose
-		var message: Dictionary = frame.get("message", {})
-		if not message.is_empty():
-			_draw_message_window(message, painter)
 		var layout := _text_layout(frame.id, p.text, roundi(p.line_width))
 		var limit: int = frame.visible_characters
 		var end := String(p.text).length()
@@ -1964,8 +1960,6 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * TEXT_LINE_SPACING)
 			if left:
 				pos.x = p.x
-			if not message.is_empty() and pos.y > float(message.y) + float(message.height) - 12.0:
-				break
 			_draw_text_line(visible, pos, TEXT_FONT_SIZE, thickness, ink, edge, painter)
 
 
@@ -2023,7 +2017,7 @@ func _draw_message_window(style: Dictionary, painter: CanvasItem) -> void:
 	painter.draw_style_box(_message_styles[key], Rect2(style.x, style.y, style.width, style.height))
 
 
-# 窓の色は文字列（旧メッセージ帯）でも Color（物の設定）でも受ける。
+# 窓の色は文字列でも Color（物の設定）でも受ける。
 func _window_color(value: Variant) -> Color:
 	return value if value is Color else Color.html(String(value))
 

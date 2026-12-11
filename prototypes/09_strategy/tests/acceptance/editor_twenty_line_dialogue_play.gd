@@ -5,6 +5,7 @@ const Catalog := preload("res://scripts/strategy/game_catalog.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
+const Message := preload("res://scripts/strategy/cutscene_message.gd")
 const STORY := "night_dispatch"
 const SHOT := "briefing"
 const ROW_COUNT := 20
@@ -13,7 +14,7 @@ const SPEAKERS := ["ミオ", "トキ"]
 var _folder := ""
 var _game_id := ""
 var _bridge: Node
-var _message := {}
+var _rows: Array = []
 var _protected_settings := {}
 
 
@@ -64,7 +65,7 @@ func _receive() -> void:
 	if not await _play_manual_half(view):
 		return
 
-	var tenth: Dictionary = _message.lines[9]
+	var tenth: Dictionary = _rows[9]
 	var wait_time: float = view._clock
 	_key(KEY_F5)
 	var saved: Variant = Loader.load_json(_bridge.save_path(0))
@@ -78,7 +79,7 @@ func _receive() -> void:
 		return
 	view = game._story_view
 	if not _check(view != null and view._stop_state.waiting and is_equal_approx(float(view._clock), wait_time)
-			and _caption(view).get("line_id") == tenth.id, "同じ時刻・表情・台詞が出る10行目に復帰"):
+			and _caption(view).get("id") == tenth.id, "同じ時刻・表情・台詞が出る10行目に復帰"):
 		return
 	view.set_process(false)
 	for i in range(9, ROW_COUNT):
@@ -102,7 +103,7 @@ func _receive() -> void:
 		if view.flow.current_id != SHOT:
 			break
 		view._process(0.05)
-		if view._stop_state.waiting and _caption(view).get("line_id") == _message.lines[0].id:
+		if view._stop_state.waiting and _caption(view).get("id") == _rows[0].id:
 			break
 	if not _check(view.flow.current_id == "route", "再プレイでは20行を既読送りでき、行き先の選択では止まる"):
 		return
@@ -149,20 +150,23 @@ func _new_story(game: Node) -> Control:
 func _verify_pack(game: Node) -> bool:
 	var scene: Dictionary = game._story_view.flow.current()
 	var art := {"background": 0, "portrait": 0}
+	_rows = []
 	for track: Dictionary in scene.shot.tracks:
-		if track.kind == "message":
-			_message = track
+		if track.kind == "text":
+			_rows.append(track)
 		elif art.has(track.kind):
 			var path := Rig.image_path(Canvas.SOURCE_BASE, track.source)
 			if not _check(_is_pack_asset(path), "背景または立ち絵が移設先の素材を使う　" + track.id):
 				return false
 			art[track.kind] += 1
-	if not _check(art.background >= 1 and art.portrait == 2 and _message.get("lines", []).size() == ROW_COUNT,
-			"背景と二人の立ち絵、20行のメッセージ帯を受け取る"):
+	_rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.start) < float(b.start))
+	var windows: Array = scene.shot.tracks.filter(func(t: Dictionary) -> bool: return t.kind == "message_window")
+	if not _check(art.background >= 1 and art.portrait == 2 and _rows.size() == ROW_COUNT and windows.size() >= 1,
+			"背景と二人の立ち絵、20行のテキストと窓を受け取る"):
 		return false
 	var voices := {}
 	var ids := {}
-	for row: Dictionary in _message.lines:
+	for row: Dictionary in _rows:
 		var path := Rig.image_path(Canvas.SOURCE_BASE, row.get("voice", ""))
 		if not _is_pack_asset(path) or not Canvas.load_audio(path) is AudioStreamWAV:
 			return _check(false, "移設先で声を読めません　" + row.id)
@@ -220,7 +224,7 @@ func _arrive_on_row(view: Control, index: int) -> bool:
 			and view._stop_state.next_stop == index and not view._stop_state.waiting,
 			"%d行目のクリック待ちへ移れる" % (index + 1)):
 		return false
-	var origin := float(_message.start) + float(_message.lines[index].at)
+	var origin := float(_rows[index].start)
 	var stop: float = view._stops[index]
 	view._process(maxf(0.0, midpoint(origin, stop) - float(view._clock)))
 	if not _check(_matches(view, index, false) and _voice_is_playing(view, index),
@@ -238,16 +242,16 @@ func midpoint(left: float, right: float) -> float:
 
 
 func _caption(view: Control) -> Dictionary:
-	for frame: Dictionary in view._canvas._pose.get("captions", []):
-		if frame.has("message"):
+	for frame: Dictionary in view._canvas._pose.get("texts", []):
+		if frame.get("dialogue", false):
 			return frame
 	return {}
 
 
 func _matches(view: Control, index: int, complete: bool) -> bool:
-	var row: Dictionary = _message.lines[index]
+	var row: Dictionary = _rows[index]
 	var frame := _caption(view)
-	if frame.is_empty() or frame.line_id != row.id or frame.pose.text != row.text or frame.pose.speaker != SPEAKERS[index % 2] \
+	if frame.is_empty() or frame.id != row.id or frame.pose.text != String(row.properties.text).trim_suffix("<p>") or frame.speaker != SPEAKERS[index % 2] \
 			or frame.voice != row.voice or (complete and frame.visible_characters != -1):
 		return false
 	var expressions: Dictionary = row.get("expressions", {})
@@ -265,8 +269,8 @@ func _matches(view: Control, index: int, complete: bool) -> bool:
 
 
 func _voice_is_playing(view: Control, index: int) -> bool:
-	var row: Dictionary = _message.lines[index]
-	var id := "%d:%s%s" % [String(_message.id).length(), _message.id, row.id]
+	var row: Dictionary = _rows[index]
+	var id := "%d:%s%s" % [String(row.id).length(), row.id, Message.LINE_ID]
 	var audio: AudioStreamPlayer = view._canvas._playing.get(id)
 	return is_instance_valid(audio) and audio.stream is AudioStreamWAV and audio.playing
 
@@ -279,7 +283,7 @@ func _use_history(view: Control) -> bool:
 	if not _check(history != null and history.visible, "会話の履歴が開く"):
 		return false
 	var rows := history.find_child("StoryDialogueHistoryList", true, false) as ItemList
-	if not _check(rows != null and rows.item_count == 2 and _message.lines[0].text in rows.get_item_text(0),
+	if not _check(rows != null and rows.item_count == 2 and String(_rows[0].properties.text).trim_suffix("<p>") in rows.get_item_text(0),
 			"履歴に読んだ2行の順序と本文が出る"):
 		return false
 	rows.select(0)

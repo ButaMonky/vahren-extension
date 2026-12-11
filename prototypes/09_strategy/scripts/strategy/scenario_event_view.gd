@@ -150,8 +150,8 @@ static func saved_line_index(lines: Array, saved_text: String, saved_index: Vari
 # 同じ時刻にまとめられた待ちは両方の名前を持つ。
 static func stop_keys(marker: Dictionary) -> PackedStringArray:
 	var keys := PackedStringArray()
-	if marker.has("message"):
-		keys.append("line:%s/%s" % [str(marker.message), str(marker.get("line", ""))])
+	if marker.has("text"):
+		keys.append("text:%s/%s" % [str(marker.text), str(marker.get("index", 0))])
 	var title: Variant = marker.get("name")
 	if title is String and not title.is_empty():
 		keys.append("stop:" + title)
@@ -252,10 +252,10 @@ func _apply_clock() -> void:
 		clock.text_speed = _message_scale
 		if _stop_state.waiting:
 			var marker: Dictionary = _stop_details[_stop_state.next_stop]
-			if marker.has("message"):
-				clock.message_wait = {"message": marker.message, "line": marker.line}
+			if marker.has("text"):
+				clock.message_wait = {"text": marker.text, "index": marker.index}
 		if _skip_line():
-			clock.skip_voice = {"message": _line.get("track"), "line": _line.get("id")}
+			clock.skip_voice = {"text": _line.get("track")}
 	_canvas.seek(_clock, not _stop_state.waiting and not _stop_state.finished, clock)
 	if _has_messages:
 		_observe_message()
@@ -412,7 +412,7 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 			var scene := Cuts.upgrade_layer_order(resolved.shot)
 			_canvas.present(scene)
 			_layout_footer(true)
-			_has_messages = scene.tracks.any(func(track: Dictionary) -> bool: return track.kind == Cuts.Message.KIND)
+			_has_messages = scene.tracks.any(func(track: Dictionary) -> bool: return Cuts.Message.is_dialogue(track))
 			if _has_messages:
 				_show_conversation_bar()
 			var selected_speed := float(_setting("text_speed", 100)) / 100.0 if resume_clock.is_empty() else 1.0
@@ -593,19 +593,19 @@ func _on_message_wait() -> bool:
 	if not _has_messages or _line.is_empty() or _stop_state.next_stop >= _stop_details.size():
 		return false
 	var marker: Dictionary = _stop_details[_stop_state.next_stop]
-	return marker.get("message") == _line.track and marker.get("line") == _line.id
+	return marker.get("text") == _line.track
 
 
 # 同じ時刻に台詞が重なる場合、最前面にある帯を画面の送りに使う。
 func _observe_message() -> void:
 	var current := {}
-	for frame: Dictionary in _canvas._pose.get("captions", []):
-		if frame.has("message"):
+	for frame: Dictionary in _canvas._pose.get("texts", []):
+		if frame.get("dialogue", false):
 			var marker: Dictionary = _stop_details[_stop_state.next_stop] if _stop_state.waiting else {}
-			current = {"track": frame.id, "id": frame.line_id, "speaker": frame.pose.speaker,
+			current = {"track": frame.id, "id": frame.line_id, "speaker": frame.speaker,
 				"text": frame.pose.text, "voice": frame.voice, "ready": frame.visible_characters == -1,
 				"wait": frame.wait}
-			if marker.get("message") == frame.id and marker.get("line") == frame.line_id:
+			if marker.get("text") == frame.id:
 				break
 	if current.is_empty():
 		_mark_completed_nowait()

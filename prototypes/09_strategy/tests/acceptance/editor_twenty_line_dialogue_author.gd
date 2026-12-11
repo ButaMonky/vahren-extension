@@ -59,26 +59,52 @@ func _author() -> void:
 			if not _check(field != null and field.is_visible_in_tree(), SPEAKERS[speaker] + "の座標・大きさを編集する"):
 				return
 			field.value = pair[1]
-	board.add_track("message")
-	var order := [0, 2, 1]
-	for i in range(3, setup.size()):
+	# 台詞はテキストの物。先に19行をまとめて入力し、あとから1行を足して時刻で並べる。
+	board.add_track("text")
+	var order: Array[int] = [0]
+	for i in range(2, setup.size()):
 		order.append(i)
-	for i: int in order:
-		if not await _add_row(board, setup[i], float(shots.schedule[i]), shots.voices[i]):
-			return
-	var track: Dictionary = board.shot.tracks.back()
-	var rows: Array = track.lines
-	if not _check(rows.size() == 20 and rows[1].text == setup[1].text and rows[2].text == setup[2].text,
-			"先に二つの台詞を入れ、間に別の台詞を挿入する"):
+	if not await _paste_lines(board, setup, shots.voices, order, true):
 		return
-	if not await _reorder_and_undo(board, rows[0], float(shots.duration) + 0.3):
+	var windows: Array = board.shot.tracks.filter(func(t: Dictionary) -> bool: return t.kind == "message_window")
+	if not _check(windows.size() == 1 and _dialogue(board.shot).size() == 19, "まとめて入力で窓と19行のテキストが置かれる"):
 		return
-	var expected: Array = board.shot.tracks.back().lines
-	if not _check(_all_rows(board.shot, setup, shots.voices), "全20行に二人の表情・別々の声・クリック待ちを記録する"):
+	var window: Dictionary = windows[0]
+	var pasted: Array = _dialogue(board.shot)
+	board.select_track(board.shot.tracks.find(pasted.back()))
+	await process_frame
+	if not await _paste_lines(board, setup, shots.voices, [1], false):
 		return
+	var windows_now: Array = board.shot.tracks.filter(func(t: Dictionary) -> bool: return t.kind == "message_window")
+	var lines_now: Array = _dialogue(board.shot)
+	var numbers := {}
+	for line: Dictionary in lines_now:
+		numbers[_line_number(line, setup)] = true
+	var in_order: bool = numbers.size() == setup.size() and not numbers.has(-1)
+	if not _check(lines_now.size() == 20 and windows_now.size() == 1 and windows_now[0] == window and in_order \
+			and float(window.start) <= float(lines_now[0].start) + 0.000001 and float(window.end) >= float(lines_now.back().end) - 0.000001,
+			"間に入れる台詞を足して20行にし、窓は1枚のまま全部を覆う"):
+		return
+	# 時刻は声の長さに合わせる。台詞を時間順に並べて、1行ずつ始まりと終わりを決める。
+	var by_line: Dictionary = {}
+	for track: Dictionary in _dialogue(board.shot):
+		by_line[_line_number(track, setup)] = track
+	for i in setup.size():
+		var track: Dictionary = by_line.get(i, {})
+		var finish: float = float(shots.schedule[i + 1]) if i + 1 < setup.size() else float(shots.duration)
+		if track.is_empty() or not await _set_span(board, track, float(shots.schedule[i]), finish):
+			return _check(false, "%d行目の始まりと終わりを声に合わせる" % (i + 1))
+	if not await _set_span(board, window, 0.0, float(shots.duration)):
+		return
+	if not _check(_all_rows(board.shot, setup, shots.voices, shots.schedule), "全20行に二人の表情・別々の声・クリック待ちを記録する"):
+		return
+	var first_line: Dictionary = by_line[0]
+	if not await _reorder_and_undo(board, first_line, float(shots.duration) - 0.3):
+		return
+	var expected: Array = _stage_tracks(board.shot)
 	var capture := OS.get_environment("VAHREN_DIALOGUE_AUTHOR_CAPTURE")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
-		board.seek(float(expected[9].at) + 1.0)
+		board.seek(float(shots.schedule[9]) + 1.0)
 		await process_frame
 		await RenderingServer.frame_post_draw
 		_check(root.get_texture().get_image().save_png(capture) == OK, "20行の作者画面を記録する")
@@ -87,7 +113,7 @@ func _author() -> void:
 	var reopened := State.new()
 	if not _check(saved == OK and reopened.open(source_path) == OK, "編集した作品を保存して開き直す　" + doc.problem + reopened.problem):
 		return
-	if not _check(reopened.data.events[0].nodes[0].shot.tracks.back().lines == expected,
+	if not _check(_norm(_stage_tracks(reopened.data.events[0].nodes[0].shot)) == _norm(expected),
 			"保存し直しても20行の順序と時刻・声・配役が一致する"):
 		return
 	editor.queue_free()
@@ -143,11 +169,11 @@ func _input_voices(setup: Array) -> Array[String]:
 	var document := State.new()
 	if document.open(scenario_path) != OK:
 		return result
-	var packaged: Array = document.data.events[0].nodes[0].shot.tracks.back().lines
+	var packaged: Array = _dialogue(document.data.events[0].nodes[0].shot)
 	if packaged.size() != setup.size():
 		return result
 	for i in setup.size():
-		if packaged[i].text != setup[i].text or packaged[i].speaker != setup[i].speaker:
+		if _plain(packaged[i]) != setup[i].text or packaged[i].get("speaker", "") != setup[i].speaker:
 			return []
 		result.append(packaged[i].voice)
 	return result
@@ -184,55 +210,103 @@ func _install_track(board: Control, kind: String, source: String, label := "") -
 		"%sの素材と帯の名前が確定する" % (kind if label.is_empty() else label))
 
 
-func _add_row(board: Control, row: Dictionary, at: float, voice: String) -> bool:
-	var track: Dictionary = board.shot.tracks.back()
-	var count: int = track.lines.size()
-	if not _press(board, "MessageLineAdd"):
-		return _check(false, "台詞の追加操作を開く")
+# 台詞のテキスト（話し手か声か <p> を持つ物）を、始まりの時刻順に返す。
+func _dialogue(shot: Dictionary) -> Array:
+	var rows: Array = shot.tracks.filter(func(t: Dictionary) -> bool: return t.kind == "text")
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.start) < float(b.start))
+	return rows
+
+
+# 保存し直すと整数が小数に変わるので、一度 JSON を通してから比べる。
+func _norm(value: Variant) -> String:
+	return JSON.stringify(JSON.parse_string(JSON.stringify(value)))
+
+
+# 台詞と窓だけの写し（保存して開き直した結果との比較用）。
+func _stage_tracks(shot: Dictionary) -> Array:
+	return shot.tracks.filter(func(t: Dictionary) -> bool: return t.kind in ["text", "message_window"])
+
+
+func _plain(track: Dictionary) -> String:
+	return String(track.properties.get("text", "")).trim_suffix("<p>")
+
+
+func _line_number(track: Dictionary, setup: Array) -> int:
+	for i in setup.size():
+		if _plain(track) == setup[i].text and track.get("voice", "") != "" and String(track.voice).ends_with(String(setup[i].voice)):
+			return i
+	return -1
+
+
+# 「台詞をまとめて入力」を実際の画面操作で使う。
+func _paste_lines(board: Control, setup: Array, voices: Array, indices: Array, replace: bool) -> bool:
+	if not _check(_press(board, "TextLinesPaste"), "テキストの設定から台詞のまとめ入力を開く"):
+		return false
 	await process_frame
-	var dialog := board.find_child("MessageLineDialog", true, false) as AcceptDialog
+	var dialog := board.find_child("TextPasteDialog", true, false) as AcceptDialog
 	if dialog == null:
-		return _check(false, "台詞の入力窓が出る")
-	(dialog.find_child("MessageLineTime", true, false) as SpinBox).value = at
-	(dialog.find_child("MessageLineSpeaker", true, false) as LineEdit).text = row.speaker
-	(dialog.find_child("MessageLineText", true, false) as TextEdit).text = row.text
-	(dialog.find_child("MessageLineVoice", true, false) as LineEdit).text = voice
-	var portrait := dialog.find_child("MessageLinePortrait", true, false) as OptionButton
-	for i in portrait.item_count:
-		if String(portrait.get_item_text(i)).ends_with(row.speaker):
-			portrait.select(i)
-			portrait.item_selected.emit(i)
-			break
-	(dialog.find_child("MessageLineExpression", true, false) as LineEdit).text = row.expression
+		return _check(false, "台詞のまとめ入力の窓が出る")
+	var script := PackedStringArray()
+	for i: int in indices:
+		script.append("@%s:%s" % [setup[i].speaker, setup[i].expression])
+		script.append("%s #voice=%s" % [setup[i].text, voices[i]])
+	(dialog.find_child("TextPasteText", true, false) as TextEdit).text = "\n".join(script)
+	(dialog.find_child("TextPasteReplace", true, false) as CheckBox).button_pressed = replace
 	dialog.get_ok_button().pressed.emit()
 	await process_frame
-	return track.lines.size() == count + 1 or _check(false, "%d行目の声・表情・時刻を確定する" % (count + 1))
+	var error := dialog.get_node_or_null("TextPasteError") if is_instance_valid(dialog) else null
+	return _check(not is_instance_valid(dialog) or dialog.is_queued_for_deletion(), "台詞をまとめて入力する　" + (str(error.text) if error != null else ""))
+
+
+# 始まりと終わりを数値欄で決める（後ろへ動かすときは終わりを先に変える）。
+func _set_span(board: Control, track: Dictionary, start: float, finish: float) -> bool:
+	board.select_track(board.shot.tracks.find(track))
+	await process_frame
+	var from := board.find_child("StoryTrackStart", true, false) as SpinBox
+	var to := board.find_child("StoryTrackEnd", true, false) as SpinBox
+	if from == null or to == null:
+		return _check(false, "開始と終了の欄がある")
+	if finish >= float(track.end):
+		to.value = finish
+		from.value = start
+	else:
+		from.value = start
+		to.value = finish
+	return _check(absf(float(track.start) - start) < 0.006 and absf(float(track.end) - finish) < 0.006,
+		"%s の時刻を決める" % str(track.id))
 
 
 func _reorder_and_undo(board: Control, line: Dictionary, at: float) -> bool:
-	var list := board.find_child("MessageLineList", true, false) as ItemList
-	list.select(0)
-	if not _check(_press(board, "MessageLineEdit"), "最初の台詞を編集する"):
+	var before: Dictionary = line.duplicate(true)
+	var id := String(line.id)
+	if not await _set_span(board, line, at, at + 0.3):
 		return false
-	await process_frame
-	var dialog := board.find_child("MessageLineDialog", true, false) as AcceptDialog
-	(dialog.find_child("MessageLineTime", true, false) as SpinBox).value = at
-	dialog.get_ok_button().pressed.emit()
-	await process_frame
-	var moved: Dictionary = board.shot.tracks.back().lines.back()
-	if not _check(moved.id == line.id and moved.voice == line.voice and moved.expressions == line.expressions,
+	var moved := _by_id(board.shot, id)
+	if not _check(_dialogue(board.shot).back().id == id and moved.voice == before.voice and moved.expressions == before.expressions,
 			"台詞を最初から最後へ移しても声と表情がついていく"):
 		return false
-	return _check(board.undo_edit() and board.shot.tracks.back().lines[0] == line, "取り消しで元の順番と配役に戻る")
+	for _step in 4:
+		if _by_id(board.shot, id) == before:
+			break
+		board.undo_edit()
+	return _check(_by_id(board.shot, id) == before and _dialogue(board.shot)[0].id == id, "取り消しで元の順番と配役に戻る")
 
 
-func _all_rows(shot: Dictionary, setup: Array, voices: Array) -> bool:
-	var rows: Array = shot.tracks.back().lines
+func _by_id(shot: Dictionary, id: String) -> Dictionary:
+	for track: Dictionary in shot.tracks:
+		if track.id == id:
+			return track
+	return {}
+
+
+func _all_rows(shot: Dictionary, setup: Array, voices: Array, schedule: Array) -> bool:
+	var rows: Array = _dialogue(shot)
 	for i in rows.size():
 		var row: Dictionary = rows[i]
 		var actor: Dictionary = shot.tracks[1 + i % 2]
-		if row.text != setup[i].text or row.speaker != setup[i].speaker or row.voice != voices[i] \
-				or row.expressions != {actor.id: setup[i].expression} or row.wait != "click":
+		if _plain(row) != setup[i].text or row.get("speaker", "") != setup[i].speaker or row.get("voice", "") != voices[i] \
+				or row.get("expressions", {}) != {actor.id: setup[i].expression} or not String(row.properties.text).ends_with("<p>") \
+				or absf(float(row.start) - float(schedule[i])) > 0.006:
 			return false
 	return rows.size() == setup.size()
 
