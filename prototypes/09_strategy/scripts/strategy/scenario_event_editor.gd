@@ -85,6 +85,10 @@ var _preview: Player
 var _preview_relations: Array = []
 var _preview_timed_truces: Array = []
 var _preview_strategy: StrategyCore
+# #1298：最近削除した場面。この画面を開いているあいだだけ持ち、作品ファイルには保存しない。
+# 1件は {event（元のイベントそのもの）, event_name, node（消した場面の全内容）, index（元の並び順）, time}。古い順に並ぶ。
+const DELETED_SCENES_MAX := 10
+var _deleted_scenes: Array = []
 
 
 func _ready() -> void:
@@ -157,6 +161,7 @@ func _ready() -> void:
 	_duplicate_scene_button = _button(nav, "場面を複製", duplicate_scene)
 	_duplicate_scene_button.name = &"StoryDuplicateScene"
 	_delete_scene_button = _button(nav, "この場面を削除…", _confirm_delete)
+	_button(nav, "最近削除した場面…", open_deleted_scenes).name = &"StoryRecentDeletedScenes"
 	var detail := HSplitContainer.new()
 	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(detail)
@@ -1131,7 +1136,7 @@ func _confirm_delete() -> void:
 	var ask := ConfirmationDialog.new()
 	ask.name = "EventDeleteNodeConfirm"
 	ask.title = "場面を削除"
-	ask.dialog_text = "次の場面を削除しますか？\n\n%s「%s」\nID：%s\n\nこの削除は Ctrl+Z では元に戻せません。保存する前なら、保存せずに作品を読み込み直すと戻ります。保存すると場面は消えます。" % [
+	ask.dialog_text = "次の場面を削除しますか？\n\n%s「%s」\nID：%s\n\n削除した場面は［最近削除した場面…］から戻せます（この画面を閉じるまで）。Ctrl+Z では戻りません。" % [
 		Flow.NODE_KINDS.get(n.kind, n.kind), String(n.get("title", n.id)), n.id]
 	ask.ok_button_text = "削除する"
 	ask.cancel_button_text = "やめる"
@@ -1148,6 +1153,7 @@ func _confirm_delete() -> void:
 			ask.queue_free()
 			return
 		var removed: Dictionary = target_event.nodes.pop_at(at)
+		_remember_deleted_scene(target_event, removed, at)
 		select_node(mini(at, target_event.nodes.size() - 1))
 		if removed.kind == "shot":
 			edit_state.forget_shot(target_event.id, removed.id)
@@ -1155,6 +1161,138 @@ func _confirm_delete() -> void:
 		ask.queue_free())
 	ask.canceled.connect(ask.queue_free)
 	ask.popup_centered()
+
+
+# #1298：削除した場面を「最近削除した場面」に入れる。上限を超えたら古いものから捨てる。
+func _remember_deleted_scene(event: Dictionary, node: Dictionary, index: int) -> void:
+	var now := Time.get_datetime_dict_from_system()
+	_deleted_scenes.append({"event": event, "event_name": String(event.get("name", event.id)),
+		"node": node, "index": index, "time": "%02d:%02d:%02d" % [now.hour, now.minute, now.second]})
+	while _deleted_scenes.size() > DELETED_SCENES_MAX:
+		_deleted_scenes.pop_front()
+
+
+# 最近削除した場面を新しい順に返す（一覧の表示と試験用）。
+func deleted_scenes() -> Array:
+	var newest_first := _deleted_scenes.duplicate()
+	newest_first.reverse()
+	return newest_first
+
+
+# 元のイベントが今も作品にあるか。同じIDで作り直した別のイベントには戻さない。
+func _event_position(event: Dictionary) -> int:
+	var events: Array = scenario.get("events", [])
+	for i in events.size():
+		if is_same(events[i], event):
+			return i
+	return -1
+
+
+# 一覧の窓を開く。各行に［戻す］を置き、空なら空と知らせる。
+func open_deleted_scenes() -> AcceptDialog:
+	var old := find_child("RecentDeletedScenes", false, false)
+	if old != null:
+		old.queue_free()
+		remove_child(old)
+	var dialog := AcceptDialog.new()
+	dialog.name = &"RecentDeletedScenes"
+	dialog.title = "最近削除した場面"
+	dialog.ok_button_text = "閉じる"
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(720, 0)
+	dialog.add_child(box)
+	var note := Label.new()
+	note.text = "この画面を閉じると一覧は消えます（最大%d件。古いものから消えます）。" % DELETED_SCENES_MAX
+	box.add_child(note)
+	var list := deleted_scenes()
+	if list.is_empty():
+		var empty := Label.new()
+		empty.name = &"RecentDeletedEmpty"
+		empty.text = "削除した場面はありません"
+		box.add_child(empty)
+	for entry: Dictionary in list:
+		var row := HBoxContainer.new()
+		box.add_child(row)
+		var node: Dictionary = entry.node
+		var event_name: String = entry.event_name
+		var at := _event_position(entry.event)
+		if at >= 0:
+			event_name = String(entry.event.get("name", entry.event.id))
+		else:
+			event_name += "（イベントは削除済み）"
+		var label := Label.new()
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.text = "%s　%s「%s」　イベント：%s" % [entry.time, Flow.NODE_KINDS.get(node.kind, node.kind),
+			String(node.get("title", node.id)), event_name]
+		row.add_child(label)
+		var restore := Button.new()
+		restore.text = "戻す"
+		restore.pressed.connect(_restore_from_dialog.bind(entry, dialog))
+		row.add_child(restore)
+	add_child(dialog)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()
+	return dialog
+
+
+# 一覧の［戻す］：戻したら窓を閉じ、結果を下の案内に出す。
+func _restore_from_dialog(entry: Dictionary, dialog: AcceptDialog) -> void:
+	restore_deleted_scene(entry)
+	dialog.queue_free()
+
+
+# 削除した場面を元のイベント・元の並び順へ戻す。戻せたら true。
+# IDが今ある場面と重なったら新しいIDにし、ほかの場面の行き先は付け替えない（黙って別の場面につなげない）。
+func restore_deleted_scene(entry: Dictionary) -> bool:
+	var slot := _deleted_scenes.find_custom(func(item: Dictionary) -> bool: return is_same(item, entry))
+	if slot < 0:
+		return false
+	var event_at := _event_position(entry.event)
+	if event_at < 0:
+		_status.text = "元のイベント「%s」が削除されているので、この場面は戻せません。" % entry.event_name
+		return false
+	_deleted_scenes.remove_at(slot)
+	var event: Dictionary = entry.event
+	var node: Dictionary = (entry.node as Dictionary).duplicate(true)
+	var old_id: String = node.id
+	var ids := (event.nodes as Array).map(func(item: Dictionary) -> String: return item.id)
+	if old_id in ids:
+		node.id = _new_id(node.kind, event.nodes)
+		# 自分自身へ戻る行き先だけは新しいIDに合わせる（同じIDの別の場面につなげない）。
+		_relink_self(node, old_id, node.id)
+	# 戻す場面の演出に、同じIDで作られた前の場面の保存の基準を引き継がない。
+	edit_state.forget_shot(event.id, node.id)
+	var index := clampi(int(entry.index), 0, event.nodes.size())
+	event.nodes.insert(index, node)
+	select_event(event_at, index)
+	_changed()
+	var notes: Array[String] = []
+	if node.id != old_id:
+		notes.append("ID「%s」はほかの場面が使っているので、「%s」として戻しました。" % [old_id, node.id])
+	var missing: Array[String] = []
+	for link: Variant in links_of(node):
+		if not link is String or String(link).is_empty() or link == node.id or ids.has(link):
+			continue
+		var shown := "「%s」" % link
+		if not missing.has(shown):
+			missing.append(shown)
+	if not missing.is_empty():
+		notes.append("行き先 %s は今はありません。行き先を選び直してください（作品の検査でも知らせます）。" % "".join(missing))
+	if not reachable_ids(event).has(node.id):
+		notes.append("どの場面からもつながっていません。前の場面の行き先をこの場面にすると遊べます。")
+	_status.text = "場面「%s」を戻しました。%s" % [String(node.get("title", node.id)), "".join(notes)]
+	return true
+
+
+# 場面の行き先のうち、古い自分のIDを指すものを新しいIDへ置き換える。
+func _relink_self(node: Dictionary, old_id: String, new_id: String) -> void:
+	for key in ["next", "yes", "no", "win", "lose", "retreat", "timeout"]:
+		if node.get(key) == old_id:
+			node[key] = new_id
+	for option: Variant in node.get("options", []):
+		if option is Dictionary and option.get("next") == old_id:
+			option.next = new_id
 
 
 # 冒頭と選択中の場面のどちらからでも、下見用の勢力で再生する。
