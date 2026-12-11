@@ -49,7 +49,7 @@ func run() -> void:
 	board.select_track(idx(board, "bg"))
 	board.seek(5.0)
 	await process_frame
-	check(end_button.disabled and end_button.tooltip_text.contains("字幕"), "字幕以外の帯は今は対象外と示す")
+	check(end_button.disabled and end_button.tooltip_text.contains("テキスト"), "テキスト以外の帯は今は対象外と示す")
 	board.free()
 	print("再生位置で帯を切り詰める　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))

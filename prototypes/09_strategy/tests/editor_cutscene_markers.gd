@@ -51,9 +51,9 @@ func _scenario(audio: String) -> Dictionary:
 	var data: Dictionary = Loader.load_json("res://data/strategy/city_workshop.json")
 	var shot := {"duration": 6.0, "tracks": [
 		{"id": "bell", "kind": "audio", "start": 0.0, "end": 6.0, "source": audio},
-		{"id": "caption", "kind": "text", "start": 0.0, "end": 6.0,
-			"properties": {"text": "開幕"},
-			"keys": {"text": [[3.25, "灯りがともる"], [5.0, "港が暮れる"]]}},
+		{"id": "caption", "kind": "text", "start": 0.0, "end": 3.25, "properties": {"text": "開幕"}},
+		{"id": "caption2", "kind": "text", "start": 3.25, "end": 5.0, "properties": {"text": "灯りがともる"}},
+		{"id": "caption3", "kind": "text", "start": 5.0, "end": 6.0, "properties": {"text": "港が暮れる"}},
 	]}
 	data.events = [{"id": "main", "name": "港の一日", "start": "opening", "nodes": [
 		{"id": "opening", "kind": "shot", "shot": shot, "next": "end"},
