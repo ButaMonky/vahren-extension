@@ -357,11 +357,15 @@ func exp_rate_get(unit: int) -> float:
 
 
 # 名前つきの倍率を置く（同じ名前は上書き）。秒 0 は戦闘の終わりまで。時間は戦闘の刻みで数える。
+const RATE_SECONDS_FOREVER := 86400.0
+
+
 func exp_rate_set(unit: int, rate_name: String, rate: float, seconds: float) -> bool:
 	if not units.has(unit) or rate_name.is_empty() or rate_name.to_utf8_buffer().size() > RATE_NAME_MAX \
 			or not is_finite(rate) or rate < 0.0 or not is_finite(seconds) or seconds < 0.0:
 		return false
-	var end := -1 if seconds == 0.0 else now_tick + maxi(1, ceili(seconds / tick_seconds - 1e-6))
+	# 0 か、とても長い時間（1日以上）は戦闘の終わりまで。大きすぎる数で刻みの計算があふれないようにする。
+	var end := -1 if seconds == 0.0 or seconds >= RATE_SECONDS_FOREVER else now_tick + maxi(1, ceili(seconds / tick_seconds - 1e-6))
 	units[unit].rates[rate_name] = [minf(rate, RATE_MAX), end]
 	_prune_rates(units[unit])
 	return true

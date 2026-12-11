@@ -170,6 +170,10 @@ func _rates() -> void:
 	_check(is_equal_approx(g.exp_rate_get(blue), 2.0), "1秒で時間切れ、秒 0 は残る")
 	g.exp_rate_clear(blue, "祝福")
 	_check(is_equal_approx(g.exp_rate_get(blue), 1.0), "exp_rate_clear で外す")
+	g.exp_rate_set(blue, "長い", 2.0, 1e300)
+	g.set_clock(100000, 1.0 / 30.0)
+	_check(is_equal_approx(g.exp_rate_get(blue), 2.0), "とても長い秒数は戦闘の終わりまで（あふれない）")
+	g.exp_rate_clear(blue, "長い")
 	# 実際の戦闘で倍率が命中の経験値に効く。刻みは戦闘の刻みで数える。
 	var plain := _fixture(true)
 	var doubled := _fixture(true)
