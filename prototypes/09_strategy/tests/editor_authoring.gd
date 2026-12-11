@@ -97,7 +97,7 @@ func run() -> void:
 	var gimmick = tool(KEY_M)
 	gimmick.seek(1.0)
 	check("台本なしで時間を送る", not gimmick._preview)
-	ed.new_gimmick_doc()
+	gimmick.add_event()  # 画面の［追加］と同じく、追加したイベントを選んだ状態にする
 	var tr: Dictionary = gimmick.Schema.make("sprite", 1, ed.map)
 	gimmick.tracks().append(tr)
 	gimmick.select(0)

@@ -309,7 +309,42 @@ struct SummonWave {
 	double windup = 0;
 };
 
+// ---- 対象選び（#1383 成長⑤）：基準 × 形 × 絞り込み × 選び方 ----
+// 計算はこの形1か所だけで行う。今は補助の技（ally_buff）だけが使う。
+enum TargetBase  { TB_SELF = 0, TB_TARGET = 1, TB_IMPACT = 2, TB_PERSON = 3, TB_MARK = 4 };
+enum TargetShape { TS_CIRCLE = 0, TS_FAN = 1, TS_LINE = 2, TS_AREA = 3, TS_ALL = 4 };
+enum TargetSide  { SIDE_ALLY = 0, SIDE_ENEMY = 1, SIDE_BOTH = 2 };
+enum TargetRole  { ROLE_LEADER = 1, ROLE_TROOP = 2, ROLE_BUILDING = 4 };
+enum TargetPick  { PICK_ALL = 0, PICK_NEAREST = 1, PICK_HP_LOW = 2, PICK_HURT = 3, PICK_RANDOM = 4, PICK_LUA = 5 };
+constexpr int TARGET_COUNT_MAX = 64, TARGET_LUA_CANDIDATES_MAX = 256;
+
+// 地図の目印（名前付きの点・区域）。0 = 点、1 = 四角（両端のマスを含む）
+struct TargetMark { int shape = 0; Vec2 point; int x0 = 0, y0 = 0, x1 = 0, y1 = 0; };
+
+struct TargetSpec {
+	int base = TB_SELF, base_ref = -1;          // 人材の番号か目印の番号
+	int shape = TS_CIRCLE, area = -1;           // area = 目印の番号（四角）
+	float radius = 0, angle = 360, length = 0, width = 0;   // radius 0 = 技の射程（reach + 射程の補正）
+	int side = SIDE_ALLY, roles = ROLE_LEADER | ROLE_TROOP;
+	bool include_self = true, skip_affected = false;
+	std::vector<int> persons, types;            // 小さい順に並べて渡す
+	int in_area = -1, with_status = -1, without_status = -1;
+	float hp_below = -1;                        // 負 = 使わない。0〜100
+	int pick = PICK_ALL, count = 1;
+	bool valid() const;
+};
+
+// 補助の技：選んだ人に状態をかける。effect < 0 なら状態はかけず通知だけ（かけたときの Lua 用）。
+struct AllyBuffDef { bool enabled = false; int effect = -1, stacks = 1; bool cast_when_missing = true; float first_delay = 0; };
+
+struct Unit;
+// 「Luaで選ぶ」：候補（番号の小さい順）を渡し、選んだ番号を返してもらう。
+struct TargetPickRow { int unit; float hp, max_hp, distance; bool leader; int person, type; };
+using TargetPickHandler = std::function<std::vector<int>(const Unit &caster, int profile, const std::vector<TargetPickRow> &candidates)>;
+
 struct UnitType {
+	TargetSpec target;                    // 対象選び（今は ally_buff だけが使う）。途中保存には入れない
+	AllyBuffDef ally_buff;                // 補助の技。途中保存には入れない（復元時は今の型の値を残す）
 	int friendly_fire = 0;                // 味方への当たり方：0=当たらない 1=味方の建物だけ 2=味方の兵と建物
 	FixedStrike fixed_strike;
 	HomingDef homing;
@@ -481,6 +516,7 @@ struct Unit {
 	float m_speed = 1, m_atk = 1, m_cooldown = 1, m_def = 0, m_range = 0;   // 効果で変わった数値
 	// 個別の能力の加算（レベルの成長など。兵種の値に足す。既定 0）。set_unit_growth で置き換える
 	float add_hp = 0, add_atk = 0, add_def = 0, add_speed = 0;
+	int person = -1;                      // 隊長ユニットだけに付く人材の番号（-1 = なし）。版29で保存
 };
 
 // 設定された兵種だけ、発動直前の術者と対象の情報で作者の条件を調べる。
@@ -518,7 +554,8 @@ struct Squad {
 
 // 表示側へ渡す「この刻みに起きたこと」
 // 効果による体力増減は EV_EFFECT で通知する。b は対象、value は増減量。
-enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5 };
+// EV_BUFF：a=使った人 b=かかった人 value=重ね数 cast_profile=技の型。選んだ順に1人ずつ出す。
+enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5, EV_BUFF = 6 };
 constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾から出た設置技の命中。
 constexpr int HIT_HOMING_CHILD = 128;  // 親と別の追尾弾が命中。
 constexpr int HIT_FLIGHT_FIELD = 64;  // 飛行中に置いた設置技の命中。
@@ -557,6 +594,19 @@ public:
 	// 指定の印がある地形で兵種にかかる効果を追加する。
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
 	bool set_unit_type_on_hit_effect(int type, int def);
+	// ---- 対象選び・補助の技（#1383） ----
+	// 目印は begin より前に足す（番号は足した順）。途中保存には入れず、復元時は今の目印を残す。
+	int add_target_mark(const TargetMark &m);
+	bool set_unit_type_target(int type, const TargetSpec &spec);
+	bool set_unit_type_ally_buff(int type, const AllyBuffDef &def);
+	bool set_unit_person(int unit, int person);
+	// 結果は out に入る（毎回 clear）。乱数は random のときだけ使う。
+	void select_targets(const Unit &caster, int profile, const TargetSpec &spec,
+			Vec2 base_point, Vec2 direction, std::vector<int> &out, const TargetPickHandler *lua);
+	// 人材が倒れた・いない、目印が無い → 偽
+	bool target_base_point(const Unit &caster, const TargetSpec &spec, Vec2 &point) const;
+	// 刻みの外（命中時の Lua など）だけで呼ぶ。pick が lua なら空。
+	std::vector<int> select_for_script(int caster, const TargetSpec &spec);
 	bool set_unit_type_field_option_effect(int type, int channel, int slot, int def);
 	bool set_unit_type_impact_field_effect(int type, int def, int channel = 0);
 	bool set_unit_type_homing_child_effect(int type, int def);
@@ -594,7 +644,8 @@ public:
 
 	// ---- 進める ----
 	void step(const uint8_t *scripted_effects = nullptr, size_t scripted_count = 0,
-			const EffectPulseHandler &evaluate = {}, const SkillCastGate &casts = {});
+			const EffectPulseHandler &evaluate = {}, const SkillCastGate &casts = {},
+			const TargetPickHandler &picks = {});
 	// 戦闘の途中で地形を変える（氾濫・土砂崩れなど）。cells はマスの番号。
 	// 道の下ごしらえを作り直し、部隊の道を引き直させる
 	// 戦闘の途中で地図そのものを差し替える（マップの切り替え）。positions はユニットごとの新しい位置（id の順）。
@@ -674,7 +725,9 @@ private:
 	float dt = 1.0f / 30.0f;
 	bool has_fixed_strikes = false;
 	bool has_ally_healers = false;
+	bool has_ally_buffers = false;         // 補助の技を持つ型があるか（型から求める。保存しない）
 	bool has_projectile_volleys = false;
+	std::vector<TargetMark> target_marks;  // 目印（足した順）。保存しない
 	std::vector<HomingShot> shots;
 	std::vector<PiercingShot> piercings;
 	std::vector<InstantBeam> beams;
@@ -786,6 +839,10 @@ private:
 	void resolve_area_impact(Unit &source, int profile, Vec2 center, float radius);
 	void advance_ground_fields();
 	void resolve_ally_heals(const SkillCastGate &casts);
+	void resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHandler *picks);
+	// この技の状態をまだかけられる（かかっていない・重ねの上限未満・耐性で防がれない）か。
+	bool buff_missing(const Unit &u, const AllyBuffDef &buff) const;
+	bool target_role_ok(const Unit &u, int roles) const;
 	void resolve_summon_waves();
 	std::vector<Vec2> summon_positions(const Unit &source, const UnitType &child, int count) const;
 	void move_in_formation(Unit &u, Squad &sq, float mult);

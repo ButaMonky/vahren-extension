@@ -41,7 +41,8 @@ func _author_standing(doc: Document) -> void:
 		merits.apply()
 		trust.get_line_edit().text = "2"
 		trust.apply()
-		_check(_press(dialog, "適用") and doc.data.persons[0].get("merits") == 1
+		# #846 から既存の人材は打ったその場で反映し、［適用］は隠れる。値が入ったことだけを確かめる。
+		_check(doc.data.persons[0].get("merits") == 1
 			and doc.data.persons[0].get("trust") == 2, "人材編集から戦功1・信用2を設定")
 	dialog.queue_free()
 	await process_frame
