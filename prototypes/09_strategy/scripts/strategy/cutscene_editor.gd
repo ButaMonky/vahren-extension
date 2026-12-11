@@ -19,6 +19,7 @@ const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置�
 const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
 const Layers := preload("cutscene_layers.gd")
+const Choice := preload("cutscene_choice.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const GpuPresets := preload("cutscene_gpu_presets.gd")
 const GpuCurves := preload("cutscene_gpu_curve_editor.gd")
@@ -1994,6 +1995,14 @@ func add_track(kind: String, insert_at := -1) -> void:
 		track.emitter = Cuts.EMITTER_DEFAULT.duplicate()
 	elif kind == "text":
 		track.properties.text = "テキスト"
+	elif kind == Choice.KIND:
+		track.properties = Choice.default_properties()
+		track.properties.title = "どちらへ進む？"
+		track.items = [Choice.default_item(0, 2, "item_1", "項目1"), Choice.default_item(1, 2, "item_2", "項目2")]
+		var length := minf(1.0, float(shot.duration))
+		track.start = clampf(time, 0.0, float(shot.duration) - length)
+		track.end = track.start + length
+		_choice_item = 0
 	elif kind == Cuts.GPU_PARTICLE:
 		track.gpu = {"emitter": {"kind": "point"}}
 	var index := _place_new_track(track, insert_at)
@@ -3118,6 +3127,8 @@ func _rebuild() -> void:
 		_text_settings(track)
 	elif track.kind == "message_window":
 		_window_settings(track)
+	elif track.kind == Choice.KIND:
+		_choice_settings(track)
 	if _settings_open:
 		_track_settings(track)
 	if track.kind == "portrait":
@@ -3798,6 +3809,156 @@ func _window_settings(track: Dictionary) -> void:
 	_color_input("窓の色", String(properties.get("color", Cuts.CHANNELS.message_window.color)), _edit_window_value.bind(track, "color")).name = &"WindowColor"
 	_color_input("枠の色", String(properties.get("border_color", Cuts.CHANNELS.message_window.border_color)), _edit_window_value.bind(track, "border_color")).name = &"WindowBorderColor"
 	_text("窓の画像（空なら色の箱）", String(properties.get("image", "")), _edit_window_value.bind(track, "image")).name = &"WindowImage"
+
+
+# ---- 選択画面の帯（choice）の右パネル ----
+var _choice_item := 0
+
+
+func _choice_settings(track: Dictionary) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	var items: Array = track.get_or_add("items", [])
+	if items.is_empty():
+		return
+	_choice_item = clampi(_choice_item, 0, items.size() - 1)
+	_label("見出し")
+	_text("見出しの文", String(properties.get("title", "")), _set_choice_property.bind(track, ["title"], "見出しの文")).name = &"ChoiceTitle"
+	_number("見出しの横位置", float(properties.get("title_x", 960.0)), -10000.0, 10000.0, _set_choice_property.bind(track, ["title_x"], "見出しの位置"), 1.0).name = &"ChoiceTitleX"
+	_number("見出しの縦位置", float(properties.get("title_y", 300.0)), -10000.0, 10000.0, _set_choice_property.bind(track, ["title_y"], "見出しの位置"), 1.0).name = &"ChoiceTitleY"
+	_number("見出しの大きさ", float(properties.get("title_size", 40.0)), 1.0, Choice.SIZE_MAX, _set_choice_property.bind(track, ["title_size"], "見出しの大きさ"), 1.0).name = &"ChoiceTitleSize"
+	_number("項目の文字の大きさ", float(properties.get("font_size", 32.0)), 1.0, Choice.SIZE_MAX, _set_choice_property.bind(track, ["font_size"], "文字の大きさ"), 1.0).name = &"ChoiceFontSize"
+	_color_input("文字の色", String(properties.get("text_color", "#ffffffff")), _set_choice_property.bind(track, ["text_color"], "文字の色")).name = &"ChoiceTextColor"
+	_label("項目（%d / %d）" % [items.size(), Choice.ITEM_MAX])
+	var list := HBoxContainer.new()
+	_fields.add_child(list)
+	for i in items.size():
+		var pick := _button(list, str(i + 1), _select_choice_item.bind(i))
+		pick.name = "ChoiceItem_%d" % i
+		pick.tooltip_text = String(items[i].get("label", ""))
+		pick.disabled = i == _choice_item
+	var tools := HBoxContainer.new()
+	_fields.add_child(tools)
+	_button(tools, "追加", _add_choice_item.bind(track, false)).name = &"ChoiceItemAdd"
+	_button(tools, "複製", _add_choice_item.bind(track, true)).name = &"ChoiceItemDuplicate"
+	_button(tools, "削除", _remove_choice_item.bind(track)).name = &"ChoiceItemRemove"
+	_button(tools, "上へ", _move_choice_item.bind(track, -1)).name = &"ChoiceItemUp"
+	_button(tools, "下へ", _move_choice_item.bind(track, 1)).name = &"ChoiceItemDown"
+	var item: Dictionary = items[_choice_item]
+	var index := _choice_item
+	_text("文字", String(item.get("label", "")), _set_choice_item.bind(track, index, ["label"], "項目の文字")).name = &"ChoiceItemLabel"
+	_text("値（結果として残る文字）", String(item.get("value", "")), _set_choice_item.bind(track, index, ["value"], "項目の値")).name = &"ChoiceItemValue"
+	var targets := {"": "（止まった所から続ける）"}
+	for name_text: String in Choice.label_names(shot.get("markers", [])):
+		targets[name_text] = name_text
+	var goto := String(item.get("goto", ""))
+	if not targets.has(goto):
+		targets[goto] = goto + "（無い目印）"
+	_pick("行き先（目印）", targets, goto, _set_choice_item.bind(track, index, ["goto"], "項目の行き先")).name = &"ChoiceItemGoto"
+	_text("絵（PNG、空なら無し）", String(item.get("image", "")), _set_choice_item.bind(track, index, ["image"], "項目の絵")).name = &"ChoiceItemImage"
+	var plate: Dictionary = Choice.PLATE_DEFAULT.merged(item.get("plate", {}), true)
+	_number("板の幅（0で無し）", float(plate.width), 0.0, Choice.PLATE_MAX, _set_choice_item.bind(track, index, ["plate", "width"], "板の幅"), 1.0).name = &"ChoicePlateWidth"
+	_number("板の高さ", float(plate.height), 0.0, Choice.PLATE_MAX, _set_choice_item.bind(track, index, ["plate", "height"], "板の高さ"), 1.0).name = &"ChoicePlateHeight"
+	_color_input("板の色", String(plate.color), _set_choice_item.bind(track, index, ["plate", "color"], "板の色")).name = &"ChoicePlateColor"
+	var normal: Dictionary = Choice.LOOK_DEFAULTS.normal.merged(item.get("looks", {}).get("normal", {}), true)
+	_number("位置・横（ふつう）", float(normal.x), -10000.0, 10000.0, _set_choice_item.bind(track, index, ["looks", "normal", "x"], "項目の位置"), 1.0).name = &"ChoiceLookX"
+	_number("位置・縦（ふつう）", float(normal.y), -10000.0, 10000.0, _set_choice_item.bind(track, index, ["looks", "normal", "y"], "項目の位置"), 1.0).name = &"ChoiceLookY"
+	_text("説明（説明の窓に出す文）", String(item.get("description", "")), _set_choice_item.bind(track, index, ["description"], "項目の説明")).name = &"ChoiceItemDescription"
+	_number("最初のカーソル（0から）", float(properties.get("default_index", 0)), 0.0, float(items.size() - 1), _set_choice_property.bind(track, ["default_index"], "最初のカーソル"), 1.0).name = &"ChoiceDefaultIndex"
+	_text("結果の名前（空なら帯のID）", String(properties.get("result_name", "")), _set_choice_property.bind(track, ["result_name"], "結果の名前")).name = &"ChoiceResultName"
+
+
+func _choice_leaf(root: Dictionary, path: Array) -> Dictionary:
+	var node := root
+	for step in range(path.size() - 1):
+		node = node.get_or_add(path[step], {})
+	return node
+
+
+func _set_choice_property(value: Variant, track: Dictionary, path: Array, title: String) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	_choice_leaf(properties, path)[path[path.size() - 1]] = value
+	_changed(title + "を変更")
+
+
+func _set_choice_item(value: Variant, track: Dictionary, index: int, path: Array, title: String) -> void:
+	var items: Array = track.get("items", [])
+	if index < 0 or index >= items.size():
+		return
+	_choice_leaf(items[index], path)[path[path.size() - 1]] = value
+	_changed(title + "を変更")
+	if path[0] == "goto":
+		_rebuild()
+
+
+func _select_choice_item(index: int) -> void:
+	_choice_item = index
+	_rebuild()
+
+
+func _new_choice_id(items: Array) -> String:
+	var used := {}
+	for entry: Dictionary in items:
+		used[String(entry.get("id", ""))] = true
+		used[String(entry.get("value", ""))] = true
+	var n := 1
+	while used.has("item_%d" % n):
+		n += 1
+	return "item_%d" % n
+
+
+func _add_choice_item(track: Dictionary, copy: bool) -> void:
+	var items: Array = track.get("items", [])
+	if items.size() >= Choice.ITEM_MAX:
+		_show_track_status("項目は%d個までです。" % Choice.ITEM_MAX)
+		return
+	var id := _new_choice_id(items)
+	var added: Dictionary
+	if copy:
+		added = items[_choice_item].duplicate(true)
+		added.id = id
+		added.value = id
+		added.label = String(added.get("label", "")) + "（複製）"
+	else:
+		added = Choice.default_item(items.size(), items.size() + 1, id, "項目%d" % (items.size() + 1))
+	items.insert(_choice_item + 1, added)
+	_choice_item += 1
+	_fix_choice_indexes(track)
+	_changed("項目を追加")
+	_rebuild()
+
+
+func _remove_choice_item(track: Dictionary) -> void:
+	var items: Array = track.get("items", [])
+	if items.size() <= 1:
+		_show_track_status("項目は1個以上必要です。")
+		return
+	items.remove_at(_choice_item)
+	_choice_item = clampi(_choice_item, 0, items.size() - 1)
+	_fix_choice_indexes(track)
+	_changed("項目を削除")
+	_rebuild()
+
+
+func _move_choice_item(track: Dictionary, step: int) -> void:
+	var items: Array = track.get("items", [])
+	var target := _choice_item + step
+	if target < 0 or target >= items.size():
+		return
+	var moved: Variant = items[_choice_item]
+	items[_choice_item] = items[target]
+	items[target] = moved
+	_choice_item = target
+	_changed("項目の順を変更")
+	_rebuild()
+
+
+# 項目の数が変わったあとも、既定のカーソルと下見の選択が範囲内に収まるようにする。
+func _fix_choice_indexes(track: Dictionary) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	var last: int = track.items.size() - 1
+	for key: String in ["default_index", "preview_pick"]:
+		if properties.has(key):
+			properties[key] = clampi(int(properties[key]), 0, last)
 
 
 func _edit_window_value(value: String, track: Dictionary, field: String) -> void:
