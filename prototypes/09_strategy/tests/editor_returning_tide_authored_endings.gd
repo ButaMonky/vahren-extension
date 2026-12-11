@@ -91,12 +91,21 @@ func _play_authored(path: String, route: Dictionary) -> void:
 			and game.core.story.base == castle, side_name + "：選んだ桟橋と守備隊を公開し、攻城の章へ出る"):
 		return
 	var core = game.core
-	var movers: Array = route.army.filter(func(id: String) -> bool: return core.persons[id].base == field)
-	if not _check(_next_turn(core) and not movers.is_empty() and core.move(movers, slip).is_empty()
-			and _next_turn(core), side_name + "：生き残った隊を開通した山道から桟橋へ動かす"):
+	# #1322 と同じ前提：野戦で元の隊長が倒れた部隊は街へ下がるので、主力を実際の移動で桟橋へ集め、満員まで補充する。
+	var gathered := true
+	for turn in 4:
+		var away: Array = route.army.filter(func(id: String) -> bool: return core.persons[id].base != slip)
+		if away.is_empty():
+			break
+		gathered = _next_turn(core)
+		for id: String in away:
+			var step := _next_step(core, core.persons[id].base, slip, faction)
+			gathered = gathered and not step.is_empty() and core.move([id], step).is_empty()
+	if not _check(gathered and route.army.all(func(id: String) -> bool: return core.persons[id].base == slip)
+			and _next_turn(core), side_name + "：生き残った隊を道に沿って開通した山道から桟橋へ動かす"):
 		return
 	var army: Array = core.persons_in(slip, faction).map(func(person: Dictionary) -> String:
-		if person.troops < 7:
+		if person.troops < core.max_troops(person):
 			core.hire_troops(person.id, person.troop)
 		return person.id)
 	game = await _battle(game, army, castle, route.dir, true)
@@ -243,6 +252,23 @@ func _squad_chip(battle: Node, squad: int, team: int) -> Vector2:
 		if hit >= 0 and sim.squad_of[hit] == squad:
 			return pixel
 	return Vector2.INF
+
+
+# 自勢力の拠点だけを通る最短の道の、次の1歩を返す（無ければ空）。
+func _next_step(core, from: String, goal: String, faction: String) -> String:
+	var previous := {from: ""}
+	var queue: Array = [from]
+	while not queue.is_empty():
+		var here: String = queue.pop_front()
+		if here == goal:
+			while previous[here] != from:
+				here = previous[here]
+			return here
+		for next: String in core.roads[here]:
+			if not previous.has(next) and core.bases[next].owner == faction:
+				previous[next] = here
+				queue.append(next)
+	return ""
 
 
 func _next_turn(core) -> bool:
