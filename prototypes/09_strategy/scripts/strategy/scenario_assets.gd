@@ -34,6 +34,7 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 	else:
 		payload[WORK_ID] = Crypto.new().generate_random_bytes(16).hex_encode()
 	var image_checks: Dictionary[String, bool] = {}
+	var audio_checks := {}
 	for ref: Dictionary in _references(payload):
 		var kind: String = ref.get("pack_kind", ref.kind)
 		if kind in ["frame_png", "gpu_font", "dialogue_audio"] and not _exists(_source_path(ref), kind):
@@ -45,7 +46,7 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 				problem = "%s の画像を開けません：%s" % [ref.label, ref.path]
 				return ERR_INVALID_DATA
 		# 演出の音の帯は、黙って無音になる配布物を作らないよう中身まで確かめる（#1227）。
-		var audio_problem := _timeline_audio_problem(ref)
+		var audio_problem := _timeline_audio_problem(ref, audio_checks)
 		if not audio_problem.is_empty():
 			problem = audio_problem
 			return ERR_INVALID_DATA
@@ -98,13 +99,17 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 
 
 # 音の帯の音源（台詞の声や素材の追加時の確認とは別）が、見つからない・読めないときの理由を返す。
-static func _timeline_audio_problem(ref: Dictionary) -> String:
-	if ref.kind != "audio" or ref.get("field", "") != "source" or not Timing.checkable_audio_source(ref.path):
+static func _timeline_audio_problem(ref: Dictionary, audio_checks: Dictionary) -> String:
+	if not _checks_timeline_audio(ref):
 		return ""
-	var state := Timing.audio_source_state(_source_path(ref), {})
+	var state := Timing.audio_source_state(_source_path(ref), audio_checks)
 	if state == Timing.AUDIO_READABLE:
 		return ""
 	return "%s　%s" % [ref.label, Timing.audio_problem_text(ref.path, state)]
+
+
+static func _checks_timeline_audio(ref: Dictionary) -> bool:
+	return ref.kind == "audio" and ref.get("field", "") == "source" and Timing.checkable_audio_source(ref.path)
 
 
 # 旧セーブの参照も維持するため、同じ作品の再書き出しでは未使用の素材も同名で残す。
@@ -120,58 +125,69 @@ func _retain_package_assets(source_root: String) -> void:
 # 持ち運び用の明示した参照だけを、新しいシナリオの場所から開く。
 func resolve(data: Dictionary, root: String, allow_missing := false, check_map_header := false) -> void:
 	var image_checks: Dictionary[String, bool] = {}
+	var audio_checks := {}
 	for ref: Dictionary in _references(data):
 		var resolved := _resolve_path(ref.path, ref.kind, root, allow_missing, check_map_header)
 		ref.owner[ref.key] = resolved
 		var kind: String = ref.get("pack_kind", ref.kind)
 		if not ref.path.begins_with(PREFIX):
 			continue
-		if (kind in ["frame_png", "gpu_font", "dialogue_audio"] or _checks_shot_image(ref)) \
-				and _embedded_asset_missing(ref, resolved, kind, image_checks):
+		if (kind in ["frame_png", "gpu_font", "dialogue_audio"] or _checks_shot_image(ref)
+				or _checks_timeline_audio(ref)) and _embedded_asset_missing(ref, resolved, kind, image_checks, audio_checks):
 			if allow_missing:
 				has_missing = true
 			else:
-				problem = "%s の%sを開けません：%s" % [ref.label, "書体" if ref.kind == "gpu_font" else "画像", ref.path]
+				var label := "音声" if _checks_timeline_audio(ref) else ("書体" if ref.kind == "gpu_font" else "画像")
+				problem = "%s の%sを開けません：%s" % [ref.label, label, ref.path]
 
 
-func _embedded_asset_missing(ref: Dictionary, resolved: String, kind: String, image_checks: Dictionary[String, bool]) -> bool:
+func _embedded_asset_missing(ref: Dictionary, resolved: String, kind: String,
+		image_checks: Dictionary[String, bool], audio_checks: Dictionary) -> bool:
 	var missing_only: bool = problem == "作品のフォルダーに素材が見つかりません：" + ref.path
 	if not problem.is_empty() and not missing_only:
 		return false
 	if _checks_shot_image(ref):
 		return not missing_only and not _checked_image(resolved, image_checks)
+	if _checks_timeline_audio(ref):
+		return not missing_only and Timing.audio_source_state(resolved, audio_checks) != Timing.AUDIO_READABLE
 	return not _exists(resolved, kind)
 
 
 # 参照と使用箇所を同時に集め、壊れた親素材と動きの部品を区別する。
 static func missing_uses(data: Dictionary, root: String) -> Array[Dictionary]:
-	return _missing_references(_references(data), root)
+	return _missing_references(_references(data), root, {})
 
 
 # 通常の作品検査も、修復画面と同じ演出素材の使用箇所を使う。
-static func event_issues(data: Dictionary, root: String = "") -> Array[Dictionary]:
-	return _issue_rows(_missing_references(_event_references(data), root))
+static func event_issues(data: Dictionary, root: String = "", audio_checks := {}) -> Array[Dictionary]:
+	return _issue_rows(_missing_references(_event_references(data), root, audio_checks))
 
 
 # 作品に直接設定した素材も、専用修復と同じ使用箇所で通常の検査に出す。
 static func project_issues(data: Dictionary, root: String) -> Array[Dictionary]:
-	return _issue_rows(_missing_references(_project_references(data), root))
+	return _issue_rows(_missing_references(_project_references(data), root, {}))
 
 
 # 普段の検査でも戦場内部の素材だけを専用の修復一覧と同じ方法で集める。
 static func embedded_issues(data: Dictionary, root: String) -> Array[Dictionary]:
-	var rows := _missing_references(_map_references(data), root)
+	var rows := _missing_references(_map_references(data), root, {})
 	return _issue_rows(rows.filter(func(row: Dictionary) -> bool: return row.route == "repair_embedded"))
 
 
 # 共通の素材検査で、素材そのものと動きに含まれる部品を区別する。
-static func _missing_references(refs: Array[Dictionary], root: String) -> Array[Dictionary]:
+static func _missing_references(refs: Array[Dictionary], root: String, audio_checks: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var image_checks: Dictionary[String, bool] = {}
 	for ref: Dictionary in refs:
 		var source := _source_path(ref)
 		if ref.kind == "rig":
 			_collect_rig_missing(result, ref, source, root)
+		elif _checks_timeline_audio(ref):
+			var state := Timing.audio_source_state(source, audio_checks)
+			if state != Timing.AUDIO_READABLE:
+				var unavailable := ref.duplicate()
+				unavailable.audio_state = state
+				_add_missing(result, unavailable, root)
 		elif not _exists(source, ref.get("pack_kind", ref.kind)):
 			_add_missing(result, ref, root)
 		elif _checks_shot_image(ref) and not _checked_image(source, image_checks):
@@ -214,6 +230,8 @@ static func _add_missing(out: Array[Dictionary], ref: Dictionary, root: String) 
 	problem.message = "%s　%s" % [ref.label, problem.original_path]
 	if ref.get("image_unreadable", false):
 		problem.message = "%sを開けません。　%s" % [ref.label, problem.original_path]
+	elif ref.has("audio_state"):
+		problem.message = "%s　%s" % [ref.label, Timing.audio_problem_text(problem.original_path, ref.audio_state)]
 	out.append(problem)
 
 
