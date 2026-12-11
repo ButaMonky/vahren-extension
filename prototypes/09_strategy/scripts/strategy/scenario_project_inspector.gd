@@ -423,8 +423,8 @@ static func _inspect_choosable(out: Array[Dictionary], event: String, label: Str
 		+ "選択肢に文字を入れるか、選択肢を追加するか、場面の種類を変えてください。", node_id)
 
 
-# #1224：同じ場面で、プレイヤーに見える文が同じ（前後の空白を除く）なのに行き先か値が違う選択肢を「注意」で知らせる。
-# 意図した仕掛けもあり得るので警告どまり。空欄は別の指摘に任せ、行き先も値も同じ重複は対象外。
+# #1224：同じ場面で、プレイヤーに見える文が同じ（前後の空白を除く）なのに行き先が違う選択肢を「注意」で知らせる。
+# 意図した仕掛けもあり得るので警告どまり。空欄は別の指摘に任せ、行き先が同じもの（Lua の値だけ違う重複も）は対象外。
 static func _inspect_same_text_choices(out: Array[Dictionary], event: String, label: String, node_id: String, node: Dictionary) -> void:
 	var options: Variant = node.get("options")
 	if not options is Array:
@@ -435,7 +435,7 @@ static func _inspect_same_text_choices(out: Array[Dictionary], event: String, la
 		var option: Variant = options[i]
 		if not option is Dictionary or not option.get("label") is String or Flow.is_blank_label(option.label):
 			continue
-		var text: String = option.label.strip_edges().trim_prefix("　").trim_suffix("　").strip_edges()
+		var text: String = _strip_spaces(option.label)
 		if not groups.has(text):
 			groups[text] = []
 			order.append(text)
@@ -446,7 +446,7 @@ static func _inspect_same_text_choices(out: Array[Dictionary], event: String, la
 		var rows: Array = groups[text]
 		var differs := false
 		for row: Array in rows:
-			if row[1] != rows[0][1] or row[2] != rows[0][2]:
+			if row[1] != rows[0][1]:
 				differs = true
 		if rows.size() < 2 or not differs:
 			continue
@@ -458,8 +458,16 @@ static func _inspect_same_text_choices(out: Array[Dictionary], event: String, la
 			if not String(row[2]).is_empty():
 				detail += "・値「%s」" % row[2]
 			lines.append("%d 行目は%s" % [row[0], detail])
-		_add(out, "event", event, "%s　選択肢の場面%sの%sは、どれも同じ文「%s」ですが、行き先や値が違います（%s）。プレイヤーには見分けられません。意図した仕掛けでなければ、文を変えて見分けられるようにしてください。" % [
+		_add(out, "event", event, "%s　選択肢の場面%sの%sは、どれも同じ文「%s」ですが、行き先が違います（%s）。プレイヤーには見分けられません。意図した仕掛けでなければ、文を変えて見分けられるようにしてください。" % [
 			label, scene, "と ".join(numbers), text, "、".join(lines)], node_id, "warning")
+
+
+# 前後の半角・全角の空白を、なくなるまで取り除く。
+static func _strip_spaces(text: String) -> String:
+	var result := text.strip_edges()
+	while result.begins_with("　") or result.ends_with("　"):
+		result = result.trim_prefix("　").trim_suffix("　").strip_edges()
+	return result
 
 
 # 戦闘の各欄を分けて案内し、一覧からその選択欄を開けるようにする。

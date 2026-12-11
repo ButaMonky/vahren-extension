@@ -1,4 +1,4 @@
-# #1224：同じ文で行き先・値が違う選択肢を「注意」で知らせる検査。
+# #1224：同じ文で行き先が違う選択肢を「注意」で知らせる検査。
 extends SceneTree
 
 const Inspector := preload("res://scripts/strategy/scenario_project_inspector.gd")
@@ -18,8 +18,15 @@ func _run() -> void:
 		var m := String(found[0].message)
 		_check("門の問い" in m and "ask" in m and "1 行目" in m and "2 行目" in m and "done" in m and "文を変えて" in m, "場面名・ID・行・行き先・直し方を示す")
 		_check(found[0].get("node") == "ask" and found[0].get("route") == "event", "その場面へ案内できる")
-	found = _issues(_data([_opt("進む", "done", "a"), _opt("進む", "done", "b")]))
-	_check(found.size() == 1 and "b" in String(found[0].message), "同文・別値は注意")
+	_check(_issues(_data([_opt("進む", "done", "a"), _opt("進む", "done", "b")])).is_empty(), "同文・同じ行き先で Lua の値だけ違うものは対象外")
+	found = _issues(_data([_opt("進む", "done", "a"), _opt("進む", "ask", "b")]))
+	_check(found.size() == 1 and "値「b」" in String(found[0].message), "行き先が違えば値も添えて示す")
+	_check(_issues(_data([_opt("進む", "done"), _opt("　　進む　　", "ask")])).size() == 1, "全角空白が2つ以上でも同じ文とみなす")
+	var broken := _data([])
+	broken.events[0].nodes[0].options = "進む"
+	_check(_issues(broken).is_empty(), "選択肢の欄が配列でなくても止まらない")
+	_check(_issues(_data([3, null, _opt("進む", "done")])).is_empty(), "数値や null の行が混ざっても止まらない")
+	_check(_issues(_data([{"label": 3, "next": "done"}, {"label": 3, "next": "ask"}])).is_empty(), "文字でない文の行は対象外")
 	_check(_issues(_data([_opt("進む", "done"), _opt("戻る", "ask")])).is_empty(), "別文は出ない")
 	_check(_issues(_data([_opt("進む", "done"), _opt(" 進む　", "ask")])).size() == 1, "空白違いだけでも注意")
 	_check(_issues(_data([_opt("", "done"), _opt(" ", "ask")])).is_empty(), "空欄同士はこの指摘なし")
@@ -64,7 +71,7 @@ func _collect(dir: String, out: Array[String]) -> void:
 func _issues(data: Dictionary) -> Array[Dictionary]:
 	var picked: Array[Dictionary] = []
 	for issue: Dictionary in Inspector.inspect(data):
-		if KEY in String(issue.message) and "行き先や値が違います" in String(issue.message):
+		if KEY in String(issue.message) and "行き先が違います" in String(issue.message):
 			picked.append(issue)
 	return picked
 
