@@ -527,6 +527,9 @@ func _emit_state() -> void:
 
 
 func _advance() -> void:
+	# 選択画面は「演出を飛ばす」でも飛ばさない（作者決定 2026-12-11）。
+	if _choice != null and not _choice.is_decided():
+		return
 	flow.next()
 	_show_current()
 
