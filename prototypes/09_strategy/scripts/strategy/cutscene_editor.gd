@@ -32,6 +32,7 @@ const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const PropertySlider := preload("res://scripts/editor/number_slider.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
 const FrameClip := preload("cutscene_frame_clip.gd")
+const Units := preload("cutscene_time_units.gd")
 const ParticlePresets := preload("cutscene_particle_presets.gd")
 const ParticlePreview := preload("cutscene_particle_preview.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
@@ -1648,8 +1649,8 @@ func _make_marker_controls(parent: Control) -> void:
 		func(frames: float): _move_selected_marker(frames / MARKER_FPS), 1.0)
 	_marker_frames.name = &"TimelineMarkerFrames"
 	_marker_frames.custom_minimum_size.x = 110.0
-	_marker_frames.suffix = "コマ"
-	_marker_frames.tooltip_text = "1秒を60コマとして指定します。"
+	_marker_frames.suffix = "フレーム"
+	_marker_frames.tooltip_text = "1秒を60フレームとして指定します。"
 	fields.add_child(_marker_frames)
 	_marker_delete = _button(fields, "目印を削除", _delete_marker)
 	_marker_delete.name = &"TimelineMarkerDelete"
@@ -1667,10 +1668,9 @@ func _make_marker_controls(parent: Control) -> void:
 	var wait_label := Label.new()
 	wait_label.text = TEXT_PREVIEW_WAIT
 	waits.add_child(wait_label)
-	_marker_wait = _number_input(Clock.DEFAULT_WAIT, 0.0, 60.0, _change_marker_wait, 0.1)
-	_marker_wait.name = &"TimelineMarkerPreviewWait"
+	_marker_wait = _add_time_pair(waits, Clock.DEFAULT_WAIT, 0.0, 60.0, _change_marker_wait, 0.1,
+		&"TimelineMarkerPreviewWait")
 	_marker_wait.tooltip_text = TEXT_PREVIEW_WAIT_HELP
-	waits.add_child(_marker_wait)
 	_skip_waits = CheckBox.new()
 	_skip_waits.name = &"TimelineSkipWaits"
 	_skip_waits.text = TEXT_SKIP_WAIT
@@ -1720,8 +1720,9 @@ func _refresh_markers() -> void:
 	var is_stop: bool = current.get("kind") == Clock.KIND_STOP
 	_marker_kind.disabled = not enabled
 	_marker_kind.select(1 if is_stop else 0)
-	_marker_wait.editable = is_stop
+	_set_time_pair_editable(_marker_wait, is_stop)
 	_marker_wait.set_value_no_signal(current.get("preview_wait", Clock.DEFAULT_WAIT))
+	_sync_frames(_marker_wait)
 	var at := float(current.get("time", 0.0))
 	_marker_name.text = String(current.get("name", ""))
 	_marker_seconds.set_value_no_signal(at)
@@ -1862,7 +1863,7 @@ func _markers_changed(label: String, before: Dictionary) -> void:
 	_queue_edit(label, before)
 
 
-# 目印のコマ表示と同じ60コマ/秒を使う。再生中の操作は一時停止してから移動する。
+# 目印のフレーム表示と同じ60フレーム/秒を使う。再生中の操作は一時停止してから移動する。
 func _step_timeline_frame(direction: int) -> void:
 	pause()
 	seek(time + float(direction) / MARKER_FPS)
@@ -2781,11 +2782,8 @@ func _build_key_controls(quick: Control, parent: Control) -> void:
 	clear.tooltip_text = "キーと帯の複数選択を解除します。"
 	bar = HBoxContainer.new()
 	content.add_child(bar)
-	_key_shift = _number_input(0.0, -600.0, 600.0, func(_value: float): pass, 0.001)
-	_key_shift.name = &"StoryKeyShift"
-	_key_shift.suffix = "秒"
+	_key_shift = _add_time_pair(bar, 0.0, -600.0, 600.0, func(_value: float): pass, 0.001, &"StoryKeyShift")
 	_key_shift.custom_minimum_size.x = 95
-	bar.add_child(_key_shift)
 	_key_move = _button(bar, "キーを移動", _retime_selected_keys.bind(false))
 	_key_move.name = &"StoryKeyMove"
 	_key_move.tooltip_text = "選んだキーを左の秒数だけ移動します。負の数で手前へ。"
@@ -2934,7 +2932,7 @@ func _paste_keys(current_channel: bool) -> void:
 
 func _retime_selected_keys(stretch: bool) -> void:
 	var entries := KeyTools.capture(shot, _key_selection.keys())
-	var offset := 0.0 if stretch else _key_shift.value
+	var offset := 0.0 if stretch else _time_value(_key_shift)
 	var factor := _key_scale.value if stretch else 1.0
 	if offset == 0.0 and factor == 1.0:
 		return
@@ -3195,12 +3193,12 @@ func _rebuild() -> void:
 		if selected_key + 1 < keys.size():
 			last = minf(last, float(keys[selected_key + 1][0]) - 0.01)
 		if first <= last:
-			_number("キーの時刻（秒）", float(key[0]) + origin, first + origin, last + origin, func(v: float):
+			_number_with_frames("キーの時刻", float(key[0]) + origin, first + origin, last + origin, func(v: float):
 				var before := _edit_view()
 				var current_origin := Cuts.key_origin(track)
 				key[0] = clampf(v - current_origin, first, last)
 				seek(current_origin + float(key[0]))
-				_changed("キーの時刻を変更", before))
+				_changed("キーの時刻を変更", before), 0.01, &"StoryKeyTime")
 		_value("キーの値", key[1], func(v: Variant):
 			key[1] = v
 			if track.kind == "text":
@@ -3616,15 +3614,9 @@ func _insert_keys(props: Array) -> void:
 
 
 func _length_field() -> void:
-	_label("演出の長さ")
-	var field := SpinBox.new()
-	field.min_value = 0.1
-	field.max_value = 600.0
-	field.step = 0.01
-	field.value = shot.duration
-	_fields.add_child(field)
-	field.value_changed.connect(_set_shot_duration.bind(field))
-	_watch_spin_edit(field)
+	var holder: Array[SpinBox] = []
+	holder.append(_number_with_frames("演出の長さ", shot.duration, 0.1, 600.0, func(value: float):
+		_set_shot_duration(value, holder[0]), 0.01, &"StoryShotLength"))
 
 
 # 帯や目印の終端を残せる長さにそろえ、入力欄にもその長さを戻す。
@@ -3636,6 +3628,7 @@ func _set_shot_duration(value: float, field: SpinBox) -> void:
 		required = maxf(required, float(marker.time))
 	shot.duration = maxf(required, value)
 	field.set_value_no_signal(shot.duration)
+	_sync_frames(field)
 	_refresh_markers()
 	_changed("演出の長さを変更")
 
@@ -3682,12 +3675,10 @@ func _track_settings(track: Dictionary) -> void:
 	var limits := _track_timing_limits(track)
 	var fields := {}
 	var step := 0.001 if track.has("split_group") else 0.01
-	fields.start = _number("開始（秒）", track.start, limits.start_min, limits.start_max, func(v: float):
-		_set_track_edge(track, "start", v, fields), step)
-	fields.end = _number("終了（秒）", track.end, limits.end_min, limits.end_max, func(v: float):
-		_set_track_edge(track, "end", v, fields), step)
-	fields.start.name = &"StoryTrackStart"
-	fields.end.name = &"StoryTrackEnd"
+	fields.start = _number_with_frames("開始", track.start, limits.start_min, limits.start_max, func(v: float):
+		_set_track_edge(track, "start", v, fields), step, &"StoryTrackStart")
+	fields.end = _number_with_frames("終了", track.end, limits.end_min, limits.end_max, func(v: float):
+		_set_track_edge(track, "end", v, fields), step, &"StoryTrackEnd")
 	if track.has("split_group"):
 		_label("分割した帯は、同じ元の帯から分けた区間と重ならない位置に置けます。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if track.kind in ["background", "portrait", "audio"]:
@@ -4623,6 +4614,8 @@ func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dict
 	fields.end.min_value = limits.end_min
 	fields.end.max_value = limits.end_max
 	fields.end.set_value_no_signal(track.end)
+	_sync_frames(fields.start)
+	_sync_frames(fields.end)
 	if track.has("split_group"):
 		_rebuild()
 	_changed("トラックの開始を変更" if edge == "start" else "トラックの終了を変更")
@@ -7138,6 +7131,71 @@ func _number(title: String, value: float, minimum: float, maximum: float, callba
 	return field
 
 
+# 時間の欄：秒の欄とフレームの欄を並べ、片方を変えるともう片方が追従する（保存は秒のまま）。
+# 返すのは秒の欄。フレームの欄は <名前>Frames。コードから値を直したときは _sync_frames を呼ぶ。
+func _number_with_frames(title: String, value: float, minimum: float, maximum: float, callback: Callable,
+		step := 0.01, field_name: StringName = &"") -> SpinBox:
+	_label(title)
+	var row := HBoxContainer.new()
+	_fields.add_child(row)
+	return _add_time_pair(row, value, minimum, maximum, callback, step, field_name)
+
+
+func _add_time_pair(parent: Control, value: float, minimum: float, maximum: float, callback: Callable,
+		step := 0.01, field_name: StringName = &"") -> SpinBox:
+	var seconds := _number_input(value, minimum, maximum, Callable(), step)
+	var frames := _number_input(float(Units.to_frames(value)), float(Units.to_frames(minimum)),
+		float(Units.to_frames(maximum)), Callable(), 1.0)
+	seconds.value_changed.connect(_time_seconds_changed.bind(seconds, callback))
+	frames.value_changed.connect(_time_frames_changed.bind(seconds, callback))
+	seconds.suffix = "秒"
+	frames.suffix = "フレーム"
+	frames.tooltip_text = "1秒を60フレームとして指定します。秒の欄と連動します。"
+	seconds.set_meta("frames_field", frames)
+	if field_name != &"":
+		seconds.name = field_name
+		frames.name = StringName(String(field_name) + "Frames")
+	parent.add_child(seconds)
+	parent.add_child(frames)
+	return seconds
+
+
+func _time_seconds_changed(value: float, seconds: SpinBox, callback: Callable) -> void:
+	seconds.remove_meta("exact_seconds")
+	callback.call(value)
+	_sync_frames(seconds)
+
+
+func _time_frames_changed(value: float, seconds: SpinBox, callback: Callable) -> void:
+	var exact := Units.from_frames(roundi(value))
+	seconds.set_value_no_signal(exact)
+	seconds.set_meta("exact_seconds", exact)  # 秒の欄は刻みで丸まるので、フレームで入れた値は別に覚える
+	callback.call(exact)
+	_sync_frames(seconds)
+
+
+# 秒の欄の値・範囲に、フレームの欄を合わせる（signal は出さない）。
+func _sync_frames(seconds: SpinBox) -> void:
+	var frames: SpinBox = seconds.get_meta("frames_field", null)
+	if frames == null:
+		return
+	frames.min_value = float(Units.to_frames(seconds.min_value))
+	frames.max_value = float(Units.to_frames(seconds.max_value))
+	frames.set_value_no_signal(float(Units.to_frames(seconds.value)))
+
+
+# 秒の欄の値。フレームで入れた直後は、丸めない フレーム/60 を返す。
+func _time_value(seconds: SpinBox) -> float:
+	return float(seconds.get_meta("exact_seconds", seconds.value))
+
+
+func _set_time_pair_editable(seconds: SpinBox, enabled: bool) -> void:
+	seconds.editable = enabled
+	var frames: SpinBox = seconds.get_meta("frames_field", null)
+	if frames != null:
+		frames.editable = enabled
+
+
 func _number_input(value: float, minimum: float, maximum: float, callback: Callable, step := 0.01) -> SpinBox:
 	var field := SpinBox.new()
 	field.min_value = minimum
@@ -7145,6 +7203,7 @@ func _number_input(value: float, minimum: float, maximum: float, callback: Calla
 	field.step = step
 	field.value = value
 	field.update_on_text_changed = false
-	field.value_changed.connect(callback)
+	if callback.is_valid():
+		field.value_changed.connect(callback)
 	_watch_spin_edit(field)
 	return field
