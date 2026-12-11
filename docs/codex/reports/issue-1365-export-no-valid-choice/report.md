@@ -24,3 +24,7 @@
 - scripts/strategy/scenario_project_inspector.gd
 - scripts/strategy/strategy_map_editor.gd
 - tests/check_export_no_valid_choice.gd（新規）
+
+## 残り（独立レビューより）
+- ゲーム登録の［書き出して登録］（portable_game.gd の export_game）は、この検査を通りません。検査の誤り全般で配布を止める方針とあわせて #1399 で扱います。
+- 「古い配布物の救済はそのまま」は、今回その部分のコードを変えていないという意味です（試験では確かめていません）。
