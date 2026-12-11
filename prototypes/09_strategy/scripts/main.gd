@@ -46,9 +46,17 @@ class MoveLineOverlay extends Control:
 	func _draw() -> void:
 		if not active:
 			return
-		draw_line(start, now, Color(0.5, 1, 0.6, 0.9), 2.0)
-		draw_circle(start, 4.0, Color(0.5, 1, 0.6, 0.9))
-		draw_circle(now, 4.0, Color(0.5, 1, 0.6, 0.9))
+		var col := Color(1, 0.67, 0, 0.95)
+		var v := now - start
+		if v.length() < 1.0:
+			return
+		var dir := v.normalized()
+		var side := Vector2(-dir.y, dir.x)
+		draw_line(start, now, col, 2.0)
+		draw_line(now, now - dir * 14.0 + side * 7.0, col, 2.0)
+		draw_line(now, now - dir * 14.0 - side * 7.0, col, 2.0)
+		draw_line(start - side * 60.0, start + side * 60.0, col, 2.0)
+		draw_circle(start, 4.0, col)
 
 
 # マップ切り替えの演出：画面が白く光り、光の筋が広がる（神々しい光）
@@ -741,21 +749,27 @@ func _commandable_selected() -> Array:
 	return ids
 
 
-# 右クリック長押しドラッグ：引いた線の上に、選んだ部隊を横一列に並べて移動させる。
+# 右クリック長押しドラッグ：押した点が前線の中心、ドラッグの向きが部隊の向き。
+# 選んだ部隊は向きに垂直な前線に横一列に並び、着いたらその向きを向く。
 func _command_line(wp_a: Vector2, wp_b: Vector2) -> void:
 	var ids := _commandable_selected()
 	if ids.is_empty():
 		return
 	var a: Vector2 = view.command_ground_at(wp_a)
 	var b: Vector2 = view.command_ground_at(wp_b)
+	var direction := b - a
+	if direction.length() < 0.001:
+		return
+	direction = direction.normalized()
+	var ends := MoveLine.front_ends(a, direction, ids.size())
 	var positions: Array = []
 	for sid in ids:
 		positions.append(sim.pos[sim.squad_leader[sid]])
-	var dests := MoveLine.assign(a, b, positions)
+	var dests := MoveLine.assign(ends[0], ends[1], positions)
 	for i in ids.size():
 		var g: Vector2 = dests[i]
 		g = Vector2(clampf(g.x, 0.5, sim.map.width - 0.5), clampf(g.y, 0.5, sim.map.height - 0.5))
-		sim.order_move(ids[i], g)
+		sim.order_move_facing(ids[i], g, direction)
 
 
 # 右クリック：敵の上なら攻撃、地面なら移動（いくつか選んでいれば横に並べて行き先をずらす）

@@ -25,6 +25,16 @@ static func slots(a: Vector2, b: Vector2, count: int) -> Array[Vector2]:
 	return out
 
 
+# 押した点 center を前線の中心にして、向き direction に垂直な線の両端を返す（[左, 右]）。
+# 幅は部隊の数と最小間隔で決まる。direction が 0 のときは右向きとして扱う。
+static func front_ends(center: Vector2, direction: Vector2, count: int) -> Array[Vector2]:
+	var dir := direction.normalized() if direction.length() > 0.001 else Vector2.RIGHT
+	var side := Vector2(-dir.y, dir.x)
+	var half := MIN_SPACING * float(maxi(count - 1, 0)) * 0.5
+	var ends: Array[Vector2] = [center - side * half, center + side * half]
+	return ends
+
+
 # 部隊が線上で交差しないよう、部隊の今の位置を線の向きに射影した順に目的地を割り当てる。
 # positions[i] は部隊 i の今の位置。戻り値は同じ順の目的地。
 static func assign(a: Vector2, b: Vector2, positions: Array) -> Array[Vector2]:

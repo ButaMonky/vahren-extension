@@ -32,5 +32,12 @@ func _init() -> void:
 	check("近い順に割り当て（交差しない）", r[0].x > r[1].x)
 	var r2: Array = MoveLine.assign(Vector2(0, 0), Vector2(20, 0), [])
 	check("空でも壊れない", r2.is_empty())
+	# 前線：押した点が中心、向きに垂直、幅は部隊数で決まる
+	var e := MoveLine.front_ends(Vector2(10, 10), Vector2(0, -5), 3)
+	check("前線は向きに垂直", is_equal_approx((e[1] - e[0]).dot(Vector2(0, -1)), 0.0))
+	check("前線の中心は押した点", ((e[0] + e[1]) * 0.5).is_equal_approx(Vector2(10, 10)))
+	check("前線の幅は間隔×(数-1)", is_equal_approx(e[0].distance_to(e[1]), MoveLine.MIN_SPACING * 2.0))
+	var e1 := MoveLine.front_ends(Vector2(3, 3), Vector2.ZERO, 1)
+	check("1部隊・向き0でも壊れない", e1[0].is_equal_approx(Vector2(3, 3)) and e1[1].is_equal_approx(Vector2(3, 3)))
 	print("battle_move_line: %d OK / %d NG" % [ok, ng])
 	quit(1 if ng > 0 else 0)
