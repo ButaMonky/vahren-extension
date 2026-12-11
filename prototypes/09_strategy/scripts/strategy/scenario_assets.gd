@@ -11,6 +11,7 @@ const Timing := preload("cutscene_timeline_diagnostics.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
+const Library := preload("res://scripts/library.gd")
 const FILE_NAME := "シナリオ.json"
 const PREFIX := "./assets/"
 const WORK_ID := "portable_work_id"
@@ -136,6 +137,12 @@ static func event_issues(data: Dictionary, root: String = "") -> Array[Dictionar
 	return _issue_rows(_missing_references(_event_references(data), root))
 
 
+# 普段の検査でも戦場内部の素材だけを専用の修復一覧と同じ方法で集める。
+static func embedded_issues(data: Dictionary, root: String) -> Array[Dictionary]:
+	var rows := _missing_references(_map_references(data), root)
+	return _issue_rows(rows.filter(func(row: Dictionary) -> bool: return row.route == "repair_embedded"))
+
+
 # 共通の素材検査で、素材そのものと動きに含まれる部品を区別する。
 static func _missing_references(refs: Array[Dictionary], root: String) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -215,7 +222,10 @@ static func _collect_rig_missing(out: Array[Dictionary], ref: Dictionary, source
 
 # 戦闘地図に埋め込まれた参照は、地図と使用箇所の案内だけを返す。
 static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, path: String, root: String) -> void:
-	var model: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	base_ref = base_ref.duplicate()
+	base_ref.label = "%s［拠点ID %s］" % [base_ref.label, base_ref.id]
+	var raw := FileAccess.get_file_as_string(path)
+	var model: Variant = JSON.parse_string(raw)
 	if model is Dictionary:
 		for missing: Dictionary in GimmickSprites.issues(model, path):
 			var issue := base_ref.duplicate()
@@ -235,9 +245,12 @@ static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, p
 			issue.path = path
 			issue.label = "%s／%s" % [base_ref.label, missing.message]
 			_add_missing(out, issue, root)
-	for ref: Dictionary in _embedded_fields(path, base_ref):
+	for ref: Dictionary in _embedded_fields(path, base_ref, model):
 		var source := _embedded_source(path, ref.path)
 		if not _exists(source, ref.kind):
+			if not ref.path.begins_with("./") or not BattleCutscene.adjacent_asset_path(path, ref.path, true).is_empty():
+				ref.map_revision = raw.sha256_text()
+				ref.map_owner = Composition.UseIdentity.new(base_ref.owner)
 			ref.path = source
 			_add_missing(out, ref, root)
 		elif ref.kind == "rig":
@@ -259,9 +272,10 @@ static func _embedded_source(map: String, asset: String) -> String:
 	return Rig.image_path(map, asset) if asset.begins_with("./") else Rig.image_path(Canvas.SOURCE_BASE, asset)
 
 
-static func _embedded_fields(path: String, base_ref: Dictionary) -> Array[Dictionary]:
+static func _embedded_fields(path: String, base_ref: Dictionary, map: Variant = null) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if map == null:
+		map = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not map is Dictionary or not map.get("gimmick_scripts", {}) is Dictionary:
 		return out
 	for program: Variant in map.get("gimmick_scripts", {}):
@@ -381,6 +395,95 @@ func replace_missing(data: Dictionary, root: String, issue: Dictionary, replacem
 	return true
 
 
+# 素材を置き換えた地図を新しく作り、最後に選ばれた拠点の参照だけを更新する。
+func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: String,
+		replace_all: bool, staged: Array[String]) -> bool:
+	var maps := _map_references(data)
+	var selected: Dictionary = {}
+	for ref: Dictionary in maps:
+		if ref.id == issue.id and ref.slot == issue.map_slot and _source_path(ref) == issue.map_path \
+				and issue.get("map_owner") is Composition.UseIdentity and issue.map_owner.matches(ref.owner):
+			selected = ref
+			break
+	var path: String = issue.map_path
+	var raw := FileAccess.get_file_as_string(path) if not selected.is_empty() else ""
+	if raw.is_empty() or raw.sha256_text() != issue.map_revision:
+		problem = "戦場が変わりました。作品の検査から選び直してください。"
+		return false
+	var parsed: Variant = JSON.parse_string(raw)
+	if not parsed is Dictionary:
+		problem = "戦場ファイルを読み直せませんでした。"
+		return false
+	problem = exported_battle_map_problem(path)
+	if not problem.is_empty():
+		return false
+	var stored := ProjectSettings.localize_path(ProjectSettings.globalize_path(replacement).simplify_path())
+	problem = replacement_problem(issue.kind, stored)
+	if not problem.is_empty():
+		return false
+	var found := false
+	for ref: Dictionary in _embedded_fields(path, selected, parsed):
+		var relative: bool = ref.path.begins_with("./")
+		var source := _embedded_source(path, ref.path)
+		if relative:
+			source = BattleCutscene.adjacent_asset_path(path, ref.path, true)
+			if source.is_empty():
+				problem = "戦闘の演出素材の場所が正しくありません：" + String(ref.path)
+				return false
+		if ref.slot == issue.slot and ref.kind == issue.kind and _asset_key(source) == _asset_key(issue.path) \
+				and not _exists(source, ref.kind):
+			ref.owner[ref.key] = stored
+			found = true
+		elif relative:
+			ref.owner[ref.key] = source
+	if not found:
+		problem = "欠落状態が変わりました。作品の検査から選び直してください。"
+		return false
+	var destination := _stage_repaired_map(parsed, path, staged)
+	if destination.is_empty():
+		return false
+	for ref: Dictionary in maps:
+		if is_same(ref, selected) or (replace_all and _asset_key(_source_path(ref)) == _asset_key(path)):
+			ref.owner[ref.key] = destination
+	return true
+
+
+# コピー先に必要なコマ画像も用意し、元の地図・画像・台帳は変更しない。
+func _stage_repaired_map(map: Dictionary, source: String, staged: Array[String]) -> String:
+	var sprites := GimmickSprites.plan_map(map, source, false, true)
+	var loops := ObjectLoops.plan_map(map, source, {}, Library.ROOT, false, true)
+	problem = sprites.problem if not sprites.problem.is_empty() else loops.problem
+	if not problem.is_empty():
+		return ""
+	var sheets: Dictionary = sprites.sheets
+	sheets.merge(loops.sheets)
+	var folder := ProjectSettings.globalize_path("user://scenario_asset_repairs").path_join(
+		Crypto.new().generate_random_bytes(16).hex_encode())
+	if DirAccess.make_dir_recursive_absolute(folder) != OK:
+		problem = "修復した戦場の作業フォルダーを作れません。"
+		return ""
+	var destination := folder.path_join(source.get_file())
+	problem = GimmickSprites.write_sheets(sheets, destination)
+	if problem.is_empty():
+		var file := FileAccess.open(destination, FileAccess.WRITE)
+		if file != null:
+			file.store_string(JSON.stringify(map, " ", false, true) + "\n")
+			file.flush()
+			var result := file.get_error()
+			file.close()
+			if result == OK:
+				for leaf: String in sheets:
+					staged.append(folder.path_join(leaf))
+				staged.append_array([destination, folder])
+				return destination
+		problem = "修復した戦場のコピーを保存できません。"
+	for leaf: String in sheets:
+		DirAccess.remove_absolute(folder.path_join(leaf))
+	DirAccess.remove_absolute(destination)
+	DirAccess.remove_absolute(folder)
+	return ""
+
+
 # 帯の使用箇所は並べ替えで変わる欄番号を使わず、元の素材まで照合する。
 static func same_use(a: Dictionary, b: Dictionary) -> bool:
 	if a.get("asset_route", a.get("route")) != b.get("asset_route", b.get("route")):
@@ -388,6 +491,9 @@ static func same_use(a: Dictionary, b: Dictionary) -> bool:
 	for key: String in ["id", "node", "kind", "path", "rig_source", "rig_slot"]:
 		if a.get(key) != b.get(key):
 			return false
+	if a.has("map_revision") or b.has("map_revision"):
+		return a.get("map_revision") == b.get("map_revision") and a.get("map_path") == b.get("map_path") \
+			and a.get("slot") == b.get("slot") and Composition.same_identity(a.get("map_owner"), b.get("map_owner"))
 	if a.has("track_path") or b.has("track_path"):
 		return a.get("track_path") == b.get("track_path") and a.get("field") == b.get("field") \
 			and a.get("track_kind") == b.get("track_kind") and Composition.same_identity(a.get("track_identity"), b.get("track_identity"))
@@ -591,18 +697,7 @@ static func _references(data: Dictionary) -> Array[Dictionary]:
 		for key: String in ["flag", "crest"]:
 			_ref(out, faction, key, "image", {"route": "repair_faction", "id": faction.id,
 				"slot": key, "label": "勢力「%s」／%s" % [faction.name, "旗" if key == "flag" else "紋章"]})
-	for base: Dictionary in data.get("bases", []):
-		var switch: Variant = base.get(BATTLE_SWITCH_SLOT)
-		if switch is Dictionary:
-			_ref(out, switch, "map", "map", {"route": "repair_battle_switch", "id": base.id,
-				"slot": BATTLE_SWITCH_SLOT, "label": "拠点「%s」／戦闘中の切替先" % base.name})
-		var maps: Variant = base.get("maps")
-		if not maps is Dictionary:
-			continue
-		for season: Variant in maps:
-			var label := "標準" if season == "default" else str(season)
-			_ref(out, maps, season, "map", {"route": "repair_map", "id": base.id, "slot": str(season),
-				"label": "拠点「%s」／戦う地図（%s）" % [base.name, label]})
+	out.append_array(_map_references(data))
 	for id: String in data.get("unit_defs", {}):
 		var unit: Dictionary = data.unit_defs[id]
 		_ref(out, unit, "motion", "rig", {"route": "repair_rig", "id": id, "slot": "motion",
@@ -619,6 +714,30 @@ static func _references(data: Dictionary) -> Array[Dictionary]:
 				_ref(out, portraits, face, "image", {"route": "repair_person_portrait", "id": id, "slot": face,
 					"pack_kind": "frame_png", "label": "人材「%s」／顔の絵「%s」" % [person.get("name", id), label]})
 	out.append_array(_event_references(data))
+	return out
+
+
+# 拠点ごとの戦場の指定先を集める。
+static func _map_references(data: Dictionary) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var bases: Variant = data.get("bases", [])
+	if not bases is Array:
+		return out
+	for base: Variant in bases:
+		if not base is Dictionary or not base.get("id") is String or base.id.is_empty():
+			continue
+		var caption: Variant = base.get("name", base.id)
+		var switch: Variant = base.get(BATTLE_SWITCH_SLOT)
+		if switch is Dictionary:
+			_ref(out, switch, "map", "map", {"route": "repair_battle_switch", "id": base.id,
+				"slot": BATTLE_SWITCH_SLOT, "label": "拠点「%s」／戦闘中の切替先" % caption})
+		var maps: Variant = base.get("maps")
+		if not maps is Dictionary:
+			continue
+		for season: Variant in maps:
+			var label := "標準" if season == "default" else str(season)
+			_ref(out, maps, season, "map", {"route": "repair_map", "id": base.id, "slot": str(season),
+				"label": "拠点「%s」／戦う地図（%s）" % [caption, label]})
 	return out
 
 

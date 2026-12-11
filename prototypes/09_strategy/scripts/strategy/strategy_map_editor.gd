@@ -2332,7 +2332,9 @@ func _apply_asset_replacement(path: String, replace_all: bool, issue: Dictionary
 		opened_state: EventEditor.EditState) -> String:
 	if opened_state != _edit_state:
 		return "作品が変わりました。作品の検査を開き直してください。"
-	if not doc.repair_asset(issue, path, replace_all):
+	var repaired := doc.repair_embedded_map_asset(issue, path, replace_all) if issue.has("map_revision") \
+		else doc.repair_asset(issue, path, replace_all)
+	if not repaired:
 		if _project_issues.visible:
 			_refresh_project_issues()
 		return doc.problem
