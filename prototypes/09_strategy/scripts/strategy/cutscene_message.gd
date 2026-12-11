@@ -77,11 +77,16 @@ static func text_rate(track: Dictionary, body: String, authored: float, scale: f
 	return maxf(scaled, count / (available - minf(0.05, available * 0.1)))
 
 
+# 本文に本当の <p>（<< で打ち消されていないもの）があるか。
+static func has_stop(body: String) -> bool:
+	return body.contains(PAUSE_TAG) and reveal_text(body, 0.0).stops.size() > 0
+
+
 # テキストの物の <p> ごとの待ち時刻。最後の <p> は物の終わりの直前までに収める（今の自動待ちと同じ規則）。
 static func text_stops(track: Dictionary, text_speed := 1.0) -> Array:
 	var props: Dictionary = track.get("properties", {})
 	var body: Variant = props.get("text", "")
-	if not body is String or not body.contains(PAUSE_TAG):
+	if not body is String or not has_stop(body):
 		return []
 	var authored := float(props.get("reveal_speed", 0.0))
 	var rate := text_rate(track, body, authored, text_speed)
@@ -99,7 +104,7 @@ static func text_stops(track: Dictionary, text_speed := 1.0) -> Array:
 static func text_problem(track: Dictionary) -> String:
 	var props: Dictionary = track.get("properties", {})
 	var body: Variant = props.get("text", "")
-	if not body is String or not body.contains(PAUSE_TAG):
+	if not body is String or not has_stop(body):
 		return ""
 	var rate := float(props.get("reveal_speed", 0.0))
 	for stop: Dictionary in reveal_text(body, rate).stops:
@@ -114,7 +119,7 @@ static func is_dialogue(track: Dictionary) -> bool:
 		return false
 	var props: Dictionary = track.get("properties", {})
 	return not String(track.get("speaker", "")).is_empty() or not String(track.get("voice", "")).is_empty() \
-		or String(props.get("text", "")).contains(PAUSE_TAG) or props.get("align", "center") == "left"
+		or has_stop(String(props.get("text", ""))) or props.get("align", "center") == "left"
 
 
 # @で話し手と表情を切り替え、続く各行を台詞の一覧にする。末尾の #voice=・#nowait を読む。

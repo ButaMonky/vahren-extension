@@ -75,7 +75,15 @@ func _author() -> void:
 	await process_frame
 	if not await _paste_lines(board, setup, shots.voices, [1], false):
 		return
-	if not _check(_dialogue(board.shot).size() == 20 and windows.size() == 1, "間に入れる台詞を足して20行にする"):
+	var windows_now: Array = board.shot.tracks.filter(func(t: Dictionary) -> bool: return t.kind == "message_window")
+	var lines_now: Array = _dialogue(board.shot)
+	var numbers := {}
+	for line: Dictionary in lines_now:
+		numbers[_line_number(line, setup)] = true
+	var in_order := numbers.size() == setup.size() and not numbers.has(-1)
+	if not _check(lines_now.size() == 20 and windows_now.size() == 1 and windows_now[0] == window and in_order \
+			and float(window.start) <= float(lines_now[0].start) + 0.000001 and float(window.end) >= float(lines_now.back().end) - 0.000001,
+			"間に入れる台詞を足して20行にし、窓は1枚のまま全部を覆う"):
 		return
 	# 時刻は声の長さに合わせる。台詞を時間順に並べて、1行ずつ始まりと終わりを決める。
 	var by_line: Dictionary = {}

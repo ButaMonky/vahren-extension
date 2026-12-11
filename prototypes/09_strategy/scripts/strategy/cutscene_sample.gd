@@ -971,7 +971,7 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 	frame["dialogue"] = Message.is_dialogue(track)
 	frame["line_id"] = Message.LINE_ID
 	frame["voice"] = track.get("voice", "")
-	frame["wait"] = "click" if String(track.get("properties", {}).get("text", "")).contains(Message.PAUSE_TAG) else "none"
+	frame["wait"] = "click" if Message.has_stop(String(track.get("properties", {}).get("text", ""))) else "none"
 	var voice: String = track.get("voice", "")
 	if not voice.is_empty():
 		var elapsed := float(clock.get("e", at))

@@ -3892,12 +3892,31 @@ func _apply_text_paste(track: Dictionary, dialog: AcceptDialog, text: TextEdit, 
 		error.text = "同じ段の後ろに別の物があります。置き場所を空けるか、ほかの段のテキストを選んでください。"
 		return
 	var before := _edit_view()
-	var needs_window: bool = window.button_pressed and not shot.tracks.any(func(other: Dictionary) -> bool:
-		return other.kind == "message_window" and float(other.start) < at - 0.000001 and first < float(other.end) - 0.000001)
+	# 窓が足りない分だけ補う。全部覆われていれば足さず、続きなら窓の終わりを延ばし、そうでなければ新しい窓を置く。
+	var stretch: Dictionary = {}
+	var needs_window: bool = window.button_pressed
+	if needs_window:
+		var covered := first
+		var windows: Array = shot.tracks.filter(func(other: Dictionary) -> bool: return other.kind == "message_window")
+		windows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.start) < float(b.start))
+		for other: Dictionary in windows:
+			if float(other.start) <= covered + 0.000001 and float(other.end) > covered - 0.000001:
+				covered = maxf(covered, float(other.end))
+				if covered < at - 0.000001:
+					stretch = other
+		if covered >= at - 0.000001:
+			needs_window = false
+			stretch = {}
+		elif not stretch.is_empty() and Layers.overlaps(shot, Layers.of(shot, stretch), float(stretch.end), at, [String(stretch.id)]):
+			stretch = {}
+		if not stretch.is_empty():
+			needs_window = false
 	if needs_window and not Layers.can_shift_down(shot, layer):
 		needs_window = false
 	if replace.button_pressed:
 		shot.tracks.erase(track)
+	if not stretch.is_empty():
+		stretch.end = at
 	if needs_window:
 		Layers.shift_from(shot, layer, 1)
 		var box := {"id": _id("message_window"), "kind": "message_window", "layer": layer, "start": first, "end": at,

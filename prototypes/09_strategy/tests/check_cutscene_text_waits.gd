@@ -48,6 +48,9 @@ func _stops() -> void:
 	var stops := Message.text_stops(track)
 	check(stops.size() == 2 and is_equal_approx(float(stops[0].time), 1.3) and is_equal_approx(float(stops[1].time), 1.5),
 		"物の始まりから数えた <p> の時刻")
+	check(Message.text_stops(_text("あ<<p>い", 10.0)).is_empty() and not Message.has_stop("あ<<p>い")
+		and not Message.is_dialogue(_text("あ<<p>い")), "<<p> は文字で、待ちにならない")
+	check(Message.text_stops(_text("<<p><p>", 10.0)).size() == 1 and Message.has_stop("<<p><p>"), "<<p><p> は1回だけ待つ")
 	var late := Message.text_stops(_text("あいう<p>えお<p>", 10.0, 1.0, 1.5))
 	check(float(late[1].time) < 1.5 and float(late[1].time) > 1.49, "最後の <p> は終わりの直前（stop_time の規則）")
 	var slow := Message.text_stops(track, 0.5)

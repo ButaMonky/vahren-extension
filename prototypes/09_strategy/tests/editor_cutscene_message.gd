@@ -213,6 +213,9 @@ func _bulk_and_undo(board: Control, voice: String) -> bool:
 	_check(stop > float(spoken.start) + 0.19 and is_equal_approx(Clock.stop_times(board.shot)[-1], stop) \
 		and not String(narrator.properties.text).contains("<p>") and not narrator.has("speaker"), "クリック待ち1件と、自動で進む無記名の台詞1件を足す")
 	var window := _window(board.shot)
+	var window_count: int = board.shot.tracks.filter(func(t: Dictionary) -> bool: return t.kind == "message_window").size()
+	_check(window_count == 1 and float(window.start) <= float(lines[0].start) + 0.000001 \
+		and float(window.end) >= float(narrator.end) - 0.000001, "後ろに足しても窓は1枚で、足した台詞まで覆う")
 	board._edit_window_value("#34445fef", window, "color")
 	_check(_window(board.shot).properties.color == "#34445fef", "窓の色を選んだ窓に反映する")
 	board.undo_edit()
