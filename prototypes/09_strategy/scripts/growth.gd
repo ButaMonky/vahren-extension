@@ -5,6 +5,8 @@
 #   level_max・exp・exp_mul・exp_max。人材の growth／growth_pct／growth_max は兵種の値を項目ごとに上書きする。
 #   troop_ranks：兵1人ずつの [レベル, 経験値] または [レベル, 経験値, {"atk": 2, ...}]。並びは「先に雇った順」。
 #     3つ目（省略可）はその兵だけの伸ばした分。項目は hp・atk・def・speed、範囲は人材の battle_bonuses と同じ。
+#     4つ目（省略可）はその兵の兵種ID（転職した兵。成長③ #1361）。4つ目があるときは3つ目は {} でもよい。
+#     4つ目が無ければ人材の troop。存在しない兵種は読むときに4つ目を外して人材の troop に戻す（誤りにしない）。
 extends RefCounted
 
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
@@ -121,14 +123,15 @@ static func add_exp(level: int, exp_now: float, amount: float, unit_def: Diction
 
 
 # troop_ranks の形の誤りを日本語で返す（正しければ空）。長さの違いは誤りにしない（読むときにそろえる）。
+#   4つ目の兵種IDは文字列かだけを見る。存在しない兵種は誤りにせず、読むときに外す（normalize_ranks）。
 static func ranks_problem(ranks: Variant, level_max: int) -> String:
 	if ranks == null:
 		return ""
 	if not ranks is Array:
 		return "兵のレベル（troop_ranks）は一覧で書いてください。"
 	for row: Variant in ranks:
-		if not row is Array or row.size() < 2 or row.size() > 3:
-			return "兵のレベル（troop_ranks）は [レベル, 経験値] か [レベル, 経験値, 伸ばした分] の組で書いてください。"
+		if not row is Array or row.size() < 2 or row.size() > 4:
+			return "兵のレベル（troop_ranks）は [レベル, 経験値] か [レベル, 経験値, 伸ばした分] か [レベル, 経験値, 伸ばした分, 兵種ID] の組で書いてください。"
 		var lv: Variant = row[0]
 		var value: Variant = row[1]
 		# 上限を超えた分は誤りにせず、読むときに上限へ丸める（作者が後から上限を下げても古い保存が読める）。
@@ -136,10 +139,12 @@ static func ranks_problem(ranks: Variant, level_max: int) -> String:
 			return "兵のレベル（troop_ranks）は 1 以上の整数で書いてください。"
 		if not _finite(value) or value < 0:
 			return "兵の経験値（troop_ranks）は 0 以上の数で書いてください。"
-		if row.size() == 3:
+		if row.size() >= 3:
 			var bonus_error := rank_bonus_problem(row[2])
 			if not bonus_error.is_empty():
 				return "兵の伸ばした分（troop_ranks）：" + bonus_error
+		if row.size() == 4 and (not row[3] is String or String(row[3]).is_empty()):
+			return "兵の兵種（troop_ranks の4つ目）は兵種IDの文字列で書いてください。"
 	return ""
 
 
@@ -156,21 +161,44 @@ static func rank_bonus_problem(bonus: Variant) -> String:
 # troop_ranks の1件から、その兵だけの伸ばした分 {hp, atk, def, speed} を返す（無ければ全部 0）。
 static func rank_bonus(row: Variant) -> Dictionary:
 	var out := {"hp": 0.0, "atk": 0.0, "def": 0.0, "speed": 0.0}
-	if row is Array and row.size() == 3 and row[2] is Dictionary and rank_bonus_problem(row[2]).is_empty():
+	if row is Array and row.size() >= 3 and row[2] is Dictionary and rank_bonus_problem(row[2]).is_empty():
 		for stat: String in row[2]:
 			out[stat] = float(row[2][stat])
 	return out
 
 
+# troop_ranks の1件の兵種ID（4つ目が無ければ base＝人材の troop）。
+static func rank_troop(row: Variant, base: String) -> String:
+	if row is Array and row.size() == 4 and row[3] is String and not String(row[3]).is_empty():
+		return row[3]
+	return base
+
+
+# troop_ranks の1件の兵種を unit にした組を返す（base と同じなら4つ目を外す）。
+static func with_rank_troop(row: Array, unit: String, base: String) -> Array:
+	var out: Array = row.slice(0, mini(row.size(), 3))
+	if unit.is_empty() or unit == base:
+		if out.size() == 3 and (not out[2] is Dictionary or (out[2] as Dictionary).is_empty()):
+			out.resize(2)
+		return out
+	if out.size() < 3:
+		out.append({})
+	out.append(unit)
+	return out
+
+
 # troop_ranks を兵の人数にそろえる。無い・短い → [1, 0] で埋める、長い → 後ろから切る。
 # 形の崩れた組は [1, 0] に、レベルは 1〜上限に、経験値は 0 以上に直す。
-static func normalize_ranks(ranks: Variant, count: int, level_max: int = 99) -> Array:
+#   unit_defs（兵種の表）を渡すと4つ目の兵種を確かめる：無い兵種や base と同じ兵種なら4つ目を外し、
+#   レベルの上限はその兵の兵種の上限（rules を重ねる）で丸める。渡さないときは4つ目の文字列をそのまま残す。
+static func normalize_ranks(ranks: Variant, count: int, level_max: int = 99, unit_defs: Variant = null,
+		base: String = "", rules: Dictionary = {}) -> Array:
 	var out: Array = []
 	if ranks is Array:
 		for row: Variant in ranks:
 			if out.size() >= maxi(0, count):
 				break
-			out.append(_clean_rank(row, level_max))
+			out.append(_clean_rank(row, level_max, unit_defs, base, rules))
 	return resize_ranks(out, count, 1)
 
 
@@ -182,21 +210,65 @@ static func resize_ranks(ranks: Array, count: int, fill_level: int = 1) -> Array
 	return out
 
 
-# 1件の [レベル, 経験値]（または伸ばした分つき）を正しい形にする。
-#   伸ばした分は正しい項目だけ残し、0 の項目は省く。何も残らなければ2つの組にする。
-static func _clean_rank(row: Variant, level_max: int) -> Array:
-	if not row is Array or row.size() < 2 or row.size() > 3 or not _finite(row[0]) or not _finite(row[1]):
+# 1件の [レベル, 経験値]（または伸ばした分・兵種つき）を正しい形にする。
+#   伸ばした分は正しい項目だけ残し、0 の項目は省く。何も残らず兵種も無ければ2つの組にする。
+static func _clean_rank(row: Variant, level_max: int, unit_defs: Variant = null, base: String = "",
+		rules: Dictionary = {}) -> Array:
+	if not row is Array or row.size() < 2 or row.size() > 4 or not _finite(row[0]) or not _finite(row[1]):
 		return [1, 0]
+	var unit := ""
+	if row.size() == 4 and row[3] is String and not String(row[3]).is_empty():
+		unit = row[3]
+		if unit_defs is Dictionary:
+			if unit == base or not unit_defs.get(unit) is Dictionary:
+				unit = ""
+			else:
+				level_max = level_cap(unit_defs[unit], rules)
 	var out: Array = [clampi(int(row[0]), 1, maxi(1, level_max)), _tidy(maxf(0.0, float(row[1])))]
-	if row.size() == 3 and row[2] is Dictionary:
-		var kept := {}
+	var kept := {}
+	if row.size() >= 3 and row[2] is Dictionary:
 		for stat: Variant in row[2]:
 			var value: Variant = row[2][stat]
 			if stat is String and STATS.has(stat) and rank_bonus_problem({stat: value}).is_empty() and float(value) != 0.0:
 				kept[stat] = value
-		if not kept.is_empty():
-			out.append(kept)
+	if not kept.is_empty() or not unit.is_empty():
+		out.append(kept)
+	if not unit.is_empty():
+		out.append(unit)
 	return out
+
+
+# 兵種の change のうち、レベルが届いていて兵種の表にある転職先（書いた順）。unit_defs が null なら有無を見ない。
+static func change_targets(unit_def: Dictionary, level: int, unit_defs: Variant = null) -> Array:
+	var targets: Array = []
+	var list: Variant = unit_def.get("change", [])
+	if not list is Array:
+		return targets
+	for entry: Variant in list:
+		if not entry is Dictionary or not entry.get("unit") is String or String(entry.unit).is_empty():
+			continue
+		var need: Variant = entry.get("level", 1)
+		if not _finite(need) or level < int(need):
+			continue
+		if unit_defs is Dictionary and not unit_defs.get(entry.unit) is Dictionary:
+			continue
+		if not targets.has(entry.unit):
+			targets.append(entry.unit)
+	return targets
+
+
+# 兵の自動転職の行き先：今の兵種の change で届いた先頭へ移り、移った先にもさらに届く転職があれば続ける。
+#   同じ兵種へ戻る並び（輪）は1回で止める。転職しないなら unit をそのまま返す。
+static func auto_change_unit(unit: String, level: int, unit_defs: Dictionary) -> String:
+	var seen := {unit: true}
+	var now := unit
+	while unit_defs.get(now) is Dictionary:
+		var targets := change_targets(unit_defs[now], level, unit_defs)
+		if targets.is_empty() or seen.has(targets[0]):
+			break
+		now = targets[0]
+		seen[now] = true
+	return now
 
 
 # 保存から読んだ経験値を 0 以上の数にする（数でなければ 0）。

@@ -17,7 +17,8 @@ const EV_HEAL := 5
 
 var rules := {}
 # ユニット番号 → 1体ぶんの記録。
-#   変わらない欄：def（兵種）、person（人材ID、無ければ空）、role（"leader"/"troop"）、index（兵の並び、隊長は -1）、
+#   変わらない欄：def（兵種）、unit（兵の兵種ID）、base（隊長だけ：人材の troop。転職した兵がいる部隊のときだけ）、
+#     person（人材ID、無ければ空）、role（"leader"/"troop"）、index（兵の並び、隊長は -1）、
 #     squad（部隊番号）、teach（教育補正）、boss（撃破分の倍率）、personal（人材の成長の上書き）、extra（兵ごとの伸ばした分）
 #   変わる欄：level、exp（今のレベルの中、小数で貯める）、earned（この戦闘で得た量）、by（場面ごとの内訳）、
 #     dead（倒れたか）、can_change（届いた転職先の兵種ID一覧）、
@@ -41,7 +42,7 @@ func setup(p_rules: Dictionary) -> void:
 
 
 # 出撃した部隊を登録する。members は C++ の部隊の並び（先頭が隊長、続いて兵が troops と同じ順）。
-#   row：battle_sim の growth_row（squad・leader_def・troops=[[兵種, レベル, 伸ばした分, 経験値], ...]）。
+#   row：battle_sim の growth_row（squad・leader_def・troops=[[兵種, レベル, 伸ばした分, 経験値, 兵種ID], ...]・base_troop）。
 func add_squad(squad_id: int, members: PackedInt32Array, row: Dictionary, person: String) -> void:
 	if members.is_empty() or row.is_empty():
 		return
@@ -53,7 +54,7 @@ func add_squad(squad_id: int, members: PackedInt32Array, row: Dictionary, person
 	var boss: Variant = squad.get("leader_boss", leader_def.get("boss", 1))
 	_add(members[0], {"def": leader_def, "person": person, "role": "leader", "index": -1, "squad": squad_id,
 		"teach": 1.0, "boss": float(boss) if Growth.is_number(boss) else 1.0,
-		"personal": personal if personal is Dictionary else {}, "extra": {}},
+		"personal": personal if personal is Dictionary else {}, "extra": {}, "base": String(row.get("base_troop", ""))},
 		int(level) if Growth.is_number(level) else 1, squad.get("leader_exp", 0))
 	var troops: Array = row.troops
 	for i in mini(troops.size(), members.size() - 1):
@@ -61,7 +62,8 @@ func add_squad(squad_id: int, members: PackedInt32Array, row: Dictionary, person
 		var troop_boss: Variant = def.get("boss", 1)
 		_add(members[i + 1], {"def": def, "person": person, "role": "troop", "index": i, "squad": squad_id,
 			"teach": float(teach) if Growth.is_number(teach) else 1.0,
-			"boss": float(troop_boss) if Growth.is_number(troop_boss) else 1.0, "personal": {}, "extra": troops[i][2]},
+			"boss": float(troop_boss) if Growth.is_number(troop_boss) else 1.0, "personal": {}, "extra": troops[i][2],
+			"unit": String(troops[i][4]) if troops[i].size() > 4 else ""},
 			int(troops[i][1]), troops[i][3] if troops[i].size() > 3 else 0)
 
 
@@ -327,7 +329,13 @@ func person_result(leader: int, troop_units: Array, survived: Array, troop_count
 		for stat: String in Growth.STATS:
 			if float(t.extra.get(stat, 0.0)) != 0.0:
 				extra[stat] = Growth._tidy(float(t.extra[stat]))
-		if not extra.is_empty():
+		# 転職した兵（人材の troop と違う兵種）は4つ目に兵種ID を付ける（3つ目は {} でもよい）。
+		var unit := String(t.get("unit", ""))
+		var base := String(info.get("base", ""))
+		if not base.is_empty() and not unit.is_empty() and unit != base:
+			row.append(extra)
+			row.append(unit)
+		elif not extra.is_empty():
 			row.append(extra)
 		ranks.append(row)
 	ranks = Growth.resize_ranks(ranks, troop_count, clampi(int(rules.get("new_troop_level", 1)), 1, 99))
