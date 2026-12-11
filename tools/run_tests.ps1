@@ -47,6 +47,8 @@ $terminal = @{
 $available = @(Get-ChildItem -LiteralPath "$project/tests" -Filter '*.gd' | Where-Object {
     ($_.BaseName -match '^(editor_|check_)' -or $_.BaseName -in @('paint_core','layer_core','curve_core','noise_core','map_v2','edge_slopes','erosion_core','cover_core','terrain_id_name','lua_trusted')) -and $_.BaseName -notin @('check_audio','check_fx_gap')
 } | ForEach-Object BaseName)
+# pwsh -File から渡すときのため、コンマ区切りの1引数も分けて受け取る。
+if ($Tests) { $Tests = @($Tests | ForEach-Object { $_ -split ',' } | Where-Object { $_ }) }
 if (!$Tests) { $Tests = @($golden.Keys) + @($available | Where-Object { !$golden.Contains($_) } | Sort-Object) }
 if ($ShardCount -gt 1) { $all = @($Tests); $Tests = @(for ($i = 0; $i -lt $all.Count; $i++) { if ($i % $ShardCount -eq $ShardIndex) { $all[$i] } }) }
 foreach ($name in $Tests) { if ($name -notin $available) { throw "指定した試験がありません $name" } }

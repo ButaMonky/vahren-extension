@@ -60,7 +60,7 @@ jobs:
           $failed = @($rows | Where-Object { [int]$_.Failed -gt 0 } | ForEach-Object Test)
           if (!$failed.Count) { exit 0 }
           $log2 = Join-Path $env:RUNNER_TEMP 'vahren-tests-retry'
-          $args2 = @('-NoProfile','-File','tools/run_tests.ps1','-Godot',$env:GODOT_EXE,'-LogDir',$log2,'-ExtraArgs','--audio-driver Dummy','-Tests') + $failed
+          $args2 = @('-NoProfile','-File','tools/run_tests.ps1','-Godot',$env:GODOT_EXE,'-LogDir',$log2,'-ExtraArgs','--audio-driver Dummy','-Tests',($failed -join ','))
           if ($IsLinux) { xvfb-run -a -s '-screen 0 1920x1080x24' pwsh @args2 } else { pwsh @args2 }
           if (!(Test-Path "$log2/results.csv")) { exit 0 }
           $passed = @(Import-Csv "$log2/results.csv" -Encoding UTF8 | Where-Object { [int]$_.Failed -eq 0 } | ForEach-Object Test)
