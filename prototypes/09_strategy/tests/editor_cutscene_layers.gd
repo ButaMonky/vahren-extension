@@ -21,7 +21,7 @@ func run() -> void:
 	# 段を持たない帯は、1本ずつ別の段に置く（今までの重なり順のまま）。
 	board.edit_shot({"duration": 10.0, "tracks": [
 		{"id": "bg", "kind": "background", "start": 0.0, "end": 10.0, "source": "", "properties": {}, "keys": {}},
-		{"id": "cap", "kind": "caption", "start": 0.0, "end": 3.0, "source": "", "properties": {}, "keys": {}}]})
+		{"id": "cap", "kind": "text", "start": 0.0, "end": 3.0, "source": "", "properties": {}, "keys": {}}]})
 	await process_frame
 	check(not board.shot.tracks[0].has("layer") and board._timeline != null, "開いただけでは古い演出を書き換えない")
 	check(Cuts.validate(board.shot).is_empty(), "振ったあとも検査を通る：%s" % Cuts.validate(board.shot))
@@ -32,7 +32,7 @@ func run() -> void:
 
 	# 右クリックの「物の追加」と同じ流れ：段2の 5〜8秒に字幕をもう1つ。
 	board._pending_place = {"layer": 2, "start": 5.0, "end": 8.0}
-	board.add_track("caption")
+	board.add_track("text")
 	await process_frame
 	check(ids(board).size() == 3 and board.shot.tracks[2].layer == 2 and is_equal_approx(board.shot.tracks[2].start, 5.0),
 		"同じ段に時間をずらして2つ目を置ける：%s" % str(ids(board)))
@@ -70,8 +70,8 @@ func run() -> void:
 
 	# 段の約束を破るデータは検査で止める。
 	var bad := {"duration": 4.0, "tracks": [
-		{"id": "a", "kind": "caption", "start": 0.0, "end": 3.0, "layer": 1},
-		{"id": "b", "kind": "caption", "start": 2.0, "end": 4.0, "layer": 1}]}
+		{"id": "a", "kind": "text", "start": 0.0, "end": 3.0, "layer": 1},
+		{"id": "b", "kind": "text", "start": 2.0, "end": 4.0, "layer": 1}]}
 	check(Cuts.validate(bad).contains("重なって"), "同じ段で時間が重なると止める：%s" % Cuts.validate(bad))
 	bad.tracks[1].start = 3.0
 	bad.tracks[0].layer = 2

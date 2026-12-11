@@ -20,7 +20,7 @@ func _run() -> void:
 	if not shot.is_empty():
 		if DisplayServer.get_name() != "headless":
 			await _check_render_sizes(shot)
-		shot.tracks.append({"id": "old_bottom", "kind": "caption", "start": 0.0, "end": 4.0,
+		shot.tracks.append({"id": "old_bottom", "kind": "text", "start": 0.0, "end": 4.0,
 			"properties": {"text": "旧字幕はこの位置です"}})
 		if DisplayServer.get_name() != "headless":
 			await _check_story_footer(shot)
@@ -37,16 +37,16 @@ func _print_result() -> void:
 
 func _check_caption_samples() -> void:
 	var legacy := {"duration": 2.0, "tracks": [
-		{"id": "old", "kind": "caption", "start": 0.0, "end": 2.0,
+		{"id": "old", "kind": "text", "start": 0.0, "end": 2.0,
 			"properties": {"text": "旧字幕\n手動改行", "x": 930, "y": 910},
 			"keys": {"text": [[0.5, "既存のキー", "step"]]}}]}
-	var old: Dictionary = Cuts.sample(legacy, 0.7).captions[0]
+	var old: Dictionary = Cuts.sample(legacy, 0.7).texts[0]
 	_check(Cuts.validate(legacy).is_empty() and old.pose.text == "既存のキー" and old.pose.x == 930
 		and old.pose.y == 910, "古い字幕のIDと本文キーを開ける")
 	_check(old.get("visible_characters", -2) == -1 and old.pose.get("line_width", -1) == 0
 		and old.pose.get("outline_size", -1) == 7, "旧字幕は全文で行幅省略・縁取り7")
 	var quick := {"duration": 3.0, "tracks": [
-		{"id": "story", "kind": "caption", "start": 0.25, "end": 3.0,
+		{"id": "story", "kind": "text", "start": 0.25, "end": 3.0,
 			"properties": {"text": LONG, "reveal_speed": 8.0, "outline_color": "#e13cfe"},
 			"keys": {"reveal_speed": [[0.5, 16.0, "step"]], "text": [[1.5, REPLY, "step"]]}}]}
 	if not _check(Cuts.validate(quick).is_empty(), "話者・色・速度を保存できる字幕形式"):
@@ -109,7 +109,7 @@ func _make_captions() -> Dictionary:
 	_set_caption_key(panel, "text", REPLY)
 	_set_caption_key(panel, "speaker", SECOND)
 	_set_caption_key(panel, "reveal_speed", 32.0)
-	var key_list := panel.find_child("StoryCaptionKeyList", true, false) as OptionButton
+	var key_list := panel.find_child("StoryTextKeyList", true, false) as OptionButton
 	var edited_key_title := key_list.get_item_text(key_list.selected)
 	_check(edited_key_title.begins_with("2.00 秒　32") and edited_key_title.ends_with("文字/秒"),
 		"編集後の文字送り速度がキーの一覧にも表示される（%s）" % edited_key_title)
@@ -117,14 +117,14 @@ func _make_captions() -> Dictionary:
 		and _caption(shot, 2.35).pose.speaker == SECOND and _caption(shot, 2.35).pose.text == REPLY,
 		"二人の会話と切替時刻を画面から設定")
 	_seek(panel, 0.4)
-	var early: Dictionary = panel._canvas._pose.captions[0]
+	var early: Dictionary = panel._canvas._pose.texts[0]
 	_seek(panel, SAMPLE_TIME)
-	var later: Dictionary = panel._canvas._pose.captions[0]
+	var later: Dictionary = panel._canvas._pose.texts[0]
 	_check(later.visible_characters > early.visible_characters and int(later.pose.line_width) == 460,
 		"定規から時刻を進めると文字送りを下見できる")
 	_seek(panel, 3.4)
 	_seek(panel, SAMPLE_TIME)
-	var back: Dictionary = panel._canvas._pose.captions[0]
+	var back: Dictionary = panel._canvas._pose.texts[0]
 	_check(later == back, "逆シークの同じ時刻に同じ字幕が戻る")
 	var canvas: Canvas = panel._canvas
 	if DisplayServer.get_name() != "headless":
@@ -197,7 +197,7 @@ func _check_story_footer(shot: Dictionary) -> void:
 
 
 func _channel(panel: Workbench, prop: String) -> bool:
-	var picker := panel.find_child("StoryCaptionChannel", true, false) as OptionButton
+	var picker := panel.find_child("StoryTextChannel", true, false) as OptionButton
 	if picker == null:
 		return false
 	var channels := Cuts.channels_for(panel._current()).keys()
@@ -214,7 +214,7 @@ func _channel(panel: Workbench, prop: String) -> bool:
 func _set_caption(panel: Workbench, prop: String, value: Variant, key := false) -> void:
 	if not _channel(panel, prop):
 		return
-	var field := panel.find_child(("StoryCaptionKey_" if key else "StoryCaptionBase_") + prop, true, false)
+	var field := panel.find_child(("StoryTextKey_" if key else "StoryTextBase_") + prop, true, false)
 	if field is TextEdit:
 		field.text = value
 		field.text_changed.emit()
@@ -236,7 +236,7 @@ func _set_caption_key(panel: Workbench, prop: String, value: Variant) -> void:
 
 
 func _caption(shot: Dictionary, at: float) -> Dictionary:
-	return Cuts.sample(shot, at).captions[0]
+	return Cuts.sample(shot, at).texts[0]
 
 
 func _color_pixels(image: Image, canvas: Canvas, color: Color, stage := Rect2(680, 440, 500, 260)) -> int:
@@ -286,8 +286,8 @@ func _play_captions(path: String) -> void:
 		while story._clock < SAMPLE_TIME and story._shot_active and Time.get_ticks_msec() < deadline:
 			await process_frame
 		story.set_process(false)
-		_check(story._canvas._pose.captions[0].pose.speaker == FIRST, "通常戦略の再生経過で話者と字幕が出る")
-		var legacy: Array = story._canvas._pose.captions.filter(func(row: Dictionary) -> bool: return row.id == "old_bottom")
+		_check(story._canvas._pose.texts[0].pose.speaker == FIRST, "通常戦略の再生経過で話者と字幕が出る")
+		var legacy: Array = story._canvas._pose.texts.filter(func(row: Dictionary) -> bool: return row.id == "old_bottom")
 		_check(legacy.size() == 1 and float(legacy[0].pose.y) == 930.0,
 			"保存・移設した旧字幕は元の既定位置とIDを保つ")
 		if DisplayServer.get_name() != "headless":
@@ -329,7 +329,7 @@ func _play_battle_caption(path: String) -> void:
 				painter = child
 				break
 	if _check(painter != null, "通常戦闘から地図の字幕の演出を起動"):
-		_check(painter._pose.captions[0].pose.speaker == SECOND
-			and painter._pose.captions[0].pose.text == REPLY, "戦闘の再生経過で二人目の話者に切り替わる")
+		_check(painter._pose.texts[0].pose.speaker == SECOND
+			and painter._pose.texts[0].pose.text == REPLY, "戦闘の再生経過で二人目の話者に切り替わる")
 		if DisplayServer.get_name() != "headless":
 			_check(_color_pixels(await _screen(), painter, EDGE) > 50, "通常戦闘に指定した縁色を描く")

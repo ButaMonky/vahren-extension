@@ -10,7 +10,7 @@ func _initialize() -> void:
 
 func shot() -> Dictionary:
 	return {"duration": 10.0, "stops": [{"time": 4.25}], "tracks": [
-		{"id": "line", "kind": "caption", "start": 1.0, "end": 8.0, "properties": {"text": "長い字幕"},
+		{"id": "line", "kind": "text", "start": 1.0, "end": 8.0, "properties": {"text": "長い字幕"},
 			"keys": {"x": [[0.0, 100.0], [7.0, 800.0]]}},
 		{"id": "bg", "kind": "background", "start": 0.0, "end": 10.0, "source": "res://data/strategy/art/watergate-night.png"}]}
 

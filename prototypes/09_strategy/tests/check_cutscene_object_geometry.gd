@@ -27,7 +27,7 @@ func _run() -> void:
 	var sheet := {"id": "sheet", "kind": "frame_clip", "start": 0, "end": 3,
 			"properties": {"x": 1200, "y": 700, "scale": 1.0},
 			"frame_clip": {"images": [{"source": art}], "frames": 2, "fps": 1, "foot": [1, 7]}}
-	var caption := {"id": "words", "kind": "caption", "start": 0, "end": 3,
+	var caption := {"id": "words", "kind": "text", "start": 0, "end": 3,
 			"properties": {"text": "演出の灯", "speaker": "ミオ", "x": 150, "y": 280}}
 	var rig := {"id": "rig", "kind": "portrait", "start": 0, "end": 3,
 			"source": "res://library/共通/motions/workshop_spearman/motion.json"}

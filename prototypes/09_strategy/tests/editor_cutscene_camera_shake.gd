@@ -342,7 +342,7 @@ func _shot(green: String, pink: String) -> Dictionary:
 		{"id": "pink", "kind": "portrait", "start": 0.0, "end": 4.0, "source": pink,
 			"properties": {"x": PINK.x, "y": PINK.y, "scale": 1.0},
 			"mask": {"kind": "rectangle", "x": 780.0, "y": 406.0, "width": 620.0, "height": 310.0}},
-		{"id": "subtitle", "kind": "caption", "start": 0.0, "end": 4.0,
+		{"id": "subtitle", "kind": "text", "start": 0.0, "end": 4.0,
 			"properties": {"text": "石橋の向こうへ", "x": 960.0, "y": 813.0}},
 	]}
 

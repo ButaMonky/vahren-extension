@@ -8,7 +8,7 @@ var failed := 0
 
 
 func _initialize() -> void:
-	var child := {"duration": 4.0, "tracks": [{"id": "label", "kind": "caption", "start": 0.0,
+	var child := {"duration": 4.0, "tracks": [{"id": "label", "kind": "text", "start": 0.0,
 		"end": 4.0, "run_during_wait": true, "keys": {"x": [[0.0, 0.0], [4.0, 400.0]]}}]}
 	var track := {"id": "part", "kind": "composition", "start": 1.0, "end": 9.0,
 		"shot": child, "source_in": 1.0, "loop": true, "loop_end": 3.0}
@@ -26,7 +26,7 @@ func _initialize() -> void:
 	var canvas := Canvas.new()
 	var rendered := canvas._sample_frame(shot, 2.0, [], [], false, true, false, true, clock)
 	if check(rendered.children.size() == 1, "独立ループの帯を描画"):
-		check(is_equal_approx(rendered.children[0].frame.pose.captions[0].pose.x, 275.0),
+		check(is_equal_approx(rendered.children[0].frame.pose.texts[0].pose.x, 275.0),
 			"入れ子で待ち時間を重複して加えない")
 	child.tracks.append({"id": "tone", "kind": "audio", "start": 0.0, "end": 4.0, "source": "tone.wav"})
 	shot.tracks.append({"id": "root_tone", "kind": "audio", "start": 0.0, "end": 10.0, "source": "root.wav"})

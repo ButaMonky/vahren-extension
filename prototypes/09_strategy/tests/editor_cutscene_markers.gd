@@ -51,7 +51,7 @@ func _scenario(audio: String) -> Dictionary:
 	var data: Dictionary = Loader.load_json("res://data/strategy/city_workshop.json")
 	var shot := {"duration": 6.0, "tracks": [
 		{"id": "bell", "kind": "audio", "start": 0.0, "end": 6.0, "source": audio},
-		{"id": "caption", "kind": "caption", "start": 0.0, "end": 6.0,
+		{"id": "caption", "kind": "text", "start": 0.0, "end": 6.0,
 			"properties": {"text": "開幕"},
 			"keys": {"text": [[3.25, "灯りがともる"], [5.0, "港が暮れる"]]}},
 	]}
@@ -167,8 +167,8 @@ func _check_stacked_markers(work: Control, add: Button, list: OptionButton, name
 
 func _at_time(work: Control, at: float, caption: String) -> bool:
 	var pose: Dictionary = work._canvas._pose
-	return is_equal_approx(float(work.time), at) and pose.captions.size() == 1 \
-		and pose.captions[0].pose.text == caption and pose.audio.size() == 1 \
+	return is_equal_approx(float(work.time), at) and pose.texts.size() == 1 \
+		and pose.texts[0].pose.text == caption and pose.audio.size() == 1 \
 		and is_equal_approx(float(pose.audio[0].offset), at)
 
 
@@ -237,7 +237,7 @@ func _check_save_and_play(map: Control, folder: String) -> void:
 		player.set_process(false)
 		player._canvas.seek(LAST, true)
 		var pose: Dictionary = player._canvas._pose
-		_check(pose.captions.size() == 1 and pose.captions[0].pose.text == "港が暮れる"
+		_check(pose.texts.size() == 1 and pose.texts[0].pose.text == "港が暮れる"
 			and pose.audio.size() == 1 and is_equal_approx(float(pose.audio[0].offset), LAST),
 			"本番でも終盤の画と音が従来の時刻で再生される")
 	player.queue_free()

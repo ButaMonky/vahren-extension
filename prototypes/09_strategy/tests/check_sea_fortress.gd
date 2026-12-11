@@ -114,7 +114,7 @@ func _fixture() -> Dictionary:
 	var existing_shot: Dictionary = Loader.load_json("res://data/strategy/watergate_night.json")
 	var shot: Dictionary = existing_shot.nodes[0].shot.duplicate(true)
 	for track: Dictionary in shot.tracks:
-		if track.kind == "caption":
+		if track.kind == "text":
 			track.properties.text = "水面が揺れ、灯台城が姿を現す。"
 	fixture["events"] = [{"id": "raise_keep", "name": "灯台城の浮上", "start": "arrival", "nodes": [
 		{"id": "arrival", "kind": "shot", "shot": shot, "next": "raise"},

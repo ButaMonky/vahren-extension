@@ -29,7 +29,7 @@ func _run() -> void:
 		{"kind":"background", "id":"back", "start":0.0, "end":3.0},
 		{"kind":"audio", "id":"voice", "start":0.0, "end":3.0},
 		{"kind":"portrait", "id":"actor", "start":0.0, "end":3.0},
-		{"kind":"caption", "id":"words", "start":0.0, "end":3.0},
+		{"kind": "text", "id":"words", "start":0.0, "end":3.0},
 	]}
 	if _check(author.save(original) == OK and author.open(original) == OK, "省略された欄のある旧作品が仕様上有効"):
 		await _exercise(author, folder, original)
@@ -105,8 +105,8 @@ func _exercise(author: RefCounted, folder: String, original: String) -> void:
 		var saved: Dictionary = receiver.data.events[0].nodes[0].shot
 		var tracks: Array = saved.tracks
 		var sample := Cuts.sample(saved, 1.25)
-		_check(tracks[0].source == png and sample.captions[0].pose.text == "古い作品の字幕"
-			and is_equal_approx(float(sample.captions[0].pose.opacity), 0.5),
+		_check(tracks[0].source == png and sample.texts[0].pose.text == "古い作品の字幕"
+			and is_equal_approx(float(sample.texts[0].pose.opacity), 0.5),
 			"素材・設定・キーが保存され、開き直した下見にも反映される")
 		_check(tracks[1] == before.events[0].nodes[0].shot.tracks[1]
 			and tracks[2] == before.events[0].nodes[0].shot.tracks[2],

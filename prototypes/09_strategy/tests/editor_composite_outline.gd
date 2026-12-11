@@ -177,9 +177,9 @@ func _capture(path: String) -> void:
 			"properties": {"x": 570.0, "y": 810.0, "scale": 9.0}},
 		{"id": "right", "kind": "portrait", "start": 0.0, "end": 2.0, "source": ACTOR,
 			"properties": {"x": 1350.0, "y": 810.0, "scale": 9.0, "figure_outline_size": 12.0, "figure_outline_color": OUTLINE}},
-		{"id": "plain_label", "kind": "caption", "start": 0.0, "end": 2.0,
+		{"id": "plain_label", "kind": "text", "start": 0.0, "end": 2.0,
 			"properties": {"text": "縁取りなし", "x": 570.0, "y": 945.0}},
-		{"id": "outline_label", "kind": "caption", "start": 0.0, "end": 2.0,
+		{"id": "outline_label", "kind": "text", "start": 0.0, "end": 2.0,
 			"properties": {"text": "縁取り 12 px", "x": 1350.0, "y": 945.0}}
 	]})
 	canvas.seek(0.0)

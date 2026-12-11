@@ -28,7 +28,7 @@ func _scenario(path: String) -> Dictionary:
 		"source":path, "keys":{"volume":[[0.0, 0.3, "in"], [5.0, 0.8]]}}
 	var nested := {"id":"scene", "kind":"composition", "start":0.5, "end":6.0,
 		"shot_ref":{"event":"assets", "node":"window"}}
-	var caption := {"id":"stage", "kind":"caption", "start":0.0, "end":6.0,
+	var caption := {"id":"stage", "kind": "text", "start":0.0, "end":6.0,
 		"properties":{"text":"前の文字"},
 		"keys":{"text":[[2.75, "境目の文字"], [4.0, "後ろの文字"]]}}
 	data.events = [
@@ -108,7 +108,7 @@ func _reference(id: String, event: String) -> Dictionary:
 func _caption_shot(count: int) -> Dictionary:
 	var tracks: Array = []
 	for i in count:
-		tracks.append({"id":"line_%d" % i, "kind":"caption", "start":0.0, "end":4.0})
+		tracks.append({"id":"line_%d" % i, "kind": "text", "start":0.0, "end":4.0})
 	return {"duration":4.0, "tracks":tracks}
 
 func _split_bands(work: Control) -> bool:
@@ -235,7 +235,7 @@ func _nested_text(canvas: Control) -> String:
 	var clips: Array = canvas._pose.compositions
 	if clips.size() != 1:
 		return ""
-	var lines: Array = Cuts.sample(clips[0].shot, clips[0].time).captions
+	var lines: Array = Cuts.sample(clips[0].shot, clips[0].time).texts
 	return "" if lines.size() != 1 else lines[0].pose.text
 
 

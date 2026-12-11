@@ -20,7 +20,7 @@ func _run() -> void:
 	var band := {"kind": "gpu_particle", "id": "sparks", "start": 1.0, "end": 3.0,
 		"gpu": {"behavior": "explode", "count": 12}}
 	var scene := {"duration": 4.0, "layer_order": "free", "tracks": [band,
-		{"kind": "caption", "id": "words", "start": 0.0, "end": 4.0}]}
+		{"kind": "text", "id": "words", "start": 0.0, "end": 4.0}]}
 	var problem := Cuts.validate(scene)
 	_check(problem.is_empty(), "GPUの帯を保存できる: " + problem)
 	if problem.is_empty():

@@ -13,7 +13,7 @@ func run() -> void:
 	var board := Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	board.edit_shot({"duration": 45.0, "tracks": [{"id": "a", "kind": "caption", "start": 0.0, "end": 45.0, "properties": {"text": "字幕"}}]})
+	board.edit_shot({"duration": 45.0, "tracks": [{"id": "a", "kind": "text", "start": 0.0, "end": 45.0, "properties": {"text": "字幕"}}]})
 	await process_frame
 	var field := board.find_child("StorySeekField", true, false) as LineEdit
 	check(field != null, "再生の操作欄に移動の入力欄がある")

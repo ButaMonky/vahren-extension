@@ -8,9 +8,9 @@ var failed := 0
 
 func _initialize() -> void:
 	var scene := {"duration": 2.0, "tracks": [
-		track("caption", "caption"), track("hero1", "portrait"), track("cam", "camera"),
+		track("caption", "text"), track("hero1", "portrait"), track("cam", "camera"),
 		track("scene", "composition"), track("hero2", "portrait"), track("sky", "background")]}
-	scene.tracks[3].shot = {"duration": 2.0, "tracks": [track("child_txt", "caption"), track("child_bg", "background")]}
+	scene.tracks[3].shot = {"duration": 2.0, "tracks": [track("child_txt", "text"), track("child_bg", "background")]}
 	var upgraded: Dictionary = Cuts.upgrade_layer_order(scene)
 	check(upgraded.get("layer_order") == "free" and not scene.has("layer_order"), "元を変えず旧作品を移行")
 	check(ids(upgraded.tracks) == ["sky", "hero1", "cam", "hero2", "scene", "caption"], "奥から手前へ種類の順位で安定に変換")
@@ -30,7 +30,7 @@ func _initialize() -> void:
 	free.tracks[0].name = 42
 	check(not Cuts.validate(free).is_empty(), "名前は文字だけ")
 	free.tracks[0].name = "説明の字幕"
-	check(Cuts.validate(free).is_empty() and not Cuts.sample(free, 1.0).captions.is_empty(), "鍵は遊ぶ画面の表示を変えない")
+	check(Cuts.validate(free).is_empty() and not Cuts.sample(free, 1.0).texts.is_empty(), "鍵は遊ぶ画面の表示を変えない")
 	print("自由な重ね順の計算　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed != 0))
 

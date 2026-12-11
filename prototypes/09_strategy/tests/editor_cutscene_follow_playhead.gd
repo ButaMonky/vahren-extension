@@ -25,7 +25,7 @@ func run() -> void:
 	var board := Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	board.edit_shot({"duration": 20.0, "tracks": [{"id": "c", "kind": "caption", "start": 0.0, "end": 20.0, "properties": {"text": "字幕"}}]})
+	board.edit_shot({"duration": 20.0, "tracks": [{"id": "c", "kind": "text", "start": 0.0, "end": 20.0, "properties": {"text": "字幕"}}]})
 	await process_frame
 	var timeline: Control = board._timeline
 	var follow := board.find_child("StoryFollowPlayhead", true, false) as CheckBox

@@ -15,7 +15,7 @@ func run() -> void:
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var tracks: Array = []
 	for i in 26:
-		tracks.append({"id": "c%02d" % i, "kind": "caption", "start": 0.0, "end": 5.0, "properties": {"text": "字幕%d" % i}})
+		tracks.append({"id": "c%02d" % i, "kind": "text", "start": 0.0, "end": 5.0, "properties": {"text": "字幕%d" % i}})
 	tracks[25].properties.text = "字幕3"  # 同じ文字の帯もIDで見分ける
 	board.edit_shot({"duration": 5.0, "tracks": tracks})
 	await process_frame

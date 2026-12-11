@@ -77,7 +77,7 @@ func _layer_fixture(sky: String, sign: String) -> Dictionary:
 			{"type": "cutscene", "at": 1.0, "shot_name": CAPTION, "shot": {"duration": 2.0, "tracks": [
 				{"id": "sign_art", "kind": "background", "source": sign, "start": 0.0, "end": 2.0,
 					"properties": {"x": 850.0, "y": 400.0, "scale": 0.25}},
-				{"id": "sign_caption", "kind": "caption", "start": 0.0, "end": 2.0,
+				{"id": "sign_caption", "kind": "text", "start": 0.0, "end": 2.0,
 					"properties": {"x": 1000.0, "y": 550.0, "text": CAPTION}},
 			]}},
 		]}
@@ -127,8 +127,8 @@ func _check_editor(tool) -> bool:
 	check("二つの場面は独立した時刻で発光・煙・字幕を描く",
 		is_equal_approx(glow.seconds, 1.0) and is_equal_approx(caption.seconds, 0.5)
 		and glow._pose.glow_regions.size() == 1 and glow._pose.particles.size() == 1
-		and caption._pose.captions.size() == 1
-		and caption._pose.captions[0].pose.text == CAPTION)
+		and caption._pose.texts.size() == 1
+		and caption._pose.texts[0].pose.text == CAPTION)
 	check("真上と斜めを並べた地図の範囲に演出を収める",
 		glow.get_global_rect().is_equal_approx(space) and caption.get_global_rect().is_equal_approx(space))
 	var overlap := await _screen()

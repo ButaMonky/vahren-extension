@@ -40,7 +40,7 @@ func _author(source: String) -> bool:
 	shot.tracks.append(_particle("spark", FOCUS, 144.0, spark))
 	shot.tracks.append(_particle("ash", FRONT, 16.0, ash))
 	shot.tracks.append(_track("wash", "effect", 2.0, "", {"color": "#" + COLOR_WASH.to_html()}))
-	shot.tracks.append(_track("caption", "caption", 2.0, "",
+	shot.tracks.append(_track("caption", "text", 2.0, "",
 		{"text": "風に流れる煙と火花", "x": CAPTION_POS.x, "y": CAPTION_POS.y}))
 	var editor := Editor.new()
 	editor.initial_data = doc.data

@@ -74,11 +74,11 @@ func _run() -> void:
 	_check(shot == before and panel.get_edit_history().position == history and not panel._key_status.text.is_empty(),
 		"重複する貼り付けは全体を取り消し、履歴に追加しない")
 	panel.seek(1.35)
-	_check(panel._canvas._pose.captions[0].pose.text == "鐘の後", "字幕の切り替わり前を再生で確認")
+	_check(panel._canvas._pose.texts[0].pose.text == "鐘の後", "字幕の切り替わり前を再生で確認")
 	panel.seek(1.45)
-	_check(panel._canvas._pose.captions[0].pose.text == "鐘の前", "貼り付け後の字幕への切り替わりを確認")
+	_check(panel._canvas._pose.texts[0].pose.text == "鐘の前", "貼り付け後の字幕への切り替わりを確認")
 	panel.seek(1.35)
-	_check(panel._canvas._pose.captions[0].pose.text == "鐘の後", "逆再生位置でも字幕が戻る")
+	_check(panel._canvas._pose.texts[0].pose.text == "鐘の後", "逆再生位置でも字幕が戻る")
 	var file := "user://story-key-tools-%d.json" % Time.get_ticks_usec()
 	var doc := MapEditor.Document.new()
 	_check(workshop.doc.save(file) == OK and doc.open(file) == OK

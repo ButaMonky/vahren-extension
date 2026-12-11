@@ -15,8 +15,8 @@ func run() -> void:
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for duration in [20.0, 180.0]:
 		board.edit_shot({"duration": duration, "tracks": [
-			{"id": "a", "kind": "caption", "start": 0.0, "end": duration, "properties": {"text": "冒頭"}},
-			{"id": "b", "kind": "caption", "start": duration - 2.0, "end": duration, "properties": {"text": "末尾"}}]})
+			{"id": "a", "kind": "text", "start": 0.0, "end": duration, "properties": {"text": "冒頭"}},
+			{"id": "b", "kind": "text", "start": duration - 2.0, "end": duration, "properties": {"text": "末尾"}}]})
 		await process_frame
 		var timeline: Control = board._timeline
 		board.select_track(1)

@@ -45,7 +45,7 @@ func _exercise(work, folder: String) -> void:
 		_audio("mono", "素材の後ろに空き", mono, 2.0, 7.0),
 		_audio("stereo", "途中で切る音", stereo, 0.5, 3.0),
 		_audio("mp3", "圧縮音声", mp3, 8.0, 10.0),
-		{"id": "title", "kind": "caption", "title": "場面の字幕", "start": 0.0, "end": 11.0,
+		{"id": "title", "kind": "text", "title": "場面の字幕", "start": 0.0, "end": 11.0,
 			"properties": {"text": "港の鐘
 音の長さと無音をタイムラインで確認", "x": 960.0, "y": 540.0}, "keys": {}},
 	]

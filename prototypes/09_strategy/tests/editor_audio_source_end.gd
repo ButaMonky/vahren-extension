@@ -25,7 +25,7 @@ func _run() -> void:
 	narration.source_in = 0.75
 	narration.properties = {"volume": 0.5}
 	var shot := {"duration": 8.0, "tracks": [narration,
-		{"id": "caption", "kind": "caption", "start": 4.8, "end": 5.8, "properties": {"text": CAPTION}},
+		{"id": "caption", "kind": "text", "start": 4.8, "end": 5.8, "properties": {"text": CAPTION}},
 		_audio("short", "帯を先に切った声", wav, 0.0, 0.5),
 		_audio("missing", "見つからない声", source.path_join("missing.wav"), 0.0, 1.0),
 		_audio("mp3", "圧縮音声", mp3, 6.0, 7.5)]}
@@ -65,7 +65,7 @@ func _exercise_source(work, folder: String, source: String) -> bool:
 	jump.pressed.emit()
 	_check(is_equal_approx(work.time, END) and work._current().id == "voice" and not work._playing,
 		"移動ボタンは同じ帯を選んだまま、進行を止めて音源が尽きる時刻へ移る")
-	var shown: Array = work._canvas._pose.captions
+	var shown: Array = work._canvas._pose.texts
 	_check(shown.size() == 1 and shown.front().pose.text == CAPTION and work._canvas._playing.is_empty(),
 		"音源の終わりで字幕は残り、台詞の音は止まっている")
 	_check(work._timeline.pixel(END) < work._timeline.size.x and work._timeline._zoom == 4.0,
@@ -135,7 +135,7 @@ func _read_moved(work, folder: String, original_wav: String) -> void:
 			"移設先の声の帯を選ぶ"):
 		return
 	jump.pressed.emit()
-	_check(is_equal_approx(work.time, END) and work._canvas._pose.captions.size() == 1,
+	_check(is_equal_approx(work.time, END) and work._canvas._pose.texts.size() == 1,
 		"作品を移した後も音が終わる同じ位置で字幕を確認できる")
 	work.seek(4.9)
 	work._toggle()

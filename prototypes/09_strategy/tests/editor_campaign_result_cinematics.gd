@@ -130,7 +130,7 @@ func _add_result_film(events: Control, outcome: String, entry: String) -> bool:
 	var picker := _last_file(work)
 	picker.file_selected.emit(_picture_path(outcome))
 	await process_frame
-	_pick_id(work._kinds, "caption")
+	_pick_id(work._kinds, "text")
 	_press(work, "トラックを足す")
 	_pick_text(_field(work._fields, "項目"), "縦位置")
 	var caption_y := _field(work._fields, "基本の値") as SpinBox
@@ -373,13 +373,13 @@ func _film_pixels(story: Control, outcome: String, later: bool) -> bool:
 	var canvas: Control = story._canvas
 	var pose: Dictionary = canvas._pose
 	var caption: String = film.after if later else film.before
-	if not _check(story._shot_active and absf(story._clock - target) < 0.20 and pose.captions.size() == 1
-			and pose.captions[0].pose.text == caption, "実際の時計で「%s」の字幕へ切り替わる" % caption):
+	if not _check(story._shot_active and absf(story._clock - target) < 0.20 and pose.texts.size() == 1
+			and pose.texts[0].pose.text == caption, "実際の時計で「%s」の字幕へ切り替わる" % caption):
 		return false
 	var image := root.get_texture().get_image()
 	var stage: Transform2D = canvas.get_global_transform_with_canvas() * canvas._stage_view()
 	var actual := image.get_pixelv(Vector2i(stage * Vector2(420, 220)))
-	var position: Vector2 = stage * Vector2(float(pose.captions[0].pose.x), float(pose.captions[0].pose.y))
+	var position: Vector2 = stage * Vector2(float(pose.texts[0].pose.x), float(pose.texts[0].pose.y))
 	var glyphs := 0
 	for y in range(int(position.y) - 45, int(position.y) + 3):
 		for x in range(int(position.x) - 240, int(position.x) + 240):
