@@ -138,9 +138,7 @@ const EXAMPLES := [
 	["hit", "hit_attacker()", "当てたユニットの番号を返します。hit_target() は当たった相手の番号です。下の経験値の関数に渡して使います。",
 		"exp_add(hit_attacker(), 5)"],
 	["hit", "exp_get(unit)", "今のレベルの中の経験値を返します。exp_total（総量）、exp_need（今のレベルの必要量）、exp_next（次まで残り）、exp_earned（この戦闘で得た量）、level_get・level_start（出撃時）・level_max も同じ形です。成長の無い作品や建物は nil、召喚物は呼んだ本人の値です。",
-		"if exp_next(hit_attacker()) <= 10 then
-    exp_add(hit_attacker(), 10)
-end"],
+		"if exp_next(hit_attacker()) <= 10 then\n    exp_add(hit_attacker(), 10)\nend"],
 	["hit", "exp_earned_by(unit, kind)", "この戦闘で得た経験値の内訳です。kind は hit・kill・taken・heal・win・summon・script。",
 		'return exp_earned_by(hit_attacker(), "kill")'],
 	["hit", "exp_add(unit, amount)", "経験値を増やします（負の数で減らす）。0 未満にはならず、レベルは下がりません。Lua が終わったあと書いた順に適用されます。1回の命中で経験値の要求は16個まで。",
@@ -150,9 +148,7 @@ end"],
 	["hit", "exp_scale(unit, rate)", "今のレベルの中の経験値を rate 倍にします（1 未満で減る）。",
 		"exp_scale(hit_target(), 0.5)"],
 	["hit", "exp_rate_set(unit, name, rate, seconds)", "名前つきの経験値の倍率を付けます。秒 0 は戦闘の終わりまで、同じ名前は上書き。複数あるときは掛け合わせます。exp_rate_clear(unit, name) で外し、exp_rate_get(unit) で今の倍率を読みます。",
-		'if same_side(hit_attacker(), hit_target()) then
-    exp_rate_set(hit_target(), "士気", 1.5, 30)
-end'],
+		'exp_rate_set(hit_attacker(), "連撃", 1.5, 30)'],
 	["hit", "same_side(unit1, unit2)", "同じ陣営なら true。is_alive(unit) は生きていれば true、summon_root(unit) は召喚物を呼んだ一番上のユニットの番号です。",
 		"return is_alive(summon_root(hit_attacker()))"],
 	["terrain", "battle_weather()", "戦闘開始時の天気IDを文字列で返します。add_terrain_effect(効果ID, 重数) で登録済みの地形効果を指定します。",
