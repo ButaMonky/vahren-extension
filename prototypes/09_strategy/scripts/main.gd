@@ -178,6 +178,8 @@ func _ready() -> void:
 
 func _restart(p_seed: int) -> void:
 	seed_value = p_seed
+	# やり直したら前の「勝利／敗北」の表示を消す（残ると、戦闘中に敗北と出続ける）
+	end_label.visible = false
 	var battle_input: Dictionary = Bridge.battle_request.get("stage", data.stage)
 	sim = ActiveBattle.make_sim(data, seed_value, battle_input)
 	if is_instance_valid(_save_status):
