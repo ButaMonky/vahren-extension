@@ -168,7 +168,7 @@ func _verify_tracks(shot: Dictionary, pictures: Array, voices: Array) -> bool:
 		return false
 	for i in TEXT.size():
 		var properties: Dictionary = captions[i].get("properties", {})
-		if properties.get("speaker") != NAMES[i] or properties.get("text") != TEXT[i] \
+		if captions[i].get("speaker") != NAMES[i] or properties.get("text") != TEXT[i] \
 				or _source(portraits[i].source) != _source(pictures[i]) or _source(audio[i].source) != _source(voices[i]) \
 				or float(captions[i].start) >= waits[i] or waits[i] > float(captions[i].end):
 			return false
