@@ -379,6 +379,7 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 				continue
 			if node.get("kind") == "choice":
 				_inspect_choosable(out, id, label, node_id, node)
+				_inspect_same_text_choices(out, id, label, node_id, node)
 			if node.get("kind") == "end" and (not _chapter_exists(node.get("next_event", ""), events)
 					or node.get("next_event") == id):
 				_add(out, "event", id, scene + "の次章が見つからないか、同じイベントを指しています。", node_id)
@@ -420,6 +421,53 @@ static func _inspect_choosable(out: Array[Dictionary], event: String, label: Str
 	var cause := "選択肢が1つもありません" if options.is_empty() else "選択肢の文字がすべて空です"
 	_add(out, "event", event, "%s　選択肢の場面%sに選べる選択肢がありません（%s）。このままでは物語がこの場面で止まります。" % [label, scene, cause]
 		+ "選択肢に文字を入れるか、選択肢を追加するか、場面の種類を変えてください。", node_id)
+
+
+# #1224：同じ場面で、プレイヤーに見える文が同じ（前後の空白を除く）なのに行き先が違う選択肢を「注意」で知らせる。
+# 意図した仕掛けもあり得るので警告どまり。空欄は別の指摘に任せ、行き先が同じもの（Lua の値だけ違う重複も）は対象外。
+static func _inspect_same_text_choices(out: Array[Dictionary], event: String, label: String, node_id: String, node: Dictionary) -> void:
+	var options: Variant = node.get("options")
+	if not options is Array:
+		return
+	var groups := {}
+	var order: Array[String] = []
+	for i in options.size():
+		var option: Variant = options[i]
+		if not option is Dictionary or not option.get("label") is String or Flow.is_blank_label(option.label):
+			continue
+		var text: String = _strip_spaces(option.label)
+		if not groups.has(text):
+			groups[text] = []
+			order.append(text)
+		groups[text].append([i + 1, str(option.get("next", "")), str(option.get("value", ""))])
+	var title := str(node.get("title", ""))
+	var scene := "「%s」（ID：%s）" % [title, node_id] if not title.is_empty() and title != node_id else "「%s」" % node_id
+	for text: String in order:
+		var rows: Array = groups[text]
+		var differs := false
+		for row: Array in rows:
+			if row[1] != rows[0][1]:
+				differs = true
+		if rows.size() < 2 or not differs:
+			continue
+		var lines: Array[String] = []
+		var numbers: Array[String] = []
+		for row: Array in rows:
+			numbers.append("%d 行目" % row[0])
+			var detail := "行き先「%s」" % row[1]
+			if not String(row[2]).is_empty():
+				detail += "・値「%s」" % row[2]
+			lines.append("%d 行目は%s" % [row[0], detail])
+		_add(out, "event", event, "%s　選択肢の場面%sの%sは、どれも同じ文「%s」ですが、行き先が違います（%s）。プレイヤーには見分けられません。意図した仕掛けでなければ、文を変えて見分けられるようにしてください。" % [
+			label, scene, "と ".join(numbers), text, "、".join(lines)], node_id, "warning")
+
+
+# 前後の半角・全角の空白を、なくなるまで取り除く。
+static func _strip_spaces(text: String) -> String:
+	var result := text.strip_edges()
+	while result.begins_with("　") or result.ends_with("　"):
+		result = result.trim_prefix("　").trim_suffix("　").strip_edges()
+	return result
 
 
 # 戦闘の各欄を分けて案内し、一覧からその選択欄を開けるようにする。
