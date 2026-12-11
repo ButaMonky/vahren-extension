@@ -173,7 +173,7 @@ func _thin_lights() -> void:
 	var dark := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
 	dark.fill(DARK)
 	background = _source("background", "暗い場面", "dark.png", dark)
-	var caption := _track("字幕", "caption", {"x": 685.0, "y": 470.0, "text": "灯りを見て"})
+	var caption := _track("字幕", "text", {"x": 685.0, "y": 470.0, "text": "灯りを見て"})
 	plain = await _image([background, caption])
 	after = await _image([background, caption, light])
 	_check(plain.get_data() == after.get_data(), "発光は後から描く字幕へは掛からない")
