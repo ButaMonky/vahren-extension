@@ -16,6 +16,7 @@ check_cutscene_gpu_parent_motion
 check_cutscene_gpu_text_authoring
 check_cutscene_markers
 check_cutscene_particle_cache
+check_delayed_battle_sound
 check_gimmick_cutscene_order
 check_ground_skill
 check_motion_bone_reparent
