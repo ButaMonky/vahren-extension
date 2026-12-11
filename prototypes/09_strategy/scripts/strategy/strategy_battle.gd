@@ -67,6 +67,13 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 				troops.append(row)
 			var squad := {"team": team, "leader": String(p["leader"]), "troops": troops}
 			SquadAuthoring.apply_person(squad, p, skills, equipment, catalog)
+			if core.growth_enabled():
+				# 戦闘中の経験値の材料：隊長の今の経験値、教育補正（兵の取得量にかける）、本人の撃破倍率。
+				squad["leader_exp"] = p.get("exp", 0)
+				if p.has("exp_teach"):
+					squad["exp_teach"] = p["exp_teach"]
+				if p.has("boss"):
+					squad["leader_boss"] = p["boss"]
 			squads.append(squad)
 			owners.append(id)
 	var sides := {}
@@ -78,6 +85,8 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 		"_owners": owners, "_attack_team": att_team, "_seed": int(a["seed"]),
 		"_growth_rules": core.growth_rules(),
 	}
+	if core.growth_enabled():
+		stage["_growth_on"] = true
 	if not core.player_person_id.is_empty() and not player_side.is_empty():
 		stage["_player_person"] = core.player_person_id
 	if not core.chapter_values.is_empty():
@@ -131,6 +140,8 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 	if not signals.is_empty():
 		res["battle_signals"] = signals
 	var timed_out: bool = sim.winner == BattleTime.TIMEOUT_WINNER
+	if sim.growth != null:
+		sim.finish_growth()
 	var pending: Array = []
 	if timed_out:
 		res["timeout"] = true
@@ -151,6 +162,7 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 			var withdrawal: PackedInt32Array = sim.squad_withdrawal(s)
 			if not withdrawal.is_empty():
 				res.survivors[owners[slot]] = {"leader": withdrawal[0] != 0, "troops": withdrawal[1], "withdrawn": true}
+				_collect_growth(sim, res, owners[slot], s, true, withdrawal[1])
 				continue
 		# 元の隊長は部隊の先頭に登録され、戦闘中に後任が立っても変わらない。
 		var leader: int = sim.squad_members[s][0]
@@ -159,6 +171,25 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 			if u != leader and sim.alive[u] == 1:
 				left += 1
 		res["survivors"][owners[slot]] = {"leader": sim.alive[leader] == 1, "troops": left}
+		_collect_growth(sim, res, owners[slot], s, false, left)
 	if not pending.is_empty():
 		res["undeployed_reserves"] = pending
 	return res
+
+
+# 成長が有効な戦闘だけ、人材の戦果（レベル・経験値・生き残った兵の troop_ranks・転職の印）を res.growth に入れる。
+#   兵は元の並び順のまま、倒れた兵を抜く。退却した部隊は倒れた記録の無い兵を生き残りとし、兵数を戦果にそろえる。
+static func _collect_growth(sim, res: Dictionary, person: String, squad: int, withdrawn: bool, troop_count: int) -> void:
+	if sim.growth == null:
+		return
+	var members: PackedInt32Array = sim.squad_members[squad]
+	var troop_units: Array = []
+	var survived: Array = []
+	for i in range(1, members.size()):
+		var u: int = members[i]
+		troop_units.append(u)
+		var dead: bool = sim.growth.has(u) and sim.growth.units[u].dead
+		survived.append((not dead) if withdrawn else sim.alive[u] == 1)
+	var row: Dictionary = sim.growth.person_result(members[0], troop_units, survived, troop_count)
+	if not row.is_empty():
+		res.get_or_add("growth", {})[person] = row

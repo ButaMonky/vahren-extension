@@ -170,6 +170,10 @@ func _ready() -> void:
 	move_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	move_line.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(move_line)
+	level_up_overlay.main_node = self
+	level_up_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	level_up_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(level_up_overlay)
 	layer.add_child(hud)
 	layer.add_child(minimap)
 	end_label.add_theme_font_override("font", font)
@@ -314,6 +318,47 @@ func _restore_battle_view(saved: Variant) -> void:
 			view.on_object_state(ob, "burning")
 
 
+# 戦闘中のレベルアップの表示：ユニットの頭の上に「Lv UP」を少しのあいだ浮かべる（転職できるなら印も）。
+class LevelUpOverlay extends Control:
+	const SHOW_SEC := 1.6
+	var popups: Array = []   # [ユニット番号, レベル, 転職できるか, 残り秒]
+	var main_node: Node
+	func add(unit: int, level: int, can_change: bool) -> void:
+		for row: Array in popups:
+			if row[0] == unit:
+				row[1] = level
+				row[2] = row[2] or can_change
+				row[3] = SHOW_SEC
+				return
+		popups.append([unit, level, can_change, SHOW_SEC])
+	func _process(d: float) -> void:
+		if popups.is_empty():
+			return
+		for row: Array in popups:
+			row[3] -= d
+		popups = popups.filter(func(row: Array) -> bool: return row[3] > 0.0)
+		queue_redraw()
+	func _draw() -> void:
+		if main_node == null or main_node.sim == null or main_node.view == null:
+			return
+		var font := get_theme_default_font()
+		var xf: Transform2D = main_node.get_viewport().get_canvas_transform()
+		for row: Array in popups:
+			var unit: int = row[0]
+			if unit >= main_node.sim.n or main_node.sim.alive[unit] == 0:
+				continue
+			var rise := (SHOW_SEC - float(row[3])) * 18.0
+			var at: Vector2 = xf * main_node.view.foot_of(unit) + Vector2(0, -44.0 - rise)
+			var alpha := clampf(float(row[3]) / 0.5, 0.0, 1.0)
+			var text := "Lv UP %d" % int(row[1])
+			if row[2]:
+				text += "  転職できる"
+			var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+			draw_string_outline(font, at - Vector2(w / 2.0, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 4, Color(0, 0, 0, alpha))
+			draw_string(font, at - Vector2(w / 2.0, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0, 0.9, 0.3, alpha))
+
+
+var level_up_overlay := LevelUpOverlay.new()
 var _tab_fade := false   # Tab を押している間、木などを薄くしている
 
 func _process(delta: float) -> void:
@@ -349,6 +394,8 @@ func _process(delta: float) -> void:
 				_flash_in = _flash_len
 			"switch_done":
 				_rebuild_after_switch()
+			"level_up":
+				level_up_overlay.add(int(ev["id"]), int(ev["level"]), bool(ev.get("can_change", false)))
 			"object_state", "scenery_state":
 				if ev.get("map", sim.map) != sim.map: continue
 				var ob: Dictionary = ev["ob"] if ev.has("ob") else sim.structures.list[int(ev["index"])]["ob"]
