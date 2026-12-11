@@ -141,9 +141,12 @@ func _run() -> void:
 	game._close_dialog()
 	game._process(0.0)
 	var after: Control = game._story_view
-	_check(after != null and after.flow.current().id == "return_home"
-		and core.bases.workshop_city.owner == "blue", "領地が移り勝利後の演出に進む")
-	if after != null:
+	# 見本の章は、橋が実際に崩れた勝利のときだけ復旧の会話を挟んでから帰還の演出へ進む（#1008）。
+	_check(after != null and after.flow.current().id == "bridge_collapse_return"
+		and core.bases.workshop_city.owner == "blue", "領地が移り、橋の崩落を受けた復旧の会話に進む")
+	if after != null and after.flow.current().id == "bridge_collapse_return":
+		after._advance()
+		_check(after.flow.current().id == "return_home", "復旧の会話のあと勝利後の演出に進む")
 		after._advance()
 		_check(after.flow.current().kind == "end", "物語の結末に進む")
 	root.get_node("Bridge").core = null
