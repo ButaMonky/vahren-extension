@@ -7,6 +7,8 @@ const DEFAULTS := {"x": 160.0, "y": 768.0, "width": 1600.0, "height": 240.0, "pa
 	"name_color": "#203048f0", "text_color": "#ffffffff", "radius": 12.0, "show_name": true,
 	"image": "", "slice": 24.0}
 const WAIT_TAG := "<w"
+const PAUSE_TAG := "<p>"
+const ESCAPED_TAG := "<<"
 # #1108：台詞1行だけ窓の見た目を変えられる項目（大きさ・位置・文字送りは帯で共通）。
 const LINE_STYLE_KEYS := ["color", "border_color", "name_color", "text_color", "image", "show_name"]
 
@@ -106,6 +108,99 @@ static func reveal(source: String, speed: float, elapsed := INF) -> Dictionary:
 			visible += words.length()
 		index = stop + 1 if valid else end
 	return {"text": "".join(parts), "duration": total, "visible": visible}
+
+
+# テキストの物の本文：<w秒> は間、<p> はクリック待ち、<< は「<」そのもの。
+# stops は <p> ごとの {index, time, chars}（time は物の始まりから、chars はそこまでの表示文字数）。
+static func reveal_text(source: String, speed: float, elapsed := INF) -> Dictionary:
+	var segments: Array[Dictionary] = []
+	var words := ""
+	var index := 0
+	while index < source.length():
+		if source.substr(index, 2) == ESCAPED_TAG:
+			words += "<"
+			index += 2
+		elif source.substr(index, 3) == PAUSE_TAG:
+			segments.append({"words": words, "delay": 0.0, "stop": true})
+			words = ""
+			index += 3
+		elif source.substr(index, 2) == WAIT_TAG:
+			var close := source.find(">", index + 2)
+			var delay := source.substr(index + 2, close - index - 2) if close >= 0 else ""
+			if close >= 0 and delay.is_valid_float() and is_finite(delay.to_float()) and delay.to_float() >= 0.0:
+				segments.append({"words": words, "delay": delay.to_float(), "stop": false})
+				words = ""
+				index = close + 1
+			else:
+				words += source[index]
+				index += 1
+		else:
+			words += source[index]
+			index += 1
+	segments.append({"words": words, "delay": 0.0, "stop": false})
+	var total := 0.0
+	var visible := 0
+	var chars := 0
+	var parts := PackedStringArray()
+	var stops: Array[Dictionary] = []
+	for segment: Dictionary in segments:
+		var piece: String = segment.words
+		parts.append(piece)
+		chars += piece.length()
+		if speed > 0.0:
+			visible += clampi(floori((elapsed - total) * speed + 0.000001), 0, piece.length()) if is_finite(elapsed) else piece.length()
+			total += piece.length() / speed
+		else:
+			visible += piece.length()
+		total += float(segment.delay)
+		if segment.stop:
+			stops.append({"index": stops.size(), "time": total, "chars": chars})
+	return {"text": "".join(parts), "duration": total, "visible": visible, "stops": stops}
+
+
+# 遊ぶ人の「文字の速さ」を掛け、遅くして終わりに間に合わないときは速める。
+static func text_rate(track: Dictionary, body: String, authored: float, scale: float) -> float:
+	var scaled := authored * scale
+	if scaled <= 0.0 or scale >= 1.0:
+		return scaled
+	var revealed := reveal_text(body, authored)
+	var count := String(revealed.text).length()
+	var pauses := float(revealed.duration) - count / authored
+	var available := float(track.end) - float(track.start) - pauses
+	if count == 0 or available <= 0.0:
+		return scaled
+	return maxf(scaled, count / (available - minf(0.05, available * 0.1)))
+
+
+# テキストの物の <p> ごとの待ち時刻。最後の <p> は物の終わりの直前までに収める（今の自動待ちと同じ規則）。
+static func text_stops(track: Dictionary, text_speed := 1.0) -> Array:
+	var props: Dictionary = track.get("properties", {})
+	var body: Variant = props.get("text", "")
+	if not body is String or not body.contains(PAUSE_TAG):
+		return []
+	var authored := float(props.get("reveal_speed", 0.0))
+	var rate := text_rate(track, body, authored, text_speed)
+	var onset := float(track.start)
+	var end := float(track.end)
+	var result: Array = []
+	for stop: Dictionary in reveal_text(body, rate).stops:
+		var time := onset + float(stop.time)
+		result.append({"index": stop.index, "chars": stop.chars,
+			"time": minf(time, end - minf(0.000001, (end - onset) * 0.5))})
+	return result
+
+
+# 文字の速さ 1.0 で <p> が物の終わり以降になる本文を知らせる。
+static func text_problem(track: Dictionary) -> String:
+	var props: Dictionary = track.get("properties", {})
+	var body: Variant = props.get("text", "")
+	if not body is String or not body.contains(PAUSE_TAG):
+		return ""
+	var rate := float(props.get("reveal_speed", 0.0))
+	for stop: Dictionary in reveal_text(body, rate).stops:
+		if float(track.start) + float(stop.time) >= float(track.end):
+			return "本文の %d 個目の <p> が物の終わりまでに出し終わりません。物を長くするか文字送りを速くしてください。" % (int(stop.index) + 1)
+	return ""
 
 
 # 同じ開始時刻を基準に、現在の台詞の表示・音・立ち絵を選ぶ。

@@ -6,6 +6,7 @@ const Message := preload("cutscene_message.gd")
 const KIND_LABEL := "label"
 const KIND_STOP := "stop"
 const DEFAULT_WAIT := 1.0
+const SAME_STOP := 1.0 / 120.0
 
 
 class State:
@@ -93,25 +94,43 @@ static func stop_markers(shot: Dictionary) -> Array:
 	return markers
 
 
-# 作者の目印と台詞の待ちを同じ再生位置にまとめる。台詞から作った印は保存しない。
+# 作者の目印と台詞の待ち（message の行・text の <p>）を同じ再生位置にまとめる。台詞から作った印は保存しない。
+# 差が 1/120 秒未満なら1回だけ止め、名前と下見の待ちは作者の目印を優先する。
 static func effective_stops(shot: Dictionary, text_speed := 1.0) -> Array:
 	var markers := stop_markers(shot)
 	for track: Dictionary in shot.get("tracks", []):
-		if track.kind != Message.KIND:
-			continue
-		var rows: Array = track.get("lines", [])
-		for index in rows.size():
-			if rows[index].get("wait", "click") == "click":
-				markers.append({"time": Message.stop_time(track, index, text_speed), "kind": KIND_STOP,
-					"message": track.id, "line": rows[index].id})
+		if track.kind == Message.KIND:
+			var rows: Array = track.get("lines", [])
+			for index in rows.size():
+				if rows[index].get("wait", "click") == "click":
+					markers.append({"time": Message.stop_time(track, index, text_speed), "kind": KIND_STOP,
+						"message": track.id, "line": rows[index].id})
+		elif track.kind == "text":
+			for stop: Dictionary in Message.text_stops(track, text_speed):
+				markers.append({"time": stop.time, "kind": KIND_STOP, "text": track.id, "index": stop.index})
 	markers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.time < b.time)
 	var unique: Array = []
 	for marker: Dictionary in markers:
-		if unique.is_empty() or float(unique.back().time) != float(marker.time):
+		if unique.is_empty() or absf(float(unique.back().time) - float(marker.time)) >= SAME_STOP:
 			unique.append(marker)
 		else:
-			unique[-1] = unique.back().merged(marker, true)
+			unique[-1] = _merge_stop(unique.back(), marker)
 	return unique
+
+
+static func _is_generated(marker: Dictionary) -> bool:
+	return marker.has("text") or marker.has("message")
+
+
+# 作者の目印があればそれを土台にし、台詞側の持ち主（text・index など）だけ足す。
+static func _merge_stop(first: Dictionary, second: Dictionary) -> Dictionary:
+	var base := second if _is_generated(first) and not _is_generated(second) else first
+	var other := first if base == second else second
+	var merged := base.duplicate()
+	for key: String in ["message", "line", "text", "index"]:
+		if other.has(key) and not merged.has(key):
+			merged[key] = other[key]
+	return merged
 
 
 static func stop_times(shot: Dictionary) -> PackedFloat64Array:

@@ -976,13 +976,16 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 	var body: String = pose.text
 	var authored := float(pose.reveal_speed)
 	var rate := _text_rate(track, body, authored, float(clock.get("text_speed", 1.0)))
-	if body.contains(Message.WAIT_TAG) or rate > 0.0:
-		var words := Message.reveal(body, rate, maxf(key_time, 0.0))
-		pose.text = words.text
-		var complete: bool = rate <= 0.0 or maxf(key_time, 0.0) + 0.000001 >= float(words.duration)
-		frame.visible_characters = -1 if complete else int(words.visible)
-	else:
-		frame.visible_characters = -1
+	var words := Message.reveal_text(body, rate, maxf(key_time, 0.0))
+	pose.text = words.text
+	var complete: bool = rate <= 0.0 or maxf(key_time, 0.0) + 0.000001 >= float(words.duration)
+	frame.visible_characters = -1 if complete else int(words.visible)
+	# 今 <p> で待っているときは、そこまでの文字だけを見せる。
+	var arrived: Variant = clock.get("message_wait", {})
+	if arrived is Dictionary and arrived.get("text") == track.id and arrived.get("index") is int \
+			and arrived.index >= 0 and arrived.index < words.stops.size():
+		var chars: int = words.stops[arrived.index].chars
+		frame.visible_characters = -1 if chars >= String(words.text).length() else chars
 	frame["speaker"] = track.get("speaker", "")
 	var voice: String = track.get("voice", "")
 	if not voice.is_empty():
@@ -997,16 +1000,7 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 
 # 遊ぶ人の「文字の速さ」を掛け、遅くして終わりに間に合わないときは速める。
 static func _text_rate(track: Dictionary, body: String, authored: float, scale: float) -> float:
-	var scaled := authored * scale
-	if scaled <= 0.0 or scale >= 1.0:
-		return scaled
-	var revealed := Message.reveal(body, authored)
-	var count := String(revealed.text).length()
-	var pauses := float(revealed.duration) - count / authored
-	var available := float(track.end) - float(track.start) - pauses
-	if count == 0 or available <= 0.0:
-		return scaled
-	return maxf(scaled, count / (available - minf(0.05, available * 0.1)))
+	return Message.text_rate(track, body, authored, scale)
 
 
 # テキスト・窓の物の設定（話し手・声・表情・キーの不可）を確かめる。
@@ -1022,6 +1016,9 @@ static func _text_object_problem(track: Dictionary, kind: String) -> String:
 		return ""
 	if not track.get("speaker", "") is String or not track.get("voice", "") is String:
 		return "話し手と声の指定を確認してください。"
+	var wait_problem := Message.text_problem(track)
+	if not wait_problem.is_empty():
+		return wait_problem
 	var faces: Variant = track.get("expressions", {})
 	if not faces is Dictionary:
 		return "表情の指定を確認してください。"
