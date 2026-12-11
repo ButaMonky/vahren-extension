@@ -18,7 +18,8 @@ const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 
 const ZOOMS := [1, 2, 3, 4]       # ドット絵がにじまないよう、整数倍だけ
-const SPEEDS := [1, 2, 4]
+# 速さの段階。保存は段階の番号なので、新しい段階は後ろに足す（前の番号の意味を変えない）。
+const SPEEDS := [1, 2, 4, 8, 16]
 const PLAYER_TEAM := 0
 
 
@@ -372,7 +373,9 @@ func _process(delta: float) -> void:
 		_acc += delta * SPEEDS[speed_i]
 		var step_t: float = sim.dt
 		var guard := 0
-		while _acc >= step_t and guard < 8:
+		# 1コマで進める刻みの上限。速いときほど多く進める（×16 で 60 コマ/秒なら 1コマ 8 刻み。余裕を見て2倍まで）。
+		var guard_max := maxi(8, int(SPEEDS[speed_i]) * 2)
+		while _acc >= step_t and guard < guard_max:
 			_acc -= step_t
 			var t0 := Time.get_ticks_usec()
 			sim.step()
@@ -384,7 +387,7 @@ func _process(delta: float) -> void:
 			if gimmick_view.runner != sim.gimmicks or (sim.winner == -1 and gimmick_view.begin_due_dialogue(sim.tick)):
 				in_dialogue = gimmick_view.dialogue_active()
 				break
-		if in_dialogue or guard >= 8:
+		if in_dialogue or guard >= guard_max:
 			_acc = 0.0   # 計算が追いつかないときは、遅れを捨てる（ゆっくり進む）
 	# 計算側からの知らせ（マップの切り替え）
 	for ev in sim.view_events:
@@ -544,7 +547,7 @@ func _update_hud() -> void:
 	hud.text = ("試作09 %s　｜　%s　｜　残り %d:%02d　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms・地形の描き直し %.1f ms（%d 回）\n" +
 		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s　｜　[F8] 命中ログ\n" +
 		"[左クリック/ドラッグ] 部隊を選ぶ　[右クリック] 移動・攻撃　[Ctrl+A] 全部選ぶ　[Esc] やめる　[C] 青の CPU 切替\n" +
-		back + "[Space] 一時停止　[1][2][3] 速さ　[ と ] で速さ上下　[Q][E] 前後の部隊　[Ctrl 押している間] 会話を飛ばす　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
+		back + "[Space] 一時停止　[1]〜[5] 速さ（×1〜×16）　[ と ] で速さ上下　[Q][E] 前後の部隊　[Ctrl 押している間] 会話を飛ばす　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
 		sim.map.name, state, floori(seconds / 60.0), seconds % 60, sim.tick * sim.dt, SPEEDS[speed_i], ZOOMS[zoom_i], _fps, _step_ms, view.sprite_ms, view.patch_ms, view.patch_count,
 		sim.alive_count(0), sim.alive_count(1), view.selected.size(), "入" if sim.auto_teams[PLAYER_TEAM] else "切"]
 	var locked := 0
@@ -616,6 +619,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_1: speed_i = 0
 			KEY_2: speed_i = 1
 			KEY_3: speed_i = 2
+			KEY_4: speed_i = 3
+			KEY_5: speed_i = 4
 			KEY_BRACKETLEFT:
 				if not event.ctrl_pressed:
 					speed_i = maxi(speed_i - 1, 0)
