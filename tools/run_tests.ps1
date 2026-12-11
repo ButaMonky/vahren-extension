@@ -79,7 +79,7 @@ function Invoke-Godot([string]$Name,[string]$Arguments) {
         $raw=$stdout.Result + "`n" + $stderr.Result
         [IO.File]::WriteAllText("$LogDir/$Name.txt",$raw)
         $lines = ($raw -replace '\x1b\[[0-9;]*[a-zA-Z]','') -split '\r?\n'
-        $bad = @($lines | Where-Object { $_ -match '(?i)(^\s*(?:(?:SCRIPT |USER )?ERROR|FATAL|(?:Parse|Compile) Error)|\bleaked\b|resources still in use|RID allocations? .*in use|(?:^|[\s：、])(?<!(?:^|[^\d])0\s)NG(?!\s*0\b)\b|失敗\s*[1-9]|[:：]\s*いいえ|できませんでした)' })
+        $bad = @($lines | Where-Object { $_ -match '(?i)(^\s*(?:(?:SCRIPT |USER )?ERROR|FATAL|(?:Parse|Compile) Error)|\bleaked\b|resources still in use|RID allocations? .*in use|(?:^|[\s：、])(?<!/\s0\s)NG(?!\s*0\b)\b|失敗\s*[1-9]|[:：]\s*いいえ|できませんでした)' })
         if ($p.ExitCode -ne 0 -or $bad.Count) {
             $excerpt = @(if ($bad.Count) { $bad | Select-Object -First 5 } else { $lines | Where-Object { $_ } | Select-Object -Last 5 })
             throw "$Name 失敗（終了 $($p.ExitCode)）`n$($excerpt -join [Environment]::NewLine)"
