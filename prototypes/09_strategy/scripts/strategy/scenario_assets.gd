@@ -227,23 +227,19 @@ static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, p
 	var raw := FileAccess.get_file_as_string(path)
 	var model: Variant = JSON.parse_string(raw)
 	if model is Dictionary:
-		for missing: Dictionary in GimmickSprites.issues(model, path):
+		for missing: Dictionary in _bundled_sheet_issues(model, path):
 			var issue := base_ref.duplicate()
 			issue.route = "repair_embedded"
 			issue.map_path = path
-			issue.slot = "%s/%s/%d" % [base_ref.slot, missing.event, missing.track + 1]
+			issue.map_slot = base_ref.slot
+			issue.slot = "%s/sheet/%s" % [base_ref.slot, JSON.stringify(missing.get("sheet_field", [missing.message]))]
 			issue.kind = "image"
-			issue.path = missing.path
+			issue.path = missing.get("path", path)
 			issue.label = "%s／%s" % [base_ref.label, missing.message]
-			_add_missing(out, issue, root)
-		for missing: Dictionary in ObjectLoops.read_map(model, path).issues:
-			var issue := base_ref.duplicate()
-			issue.route = "repair_embedded"
-			issue.map_path = path
-			issue.slot = "%s/object_loop/%s/%s" % [base_ref.slot, missing.id, missing.clip]
-			issue.kind = "map"
-			issue.path = path
-			issue.label = "%s／%s" % [base_ref.label, missing.message]
+			if missing.has("sheet_field"):
+				issue.path = BattleCutscene.adjacent_asset_path(path, missing.sheet_path, true)
+				issue.merge({"map_revision": raw.sha256_text(), "map_owner": Composition.UseIdentity.new(base_ref.owner),
+					"sheet_field": missing.sheet_field, "sheet_path": missing.sheet_path})
 			_add_missing(out, issue, root)
 	for ref: Dictionary in _embedded_fields(path, base_ref, model):
 		var source := _embedded_source(path, ref.path)
@@ -266,6 +262,13 @@ static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, p
 					missing.path = absolute
 					_add_missing(out, missing, root)
 				return image)
+
+
+# 同梱画像は各ローダーで再検査し、欠落した正確な欄を返す。
+static func _bundled_sheet_issues(map: Dictionary, path: String) -> Array[Dictionary]:
+	var rows := GimmickSprites.issues(map, path)
+	rows.append_array(ObjectLoops.read_map(map, path).issues)
+	return rows
 
 
 static func _embedded_source(map: String, asset: String) -> String:
@@ -421,7 +424,12 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 	problem = replacement_problem(issue.kind, stored)
 	if not problem.is_empty():
 		return false
-	var found := false
+	var sheet := {}
+	if issue.has("sheet_field"):
+		sheet = _prepare_bundled_sheet(parsed, path, issue, stored)
+		if sheet.is_empty():
+			return false
+	var found := not sheet.is_empty()
 	for ref: Dictionary in _embedded_fields(path, selected, parsed):
 		var relative: bool = ref.path.begins_with("./")
 		var source := _embedded_source(path, ref.path)
@@ -430,7 +438,7 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 			if source.is_empty():
 				problem = "戦闘の演出素材の場所が正しくありません：" + String(ref.path)
 				return false
-		if ref.slot == issue.slot and ref.kind == issue.kind and _asset_key(source) == _asset_key(issue.path) \
+		if sheet.is_empty() and ref.slot == issue.slot and ref.kind == issue.kind and _asset_key(source) == _asset_key(issue.path) \
 				and not _exists(source, ref.kind):
 			ref.owner[ref.key] = stored
 			found = true
@@ -439,7 +447,7 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 	if not found:
 		problem = "欠落状態が変わりました。作品の検査から選び直してください。"
 		return false
-	var destination := _stage_repaired_map(parsed, path, staged)
+	var destination := _stage_repaired_map(parsed, path, staged, sheet)
 	if destination.is_empty():
 		return false
 	for ref: Dictionary in maps:
@@ -448,8 +456,52 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 	return true
 
 
+# 壊れたPNGでも該当欄を再検査し、検証した画像のバイト列をそのまま書き出す。
+func _prepare_bundled_sheet(map: Dictionary, source: String, issue: Dictionary, replacement: String) -> Dictionary:
+	for row: Dictionary in _bundled_sheet_issues(map, source):
+		if row.get("sheet_field") != issue.sheet_field or row.get("sheet_path") != issue.sheet_path:
+			continue
+		var bytes := FileAccess.get_file_as_bytes(replacement)
+		var image := Image.new()
+		if bytes.is_empty() or image.load_png_from_buffer(bytes) != OK or image.is_empty():
+			problem = "差し替えるPNG画像を読めません。"
+			return {}
+		if image.get_width() % int(row.sheet_frames) != 0:
+			problem = "画像の横幅が、この欄のコマ数（%d）で割り切れません。" % row.sheet_frames
+			return {}
+		return {"field": row.sheet_field, "source": row.sheet_path, "bytes": bytes}
+	problem = "欠落状態が変わりました。作品の検査から選び直してください。"
+	return {}
+
+
+# 複製した地図では既存の同梱処理が正常な画像を先に移す。欠落の残った一欄だけを交換する。
+func _apply_bundled_sheet(map: Dictionary, sheet: Dictionary, images: Dictionary) -> bool:
+	var field: Array = sheet.field
+	var owner: Variant = map
+	for i in field.size() - 1:
+		var key: Variant = field[i]
+		if owner is Dictionary:
+			owner = owner.get(key)
+		elif owner is Array and key is int and key >= 0 and key < owner.size():
+			owner = owner[key]
+		else:
+			owner = null
+			break
+	var target: Variant = field.back()
+	if not owner is Dictionary or owner.get(target) != sheet.source:
+		problem = "コピーした戦場で画像の欄を確認できませんでした。"
+		return false
+	var hash := HashingContext.new()
+	hash.start(HashingContext.HASH_SHA256)
+	hash.update(sheet.bytes)
+	var leaf := "repaired-sheet-" + hash.finish().hex_encode() + ".png"
+	images[leaf] = sheet.bytes
+	owner[target] = "./" + leaf
+	return true
+
+
 # コピー先に必要なコマ画像も用意し、元の地図・画像・台帳は変更しない。
-func _stage_repaired_map(map: Dictionary, source: String, staged: Array[String]) -> String:
+func _stage_repaired_map(map: Dictionary, source: String, staged: Array[String], repair_sheet: Dictionary = {}) -> String:
 	var sprites := GimmickSprites.plan_map(map, source, false, true)
 	var loops := ObjectLoops.plan_map(map, source, {}, Library.ROOT, false, true)
 	problem = sprites.problem if not sprites.problem.is_empty() else loops.problem
@@ -457,6 +509,8 @@ func _stage_repaired_map(map: Dictionary, source: String, staged: Array[String])
 		return ""
 	var sheets: Dictionary = sprites.sheets
 	sheets.merge(loops.sheets)
+	if not repair_sheet.is_empty() and not _apply_bundled_sheet(map, repair_sheet, sheets):
+		return ""
 	var folder := ProjectSettings.globalize_path("user://scenario_asset_repairs").path_join(
 		Crypto.new().generate_random_bytes(16).hex_encode())
 	if DirAccess.make_dir_recursive_absolute(folder) != OK:
