@@ -119,8 +119,13 @@ foreach ($name in $Tests) {
             if ($terminal[$name] -notin $lines) { throw "$name 完了行がありません。" }
         } else {
             $summary = $lines | Where-Object { $_ -match '(?:成功|OK)\s*(\d+)(?:\s*件)?[、,]\s*(?:失敗|NG)\s*0\b' } | Select-Object -Last 1
-            if (!$summary -or $summary -notmatch '(?:成功|OK)\s*(\d+)' -or [int]$Matches[1] -lt 1) { throw "$name 成功数を確認できませんでした。" }
-            $count = $Matches[1]
+            if ($summary -and $summary -match '(?:成功|OK)\s*(\d+)') { $count = $Matches[1] }
+            else {
+                # 「11 OK / 0 NG」の形の結果行も受け付ける
+                $summary = $lines | Where-Object { $_ -match '(\d+)\s*OK\s*/\s*0\s*NG\b' } | Select-Object -Last 1
+                $count = if ($summary -and $summary -match '(\d+)\s*OK') { $Matches[1] } else { '' }
+            }
+            if (!$count -or [int]$count -lt 1) { throw "$name 成功数を確認できませんでした。" }
         }
         Write-Host "$name  成功 $count  失敗 0  $hash"
         $results += [pscustomobject]@{Test=$name; Success=$count; Failed=0; Hash=$hash}

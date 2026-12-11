@@ -8,7 +8,6 @@ check_authored_city_bridge
 check_authored_scenario_roundtrip
 check_battle_awakening_scene
 check_battle_keys
-check_battle_move_facing
 check_battle_person_trigger
 check_big_objects
 check_bundled_save_guard
