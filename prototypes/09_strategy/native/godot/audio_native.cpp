@@ -49,6 +49,10 @@ int AudioNative::play(const String &key, int b, const Dictionary &o) {
 	p.loop = bool(o.get("loop", false));
 	p.loop_begin = double(o.get("loop_begin", -1.0));
 	p.loop_end = double(o.get("loop_end", -1.0));
+	const Variant crossfade = o.get("loop_crossfade", 0.0);
+	if (crossfade.get_type() == Variant::FLOAT || crossfade.get_type() == Variant::INT) {
+		p.loop_crossfade = double(crossfade);
+	}
 	p.start_at = (uint64_t)int64_t(o.get("start_at", 0));
 	p.start_pos = double(o.get("start_pos", 0.0));
 	p.fade_in = double(o.get("fade_in", 0.0));

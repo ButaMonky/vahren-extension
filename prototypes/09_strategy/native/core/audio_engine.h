@@ -29,6 +29,7 @@ struct PlayOpts {
 	bool loop = false;
 	double loop_begin = -1.0;  // 秒。-1 なら曲の頭
 	double loop_end = -1.0;    // 秒。-1 なら曲の終わり
+	double loop_crossfade = 0.0; // 秒。0 なら従来のループ
 	uint64_t start_at = 0;     // 始める時刻（エンジンの時刻、サンプル数）。0 ならすぐ
 	double start_pos = 0.0;    // 曲のどこから（秒）
 	double fade_in = 0.0;
