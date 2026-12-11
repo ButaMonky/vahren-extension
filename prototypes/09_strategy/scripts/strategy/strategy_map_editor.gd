@@ -1503,13 +1503,28 @@ func _choose_portable_folder() -> void:
 	dialog.popup_centered_ratio(0.65)
 
 
+# 同じ名前のフォルダーがあるときは、上書きせず「名前 (2)」「名前 (3)」…の空いた名前を選ぶ。
+const EXPORT_NUMBER_LIMIT := 99
+
+
+static func _free_export_folder(parent: String, leaf: String) -> String:
+	for number in range(1, EXPORT_NUMBER_LIMIT + 1):
+		var candidate := parent.path_join(leaf if number == 1 else "%s (%d)" % [leaf, number])
+		if not DirAccess.dir_exists_absolute(candidate) and not FileAccess.file_exists(candidate):
+			return candidate
+	return ""
+
+
 # 外部素材をまとめ、別のPCで開くファイルの場所を案内する。
 func _export_portable_folder(parent: String) -> void:
 	var name := String(doc.data.name).strip_edges().validate_filename().left(72).rstrip(" .")
-	var folder := parent.path_join("作品-" + name)
+	var folder := _free_export_folder(parent, "作品-" + name)
+	if folder.is_empty():
+		_status.text = "同じ名前の作品フォルダーが%d個まであるため書き出せません。別の保存先を選んでください。" % EXPORT_NUMBER_LIMIT
+		return
 	if doc.export_portable(folder) == OK:
 		_finish_repair()
-		_status.text = "作品を書き出しました。「開く…」で、この作品フォルダーの「シナリオ.json」を選べます。　" + folder
+		_status.text = "作品を書き出しました。フォルダー名は「%s」です。「開く…」で、この作品フォルダーの「シナリオ.json」を選べます。　%s" % [folder.get_file(), folder]
 	else:
 		_status.text = doc.problem
 
