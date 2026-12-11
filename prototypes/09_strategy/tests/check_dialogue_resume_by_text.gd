@@ -1,5 +1,6 @@
 # #1283：会話の途中で保存したセーブを、行を足し引きした新しい版で読んでも、保存時の台詞へ戻ることを確かめる。
 # 文面が見つからなければ会話の頭から再開して知らせる。文面キーのない古いセーブは行番号で従来どおり戻る。
+# #1312：話者も残し、別の人が言う同じ文の行へは戻らない。話者キーのない古いセーブは文面だけで探す。
 extends SceneTree
 
 const Player := preload("res://scripts/strategy/scenario_event_view.gd")
@@ -24,6 +25,7 @@ func _run() -> void:
 	var saved := _latest.duplicate(true)
 	_check(saved.get("dialogue_index") == 1 and saved.get("dialogue_text") == LINE_2,
 		"保存状態に行番号と台詞の文面が入る")
+	_check(saved.get("dialogue_speaker") == "speaker:番兵", "保存状態に台詞の話者も入る")
 	player.free()
 
 	# (a) 新版で1行目だけ削除：文面で同じ台詞へ戻り、続きも飛ばさない。
@@ -69,6 +71,7 @@ func _run() -> void:
 	# (e) 文面キーのない古いセーブ：行番号で従来どおり戻る（新版で1行削除なら行番号1＝3行目）。
 	var legacy := saved.duplicate(true)
 	legacy.erase("dialogue_text")
+	legacy.erase("dialogue_speaker")
 	player = _open(old_doc, legacy)
 	_check(_shown(player) == LINE_2 and not _has_notice(player), "(e) 古いセーブを同じ版で読むと2行目へ戻る")
 	player.free()
@@ -86,14 +89,132 @@ func _run() -> void:
 		{"id": "end", "kind": "end", "text": "終わり"}]}
 	player = _open(single)
 	_check(_latest.get("dialogue_text") == LINE_2, "一行の旧形式の会話も文面を残す")
+	_check(_latest.get("dialogue_speaker") == "speaker:番兵", "一行の旧形式の会話も話者を残す")
 	player.free()
 	player = _open(_doc([LINE_1, LINE_2]), {"event": "resume_text", "node": "talk", "context": {},
 		"dialogue_index": 0, "dialogue_text": LINE_2})
 	_check(player._dialogue_index == 1, "一行の旧形式から複数行の版に変わっても同じ文面へ戻る")
 	player.free()
 
+	_check_same_text_other_speaker()
+	_check_speaker_by_person()
+	_check_legacy_without_speaker()
+	_check_empty_speaker()
+
 	print("台詞の文面で再開　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
+
+
+# #1312 の再現：隊長Aと隊長Bが同じ「了解。」を言う会話で、隊長Bの行で保存する。
+func _check_same_text_other_speaker() -> void:
+	var player := _open(_talk([_l("隊長A", "了解。"), _l("語り手", "地図を広げた。"), _l("隊長B", "了解。"),
+		_l("語り手", "東門へ向かった。")]))
+	player._advance_dialogue("talk", 0)
+	player._advance_dialogue("talk", 1)
+	_check(player._dialogue_index == 2 and _latest.get("dialogue_speaker") == "speaker:隊長B",
+		"(f) 保存状態に話者（隊長B）が入る")
+	var saved := _latest.duplicate(true)
+	player.free()
+
+	# 隊長Bの行だけ削除：隊長Aの「了解。」へ黙って戻らず、会話の頭から再開して知らせる。
+	var removed := _talk([_l("隊長A", "了解。"), _l("語り手", "地図を広げた。"), _l("語り手", "東門へ向かった。")])
+	var removed_before := removed.duplicate(true)
+	var saved_before := saved.duplicate(true)
+	player = _open(removed, saved)
+	_check(player._dialogue_index == 0 and _has_notice(player), "(f) 隊長Bを消した版では頭から再開して知らせる")
+	_check(saved == saved_before and removed == removed_before, "(f) ロードだけでセーブと新版の台本を書き換えない")
+	player.free()
+	# 頭が隊長Aでない版でも、隊長Aの行を選ばず頭から再開する。
+	player = _open(_talk([_l("語り手", "夜が明けた。"), _l("隊長A", "了解。"), _l("語り手", "地図を広げた。"),
+		_l("語り手", "東門へ向かった。")]), saved)
+	_check(_shown(player) == "夜が明けた。" and player._dialogue_index == 0 and _has_notice(player),
+		"(f) 隊長Aの同じ文があっても、そこへは戻らず頭から再開する")
+	player.free()
+
+	# 隊長Aが残る版で行を挿入：保存時の行番号に隊長Aの方が近くても、隊長Bの行へ戻る。
+	var inserted := _talk([_l("語り手", "夜が明けた。"), _l("隊長A", "了解。"), _l("語り手", "地図を広げた。"),
+		_l("語り手", "風が吹いた。"), _l("語り手", "鐘が鳴った。"), _l("隊長B", "了解。"), _l("語り手", "東門へ向かった。")])
+	player = _open(inserted, saved)
+	_check(player._dialogue_index == 5 and _shown(player) == "了解。" and not _has_notice(player),
+		"(f) 行を挿入した版でも隊長Bの「了解。」へ戻る（知らせなし）")
+	_check(_latest.get("dialogue_index") == 5 and _latest.get("dialogue_speaker") == "speaker:隊長B",
+		"(f) 再開後の状態も隊長Bの行を通知する")
+	player._advance_dialogue("talk", 5)
+	_check(_shown(player) == "東門へ向かった。", "(f) 次へで隊長Bの後の行へ進む")
+	player.free()
+
+
+# #1312：人材ID（person）のある行は人材IDで話者を見分ける。表示名が変わっても同じ人と分かる。
+func _check_speaker_by_person() -> void:
+	var player := _open(_talk([_p("captain_a", "了解。"), _l("語り手", "地図を広げた。"), _p("captain_b", "了解。")]))
+	player._advance_dialogue("talk", 0)
+	player._advance_dialogue("talk", 1)
+	_check(_latest.get("dialogue_speaker") == "person:captain_b", "(g) 人材IDのある行は人材IDを話者として残す")
+	var saved := _latest.duplicate(true)
+	player.free()
+	player = _open(_talk([_p("captain_a", "了解。"), _l("語り手", "地図を広げた。")]), saved)
+	_check(player._dialogue_index == 0 and _has_notice(player), "(g) 同じ話し手名でも人材IDが違う行には戻らない")
+	player.free()
+	var renamed := _talk([_l("語り手", "夜が明けた。"), _p("captain_a", "了解。"), _l("語り手", "地図を広げた。"),
+		_p("captain_b", "了解。")])
+	renamed.nodes[0].lines[3].speaker = "副長"
+	player = _open(renamed, saved)
+	_check(player._dialogue_index == 3 and not _has_notice(player), "(g) 話し手の名前を変えても人材IDが同じ行へ戻る")
+	player.free()
+
+
+# #1312：話者を残していない古いセーブは、従来どおり文面だけで探す（読めることの互換）。
+func _check_legacy_without_speaker() -> void:
+	var legacy := {"event": "resume_text", "node": "talk", "context": {}, "dialogue_index": 2, "dialogue_text": "了解。"}
+	var legacy_before := legacy.duplicate(true)
+	var same := _talk([_l("隊長A", "了解。"), _l("語り手", "地図を広げた。"), _l("隊長B", "了解。")])
+	var player := _open(same, legacy)
+	_check(player._dialogue_index == 2 and not _has_notice(player), "(h) 話者のない古いセーブも同じ版なら同じ行へ戻る")
+	_check(legacy == legacy_before, "(h) 古いセーブを読んでも書き換えない")
+	_check(_latest.get("dialogue_speaker") == "speaker:隊長B", "(h) 再開後の状態からは話者も残る")
+	player.free()
+	player = _open(_talk([_l("隊長A", "了解。"), _l("語り手", "地図を広げた。")]), legacy)
+	_check(player._dialogue_index == 0 and not _has_notice(player),
+		"(h) 古いセーブは文面だけで探す従来の動き（同じ文面の行へ戻る）")
+	player.free()
+	var odd := legacy.duplicate(true)
+	odd.dialogue_speaker = 3
+	player = _open(same, odd)
+	_check(player._dialogue_index == 2 and not _has_notice(player), "(h) 話者が文字列でないセーブは話者なしとして読む")
+	player.free()
+
+
+# #1312：話し手の名前が空の行（語りなど）も「話者なし」として見分け、名前のある同じ文の行と区別する。
+func _check_empty_speaker() -> void:
+	var player := _open(_talk([_l("", "静かになった。"), _l("番兵", "静かになった。")]))
+	_check(_latest.get("dialogue_speaker") == "speaker:", "(i) 話し手が空の行は空の話者として残す")
+	var saved_empty := _latest.duplicate(true)
+	player._advance_dialogue("talk", 0)
+	var saved_guard := _latest.duplicate(true)
+	player.free()
+	player = _open(_talk([_l("番兵", "静かになった。"), _l("語り手", "足した行。"), _l("", "静かになった。")]), saved_empty)
+	_check(player._dialogue_index == 2 and not _has_notice(player), "(i) 話し手が空の行へ戻り、番兵の同じ文は選ばない")
+	player.free()
+	player = _open(_talk([_l("語り手", "足した行。"), _l("", "静かになった。")]), saved_guard)
+	_check(player._dialogue_index == 0 and _has_notice(player), "(i) 番兵の行が消えたら、話し手が空の同じ文へは戻らない")
+	player.free()
+
+
+# 話し手の名前と文面だけの台詞の行。
+func _l(speaker: String, text: String) -> Dictionary:
+	return {"speaker": speaker, "text": text}
+
+
+# 人材IDつきの台詞の行（話し手の名前は全員「隊長」で、人材IDだけが違う）。
+func _p(person: String, text: String) -> Dictionary:
+	return {"speaker": "隊長", "person": person, "text": text}
+
+
+# 行の辞書を並べた会話を作る（作品・場面IDは _doc と同じ）。
+func _talk(lines: Array) -> Dictionary:
+	return {"id": "resume_text", "name": "再開", "start": "talk", "nodes": [
+		{"id": "talk", "kind": "dialogue", "lines": lines, "next": "end"},
+		{"id": "end", "kind": "end", "text": "終わり"}]}
 
 
 # 同じ作品・場面IDの会話を、行の文面だけ変えて作る。
