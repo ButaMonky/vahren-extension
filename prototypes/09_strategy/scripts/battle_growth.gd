@@ -291,8 +291,13 @@ func person_result(leader: int, troop_units: Array, survived: Array, troop_count
 			continue
 		var t: Dictionary = units[u]
 		var row: Array = [int(t.level), Growth.clean_exp(t.exp)]
-		if not (t.extra as Dictionary).is_empty():
-			row.append((t.extra as Dictionary).duplicate())
+		# 兵ごとの伸ばした分は、0 でない項目だけを3つ目に戻す（全部 0 なら [レベル, 経験値] のまま）。
+		var extra := {}
+		for stat: String in Growth.STATS:
+			if float(t.extra.get(stat, 0.0)) != 0.0:
+				extra[stat] = Growth._tidy(float(t.extra[stat]))
+		if not extra.is_empty():
+			row.append(extra)
 		ranks.append(row)
 	ranks = Growth.resize_ranks(ranks, troop_count, clampi(int(rules.get("new_troop_level", 1)), 1, 99))
 	return {"level": int(info.level), "exp": Growth.clean_exp(info.exp), "troop_ranks": ranks,
