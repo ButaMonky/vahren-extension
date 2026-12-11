@@ -98,6 +98,8 @@ func _run() -> void:
 			_click_map(game.overlay, Vector2(258, 610))
 			_check(game.selected_base == "west_quay", "西の古舟溜をクリックできる")
 	bridge.core = null
+	# #1288 から試遊中の作品は Bridge に残るので、起動し直したときと同じく空にしてから標準のタイトルを開く。
+	bridge.clear_workshop_hold()
 	change_scene_to_file("res://scenes/strategy.tscn")
 	await scene_changed
 	var standard_game := current_scene
