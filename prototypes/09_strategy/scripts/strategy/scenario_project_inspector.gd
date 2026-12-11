@@ -371,7 +371,8 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 					var tracks: Array = ordered.get("tracks", [])
 					var index: int = warning.track
 					var track_id := String(tracks[index].get("id", "")) if index >= 0 and index < tracks.size() else ""
-					timing_warnings.append({"route": "event", "severity": "warning", "id": id, "node": node_id, "track": index,
+					# 見つからない・読めない音源（#1227）だけは配布でも止まるので「誤り」になる。
+					timing_warnings.append({"route": "event", "severity": warning.get("severity", "warning"), "id": id, "node": node_id, "track": index,
 						"track_id": track_id, "time": warning.time, "message": "%s　%.2f秒　%s" % [scene, warning.time, warning.message]})
 			if node.get("kind") == "battle":
 				_inspect_battle_links(out, id, scene, node, bases, nodes)
