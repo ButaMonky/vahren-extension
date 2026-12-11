@@ -41,6 +41,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("deploy_reserve", "team", "leader", "pos", "facing", "troops", "form", "hold"), &BattleNative::deploy_reserve);
 	ClassDB::bind_method(D_METHOD("add_squad", "team", "leader_type", "pos", "facing"), &BattleNative::add_squad);
 	ClassDB::bind_method(D_METHOD("transform_unit", "unit", "type"), &BattleNative::transform_unit);
+	ClassDB::bind_method(D_METHOD("set_unit_growth", "unit", "hp", "atk", "def", "speed"), &BattleNative::set_unit_growth);
 	ClassDB::bind_method(D_METHOD("add_fixed_structure", "team", "type", "pos", "auto_target"), &BattleNative::add_fixed_structure);
 	ClassDB::bind_method(D_METHOD("retire_fixed_structures", "unit_ids"), &BattleNative::retire_fixed_structures);
 	ClassDB::bind_method(D_METHOD("add_troops", "squad", "types"), &BattleNative::add_troops);
@@ -739,6 +740,10 @@ void BattleNative::begin(int64_t seed) { battle.begin((uint64_t)seed); }
 
 bool BattleNative::transform_unit(int unit, int type) {
 	return battle.transform_unit(unit, type);
+}
+
+bool BattleNative::set_unit_growth(int unit, double hp, double atk, double def, double speed) {
+	return battle.set_unit_growth(unit, (float)hp, (float)atk, (float)def, (float)speed);
 }
 
 int BattleNative::deploy_reserve(int team, int leader, Vector2 pos, Vector2 facing,

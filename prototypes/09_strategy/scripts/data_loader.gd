@@ -130,6 +130,9 @@ static func _test_battle_squad(row: Variant, team: int, units: Dictionary, perso
 	if typeof(count) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(count) or count != floorf(count) or count < 0 or count > TEST_BATTLE_MAX_TROOPS:
 		return {"problem": "%s兵数は0〜%d人の整数で指定してください。" % [side, TEST_BATTLE_MAX_TROOPS]}
 	var troops := [{"type": troop, "count": int(count)}] if count > 0 else []
+	# 人材の兵と同じ兵種なら、兵1人ずつのレベル（troop_ranks）も渡す（無い・短い分は戦闘側で Lv1）。
+	if count > 0 and not person.is_empty() and person.get("troop") == troop and person.get("troop_ranks") is Array:
+		troops[0]["ranks"] = (person.troop_ranks as Array).duplicate(true)
 	var squad := {"team": team, "leader": leader, "troops": troops}
 	if not person.is_empty():
 		squad["leader_person"] = person.id

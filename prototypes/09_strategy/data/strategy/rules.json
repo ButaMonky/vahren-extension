@@ -134,5 +134,19 @@
   "default": 1.1
  },
  "exp_per_win": 1,
- "exp_per_level": 3
+ "exp_per_level": 3,
+ "growth": {
+  "exp": 100,
+  "exp_mul": 1.1,
+  "exp_max": 0,
+  "level_max": 99,
+  "new_troop_level": 1,
+  "exp_hit": 1.0,
+  "exp_level_ratio_min": 0.5,
+  "exp_level_ratio_max": 2.0,
+  "exp_kill_base": 10,
+  "exp_taken": 0.5,
+  "exp_heal": 1.0,
+  "exp_win": 20
+ }
 }

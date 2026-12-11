@@ -23,6 +23,7 @@ const CombatSkill := preload("res://scripts/combat_skill.gd")
 const SkillHitLua := preload("res://scripts/skill_hit_lua.gd")
 const EffectPeriodLua := preload("res://scripts/effect_period_lua.gd")
 const SkillCastLua := preload("res://scripts/skill_cast_lua.gd")
+const Growth := preload("res://scripts/growth.gd")
 const HIT_IMPACT_ONLY := 4
 const HIT_SECONDARY := 8
 const HIT_IMPACT_FIELD := 16
@@ -125,6 +126,7 @@ var _battle_person_slots := {}
 var _battle_chapter_values := {} # 出撃を決めた時点の章の記録
 var _reserves := {}
 var _arrived_reserves := {}
+var _reserve_growth := {}      # 遅れて出る部隊 → 出撃時に渡すレベルの能力の材料（途中保存の照合には入れない）
 var scripted_squad_holds := {}  # 攻城AIにも適用する台本の待機。
 var player_locked_squads := {}
 var _initial_squad_count := 0
@@ -677,9 +679,13 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	var owners: Array = stage.get("_owners", [])
 	_reserves.clear()
 	_arrived_reserves.clear()
+	_reserve_growth.clear()
 	scripted_squad_holds.clear()
 	player_locked_squads.clear()
 	var requested: Dictionary = GimmickRunner.reserve_requests(p_gimmicks, map.areas) if native.has_method("deploy_reserve") else {}
+	# 成長の決まり（戦略から来たときは作品の決まり、それ以外は rules.json の既定）。
+	var saved_growth: Variant = stage.get("_growth_rules")
+	var growth_rules: Dictionary = Growth.rules_with(saved_growth) if saved_growth is Dictionary else Growth.default_rules()
 	var counts := {}
 	if not requested.is_empty():
 		for i in stage.squads.size():
@@ -690,14 +696,20 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		if not map.void_cells.is_empty() and map.nearest_land(Vector2i(int(s.x),int(s.y)),"fly").x<0: continue
 		var person := _stage_person(owners, s, squad_i)
 		var troops := PackedInt32Array()
+		var levels: Array[int] = []   # 兵1人ずつのレベル（troops と同じ並び。ranks が無ければ Lv1）
 		for tr in s["troops"]:
+			var tr_type: int = type_index[String(tr["type"])]
+			var ranks := Growth.normalize_ranks(tr.get("ranks"), int(tr["count"]), Growth.level_cap(types[tr_type], growth_rules))
 			for i in int(tr["count"]):
-				troops.append(type_index[String(tr["type"])])
+				troops.append(tr_type)
+				levels.append(int(ranks[i][0]))
 		var facing_vector := Vector2(float(s.facing[0]), float(s.facing[1]))
+		var growth_row := {"squad": s, "leader": leader_types[squad_i], "troops": troops, "levels": levels, "rules": growth_rules}
 		if requested.has(person) and counts[person] == 1:
 			_reserves[person] = {"slot": squad_i, "team": int(s.team), "leader": leader_types[squad_i],
 				"troops": troops, "facing": facing_vector, "form": int(s.get("formation", "") == "line"),
 				"hold": bool(s.get("hold", false))}
+			_reserve_growth[person] = growth_row
 			continue
 		var sid: int = native.add_squad(int(s.team), leader_types[squad_i], Vector2(float(s.x), float(s.y)), facing_vector)
 		stage_squad_ids[squad_i] = sid
@@ -707,6 +719,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		if bool(s.get("hold", false)):
 			native.set_squad_hold(sid, true)
 		native.add_troops(sid, troops)
+		_apply_squad_growth(sid, growth_row)
 	structures.add_units(map)
 	native.finish_setup()
 	_initial_squad_count = native.squad_count()
@@ -723,6 +736,35 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_pull()
 	structures.link_units()
 	siege.setup(self, stage)
+
+
+# 出撃した部隊の隊長と兵へ、レベルの能力（レベル L の能力 − 基本値）を戦闘の計算に渡す。
+#   隊長は squad.leader_level と人材の上書き（leader_growth）、兵は ranks のレベルを使う。加算 0 の者には呼ばない。
+func _apply_squad_growth(sid: int, row: Dictionary) -> void:
+	if row.is_empty() or not native.has_method("set_unit_growth"):
+		return
+	var members: PackedInt32Array = native.get_squad_members(sid)
+	if members.is_empty():
+		return
+	var squad: Dictionary = row.squad
+	var rules: Dictionary = row.rules
+	var personal: Variant = squad.get("leader_growth", {})
+	var leader_level: Variant = squad.get("leader_level", 1)
+	_set_unit_growth(members[0], types[int(row.leader)], int(leader_level) if Growth.is_number(leader_level) else 1,
+		personal if personal is Dictionary else {}, rules)
+	var troops: PackedInt32Array = row.troops
+	var levels: Array[int] = row.levels
+	for i in mini(levels.size(), members.size() - 1):
+		_set_unit_growth(members[i + 1], types[troops[i]], levels[i], {}, rules)
+
+
+# 1体ぶんの加算を求めて渡す（Lv1・成長の欄が無い兵種は加算 0 なので何もしない）。
+func _set_unit_growth(unit: int, def: Dictionary, level: int, personal: Dictionary, rules: Dictionary) -> void:
+	if level <= 1:
+		return
+	var bonus := Growth.stat_bonus(def, level, personal, rules)
+	if not Growth.is_zero_bonus(bonus):
+		native.set_unit_growth(unit, bonus.hp, bonus.atk, bonus.def, bonus.speed)
 
 
 func _stage_person(owners: Array, squad: Dictionary, slot: int) -> String:
@@ -742,6 +784,7 @@ func deploy_reserve(person: String, destination: Vector2) -> void:
 	var row: Dictionary = _reserves[person]
 	var squad: int = native.deploy_reserve(row.team, row.leader, destination, row.facing, row.troops, row.form, row.hold)
 	if squad >= 0:
+		_apply_squad_growth(squad, _reserve_growth.get(person, {}))
 		_arrived_reserves[person] = squad
 		stage_squad_ids[row.slot] = squad
 		_record_person(person, squad)
@@ -2194,6 +2237,7 @@ func _checkpoint_candidate(route: Array):
 	candidate._battle_chapter_values = _battle_chapter_values.duplicate()
 	candidate._attack_team = _attack_team
 	candidate._reserves = _reserves
+	candidate._reserve_growth = _reserve_growth
 	candidate._initial_squad_count = _initial_squad_count
 	candidate.stage_squad_ids = stage_squad_ids.duplicate()
 	candidate.native = ClassDB.instantiate("BattleNative")

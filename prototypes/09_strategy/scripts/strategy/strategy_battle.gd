@@ -57,7 +57,9 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 			var p: Dictionary = core.persons[id]
 			var troops: Array = []
 			if int(p["troops"]) > 0:
-				troops.append({"type": String(p["troop"]), "count": int(p["troops"])})
+				# 兵1人ずつの [レベル, 経験値] も渡す（戦闘でレベルの能力を足す）。
+				core.sync_troop_ranks(p)
+				troops.append({"type": String(p["troop"]), "count": int(p["troops"]), "ranks": (p["troop_ranks"] as Array).duplicate(true)})
 			var squad := {"team": team, "leader": String(p["leader"]), "troops": troops}
 			SquadAuthoring.apply_person(squad, p, skills, equipment, catalog)
 			squads.append(squad)
@@ -69,6 +71,7 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 		"id": "strategy_battle", "name": "%s の戦い（%s・%s）" % [to["name"], core.season()["name"], core.weather_name(w)],
 		"map": map_path, "sides": sides, "squads": squads, "extra_gimmicks": extra, "weather": w,
 		"_owners": owners, "_attack_team": att_team, "_seed": int(a["seed"]),
+		"_growth_rules": core.growth_rules(),
 	}
 	if not core.player_person_id.is_empty() and not player_side.is_empty():
 		stage["_player_person"] = core.player_person_id
