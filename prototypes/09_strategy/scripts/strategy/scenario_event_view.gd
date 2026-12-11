@@ -17,6 +17,7 @@ const Composition := preload("cutscene_composition.gd")
 const Clock := preload("cutscene_clock.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
 const DialogueRead := preload("scenario_dialogue_read.gd")
+const ScenePlayback := preload("cutscene_scene_playback.gd")
 const TEXT_CLICK_WAIT := "クリックで次へ"
 const TEXT_SKIP_SHOT := "演出を飛ばす"
 const TEXT_RESUME_FROM_TOP := "保存していた台詞が作品の今の版に見つからないため、この会話の最初から再開します。"
@@ -49,6 +50,7 @@ var _choice_tracks := {}
 # #1347：保存から再開した直後の最初の選択画面だけ、保存済みの決定を戻してよい（再開の印）。
 var _resume_choice := false
 var _scene_shot := {}
+var _scene_playback: ScenePlayback
 var _continue: Button
 var _shot_active := false
 var _dialogue_index := 0
@@ -63,6 +65,8 @@ var _curtain := false
 var _ctrl_skip := false
 var _receipt := DialogueRead.new()
 var _lines_read: Array[Dictionary] = []
+var _history_occurrences := {}
+var _displayed_lines := {}
 var _line := {}
 var _line_node := ""
 var _waiting_since := 0.0
@@ -115,6 +119,7 @@ func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 	_line_node = ""
 	_line = {}
 	_lines_read.clear()
+	_history_occurrences.clear()
 	var owner := project if not project.is_empty() else {"events": [document]}
 	_receipt.open("" if preview else dialogue_receipt_path, DialogueRead.work_key(owner, dialogue_work_id))
 	var ok := flow.resume(document, previous) if not previous.is_empty() else flow.start(document, facts)
@@ -142,8 +147,10 @@ func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 	_show_current(previous.get("shot_clock", {}), line_index, resume_stop)
 	# #1313：会話の途中で保存したのに、今の版では同じ場面IDが会話でなくなっていたら（結末・選択肢・戦闘・演出など）、
 	# 黙って切り替えず、その場面の頭を表示したうえで上部に知らせる。セーブと作品は変えない。
-	if ok and flow.problem.is_empty() and (previous.has("dialogue_index") or previous.has("dialogue_text")) \
-			and flow.current().get("kind") != "dialogue":
+	var current_kind: String = flow.current().get("kind", "")
+	var missing_dialogue := (previous.has("dialogue_index") or previous.has("dialogue_text")) and current_kind != "dialogue"
+	var missing_shot := not resume_stop.is_empty() and current_kind != "shot"
+	if ok and flow.problem.is_empty() and (missing_dialogue or missing_shot):
 		if is_instance_valid(_shot_notice):
 			_shot_notice.queue_free()
 		_show_shot_notice(TEXT_KIND_RESUME_FROM_TOP, &"ScenarioKindResumeNotice")
@@ -183,13 +190,19 @@ static func line_speaker_key(line: Dictionary) -> String:
 # 同じ時刻にまとめられた待ちは両方の名前を持つ。
 static func stop_keys(marker: Dictionary) -> PackedStringArray:
 	var keys := PackedStringArray()
-	if marker.has("text"):
+	for key: String in marker.get("keys", []):
+		if key.begins_with(ScenePlayback.SCENE_KEY):
+			keys.append(key)
+	if marker.has("text") and keys.is_empty():
 		keys.append("text:%s/%s" % [str(marker.text), str(marker.get("index", 0))])
 	var title: Variant = marker.get("name")
 	if title is String and not title.is_empty():
 		keys.append("stop:" + title)
 	if marker.has("choice"):
 		keys.append("choice:%s" % str(marker.choice))
+	for key: String in marker.get("keys", []):
+		if key not in keys:
+			keys.append(key)
 	return keys
 
 
@@ -258,10 +271,10 @@ func _process(delta: float) -> void:
 		_apply_clock()
 		if active_clock == _stop_state and _shot_active:
 			_tick_choice(delta)
-		if active_clock == _stop_state and _shot_active and _on_message_wait():
-			if not _stop_state.waiting and _skip_line() and not _line.ready:
+		if active_clock == _stop_state and _shot_active and _on_message_wait() and _choice == null:
+			if not _stop_state.waiting and _skip_shot_wait() and not _line.ready:
 				_reveal_current_line()
-			if _stop_state.waiting and (_skip_line() or (_auto.button_pressed and not _ctrl_skip and _stop_state.waits[_stop_state.next_stop] >= _auto_delay())):
+			if _stop_state.waiting and (_skip_shot_wait() or (_auto.button_pressed and not _ctrl_skip and _stop_state.waits[_stop_state.next_stop] >= _shot_auto_delay())):
 				_continue_shot()
 	elif not _line.is_empty() and flow.current().get("kind") == "dialogue":
 		_waiting_since += delta
@@ -319,17 +332,15 @@ func _show_shot_notice(message: String, id: StringName = &"ScenarioShotResumeNot
 func _apply_clock() -> void:
 	_sync_choice()
 	_clock = _stop_state.t
-	var clock := {} if _stops.is_empty() else {
-		"e": _stop_state.e, "stops": _stops, "waits": _stop_state.waits,
-		"play_loops": _stop_state.waiting and not _stop_state.finished}
+	var clock := {"e": _stop_state.e, "stops": _stops, "waits": _stop_state.waits,
+		"play_loops": _stop_state.waiting and not _stop_state.finished, "scene": _scene_playback.root,
+		"scene_time": _clock}
 	if _has_messages:
 		clock.text_speed = _message_scale
 		if _stop_state.waiting:
-			var marker: Dictionary = _stop_details[_stop_state.next_stop]
-			if marker.has("text"):
-				clock.message_wait = {"text": marker.text, "index": marker.index}
+			clock.message_waits = _message_stops()
 		if _skip_line():
-			clock.skip_voice = {"text": _line.get("track")}
+			clock.skip_voices = [[_line.get("path", []), _line.track]]
 	_canvas.seek(_clock, not _stop_state.waiting and not _stop_state.finished, clock)
 	if _has_messages:
 		_observe_message()
@@ -344,10 +355,32 @@ func _apply_clock() -> void:
 
 func _continue_shot() -> void:
 	if _shot_active and _stop_state.waiting and _choice == null:
-		if _on_message_wait():
-			_mark_dialogue_line()
-		Clock.release(_stop_state)
+		_release_shot_wait()
 		_apply_clock()
+
+
+# クリック済みの停止だけ時計に残し、次の候補を必要になったときに足す。
+func _release_shot_wait() -> void:
+	_mark_waiting_messages()
+	var marker: Dictionary = _stop_details[_stop_state.next_stop]
+	Clock.release(_stop_state)
+	if _scene_playback.has_nested_stops and not _stop_state.finished:
+		_append_scene_stop(_scene_playback.next_stop(_stop_state.t, marker))
+
+
+# 既に通った停止と、次に止まる一箇所だけを時計へ渡す。
+func _append_scene_stop(marker: Dictionary) -> void:
+	if not marker.is_empty():
+		_stop_details.append(marker)
+		_stops.append(float(marker.time))
+
+
+# 目印への移動では飛ばした周回を展開せず、移動先以降の候補を計算し直す。
+func _seek_scene_stop(target: float) -> void:
+	var kept := _stops.bsearch(target)
+	_stops.resize(kept)
+	_stop_details.resize(kept)
+	_append_scene_stop(_scene_playback.next_stop(target))
 
 
 func _input(event: InputEvent) -> void:
@@ -510,9 +543,12 @@ func _tick_choice(delta: float) -> void:
 	_choice = null
 	_canvas.set_choice_state({})
 	if target >= 0.0:
+		_mark_waiting_messages()
+		if _scene_playback.has_nested_stops:
+			_seek_scene_stop(target)
 		Clock.jump(_stop_state, _stops, target)
 	else:
-		Clock.release(_stop_state)
+		_release_shot_wait()
 	_apply_clock()
 
 
@@ -551,7 +587,11 @@ func _emit_state() -> void:
 			state.shot_clock.text_speed = _message_scale
 		# #1281：新しい版で目印が動いても同じ待ちを探せるよう、待っている（または最後に越えた）待ちの名前と時刻を残す。
 		var anchor := _stop_state.next_stop if _stop_state.waiting else _stop_state.next_stop - 1
+		if _scene_playback.has_nested_stops:
+			state.shot_clock.scene_times = Array(_stops.slice(0, anchor + 1))
 		if anchor >= 0 and anchor < _stop_details.size():
+			if _scene_playback.has_nested_stops:
+				state.shot_clock.scene_search = _stop_details[anchor].get("search", {})
 			var keys := stop_keys(_stop_details[anchor])
 			if not keys.is_empty():
 				state.shot_stop_id = keys[0]
@@ -585,7 +625,9 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 	if _line_node != String(node.get("id", "")):
 		_line_node = String(node.get("id", ""))
 		_lines_read.clear()
+		_history_occurrences.clear()
 	_line = {}
+	_displayed_lines.clear()
 	_conversation_bar.hide()
 	_hide_window.set_pressed_no_signal(false)
 	_set_dialogue_hidden(false)
@@ -620,6 +662,8 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 			var origin := {"event": _document.get("id", ""), "node": node.id}
 			var resolved := Composition.resolve(node.shot, owner, origin)
 			if not resolved.problem.is_empty():
+				if not resume_stop.is_empty():
+					_show_shot_notice(TEXT_SHOT_RESUME_FROM_TOP)
 				_emit_state()
 				_text(resolved.problem)
 				_button("次へ", _advance)
@@ -633,23 +677,13 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 					_choice_tracks[track.id] = track
 			_canvas.present(scene)
 			_layout_footer(true)
-			_has_messages = scene.tracks.any(func(track: Dictionary) -> bool: return Cuts.Message.is_dialogue(track))
-			if _has_messages:
-				_show_conversation_bar()
 			var selected_speed := float(_setting("text_speed", 100)) / 100.0 if resume_clock.is_empty() else 1.0
 			_message_scale = clampf(float(resume_clock.get("text_speed", selected_speed)) if not preview else 1.0, 0.5, 2.0)
-			_stop_details = Clock.effective_stops(resolved.shot, _message_scale)
-			_stops.clear()
-			for marker: Dictionary in _stop_details:
-				_stops.append(float(marker.time))
-			_stop_state = Clock.State.new() if _stops.is_empty() and not _has_messages else Clock.State.from_dict(resume_clock, float(resolved.shot.duration))
-			if not resume_stop.is_empty() and not resume_clock.is_empty():
-				_resume_moved_stop(resume_stop, float(resolved.shot.duration))
-			elif not resume_clock.is_empty():
-				_resume_legacy_stop(resume_clock, float(resolved.shot.duration))
-			if _stop_state.next_stop < 0 or _stop_state.next_stop > _stops.size() \
-					or (_stop_state.waiting and _stop_state.next_stop == _stops.size()):
-				_stop_state = Clock.State.new()
+			_scene_playback = ScenePlayback.new(scene, origin, _message_scale)
+			_has_messages = _scene_playback.has_messages
+			if _has_messages:
+				_show_conversation_bar()
+			_prepare_shot_clock(resume_clock, resume_stop, float(scene.duration))
 			_shot_active = true
 			set_process(true)
 			# #1347：保存から戻した直後の1回だけ、選択画面の決定を保存から戻してよい。
@@ -730,6 +764,79 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 
 # #1270：出撃先へ出撃できない理由を示し、何も変えずに戦闘場面へ戻るか、物語を中断して地図へ戻るかを選ばせる。
 # どちらも勝敗を記録せず、勝った後・負けた後の場面や次章へは進まない。
+# 既存の最上位の待ちと、必要な周回だけ検索する入れ子の待ちを同じ時計に渡す。
+func _prepare_shot_clock(resume_clock: Dictionary, resume_stop: Dictionary, duration: float) -> void:
+	_stops.clear()
+	_stop_details.clear()
+	_stop_state = Clock.State.from_dict(resume_clock, duration)
+	if _scene_playback.has_nested_stops:
+		_restore_scene_clock(resume_clock, resume_stop, duration)
+		return
+	for marker: Dictionary in _scene_playback.root_stops():
+		_append_scene_stop(marker)
+	if not resume_clock.is_empty():
+		if not resume_stop.is_empty():
+			_resume_moved_stop(resume_stop, duration)
+		else:
+			_resume_legacy_stop(resume_clock, duration)
+	if _stop_state.next_stop < 0 or _stop_state.next_stop > _stops.size() \
+			or (_stop_state.waiting and _stop_state.next_stop == _stops.size()):
+		_stop_state = Clock.State.new()
+
+
+# 版が同じ停止ではそれ以前の経過を戻し、位置が動いた停止は新しい時刻で待たせる。
+func _restore_scene_clock(resume_clock: Dictionary, resume_stop: Dictionary, duration: float) -> void:
+	var saved := _stop_state
+	var anchor := saved.next_stop if saved.waiting else saved.next_stop - 1
+	if anchor < 0 and resume_stop.is_empty():
+		if saved.next_stop < 0 or not is_finite(saved.t):
+			_stop_state = Clock.State.new()
+		_append_scene_stop(_scene_playback.next_stop(_stop_state.t))
+		return
+	var previous: Variant = resume_clock.get("scene_times", [])
+	var marker := {}
+	var saved_time := saved.t
+	if not resume_stop.is_empty():
+		saved_time = resume_stop.time
+		var search: Variant = resume_clock.get("scene_search", {})
+		marker = _scene_playback.find_stop(resume_stop.id, saved_time, search if search is Dictionary else {})
+	if not resume_clock.has("scene_times"):
+		var root_markers := _scene_playback.root_stops()
+		var root_times := PackedFloat64Array()
+		for root_marker: Dictionary in root_markers:
+			root_times.append(float(root_marker.time))
+		var index := legacy_stop_index(saved, root_times) if resume_stop.is_empty() else saved_stop_index(root_markers, resume_stop.id, saved_time)
+		if index >= 0:
+			if resume_stop.is_empty():
+				saved_time = root_times[index]
+				marker = _scene_playback.find_stop(stop_keys(root_markers[index])[0], saved_time)
+			if index == anchor:
+				previous = Array(root_times.slice(0, index + 1))
+	if marker.is_empty():
+		_stop_state = Clock.State.new()
+		_append_scene_stop(_scene_playback.next_stop(0.0))
+		_show_shot_notice(TEXT_SHOT_RESUME_FROM_TOP)
+		return
+	var same_time := ScenePlayback.same_time(float(marker.time), saved_time)
+	if same_time and previous is Array and previous.size() == anchor + 1:
+		var last := -INF
+		for i in anchor:
+			var time: Variant = previous[i]
+			if (not time is float and not time is int) or not is_finite(float(time)) or float(time) < last or float(time) > saved_time:
+				break
+			_append_scene_stop({"time": float(time)})
+			last = float(time)
+	_append_scene_stop(marker)
+	var restored_index := _stops.size() - 1
+	if not saved.waiting:
+		_append_scene_stop(_scene_playback.next_stop(float(marker.time), marker))
+	if same_time and restored_index == anchor and (saved.waiting or restored_index + 1 >= _stops.size() or saved.t <= _stops[restored_index + 1]):
+		if saved.waiting:
+			saved.t = float(marker.time)
+		return
+	_stop_state = moved_stop_state(saved, _stops, restored_index, saved_time, duration)
+
+
 func show_blocked_battle(reason: String) -> void:
 	if flow.current().get("kind") != "battle":
 		return
@@ -822,36 +929,78 @@ func _set_dialogue_hidden(hidden: bool) -> void:
 	_pause_conversation_audio()
 
 
-# 台本の待ち位置と表示中の台詞が同じものかを調べる。汎用の待ちは手動で進める。
+# 現在または次の停止に含まれる台詞。作者が置いた目印だけの停止は手動で進める。
+func _message_stops() -> Array:
+	if _stop_state.next_stop < _stop_details.size():
+		return _stop_details[_stop_state.next_stop].get("messages", [])
+	return []
+
+
+# 描画と停止検索が同じ道筋と帯を指すかを確かめる。
+func _line_matches_stop(line: Dictionary, stop: Dictionary) -> bool:
+	return line.get("path", []) == stop.path and line.get("track") == stop.track
+
+
+# 台本の待ち位置と表示中の台詞が同じものかを調べる。
 func _on_message_wait() -> bool:
-	if not _has_messages or _line.is_empty() or _stop_state.next_stop >= _stop_details.size():
-		return false
-	var marker: Dictionary = _stop_details[_stop_state.next_stop]
-	return marker.get("text") == _line.track
+	return not _line.is_empty() and _message_stops().any(func(stop: Dictionary) -> bool: return _line_matches_stop(_line, stop))
 
 
-# 同じ時刻に台詞が重なる場合、最前面にある帯を画面の送りに使う。
+# 履歴には表示された各配置を一度ずつ記録し、送りには今止まる台詞を優先する。
 func _observe_message() -> void:
 	var current := {}
-	for frame: Dictionary in _canvas._pose.get("texts", []):
-		if frame.get("dialogue", false):
-			var marker: Dictionary = _stop_details[_stop_state.next_stop] if _stop_state.waiting else {}
-			current = {"track": frame.id, "id": frame.line_id, "speaker": frame.speaker,
-				"text": frame.pose.text, "voice": frame.voice, "ready": frame.visible_characters == -1,
-				"wait": frame.wait}
-			if marker.get("text") == frame.id:
+	var selected_wait := false
+	var visible := {}
+	var stops := _message_stops()
+	for frame: Dictionary in _canvas._dialogue_frames:
+		var occurrence := [frame.path, frame.id, frame.line_id]
+		var line := {"track": frame.id, "id": frame.line_id, "speaker": frame.speaker,
+			"text": frame.pose.text, "voice": frame.voice, "ready": frame.visible_characters == -1,
+			"wait": frame.wait, "path": frame.path, "source": frame.source_line, "arrived": frame.arrived,
+			"voice_offset": frame.get("voice_offset", 0.0)}
+		line.seen = _receipt.is_scene_seen(line.source, line.track, line.id)
+		var on_stop := false
+		for stop: Dictionary in stops:
+			if _line_matches_stop(line, stop):
+				line.seen = _receipt.is_scene_seen(line.source, line.track, line.id, stop.index)
+				on_stop = true
 				break
-	if current.is_empty():
-		_mark_completed_nowait()
-		_line = {}
-	elif current.track != _line.get("track") or current.id != _line.get("id"):
-		_mark_completed_nowait()
-		_enter_dialogue_line(current)
-		_voice_seconds = _canvas.audio_source_length(Rig.image_path(Canvas.SOURCE_BASE, current.voice)) if not String(current.voice).is_empty() else 0.0
-	else:
-		_line.ready = current.ready
-	if _skip_line() and not _line.is_empty():
-		_canvas.stop_message_voice(_line.track, _line.id)
+		if on_stop or not selected_wait:
+			current = line
+			selected_wait = on_stop
+		visible[occurrence] = line
+		if not _history_occurrences.has(occurrence):
+			_history_occurrences[occurrence] = true
+			_lines_read.append(line.duplicate())
+	for occurrence: Array in _displayed_lines:
+		var past: Dictionary = _displayed_lines[occurrence]
+		if not visible.has(occurrence) and past.wait == "none" and past.ready:
+			_receipt.mark_scene(past.source, past.track, past.id)
+	_displayed_lines = visible
+	_line = current
+	if _skip_shot_wait():
+		_canvas.stop_message_voice(_line.track, _line.id, _line.path)
+
+
+# 同じ停止に含まれる全ての台詞を確認してから既読送りする。
+func _skip_shot_wait() -> bool:
+	if _line.is_empty() or not (_ctrl_skip or _skip.button_pressed):
+		return false
+	var stops := _message_stops()
+	if stops.size() <= 1:
+		return _skip_line()
+	for stop: Dictionary in stops:
+		if not _receipt.is_scene_seen(stop.source, stop.track, Cuts.Message.LINE_ID, stop.index):
+			return false
+	return true
+
+
+# 描かれた配置で、今の停止まで表示された行だけを既読にする。
+func _mark_waiting_messages() -> void:
+	for line: Dictionary in _displayed_lines.values():
+		for stop: Dictionary in _message_stops():
+			if _line_matches_stop(line, stop) and stop.index in line.arrived:
+				_receipt.mark_scene(line.source, line.track, line.id, stop.index)
 
 
 func _enter_dialogue_line(line: Dictionary) -> void:
@@ -860,11 +1009,6 @@ func _enter_dialogue_line(line: Dictionary) -> void:
 	_waiting_since = 0.0
 	if not _lines_read.any(func(other: Dictionary) -> bool: return other.track == line.track and other.id == line.id):
 		_lines_read.append(line.duplicate())
-
-
-func _mark_completed_nowait() -> void:
-	if _line.get("wait") == "none" and _line.ready:
-		_mark_dialogue_line()
 
 
 func _mark_dialogue_line() -> void:
@@ -879,14 +1023,23 @@ func _skip_line() -> bool:
 
 func _auto_delay() -> float:
 	var reading := clampf(float(_setting("auto_wait", 1.5)), 0.0, 5.0) + String(_line.text).length() * 0.05
-	var voice_wait := _voice_seconds
-	if _shot_active:
-		for frame: Dictionary in _canvas._pose.get("audio", []):
-			if frame.get("message_voice", false) and frame.id == _line.track and frame.line_id == _line.id:
-				var played_before_pause := float(frame.offset) - _stop_state.waits[_stop_state.next_stop]
-				voice_wait = maxf(0.0, _voice_seconds - played_before_pause)
-				break
-	return maxf(reading, voice_wait)
+	return maxf(reading, _voice_seconds)
+
+
+# 台詞が同時に止まれば、一番長い本文と声を待つ。
+func _shot_auto_delay() -> float:
+	var result := 0.0
+	var wait := _stop_state.waits[_stop_state.next_stop]
+	for line: Dictionary in _displayed_lines.values():
+		if line.arrived.is_empty():
+			continue
+		var reading := clampf(float(_setting("auto_wait", 1.5)), 0.0, 5.0) + String(line.text).length() * 0.05
+		var voice := 0.0
+		if not String(line.voice).is_empty():
+			var length: float = _canvas.audio_source_length(Rig.image_path(Canvas.SOURCE_BASE, line.voice))
+			voice = maxf(0.0, length - (float(line.voice_offset) - wait))
+		result = maxf(result, maxf(reading, voice))
+	return result
 
 
 func _setting(key: String, fallback: Variant) -> Variant:

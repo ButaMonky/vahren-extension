@@ -135,6 +135,11 @@ static func _expand(shot: Dictionary, indexed: Dictionary, active: Dictionary, l
 			var child := _expand_track(track, indexed, active, limit, depth + 1)
 			if not limit.problem.is_empty():
 				return {}
+			# 再生時にだけ参照元を残し、別の配置から同じ原文を識別できるようにする。
+			if track.has("shot_ref"):
+				track.playback_reference = [track.shot_ref.event, track.shot_ref.node]
+			else:
+				track.erase("playback_reference")
 			track.erase("shot_ref")
 			track["shot"] = child
 		output.tracks.append(track)
