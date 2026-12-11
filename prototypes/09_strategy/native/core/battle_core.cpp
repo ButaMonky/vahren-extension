@@ -385,6 +385,15 @@ void Battle::order_move(int squad, Vec2 p) {
 	sq.goal = landing(p,units[sq.leader].mt);
 	sq.target_squad = -1;
 	sq.path_tick = -1000;
+	sq.has_arrive_facing = false;
+}
+
+void Battle::order_move_facing(int squad, Vec2 p, Vec2 facing) {
+	order_move(squad, p);
+	if (squad < 0 || squad >= (int)squads.size() || squads[squad].leader < 0) return;
+	if (!std::isfinite(facing.x) || !std::isfinite(facing.y) || facing.length_sq() <= 0.0f) return;
+	squads[squad].has_arrive_facing = true;
+	squads[squad].arrive_facing = facing.normalized();
 }
 
 void Battle::order_attack(int squad, int target) {
@@ -1270,6 +1279,11 @@ void Battle::move_in_formation(Unit &u, Squad &sq, float mult) {
 			move_to(u, g, 0.85f * mult);
 		} else if (sq.order == ORDER_MOVE && sq.path_i >= (int)sq.path.size()) {
 			sq.order = ORDER_NONE;
+			if (sq.has_arrive_facing) {
+				sq.facing = sq.arrive_facing;
+				u.facing = sq.arrive_facing;
+				sq.has_arrive_facing = false;
+			}
 		}
 	} else {
 		const Unit &leader = units[sq.leader];

@@ -1709,6 +1709,15 @@ func order_move(squad_id: int, p: Vector2) -> void:
 	_pull()
 
 
+# 着いたときに facing の向きを向く移動命令（右クリック長押しドラッグ）。
+func order_move_facing(squad_id: int, p: Vector2, facing: Vector2) -> void:
+	if player_locked_squads.has(squad_id):
+		return
+	native.order_move_facing(squad_id, p, facing)
+	order_log.append([tick, squad_id, "move", p])
+	_pull()
+
+
 func order_attack(squad_id: int, target: int) -> void:
 	if player_locked_squads.has(squad_id):
 		return
