@@ -15,7 +15,6 @@ const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
-const TerrainWorld := preload("res://scripts/terrain_world.gd")
 const TerrainData := preload("res://scripts/effect_data.gd")
 const PreviewFootprint := preload("res://scripts/map_footprint.gd")
 const PreviewSurface := preload("res://scripts/map_surface.gd")
@@ -868,7 +867,8 @@ func _battle_map_preview(data: Dictionary) -> Image:
 	var thumb := Vector2i(maxi(1, roundi(size_map.x * ratio)), maxi(1, roundi(size_map.y * ratio)))
 	var terrain_defs := TerrainData.terrains_v2(DataLoader.load_json("res://data/terrains.json"))
 	var aliases := {}
-	terrain_defs = TerrainWorld.resolve(terrain_defs, String(data.get("world", "")), preload("res://scripts/library.gd").ROOT, aliases)
+	terrain_defs = DataLoader.TerrainAssets.definitions(data, terrain_defs, preload("res://scripts/library.gd").ROOT, aliases)
+	terrain_defs = TerrainData.apply_overrides(terrain_defs, DataLoader.TerrainAssets.map_overrides(data, aliases))
 	var colors := {}
 	for id: String in terrain_defs:
 		colors[id] = Color.from_string(String(terrain_defs[id].get("color", "")), Color("#808080"))

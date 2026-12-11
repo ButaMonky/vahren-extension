@@ -35,6 +35,7 @@ const HIT_HOMING_CHILD := 128
 const HOMING_CHILD_SLOT_SHIFT := 8
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
+const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
 const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
 const CHECKPOINT_VERSION := 5
 const CHECKPOINT_LIMIT := 128 * 1024 * 1024
@@ -2500,7 +2501,11 @@ func _checkpoint_terrain_hash() -> PackedByteArray:
 # この先に切り替わる世界を含め、地図の外にある地形定義も照合に含める。
 func _checkpoint_destination_hash() -> PackedByteArray:
 	var catalog := {}
-	for document: Dictionary in stage_events.maps.values():
+	for path: String in stage_events.maps:
+		var document: Dictionary = stage_events.maps[path]
+		if document.has(TerrainAssets.FIELD):
+			catalog[["terrain", path]] = document[TerrainAssets.FIELD]
+			continue
 		var world := String(document.get("world", ""))
 		if not catalog.has(world):
 			var aliases := {}

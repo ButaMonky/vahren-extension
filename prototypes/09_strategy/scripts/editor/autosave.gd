@@ -1,5 +1,6 @@
 extends Node
 const Archive:=preload("work_archive.gd")
+const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
 const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 var ed
@@ -151,7 +152,10 @@ func _write(batch: Array,path: String,keep: int) -> bool:
 		# 復元後は地図の保存先が空になるので、各トラックに記録した画像の起点を使う。
 		# 既に欠けた画像は参照を残し、従来どおり復元時の検査で知らせる。
 		var sprites := GimmickSprites.plan_map(model, "", false, true)
-		if not String(sprites.problem).is_empty() or not GimmickSprites.write_sheets(sprites.sheets, dest).is_empty():
+		var terrain := TerrainAssets.plan_map(model, "", false, true)
+		sprites.sheets.merge(terrain.sheets)
+		if not String(sprites.problem).is_empty() or not String(terrain.problem).is_empty() \
+				or not GimmickSprites.write_sheets(sprites.sheets, dest).is_empty():
 			return false
 		var temp := dest + ".tmp"
 		var f := FileAccess.open(temp, FileAccess.WRITE)

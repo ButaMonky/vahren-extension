@@ -247,7 +247,12 @@ static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, p
 	var raw := FileAccess.get_file_as_string(path)
 	var model: Variant = JSON.parse_string(raw)
 	if model is Dictionary:
-		for missing: Dictionary in _bundled_sheet_issues(model, path):
+		var rows := _bundled_sheet_issues(model, path)
+		if not model.has(Loader.TerrainAssets.FIELD) and model.get("format") == "vahren-map":
+			var terrain := Loader.TerrainAssets.plan_map(model.duplicate(true), path)
+			if not terrain.problem.is_empty():
+				rows.append({"message": terrain.problem})
+		for missing: Dictionary in rows:
 			var issue := base_ref.duplicate()
 			issue.route = "repair_embedded"
 			issue.map_path = path
@@ -288,6 +293,7 @@ static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, p
 static func _bundled_sheet_issues(map: Dictionary, path: String) -> Array[Dictionary]:
 	var rows := GimmickSprites.issues(map, path)
 	rows.append_array(ObjectLoops.read_map(map, path).issues)
+	rows.append_array(Loader.TerrainAssets.issues(map, path))
 	return rows
 
 
@@ -486,6 +492,9 @@ func _prepare_bundled_sheet(map: Dictionary, source: String, issue: Dictionary, 
 		if bytes.is_empty() or image.load_png_from_buffer(bytes) != OK or image.is_empty():
 			problem = "差し替えるPNG画像を読めません。"
 			return {}
+		if row.sheet_field[0] == Loader.TerrainAssets.FIELD and not Loader.TerrainAssets.tile_image_size_ok(image):
+			problem = "地形タイルのPNGは、16区画を収めた画像を選んでください。"
+			return {}
 		if image.get_width() % int(row.sheet_frames) != 0:
 			problem = "画像の横幅が、この欄のコマ数（%d）で割り切れません。" % row.sheet_frames
 			return {}
@@ -527,8 +536,13 @@ func _stage_repaired_map(map: Dictionary, source: String, staged: Array[String],
 	problem = sprites.problem if not sprites.problem.is_empty() else loops.problem
 	if not problem.is_empty():
 		return ""
+	var terrain := Loader.TerrainAssets.plan_map(map, source, false, true)
+	problem = terrain.problem
+	if not problem.is_empty():
+		return ""
 	var sheets: Dictionary = sprites.sheets
 	sheets.merge(loops.sheets)
+	sheets.merge(terrain.sheets)
 	if not repair_sheet.is_empty() and not _apply_bundled_sheet(map, repair_sheet, sheets):
 		return ""
 	var folder := ProjectSettings.globalize_path("user://scenario_asset_repairs").path_join(
@@ -974,8 +988,13 @@ func _pack_external(path: String, kind: String) -> String:
 		if kind == "map":
 			var source := Loader.battle_map_path(path)
 			var model: Variant = JSON.parse_string(FileAccess.get_file_as_string(source)) if FileAccess.file_exists(source) else null
-			if model is Dictionary and (GimmickSprites.has_references(model) or ObjectLoops.has_references(model)):
-				return _plan_copy(ProjectSettings.globalize_path(source).simplify_path(), kind)
+			if model is Dictionary:
+				var terrain := Loader.TerrainAssets.plan_map(model.duplicate(true), source)
+				if not terrain.problem.is_empty():
+					problem = terrain.problem
+					return path
+				if terrain.changed or terrain.sheets.size() > 0 or GimmickSprites.has_references(model) or ObjectLoops.has_references(model):
+					return _plan_copy(ProjectSettings.globalize_path(source).simplify_path(), kind)
 		return path
 	return _plan_copy(ProjectSettings.globalize_path(path).simplify_path(), kind)
 
@@ -986,6 +1005,12 @@ func _plan_copy(path: String, kind: String) -> String:
 		return path
 	var retained := "retained|" + path
 	if _copies.has(retained):
+		if kind == "map":
+			var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+			if map is Dictionary:
+				var issues := Loader.TerrainAssets.issues(map, path)
+				if not issues.is_empty():
+					problem = issues[0].message
 		return _copies[retained].relative
 	var key := kind + "|" + path
 	if _copies.has(key):
@@ -1031,8 +1056,13 @@ func _pack_battle_map(path: String, entry: Dictionary) -> void:
 	if not loops.problem.is_empty():
 		problem = loops.problem
 		return
+	var terrain := Loader.TerrainAssets.plan_map(map, path)
+	if not terrain.problem.is_empty():
+		problem = terrain.problem
+		return
 	var sheets: Dictionary = sprites.sheets
 	sheets.merge(loops.sheets)
+	sheets.merge(terrain.sheets)
 	for filename: String in sheets:
 		var key := "map_sprite|" + filename
 		var relative := PREFIX + filename
@@ -1047,7 +1077,7 @@ func _pack_battle_map(path: String, entry: Dictionary) -> void:
 		_copies[key] = sprite
 		_reserved[relative] = sprite
 	if shots.is_empty():
-		if sprites.changed or loops.changed:
+		if sprites.changed or loops.changed or terrain.changed:
 			entry.map = map
 		return
 	var resolved := BattleCutscene.resolve_map(map, path)
@@ -1129,8 +1159,7 @@ func _check_battle_map(path: String, allow_missing := false, check_header := fal
 		return
 	if not map is Dictionary:
 		return
-	var issues := GimmickSprites.issues(map, path)
-	issues.append_array(ObjectLoops.read_map(map, path).issues)
+	var issues := _bundled_sheet_issues(map, path)
 	for issue: Dictionary in issues:
 		if issue.unsafe or not allow_missing:
 			problem = issue.message

@@ -7,6 +7,7 @@ const TerrainScriptRefs := preload("res://scripts/terrain_script_refs.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
+const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
 const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
 
 const SquadAuthoring := preload("res://scripts/strategy/squad_authoring.gd")
@@ -201,8 +202,9 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 			push_warning(resolved.problem)
 		resolve_gimmick_sprites(map_data, map_path)
 		ObjectLoops.attach_origin(map_data, map_path)
+		TerrainAssets.attach_origin(map_data, map_path)
 	# マップギミックの台本：地図ファイルの "gimmicks" に data フォルダからの相対パスで並べる
-	var aliases := TerrainWorld.rename_aliases(map_data.get("world", ""))
+	var aliases := TerrainAssets.aliases_for(map_data)
 	var gimmicks: Array = load_gimmicks(map_data.get("gimmicks", []), map_data.get("gimmick_scripts", {}), aliases) + load_gimmicks(stage.get("extra_gimmicks", []), {}, aliases)
 	# 地図の既定の天気（戦闘の設定に "weather" があれば、そちらを使う。戦略画面の戦闘は天気を自分で決めて渡す）
 	if not stage.has("weather") and String(map_data.get("weather", "")) != "":
@@ -239,7 +241,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		"move_types": EffectData.move_types(load_json("res://data/move_types.json")),
 		"stage": stage,
 		"map": map_data,
-		"tileset": Library.tileset_with_tiles(load_json("res://data/tileset.json"),Library.load_tiles(Library.ROOT,String(map_data.get("world","")))),
+		"tileset": TerrainAssets.tileset(map_data, load_json(TerrainAssets.TILESET)),
 	}
 
 
