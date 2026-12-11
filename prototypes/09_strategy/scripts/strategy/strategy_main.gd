@@ -1820,12 +1820,58 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 		var form: Dictionary = res.get("awakenings", {}).get(id, {})
 		if not form.is_empty() and p.leader == form.get("unit") and p.get("battle_skill", "") == form.get("skill"):
 			_label(rows, "　%sの変身を引き継ぐ　%s" % [p.name, core.troop_name(p.leader)], 18, Color(0.65, 0.9, 1.0))
+		_add_class_change_rows(rows, String(id), res, pf)
 	_label(vb, "%s の持ち主：%s" % [core.bases[at["to"]]["name"], core.faction_name(String(core.bases[at["to"]]["owner"]))], 20, Color(1, 0.9, 0.6))
 	if _personal_campaign():
 		_focus_player_person()
 	else:
 		selected_base = at["to"] if String(core.bases[at["to"]]["owner"]) == pf else at["from"] if core.bases[at["from"]]["owner"] == pf else selected_base
 	_finish_dialog(vb)
+
+
+# 戦果の画面の転職の行（成長③ #1361）。兵の自動転職と CPU の隊長の転職は結果を出すだけ。
+#   プレイヤーの勢力の隊長が転職できるなら「転職する」（転職先が複数なら転職先ごと）と「しない」を出す。
+#   しない・選ばずに閉じたときは何もしない（次の戦果でまた聞く）。
+func _add_class_change_rows(rows: Container, pid: String, res: Dictionary, pf: String) -> void:
+	var p: Dictionary = core.persons[pid]
+	for moved: Array in res.get("troop_changes", {}).get(pid, []):
+		_label(rows, "　%sの兵：%s%d人が%sになった" % [p.name, core.troop_name(moved[0]), int(moved[2]),
+			core.troop_name(moved[1])], 18, Color(0.75, 1.0, 0.75))
+	var done: Variant = res.get("class_changes", {}).get(pid)
+	if done is Array:
+		_label(rows, "　%sが%sから%sに転職した" % [p.name, core.troop_name(done[0]), core.troop_name(done[1])],
+			18, Color(0.75, 1.0, 0.75))
+	if pf.is_empty() or String(p.get("faction", "")) != pf:
+		return
+	var options: Array = core.class_change_options(pid)
+	if options.is_empty():
+		return
+	var box := VBoxContainer.new()
+	box.name = "ClassChange_" + pid
+	rows.add_child(box)
+	var names: Array = options.map(func(u: String) -> String: return core.troop_name(u))
+	_label(box, "　%sは転職できます：%s→%s" % [p.name, core.troop_name(String(p.leader)), "／".join(names)],
+		18, Color(1.0, 0.9, 0.55))
+	var line := HBoxContainer.new()
+	box.add_child(line)
+	for unit: String in options:
+		var text := "転職する" if options.size() == 1 else "%sに転職" % core.troop_name(unit)
+		_button(line, text, _choose_class_change.bind(box, pid, unit)).name = "ClassChangeTo_" + unit
+	_button(line, "しない", _choose_class_change.bind(box, pid, "")).name = "ClassChangeSkip"
+
+
+func _choose_class_change(box: VBoxContainer, pid: String, unit: String) -> void:
+	var p: Dictionary = core.persons[pid]
+	var old := String(p.leader)
+	var text := "　%sは転職しなかった" % p.name
+	if not unit.is_empty():
+		var err: String = core.change_person_class(pid, unit)
+		text = ("　" + err) if not err.is_empty() else "　%sが%sから%sに転職した" % [p.name, core.troop_name(old), core.troop_name(unit)]
+	# 押したボタンの合図の途中なので、すぐには外さず後で消す（表示は隠す）。
+	for child: Node in box.get_children():
+		child.hide()
+		child.queue_free()
+	_label(box, text, 18, Color(0.75, 1.0, 0.75))
 
 
 # 出撃待ちの物語へ渡す勝敗を保存に残す。戦闘画面を開かない占領も同じように進める。

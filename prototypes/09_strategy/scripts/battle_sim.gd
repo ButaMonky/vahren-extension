@@ -703,7 +703,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		if not map.void_cells.is_empty() and map.nearest_land(Vector2i(int(s.x),int(s.y)),"fly").x<0: continue
 		var person := _stage_person(owners, s, squad_i)
 		var troops := PackedInt32Array()
-		# 兵1人ずつの [兵種の定義, レベル, 伸ばした分]（troops と同じ並び。ranks が無ければ Lv1・伸ばし無し）。
+		# 兵1人ずつの [兵種の定義, レベル, 伸ばした分, 経験値, 兵種ID]（troops と同じ並び。ranks が無ければ Lv1・伸ばし無し）。
 		var troop_growth: Array = []
 		for tr in s["troops"]:
 			var tr_type: int = type_index[String(tr["type"])]
@@ -711,11 +711,12 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 			var ranks := Growth.normalize_ranks(tr.get("ranks"), int(tr["count"]), Growth.level_cap(tr_def, growth_rules))
 			for i in int(tr["count"]):
 				troops.append(tr_type)
-				troop_growth.append([tr_def, int(ranks[i][0]), Growth.rank_bonus(ranks[i]), ranks[i][1]])
+				troop_growth.append([tr_def, int(ranks[i][0]), Growth.rank_bonus(ranks[i]), ranks[i][1], String(tr["type"])])
 		var facing_vector := Vector2(float(s.facing[0]), float(s.facing[1]))
 		# 隊長のレベル分は装備・本人の補正を入れる前の兵種で求める（補正は Equipment.apply で兵種へ入るので二重に足さない）。
 		var leader_def: Dictionary = unit_defs.get(String(s.get("leader", "")), types[leader_types[squad_i]])
-		var growth_row := {"squad": s, "leader_def": leader_def, "troops": troop_growth, "rules": growth_rules, "person": person}
+		var growth_row := {"squad": s, "leader_def": leader_def, "troops": troop_growth, "rules": growth_rules, "person": person,
+			"base_troop": String(s.get("_base_troop", ""))}
 		if requested.has(person) and counts[person] == 1:
 			_reserves[person] = {"slot": squad_i, "team": int(s.team), "leader": leader_types[squad_i],
 				"troops": troops, "facing": facing_vector, "form": int(s.get("formation", "") == "line"),

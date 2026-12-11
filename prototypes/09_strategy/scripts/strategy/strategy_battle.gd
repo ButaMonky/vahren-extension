@@ -10,6 +10,7 @@ const BattleSim := preload("res://scripts/battle_sim.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const SquadAuthoring := preload("squad_authoring.gd")
+const Growth := preload("res://scripts/growth.gd")
 
 const MAX_TICKS := 20000     # 念のための上限（ふつうは戦闘の決まりの時間切れ 300 秒で終わる。時間切れは守り側の勝ち）
 
@@ -60,12 +61,11 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 				# 兵1人ずつの [レベル, 経験値(, 伸ばした分)] も渡す（戦闘でレベルの能力を足す）。
 				# 全員が Lv1・経験値0・伸ばし無しなら省く（戦闘側は省略を Lv1 として読むので結果は同じ）。
 				core.sync_troop_ranks(p)
-				var row := {"type": String(p["troop"]), "count": int(p["troops"])}
-				var ranks: Array = p["troop_ranks"]
-				if ranks.any(func(r: Array) -> bool: return r != [1, 0]):
-					row["ranks"] = ranks.duplicate(true)
-				troops.append(row)
+				troops = troop_rows(p)
 			var squad := {"team": team, "leader": String(p["leader"]), "troops": troops}
+			if troops.size() > 1 or (troops.size() == 1 and troops[0].type != String(p["troop"])):
+				# 転職した兵が混ざる部隊：戦果で兵を人材の troop と比べて4つ目を付け直すため、人材の troop を渡す。
+				squad["_base_troop"] = String(p["troop"])
 			SquadAuthoring.apply_person(squad, p, skills, equipment, catalog)
 			if core.growth_enabled():
 				# 戦闘中の経験値の材料：隊長の今の経験値、教育補正（兵の取得量にかける）、本人の撃破倍率。
@@ -113,6 +113,26 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	if not skills.is_empty():
 		stage["_battle_transform_skills"] = skills.duplicate(true)
 	return stage
+
+
+# 人材の兵を戦闘の squad.troops（[{type, count, ranks}]）にする。兵の並び（先に雇った順）を保ったまま、
+#   続けて同じ兵種の兵を1つの塊にまとめる（転職した兵は troop_ranks の4つ目の兵種）。
+#   ranks は4つ目を外した [レベル, 経験値(, 伸ばした分)]。塊の全員が Lv1・経験値0・伸ばし無しなら省く。
+static func troop_rows(p: Dictionary) -> Array:
+	var rows: Array = []
+	var base := String(p["troop"])
+	var ranks: Array = p.get("troop_ranks", [])
+	for i in mini(ranks.size(), int(p["troops"])):
+		var unit := Growth.rank_troop(ranks[i], base)
+		var rank: Array = Growth.with_rank_troop(ranks[i], base, base)
+		if rows.is_empty() or rows[-1].type != unit:
+			rows.append({"type": unit, "count": 0, "ranks": []})
+		rows[-1].count += 1
+		rows[-1].ranks.append(rank)
+	for row: Dictionary in rows:
+		if not row.ranks.any(func(r: Array) -> bool: return r != [1, 0]):
+			row.erase("ranks")
+	return rows
 
 
 # 画面なしで最後まで回す
