@@ -130,30 +130,30 @@ func _add_result_film(events: Control, outcome: String, entry: String) -> bool:
 	var picker := _last_file(work)
 	picker.file_selected.emit(_picture_path(outcome))
 	await process_frame
-	_pick_id(work._kinds, "text")
-	_press(work, "トラックを足す")
-	_pick_text(_field(work._fields, "項目"), "縦位置")
-	var caption_y := _field(work._fields, "基本の値") as SpinBox
-	if caption_y != null:
-		caption_y.value = 510.0
-	if not _check(caption_y != null and _pick_text(_field(work._fields, "項目"), "字幕の本文"), "字幕の位置と文字の項目を選ぶ"):
-		return false
-	await process_frame
 	var expected: Array[String] = [film.before, film.after]
 	for i in expected.size():
 		var time := 0.0 if i == 0 else CHANGE_AT
 		var ruler: Control = work._timeline
 		_click(ruler, Vector2(ruler.pixel(time), 10.0))
-		if not is_equal_approx(work.time, time) or not _press(work._fields, "再生位置にキーを足す"):
+		if not is_equal_approx(work.time, time):
 			return _check(false, "字幕の時刻と内容を画面で編集する")
-		var body := _field(work._fields, "キーの値") as TextEdit
-		if body == null:
-			return _check(false, "字幕の時刻と内容を画面で編集する")
+		_pick_id(work._kinds, "text")
+		_press(work, "トラックを足す")
+		await process_frame
+		var body := work.find_child("TextBody", true, false) as TextEdit
+		if not _check(body != null, "テキストの本文欄を選ぶ"):
+			return false
 		body.text = expected[i]
 		body.text_changed.emit()
+		var track: Dictionary = work._current()
+		track.start = time
+		if i == 0:
+			track.end = CHANGE_AT
+		track.properties.y = 510.0
 	var shot: Dictionary = events._node().shot
-	return _check(shot.tracks.size() == 2 and shot.tracks[0].source == _picture_path(outcome)
-		and shot.tracks[1].keys.text.size() == 2, "背景と二時刻の字幕を「%s」に記録" % film.title)
+	return _check(shot.tracks.size() == 3 and shot.tracks[0].source == _picture_path(outcome)
+		and shot.tracks[1].properties.text == film.before and shot.tracks[2].properties.text == film.after,
+		"背景と二時刻のテキストを「%s」に記録" % film.title)
 
 
 # 別プロセスの作者設定とセーブ枠を空の場所へ切り替える。
