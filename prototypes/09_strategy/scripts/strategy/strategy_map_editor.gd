@@ -24,6 +24,8 @@ const ACTIONS := {"select": "選ぶ・動かす", "add": "拠点を足す", "roa
 const MAP_HISTORY_LIMIT := 40
 
 var doc := Document.new()
+# #1319：イベント編集で削除した場面の保管。同じ作品を編集しているあいだ、画面を開き直しても残す（作品ファイルには保存しない）。
+var _deleted_scene_hold: Array = []
 var initial_data := {}
 var initial_portable_work := {}
 # 試遊から戻る時に、保存先と未保存の印を復元する（#1183）。work_session() の値。
@@ -1482,6 +1484,7 @@ func _finish_repair(refresh := true) -> void:
 
 func _set_document(path: String, texture: Texture2D = null) -> void:
 	_project_issues.reset()
+	_deleted_scene_hold = []  # 別の作品に切り替えたら、前の作品の復元候補を混ぜない（#1319）
 	if is_instance_valid(_battle_map_event):
 		_battle_map_event.queue_free()
 	_battle_map_event = null
@@ -1859,6 +1862,7 @@ func _open_events(event_id := "", node_id := "", track_index := -1, seek_time :=
 		events = EventEditor.new()
 		events.scenario = doc.data
 		events.edit_state = _edit_state
+		events.share_deleted_scenes(_deleted_scene_hold)  # #1319：地図との往復でも復元候補を残す
 		events.battle_map_requested.connect(_focus_battle_map.bind(events))
 		events.close_requested.connect(func():
 			events._shot.end_edit_session()
