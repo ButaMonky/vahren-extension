@@ -167,6 +167,7 @@ var _origin := {}
 var _composition_choices: Array[Dictionary] = []
 var _composition_labels := {}
 var _composition_status: Label
+var _repair_track_path: Array[String] = []
 var _mask_panel_open := false
 var _mask_show_bounds := true
 var _mask_overlay: BoundsOverlay
@@ -1320,6 +1321,7 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 		_timeline.reset_view()
 	else:
 		_finish_current_gesture()
+	_mark_numbered_embedded_layers(value)
 	var upgraded := Cuts.upgrade_layer_order(value)
 	if not is_same(value, upgraded):
 		value.merge(upgraded, true)
@@ -1367,6 +1369,18 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	history_changed.emit()
 
 
+# 段番号がすでにある埋め込みには、種類別の旧描画順を適用しない。
+func _mark_numbered_embedded_layers(parent: Dictionary, depth := 0) -> void:
+	if depth >= Cuts.COMPOSITION_MAX_DEPTH or not parent.get("tracks") is Array:
+		return
+	for track: Variant in parent.tracks:
+		if track is Dictionary and track.get("kind") == Cuts.COMPOSITION and track.get("shot") is Dictionary:
+			var child: Dictionary = track.shot
+			if not child.has("layer_order") and child.get("tracks") is Array and Layers.layered(child):
+				child.layer_order = "free"
+			_mark_numbered_embedded_layers(child, depth + 1)
+
+
 # 別の場面から前の場面を取り消せないよう、操作の列を閉じる。
 func end_edit_session() -> void:
 	if shot.is_empty():
@@ -1377,6 +1391,7 @@ func end_edit_session() -> void:
 	shot = {}
 	_origin = {}
 	_project = {}
+	_repair_track_path.clear()
 	_saved_model = {}
 	_last_model = {}
 	_history.clear()
@@ -2096,12 +2111,17 @@ func add_track(kind: String, insert_at := -1) -> void:
 
 # #1220：選んでいる帯（主選択）の行を、タイムラインの縦の表示範囲に入れる。見えていれば動かさない。
 func reveal_selected_band() -> bool:
-	if _display != 0 or selected < 0 or selected >= shot.get("tracks", []).size():
+	return _reveal_track(selected)
+
+
+# 検査で鍵がかかった帯を開くときにも、その帯の行を表示範囲に入れる。
+func _reveal_track(index: int) -> bool:
+	if _display != 0 or index < 0 or index >= shot.get("tracks", []).size():
 		return false
 	var row := -1
 	for i in _timeline.rows.size():
 		var item: Dictionary = _timeline.rows[i]
-		if int(item.track) == selected and String(item.prop).is_empty():
+		if int(item.track) == index and String(item.prop).is_empty():
 			row = i
 			break
 	if row < 0:
@@ -2310,9 +2330,40 @@ func _id(prefix: String) -> String:
 	return "%s_%d" % [prefix, n]
 
 
+# 検査からは帯のIDで探し、埋め込みの子を直せる親の設定欄を開く。
+func focus_repair_track(path: Array) -> void:
+	var target := Composition.track_at_path(shot, path)
+	if target.is_empty():
+		return
+	var index := KeyTools.track_index(shot, path[0])
+	var locked := Composition.locked_track_at_path(shot, path)
+	if not locked.is_empty():
+		_band_selection.clear()
+		_key_selection.clear()
+		select_track(-1)
+		_select_display(0)
+		_reveal_track(index)
+		_timeline.reveal_time(float(shot.tracks[index].start))
+		var note := "帯「%s」（%s）に鍵がかかっています。" % [track_title(locked), locked.id]
+		if not is_same(locked, target):
+			note = "使用箇所は帯「%s」（%s）です。%s" % [track_title(target), target.id, note]
+		if is_same(locked, shot.tracks[index]):
+			note += " 帯の行で鍵を外してから、問題の場所を開き直してください。"
+		else:
+			note += " 埋め込まれた子の帯の鍵は、この画面では操作できません。"
+		_show_track_status(note)
+		return
+	_repair_track_path.assign(path)
+	_settings_open = true
+	select_track(index)
+	_reveal_track(index)
+
+
 func select_track(i: int) -> void:
 	if i >= 0 and i < shot.tracks.size() and shot.tracks[i].get("locked", false):
 		return
+	if not _repair_track_path.is_empty() and (i < 0 or i >= shot.tracks.size() or shot.tracks[i].id != _repair_track_path[0]):
+		_repair_track_path.clear()
 	_show_track_status("")
 	var previous := selected
 	selected = i if i >= 0 and i < shot.tracks.size() else -1
@@ -6234,6 +6285,11 @@ func _composition_settings(track: Dictionary) -> void:
 		_button(_fields, "参照先を選び直す…", _choose_composition.bind(track)).name = "StoryCompositionChange"
 	elif track.has("shot"):
 		_label("戦闘へ取り込んだ演出です。元の場面を編集しても、この内容は変わりません。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		if _repair_track_path.size() > 1 and _repair_track_path[0] == track.id:
+			var child := Composition.track_at_path(shot, _repair_track_path)
+			if child.get("kind") == Cuts.COMPOSITION and child.has("shot_ref"):
+				_label("埋め込んだ帯「%s」　%s" % [child.get("title", child.id), _composition_label(child)]).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				_button(_fields, "参照先を選び直す…", _choose_composition.bind(child, -1, _repair_track_path.duplicate())).name = "StoryCompositionChange"
 	else:
 		_button(_fields, "参照先を選ぶ…", _choose_composition.bind(track)).name = "StoryCompositionChange"
 	_source_offset_field(track, "元の演出の何秒から使うか", &"StoryCompositionSourceIn",
@@ -6325,12 +6381,19 @@ func _source_offset_field(track: Dictionary, title: String, field_id: StringName
 
 
 # 参照先を決めるまで、現在の演出にはトラックを増やさない。
-func _choose_composition(track: Dictionary = {}, insert_at := -1) -> void:
+func _choose_composition(track: Dictionary = {}, insert_at := -1, nested_path: Array[String] = []) -> void:
 	var choices := _available_compositions()
 	if choices.is_empty():
 		_show_composition_problem("この場面とは別に、同じ作品へ演出の場面を作ってください。")
 		return
 	pause()
+	var opened_shot := shot
+	var path := nested_path.duplicate()
+	if path.is_empty() and not track.is_empty():
+		path.append(track.id)
+	var opened_reference: Variant = track.get("shot_ref")
+	if opened_reference is Dictionary:
+		opened_reference = opened_reference.duplicate(true)
 	var dialog := ConfirmationDialog.new()
 	dialog.title = "参照する演出を選ぶ"
 	dialog.ok_button_text = "この演出を使う"
@@ -6358,12 +6421,21 @@ func _choose_composition(track: Dictionary = {}, insert_at := -1) -> void:
 	var accept := dialog.get_ok_button()
 	accept.name = "StoryCompositionAdd"
 	dialog.confirmed.connect(func():
+		var current := Composition.track_at_path(shot, path)
+		if not is_same(shot, opened_shot) or not is_same(Composition.source_shot(_project, _origin), opened_shot) \
+				or (not path.is_empty() and (not is_same(current, track) or current.get("kind") != Cuts.COMPOSITION
+					or current.has("shot") or current.get("shot_ref") != opened_reference)):
+			notice.text = "選んだ帯の参照が変わりました。作品の検査を更新して、もう一度開いてください。"
+			return
+		if not Composition.locked_track_at_path(shot, path).is_empty():
+			notice.text = "帯に鍵がかかっています。鍵を外してから選び直してください。"
+			return
 		var reference: Dictionary = picker.get_selected_metadata()
-		var problem := _check_composition(reference, track)
+		var problem := _check_composition(reference, current, path)
 		if not problem.is_empty():
 			notice.text = problem
 			return
-		_set_composition(reference, float(choices[picker.selected].duration), track, insert_at)
+		_set_composition(reference, float(choices[picker.selected].duration), current, insert_at, path)
 		dialog.queue_free())
 	dialog.canceled.connect(dialog.queue_free)
 	add_child(dialog)
@@ -6371,26 +6443,27 @@ func _choose_composition(track: Dictionary = {}, insert_at := -1) -> void:
 
 
 # 健全な台本では合計も検査し、壊れた草稿は参照を一つずつ直せる。
-func _check_composition(reference: Dictionary, track: Dictionary = {}) -> String:
-	var end := minf(1.0, float(shot.duration))
-	var candidate := {"id": _id(Cuts.COMPOSITION), "kind": Cuts.COMPOSITION, "start": 0.0, "end": end}
-	if Layers.layered(shot):
-		candidate.layer = Layers.max_layer(shot) + 1
-	if not track.is_empty():
-		candidate = track.duplicate()
-		candidate.erase("shot")
+func _check_composition(reference: Dictionary, track: Dictionary = {}, path: Array[String] = []) -> String:
+	var trial := shot.duplicate(true)
+	var target_path := path.duplicate()
+	var candidate: Dictionary
+	if track.is_empty():
+		var end := minf(1.0, float(shot.duration))
+		candidate = {"id": _id(Cuts.COMPOSITION), "kind": Cuts.COMPOSITION, "start": 0.0, "end": end}
+		if Layers.layered(shot):
+			candidate.layer = Layers.max_layer(shot) + 1
+		trial.tracks.append(candidate)
+		target_path.append(candidate.id)
+	else:
+		if target_path.is_empty():
+			target_path.append(track.id)
+		candidate = Composition.track_at_path(trial, target_path)
 	candidate["shot_ref"] = reference
-	var trial := {"duration": shot.duration, "tracks": [candidate]}
-	if Composition.resolve(shot, _project, _origin).problem.is_empty():
-		trial.tracks = shot.tracks.duplicate()
-		if track.is_empty():
-			trial.tracks.append(candidate)
-		else:
-			trial.tracks[shot.tracks.find(track)] = candidate
-	return Composition.resolve(trial, _project, _origin).problem
+	return Composition.reference_replacement_problem(trial, _project, _origin, target_path)
 
 
-func _set_composition(reference: Dictionary, length: float, track: Dictionary, insert_at := -1) -> void:
+func _set_composition(reference: Dictionary, length: float, track: Dictionary, insert_at := -1,
+		path: Array[String] = []) -> void:
 	var before := _edit_view()
 	if track.is_empty():
 		var start := clampf(time, 0.0, maxf(0.0, float(shot.duration) - minf(length, 0.01)))
@@ -6399,7 +6472,7 @@ func _set_composition(reference: Dictionary, length: float, track: Dictionary, i
 		_place_new_track(track, insert_at)
 	track["shot_ref"] = reference
 	_settings_open = true
-	select_track(shot.tracks.find(track))
+	select_track(KeyTools.track_index(shot, path[0] if not path.is_empty() else track.id))
 	_changed("参照する演出を設定", before)
 
 

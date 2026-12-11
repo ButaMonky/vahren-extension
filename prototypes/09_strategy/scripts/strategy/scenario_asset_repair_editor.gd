@@ -5,6 +5,8 @@ extends AcceptDialog
 const CONTENT_WIDTH := 560.0
 const FILTERS := {
 	"image": ["*.png ; PNG画像"],
+	"frame_png": ["*.png ; PNG画像"],
+	"gpu_font": ["*.ttf, *.otf, *.ttc ; 書体"],
 	"audio": ["*.wav, *.ogg, *.mp3 ; 音声"],
 	"rig": ["*.json ; 動きの定義"],
 }

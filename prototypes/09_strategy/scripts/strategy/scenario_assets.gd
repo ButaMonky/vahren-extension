@@ -6,6 +6,7 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const Cuts := preload("cutscene_sample.gd")
+const Composition := preload("cutscene_composition.gd")
 const Timing := preload("cutscene_timeline_diagnostics.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
@@ -127,8 +128,18 @@ func _embedded_asset_missing(ref: Dictionary, resolved: String, kind: String) ->
 
 # 参照と使用箇所を同時に集め、壊れた親素材と動きの部品を区別する。
 static func missing_uses(data: Dictionary, root: String) -> Array[Dictionary]:
+	return _missing_references(_references(data), root)
+
+
+# 通常の作品検査も、修復画面と同じ演出素材の使用箇所を使う。
+static func event_issues(data: Dictionary, root: String = "") -> Array[Dictionary]:
+	return _issue_rows(_missing_references(_event_references(data), root))
+
+
+# 共通の素材検査で、素材そのものと動きに含まれる部品を区別する。
+static func _missing_references(refs: Array[Dictionary], root: String) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	for ref: Dictionary in _references(data):
+	for ref: Dictionary in refs:
 		var source := _source_path(ref)
 		if not _exists(source, ref.get("pack_kind", ref.kind)):
 			_add_missing(result, ref, root)
@@ -141,7 +152,11 @@ static func missing_uses(data: Dictionary, root: String) -> Array[Dictionary]:
 
 # 修復用の一覧には参照先のコンテナを渡さない。
 static func issues(data: Dictionary, root: String) -> Array[Dictionary]:
-	var result := missing_uses(data, root)
+	return _issue_rows(missing_uses(data, root))
+
+
+# 一覧用に、変更可能な辞書への参照を取り除く。
+static func _issue_rows(result: Array[Dictionary]) -> Array[Dictionary]:
 	for entry: Dictionary in result:
 		entry.erase("owner")
 		entry.erase("key")
@@ -335,7 +350,7 @@ func replace_missing(data: Dictionary, root: String, issue: Dictionary, replacem
 	var uses := missing_uses(data, root)
 	var selected: Dictionary = {}
 	for ref: Dictionary in uses:
-		if _same_use(ref, issue):
+		if same_use(ref, issue):
 			selected = ref
 			break
 	if selected.is_empty():
@@ -344,13 +359,18 @@ func replace_missing(data: Dictionary, root: String, issue: Dictionary, replacem
 	if selected.route == "repair_embedded":
 		problem = "この素材は戦闘地図に埋め込まれています。地図の使用箇所を確認して書き出し直してください。"
 		return false
+	var respect_lock: bool = issue.get("respect_track_lock", false)
+	if respect_lock and selected.get("track_locked", false):
+		problem = "帯に鍵がかかっています。鍵を外してから素材を選び直してください。"
+		return false
 	var stored := ProjectSettings.localize_path(ProjectSettings.globalize_path(replacement).simplify_path())
 	problem = replacement_problem(selected.kind, stored)
 	if not problem.is_empty():
 		return false
 	var matches: Array[Dictionary] = []
 	for ref: Dictionary in uses:
-		if _same_use(ref, selected) or (replace_all and ref.route != "repair_embedded"
+		if same_use(ref, selected) or (replace_all and ref.route != "repair_embedded"
+				and (not respect_lock or not ref.get("track_locked", false))
 				and ref.kind == selected.kind and ref.has("rig_source") == selected.has("rig_source")
 				and _asset_key(_source_path(ref)) == _asset_key(_source_path(selected))):
 			matches.append(ref)
@@ -361,11 +381,32 @@ func replace_missing(data: Dictionary, root: String, issue: Dictionary, replacem
 	return true
 
 
-static func _same_use(a: Dictionary, b: Dictionary) -> bool:
-	for key: String in ["route", "id", "slot", "kind", "path", "rig_slot"]:
+# 帯の使用箇所は並べ替えで変わる欄番号を使わず、元の素材まで照合する。
+static func same_use(a: Dictionary, b: Dictionary) -> bool:
+	if a.get("asset_route", a.get("route")) != b.get("asset_route", b.get("route")):
+		return false
+	for key: String in ["id", "node", "kind", "path", "rig_source", "rig_slot"]:
 		if a.get(key) != b.get(key):
 			return false
-	return true
+	if a.has("track_path") or b.has("track_path"):
+		return a.get("track_path") == b.get("track_path") and a.get("field") == b.get("field") \
+			and a.get("track_kind") == b.get("track_kind") and Composition.same_identity(a.get("track_identity"), b.get("track_identity"))
+	if a.has("line_identity") or b.has("line_identity"):
+		return Composition.same_identity(a.get("line_identity"), b.get("line_identity")) and a.get("field") == b.get("field")
+	return a.get("slot") == b.get("slot")
+
+
+# 台詞を並べ替えてからでも、現在の行を選んで編集欄を開く。
+static func dialogue_line_index(node: Dictionary, issue: Dictionary) -> int:
+	var identity := issue.get("line_identity") as Composition.UseIdentity
+	if identity == null:
+		return int(issue.get("dialogue_line", -1))
+	var lines: Variant = node.get("lines")
+	if lines is Array:
+		for index: int in lines.size():
+			if lines[index] is Dictionary and identity.matches(lines[index]):
+				return index
+	return -1
 
 
 static func _asset_key(path: String) -> String:
@@ -577,20 +618,35 @@ static func _references(data: Dictionary) -> Array[Dictionary]:
 				# 修復ではほかの画像と同じ欄を使い、作品にはPNG本体を同梱する。
 				_ref(out, portraits, face, "image", {"route": "repair_person_portrait", "id": id, "slot": face,
 					"pack_kind": "frame_png", "label": "人材「%s」／顔の絵「%s」" % [person.get("name", id), label]})
-	for event: Dictionary in data.get("events", []):
-		for node: Dictionary in event.nodes:
-			if node.kind not in ["shot", "dialogue"]:
+	out.append_array(_event_references(data))
+	return out
+
+
+# 参照先のシーンを再帰展開せず、作品に保存された場面から直接集める。
+static func _event_references(data: Dictionary) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var events: Variant = data.get("events", [])
+	if not events is Array:
+		return out
+	for event: Variant in events:
+		if not event is Dictionary or not event.get("id") is String or not event.get("nodes") is Array:
+			continue
+		for node: Variant in event.nodes:
+			if not node is Dictionary or not node.get("id") is String:
 				continue
 			var context := {"route": "repair_event", "id": event.id, "node": node.id,
 				"slot": node.id, "label": "イベント「%s」／場面「%s」" % [event.get("name", event.id), node.get("title", node.id)]}
-			if node.kind == "shot":
+			if node.get("kind") == "shot" and node.get("shot") is Dictionary:
+				var track_path: Array[String] = []
+				context.track_path = track_path
 				_shot_fields(out, node.shot, context)
-			elif node.get("lines") is Array:
+			elif node.get("kind") == "dialogue" and node.get("lines") is Array:
 				for index: int in node.lines.size():
 					var row: Variant = node.lines[index]
 					if row is Dictionary:
 						var use := context.duplicate()
 						use.dialogue_line = index
+						use.line_identity = Composition.UseIdentity.new(row)
 						use.pack_kind = "dialogue_audio"
 						use.slot = "%s/lines/%d" % [node.id, index]
 						use.label = "%s／台詞%d" % [context.label, index + 1]
@@ -612,24 +668,32 @@ static func _shot_fields(out: Array[Dictionary], shot: Dictionary, parent: Dicti
 		var context := parent.duplicate()
 		context.slot = "%s/%d/%s" % [parent.slot, index, track.get("id", "")]
 		context.track = index if depth == 0 else parent.track
+		if context.has("track_path"):
+			if not track.get("id") is String or String(track.id).is_empty():
+				continue
+			context.track_path = parent.track_path.duplicate()
+			context.track_path.append(track.id)
+			context.track_identity = Composition.UseIdentity.new(track)
+			context.track_kind = track.get("kind")
+			context.track_locked = parent.get("track_locked", false) or track.get("locked", false) == true
 		context.label = "%s／帯「%s」" % [parent.label, track.get("title", track.get("id", index + 1))]
-		var kind := String(track.get("kind", ""))
-		if kind == Cuts.COMPOSITION and track.get("shot") is Dictionary:
+		var kind: String = track.kind if track.get("kind") is String else ""
+		if kind == Cuts.COMPOSITION and track.get("shot") is Dictionary and not track.has("shot_ref"):
 			_shot_fields(out, track.shot, context, depth + 1)
 		var mask: Variant = track.get("mask")
-		if mask is Dictionary and String(mask.get("source", "")).get_extension().to_lower() == "png":
+		if mask is Dictionary and mask.get("source") is String and String(mask.source).get_extension().to_lower() == "png":
 			_ref(out, mask, "source", "image", _with_field(context, "mask", "マスク画像"))
 		match kind:
 			"background":
 				_ref(out, track, "source", "image", _with_field(context, "source", "背景画像"))
 			"portrait":
-				var rig := String(track.get("source", "")).get_extension().to_lower() == "json"
+				var source: Variant = track.get("source")
+				var rig: bool = source is String and source.get_extension().to_lower() == "json"
 				_ref(out, track, "source", "rig" if rig else "image", _with_field(context, "source", "立ち絵の動き" if rig else "立ち絵画像"))
 			"audio":
 				_ref(out, track, "source", "audio", _with_field(context, "source", "音声"))
 			"text":
-				if String(track.get("voice", "")) != "":
-					_ref(out, track, "voice", "audio", _with_field(context, "voice", "台詞の声"))
+				_ref(out, track, "voice", "audio", _with_field(context, "voice", "台詞の声"))
 			"message_window":
 				var settings: Variant = track.get("properties", {})
 				if settings is Dictionary:

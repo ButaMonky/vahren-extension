@@ -10,6 +10,7 @@ const EventEditor := preload("scenario_event_editor.gd")
 const FactionEditor := preload("scenario_faction_editor.gd")
 const ProjectInspector := preload("scenario_project_inspector.gd")
 const AssetRepairEditor := preload("scenario_asset_repair_editor.gd")
+const Composition := preload("cutscene_composition.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
@@ -2139,7 +2140,8 @@ func _choose_person_motion(window: AcceptDialog, person: Dictionary, refresh: Ca
 	dialog.popup_centered_ratio(0.65)
 
 
-func _open_events(event_id := "", node_id := "", track_index := -1, seek_time := -1.0) -> EventEditor:
+func _open_events(event_id := "", node_id := "", track_index := -1, seek_time := -1.0,
+		issue: Dictionary = {}) -> EventEditor:
 	var events := _battle_map_event
 	if is_instance_valid(events):
 		_return_to_battle_scene(event_id.is_empty())
@@ -2153,7 +2155,8 @@ func _open_events(event_id := "", node_id := "", track_index := -1, seek_time :=
 			events._shot.end_edit_session()
 			events.queue_free())
 		add_child(events)
-	_focus_event_issue(events, {"id": event_id, "node": node_id, "track": track_index, "time": seek_time})
+	var target := issue if not issue.is_empty() else {"id": event_id, "node": node_id, "track": track_index, "time": seek_time}
+	_focus_event_issue(events, target)
 	return events
 
 
@@ -2188,25 +2191,20 @@ func _return_to_battle_scene(focus_destination := true) -> void:
 
 
 # 該当場面と直接編集できる帯を、既存の演出画面で選ぶ。
-func _focus_event_issue(events: EventEditor, issue: Dictionary) -> void:
-	if not is_instance_valid(events):
+func _focus_event_issue(events: EventEditor, issue: Dictionary, refresh := false) -> void:
+	if not is_instance_valid(events) or events.is_queued_for_deletion() or events.edit_state != _edit_state:
 		return
-	var index := _entry_index(doc.data.get("events", []), String(issue.get("id", "")))
+	var entries: Array = doc.data.get("events", [])
+	var index := _entry_index(entries, String(issue.get("id", "")))
 	if index < 0:
 		return
-	events.select_event(index)
-	var nodes: Array = events._event().get("nodes", [])
-	var scene := _entry_index(nodes, String(issue.get("node", "")))
-	if scene < 0:
-		return
-	events.select_node(scene)
-	if issue.has("dialogue_line"):
-		events.focus_dialogue_line(int(issue.dialogue_line))
-	var track: int = issue.get("track", -1)
-	if nodes[scene].kind == "shot" and track >= 0 and track < nodes[scene].shot.get("tracks", []).size():
-		events._shot.select_track(track)
-		if float(issue.get("time", -1.0)) >= 0.0:
-			events._shot.seek(issue.time)
+	var scene := _entry_index(entries[index].get("nodes", []), String(issue.get("node", "")))
+	if events.event_index != index or events.node_index != scene:
+		events.select_event(index, maxi(scene, 0))
+	elif refresh:
+		events._rebuild()
+	if scene >= 0:
+		events.focus_shot_issue(issue)
 
 
 # 欠落素材の修復を続ける間だけ、専用の窓を開く。
@@ -2217,7 +2215,7 @@ func _inspect_project() -> void:
 			var window := ProjectInspector.new()
 			window.issues = missing
 			window.repair_title = String(doc.data.name)
-			window.fix_requested.connect(_go_to_project_issue, CONNECT_DEFERRED)
+			window.fix_requested.connect(_follow_repair_issue.bind(_edit_state), CONNECT_DEFERRED)
 			add_child(window)
 			window.popup_centered(Vector2i(720, 360))
 			return
@@ -2226,17 +2224,30 @@ func _inspect_project() -> void:
 
 
 func _refresh_project_issues() -> void:
-	_project_issues.replace_issues(ProjectInspector.inspect(doc.data))
+	_project_issues.replace_issues(ProjectInspector.inspect(doc.data, doc._portable_root))
+
+
+# 配布物の修復窓からも、押された時点の使用箇所を引き直す。
+func _follow_repair_issue(issue: Dictionary, opened_state: EventEditor.EditState) -> void:
+	if opened_state != _edit_state:
+		return
+	var current := ProjectInspector.current_issue(doc.asset_issues(), issue)
+	if current.is_empty():
+		_inspect_project()
+		_status.text = "変更を検査に反映しました。一覧から場所を選び直してください。"
+		return
+	_go_to_project_issue(current)
 
 
 # 修正や帯の並べ替えで古くなった行から、別の場所へ誤って移らない。
 func _follow_current_project_issue(issue: Dictionary) -> void:
-	var current := ProjectInspector.inspect(doc.data)
-	if not current.has(issue):
-		_project_issues.replace_issues(current)
+	var rows := ProjectInspector.inspect(doc.data, doc._portable_root)
+	var current := ProjectInspector.current_issue(rows, issue)
+	if current.is_empty():
+		_project_issues.replace_issues(rows)
 		_status.text = "変更を検査に反映しました。一覧から場所を選び直してください。"
 		return
-	_go_to_project_issue(issue)
+	_go_to_project_issue(current)
 
 
 # 一覧にあった場所を、作者が普段使う編集画面で選ぶ。
@@ -2277,39 +2288,61 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 		"equipment_definition": _open_equipment(id)
 		"person_equipment": _open_equipment("", id)
 		"event":
-			var events := _open_events(id, issue.node, int(issue.get("track", -1)), float(issue.get("time", -1.0)))
-			events.focus_battle_field(String(issue.get("field", "")))
+			if issue.has("asset_route"):
+				_open_asset_repair(issue)
+			else:
+				var events := _open_events(id, issue.node, -1, -1.0, issue)
+				events.focus_battle_field(String(issue.get("field", "")))
 
 
 # 演出の使用箇所を開き、元の参照を示す窓で差し替える。
 func _open_asset_repair(issue: Dictionary) -> void:
 	var preview: EventEditor = null
 	if issue.has("node") and issue.route != "repair_embedded":
-		preview = _open_events(issue.id, issue.node, int(issue.get("track", -1)))
-		if preview != null and issue.has("dialogue_line"):
-			preview.focus_dialogue_line(int(issue.dialogue_line))
+		preview = _open_events(issue.id, issue.node, -1, -1.0, issue)
+		if issue.get("respect_track_lock", false) and issue.get("track_locked", false):
+			return
+		if issue.has("track_path"):
+			# 古い形式の埋め込み帯は、編集画面で段を移行した後の使用箇所を覚える。
+			var track := Composition.track_at_path(preview._shot.shot, issue.track_path)
+			if track.is_empty():
+				return
+			issue = issue.duplicate()
+			issue.track_identity = Composition.UseIdentity.new(track)
 	var window := AssetRepairEditor.new()
 	window.issue = issue
-	window.apply_replacement = _apply_asset_replacement.bind(issue, preview)
+	window.apply_replacement = _apply_asset_replacement.bind(issue, preview, _edit_state)
 	add_child(window)
 	window.popup_centered(Vector2i(610, 260))
 
 
-func _apply_asset_replacement(path: String, replace_all: bool, issue: Dictionary, preview: EventEditor) -> String:
+func _apply_asset_replacement(path: String, replace_all: bool, issue: Dictionary, preview: EventEditor,
+		opened_state: EventEditor.EditState) -> String:
+	if opened_state != _edit_state:
+		return "作品が変わりました。作品の検査を開き直してください。"
 	if not doc.repair_asset(issue, path, replace_all):
+		if _project_issues.visible:
+			_refresh_project_issues()
 		return doc.problem
 	mark_dirty()
 	if issue.route == "repair_background":
 		map_canvas.background = StrategyData.map_texture(String(doc.data.get("map_image", "")))
 	map_canvas.queue_redraw()
-	_focus_event_issue.call_deferred(preview, issue)
+	_focus_event_issue.call_deferred(preview, issue, true)
+	if _project_issues.visible:
+		_refresh_project_issues()
 	_report_repair_progress()
 	return ""
 
 
 func _report_repair_progress() -> void:
 	var left := doc.asset_issues().size()
-	_status.text = ("残りの欠落箇所 %d 件" % left) if left else "欠落素材を修復しました。別名で保存するか、作品を書き出してください。"
+	if left > 0:
+		_status.text = "残りの欠落箇所 %d 件" % left
+	elif doc.repairing_assets:
+		_status.text = "欠落素材を修復しました。別名で保存するか、作品を書き出してください。"
+	else:
+		_status.text = "欠落素材を修復しました。"
 
 
 func _entry_index(rows: Array, id: String) -> int:

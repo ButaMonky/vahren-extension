@@ -233,6 +233,22 @@ func focus_dialogue_line(index: int) -> void:
 		_rebuild()
 
 
+# イベントの検査から、台詞か演出素材を選んだ状態にする。
+func focus_shot_issue(issue: Dictionary) -> void:
+	if issue.has("dialogue_line"):
+		focus_dialogue_line(Authoring.Assets.dialogue_line_index(_node(), issue))
+	if _node().get("kind") != "shot":
+		return
+	if issue.has("track_path"):
+		_shot.focus_repair_track(issue.track_path)
+	else:
+		var index: int = issue.get("track", -1)
+		if index >= 0 and index < _shot.shot.get("tracks", []).size():
+			_shot.select_track(index)
+	if float(issue.get("time", -1.0)) >= 0.0:
+		_shot.seek(issue.time)
+
+
 func _stop_dialogue_voice() -> void:
 	if _voice_preview != null:
 		_voice_preview.stop()
