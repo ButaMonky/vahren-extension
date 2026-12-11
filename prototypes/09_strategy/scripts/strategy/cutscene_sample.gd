@@ -876,17 +876,26 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	var has_followup := false
 	var timeline := Clock.BirthTimeline.new(clock) if not clock.is_empty() else null
 	var expressions := {}
+	var wait_onsets := _message_onsets(clock, at)
 	# テキストの物は、出ている間だけ立ち絵の表情を替える（後の物が勝つ）。
 	for track: Dictionary in shot.get("tracks", []):
-		if track.kind == "text" and at >= float(track.start) and (at < float(track.end) or (at == float(track.end) and float(track.end) >= duration)):
-			expressions.merge(track.get("expressions", {}), true)
+		if track.kind == "text":
+			var start := float(track.start)
+			var end := float(track.end)
+			var position := at if at >= start else float(wait_onsets.get(track.id, at))
+			if position >= start and (position < end or (position == end and end >= duration)):
+				expressions.merge(track.get("expressions", {}), true)
 	for track: Dictionary in shot.get("tracks", []):
 		var start := float(track.start)
 		var end := float(track.end)
 		var kind: String = track.kind
-		if at < start or at > end or (at == end and (end < duration or kind == COMPOSITION)):
+		var position := at if at >= start else float(wait_onsets.get(track.id, at))
+		if position < start or position > end or (position == end and (end < duration or kind == COMPOSITION)):
 			continue
-		var travel := Motion.key_time(track, at, clock)
+		# 台詞は親の進行時計に合わせ、停止中に先の文字へ進まないようにする。
+		var travel := position
+		if not (kind == "text" and clock.has("scene") and track.get("run_during_wait", false) and Message.is_dialogue(track)):
+			travel = Motion.key_time(track, position, clock)
 		if kind == "camera":
 			result.camera = camera_at(track, travel)
 			continue
@@ -902,7 +911,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			pose.expression = expressions[track.id]
 		if kind == COMPOSITION:
 			var previous_frames: int = result.compositions.size()
-			_sample_composition(track, at, key_time, pose, result.compositions)
+			var branch: Dictionary = clock.get("scene", {}).get("branches", {}).get(track.id, {})
+			_sample_composition(track, position, key_time, pose, result.compositions, branch)
 			if result.compositions.size() > previous_frames:
 				result.order.append({"kind": kind, "slot": previous_frames, "id": track.id})
 			if include_trails and result.compositions.size() > previous_frames and track.has("trail"):
@@ -927,7 +937,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 					if frame.has("trails"):
 						result["has_portrait_trails"] = true
 			elif kind == "text":
-				_sample_text(track, frame, key_time, clock, at, result)
+				_sample_text(track, frame, key_time, clock, position, result)
 			elif kind == PARTICLE:
 				if track.has("bone_emitter") and origins != null:
 					var series := origins.resolve(shot, track)
@@ -961,6 +971,26 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	return result
 
 
+# ちょうど帯の開始で止まった台詞だけ、差し引きの丸めを元の台本時刻で補う。
+static func _message_onsets(clock: Dictionary, at: float) -> Dictionary:
+	var result := {}
+	var path: Array = clock.get("scene_path", [])
+	var depth := path.size()
+	var parent_time := float(clock.get("scene_time", at))
+	var roundoff := maxf(absf(parent_time), absf(at)) * 1e-15
+	for stop: Dictionary in clock.get("message_waits", []):
+		var address: Array = stop.path
+		var arrival := float(stop.time)
+		if address.size() < depth or address.slice(0, depth) != path or arrival > parent_time or parent_time - arrival > roundoff:
+			continue
+		var local := float(stop.scene_times[depth])
+		if local <= at or local - at > roundoff:
+			continue
+		var id: String = stop.track if address.size() == depth else address[depth][0]
+		result[id] = minf(local, float(result.get(id, INF)))
+	return result
+
+
 # テキストの物：物の始まりから文字を送り、名前・声も同じ物から出す。
 static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, clock: Dictionary, at: float, result: Dictionary) -> void:
 	var pose: Dictionary = frame.pose
@@ -972,23 +1002,35 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 	var complete: bool = rate <= 0.0 or maxf(key_time, 0.0) + 0.000001 >= float(words.duration)
 	frame.visible_characters = -1 if complete else int(words.visible)
 	# 今 <p> で待っているときは、そこまでの文字だけを見せる。
+	var pause := -1
 	var arrived: Variant = clock.get("message_wait", {})
-	if arrived is Dictionary and arrived.get("text") == track.id and arrived.get("index") is int \
-			and arrived.index >= 0 and arrived.index < words.stops.size():
-		var chars: int = words.stops[arrived.index].chars
+	if arrived is Dictionary and arrived.get("text") == track.id and arrived.get("index") is int:
+		pause = arrived.index
+	if clock.has("scene"):
+		# 同時に待つ台詞も、現在描く配置だけの <p> を使う。
+		frame.path = clock.get("scene_path", [])
+		frame.source_line = clock.scene.source
+		frame.arrived = []
+		for stop: Dictionary in clock.get("message_waits", []):
+			if stop.track == track.id and stop.path == frame.path:
+				frame.arrived.append(stop.index)
+				pause = maxi(pause, stop.index)
+	if pause >= 0 and pause < words.stops.size():
+		var chars: int = words.stops[pause].chars
 		frame.visible_characters = -1 if chars >= String(words.text).length() else chars
 	frame["speaker"] = track.get("speaker", "")
 	# 遊ぶ画面が履歴・既読・オートに使う台詞の印（台詞の物だけ）。
 	frame["dialogue"] = Message.is_dialogue(track)
 	frame["line_id"] = Message.LINE_ID
 	frame["voice"] = track.get("voice", "")
-	frame["wait"] = "click" if Message.has_stop(String(track.get("properties", {}).get("text", ""))) else "none"
+	frame["wait"] = "click" if not words.stops.is_empty() else "none"
 	var voice: String = track.get("voice", "")
 	if not voice.is_empty():
 		var elapsed := float(clock.get("e", at))
 		var offset := maxf(0.0, at - float(track.start))
 		if clock.has("e"):
 			offset = maxf(0.0, elapsed - Clock.BirthTimeline.new(clock).elapsed_on_arrival(float(track.start)))
+		frame.voice_offset = offset
 		result.audio.append({"id": track.id, "playback_id": "%d:%s%s" % [track.id.length(), track.id, Message.LINE_ID],
 			"source": voice, "offset": offset, "audio_clock": elapsed,
 			"message_voice": true, "line_id": Message.LINE_ID, "pose": CHANNELS.audio, "track": {"audio_group": "voice"}})
@@ -1154,16 +1196,48 @@ static func _valid_composition_loop(track: Dictionary, length: float) -> bool:
 	return finish <= length and finish > composition_loop_start(track)
 
 
+# 親の帯の有効範囲と、子の読み始めを描画・停止検索で共有する。
+static func composition_window(track: Dictionary) -> Dictionary:
+	var length := float(track.shot.duration)
+	var begin := composition_loop_start(track) if track.get("loop", false) else 0.0
+	var finish := float(track.get("loop_end", length)) if track.get("loop", false) else length
+	var source_clock: Array = track.get("source_clock", [track.start, track.get("source_in", 0.0)])
+	return {"start": float(track.start), "end": float(track.end), "origin": float(source_clock[0]),
+		"source_in": float(source_clock[1]), "begin": begin, "finish": finish,
+		"period": finish - begin if track.get("loop", false) else 0.0}
+
+
+# 周回の境界は親時刻で比較し、割り算で生じた丸めずれを補う。
+static func composition_cycle(window: Dictionary, at: float) -> int:
+	var period: float = window.period
+	if period <= 0.0:
+		return 0
+	var origin: float = window.origin
+	var cycle := floori((at - origin) / period)
+	if at < origin + cycle * period:
+		return cycle - 1
+	if at >= origin + (cycle + 1) * period:
+		return cycle + 1
+	return cycle
+
+
 # 子の再生位置は親の帯から直接求める。繰り返す帯は範囲の頭へ戻る。
-static func _sample_composition(track: Dictionary, at: float, key_time: float, pose: Dictionary, output: Array) -> void:
+static func _sample_composition(track: Dictionary, at: float, key_time: float, pose: Dictionary, output: Array,
+		branch := {}) -> void:
 	var child: Variant = track.get("shot")
 	if track.has("shot_ref") or not child is Dictionary or not _num(child.get("duration")) or not _valid_source_in(track):
 		return
 	var length := float(child.duration)
 	var looping: bool = track.get("loop", false)
-	var independent: bool = looping and track.get("run_during_wait", false)
-	var local_time := _media_time(track, key_time + key_origin(track) if independent else at)
-	if looping and _valid_composition_loop(track, length):
+	var independent: bool = looping and track.get("run_during_wait", false) and not branch.get("sync", false)
+	var sample_time := key_time + key_origin(track) if independent else at
+	var local_time := _media_time(track, sample_time)
+	var cycle := 0
+	if branch.get("sync", false):
+		var window: Dictionary = branch.window
+		cycle = composition_cycle(window, sample_time)
+		local_time = (sample_time - (float(window.origin) + cycle * float(window.period))) + float(window.source_in)
+	elif looping and _valid_composition_loop(track, length):
 		var begin := composition_loop_start(track)
 		local_time = begin + fposmod(local_time - begin, float(track.get("loop_end", length)) - begin)
 	if local_time >= 0.0 and local_time < length:
@@ -1172,6 +1246,9 @@ static func _sample_composition(track: Dictionary, at: float, key_time: float, p
 			"placement": composition_placement(pose), "outline": figure_outline(pose)}
 		if track.has("split_group"):
 			frame.playback_id = track.split_group
+		if not branch.is_empty():
+			frame.scene_branch = branch.node
+			frame.scene_segment = [track.id, str(cycle) if looping else ""]
 		if independent:
 			frame.independent_clock = true
 		output.append(frame)

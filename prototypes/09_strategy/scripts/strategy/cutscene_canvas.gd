@@ -30,6 +30,7 @@ var dialogue_hidden := false
 var shot := {}
 var seconds := 0.0
 var _pose := {}
+var _dialogue_frames: Array[Dictionary] = []
 var _textures := {}
 var _frame_timings: Dictionary = {}
 var _rigs := {}
@@ -239,6 +240,9 @@ func seek(time: float, playing := false, clock := {}) -> void:
 			return track.kind == Cuts.COMPOSITION or not _preview_hidden.has(track.id))
 	var sounds: Array = []
 	var frame := _sample_frame(document, at, [], sounds, playing, true, preview, true, clock)
+	_dialogue_frames.clear()
+	if clock.has("scene"):
+		_collect_dialogue_frames(frame, _dialogue_frames)
 	_apply_frame(frame, _composition_resolution(frame.count))
 	_sync_audio(sounds, at, rewind)
 
@@ -258,16 +262,20 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		for sound: Dictionary in pose.audio:
 			if not playing and not sound.get("message_voice", false):
 				continue
-			if sound.get("message_voice", false) and clock.get("skip_voice", {}) == {"text": sound.id}:
+			var scene_voice: bool = sound.get("message_voice", false) and clock.has("scene")
+			var voice_path: Array = clock.get("scene_path", [])
+			if sound.get("message_voice", false) and (clock.get("skip_voice", {}) == {"text": sound.id} or
+					[voice_path, sound.id] in clock.get("skip_voices", [])):
 				continue
 			if preview and not _preview_audio_enabled(sound.id):
 				continue
 			var playback_id: String = sound.get("playback_id", sound.id)
-			if path.is_empty() and playback_id == sound.id and audio_clock < 0.0:
+			if not scene_voice and path.is_empty() and playback_id == sound.id and audio_clock < 0.0:
 				sounds.append(sound)
 			else:
 				var keyed := sound.duplicate()
-				keyed.id = playback_id if path.is_empty() else path + [playback_id]
+				var sound_path := voice_path if scene_voice else path
+				keyed.id = playback_id if sound_path.is_empty() else sound_path + [playback_id]
 				if audio_clock >= 0.0:
 					keyed.audio_clock = audio_clock
 				sounds.append(keyed)
@@ -305,18 +313,68 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		var play_child := (playing or play_during_wait) and (not preview or _preview_solo.is_empty())
 		if not play_child and not show_child:
 			continue
-		var child_path := path + [fragment.get("playback_id", fragment.id)] if play_child else []
+		var child_path := path + [fragment.get("playback_id", fragment.id)]
 		# 独立ループでは子の位置に待った時間が含まれる。
 		var child_clock := {} if independent else clock
 		if not child_clock.is_empty():
 			child_clock = clock.duplicate()
 			child_clock.origin = float(clock.get("origin", 0.0)) + at - float(fragment.time)
+			if fragment.has("scene_branch"):
+				child_clock.scene = fragment.scene_branch
+				child_clock.scene_path = clock.get("scene_path", []) + [fragment.scene_segment]
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
 			false, allow_trails, child_clock, child_audio_clock)
 		if show_child:
 			children.append(_composition_frame(fragment, child))
 			count += child.count + 1 + int(not fragment.get("outline", {}).is_empty())
 	return {"pose": pose, "children": children, "time": at, "count": count}
+
+
+# 戦略の履歴は、実際に表示する子を描画の並びと同じ順でたどる。
+func _collect_dialogue_frames(frame: Dictionary, result: Array[Dictionary]) -> void:
+	var pose: Dictionary = frame.pose
+	var children := {}
+	for child: Dictionary in frame.children:
+		if child.id is String:
+			children[child.id] = child.frame
+	for layer: Dictionary in pose.order:
+		if layer.kind == "text":
+			var text: Dictionary = pose.texts[layer.slot]
+			if text.get("dialogue", false) and text.has("path") and _dialogue_has_ink(text):
+				result.append(text)
+		elif layer.kind == Cuts.COMPOSITION and children.has(layer.id):
+			_collect_dialogue_frames(children[layer.id], result)
+
+
+# 本文・縁取り・名前札のどれも描かない台詞は、表示した履歴や既読に含めない。
+func _dialogue_has_ink(frame: Dictionary) -> bool:
+	var style: Dictionary = frame.pose
+	if float(style.opacity) <= 0.0:
+		return false
+	var speaker: String = frame.speaker
+	var plate: Color = style.get("name_plate_color", Color.TRANSPARENT)
+	if not speaker.is_empty() and style.get("align", "center") == "left" and plate.a > 0.0:
+		return true
+	var ink: Color = style.color
+	var edge: Color = style.outline_color
+	if ink.a <= 0.0 and (edge.a <= 0.0 or roundi(style.outline_size) <= 0):
+		return false
+	if not speaker.strip_edges().is_empty():
+		return true
+	var body: String = style.text
+	var limit: int = frame.visible_characters
+	if limit == 0 or body.is_empty():
+		return false
+	if not String(body[0]).strip_edges().is_empty():
+		return true
+	if limit < 0:
+		return not body.strip_edges().is_empty()
+	# 行頭の空白の間は、実際の描画と同じ文字境界で判定する。
+	var ends := TextServerManager.get_primary_interface().string_get_character_breaks(body, "ja")
+	var count := mini(limit, body.length())
+	if not ends.is_empty():
+		count = ends[limit - 1] if limit < ends.size() else body.length()
+	return not body.left(count).strip_edges().is_empty()
 
 
 # 残像には通常の帯と衝突しないキーを使う。
@@ -1074,8 +1132,10 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		_sync_child_particle_map(canvas, output, surface)
 		# 子のIDが同じでも、参照先や親が替わった最初の描画では奥の面から描き直す。
 		var source_changed := not is_same(canvas.shot, item.shot)
+		var hide_changed: bool = canvas.dialogue_hidden != dialogue_hidden
+		canvas.dialogue_hidden = dialogue_hidden
 		canvas.shot = item.shot
-		if canvas._apply_frame(item.frame, resolution, force or rebound or source_changed or resized_now):
+		if canvas._apply_frame(item.frame, resolution, force or rebound or source_changed or resized_now or hide_changed):
 			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			dirty = true
 		_sync_outline(output, surface, resolution, stroke)
@@ -2110,13 +2170,20 @@ func set_dialogue_hidden(hidden: bool) -> void:
 	for painter: Control in _ordered_painters.values():
 		painter.queue_redraw()
 	_texts.queue_redraw()
+	for surface: SubViewport in _compositions.values():
+		surface.get_child(0).set_dialogue_hidden(hidden)
+		surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if _glow_scene != null:
+		_glow_scene.get_child(0).set_dialogue_hidden(hidden)
+		_glow_scene.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
-# スキップを入れたフレームで、その行の声だけを消す。
-func stop_message_voice(track: String, row: String) -> void:
-	var id := "%d:%s%s" % [track.length(), track, row]
-	if _playing.has(id):
-		_stop_audio(id)
+# スキップを入れたフレームで、同じ台詞でも今の配置の声だけを消す。
+func stop_message_voice(track: String, row: String, path: Array = []) -> void:
+	var playback_id := "%d:%s%s" % [track.length(), track, row]
+	var key: Variant = playback_id if path.is_empty() else path + [playback_id]
+	if _playing.has(key):
+		_stop_audio(key)
 
 
 # 履歴を開いている間、演出の音と台詞を同じ時刻で止める。

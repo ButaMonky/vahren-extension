@@ -105,21 +105,26 @@ static func stop_markers(shot: Dictionary) -> Array:
 # 作者の目印と台詞の待ち（text の <p>）を同じ再生位置にまとめる。台詞から作った印は保存しない。
 # 差が 1/120 秒未満なら1回だけ止め、名前と下見の待ちは作者の目印を優先する。
 static func effective_stops(shot: Dictionary, text_speed := 1.0) -> Array:
+	var unique: Array = []
+	for marker: Dictionary in raw_stops(shot, text_speed):
+		if unique.is_empty() or absf(float(unique.back().time) - float(marker.time)) >= SAME_STOP:
+			unique.append(marker)
+		else:
+			unique[-1] = merge_stop(unique.back(), marker)
+	return unique
+
+
+# 配置した子の範囲で絞る前に、まとめていない作者の印と台詞の待ちを得る。
+static func raw_stops(shot: Dictionary, text_speed: float, include_choices := true) -> Array:
 	var markers := stop_markers(shot)
 	for track: Dictionary in shot.get("tracks", []):
 		if track.kind == "text":
 			for stop: Dictionary in Message.text_stops(track, text_speed):
 				markers.append({"time": stop.time, "kind": KIND_STOP, "text": track.id, "index": stop.index})
-		elif track.kind == Choice.KIND:
+		elif include_choices and track.kind == Choice.KIND:
 			markers.append({"time": choice_stop_time(track), "kind": KIND_STOP, "choice": track.id})
 	markers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.time < b.time)
-	var unique: Array = []
-	for marker: Dictionary in markers:
-		if unique.is_empty() or absf(float(unique.back().time) - float(marker.time)) >= SAME_STOP:
-			unique.append(marker)
-		else:
-			unique[-1] = _merge_stop(unique.back(), marker)
-	return unique
+	return markers
 
 
 # 選択画面の止まる時刻＝終わりの少し手前（台詞の待ちと同じ決まり）。
@@ -134,13 +139,15 @@ static func _is_generated(marker: Dictionary) -> bool:
 
 
 # 作者の目印があればそれを土台にし、台詞側の持ち主（text・index など）だけ足す。
-static func _merge_stop(first: Dictionary, second: Dictionary) -> Dictionary:
+static func merge_stop(first: Dictionary, second: Dictionary) -> Dictionary:
 	var base := second if _is_generated(first) and not _is_generated(second) else first
 	var other := first if base == second else second
 	var merged := base.duplicate()
 	for key: String in ["text", "index", "choice"]:
 		if other.has(key) and not merged.has(key):
 			merged[key] = other[key]
+	if first.has("messages") or second.has("messages"):
+		merged.messages = first.get("messages", []) + second.get("messages", [])
 	return merged
 
 

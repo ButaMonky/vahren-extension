@@ -46,9 +46,30 @@ func is_seen(event: String, node: String, track: String, row: String) -> bool:
 	return _seen.has(_line_key(event, node, track, row))
 
 
+# 参照は元の台本の既読を共有し、埋め込みは各帯の内側に独自の既読を持つ。
+func is_scene_seen(source: Array, track: String, row: String, pause := -1) -> bool:
+	return _seen.has(_source_key(source, track, row)) or (pause >= 0 and _seen.has(_source_key(source, track, row, pause)))
+
+
+# ルートの台詞は従来の既読キーを使い、途中の <p> は別に記録する。
+func mark_scene(source: Array, track: String, row: String, pause := -1) -> void:
+	_mark_key(_source_key(source, track, row, pause))
+
+
 # 台詞を一度だけ記録し、他の作品の読み終わりも同じ設定ファイルに残す。
 func mark(event: String, node: String, track: String, row: String) -> void:
-	var key := _line_key(event, node, track, row)
+	_mark_key(_line_key(event, node, track, row))
+
+
+# 原文の場所と行を構造化し、同じIDの別シーンを区別する。
+func _source_key(source: Array, track: String, row: String, pause := -1) -> String:
+	if source.size() == 2 and pause < 0:
+		return _line_key(source[0], source[1], track, row)
+	return JSON.stringify([source, track, row, pause]).sha256_text()
+
+
+# 複数の書式の既読を同じプロフィールに書く。
+func _mark_key(key: String) -> void:
 	if _seen.has(key):
 		return
 	_seen[key] = true
