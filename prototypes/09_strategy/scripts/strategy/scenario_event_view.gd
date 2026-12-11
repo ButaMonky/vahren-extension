@@ -28,6 +28,8 @@ var project: Dictionary = {}
 var dialogue_work_id := ""
 var dialogue_receipt_path := "user://read_lines.cfg"
 var resume_notice := ""  # #1283：保存した台詞が見つからず会話の頭から再開したときの知らせ（空なら知らせなし）
+const TEXT_SHOT_RESUME_FROM_TOP := "保存していたクリック待ちが作品の今の版に見つからないため、この演出の最初から再開します。"
+var _shot_notice: Control  # #1281：演出を最初から再開したときの知らせ（次の場面で消す）
 var _document := {}
 var _canvas: Control
 const CHOICE_VISIBLE_ROWS := 3  # これより多い選択肢は一覧をスクロールする（#1254）
@@ -118,7 +120,14 @@ func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 			resume_notice = TEXT_RESUME_FROM_TOP
 		else:
 			line_index = found
-	_show_current(previous.get("shot_clock", {}), line_index)
+	# #1281：保存時のクリック待ちの目印（識別名と時刻）。古いセーブには無い。
+	var resume_stop := {}
+	var saved_stop: Variant = previous.get("shot_stop_id")
+	var saved_stop_time: Variant = previous.get("shot_stop_time")
+	if ok and saved_stop is String and not saved_stop.is_empty() and (saved_stop_time is int or saved_stop_time is float) \
+			and is_finite(float(saved_stop_time)):
+		resume_stop = {"id": saved_stop, "time": float(saved_stop_time)}
+	_show_current(previous.get("shot_clock", {}), line_index, resume_stop)
 	return ok
 
 
@@ -135,6 +144,53 @@ static func saved_line_index(lines: Array, saved_text: String, saved_index: Vari
 			if best < 0 or absi(i - origin) < absi(best - origin):
 				best = i
 	return best
+
+
+# #1281：クリック待ちを版をまたいで見分ける名前。台詞の待ちは「帯ID/行ID」、作者の目印は名前。
+# 同じ時刻にまとめられた待ちは両方の名前を持つ。
+static func stop_keys(marker: Dictionary) -> PackedStringArray:
+	var keys := PackedStringArray()
+	if marker.has("message"):
+		keys.append("line:%s/%s" % [str(marker.message), str(marker.get("line", ""))])
+	var title: Variant = marker.get("name")
+	if title is String and not title.is_empty():
+		keys.append("stop:" + title)
+	return keys
+
+
+# #1281：今の版の待ちの中から保存時と同じ名前の待ちを探す。複数あれば保存時の時刻に最も近い待ち
+# （同じ近さなら前の待ち）。見つからなければ -1。
+static func saved_stop_index(details: Array, saved_id: String, saved_time: float) -> int:
+	var best := -1
+	for i in details.size():
+		var marker: Dictionary = details[i]
+		if saved_id in stop_keys(marker):
+			if best < 0 or absf(float(marker.time) - saved_time) < absf(float(details[best].time) - saved_time):
+				best = i
+	return best
+
+
+# #1281：保存した再生位置を、今の版で同じ待ち（index）の位置へ移す。
+# 待っている途中なら新しい時刻で待たせる。クリック済みなら、その待ちからの経過分だけ進んだ位置へ戻す
+# （次の待ちは越えない）。それより後の待ちでは普通に止まる。
+static func moved_stop_state(saved: Clock.State, stops: PackedFloat64Array, index: int,
+		saved_time: float, duration: float) -> Clock.State:
+	var moved := Clock.State.new()
+	moved.duration = duration
+	moved.waits.resize(stops.size())
+	moved.t = stops[index]
+	if saved.waiting:
+		moved.next_stop = index
+		moved.waiting = true
+		if saved.next_stop >= 0 and saved.next_stop < saved.waits.size():
+			moved.waits[index] = saved.waits[saved.next_stop]
+	else:
+		moved.next_stop = index + 1
+		moved.t = minf(duration, stops[index] + maxf(0.0, saved.t - saved_time))
+		if moved.next_stop < stops.size():
+			moved.t = minf(moved.t, stops[moved.next_stop])
+	moved.e = Clock.elapsed_at(stops, moved.waits, moved.t)
+	return moved
 
 
 func _process(delta: float) -> void:
@@ -154,6 +210,37 @@ func _process(delta: float) -> void:
 		_waiting_since += delta
 		if _skip_line() or (_auto.button_pressed and not _ctrl_skip and _waiting_since >= _auto_delay()):
 			_advance_dialogue(flow.current_id, _dialogue_index)
+
+
+# #1281：保存した待ちを今の版で探して再生位置を合わせる。同じ位置ならそのまま。
+# 見つからなければ黙って飛ばさず、演出の最初から再開して画面で知らせる。読み込んだ状態や台本は変えない。
+func _resume_moved_stop(resume_stop: Dictionary, duration: float) -> void:
+	var saved_time := float(resume_stop.time)
+	var anchor := _stop_state.next_stop if _stop_state.waiting else _stop_state.next_stop - 1
+	var found := saved_stop_index(_stop_details, String(resume_stop.id), saved_time)
+	if found < 0:
+		_stop_state = Clock.State.new()
+		_show_shot_notice(TEXT_SHOT_RESUME_FROM_TOP)
+	elif found != anchor or float(_stop_details[found].time) != saved_time:
+		_stop_state = moved_stop_state(_stop_state, _stops, found, saved_time, duration)
+
+
+# #1281：演出の上の端に、再開のしかたの知らせを出す（次の場面へ移るまで）。
+func _show_shot_notice(message: String) -> void:
+	var plate := PanelContainer.new()
+	plate.name = &"ScenarioShotResumeNotice"
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	plate.offset_left = 22.0
+	plate.offset_right = -22.0
+	plate.offset_top = 22.0
+	var label := Label.new()
+	label.text = message
+	label.add_theme_font_size_override("font_size", 18)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	plate.add_child(label)
+	add_child(plate)
+	_shot_notice = plate
 
 
 func _apply_clock() -> void:
@@ -252,6 +339,13 @@ func _emit_state() -> void:
 		state.shot_clock = _stop_state.to_dict()
 		if _has_messages:
 			state.shot_clock.text_speed = _message_scale
+		# #1281：新しい版で目印が動いても同じ待ちを探せるよう、待っている（または最後に越えた）待ちの名前と時刻を残す。
+		var anchor := _stop_state.next_stop if _stop_state.waiting else _stop_state.next_stop - 1
+		if anchor >= 0 and anchor < _stop_details.size():
+			var keys := stop_keys(_stop_details[anchor])
+			if not keys.is_empty():
+				state.shot_stop_id = keys[0]
+				state.shot_stop_time = float(_stop_details[anchor].time)
 	if flow.problem.is_empty() and flow.current().get("kind") == "dialogue":
 		state.dialogue_index = _dialogue_index
 		# #1283：作品が新しい版になって行がずれても、同じ台詞を探せるよう文面も残す。
@@ -267,8 +361,11 @@ func _advance() -> void:
 	_show_current()
 
 
-func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -> void:
+func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, resume_stop: Dictionary = {}) -> void:
 	_stop_dialogue_voice()
+	if is_instance_valid(_shot_notice):
+		_shot_notice.queue_free()
+	_shot_notice = null
 	var node := flow.current()
 	if _line_node != String(node.get("id", "")):
 		_line_node = String(node.get("id", ""))
@@ -325,6 +422,8 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -
 			for marker: Dictionary in _stop_details:
 				_stops.append(float(marker.time))
 			_stop_state = Clock.State.new() if _stops.is_empty() and not _has_messages else Clock.State.from_dict(resume_clock, float(resolved.shot.duration))
+			if not resume_stop.is_empty() and not resume_clock.is_empty():
+				_resume_moved_stop(resume_stop, float(resolved.shot.duration))
 			if _stop_state.next_stop < 0 or _stop_state.next_stop > _stops.size() \
 					or (_stop_state.waiting and _stop_state.next_stop == _stops.size()):
 				_stop_state = Clock.State.new()
