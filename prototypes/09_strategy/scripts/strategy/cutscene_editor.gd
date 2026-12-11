@@ -20,6 +20,7 @@ const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
 const Layers := preload("cutscene_layers.gd")
 const Choice := preload("cutscene_choice.gd")
+const ChoicePlay := preload("cutscene_choice_play.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const GpuPresets := preload("cutscene_gpu_presets.gd")
 const GpuCurves := preload("cutscene_gpu_curve_editor.gd")
@@ -1571,6 +1572,7 @@ func seek(seconds: float) -> void:
 	_preview_stops.clear()
 	_preview_waits.clear()
 	_preview_markers.clear()
+	_preview_hold = {}
 	if not _skip_waits.button_pressed:
 		for marker: Dictionary in Clock.effective_stops(shot):
 			_preview_markers.append(marker)
@@ -1589,6 +1591,7 @@ func _render_time() -> void:
 		"e": _preview_clock.e, "stops": _preview_stops, "waits": _preview_clock.waits,
 		"play_loops": _playing and _preview_clock.waiting}
 	_canvas.seek(time, _playing and not _preview_clock.waiting, clock)
+	_sync_preview_choice()
 	_sync_preview_bounds()
 	_sync_property_rows()
 	_timeline.queue_redraw()
@@ -1952,15 +1955,49 @@ func _release_preview_wait() -> void:
 	if track.is_empty():
 		Clock.release(_preview_clock)
 		return
+	if not _preview_hold.is_empty():
+		_finish_preview_hold()
+		return
 	var properties := Choice.filled_properties(track.get("properties", {}))
 	var pick := clampi(int(properties.preview_pick), 0, track.items.size() - 1)
+	_preview_clock.choices[String(properties.result_name) if not String(properties.result_name).is_empty() else String(track.id)] = String(track.items[pick].value)
+	# 選んだ見た目へ変わるあいだ（selected.duration）止まったまま見せてから、行き先へ飛ぶ。
+	_preview_hold = {"track": String(track.id), "pick": pick, "left": ChoicePlay.selected_seconds(track, pick)}
+	if float(_preview_hold.left) <= 0.0:
+		_finish_preview_hold()
+
+
+var _preview_hold := {}
+
+
+func _finish_preview_hold() -> void:
+	var track := _choice_track(String(_preview_hold.get("track", "")))
+	var pick := int(_preview_hold.get("pick", 0))
+	_preview_hold = {}
+	if track.is_empty():
+		Clock.release(_preview_clock)
+		return
 	var goto := String(track.items[pick].get("goto", ""))
 	var target := Clock.label_time(shot, goto) if not goto.is_empty() else -1.0
-	_preview_clock.choices[String(properties.result_name) if not String(properties.result_name).is_empty() else String(track.id)] = String(track.items[pick].value)
 	if target >= 0.0:
 		Clock.jump(_preview_clock, _preview_stops, target)
 	else:
 		Clock.release(_preview_clock)
+
+
+# 下見で選択画面に止まっているあいだ、カーソル（または選んだ項目）を舞台に出す。
+func _sync_preview_choice() -> void:
+	var marker: Dictionary = {}
+	if _preview_clock.waiting and _preview_clock.next_stop < _preview_markers.size():
+		marker = _preview_markers[_preview_clock.next_stop]
+	var track := _choice_track(String(marker.get("choice", ""))) if marker.has("choice") else {}
+	if track.is_empty():
+		_preview_hold = {}
+		_canvas.set_choice_state({})
+		return
+	var properties := Choice.filled_properties(track.get("properties", {}))
+	_canvas.set_choice_state({"track": String(track.id), "cursor": int(properties.default_index),
+		"selected": int(_preview_hold.get("pick", -1)) if not _preview_hold.is_empty() else -1})
 
 
 func _toggle() -> void:
@@ -1986,7 +2023,12 @@ func _set_playing(enabled: bool) -> void:
 func _process(delta: float) -> void:
 	Clock.advance(_preview_clock, _preview_stops, float(shot.duration), delta)
 	time = _preview_clock.t
-	if _preview_clock.waiting and _preview_clock.waits[_preview_clock.next_stop] >= _preview_waits[_preview_clock.next_stop]:
+	if not _preview_hold.is_empty() and _preview_clock.waiting:
+		_preview_hold.left = float(_preview_hold.left) - delta
+		if float(_preview_hold.left) <= 0.0:
+			_finish_preview_hold()
+		time = _preview_clock.t
+	elif _preview_clock.waiting and _preview_clock.waits[_preview_clock.next_stop] >= _preview_waits[_preview_clock.next_stop]:
 		_release_preview_wait()
 		time = _preview_clock.t
 	if _preview_clock.finished:

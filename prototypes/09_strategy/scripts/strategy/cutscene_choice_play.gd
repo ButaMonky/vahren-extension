@@ -3,7 +3,9 @@
 extends RefCounted
 
 const Choice := preload("cutscene_choice.gd")
+const Keys := preload("res://scripts/keyframes.gd")
 const HIT_PADDING := 8.0
+const LOOK_NUMBERS := ["x", "y", "scale", "rotation", "opacity"]
 
 
 # 止まっている間の選択の状態。
@@ -82,3 +84,58 @@ static func item_at(track: Dictionary, pose: Dictionary, point: Vector2) -> int:
 		if absf(local.x) <= size.x * 0.5 + HIT_PADDING and absf(local.y) <= size.y * 0.5 + HIT_PADDING:
 			return index
 	return -1
+
+
+# 項目ごとの見た目の移り変わり。「その見た目へ変わる時」の補間と秒（その見た目の easing・duration）で、
+# 今出ている値から目標の見た目へ向かう。途中で目標が変わっても、そのときの値から続ける（跳ばない）。
+class Motion:
+	var looks: Array[Dictionary] = []    # 項目ごとの3つの見た目（欠けは既定で補い済み）
+	var shown: Array[Dictionary] = []    # 今出ている値
+	var origin: Array[Dictionary] = []   # 変わり始めの値
+	var target: Array[String] = []
+	var elapsed: Array[float] = []
+
+	# 見た目の途中の値 a から b へ、補間 easing で進み具合 progress（0〜1）まで進めた値。
+	static func blend_look(a: Dictionary, b: Dictionary, easing: String, progress: float) -> Dictionary:
+		var k := Keys.ease_t(easing, progress)
+		var result := b.duplicate()
+		for key: String in LOOK_NUMBERS:
+			result[key] = lerpf(float(a[key]), float(b[key]), k)
+		result.color = "#" + Color(String(a.color)).lerp(Color(String(b.color)), k).to_html(true)
+		return result
+
+	func _init(track: Dictionary) -> void:
+		for entry: Dictionary in track.get("items", []):
+			var item_looks: Dictionary = Choice.filled_item(entry).looks
+			looks.append(item_looks)
+			shown.append(item_looks.normal.duplicate())
+			origin.append(item_looks.normal.duplicate())
+			target.append("normal")
+			elapsed.append(0.0)
+
+	# 項目ごとの目標の見た目の名前。変わった項目だけ、今の値から新しい変化を始める。
+	func retarget(names: Array[String]) -> void:
+		for index in mini(names.size(), target.size()):
+			if names[index] == target[index]:
+				continue
+			origin[index] = shown[index].duplicate()
+			target[index] = names[index]
+			elapsed[index] = 0.0
+			_update(index)
+
+	func advance(delta: float) -> void:
+		for index in target.size():
+			elapsed[index] += maxf(0.0, delta)
+			_update(index)
+
+	func _update(index: int) -> void:
+		var goal: Dictionary = looks[index][target[index]]
+		var duration := float(goal.duration)
+		var progress := 1.0 if duration <= 0.0 else clampf(elapsed[index] / duration, 0.0, 1.0)
+		shown[index] = blend_look(origin[index], goal, String(goal.easing), progress)
+
+	func is_moving() -> bool:
+		for index in target.size():
+			if elapsed[index] < float(looks[index][target[index]].duration):
+				return true
+		return false
