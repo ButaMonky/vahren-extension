@@ -371,7 +371,7 @@ static func empty_choice_rows(document: Variant) -> Array:
 	return rows
 
 
-static func validate(document: Variant) -> String:
+static func validate(document: Variant, allow_missing_choice_destinations := false) -> String:
 	if not document is Dictionary or not document.get("start") is String or not document.get("nodes") is Array:
 		return "イベントの開始点と場面を指定してください。"
 	var trigger: Variant = document.get("trigger_lua", "")
@@ -443,7 +443,9 @@ static func validate(document: Variant) -> String:
 				if not node.get("next_event", "") is String:
 					return "結末「%s」の次の章を確認してください。" % node.id
 		for link: Variant in links:
-			if not link is String or not ids.has(link):
+			# 制作で開き直すときだけ、選択肢の行き先IDを残して選び直せるようにする。
+			if not link is String or (not ids.has(link) and not (allow_missing_choice_destinations \
+					and node.kind == "choice" and not link.strip_edges().is_empty())):
 				return "場面「%s」からつながる場面が見つかりません。" % node.id
 	return ""
 
