@@ -29,7 +29,8 @@ var dialogue_work_id := ""
 var dialogue_receipt_path := "user://read_lines.cfg"
 var resume_notice := ""  # #1283：保存した台詞が見つからず会話の頭から再開したときの知らせ（空なら知らせなし）
 const TEXT_SHOT_RESUME_FROM_TOP := "保存していたクリック待ちが作品の今の版に見つからないため、この演出の最初から再開します。"
-var _shot_notice: Control  # #1281：演出を最初から再開したときの知らせ（次の場面で消す）
+const TEXT_KIND_RESUME_FROM_TOP := "保存していた会話が作品の今の版にないため、この場面の最初から再開します。"
+var _shot_notice: Control  # #1281 #1313：再開のしかたを知らせる上部の札（次の場面で消す）
 var _document := {}
 var _canvas: Control
 const CHOICE_VISIBLE_ROWS := 3  # これより多い選択肢は一覧をスクロールする（#1254）
@@ -131,6 +132,13 @@ func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 			and is_finite(float(saved_stop_time)):
 		resume_stop = {"id": saved_stop, "time": float(saved_stop_time)}
 	_show_current(previous.get("shot_clock", {}), line_index, resume_stop)
+	# #1313：会話の途中で保存したのに、今の版では同じ場面IDが会話でなくなっていたら（結末・選択肢・戦闘・演出など）、
+	# 黙って切り替えず、その場面の頭を表示したうえで上部に知らせる。セーブと作品は変えない。
+	if ok and flow.problem.is_empty() and (previous.has("dialogue_index") or previous.has("dialogue_text")) \
+			and flow.current().get("kind") != "dialogue":
+		if is_instance_valid(_shot_notice):
+			_shot_notice.queue_free()
+		_show_shot_notice(TEXT_KIND_RESUME_FROM_TOP, &"ScenarioKindResumeNotice")
 	return ok
 
 
@@ -243,9 +251,10 @@ func _resume_moved_stop(resume_stop: Dictionary, duration: float) -> void:
 
 
 # #1281：演出の上の端に、再開のしかたの知らせを出す（次の場面へ移るまで）。
-func _show_shot_notice(message: String) -> void:
+# #1313：場面の種類が変わったときの知らせも、同じ置き場所に別の名前（id）で出す。
+func _show_shot_notice(message: String, id: StringName = &"ScenarioShotResumeNotice") -> void:
 	var plate := PanelContainer.new()
-	plate.name = &"ScenarioShotResumeNotice"
+	plate.name = id
 	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	plate.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	plate.offset_left = 22.0
