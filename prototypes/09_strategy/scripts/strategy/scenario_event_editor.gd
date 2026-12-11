@@ -1172,6 +1172,11 @@ func _remember_deleted_scene(event: Dictionary, node: Dictionary, index: int) ->
 		_deleted_scenes.pop_front()
 
 
+# #1319：持ち主（地図の画面）の保管場所をそのまま使う。画面を開き直しても候補が残る。
+func share_deleted_scenes(storage: Array) -> void:
+	_deleted_scenes = storage
+
+
 # 最近削除した場面を新しい順に返す（一覧の表示と試験用）。
 func deleted_scenes() -> Array:
 	var newest_first := _deleted_scenes.duplicate()
