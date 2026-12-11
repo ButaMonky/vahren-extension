@@ -630,7 +630,7 @@ public:
 	void resolve_battle(int team);
 	bool withdraw_squad(int squad);
 	int tick = 0;
-	int winner = -1;                      // -1:続行中 0:青の勝ち 1:赤の勝ち 2:時間切れ
+	int winner = -1;                      // -1:続行中 0:青の勝ち 1:赤の勝ち 2:時間切れ（両軍が同じ刻みに全滅した相打ちも含む）
 	int alive_count(int team) const;
 	std::string checksum() const;
 	std::vector<uint8_t> capture_checkpoint() const;
