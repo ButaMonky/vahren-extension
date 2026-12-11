@@ -1420,13 +1420,14 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	_story_view.changed.connect(func(state: Dictionary): core.story = state)
 	_story_view.battle_requested.connect(func(target: String):
 		if not core.is_base_visible(target):
-			_story_view.flow.problem = "出撃先の拠点「%s」はまだ公開されていません。" % target
-			_story_view._show_current()
+			# #1270：閉じるだけで物語が消えないよう、原因と戻り先を示す。勝敗は記録しない。
+			_story_view.show_blocked_battle(_blocked_battle_reason(target))
 			return
 		core.story["waiting"] = true
 		core.story["base"] = target
 		_close_story()
 		hint.text = "出撃先：%s" % core.bases.get(target, {}).get("name", target))
+	_story_view.abandoned.connect(_abandon_story.bind(String(event.get("name", id))))
 	_story_view.finished.connect(func():
 		var exit := _story_view.flow.chapter_exit(event)
 		var next: String = exit.get("event", "")
@@ -1454,6 +1455,25 @@ func _story_condition_world() -> Dictionary:
 		{"year": core.year, "month": core.month, "season": core.season().get("id"), "round": core.round_no},
 		core.factions, core.faction_relations, core.timed_truces,
 		StoryView.Flow.road_facts(core.road_pairs(), core.roads), core.chapter_values, core.retreat_route_status())
+
+
+# #1270：出撃できない理由を、拠点の名前と次にできることで伝える。
+func _blocked_battle_reason(target: String) -> String:
+	var place: String = "出撃先の拠点「%s」" % core.bases[target].get("name", target) if core.bases.has(target) \
+		else "出撃先の拠点「%s」" % target
+	var cause := "はまだ公開されていないため、出撃できません。" if core.bases.has(target) else "が見つからないため、出撃できません。"
+	return place + cause + "\n作品の設定で、この場面より前に拠点を公開する処理が抜けている可能性があります。" \
+		+ "\n［戦闘の場面に戻る］は何も変えずに戻ります。［物語を中断して戦略地図へ］は勝敗を記録せず、この物語の続きは進みません。"
+
+
+# #1270：出撃できない戦闘場面から、勝ち負けを偽らずに物語だけを終える。次章へは進まない。
+func _abandon_story(title: String) -> void:
+	var target: String = String(_story_view.flow.current().get("base", "")) if is_instance_valid(_story_view) else ""
+	core.add_log("物語「%s」を中断した（出撃先の拠点「%s」に出撃できないため）" % [title,
+		core.bases.get(target, {}).get("name", target)])
+	core.story = {}
+	_close_story()
+	hint.text = "物語を中断しました。戦略地図の操作に戻ります。"
 
 
 func _close_story() -> void:

@@ -13,6 +13,11 @@ const Equipment := preload("scenario_equipment.gd")
 const Flow := preload("scenario_event.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
 const Loader := preload("res://scripts/data_loader.gd")
+const Core := preload("core.gd")
+# 拠点を公開できる Lua の命令と、拠点IDを文字で書いた呼び出し（#1270）。
+const REVEAL_CALLS := r"""\b(set_base_visible|reveal_fortress)\b"""
+const REVEAL_NAMED := r"""\b(set_base_visible|reveal_fortress)\s*\(\s*(["'])([^"'\\\n]*)\2\s*(?:,\s*(true|false)\s*\))?"""
+const ANY_BASE := "*"
 
 var issues: Array[Dictionary] = []
 var repair_title := ""
@@ -220,6 +225,7 @@ static func inspect(data: Dictionary) -> Array[Dictionary]:
 		if not first.is_empty():
 			_add(result, "", "", "保存・試遊の検査　" + first)
 	_inspect_event_routes(result, valid_events, intro)
+	_inspect_hidden_battle_bases(result, valid_events, bases, data)
 	result.append_array(timing_warnings)
 	return result
 
@@ -486,6 +492,127 @@ static func _walk_event_links(start: Array, links: Dictionary) -> Dictionary:
 		var at: Array = pending[index]
 		index += 1
 		for next: Array in links.get(at, []):
+			if not visited.has(next):
+				visited[next] = true
+				pending.append(next)
+	return visited
+
+
+# #1270：初めは非公開の拠点へ出撃する戦闘場面を、着いた時点で確実に非公開と分かるときだけ知らせる。
+# 拠点を公開できるのは Lua変更の set_base_visible と reveal_fortress だけなので、その呼び出しを文字で読む。
+# 拠点IDを読み取れない呼び出しは「どの拠点も公開するかもしれない」として扱い、誤った指摘を避ける。
+static func _inspect_hidden_battle_bases(out: Array[Dictionary], events: Dictionary, bases: Dictionary,
+		data: Dictionary) -> void:
+	var hidden := {}
+	for id: String in bases:
+		if not Core._base_is_visible(bases[id]):
+			hidden[id] = true
+	if hidden.is_empty():
+		return
+	# 誤りのある別のイベントの Lua変更も、公開しうるものとして数える（誤った指摘を避ける）。
+	var reveals := {}  # [イベントID, 場面ID] → 公開しうる拠点（読み取れなければ ANY_BASE）
+	for event: Dictionary in _records(data.get("events")):
+		for node: Dictionary in _records(event.get("nodes")):
+			if node.get("kind") == "lua_effect":
+				var lua: Variant = node.get("lua", "")
+				var found := _lua_revealed_bases(lua if lua is String else "")
+				if not found.is_empty():
+					reveals[[event.get("id"), node.get("id")]] = found
+	var fresh := _fresh_events(data)
+	for id: String in events:
+		var event: Dictionary = events[id]
+		var links := {}
+		for node: Dictionary in event.nodes:
+			links[node.id] = _scene_links(node)
+		var from_start := _walk_scenes([event.start], links)
+		# 同じイベントの Lua変更ごとに、その後に進める場面を集める。
+		var after_effect := {}
+		for at: Array in reveals:
+			if at[0] == id:
+				after_effect[at[1]] = _walk_scenes(links.get(at[1], []), links)
+		for node: Dictionary in event.nodes:
+			if node.kind != "battle" or not hidden.has(node.base) or not from_start.has(node.id):
+				continue
+			var base: String = node.base
+			var named := false
+			var unclear := false
+			for effect_id: Variant in after_effect:
+				if after_effect[effect_id].has(node.id):
+					var found: Dictionary = reveals[[id, effect_id]]
+					named = named or found.has(base)
+					unclear = unclear or found.has(ANY_BASE)
+			if named:
+				continue
+			# 前の章・自動で始まる別のイベントなどで公開される可能性があれば、到達時の状態は決められない。
+			if not fresh.has(id) and _revealed_elsewhere(reveals, after_effect, id, node.id, base):
+				continue
+			var scene := "イベント「%s」の「%s」" % [event.get("name", id), node.get("title", node.id)]
+			var place := "拠点「%s」" % bases[base].get("name", base)
+			if unclear:
+				_add(out, "event", id, "%sの出撃先の%sは初めは非公開です。前の Lua変更で公開されるか読み取れません。公開されないまま着くと出撃できないので、確認してください。" % [scene, place], node.id, "warning")
+			else:
+				_add(out, "event", id, "%sの出撃先の%sは、この場面に着いた時点でまだ公開されていないため出撃できません。この場面より前の Lua変更で公開する（set_base_visible・reveal_fortress）か、公開済みの拠点を選んでください。" % [scene, place], node.id)
+			out[-1]["field"] = "base"
+
+
+# Lua変更の文から、公開しうる拠点IDを集める。拠点を読み取れない呼び出しは ANY_BASE にする。
+static func _lua_revealed_bases(source: String) -> Dictionary:
+	var found := {}
+	var calls := RegEx.create_from_string(REVEAL_CALLS).search_all(source)
+	var named := RegEx.create_from_string(REVEAL_NAMED).search_all(source)
+	for match_result: RegExMatch in named:
+		# set_base_visible(…, false) は隠す命令なので公開には数えない。
+		if match_result.get_string(1) == "set_base_visible" and match_result.get_string(4) == "false":
+			continue
+		found[match_result.get_string(3)] = true
+	if calls.size() > named.size() or source.contains("_ENV"):
+		found[ANY_BASE] = true
+	return found
+
+
+# 対象の場面より前で読んだ Lua変更以外に、その拠点を公開しうる Lua変更があるか調べる。
+static func _revealed_elsewhere(reveals: Dictionary, after_effect: Dictionary, event_id: String,
+		node_id: String, base: String) -> bool:
+	for at: Array in reveals:
+		if at[0] == event_id and after_effect[at[1]].has(node_id):
+			continue
+		if reveals[at].has(base) or reveals[at].has(ANY_BASE):
+			return true
+	return false
+
+
+# 勢力・人材の導入としてゲーム開始時だけに始まるイベント（作品の初期状態から始まる）を返す。
+# 次章として他から入れるもの・自動で始まるものは、前に何が起きたか決められないので除く。
+static func _fresh_events(data: Dictionary) -> Dictionary:
+	var fresh := {}
+	for key in ["intro_events", "person_intro_events"]:
+		var starts: Variant = data.get(key, {})
+		if starts is Dictionary:
+			for value: Variant in starts.values():
+				if value is String:
+					fresh[value] = true
+	for event: Dictionary in _records(data.get("events")):
+		var trigger: Variant = event.get("trigger_lua", "")
+		if trigger is String and not trigger.strip_edges().is_empty():
+			fresh.erase(event.get("id"))
+		fresh.erase(event.get("next_event"))
+		for node: Dictionary in _records(event.get("nodes")):
+			if node.get("kind") == "end":
+				fresh.erase(node.get("next_event"))
+	return fresh
+
+
+# 一つのイベントの中で、指定した場面から進める場面をすべて集める。
+static func _walk_scenes(start: Array, links: Dictionary) -> Dictionary:
+	var pending := start.duplicate()
+	var visited := {}
+	for id: Variant in pending:
+		visited[id] = true
+	var index := 0
+	while index < pending.size():
+		var id: Variant = pending[index]
+		index += 1
+		for next: Variant in links.get(id, []):
 			if not visited.has(next):
 				visited[next] = true
 				pending.append(next)
