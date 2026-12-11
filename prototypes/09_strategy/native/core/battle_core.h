@@ -310,6 +310,7 @@ struct SummonWave {
 };
 
 struct UnitType {
+	int friendly_fire = 0;                // 味方への当たり方：0=当たらない 1=味方の建物だけ 2=味方の兵と建物
 	FixedStrike fixed_strike;
 	HomingDef homing;
 	PiercingDef piercing;
@@ -749,7 +750,9 @@ private:
 	void emit_mixed_homing(const HomingShot &shot, Vec2 center, int channel, int age,
 			int &child_count, std::vector<HomingShot> &children, std::vector<int> &victims);
 	float prepare_projectile_grid();
-	void area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims);
+	static constexpr int SPLASH_SEARCH = -2;   // area_victims：当てるのではなく次の相手を探す
+	bool splash_hits(const Unit &source, const Unit &target, int profile) const;
+	void area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims, int profile = SPLASH_SEARCH);
 	void advance_piercing_shots();
 	InstantBeam make_instant_beam(const Unit &source, const UnitType &type, Vec2 heading) const;
 	void launch_instant_beam(const Unit &source, const UnitType &type, int profile);
@@ -757,7 +760,7 @@ private:
 	double straight_projectile_limit(Vec2 origin, Vec2 direction, double distance) const;
 	void straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
 			double end, double half_width, float max_radius, const PiercingShot *shot,
-			std::vector<std::pair<double, int>> &contacts, bool sorted = true) const;
+			std::vector<std::pair<double, int>> &contacts, bool sorted = true, int profile = -1) const;
 	void resolve_piercing_rehits(PiercingShot &shot, Unit &source, const PiercingDef &def, double end,
 			float max_radius, std::vector<std::pair<double, int>> &contacts);
 	double ricochet_obstacle(const RicochetShot &shot, double limit) const;

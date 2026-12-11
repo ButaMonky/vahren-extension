@@ -2077,6 +2077,29 @@ func _add_summon_picker(grid: GridContainer, skill: Dictionary, preview: Control
 
 
 # 命中で付く状態を選ぶ。効果なしの技は従来と同じ保存のままにする。
+# 味方への当たり方。0=当たらない（既定） 1=味方の建物だけ 2=味方の兵と建物。
+func _add_friendly_fire_picker(grid: GridContainer, skill: Dictionary) -> void:
+	var label := Label.new()
+	label.text = "味方への当たり方"
+	grid.add_child(label)
+	var options := OptionButton.new()
+	options.name = "SkillFriendlyFire"
+	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options.tooltip_text = "敵側の建物には必ず当たります。味方に当てるかを選びます。"
+	options.add_item("当たらない")
+	options.add_item("味方の建物だけ")
+	options.add_item("味方の兵と建物")
+	options.select(clampi(int(skill.get("friendly_fire", 0)), 0, 2))
+	options.item_selected.connect(func(index: int):
+		if index == 0:
+			skill.erase("friendly_fire")
+		else:
+			skill.friendly_fire = index
+		edited.emit()
+		_status())
+	grid.add_child(options)
+
+
 func _add_on_hit_picker(grid: GridContainer, skill: Dictionary) -> void:
 	var label := Label.new()
 	label.text = "命中で付く状態"
@@ -2474,6 +2497,8 @@ func _show_skill(id: String) -> void:
 	if summoning:
 		_add_summon_picker(grid, skill, preview)
 	_add_cast_lua_button(grid, skill)
+	if Skill.supports_friendly_fire(skill.kind):
+		_add_friendly_fire_picker(grid, skill)
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
 	if skill.kind == "homing_shot":
