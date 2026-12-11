@@ -18,6 +18,10 @@ const Core := preload("core.gd")
 const REVEAL_CALLS := r"""\b(set_base_visible|reveal_fortress)\b"""
 const REVEAL_NAMED := r"""\b(set_base_visible|reveal_fortress)\s*\(\s*(["'])([^"'\\\n]*)\2\s*(?:,\s*(true|false)\s*\))?"""
 const ANY_BASE := "*"
+# クリックを待たずに次へ進む場面の種類。本編（scenario_event.gd の _go）と同じにする（#1274）。
+const AUTOMATIC_KINDS := ["branch", "lua_effect"]
+# 「常に真／常に偽」と文字だけで分かる Lua条件（例：return true）。
+const CONSTANT_CONDITION := r"""^return\s*\(?\s*(true|false)\s*\)?\s*;?$"""
 
 var issues: Array[Dictionary] = []
 var repair_title := ""
@@ -225,6 +229,7 @@ static func inspect(data: Dictionary) -> Array[Dictionary]:
 		if not first.is_empty():
 			_add(result, "", "", "保存・試遊の検査　" + first)
 	_inspect_event_routes(result, valid_events, intro)
+	_inspect_automatic_loops(result, valid_events)
 	_inspect_hidden_battle_bases(result, valid_events, bases, data)
 	result.append_array(timing_warnings)
 	return result
@@ -496,6 +501,114 @@ static func _walk_event_links(start: Array, links: Dictionary) -> Dictionary:
 				visited[next] = true
 				pending.append(next)
 	return visited
+
+
+# #1274：クリックを待たない場面（Lua条件・Lua変更）だけでできた輪を調べる。
+# 本編は自動で進む途中で同じ場面へ戻った時点で止まる（「クリックを待たない場面どうしが輪になっています」）。
+# 入ったら必ず抜けられない輪（条件が常に同じ向きと文字で分かる）は「誤り」、条件次第の輪は「注意」にする。
+# 会話・選択肢・演出・戦闘をはさむ輪はクリックや結果を待つので対象にしない。
+static func _inspect_automatic_loops(out: Array[Dictionary], events: Dictionary) -> void:
+	for id: String in events:
+		var event: Dictionary = events[id]
+		var scenes := {}
+		var links := {}  # 場面ID → 実際に進みうる行き先（常に真・偽と分かる条件は片方だけ）
+		for scene: Dictionary in event.nodes:
+			scenes[scene.id] = scene
+			links[scene.id] = _effective_links(scene)
+		var reachable := _walk_scenes([event.start], links)
+		# 開始から入れる自動の場面と、その中どうしの行き先。並びは台本の場面の順で固定する。
+		var order: Array = []
+		var automatic := {}
+		for scene: Dictionary in event.nodes:
+			if scene.kind in AUTOMATIC_KINDS and reachable.has(scene.id):
+				order.append(scene.id)
+		for scene_id: String in order:
+			automatic[scene_id] = (links[scene_id] as Array).filter(func(next: Variant) -> bool: return order.has(next))
+		# 抜けられない場面：行き先がすべて自動で、しかも同じく抜けられない場面だけ。
+		var trapped := {}
+		for scene_id: String in order:
+			trapped[scene_id] = true
+		var changed := true
+		while changed:
+			changed = false
+			for scene_id: String in order:
+				if trapped.has(scene_id) and (links[scene_id] as Array).any(func(next: Variant) -> bool: return not trapped.has(next)):
+					trapped.erase(scene_id)
+					changed = true
+		# 輪をなす場面のまとまり（互いに行き来できる場面）ごとに一度だけ知らせる。
+		var ahead := {}
+		for scene_id: String in order:
+			ahead[scene_id] = _walk_scenes(automatic[scene_id], automatic)
+		var reported := {}
+		for scene_id: String in order:
+			if reported.has(scene_id) or not ahead[scene_id].has(scene_id):
+				continue
+			var group := {}
+			for other: String in order:
+				if ahead[scene_id].has(other) and ahead[other].has(scene_id):
+					group[other] = true
+					reported[other] = true
+			var path := _loop_path(scene_id, group, automatic)
+			var names := []
+			for step: String in path:
+				var scene: Dictionary = scenes[step]
+				names.append("「%s」（%s）" % [scene.get("title", step), Flow.NODE_KINDS[scene.kind]])
+			var where := "イベント「%s」の%s" % [event.get("name", id), "→".join(names)]
+			if trapped.has(scene_id):
+				_add(out, "event", id, "%sは、クリックを待たない場面（Lua条件・Lua変更）だけで輪になっています。条件の向きが常に同じなので、ここに入ると先へ進めず物語が止まります（途中の変更も反映されません）。どれかの行き先を輪の外（会話・選択肢・結末など）へつないでください。" % where, scene_id)
+			else:
+				_add(out, "event", id, "%sは、クリックを待たない場面だけの輪です。Lua条件の結果によってはこの輪に入り、同じ場面へ戻った時点で物語が止まります（2周目で抜ける条件にしても進めません）。条件の向きを確かめてください。" % where, scene_id, "warning")
+
+
+# 本編で実際に進みうる行き先。Lua条件は、常に真・偽と分かるときと、両方が同じ行き先のときは一つにする。
+static func _effective_links(scene: Dictionary) -> Array:
+	if scene.get("kind") != "branch":
+		return _scene_links(scene)
+	if scene.get("yes") == scene.get("no"):
+		return [scene.get("yes")]
+	var fixed: Variant = _constant_condition(scene.get("lua"))
+	if fixed is bool:
+		return [scene.get("yes") if fixed else scene.get("no")]
+	return [scene.get("yes"), scene.get("no")]
+
+
+# 「return true」「return false」のように文字だけで結果が決まる条件なら真偽を、それ以外は null を返す。
+# 文字列や長い注釈を含む Lua は読み違えないよう、決まらないものとして扱う。
+static func _constant_condition(source: Variant) -> Variant:
+	if not source is String or "\"" in source or "'" in source or "[[" in source:
+		return null
+	var lines := []
+	for line: String in (source as String).split("\n"):
+		lines.append(line.get_slice("--", 0))
+	var found := RegEx.create_from_string(CONSTANT_CONDITION).search(" ".join(lines).strip_edges())
+	if found == null:
+		return null
+	return found.get_string(1) == "true"
+
+
+# まとまりの最初の場面から出て、同じ場面へ戻る最短の道（例：A→B→A）を返す。
+static func _loop_path(first: String, group: Dictionary, links: Dictionary) -> Array:
+	var parent := {}
+	var pending: Array = [first]
+	var index := 0
+	while index < pending.size():
+		var at: String = pending[index]
+		index += 1
+		for next: String in links[at]:
+			if not group.has(next):
+				continue
+			if next == first:
+				var path: Array = [first]
+				var step := at
+				while step != first:
+					path.push_front(step)
+					step = parent[step]
+				path.push_front(first)
+				return path
+			if not parent.has(next) and next != first:
+				parent[next] = at
+				pending.append(next)
+	return [first, first]
 
 
 # #1270：初めは非公開の拠点へ出撃する戦闘場面を、着いた時点で確実に非公開と分かるときだけ知らせる。
