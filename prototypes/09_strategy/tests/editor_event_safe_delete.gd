@@ -79,6 +79,15 @@ func _references(events: Control, delete: Button) -> void:
 	project.intro_events.blue = ORIGINAL
 	_blocked(events, delete, [FACTION_LABEL], "勢力の開始に使う台本には勢力名を示す")
 	project.intro_events.erase("blue")
+	# #1268：本人として開始できる人材の開始時の章も削除を止める。
+	var hero_id := "hero_1268"
+	project["persons"] = project.get("persons", []) + [{"id": hero_id, "name": "試験の主人公"}]
+	project["person_starts"] = [hero_id]
+	project["person_intro_events"] = {hero_id: ORIGINAL}
+	_blocked(events, delete, ["試験の主人公", "開始時の章"], "人材の開始時の章に使う台本は削除を断り、人材名を示す")
+	project.erase("person_intro_events")
+	project.erase("person_starts")
+	project.persons.pop_back()
 	other.next_event = ORIGINAL
 	_blocked(events, delete, [SURVIVOR_LABEL], "別イベント共通の次章には元のイベント名を示す")
 	other.erase("next_event")

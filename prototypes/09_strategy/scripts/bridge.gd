@@ -32,6 +32,10 @@ const REGISTERED_SAVE_DIR := "user://game_saves"
 # #1275：制作の「試遊」で保存した記録は、通常プレイの枠と分けて置く。
 const TRIAL_SAVE_DIR := "user://trial_saves"
 var trial_play := false
+# 試遊の前に制作画面から預かった作品・持ち運び情報・保存先と未保存の印（#1288）。
+var workshop_scenario := {}
+var workshop_portable_work := {}
+var workshop_session := {}
 
 
 func _ready() -> void:
@@ -95,8 +99,16 @@ func select_game_profile(id: String) -> bool:
 	if game_profile != id:
 		game_scenario_id = ""
 	trial_play = false
+	clear_workshop_hold()
 	game_profile = id
 	return true
+
+
+# 別の作品へ移るときは、前の試遊の預かりを持ち越さない。
+func clear_workshop_hold() -> void:
+	workshop_scenario = {}
+	workshop_portable_work = {}
+	workshop_session = {}
 
 
 func save_path(slot: int) -> String:

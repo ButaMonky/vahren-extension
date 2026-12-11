@@ -6,6 +6,7 @@ const Cuts := preload("cutscene_sample.gd")
 signal changed(state: Dictionary)
 signal finished
 signal battle_requested(base: String)
+signal abandoned  # 出撃できない戦闘場面から、勝敗を記録せずに物語を中断する（#1270）
 
 const Flow := preload("scenario_event.gd")
 const Canvas := preload("cutscene_canvas.gd")
@@ -17,6 +18,7 @@ const Clock := preload("cutscene_clock.gd")
 const DialogueRead := preload("scenario_dialogue_read.gd")
 const TEXT_CLICK_WAIT := "クリックで次へ"
 const TEXT_SKIP_SHOT := "演出を飛ばす"
+const TEXT_RESUME_FROM_TOP := "保存していた台詞が作品の今の版に見つからないため、この会話の最初から再開します。"
 
 var flow := Flow.new()
 var preview := false
@@ -25,8 +27,14 @@ var world_change_map := {}
 var project: Dictionary = {}
 var dialogue_work_id := ""
 var dialogue_receipt_path := "user://read_lines.cfg"
+var resume_notice := ""  # #1283：保存した台詞が見つからず会話の頭から再開したときの知らせ（空なら知らせなし）
+const TEXT_SHOT_RESUME_FROM_TOP := "保存していたクリック待ちが作品の今の版に見つからないため、この演出の最初から再開します。"
+var _shot_notice: Control  # #1281：演出を最初から再開したときの知らせ（次の場面で消す）
 var _document := {}
 var _canvas: Control
+const CHOICE_VISIBLE_ROWS := 3  # これより多い選択肢は一覧をスクロールする（#1254）
+const CHOICE_ROW_HEIGHT := 36.0
+const CHOICE_LONG_LABEL := 24  # これより長い文は折り返すので、一覧の窓に入れる
 var _footer: VBoxContainer
 var _footer_margin: MarginContainer
 var _clock := 0.0
@@ -101,8 +109,88 @@ func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 	var owner := project if not project.is_empty() else {"events": [document]}
 	_receipt.open("" if preview else dialogue_receipt_path, DialogueRead.work_key(owner, dialogue_work_id))
 	var ok := flow.resume(document, previous) if not previous.is_empty() else flow.start(document, facts)
-	_show_current(previous.get("shot_clock", {}), previous.get("dialogue_index", 0))
+	resume_notice = ""
+	var line_index: Variant = previous.get("dialogue_index", 0)
+	# #1283：保存時の台詞の文面があれば、行番号より文面を優先して同じ台詞へ戻す（古いセーブは行番号のまま）。
+	var saved_text: Variant = previous.get("dialogue_text")
+	if ok and saved_text is String and flow.current().get("kind") == "dialogue":
+		var found := saved_line_index(Flow.dialogue_lines(flow.current()), saved_text, line_index)
+		if found < 0:
+			line_index = 0
+			resume_notice = TEXT_RESUME_FROM_TOP
+		else:
+			line_index = found
+	# #1281：保存時のクリック待ちの目印（識別名と時刻）。古いセーブには無い。
+	var resume_stop := {}
+	var saved_stop: Variant = previous.get("shot_stop_id")
+	var saved_stop_time: Variant = previous.get("shot_stop_time")
+	if ok and saved_stop is String and not saved_stop.is_empty() and (saved_stop_time is int or saved_stop_time is float) \
+			and is_finite(float(saved_stop_time)):
+		resume_stop = {"id": saved_stop, "time": float(saved_stop_time)}
+	_show_current(previous.get("shot_clock", {}), line_index, resume_stop)
 	return ok
+
+
+# #1283：場面の中で保存時と同じ文面の行を探す。複数あれば保存時の行番号に最も近い行（同じ近さなら前の行）。
+# 見つからなければ -1。
+static func saved_line_index(lines: Array, saved_text: String, saved_index: Variant) -> int:
+	var origin := 0
+	if (saved_index is int or saved_index is float) and is_finite(float(saved_index)):
+		origin = int(saved_index)
+	var best := -1
+	for i in lines.size():
+		var line: Variant = lines[i]
+		if line is Dictionary and line.get("text") is String and line.text == saved_text:
+			if best < 0 or absi(i - origin) < absi(best - origin):
+				best = i
+	return best
+
+
+# #1281：クリック待ちを版をまたいで見分ける名前。台詞の待ちは「帯ID/行ID」、作者の目印は名前。
+# 同じ時刻にまとめられた待ちは両方の名前を持つ。
+static func stop_keys(marker: Dictionary) -> PackedStringArray:
+	var keys := PackedStringArray()
+	if marker.has("message"):
+		keys.append("line:%s/%s" % [str(marker.message), str(marker.get("line", ""))])
+	var title: Variant = marker.get("name")
+	if title is String and not title.is_empty():
+		keys.append("stop:" + title)
+	return keys
+
+
+# #1281：今の版の待ちの中から保存時と同じ名前の待ちを探す。複数あれば保存時の時刻に最も近い待ち
+# （同じ近さなら前の待ち）。見つからなければ -1。
+static func saved_stop_index(details: Array, saved_id: String, saved_time: float) -> int:
+	var best := -1
+	for i in details.size():
+		var marker: Dictionary = details[i]
+		if saved_id in stop_keys(marker):
+			if best < 0 or absf(float(marker.time) - saved_time) < absf(float(details[best].time) - saved_time):
+				best = i
+	return best
+
+
+# #1281：保存した再生位置を、今の版で同じ待ち（index）の位置へ移す。
+# 待っている途中なら新しい時刻で待たせる。クリック済みなら、その待ちからの経過分だけ進んだ位置へ戻す
+# （次の待ちは越えない）。それより後の待ちでは普通に止まる。
+static func moved_stop_state(saved: Clock.State, stops: PackedFloat64Array, index: int,
+		saved_time: float, duration: float) -> Clock.State:
+	var moved := Clock.State.new()
+	moved.duration = duration
+	moved.waits.resize(stops.size())
+	moved.t = stops[index]
+	if saved.waiting:
+		moved.next_stop = index
+		moved.waiting = true
+		if saved.next_stop >= 0 and saved.next_stop < saved.waits.size():
+			moved.waits[index] = saved.waits[saved.next_stop]
+	else:
+		moved.next_stop = index + 1
+		moved.t = minf(duration, stops[index] + maxf(0.0, saved.t - saved_time))
+		if moved.next_stop < stops.size():
+			moved.t = minf(moved.t, stops[moved.next_stop])
+	moved.e = Clock.elapsed_at(stops, moved.waits, moved.t)
+	return moved
 
 
 func _process(delta: float) -> void:
@@ -122,6 +210,37 @@ func _process(delta: float) -> void:
 		_waiting_since += delta
 		if _skip_line() or (_auto.button_pressed and not _ctrl_skip and _waiting_since >= _auto_delay()):
 			_advance_dialogue(flow.current_id, _dialogue_index)
+
+
+# #1281：保存した待ちを今の版で探して再生位置を合わせる。同じ位置ならそのまま。
+# 見つからなければ黙って飛ばさず、演出の最初から再開して画面で知らせる。読み込んだ状態や台本は変えない。
+func _resume_moved_stop(resume_stop: Dictionary, duration: float) -> void:
+	var saved_time := float(resume_stop.time)
+	var anchor := _stop_state.next_stop if _stop_state.waiting else _stop_state.next_stop - 1
+	var found := saved_stop_index(_stop_details, String(resume_stop.id), saved_time)
+	if found < 0:
+		_stop_state = Clock.State.new()
+		_show_shot_notice(TEXT_SHOT_RESUME_FROM_TOP)
+	elif found != anchor or float(_stop_details[found].time) != saved_time:
+		_stop_state = moved_stop_state(_stop_state, _stops, found, saved_time, duration)
+
+
+# #1281：演出の上の端に、再開のしかたの知らせを出す（次の場面へ移るまで）。
+func _show_shot_notice(message: String) -> void:
+	var plate := PanelContainer.new()
+	plate.name = &"ScenarioShotResumeNotice"
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	plate.offset_left = 22.0
+	plate.offset_right = -22.0
+	plate.offset_top = 22.0
+	var label := Label.new()
+	label.text = message
+	label.add_theme_font_size_override("font_size", 18)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	plate.add_child(label)
+	add_child(plate)
+	_shot_notice = plate
 
 
 func _apply_clock() -> void:
@@ -220,8 +339,20 @@ func _emit_state() -> void:
 		state.shot_clock = _stop_state.to_dict()
 		if _has_messages:
 			state.shot_clock.text_speed = _message_scale
+		# #1281：新しい版で目印が動いても同じ待ちを探せるよう、待っている（または最後に越えた）待ちの名前と時刻を残す。
+		var anchor := _stop_state.next_stop if _stop_state.waiting else _stop_state.next_stop - 1
+		if anchor >= 0 and anchor < _stop_details.size():
+			var keys := stop_keys(_stop_details[anchor])
+			if not keys.is_empty():
+				state.shot_stop_id = keys[0]
+				state.shot_stop_time = float(_stop_details[anchor].time)
 	if flow.problem.is_empty() and flow.current().get("kind") == "dialogue":
 		state.dialogue_index = _dialogue_index
+		# #1283：作品が新しい版になって行がずれても、同じ台詞を探せるよう文面も残す。
+		var lines := Flow.dialogue_lines(flow.current())
+		var text: Variant = lines[_dialogue_index].get("text") if _dialogue_index < lines.size() and lines[_dialogue_index] is Dictionary else null
+		if text is String:
+			state.dialogue_text = text
 	changed.emit(state)
 
 
@@ -230,8 +361,11 @@ func _advance() -> void:
 	_show_current()
 
 
-func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -> void:
+func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, resume_stop: Dictionary = {}) -> void:
 	_stop_dialogue_voice()
+	if is_instance_valid(_shot_notice):
+		_shot_notice.queue_free()
+	_shot_notice = null
 	var node := flow.current()
 	if _line_node != String(node.get("id", "")):
 		_line_node = String(node.get("id", ""))
@@ -288,6 +422,8 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -
 			for marker: Dictionary in _stop_details:
 				_stops.append(float(marker.time))
 			_stop_state = Clock.State.new() if _stops.is_empty() and not _has_messages else Clock.State.from_dict(resume_clock, float(resolved.shot.duration))
+			if not resume_stop.is_empty() and not resume_clock.is_empty():
+				_resume_moved_stop(resume_stop, float(resolved.shot.duration))
 			if _stop_state.next_stop < 0 or _stop_state.next_stop > _stops.size() \
 					or (_stop_state.waiting and _stop_state.next_stop == _stops.size()):
 				_stop_state = Clock.State.new()
@@ -311,13 +447,36 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -
 			_show_dialogue(node, dialogue_index)
 		"choice":
 			_text(node.text)
+			var shown: Array[int] = []
 			for index in node.options.size():
 				# #1223：文字が空の選択肢は、空白のボタンとしてプレイヤーに押させない。
-				if String(node.options[index].label).strip_edges().is_empty():
-					continue
-				_button(node.options[index].label, func():
+				if not Flow.is_blank_label(node.options[index].label):
+					shown.append(index)
+			# #1254：選択肢が多いときは、窓の中だけをスクロールして全件を選べるようにする。
+			var holder: Container = null
+			# 長い選択肢（折り返して何行にもなる）も、同じ上限の窓に入れる（#1256）。
+			var long_label := shown.any(func(i: int) -> bool: return String(node.options[i].label).length() > CHOICE_LONG_LABEL)
+			var scroll: ScrollContainer = null
+			if shown.size() > CHOICE_VISIBLE_ROWS or long_label:
+				scroll = ScrollContainer.new()
+				scroll.name = &"StoryChoiceScroll"
+				scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+				scroll.follow_focus = true
+				scroll.custom_minimum_size.y = CHOICE_ROW_HEIGHT
+				_footer.add_child(scroll)
+				holder = VBoxContainer.new()
+				holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				scroll.add_child(holder)
+			for index in shown:
+				var choice_button := _button(node.options[index].label, func():
 					flow.choose(index)
-					_show_current())
+					_show_current(), 0, holder)
+				# #1256：長い選択肢は画面の幅で折り返し、末尾まで読めるようにする。
+				choice_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				choice_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				choice_button.tooltip_text = String(node.options[index].label)
+			if scroll != null:
+				_fit_choice_scroll.call_deferred(scroll, holder)
 		"battle":
 			_text(String(node.get("text", "戦略地図に戻り、指定された拠点へ出撃してください。")))
 			if preview:
@@ -335,6 +494,23 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -
 			finished.emit()
 
 
+# #1270：出撃先へ出撃できない理由を示し、何も変えずに戦闘場面へ戻るか、物語を中断して地図へ戻るかを選ばせる。
+# どちらも勝敗を記録せず、勝った後・負けた後の場面や次章へは進まない。
+func show_blocked_battle(reason: String) -> void:
+	if flow.current().get("kind") != "battle":
+		return
+	for child in _footer.get_children():
+		_footer.remove_child(child)
+		child.queue_free()
+	_layout_footer(false)
+	_continue = null
+	_text(reason)
+	_button("戦闘の場面に戻る", _show_current).name = &"StoryBlockedBattleBack"
+	var stop := _button("物語を中断して戦略地図へ", func(): abandoned.emit())
+	stop.name = &"StoryBlockedBattleAbandon"
+	stop.tooltip_text = "勝敗は記録せず、この物語の続き（戦闘の後の場面や次の章）は進みません。"
+
+
 func _show_dialogue(node: Dictionary, index: Variant) -> void:
 	var lines := Flow.dialogue_lines(node)
 	_dialogue_index = 0
@@ -345,6 +521,10 @@ func _show_dialogue(node: Dictionary, index: Variant) -> void:
 	var person := Flow.dialogue_person(line, project)
 	var portrait := _dialogue_portrait(person, line.get("expression", ""))
 	var content := _footer if portrait == null else _layout_dialogue_portrait(portrait, line.get("portrait_side", "left"))
+	if not resume_notice.is_empty():
+		# #1283：台詞を黙って飛ばさず会話の頭から再開したことを、再開した最初の行でだけ知らせる。
+		_text(resume_notice, 18, &"ScenarioDialogueResumeNotice", content)
+		resume_notice = ""
 	var speaker: Variant = person.get("name", "")
 	var displayed: String = speaker if speaker is String and not speaker.is_empty() else line.speaker
 	_text(displayed, 23, &"ScenarioDialogueSpeaker", content)
@@ -700,6 +880,15 @@ func _text(value: String, font_size := 20, id: StringName = &"", parent: Contain
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var container := _footer if parent == null else parent
 	container.add_child(label)
+
+
+# 一覧の高さを中身に合わせ、3行ぶんを上限にする。折り返しが決まってから測る。
+func _fit_choice_scroll(scroll: ScrollContainer, holder: Container) -> void:
+	await get_tree().process_frame
+	if not is_instance_valid(scroll) or not is_instance_valid(holder):
+		return
+	scroll.custom_minimum_size.y = clampf(holder.get_combined_minimum_size().y, CHOICE_ROW_HEIGHT,
+		CHOICE_VISIBLE_ROWS * (CHOICE_ROW_HEIGHT + 4.0))
 
 
 func _button(title: String, callback: Callable, flags := 0, parent: Container = null) -> Button:

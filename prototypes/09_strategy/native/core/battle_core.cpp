@@ -377,6 +377,7 @@ Vec2 Battle::slot_world(const Squad &sq, Vec2 leader_pos, Vec2 slot) const {
 
 // ---- 命令 ----
 void Battle::order_move(int squad, Vec2 p) {
+	if (squad < 0 || squad >= (int)squads.size() || squads[squad].leader < 0) return;   // 範囲外の番号は無視する
 	Squad &sq = squads[squad];
 	sq.follow_person = sq.follow_target = -1;
 	sq.manual = true;
@@ -387,6 +388,7 @@ void Battle::order_move(int squad, Vec2 p) {
 }
 
 void Battle::order_attack(int squad, int target) {
+	if (squad < 0 || squad >= (int)squads.size() || target < 0 || target >= (int)squads.size()) return;   // 範囲外の番号は無視する
 	Squad &sq = squads[squad];
 	sq.follow_person = sq.follow_target = -1;
 	sq.manual = true;
@@ -1425,7 +1427,7 @@ void Battle::advance_homing_shots() {
 							| ((shot.chain_option + 1) << HOMING_CHAIN_SLOT_SHIFT);
 					attack(source, target, true, child_power, flags, effect, shot.cast_profile);
 					if (def.impact_radius > 0) {
-						area_victims(source, landing, def.impact_radius, target.id, victims);
+						area_victims(source, landing, def.impact_radius, target.id, victims, shot.cast_profile);
 						const float factor = child_power * def.impact_factor;
 						const float power = std::max(1.0f, type.atk * source.m_atk * factor);
 						impacts.push_back({landing, def.impact_radius, power, -1, true});
@@ -1533,7 +1535,7 @@ void Battle::advance_homing_shots() {
 				}
 			}
 			if (result == Flight::hit && def.impact_radius > 0) {
-				area_victims(source, landing, def.impact_radius, target.id, victims);
+				area_victims(source, landing, def.impact_radius, target.id, victims, shot.cast_profile);
 				const float power = std::max(1.0f, type.atk * source.m_atk * def.impact_factor);
 				impacts.push_back({landing, def.impact_radius, power, -1, true});
 				for (int id : victims) {
@@ -1854,7 +1856,7 @@ double Battle::straight_projectile_limit(Vec2 origin, Vec2 direction, double dis
 // 貫通弾と光線で候補の絞り込みと接触順を共用する。光線では幅の半分を体の円に足す。
 void Battle::straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
 		double end, double half_width, float max_radius, const PiercingShot *shot,
-		std::vector<std::pair<double, int>> &contacts, bool sorted) const {
+		std::vector<std::pair<double, int>> &contacts, bool sorted, int profile) const {
 	const double dx = direction.x, dy = direction.y;
 	const double x0 = origin.x + dx * start, x1 = origin.x + dx * end;
 	const double y0 = origin.y + dy * start, y1 = origin.y + dy * end;
@@ -1868,8 +1870,7 @@ void Battle::straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 
 		for (int x = left; x <= right; x++) {
 			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
 				const Unit &target = units[id];
-				if (!target.alive || target.team == source.team ||
-						(target.fixed && !target.auto_target && !ordered_target(source, target))) {
+				if (!splash_hits(source, target, profile)) {
 					continue;
 				}
 				if (shot) {
@@ -1920,7 +1921,7 @@ void Battle::resolve_instant_beams() {
 	for (const InstantBeam &beam : beams) {
 		Unit &source = units[beam.source];
 		straight_projectile_contacts(source, beam.origin, beam.direction, 0, beam.distance,
-				beam.width * 0.5, max_radius, nullptr, contacts);
+				beam.width * 0.5, max_radius, nullptr, contacts, true, beam.cast_profile);
 		for (const auto &entry : contacts) {
 			attack(source, units[entry.second], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, beam.cast_profile);
 		}
@@ -1949,7 +1950,7 @@ void Battle::advance_piercing_shots() {
 			resolve_piercing_rehits(shot, source, def, end, max_radius, contacts);
 		} else {
 			straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
-					max_radius, &shot, contacts);
+					max_radius, &shot, contacts, true, shot.cast_profile);
 			for (const auto &contact : contacts) {
 				Unit &target = units[contact.second];
 				attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
@@ -1969,7 +1970,7 @@ void Battle::advance_piercing_shots() {
 void Battle::resolve_piercing_rehits(PiercingShot &shot, Unit &source, const PiercingDef &def, double end,
 		float max_radius, std::vector<std::pair<double, int>> &contacts) {
 	straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
-			max_radius, nullptr, contacts, false);
+			max_radius, nullptr, contacts, false, shot.cast_profile);
 	auto contact_from = [&](const Unit &target, double start) {
 		return projectile_contact(shot.direction, shot.origin.x, shot.origin.y, start, end, target.pos, target.radius);
 	};
@@ -2050,8 +2051,7 @@ int Battle::first_ricochet_target(const RicochetShot &shot, double travel, doubl
 		for (int x = left; x <= right; x++) {
 			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
 				const Unit &target = units[id];
-				if (!target.alive || target.team == source.team ||
-						(target.fixed && !target.auto_target && !ordered_target(source, target))) {
+				if (!splash_hits(source, target, -1)) {   // 敵側の建物にはすべて当たる（#1314）
 					continue;
 				}
 				const double contact = projectile_contact(shot.direction, shot.x, shot.y, 0, travel, target.pos, target.radius);
@@ -2223,13 +2223,21 @@ void Battle::advance_arc_shots() {
 	arcs.resize(kept);
 }
 
+// 技が当たる相手か。敵側（建物を含む全部）には必ず当たる。味方には friendly_fire（0=当たらない 1=味方の建物だけ 2=兵も建物も）に従う。
+bool Battle::splash_hits(const Unit &source, const Unit &target, int profile) const {
+	if (!target.alive || target.id == source.id) return false;
+	if (target.team != source.team) return true;
+	const int mode = types[profile < 0 ? source.type : profile].friendly_fire;
+	return mode >= 2 || (mode == 1 && target.fixed);
+}
+
 // 景観物にはダメージの基準値を渡し、敵への判定は番号順に行う。
 void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float radius) {
 	const UnitType &type = types[profile < 0 ? source.type : profile];
 	const float damage = std::max(1.0f, type.atk * source.m_atk);
 	impacts.push_back({center, radius, damage, source.id, false, profile});
 	for (Unit &target : units) {
-		if (!target.alive || target.team == source.team) continue;
+		if (!splash_hits(source, target, profile)) continue;
 		const float extent = radius + target.radius;
 		if ((target.pos - center).length_sq() <= extent * extent) {
 			attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
@@ -2238,7 +2246,7 @@ void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float r
 }
 
 // 動いた後の区画から円に触れる敵を集め、効果を与える順番をそろえる。
-void Battle::area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims) {
+void Battle::area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims, int profile) {
 	const float extent = radius + prepare_projectile_grid();
 	const int left = std::clamp((int)std::floor(center.x - extent), 0, W - 1);
 	const int right = std::clamp((int)std::floor(center.x + extent), 0, W - 1);
@@ -2249,8 +2257,11 @@ void Battle::area_victims(Unit &source, Vec2 center, float radius, int excluded,
 		for (int x = left; x <= right; x++) {
 			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
 				const Unit &target = units[id];
-				if (id == excluded || !target.alive || target.team == source.team ||
-						(target.fixed && !target.auto_target && !ordered_target(source, target))) {
+				if (id == excluded) continue;
+				// profile が SPLASH_SEARCH のときは次の相手を探すだけなので、従来どおり敵だけ・狙わない建物は除く。
+				if (profile == SPLASH_SEARCH ? (!target.alive || target.team == source.team ||
+						(target.fixed && !target.auto_target && !ordered_target(source, target)))
+						: !splash_hits(source, target, profile)) {
 					continue;
 				}
 				const float edge = radius + target.radius;
@@ -2290,7 +2301,7 @@ void Battle::advance_ground_fields() {
 		}
 		if (pulse && in_bounds) {
 			const float radius = field.def.radius;
-			area_victims(source, field.center, radius, -1, victims);
+			area_victims(source, field.center, radius, -1, victims, field.cast_profile);
 			const float power = std::max(1.0f, types[field.cast_profile < 0 ? source.type : field.cast_profile].atk * source.m_atk * field.def.atk_factor);
 			impacts.push_back({field.center, radius, power});
 			for (int id : victims) {
@@ -3139,7 +3150,9 @@ void Battle::check_end() {
 			alive[u.team]++;   // 建物は勝ち負けに数えない
 		}
 	}
-	if (alive[0] == 0) {
+	if (alive[0] == 0 && alive[1] == 0) {
+		winner = 2;   // 相打ち：時間切れと同じ扱い（守り側の勝ち）。青赤どちらが攻めても同じ結果にする
+	} else if (alive[0] == 0) {
 		winner = 1;
 	} else if (alive[1] == 0) {
 		winner = 0;

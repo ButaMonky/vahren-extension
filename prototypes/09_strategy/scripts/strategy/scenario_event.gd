@@ -1,6 +1,7 @@
 # 台本の再生、クリック待ち、条件、戦闘の結果を一つの遷移として扱う。
 extends RefCounted
 
+const BLANK_CHARS := [0x20, 0x09, 0x0A, 0x0D, 0x0B, 0x0C, 0xA0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x200B, 0x200C, 0x200D, 0x2028, 0x2029, 0x202F, 0x205F, 0x2060, 0x3000, 0xFEFF]
 const Core := preload("core.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Cuts := preload("cutscene_sample.gd")
@@ -342,6 +343,14 @@ static func dialogue_person(line: Dictionary, project: Dictionary) -> Dictionary
 	return {}
 
 
+# #1248：半角・全角の空白、タブ、改行、見えない空白だけの文字は「空」とみなす。元の文字列は書き換えない。
+static func is_blank_label(text: Variant) -> bool:
+	for ch in String(text):
+		if ch.unicode_at(0) not in BLANK_CHARS:
+			return false
+	return true
+
+
 # #1223：プレイヤーに見せる文字が空（空白だけも含む）の選択肢を [場面ID, 何行目(1から)] で返す。
 # 下書きとして保存・読み込みはできるように validate では止めず、検査・下見・遊ぶ画面で使う。
 static func empty_choice_rows(document: Variant) -> Array:
@@ -353,7 +362,7 @@ static func empty_choice_rows(document: Variant) -> Array:
 			continue
 		for i in node.options.size():
 			var option: Variant = node.options[i]
-			if option is Dictionary and String(option.get("label", "")).strip_edges().is_empty():
+			if option is Dictionary and is_blank_label(option.get("label", "")):
 				rows.append([String(node.get("id", "")), i + 1])
 	return rows
 

@@ -134,6 +134,15 @@ static func accepts_on_hit(kind: String) -> bool:
 	return kind in ON_HIT_KINDS
 
 
+# 味方への当たり方（friendly_fire：0=当たらない 1=味方の建物だけ 2=味方の兵と建物）を持てる技。
+# 狙った相手に直接当たる技（近接・鎖・跳ね返り）は対象外。
+const FRIENDLY_FIRE_KINDS := ["homing_shot", "piercing_shot", "instant_beam", "area_burst", "ground_field"]
+
+
+static func supports_friendly_fire(kind: String) -> bool:
+	return kind in FRIENDLY_FIRE_KINDS
+
+
 # 戦闘が元の攻撃の実命中を識別できる技だけでLuaを使う。
 static func supports_hit_lua(kind: String) -> bool:
 	return accepts_on_hit(kind)
@@ -172,6 +181,9 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 			or not _within(value.arc_height, 1.0, 64.0) or not _whole_within(value.get("pulse_count", 1), 1, 1)):
 		return false
 	if value.has("arc_drop") and (not value.arc_drop is bool or not value.has("arc_height")):
+		return false
+	if value.has("friendly_fire") and (not supports_friendly_fire(String(value.get("kind", ""))) \
+			or not _whole_within(value.friendly_fire, 0, 2)):
 		return false
 	if (value.has("orbit_radius") or value.has("orbit_period")) and (value.get("kind") != "ground_field" \
 			or not _within(value.get("orbit_radius"), 0.5, 12.0) or not _within(value.get("orbit_period"), 0.2, 10.0)):
@@ -1006,6 +1018,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("record_projectile_launch")
 	copy.erase("ricochet_shot")
 	copy.erase("chain_shot")
+	copy.erase("friendly_fire")
+	if skill.has("friendly_fire") and supports_friendly_fire(String(skill.kind)):
+		copy["friendly_fire"] = clampi(int(skill.friendly_fire), 0, 2)
 	copy.erase("projectile_volley")
 	copy.erase("projectile_muzzle")
 	if supports_volley(skill.kind) and not skill.get("projectile_particles", {}).is_empty():

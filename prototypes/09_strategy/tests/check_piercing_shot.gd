@@ -29,7 +29,7 @@ func _check_sweep() -> void:
 	_check(result.ids == [3, 4, 2] and result.ticks == [1, 1, 1],
 		"一刻みで通過した敵を接触順に、縁が同時なら番号順に叩く")
 	_check(result.hp == PackedFloat32Array([100, 0, 80, 80, 80, 100, 100]),
-		"移動を妨げるマスを越え、敵の破壊可能な建物に当たり、味方・倒れた敵・対象外の建物は素通りする")
+		"移動を妨げるマスを越え、敵の破壊可能な建物に当たり、味方・倒れた敵は素通りする")
 	_check(result.impact_only and result.active.is_empty(),
 		"通常の弾道を重ねて描かず、省略時は三体で消える")
 
@@ -47,7 +47,8 @@ func _check_once() -> void:
 	var slow := trace(32, 30.0, 12.0)
 	_check(slow.ids.count(1) == 1 and slow.hp[1] == 80.0, "複数の刻みで同じ敵と重なっても一体に一回だけ当たる")
 	var fast := trace(32, 120.0, 12.0)
-	_check(fast.ids == [1, 3, 4, 2], "上限を広く取ると手前の敵から奥の敵へ続けて当たる")
+	# 敵側の建物は、狙わない設定（auto_target なし）でも攻撃技はすべて当たる（#1314）。6番がその建物。
+	_check(fast.ids == [1, 3, 4, 2, 6], "上限を広く取ると手前の敵から奥の敵・敵の建物へ続けて当たる")
 
 
 func _check_lifecycle() -> void:

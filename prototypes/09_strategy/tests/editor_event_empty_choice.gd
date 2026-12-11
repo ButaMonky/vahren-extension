@@ -20,6 +20,15 @@ func _run() -> void:
 	var event := _event()
 	_check(Flow.validate(event).is_empty(), "空の選択肢があっても下書きとして読み書きできる（validate は止めない）")
 	_check(Flow.empty_choice_rows(event) == [["ask", 3]], "空白だけの3行目を見つける")
+	# #1248：全角の空白だけ、半角との混在も空として扱う。前後に空白があっても文字があれば有効。
+	for blank: String in ["\u3000", " \u3000 ", "\t\u3000\n", "\u00a0", ""]:
+		_check(Flow.is_blank_label(blank), "空白だけの文字は空：%s" % blank.c_escape())
+	for filled: String in ["\u3000東\u3000", " 北 ", "a"]:
+		_check(not Flow.is_blank_label(filled), "文字がある選択肢は空でない：%s" % filled.c_escape())
+	var wide_event := _event()
+	wide_event.nodes[0].options[2].label = " \u3000"
+	_check(Flow.empty_choice_rows(wide_event) == [["ask", 3]], "全角と半角を混ぜた空白だけの行も見つける")
+	_check(String(wide_event.nodes[0].options[2].label) == " \u3000", "元の文字列は書き換えない")
 	var data: Dictionary = Loader.load_json("res://data/strategy/city_workshop.json")
 	data.events = [event]
 	data.intro_events = {}

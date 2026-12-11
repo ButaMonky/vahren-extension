@@ -75,6 +75,18 @@ func _verify_editor(folder: String) -> void:
 	duplicated.shot.tracks[1].properties.text = "場面を複製した灯り"
 	_check(original.nodes[2].shot.tracks[1].properties.text == "元の灯り",
 		"複製した場面の文字を変えても元の場面には反映しない")
+	# #1269：自動開始の条件は複製に引き継がず、元の条件は変えない。
+	original["trigger_lua"] = "return true"
+	original["trigger_priority"] = 3
+	duplicate_event.pressed.emit()
+	var trigger_copy: Dictionary = project.events[events.event_index]
+	_check(not trigger_copy.has("trigger_lua") and not trigger_copy.has("trigger_priority")
+		and original.get("trigger_lua") == "return true" and original.get("trigger_priority") == 3
+		and "開始条件" in events._status.text, "複製に自動開始の条件を引き継がず、元の条件と優先度は保つ")
+	project.events.remove_at(events.event_index)
+	events.select_event(0)
+	original.erase("trigger_lua")
+	original.erase("trigger_priority")
 	duplicate_event.pressed.emit()
 	var copy: Dictionary = project.events[events.event_index]
 	var new_id: String = copy.id
@@ -95,7 +107,7 @@ func _verify_editor(folder: String) -> void:
 	_check(third.id != copy.id and third.id != original.id
 		and third.nodes[0].shot.tracks[0].shot_ref.event == third.id,
 		"複製を繰り返しても新しいIDと対応する演出参照を作る")
-	_check(edits[0] == 3, "複製のたびに作品へ変更を通知する")
+	_check(edits[0] == 4, "複製のたびに作品へ変更を通知する")
 	var capture := OS.get_environment("VAHREN_EVENT_DUP_CAPTURE")
 	if not capture.is_empty():
 		await process_frame
