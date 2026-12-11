@@ -479,6 +479,8 @@ struct Unit {
 	uint32_t effects = 0;                 // 今かかっている効果（ビット）
 	std::vector<ActiveEffect> active;     // かかっている効果（効果の番号の順）
 	float m_speed = 1, m_atk = 1, m_cooldown = 1, m_def = 0, m_range = 0;   // 効果で変わった数値
+	// 個別の能力の加算（レベルの成長など。兵種の値に足す。既定 0）。set_unit_growth で置き換える
+	float add_hp = 0, add_atk = 0, add_def = 0, add_speed = 0;
 };
 
 // 設定された兵種だけ、発動直前の術者と対象の情報で作者の条件を調べる。
@@ -575,6 +577,8 @@ public:
 			const std::vector<int> &troops, int form, bool hold);
 	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
 	bool transform_unit(int unit, int type);
+	// 個別の能力の加算を置き換える。最大体力が増えたら増えた分だけ体力も足し、減るなら体力を最大値で頭打ちにする
+	bool set_unit_growth(int unit, float hp, float atk, float def, float speed);
 	int add_fixed_structure(int team, int type, Vec2 pos, bool auto_target);
 	bool retire_fixed_structures(const std::vector<int> &unit_ids);
 	void add_troops(int squad, const std::vector<int> &types);   // 隊列を組んで兵を並べる

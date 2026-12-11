@@ -7,6 +7,13 @@ const CombatSkill := preload("res://scripts/combat_skill.gd")
 # 通常戦闘と試験戦闘で、人材の戦闘設定を同じ方法で部隊に渡す。
 static func apply_person(squad: Dictionary, person: Dictionary, skills: Dictionary, equipment: Dictionary, catalog: Dictionary) -> void:
 	squad["leader_level"] = int(person.get("level", 1))
+	# 人材ごとの成長の上書き（兵種の growth・growth_pct・growth_max を項目ごとに置き換える）。
+	var growth := {}
+	for key: String in ["growth", "growth_pct", "growth_max"]:
+		if person.get(key) is Dictionary and not (person[key] as Dictionary).is_empty():
+			growth[key] = (person[key] as Dictionary).duplicate()
+	if not growth.is_empty():
+		squad["leader_growth"] = growth
 	if not String(person.get("leader_motion", "")).is_empty():
 		squad["leader_motion"] = person["leader_motion"]
 	var skill: Variant = skills.get(person.get("battle_skill", ""))

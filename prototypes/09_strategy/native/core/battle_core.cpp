@@ -168,6 +168,31 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	return u.id;
 }
 
+// 個別の能力の加算を置き換える（レベルの成長など）。加算 0 なら兵種の値そのまま。
+// 最大体力が増えたら増えた分だけ体力も足す。減るときは体力を最大値で頭打ちにする。
+bool Battle::set_unit_growth(int id, float hp, float atk, float def, float speed) {
+	if (id < 0 || id >= (int)units.size() || !std::isfinite(hp) || !std::isfinite(atk)
+			|| !std::isfinite(def) || !std::isfinite(speed)) {
+		return false;
+	}
+	Unit &u = units[id];
+	const float max_hp = types[u.type].hp + hp;
+	if (!(max_hp >= 1.0f)) {
+		return false;
+	}
+	const float before = u.max_hp;
+	u.add_hp = hp;
+	u.add_atk = atk;
+	u.add_def = def;
+	u.add_speed = speed;
+	u.max_hp = max_hp;
+	if (u.alive && max_hp > before) {
+		u.hp += max_hp - before;
+	}
+	u.hp = std::min(u.hp, u.max_hp);
+	return true;
+}
+
 // 本人の番号と部隊を維持し、能力と攻撃だけを次の姿へ切り替える。
 bool Battle::transform_unit(int id, int type) {
 	if (winner != -1 || id < 0 || id >= (int)units.size() || type < 0 || type >= (int)types.size()) {
@@ -190,7 +215,7 @@ bool Battle::transform_unit(int id, int type) {
 	u.mt = mt;
 	u.fly = t.fly;
 	u.radius = t.radius;
-	u.max_hp = t.hp;
+	u.max_hp = std::max(1.0f, t.hp + u.add_hp);
 	u.hp = u.max_hp * health_fraction;
 	u.cooldown = 0.0f;
 	u.target = -1;
@@ -1450,7 +1475,7 @@ void Battle::advance_homing_shots() {
 					if (def.impact_radius > 0) {
 						area_victims(source, landing, def.impact_radius, target.id, victims, shot.cast_profile);
 						const float factor = child_power * def.impact_factor;
-						const float power = std::max(1.0f, type.atk * source.m_atk * factor);
+						const float power = std::max(1.0f, (type.atk + source.add_atk) * source.m_atk * factor);
 						impacts.push_back({landing, def.impact_radius, power, -1, true});
 						for (int id : victims) {
 							attack(source, units[id], true, factor, HIT_SECONDARY | flags, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
@@ -1557,7 +1582,7 @@ void Battle::advance_homing_shots() {
 			}
 			if (result == Flight::hit && def.impact_radius > 0) {
 				area_victims(source, landing, def.impact_radius, target.id, victims, shot.cast_profile);
-				const float power = std::max(1.0f, type.atk * source.m_atk * def.impact_factor);
+				const float power = std::max(1.0f, (type.atk + source.add_atk) * source.m_atk * def.impact_factor);
 				impacts.push_back({landing, def.impact_radius, power, -1, true});
 				for (int id : victims) {
 					attack(source, units[id], true, def.impact_factor, HIT_SECONDARY, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
@@ -2255,7 +2280,7 @@ bool Battle::splash_hits(const Unit &source, const Unit &target, int profile) co
 // 景観物にはダメージの基準値を渡し、敵への判定は番号順に行う。
 void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float radius) {
 	const UnitType &type = types[profile < 0 ? source.type : profile];
-	const float damage = std::max(1.0f, type.atk * source.m_atk);
+	const float damage = std::max(1.0f, (type.atk + source.add_atk) * source.m_atk);
 	impacts.push_back({center, radius, damage, source.id, false, profile});
 	for (Unit &target : units) {
 		if (!splash_hits(source, target, profile)) continue;
@@ -2323,7 +2348,7 @@ void Battle::advance_ground_fields() {
 		if (pulse && in_bounds) {
 			const float radius = field.def.radius;
 			area_victims(source, field.center, radius, -1, victims, field.cast_profile);
-			const float power = std::max(1.0f, types[field.cast_profile < 0 ? source.type : field.cast_profile].atk * source.m_atk * field.def.atk_factor);
+			const float power = std::max(1.0f, (types[field.cast_profile < 0 ? source.type : field.cast_profile].atk + source.add_atk) * source.m_atk * field.def.atk_factor);
 			impacts.push_back({field.center, radius, power});
 			for (int id : victims) {
 				const int flags = field.effect_override == GROUND_FIELD_SOURCE_EFFECT ? 0 :
@@ -2529,7 +2554,7 @@ void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int ex
 	const UnitType &t = types[profile < 0 ? u.type : profile];
 	const UnitType &ot = types[o.type];
 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
-	float base = std::max(1.0f, t.atk * u.m_atk * atk_factor - (ot.def + o.m_def));
+	float base = std::max(1.0f, (t.atk + u.add_atk) * u.m_atk * atk_factor - (ot.def + o.add_def + o.m_def));
 	float high = 1.0f + rules.high_ground_damage_per_step * (float)dh;
 	float r = rules.damage_random;
 	float dmg = base * high * (1.0f + rng.range(-r, r));
@@ -3042,7 +3067,8 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 		return;
 	}
 	int c = cidx(u.pos);
-	float spd = t.speed * mult * u.m_speed;
+	// 加算が無いときは兵種の値をそのまま使う（従来と同じ計算にする）。
+	float spd = (u.add_speed != 0.0f ? std::max(0.0f, t.speed + u.add_speed) : t.speed) * mult * u.m_speed;
 	if (!u.fly) {
 		if (const MoveLayer *L = layer(u.mt)) {
 			spd *= 10.0f / (float)L->cost[c] * L->speed[c];
