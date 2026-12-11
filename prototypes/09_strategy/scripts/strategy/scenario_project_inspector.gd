@@ -7,8 +7,6 @@ const Author := preload("scenario_authoring.gd")
 const Composition := preload("cutscene_composition.gd")
 const Cuts := preload("cutscene_sample.gd")
 const Timing := preload("cutscene_timeline_diagnostics.gd")
-const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
-const Rig := preload("res://scripts/motion_rig.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Flow := preload("scenario_event.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
@@ -31,7 +29,8 @@ const SEVERITY_NAMES := {"error": "誤り", "warning": "注意"}
 const SEVERITY_COLORS := {"error": Color("#ff7b72"), "warning": Color("#e3b341")}
 const ROUTE_NAMES := {"base": "拠点", "new_base": "拠点", "faction": "勢力", "person": "人材",
 	"person_equipment": "人材", "roster": "兵種", "equipment_definition": "装備", "skill": "技",
-	"skill_definition": "技", "event": "イベント", "repair_battle_switch": "地図"}
+	"skill_definition": "技", "event": "イベント", "repair_battle_switch": "地図",
+	"repair_event": "イベント", "repair_rig": "イベント"}
 
 
 static func severity_of(issue: Dictionary) -> String:
@@ -85,7 +84,7 @@ class IssuePanel extends VBoxContainer:
 
 
 	static func category_of(issue: Dictionary) -> String:
-		if issue.has("track"):
+		if issue.has("track_path") or issue.has("track"):
 			return "演出"
 		return String(ROUTE_NAMES.get(String(issue.get("route", "")), "作品"))
 
@@ -178,10 +177,15 @@ class IssuePanel extends VBoxContainer:
 			var index := _list.item_count - 1
 			_list.set_item_metadata(index, issue)
 			var can_jump := not String(issue.get("route", "")).is_empty()
-			_list.set_item_tooltip(index, message + ("\nダブルクリックで問題の場所へ" if can_jump else ""))
+			var tooltip := message
+			if issue.has("track_path"):
+				var ids := [issue.id, issue.node]
+				ids.append_array(issue.track_path)
+				tooltip += "\n使用箇所のID　" + " ／ ".join(ids)
+			_list.set_item_tooltip(index, tooltip + ("\nダブルクリックで問題の場所へ" if can_jump else ""))
 			if repair_title.is_empty():
 				_list.set_item_custom_fg_color(index, SEVERITY_COLORS[severity])
-			if issue == previous:
+			if _same_issue(issue, previous):
 				selected_index = index
 		if _list.item_count > 0:
 			_list.select(selected_index)
@@ -207,8 +211,32 @@ class IssuePanel extends VBoxContainer:
 			fix_requested.emit(issue)
 
 
+	# 変更前の行を、表示文や並び順ではなく現在の使用箇所と照合する。
+	static func _same_issue(a: Dictionary, b: Dictionary) -> bool:
+		if a.has("original_path") or b.has("original_path"):
+			return Author.Assets.same_use(a, b)
+		if a.has("shot_ref") and b.has("shot_ref"):
+			return a.id == b.id and a.node == b.node and a.track_path == b.track_path \
+				and a.field == b.field and a.shot_ref == b.shot_ref \
+				and Composition.same_identity(a.get("track_identity"), b.get("track_identity"))
+		if not String(a.get("track_id", "")).is_empty() and a.get("track_id") == b.get("track_id"):
+			for key: String in ["route", "id", "node", "time", "message"]:
+				if a.get(key) != b.get(key):
+					return false
+			return true
+		return a == b
+
+
+# 検査から選ばれた行を、ボタンを押した時点の一覧から探す。
+static func current_issue(rows: Array[Dictionary], selected: Dictionary) -> Dictionary:
+	for issue: Dictionary in rows:
+		if IssuePanel._same_issue(issue, selected):
+			return issue
+	return {}
+
+
 # 作品の状態だけを調べ、変更はそれぞれの編集画面に任せる。
-static func inspect(data: Dictionary) -> Array[Dictionary]:
+static func inspect(data: Dictionary, asset_root := "") -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var bases := _by_id(_records(data.get("bases")))
 	var factions := _by_id(_records(data.get("factions")))
@@ -220,9 +248,13 @@ static func inspect(data: Dictionary) -> Array[Dictionary]:
 	_inspect_equipment(result, data)
 	var intro: Variant = data.get("intro_events", {})
 	var timing_warnings: Array[Dictionary] = []
-	var valid_events := _inspect_events(result, events, bases, intro, timing_warnings)
+	var missing_audio := _inspect_event_assets(result, data, asset_root)
+	var valid_events := _inspect_events(result, events, bases, intro, timing_warnings, missing_audio)
 	for issue: Dictionary in Composition.issues(data):
 		_add(result, "event", issue.event, "%s　%s" % [issue.label, issue.problem], issue.node)
+		if issue.has("track_path"):
+			result[-1].merge({"track_path": issue.track_path, "track_identity": issue.track_identity,
+				"field": issue.field, "shot_ref": issue.shot_ref})
 	# 詳しい誤りがまだなければ、保存・試遊の検査にも進む（注意だけなら試遊側の誤りを見落とさない）。
 	if not result.any(func(issue: Dictionary) -> bool: return severity_of(issue) == "error"):
 		var first := Author.validate(data)
@@ -352,8 +384,32 @@ static func _inspect_people(out: Array[Dictionary], people: Array[Dictionary], f
 			_add(out, "skill", id, label + "に割り当てた技が見つかりません。")
 
 
+# 素材の使用箇所を一覧へ入れ、従来の音源検査で同じ欠落を繰り返さない。
+static func _inspect_event_assets(out: Array[Dictionary], data: Dictionary, asset_root: String) -> Dictionary:
+	var missing_audio := {}
+	for issue: Dictionary in Author.Assets.event_issues(data, asset_root):
+		issue.severity = "error"
+		# 通常の編集からの差し替えは、帯の鍵に従う。
+		issue.respect_track_lock = true
+		if issue.get("track_kind") == "audio" and Timing.checkable_audio_source(issue.path):
+			var description := Timing.audio_problem_text(issue.path, Timing.AUDIO_MISSING)
+			var scene := [issue.id, issue.node]
+			if not missing_audio.has(scene):
+				missing_audio[scene] = []
+			missing_audio[scene].append(description)
+			issue.message = "%s　%s" % [issue.label, description]
+		else:
+			issue.message = "%sが見つかりません。　%s" % [issue.label, issue.original_path]
+		if issue.field == "mask":
+			# マスクの一覧は以前と同じイベントへの行から、素材の差し替えも開く。
+			issue.asset_route = issue.route
+			issue.route = "event"
+		out.append(issue)
+	return missing_audio
+
+
 static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: Dictionary, intro: Variant,
-		timing_warnings: Array[Dictionary]) -> Dictionary:
+		timing_warnings: Array[Dictionary], missing_audio: Dictionary) -> Dictionary:
 	var valid := {}
 	var audio_lengths := {}
 	for id: String in events:
@@ -365,9 +421,11 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			var node: Dictionary = nodes[node_id]
 			var scene := label + "の「%s」" % node.get("title", node_id)
 			if node.get("kind") == "shot" and node.get("shot") is Dictionary:
-				_inspect_mask_files(out, id, node_id, scene, node.shot, 0)
 				var ordered := Cuts.upgrade_layer_order(node.shot)
+				var missing: Array = missing_audio.get([id, node_id], [])
 				for warning in Timing.inspect(ordered, audio_lengths):
+					if missing.any(func(description: String) -> bool: return String(warning.message).ends_with(description)):
+						continue
 					var tracks: Array = ordered.get("tracks", [])
 					var index: int = warning.track
 					var track_id := String(tracks[index].get("id", "")) if index >= 0 and index < tracks.size() else ""
@@ -485,23 +543,6 @@ static func _inspect_battle_links(out: Array[Dictionary], event: String, scene: 
 		var detail := "が未指定です。" if value == null or value == "" else "「%s」が見つかりません。" % str(value)
 		_add(out, "event", event, scene + "の" + fields[field] + detail, node.id)
 		out[-1]["field"] = field
-
-
-# マスクを使う帯と、修理のために開く場面を知らせる。
-static func _inspect_mask_files(out: Array[Dictionary], event: String, node: String, title: String, shot: Dictionary, depth: int) -> void:
-	if depth > Cuts.COMPOSITION_MAX_DEPTH or not shot.get("tracks", []) is Array:
-		return
-	for track: Variant in shot.get("tracks", []):
-		if not track is Dictionary:
-			continue
-		var mask: Variant = track.get("mask")
-		if mask is Dictionary:
-			var path: Variant = mask.get("source")
-			if path is String and path.get_extension().to_lower() == "png" and not FileAccess.file_exists(Rig.image_path(BattleCutscene.STRATEGY_SOURCE, path)):
-				var label := str(track.get("title", track.get("id", "")))
-				_add(out, "event", event, "%sの帯「%s」のマスク画像が見つかりません。 %s" % [title, label, path], node)
-		if track.get("kind") == Cuts.COMPOSITION and track.get("shot") is Dictionary:
-			_inspect_mask_files(out, event, node, title, track.shot, depth + 1)
 
 
 # 場面と次章の接続を調べる。Luaの分岐はどちらにも進めるものとして扱う。

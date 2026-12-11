@@ -4,6 +4,27 @@ extends RefCounted
 const Cuts := preload("cutscene_sample.gd")
 
 
+# 入力欄のIDが使い直された場合に備え、検査行は元の辞書を覚えておく。
+class UseIdentity extends RefCounted:
+	var _entry: Dictionary
+
+	func _init(entry: Dictionary) -> void:
+		_entry = entry
+
+	# 内容も名前も同じ別の使用箇所を区別する。
+	func matches(entry: Dictionary) -> bool:
+		return is_same(_entry, entry)
+
+	# 検査で作り直した印からも、同じ使用箇所を見つける。
+	func same(other: UseIdentity) -> bool:
+		return matches(other._entry)
+
+
+# 帯や台詞の列が動いても、同じ使用箇所が残っていることを調べる。
+static func same_identity(a: Variant, b: Variant) -> bool:
+	return a is UseIdentity and b is UseIdentity and a.same(b)
+
+
 # 選択肢には場面の表示名と長さを添え、保存には変わらないIDだけを使う。
 static func choices(project: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -20,10 +41,38 @@ static func resolve(shot: Dictionary, project: Dictionary, origin: Dictionary = 
 
 # 分割の候補を仮に置き、参照元も含めて正常だった場面が再生できることを確かめる。
 static func replacement_problem(shot: Dictionary, project: Dictionary, origin: Dictionary) -> String:
+	return _replacement_problem(shot, _index(project), [origin.get("event", ""), origin.get("node", "")], false)
+
+
+# ほかの参照切れが残っていても、差し替えた枝と参照元への影響を検査する。
+static func reference_replacement_problem(shot: Dictionary, project: Dictionary, origin: Dictionary, path: Array) -> String:
 	var indexed := _index(project)
 	var key := [origin.get("event", ""), origin.get("node", "")]
-	var problem: String = _resolve(shot, indexed, key).problem
-	if not problem.is_empty() or not indexed.has(key):
+	var limit := {"tracks": 0, "problem": "", "skip_missing": false}
+	var track := track_at_path(shot, path)
+	var child := _expand_track(track, indexed, {key: true}, limit, path.size())
+	if not limit.problem.is_empty():
+		return limit.problem
+	# 展開した子を実際の帯に入れ、ほかの参照に問題がある場合も繰り返し範囲を検査する。
+	var owner := shot
+	if path.size() > 1:
+		var parent := track_at_path(shot, path.slice(0, path.size() - 1))
+		owner = parent.shot
+	var candidate := track.duplicate()
+	candidate.erase("shot_ref")
+	candidate.shot = child
+	var problem := Cuts.validate({"duration": owner.duration, "tracks": [candidate]})
+	if not problem.is_empty():
+		return problem
+	return _replacement_problem(shot, indexed, key, true)
+
+
+# 分割と参照の差し替えで、以前は上限内だった呼び出し元を調べる。
+static func _replacement_problem(shot: Dictionary, indexed: Dictionary, key: Array, repairing: bool) -> String:
+	var problem: String = _resolve(shot, indexed, key, repairing, repairing).problem
+	if not indexed.has(key):
+		return problem
+	if not problem.is_empty() and (not repairing or _resolve(indexed[key].shot, indexed, key, true, true).problem != problem):
 		return problem
 
 	var before := indexed.duplicate()
@@ -40,13 +89,17 @@ static func replacement_problem(shot: Dictionary, project: Dictionary, origin: D
 				continue
 			seen[ref_key] = true
 			pending.append(ref_key)
-			problem = _resolve(entry.shot, indexed, ref_key).problem
-			if not problem.is_empty() and _resolve(entry.shot, before, ref_key).problem.is_empty():
-				return "この分割で「%s」を再生できなくなります。%s" % [entry.label, problem]
+			problem = _resolve(entry.shot, indexed, ref_key, repairing, repairing).problem
+			if not problem.is_empty():
+				var previous: String = _resolve(entry.shot, before, ref_key, repairing, repairing).problem
+				if repairing and previous != problem:
+					return "この差し替えで「%s」を再生できなくなります。%s" % [entry.label, problem]
+				if not repairing and previous.is_empty():
+					return "この分割で「%s」を再生できなくなります。%s" % [entry.label, problem]
 	return ""
 
 
-# 参照切れや循環があるとき、作品の検査から参照している場面を選べるようにする。
+# 参照切れは実際に書かれた帯ごとに、循環と上限は再生できない場面ごとに示す。
 static func issues(project: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var indexed := _index(project)
@@ -54,10 +107,77 @@ static func issues(project: Dictionary) -> Array[Dictionary]:
 		var entry: Dictionary = indexed[key]
 		if not _has_compositions(entry.shot):
 			continue
-		var resolved := _resolve(entry.shot, indexed, key)
+		var path: Array[String] = []
+		_missing_references(result, entry.shot, indexed, entry, path, entry.label)
+		var resolved := _resolve(entry.shot, indexed, key, true)
 		if not resolved.problem.is_empty():
 			result.append({"event": entry.event, "node": entry.node, "label": entry.label, "problem": resolved.problem})
 	return result
+
+
+# 共有の参照先は作品一覧の走査で調べ、ここでは埋め込みの子帯だけをたどる。
+static func _missing_references(out: Array[Dictionary], shot: Dictionary, indexed: Dictionary,
+		entry: Dictionary, prefix: Array[String], label: String) -> void:
+	var tracks: Variant = shot.get("tracks", [])
+	if prefix.size() > Cuts.COMPOSITION_MAX_DEPTH or not tracks is Array:
+		return
+	for track: Variant in tracks:
+		if not track is Dictionary or track.get("kind") != Cuts.COMPOSITION or not track.get("id") is String:
+			continue
+		var path := prefix.duplicate()
+		path.append(track.id)
+		var use_label := "%s／帯「%s」" % [label, track.get("title", track.id)]
+		var ref: Variant = track.get("shot_ref")
+		if track.has("shot"):
+			if not track.has("shot_ref") and track.shot is Dictionary:
+				_missing_references(out, track.shot, indexed, entry, path, use_label)
+		elif ref is Dictionary and ref.get("event") is String and ref.get("node") is String:
+			var target := [ref.event, ref.node]
+			if not indexed.has(target):
+				out.append({"event": entry.event, "node": entry.node, "label": use_label,
+					"track_path": path, "track_identity": UseIdentity.new(track), "field": "shot_ref",
+					"shot_ref": {"event": ref.event, "node": ref.node},
+					"problem": _missing_reference_problem(target)})
+
+
+# 確認を押したときにも、参照元の場面が作品に残っていることを確かめる。
+static func source_shot(project: Dictionary, origin: Dictionary) -> Dictionary:
+	var entry: Dictionary = _index(project).get([origin.get("event", ""), origin.get("node", "")], {})
+	return entry.get("shot", {})
+
+
+# 配置順を使わず、実際に保存される帯のIDから埋め込みの子まで探す。
+static func track_at_path(shot: Dictionary, path: Array) -> Dictionary:
+	var current := shot
+	var track: Dictionary = {}
+	for id: String in path:
+		var tracks: Variant = current.get("tracks", [])
+		if not tracks is Array:
+			return {}
+		track = {}
+		for candidate: Variant in tracks:
+			if candidate is Dictionary and candidate.get("id") == id:
+				track = candidate
+				break
+		if track.is_empty():
+			return {}
+		var child: Variant = track.get("shot")
+		current = child if track.get("kind") == Cuts.COMPOSITION and child is Dictionary and not track.has("shot_ref") else {}
+	return track
+
+
+# 埋め込みの子を直すときも、途中にある鍵付きの帯を通り抜けない。
+static func locked_track_at_path(shot: Dictionary, path: Array) -> Dictionary:
+	for end_index: int in range(1, path.size() + 1):
+		var track := track_at_path(shot, path.slice(0, end_index))
+		if track.get("locked", false):
+			return track
+	return {}
+
+
+# 同じ表示名の参照でも、検査と再生で欠落先のIDを同じ形で示す。
+static func _missing_reference_problem(target: Array) -> String:
+	return "参照する演出「%s ／ %s」が見つかりません。" % target
 
 
 # 他の場面から使われている演出を削除するときに、参照している場面を示す。
@@ -93,14 +213,15 @@ static func _index(project: Dictionary) -> Dictionary:
 	return result
 
 
-static func _resolve(shot: Dictionary, indexed: Dictionary, origin: Array) -> Dictionary:
+static func _resolve(shot: Dictionary, indexed: Dictionary, origin: Array, skip_missing := false,
+		skip_cycles := false) -> Dictionary:
 	var problem := Cuts.validate(shot)
 	if not problem.is_empty() or not _has_compositions(shot):
 		return {"shot": shot if problem.is_empty() else {}, "problem": problem}
 	var active := {}
 	if not String(origin[0]).is_empty() and not String(origin[1]).is_empty():
 		active[origin] = true
-	var limit := {"tracks": 0, "problem": ""}
+	var limit := {"tracks": 0, "problem": "", "skip_missing": skip_missing, "skip_cycles": skip_cycles}
 	var output := _expand(shot, indexed, active, limit, 0)
 	if limit.problem.is_empty():
 		limit.problem = Cuts.validate(output)
@@ -135,6 +256,10 @@ static func _expand(shot: Dictionary, indexed: Dictionary, active: Dictionary, l
 			var child := _expand_track(track, indexed, active, limit, depth + 1)
 			if not limit.problem.is_empty():
 				return {}
+			# 診断では欠落した枝を外して、残りの参照にある問題を調べる。
+			if child.is_empty():
+				output.tracks.append(track)
+				continue
 			# 再生時にだけ参照元を残し、別の配置から同じ原文を識別できるようにする。
 			if track.has("shot_ref"):
 				track.playback_reference = [track.shot_ref.event, track.shot_ref.node]
@@ -155,11 +280,13 @@ static func _expand_track(track: Dictionary, indexed: Dictionary, active: Dictio
 		return {}
 	var target := [ref.event, ref.node]
 	if not indexed.has(target):
-		limit.problem = "参照する演出「%s ／ %s」が見つかりません。" % target
+		if not limit.skip_missing:
+			limit.problem = _missing_reference_problem(target)
 		return {}
 	var entry: Dictionary = indexed[target]
 	if active.has(target):
-		limit.problem = "演出の参照が「%s」で循環しています。" % entry.label
+		if not limit.get("skip_cycles", false):
+			limit.problem = "演出の参照が「%s」で循環しています。" % entry.label
 		return {}
 	active[target] = true
 	var result := _expand(entry.shot, indexed, active, limit, depth)
