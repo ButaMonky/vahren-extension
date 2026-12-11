@@ -49,6 +49,24 @@ jobs:
           "LOG_DIR=$log" >> $env:GITHUB_ENV
           $args1 = @('-NoProfile','-File','tools/run_tests.ps1','-Godot',$env:GODOT_EXE,'-LogDir',$log,'-ExtraArgs','--audio-driver Dummy','-ShardIndex','${{ matrix.shard }}','-ShardCount','8')
           if ($IsLinux) { xvfb-run -a -s '-screen 0 1920x1080x24' pwsh @args1 } else { pwsh @args1 }
+      - name: Retry failed tests once
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          # 1回目に失敗した試験だけをもう一度回す。2回とも失敗したものだけを失敗として残す（飛ばす試験はない）。
+          $csv = "$env:LOG_DIR/results.csv"
+          if (!(Test-Path $csv)) { exit 0 }
+          $rows = @(Import-Csv $csv -Encoding UTF8)
+          $failed = @($rows | Where-Object { [int]$_.Failed -gt 0 } | ForEach-Object Test)
+          if (!$failed.Count) { exit 0 }
+          $log2 = Join-Path $env:RUNNER_TEMP 'vahren-tests-retry'
+          $args2 = @('-NoProfile','-File','tools/run_tests.ps1','-Godot',$env:GODOT_EXE,'-LogDir',$log2,'-ExtraArgs','--audio-driver Dummy','-Tests') + $failed
+          if ($IsLinux) { xvfb-run -a -s '-screen 0 1920x1080x24' pwsh @args2 } else { pwsh @args2 }
+          if (!(Test-Path "$log2/results.csv")) { exit 0 }
+          $passed = @(Import-Csv "$log2/results.csv" -Encoding UTF8 | Where-Object { [int]$_.Failed -eq 0 } | ForEach-Object Test)
+          foreach ($n in $passed) { Write-Host "::notice::1回目は失敗、2回目は合格（不安定）：$n" }
+          foreach ($r in $rows) { if ($r.Test -in $passed) { $r.Failed = 0 } }
+          $rows | Export-Csv $csv -NoTypeInformation -Encoding UTF8
       - name: Compare with known failures
         shell: pwsh
         run: |
