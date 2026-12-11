@@ -1,0 +1,38 @@
+name: GDScript lint (warning only)
+
+on:
+  pull_request:
+    branches: [prototypes-02-09]
+    paths: ['prototypes/09_strategy/**/*.gd', '.github/workflows/gdscript-lint.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gdlint:
+    name: gdlint (警告のみ・赤にしない)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install gdtoolkit
+        run: pip install 'gdtoolkit==4.*'
+      - name: Lint changed files only
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # 既存コードの警告で埋まらないよう、この PR で変えた .gd だけを見る。警告は注記にするだけで、赤にはしない。
+          if [ -n "$BASE" ]; then
+            git fetch -q --depth=200 origin "$BASE" || true
+            files=$(git diff --name-only --diff-filter=AM "$BASE"...HEAD -- 'prototypes/09_strategy/*.gd' || true)
+          else
+            files=$(git ls-files 'prototypes/09_strategy/scripts/*.gd' | head -50)
+          fi
+          [ -z "$files" ] && { echo "対象の .gd なし"; exit 0; }
+          echo "$files" | while read -r f; do
+            gdlint "$f" 2>&1 | grep -E ':[0-9]+: ' | sed -E "s|^(.*):([0-9]+): (.*)$|::warning file=\1,line=\2::\3|" | head -20
+          done
+          exit 0
