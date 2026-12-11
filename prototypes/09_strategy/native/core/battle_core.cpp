@@ -377,6 +377,7 @@ Vec2 Battle::slot_world(const Squad &sq, Vec2 leader_pos, Vec2 slot) const {
 
 // ---- 命令 ----
 void Battle::order_move(int squad, Vec2 p) {
+	if (squad < 0 || squad >= (int)squads.size() || squads[squad].leader < 0) return;   // 範囲外の番号は無視する
 	Squad &sq = squads[squad];
 	sq.follow_person = sq.follow_target = -1;
 	sq.manual = true;
@@ -387,6 +388,7 @@ void Battle::order_move(int squad, Vec2 p) {
 }
 
 void Battle::order_attack(int squad, int target) {
+	if (squad < 0 || squad >= (int)squads.size() || target < 0 || target >= (int)squads.size()) return;   // 範囲外の番号は無視する
 	Squad &sq = squads[squad];
 	sq.follow_person = sq.follow_target = -1;
 	sq.manual = true;
