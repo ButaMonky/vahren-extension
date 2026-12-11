@@ -179,7 +179,9 @@ func _particle_canvas_to_screen() -> Transform2D:
 
 
 # 再生位置を止めたまま、両方の地図の移動と拡大を反映する。
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if _choice_motion != null:
+		advance_choice(delta)
 	if is_visible_in_tree():
 		_refresh_particle_map_views()
 
@@ -358,7 +360,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 	seconds = frame.time
 	_pose = frame.pose
 	var map_particles := _particle_map_projector.is_valid() and _pose.has("has_battle_particles")
-	set_process(map_particles)
+	set_process(map_particles or _choice_motion != null)
 	if map_particles or not _particle_map_views.is_empty():
 		_refresh_particle_map_views()
 	var gpu_changed := _sync_gpu_bands([] if has_glow else _pose.gpu_particles)
@@ -1992,7 +1994,7 @@ func _draw_choice_frames(frames: Array, painter: CanvasItem) -> void:
 		var entries: Array = frame.track.get("items", [])
 		for entry_index in entries.size():
 			var item := Choice.filled_item(entries[entry_index])
-			var look: Dictionary = item.looks[_choice_look(frame.track, entry_index)]
+			var look: Dictionary = choice_look(frame.track, entry_index)
 			var tint := Color(String(look.color))
 			tint.a *= clampf(float(look.opacity), 0.0, 1.0) * band_alpha
 			var center := Vector2(float(look.x), float(look.y)) + shift
@@ -2013,25 +2015,69 @@ func _draw_choice_frames(frames: Array, painter: CanvasItem) -> void:
 			_draw_centered_text(String(item.label), Vector2(float(item.text_dx), float(item.text_dy)), roundi(float(p.font_size)), label_ink, painter)
 
 
-# 止まって選んでいる間のカーソルと決めた項目（段階C で見た目の変わり方を付ける）。
+# 止まって選んでいる間のカーソルと決めた項目。見た目は ふつう→カーソル→選んだ と、
+# 変わる先の見た目の補間と秒でなめらかに変わる（_choice_motion）。
 var _choice_state := {}
+var _choice_motion: ChoicePlay.Motion = null
 
 
 func set_choice_state(state: Dictionary) -> void:
-	if state == _choice_state:
+	if state == _choice_state and (state.is_empty() or _choice_motion == null \
+			or _choice_track_hash == choice_frame(String(state.get("track", ""))).get("track", {}).hash()):
 		return
 	_choice_state = state.duplicate()
+	if _choice_state.is_empty():
+		_choice_motion = null
+		set_process(_particle_map_projector.is_valid() and _pose.has("has_battle_particles"))
+	else:
+		var frame := choice_frame(String(_choice_state.get("track", "")))
+		if frame.is_empty():
+			_choice_motion = null
+		else:
+			# 帯の中身（見た目・項目）が編集で変わったら、動きを作り直して新しい値を使う。
+			var track_hash: int = frame.track.hash()
+			if _choice_motion == null or _choice_motion_track != String(_choice_state.track) \
+					or _choice_track_hash != track_hash:
+				_choice_motion = ChoicePlay.Motion.new(frame.track)
+				_choice_motion_track = String(_choice_state.track)
+				_choice_track_hash = track_hash
+			var names: Array[String] = []
+			for index in frame.track.get("items", []).size():
+				names.append(_choice_look_name(index))
+			_choice_motion.retarget(names)
+			set_process(true)
+	_redraw_choice()
+
+
+var _choice_motion_track := ""
+var _choice_track_hash := 0
+
+
+func _redraw_choice() -> void:
 	for painter: Control in _ordered_painters.values():
 		painter.queue_redraw()
 	_texts.queue_redraw()
 
 
-func _choice_look(track: Dictionary, index: int) -> String:
-	if _choice_state.get("track") != track.get("id"):
-		return "normal"
+# 見た目の移り変わりを delta 秒進める（画面の更新と試験から呼ぶ）。
+func advance_choice(delta: float) -> void:
+	if _choice_motion == null:
+		return
+	_choice_motion.advance(delta)
+	_redraw_choice()
+
+
+func _choice_look_name(index: int) -> String:
 	if index == int(_choice_state.get("selected", -1)):
 		return "selected"
 	return "hover" if index == int(_choice_state.get("cursor", -1)) else "normal"
+
+
+# 項目 index の今の見た目（x・y・scale・rotation・opacity・color）。移り変わりの途中ならその時点の値。
+func choice_look(track: Dictionary, index: int) -> Dictionary:
+	if _choice_motion != null and _choice_state.get("track") == track.get("id") and index < _choice_motion.shown.size():
+		return _choice_motion.shown[index]
+	return Choice.filled_item(track.items[index]).looks.normal
 
 
 # 今の画面にある選択画面の帯（track と、その時刻の設定 pose）。無ければ空。

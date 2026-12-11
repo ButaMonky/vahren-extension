@@ -123,7 +123,9 @@ func _preview() -> void:
 	board._process(2.6)
 	_check(board._preview_clock.waiting, "下見も選択画面で止まる")
 	board._process(0.5)
-	_check(not board._preview_clock.waiting and is_equal_approx(board._preview_clock.t, 4.0), "触らなければ preview_pick の行き先へ飛ぶ")
+	_check(board._preview_clock.waiting and not board._preview_hold.is_empty(), "待ちが終わると選んだ見た目のあいだ止まったまま（段階C）")
+	board._process(0.3)
+	_check(not board._preview_clock.waiting and is_equal_approx(board._preview_clock.t, 4.0), "触らなければ preview_pick の行き先へ（selected.duration 後に）飛ぶ")
 	board._set_playing(false)
 	board.queue_free()
 
