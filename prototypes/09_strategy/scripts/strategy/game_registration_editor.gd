@@ -23,6 +23,8 @@ var _selected := -1
 var _role_inputs: Array[Dictionary] = []
 var _exported_path := ""
 var _exported_input := []
+var _opened_state := ""
+var _discard_dialog: ConfirmationDialog
 
 
 func _ready() -> void:
@@ -86,6 +88,9 @@ func _ready() -> void:
 	_problem.name = "GameRegistrationProblem"
 	_problem.add_theme_color_override("font_color", Color("#ffd29b"))
 	_refresh_scenarios(-1)
+	_opened_state = _state()
+	canceled.connect(_on_close_attempt, CONNECT_DEFERRED)
+	close_requested.connect(_on_close_attempt, CONNECT_DEFERRED)
 
 
 # 作った戦略シナリオを開き、作品で開始できる勢力と人材だけを役割の候補にする。
@@ -114,6 +119,46 @@ func add_scenario(path: String) -> String:
 	_scenario_path.clear()
 	_refresh_scenarios(_scenarios.size() - 1)
 	return ""
+
+
+# 開いた時点から入力が変わったか比べるため、入力欄の内容をまとめて文字にする。
+func _state() -> String:
+	_store_scenario()
+	var assets := {}
+	for key: String in _assets:
+		assets[key] = (_assets[key] as LineEdit).text
+	return JSON.stringify({"title": _title_field.text, "description": _description.text, "assets": assets,
+		"scenario_path": _scenario_path.text, "destination": _destination.text,
+		"selected": _selected, "scenarios": _scenarios}, "", true)
+
+
+# 未登録の変更があるか。登録に成功した後は変更なしとして扱う。
+func has_unregistered_changes() -> bool:
+	return _state() != _opened_state
+
+
+# 「閉じる」・Esc・ウィンドウの×のどれでも通る。変更があれば画面を戻して確認を出す。
+func _on_close_attempt() -> void:
+	if _discard_dialog != null and is_instance_valid(_discard_dialog):
+		return
+	if not has_unregistered_changes():
+		hide()
+		return
+	show()
+	_discard_dialog = ConfirmationDialog.new()
+	_discard_dialog.add_to_group(&"strategy_confirm_dialog")
+	_discard_dialog.dialog_text = "登録していない入力があります。入力を破棄して閉じますか？"
+	_discard_dialog.ok_button_text = "入力を破棄して閉じる"
+	_discard_dialog.cancel_button_text = "編集を続ける"
+	_discard_dialog.confirmed.connect(_discard_and_close)
+	_discard_dialog.confirmed.connect(_discard_dialog.queue_free)
+	_discard_dialog.canceled.connect(_discard_dialog.queue_free)
+	add_child(_discard_dialog)
+	_discard_dialog.popup_centered()
+
+
+func _discard_and_close() -> void:
+	hide()
 
 
 func _local_role(person_or_faction: Dictionary, kind: String) -> Dictionary:
