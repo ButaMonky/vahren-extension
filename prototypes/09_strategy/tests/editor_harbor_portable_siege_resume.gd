@@ -8,7 +8,8 @@ const PACKAGE := "移設した作品"
 const CASTLE := "west_castle"
 
 var _transfer := ""
-var _sent := false
+# 親の試験（editor_blank_project_campaign.gd）の _sent と名前がぶつからないよう別名にする。
+var _siege_sent := false
 var _completed := false
 var _before: Dictionary
 var _reserve: Array = []
@@ -37,7 +38,7 @@ func _run() -> void:
 			await _receive(slot)
 		else:
 			await _verify_restarted_ending()
-	_check(_sent if mode == "send" else _completed, "予定した引き渡しまたは結末まで到達する")
+	_check(_siege_sent if mode == "send" else _completed, "予定した引き渡しまたは結末まで到達する")
 	print("港の攻城戦を移す ", mode, "　成功 %d、失敗 %d" % [_passed, _failed])
 	print("戦闘記録 ", JSON.stringify(_battle_results))
 	quit(int(_failed != 0))
@@ -120,7 +121,7 @@ func _save_resume(battle: Node, siege: bool) -> Node:
 	file.store_string(JSON.stringify(receipt))
 	file.close()
 	print("渡した刻み %d 門 %s" % [receipt.tick, str(gate_hp)])
-	_sent = true
+	_siege_sent = true
 	return null
 
 

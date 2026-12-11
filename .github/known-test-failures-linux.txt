@@ -33,7 +33,6 @@ editor_active_battle_save
 editor_asset_atlas_commit
 editor_audio_source_end
 editor_author_battle_map_switch
-editor_authoring
 editor_auto_speed
 editor_blend_speed
 editor_bridge_authoring_condition
@@ -41,7 +40,6 @@ editor_bridge_from_empty
 editor_campaign_result_cinematics
 editor_chapter_add_road
 editor_chapter_fortification
-editor_chapter_person_standing
 editor_chapter_retreat_routes
 editor_city_battle_appearance
 editor_composite_outline
@@ -65,7 +63,6 @@ editor_cutscene_waveform
 editor_defender_manual_retreat
 editor_event_safe_delete
 editor_faction_identity
-editor_fort
 editor_gimmick_particle_scrub
 editor_gimp_keys
 editor_harbor_defeat_routes
@@ -94,7 +91,6 @@ editor_projectile_volley
 editor_region_workflow
 editor_registered_game
 editor_returning_tide_cross_host
-editor_returning_tide_title
 editor_scenario_asset_repair
 editor_scenario_initial_undo
 editor_skill_hit_lua
