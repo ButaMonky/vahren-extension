@@ -12,6 +12,7 @@ const TileLibrary := preload("res://scripts/editor/tile_library.gd")
 const TileSheet := preload("res://scripts/tile_sheet.gd")
 const NumberSlider := preload("number_slider.gd")
 const FrameClipEditor := preload("frame_clip_editor.gd")
+const ObjectImportAdjust := preload("object_import_adjust.gd")
 const HISTORY_LIMIT := 200
 
 var world := "共通"
@@ -500,8 +501,9 @@ func _import_objects(paths: PackedStringArray) -> void:
 		if used.size.x > 0:
 			img = img.get_region(used)
 		var id := _unique_id(String(p.get_file().get_basename()), lib["objects"])
-		lib["objects"][id] = {"name": p.get_file().get_basename(), "category": "取り込んだ物",
-			"foot": [img.get_width() / 2, img.get_height() - 4], "cells": [[0, 0]], "passable": true}
+		var settings := estimate_object(img.get_size())
+		settings.merge({"name": p.get_file().get_basename(), "category": "取り込んだ物"})
+		lib["objects"][id] = settings
 		fresh.append([id, img])
 		next_selected = id
 	if fresh.is_empty():
@@ -515,6 +517,52 @@ func _import_objects(paths: PackedStringArray) -> void:
 	editor.reload_library()
 	editor._select_tool(editor.tool_i)
 	_show(last_import_note)
+	var adjustment := ObjectImportAdjust.new()
+	editor.add_child(adjustment)
+	adjustment.open(fresh, lib.objects, _save_import_adjustments.bind(world))
+
+
+# 絵の幅から占有マス、足元の点、通行の初期値を見積もる（#1065）。
+static func estimate_object(size: Vector2i) -> Dictionary:
+	var n := clampi(roundi(size.x / 32.0), 1, 8)
+	var cells: Array = []
+	for y in n:
+		for x in n:
+			cells.append([x, y])
+	var lift := clampi(roundi(size.x / 4.0), 2, n * 8 + 2)
+	var values := {"foot": [size.x / 2, maxi(size.y - lift, 0)], "cells": cells, "passable": n < 2}
+	if n > 1:
+		values["anchor"] = [n / 2.0, n / 2.0]
+	return values
+
+
+# 最新の台帳に調整分をまとめて書く。他の操作で変わった設定は上書きしない。
+func _save_import_adjustments(drafts: Dictionary, source_world: String) -> String:
+	var lib := _stored_library(source_world)
+	var edits: Array[Dictionary] = []
+	for id: String in drafts:
+		var draft: Dictionary = drafts[id]
+		var keys: Array = draft.changes.keys()
+		if keys.is_empty():
+			continue
+		var entry: Variant = _asset_entry(lib, "objects", id)
+		var initial: Dictionary = JSON.parse_string(JSON.stringify(draft.initial))
+		var after: Dictionary = JSON.parse_string(JSON.stringify(draft.changes))
+		var before := _section_values(initial, keys)
+		if not entry is Dictionary or _section_values(entry, keys) != before:
+			return "素材「%s」の設定が別の操作で変わりました。素材一覧から設定を開き直してください。" % id
+		entry.merge(after, true)
+		edits.append({"id": id, "keys": keys, "before": before, "after": after})
+	if edits.is_empty():
+		return ""
+	var problem := _write_settings(lib, "objects", source_world)
+	if not problem.is_empty():
+		return problem
+	for edit in edits:
+		_record_edit("objects", edit.id, edit.keys, edit.before, edit.after, source_world)
+	editor._select_tool(editor.tool_i)
+	_show("取り込んだ物の設定を保存しました")
+	return ""
 
 
 # #863：取り込んだ物を物モードのパレットに足して選び、すぐ置けるようにする。
