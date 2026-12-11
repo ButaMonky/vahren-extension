@@ -40,6 +40,7 @@ editor_bridge_authoring_condition
 editor_bridge_from_empty
 editor_campaign_result_cinematics
 editor_chapter_add_road
+editor_chapter_fortification
 editor_chapter_person_standing
 editor_chapter_retreat_routes
 editor_composite_outline
