@@ -102,6 +102,7 @@ var _playing := false
 var _preview_clock := Clock.State.new()
 var _preview_stops := PackedFloat64Array()
 var _preview_waits := PackedFloat64Array()
+var _preview_markers: Array = []
 var _skip_waits: CheckBox
 var _settings_open := false
 var _expression_parameters_open := true
@@ -1569,10 +1570,12 @@ func seek(seconds: float) -> void:
 	time = clampf(seconds, 0, duration)
 	_preview_stops.clear()
 	_preview_waits.clear()
+	_preview_markers.clear()
 	if not _skip_waits.button_pressed:
 		for marker: Dictionary in Clock.effective_stops(shot):
+			_preview_markers.append(marker)
 			_preview_stops.append(float(marker.time))
-			_preview_waits.append(float(marker.get("preview_wait", Clock.DEFAULT_WAIT)))
+			_preview_waits.append(_preview_wait_of(marker))
 	_preview_clock = Clock.preview_at(_preview_stops, _preview_waits, duration, time)
 	_render_time()
 
@@ -1925,9 +1928,44 @@ func pause() -> void:
 		_render_time()
 
 
+# 選択画面で止まったときの下見の待ち：帯の preview_wait。
+func _preview_wait_of(marker: Dictionary) -> float:
+	if marker.has("choice"):
+		var track := _choice_track(String(marker.choice))
+		if not track.is_empty():
+			return float(Choice.filled_properties(track.get("properties", {})).preview_wait)
+	return float(marker.get("preview_wait", Clock.DEFAULT_WAIT))
+
+
+func _choice_track(id: String) -> Dictionary:
+	for track: Dictionary in shot.get("tracks", []):
+		if track.get("id") == id and track.get("kind") == Choice.KIND:
+			return track
+	return {}
+
+
+# 下見の待ちを終える。選択画面なら preview_pick の項目を選んだことにして、行き先の目印へ飛ぶ。
+func _release_preview_wait() -> void:
+	var index := _preview_clock.next_stop
+	var marker: Dictionary = _preview_markers[index] if index < _preview_markers.size() else {}
+	var track := _choice_track(String(marker.get("choice", ""))) if marker.has("choice") else {}
+	if track.is_empty():
+		Clock.release(_preview_clock)
+		return
+	var properties := Choice.filled_properties(track.get("properties", {}))
+	var pick := clampi(int(properties.preview_pick), 0, track.items.size() - 1)
+	var goto := String(track.items[pick].get("goto", ""))
+	var target := Clock.label_time(shot, goto) if not goto.is_empty() else -1.0
+	_preview_clock.choices[String(properties.result_name) if not String(properties.result_name).is_empty() else String(track.id)] = String(track.items[pick].value)
+	if target >= 0.0:
+		Clock.jump(_preview_clock, _preview_stops, target)
+	else:
+		Clock.release(_preview_clock)
+
+
 func _toggle() -> void:
 	if _playing and _preview_clock.waiting:
-		Clock.release(_preview_clock)
+		_release_preview_wait()
 		_process(0.0)
 		return
 	if not _playing and time >= shot.duration:
@@ -1949,7 +1987,8 @@ func _process(delta: float) -> void:
 	Clock.advance(_preview_clock, _preview_stops, float(shot.duration), delta)
 	time = _preview_clock.t
 	if _preview_clock.waiting and _preview_clock.waits[_preview_clock.next_stop] >= _preview_waits[_preview_clock.next_stop]:
-		Clock.release(_preview_clock)
+		_release_preview_wait()
+		time = _preview_clock.t
 	if _preview_clock.finished:
 		_set_playing(false)
 	elif _preview_clock.waiting:
