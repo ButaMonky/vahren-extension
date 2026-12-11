@@ -1548,10 +1548,11 @@ static func _free_export_folder(parent: String, leaf: String) -> String:
 
 # 外部素材をまとめ、別のPCで開くファイルの場所を案内する。
 func _export_portable_folder(parent: String) -> void:
-	# #1365：選べる選択肢のない場面があると、配布版は先へ進めない。作業用の保存は妨げず、書き出しだけ止める。
-	var stuck := ProjectInspector.no_valid_choice_problems(doc.data)
-	if not stuck.is_empty():
-		_status.text = "作品を書き出せません。　" + stuck[0] + ("　ほかにも%d件あります。「作品の検査…」で確かめてください。" % (stuck.size() - 1) if stuck.size() > 1 else "")
+	# #1399：作品の検査で誤りが1つでもあると、配布版は遊べない所が残る。作業用の保存は妨げず、書き出しだけ止める。
+	# （#1365 の「選べる選択肢がない場面」も、この共通の検査に含まれる。）
+	var problem := ProjectInspector.export_problem(doc.data, doc._portable_root)
+	if not problem.is_empty():
+		_status.text = "作品を書き出せません。　" + problem
 		return
 	var name := String(doc.data.name).strip_edges().validate_filename().left(72).rstrip(" .")
 	var folder := _free_export_folder(parent, "作品-" + name)

@@ -375,8 +375,11 @@ static func _inspect_people(out: Array[Dictionary], people: Array[Dictionary], f
 		var faction: Variant = person.get("faction", "")
 		if faction != "" and not factions.has(faction):
 			_add(out, "person", id, label + "の所属勢力が見つかりません。")
-		if not bases.has(base) or (faction != "" and bases[base].get("owner", "") != faction):
+		if not bases.has(base):
 			_add(out, "person", id, label + "の初期配置拠点を確認してください。")
+		elif faction != "" and bases[base].get("owner", "") != faction:
+			# #1399：ほかの勢力の拠点にいる所属人材は、遊ぶ画面でも扱える（見本「潮路の盟約」の併合など）ので注意にとどめる。
+			_add(out, "person", id, label + "の初期配置拠点が、所属勢力ではない勢力の拠点です。意図した配置か確認してください。", "", "warning")
 		for role in ["leader", "troop"]:
 			if not units.has(person.get(role)):
 				_add(out, "roster", id, label + "の%sの兵種が見つかりません。" % ("隊長" if role == "leader" else "配下"))
@@ -454,7 +457,9 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			else:
 				valid[id] = event
 		for row: Array in Flow.empty_choice_rows(event):
-			_add(out, "event", id, "%s　選択肢の場面「%s」の %d 行目の文字が空です。プレイヤーに見せる文字を入力するか、その行を外してください。" % [label, row[0], row[1]], row[0])
+			# #1399：空の行は遊ぶ画面で出さない（#1223）ので、ほかに選べる行があれば遊べる。注意にとどめ、
+			# 選べる行が1つもない場面は _inspect_choosable の誤りで止める。
+			_add(out, "event", id, "%s　選択肢の場面「%s」の %d 行目の文字が空です。プレイヤーに見せる文字を入力するか、その行を外してください。" % [label, row[0], row[1]], row[0], "warning")
 	if intro is Dictionary:
 		var first := String(events.keys()[0]) if not events.is_empty() else ""
 		for event: Variant in intro.values():
@@ -463,21 +468,17 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 	return valid
 
 
-# #1365：配布の書き出しを止める理由。選べる選択肢がない場面の指摘文（検査と同じ文）を、章・場面ごとに返す。
-static func no_valid_choice_problems(data: Dictionary) -> Array[String]:
-	var found: Array[Dictionary] = []
-	var events := _by_id(_records(data.get("events")))
-	for id: String in events:
-		var event: Dictionary = events[id]
-		var label := "イベント「%s」" % event.get("name", id)
-		var nodes := _by_id(_records(event.get("nodes")))
-		for node_id: String in nodes:
-			if nodes[node_id].get("kind") == "choice":
-				_inspect_choosable(found, id, label, node_id, nodes[node_id])
-	var messages: Array[String] = []
-	for issue: Dictionary in found:
-		messages.append(String(issue.message))
-	return messages
+# #1399：配布の書き出し（制作の［作品を書き出す…］とゲーム登録の［書き出して登録］）を止める理由。
+# 作品の検査で誤り（error）が1つでもあれば、最初の誤りの文と、ほかの誤りの件数を返す。注意（warning）だけなら空文字。
+# 検査は scenario_authoring.gd を読むので、書き出し本体（Document.export_portable）ではなく呼び出す側で使う。
+static func export_problem(data: Dictionary, asset_root := "") -> String:
+	var errors := inspect(data, asset_root).filter(func(issue: Dictionary) -> bool: return severity_of(issue) == "error")
+	if errors.is_empty():
+		return ""
+	var text := String(errors[0].get("message", ""))
+	if errors.size() > 1:
+		text += "　ほかにも%d件。［作品の検査…］で一覧を見られます。" % (errors.size() - 1)
+	return text
 
 
 # #1249：選べる選択肢（文字が空白だけでないもの）が1つもない場面は、遊ぶ画面で先へ進めないので誤りにする。

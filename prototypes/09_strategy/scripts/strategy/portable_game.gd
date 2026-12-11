@@ -3,6 +3,8 @@ extends RefCounted
 
 const Document := preload("res://scripts/strategy/scenario_authoring.gd")
 const Assets := preload("res://scripts/strategy/scenario_assets.gd")
+# 作品の検査は scenario_authoring.gd を読むので、書き出し本体ではなく、この呼び出し側の層で使う（#1399）。
+const Inspector := preload("res://scripts/strategy/scenario_project_inspector.gd")
 const REGISTRY_DIR := "user://registered_games"
 const MEDIA := {"background": "背景", "icon": "アイコン", "music_path": "曲"}
 
@@ -18,6 +20,12 @@ static func export_game(parent: String, draft: Dictionary) -> Dictionary:
 	var checked := _inspect(draft, "")
 	if not checked.problem.is_empty():
 		return {"problem": checked.problem, "path": ""}
+	# #1399：どれかのシナリオに作品の検査の誤りがあれば、フォルダーを作る前に止める（注意だけなら止めない）。
+	for i in checked.documents.size():
+		var doc: Document = checked.documents[i]
+		var problem := Inspector.export_problem(doc.data, doc._portable_root)
+		if not problem.is_empty():
+			return {"problem": "シナリオ「%s」を書き出せません。　%s" % [checked.game.scenarios[i].name, problem], "path": ""}
 	var token := Crypto.new().generate_random_bytes(16).hex_encode()
 	var folder := target.path_join("game_" + token)
 	if DirAccess.make_dir_absolute(folder) != OK:
