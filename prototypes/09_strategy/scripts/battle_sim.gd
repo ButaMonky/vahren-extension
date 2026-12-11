@@ -99,6 +99,7 @@ var _skill_hit_runner: SkillHitLua
 var _skill_hit_sources: Array[Array] = []
 var _skill_hit_programs := {}
 var _skill_hit_effects: Array[String] = []
+var _exp_steal_types := {}  # 兵種番号 → 技の欄 exp_steal（当てるたびに奪う量、成長④ #1362）
 var _skill_hit_problems := {}
 var want_events := false              # 表示の光る・攻撃の線は C++ の SpriteBatcher が直接読むので、ふだんは作らない
 
@@ -1350,9 +1351,16 @@ func step() -> void:
 		return
 	# get_events は読んでも消えない（次の刻みの始めに C++ が空にする）ので、表示側も同じ刻みに読める。
 	var ev: PackedFloat32Array = native.get_events()
-	if has_hit_lua:
-		_apply_skill_hit_lua(ev)
+	var script_raised: Array = []
 	if counts_growth:
+		growth.set_clock(tick, dt)
+		growth.level_ups.clear()
+	if has_hit_lua:
+		_apply_skill_hit_lua(ev, script_raised)
+	if counts_growth:
+		if not _exp_steal_types.is_empty():
+			_apply_exp_steal(ev, script_raised)
+		_apply_level_ups(script_raised)
 		_apply_level_ups(growth.read_events(ev, self))
 		if winner != -1:
 			finish_growth()
@@ -1470,9 +1478,13 @@ func _setup_skill_hit_lua() -> void:
 	_skill_hit_problems.clear()
 	_skill_hit_sources.clear()
 	_skill_hit_effects.clear()
+	_exp_steal_types.clear()
 	var compiled := {}
 	for type_number in types.size():
 		var definition: Dictionary = types[type_number]
+		var steal: Variant = definition.get("exp_steal", 0)
+		if Growth.is_number(steal) and float(steal) > 0.0:
+			_exp_steal_types[type_number] = float(steal)
 		var source: Variant = definition.get("on_hit_lua", "")
 		if source is String and not source.is_empty() and _has_hit_lua_route(definition):
 			_skill_hit_sources.append([type_number, source])
@@ -1555,7 +1567,7 @@ func _register_skill_hit_program(type_number: int, channel: int, source: String,
 
 
 # 実命中を順番に評価する。派生した設置は設置技自身のLuaを使う。
-func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
+func _apply_skill_hit_lua(raw: PackedFloat32Array, exp_raised: Array = []) -> void:
 	const HIT_RANGED := 1
 	var fixed := PackedByteArray()
 	var profiles := PackedInt32Array()
@@ -1602,7 +1614,8 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 			fixed = native.get_fixed_units()
 		if fixed[target] != 0:
 			continue
-		var result := _skill_hit_runner.evaluate(program, raw[row + 4], tick, _skill_hit_effects)
+		var result := _skill_hit_runner.evaluate(program, raw[row + 4], tick, _skill_hit_effects, source, target,
+			_hit_lua_read)
 		var remove: String = result.get("remove", "")
 		if not remove.is_empty() and not native.has_method("remove_effect"):
 			result.problem = "この戦闘ライブラリでは指定した状態を解除できません。"
@@ -1615,6 +1628,102 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 			native.remove_effect(target, effect_ids.find(remove))
 		elif not String(result.effect).is_empty():
 			native.apply_effect(target, effect_ids.find(result.effect), 1)
+		_apply_exp_requests(result.get("exp", []), exp_raised)
+
+
+# 命中時の Lua の読み取り（成長④ #1362）。経験値の値は成長が有効な戦闘だけ（無効なら nil）。
+#   経験値を持たないユニットは、召喚物なら一番上の本人を読む（建物は nil）。
+func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Variant:
+	if not Growth.is_number(unit_value) or int(unit_value) < 0 or int(unit_value) >= n:
+		return null
+	var unit := int(unit_value)
+	match String(what):
+		"is_alive":
+			return alive[unit] != 0
+		"same_side":
+			var other := int(extra) if Growth.is_number(extra) else -1
+			return other >= 0 and other < n and team[unit] == team[other]
+		"summon_root":
+			var root := unit
+			var guard := 0
+			while root < summon_sources.size() and summon_sources[root] >= 0 and guard < 64:
+				root = summon_sources[root]
+				guard += 1
+			return root
+	if growth == null:
+		return null
+	var owner := growth.owner_of(unit, summon_sources)
+	return growth.read_value(owner, String(what), String(extra) if extra is String else "") if owner >= 0 else null
+
+
+# Lua が終わったあと、経験値の要求を書いた順に適用する。成長が無効な戦闘では何もしない。
+func _apply_exp_requests(requests: Variant, raised: Array) -> void:
+	if growth == null or not requests is Array:
+		return
+	for request: Variant in requests:
+		if not request is Array or request.size() < 3 or not request[0] is String:
+			continue
+		var unit := _exp_owner(request[1])
+		var other: Variant = request[2]
+		match String(request[0]):
+			"add":
+				if unit >= 0 and Growth.is_number(other):
+					growth.script_add(unit, float(other), raised)
+			"scale":
+				if unit >= 0 and Growth.is_number(other):
+					growth.script_scale(unit, float(other), raised)
+			"take":
+				var to := _exp_owner(other)
+				if unit >= 0 and to >= 0 and request.size() > 3 and Growth.is_number(request[3]):
+					growth.script_take(unit, to, float(request[3]), raised)
+			"rate_set":
+				if unit >= 0 and other is String and request.size() > 4 and Growth.is_number(request[3]) \
+						and Growth.is_number(request[4]):
+					growth.exp_rate_set(unit, other, float(request[3]), float(request[4]))
+			"rate_clear":
+				if unit >= 0 and other is String:
+					growth.exp_rate_clear(unit, other)
+
+
+# ユニット番号 → 経験値を持つ本人（召喚物は一番上の本人、建物・範囲外は -1）。
+func _exp_owner(value: Variant) -> int:
+	if growth == null or not Growth.is_number(value) or int(value) < 0 or int(value) >= n:
+		return -1
+	return growth.owner_of(int(value), summon_sources)
+
+
+# 技の欄 exp_steal：その技が当たるたびに、相手の本人から自分の本人へその量を移す（Lua なし）。
+#   命中時の Lua と同じく、本命中（二次の当たりを除く）で生きている敵に当たったものだけ数える。
+func _apply_exp_steal(raw: PackedFloat32Array, raised: Array) -> void:
+	var profiles := PackedInt32Array()
+	if not _scripted_skill_types.is_empty():
+		profiles = native.get_event_cast_profiles()
+	for row in range(0, raw.size(), 5):
+		if int(raw[row]) != 0 or (int(raw[row + 3]) & HIT_SECONDARY) != 0:
+			continue
+		var source := int(raw[row + 1])
+		var target := int(raw[row + 2])
+		if source < 0 or target < 0 or source >= n or target >= n or alive[target] == 0 or team[target] == team[source]:
+			continue
+		var source_type := utype[source]
+		var index := row / 5
+		if index < profiles.size() and profiles[index] >= 0:
+			source_type = profiles[index]
+		var amount: float = _exp_steal_types.get(source_type, 0.0)
+		if amount <= 0.0:
+			continue
+		var from := growth.owner_of(target, summon_sources)
+		var to := growth.owner_of(source, summon_sources)
+		if from >= 0 and to >= 0:
+			growth.script_take(from, to, amount, raised)
+
+
+# 成長の値をギミックの開始条件へ渡す（人材の隊長ユニット。いなければ・成長が無効なら 0）。
+func battle_person_growth(id: String, what: String) -> float:
+	var unit := _person_unit(id)
+	if growth == null or unit < 0 or not growth.has(unit):
+		return 0.0
+	return float(growth.level_of(unit)) if what == "level" else growth.earned(unit)
 
 
 func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Dictionary) -> bool:

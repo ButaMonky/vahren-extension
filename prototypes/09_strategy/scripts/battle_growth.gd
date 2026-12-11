@@ -7,7 +7,10 @@ extends RefCounted
 
 const Growth := preload("res://scripts/growth.gd")
 
-const KINDS: Array[String] = ["hit", "kill", "taken", "heal", "win", "summon"]
+const KINDS: Array[String] = ["hit", "kill", "taken", "heal", "win", "summon", "script"]
+const OLD_KIND_COUNT := 6  # 成長②の途中保存（script の内訳が無い）
+const RATE_NAME_MAX := 64  # 一時的な倍率の名前の長さ（バイト）
+const RATE_MAX := 100.0    # 1つの倍率の上限
 const EV_HIT := 0
 const EV_DEATH := 1
 const EV_HEAL := 5
@@ -17,12 +20,16 @@ var rules := {}
 #   変わらない欄：def（兵種）、person（人材ID、無ければ空）、role（"leader"/"troop"）、index（兵の並び、隊長は -1）、
 #     squad（部隊番号）、teach（教育補正）、boss（撃破分の倍率）、personal（人材の成長の上書き）、extra（兵ごとの伸ばした分）
 #   変わる欄：level、exp（今のレベルの中、小数で貯める）、earned（この戦闘で得た量）、by（場面ごとの内訳）、
-#     dead（倒れたか）、can_change（届いた転職先の兵種ID一覧）
+#     dead（倒れたか）、can_change（届いた転職先の兵種ID一覧）、
+#     rates（一時的な倍率：名前 → [倍, 終わる刻み]。終わる刻み -1 は戦闘の終わりまで。成長④ #1362）
 var units := {}
 var finished := false
 # この刻みに上がったレベル [ユニット番号, 新レベル]（表示側への通知に使い、刻みごとに空にする）。
 var level_ups: Array = []
 var _start := {}         # 出撃時の変わる欄（古い途中保存を読むときに戻す）
+# 今の刻みと1刻みの秒数（一時的な倍率の時間を数える。battle_sim が刻みごとに set_clock で渡す）。
+var now_tick := 0
+var tick_seconds := 1.0 / 30.0
 
 
 func setup(p_rules: Dictionary) -> void:
@@ -65,6 +72,7 @@ func _add(unit: int, info: Dictionary, level: int, exp_now: Variant) -> void:
 	info.by = {}
 	info.dead = false
 	info.can_change = []
+	info.rates = {}
 	units[unit] = info
 	_update_change(info)
 	_start[unit] = _dynamic(info)
@@ -196,9 +204,11 @@ func _level_for(unit: int, sim) -> int:
 	return level_of(root) if root >= 0 else 1
 
 
-func _gain(unit: int, amount: float, kind: String, via_summon: bool, raised: Array) -> void:
+func _gain(unit: int, amount: float, kind: String, via_summon: bool, raised: Array, scaled := true) -> void:
 	var info: Dictionary = units[unit]
-	var value := amount * (float(info.teach) if info.role == "troop" else 1.0)
+	var value := amount
+	if scaled:
+		value *= (float(info.teach) if info.role == "troop" else 1.0) * exp_rate_get(unit)
 	if value <= 0.0 or not is_finite(value):
 		return
 	var key := "summon" if via_summon else kind
@@ -229,7 +239,7 @@ func _dynamic(info: Dictionary) -> Array:
 	var by: Array = []
 	for kind: String in KINDS:
 		by.append(float(info.by.get(kind, 0.0)))
-	return [int(info.level), float(info.exp), float(info.earned), by, bool(info.dead)]
+	return [int(info.level), float(info.exp), float(info.earned), by, bool(info.dead), _rate_rows(info)]
 
 
 func _set_dynamic(info: Dictionary, row: Array) -> void:
@@ -237,14 +247,19 @@ func _set_dynamic(info: Dictionary, row: Array) -> void:
 	info.exp = float(row[1])
 	info.earned = float(row[2])
 	info.by = {}
-	for i in KINDS.size():
+	for i in mini(KINDS.size(), (row[3] as Array).size()):
 		if float(row[3][i]) != 0.0:
 			info.by[KINDS[i]] = float(row[3][i])
 	info.dead = bool(row[4])
+	info.rates = {}
+	if row.size() > 5:
+		for rate: Array in row[5]:
+			info.rates[String(rate[0])] = [float(rate[1]), int(rate[2])]
 	_update_change(info)
 
 
-# 途中保存の GDScript 側の欄：{"units": [[番号, レベル, 経験値, 得た量, [内訳6つ], 倒れたか], ...], "finished"}
+# 途中保存の GDScript 側の欄：{"units": [[番号, レベル, 経験値, 得た量, [内訳7つ], 倒れたか, [[倍率の名前, 倍, 終わる刻み], ...]], ...], "finished"}
+#   成長②の古い欄（6つ組・内訳6つ）も読める（倍率なし・script の内訳 0）。
 func checkpoint_state() -> Dictionary:
 	var rows: Array = []
 	var ids := units.keys()
@@ -259,10 +274,13 @@ static func checkpoint_valid(state: Variant) -> bool:
 	if not state is Dictionary or not state.get("units") is Array or not state.get("finished") is bool:
 		return false
 	for row: Variant in state.units:
-		if not row is Array or row.size() != 6 or not row[0] is int or row[0] < 0:
+		if not row is Array or row.size() < 6 or row.size() > 7 or not row[0] is int or row[0] < 0:
 			return false
 		if not Growth.is_number(row[1]) or int(row[1]) < 1 or not Growth.is_number(row[2]) or float(row[2]) < 0.0 \
-				or not Growth.is_number(row[3]) or not row[4] is Array or row[4].size() != KINDS.size() or not row[5] is bool:
+				or not Growth.is_number(row[3]) or not row[4] is Array or row[4].size() not in [OLD_KIND_COUNT, KINDS.size()] \
+				or not row[5] is bool:
+			return false
+		if row.size() == 7 and not _valid_rate_rows(row[6]):
 			return false
 		for value: Variant in row[4]:
 			if not Growth.is_number(value):
@@ -315,3 +333,126 @@ func person_result(leader: int, troop_units: Array, survived: Array, troop_count
 	ranks = Growth.resize_ranks(ranks, troop_count, clampi(int(rules.get("new_troop_level", 1)), 1, 99))
 	return {"level": int(info.level), "exp": Growth.clean_exp(info.exp), "troop_ranks": ranks,
 		"can_change": (info.can_change as Array).duplicate()}
+
+
+# ---- 一時的な倍率と、作者の Lua・技からの増減（成長④ #1362） ----
+
+func set_clock(tick: int, seconds_per_tick: float) -> void:
+	now_tick = tick
+	tick_seconds = seconds_per_tick if seconds_per_tick > 0.0 else 1.0 / 30.0
+
+
+# 今の合計倍率（効いている倍率をすべて掛け合わせる。無ければ 1）。持たないユニットは 1。
+func exp_rate_get(unit: int) -> float:
+	if not units.has(unit):
+		return 1.0
+	var total := 1.0
+	var names: Array = units[unit].rates.keys()
+	names.sort()
+	for rate_name: String in names:
+		var rate: Array = units[unit].rates[rate_name]
+		if int(rate[1]) < 0 or now_tick < int(rate[1]):
+			total *= float(rate[0])
+	return total
+
+
+# 名前つきの倍率を置く（同じ名前は上書き）。秒 0 は戦闘の終わりまで。時間は戦闘の刻みで数える。
+func exp_rate_set(unit: int, rate_name: String, rate: float, seconds: float) -> bool:
+	if not units.has(unit) or rate_name.is_empty() or rate_name.to_utf8_buffer().size() > RATE_NAME_MAX \
+			or not is_finite(rate) or rate < 0.0 or not is_finite(seconds) or seconds < 0.0:
+		return false
+	var end := -1 if seconds == 0.0 else now_tick + maxi(1, ceili(seconds / tick_seconds - 1e-6))
+	units[unit].rates[rate_name] = [minf(rate, RATE_MAX), end]
+	_prune_rates(units[unit])
+	return true
+
+
+func exp_rate_clear(unit: int, rate_name: String) -> void:
+	if units.has(unit):
+		units[unit].rates.erase(rate_name)
+
+
+# 時間切れの倍率を消す（途中保存を小さく保つ）。
+func _prune_rates(info: Dictionary) -> void:
+	for rate_name: String in info.rates.keys():
+		var end := int(info.rates[rate_name][1])
+		if end >= 0 and now_tick >= end:
+			info.rates.erase(rate_name)
+
+
+# 作者の指定で経験値を増減する。増やす分は教育補正・倍率をかけず、内訳は script。
+#   減らすのは今のレベルの中の経験値だけ（0 未満にならず、レベルは下がらない）。戻り値：実際に動いた量。
+func script_add(unit: int, amount: float, raised: Array) -> float:
+	if not units.has(unit) or not is_finite(amount) or amount == 0.0:
+		return 0.0
+	var info: Dictionary = units[unit]
+	if amount > 0.0:
+		_gain(unit, amount, "script", false, raised, false)
+		return amount
+	var taken := minf(float(info.exp), -amount)
+	info.exp = Growth._tidy(float(info.exp) - taken)
+	return -taken
+
+
+# 今のレベルの中の経験値を倍にする（1 未満で減る）。
+func script_scale(unit: int, rate: float, raised: Array) -> void:
+	if units.has(unit) and is_finite(rate) and rate >= 0.0:
+		script_add(unit, float(units[unit].exp) * (minf(rate, RATE_MAX) - 1.0), raised)
+
+
+# from から to へ n を移す（from に残っている分まで）。戻り値：実際に動いた量。
+func script_take(from: int, to: int, amount: float, raised: Array) -> float:
+	if not units.has(from) or not units.has(to) or from == to or not is_finite(amount) or amount <= 0.0:
+		return 0.0
+	var moved := -script_add(from, -amount, raised)
+	if moved > 0.0:
+		script_add(to, moved, raised)
+	return moved
+
+
+# 読み取り（Lua の exp_get など）。持たないユニットは null。
+func read_value(unit: int, what: String, kind := "") -> Variant:
+	if not units.has(unit):
+		return null
+	var info: Dictionary = units[unit]
+	var cap := Growth.level_cap(info.def, rules)
+	match what:
+		"exp_get":
+			return float(info.exp)
+		"exp_total":
+			return Growth.exp_total(int(info.level), float(info.exp), info.def, rules)
+		"exp_need":
+			return Growth.exp_need(int(info.level), info.def, rules)
+		"exp_next":
+			return 0.0 if int(info.level) >= cap else maxf(0.0, float(Growth.exp_need(int(info.level), info.def, rules)) - float(info.exp))
+		"exp_earned":
+			return earned(unit, kind)
+		"level_get":
+			return int(info.level)
+		"level_start":
+			return int(_start[unit][0]) if _start.has(unit) else int(info.level)
+		"level_max":
+			return cap
+		"exp_rate_get":
+			return exp_rate_get(unit)
+	return null
+
+
+func _rate_rows(info: Dictionary) -> Array:
+	_prune_rates(info)
+	var rows: Array = []
+	var names: Array = info.rates.keys()
+	names.sort()
+	for rate_name: String in names:
+		rows.append([rate_name, float(info.rates[rate_name][0]), int(info.rates[rate_name][1])])
+	return rows
+
+
+static func _valid_rate_rows(rows: Variant) -> bool:
+	if not rows is Array:
+		return false
+	for rate: Variant in rows:
+		if not rate is Array or rate.size() != 3 or not rate[0] is String or String(rate[0]).is_empty() \
+				or not Growth.is_number(rate[1]) or float(rate[1]) < 0.0 or not rate[2] is int or int(rate[2]) < -1:
+			return false
+	return true
