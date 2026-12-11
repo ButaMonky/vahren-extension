@@ -3141,7 +3141,9 @@ void Battle::check_end() {
 			alive[u.team]++;   // 建物は勝ち負けに数えない
 		}
 	}
-	if (alive[0] == 0) {
+	if (alive[0] == 0 && alive[1] == 0) {
+		winner = 2;   // 相打ち：時間切れと同じ扱い（守り側の勝ち）。青赤どちらが攻めても同じ結果にする
+	} else if (alive[0] == 0) {
 		winner = 1;
 	} else if (alive[1] == 0) {
 		winner = 0;
