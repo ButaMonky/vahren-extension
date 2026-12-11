@@ -17,7 +17,7 @@
 ## 試験
 | 試験 | 成功 | 失敗 |
 |---|---:|---:|
-| `check_growth_foundation`（計算・troop_ranks のそろえ方・雇用/出来事/簡易戦闘・保存と読込・旧方式） | 57 | 0 |
+| `check_growth_foundation`（計算・troop_ranks のそろえ方・雇用/出来事/簡易戦闘・保存と読込・旧方式） | 55 | 0 |
 | `check_growth_battle`（Lv1 は今までと同じ、Lv で与えるダメージが増える、人材の上書き、装備との二重加算なし、途中保存の往復） | 11 | 0 |
 | C++ `unit_growth_test`（上乗せの式・体力・途中保存・古い版） | 21 | 0 |
 | C++ `arrive_facing_test`・`friendly_fire_test` | 成功 | 0 |
