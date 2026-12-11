@@ -92,8 +92,9 @@ const FrameClip := preload("cutscene_frame_clip.gd")
 const FRAME_CLIP := "frame_clip"
 const Message := preload("cutscene_message.gd")
 const Layers := preload("cutscene_layers.gd")
+const Choice := preload("cutscene_choice.gd")
 const KINDS := {
-	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "text": "テキスト", "message_window": "窓",
+	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "text": "テキスト", "message_window": "窓", "choice": "選択画面",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", GPU_PARTICLE: "GPU粒子", COMPOSITION: "演出の参照",
 }
@@ -121,6 +122,7 @@ const CHANNELS := {
 		"reveal_speed": 0.0, "name_dy": -55.0, "name_plate_color": "#00000000"},
 	"message_window": {"x": 160.0, "y": 768.0, "width": 1600.0, "height": 240.0, "radius": 12.0,
 		"color": "#101828e8", "border_color": "#c8d4e0ff", "image": "", "slice": 24.0, "opacity": 1.0},
+	"choice": {"x": 0.0, "y": 0.0, "opacity": 1.0},
 	"audio": {"volume": 1.0, "pan": 0.0},
 	COMPOSITION: {"opacity": 1.0, "x": 960.0, "y": 540.0, "scale": 1.0, "rotation": 0.0,
 		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
@@ -148,11 +150,11 @@ const TEXT_ALIGNS := {"center": "中央", "left": "左"}
 # 本文・文字送り・揃え・名前の板はキーを打てない（一つの物の中で変わらない）。
 const TEXT_NO_KEY := ["text", "reveal_speed", "align", "name_dy", "name_plate_color"]
 const WINDOW_NO_KEY := ["radius", "color", "border_color", "image", "slice"]
-const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", FRAME_CLIP: "portraits", "text": "texts", "message_window": "message_windows",
+const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", FRAME_CLIP: "portraits", "text": "texts", "message_window": "message_windows", "choice": "choices",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
 	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles", GPU_PARTICLE: "gpu_particles"}
 const LEGACY_KIND_RANK := {"background": 0, "portrait": 1, FRAME_CLIP: 1, COMPOSITION: 2,
-	PARTICLE: 3, GPU_PARTICLE: 3, "effect": 4, REGION_DISTORTION: 5, REGION_GRAYSCALE: 6, REGION_GLOW: 7, "message_window": 8, "text": 8}
+	PARTICLE: 3, GPU_PARTICLE: 3, "effect": 4, REGION_DISTORTION: 5, REGION_GRAYSCALE: 6, REGION_GLOW: 7, "message_window": 8, "text": 8, "choice": 8}
 
 const BACKGROUND_PAN_FOLLOW_MAX := 2.0
 const CAMERA_ZOOM_MIN := 0.1
@@ -425,12 +427,18 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の項目を確認してください。" % track.id
 		if track.has("expression_parameters") and (kind != "portrait" or not _valid_expression_parameters(track.expression_parameters)):
 			return "トラック「%s」の表情の項目には、重複しないIDと名前を指定してください。" % track.id
+		if kind == Choice.KIND:
+			var choice_problem := Choice.problem(track, shot.get("markers", []))
+			if not choice_problem.is_empty():
+				return choice_problem
 		if kind == "text" or kind == "message_window":
 			var object_problem := _text_object_problem(track, kind)
 			if not object_problem.is_empty():
 				return "トラック「%s」：%s" % [track.id, object_problem]
 		var schema := _track_channels(track)
 		for prop in props:
+			if kind == Choice.KIND:
+				break
 			if not schema.has(prop) or not _value_matches(prop, props[prop], schema[prop], kind):
 				return "トラック「%s」の値を確認してください。" % track.id
 		for prop in key_map:
@@ -450,6 +458,9 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		for i in range(1, spans.size()):
 			if float(spans[i - 1][1]) > float(spans[i][0]):
 				return "分割グループ「%s」のトラックが同じ時間に重なっています。" % id
+	var overlap := Choice.overlap_problem(shot.tracks)
+	if not overlap.is_empty():
+		return overlap
 	return particle_followup_plan(shot).problem
 
 
@@ -795,7 +806,7 @@ static func _value_matches(prop: String, value: Variant, example: Variant, kind:
 		return _num(value) and float(value) >= limits[1] and float(value) <= limits[2]
 	if kind == "text" and prop == "align":
 		return value is String and TEXT_ALIGNS.has(value)
-	if kind in ["text", "message_window"] and prop == "opacity":
+	if kind in ["text", "message_window", "choice"] and prop == "opacity":
 		return _num(value) and value >= 0.0 and value <= 1.0
 	if kind == "audio" and prop == "pan":
 		return _num(value) and absf(float(value)) <= AUDIO_PAN_LIMIT
@@ -858,7 +869,7 @@ static func camera_at(track: Dictionary, at: float) -> Dictionary:
 static func sample(shot: Dictionary, time: float, include_trails := true, origins: BoneEmitters.Origins = null, clock := {}) -> Dictionary:
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
-	var result := {"backgrounds": [], "portraits": [], "texts": [], "message_windows": [], "audio": [], "effects": [],
+	var result := {"backgrounds": [], "portraits": [], "texts": [], "message_windows": [], "choices": [], "audio": [], "effects": [],
 		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "gpu_particles": [], "compositions": [],
 		"camera": CHANNELS.camera.duplicate(), "order": [], "order_is_free": shot.get("layer_order") == "free"}
 	var camera_shake := Vector2.ZERO
