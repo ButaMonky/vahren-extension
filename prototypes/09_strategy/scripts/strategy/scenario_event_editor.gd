@@ -61,9 +61,13 @@ class EditState:
 		dirty_shots.erase(key)
 
 
-var scenario := {}
+var scenario := {}:
+	set(value):
+		scenario = value
+		_choice_undo.clear()
 var edit_state := EditState.new()
 var event_index := -1
+var _choice_undo: Array[Dictionary] = []  # 並べ替えの逆操作 {node, from, to, size}。追加・削除・切り替えで空にする
 var node_index := -1
 var _dialogue_index := 0
 var _voice_preview: AudioStreamPlayer
@@ -194,6 +198,7 @@ func _node() -> Dictionary:
 
 
 func select_event(i: int, scene := 0) -> void:
+	_choice_undo.clear()
 	var events: Array = scenario.get("events", [])
 	event_index = i if i >= 0 and i < events.size() else -1
 	var no_event := event_index < 0
@@ -211,6 +216,7 @@ func select_event(i: int, scene := 0) -> void:
 
 
 func select_node(i: int) -> void:
+	_choice_undo.clear()
 	_dialogue_index = 0
 	var nodes: Array = _event().get("nodes", [])
 	node_index = i if i >= 0 and i < nodes.size() else -1
@@ -260,6 +266,7 @@ func add_event() -> void:
 
 # 分岐と開始場面は同じIDを使い、複製した演出内の同じイベントへの参照だけ移す。
 func duplicate_event() -> void:
+	_choice_undo.clear()
 	var original := _event()
 	if original.is_empty():
 		return
@@ -309,6 +316,7 @@ func _confirm_delete_event() -> void:
 
 # 確認を開いたときのIDから行を探し直し、残った参照をもう一度確かめる。
 func _delete_event(event_id: String) -> void:
+	_choice_undo.clear()
 	var events: Array = scenario.get("events", [])
 	var at := events.find_custom(func(event: Dictionary) -> bool: return event.id == event_id)
 	if at < 0:
@@ -380,6 +388,7 @@ func _move_local_shot_refs(shot: Dictionary, origin: String, target: String, dep
 
 # 置く順番だけを変え、元の場面に向かう選択肢や開始位置を付け替えない。
 func duplicate_scene() -> void:
+	_choice_undo.clear()
 	var original := _node()
 	if original.is_empty():
 		return
@@ -434,6 +443,49 @@ func _new_id(prefix: String, values: Array) -> String:
 	while ("%s_%d" % [prefix, count]) in ids:
 		count += 1
 	return "%s_%d" % [prefix, count]
+
+
+# #1168：選択肢の行（文・Lua値・行き先の1組）に［↑］［↓］を付ける。端では押せない。
+func _choice_move_buttons(n: Dictionary, i: int) -> void:
+	var row := HBoxContainer.new()
+	row.name = "EventChoiceMove%d" % (i + 1)
+	_fields.add_child(row)
+	var up := _button(row, "↑", move_choice_option.bind(n, i, -1))
+	up.name = &"Up"
+	up.disabled = i == 0
+	var down := _button(row, "↓", move_choice_option.bind(n, i, 1))
+	down.name = &"Down"
+	down.disabled = i >= n.options.size() - 1
+
+
+# 選択肢 i を delta（-1 で上、+1 で下）だけ動かす。元の並びを取り消し用に残す。
+func move_choice_option(n: Dictionary, i: int, delta: int) -> void:
+	var options: Array = n.options
+	var j: int = i + delta
+	if j < 0 or j >= options.size():
+		return
+	_choice_undo.append({"node": n, "from": i, "to": j, "size": options.size()})
+	var moved: Variant = options[i]
+	options.remove_at(i)
+	options.insert(j, moved)
+	_rebuild()
+	_changed()
+
+
+# 直前の並べ替えを1回分戻す。戻せるものが無ければ何もしない。
+func undo_choice_reorder() -> bool:
+	if _choice_undo.is_empty():
+		return false
+	var entry: Dictionary = _choice_undo.pop_back()
+	var n: Dictionary = entry.node
+	var options: Array = n.get("options", [])
+	if not is_same(n, _node()) or options.size() != int(entry.size):
+		_choice_undo.clear()
+		return false
+	options.insert(int(entry.from), options.pop_at(int(entry.to)))
+	_rebuild()
+	_changed()
+	return true
 
 
 func _rebuild() -> void:
@@ -505,11 +557,17 @@ func _rebuild() -> void:
 				_text("Luaで使う値", option.value, func(t: String): option.value = t)
 				_link(option, "選んだ先", "next")
 				if n.options.size() > 1:
+					_choice_move_buttons(n, i)
 					_button(_fields, "この選択肢を外す", func():
+						_choice_undo.clear()
 						n.options.remove_at(i)
 						_rebuild()
 						_changed())
+			if not _choice_undo.is_empty() and is_same(_choice_undo.back().node, n):
+				var undo_button := _button(_fields, "並べ替えを元に戻す", undo_choice_reorder)
+				undo_button.name = &"EventChoiceUndo"
 			_button(_fields, "選択肢を足す", func():
+				_choice_undo.clear()
 				n.options.append({"label": "", "value": "", "next": event.start})
 				_rebuild()
 				_changed())
@@ -1152,6 +1210,7 @@ func _confirm_delete() -> void:
 			_status.text = "確認しているあいだに場面が変わったので、削除しませんでした。"
 			ask.queue_free()
 			return
+		_choice_undo.clear()
 		var removed: Dictionary = target_event.nodes.pop_at(at)
 		_remember_deleted_scene(target_event, removed, at)
 		select_node(mini(at, target_event.nodes.size() - 1))
