@@ -493,7 +493,7 @@ func _rebuild() -> void:
 				var label_edit := _text("選択肢 %d" % (i + 1), option.label, func(t: String): option.label = t)
 				label_edit.name = "EventChoiceLabel%d" % (i + 1)
 				label_edit.placeholder_text = "プレイヤーに見せる文字（必須）"
-				if String(option.label).strip_edges().is_empty():
+				if Flow.is_blank_label(option.label):
 					var warn := _label(_fields, "⚠ この選択肢の文字が空です。空のままでは下見・書き出しができません。")
 					warn.name = "EventChoiceEmpty%d" % (i + 1)
 					warn.add_theme_color_override("font_color", Color("#f0b54a"))
