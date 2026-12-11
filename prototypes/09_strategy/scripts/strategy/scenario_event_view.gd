@@ -421,18 +421,18 @@ func _choice_input(event: InputEvent) -> bool:
 		elif event.is_action_pressed("ui_right"):
 			dir = Vector2.RIGHT
 		if dir != Vector2.ZERO:
-			var frame := _canvas.choice_frame(_choice.band)
+			var frame: Dictionary = _canvas.choice_frame(_choice.band)
 			if not frame.is_empty():
 				_choice.cursor = ChoicePlay.neighbor(ChoicePlay.centers(track, frame.pose), _choice.cursor, dir)
 				_sync_choice()
 			return true
 	elif event is InputEventMouseMotion:
-		var hit := _canvas.choice_hit(_choice.band, event.global_position)
+		var hit: int = _canvas.choice_hit(_choice.band, event.global_position)
 		if hit >= 0 and hit != _choice.cursor:
 			_choice.cursor = hit
 			_sync_choice()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var hit := _canvas.choice_hit(_choice.band, event.global_position)
+		var hit: int = _canvas.choice_hit(_choice.band, event.global_position)
 		if hit >= 0:
 			_choice.cursor = hit
 			_choose_item(hit)
