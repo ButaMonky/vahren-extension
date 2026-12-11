@@ -29,6 +29,7 @@ var _document := {}
 var _canvas: Control
 const CHOICE_VISIBLE_ROWS := 3  # これより多い選択肢は一覧をスクロールする（#1254）
 const CHOICE_ROW_HEIGHT := 36.0
+const CHOICE_LONG_LABEL := 24  # これより長い文は折り返すので、一覧の窓に入れる
 var _footer: VBoxContainer
 var _footer_margin: MarginContainer
 var _clock := 0.0
@@ -320,12 +321,15 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -
 					shown.append(index)
 			# #1254：選択肢が多いときは、窓の中だけをスクロールして全件を選べるようにする。
 			var holder: Container = null
-			if shown.size() > CHOICE_VISIBLE_ROWS:
-				var scroll := ScrollContainer.new()
+			# 長い選択肢（折り返して何行にもなる）も、同じ上限の窓に入れる（#1256）。
+			var long_label := shown.any(func(i: int) -> bool: return String(node.options[i].label).length() > CHOICE_LONG_LABEL)
+			var scroll: ScrollContainer = null
+			if shown.size() > CHOICE_VISIBLE_ROWS or long_label:
+				scroll = ScrollContainer.new()
 				scroll.name = &"StoryChoiceScroll"
 				scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 				scroll.follow_focus = true
-				scroll.custom_minimum_size.y = CHOICE_VISIBLE_ROWS * (CHOICE_ROW_HEIGHT + 4.0)
+				scroll.custom_minimum_size.y = CHOICE_ROW_HEIGHT
 				_footer.add_child(scroll)
 				holder = VBoxContainer.new()
 				holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -338,6 +342,8 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -
 				choice_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				choice_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				choice_button.tooltip_text = String(node.options[index].label)
+			if scroll != null:
+				_fit_choice_scroll.call_deferred(scroll, holder)
 		"battle":
 			_text(String(node.get("text", "戦略地図に戻り、指定された拠点へ出撃してください。")))
 			if preview:
@@ -720,6 +726,15 @@ func _text(value: String, font_size := 20, id: StringName = &"", parent: Contain
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var container := _footer if parent == null else parent
 	container.add_child(label)
+
+
+# 一覧の高さを中身に合わせ、3行ぶんを上限にする。折り返しが決まってから測る。
+func _fit_choice_scroll(scroll: ScrollContainer, holder: Container) -> void:
+	await get_tree().process_frame
+	if not is_instance_valid(scroll) or not is_instance_valid(holder):
+		return
+	scroll.custom_minimum_size.y = clampf(holder.get_combined_minimum_size().y, CHOICE_ROW_HEIGHT,
+		CHOICE_VISIBLE_ROWS * (CHOICE_ROW_HEIGHT + 4.0))
 
 
 func _button(title: String, callback: Callable, flags := 0, parent: Container = null) -> Button:

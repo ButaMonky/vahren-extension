@@ -61,13 +61,28 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	var long_button: Button = null
-	for child: Node in wide._footer.get_children():
+	for child: Node in wide.find_child("StoryChoiceScroll", true, false).get_child(0).get_children():
 		if child is Button and child.text.begins_with("とても長い"):
 			long_button = child
 	if _check(long_button != null, "長い選択肢のボタンがある"):
 		_check(long_button.get_global_rect().end.x <= wide.size.x + 0.5 and long_button.size.y > 36.0,
 			"長い選択肢は画面の幅で折り返し、全文を読める")
+	# 長文3件を並べても、帯の高さに収まる。
 	wide.free()
+	var triple := _doc(3)
+	for i in 3:
+		triple.nodes[0].options[i].label = "とても長い選択肢の文章です。".repeat(20)
+	var tall := Player.new()
+	root.add_child(tall)
+	tall.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	tall.begin(triple, {})
+	for i in 4:
+		await process_frame
+	var tall_scroll := tall.find_child("StoryChoiceScroll", true, false) as ScrollContainer
+	if _check(tall_scroll != null, "長文の選択肢は一覧の窓に入る"):
+		_check(tall_scroll.custom_minimum_size.y <= 3 * 40.0 + 0.5 and tall._footer.size.y <= 240.0,
+			"長文3件でも帯の高さに収まる")
+	tall.free()
 	print("選択肢が多い場面　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
