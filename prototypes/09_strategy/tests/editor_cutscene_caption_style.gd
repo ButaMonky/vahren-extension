@@ -36,34 +36,36 @@ func _print_result() -> void:
 
 
 func _check_caption_samples() -> void:
-	var legacy := {"duration": 2.0, "tracks": [
+	var plain := {"duration": 2.0, "tracks": [
 		{"id": "old", "kind": "text", "start": 0.0, "end": 2.0,
-			"properties": {"text": "旧字幕\n手動改行", "x": 930, "y": 910},
-			"keys": {"text": [[0.5, "既存のキー", "step"]]}}]}
-	var old: Dictionary = Cuts.sample(legacy, 0.7).texts[0]
-	_check(Cuts.validate(legacy).is_empty() and old.pose.text == "既存のキー" and old.pose.x == 930
-		and old.pose.y == 910, "古い字幕のIDと本文キーを開ける")
+			"properties": {"text": "旧字幕\n手動改行", "x": 930, "y": 910}}]}
+	var old: Dictionary = Cuts.sample(plain, 0.7).texts[0]
+	_check(Cuts.validate(plain).is_empty() and old.pose.text == "旧字幕\n手動改行" and old.pose.x == 930
+		and old.pose.y == 910, "text 形式の帯のIDと本文・位置を開ける")
 	_check(old.get("visible_characters", -2) == -1 and old.pose.get("line_width", -1) == 0
-		and old.pose.get("outline_size", -1) == 7, "旧字幕は全文で行幅省略・縁取り7")
+		and old.pose.get("outline_size", -1) == 7, "text は全文で行幅省略・縁取り7")
+	var keyed := plain.duplicate(true)
+	keyed.tracks[0].keys = {"text": [[0.5, "既存のキー", "step"]]}
+	_check(not Cuts.validate(keyed).is_empty(), "本文にはキーを打てない")
+	keyed.tracks[0].keys = {"reveal_speed": [[0.5, 16.0, "step"]]}
+	_check(not Cuts.validate(keyed).is_empty(), "文字送り速度にはキーを打てない")
 	var quick := {"duration": 3.0, "tracks": [
-		{"id": "story", "kind": "text", "start": 0.25, "end": 3.0,
-			"properties": {"text": LONG, "reveal_speed": 8.0, "outline_color": "#e13cfe"},
-			"keys": {"reveal_speed": [[0.5, 16.0, "step"]], "text": [[1.5, REPLY, "step"]]}}]}
-	if not _check(Cuts.validate(quick).is_empty(), "話者・色・速度を保存できる字幕形式"):
+		{"id": "story", "kind": "text", "start": 0.25, "end": 1.5, "speaker": FIRST,
+			"properties": {"text": LONG, "reveal_speed": 30.0, "outline_color": "#e13cfe"}},
+		{"id": "reply", "kind": "text", "start": 1.5, "end": 3.0, "speaker": SECOND,
+			"properties": {"text": REPLY, "reveal_speed": 20.0}}]}
+	if not _check(Cuts.validate(quick).is_empty(), "話者・色・速度を保存できる text 形式"):
 		return
-	_check(_caption(quick, 0.50).visible_characters == 2, "帯の開始時刻から文字が増える")
-	_check(_caption(quick, 1.0).visible_characters == 8, "速度キーの前後を積算する")
-	_check(_caption(quick, 1.75).visible_characters == 0 and _caption(quick, 2.0).visible_characters == 4,
-		"本文キーで文字送りを始め直す")
+	_check(_caption(quick, 0.25).visible_characters == 0 and _caption(quick, 0.50).visible_characters == 7,
+		"帯の開始時刻から文字が増える")
+	_check(_caption(quick, 1.0).visible_characters == 22, "文字の速さで積算する")
+	_check(_caption(quick, 1.5).visible_characters == 0 and _caption(quick, 2.0).visible_characters == 10,
+		"次の帯で文字送りを始め直す")
 	var split := Cuts.split_track(quick, 0, 0.8, "right")
-	_check(split.problem.is_empty() and _caption(split.shot, 1.0).visible_characters == 8,
+	_check(split.problem.is_empty() and _caption(split.shot, 1.0).visible_characters == 22,
 		"帯分割後も文字送りの元の時刻を保つ")
-	var one: Dictionary = quick.tracks[0]
-	one.keys.reveal_speed.append([1.2, 0.0, "step"])
-	one.keys.reveal_speed.append([1.3, 16.0, "step"])
-	_check(_caption(quick, 1.55).visible_characters == -1 and _caption(quick, 1.75).visible_characters == 0,
-		"途中で全文表示しても次の本文キーからは速度が効く")
 	var frame: Dictionary = quick.tracks[0]
+	frame.keys = {}
 	frame.keys.x = [[0.0, 600.0], [1.0, 800.0]]
 	frame.keys.line_width = [[0.0, 400.0], [1.0, 600.0]]
 	frame.keys.color = [[0.0, "#000000ff"], [1.0, "#ffffffff"]]
@@ -88,33 +90,30 @@ func _make_captions() -> Dictionary:
 	panel.edit_shot(shot)
 	var kind := panel._kinds
 	for i in kind.item_count:
-		if kind.get_item_metadata(i) == "caption":
+		if kind.get_item_metadata(i) == "text":
 			kind.select(i)
 			break
 	_press_named(panel, "StoryTrackAdd")
 	await process_frame
-	if not _check(_channel(panel, "text"), "編集画面の項目から字幕を設定できる"):
+	if not _check(panel.find_child("TextBody", true, false) != null, "編集画面の項目から字幕を設定できる"):
 		panel.queue_free()
 		return {}
-	_set_caption(panel, "text", LONG)
-	_set_caption(panel, "speaker", FIRST)
+	_set_body(panel, LONG, FIRST)
 	_set_caption(panel, "x", 930.0)
 	_set_caption(panel, "y", 525.0)
 	_set_caption(panel, "line_width", 460.0)
 	_set_caption(panel, "color", FILL)
 	_set_caption(panel, "outline_color", EDGE)
 	_set_caption(panel, "outline_size", 8.0)
-	_set_caption(panel, "reveal_speed", 22.0)
+	panel._edit_property_row(22.0, String(panel._current().id), "reveal_speed")
+	shot.tracks[0].end = 2.0
 	_seek(panel, 2.0)
-	_set_caption_key(panel, "text", REPLY)
-	_set_caption_key(panel, "speaker", SECOND)
-	_set_caption_key(panel, "reveal_speed", 32.0)
-	var key_list := panel.find_child("StoryTextKeyList", true, false) as OptionButton
-	var edited_key_title := key_list.get_item_text(key_list.selected)
-	_check(edited_key_title.begins_with("2.00 秒　32") and edited_key_title.ends_with("文字/秒"),
-		"編集後の文字送り速度がキーの一覧にも表示される（%s）" % edited_key_title)
-	_check(Cuts.validate(shot).is_empty() and _caption(shot, SAMPLE_TIME).pose.speaker == FIRST
-		and _caption(shot, 2.35).pose.speaker == SECOND and _caption(shot, 2.35).pose.text == REPLY,
+	panel.add_short_text()
+	await process_frame
+	_set_body(panel, REPLY, SECOND)
+	panel._edit_property_row(32.0, String(panel._current().id), "reveal_speed")
+	_check(Cuts.validate(shot).is_empty() and shot.tracks.size() == 2 and _caption(shot, SAMPLE_TIME).speaker == FIRST
+		and _caption(shot, 2.35).speaker == SECOND and _caption(shot, 2.35).pose.text == REPLY,
 		"二人の会話と切替時刻を画面から設定")
 	_seek(panel, 0.4)
 	var early: Dictionary = panel._canvas._pose.texts[0]
@@ -230,6 +229,18 @@ func _set_caption(panel: Workbench, prop: String, value: Variant, key := false) 
 		_check(false, "字幕の入力欄：" + prop)
 
 
+func _set_body(panel: Workbench, text: String, speaker: String) -> void:
+	var body := panel.find_child("TextBody", true, false) as TextEdit
+	var who := panel.find_child("TextSpeaker", true, false) as LineEdit
+	if body == null or who == null:
+		_check(false, "本文と話し手の入力欄")
+		return
+	body.text = text
+	body.text_changed.emit()
+	who.text = speaker
+	who.text_changed.emit(speaker)
+
+
 func _set_caption_key(panel: Workbench, prop: String, value: Variant) -> void:
 	if _channel(panel, prop) and _press_named(panel, "StoryAddChannelKey"):
 		_set_caption(panel, prop, value, true)
@@ -286,7 +297,7 @@ func _play_captions(path: String) -> void:
 		while story._clock < SAMPLE_TIME and story._shot_active and Time.get_ticks_msec() < deadline:
 			await process_frame
 		story.set_process(false)
-		_check(story._canvas._pose.texts[0].pose.speaker == FIRST, "通常戦略の再生経過で話者と字幕が出る")
+		_check(story._canvas._pose.texts[0].speaker == FIRST, "通常戦略の再生経過で話者と字幕が出る")
 		var legacy: Array = story._canvas._pose.texts.filter(func(row: Dictionary) -> bool: return row.id == "old_bottom")
 		_check(legacy.size() == 1 and float(legacy[0].pose.y) == 930.0,
 			"保存・移設した旧字幕は元の既定位置とIDを保つ")
@@ -329,7 +340,7 @@ func _play_battle_caption(path: String) -> void:
 				painter = child
 				break
 	if _check(painter != null, "通常戦闘から地図の字幕の演出を起動"):
-		_check(painter._pose.texts[0].pose.speaker == SECOND
+		_check(painter._pose.texts[0].speaker == SECOND
 			and painter._pose.texts[0].pose.text == REPLY, "戦闘の再生経過で二人目の話者に切り替わる")
 		if DisplayServer.get_name() != "headless":
 			_check(_color_pixels(await _screen(), painter, EDGE) > 50, "通常戦闘に指定した縁色を描く")
