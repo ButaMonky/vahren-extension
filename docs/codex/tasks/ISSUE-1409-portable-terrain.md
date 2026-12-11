@@ -17,6 +17,7 @@ allow: prototypes/09_strategy/scripts/event_runner.gd
 allow: prototypes/09_strategy/scripts/main.gd
 allow: prototypes/09_strategy/scripts/editor/editor_main.gd
 allow: prototypes/09_strategy/scripts/editor/editor_files.gd
+allow: prototypes/09_strategy/scripts/editor/autosave.gd
 allow: prototypes/09_strategy/scripts/strategy/scenario_assets.gd
 allow: prototypes/09_strategy/scripts/strategy/strategy_map_editor.gd
 allow: prototypes/09_strategy/tests/check_issue_1409_portable_terrain.gd
