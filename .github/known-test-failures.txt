@@ -1,6 +1,0 @@
-# CI で失敗しても赤にしない試験（既知の失敗・不安定）。直ったら行を消す。
-# 行頭が # の行と空行は無視する。
-editor_event_safe_delete
-check_returning_tide_f5
-check_campaign_result_resume
-editor_strategy_author_menus

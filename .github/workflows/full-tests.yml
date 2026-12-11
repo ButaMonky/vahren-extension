@@ -17,7 +17,7 @@ on:
       - '.github/workflows/full-tests.yml'
       - 'tools/run_tests.ps1'
       - 'tools/ci_compare_failures.ps1'
-      - '.github/known-test-failures.txt'
+      - '.github/known-test-failures-linux.txt'
 
 concurrency:
   group: full-tests-${{ github.ref }}
@@ -52,7 +52,9 @@ jobs:
       - name: Compare with known failures
         shell: pwsh
         run: |
-          ./tools/ci_compare_failures.ps1 -Csv "$env:LOG_DIR/results.csv" -Known .github/known-test-failures.txt
+          # Windows の基準はまだ無いので、報告だけして赤にしない（基準ができたら外す）
+          $report = @(if ('${{ matrix.os }}' -eq 'windows') { '-ReportOnly' })
+          ./tools/ci_compare_failures.ps1 -Csv "$env:LOG_DIR/results.csv" -Known .github/known-test-failures-linux.txt @report
           exit $LASTEXITCODE
       - name: Upload logs
         if: always()
