@@ -6,6 +6,7 @@ const Cuts := preload("cutscene_sample.gd")
 signal changed(state: Dictionary)
 signal finished
 signal battle_requested(base: String)
+signal abandoned  # 出撃できない戦闘場面から、勝敗を記録せずに物語を中断する（#1270）
 
 const Flow := preload("scenario_event.gd")
 const Canvas := preload("cutscene_canvas.gd")
@@ -359,6 +360,23 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -
 			_button("閉じる", func(): finished.emit())
 		_:
 			finished.emit()
+
+
+# #1270：出撃先へ出撃できない理由を示し、何も変えずに戦闘場面へ戻るか、物語を中断して地図へ戻るかを選ばせる。
+# どちらも勝敗を記録せず、勝った後・負けた後の場面や次章へは進まない。
+func show_blocked_battle(reason: String) -> void:
+	if flow.current().get("kind") != "battle":
+		return
+	for child in _footer.get_children():
+		_footer.remove_child(child)
+		child.queue_free()
+	_layout_footer(false)
+	_continue = null
+	_text(reason)
+	_button("戦闘の場面に戻る", _show_current).name = &"StoryBlockedBattleBack"
+	var stop := _button("物語を中断して戦略地図へ", func(): abandoned.emit())
+	stop.name = &"StoryBlockedBattleAbandon"
+	stop.tooltip_text = "勝敗は記録せず、この物語の続き（戦闘の後の場面や次の章）は進みません。"
 
 
 func _show_dialogue(node: Dictionary, index: Variant) -> void:
