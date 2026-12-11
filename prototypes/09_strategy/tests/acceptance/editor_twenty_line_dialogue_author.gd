@@ -105,7 +105,7 @@ func _author() -> void:
 	var reopened := State.new()
 	if not _check(saved == OK and reopened.open(source_path) == OK, "編集した作品を保存して開き直す　" + doc.problem + reopened.problem):
 		return
-	if not _check(JSON.stringify(_stage_tracks(reopened.data.events[0].nodes[0].shot)) == JSON.stringify(expected),
+	if not _check(_norm(_stage_tracks(reopened.data.events[0].nodes[0].shot)) == _norm(expected),
 			"保存し直しても20行の順序と時刻・声・配役が一致する"):
 		return
 	editor.queue_free()
@@ -207,6 +207,11 @@ func _dialogue(shot: Dictionary) -> Array:
 	var rows: Array = shot.tracks.filter(func(t: Dictionary) -> bool: return t.kind == "text")
 	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.start) < float(b.start))
 	return rows
+
+
+# 保存し直すと整数が小数に変わるので、一度 JSON を通してから比べる。
+func _norm(value: Variant) -> String:
+	return JSON.stringify(JSON.parse_string(JSON.stringify(value)))
 
 
 # 台詞と窓だけの写し（保存して開き直した結果との比較用）。
