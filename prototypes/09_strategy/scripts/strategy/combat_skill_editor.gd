@@ -2310,7 +2310,7 @@ func _save_cast_lua(dialog: ConfirmationDialog, skill: Dictionary, source: CodeE
 func _open_hit_lua(skill: Dictionary) -> void:
 	var dialog := ConfirmationDialog.new()
 	dialog.name = "SkillHitLuaDialog"
-	var buff: bool = skill.kind == "ally_buff"
+	var buff: bool = skill.get("kind") == "ally_buff"
 	dialog.title = String(skill.name) + ("のかけたときのLua" if buff else "の命中時のLua")
 	dialog.ok_button_text = "保存"
 	dialog.cancel_button_text = "キャンセル"
@@ -2320,7 +2320,7 @@ func _open_hit_lua(skill: Dictionary) -> void:
 	var intro := Label.new()
 	intro.text = "命中した敵の状態を apply_status(効果ID) で付与、remove_status(効果ID) で解除します。\nLuaを空欄で保存すると、固定の状態を使います。"
 	if buff:
-		intro.text = "かかった味方1人ずつに動きます。hit_target() がかかった人です。\nLuaを空欄で保存すると、Luaを使いません。"
+		intro.text = "かかった味方1人ずつに動きます。hit_target() がかかった人、hit_attacker() が使った人です。\nLuaを空欄で保存すると、Luaを使いません。"
 	fields.add_child(intro)
 	var source := CodeEdit.new()
 	source.name = "SkillHitLuaSource"
@@ -2331,7 +2331,7 @@ func _open_hit_lua(skill: Dictionary) -> void:
 	source.text = skill.get("on_hit_lua", "")
 	fields.add_child(source)
 	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(fields, source, "hit")
-	_add_hit_lua_help(fields, source)
+	_add_hit_lua_help(fields, source, buff)
 	var trial := HBoxContainer.new()
 	fields.add_child(trial)
 	var label := Label.new()
@@ -2368,8 +2368,8 @@ func _open_hit_lua(skill: Dictionary) -> void:
 	source.grab_focus()
 
 
-# 命中Luaに公開している関数と、試すときと同じ効果候補をその場で示す。
-func _add_hit_lua_help(fields: VBoxContainer, source: CodeEdit) -> void:
+# 命中Luaに公開している関数と、試すときと同じ効果候補をその場で示す。buff は補助の技の「かけたときのLua」。
+func _add_hit_lua_help(fields: VBoxContainer, source: CodeEdit, buff := false) -> void:
 	var toggle := CheckButton.new()
 	toggle.name = "SkillHitLuaHelpToggle"
 	toggle.text = "関数と効果ID"
@@ -2388,6 +2388,13 @@ func _add_hit_lua_help(fields: VBoxContainer, source: CodeEdit) -> void:
 		+ "apply_status(effect_id)  当たった敵に指定の状態を付ける\n"
 		+ "remove_status(effect_id)  当たった敵の指定状態を全段解除する（1命中で付与か解除を1件）"
 	)
+	if buff:
+		functions.text = (
+			"hit_target()  かかった味方の番号を読む（hit_attacker() は使った人）\n"
+			+ "apply_status(effect_id)  かかった人に別の状態も付ける\n"
+			+ "remove_status(effect_id)  かかった人の指定状態を全段解除する（1回で付与か解除を1件）\n"
+			+ "status_apply(unit, effect_id)  指定した人に状態をかける（select_units{...} で選んだ人など）"
+		)
 	help.add_child(functions)
 
 	var row := HBoxContainer.new()
@@ -2452,7 +2459,8 @@ func _save_hit_lua(dialog: ConfirmationDialog, skill: Dictionary, source: CodeEd
 	if text.strip_edges().is_empty():
 		skill.erase("on_hit_lua")
 	else:
-		var problem := HitLua.new().compile("命中時", text)
+		var problem := HitLua.new().compile("命中時", text,
+			"かけたときのLua" if skill.get("kind") == "ally_buff" else "命中時のLua")
 		if not problem.is_empty():
 			notice.text = problem
 			return
