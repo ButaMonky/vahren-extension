@@ -2099,6 +2099,30 @@ func _add_friendly_fire_picker(grid: GridContainer, skill: Dictionary) -> void:
 	grid.add_child(options)
 
 
+# 当てるたびに奪う経験値（成長④ #1362）。0 は欄を書かず、従来と同じ保存のままにする。
+#   成長（growth）のある作品の戦闘でだけ効く。
+func _add_exp_steal_field(grid: GridContainer, skill: Dictionary) -> void:
+	var label := Label.new()
+	label.text = "当てるたびに奪う経験値"
+	grid.add_child(label)
+	var field := SpinBox.new()
+	field.name = "SkillExpSteal"
+	field.min_value = 0.0
+	field.max_value = Skill.EXP_STEAL_MAX
+	field.step = 0.1
+	field.value = float(skill.get("exp_steal", 0.0))
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.tooltip_text = "当たるたびに、相手（の本人）から自分（の本人）へ経験値を移します。相手に残っている分まで。0 で使いません。成長のある作品だけで効きます。"
+	field.value_changed.connect(func(value: float):
+		if value <= 0.0:
+			skill.erase("exp_steal")
+		else:
+			skill["exp_steal"] = value
+		edited.emit()
+		_status())
+	grid.add_child(field)
+
+
 # 命中で付く状態を選ぶ。効果なしの技は従来と同じ保存のままにする。
 func _add_on_hit_picker(grid: GridContainer, skill: Dictionary) -> void:
 	var label := Label.new()
@@ -2501,6 +2525,7 @@ func _show_skill(id: String) -> void:
 		_add_friendly_fire_picker(grid, skill)
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
+		_add_exp_steal_field(grid, skill)
 	if skill.kind == "homing_shot":
 		_add_impact_splash_settings(grid, skill, preview)
 	if strike:

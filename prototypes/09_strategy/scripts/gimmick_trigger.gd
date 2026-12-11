@@ -5,7 +5,7 @@ extends RefCounted
 const PREPARE := r"""
 local source, name = ...
 local limit = debug.sethook
-local area, object, footing, total, tick, seconds, read_person, read_person_area, read_chapter_value
+local area, object, footing, total, tick, seconds, read_person, read_person_area, read_chapter_value, read_growth
 local function count(values, team)
     if team == nil then return values[1] + values[2] end
     if team == 0 or team == 1 then return values[team + 1] end
@@ -32,6 +32,15 @@ function api.battle_person_in_area(id, area_id)
     end
     return read_person_area ~= nil and read_person_area(id, area_id)
 end
+local function person_growth(id, what)
+    if type(id) ~= "string" or #id == 0 or #id > 256 then
+        error("人材IDは1〜256バイトの文字列で指定してください", 3)
+    end
+    if not read_growth then return 0 end
+    return read_growth(id, what)
+end
+function api.battle_person_level(id) return person_growth(id, "level") end
+function api.battle_person_exp_earned(id) return person_growth(id, "earned") end
 function api.chapter_value(id)
     if type(id) ~= "string" or #id == 0 or #id > 64 then
         error("記録の名前は1〜64バイトの文字列で指定してください", 2)
@@ -46,14 +55,15 @@ local env = setmetatable({}, {
 })
 local predicate, problem = load(source, "@" .. name, "t", env)
 if not predicate then return problem end
-function evaluate_gimmick_trigger(a0, a1, o0, o1, f0, f1, use_area, at_tick, at_seconds, person_lookup, person_area_lookup, chapter_value_lookup)
+function evaluate_gimmick_trigger(a0, a1, o0, o1, f0, f1, use_area, at_tick, at_seconds, person_lookup, person_area_lookup, chapter_value_lookup, growth_lookup)
     area, object, footing = {a0, a1}, {o0, o1}, {f0, f1}
     total = use_area and area or object
     tick, seconds, read_person, read_person_area, read_chapter_value = at_tick, at_seconds, person_lookup, person_area_lookup, chapter_value_lookup
+    read_growth = growth_lookup
     limit(function() error("開始条件の命令数が多すぎます") end, "", 10000)
     local ok, value = pcall(predicate)
     limit()
-    read_person, read_person_area, read_chapter_value = nil, nil, nil
+    read_person, read_person_area, read_chapter_value, read_growth = nil, nil, nil, nil
     if not ok then return tostring(value) end
     if type(value) ~= "boolean" then return "開始条件は true または false を返してください" end
     return value
@@ -79,13 +89,14 @@ func prepare(source: String, title: String) -> void:
 	problem = _problem(result) if not result is String else result
 
 
-func evaluate(area: Vector2i, object: Vector2i, use_area: bool, tick: int, rate: int, footing := Vector2i.ZERO, person_lookup := Callable(), person_area_lookup := Callable(), chapter_value_lookup := Callable()) -> bool:
+func evaluate(area: Vector2i, object: Vector2i, use_area: bool, tick: int, rate: int, footing := Vector2i.ZERO, person_lookup := Callable(), person_area_lookup := Callable(), chapter_value_lookup := Callable(), growth_lookup := Callable()) -> bool:
 	if not problem.is_empty():
 		return false
 	var result = _vm.do_string("return evaluate_gimmick_trigger(...)", [
 		area.x, area.y, object.x, object.y, footing.x, footing.y, use_area, tick, float(tick) / rate, person_lookup if person_lookup.is_valid() else null,
 		person_area_lookup if person_area_lookup.is_valid() else null,
-		chapter_value_lookup if chapter_value_lookup.is_valid() else null])
+		chapter_value_lookup if chapter_value_lookup.is_valid() else null,
+		growth_lookup if growth_lookup.is_valid() else null])
 	if result is bool:
 		return result
 	problem = result if result is String else _problem(result)
