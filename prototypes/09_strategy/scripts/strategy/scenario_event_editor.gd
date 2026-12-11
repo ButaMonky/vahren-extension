@@ -326,6 +326,17 @@ func _event_delete_problem(event_id: String) -> String:
 				title = faction.get("name", faction_id)
 				break
 		return "勢力「%s」の開始イベントです。「%s で始めたときに開く」を外してから削除してください。" % [title, title]
+	# 本人として開始できる人材の「開始時の章」も同じように守る（#1268）。
+	var person_intros: Dictionary = scenario.get("person_intro_events", {})
+	for person_id: String in person_intros:
+		if person_intros[person_id] != event_id:
+			continue
+		var person_name := person_id
+		for person: Dictionary in scenario.get("persons", []):
+			if person.id == person_id:
+				person_name = person.get("name", person_id)
+				break
+		return "人材「%s」の開始時の章です。その人材の「開始時の章」を外すか付け替えてから削除してください。" % person_name
 	for event: Dictionary in scenario.get("events", []):
 		if event.id == event_id:
 			continue
