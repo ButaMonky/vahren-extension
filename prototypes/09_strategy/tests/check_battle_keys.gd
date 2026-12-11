@@ -31,10 +31,24 @@ func _run() -> void:
 	game.speed_i = 0
 	_key(game, KEY_BRACKETRIGHT)
 	_check(game.speed_i == 1, "]で速さを上げる")
-	_key(game, KEY_BRACKETRIGHT)
-	_key(game, KEY_BRACKETRIGHT)
+	for i in game.SPEEDS.size() + 2:
+		_key(game, KEY_BRACKETRIGHT)
 	_check(game.speed_i == game.SPEEDS.size() - 1, "]は上限で止まる")
-	for i in 5:
+	_check(game.SPEEDS == [1, 2, 4, 8, 16], "速さは ×1・×2・×4・×8・×16（前の3段の番号は変えない）")
+	var keys := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5]
+	for i in keys.size():
+		_key(game, keys[i])
+		_check(game.speed_i == i, "数字キー %d で ×%d" % [i + 1, game.SPEEDS[i]])
+	# ×16 で1秒分の時間を 60 コマに分けて渡すと、約16秒分の刻みが進む（遅れを捨てない）
+	game.paused = false
+	game.speed_i = 4
+	var t0: int = game.sim.tick
+	for i in 60:
+		game._process(1.0 / 60.0)
+	var advanced: float = float(game.sim.tick - t0) * game.sim.dt
+	_check(advanced > 15.0 and advanced < 17.0 or game.sim.winner != -1, "×16 で1秒に約16秒進む（%.2f 秒）" % advanced)
+	game.paused = true
+	for i in game.SPEEDS.size() + 2:
 		_key(game, KEY_BRACKETLEFT)
 	_check(game.speed_i == 0, "[は下限で止まる")
 	game.view.selected = {mine[0]: true}
