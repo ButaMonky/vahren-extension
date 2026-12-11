@@ -1,6 +1,7 @@
 name: Golden checks
 
-# 毎回の PR で回す「速い」確認（照合値つき7試験を Linux・Windows で、数分）。
+# 毎回の PR で回す「速い」確認（Linux の照合値つき7試験、数分）。
+# 非公開リポジトリは Actions の利用枠が月ごとに限られるため、毎回回すものは最小にしている。
 # C++ の組み直しと Windows の確認は native.yml（C++ を変えたときだけ）、全試験は full-tests.yml（手動）。
 on:
   pull_request:
@@ -23,17 +24,11 @@ env:
   GOLDEN: check_determinism,check_switch,check_strategy,check_climb,check_effects,check_terrain_effects,check_move_types
 
 jobs:
-  # 戦闘計算の照合値つき試験を、同梱の bin/ で Linux・Windows 両方確かめる（作者は Windows で遊ぶ）
+  # 戦闘計算の照合値つき試験を、同梱の bin/ で確かめる（Linux。Windows の確認は native.yml）
   golden:
-    name: Golden checks (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    name: Golden checks (linux)
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: linux, os: ubuntu-24.04 }
-          - { name: windows, os: windows-2022 }
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:

@@ -44,6 +44,7 @@ editor_chapter_add_road
 editor_chapter_fortification
 editor_chapter_person_standing
 editor_chapter_retreat_routes
+editor_city_battle_appearance
 editor_composite_outline
 editor_cutscene_audio_pan
 editor_cutscene_background_parallax
