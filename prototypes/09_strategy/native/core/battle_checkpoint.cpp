@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 28;
+constexpr uint32_t VERSION = 29;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -192,6 +192,8 @@ struct BattleCheckpoint {
 		if (io.version >= 16) io(v.defeat_anchor);
 		// 版28：個別の能力の加算（古い途中保存は 0 のまま読む）。
 		if (io.version >= 28) io(v.add_hp, v.add_atk, v.add_def, v.add_speed);
+		// 版29：隊長ユニットの人材の番号（古い途中保存は -1 のまま読む。GDScript が付け直す）。
+		if (io.version >= 29) io(v.person);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -485,6 +487,7 @@ struct BattleCheckpoint {
 					|| !index(u.mt, b.extra.size() + 2) || !index(u.team, 3)
 					|| (u.alive && !b.in_map(u.pos)) || u.max_hp <= 0 || u.radius < 0
 					|| !std::isfinite(u.add_hp) || !std::isfinite(u.add_atk) || !std::isfinite(u.add_def) || !std::isfinite(u.add_speed)
+					|| u.person < -1
 					|| (u.defeat_anchor && (!b.defeated_skills_enabled || u.alive || u.fixed || !b.in_map(u.pos)))
 					|| !optional_index(u.target, nu) || !optional_index(u.volley.target, nu)
 					|| !optional_index(u.strike.target, nu) || !optional_index(u.summon_source, nu)) return false;
@@ -732,6 +735,10 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 		})) {
 		writer.version = 28;
 	}
+	// 人材の番号を持つユニットがいる戦闘だけ版29で保存する。
+	if (std::any_of(units.begin(), units.end(), [](const Unit &u) { return u.person >= 0; })) {
+		writer.version = 29;
+	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
@@ -764,7 +771,15 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 		before(W, H, rules, types, effect_defs, terrain_kinds);
 		after(candidate.W, candidate.H, candidate.rules, candidate.types, candidate.effect_defs, candidate.terrain_kinds);
 		if (!before.valid || !after.valid || before.bytes != after.bytes) return false;
+		// 保存しない対象選び・補助の技・目印は、登録し直した今の値を残す（型の並びは上で一致を確かめた）。
+		for (size_t i = 0; i < types.size(); i++) {
+			candidate.types[i].target = types[i].target;
+			candidate.types[i].ally_buff = types[i].ally_buff;
+		}
+		candidate.target_marks = target_marks;
 	}
+	candidate.has_ally_buffers = std::any_of(candidate.types.begin(), candidate.types.end(),
+			[](const UnitType &t) { return t.ally_buff.enabled; });
 	BattleCheckpoint::rebuild(candidate);
 	*this = std::move(candidate);
 	return true;

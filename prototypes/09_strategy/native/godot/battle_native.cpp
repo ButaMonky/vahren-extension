@@ -48,8 +48,15 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("finish_setup"), &BattleNative::finish_setup);
 	ClassDB::bind_method(D_METHOD("step"), &BattleNative::step);
 	ClassDB::bind_method(D_METHOD("step_effect_pulses", "enabled", "evaluate"), &BattleNative::step_effect_pulses);
-	ClassDB::bind_method(D_METHOD("step_author_lua", "effect_mask", "effect_eval", "cast_mask", "cast_eval"),
-			&BattleNative::step_author_lua);
+	ClassDB::bind_method(D_METHOD("step_author_lua", "effect_mask", "effect_eval", "cast_mask", "cast_eval", "pick_mask", "pick_eval"),
+			&BattleNative::step_author_lua, DEFVAL(PackedByteArray()), DEFVAL(Callable()));
+	ClassDB::bind_method(D_METHOD("add_target_mark", "shape", "a", "b"), &BattleNative::add_target_mark);
+	ClassDB::bind_method(D_METHOD("set_unit_type_target", "type", "spec"), &BattleNative::set_unit_type_target);
+	ClassDB::bind_method(D_METHOD("set_unit_type_ally_buff", "type", "effect", "stacks", "cast_when_missing", "first_delay"),
+			&BattleNative::set_unit_type_ally_buff);
+	ClassDB::bind_method(D_METHOD("set_unit_person", "unit", "person"), &BattleNative::set_unit_person);
+	ClassDB::bind_method(D_METHOD("select_units", "caster", "spec"), &BattleNative::select_units);
+	ClassDB::bind_method(D_METHOD("get_buff_events"), &BattleNative::get_buff_events);
 	ClassDB::bind_method(D_METHOD("set_squad_formation", "squad", "kind"), &BattleNative::set_squad_formation);
 	ClassDB::bind_method(D_METHOD("set_squad_hold", "squad", "on"), &BattleNative::set_squad_hold);
 	ClassDB::bind_method(D_METHOD("release_squad", "squad"), &BattleNative::release_squad);
@@ -797,7 +804,8 @@ void BattleNative::step_effect_pulses(const PackedByteArray &enabled, const Call
 
 // 周期効果と技の条件を、同じ一刻みの決まった位置で呼ぶ。
 void BattleNative::step_author_lua(const PackedByteArray &effect_mask, const Callable &effect_eval,
-		const PackedByteArray &cast_mask, const Callable &cast_eval) {
+		const PackedByteArray &cast_mask, const Callable &cast_eval,
+		const PackedByteArray &pick_mask, const Callable &pick_eval) {
 	vx::EffectPulseHandler period;
 	if (!effect_mask.is_empty() && effect_eval.is_valid()) {
 		period = [&effect_eval](const vx::EffectPulse &pulse) { return effect_pulse_delta(effect_eval, pulse); };
@@ -815,7 +823,135 @@ void BattleNative::step_author_lua(const PackedByteArray &effect_mask, const Cal
 			};
 		}
 	}
-	battle.step(period ? effect_mask.ptr() : nullptr, period ? (size_t)effect_mask.size() : 0, period, casts);
+	// 「Luaで選ぶ」：印のある型だけ Callable を呼ぶ。返り値は番号の配列（それ以外は誰も選ばない）。
+	vx::TargetPickHandler picks;
+	if (!pick_mask.is_empty() && pick_eval.is_valid()) {
+		picks = [&pick_mask, &pick_eval](const vx::Unit &caster, int profile, const std::vector<vx::TargetPickRow> &rows) {
+			std::vector<int> chosen;
+			if (profile < 0 || profile >= pick_mask.size() || pick_mask[profile] == 0) return chosen;
+			Array table;
+			for (const vx::TargetPickRow &row : rows) {
+				PackedFloat32Array item;
+				item.append((float)row.unit);
+				item.append(row.hp);
+				item.append(row.max_hp);
+				item.append(row.distance);
+				item.append(row.leader ? 1.0f : 0.0f);
+				item.append((float)row.person);
+				item.append((float)row.type);
+				table.append(item);
+			}
+			const Variant value = pick_eval.call(profile, caster.id, table);
+			if (value.get_type() == Variant::PACKED_INT32_ARRAY) {
+				const PackedInt32Array ids = value;
+				for (int64_t i = 0; i < ids.size() && i < vx::TARGET_LUA_CANDIDATES_MAX; i++) chosen.push_back(ids[i]);
+			} else if (value.get_type() == Variant::ARRAY) {
+				const Array ids = value;
+				for (int64_t i = 0; i < ids.size() && i < vx::TARGET_LUA_CANDIDATES_MAX; i++) {
+					if (ids[i].get_type() == Variant::INT) chosen.push_back((int)(int64_t)ids[i]);
+				}
+			}
+			return chosen;
+		};
+	}
+	battle.step(period ? effect_mask.ptr() : nullptr, period ? (size_t)effect_mask.size() : 0, period, casts, picks);
+}
+
+// 辞書の値を整数の並びに直す（PackedInt32Array か整数の Array）。
+static std::vector<int> dict_ints(const Variant &value) {
+	std::vector<int> out;
+	if (value.get_type() == Variant::PACKED_INT32_ARRAY) {
+		const PackedInt32Array ids = value;
+		for (int64_t i = 0; i < ids.size(); i++) out.push_back(ids[i]);
+	} else if (value.get_type() == Variant::ARRAY) {
+		const Array ids = value;
+		for (int64_t i = 0; i < ids.size(); i++) out.push_back((int)(int64_t)ids[i]);
+	}
+	return out;
+}
+
+// GDScript が番号に直した対象選びの辞書を、C++ の形に読む。roles は印の和か役割の番号の配列。
+static vx::TargetSpec target_spec_from(const Dictionary &d) {
+	vx::TargetSpec spec;
+	spec.base = (int)d.get("base", spec.base);
+	spec.base_ref = (int)d.get("base_ref", d.get("base_person", d.get("base_mark", spec.base_ref)));
+	spec.shape = (int)d.get("shape", spec.shape);
+	spec.area = (int)d.get("area", spec.area);
+	spec.radius = (float)(double)d.get("radius", spec.radius);
+	spec.angle = (float)(double)d.get("angle", spec.angle);
+	spec.length = (float)(double)d.get("length", spec.length);
+	spec.width = (float)(double)d.get("width", spec.width);
+	spec.side = (int)d.get("side", spec.side);
+	if (d.has("roles")) {
+		const Variant roles = d["roles"];
+		if (roles.get_type() == Variant::INT) {
+			spec.roles = (int)roles;
+		} else {
+			spec.roles = 0;
+			for (int role : dict_ints(roles)) spec.roles |= role;
+		}
+	}
+	spec.include_self = (bool)d.get("include_self", spec.include_self);
+	spec.skip_affected = (bool)d.get("skip_affected", spec.skip_affected);
+	spec.persons = dict_ints(d.get("persons", Variant()));
+	spec.types = dict_ints(d.get("unit_types", d.get("types", Variant())));
+	spec.in_area = (int)d.get("in_area", spec.in_area);
+	spec.with_status = (int)d.get("with_status", spec.with_status);
+	spec.without_status = (int)d.get("without_status", spec.without_status);
+	spec.hp_below = (float)(double)d.get("hp_below", spec.hp_below);
+	spec.pick = (int)d.get("pick", spec.pick);
+	spec.count = (int)d.get("count", spec.count);
+	return spec;
+}
+
+int BattleNative::add_target_mark(int shape, Vector2 a, Vector2 b) {
+	vx::TargetMark mark;
+	mark.shape = shape;
+	mark.point = vx::Vec2(a.x, a.y);
+	if (shape == 1) {
+		mark.x0 = (int)std::floor(a.x);
+		mark.y0 = (int)std::floor(a.y);
+		mark.x1 = (int)std::floor(b.x);
+		mark.y1 = (int)std::floor(b.y);
+	}
+	return battle.add_target_mark(mark);
+}
+
+bool BattleNative::set_unit_type_target(int type, const Dictionary &spec) {
+	return battle.set_unit_type_target(type, target_spec_from(spec));
+}
+
+bool BattleNative::set_unit_type_ally_buff(int type, int effect, int stacks, bool cast_when_missing, double first_delay) {
+	vx::AllyBuffDef def;
+	def.enabled = true;
+	def.effect = effect;
+	def.stacks = stacks;
+	def.cast_when_missing = cast_when_missing;
+	def.first_delay = (float)first_delay;
+	return battle.set_unit_type_ally_buff(type, def);
+}
+
+bool BattleNative::set_unit_person(int unit, int person) {
+	return battle.set_unit_person(unit, person);
+}
+
+PackedInt32Array BattleNative::select_units(int caster, const Dictionary &spec) {
+	PackedInt32Array result;
+	for (int id : battle.select_for_script(caster, target_spec_from(spec))) result.append(id);
+	return result;
+}
+
+PackedFloat32Array BattleNative::get_buff_events() const {
+	PackedFloat32Array result;
+	for (const vx::Event &event : battle.events) {
+		if (event.type == vx::EV_BUFF) {
+			result.append((float)event.a);
+			result.append((float)event.b);
+			result.append(event.value);
+			result.append((float)event.cast_profile);
+		}
+	}
+	return result;
 }
 
 void BattleNative::order_move(int squad, Vector2 p) { battle.order_move(squad, vx::Vec2(p.x, p.y)); }

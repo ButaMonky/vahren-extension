@@ -59,6 +59,17 @@ public:
 	void add_unit_type_tag_effect(int type, int tag, int def, int stacks);
 	// 技などから対象に一度だけ効果をかける。
 	bool set_unit_type_on_hit_effect(int type, int def);
+	// ---- 対象選び・補助の技（#1383 成長⑤） ----
+	// 目印：shape 0 = 点（a）、1 = 四角（a と b が両端のマス）。番号を返す（不正なら -1）。
+	int add_target_mark(int shape, Vector2 a, Vector2 b);
+	// 対象選び（キーは仕様書 §1.2 と同じ名前。文字の名前の代わりに番号）。
+	bool set_unit_type_target(int type, const Dictionary &spec);
+	bool set_unit_type_ally_buff(int type, int effect, int stacks, bool cast_when_missing, double first_delay);
+	bool set_unit_person(int unit, int person);
+	// 刻みの外（命中時の Lua など）で対象を選ぶ。pick が lua なら空。
+	PackedInt32Array select_units(int caster, const Dictionary &spec);
+	// 補助をかけた通知：[術者, 相手, 重ね数, profile] の4つずつ。
+	PackedFloat32Array get_buff_events() const;
 	bool set_unit_type_impact_field_effect(int type, int def);
 	bool supports_range_end_followup() const { return true; }
 	bool set_unit_type_range_end_field_effect(int type, int def);
@@ -96,7 +107,8 @@ public:
 	void step();
 	void step_effect_pulses(const PackedByteArray &enabled, const Callable &evaluate);
 	void step_author_lua(const PackedByteArray &effect_mask, const Callable &effect_eval,
-			const PackedByteArray &cast_mask, const Callable &cast_eval);
+			const PackedByteArray &cast_mask, const Callable &cast_eval,
+			const PackedByteArray &pick_mask = PackedByteArray(), const Callable &pick_eval = Callable());
 	PackedByteArray capture_checkpoint() const;
 	bool restore_checkpoint(const PackedByteArray &data);
 	void set_squad_formation(int squad, int kind) { battle.set_squad_formation(squad, kind); }
