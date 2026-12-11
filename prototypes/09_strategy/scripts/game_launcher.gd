@@ -15,6 +15,7 @@ var _game_rows := VBoxContainer.new()
 var _backdrop := TextureRect.new()
 var _title := Label.new()
 var _description := Label.new()
+var _location := Label.new()
 var _clock := Label.new()
 var _status := Label.new()
 var _launch: Button
@@ -103,6 +104,11 @@ func _build() -> void:
 	_description.add_theme_color_override("font_color", SECONDARY)
 	_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(_description)
+	_location.name = "GameLocation"
+	_location.add_theme_font_size_override("font_size", 16)
+	_location.add_theme_color_override("font_color", SECONDARY)
+	_location.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	right.add_child(_location)
 	_status.name = "GameLaunchStatus"
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.add_theme_color_override("font_color", SECONDARY)
@@ -122,8 +128,10 @@ func _refresh_games(preferred: String) -> void:
 		node.queue_free()
 	_choices = ButtonGroup.new()
 	_selected = ""
+	var labels := row_labels(_games)
 	for game: Dictionary in _games:
-		var choice := _button(_game_rows, String(game.name))
+		var choice := _button(_game_rows, String(labels.get(String(game.id), game.name)))
+		choice.tooltip_text = String(game.get("manifest_path", ""))
 		choice.name = "GameSelect_" + String(game.id)
 		choice.custom_minimum_size.y = 76
 		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -148,6 +156,37 @@ func _refresh_games(preferred: String) -> void:
 		select.grab_focus()
 	else:
 		_launch.disabled = true
+
+
+# 同じ表示名が2件以上あるときだけ、保存先フォルダー名（なければ登録IDの先頭）を括弧で添える。表示専用。
+static func row_labels(games: Array[Dictionary]) -> Dictionary:
+	var counts := {}
+	for game: Dictionary in games:
+		var key := String(game.name)
+		counts[key] = int(counts.get(key, 0)) + 1
+	var hints := {}
+	var hint_counts := {}
+	for game: Dictionary in games:
+		var key := String(game.name)
+		if int(counts[key]) < 2:
+			continue
+		var hint: String = String(game.get("manifest_path", "")).get_base_dir().get_file()
+		if hint.is_empty():
+			hint = String(game.id).substr(0, 8)
+		hints[String(game.id)] = hint
+		var pair := key + "\n" + hint
+		hint_counts[pair] = int(hint_counts.get(pair, 0)) + 1
+	var result := {}
+	for game: Dictionary in games:
+		var id := String(game.id)
+		if not hints.has(id):
+			result[id] = String(game.name)
+			continue
+		var hint: String = hints[id]
+		if int(hint_counts[String(game.name) + "\n" + hint]) > 1:
+			hint += " " + id.substr(0, 8)
+		result[id] = "%s（%s）" % [game.name, hint]
+	return result
 
 
 func _create_game() -> void:
@@ -243,6 +282,8 @@ func _select(id: String, animate := true) -> void:
 			break
 	_title.text = String(game.name)
 	_description.text = String(game.description)
+	var manifest: String = String(game.get("manifest_path", ""))
+	_location.text = "保存先：" + manifest.get_base_dir() if not manifest.is_empty() else ""
 	_status.text = game.get("problem", "")
 	_launch.disabled = not _status.text.is_empty()
 	_backdrop.texture = Catalog.picture(String(game.get("background", "")))
