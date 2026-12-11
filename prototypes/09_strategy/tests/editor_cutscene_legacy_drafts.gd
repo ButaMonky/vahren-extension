@@ -76,9 +76,9 @@ func _exercise(author: RefCounted, folder: String, original: String) -> void:
 		"開く・選ぶ・下見では重ね順の形式だけ補い、保存済みのファイルと未編集の状態を保つ")
 
 	work.select_track(3)
-	_choose(_field(work._fields, "項目") as OptionButton, "字幕の本文")
-	var caption := _field(work._fields, "基本の値") as TextEdit
-	if _check(caption != null and caption.text.is_empty(), "字幕を既定の空欄から編集できる"):
+	# テキストの本文はキーを打てない項目なので、右パネルの本文欄（TextBody）で編集する。
+	var caption := work._fields.find_child("TextBody", true, false) as TextEdit
+	if _check(caption != null and caption.text.is_empty(), "テキストを既定の空欄から編集できる"):
 		caption.text = "古い作品の字幕"
 		caption.text_changed.emit()
 	_choose(_field(work._fields, "項目") as OptionButton, "不透明度")
