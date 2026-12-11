@@ -21,6 +21,7 @@ const Composition := preload("cutscene_composition.gd")
 const Layers := preload("cutscene_layers.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
+const ChoicePresets := preload("cutscene_choice_presets.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const GpuPresets := preload("cutscene_gpu_presets.gd")
 const GpuCurves := preload("cutscene_gpu_curve_editor.gd")
@@ -3902,6 +3903,8 @@ func _choice_settings(track: Dictionary) -> void:
 	if items.is_empty():
 		return
 	_choice_item = clampi(_choice_item, 0, items.size() - 1)
+	_pick("プリセット（見本の置き方）", _choice_preset_titles(), String(properties.get("preset", "vertical_list")), _set_choice_preset.bind(track)).name = &"ChoicePreset"
+	_button(_fields, "この形に並べ直す", _arrange_choice.bind(track)).name = &"ChoiceArrange"
 	_label("見出し")
 	_text("見出しの文", String(properties.get("title", "")), _set_choice_property.bind(track, ["title"], "見出しの文")).name = &"ChoiceTitle"
 	_number("見出しの横位置", float(properties.get("title_x", 960.0)), -10000.0, 10000.0, _set_choice_property.bind(track, ["title_x"], "見出しの位置"), 1.0).name = &"ChoiceTitleX"
@@ -3978,6 +3981,34 @@ func _choice_looks_tab(track: Dictionary, index: int, item: Dictionary) -> void:
 
 func _select_choice_look(name: String) -> void:
 	_choice_look_name = name
+	_rebuild()
+
+
+func _choice_preset_titles() -> Dictionary:
+	var titles := {}
+	for name: String in Choice.PRESETS:
+		titles[name] = String(ChoicePresets.TITLES.get(name, name))
+	return titles
+
+
+# 選ぶだけでは並べ直さない（名前を残すだけ）。並べ直しは「この形に並べ直す」。
+func _set_choice_preset(name: String, track: Dictionary) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	properties.preset = name
+	_changed("プリセットを選択")
+
+
+func _arrange_choice(track: Dictionary) -> void:
+	var properties: Dictionary = track.get_or_add("properties", {})
+	var name := String(properties.get("preset", "vertical_list"))
+	var bad := ChoicePresets.problem(track, name)
+	if not bad.is_empty():
+		_show_track_status(bad)
+		return
+	var before := _edit_view()
+	ChoicePresets.apply(track, name)
+	_choice_item = clampi(_choice_item, 0, track.items.size() - 1)
+	_changed("プリセットで並べ直し", before)
 	_rebuild()
 
 
