@@ -1,23 +1,14 @@
 name: Full test suite
 
 # 全試験（約1000本）。1回あたり数時間分かかるので、8 分割して並列に回す。
-# 回るとき：毎週月曜（Linux のみ）／手動（Windows も選べる）／このファイルを変えた PR。
+# 回るとき：手動だけ（Actions の利用枠を使うので、取り込みの区切りや大きな変更の後に回す。1回約3時間分）。
 on:
-  schedule:
-    - cron: '0 18 * * 0'   # 日曜 18:00 UTC = 月曜 03:00 日本時間
   workflow_dispatch:
     inputs:
       windows:
         description: Windows も回す（Linux の2倍の利用枠を使う）
         type: boolean
         default: false
-  pull_request:
-    branches: [prototypes-02-09]
-    paths:
-      - '.github/workflows/full-tests.yml'
-      - 'tools/run_tests.ps1'
-      - 'tools/ci_compare_failures.ps1'
-      - '.github/known-test-failures-linux.txt'
 
 concurrency:
   group: full-tests-${{ github.ref }}
