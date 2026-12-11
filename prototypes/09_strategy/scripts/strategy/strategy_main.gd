@@ -617,7 +617,7 @@ func _refresh_buttons() -> void:
 		hint.text = "移動先の拠点をクリック（光っている所）。[Esc] やめる"
 	elif personal:
 		hint.text = "本人のいる拠点で仕官するか、移動先を選べます。" if unaffiliated else "本人のいる拠点で、自分の部隊に命令できます。"
-	elif sel.is_empty():
+	elif sel.is_empty() and selected_base != "" and core.bases[selected_base]["owner"] == core.player_faction():
 		hint.text = "あなたの番です。拠点の人材一覧から人材を選ぶと、出撃・移動・補充ができます。"
 	else:
 		hint.text = "あなたの番です。人材を選んで命令しましょう。"
