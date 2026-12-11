@@ -428,35 +428,38 @@
        },
        {
         "id": "sparse",
-        "kind": "caption",
+        "kind": "text",
         "start": 0,
         "end": 3,
         "properties": {
          "text": "少数　火の粉・毒沼の泡・橋崩落の土煙",
          "x": 960,
-         "y": 126
+         "y": 126,
+         "align": "center"
         }
        },
        {
         "id": "density",
-        "kind": "caption",
+        "kind": "text",
         "start": 3,
         "end": 10,
         "properties": {
          "text": "密集　同じ位置で粒を増やす",
          "x": 960,
-         "y": 126
+         "y": 126,
+         "align": "center"
         }
        },
        {
         "id": "pan",
-        "kind": "caption",
+        "kind": "text",
         "start": 10,
         "end": 14,
         "properties": {
          "text": "カメラ移動　密集した粒を見渡す",
          "x": 960,
-         "y": 126
+         "y": 126,
+         "align": "center"
         }
        }
       ]

@@ -189,7 +189,7 @@
               {
                 "id": "title",
                 "title": "場面の名",
-                "kind": "caption",
+                "kind": "text",
                 "start": 0,
                 "end": 4.4,
                 "properties": {
@@ -197,7 +197,8 @@
                   "x": 128,
                   "y": 73,
                   "color": "#ead4b2",
-                  "opacity": 1
+                  "opacity": 1,
+                  "align": "center"
                 }
               },
               {

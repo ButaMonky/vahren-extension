@@ -153,13 +153,14 @@
             "tracks": [
               {
                 "id": "scout_caption",
-                "kind": "caption",
+                "kind": "text",
                 "start": 0.0,
                 "end": 3.0,
                 "properties": {
                   "text": "風がやみ、がれきの向こうに踏み跡が見えた。",
                   "x": 960,
-                  "y": 540
+                  "y": 540,
+                  "align": "center"
                 }
               }
             ]

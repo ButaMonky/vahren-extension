@@ -493,24 +493,26 @@
        },
        {
         "id": "渦の字幕",
-        "kind": "caption",
+        "kind": "text",
         "start": 0.35,
         "end": 1.83,
         "properties": {
          "text": "沖の流れが、ひとつの輪を描いた。",
          "x": 960,
-         "y": 886
+         "y": 886,
+         "align": "center"
         }
        },
        {
         "id": "灯台城の字幕",
-        "kind": "caption",
+        "kind": "text",
         "start": 3.35,
         "end": 5.6,
         "properties": {
          "text": "返し潮の灯台城\n灯がともり、桟橋が水面に現れた。",
          "x": 960,
-         "y": 866
+         "y": 866,
+         "align": "center"
         },
         "keys": {
          "opacity": [
@@ -918,24 +920,26 @@
        },
        {
         "id": "渦の字幕",
-        "kind": "caption",
+        "kind": "text",
         "start": 0.35,
         "end": 1.83,
         "properties": {
          "text": "沖の流れが、ひとつの輪を描いた。",
          "x": 960,
-         "y": 886
+         "y": 886,
+         "align": "center"
         }
        },
        {
         "id": "灯台城の字幕",
-        "kind": "caption",
+        "kind": "text",
         "start": 3.35,
         "end": 5.6,
         "properties": {
          "text": "返し潮の灯台城\n灯がともり、桟橋が水面に現れた。",
          "x": 960,
-         "y": 866
+         "y": 866,
+         "align": "center"
         },
         "keys": {
          "opacity": [

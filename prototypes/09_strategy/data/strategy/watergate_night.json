@@ -62,13 +62,14 @@
           },
           {
             "id": "caption",
-            "kind": "caption",
+            "kind": "text",
             "start": 0,
             "end": 4.5,
             "title": "場面の説明",
             "properties": {
               "text": "水門の灯りが、夜の川にゆれる。",
-              "y": 858
+              "y": 858,
+              "align": "center"
             },
             "keys": {}
           }
@@ -252,13 +253,14 @@
           },
           {
             "id": "caption",
-            "kind": "caption",
+            "kind": "text",
             "start": 0,
             "end": 3.5,
             "title": "場面の説明",
             "properties": {
               "text": "見張りを起こす前に、川の様子を確かめよう。",
-              "y": 858
+              "y": 858,
+              "align": "center"
             },
             "keys": {}
           }
