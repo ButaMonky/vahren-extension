@@ -15,7 +15,6 @@ const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
-const TerrainWorld := preload("res://scripts/terrain_world.gd")
 const TerrainData := preload("res://scripts/effect_data.gd")
 const PreviewFootprint := preload("res://scripts/map_footprint.gd")
 const PreviewSurface := preload("res://scripts/map_surface.gd")
@@ -868,7 +867,8 @@ func _battle_map_preview(data: Dictionary) -> Image:
 	var thumb := Vector2i(maxi(1, roundi(size_map.x * ratio)), maxi(1, roundi(size_map.y * ratio)))
 	var terrain_defs := TerrainData.terrains_v2(DataLoader.load_json("res://data/terrains.json"))
 	var aliases := {}
-	terrain_defs = TerrainWorld.resolve(terrain_defs, String(data.get("world", "")), preload("res://scripts/library.gd").ROOT, aliases)
+	terrain_defs = DataLoader.TerrainAssets.definitions(data, terrain_defs, preload("res://scripts/library.gd").ROOT, aliases)
+	terrain_defs = TerrainData.apply_overrides(terrain_defs, DataLoader.TerrainAssets.map_overrides(data, aliases))
 	var colors := {}
 	for id: String in terrain_defs:
 		colors[id] = Color.from_string(String(terrain_defs[id].get("color", "")), Color("#808080"))
@@ -1571,7 +1571,7 @@ func _load(path: String) -> void:
 		return
 	var candidate := Document.new()
 	# 読み込みは別の文書で試し、失敗時には編集中の作品を保つ。
-	if candidate.open(path, true, true, true) != OK:
+	if candidate.open_for_editing(path) != OK:
 		_status.text = candidate.problem if not candidate.problem.is_empty() else "シナリオを開けませんでした。"
 		return
 	if candidate.repairing_assets:
@@ -1589,6 +1589,10 @@ func _load(path: String) -> void:
 		_status.text = _draft_opened_message(path)
 		if not _normal_save_problem().is_empty():
 			_inspect_project.call_deferred()
+	elif not Document.validate(candidate.data, true).is_empty():
+		# 制作用の読込では受け付けた選択肢を、既存の検査で案内する。
+		_status.text = "行き先が見つからない選択肢を、作品の検査から直してください。"
+		_inspect_project.call_deferred()
 
 
 # 修復開始前の文書と選択を戻し、作業中の変更は保存しない。
@@ -2298,7 +2302,10 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 				_open_asset_repair(issue)
 			else:
 				var events := _open_events(id, issue.node, -1, -1.0, issue)
-				events.focus_battle_field(String(issue.get("field", "")))
+				if issue.has("choice_index"):
+					events.focus_choice_destination(issue.choice_index)
+				else:
+					events.focus_battle_field(String(issue.get("field", "")))
 
 
 # 演出の使用箇所を開き、元の参照を示す窓で差し替える。
@@ -2326,7 +2333,9 @@ func _apply_asset_replacement(path: String, replace_all: bool, issue: Dictionary
 		opened_state: EventEditor.EditState) -> String:
 	if opened_state != _edit_state:
 		return "作品が変わりました。作品の検査を開き直してください。"
-	if not doc.repair_asset(issue, path, replace_all):
+	var repaired := doc.repair_embedded_map_asset(issue, path, replace_all) if issue.has("map_revision") \
+		else doc.repair_asset(issue, path, replace_all)
+	if not repaired:
 		if _project_issues.visible:
 			_refresh_project_issues()
 		return doc.problem

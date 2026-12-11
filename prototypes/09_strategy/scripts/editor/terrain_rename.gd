@@ -2,6 +2,7 @@
 # ディスクは保存済みの内容から、タブは編集中の内容からそれぞれ作り直す。
 extends RefCounted
 
+const TerrainAssets := preload("../terrain_map_assets.gd")
 const Store := preload("../terrain_world.gd")
 const Refs := preload("terrain_id_refs.gd")
 const Palette := preload("terrain_palette.gd")
@@ -95,7 +96,7 @@ static func _plan_file(result: Dictionary, path: String, before: Dictionary, own
 	var rewrite: Dictionary
 	match str(data.get("format","")):
 		"vahren-map":
-			if _world(str(data.get("world","")))!=result.world: return ""
+			if _world(str(data.get("world","")))!=result.world or data.has(TerrainAssets.FIELD): return ""
 			if int(data.get("version",0)) not in [1,2]: return "未対応の地図の版です：%s"%path
 			rewrite=Refs.rewrite_map(data,result.old,result.new)
 			if not str(rewrite.get("error","")).is_empty(): return rewrite.error
@@ -129,7 +130,7 @@ static func _plan_docs(ed, result: Dictionary) -> String:
 		var doc = ed.docs[i]
 		var active: bool = ed.doc_i == i
 		var map = ed.map if active else doc.map_snapshot
-		if map==null or _world(map.world)!=result.world: continue
+		if map==null or _world(map.world)!=result.world or map.terrain_asset_model().has(TerrainAssets.FIELD): continue
 		var stack = ed.layer_stack if active else doc.layer_stack
 		var model: Dictionary = map.to_dict()
 		var map_part: Dictionary = Refs.rewrite_map(model,result.old,result.new)

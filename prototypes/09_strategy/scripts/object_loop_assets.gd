@@ -52,7 +52,8 @@ static func read_map(map: Dictionary, path := "") -> Dictionary:
 				var art := Sheets.read_sheet({"anim": clip_id, Sheets.FIELD: ref}, cache, origin)
 				if art.has("error"):
 					_issue(result, map, id, clip_id, art.error != "missing",
-						"同梱したコマ画像を開けません。" if art.error == "missing" else "同梱したコマ画像の場所が正しくありません。")
+						"同梱したコマ画像を開けません。" if art.error == "missing" else "同梱したコマ画像の場所が正しくありません。",
+						["clips", clip_id, "sheet"], ref.get("sheet"), int(ref.frames))
 				else:
 					var clip: Dictionary = ref.duplicate(true)
 					clip._img = art.image
@@ -61,7 +62,8 @@ static func read_map(map: Dictionary, path := "") -> Dictionary:
 			var picture := _read_image(row.image, origin, cache)
 			if picture.has("image"): definition._img = picture.image
 			else:
-				_issue(result, map, id, "", picture.unsafe, "同梱した静止画像を開けません。")
+				_issue(result, map, id, "", picture.unsafe, "同梱した静止画像を開けません。",
+					["objects", id, "image"], row.image)
 		var links: Variant = row.get("links", {})
 		if not links is Dictionary:
 			_issue(result, map, id, "", true, "接続絵の形式が正しくありません。")
@@ -73,7 +75,9 @@ static func read_map(map: Dictionary, path := "") -> Dictionary:
 					continue
 				var picture := _read_image(links[k], origin, cache)
 				if picture.has("image"): linked[int(k)] = picture.image
-				else: _issue(result, map, id, "", picture.unsafe, "同梱した接続絵を開けません。")
+				else:
+					_issue(result, map, id, "", picture.unsafe, "同梱した接続絵（向き %s）を開けません。" % k,
+						["objects", id, "links", k], links[k])
 			if not linked.is_empty(): definition._link_img = linked
 		result.definitions[id] = definition
 	return result
@@ -300,8 +304,13 @@ static func _read_loose_image(path: String) -> Image:
 	return image
 
 
-static func _issue(result: Dictionary, map: Dictionary, id: String, clip: String, unsafe: bool, note: String) -> void:
-	result.issues.append({"id": id, "clip": clip, "unsafe": unsafe, "message": _message(map, id, clip, note)})
+static func _issue(result: Dictionary, map: Dictionary, id: String, clip: String, unsafe: bool, note: String,
+		field: Array = [], source: Variant = "", frames := 1) -> void:
+	var issue := {"id": id, "clip": clip, "unsafe": unsafe, "message": _message(map, id, clip, note)}
+	# 静止画、共有のコマ、向き別の接続絵はそれぞれ別の保存欄を指す。
+	if not unsafe and not field.is_empty() and source is String:
+		issue.merge({"sheet_field": [FIELD] + field, "sheet_path": source, "sheet_frames": frames})
+	result.issues.append(issue)
 
 
 static func _plan_error(map: Dictionary, id: String, clip: String, note: String) -> Dictionary:

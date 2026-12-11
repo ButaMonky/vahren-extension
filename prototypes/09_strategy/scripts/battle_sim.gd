@@ -21,6 +21,7 @@ const SiegeAI := preload("res://scripts/siege_ai.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const CombatSkill := preload("res://scripts/combat_skill.gd")
 const SkillHitLua := preload("res://scripts/skill_hit_lua.gd")
+const TargetPickLua := preload("res://scripts/target_pick_lua.gd")
 const EffectPeriodLua := preload("res://scripts/effect_period_lua.gd")
 const SkillCastLua := preload("res://scripts/skill_cast_lua.gd")
 const Growth := preload("res://scripts/growth.gd")
@@ -34,6 +35,7 @@ const HIT_HOMING_CHILD := 128
 const HOMING_CHILD_SLOT_SHIFT := 8
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
+const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
 const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
 const CHECKPOINT_VERSION := 5
 const CHECKPOINT_LIMIT := 128 * 1024 * 1024
@@ -125,6 +127,18 @@ var squad_team := PackedInt32Array()
 var squad_goal := PackedVector2Array()
 var squad_members: Array[PackedInt32Array] = []
 var _battle_person_slots := {}
+# 補助の技と対象選び（#1383 成長⑤）。人材の番号＝この戦闘の人材IDを文字の順に並べた位置、目印＝地図の地点・区域の番号。
+var _target_person_numbers := {}
+var _target_points := {}
+var _target_areas := {}
+var _ally_buff_types: Array[int] = []
+var _target_by_script := false            # 命中時・かけたときの Lua に select_units がある（人材の番号と目印を登録する）
+var _target_pick_runner: TargetPickLua = null   # 「Luaで選ぶ」（#1383 ⑤d）
+var _target_pick_mask := PackedByteArray()      # 型の番号 → 1 なら「Luaで選ぶ」を呼ぶ
+var _target_pick_programs := {}                 # 型の番号 → 組み立てた本文の鍵
+var _target_pick_problems := {}                 # 実行の誤りを警告した本文（戦闘で1回だけ）
+var _target_person_ids := PackedStringArray()   # 人材の番号 → 人材ID
+var target_warnings: Array[String] = []   # 名前が無いなどの警告（戦闘ごとに同じ文は1回だけ）
 var _battle_chapter_values := {} # 出撃を決めた時点の章の記録
 var _reserves := {}
 var _arrived_reserves := {}
@@ -609,6 +623,7 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 
 
 func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
+	target_warnings.clear()
 	# 保存した戦略を読み直しても、記録の並び順で初期照合が変わらないようにする。
 	_battle_chapter_values.clear()
 	var chapter_values: Variant = stage.get("_chapter_values")
@@ -652,6 +667,10 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_setup_effects(catalog)
 	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
+	_target_by_script = _hit_lua_selects()
+	_target_person_numbers = _target_persons_of(stage)
+	_register_target_select()
+	_setup_target_pick_lua()
 	_setup_moves(p_move_types)
 	_add_zones()
 	structures = Structures.new()
@@ -829,6 +848,7 @@ func _record_person(person: String, squad: int) -> void:
 	if not person.is_empty():
 		var slots: Array = _battle_person_slots.get_or_add(person, [])
 		slots.append(squad)
+		_mark_person_unit(person, squad)
 
 
 func deploy_reserve(person: String, destination: Vector2) -> void:
@@ -1321,7 +1341,11 @@ func step() -> void:
 	if running:
 		stage_events.step(tick + 1)
 		gimmicks.step(tick + 1)
-	if not _cast_lua_mask.is_empty():
+	if not _target_pick_mask.is_empty():
+		native.step_author_lua(_period_lua_mask, _evaluate_effect_period_lua, _cast_lua_mask, _evaluate_skill_cast_lua,
+			_target_pick_mask, _evaluate_target_pick_lua)
+		_flush_effect_period_statuses()
+	elif not _cast_lua_mask.is_empty():
 		native.step_author_lua(_period_lua_mask, _evaluate_effect_period_lua, _cast_lua_mask, _evaluate_skill_cast_lua)
 		_flush_effect_period_statuses()
 	elif not _period_lua_mask.is_empty():
@@ -1539,6 +1563,8 @@ func _setup_skill_hit_lua() -> void:
 
 # 作者の技を読めるDLLでだけ、既存の命中イベントにLuaをつなぐ。
 func _has_hit_lua_route(definition: Dictionary) -> bool:
+	if definition.get("ally_buff") is Dictionary:
+		return native.has_method(&"get_buff_events")
 	if not bool(definition.get("ranged", false)):
 		var strike: Variant = definition.get("fixed_strike")
 		return strike is Dictionary and float(strike.get("duration", 0.0)) > 0.0 \
@@ -1558,7 +1584,8 @@ func _register_skill_hit_program(type_number: int, channel: int, source: String,
 		_skill_hit_effects = CombatSkill.on_hit_effect_ids(effect_defs)
 	if not compiled.has(source):
 		var key := str(compiled.size())
-		var problem := _skill_hit_runner.compile(key, source)
+		var problem := _skill_hit_runner.compile(key, source,
+			"かけたときのLua" if types[type_number].get("ally_buff") is Dictionary else "命中時のLua")
 		compiled[source] = key if problem.is_empty() else ""
 		if not problem.is_empty():
 			push_warning("命中時のLua（%s）: %s" % [type_ids[type_number], problem])
@@ -1575,6 +1602,9 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array, exp_raised: Array = []) -> vo
 	if not _scripted_skill_types.is_empty():
 		profiles = native.get_event_cast_profiles()
 	for row in range(0, raw.size(), 5):
+		if int(raw[row]) == EV_BUFF:
+			_apply_buff_lua(raw, row, profiles, exp_raised)
+			continue
 		if int(raw[row]) != 0:
 			continue
 		var flags := int(raw[row + 3])
@@ -1588,6 +1618,8 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array, exp_raised: Array = []) -> vo
 		var index := row / 5
 		if index < profiles.size() and profiles[index] >= 0:
 			source_type = profiles[index]
+		if types[source_type].get("ally_buff") is Dictionary:
+			continue
 		var channel := int((flags & HIT_IMPACT_FIELD) != 0)
 		if (flags & HIT_HOMING_CHILD) != 0:
 			channel = _child_lua_channel(homing_child_slot(flags))
@@ -1629,7 +1661,56 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array, exp_raised: Array = []) -> vo
 			native.remove_effect(target, effect_ids.find(remove))
 		elif not String(result.effect).is_empty():
 			native.apply_effect(target, effect_ids.find(result.effect), 1)
+		_apply_status_requests(result.get("status", []))
 		_apply_exp_requests(result.get("exp", []), exp_raised)
+
+
+# 補助の技をかけたときの Lua（#1383）：かかった1人ずつ、命中時と同じ形で動かす（hit_damage() は 0）。
+func _apply_buff_lua(raw: PackedFloat32Array, row: int, profiles: PackedInt32Array, exp_raised: Array) -> void:
+	var source := int(raw[row + 1])
+	var target := int(raw[row + 2])
+	if source < 0 or target < 0 or source >= n or target >= n or alive[target] == 0:
+		return
+	var source_type := utype[source]
+	var index := row / 5
+	if index < profiles.size() and profiles[index] >= 0:
+		source_type = profiles[index]
+	var program: String = _skill_hit_programs.get(Vector2i(source_type, 0), "")
+	if program.is_empty():
+		return
+	var result := _skill_hit_runner.evaluate(program, 0.0, tick, _skill_hit_effects, source, target, _hit_lua_read)
+	var remove: String = result.get("remove", "")
+	if not remove.is_empty() and not native.has_method("remove_effect"):
+		result.problem = "この戦闘ライブラリでは指定した状態を解除できません。"
+	if not String(result.problem).is_empty():
+		if not _skill_hit_problems.has(program):
+			_skill_hit_problems[program] = true
+			push_warning("かけたときのLua（%s）: %s" % [type_ids[source_type], result.problem])
+		return
+	if not remove.is_empty():
+		native.remove_effect(target, effect_ids.find(remove))
+	elif not String(result.effect).is_empty():
+		native.apply_effect(target, effect_ids.find(result.effect), 1)
+	_apply_status_requests(result.get("status", []))
+	_apply_exp_requests(result.get("exp", []), exp_raised)
+
+
+# status_apply / status_remove の要求（#1383 ⑤d）を書いた順にかける・外す。範囲外・倒れた人には何もしない。
+func _apply_status_requests(rows: Variant) -> void:
+	if not rows is Array:
+		return
+	for row: Variant in rows:
+		if not row is Array or row.size() != 4:
+			continue
+		var unit := int(row[1])
+		var effect := effect_ids.find(String(row[2]))
+		if unit < 0 or unit >= n or unit >= alive.size() or alive[unit] == 0 or effect < 0:
+			continue
+		if row[0] == "remove":
+			if native.has_method("remove_effect"):
+				native.remove_effect(unit, effect)
+		else:
+			native.apply_effect(unit, effect, clampi(int(row[3]), 1, 16))
 
 
 # 命中時の Lua の読み取り（成長④ #1362）。経験値の値は成長が有効な戦闘だけ（無効なら nil）。
@@ -1651,6 +1732,10 @@ func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Varian
 				root = summon_sources[root]
 				guard += 1
 			return root
+		"select_units":
+			return _script_select_units(unit, extra)
+	if String(what).begins_with("unit_"):
+		return _unit_read(String(what), unit, extra)
 	if growth == null:
 		return null
 	var owner := growth.owner_of(unit, summon_sources)
@@ -1729,6 +1814,9 @@ func battle_person_growth(id: String, what: String) -> float:
 
 func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Dictionary) -> bool:
 	if not CombatSkill.valid(skill, catalog):
+		return false
+	if skill.kind == "ally_buff" and not native.has_method(&"set_unit_type_ally_buff"):
+		_target_warn("この戦闘ライブラリは補助の技（%s）に対応していません。攻撃しない技として使わず、普通の兵として出します。" % skill.name)
 		return false
 	var pulses := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
 	var method := CombatSkill.native_method(String(skill.kind), pulses, skill.has("arc_height"),
@@ -1910,6 +1998,297 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 		if native.set_area_burst_repeat(index, pulse_count, float(circle.get("pulse_interval", CombatSkill.PULSE_INTERVAL_DEFAULT))):
 			area_pulses_enabled = true
 	return index
+
+
+# ---------- 補助の技と対象選び（#1383 成長⑤） ----------
+const EV_BUFF := 6
+const TARGET_BASE_NUMBERS := {"self": 0, "person": 3, "mark": 4}
+const TARGET_SHAPE_NUMBERS := {"circle": 0, "fan": 1, "line": 2, "area": 3, "all": 4}
+const TARGET_SIDE_NUMBERS := {"ally": 0, "enemy": 1, "both": 2}
+const TARGET_ROLE_BITS := {"leader": 1, "troop": 2, "building": 4}
+const TARGET_PICK_NUMBERS := {"all": 0, "nearest": 1, "hp_low": 2, "hurt": 3, "random": 4, "lua": 5}
+const TARGET_UNKNOWN := -2   # 名前が無い（誰も当てはまらない）。-1 は「使わない」
+
+
+# この戦闘の人材ID（出撃枠の本人。遅れて出る部隊も含む）を文字の順に並べた番号。
+func _target_persons_of(stage: Dictionary) -> Dictionary:
+	var ids := PackedStringArray()
+	var owners: Array = stage.get("_owners", [])
+	for slot in stage.get("squads", []).size():
+		var id := _stage_person(owners, stage.squads[slot], slot)
+		if not id.is_empty() and not ids.has(id):
+			ids.append(id)
+	ids.sort()
+	var numbers := {}
+	for i in ids.size():
+		numbers[ids[i]] = i
+	return numbers
+
+
+# 補助の技を持つ型に、目印・対象選び・かける状態を登録する（部隊を置く前、begin の前）。
+#   目印と人材の番号は、補助の技か select_units を使う Lua がある戦闘だけ登録する（無い戦闘の途中保存は版28以下のまま）。
+func _register_target_select() -> void:
+	_ally_buff_types.clear()
+	_target_points.clear()
+	_target_areas.clear()
+	for index in types.size():
+		if types[index].get("ally_buff") is Dictionary:
+			_ally_buff_types.append(index)
+	if _ally_buff_types.is_empty() and not _target_by_script:
+		return
+	if not native.has_method(&"set_unit_type_ally_buff"):
+		_target_warn("この戦闘ライブラリは補助の技と select_units に対応していません。")
+		_ally_buff_types.clear()
+		_target_by_script = false
+		return
+	var names := {}
+	for point_name: Variant in map.points:
+		names[String(point_name)] = true
+	for point_name: Variant in map.areas:
+		names[String(point_name)] = true
+	var order := PackedStringArray(names.keys())
+	order.sort()
+	for mark_name: String in order:
+		if map.points.has(mark_name):
+			var point: Vector2 = map.points[mark_name]
+			_target_points[mark_name] = native.add_target_mark(0, point, point)
+		if map.areas.has(mark_name):
+			var rect: Rect2i = map.areas[mark_name]
+			_target_areas[mark_name] = native.add_target_mark(1, Vector2(rect.position), Vector2(rect.end - Vector2i.ONE))
+	for index: int in _ally_buff_types:
+		var definition: Dictionary = types[index]
+		var buff: Dictionary = definition.ally_buff
+		var label := String(buff.get("skill", type_ids[index]))
+		var target: Dictionary = definition.get("target", {})
+		var status := String(buff.get("status", ""))
+		var effect := effect_ids.find(status) if not status.is_empty() else -1
+		if not status.is_empty() and effect < 0:
+			_target_warn("補助の技（%s）の状態 %s が作品にありません。" % [label, status])
+			continue
+		if not native.set_unit_type_target(index, _native_target(target, "補助の技（%s）" % label)) \
+				or not native.set_unit_type_ally_buff(index, effect, int(buff.get("stacks", 1)),
+					bool(buff.get("cast_when_missing", true)), float(buff.get("first_delay", 0.0))):
+			_target_warn("補助の技（%s）を戦闘に登録できません。" % label)
+			continue
+
+
+# 作品の名前で書いた対象選びを、戦闘の計算が読む番号の表に直す（§2.5）。label は警告の頭（例「補助の技（歌唱）」）。
+func _native_target(target: Dictionary, label: String) -> Dictionary:
+	var spec := {}
+	var base := String(target.get("base", "self"))
+	spec["base"] = int(TARGET_BASE_NUMBERS.get(base, 0))
+	if base == "person":
+		spec["base_ref"] = _target_number(_target_person_numbers, target.get("base_person"), "人材", label)
+	elif base == "mark":
+		var mark := String(target.get("base_mark", ""))
+		spec["base_ref"] = int(_target_points[mark]) if _target_points.has(mark) \
+			else _target_number(_target_areas, mark, "地点・区域", label)
+	var shape := String(target.get("shape", "circle"))
+	spec["shape"] = int(TARGET_SHAPE_NUMBERS.get(shape, 0))
+	if shape == "area":
+		spec["area"] = _target_number(_target_areas, target.get("area"), "区域", label)
+	for key: String in ["radius", "angle", "length", "width", "hp_below"]:
+		if target.has(key):
+			spec[key] = float(target[key])
+	spec["side"] = int(TARGET_SIDE_NUMBERS.get(String(target.get("side", "ally")), 0))
+	if target.has("roles"):
+		var bits := 0
+		for role: Variant in target.roles:
+			bits |= int(TARGET_ROLE_BITS.get(String(role), 0))
+		spec["roles"] = bits
+	spec["include_self"] = bool(target.get("include_self", true))
+	spec["skip_affected"] = bool(target.get("skip_affected", false))
+	if target.has("persons"):
+		var persons := PackedInt32Array()
+		for id: Variant in target.persons:
+			persons.append(_target_number(_target_person_numbers, id, "人材", label))
+		spec["persons"] = persons
+	if target.has("unit_types"):
+		var kinds := PackedInt32Array()
+		for id: Variant in target.unit_types:
+			var found := false
+			for index in type_ids.size():
+				if type_ids[index] == String(id):
+					kinds.append(index)
+					found = true
+			if not found:
+				kinds.append(TARGET_UNKNOWN)
+				_target_warn("%sの兵種 %s がこの戦闘にいません。" % [label, String(id)])
+		spec["unit_types"] = kinds
+	if target.has("in_area"):
+		spec["in_area"] = _target_number(_target_areas, target.in_area, "区域", label)
+	for key: String in ["with_status", "without_status"]:
+		if target.has(key):
+			var found := effect_ids.find(String(target[key]))
+			spec[key] = found if found >= 0 else TARGET_UNKNOWN
+	spec["pick"] = int(TARGET_PICK_NUMBERS.get(String(target.get("pick", "all")), 0))
+	spec["count"] = int(target.get("count", 1))
+	return spec
+
+
+# 名前 → 番号。無ければ「誰も当てはまらない」印にして、警告を戦闘ごとに1回だけ出す。
+func _target_number(numbers: Dictionary, name: Variant, what: String, label: String) -> int:
+	if name is String and numbers.has(name):
+		return int(numbers[name])
+	_target_warn("%sの%s %s がこの戦闘にありません（誰にもかけません）。" % [label, what, str(name)])
+	return TARGET_UNKNOWN
+
+
+func _target_warn(message: String) -> void:
+	if not target_warnings.has(message):
+		target_warnings.append(message)
+		push_warning(message)
+
+
+# 出撃枠の本人（部隊の先頭）に人材の番号を付ける。補助の技も select_units も無い戦闘では付けない（途中保存の版を変えない）。
+func _mark_person_unit(person: String, squad: int) -> void:
+	if (_ally_buff_types.is_empty() and not _target_by_script) or not _target_person_numbers.has(person):
+		return
+	var members: PackedInt32Array = native.get_squad_members(squad)
+	if not members.is_empty():
+		native.set_unit_person(members[0], int(_target_person_numbers[person]))
+
+
+# 命中時・かけたときの Lua の本文に select_units があるか（あれば人材の番号と目印を登録する）。
+func _hit_lua_selects() -> bool:
+	for entry: Array in _skill_hit_sources:
+		if entry.size() > 1 and entry[1] is String and String(entry[1]).contains("select_units"):
+			return true
+	return false
+
+
+# 「Luaで選ぶ」（pick: "lua"）の本文を型ごとに組み立てる。同じ本文は1回だけ。
+func _setup_target_pick_lua() -> void:
+	_target_pick_runner = null
+	_target_pick_mask = PackedByteArray()
+	_target_pick_programs.clear()
+	_target_pick_problems.clear()
+	_target_person_ids = PackedStringArray()
+	_target_person_ids.resize(_target_person_numbers.size())
+	for id: Variant in _target_person_numbers:
+		var number := int(_target_person_numbers[id])
+		if number >= 0 and number < _target_person_ids.size():
+			_target_person_ids[number] = String(id)
+	var compiled := {}
+	for index: int in _ally_buff_types:
+		var target: Variant = types[index].get("target", {})
+		if not target is Dictionary or target.get("pick") != "lua":
+			continue
+		var source: Variant = target.get("pick_lua", "")
+		if not source is String or String(source).is_empty():
+			continue
+		var label := String(types[index].ally_buff.get("skill", type_ids[index]))
+		if _target_pick_runner == null:
+			_target_pick_runner = TargetPickLua.new()
+		if not compiled.has(source):
+			var key := str(index)
+			var problem := _target_pick_runner.compile(key, source)
+			compiled[source] = key if problem.is_empty() else ""
+			if not problem.is_empty():
+				_target_warn("補助の技（%s）の「Luaで選ぶ」: %s" % [label, problem])
+		var program: String = compiled[source]
+		if program.is_empty():
+			continue
+		if _target_pick_mask.is_empty():
+			_target_pick_mask.resize(types.size())
+		_target_pick_mask[index] = 1
+		_target_pick_programs[index] = program
+
+
+# 計算の途中で C++ から呼ばれる（§2.5）。rows は [番号, 体力, 最大, 距離, 隊長, 人材の番号, 型] の並び。
+func _evaluate_target_pick_lua(profile: int, caster: int, rows: Array) -> PackedInt32Array:
+	var program: String = _target_pick_programs.get(profile, "")
+	if program.is_empty() or _target_pick_runner == null:
+		return PackedInt32Array()
+	var target: Dictionary = types[profile].get("target", {})
+	var table: Array = []
+	for row: Variant in rows:
+		if not row is PackedFloat32Array or row.size() < 7:
+			continue
+		var person := int(row[5])
+		var kind := int(row[6])
+		table.append({"u": int(row[0]), "hp": row[1], "max_hp": row[2], "dist": row[3], "leader": row[4] != 0.0,
+			"person": _target_person_ids[person] if person >= 0 and person < _target_person_ids.size() else "",
+			"type": type_ids[kind] if kind >= 0 and kind < type_ids.size() else ""})
+	var result := _target_pick_runner.evaluate(program, caster, int(target.get("count", 1)), table)
+	var problem: String = result.problem
+	if not problem.is_empty() and not _target_pick_problems.has(program):
+		_target_pick_problems[program] = true
+		var label := String(types[profile].get("ally_buff", {}).get("skill", type_ids[profile]))
+		push_warning("補助の技（%s）の「Luaで選ぶ」: %s" % [label, problem])
+	return result.chosen
+
+
+# Lua の select_units{...}（刻みの外だけ）。誤りは文で返し、Lua の側で error にする。
+func _script_select_units(caster: int, raw: Variant) -> Variant:
+	if not raw is Dictionary:
+		return "select_units には表 {...} を渡してください。"
+	var target := {}
+	for key: Variant in raw:
+		var value: Variant = raw[key]
+		if String(key) in ["roles", "persons", "unit_types"] and value is Dictionary and value.is_empty():
+			value = []
+		target[key] = value
+	if target.get("pick") == "lua":
+		return "select_units では pick = \"lua\" は使えません。"
+	var problem := CombatSkill.target_problem(target, {}, effect_defs)
+	if not problem.is_empty():
+		return "select_units: " + problem
+	if not native.has_method(&"select_units"):
+		return []
+	return Array(native.select_units(caster, _native_target(target, "Lua の select_units")))
+
+
+# Lua の unit_*（刻みの外だけ）。倒れた人は nil（真偽は false）。
+func _unit_read(what: String, unit: int, extra: Variant) -> Variant:
+	var living := unit < alive.size() and alive[unit] != 0
+	if what == "unit_alive":
+		return living
+	if not living:
+		return null
+	match what:
+		"unit_hp":
+			return hp[unit]
+		"unit_max_hp":
+			return max_hp[unit]
+		"unit_side":
+			return team[unit]
+		"unit_is_leader":
+			var squad: int = squad_of[unit] if unit < squad_of.size() else -1
+			return squad >= 0 and squad < squad_leader.size() and squad_leader[squad] == unit
+		"unit_is_building":
+			var fixed: PackedByteArray = native.get_fixed_units()
+			return unit < fixed.size() and fixed[unit] != 0
+		"unit_person":
+			return _unit_person_id(unit)
+		"unit_type":
+			return type_ids[utype[unit]] if utype[unit] >= 0 and utype[unit] < type_ids.size() else ""
+		"unit_pos":
+			return [pos[unit].x, pos[unit].y]
+		"unit_distance":
+			var other := int(extra) if Growth.is_number(extra) else -1
+			if other < 0 or other >= n or other >= alive.size() or alive[other] == 0:
+				return null
+			return pos[unit].distance_to(pos[other])
+		"unit_has_status":
+			var effect := effect_ids.find(String(extra)) if extra is String else -1
+			if effect < 0:
+				return false
+			var list: PackedInt32Array = native.get_unit_effects(unit)
+			for row in range(0, list.size(), 3):
+				if list[row] == effect:
+					return true
+			return false
+	return null
+
+
+# 出撃枠の本人（出撃時に部隊の先頭だった隊長）なら人材ID、それ以外は ""。
+func _unit_person_id(unit: int) -> String:
+	for id: Variant in _battle_person_slots:
+		for squad: int in _battle_person_slots[id]:
+			if squad < squad_members.size() and not squad_members[squad].is_empty() and squad_members[squad][0] == unit:
+				return String(id)
+	return ""
 
 
 func order_move(squad_id: int, p: Vector2) -> void:
@@ -2122,7 +2501,11 @@ func _checkpoint_terrain_hash() -> PackedByteArray:
 # この先に切り替わる世界を含め、地図の外にある地形定義も照合に含める。
 func _checkpoint_destination_hash() -> PackedByteArray:
 	var catalog := {}
-	for document: Dictionary in stage_events.maps.values():
+	for path: String in stage_events.maps:
+		var document: Dictionary = stage_events.maps[path]
+		if document.has(TerrainAssets.FIELD):
+			catalog[["terrain", path]] = document[TerrainAssets.FIELD]
+			continue
 		var world := String(document.get("world", ""))
 		if not catalog.has(world):
 			var aliases := {}
@@ -2403,6 +2786,10 @@ func _restore_reserve_arrivals(arrivals: Dictionary) -> void:
 
 
 func _finish_checkpoint_restore() -> void:
+	# 版28以前の途中保存は人材の番号を持たないので、出撃枠の本人へ付け直す（版29でも同じ値になる）。
+	for person: String in _battle_person_slots:
+		for squad: int in _battle_person_slots[person]:
+			_mark_person_unit(person, squad)
 	# 元の初期編成に加わった召喚部隊も取り直す。表示通知は次の刻みから受け取る。
 	squad_members.clear()
 	_sync_unit_info(0, native.unit_count())
@@ -2465,6 +2852,11 @@ func _checkpoint_candidate(route: Array):
 	start.rebuild_objects()
 	start.moves = move_defs
 	candidate.map = start
+	# 新しく作った計算には型の対象選び・補助・目印が無いので、同じ値で登録し直す（警告は元の戦闘と共有）。
+	candidate._target_person_numbers = _target_person_numbers
+	candidate._target_by_script = _target_by_script
+	candidate.target_warnings = target_warnings
+	candidate._register_target_select()
 	candidate.structures.bind_checkpoint_start(start, _checkpoint_start.structures, _checkpoint_start.structure_types)
 	if candidate._checkpoint_terrain_hash() != _checkpoint_start.terrain_hash:
 		return null

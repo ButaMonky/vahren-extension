@@ -18,7 +18,8 @@ const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 
 const ZOOMS := [1, 2, 3, 4]       # ドット絵がにじまないよう、整数倍だけ
-const SPEEDS := [1, 2, 4]
+# 速さの段階。保存は段階の番号なので、新しい段階は後ろに足す（前の番号の意味を変えない）。
+const SPEEDS := [1, 2, 4, 8, 16]
 const PLAYER_TEAM := 0
 
 
@@ -83,7 +84,7 @@ class HolyFlash extends Control:
 
 var data := {}
 var tileset: TilesetRes
-var _tile_world:=""
+var _tile_model: Dictionary = {}
 var sim
 var view
 var camera := Camera2D.new()
@@ -140,7 +141,10 @@ func _ready() -> void:
 			_can_retreat = not _personal_defense and not Bridge.core.retreat_destinations(attack.to, attack.defender).is_empty()
 	tileset = TilesetRes.new()
 	tileset.setup(data["tileset"])
-	_tile_world=String(data.map.get("world",""))
+	_tile_model = {"world": String(data.map.get("world", ""))}
+	for key: String in [DataLoader.TerrainAssets.FIELD, DataLoader.TerrainAssets.ORIGIN]:
+		if data.map.has(key):
+			_tile_model[key] = data.map[key]
 	view = BattleView.new()
 	view.windowed_terrain = true
 	view.restrict_object_atlas = true
@@ -231,7 +235,7 @@ func _setup_battle_view() -> void:
 		_start_hit_log()
 	var m = sim.map
 	view.effect_defs = data["effects"]
-	_sync_tiles_for(m.world)
+	_sync_tiles_for(m)
 	view.setup(sim, tileset)
 	view.selected = {}
 	minimap.setup(view, camera, m.terrain_defs)
@@ -372,7 +376,9 @@ func _process(delta: float) -> void:
 		_acc += delta * SPEEDS[speed_i]
 		var step_t: float = sim.dt
 		var guard := 0
-		while _acc >= step_t and guard < 8:
+		# 1コマで進める刻みの上限。速いときほど多く進める（×16 で 60 コマ/秒なら 1コマ 8 刻み。余裕を見て2倍まで）。
+		var guard_max := maxi(8, int(SPEEDS[speed_i]) * 2)
+		while _acc >= step_t and guard < guard_max:
 			_acc -= step_t
 			var t0 := Time.get_ticks_usec()
 			sim.step()
@@ -384,7 +390,7 @@ func _process(delta: float) -> void:
 			if gimmick_view.runner != sim.gimmicks or (sim.winner == -1 and gimmick_view.begin_due_dialogue(sim.tick)):
 				in_dialogue = gimmick_view.dialogue_active()
 				break
-		if in_dialogue or guard >= 8:
+		if in_dialogue or guard >= guard_max:
 			_acc = 0.0   # 計算が追いつかないときは、遅れを捨てる（ゆっくり進む）
 	# 計算側からの知らせ（マップの切り替え）
 	for ev in sim.view_events:
@@ -485,7 +491,7 @@ func _process(delta: float) -> void:
 # 地図が切り替わったら（画面が真っ白な間に）表示を作り直す。カメラは同じ地図の位置を映し続ける
 func _rebuild_after_switch() -> void:
 	var at: Vector2 = view.screen_to_map(camera.position)
-	_sync_tiles_for(sim.map.world)
+	_sync_tiles_for(sim.map)
 	view.setup(sim, tileset)
 	view.selected = {}
 	minimap.setup(view, camera, sim.map.terrain_defs)
@@ -498,13 +504,15 @@ func _rebuild_after_switch() -> void:
 	_flash_out = FLASH_OUT
 
 
-# 世界が変わったときのみ素材タイルを読み直す。戦闘を初めからやり直した場合も同じ。
-func _sync_tiles_for(world:String) -> void:
-	if _tile_world==world:return
-	_tile_world=world
-	var layers:=DataLoader.Library.load_tiles(DataLoader.Library.ROOT,world)
-	tileset=TilesetRes.new()
-	tileset.setup(DataLoader.Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json"),layers))
+# 地図に付いたタイルは、世界名が同じでも同梱内容または参照元が変われば読み直す。
+func _sync_tiles_for(battle_map) -> void:
+	var model: Dictionary = battle_map.terrain_asset_model()
+	if _tile_model == model:
+		return
+	_tile_model = model
+	var assets := DataLoader.TerrainAssets
+	tileset = TilesetRes.new()
+	tileset.setup(assets.tileset(model, DataLoader.load_json(assets.TILESET), battle_map.terrain_library_root))
 
 
 # 戦略画面へ戻る。手動で退却した場合は相手の勝ちとする。
@@ -544,7 +552,7 @@ func _update_hud() -> void:
 	hud.text = ("試作09 %s　｜　%s　｜　残り %d:%02d　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms・地形の描き直し %.1f ms（%d 回）\n" +
 		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s　｜　[F8] 命中ログ\n" +
 		"[左クリック/ドラッグ] 部隊を選ぶ　[右クリック] 移動・攻撃　[Ctrl+A] 全部選ぶ　[Esc] やめる　[C] 青の CPU 切替\n" +
-		back + "[Space] 一時停止　[1][2][3] 速さ　[ と ] で速さ上下　[Q][E] 前後の部隊　[Ctrl 押している間] 会話を飛ばす　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
+		back + "[Space] 一時停止　[1]〜[5] 速さ（×1〜×16）　[ と ] で速さ上下　[Q][E] 前後の部隊　[Ctrl 押している間] 会話を飛ばす　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
 		sim.map.name, state, floori(seconds / 60.0), seconds % 60, sim.tick * sim.dt, SPEEDS[speed_i], ZOOMS[zoom_i], _fps, _step_ms, view.sprite_ms, view.patch_ms, view.patch_count,
 		sim.alive_count(0), sim.alive_count(1), view.selected.size(), "入" if sim.auto_teams[PLAYER_TEAM] else "切"]
 	var locked := 0
@@ -616,6 +624,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_1: speed_i = 0
 			KEY_2: speed_i = 1
 			KEY_3: speed_i = 2
+			KEY_4: speed_i = 3
+			KEY_5: speed_i = 4
 			KEY_BRACKETLEFT:
 				if not event.ctrl_pressed:
 					speed_i = maxi(speed_i - 1, 0)

@@ -23,6 +23,7 @@ extends Node
 const DataLoader := preload("res://scripts/data_loader.gd")
 
 const CURVES := {"linear": 0, "equal_power": 1, "s": 2, "db": 3}
+const BGM_LOOP_CROSSFADE := 0.015
 
 var native = null                   # AudioNative（C++）
 var offline := false                # 画面なしの確認のとき：音の装置を使わず、render() で書き出す
@@ -239,6 +240,15 @@ func next_sync(sync: String, d: Dictionary = music) -> int:
 
 
 # ---------- 曲 ----------
+
+# A/B区間は15 msでつなぐ。曲の設定で変更でき、0なら通常のループ。
+func _loop_crossfade(track: Dictionary) -> float:
+	var seconds: Variant = track.get("loop_crossfade", BGM_LOOP_CROSSFADE)
+	if (seconds is float or seconds is int) and is_finite(float(seconds)):
+		return maxf(0.0, float(seconds))
+	return BGM_LOOP_CROSSFADE
+
+
 func cue(name: String, opts := {}) -> void:
 	if cues.has(name):
 		play_music(String(cues[name]), opts)
@@ -280,7 +290,8 @@ func play_music(id: String, opts := {}) -> void:
 	if String(from) == "start" and old.is_empty():
 		fade_in = float(opts.get("fade_in", 0.0))
 	var v: int = native.play(key, _bus("BGM"), {"start_at": at, "start_pos": start, "fade_in": fade_in, "curve": curve,
-		"loop": loop, "loop_begin": lb, "loop_end": le, "volume": float(tr.get("volume", 1.0)), "speed": float(opts.get("speed", 1.0))})
+		"loop": loop, "loop_begin": lb, "loop_end": le, "loop_crossfade": _loop_crossfade(tr),
+		"volume": float(tr.get("volume", 1.0)), "speed": float(opts.get("speed", 1.0))})
 	if v < 0:
 		return
 	var length: float = native.voice_length(v)
@@ -322,7 +333,8 @@ func loop_section(name: String, opts := {}) -> bool:
 	var at := next_sync(String(opts.get("sync", "bar")))
 	var xf := float(opts.get("fade", 0.03))
 	var v: int = native.play(String(music["key"]), _bus("BGM"), {"start_at": at, "start_pos": sec[0], "fade_in": xf, "curve": CURVES["equal_power"],
-		"loop": true, "loop_begin": sec[0], "loop_end": sec[1], "volume": float(tr.get("volume", 1.0)), "speed": float(music["speed"])})
+		"loop": true, "loop_begin": sec[0], "loop_end": sec[1], "loop_crossfade": _loop_crossfade(tr),
+		"volume": float(tr.get("volume", 1.0)), "speed": float(music["speed"])})
 	if v < 0:
 		return false
 	native.voice_fade(int(music["voice"]), 0.0, xf, CURVES["equal_power"], at, true)

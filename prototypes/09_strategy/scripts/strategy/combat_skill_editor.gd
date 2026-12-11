@@ -10,6 +10,7 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const Equipment := preload("scenario_equipment.gd")
+const TargetPanel := preload("combat_skill_target_panel.gd")
 
 signal edited
 
@@ -136,6 +137,7 @@ class SkillPreview extends Control:
 	const ARC_CASTERS := [1]
 	var skill: Dictionary
 	var unit_defs: Dictionary
+	var buff_labels: Dictionary
 	var time := 0.0
 	var show_hit_guide := false
 	var volley_target_invalid_tick := -1
@@ -1546,6 +1548,9 @@ class SkillPreview extends Control:
 			"ally_heal":
 				_draw_heal()
 				return
+			"ally_buff":
+				TargetPanel.draw_preview(self, skill, buff_labels)
+				return
 		var distance := float(skill.get("lunge", {}).get("distance", 0.0))
 		var aim := float(skill.reach) + distance
 		var scale := (size.x - 88.0) / maxf(6.0, aim + float(skill.radius))
@@ -1852,6 +1857,7 @@ func _add_skill_menu(parent: VBoxContainer) -> void:
 	_button(items, "周回する技を追加", _add_skill.bind("orbit", "周回する技", _new_orbit_skill)).name = &"SkillAddOrbit"
 	_button(items, "召喚を追加", _add_summon)
 	_button(items, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
+	_button(items, "補助を追加", _add_skill.bind("buff", "補助", Skill.ally_buff)).name = &"SkillAddBuff"
 	for choice: Button in items.get_children():
 		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		choice.pressed.connect(popup.hide)
@@ -2162,6 +2168,23 @@ func _add_on_hit_picker(grid: GridContainer, skill: Dictionary) -> void:
 		edit.name = "SkillHitLuaOpen"
 
 
+# 補助の技の欄を直したら、下見と保存の印と左下の案内を更新する。
+func _buff_changed(preview: SkillPreview) -> void:
+	preview.queue_redraw()
+	edited.emit()
+	_status()
+
+
+# 補助の技は「命中時のLua」と同じ画面を「かけたときのLua」として使う。
+func _add_buff_lua_button(grid: GridContainer, skill: Dictionary) -> void:
+	var caption := Label.new()
+	caption.text = "かけたときのLua"
+	grid.add_child(caption)
+	var edit := _button(grid, "Luaを編集…" if skill.has("on_hit_lua") else "Luaを書く…", _open_hit_lua.bind(skill))
+	edit.name = "SkillHitLuaOpen"
+	edit.tooltip_text = "状態がかかった味方1人ずつに動くLuaを書きます。"
+
+
 # 命中のLuaとは独立に、技を始める前の発動条件を編集する。
 func _add_cast_lua_button(grid: GridContainer, skill: Dictionary) -> void:
 	var caption := Label.new()
@@ -2287,7 +2310,8 @@ func _save_cast_lua(dialog: ConfirmationDialog, skill: Dictionary, source: CodeE
 func _open_hit_lua(skill: Dictionary) -> void:
 	var dialog := ConfirmationDialog.new()
 	dialog.name = "SkillHitLuaDialog"
-	dialog.title = String(skill.name) + "の命中時のLua"
+	var buff: bool = skill.get("kind") == "ally_buff"
+	dialog.title = String(skill.name) + ("のかけたときのLua" if buff else "の命中時のLua")
 	dialog.ok_button_text = "保存"
 	dialog.cancel_button_text = "キャンセル"
 	dialog.dialog_hide_on_ok = false
@@ -2295,6 +2319,8 @@ func _open_hit_lua(skill: Dictionary) -> void:
 	dialog.add_child(fields)
 	var intro := Label.new()
 	intro.text = "命中した敵の状態を apply_status(効果ID) で付与、remove_status(効果ID) で解除します。\nLuaを空欄で保存すると、固定の状態を使います。"
+	if buff:
+		intro.text = "かかった味方1人ずつに動きます。hit_target() がかかった人、hit_attacker() が使った人です。\nLuaを空欄で保存すると、Luaを使いません。"
 	fields.add_child(intro)
 	var source := CodeEdit.new()
 	source.name = "SkillHitLuaSource"
@@ -2305,7 +2331,7 @@ func _open_hit_lua(skill: Dictionary) -> void:
 	source.text = skill.get("on_hit_lua", "")
 	fields.add_child(source)
 	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(fields, source, "hit")
-	_add_hit_lua_help(fields, source)
+	_add_hit_lua_help(fields, source, buff)
 	var trial := HBoxContainer.new()
 	fields.add_child(trial)
 	var label := Label.new()
@@ -2342,8 +2368,8 @@ func _open_hit_lua(skill: Dictionary) -> void:
 	source.grab_focus()
 
 
-# 命中Luaに公開している関数と、試すときと同じ効果候補をその場で示す。
-func _add_hit_lua_help(fields: VBoxContainer, source: CodeEdit) -> void:
+# 命中Luaに公開している関数と、試すときと同じ効果候補をその場で示す。buff は補助の技の「かけたときのLua」。
+func _add_hit_lua_help(fields: VBoxContainer, source: CodeEdit, buff := false) -> void:
 	var toggle := CheckButton.new()
 	toggle.name = "SkillHitLuaHelpToggle"
 	toggle.text = "関数と効果ID"
@@ -2362,6 +2388,13 @@ func _add_hit_lua_help(fields: VBoxContainer, source: CodeEdit) -> void:
 		+ "apply_status(effect_id)  当たった敵に指定の状態を付ける\n"
 		+ "remove_status(effect_id)  当たった敵の指定状態を全段解除する（1命中で付与か解除を1件）"
 	)
+	if buff:
+		functions.text = (
+			"hit_target()  かかった味方の番号を読む（hit_attacker() は使った人）\n"
+			+ "apply_status(effect_id)  かかった人に別の状態も付ける\n"
+			+ "remove_status(effect_id)  かかった人の指定状態を全段解除する（1回で付与か解除を1件）\n"
+			+ "status_apply(unit, effect_id)  指定した人に状態をかける（select_units{...} で選んだ人など）"
+		)
 	help.add_child(functions)
 
 	var row := HBoxContainer.new()
@@ -2426,7 +2459,8 @@ func _save_hit_lua(dialog: ConfirmationDialog, skill: Dictionary, source: CodeEd
 	if text.strip_edges().is_empty():
 		skill.erase("on_hit_lua")
 	else:
-		var problem := HitLua.new().compile("命中時", text)
+		var problem := HitLua.new().compile("命中時", text,
+			"かけたときのLua" if skill.get("kind") == "ally_buff" else "命中時のLua")
 		if not problem.is_empty():
 			notice.text = problem
 			return
@@ -2495,6 +2529,7 @@ func _show_skill(id: String) -> void:
 		"ground_field": fields = ORBIT_FIELDS if orbit else GROUND_FIELDS
 		"summon_wave": fields = SUMMON_FIELDS
 		"ally_heal": fields = HEAL_FIELDS
+		"ally_buff": fields = []
 	for spec: Array in fields:
 		var key: String = spec[0]
 		var data: Dictionary = skill.projectile_muzzle if beam and key in ["forward", "side"] else skill
@@ -2516,11 +2551,16 @@ func _show_skill(id: String) -> void:
 	preview.name = "SkillPreview"
 	preview.skill = skill
 	preview.unit_defs = unit_defs
+	if skill.kind == "ally_buff":
+		preview.buff_labels = TargetPanel.preview_labels(scenario.persons, _effect_catalog)
+		TargetPanel.add_to(grid, skill, scenario.persons, _effect_catalog, _effect_choices, _buff_changed.bind(preview))
 	if skill.kind == "piercing_shot":
 		_add_piercing_rehit_settings(grid, skill, preview)
 	if summoning:
 		_add_summon_picker(grid, skill, preview)
 	_add_cast_lua_button(grid, skill)
+	if skill.kind == "ally_buff":
+		_add_buff_lua_button(grid, skill)
 	if Skill.supports_friendly_fire(skill.kind):
 		_add_friendly_fire_picker(grid, skill)
 	if Skill.accepts_on_hit(skill.kind):
@@ -2539,7 +2579,7 @@ func _show_skill(id: String) -> void:
 		_add_particle_settings(grid, skill, "area_burst_particles")
 	elif beam or Skill.supports_volley(skill.kind):
 		_add_particle_settings(grid, skill, "beam_particles" if beam else "projectile_particles")
-	preview.custom_minimum_size.y = 142 if area or ground or beam or summoning else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
+	preview.custom_minimum_size.y = 142 if area or ground or beam or summoning else 126 if skill.kind in ["ally_heal", "ally_buff", "ricochet_shot", "chain_shot"] else 104
 	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_preview_panel.add_child(preview)
 	if skill.kind == "ally_heal":
@@ -3950,7 +3990,7 @@ func _preview_duration(skill: Dictionary) -> float:
 		return SkillPreview.ground_preview_duration(skill) + VolleyFlight.followup_tail(followup)
 	if skill.kind == "summon_wave":
 		return float(SkillPreview.windup_frame(float(skill.windup))) / PREVIEW_TICK_RATE + 0.25
-	if skill.kind == "ally_heal":
+	if skill.kind == "ally_heal" or skill.kind == "ally_buff":
 		return 0.35
 	if skill.kind == "instant_beam":
 		return 2.0 / PREVIEW_TICK_RATE

@@ -84,6 +84,8 @@ class IssuePanel extends VBoxContainer:
 
 
 	static func category_of(issue: Dictionary) -> String:
+		if issue.has("project_category"):
+			return issue.project_category
 		if issue.has("track_path") or issue.has("track"):
 			return "演出"
 		return String(ROUTE_NAMES.get(String(issue.get("route", "")), "作品"))
@@ -213,6 +215,10 @@ class IssuePanel extends VBoxContainer:
 
 	# 変更前の行を、表示文や並び順ではなく現在の使用箇所と照合する。
 	static func _same_issue(a: Dictionary, b: Dictionary) -> bool:
+		if a.has("choice_option") or b.has("choice_option"):
+			return a.has("choice_option") and b.has("choice_option") and a.id == b.id \
+				and a.node == b.node and a.choice_target == b.choice_target \
+				and is_same(a.choice_option, b.choice_option)
 		if a.has("original_path") or b.has("original_path"):
 			return Author.Assets.same_use(a, b)
 		if a.has("shot_ref") and b.has("shot_ref"):
@@ -242,6 +248,8 @@ static func inspect(data: Dictionary, asset_root := "") -> Array[Dictionary]:
 	var factions := _by_id(_records(data.get("factions")))
 	var events := _by_id(_records(data.get("events")))
 	_inspect_bases(result, bases, factions)
+	result.append_array(Author.Assets.embedded_issues(data, asset_root))
+	result.append_array(Author.Assets.project_issues(data, asset_root))
 	_inspect_factions(result, factions, bases)
 	_inspect_people(result, _records(data.get("persons")), factions, bases, data)
 	_inspect_skill_effects(result, data)
@@ -401,7 +409,7 @@ static func _inspect_event_assets(out: Array[Dictionary], data: Dictionary, asse
 				missing_audio[scene] = []
 			missing_audio[scene].append(description)
 			issue.message = "%s　%s" % [issue.label, description]
-		else:
+		elif not issue.get("image_unreadable", false):
 			issue.message = "%sが見つかりません。　%s" % [issue.label, issue.original_path]
 		if issue.field == "mask":
 			# マスクの一覧は以前と同じイベントへの行から、素材の差し替えも開く。
@@ -441,6 +449,8 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			if node.get("kind") == "choice":
 				_inspect_choosable(out, id, label, node_id, node)
 				_inspect_same_text_choices(out, id, label, node_id, node)
+				_inspect_choice_destinations(out, id, scene, node_id, node, nodes)
+				continue
 			if node.get("kind") == "end" and (not _chapter_exists(node.get("next_event", ""), events)
 					or node.get("next_event") == id):
 				_add(out, "event", id, scene + "の次章が見つからないか、同じイベントを指しています。", node_id)
@@ -466,6 +476,21 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			if not events.has(event):
 				_add(out, "event", first, "勢力の開始イベントが見つかりません。正しいイベントを開始に指定してください。")
 	return valid
+
+
+# 同名の選択肢でも、診断時の行き先と編集中の行を照合できるようにする。
+static func _inspect_choice_destinations(out: Array[Dictionary], event_id: String, scene: String,
+		node_id: String, node: Dictionary, nodes: Dictionary) -> void:
+	var options: Variant = node.get("options")
+	if not options is Array:
+		return
+	for index in options.size():
+		var option: Variant = options[index]
+		if not option is Dictionary or nodes.has(option.get("next")):
+			continue
+		_add(out, "event", event_id, "%sの選択肢 %d 行目「%s」からつながる場面が見つかりません。" % [
+			scene, index + 1, option.get("label", "")], node_id)
+		out[-1].merge({"choice_index": index, "choice_option": option, "choice_target": option.get("next")})
 
 
 # #1399：配布の書き出し（制作の［作品を書き出す…］とゲーム登録の［書き出して登録］）を止める理由。

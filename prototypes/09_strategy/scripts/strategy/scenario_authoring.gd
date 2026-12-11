@@ -100,7 +100,13 @@ func set_base_owner(base: Dictionary, owner: String) -> bool:
 
 
 # allow_draft は制作の［開く…］だけが使う。下書きの外枠を確かめ、中の作品データを開く。
-func open(path: String, allow_unresolved_refs := false, allow_missing_assets := false, allow_draft := false) -> Error:
+# 制作画面で開いた作品に限り、行き先が切れた選択肢を編集できる。
+func open_for_editing(path: String) -> Error:
+	return open(path, true, true, true, true)
+
+
+func open(path: String, allow_unresolved_refs := false, allow_missing_assets := false,
+		allow_draft := false, allow_missing_choice_destinations := false) -> Error:
 	problem = ""
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
@@ -118,7 +124,7 @@ func open(path: String, allow_unresolved_refs := false, allow_missing_assets := 
 			return ERR_INVALID_DATA
 		draft_info = _draft_summary(content, path)
 		content = content.data
-	problem = validate(content, allow_unresolved_refs)
+	problem = validate(content, allow_unresolved_refs, allow_missing_choice_destinations)
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
 	var opened: Dictionary = content
@@ -164,7 +170,15 @@ func repair_asset(issue: Dictionary, replacement_path: String, replace_all := fa
 	return repaired
 
 
-# 修復を取り消した文書のためだけに作った動きの複製を取り除く。
+# 戦場内部の素材は元の地図を残し、修復版を作品から参照する。
+func repair_embedded_map_asset(issue: Dictionary, replacement_path: String, replace_all := false) -> bool:
+	var assets := Assets.new()
+	var repaired := assets.replace_embedded_source(data, issue, replacement_path, replace_all, _staged_rigs)
+	problem = assets.problem
+	return repaired
+
+
+# 修復を取り消した文書のためだけに作った素材と地図の複製を取り除く。
 func discard_asset_repair() -> void:
 	for path: String in _staged_rigs:
 		DirAccess.remove_absolute(path)
@@ -340,7 +354,7 @@ func validate_switch_maps() -> String:
 	return ""
 
 
-static func validate(value: Variant, allow_unresolved_refs := false) -> String:
+static func validate(value: Variant, allow_unresolved_refs := false, allow_missing_choice_destinations := false) -> String:
 	if value is Dictionary and value.get("format") == DRAFT_FORMAT:
 		return DRAFT_REJECTED
 	if not value is Dictionary or value.get("format") != "vahren-strategy" or value.get("version") != 1:
@@ -509,7 +523,7 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 			if not problem.is_empty():
 				return "開始人材「%s」：%s" % [id, problem]
 			seen[id] = true
-	return _validate_events(value, bases, allow_unresolved_refs)
+	return _validate_events(value, bases, allow_unresolved_refs, allow_missing_choice_destinations)
 
 
 # 作品の検査と設定画面で、同じ配置・所属を使って開始できる人材を選ぶ。
@@ -600,7 +614,8 @@ static func _validate_unit_defs(custom: Dictionary, stock: Dictionary) -> String
 	return ""
 
 
-static func _validate_events(value: Dictionary, bases: Dictionary, allow_unresolved_refs: bool) -> String:
+static func _validate_events(value: Dictionary, bases: Dictionary, allow_unresolved_refs: bool,
+		allow_missing_choice_destinations: bool) -> String:
 	var events: Variant = value.get("events", [])
 	var intro: Variant = value.get("intro_events", {})
 	if not events is Array or not intro is Dictionary:
@@ -609,7 +624,7 @@ static func _validate_events(value: Dictionary, bases: Dictionary, allow_unresol
 	for entry in events:
 		if not entry is Dictionary or not entry.get("id") is String or entry.id.is_empty() or ids.has(entry.id):
 			return "イベントのIDが空か重複しています。"
-		var invalid := Flow.validate(entry)
+		var invalid := Flow.validate(entry, allow_missing_choice_destinations)
 		if not invalid.is_empty():
 			return "%s：%s" % [entry.get("name", entry.id), invalid]
 		for node: Dictionary in entry.nodes:

@@ -571,7 +571,8 @@ func _rebuild() -> void:
 					warn.name = "EventChoiceEmpty%d" % (i + 1)
 					warn.add_theme_color_override("font_color", Color("#f0b54a"))
 				_text("Luaで使う値", option.value, func(t: String): option.value = t)
-				_link(option, "選んだ先", "next")
+				var destination := _link(option, "選んだ先", "next")
+				destination.name = "EventChoiceDestination%d" % (i + 1)
 				if n.options.size() > 1:
 					_choice_move_buttons(n, i)
 					_button(_fields, "この選択肢を外す", func():
@@ -1156,7 +1157,17 @@ func refresh_battle_destination() -> void:
 func focus_battle_field(key: String) -> void:
 	if not BATTLE_FIELD_CONTROLS.has(key):
 		return
-	var picker := _fields.get_node_or_null(NodePath(String(BATTLE_FIELD_CONTROLS[key]))) as OptionButton
+	_focus_link_picker(String(BATTLE_FIELD_CONTROLS[key]))
+
+
+# 検査の再照合で確定した現在の選択肢の行き先を開く。
+func focus_choice_destination(index: int) -> void:
+	_focus_link_picker("EventChoiceDestination%d" % (index + 1))
+
+
+# 編集欄をスクロールして入力できる状態にする。
+func _focus_link_picker(control_name: String) -> void:
+	var picker := _fields.get_node_or_null(NodePath(control_name)) as OptionButton
 	if picker != null:
 		var scroll := _fields.get_parent() as ScrollContainer
 		scroll.ensure_control_visible.call_deferred(picker)

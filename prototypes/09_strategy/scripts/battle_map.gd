@@ -16,6 +16,7 @@ var cover := {}                      # マス番号 → 地面にかぶせる地
 var side := {}                       # マス番号 → 崖の縦の面に描く地形
 var heights := PackedInt32Array()    # マスごとの高さ（0〜255）
 const Footprint := preload("res://scripts/map_footprint.gd")
+const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
 const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
 var void_cells := PackedByteArray()
 var borders:=preload("map_borders.gd").new()
@@ -57,6 +58,7 @@ var gimmick_scripts := {}             # 地図内で作成・変更した台本
 var terrain_overrides := {}           # この地図だけの地形の上書き（地形の名前 → 変える項目。D-01 の 4 章）
 var base_terrain_defs := {}          # マップを切り替える前の素材本来の性質
 var common_terrain_defs := {}        # 別世界への地図切り替えではこちらから解決し直す
+var _terrain_asset_model: Dictionary = {}
 var terrain_library_root := preload("library.gd").ROOT
 var terrain_aliases := {}            # 開いた世界で過去に変更した地形IDと現在のID
 var terrain_defs := {}               # 地形IDごとの定義（terrains.json）
@@ -98,7 +100,11 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 		push_error("新しすぎる地図ファイルです（version %d）" % int(m["version"]))
 	name = String(m.get("name", ""))
 	world = String(m.get("world", ""))
-	base_terrain_defs=preload("terrain_world.gd").resolve(common_terrain_defs,world,terrain_library_root,terrain_aliases)
+	_terrain_asset_model = {"world": world}
+	if m.has(TerrainAssets.FIELD):
+		_terrain_asset_model[TerrainAssets.FIELD] = m[TerrainAssets.FIELD]
+		_terrain_asset_model[TerrainAssets.ORIGIN] = m.get(TerrainAssets.ORIGIN, "")
+	base_terrain_defs = TerrainAssets.definitions(_terrain_asset_model, common_terrain_defs, terrain_library_root, terrain_aliases)
 	weather = String(m.get("weather", ""))
 	bgm = String(m.get("bgm", ""))
 	gimmick_scripts = m.gimmick_scripts.duplicate(true) if m.get("gimmick_scripts") is Dictionary else {}
@@ -1136,6 +1142,13 @@ func object_loop_model() -> Dictionary:
 		"name": name, "objects": objects}
 
 
+# 地面の全マスを複製せずに、描画と地形定義に必要な参照を渡す。
+func terrain_asset_model() -> Dictionary:
+	var model := _terrain_asset_model.duplicate()
+	model.world = world
+	return model
+
+
 # 素材台帳を読み直しても、この地図が持つ同名の物とコマを優先する。
 func set_object_definitions(base: Dictionary, model: Dictionary) -> void:
 	common_object_defs = base
@@ -1226,6 +1239,10 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 	if _object_loop_bundle != null:
 		result[ObjectLoops.FIELD] = _object_loop_bundle.duplicate(true) if _object_loop_bundle is Dictionary else _object_loop_bundle
 		if not _object_loop_origin.is_empty(): result[ObjectLoops.ORIGIN] = _object_loop_origin
+	if _terrain_asset_model.has(TerrainAssets.FIELD):
+		var bundle: Variant = _terrain_asset_model[TerrainAssets.FIELD]
+		result[TerrainAssets.FIELD] = bundle.duplicate(true) if bundle is Dictionary else bundle
+		result[TerrainAssets.ORIGIN] = _terrain_asset_model[TerrainAssets.ORIGIN]
 	if sea!=64: result.sea=sea
 	var overrides:=borders.export_at(width,Vector2i(width,height))
 	if not overrides.is_empty(): result.edges=overrides
@@ -1241,7 +1258,7 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 
 # 地図ファイルの文字（行ごとに1行で、人が読みやすい形）
 static func dict_to_text(m: Dictionary) -> String:
-	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "variation_seed", "visual_seed", "variant_pins", "auto_exclusions", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts", ObjectLoops.FIELD]
+	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "variation_seed", "visual_seed", "variant_pins", "auto_exclusions", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts", ObjectLoops.FIELD, TerrainAssets.FIELD]
 	var parts: Array[String] = []
 	for k in keys:
 		if not m.has(k):

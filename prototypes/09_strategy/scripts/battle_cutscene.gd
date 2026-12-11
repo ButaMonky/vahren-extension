@@ -184,6 +184,12 @@ static func change_sources(shot: Dictionary, change: Callable, depth := 0) -> vo
 			for image: Variant in clip.images:
 				if image is Dictionary and image.get("source") is String:
 					image.source = change.call(image.source, "frame_png")
+		if track.get("kind") == "text" and track.get("voice") is String and not track.voice.is_empty():
+			track.voice = change.call(track.voice, "audio")
+		if track.get("kind") == "message_window":
+			var properties: Variant = track.get("properties")
+			if properties is Dictionary and properties.get("image") is String and not properties.image.is_empty():
+				properties.image = change.call(properties.image, "image")
 		var path: Variant = track.get("source")
 		if not path is String or path.is_empty():
 			continue

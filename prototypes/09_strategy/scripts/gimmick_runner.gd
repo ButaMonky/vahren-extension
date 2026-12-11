@@ -333,7 +333,9 @@ func _activate_pending(tick: int) -> void:
 			if not counts.has(key):
 				counts[key] = _count_units(bounds, object, buildings)
 			var count: Array = counts[key]
-			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2], person_lookup, person_area_lookup, chapter_value_lookup, growth_lookup):
+			var destruction_lookup := _object_destroyed.bind(object) if not object.is_empty() else Callable()
+			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2],
+					person_lookup, person_area_lookup, chapter_value_lookup, growth_lookup, destruction_lookup):
 				_activate(entry.data, tick + int(entry.delay))
 				continue
 			problem = monitor.problem
@@ -342,6 +344,18 @@ func _activate_pending(tick: int) -> void:
 		else:
 			push_warning("ギミック「%s」の開始条件: %s" % [entry.data.get("name", "台本"), problem])
 	_pending = remaining
+
+
+# 破壊を読む条件だけが、現在の配置と戦闘側の状態を照合する。
+func _object_destroyed(object: Dictionary) -> bool:
+	for structure: Dictionary in sim.structures.list:
+		if is_same(structure.ob, object):
+			return structure.state == "broken"
+	# 景観が別の見た目に変わっても、同じ配置に戦闘側の状態が残る。
+	for scenery: Dictionary in sim.scenery.list:
+		if is_same(scenery.ob, object):
+			return scenery.get("life_state") == "broken"
+	return false
 
 
 func _count_units(bounds: Rect2i, object: Dictionary, buildings: Dictionary) -> Array[Vector2i]:
