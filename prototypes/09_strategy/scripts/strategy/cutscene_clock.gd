@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Message := preload("cutscene_message.gd")
+const Choice := preload("cutscene_choice.gd")
 
 const KIND_LABEL := "label"
 const KIND_STOP := "stop"
@@ -17,10 +18,14 @@ class State:
 	var waits := PackedFloat64Array()
 	var finished := false
 	var duration := INF
+	# 目印へ飛んだとき経過時間 e を戻さないための差（e = 待ちを足した時刻 + shift）。
+	var shift := 0.0
+	# 選択画面の結果：結果の名前 → 選んだ項目の値。
+	var choices := {}
 
 	func to_dict() -> Dictionary:
 		return {"t": t, "e": e, "next_stop": next_stop, "waiting": waiting,
-			"waits": Array(waits), "finished": finished}
+			"waits": Array(waits), "finished": finished, "shift": shift, "choices": choices.duplicate()}
 
 	static func from_dict(data: Dictionary, limit := INF) -> State:
 		var state := State.new()
@@ -31,6 +36,9 @@ class State:
 		state.waiting = bool(data.get("waiting", false))
 		state.waits = PackedFloat64Array(data.get("waits", []))
 		state.finished = bool(data.get("finished", false))
+		state.shift = float(data.get("shift", 0.0))
+		var saved_choices: Variant = data.get("choices", {})
+		state.choices = saved_choices.duplicate() if saved_choices is Dictionary else {}
 		return state
 
 
@@ -102,6 +110,8 @@ static func effective_stops(shot: Dictionary, text_speed := 1.0) -> Array:
 		if track.kind == "text":
 			for stop: Dictionary in Message.text_stops(track, text_speed):
 				markers.append({"time": stop.time, "kind": KIND_STOP, "text": track.id, "index": stop.index})
+		elif track.kind == Choice.KIND:
+			markers.append({"time": choice_stop_time(track), "kind": KIND_STOP, "choice": track.id})
 	markers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.time < b.time)
 	var unique: Array = []
 	for marker: Dictionary in markers:
@@ -112,8 +122,15 @@ static func effective_stops(shot: Dictionary, text_speed := 1.0) -> Array:
 	return unique
 
 
+# 選択画面の止まる時刻＝終わりの少し手前（台詞の待ちと同じ決まり）。
+static func choice_stop_time(track: Dictionary) -> float:
+	var start := float(track.get("start", 0.0))
+	var end := float(track.get("end", 0.0))
+	return end - minf(0.000001, (end - start) * 0.5)
+
+
 static func _is_generated(marker: Dictionary) -> bool:
-	return marker.has("text")
+	return marker.has("text") or marker.has("choice")
 
 
 # 作者の目印があればそれを土台にし、台詞側の持ち主（text・index など）だけ足す。
@@ -121,7 +138,7 @@ static func _merge_stop(first: Dictionary, second: Dictionary) -> Dictionary:
 	var base := second if _is_generated(first) and not _is_generated(second) else first
 	var other := first if base == second else second
 	var merged := base.duplicate()
-	for key: String in ["text", "index"]:
+	for key: String in ["text", "index", "choice"]:
 		if other.has(key) and not merged.has(key):
 			merged[key] = other[key]
 	return merged
@@ -157,7 +174,25 @@ static func advance(state: State, stops: PackedFloat64Array, duration: float, de
 	else:
 		state.t = minf(duration, state.t + remaining)
 		state.finished = state.t >= duration
-	state.e = elapsed_at(stops, state.waits, state.t)
+	state.e = elapsed_at(stops, state.waits, state.t) + state.shift
+
+
+# 目印の時刻 time へ飛ぶ。次に止まるのは時刻 >= time の最初の印で、そこから先の待ちは 0 に戻す。
+# 経過時間 e は戻さず、差を shift に残す。
+static func jump(state: State, stops: PackedFloat64Array, time: float) -> void:
+	var old_e := state.e
+	state.t = clampf(time, 0.0, state.duration)
+	state.waiting = false
+	state.finished = false
+	state.waits.resize(stops.size())
+	var first := 0
+	while first < stops.size() and stops[first] < state.t:
+		first += 1
+	state.next_stop = first
+	for i in range(first, stops.size()):
+		state.waits[i] = 0.0
+	state.shift = old_e - elapsed_at(stops, state.waits, state.t)
+	state.e = old_e
 
 
 static func release(state: State) -> void:
