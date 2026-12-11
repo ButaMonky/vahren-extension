@@ -1,6 +1,7 @@
 // 音の部品の中身。miniaudio の「ノードの木」（音が流れる部品のつながり）の上に、
 // 曲線つきのフェード（EnvNode）、エフェクト（フィルター・エコー・リバーブ・ピッチ）を組み立てる。
 #include "audio_engine.h"
+#include "audio_loop_source.h"
 
 #include <algorithm>
 #include <cmath>
@@ -317,6 +318,7 @@ struct AudioEngine::Voice {
 	ma_sound snd;
 	ma_decoder dec;              // BGM（少しずつ読む）は、登録した中身から自分で読む
 	bool has_dec = false;
+	std::unique_ptr<AudioLoopSource> loop_source;
 	EnvNode *env = nullptr;
 	double speed = 1.0;
 	bool stop_requested = false;
@@ -533,6 +535,11 @@ int AudioEngine::play(const std::string &key, int b, const PlayOpts &o) {
 		}
 		v->has_dec = true;
 		sc.pDataSource = &v->dec;
+		if (std::isfinite(o.loop_crossfade) && o.loop_crossfade > 0.0) {
+			v->loop_source = std::make_unique<AudioLoopSource>(v->dec, dit->second, o.loop_crossfade);
+			if (auto *source = v->loop_source->source()) sc.pDataSource = source;
+			else v->loop_source.reset();
+		}
 	} else {
 		sc.pFilePath = key.c_str();
 		sc.flags |= MA_SOUND_FLAG_DECODE;
@@ -584,6 +591,10 @@ void AudioEngine::voice_stop(int v, uint64_t at, double fade) {
 void AudioEngine::voice_loop(int v, bool loop, double begin, double end) {
 	auto it = voices_.find(v);
 	if (it == voices_.end()) return;
+	if (it->second->loop_source) {
+		it->second->loop_source->configure(loop, begin, end);
+		return;
+	}
 	ma_sound *s = &it->second->snd;
 	ma_uint32 sr = 0;
 	ma_sound_get_data_format(s, nullptr, nullptr, &sr, nullptr, 0);
