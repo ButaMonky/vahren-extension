@@ -1,0 +1,75 @@
+name: Full test suite
+
+# 全試験（約1000本）。1回あたり数時間分かかるので、8 分割して並列に回す。
+# 回るとき：手動だけ（Actions の利用枠を使うので、取り込みの区切りや大きな変更の後に回す。1回約3時間分）。
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: Windows も回す（Linux の2倍の利用枠を使う）
+        type: boolean
+        default: false
+
+concurrency:
+  group: full-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  full:
+    name: ${{ matrix.os }} shard ${{ matrix.shard }}/8
+    runs-on: ${{ matrix.os == 'windows' && 'windows-2022' || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.windows && '["linux","windows"]' || '["linux"]') }}
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-godot
+      - name: Run this shard
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'vahren-tests'
+          "LOG_DIR=$log" >> $env:GITHUB_ENV
+          $args1 = @('-NoProfile','-File','tools/run_tests.ps1','-Godot',$env:GODOT_EXE,'-LogDir',$log,'-ExtraArgs','--audio-driver Dummy','-ShardIndex','${{ matrix.shard }}','-ShardCount','8')
+          if ($IsLinux) { xvfb-run -a -s '-screen 0 1920x1080x24' pwsh @args1 } else { pwsh @args1 }
+      - name: Retry failed tests once
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          # 1回目に失敗した試験だけをもう一度回す。2回とも失敗したものだけを失敗として残す（飛ばす試験はない）。
+          $csv = "$env:LOG_DIR/results.csv"
+          if (!(Test-Path $csv)) { exit 0 }
+          $rows = @(Import-Csv $csv -Encoding UTF8)
+          $failed = @($rows | Where-Object { [int]$_.Failed -gt 0 } | ForEach-Object Test)
+          if (!$failed.Count) { exit 0 }
+          $log2 = Join-Path $env:RUNNER_TEMP 'vahren-tests-retry'
+          $args2 = @('-NoProfile','-File','tools/run_tests.ps1','-Godot',$env:GODOT_EXE,'-LogDir',$log2,'-ExtraArgs','--audio-driver Dummy','-Tests',($failed -join ','))
+          if ($IsLinux) { xvfb-run -a -s '-screen 0 1920x1080x24' pwsh @args2 } else { pwsh @args2 }
+          if (!(Test-Path "$log2/results.csv")) { exit 0 }
+          $passed = @(Import-Csv "$log2/results.csv" -Encoding UTF8 | Where-Object { [int]$_.Failed -eq 0 } | ForEach-Object Test)
+          foreach ($n in $passed) { Write-Host "::notice::1回目は失敗、2回目は合格（不安定）：$n" }
+          foreach ($r in $rows) { if ($r.Test -in $passed) { $r.Failed = 0 } }
+          $rows | Export-Csv $csv -NoTypeInformation -Encoding UTF8
+      - name: Compare with known failures
+        shell: pwsh
+        run: |
+          # Windows の基準はまだ無いので、報告だけして赤にしない（基準ができたら外す）
+          $report = @(if ('${{ matrix.os }}' -eq 'windows') { '-ReportOnly' })
+          ./tools/ci_compare_failures.ps1 -Csv "$env:LOG_DIR/results.csv" -Known .github/known-test-failures-linux.txt @report
+          exit $LASTEXITCODE
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-logs-${{ matrix.os }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/vahren-tests/*
+          if-no-files-found: ignore
+          retention-days: 7

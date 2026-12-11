@@ -34,6 +34,8 @@ const LUNGE_DISTANCE_MAX := 3.0
 const SPLASH_RADIUS_MIN := 0.05
 const SPLASH_RADIUS_MAX := 8.0
 const SPLASH_POWER_MAX := 200.0
+# 技の欄 exp_steal（当てるたびに相手の本人から奪う経験値、成長④ #1362）の上限。
+const EXP_STEAL_MAX := 10000.0
 const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "instant_beam", "ricochet_shot", "chain_shot", "area_burst", "ground_field"]
 
 
@@ -198,6 +200,9 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	var lua: Variant = value.get("on_hit_lua", "")
 	if not lua is String or (value.has("on_hit_lua") and (not supports_hit_lua(String(value.get("kind", "")))
 			or lua.strip_edges().is_empty() or lua.to_utf8_buffer().size() > HitLua.SOURCE_LIMIT)):
+		return false
+	if value.has("exp_steal") and (not accepts_on_hit(String(value.get("kind", "")))
+			or not _within(value.exp_steal, 0.0, EXP_STEAL_MAX) or float(value.exp_steal) <= 0.0):
 		return false
 	var status: Variant = value.get("on_hit_effect", "")
 	if not status is String:
@@ -1032,6 +1037,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	if supports_volley(skill.kind) and skill.has("projectile_muzzle"):
 		copy["projectile_muzzle"] = skill.projectile_muzzle.duplicate()
 	copy.erase("ally_heal")
+	copy.erase("exp_steal")
+	if accepts_on_hit(skill.kind) and skill.has("exp_steal"):
+		copy["exp_steal"] = float(skill.exp_steal)
 	copy.erase("on_hit_effect")
 	copy.erase("on_hit_lua")
 	# Luaを使う間は固定の状態を型に登録しない。作品側には元の選択が残る。

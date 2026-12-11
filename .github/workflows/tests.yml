@@ -1,0 +1,43 @@
+name: Golden checks
+
+# 毎回の PR で回す「速い」確認（照合値つき7試験を Linux・Windows で、数分）。
+# C++ の組み直しと Windows の確認は native.yml（C++ を変えたときだけ）、全試験は full-tests.yml（手動）。
+on:
+  pull_request:
+    branches: [prototypes-02-09]
+    paths:
+      - 'prototypes/09_strategy/**'
+      - 'tools/run_tests.ps1'
+      - '.github/workflows/tests.yml'
+      - '.github/actions/**'
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GOLDEN: check_determinism,check_switch,check_strategy,check_climb,check_effects,check_terrain_effects,check_move_types
+
+jobs:
+  # 戦闘計算の照合値つき試験を、同梱の bin/ で Linux・Windows 両方確かめる（作者は Windows で遊ぶ）
+  golden:
+    name: Golden checks (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, os: ubuntu-24.04 }
+          - { name: windows, os: windows-2022 }
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-godot
+      - shell: pwsh
+        run: ./tools/run_tests.ps1 -Godot $env:GODOT_EXE -Tests $env:GOLDEN.Split(',') -ExtraArgs '--audio-driver Dummy'

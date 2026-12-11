@@ -1807,7 +1807,21 @@ func person_power(p: Dictionary) -> float:
 	var gear := Equipment.resolve(p.get("equipment", {}), scenario.get("equipment_defs", {}))
 	if not leader.is_empty():
 		leader = Equipment.apply(leader, gear, p.get("battle_bonuses", {}))
-	return _unit_strength(leader) * (1.0 + 0.1 * float(p["level"])) + unit_strength(String(p["troop"])) * float(p["troops"])
+	# 転職した兵（troop_ranks の4つ目）は、その兵種の強さで数える。転職した兵が居なければ今までと同じ式。
+	var base := String(p["troop"])
+	var count := int(p["troops"])
+	var others := {}
+	var ranks: Variant = p.get("troop_ranks", [])
+	if ranks is Array:
+		for i in mini(ranks.size(), count):
+			var unit := Growth.rank_troop(ranks[i], base)
+			if unit != base and unit_defs.get(unit) is Dictionary:
+				others[unit] = int(others.get(unit, 0)) + 1
+				count -= 1
+	var total := _unit_strength(leader) * (1.0 + 0.1 * float(p["level"])) + unit_strength(base) * float(count)
+	for unit: String in others:
+		total += unit_strength(unit) * float(others[unit])
+	return total
 
 
 func power_of(list: Array) -> float:
@@ -2331,11 +2345,16 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 	var surv: Dictionary = res.get("survivors", {})
 	var waiting: Array = res.get("undeployed_reserves", [])
 	var reinforcements: Dictionary = a.get("reinforcements", {})
+	# 実戦の成長の戦果（成長が有効な作品で戦闘を回したときだけある）。あれば勝利分も戦闘側で入っている。
+	var grown: Variant = res.get("growth") if growth_enabled() else null
+	var battle_growth: Dictionary = grown if grown is Dictionary else {}
 	for id in a["attackers"] + a["defenders"]:
 		var p: Dictionary = persons[id]
 		if surv.has(id):
 			# 簡易戦闘・実戦とも、減った兵は後ろ（新しい兵）から消す。
 			set_troop_count(p, int(surv[id]["troops"]))
+			if battle_growth.has(id):
+				_apply_battle_growth(p, battle_growth[id])
 			# 実戦で戻った兵数は、本人の生存や占領・経験値の扱いと別に残す。
 			if surv[id].get("withdrawn", false) or not bool(surv[id]["leader"]):
 				p["fled"] = true
@@ -2352,7 +2371,8 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 			if id not in waiting and not p.get("fled", false):
 				if not reinforcements.has(id):
 					p["base"] = to
-				_gain_exp(p)
+				if not grown is Dictionary:
+					_gain_exp(p)
 		for id in a["defenders"]:
 			if not reinforcements.has(id):
 				_retreat(persons[id], to)
@@ -2365,7 +2385,7 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 		_check_fall(old)
 	else:
 		for id in a["defenders"]:
-			if id not in waiting and not persons[id].get("fled", false):
+			if id not in waiting and not persons[id].get("fled", false) and not grown is Dictionary:
 				_gain_exp(persons[id])
 		if timed_out:
 			add_log("%s は時間切れで %s から引き上げた" % [faction_name(a["attacker"]), tname])
@@ -2376,6 +2396,8 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 		if reinforcements.has(id) and id not in waiting:
 			_return_reinforcement(person, reinforcements[id])
 		person.erase("fled")
+	if growth_enabled():
+		_apply_class_changes(a["attackers"] + a["defenders"], res)
 	_check_end()
 
 
@@ -2418,11 +2440,104 @@ func _gain_growth_exp(p: Dictionary) -> void:
 		p["level"] = int(lead.level)
 		add_log("%s のレベルが %d になった" % [p["name"], p["level"]])
 	sync_troop_ranks(p)
-	var troop_def := _troop_def(p)
 	for row: Array in p["troop_ranks"]:
+		# 転職した兵は、その兵の兵種の必要量・上限で数える。
+		var troop_def: Dictionary = unit_defs.get(Growth.rank_troop(row, String(p.get("troop", ""))), {})
 		var next := Growth.add_exp(int(row[0]), float(row[1]), amount, troop_def, g)
 		row[0] = int(next.level)
 		row[1] = next.exp
+
+
+# 実戦の成長の戦果で人材を書き換える：隊長のレベル・経験値と、生き残った兵の troop_ranks（倒れた兵は抜けている）。
+#   兵の並びの長さは戦果の兵数（set_troop_count 済みの troops）と同じはず。違えば troops に合わせてそろえる。
+func _apply_battle_growth(p: Dictionary, row: Variant) -> void:
+	if not row is Dictionary:
+		return
+	var leader_def: Dictionary = unit_defs.get(String(p.get("leader", "")), {})
+	var level := clampi(int(row.get("level", p.get("level", 1))), 1, Growth.level_cap(leader_def, growth_rules()))
+	if level > int(p["level"]):
+		add_log("%s のレベルが %d になった" % [p["name"], level])
+	p["level"] = level
+	p["exp"] = Growth.clean_exp(row.get("exp", 0))
+	var ranks: Variant = row.get("troop_ranks")
+	if ranks is Array:
+		p["troop_ranks"] = _normalized_ranks(p, ranks)
+	# can_change（転職できる兵種）は戦闘の結果に残すだけで、人材には保存しない。
+	# 隊長の転職は今のレベルと兵種の change から求め直す（class_change_options）。
+
+
+# ---- 転職（成長③ #1361） ----
+
+# 戦闘の後の転職：兵は条件に届いた者が自動で先頭の転職先へ（さらに先があれば続けて）。
+#   プレイヤー以外の勢力（CPU）の隊長は先頭の転職先へ自動で。プレイヤーの勢力の隊長は戦果の画面で選ぶ。
+#   戦果の画面に出すため、res に troop_changes（人材ID → [[元の兵種, 新しい兵種, 人数], ...]）と
+#   class_changes（人材ID → [元の兵種, 新しい兵種]）を書く。
+func _apply_class_changes(ids: Array, res: Dictionary) -> void:
+	var pf := player_faction()
+	for id: String in ids:
+		if not persons.has(id):
+			continue
+		var p: Dictionary = persons[id]
+		var moved := auto_change_troops(p)
+		if not moved.is_empty():
+			res.get_or_add("troop_changes", {})[id] = moved
+		if pf.is_empty() or String(p.get("faction", "")) != pf:
+			var options := class_change_options(id)
+			if not options.is_empty():
+				var old := String(p.leader)
+				change_person_class(id, String(options[0]))
+				res.get_or_add("class_changes", {})[id] = [old, String(p.leader)]
+
+
+# 兵の自動転職。今の兵種の change に届いた兵を先頭の転職先へ移す。戻り値：[[元の兵種, 新しい兵種, 人数], ...]（起きた順）。
+func auto_change_troops(p: Dictionary) -> Array:
+	if not growth_enabled() or int(p.get("troops", 0)) <= 0:
+		return []
+	sync_troop_ranks(p)
+	var base := String(p.get("troop", ""))
+	var moved: Array = []
+	var ranks: Array = p["troop_ranks"]
+	for i in ranks.size():
+		var from := Growth.rank_troop(ranks[i], base)
+		var to := Growth.auto_change_unit(from, int(ranks[i][0]), unit_defs)
+		if to == from:
+			continue
+		ranks[i] = Growth.with_rank_troop(ranks[i], to, base)
+		var found := false
+		for entry: Array in moved:
+			if entry[0] == from and entry[1] == to:
+				entry[2] = int(entry[2]) + 1
+				found = true
+		if not found:
+			moved.append([from, to, 1])
+	sync_troop_ranks(p)
+	for entry: Array in moved:
+		add_log("%s の%s%d人が%sになった" % [p["name"], troop_name(entry[0]), entry[2], troop_name(entry[1])])
+	return moved
+
+
+# 隊長が今転職できる兵種ID の一覧（今のレベルと今の兵種の change から求める。兵種の表に無い先は省く）。
+func class_change_options(pid: String) -> Array:
+	if not growth_enabled() or not persons.has(pid):
+		return []
+	var p: Dictionary = persons[pid]
+	var def: Variant = unit_defs.get(String(p.get("leader", "")))
+	if not def is Dictionary:
+		return []
+	return Growth.change_targets(def, int(p.get("level", 1)), unit_defs)
+
+
+# 隊長を転職させる。person.leader を新しい兵種にするだけ（レベル・経験値・battle_bonuses・装備・battle_skill はそのまま）。
+#   能力は毎回「今の兵種＋レベル分＋伸ばした分」で求めるので、伸ばした分はそのまま引き継がれる。
+#   戻り値：誤りの文（転職できたら空）。
+func change_person_class(pid: String, unit: String) -> String:
+	if not class_change_options(pid).has(unit):
+		return "その兵種には転職できません"
+	var p: Dictionary = persons[pid]
+	var old := String(p.leader)
+	p.leader = unit
+	add_log("%s が%sから%sに転職した" % [p["name"], troop_name(old), troop_name(unit)])
+	return ""
 
 
 # 作品が成長の新方式（growth）を使うか。作品（シナリオ）に "growth" の表があるときだけ新方式。
@@ -2448,14 +2563,20 @@ func troop_level_max(p: Dictionary) -> int:
 
 # troop_ranks を兵の人数（troops）と同じ長さにそろえる。足りない分は [1, 0]、余る分は後ろから切る。
 func sync_troop_ranks(p: Dictionary) -> void:
-	p["troop_ranks"] = Growth.normalize_ranks(p.get("troop_ranks"), int(p.get("troops", 0)), troop_level_max(p))
+	p["troop_ranks"] = _normalized_ranks(p, p.get("troop_ranks"))
+
+
+# 人材の troop_ranks をそろえた形（4つ目の兵種は作品の兵種の表で確かめ、無い兵種・人材の troop と同じなら外す）。
+func _normalized_ranks(p: Dictionary, ranks: Variant) -> Array:
+	return Growth.normalize_ranks(ranks, int(p.get("troops", 0)), troop_level_max(p), unit_defs,
+		String(p.get("troop", "")), growth_rules())
 
 
 # 兵の人数を変え、troop_ranks も合わせる。増えた分は後ろに [new_troop_level, 0]、減る分は後ろから消す。
 # new_type が true（兵種が変わった）なら、今までの兵のレベルは捨てて全員を新しく雇った扱いにする。
 func set_troop_count(p: Dictionary, count: int, new_type := false) -> void:
 	var cap := troop_level_max(p)
-	var ranks: Array = [] if new_type else Growth.normalize_ranks(p.get("troop_ranks"), int(p.get("troops", 0)), cap)
+	var ranks: Array = [] if new_type else _normalized_ranks(p, p.get("troop_ranks"))
 	var fill := clampi(int(growth_rules().new_troop_level), 1, cap)
 	p["troops"] = maxi(0, count)
 	p["troop_ranks"] = Growth.resize_ranks(ranks, int(p["troops"]), fill)
