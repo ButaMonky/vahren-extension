@@ -146,7 +146,7 @@ func _run() -> void:
 	player._continue_shot()
 	player._process(10.0)
 	var talk_save := _latest.duplicate(true)
-	_check(player._stop_state.waiting and player._stop_state.next_stop == 1 and talk_save.get("shot_stop_id") == "line:talk/second",
+	_check(player._stop_state.waiting and player._stop_state.next_stop == 1 and talk_save.get("shot_stop_id") == "text:second/0",
 		"台詞の帯：2行目の待ちで保存し、行の名前が残る")
 	player.free()
 	var talk_new := _talk_doc([{"id": "first", "at": 0.0, "text": "地図を見た。"}, {"id": "added", "at": 2.0, "text": "足した行。"},
@@ -157,8 +157,8 @@ func _run() -> void:
 		"台詞の帯：新版でずれた同じ行の待ちで待つ")
 	player.free()
 
-	# 待ちの名前の見分け方：台詞の待ちは帯ID/行ID、同じ時刻にまとめた待ちは両方の名前を持つ。
-	_check(Player.stop_keys({"time": 1.0, "message": "m", "line": "l1", "name": "x"}) == PackedStringArray(["line:m/l1", "stop:x"]),
+	# 待ちの名前の見分け方：台詞の待ちは物ID/何個目の <p>、同じ時刻にまとめた待ちは両方の名前を持つ。
+	_check(Player.stop_keys({"time": 1.0, "text": "m", "index": 0, "name": "x"}) == PackedStringArray(["text:m/0", "stop:x"]),
 		"まとめた待ちは台詞と目印の両方の名前を持つ")
 	var details := [{"time": 1.0, "name": "同名"}, {"time": 5.0, "name": "同名"}, {"time": 9.0, "name": "同名"}]
 	_check(Player.saved_stop_index(details, "stop:同名", 6.0) == 1, "同じ名前が複数なら保存時の時刻に最も近い待ち")
@@ -176,11 +176,16 @@ func _doc(markers: Array) -> Dictionary:
 		{"id": "end", "kind": "end", "text": "終わり"}]}
 
 
-# 台詞の帯（メッセージ窓）だけの演出。各行はクリックで次へ進む。
+# 台詞のテキスト（行ごとの text に <p>）だけの演出。各行はクリックで次へ進む。
 func _talk_doc(lines: Array) -> Dictionary:
+	var tracks: Array = []
+	for index in lines.size():
+		var row: Dictionary = lines[index]
+		var finish: float = float(lines[index + 1].at) if index + 1 < lines.size() else 9.0
+		tracks.append({"id": row.id, "layer": 1, "kind": "text", "start": row.at, "end": finish,
+			"properties": {"text": String(row.text) + "<p>", "align": "left", "reveal_speed": 12.0}})
 	return {"id": "talk_resume", "name": "台詞の試遊", "start": "shot", "nodes": [
-		{"id": "shot", "kind": "shot", "title": "会話の演出", "next": "end", "shot": {"duration": 9.0, "tracks": [
-			{"id": "talk", "kind": "message", "start": 0.0, "end": 9.0, "properties": {"reveal_speed": 12.0}, "lines": lines}]}},
+		{"id": "shot", "kind": "shot", "title": "会話の演出", "next": "end", "shot": {"duration": 9.0, "tracks": tracks}},
 		{"id": "end", "kind": "end", "text": "終わり"}]}
 
 

@@ -56,13 +56,14 @@ func _run() -> void:
 
 # 文字送りを遅くした場合も、時刻固定で進む行は全文を読める。
 func _check_nowait_speed() -> void:
-	var track := {"id": "message", "kind": "message", "start": 0.0, "end": 3.0,
-		"properties": {"reveal_speed": 10.0}, "lines": [
-			{"id": "first", "at": 0.0, "text": "一二三四五六七八九十", "wait": "none"},
-			{"id": "second", "at": 1.2, "text": "次の行", "wait": "none"}]}
-	var shot := {"duration": 3.0, "tracks": [track]}
+	var tracks := [
+		{"id": "first", "layer": 1, "kind": "text", "start": 0.0, "end": 1.2, "speaker": "門番",
+			"properties": {"text": "一二三四五六七八九十", "align": "left", "reveal_speed": 10.0}},
+		{"id": "second", "layer": 1, "kind": "text", "start": 1.2, "end": 3.0, "speaker": "舟番",
+			"properties": {"text": "次の行", "align": "left", "reveal_speed": 10.0}}]
+	var shot := {"duration": 3.0, "tracks": tracks}
 	var sampled := Cuts.sample(shot, 1.18, false, null, {"text_speed": 0.5})
-	_check(sampled.texts[0].line_id == "first" and sampled.texts[0].visible_characters == -1,
+	_check(sampled.texts[0].id == "first" and sampled.texts[0].visible_characters == -1,
 		"文字速度50％でも待たない行を次の行に切り替わる前に全文出す")
 
 
@@ -75,13 +76,13 @@ func _manual_history(scene: Dictionary) -> bool:
 		return false
 	view._process(0.12)
 	var before := _caption(view)
-	_check(String(before.get("line_id", "")) == "first" and not view._stop_state.waiting
+	_check(String(before.get("id", "")) == "first" and not view._stop_state.waiting
 		and int(before.get("visible_characters", -1)) >= 0
 		and int(before.get("visible_characters", -1)) < FIRST.length(), "開始直後は一行目を途中まで表示する")
 	_click_view(view)
 	var shown := _caption(view)
 	if not _check(view._stop_state.waiting and is_equal_approx(view._clock, view._stops[0])
-			and shown.get("line_id") == "first" and (shown.visible_characters < 0 or shown.visible_characters >= FIRST.length()),
+			and shown.get("id") == "first" and (shown.visible_characters < 0 or shown.visible_characters >= FIRST.length()),
 			"表示途中のクリックで一行目を最後まで出し、待ちは解かない"):
 		await _close(view)
 		return false
@@ -98,7 +99,7 @@ func _manual_history(scene: Dictionary) -> bool:
 	settings["text_speed"] = 175
 	view = _open(scene, "read_work", saved)
 	_check(view._stop_state.waiting and is_equal_approx(view._clock, view._stops[0])
-		and _caption(view).get("line_id") == "first", "保存したクリック待ちと表示中の台詞へ戻る")
+		and _caption(view).get("id") == "first", "保存したクリック待ちと表示中の台詞へ戻る")
 	_check(is_equal_approx(view._clock, float(saved.shot_clock.t))
 		and is_equal_approx(float(_state.shot_clock.text_speed), float(saved.shot_clock.text_speed)),
 		"文字送りの設定を変えても保存した速さと停止点から再開する")
@@ -145,7 +146,7 @@ func _skip_resume(scene: Dictionary) -> void:
 	var view := _open(scene, "read_work")
 	_toggle(view, SKIP, true)
 	_drive(view, 9.0)
-	_check(view.flow.current_id == "shot" and view._stop_state.waiting and _caption(view).get("line_id") == "second",
+	_check(view.flow.current_id == "shot" and view._stop_state.waiting and _caption(view).get("id") == "second",
 		"同じ作品の既読だけを飛ばし、未読の二行目で止まる")
 	_accept()
 	_drive(view, 9.0)
@@ -154,7 +155,7 @@ func _skip_resume(scene: Dictionary) -> void:
 	view = _open(scene, "other_work")
 	_toggle(view, SKIP, true)
 	_drive(view, 6.0)
-	_check(view.flow.current_id == "shot" and view._stop_state.waiting and _caption(view).get("line_id") == "first",
+	_check(view.flow.current_id == "shot" and view._stop_state.waiting and _caption(view).get("id") == "first",
 		"同じ台詞IDでも別の作品は未読として止める")
 	await _close(view)
 
@@ -181,7 +182,7 @@ func _auto_message(scene: Dictionary) -> void:
 	var view := _open(scene, "auto_work")
 	_toggle(view, AUTO, true)
 	_drive(view, 2.2)
-	_check(view._stop_state.waiting and view._stop_state.next_stop == 0 and _caption(view).get("line_id") == "first",
+	_check(view._stop_state.waiting and view._stop_state.next_stop == 0 and _caption(view).get("id") == "first",
 		"文字が出終わっても一行目の3秒の声を待つ")
 	_drive(view, 0.7)
 	_check(view._stop_state.waiting and view._stop_state.next_stop == 0, "声が終わる0.1秒前も待ちを保つ")
@@ -189,7 +190,7 @@ func _auto_message(scene: Dictionary) -> void:
 	_check(view._stop_state.next_stop >= 1, "声が終わった直後にオートが最初の待ちを進める")
 	_drive(view, maxf(0.0, 4.25 - float(view._clock)))
 	var partial := _caption(view)
-	_check(partial.get("line_id") == "second" and view._stop_state.next_stop == 1 and not view._stop_state.waiting
+	_check(partial.get("id") == "second" and view._stop_state.next_stop == 1 and not view._stop_state.waiting
 		and int(partial.get("visible_characters", -1)) in range(SECOND.length()), "音声がない行も文字が出る前にオートで飛ばさない")
 	_drive(view, 12.0)
 	_check(view.flow.current_id == "choice" and not view.flow.context.has("choice"), "演出のオートは選択肢で止まる")
@@ -278,9 +279,10 @@ func _toggle(parent: Node, id: String, on: bool) -> void:
 func _message_event() -> Dictionary:
 	return {"id": "message_trial", "start": "shot", "nodes": [
 		{"id": "shot", "kind": "shot", "next": "choice", "shot": {"duration": 7.0, "tracks": [
-			{"id": "conversation", "kind": "message", "start": 0.0, "end": 7.0, "properties": {"reveal_speed": 12.0},
-				"lines": [{"id": "first", "at": 0.0, "speaker": "門番", "text": FIRST, "voice": _voice},
-					{"id": "second", "at": 4.0, "speaker": "舟番", "text": SECOND}]}]}},
+			{"id": "first", "layer": 1, "kind": "text", "start": 0.0, "end": 4.0, "speaker": "門番", "voice": _voice,
+				"properties": {"text": FIRST + "<p>", "align": "left", "reveal_speed": 12.0}},
+			{"id": "second", "layer": 1, "kind": "text", "start": 4.0, "end": 7.0, "speaker": "舟番",
+				"properties": {"text": SECOND + "<p>", "align": "left", "reveal_speed": 12.0}}]}},
 		_choice(), {"id": "end", "kind": "end", "text": "おわり"}]}
 
 
