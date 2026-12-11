@@ -620,7 +620,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mb.pressed:
 				_right_down = true
 				_right_start = mb.position
-				_right_start_world = get_global_mouse_position()
+				_right_start_world = _world_of(mb.position)
 				move_line.start = mb.position
 				move_line.now = mb.position
 			elif _right_down:
@@ -630,7 +630,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if mb.position.distance_to(_right_start) < MoveLine.MIN_DRAG_PX:
 					_command(_right_start_world)
 				else:
-					_command_line(_right_start_world, get_global_mouse_position())
+					_command_line(_right_start_world, _world_of(mb.position))
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if _panning:
@@ -729,6 +729,11 @@ func _select_all() -> void:
 			view.selected[s] = true
 
 
+# 画面の位置（イベントの位置）→ 世界の位置。マウスの現在位置に頼らない。
+func _world_of(screen_pos: Vector2) -> Vector2:
+	return get_viewport().get_canvas_transform().affine_inverse() * screen_pos
+
+
 # 右ボタンの長押しを取り消す（会話の開始・ウィンドウの操作外れで離しが届かないとき）
 func _cancel_move_line() -> void:
 	_right_down = false
@@ -744,7 +749,11 @@ func _notification(what: int) -> void:
 
 # 選択中の自分の部隊のうち、命令できるものの番号（小さい順）。
 func _commandable_selected() -> Array:
-	var ids := _commandable_selected()
+	var ids: Array = []
+	for squad: int in view.selected:
+		if squad >= 0 and squad < sim.squad_n and sim.squad_alive[squad] == 1 \
+				and sim.squad_team[squad] == PLAYER_TEAM and _player_owns_squad(squad) and not sim.player_locked_squads.has(squad):
+			ids.append(squad)
 	ids.sort()
 	return ids
 
