@@ -10,6 +10,7 @@ extends RefCounted
 
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
+const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const EventRunner := preload("res://scripts/event_runner.gd")
@@ -139,6 +140,8 @@ var _automatic_awakening_seen := 0
 var _automatic_awakening_pending: Array[Dictionary] = []
 var _attack_team := 0
 var _scripted_winner := -1
+var objectives: Array = []                # 勝ち条件（battle_objectives.gd）。どれか1つで決着
+var _objective_marks := {}                # 目印の名前 → 戦闘設定の部隊の並び
 var stage_squad_ids := PackedInt32Array()  # 戦闘設定の並び → 実際の部隊番号。配置できなかった部隊は -1
 
 
@@ -664,6 +667,12 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_enable_defeated_skills(programs)
 	stage_squad_ids.resize(stage["squads"].size())
 	stage_squad_ids.fill(-1)
+	objectives = BattleObjectives.clean(stage.get(BattleObjectives.RULE_FIELD))
+	_objective_marks.clear()
+	for mark_i in stage["squads"].size():
+		var mark: Variant = stage["squads"][mark_i].get("mark")
+		if mark is String and not mark.is_empty() and not _objective_marks.has(mark):
+			_objective_marks[mark] = mark_i
 	_battle_person_slots.clear()
 	var owners: Array = stage.get("_owners", [])
 	_reserves.clear()
@@ -921,6 +930,27 @@ func battle_person_in_area(person: String, area: String) -> bool:
 	var unit := _living_person_unit(person)
 	var bounds: Rect2i = map.areas.get(area, Rect2i())
 	return unit >= 0 and bounds.has_point(Vector2i(pos[unit].floor()))
+
+
+# 勝ち条件のどれか1つが成立したら、その側の勝ちで決着する。同じ刻みに複数成立したら、並びの先のもの。
+func _check_objectives() -> void:
+	for entry: Dictionary in objectives:
+		if _objective_met(entry):
+			if native.has_method("resolve_battle"):
+				native.resolve_battle(_attack_team if entry.winner == "attack" else 1 - _attack_team)
+				_pull()
+			return
+
+
+# 倒す相手：人材は出撃した本人、目印は戦闘設定の部隊の元の隊長。出撃していない・撤退しただけなら成立しない。
+func _objective_met(entry: Dictionary) -> bool:
+	if entry.has("person"):
+		return battle_person_state(String(entry.person)) == "defeated"
+	var index: int = _objective_marks.get(String(entry.get("mark", "")), -1)
+	if index < 0 or index >= stage_squad_ids.size() or stage_squad_ids[index] < 0:
+		return false
+	var members: PackedInt32Array = squad_members[stage_squad_ids[index]]
+	return not members.is_empty() and alive[members[0]] == 0
 
 
 # 同じ刻みの勝敗指定は台本順で最初のものを保留する。
@@ -1210,6 +1240,8 @@ func step() -> void:
 		_scripted_winner = -1
 	_pull()
 	if running: siege.step()
+	if running and winner == -1 and not objectives.is_empty():
+		_check_objectives()
 	var broken_cells: Array[Vector2i] = []
 	if running:
 		if _read_area_impacts and not scenery.list.is_empty():
