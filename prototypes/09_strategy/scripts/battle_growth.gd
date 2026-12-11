@@ -112,6 +112,7 @@ func owner_of(unit: int, sources: PackedInt32Array) -> int:
 #   戻り値：レベルが上がったユニット番号の一覧（呼び手が能力の加算を入れ直す）。
 func read_events(ev: PackedFloat32Array, sim) -> Array:
 	level_ups.clear()
+	_fixed_cache = PackedByteArray()
 	var raised: Array = []
 	var last_hit := {}     # 倒れた者 → 同じ刻みで最後に当てた者
 	var count: int = sim.n
@@ -125,7 +126,9 @@ func read_events(ev: PackedFloat32Array, sim) -> Array:
 			var dmg := maxf(0.0, float(ev[k + 4]))
 			last_hit[b] = a
 			var earner := owner_of(a, sim.summon_sources)
-			if earner >= 0 and dmg > 0.0:
+			# 建物・地図の物（経験値を持つ者にも召喚物にも当たらない的）を叩いても命中の経験値は入らない（城攻めで稼ぎすぎない）。
+			var living_target: bool = not _is_fixed(b, sim)
+			if earner >= 0 and dmg > 0.0 and living_target:
 				var ratio := clampf(float(_level_for(b, sim)) / float(level_of(earner)),
 					float(rules.get("exp_level_ratio_min", 0.5)), float(rules.get("exp_level_ratio_max", 2.0)))
 				_gain(earner, dmg * float(rules.get("exp_hit", 1.0)) * ratio, "hit", earner != a, raised)
@@ -141,7 +144,9 @@ func read_events(ev: PackedFloat32Array, sim) -> Array:
 			if not last_hit.has(a):
 				continue
 			var killer := owner_of(int(last_hit[a]), sim.summon_sources)
-			if killer >= 0:
+			# 建物は、兵種（物の定義）に has_exp を書いたときだけ壊した者に入る。
+			var counts_kill: bool = not _is_fixed(a, sim) or sim.types[sim.utype[a]].has("has_exp")
+			if killer >= 0 and counts_kill:
 				_gain(killer, _kill_value(a, sim), "kill", killer != int(last_hit[a]), raised)
 		elif kind == EV_HEAL:
 			if a < 0 or a >= count:
@@ -151,6 +156,14 @@ func read_events(ev: PackedFloat32Array, sim) -> Array:
 			if healer >= 0 and amount > 0.0:
 				_gain(healer, amount * float(rules.get("exp_heal", 1.0)), "heal", healer != a, raised)
 	return raised
+
+
+# 動かない物（城門・家など体力のある建物）か。C++ の fixed を1刻みに1回だけ読む。
+var _fixed_cache := PackedByteArray()
+func _is_fixed(unit: int, sim) -> bool:
+	if _fixed_cache.is_empty() and sim.get("native") != null and sim.native.has_method("get_fixed_units"):
+		_fixed_cache = sim.native.get_fixed_units()
+	return unit < _fixed_cache.size() and _fixed_cache[unit] != 0
 
 
 # 勝った側の生き残り（隊長・兵）に exp_win を入れる。何度呼んでも1回だけ。

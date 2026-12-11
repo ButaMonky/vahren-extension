@@ -26,6 +26,13 @@ class FakeSim:
 	var summon_sources := PackedInt32Array()
 	var utype := PackedInt32Array()
 	var types: Array = []
+	var native: FakeNative = null
+
+
+class FakeNative:
+	var fixed := PackedByteArray()
+	func get_fixed_units() -> PackedByteArray:
+		return fixed
 
 
 func _initialize() -> void:
@@ -155,6 +162,20 @@ func _fake_events() -> void:
 	_check(_near(g.earned(1, "hit"), 15.0), "教育補正：兵の取得量に exp_teach をかける（10×1.5）")
 	_check(_near(g.earned(0, "summon"), 8.0) and not g.has(3) and not g.has(4), "召喚の召喚の稼ぎも一番上の本人へ（召喚物は持たない）")
 	_check(_near(g.earned(2, "taken"), 9.0), "被弾は赤の隊長に（10＋8）×0.5")
+	# 建物（C++ の fixed）を叩いても命中の経験値は入らず、壊しても has_exp を書いた物だけ撃破の経験値が入る。
+	fake.n = 7
+	fake.team = PackedInt32Array([0, 0, 1, 0, 0, 1, 1])
+	fake.alive = PackedByteArray([1, 1, 1, 1, 1, 1, 1])
+	fake.summon_sources = PackedInt32Array([-1, -1, -1, 0, 3, -1, -1])
+	fake.utype = PackedInt32Array([0, 0, 0, 0, 0, 1, 2])
+	fake.types = [def, {"hp": 300}, {"hp": 300, "has_exp": 40}]
+	fake.native = FakeNative.new()
+	fake.native.fixed = PackedByteArray([0, 0, 0, 0, 0, 1, 1])
+	var before := g.earned(0)
+	g.read_events(PackedFloat32Array([0, 0, 5, 0, 30, 1, 5, 0, 0, 0]), fake)
+	_check(_near(g.earned(0), before), "建物を叩いて壊しても経験値は入らない（has_exp の無い物）")
+	g.read_events(PackedFloat32Array([0, 0, 6, 0, 30, 1, 6, 0, 0, 0]), fake)
+	_check(_near(g.earned(0) - before, 40.0), "has_exp を書いた物は壊した者に has_exp×1 だけ入る")
 
 
 # 届いた瞬間に Lv+1、能力の加算が入り直して与えるダメージが増える。通知も出る。
