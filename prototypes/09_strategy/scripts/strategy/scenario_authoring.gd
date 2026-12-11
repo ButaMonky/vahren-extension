@@ -170,7 +170,15 @@ func repair_asset(issue: Dictionary, replacement_path: String, replace_all := fa
 	return repaired
 
 
-# 修復を取り消した文書のためだけに作った動きの複製を取り除く。
+# 戦場内部の素材は元の地図を残し、修復版を作品から参照する。
+func repair_embedded_map_asset(issue: Dictionary, replacement_path: String, replace_all := false) -> bool:
+	var assets := Assets.new()
+	var repaired := assets.replace_embedded_source(data, issue, replacement_path, replace_all, _staged_rigs)
+	problem = assets.problem
+	return repaired
+
+
+# 修復を取り消した文書のためだけに作った素材と地図の複製を取り除く。
 func discard_asset_repair() -> void:
 	for path: String in _staged_rigs:
 		DirAccess.remove_absolute(path)

@@ -35,15 +35,18 @@ func _ready() -> void:
 		var map_path := String(issue.get("map_path", ""))
 		if not map_path.is_empty():
 			_add_text(layout, "戦場ファイル　" + map_path)
-		_add_text(layout, "この演出は戦場に埋め込まれています。マップエディターで該当の戦場を開き、上記のギミックと帯を確認してください。")
-		return
+		if not issue.has("map_revision"):
+			_add_text(layout, "この演出は戦場に埋め込まれています。マップエディターで該当の戦場を開き、上記のギミックと帯を確認してください。")
+			return
+		_add_text(layout, "修復した戦場を別に作り、選んだ拠点で使います。")
 	var kind := String(issue.get("kind", ""))
 	if not FILTERS.has(kind) or not apply_replacement.is_valid():
 		_add_text(layout, "元の設定画面で使用箇所を確認してください。")
 		return
 	_replace_all = CheckButton.new()
 	_replace_all.name = "RepairAssetAll"
-	_replace_all.text = "同じ参照をまとめて置き換える"
+	_replace_all.text = "同じ戦場への指定をまとめて修復版へ切り替える" if issue.has("map_revision") \
+		else "同じ参照をまとめて置き換える"
 	layout.add_child(_replace_all)
 	var replace := Button.new()
 	replace.name = "RepairAssetReplace"

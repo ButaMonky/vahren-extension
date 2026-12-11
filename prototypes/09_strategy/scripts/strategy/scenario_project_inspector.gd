@@ -246,6 +246,7 @@ static func inspect(data: Dictionary, asset_root := "") -> Array[Dictionary]:
 	var factions := _by_id(_records(data.get("factions")))
 	var events := _by_id(_records(data.get("events")))
 	_inspect_bases(result, bases, factions)
+	result.append_array(Author.Assets.embedded_issues(data, asset_root))
 	_inspect_factions(result, factions, bases)
 	_inspect_people(result, _records(data.get("persons")), factions, bases, data)
 	_inspect_skill_effects(result, data)
