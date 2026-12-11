@@ -2331,11 +2331,16 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 	var surv: Dictionary = res.get("survivors", {})
 	var waiting: Array = res.get("undeployed_reserves", [])
 	var reinforcements: Dictionary = a.get("reinforcements", {})
+	# 実戦の成長の戦果（成長が有効な作品で戦闘を回したときだけある）。あれば勝利分も戦闘側で入っている。
+	var grown: Variant = res.get("growth") if growth_enabled() else null
+	var battle_growth: Dictionary = grown if grown is Dictionary else {}
 	for id in a["attackers"] + a["defenders"]:
 		var p: Dictionary = persons[id]
 		if surv.has(id):
 			# 簡易戦闘・実戦とも、減った兵は後ろ（新しい兵）から消す。
 			set_troop_count(p, int(surv[id]["troops"]))
+			if battle_growth.has(id):
+				_apply_battle_growth(p, battle_growth[id])
 			# 実戦で戻った兵数は、本人の生存や占領・経験値の扱いと別に残す。
 			if surv[id].get("withdrawn", false) or not bool(surv[id]["leader"]):
 				p["fled"] = true
@@ -2352,7 +2357,8 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 			if id not in waiting and not p.get("fled", false):
 				if not reinforcements.has(id):
 					p["base"] = to
-				_gain_exp(p)
+				if not grown is Dictionary:
+					_gain_exp(p)
 		for id in a["defenders"]:
 			if not reinforcements.has(id):
 				_retreat(persons[id], to)
@@ -2365,7 +2371,7 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 		_check_fall(old)
 	else:
 		for id in a["defenders"]:
-			if id not in waiting and not persons[id].get("fled", false):
+			if id not in waiting and not persons[id].get("fled", false) and not grown is Dictionary:
 				_gain_exp(persons[id])
 		if timed_out:
 			add_log("%s は時間切れで %s から引き上げた" % [faction_name(a["attacker"]), tname])
@@ -2423,6 +2429,23 @@ func _gain_growth_exp(p: Dictionary) -> void:
 		var next := Growth.add_exp(int(row[0]), float(row[1]), amount, troop_def, g)
 		row[0] = int(next.level)
 		row[1] = next.exp
+
+
+# 実戦の成長の戦果で人材を書き換える：隊長のレベル・経験値と、生き残った兵の troop_ranks（倒れた兵は抜けている）。
+#   兵の並びの長さは戦果の兵数（set_troop_count 済みの troops）と同じはず。違えば troops に合わせてそろえる。
+func _apply_battle_growth(p: Dictionary, row: Variant) -> void:
+	if not row is Dictionary:
+		return
+	var leader_def: Dictionary = unit_defs.get(String(p.get("leader", "")), {})
+	var level := clampi(int(row.get("level", p.get("level", 1))), 1, Growth.level_cap(leader_def, growth_rules()))
+	if level > int(p["level"]):
+		add_log("%s のレベルが %d になった" % [p["name"], level])
+	p["level"] = level
+	p["exp"] = Growth.clean_exp(row.get("exp", 0))
+	var ranks: Variant = row.get("troop_ranks")
+	if ranks is Array:
+		p["troop_ranks"] = Growth.normalize_ranks(ranks, int(p.get("troops", 0)), troop_level_max(p))
+	# can_change（転職できる兵種）は戦闘の結果に残すだけで、人材には保存しない（選ぶのは段階3 #1361）。
 
 
 # 作品が成長の新方式（growth）を使うか。作品（シナリオ）に "growth" の表があるときだけ新方式。

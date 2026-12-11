@@ -24,6 +24,7 @@ const SkillHitLua := preload("res://scripts/skill_hit_lua.gd")
 const EffectPeriodLua := preload("res://scripts/effect_period_lua.gd")
 const SkillCastLua := preload("res://scripts/skill_cast_lua.gd")
 const Growth := preload("res://scripts/growth.gd")
+const BattleGrowth := preload("res://scripts/battle_growth.gd")
 const HIT_IMPACT_ONLY := 4
 const HIT_SECONDARY := 8
 const HIT_IMPACT_FIELD := 16
@@ -127,6 +128,7 @@ var _battle_chapter_values := {} # 出撃を決めた時点の章の記録
 var _reserves := {}
 var _arrived_reserves := {}
 var _reserve_growth := {}      # 遅れて出る部隊 → 出撃時に渡すレベルの能力の材料（途中保存の照合には入れない）
+var growth: BattleGrowth = null  # 戦闘中の経験値（作品に growth があるときだけ。stage の _growth_on）
 var scripted_squad_holds := {}  # 攻城AIにも適用する台本の待機。
 var player_locked_squads := {}
 var _initial_squad_count := 0
@@ -686,6 +688,10 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	# 成長の決まり（戦略から来たときは作品の決まり、それ以外は rules.json の既定）。
 	var saved_growth: Variant = stage.get("_growth_rules")
 	var growth_rules: Dictionary = Growth.rules_with(saved_growth) if saved_growth is Dictionary else Growth.default_rules()
+	growth = null
+	if stage.get("_growth_on", false) == true:
+		growth = BattleGrowth.new()
+		growth.setup(growth_rules)
 	var counts := {}
 	if not requested.is_empty():
 		for i in stage.squads.size():
@@ -704,11 +710,11 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 			var ranks := Growth.normalize_ranks(tr.get("ranks"), int(tr["count"]), Growth.level_cap(tr_def, growth_rules))
 			for i in int(tr["count"]):
 				troops.append(tr_type)
-				troop_growth.append([tr_def, int(ranks[i][0]), Growth.rank_bonus(ranks[i])])
+				troop_growth.append([tr_def, int(ranks[i][0]), Growth.rank_bonus(ranks[i]), ranks[i][1]])
 		var facing_vector := Vector2(float(s.facing[0]), float(s.facing[1]))
 		# 隊長のレベル分は装備・本人の補正を入れる前の兵種で求める（補正は Equipment.apply で兵種へ入るので二重に足さない）。
 		var leader_def: Dictionary = unit_defs.get(String(s.get("leader", "")), types[leader_types[squad_i]])
-		var growth_row := {"squad": s, "leader_def": leader_def, "troops": troop_growth, "rules": growth_rules}
+		var growth_row := {"squad": s, "leader_def": leader_def, "troops": troop_growth, "rules": growth_rules, "person": person}
 		if requested.has(person) and counts[person] == 1:
 			_reserves[person] = {"slot": squad_i, "team": int(s.team), "leader": leader_types[squad_i],
 				"troops": troops, "facing": facing_vector, "form": int(s.get("formation", "") == "line"),
@@ -724,6 +730,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 			native.set_squad_hold(sid, true)
 		native.add_troops(sid, troops)
 		_apply_squad_growth(sid, growth_row)
+		_register_growth(sid, growth_row)
 	structures.add_units(map)
 	native.finish_setup()
 	_initial_squad_count = native.squad_count()
@@ -771,6 +778,43 @@ func _set_unit_growth(unit: int, def: Dictionary, level: int, personal: Dictiona
 		native.set_unit_growth(unit, bonus.hp, bonus.atk, bonus.def, bonus.speed)
 
 
+# 戦闘中の経験値を数える部隊として登録する（成長が無効な戦闘では何もしない）。
+func _register_growth(sid: int, row: Dictionary) -> void:
+	if growth != null and not row.is_empty():
+		growth.add_squad(sid, native.get_squad_members(sid), row, String(row.get("person", "")))
+
+
+# レベルが上がったユニットへ、新しいレベルの能力の加算を入れ直す（倒れた者には入れない）。
+#   C++ の set_unit_growth は置き換えで、最大体力が増えた分だけ体力も増える。
+func _apply_level_ups(raised: Array) -> void:
+	if raised.is_empty():
+		return
+	for unit: int in raised:
+		var info: Dictionary = growth.units[unit]
+		if unit < alive.size() and alive[unit] == 1 and native.has_method("set_unit_growth"):
+			_set_unit_growth(unit, info.def, int(info.level), info.personal, growth.rules, info.extra)
+	for row: Array in growth.level_ups:
+		events.append({"type": "level_up", "id": int(row[0]), "level": int(row[1])})
+	max_hp = native.get_max_hp()
+	hp = native.get_hp()
+
+
+# 決着した側（時間切れは守り側の勝ち）。決着していなければ -1。
+func growth_win_team() -> int:
+	if winner == 0 or winner == 1:
+		return winner
+	if winner == BattleTime.TIMEOUT_WINNER:
+		return 1 - _attack_team
+	return -1
+
+
+# 決着時の勝利分を入れる（何度呼んでも1回だけ）。
+func finish_growth() -> void:
+	if growth == null or winner == -1 or growth.finished:
+		return
+	_apply_level_ups(growth.finish(growth_win_team(), self))
+
+
 func _stage_person(owners: Array, squad: Dictionary, slot: int) -> String:
 	var person := String(owners[slot]) if slot < owners.size() else ""
 	return person if not person.is_empty() else String(squad.get("leader_person", ""))
@@ -789,6 +833,7 @@ func deploy_reserve(person: String, destination: Vector2) -> void:
 	var squad: int = native.deploy_reserve(row.team, row.leader, destination, row.facing, row.troops, row.form, row.hold)
 	if squad >= 0:
 		_apply_squad_growth(squad, _reserve_growth.get(person, {}))
+		_register_growth(squad, _reserve_growth.get(person, {}))
 		_arrived_reserves[person] = squad
 		stage_squad_ids[row.slot] = squad
 		_record_person(person, squad)
@@ -1297,11 +1342,17 @@ func step() -> void:
 	structures.step(broken_cells)
 	events.clear()
 	var has_hit_lua := running and not _skill_hit_programs.is_empty()
-	if not want_events and not has_hit_lua:
+	var counts_growth := running and growth != null
+	if not want_events and not has_hit_lua and not counts_growth:
 		return
+	# get_events は読んでも消えない（次の刻みの始めに C++ が空にする）ので、表示側も同じ刻みに読める。
 	var ev: PackedFloat32Array = native.get_events()
 	if has_hit_lua:
 		_apply_skill_hit_lua(ev)
+	if counts_growth:
+		_apply_level_ups(growth.read_events(ev, self))
+		if winner != -1:
+			finish_growth()
 	if not want_events:
 		return
 	for k in range(0, ev.size(), 5):
@@ -2028,6 +2079,8 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.awakenings = _lasting_awakenings
 	if not _battle_signals.is_empty():
 		payload.battle_signals = battle_signals()
+	if growth != null:
+		payload.growth = growth.checkpoint_state()
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -2059,6 +2112,8 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		return _checkpoint_error("保存された地図切替または効果の記録を読めません。")
 	if not native.has_method("get_fixed_units") and route.any(func(row: Array) -> bool: return row.size() == 4):
 		return _checkpoint_error("この環境は新しい耐久建物の地図切替の読み込みに対応していません。")
+	if growth != null and state.has("growth") and not BattleGrowth.checkpoint_valid(state.growth):
+		return _checkpoint_error("保存された経験値の記録を読めません。")
 	if route != _checkpoint_route:
 		var candidate = _checkpoint_candidate(route)
 		if candidate == null:
@@ -2068,8 +2123,28 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		if not route.is_empty() and route[-1][1] >= candidate.tick:
 			return _checkpoint_error("保存された地図切替の時刻を読めません。")
 		_install_checkpoint_candidate(candidate)
+		_restore_growth(state)
 		return true
-	return _restore_checkpoint_state(state)
+	if not _restore_checkpoint_state(state):
+		return false
+	_restore_growth(state)
+	return true
+
+
+# 経験値の記録を保存の値へ戻す。欄の無い古い途中保存は出撃時の値から始める。
+#   遅れて出た部隊は、保存時に着いていた分だけ登録し直してから値を入れる。
+func _restore_growth(state: Dictionary) -> void:
+	if growth == null:
+		return
+	for person: String in _reserves:
+		growth.forget_person(person)
+	for person: String in _arrived_reserves:
+		var squad: int = _arrived_reserves[person]
+		if squad >= 0:
+			_register_growth(squad, _reserve_growth.get(person, {}))
+	if not growth.restore_checkpoint(state.get("growth", {})):
+		push_warning("保存された経験値の記録が部隊と合わないため、出撃時の値から始めます。")
+		growth.restore_checkpoint({})
 
 
 func _restore_checkpoint_state(state: Dictionary) -> bool:
