@@ -238,7 +238,8 @@ static func add_to(grid: GridContainer, skill: Dictionary, persons: Array, effec
 		var now := classify(skill.get("target"))
 		if now == DETAIL:
 			return
-		var made: Dictionary = skill.get("target", {"shape": "circle"}).duplicate(true)
+		var old_target: Variant = skill.get("target")
+		var made: Dictionary = (old_target as Dictionary).duplicate(true) if old_target is Dictionary else {"shape": "circle"}
 		if pressed:
 			made.erase("include_self")
 		else:
