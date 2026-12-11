@@ -218,6 +218,24 @@ static func moved_stop_state(saved: Clock.State, stops: PackedFloat64Array, inde
 	return moved
 
 
+# #1316：目印の名前を持たない古いセーブの待ちが、今の版の待ち（stops）と合うかを調べる。
+# 待っている途中なら、保存時の時刻 t と同じ時刻（差が Clock.SAME_STOP 未満）の待ちの番号を返す。
+# クリック済みなら越えた待ちの時刻は残っていないので、今の版で t までにある待ちの数が
+# 保存時に越えた数（next_stop）と同じなら、最後に越えた待ちの番号を返す。合わなければ -1。
+# まだどの待ちにも着いていないセーブ（未クリックかつ next_stop が0）は調べる対象にしない（呼ぶ側で除く）。
+static func legacy_stop_index(saved: Clock.State, stops: PackedFloat64Array) -> int:
+	if saved.waiting:
+		for i in stops.size():
+			if absf(stops[i] - saved.t) < Clock.SAME_STOP:
+				return i
+		return -1
+	var passed := 0
+	for stop in stops:
+		if stop - saved.t < Clock.SAME_STOP:
+			passed += 1
+	return saved.next_stop - 1 if passed == saved.next_stop else -1
+
+
 func _process(delta: float) -> void:
 	if is_instance_valid(_history) or _curtain:
 		return
@@ -248,6 +266,21 @@ func _resume_moved_stop(resume_stop: Dictionary, duration: float) -> void:
 		_show_shot_notice(TEXT_SHOT_RESUME_FROM_TOP)
 	elif found != anchor or float(_stop_details[found].time) != saved_time:
 		_stop_state = moved_stop_state(_stop_state, _stops, found, saved_time, duration)
+
+
+# #1316：目印の名前がない古いセーブは、保存時の待ちが今の版の待ちと合うときだけ従来どおり戻す。
+# 合わなければ（台本の待ちが動いた・消えた）、旧い位置で黙って続けず、演出の最初から再開して知らせる。
+# 同じ時刻の待ちが前にずれた番号にあるときは、その番号の待ちで待たせる。読み込んだ状態や台本は変えない。
+func _resume_legacy_stop(resume_clock: Dictionary, duration: float) -> void:
+	var saved := Clock.State.from_dict(resume_clock, duration)
+	if not saved.waiting and saved.next_stop <= 0:
+		return
+	var found := legacy_stop_index(saved, _stops)
+	if found < 0:
+		_stop_state = Clock.State.new()
+		_show_shot_notice(TEXT_SHOT_RESUME_FROM_TOP)
+	elif saved.waiting and found != saved.next_stop:
+		_stop_state = moved_stop_state(saved, _stops, found, saved.t, duration)
 
 
 # #1281：演出の上の端に、再開のしかたの知らせを出す（次の場面へ移るまで）。
@@ -452,6 +485,8 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 			_stop_state = Clock.State.new() if _stops.is_empty() and not _has_messages else Clock.State.from_dict(resume_clock, float(resolved.shot.duration))
 			if not resume_stop.is_empty() and not resume_clock.is_empty():
 				_resume_moved_stop(resume_stop, float(resolved.shot.duration))
+			elif not resume_clock.is_empty():
+				_resume_legacy_stop(resume_clock, float(resolved.shot.duration))
 			if _stop_state.next_stop < 0 or _stop_state.next_stop > _stops.size() \
 					or (_stop_state.waiting and _stop_state.next_stop == _stops.size()):
 				_stop_state = Clock.State.new()
