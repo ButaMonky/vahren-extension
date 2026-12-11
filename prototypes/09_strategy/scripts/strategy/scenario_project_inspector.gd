@@ -256,8 +256,9 @@ static func inspect(data: Dictionary, asset_root := "") -> Array[Dictionary]:
 	_inspect_equipment(result, data)
 	var intro: Variant = data.get("intro_events", {})
 	var timing_warnings: Array[Dictionary] = []
-	var missing_audio := _inspect_event_assets(result, data, asset_root)
-	var valid_events := _inspect_events(result, events, bases, intro, timing_warnings, missing_audio)
+	var audio_checks := {}
+	var audio_repairs := _inspect_event_assets(result, data, asset_root, audio_checks)
+	var valid_events := _inspect_events(result, events, bases, intro, timing_warnings, audio_repairs, audio_checks)
 	for issue: Dictionary in Composition.issues(data):
 		_add(result, "event", issue.event, "%s　%s" % [issue.label, issue.problem], issue.node)
 		if issue.has("track_path"):
@@ -395,20 +396,16 @@ static func _inspect_people(out: Array[Dictionary], people: Array[Dictionary], f
 			_add(out, "skill", id, label + "に割り当てた技が見つかりません。")
 
 
-# 素材の使用箇所を一覧へ入れ、従来の音源検査で同じ欠落を繰り返さない。
-static func _inspect_event_assets(out: Array[Dictionary], data: Dictionary, asset_root: String) -> Dictionary:
-	var missing_audio := {}
-	for issue: Dictionary in Author.Assets.event_issues(data, asset_root):
+# 素材の使用箇所を一覧へ入れ、音源の時刻診断を同じ帯の行へ結び付ける。
+static func _inspect_event_assets(out: Array[Dictionary], data: Dictionary, asset_root: String,
+		audio_checks: Dictionary) -> Dictionary:
+	var audio_repairs := {}
+	for issue: Dictionary in Author.Assets.event_issues(data, asset_root, audio_checks):
 		issue.severity = "error"
 		# 通常の編集からの差し替えは、帯の鍵に従う。
 		issue.respect_track_lock = true
-		if issue.get("track_kind") == "audio" and Timing.checkable_audio_source(issue.path):
-			var description := Timing.audio_problem_text(issue.path, Timing.AUDIO_MISSING)
-			var scene := [issue.id, issue.node]
-			if not missing_audio.has(scene):
-				missing_audio[scene] = []
-			missing_audio[scene].append(description)
-			issue.message = "%s　%s" % [issue.label, description]
+		if issue.has("audio_state"):
+			audio_repairs[[issue.id, issue.node, issue.track_path]] = issue
 		elif not issue.get("image_unreadable", false):
 			issue.message = "%sが見つかりません。　%s" % [issue.label, issue.original_path]
 		if issue.field == "mask":
@@ -416,13 +413,12 @@ static func _inspect_event_assets(out: Array[Dictionary], data: Dictionary, asse
 			issue.asset_route = issue.route
 			issue.route = "event"
 		out.append(issue)
-	return missing_audio
+	return audio_repairs
 
 
 static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: Dictionary, intro: Variant,
-		timing_warnings: Array[Dictionary], missing_audio: Dictionary) -> Dictionary:
+		timing_warnings: Array[Dictionary], audio_repairs: Dictionary, audio_checks: Dictionary) -> Dictionary:
 	var valid := {}
-	var audio_lengths := {}
 	for id: String in events:
 		var event: Dictionary = events[id]
 		var label := "イベント「%s」" % event.get("name", id)
@@ -433,16 +429,20 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			var scene := label + "の「%s」" % node.get("title", node_id)
 			if node.get("kind") == "shot" and node.get("shot") is Dictionary:
 				var ordered := Cuts.upgrade_layer_order(node.shot)
-				var missing: Array = missing_audio.get([id, node_id], [])
-				for warning in Timing.inspect(ordered, audio_lengths):
-					if missing.any(func(description: String) -> bool: return String(warning.message).ends_with(description)):
+				for warning in Timing.inspect(ordered, audio_checks):
+					var message := "%s　%.2f秒　%s" % [scene, warning.time, warning.message]
+					var repair: Dictionary = audio_repairs.get([id, node_id, warning.get("audio_track_path")], {})
+					if not repair.is_empty():
+						repair.track = warning.track
+						repair.time = warning.time
+						repair.message = message
 						continue
 					var tracks: Array = ordered.get("tracks", [])
 					var index: int = warning.track
 					var track_id := String(tracks[index].get("id", "")) if index >= 0 and index < tracks.size() else ""
 					# 見つからない・読めない音源（#1227）だけは配布でも止まるので「誤り」になる。
 					timing_warnings.append({"route": "event", "severity": warning.get("severity", "warning"), "id": id, "node": node_id, "track": index,
-						"track_id": track_id, "time": warning.time, "message": "%s　%.2f秒　%s" % [scene, warning.time, warning.message]})
+						"track_id": track_id, "time": warning.time, "message": message})
 			if node.get("kind") == "battle":
 				_inspect_battle_links(out, id, scene, node, bases, nodes)
 				continue

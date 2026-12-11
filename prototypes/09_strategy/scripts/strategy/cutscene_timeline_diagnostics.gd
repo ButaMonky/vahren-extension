@@ -37,7 +37,8 @@ static func _inspect_range(shot: Dictionary, from: float, until: float, lengths:
 				# 見つからない・読めない音源は配布でも止めるので「誤り」にする（#1227）。
 				var unusable := audio_source_message(track, lengths)
 				if not unusable.is_empty():
-					warnings.append({"track": i, "time": start, "message": unusable, "severity": "error"})
+					warnings.append({"track": i, "time": start, "message": unusable,
+						"severity": "error", "audio_track_path": [track.id]})
 					continue
 				var at := _missing_audio_time(track, start, end, lengths)
 				if at >= 0.0:
@@ -59,6 +60,8 @@ static func _inspect_range(shot: Dictionary, from: float, until: float, lengths:
 						# 埋め込んだ場面の中の「誤り」は、親の一覧でも「誤り」のまま見せる。
 						if warning.has("severity"):
 							nested.severity = warning.severity
+						if warning.has("audio_track_path"):
+							nested.audio_track_path = [track.id] + warning.audio_track_path
 						warnings.append(nested)
 	for i in cameras.size():
 		var index := cameras[i]
