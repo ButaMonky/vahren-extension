@@ -1570,7 +1570,7 @@ func _load(path: String) -> void:
 		return
 	var candidate := Document.new()
 	# 読み込みは別の文書で試し、失敗時には編集中の作品を保つ。
-	if candidate.open(path, true, true, true) != OK:
+	if candidate.open_for_editing(path) != OK:
 		_status.text = candidate.problem if not candidate.problem.is_empty() else "シナリオを開けませんでした。"
 		return
 	if candidate.repairing_assets:
@@ -1588,6 +1588,10 @@ func _load(path: String) -> void:
 		_status.text = _draft_opened_message(path)
 		if not _normal_save_problem().is_empty():
 			_inspect_project.call_deferred()
+	elif not Document.validate(candidate.data, true).is_empty():
+		# 制作用の読込では受け付けた選択肢を、既存の検査で案内する。
+		_status.text = "行き先が見つからない選択肢を、作品の検査から直してください。"
+		_inspect_project.call_deferred()
 
 
 # 修復開始前の文書と選択を戻し、作業中の変更は保存しない。
