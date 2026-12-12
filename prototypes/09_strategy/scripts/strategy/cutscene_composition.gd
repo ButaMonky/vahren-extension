@@ -94,7 +94,7 @@ static func _replacement_problem(shot: Dictionary, indexed: Dictionary, key: Arr
 				broken.append("「%s」：%s" % [_scene_name(indexed, ref_key), changed.problem])
 	if broken.is_empty():
 		return ""
-	return "%sで次の場面を再生できなくなります。%s" % ["この差し替え" if repairing else "この分割", "　".join(broken)]
+	return "%sで次の場面を再生できなくなります。\n%s" % ["この参照" if repairing else "この分割", "\n".join(broken)]
 
 
 # 上限を超えた草稿は少しずつ直せる。実測値入りの文面の違いだけで拒否しない。
