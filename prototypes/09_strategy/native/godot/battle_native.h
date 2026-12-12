@@ -95,6 +95,8 @@ public:
 	void apply_effect(int unit, int def, int stacks, bool permanent = false);
 	// この型で技を始めたら出来事 7（技を使った）を出す（合図 HA）
 	bool set_unit_type_notify_cast(int type, bool on);
+	// 状態を「踏みとどまる」にする（合図 HA。空の戦闘に途中保存を読み込んだ後の登録し直し用）
+	bool set_effect_def_endure(int def, bool on);
 	bool remove_effect(int unit, int def);
 	// 技の封印の印（途中保存には入らない。復元のたびに GDScript が入れ直す）。範囲外は false
 	bool set_unit_skill_sealed(int unit, bool sealed);

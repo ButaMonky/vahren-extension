@@ -3251,6 +3251,12 @@ bool Battle::set_unit_type_notify_cast(int type, bool on) {
 	return true;
 }
 
+bool Battle::set_effect_def_endure(int def, bool on) {
+	if (def < 0 || def >= (int)effect_defs.size()) return false;
+	effect_defs[def].endure = on;
+	return true;
+}
+
 void Battle::note_cast(const Unit &u, int target, int cast_type) {
 	if (cast_type < 0 || cast_type >= (int)types.size() || !types[cast_type].notify_cast) return;
 	events.push_back({EV_CAST, u.id, target, 0, 0.0f, cast_type});

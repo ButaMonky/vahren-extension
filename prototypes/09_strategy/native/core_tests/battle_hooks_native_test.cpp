@@ -304,6 +304,30 @@ int main() {
 		CHECK(stacks_of(r.units[o], eh) == 3, "途中保存：読み込んだ後も切れない");
 		CHECK(b.remove_effect(o, eh) && stacks_of(b.units[o], eh) == 0, "常に：remove_effect で外れる");
 	}
+	// ---- 4. 型の notify_cast と状態の endure は途中保存に入らない：同じ戦闘への読み込みでは残り、空の戦闘では登録し直す ----
+	{
+		Battle b; map(b);
+		EffectDef guard; guard.stack = 0; guard.max_stacks = 2; guard.duration_ticks = 30;
+		const int plain_def = b.add_effect_def(EffectDef());
+		const int eg = b.add_effect_def(guard);
+		const int ti = b.add_unit_type(idle_type(100));
+		b.begin(5);
+		leader(b, 0, ti, Vec2(10, 10));
+		leader(b, 1, ti, Vec2(28, 28));
+		b.finish_setup();
+		CHECK(b.set_unit_type_notify_cast(ti, true) && b.set_effect_def_endure(eg, true) && !b.set_effect_def_endure(99, true),
+				"登録：notify_cast と endure を付けられる（範囲外は false）");
+		b.step();
+		const std::vector<uint8_t> saved = b.capture_checkpoint();
+		b.step();
+		CHECK(b.restore_checkpoint(saved.data(), saved.size()) && b.types[ti].notify_cast && b.effect_defs[eg].endure
+				&& !b.effect_defs[plain_def].endure, "同じ戦闘へ読み込み：notify_cast と endure は残る");
+		Battle e;
+		CHECK(e.restore_checkpoint(saved.data(), saved.size()) && !e.types[ti].notify_cast && !e.effect_defs[eg].endure,
+				"空の戦闘へ読み込み：notify_cast と endure は保存に入らない");
+		CHECK(e.set_unit_type_notify_cast(ti, true) && e.set_effect_def_endure(eg, true) && e.effect_defs[eg].endure,
+				"空の戦闘へ読み込み：後から登録し直せる");
+	}
 	std::printf("%s 失敗 %d\n", fails ? "NG" : "OK", fails);
 	return fails ? 1 : 0;
 }

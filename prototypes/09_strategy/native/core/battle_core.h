@@ -733,6 +733,8 @@ public:
 	void apply_effect(int unit, int def, int stacks, bool permanent = false);
 	// この型で技を始めたら EV_CAST を出す（合図 HA）。範囲外は false
 	bool set_unit_type_notify_cast(int type, bool on);
+	// 状態 def を「踏みとどまる」にする（合図 HA）。途中保存に入らないので、空の戦闘に読み込んだ後は登録し直す。範囲外は false
+	bool set_effect_def_endure(int def, bool on);
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
 	void set_traversal(const std::vector<uint8_t> &borders, const std::vector<int> &up, const std::vector<int> &down);
 	void set_move_layer(int mt, int max_step, const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);

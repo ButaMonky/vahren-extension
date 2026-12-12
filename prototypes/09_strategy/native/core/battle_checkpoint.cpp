@@ -811,7 +811,11 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].classic_skill = types[i].classic_skill;
 			candidate.types[i].classic_range_min = types[i].classic_range_min;
 			candidate.types[i].classic_check = types[i].classic_check;
+			// 技を使った（合図 HA）も型の記録に入らないので、登録した今の値を残す。
+			candidate.types[i].notify_cast = types[i].notify_cast;
 		}
+		// 踏みとどまる（合図 HA）は状態の記録に入らないので、登録した今の値を残す（状態の並びは上で一致を確かめた）。
+		for (size_t i = 0; i < effect_defs.size(); i++) candidate.effect_defs[i].endure = effect_defs[i].endure;
 		// 登録した部品は今の表を使い、その後ろに保存した Lua の部品を並べ直す（#1496）。
 		candidate.classic_book = classic_book;
 		candidate.classic_book.parts.resize(classic_fixed_parts());

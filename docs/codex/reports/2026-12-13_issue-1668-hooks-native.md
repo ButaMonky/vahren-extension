@@ -8,9 +8,9 @@
   - 型の印 `UnitType::notify_cast` と `set_unit_type_notify_cast(type, on)`。`EV_CAST` は `start_attack`（原作式の技は撃てたときだけ、連射は始めの1回、召喚は数の上限で止まるときは出さない）・`resolve_ally_heals`・`resolve_ally_buffs` で、型に印があるときだけ出す。
   - 状態の欄 `EffectDef::endure`。`kill` の先頭で、建物でなく生きている人に `endure` の状態があれば（状態の番号の小さい順の最初の1つ）1重減らし（0 なら補正ごと外す）、体力1で残して `EV_ENDURE` を出し、倒さずに戻る。倒れた地点も立てない。`adjust_hp` は実際に変わった量を返す。
   - `EXPIRE_NEVER` と `apply_effect(unit, def, stacks, permanent = false)`。permanent なら時間で切れない。`remove_effect` では外れる。
-- `native/godot/battle_native.*`：`set_unit_type_notify_cast`、`apply_effect` の4つ目の引数（既定 false）、`add_effect_def` の辞書の `"endure"`。
+- `native/godot/battle_native.*`：`set_unit_type_notify_cast`・`set_effect_def_endure`、`apply_effect` の4つ目の引数（既定 false）、`add_effect_def` の辞書の `"endure"`。
 - `bin/libbattle.linux.x86_64.so`・`bin/libbattle.windows.x86_64.dll` を作り直した（`tools/build_native.sh`、godot-cpp 4.5、mingw-w64）。SConstruct は変えていない。
-- 途中保存（`battle_checkpoint.cpp`）は変えていない（`expire_tick` は今も保存している。`notify_cast`・`endure` は定義なので保存しない）。
+- 途中保存の形と版は変えていない（`expire_tick` は今も保存している。`notify_cast`・`endure` は定義なので保存しない）。ただし `battle_checkpoint.cpp` の読み込みで、同じ戦闘へ読み込むときは今の `notify_cast`・`endure` を残すようにした（`target`・`classic_skill` などと同じ扱い。これが無いと巻き戻しで消える）。空の戦闘へ読み込んだときは、GDScript が `set_unit_type_notify_cast`・`set_effect_def_endure` で登録し直す（H3 で行う）。
 
 ## 決めたこと
 1. `EV_CAST` の cast_profile は、本人の型で使ったときも型の番号を入れる（-1 にしない）。GDScript 側が「どの技か」をいつも引けるように。

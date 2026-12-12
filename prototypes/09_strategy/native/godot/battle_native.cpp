@@ -46,6 +46,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_type_flight_field_effect", "type", "def"), &BattleNative::set_unit_type_flight_field_effect);
 	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks", "permanent"), &BattleNative::apply_effect, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("set_unit_type_notify_cast", "type", "on"), &BattleNative::set_unit_type_notify_cast);
+	ClassDB::bind_method(D_METHOD("set_effect_def_endure", "def", "on"), &BattleNative::set_effect_def_endure);
 	ClassDB::bind_method(D_METHOD("remove_effect", "unit", "def"), &BattleNative::remove_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_skill_sealed", "unit", "sealed"), &BattleNative::set_unit_skill_sealed);
 	ClassDB::bind_method(D_METHOD("adjust_unit_hp", "unit", "delta"), &BattleNative::adjust_unit_hp);
@@ -1990,6 +1991,10 @@ void BattleNative::apply_effect(int unit, int def, int stacks, bool permanent) {
 
 bool BattleNative::set_unit_type_notify_cast(int type, bool on) {
 	return battle.set_unit_type_notify_cast(type, on);
+}
+
+bool BattleNative::set_effect_def_endure(int def, bool on) {
+	return battle.set_effect_def_endure(def, on);
 }
 
 bool BattleNative::remove_effect(int unit, int def) {
