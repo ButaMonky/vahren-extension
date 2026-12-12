@@ -7197,8 +7197,14 @@ func _resolved_preview() -> Dictionary:
 
 
 func _show_composition_problem(problem: String) -> void:
-	_composition_status.text = problem
-	_composition_status.visible = not problem.is_empty()
+	# #1178：この場面を使う親が上限を超えたことも、子を編集したその場で知らせる。
+	var notice := Composition.ancestor_limit_notice(_project, _origin) if not _origin.is_empty() else ""
+	var lines := PackedStringArray()
+	for line: String in [problem, notice]:
+		if not line.is_empty():
+			lines.append(line)
+	_composition_status.text = "\n".join(lines)
+	_composition_status.visible = not lines.is_empty()
 
 
 # マスクのキーフレームが無いときの値は、トラックのマスク欄だけに置く。
