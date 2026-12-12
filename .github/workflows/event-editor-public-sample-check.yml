@@ -1,0 +1,50 @@
+name: Verify the published event editor sample
+
+on:
+  push:
+    branches: [verify/event-editor-sample-1124]
+
+permissions:
+  contents: read
+
+jobs:
+  receiver:
+    name: Reopen and play the exact release ZIP on Windows
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-godot
+      - name: Download and verify the public sample
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/ButaMonky/vahren-extension/releases/download/event-editor-sample-20261212/event-editor-sample-20261212.zip'
+          $archive = Join-Path $env:RUNNER_TEMP 'event-editor-sample-20261212.zip'
+          $expected = '934bf631128cf6ee3790b338dff91dac3198b64ff7aea560c2ac975d270bafeb'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw 'Published archive hash does not match' }
+          Write-Output "SAMPLE_SHA256=$actual"
+          $unpacked = Join-Path $env:RUNNER_TEMP 'event-editor-public-receiver'
+          Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
+          "VAHREN_SAMPLE_UNPACKED=$unpacked" >> $env:GITHUB_ENV
+      - name: Open, register and F5-resume in an empty receiver profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $profilePath = Join-Path $env:RUNNER_TEMP 'event-editor-public-profile'
+          New-Item -ItemType Directory -Path $profilePath | Out-Null
+          $env:APPDATA = $profilePath
+          $env:LOCALAPPDATA = $profilePath
+          $project = Join-Path $env:GITHUB_WORKSPACE 'prototypes/09_strategy'
+          & $env:GODOT_EXE --headless --audio-driver Dummy --path $project --editor --import --quit
+          if ($LASTEXITCODE -ne 0) { throw 'Godot import failed' }
+          $log = @(& $env:GODOT_EXE --headless --audio-driver Dummy --path $project --quit-after 7200 --script res://tests/verify_event_editor_public_sample.gd 2>&1)
+          $godotExit = $LASTEXITCODE
+          $log | ForEach-Object { Write-Output "$_" }
+          if ($godotExit -ne 0 -or ($log -join "`n") -notmatch '(?m)^ZIP_ACCEPTANCE=42,0\s*$') {
+            throw 'Public sample acceptance was incomplete'
+          }
