@@ -252,3 +252,55 @@ static func _compatible(entry: Dictionary, track: Dictionary, prop: String) -> b
 # 途中まで作った候補は返さず、失敗の理由を返す。
 static func _problem(message: String) -> Dictionary:
 	return {"problem": message}
+
+
+# 同じ段に入る固定帯ごとに、重なりを生む時間差の範囲を求める。
+# 先頭から一度走査し、選択の一部だけをずらさず全員が収まる位置を探す。
+static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_delta: int) -> Dictionary:
+	if ids.is_empty() or not is_finite(delta):
+		return _problem("移す帯と時刻を確認してください。")
+	var wanted := {}
+	for id: String in ids:
+		wanted[id] = true
+	var moving := {}
+	var fixed := {}
+	var low := Layers.LAYER_HARD_MAX
+	var high := Layers.LAYER_MIN
+	var first := INF
+	var last := 0.0
+	var explicit_layers := Layers.layered(shot)
+	for i in shot.tracks.size():
+		var track: Dictionary = shot.tracks[i]
+		var layer: int = Layers.layer_of(track) if explicit_layers else i + 1
+		if not wanted.has(track.id):
+			if not fixed.has(layer):
+				fixed[layer] = []
+			fixed[layer].append(track)
+			continue
+		if track.get("locked", false):
+			return _problem("鍵のかかった帯は移動できません。")
+		moving[track.id] = layer
+		low = mini(low, layer)
+		high = maxi(high, layer)
+		first = minf(first, track.start)
+		last = maxf(last, track.end)
+	if moving.size() != ids.size():
+		return _problem("選択した帯を確認してください。")
+	var step := clampi(layer_delta, Layers.LAYER_MIN - low, Layers.LAYER_HARD_MAX - high)
+	var shift := maxf(delta, -first)
+	var blocked: Array[PackedFloat64Array] = []
+	for track: Dictionary in shot.tracks:
+		if not moving.has(track.id):
+			continue
+		var target := int(moving[track.id]) + step
+		moving[track.id] = target
+		for other: Dictionary in fixed.get(target, []):
+			var until := float(other.end) - float(track.start)
+			if until > shift:
+				blocked.append(PackedFloat64Array([float(other.start) - float(track.end), until]))
+	blocked.sort_custom(func(a, b): return a[0] < b[0])
+	for interval in blocked:
+		if interval[0] >= shift - TIME_EPSILON:
+			break
+		shift = maxf(shift, interval[1])
+	return {"shift": shift, "layers": moving, "duration": maxf(shot.duration, last + shift), "problem": ""}

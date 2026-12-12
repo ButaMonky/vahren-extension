@@ -335,6 +335,8 @@ class Timeline extends Control:
 	var _band_action := BandHit.OUTSIDE
 	var _band_pointer := 0.0
 	var _band_shift := 0.0
+	var _group_ids: Array = []
+	var _group_plan := {}
 	var _band_guide := PackedFloat64Array([0.0, 0.0])
 	var rows: Array[Dictionary] = []
 	var _band_slots: Array[int] = []
@@ -624,6 +626,10 @@ class Timeline extends Control:
 		_band_layer = Layers.of(workbench.shot, track)
 		_band_action = hit
 		_band_pointer = point.x
+		_group_ids = []
+		_group_plan = {}
+		if hit == BandHit.BODY and workbench._band_selection.size() > 1 and workbench._band_selection.has(track.id):
+			_group_ids = workbench._band_selection.keys()
 		_band_shift = 0.0
 		_band_guide = PackedFloat64Array([track.start, track.end])
 		dragging = false
@@ -649,8 +655,15 @@ class Timeline extends Control:
 				_band_layer = int(destination.layer)
 			elif event.position.y >= HEADER:
 				_band_layer = Layers.row_count(workbench.shot)
+			elif not _group_ids.is_empty():
+				_band_layer = Layers.LAYER_MIN
 		else:
 			_band_layer = Layers.of(workbench.shot, track)
+		if not _group_ids.is_empty():
+			var step := _band_layer - Layers.of(workbench.shot, track)
+			_group_plan = KeyTools.group_drag_plan(workbench.shot, _group_ids, delta, step)
+			queue_redraw()
+			return row
 		var plan: Dictionary = workbench._band_drag_plan(track, _band_action, delta, _band_layer)
 		_band_guide = plan.guide
 		_band_shift = plan.shift
@@ -704,7 +717,9 @@ class Timeline extends Control:
 			if not event.pressed and not _band_id.is_empty():
 				var row := _update_band_guide(event)
 				_band_id = ""
-				if row >= 0:
+				if row >= 0 and not _group_ids.is_empty():
+					workbench._commit_group_drag(row, _group_ids, _group_plan, time_at(event.position.x))
+				elif row >= 0:
 					workbench._commit_band_drag(row, _band_action, _band_guide, time_at(event.position.x), _band_layer, _band_shift)
 				accept_event()
 				return
@@ -924,6 +939,47 @@ class Timeline extends Control:
 			return _marker_drag_start
 		return time_at(pixel(_marker_drag_start) + x - _marker_drag_x)
 
+	# 展開した項目行を含む表示位置で、各帯の移動先を示す。
+	func _draw_band_guide(slot: int, first: float, last: float) -> void:
+		if slot < 0:
+			return
+		var guide := Rect2(pixel(first), HEADER + slot * ROW + 3.0,
+			maxf(1.0, pixel(last) - pixel(first)), ROW - 7.0)
+		guide = guide.intersection(Rect2(LABELS, HEADER, _timeline_width(), size.y - HEADER))
+		if guide.has_area():
+			draw_rect(guide, Color("#fee095"), false, 2.0)
+
+
+	# 今の目盛りを保ち、右端を越える帯は段ごとの時間範囲を添える。
+	func _draw_group_guides(font: Font, visible_end: float) -> void:
+		var slots := {}
+		var visible := _visible_rows(rows.size())
+		for slot in range(visible.x, visible.y):
+			if String(rows[slot].prop).is_empty():
+				slots[rows[slot].layer] = slot
+		var beyond := {}
+		for track: Dictionary in workbench.shot.tracks:
+			var layer: int = _group_plan.layers.get(track.id, -1)
+			if not slots.has(layer):
+				continue
+			var slot: int = slots[layer]
+			var first := float(track.start) + float(_group_plan.shift)
+			var last := float(track.end) + float(_group_plan.shift)
+			_draw_band_guide(slot, first, last)
+			if last > visible_end + 0.000001:
+				if not beyond.has(slot):
+					beyond[slot] = [first, last]
+				else:
+					beyond[slot][0] = minf(beyond[slot][0], first)
+					beyond[slot][1] = maxf(beyond[slot][1], last)
+		for slot: int in beyond:
+			var note := "%s ～ %s ▶" % [_seconds_text(beyond[slot][0]), _seconds_text(beyond[slot][1])]
+			var width := minf(_timeline_width(), font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0)
+			var pos := Vector2(LABELS + _timeline_width() - width, HEADER + slot * ROW + 3.0)
+			draw_rect(Rect2(pos, Vector2(width, ROW - 7.0)), Color("#fee095"))
+			draw_string(font, pos + Vector2(5, 14), note, HORIZONTAL_ALIGNMENT_LEFT, width - 6, 13, Color("#19212b"))
+
+
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#19212b"))
 		if workbench.shot.is_empty():
@@ -952,14 +1008,11 @@ class Timeline extends Control:
 			draw_rect(Rect2(left, HEADER, maxf(1, right - left), size.y - HEADER), Color(0.91, 0.67, 0.28, 0.22))
 		var band_row := _band_row
 		if band_row >= 0:
-			var guide_slot := layer_slot(_band_layer) if _band_action == BandHit.BODY else _band_slots[band_row]
-			if guide_slot < 0:
-				guide_slot = _band_slots[band_row]
-			var guide := Rect2(pixel(_band_guide[0]), HEADER + guide_slot * ROW + 3.0,
-				maxf(1.0, pixel(_band_guide[1]) - pixel(_band_guide[0])), ROW - 7.0)
-			guide = guide.intersection(Rect2(LABELS, HEADER, _timeline_width(), size.y - HEADER))
-			if guide.has_area():
-				draw_rect(guide, Color("#fee095"), false, 2.0)
+			if _group_ids.is_empty():
+				var slot := layer_slot(_band_layer) if _band_action == BandHit.BODY else _band_slots[band_row]
+				_draw_band_guide(slot if slot >= 0 else _band_slots[band_row], _band_guide[0], _band_guide[1])
+			elif _group_plan.has("layers"):
+				_draw_group_guides(font, last)
 		var cursor := pixel(workbench.time)
 		if cursor >= LABELS and cursor <= size.x:
 			draw_line(Vector2(cursor, 0), Vector2(cursor, size.y), Color("#ffbb6e"), 2.0)
@@ -5469,6 +5522,31 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 	pause()
 	_rebuild()
 	_changed(label, before)
+
+
+# 選択全体を検査してから、場面の延長と段の変更を一回の履歴にまとめる。
+func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float) -> void:
+	if not String(plan.problem).is_empty():
+		_show_track_status(plan.problem)
+		return
+	var track: Dictionary = shot.tracks[row]
+	var change_layer: bool = plan.layers[track.id] != Layers.of(shot, track)
+	if not change_layer and is_zero_approx(plan.shift):
+		select_track(row)
+		seek(at)
+		return
+	var source := shot.duplicate()
+	source.duration = plan.duration
+	var move := KeyTools.translate_bands(source, ids, plan.shift, plan.layers if change_layer else {})
+	if not String(move.problem).is_empty():
+		_show_track_status(move.problem)
+		return
+	var before := _edit_view()
+	pause()
+	shot.duration = move.shot.duration
+	shot.tracks = move.shot.tracks
+	select_track(KeyTools.track_index(shot, track.id))
+	_changed("選択した帯をまとめて移動", before)
 
 
 # 端を縮めても曲線と素材の読み始めを数値欄と同じ規則で扱う。
