@@ -226,6 +226,8 @@ func _time_width() -> float:
 
 func _draw_time() -> void:
 	var width := _time_width()
+	# 縮小時も再生線や両端の縦線が画素の隙間に落ちないようにする。
+	var stroke := maxf(1.0, 1.0 / strip.get_viewport().get_stretch_transform().get_scale().x)
 	strip.draw_rect(Rect2(6, 11, width, 19), Color("202020"))
 	var playhead := -1.0
 	var left := "---- / ----"
@@ -244,10 +246,10 @@ func _draw_time() -> void:
 		if frames:
 			right = "%d / %d" % [roundi((start + elapsed) * board.MARKER_FPS), roundi((start + duration) * board.MARKER_FPS)]
 	for x in [6.0, width + 6.0]:
-		strip.draw_rect(Rect2(x, 19, 1, 11), Color("909090"))
+		strip.draw_rect(Rect2(x, 19, stroke, 11), Color("909090"))
 		strip.draw_colored_polygon(PackedVector2Array([Vector2(x - 6, 12), Vector2(x + 7, 12), Vector2(x + 0.5, 19)]), Color("a0a0a0"))
 	if playhead >= 0:
-		strip.draw_rect(Rect2(playhead, 11, 1, 19), Color("b53245"))
+		strip.draw_rect(Rect2(playhead, 11, stroke, 19), Color("b53245"))
 	var font := preload("cutscene_ui_font.gd").regular()
 	var left_size := font.get_string_size(left, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 	var right_size := font.get_string_size(right, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x

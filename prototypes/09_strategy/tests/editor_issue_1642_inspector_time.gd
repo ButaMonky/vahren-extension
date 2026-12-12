@@ -36,6 +36,12 @@ func _run() -> void:
 		var a := image.get_pixelv(Vector2i((origin + Vector2(24, 25)) * scale))
 		var b := image.get_pixelv(Vector2i((list.position + Vector2(-24, 13)) * scale))
 		_check(a.b > b.b and b.b > 0.7, "青帯の左右の濃さ")
+		var middle := Vector2i((origin + Vector2(118, 24)) * scale)
+		var red := 0
+		for dx in range(-2, 3):
+			if image.get_pixel(middle.x + dx, middle.y) == Color("b53245"):
+				red += 1
+		_check(red == 1, "再生線が1画素見える")
 		if extent.x == 1920:
 			var base := Vector2i(origin)
 			for x in [12, 223]:
