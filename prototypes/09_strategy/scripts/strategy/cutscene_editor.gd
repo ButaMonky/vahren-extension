@@ -152,6 +152,7 @@ var _property_rows := {}
 var _property_details: Control
 var _property_details_dirty := false
 var _inspector := preload("res://scripts/strategy/cutscene_object_inspector.gd").new()
+var _status := preload("res://scripts/strategy/cutscene_status_meter.gd").new()
 var _preview_row := preload("res://scripts/strategy/cutscene_preview_row.gd").new()
 var _undo_button: Button
 var _redo_button: Button
@@ -1525,7 +1526,7 @@ func _ready() -> void:
 	var bar := HFlowContainer.new()
 	bar.name = &"StoryTransportBar"
 	add_child(bar)
-	_panel_layout.add_view_menu(bar)
+	_panel_layout.add_view_menu(bar, _status.meter)
 	_panel_layout.files_received.connect(_import_dropped_media)
 	_panel_layout.panel_key.connect(_panel_key_input)
 	_preview_row.setup(self)
@@ -1633,8 +1634,14 @@ func _ready() -> void:
 	_scene_player.setup(self)
 	var preview := VBoxContainer.new()
 	preview.add_theme_constant_override("separation", 2)
-	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	preview.add_child(stage)
+	var picture := HBoxContainer.new()
+	picture.add_theme_constant_override("separation", 1)
+	picture.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	preview.add_child(picture)
+	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	picture.add_child(stage)
+	add_child(_status)
+	_status.setup(self, picture)
 	preview.add_child(_preview_row)
 	_inspector.setup(self, inspector)
 	var panels := {"preview": preview, "inspector": _inspector, "timeline": bottom,
@@ -1827,6 +1834,7 @@ func end_edit_session() -> void:
 	_release_detail_panels()
 	shot = {}
 	_inspector.clear_selection()
+	_status.sync_time()
 	_histogram.timing = {}
 	_histogram.release_frame()
 	_scene_player.sync_frame()
@@ -2046,6 +2054,7 @@ func seek(seconds: float) -> void:
 
 func _render_time() -> void:
 	_inspector.sync_time()
+	_status.sync_time()
 	_preview_row.sync_time(time, shot.get("duration", 0))
 	_sync_split_button()
 	_sync_marker_navigation()
@@ -3542,6 +3551,7 @@ func _sync_timeline() -> void:
 	_scenes.sync_rows()
 	_objects.sync_rows()
 	_layer_panel.sync_target()
+	_status.sync_time()
 	_sync_preview_controls()
 	_sync_key_controls()
 	if _display == 0:
