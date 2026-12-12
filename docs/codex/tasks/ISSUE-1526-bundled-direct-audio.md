@@ -9,6 +9,7 @@
 ```scope
 allow: prototypes/09_strategy/scripts/strategy/cutscene_canvas.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_editor.gd
+allow: prototypes/09_strategy/scripts/strategy/cutscene_timeline_diagnostics.gd
 allow: prototypes/09_strategy/scripts/strategy/scenario_assets.gd
 allow: prototypes/09_strategy/scripts/strategy/scenario_event_editor.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_external_audio.gd
