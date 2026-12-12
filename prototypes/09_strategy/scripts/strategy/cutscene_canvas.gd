@@ -18,6 +18,7 @@ const Glow := preload("res://shaders/cutscene_region_glow.gdshader")
 const Ripple := preload("res://shaders/cutscene_region_ripple.gdshader")
 const Grayscale := preload("res://shaders/cutscene_region_grayscale.gdshader")
 const LayerMask := preload("res://shaders/cutscene_layer_mask.gdshader")
+const ClipGroup := preload("res://shaders/cutscene_clip_group.gdshader")
 const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
@@ -78,6 +79,7 @@ var _sprite_tracks := {}
 var _composition_layer: Control
 var _portrait_layer: Control
 var _portrait_outputs := {}
+var _clip_groups := {}
 var _uses_portrait_outputs := false
 var _composition_outputs := {}
 var _premultiplied: CanvasItemMaterial
@@ -288,6 +290,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 					keyed.audio_clock = audio_clock
 				sounds.append(keyed)
 	var children: Array[Dictionary] = []
+	var clip_runs := {}
 	var count := 0
 	if draw_branch:
 		if _has_glow(pose.glow_regions):
@@ -300,8 +303,11 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 					portraits.append(ghost)
 				portraits.append(portrait)
 			pose.portraits = portraits
+		clip_runs = _portrait_clip_runs(pose.portraits)
 		for portrait: Dictionary in pose.portraits:
-			if _visible_portrait_surface(portrait):
+			if clip_runs.has(portrait.id) and not portrait.has("trail_key") and float(portrait.pose.opacity) > 0.0:
+				count += 2
+			elif (clip_runs.is_empty() or _portrait_clip_base(portrait).is_empty()) and _visible_portrait_surface(portrait):
 				count += 1 + int(not Cuts.figure_outline(portrait.pose).is_empty())
 	for fragment: Dictionary in pose.get("compositions", []):
 		var mask: Dictionary = fragment.get("mask", {})
@@ -335,7 +341,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		if show_child:
 			children.append(_composition_frame(fragment, child))
 			count += child.count + 1 + int(not fragment.get("outline", {}).is_empty())
-	return {"pose": pose, "children": children, "time": at, "count": count}
+	return {"pose": pose, "children": children, "time": at, "count": count, "clip_runs": clip_runs}
 
 
 # 戦略の履歴は、実際に表示する子を描画の並びと同じ順でたどる。
@@ -460,8 +466,9 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 			_drop_glow_scene()
 		child_changed = _sync_compositions(frame.children, resolution, force)
 		var portraits: Array = _pose.portraits
-		layered = not _draw_depth.is_empty() or portraits.any(_needs_portrait_surface)
-		portrait_changed = _sync_portrait_outputs(portraits, resolution, layered, force)
+		var clip_runs: Dictionary = frame.get("clip_runs", {})
+		layered = not _draw_depth.is_empty() or not clip_runs.is_empty() or portraits.any(_needs_portrait_surface)
+		portrait_changed = _sync_portrait_outputs(portraits, resolution, layered, force, clip_runs)
 		if _pose.has("additive_particle_count") or (not _draw_depth.is_empty() and not _pose.particles.is_empty()):
 			if dirty or order_changed or not had_particle_outputs or resolution != _particle_resolution:
 				_sync_particle_outputs(_pose.particles, resolution, not _draw_depth.is_empty())
@@ -515,6 +522,8 @@ func _sync_layer_order() -> void:
 		_gpu_bands[id].clip.z_index = _depth_for(id)
 	for id: Variant in _portrait_outputs:
 		_portrait_outputs[id].layer.z_index = _depth_for(id)
+	for id: String in _clip_groups:
+		_clip_groups[id].output.z_index = _depth_for(id)
 	for id: Variant in _composition_outputs:
 		_composition_outputs[id].z_index = _depth_for(id)
 	for id: String in _particle_outputs:
@@ -742,18 +751,26 @@ func _portrait_uses_clock(frame: Dictionary) -> bool:
 
 
 # 一つの立ち絵の部品をすべて同じ透明面に描き、切り抜きはその後の一回で済ませる。
-func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, force := false) -> bool:
+func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, force := false,
+		clip_runs := {}) -> bool:
 	if _portrait_layer == null:
 		return false
 	var active := {}
+	var active_groups := {}
 	var dirty := false
 	if layered:
 		var at := 0
 		for frame: Dictionary in frames:
 			var mask: Dictionary = frame.get("mask", {})
-			if not _mask_available(mask) or float(frame.pose.opacity) <= 0.0:
+			if not _mask_available(mask) or float(frame.pose.opacity) <= 0.0 \
+					or (not clip_runs.is_empty() and not _portrait_clip_base(frame).is_empty()):
 				continue
 			var id: Variant = frame.get("trail_key", frame.id)
+			if clip_runs.has(id):
+				active_groups[id] = true
+				dirty = _sync_clip_group(frame, clip_runs[id], resolution, at, force) or dirty
+				at += 1
+				continue
 			active[id] = true
 			var isolated := _needs_portrait_surface(frame)
 			if _portrait_outputs.has(id) and isolated != (_portrait_outputs[id].surface != null):
@@ -817,7 +834,101 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 		if not active.has(id):
 			_drop_portrait_output(id)
 			dirty = true
+	for id: String in _clip_groups.keys():
+		if not active_groups.has(id):
+			var group: Dictionary = _clip_groups[id]
+			_clip_groups.erase(id)
+			_remove_output(group.output)
+			_remove_output(group.base_surface)
+			_remove_output(group.clip_surface)
+			dirty = true
 	return dirty
+
+
+# 土台が同じ場面で表示される時だけ、順番どおりにクリップ帯を描く。
+static func _portrait_clip_base(frame: Dictionary) -> String:
+	return String(frame.get("track", {}).get("clip_base", ""))
+
+
+static func _portrait_clip_runs(frames: Array) -> Dictionary:
+	if not frames.any(func(frame: Dictionary) -> bool: return not _portrait_clip_base(frame).is_empty()):
+		return {}
+	# 分割後の帯にも元のIDが残る。現に描いているIDがあればそちらを優先する。
+	var direct := {}
+	var aliases := {}
+	for frame: Dictionary in frames:
+		if frame.has("trail_key") or not _portrait_clip_base(frame).is_empty():
+			continue
+		direct[frame.id] = true
+		var split_group: String = frame.get("track", {}).get("split_group", "")
+		if not split_group.is_empty() and not aliases.has(split_group):
+			aliases[split_group] = frame.id
+	var runs := {}
+	for frame: Dictionary in frames:
+		var base := _portrait_clip_base(frame)
+		if base.is_empty():
+			continue
+		if not direct.has(base):
+			base = aliases.get(base, base)
+		if not runs.has(base):
+			runs[base] = []
+		runs[base].append(frame)
+	return runs
+
+
+# 土台と重ねる帯を舞台と同じ座標で別々に描き、一枚の出力にまとめる。
+func _sync_clip_group(base: Dictionary, clips: Array, resolution: Vector2i, at: int, force: bool) -> bool:
+	var id: String = base.id
+	var created := not _clip_groups.has(id)
+	if created:
+		var base_surface := _new_clip_surface(id, true, resolution)
+		var clip_surface := _new_clip_surface(id, false, resolution)
+		var output := _new_output(clip_surface, _portrait_layer)
+		var material := ShaderMaterial.new()
+		material.shader = ClipGroup
+		material.set_shader_parameter("clip_base_texture", base_surface.get_texture())
+		output.material = material
+		_clip_groups[id] = {"output": output, "base_surface": base_surface, "clip_surface": clip_surface}
+	var group: Dictionary = _clip_groups[id]
+	var moved := _order_layer(group.output, at)
+	group.output.z_index = _depth_for(id)
+	group.output.z_index = _depth_for(id)
+	var resized: bool = group.base_surface.size != resolution
+	var signature := [base, clips, _camera_pose(), texture_filter]
+	if not (created or force or resized or group.get("signature") != signature):
+		return moved
+	group.signature = signature
+	group.base = base
+	group.clips = clips
+	for surface: SubViewport in [group.base_surface, group.clip_surface]:
+		_resize_surface(surface, resolution)
+		var painter := surface.get_child(0) as Control
+		painter.texture_filter = texture_filter
+		painter.queue_redraw()
+		surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+	return true
+
+
+func _new_clip_surface(id: String, base: bool, resolution: Vector2i) -> SubViewport:
+	var surface := _new_surface(resolution)
+	var painter := Control.new()
+	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	painter.size = resolution
+	painter.draw.connect(_draw_clip_surface.bind(id, base, painter))
+	surface.add_child(painter)
+	add_child(surface)
+	return surface
+
+
+func _draw_clip_surface(id: String, base: bool, painter: Control) -> void:
+	var group: Dictionary = _clip_groups[id]
+	var view := _portrait_surface_view(Vector2i(painter.size))
+	var camera := _camera_pose()
+	if base:
+		_draw_portrait(group.base, view, camera, painter)
+	else:
+		for frame: Dictionary in group.clips:
+			_draw_portrait(frame, view, camera, painter)
 
 
 # マスクも合成も、骨で動く部品を先に一枚へ描いてから掛ける。
@@ -1200,6 +1311,12 @@ func _resize_composition_tree(resolution: Vector2i) -> void:
 			if _sync_portrait_surface(entry, entry.frame, resolution):
 				entry.painter.queue_redraw()
 			_sync_outline(entry.layer, entry.surface, resolution, Cuts.figure_outline(entry.frame.pose))
+	for group: Dictionary in _clip_groups.values():
+		for surface: SubViewport in [group.base_surface, group.clip_surface]:
+			if surface.size != resolution:
+				_resize_surface(surface, resolution)
+				surface.get_child(0).queue_redraw()
+				surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 	if _particle_layer != null:
 		_particle_resolution = resolution
 		for entry: Dictionary in _particle_outputs.values():
@@ -1256,6 +1373,8 @@ func _refresh_frame() -> void:
 				entry.painter.queue_redraw()
 			else:
 				_set_portrait_layout(entry)
+		for group: Dictionary in _clip_groups.values():
+			_set_output_layout(group.output)
 		for entry: Dictionary in _particle_outputs.values():
 			if entry.surface == null:
 				entry.painter.queue_redraw()
@@ -1526,6 +1645,10 @@ func set_camera_overview(view: Variant) -> void:
 			entry.painter.queue_redraw()
 			entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			_sync_outline(entry.layer, entry.surface, entry.resolution, Cuts.figure_outline(entry.frame.pose))
+	for group: Dictionary in _clip_groups.values():
+		for surface: SubViewport in [group.base_surface, group.clip_surface]:
+			surface.get_child(0).queue_redraw()
+			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 	if _glow_scene != null:
 		var painter = _glow_scene.get_child(0)
 		painter.set_camera_overview(view)

@@ -231,6 +231,38 @@ static func validate(shot: Variant) -> String:
 	return _validate(shot, 0, count)
 
 
+# 同じ場面の描画順で、土台（分割した区切りを含む）の直後にクリップ帯が続くことを確かめる。
+static func clipping_problem(shot: Dictionary) -> String:
+	var tracks: Array = shot.get("tracks", [])
+	if not tracks.any(func(track: Dictionary) -> bool: return track.has("clip_base")):
+		return ""
+	var ordered := {"tracks": tracks.duplicate()}
+	if Layers.layered(shot):
+		Layers.sort(ordered)
+	var base: Dictionary = {}
+	for track: Dictionary in ordered.tracks:
+		if not track.has("clip_base"):
+			if LEGACY_KIND_RANK.has(track.kind):
+				base = track
+			continue
+		var link: Variant = track.clip_base
+		if not link is String or link.is_empty() or link == track.id or base.is_empty() \
+				or (link != base.id and link != base.get("split_group", "")):
+			return "クリッピング帯は同じ場面の土台のすぐ手前に並べてください。"
+		if not _supports_clip_stack(track) or not _supports_clip_stack(base):
+			return "クリッピングには、マスク・輪郭・残像のない通常合成の画像帯を使ってください。"
+	return ""
+
+
+# クリッピングの描画面でそのまま扱える画像帯だけを受け付ける。
+static func _supports_clip_stack(track: Dictionary) -> bool:
+	var properties: Dictionary = track.get("properties", {})
+	var keys: Dictionary = track.get("keys", {})
+	return track.kind == "portrait" and track.get("blend", "normal") == "normal" \
+		and not track.has("mask") and not track.has("trail") \
+		and float(properties.get("figure_outline_size", 0.0)) <= 0.0 and not keys.has("figure_outline_size")
+
+
 # 全体のトラック数も数え、幅広い枝に分けても上限を超えないようにする。
 # 絵を描く帯だけを旧順位に並べ、音とカメラは元の段に置く。
 static func upgrade_layer_order(shot: Dictionary, depth := 0) -> Dictionary:
@@ -447,6 +479,9 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			if (not schema.has(prop) and not mask_key) or not _keys_match(prop, key_map[prop], schema.get(prop, 0.0), horizon, kind, true):
 				return "トラック「%s」のキーを確認してください。" % track.id
 		used[track.id] = true
+	var clip_problem := clipping_problem(shot)
+	if not clip_problem.is_empty():
+		return clip_problem
 	var trails := 0
 	for count_in_group: int in trail_counts.values():
 		trails += count_in_group
