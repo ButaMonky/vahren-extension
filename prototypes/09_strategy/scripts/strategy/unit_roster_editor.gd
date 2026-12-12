@@ -38,6 +38,22 @@ const STATS := [
 	["cooldown", "UnitCooldown", "攻撃の間隔（秒）", 0.05],
 	["radius", "UnitRadius", "足元の半径（マス）", 0.01],
 ]
+# 原作と同じ能力の欄（BATTLE-VT-COMBAT.md §1、#1580）。[欄, 部品名, 表示, 最小, 最大, 刻み, 説明]。
+#   開くだけでは書き換えず、入力した欄だけを保存する（今の作品の中身を変えない）。
+const VT_STATS := [
+	["mp", "UnitVtMp", "魔力量", 0.0, 99999.0, 1.0, "技に使う魔力の最大です。"],
+	["magic", "UnitVtMagic", "魔力", 0.0, 9999.0, 1.0, "魔法の技の威力の元になります。"],
+	["magdef", "UnitVtMagdef", "魔守り", 0.0, 9999.0, 1.0, "魔法の技から受けるダメージを減らします。"],
+	["dext", "UnitVtDext", "技術", 0.0, 9999.0, 1.0, "状態異常の掛け合いと、技術型の技の威力に使います。"],
+	["hprec", "UnitVtHprec", "体力回復", 0.0, 9999.0, 1.0, "行動の回ごとに体力が戻る量です。"],
+	["mprec", "UnitVtMprec", "魔力回復", 0.0, 9999.0, 1.0, "行動の回ごとに魔力が戻る量です。"],
+	["brave", "UnitVtBrave", "勇猛（0〜100）", 0.0, 100.0, 1.0, "今は保存と表示だけです。"],
+	["summon_max", "UnitVtSummonMax", "召喚の限度（0は指定なし）", 0.0, 999.0, 1.0, "今は保存だけです。0にすると欄を消します。"],
+]
+const VT_ACTION_SPEED := ["speed", "UnitVtActionSpeed", "行動の速さ", 0.0, 9999.0, 1.0,
+	"新方式の作品で、技の間隔が縮む速さです（100で約0.4秒ごと）。書いていなければ攻撃の間隔と同じになる値を出します。"]
+const VT_ACTION_BORDER := 4000.0
+const CUSTOM_LIMIT := 999999.0
 
 signal edited
 
@@ -533,12 +549,193 @@ func _rebuild_fields() -> void:
 			edited.emit())
 	grid.add_child(ranged)
 	_add_resistances(unit, writable)
+	_add_vt_stats(unit, writable)
 	var motion := String(unit.get("motion", ""))
 	_label(_fields, "動き　" + (motion.get_file() if not motion.is_empty() else "兵種の画像を使う"))
 	var art := HBoxContainer.new()
 	_fields.add_child(art)
 	_button(art, "ボーン・動きのファイルを選ぶ…", &"UnitMotionChoose", _choose_motion.bind(unit)).disabled = not writable
 	_button(art, "動きの指定を外す", &"UnitMotionClear", _clear_motion.bind(unit)).disabled = not writable or motion.is_empty()
+
+
+# 原作と同じ能力（魔力・技術・魔力量・耐性の表・自作の能力など）。入力した欄だけを保存する。
+func _add_vt_stats(unit: Dictionary, writable: bool) -> void:
+	var section := VBoxContainer.new()
+	section.name = "RosterVtStats"
+	_fields.add_child(section)
+	_label(section, "原作の能力")
+	var vt := UnitStats.vt_combat(scenario)
+	_label(section, "この作品は新方式（原作の式）で戦います。" if vt
+		else "この作品は今の式で戦います。ここの値は保存され、新方式にしたときと Lua で使われます。")
+	var grid := GridContainer.new()
+	grid.columns = 2
+	section.add_child(grid)
+	var rows: Array = VT_STATS.duplicate()
+	if vt:
+		rows.insert(0, VT_ACTION_SPEED)
+	for spec: Array in rows:
+		var key := String(spec[0])
+		_label(grid, spec[2]).tooltip_text = String(spec[6])
+		var spin := SpinBox.new()
+		spin.name = spec[1]
+		spin.min_value = spec[3]
+		spin.max_value = spec[4]
+		spin.step = spec[5]
+		spin.value = _vt_stat_value(unit, key)
+		spin.editable = writable
+		spin.tooltip_text = String(spec[6])
+		spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(spin)
+		if writable:
+			spin.value_changed.connect(_write_vt_stat.bind(unit, key))
+	_add_consti(section, unit, writable)
+	_add_custom_stats(section, unit, writable)
+
+
+# 欄の今の値。行動の速さは書いていなければ、攻撃の間隔と同じ間隔になる値（境目 ÷ (間隔 × 100)）。
+func _vt_stat_value(unit: Dictionary, key: String) -> float:
+	var value: Variant = unit.get(key)
+	if _is_number(value):
+		return float(value)
+	if key == "speed":
+		var cooldown: Variant = unit.get("cooldown", 1.0)
+		return VT_ACTION_BORDER / (maxf(float(cooldown) if _is_number(cooldown) else 1.0, 1.0 / 30.0) * 100.0)
+	return 0.0
+
+
+# 有限の数か（文字や NaN の欄は「書いていない」と同じに扱う）。
+static func _is_number(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(float(value))
+
+
+func _write_vt_stat(value: float, unit: Dictionary, key: String) -> void:
+	if key == "summon_max" and is_zero_approx(value):
+		unit.erase(key)
+	else:
+		unit[key] = value
+	edited.emit()
+
+
+# 耐性の表 consti（属性ごとに 0〜10、書いていなければ 5）。属性は同梱の一覧の順。兵種にだけある名前も並べる。
+func _add_consti(section: VBoxContainer, unit: Dictionary, writable: bool) -> void:
+	_label(section, "属性への耐性（0 致死 ／ 5 普通 ／ 10 無効）")
+	var saved: Variant = unit.get("consti", {})
+	var stored: Dictionary = saved if saved is Dictionary else {}
+	var names := {}
+	var attributes := UnitStats.load_attributes()
+	for id: Variant in attributes:
+		var entry: Variant = attributes[id]
+		names[String(id)] = String(entry.get("name", id)) if entry is Dictionary else String(id)
+	# 表示名で書いた耐性は、その属性の行で読む。一覧に無い名前は行を足す。
+	var by_name := {}
+	for id: String in names:
+		by_name[names[id]] = id
+	for key: Variant in stored:
+		if key is String and not names.has(key) and not by_name.has(key):
+			names[key] = key
+	var rows := GridContainer.new()
+	rows.name = "RosterConsti"
+	rows.columns = 4
+	section.add_child(rows)
+	for id: String in names:
+		var stored_key := id
+		if not stored.has(id) and stored.has(names[id]):
+			stored_key = names[id]
+		_label(rows, names[id]).tooltip_text = id
+		var spin := SpinBox.new()
+		spin.name = "RosterConsti_" + id.validate_node_name()
+		spin.set_meta("attribute_id", id)
+		spin.min_value = 0
+		spin.max_value = UnitStats.CONSTI_MAX
+		spin.step = 1
+		var value: Variant = stored.get(stored_key)
+		spin.value = float(value) if _is_number(value) else float(UnitStats.CONSTI_DEFAULT)
+		spin.editable = writable
+		rows.add_child(spin)
+		if writable:
+			spin.value_changed.connect(_write_consti.bind(unit, stored_key))
+
+
+# 5（普通）に戻した属性は表から外す。表が空になれば欄ごと外す。
+func _write_consti(value: float, unit: Dictionary, key: String) -> void:
+	var saved: Variant = unit.get("consti", {})
+	var stored: Dictionary = saved.duplicate() if saved is Dictionary else {}
+	if roundi(value) == UnitStats.CONSTI_DEFAULT:
+		stored.erase(key)
+	else:
+		stored[key] = clampi(roundi(value), 0, UnitStats.CONSTI_MAX)
+	if stored.is_empty():
+		unit.erase("consti")
+	else:
+		unit["consti"] = stored
+	edited.emit()
+
+
+# 自作の能力 custom {名前: 数}。名前を変えたいときは消して足し直す。
+func _add_custom_stats(section: VBoxContainer, unit: Dictionary, writable: bool) -> void:
+	_label(section, "自作の能力（Lua・成長・表示から名前で読む）")
+	var saved: Variant = unit.get("custom", {})
+	var stored: Dictionary = saved if saved is Dictionary else {}
+	var rows := GridContainer.new()
+	rows.name = "RosterCustom"
+	rows.columns = 3
+	section.add_child(rows)
+	for key: Variant in stored:
+		var label := _label(rows, String(key))
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var spin := SpinBox.new()
+		spin.name = "RosterCustom_" + String(key).validate_node_name()
+		spin.min_value = -CUSTOM_LIMIT
+		spin.max_value = CUSTOM_LIMIT
+		spin.step = 0.01
+		spin.value = float(stored[key]) if _is_number(stored[key]) else 0.0
+		spin.editable = writable
+		rows.add_child(spin)
+		var remove := _button(rows, "消す", StringName("RosterCustomRemove_" + String(key).validate_node_name()),
+			_remove_custom.bind(unit, String(key)))
+		remove.disabled = not writable
+		if writable:
+			spin.value_changed.connect(_write_custom.bind(unit, String(key)))
+	var add_row := HBoxContainer.new()
+	section.add_child(add_row)
+	var field := _search_field(add_row, &"RosterCustomName", "新しい能力の名前")
+	field.clear_button_enabled = false
+	field.editable = writable
+	var add := _button(add_row, "足す", &"RosterCustomAdd", _add_custom.bind(unit, field))
+	add.disabled = not writable
+
+
+func _write_custom(value: float, unit: Dictionary, key: String) -> void:
+	var saved: Variant = unit.get("custom", {})
+	var stored: Dictionary = saved.duplicate() if saved is Dictionary else {}
+	stored[key] = value
+	unit["custom"] = stored
+	edited.emit()
+
+
+func _add_custom(unit: Dictionary, field: LineEdit) -> void:
+	var key := field.text.strip_edges()
+	var saved: Variant = unit.get("custom", {})
+	var stored: Dictionary = saved.duplicate() if saved is Dictionary else {}
+	if key.is_empty() or stored.has(key):
+		_notice.text = "自作の能力の名前が空か、もうあります。" if not key.is_empty() else "自作の能力の名前を入れてください。"
+		return
+	stored[key] = 0
+	unit["custom"] = stored
+	edited.emit()
+	_rebuild_fields()
+
+
+func _remove_custom(unit: Dictionary, key: String) -> void:
+	var saved: Variant = unit.get("custom", {})
+	var stored: Dictionary = saved.duplicate() if saved is Dictionary else {}
+	stored.erase(key)
+	if stored.is_empty():
+		unit.erase("custom")
+	else:
+		unit["custom"] = stored
+	edited.emit()
+	_rebuild_fields()
 
 
 # 実際に使う状態効果の分類と、以前の兵種にだけ残っている分類を並べる。
@@ -627,8 +824,14 @@ func _write_resistance(percent: float, unit: Dictionary, id: String, legacy_note
 
 
 func _write_stat(value: float, unit: Dictionary, key: String, result: Label) -> void:
+	var vt := UnitStats.vt_combat(scenario)
+	# 新方式の移動の速さは数の move。動き方の文字が move にあれば、原作と同じ movetype へ移してから書く
+	#   （BATTLE-VT-COMBAT.md §2「数なら歩く速さ、文字なら動き方」。speed は行動の速さなので使わない）。
+	if vt and key == "speed" and unit.get("move") is String:
+		unit["movetype"] = unit.move
+		unit["move"] = value
 	# 作者が原作と同じ名前（attack など）で書いた兵種は、その名前へ書き戻す（unit_stats.gd）。
-	unit[UnitStats.authored_key(unit, key, UnitStats.vt_combat(scenario))] = value
+	unit[UnitStats.authored_key(unit, key, vt)] = value
 	_update_delta(result, unit, key)
 	edited.emit()
 	_refresh_formation(_person())

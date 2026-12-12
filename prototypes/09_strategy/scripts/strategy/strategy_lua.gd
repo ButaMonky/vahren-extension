@@ -16,7 +16,7 @@ const MEMORY_LIMIT := 4 * 1024 * 1024
 const CACHE_LIMIT := 64
 
 const DRIVER := r"""
-local lib_source, sort_order, rand_index, query_filter, query_sort, query_get, warn = ...
+local lib_source, sort_order, rand_index, query_filter, query_sort, query_get, warn, list_get = ...
 local type, next, error, pcall, load, setmetatable = type, next, error, pcall, load, setmetatable
 local sethook = debug.sethook
 local RESULT_LIMIT, CACHE_LIMIT, CACHE_SOURCE_LIMIT = 4096, 64, 16384
@@ -102,6 +102,12 @@ function api.person_get(id, key)
     return r[2]
 end
 
+-- 一覧の決まり（段階Q3）の呼び所の関数。呼び所に当てはまらないものは nil。
+function api.list_candidates() return list_get("candidates") end
+function api.list_base() return list_get("base") end
+function api.list_faction() return list_get("faction") end
+function api.list_person() return list_get("person") end
+
 local environment = setmetatable({}, {
     __index = api,
     __newindex = function() error("戦略のLuaでは大域変数を変更できません", 2) end,
@@ -117,6 +123,12 @@ local function plain(v, depth)
     local out = {}
     for k, x in next, v do out[k] = plain(x, depth + 1) end
     return out
+end
+
+function check_strategy_syntax(source)
+    local chunk, problem = load(source, "@戦略のLua", "t", environment)
+    if not chunk then return tostring(problem) end
+    return ""
 end
 
 function evaluate_strategy(source, limit)
@@ -150,6 +162,7 @@ var _context := {}
 var _seed_parts: Array = []
 var _draws := 0
 var _warned := {}
+var _list := {}     # 呼び所の値（candidates・base・faction・person）。extra["list"] から入る
 # この実行で出た警告（同じ文は1回だけ）。run のたびに空にする。
 var warnings: Array[String] = []
 
@@ -176,6 +189,7 @@ func run(core: Variant, source: String, place: String, subject: String, extra: D
 	_seed_parts = [int(core.seed_value), int(core.round_no), int(core.turn_index), place, subject]
 	_draws = 0
 	_warned = {}
+	_list = extra.get("list", {})
 	warnings = []
 	var result: Variant = _vm.call_function("evaluate_strategy", [source, INSTRUCTION_LIMIT])
 	_persons = []
@@ -196,11 +210,25 @@ func _start() -> String:
 	vm.memory_limit = MEMORY_LIMIT
 	vm.bind_libraries(["base", "debug"])
 	var loaded: Variant = vm.do_string(DRIVER, [Lib.SOURCE, Callable(Lib, "sort_order"), Callable(self, "_rand_index"),
-		Callable(self, "_query_filter"), Callable(self, "_query_sort"), Callable(self, "_query_get"), Callable(self, "_warn")])
+		Callable(self, "_query_filter"), Callable(self, "_query_sort"), Callable(self, "_query_get"), Callable(self, "_warn"), Callable(self, "_list_get")])
 	if not vm.function_exists("evaluate_strategy"):
 		return _problem(loaded)
 	_vm = vm
 	return ""
+
+
+# 文法の誤りだけを調べる（走らせない）。Lua を起動できないときは調べられないので "" を返す。
+func syntax_problem(source: String) -> String:
+	if source.to_utf8_buffer().size() > SOURCE_LIMIT:
+		return "Lua 本文の上限は64 KiBです。"
+	if _start() != "":
+		return ""
+	return String(_vm.call_function("check_strategy_syntax", [source]))
+
+
+func _list_get(name: String) -> Variant:
+	var v: Variant = _list.get(name)
+	return v.duplicate() if v is Array else v
 
 
 func _problem(result: Variant) -> String:
