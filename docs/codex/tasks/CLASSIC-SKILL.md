@@ -38,14 +38,15 @@
       "str": {"type": "magic", "pct": 30},
       "speed": 0, "time": 20, "w": 48, "h": 48, "bom": true,
       "resize_interval": 2, "resize_w": 4, "resize_h": 4,
-      "next_last": ["soldier_slash#cut"]
+      "next": ["soldier_slash#cut"], "next_last": true
     }
   }
 }
 ```
 
 - `entry`：入口の部品名（必須）。`parts`：部品の名前 → 部品（1〜256 件）。部品名は英数字と `_`（1〜48 文字）。
-- 部品を指す所（`next` など）は、同じ技の部品名、または `技ID#部品名`（別の技の部品）。指した先が無い・自分に戻る輪が深さ64を超える → 読み込みで誤り。
+- 部品を指す所（`next`・`next2`〜`next4`・`pair_next`・`just_next`）は、同じ技の部品名、または `技ID#部品名`（別の技の部品）。指した先が無い → 読み込みで誤り。部品の輪（自分に戻る）は許し、実行時に1つの技から出る弾の数の上限で止める。
+- `next_first`・`next_last`・`next_order`・`joint_skill` は真偽の欄（「いつ次の部品を出すか」などの切り替え）。
 - `note`：部品の一行の説明（エディターと「Lua で書くと」に出る）。任意、200 文字以内。
 - 数値は原作の単位（px・コマ・%）。真偽は `true/false`（原作の `on/off` は変換で直す）。
 - 原作と同じ欄の名前を使う。欄の一覧は §3。
@@ -86,7 +87,7 @@ next_interval があり 経過 % next_interval == 0 → 次の部品を出す
 |---|---|---|
 | 2 | 基本 | func（sword・missile）、attr、str、str_ratio、damage、range、range_min、check、speed、w、h、time、homing、bom、mp、image、icon、sound、msg |
 | 2 | 当たり方 | hard、onehit、knock、knock_power、knock_speed、slow_per、slow_time、attack_us、send_target、add、add_per |
-| 2 | つなぎ | next、next2、next3、next4、next_first、next_last、next_interval、next_order、pair_next、joint_skill、just_next、gun_delay、delay |
+| 2 | つなぎ | 部品を指す：next、next2、next3、next4、pair_next、just_next。真偽：next_first、next_last、next_order、joint_skill。数：next_interval、delay。gun_delay（名前*回数） |
 | 2 | 弾の出し方 | rush、rush_interval、rush_degree、rush_random_degree、d360、start_degree、start_random_degree、start_degree_type、random_space、random_space_min、wait_time、offset、origin |
 | 4 | 動きの型 | movetype（drop・swing・throw・arc・circle）、drop_degree、slide、slide_speed、follow、forward、height、ground、collision、homing2 |
 | 4 | 見た目 | resize_*（a・w・h・s・x・y と start・min・max・interval・reverse）、anime、anime_interval、bright、color、rotate、alpha_butt、alpha_tip、flash、flash_image、shake |
@@ -121,7 +122,7 @@ fire(cut, {at = hit_target()}) -- 相手の所から出す
 
 ## 6. 合格試験（自作の数値だけ）
 
-- 段階1：§1 の見本を読み込み・保存・再読み込みして同じ。参照の先が無い・輪・知らない欄の扱い。`classic` を持たない作品の照合値が変わらない。
+- 段階1：§1 の見本を読み込み・保存・再読み込みして同じ。参照の先が無いと誤り、輪は通る、知らない欄は残る。`classic` を持たない作品の照合値が変わらない。
 - 段階2：解析資料 §11 の当たりの規則ごとに1件ずつ（動く弾の hard、止まった弾の hard=0 で1回、damage −1 でダメージなし、−2 以下で調べない、onehit、bom、next_first・next_interval・next_last・当たったとき）。rush と角度。gun_delay・delay。1刻み30と原作100コマの換算で、2秒の間に出る弾と当たりの回数が期待どおり。
 - 性能：原作式の弾2000発・ユニット500体で1刻みが今の試作06の基準を超えない（bench）。
 - C++ を変えた段階は Linux `.so` と Windows `.dll` を作り直して同梱する。
