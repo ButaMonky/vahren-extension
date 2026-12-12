@@ -1854,7 +1854,7 @@ func _ready() -> void:
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_fields.add_theme_constant_override("separation", 1)
-	inspector.add_child(_fields)
+	_inspector.body.add_child(_fields)
 	var views := HFlowContainer.new()
 	views.name = &"StoryTimelineActions"
 	bottom.add_child(views)
@@ -3353,7 +3353,7 @@ func select_track(i: int) -> void:
 	channel = channels[0] if not channels.is_empty() else ""
 	_rebuild()
 	if previous != selected:
-		(_fields.get_parent() as ScrollContainer).scroll_vertical = 0
+		_inspector.contents.scroll_vertical = 0
 	_sync_timeline()
 
 
@@ -4882,7 +4882,7 @@ func _open_property_details(prop: String) -> void:
 
 
 func _show_property_details() -> void:
-	var scroll := _fields.get_parent() as ScrollContainer
+	var scroll := _inspector.contents
 	if is_instance_valid(_property_details) and scroll.is_ancestor_of(_property_details):
 		scroll.ensure_control_visible(_property_details)
 
@@ -8681,7 +8681,7 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 	curve_toggle.toggled.connect(func(open: bool):
 		curves.visible = open
 		curve_toggle.text = "曲線と色の途中点を閉じる" if open else "曲線と色の途中点を開く"
-		var scroll := _fields.get_parent() as ScrollContainer
+		var scroll := _inspector.contents
 		if open and scroll != null:
 			scroll.ensure_control_visible.call_deferred(curves))
 	_fields.add_child(curves)
