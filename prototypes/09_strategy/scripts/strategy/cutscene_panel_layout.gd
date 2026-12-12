@@ -151,6 +151,8 @@ func _combine(parts: Array[Control], vertical: bool, title: String, area := -1) 
 			ratio = 0.4
 		parts[i].size_flags_stretch_ratio = 1.0
 		tail.size_flags_stretch_ratio = ratio
+		if title == "StoryColumnSplit" and parts.size() == 2 and tail == _panels.inspector:
+			divider.resized.connect(_fit_inspector.bind(divider, tail))
 		var layout_key := str(divider.name) + str(_areas) + str(_windows.keys()) + str(_closed.keys()) + str(_groups.map(func(g: Dictionary): return g.tabs))
 		divider.set_meta("layout_key", layout_key)
 		divider.split_offset = _offsets.get(layout_key, 0)
@@ -160,6 +162,15 @@ func _combine(parts: Array[Control], vertical: bool, title: String, area := -1) 
 			handle.gui_input.connect(_check_swap.bind(area, i, vertical))
 		tail = divider
 	return tail
+
+
+# イベント設定を開いたときも初期幅を確保する。手動の分割位置と最小幅は変更しない。
+func _fit_inspector(divider: SplitContainer, panel: Control) -> void:
+	var available := divider.size.x - divider.get_theme_constant("separation")
+	if available > 0:
+		# 分割時に端数が左へ寄っても、設定側を370px以上にする。
+		var preferred := minf(371.0, available * 0.5)
+		panel.size_flags_stretch_ratio = maxf(0.25, preferred / (available - preferred))
 
 
 # 同一エリア内の境界を隣の枠の外まで引き切ったときに限り入れ替える。

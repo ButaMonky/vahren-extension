@@ -74,7 +74,7 @@ func _run() -> void:
 	var menu := panel._menu(panel.menus.effects)
 	_check(menu.item_count == 15 and menu.get_item_text(1) == "クリッピング", "実機の追加メニュー")
 	menu.free()
-	var scroll := board._fields.get_parent() as ScrollContainer
+	var scroll := board._inspector.contents
 	var top := panel.strip.global_position
 	await _settle()
 	scroll.scroll_vertical = 500

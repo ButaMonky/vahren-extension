@@ -1,5 +1,5 @@
 # 選択中の帯の時間と設定をまとめる。スクロールしても時間表示は固定する。
-extends VBoxContainer
+extends HBoxContainer
 
 const MENU_PATH := "res://scripts/strategy/cutscene_inspector_menus.json"
 var board: Variant
@@ -14,6 +14,8 @@ var enabled: Button
 var groups := {}
 var folded := {}
 var contents: ScrollContainer
+var body := VBoxContainer.new()
+var rail := VScrollBar.new()
 var source_id := ""
 var frames := false
 var start := 0.0
@@ -26,12 +28,16 @@ func setup(editor: Control, scroll: ScrollContainer) -> void:
 	board = editor
 	menus = JSON.parse_string(FileAccess.get_file_as_string(MENU_PATH))
 	add_theme_constant_override("separation", 0)
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 2)
+	add_child(column)
 	var top := HBoxContainer.new()
 	top.name = &"StoryInspectorTime"
 	top.add_theme_constant_override("separation", 6)
 	time_area.add_theme_constant_override("margin_left", 6)
-	time_area.add_theme_constant_override("margin_right", 26)
-	add_child(time_area)
+	time_area.add_theme_constant_override("margin_right", 6)
+	column.add_child(time_area)
 	time_area.add_child(top)
 	strip.custom_minimum_size = Vector2(86, 48)
 	strip.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -41,9 +47,57 @@ func setup(editor: Control, scroll: ScrollContainer) -> void:
 	presets = _time_button(top, "プリセット", "preset")
 	effects = _time_button(top, "フィルタ効果を追加", "effects")
 	contents = scroll
-	scroll.size_flags_vertical = SIZE_EXPAND_FILL
-	add_child(scroll)
+	_setup_scroll(column)
 	clear_selection()
+
+
+# 時間表示を除く見出しと本文は一緒に動き、右端のバーだけは全高を使う。
+func _setup_scroll(column: VBoxContainer) -> void:
+	contents.size_flags_vertical = SIZE_EXPAND_FILL
+	contents.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	contents.gui_input.connect(_wheel)
+	rail.gui_input.connect(_wheel)
+	column.add_child(contents)
+	body.size_flags_horizontal = SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 0)
+	contents.add_child(body)
+	rail.name = &"StoryInspectorScroll"
+	rail.custom_minimum_size.x = 20
+	rail.custom_step = 48
+	rail.add_theme_stylebox_override("scroll", StyleBoxEmpty.new())
+	rail.add_theme_stylebox_override("scroll_focus", StyleBoxEmpty.new())
+	for state: String in ["", "_highlight", "_pressed"]:
+		var shade := Color("606060") if state.is_empty() else Color("808080") if state == "_highlight" else Color("a0a0a0")
+		var grip := StyleBoxFlat.new()
+		grip.bg_color = shade
+		grip.expand_margin_left = -4
+		grip.expand_margin_right = -4
+		grip.content_margin_top = 6
+		grip.content_margin_bottom = 6
+		rail.add_theme_stylebox_override("grabber" + state, grip)
+		rail.add_theme_icon_override("decrement" + state, _arrow(shade, false))
+		rail.add_theme_icon_override("increment" + state, _arrow(shade, true))
+	add_child(rail)
+	contents.get_v_scroll_bar().share(rail)
+
+
+# 標準のホイール量は表示高で変わるため、矢印と同じ量を使う。
+func _wheel(event: InputEvent) -> void:
+	if not event is InputEventMouseButton or not event.pressed or event.shift_pressed:
+		return
+	if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var direction := 1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1
+		rail.value += direction * rail.custom_step * event.factor
+		accept_event()
+
+
+# 矢印は上下とも20pxの領域に収める。
+func _arrow(shade: Color, down: bool) -> Texture2D:
+	var image := Image.create(20, 20, false, Image.FORMAT_RGBA8)
+	for i in 8:
+		var y := 6 + i
+		image.fill_rect(Rect2i(9 - i, 19 - y if down else y, 2 + i * 2, 1), shade)
+	return ImageTexture.create_from_image(image)
 
 
 # 背景と時間帯の境界。
@@ -104,9 +158,10 @@ func _draw_time_button(button: Button, key: String) -> void:
 # 選択解除時は前のボタンを参照しない。
 func clear_selection() -> void:
 	if title:
-		remove_child(title)
+		body.remove_child(title)
 		title.queue_free()
-	contents.visible = true
+	if board._fields != null:
+		board._fields.show()
 	title = null
 	enabled = null
 	master = null
@@ -127,8 +182,8 @@ func begin(track: Dictionary, kind: String) -> Button:
 	title = HBoxContainer.new()
 	title.name = &"StoryInspectorHeading"
 	title.add_theme_constant_override("separation", 0)
-	add_child(title)
-	move_child(title, 1)
+	body.add_child(title)
+	body.move_child(title, 0)
 	master = _fold_button(title, kind + (" [標準描画]" if track.kind != "audio" else ""), "all")
 	master.tooltip_text = board.track_title(track)
 	for symbol: String in ["◉", "⛓", "☼", "☷", "↻", "◇"]:
@@ -190,7 +245,7 @@ func refresh() -> void:
 		return
 	var closed: bool = folded.get("all", false)
 	master.text = ("▶ " if closed else "▼ ") + str(master.get_meta("label"))
-	contents.visible = not closed
+	board._fields.visible = not closed
 	for id: String in groups:
 		var button: Button = groups[id].button
 		var local: bool = folded.get(id, false)
