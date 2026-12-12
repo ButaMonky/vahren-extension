@@ -1056,7 +1056,7 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 				pause = maxi(pause, stop.index)
 	if pause >= 0 and pause < words.stops.size():
 		var chars: int = words.stops[pause].chars
-		frame.visible_characters = -1 if chars >= String(words.text).length() else chars
+		frame.visible_characters = -1 if chars >= int(words.count) else chars
 	frame["speaker"] = track.get("speaker", "")
 	# 遊ぶ画面が履歴・既読・オートに使う台詞の印（台詞の物だけ）。
 	frame["dialogue"] = Message.is_dialogue(track)
