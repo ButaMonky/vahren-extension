@@ -6,7 +6,7 @@ const LAYER_MIN := 1
 const LAYER_MAX := 100
 const LAYER_HARD_MAX := 10000  # 手書き JSON などで書ける段の番号の上限（これを超える値は不正）
 const SPARE_ROWS := 3  # タイムラインで、使っている段の下に空けて見せる段の数
-const MIN_ROWS := 6
+const MIN_ROWS := LAYER_MAX
 
 
 static func layer_of(track: Dictionary) -> int:
