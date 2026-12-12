@@ -7,6 +7,7 @@
 
 ```scope
 allow: prototypes/09_strategy/scripts/strategy/scenario_authoring.gd
+allow: prototypes/09_strategy/scripts/strategy/strategy_map_editor.gd
 allow: prototypes/09_strategy/tests/editor_issue_1546_repaired_ending_resume.gd
 allow: prototypes/09_strategy/tests/editor_issue_1546_repaired_ending_resume.gd.uid
 allow: docs/codex/reports/2026-12-12_ISSUE-1546-repaired-ending-resume.md
