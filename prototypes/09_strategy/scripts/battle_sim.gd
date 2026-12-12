@@ -1283,6 +1283,8 @@ func _objective_target(i: int, entry: Dictionary) -> Dictionary:
 		return {"list": "scenery", "k": k, "ob": ob} if k >= 0 else {}
 	if kind != "take" and kind != "hold":
 		return {}
+	if _objective_zone_count >= MAX_OBJECTIVE_BITS:
+		return {}   # 数える表は16件まで（clean・valid_entry も16件までに絞るので、ここは念のため）
 	var seconds := BattleObjectives.seconds_of(entry)
 	var target := {"bit": _objective_zone_count, "side": _attack_team if entry.winner == "attack" else 1 - _attack_team,
 		"need": maxi(1, seconds * rate())}
