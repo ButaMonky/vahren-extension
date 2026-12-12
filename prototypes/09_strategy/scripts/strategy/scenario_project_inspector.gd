@@ -222,6 +222,11 @@ class IssuePanel extends VBoxContainer:
 				and is_same(a.choice_option, b.choice_option)
 		if a.has("original_path") or b.has("original_path"):
 			return Author.Assets.same_use(a, b)
+		if a.get("route") == "event_particle_image" or b.get("route") == "event_particle_image":
+			for key: String in ["route", "id", "node", "track_path", "field", "sprite_key"]:
+				if a.get(key) != b.get(key):
+					return false
+			return Composition.same_identity(a.get("track_identity"), b.get("track_identity"))
 		if a.has("shot_ref") and b.has("shot_ref"):
 			return a.id == b.id and a.node == b.node and a.track_path == b.track_path \
 				and a.field == b.field and a.shot_ref == b.shot_ref \
@@ -255,6 +260,7 @@ static func inspect(data: Dictionary, asset_root := "") -> Array[Dictionary]:
 	_inspect_people(result, _records(data.get("persons")), factions, bases, data)
 	_inspect_skill_effects(result, data)
 	result.append_array(Author.skill_particle_image_issues(data))
+	result.append_array(Author.event_particle_image_issues(data))
 	_inspect_equipment(result, data)
 	var intro: Variant = data.get("intro_events", {})
 	var timing_warnings: Array[Dictionary] = []
@@ -467,7 +473,7 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 		if not _chapter_exists(event.get("next_event", ""), events):
 			_add(out, "event", id, label + "の次章が見つかりません。")
 		if out.size() == count:
-			var invalid := Flow.validate(event)
+			var invalid := Flow.validate(event, false, true)
 			if not invalid.is_empty():
 				_add(out, "event", id, label + "　" + invalid)
 			else:

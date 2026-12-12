@@ -6505,20 +6505,22 @@ class EmissionGuide extends Control:
 
 
 # 粒の画像は読み込んだときに作品へ取り込み、元のファイルを外しても使える。
-func _particle_sprite_settings(emitter: Dictionary) -> void:
+func _particle_sprite_settings(emitter: Dictionary, repair_path: Array = []) -> void:
 	_label("粒の絵")
 	var status := Label.new()
 	status.name = &"StoryParticleImageStatus"
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_button(_fields, "PNG一枚を選ぶ…", _choose_particle_png.bind(emitter, status, false)).name = &"StoryParticleImage"
-	var sequence := _button(_fields, "連番PNGを選ぶ…", _choose_particle_png.bind(emitter, status, true))
+	_button(_fields, "PNG一枚を選ぶ…",
+		_choose_particle_png.bind(emitter, status, false, Vector3i.ZERO, repair_path)).name = &"StoryParticleImage"
+	var sequence := _button(_fields, "連番PNGを選ぶ…",
+		_choose_particle_png.bind(emitter, status, true, Vector3i.ZERO, repair_path))
 	sequence.name = &"StoryParticleSequence"
 	sequence.tooltip_text = "連番はファイル名の数字順に取り込みます。"
-	_button(_fields, "格子シートを選ぶ…", _particle_sheet_setup.bind(emitter, status)).name = &"StoryParticleSheet"
+	_button(_fields, "格子シートを選ぶ…", _particle_sheet_setup.bind(emitter, status, repair_path)).name = &"StoryParticleSheet"
 	_fields.add_child(status)
 	var sprite: Dictionary = emitter.get("sprite", {})
 	status.text = "丸い粒" if sprite.is_empty() else "取り込んだ絵　%dコマ" % int(sprite.frames)
-	if sprite.is_empty():
+	if sprite.is_empty() or not repair_path.is_empty():
 		return
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -6571,7 +6573,7 @@ func _set_particle_sprite_pivot(value: float, sprite: Dictionary, axis: int) -> 
 	_changed("粒の絵の支点を変更")
 
 
-func _particle_sheet_setup(emitter: Dictionary, status: Label) -> void:
+func _particle_sheet_setup(emitter: Dictionary, status: Label, repair_path: Array) -> void:
 	var panel := ConfirmationDialog.new()
 	panel.name = &"StoryParticleSheetSettings"
 	panel.title = "格子シートのコマ"
@@ -6587,14 +6589,20 @@ func _particle_sheet_setup(emitter: Dictionary, status: Label) -> void:
 	rows.name = &"StoryParticleSheetRows"
 	count.name = &"StoryParticleSheetFrames"
 	panel.confirmed.connect(func():
-		_choose_particle_png(emitter, status, false, Vector3i(int(columns.value), int(rows.value), int(count.value)))
+		_choose_particle_png(emitter, status, false, Vector3i(int(columns.value), int(rows.value), int(count.value)), repair_path)
 		panel.queue_free())
 	panel.canceled.connect(panel.queue_free)
 	add_child(panel)
 	panel.popup_centered(Vector2i(410, 180))
 
 
-func _choose_particle_png(emitter: Dictionary, status: Label, sequence: bool, sheet := Vector3i.ZERO) -> void:
+func _choose_particle_png(emitter: Dictionary, status: Label, sequence: bool, sheet: Vector3i, repair_path: Array) -> void:
+	if not is_instance_valid(status) or status.is_queued_for_deletion():
+		return
+	var target := _particle_image_target(repair_path)
+	if not is_same(target.get("emitter"), emitter):
+		return
+	var opened := {"shot": shot, "track": target, "sprite": emitter.get("sprite", {}).duplicate(true)}
 	var chooser := FileDialog.new()
 	chooser.name = &"StoryParticleImageFile"
 	chooser.title = "粒の絵にするPNG"
@@ -6603,18 +6611,35 @@ func _choose_particle_png(emitter: Dictionary, status: Label, sequence: bool, sh
 	chooser.filters = PackedStringArray(["*.png ; 透過PNG"])
 	chooser.files_selected.connect(func(paths: PackedStringArray):
 		chooser.queue_free()
-		_import_particle_png(paths, emitter, status, true, sheet))
+		_import_particle_png(paths, emitter, status, true, sheet, repair_path, opened))
 	chooser.file_selected.connect(func(path: String):
 		chooser.queue_free()
-		_import_particle_png(PackedStringArray([path]), emitter, status, false, sheet))
+		_import_particle_png(PackedStringArray([path]), emitter, status, false, sheet, repair_path, opened))
 	chooser.canceled.connect(chooser.queue_free)
 	add_child(chooser)
 	chooser.popup_centered_ratio(0.65)
 
 
+# 検査で選んだ埋め込み帯を使う。通常の選択では現在の帯だけを使う。
+func _particle_image_target(repair_path: Array) -> Dictionary:
+	if repair_path.is_empty():
+		var current := _current()
+		return current if current.get("kind") == Cuts.PARTICLE and not current.get("locked", false) else {}
+	if _repair_track_path != repair_path or _current().get("id") != repair_path[0] \
+			or not Composition.locked_track_at_path(shot, repair_path).is_empty():
+		return {}
+	var target := Composition.track_at_path(shot, repair_path)
+	return target if target.get("kind") == Cuts.PARTICLE else {}
+
+
 func _import_particle_png(paths: PackedStringArray, emitter: Dictionary, status: Label,
-		sequence: bool, sheet: Vector3i) -> void:
-	if paths.is_empty() or not is_instance_valid(status) or not is_same(_current().get("emitter"), emitter):
+		sequence: bool, sheet: Vector3i, repair_path: Array, opened: Dictionary) -> void:
+	if paths.is_empty() or not is_instance_valid(status) or status.is_queued_for_deletion() \
+			or not is_same(shot, opened.shot):
+		return
+	var target := _particle_image_target(repair_path)
+	if not is_same(target, opened.track) or not is_same(target.get("emitter"), emitter) \
+			or emitter.get("sprite", {}) != opened.sprite:
 		return
 	if paths.size() > Cuts.ParticleSprites.MAX_FRAMES:
 		status.text = "連番は%dコマまで取り込めます。" % Cuts.ParticleSprites.MAX_FRAMES
@@ -6813,6 +6838,10 @@ func _composition_settings(track: Dictionary) -> void:
 			if child.get("kind") == Cuts.COMPOSITION and child.has("shot_ref"):
 				_label("埋め込んだ帯「%s」　%s" % [child.get("title", child.id), _composition_label(child)]).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				_button(_fields, "参照先を選び直す…", _choose_composition.bind(child, -1, _repair_track_path.duplicate())).name = "StoryCompositionChange"
+			elif child.get("kind") == Cuts.PARTICLE and child.get("emitter") is Dictionary \
+					and Composition.locked_track_at_path(shot, _repair_track_path).is_empty():
+				_label("埋め込んだ帯「%s」" % track_title(child)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				_particle_sprite_settings(child.emitter, _repair_track_path.duplicate())
 	else:
 		_button(_fields, "参照先を選ぶ…", _choose_composition.bind(track)).name = "StoryCompositionChange"
 	_source_offset_field(track, "元の演出の何秒から使うか", &"StoryCompositionSourceIn",

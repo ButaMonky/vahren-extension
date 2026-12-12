@@ -226,9 +226,9 @@ static func split_track(shot: Dictionary, index: int, at: float, new_id: String)
 
 
 # 埋め込んだ演出も含めて同じ形式で検査する。
-static func validate(shot: Variant) -> String:
+static func validate(shot: Variant, allow_damaged_particle_images := false) -> String:
 	var count: Array[int] = [0]
-	return _validate(shot, 0, count)
+	return _validate(shot, 0, count, allow_damaged_particle_images)
 
 
 # 同じ場面の描画順で、土台（分割した区切りを含む）の直後にクリップ帯が続くことを確かめる。
@@ -302,7 +302,7 @@ static func upgrade_layer_order(shot: Dictionary, depth := 0) -> Dictionary:
 	return result
 
 
-static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
+static func _validate(shot: Variant, depth: int, count: Array[int], allow_damaged_particle_images: bool) -> String:
 	if depth > COMPOSITION_MAX_DEPTH:
 		return "演出の入れ子は%d段までです。" % COMPOSITION_MAX_DEPTH
 	if not shot is Dictionary or not _num(shot.get("duration")) or float(shot.duration) <= 0.0:
@@ -446,15 +446,17 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			if not track.emitter.get("sprite_tint", false) is bool:
 				return "トラック「%s」の粒子画像の色の設定を確認してください。" % track.id
 			if track.emitter.has("sprite"):
-				var problem := ParticleSprites.validate(track.emitter.sprite)
-				if not problem.is_empty():
+				var sprite: Variant = track.emitter.sprite
+				var problem := ParticleSprites.validate(sprite)
+				if not problem.is_empty() and (not allow_damaged_particle_images
+						or ParticleSprites.repairable_image_problem(sprite).is_empty()):
 					return "トラック「%s」の粒子画像　%s" % [track.id, problem]
 			if not Bursts.valid(track.emitter):
 				return "トラック「%s」の一斉発生のコマ・個数・周期を確認してください。" % track.id
 			if not ParticleCollision.valid(track.emitter.get("colliders", [])):
 				return "トラック「%s」の粒子の衝突形状・座標・反応を確認してください。" % track.id
 		if kind == COMPOSITION:
-			var problem := _composition_problem(track, depth, count)
+			var problem := _composition_problem(track, depth, count, allow_damaged_particle_images)
 			if not problem.is_empty():
 				return "トラック「%s」：%s" % [track.id, problem]
 		var props: Variant = track.get("properties", {})
@@ -686,7 +688,8 @@ static func _media_time(track: Dictionary, at: float) -> float:
 
 
 # 参照の実在は作品側で確かめる。ここでは指定の形と埋め込んだ子を検査する。
-static func _composition_problem(track: Dictionary, depth: int, count: Array[int]) -> String:
+static func _composition_problem(track: Dictionary, depth: int, count: Array[int],
+		allow_damaged_particle_images: bool) -> String:
 	if not _valid_source_in(track):
 		return "入れ子の素材を読み始める時刻を確認してください。"
 	if not track.get("loop", false) is bool:
@@ -696,7 +699,7 @@ static func _composition_problem(track: Dictionary, depth: int, count: Array[int
 	if track.has("shot") == track.has("shot_ref"):
 		return "入れ子は参照する演出か、埋め込んだ演出の片方を指定してください。"
 	if track.has("shot"):
-		var problem := _validate(track.shot, depth + 1, count)
+		var problem := _validate(track.shot, depth + 1, count, allow_damaged_particle_images)
 		if problem.is_empty() and track.get("loop", false):
 			var length := float(track.shot.duration)
 			if not _valid_composition_loop(track, length):
