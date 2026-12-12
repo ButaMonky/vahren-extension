@@ -112,7 +112,7 @@
 
 ### 3.2 `person_get(id, key)` → 値（読むだけ）
 - 欄：`id`・`name`・`faction`・`base`・`leader`・`troop`・`troops`・`max_troops`（`core.max_troops`）・`level`・`exp`・`battle_skill`・`skills`（配列）・`cost`・`alive`・`employed`・`acted`・`faction_leader`・`merits`・`trust`・`money`・`contract_months`・`battle_bonuses`（表）・`in_battle`（戦略では false）。
-- 表・配列は**写し**を返す（書き換えてもゲームは変わらない）。無い人材 ID は `nil`。知らない欄は誤り。
+- 表・配列は**写し**を返す（書き換えてもゲームは変わらない）。無い人材 ID は `nil`。知らない欄は誤り。空の表（例：空の `battle_bonuses`）は Lua では配列と辞書を区別できないので空の配列で返る。
 - 章の Lua の今の `person_level(id)` などはそのまま残す（Q7 で同じ VM に入れるとき、名前の重なりだけ確かめる）。
 
 ### 3.3 置き場所
@@ -120,7 +120,7 @@
   ```gdscript
   # persons は並びの決まった人材の辞書の配列。context は {"in_battle": {id: true}, "leaders": {id: true}, "max_troops": Callable} など
   static func filter(persons: Array, spec: Dictionary, context: Dictionary) -> Variant   # ID の配列、誤りなら String（where・sort・limit は Lua 側）
-  static func read(person: Dictionary, key: String, context: Dictionary) -> Variant     # §3.2。知らない欄は String の誤り
+  static func read(person: Dictionary, key: String, context: Dictionary) -> Variant     # §3.2。知らない欄は null（呼ぶ側が先に known_field(key) で確かめる。String の値の欄と誤りの文を区別できないため）
   static func snapshot(core) -> Array    # 戦闘へ渡す写し（§5.1）。person_order の順
   ```
 - 新規 `scripts/strategy/strategy_lua.gd`（戦略の Lua の入れ物）：VM を1つ持ち（`memory_limit` 4MiB、`base`・`debug` だけ、`debug` は命令数の上限のためだけ）、`lua_list_lib.gd`・`find_persons`・`person_get` と、呼び所の関数（§4）を入れる。
