@@ -396,7 +396,7 @@ static func validate(value: Variant, allow_unresolved_refs := false, allow_missi
 		if base.has(BattleTime.BASE_FIELD) and BattleTime.authored_seconds(base[BattleTime.BASE_FIELD]) == 0:
 			return "拠点「%s」の戦闘の制限時間は1〜%d秒で指定してください。" % [base.id, BattleTime.MAX_AUTHORED_SECONDS]
 		if base.has(BattleObjectives.BASE_FIELD) and not BattleObjectives.valid(base[BattleObjectives.BASE_FIELD]):
-			return "拠点「%s」の戦闘の勝ち条件を確認してください（倒す相手と、勝つ側が要ります）。" % base.id
+			return "拠点「%s」の戦闘の勝ち条件を確認してください（倒す・壊す・取る・占領する対象と、勝つ側が要ります。取る・占領は秒数も確かめてください）。" % base.id
 		bases[base.id] = true
 	for key in ["roads", "retreat_routes", "closed_roads"]:
 		var links: Variant = value.get(key, [])

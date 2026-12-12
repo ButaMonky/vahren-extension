@@ -700,12 +700,12 @@ func _slider(label: String, lo: float, hi: float, step: float, value: float, app
 
 # 数値や素材の設定とは別に、置いた物ひとつにイベント用の名前を付ける。
 func _event_name_field(ob: Dictionary) -> void:
-	_inspector.add_child(editor.make_label("イベントで使う名前"))
+	_inspector.add_child(editor.make_label("名前（イベント・勝ち条件で使う）"))
 	var row := HBoxContainer.new()
 	var field := LineEdit.new()
 	field.name = "ObjectEventName"
 	field.text = String(ob.get("event_name", ""))
-	field.placeholder_text = "例：北の橋（空欄でも可）"
+	field.placeholder_text = "例：北の門（空欄でも可）"
 	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	field.text_submitted.connect(_apply_event_name.bind(field, ob))
 	row.add_child(field)
