@@ -1,0 +1,128 @@
+# 原作式の技（kind `classic`）：原作の弾の仕組みを再現する汎用の技
+
+- 作者の決定（2026-12-12）：案 A。**データが正本、Lua は同じ部品を呼ぶもう一つの書き方**。技ごとに部品の木を持ち、共通の部品は別の技の部品を参照する。後で作る技のエディター（今の `combat_skill_editor.gd` を育てる）でそのまま使え、再現した技が技の作り方のお手本になること。設計案は Claude Docs「原作式の技 設計案」。
+- 目的：原作ヴァーレントゥーガの技（弾1つを大きさ・連射・扇・落下・次の技へのつなぎなどの項目で組み立てる仕組み）を、原作の値のまま Ex で動かす。原作のファイルは読まない（作品の JSON の欄として持つ）。
+- 関係：能力・ダメージの式・属性・耐性・MP・状態異常は [BATTLE-VT-COMBAT.md](BATTLE-VT-COMBAT.md)（新方式 `"combat": "vt"`）を使う。召喚は BATTLE-SUMMON-SKILLS.md の `summon`、合図は BATTLE-HOOKS.md の `hooks`、状態は `effect_defs`。原作式の側で同じものを作り直さない。
+- 根拠：原作の解析資料 Vahren.exe-research-open の `REF_SIMPLE_BATTLE_ENGINE.md` §5（行動）・§9（ダメージ）・§10〜11（技の連鎖と飛び道具）・§16（召喚と回復）。資料の本文はこのリポジトリに入れない。
+- 他作品の画像・名前・数値はこのリポジトリに入れない。試験と見本は自作の名前と数値だけで作る。
+
+## 用語（初心者向け）
+- **部品**：弾1つぶんの設定。原作の `skill` 1つにあたる。技は部品の木で、入口の部品から「次の部品」をたどる。
+- **コマ**：原作の時間の単位。1秒＝100コマ。Ex の戦闘は1秒30刻みなので、原作式の弾は1刻みに約3.3コマぶん進める。
+- **px**：原作の距離の単位。1マス＝32px。
+- **参照**：別の技の部品を名前で指すこと。何百の兵が使う斬撃などを1か所に書くため。
+
+## 1. データの形
+
+`battle_skills` の1件として持つ。今ある技の欄（`name`・`help`・`cast_lua`・`on_hit_lua`・`hooks` など）はそのまま使える。
+
+```json
+"bolt_sample": {
+  "name": "見本の雷の矢",
+  "kind": "classic",
+  "help": "まっすぐ飛び、当たると小さく弾ける",
+  "entry": "shot",
+  "parts": {
+    "shot": {
+      "note": "矢をまっすぐ飛ばす（当たると spark を出す）",
+      "func": "missile",
+      "attr": "thunder",
+      "str": {"type": "attack", "pct": 100},
+      "check": 300, "range": 320, "speed": 12,
+      "w": 24, "h": 8, "image": "bolt",
+      "next": ["spark"]
+    },
+    "spark": {
+      "note": "当たった所で小さく弾ける範囲攻撃",
+      "func": "missile",
+      "str": {"type": "magic", "pct": 30},
+      "speed": 0, "time": 20, "w": 48, "h": 48, "bom": true,
+      "resize_interval": 2, "resize_w": 4, "resize_h": 4,
+      "next": ["soldier_slash#cut"], "next_last": true
+    }
+  }
+}
+```
+
+- `entry`：入口の部品名（必須）。`parts`：部品の名前 → 部品（1〜256 件）。部品名は英数字と `_`（1〜48 文字）。
+- 部品を指す所（`next`・`next2`〜`next4`・`pair_next`・`just_next`）は、同じ技の部品名、または `技ID#部品名`（別の技の部品）。指した先が無い → 読み込みで誤り。部品の輪（自分に戻る）は許し、実行時に1つの技から出る弾の数の上限で止める。
+- `next_first`・`next_last`・`next_order`・`joint_skill` は真偽の欄（「いつ次の部品を出すか」などの切り替え）。
+- `note`：部品の一行の説明（エディターと「Lua で書くと」に出る）。任意、200 文字以内。
+- 数値は原作の単位（px・コマ・%）。真偽は `true/false`（原作の `on/off` は変換で直す）。
+- 原作と同じ欄の名前を使う。欄の一覧は §3。
+
+## 2. 動き方（C++、REF_SIMPLE_BATTLE_ENGINE §5・§11 に合わせる）
+
+### 2.1 技を使う（持ち主の行動の回）
+1. 発動の条件：`mp` が足りる、`gun_delay` の待ちが残っていない、目標との距離（当たりの四角の中心どうし）が `range_min < 距離 ≤ check`。`cast_lua` があれば最後にそれ。
+2. 使えたら：`mp` を減らす、`delay`・`gun_delay`・`slow_per`／`slow_time` を持ち主に書く、`slide` があれば撃ち手を動かす。
+3. 入口の部品を `rush` 回（0 なら1）出す。`rush_interval` コマずつずらし、`rush_degree`・`rush_random_degree` で角度をずらす。
+4. `func`：`sword`＝隣の敵がいるときだけ、`missile`＝弾、`heal`＝回復（§3 段階3）、`summon`・`status`＝段階6。
+
+### 2.2 弾の1コマ
+```
+終わっていれば消す
+wait_time コマ待つ
+大きさ・透明度の変化（resize 系。当たりの四角も変わる）
+動く（speed・homing・start_degree・movetype）。進んだ距離に |speed| を足す
+経過が time を超えた、または進んだ距離が range 以上 → 終わり（next_last の部品を出す）
+next_interval があり 経過 % next_interval == 0 → 次の部品を出す
+当たりを調べるコマか：
+  動く弾（speed≠0）：経過 ≥ damage かつ（hard==0 か 経過 % hard == 0）
+  止まった弾（speed==0）：hard≠0 なら 経過 % hard == 0、hard==0 なら 経過 == damage+1 の1回
+  damage < −1 なら調べない（演出だけ）
+当たり：bom なら範囲の全員、でなければ最初の1体
+  1回の当たり：damage ≥ 0 かつ str があればダメージ（BATTLE-VT-COMBAT の式）
+               next_interval==0 で next_first でなければ、当たった所から次の部品
+               onehit なら終わり。hard==0 なら終わり（貫かない）
+```
+- 次の部品を出す時：`next_first`＝最初のコマ、`next_interval`＝その間隔ごと、`next_last`＝終わるとき、どれでもない＝当たったとき。`next`・`next2`〜`next4`・`pair_next`・`joint_skill` の違いは段階2で解析資料と照らして決め、試験に書く。
+- 原作のコマは整数で数える。Ex の1刻みの間に `floor(累計秒 × 100)` まで進め、刻みをまたいでもコマ数がずれないようにする。
+- 弾の更新順は作られた順（番号）。辞書の並びに頼らない。
+- 位置は内部で px のまま持ち、表示と他の仕組みに渡すときに ÷32 でマスに直す。高さはその場の地面に置く（Ex の高さ補正はダメージの式の側で掛かる）。
+
+## 3. 欄の一覧と段階
+
+| 段階 | まとまり | 欄 |
+|---|---|---|
+| 2 | 基本 | func（sword・missile）、attr、str、str_ratio、damage、range、range_min、check、speed、w、h、time、homing、bom、mp、image、icon、sound、msg |
+| 2 | 当たり方 | hard、onehit、knock、knock_power、knock_speed、slow_per、slow_time、attack_us、send_target、add、add_per |
+| 2 | つなぎ | 部品を指す：next、next2、next3、next4、pair_next、just_next。真偽：next_first、next_last、next_order、joint_skill。数：next_interval、delay。gun_delay（名前*回数） |
+| 2 | 弾の出し方 | rush、rush_interval、rush_degree、rush_random_degree、d360、start_degree、start_random_degree、start_degree_type、random_space、random_space_min、wait_time、offset、origin |
+| 4 | 動きの型 | movetype（drop・swing・throw・arc・circle）、drop_degree、slide、slide_speed、follow、forward、height、ground、collision、homing2 |
+| 4 | 見た目 | resize_*（a・w・h・s・x・y と start・min・max・interval・reverse）、anime、anime_interval、bright、color、rotate、alpha_butt、alpha_tip、flash、flash_image、shake |
+| 3 | 回復 | func=heal、allfunc（回復の対象は解析 §16.2） |
+| 6 | 大きな機能 | func=summon（`summon` の欄へ）、func=status（`effect_defs` へ）、yorozu、special、add_all、afterdeath、wave、ray、force_ray、cutin、picture |
+
+- 知らない欄は読み込みで警告し、保存のときは消さずに残す（後の段階で効くようにするため）。
+- 欄ごとの日本語の名前と一行の説明は、`combat_skill.gd` に表 `CLASSIC_FIELDS` として持つ（エディター・Lua 表示・検査が同じ表を使う）。
+
+## 4. Lua の関数（段階5）
+
+同じ部品を Lua から作れる。命中時・合図・発動条件の Lua の中で使う。
+```lua
+local cut = shot{ func = "missile", str = {type = "attack", pct = 100}, speed = 0, range = 80, damage = -3 }
+cut:next{ shot{ str = {type = "attack", pct = 50}, bom = true, w = 48, h = 48 } }
+fire(cut)                      -- 持ち主から目標へ撃つ
+fire(cut, {at = hit_target()}) -- 相手の所から出す
+```
+- `shot{...}` の欄は §3 と同じ名前。`skill_part("技ID#部品名")` で保存済みの部品を取り出せる。
+- エディターの「Lua で書くと」は、保存された技をこの形の文字にして出す（読み取り専用・写せる）。逆向き（Lua → データ）は作らない。
+- 撃つ要求は Lua の中では貯めるだけ。Lua が終わった後に戦闘がまとめて出す（今の `status_apply` などと同じ）。
+
+## 5. 段階（1 Issue につき 1 PR）
+
+1. **保存の形と検査**（GDScript）：§1 の読み込み・検査・保存、`CLASSIC_FIELDS`、参照の解決、今の作品が変わらないこと。
+2. **弾の基本**（C++）：§2 と §3 の段階2。BATTLE-VT-COMBAT の段階2（新方式の式）の後。
+3. **回復**：func=heal。
+4. **動きの型と見た目**：§3 の段階4。
+5. **Lua の関数と「Lua で書くと」**：§4。
+6. **大きな機能**：召喚・状態・yorozu・special・afterdeath・wave・ray など。1つずつ Issue を分け、BATTLE-SUMMON-SKILLS・BATTLE-HOOKS の取り込みの後。
+7. **エディター**：部品の木・選んだ部品の欄・再生と Lua 表示の3列。イベントエディター関係のファイルは触らない。
+
+## 6. 合格試験（自作の数値だけ）
+
+- 段階1：§1 の見本を読み込み・保存・再読み込みして同じ。参照の先が無いと誤り、輪は通る、知らない欄は残る。`classic` を持たない作品の照合値が変わらない。
+- 段階2：解析資料 §11 の当たりの規則ごとに1件ずつ（動く弾の hard、止まった弾の hard=0 で1回、damage −1 でダメージなし、−2 以下で調べない、onehit、bom、next_first・next_interval・next_last・当たったとき）。rush と角度。gun_delay・delay。1刻み30と原作100コマの換算で、2秒の間に出る弾と当たりの回数が期待どおり。
+- 性能：原作式の弾2000発・ユニット500体で1刻みが今の試作06の基準を超えない（bench）。
+- C++ を変えた段階は Linux `.so` と Windows `.dll` を作り直して同梱する。
