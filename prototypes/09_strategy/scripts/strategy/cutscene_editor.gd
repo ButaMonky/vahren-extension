@@ -171,6 +171,8 @@ var _marker_frames: SpinBox
 var _marker_delete: Button
 # #1193：クリック待ちを動かせなかった理由を、時刻の欄の下にホバーなしで出す。
 var _marker_notice: Label
+# #1192：演出の長さを短くできなかったときの原因（Limits.duration_limit の結果）。案内のボタンで移る先。
+var _length_limit := {}
 var _marker_previous: Button
 var _marker_next: Button
 var _marker_index := -1
@@ -4255,20 +4257,52 @@ func _length_field() -> void:
 	var holder: Array[SpinBox] = []
 	holder.append(_number_with_frames("演出の長さ", shot.duration, 0.1, 600.0, func(value: float):
 		_set_shot_duration(value, holder[0]), 0.01, &"StoryShotLength"))
+	# #1192：短くできなかった理由と、原因の位置へ移るボタンを長さの欄のすぐ下に置く（ふだんは隠す）。
+	var notice := _label("")
+	notice.name = &"StoryShotLengthNotice"
+	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	notice.hide()
+	var reveal := _button(_fields, "原因の位置へ移る", _reveal_length_limit)
+	reveal.name = &"StoryShotLengthReveal"
+	reveal.tooltip_text = "長さを決めている帯や目印の時刻へ再生位置を移します。帯の表示や鍵は変えません。"
+	reveal.hide()
+	holder[0].set_meta("length_notice", [notice, reveal])
 
 
 # 帯や目印の終端を残せる長さにそろえ、入力欄にもその長さを戻す。
 func _set_shot_duration(value: float, field: SpinBox) -> void:
-	var required := 0.1
-	for track: Dictionary in shot.tracks:
-		required = maxf(required, float(track.end))
-	for marker: Dictionary in _markers():
-		required = maxf(required, float(marker.time))
+	var limit := Limits.duration_limit(shot, 0.1)
+	var required := float(limit.required)
 	shot.duration = maxf(required, value)
+	# #1192：短くできなかったときは、最短値と原因（帯・クリック待ち・止めない目印）を欄の下に出す。
+	var reason := Limits.duration_limit_text(shot, limit, value, track_title) if value < required - Limits.SAME_TIME else ""
+	_length_limit = limit if not reason.is_empty() else {}
+	for control: Control in field.get_meta("length_notice", []):
+		control.visible = not reason.is_empty()
+		if control is Label:
+			(control as Label).text = reason
 	field.set_value_no_signal(shot.duration)
 	_sync_frames(field)
 	_refresh_markers()
 	_changed("演出の長さを変更")
+
+
+# #1192：長さを決めている目印を選ぶか、帯の行を見える所まで送り、その時刻へ再生位置を移す。表示設定や鍵は変えない。
+func _reveal_length_limit() -> void:
+	if _length_limit.is_empty():
+		return
+	var at := float(_length_limit.required)
+	var markers: Array = _length_limit.markers
+	var tracks: Array = _length_limit.tracks
+	pause()
+	if not markers.is_empty():
+		_select_marker(int(markers[0]))
+	else:
+		seek(at)
+	if not tracks.is_empty():
+		_reveal_track(int(tracks[0]))
+	_timeline.reveal_time(at)
+	_timeline.queue_redraw()
 
 
 func _refresh_term_style() -> void:
