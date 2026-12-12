@@ -168,6 +168,8 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 		u.vt_action_gauge = rng.range(rules.vt.action_reset_min, rules.vt.action_reset_max);
 		u.vt_skill_gauge = rng.range(0.0f, rules.vt.action_border);
 	}
+	// 新方式：戦闘開始時（召喚も）の魔力は最大（§4）。乱数は引かない。
+	if (rules.vt.enabled) u.vt_mp = std::max(0.0f, t.vt.mp);
 	u.facing = sq.facing;
 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
 	sq.members.push_back(u.id);
@@ -231,6 +233,7 @@ bool Battle::transform_unit(int id, int type) {
 	if (rules.vt.enabled) {
 		u.vt_action_gauge = rules.vt.action_border;
 		u.vt_skill_gauge = rules.vt.action_border;
+		u.vt_mp = std::min(u.vt_mp, std::max(0.0f, t.vt.mp));   // 魔力は今のまま、次の姿の最大で頭打ち
 	}
 	u.strike = {};
 	u.volley = {};
@@ -1145,6 +1148,7 @@ void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int pr
 			has_projectile_volleys = true;
 			u.volley = {target ? target->id : -1, tick, first, volley.count, -1, target ? Vec2{} : point, !target, profile};
 			if (rules.vt.enabled) u.vt_skill_gauge = 0.0f;   // 新方式：使い始めでゲージ2を0へ（撃ち終わりでも0へ）
+			vt_spend_mp(u, t);   // 新方式：連射の魔力は撃ち始めの1回だけ減らす
 			advance_projectile_volley(u, t);
 			return;
 		}
@@ -1181,6 +1185,7 @@ void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int pr
 		attack(u, *target, false, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
 	}
 	spend_skill(u, t.cooldown * u.m_cooldown);
+	vt_spend_mp(u, t);
 }
 
 // 戦闘不能の本人には、命令で新しく始めた技だけを進める。
@@ -1263,7 +1268,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		const float step = u.fly || chosen.ranged ? 0.0f : chosen.fixed_strike.lunge_distance;
 		const bool in_reach = target ? target->alive && target->team != u.team &&
 				can_attack(u, *target, step, false, order->profile) : can_aim_at(u, point, order->profile);
-		if (skill_ready(u) && in_reach && casts.permits(u, target, tick, order->profile)) {
+		if (skill_ready(u, order->profile) && in_reach && casts.permits(u, target, tick, order->profile)) {
 			const Vec2 delta = point - u.pos;
 			if (delta.length_sq() > 0) u.facing = delta.normalized();
 			start_attack(u, target, point, step, order->profile);
@@ -1275,6 +1280,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	if (rules.vt.enabled && vt_border_reached(u.vt_action_gauge)) {
 		action_round = true;
 		u.vt_action_gauge = rng.range(rules.vt.action_reset_min, rules.vt.action_reset_max);
+		vt_regen(u);   // 自然回復（§3.2・§4）
 	}
 	int tgt = t.ally_heal_amount > 0 || t.ally_buff.enabled ? -1 : u.target;
 	if (tgt >= 0 && !units[tgt].alive) {
@@ -2424,7 +2430,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 		const UnitType &type = types[profile < 0 ? caster.type : profile];
 		if (order && (caster.volley.active() || caster.strike.start_tick >= 0 ||
 				caster.area_burst.start_tick >= 0 || caster.summon_start >= 0)) continue;
-		if (type.ally_heal_amount <= 0 || !caster.alive || caster.fixed || !skill_ready(caster) ||
+		if (type.ally_heal_amount <= 0 || !caster.alive || caster.fixed || !skill_ready(caster, profile) ||
 				caster.team < 0 || caster.team >= (int)wounded.size()) {
 			continue;
 		}
@@ -2464,6 +2470,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 			caster.facing = direction.normalized();
 		}
 		spend_skill(caster, type.cooldown * caster.m_cooldown);
+		vt_spend_mp(caster, type);
 		events.push_back({EV_HEAL, caster.id, best->id, 0, recovered, profile});
 	}
 }
@@ -2718,7 +2725,7 @@ void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHand
 		const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(caster.id);
 		const int profile = order ? order->profile : -1;
 		const UnitType &type = types[profile < 0 ? caster.type : profile];
-		if (!type.ally_buff.enabled || !caster.alive || caster.fixed || !skill_ready(caster)) continue;
+		if (!type.ally_buff.enabled || !caster.alive || caster.fixed || !skill_ready(caster, profile)) continue;
 		if (!order && vt_walking(caster)) continue;   // 新方式：歩いている間は技を始めない
 		if (order ? (caster.volley.active() || caster.strike.start_tick >= 0 ||
 				caster.area_burst.start_tick >= 0 || caster.summon_start >= 0) : tick < caster.next_search) continue;
@@ -2747,6 +2754,7 @@ void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHand
 			events.push_back({EV_BUFF, caster.id, id, 0, (float)type.ally_buff.stacks, profile});
 		}
 		spend_skill(caster, type.cooldown * caster.m_cooldown);
+		vt_spend_mp(caster, type);
 		if (chosen.size() == 1 && chosen[0] != caster.id) {
 			const Vec2 direction = units[chosen[0]].pos - caster.pos;
 			if (direction.length_sq() > 0) caster.facing = direction.normalized();
@@ -2931,6 +2939,16 @@ float Battle::vt_strength(const Unit &u, const UnitType &t) const {
 float Battle::vt_action_speed(const UnitType &t) const {
 	if (t.vt.action_speed >= 0.0f) return t.vt.action_speed;
 	return rules.vt.action_border / (std::max(t.cooldown, dt) * 100.0f);
+}
+
+// 行動の回の自然回復（§3.2・§4）：体力に hprec、魔力に mprec を足す（最大まで）。倒れた兵・建物は除く。
+// 毒の間は hprec、沈黙の間は mprec を足さない（判定の入口だけ。状態異常は段階④）。乱数は引かない。
+void Battle::vt_regen(Unit &u) {
+	if (!rules.vt.enabled || !u.alive || u.fixed) return;
+	const VtStats &v = types[u.type].vt;
+	if (v.hprec > 0.0f && u.hp < u.max_hp && !vt_regen_hp_blocked(u)) u.hp = std::min(u.max_hp, u.hp + v.hprec);
+	const float mp_max = std::max(0.0f, v.mp);
+	if (v.mprec > 0.0f && u.vt_mp < mp_max && !vt_regen_mp_blocked(u)) u.vt_mp = std::min(mp_max, u.vt_mp + v.mprec);
 }
 
 // 新方式で、移動の命令（ORDER_MOVE）を受けた部隊が歩いている間か。旧方式は常に偽。

@@ -41,6 +41,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
 	ClassDB::bind_method(D_METHOD("get_vt_gauges"), &BattleNative::get_vt_gauges);
+	ClassDB::bind_method(D_METHOD("get_vt_mp"), &BattleNative::get_vt_mp);
 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
 	ClassDB::bind_method(D_METHOD("set_area_burst_repeat", "type", "count", "interval"), &BattleNative::set_area_burst_repeat);
 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
@@ -1743,6 +1744,15 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 	// 行動の速さ（§2）。負・書いていない = 今の cooldown と同じ間隔。
 	const float action_speed = (float)d.get("action_speed", -1);
 	v.action_speed = std::isfinite(action_speed) && action_speed >= 0.0f ? action_speed : -1.0f;
+	// 魔力と回復（§4、段階③）。数でない・負は 0（技の消費の -1 も 0 = 消費なし）。
+	const auto non_negative = [&d](const char *key) {
+		const float value = (float)d.get(key, 0);
+		return std::isfinite(value) ? std::max(0.0f, value) : 0.0f;
+	};
+	v.mp = non_negative("mp");
+	v.hprec = non_negative("hprec");
+	v.mprec = non_negative("mprec");
+	v.skill_mp = non_negative("skill_mp");
 	return battle.set_unit_type_vt(type, v);
 }
 
@@ -1853,6 +1863,17 @@ PackedFloat32Array BattleNative::get_vt_gauges() const {
 	for (size_t i = 0; i < battle.units.size(); i++) {
 		a.set((int64_t)i * 2, battle.units[i].vt_action_gauge);
 		a.set((int64_t)i * 2 + 1, battle.units[i].vt_skill_gauge);
+	}
+	return a;
+}
+
+// 新方式の魔力（§4）：ユニットの番号の順に [今の魔力, 最大] を並べる。旧方式では 0。
+PackedFloat32Array BattleNative::get_vt_mp() const {
+	PackedFloat32Array a;
+	a.resize((int64_t)battle.units.size() * 2);
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		a.set((int64_t)i * 2, battle.units[i].vt_mp);
+		a.set((int64_t)i * 2 + 1, battle.vt_mp_max((int)i));
 	}
 	return a;
 }

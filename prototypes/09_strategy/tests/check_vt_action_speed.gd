@@ -91,7 +91,8 @@ func _check_checkpoint() -> void:
 		original.step()
 	var bytes: PackedByteArray = original.capture_checkpoint()
 	var gauges: PackedFloat32Array = original.get_vt_gauges()
-	_check(bytes.size() > 8 and bytes.decode_u32(4) == 30, "新方式の戦闘は途中保存の版 30（ゲージを書く）")
+	# 版30でゲージを書く。段階③で魔力を足して版31になった（ゲージは版30以上で書く）。
+	_check(bytes.size() > 8 and bytes.decode_u32(4) >= 30, "新方式の戦闘は途中保存の版 30 以上（ゲージを書く。%d）" % bytes.decode_u32(4))
 	var moved := false
 	for value in gauges:
 		moved = moved or value != 0.0

@@ -142,6 +142,9 @@ const CONSTI_DEFAULT := 5
 const CONSTI_MAX := 10
 # 技から兵種の型へ写す欄（技が持たなければ消す：新方式では attack×100% として読む）。
 const SKILL_DAMAGE_FIELDS: Array[String] = ["str", "str_ratio", "attr", "damage_range_adjust"]
+# 技の消費魔力を型に置く名前（§4、段階③）。兵種の mp は魔力の最大なので、技の mp はこの名前で写す。
+#   兵種に直接書くと、その兵種の普段の攻撃の消費になる。0・-1（原作の「魔力なしでも撃てる」）は消費なし。
+const SKILL_MP := "skill_mp"
 
 
 # 属性の一覧を読む。読めなければ空。
@@ -200,6 +203,9 @@ static func with_skill_damage(definition: Dictionary, skill: Dictionary) -> Dict
 		out.erase(key)
 		if skill.has(key):
 			out[key] = skill[key]
+	out.erase(SKILL_MP)
+	if _number(skill.get("mp")):
+		out[SKILL_MP] = skill.mp
 	return out
 
 
@@ -229,6 +235,9 @@ static func vt_native(definition: Dictionary, attr_index: Dictionary) -> Diction
 		"range_adjust": maxf(0.0, float(adjust)) if _number(adjust) else 0.0,
 		# 行動の速さ（§2、段階②b）。書いていなければ -1（C++ が今の cooldown と同じ間隔の値を使う）。
 		"action_speed": maxf(0.0, float(definition[ACTION_SPEED])) if _number(definition.get(ACTION_SPEED)) else -1.0,
+		# 魔力と回復（§4、段階③）。mp = 魔力の最大、skill_mp = 技の消費（負は C++ で 0 = 消費なし）。
+		"mp": maxf(0.0, _stat(definition, "mp")), "hprec": maxf(0.0, _stat(definition, "hprec")),
+		"mprec": maxf(0.0, _stat(definition, "mprec")), SKILL_MP: maxf(0.0, _stat(definition, SKILL_MP)),
 	}
 
 

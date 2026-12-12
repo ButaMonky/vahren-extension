@@ -9,6 +9,7 @@
 //  - 位置はマス単位（1マス = 1.0）。高さは整数（0〜255）
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <cstddef>
@@ -358,6 +359,10 @@ struct VtStats {
 	float range_adjust = 0;               // damage_range_adjust（0 = 使わない）
 	// 行動の速さ（原作の speed、§2）。負 = 書いていない：今の cooldown と同じ間隔になる値を使う（vt_action_speed）。
 	float action_speed = -1;
+	// 魔力と回復（§4、段階③）。mp = 魔力の最大（兵種の mp）、hprec・mprec = 行動の回ごとに足す量。
+	float mp = 0, hprec = 0, mprec = 0;
+	// この型の技の消費魔力（技の mp。兵種に直接書くときは skill_mp）。0 以下 = 消費なし（原作の -1 も同じ）。
+	float skill_mp = 0;
 	int consti_of(int a) const {
 		return a >= 0 && a < (int)consti.size() ? consti[a] : VT_CONSTI_DEFAULT;
 	}
@@ -559,6 +564,8 @@ struct Unit {
 	// 新方式（rules.combat = "vt"）の行動のゲージ（§2）。1本目 = 行動の回、2本目 = 技。旧方式では使わない。
 	// 途中保存は新方式の戦闘だけ版30で書く（旧方式の保存の中身は変えない）。
 	float vt_action_gauge = 0, vt_skill_gauge = 0;
+	// 新方式の今の魔力（§4、段階③）。最大は型の vt.mp。戦闘開始時は最大。途中保存は新方式の戦闘だけ版31で書く。
+	float vt_mp = 0;
 };
 
 // 設定された兵種だけ、発動直前の術者と対象の情報で作者の条件を調べる。
@@ -637,6 +644,12 @@ public:
 	// 兵種ごとに耐性を番号順に設定する。
 	void set_unit_type_resist(int type, const std::vector<float> &r) { if (type >= 0 && type < (int)types.size()) types[type].resist = r; }
 	// 新方式の能力・技の欄（add_unit_type の後に。旧方式の作品では呼ばない）
+	// 新方式の魔力の最大（型の vt.mp）。旧方式・番号違いは 0。
+	float vt_mp_max(int unit) const {
+		if (!rules.vt.enabled || unit < 0 || unit >= (int)units.size()) return 0.0f;
+		const int type = units[unit].type;
+		return type >= 0 && type < (int)types.size() ? std::max(0.0f, types[type].vt.mp) : 0.0f;
+	}
 	bool set_unit_type_vt(int type, const VtStats &v) { if (type < 0 || type >= (int)types.size()) return false; types[type].vt = v; return true; }
 	// 指定の印がある地形で兵種にかかる効果を追加する。
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
@@ -862,9 +875,22 @@ private:
 	float vt_action_speed(const UnitType &t) const;
 	// 境目に届いたか。speed×(100÷tick_rate) の足し算の丸めで 4000 にわずかに届かないことがあるので、0.01 の余裕を見る。
 	bool vt_border_reached(float gauge) const { return gauge + 0.01f >= rules.vt.action_border; }
-	bool skill_ready(const Unit &u) const {
-		return rules.vt.enabled ? vt_border_reached(u.vt_skill_gauge) : u.cooldown <= 0.0f;
+	// 新方式は魔力も見る（足りなければ技を始めず待つ。§4）。profile = 使う技の型（-1 = 本人の型）。
+	bool skill_ready(const Unit &u, int profile = -1) const {
+		return rules.vt.enabled ? vt_border_reached(u.vt_skill_gauge) && vt_mp_enough(u, profile) : u.cooldown <= 0.0f;
 	}
+	bool vt_mp_enough(const Unit &u, int profile) const {
+		const float cost = types[profile < 0 ? u.type : profile].vt.skill_mp;
+		return cost <= 0.0f || u.vt_mp + 0.001f >= cost;
+	}
+	// 技を始めたときに魔力を減らす（新方式だけ。連射は撃ち始めの1回だけ）。
+	void vt_spend_mp(Unit &u, const UnitType &t) {
+		if (rules.vt.enabled && t.vt.skill_mp > 0.0f) u.vt_mp = std::max(0.0f, u.vt_mp - t.vt.skill_mp);
+	}
+	// 行動の回の自然回復（§3.2・§4）。毒・沈黙の判定の入口（状態異常は段階④で入れる。今は常に偽）。
+	void vt_regen(Unit &u);
+	bool vt_regen_hp_blocked(const Unit &) const { return false; }
+	bool vt_regen_mp_blocked(const Unit &) const { return false; }
 	void spend_skill(Unit &u, float cooldown) {
 		if (rules.vt.enabled) u.vt_skill_gauge = 0.0f;
 		else u.cooldown = cooldown;

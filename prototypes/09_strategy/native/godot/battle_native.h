@@ -92,6 +92,7 @@ public:
 	// 速さ・攻撃・攻撃間隔・守り・射程の補正をこの順で返す。
 	PackedFloat32Array get_unit_mods(int unit) const;
 	PackedFloat32Array get_vt_gauges() const;
+	PackedFloat32Array get_vt_mp() const;
 	// 動き方（2 以降を追加。set_rules の後、add_squad の前に）
 	void set_traversal(const PackedByteArray &borders, const PackedInt32Array &up, const PackedInt32Array &down);
 	void set_move_layer(int mt, int max_step, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed);
