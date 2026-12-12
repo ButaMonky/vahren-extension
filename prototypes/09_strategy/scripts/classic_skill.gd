@@ -282,3 +282,88 @@ static func unknown_fields(skill: Dictionary) -> Array[String]:
 				found.append("%s.%s" % [name, key])
 	found.sort()
 	return found
+
+
+# ---------- 戦闘へ渡す形（#1493 段階2） ----------
+# 部品を指す欄と C++ の一覧の番号（ClassicNextList と同じ順）。
+const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next"]
+# C++ の add_classic_part にそのまま渡す数・真偽の欄（段階2で効くもの）。
+const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", "h", "time", "homing", "hard",
+	"wait_time", "next_interval", "rush", "rush_interval", "rush_degree", "rush_random_degree", "start_degree",
+	"start_random_degree", "mp", "delay", "gun_delay"]
+const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order"]
+const PX_PER_TILE := 32.0
+
+
+# 技の入口から辿れる部品を、ほかの技の部品も含めて番号を振った一覧にする（輪は同じ番号を指す）。
+# 戻り値：{"entry": 0, "parts": [部品の辞書…], "next": [[部品の番号, 一覧の番号, [行き先の番号…]]…],
+#          "check": px, "range_min": px, "mp": 数}。形や参照が誤りなら空の辞書。
+# skill_id は skill 自身の技ID（「技ID#部品名」で自分を指す参照のため）。
+static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary) -> Dictionary:
+	if not shape_problem(skill).is_empty() or not reference_problem(skill, skills).is_empty():
+		return {}
+	var order: Array[String] = []      # "技ID#部品名" を見つけた順
+	var index := {}
+	var start := "%s#%s" % [skill_id, skill.entry]
+	order.append(start)
+	index[start] = 0
+	var cursor := 0
+	var links: Array = []
+	while cursor < order.size():
+		var key := order[cursor]
+		var pieces := split_ref(key)
+		var owner_skill: Dictionary = skill if pieces[0] == skill_id else skills.get(pieces[0], {})
+		var part: Dictionary = owner_skill.parts[pieces[1]]
+		for list: int in NEXT_LISTS.size():
+			var refs: Variant = part.get(NEXT_LISTS[list])
+			if not refs is Array or refs.is_empty():
+				continue
+			var targets: Array[int] = []
+			for ref: String in refs:
+				var at := split_ref(ref)
+				var full := "%s#%s" % [pieces[0] if at[0].is_empty() else at[0], at[1]]
+				if not index.has(full):
+					if order.size() >= PARTS_MAX:
+						return {}
+					index[full] = order.size()
+					order.append(full)
+				targets.append(int(index[full]))
+			links.append([cursor, list, targets])
+		cursor += 1
+	var parts: Array = []
+	for key: String in order:
+		var pieces := split_ref(key)
+		var owner_skill: Dictionary = skill if pieces[0] == skill_id else skills.get(pieces[0], {})
+		parts.append(owner_skill.parts[pieces[1]])
+	var entry: Dictionary = parts[0]
+	return {"entry": 0, "parts": parts, "next": links, "check": float(entry.get("check", entry.get("range", 0.0))),
+		"range_min": float(entry.get("range_min", 0.0)), "mp": float(entry.get("mp", 0.0))}
+
+
+# 部品1つを C++ の add_classic_part の辞書にする。attr は属性の名前 → 番号の表で直す（無い名前は属性なし）。
+static func native_part(part: Dictionary, attr_index: Dictionary) -> Dictionary:
+	var out := {"func": FUNCS.find(String(part.get("func", "missile"))) + 1}
+	for key: String in NATIVE_NUMBERS:
+		if part.has(key):
+			out[key] = part[key]
+	for key: String in NATIVE_BOOLS:
+		if part.get(key, false) == true:
+			out[key] = true
+	var power: Variant = part.get("str")
+	if power is Dictionary:
+		out["str_type"] = STR_TYPES.find(String(power.get("type", "attack")))
+		out["str_pct"] = power.get("pct", 100)
+	if part.has("str_ratio"):
+		out["str_ratio"] = part.str_ratio
+	if part.has("attr"):
+		out["attr"] = int(attr_index.get(String(part.attr), -1))
+	return out
+
+
+# 兵種の射程（マス）。入口の部品の check（無ければ range）を 32px で割る。
+static func reach_tiles(skill: Dictionary) -> float:
+	var parts: Variant = skill.get("parts")
+	if not parts is Dictionary or not parts.get(skill.get("entry", "")) is Dictionary:
+		return 0.0
+	var entry: Dictionary = parts[skill.entry]
+	return float(entry.get("check", entry.get("range", 0.0))) / PX_PER_TILE

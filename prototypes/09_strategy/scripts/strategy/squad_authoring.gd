@@ -19,6 +19,8 @@ static func apply_person(squad: Dictionary, person: Dictionary, skills: Dictiona
 	var skill: Variant = skills.get(person.get("battle_skill", ""))
 	if CombatSkill.valid(skill, catalog):
 		squad["leader_skill"] = skill
+		if skill.get("kind") == CombatSkill.Classic.KIND:
+			squad["leader_classic"] = CombatSkill.Classic.resolve(skill, String(person.battle_skill), skills)
 		var followup := CombatSkill.resolve_impact_followup(skill, skills, catalog)
 		if not followup.is_empty():
 			squad["leader_impact_followup"] = followup

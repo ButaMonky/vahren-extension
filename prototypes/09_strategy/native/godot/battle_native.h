@@ -75,6 +75,13 @@ public:
 	PackedFloat32Array get_buff_events() const;
 	bool set_unit_type_impact_field_effect(int type, int def);
 	bool supports_range_end_followup() const { return true; }
+	// 原作式の技（#1493 段階2）。
+	bool supports_classic_skill() const { return true; }
+	int add_classic_part(const Dictionary &part);
+	bool set_classic_part_next(int part, int list, const PackedInt32Array &next);
+	int add_classic_skill(int entry_part);
+	bool set_unit_type_classic_skill(int type, int skill, double range_min_px, double check_px);
+	PackedFloat32Array get_classic_shots() const;
 	bool set_unit_type_range_end_field_effect(int type, int def);
 	PackedByteArray get_ground_field_range_ends() const;
 	PackedByteArray get_ground_field_channels() const;
