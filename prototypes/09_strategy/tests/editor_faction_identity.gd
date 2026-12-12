@@ -53,7 +53,7 @@ func _run() -> void:
 	_option(relation, "hostile")
 	_check(not work.data.has("faction_relations"), "敵対を選ぶと省略時の関係に戻る")
 	_option(relation, "allied")
-	var list := editor.find_child("StrategyFactionList", true, false) as OptionButton
+	var list := editor.find_child("StrategyFactionList", true, false) as ItemList
 	list.select(1)
 	list.item_selected.emit(1)
 	_option(other, first)

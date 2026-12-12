@@ -33,7 +33,7 @@ func _author(doc: Authoring) -> void:
 	root.add_child(faction)
 	faction.popup_centered()
 	await process_frame
-	var list := faction.find_child("StrategyFactionList", true, false) as OptionButton
+	var list := faction.find_child("StrategyFactionList", true, false) as ItemList
 	list.select(2)
 	list.item_selected.emit(2)
 	var dormant := faction.find_child("StrategyFactionDormant", true, false) as CheckBox
