@@ -23,6 +23,7 @@ func setup(editor: Control) -> void:
 		"先頭のフレームに移動": board.seek.bind(0.0), "最後のフレームに移動": _last_frame,
 		"次のマークに移動": board._jump_marker.bind(1), "前のマークに移動": board._jump_marker.bind(-1),
 		"現在のフレームをマーク": board._add_marker, "指定時間に移動": _focus_seek,
+		"ズームイン": _preview_step.bind(11), "ズームアウト": _preview_step.bind(9),
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
 		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
 	}
@@ -140,6 +141,16 @@ func _last_frame() -> void:
 func _focus_seek() -> void:
 	var field := board.find_child("StorySeekField", true, false) as LineEdit
 	field.grab_focus.call_deferred()
+
+
+# 実機では毎回整数に丸め、固定倍率の候補の間でも止められる。
+func _preview_step(tenths: int) -> void:
+	var canvas: Variant = board._canvas
+	var percent: int = canvas.editor_percent
+	if percent == 0:
+		var visible_scale: float = canvas.get_viewport().get_stretch_transform().x.length()
+		percent = floori(canvas._stage_view().x.x * visible_scale * 100.0 + 0.00001)
+	board._set_preview_percent(clampi(roundi(percent * tenths / 10.0), 10, 4000))
 
 
 func _zoom(factor: float) -> void:
