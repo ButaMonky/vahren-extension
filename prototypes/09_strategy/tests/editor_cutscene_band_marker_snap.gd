@@ -62,7 +62,8 @@ func run() -> void:
 	move(timeline, Vector2(target, y), true, true)
 	check(snap_of(timeline).is_empty(), "Alt では目印にも吸着しない")
 	button(timeline, Vector2(target, y), false, true, true)
-	check(float(band(board, "letter").end) != 6.13 and absf(float(band(board, "letter").end) - 6.13) < 0.1, "Alt では離した位置のまま（いま %.4f 秒）" % float(band(board, "letter").end))
+	var free_end := float(band(board, "letter").end)
+	check(free_end != 6.13 and absf(free_end - 6.13) < 0.1, "Alt では離した位置のまま（いま %.4f 秒）" % free_end)
 	board.undo_edit()
 	# 帯全体を動かして、開始を目印に合わせる（つかむときは Shift なし、途中で Shift）。
 	var grab: float = timeline.pixel(2.5)
