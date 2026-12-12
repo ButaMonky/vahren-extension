@@ -97,7 +97,7 @@ func navigate(folder: String) -> void:
 	var next := folder.replace("\\", "/").simplify_path()
 	if not next.is_absolute_path() and cursor >= 0:
 		next = history[cursor].path_join(next).simplify_path()
-	var directory := DirAccess.open(next)
+	var directory := DirAccess.open(ProjectSettings.globalize_path(next))
 	if not directory:
 		path.text = history[cursor] if cursor >= 0 else ""
 		return
@@ -112,8 +112,9 @@ func navigate(folder: String) -> void:
 # 名前と実パスを分けて保持し、同名でも開いている枠を基準にする。
 func _fill(directory: DirAccess) -> void:
 	var folder := history[cursor]
-	path.text = folder
-	path.caret_column = folder.length()
+	var local := OS.get_user_data_dir().replace("\\", "/") + "/"
+	path.text = "user://" + folder.trim_prefix(local) if folder.begins_with(local) else folder
+	path.caret_column = path.text.length()
 	path.tooltip_text = folder
 	back.disabled = cursor <= 0
 	forward.disabled = cursor >= history.size() - 1

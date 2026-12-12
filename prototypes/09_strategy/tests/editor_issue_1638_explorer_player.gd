@@ -89,9 +89,7 @@ func _run() -> void:
 		player._step(1)
 	_check(absf(board.time - 1.0) < 0.00001, "60回送って正確に一秒")
 	board.select_track(-1)
-	for i in 4:
-		var explorer: Control = layout._panels["media%d" % (i + 1)]
-		explorer.path.text = ProjectSettings.localize_path(explorer.path.text)
+	_check(first.path.text.begins_with("user://") and first.path.text.ends_with("背景1"), "作業用パスに利用者名を含めず末尾のフォルダを示す")
 	await _settle()
 	var capture := OS.get_environment("VAHREN_BAND_CAPTURE")
 	if not capture.is_empty():
