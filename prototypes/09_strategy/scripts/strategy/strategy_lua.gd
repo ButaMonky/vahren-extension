@@ -1,7 +1,7 @@
 # 戦略の Lua の入れ物（#1537 段階Q2）。VM を1つ持ち、配列の小関数（lua_list_lib）・find_persons・person_get を入れる。
 #   読むだけ。書き換える関数は置かない。呼び所（人材登用の一覧など）へつなぐのは段階Q3以降で、画面・CPU にはまだつながない。
 #   命令数の上限は INSTRUCTION_LIMIT（一覧を回すため。章の Lua の 10000 は変えない）、本文は 64 KiB まで、メモリは 4 MiB まで。
-#   同じ本文はコンパイルを覚えて使い回す（覚えるのは CACHE_LIMIT 本まで）。
+#   同じ本文はコンパイルを覚えて使い回す（覚えるのは CACHE_LIMIT 本まで、16KiB 以下の本文だけ）。
 #   乱数：core.rng は進めない。実行のたびに使い捨ての乱数を作り、種は
 #   hash([core.seed_value, core.round_no, core.turn_index, 呼び所, 相手, 同じ実行の中で何回目か]) にする。
 #   同じ手番・呼び所・相手なら何度動かしても同じ結果。
@@ -19,7 +19,7 @@ const DRIVER := r"""
 local lib_source, sort_order, rand_index, query_filter, query_sort, query_get, warn = ...
 local type, next, error, pcall, load, setmetatable = type, next, error, pcall, load, setmetatable
 local sethook = debug.sethook
-local RESULT_LIMIT, CACHE_LIMIT = 4096, 64
+local RESULT_LIMIT, CACHE_LIMIT, CACHE_SOURCE_LIMIT = 4096, 64, 16384
 local api = {}
 for _, name in ipairs({"ipairs", "pairs", "next", "type", "tostring", "tonumber"}) do api[name] = _G[name] end
 
@@ -67,8 +67,14 @@ function api.find_persons(spec)
         else
             error("find_persons の sort は文字か関数で指定してください", 2)
         end
-    elseif sort ~= nil and type(sort) ~= "string" and type(sort) ~= "function" then
-        error("find_persons の sort は文字か関数で指定してください", 2)
+    elseif sort ~= nil then
+        -- 0件でも sort の値の違いは誤りにする
+        if type(sort) == "string" then
+            local checked = query_sort(ids, sort)
+            if type(checked) ~= "table" then error(checked, 2) end
+        elseif type(sort) ~= "function" then
+            error("find_persons の sort は文字か関数で指定してください", 2)
+        end
     end
     if limit ~= nil then
         if type(limit) ~= "number" or limit % 1 ~= 0 or limit < 1 or limit > RESULT_LIMIT then
@@ -119,9 +125,12 @@ function evaluate_strategy(source, limit)
         local problem
         chunk, problem = load(source, "@戦略のLua", "t", environment)
         if not chunk then return {error = tostring(problem)} end
-        if compiled_count >= CACHE_LIMIT then compiled, compiled_count = {}, 0 end
-        compiled[source] = chunk
-        compiled_count = compiled_count + 1
+        -- 覚えるのは短い本文だけ（64本×16KiB＝1MiB でメモリ上限4MiBに収める）
+        if #source <= CACHE_SOURCE_LIMIT then
+            if compiled_count >= CACHE_LIMIT then compiled, compiled_count = {}, 0 end
+            compiled[source] = chunk
+            compiled_count = compiled_count + 1
+        end
     end
     sethook(function() error("戦略のLuaの命令数が多すぎます") end, "", limit)
     local ok, result = pcall(chunk)

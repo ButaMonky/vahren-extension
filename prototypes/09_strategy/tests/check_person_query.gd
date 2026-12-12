@@ -116,7 +116,8 @@ func _errors() -> void:
 	for spec: Dictionary in [{"foo": 1}, {3: 1}, {"faction": 5}, {"faction": [1]}, {"base": true}, {"unit_type": {"a": "b"}},
 			{"level_min": 1.5}, {"level_max": "5"}, {"alive": "yes"}, {"alive": 1}, {"employed": "x"}, {"in_battle": 1},
 			{"faction_leader": null}, {"acted": "true"}, {"has_skill": 3}, {"ids": [1]}, {"ids": "p1x", "faction": 2}]:
-		_check(_ids(spec).begins_with("ERR:"), "誤り %s" % [spec])
+		# 壊れて null が返ったのを誤りと取り違えないよう、String の誤りが返ることを確かめる
+		_check(PersonQuery.filter(_persons, spec, _context) is String, "誤り %s" % [spec])
 	_check(_ids({"foo": 1}).contains("foo"), "知らない欄の名前が誤りの文に入る")
 
 

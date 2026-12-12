@@ -113,6 +113,8 @@ func _ordering() -> void:
 	_fails("return find_persons{faction = 5}", "faction", "値の種類の違いは誤り")
 	_fails("return find_persons{level_min = 'a'}", "level_min", "level_min が文字は誤り")
 	_fails("return find_persons{sort = 'bogus'}", "sort", "知らない sort の文字は誤り")
+	_fails("return find_persons{ids = {}, sort = 'bogus'}", "sort", "0件でも知らない sort の文字は誤り")
+	_check(_run("return find_persons{ids = {}, sort = 'level'}") is Array, "0件で sort='level' は通る")
 	_fails("return find_persons{sort = 5}", "sort", "sort が数は誤り")
 	_fails("return find_persons{sort = function(id) return nil end}", "sort", "sort の関数が nil は誤り")
 	_fails("return find_persons{where = 5}", "where", "where が関数でないと誤り")
