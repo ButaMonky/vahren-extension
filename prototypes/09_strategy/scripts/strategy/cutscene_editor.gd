@@ -125,6 +125,7 @@ const DetailPanel := preload("res://scripts/strategy/cutscene_detail_panel.gd")
 var _text_panel := DetailPanel.new()
 var _curve_panel := DetailPanel.new()
 var _color_panel := DetailPanel.new()
+var _scene_player := preload("res://scripts/strategy/cutscene_player_panel.gd").new()
 var _layer_panel := preload("res://scripts/strategy/cutscene_layer_panel.gd").new()
 var _panel_layout := preload("res://scripts/strategy/cutscene_panel_layout.gd").new()
 var _preview_clock := Clock.State.new()
@@ -853,6 +854,17 @@ class Timeline extends Control:
 		return Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7)
 
 
+	# 素材一覧から時間軸へのドロップだけを受け付ける。
+	func _can_drop_data(_point: Vector2, data: Variant) -> bool:
+		return data is Dictionary and data.get("cutscene_files") is PackedStringArray and not workbench.shot.is_empty()
+
+
+	# OSから渡したときと同じ素材読込と履歴を使う。
+	func _drop_data(point: Vector2, data: Variant) -> void:
+		if _can_drop_data(point, data):
+			workbench._import_dropped_media(data.cutscene_files)
+
+
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
 			return
@@ -1576,9 +1588,16 @@ func _ready() -> void:
 	_text_panel.setup(self, "text")
 	_curve_panel.setup(self, "curve")
 	_color_panel.setup(self, "color")
-	_panel_layout.mount({"preview": stage, "inspector": inspector, "timeline": bottom,
+	_scene_player.setup(self)
+	var panels := {"preview": stage, "inspector": inspector, "timeline": bottom,
 		"objects": _objects, "scenes": _scenes, "layer": _layer_panel, "markers": _mark_panel,
-		"text": _text_panel, "curve": _curve_panel, "color": _color_panel})
+		"text": _text_panel, "curve": _curve_panel, "color": _color_panel, "player": _scene_player}
+	for i in 4:
+		var id := "media%d" % (i + 1)
+		var explorer := preload("res://scripts/strategy/cutscene_explorer_panel.gd").new()
+		explorer.setup(self, id)
+		panels[id] = explorer
+	_panel_layout.mount(panels)
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inspector.add_child(_fields)
@@ -1754,6 +1773,7 @@ func end_edit_session() -> void:
 	_reset_track_preview()
 	_release_detail_panels()
 	shot = {}
+	_scene_player.sync_frame()
 	_scenes.sync_rows()
 	_objects.sync_rows()
 	_mark_panel.sync_rows()
@@ -1976,6 +1996,8 @@ func _render_time() -> void:
 		"e": _preview_clock.e, "stops": _preview_stops, "waits": _preview_clock.waits,
 		"play_loops": _playing and _preview_clock.waiting}
 	_canvas.seek(time, _playing and not _preview_clock.waiting, clock)
+	if _scene_player.is_visible_in_tree():
+		_scene_player.sync_frame(clock)
 	_sync_preview_choice()
 	_sync_preview_bounds()
 	_sync_property_rows()

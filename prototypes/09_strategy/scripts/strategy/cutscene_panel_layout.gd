@@ -4,24 +4,26 @@ extends MarginContainer
 signal files_received(paths: PackedStringArray)
 signal panel_key(event: InputEvent, viewport: Viewport)
 
-const VIEW_ORDER := ["timeline", "inspector", "preview", "color", "curve", "text", "layer", "scenes", "objects", "markers"]
+const VIEW_ORDER := ["timeline", "inspector", "preview", "player", "color", "curve", "text", "layer", "scenes", "objects", "markers"]
 # 既存メニューの操作番号は表示順の変更から独立させる。
-const VIEW_IDS := ["timeline", "inspector", "preview", "scenes", "objects", "markers", "layer", "color", "curve", "text"]
+const VIEW_IDS := ["timeline", "inspector", "preview", "scenes", "objects", "markers", "layer", "color", "curve", "text", "player", "media1", "media2", "media3", "media4"]
 const DETACH := 102
 const INTEGRATE := 103
 const CLOSE_PANEL := 104
 const AREAS := ["左側エリア", "右側エリア", "上側エリア", "下側エリア", "中央エリア"]
 const ORDER := ["先頭に移動", "上に移動", "下に移動", "最後に移動"]
-const TITLES := {"preview": "プレビュー編集", "inspector": "オブジェクト設定", "timeline": "レイヤー編集", "scenes": "シーンリスト", "objects": "オブジェクトリスト", "markers": "マークリスト", "layer": "レイヤー設定", "text": "テキスト編集", "curve": "時間制御編集", "color": "色設定"}
+const TITLES := {"preview": "プレビュー編集", "inspector": "オブジェクト設定", "timeline": "レイヤー編集", "scenes": "シーンリスト", "objects": "オブジェクトリスト", "markers": "マークリスト", "layer": "レイヤー設定", "text": "テキスト編集", "curve": "時間制御編集", "color": "色設定",
+	"player": "シーン再生", "media1": "メディアエクスプローラー1", "media2": "メディアエクスプローラー2",
+	"media3": "メディアエクスプローラー3", "media4": "メディアエクスプローラー4"}
 const CREATE_GROUP := 100
 const LEAVE_GROUP := 101
 var _groups: Array[Dictionary] = []
-var _areas: Array = [["markers", "scenes"], ["objects", "inspector", "color"], ["preview"], ["text", "timeline", "curve", "layer"], []]
+var _areas: Array = [["media1", "media2", "media3", "media4", "markers", "scenes"], ["objects", "inspector", "color"], ["preview"], ["text", "timeline", "curve", "layer"], ["player"]]
 var _panels: Dictionary
 var _frame: Control
 var _offsets := {}
 var _windows := {}
-var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true, "text": true, "curve": true, "color": true}
+var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true, "text": true, "curve": true, "color": true, "player": true, "media1": true, "media2": true, "media3": true, "media4": true}
 var _last_rect := {}
 
 
@@ -237,7 +239,7 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 		var panel: Control = _panels[id]
 		if hovered != panel and not panel.is_ancestor_of(hovered):
 			continue
-		if id in ["objects", "scenes", "layer", "text", "curve", "color"]:
+		if panel.has_method("open_context") and id != "markers":
 			panel.open_context()
 		else:
 			open_menu(id)
@@ -419,15 +421,29 @@ func add_view_menu(bar: Control) -> void:
 	var menu := button.get_popup()
 	for i in VIEW_ORDER.size():
 		menu.add_check_item(TITLES[VIEW_ORDER[i]], VIEW_IDS.find(VIEW_ORDER[i]))
+	var explorers := PopupMenu.new()
+	explorers.name = &"StoryMediaViews"
+	for i in 4:
+		var id := "media%d" % (i + 1)
+		explorers.add_check_item(TITLES[id], VIEW_IDS.find(id))
+	explorers.about_to_popup.connect(_refresh_view.bind(explorers))
+	explorers.id_pressed.connect(_toggle_view)
+	menu.add_submenu_node_item("メディアエクスプローラー", explorers)
 	menu.about_to_popup.connect(_refresh_view.bind(menu))
-	menu.id_pressed.connect(func(i: int): _set_open.call_deferred(VIEW_IDS[i], _closed.has(VIEW_IDS[i])))
+	menu.id_pressed.connect(_toggle_view)
 	_refresh_view(menu)
 
 
 # 別窓の閉じるボタンを使った場合も次に開くときにチェックを同期する。
 func _refresh_view(menu: PopupMenu) -> void:
-	for i in VIEW_ORDER.size():
-		menu.set_item_checked(i, not _closed.has(VIEW_ORDER[i]))
+	for i in menu.item_count:
+		if menu.is_item_checkable(i):
+			menu.set_item_checked(i, not _closed.has(VIEW_IDS[menu.get_item_id(i)]))
+
+
+# 表示とエクスプローラーの階層で共通の番号を使う。
+func _toggle_view(index: int) -> void:
+	_set_open.call_deferred(VIEW_IDS[index], _closed.has(VIEW_IDS[index]))
 
 
 # 閉じた別窓は表示を戻したときも同じ場所を使う。
