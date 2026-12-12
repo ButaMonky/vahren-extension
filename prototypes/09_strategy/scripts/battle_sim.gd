@@ -75,13 +75,11 @@ var dt := 1.0 / 30.0
 var tick := 0                         # 物語の時計（巻き戻しても戻らない）。イベント・ギミック・会話・表示・経験値の倍率が使う
 var native_tick := 0                  # C++ の刻み（巻き戻しで戻る）。時間制限・C++ へ渡す刻みに使う（#1427）
 var _rewound_ticks := 0               # 巻き戻した刻みの合計。tick == native_tick + _rewound_ticks
-var _rewind: BattleRewind = null      # 巻き戻しの記録。巻き戻しを使える戦闘だけ作る
-var _rewind_initial := false          # 最初の刻みの前に1件記録する
-var _rewind_request := 0              # この刻みの最後に戻す秒数（0 は要求なし）
-var _rewind_source := -1
-var _rewind_block_until := 0          # 物語の時計でこの刻みまで次の巻き戻しを受け付けない
-var _rewind_loaded_used := 0          # 途中保存から読んだ使用回数
-var rewind_capture_calls := 0         # 巻き戻しの記録で C++ の capture_checkpoint を呼んだ回数（試験用）
+var _rewind: BattleRewind = null      # 巻き戻しの保存の係。技の Lua に rewind_save( がある戦闘だけ作る（#1447）
+var _rewind_loaded_used := 0          # 途中保存から読んだ巻き戻しの回数
+var _rewind_units := 0                # 前の刻みの最後のユニット数・部隊数（増えたら区切る）
+var _rewind_squads := 0
+var rewind_capture_calls := 0         # 巻き戻しの保存で C++ の capture_checkpoint を呼んだ回数（試験用）
 var winner := -1
 var auto_teams := [true, true]
 var types: Array = []                 # 兵種の番号 → 定義（units.json の中身）
@@ -1613,14 +1611,11 @@ func step() -> void:
 	if _rewind == null:
 		_step_battle()
 		return
-	if _rewind_initial:
-		_rewind_initial = false
-		_rewind_record()
 	_step_battle()
 	_rewind_end_of_step()
 
 
-# 1刻み分の計算。巻き戻しの処理（区切りの判定・要求の実行・記録）は step() が途中の return に関係なく最後に1回通す。
+# 1刻み分の計算。巻き戻しの処理（区切りの判定・倒れた使い手の巻き戻し・保存）は step() が途中の return に関係なく最後に1回通す。
 func _step_battle() -> void:
 	var running := winner == -1
 	if running:
@@ -1951,7 +1946,7 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array, exp_raised: Array = []) -> vo
 			native.apply_effect(target, effect_ids.find(result.effect), 1)
 		_apply_status_requests(result.get("status", []))
 		_apply_exp_requests(result.get("exp", []), exp_raised)
-		_request_rewind_from_lua(result, source)
+		_request_rewind_save_from_lua(result, source)
 
 
 # 補助の技をかけたときの Lua（#1383）：かかった1人ずつ、命中時と同じ形で動かす（hit_damage() は 0）。
@@ -1982,14 +1977,14 @@ func _apply_buff_lua(raw: PackedFloat32Array, row: int, profiles: PackedInt32Arr
 		native.apply_effect(target, effect_ids.find(result.effect), 1)
 	_apply_status_requests(result.get("status", []))
 	_apply_exp_requests(result.get("exp", []), exp_raised)
-	_request_rewind_from_lua(result, source)
+	_request_rewind_save_from_lua(result, source)
 
 
-# Lua の battle_rewind(seconds) の要求（#1427 ②）。受け付けの条件は request_rewind と同じ（同じ刻みの2つ目は無視）。
-func _request_rewind_from_lua(result: Dictionary, source: int) -> void:
+# Lua の rewind_save() の要求（#1447）。Lua が正常に終わったときだけ、使い手（技を使った人）の保存を受け付ける。
+func _request_rewind_save_from_lua(result: Dictionary, source: int) -> void:
 	var rewind: Variant = result.get("rewind")
-	if rewind is Dictionary:
-		request_rewind(int(rewind.get("seconds", 0)), source)
+	if rewind is Dictionary and rewind.get("save") == true:
+		request_rewind_save(source)
 
 
 # status_apply / status_remove の要求（#1383 ⑤d）を書いた順にかける・外す。範囲外・倒れた人には何もしない。
@@ -2013,15 +2008,15 @@ func _apply_status_requests(rows: Variant) -> void:
 # 命中時の Lua の読み取り（成長④ #1362）。経験値の値は成長が有効な戦闘だけ（無効なら nil）。
 #   経験値を持たないユニットは、召喚物なら一番上の本人を読む（建物は nil）。
 func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Variant:
-	# 巻き戻しの読み取り（#1427 ②）はユニットに関係しない。
-	if String(what) == "rewind_ready":
-		return rewind_available_seconds()
-	if String(what) == "rewind_left":
-		return rewind_left()
 	if not Growth.is_number(unit_value) or int(unit_value) < 0 or int(unit_value) >= n:
 		return null
 	var unit := int(unit_value)
 	match String(what):
+		# 巻き戻し（#1447）：保存できるか・保存を持っているか（使い手は hit_attacker）。
+		"rewind_can_save":
+			return rewind_can_save(unit)
+		"rewind_saved":
+			return rewind_saved(unit)
 		"is_alive":
 			return alive[unit] != 0
 		"same_side":
@@ -2692,115 +2687,131 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 		_checkpoint_route.append(entry)
 		_remember_checkpoint_map()
 
-# ---------- 戦闘の巻き戻し（#1427 段階①、docs/codex/tasks/BATTLE-REWIND.md） ----------
-# 巻き戻しを使える戦闘（命中時・かけたときの Lua に battle_rewind( がある、または always_record）だけ記録を作る。
+# ---------- 戦闘の巻き戻し（#1447、docs/codex/tasks/BATTLE-REWIND.md） ----------
+# 巻き戻しの技（命中時・かけたときの Lua に rewind_save( がある）を持つ戦闘だけ、保存の係を作る。
 func _setup_rewind() -> void:
 	_rewind = null
 	_rewound_ticks = 0
-	_rewind_initial = false
-	_rewind_request = 0
-	_rewind_source = -1
-	_rewind_block_until = 0
 	_rewind_loaded_used = 0
 	rewind_capture_calls = 0
-	if not rules.has("battle_rewind") and not _uses_rewind_lua():
-		return
-	var candidate := BattleRewind.new()
-	candidate.setup(rules, rate())
-	if not candidate.always_record and (candidate.max_per_battle == 0 or not _uses_rewind_lua()):
-		return
-	_rewind = candidate
-	_rewind_initial = true
+	if _uses_rewind_lua():
+		_start_rewind()
 
 
-# 読み込んだ命中時の Lua（補助の技の Lua を含む）の本文に battle_rewind( があるか。
+# 保存の係を作る（試験からも呼ぶ）。保存はまだ何も持たない。
+func _start_rewind() -> void:
+	_rewind = BattleRewind.new()
+	_rewind.setup(rules)
+	_rewind_units = native.unit_count()
+	_rewind_squads = native.squad_count()
+
+
+# 読み込んだ命中時の Lua（補助の技の Lua を含む）の本文に rewind_save( があるか。
 func _uses_rewind_lua() -> bool:
 	for row: Array in _skill_hit_sources:
-		if String(row[1]).contains("battle_rewind("):
+		if String(row[1]).contains("rewind_save("):
 			return true
 	return false
 
 
-# 戻す要求を受け付ける（すぐには戻さない。この刻みの最後に戻す）。受け付けたら true。
-func request_rewind(seconds: int, source_unit := -1) -> bool:
-	if _rewind == null or winner != -1 or _rewind.stopped or _rewind_request > 0:
+# unit が今、巻き戻しの保存をできるか（保存の係がある・勝敗が決まっていない・生きている・この戦闘でまだ戻っていない）。
+func rewind_can_save(unit: int) -> bool:
+	return _rewind != null and winner == -1 and unit >= 0 and unit < n and unit < alive.size() and alive[unit] != 0 \
+		and _rewind.can_save(unit)
+
+
+# unit が巻き戻しの保存を持っているか（この刻みの最後に写す予定も含む）。
+func rewind_saved(unit: int) -> bool:
+	return _rewind != null and _rewind.has_save(unit)
+
+
+# 保存の要求を受け付ける（すぐには写さない。この刻みの最後に写す）。受け付けたら true。
+func request_rewind_save(unit: int) -> bool:
+	if not rewind_can_save(unit):
 		return false
-	if _rewind.used >= _rewind.max_per_battle or tick < _rewind_block_until:
-		return false
-	if seconds < 1 or seconds > _rewind.keep_sec:
-		return false
-	_rewind_request = seconds
-	_rewind_source = source_unit
+	_rewind.request(unit)
 	return true
 
 
-# 今から戻れる秒数（回数切れ・待ち中・勝敗決定後・記録していない戦闘は 0）。
-func rewind_available_seconds() -> int:
-	if _rewind == null or winner != -1 or _rewind.used >= _rewind.max_per_battle or tick < _rewind_block_until:
-		return 0
-	return _rewind.available_seconds(native_tick)
-
-
-# この戦闘で残りの巻き戻しの回数。
-func rewind_left() -> int:
-	return 0 if _rewind == null else maxi(0, _rewind.max_per_battle - _rewind.used)
-
-
-# 区切り：戻すと GDScript 側とずれる出来事が起きた。記録していない戦闘では何もしない。
+# 区切り：戻すと GDScript 側とずれる出来事が起きた。保存の係が無い戦闘では何もしない。
 func rewind_cut(reason: String) -> void:
 	if _rewind != null:
 		_rewind.cut(reason)
 
 
-# 刻みの最後に毎回1回：ユニット・部隊が増えたかの区切り → 要求の実行 → 記録。
+# 刻みの最後に毎回1回：ユニット・部隊が増えたかの区切り → 倒れた使い手の巻き戻し → 保存（技の要求・区切りの取り直し）。
 func _rewind_end_of_step() -> void:
 	if winner != -1:
-		_rewind_request = 0
+		# 勝敗が決まった刻みでは戻らず、新しく保存もしない。
+		_rewind.pending.clear()
+		_rewind.end_step()
 		return
-	var last := _rewind.latest()
-	if not last.is_empty() and (native.unit_count() > int(last.units) or native.squad_count() > int(last.squads)):
+	if native.unit_count() > _rewind_units or native.squad_count() > _rewind_squads:
 		rewind_cut("ユニット・部隊が増えた")
-	if _rewind_request > 0:
-		_apply_rewind_request()
-	if _rewind.want_record(native_tick):
-		_rewind_record()
+	_rewind_units = native.unit_count()
+	_rewind_squads = native.squad_count()
+	# 倒れた（体力 0）使い手を集める。撤退した人（体力が残ったまま戦場を出た）は戻さず、保存を捨てる。
+	var fallen: Array = []
+	for holder: int in _rewind.saves.keys():
+		if holder < alive.size() and alive[holder] != 0:
+			continue
+		if holder < hp.size() and hp[holder] > 0.0:
+			_rewind.drop(holder)
+		else:
+			fallen.append(holder)
+	if not fallen.is_empty():
+		var chosen := BattleRewind.oldest(_rewind.saves, fallen)
+		var rewound := _rewind_restore(chosen) > 0
+		# 倒れたのに戻らなかった人（撤退・戻れなかった・ほかの人で戻った後も倒れたまま）の保存は捨てる。
+		for holder: int in fallen:
+			if _rewind.saves.has(holder) and (holder >= alive.size() or alive[holder] == 0):
+				_rewind.drop(holder)
+		if rewound:
+			_rewind.end_step()
+			return
+	if not _rewind.pending.is_empty():
+		_rewind_capture()
+	_rewind.end_step()
 
 
-# C++ の状態・経験値・城攻めの計画・耐久物の状態の名前を写して記録に入れる。写せない刻み（発動の予約が残る）は次の刻みで試す。
-func _rewind_record() -> void:
+# 待っている使い手（生きている人だけ）のために、C++ の状態・経験値・城攻めの計画・耐久物の状態の名前を写す。
+#   写せない刻み（発動の予約が残る）は要求を残して次の刻みで試す。
+func _rewind_capture() -> void:
+	var holders: Array = []
+	for holder: int in _rewind.pending:
+		if holder < alive.size() and alive[holder] != 0 and _rewind.can_save(holder):
+			holders.append(holder)
+	if holders.is_empty():
+		_rewind.pending.clear()
+		return
+	holders.sort()
 	rewind_capture_calls += 1
 	var core: PackedByteArray = native.capture_checkpoint()
 	if core.is_empty():
 		return
-	_rewind.push({"native_tick": native_tick, "story_tick": tick, "core": core,
+	_rewind.store(holders, {"native_tick": native_tick, "story_tick": tick, "core": core,
 		"growth": growth.checkpoint_state() if growth != null else {},
 		"siege_plans": siege.plans.duplicate(true), "structures": structures.rewind_states(),
 		"units": native.unit_count(), "squads": native.squad_count(), "bytes": core.size(),
 		"objective_progress": _objective_progress.duplicate()})
 
 
-# 受け付けた要求をこの刻みの最後に1回だけ実行する。戻した秒数（切り捨て）を返す。0 は戻れなかった。
-func _apply_rewind_request() -> int:
-	var seconds := _rewind_request
-	var source := _rewind_source
-	_rewind_request = 0
-	_rewind_source = -1
-	if _rewind == null or winner != -1:
+# 倒れた使い手 holder の保存の時へ戻す（刻みの最後に1回だけ）。戻した秒数（切り捨て、最低1）を返す。0 は戻れなかった。
+func _rewind_restore(holder: int) -> int:
+	if _rewind == null or winner != -1 or not _rewind.saves.has(holder):
 		return 0
-	var snapshot := _rewind.pick(native_tick, seconds)
-	if snapshot.is_empty():
-		return 0
+	var snapshot: Dictionary = _rewind.saves[holder]
 	if int(snapshot.units) != native.unit_count() or int(snapshot.squads) != native.squad_count():
-		push_warning("巻き戻しの記録と今の部隊の数が合わないため戻しません（区切りの漏れ）。")
-		rewind_cut("記録と部隊の数が合わない")
+		push_warning("巻き戻しの保存と今の部隊の数が合わないため戻しません（区切りの漏れ）。")
+		rewind_cut("保存と部隊の数が合わない")
 		return 0
 	var before_left := time_limit_ticks() - native_tick
 	if not native.restore_checkpoint(snapshot.core):
-		push_warning("巻き戻しの記録を読み戻せませんでした。戦闘はそのまま続けます。")
+		push_warning("巻き戻しの保存を読み戻せませんでした。戦闘はそのまま続けます。")
 		return 0
 	var back := native_tick - int(snapshot.native_tick)
 	if growth != null and not growth.restore_checkpoint((snapshot.growth as Dictionary).duplicate(true)):
-		push_warning("巻き戻しの経験値の記録が部隊と合いません。")
+		push_warning("巻き戻しの経験値の保存が部隊と合いません。")
 	siege.plans = (snapshot.siege_plans as Dictionary).duplicate(true)
 	var changed_structures := structures.apply_rewind_states(snapshot.structures)
 	# 占領の進みも位置と一緒に戻す（BATTLE-OBJECTIVES-2 §2.6）。
@@ -2823,14 +2834,12 @@ func _apply_rewind_request() -> int:
 	events.clear()
 	order_log.clear()
 	siege.log.clear()
-	# 1秒未満しか戻れなかったとき（区切りの直後など）も、戻ったことが分かるよう 1 とする。
+	# 1秒未満しか戻らなかったとき（保存の直後に倒れたなど）も、戻ったことが分かるよう 1 とする。
 	var whole_seconds := maxi(1, floori(float(back) / rate()))
-	view_events.append({"type": "rewind", "seconds": whole_seconds, "source": source})
+	view_events.append({"type": "rewind", "seconds": whole_seconds, "source": holder})
 	for k in changed_structures:
 		view_events.append({"type": "object_state", "index": k, "state": String(structures.list[k].state), "map": map})
-	_rewind.drop_after(int(snapshot.native_tick))
-	_rewind.used += 1
-	_rewind_block_until = tick + maxi(_rewind.cooldown_sec, whole_seconds) * rate()
+	_rewind.consume(holder, int(snapshot.native_tick))
 	return whole_seconds
 
 
@@ -3028,7 +3037,7 @@ func capture_checkpoint() -> PackedByteArray:
 	if _rewound_ticks != 0:
 		payload.version = 6
 		payload.rewound_ticks = _rewound_ticks
-		payload.rewind_used = _rewind.used if _rewind != null else _rewind_loaded_used
+		payload.rewind_used = mini(99, _rewind.rewinds if _rewind != null else _rewind_loaded_used)
 	# 占領の進みがあるときだけ版7にして残す（BATTLE-OBJECTIVES-2 §2.6）。
 	if _objective_progress.count(0) != _objective_progress.size():
 		payload.version = 7
@@ -3127,13 +3136,15 @@ static func _checkpoint_rewound(state: Dictionary) -> int:
 	return rewound
 
 
-# 途中保存を読んだ後：巻き戻しの記録はファイルに無いので全部捨てる（読み込み直後は巻き戻せない）。使用回数は戻す。
+# 途中保存を読んだ後：巻き戻しの保存はファイルに無いので全部消す（取り直さない。もう一度技で保存するまで戻れない）。
+#   戻った回数だけ版6の rewind_used から戻す（だれが戻ったかはファイルに無いので、1人1回の印は読み込みで消える）。
 func _rewind_after_load() -> void:
-	_rewind_request = 0
-	_rewind_block_until = 0
 	if _rewind != null:
-		_rewind.used = _rewind_loaded_used
-		_rewind.cut("途中保存の読み込み")
+		_rewind.rewinds = _rewind_loaded_used
+		_rewind.used.clear()
+		_rewind.clear("途中保存の読み込み")
+		_rewind_units = native.unit_count()
+		_rewind_squads = native.squad_count()
 
 
 # 経験値の記録を保存の値へ戻す。欄の無い古い途中保存は出撃時の値から始める。

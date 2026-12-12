@@ -3,8 +3,8 @@
 #   戦闘側（battle_sim）が書いた順に適用する。1回の命中で出せる要求は EXP_REQUEST_LIMIT まで。
 #   成長⑤d（#1383）：select_units{...}（対象選び）・unit_*（ユニットを読む）・status_apply/remove（状態の要求）。
 #   どれも刻みの外（命中時・補助の技のかけたとき）だけで動く。状態の要求は1回の実行で STATUS_REQUEST_LIMIT まで。
-#   巻き戻し②（#1427）：battle_rewind(seconds)（戻す要求。この刻みの最後に1回だけ）・battle_rewind_ready()・
-#   battle_rewind_left()（読むだけ）。発動条件・周期・Luaで選ぶ・ギミックの開始条件の Lua には置かない。
+#   巻き戻し（#1447）：rewind_save()（使い手＝hit_attacker の保存の要求。この刻みの最後に写す）・rewind_saved()（読むだけ）。
+#   発動条件・周期・Luaで選ぶ・ギミックの開始条件の Lua には置かない。
 #   ファイル・OS の関数は置かない。置くのは値だけを扱う基本の関数（ipairs など）だけ。
 extends RefCounted
 
@@ -18,7 +18,7 @@ local math_huge = 1 / 0
 local EXP_REQUEST_LIMIT, STATUS_REQUEST_LIMIT = ...
 local set_environment = debug.setupvalue
 local scripts = {}
-local damage, tick, requested, removing, rewind_seconds
+local damage, tick, requested, removing, rewind_save
 local attacker, target, read, exp_requests, status_requests
 local api = {}
 -- 値だけを扱う基本の関数（ファイル・OS・pcall は置かない）。
@@ -94,26 +94,18 @@ local function request_status(id, remove)
 end
 function api.apply_status(id) request_status(id, false) end
 
--- 巻き戻し（#1427 ②）。要求は Lua が正常に終わったあと戦闘側へ渡し、その刻みの最後に1回だけ戻す。
-function api.battle_rewind(seconds)
-    if type(seconds) ~= "number" or seconds ~= seconds or seconds == math_huge or seconds == -math_huge then
-        error("戻す秒数は数で指定してください", 2)
-    end
-    seconds = seconds - seconds % 1
-    if seconds < 1 then error("戻す秒数は1以上の整数で指定してください", 2) end
-    if seconds > 3600 then seconds = 3600 end
-    if rewind_seconds == nil then rewind_seconds = seconds end
+-- 巻き戻し（#1447）。使い手（hit_attacker）の保存を要求する。保存できるときだけ true を返し、
+-- 要求は Lua が正常に終わったあと戦闘側へ渡す（写すのはその刻みの最後）。
+function api.rewind_save()
+    if read == nil or attacker == nil then return false end
+    if read("rewind_can_save", attacker, "") ~= true then return false end
+    rewind_save = true
+    return true
 end
-local function rewind_value(what)
-    return function()
-        if read == nil then return 0 end
-        local value = read(what, -1, "")
-        if type(value) ~= "number" then return 0 end
-        return value
-    end
+function api.rewind_saved()
+    if read == nil or attacker == nil then return false end
+    return read("rewind_saved", attacker, "") == true or rewind_save == true
 end
-api.battle_rewind_ready = rewind_value("rewind_ready")
-api.battle_rewind_left = rewind_value("rewind_left")
 function api.remove_status(id) request_status(id, true) end
 
 -- ユニットを読む（#1383 ⑤d）。範囲外の番号・倒れた人は nil（真偽の関数は false）。
@@ -241,7 +233,7 @@ end
 function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_target, lookup)
     local chunk = scripts[id]
     if not chunk then return {effect = "", problem = "命中時のLuaが登録されていません"} end
-    damage, tick, requested, removing, rewind_seconds = hit_damage, battle_tick, nil, false, nil
+    damage, tick, requested, removing, rewind_save = hit_damage, battle_tick, nil, false, false
     attacker, target, read, exp_requests, status_requests = hit_attacker, hit_target, lookup, {}, {}
     set_environment(chunk, 1, environment)
     limit(function() error("命中時のLuaの命令数が多すぎます") end, "", 10000)
@@ -249,7 +241,7 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     limit()
     read = nil
     if not ok then return {effect = "", problem = tostring(reason)} end
-    local rewind = rewind_seconds and {seconds = rewind_seconds} or nil
+    local rewind = rewind_save and {save = true} or nil
     if removing then
         return {effect = "", remove = requested, problem = "", exp = request_list(), status = status_list(), rewind = rewind}
     end
@@ -282,7 +274,7 @@ func compile(id: String, source: String, label := "命中時のLua") -> String:
 #   attacker・target：命中したユニット番号。lookup(名前, 番号, 文字) は読み取りの係（無ければ nil を返す）。
 #   戻り値の exp：経験値の要求の一覧 [[種類, 値...], ...]（書いた順）。
 #   戻り値の status：状態の要求の一覧 [["apply" か "remove", 番号, 状態ID, 重ね数], ...]（書いた順。無ければ欄なし）。
-#   戻り値の rewind：battle_rewind の要求 {"seconds": int}（1回の実行で最初の1つだけ。無ければ欄なし）。
+#   戻り値の rewind：rewind_save() の要求 {"save": true}（受け付けたときだけ。無ければ欄なし）。
 func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := -1, target := -1,
 		lookup := Callable()) -> Dictionary:
 	if _vm == null:
@@ -302,8 +294,8 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 		result["status"] = statuses
 	var rewind: Variant = result.get("rewind")
 	result.erase("rewind")
-	if rewind is Dictionary and (rewind.get("seconds") is int or rewind.get("seconds") is float):
-		result["rewind"] = {"seconds": int(rewind.seconds)}
+	if rewind is Dictionary and rewind.get("save") == true:
+		result["rewind"] = {"save": true}
 	var effect: String = result.get("remove", result.get("effect", ""))
 	if not effect.is_empty() and effect not in effects:
 		return {"effect": "", "problem": "続く時間のある効果「%s」が見つかりません。" % effect.left(120)}

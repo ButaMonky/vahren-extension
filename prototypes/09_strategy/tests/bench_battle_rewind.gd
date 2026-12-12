@@ -1,5 +1,5 @@
-# 戦闘の巻き戻し（#1427 段階①）の重さを測る。合否は付けず、記録1回・復元1回の時間と1件の大きさを表示する。
-#   bench_coalition_battle.gd と同じ作品（128×108 の平地、両軍120部隊×8体）を always_record で動かす。
+# 戦闘の巻き戻し（#1427・#1447）の重さを測る。合否は付けず、保存1回・復元1回の時間と1件の大きさを表示する。
+#   bench_coalition_battle.gd と同じ作品（128×108 の平地、両軍120部隊×8体）で、保存の係をつけて動かす。
 extends SceneTree
 
 const DataLoader := preload("res://scripts/data_loader.gd")
@@ -17,9 +17,8 @@ func _initialize() -> void:
 	var data := DataLoader.load_all()
 	var version := Engine.get_version_info()
 	print("Godot %s / %s / %s" % [version.string, OS.get_name(), OS.get_processor_name()])
-	var rules: Dictionary = data.rules.duplicate(true)
-	rules["battle_rewind"] = {"always_record": true}
-	var sim := _new_battle(data, rules)
+	var sim := _new_battle(data, data.rules)
+	sim._start_rewind()
 	var plain := _new_battle(data, data.rules)
 	var started := Time.get_ticks_usec()
 	for i in WARMUP:
@@ -29,7 +28,7 @@ func _initialize() -> void:
 	for i in WARMUP:
 		sim.step()
 	var recorded_us := Time.get_ticks_usec() - started
-	print("ユニット %d、部隊 %d、%d 刻み：記録なし %.1f ms、記録あり（毎秒） %.1f ms" % [sim.n, sim.squad_n, WARMUP,
+	print("ユニット %d、部隊 %d、%d 刻み：係なし %.1f ms、係あり（保存なし） %.1f ms" % [sim.n, sim.squad_n, WARMUP,
 		plain_us / 1000.0, recorded_us / 1000.0])
 	var capture_us := 0
 	var size := 0
@@ -40,20 +39,22 @@ func _initialize() -> void:
 		size = core.size()
 	var restore_us := 0
 	for i in ROUNDS:
+		var holder := -1
+		for u in sim.n:
+			if sim.request_rewind_save(u):
+				holder = u
+				break
 		for k in 31:
 			sim.step()
 		var t0 := Time.get_ticks_usec()
-		var seconds := 0
-		if sim.request_rewind(1):
-			seconds = sim._apply_rewind_request()
+		var seconds := sim._rewind_restore(holder) if holder >= 0 else 0
 		restore_us += Time.get_ticks_usec() - t0
-		sim._rewind.used = 0
-		sim._rewind_block_until = 0
+		sim._rewind.used.clear()
 		if seconds == 0:
 			print("巻き戻せなかった回があります（%s）" % sim._rewind.last_cut)
-	print("1件の大きさ %d バイト（%.2f MB）、記録 %d 件で %.2f MB" % [size, size / 1048576.0, sim._rewind.records.size(),
-		sim._rewind.total_bytes / 1048576.0])
-	print("記録1回 %.2f ms、巻き戻し1回（復元と取り直し） %.2f ms（各 %d 回の平均）" % [capture_us / 1000.0 / ROUNDS,
+	print("1件の大きさ %d バイト（%.2f MB）、保存 %d 人で %.2f MB" % [size, size / 1048576.0, sim._rewind.saves.size(),
+		sim._rewind.total_bytes() / 1048576.0])
+	print("保存1回 %.2f ms、巻き戻し1回（復元） %.2f ms（各 %d 回の平均）" % [capture_us / 1000.0 / ROUNDS,
 		restore_us / 1000.0 / ROUNDS, ROUNDS])
 	quit(0)
 
