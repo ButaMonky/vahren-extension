@@ -34,6 +34,7 @@ const TEXT_LINE_SPACING := 50.0
 const TEXT_SPEAKER_SIZE := 30
 static var _text_font: SystemFont
 var _text_layouts := {}
+var _dialogue_fonts: Dictionary[String, Font] = {}
 var _message_styles := {}
 var dialogue_hidden := false
 
@@ -166,6 +167,7 @@ func present(document: Dictionary) -> void:
 	_sprite_tracks.clear()
 	_sprite_bank.clear()
 	_text_layouts.clear()
+	_dialogue_fonts.clear()
 	_message_styles.clear()
 	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
@@ -727,7 +729,8 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 					or a.get("followup") != b.get("followup") or a.get("bone_origin") != b.get("bone_origin")
 					or a.get("bone_wait_history") != b.get("bone_wait_history")):
 				return true
-			if key == "texts" and (a.visible_characters != b.visible_characters):
+			if key == "texts" and (a.visible_characters != b.visible_characters
+					or a.get("font", "") != b.get("font", "")):
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
@@ -2110,14 +2113,11 @@ func _draw_window_frames(frames: Array, painter: CanvasItem) -> void:
 func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 	if dialogue_hidden:
 		return
-	# 戦略・戦闘・入れ子で同じテキスト書体を使う。
-	if _text_font == null:
-		_text_font = SystemFont.new()
-		_text_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
 	painter.draw_set_transform_matrix(_stage_view())
 	for frame: Dictionary in frames:
 		var p: Dictionary = frame.pose
-		var layout := _text_layout(frame.id, p.text, roundi(p.line_width))
+		var layout := _text_layout(frame.id, p.text, roundi(p.line_width), String(frame.get("font", "")))
+		var font: Font = layout.font
 		var limit: int = frame.visible_characters
 		var end := String(p.text).length()
 		if limit >= 0:
@@ -2139,7 +2139,7 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 		if not speaker.is_empty():
 			if layout.speaker != speaker:
 				layout.speaker = speaker
-				layout.speaker_width = _text_line_width(speaker, TEXT_SPEAKER_SIZE)
+				layout.speaker_width = _text_line_width(speaker, TEXT_SPEAKER_SIZE, font)
 			var base_y: float = p.y + float(p.get("name_dy", -55.0))
 			var name_pos := Vector2(p.x - float(layout.speaker_width) * 0.5, base_y)
 			var plate: Color = p.get("name_plate_color", Color.TRANSPARENT)
@@ -2151,7 +2151,7 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 					plate_color.a *= alpha
 					painter.draw_rect(name_box, plate_color)
 					name_pos = name_box.position + Vector2(18.0, 33.0)
-			_draw_text_line(speaker, name_pos, TEXT_SPEAKER_SIZE, thickness, ink, edge, painter)
+			_draw_text_line(speaker, name_pos, TEXT_SPEAKER_SIZE, thickness, ink, edge, painter, font)
 		for i in layout.lines.size():
 			var line: Dictionary = layout.lines[i]
 			if end <= int(line.start):
@@ -2160,16 +2160,13 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * TEXT_LINE_SPACING)
 			if left:
 				pos.x = p.x
-			_draw_text_line(visible, pos, TEXT_FONT_SIZE, thickness, ink, edge, painter)
+			_draw_text_line(visible, pos, TEXT_FONT_SIZE, thickness, ink, edge, painter, font)
 
 
 # 選択画面の帯：見出しと項目（ふつうの見た目）を描く。止まって選ぶ動きは段階B。
 func _draw_choice_frames(frames: Array, painter: CanvasItem) -> void:
 	if frames.is_empty():
 		return
-	if _text_font == null:
-		_text_font = SystemFont.new()
-		_text_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
 	var view := _stage_view()
 	for frame: Dictionary in frames:
 		var p: Dictionary = Choice.filled_properties(frame.pose)
@@ -2291,9 +2288,10 @@ func choice_hit(track_id: String, global_point: Vector2) -> int:
 
 # 文字の真ん中が pos に来るように描く（現在の変換のまま）。
 func _draw_centered_text(line: String, pos: Vector2, size_px: int, ink: Color, painter: CanvasItem) -> void:
-	var width := _text_line_width(line, size_px)
-	var baseline := pos.y + _text_font.get_ascent(size_px) * 0.5 - _text_font.get_descent(size_px) * 0.5
-	painter.draw_string(_text_font, Vector2(pos.x - width * 0.5, baseline), line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
+	var font := _default_text_font()
+	var width := _text_line_width(line, size_px, font)
+	var baseline := pos.y + font.get_ascent(size_px) * 0.5 - font.get_descent(size_px) * 0.5
+	painter.draw_string(font, Vector2(pos.x - width * 0.5, baseline), line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
 
 
 # 会話の窓とテキストだけを隠し、立ち絵や背景は残す。
@@ -2362,39 +2360,66 @@ func _window_color(value: Variant) -> Color:
 	return value if value is Color else Color.html(String(value))
 
 
+# 書体を指定しない演出テキストと選択肢で、従来の書体を使う。
+static func _default_text_font() -> SystemFont:
+	if _text_font == null:
+		_text_font = SystemFont.new()
+		_text_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
+	return _text_font
+
+
+# 指定書体にない文字は、従来の書体で補う。
+func _dialogue_font(path: String) -> Font:
+	var fallback := _default_text_font()
+	if path.is_empty():
+		return fallback
+	var resolved := Rig.image_path(SOURCE_BASE, path)
+	if not _dialogue_fonts.has(resolved):
+		var font := Cuts.Gpu.load_font(resolved)
+		if font != null:
+			font.fallbacks = [fallback]
+		_dialogue_fonts[resolved] = font if font != null else fallback
+	return _dialogue_fonts[resolved]
+
+
 # 本文が出そろったときの行位置を先に決め、途中まで表示しても文字が動かないようにする。
-func _text_layout(id: String, body: String, width: int) -> Dictionary:
+func _text_layout(id: String, body: String, width: int, font_path := "") -> Dictionary:
 	var cached: Dictionary = _text_layouts.get(id, {})
-	if cached.get("body") == body and cached.get("width") == width:
+	if cached.get("body") == body and cached.get("width") == width and cached.get("font_path") == font_path:
 		return cached
+	var font := _dialogue_font(font_path)
 	var lines: Array[Dictionary] = []
 	var start := 0
 	for paragraph: String in body.split("\n"):
 		if width == 0 or paragraph.is_empty():
-			lines.append({"start": start, "end": start + paragraph.length(), "width": _text_line_width(paragraph, TEXT_FONT_SIZE)})
+			lines.append({"start": start, "end": start + paragraph.length(), "width": _text_line_width(paragraph, TEXT_FONT_SIZE, font)})
 		else:
 			var shaped := TextParagraph.new()
 			shaped.width = maxf(width, TEXT_FONT_SIZE)
 			shaped.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
-			shaped.add_string(paragraph, _text_font, TEXT_FONT_SIZE, "ja")
+			shaped.add_string(paragraph, font, TEXT_FONT_SIZE, "ja")
 			for i in shaped.get_line_count():
 				var range_at := shaped.get_line_range(i)
 				lines.append({"start": start + range_at.x, "end": start + range_at.y, "width": shaped.get_line_width(i)})
 		start += paragraph.length() + 1
 	var boundaries: Variant = cached.get("boundaries") if cached.get("body") == body else null
-	var result := {"body": body, "width": width, "lines": lines, "boundaries": boundaries, "speaker": "", "speaker_width": 0.0}
+	var result := {"body": body, "width": width, "font_path": font_path, "font": font,
+		"lines": lines, "boundaries": boundaries, "speaker": "", "speaker_width": 0.0}
 	_text_layouts[id] = result
 	return result
 
 
-func _text_line_width(line: String, size_px: int) -> float:
-	return _text_font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
+func _text_line_width(line: String, size_px: int, font: Font = null) -> float:
+	if font == null:
+		font = _default_text_font()
+	return font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
 
 
-func _draw_text_line(line: String, pos: Vector2, size_px: int, thickness: int, ink: Color, edge: Color, painter: CanvasItem) -> void:
+func _draw_text_line(line: String, pos: Vector2, size_px: int, thickness: int, ink: Color, edge: Color,
+		painter: CanvasItem, font: Font) -> void:
 	if thickness > 0 and edge.a > 0.0:
-		painter.draw_string_outline(_text_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, thickness, edge)
-	painter.draw_string(_text_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
+		painter.draw_string_outline(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, thickness, edge)
+	painter.draw_string(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
 
 
 # 表情は動きの文書の見本から選ぶ。

@@ -369,6 +369,10 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の音の区分を確認してください。" % track.id
 		if not track.get("source", "") is String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
+		if track.has("font"):
+			var font: Variant = track.font
+			if kind != "text" or not font is String or font.is_empty() or not Gpu.font_path_valid(font):
+				return "トラック「%s」の書体にはTTF・OTF・TTCを指定してください。" % track.id
 		if kind == GPU_PARTICLE:
 			var problem := Gpu.validate(track.get("gpu"))
 			if not problem.is_empty():
@@ -1058,6 +1062,7 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 		var chars: int = words.stops[pause].chars
 		frame.visible_characters = -1 if chars >= int(words.count) else chars
 	frame["speaker"] = track.get("speaker", "")
+	frame["font"] = track.get("font", "")
 	# 遊ぶ画面が履歴・既読・オートに使う台詞の印（台詞の物だけ）。
 	frame["dialogue"] = Message.is_dialogue(track)
 	frame["line_id"] = Message.LINE_ID
