@@ -125,6 +125,9 @@ const DetailPanel := preload("res://scripts/strategy/cutscene_detail_panel.gd")
 var _text_panel := DetailPanel.new()
 var _curve_panel := DetailPanel.new()
 var _color_panel := DetailPanel.new()
+const MonitorPanel := preload("res://scripts/strategy/cutscene_monitor_panel.gd")
+var _histogram := MonitorPanel.new()
+var _edit_log := MonitorPanel.new()
 var _scene_player := preload("res://scripts/strategy/cutscene_player_panel.gd").new()
 var _layer_panel := preload("res://scripts/strategy/cutscene_layer_panel.gd").new()
 var _panel_layout := preload("res://scripts/strategy/cutscene_panel_layout.gd").new()
@@ -1597,6 +1600,10 @@ func _ready() -> void:
 		var explorer := preload("res://scripts/strategy/cutscene_explorer_panel.gd").new()
 		explorer.setup(self, id)
 		panels[id] = explorer
+	for id: String in ["histogram", "log", "system"]:
+		var monitor := _edit_log if id == "log" else (_histogram if id == "histogram" else MonitorPanel.new())
+		monitor.setup(self, id)
+		panels[id] = monitor
 	_panel_layout.mount(panels)
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1773,6 +1780,8 @@ func end_edit_session() -> void:
 	_reset_track_preview()
 	_release_detail_panels()
 	shot = {}
+	_histogram.timing = {}
+	_histogram.release_frame()
 	_scene_player.sync_frame()
 	_scenes.sync_rows()
 	_objects.sync_rows()
@@ -1899,6 +1908,7 @@ func _record_edit(label: String, before: Dictionary) -> void:
 		_history.pop_front()
 	_history_position = _history.size()
 	_last_model = after
+	_edit_log.append_message(label)
 	history_changed.emit()
 	edited.emit()
 
@@ -1995,6 +2005,7 @@ func _render_time() -> void:
 	var clock := {} if _preview_stops.is_empty() else {
 		"e": _preview_clock.e, "stops": _preview_stops, "waits": _preview_clock.waits,
 		"play_loops": _playing and _preview_clock.waiting}
+	_histogram.timing = clock
 	_canvas.seek(time, _playing and not _preview_clock.waiting, clock)
 	if _scene_player.is_visible_in_tree():
 		_scene_player.sync_frame(clock)
@@ -3449,6 +3460,8 @@ func _sync_split_button() -> void:
 
 
 func _show_track_status(reason: String) -> void:
+	if not reason.is_empty() and reason != _track_status.text:
+		_edit_log.append_message(reason)
 	_track_status.text = reason
 	_track_status.visible = not reason.is_empty()
 

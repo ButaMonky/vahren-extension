@@ -4,9 +4,9 @@ extends MarginContainer
 signal files_received(paths: PackedStringArray)
 signal panel_key(event: InputEvent, viewport: Viewport)
 
-const VIEW_ORDER := ["timeline", "inspector", "preview", "player", "color", "curve", "text", "layer", "scenes", "objects", "markers"]
+const VIEW_ORDER := ["timeline", "inspector", "preview", "player", "color", "curve", "text", "layer", "scenes", "objects", "markers", "histogram", "log", "system"]
 # 既存メニューの操作番号は表示順の変更から独立させる。
-const VIEW_IDS := ["timeline", "inspector", "preview", "scenes", "objects", "markers", "layer", "color", "curve", "text", "player", "media1", "media2", "media3", "media4"]
+const VIEW_IDS := ["timeline", "inspector", "preview", "scenes", "objects", "markers", "layer", "color", "curve", "text", "player", "media1", "media2", "media3", "media4", "histogram", "log", "system"]
 const DETACH := 102
 const INTEGRATE := 103
 const CLOSE_PANEL := 104
@@ -14,16 +14,17 @@ const AREAS := ["左側エリア", "右側エリア", "上側エリア", "下側
 const ORDER := ["先頭に移動", "上に移動", "下に移動", "最後に移動"]
 const TITLES := {"preview": "プレビュー編集", "inspector": "オブジェクト設定", "timeline": "レイヤー編集", "scenes": "シーンリスト", "objects": "オブジェクトリスト", "markers": "マークリスト", "layer": "レイヤー設定", "text": "テキスト編集", "curve": "時間制御編集", "color": "色設定",
 	"player": "シーン再生", "media1": "メディアエクスプローラー1", "media2": "メディアエクスプローラー2",
-	"media3": "メディアエクスプローラー3", "media4": "メディアエクスプローラー4"}
+	"media3": "メディアエクスプローラー3", "media4": "メディアエクスプローラー4",
+	"histogram": "ヒストグラム", "log": "ログ表示", "system": "システム情報"}
 const CREATE_GROUP := 100
 const LEAVE_GROUP := 101
 var _groups: Array[Dictionary] = []
-var _areas: Array = [["media1", "media2", "media3", "media4", "markers", "scenes"], ["objects", "inspector", "color"], ["preview"], ["text", "timeline", "curve", "layer"], ["player"]]
+var _areas: Array = [["media1", "media2", "media3", "media4", "markers", "scenes"], ["objects", "inspector", "color"], ["preview"], ["text", "timeline", "curve", "layer"], ["player", "histogram", "log", "system"]]
 var _panels: Dictionary
 var _frame: Control
 var _offsets := {}
 var _windows := {}
-var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true, "text": true, "curve": true, "color": true, "player": true, "media1": true, "media2": true, "media3": true, "media4": true}
+var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true, "text": true, "curve": true, "color": true, "player": true, "media1": true, "media2": true, "media3": true, "media4": true, "histogram": true, "log": true, "system": true}
 var _last_rect := {}
 
 
