@@ -137,7 +137,7 @@ func _point(timeline: Control, layer: int, x: float) -> Vector2:
 
 # 段の名前をクリックし、必要なら既存の選択に加える。
 func _click_label(timeline: Control, layer: int, add: bool) -> void:
-	var position := _point(timeline, layer, 125.0)
+	var position := _point(timeline, layer, 48.0)
 	_button(timeline, position, true, add)
 	_button(timeline, position, false, add)
 

@@ -51,7 +51,7 @@ func _run() -> void:
 	_expect(["third"], "再度Ctrlで押した帯だけ外す")
 	await _rectangle()
 	_layers()
-	var last_pixel := Vector2(125.0, _timeline.HEADER + _timeline.ROW - 1.0)
+	var last_pixel := Vector2(48.0, _timeline.HEADER + _timeline.ROW - 1.0)
 	_click(last_pixel)
 	_expect([], "段名の最終ピクセルを押しても次の段は変えない")
 	_button(last_pixel, true)
@@ -113,7 +113,7 @@ func _rectangle() -> void:
 # 段名と帯の両端を使い、同じ段のどこまで選ぶかを検査する。
 func _layers() -> void:
 	var label := _point(1, 0.0)
-	label.x = 125.0
+	label.x = 48.0
 	var lower := _point(3, 0.0)
 	lower.x = label.x
 	_click(lower)
@@ -145,7 +145,10 @@ func _layers() -> void:
 func _expanded_move(original: Dictionary) -> void:
 	var expand := _point(1, 1.0)
 	expand.x = 10
-	_click(expand, false)
+	_button(expand, true, false, false, false, MOUSE_BUTTON_RIGHT)
+	var menu := root.find_child("StoryLayerMenu", true, false) as PopupMenu
+	if not _check_menu(menu):
+		return
 	_check(_timeline.layer_slot(2) > 1, "一段目の項目を開く")
 	var start := _point(1, 0.5)
 	var finish := _point(1, 4.5) + Vector2(0, 2 * _timeline.ROW)
@@ -175,10 +178,10 @@ func _click(point: Vector2, ctrl := true, twice := false, shift := false) -> voi
 	_button(point, false, ctrl, false, shift)
 
 
-# 実際のウィンドウへ左ボタンの入力を送る。
-func _button(point: Vector2, pressed: bool, ctrl := true, twice := false, shift := false) -> void:
+# 実際のウィンドウへマウスボタンの入力を送る。
+func _button(point: Vector2, pressed: bool, ctrl := true, twice := false, shift := false, which := MOUSE_BUTTON_LEFT) -> void:
 	var event := InputEventMouseButton.new()
-	event.button_index = MOUSE_BUTTON_LEFT
+	event.button_index = which
 	event.position = _timeline.get_global_transform_with_canvas() * point
 	event.global_position = event.position
 	event.pressed = pressed
@@ -223,3 +226,16 @@ func _check(ok: bool, label: String) -> void:
 	else:
 		_failed += 1
 		printerr("失敗　" + label)
+
+
+# 見出しのメニューから設定項目を開く。
+func _check_menu(menu: PopupMenu) -> bool:
+	if menu != null and menu.visible:
+		for i in menu.item_count:
+			if menu.get_item_text(i) == "設定項目を開く" and not menu.is_item_disabled(i):
+				menu.id_pressed.emit(menu.get_item_id(i))
+				menu.hide()
+				return true
+		menu.hide()
+	_check(false, "設定項目を開く操作が見つからない")
+	return false
