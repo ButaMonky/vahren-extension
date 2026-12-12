@@ -28,11 +28,20 @@ var _offsets := {}
 var _windows := {}
 var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true, "text": true, "curve": true, "color": true, "player": true, "media1": true, "media2": true, "media3": true, "media4": true, "histogram": true, "log": true, "system": true}
 var _last_rect := {}
+var _outline := Node2D.new()
 var _blank_grabber := ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8))
 
 
 # 編集内容を持つ各パネルは移動時も同じものを使う。
 func mount(panels: Dictionary) -> void:
+	for side in ["left", "right", "bottom"]:
+		add_theme_constant_override("margin_" + side, 1)
+	# 子パネルの丸めで外周が消えないよう、入力を受けない描画だけを手前に置く。
+	_outline.z_index = 1
+	add_child(_outline)
+	_outline.draw.connect(_draw_outline)
+	resized.connect(_outline.queue_redraw)
+	get_viewport().size_changed.connect(_outline.queue_redraw)
 	visibility_changed.connect(_sync_windows)
 	_panels = panels
 	for id: String in _panels:
@@ -41,6 +50,19 @@ func mount(panels: Dictionary) -> void:
 		panel.size_flags_horizontal = SIZE_EXPAND_FILL
 		panel.size_flags_vertical = SIZE_EXPAND_FILL
 	_arrange()
+
+
+# 実機の外周は左右と下辺のみ。縮小時も少なくとも1画素を確保する。
+func _draw_outline() -> void:
+	if _frame == null:
+		return
+	var edge := Color("585858")
+	var scale := get_viewport().get_stretch_transform().get_scale()
+	var width := maxf(1.0, 1.0 / scale.x)
+	var height := maxf(1.0, 1.0 / scale.y)
+	_outline.draw_rect(Rect2(0, 0, width, size.y), edge)
+	_outline.draw_rect(Rect2(size.x - width, 0, width, size.y), edge)
+	_outline.draw_rect(Rect2(0, size.y - height, size.x, height), edge)
 
 
 # 配置メニューのチェックと並べ替えに使う所属先を返す。
@@ -62,6 +84,7 @@ func _remember(node: Control) -> void:
 
 # 左右の列が全高を使い、中央の行は空のエリアを詰めて配置する。
 func _arrange() -> void:
+	_outline.queue_redraw()
 	if _frame:
 		_remember(_frame)
 	for id: String in _panels:
