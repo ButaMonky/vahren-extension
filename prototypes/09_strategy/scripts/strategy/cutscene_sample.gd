@@ -100,6 +100,14 @@ const KINDS := {
 }
 const AUDIO_GROUPS := {"voice": "台詞", "music": "音楽", "sfx": "効果音"}
 const AUDIO_MIX_FIELDS := ["voice", "music", "sfx", "duck_music"]
+const AUDIO_EFFECT_LIMIT := 16
+const AUDIO_EFFECT_RANGES := {
+	"echo": {"delay": [0.001, 5.0], "feedback": [0.0, 0.99],
+		"wet": [0.0, 1.0], "dry": [0.0, 1.0]},
+	"reverb": {"room": [0.0, 1.0], "damping": [0.0, 1.0],
+		"width": [0.0, 1.0], "wet": [0.0, 1.0], "dry": [0.0, 1.0]},
+	"pitch": {"semitones": [-24.0, 24.0]},
+}
 const FIGURE_OUTLINE_MAX := 24.0
 const EXPRESSION_MOTION_CHANNELS := ["expression_motion", "gaze_motion", "blink_motion", "mouth_open_motion"]
 const EXPRESSION_PROGRESS_CHANNELS := ["expression_progress", "gaze_progress", "blink_progress", "mouth_open_progress"]
@@ -335,6 +343,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の音を読み始める時刻を確認してください。" % track.id
 		if track.has("audio_group") and (kind != "audio" or not AUDIO_GROUPS.has(track.audio_group)):
 			return "トラック「%s」の音の区分を確認してください。" % track.id
+		if track.has("audio_effects") and (kind != "audio" or not _valid_audio_effects(track.audio_effects)):
+			return "トラック「%s」の音声エフェクトの種類、設定値、個数を確認してください（上限%d個）。" % [track.id, AUDIO_EFFECT_LIMIT]
 		if not track.get("source", "") is String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
 		if kind == GPU_PARTICLE:
@@ -620,6 +630,26 @@ static func _valid_mask(mask: Variant) -> bool:
 static func _valid_mask_number(channel: String, value: Variant) -> bool:
 	var bounds: Vector2 = MASK_CHANNELS[channel]
 	return _num(value) and value >= bounds.x and value <= bounds.y
+
+
+# 帯に記録した順番を保ち、各効果に固有の数値だけを受け取る。
+static func _valid_audio_effects(chain: Variant) -> bool:
+	if not chain is Array or chain.size() > AUDIO_EFFECT_LIMIT:
+		return false
+	for effect: Variant in chain:
+		if not effect is Dictionary or not effect.get("type") is String or not AUDIO_EFFECT_RANGES.has(effect.type):
+			return false
+		var permitted: Dictionary = AUDIO_EFFECT_RANGES[effect.type]
+		for field: Variant in effect:
+			if field == "type":
+				continue
+			var value: Variant = effect[field]
+			if not permitted.has(field) or not _num(value):
+				return false
+			var bounds: Array = permitted[field]
+			if value < bounds[0] or value > bounds[1]:
+				return false
+	return true
 
 
 static func _valid_source_in(track: Dictionary) -> bool:
