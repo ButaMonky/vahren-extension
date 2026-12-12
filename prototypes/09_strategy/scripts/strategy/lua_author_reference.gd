@@ -168,6 +168,8 @@ const EXAMPLES := [
 		"local x, y = unit_pos(hit_target())\nreturn unit_distance(hit_attacker(), hit_target()) <= 3"],
 	["hit", "unit_has_status(unit, effect_id)", "その状態がかかっていれば true です。morale_up は作品にある効果IDに置き換えます。",
 		'if not unit_has_status(hit_target(), "morale_up") then\n    status_apply(hit_target(), "morale_up")\nend'],
+	["hit", "unit_stat(unit, name[, key])", "能力を原作と同じ名前で読みます（読むだけ）。name は attack・defense・magic・magdef・dext・speed（行動の速さ）・move（移動の速さ）・hp（最大体力）・mp（魔力の最大）・hprec・mprec・brave・summon_max。耐性は unit_stat(unit, \"consti\", \"火\")（書いていなければ 5）、自作の能力は unit_stat(unit, \"custom\", \"名前\")。兵種の値にレベルの分を足した値で、効果・装備の一時的な倍率は入りません。知らない名前・倒れた人は nil です。合図の Lua でも使えます。",
+		'return unit_stat(hit_attacker(), "magic") > unit_stat(hit_target(), "magdef")'],
 	["hit", "status_apply(unit, effect_id, stacks)", "指定した人に状態をかけます。重ね数は1〜16で省略すると1。Lua が終わったあと書いた順にかけます。1回の実行で状態の要求は64件まで。倒れた人には何もしません。",
 		'status_apply(hit_attacker(), "morale_up", 2)'],
 	["hit", "status_remove(unit, effect_id)", "指定した人の状態を外します。書いた順に status_apply と混ぜて適用します。",

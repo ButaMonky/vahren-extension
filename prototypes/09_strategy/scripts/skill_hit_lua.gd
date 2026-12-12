@@ -10,6 +10,7 @@
 #   印の Lua（技の timer_lua）の中だけ timer_unit・timer_source・timer_name。1回の実行で出せる印の要求は TIMER_REQUEST_LIMIT まで。
 #   技の封印と Lua の体力（#1468 段階D）：skill_seal・skill_unseal（要求。巻き戻しでも消えない）・skill_sealed（読むだけ）、
 #   unit_damage・unit_heal（要求。巻き戻しで消える側）。1回の実行で出せる要求は SEAL_REQUEST_LIMIT・HP_REQUEST_LIMIT まで。
+#   能力（#1582）：unit_stat(u, "magic") など（読むだけ。consti・custom は unit_stat(u, "consti", "火") の形）。
 #   合図（#1539 段階 H1）：watch・unwatch（要求。巻き戻しでも消えない）、合図の Lua（場所 "hook"）の中だけ
 #   hook_unit・hook_on・hook_other・hook_amount・hook_detail・hook_name・hook_watcher。要求は WATCH_REQUEST_LIMIT 件まで。
 #   発動条件・周期・Luaで選ぶ・ギミックの開始条件の Lua には置かない。
@@ -184,6 +185,22 @@ function api.unit_has_status(u, id)
     if type(id) ~= "string" or #id == 0 then error("状態のIDを文字で指定してください", 2) end
     if read == nil then return false end
     return read("unit_has_status", u, id) == true
+end
+-- 能力を読む（#1582）。name は原作と同じ名前（attack・defense・magic・magdef・dext・speed・move・hp・mp・
+-- hprec・mprec・brave・summon_max）。consti と custom は key（属性・自作の能力の名前）も要る。読むだけ。
+-- 知らない名前・倒れた人は nil。
+function api.unit_stat(u, name, key)
+    u = unit_number(u)
+    if type(name) ~= "string" or #name == 0 then error("能力の名前を文字で指定してください", 2) end
+    if name == "consti" or name == "custom" then
+        if type(key) ~= "string" or #key == 0 then
+            error(name .. " は2つ目に名前（" .. (name == "consti" and "属性" or "自作の能力") .. "）を文字で指定してください", 2)
+        end
+        if read == nil then return nil end
+        return read("unit_stat_" .. name, u, key)
+    end
+    if read == nil then return nil end
+    return read("unit_stat", u, name)
 end
 
 -- 状態の要求（#1383 ⑤d）。Lua の後に、書いた順に戦闘へかける・外す。
