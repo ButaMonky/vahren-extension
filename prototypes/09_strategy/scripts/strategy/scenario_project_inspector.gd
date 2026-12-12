@@ -254,6 +254,7 @@ static func inspect(data: Dictionary, asset_root := "") -> Array[Dictionary]:
 	_inspect_factions(result, factions, bases)
 	_inspect_people(result, _records(data.get("persons")), factions, bases, data)
 	_inspect_skill_effects(result, data)
+	result.append_array(Author.skill_particle_image_issues(data))
 	_inspect_equipment(result, data)
 	var intro: Variant = data.get("intro_events", {})
 	var timing_warnings: Array[Dictionary] = []

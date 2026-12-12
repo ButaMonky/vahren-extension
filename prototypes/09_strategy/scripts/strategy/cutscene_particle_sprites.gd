@@ -115,7 +115,16 @@ static func image_key(sprite: Dictionary) -> Array:
 	return [String(sprite.png).sha256_text(), int(sprite.columns), int(sprite.rows), int(sprite.frames)]
 
 
-static func _saved_layout_problem(sprite: Variant) -> String:
+# 形式と格子を変更せず、PNGの差し替えだけで直せる内容を扱う。
+static func repairable_image_problem(sprite: Variant) -> String:
+	if not _saved_metadata_problem(sprite).is_empty() or not sprite.png is String:
+		return ""
+	if sprite.png.length() > MAX_BASE64_CHARS:
+		return ""
+	return validate(sprite)
+
+
+static func _saved_metadata_problem(sprite: Variant) -> String:
 	if not sprite is Dictionary or sprite.size() != FIELDS.size():
 		return "粒子画像の保存形式を確認してください。"
 	for field: String in FIELDS:
@@ -123,10 +132,17 @@ static func _saved_layout_problem(sprite: Variant) -> String:
 			return "粒子画像の保存形式を確認してください。"
 	if not _number(sprite.version) or sprite.version != VERSION:
 		return "粒子画像の保存形式の版を確認してください。"
+	return _layout_problem(sprite)
+
+
+static func _saved_layout_problem(sprite: Variant) -> String:
+	var problem := _saved_metadata_problem(sprite)
+	if not problem.is_empty():
+		return problem
 	var encoded: Variant = sprite.png
 	if not encoded is String or encoded.is_empty() or encoded.length() > MAX_BASE64_CHARS:
 		return "保存した粒子画像のデータが空か大き過ぎます。"
-	return _layout_problem(sprite)
+	return ""
 
 
 # 0秒で最初のコマを出し、最後のコマの後は同じ絵を保つ。再生履歴を持たない。

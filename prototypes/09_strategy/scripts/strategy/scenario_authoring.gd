@@ -102,11 +102,11 @@ func set_base_owner(base: Dictionary, owner: String) -> bool:
 # allow_draft は制作の［開く…］だけが使う。下書きの外枠を確かめ、中の作品データを開く。
 # 制作画面で開いた作品に限り、行き先が切れた選択肢を編集できる。
 func open_for_editing(path: String) -> Error:
-	return open(path, true, true, true, true)
+	return open(path, true, true, true, true, true)
 
 
 func open(path: String, allow_unresolved_refs := false, allow_missing_assets := false,
-		allow_draft := false, allow_missing_choice_destinations := false) -> Error:
+		allow_draft := false, allow_missing_choice_destinations := false, allow_damaged_particle_images := false) -> Error:
 	problem = ""
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
@@ -124,12 +124,12 @@ func open(path: String, allow_unresolved_refs := false, allow_missing_assets := 
 			return ERR_INVALID_DATA
 		draft_info = _draft_summary(content, path)
 		content = content.data
-	problem = validate(content, allow_unresolved_refs, allow_missing_choice_destinations)
+	problem = validate(content, allow_unresolved_refs, allow_missing_choice_destinations, allow_damaged_particle_images)
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
 	var opened: Dictionary = content
 	var home := ""
-	var needs_repair := false
+	var needs_repair := allow_damaged_particle_images and not skill_particle_image_issues(opened).is_empty()
 	if opened.get("portable_assets") == 1:
 		home = ProjectSettings.globalize_path(path).get_base_dir().simplify_path()
 		var assets := Assets.new()
@@ -137,7 +137,7 @@ func open(path: String, allow_unresolved_refs := false, allow_missing_assets := 
 		if not assets.problem.is_empty():
 			problem = assets.problem
 			return ERR_INVALID_DATA
-		needs_repair = assets.has_missing or (allow_missing_assets and not Assets.issues(opened, home).is_empty())
+		needs_repair = needs_repair or assets.has_missing or (allow_missing_assets and not Assets.issues(opened, home).is_empty())
 	data = opened
 	draft = draft_info
 	_portable_root = home
@@ -149,7 +149,44 @@ func open(path: String, allow_unresolved_refs := false, allow_missing_assets := 
 
 # 作業中の参照を読み直し、元の参照と使用箇所を現在の状態から示す。
 func asset_issues() -> Array[Dictionary]:
-	return Assets.issues(data, _portable_root)
+	var issues := Assets.issues(data, _portable_root)
+	issues.append_array(skill_particle_image_issues(data))
+	return issues
+
+
+# 専用の修復一覧と通常の作品検査で同じ技・同じ粒子欄へ案内する。
+static func skill_particle_image_issues(work: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var skills: Variant = work.get("battle_skills", {})
+	if not skills is Dictionary:
+		return result
+	for id: Variant in skills:
+		var skill: Variant = skills[id]
+		if not id is String or not skill is Dictionary:
+			continue
+		for image: Dictionary in Skill.damaged_particle_images(skill):
+			var message := "技「%s」［ID %s］／%s：%s" % [
+				skill.get("name", id), id, image.caption, image.problem]
+			result.append({"route": "skill_definition", "id": id, "node": "", "severity": "error",
+				"slot": image.field + "/" + image.phase, "message": message})
+	return result
+
+
+# 修復用読込でも、画像を外した検査用の複製で技全体の規則を確認する。
+static func _skills_without_damaged_particle_images(skills: Dictionary) -> Dictionary:
+	var checked := skills.duplicate()
+	for id: Variant in skills:
+		var skill: Variant = skills[id]
+		if not skill is Dictionary:
+			continue
+		var damaged := Skill.damaged_particle_images(skill)
+		if damaged.is_empty():
+			continue
+		var copy: Dictionary = skill.duplicate(true)
+		for image: Dictionary in damaged:
+			copy[image.field][image.phase].emitter.erase("sprite")
+		checked[id] = copy
+	return checked
 
 
 # 欠落を残した修復版の保存・書き出し・試遊を止める。
@@ -354,7 +391,8 @@ func validate_switch_maps() -> String:
 	return ""
 
 
-static func validate(value: Variant, allow_unresolved_refs := false, allow_missing_choice_destinations := false) -> String:
+static func validate(value: Variant, allow_unresolved_refs := false, allow_missing_choice_destinations := false,
+		allow_damaged_particle_images := false) -> String:
 	if value is Dictionary and value.get("format") == DRAFT_FORMAT:
 		return DRAFT_REJECTED
 	if not value is Dictionary or value.get("format") != "vahren-strategy" or value.get("version") != 1:
@@ -434,6 +472,8 @@ static func validate(value: Variant, allow_unresolved_refs := false, allow_missi
 	var skills: Variant = value.get("battle_skills", {})
 	if not skills is Dictionary:
 		return "戦闘の技の一覧が正しくありません。"
+	if allow_damaged_particle_images:
+		skills = _skills_without_damaged_particle_images(skills)
 	var unit_defs: Dictionary = DataLoader.load_json("res://data/units.json")
 	var custom: Variant = value.get("unit_defs", {})
 	if not custom is Dictionary:
