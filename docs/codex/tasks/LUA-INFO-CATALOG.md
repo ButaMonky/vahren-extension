@@ -11,9 +11,9 @@
 | 1人のユニット | ○ 体力・最大体力・陣営・人材ID・兵種・生きているか・隊長か・建物か・位置・距離・状態が付いているか（unit_*）<br>＋ レベル・経験値・能力値・持っている技・技が封じられているか・部隊・召喚した人・元の人材 |
 | 探す（ID の配列） | ○ select_units（範囲・敵/味方/両方・役割・人材・兵種・体力○％以下・近い順 など）<br>＋ 人材ID → 戦場のユニット・元の人材で探す・召喚物だけ・関数で絞る（where） |
 | 配列を扱う | ＋ pick_random・take・sort_by・filter・count・contains・つなぐ/除く（戦略と同じ名前） |
-| 勢力 | ○ 陣営ごとの生存数（select_units＋count） |
+| 勢力 | ○ 陣営ごとの生存数（`#select_units{shape = "all", side = "ally"／"enemy"／"both" などの文字列}` で数えられる。count は Q4 で足す）<br>＋ 中立（team 2）の数（`unit_side` が 2。召喚の ⑧）・召喚の数（summon_count、BATTLE-SUMMON-SKILLS S2） |
 | 兵種 | ○ 戦場の兵種ごとの数（select_units で兵種を指定） |
-| 戦場・時間 | ○ 経過時間・区域の中の数（ギミック）<br>△ 天候（地形の Lua だけが受け取る。battle_map.gd の weather）→ ＋ 技・合図・ギミックからも読む（battle_weather）<br>＋ 残り時間・地点や区域の位置・地点までの距離・勝ち条件の進み・乱数1つ（rng_index） |
+| 戦場・時間 | ○ 経過時間・区域の中の数（ギミック）<br>△ 天候（地形の Lua の battle_weather だけ。terrain_lua.gd）→ ＋ 技・合図・ギミックからも読む（同じ名前の battle_weather）<br>＋ 残り時間・地点や区域の位置・地点までの距離・勝ち条件の進み・乱数1つ（rng_index） |
 | 技 | ○ 命中した相手・使い手・時限の印の残り時間<br>＋ 技の待ち時間・使った回数・技を持っているか |
 
 ## 戦略画面（雇用・一覧・章の Lua）
