@@ -1591,6 +1591,7 @@ func _ready() -> void:
 	var stage := Control.new()
 	stage.custom_minimum_size = Vector2(240, 145)
 	_canvas = Canvas.new()
+	_canvas.editor_backdrop = true
 	stage.add_child(_canvas)
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_object_guide = ObjectGuide.new()

@@ -59,6 +59,8 @@ var _glow_layer: Control
 var _glow_scene: SubViewport
 var _glow_scene_output: TextureRect
 var _opaque_glow_source := false
+# カットシーン編集用。通常再生や素材のサムネイルとは背景を分ける。
+var editor_backdrop := false
 var _glows: Array[Dictionary] = []
 var _grayscale_buffer: BackBufferCopy
 var _grayscale_rect: ColorRect
@@ -456,6 +458,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 			_glow_scene = _new_composition(resolution)
 			if not _glows.is_empty():
 				_glow_scene.reparent(_glows.back().filter)
+			_glow_scene.get_child(0).editor_backdrop = editor_backdrop
 			_glow_scene.get_child(0)._opaque_glow_source = not _inside_composition or _opaque_glow_source
 			_glow_scene_output = _new_output(_glow_scene, _glow_layer)
 			_glow_layer.move_child(_glow_scene_output, 0)
@@ -1701,7 +1704,12 @@ func draws_opaque_backdrop() -> bool:
 
 func _draw() -> void:
 	if draws_opaque_backdrop():
-		draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
+		if editor_backdrop:
+			var stage := _stage_view()
+			draw_rect(Rect2(Vector2.ZERO, size), Color("404040"))
+			draw_rect(Rect2(stage.origin, FRAME * stage.x.x), Color.BLACK)
+		else:
+			draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
 	if _pose.is_empty() or _glow_scene != null or not _draw_depth.is_empty():
 		return
 	var view := _stage_view()
