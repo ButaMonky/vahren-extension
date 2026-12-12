@@ -1,4 +1,4 @@
-# 声と出撃先が同時に壊れた代表作品を制作画面から直して通常登録する。
+# 立ち絵、声、出撃先が壊れた代表作品を制作画面から直して通常登録する。
 extends "res://tests/check_issue_1169_blank_event_voiced_wait.gd"
 
 const RepairDocument := preload("res://scripts/strategy/scenario_authoring.gd")
@@ -9,9 +9,11 @@ const RepairMenu := preload("res://tests/strategy_menu_test_input.gd")
 var _choice_id := ""
 var _correct_target := ""
 var _other_target := ""
+var _portrait_replacement := ""
+var _portrait_played := false
 
 
-# 確認済みの作品を複製し、複製だけに二種類の問題を作る。
+# 確認済みの作品を複製し、複製だけに三種類の問題を作る。
 func _author_and_move(map_path: String) -> String:
 	var original := await super._author_and_move(map_path)
 	if original.is_empty():
@@ -33,6 +35,18 @@ func _author_and_move(map_path: String) -> String:
 	var replacement := _folder.path_join("修復用の声.wav")
 	if not _check(DirAccess.copy_absolute(original_voice, replacement) == OK, "正常な交換音声を用意する"):
 		return ""
+	var image := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	image.fill(Color.BLUE)
+	var before_rename := broken_home.path_join("assets/opening-portrait.png")
+	var original_png := image.save_png(before_rename)
+	image.fill(Color.MAGENTA)
+	_portrait_replacement = _folder.path_join("replacement-portrait.png")
+	if not _check(original_png == OK and image.save_png(_portrait_replacement) == OK
+		and DirAccess.rename_absolute(before_rename, before_rename + ".renamed") == OK,
+		"配布版の複製に立ち絵を置き、元の参照だけを切る"):
+		return ""
+	scene.shot.tracks.append({"id": "repair_portrait", "kind": "portrait", "layer": 2,
+		"start": 0.0, "end": scene.shot.duration, "source": "./assets/opening-portrait.png"})
 	_choice_id = choice.id
 	_correct_target = choice.options[0].next
 	_other_target = choice.options[1].next
@@ -42,7 +56,7 @@ func _author_and_move(map_path: String) -> String:
 		return ""
 	var broken_hash := FileAccess.get_sha256(damaged)
 	var broken_voice_hash := FileAccess.get_sha256(damaged_voice)
-	_check(RepairDocument.new().open(damaged) != OK, "二重の参照切れがある作品は厳格読込で止まる")
+	_check(RepairDocument.new().open(damaged) != OK, "三種類の参照切れがある作品は厳格読込で止まる")
 	var fixed := await _repair_from_editor(damaged, replacement)
 	_check(FileAccess.get_sha256(original) == original_hash and FileAccess.get_sha256(original_voice) == _voice_sha
 		and FileAccess.get_sha256(damaged) == broken_hash and FileAccess.get_sha256(damaged_voice) == broken_voice_hash,
@@ -57,16 +71,20 @@ func _repair_from_editor(path: String, replacement: String) -> String:
 	await process_frame
 	var result := ""
 	if await _choose_repair_file(editor, "開く…", path) and _check(editor._path == path and editor.doc.repairing_assets,
-		"通常の開く操作から両方が壊れた配布版を修復用に開く"):
+		"通常の開く操作から修復対象を含む配布版を開く"):
 		var rejected := _folder.path_join("失敗時の配布先")
 		_check(editor.doc.export_portable(rejected) != OK and not DirAccess.dir_exists_absolute(rejected),
 			"未修復の作品は書き出せない")
+		if not await _replace_portrait(editor):
+			editor.free()
+			await process_frame
+			return ""
 		if await _replace_shared_voice(editor, replacement):
 			_check(editor.doc.asset_issues().is_empty(), "音声の使用箇所すべてを修復した")
 			var still_broken := _folder.path_join("行き先の未修復")
 			_check(editor.doc.export_portable(still_broken) != OK and not DirAccess.dir_exists_absolute(still_broken)
 				and _choice_id in editor.doc.problem and "つながる場面" in editor.doc.problem,
-				"音声だけを直すと、出撃先の欠落を理由に配布を止める")
+				"素材を直した後も、出撃先の欠落を理由に配布を止める")
 			if await _restore_choice(editor):
 				result = await _save_and_move_repaired(editor, replacement)
 	editor.free()
@@ -144,7 +162,7 @@ func _restore_choice(editor: Control) -> bool:
 		"直した行以外の行き先は同じ")
 	_press(events, "地図に戻る")
 	await process_frame
-	if not repaired or not _check(RepairMenu.press_item(editor, "作品の検査…"), "両方の修復後に作品検査をやり直す"):
+	if not repaired or not _check(RepairMenu.press_item(editor, "作品の検査…"), "すべて修復した後に作品検査をやり直す"):
 		return false
 	for index: int in rows.item_count:
 		var issue: Dictionary = rows.get_item_metadata(index)
@@ -153,13 +171,13 @@ func _restore_choice(editor: Control) -> bool:
 	return _check(true, "修復した音声と行き先の指摘が残らない")
 
 
-# 別名保存から再配布し、元の交換音なしで通常登録へ渡す。
+# 別名保存から再配布し、元の交換素材を外して通常登録へ渡す。
 func _save_and_move_repaired(editor: Control, replacement: String) -> String:
 	var saved := _folder.path_join("修復済み.json")
 	if not await _choose_repair_file(editor, "名前を付けて保存…", saved):
 		return ""
 	var reopened := RepairDocument.new()
-	if not _check(reopened.open(saved) == OK and reopened.asset_issues().is_empty(), "両方の修復を別名で保存して厳格に開く"):
+	if not _check(reopened.open(saved) == OK and reopened.asset_issues().is_empty(), "修復版を別名で保存して厳格に開く"):
 		return ""
 	var parent := _folder.path_join("書き出し先")
 	if not _check(DirAccess.make_dir_recursive_absolute(parent) == OK, "空の書き出し先を作る"):
@@ -174,12 +192,21 @@ func _save_and_move_repaired(editor: Control, replacement: String) -> String:
 		"素材を同梱して再配布し、元の交換音声を外す"):
 		return ""
 	var manifest := moved.path_join(SCENARIO_FILE)
+	var contents: Dictionary = Loader.load_json(manifest)
+	var scene := _node_of_kind(contents.events[0], "shot")
+	var relative: String = scene.shot.tracks[1].source
+	var image := Image.load_from_file(moved.path_join(relative.trim_prefix("./")))
+	if not _check(relative.begins_with("./assets/") and image != null and not image.is_empty()
+		and image.get_pixel(4, 4).is_equal_approx(Color.MAGENTA)
+		and DirAccess.rename_absolute(_portrait_replacement, _portrait_replacement + ".offline") == OK,
+		"再配布先に修復した立ち絵を同梱し交換元を外す"):
+		return ""
 	return manifest if _check(RepairDocument.new().open(manifest) == OK, "再配布先の作品を厳格に開ける") else ""
 
 
 # この試験の破損用複製と修復版は一時フォルダー内で扱う。
 func _keep_packages() -> void:
-	pass
+	_check(_portrait_played, "通常の演出で修復した立ち絵の読み込みを確認した")
 
 
 func _event_window(editor: Control) -> Control:
@@ -219,3 +246,66 @@ func _write_fixture(path: String, contents: String) -> bool:
 	file.store_string(contents)
 	file.close()
 	return true
+
+func _replace_portrait(editor: Control) -> bool:
+	var list: ItemList
+	var row := -1
+	for candidate: ItemList in editor.find_children("StrategyProjectIssues", "ItemList", true, false):
+		if not candidate.is_visible_in_tree():
+			continue
+		for index in candidate.item_count:
+			var issue: Dictionary = candidate.get_item_metadata(index)
+			if issue.get("track", -1) == 1 and str(issue.get("original_path", "")).get_file() == "opening-portrait.png" and issue.get("field") == "source":
+				list = candidate
+				row = index
+				break
+		if row >= 0:
+			break
+	if not _check(list != null and editor.doc.asset_issues().size() == 3, "改名した立ち絵と共用音声の二か所を検出する"):
+		return false
+	list.select(row)
+	var inspector := list.get_window()
+	if not _check(_press(inspector, "問題の場所へ"), "作品検査の立ち絵の指摘から該当箇所へ移る"):
+		return false
+	await process_frame
+	await process_frame
+	var replace := editor.find_child("RepairAssetReplace", true, false) as Button
+	var events := _event_window(editor)
+	if not _check(replace != null and events != null and events._shot.selected == 1 and events._shot._repair_track_path == ["repair_portrait"],
+		"修復対象の立ち絵の帯を選ぶ"):
+		return false
+	var window := replace.get_window()
+	replace.pressed.emit()
+	var file := _last_file(window)
+	if not _check(file != null, "交換する立ち絵のファイル選択窓を開く"):
+		return false
+	file.file_selected.emit(_portrait_replacement)
+	await process_frame
+	await process_frame
+	if is_instance_valid(inspector) and inspector.visible:
+		inspector.hide()
+	_press(events, "地図に戻る")
+	await process_frame
+	return _check(editor.doc.asset_issues().size() == 2 and RepairMenu.press_item(editor, "作品の検査…"),
+		"立ち絵を修復して残りの音声を検査する")
+
+func _reach_voiced_wait(view: Control) -> bool:
+	if not await super._reach_voiced_wait(view):
+		return false
+	var tracks: Array = view.flow.current().shot.tracks
+	if not tracks.any(func(track: Dictionary) -> bool: return track.id == "repair_portrait"):
+		return true
+	var frames: Array = view._canvas._pose.get("portraits", [])
+	for frame: Dictionary in frames:
+		if frame.id != "repair_portrait":
+			continue
+		if not _check(frame.source.begins_with(_folder.path_join("登録の移設先") + "/"),
+			"登録先にある立ち絵を通常の演出が参照する"):
+			return false
+		var texture: Texture2D = view._canvas._texture(frame.source)
+		var image := texture.get_image() if texture != null else null
+		var resolved := _check(image != null and image.get_pixel(4, 4).is_equal_approx(Color.MAGENTA),
+			"通常の演出で修復した立ち絵の画素を取得する")
+		_portrait_played = _portrait_played or resolved
+		return resolved
+	return _check(false, "修復した立ち絵を通常の演出に渡す")
