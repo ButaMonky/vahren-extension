@@ -672,6 +672,11 @@ class Timeline extends Control:
 			_cancel_marker_drag_by_escape()
 			accept_event()
 			return
+		# キーはボタンを離すまで台本に反映しない。Escでその確定を取り消す。
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and _drag_key_x >= 0.0:
+			_drag_key_x = -1.0
+			accept_event()
+			return
 		if event is InputEventKey and event.pressed and not event.echo and event.is_command_or_control_pressed() \
 				and not event.shift_pressed and not event.alt_pressed and event.keycode in [KEY_UP, KEY_DOWN]:
 			workbench._move_selected_track(-1 if event.keycode == KEY_UP else 1)
