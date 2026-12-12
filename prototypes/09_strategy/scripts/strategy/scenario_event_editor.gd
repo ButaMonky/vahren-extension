@@ -31,6 +31,9 @@ const BATTLE_FIELD_CONTROLS := {
 	"base": &"BattleBase", "win": &"BattleWinLink", "lose": &"BattleLoseLink",
 	"retreat": &"BattleRetreatLink", "timeout": &"BattleTimeoutLink",
 }
+# #1197：選んだ場面からの下見で引き継がないもの。ボタンの説明と下見中の札に使う。
+const MIDDLE_PREVIEW_NOTE := "選んだ場面から、下見の勢力で始めます。それより前の選択肢の答えや戦闘の結果は引き継がず、" \
+	+ "「選択なし」「戦闘なし」として進みます。前の選択や勝敗で分かれる場面は［冒頭から下見］で、実際に選びながら確かめてください。"
 const CONDITION_EXAMPLES := [
 	["遊んでいる勢力", "return faction_id() == 'blue'"],
 	["最後に選んだ選択肢", "return choice_value() == 'go'"],
@@ -95,6 +98,7 @@ var _preview: Player
 var _preview_relations: Array = []
 var _preview_timed_truces: Array = []
 var _preview_strategy: StrategyCore
+var _preview_from_middle := false  # #1197：選んだ場面から始めた下見か（次章へ続けても札を出す）
 # #1298：最近削除した場面。この画面を開いているあいだだけ持ち、作品ファイルには保存しない。
 # 1件は {event（元のイベントそのもの）, event_name, node（消した場面の全内容）, index（元の並び順）, time}。古い順に並ぶ。
 const DELETED_SCENES_MAX := 10
@@ -150,6 +154,13 @@ func _ready() -> void:
 		_preview_faction.set_item_metadata(0, "")
 	_play_button = _button(preview_bar, "冒頭から下見", _play)
 	_play_scene_button = _button(preview_bar, "選んだ場面から下見", _play.bind(true))
+	# #1197：途中から始めると、飛ばした場面の選択や戦闘の結果が入らないことをボタンの近くで知らせる。
+	_play_scene_button.tooltip_text = MIDDLE_PREVIEW_NOTE
+	var entry_hint := _label(preview_bar, "途中からの下見は、前の選択・戦闘の結果を引き継ぎません", 14)
+	entry_hint.name = &"PreviewEntryHint"
+	entry_hint.tooltip_text = MIDDLE_PREVIEW_NOTE
+	entry_hint.mouse_filter = Control.MOUSE_FILTER_PASS
+	entry_hint.add_theme_color_override("font_color", Color("#aeb8c4"))
 	var body := HSplitContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(body)
@@ -1195,6 +1206,10 @@ func _condition_editor(node: Dictionary) -> void:
 	signals.text_changed.connect(invalidate)
 	_fields.add_child(signals)
 	_label(_fields, "下見の拠点・人材・時期は作品の開始時の値を使います。", 14)
+	# #1197：この欄の値は［冒頭から下見］［選んだ場面から下見］には渡らない。
+	var trial_only := _label(_fields, "上の選択肢の値・戦闘結果・合図は［条件を試す］専用です。［冒頭から下見］［選んだ場面から下見］には渡りません。", 14)
+	trial_only.name = &"ScenarioConditionTrialOnly"
+	trial_only.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var trial := HBoxContainer.new()
 	_fields.add_child(trial)
 	_button(trial, "条件を試す", func():
@@ -1525,6 +1540,7 @@ func _play(from_selected := false) -> void:
 	var faction: String = _preview_faction.get_selected_metadata()
 	_preview_strategy = _new_preview_strategy(faction)
 	var entry: String = _node().id if from_selected else ""
+	_preview_from_middle = from_selected
 	_preview_chapter(event, {"faction": faction}, entry)
 
 
@@ -1566,6 +1582,32 @@ func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void
 	# 途中開始には再開用の一時状態を渡す。台本の開始点は本番と共有している。
 	var previous := {"node": entry, "context": facts} if not entry.is_empty() else {}
 	_preview.begin(event, facts, previous)
+	if _preview_from_middle:
+		_show_middle_preview_notice(event, entry)
+
+
+# #1197：途中から始めた下見のあいだ、上の端に勢力・開始場面と、前の選択や勝敗を引き継いでいないことを出す。
+# 次章へ続けても同じ下見なので、同じ札を出し続ける。
+func _show_middle_preview_notice(event: Dictionary, entry: String) -> void:
+	var start := "「%s」の冒頭" % event.get("name", event.id)
+	for node: Dictionary in event.get("nodes", []):
+		if node.id == entry:
+			start = "「%s」" % node.get("title", node.id)
+	var plate := PanelContainer.new()
+	plate.name = &"PreviewFromMiddleNotice"
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	plate.offset_left = 22.0
+	plate.offset_right = -22.0
+	plate.offset_top = 22.0
+	var label := Label.new()
+	label.text = "途中から下見中（勢力：%s／開始：%s）　前の選択肢の答えや戦闘の結果は引き継いでいません。" % [
+		_preview_faction.get_item_text(_preview_faction.selected), start] \
+		+ "前の選択や勝敗で分かれる場面は［冒頭から下見］で確かめてください。"
+	label.add_theme_font_size_override("font_size", 16)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	plate.add_child(label)
+	_preview.add_child(plate)
 
 
 # 前の場面で反映した土地・所属を条件から参照する。
