@@ -184,13 +184,21 @@ func _section(tr: Dictionary, name: String) -> Array:
 	return [bar_to_sec(tr, float(s[0])), bar_to_sec(tr, float(s[1]))]
 
 
+# Bを過ぎてから始めた場合は、C++と同じく曲末で最初の周回に入る。
+func _loop_end_from(deck: Dictionary, position: float) -> float:
+	var end := float(deck["le"])
+	return maxf(end, float(deck["len"])) if position > end else end
+
+
 func _deck_pos(d: Dictionary, t: int) -> float:
 	var sr: int = native.sample_rate()
-	var p: float = float(d["pos"]) + maxf(0.0, float(t - int(d["t"]))) / sr * float(d["speed"])
-	if bool(d["loop"]) and float(d["pos"]) < float(d["le"]) and p >= float(d["le"]):
+	var start := float(d["pos"])
+	var p := start + maxf(0.0, float(t - int(d["t"]))) / sr * float(d["speed"])
+	if bool(d["loop"]) and t >= int(d["t"]):
+		var boundary := _loop_end_from(d, start)
 		var span := float(d["le"]) - float(d["lb"])
-		if span > 0.001:
-			p = float(d["lb"]) + fmod(p - float(d["lb"]), span)
+		if p >= boundary and span > 0.0:
+			p = float(d["lb"]) + fmod(p - boundary, span)
 	return p
 
 
@@ -227,15 +235,15 @@ func next_sync(sync: String, d: Dictionary = music) -> int:
 		unit = _bar_len(tr) * maxf(1.0, float(sync.substr(5)))
 	var boundary: float
 	if sync == "loop_end":
-		boundary = float(d["le"])
+		boundary = _loop_end_from(d, p)
 	elif sync == "end":
 		boundary = float(d["len"])
 	else:
 		boundary = off + ceil((p - off) / unit + 0.0001) * unit
 		if boundary - p < 0.03 / maxf(0.01, float(d["speed"])):
 			boundary += unit      # 近すぎると間に合わないので、次の区切りへ
-		if bool(d["loop"]) and boundary > float(d["le"]) + 0.0001:
-			boundary = float(d["le"])   # ループの終わりも区切りとして扱う
+		if bool(d["loop"]) and boundary > _loop_end_from(d, p) + 0.0001:
+			boundary = _loop_end_from(d, p)   # ループの終わりも区切りとして扱う
 	return now + int((boundary - p) / maxf(0.01, float(d["speed"])) * sr)
 
 
@@ -248,6 +256,29 @@ func _loop_crossfade(track: Dictionary) -> float:
 		return maxf(0.0, float(seconds))
 	return BGM_LOOP_CROSSFADE
 
+
+# 秒指定を優先し、従来の小節指定も受け付ける。曲長が分かった後は実際の周回範囲を返す。
+func _music_loop_bounds(track: Dictionary, length := 0.0) -> PackedFloat64Array:
+	var seconds: Variant = track.get("loop_seconds")
+	if seconds is Array and seconds.size() == 2:
+		var first: Variant = seconds[0]
+		var last: Variant = seconds[1]
+		if (first is int or first is float) and (last is int or last is float):
+			var begin := float(first)
+			var end := float(last)
+			# 最大のPCMサンプルレートでも、フレーム番号の整数範囲に入る秒数だけを渡す。
+			var frame_limit := float(0x7fffffffffffffff) / float(0xffffffff)
+			const MIN_SPAN := 0.001
+			if begin >= 0.0 and end - begin > MIN_SPAN and end <= frame_limit:
+				if length > 0.0:
+					end = minf(end, length)
+					if end - begin <= MIN_SPAN:
+						return PackedFloat64Array([-1.0, -1.0])
+				return PackedFloat64Array([begin, end])
+	if track.has("loop_bars"):
+		return PackedFloat64Array([bar_to_sec(track, float(track.loop_bars[0])),
+			bar_to_sec(track, float(track.loop_bars[1]))])
+	return PackedFloat64Array([-1.0, -1.0])
 
 func cue(name: String, opts := {}) -> void:
 	if cues.has(name):
@@ -280,21 +311,20 @@ func play_music(id: String, opts := {}) -> void:
 		if not sec.is_empty():
 			start = sec[0]
 	var loop := bool(tr.get("loop", true))
-	var lb := -1.0
-	var le := -1.0
-	if tr.has("loop_bars"):
-		lb = bar_to_sec(tr, float(tr["loop_bars"][0]))
-		le = bar_to_sec(tr, float(tr["loop_bars"][1]))
+	var bounds := _music_loop_bounds(tr)
 	var old := music.duplicate()
 	var fade_in := fade if not old.is_empty() else float(opts.get("fade_in", 0.0))
-	if String(from) == "start" and old.is_empty():
-		fade_in = float(opts.get("fade_in", 0.0))
 	var v: int = native.play(key, _bus("BGM"), {"start_at": at, "start_pos": start, "fade_in": fade_in, "curve": curve,
-		"loop": loop, "loop_begin": lb, "loop_end": le, "loop_crossfade": _loop_crossfade(tr),
+		"loop": loop, "loop_begin": bounds[0], "loop_end": bounds[1], "loop_crossfade": _loop_crossfade(tr),
 		"volume": float(tr.get("volume", 1.0)), "speed": float(opts.get("speed", 1.0))})
 	if v < 0:
 		return
 	var length: float = native.voice_length(v)
+	var resolved := _music_loop_bounds(tr, length)
+	if loop and resolved != bounds:
+		native.voice_loop(v, true, resolved[0], resolved[1])
+	var lb := resolved[0]
+	var le := resolved[1]
 	music = {"id": id, "track": tr, "voice": v, "t": at, "pos": start, "speed": float(opts.get("speed", 1.0)),
 		"loop": loop, "lb": maxf(0.0, lb), "le": le if le > 0 else length, "len": length, "key": key}
 	if not old.is_empty():
@@ -353,11 +383,9 @@ func release_loop() -> void:
 		return
 	_rebase(music)
 	var tr: Dictionary = music["track"]
-	var lb := -1.0
-	var le := -1.0
-	if tr.has("loop_bars"):
-		lb = bar_to_sec(tr, float(tr["loop_bars"][0]))
-		le = bar_to_sec(tr, float(tr["loop_bars"][1]))
+	var bounds := _music_loop_bounds(tr, float(music["len"]))
+	var lb := bounds[0]
+	var le := bounds[1]
 	var loop := bool(tr.get("loop", true))
 	native.voice_loop(int(music["voice"]), loop, lb, le)
 	music["loop"] = loop
