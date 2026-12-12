@@ -121,6 +121,10 @@ const ListPanel := preload("res://scripts/strategy/cutscene_list_panel.gd")
 var _scenes := ListPanel.new()
 var _objects := ListPanel.new()
 var _mark_panel := ListPanel.new()
+const DetailPanel := preload("res://scripts/strategy/cutscene_detail_panel.gd")
+var _text_panel := DetailPanel.new()
+var _curve_panel := DetailPanel.new()
+var _color_panel := DetailPanel.new()
 var _layer_panel := preload("res://scripts/strategy/cutscene_layer_panel.gd").new()
 var _panel_layout := preload("res://scripts/strategy/cutscene_panel_layout.gd").new()
 var _preview_clock := Clock.State.new()
@@ -1569,7 +1573,12 @@ func _ready() -> void:
 	_objects.setup(self, "objects")
 	_mark_panel.setup(self, "markers")
 	_layer_panel.setup(self)
-	_panel_layout.mount(stage, inspector, bottom, _scenes, _objects, _mark_panel, _layer_panel)
+	_text_panel.setup(self, "text")
+	_curve_panel.setup(self, "curve")
+	_color_panel.setup(self, "color")
+	_panel_layout.mount({"preview": stage, "inspector": inspector, "timeline": bottom,
+		"objects": _objects, "scenes": _scenes, "layer": _layer_panel, "markers": _mark_panel,
+		"text": _text_panel, "curve": _curve_panel, "color": _color_panel})
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inspector.add_child(_fields)
@@ -1743,6 +1752,7 @@ func end_edit_session() -> void:
 	_finish_current_gesture()
 	pause()
 	_reset_track_preview()
+	_release_detail_panels()
 	shot = {}
 	_scenes.sync_rows()
 	_objects.sync_rows()
@@ -4097,6 +4107,7 @@ func _current() -> Dictionary:
 
 
 func _rebuild() -> void:
+	_release_detail_panels()
 	_property_details_dirty = false
 	_property_rows.clear()
 	_property_details = null
@@ -4596,6 +4607,7 @@ func _motion_fields(key: Array, last: bool, color: bool) -> void:
 				key[3] = handles
 			picker.select(Motion.METHODS.find(kind))
 			_changed("キーの曲線を変更"))
+		_curve_panel.bind_source(ease, _row_title(channel, _current()))
 
 
 func _motion_numbers(settings: Dictionary, method: String, last: bool) -> void:
@@ -4798,6 +4810,12 @@ func _track_settings(track: Dictionary) -> void:
 
 
 # テキストの物の設定（本文・話し手・声・表情・揃え・名前の板）。キーは打てない。
+# 選択を変える前に、別窓の古い入力対象と履歴を手放す。
+func _release_detail_panels() -> void:
+	for panel: Control in [_text_panel, _color_panel, _curve_panel]:
+		panel.bind_source(null)
+
+
 func _text_settings(track: Dictionary) -> void:
 	var properties: Dictionary = track.get("properties", {})
 	_label("本文")
@@ -4808,6 +4826,7 @@ func _text_settings(track: Dictionary) -> void:
 	body.text = String(properties.get("text", ""))
 	body.text_changed.connect(_edit_text_body.bind(body, track))
 	_fields.add_child(body)
+	_text_panel.bind_source(body)
 	_text("話し手", String(track.get("speaker", "")), _edit_track_string.bind(track, "speaker", "話し手")).name = &"TextSpeaker"
 	_text("声（音声ファイル）", String(track.get("voice", "")), _edit_track_string.bind(track, "voice", "声")).name = &"TextVoice"
 	var align := _pick("揃え", Cuts.TEXT_ALIGNS, String(properties.get("align", "center")), _edit_text_align.bind(track))
@@ -8709,7 +8728,7 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 			field.name = name
 			field.suffix = spec[4]
 		elif Cuts.is_color_channel(channel):
-			_color_input(title, value, callback).name = name
+			_color_input(title, value, callback, true).name = name
 		else:
 			var low := 0.0 if channel == "opacity" else -10000.0
 			var high := 1.0 if channel == "opacity" else 10000.0
@@ -8731,7 +8750,7 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 			if channel == "mouth":
 				selector.name = "PortraitMouth" + ("KeyValue" if title == "キーの値" else "BaseValue")
 		elif Cuts.is_color_channel(channel):
-			_color_input(title, value, callback)
+			_color_input(title, value, callback, true)
 		else:
 			_text(title, value, callback)
 	elif Cuts.is_expression_progress_channel(channel):
@@ -8773,7 +8792,7 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 		_number(title, value, -10000, 10000, callback)
 
 
-func _color_input(title: String, value: String, callback: Callable) -> ColorPickerButton:
+func _color_input(title: String, value: String, callback: Callable, active := false) -> ColorPickerButton:
 	_label(title)
 	var color := ColorPickerButton.new()
 	color.color = Color(value)
@@ -8786,6 +8805,7 @@ func _color_input(title: String, value: String, callback: Callable) -> ColorPick
 		if _pointer_owner == color:
 			_finish_pointer_edit(_pointer_gesture))
 	_fields.add_child(color)
+	_color_panel.offer_color(color, title, active)
 	return color
 
 

@@ -4,31 +4,31 @@ extends MarginContainer
 signal files_received(paths: PackedStringArray)
 signal panel_key(event: InputEvent, viewport: Viewport)
 
-const VIEW_ORDER := ["timeline", "inspector", "preview", "layer", "scenes", "objects", "markers"]
+const VIEW_ORDER := ["timeline", "inspector", "preview", "color", "curve", "text", "layer", "scenes", "objects", "markers"]
 # 既存メニューの操作番号は表示順の変更から独立させる。
-const VIEW_IDS := ["timeline", "inspector", "preview", "scenes", "objects", "markers", "layer"]
+const VIEW_IDS := ["timeline", "inspector", "preview", "scenes", "objects", "markers", "layer", "color", "curve", "text"]
 const DETACH := 102
 const INTEGRATE := 103
 const CLOSE_PANEL := 104
 const AREAS := ["左側エリア", "右側エリア", "上側エリア", "下側エリア", "中央エリア"]
 const ORDER := ["先頭に移動", "上に移動", "下に移動", "最後に移動"]
-const TITLES := {"preview": "プレビュー編集", "inspector": "オブジェクト設定", "timeline": "レイヤー編集", "scenes": "シーンリスト", "objects": "オブジェクトリスト", "markers": "マークリスト", "layer": "レイヤー設定"}
+const TITLES := {"preview": "プレビュー編集", "inspector": "オブジェクト設定", "timeline": "レイヤー編集", "scenes": "シーンリスト", "objects": "オブジェクトリスト", "markers": "マークリスト", "layer": "レイヤー設定", "text": "テキスト編集", "curve": "時間制御編集", "color": "色設定"}
 const CREATE_GROUP := 100
 const LEAVE_GROUP := 101
 var _groups: Array[Dictionary] = []
-var _areas: Array = [["markers", "scenes"], ["objects", "inspector"], ["preview"], ["timeline", "layer"], []]
+var _areas: Array = [["markers", "scenes"], ["objects", "inspector", "color"], ["preview"], ["text", "timeline", "curve", "layer"], []]
 var _panels: Dictionary
 var _frame: Control
 var _offsets := {}
 var _windows := {}
-var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true}
+var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true, "text": true, "curve": true, "color": true}
 var _last_rect := {}
 
 
 # 編集内容を持つ各パネルは移動時も同じものを使う。
-func mount(preview: Control, inspector: Control, timeline: Control, scenes: Control, objects: Control, markers: Control, layer: Control) -> void:
+func mount(panels: Dictionary) -> void:
 	visibility_changed.connect(_sync_windows)
-	_panels = {"preview": preview, "inspector": inspector, "timeline": timeline, "scenes": scenes, "objects": objects, "markers": markers, "layer": layer}
+	_panels = panels
 	for id: String in _panels:
 		var panel: Control = _panels[id]
 		panel.name = "StoryPanel" + id.capitalize()
@@ -229,7 +229,7 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 	if not is_visible_in_tree() or not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_RIGHT:
 		return
 	var hovered := window.gui_get_hovered_control()
-	if not hovered or hovered is LineEdit or hovered is TextEdit:
+	if not hovered or hovered is LineEdit or (hovered is TextEdit and hovered.context_menu_enabled):
 		return
 	if hovered.name == &"StoryTimelineCanvas":
 		return
@@ -237,7 +237,7 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 		var panel: Control = _panels[id]
 		if hovered != panel and not panel.is_ancestor_of(hovered):
 			continue
-		if id in ["objects", "scenes", "layer"]:
+		if id in ["objects", "scenes", "layer", "text", "curve", "color"]:
 			panel.open_context()
 		else:
 			open_menu(id)
