@@ -65,6 +65,8 @@ struct EffectDef {
 	float def_add = 0, range_add = 0;
 	bool fly_immune = false;              // 飛んでいるユニットには地形・効果範囲からかからない
 	int resist = -1;                      // 耐性の番号（-1 = 耐性で弱まらない）
+	// 踏みとどまる（合図 HA、BATTLE-HOOKS.md §5）：この状態の人は倒れる代わりに体力1で残り、この状態が1重減る。
+	bool endure = false;
 };
 
 // 効果を何重かける、という1件
@@ -384,6 +386,8 @@ struct UnitType {
 	VtStats vt;                           // 新方式の能力・技の欄（旧方式では使わない）
 	// 原作式の技（#1493）：Battle::classic_book の技の番号（−1 = 使わない）。距離は原作の px（当たりの中心どうし）。
 	int classic_skill = -1;
+	// 合図 HA（BATTLE-HOOKS.md §5）：この型で技を始めたら EV_CAST を出す。途中保存には入れない（復元時に登録し直す）。
+	bool notify_cast = false;
 	float classic_range_min = 0, classic_check = 0;
 	TargetSpec target;                    // 対象選び（今は ally_buff だけが使う）。途中保存には入れない
 	AllyBuffDef ally_buff;                // 補助の技。途中保存には入れない（復元時は今の型の値を残す）
@@ -630,7 +634,13 @@ struct Squad {
 // 表示側へ渡す「この刻みに起きたこと」
 // 効果による体力増減は EV_EFFECT で通知する。b は対象、value は増減量。
 // EV_BUFF：a=使った人 b=かかった人 value=重ね数 cast_profile=技の型。選んだ順に1人ずつ出す。
-enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5, EV_BUFF = 6 };
+// EV_CAST（合図 HA）：a=使った人 b=狙った相手（無ければ -1）cast_profile=技の型（本人の型でも番号を入れる）。
+//   notify_cast の型だけ。技を始めた所で1回（連射は始めの1回）。
+// EV_ENDURE（合図 HA）：a=踏みとどまった人 b=使った状態の番号。
+enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5, EV_BUFF = 6,
+	EV_CAST = 7, EV_ENDURE = 8 };
+// 時間で切れない状態の expire_tick（合図 HA）。remove_effect では外れる。
+constexpr int EXPIRE_NEVER = 2147483647;
 constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾から出た設置技の命中。
 constexpr int HIT_HOMING_CHILD = 128;  // 親と別の追尾弾が命中。
 constexpr int HIT_FLIGHT_FIELD = 64;  // 飛行中に置いた設置技の命中。
@@ -719,7 +729,10 @@ public:
 	// 刻みの外（Lua の要求など）で体力を増減する。勝敗の後・範囲外・倒れた人・非有限の量は 0。
 	// 体力を [0, 最大] に収め、0 になったら刻みの中と同じ kill で倒す。実際に変わった量を返す
 	float adjust_hp(int unit, float delta);
-	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
+	// 技などから1回だけかける。permanent なら時間で切れない（合図 HA）
+	void apply_effect(int unit, int def, int stacks, bool permanent = false);
+	// この型で技を始めたら EV_CAST を出す（合図 HA）。範囲外は false
+	bool set_unit_type_notify_cast(int type, bool on);
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
 	void set_traversal(const std::vector<uint8_t> &borders, const std::vector<int> &up, const std::vector<int> &down);
 	void set_move_layer(int mt, int max_step, const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
@@ -870,7 +883,11 @@ private:
 	std::vector<int> cell_kind;            // マスごとの地形の種類の番号（-1 = 効果なし）
 	// この兵種が持つ対象効果への耐性を返す。未設定はゼロ。
 	float resist_of(const Unit &u, const EffectDef &d) const;
-	void add_stacks(Unit &u, int def, int stacks, bool ground);
+	void add_stacks(Unit &u, int def, int stacks, bool ground, bool permanent = false);
+	// 踏みとどまる状態があれば1重使い、体力1で残して EV_ENDURE を出す（合図 HA）。使ったら true
+	bool try_endure(Unit &o);
+	// notify_cast の型なら EV_CAST を出す（合図 HA）
+	void note_cast(const Unit &u, int target, int cast_type);
 	void update_effects(const uint8_t *scripted_effects, size_t scripted_count, const EffectPulseHandler &evaluate);
 	std::vector<int> region;   // マスごとの歩行区域。歩けないマスは -1。
 	std::vector<int> gate_team;  // 味方だけ通れる門のマス：通れる陣営（-1 = 門ではない）。区域を分ける壁として数え、敵は入れない
