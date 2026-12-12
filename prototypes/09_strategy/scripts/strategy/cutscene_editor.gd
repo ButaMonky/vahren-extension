@@ -371,6 +371,9 @@ class Timeline extends Control:
 	var rows: Array[Dictionary] = []
 	var _band_slots: Array[int] = []
 	var _expanded := {}
+	var _right_origin := Vector2.INF
+	var _right_scroll := 0.0
+	var _right_moved := false
 	var _order_source := -1
 	var _order_layers: Array[int] = []
 	var _order_moved := false
@@ -464,6 +467,7 @@ class Timeline extends Control:
 
 
 	func reset_view() -> void:
+		_right_origin = Vector2.INF
 		_box_from = Vector2.INF
 		_expanded.clear()
 		_order_drag = false
@@ -561,6 +565,8 @@ class Timeline extends Control:
 
 
 	func _row_data(point: Vector2) -> Dictionary:
+		if point.y < _scroll_y() + HEADER:
+			return {}
 		var index := _row_at(point)
 		return rows[index] if index >= 0 and index < rows.size() else {}
 
@@ -613,6 +619,7 @@ class Timeline extends Control:
 
 
 	func _at_seek_handle(point: Vector2) -> bool:
+		point.y -= _scroll_y()
 		if point.x < LABELS or point.y >= MARKER_BOTTOM:
 			return false
 		return (point.y < HEADER and absf(pixel(workbench.time) - point.x) <= MARKER_HIT) \
@@ -620,7 +627,8 @@ class Timeline extends Control:
 
 
 	func _get_tooltip(point: Vector2) -> String:
-		if point.y >= MARKER_TOP and point.y < MARKER_BOTTOM:
+		var head_y := point.y - _scroll_y()
+		if head_y >= MARKER_TOP and head_y < MARKER_BOTTOM:
 			var index := _marker_at(point.x)
 			if index >= 0:
 				var marker: Dictionary = workbench._markers()[index]
@@ -703,10 +711,10 @@ class Timeline extends Control:
 			delta = _snap_delta(track, delta)
 		if _band_action == BandHit.BODY:
 			# 縦に動かすと別の段へ移せる（離したときに重なりを確かめる）。
-			var destination := _row_data(point)
+			var destination := _row_data(_visible_target(point))
 			if not destination.is_empty():
 				_band_layer = int(destination.layer)
-			elif point.y >= HEADER:
+			elif point.y >= _scroll_y() + HEADER:
 				_band_layer = Layers.row_count(workbench.shot)
 			elif not _group_ids.is_empty():
 				_band_layer = Layers.LAYER_MIN
@@ -780,7 +788,8 @@ class Timeline extends Control:
 			box.size.x = size.x
 		box.size = box.size.max(Vector2.ONE)
 		var left := 0.0 if _box_from.x < LABELS else LABELS
-		return box.intersection(Rect2(left, HEADER, size.x - left, size.y - HEADER))
+		var top := _scroll_y() + HEADER
+		return box.intersection(Rect2(left, top, size.x - left, size.y - top))
 
 
 	# 同じ段に複数の帯があっても、実際に描く長方形と交差したものだけを拾う。
@@ -870,6 +879,65 @@ class Timeline extends Control:
 			workbench._import_dropped_media(data.cutscene_files)
 
 
+	# 描画する目盛りの位置と、マウスから見た目盛りの位置をそろえる。
+	func _scroll_y() -> float:
+		var scroll := get_parent() as ScrollContainer
+		return float(scroll.scroll_vertical) if scroll != null else 0.0
+
+
+	# 固定目盛りに重なったとき、隠れている段を移動先にしない。
+	func _visible_target(point: Vector2) -> Vector2:
+		if _scroll_y() > 0:
+			point.y = maxf(point.y, _scroll_y() + HEADER)
+		return point
+
+
+	# 右ボタンは離すまでメニューを開かず、ドラッグなら段単位でスクロールする。
+	func _right_input(event: InputEvent) -> bool:
+		if _right_origin == Vector2.INF:
+			if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_RIGHT or not event.pressed:
+				return false
+			if dragging or marker_drag >= 0 or not _band_id.is_empty() or _box_from != Vector2.INF or _key_range_start >= 0.0 or _drag_key_x >= 0.0:
+				return true
+			grab_focus()
+			_right_origin = event.position
+			_right_scroll = _scroll_y()
+			_right_moved = false
+			return true
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			_right_origin = Vector2.INF
+			return true
+		if event is InputEventMouseMotion:
+			var delta: Vector2 = event.position - _right_origin - Vector2(0, _scroll_y() - _right_scroll)
+			_right_moved = _right_moved or delta.length() >= 4.0
+			var scroll := get_parent() as ScrollContainer
+			if _right_moved and scroll != null:
+				scroll.scroll_vertical = roundi(_right_scroll - int(delta.y / ROW) * ROW)
+			return true
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+			var origin := _right_origin
+			_right_origin = Vector2.INF
+			if not _right_moved and origin.distance_to(event.position) < 4.0:
+				if workbench._display != 0 or not _open_row_menu(origin):
+					workbench._panel_layout.open_menu("timeline")
+			return true
+		return true
+
+
+	# 空白、帯、段名を押した位置で区別する。
+	func _open_row_menu(point: Vector2) -> bool:
+		var row := _row_data(point)
+		if row.is_empty() or not String(row.prop).is_empty():
+			return false
+		if point.x < LABELS:
+			workbench._open_layer_menu(row.track, int(row.layer))
+		elif _band_hit(point) != BandHit.OUTSIDE:
+			workbench._open_band_menu(_hit_track)
+		else:
+			workbench._open_add_menu(int(row.layer), time_at(point.x))
+		return true
+
+
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
 			return
@@ -880,6 +948,9 @@ class Timeline extends Control:
 				_update_layer_drag(event.position)
 			elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 				_finish_layer_drag(event.position)
+			accept_event()
+			return
+		if _right_input(event):
 			accept_event()
 			return
 		if workbench._display == 0 and _band_box_input(event):
@@ -921,10 +992,6 @@ class Timeline extends Control:
 		if workbench._display == 0 and _layer_input(event):
 			accept_event()
 			return
-		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
-			workbench._panel_layout.open_menu("timeline")
-			accept_event()
-			return
 		if event is InputEventMouseButton and event.button_index in [
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
 			if event.position.x < LABELS and not event.is_command_or_control_pressed() \
@@ -961,7 +1028,14 @@ class Timeline extends Control:
 				return
 			if event.pressed:
 				grab_focus()
-				if event.position.y >= MARKER_TOP and event.position.y < MARKER_BOTTOM and _start_marker_drag(event.position.x):
+				var head_y: float = event.position.y - _scroll_y()
+				if event.position.x >= LABELS and head_y >= MARKER_TOP and head_y < MARKER_BOTTOM and _start_marker_drag(event.position.x):
+					accept_event()
+					return
+				if head_y < HEADER:
+					dragging = event.position.x >= LABELS
+					if dragging:
+						workbench.seek(time_at(event.position.x))
 					accept_event()
 					return
 				var hit := _band_hit(event.position)
@@ -1024,25 +1098,13 @@ class Timeline extends Control:
 					workbench._drag_layer_keys(time_at(event.position.x) - time_at(from))
 				return true
 			return false
-		if not event.pressed or event.button_index not in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
 			return false
 		var row := _row_data(event.position)
 		if row.is_empty():
 			return false
 		var index: int = row.track
 		var prop: String = row.prop
-		if event.button_index == MOUSE_BUTTON_RIGHT:
-			if not prop.is_empty():
-				return false
-			if event.position.x < LABELS:
-				workbench._open_layer_menu(index, int(row.layer))
-				return true
-			# 物の上なら物のメニュー、空いた所なら「物の追加」。
-			if _band_hit(event.position) != BandHit.OUTSIDE:
-				workbench._open_band_menu(_hit_track)
-			else:
-				workbench._open_add_menu(int(row.layer), time_at(event.position.x))
-			return true
 		if not prop.is_empty():
 			var track: Dictionary = workbench.shot.tracks[index]
 			if track.get("locked", false):
@@ -1080,7 +1142,7 @@ class Timeline extends Control:
 
 	# 押し始めの段番号を使い、展開行の高さが移動しても行先を安定させる。
 	func _update_layer_drag(point: Vector2) -> void:
-		var slot := clampi(_row_at(point), 0, _order_layers.size() - 1)
+		var slot := clampi(_row_at(_visible_target(point)), 0, _order_layers.size() - 1)
 		var target := _order_layers[slot]
 		if target == _order_target:
 			return
@@ -1110,7 +1172,7 @@ class Timeline extends Control:
 		if _order_moved:
 			if target != _order_source:
 				workbench._move_layer(_order_source, target)
-		elif point.x >= 0 and point.x < LABELS and _row_at(point) >= 0 and _row_at(point) < rows.size():
+		elif point.y >= _scroll_y() + HEADER and point.x >= 0 and point.x < LABELS and _row_at(point) >= 0 and _row_at(point) < rows.size():
 			if not rows[_row_at(point)].members.is_empty():
 				workbench._toggle_layer_preview(_order_source, _order_alt)
 
@@ -1279,14 +1341,12 @@ class Timeline extends Control:
 			return
 		var font := get_theme_default_font()
 		var last := _view_start + _visible_duration()
-		_draw_clock(font, last)
 		if workbench._display == 1:
 			var track: Dictionary = workbench._current()
 			if not track.is_empty():
 				_draw_channels(font, track)
 		else:
 			_draw_bands(font)
-		_draw_markers(font)
 		if _box_from != Vector2.INF and _box_from.distance_to(_box_to) >= 4.0:
 			var box := _band_box()
 			if _box_range:
@@ -1310,11 +1370,16 @@ class Timeline extends Control:
 				_draw_band_guide(slot if slot >= 0 else _band_slots[band_row], _band_guide[0], _band_guide[1])
 			elif _group_plan.has("layers"):
 				_draw_group_guides(font, last)
+		# 帯の上から目盛りを描き、縦スクロールしても目印と時刻を上端に保つ。
+		draw_set_transform(Vector2(0, _scroll_y()))
+		_draw_clock(font, last)
+		_draw_markers(font)
 		var cursor := pixel(workbench.time)
 		if cursor >= LABELS and cursor <= size.x:
 			draw_line(Vector2(cursor, 0), Vector2(cursor, size.y), Color("#ad5252"), 1.0)
 		if band_row >= 0 and not _band_snap.is_empty():
 			_draw_marker_snap(font)
+		draw_set_transform(Vector2.ZERO)
 
 
 	func _draw_marker_snap(font: Font) -> void:

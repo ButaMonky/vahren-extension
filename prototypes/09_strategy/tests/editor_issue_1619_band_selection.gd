@@ -146,6 +146,7 @@ func _expanded_move(original: Dictionary) -> void:
 	var expand := _point(1, 1.0)
 	expand.x = 10
 	_button(expand, true, false, false, false, MOUSE_BUTTON_RIGHT)
+	_button(expand, false, false, false, false, MOUSE_BUTTON_RIGHT)
 	var menu := root.find_child("StoryLayerMenu", true, false) as PopupMenu
 	if not _check_menu(menu):
 		return

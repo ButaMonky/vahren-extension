@@ -64,6 +64,7 @@ func run() -> void:
 	check(ids(board) == ["sky", "bell", "letter", "tint"], "Ctrl＋下で手前へ移す")
 	check(board.undo_edit(), "Ctrl＋下を取り消せる")
 	button(timeline, point(timeline, "letter", 48.0), true, MOUSE_BUTTON_RIGHT)
+	button(timeline, point(timeline, "letter", 48.0), false, MOUSE_BUTTON_RIGHT)
 	var menu := board._panel_layout.get_child(-1) as PopupMenu
 	if check(menu != null, "段の右クリックメニューを開く"):
 		menu.id_pressed.emit(3)
@@ -173,6 +174,7 @@ func check(ok: bool, title: String) -> bool:
 # 同じフレームで開き直したときは、解放待ちの古いメニューを選ばない。
 func choose_layer(timeline: Control, id: String, label: String) -> void:
 	button(timeline, point(timeline, id, 48.0), true, MOUSE_BUTTON_RIGHT)
+	button(timeline, point(timeline, id, 48.0), false, MOUSE_BUTTON_RIGHT)
 	var menu := timeline.workbench._panel_layout.get_child(-1) as PopupMenu
 	if not check(menu != null and menu.visible, "段名のメニュー " + label):
 		return
