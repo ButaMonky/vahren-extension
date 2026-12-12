@@ -20,5 +20,6 @@ allow: prototypes/09_strategy/scripts/strategy/cutscene_sample.gd
 allow: prototypes/09_strategy/tests/check_cutscene_native_audio_effects.gd
 allow: prototypes/09_strategy/tests/check_cutscene_native_audio_effects.gd.uid
 allow: tools/godot_cpp_build_profile.json
+allow: .github/workflows/native.yml
 allow: docs/codex/reports/2026-12-12_ISSUE-1389-cutscene-native-audio-fx.md
 ```
