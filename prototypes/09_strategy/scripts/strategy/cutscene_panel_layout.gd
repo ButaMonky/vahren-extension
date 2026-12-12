@@ -4,29 +4,31 @@ extends MarginContainer
 signal files_received(paths: PackedStringArray)
 signal panel_key(event: InputEvent, viewport: Viewport)
 
-const VIEW_ORDER := ["timeline", "inspector", "preview", "scenes", "objects"]
+const VIEW_ORDER := ["timeline", "inspector", "preview", "layer", "scenes", "objects", "markers"]
+# 既存メニューの操作番号は表示順の変更から独立させる。
+const VIEW_IDS := ["timeline", "inspector", "preview", "scenes", "objects", "markers", "layer"]
 const DETACH := 102
 const INTEGRATE := 103
 const CLOSE_PANEL := 104
 const AREAS := ["左側エリア", "右側エリア", "上側エリア", "下側エリア", "中央エリア"]
 const ORDER := ["先頭に移動", "上に移動", "下に移動", "最後に移動"]
-const TITLES := {"preview": "プレビュー編集", "inspector": "オブジェクト設定", "timeline": "レイヤー編集", "scenes": "シーンリスト", "objects": "オブジェクトリスト"}
+const TITLES := {"preview": "プレビュー編集", "inspector": "オブジェクト設定", "timeline": "レイヤー編集", "scenes": "シーンリスト", "objects": "オブジェクトリスト", "markers": "マークリスト", "layer": "レイヤー設定"}
 const CREATE_GROUP := 100
 const LEAVE_GROUP := 101
 var _groups: Array[Dictionary] = []
-var _areas: Array = [["scenes"], ["objects", "inspector"], ["preview"], ["timeline"], []]
+var _areas: Array = [["markers", "scenes"], ["objects", "inspector"], ["preview"], ["timeline", "layer"], []]
 var _panels: Dictionary
 var _frame: Control
 var _offsets := {}
 var _windows := {}
-var _closed := {"scenes": true, "objects": true}
+var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true}
 var _last_rect := {}
 
 
 # 編集内容を持つ各パネルは移動時も同じものを使う。
-func mount(preview: Control, inspector: Control, timeline: Control, scenes: Control, objects: Control) -> void:
+func mount(preview: Control, inspector: Control, timeline: Control, scenes: Control, objects: Control, markers: Control, layer: Control) -> void:
 	visibility_changed.connect(_sync_windows)
-	_panels = {"preview": preview, "inspector": inspector, "timeline": timeline, "scenes": scenes, "objects": objects}
+	_panels = {"preview": preview, "inspector": inspector, "timeline": timeline, "scenes": scenes, "objects": objects, "markers": markers, "layer": layer}
 	for id: String in _panels:
 		var panel: Control = _panels[id]
 		panel.name = "StoryPanel" + id.capitalize()
@@ -235,7 +237,7 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 		var panel: Control = _panels[id]
 		if hovered != panel and not panel.is_ancestor_of(hovered):
 			continue
-		if id in ["objects", "scenes"]:
+		if id in ["objects", "scenes", "layer"]:
 			panel.open_context()
 		else:
 			open_menu(id)
@@ -416,9 +418,9 @@ func add_view_menu(bar: Control) -> void:
 	bar.add_child(button)
 	var menu := button.get_popup()
 	for i in VIEW_ORDER.size():
-		menu.add_check_item(TITLES[VIEW_ORDER[i]], i)
+		menu.add_check_item(TITLES[VIEW_ORDER[i]], VIEW_IDS.find(VIEW_ORDER[i]))
 	menu.about_to_popup.connect(_refresh_view.bind(menu))
-	menu.id_pressed.connect(func(i: int): _set_open.call_deferred(VIEW_ORDER[i], _closed.has(VIEW_ORDER[i])))
+	menu.id_pressed.connect(func(i: int): _set_open.call_deferred(VIEW_IDS[i], _closed.has(VIEW_IDS[i])))
 	_refresh_view(menu)
 
 

@@ -39,6 +39,14 @@ func sync_rows() -> void:
 	if not is_visible_in_tree():
 		return
 	rows.clear()
+	if panel_id == "markers":
+		if not board.shot.is_empty():
+			for i in board._marker_list.item_count:
+				rows.append(board._marker_list.get_item_metadata(i))
+		_resize_bar()
+		_reveal_row(rows.find(board._marker_index))
+		queue_redraw()
+		return
 	if panel_id == "scenes":
 		rows.append(-1)
 	var tracks: Array = board.shot.get("tracks", [])
@@ -54,10 +62,14 @@ func sync_rows() -> void:
 				rows.append(i)
 	_resize_bar()
 	if panel_id == "objects":
-		var row := rows.find(board.selected)
-		if row >= 0:
-			_scroll.value = clampf(_scroll.value, row - _scroll.page + 1, row)
+		_reveal_row(rows.find(board.selected))
 	queue_redraw()
+
+
+# 外部から移動した選択行が見切れるときだけ一覧を送る。
+func _reveal_row(row: int) -> void:
+	if row >= 0:
+		_scroll.value = clampf(_scroll.value, row - _scroll.page + 1, row)
 
 
 # 行単位でスクロールする。
@@ -88,12 +100,17 @@ func _draw() -> void:
 		draw_rect(Rect2(4 + i % 2 * 7, 5 + floori(i / 2.0) * 7, 5, 5), Color.WHITE)
 	draw_string(font, Vector2(22, 16), board._panel_layout.TITLES[panel_id], HORIZONTAL_ALIGNMENT_LEFT, size.x - 82, 12)
 	draw_string(font, Vector2(size.x - 18, 17), "×", HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
+	if panel_id == "markers":
+		draw_string(font, Vector2(size.x - 42, 17), "＋", HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
 	if panel_id == "scenes":
 		draw_string(font, Vector2(size.x - 60, 17), "＋ −", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.GRAY)
 	var selected_ids := _selected_ids()
 	for row in range(int(_scroll.value), mini(rows.size(), int(_scroll.value + _scroll.page) + 1)):
 		var index := rows[row]
 		var y := HEAD + (row - int(_scroll.value)) * ROW
+		if panel_id == "markers":
+			_draw_marker(font, row, index, y)
+			continue
 		var active: bool = index < 0 or (panel_id == "objects" and selected_ids.has(board.shot.tracks[index].id))
 		if active or row == _hover:
 			draw_rect(Rect2(1, y, _width() - 2, ROW - 1), Color("7070bc") if active else Color("494949"))
@@ -124,6 +141,17 @@ func _draw() -> void:
 		draw_string(font, Vector2(26, y + 19), title, HORIZONTAL_ALIGNMENT_LEFT, _width() - (74 if panel_id == "objects" else 28), 14)
 
 
+# 一覧は時刻順、選択は元の番号で扱い同時刻の目印を区別する。
+func _draw_marker(font: Font, row: int, index: int, y: int) -> void:
+	var marker: Dictionary = board._markers()[index]
+	var active: bool = board._marker_index == index
+	if active or row == _hover:
+		draw_rect(Rect2(1, y, _width() - 2, ROW - 1), Color("7070bc") if active else Color("494949"))
+	var at := roundi(float(marker.time) * 100)
+	var stamp := "%02d:%02d.%02d" % [floori(at / 6000.0), floori(at / 100.0) % 60, at % 100]
+	draw_string(font, Vector2(6, y + 18), stamp + "  " + str(marker.name), HORIZONTAL_ALIGNMENT_LEFT, _width() - 10, 13)
+
+
 # 行の選択、表示、鍵は既存の編集操作を使う。
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
@@ -141,12 +169,16 @@ func _gui_input(event: InputEvent) -> void:
 	if event.position.y < HEAD:
 		if event.position.x >= size.x - 22:
 			board._panel_layout._set_open.call_deferred(panel_id, false)
+		elif panel_id == "markers" and event.position.x >= size.x - 46 and not board.shot.is_empty():
+			board._add_marker()
 		return
 	var row := _row_at(event.position)
 	if row < 0 or rows[row] < 0:
 		return
 	var index := rows[row]
-	if panel_id == "scenes":
+	if panel_id == "markers":
+		board._select_marker(index)
+	elif panel_id == "scenes":
 		board._open_embedded_scene(board.shot.tracks[index])
 	elif event.position.x >= _width() - 25:
 		board._layer_action(index, 2 if board.shot.tracks[index].kind == "audio" else 1)
