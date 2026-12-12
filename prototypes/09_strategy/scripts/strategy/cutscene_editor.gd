@@ -31,6 +31,7 @@ const Waveform := preload("cutscene_waveform.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
 const ObjectGuide := preload("cutscene_object_guide.gd")
+const SafeAreaGuide := preload("cutscene_safe_area_guide.gd")
 const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const PropertySlider := preload("res://scripts/editor/number_slider.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
@@ -186,6 +187,9 @@ var _emission_guide: EmissionGuide
 var _camera_guide: CameraGuide
 var _object_guide: ObjectGuide
 var _object_guide_mode: CheckButton
+# #1201：下見の「配置の目安」。表示の切り替えは作品にも履歴にも入れない。
+var _safe_area_guide: SafeAreaGuide
+var _safe_area_mode: CheckButton
 var _object_auto_key := true
 var _camera_editing := false
 var _camera_drag_refresh := false
@@ -1222,6 +1226,10 @@ func _ready() -> void:
 	auto_key.toggled.connect(func(on: bool):
 		_object_auto_key = on
 		_sync_property_rows())
+	_safe_area_mode = _guide_toggle(bar, "StorySafeAreaMode", "配置の目安", false)
+	_safe_area_mode.tooltip_text = "下見に、演出が映る範囲の枠と、字幕や重要な絵を置く内側の目安（各辺5%）を重ねます。" \
+		+ "制作上の目安で、実機での表示を保証するものではありません。作品には保存しません。"
+	_safe_area_mode.toggled.connect(func(_on: bool): _sync_safe_area_guide())
 	var spare := Control.new()
 	spare.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(spare)
@@ -1266,6 +1274,11 @@ func _ready() -> void:
 	_canvas = Canvas.new()
 	stage.add_child(_canvas)
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_safe_area_guide = SafeAreaGuide.new()
+	_safe_area_guide.name = &"StorySafeAreaGuide"
+	_safe_area_guide.hide()
+	stage.add_child(_safe_area_guide)
+	_safe_area_guide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_object_guide = ObjectGuide.new()
 	_object_guide.name = &"StoryObjectGuide"
 	stage.add_child(_object_guide)
@@ -7317,6 +7330,7 @@ func _sync_preview_bounds() -> void:
 				else "現在の向きと動きを開きます。別名保存すると、この帯だけが新しい素材を使います。"
 	_sync_camera_path(track)
 	_sync_object_guide(track)
+	_sync_safe_area_guide()
 	if _preview_hidden_ids.has(track.get("id", "")):
 		_particle_collision.sync_preview(false, Transform2D.IDENTITY, Transform2D.IDENTITY)
 		_emission_guide.hide()
@@ -7331,6 +7345,18 @@ func _sync_preview_bounds() -> void:
 		_sync_region_effect_guide(track)
 	else:
 		_sync_mask_guide(track)
+
+
+# #1201：「配置の目安」を、演出が実際に映る矩形に合わせる。カメラ経路の編集中は下見の縮尺が
+# 変わって枠が合わないので隠す（経路の編集には専用の画角の枠がある）。
+func _sync_safe_area_guide() -> void:
+	if _safe_area_guide == null or _canvas == null:
+		return
+	var active: bool = _safe_area_mode != null and _safe_area_mode.button_pressed and not shot.is_empty() \
+		and not _camera_guide.visible
+	_safe_area_guide.visible = active
+	if active:
+		_safe_area_guide.present(_canvas._stage_view())
 
 
 # 下見の補助表示だけを切り替え、作品には保存しない。
