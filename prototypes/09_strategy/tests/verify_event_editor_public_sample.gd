@@ -5,7 +5,10 @@ func _run() -> void:
 	node_added.connect(_use_inner_file_dialog)
 	_bridge = root.get_node("Bridge")
 	_folder = OS.get_environment("VAHREN_SAMPLE_UNPACKED").replace("\\", "/")
-	if _check(not _folder.is_empty() and not DirAccess.dir_exists_absolute("user://registered_games")
+	var expected_profile := OS.get_environment("APPDATA").replace("\\", "/").simplify_path().to_lower() + "/"
+	var actual_profile := OS.get_user_data_dir().replace("\\", "/").simplify_path().to_lower()
+	if _check(not _folder.is_empty() and actual_profile.begins_with(expected_profile)
+			and not DirAccess.dir_exists_absolute("user://registered_games")
 			and not DirAccess.dir_exists_absolute("user://game_saves"), "空の受取側プロフィールを使う"):
 		if await _verify_edit():
 			await _verify_play()
@@ -70,10 +73,12 @@ func _verify_play() -> void:
 			return
 		var scene_id: String = game._story_view.flow.current_id
 		var event_id: String = game._story_view._document.id
+		var stopped_at: float = game._story_view._clock
 		game = await _f5_resume()
 		if not _check(game != null and game._story_view.flow.current_id == scene_id
 				and game.core != null and game.core.player_faction() == entry.id
 			and game._story_view._document.id == event_id
+			and is_equal_approx(game._story_view._clock, stopped_at)
 			and _waiting_on_line(game._story_view), "選んだ勢力の同じ台詞へF5で復帰"):
 			return
 		if not _release_to_choice(game._story_view):

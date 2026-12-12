@@ -45,6 +45,7 @@ jobs:
           $log = @(& $env:GODOT_EXE --headless --audio-driver Dummy --path $project --quit-after 7200 --script res://tests/verify_event_editor_public_sample.gd 2>&1)
           $godotExit = $LASTEXITCODE
           $log | ForEach-Object { Write-Output "$_" }
-          if ($godotExit -ne 0 -or ($log -join "`n") -notmatch '(?m)^ZIP_ACCEPTANCE=42,0\s*$') {
+          $output = $log -join "`n"
+          if ($godotExit -ne 0 -or $output -notmatch '(?m)^ZIP_ACCEPTANCE=42,0\s*$' -or $output -match '(?m)^(SCRIPT ERROR|ERROR):') {
             throw 'Public sample acceptance was incomplete'
           }
