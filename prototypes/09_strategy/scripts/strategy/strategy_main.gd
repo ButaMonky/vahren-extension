@@ -595,7 +595,7 @@ func _refresh_buttons() -> void:
 	buttons["attack"].disabled = not can_order or unaffiliated
 	buttons["move"].disabled = not can_order
 	buttons["hire"].disabled = personal or not own or sel.size() != 1
-	buttons["recruit"].disabled = personal or not own or core.persons_in(selected_base, "").is_empty()
+	buttons["recruit"].disabled = personal or not own or core.recruit_candidates(selected_base, core.player_faction()).is_empty()
 	buttons["dom_person"].disabled = personal or not own or sel.size() != 1
 	buttons["dom_base"].disabled = personal or not own
 	buttons["join"].visible = unaffiliated
@@ -1920,7 +1920,7 @@ func _open_hire(pid: String) -> void:
 	var p: Dictionary = core.persons[pid]
 	var vb := _open_dialog("兵を補充：%s" % p["name"])
 	_label(vb, "いまの兵：%s %d / %d　｜　お金 %d" % [core.troop_name(String(p["troop"])), int(p["troops"]), core.max_troops(p), int(core.faction(core.player_faction())["money"])])
-	for ty: String in core.hire_types(String(p["faction"])):
+	for ty: String in core.hire_types_for(pid):
 		var err: String = core.can_hire_type(p, ty)
 		var n: int = core.max_troops(p) - (int(p["troops"]) if ty == p["troop"] else 0)
 		var cost: int = core.troop_cost(ty)
@@ -1941,7 +1941,7 @@ func _open_recruit() -> void:
 		_label(vb, "駐留上限に達しているため、人材を登用できません。")
 		_finish_dialog(vb)
 		return
-	for p in core.persons_in(selected_base, ""):
+	for p in core.recruit_candidates(selected_base, core.player_faction()):
 		var sk: Array = (p["skills"] as Array).map(func(s): return core.skills.get(s, {}).get("name", s))
 		var pid := String(p["id"])
 		_button(vb, "%s  Lv%d  得意：%s  技：%s　― %d 金" % [p["name"], int(p["level"]), core.troop_name(String(p["troop"])), "、".join(sk) if not sk.is_empty() else "なし", int(p["cost"])], func():
