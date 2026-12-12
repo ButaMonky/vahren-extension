@@ -1,0 +1,60 @@
+# カットシーンの数値欄。中央の値と左右の増減ボタンを同じ高さに揃える。
+# 共通の数値入力、ドラッグ、Shift微調整、履歴の操作はそのまま使う。
+extends "res://scripts/editor/number_slider.gd"
+
+
+# 数値の両端に増減を置き、他のエディターには影響させない。
+func _ready() -> void:
+	super()
+	self_modulate.a = 0
+	get_line_edit().add_theme_font_size_override("font_size", 12)
+	get_line_edit().add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	get_line_edit().add_theme_stylebox_override("read_only", StyleBoxEmpty.new())
+	strip.move_child(strip.get_child(1), 0)
+	strip.get_child(3).hide()
+	var menu := get_line_edit().get_menu()
+	menu.add_separator()
+	menu.add_item("設定を初期化", 1625)
+	menu.id_pressed.connect(_reset_from_menu)
+	custom_minimum_size = Vector2(94, 23)
+	add_theme_font_size_override("font_size", 12)
+	get_line_edit().alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for node in strip.get_children():
+		if node is Button:
+			node.add_theme_font_size_override("font_size", 12)
+			node.custom_minimum_size.x = 15
+			for style in ["hover", "pressed", "disabled", "focus"]:
+				node.add_theme_stylebox_override(style, StyleBoxEmpty.new())
+			node.add_theme_color_override("font_color", Color("ababab"))
+
+
+# 小数部は最低2桁を確保する。
+func _display_number() -> String:
+	return "%.*f" % [maxi(2, step_decimals(step)), value]
+
+
+# 数字に重ねてクリックしたときだけ直接入力に入る。
+func _number_bounds() -> Rect2:
+	var width := minf(bar.size.x, get_theme_default_font().get_string_size(_display_number(), HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 6)
+	return Rect2((bar.size.x - width) * 0.5, 0, width, bar.size.y)
+
+
+# 灰色の数値欄に現在の位置を縦線で表示する。
+func _draw_bar() -> void:
+	var font := get_theme_default_font()
+	var bounds := Rect2(Vector2.ZERO, bar.size)
+	bar.draw_rect(bounds, Color("606060"))
+	bar.draw_rect(bounds, Color("858585"), false)
+	if max_value > min_value:
+		var x := clampf(inverse_lerp(min_value, max_value, value), 0, 1) * bar.size.x
+		bar.draw_line(Vector2(x, 1), Vector2(x, bar.size.y - 1), Color("373737"), 2)
+	var baseline := (bar.size.y - font.get_height(12)) * 0.5 + font.get_ascent(12)
+	bar.draw_string(font, Vector2(0, baseline), _display_number(), HORIZONTAL_ALIGNMENT_CENTER, bar.size.x, 12)
+
+# 数値を直接入力するときのメニューから、その行だけを元の値に戻す。
+func _reset_from_menu(id: int) -> void:
+	if id != 1625 or not editable:
+		return
+	get_line_edit().text = str(initial)
+	_button("↺")
+	get_line_edit().release_focus()

@@ -185,7 +185,7 @@ func _author_shot(shot, sample: Dictionary) -> bool:
 				continue
 			if not _pick_track_channel(shot, property):
 				return false
-			_set_property(_field(fields, "基本の値"), track.properties[property])
+			_set_property(_field(fields, shot._row_title(shot.channel, shot._current())), track.properties[property])
 		for property: String in track.get("keys", {}):
 			if not _pick_track_channel(shot, property):
 				return false

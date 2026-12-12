@@ -34,7 +34,7 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
 const ObjectGuide := preload("cutscene_object_guide.gd")
 const ObjectGeometry := preload("cutscene_object_geometry.gd")
-const PropertySlider := preload("res://scripts/editor/number_slider.gd")
+const PropertySlider := preload("res://scripts/strategy/cutscene_track_bar.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
 const FrameClip := preload("cutscene_frame_clip.gd")
 const MediaImport := preload("cutscene_media_import.gd")
@@ -4175,7 +4175,7 @@ func _rebuild() -> void:
 	# 古い帯では設定が省略される。実際に入力したときだけ帯に書き戻す。
 	var prop := channel
 	var base = _base_value(track, prop, schema[prop])
-	_value("基本の値", base, func(v: Variant):
+	_value(_row_title(prop, track), base, func(v: Variant):
 		if Cuts.MASK_CHANNELS.has(prop):
 			_set_mask_base(v, track, prop)
 		else:
@@ -4247,7 +4247,13 @@ func _rebuild() -> void:
 	_sync_preview_bounds()
 
 
-# 各項目を同時に出す。文字や色は行で値を確認し、詳細へ移って編集する。
+# 座標と変形の項目名を数値行と詳細欄で揃える。
+func _row_title(prop: String, track: Dictionary) -> String:
+	var names := {"x": "X", "y": "Y", "z": "Z", "rotation": "Z軸回転", "scale": "拡大率"}
+	return names.get(prop, _property_title(prop, track.kind, track))
+
+
+# 項目と数値を横に並べ、キーの状態は時計の印で示す。
 func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 	if schema.is_empty():
 		return
@@ -4267,16 +4273,26 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 	for prop: String in ordered:
 		if prop in dedicated:
 			continue
-		var title := _property_title(prop, track.kind, track)
+		var title := _row_title(prop, track)
 		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 1)
 		rows.add_child(row)
 		var label := _button(row, title, _open_property_details.bind(prop))
 		label.name = "StoryPropertyLabel_" + prop
-		label.custom_minimum_size.x = 110.0
+		label.custom_minimum_size.x = 96.0
 		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		label.clip_text = true
-		label.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		label.flat = true
+		label.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.add_theme_font_size_override("font_size", 12)
+		var face := StyleBoxFlat.new()
+		face.bg_color = Color("606060")
+		face.border_color = Color("969696")
+		face.set_border_width_all(1)
+		label.add_theme_stylebox_override("normal", face)
+		for style in ["hover", "pressed", "disabled", "focus"]:
+			var variant_face := face.duplicate() as StyleBoxFlat
+			variant_face.bg_color = Color("747474") if style == "hover" else Color("4e4e4e")
+			label.add_theme_stylebox_override(style, variant_face)
 		label.tooltip_text = title + "の詳しいキー設定へ"
 		var value = _property_at(track, prop, schema[prop], _property_sample_time(track))
 		var input: Control
@@ -4305,19 +4321,16 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		input.custom_minimum_size.x = 122.0
 		row.add_child(input)
-		var state := Label.new()
-		state.name = "StoryPropertyKeyState_" + prop
-		state.custom_minimum_size.x = 86.0
-		state.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		state.add_theme_font_size_override("font_size", 12)
-		row.add_child(state)
-		var key := _button(row, "◇", _add_property_row_key.bind(prop))
+		var key := _button(row, "◷", _add_property_row_key.bind(prop))
 		key.name = "StoryPropertyKey_" + prop
-		key.custom_minimum_size.x = 27.0
-		if prop in no_key:
-			state.visible = false
-			key.visible = false
-		_property_rows[prop] = {"input": input, "state": state, "key": key}
+		key.custom_minimum_size.x = 19.0
+		key.add_theme_font_size_override("font_size", 13)
+		key.flat = true
+		for style in ["normal", "hover", "pressed", "disabled", "focus"]:
+			key.add_theme_stylebox_override(style, StyleBoxEmpty.new())
+		key.visible = prop not in no_key
+		row.move_child(key, 1)
+		_property_rows[prop] = {"input": input, "key": key}
 	_sync_property_rows()
 
 
@@ -4403,13 +4416,10 @@ func _sync_property_rows() -> void:
 		var keys: Array = track.get("keys", {}).get(prop, [])
 		var index := _camera_key_at(keys, at) if within else -1
 		var value = _property_at(track, prop, schema[prop], sample_at)
-		var status := "この時刻にキー" if index >= 0 else ("キーあり" if not keys.is_empty() else "基本の値")
-		entry.state.text = status
-		entry.state.tooltip_text = status
-		entry.state.modulate = Color("#8ed9ff") if index >= 0 else (Color("#ffd589") if not keys.is_empty() else Color("#b2bfce"))
-		entry.key.text = "◆" if index >= 0 else "◇"
+		entry.key.text = "◷" if index < 0 else "◉"
+		entry.key.modulate = Color.WHITE if not keys.is_empty() else Color("888888")
 		entry.key.disabled = not within
-		entry.key.tooltip_text = "この時刻のキーを選ぶ" if index >= 0 else ("今の時刻にキーを足す" if within else "帯の内側でキーを追加できます。")
+		entry.key.tooltip_text = "この時刻にキーあり・選択" if index >= 0 else (("キーあり・" if not keys.is_empty() else "") + "今の時刻にキーを足す" if within else "帯の内側でキーを追加できます。")
 		if entry.input is PropertySlider:
 			var slider: PropertySlider = entry.input
 			if slider.value != float(value):

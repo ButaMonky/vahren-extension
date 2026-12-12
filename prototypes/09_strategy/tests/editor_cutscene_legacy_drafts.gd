@@ -51,7 +51,7 @@ func _exercise(author: RefCounted, folder: String, original: String) -> void:
 	work.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	work.edited.connect(func(): _edits += 1)
 	work.edit_shot(shot)
-	if not _check(_field(work._fields, "基本の値") != null,
+	if not _check(_field(work._fields, work._row_title(work.channel, work._current())) != null,
 			"旧形式を開くと項目が編集できる"):
 		work.free()
 		return
