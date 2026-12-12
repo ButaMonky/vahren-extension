@@ -4,29 +4,29 @@ extends MarginContainer
 signal files_received(paths: PackedStringArray)
 signal panel_key(event: InputEvent, viewport: Viewport)
 
-const VIEW_ORDER := ["timeline", "inspector", "preview"]
+const VIEW_ORDER := ["timeline", "inspector", "preview", "scenes", "objects"]
 const DETACH := 102
 const INTEGRATE := 103
 const CLOSE_PANEL := 104
 const AREAS := ["左側エリア", "右側エリア", "上側エリア", "下側エリア", "中央エリア"]
 const ORDER := ["先頭に移動", "上に移動", "下に移動", "最後に移動"]
-const TITLES := {"preview": "プレビュー編集", "inspector": "オブジェクト設定", "timeline": "レイヤー編集"}
+const TITLES := {"preview": "プレビュー編集", "inspector": "オブジェクト設定", "timeline": "レイヤー編集", "scenes": "シーンリスト", "objects": "オブジェクトリスト"}
 const CREATE_GROUP := 100
 const LEAVE_GROUP := 101
 var _groups: Array[Dictionary] = []
-var _areas: Array = [[], ["inspector"], ["preview"], ["timeline"], []]
+var _areas: Array = [["scenes"], ["objects", "inspector"], ["preview"], ["timeline"], []]
 var _panels: Dictionary
 var _frame: Control
 var _offsets := {}
 var _windows := {}
-var _closed := {}
+var _closed := {"scenes": true, "objects": true}
 var _last_rect := {}
 
 
 # 編集内容を持つ各パネルは移動時も同じものを使う。
-func mount(preview: Control, inspector: Control, timeline: Control) -> void:
+func mount(preview: Control, inspector: Control, timeline: Control, scenes: Control, objects: Control) -> void:
 	visibility_changed.connect(_sync_windows)
-	_panels = {"preview": preview, "inspector": inspector, "timeline": timeline}
+	_panels = {"preview": preview, "inspector": inspector, "timeline": timeline, "scenes": scenes, "objects": objects}
 	for id: String in _panels:
 		var panel: Control = _panels[id]
 		panel.name = "StoryPanel" + id.capitalize()
@@ -103,7 +103,9 @@ func _combine(parts: Array[Control], vertical: bool, title: String, area := -1) 
 		divider.add_child(parts[i])
 		divider.add_child(tail)
 		var ratio := float(parts.size() - i - 1)
-		if title == "StoryColumnSplit" and parts.size() == 2:
+		if title == "StoryColumnSplit" and parts.size() == 3:
+			ratio = 5.0 if i == 0 else 0.32
+		elif title == "StoryColumnSplit" and parts.size() == 2:
 			ratio = 0.25 if _slots(0).is_empty() else 4.0
 		elif title == "StoryTimelineSplit" and parts.size() == 2 and not _slots(3).is_empty():
 			ratio = 0.4
@@ -233,7 +235,10 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 		var panel: Control = _panels[id]
 		if hovered != panel and not panel.is_ancestor_of(hovered):
 			continue
-		open_menu(id)
+		if id in ["objects", "scenes"]:
+			panel.open_context()
+		else:
+			open_menu(id)
 		return
 
 

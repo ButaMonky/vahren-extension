@@ -117,6 +117,9 @@ var _group_label := ""
 var _pointer_owner: Control
 var _pointer_gesture := 0
 var _playing := false
+const ListPanel := preload("res://scripts/strategy/cutscene_list_panel.gd")
+var _scenes := ListPanel.new()
+var _objects := ListPanel.new()
 var _panel_layout := preload("res://scripts/strategy/cutscene_panel_layout.gd").new()
 var _preview_clock := Clock.State.new()
 var _preview_stops := PackedFloat64Array()
@@ -1560,7 +1563,9 @@ func _ready() -> void:
 	inspector.follow_focus = true
 	inspector.custom_minimum_size = Vector2(120, 90)
 	inspector.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	_panel_layout.mount(stage, inspector, bottom)
+	_scenes.setup(self, "scenes")
+	_objects.setup(self, "objects")
+	_panel_layout.mount(stage, inspector, bottom, _scenes, _objects)
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inspector.add_child(_fields)
@@ -1735,6 +1740,8 @@ func end_edit_session() -> void:
 	pause()
 	_reset_track_preview()
 	shot = {}
+	_scenes.sync_rows()
+	_objects.sync_rows()
 	_origin = {}
 	_project = {}
 	_repair_track_path.clear()
@@ -3430,6 +3437,8 @@ func _sync_timeline() -> void:
 	_timeline.sync_waveforms(shot.get("tracks", []))
 	_timeline.queue_redraw()
 	_prune_preview_tracks()
+	_scenes.sync_rows()
+	_objects.sync_rows()
 	_sync_preview_controls()
 	_sync_key_controls()
 	if _display == 0:
@@ -3533,6 +3542,7 @@ func _prune_preview_tracks() -> void:
 
 # 下見の設定から、現在の映像と再生中の音だけを更新する。
 func _refresh_track_preview() -> void:
+	_objects.queue_redraw()
 	_canvas.set_preview_tracks(_preview_hidden_ids, _preview_muted_ids, _preview_solo_id)
 	_sync_preview_controls()
 	if _display != 0:
@@ -3778,14 +3788,15 @@ func _select_key_range(a: float, b: float, add: bool, only_track := "", only_pro
 
 
 # 現在の帯が複数選択に含まれるときだけ、まとめて操作する。
-func _command_band_ids() -> Dictionary:
+func _command_band_ids(show_warning := true) -> Dictionary:
 	var track := _current()
 	if track.is_empty() or track.get("locked", false):
 		return {}
 	var ids := BandGroups.expand(shot, _band_selection if _band_selection.has(track.id) else {track.id: true})
 	for member: Dictionary in shot.tracks:
 		if ids.has(member.id) and member.get("locked", false):
-			_show_track_status("組に鍵のかかった帯があります。鍵を外してから操作してください。")
+			if show_warning:
+				_show_track_status("組に鍵のかかった帯があります。鍵を外してから操作してください。")
 			return {}
 	return ids
 

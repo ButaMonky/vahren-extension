@@ -1,0 +1,215 @@
+# カットシーンの一覧。描画対象を見える行だけに絞り、帯と同じ選択を参照する。
+# シーンは現在の編集面と、そこから開ける埋め込みを表示する。
+extends Control
+
+const HEAD := 23
+const ROW := 27
+const FILTERS := ["メディアオブジェクトを表示する", "フィルタオブジェクトを表示する", "制御オブジェクトを表示する",
+	"映像(画像)系のオブジェクトを表示する", "音声系のオブジェクトを表示する"]
+const SCENE_MENU := ["シーンを新規作成", "シーンを削除", "シーンを複製", "コピー", "貼り付け", "シーン名を変更",
+	"シーンの設定", "シーンをプリセットから追加", "シーンのプリセットを作成", "シーンをファイルから作成", "シーンをファイルに保存"]
+const COMMANDS := ["切り取り", "コピー", "貼り付け", "削除", "複製", "グループ化", "グループ解除"]
+
+var board: Variant
+var panel_id: String
+var rows: Array[int] = []
+var filters := [true, true, true, true, true]
+var _scroll := VScrollBar.new()
+var _hover := -1
+
+
+# 非表示のときは一覧の再構築を省く。
+func setup(editor: Control, id: String) -> void:
+	board = editor
+	panel_id = id
+	custom_minimum_size = Vector2(124, HEAD + ROW)
+	clip_contents = true
+	add_child(_scroll)
+	_scroll.set_anchors_and_offsets_preset(PRESET_RIGHT_WIDE)
+	_scroll.offset_top = HEAD
+	_scroll.step = 1
+	_scroll.value_changed.connect(func(_value: float): queue_redraw())
+	visibility_changed.connect(sync_rows)
+	resized.connect(_resize_bar)
+	mouse_exited.connect(func(): _hover = -1; queue_redraw())
+
+
+# 選択した帯が外から変わったときも同じ行を表示する。
+func sync_rows() -> void:
+	if not is_visible_in_tree():
+		return
+	rows.clear()
+	if panel_id == "scenes":
+		rows.append(-1)
+	var tracks: Array = board.shot.get("tracks", [])
+	for i in tracks.size():
+		var track: Dictionary = tracks[i]
+		if panel_id == "scenes":
+			if track.get("shot") is Dictionary:
+				rows.append(i)
+		else:
+			var kind: String = track.kind
+			var category := 1 if board.REGION_EFFECTS.has(kind) else (2 if kind == "camera" else 0)
+			if filters[category] and filters[4 if kind == "audio" else 3]:
+				rows.append(i)
+	_resize_bar()
+	if panel_id == "objects":
+		var row := rows.find(board.selected)
+		if row >= 0:
+			_scroll.value = clampf(_scroll.value, row - _scroll.page + 1, row)
+	queue_redraw()
+
+
+# 行単位でスクロールする。
+func _resize_bar() -> void:
+	_scroll.max_value = rows.size()
+	_scroll.page = maxf(1, floorf((size.y - HEAD) / ROW))
+	_scroll.visible = rows.size() > _scroll.page
+	queue_redraw()
+
+
+# 右端の小ボタンと行の当たり判定を同じ幅で計算する。
+func _width() -> float:
+	return size.x - (_scroll.size.x if _scroll.visible else 0.0)
+
+
+# 余白と見出しを除いた行を返す。
+func _row_at(point: Vector2) -> int:
+	var row := int(_scroll.value) + floori((point.y - HEAD) / ROW)
+	return row if point.y >= HEAD and row < rows.size() else -1
+
+
+# 見出し、選択色、鍵と表示チェックを描く。
+func _draw() -> void:
+	var font := get_theme_default_font()
+	draw_rect(Rect2(Vector2.ZERO, size), Color("202020"))
+	draw_rect(Rect2(0, 0, size.x, HEAD), Color("393939"))
+	for i in 4:
+		draw_rect(Rect2(4 + i % 2 * 7, 5 + floori(i / 2.0) * 7, 5, 5), Color.WHITE)
+	draw_string(font, Vector2(22, 16), board._panel_layout.TITLES[panel_id], HORIZONTAL_ALIGNMENT_LEFT, size.x - 82, 12)
+	draw_string(font, Vector2(size.x - 18, 17), "×", HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
+	if panel_id == "scenes":
+		draw_string(font, Vector2(size.x - 60, 17), "＋ −", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.GRAY)
+	var selected_ids := _selected_ids()
+	for row in range(int(_scroll.value), mini(rows.size(), int(_scroll.value + _scroll.page) + 1)):
+		var index := rows[row]
+		var y := HEAD + (row - int(_scroll.value)) * ROW
+		var active: bool = index < 0 or (panel_id == "objects" and selected_ids.has(board.shot.tracks[index].id))
+		if active or row == _hover:
+			draw_rect(Rect2(1, y, _width() - 2, ROW - 1), Color("7070bc") if active else Color("494949"))
+		var title := "Root"
+		if index >= 0:
+			var track: Dictionary = board.shot.tracks[index]
+			title = board.track_title(track)
+			if panel_id == "objects":
+				var x := _width() - 41
+				var locked: bool = track.get("locked", false)
+				var ink := Color.WHITE if locked else Color.GRAY
+				draw_rect(Rect2(x, y + 12, 10, 8), ink)
+				draw_arc(Vector2(x + (5 if locked else 8), y + 12), 4, PI, TAU, 10, ink, 2)
+				var box := Rect2(x + 17, y + 3, 20, 20)
+				draw_rect(box, Color("555555"))
+				draw_rect(box, Color.GRAY, false)
+				if board._preview_state(track) not in ["消音", "非表示"]:
+					draw_polyline(PackedVector2Array([box.position + Vector2(3, 10), box.position + Vector2(8, 16), box.position + Vector2(17, 4)]), Color.WHITE, 2)
+		var icon := Rect2(5, y + 5, 16, 16)
+		draw_rect(icon, Color.BLACK)
+		draw_rect(icon, Color.LIGHT_GRAY, false)
+		if panel_id == "scenes":
+			for j in 4:
+				for dx in [1, 13]:
+					draw_rect(Rect2(5 + dx, y + 6 + j * 4, 2, 2), Color.WHITE)
+		else:
+			draw_polyline(PackedVector2Array([Vector2(6, y + 17), Vector2(11, y + 11), Vector2(15, y + 15), Vector2(19, y + 12)]), Color.WHITE, 2)
+		draw_string(font, Vector2(26, y + 19), title, HORIZONTAL_ALIGNMENT_LEFT, _width() - (74 if panel_id == "objects" else 28), 14)
+
+
+# 行の選択、表示、鍵は既存の編集操作を使う。
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		_hover = _row_at(event.position)
+		queue_redraw()
+	if not event is InputEventMouseButton or not event.pressed:
+		return
+	if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		_scroll.value += -3 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 3
+		accept_event()
+		return
+	if event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	accept_event()
+	if event.position.y < HEAD:
+		if event.position.x >= size.x - 22:
+			board._panel_layout._set_open.call_deferred(panel_id, false)
+		return
+	var row := _row_at(event.position)
+	if row < 0 or rows[row] < 0:
+		return
+	var index := rows[row]
+	if panel_id == "scenes":
+		board._open_embedded_scene(board.shot.tracks[index])
+	elif event.position.x >= _width() - 25:
+		board._layer_action(index, 2 if board.shot.tracks[index].kind == "audio" else 1)
+	elif event.position.x >= _width() - 48:
+		board._layer_action(index, 3)
+	elif not board.shot.tracks[index].get("locked", false):
+		board._select_band(index, event.is_command_or_control_pressed())
+		board.reveal_selected_band()
+
+
+# 履歴や追加で主選択だけ変わった場合も、編集対象と強調表示を一致させる。
+func _selected_ids() -> Dictionary:
+	if panel_id != "objects" or board.selected < 0:
+		return {}
+	return board._command_band_ids(false)
+
+
+# 行と余白で実機のメニューを切り替える。未接続の項目は無効表示する。
+func open_context() -> void:
+	var row := _row_at(get_local_mouse_position())
+	var menu := PopupMenu.new()
+	menu.name = &"StoryListMenu"
+	if panel_id == "scenes":
+		for i in SCENE_MENU.size():
+			if row < 0 and i not in [0, 7]:
+				continue
+			if row >= 0 and i in [3, 5, 7, 9]:
+				menu.add_separator()
+			menu.add_item(SCENE_MENU[i])
+			menu.set_item_disabled(menu.item_count - 1, true)
+	else:
+		if row >= 0 and not board.shot.tracks[rows[row]].get("locked", false):
+			if not _selected_ids().has(board.shot.tracks[rows[row]].id):
+				board._select_band(rows[row], false)
+		var locked: bool = row >= 0 and board.shot.tracks[rows[row]].get("locked", false)
+		for i in COMMANDS.size():
+			if row < 0 and i != 2:
+				continue
+			menu.add_item(COMMANDS[i], i)
+			menu.set_item_disabled(menu.item_count - 1, locked or (i == 2 and board._band_clipboard.is_empty()) or (i == 5 and board._command_band_ids().size() < 2) or (i == 6 and not board._current().has("band_group")))
+		menu.id_pressed.connect(_command)
+		var options := PopupMenu.new()
+		for i in FILTERS.size():
+			options.add_check_item(FILTERS[i], i)
+			options.set_item_checked(i, filters[i])
+		options.id_pressed.connect(_filter)
+		menu.add_submenu_node_item("オプション", options)
+	board._panel_layout.append_menu(menu, panel_id)
+	board._panel_layout._show_popup(menu, panel_id)
+
+
+# 選択中の帯の編集を既存の履歴にまとめる。
+func _command(id: int) -> void:
+	match id:
+		0: board._remove_bands(true)
+		1: board._copy_bands()
+		2: board._paste_bands()
+		3: board._remove_bands(false)
+		4: board._duplicate_bands()
+		5, 6: board._group_bands(id == 6)
+
+
+# 表示対象だけを変え、台本は変更しない。
+func _filter(index: int) -> void:
+	filters[index] = not filters[index]
+	sync_rows()
