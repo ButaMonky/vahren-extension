@@ -13,6 +13,7 @@
 #   能力（#1582）：unit_stat(u, "magic") など（読むだけ。consti・custom は unit_stat(u, "consti", "火") の形）。
 #   合図（#1539 段階 H1）：watch・unwatch（要求。巻き戻しでも消えない）、合図の Lua（場所 "hook"）の中だけ
 #   hook_unit・hook_on・hook_other・hook_amount・hook_detail・hook_name・hook_watcher。要求は WATCH_REQUEST_LIMIT 件まで。
+#   戦闘のイベントの入口（段階 H4）：battle_event("名前")（合図の Lua の中だけ。1回の実行で1件。要求）。
 #   発動条件・周期・Luaで選ぶ・ギミックの開始条件の Lua には置かない。
 #   ファイル・OS の関数は置かない。置くのは値だけを扱う基本の関数（ipairs など）だけ。
 extends RefCounted
@@ -49,6 +50,8 @@ local seal_requests, hp_requests
 -- 合図（#1539）：watch・unwatch の要求・合図の Lua の値 {誰に, 何が, 誰から, どれだけ, 詳細, 名前, 見張る人}・
 -- この技の合図の名前の集合・この技の型 ID。
 local watch_requests, hook_info, hook_name_set, hook_skill
+-- 戦闘のイベントの要求（#1603。合図の Lua の中の battle_event の名前。無ければ nil）。
+local event_request
 local api = {}
 -- 値だけを扱う基本の関数（ファイル・OS・pcall は置かない）。
 for _, name in ipairs({"ipairs", "pairs", "next", "type", "tostring", "tonumber"}) do api[name] = _G[name] end
@@ -367,14 +370,16 @@ local HOOK_IDS = {
     area_enter = "area_enter", area_exit = "area_exit", touch = "touch",
     ["体力が○％を切った"] = "hp_below", ["状態が付いた"] = "status_added", ["状態が外れた"] = "status_removed",
     ["区域に入った"] = "area_enter", ["区域を出た"] = "area_exit", ["触れた"] = "touch",
+    event_done = "event_done", ["イベントが終わった"] = "event_done",
 }
 -- 様子の合図（段階 H2）の条件の欄。watch の4つ目の表に書ける（合図ごとに使えるものだけ）。
 local HOOK_PARAMS = {
     hp_below = {percent = true}, status_added = {status = true}, status_removed = {status = true},
     area_enter = {area = true}, area_exit = {area = true},
     touch = {distance = true, to = true, origin = true, same_origin = true, side = true},
+    event_done = {event = true},
 }
-local HOOK_PARAM_ORDER = {"percent", "status", "area", "distance", "to", "origin", "same_origin", "side"}
+local HOOK_PARAM_ORDER = {"percent", "status", "area", "distance", "to", "origin", "same_origin", "side", "event"}
 local function whole(value, low, high)
     return type(value) == "number" and value == value and value % 1 == 0 and value >= low and value <= high
 end
@@ -387,6 +392,7 @@ local function check_params(id, params)
         error("体力の合図には percent（1〜99の整数）が要ります", 3)
     end
     if params.status ~= nil and not label_ok(params.status) then error("status は1〜64バイトの文字で指定してください", 3) end
+    if params.event ~= nil and not label_ok(params.event) then error("event は1〜64バイトの文字で指定してください", 3) end
     if id == "area_enter" or id == "area_exit" then
         if not label_ok(params.area) then error("区域の合図には area（区域の名前）が要ります", 3) end
     end
@@ -511,6 +517,15 @@ api.hook_amount = hook_value(4)
 api.hook_detail = hook_value(5)
 function api.hook_name() if place == "hook" then return hook_info[6] or "" end return nil end
 api.hook_watcher = hook_value(7)
+-- 戦闘のイベントの要求（#1603 §4）。合図の Lua の中だけ。戦闘側が Lua の後に受け付け、戦闘を止めて外へ知らせる。
+function api.battle_event(name)
+    if place ~= "hook" then error("battle_event は合図の Lua の中だけで使えます", 2) end
+    if type(name) ~= "string" or #name == 0 or #name > 64 then
+        error("イベントの名前は1〜64バイトの文字で指定してください", 2)
+    end
+    if event_request ~= nil then error("battle_event は1回の実行で1件までです", 2) end
+    if now ~= nil then event_request = name end
+end
 
 local environment = setmetatable({}, {
     __index = api,
@@ -578,6 +593,7 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     local chunk = scripts[id]
     if not chunk then return {effect = "", problem = "命中時のLuaが登録されていません"} end
     damage, tick, requested, removing, rewind_holder_req = hit_damage, battle_tick, nil, false, false
+    event_request = nil
     seal_requests, hp_requests, watch_requests = {}, {}, {}
     attacker, target, read, exp_requests, status_requests = hit_attacker, hit_target, lookup, {}, {}
     context = type(context) == "table" and context or {}
@@ -604,10 +620,10 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     end
     if removing then
         return {effect = "", remove = requested, problem = "", exp = request_list(), status = status_list(), rewind = rewind,
-            timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list()}
+            timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request}
     end
     return {effect = requested or "", problem = "", exp = request_list(), status = status_list(), rewind = rewind,
-        timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list()}
+        timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request}
 end
 """
 
@@ -649,6 +665,7 @@ func compile(id: String, source: String, label := "命中時のLua") -> String:
 #   戻り値の watches：合図の要求 [["watch", 番号, 合図ID, 名前, 回数, 秒, 条件の表] か ["unwatch", 番号, 名前], ...]（#1539。無ければ欄なし）。
 #     context に hook_unit・hook_on・hook_other・hook_amount・hook_detail・hook_name・hook_watcher（合図の Lua だけ）、
 #     hook_names（この技の合図の名前の一覧）・hook_skill（この技の型 ID）を入れる。
+#   戻り値の battle_event：battle_event("名前") の名前（合図の Lua だけ。#1603 H4。無ければ欄なし）。
 #   戻り値の hp：体力の要求 [["damage" か "heal", 番号, 量], ...]（#1468 段階D。書いた順。無ければ欄なし）。
 func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := -1, target := -1,
 		lookup := Callable(), context := {}) -> Dictionary:
@@ -691,6 +708,10 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 	result.erase("watches")
 	if not watch_rows.is_empty():
 		result["watches"] = watch_rows
+	var event_name: Variant = result.get("battle_event")
+	result.erase("battle_event")
+	if event_name is String and not event_name.is_empty():
+		result["battle_event"] = event_name
 	var effect: String = result.get("remove", result.get("effect", ""))
 	if not effect.is_empty() and effect not in effects:
 		return {"effect": "", "problem": "続く時間のある効果「%s」が見つかりません。" % effect.left(120)}

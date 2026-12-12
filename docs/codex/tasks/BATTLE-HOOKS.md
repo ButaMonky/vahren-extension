@@ -329,3 +329,13 @@ bool apply_effect(int unit, int def, int stacks, bool permanent = false);   // p
 - 4096組は1刻みに全体で共有し、見張られる人の番号の小さい順に使う。「触れた」の見張りがとても多いと、番号の大きい人の「触れた」が出ない刻みが続くことがある（独立レビューで確認。普通の作品は見張り数件なので問題にならない。困ったら近い人から探す形に直す）。
 - 計測の判断（独立レビュー）：最悪でも約 4 ms で頭打ち（1刻み約 33 ms の1割弱）なので、今は上限を下げない。H5 のエディターで見張りの目安件数を示す。
 - H2 では `scripts/skill_hit_lua.gd` も変えた（Lua の `watch` の条件の欄を読むため。条件の無い `watch` は H1 と同じ6つ組のまま）。
+
+## 14. H4 の実装で決めた細かい点（#1603）
+- 合図「イベントが終わった」（`event_done`）の条件の欄は `event`（1〜64バイト、省略＝どのイベントでも）。技の欄の行でも `watch` の4つ目の表でも書ける（`BattleHooks.normalize_params`）。振り分けは終わった時に合図を出す側（`_hooks_enqueue`）で行う。
+- `finish_battle_event(seq)` は、列のどの要求でも番号で終えられる（先頭でなくてもよい）。終えた要求は「イベントが終わった」を持ち越しの列（`hook_queue`）の後ろに入れるので、次の刻みに動き、途中保存にも入る。
+- 待っている間の `step()` は、`auto_finish_battle_events` が真なら知らせていない要求を知らせて終えてから進む（途中保存を自動の戦闘に読み込んだとき用）。偽なら進めずに戻り、1戦闘1回警告。
+- `battle_event_reannounce()`：待っている要求を全部もう一度知らせる。画面側（`main.gd`）が新しい戦闘につなぐとき（`_setup_battle_view`）に呼ぶ。`restore_checkpoint` は `auto_finish_battle_events` が偽のときだけ、読んだ要求をその場で知らせる。
+- `battle_event` は合図の Lua 以外・1回の実行で2回目・名前が1〜64バイトでないときは Lua のエラー（要求は作らず、戦闘は止まらない。警告）。
+- 途中保存は版9のまま。`battle_events`・`battle_event_seq` は待っている要求があるときだけ入れ、2つそろっていないか版9未満なら拒否。要求の検査は `BattleHooks.events_valid`（件数16以下・番号の範囲・`seq` は昇順で `battle_event_seq` 未満・名前1〜64バイト・`skill` は今の型 ID）。
+- `main.gd`：`battle_event_handler` には要求の辞書 1 つが渡る。外の受け手は終えたら `sim.finish_battle_event(seq)` を呼ぶ。ギミックの会話が出ている間は渡さない（会話が先）。仮の受け手の警告の記録は `_battle_event_warn_log`。
+- 試験：`check_battle_event_entry`（headless）・`editor_battle_event_pause`（描画あり）。`editor_lua_author_reference` の「31件」の2項目は H4 より前から失敗している（取り込み前の HEAD でも同じ失敗。件数の食い違いで、H5 の「件数の更新」で直す）。

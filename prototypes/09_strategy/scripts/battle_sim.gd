@@ -110,6 +110,16 @@ var _hook_state_seq := 0               # この通し番号以上の watch は�
 var _hook_touch_budget := 0            # この刻みにまだ比べられる「触れた」の組の数
 var _hook_warned_touch := false
 var _hook_warned_areas := {}
+# 戦闘のイベントの入口（#1603 段階 H4、docs/codex/tasks/BATTLE-HOOKS.md §4）。
+#   合図の Lua の battle_event("名前") で戦闘を止め、外へ知らせる。途中保存の版9に入る（待っている要求だけ）。
+signal battle_event_requested(request: Dictionary)   # {"seq", "name", "unit", "watcher", "skill", "origin", "tick"}
+var auto_finish_battle_events := true                # 画面の無い戦闘（おまかせ・試験・戦略の自動戦闘）はすぐ終える
+var _battle_events: Array[Dictionary] = []           # 待っている要求（seq の順。最大 BattleHooks.EVENT_LIMIT 件）
+var _battle_event_fresh: Array[Dictionary] = []      # まだ知らせていない要求
+var _battle_event_new: Array[Dictionary] = []        # この刻みの合図の処理で出た要求（刻みの合図の最後に列へ入れる）
+var _battle_event_seq := 0                           # 次に使う通し番号（戦闘の中で増えるだけ）
+var _battle_event_warned_wait := false
+var _battle_event_warned_full := false
 var _skill_seals := {}                 # 技を封じた人の番号 → true（#1468 段階D）。巻き戻しで戻らない。途中保存の版8に入る
 var _native_seal_hp := false           # 戦闘ライブラリに封印と体力の変更（段階A）があるか。試験は false にして古いライブラリを真似る
 var _seal_hp_warned := false           # 古いライブラリで封印・体力の要求を捨てた警告を出したか（1戦闘1回）
@@ -873,6 +883,12 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_hook_state_seq = 0
 	_hook_warned_touch = false
 	_hook_warned_areas.clear()
+	_battle_events.clear()
+	_battle_event_fresh.clear()
+	_battle_event_new.clear()
+	_battle_event_seq = 0
+	_battle_event_warned_wait = false
+	_battle_event_warned_full = false
 	_skill_seals = {}
 	_native_seal_hp = native.has_method("set_unit_skill_sealed") and native.has_method("adjust_unit_hp")
 	_seal_hp_warned = false
@@ -1696,11 +1712,21 @@ func _valid_lasting_awakenings(records: Variant, arrivals: Dictionary) -> bool:
 
 
 func step() -> void:
+	# 戦闘のイベントを待っている間は進めない（§4）。画面の無い戦闘（auto_finish_battle_events）は待たずに終える。
+	if not _battle_events.is_empty():
+		if auto_finish_battle_events:
+			_announce_battle_events()
+		if not _battle_events.is_empty():
+			if not _battle_event_warned_wait:
+				_battle_event_warned_wait = true
+				push_warning("戦闘のイベント「%s」を待っている間は戦闘が進みません。" % String(_battle_events[0].name))
+			return
 	if _rewind == null:
 		_step_battle()
-		return
-	_step_battle()
-	_rewind_end_of_step()
+	else:
+		_step_battle()
+		_rewind_end_of_step()
+	_announce_battle_events()
 
 
 # 1刻み分の計算。巻き戻しの処理（区切りの判定・倒れた使い手の巻き戻し・保存）は step() が途中の return に関係なく最後に1回通す。
@@ -2410,6 +2436,7 @@ func _fire_hooks(ev: PackedFloat32Array, units_before: int) -> void:
 		_hooks.queue.resize(BattleHooks.CARRY_LIMIT)
 		_hook_carry_overflow()
 	_hook_state_seq = _hooks.seq
+	_commit_battle_events()
 
 
 # 起きた出来事を決まった順に並べる（§3.1 の 5-1）：(a) C++ の出来事の順、(b) Lua の unit_damage、(c) 召喚した、(d) レベルが上がった。
@@ -2526,10 +2553,12 @@ func _hooks_enqueue(event: Dictionary) -> void:
 		if entries is Array:
 			for i in mini((entries as Array).size(), BattleHooks.ENTRY_LIMIT):
 				var entry: Variant = entries[i]
-				if entry is Dictionary and entry.has("on") and BattleHooks.resolve(entry.on) == String(event.on):
+				if entry is Dictionary and entry.has("on") and BattleHooks.resolve(entry.on) == String(event.on) \
+						and _hook_event_name_ok(String(event.on), event.detail, BattleHooks.entry_params(entry)):
 					regs.append({"t": "own", "skill": type_ids[utype[unit]], "index": i})
 	for row: Dictionary in _hooks.list:
-		if int(row.unit) == unit and String(row.on) == String(event.on):
+		if int(row.unit) == unit and String(row.on) == String(event.on) \
+				and _hook_event_name_ok(String(event.on), event.detail, row.params):
 			regs.append({"t": "watch", "seq": int(row.seq)})
 	for reg: Dictionary in regs:
 		if _hooks.queue.size() >= limit:
@@ -2538,6 +2567,74 @@ func _hooks_enqueue(event: Dictionary) -> void:
 		var item := base.duplicate()
 		item["reg"] = reg
 		_hooks.queue.append(item)
+
+
+# 「イベントが終わった」の条件の欄 event（省略＝どれでも）がイベント名 detail に合うか。ほかの合図は常に合う。
+func _hook_event_name_ok(on: String, detail: Variant, params: Variant) -> bool:
+	if on != "event_done" or not params is Dictionary or not (params as Dictionary).has("event"):
+		return true
+	return String(params.event) == String(detail)
+
+
+# ---- 戦闘のイベントの入口（#1603 段階 H4、仕様 §4・§6） ----
+
+# 待っている先頭の要求（無ければ {}）。
+func battle_event_waiting() -> Dictionary:
+	return _battle_events[0].duplicate() if not _battle_events.is_empty() else {}
+
+
+# この刻みの合図の処理で出た要求を列へ入れる。勝敗が決まった刻みの要求は捨てる（§12-7）。列が上限なら捨てて1戦闘1回警告。
+func _commit_battle_events() -> void:
+	var fresh := _battle_event_new
+	_battle_event_new = []
+	if winner != -1:
+		return
+	for request: Dictionary in fresh:
+		if _battle_events.size() >= BattleHooks.EVENT_LIMIT:
+			if not _battle_event_warned_full:
+				_battle_event_warned_full = true
+				push_warning("戦闘のイベントの要求は同時に%d件までです。超えた分は捨てます。" % BattleHooks.EVENT_LIMIT)
+			continue
+		request["seq"] = _battle_event_seq
+		_battle_event_seq += 1
+		_battle_events.append(request)
+		_battle_event_fresh.append(request.duplicate())
+
+
+# まだ知らせていない要求を signal で知らせる。auto_finish_battle_events が真ならすぐ終える。
+func _announce_battle_events() -> void:
+	if _battle_event_fresh.is_empty():
+		return
+	var fresh := _battle_event_fresh
+	_battle_event_fresh = []
+	for request: Dictionary in fresh:
+		battle_event_requested.emit(request.duplicate())
+	if auto_finish_battle_events:
+		for request: Dictionary in fresh:
+			finish_battle_event(int(request.seq))
+
+
+# 待っている要求を全部もう一度知らせる（途中保存を読んだ後に、画面側がつなぎ直したとき）。
+func battle_event_reannounce() -> void:
+	_battle_event_fresh.clear()
+	for request: Dictionary in _battle_events:
+		_battle_event_fresh.append(request.duplicate())
+	_announce_battle_events()
+
+
+# 要求 seq のイベントが終わった。次の刻みに「イベントが終わった」の合図を出す（要求したときの hook_unit に）。無ければ false。
+func finish_battle_event(seq: int) -> bool:
+	for i in _battle_events.size():
+		if int(_battle_events[i].seq) != seq:
+			continue
+		var request: Dictionary = _battle_events[i]
+		_battle_events.remove_at(i)
+		for j in range(_battle_event_fresh.size() - 1, -1, -1):
+			if int(_battle_event_fresh[j].seq) == seq:
+				_battle_event_fresh.remove_at(j)
+		_hooks_enqueue({"on": "event_done", "unit": int(request.unit), "other": -1, "amount": 0, "detail": String(request.name)})
+		return true
+	return false
 
 
 # ---- 様子の合図（#1578 段階 H2、仕様 docs/codex/tasks/BATTLE-HOOKS.md §1 の H2・§2.4・§3.1 の 5-1(e)・§3.3） ----
@@ -2920,6 +3017,10 @@ func _run_hook_queue(raised: Array) -> int:
 				push_warning("合図のLua（%s）: %s" % [type_ids[type_number], result.problem])
 			continue
 		_apply_lua_result(result, watcher, unit, type_number, raised)
+		var event_name: Variant = result.get("battle_event")
+		if event_name is String and not event_name.is_empty():
+			_battle_event_new.append({"name": event_name, "unit": unit, "watcher": watcher, "skill": type_ids[type_number],
+				"origin": origin_of(unit), "tick": tick})
 	return index
 
 
@@ -4203,6 +4304,14 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.hook_seq = _hooks.seq
 		payload.hook_used = _hooks.checkpoint_used()
 		payload.hook_queue = _hooks.checkpoint_queue()
+	# 戦闘のイベントを待っているときだけ版9にして残す（#1603 §6。待っている要求と次の通し番号）。
+	if not _battle_events.is_empty():
+		payload.version = 9
+		var event_rows: Array = []
+		for request: Dictionary in _battle_events:
+			event_rows.append(request.duplicate())
+		payload.battle_events = event_rows
+		payload.battle_event_seq = _battle_event_seq
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -4253,6 +4362,9 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		_restore_growth(state)
 		_rewind_after_load()
 		_restore_objective_progress(progress)
+		# 待っている戦闘のイベントを、この画面側の sim から知らせ直す（候補の sim の知らせは画面に届かない）。
+		if not auto_finish_battle_events:
+			_announce_battle_events()
 		return true
 	if not _restore_checkpoint_state(state):
 		return false
@@ -4364,6 +4476,10 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if has_hooks and (int(state.version) < 9 or not state.has("hooks") or not state.has("hook_seq")
 			or not state.has("hook_used") or not state.has("hook_queue")):
 		return _checkpoint_error("保存された合図の見張りを読めません。")
+	# 戦闘のイベント（#1603 §6）：版9だけが持てる。2つの欄がそろっていること。
+	var has_events: bool = state.has("battle_events") or state.has("battle_event_seq")
+	if has_events and (int(state.version) < 9 or not state.has("battle_events") or not state.has("battle_event_seq")):
+		return _checkpoint_error("保存された戦闘のイベントの要求を読めません。")
 	if state.version == 1:
 		if not structures.list.is_empty() or not scenery.list.is_empty():
 			return _checkpoint_error("この版では耐久物と景観の状態を読めません。")
@@ -4412,6 +4528,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		if has_hooks and not BattleHooks.checkpoint_valid(state.hooks, state.hook_seq, state.hook_used, state.hook_queue,
 				probe.unit_count(), type_ids, types):
 			return _checkpoint_error("保存された合図の見張りを読めません。")
+		if has_events and not BattleHooks.events_valid(state.battle_events, state.battle_event_seq, probe.unit_count(), type_ids):
+			return _checkpoint_error("保存された戦闘のイベントの要求を読めません。")
 	if not native.restore_checkpoint(state.native):
 		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
 	# 台本の指示・結果の合図の組み直しより前、_pull() より前に、物語の時計との差を戻す（#1427 §3.1）。
@@ -4429,6 +4547,17 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	_hook_damage.clear()
 	_hook_levelups.clear()
 	_hook_warned_carry = false
+	# 戦闘のイベントを待っている要求（欄が無ければ空）。読んだ要求は知らせ直す対象にする（下の _finish の後）。
+	_battle_events.clear()
+	_battle_event_fresh.clear()
+	_battle_event_new.clear()
+	_battle_event_warned_wait = false
+	# 通し番号は戦闘の中で増えるだけ（再利用しない）。欄が無い保存でも今の値を下げない。
+	if has_events:
+		_battle_event_seq = maxi(_battle_event_seq, int(state.battle_event_seq))
+		for request: Dictionary in state.battle_events:
+			_battle_events.append(request.duplicate())
+			_battle_event_fresh.append(request.duplicate())
 	# C++ への入れ直しは _finish_checkpoint_restore（_pull の前）で行う。
 	_skill_seals = {}
 	if has_seals:
@@ -4480,6 +4609,9 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if state.version >= 4:
 		effect_names.assign(state.effect_names)
 	_finish_checkpoint_restore()
+	# 待っている戦闘のイベントを知らせ直す。画面の無い戦闘（auto_finish）は次の step() で終える。
+	if not auto_finish_battle_events:
+		_announce_battle_events()
 	return true
 
 
@@ -4640,6 +4772,18 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_rewind_loaded_used = candidate._rewind_loaded_used
 	_timers = candidate._timers
 	_hooks = candidate._hooks
+	# 合図の出来事の持ち越しと警告は、古い戦闘の分を残さない（前の刻みの記録は _finish_checkpoint_restore が取り直す）。
+	_hook_damage.clear()
+	_hook_levelups.clear()
+	_hook_warned_carry = false
+	# 戦闘のイベントの待ち：保存の要求へ置き換える。古い要求・未通知・待ちの警告は消す。通し番号は下げない。
+	_battle_events = candidate._battle_events.duplicate(true)
+	_battle_event_fresh.clear()
+	for request: Dictionary in _battle_events:
+		_battle_event_fresh.append(request.duplicate())
+	_battle_event_new.clear()
+	_battle_event_warned_wait = false
+	_battle_event_seq = maxi(_battle_event_seq, candidate._battle_event_seq)
 	_skill_seals = candidate._skill_seals
 	types = candidate.types
 	type_ids = candidate.type_ids
