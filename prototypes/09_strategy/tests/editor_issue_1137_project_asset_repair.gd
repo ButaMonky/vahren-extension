@@ -38,9 +38,14 @@ func _run() -> void:
 	first.name = "同名の人材"
 	second.name = first.name
 	var missing := _folder.path_join("missing.png")
-	data.map_image = missing
-	data.factions[0].flag = missing
-	data.factions[0].crest = missing
+	var damaged := _folder.path_join("damaged.png")
+	_write(damaged, "invalid PNG bytes")
+	data.map_image = damaged
+	data.factions[0].flag = damaged
+	data.factions[0].crest = damaged
+	var rejected := _folder.path_join("damaged-package")
+	_check(editor.doc.export_portable(rejected) != OK and "背景画像" in editor.doc.problem
+		and not DirAccess.dir_exists_absolute(rejected), "壊れた背景画像の使用箇所を示して配布を止める")
 	first.portraits = {"default": missing}
 	second.portraits = {"default": missing}
 	first.leader_motion = rig
@@ -88,6 +93,15 @@ func _repair(editor: Control, issues: Array[Dictionary], first: Dictionary, seco
 	await _repair_from_list(editor, part, selected)
 	_check(first.leader_motion != rig and unit.motion == rig and FileAccess.get_file_as_string(rig) == old_rig,
 		"元の動きと共有していた別の兵種を保つ")
+	for entry: Dictionary in [{"id": "", "slot": "map_image"},
+			{"id": editor.doc.data.factions[0].id, "slot": "flag"},
+			{"id": editor.doc.data.factions[0].id, "slot": "crest"}]:
+		var damaged := _row(_project_issues(editor.doc), entry.id, entry.slot)
+		if _check(damaged.get("image_unreadable", false), "破損した欄を区別する " + entry.slot):
+			var chosen := _png("background.png", Color.CYAN) if entry.slot == "map_image" else replacement
+			await _repair_from_list(editor, damaged, chosen)
+			_check(_row(_project_issues(editor.doc), entry.id, entry.slot).is_empty(),
+				"指定した欄だけを直せる " + entry.slot)
 	var next := _project_issues(editor.doc)
 	for case_issue: Dictionary in next:
 		if case_issue.id == first.id and "表情「a/b」" in case_issue.label:
@@ -108,6 +122,8 @@ func _repair(editor: Control, issues: Array[Dictionary], first: Dictionary, seco
 			break
 		next = _project_issues(editor.doc)
 	_check(next.is_empty(), "再検査で作品素材の指摘が消える")
+	_check(FileAccess.get_file_as_string(_folder.path_join("damaged.png")) == "invalid PNG bytes",
+		"元の破損画像は上書きしない")
 	_verify_portable(editor.doc, old_rig, rig)
 
 
@@ -151,7 +167,7 @@ func _verify_portable(doc, old_rig: String, rig: String) -> void:
 	var moved := _folder.path_join("moved")
 	DirAccess.rename_absolute(output, moved)
 	_check(FileAccess.get_file_as_string(rig) == old_rig, "元の動きJSONは修復完了後も同一")
-	for leaf: String in ["replacement.png", "selected.png", "shared.json", "complete.json"]:
+	for leaf: String in ["replacement.png", "selected.png", "shared.json", "complete.json", "background.png"]:
 		DirAccess.rename_absolute(_folder.path_join(leaf), _folder.path_join(leaf + ".offline"))
 	if not _check(reopened.open(moved.path_join("シナリオ.json")) == OK, "元のファイルなしに移設先を厳格に読込"):
 		print(reopened.problem)
@@ -163,7 +179,7 @@ func _verify_portable(doc, old_rig: String, rig: String) -> void:
 	var motion := Rig.load_file(person.leader_motion)
 	_check(_color(person.portraits.default) == Color.GREEN and _color(data.persons[1].portraits.default) == Color.BLUE
 		and _color(data.factions[0].flag) == Color.BLUE and _color(data.factions[0].crest) == Color.BLUE
-		and _color(data.map_image) == Color.BLUE, "顔・旗・紋章・戦略背景は移設先の素材が使われる")
+		and _color(data.map_image) == Color.CYAN, "顔・旗・紋章・戦略背景は移設先の素材が使われる")
 	_check(not motion.is_empty() and motion.bones[0].id == "root"
 		and _color(Rig.image_path(person.leader_motion, motion.parts[0].image)) == Color.GREEN
 		and _color(Rig.image_path(person.leader_motion, motion.parts[1].image)) == Color.BLUE
@@ -174,6 +190,13 @@ func _verify_portable(doc, old_rig: String, rig: String) -> void:
 		and _color(Rig.image_path(unit_path, unit_motion.parts[0].image)) == Color.BLUE
 		and _color(Rig.image_path(unit_path, unit_motion.parts[1].image)) == Color.BLUE,
 		"同じ元ファイルを使っていた兵種には兵種の差し替え内容が残る")
+	var packaged := moved.path_join("シナリオ.json")
+	_write(data.map_image, "invalid PNG bytes")
+	_check(reopened.open(packaged) != OK and "背景画像" in reopened.problem,
+		"配布先で壊れた背景を厳格読込が拒む")
+	_check(reopened.open_for_editing(packaged) == OK
+		and _row(_project_issues(reopened), "", "map_image").get("image_unreadable", false),
+		"同じ配布物を作者用に開き、壊れた背景を再び指摘する")
 
 
 func _project_issues(doc) -> Array[Dictionary]:
