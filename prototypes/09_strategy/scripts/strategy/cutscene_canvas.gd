@@ -2524,8 +2524,8 @@ func _sync_audio(frames: Array, at: float, rewind: bool, seek_audio: bool) -> vo
 		var restart := rewind or restart_effects or source_jumped or source_changed or not player.playing \
 				or absf(player.get_playback_position() - offset) > 0.25
 		if restart and _audio_effects.has(frame.id):
-			player.stop()
-		var route_changed := _sync_audio_bus(frame, player, restart)
+			_retire_audio_bus(frame.id, player)
+		var route_changed := _sync_audio_bus(frame, player)
 		if source_changed:
 			player.stream = stream
 		var group: String = frame.get("track", {}).get("audio_group", "")
@@ -2542,7 +2542,7 @@ func _sync_audio(frames: Array, at: float, rewind: bool, seek_audio: bool) -> vo
 
 
 # 必要な帯だけを一時バスへ送り、エフェクトの後で左右の定位を適用する。
-func _sync_audio_bus(frame: Dictionary, player: AudioStreamPlayer, reset_effects: bool) -> bool:
+func _sync_audio_bus(frame: Dictionary, player: AudioStreamPlayer) -> bool:
 	var chain: Variant = frame.track.get("audio_effects", [])
 	var previous: Dictionary = _audio_effects.get(frame.id, {})
 	var effect: AudioEffect = previous.get("effect")
@@ -2577,8 +2577,8 @@ func _sync_audio_bus(frame: Dictionary, player: AudioStreamPlayer, reset_effects
 		AudioServer.lock()
 		panner.pan = amount
 		AudioServer.unlock()
-	if chain_changed or (reset_effects and effect != null):
-		# 同じリソースでもバスへ追加し直すと、ミキサーが新しい履歴を作る。
+	if chain_changed:
+		# エフェクトを編集したら、この帯のバス上の処理を交換する。
 		if not previous.is_empty():
 			AudioServer.remove_bus_effect(index, 0)
 		if effect != null:
@@ -2630,15 +2630,41 @@ func _add_audio_bus(player: AudioStreamPlayer) -> int:
 	return index
 
 
+# 停止直後の短いフェードを古いバスで受け、新しい効果へ流さない。
+func _retire_audio_bus(id: Variant, player: AudioStreamPlayer) -> void:
+	var bus := player.bus
+	var index := AudioServer.get_bus_index(bus)
+	player.stop()
+	_audio_effects.erase(id)
+	_audio_panners.erase(id)
+	if index <= 0:
+		return
+	player.bus = AudioServer.get_bus_send(index)
+	AudioServer.set_bus_mute(index, true)
+	AudioServer.remove_bus_effect(index, 0)
+	var tree := get_tree()
+	if tree == null:
+		AudioServer.remove_bus(index)
+		return
+	var delay := maxf(0.08, AudioServer.get_time_to_next_mix() * 2.0)
+	# 場面が閉じても、SceneTreeタイマーから古いバスを返す。
+	tree.create_timer(delay, true, false, true).timeout.connect(func() -> void:
+		var retired := AudioServer.get_bus_index(bus)
+		if retired > 0:
+			AudioServer.remove_bus(retired))
+
+
 # 保持していたプレーヤーと、そのプレーヤー専用のバスを解放する。
 func _stop_audio(id: Variant) -> void:
 	var player: AudioStreamPlayer = _playing[id]
-	player.stop()
-	var had_panner := _audio_panners.erase(id)
-	if _audio_effects.erase(id) or had_panner:
-		var index := AudioServer.get_bus_index(player.bus)
-		if index > 0:
-			AudioServer.remove_bus(index)
+	if _audio_effects.has(id):
+		_retire_audio_bus(id, player)
+	else:
+		player.stop()
+		if _audio_panners.erase(id):
+			var index := AudioServer.get_bus_index(player.bus)
+			if index > 0:
+				AudioServer.remove_bus(index)
 	player.queue_free()
 	_playing.erase(id)
 

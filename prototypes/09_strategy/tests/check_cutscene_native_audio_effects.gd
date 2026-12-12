@@ -8,6 +8,7 @@ const Document := preload("res://scripts/strategy/scenario_authoring.gd")
 const Assets := preload("res://scripts/strategy/scenario_assets.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const NATIVE_CLASS := "CutsceneAudioEffectNative"
+const REQUIRE_NATIVE := "VAHREN_REQUIRE_CUTSCENE_AUDIO_NATIVE"
 const ECHO := {"type": "echo", "delay": 0.25, "feedback": 0.6, "wet": 0.8, "dry": 1.0}
 const REVERB := {"type": "reverb", "room": 0.9, "damping": 0.1, "wet": 1.0, "dry": 0.0}
 const PITCH := {"type": "pitch", "semitones": 12.0}
@@ -35,8 +36,12 @@ func _initialize() -> void:
 # 閉じた試験環境を用意し、各音の確認後に一時素材を消す。
 func _run() -> void:
 	if not _check(DisplayServer.get_name() == "headless" and AudioServer.get_driver_name() == "Dummy",
-			"--headless --audio-driver Dummy で試験を実行する") or not _check(
-			ClassDB.class_exists(NATIVE_CLASS), "音声帯エフェクトを登録したGDExtensionを読み込む"):
+			"--headless --audio-driver Dummy で試験を実行する"):
+		_finish()
+		return
+	var native := ClassDB.class_exists(NATIVE_CLASS)
+	if OS.get_environment(REQUIRE_NATIVE) == "1" and not _check(native,
+			"音声帯エフェクトを登録したGDExtensionを読み込む"):
 		_finish()
 		return
 	_folder = OS.get_temp_dir().path_join("cutscene-fx-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]).simplify_path()
@@ -49,18 +54,23 @@ func _run() -> void:
 			and _wave(_silence, 0.0, 0.0), "試験用の合成音を用意する"):
 		_capture.buffer_length = 1.0
 		var capture_index := AudioServer.get_bus_effect_count(BUS_MASTER)
+		var buses := AudioServer.bus_count
 		AudioServer.add_bus_effect(BUS_MASTER, _capture)
 		_canvas = Canvas.new()
 		root.add_child(_canvas)
 		_check_validation()
-		await _check_echo()
-		await _check_seek_and_stop()
-		await _check_source_change()
-		await _check_reverb()
-		await _check_pitch()
-		await _check_portable()
-		_canvas.queue_free()
-		await process_frame
+		if native:
+			await _check_echo()
+			await _check_seek_and_stop()
+			await _check_stop_output()
+			await _check_source_change()
+			await _check_reverb()
+			await _check_pitch()
+			await _check_portable()
+		else:
+			print("音声帯エフェクト未登録のGDExtensionで原音と定位を確認する")
+			await _check_dry_fallback()
+		await _close_canvas(buses)
 		AudioServer.remove_bus_effect(BUS_MASTER, capture_index)
 	_remove(_folder)
 	_finish()
@@ -78,6 +88,20 @@ func _check_validation() -> void:
 			[{"type": "pitch", "semitones": "12"}], [{"type": "pitch", "semitones": 24.5}]]:
 		track.audio_effects = invalid
 		_check(not Cuts.validate(shot).is_empty(), "不正な音声エフェクトを拒む %s" % [invalid])
+
+
+# 以前のDLL／SOで作品を開いても、効果の指定を保ったまま原音と定位を再生する。
+func _check_dry_fallback() -> void:
+	var track := _track("fx", _burst)
+	track.audio_effects = [PITCH]
+	track.properties.pan = -100.0
+	await _prepare(_shot([track, _track("other", _other)]))
+	_canvas.seek(0.0, true)
+	var pcm: PackedVector2Array = await _take_pcm(0.26)
+	var direct := _level(pcm, BURST_HZ, 0.04, 0.09)
+	var other := _level(pcm, OTHER_HZ, 0.14, 0.24)
+	_check(direct.x > 0.05 and direct.y < direct.x * 0.12 and other.x > 0.05 and other.y > 0.05,
+			"GDExtensionが効果に未対応でも原音の左定位と別の帯を保つ (原音 %s / 別の帯 %s)" % [direct, other])
 
 
 # 断続する音にエコーを加え、連続する分割と右定位を通って届く音を測る。
@@ -129,23 +153,47 @@ func _check_seek_and_stop() -> void:
 	var buses := AudioServer.bus_count
 	_canvas.seek(0.0, true)
 	var player: AudioStreamPlayer = _canvas._playing.get("fx")
-	var at: float = await _wait_position(player, 0.13)
+	var at: float = await _wait_position(player, 0.06)
 	_capture.clear_buffer()
 	_canvas.seek(0.17, true, {}, true)
 	player = _canvas._playing.get("fx")
-	_check(at >= 0.13 and _effect(player) != null, "短い明示シーク後も帯をC++の効果に送る")
-	var after_seek: PackedVector2Array = await _take_pcm(0.32)
-	_check(_peak(after_seek) < 0.002, "短い明示シークの後に移動前のエコーが出ない")
+	_check(at >= 0.06 and at < 0.11 and _effect(player) != null,
+			"音が鳴っている途中で無音区間に時刻を指定して移動する")
+	var after_seek: PackedVector2Array = await _take_pcm(0.35)
+	# 切り替え直後のフェードとは区別し、エコーが戻る時間帯だけを測る。
+	var seek_tail := _peak(after_seek, 0.19, 0.35)
+	_check(seek_tail < 0.002, "短い明示シークの後に移動前のエコーが出ない (振幅 %.5f)" % seek_tail)
 
 	_canvas.seek(0.0, true, {}, true)
 	at = await _wait_position(player, 0.13)
 	_canvas.seek(0.0, false)
-	_check(at >= 0.13 and AudioServer.bus_count == buses, "再生停止でエフェクトの一時バスを解放する")
-	await create_timer(0.05).timeout
+	var released := await _wait_buses(buses)
+	_check(at >= 0.13 and released, "再生停止でエフェクトの一時バスを解放する")
 	_capture.clear_buffer()
 	_canvas.seek(0.17, true)
 	var after_stop: PackedVector2Array = await _take_pcm(0.32)
 	_check(_peak(after_stop) < 0.002, "停止後に無音区間から再開しても以前のエコーが出ない")
+
+
+# 鳴っている途中で停止しても、残るフェードが効果を通らずに出力されないことを調べる。
+func _check_stop_output() -> void:
+	var track := _track("fx", _burst)
+	var mute := ECHO.duplicate()
+	mute.wet = 0.0
+	track.audio_effects = [mute]
+	await _prepare(_shot([track]))
+	var buses := AudioServer.bus_count
+	_canvas.seek(0.0, true)
+	var player: AudioStreamPlayer = _canvas._playing.get("fx")
+	var at := await _wait_position(player, 0.06)
+	var routed := _effect(player) != null
+	_capture.clear_buffer()
+	_canvas.seek(0.0, false)
+	var released := await _wait_buses(buses)
+	var pcm: PackedVector2Array = await _take_pcm(0.18)
+	var stop_peak := _peak(pcm)
+	_check(routed and at >= 0.06 and at < 0.11 and released and stop_peak < 0.002,
+			"処理中の音を止めてもフェードの原音を出さず、一時バスを解放する (振幅 %.5f)" % stop_peak)
 
 
 # 同じ実行IDの分割帯で素材を交換し、前の素材のエコーを引き継がないか調べる。
@@ -245,6 +293,21 @@ func _prepare(shot: Dictionary) -> void:
 	_capture.clear_buffer()
 
 
+# 演出を閉じた後、再生部品と一時バスがミキサーから解放されるまで待つ。
+func _close_canvas(buses: int) -> void:
+	var playback_ids: Array[int] = []
+	for player: AudioStreamPlayer in _canvas._playing.values():
+		if player.has_stream_playback():
+			playback_ids.append(player.get_stream_playback().get_instance_id())
+	_canvas.queue_free()
+	await process_frame
+	var deadline := Time.get_ticks_msec() + 1500
+	while (playback_ids.any(is_instance_id_valid) or AudioServer.bus_count > buses) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	_check(not playback_ids.any(is_instance_id_valid) and AudioServer.bus_count == buses,
+			"演出を閉じると音声の再生部品と一時バスを解放する (バス %d → %d)" % [buses, AudioServer.bus_count])
+
+
 # 一時バスで最初に音を処理する効果を返す。
 func _effect(player: AudioStreamPlayer) -> AudioEffect:
 	if not is_instance_valid(player):
@@ -263,6 +326,14 @@ func _wait_position(player: AudioStreamPlayer, target: float) -> float:
 	while player.get_playback_position() < target and Time.get_ticks_msec() < deadline:
 		await process_frame
 	return player.get_playback_position()
+
+
+# 停止後にミキサーが使い終えたバスを回収するまで待つ。
+func _wait_buses(count: int) -> bool:
+	var deadline := Time.get_ticks_msec() + 1500
+	while AudioServer.bus_count > count and Time.get_ticks_msec() < deadline:
+		await process_frame
+	return AudioServer.bus_count == count
 
 
 # Dummy出力の先頭を指定の長さだけ取得し、無音の測定もハングせず終える。
