@@ -164,12 +164,23 @@ func _verify_pack(game: Node) -> bool:
 	if not _check(art.background >= 1 and art.portrait == 2 and _rows.size() == ROW_COUNT and windows.size() >= 1,
 			"背景と二人の立ち絵、20行のテキストと窓を受け取る"):
 		return false
+	# 移設先から期待値を作らず、作者が修復する前の原稿と声に照らす。
+	var before: Variant = Loader.load_json(_folder.get_base_dir().path_join("dialogue-before-repair.json"))
+	if not _check(before is Array and before.size() == ROW_COUNT, "修復前の原稿20行と照合する"):
+		return false
 	var voices := {}
 	var ids := {}
-	for row: Dictionary in _rows:
+	for i in _rows.size():
+		var row: Dictionary = _rows[i]
+		var expected: Dictionary = before[i]
 		var path := Rig.image_path(Canvas.SOURCE_BASE, row.get("voice", ""))
 		if not _is_pack_asset(path) or not Canvas.load_audio(path) is AudioStreamWAV:
 			return _check(false, "移設先で声を読めません　" + row.id)
+		if not _check(row.id == expected.id and row.properties.text == expected.text
+				and String(expected.text).ends_with("<p>") and row.speaker == expected.speaker
+				and row.expressions == expected.expressions and FileAccess.get_sha256(path) == expected.sha256,
+				"%d行目の本文・待ち・話者・表情・音源が修復前と一致する" % (i + 1)):
+			return false
 		voices[path] = true
 		ids[row.id] = true
 	return _check(voices.size() == ROW_COUNT and ids.size() == ROW_COUNT,
@@ -205,7 +216,15 @@ func _play_manual_half(view: Control) -> bool:
 			if not await _use_history(view):
 				return false
 			_toggle(view, "StoryDialogueAuto", true)
-			var delay: float = view._auto_delay()
+			# この台詞の残り音声と読了時間から、オートが送る境界を独立に求める。
+			var row: Dictionary = _rows[i]
+			var voice := Canvas.load_audio(Rig.image_path(Canvas.SOURCE_BASE, row.voice))
+			var remaining := voice.get_length() - (float(view._stops[i]) - float(row.start))
+			var reading := float(_bridge.setting("auto_wait", 1.5)) + String(row.properties.text).trim_suffix("<p>").length() * 0.05
+			var delay := maxf(reading, remaining)
+			if not _check(is_equal_approx(view._shot_auto_delay(), delay),
+					"下見後のオート待ちが読了と声の残りに合う 期待%.4f 実際%.4f" % [delay, view._shot_auto_delay()]):
+				return false
 			var waited: float = view._stop_state.waits[i]
 			view._process(maxf(0.0, delay - waited - 0.025))
 			if not _check(view._stop_state.waiting and view._stop_state.next_stop == i, "オートが声と表示の待ちを残す"):
