@@ -91,16 +91,16 @@ int main() {
 		const bool moved_little = !s.b.classic.shots.empty() && s.b.classic.shots[0].travel <= 40.0f;
 		CHECK(moved_little, "待った後の最初の弾は、その刻みの分（3〜4コマ）しか進まない");
 	}
-	{   // 途中保存（版32）：飛んでいる弾と型の技の番号が、読み戻した後も同じ。
+	{   // 途中保存（版33。版32の原作式の弾に、新方式の状態の値 #1579 を足した版）：飛んでいる弾と型の技の番号が、読み戻した後も同じ。
 		Setup s; setup(s, 8.0f, 0);
 		for (int i = 0; i < 40 && s.b.classic.shots.empty(); i++) s.b.step();
 		CHECK(!s.b.classic.shots.empty(), "途中保存の前に弾が飛んでいる");
 		const std::vector<uint8_t> saved = s.b.capture_checkpoint();
-		CHECK(saved.size() > 8 && saved[4] == 32, "原作式の技のある戦闘は版32で保存する");
+		CHECK(saved.size() > 8 && saved[4] == 33, "原作式の技のある新方式の戦闘は版33で保存する");
 		const float travel = s.b.classic.shots[0].travel;
 		const int count = (int)s.b.classic.shots.size();
 		for (int i = 0; i < 20; i++) s.b.step();
-		CHECK(s.b.restore_checkpoint(saved.data(), saved.size()), "版32を読み戻せる");
+		CHECK(s.b.restore_checkpoint(saved.data(), saved.size()), "版33を読み戻せる");
 		CHECK((int)s.b.classic.shots.size() == count && std::fabs(s.b.classic.shots[0].travel - travel) < 1e-4f, "飛んでいた弾が戻る");
 		CHECK(s.b.types[s.b.units[s.archer].type].classic_skill == 0, "型の技の番号が残る");
 		float sum = 0;

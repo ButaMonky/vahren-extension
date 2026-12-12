@@ -141,10 +141,20 @@ const STR_NONE := -1
 const CONSTI_DEFAULT := 5
 const CONSTI_MAX := 10
 # 技から兵種の型へ写す欄（技が持たなければ消す：新方式では attack×100% として読む）。
-const SKILL_DAMAGE_FIELDS: Array[String] = ["str", "str_ratio", "attr", "damage_range_adjust"]
+const SKILL_DAMAGE_FIELDS: Array[String] = ["str", "str_ratio", "attr", "damage_range_adjust", "add", "add_per"]
 # 技の消費魔力を型に置く名前（§4、段階③）。兵種の mp は魔力の最大なので、技の mp はこの名前で写す。
 #   兵種に直接書くと、その兵種の普段の攻撃の消費になる。0・-1（原作の「魔力なしでも撃てる」）は消費なし。
 const SKILL_MP := "skill_mp"
+# 状態異常（§5、段階④）：技の add に書く状態の ID（属性の一覧の ID・表示名、原作の名前も可）→ C++ の種類の番号
+#   （battle_core.h の VtStatusKind）。0〜6 は受け手ごとに値を持つ状態、7〜9 は命中のときだけ働く。
+const STATUS_KINDS := {"poison": 0, "paralysis": 1, "silence": 2, "confusion": 3, "illusion": 4, "stone": 5, "fear": 6,
+	"drain_hp": 7, "drain_mp": 8, "death": 9}
+const STATUS_ALIASES := {"poi": "poison", "para": "paralysis", "sil": "silence", "conf": "confusion", "ill": "illusion",
+	"suck": "drain_hp", "magsuck": "drain_mp"}
+# 値を持つ状態の並び（C++ の 0〜6）と、掛かっている間にかける Ex の効果の既定（rules.vt.status_effects で変える）。
+#   effects.json に合う効果があるものだけ。無いものは「掛かった印」だけ（麻痺・石化は止まる、沈黙は魔力の技を撃てない）。
+const VT_STATUS_IDS: Array[String] = ["poison", "paralysis", "silence", "confusion", "illusion", "stone", "fear"]
+const DEFAULT_STATUS_EFFECTS := {"poison": "poison"}
 
 
 # 属性の一覧を読む。読めなければ空。
@@ -238,7 +248,58 @@ static func vt_native(definition: Dictionary, attr_index: Dictionary) -> Diction
 		# 魔力と回復（§4、段階③）。mp = 魔力の最大、skill_mp = 技の消費（負は C++ で 0 = 消費なし）。
 		"mp": maxf(0.0, _stat(definition, "mp")), "hprec": maxf(0.0, _stat(definition, "hprec")),
 		"mprec": maxf(0.0, _stat(definition, "mprec")), SKILL_MP: maxf(0.0, _stat(definition, SKILL_MP)),
-	}
+	}.merged(status_native(definition, attr_index))
+
+
+# 技の add・add_per（§5、段階④）を C++ の形に：{"add_kind": 種類の番号, "add_attr": 耐性を見る属性の番号, "add_per": %}。
+#   読めない状態の名前は捨てる。同じ状態を2回書いたら1回にする。add_per が無ければ 100。
+static func status_native(definition: Dictionary, attr_index: Dictionary) -> Dictionary:
+	var kinds := PackedInt32Array()
+	var attrs := PackedInt32Array()
+	var list: Variant = definition.get("add", [])
+	if list is String:
+		list = [list]
+	if list is Array:
+		for entry: Variant in list:
+			var id := status_id(entry, attr_index)
+			if id.is_empty() or kinds.has(int(STATUS_KINDS[id])):
+				continue
+			kinds.append(int(STATUS_KINDS[id]))
+			attrs.append(int(attr_index.get(id, -1)))
+	var per: Variant = definition.get("add_per", 100.0)
+	return {"add_kind": kinds, "add_attr": attrs, "add_per": clampf(float(per), 0.0, 100.0) if _number(per) else 100.0}
+
+
+# 状態の名前（ID・原作の名前・属性の表示名）→ STATUS_KINDS の ID。読めなければ ""。
+static func status_id(value: Variant, attr_index: Dictionary) -> String:
+	if not value is String:
+		return ""
+	var name: String = STATUS_ALIASES.get(value, value)
+	if STATUS_KINDS.has(name):
+		return name
+	var index: Variant = attr_index.get(name)
+	if index is int:
+		for id: String in STATUS_KINDS:
+			if attr_index.get(id) == index:
+				return id
+	return ""
+
+
+# 状態 → 効果の番号の並び（VT_STATUS_IDS の順、-1 = 印だけ）。rules.vt.status_effects（{状態: 効果の ID}）が
+#   既定 DEFAULT_STATUS_EFFECTS を上書きする（"" で効果なし）。効果の一覧に無い ID は -1。
+static func status_effect_index(rules: Dictionary, effect_ids: Array) -> Array:
+	var table := DEFAULT_STATUS_EFFECTS.duplicate()
+	var vt: Variant = rules.get("vt")
+	if vt is Dictionary and vt.get("status_effects") is Dictionary:
+		for key: Variant in vt.status_effects:
+			var id: String = STATUS_ALIASES.get(String(key), String(key))
+			var effect: Variant = vt.status_effects[key]
+			if VT_STATUS_IDS.has(id) and effect is String:
+				table[id] = effect
+	var out := []
+	for id: String in VT_STATUS_IDS:
+		out.append(effect_ids.find(String(table.get(id, ""))) if not String(table.get(id, "")).is_empty() else -1)
+	return out
 
 
 static func _stat(definition: Dictionary, key: String) -> float:

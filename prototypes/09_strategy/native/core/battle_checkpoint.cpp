@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 32;
+constexpr uint32_t VERSION = 33;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -201,6 +201,9 @@ struct BattleCheckpoint {
 		if (io.version >= 30) io(v.vt_action_gauge, v.vt_skill_gauge);
 		// 版31：新方式の今の魔力（§4、段階③）。版30以前は読み戻した後に型の最大で埋める（restore_checkpoint）。
 		if (io.version >= 31) io(v.vt_mp);
+		// 版33：新方式の状態異常の値（§5、段階④）。版32以前は読み戻した後に満タンで埋める（restore_checkpoint）。
+		//   （版32は原作式の技の弾 #1493 が先に使った）
+		if (io.version >= 33) io(v.vt_status);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -750,11 +753,11 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	if (std::any_of(units.begin(), units.end(), [](const Unit &u) { return u.person >= 0; })) {
 		writer.version = 29;
 	}
-	// 新方式（rules.combat = "vt"）の戦闘だけ版31で保存し、行動のゲージ（版30）と魔力（版31）を書く
-	// （旧方式の戦闘は従来の版のまま）。
-	if (rules.vt.enabled) writer.version = 31;
 	// 原作式の技（#1493）を登録した戦闘だけ版32で保存し、動いている弾を書く。
 	if (!classic_book.parts.empty()) writer.version = 32;
+	// 新方式（rules.combat = "vt"）の戦闘だけ版33で保存し、行動のゲージ（版30）・魔力（版31）・状態異常の値（版33）を書く
+	// （旧方式の戦闘は従来の版のまま。版33は版32の弾の欄も含む）。
+	if (rules.vt.enabled) writer.version = 33;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
@@ -809,6 +812,10 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 		for (Unit &u : candidate.units) {
 			if (u.type >= 0 && u.type < (int)candidate.types.size()) u.vt_mp = std::max(0.0f, candidate.types[u.type].vt.mp);
 		}
+	}
+	// 版32以前の新方式の途中保存には状態異常の値が無いので、満タン（掛かっていない）で埋める。
+	if (version < 33 && candidate.rules.vt.enabled) {
+		for (Unit &u : candidate.units) u.vt_status.fill(candidate.rules.vt.status_hp);
 	}
 	// 弾の部品・技の番号が今の表の外なら、別の戦闘の保存なので読まない。
 	for (const ClassicShot &shot : candidate.classic.shots) {
