@@ -123,7 +123,7 @@ func _check_checkpoint() -> void:
 		original.step()
 	var bytes: PackedByteArray = original.capture_checkpoint()
 	var mp: PackedFloat32Array = original.get_vt_mp()
-	_check(bytes.size() > 8 and bytes.decode_u32(4) == 31, "新方式の戦闘は途中保存の版 31（魔力を書く）")
+	_check(bytes.size() > 8 and bytes.decode_u32(4) >= 31, "新方式の戦闘は途中保存の版 31 以上（魔力を書く）")
 	_check(mp.size() == 4 and mp[0] < mp[1], "47 刻み後の魔力は最大より少ない（%s）" % mp)
 	var restored := _duel()
 	if not _check(restored.restore_checkpoint(bytes), "新方式の途中保存を読み戻せる"):

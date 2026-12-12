@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 31;
+constexpr uint32_t VERSION = 32;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -198,6 +198,8 @@ struct BattleCheckpoint {
 		if (io.version >= 30) io(v.vt_action_gauge, v.vt_skill_gauge);
 		// 版31：新方式の今の魔力（§4、段階③）。版30以前は読み戻した後に型の最大で埋める（restore_checkpoint）。
 		if (io.version >= 31) io(v.vt_mp);
+		// 版32：新方式の状態異常の値（§5、段階④）。版31以前は読み戻した後に満タンで埋める（restore_checkpoint）。
+		if (io.version >= 32) io(v.vt_status);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -743,9 +745,9 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	if (std::any_of(units.begin(), units.end(), [](const Unit &u) { return u.person >= 0; })) {
 		writer.version = 29;
 	}
-	// 新方式（rules.combat = "vt"）の戦闘だけ版31で保存し、行動のゲージ（版30）と魔力（版31）を書く
+	// 新方式（rules.combat = "vt"）の戦闘だけ版32で保存し、行動のゲージ（版30）・魔力（版31）・状態異常の値（版32）を書く
 	// （旧方式の戦闘は従来の版のまま）。
-	if (rules.vt.enabled) writer.version = 31;
+	if (rules.vt.enabled) writer.version = 32;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
@@ -795,6 +797,10 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 		for (Unit &u : candidate.units) {
 			if (u.type >= 0 && u.type < (int)candidate.types.size()) u.vt_mp = std::max(0.0f, candidate.types[u.type].vt.mp);
 		}
+	}
+	// 版31以前の新方式の途中保存には状態異常の値が無いので、満タン（掛かっていない）で埋める。
+	if (version < 32 && candidate.rules.vt.enabled) {
+		for (Unit &u : candidate.units) u.vt_status.fill(candidate.rules.vt.status_hp);
 	}
 	candidate.has_ally_buffers = std::any_of(candidate.types.begin(), candidate.types.end(),
 			[](const UnitType &t) { return t.ally_buff.enabled; });

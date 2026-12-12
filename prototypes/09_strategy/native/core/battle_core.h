@@ -348,6 +348,10 @@ using TargetPickHandler = std::function<std::vector<int>(const Unit &caster, int
 enum VtStrType { VT_STR_NONE = -1, VT_STR_ATTACK = 0, VT_STR_MAGIC = 1, VT_STR_ATTACK_MAGIC = 2,
 		VT_STR_ATTACK_DEXT = 3, VT_STR_MAGIC_DEXT = 4, VT_STR_FIXED = 5 };
 constexpr int VT_CONSTI_DEFAULT = 5, VT_CONSTI_MAX = 10;
+// 状態異常の種類（§5、段階④）。0〜6 はユニットごとに値を持つ（負の間は掛かっている）。7〜9 は命中のときだけ働く。
+enum VtStatusKind { VT_ST_POISON = 0, VT_ST_PARALYSIS = 1, VT_ST_SILENCE = 2, VT_ST_CONFUSION = 3,
+		VT_ST_ILLUSION = 4, VT_ST_STONE = 5, VT_ST_FEAR = 6, VT_ST_SUCK = 7, VT_ST_MAGSUCK = 8, VT_ST_DEATH = 9 };
+constexpr int VT_STATUS_COUNT = 7, VT_ADD_KIND_MAX = VT_ST_DEATH;
 // 途中保存には入れない（復元時は登録し直した今の値を残す。restore_checkpoint）。
 struct VtStats {
 	float magic = 0, magdef = 0, dext = 0;
@@ -363,6 +367,10 @@ struct VtStats {
 	float mp = 0, hprec = 0, mprec = 0;
 	// この型の技の消費魔力（技の mp。兵種に直接書くときは skill_mp）。0 以下 = 消費なし（原作の -1 も同じ）。
 	float skill_mp = 0;
+	// 状態異常の掛け方（§5、段階④）：技の add（種類 VtStatusKind と、耐性を見る属性の番号の組）と add_per（発動確率%）。
+	std::vector<int8_t> add_kind;
+	std::vector<int> add_attr;            // add_kind と同じ長さ。-1 = 属性なし（耐性は既定の 5）
+	float add_per = 100;
 	int consti_of(int a) const {
 		return a >= 0 && a < (int)consti.size() ? consti[a] : VT_CONSTI_DEFAULT;
 	}
@@ -507,6 +515,13 @@ struct Rules {
 		float action_reset_min = -400.0f, action_reset_max = 0.0f;
 		// 歩く速さの換算（原作の move → マス/秒）。1 = 今の速さの値そのまま。
 		float move_scale = 1.0f;
+		// 状態異常（§5、段階④）。状態の値の満タン・下限、1秒あたりの戻り、量の乱数の範囲（攻め側 = 原作の
+		// damage_min2〜damage_max2、受け側）、耐性の段階ごとの修正値、即死の量の境目、状態 → 効果の番号（-1 = 印だけ）。
+		float status_hp = 100.0f, status_floor = -500.0f, status_recover = 20.0f;
+		float status_min = 0.5f, status_max = 1.0f, status_guard_min = 0.25f, status_guard_max = 0.75f;
+		std::array<float, VT_CONSTI_MAX + 1> status_rate{10.0f, 2.0f, 1.75f, 1.5f, 1.2f, 1.0f, 0.8f, 0.66f, 0.57f, 0.5f, 0.0f};
+		float death_threshold = 100.0f;
+		std::array<int, VT_STATUS_COUNT> status_effect{-1, -1, -1, -1, -1, -1, -1};
 	} vt;
 };
 
@@ -566,6 +581,9 @@ struct Unit {
 	float vt_action_gauge = 0, vt_skill_gauge = 0;
 	// 新方式の今の魔力（§4、段階③）。最大は型の vt.mp。戦闘開始時は最大。途中保存は新方式の戦闘だけ版31で書く。
 	float vt_mp = 0;
+	// 新方式の状態異常の値（§5、段階④。VtStatusKind の 0〜6）。満タンは rules.vt.status_hp、負の間は掛かっている。
+	// 途中保存は新方式の戦闘だけ版32で書く。
+	std::array<float, VT_STATUS_COUNT> vt_status{};
 };
 
 // 設定された兵種だけ、発動直前の術者と対象の情報で作者の条件を調べる。
@@ -881,7 +899,8 @@ private:
 	}
 	bool vt_mp_enough(const Unit &u, int profile) const {
 		const float cost = types[profile < 0 ? u.type : profile].vt.skill_mp;
-		return cost <= 0.0f || u.vt_mp + 0.001f >= cost;
+		// 沈黙の間は魔力を使う技を撃てない（§5、段階④）。
+		return cost <= 0.0f || (u.vt_mp + 0.001f >= cost && !vt_has_status(u, VT_ST_SILENCE));
 	}
 	// 技を始めたときに魔力を減らす（新方式だけ。連射は撃ち始めの1回だけ）。
 	void vt_spend_mp(Unit &u, const UnitType &t) {
@@ -889,8 +908,20 @@ private:
 	}
 	// 行動の回の自然回復（§3.2・§4）。毒・沈黙の判定の入口（状態異常は段階④で入れる。今は常に偽）。
 	void vt_regen(Unit &u);
-	bool vt_regen_hp_blocked(const Unit &) const { return false; }
-	bool vt_regen_mp_blocked(const Unit &) const { return false; }
+	bool vt_regen_hp_blocked(const Unit &u) const { return vt_has_status(u, VT_ST_POISON); }
+	bool vt_regen_mp_blocked(const Unit &u) const { return vt_has_status(u, VT_ST_SILENCE); }
+	// 状態異常（§5、段階④）。値が負の間は掛かっている。旧方式は常に偽。
+	bool vt_has_status(const Unit &u, int kind) const {
+		return rules.vt.enabled && kind >= 0 && kind < VT_STATUS_COUNT && u.vt_status[kind] < 0.0f;
+	}
+	// 麻痺・石化の間は行動しない（ゲージも止める）。
+	bool vt_stunned(const Unit &u) const { return vt_has_status(u, VT_ST_PARALYSIS) || vt_has_status(u, VT_ST_STONE); }
+	// 命中したときに技の add を掛ける（攻め側 u、受け側 o、技の型 t）。
+	void vt_apply_status(Unit &u, Unit &o, const UnitType &t);
+	// 刻みごとに状態の値を戻し、負の間は対応する効果を掛け続ける。
+	void vt_update_status();
+	void vt_hold_effect(Unit &u, int def);
+	int vt_roll(int n) { return std::min(n - 1, (int)(rng.randf() * (float)n)); }
 	void spend_skill(Unit &u, float cooldown) {
 		if (rules.vt.enabled) u.vt_skill_gauge = 0.0f;
 		else u.cooldown = cooldown;

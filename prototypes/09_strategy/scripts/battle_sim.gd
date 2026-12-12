@@ -362,9 +362,18 @@ func set_native_vt_type(index: int, def: Dictionary) -> void:
 func _register_vt_types() -> void:
 	if not vt_combat or not native.has_method(&"set_vt_rules"):
 		return
-	native.set_vt_rules(rules)
+	native.set_vt_rules(_vt_native_rules())
 	for index in types.size():
 		set_native_vt_type(index, types[index])
+
+
+# C++ に渡す新方式の表：rules に、状態 → 効果の番号（"_status_effect_index"）を足した写し（§5、段階④）。
+func _vt_native_rules() -> Dictionary:
+	var out := rules.duplicate()
+	var vt: Dictionary = (rules.get("vt") as Dictionary).duplicate() if rules.get("vt") is Dictionary else {}
+	vt["_status_effect_index"] = UnitStats.status_effect_index(rules, effect_ids)
+	out["vt"] = vt
+	return out
 
 
 func rate() -> int:
@@ -759,6 +768,9 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_register_awakenings(programs, stage, skills, unit_defs, type_index, catalog)
 	_register_scripted_skills(programs, stage, leader_types, skills, unit_defs, type_index, catalog)
 	_setup_effects(catalog)
+	# 新方式：状態異常の効果の番号は効果の登録の後でないと決まらないので、表を入れ直す（§5、段階④）。
+	if vt_combat and native.has_method(&"set_vt_rules"):
+		native.set_vt_rules(_vt_native_rules())
 	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
 	_target_by_script = _hit_lua_selects()

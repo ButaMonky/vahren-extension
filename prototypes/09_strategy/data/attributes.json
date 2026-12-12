@@ -24,6 +24,7 @@
   "drain_mp":  {"name": "魔吸",     "color": "#4060c0"},
   "drain":     {"name": "ドレイン", "color": "#a04080"},
   "death":     {"name": "即死",     "color": "#303030"},
-  "cold":      {"name": "冷気",     "color": "#a8d8ff"}
+  "cold":      {"name": "冷気",     "color": "#a8d8ff"},
+  "fear":      {"name": "恐怖",     "color": "#6a4a8a"}
  }
 }
