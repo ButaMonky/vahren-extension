@@ -11,6 +11,13 @@ const RigArt := preload("res://scripts/motion_rig_art.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const Equipment := preload("scenario_equipment.gd")
 const TargetPanel := preload("combat_skill_target_panel.gd")
+const UnitStats := preload("res://scripts/unit_stats.gd")
+# 新方式の戦闘の欄（#1581、BATTLE-VT-COMBAT.md §3〜§5）：威力の元 str・属性 attr・消費魔力 mp・状態 add・add_per。
+#   [種類, 画面の名前]。保存は {"type": 種類, "pct": 数}。fixed は守りを引かない固定の量。
+const VT_STR_CHOICES := [["attack", "攻撃"], ["magic", "魔力"], ["attack_magic", "攻撃＋魔力"],
+	["attack_dext", "攻撃＋技量"], ["magic_dext", "魔力＋技量"], ["fixed", "固定の量"]]
+# 威力の元の欄を出さない種類（ダメージを与えない技・原作式の技）。
+const VT_FIELDS_SKIP := ["ally_buff", "summon_wave", "passive", "classic"]
 
 signal edited
 
@@ -2607,6 +2614,8 @@ func _show_skill(id: String) -> void:
 	if summoning:
 		_add_summon_picker(grid, skill, preview)
 	_add_cast_lua_button(grid, skill)
+	if _shows_vt_fields(skill):
+		_add_vt_damage_fields(grid, skill)
 	if skill.kind == "ally_buff":
 		_add_buff_lua_button(grid, skill)
 	if Skill.supports_friendly_fire(skill.kind):
@@ -2721,6 +2730,178 @@ func _show_skill(id: String) -> void:
 			if volley_timeline != null:
 				volley_timeline.queue_redraw()
 			edited.emit())
+
+
+# 新方式の戦闘の欄（#1581）は、新方式の作品か、技にもう欄が書いてあるときだけ出す
+#   （旧方式の作品では計算に使われないので、今までの画面のままにする）。
+func _shows_vt_fields(skill: Dictionary) -> bool:
+	if skill.kind in VT_FIELDS_SKIP:
+		return false
+	if UnitStats.vt_combat(scenario):
+		return true
+	for key: String in ["str", "attr", "mp", "add", "add_per"]:
+		if skill.has(key):
+			return true
+	return false
+
+
+func _add_vt_damage_fields(grid: GridContainer, skill: Dictionary) -> void:
+	var caption := Label.new()
+	caption.name = "SkillVtCaption"
+	caption.text = "新方式の戦闘"
+	caption.tooltip_text = "作品の rules に \"combat\": \"vt\" があるときに使う欄です。"
+	grid.add_child(caption)
+	grid.add_child(Control.new())
+	# 威力の元：種類と%。「指定なし」は欄を消す（新方式では攻撃の100%として読む）。
+	var parsed := UnitStats.parse_str(skill.get("str"))
+	var kind_label := Label.new()
+	kind_label.text = "威力の元"
+	grid.add_child(kind_label)
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(row)
+	var kind := OptionButton.new()
+	kind.name = "SkillVtStrType"
+	kind.add_item("指定なし（攻撃の100%）")
+	kind.set_item_metadata(0, "")
+	var selected := 0
+	for choice: Array in VT_STR_CHOICES:
+		kind.add_item(choice[1])
+		kind.set_item_metadata(kind.item_count - 1, choice[0])
+		if not parsed.is_empty() and UnitStats.STR_TYPES[choice[0]] == parsed.type:
+			selected = kind.item_count - 1
+	kind.select(selected)
+	row.add_child(kind)
+	var pct := SpinBox.new()
+	pct.name = "SkillVtStrPct"
+	pct.min_value = 0.0
+	pct.max_value = 100000.0
+	pct.step = 1.0
+	pct.suffix = "%"
+	pct.value = float(parsed.get("pct", 100.0))
+	pct.editable = selected > 0
+	row.add_child(pct)
+	if skill.has("str") and parsed.is_empty():
+		kind.tooltip_text = "今の値（%s）は読めません。選び直すと直ります。" % JSON.stringify(skill.str)
+	var write_str := func():
+		var type := String(kind.get_item_metadata(kind.selected))
+		pct.editable = not type.is_empty()
+		if type.is_empty():
+			skill.erase("str")
+		else:
+			var value := {"type": type, "pct": pct.value}
+			if skill.get("str") is Dictionary and _vt_number(skill.str.get("ratio")):
+				value["ratio"] = skill.str.ratio
+			skill["str"] = value
+		edited.emit()
+	kind.item_selected.connect(func(_index: int): write_str.call())
+	pct.value_changed.connect(func(_value: float): write_str.call())
+	# 属性：作品の属性の一覧から選ぶ。一覧に無い今の値も残して選べるようにする。
+	var attr_label := Label.new()
+	attr_label.text = "属性"
+	grid.add_child(attr_label)
+	var attr := OptionButton.new()
+	attr.name = "SkillVtAttr"
+	attr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	attr.add_item("なし")
+	attr.set_item_metadata(0, "")
+	var current := String(skill.get("attr", "")) if skill.get("attr") is String else ""
+	var attributes := UnitStats.load_attributes()
+	var known := false
+	for id: Variant in attributes:
+		var entry: Variant = attributes[id]
+		var shown := String(entry.get("name", id)) if entry is Dictionary else String(id)
+		attr.add_item(shown if shown == String(id) else "%s（%s）" % [shown, id])
+		attr.set_item_metadata(attr.item_count - 1, String(id))
+		if current == String(id) or (entry is Dictionary and current == String(entry.get("name", ""))):
+			attr.select(attr.item_count - 1)
+			known = true
+	if not current.is_empty() and not known:
+		attr.add_item("%s（一覧に無い）" % current)
+		attr.set_item_metadata(attr.item_count - 1, current)
+		attr.select(attr.item_count - 1)
+	attr.item_selected.connect(func(index: int):
+		var value := String(attr.get_item_metadata(index))
+		if value.is_empty():
+			skill.erase("attr")
+		elif not (skill.get("attr") is String and _same_attribute(skill.attr, value, attributes)):
+			skill["attr"] = value
+		edited.emit())
+	grid.add_child(attr)
+	# 消費魔力：0 は欄を消す。−1 は原作の「魔力が無くても撃てる」。
+	var mp := _vt_spin(grid, "SkillVtMp", "使う魔力", -1.0, 100000.0, 1.0, float(skill.get("mp", 0.0)) if _vt_number(skill.get("mp")) else 0.0)
+	mp.value_changed.connect(func(value: float):
+		if value == 0.0:
+			skill.erase("mp")
+		else:
+			skill["mp"] = int(value)
+		edited.emit())
+	# 掛ける状態：「、」か「,」で区切る。空なら欄を消す。
+	var add_label := Label.new()
+	add_label.text = "掛ける状態"
+	grid.add_child(add_label)
+	var add := LineEdit.new()
+	add.name = "SkillVtAdd"
+	add.placeholder_text = "例：毒、麻痺"
+	add.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add.text = "、".join(_vt_status_list(skill.get("add")))
+	add.text_changed.connect(func(text: String):
+		var names := _vt_status_list(text)
+		if names.is_empty():
+			skill.erase("add")
+		else:
+			skill["add"] = names
+		edited.emit())
+	grid.add_child(add)
+	var per := _vt_spin(grid, "SkillVtAddPer", "状態の確率", 0.0, 100.0, 1.0, float(skill.get("add_per", 100.0)) if _vt_number(skill.get("add_per")) else 100.0)
+	per.suffix = "%"
+	per.value_changed.connect(func(value: float):
+		if value == 100.0:
+			skill.erase("add_per")
+		else:
+			skill["add_per"] = int(value)
+		edited.emit())
+
+
+func _vt_spin(grid: GridContainer, id: String, caption: String, minimum: float, maximum: float, step: float, value: float) -> SpinBox:
+	var label := Label.new()
+	label.text = caption
+	grid.add_child(label)
+	var field := SpinBox.new()
+	field.name = id
+	field.min_value = minimum
+	field.max_value = maximum
+	field.step = step
+	field.value = value
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(field)
+	return field
+
+
+static func _vt_number(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(float(value))
+
+
+# 「毒、麻痺」「毒,麻痺」または配列 → 名前の配列（空は除く、同じ名前は1つ）。
+static func _vt_status_list(value: Variant) -> Array[String]:
+	var out: Array[String] = []
+	var items: Array = []
+	if value is String:
+		items = Array(value.replace("，", ",").replace("、", ",").split(","))
+	elif value is Array:
+		items = value
+	for item: Variant in items:
+		if item is String and not item.strip_edges().is_empty() and not item.strip_edges() in out:
+			out.append(item.strip_edges())
+	return out
+
+
+# 今の値が表示名で書かれていても、選んだ ID と同じ属性なら書き換えない（作者の書き方を残す）。
+static func _same_attribute(current: String, id: String, attributes: Dictionary) -> bool:
+	if current == id:
+		return true
+	var entry: Variant = attributes.get(id)
+	return entry is Dictionary and current == String(entry.get("name", ""))
 
 
 # 発射から着弾までの間で、下見の術者が倒れる時刻を選ぶ。

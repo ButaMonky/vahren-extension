@@ -571,6 +571,10 @@ static func validate(value: Variant, allow_unresolved_refs := false, allow_missi
 				classic_problem = "今使える欄は %s です（ほかの欄は後の段階で使えるようになります）。" % ", ".join(Skill.CLASSIC_KEYS)
 			if not classic_problem.is_empty():
 				return "原作式の技「%s」　%s" % [id, classic_problem]
+		if not Skill.Classic.is_classic(skill):
+			var vt_problem := _vt_skill_problem(skill)
+			if not vt_problem.is_empty():
+				return "戦闘の技「%s」　%s" % [id, vt_problem]
 		if not Skill.valid(skill, effects):
 			return "戦闘の技「%s」の名前・射程・発動条件を確認してください。" % id
 		if skill.has("on_hit_lua") and ClassDB.class_exists("LuaAPI"):
@@ -670,6 +674,24 @@ static func person_start_problems(scenario: Dictionary) -> Dictionary:
 
 
 # 勢力選択に出す絵と説明は、古い作品では省略できる。
+# 新方式の戦闘の欄（#1581、BATTLE-VT-COMBAT.md §3〜§5）。書いていなければ確かめない。
+static func _vt_skill_problem(skill: Dictionary) -> String:
+	if skill.has("str") and UnitStats.parse_str(skill.str).is_empty():
+		return "威力の元（str）の種類を確認してください（attack・magic・attack_magic・attack_dext・magic_dext・fixed のどれかと%）。"
+	if skill.has("attr") and not skill.attr is String:
+		return "属性（attr）は属性の名前で書いてください。"
+	if skill.has("mp") and not ((skill.mp is int or skill.mp is float) and is_finite(float(skill.mp)) and float(skill.mp) >= -1.0):
+		return "使う魔力（mp）は −1 以上の数にしてください。"
+	if skill.has("add"):
+		var names: Array = skill.add if skill.add is Array else [skill.add]
+		for name: Variant in names:
+			if not name is String or name.strip_edges().is_empty():
+				return "掛ける状態（add）は状態の名前を並べてください。"
+	if skill.has("add_per") and not ((skill.add_per is int or skill.add_per is float) and float(skill.add_per) >= 0.0 and float(skill.add_per) <= 100.0):
+		return "状態の確率（add_per）は 0〜100 の数にしてください。"
+	return ""
+
+
 static func _faction_identity_problem(faction: Dictionary) -> String:
 	var label: Variant = faction.get("name", faction.get("id", ""))
 	for field: String in ["flag", "crest"]:
