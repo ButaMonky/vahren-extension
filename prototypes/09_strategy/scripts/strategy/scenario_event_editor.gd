@@ -255,18 +255,49 @@ func _stop_dialogue_voice() -> void:
 		_voice_preview.stream = null
 
 # 場面の一覧を作り直す。最初の場面からたどれない場面には印を付ける（#854）。
+# #1167：ほかの演出の部品として使われているだけの場面は ⚠ にせず ◇ を付け、説明で言い分ける。
 func _fill_node_list() -> void:
-	var nodes: Array = _event().get("nodes", [])
+	var event := _event()
+	var nodes: Array = event.get("nodes", [])
 	_nodes.clear()
-	var reachable := reachable_ids(_event())
+	var reachable := reachable_ids(event)
 	for node: Dictionary in nodes:
 		var lost := not reachable.has(node.id)
-		_nodes.add_item("%s%s　%s" % ["⚠ " if lost else "", Flow.NODE_KINDS[node.kind], node.get("title", node.id)])
+		var part := lost and not Composition.referrer(scenario, event.id, node.id).is_empty()
+		var mark := "◇ " if part else ("⚠ " if lost else "")
+		_nodes.add_item("%s%s　%s" % [mark, Flow.NODE_KINDS[node.kind], node.get("title", node.id)])
 		if lost:
-			_nodes.set_item_tooltip(_nodes.item_count - 1, "どの場面からもつながっていないので、遊んでも出てきません。前の場面の行き先をこの場面にしてください。")
-			_nodes.set_item_custom_fg_color(_nodes.item_count - 1, Color(1.0, 0.75, 0.45))
+			_nodes.set_item_tooltip(_nodes.item_count - 1, unreachable_note(event, node.id))
+			if not part:
+				_nodes.set_item_custom_fg_color(_nodes.item_count - 1, Color(1.0, 0.75, 0.45))
 	if node_index >= 0:
 		_nodes.select(node_index)
+
+
+# #1167：最初の場面からたどれない場面の説明。前の場面からのつながりがあるか、演出の部品として使われているかで言い分ける。
+# 既にあるつながりを外させないよう、「どの場面の行き先にもなっていない」とは前の場面が本当に無いときだけ言う。
+func unreachable_note(event: Dictionary, node_id: String) -> String:
+	var note := "最初の場面からここまでたどれないので、冒頭から進めてもこの場面には来ません。"
+	var from := scenes_leading_to(event, node_id)
+	if from.is_empty():
+		note += "どの場面の行き先にもなっていません。"
+	else:
+		note += "「%s」からはつながっていますが、その場面にも最初の場面から来られません。今のつながりは外さなくて構いません。" % "」「".join(from)
+	var used := Composition.referrer(scenario, String(event.get("id", "")), node_id)
+	if not used.is_empty():
+		return note + "「%s」の演出が部品として使っています。部品として使うだけなら、このままで構いません。" % used
+	if from.is_empty():
+		return note + "遊べるようにするには、前の場面の行き先をこの場面にしてください。"
+	return note + "遊べるようにするには、最初の場面から続く場面の行き先を、このつながりの先頭の場面にしてください。"
+
+
+# この場面を行き先にしているほかの場面の名前（一覧の並び順）。自分自身へ戻る行き先は数えない。
+static func scenes_leading_to(event: Dictionary, node_id: String) -> PackedStringArray:
+	var names := PackedStringArray()
+	for other: Variant in event.get("nodes", []):
+		if other is Dictionary and other.get("id") != node_id and links_of(other).has(node_id):
+			names.append(String(other.get("title", other.get("id", ""))))
+	return names
 
 
 func add_event() -> void:
@@ -1389,7 +1420,7 @@ func restore_deleted_scene(entry: Dictionary) -> bool:
 	if not missing.is_empty():
 		notes.append("行き先 %s は今はありません。行き先を選び直してください（作品の検査でも知らせます）。" % "".join(missing))
 	if not reachable_ids(event).has(node.id):
-		notes.append("どの場面からもつながっていません。前の場面の行き先をこの場面にすると遊べます。")
+		notes.append(unreachable_note(event, node.id))
 	_status.text = "場面「%s」を戻しました。%s" % [String(node.get("title", node.id)), "".join(notes)]
 	return true
 
