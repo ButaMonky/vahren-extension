@@ -33,6 +33,8 @@ func _initialize() -> void:
 	_check_broken_save()
 	_check_structure_names()
 	_check_twice_deadline()
+	_check_withdrawn_holder()
+	_check_winner_first()
 	print("戦闘の巻き戻し　成功 %d、失敗 %d" % [_ok, _ng])
 	quit(int(_ng != 0))
 
@@ -521,3 +523,43 @@ func _check_twice_deadline() -> void:
 	_check(sim._rewind.rewinds == 2 and left_first <= left_start and left_second <= left_start - elapsed,
 		"2回続けて戻しても、残りは物語の時計で進んだ分だけ減る（始め %d、1回目 %d、2回目 %d、経過 %d）"
 			% [left_start, left_first, left_second, elapsed])
+
+
+# 撤退した使い手（体力が残ったまま戦場を出た）は戻さず、その人の保存を捨てる。
+func _check_withdrawn_holder() -> void:
+	var sim := _fixture()
+	var archer := _leader(sim, 1)
+	_advance_to(sim, 30)
+	sim.request_rewind_save(archer)
+	sim.step()
+	_check(sim._rewind.saves.has(archer), "撤退の試験：撤退する使い手の保存がある")
+	_check(sim.native.withdraw_squad(1), "撤退の試験：部隊を撤退させられる")
+	var notes := _step_notes(sim)
+	_check(sim.alive[archer] == 0 and sim.hp[archer] > 0.0, "撤退した使い手は体力が残ったまま戦場を出ている（体力 %s）" % [sim.hp[archer]])
+	_check(notes.is_empty() and sim._rewound_ticks == 0 and sim.native_tick == 32, "撤退では巻き戻さない（知らせ %s、戻した刻み %d）" % [notes, sim._rewound_ticks])
+	_check(not sim._rewind.saves.has(archer) and not sim._rewind.used.has(archer), "撤退した使い手の保存は捨てられ、使い切りにもならない")
+	_steps(sim, 60)
+	_check(sim._rewound_ticks == 0 and sim.alive[archer] == 0 and sim._rewind.saves.is_empty(), "その後も戻らない")
+
+
+# 勝敗が決まった刻みに使い手が倒れても戻らない（勝敗が先）。味方の最後の2人が毒の穴で同じ刻みに倒れ、負けが決まる。
+func _check_winner_first() -> void:
+	var sim := _fixture({"pit": true})
+	var a := _leader(sim, 5)
+	var b := _leader(sim, 6)
+	for squad in [0, 1, 4]:
+		_check(sim.native.withdraw_squad(squad), "勝敗の試験：味方の部隊 %d を撤退させる" % squad)
+	_advance_to(sim, 30)
+	_check(sim.winner == -1 and sim.alive[a] == 1 and sim.alive[b] == 1, "勝敗の試験：穴の2人が残っているうちは勝敗が決まらない")
+	sim.request_rewind_save(a)
+	sim.step()
+	_check(sim._rewind.saves.has(a), "勝敗の試験：使い手の保存がある")
+	var guard := 0
+	while sim.winner == -1 and guard < 3000:
+		sim.step()
+		guard += 1
+	_check(sim.winner == 1 and sim.alive[a] == 0 and sim.alive[b] == 0, "最後の味方が倒れて負けが決まる（勝者 %d）" % sim.winner)
+	_check(sim._rewound_ticks == 0 and sim.hp[a] <= 0.0, "勝敗が決まった刻みに倒れても戻らない（戻した刻み %d）" % sim._rewound_ticks)
+	_check(not sim._rewind.used.has(a) and sim.rewind_capture_calls == 1, "戻らなかったので使い切りにならず、新しく保存もしない")
+	_steps(sim, 30)
+	_check(sim.winner == 1 and sim._rewound_ticks == 0 and sim.alive[a] == 0, "その後も勝敗は動かず、戻らない")
