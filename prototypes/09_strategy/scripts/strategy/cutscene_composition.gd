@@ -2,6 +2,8 @@
 extends RefCounted
 
 const Cuts := preload("cutscene_sample.gd")
+# #1178：上限を超えた台本を数え直すときに、たどるトラックの数の限り。
+const MEASURE_BUDGET := 65536
 
 
 # 入力欄のIDが使い直された場合に備え、検査行は元の辞書を覚えておく。
@@ -51,6 +53,8 @@ static func reference_replacement_problem(shot: Dictionary, project: Dictionary,
 	var limit := {"tracks": 0, "problem": "", "skip_missing": false}
 	var track := track_at_path(shot, path)
 	var child := _expand_track(track, indexed, {key: true}, limit, path.size())
+	if limit.has("over"):
+		return _limit_problem(_measure(shot, indexed, key))
 	if not limit.problem.is_empty():
 		return limit.problem
 	# 展開した子を実際の帯に入れ、ほかの参照に問題がある場合も繰り返し範囲を検査する。
@@ -68,35 +72,93 @@ static func reference_replacement_problem(shot: Dictionary, project: Dictionary,
 
 
 # 分割と参照の差し替えで、以前は上限内だった呼び出し元を調べる。
+# #1178：最初の1件で止めず、再生できなくなる呼び出し元をすべて挙げる。
 static func _replacement_problem(shot: Dictionary, indexed: Dictionary, key: Array, repairing: bool) -> String:
-	var problem: String = _resolve(shot, indexed, key, repairing, repairing).problem
+	var local := _resolve(shot, indexed, key, repairing, repairing)
 	if not indexed.has(key):
-		return problem
-	if not problem.is_empty() and (not repairing or _resolve(indexed[key].shot, indexed, key, true, true).problem != problem):
-		return problem
+		return local.problem
+	if not local.problem.is_empty() and (not repairing or _worsens(local, _resolve(indexed[key].shot, indexed, key, true, true))):
+		return local.problem
 
 	var before := indexed.duplicate()
 	var replacement: Dictionary = indexed[key].duplicate()
 	replacement.shot = shot
 	indexed[key] = replacement
+	var broken: Array[String] = []
+	for ref_key: Array in _referrers(indexed, key):
+		var entry: Dictionary = indexed[ref_key]
+		var changed := _resolve(entry.shot, indexed, ref_key, repairing, repairing)
+		if not changed.problem.is_empty():
+			var previous := _resolve(entry.shot, before, ref_key, repairing, repairing)
+			if previous.problem.is_empty() or (repairing and _worsens(changed, previous)):
+				broken.append("「%s」：%s" % [_scene_name(indexed, ref_key), changed.problem])
+	if broken.is_empty():
+		return ""
+	return "%sで次の場面を再生できなくなります。\n%s" % ["この参照" if repairing else "この分割", "\n".join(broken)]
+
+
+# 上限を超えた草稿は少しずつ直せる。実測値入りの文面の違いだけで拒否しない。
+static func _worsens(changed: Dictionary, previous: Dictionary) -> bool:
+	if not changed.has("over") or not previous.has("over"):
+		return changed.problem != previous.problem
+	# 打ち切った値は下限にすぎず、以前の実数を超えたとは判断できない。
+	if previous.over.capped:
+		return false
+	return changed.over.depth > maxi(previous.over.depth, Cuts.COMPOSITION_MAX_DEPTH) \
+		or changed.over.tracks > maxi(previous.over.tracks, Cuts.COMPOSITION_MAX_TRACKS)
+
+
+# 指定した場面を直接・間接に使っている場面（親・祖先）を、作品の並び順で返す。
+static func _referrers(indexed: Dictionary, key: Array) -> Array[Array]:
+	var result: Array[Array] = []
+	# 編集の度に、親の数だけ作品全体を再走査しない。
+	var parents := {}
+	for owner: Array in indexed:
+		_index_parents(indexed[owner].shot, owner, parents, 0)
 	var seen := {key: true}
 	var pending: Array[Array] = [key]
 	while not pending.is_empty():
-		var target: Array = pending.pop_back()
-		for ref_key: Array in indexed:
-			var entry: Dictionary = indexed[ref_key]
-			if seen.has(ref_key) or not _uses(entry.shot, target[0], target[1], 0):
-				continue
-			seen[ref_key] = true
-			pending.append(ref_key)
-			problem = _resolve(entry.shot, indexed, ref_key, repairing, repairing).problem
-			if not problem.is_empty():
-				var previous: String = _resolve(entry.shot, before, ref_key, repairing, repairing).problem
-				if repairing and previous != problem:
-					return "この差し替えで「%s」を再生できなくなります。%s" % [entry.label, problem]
-				if not repairing and previous.is_empty():
-					return "この分割で「%s」を再生できなくなります。%s" % [entry.label, problem]
-	return ""
+		for parent: Array in parents.get(pending.pop_back(), []):
+			if not seen.has(parent):
+				seen[parent] = true
+				pending.append(parent)
+	for owner: Array in indexed:
+		if owner != key and seen.has(owner):
+			result.append(owner)
+	return result
+
+
+static func _index_parents(shot: Dictionary, owner: Array, parents: Dictionary, depth: int) -> void:
+	if depth > Cuts.COMPOSITION_MAX_DEPTH or not shot.get("tracks") is Array:
+		return
+	for track: Variant in shot.tracks:
+		if not track is Dictionary or track.get("kind") != Cuts.COMPOSITION:
+			continue
+		var ref: Variant = track.get("shot_ref")
+		if ref is Dictionary and ref.get("event") is String and ref.get("node") is String:
+			var target := [ref.event, ref.node]
+			if not parents.has(target):
+				parents[target] = []
+			parents[target].append(owner)
+		elif track.get("shot") is Dictionary:
+			_index_parents(track.shot, owner, parents, depth + 1)
+
+
+# #1178：開いている場面を使う親（祖先）のうち、参照の階層・展開後のトラック数の上限を超えた場面を示す。
+# 子の側を編集しても親の検査は走らないため、編集画面で黙って受理しないよう案内の文を返す（なければ空）。
+static func ancestor_limit_notice(project: Dictionary, origin: Dictionary) -> String:
+	var indexed := _index(project)
+	var key := [origin.get("event", ""), origin.get("node", "")]
+	if not indexed.has(key):
+		return ""
+	var broken: Array[String] = []
+	for ref_key: Array in _referrers(indexed, key):
+		var problem := _limit_problem(_measure(indexed[ref_key].shot, indexed, ref_key))
+		if not problem.is_empty():
+			broken.append("「%s」：%s" % [_scene_name(indexed, ref_key), problem])
+	if broken.is_empty():
+		return ""
+	return "この演出を使う場面が上限を超えて再生できません。%s　この場面の変更を元に戻すか、親の場面で参照を減らしてください。" % "　".join(broken)
 
 
 # 参照切れは実際に書かれた帯ごとに、循環と上限は再生できない場面ごとに示す。
@@ -111,7 +173,9 @@ static func issues(project: Dictionary) -> Array[Dictionary]:
 		_missing_references(result, entry.shot, indexed, entry, path, entry.label)
 		var resolved := _resolve(entry.shot, indexed, key, true, false, true)
 		if not resolved.problem.is_empty():
-			var row := {"event": entry.event, "node": entry.node, "label": entry.label, "problem": resolved.problem}
+			# #1178：上限の行は、同じ表示名の場面があれば場面IDを添えて、どの親か見分けられるようにする。
+			var label: String = _scene_name(indexed, key) if resolved.has("over") else entry.label
+			var row := {"event": entry.event, "node": entry.node, "label": label, "problem": resolved.problem}
 			# #1175：循環は、起点から輪を閉じた帯（その帯を持つ場面と帯の道筋）を開けるようにする。
 			var cycle: Dictionary = resolved.get("cycle", {})
 			if not cycle.is_empty():
@@ -292,9 +356,14 @@ static func _resolve(shot: Dictionary, indexed: Dictionary, origin: Array, skip_
 		# 展開中の場面ごとに、たどっている帯のIDと元の帯を積む。
 		limit.stack = [{"key": origin, "path": [], "tracks": []}]
 	var output := _expand(shot, indexed, active, limit, 0)
+	if limit.has("over"):
+		limit.over = _measure(shot, indexed, origin)
+		limit.problem = _limit_problem(limit.over)
 	if limit.problem.is_empty():
 		limit.problem = Cuts.validate(output)
 	var result := {"shot": output if limit.problem.is_empty() else {}, "problem": limit.problem}
+	if limit.has("over"):
+		result.over = limit.over
 	if limit.has("cycle"):
 		result.cycle = limit.cycle
 	return result
@@ -316,6 +385,8 @@ static func _expand(shot: Dictionary, indexed: Dictionary, active: Dictionary, l
 	limit.tracks += tracks.size()
 	if depth > Cuts.COMPOSITION_MAX_DEPTH or limit.tracks > Cuts.COMPOSITION_MAX_TRACKS:
 		limit.problem = "演出の参照は%d階層・合計%dトラックまでです。" % [Cuts.COMPOSITION_MAX_DEPTH, Cuts.COMPOSITION_MAX_TRACKS]
+		# #1178：どちらの上限かと実際の値は、起点の場面から数え直して文にする。
+		limit.over = true
 		return {}
 	var output := shot.duplicate()
 	output.tracks = []
@@ -378,6 +449,54 @@ static func _expand_track(track: Dictionary, indexed: Dictionary, active: Dictio
 		limit.stack.pop_back()
 	active.erase(target)
 	return result
+
+
+# #1178：上限を超えた場面で、階層の深さと展開後のトラック数を区別し、実際の値と上限を示す。
+static func _measure(shot: Dictionary, indexed: Dictionary, origin: Array) -> Dictionary:
+	# 編集中は親の下見用データを複製せず、展開時の本数だけを数える。
+	# 上限を超えた長い参照も再帰せず、往復時にその経路の循環だけを除外する。
+	var count := {"depth": 0, "tracks": 0, "capped": false}
+	var active := {origin: true}
+	var stack: Array[Dictionary] = [{"shot": shot, "depth": 0, "key": origin}]
+	while not stack.is_empty():
+		var frame: Dictionary = stack.back()
+		var tracks: Variant = frame.shot.get("tracks")
+		if not frame.has("next"):
+			count.depth = maxi(count.depth, frame.depth)
+			count.tracks += tracks.size() if tracks is Array else 0
+			frame.next = 0
+		if not tracks is Array or frame.next >= tracks.size():
+			if frame.has("key"):
+				active.erase(frame.key)
+			stack.pop_back()
+			continue
+		if count.tracks > MEASURE_BUDGET:
+			count.capped = true
+			break
+		var track: Variant = tracks[frame.next]
+		frame.next += 1
+		if not track is Dictionary or track.get("kind") != Cuts.COMPOSITION:
+			continue
+		var ref: Variant = track.get("shot_ref")
+		if track.has("shot"):
+			if not track.has("shot_ref") and track.shot is Dictionary:
+				stack.append({"shot": track.shot, "depth": frame.depth + 1})
+		elif ref is Dictionary and ref.get("event") is String and ref.get("node") is String:
+			var target := [ref.event, ref.node]
+			if indexed.has(target) and not active.has(target):
+				active[target] = true
+				stack.append({"shot": indexed[target].shot, "depth": frame.depth + 1, "key": target})
+	return count
+
+
+static func _limit_problem(count: Dictionary) -> String:
+	var more := "以上" if count.capped else ""
+	var parts: Array[String] = []
+	if count.depth > Cuts.COMPOSITION_MAX_DEPTH:
+		parts.append("演出の参照が%d階層%sあります（上限は%d階層）。" % [count.depth, more, Cuts.COMPOSITION_MAX_DEPTH])
+	if count.tracks > Cuts.COMPOSITION_MAX_TRACKS:
+		parts.append("参照を展開すると合計%dトラック%sになります（上限は%dトラック）。" % [count.tracks, more, Cuts.COMPOSITION_MAX_TRACKS])
+	return "".join(parts)
 
 
 # #1175：循環の文に、起点から通った場面の順と、輪を閉じた帯（どの場面のどの帯が戻るか）を入れる。
