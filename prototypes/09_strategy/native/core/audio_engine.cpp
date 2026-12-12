@@ -180,9 +180,7 @@ static double P(const Effect &f, const char *k, double def) {
 	return it == f.p.end() ? def : it->second;
 }
 
-static FxNode *make_fx(ma_engine *eng, const Effect &f) {
-	ma_node_graph *g = ma_engine_get_node_graph(eng);
-	ma_uint32 sr = ma_engine_get_sample_rate(eng);
+static FxNode *make_fx(ma_node_graph *g, ma_uint32 sr, const Effect &f, ma_engine *eng = nullptr) {
 	FxNode *x = new FxNode();
 	x->type = f.type;
 	bool ok = false;
@@ -233,7 +231,7 @@ static FxNode *make_fx(ma_engine *eng, const Effect &f) {
 			x->pitch = p;
 			x->node = (ma_node *)&p->base;
 		}
-	} else if (f.type == "gain") {
+	} else if (f.type == "gain" && eng) {
 		x->gain = make_env(eng);
 		ok = x->gain != nullptr;
 		if (ok) {
@@ -301,6 +299,86 @@ static void free_fx(FxNode *x) {
 		delete x->pitch;
 	} else if (x->type == "gain") free_env(x->gain);
 	delete x;
+}
+
+// ミキサーから渡されたステレオのブロックを、既存の効果の順番で処理する。
+struct AudioEffectChain::State {
+	static constexpr int block_frames = 1024;
+
+	ma_node_graph graph{};
+	ma_audio_buffer_ref input{};
+	ma_data_source_node source{};
+	std::vector<FxNode *> effects;
+	float input_frames[block_frames * CH];
+	float output_frames[block_frames * CH];
+	bool graph_ready = false;
+	bool input_ready = false;
+	bool source_ready = false;
+
+	~State() {
+		if (source_ready) ma_data_source_node_uninit(&source, nullptr);
+		if (input_ready) ma_audio_buffer_ref_uninit(&input);
+		for (auto *node : effects) free_fx(node);
+		if (graph_ready) ma_node_graph_uninit(&graph, nullptr);
+	}
+};
+
+AudioEffectChain::AudioEffectChain() = default;
+AudioEffectChain::~AudioEffectChain() = default;
+
+bool AudioEffectChain::init(int sample_rate, const std::vector<Effect> &effects) {
+	auto next = std::make_unique<State>();
+	// 既存のミキサーが出力と素材読み込みを担当する。ここではDSPのグラフだけを持つ。
+	auto config = ma_node_graph_config_init(CH);
+	if (ma_node_graph_init(&config, nullptr, &next->graph) != MA_SUCCESS) return false;
+	next->graph_ready = true;
+	if (ma_audio_buffer_ref_init(ma_format_f32, CH, nullptr, 0, &next->input) != MA_SUCCESS) return false;
+	next->input_ready = true;
+	next->input.sampleRate = (ma_uint32)sample_rate;
+	auto source_config = ma_data_source_node_config_init(&next->input);
+	if (ma_data_source_node_init(&next->graph, &source_config,
+			nullptr, &next->source) != MA_SUCCESS) return false;
+	next->source_ready = true;
+	ma_node *previous = &next->source;
+	for (const auto &effect : effects) {
+		auto *node = make_fx(&next->graph, (ma_uint32)sample_rate, effect);
+		if (!node) return false;
+		next->effects.push_back(node);
+		if (node->pitch) {
+			for (ma_uint32 channel = 0; channel < CH; ++channel) {
+				node->pitch->inb[channel].resize(State::block_frames);
+				node->pitch->outb[channel].resize(State::block_frames);
+			}
+		}
+		if (ma_node_attach_output_bus(previous, 0, node->node, 0) != MA_SUCCESS) return false;
+		previous = node->node;
+	}
+	if (ma_node_attach_output_bus(previous, 0, ma_node_graph_get_endpoint(&next->graph), 0) != MA_SUCCESS) return false;
+	state_ = std::move(next);
+	return true;
+}
+
+void AudioEffectChain::process(const void *input, void *output, int frames) {
+	const auto *dry = static_cast<const unsigned char *>(input);
+	auto *wet = static_cast<unsigned char *>(output);
+	if (!state_) {
+		std::memmove(wet, dry, frames * CH * sizeof(float));
+		return;
+	}
+	auto &state = *state_;
+	while (frames > 0) {
+		const int count = std::min(frames, State::block_frames);
+		const size_t bytes = count * CH * sizeof(float);
+		std::memcpy(state.input_frames, dry, bytes);
+		ma_audio_buffer_ref_set_data(&state.input, state.input_frames, (ma_uint64)count);
+		ma_uint64 read = 0;
+		const auto result = ma_node_graph_read_pcm_frames(&state.graph, state.output_frames, (ma_uint64)count, &read);
+		std::memcpy(wet, result == MA_SUCCESS && read == (ma_uint64)count
+			? state.output_frames : state.input_frames, bytes);
+		dry += bytes;
+		wet += bytes;
+		frames -= count;
+	}
 }
 
 // ---------- バスと声 ----------
@@ -487,7 +565,7 @@ void AudioEngine::bus_effects(int b, const std::vector<Effect> &fx) {
 	// 新しい部品を先に作ってからつなぎ替え、古い部品を捨てる
 	std::vector<FxNode *> made;
 	for (auto &f : fx) {
-		FxNode *x = make_fx(engine_, f);
+		FxNode *x = make_fx(ma_engine_get_node_graph(engine_), ma_engine_get_sample_rate(engine_), f, engine_);
 		if (x) made.push_back(x);
 	}
 	std::vector<FxNode *> old = bus.fx;

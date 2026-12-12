@@ -1,6 +1,9 @@
 #include "audio_native.h"
 
+#include <godot_cpp/classes/audio_frame.hpp>
 #include <godot_cpp/core/class_db.hpp>
+
+#include <cmath>
 
 using namespace godot;
 
@@ -109,4 +112,74 @@ void AudioNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("sample_rate"), &AudioNative::sample_rate);
 	ClassDB::bind_method(D_METHOD("update"), &AudioNative::update);
 	ClassDB::bind_method(D_METHOD("render", "frames"), &AudioNative::render);
+}
+
+void CutsceneAudioEffectInstanceNative::init(int sample_rate, const std::vector<vx::Effect> &effects) {
+	if (sample_rate > 0) chain.init(sample_rate, effects);
+}
+
+void CutsceneAudioEffectInstanceNative::_process(const void *input, AudioFrame *output, int32_t frames) {
+	static_assert(sizeof(AudioFrame) == 2 * sizeof(float), "AudioFrame must be stereo float PCM");
+	if (frames > 0) chain.process(input, output, frames);
+}
+
+bool CutsceneAudioEffectInstanceNative::_process_silence() const {
+	return true;
+}
+
+static bool read_cutscene_effect(const Variant &value, vx::Effect &effect) {
+	if (value.get_type() != Variant::DICTIONARY) return false;
+	const Dictionary d = value;
+	const Variant type = d.get("type", Variant());
+	if (type.get_type() != Variant::STRING) return false;
+	effect.type = S(String(type));
+	using Limits = std::map<std::string, std::pair<double, double>>;
+	static const std::map<std::string, Limits> limits = {
+		{"echo", {{"delay", {0.001, 5.0}}, {"feedback", {0.0, 0.99}}, {"wet", {0.0, 1.0}}, {"dry", {0.0, 1.0}}}},
+		{"reverb", {{"room", {0.0, 1.0}}, {"damping", {0.0, 1.0}}, {"width", {0.0, 1.0}},
+			{"wet", {0.0, 1.0}}, {"dry", {0.0, 1.0}}}},
+		{"pitch", {{"semitones", {-24.0, 24.0}}}},
+	};
+	const auto schema = limits.find(effect.type);
+	if (schema == limits.end()) return false;
+	const Array keys = d.keys();
+	for (int i = 0; i < keys.size(); ++i) {
+		if (keys[i].get_type() != Variant::STRING) return false;
+		const String name = keys[i];
+		if (name == "type") continue;
+		const std::string key = S(name);
+		const auto range = schema->second.find(key);
+		const Variant parameter = d[name];
+		if (range == schema->second.end()
+				|| (parameter.get_type() != Variant::FLOAT && parameter.get_type() != Variant::INT)) return false;
+		const double number = parameter;
+		if (!std::isfinite(number) || number < range->second.first || number > range->second.second) return false;
+		effect.p.emplace(key, number);
+	}
+	return true;
+}
+
+bool CutsceneAudioEffectNative::configure(const Array &chain, int rate) {
+	if (sample_rate != 0 || rate < 8000 || rate > 192000 || chain.is_empty() || chain.size() > 16) return false;
+	std::vector<vx::Effect> next;
+	next.reserve(chain.size());
+	for (int i = 0; i < chain.size(); ++i) {
+		vx::Effect effect;
+		if (!read_cutscene_effect(chain[i], effect)) return false;
+		next.push_back(std::move(effect));
+	}
+	effects = std::move(next);
+	sample_rate = rate;
+	return true;
+}
+
+Ref<AudioEffectInstance> CutsceneAudioEffectNative::_instantiate() {
+	Ref<CutsceneAudioEffectInstanceNative> instance;
+	instance.instantiate();
+	instance->init(sample_rate, effects);
+	return instance;
+}
+
+void CutsceneAudioEffectNative::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("configure", "effects", "sample_rate"), &CutsceneAudioEffectNative::configure);
 }

@@ -4,6 +4,8 @@
 
 #include "../core/audio_engine.h"
 
+#include <godot_cpp/classes/audio_effect.hpp>
+#include <godot_cpp/classes/audio_effect_instance.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
@@ -47,6 +49,33 @@ public:
 	int sample_rate() const;
 	void update();
 	PackedFloat32Array render(int frames);
+};
+
+// 音声帯のバスごとにDSPの履歴を持つ。
+class CutsceneAudioEffectInstanceNative : public AudioEffectInstance {
+	GDCLASS(CutsceneAudioEffectInstanceNative, AudioEffectInstance)
+	vx::AudioEffectChain chain;
+
+protected:
+	static void _bind_methods() {}
+
+public:
+	void init(int sample_rate, const std::vector<vx::Effect> &effects);
+	void _process(const void *input, AudioFrame *output, int32_t frames) override;
+	bool _process_silence() const override;
+};
+
+class CutsceneAudioEffectNative : public AudioEffect {
+	GDCLASS(CutsceneAudioEffectNative, AudioEffect)
+	std::vector<vx::Effect> effects;
+	int sample_rate = 0;
+
+protected:
+	static void _bind_methods();
+
+public:
+	bool configure(const Array &chain, int rate);
+	Ref<AudioEffectInstance> _instantiate() override;
 };
 
 } // namespace godot
