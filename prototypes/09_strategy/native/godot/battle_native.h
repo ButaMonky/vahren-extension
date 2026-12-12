@@ -41,6 +41,8 @@ public:
 	//   "t0","t1"（刻み）, "dps", "push"(Vector2 マス/秒), "hit_fly"}
 	void add_hazard(const Dictionary &h);
 	void set_rules(const Dictionary &r);
+	// 新方式の表（"combat" と "vt"）だけを入れ直す。途中保存を新しい計算へ戻した後に使う。
+	void set_vt_rules(const Dictionary &r);
 	// 効果（set_rules の後、begin の前に）。秒は刻みに直す
 	int add_effect_def(const Dictionary &d);
 	// 地形に立ったときの効果と、その地形の分類を登録する。

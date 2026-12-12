@@ -610,6 +610,8 @@ public:
 	void add_zone(const Zone &z) { zones.push_back(z); }
 	void add_hazard(const Hazard &hz) { hazards.push_back(hz); }
 	void set_rules(const Rules &r) { rules = r; }
+	// 新方式の表だけを入れ直す（新しく作った計算へ途中保存を戻した後に。表は途中保存に入らない）。
+	void set_vt_rules(const Rules::Vt &v) { rules.vt = v; }
 	// 効果の秒数を戦闘の刻みに換算するための値を返す。
 	int tick_rate() const { return rules.tick_rate; }
 	// ---- 効果（begin より前に定義を足す。番号は足した順） ----
