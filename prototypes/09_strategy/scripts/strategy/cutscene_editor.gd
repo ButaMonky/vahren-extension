@@ -329,6 +329,7 @@ class Timeline extends Control:
 	const ROW_BUTTONS := ["layer.expand", "layer.show", "layer.audio", "layer.lock", "layer.solo"]
 	const ROW_ACTION_BASE := 10
 	const MARKER_TOP := 15.0
+	const ScaleBar := preload("res://scripts/strategy/cutscene_timeline_scale.gd")
 	const HEADER := 33.0
 	const MARKER_HIT := 7.0
 	# 目印は最初の帯の上余白までつかめる。
@@ -351,6 +352,8 @@ class Timeline extends Control:
 	var _wave_lines := {}
 	var _view_start := 0.0
 	var _zoom := 1.0
+	var _scale_level := -1
+	var _extent := 0.0
 	var _band_id := ""
 	var _band_row: int:
 		get:
@@ -391,6 +394,7 @@ class Timeline extends Control:
 		if scroll != null:
 			scroll.get_v_scroll_bar().value_changed.connect(queue_redraw.unbind(1))
 			scroll.resized.connect(queue_redraw)
+		resized.connect(clamp_view)
 
 
 	# 展開済みの表示行を使い、スクロール境界の前後も一行ずつ描く。
@@ -444,7 +448,41 @@ class Timeline extends Control:
 
 	# ラベルを固定し、右側の時間だけを拡大・横移動する。
 	func _visible_duration() -> float:
+		if _scale_level >= 0:
+			return _timeline_width() / (ScaleBar.SCALE[_scale_level] * FPS)
 		return maxf(0.01, float(workbench.shot.get("duration", 0.0))) / _zoom
+
+
+	func scale_level() -> int:
+		return _scale_level if _scale_level >= 0 else ScaleBar.nearest(_timeline_width() / (_visible_duration() * FPS))
+
+
+	# 縮小時に見えた範囲は、再拡大してもスクロールで戻れる。
+	func scroll_length() -> float:
+		return maxf(_visible_duration(), maxf(_extent, float(workbench.shot.get("duration", 0.0))))
+
+
+	func set_scale_level(level: int, anchor := -1.0) -> void:
+		level = clampi(level, 0, ScaleBar.SCALE.size() - 1)
+		if level == _scale_level:
+			return
+		var before := _visible_duration()
+		if anchor < 0:
+			anchor = clampf(workbench.time, _view_start, _view_start + before)
+		var ratio := (anchor - _view_start) / before
+		_scale_level = level
+		_extent = maxf(_extent, _visible_duration())
+		_view_start = anchor - ratio * _visible_duration()
+		clamp_view()
+		queue_redraw()
+
+
+	func scroll_to_time(at: float) -> void:
+		_view_start = at
+		clamp_view()
+		if workbench._playing:
+			workbench.follow_suspended = true
+		queue_redraw()
 
 
 	func _timeline_width() -> float:
@@ -475,12 +513,16 @@ class Timeline extends Control:
 		_drag_key_x = -1.0
 		_view_start = 0.0
 		_zoom = 1.0
+		_scale_level = -1
+		_extent = 0.0
 
 
 	# 横の表示だけを場面全体に戻す。再生位置・選択・開いた行・縦の位置は変えない。
 	func fit_view() -> void:
 		_view_start = 0.0
 		_zoom = 1.0
+		_scale_level = -1
+		_extent = 0.0
 		queue_redraw()
 
 
@@ -502,6 +544,9 @@ class Timeline extends Control:
 		if event.is_command_or_control_pressed():
 			var ratio := clampf((event.position.x - LABELS) / _timeline_width(), 0.0, 1.0)
 			var anchor := _view_start + ratio * _visible_duration()
+			if _scale_level >= 0:
+				set_scale_level(_scale_level + (1 if amount > 0 else -1), anchor)
+				return
 			_zoom = clampf(_zoom * pow(1.5, amount), 1.0, 32.0)
 			_view_start = anchor - ratio * _visible_duration()
 		else:
@@ -514,7 +559,7 @@ class Timeline extends Control:
 
 	func clamp_view() -> void:
 		_view_start = clampf(_view_start, 0.0,
-			maxf(0.0, float(workbench.shot.get("duration", 0.0)) - _visible_duration()))
+			maxf(0.0, scroll_length() - _visible_duration()))
 
 
 	func _row_at(point: Vector2) -> int:
@@ -1303,7 +1348,10 @@ class Timeline extends Control:
 		if step <= 0:
 			return
 		var major := step * maxi(1, ceili(92.0 / (step * pixels)))
-		var divisions := _subdivisions(major, pixels)
+		if _scale_level >= 0:
+			# 実機では10小目盛りを一組とし、拡大時は1コマまで刻む。
+			major = maxi(1, floori(10.0 / ScaleBar.SCALE[_scale_level] + 0.00001)) * 10.0 / FPS
+		var divisions := 10 if _scale_level >= 0 else _subdivisions(major, pixels)
 		for i in range(floori(_view_start / major), floori(last / major) + 1):
 			var at := i * major
 			var x := pixel(at)
@@ -1810,6 +1858,9 @@ func _ready() -> void:
 	_timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_timeline.custom_minimum_size.y = 175
 	_timeline_scroll.add_child(_timeline)
+	var scale_bar := Timeline.ScaleBar.new()
+	scale_bar.setup(_timeline)
+	bottom.add_child(scale_bar)
 	_frame_table = Tree.new()
 	_frame_table.columns = 4
 	_frame_table.column_titles_visible = true
