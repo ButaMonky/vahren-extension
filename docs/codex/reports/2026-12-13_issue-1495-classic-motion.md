@@ -22,7 +22,10 @@
 | C++ `classic_battle_test`（保存の版の期待を 35 に） | 失敗 0 |
 | C++ 単体試験の残り5本 | すべて失敗 0 |
 | `tests/check_classic_motion.gd`（新規） | 13 成功・0 失敗 |
-| 回帰 | 後で記入 |
+| 原作式の技の試験（heal 7、lua 62、missile 20、skill 151、editor 7、editor_tree 55） | すべて失敗 0 |
+| check_strategy の照合値 | `9d4e0516a15f36f1`（本線と同じ） |
+| 途中保存・巻き戻し（checkpoint 26、rewind 101、rewind_lua 88、after_switch 19、flood 16、objects 16） | すべて失敗 0 |
+| 弾・回復・新方式（ally_heal 11、ally_buff 31、homing 18、piercing 13、piercing_rehit 12、chain 15、area_burst 20、vt_damage 41、vt_mp 25、vt_action_speed 22、vt_stat_names 37、battle_hooks 110、b04 26、skill_seal 45、combat_skill_editor 10、homing_skill_editor 15） | すべて失敗 0 |
 
 - 既存の試験の期待を変えた所：`check_classic_missile` の「段階2で効かない欄（resize_w）は渡さない」→「段階4の欄は渡す」、`check_classic_lua` と `classic_battle_test` の途中保存の版 34・33 → 35。どちらもこの PR で欄と版を足したための変更。
 
