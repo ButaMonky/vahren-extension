@@ -1,10 +1,11 @@
-# 演出のタイムライン用に、PCM WAVの左右をまとめたピークを少しずつ読む。
-# 元の音声の再生・保存とは独立し、素材を丸ごとメモリーに載せない。
+# 演出のタイムライン用に、PCM WAVとMP3の左右をまとめたピークを少しずつ読む。
+# 元の音声の再生・保存とは独立し、展開後の音声を丸ごと保持しない。
 extends RefCounted
 
 const BLOCK_FRAMES := 1024
 const PEAK_LIMIT := 1024
-const FORMAT_NOTE := "波形なし（PCM 8/16ビット WAVのみ）"
+const END_TOLERANCE_FRAMES := 8
+const FORMAT_NOTE := "波形なし（PCM 8/16ビット WAV・MP3のみ）"
 
 var seconds := 0.0
 var analyzed := 0.0
@@ -18,6 +19,8 @@ var _channels := 0
 var _bytes_per_sample := 0
 var _frames := 0
 var _offset := 0
+var _loader: Thread
+var _playback: AudioStreamPlayback
 var _shown_bins := 0
 
 
@@ -26,13 +29,16 @@ func _init(path: String) -> void:
 	_path = path
 	if path.is_empty():
 		_finish("素材未選択")
-	elif path.get_extension().to_lower() != "wav":
+	elif path.get_extension().to_lower() not in ["wav", "mp3"]:
 		_finish(FORMAT_NOTE)
 
 
 # 1回につき固定量を読み、最大1024本の山に左右すべてのサンプルの絶対値を集める。
 func advance() -> void:
 	if done:
+		return
+	if _path.get_extension().to_lower() == "mp3":
+		_advance_mp3()
 		return
 	if _file == null:
 		_open_pcm()
@@ -54,6 +60,77 @@ func advance() -> void:
 			amplitude = maxi(amplitude, absi(signed_value))
 		var bin := floori((_offset + i) * samples_per_bin)
 		peaks[bin] = maxf(peaks[bin], amplitude * scale)
+	_progress(count)
+
+
+# 短すぎる素材はデコーダーへ渡さない。
+static func _load_mp3(path: String) -> AudioStreamMP3:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null or file.get_length() < 24:
+		return null
+	return AudioStreamMP3.load_from_buffer(file.get_buffer(file.get_length()))
+
+
+# 圧縮データの読込と索引作成は編集画面を止めない。
+func _advance_mp3() -> void:
+	if _playback == null:
+		if _loader == null:
+			_loader = Thread.new()
+			if _loader.start(_load_mp3.bind(_path)) != OK:
+				_loader = null
+				_finish("波形解析不可（MP3）")
+			return
+		if _loader.is_alive():
+			return
+		var stream: AudioStreamMP3 = _loader.wait_to_finish()
+		_loader = null
+		if stream == null or stream.get_length() <= 0.0:
+			_finish("波形解析不可（MP3）")
+			return
+		seconds = stream.get_length()
+		_frames = maxi(1, roundi(seconds * AudioServer.get_mix_rate()))
+		peaks.resize(mini(PEAK_LIMIT, _frames))
+		_playback = stream.instantiate_playback()
+		if _playback == null:
+			_finish("波形解析不可（MP3）")
+			return
+		_playback.start()
+		return
+	# プレイヤーやバスに接続せず、出力サンプルレートで左右を読む。
+	var count := mini(BLOCK_FRAMES, _frames - _offset)
+	var samples := _playback.mix_audio(1.0, count)
+	# 再サンプリング終端では公称長より数フレーム短い。終端の差だけを許容する。
+	var read := samples.size()
+	var remaining := _frames - _offset
+	if not _playback.is_playing() and _offset + read > 0 and remaining - read <= END_TOLERANCE_FRAMES:
+		read = remaining
+	if read == 0:
+		_finish("波形解析不可（MP3）")
+		return
+	for i in samples.size():
+		var sample := samples[i]
+		var bin := floori((_offset + i) * float(peaks.size()) / _frames)
+		peaks[bin] = maxf(peaks[bin], minf(1.0, maxf(absf(sample.x), absf(sample.y))))
+	_progress(read)
+
+
+# 素材を外しても実行中の読込スレッドを破棄しない。
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _loader != null:
+		_retire(_loader)
+
+
+# 途中で帯を外した場合も、読込終了まで参照を保持してから回収する。
+static func _retire(loader: Thread) -> void:
+	while loader.is_alive():
+		await Engine.get_main_loop().process_frame
+	loader.wait_to_finish()
+
+
+# 完成した列だけを表示対象にする。
+func _progress(count: int) -> void:
+	var columns := peaks.size()
+	var samples_per_bin := float(columns) / _frames
 	_offset += count
 	if _offset == _frames:
 		analyzed = seconds
@@ -127,3 +204,6 @@ func _finish(note: String) -> void:
 		seconds = 0.0
 		analyzed = 0.0
 	_file = null
+	if _playback != null:
+		_playback.stop()
+		_playback = null
