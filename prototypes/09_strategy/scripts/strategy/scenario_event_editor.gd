@@ -319,7 +319,9 @@ func _confirm_delete_event() -> void:
 	var ask := ConfirmationDialog.new()
 	ask.name = &"ConfirmDeleteEvent"
 	ask.title = "イベントを削除"
-	ask.dialog_text = "「%s」を削除しますか？\nこのイベントに含まれる場面も削除します。" % event.get("name", event_id)
+	# #1250：同じ表示名のイベントも見分けられるよう、IDと一緒に消える場面の数を出す。
+	ask.dialog_text = "次のイベントを削除しますか？\n\n「%s」\nID：%s\n場面：%d 個\n\nこのイベントに含まれる場面も削除します。" % [
+		event.get("name", event_id), event_id, (event.get("nodes", []) as Array).size()]
 	ask.get_ok_button().text = "削除"
 	ask.get_cancel_button().text = "キャンセル"
 	add_child(ask)
