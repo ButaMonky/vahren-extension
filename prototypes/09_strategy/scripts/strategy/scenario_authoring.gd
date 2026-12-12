@@ -524,6 +524,10 @@ static func validate(value: Variant, allow_unresolved_refs := false, allow_missi
 	var relation_problem := _initial_faction_relation_problem(value.get("faction_relations", []), value.factions)
 	if not relation_problem.is_empty():
 		return relation_problem
+	if value.has("list_rules"):
+		var list_rules_problem := StrategyCore.list_rules_problem(value.list_rules)
+		if not list_rules_problem.is_empty():
+			return list_rules_problem
 	var skills: Variant = value.get("battle_skills", {})
 	if not skills is Dictionary:
 		return "戦闘の技の一覧が正しくありません。"
