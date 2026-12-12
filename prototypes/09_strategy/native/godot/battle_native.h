@@ -80,6 +80,10 @@ public:
 	bool set_unit_type_flight_field_effect(int type, int def);
 	void apply_effect(int unit, int def, int stacks);
 	bool remove_effect(int unit, int def);
+	// 技の封印の印（途中保存には入らない。復元のたびに GDScript が入れ直す）。範囲外は false
+	bool set_unit_skill_sealed(int unit, bool sealed);
+	// 刻みの外で体力を増減する（勝敗の後・範囲外・倒れた人は 0）。実際に変わった量を返す
+	double adjust_unit_hp(int unit, double delta);
 	// 効果の番号・重なり・残りの刻みを効果ごとに返す。
 	PackedInt32Array get_unit_effects(int unit) const;
 	// 速さ・攻撃・攻撃間隔・守り・射程の補正をこの順で返す。
