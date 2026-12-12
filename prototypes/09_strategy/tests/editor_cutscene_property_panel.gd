@@ -39,11 +39,15 @@ func _run() -> void:
 		return
 	_check(is_equal_approx(_number_at("x"), _position(FRONT).x)
 		and is_equal_approx(_number_at("opacity"), 0.75), "再生位置の横位置と透明度の値を表示する")
-	_check(_state("x").contains("キーあり") and _state("y").contains("基本の値"),
+	_check(_state("x").contains("キーあり") and _state("y") == "今の時刻にキーを足す",
 		"キーがある項目と基本の値だけの項目を見分けられる")
 	_work.seek(KEY_TIME)
 	_check(_state("x").contains("この時刻にキー") and is_equal_approx(_number_at("x"), 850.0),
 		"再生位置を移すと既存キーの印と値が追従する")
+	_check((_work.find_child("StoryPropertyLabel_x", true, false) as Button).text == "X"
+		and (_work.find_child("StoryPropertyLabel_y", true, false) as Button).text == "Y"
+		and _work.find_children("*", "Label", true, false).all(func(node: Label) -> bool: return node.text != "基本の値"),
+		"座標はX・Yで示し、基本の値という表示を出さない")
 	var capture := OS.get_environment("VAHREN_PROPERTY_PANEL_CAPTURE")
 	if not capture.is_empty():
 		await RenderingServer.frame_post_draw
@@ -105,6 +109,11 @@ func _edit_base_values() -> void:
 		and not actor.keys.has("y") and not actor.keys.has("scale"),
 		"異なる二行を編集するとそれぞれの基本の値が変わり、キーは増えない")
 	_check(_history() == changes + 2, "二つの値の変更を一操作ずつ記録する")
+	var slider := _field("y") as SpinBox
+	var menu := slider.get_line_edit().get_menu()
+	menu.id_pressed.emit(1625)
+	_check(menu.get_item_index(1625) >= 0 and is_equal_approx(float(actor.properties.y), 730.0)
+		and is_equal_approx(float(actor.properties.scale), 3.5), "数値の初期化はその行だけを戻す")
 
 
 func _drag_slider() -> void:
@@ -221,8 +230,8 @@ func _number_at(prop: String) -> float:
 
 
 func _state(prop: String) -> String:
-	var label := _work.find_child("StoryPropertyKeyState_" + prop, true, false) as Label
-	return label.text if label != null else ""
+	var button := _work.find_child("StoryPropertyKey_" + prop, true, false) as Button
+	return button.tooltip_text if button != null else ""
 
 
 func _key_at(prop: String, at: float) -> Array:
