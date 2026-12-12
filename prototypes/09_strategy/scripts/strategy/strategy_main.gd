@@ -595,7 +595,7 @@ func _refresh_buttons() -> void:
 	buttons["attack"].disabled = not can_order or unaffiliated
 	buttons["move"].disabled = not can_order
 	buttons["hire"].disabled = personal or not own or sel.size() != 1
-	buttons["recruit"].disabled = personal or not own or core.persons_in(selected_base, "").is_empty()
+	buttons["recruit"].disabled = personal or not own or core.recruit_candidates(selected_base, core.player_faction()).is_empty()
 	buttons["dom_person"].disabled = personal or not own or sel.size() != 1
 	buttons["dom_base"].disabled = personal or not own
 	buttons["join"].visible = unaffiliated
@@ -1786,7 +1786,10 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 		core.last_battle_facts = {"battle": "win" if won and not withdrew else "lose",
 			"battle_withdrawn": withdrew, "battle_timed_out": timed_out,
 			"battle_signals": signals.duplicate(), "battle_people": people.duplicate()}
-		_record_story_battle(at["to"], won, withdrew, timed_out, signals, people)
+		var choices: Dictionary = res.get("choice_results", {})
+		if not choices.is_empty():
+			core.last_battle_facts["choice_results"] = choices.duplicate()
+		_record_story_battle(at["to"], won, withdrew, timed_out, signals, people, choices)
 	if won:
 		Audio.stinger("fanfare", {"sync": "beat"})
 	var verdict := "勝利！" if won else "敗北……"
@@ -1886,8 +1889,14 @@ func _choose_class_change(box: VBoxContainer, pid: String, unit: String) -> void
 
 # 出撃待ちの物語へ渡す勝敗を保存に残す。戦闘画面を開かない占領も同じように進める。
 func _record_story_battle(target: String, won: bool, withdrew := false, timed_out := false,
-		signals: Array = [], people: Dictionary = {}) -> void:
+		signals: Array = [], people: Dictionary = {}, choices: Dictionary = {}) -> void:
 	if core.story.get("waiting", false) and core.story.get("base") == target:
+		# 戦果保存より前に、出撃元の物語の回答へ今回の決定だけを重ねる。
+		if not choices.is_empty():
+			var context: Dictionary = core.story.get("context", {})
+			var previous: Variant = context.get("choice_results")
+			context["choice_results"] = previous.merged(choices, true) if previous is Dictionary else choices.duplicate()
+			core.story["context"] = context
 		core.story["battle_won"] = won
 		if signals.is_empty():
 			core.story.erase("battle_signals")
@@ -1920,7 +1929,7 @@ func _open_hire(pid: String) -> void:
 	var p: Dictionary = core.persons[pid]
 	var vb := _open_dialog("兵を補充：%s" % p["name"])
 	_label(vb, "いまの兵：%s %d / %d　｜　お金 %d" % [core.troop_name(String(p["troop"])), int(p["troops"]), core.max_troops(p), int(core.faction(core.player_faction())["money"])])
-	for ty: String in core.hire_types(String(p["faction"])):
+	for ty: String in core.hire_types_for(pid):
 		var err: String = core.can_hire_type(p, ty)
 		var n: int = core.max_troops(p) - (int(p["troops"]) if ty == p["troop"] else 0)
 		var cost: int = core.troop_cost(ty)
@@ -1941,7 +1950,7 @@ func _open_recruit() -> void:
 		_label(vb, "駐留上限に達しているため、人材を登用できません。")
 		_finish_dialog(vb)
 		return
-	for p in core.persons_in(selected_base, ""):
+	for p in core.recruit_candidates(selected_base, core.player_faction()):
 		var sk: Array = (p["skills"] as Array).map(func(s): return core.skills.get(s, {}).get("name", s))
 		var pid := String(p["id"])
 		_button(vb, "%s  Lv%d  得意：%s  技：%s　― %d 金" % [p["name"], int(p["level"]), core.troop_name(String(p["troop"])), "、".join(sk) if not sk.is_empty() else "なし", int(p["cost"])], func():

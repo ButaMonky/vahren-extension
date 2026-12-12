@@ -1,5 +1,5 @@
 // #1359 個別の能力の加算（add_hp / add_atk / add_def / add_speed）と途中保存の C++ 単体試験。
-// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/unit_growth_test.cpp battle_core.cpp battle_checkpoint.cpp -o /tmp/ug && /tmp/ug
+// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/unit_growth_test.cpp battle_core.cpp classic_core.cpp battle_checkpoint.cpp -o /tmp/ug && /tmp/ug
 // 加算で与えるダメージ・受けるダメージ・最大体力・速さが変わること、加算 0 なら従来と同じ結果、
 // 途中保存の往復で加算が残ること、加算の無い戦闘は従来の版（27 以下）で保存され 0 で読めることを確かめる。
 #define private public

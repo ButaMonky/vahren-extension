@@ -2545,6 +2545,15 @@ func _show_skill(id: String) -> void:
 		_skills.set_item_text(scenario.battle_skills.keys().find(id), value)
 		edited.emit())
 	_settings.add_child(name_field)
+	# 原作式の技（#1492）は部品の木を持つ。欄の画面は段階7（#1497）で作るので、今は名前だけを直せる。
+	# 今の種類の欄（射程など）を書き足すと原作式の技として読めなくなるため、ほかの欄は出さない。
+	if skill.kind == Skill.Classic.KIND:
+		var notice := Label.new()
+		notice.name = "ClassicSkillNotice"
+		notice.text = "原作式の技です（部品 %d 個）。部品の欄はまだこの画面では直せません。" % skill.get("parts", {}).size()
+		notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_settings.add_child(notice)
+		return
 	var grid := GridContainer.new()
 	grid.columns = 2
 	_settings.add_child(grid)

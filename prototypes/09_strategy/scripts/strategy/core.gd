@@ -6,6 +6,7 @@ extends RefCounted
 
 const Equipment := preload("scenario_equipment.gd")
 const ScenarioAssets := preload("scenario_assets.gd")
+const StrategyLua := preload("strategy_lua.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const Growth := preload("res://scripts/growth.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
@@ -67,6 +68,11 @@ var player_person_id := ""
 var person_turn := false
 var game_over := ""           # "" / "win" / "lose"
 var chapter_values := {}      # このプレイの章をまたぐ記録
+# 一覧の決まり（作品の list_rules。#1594）。保存しない（作品のデータから毎回作る）。
+var _list_rules := {}         # 検査を通した本文：recruit・hire
+var _lua_host: Variant = null
+var list_rule_runs := 0        # 規則の Lua を動かした回数（計測用）
+var list_rule_warnings: Array[String] = []   # 出した警告の文（規則・種類ごとに1回。試験でも読む）
 
 
 # ---------- 始める・読み込む ----------
@@ -77,6 +83,13 @@ func setup_data(p_scenario: Dictionary, p_rules: Dictionary, p_skills: Dictionar
 	domestic = p_domestic
 	# 原作と同じ能力の名前（attack・defense・move）も、強さの見積もりなどで使う名前にそろえる（unit_stats.gd）。
 	unit_defs = UnitStats.units(p_units, UnitStats.vt_combat(p_scenario) or UnitStats.vt_combat(p_rules))
+	_list_rules = {}
+	if p_scenario.has("list_rules"):
+		var problem := list_rules_problem(p_scenario["list_rules"])
+		if problem.is_empty():
+			_list_rules = p_scenario["list_rules"]
+		else:
+			push_warning("list_rules を使いません：" + problem)
 
 
 func new_game(p_seed: int, person_id := "") -> void:
@@ -1991,6 +2004,14 @@ func hire_types(faction_id: String) -> Array[String]:
 
 
 func can_hire_type(p: Dictionary, type: String) -> String:
+	var err := _can_hire_type_base(p, type)
+	if err.is_empty() and _list_rules.has("hire") and hire_types(String(p.get("faction", ""))).has(type) \
+			and not hire_types_for(String(p.get("id", ""))).has(type):
+		return "一覧の決まりで雇えません"
+	return err
+
+
+func _can_hire_type_base(p: Dictionary, type: String) -> String:
 	var t: Dictionary = rules["troops"].get(type, {})
 	if t.get("special", false):
 		return "この兵はここでは雇えません（内政の特別な傭兵）"
@@ -2032,6 +2053,108 @@ func hire_troops(pid: String, type: String) -> String:
 	return ""
 
 
+const LIST_RULE_KEYS := ["recruit", "hire"]
+
+
+# ---------- 一覧の決まり（作品の list_rules の Lua。#1594。絞る・並べるだけで、候補に無い物は足せない） ----------
+# 作品の list_rules の検査（誤りなら理由の文、よければ ""）。
+static func list_rules_problem(value: Variant) -> String:
+	if not value is Dictionary:
+		return "list_rules は表（recruit・hire）で書いてください。"
+	var host: Variant = null
+	for key: Variant in value:
+		if not key is String or not LIST_RULE_KEYS.has(key):
+			return "list_rules に知らないキー %s があります（recruit・hire だけ）。" % str(key)
+		var source: Variant = value[key]
+		if not source is String:
+			return "list_rules の %s は Lua の本文（文字）で書いてください。" % key
+		if source.to_utf8_buffer().size() > StrategyLua.SOURCE_LIMIT:
+			return "list_rules の %s の本文の上限は64 KiBです。" % key
+		if source.strip_edges().is_empty():
+			return "list_rules の %s が空です。" % key
+		if host == null:
+			host = StrategyLua.new()
+		var syntax: String = host.syntax_problem(source)
+		if not syntax.is_empty():
+			return "list_rules の %s の Lua に文法の誤りがあります：%s" % [key, syntax]
+	return ""
+
+
+func _list_warn(rule: String, kind: String, message: String) -> void:
+	var key := rule + "|" + kind
+	if list_rule_warnings.has(key):
+		return
+	list_rule_warnings.append(key)
+	push_warning(message)
+
+
+# 規則を候補にかける（候補は文字の ID の配列）。誤り・nil・配列でない返り値は候補のまま。
+func _apply_list_rule(rule: String, candidates: Array, subject: String, context: Dictionary) -> Array:
+	if not _list_rules.has(rule) or candidates.is_empty():
+		return candidates
+	if _lua_host == null:
+		_lua_host = StrategyLua.new()
+	var info := context.duplicate()
+	info["candidates"] = candidates.duplicate()
+	list_rule_runs += 1
+	var result: Variant = _lua_host.run(self, String(_list_rules[rule]), "list:" + rule, subject, {"list": info})
+	if result == null:
+		return candidates
+	if result is Dictionary and result.has("error"):
+		_list_warn(rule, "error", "一覧の決まり %s の Lua が止まったので、今の一覧のままにします：%s" % [rule, str(result["error"])])
+		return candidates
+	if not result is Array:
+		_list_warn(rule, "type", "一覧の決まり %s は配列か nil を返してください。今の一覧のままにします。" % rule)
+		return candidates
+	var out: Array = []
+	var seen := {}
+	var dropped := false
+	for id: Variant in result:
+		if id is String and candidates.has(id) and not seen.has(id):
+			seen[id] = true
+			out.append(id)
+		else:
+			dropped = true
+	if dropped:
+		_list_warn(rule, "dropped", "一覧の決まり %s が候補に無い物か重なりを返したので、捨てました。" % rule)
+	return out
+
+
+func _recruit_candidate_ids(bid: String, fid: String) -> Array:
+	var ids: Array = []
+	for p: Dictionary in recruit_candidates(bid, fid):
+		ids.append(String(p["id"]))
+	return ids
+
+
+# 人材登用の一覧：拠点の在野の人材（persons_in(bid, "")）に recruit の規則をかけたもの。
+func recruit_candidates(bid: String, fid: String) -> Array:
+	var all: Array = persons_in(bid, "")
+	if not _list_rules.has("recruit") or all.is_empty():
+		return all
+	var ids: Array = []
+	for p: Dictionary in all:
+		ids.append(String(p["id"]))
+	var kept := _apply_list_rule("recruit", ids, bid, {"base": bid, "faction": fid})
+	var out: Array = []
+	for id: String in kept:
+		out.append(persons[id])
+	return out
+
+
+# 兵の補充の一覧：勢力の雇える兵種（hire_types）に hire の規則をかけたもの。
+func hire_types_for(pid: String) -> Array[String]:
+	var p: Dictionary = persons[pid]
+	var types: Array[String] = hire_types(String(p["faction"]))
+	if not _list_rules.has("hire") or types.is_empty():
+		return types
+	var kept := _apply_list_rule("hire", types, pid, {"person": pid, "faction": String(p["faction"])})
+	var out: Array[String] = []
+	for t: Variant in kept:
+		out.append(String(t))
+	return out
+
+
 func recruit(pid: String, fid: String) -> String:
 	var p: Dictionary = persons[pid]
 	if not is_base_visible(p.base):
@@ -2040,6 +2163,8 @@ func recruit(pid: String, fid: String) -> String:
 		return "在野の人材ではありません"
 	if bases[p["base"]]["owner"] != fid:
 		return "自分の拠点にいる在野の人材だけ雇えます"
+	if _list_rules.has("recruit") and not _recruit_candidate_ids(String(p.base), fid).has(pid):
+		return "一覧の決まりで登用できません"
 	if not garrison_room(p.base):
 		return "この拠点の駐留枠に空きがありません。"
 	var f := faction(fid)
@@ -2685,7 +2810,7 @@ func cpu_next(fid: String) -> Dictionary:
 	for bid in mine:
 		if not garrison_room(bid):
 			continue
-		for p in persons_in(bid, ""):
+		for p in recruit_candidates(bid, fid):
 			if p.id == player_person_id:
 				continue
 			if int(f["money"]) >= int(p["cost"]) + 100:
@@ -2698,15 +2823,35 @@ func cpu_next(fid: String) -> Dictionary:
 			if int(p.troops) >= max_troops(p) or used_once.has("cpuhire|" + String(p.id)):
 				continue
 			var candidates: Array = [p.troop, "soldier"]
-			candidates.append_array(hire_types(fid))
-			for unit: String in candidates:
-				if int(f.money) >= troop_cost(unit) and can_hire_type(p, unit).is_empty():
-					return {"type": "hire", "person": p.id, "troop": unit}
+			# 一覧の決まりは、ほかの条件を通った兵種が出たときに人材ごとに1回だけ動かす（can_hire_type と同じ結果）
+			var allowed: Array[String] = []
+			var allowed_known := false
+			for unit: String in candidates + hire_types(fid):
+				if int(f.money) < troop_cost(unit) or not _can_hire_type_base(p, unit).is_empty():
+					continue
+				if _list_rules.has("hire") and hire_types(fid).has(unit):
+					if not allowed_known:
+						allowed = hire_types_for(String(p.id))
+						allowed_known = true
+					if not allowed.has(unit):
+						continue
+				return {"type": "hire", "person": p.id, "troop": unit}
 			continue
 		if int(p["troops"]) < max_troops(p) and int(f["money"]) >= troop_cost(String(p["troop"])) * 2 and not used_once.has("cpuhire|" + String(p["id"])):
 			var type := String(p["troop"])
-			if can_hire_type(p, type) != "":
+			if _can_hire_type_base(p, type) != "":
 				type = "soldier"
+			# 一覧の決まり（hire）は候補を絞るだけ：選んだ兵種が外れたときだけ、今の兵種→soldier の順で残る最初のものにする
+			if _list_rules.has("hire"):
+				var allowed: Array[String] = hire_types_for(String(p["id"]))
+				if not allowed.has(type):
+					type = ""
+					for unit: String in [String(p["troop"]), "soldier"]:
+						if allowed.has(unit) and _can_hire_type_base(p, unit).is_empty():
+							type = unit
+							break
+					if type.is_empty():
+						continue
 			return {"type": "hire", "person": p["id"], "troop": type}
 	# 3) 攻める：となりの敵・空き地のうち、勝てそうなところ
 	var best := {}

@@ -82,6 +82,7 @@ var scenery := Scenery.new()           # 景観物の体力と火（部隊の計
 var _read_area_impacts := false         # 範囲技を使う戦闘だけ、景観物用の命中円を読む
 var homing_splash_enabled := false      # 追尾弾に着弾の追加効果がある戦闘だけ円の表示を読む。
 var area_pulses_enabled := false        # 連続する発動を戦闘画面で表示する
+var classic_enabled := false            # 原作式の技を持つ型がある（#1493。弾を戦闘画面で描く）
 var _read_summon_sources := false       # 召喚を使う戦闘だけ、呼び手の番号を受け取る
 var object_cells_changed: Array[Vector2i] = []   # 物が壊れて変わったマス（表示側が描き直したら空にする）
 var rules := {}
@@ -102,6 +103,24 @@ var _hook_damage: Array = []           # Lua の unit_damage が作った出来�
 var _hook_levelups: Array = []         # レベルが上がった [人, 新しいレベル]（同上）
 var _hook_warned_carry := false        # 持ち越しの上限を超えた警告を出したか（途中保存には入れない。読み込むと偽に戻る）
 var _hook_units := {}                  # 今の刻みで見張られている人（watch の対象と、常に効く合図を持つ型の人）の集合
+# 様子の合図（段階 H2）。「前の刻み」の記録は見張られている人だけ取り、途中保存には入れない（戻った後・読み込んだ後に今の状態から取り直す）。
+var _hook_prev := {}                   # ユニット → 前の刻みの記録 {"pct", "st"（状態ID→重ね数）, "areas"（区域名→中か）, "touch"（登録の鍵→触れている相手の集合）}
+var _hook_own_state := {}              # 型番号 → 型の hooks の様子の合図の行 [[行の番号, 合図ID, 条件の表], ...]
+var _hook_state_tick := -10            # 前の刻みの記録を最後に取った C++ の刻み（前の刻みでなければ記録は古い）
+var _hook_state_seq := 0               # この通し番号以上の watch は、まだ前の刻みの記録を取っていない（その刻みは出さない）
+var _hook_touch_budget := 0            # この刻みにまだ比べられる「触れた」の組の数
+var _hook_warned_touch := false
+var _hook_warned_areas := {}
+# 戦闘のイベントの入口（#1603 段階 H4、docs/codex/tasks/BATTLE-HOOKS.md §4）。
+#   合図の Lua の battle_event("名前") で戦闘を止め、外へ知らせる。途中保存の版9に入る（待っている要求だけ）。
+signal battle_event_requested(request: Dictionary)   # {"seq", "name", "unit", "watcher", "skill", "origin", "tick"}
+var auto_finish_battle_events := true                # 画面の無い戦闘（おまかせ・試験・戦略の自動戦闘）はすぐ終える
+var _battle_events: Array[Dictionary] = []           # 待っている要求（seq の順。最大 BattleHooks.EVENT_LIMIT 件）
+var _battle_event_fresh: Array[Dictionary] = []      # まだ知らせていない要求
+var _battle_event_new: Array[Dictionary] = []        # この刻みの合図の処理で出た要求（刻みの合図の最後に列へ入れる）
+var _battle_event_seq := 0                           # 次に使う通し番号（戦闘の中で増えるだけ）
+var _battle_event_warned_wait := false
+var _battle_event_warned_full := false
 var _skill_seals := {}                 # 技を封じた人の番号 → true（#1468 段階D）。巻き戻しで戻らない。途中保存の版8に入る
 var _native_seal_hp := false           # 戦闘ライブラリに封印と体力の変更（段階A）があるか。試験は false にして古いライブラリを真似る
 var _seal_hp_warned := false           # 古いライブラリで封印・体力の要求を捨てた警告を出したか（1戦闘1回）
@@ -187,6 +206,8 @@ var _reserves := {}
 var _arrived_reserves := {}
 var _reserve_growth := {}      # 遅れて出る部隊 → 出撃時に渡すレベルの能力の材料（途中保存の照合には入れない）
 var growth: BattleGrowth = null  # 戦闘中の経験値（作品に growth があるときだけ。stage の _growth_on）
+var _unit_stat_growth := {}     # ユニット → C++ に渡したレベルの能力の加算（Lua の unit_stat が読む。#1582）
+var _unit_stat_attr_index := {} # 旧方式の戦闘で Lua の unit_stat(u, "consti", 属性) が使う属性の名前 → 番号（初めて読むときに作る）
 var scripted_squad_holds := {}  # 攻城AIにも適用する台本の待機。
 var player_locked_squads := {}
 var _initial_squad_count := 0
@@ -798,6 +819,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_reserves.clear()
 	_arrived_reserves.clear()
 	_reserve_growth.clear()
+	_unit_stat_growth.clear()
 	scripted_squad_holds.clear()
 	player_locked_squads.clear()
 	var requested: Dictionary = GimmickRunner.reserve_requests(p_gimmicks, map.areas) if native.has_method("deploy_reserve") else {}
@@ -869,11 +891,23 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_hook_damage.clear()
 	_hook_levelups.clear()
 	_hook_warned_carry = false
+	_hook_prev.clear()
+	_hook_state_tick = -10
+	_hook_state_seq = 0
+	_hook_warned_touch = false
+	_hook_warned_areas.clear()
+	_battle_events.clear()
+	_battle_event_fresh.clear()
+	_battle_event_new.clear()
+	_battle_event_seq = 0
+	_battle_event_warned_wait = false
+	_battle_event_warned_full = false
 	_skill_seals = {}
 	_native_seal_hp = native.has_method("set_unit_skill_sealed") and native.has_method("adjust_unit_hp")
 	_seal_hp_warned = false
 	_setup_rewind()
 	_setup_objectives()
+	_hook_rebaseline()
 
 
 # 出撃した部隊の隊長と兵へ、レベルの能力（レベル L の能力 − 基本値）と兵ごとの伸ばした分を戦闘の計算に渡す。
@@ -903,6 +937,7 @@ func _set_unit_growth(unit: int, def: Dictionary, level: int, personal: Dictiona
 		bonus[stat] = float(bonus[stat]) + float(extra.get(stat, 0.0))
 	if not Growth.is_zero_bonus(bonus):
 		native.set_unit_growth(unit, bonus.hp, bonus.atk, bonus.def, bonus.speed)
+		_unit_stat_growth[unit] = bonus
 
 
 # 戦闘中の経験値を数える部隊として登録する（成長が無効な戦闘では何もしない）。
@@ -1537,6 +1572,8 @@ func _register_awakenings(programs: Array, stage: Dictionary, skills: Dictionary
 				if not _supported_personal_skill(skill, ids, catalog):
 					continue
 				synthetic.leader_skill = skill
+				if skill.kind == CombatSkill.Classic.KIND:
+					synthetic.leader_classic = CombatSkill.Classic.resolve(skill, String(form.skill), skills)
 				synthetic.leader_impact_followup = CombatSkill.resolve_impact_followup(skill, skills, catalog)
 			var kind: int = _leader_motion_types([synthetic], unit_defs, ids, catalog)[0]
 			if kind != ids[form.unit]:
@@ -1611,6 +1648,8 @@ func _register_scripted_skills(programs: Array, stage: Dictionary, leaders: Pack
 			var squad: Dictionary = forms[form].duplicate()
 			squad.leader_skill = skill
 			squad.script_skill_id = skill_id
+			if skill.kind == CombatSkill.Classic.KIND:
+				squad.leader_classic = CombatSkill.Classic.resolve(skill, skill_id, skills)
 			squad.leader_impact_followup = CombatSkill.resolve_impact_followup(skill, skills, catalog)
 			profiles[key] = squad
 	var keys := profiles.keys()
@@ -1690,11 +1729,21 @@ func _valid_lasting_awakenings(records: Variant, arrivals: Dictionary) -> bool:
 
 
 func step() -> void:
+	# 戦闘のイベントを待っている間は進めない（§4）。画面の無い戦闘（auto_finish_battle_events）は待たずに終える。
+	if not _battle_events.is_empty():
+		if auto_finish_battle_events:
+			_announce_battle_events()
+		if not _battle_events.is_empty():
+			if not _battle_event_warned_wait:
+				_battle_event_warned_wait = true
+				push_warning("戦闘のイベント「%s」を待っている間は戦闘が進みません。" % String(_battle_events[0].name))
+			return
 	if _rewind == null:
 		_step_battle()
-		return
-	_step_battle()
-	_rewind_end_of_step()
+	else:
+		_step_battle()
+		_rewind_end_of_step()
+	_announce_battle_events()
 
 
 # 1刻み分の計算。巻き戻しの処理（区切りの判定・倒れた使い手の巻き戻し・保存）は step() が途中の return に関係なく最後に1回通す。
@@ -1881,6 +1930,7 @@ func _setup_skill_hit_lua() -> void:
 	_skill_hit_effects.clear()
 	_exp_steal_types.clear()
 	_hook_own_ons.clear()
+	_hook_own_state.clear()
 	var compiled := {}
 	for type_number in types.size():
 		var definition: Dictionary = types[type_number]
@@ -1910,7 +1960,14 @@ func _setup_skill_hit_lua() -> void:
 					_skill_hit_sources.append([type_number, hook_body, "hook", slot])
 					_register_skill_hit_program(type_number, HOOK_LUA_CHANNEL + slot, hook_body, compiled, "合図のLua")
 					if hook_entries[slot].has("on"):
-						_hook_own_ons[BattleHooks.resolve(hook_entries[slot].on)] = true
+						var hook_id := BattleHooks.resolve(hook_entries[slot].on)
+						_hook_own_ons[hook_id] = true
+						if BattleHooks.STATE_IDS.has(hook_id):
+							var own_params: Variant = BattleHooks.entry_params(hook_entries[slot])
+							if own_params != null:
+								if not _hook_own_state.has(type_number):
+									_hook_own_state[type_number] = []
+								_hook_own_state[type_number].append([slot, hook_id, own_params])
 		var followup: Variant = definition.get("impact_field_lua", "")
 		if followup is String and not followup.is_empty() and native.has_method("set_unit_type_impact_field_effect"):
 			_skill_hit_sources.append([type_number, followup, "impact_field"])
@@ -2339,7 +2396,7 @@ func _apply_watch_requests(rows: Variant, source: int, type_number: int) -> void
 		if row[0] == "unwatch":
 			_hooks.remove(unit, skill, String(row[2]))
 			continue
-		if row[0] != "watch" or row.size() != 6:
+		if row[0] != "watch" or (row.size() != 6 and row.size() != 7):
 			continue
 		if unit < 0 or unit >= n or unit >= alive.size() or alive[unit] == 0:
 			continue
@@ -2347,9 +2404,14 @@ func _apply_watch_requests(rows: Variant, source: int, type_number: int) -> void
 		var hook_name := String(row[3])
 		if BattleHooks.resolve(on) != on or _hook_index(type_number, hook_name) < 0:
 			continue
+		var params: Variant = BattleHooks.normalize_params(on, row[6] if row.size() == 7 else {})
+		if params == null:
+			continue
 		var seconds := float(row[5])
 		var until := 0 if seconds <= 0.0 else native_tick + _hook_seconds_to_ticks(seconds)
-		_hooks.put(unit, on, hook_name, skill, source, clampi(int(row[4]), 0, BattleHooks.TIMES_MAX), until)
+		if _hooks.put(unit, on, hook_name, skill, source, clampi(int(row[4]), 0, BattleHooks.TIMES_MAX), until, params) \
+				and BattleHooks.STATE_IDS.has(on):
+			_hook_fill_baseline(unit)
 
 
 # この刻みの合図（§3.1 の 5）：起きた出来事を決まった順に集め、当てはまる登録と組にして持ち越しの列の後ろへ入れ、
@@ -2366,6 +2428,11 @@ func _fire_hooks(ev: PackedFloat32Array, units_before: int) -> void:
 	var events := _collect_hook_events(ev, units_before, interest)
 	for event: Dictionary in events:
 		_hooks_enqueue(event)
+	# 様子の合図（§3.1 の 5-1 の (e)）。見張られる人の番号の小さい順。
+	if _hook_has_state_regs():
+		_hook_state_pass(true)
+	elif not _hook_prev.is_empty():
+		_hook_prev.clear()
 	var raised: Array = []
 	var next_index := _run_hook_queue(raised)
 	var rest: Array[Dictionary] = []
@@ -2385,6 +2452,8 @@ func _fire_hooks(ev: PackedFloat32Array, units_before: int) -> void:
 	if _hooks.queue.size() > BattleHooks.CARRY_LIMIT:
 		_hooks.queue.resize(BattleHooks.CARRY_LIMIT)
 		_hook_carry_overflow()
+	_hook_state_seq = _hooks.seq
+	_commit_battle_events()
 
 
 # 起きた出来事を決まった順に並べる（§3.1 の 5-1）：(a) C++ の出来事の順、(b) Lua の unit_damage、(c) 召喚した、(d) レベルが上がった。
@@ -2501,10 +2570,12 @@ func _hooks_enqueue(event: Dictionary) -> void:
 		if entries is Array:
 			for i in mini((entries as Array).size(), BattleHooks.ENTRY_LIMIT):
 				var entry: Variant = entries[i]
-				if entry is Dictionary and entry.has("on") and BattleHooks.resolve(entry.on) == String(event.on):
+				if entry is Dictionary and entry.has("on") and BattleHooks.resolve(entry.on) == String(event.on) \
+						and _hook_event_name_ok(String(event.on), event.detail, BattleHooks.entry_params(entry)):
 					regs.append({"t": "own", "skill": type_ids[utype[unit]], "index": i})
 	for row: Dictionary in _hooks.list:
-		if int(row.unit) == unit and String(row.on) == String(event.on):
+		if int(row.unit) == unit and String(row.on) == String(event.on) \
+				and _hook_event_name_ok(String(event.on), event.detail, row.params):
 			regs.append({"t": "watch", "seq": int(row.seq)})
 	for reg: Dictionary in regs:
 		if _hooks.queue.size() >= limit:
@@ -2513,6 +2584,366 @@ func _hooks_enqueue(event: Dictionary) -> void:
 		var item := base.duplicate()
 		item["reg"] = reg
 		_hooks.queue.append(item)
+
+
+# 「イベントが終わった」の条件の欄 event（省略＝どれでも）がイベント名 detail に合うか。ほかの合図は常に合う。
+func _hook_event_name_ok(on: String, detail: Variant, params: Variant) -> bool:
+	if on != "event_done" or not params is Dictionary or not (params as Dictionary).has("event"):
+		return true
+	return String(params.event) == String(detail)
+
+
+# ---- 戦闘のイベントの入口（#1603 段階 H4、仕様 §4・§6） ----
+
+# 待っている先頭の要求（無ければ {}）。
+func battle_event_waiting() -> Dictionary:
+	return _battle_events[0].duplicate() if not _battle_events.is_empty() else {}
+
+
+# この刻みの合図の処理で出た要求を列へ入れる。勝敗が決まった刻みの要求は捨てる（§12-7）。列が上限なら捨てて1戦闘1回警告。
+func _commit_battle_events() -> void:
+	var fresh := _battle_event_new
+	_battle_event_new = []
+	if winner != -1:
+		return
+	for request: Dictionary in fresh:
+		if _battle_events.size() >= BattleHooks.EVENT_LIMIT:
+			if not _battle_event_warned_full:
+				_battle_event_warned_full = true
+				push_warning("戦闘のイベントの要求は同時に%d件までです。超えた分は捨てます。" % BattleHooks.EVENT_LIMIT)
+			continue
+		request["seq"] = _battle_event_seq
+		_battle_event_seq += 1
+		_battle_events.append(request)
+		_battle_event_fresh.append(request.duplicate())
+
+
+# まだ知らせていない要求を signal で知らせる。auto_finish_battle_events が真ならすぐ終える。
+func _announce_battle_events() -> void:
+	if _battle_event_fresh.is_empty():
+		return
+	var fresh := _battle_event_fresh
+	_battle_event_fresh = []
+	for request: Dictionary in fresh:
+		battle_event_requested.emit(request.duplicate())
+	if auto_finish_battle_events:
+		for request: Dictionary in fresh:
+			finish_battle_event(int(request.seq))
+
+
+# 待っている要求を全部もう一度知らせる（途中保存を読んだ後に、画面側がつなぎ直したとき）。
+func battle_event_reannounce() -> void:
+	_battle_event_fresh.clear()
+	for request: Dictionary in _battle_events:
+		_battle_event_fresh.append(request.duplicate())
+	_announce_battle_events()
+
+
+# 要求 seq のイベントが終わった。次の刻みに「イベントが終わった」の合図を出す（要求したときの hook_unit に）。無ければ false。
+func finish_battle_event(seq: int) -> bool:
+	for i in _battle_events.size():
+		if int(_battle_events[i].seq) != seq:
+			continue
+		var request: Dictionary = _battle_events[i]
+		_battle_events.remove_at(i)
+		for j in range(_battle_event_fresh.size() - 1, -1, -1):
+			if int(_battle_event_fresh[j].seq) == seq:
+				_battle_event_fresh.remove_at(j)
+		_hooks_enqueue({"on": "event_done", "unit": int(request.unit), "other": -1, "amount": 0, "detail": String(request.name)})
+		return true
+	return false
+
+
+# ---- 様子の合図（#1578 段階 H2、仕様 docs/codex/tasks/BATTLE-HOOKS.md §1 の H2・§2.4・§3.1 の 5-1(e)・§3.3） ----
+
+# 「同じ人物」を引く（§2.4）。今は出撃枠の本人（隊長）の人材 ID。人材でないユニットは ""。
+#   写しの元は BATTLE-SUMMON-SKILLS の S3 で足す。
+func origin_of(unit: int) -> String:
+	if unit < 0 or unit >= n:
+		return ""
+	return _unit_person_id(unit)
+
+
+# 様子の合図の登録があるか（型の常に効く合図の行、または watch の行）。
+func _hook_has_state_regs() -> bool:
+	if not _hook_own_state.is_empty():
+		return true
+	for row: Dictionary in _hooks.list:
+		if BattleHooks.STATE_IDS.has(String(row.on)):
+			return true
+	return false
+
+
+# watch の様子の合図の行を見張られる人ごとに分ける（通し番号の順）。
+func _hook_watch_rows_by_unit() -> Dictionary:
+	var by_unit := {}
+	for row: Dictionary in _hooks.list:
+		if BattleHooks.STATE_IDS.has(String(row.on)):
+			var unit := int(row.unit)
+			if not by_unit.has(unit):
+				by_unit[unit] = []
+			by_unit[unit].append(row)
+	return by_unit
+
+
+# unit の様子の合図の登録（型の常に効く合図の行の順 → watch の通し番号の順）。
+#   fresh：この刻みに付いたばかりの watch（その刻みの変化は出さない。§2.2 の効き始め）。
+func _hook_state_regs(unit: int, by_unit: Dictionary) -> Array[Dictionary]:
+	var regs: Array[Dictionary] = []
+	var type_number := utype[unit] if unit < utype.size() else -1
+	if type_number >= 0 and type_number < type_ids.size() and _hook_own_state.has(type_number):
+		for item: Array in _hook_own_state[type_number]:
+			regs.append({"on": String(item[1]), "params": item[2], "key": "o%d" % int(item[0]), "fresh": false,
+				"reg": {"t": "own", "skill": type_ids[type_number], "index": int(item[0])}})
+	for row: Dictionary in by_unit.get(unit, []):
+		regs.append({"on": String(row.on), "params": row.params, "key": "w%d" % int(row.seq),
+			"fresh": int(row.seq) >= _hook_state_seq, "reg": {"t": "watch", "seq": int(row.seq)}})
+	return regs
+
+
+# 前の刻みの記録が「前の刻み」のものか確かめ、古ければ捨てる（合図の係を通らなかった刻みがあったとき）。
+func _hook_check_live() -> void:
+	if _hook_state_tick != native_tick and _hook_state_tick != native_tick - 1:
+		_hook_prev.clear()
+		_hook_state_seq = _hooks.seq
+	_hook_state_tick = native_tick
+
+
+# 前の刻みの記録を今の状態から取り直す（戻った後・読み込んだ後・戦闘の始め。§3.3）。何も出さない。
+func _hook_rebaseline() -> void:
+	_hook_prev.clear()
+	_hook_state_tick = native_tick
+	_hook_state_seq = _hooks.seq
+	if _skill_hit_runner != null and _hook_has_state_regs():
+		_hook_units = _hook_watched_units()
+		_hook_state_pass(false)
+
+
+# watch を付けた人の、記録の無い欄だけを今の状態で埋める（付けた刻みに出さず、次の刻みから比べられるように）。
+func _hook_fill_baseline(unit: int) -> void:
+	if unit < 0 or unit >= n or unit >= alive.size() or alive[unit] == 0:
+		return
+	_hook_check_live()
+	_hook_touch_budget = BattleHooks.TOUCH_PAIR_LIMIT
+	var regs := _hook_state_regs(unit, _hook_watch_rows_by_unit())
+	if regs.is_empty():
+		return
+	var rec := _hook_state_unit(unit, regs, {}, false, {})
+	var old: Dictionary = _hook_prev.get(unit, {})
+	for key: String in rec:
+		if key == "areas" or key == "touch":
+			var merged: Dictionary = old.get(key, {})
+			for sub: Variant in rec[key]:
+				if not merged.has(sub):
+					merged[sub] = rec[key][sub]
+			old[key] = merged
+		elif not old.has(key):
+			old[key] = rec[key]
+	_hook_prev[unit] = old
+
+
+# 見張られている人（番号の小さい順）の様子を前の刻みの記録と比べ、出来事を持ち越しの列へ入れる。fire が偽なら記録だけ取る。
+func _hook_state_pass(fire: bool) -> void:
+	_hook_check_live()
+	_hook_touch_budget = BattleHooks.TOUCH_PAIR_LIMIT
+	var by_unit := _hook_watch_rows_by_unit()
+	var units: Array = _hook_units.keys()
+	units.sort()
+	var next := {}
+	var ctx := {}
+	for unit: int in units:
+		if unit < 0 or unit >= n or unit >= alive.size() or alive[unit] == 0:
+			continue    # 倒れた人は出さない（外れた・出たも）
+		var regs := _hook_state_regs(unit, by_unit)
+		if regs.is_empty():
+			continue
+		next[unit] = _hook_state_unit(unit, regs, _hook_prev.get(unit, {}), fire, ctx)
+	_hook_prev = next
+
+
+# 1人ぶんの様子の合図。出す順は 体力 → 状態（状態 ID の順）→ 区域（区域名の順）→ 触れた（相手の番号の順）。
+#   戻り値は今の記録。記録の無い欄・付いたばかりの watch は何も出さない。
+func _hook_state_unit(unit: int, regs: Array[Dictionary], old: Dictionary, fire: bool, ctx: Dictionary) -> Dictionary:
+	var rec := {}
+	var hp_regs: Array[Dictionary] = []
+	var status_regs: Array[Dictionary] = []
+	var area_regs: Array[Dictionary] = []
+	var touch_regs: Array[Dictionary] = []
+	for reg: Dictionary in regs:
+		match String(reg.on):
+			"hp_below":
+				hp_regs.append(reg)
+			"status_added", "status_removed":
+				status_regs.append(reg)
+			"area_enter", "area_exit":
+				area_regs.append(reg)
+			"touch":
+				touch_regs.append(reg)
+	if not hp_regs.is_empty():
+		# 体力の％は「体力 × 100 ÷ 最大」の順で出す（整数の体力なら端数が出ず、30％ちょうどが 30.0 になる）。
+		var pct := 100.0
+		if unit < max_hp.size() and max_hp[unit] > 0.0:
+			pct = float(hp[unit]) * 100.0 / float(max_hp[unit])
+		rec["pct"] = pct
+		if fire and old.has("pct"):
+			var was: float = old.pct
+			for reg: Dictionary in hp_regs:
+				var percent := float(reg.params.percent)
+				if not reg.fresh and was >= percent and pct < percent:
+					_hooks_push_state(unit, "hp_below", -1, pct, null, reg)
+	if not status_regs.is_empty():
+		var now_status := {}
+		var list: PackedInt32Array = native.get_unit_effects(unit)
+		for row in range(0, list.size(), 3):
+			if list[row] >= 0 and list[row] < effect_ids.size():
+				now_status[effect_ids[list[row]]] = list[row + 1]
+		rec["status"] = now_status
+		if fire and old.has("status"):
+			var was_status: Dictionary = old.status
+			var ids: Array = now_status.keys()
+			for id: Variant in was_status:
+				if not now_status.has(id):
+					ids.append(id)
+			ids.sort()
+			for id: String in ids:
+				var added := now_status.has(id) and not was_status.has(id)
+				var removed := was_status.has(id) and not now_status.has(id)
+				if not added and not removed:
+					continue
+				var on_id := "status_added" if added else "status_removed"
+				for reg: Dictionary in status_regs:
+					if reg.fresh or String(reg.on) != on_id or (reg.params.has("status") and String(reg.params.status) != id):
+						continue
+					_hooks_push_state(unit, on_id, -1, int(now_status[id]) if added else 0, id, reg)
+	if not area_regs.is_empty():
+		var names := {}
+		for reg: Dictionary in area_regs:
+			names[String(reg.params.area)] = true
+		var name_list: Array = names.keys()
+		name_list.sort()
+		var now_areas := {}
+		var was_areas: Dictionary = old.get("areas", {})
+		var cell := Vector2i(pos[unit].floor())
+		for area_name: String in name_list:
+			if not map.areas.has(area_name):
+				if not _hook_warned_areas.has(area_name):
+					_hook_warned_areas[area_name] = true
+					push_warning("合図の区域「%s」が地図にありません。この区域の合図は動きません。" % area_name)
+				continue
+			var inside: bool = (map.areas[area_name] as Rect2i).has_point(cell)
+			now_areas[area_name] = inside
+			if fire and was_areas.has(area_name) and bool(was_areas[area_name]) != inside:
+				var area_on := "area_enter" if inside else "area_exit"
+				for reg: Dictionary in area_regs:
+					if not reg.fresh and String(reg.on) == area_on and String(reg.params.area) == area_name:
+						_hooks_push_state(unit, area_on, -1, 0, area_name, reg)
+		rec["areas"] = now_areas
+	if not touch_regs.is_empty():
+		var now_touch := {}
+		var was_touch: Dictionary = old.get("touch", {})
+		var hits: Array = []    # [相手, 登録の順, 隙間, 登録]
+		for rank in touch_regs.size():
+			var reg: Dictionary = touch_regs[rank]
+			var found: Variant = _hook_touch_partners(unit, reg.params, ctx)
+			if found == null:
+				continue    # 打ち切られた登録は記録しない（次の刻みは取り直しになり、何も出ない）
+			now_touch[reg.key] = found
+			if fire and not reg.fresh and was_touch.has(reg.key):
+				var before: Dictionary = was_touch[reg.key]
+				for partner: int in found:
+					if not before.has(partner):
+						hits.append([partner, rank, float(found[partner]), reg])
+		hits.sort_custom(_hook_touch_before)
+		for hit: Array in hits:
+			_hooks_push_state(unit, "touch", int(hit[0]), maxf(0.0, float(hit[2])), null, hit[3])
+		rec["touch"] = now_touch
+	return rec
+
+
+static func _hook_touch_before(a: Array, b: Array) -> bool:
+	if a[0] != b[0]:
+		return a[0] < b[0]
+	return a[1] < b[1]
+
+
+# 登録 params の指定に合う相手のうち、体の縁どうしの隙間が distance 以下の者 {相手: 隙間}。
+#   比べる組は1刻み TOUCH_PAIR_LIMIT まで。越えたら null（相手の番号の小さい順に打ち切り、警告は1戦闘1回）。
+func _hook_touch_partners(unit: int, params: Dictionary, ctx: Dictionary) -> Variant:
+	var limit := float(params.distance) + 1e-5
+	var found := {}
+	var here := pos[unit]
+	var own_radius := radius[unit]
+	for partner: int in _hook_touch_candidates(unit, params, ctx):
+		if partner == unit:
+			continue
+		if _hook_touch_budget <= 0:
+			if not _hook_warned_touch:
+				_hook_warned_touch = true
+				push_warning("合図「触れた」で1刻みに比べる組は%d組までです。超えた分は比べません。" % BattleHooks.TOUCH_PAIR_LIMIT)
+			return null
+		_hook_touch_budget -= 1
+		var gap := here.distance_to(pos[partner]) - own_radius - radius[partner]
+		if gap <= limit:
+			found[partner] = gap
+	return found
+
+
+# 相手の候補（生きている者を番号の小さい順に）。to＝その1人、origin＝その人材の本人、same_origin＝同じ人物（side は上から絞る）、
+#   無ければ side（ally／enemy／both）で絞る。
+func _hook_touch_candidates(unit: int, params: Dictionary, ctx: Dictionary) -> Array:
+	if not ctx.has("alive"):
+		var living: Array = []
+		for u in mini(n, alive.size()):
+			if alive[u] != 0:
+				living.append(u)
+		ctx["alive"] = living
+		ctx["lists"] = {}
+		var by_person := {}
+		var person_of := {}
+		for person: String in _battle_person_slots:
+			for squad: int in _battle_person_slots[person]:
+				if squad < squad_members.size() and not squad_members[squad].is_empty():
+					var leader := squad_members[squad][0]
+					if not by_person.has(person):
+						by_person[person] = []
+					by_person[person].append(leader)
+					person_of[leader] = person
+		for person: String in by_person:
+			(by_person[person] as Array).sort()
+		ctx["by_person"] = by_person
+		ctx["person_of"] = person_of
+	var side: String = params.get("side", "both")
+	if params.has("to"):
+		var target := int(params.to)
+		return [target] if target >= 0 and target < n and target < alive.size() and alive[target] != 0 else []
+	if params.has("origin") or params.get("same_origin", false):
+		var person := String(params.origin) if params.has("origin") else String(ctx.person_of.get(unit, ""))
+		var picked: Array = []
+		if person.is_empty():
+			return picked
+		for partner: int in ctx.by_person.get(person, []):
+			if partner < alive.size() and alive[partner] != 0 and (side == "both" or (team[partner] == team[unit]) == (side == "ally")):
+				picked.append(partner)
+		return picked
+	if side == "both":
+		return ctx.alive
+	var key := "%s%d" % [side, team[unit]]
+	if not ctx.lists.has(key):
+		var list: Array = []
+		for u: int in ctx.alive:
+			if (team[u] == team[unit]) == (side == "ally"):
+				list.append(u)
+		ctx.lists[key] = list
+	return ctx.lists[key]
+
+
+# 様子の合図の出来事を、その登録だけに向けて持ち越しの列へ入れる（上限を越えたら入れず、警告を1戦闘1回出す）。
+func _hooks_push_state(unit: int, on: String, other: int, amount: Variant, detail: Variant, reg: Dictionary) -> void:
+	if _hooks.queue.size() >= BattleHooks.CARRY_LIMIT + BattleHooks.FIRE_LIMIT:
+		_hook_carry_overflow()
+		return
+	_hooks.queue.append({"on": on, "unit": unit, "other": other, "amount": amount, "detail": detail,
+		"reg": (reg.reg as Dictionary).duplicate()})
 
 
 # 持ち越しの上限を超えて合図を捨てた（1戦闘1回だけ警告）。
@@ -2603,6 +3034,10 @@ func _run_hook_queue(raised: Array) -> int:
 				push_warning("合図のLua（%s）: %s" % [type_ids[type_number], result.problem])
 			continue
 		_apply_lua_result(result, watcher, unit, type_number, raised)
+		var event_name: Variant = result.get("battle_event")
+		if event_name is String and not event_name.is_empty():
+			_battle_event_new.append({"name": event_name, "unit": unit, "watcher": watcher, "skill": type_ids[type_number],
+				"origin": origin_of(unit), "tick": tick})
 	return index
 
 
@@ -2760,6 +3195,9 @@ func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Diction
 	if skill.kind == "ally_buff" and not native.has_method(&"set_unit_type_ally_buff"):
 		_target_warn("この戦闘ライブラリは補助の技（%s）に対応していません。攻撃しない技として使わず、普通の兵として出します。" % skill.name)
 		return false
+	if skill.kind == CombatSkill.Classic.KIND and not native.has_method(&"supports_classic_skill"):
+		_target_warn("この戦闘ライブラリは原作式の技（%s）にまだ対応していません。普通の兵として出します。" % skill.name)
+		return false
 	var pulses := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
 	var method := CombatSkill.native_method(String(skill.kind), pulses, skill.has("arc_height"),
 		skill.get("arc_drop", false), skill.has("orbit_radius"), skill.has("rehit_distance"))
@@ -2779,6 +3217,9 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var skill: Variant = squad.get("leader_skill")
 		var custom := _supported_personal_skill(skill, type_index, catalog)
 		var followup: Dictionary = {}
+		if custom and skill.kind == CombatSkill.Classic.KIND:
+			# 原作式の技（#1493）：部品の一覧は型を足すときに C++ へ登録する（homing の続きの代わりにここで運ぶ）。
+			followup = {"classic": squad.get("leader_classic", {})}
 		if custom and skill.kind == "homing_shot" and native.has_method(&"set_unit_type_impact_field_effect"):
 			var saved_followup: Variant = squad.get("leader_impact_followup")
 			if saved_followup is Dictionary:
@@ -2926,6 +3367,9 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			def = def.duplicate()
 			def["fixed_strike"] = {"duration": strike.duration, "hit_start": config.hit_start,
 				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
+	var classic: Dictionary = followup.get("classic", {})
+	if followup.has("classic"):
+		followup = {}
 	if skill.is_empty():
 		# 兵種に直接書いた hooks は読まない（兵全員に付けない。#1539 §12-3）。技（passive・hooks）経由だけ写す。
 		if def.has("hooks"):
@@ -2935,11 +3379,16 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 		def = CombatSkill.apply(def, skill, type_index)
 		if vt_combat:
 			def = UnitStats.with_skill_damage(def, skill)
+			# 原作式の技の魔力は入口の部品の mp（発動のたびに減らす）。
+			if skill.kind == CombatSkill.Classic.KIND and float(classic.get("mp", 0.0)) > 0.0:
+				def[UnitStats.SKILL_MP] = float(classic.mp)
 	CombatSkill.apply_homing_followups(def, followup)
 	types.append(def)
 	type_ids.append(id)
 	native.add_unit_type(def)
 	set_native_vt_type(index, def)
+	if not skill.is_empty() and skill.kind == CombatSkill.Classic.KIND:
+		_register_classic_skill(index, String(skill.name), classic)
 	var circle: Dictionary = def.get("area_burst", {})
 	if circle.has("arc_height") and native.has_method(&"get_arc_shots"):
 		area_pulses_enabled = true
@@ -2948,6 +3397,29 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 		if native.set_area_burst_repeat(index, pulse_count, float(circle.get("pulse_interval", CombatSkill.PULSE_INTERVAL_DEFAULT))):
 			area_pulses_enabled = true
 	return index
+
+
+# 原作式の技（#1493 段階2）：部品を C++ に足し、つなぎ（next など）を番号で入れ、兵種に持たせる。
+# 解決できなかった技（resolve が空）は登録せず知らせる（兵種は普通の兵として動く）。
+func _register_classic_skill(type_number: int, label: String, classic: Dictionary) -> void:
+	var parts: Variant = classic.get("parts")
+	if not parts is Array or parts.is_empty():
+		_target_warn("原作式の技（%s）の部品を読めませんでした。普通の兵として出します。" % label)
+		return
+	var numbers := PackedInt32Array()
+	for part: Dictionary in parts:
+		numbers.append(native.add_classic_part(CombatSkill.Classic.native_part(part, _vt_attr_index)))
+	for link: Array in classic.get("next", []):
+		var targets := PackedInt32Array()
+		for to: int in link[2]:
+			targets.append(numbers[to])
+		native.set_classic_part_next(numbers[link[0]], link[1], targets)
+	var skill_number: int = native.add_classic_skill(numbers[int(classic.get("entry", 0))])
+	if skill_number < 0 or not native.set_unit_type_classic_skill(type_number, skill_number,
+			float(classic.get("range_min", 0.0)), float(classic.get("check", 0.0))):
+		_target_warn("原作式の技（%s）を兵種に登録できませんでした。普通の兵として出します。" % label)
+		return
+	classic_enabled = true
 
 
 # ---------- 補助の技と対象選び（#1383 成長⑤） ----------
@@ -3243,7 +3715,84 @@ func _unit_read(what: String, unit: int, extra: Variant) -> Variant:
 				if list[row] == effect:
 					return true
 			return false
+		"unit_stat":
+			return _unit_stat(unit, String(extra)) if extra is String else null
+		"unit_stat_consti":
+			return _unit_stat_consti(unit, String(extra)) if extra is String else null
+		"unit_stat_custom":
+			var custom: Variant = _unit_stat_def(unit).get("custom")
+			var value: Variant = custom.get(extra) if custom is Dictionary and extra is String else null
+			return float(value) if Growth.is_number(value) else null
 	return null
+
+
+# Lua の unit_stat（#1582、BATTLE-VT-COMBAT.md §1）：原作と同じ名前の能力を読む（読むだけ）。
+#   兵種の値にレベルの加算（attack・defense・move・hp）を足した値。効果・装備の一時的な倍率は入れない。
+#   speed は行動の速さ（書いていなければ今の cooldown と同じ間隔になる値）、move は移動の速さ。知らない名前は nil。
+func _unit_stat(unit: int, stat: String) -> Variant:
+	var def := _unit_stat_def(unit)
+	var bonus := _unit_stat_bonus(unit)
+	match stat:
+		"hp":
+			return max_hp[unit]
+		"attack":
+			return _unit_stat_number(def, "atk", 1.0) + float(bonus.get("atk", 0.0))
+		"defense":
+			return _unit_stat_number(def, "def", 0.0) + float(bonus.get("def", 0.0))
+		"move":
+			return _unit_stat_number(def, "speed", 1.0) + float(bonus.get("speed", 0.0))
+		"speed":
+			if Growth.is_number(def.get(UnitStats.ACTION_SPEED)):
+				return maxf(0.0, float(def[UnitStats.ACTION_SPEED]))
+			var vt_rules: Variant = rules.get("vt")
+			var border: Variant = vt_rules.get("action_border", 4000.0) if vt_rules is Dictionary else 4000.0
+			return (float(border) if Growth.is_number(border) else 4000.0) / (maxf(_unit_stat_number(def, "cooldown", 1.0), dt) * 100.0)
+		"mp", "magic", "magdef", "dext", "hprec", "mprec", "brave":
+			return _unit_stat_number(def, stat, 0.0)
+		"summon_max":
+			var value: Variant = def.get("summon_max")
+			return float(value) if Growth.is_number(value) else null
+	return null
+
+
+# 耐性 consti の1つの属性（ID・表示名のどちらでも）。書いていなければ 5。属性の一覧に無い名前は nil。
+func _unit_stat_consti(unit: int, attr: String) -> Variant:
+	var index := _vt_attr_index
+	if index.is_empty():
+		if _unit_stat_attr_index.is_empty():
+			_unit_stat_attr_index = UnitStats.attribute_index(UnitStats.load_attributes())
+		index = _unit_stat_attr_index
+	var table: Variant = _unit_stat_def(unit).get("consti")
+	if table is Dictionary:
+		for key: Variant in table:
+			var same: bool = String(key) == attr or (index.has(String(key)) and index.get(String(key)) == index.get(attr, -1))
+			if same and Growth.is_number(table[key]):
+				return float(clampi(roundi(float(table[key])), 0, UnitStats.CONSTI_MAX))
+	return float(UnitStats.CONSTI_DEFAULT) if index.has(attr) else null
+
+
+# ユニットの今の型（変身の後はその型）の定義。
+func _unit_stat_def(unit: int) -> Dictionary:
+	return types[utype[unit]] if unit < utype.size() and utype[unit] >= 0 and utype[unit] < types.size() else {}
+
+
+# レベルの能力の加算。経験値の記録があればそこから求める（巻き戻し・途中保存でもレベルと合う）。
+#   無ければ C++ に渡したときの控え（経験値の無い戦闘で出撃時のレベルだけ効く場合）。
+func _unit_stat_bonus(unit: int) -> Dictionary:
+	if growth != null and growth.units.has(unit):
+		var info: Dictionary = growth.units[unit]
+		var bonus := Growth.stat_bonus(info.def, int(info.level), info.personal, growth.rules)
+		var extra: Variant = info.get("extra", {})
+		for stat: String in Growth.STATS:
+			bonus[stat] = float(bonus[stat]) + (float(extra.get(stat, 0.0)) if extra is Dictionary else 0.0)
+		return bonus
+	return _unit_stat_growth.get(unit, {})
+
+
+# 定義の数の欄（数でなければ既定の値）。
+static func _unit_stat_number(def: Dictionary, key: String, fallback: float) -> float:
+	var value: Variant = def.get(key, fallback)
+	return float(value) if Growth.is_number(value) else fallback
 
 
 # 出撃枠の本人（出撃時に部隊の先頭だった隊長）なら人材ID、それ以外は ""。
@@ -3545,6 +4094,7 @@ func _rewind_restore(caster: int) -> int:
 	_sync_unit_info(0, native.unit_count())
 	_sync_squad_members(0, native.squad_count())
 	_pull()
+	_hook_rebaseline()
 	events.clear()
 	order_log.clear()
 	siege.log.clear()
@@ -3808,6 +4358,14 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.hook_seq = _hooks.seq
 		payload.hook_used = _hooks.checkpoint_used()
 		payload.hook_queue = _hooks.checkpoint_queue()
+	# 戦闘のイベントを待っているときだけ版9にして残す（#1603 §6。待っている要求と次の通し番号）。
+	if not _battle_events.is_empty():
+		payload.version = 9
+		var event_rows: Array = []
+		for request: Dictionary in _battle_events:
+			event_rows.append(request.duplicate())
+		payload.battle_events = event_rows
+		payload.battle_event_seq = _battle_event_seq
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -3858,6 +4416,9 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		_restore_growth(state)
 		_rewind_after_load()
 		_restore_objective_progress(progress)
+		# 待っている戦闘のイベントを、この画面側の sim から知らせ直す（候補の sim の知らせは画面に届かない）。
+		if not auto_finish_battle_events:
+			_announce_battle_events()
 		return true
 	if not _restore_checkpoint_state(state):
 		return false
@@ -3969,6 +4530,10 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if has_hooks and (int(state.version) < 9 or not state.has("hooks") or not state.has("hook_seq")
 			or not state.has("hook_used") or not state.has("hook_queue")):
 		return _checkpoint_error("保存された合図の見張りを読めません。")
+	# 戦闘のイベント（#1603 §6）：版9だけが持てる。2つの欄がそろっていること。
+	var has_events: bool = state.has("battle_events") or state.has("battle_event_seq")
+	if has_events and (int(state.version) < 9 or not state.has("battle_events") or not state.has("battle_event_seq")):
+		return _checkpoint_error("保存された戦闘のイベントの要求を読めません。")
 	if state.version == 1:
 		if not structures.list.is_empty() or not scenery.list.is_empty():
 			return _checkpoint_error("この版では耐久物と景観の状態を読めません。")
@@ -4017,6 +4582,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		if has_hooks and not BattleHooks.checkpoint_valid(state.hooks, state.hook_seq, state.hook_used, state.hook_queue,
 				probe.unit_count(), type_ids, types):
 			return _checkpoint_error("保存された合図の見張りを読めません。")
+		if has_events and not BattleHooks.events_valid(state.battle_events, state.battle_event_seq, probe.unit_count(), type_ids):
+			return _checkpoint_error("保存された戦闘のイベントの要求を読めません。")
 	if not native.restore_checkpoint(state.native):
 		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
 	# 台本の指示・結果の合図の組み直しより前、_pull() より前に、物語の時計との差を戻す（#1427 §3.1）。
@@ -4034,6 +4601,17 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	_hook_damage.clear()
 	_hook_levelups.clear()
 	_hook_warned_carry = false
+	# 戦闘のイベントを待っている要求（欄が無ければ空）。読んだ要求は知らせ直す対象にする（下の _finish の後）。
+	_battle_events.clear()
+	_battle_event_fresh.clear()
+	_battle_event_new.clear()
+	_battle_event_warned_wait = false
+	# 通し番号は戦闘の中で増えるだけ（再利用しない）。欄が無い保存でも今の値を下げない。
+	if has_events:
+		_battle_event_seq = maxi(_battle_event_seq, int(state.battle_event_seq))
+		for request: Dictionary in state.battle_events:
+			_battle_events.append(request.duplicate())
+			_battle_event_fresh.append(request.duplicate())
 	# C++ への入れ直しは _finish_checkpoint_restore（_pull の前）で行う。
 	_skill_seals = {}
 	if has_seals:
@@ -4085,6 +4663,9 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if state.version >= 4:
 		effect_names.assign(state.effect_names)
 	_finish_checkpoint_restore()
+	# 待っている戦闘のイベントを知らせ直す。画面の無い戦闘（auto_finish）は次の step() で終える。
+	if not auto_finish_battle_events:
+		_announce_battle_events()
 	return true
 
 
@@ -4139,6 +4720,7 @@ func _finish_checkpoint_restore() -> void:
 	_sync_unit_info(0, native.unit_count())
 	_sync_squad_members(0, native.squad_count())
 	_pull()
+	_hook_rebaseline()
 	view_events.clear()
 	object_cells_changed.clear()
 	events.clear()
@@ -4244,6 +4826,18 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_rewind_loaded_used = candidate._rewind_loaded_used
 	_timers = candidate._timers
 	_hooks = candidate._hooks
+	# 合図の出来事の持ち越しと警告は、古い戦闘の分を残さない（前の刻みの記録は _finish_checkpoint_restore が取り直す）。
+	_hook_damage.clear()
+	_hook_levelups.clear()
+	_hook_warned_carry = false
+	# 戦闘のイベントの待ち：保存の要求へ置き換える。古い要求・未通知・待ちの警告は消す。通し番号は下げない。
+	_battle_events = candidate._battle_events.duplicate(true)
+	_battle_event_fresh.clear()
+	for request: Dictionary in _battle_events:
+		_battle_event_fresh.append(request.duplicate())
+	_battle_event_new.clear()
+	_battle_event_warned_wait = false
+	_battle_event_seq = maxi(_battle_event_seq, candidate._battle_event_seq)
 	_skill_seals = candidate._skill_seals
 	types = candidate.types
 	type_ids = candidate.type_ids

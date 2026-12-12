@@ -1,7 +1,7 @@
 # #1482 段階④：新方式（"combat": "vt"）の状態異常の掛かり方（BATTLE-VT-COMBAT.md §3.2・§5）。
 #   耐性 α＝10 で掛からない、dext の差で掛かるまでの命中数が変わる、吸血・魔吸・即死、
 #   毒の間は hprec なし、沈黙の間は mprec なし・魔力の技を撃てない、麻痺の間は行動しない、
-#   掛かっている間は対応する Ex の効果がかかる（battle_sim）、新方式の途中保存（版32）で状態の値が戻ること、
+#   掛かっている間は対応する Ex の効果がかかる（battle_sim）、新方式の途中保存（版33）で状態の値が戻ること、
 #   旧方式は照合値・途中保存の中身が今と同じことを確かめる。
 # 使い方：godot --headless --path . --script res://tests/check_vt_status.gd
 extends SceneTree
@@ -169,14 +169,14 @@ func _check_death() -> void:
 	_check(weak, "量 100（200 − 200×0.5）は境目を超えないので即死しない")
 
 
-# 新方式の途中保存：版32で状態の値が保存され、別の戦闘へ読み戻すと同じ値に戻り、同じ戦闘が続く。
+# 新方式の途中保存：版33で状態の値が保存され、別の戦闘へ読み戻すと同じ値に戻り、同じ戦闘が続く。
 func _check_checkpoint() -> void:
 	var original := _status_duel()
 	for i in 47:
 		original.step()
 	var bytes: PackedByteArray = original.capture_checkpoint()
 	var status: PackedFloat32Array = original.get_vt_status()
-	_check(bytes.size() > 8 and bytes.decode_u32(4) == 32, "新方式の戦闘は途中保存の版 32（状態の値を書く）")
+	_check(bytes.size() > 8 and bytes.decode_u32(4) == 33, "新方式の戦闘は途中保存の版 33（状態の値を書く）")
 	_check(status.size() == 14 and Array(status).any(func(v: float) -> bool: return v < 100.0), "47 刻み後は状態の値が減っている（%s）" % status)
 	var restored := _status_duel()
 	if not _check(restored.restore_checkpoint(bytes), "新方式の途中保存を読み戻せる"):
@@ -191,7 +191,8 @@ func _check_checkpoint() -> void:
 		"読み戻した後も同じように掛かり、戻る（状態の値・体力・照合値）")
 
 
-# 版31（状態の値なし）の途中保存：版32の保存から各ユニットの状態の値（7×4バイト）を取り除き、版を31に直して読む。
+# 版32（状態の値なし。版32は原作式の技の弾 #1493 の版）の途中保存：版33の保存から各ユニットの状態の値（7×4バイト）を
+# 取り除き、版を32に直して読む。
 # 状態の値はユニットの記録の最後にあるので、get_vt_status() の値の並びを保存の中から探して取り除く。
 func _check_old_checkpoint() -> void:
 	var original := _status_duel()
@@ -212,18 +213,18 @@ func _check_old_checkpoint() -> void:
 		cut = cut.slice(0, at) + cut.slice(at + pattern.size())
 		from = at
 		found += 1
-	if not _check(found == 2, "版32の保存から2人分の状態の値（7×4バイト）を取り除けた"):
+	if not _check(found == 2, "版33の保存から2人分の状態の値（7×4バイト）を取り除けた"):
 		return
-	cut.encode_u32(4, 31)
+	cut.encode_u32(4, 32)
 	cut.resize(cut.size() + 8)
 	cut.encode_s64(cut.size() - 8, _fnv1a(cut.slice(0, cut.size() - 8)))
 	var restored := _status_duel()
-	if not _check(restored.restore_checkpoint(cut), "版31の新方式の途中保存を読める"):
+	if not _check(restored.restore_checkpoint(cut), "版32の新方式の途中保存を読める"):
 		return
 	var full := PackedFloat32Array()
 	full.resize(status.size())
 	full.fill(100.0)
-	_check(restored.get_vt_status() == full, "版31の読み戻しは状態の値が全員満タン")
+	_check(restored.get_vt_status() == full, "版32の読み戻しは状態の値が全員満タン")
 	_check(restored.get_vt_gauges() == gauges and restored.get_vt_mp() == mp, "ゲージ・魔力は保存した値のまま")
 
 

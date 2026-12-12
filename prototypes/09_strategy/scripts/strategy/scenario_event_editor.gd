@@ -92,6 +92,8 @@ var _play_scene_button: Button
 var _add_scene_button: Button
 var _duplicate_scene_button: Button
 var _delete_scene_button: Button
+var _settings_toggle: Button
+var _settings_panel: ScrollContainer
 var _fields: VBoxContainer
 var _status: Label
 var _shot: Shot
@@ -126,6 +128,12 @@ func _ready() -> void:
 	_events.custom_minimum_size.x = 225
 	_events.item_selected.connect(func(i: int): select_event(i))
 	bar.add_child(_events)
+	_settings_toggle = Button.new()
+	_settings_toggle.name = &"StoryEventSettingsToggle"
+	_settings_toggle.toggle_mode = true
+	_settings_toggle.add_theme_color_override("font_color", Color("#91e2ff"))
+	_settings_toggle.toggled.connect(_show_event_settings)
+	bar.add_child(_settings_toggle)
 	_button(bar, "イベントを足す", add_event)
 	_duplicate_event_button = _button(bar, "イベントを複製", duplicate_event)
 	_duplicate_event_button.name = &"StoryDuplicateEvent"
@@ -187,13 +195,13 @@ func _ready() -> void:
 	var detail := HSplitContainer.new()
 	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(detail)
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.x = 390
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	detail.add_child(scroll)
+	_settings_panel = ScrollContainer.new()
+	_settings_panel.custom_minimum_size.x = 390
+	_settings_panel.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	detail.add_child(_settings_panel)
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(_fields)
+	_settings_panel.add_child(_fields)
 	_shot = Shot.new()
 	_shot.saved_shots = edit_state.saved_shots
 	_shot.edited.connect(_shot_changed)
@@ -203,6 +211,11 @@ func _ready() -> void:
 	select_event(0 if not scenario.get("events", []).is_empty() else -1)
 	if edit_state.is_dirty():
 		_update_edit_status()
+
+
+func _show_event_settings(open: bool) -> void:
+	_settings_toggle.text = ("▼ " if open else "▶ ") + "イベント設定"
+	_settings_panel.visible = open or not _settings_toggle.visible
 
 
 func _event() -> Dictionary:
@@ -598,6 +611,8 @@ func _rebuild() -> void:
 		c.queue_free()
 	_shot.hide()
 	var n := _node()
+	_settings_toggle.visible = n.get("kind") == "shot"
+	_show_event_settings(_settings_toggle.button_pressed)
 	if n.get("kind") != "shot":
 		_shot.end_edit_session()
 	var event := _event()

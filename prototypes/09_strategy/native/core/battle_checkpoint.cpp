@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 32;
+constexpr uint32_t VERSION = 33;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -113,6 +113,9 @@ struct BattleCheckpoint {
 	template <class A> static void record(A &io, const ProjectileVolley &v) { record_volley(io, v); }
 	template <class A> static void record(A &io, ProjectileVolley &v) { record_volley(io, v); }
 	CHECKPOINT_RECORD(AreaBurstDef, v.radius, v.windup, v.pulse_count, v.pulse_interval)
+	// 版32：原作式の技の弾（#1493）。部品の表は保存せず、登録し直した今の表を使う。
+	CHECKPOINT_RECORD(ClassicShot, v.id, v.part, v.skill, v.owner, v.team, v.target, v.cast, v.pos, v.dir, v.travel,
+			v.w, v.h, v.wait, v.frame, v.order_cursor, v.done)
 	CHECKPOINT_RECORD(ArcShot, v.source, v.type, v.start_tick, v.impact_tick, v.origin, v.landing,
 			v.start_height, v.end_height)
 	template <class A, class T> static void record_field_def(A &io, T &v) {
@@ -198,8 +201,9 @@ struct BattleCheckpoint {
 		if (io.version >= 30) io(v.vt_action_gauge, v.vt_skill_gauge);
 		// 版31：新方式の今の魔力（§4、段階③）。版30以前は読み戻した後に型の最大で埋める（restore_checkpoint）。
 		if (io.version >= 31) io(v.vt_mp);
-		// 版32：新方式の状態異常の値（§5、段階④）。版31以前は読み戻した後に満タンで埋める（restore_checkpoint）。
-		if (io.version >= 32) io(v.vt_status);
+		// 版33：新方式の状態異常の値（§5、段階④）。版32以前は読み戻した後に満タンで埋める（restore_checkpoint）。
+		//   （版32は原作式の技の弾 #1493 が先に使った）
+		if (io.version >= 33) io(v.vt_status);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -228,6 +232,10 @@ struct BattleCheckpoint {
 		if (io.version >= 13) io(b.deadline_override);
 		if (io.version >= 16) io(b.defeated_skills_enabled);
 		if (io.version >= 23) io(b.arcs);
+		if (io.version >= 32) {
+			io(b.classic.shots, b.classic.next_id, b.classic.next_cast, b.classic.cast_counts, b.classic.first_cast,
+					b.classic.frame_count);
+		}
 	}
 
 	struct Writer {
@@ -745,9 +753,11 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	if (std::any_of(units.begin(), units.end(), [](const Unit &u) { return u.person >= 0; })) {
 		writer.version = 29;
 	}
-	// 新方式（rules.combat = "vt"）の戦闘だけ版32で保存し、行動のゲージ（版30）・魔力（版31）・状態異常の値（版32）を書く
-	// （旧方式の戦闘は従来の版のまま）。
-	if (rules.vt.enabled) writer.version = 32;
+	// 原作式の技（#1493）を登録した戦闘だけ版32で保存し、動いている弾を書く。
+	if (!classic_book.parts.empty()) writer.version = 32;
+	// 新方式（rules.combat = "vt"）の戦闘だけ版33で保存し、行動のゲージ（版30）・魔力（版31）・状態異常の値（版33）を書く
+	// （旧方式の戦闘は従来の版のまま。版33は版32の弾の欄も含む）。
+	if (rules.vt.enabled) writer.version = 33;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
@@ -788,7 +798,12 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].friendly_fire = types[i].friendly_fire;
 			// 新方式の能力・技の欄も型の記録に入らないので、登録した今の値を残す。
 			candidate.types[i].vt = types[i].vt;
+			// 原作式の技の番号と距離も型の記録に入らないので、登録した今の値を残す（#1493）。
+			candidate.types[i].classic_skill = types[i].classic_skill;
+			candidate.types[i].classic_range_min = types[i].classic_range_min;
+			candidate.types[i].classic_check = types[i].classic_check;
 		}
+		candidate.classic_book = classic_book;
 		candidate.rules.vt = rules.vt;
 		candidate.target_marks = target_marks;
 	}
@@ -798,9 +813,16 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			if (u.type >= 0 && u.type < (int)candidate.types.size()) u.vt_mp = std::max(0.0f, candidate.types[u.type].vt.mp);
 		}
 	}
-	// 版31以前の新方式の途中保存には状態異常の値が無いので、満タン（掛かっていない）で埋める。
-	if (version < 32 && candidate.rules.vt.enabled) {
+	// 版32以前の新方式の途中保存には状態異常の値が無いので、満タン（掛かっていない）で埋める。
+	if (version < 33 && candidate.rules.vt.enabled) {
 		for (Unit &u : candidate.units) u.vt_status.fill(candidate.rules.vt.status_hp);
+	}
+	// 弾の部品・技の番号が今の表の外なら、別の戦闘の保存なので読まない。
+	for (const ClassicShot &shot : candidate.classic.shots) {
+		if (shot.part < 0 || shot.part >= (int)candidate.classic_book.parts.size() || shot.skill < -1 ||
+				shot.skill >= (int)candidate.classic_book.skills.size()) {
+			return false;
+		}
 	}
 	candidate.has_ally_buffers = std::any_of(candidate.types.begin(), candidate.types.end(),
 			[](const UnitType &t) { return t.ally_buff.enabled; });

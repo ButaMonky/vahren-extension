@@ -49,6 +49,7 @@ var _grid_layer: GridLayer
 var _hp_layer: HpLayer
 var _homing_layer: HomingLayer
 var _piercing_layer: StraightBoltLayer
+var _classic_layer: StraightBoltLayer
 var _beam_layer: InstantBeamLayer
 var _beam_particles: SkillParticles
 var _projectile_particles: SkillParticles
@@ -308,6 +309,7 @@ class StraightBoltLayer extends Node2D:
 	var view
 	var method: StringName
 	var colors: PackedColorArray
+	var stride := 4        # 1発の数の個数（先頭4つが位置と向き。原作式の技は8）
 	var bolts := PackedFloat32Array()
 
 	func refresh() -> void:
@@ -317,14 +319,15 @@ class StraightBoltLayer extends Node2D:
 			queue_redraw()
 
 	func _draw() -> void:
-		for i in range(0, bolts.size(), 4):
-			var x := bolts[i]
-			var y := bolts[i + 1]
+		var o := 1 if stride == 8 else 0   # 原作式の技は先頭に部品の番号があるので1つずらす
+		for i in range(0, bolts.size(), stride):
+			var x := bolts[i + o]
+			var y := bolts[i + o + 1]
 			var height: float = view.renderer.ground_at(x, y)
 			var tip: Vector2 = view.world(x, y, height) - Vector2(0, 9)
 			if not view.cull_rect.grow(18).has_point(tip):
 				continue
-			var foot: Vector2 = view.world(x - bolts[i + 2] * 0.55, y - bolts[i + 3] * 0.55, height)
+			var foot: Vector2 = view.world(x - bolts[i + o + 2] * 0.55, y - bolts[i + o + 3] * 0.55, height)
 			var tail := foot - Vector2(0, 9)
 			draw_line(tail, tip, colors[0], 7.0, true)
 			draw_line(tail, tip, colors[1], 2.5, true)
@@ -730,6 +733,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		ch.queue_free()
 	_homing_layer = null
 	_piercing_layer = null
+	_classic_layer = null
 	_beam_layer = null
 	_beam_particles = null
 	_projectile_particles = null
@@ -842,6 +846,15 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		[Color(0.39, 0.82, 0.64, 0.42), Color("#a0efd3"), Color("#dbffeb")])
 	_chain_layer = _add_straight_bolts("chain_shot", &"get_chain_shots",
 		[Color(0.42, 0.64, 0.97, 0.52), Color("#9cdfff"), Color("#dfedff")]) as ChainBoltLayer
+	# 原作式の技（#1493 段階2）：絵（image）は段階4。今は向きの分かる仮の光の線で描く。
+	if sim.classic_enabled and sim.native.has_method("get_classic_shots"):
+		_classic_layer = StraightBoltLayer.new()
+		_classic_layer.view = self
+		_classic_layer.method = &"get_classic_shots"
+		_classic_layer.stride = 8
+		_classic_layer.colors = [Color(0.93, 0.83, 0.42, 0.45), Color("#fff0b0"), Color("#fffbe6")]
+		_classic_layer.z_index = 3
+		add_child(_classic_layer)
 	if sim.native.has_method("get_heal_events") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ally_heal")):
 		_heal_layer = HealLayer.new()
 		_heal_layer.view = self
@@ -2200,6 +2213,8 @@ func advance(delta: float) -> void:
 		_homing_layer.refresh()
 	if _piercing_layer != null:
 		_piercing_layer.refresh()
+	if _classic_layer != null:
+		_classic_layer.refresh()
 	if _beam_layer != null:
 		_beam_layer.advance(delta)
 	if _beam_particles != null:
