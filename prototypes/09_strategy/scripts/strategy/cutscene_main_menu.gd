@@ -155,6 +155,9 @@ func _preview_step(tenths: int) -> void:
 
 func _zoom(factor: float) -> void:
 	var line: Variant = board._timeline
+	if line._scale_level >= 0:
+		line.set_scale_level(line.scale_level() + (1 if factor > 1 else -1))
+		return
 	var ratio := clampf((board.time - line._view_start) / line._visible_duration(), 0, 1)
 	line._zoom = clampf(line._zoom * factor, 1.0, 32.0)
 	line._view_start = board.time - ratio * line._visible_duration()
