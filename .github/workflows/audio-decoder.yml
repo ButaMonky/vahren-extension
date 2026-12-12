@@ -1,0 +1,140 @@
+name: Bundled Windows audio decoder
+
+on:
+  pull_request:
+    branches: [prototypes-02-09]
+    paths:
+      - '.github/workflows/audio-decoder.yml'
+      - 'tools/release/**'
+      - 'prototypes/09_strategy/scripts/strategy/cutscene_*audio*.gd'
+      - 'prototypes/09_strategy/scripts/strategy/cutscene_canvas.gd'
+      - 'prototypes/09_strategy/scripts/strategy/cutscene_editor.gd'
+      - 'prototypes/09_strategy/scripts/strategy/scenario_assets.gd'
+      - 'prototypes/09_strategy/scripts/strategy/scenario_event_editor.gd'
+      - 'prototypes/09_strategy/tests/editor_cutscene_bundled_audio.gd'
+  workflow_dispatch:
+
+concurrency:
+  group: audio-decoder-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and stage the Windows decoder
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install cross compiler and fixture tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 nasm ffmpeg
+      - name: Build and use the same layout as the release ZIP
+        run: |
+          bundle="$RUNNER_TEMP/audio-decoder-build"
+          transfer="$RUNNER_TEMP/audio-decoder-transfer"
+          bash tools/release/build_audio_decoder.sh "$bundle"
+          VAHREN_AUDIO_DECODER_BUNDLE="$bundle" bash tools/release/build_release.sh --stage-audio-decoder "$transfer/game"
+          cmp "$bundle/ffmpeg.exe" "$transfer/game/bin/audio_decode/ffmpeg.exe"
+          for source in "$bundle"/source/*; do
+            cmp "$source" "$transfer/game/licenses/ffmpeg/${source##*/}"
+          done
+      - name: Reject modified and incomplete bundles before staging
+        run: |
+          bundle="$RUNNER_TEMP/audio-decoder-build"
+          modified="$RUNNER_TEMP/audio-decoder-altered"
+          rejected="$RUNNER_TEMP/audio-decoder-rejected"
+          cp -a "$bundle" "$modified"
+          expect_rejected() {
+            if VAHREN_AUDIO_DECODER_BUNDLE="$modified" bash tools/release/build_release.sh --stage-audio-decoder "$rejected"; then
+              echo "照合に通らないはずの同梱物を配置しました。" >&2
+              exit 1
+            fi
+            test ! -e "$rejected"
+          }
+          printf 'modified binary' >> "$modified/ffmpeg.exe"
+          expect_rejected
+          cp "$bundle/ffmpeg.exe" "$modified/ffmpeg.exe"
+          tail -n +2 "$bundle/SHA256SUMS" > "$modified/SHA256SUMS"
+          expect_rejected
+          printf 'different upstream source' >> "$modified/source/ffmpeg-9.1.tar.xz"
+          (
+            cd "$modified"
+            sha256sum -- ffmpeg.exe source/ffmpeg-9.1.tar.xz source/COPYING.LGPLv2.1 source/BUILD.txt source/build_audio_decoder.sh > SHA256SUMS
+          )
+          expect_rejected
+      - name: Synthesize audio fixtures on the build host
+        run: |
+          fixtures="$RUNNER_TEMP/audio-decoder-transfer/fixtures"
+          mkdir -p "$fixtures"
+          signal=(ffmpeg -hide_banner -loglevel error -nostdin -f lavfi -i sine=frequency=523:sample_rate=48000:duration=0.6)
+          "${signal[@]}" -c:a aac -f adts "$fixtures/sample.aac"
+          "${signal[@]}" -c:a alac "$fixtures/sample.m4a"
+          "${signal[@]}" -c:a libopus "$fixtures/sample.opus"
+          "${signal[@]}" -c:a libopus "$fixtures/sample.ogg"
+          "${signal[@]}" -c:a libvorbis "$fixtures/vorbis.ogg"
+          "${signal[@]}" -c:a pcm_s16be "$fixtures/sample.aiff"
+          "${signal[@]}" -c:a pcm_s16le "$fixtures/sample.caf"
+          "${signal[@]}" -c:a wmav2 "$fixtures/sample.wma"
+          "${signal[@]}" -c:a ac3 "$fixtures/sample.ac3"
+          "${signal[@]}" -c:a wavpack "$fixtures/sample.wv"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: audio-decoder-transfer
+          path: ${{ runner.temp }}/audio-decoder-transfer/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Play packaged audio on a clean Windows setup
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: audio-decoder-transfer
+          path: ${{ runner.temp }}/audio-decoder-transfer
+      - uses: ./.github/actions/setup-godot
+      - name: Verify native and bundled decoding without FFmpeg on PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $transfer = Join-Path $env:RUNNER_TEMP 'audio-decoder-transfer'
+          $project = (Resolve-Path -LiteralPath 'prototypes/09_strategy').Path
+          $bundle = Join-Path $project 'bin/audio_decode'
+          New-Item -ItemType Directory -Path $bundle -Force | Out-Null
+          Copy-Item -LiteralPath (Join-Path $transfer 'game/bin/audio_decode/ffmpeg.exe') -Destination $bundle
+          $profile = Join-Path $env:RUNNER_TEMP 'audio-decoder-profile'
+          New-Item -ItemType Directory -Path $profile | Out-Null
+          $env:APPDATA = $profile
+          $env:LOCALAPPDATA = $profile
+          $env:VAHREN_AUDIO_FIXTURES = Join-Path $transfer 'fixtures'
+          $env:VAHREN_REQUIRE_AUDIO_DECODER = '1'
+          $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
+          if (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue) {
+              throw 'PATH から FFmpeg を起動できる状態です。'
+          }
+          $failure = '^(?:ERROR|SCRIPT ERROR|NG)\b|\bleaked\b'
+          $importLog = Join-Path $env:RUNNER_TEMP 'audio-import.log'
+          & $env:GODOT_EXE --headless --audio-driver Dummy --path $project --import *> $importLog
+          if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath $importLog -Pattern $failure -Quiet)) {
+              Get-Content -LiteralPath $importLog -Tail 60
+              throw 'Godot の素材取り込みに失敗しました。'
+          }
+          $testLog = Join-Path $env:RUNNER_TEMP 'audio-playback.log'
+          & $env:GODOT_EXE --headless --audio-driver Dummy --path $project --script res://tests/editor_cutscene_bundled_audio.gd *> $testLog
+          $exitCode = $LASTEXITCODE
+          Get-Content -LiteralPath $testLog
+          if ($exitCode -ne 0 -or (Select-String -LiteralPath $testLog -Pattern $failure -Quiet) -or
+                  -not (Select-String -LiteralPath $testLog -Pattern '成功\s*[1-9][0-9]*、失敗\s*0\b' -Quiet)) {
+              throw '同梱した音声デコーダーの再生試験に失敗しました。'
+          }

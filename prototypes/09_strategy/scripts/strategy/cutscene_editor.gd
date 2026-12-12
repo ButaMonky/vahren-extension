@@ -2584,9 +2584,10 @@ class MediaDropJob extends RefCounted:
 			if extension in Canvas.IMAGE_EXTENSIONS:
 				problem = Canvas.asset_problem("portrait", path)
 			elif extension in Canvas.AUDIO_EXTENSIONS:
-				var seconds := Canvas.probe_audio_length(path)
+				var seconds := Canvas.probe_audio_length(path, _is_cancelled)
 				if seconds <= 0.0:
-					problem = "音声を開けませんでした　" + path.get_file()
+					problem = Canvas.ExternalAudio.MISSING_PROBLEM if Canvas.missing_audio_decoder(path) \
+						else "音声を開けませんでした　" + path.get_file()
 					break
 				audio_seconds += seconds
 				if audio_seconds > Canvas.NATIVE_AUDIO_MAX_SECONDS:
@@ -7773,9 +7774,10 @@ func _choose_asset(track: Dictionary) -> void:
 		chooser.filters = PackedStringArray([Canvas.audio_file_filter()])
 	chooser.file_selected.connect(func(path: String):
 		var source := ProjectSettings.localize_path(path)
-		if track.kind == "audio" and Canvas.load_audio(source) == null:
+		if track.kind == "audio" and Canvas.probe_audio_length(source) < 0.0:
 			_rebuild()
-			_label("音声を開けませんでした。選択した音声の形式と長さを確認してください。")
+			_label(Canvas.ExternalAudio.MISSING_PROBLEM if Canvas.missing_audio_decoder(source) \
+				else "音声を開けませんでした。選択した音声の形式と長さを確認してください。")
 		else:
 			var problem := Canvas.asset_problem(track.kind, path)
 			if problem.is_empty():

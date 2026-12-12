@@ -19,3 +19,5 @@ vahren-extension（試作版 {VERSION}）
 ・Godot Engine（MIT ライセンス）
 ・ゲームの中で使う部品（音の miniaudio・stb_vorbis・Signalsmith Stretch、物理の Bullet、
   Lua の luaAPI）のライセンスは game/licenses/ にあります。
+・追加の演出音声を読む FFmpeg（LGPL 2.1 以降）は game/bin/audio_decode/ に同梱しています。
+  対応するソース、ライセンス、組み立て方は game/licenses/ffmpeg/ にあります。
