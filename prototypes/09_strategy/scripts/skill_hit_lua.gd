@@ -246,6 +246,7 @@ function api.timer_set_after(u, name, seconds)
         if whole > ticks then ticks = whole end
         request_timer({"set", u, name, now + ticks})
     else
+        -- now==nil は下見（まだ刻みが無い）。値の検査だけなので ticks=1 の仮の印を返す。
         request_timer({"set", u, name, ticks})
     end
 end

@@ -48,6 +48,7 @@ func _initialize() -> void:
 		_winner_and_no_lua()
 		_chain()
 		_file_save()
+		_same_at_save()
 		_no_timer_same()
 	print("時限の印　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
@@ -388,7 +389,7 @@ func _file_save() -> void:
 		"範囲外の付けた人": func(s: Dictionary) -> void: s.timers[0].source = -1,
 		"通し番号の重なり": func(s: Dictionary) -> void: s.timers[1].seq = s.timers[0].seq,
 		"通し番号が次の番号以上": func(s: Dictionary) -> void: s.timer_seq = 2,
-		"もう過ぎた刻み": func(s: Dictionary) -> void: s.timers[0].at = 30,
+		"0以下の刻み": func(s: Dictionary) -> void: s.timers[0].at = 0,
 		"知らない技": func(s: Dictionary) -> void: s.timers[0].skill = "unknown_skill",
 		"空の名前": func(s: Dictionary) -> void: s.timers[0].name = "",
 		"同じ印の重なり": func(s: Dictionary) -> void: s.timers[1].unit = s.timers[0].unit,
@@ -405,6 +406,34 @@ func _file_save() -> void:
 		other.prepare_checkpoint()
 		_check(not other.restore_checkpoint(bad) and other.native_tick == 0 and other._timers.is_empty(),
 			"壊れた印の欄（%s）は拒否（%s）" % [label, other.checkpoint_problem])
+
+
+# 同じ at の印を65件付け、64件動いた刻みの後に保存→読み込み→次の刻みで残り1件が動く（合計65件が1回ずつ）。
+func _same_at_save() -> void:
+	var sim: RecordingSim = _battle("local x = 1", RECORD_LUA)
+	if not _check(sim.prepare_checkpoint(), "同じ時刻の印：途中保存の準備"):
+		return
+	var archer := _leader(sim, 0)
+	var dummy := _leader(sim, 1)
+	var skill := _skill_id(sim, archer)
+	_steps(sim, 3)
+	var at := sim.native_tick + 1
+	for i in 65:
+		sim._timers.put(dummy, "s%02d" % i, at, archer, skill)
+	sim.step()
+	var first := sim.notes.size()
+	_check(sim.native_tick == at and first == 64 and sim._timers.size() == 1, "1刻み目は64件で、1件が過ぎたまま残る（%d 件）" % first)
+	var bytes := sim.capture_checkpoint()
+	var loaded: RecordingSim = _battle("local x = 1", RECORD_LUA)
+	if not _check(loaded.prepare_checkpoint() and loaded.restore_checkpoint(bytes) and loaded._timers.size() == 1,
+			"at が保存時の刻み以下の印が残る保存も読める（%s）" % loaded.checkpoint_problem):
+		return
+	loaded.step()
+	var seen := {}
+	for note: Array in sim.notes + loaded.notes:
+		seen[String(note[1]).split("|")[0]] = int(seen.get(String(note[1]).split("|")[0], 0)) + 1
+	_check(loaded.notes.size() == 1 and seen.size() == 65 and not seen.values().has(2) and loaded._timers.is_empty(),
+		"読み込み後の次の刻みで残りが動き、65件がちょうど1回ずつ動く（%d 件）" % seen.size())
 
 
 # 257件の印の欄を作る（壊れた保存の試験）。

@@ -106,7 +106,8 @@ static func checkpoint_valid(rows: Variant, next_seq: Variant, unit_count: int, 
 		var bytes: int = String(row.name).to_utf8_buffer().size()
 		if bytes < 1 or bytes > NAME_BYTES:
 			return false
-		if row.at <= now or row.at > 2000000000:
+		# at <= now も許す（1刻み64件の打ち切りで過ぎた印や、勝敗の刻みの印が残るため。次の刻みで pop_due が拾う）。
+		if row.at < 1 or row.at > 2000000000:
 			return false
 		if not skills.has(row.skill):
 			return false
