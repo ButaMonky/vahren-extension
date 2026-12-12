@@ -4,6 +4,7 @@ extends RefCounted
 const Flow := preload("scenario_event.gd")
 const StrategyCore := preload("core.gd")
 const Composition := preload("cutscene_composition.gd")
+const Cuts := preload("cutscene_sample.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Growth := preload("res://scripts/growth.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
@@ -131,7 +132,8 @@ func open(path: String, allow_unresolved_refs := false, allow_missing_assets := 
 		return ERR_INVALID_DATA
 	var opened: Dictionary = content
 	var home := ""
-	var needs_repair := allow_damaged_particle_images and not skill_particle_image_issues(opened).is_empty()
+	var needs_repair := allow_damaged_particle_images and (not skill_particle_image_issues(opened).is_empty()
+			or not event_particle_image_issues(opened).is_empty())
 	if opened.get("portable_assets") == 1:
 		home = ProjectSettings.globalize_path(path).get_base_dir().simplify_path()
 		var assets := Assets.new()
@@ -153,6 +155,7 @@ func open(path: String, allow_unresolved_refs := false, allow_missing_assets := 
 func asset_issues() -> Array[Dictionary]:
 	var issues := Assets.issues(data, _portable_root)
 	issues.append_array(skill_particle_image_issues(data))
+	issues.append_array(event_particle_image_issues(data))
 	return issues
 
 
@@ -172,6 +175,55 @@ static func skill_particle_image_issues(work: Dictionary) -> Array[Dictionary]:
 			result.append({"route": "skill_definition", "id": id, "node": "", "severity": "error",
 				"slot": image.field + "/" + image.phase, "message": message})
 	return result
+
+
+# 通常の演出に保存した粒の絵を、修復一覧と作品検査で同じ帯に結び付ける。
+static func event_particle_image_issues(work: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var events: Variant = work.get("events", [])
+	if not events is Array:
+		return result
+	for event: Variant in events:
+		if not event is Dictionary or not event.get("id") is String or not event.get("nodes") is Array:
+			continue
+		for node: Variant in event.nodes:
+			if not node is Dictionary or node.get("kind") != "shot" or not node.get("id") is String \
+					or not node.get("shot") is Dictionary:
+				continue
+			var label := "イベント「%s」［ID %s］／場面「%s」［ID %s］" % [
+				event.get("name", event.id), event.id, node.get("title", node.id), node.id]
+			var context := {"id": event.id, "node": node.id, "label": label, "locked": false}
+			var path: Array[String] = []
+			_collect_particle_image_issues(result, node.shot, context, path)
+	return result
+
+
+# 参照先はその場面で報告し、ここでは埋め込んだ子の帯だけをたどる。
+static func _collect_particle_image_issues(result: Array[Dictionary], shot: Dictionary, context: Dictionary,
+		prefix: Array[String]) -> void:
+	var tracks: Variant = shot.get("tracks", [])
+	if prefix.size() > Cuts.COMPOSITION_MAX_DEPTH or not tracks is Array:
+		return
+	for track: Variant in tracks:
+		if not track is Dictionary or not track.get("id") is String or track.id.is_empty():
+			continue
+		var path := prefix.duplicate()
+		path.append(track.id)
+		var label := "%s／帯「%s」［ID %s］" % [context.label, track.get("title", track.id), track.id]
+		var locked: bool = context.locked or track.get("locked", false) == true
+		var kind: Variant = track.get("kind")
+		if kind == Cuts.COMPOSITION and track.get("shot") is Dictionary and not track.has("shot_ref"):
+			_collect_particle_image_issues(result, track.shot, {
+				"id": context.id, "node": context.node, "label": label, "locked": locked}, path)
+		elif kind == Cuts.PARTICLE and track.get("emitter") is Dictionary and track.emitter.has("sprite"):
+			var sprite: Variant = track.emitter.sprite
+			var problem := Cuts.ParticleSprites.repairable_image_problem(sprite)
+			if not problem.is_empty():
+				result.append({"route": "event_particle_image", "id": context.id, "node": context.node,
+					"track_path": path, "track_identity": Composition.UseIdentity.new(track),
+					"track_locked": locked, "field": "particle_image", "severity": "error",
+					"sprite_key": Cuts.ParticleSprites.image_key(sprite),
+					"message": "%s／粒の絵：%s" % [label, problem]})
 
 
 # 修復用読込でも、画像を外した検査用の複製で技全体の規則を確認する。
@@ -566,7 +618,7 @@ static func validate(value: Variant, allow_unresolved_refs := false, allow_missi
 				return "開始人材「%s」：%s" % [id, problem]
 			seen[id] = true
 	return _validate_events(value, bases, allow_unresolved_refs, allow_missing_choice_destinations,
-		allow_missing_ending_chapters)
+		allow_missing_ending_chapters, allow_damaged_particle_images)
 
 
 # 作品の検査と設定画面で、同じ配置・所属を使って開始できる人材を選ぶ。
@@ -658,7 +710,8 @@ static func _validate_unit_defs(custom: Dictionary, stock: Dictionary) -> String
 
 
 static func _validate_events(value: Dictionary, bases: Dictionary, allow_unresolved_refs: bool,
-		allow_missing_choice_destinations: bool, allow_missing_ending_chapters: bool) -> String:
+		allow_missing_choice_destinations: bool, allow_missing_ending_chapters: bool,
+		allow_damaged_particle_images: bool) -> String:
 	var events: Variant = value.get("events", [])
 	var intro: Variant = value.get("intro_events", {})
 	if not events is Array or not intro is Dictionary:
@@ -667,7 +720,7 @@ static func _validate_events(value: Dictionary, bases: Dictionary, allow_unresol
 	for entry in events:
 		if not entry is Dictionary or not entry.get("id") is String or entry.id.is_empty() or ids.has(entry.id):
 			return "イベントのIDが空か重複しています。"
-		var invalid := Flow.validate(entry, allow_missing_choice_destinations)
+		var invalid := Flow.validate(entry, allow_missing_choice_destinations, allow_damaged_particle_images)
 		if not invalid.is_empty():
 			return "%s：%s" % [entry.get("name", entry.id), invalid]
 		for node: Dictionary in entry.nodes:

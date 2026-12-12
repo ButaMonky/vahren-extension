@@ -2289,6 +2289,16 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 					_open_asset_repair(issue)
 		"repair_event", "repair_rig", "repair_background", "repair_faction", "repair_person_portrait":
 			_open_asset_repair(issue)
+		"event_particle_image":
+			var events := _open_events(id, issue.node, -1, -1.0, issue)
+			var opened_state := _edit_state
+			events.edited.connect(func():
+				if opened_state != _edit_state:
+					return
+				if _project_issues.visible:
+					_refresh_project_issues()
+				if not _repair_previous.is_empty():
+					_report_repair_progress())
 		"new_base": set_action("add")
 		"faction": _open_factions(id)
 		"person": _open_people(id)
