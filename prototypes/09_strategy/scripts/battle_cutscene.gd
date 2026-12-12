@@ -218,6 +218,9 @@ static func change_sources(shot: Dictionary, change: Callable, depth := 0) -> vo
 				track.voice = change.call(track.voice, "audio")
 			if track.get("font") is String and not track.font.is_empty():
 				track.font = change.call(track.font, "gpu_font")
+		if track.get("kind") == Cuts.Choice.KIND:
+			for item: Dictionary in Cuts.Choice.image_items(track):
+				item.image = change.call(item.image, "image")
 		if track.get("kind") == "message_window":
 			var properties: Variant = track.get("properties")
 			if properties is Dictionary and properties.get("image") is String and not properties.image.is_empty():
