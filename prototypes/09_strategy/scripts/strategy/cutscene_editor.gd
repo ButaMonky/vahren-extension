@@ -1364,11 +1364,14 @@ class Timeline extends Control:
 			# 実機では10小目盛りを一組とし、拡大時は1コマまで刻む。
 			major = maxi(1, floori(10.0 / ScaleBar.SCALE[_scale_level] + 0.00001)) * 10.0 / FPS
 		var divisions := 10 if _scale_level >= 0 else _subdivisions(major, pixels)
+		# 代替書体でも時刻の末尾を切らず、幅が足りない時だけ表示の間隔を広げる。
+		var label_width := font.get_string_size(_stamp(last), HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		var stride := maxi(1, ceili((label_width + 4.0) / (major * pixels)))
 		for i in range(floori(_view_start / major), floori(last / major) + 1):
 			var at := i * major
 			var x := pixel(at)
-			if x >= LABELS - 0.01 and x + 78 <= size.x:
-				draw_string(font, Vector2(x + 1, 13), _stamp(at), HORIZONTAL_ALIGNMENT_LEFT, major * pixels, 12)
+			if i % stride == 0 and x >= LABELS - 0.01 and x + 1 + label_width <= size.x:
+				draw_string(font, Vector2(x + 1, 14), _stamp(at), HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
 			for j in divisions:
 				var tick := pixel(at + major * j / float(divisions))
 				if tick >= LABELS and tick < size.x:
@@ -1399,7 +1402,7 @@ class Timeline extends Control:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#909090"))
 		if workbench.shot.is_empty():
 			return
-		var font := get_theme_default_font()
+		var font := preload("cutscene_ui_font.gd").regular()
 		var last := _view_start + _visible_duration()
 		if workbench._display == 1:
 			var track: Dictionary = workbench._current()
@@ -1572,7 +1575,7 @@ class Timeline extends Control:
 						draw_string(font, Vector2(shown.position.x + 4, top + 21), "%s%s%s" % [
 							"↻ " if track.get("loop", false) else "",
 							"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "",
-							workbench._preview_track_label(track)], 0, shown.size.x - 6, 13,
+							workbench._preview_track_label(track)], 0, shown.size.x - 6, 16,
 							Color.WHITE)
 					if i == _hover_index:
 						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
@@ -1596,7 +1599,7 @@ class Timeline extends Control:
 				face = Color("585858")
 			_draw_header_box(Rect2(0, top - 1, LABELS, ROW + 1), face)
 			var label_color := Color.WHITE.lerp(face, 2.0 / 3.0) if hidden else Color.WHITE
-			draw_string(font, Vector2(5, top + 21), "Layer%d" % int(item.layer), 0, LABELS - 10, 14, label_color)
+			draw_string(font, Vector2(5, top + 22), "Layer%d" % int(item.layer), 0, LABELS - 10, 16, label_color)
 		for row in range(visible.x, visible.y):
 			var item := rows[row]
 			if not String(item.prop).is_empty():
