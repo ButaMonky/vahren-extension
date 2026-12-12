@@ -33,6 +33,9 @@ const HIT_RANGE_END_FIELD := 32
 const HIT_FLIGHT_FIELD := 64
 const HIT_HOMING_CHILD := 128
 const HOMING_CHILD_SLOT_SHIFT := 8
+# Lua の unit_damage（#1468 段階D）を経験値に数えるとき、命中の行の印の欄に入れる値（GDScript だけで使う）。
+#   C++ の印（0〜7 の位）・子弾の枠（8〜12 の位）・連鎖の枠（13 の位から）と重ならない 2^23（float でちょうど表せる）。
+const HIT_SCRIPT := 1 << 23
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
 const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
@@ -84,6 +87,9 @@ var _rewound_ticks := 0               # 巻き戻した刻みの合計。tick ==
 var _rewind: BattleRewind = null      # 巻き戻しの保存の係。技の Lua に rewind_save( がある戦闘だけ作る（#1447）
 var _rewind_loaded_used := 0          # 途中保存から読んだ巻き戻しの回数
 var _timers := BattleTimers.new()      # 時限の印の係（#1468 段階B）。巻き戻しで戻らない。途中保存の版8に入る
+var _skill_seals := {}                 # 技を封じた人の番号 → true（#1468 段階D）。巻き戻しで戻らない。途中保存の版8に入る
+var _native_seal_hp := false           # 戦闘ライブラリに封印と体力の変更（段階A）があるか。試験は false にして古いライブラリを真似る
+var _seal_hp_warned := false           # 古いライブラリで封印・体力の要求を捨てた警告を出したか（1戦闘1回）
 var _rewind_units := 0                # 前の刻みの最後のユニット数・部隊数（増えたら区切る）
 var _rewind_squads := 0
 var rewind_capture_calls := 0         # 巻き戻しの保存で C++ の capture_checkpoint を呼んだ回数（試験用）
@@ -800,6 +806,9 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	structures.link_units()
 	siege.setup(self, stage)
 	_timers = BattleTimers.new()
+	_skill_seals = {}
+	_native_seal_hp = native.has_method("set_unit_skill_sealed") and native.has_method("adjust_unit_hp")
+	_seal_hp_warned = false
 	_setup_rewind()
 	_setup_objectives()
 
@@ -1966,14 +1975,7 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array, exp_raised: Array = []) -> vo
 			push_warning("命中時のLua（%s）: %s" % [type_ids[source_type], result.problem])
 		if not String(result.problem).is_empty():
 			continue
-		if not remove.is_empty():
-			native.remove_effect(target, effect_ids.find(remove))
-		elif not String(result.effect).is_empty():
-			native.apply_effect(target, effect_ids.find(result.effect), 1)
-		_apply_status_requests(result.get("status", []))
-		_apply_exp_requests(result.get("exp", []), exp_raised)
-		_apply_timer_requests(result.get("timers", []), source, source_type)
-		_request_rewind_save_from_lua(result, source, source_type)
+		_apply_lua_result(result, source, target, source_type, exp_raised)
 
 
 # 補助の技をかけたときの Lua（#1383）：かかった1人ずつ、命中時と同じ形で動かす（hit_damage() は 0）。
@@ -1999,14 +2001,122 @@ func _apply_buff_lua(raw: PackedFloat32Array, row: int, profiles: PackedInt32Arr
 			_skill_hit_problems[program] = true
 			push_warning("かけたときのLua（%s）: %s" % [type_ids[source_type], result.problem])
 		return
+	_apply_lua_result(result, source, target, source_type, exp_raised)
+
+
+# 正常に終わった技の Lua（命中時・かけたとき・印）の要求を、#1468 §2.2 の順に適用する：
+#   apply_status/remove_status → status_* → unit_damage/unit_heal → exp_* → skill_seal/unseal → timer_* → rewind_save。
+#   source はその Lua の hit_attacker、target は hit_target、type_number はその Lua の技の型。
+func _apply_lua_result(result: Dictionary, source: int, target: int, type_number: int, exp_raised: Array) -> void:
+	var remove: String = result.get("remove", "")
 	if not remove.is_empty():
 		native.remove_effect(target, effect_ids.find(remove))
 	elif not String(result.effect).is_empty():
 		native.apply_effect(target, effect_ids.find(result.effect), 1)
 	_apply_status_requests(result.get("status", []))
+	_apply_hp_requests(result.get("hp", []), source, exp_raised)
 	_apply_exp_requests(result.get("exp", []), exp_raised)
-	_apply_timer_requests(result.get("timers", []), source, source_type)
-	_request_rewind_save_from_lua(result, source, source_type)
+	_apply_seal_requests(result.get("seals", []))
+	_apply_timer_requests(result.get("timers", []), source, type_number)
+	_request_rewind_save_from_lua(result, source, type_number)
+
+
+# 封印・体力の要求を使えるか（段階A の戦闘ライブラリがあるか）。無ければ1戦闘1回だけ警告し、要求は捨てる（#1468 §7）。
+func _seal_hp_ready() -> bool:
+	if _native_seal_hp:
+		return true
+	if not _seal_hp_warned:
+		_seal_hp_warned = true
+		push_warning("この戦闘ライブラリでは技の封印／Lua の体力の変更を使えません。")
+	return false
+
+
+# unit_damage・unit_heal の要求（#1468 段階D §1.5）を書いた順に適用する。範囲外・倒れた人は黙って捨てる。建物にも効く。
+#   適用した人の体力・生死の写し（hp・alive）だけを読み直し、同じ刻みの後の Lua が古い値で動かないようにする。
+#   経験値は source（その Lua の hit_attacker）を当てた人・使い手として、普通の命中・撃破・回復と同じ数え方で数える。
+func _apply_hp_requests(rows: Variant, source: int, raised: Array) -> void:
+	if not rows is Array or (rows as Array).is_empty() or not _seal_hp_ready():
+		return
+	for row: Variant in rows:
+		if not row is Array or row.size() != 3:
+			continue
+		var unit := int(row[1])
+		var amount := float(row[2])
+		if unit < 0 or unit >= n or unit >= alive.size() or alive[unit] == 0 or not (amount > 0.0):
+			continue
+		var damage: bool = row[0] == "damage"
+		var changed := float(native.adjust_unit_hp(unit, -amount if damage else amount))
+		if changed == 0.0:
+			continue
+		var all_hp: PackedFloat32Array = native.get_hp()
+		if unit < all_hp.size() and unit < hp.size():
+			hp[unit] = all_hp[unit]
+		var killed := false
+		if damage:
+			var all_alive: PackedByteArray = native.get_alive()
+			if unit < all_alive.size():
+				alive[unit] = all_alive[unit]
+			killed = alive[unit] == 0
+		_count_lua_hp_exp(source, unit, amount if damage else changed, damage, killed, raised)
+
+
+# Lua の体力の変更を経験値の係に通す（成長が無効な戦闘・使い手が範囲外なら何もしない）。
+#   ダメージは [命中, 当てた人, 相手, HIT_SCRIPT, 量]（倒れたら [撃破, 相手, 0, 0, 0] も）。同じ陣営どうしは経験値の係が数えない。
+#   回復は既存の回復の技と同じ [回復, 使い手, 相手, 0, 増えた量]。回復の技は味方にしかかからないので、同じ陣営のときだけ数える。
+func _count_lua_hp_exp(source: int, unit: int, amount: float, damage: bool, killed: bool, raised: Array) -> void:
+	if growth == null or source < 0 or source >= n:
+		return
+	var rows := PackedFloat32Array()
+	if damage:
+		rows.append_array([BattleGrowth.EV_HIT, source, unit, HIT_SCRIPT, amount])
+		if killed:
+			rows.append_array([BattleGrowth.EV_DEATH, unit, 0, 0, 0])
+	elif team[source] == team[unit]:
+		rows.append_array([BattleGrowth.EV_HEAL, source, unit, 0, amount])
+	if rows.is_empty():
+		return
+	for unit_raised: int in growth.count_events(rows, self):
+		if not raised.has(unit_raised):
+			raised.append(unit_raised)
+
+
+# skill_seal・skill_unseal の要求（#1468 段階D §1.4）を書いた順に適用する。範囲外は捨てる。倒れた人にも付けられる。
+#   封印の表（_skill_seals）を変え、C++ の印も同じにする。回数は数えない（2回封じても1回の解除で戻る）。
+func _apply_seal_requests(rows: Variant) -> void:
+	if not rows is Array or (rows as Array).is_empty() or not _seal_hp_ready():
+		return
+	for row: Variant in rows:
+		if not row is Array or row.size() != 2:
+			continue
+		var unit := int(row[1])
+		if unit < 0 or unit >= n:
+			continue
+		if row[0] == "seal":
+			_skill_seals[unit] = true
+			native.set_unit_skill_sealed(unit, true)
+		elif row[0] == "unseal":
+			_skill_seals.erase(unit)
+			native.set_unit_skill_sealed(unit, false)
+
+
+# 封印の表を C++ へ全部入れ直す。C++ の封印はチェックポイントに入らないので、復元（巻き戻し・途中保存の読み込み）のたびに呼ぶ。
+func _push_skill_seals() -> void:
+	if _skill_seals.is_empty() or not native.has_method("set_unit_skill_sealed"):
+		return
+	for unit: int in _sorted_skill_seals():
+		native.set_unit_skill_sealed(unit, true)
+
+
+# 封印した人の番号を小さい順に（途中保存の skill_seals と入れ直しの順番）。
+func _sorted_skill_seals() -> PackedInt32Array:
+	var units := PackedInt32Array(_skill_seals.keys())
+	units.sort()
+	return units
+
+
+# u の技が封じられているか（Lua の skill_sealed）。
+func skill_sealed(unit: int) -> bool:
+	return _skill_seals.has(unit)
 
 
 # 技の Lua に渡す場所と時計（#1468）。now は C++ の刻み、rate は1秒の刻み数。extra は印の Lua の値など。
@@ -2063,14 +2173,7 @@ func _fire_timers(exp_raised: Array) -> void:
 				_skill_hit_problems["timer:" + program] = true
 				push_warning("印のLua（%s）: %s" % [type_ids[type_number], result.problem])
 			continue
-		if not remove.is_empty():
-			native.remove_effect(unit, effect_ids.find(remove))
-		elif not String(result.effect).is_empty():
-			native.apply_effect(unit, effect_ids.find(result.effect), 1)
-		_apply_status_requests(result.get("status", []))
-		_apply_exp_requests(result.get("exp", []), exp_raised)
-		_apply_timer_requests(result.get("timers", []), source, type_number)
-		_request_rewind_save_from_lua(result, source, type_number)
+		_apply_lua_result(result, source, unit, type_number, exp_raised)
 
 
 # Lua の rewind_save([u]) の要求（#1447・#1468 段階C）。Lua が正常に終わったときだけ、使い手（技を使った人）の保存を受け付ける。
@@ -2108,6 +2211,7 @@ func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Varian
 	var unit := int(unit_value)
 	match String(what):
 		# 巻き戻し（#1447）：保存できるか・保存を持っているか（使い手は hit_attacker）。
+		#   rewind_can_save の extra は持ち主の番号（#1468 段階C）。数でない（Lua で省略して "" が来た）ときは持ち主＝使い手。
 		"rewind_can_save":
 			return rewind_can_save(unit, int(extra)) if Growth.is_number(extra) else rewind_can_save(unit)
 		"rewind_saved":
@@ -2119,6 +2223,9 @@ func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Varian
 		# 時限の印の残りの刻み数（#1468）。無ければ nil。
 		"timer_left":
 			return _timers.left(unit, String(extra), native_tick) if extra is String else null
+		# 技の封印（#1468 段階D）。この Lua の中の skill_seal はまだ入っていない。
+		"skill_sealed":
+			return skill_sealed(unit)
 		"is_alive":
 			return alive[unit] != 0
 		"same_side":
@@ -2903,11 +3010,14 @@ func _rewind_end_of_step() -> void:
 			fallen.append(caster)
 	if not fallen.is_empty():
 		var chosen := BattleRewind.oldest(_rewind.saves, fallen)
-		# 戻る直前の Lua は戻る前の戦場で動かし、巻き戻しでも消えない要求（印）だけを取っておく。
+		# 戻る直前の Lua は戻る前の戦場で動かし、巻き戻しでも消えない要求（封印・印）だけを取っておく。
+		#   復元が失敗する場合も Lua は先に動く（失敗は復元してみるまで分からないため。そのときは要求を捨てる）。
 		var kept := _run_rewind_lua(chosen)
 		var rewound := _rewind_restore(chosen) > 0
-		# 戻れたときだけ、取っておいた要求を書いた順に適用する（使い手が付けた印。戻った後の生死で捨てるかを決める）。
+		# 戻れたときだけ、取っておいた要求を §2.2 の 5・6 の順（封印 → 印）に適用する（戻った後の生死で印を捨てるかを決める）。
+		#   封印の表は _rewind_restore の中で C++ へ入れ直し済み。ここで変えた分もその場で C++ に入る。
 		if rewound and not kept.is_empty():
+			_apply_seal_requests(kept.get("seals", []))
 			_apply_timer_requests(kept.get("timers", []), chosen, int(kept.type))
 		# 持ち主が倒れたのに戻らなかった保存（撤退・戻れなかった・ほかの人で戻った後も倒れたまま）は捨てる。
 		for caster: int in fallen:
@@ -2962,6 +3072,8 @@ func _rewind_restore(caster: int) -> int:
 	if not native.restore_checkpoint(snapshot.core):
 		push_warning("巻き戻しの保存を読み戻せませんでした。戦闘はそのまま続けます。")
 		return 0
+	# 封印は巻き戻しで戻らない（#1468 §2.3）。C++ の封印は復元で消えるので、表を全部入れ直す。
+	_push_skill_seals()
 	var back := native_tick - int(snapshot.native_tick)
 	if growth != null and not growth.restore_checkpoint((snapshot.growth as Dictionary).duplicate(true)):
 		push_warning("巻き戻しの経験値の保存が部隊と合いません。")
@@ -2999,8 +3111,9 @@ func _rewind_restore(caster: int) -> int:
 
 # 戻る直前の Lua（技の rewind_lua、#1468 段階C §1.2）。持ち主が倒れた刻みの終わり（戻る前）の戦場で1回動かす。
 #   hit_attacker は使い手、hit_target は倒れた持ち主。印の下限は戻り先の C++ の刻み。
-#   返すのは巻き戻しでも消えない要求だけ {"timers": [...], "type": 技の型番号}（無ければ空）。
-#   ほかの要求（状態・経験値・apply_status）は捨て、本文ごとに1回警告。誤りで止まったら全部捨てる（巻き戻しは行う）。
+#   返すのは巻き戻しでも消えない要求だけ {"seals": [...], "timers": [...], "type": 技の型番号}（無ければ空）。
+#   ほかの要求（状態・体力・経験値・apply_status）は捨て、本文ごとに1回警告。誤りで止まったら全部捨てる（巻き戻しは行う）。
+#   呼ぶのは復元の前なので、この後の復元が失敗する場合も Lua は動く（そのときは返した要求を呼び手が捨てる）。
 func _run_rewind_lua(caster: int) -> Dictionary:
 	if _skill_hit_runner == null or not _rewind.saves.has(caster):
 		return {}
@@ -3021,13 +3134,13 @@ func _run_rewind_lua(caster: int) -> Dictionary:
 			_skill_hit_problems["rewind:" + program] = true
 			push_warning("戻る直前のLua（%s）: %s" % [type_ids[type_number], result.problem])
 		return {}
-	var dropped: bool = result.has("status") or result.has("exp") or not String(result.get("effect", "")).is_empty() \
-		or not String(result.get("remove", "")).is_empty()
+	var dropped: bool = result.has("status") or result.has("exp") or result.has("hp") \
+		or not String(result.get("effect", "")).is_empty() or not String(result.get("remove", "")).is_empty()
 	if dropped and not _skill_hit_problems.has("rewind-drop:" + program):
 		_skill_hit_problems["rewind-drop:" + program] = true
 		push_warning("戻る直前のLua（%s）: unit_damage などの要求は巻き戻しで消えるため使われません。timer_set で戻った後に行ってください。"
 			% type_ids[type_number])
-	return {"timers": result.get("timers", []), "type": type_number}
+	return {"seals": result.get("seals", []), "timers": result.get("timers", []), "type": type_number}
 
 
 func record_battle_signal(id: String) -> void:
@@ -3234,6 +3347,10 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.version = 8
 		payload.timers = _timers.checkpoint_rows()
 		payload.timer_seq = _timers.seq
+	# 技の封印があるときも版8にして残す（#1468 §3。消えると再開した後に封印が外れるため）。
+	if not _skill_seals.is_empty():
+		payload.version = 8
+		payload.skill_seals = _sorted_skill_seals()
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -3386,6 +3503,10 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var has_timers: bool = state.has("timers") or state.has("timer_seq")
 	if has_timers and (int(state.version) != 8 or not state.has("timers") or not state.has("timer_seq")):
 		return _checkpoint_error("保存された時限の印を読めません。")
+	# 技の封印（#1468 §3）：版8だけが持てる。番号は保存の C++ の状態のユニット数と照らして確かめる。
+	var has_seals: bool = state.has("skill_seals")
+	if has_seals and (int(state.version) != 8 or not state.skill_seals is PackedInt32Array):
+		return _checkpoint_error("保存された技の封印を読めません。")
 	if state.version == 1:
 		if not structures.list.is_empty() or not scenery.list.is_empty():
 			return _checkpoint_error("この版では耐久物と景観の状態を読めません。")
@@ -3410,7 +3531,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var restored_locks := {}
 	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
 	if not structures.list.is_empty() or relink or not _reserves.is_empty() or not held.is_empty() or not locked.is_empty() \
-			or has_timers:
+			or has_timers or has_seals:
 		# 保存された部隊と物の対応も、実行中の戦闘へ入れる前に確かめる。
 		var probe = ClassDB.instantiate("BattleNative")
 		if not probe.restore_checkpoint(state.native):
@@ -3429,6 +3550,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		if has_timers and not BattleTimers.checkpoint_valid(state.timers, state.timer_seq, probe.unit_count(),
 				probe.get_tick(), type_ids):
 			return _checkpoint_error("保存された時限の印を読めません。")
+		if has_seals and not _checkpoint_seals_valid(state.skill_seals, probe.unit_count()):
+			return _checkpoint_error("保存された技の封印を読めません。")
 	if not native.restore_checkpoint(state.native):
 		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
 	# 台本の指示・結果の合図の組み直しより前、_pull() より前に、物語の時計との差を戻す（#1427 §3.1）。
@@ -3438,6 +3561,11 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		_timers.restore(state.timers, state.timer_seq)
 	else:
 		_timers.restore([], 0)
+	# C++ への入れ直しは _finish_checkpoint_restore（_pull の前）で行う。
+	_skill_seals = {}
+	if has_seals:
+		for unit: int in state.skill_seals:
+			_skill_seals[unit] = true
 	scripted_squad_holds.clear()
 	for squad: int in held:
 		scripted_squad_holds[squad] = true
@@ -3516,7 +3644,19 @@ func _restore_reserve_arrivals(arrivals: Dictionary) -> void:
 			_record_person(person, squad)
 
 
+# 途中保存の skill_seals：ユニットの番号が範囲内（0 以上、保存のユニット数未満）で重ならない。
+static func _checkpoint_seals_valid(units: PackedInt32Array, unit_count: int) -> bool:
+	var seen := {}
+	for unit: int in units:
+		if unit < 0 or unit >= unit_count or seen.has(unit):
+			return false
+		seen[unit] = true
+	return true
+
+
 func _finish_checkpoint_restore() -> void:
+	# 技の封印は C++ のチェックポイントに入らないので、読み込んだ表を _pull() の前に C++ へ入れ直す（#1468 §3）。
+	_push_skill_seals()
 	# 版28以前の途中保存は人材の番号を持たないので、出撃枠の本人へ付け直す（版29でも同じ値になる）。
 	for person: String in _battle_person_slots:
 		for squad: int in _battle_person_slots[person]:
@@ -3626,6 +3766,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_rewound_ticks = candidate._rewound_ticks
 	_rewind_loaded_used = candidate._rewind_loaded_used
 	_timers = candidate._timers
+	_skill_seals = candidate._skill_seals
 	types = candidate.types
 	type_ids = candidate.type_ids
 	_scripted_skill_types = candidate._scripted_skill_types
