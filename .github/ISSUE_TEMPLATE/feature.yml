@@ -16,3 +16,7 @@ body:
     id: done
     attributes:
       label: できたと言える条件
+  - type: textarea
+    id: info
+    attributes:
+      label: Lua で読めるようにする情報（docs/codex/tasks/LUA-INFO-CATALOG.md に足すもの）

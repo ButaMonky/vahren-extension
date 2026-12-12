@@ -9,8 +9,7 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const AUDIO_READABLE := ""
 const AUDIO_MISSING := "missing"
 const AUDIO_UNREADABLE := "unreadable"
-# 中身を確かめられる音声の形式。ほかの拡張子は再生側の扱いが決まっていないので判定しない。
-const AUDIO_EXTENSIONS := ["wav", "ogg", "mp3"]
+const AUDIO_DECODER_MISSING := "decoder_missing"
 
 
 # 同じ作品検査の間は、別の場面で使い回した音も一度だけ開く。
@@ -112,7 +111,7 @@ static func audio_source_message(track: Dictionary, lengths: Dictionary) -> Stri
 
 # 中身を確かめられる形式の音源だけを調べる（空欄・未知の拡張子は対象外）。
 static func checkable_audio_source(source: String) -> bool:
-	return not source.strip_edges().is_empty() and source.get_extension().to_lower() in AUDIO_EXTENSIONS
+	return not source.strip_edges().is_empty() and source.get_extension().to_lower() in Canvas.AUDIO_EXTENSIONS
 
 
 # 遊ぶ画面と同じ読み方で、音源が「読める／見つからない／あるが読めない」のどれかを返す。
@@ -130,24 +129,26 @@ static func _read_audio_state(path: String, lengths: Dictionary) -> String:
 	var imported := ResourceLoader.exists(path, "AudioStream")
 	if not on_disk and not imported:
 		return AUDIO_MISSING
-	# 外部のWAVは、先頭がRIFF/WAVEでなければ読み込みを試さずに「読めない」とする。
-	if on_disk and not imported and path.get_extension().to_lower() == "wav" and not _riff_wave(path):
+	if Canvas.missing_audio_decoder(path):
+		return AUDIO_DECODER_MISSING
+	# 外部のWAVは、RIFF/WAVEまたはRF64/WAVEのヘッダーを確認してから開く。
+	if on_disk and not imported and path.get_extension().to_lower() == "wav" and not _wave_header(path):
 		return AUDIO_UNREADABLE
-	var stream := Canvas.load_audio(path)
-	if stream == null:
+	var length := Canvas.probe_audio_length(path)
+	if length < 0.0:
 		return AUDIO_UNREADABLE
-	lengths[path] = stream.get_length()
+	lengths[path] = length
 	return AUDIO_READABLE
 
 
-# WAVファイルの先頭12バイトが「RIFF....WAVE」になっているかを見る。
-static func _riff_wave(path: String) -> bool:
+# WAVまたはRF64の識別子と、WAVEの種別を先頭12バイトから確認する。
+static func _wave_header(path: String) -> bool:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return false
 	var head := file.get_buffer(12)
 	file.close()
-	return head.size() == 12 and head.slice(0, 4).get_string_from_ascii() == "RIFF" \
+	return head.size() == 12 and head.slice(0, 4).get_string_from_ascii() in ["RIFF", "RF64"] \
 		and head.slice(8, 12).get_string_from_ascii() == "WAVE"
 
 
@@ -158,6 +159,8 @@ static func audio_problem_text(source: String, state: String) -> String:
 		shown += "（%s）" % source
 	var kind := source.get_extension().to_upper()
 	var fix := "同じ場所に正しい%sファイルを置き直すか、帯の音声を選び直してください。" % kind
+	if state == AUDIO_DECODER_MISSING:
+		return "音声ファイル%sを開くには、追加音声デコーダーが必要です。配布ZIP一式を展開してください。" % shown
 	if state == AUDIO_MISSING:
 		return "音声ファイル%sが見つかりません。%s" % [shown, fix]
 	return "音声ファイル%sはありますが、音声として読めません（中身が壊れているか、%sではない形式です）。%s" % [shown, kind, fix]
@@ -166,13 +169,12 @@ static func audio_problem_text(source: String, state: String) -> String:
 # 分割前の素材時計を含め、音源が尽きた後も音量がある帯を見つける。
 static func _missing_audio_time(track: Dictionary, start: float, end: float, lengths: Dictionary) -> float:
 	var source: String = track.get("source", "")
-	if source.get_extension().to_lower() not in AUDIO_EXTENSIONS:
+	if not checkable_audio_source(source):
 		return -1.0
 	var path := Rig.image_path(Canvas.SOURCE_BASE, source)
-	if not lengths.has(path):
-		var stream := Canvas.load_audio(path)
-		lengths[path] = stream.get_length() if stream != null else 0.0
-	# 読めない音源は audio_source_message が別に知らせる。ここでは長さ0として扱う。
+	if not lengths.has(path) and audio_source_state(path, lengths) != AUDIO_READABLE:
+		return -1.0
+	# 読めない音源は audio_source_message が別に知らせる。
 	var length: float = lengths[path]
 	if length <= 0.0:
 		return -1.0

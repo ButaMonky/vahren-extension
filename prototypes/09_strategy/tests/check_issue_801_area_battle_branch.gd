@@ -121,21 +121,12 @@ func _insert_reference(source: CodeEdit) -> bool:
 	return _check(false, "ギミックの関数一覧から units_in_area(team) を選べる")
 
 
-# 通常の出撃から2部隊に移動命令を出し、戦略で結末を確認する。
-func _battle(send_fourth: bool) -> void:
-	var branch := "activated" if send_fourth else "waiting"
-	var label := "4人の戦闘" if send_fourth else "3人の戦闘"
-	var bridge := root.get_node("Bridge")
-	bridge.core = null
-	if not _check(change_scene_to_file(STRATEGY_SCENE) == OK, label + "で戦略画面を起動する"):
-		return
-	var game := await _wait_for_scene(STRATEGY_SCENE)
-	if not _check(game != null, label + "で戦略画面が開く"):
-		return
+# 書き出した区域条件の地図を、合図あり・なしで分岐する章に組み込む。
+func _area_scenario(map_source: String) -> Dictionary:
 	var doc: Dictionary = Data.load_json("res://data/strategy/city_workshop.json")
 	for base: Dictionary in doc.bases:
 		if base.id == "workshop_city":
-			base.maps.default = game_path
+			base.maps.default = map_source
 			base.battle_time_limit_sec = 5
 			base.battle_gimmicks = []
 	for person: Dictionary in doc.persons:
@@ -151,64 +142,98 @@ func _battle(send_fourth: bool) -> void:
 		{"id": "activated", "kind": "end", "text": "区域に到達した。"},
 		{"id": "waiting", "kind": "end", "text": "区域に到達していない。"},
 	]
-	game._workshop_scenario = doc
-	game._start_new("blue")
+	return doc
+
+
+# 通常の出撃で区域に3人を入れ、設定した待ち時間を過ぎても不発を保つことを確かめる。
+func _enter_area_battle(game: Node, label: String) -> Dictionary:
 	if not _check(game._story_view != null and _press(game._story_view, "戦略地図へ"),
 			label + "で章の出撃待ちに進む"):
-		return
+		return {}
 	# 見本が選ぶ天気を固定し、試験対象以外の天候ギミックを除く。
 	game.core.weather["center"] = "clear"
 	var attack: Dictionary = game.core.make_attack(["pilot", "escort"], "workshop_city")
 	attack.seed = 711
 	game._open_battle_dialog(attack, "attack")
 	if not _check(_press(game.dialog, "戦う（戦闘画面へ）"), label + "で通常戦闘を選ぶ"):
-		return
+		return {}
 	var battle := await _wait_for_scene(BATTLE_SCENE)
 	if not _check(battle != null, label + "で戦闘画面を開く"):
-		return
+		return {}
 	battle.set_process(false)
 	var sim = battle.sim
 	if not _check(sim.native != null and sim.map.areas.get("Probe area") == AREA,
 		label + "で書き出した地図を開く"):
-		return
+		return {}
+	var bridge := root.get_node("Bridge")
 	var stage: Dictionary = bridge.battle_request.stage
 	var first_slot: int = stage._owners.find("pilot")
 	var fourth_slot: int = stage._owners.find("escort")
 	if not _check(stage.weather == "clear" and stage.extra_gimmicks.is_empty()
 		and first_slot >= 0 and fourth_slot >= 0, label + "で試験対象の天気と出撃部隊を使う"):
-		return
+		return {}
 	var first: int = sim.stage_squad_ids[first_slot]
 	var fourth: int = sim.stage_squad_ids[fourth_slot]
 	if not _check(sim.squad_members[first].size() == 3 and sim.squad_members[fourth].size() == 1
 		and _area_count(sim) == 0, label + "で3人と1人が区域の外に配置される"):
 		print("positions ", sim.pos)
-		return
+		return {}
 	if sim.auto_teams[0]:
 		_key(KEY_C)
 	if not _check(not sim.auto_teams[0], label + "でCキーから手動指揮に切り替える"):
-		return
+		return {}
 	if not _move(battle, first, Vector2i(7, 7)):
-		return
+		return {}
 	while sim.tick < sim.time_limit_ticks() and _area_count(sim) < 3 and sim.winner == -1:
 		sim.step()
 	if not _check(_area_count(sim) == 3 and sim.battle_signals().is_empty(),
 			label + "で移動命令により3人が入り、合図は出ない"):
 		print("tick ", sim.tick, " positions ", sim.pos, " log ", sim.order_log)
-		return
+		return {}
 	for i in 16:
 		sim.step()
-	_check(_area_count(sim) == 3 and sim.gimmicks.gimmicks.is_empty(),
-		label + "で0.5秒以上たっても3人では発生しない")
-	if send_fourth:
-		if not _move(battle, fourth, Vector2i(9, 7)):
-			return
-		while sim.tick < sim.time_limit_ticks() and _area_count(sim) < 4 and sim.winner == -1:
-			sim.step()
-		if not _check(_area_count(sim) == 4 and sim.battle_signals().is_empty(),
+	if not _check(_area_count(sim) == 3 and sim.gimmicks.gimmicks.is_empty(),
+			label + "で0.5秒以上たっても3人では発生しない"):
+		return {}
+	return {"battle": battle, "fourth": fourth}
+
+
+# 次の部隊を区域へ移動させ、人数が4人になった刻みを取得する。
+func _send_fourth_to_area(battle: Node, fourth: int) -> int:
+	if not _move(battle, fourth, Vector2i(9, 7)):
+		return -1
+	var sim = battle.sim
+	while sim.tick < sim.time_limit_ticks() and _area_count(sim) < 4 and sim.winner == -1:
+		sim.step()
+	if not _check(_area_count(sim) == 4 and sim.battle_signals().is_empty(),
 			"4人目が入った刻みでは合図はまだ出ない"):
-			print("tick ", sim.tick, " positions ", sim.pos, " log ", sim.order_log)
+		print("tick ", sim.tick, " positions ", sim.pos, " log ", sim.order_log)
+		return -1
+	return sim.tick
+
+
+# 通常の出撃から2部隊に移動命令を出し、戦略で結末を確認する。
+func _battle(send_fourth: bool) -> void:
+	var branch := "activated" if send_fourth else "waiting"
+	var label := "4人の戦闘" if send_fourth else "3人の戦闘"
+	var bridge := root.get_node("Bridge")
+	bridge.core = null
+	if not _check(change_scene_to_file(STRATEGY_SCENE) == OK, label + "で戦略画面を起動する"):
+		return
+	var game := await _wait_for_scene(STRATEGY_SCENE)
+	if not _check(game != null, label + "で戦略画面が開く"):
+		return
+	game._workshop_scenario = _area_scenario(game_path)
+	game._start_new("blue")
+	var started := await _enter_area_battle(game, label)
+	if started.is_empty():
+		return
+	var battle: Node = started.battle
+	var sim = battle.sim
+	if send_fourth:
+		var arrival := _send_fourth_to_area(battle, int(started.fourth))
+		if arrival < 0:
 			return
-		var arrival: int = sim.tick
 		while sim.tick < arrival + 17 and sim.battle_signals().is_empty():
 			sim.step()
 		print("4人目の到達 %d、合図 %d" % [arrival, sim.tick])

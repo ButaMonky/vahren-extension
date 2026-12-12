@@ -14,7 +14,7 @@ const TEXT_PREVIEW_WAIT_HELP := "下見ではこの秒数で進みます。遊�
 const TEXT_SKIP_WAIT := "クリック待ちを飛ばして再生"
 const TEXT_RESUME_WAIT := "▶ 続ける（クリック待ち）"
 # #1214：タイムラインや表を選んでいる間は、Space でも再生・一時停止を切り替えられる。
-const TEXT_SPACE_HINT := "\nタイムラインを選んでいる間は Space でも切り替えられます。"
+const TEXT_SPACE_HINT := "\nタイムラインを選んでいる間は Space または Ctrl+Space でも切り替えられます。"
 const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置けます。"
 const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
@@ -35,6 +35,8 @@ const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const PropertySlider := preload("res://scripts/editor/number_slider.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
 const FrameClip := preload("cutscene_frame_clip.gd")
+const MediaImport := preload("cutscene_media_import.gd")
+const PsdImport := preload("cutscene_psd_import.gd")
 const Units := preload("cutscene_time_units.gd")
 const ParticlePresets := preload("cutscene_particle_presets.gd")
 const ParticlePreview := preload("cutscene_particle_preview.gd")
@@ -94,6 +96,11 @@ var _pending_place := {}  # 右クリックの「物の追加」で決めた段�
 var saved_shots := {}
 var _saved_model := {}
 var _last_model := {}
+var _media_import_thread: Thread
+var _media_import_timer: Timer
+var _media_import_job: MediaDropJob
+var _media_import_shot := {}
+var _media_import_model := {}
 var _history: Array[Dictionary] = []
 var _history_position := 0
 var _group_view := {}
@@ -324,6 +331,7 @@ class Timeline extends Control:
 			return row if row >= 0 and not workbench.shot.tracks[row].get("locked", false) else -1
 	var _band_action := BandHit.OUTSIDE
 	var _band_pointer := 0.0
+	var _band_shift := 0.0
 	var _band_guide := PackedFloat64Array([0.0, 0.0])
 	var rows: Array[Dictionary] = []
 	var _band_slots: Array[int] = []
@@ -613,6 +621,7 @@ class Timeline extends Control:
 		_band_layer = Layers.of(workbench.shot, track)
 		_band_action = hit
 		_band_pointer = point.x
+		_band_shift = 0.0
 		_band_guide = PackedFloat64Array([track.start, track.end])
 		dragging = false
 
@@ -639,7 +648,9 @@ class Timeline extends Control:
 				_band_layer = Layers.row_count(workbench.shot)
 		else:
 			_band_layer = Layers.of(workbench.shot, track)
-		_band_guide = workbench._band_drag_time(track, _band_action, delta, _band_layer)
+		var plan: Dictionary = workbench._band_drag_plan(track, _band_action, delta, _band_layer)
+		_band_guide = plan.guide
+		_band_shift = plan.shift
 		queue_redraw()
 		return row
 
@@ -658,6 +669,12 @@ class Timeline extends Control:
 			workbench._move_selected_track(-1 if event.keycode == KEY_UP else 1)
 			accept_event()
 			return
+		if event is InputEventKey and event.pressed and not event.echo and has_focus() \
+				and _band_id.is_empty() and not dragging and marker_drag < 0 and _key_range_start < 0.0 \
+				and _drag_key_x < 0.0 and not _order_drag:
+			if workbench._timeline_shortcut(event):
+				accept_event()
+				return
 		if workbench._display == 0 and _layer_input(event):
 			accept_event()
 			return
@@ -675,7 +692,7 @@ class Timeline extends Control:
 				var row := _update_band_guide(event)
 				_band_id = ""
 				if row >= 0:
-					workbench._commit_band_drag(row, _band_action, _band_guide, time_at(event.position.x), _band_layer)
+					workbench._commit_band_drag(row, _band_action, _band_guide, time_at(event.position.x), _band_layer, _band_shift)
 				accept_event()
 				return
 			if not event.pressed and marker_drag >= 0:
@@ -1137,6 +1154,10 @@ class Timeline extends Control:
 
 func _ready() -> void:
 	get_window().files_dropped.connect(_drop_portraits)
+	_media_import_timer = Timer.new()
+	_media_import_timer.wait_time = 0.05
+	_media_import_timer.timeout.connect(_poll_media_import)
+	add_child(_media_import_timer)
 	add_to_group("cutscene_terms")
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1289,7 +1310,7 @@ func _ready() -> void:
 	_track_split = _button(views, "分割", _split_current_track)
 	_track_split.name = &"StoryTrackSplit"
 	_track_split.disabled = true
-	_track_split.tooltip_text = "選んだ帯を再生位置で前後に分けます。左右にそれぞれ0.01秒以上残る位置で使えます。"
+	_track_split.tooltip_text = "選んだ帯を再生位置で前後に分けます（S）。左右にそれぞれ0.01秒以上残る位置で使えます。"
 	_trim_start = _button(views, "開始をここに", _trim_current_track.bind(true))
 	_trim_start.name = &"StoryTrimStart"
 	_trim_end = _button(views, "終了をここに", _trim_current_track.bind(false))
@@ -1350,6 +1371,7 @@ func _ready() -> void:
 	set_process(false)
 	visibility_changed.connect(func():
 		if not is_visible_in_tree():
+			_cancel_media_import()
 			_finish_current_gesture()
 			pause()
 			_reset_track_preview())
@@ -1425,6 +1447,7 @@ func _mark_numbered_embedded_layers(parent: Dictionary, depth := 0) -> void:
 
 # 別の場面から前の場面を取り消せないよう、操作の列を閉じる。
 func end_edit_session() -> void:
+	_cancel_media_import()
 	if shot.is_empty():
 		return
 	_finish_current_gesture()
@@ -1939,16 +1962,18 @@ func _step_timeline_frame(direction: int) -> void:
 func _sync_timeline_transport() -> void:
 	var duration := float(shot.get("duration", 0.0))
 	_action_state(_frame_previous, "すでに演出の先頭です。" if time <= 0.0 else "",
-		"1コマ戻ります（Page Up）。1秒は60コマです。")
+		"1コマ戻ります（←／Page Up）。1秒は60コマです。")
 	_action_state(_frame_next, "すでに演出の末尾です。" if time >= duration else "",
-		"1コマ進みます（Page Down）。1秒は60コマです。")
+		"1コマ進みます（→／Page Down）。1秒は60コマです。")
 	var track := _current()
 	var reason := ""
 	if track.is_empty() or channel.is_empty():
 		reason = "キーを追加する帯と項目を先に選んでください。"
+	elif track.get("locked", false):
+		reason = "鍵をかけた帯にキーを追加できません。"
 	elif not _time_in_track(track, time):
 		reason = "再生位置を選んだ帯の中に移してください。"
-	_action_state(_toolbar_add_key, reason, "選んだ項目のキーを再生位置に追加します。")
+	_action_state(_toolbar_add_key, reason, "選んだ項目のキーを再生位置に追加します（P）。")
 
 
 # 秒・コマ番号・「秒:コマ」を読み、場面の中なら一時停止してそこへ移る。読めない・場面の外なら理由を出して動かさない。
@@ -2144,10 +2169,13 @@ func add_track(kind: String, insert_at := -1) -> void:
 		var length := minf(1.0, float(shot.duration))
 		track.start = clampf(time, 0.0, float(shot.duration) - length)
 		track.end = track.start + length
-		_choice_item = 0
 	elif kind == Cuts.GPU_PARTICLE:
 		track.gpu = {"emitter": {"kind": "point"}}
 	var index := _place_new_track(track, insert_at)
+	if index < 0:
+		return
+	if kind == Choice.KIND:
+		_choice_item = 0
 	_update_kind_choice()
 	_settings_open = true
 	select_track(index)
@@ -2197,6 +2225,8 @@ func add_short_text() -> void:
 	track.start = time
 	track.end = finish
 	var index := _place_new_track(track)
+	if index < 0:
+		return
 	_update_kind_choice()
 	_settings_open = true
 	select_track(index)
@@ -2205,8 +2235,9 @@ func add_short_text() -> void:
 
 
 # 選んだ場面に、手動の追加と同じ長さ・初期値の帯を作る。
-func _new_track(kind: String, source := "") -> Dictionary:
-	return {"id": _id(kind), "kind": kind, "start": 0.0, "end": shot.duration,
+func _new_track(kind: String, source := "", model := {}) -> Dictionary:
+	var document := shot if model.is_empty() else model
+	return {"id": _id(kind, document), "kind": kind, "start": 0.0, "end": document.duration,
 		"source": source, "properties": {}, "keys": {}}
 
 
@@ -2216,7 +2247,8 @@ var _last_placed := -1
 # それ以外は、使っている段の一番下（＝一番手前）に新しい段を作って置く。
 # insert_at（配列の位置）は「その帯の段に新しい段を差し込む」意味にする。
 func _place_new_track(track: Dictionary, insert_at := -1) -> int:
-	Layers.normalize(shot)
+	var shift_at := 0
+	var changes := {}
 	if not _pending_place.is_empty():
 		track.layer = int(_pending_place.layer)
 		track.start = float(_pending_place.start)
@@ -2224,19 +2256,32 @@ func _place_new_track(track: Dictionary, insert_at := -1) -> int:
 		_pending_place = {}
 	elif insert_at >= 0 and insert_at < shot.tracks.size() \
 			and Layers.can_shift_down(shot, Layers.of(shot, shot.tracks[insert_at])):
-		var layer := Layers.of(shot, shot.tracks[insert_at])
-		Layers.shift_from(shot, layer, 1)
-		track.layer = layer
+		shift_at = Layers.of(shot, shot.tracks[insert_at])
+		track.layer = shift_at
+		for member: Dictionary in shot.tracks:
+			var layer := Layers.of(shot, member)
+			if layer >= shift_at:
+				changes[member.id] = {"layer": layer + 1}
 	else:
-		track.layer = clampi(Layers.max_layer(shot) + 1, Layers.LAYER_MIN, Layers.limit(shot, 1))
-		if Layers.overlaps(shot, track.layer, float(track.start), float(track.end)):
-			# 最後の段まで使っているときは、重ならない一番手前の空き段へ置く。
-			var free := Layers.free_layer(shot, float(track.start), float(track.end))
-			track.layer = free if free > 0 else Layers.limit(shot, 1)
+		var layer := _append_track_layer(shot, track)
+		track.layer = layer if layer > 0 else Layers.limit(shot, 1)
+	if not _allow_clip_edit(changes, [], [track]):
+		return -1
+	Layers.normalize(shot)
+	if shift_at > 0:
+		Layers.shift_from(shot, shift_at, 1)
 	shot.tracks.append(track)
 	Layers.sort(shot)
 	_last_placed = shot.tracks.find(track)
 	return _last_placed
+
+
+# 最後の段まで使っているときは、重ならない一番手前の空き段を探す。
+static func _append_track_layer(model: Dictionary, track: Dictionary) -> int:
+	var layer := clampi(Layers.max_layer(model) + 1, Layers.LAYER_MIN, Layers.limit(model, 1))
+	var start := float(track.start)
+	var end := float(track.end)
+	return Layers.free_layer(model, start, end) if Layers.overlaps(model, layer, start, end) else layer
 
 
 # 空いた段の右クリック：その時刻から置ける長さで「物の追加」をする。
@@ -2293,7 +2338,7 @@ func _band_menu_action(id: int, track_id: String) -> void:
 		3: _move_selected_track(1)
 
 
-# ドロップ一回の画像を各一枚の立ち絵として追加し、履歴も一件にまとめる。
+# この編集面が受けたドロップだけを処理する。
 func _drop_portraits(paths: PackedStringArray) -> void:
 	if not is_visible_in_tree() or shot.is_empty():
 		return
@@ -2306,23 +2351,312 @@ func _drop_portraits(paths: PackedStringArray) -> void:
 		return
 	if hovered != null and hovered != self and not is_ancestor_of(hovered):
 		return
-	var images := DropPaths.collect(paths)
-	if images.is_empty():
+	_import_dropped_media(paths)
+
+
+# 静止画だけならその場で読み込み、音声や動画がある場合は別スレッドで確認する。
+func _import_dropped_media(paths: PackedStringArray) -> void:
+	if shot.is_empty():
 		return
-	for path in images:
-		if not FrameClip.readable_png(path):
-			_show_track_status("PNGを開けませんでした　" + path.get_file())
-			return
+	var extensions := Canvas.IMAGE_EXTENSIONS + Canvas.AUDIO_EXTENSIONS + MediaImport.INPUT_FORMATS.keys() + PsdImport.EXTENSIONS
+	var files := DropPaths.collect(paths, extensions)
+	if files.is_empty():
+		return
+	if _media_import_thread != null:
+		_show_track_status("素材を取り込み中です。")
+		return
+	var job := MediaDropJob.new()
+	var needs_worker := Array(files).any(func(path: String) -> bool:
+		return path.get_extension().to_lower() not in Canvas.IMAGE_EXTENSIONS)
+	if not needs_worker:
+		var result := job.read(files, files.size())
+		if not String(result.problem).is_empty():
+			_show_track_status(result.problem)
+		else:
+			_apply_dropped_media(result.entries, false)
+		return
+	var capacity: int = Cuts.COMPOSITION_MAX_TRACKS - shot.tracks.size()
+	if files.size() > capacity:
+		_show_track_status(MediaDropJob.TRACK_LIMIT_MESSAGE)
+		return
+	var worker := Thread.new()
+	if worker.start(job.read.bind(files, capacity)) != OK:
+		_show_track_status("素材の取り込みを開始できませんでした。")
+		return
+	_media_import_job = job
+	_media_import_thread = worker
+	_media_import_shot = shot
+	_media_import_model = shot.duplicate(true)
+	_media_import_timer.start()
+	_show_track_status("素材を取り込み中です。")
+
+
+# 別の場面を開いた場合は、変換中の処理が戻っても帯を追加しない。
+func _cancel_media_import() -> void:
+	if _media_import_job != null:
+		_media_import_job.cancel()
+		if not _media_import_shot.is_empty():
+			_show_track_status("")
+	_media_import_shot = {}
+	_media_import_model = {}
+
+
+# 操作中の編集面を止めずに完了を待ち、別の編集が入った場合は変換物を片付ける。
+func _poll_media_import() -> void:
+	if _media_import_thread.is_alive():
+		return
+	_media_import_timer.stop()
+	var result: Dictionary = _media_import_thread.wait_to_finish()
+	_media_import_thread = null
+	_media_import_job = null
+	var current := is_same(shot, _media_import_shot) and not shot.is_empty()
+	var unchanged := current and shot == _media_import_model
+	_media_import_shot = {}
+	_media_import_model = {}
+	if unchanged and String(result.problem).is_empty() and _apply_dropped_media(result.entries, true):
+		return
+	MediaDropJob.discard(result.entries)
+	if current and not unchanged:
+		_show_track_status("場面が変わったため、素材を取り込みませんでした。")
+	elif current and not String(result.problem).is_empty():
+		_show_track_status(result.problem)
+
+
+# 編集面を閉じても、場面の外で変換の終了と素材の回収を待てるようにする。
+func _exit_tree() -> void:
+	if _media_import_thread != null:
+		_media_import_job.cancel()
+		_media_import_job.reap(_media_import_thread, get_tree())
+		_media_import_thread = null
+		_media_import_job = null
+		_media_import_timer.stop()
+		_media_import_shot = {}
+		_media_import_model = {}
+
+
+# 複製に段と時間を割り当て、全部置けた場合だけ、場面と履歴に反映する。
+func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool) -> bool:
+	var model := shot.duplicate(true)
+	Layers.normalize(model)
+	var has_psd := entries.any(func(entry: Dictionary) -> bool: return entry.has("psd"))
+	var additions: Array[Dictionary] = []
+	var primary: Dictionary
+	for entry in entries:
+		if entry.has("psd"):
+			var first: int = model.tracks.size()
+			var offset := (Cuts.STAGE_SIZE - Vector2(entry.size)) * 0.5
+			if not _stage_psd_layers(model, entry.psd, offset):
+				_show_track_status("PSDのレイヤーを順番どおりに置ける段がありません。")
+				return false
+			var expanded: Array = model.tracks.slice(first)
+			additions.append_array(expanded)
+			primary = expanded.back()
+			continue
+		var source := String(entry.source)
+		var title := source.get_file().get_basename()
+		var audio := String(entry.get("audio", ""))
+		var tracks: Array[Dictionary] = []
+		if entry.has("clip"):
+			var picture := _new_track(Cuts.FRAME_CLIP, "", model)
+			picture.frame_clip = entry.clip
+			picture.end = float(entry.duration)
+			picture.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
+			picture.name = title
+			model.duration = maxf(float(model.duration), picture.end)
+			tracks.append(picture)
+		elif audio.is_empty():
+			var picture := _new_track("portrait", ProjectSettings.localize_path(source), model)
+			picture.end = shot.duration
+			picture.name = title
+			tracks.append(picture)
+		if not audio.is_empty():
+			var sound := _new_track("audio", ProjectSettings.localize_path(audio), model)
+			if not tracks.is_empty():
+				sound.start = tracks[0].start
+			sound.end = float(sound.start) + float(entry.audio_duration)
+			sound.name = title + ("（音声）" if entry.has("clip") else "")
+			model.duration = maxf(float(model.duration), sound.end)
+			tracks.append(sound)
+		for track in tracks:
+			var layer := _psd_next_layer(model) if has_psd else _append_track_layer(model, track)
+			if layer == 0 and has_audio_or_video:
+				_show_track_status("素材を置ける空き段がありません。")
+				return false
+			track.layer = layer if layer > 0 else Layers.limit(model, 1)
+			model.tracks.append(track)
+			additions.append(track)
+		primary = tracks[0]
+	if additions.is_empty():
+		return false
+	if has_psd:
+		model.layer_order = "free"
+		var problem := Cuts.validate(model)
+		if problem.is_empty() and not String(_origin.get("event", "")).is_empty() and not String(_origin.get("node", "")).is_empty():
+			problem = Composition.replacement_problem(model, _project, _origin)
+		if not problem.is_empty():
+			_show_track_status("PSDを取り込めません。" + problem)
+			return false
+	else:
+		var problem := Cuts.clipping_problem(model)
+		if not problem.is_empty():
+			_show_track_status(problem)
+			return false
 	_finish_current_gesture()
 	pause()
 	var before := _edit_view()
-	for path in images:
-		var track := _new_track("portrait", ProjectSettings.localize_path(path))
-		track.name = path.get_file().get_basename()
-		_place_new_track(track)
+	shot.duration = model.duration
+	if has_psd:
+		shot.layer_order = model.layer_order
+	Layers.normalize(shot)
+	shot.tracks.append_array(additions)
+	Layers.sort(shot)
+	_last_placed = shot.tracks.find(primary)
 	_settings_open = true
 	select_track(_last_placed)
-	_changed("画像を立ち絵の帯として追加", before, true)
+	var label := "素材を帯として追加" if has_audio_or_video else "画像を立ち絵の帯として追加"
+	_changed("PSDを編集できる帯として追加" if has_psd else label, before, true)
+	return true
+
+
+# PSDの兄弟は奥から手前へ、空き段に戻らず同じ順番で並べる。
+static func _psd_next_layer(model: Dictionary) -> int:
+	var next := Layers.max_layer(model) + 1
+	return next if Layers.valid_value(next) else 0
+
+
+# レイヤーの配置はPSDの中心を舞台の中心に合わせ、グループでも同じ座標を使う。
+func _stage_psd_layers(model: Dictionary, layers: Array, origin: Vector2) -> bool:
+	var picture_ids := {}
+	for layer: Dictionary in layers:
+		var group := layer.has("children")
+		var source := "" if group else ProjectSettings.localize_path(String(layer.source))
+		var band := _new_track(Cuts.COMPOSITION if group else "portrait", source, model)
+		band.name = String(layer.name) if not String(layer.name).is_empty() else "レイヤー %d" % (int(layer.index) + 1)
+		band.layer = _psd_next_layer(model)
+		if band.layer == 0:
+			return false
+		var opacity := float(layer.opacity) / 255.0 if bool(layer.visible) else 0.0
+		if group:
+			band.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0, "opacity": opacity}
+			band.source_in = 0.0
+			band.shot = {"duration": model.duration, "layer_order": "free", "tracks": []}
+			if not _stage_psd_layers(band.shot, layer.children, origin):
+				return false
+		else:
+			var rect: Rect2i = layer.rect
+			var pad := Vector2(maxi(1, rect.size.x) * 0.5, maxi(1, rect.size.y))
+			var anchor := origin + Vector2(rect.position) + pad
+			band.properties = {"x": anchor.x, "y": anchor.y, "scale": 1.0, "opacity": opacity}
+			if layer.clipped:
+				if not picture_ids.has(layer.clip_base):
+					return false
+				band.clip_base = picture_ids[layer.clip_base]
+			picture_ids[layer.index] = band.id
+		model.tracks.append(band)
+	return true
+
+
+# 場面のノードに触らず、変換途中で閉じたという通知だけを受け取る。
+class MediaDropJob extends RefCounted:
+	const TRACK_LIMIT_MESSAGE := "取り込み後の帯は%d本までです（動画の音声も含みます）。" % Cuts.COMPOSITION_MAX_TRACKS
+	const FRAME_LIMIT_MESSAGE := "一度に取り込むコマの展開後の合計は%d MiBまでです。" % (MediaImport.MAX_RGBA_BYTES >> 20)
+	var _mutex := Mutex.new()
+	var _cancelled := false
+	var _orphan_worker: Thread
+
+	# 変換中の1ファイルが戻ったら、残りの読み込みを取りやめる。
+	func cancel() -> void:
+		_mutex.lock()
+		_cancelled = true
+		_mutex.unlock()
+
+	# エディター側の停止通知を共有する。
+	func _is_cancelled() -> bool:
+		_mutex.lock()
+		var cancelled := _cancelled
+		_mutex.unlock()
+		return cancelled
+
+	# 途中で失敗しても、それ以前に作った素材の回収先を返す。
+	func read(paths: PackedStringArray, capacity: int) -> Dictionary:
+		var entries: Array[Dictionary] = []
+		var problem := ""
+		var rgba_bytes := 0
+		var audio_seconds := 0.0
+		for path in paths:
+			if _is_cancelled():
+				break
+			var entry := {"source": path}
+			var extension := path.get_extension().to_lower()
+			if extension in Canvas.IMAGE_EXTENSIONS:
+				problem = Canvas.asset_problem("portrait", path)
+			elif extension in Canvas.AUDIO_EXTENSIONS:
+				var seconds := Canvas.probe_audio_length(path, _is_cancelled)
+				if seconds <= 0.0:
+					problem = Canvas.ExternalAudio.MISSING_PROBLEM if Canvas.missing_audio_decoder(path) \
+						else "音声を開けませんでした　" + path.get_file()
+					break
+				audio_seconds += seconds
+				if audio_seconds > Canvas.NATIVE_AUDIO_MAX_SECONDS:
+					problem = "一度に取り込める音声は合計10分までです。"
+					break
+				entry.audio = path
+				entry.audio_duration = seconds
+			elif extension in PsdImport.EXTENSIONS:
+				var layered := PsdImport.read(path, _is_cancelled)
+				problem = String(layered.problem)
+				if not problem.is_empty():
+					break
+				entry.psd = layered.layers
+				entry.size = layered.size
+				entry.folder = layered.folder
+				entry.rgba_bytes = layered.rgba_bytes
+				entry.track_count = layered.track_count
+			else:
+				entry.merge(MediaImport.read(path, _is_cancelled))
+				problem = String(entry.problem)
+			entries.append(entry)
+			if not problem.is_empty():
+				break
+			rgba_bytes += int(entry.get("rgba_bytes", 0))
+			if rgba_bytes > MediaImport.MAX_RGBA_BYTES:
+				problem = FRAME_LIMIT_MESSAGE
+				break
+			capacity -= int(entry.get("track_count", 1)) + int(entry.has("clip") and not String(entry.get("audio", "")).is_empty())
+			if capacity < 0:
+				problem = TRACK_LIMIT_MESSAGE
+				break
+		return {"entries": entries, "problem": problem}
+
+	# 帯になる前に中止した変換物だけを削除する。
+	static func discard(entries: Array[Dictionary]) -> void:
+		for entry in entries:
+			var folder := String(entry.get("folder", ""))
+			if not folder.is_empty():
+				if entry.has("psd"):
+					PsdImport.discard(folder)
+				else:
+					MediaImport.discard(folder)
+
+	# 編集面を閉じたあとの回収を引き受ける。アプリの終了時は待って片付ける。
+	func reap(worker: Thread, tree: SceneTree) -> void:
+		_orphan_worker = worker
+		var root_window := tree.root
+		root_window.tree_exiting.connect(_discard_after_exit, CONNECT_ONE_SHOT)
+		while _orphan_worker != null and _orphan_worker.is_alive():
+			var poll := tree.create_timer(0.05)
+			# 待機中は編集面からの参照がなくなるため、タイマーが回収処理を保持する。
+			poll.set_meta(&"media_drop_job", self)
+			await poll.timeout
+		if _orphan_worker != null:
+			root_window.tree_exiting.disconnect(_discard_after_exit)
+			_discard_after_exit()
+
+	# スレッドを一度だけ回収し、帯から参照されない素材を削除する。
+	func _discard_after_exit() -> void:
+		var result: Dictionary = _orphan_worker.wait_to_finish()
+		_orphan_worker = null
+		discard(result.entries)
 
 
 # 画面の読み取り順を一意にするため、一つの場面につき一つに絞る。
@@ -2363,10 +2697,11 @@ func _update_kind_choice() -> void:
 				_kinds.select(0)
 
 
-func _id(prefix: String) -> String:
+func _id(prefix: String, model := {}) -> String:
 	var n := 1
 	var ids := {}
-	for track: Dictionary in shot.tracks:
+	var document := shot if model.is_empty() else model
+	for track: Dictionary in document.tracks:
 		ids[track.id] = true
 		if track.has("split_group"):
 			ids[track.split_group] = true
@@ -2439,6 +2774,7 @@ func _move_selected_track(direction: int) -> void:
 	if indices.is_empty():
 		return
 	var ids: Array = indices.map(func(i: int) -> String: return shot.tracks[i].id)
+	var changes := {}
 	for index in indices:
 		var track: Dictionary = shot.tracks[index]
 		var target := Layers.of(shot, track) + direction
@@ -2448,23 +2784,17 @@ func _move_selected_track(direction: int) -> void:
 		if Layers.overlaps(shot, target, float(track.start), float(track.end), ids):
 			if indices.size() == 1:
 				# 移す先がふさがっていれば、段ごと入れ替える（重なり順を1つ変える操作として使える）。
-				var swap_before := _edit_view()
-				Layers.normalize(shot)
 				var from := Layers.of(shot, track)
-				Layers.swap(shot, from, target)
-				selected = KeyTools.track_index(shot, track.id)
-				_changed("段を入れ替え", swap_before)
+				for member: Dictionary in shot.tracks:
+					var layer := Layers.of(shot, member)
+					if layer == from or layer == target:
+						changes[member.id] = {"layer": target if layer == from else from}
+				_commit_layer_changes(changes, "段を入れ替え")
 				return
 			_show_track_status("移す先の段で、ほかの物と時間が重なります。")
 			return
-	var before := _edit_view()
-	Layers.normalize(shot)
-	var primary: String = _current().id
-	for index in indices:
-		shot.tracks[index].layer = Layers.of(shot, shot.tracks[index]) + direction
-	Layers.sort(shot)
-	selected = KeyTools.track_index(shot, primary)
-	_changed("段を移す", before)
+		changes[track.id] = {"layer": target}
+	_commit_layer_changes(changes, "段を移す")
 
 
 
@@ -2482,20 +2812,59 @@ func _move_bands_to(slot: int) -> void:
 func _move_layer(from: int, to: int) -> void:
 	if from == to:
 		return
-	var before := _edit_view()
-	Layers.normalize(shot)
-	var primary: String = _current().get("id", "")
+	var changes := {}
 	for track: Dictionary in shot.tracks:
 		var layer := Layers.of(shot, track)
 		if layer == from:
-			track.layer = to
+			changes[track.id] = {"layer": to}
 		elif from < to and layer > from and layer <= to:
-			track.layer = layer - 1
+			changes[track.id] = {"layer": layer - 1}
 		elif from > to and layer >= to and layer < from:
-			track.layer = layer + 1
+			changes[track.id] = {"layer": layer + 1}
+	_commit_layer_changes(changes, "段を並べ替え")
+
+
+# 段の変更を試し、クリッピングを壊すときは選択も履歴も保つ。
+func _commit_layer_changes(changes: Dictionary, label: String) -> void:
+	if not _allow_clip_edit(changes):
+		return
+	var before := _edit_view()
+	var primary: String = _current().get("id", "")
+	Layers.normalize(shot)
+	for track: Dictionary in shot.tracks:
+		if changes.has(track.id):
+			track.layer = changes[track.id].layer
 	Layers.sort(shot)
 	selected = KeyTools.track_index(shot, primary) if not primary.is_empty() else -1
-	_changed("段を並べ替え", before)
+	_show_track_status("")
+	_changed(label, before)
+
+
+# 元の帯は置き換えず、仮の場面だけで移動・削除後の順序を検査する。
+func _clip_edit_problem(changes: Dictionary, removed: Array, added: Array = []) -> String:
+	if not shot.tracks.any(func(track: Dictionary) -> bool: return track.has("clip_base")):
+		return ""
+	var model := shot.duplicate()
+	model.tracks = []
+	for track: Dictionary in shot.tracks:
+		if track.id in removed:
+			continue
+		var staged := track.duplicate()
+		staged.layer = Layers.of(shot, track)
+		if changes.has(track.id):
+			staged.merge(changes[track.id], true)
+		model.tracks.append(staged)
+	model.tracks.append_array(added)
+	Layers.sort(model)
+	return Cuts.clipping_problem(model)
+
+
+# 段・帯の操作結果を既存の状態表示へ返す。
+func _allow_clip_edit(changes: Dictionary, removed: Array = [], added: Array = []) -> bool:
+	var problem := _clip_edit_problem(changes, removed, added)
+	if not problem.is_empty():
+		_show_track_status(problem)
+	return problem.is_empty()
 
 
 
@@ -2566,8 +2935,6 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 
 
 func _layer_menu_action(id: int, layer: int) -> void:
-	if id in [4, 5]:
-		Layers.normalize(shot)
 	var last := maxi(1, Layers.max_layer(shot))
 	match id:
 		0: _move_layer(layer, maxi(1, layer - 1))
@@ -2579,6 +2946,7 @@ func _layer_menu_action(id: int, layer: int) -> void:
 				_show_track_status("最後の段（%d）まで使っているので、段を挿入できません。先に一番下の物を上の空いた段へ移してください。" % Layers.limit(shot))
 				return
 			var before := _edit_view()
+			Layers.normalize(shot)
 			Layers.shift_from(shot, layer, 1)
 			Layers.sort(shot)
 			_changed("段を挿入", before)
@@ -2587,7 +2955,11 @@ func _layer_menu_action(id: int, layer: int) -> void:
 			if members.any(func(t: Dictionary) -> bool: return t.get("locked", false) or _feeds_particles(t.id) or Cuts.bone_emitter_uses(shot, t.id)):
 				_show_track_status("鍵のかかった物や、ほかの物が使っている物があるので、この段は消せません。")
 				return
+			var removed := members.map(func(t: Dictionary) -> String: return t.id)
+			if not _allow_clip_edit({}, removed):
+				return
 			var before := _edit_view()
+			Layers.normalize(shot)
 			shot.tracks = shot.tracks.filter(func(t: Dictionary) -> bool: return Layers.of(shot, t) != layer)
 			Layers.shift_from(shot, layer + 1, -1)
 			Layers.sort(shot)
@@ -2635,8 +3007,12 @@ func _drag_layer_keys(delta: float) -> void:
 
 
 func _remove_track_at(index: int) -> void:
+	if index < 0 or index >= shot.tracks.size():
+		return
 	var track: Dictionary = shot.tracks[index]
 	if track.get("locked", false) or _feeds_particles(track.id) or Cuts.bone_emitter_uses(shot, track.id):
+		return
+	if not _allow_clip_edit({}, [track.id]):
 		return
 	var before := _edit_view()
 	shot.tracks.remove_at(index)
@@ -2669,7 +3045,7 @@ func _split_current_track() -> void:
 	_changed("トラックを分割", before)
 
 
-# #1221：選んだテキストの物の、再生位置より前（または後）を一度で取り除く。残す帯のID・キーの見た目は保つ。
+# 再生位置より前または後を取り除く。残す帯のIDと、キー・コマの再生時刻は保つ。
 func _trim_current_track(keep_after: bool) -> void:
 	var track := _current()
 	if track.is_empty() or (_trim_start.disabled if keep_after else _trim_end.disabled):
@@ -2717,8 +3093,8 @@ func _sync_split_button() -> void:
 	var trim_reason := reason
 	if trim_reason.is_empty() and track.get("locked", false):
 		trim_reason = "鍵をかけた帯は切り詰められません。"
-	elif trim_reason.is_empty() and track.kind != "text":
-		trim_reason = "今はテキストの物だけ切り詰められます（音や入れ子の演出は読み出し位置の確認が済んでから）。"
+	elif trim_reason.is_empty() and track.kind not in ["text", Cuts.FRAME_CLIP]:
+		trim_reason = "テキストとコマ送り素材（GIF・動画の映像など）を切り詰められます。"
 	if trim_reason.begins_with("先に分割"):
 		trim_reason = "先に切り詰める帯を選んでください。"
 	_action_state(_trim_start, trim_reason, "選んだ帯の、再生位置より前を取り除きます（開始を再生位置にします）。")
@@ -2921,12 +3297,12 @@ func _property_title(prop: String, kind: String, track := {}) -> String:
 
 func _current_channels() -> Array:
 	var track := _current()
-	return [] if track.is_empty() else Cuts.channels_for(track).keys()
+	return [] if track.is_empty() else _without_clip_effects(track, Cuts.channels_for(track)).keys()
 
 
 func _pick_timeline_key(prop: String, seconds: float, over_time: bool, add := false) -> bool:
 	var track := _current()
-	if track.is_empty() or track.get("locked", false):
+	if track.is_empty() or track.get("locked", false) or not _current_channels().has(prop):
 		return false
 	channel = prop
 	selected_key = -1
@@ -3032,7 +3408,7 @@ func _sync_key_controls() -> void:
 
 # 条件を満たした操作は従来の項目別の追加処理を通す。
 func _add_toolbar_key() -> void:
-	if not _toolbar_add_key.disabled:
+	if not _toolbar_add_key.disabled and not _current().get("locked", false):
 		_insert_keys([channel])
 
 
@@ -3282,10 +3658,13 @@ func _rebuild() -> void:
 		_length_field()
 		_sync_preview_bounds()
 		return
-	_label(Cuts.KINDS[track.kind] + "　" + track_title(track))
-	var schema: Dictionary = Cuts.settings_for(track)
+	var heading := _label(Cuts.KINDS[track.kind] + "　" + track_title(track))
+	if _clip_participant(track):
+		heading.tooltip_text = "クリッピングで使う帯は通常合成です。マスク・輪郭・残像は使えません。"
+		heading.mouse_filter = Control.MOUSE_FILTER_PASS
+	var schema := _without_clip_effects(track, Cuts.settings_for(track))
 	_build_property_rows(track, schema)
-	schema = Cuts.channels_for(track)
+	schema = _without_clip_effects(track, Cuts.channels_for(track))
 	if track.kind == "camera":
 		_build_camera_path_controls()
 	if track.kind == Cuts.PARTICLE:
@@ -3399,17 +3778,16 @@ func _rebuild() -> void:
 			_changed("キーの値を変更"))
 		if not Cuts.is_discrete_channel(channel, base):
 			_motion_fields(key, selected_key == keys.size() - 1, Cuts.is_color_channel(channel))
-		_button(_fields, "このキーを消す", func():
-			var before := _edit_view()
-			keys.remove_at(selected_key)
-			selected_key = -1
-			_rebuild()
-			_changed("キーを削除", before))
+		var remove_key := _button(_fields, "このキーを消す", _remove_channel_key.bind(selected_key))
+		remove_key.tooltip_text = "選んだキーを消します（Shift+P）。"
 	var remove_track := _button(_fields, "このトラックを外す", _remove_track_at.bind(selected))
 	remove_track.name = "StoryTrackRemove"
-	remove_track.disabled = _feeds_particles(track.id) or Cuts.bone_emitter_uses(shot, track.id)
+	var clip_problem := _clip_edit_problem({}, [track.id]) if _clip_participant(track) else ""
+	remove_track.disabled = _feeds_particles(track.id) or Cuts.bone_emitter_uses(shot, track.id) or not clip_problem.is_empty()
 	if Cuts.bone_emitter_uses(shot, track.id):
 		remove_track.tooltip_text = "この立ち絵を外す前に、使っている粒子帯で骨の指定を解除してください。"
+	elif not clip_problem.is_empty():
+		remove_track.tooltip_text = clip_problem
 	elif remove_track.disabled:
 		remove_track.tooltip_text = "元の帯を外す前に、参照している子の粒子帯で連鎖を解除してください。"
 	_sync_preview_bounds()
@@ -3605,8 +3983,10 @@ func _sync_property_rows() -> void:
 
 
 func _open_property_details(prop: String) -> void:
-	_finish_current_gesture()
 	var track := _current()
+	if not _without_clip_effects(track, Cuts.settings_for(track)).has(prop):
+		return
+	_finish_current_gesture()
 	channel = prop
 	selected_key = _camera_key_at(track.get("keys", {}).get(prop, []), _key_time(track)) if _time_in_track(track, time) else -1
 	_rebuild()
@@ -3622,7 +4002,7 @@ func _show_property_details() -> void:
 
 func _add_property_row_key(prop: String) -> void:
 	var track := _current()
-	if track.is_empty() or not _time_in_track(track, time):
+	if track.is_empty() or not _time_in_track(track, time) or not _current_channels().has(prop):
 		return
 	_finish_current_gesture()
 	channel = prop
@@ -3777,10 +4157,12 @@ func _text_key_label(at: float, prop: String, value: Variant) -> String:
 func _insert_keys(props: Array) -> void:
 	var before := _edit_view()
 	var track := _current()
-	var schema: Dictionary = Cuts.channels_for(track)
+	var schema := _without_clip_effects(track, Cuts.channels_for(track))
 	var t := _key_time(track)
 	var key_map: Dictionary = track.get("keys", {})
 	for prop: String in props:
+		if not schema.has(prop):
+			continue
 		var keys: Array = key_map.get(prop, [])
 		var index := -1
 		for i in keys.size():
@@ -3800,6 +4182,21 @@ func _insert_keys(props: Array) -> void:
 			selected_key = index
 	_rebuild()
 	_changed("キーを追加", before)
+
+
+# 右パネルとタイムラインで、同じキー削除と履歴を使う。
+func _remove_channel_key(index: int) -> void:
+	var track := _current()
+	if track.is_empty() or track.get("locked", false):
+		return
+	var keys: Array = track.get("keys", {}).get(channel, [])
+	if index < 0 or index >= keys.size():
+		return
+	var before := _edit_view()
+	keys.remove_at(index)
+	selected_key = -1
+	_rebuild()
+	_changed("キーを削除", before)
 
 
 func _length_field() -> void:
@@ -3879,7 +4276,7 @@ func _track_settings(track: Dictionary) -> void:
 		_source_offset_field(track, "元の音の何秒から使うか", &"StoryAudioSourceIn")
 		_build_audio_source_end()
 		_audio_group_picker(track)
-		_label("PCM 8/16ビット WAV は帯に波形を表示します。OGG・MP3 は再生できます。")
+		_label("PCM 8/16ビット WAV は帯に波形を表示します。ほかの対応形式は再生できます。")
 	if track.kind == "portrait":
 		_motion_edit_button = _button(_fields, "現在の姿勢をボーン編集…", _open_scene_motion)
 		_motion_edit_button.name = &"StoryEditMotion"
@@ -3908,7 +4305,7 @@ func _track_settings(track: Dictionary) -> void:
 		_camera_shake_settings(track)
 	elif track.kind == Cuts.COMPOSITION:
 		_composition_settings(track)
-	if track.kind == "portrait" or track.kind == Cuts.COMPOSITION:
+	if (track.kind == "portrait" or track.kind == Cuts.COMPOSITION) and not _clip_participant(track):
 		_trail_settings(track)
 		_layer_blend_setting(track, Cuts.LAYER_BLENDS)
 		_mask_settings(track)
@@ -4258,7 +4655,6 @@ func _apply_text_paste(track: Dictionary, dialog: AcceptDialog, text: TextEdit, 
 	if not parsed.problem.is_empty():
 		error.text = parsed.problem
 		return
-	Layers.normalize(shot)
 	var layer := Layers.of(shot, track)
 	var first := float(track.start) if replace.button_pressed else float(track.end)
 	var speed: float = Cuts.Message.LINE_DEFAULTS.reveal_speed
@@ -4306,6 +4702,21 @@ func _apply_text_paste(track: Dictionary, dialog: AcceptDialog, text: TextEdit, 
 			needs_window = false
 	if needs_window and not Layers.can_shift_down(shot, layer):
 		needs_window = false
+	var changes := {}
+	var added: Array = placed.duplicate()
+	if needs_window:
+		for member: Dictionary in shot.tracks:
+			var previous := Layers.of(shot, member)
+			if previous >= layer:
+				changes[member.id] = {"layer": previous + 1}
+		for item: Dictionary in placed:
+			item.layer = layer + 1
+		added.append({"id": "", "kind": "message_window", "layer": layer})
+	var clip_problem := _clip_edit_problem(changes, skip, added)
+	if not clip_problem.is_empty():
+		error.text = clip_problem
+		return
+	Layers.normalize(shot)
 	if replace.button_pressed:
 		shot.tracks.erase(track)
 	if not stretch.is_empty():
@@ -4317,8 +4728,6 @@ func _apply_text_paste(track: Dictionary, dialog: AcceptDialog, text: TextEdit, 
 		shot.tracks.append(box)
 	for item: Dictionary in placed:
 		item.id = _id("text")
-		if needs_window:
-			item.layer = layer + 1
 		shot.tracks.append(item)
 	Layers.sort(shot)
 	shot.duration = maxf(float(shot.duration), at)
@@ -4675,11 +5084,35 @@ func _layer_blend_setting(track: Dictionary, modes: Dictionary) -> void:
 func _set_layer_blend(mode: String, track: Dictionary) -> void:
 	if mode == track.get("blend", "normal"):
 		return
+	if mode != "normal" and _clip_participant(track):
+		_show_track_status("クリッピングで使う帯は通常合成にしてください。")
+		return
 	if mode == "normal":
 		track.erase("blend")
 	else:
 		track.blend = mode
 	_changed("合成方法を変更")
+
+
+# クリップされる帯と、分割前のIDを含めて土台として参照される帯を調べる。
+func _clip_participant(track: Dictionary) -> bool:
+	if track.get("kind") != "portrait":
+		return false
+	if track.has("clip_base"):
+		return true
+	var id: String = track.id
+	var alias: String = track.get("split_group", id)
+	return shot.tracks.any(func(other: Dictionary) -> bool: return other.get("clip_base") in [id, alias])
+
+
+# クリッピングで描画できない項目を、基本値にもキーの一覧にも出さない。
+func _without_clip_effects(track: Dictionary, schema: Dictionary) -> Dictionary:
+	if _clip_participant(track):
+		schema.erase("figure_outline_size")
+		schema.erase("figure_outline_color")
+		for prop: String in Cuts.MASK_CHANNELS:
+			schema.erase(prop)
+	return schema
 
 
 # 参照元を外す前に、どの子が使っているかを確認する。
@@ -4924,7 +5357,7 @@ func _track_timing_limits(track: Dictionary) -> Dictionary:
 
 
 # 物の重なりを避ける条件と、キーが収まる長さは数値欄と同じにする。
-func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1) -> PackedFloat64Array:
+func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1) -> Dictionary:
 	var first := float(track.start)
 	var last := float(track.end)
 	var limits := _track_timing_limits(track)
@@ -4941,45 +5374,55 @@ func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float, 
 			limits.end_max = minf(limits.end_max, float(other.start))
 	match action:
 		Timeline.BandHit.LEFT_EDGE:
-			return PackedFloat64Array([clampf(first + delta, limits.start_min, limits.start_max), last])
+			return {"guide": PackedFloat64Array([clampf(first + delta, limits.start_min, limits.start_max), last]), "shift": 0.0}
 		Timeline.BandHit.RIGHT_EDGE:
-			return PackedFloat64Array([first, clampf(last + delta, limits.end_min, limits.end_max)])
+			return {"guide": PackedFloat64Array([first, clampf(last + delta, limits.end_min, limits.end_max)]), "shift": 0.0}
 		_:
 			delta = clampf(delta, limits.start_min - first, limits.end_max - last)
-			return PackedFloat64Array([first + delta, last + delta])
+			# ガイドの丸めで逆算した差が境界を越えないよう、元の差を確定側にも渡す。
+			return {"guide": PackedFloat64Array([maxf(limits.start_min, first + delta),
+				minf(limits.end_max, last + delta)]), "shift": delta}
+
+
+# 通常の帯の編集でも、先に求めたガイドの区間を返す。
+func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1) -> PackedFloat64Array:
+	return _band_drag_plan(track, action, delta, target_layer).guide
 
 
 # ドラッグを一回の履歴にし、元の位置で離したクリックは再生位置だけを変える。
-func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64Array, at: float, layer := -1) -> void:
+func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64Array, at: float,
+		layer := -1, shift := NAN) -> void:
 	var track: Dictionary = shot.tracks[row]
 	var before := _edit_view()
-	select_track(row)
 	var to_layer := layer >= Layers.LAYER_MIN and layer != Layers.of(shot, track) and action == Timeline.BandHit.BODY
-	if to_layer:
-		if Layers.overlaps(shot, layer, guide[0], guide[1], [track.id]):
-			_show_track_status("移す先の段で、ほかの物と時間が重なります。")
-			return
-	elif is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
+	if not to_layer and is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
+		select_track(row)
 		seek(at)
 		return
 	var label := "トラックを時刻方向に移動"
 	if action == Timeline.BandHit.BODY:
-		var shift := float(guide[0]) - float(track.start)
-		if track.has("key_start"):
-			track.key_start = float(track.key_start) + shift
-		if track.has("source_clock"):
-			var clock: Array = track.source_clock
-			var origin := float(clock[0]) + shift
-			track.source_clock = [maxf(0.0, origin), float(clock[1]) - minf(0.0, origin)]
-		track.start = float(guide[0])
-		track.end = float(guide[1])
+		var target_layers := {track.id: layer} if to_layer else {}
+		var movement: float = shift
+		if is_nan(movement):
+			movement = float(guide[1]) - float(track.end) if guide[0] > float(track.start) \
+				else float(guide[0]) - float(track.start)
+		var move := KeyTools.translate_bands(shot, [track.id], movement, target_layers)
+		if not String(move.problem).is_empty():
+			_show_track_status(move.problem)
+			return
+		select_track(row)
+		var replacement: Dictionary = move.shot.tracks[KeyTools.track_index(move.shot, track.id)]
+		for field: String in ["start", "end", "key_start", "source_clock"]:
+			if replacement.has(field):
+				track[field] = replacement[field]
 		if to_layer:
 			Layers.normalize(shot)
-			track.layer = layer
+			track.layer = replacement.layer
 			Layers.sort(shot)
 			selected = KeyTools.track_index(shot, track.id)
 			label = "物を別の段へ移動"
 	else:
+		select_track(row)
 		var edge := "start" if action == Timeline.BandHit.LEFT_EDGE else "end"
 		_apply_track_edge(track, edge, guide[0] if edge == "start" else guide[1])
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
@@ -6329,7 +6772,7 @@ func _composition_settings(track: Dictionary) -> void:
 		_label("参照する演出　" + _composition_label(track)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_button(_fields, "参照先を選び直す…", _choose_composition.bind(track)).name = "StoryCompositionChange"
 	elif track.has("shot"):
-		_label("戦闘へ取り込んだ演出です。元の場面を編集しても、この内容は変わりません。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_button(_fields, "シーンを開く…", _open_embedded_scene.bind(track)).name = &"StoryCompositionOpen"
 		if _repair_track_path.size() > 1 and _repair_track_path[0] == track.id:
 			var child := Composition.track_at_path(shot, _repair_track_path)
 			if child.get("kind") == Cuts.COMPOSITION and child.has("shot_ref"):
@@ -6364,6 +6807,75 @@ func _composition_settings(track: Dictionary) -> void:
 		field.suffix = "秒"
 	var note := _label("小窓の位置と回転の支点は窓の中心。拡大率1が原寸です。")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+# 子の帯を同じ編集面で操作できるよう、親に反映するまで別の辞書で編集する。
+func _open_embedded_scene(track: Dictionary) -> void:
+	if not track.get("shot") is Dictionary or track.get("locked", false):
+		return
+	_finish_current_gesture()
+	pause()
+	var opened := {"parent": shot, "id": track.id, "track": track, "child": track.shot, "original": track.shot.duplicate(true),
+		"project": _project, "origin": _origin.duplicate()}
+	var dialog := ConfirmationDialog.new()
+	dialog.name = &"StoryCompositionEdit"
+	dialog.title = track_title(track)
+	dialog.ok_button_text = "反映する"
+	dialog.dialog_hide_on_ok = false
+	dialog.transient = true
+	dialog.exclusive = true
+	var panel := VBoxContainer.new()
+	var view_size := get_viewport().get_visible_rect().size
+	panel.custom_minimum_size = view_size * 0.8
+	dialog.add_child(panel)
+	var workbench := get_script().new() as Control
+	workbench.name = &"StoryCompositionWorkbench"
+	workbench.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel.add_child(workbench)
+	var notice := Label.new()
+	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	notice.hide()
+	panel.add_child(notice)
+	add_child(dialog)
+	workbench.edit_shot(opened.original.duplicate(true), _project)
+	opened.baseline = workbench.shot.duplicate(true)
+	dialog.confirmed.connect(_apply_embedded_scene.bind(opened, workbench, dialog, notice))
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered_ratio(0.9)
+
+
+# 親と子の利用箇所を確認し、参照先を含めて有効な変更だけを一回の履歴に入れる。
+func _apply_embedded_scene(opened: Dictionary, workbench: Control, dialog: ConfirmationDialog, notice: Label) -> void:
+	var path: Array = [opened.id]
+	var current := Composition.track_at_path(shot, path)
+	var owner_changed: bool = not is_same(shot, opened.parent) or not is_same(_project, opened.project) or _origin != opened.origin
+	if not _origin.is_empty() and not is_same(Composition.source_shot(_project, _origin), shot):
+		owner_changed = true
+	var problem := ""
+	if owner_changed or not is_same(current, opened.track) or current.get("kind") != Cuts.COMPOSITION \
+			or not is_same(current.get("shot"), opened.child) \
+			or current.get("shot") != opened.original or current.get("locked", false):
+		problem = "親の場面または子シーンの帯が変わりました。子シーンを開き直してください。"
+	elif workbench._media_import_thread != null:
+		problem = "素材を取り込み中です。完了してから反映してください。"
+	else:
+		workbench._finish_current_gesture()
+		if workbench.shot == opened.baseline:
+			dialog.queue_free()
+			return
+		var candidate := shot.duplicate(true)
+		var updated := Composition.track_at_path(candidate, path)
+		updated.shot = workbench.shot.duplicate(true)
+		problem = Composition.replacement_problem(candidate, _project, _origin)
+		if problem.is_empty():
+			var before := _edit_view()
+			current.shot = updated.shot
+			dialog.queue_free()
+			_rebuild()
+			_changed("子シーンの変更を反映", before, true)
+			return
+	notice.text = problem
+	notice.show()
 
 
 # 参照が切れていても入力欄を残し、正しい素材を選び直せるようにする。
@@ -6514,7 +7026,8 @@ func _set_composition(reference: Dictionary, length: float, track: Dictionary, i
 		var start := clampf(time, 0.0, maxf(0.0, float(shot.duration) - minf(length, 0.01)))
 		track = {"id": _id(Cuts.COMPOSITION), "kind": Cuts.COMPOSITION, "start": start,
 			"end": minf(float(shot.duration), start + length), "source_in": 0.0}
-		_place_new_track(track, insert_at)
+		if _place_new_track(track, insert_at) < 0:
+			return
 	track["shot_ref"] = reference
 	_settings_open = true
 	select_track(KeyTools.track_index(shot, path[0] if not path.is_empty() else track.id))
@@ -6957,7 +7470,7 @@ func _sync_emission_guide(track: Dictionary, active: bool, world: Transform2D) -
 
 
 func _sync_mask_guide(track: Dictionary) -> void:
-	if not _mask_panel_open or not _settings_open:
+	if not _mask_panel_open or not _settings_open or _clip_participant(track):
 		_mask_overlay.hide()
 		return
 	var mask: Dictionary = track.get("mask", {})
@@ -7264,15 +7777,21 @@ func _choose_asset(track: Dictionary) -> void:
 	chooser.title = "演出に使う素材"
 	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	chooser.access = FileDialog.ACCESS_FILESYSTEM
-	match track.kind:
-		"background": chooser.filters = PackedStringArray(["*.png ; PNG"])
-		"portrait": chooser.filters = PackedStringArray(["*.png,*.json ; PNG・動きの文書"])
-		"audio": chooser.filters = PackedStringArray(["*.ogg,*.wav,*.mp3 ; 音声"])
+	if track.kind == "background" or track.kind == "portrait":
+		var patterns := PackedStringArray()
+		for extension in Canvas.IMAGE_EXTENSIONS:
+			patterns.append("*." + extension)
+		chooser.add_filter(",".join(patterns), "画像")
+		if track.kind == "portrait":
+			chooser.add_filter("*.json", "動きの文書")
+	elif track.kind == "audio":
+		chooser.filters = PackedStringArray([Canvas.audio_file_filter()])
 	chooser.file_selected.connect(func(path: String):
 		var source := ProjectSettings.localize_path(path)
-		if track.kind == "audio" and Canvas.load_audio(source) == null:
+		if track.kind == "audio" and Canvas.probe_audio_length(source) < 0.0:
 			_rebuild()
-			_label("音声を開けませんでした。WAV・OGG・MP3 の音声を選んでください。")
+			_label(Canvas.ExternalAudio.MISSING_PROBLEM if Canvas.missing_audio_decoder(source) \
+				else "音声を開けませんでした。選択した音声の形式と長さを確認してください。")
 		else:
 			var problem := Canvas.asset_problem(track.kind, path)
 			if problem.is_empty():
@@ -7363,6 +7882,42 @@ func _populate_history_menu() -> void:
 	for label: String in history.labels:
 		popup.add_radio_check_item(label, popup.item_count)
 	popup.set_item_checked(history.position, true)
+
+
+# タイムライン自身がフォーカスを持つときだけ、専用の編集キーを受け取る。
+func _timeline_shortcut(event: InputEventKey) -> bool:
+	if event.alt_pressed:
+		return false
+	if event.is_command_or_control_pressed():
+		if not event.shift_pressed and event.keycode == KEY_SPACE and not _play.disabled:
+			_toggle()
+			return true
+		return false
+	if event.shift_pressed:
+		if event.keycode != KEY_P:
+			return false
+		var track := _current()
+		var index := selected_key
+		if index < 0 and not track.is_empty() and _time_in_track(track, time):
+			var at := time - Cuts.key_origin(track)
+			var keys: Array = track.get("keys", {}).get(channel, [])
+			index = keys.find_custom(func(key: Array) -> bool:
+				return absf(float(key[0]) - at) <= KeyTools.TIME_EPSILON)
+		_remove_channel_key(index)
+		return true
+	match event.keycode:
+		KEY_LEFT, KEY_RIGHT:
+			_step_timeline_frame(-1 if event.keycode == KEY_LEFT else 1)
+		KEY_HOME, KEY_END:
+			pause()
+			seek(0.0 if event.keycode == KEY_HOME else float(shot.duration))
+		KEY_S:
+			_split_current_track()
+		KEY_P:
+			_add_toolbar_key()
+		_:
+			return false
+	return true
 
 
 # 入力欄自身の取り消しを優先し、演出パネル内で残ったキーだけ扱う。

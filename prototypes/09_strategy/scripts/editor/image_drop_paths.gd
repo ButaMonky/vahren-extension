@@ -2,17 +2,17 @@
 extends RefCounted
 
 
-# フォルダは名前の自然順で中をたどり、同じ PNG が複数指定されても一度だけ返す。
-static func collect(paths: PackedStringArray) -> PackedStringArray:
+# フォルダは自然順にたどり、指定した拡張子のファイルを重複なく返す。既定値は PNG。
+static func collect(paths: PackedStringArray, extensions := ["png"]) -> PackedStringArray:
 	var images := PackedStringArray()
 	var seen := {}
 	for path in paths:
 		var absolute := ProjectSettings.globalize_path(path).replace("\\", "/").simplify_path()
-		_append(absolute, images, seen)
+		_append(absolute, images, seen, extensions)
 	return images
 
 
-static func _append(path: String, images: PackedStringArray, seen: Dictionary) -> void:
+static func _append(path: String, images: PackedStringArray, seen: Dictionary, extensions: Array) -> void:
 	if path.is_empty():
 		return
 	var key := path.to_lower() if OS.get_name() == "Windows" else path
@@ -27,8 +27,8 @@ static func _append(path: String, images: PackedStringArray, seen: Dictionary) -
 		ordered.sort_custom(_earlier)
 		for child: String in ordered:
 			if not folder.is_link(child):
-				_append(path.path_join(child), images, seen)
-	elif path.get_extension().to_lower() == "png" and FileAccess.file_exists(path):
+				_append(path.path_join(child), images, seen, extensions)
+	elif path.get_extension().to_lower() in extensions and FileAccess.file_exists(path):
 		images.append(path)
 
 
