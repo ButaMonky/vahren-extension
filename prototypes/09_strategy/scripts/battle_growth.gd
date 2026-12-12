@@ -123,6 +123,13 @@ func owner_of(unit: int, sources: PackedInt32Array) -> int:
 #   戻り値：レベルが上がったユニット番号の一覧（呼び手が能力の加算を入れ直す）。
 func read_events(ev: PackedFloat32Array, sim) -> Array:
 	level_ups.clear()
+	return count_events(ev, sim)
+
+
+# read_events の本体（level_ups を空にしない）。刻みの途中で、Lua の unit_damage・unit_heal（#1468 段階D）が作った
+#   [0 命中, 当てた人, 相手, 印, 量]・[1 撃破, 相手, 0, 0, 0]・[5 回復, 使い手, 相手, 0, 増えた量] の行を、
+#   普通の命中・撃破・回復と同じ数え方で数えるのに使う（同じ刻みの経験値の要求のレベル上げの知らせを消さないため）。
+func count_events(ev: PackedFloat32Array, sim) -> Array:
 	_fixed_cache = PackedByteArray()
 	var raised: Array = []
 	var last_hit := {}     # 倒れた者 → 同じ刻みで最後に当てた者
