@@ -82,6 +82,7 @@ var scenery := Scenery.new()           # 景観物の体力と火（部隊の計
 var _read_area_impacts := false         # 範囲技を使う戦闘だけ、景観物用の命中円を読む
 var homing_splash_enabled := false      # 追尾弾に着弾の追加効果がある戦闘だけ円の表示を読む。
 var area_pulses_enabled := false        # 連続する発動を戦闘画面で表示する
+var classic_enabled := false            # 原作式の技を持つ型がある（#1493。弾を戦闘画面で描く）
 var _read_summon_sources := false       # 召喚を使う戦闘だけ、呼び手の番号を受け取る
 var object_cells_changed: Array[Vector2i] = []   # 物が壊れて変わったマス（表示側が描き直したら空にする）
 var rules := {}
@@ -1525,6 +1526,8 @@ func _register_awakenings(programs: Array, stage: Dictionary, skills: Dictionary
 				if not _supported_personal_skill(skill, ids, catalog):
 					continue
 				synthetic.leader_skill = skill
+				if skill.kind == CombatSkill.Classic.KIND:
+					synthetic.leader_classic = CombatSkill.Classic.resolve(skill, String(form.skill), skills)
 				synthetic.leader_impact_followup = CombatSkill.resolve_impact_followup(skill, skills, catalog)
 			var kind: int = _leader_motion_types([synthetic], unit_defs, ids, catalog)[0]
 			if kind != ids[form.unit]:
@@ -1599,6 +1602,8 @@ func _register_scripted_skills(programs: Array, stage: Dictionary, leaders: Pack
 			var squad: Dictionary = forms[form].duplicate()
 			squad.leader_skill = skill
 			squad.script_skill_id = skill_id
+			if skill.kind == CombatSkill.Classic.KIND:
+				squad.leader_classic = CombatSkill.Classic.resolve(skill, skill_id, skills)
 			squad.leader_impact_followup = CombatSkill.resolve_impact_followup(skill, skills, catalog)
 			profiles[key] = squad
 	var keys := profiles.keys()
@@ -2770,6 +2775,9 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var skill: Variant = squad.get("leader_skill")
 		var custom := _supported_personal_skill(skill, type_index, catalog)
 		var followup: Dictionary = {}
+		if custom and skill.kind == CombatSkill.Classic.KIND:
+			# 原作式の技（#1493）：部品の一覧は型を足すときに C++ へ登録する（homing の続きの代わりにここで運ぶ）。
+			followup = {"classic": squad.get("leader_classic", {})}
 		if custom and skill.kind == "homing_shot" and native.has_method(&"set_unit_type_impact_field_effect"):
 			var saved_followup: Variant = squad.get("leader_impact_followup")
 			if saved_followup is Dictionary:
@@ -2917,6 +2925,9 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			def = def.duplicate()
 			def["fixed_strike"] = {"duration": strike.duration, "hit_start": config.hit_start,
 				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
+	var classic: Dictionary = followup.get("classic", {})
+	if followup.has("classic"):
+		followup = {}
 	if skill.is_empty():
 		# 兵種に直接書いた hooks は読まない（兵全員に付けない。#1539 §12-3）。技（passive・hooks）経由だけ写す。
 		if def.has("hooks"):
@@ -2926,11 +2937,16 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 		def = CombatSkill.apply(def, skill, type_index)
 		if vt_combat:
 			def = UnitStats.with_skill_damage(def, skill)
+			# 原作式の技の魔力は入口の部品の mp（発動のたびに減らす）。
+			if skill.kind == CombatSkill.Classic.KIND and float(classic.get("mp", 0.0)) > 0.0:
+				def[UnitStats.SKILL_MP] = float(classic.mp)
 	CombatSkill.apply_homing_followups(def, followup)
 	types.append(def)
 	type_ids.append(id)
 	native.add_unit_type(def)
 	set_native_vt_type(index, def)
+	if not skill.is_empty() and skill.kind == CombatSkill.Classic.KIND:
+		_register_classic_skill(index, String(skill.name), classic)
 	var circle: Dictionary = def.get("area_burst", {})
 	if circle.has("arc_height") and native.has_method(&"get_arc_shots"):
 		area_pulses_enabled = true
@@ -2939,6 +2955,29 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 		if native.set_area_burst_repeat(index, pulse_count, float(circle.get("pulse_interval", CombatSkill.PULSE_INTERVAL_DEFAULT))):
 			area_pulses_enabled = true
 	return index
+
+
+# 原作式の技（#1493 段階2）：部品を C++ に足し、つなぎ（next など）を番号で入れ、兵種に持たせる。
+# 解決できなかった技（resolve が空）は登録せず知らせる（兵種は普通の兵として動く）。
+func _register_classic_skill(type_number: int, label: String, classic: Dictionary) -> void:
+	var parts: Variant = classic.get("parts")
+	if not parts is Array or parts.is_empty():
+		_target_warn("原作式の技（%s）の部品を読めませんでした。普通の兵として出します。" % label)
+		return
+	var numbers := PackedInt32Array()
+	for part: Dictionary in parts:
+		numbers.append(native.add_classic_part(CombatSkill.Classic.native_part(part, _vt_attr_index)))
+	for link: Array in classic.get("next", []):
+		var targets := PackedInt32Array()
+		for to: int in link[2]:
+			targets.append(numbers[to])
+		native.set_classic_part_next(numbers[link[0]], link[1], targets)
+	var skill_number: int = native.add_classic_skill(numbers[int(classic.get("entry", 0))])
+	if skill_number < 0 or not native.set_unit_type_classic_skill(type_number, skill_number,
+			float(classic.get("range_min", 0.0)), float(classic.get("check", 0.0))):
+		_target_warn("原作式の技（%s）を兵種に登録できませんでした。普通の兵として出します。" % label)
+		return
+	classic_enabled = true
 
 
 # ---------- 補助の技と対象選び（#1383 成長⑤） ----------

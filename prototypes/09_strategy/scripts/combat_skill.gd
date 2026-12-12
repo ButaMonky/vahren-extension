@@ -1211,7 +1211,7 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	var summoned_type: Variant = type_index.get(skill.get("unit", ""), -1)
 	if skill.kind == "summon_wave" and (not summoned_type is int or summoned_type < 0):
 		return copy
-	copy["range"] = float(skill.reach)
+	copy["range"] = Classic.reach_tiles(skill) if skill.kind == Classic.KIND else float(skill.reach)
 	copy.erase("cast_lua")
 	if skill.has("cast_lua"):
 		copy["cast_lua"] = skill.cast_lua

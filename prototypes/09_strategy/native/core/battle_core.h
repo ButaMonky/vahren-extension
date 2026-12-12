@@ -670,6 +670,7 @@ public:
 	// 部品の next の番号は足した部品の番号（読み込む側が「技ID#部品名」を番号に直す）。戦闘の開始前に呼ぶ。
 	int add_classic_part(const ClassicPart &part);
 	int add_classic_skill(int entry_part);
+	bool set_classic_part_next(int part, int list, const std::vector<int> &next);
 	bool set_unit_type_classic_skill(int type, int skill, float range_min_px, float check_px);
 	const std::vector<ClassicShot> &classic_shots() const { return classic.shots; }
 	const ClassicBook &classic_parts() const { return classic_book; }

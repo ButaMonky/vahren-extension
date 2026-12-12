@@ -27,6 +27,13 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_type_on_hit_effect", "type", "def"), &BattleNative::set_unit_type_on_hit_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_impact_field_effect", "type", "def"), &BattleNative::set_unit_type_impact_field_effect);
 	ClassDB::bind_method(D_METHOD("supports_range_end_followup"), &BattleNative::supports_range_end_followup);
+	ClassDB::bind_method(D_METHOD("supports_classic_skill"), &BattleNative::supports_classic_skill);
+	ClassDB::bind_method(D_METHOD("add_classic_part", "part"), &BattleNative::add_classic_part);
+	ClassDB::bind_method(D_METHOD("set_classic_part_next", "part", "list", "next"), &BattleNative::set_classic_part_next);
+	ClassDB::bind_method(D_METHOD("add_classic_skill", "entry_part"), &BattleNative::add_classic_skill);
+	ClassDB::bind_method(D_METHOD("set_unit_type_classic_skill", "type", "skill", "range_min_px", "check_px"),
+			&BattleNative::set_unit_type_classic_skill);
+	ClassDB::bind_method(D_METHOD("get_classic_shots"), &BattleNative::get_classic_shots);
 	ClassDB::bind_method(D_METHOD("set_unit_type_range_end_field_effect", "type", "def"), &BattleNative::set_unit_type_range_end_field_effect);
 	ClassDB::bind_method(D_METHOD("get_ground_field_range_ends"), &BattleNative::get_ground_field_range_ends);
 	ClassDB::bind_method(D_METHOD("get_ground_field_slots"), &BattleNative::get_ground_field_slots);
@@ -1725,6 +1732,80 @@ void BattleNative::set_unit_type_resist(int type, const PackedFloat32Array &resi
 	std::vector<float> r(resist.size());
 	for (int i = 0; i < resist.size(); i++) r[i] = resist[i];
 	battle.set_unit_type_resist(type, r);
+}
+
+// 原作式の技の部品（#1493）。数値は原作の単位（px・コマ）のまま。str・attr は GDScript が番号にしてから渡す。
+// 数でない値・範囲の外は既定に戻す（読み込みの検査 classic_skill.gd を通った後なので、ここは守りだけ）。
+int BattleNative::add_classic_part(const Dictionary &d) {
+	vx::ClassicPart p;
+	const auto num = [&d](const char *key, float fallback, float lo, float hi) {
+		const Variant v = d.get(key, fallback);
+		const float f = (v.get_type() == Variant::INT || v.get_type() == Variant::FLOAT) ? (float)v : fallback;
+		return std::isfinite(f) ? std::clamp(f, lo, hi) : fallback;
+	};
+	const auto whole = [&](const char *key, int fallback, int lo, int hi) {
+		return (int)std::lround(num(key, (float)fallback, (float)lo, (float)hi));
+	};
+	const auto flag = [&d](const char *key) { return (bool)d.get(key, false); };
+	constexpr float BIG = 1000000.0f;
+	p.func = whole("func", vx::CLASSIC_MISSILE, vx::CLASSIC_SWORD, vx::CLASSIC_STATUS);
+	p.has_str = d.has("str_type");
+	p.vt.str_type = whole("str_type", vx::VT_STR_ATTACK, vx::VT_STR_ATTACK, vx::VT_STR_FIXED);
+	p.vt.str_pct = num("str_pct", 100, -BIG, BIG);
+	p.vt.str_ratio = num("str_ratio", -1, -1, 100);
+	p.vt.attr = whole("attr", -1, -1, 255);
+	p.damage = whole("damage", 0, -BIG, BIG);
+	p.range = num("range", 0, 0, BIG);
+	p.range_min = num("range_min", 0, 0, BIG);
+	p.check = num("check", 0, 0, BIG);
+	p.speed = num("speed", 0, -BIG, BIG);
+	p.w = num("w", 32, 0, BIG);
+	p.h = num("h", 32, 0, BIG);
+	p.time = whole("time", -1, -1, BIG);
+	p.homing = num("homing", 0, 0, 180);
+	p.bom = flag("bom");
+	p.onehit = flag("onehit");
+	p.hard = whole("hard", 0, 0, BIG);
+	p.wait_time = whole("wait_time", 0, 0, BIG);
+	p.next_first = flag("next_first");
+	p.next_last = flag("next_last");
+	p.next_order = flag("next_order");
+	p.next_interval = whole("next_interval", 0, 0, BIG);
+	p.rush = whole("rush", 1, 0, 1000);
+	p.rush_interval = whole("rush_interval", 0, 0, BIG);
+	p.rush_degree = num("rush_degree", 0, -360, 360);
+	p.rush_random_degree = num("rush_random_degree", 0, 0, 360);
+	p.start_degree = num("start_degree", 0, -360, 360);
+	p.start_random_degree = num("start_random_degree", 0, 0, 360);
+	p.mp = num("mp", 0, 0, BIG);
+	p.delay = whole("delay", 0, 0, BIG);
+	p.gun_delay = whole("gun_delay", 0, 0, BIG);
+	return battle.add_classic_part(p);
+}
+
+bool BattleNative::set_classic_part_next(int part, int list, const PackedInt32Array &next) {
+	std::vector<int> n(next.size());
+	for (int i = 0; i < next.size(); i++) n[i] = next[i];
+	return battle.set_classic_part_next(part, list, n);
+}
+
+int BattleNative::add_classic_skill(int entry_part) { return battle.add_classic_skill(entry_part); }
+
+bool BattleNative::set_unit_type_classic_skill(int type, int skill, double range_min_px, double check_px) {
+	return battle.set_unit_type_classic_skill(type, skill, (float)range_min_px, (float)check_px);
+}
+
+// 動いている原作式の弾を、部品の番号・位置（マス）・向き・幅・高さ（px）・撃った人の番号の 8 つ組で返す。
+// 待ちの残っている弾（まだ出ていない rush の弾など）は返さない。
+PackedFloat32Array BattleNative::get_classic_shots() const {
+	const auto &shots = battle.classic_shots();
+	PackedFloat32Array result;
+	for (const vx::ClassicShot &s : shots) {
+		if (s.done || s.wait > 0) continue;
+		const float row[8] = {(float)s.part, s.pos.x / 32.0f, s.pos.y / 32.0f, s.dir.x, s.dir.y, s.w, s.h, (float)s.owner};
+		for (float v : row) result.push_back(v);
+	}
+	return result;
 }
 
 // 新方式の能力・技の欄。属性は GDScript が名前を番号にしてから渡す（consti は番号ごとの段階）。

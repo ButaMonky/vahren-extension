@@ -4045,6 +4045,16 @@ int Battle::add_classic_part(const ClassicPart &part) {
 	return (int)classic_book.parts.size() - 1;
 }
 
+// 部品の次の部品の一覧（next〜just_next）。輪や後で足す部品を指せるよう、部品を全部足した後に呼ぶ。
+bool Battle::set_classic_part_next(int part, int list, const std::vector<int> &next) {
+	if (part < 0 || part >= (int)classic_book.parts.size() || list < 0 || list >= CLASSIC_NEXT_LISTS) return false;
+	for (int n : next) {
+		if (n < 0 || n >= (int)classic_book.parts.size()) return false;
+	}
+	classic_book.parts[part].next[list] = next;
+	return true;
+}
+
 int Battle::add_classic_skill(int entry_part) {
 	if (entry_part < 0 || entry_part >= (int)classic_book.parts.size()) return -1;
 	classic_book.skills.push_back({entry_part});
