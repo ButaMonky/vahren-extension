@@ -38,8 +38,8 @@ func run() -> void:
 	check(timeline.rows.size() >= 6 and timeline.rows.slice(0, 4).all(func(r: Dictionary) -> bool: return r.members.size() == 1)
 		and timeline.rows.slice(4).all(func(r: Dictionary) -> bool: return r.members.is_empty()), "古い演出は1本ずつ別の段、下に空いた段")
 	await capture("closed")
-	click(timeline, point(timeline, "letter", 10.0))
-	click(timeline, point(timeline, "bell", 10.0))
+	choose_layer(timeline, "letter", "設定項目を開く")
+	choose_layer(timeline, "bell", "設定項目を開く")
 	check(row(timeline, "letter", "x") >= 0 and row(timeline, "bell", "pan") >= 0, "2つの段の項目を同時に開く")
 	var first := point(timeline, "letter", timeline.pixel(0.5), "x")
 	var after := point(timeline, "letter", timeline.pixel(0.75), "x")
@@ -47,7 +47,7 @@ func run() -> void:
 	check(board.channel == "x" and is_equal_approx(float(board.shot.tracks[1].keys.x[0][0]), 0.75), "項目行で中間点を選んで移動")
 	check(board.undo_edit() and board.shot.tracks[1].keys.x[0][0] == 0.5, "中間点の移動を取り消せる")
 	await capture("expanded")
-	click(timeline, point(timeline, "letter", 125.0))
+	click(timeline, point(timeline, "letter", 48.0))
 	var to := Vector2(timeline.pixel(3.0), timeline.HEADER + (timeline.layer_slot(5) + 0.5) * timeline.ROW)
 	drag(timeline, point(timeline, "letter", timeline.pixel(3.0)), to)
 	check(ids(board) == ["sky", "bell", "tint", "letter"] and board._current().id == "letter" and board.shot.tracks[3].layer == 5,
@@ -55,7 +55,7 @@ func run() -> void:
 	check(board.undo_edit() and ids(board) == ["sky", "letter", "bell", "tint"], "ドラッグを取り消せる")
 	drag(timeline, point(timeline, "letter", timeline.pixel(3.0)), point(timeline, "bell", timeline.pixel(3.0)))
 	check(ids(board) == ["sky", "letter", "bell", "tint"] and int(board.shot.tracks[1].get("layer", 2)) == 2, "ほかの物と重なる段へは移らない")
-	click(timeline, point(timeline, "letter", 125.0))
+	click(timeline, point(timeline, "letter", 48.0))
 	var shortcut := InputEventKey.new()
 	shortcut.keycode = KEY_DOWN
 	shortcut.ctrl_pressed = true
@@ -63,28 +63,28 @@ func run() -> void:
 	timeline._gui_input(shortcut)
 	check(ids(board) == ["sky", "bell", "letter", "tint"], "Ctrl＋下で手前へ移す")
 	check(board.undo_edit(), "Ctrl＋下を取り消せる")
-	button(timeline, point(timeline, "letter", 125.0), true, MOUSE_BUTTON_RIGHT)
-	var menu: PopupMenu = board.find_child("StoryLayerMenu", true, false)
+	button(timeline, point(timeline, "letter", 48.0), true, MOUSE_BUTTON_RIGHT)
+	var menu := board._panel_layout.get_child(-1) as PopupMenu
 	if check(menu != null, "段の右クリックメニューを開く"):
 		menu.id_pressed.emit(3)
 		menu.hide()
 		check(ids(board).back() == "letter", "メニューで一番手前へ移す")
 		board.undo_edit()
 
-	click(timeline, point(timeline, "letter", 30.0))
+	choose_layer(timeline, "letter", "レイヤーの表示")
 	check(board._preview_hidden_ids.has("letter") and board._canvas._pose.texts.is_empty(), "表示ボタンは下見だけから帯を外す")
-	click(timeline, point(timeline, "letter", 30.0))
-	click(timeline, point(timeline, "bell", 50.0))
-	click(timeline, point(timeline, "bell", 90.0))
+	choose_layer(timeline, "letter", "レイヤーの表示")
+	choose_layer(timeline, "bell", "音声の再生")
+	choose_layer(timeline, "bell", "単独で表示")
 	check(board._preview_muted_ids.has("bell") and board._preview_solo_id == "bell", "音と単独試聴の下見ボタンが働く")
 	board._reset_track_preview()
-	button(timeline, point(timeline, "letter", 125.0), true, MOUSE_BUTTON_LEFT, true)
+	button(timeline, point(timeline, "letter", 48.0), true, MOUSE_BUTTON_LEFT, true)
 	var name_field: LineEdit = board.find_child("StoryLayerName", true, false)
 	if check(name_field != null, "段の名前をダブルクリックで開く"):
 		name_field.text = "合図の字幕"
 		name_field.text_submitted.emit(name_field.text)
 		check(board.shot.tracks[1].name == "合図の字幕", "作者の名前を保存する")
-	click(timeline, point(timeline, "letter", 70.0))
+	choose_layer(timeline, "letter", "レイヤーのロック")
 	var locked_at: float = board.shot.tracks[1].keys.x[0][0]
 	drag(timeline, point(timeline, "letter", timeline.pixel(0.5), "x"), point(timeline, "letter", timeline.pixel(1.0), "x"))
 	check(board.shot.tracks[1].locked and board.shot.tracks[1].keys.x[0][0] == locked_at
@@ -168,3 +168,18 @@ func check(ok: bool, title: String) -> bool:
 		failed += 1
 		print("NG: " + title)
 	return ok
+
+
+# 同じフレームで開き直したときは、解放待ちの古いメニューを選ばない。
+func choose_layer(timeline: Control, id: String, label: String) -> void:
+	button(timeline, point(timeline, id, 48.0), true, MOUSE_BUTTON_RIGHT)
+	var menu := timeline.workbench._panel_layout.get_child(-1) as PopupMenu
+	if not check(menu != null and menu.visible, "段名のメニュー " + label):
+		return
+	for i in menu.item_count:
+		if menu.get_item_text(i) == label and not menu.is_item_disabled(i):
+			menu.id_pressed.emit(menu.get_item_id(i))
+			menu.hide()
+			return
+	menu.hide()
+	check(false, "項目がない " + label)

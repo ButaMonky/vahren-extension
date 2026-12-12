@@ -93,7 +93,7 @@ func _select_and_move() -> void:
 	var other := _point(3, 7.5)
 	var first := _point(1, 1.5)
 	var label := first
-	label.x = 125.0
+	label.x = 48.0
 	_click(other, false)
 	_click(label, false)
 	_check(_pair(), "一段目の段名から二段とも選ぶ")

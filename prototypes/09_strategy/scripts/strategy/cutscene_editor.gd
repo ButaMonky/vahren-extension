@@ -325,9 +325,9 @@ class Timeline extends Control:
 	const RulerScale := preload("res://scripts/editor/timeline_ruler.gd")
 	const MarkerSnap := preload("cutscene_marker_snap.gd")
 	const MARKER_SNAP_PX := 8.0
-	const LABELS := 192.0
+	const LABELS := 96.0
 	const ROW_BUTTONS := ["layer.expand", "layer.show", "layer.audio", "layer.lock", "layer.solo"]
-	const BUTTON_WIDTH := 20.0
+	const ROW_ACTION_BASE := 10
 	const MARKER_TOP := 15.0
 	const HEADER := 33.0
 	const MARKER_HIT := 7.0
@@ -560,11 +560,6 @@ class Timeline extends Control:
 		return rows[index] if index >= 0 and index < rows.size() else {}
 
 
-	func _layer_button(point: Vector2) -> int:
-		var index := floori(point.x / BUTTON_WIDTH)
-		return index if index >= 0 and index < ROW_BUTTONS.size() else -1
-
-
 	# 帯を描く高さと同じ位置だけを操作対象にする。
 	func _band_hit(point: Vector2) -> BandHit:
 		var row := _row_at(point)
@@ -638,9 +633,6 @@ class Timeline extends Control:
 			if not row.is_empty() and String(row.prop).is_empty():
 				if int(row.track) < 0:
 					return "段%d（空き）\n右の空いた所を右クリックすると、物を追加できます。" % int(row.layer)
-				var button := _layer_button(point)
-				if button >= 0:
-					return Terms.text(ROW_BUTTONS[button])
 				var track: Dictionary = workbench.shot.tracks[row.track]
 				var label: String = workbench._preview_track_label(track)
 				if track.kind == Cuts.REGION_GLOW:
@@ -1074,14 +1066,7 @@ class Timeline extends Control:
 		if event.position.x >= LABELS:
 			return false
 		grab_focus()
-		var button := _layer_button(event.position)
-		if button == 0 and not event.is_command_or_control_pressed():
-			if not _expanded.erase(track.id):
-				_expanded[track.id] = true
-			workbench._sync_timeline()
-		elif button > 0 and not event.is_command_or_control_pressed():
-			workbench._layer_action(index, button, int(row.layer) if button in [1, 3] else -1)
-		elif not locked:
+		if not locked:
 			if event.double_click:
 				workbench._rename_layer(track)
 			else:
@@ -1194,7 +1179,7 @@ class Timeline extends Control:
 			var width := minf(_timeline_width(), font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0)
 			var pos := Vector2(LABELS + _timeline_width() - width, HEADER + slot * ROW + 3.0)
 			draw_rect(Rect2(pos, Vector2(width, ROW - 7.0)), Color("#fee095"))
-			draw_string(font, pos + Vector2(5, 14), note, HORIZONTAL_ALIGNMENT_LEFT, width - 6, 13, Color("#888888"))
+			draw_string(font, pos + Vector2(5, 14), note, HORIZONTAL_ALIGNMENT_LEFT, width - 6, 13, Color("#19212b"))
 
 
 	# 実機の時分秒と百分の一秒。先頭からの時刻で目盛の位相を保つ。
@@ -1212,12 +1197,20 @@ class Timeline extends Control:
 		return 1
 
 
+	# 実機の見出しは外周1px、内側1pxは枠と地色の中間色。
+	func _draw_header_box(box: Rect2, fill: Color) -> void:
+		var edge := Color("909090")
+		draw_rect(box, edge)
+		draw_rect(box.grow(-1), fill.lerp(edge, 0.5))
+		draw_rect(box.grow(-2), fill)
+
+
 	# ラベル間隔は読み取れる幅を確保し、小目盛は1コマ未満にしない。
 	func _draw_clock(font: Font, last: float) -> void:
 		draw_rect(Rect2(0, 0, size.x, HEADER), Color("202020"))
-		draw_rect(Rect2(1, 2, LABELS - 3, HEADER - 5), Color("606060"))
-		draw_rect(Rect2(1, 2, LABELS - 3, HEADER - 5), Color("a0a0a0"), false)
-		draw_string(font, Vector2(1, 21), "Root", HORIZONTAL_ALIGNMENT_CENTER, LABELS - 3, 13)
+		_draw_header_box(Rect2(0, 2, LABELS - 2, HEADER - 7), Color("606060"))
+		draw_string(font, Vector2(0, 20), "Root", HORIZONTAL_ALIGNMENT_CENTER, LABELS - 2, 13)
+		draw_rect(Rect2(0, HEADER - 1, size.x, 1), Color("909090"))
 		var pixels := _timeline_width() / _visible_duration()
 		var step := RulerScale.interval(pixels, FPS)
 		if step <= 0:
@@ -1256,7 +1249,7 @@ class Timeline extends Control:
 
 
 	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, size), Color("#888888"))
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#909090"))
 		if workbench.shot.is_empty():
 			return
 		var font := get_theme_default_font()
@@ -1357,7 +1350,7 @@ class Timeline extends Control:
 			var top: float = HEADER + slot * ROW
 			var members: Array = item.members
 			var active: bool = workbench.selected in members
-			var shade := Color("#3c4054") if active else Color("#333333")
+			var shade := Color("#3c4054") if active else Color("#404040")
 			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
 			for i: int in members:
 				var track: Dictionary = tracks[i]
@@ -1393,13 +1386,9 @@ class Timeline extends Control:
 							draw_circle(Vector2(pixel(at), top + ROW * 0.5), 3, Color("#ffdf9d"))
 				if not workbench._key_selection.is_empty():
 					tracks_by_id[track.id] = [Cuts.key_origin(track), top + ROW * 0.5]
-			# 左の見出し：段の番号と、段ごとの表示・鍵。
-			draw_rect(Rect2(0, top, LABELS - 1, ROW - 1), shade if active else Color("#404040"))
-			draw_line(Vector2(LABELS - 1, top), Vector2(LABELS - 1, top + ROW), Color("#909090"))
-			var lead: int = item.track
-			if lead >= 0:
-				_draw_row_actions(font, tracks[lead], top, members)
-			draw_string(font, Vector2(103, top + 21), "Layer%d" % int(item.layer), 0, LABELS - 108, 14, Color.WHITE)
+			# 段名を左に寄せ、表示・鍵などは段名の右クリックにまとめる。
+			_draw_header_box(Rect2(0, top - 1, LABELS, ROW + 1), shade if active else Color("4a4a4a"))
+			draw_string(font, Vector2(5, top + 21), "Layer%d" % int(item.layer), 0, LABELS - 10, 14, Color.WHITE)
 		for row in range(visible.x, visible.y):
 			var item := rows[row]
 			if not String(item.prop).is_empty():
@@ -1411,23 +1400,6 @@ class Timeline extends Control:
 				var x := pixel(float(slot[0]) + float(ref[2]))
 				if x >= LABELS:
 					draw_circle(Vector2(x, slot[1]), 4, Color("#ffbb6e"))
-
-	func _draw_row_actions(font: Font, track: Dictionary, top: float, members: Array = []) -> void:
-		var audio: bool = track.kind == "audio"
-		if members.size() > 1:
-			audio = false
-		var labels := ["▼" if _expanded.has(track.id) else "▶", "表", "音", "鍵", "単"]
-		var on := [_expanded.has(track.id), not workbench._preview_hidden_ids.has(track.id),
-			not workbench._preview_muted_ids.has(track.id), track.get("locked", false), workbench._preview_solo_id == track.id]
-		for index in labels.size():
-			if (index == 1 and audio) or (index in [2, 4] and not audio):
-				continue
-			var x := index * BUTTON_WIDTH
-			var box := Rect2(x + 1, top + 3, BUTTON_WIDTH - 2, ROW - 6)
-			draw_rect(box, Color("#606060") if on[index] else Color("#303030"))
-			draw_string(font, Vector2(x + 4, top + 21), labels[index], 0, -1, 13,
-				Color("#f5d499") if index == 3 and on[index] else Color.WHITE)
-
 
 	# 濃い帯は音声が届く範囲。素材が先に終わった場合は残りを薄くする。
 	func _draw_audio_band(font: Font, track: Dictionary, band: Rect2, ink: Color) -> void:
@@ -1501,7 +1473,7 @@ class Timeline extends Control:
 		if pixel(track.end) >= LABELS:
 			draw_line(Vector2(maxf(LABELS, pixel(track.start)), top + ROW * 0.5),
 				Vector2(pixel(track.end), top + ROW * 0.5), Color("#597489"))
-		draw_string(font, Vector2(23, top + 21), workbench._property_title(prop, track.kind, track), 0, LABELS - 35, 14, Color.WHITE)
+		draw_string(font, Vector2(8, top + 21), workbench._property_title(prop, track.kind, track), 0, LABELS - 12, 14, Color.WHITE)
 		var keys: Array = track.get("keys", {}).get(prop, [])
 		var origin := Cuts.key_origin(track)
 		for index in keys.size():
@@ -3287,7 +3259,11 @@ func _layer_action(index: int, button: int, layer := -1) -> void:
 		return
 	var track: Dictionary = shot.tracks[index]
 	var audio: bool = track.kind == "audio"
-	if button == 3:
+	if button == 0:
+		if not _timeline._expanded.erase(track.id):
+			_timeline._expanded[track.id] = true
+		_sync_timeline()
+	elif button == 3:
 		var before := _edit_view()
 		var lock: bool = not track.get("locked", false)
 		for i: int in members:
@@ -3335,7 +3311,29 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 	if locked:
 		for item in [0, 1, 2, 3, 5]:
 			popup.set_item_disabled(item, true)
+	# 音声を選んでいる段でも、同じ段の映像は表示を切り替えられる。
+	var visual := index
+	if index >= 0:
+		var track: Dictionary = shot.tracks[index]
+		var audio: bool = track.kind == "audio"
+		if audio:
+			visual = shot.tracks.find_custom(func(other: Dictionary) -> bool:
+				return other.kind != "audio" and Layers.of(shot, other) == layer)
+		var shown := visual >= 0 and not _preview_hidden_ids.has(shot.tracks[visual].id)
+		var checked := [_timeline._expanded.has(track.id), shown,
+			not _preview_muted_ids.has(track.id), locked, _preview_solo_id == track.id]
+		popup.add_separator()
+		for button in Timeline.ROW_BUTTONS.size():
+			if (button == 1 and visual < 0) or (button in [2, 4] and not audio):
+				continue
+			popup.add_check_item(Terms.text(Timeline.ROW_BUTTONS[button]), Timeline.ROW_ACTION_BASE + button)
+			popup.set_item_checked(popup.item_count - 1, checked[button])
 	popup.id_pressed.connect(func(action: int):
+		if action >= Timeline.ROW_ACTION_BASE:
+			var button := action - Timeline.ROW_ACTION_BASE
+			if index >= 0 and button < Timeline.ROW_BUTTONS.size():
+				_layer_action(visual if button == 1 else index, button, layer if button in [1, 3] else -1)
+			return
 		if index >= 0 and not locked:
 			select_track(index)
 		_layer_menu_action(action, layer))
