@@ -2000,24 +2000,11 @@ func _sync_timeline_transport() -> void:
 
 # 秒・コマ番号・「秒:コマ」を読み、場面の中なら一時停止してそこへ移る。読めない・場面の外なら理由を出して動かさない。
 func seek_text(text: String) -> bool:
-	var value := text.strip_edges().replace("　", "").replace("秒", "")
-	var seconds := -1.0
-	var frame_rx := RegEx.create_from_string("^(\\d+)(f|コマ)$")
-	var pair_rx := RegEx.create_from_string("^(\\d+):(\\d+)$")
-	var hit := frame_rx.search(value)
-	if hit != null:
-		seconds = int(hit.get_string(1)) / 60.0
-	else:
-		hit = pair_rx.search(value)
-		if hit != null:
-			if int(hit.get_string(2)) >= 60:
-				_show_track_status("「秒:コマ」のコマは 0〜59 で入力してください。")
-				return false
-			seconds = int(hit.get_string(1)) + int(hit.get_string(2)) / 60.0
-		elif value.is_valid_float():
-			seconds = value.to_float()
+	# #1252：数字の途中の単位や空白を消してつなげない読み方は Units にまとめた。
+	var parsed := Units.parse_position(text)
+	var seconds: float = parsed.seconds
 	if seconds < 0.0:
-		_show_track_status("移動先は 12.5（秒）・757f（コマ）・12:37（秒:コマ）の形で入力してください。")
+		_show_track_status(String(parsed.reason))
 		return false
 	var duration := float(shot.get("duration", 0.0))
 	if seconds > duration + 0.000001:
