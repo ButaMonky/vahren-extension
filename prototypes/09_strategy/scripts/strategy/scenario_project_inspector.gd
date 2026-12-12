@@ -9,6 +9,7 @@ const Cuts := preload("cutscene_sample.gd")
 const Timing := preload("cutscene_timeline_diagnostics.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Flow := preload("scenario_event.gd")
+const Routes := preload("scenario_routes.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Core := preload("core.gd")
@@ -454,7 +455,7 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			if node.get("kind") == "end" and (not _chapter_exists(node.get("next_event", ""), events)
 					or node.get("next_event") == id):
 				_add(out, "event", id, scene + "の次章が見つからないか、同じイベントを指しています。", node_id)
-			for link: Variant in _scene_links(node):
+			for link: Variant in Routes.local_targets(node):
 				if not nodes.has(link):
 					_add(out, "event", id, scene + "からつながる場面が見つかりません。", node_id)
 					break
@@ -588,73 +589,14 @@ static func _inspect_battle_links(out: Array[Dictionary], event: String, scene: 
 		out[-1]["field"] = field
 
 
-# 場面と次章の接続を調べる。Luaの分岐はどちらにも進めるものとして扱う。
+# 共通の経路から、作品の検査に表示する場面を取り出す。
 static func _inspect_event_routes(out: Array[Dictionary], events: Dictionary, intro: Variant) -> void:
-	var next_scenes := {}
-	var previous_scenes := {}
-	var possible_exits := []
-	var scenes := {}
-	for id: String in events:
-		var event: Dictionary = events[id]
-		for scene: Dictionary in event.nodes:
-			var at := [id, scene.id]
-			var following := []
-			scenes[at] = scene
-			if scene.kind == "end":
-				var chapter: String = scene.get("next_event", event.get("next_event", ""))
-				if events.has(chapter):
-					following.append([chapter, events[chapter].start])
-				else:
-					# 次章なしなら結末。壊れた次章は参照の検査で案内済みなので、そこで判断を保留する。
-					possible_exits.append(at)
-			else:
-				for node_id: String in _scene_links(scene):
-					following.append([id, node_id])
-			next_scenes[at] = following
-			for after: Array in following:
-				if not previous_scenes.has(after):
-					previous_scenes[after] = []
-				previous_scenes[after].append(at)
-
-	var roots := []
-	var chapters: Array = intro.values() if intro is Dictionary and not intro.is_empty() else events.keys()
-	for id: Variant in chapters:
-		if events.has(id):
-			roots.append([id, events[id].start])
-	var reachable := _walk_event_links(roots, next_scenes)
-	var can_finish := _walk_event_links(possible_exits, previous_scenes)
-	var entries := roots.duplicate()
-	for at: Array in reachable:
-		if can_finish.has(at):
-			entries.append_array(next_scenes[at])
-	# 開始点か、結末に行ける流れから外れた最初の場面だけを一覧に出す。
-	var reported := {}
-	for at: Array in entries:
-		if can_finish.has(at) or reported.has(at):
-			continue
-		reported[at] = true
+	var graph := Routes.analyze(events, intro)
+	for at: Array in graph.blocked_entries:
 		var event: Dictionary = events[at[0]]
-		var scene: Dictionary = scenes[at]
+		var scene: Dictionary = graph.nodes[at]
 		_add(out, "event", at[0], "イベント「%s」の「%s」から結末へ進む道がありません。" %
-			[event.get("name", at[0]), scene.get("title", at[1])], at[1])
-
-
-# 前向きは開始から入れる場面、逆向きは結末まで進める場面を集める。
-static func _walk_event_links(start: Array, links: Dictionary) -> Dictionary:
-	var pending := start.duplicate()
-	var visited := {}
-	for at: Array in pending:
-		visited[at] = true
-	var index := 0
-	while index < pending.size():
-		var at: Array = pending[index]
-		index += 1
-		for next: Array in links.get(at, []):
-			if not visited.has(next):
-				visited[next] = true
-				pending.append(next)
-	return visited
-
+			[event.get("name", at[0]), scene.title], at[1])
 
 # #1274：クリックを待たない場面（Lua条件・Lua変更）だけでできた輪を調べる。
 # 本編は自動で進む途中で同じ場面へ戻った時点で止まる（「クリックを待たない場面どうしが輪になっています」）。
@@ -716,7 +658,7 @@ static func _inspect_automatic_loops(out: Array[Dictionary], events: Dictionary)
 # 本編で実際に進みうる行き先。Lua条件は、常に真・偽と分かるときと、両方が同じ行き先のときは一つにする。
 static func _effective_links(scene: Dictionary) -> Array:
 	if scene.get("kind") != "branch":
-		return _scene_links(scene)
+		return Routes.local_targets(scene)
 	if scene.get("yes") == scene.get("no"):
 		return [scene.get("yes")]
 	var fixed: Variant = _constant_condition(scene.get("lua"))
@@ -789,7 +731,7 @@ static func _inspect_hidden_battle_bases(out: Array[Dictionary], events: Diction
 		var event: Dictionary = events[id]
 		var links := {}
 		for node: Dictionary in event.nodes:
-			links[node.id] = _scene_links(node)
+			links[node.id] = Routes.local_targets(node)
 		var from_start := _walk_scenes([event.start], links)
 		# 同じイベントの Lua変更ごとに、その後に進める場面を集める。
 		var after_effect := {}
@@ -883,25 +825,6 @@ static func _walk_scenes(start: Array, links: Dictionary) -> Dictionary:
 				visited[next] = true
 				pending.append(next)
 	return visited
-
-
-static func _scene_links(node: Dictionary) -> Array:
-	match node.get("kind"):
-		"shot", "dialogue", "lua_effect": return [node.get("next")]
-		"battle":
-			var routes := [node.get("win"), node.get("lose")]
-			if node.has("retreat"):
-				routes.append(node.retreat)
-			if node.has("timeout"):
-				routes.append(node.timeout)
-			return routes
-		"branch": return [node.get("yes"), node.get("no")]
-		"choice":
-			# 本編が表示しない空欄は経路に数えない。行き先の参照は個別検査で扱う。
-			var options := _records(node.get("options")).filter(
-				func(option: Dictionary) -> bool: return not Flow.is_blank_label(option.get("label")))
-			return options.map(func(option: Dictionary) -> Variant: return option.get("next"))
-	return []
 
 
 static func _chapter_exists(id: Variant, events: Dictionary) -> bool:
