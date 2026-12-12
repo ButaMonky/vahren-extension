@@ -117,6 +117,7 @@ var _group_label := ""
 var _pointer_owner: Control
 var _pointer_gesture := 0
 var _playing := false
+var _panel_layout := preload("res://scripts/strategy/cutscene_panel_layout.gd").new()
 var _preview_clock := Clock.State.new()
 var _preview_stops := PackedFloat64Array()
 var _preview_waits := PackedFloat64Array()
@@ -309,7 +310,7 @@ class Timeline extends Control:
 	const RulerScale := preload("res://scripts/editor/timeline_ruler.gd")
 	const MarkerSnap := preload("cutscene_marker_snap.gd")
 	const MARKER_SNAP_PX := 8.0
-	const LABELS := 240.0
+	const LABELS := 192.0
 	const ROW_BUTTONS := ["layer.expand", "layer.show", "layer.audio", "layer.lock", "layer.solo"]
 	const BUTTON_WIDTH := 20.0
 	const MARKER_TOP := 28.0
@@ -883,6 +884,10 @@ class Timeline extends Control:
 				accept_event()
 				return
 		if workbench._display == 0 and _layer_input(event):
+			accept_event()
+			return
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+			workbench._panel_layout.open_menu("timeline")
 			accept_event()
 			return
 		if event is InputEventMouseButton and event.button_index in [
@@ -1507,25 +1512,11 @@ func _ready() -> void:
 	_composition_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_composition_status.hide()
 	add_child(_composition_status)
-	var stacked := VSplitContainer.new()
-	stacked.name = &"StoryTimelineSplit"
-	stacked.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stacked.add_theme_constant_override("autohide", 0)
-	add_child(stacked)
-	var split := HSplitContainer.new()
-	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stacked.add_child(split)
+	_panel_layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(_panel_layout)
 	var bottom := VBoxContainer.new()
-	bottom.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	bottom.size_flags_stretch_ratio = 0.18
-	stacked.add_child(bottom)
-	var handle: Control = stacked.get_drag_area_controls()[0]
-	handle.mouse_default_cursor_shape = Control.CURSOR_VSIZE
-	handle.tooltip_text = "ドラッグで下見とタイムラインの高さを調整します。"
 	var stage := Control.new()
-	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stage.custom_minimum_size = Vector2(460, 255)
-	split.add_child(stage)
+	stage.custom_minimum_size = Vector2(240, 145)
 	_canvas = Canvas.new()
 	stage.add_child(_canvas)
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1564,9 +1555,9 @@ func _ready() -> void:
 	stage.resized.connect(_sync_preview_bounds)
 	var inspector := ScrollContainer.new()
 	inspector.follow_focus = true
-	inspector.custom_minimum_size.x = 370
-	inspector.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	split.add_child(inspector)
+	inspector.custom_minimum_size = Vector2(120, 90)
+	inspector.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_panel_layout.mount(stage, inspector, bottom)
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inspector.add_child(_fields)
@@ -1633,6 +1624,7 @@ func _ready() -> void:
 	_timeline_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	bottom.add_child(_timeline_scroll)
 	_timeline = Timeline.new()
+	_timeline.name = &"StoryTimelineCanvas"
 	_timeline.clip_contents = true
 	_timeline.focus_mode = Control.FOCUS_CLICK
 	_timeline.workbench = self
@@ -2572,6 +2564,7 @@ func _open_add_menu(layer: int, at: float) -> void:
 	var span := Layers.free_span(shot, layer, at, maxf(1.0, minf(3.0, float(shot.duration) - at)))
 	if span.is_empty() or span[1] - span[0] < TRACK_MIN_LENGTH:
 		_show_track_status("ここには置けません（ほかの物と重なるか、場面の最後です）。")
+		_panel_layout.open_menu("timeline")
 		return
 	var popup := PopupMenu.new()
 	popup.name = &"StoryAddObjectMenu"
@@ -2587,6 +2580,7 @@ func _open_add_menu(layer: int, at: float) -> void:
 		_pending_place = {"layer": layer, "start": span[0], "end": span[1]}
 		add_track(kinds[id])
 		_pending_place = {})
+	_panel_layout.append_menu(popup, "timeline")
 	popup.popup_hide.connect(popup.queue_free)
 	add_child(popup)
 	popup.position = Vector2i(get_screen_position() + get_local_mouse_position())
@@ -2597,8 +2591,8 @@ func _open_add_menu(layer: int, at: float) -> void:
 func _open_band_menu(index: int) -> void:
 	var track: Dictionary = shot.tracks[index]
 	if track.get("locked", false):
+		_panel_layout.open_menu("timeline")
 		return
-	select_track(index)
 	var popup := PopupMenu.new()
 	popup.name = &"StoryBandMenu"
 	popup.add_item("削除", 0)
@@ -2606,6 +2600,7 @@ func _open_band_menu(index: int) -> void:
 	popup.add_item("1つ上の段へ", 2)
 	popup.add_item("1つ下の段へ", 3)
 	popup.id_pressed.connect(_band_menu_action.bind(String(track.id)))
+	_panel_layout.append_menu(popup, "timeline")
 	popup.popup_hide.connect(popup.queue_free)
 	add_child(popup)
 	popup.position = Vector2i(get_screen_position() + get_local_mouse_position())
@@ -3207,8 +3202,6 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 	if layer < 1:
 		layer = Layers.of(shot, shot.tracks[index]) if index >= 0 else 1
 	var locked: bool = index >= 0 and shot.tracks[index].get("locked", false)
-	if index >= 0 and not locked:
-		select_track(index)
 	var popup := PopupMenu.new()
 	popup.name = &"StoryLayerMenu"
 	for label: String in ["段を1つ上へ", "段を1つ下へ", Terms.text("layer.to_back"), Terms.text("layer.to_front"), "段を挿入", "段を削除"]:
@@ -3218,7 +3211,11 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 	if locked:
 		for item in [0, 1, 2, 3, 5]:
 			popup.set_item_disabled(item, true)
-	popup.id_pressed.connect(_layer_menu_action.bind(layer))
+	popup.id_pressed.connect(func(action: int):
+		if index >= 0 and not locked:
+			select_track(index)
+		_layer_menu_action(action, layer))
+	_panel_layout.append_menu(popup, "timeline")
 	popup.popup_hide.connect(popup.queue_free)
 	add_child(popup)
 	popup.position = Vector2i(get_screen_position() + get_local_mouse_position())
