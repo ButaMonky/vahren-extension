@@ -1,0 +1,194 @@
+# シーン再生の独立した表示面。選択枠を含まない下見を別の大きさで表示する。
+# 音声は編集画面の再生だけに任せ、二重に鳴らさない。
+extends VBoxContainer
+
+const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
+var board: Variant
+var surface := Canvas.new()
+var clock := Label.new()
+var scrub := HSlider.new()
+var controls := HBoxContainer.new()
+var play: Button
+var follow := true
+var _document := {}
+
+
+# 実機の見出しと下部の再生操作列を組み立てる。
+func setup(editor: Control) -> void:
+	board = editor
+	add_theme_constant_override("separation", 0)
+	var header := HBoxContainer.new()
+	var title := Label.new()
+	title.text = " ▣  Root"
+	title.add_theme_font_size_override("font_size", 12)
+	title.size_flags_horizontal = SIZE_EXPAND_FILL
+	header.add_child(title)
+	_button(header, "×", _close)
+	add_child(header)
+	surface.custom_minimum_size = Vector2(138, 54)
+	surface.size_flags_vertical = SIZE_EXPAND_FILL
+	add_child(surface)
+	add_child(controls)
+	controls.add_theme_constant_override("separation", 2)
+	clock.add_theme_font_size_override("font_size", 12)
+	controls.add_child(clock)
+	scrub.size_flags_horizontal = SIZE_EXPAND_FILL
+	scrub.step = 0.0
+	scrub.value_changed.connect(_seek)
+	controls.add_child(scrub)
+	play = _button(controls, "▶", _play)
+	_button(controls, "■", _stop)
+	_button(controls, "◀Ⅰ", _step.bind(-1))
+	_button(controls, "Ⅰ▶", _step.bind(1))
+	_button(controls, "♪", Callable())
+	_button(controls, "⊕", Callable())
+	_button(controls, "☷", _scene_list)
+	visibility_changed.connect(sync_frame)
+
+
+# 背景と再生バーを描く。
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color("404040"))
+	draw_rect(controls.get_rect(), Color("202020"))
+
+
+# 未接続のボタンは無効にして区別する。
+func _button(row: Control, label: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = label
+	button.add_theme_font_size_override("font_size", 12)
+	button.custom_minimum_size.x = 25
+	button.disabled = not action.is_valid()
+	if not button.disabled:
+		button.pressed.connect(action)
+	row.add_child(button)
+	return button
+
+
+# 同じシーンの再生位置に連動する。閉じている間は描画しない。
+func sync_frame(timing := {}) -> void:
+	if not is_visible_in_tree() or board.shot.is_empty():
+		if not _document.is_empty():
+			surface.present({"duration": 0.0, "tracks": []})
+			surface.hide()
+			_document = {}
+		return
+	var changed := not is_same(_document, board.shot)
+	if changed:
+		_document = board.shot
+		surface.show()
+		surface.present(board._canvas.shot)
+	else:
+		surface.shot = board._canvas.shot
+	scrub.set_block_signals(true)
+	scrub.max_value = board.shot.duration
+	scrub.set_block_signals(false)
+	if follow or changed or board._playing:
+		scrub.set_value_no_signal(board.time)
+	_update_frame(scrub.value, timing if follow or board._playing else {})
+
+
+# 時刻は百分の一秒で表示する。
+func _update_frame(at: float, timing := {}) -> void:
+	var ticks := roundi(at * 100)
+	clock.text = "%02d:%02d:%02d.%02d" % [floori(ticks / 360000.0), floori(ticks / 6000.0) % 60, floori(ticks / 100.0) % 60, ticks % 100]
+	play.text = "Ⅱ" if board._playing else "▶"
+	surface.seek(at, false, timing)
+
+
+# 連動を外した状態では手元の下見だけを送る。
+func _seek(at: float) -> void:
+	if board.shot.is_empty():
+		return
+	if follow:
+		board.pause()
+		board.seek(at)
+	else:
+		_update_frame(at)
+
+
+# 編集側と同じ再生ボタンを使う。
+func _play() -> void:
+	if not board.shot.is_empty():
+		if not follow and not board._playing:
+			board.seek(scrub.value)
+		board._toggle()
+		sync_frame()
+
+
+# 停止後は先頭に戻す。
+func _stop() -> void:
+	if not board.shot.is_empty():
+		board.pause()
+		scrub.value = 0
+		_seek(0)
+
+
+# 一コマ単位で送る。
+func _step(direction: int) -> void:
+	if not board.shot.is_empty():
+		board.pause()
+		scrub.value = (roundf(scrub.value * board.MARKER_FPS) + direction) / board.MARKER_FPS
+
+
+# 表示メニューから再度開けるように閉じる。
+func _close() -> void:
+	board._panel_layout._set_open.call_deferred("player", false)
+
+
+# 現在表示しているシーンを示す。
+func _scene_list() -> void:
+	var menu := PopupMenu.new()
+	menu.add_check_item("Root")
+	menu.set_item_checked(0, true)
+	board._panel_layout._show_popup(menu, "player")
+
+
+# 操作列と映像面で異なる右クリックメニューを表示する。
+func open_context() -> void:
+	var menu := PopupMenu.new()
+	if controls.get_rect().has_point(get_local_mouse_position()):
+		menu.add_item("再生", 0)
+		menu.add_item("一時停止", 1)
+		menu.add_item("停止", 2)
+		menu.set_item_disabled(0, board._playing)
+		menu.set_item_disabled(1, not board._playing)
+		menu.set_item_disabled(2, not board._playing and scrub.value == 0)
+		_disabled(menu, ["繰り返し", "再生バッファの最大まで取得して再生"])
+		_speeds(menu)
+		_disabled(menu, ["指定時間に移動"])
+	else:
+		menu.add_check_item("同じシーンのフレーム移動に連動", 10)
+		menu.set_item_checked(0, follow)
+		_disabled(menu, ["参照シーンのフレーム移動に連動", "音量レベルメーターの表示(シーン再生)", "フレーム移動時に音声を再生(シーン再生)"])
+		_speeds(menu)
+		var zoom := PopupMenu.new()
+		_disabled(zoom, ["WindowSize", "25%", "50%", "100%", "200%", "300%", "400%", "800%"])
+		menu.add_submenu_node_item("拡大表示", zoom)
+	menu.id_pressed.connect(_action)
+	board._panel_layout.append_menu(menu, "player")
+	board._panel_layout._show_popup(menu, "player")
+
+
+# 倍速の候補を実機の順番にする。
+func _speeds(menu: PopupMenu) -> void:
+	var speeds := PopupMenu.new()
+	_disabled(speeds, ["×1.0", "×1.2", "×1.5", "×2.0", "×3.0", "×5.0", "×8.0"])
+	menu.add_submenu_node_item("再生速度", speeds)
+
+
+# 後続の実装対象も表示に残す。
+func _disabled(menu: PopupMenu, labels: Array) -> void:
+	for label: String in labels:
+		menu.add_item(label)
+		menu.set_item_disabled(menu.item_count - 1, true)
+
+
+# 表示面と時間軸の位置連動を切り替える。
+func _action(id: int) -> void:
+	match id:
+		0: _play()
+		1: board.pause()
+		2: _stop()
+		10: follow = not follow
+	sync_frame()
