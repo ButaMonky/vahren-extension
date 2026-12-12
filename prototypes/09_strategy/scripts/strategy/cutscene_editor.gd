@@ -1473,7 +1473,7 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	_origin = origin
 	_composition_choices.clear()
 	if not _origin.is_empty():
-		_composition_choices = Composition.choices(_project)
+		_composition_choices = Composition.choices(_project, _origin)
 	_composition_labels.clear()
 	for candidate: Dictionary in _composition_choices:
 		_composition_labels[[candidate.event, candidate.node]] = candidate.label
@@ -7118,6 +7118,7 @@ func _choose_composition(track: Dictionary = {}, insert_at := -1, nested_path: A
 	for choice: Dictionary in choices:
 		picker.add_item(choice.label)
 		var index := picker.item_count - 1
+		picker.set_item_tooltip(index, "%s　長さ %.2f秒" % [choice.label, choice.duration])
 		var reference := {"event": choice.event, "node": choice.node}
 		picker.set_item_metadata(index, reference)
 		if track.get("shot_ref", {}) == reference:

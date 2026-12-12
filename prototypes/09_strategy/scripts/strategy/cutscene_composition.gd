@@ -28,10 +28,19 @@ static func same_identity(a: Variant, b: Variant) -> bool:
 
 
 # 選択肢には場面の表示名と長さを添え、保存には変わらないIDだけを使う。
-static func choices(project: Dictionary) -> Array[Dictionary]:
+static func choices(project: Dictionary, origin: Dictionary = {}) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	for entry: Dictionary in _index(project).values():
-		result.append({"event": entry.event, "node": entry.node, "label": entry.label,
+	var entries := _index(project).values()
+	var counts := {}
+	for entry: Dictionary in entries:
+		# 自分自身は参照候補に出ないため、同名の判定には含めない。
+		if entry.event != origin.get("event") or entry.node != origin.get("node"):
+			counts[entry.label] = counts.get(entry.label, 0) + 1
+	for entry: Dictionary in entries:
+		var label: String = entry.label
+		if counts.get(label, 0) > 1:
+			label = _identified_label(label, entry.event, entry.node)
+		result.append({"event": entry.event, "node": entry.node, "label": label,
 			"duration": float(entry.shot.get("duration", 0.0))})
 	return result
 
@@ -520,8 +529,12 @@ static func _scene_name(indexed: Dictionary, key: Array) -> String:
 	var label: String = indexed[key].label
 	for other: Array in indexed:
 		if other != key and indexed[other].label == label:
-			return "%s（%s ／ %s）" % [label, key[0], key[1]]
+			return _identified_label(label, key[0], key[1])
 	return label
+
+
+static func _identified_label(label: String, event: String, node: String) -> String:
+	return "%s（%s ／ %s）" % [label, event, node]
 
 
 # 場面IDが空ならイベント全体を調べ、埋め込んだ演出の内側も探す。
