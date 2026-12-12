@@ -2286,7 +2286,11 @@ func _place_new_track(track: Dictionary, insert_at := -1) -> int:
 				changes[member.id] = {"layer": layer + 1}
 	else:
 		var layer := _append_track_layer(shot, track)
-		track.layer = layer if layer > 0 else Layers.limit(shot, 1)
+		# #1297：段の上限まで同じ時間が埋まっていて空き段が無いときは、重ねて置かずに理由を出して断る。
+		if layer <= 0:
+			_show_track_status("帯を置ける空き段がありません（段は%d段まで）。同じ時間のほかの帯を消すか、時間をずらしてください。" % Layers.LAYER_HARD_MAX)
+			return -1
+		track.layer = layer
 	if not _allow_clip_edit(changes, [], [track]):
 		return -1
 	Layers.normalize(shot)
