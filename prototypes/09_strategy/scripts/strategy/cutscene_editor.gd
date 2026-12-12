@@ -120,6 +120,8 @@ var _playing := false
 const ListPanel := preload("res://scripts/strategy/cutscene_list_panel.gd")
 var _scenes := ListPanel.new()
 var _objects := ListPanel.new()
+var _mark_panel := ListPanel.new()
+var _layer_panel := preload("res://scripts/strategy/cutscene_layer_panel.gd").new()
 var _panel_layout := preload("res://scripts/strategy/cutscene_panel_layout.gd").new()
 var _preview_clock := Clock.State.new()
 var _preview_stops := PackedFloat64Array()
@@ -1565,7 +1567,9 @@ func _ready() -> void:
 	inspector.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_scenes.setup(self, "scenes")
 	_objects.setup(self, "objects")
-	_panel_layout.mount(stage, inspector, bottom, _scenes, _objects)
+	_mark_panel.setup(self, "markers")
+	_layer_panel.setup(self)
+	_panel_layout.mount(stage, inspector, bottom, _scenes, _objects, _mark_panel, _layer_panel)
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inspector.add_child(_fields)
@@ -1742,6 +1746,8 @@ func end_edit_session() -> void:
 	shot = {}
 	_scenes.sync_rows()
 	_objects.sync_rows()
+	_mark_panel.sync_rows()
+	_layer_panel.sync_target()
 	_origin = {}
 	_project = {}
 	_repair_track_path.clear()
@@ -2082,6 +2088,7 @@ func _refresh_markers() -> void:
 	if _marker_index < 0:
 		_marker_list.select(-1)
 	_marker_list.disabled = markers.is_empty()
+	_mark_panel.sync_rows()
 	var enabled := _marker_index >= 0 and _marker_index < markers.size()
 	_marker_name.editable = enabled
 	_marker_seconds.editable = enabled
@@ -3439,6 +3446,7 @@ func _sync_timeline() -> void:
 	_prune_preview_tracks()
 	_scenes.sync_rows()
 	_objects.sync_rows()
+	_layer_panel.sync_target()
 	_sync_preview_controls()
 	_sync_key_controls()
 	if _display == 0:
