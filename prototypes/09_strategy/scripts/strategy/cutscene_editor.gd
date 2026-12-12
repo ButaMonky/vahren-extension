@@ -440,6 +440,7 @@ class Timeline extends Control:
 
 
 	func reset_view() -> void:
+		_box_from = Vector2.INF
 		_expanded.clear()
 		_order_drag = false
 		_order_target = -1
@@ -712,8 +713,132 @@ class Timeline extends Control:
 		return row
 
 
+	# Ctrlで囲む間は下見の時刻や選択を変えず、離したときだけ確定する。
+	var _box_from := Vector2.INF
+	var _box_to := Vector2.INF
+	var _box_double := false
+	var _box_range := false
+
+
+	# 帯の上で始めた選択を、Ctrlを先に離してもボタンを離すまで追う。
+	func _band_box_input(event: InputEvent) -> bool:
+		if _box_from != Vector2.INF:
+			if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+				_box_from = Vector2.INF
+			elif event is InputEventMouseMotion:
+				_box_to = event.position
+			elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+				_box_to = event.position
+				_finish_band_box()
+				_box_from = Vector2.INF
+			queue_redraw()
+			return true
+		if not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT \
+				or not event.is_command_or_control_pressed() or event.alt_pressed:
+			return false
+		var row := _row_data(event.position)
+		if row.is_empty() or not String(row.prop).is_empty():
+			return false
+		if event.shift_pressed and _band_hit(event.position) == BandHit.OUTSIDE:
+			return false
+		grab_focus()
+		_box_from = event.position
+		_box_to = event.position
+		_box_double = event.double_click
+		_box_range = event.shift_pressed
+		return true
+
+
+	# 段名から始まる場合は横幅を全体に広げ、時間軸の外は切り落とす。
+	func _band_box() -> Rect2:
+		var box := Rect2(_box_from, _box_to - _box_from).abs()
+		if _box_from.x < LABELS:
+			box.position.x = 0.0
+			box.size.x = size.x
+		box.size = box.size.max(Vector2.ONE)
+		var left := 0.0 if _box_from.x < LABELS else LABELS
+		return box.intersection(Rect2(left, HEADER, size.x - left, size.y - HEADER))
+
+
+	# 同じ段に複数の帯があっても、実際に描く長方形と交差したものだけを拾う。
+	func _boxed_ids(box: Rect2, whole_rows: bool) -> Dictionary:
+		var ids := {}
+		for slot in range(maxi(0, _row_at(box.position)), mini(rows.size(), ceili((box.end.y - HEADER) / ROW))):
+			for index: int in rows[slot].members:
+				var track: Dictionary = workbench.shot.tracks[index]
+				if track.get("locked", false):
+					continue
+				if whole_rows or box.intersects(_band_rect(track, HEADER + slot * ROW)):
+					ids[track.id] = true
+		return ids
+
+
+	# クリック・範囲・矩形を区別して、選んだ組と設定欄の対象を一度に更新する。
+	func _finish_band_box() -> void:
+		var labels := _box_from.x < LABELS
+		var click := _box_from.distance_to(_box_to) < 4.0
+		if _box_range and not click:
+			workbench._select_key_range(time_at(_box_from.x), time_at(_box_to.x), true)
+			return
+		var hit := _band_hit(_box_from)
+		var current: Dictionary = workbench._current()
+		var ids := {}
+		var primary := ""
+		if click and not labels and hit != BandHit.OUTSIDE:
+			var track: Dictionary = workbench.shot.tracks[_hit_track]
+			primary = track.id
+			if _box_double:
+				for index: int in _row_data(_box_from).members:
+					var other: Dictionary = workbench.shot.tracks[index]
+					if other.get("locked", false):
+						continue
+					if hit == BandHit.LEFT_EDGE and other.start > track.start:
+						continue
+					if hit == BandHit.RIGHT_EDGE and other.end < track.end:
+						continue
+					ids[other.id] = true
+			elif _box_range and not current.is_empty():
+				var anchor := _band_rect(current, HEADER + _band_slots[workbench.selected] * ROW)
+				var target := _band_rect(track, HEADER + _row_at(_box_from) * ROW)
+				ids = _boxed_ids(anchor.merge(target), false)
+			else:
+				ids[track.id] = true
+		elif click:
+			if not labels:
+				return
+			# クリックとみなす微小な移動で、隣の段を巻き込まない。
+			ids = _boxed_ids(Rect2(0, HEADER + _row_at(_box_from) * ROW, size.x, ROW), true)
+		else:
+			ids = _boxed_ids(_band_box(), labels)
+		if click and not _box_double and not _box_range:
+			if ids.is_empty():
+				return
+			var selected: Dictionary = workbench._band_selection.duplicate()
+			if not current.is_empty():
+				selected[current.id] = true
+			if ids.keys().all(func(id): return selected.has(id)):
+				for id: String in ids:
+					selected.erase(id)
+			else:
+				selected.merge(ids)
+			ids = selected
+		if not ids.has(primary):
+			primary = "" if ids.is_empty() else ids.keys().back()
+		workbench._key_selection.clear()
+		workbench._band_selection = ids
+		workbench.select_track(-1 if primary.is_empty() else KeyTools.track_index(workbench.shot, primary))
+
+
+	# 描画と矩形選択で短い帯の最小幅も一致させる。
+	func _band_rect(track: Dictionary, top: float) -> Rect2:
+		return Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7)
+
+
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
+			return
+		if workbench._display == 0 and _band_box_input(event):
+			accept_event()
 			return
 		# ポインターを止めたままでも、修飾キーを切り替えた時点の確定位置を示す。
 		if event is InputEventKey and not event.echo and not _band_id.is_empty() and event.keycode in [KEY_SHIFT, KEY_ALT]:
@@ -974,6 +1099,7 @@ class Timeline extends Control:
 
 
 	func cancel_marker_drag() -> void:
+		_box_from = Vector2.INF
 		if not _band_id.is_empty():
 			queue_redraw()
 		_band_id = ""
@@ -1050,6 +1176,13 @@ class Timeline extends Control:
 		else:
 			_draw_bands(font)
 		_draw_markers(font)
+		if _box_from != Vector2.INF and _box_from.distance_to(_box_to) >= 4.0:
+			var box := _band_box()
+			if _box_range:
+				draw_rect(Rect2(box.position.x, HEADER, box.size.x, size.y - HEADER), Color(0.91, 0.67, 0.28, 0.22))
+			else:
+				draw_rect(box, Color("#7fe0ff35"))
+				draw_rect(box, Color("#7fe0ff"), false, 1.0)
 		if _key_range_start >= 0.0:
 			var left := maxf(LABELS, pixel(minf(_key_range_start, _key_range_end)))
 			var right := pixel(maxf(_key_range_start, _key_range_end))
@@ -1137,7 +1270,7 @@ class Timeline extends Control:
 				var state: String = workbench._preview_state(track)
 				if not state.is_empty():
 					ink = Color("#ffd283") if state == "単独" else Color("#77838a")
-				var band := Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7)
+				var band := _band_rect(track, top)
 				if band.end.x > LABELS and band.position.x < size.x:
 					if track.kind == "audio":
 						_draw_audio_band(font, track, band, ink)
