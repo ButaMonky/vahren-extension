@@ -102,6 +102,28 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 
 // 次の部品を出す（next〜next4。next_order なら一覧から1つずつ順に、そうでなければ全部。仮：§2.2）。
 // pair_next・just_next は段階2ではまだ出さない（読み込みと参照の確認だけ）。
+int ClassicRunner::follow(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 at, Vec2 dir,
+		int target, ClassicWorld &world) {
+	if (part < 0 || part >= (int)book.parts.size()) return 0;
+	while (!cast_counts.empty() && first_cast < next_cast - 64) {
+		cast_counts.erase(cast_counts.begin());
+		first_cast++;
+	}
+	ClassicShot from;
+	from.part = part;
+	from.skill = skill;
+	from.owner = owner;
+	from.team = team;
+	from.target = target;
+	from.cast = next_cast++;
+	cast_counts.push_back(0);
+	from.pos = at;
+	from.dir = dir.length_sq() > 1e-6f ? dir.normalized() : Vec2(1, 0);
+	const size_t before = shots.size() + pending.size();
+	spawn_next(book, from, at, world);
+	return (int)(shots.size() + pending.size() - before);
+}
+
 void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world) {
 	const ClassicPart &part = book.parts[from.part];
 	const Vec2 aim = at + from.dir;

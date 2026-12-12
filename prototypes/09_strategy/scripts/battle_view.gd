@@ -855,7 +855,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_classic_layer.colors = [Color(0.93, 0.83, 0.42, 0.45), Color("#fff0b0"), Color("#fffbe6")]
 		_classic_layer.z_index = 3
 		add_child(_classic_layer)
-	if sim.native.has_method("get_heal_events") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ally_heal")):
+	if sim.native.has_method("get_heal_events") and (sim.classic_enabled or sim.types.any(func(type: Dictionary) -> bool: return type.has("ally_heal"))):
 		_heal_layer = HealLayer.new()
 		_heal_layer.view = self
 		_heal_layer.z_index = 3

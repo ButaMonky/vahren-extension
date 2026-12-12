@@ -29,6 +29,8 @@ struct ClassicPart {
 	int time = -1;                 // 経過がこれを超えたら終わり（負＝制限なし）
 	float homing = 0;              // 1コマに向きを変えられる角度（度）。0＝まっすぐ
 	bool bom = false, onehit = false;
+	bool allfunc = false;          // 回復（heal）：範囲の傷ついた味方全員に効く（段階3）
+	float random_space_min = 0;    // 回復の allfunc：これより近い味方には効かない（px）
 	int hard = 0;                  // 0＝貫かない、n＝n コマごとに当たり直す
 	int wait_time = 0;
 	bool next_first = false, next_last = false, next_order = false;
@@ -106,6 +108,9 @@ public:
 	int cast_part(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 origin, Vec2 aim, int target,
 			ClassicWorld &world);
 	void step_frame(const ClassicBook &book, ClassicWorld &world);
+	// 弾を出さずに効いた部品（回復など、段階3）の「次の部品」を、at（px）から出す。出した弾の数を返す。
+	int follow(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 at, Vec2 dir, int target,
+			ClassicWorld &world);
 
 private:
 	int spawn_part(const ClassicBook &book, int part, int skill, int owner, int team, int cast_id, Vec2 origin,

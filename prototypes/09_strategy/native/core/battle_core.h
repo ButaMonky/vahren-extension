@@ -855,6 +855,10 @@ private:
 	ClassicRunner classic;                // 動いている原作式の技の弾
 	struct ClassicBridge;                 // 弾の係から見た戦場（battle_core.cpp）
 	bool cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t);
+	// 原作式の回復（段階3）。入口の部品が func heal の型ならその部品、そうでなければ nullptr。
+	const ClassicPart *classic_heal_part(const UnitType &t) const;
+	void resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
+			const SkillCastGate &casts);
 	void advance_classic_shots();
 
 	// 空間グリッド（1マス = 1区画）
