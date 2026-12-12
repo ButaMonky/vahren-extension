@@ -2,11 +2,19 @@
 # 一括で並べ直すだけで、保存の形は変えない（帯のデータのまま）。数・文字・値・行き先・絵は変えない。
 # 例外は yes_no だけで、項目が2個に満たなければ「いいえ」を足す。
 # 画面は 1920×1080。項目が多くて式どおりだと画面から出る時は、間隔を詰めて収める。
+# ただし詰めると項目どうしが重なる置き方（窓の中・円形）は、列を増やす・広げる・板を縮めるで重ならないようにする（#1368）。
 extends RefCounted
 
 const Choice := preload("cutscene_choice.gd")
 const SCREEN := Vector2(1920.0, 1080.0)
 const MARGIN := 80.0
+# 窓の中：1列に置く行の上限と、列を増やした時の列の間隔（文字8字ほどが隣の列と重ならない幅）。
+const WINDOW_ROWS := 5
+const WINDOW_COLUMN := 300.0
+# 円形：重なる時に広げる先の半径（横・縦）と、そこまでを何段で試すか。板の間にあける余白は当たりの余白の2倍。
+const RING_WIDEST := Vector2(720.0, 400.0)
+const RING_STAGES := 20
+const PLATE_GAP := 16.0
 const TITLES := {
 	"vertical_list": "縦のリスト", "horizontal_row": "横に並べる", "grid": "格子", "character_select": "キャラ選択",
 	"window_list": "窓の中", "yes_no": "はい／いいえ", "cards": "カード", "ring": "円形",
@@ -23,6 +31,41 @@ static func _fit(step: float, n: int, span: float) -> float:
 	if n <= 1:
 		return step
 	return minf(step, span / float(n - 1))
+
+
+# 円形の n 個。板（200×56）どうしが当たりの余白ごと重ならない間は半径300の円のまま。
+# #1368：重なる個数では、横長の楕円（半径 720×400）へ向けて少しずつ広げ、それでも重なれば板を縮める。
+# 重なったままだと、項目の中心が後ろの項目（手前に描かれる）の当たりに入り、別の値が選ばれる。
+static func _ring(n: int) -> Array[Dictionary]:
+	var size := Vector2(200.0, 56.0)
+	var points: Array[Vector2] = []
+	var fit := 0.0
+	for stage in RING_STAGES + 1:
+		var grow := float(stage) / float(RING_STAGES)
+		var radius := Vector2(300.0, 300.0).lerp(RING_WIDEST, grow)
+		points.clear()
+		for i in n:
+			var angle := deg_to_rad(-90.0 + float(i) * 360.0 / float(n))
+			points.append(Vector2(960.0 + cos(angle) * radius.x, 540.0 + sin(angle) * radius.y))
+		fit = _plate_fit(points, size)
+		if fit >= 1.0:
+			break
+	size *= minf(1.0, fit)
+	var slots: Array[Dictionary] = []
+	for point: Vector2 in points:
+		slots.append(_slot(point.x, point.y, snappedf(size.x, 0.01), snappedf(size.y, 0.01)))
+	return slots
+
+
+# 大きさ size の板を points に置いたとき、どの2つも（当たりの余白 PLATE_GAP をあけて）重ならない
+# ための倍率の上限。1以上なら今の大きさのままで重ならない。
+static func _plate_fit(points: Array[Vector2], size: Vector2) -> float:
+	var fit := INF
+	for i in points.size():
+		for j in range(i + 1, points.size()):
+			var gap := (points[i] - points[j]).abs() - Vector2(PLATE_GAP, PLATE_GAP)
+			fit = minf(fit, maxf(gap.x / size.x, gap.y / size.y))
+	return fit
 
 
 static func layout(name: String, n: int) -> Dictionary:
@@ -61,9 +104,13 @@ static func layout(name: String, n: int) -> Dictionary:
 			title = Vector2(960.0, 140.0)
 			detail = {"x": 360.0, "y": 560.0, "width": 1200.0, "height": 360.0, "color": Choice.DETAIL_DEFAULT.color}
 		"window_list":
-			var step := _fit(48.0, n, 1040.0 - 820.0)
+			# #1368：窓の高さ（820〜1040）に1列で収まるのは WINDOW_ROWS 行まで。それより多い時は
+			# 行の間隔を詰め続けずに列を増やす（詰めると文字と当たりが重なり、別の項目が選ばれる）。
+			var columns := ceili(float(n) / float(WINDOW_ROWS))
+			var rows := ceili(float(n) / float(columns))
+			var step := _fit(48.0, rows, 1040.0 - 820.0)
 			for i in n:
-				var slot := _slot(420.0, 820.0 + float(i) * step, 0.0, 0.0)
+				var slot := _slot(420.0 + floorf(float(i) / float(rows)) * WINDOW_COLUMN, 820.0 + float(i % rows) * step, 0.0, 0.0)
 				slot.hover = Vector2(16.0, 0.0)
 				slot.hover_scale = 1.0
 				slots.append(slot)
@@ -83,9 +130,7 @@ static func layout(name: String, n: int) -> Dictionary:
 				slots.append(slot)
 			title = Vector2(960.0, 260.0)
 		"ring":
-			for i in n:
-				var angle := deg_to_rad(-90.0 + float(i) * 360.0 / float(n))
-				slots.append(_slot(960.0 + cos(angle) * 300.0, 540.0 + sin(angle) * 300.0, 200.0, 56.0))
+			slots = _ring(n)
 			title = Vector2(960.0, 540.0)
 	return {"slots": slots, "title": title, "detail": detail}
 

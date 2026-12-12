@@ -215,7 +215,7 @@ func _set_capitals(editor: Node) -> void:
 	_press(editor, "勢力…")
 	var window := _last_dialog(editor)
 	for entry: Dictionary in _reference.factions:
-		_pick_text(window.find_child("StrategyFactionList", true, false), entry.name)
+		_pick_listed(window.find_child("StrategyFactionList", true, false), entry.name)
 		_pick_id(window.find_child("StrategyFactionCapital", true, false), _made_bases[entry.capital])
 	_close_window(window)
 

@@ -11,6 +11,9 @@ const BASE := "res://data/strategy/rebuilt_pass.json"
 const ART := "res://assets/illustrations/river_gate_twilight.png"
 const TITLE := "霧の渡し場"
 const SPEAKERS := ["ミオ", "トキ"]
+# #1231：保存し直したときの時刻は、隣り合う小数の内部表現の差（1ns以内）だけを同じとみなす。
+const TIME_FIELDS := ["start", "end"]
+const TIME_TOLERANCE := 0.000000001
 
 var _trial := ""
 var _materials := ""
@@ -113,8 +116,8 @@ func _author() -> void:
 	var reopened := State.new()
 	if not _check(saved == OK and reopened.open(source_path) == OK, "編集した作品を保存して開き直す　" + doc.problem + reopened.problem):
 		return
-	if not _check(_norm(_stage_tracks(reopened.data.events[0].nodes[0].shot)) == _norm(expected),
-			"保存し直しても20行の順序と時刻・声・配役が一致する"):
+	var difference := stage_difference(expected, _stage_tracks(reopened.data.events[0].nodes[0].shot))
+	if not _check(difference.is_empty(), "保存し直しても20行の順序と時刻・声・配役が一致する　" + difference):
 		return
 	editor.queue_free()
 	await process_frame
@@ -217,9 +220,57 @@ func _dialogue(shot: Dictionary) -> Array:
 	return rows
 
 
-# 保存し直すと整数が小数に変わるので、一度 JSON を通してから比べる。
-func _norm(value: Variant) -> String:
-	return JSON.stringify(JSON.parse_string(JSON.stringify(value)))
+# 保存前と開き直した後の台詞・窓を比べ、違う所を返す（同じなら空）。
+# 時刻（start・end）だけは1ns以内の差を同じとみなし、それ以外は厳密に比べる。
+static func stage_difference(expected: Array, actual: Array) -> String:
+	if expected.size() != actual.size():
+		return "帯の数 %d→%d" % [expected.size(), actual.size()]
+	for i in expected.size():
+		var problem := _value_difference(expected[i], actual[i], "%d番目の帯" % (i + 1), "")
+		if not problem.is_empty():
+			return problem
+	return ""
+
+
+# 値を再帰的に比べる。保存し直すと整数が小数に変わるので、数どうしは値で比べる。
+static func _value_difference(before: Variant, after: Variant, where: String, field: String) -> String:
+	if field in TIME_FIELDS:
+		return "" if _same_time(before, after) else "%sの%s %s→%s" % [where, field, var_to_str(before), var_to_str(after)]
+	if before is Dictionary:
+		if not after is Dictionary or (before as Dictionary).size() != (after as Dictionary).size():
+			return where + "の項目"
+		for key: Variant in before:
+			if not (after as Dictionary).has(key):
+				return "%sの%s" % [where, str(key)]
+			var problem := _value_difference(before[key], after[key], "%s.%s" % [where, str(key)], str(key))
+			if not problem.is_empty():
+				return problem
+		return ""
+	if before is Array:
+		if not after is Array or (before as Array).size() != (after as Array).size():
+			return where + "の並び"
+		for i in (before as Array).size():
+			var problem := _value_difference(before[i], after[i], "%s[%d]" % [where, i], "")
+			if not problem.is_empty():
+				return problem
+		return ""
+	if _is_number(before) and _is_number(after):
+		return "" if float(before) == float(after) else where
+	return "" if typeof(before) == typeof(after) and before == after else where
+
+
+# 時刻は有限の数で、差が1ns以内なら同じ。欠落・文字列・非有限の値は違うものとする。
+static func _same_time(before: Variant, after: Variant) -> bool:
+	if not _is_number(before) or not _is_number(after):
+		return false
+	var a := float(before)
+	var b := float(after)
+	return is_finite(a) and is_finite(b) and absf(a - b) <= TIME_TOLERANCE
+
+
+# 整数か小数か（JSON を通ると整数が小数になる）。
+static func _is_number(value: Variant) -> bool:
+	return value is int or value is float
 
 
 # 台詞と窓だけの写し（保存して開き直した結果との比較用）。
@@ -329,9 +380,11 @@ func _register_game(source_path: String, title_art: String) -> void:
 	(window.find_child("GameRegistrationRole_faction_ferrymen", true, false) as LineEdit).text = "ferrymen"
 	(window.find_child("GameRegistrationDestination", true, false) as LineEdit).text = _trial
 	(window.find_child("GameRegistrationSubmit", true, false) as Button).pressed.emit()
-	if not _check(not String(window._exported_path).is_empty(), "ゲームのタイトルと会話素材を書き出す　" + String(window._problem.text)):
+	# 書き出しに成功すると登録画面は次の書き出しに備えて場所を消すので、完了の窓が示すフォルダーを使う（#1172）。
+	var done := current_scene.find_child("GameRegistrationDone", true, false) as AcceptDialog
+	if not _check(done != null and done.has_meta("folder"), "ゲームのタイトルと会話素材を書き出す　" + String(window._problem.text)):
 		return
 	var target := _trial.path_join("original-game")
-	var original: String = String(window._exported_path).get_base_dir()
+	var original: String = String(done.get_meta("folder"))
 	_check(original.get_base_dir() == _trial and DirAccess.rename_absolute(original, target) == OK
 		and FileAccess.file_exists(target.path_join("game.json")), "作者側から移せる作品一式を作る")

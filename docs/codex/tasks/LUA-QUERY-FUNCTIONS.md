@@ -112,7 +112,7 @@
 
 ### 3.2 `person_get(id, key)` → 値（読むだけ）
 - 欄：`id`・`name`・`faction`・`base`・`leader`・`troop`・`troops`・`max_troops`（`core.max_troops`）・`level`・`exp`・`battle_skill`・`skills`（配列）・`cost`・`alive`・`employed`・`acted`・`faction_leader`・`merits`・`trust`・`money`・`contract_months`・`battle_bonuses`（表）・`in_battle`（戦略では false）。
-- 表・配列は**写し**を返す（書き換えてもゲームは変わらない）。無い人材 ID は `nil`。知らない欄は誤り。
+- 表・配列は**写し**を返す（書き換えてもゲームは変わらない）。無い人材 ID は `nil`。知らない欄は誤り。空の表（例：空の `battle_bonuses`）は Lua では配列と辞書を区別できないので空の配列で返る。
 - 章の Lua の今の `person_level(id)` などはそのまま残す（Q7 で同じ VM に入れるとき、名前の重なりだけ確かめる）。
 
 ### 3.3 置き場所
@@ -120,7 +120,7 @@
   ```gdscript
   # persons は並びの決まった人材の辞書の配列。context は {"in_battle": {id: true}, "leaders": {id: true}, "max_troops": Callable} など
   static func filter(persons: Array, spec: Dictionary, context: Dictionary) -> Variant   # ID の配列、誤りなら String（where・sort・limit は Lua 側）
-  static func read(person: Dictionary, key: String, context: Dictionary) -> Variant     # §3.2。知らない欄は String の誤り
+  static func read(person: Dictionary, key: String, context: Dictionary) -> Variant     # §3.2。知らない欄は null（呼ぶ側が先に known_field(key) で確かめる。String の値の欄と誤りの文を区別できないため）
   static func snapshot(core) -> Array    # 戦闘へ渡す写し（§5.1）。person_order の順
   ```
 - 新規 `scripts/strategy/strategy_lua.gd`（戦略の Lua の入れ物）：VM を1つ持ち（`memory_limit` 4MiB、`base`・`debug` だけ、`debug` は命令数の上限のためだけ）、`lua_list_lib.gd`・`find_persons`・`person_get` と、呼び所の関数（§4）を入れる。
@@ -282,7 +282,7 @@ func hire_types_for(pid: String) -> Array[String]             # hire_types(勢�
 2. `take`・`filter`・`count`・`contains`・`union`・`except` が §2.1 の順番・重なりの決まりどおり。
 3. `sort_by`：同じ値は元の順（安定）、`"desc"`、`nil`・混在・NaN は誤り。
 4. 引数の配列が書き換わらない。配列でない表・4097 件・`nil` は誤り。`random_int` の範囲と `a > b` の誤り。
-5. 命令数：上限 10000 の下で、1000 件の `sort_by(list, function(x) return x end)` と `filter` が通る（並べ替えの本体が命令数を使わない）。
+5. 命令数：上限 10000 の下で、700 件の `sort_by(list, function(x) return x end)`・`filter`・`count` が通る（並べ替えの本体は GDScript なので命令数を使わない）。※ 実装（#1535）で実測すると1件あたり約13命令（作者の関数を呼ぶ・並べ直す・配列の確認）で、1000 件は上限 10000 を超えるため 700 件に直した（2026-12-12、親の判断）。技の Lua（上限 10000）で一度に扱えるのは約700件まで。戦略の一覧（上限 100000）は約7000件まで（配列は4096件まで）。
 6. `rand_index` を渡さないと、乱数を使う呼び方だけ「ここでは乱数を使えません」。
 7. 名前が `skill_hit_lua.gd`・`gimmick_trigger.gd` の今の api と重ならない。
 

@@ -6,6 +6,7 @@ const Units := preload("cutscene_time_units.gd")
 const WAIT_TAG := "<w"
 const PAUSE_TAG := "<p>"
 const ESCAPED_TAG := "<<"
+const TEXT_PLAN_CACHE_LIMIT := 128
 # 遊ぶ画面が「台詞」として履歴・既読に使う、1つのテキストの物の行の名前。
 const LINE_ID := "text"
 # まとめて入力で置く台詞の見た目（旧メッセージ窓の既定と同じ）。
@@ -16,10 +17,37 @@ const LINE_DEFAULTS := {"x": 190.0, "y": 868.0, "line_width": 1540.0, "align": "
 	"name_plate_color": "#203048f0"}
 
 
+static var _text_plans: Dictionary[String, Dictionary] = {}
+
+
 # テキストの物の本文：<w秒> は間、<p> はクリック待ち、<< は「<」そのもの。
-# stops は <p> ごとの {index, time, chars}（time は物の始まりから、chars はそこまでの表示文字数）。
+# 速度と待機の文字数は画面で一つに見える文字の数。描画側と同じ境界で数える。
 static func reveal_text(source: String, speed: float, elapsed := INF) -> Dictionary:
+	var text_plan := _text_plan(source)
+	var total := 0.0
+	var visible := 0
+	var chars := 0
+	var stops: Array[Dictionary] = []
+	for segment: Dictionary in text_plan.segments:
+		var count: int = segment.count
+		chars += count
+		if speed > 0.0:
+			visible += clampi(floori((elapsed - total) * speed + 0.000001), 0, count) if is_finite(elapsed) else count
+			total += count / speed
+		else:
+			visible += count
+		total += float(segment.delay)
+		if segment.stop:
+			stops.append({"index": stops.size(), "time": total, "chars": chars})
+	return {"text": text_plan.text, "duration": total, "visible": visible, "stops": stops, "count": chars}
+
+
+# 同じ本文を毎フレーム分解しない。タグを取り除いた本文全体から文字境界を取る。
+static func _text_plan(source: String) -> Dictionary:
+	if _text_plans.has(source):
+		return _text_plans[source]
 	var segments: Array[Dictionary] = []
+	var parts := PackedStringArray()
 	var words := ""
 	var index := 0
 	while index < source.length():
@@ -27,7 +55,8 @@ static func reveal_text(source: String, speed: float, elapsed := INF) -> Diction
 			words += "<"
 			index += 2
 		elif source.substr(index, 3) == PAUSE_TAG:
-			segments.append({"words": words, "delay": 0.0, "stop": true})
+			parts.append(words)
+			segments.append({"length": words.length(), "delay": 0.0, "stop": true})
 			words = ""
 			index += 3
 		elif source.substr(index, 2) == WAIT_TAG:
@@ -35,7 +64,8 @@ static func reveal_text(source: String, speed: float, elapsed := INF) -> Diction
 			var delay := source.substr(index + 2, close - index - 2) if close >= 0 else ""
 			var seconds := wait_seconds(delay) if close >= 0 else NAN
 			if is_finite(seconds) and seconds >= 0.0:
-				segments.append({"words": words, "delay": seconds, "stop": false})
+				parts.append(words)
+				segments.append({"length": words.length(), "delay": seconds, "stop": false})
 				words = ""
 				index = close + 1
 			else:
@@ -44,25 +74,26 @@ static func reveal_text(source: String, speed: float, elapsed := INF) -> Diction
 		else:
 			words += source[index]
 			index += 1
-	segments.append({"words": words, "delay": 0.0, "stop": false})
-	var total := 0.0
-	var visible := 0
-	var chars := 0
-	var parts := PackedStringArray()
-	var stops: Array[Dictionary] = []
+	parts.append(words)
+	segments.append({"length": words.length(), "delay": 0.0, "stop": false})
+	var text := "".join(parts)
+	var boundaries := TextServerManager.get_primary_interface().string_get_character_breaks(text, "ja")
+	var offset := 0
+	var complete := 0
 	for segment: Dictionary in segments:
-		var piece: String = segment.words
-		parts.append(piece)
-		chars += piece.length()
-		if speed > 0.0:
-			visible += clampi(floori((elapsed - total) * speed + 0.000001), 0, piece.length()) if is_finite(elapsed) else piece.length()
-			total += piece.length() / speed
+		offset += int(segment.length)
+		var previous := complete
+		if boundaries.is_empty():
+			complete = offset
 		else:
-			visible += piece.length()
-		total += float(segment.delay)
-		if segment.stop:
-			stops.append({"index": stops.size(), "time": total, "chars": chars})
-	return {"text": "".join(parts), "duration": total, "visible": visible, "stops": stops}
+			while complete < boundaries.size() and boundaries[complete] <= offset:
+				complete += 1
+		segment.count = complete - previous
+	var plan := {"text": text, "segments": segments}
+	if _text_plans.size() >= TEXT_PLAN_CACHE_LIMIT:
+		_text_plans.erase(_text_plans.keys()[0])
+	_text_plans[source] = plan
+	return plan
 
 
 # <w> の中身：「0.3」は秒、「30f」は60フレーム/秒のフレーム数。読めなければ NAN。
@@ -79,7 +110,7 @@ static func text_rate(track: Dictionary, body: String, authored: float, scale: f
 	if scaled <= 0.0 or scale >= 1.0:
 		return scaled
 	var revealed := reveal_text(body, authored)
-	var count := String(revealed.text).length()
+	var count: int = revealed.count
 	var pauses := float(revealed.duration) - count / authored
 	var available := float(track.end) - float(track.start) - pauses
 	if count == 0 or available <= 0.0:

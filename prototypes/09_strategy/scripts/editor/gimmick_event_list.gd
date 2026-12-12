@@ -90,6 +90,7 @@ func _build_details(event: Dictionary) -> void:
 	_start_time.value = float(typed_start.get("t", 0.0))
 	_start_time.value_changed.connect(tool.set_event_start)
 	_details.add_child(_start_time)
+	_details.add_child(tool.time_note(_start_time, "GimmickStartTimeNote"))
 
 	var signal_row := HBoxContainer.new()
 	signal_row.add_child(tool.editor.make_label("章に返す合図"))

@@ -371,7 +371,8 @@ static func empty_choice_rows(document: Variant) -> Array:
 	return rows
 
 
-static func validate(document: Variant, allow_missing_choice_destinations := false) -> String:
+static func validate(document: Variant, allow_missing_choice_destinations := false,
+		allow_damaged_particle_images := false) -> String:
 	if not document is Dictionary or not document.get("start") is String or not document.get("nodes") is Array:
 		return "イベントの開始点と場面を指定してください。"
 	var trigger: Variant = document.get("trigger_lua", "")
@@ -392,7 +393,7 @@ static func validate(document: Variant, allow_missing_choice_destinations := fal
 		var links: Array = []
 		match node.kind:
 			"shot":
-				var invalid := Cuts.validate(node.get("shot"))
+				var invalid := Cuts.validate(node.get("shot"), allow_damaged_particle_images)
 				if not invalid.is_empty():
 					return invalid
 				links.append(node.get("next"))

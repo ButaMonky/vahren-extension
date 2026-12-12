@@ -211,7 +211,7 @@ func _author_and_move(map_path: String) -> String:
 	_press(editor, "勢力…")
 	faction_editor = _last_dialog(editor)
 	for i in FACTIONS.size():
-		_pick_text(faction_editor.find_child("StrategyFactionList", true, false), FACTIONS[i])
+		_pick_listed(faction_editor.find_child("StrategyFactionList", true, false), FACTIONS[i])
 		_pick_id(faction_editor.find_child("StrategyFactionCapital", true, false), _bases[i])
 	_close_window(faction_editor)
 	await process_frame
@@ -656,6 +656,17 @@ func _pick_text(menu: OptionButton, title: String) -> bool:
 		for i in menu.item_count:
 			if menu.get_item_text(i) == title:
 				return _pick(menu, i)
+	return false
+
+
+# 勢力の一覧（ItemList）から名前で選ぶ。
+func _pick_listed(list: ItemList, title: String) -> bool:
+	if list != null:
+		for i in list.item_count:
+			if list.get_item_text(i) == title:
+				list.select(i)
+				list.item_selected.emit(i)
+				return true
 	return false
 
 

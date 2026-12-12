@@ -13,6 +13,7 @@ const Routes := preload("scenario_routes.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Core := preload("core.gd")
+const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 # 拠点を公開できる Lua の命令と、拠点IDを文字で書いた呼び出し（#1270）。
 const REVEAL_CALLS := r"""\b(set_base_visible|reveal_fortress)\b"""
 const REVEAL_NAMED := r"""\b(set_base_visible|reveal_fortress)\s*\(\s*(["'])([^"'\\\n]*)\2\s*(?:,\s*(true|false)\s*\))?"""
@@ -222,6 +223,11 @@ class IssuePanel extends VBoxContainer:
 				and is_same(a.choice_option, b.choice_option)
 		if a.has("original_path") or b.has("original_path"):
 			return Author.Assets.same_use(a, b)
+		if a.get("route") == "event_particle_image" or b.get("route") == "event_particle_image":
+			for key: String in ["route", "id", "node", "track_path", "field", "sprite_key"]:
+				if a.get(key) != b.get(key):
+					return false
+			return Composition.same_identity(a.get("track_identity"), b.get("track_identity"))
 		if a.has("shot_ref") and b.has("shot_ref"):
 			return a.id == b.id and a.node == b.node and a.track_path == b.track_path \
 				and a.field == b.field and a.shot_ref == b.shot_ref \
@@ -255,6 +261,7 @@ static func inspect(data: Dictionary, asset_root := "") -> Array[Dictionary]:
 	_inspect_people(result, _records(data.get("persons")), factions, bases, data)
 	_inspect_skill_effects(result, data)
 	result.append_array(Author.skill_particle_image_issues(data))
+	result.append_array(Author.event_particle_image_issues(data))
 	_inspect_equipment(result, data)
 	var intro: Variant = data.get("intro_events", {})
 	var timing_warnings: Array[Dictionary] = []
@@ -266,6 +273,10 @@ static func inspect(data: Dictionary, asset_root := "") -> Array[Dictionary]:
 		if issue.has("track_path"):
 			result[-1].merge({"track_path": issue.track_path, "track_identity": issue.track_identity,
 				"field": issue.field, "shot_ref": issue.shot_ref})
+	# #1179：一度も映らない入れ子の帯は、保存は止めずに注意として示し、帯と読み始めの欄を開けるようにする。
+	for issue: Dictionary in Composition.empty_windows(data):
+		_add(result, "event", issue.event, "%s　%s" % [issue.label, issue.problem], issue.node, "warning")
+		result[-1].merge({"track_path": issue.track_path, "field": issue.field, "time": issue.time})
 	# 詳しい誤りがまだなければ、保存・試遊の検査にも進む（注意だけなら試遊側の誤りを見落とさない）。
 	if not result.any(func(issue: Dictionary) -> bool: return severity_of(issue) == "error"):
 		var first := Author.validate(data)
@@ -326,6 +337,7 @@ static func _inspect_bases(out: Array[Dictionary], bases: Dictionary, factions: 
 		var switch_problem := Author.battle_switch_problem(entry, true)
 		if not switch_problem.is_empty():
 			_add(out, "repair_battle_switch", id, switch_problem)
+		_inspect_objective_marks(out, id, label, entry)
 		var maps: Variant = entry.get("maps", {})
 		if not maps is Dictionary:
 			_add(out, "base", id, label + "の戦う地図を指定し直してください。")
@@ -342,6 +354,26 @@ static func _inspect_bases(out: Array[Dictionary], bases: Dictionary, factions: 
 				var season := "標準" if when == "default" else str(when)
 				_add(out, "base", id, "%sで戦う地図（%s）　%s" % [label, season, problem])
 				out[-1]["map_slot"] = str(when)
+
+
+# #1350：拠点の「目印の部隊を倒す」で、通常の出撃の戦場にその目印の部隊がいなければ注意で知らせる。
+# 条件そのものは消さず、保存・配布も止めない。目印が空の条件は保存の検査（Author.validate）が誤りにする。
+static func _inspect_objective_marks(out: Array[Dictionary], id: String, label: String, base: Dictionary) -> void:
+	var objectives: Variant = base.get(BattleObjectives.BASE_FIELD, [])
+	if not objectives is Array:
+		return
+	var marks := BattleObjectives.sortie_marks(base)
+	for i in objectives.size():
+		var objective: Variant = objectives[i]
+		if not objective is Dictionary or objective.get("kind") != "defeat" or not objective.get("mark") is String:
+			continue
+		var mark: String = objective.mark
+		if mark.strip_edges().is_empty() or marks.has(mark):
+			continue
+		_add(out, "base", id, ("%sの戦闘の勝ち条件 %d 番目（目印「%s」の部隊を倒す）は成立しません。通常の出撃で戦場に出る部隊には目印が付かないため、" +
+			"目印「%s」の部隊がいません。この条件では決着しない（全滅・時間切れでは決着する）ので、「人材を倒す」に変えるか、この条件を外してください。") % [
+			label, i + 1, mark, mark], "", "warning")
+		out[-1]["objective_index"] = i
 
 
 static func _inspect_factions(out: Array[Dictionary], factions: Dictionary, bases: Dictionary) -> void:
@@ -463,7 +495,7 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 		if not _chapter_exists(event.get("next_event", ""), events):
 			_add(out, "event", id, label + "の次章が見つかりません。")
 		if out.size() == count:
-			var invalid := Flow.validate(event)
+			var invalid := Flow.validate(event, false, true)
 			if not invalid.is_empty():
 				_add(out, "event", id, label + "　" + invalid)
 			else:

@@ -10,6 +10,8 @@
 #   印の Lua（技の timer_lua）の中だけ timer_unit・timer_source・timer_name。1回の実行で出せる印の要求は TIMER_REQUEST_LIMIT まで。
 #   技の封印と Lua の体力（#1468 段階D）：skill_seal・skill_unseal（要求。巻き戻しでも消えない）・skill_sealed（読むだけ）、
 #   unit_damage・unit_heal（要求。巻き戻しで消える側）。1回の実行で出せる要求は SEAL_REQUEST_LIMIT・HP_REQUEST_LIMIT まで。
+#   合図（#1539 段階 H1）：watch・unwatch（要求。巻き戻しでも消えない）、合図の Lua（場所 "hook"）の中だけ
+#   hook_unit・hook_on・hook_other・hook_amount・hook_detail・hook_name・hook_watcher。要求は WATCH_REQUEST_LIMIT 件まで。
 #   発動条件・周期・Luaで選ぶ・ギミックの開始条件の Lua には置かない。
 #   ファイル・OS の関数は置かない。置くのは値だけを扱う基本の関数（ipairs など）だけ。
 extends RefCounted
@@ -22,12 +24,17 @@ const TIMER_MAX_SECONDS := 3600
 const SEAL_REQUEST_LIMIT := 64
 const HP_REQUEST_LIMIT := 64
 const HP_AMOUNT_MAX := 99999
+const WATCH_REQUEST_LIMIT := 64
+const WATCH_TARGET_LIMIT := 64
+const WATCH_TIMES_MAX := 9999
+const WATCH_SECONDS_MAX := 3600
 
 const DRIVER := r"""
 local limit = debug.sethook
 local math_huge = 1 / 0
 local EXP_REQUEST_LIMIT, STATUS_REQUEST_LIMIT, TIMER_REQUEST_LIMIT, TIMER_MAX_SECONDS,
-    SEAL_REQUEST_LIMIT, HP_REQUEST_LIMIT, HP_AMOUNT_MAX = ...
+    SEAL_REQUEST_LIMIT, HP_REQUEST_LIMIT, HP_AMOUNT_MAX, WATCH_REQUEST_LIMIT, WATCH_TARGET_LIMIT,
+    WATCH_TIMES_MAX, WATCH_SECONDS_MAX = ...
 local set_environment = debug.setupvalue
 local scripts = {}
 -- rewind_holder_req：rewind_save で受け付けた持ち主の番号（受け付けていなければ false）。
@@ -38,6 +45,9 @@ local attacker, target, read, exp_requests, status_requests
 local place, now, rate, floor_tick, timer_info, timer_requests, rewind_info
 -- 封印の要求 {"seal"/"unseal", 番号}・体力の要求 {"damage"/"heal", 番号, 量}（#1468 段階D。書いた順）。
 local seal_requests, hp_requests
+-- 合図（#1539）：watch・unwatch の要求・合図の Lua の値 {誰に, 何が, 誰から, どれだけ, 詳細, 名前, 見張る人}・
+-- この技の合図の名前の集合・この技の型 ID。
+local watch_requests, hook_info, hook_name_set, hook_skill
 local api = {}
 -- 値だけを扱う基本の関数（ファイル・OS・pcall は置かない）。
 for _, name in ipairs({"ipairs", "pairs", "next", "type", "tostring", "tonumber"}) do api[name] = _G[name] end
@@ -331,6 +341,103 @@ end
 function api.unit_damage(u, amount) request_hp("damage", unit_number(u), amount) end
 function api.unit_heal(u, amount) request_hp("heal", unit_number(u), amount) end
 
+-- 合図（#1539 段階 H1）。要求は Lua の後に書いた順に適用する（巻き戻しでも消えない）。
+local HOOK_IDS = {
+    fallen = "fallen", kill = "kill", attacked = "attacked", hit = "hit", summoned = "summoned", level_up = "level_up",
+    ["倒れた"] = "fallen", ["敵を倒した"] = "kill", ["攻撃を受けた"] = "attacked", ["攻撃を当てた"] = "hit",
+    ["召喚した"] = "summoned", ["レベルが上がった"] = "level_up",
+}
+local function hook_id(on)
+    if type(on) ~= "string" then error("合図は文字で指定してください", 3) end
+    local id = HOOK_IDS[on]
+    if id == nil then error("知らない合図「" .. on .. "」です", 3) end
+    return id
+end
+local function hook_label(name)
+    if type(name) ~= "string" or #name == 0 or #name > 64 then
+        error("合図の名前は1〜64バイトの文字で指定してください", 3)
+    end
+    return name
+end
+local function unit_list(targets)
+    if type(targets) == "number" then return {unit_number(targets)} end
+    if type(targets) ~= "table" then error("相手はユニット番号か番号の配列で指定してください", 3) end
+    if #targets > WATCH_TARGET_LIMIT then
+        error("一度に指定できる相手は" .. WATCH_TARGET_LIMIT .. "件までです", 3)
+    end
+    local list = {}
+    for i = 1, #targets do list[i] = unit_number(targets[i]) end
+    return list
+end
+local function request_watch(row)
+    if #watch_requests >= WATCH_REQUEST_LIMIT then
+        error("一度に出せる合図の要求は" .. WATCH_REQUEST_LIMIT .. "件までです", 3)
+    end
+    if now ~= nil then watch_requests[#watch_requests + 1] = row end
+end
+function api.watch(targets, on, name, options)
+    local list = unit_list(targets)
+    local id = hook_id(on)
+    name = hook_label(name)
+    if now ~= nil and not hook_name_set[name] then
+        error("この技の合図の一覧に「" .. name .. "」がありません", 2)
+    end
+    local times, seconds = 1, 0
+    if options ~= nil then
+        if type(options) ~= "table" then error("watch の4つ目は表 {times = 1, seconds = 30} で指定してください", 2) end
+        for key, value in pairs(options) do
+            if key == "times" or key == "回数" then
+                times = value
+            elseif key == "seconds" or key == "秒数" then
+                seconds = value
+            else
+                error("watch の4つ目の表に知らない欄 " .. tostring(key) .. " があります", 2)
+            end
+        end
+    end
+    if type(times) ~= "number" or times ~= times or times % 1 ~= 0 or times < 0 or times > WATCH_TIMES_MAX then
+        error("合図の回数は0〜" .. WATCH_TIMES_MAX .. "の整数で指定してください", 2)
+    end
+    if type(seconds) ~= "number" or seconds ~= seconds or seconds < 0 or seconds > WATCH_SECONDS_MAX then
+        error("合図の秒は0〜" .. WATCH_SECONDS_MAX .. "の数で指定してください", 2)
+    end
+    local accepted = 0
+    for i = 1, #list do
+        local u = list[i]
+        request_watch({"watch", u, id, name, times, seconds})
+        if read == nil then
+            accepted = accepted + 1
+        elseif read("is_alive", u, "") == true then
+            accepted = accepted + 1
+        end
+    end
+    return accepted
+end
+function api.unwatch(targets, name)
+    local list = unit_list(targets)
+    name = hook_label(name)
+    local removed = 0
+    for i = 1, #list do
+        local u = list[i]
+        request_watch({"unwatch", u, name})
+        if read ~= nil and hook_skill ~= nil and read("hook_has", u, hook_skill .. "\n" .. name) == true then
+            removed = removed + 1
+        end
+    end
+    return removed
+end
+-- 合図の Lua だけの値（ほかの場所では nil）。
+local function hook_value(k)
+    return function() if place == "hook" then return hook_info[k] end return nil end
+end
+api.hook_unit = hook_value(1)
+api.hook_on = hook_value(2)
+api.hook_other = hook_value(3)
+api.hook_amount = hook_value(4)
+api.hook_detail = hook_value(5)
+function api.hook_name() if place == "hook" then return hook_info[6] or "" end return nil end
+api.hook_watcher = hook_value(7)
+
 local environment = setmetatable({}, {
     __index = api,
     __newindex = function() error("命中時のLuaでは大域変数を変更できません", 2) end,
@@ -378,6 +485,18 @@ local function hp_list()
     return rows
 end
 
+local function watch_list()
+    local rows = {}
+    for i, row in ipairs(watch_requests) do
+        if row[1] == "watch" then
+            rows[i] = {row[1], row[2], row[3], row[4], row[5], row[6]}
+        else
+            rows[i] = {row[1], row[2], row[3]}
+        end
+    end
+    return rows
+end
+
 -- context（省略可）：{place = "hit"/"buff"/"timer"/"rewind", now = C++ の刻み, rate = 1秒の刻み数, floor = 印の下限,
 --   timer_unit, timer_source, timer_name, rewind_holder, rewind_caster, rewind_fallen_tick, rewind_to_tick}。
 --   省略したときは今までと同じ動き（印の要求は出ない）。
@@ -385,12 +504,18 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     local chunk = scripts[id]
     if not chunk then return {effect = "", problem = "命中時のLuaが登録されていません"} end
     damage, tick, requested, removing, rewind_holder_req = hit_damage, battle_tick, nil, false, false
-    seal_requests, hp_requests = {}, {}
+    seal_requests, hp_requests, watch_requests = {}, {}, {}
     attacker, target, read, exp_requests, status_requests = hit_attacker, hit_target, lookup, {}, {}
     context = type(context) == "table" and context or {}
     place, now, rate = context.place or "hit", context.now, context.rate or 30
     floor_tick = context.floor or now
     timer_info, timer_requests = {context.timer_unit, context.timer_source, context.timer_name}, {}
+    hook_info = {context.hook_unit, context.hook_on, context.hook_other, context.hook_amount, context.hook_detail,
+        context.hook_name, context.hook_watcher}
+    hook_skill, hook_name_set = context.hook_skill, {}
+    if type(context.hook_names) == "table" then
+        for _, hook_label_name in pairs(context.hook_names) do hook_name_set[hook_label_name] = true end
+    end
     rewind_info = {context.rewind_holder, context.rewind_caster, context.rewind_fallen_tick, context.rewind_to_tick}
     set_environment(chunk, 1, environment)
     limit(function() error("命中時のLuaの命令数が多すぎます") end, "", 10000)
@@ -405,10 +530,10 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     end
     if removing then
         return {effect = "", remove = requested, problem = "", exp = request_list(), status = status_list(), rewind = rewind,
-            timers = timer_list(), seals = seal_list(), hp = hp_list()}
+            timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list()}
     end
     return {effect = requested or "", problem = "", exp = request_list(), status = status_list(), rewind = rewind,
-        timers = timer_list(), seals = seal_list(), hp = hp_list()}
+        timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list()}
 end
 """
 
@@ -426,7 +551,8 @@ func compile(id: String, source: String, label := "命中時のLua") -> String:
 		_vm.memory_limit = 4 * 1024 * 1024
 		_vm.bind_libraries(["base", "debug"])
 		var loaded = _vm.do_string(DRIVER, [EXP_REQUEST_LIMIT, STATUS_REQUEST_LIMIT, TIMER_REQUEST_LIMIT, TIMER_MAX_SECONDS,
-			SEAL_REQUEST_LIMIT, HP_REQUEST_LIMIT, HP_AMOUNT_MAX])
+			SEAL_REQUEST_LIMIT, HP_REQUEST_LIMIT, HP_AMOUNT_MAX, WATCH_REQUEST_LIMIT, WATCH_TARGET_LIMIT,
+			WATCH_TIMES_MAX, WATCH_SECONDS_MAX])
 		if not _vm.function_exists("compile_skill_hit"):
 			_vm = null
 			return _problem(loaded)
@@ -446,6 +572,9 @@ func compile(id: String, source: String, label := "命中時のLua") -> String:
 #     空なら今までと同じ（印の要求は出ない）。
 #   戻り値の timers：印の要求 [["set", 番号, 名前, 刻み] か ["clear", 番号, 名前], ...]（書いた順。無ければ欄なし）。
 #   戻り値の seals：封印の要求 [["seal" か "unseal", 番号], ...]（#1468 段階D。書いた順。無ければ欄なし）。
+#   戻り値の watches：合図の要求 [["watch", 番号, 合図ID, 名前, 回数, 秒] か ["unwatch", 番号, 名前], ...]（#1539。無ければ欄なし）。
+#     context に hook_unit・hook_on・hook_other・hook_amount・hook_detail・hook_name・hook_watcher（合図の Lua だけ）、
+#     hook_names（この技の合図の名前の一覧）・hook_skill（この技の型 ID）を入れる。
 #   戻り値の hp：体力の要求 [["damage" か "heal", 番号, 量], ...]（#1468 段階D。書いた順。無ければ欄なし）。
 func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := -1, target := -1,
 		lookup := Callable(), context := {}) -> Dictionary:
@@ -484,6 +613,10 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 	result.erase("hp")
 	if not hp_rows.is_empty():
 		result["hp"] = hp_rows
+	var watch_rows := _watch_rows(result.get("watches"))
+	result.erase("watches")
+	if not watch_rows.is_empty():
+		result["watches"] = watch_rows
 	var effect: String = result.get("remove", result.get("effect", ""))
 	if not effect.is_empty() and effect not in effects:
 		return {"effect": "", "problem": "続く時間のある効果「%s」が見つかりません。" % effect.left(120)}
@@ -535,6 +668,18 @@ static func _hp_rows(value: Variant) -> Array:
 	return rows
 
 
+# 合図の要求を ["watch", 番号, 合図ID, 名前, 回数, 秒] か ["unwatch", 番号, 名前] の配列に直す（形の崩れた行は捨てる）。
+static func _watch_rows(value: Variant) -> Array:
+	var rows: Array = []
+	for row: Array in _requests(value):
+		if row.size() == 6 and row[0] == "watch" and (row[1] is int or row[1] is float) and row[2] is String \
+				and row[3] is String and (row[4] is int or row[4] is float) and (row[5] is int or row[5] is float):
+			rows.append(["watch", int(row[1]), row[2], row[3], int(row[4]), float(row[5])])
+		elif row.size() == 3 and row[0] == "unwatch" and (row[1] is int or row[1] is float) and row[2] is String:
+			rows.append(["unwatch", int(row[1]), row[2]])
+	return rows
+
+
 func _problem(result: Variant) -> String:
 	if result is Object and result.get("message") != null:
 		return str(result.message)
@@ -554,7 +699,7 @@ static func _requests(value: Variant) -> Array:
 		var row: Array = []
 		var cells: Array = item if item is Array else []
 		if item is Dictionary:
-			for k in range(1, 6):
+			for k in range(1, 7):
 				cells.append(item.get(k, item.get(float(k), "")))
 		for cell: Variant in cells:
 			if not (cell is String and cell.is_empty()):

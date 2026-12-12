@@ -226,9 +226,41 @@ static func split_track(shot: Dictionary, index: int, at: float, new_id: String)
 
 
 # 埋め込んだ演出も含めて同じ形式で検査する。
-static func validate(shot: Variant) -> String:
+static func validate(shot: Variant, allow_damaged_particle_images := false) -> String:
 	var count: Array[int] = [0]
-	return _validate(shot, 0, count)
+	return _validate(shot, 0, count, allow_damaged_particle_images)
+
+
+# 同じ場面の描画順で、土台（分割した区切りを含む）の直後にクリップ帯が続くことを確かめる。
+static func clipping_problem(shot: Dictionary) -> String:
+	var tracks: Array = shot.get("tracks", [])
+	if not tracks.any(func(track: Dictionary) -> bool: return track.has("clip_base")):
+		return ""
+	var ordered := {"tracks": tracks.duplicate()}
+	if Layers.layered(shot):
+		Layers.sort(ordered)
+	var base: Dictionary = {}
+	for track: Dictionary in ordered.tracks:
+		if not track.has("clip_base"):
+			if LEGACY_KIND_RANK.has(track.kind):
+				base = track
+			continue
+		var link: Variant = track.clip_base
+		if not link is String or link.is_empty() or link == track.id or base.is_empty() \
+				or (link != base.id and link != base.get("split_group", "")):
+			return "クリッピング帯は同じ場面の土台のすぐ手前に並べてください。"
+		if not _supports_clip_stack(track) or not _supports_clip_stack(base):
+			return "クリッピングには、マスク・輪郭・残像のない通常合成の画像帯を使ってください。"
+	return ""
+
+
+# クリッピングの描画面でそのまま扱える画像帯だけを受け付ける。
+static func _supports_clip_stack(track: Dictionary) -> bool:
+	var properties: Dictionary = track.get("properties", {})
+	var keys: Dictionary = track.get("keys", {})
+	return track.kind == "portrait" and track.get("blend", "normal") == "normal" \
+		and not track.has("mask") and not track.has("trail") \
+		and float(properties.get("figure_outline_size", 0.0)) <= 0.0 and not keys.has("figure_outline_size")
 
 
 # 全体のトラック数も数え、幅広い枝に分けても上限を超えないようにする。
@@ -270,7 +302,7 @@ static func upgrade_layer_order(shot: Dictionary, depth := 0) -> Dictionary:
 	return result
 
 
-static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
+static func _validate(shot: Variant, depth: int, count: Array[int], allow_damaged_particle_images: bool) -> String:
 	if depth > COMPOSITION_MAX_DEPTH:
 		return "演出の入れ子は%d段までです。" % COMPOSITION_MAX_DEPTH
 	if not shot is Dictionary or not _num(shot.get("duration")) or float(shot.duration) <= 0.0:
@@ -337,6 +369,10 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の音の区分を確認してください。" % track.id
 		if not track.get("source", "") is String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
+		if track.has("font"):
+			var font: Variant = track.font
+			if kind != "text" or not font is String or font.is_empty() or not Gpu.font_path_valid(font):
+				return "トラック「%s」の書体にはTTF・OTF・TTCを指定してください。" % track.id
 		if kind == GPU_PARTICLE:
 			var problem := Gpu.validate(track.get("gpu"))
 			if not problem.is_empty():
@@ -410,15 +446,17 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			if not track.emitter.get("sprite_tint", false) is bool:
 				return "トラック「%s」の粒子画像の色の設定を確認してください。" % track.id
 			if track.emitter.has("sprite"):
-				var problem := ParticleSprites.validate(track.emitter.sprite)
-				if not problem.is_empty():
+				var sprite: Variant = track.emitter.sprite
+				var problem := ParticleSprites.validate(sprite)
+				if not problem.is_empty() and (not allow_damaged_particle_images
+						or ParticleSprites.repairable_image_problem(sprite).is_empty()):
 					return "トラック「%s」の粒子画像　%s" % [track.id, problem]
 			if not Bursts.valid(track.emitter):
 				return "トラック「%s」の一斉発生のコマ・個数・周期を確認してください。" % track.id
 			if not ParticleCollision.valid(track.emitter.get("colliders", [])):
 				return "トラック「%s」の粒子の衝突形状・座標・反応を確認してください。" % track.id
 		if kind == COMPOSITION:
-			var problem := _composition_problem(track, depth, count)
+			var problem := _composition_problem(track, depth, count, allow_damaged_particle_images)
 			if not problem.is_empty():
 				return "トラック「%s」：%s" % [track.id, problem]
 		var props: Variant = track.get("properties", {})
@@ -447,6 +485,9 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			if (not schema.has(prop) and not mask_key) or not _keys_match(prop, key_map[prop], schema.get(prop, 0.0), horizon, kind, true):
 				return "トラック「%s」のキーを確認してください。" % track.id
 		used[track.id] = true
+	var clip_problem := clipping_problem(shot)
+	if not clip_problem.is_empty():
+		return clip_problem
 	var trails := 0
 	for count_in_group: int in trail_counts.values():
 		trails += count_in_group
@@ -631,7 +672,11 @@ static func _valid_source_in(track: Dictionary) -> bool:
 	var clock: Variant = track.source_clock
 	if not clock is Array or clock.size() != 2 or not _num(clock[0]) or not _num(clock[1]):
 		return false
-	return float(clock[0]) >= 0.0 and float(clock[0]) <= float(track.start) and float(clock[1]) >= 0.0
+	var origin := float(clock[0])
+	# 周回位置を保つために場面の前へ移した素材時計は、周回を解除しても使える。
+	var embedded: bool = track.kind == COMPOSITION
+	return (origin >= 0.0 or embedded) and origin <= float(track.start) and float(clock[1]) >= 0.0 \
+		and is_finite((float(track.end) - origin) + float(clock[1]))
 
 
 # 元と同じ順番で引き算と足し算を行い、分割後も小数時刻の境界が動かないようにする。
@@ -643,7 +688,8 @@ static func _media_time(track: Dictionary, at: float) -> float:
 
 
 # 参照の実在は作品側で確かめる。ここでは指定の形と埋め込んだ子を検査する。
-static func _composition_problem(track: Dictionary, depth: int, count: Array[int]) -> String:
+static func _composition_problem(track: Dictionary, depth: int, count: Array[int],
+		allow_damaged_particle_images: bool) -> String:
 	if not _valid_source_in(track):
 		return "入れ子の素材を読み始める時刻を確認してください。"
 	if not track.get("loop", false) is bool:
@@ -653,7 +699,7 @@ static func _composition_problem(track: Dictionary, depth: int, count: Array[int
 	if track.has("shot") == track.has("shot_ref"):
 		return "入れ子は参照する演出か、埋め込んだ演出の片方を指定してください。"
 	if track.has("shot"):
-		var problem := _validate(track.shot, depth + 1, count)
+		var problem := _validate(track.shot, depth + 1, count, allow_damaged_particle_images)
 		if problem.is_empty() and track.get("loop", false):
 			var length := float(track.shot.duration)
 			if not _valid_composition_loop(track, length):
@@ -1017,8 +1063,9 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 				pause = maxi(pause, stop.index)
 	if pause >= 0 and pause < words.stops.size():
 		var chars: int = words.stops[pause].chars
-		frame.visible_characters = -1 if chars >= String(words.text).length() else chars
+		frame.visible_characters = -1 if chars >= int(words.count) else chars
 	frame["speaker"] = track.get("speaker", "")
+	frame["font"] = track.get("font", "")
 	# 遊ぶ画面が履歴・既読・オートに使う台詞の印（台詞の物だけ）。
 	frame["dialogue"] = Message.is_dialogue(track)
 	frame["line_id"] = Message.LINE_ID

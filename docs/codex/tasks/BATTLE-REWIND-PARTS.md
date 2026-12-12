@@ -104,7 +104,8 @@ now = timer_now()                   -- 今の C++ の刻み（戻ではまだ戻
   ```gdscript
   {"unit": int, "name": String, "at": int,   # at は C++ の刻み
    "source": int,                            # 印を付けた人（その Lua の hit_attacker）
-   "skill": String,                          # 印を付けた Lua の技の型ID（type_ids[型番号]）。印の Lua はこの技の timer_lua
+   "skill": String,                          # 印を付けた Lua の技の型ID（type_ids[型番号]）
+   "type": int,                              # その技の型番号。印の Lua はこの型の timer_lua（#1489：人材の技の型は元の兵種と同じIDで別の番号のため、IDで引き直さない）
    "seq": int}                               # 付けた順の通し番号（戦闘の中で増えるだけ）
   ```
 - 同じ `(u, name)` に付け直すと上書き（`seq` も新しくなる）。1戦闘で同時に持てる印は **256 件**。超える `timer_set` は適用時に捨てて、1戦闘1回だけ `push_warning`。
@@ -226,11 +227,11 @@ select_units{base = "unit", base_unit = fallen, shape = "circle", radius = 4, si
 - 印と封印は入れる（消えると、再開した後に爆弾が爆発しない・封印が外れるため）。
 - `capture_checkpoint()` の payload に、**あるときだけ**次を足し、`version` を **8** にする（`CHECKPOINT_VERSION := 8`。今の「使うときだけ版を上げる」と同じ。版8は版6・7の欄を持てる）：
   ```gdscript
-  payload.timers = [{"unit": int, "name": String, "at": int, "source": int, "skill": String, "seq": int}, ...]  # seq の順
+  payload.timers = [{"unit": int, "name": String, "at": int, "source": int, "skill": String, "type": int, "seq": int}, ...]  # seq の順
   payload.timer_seq = int          # 次に使う通し番号
   payload.skill_seals = PackedInt32Array([...])   # 小さい順
   ```
-- 読み込みの検査（違えば既存の `_checkpoint_error` で拒否）：版が8でないのに欄がある／件数 256 超え／`unit`・`source` が範囲外／`name` が 1〜64 バイトでない／`at` が 1 未満か 2000000000 超え（保存時の刻み以下は許す。1刻み64件の打ち切りや勝敗の刻みで、過ぎた印が残るため。読み込み後の次の刻みで動く）／`skill` が今の戦闘の型にない／`seq` が重なる・`timer_seq` 以上／封印の番号が範囲外・重なる。
+- 読み込みの検査（違えば既存の `_checkpoint_error` で拒否）：版が8でないのに欄がある／件数 256 超え／`unit`・`source` が範囲外／`name` が 1〜64 バイトでない／`at` が 1 未満か 2000000000 超え（保存時の刻み以下は許す。1刻み64件の打ち切りや勝敗の刻みで、過ぎた印が残るため。読み込み後の次の刻みで動く）／`skill` が今の戦闘の型にない／`type` が整数でない・`0 <= type < 型の数` でない・`type_ids[type] != skill`（#1489。`type` の無い行は版8の初めの保存として `type_ids.find(skill)` で補って読む）／`seq` が重なる・`timer_seq` 以上／封印の番号が範囲外・重なる。
 - 読み込んだら封印を C++ へ全部入れ直す（`_finish_checkpoint_restore` の中、`_pull()` の前）。検査用の候補（`candidate._restore_checkpoint_state`）でも同じ順。
 - 印も封印も無い戦闘は今の版（5〜7）のまま。今の照合値の試験は変わらない。
 - `strategy/active_battle_save.gd`・`bridge.gd` は版の数を見ていないことを段階 B で grep して確かめ、見ていれば PR に書く（直すのは版の上限の1か所だけ）。

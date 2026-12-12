@@ -4,6 +4,7 @@ extends RefCounted
 const CastLua := preload("res://scripts/skill_cast_lua.gd")
 const HitLua := preload("res://scripts/skill_hit_lua.gd")
 const Classic := preload("res://scripts/classic_skill.gd")
+const Hooks := preload("res://scripts/battle_hooks.gd")
 
 const SUMMON_COUNT_MAX := 12
 const SUMMON_ALIVE_MAX := 24
@@ -213,6 +214,12 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	# 原作式の技（#1492）は射程などを部品の側に原作の単位で持つ。形は Classic が確かめる。
 	if value.get("kind") == Classic.KIND:
 		return _valid_classic(value)
+	# 常に効く技（#1539）：攻撃の形を持たず、合図 hooks だけを持つ。
+	if value.get("kind") == "passive":
+		return _valid_passive(value)
+	# 合図（#1539）：どの種類の技にも書ける。
+	if value.has("hooks") and not Hooks.valid_entries(value.hooks, true, HitLua.SOURCE_LIMIT):
+		return false
 	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
 		return false
 	# 対象選び target は今は補助の技だけで有効（攻撃・回復の読み替えは⑥）。
@@ -365,6 +372,18 @@ static func _valid_classic(value: Dictionary) -> bool:
 			and (condition.strip_edges().is_empty() or condition.to_utf8_buffer().size() > CastLua.SOURCE_LIMIT)):
 		return false
 	return Classic.shape_problem(value).is_empty()
+
+
+# 常に効く技 passive（#1539 段階 H1）：name・kind・hooks（1件以上）だけ。攻撃・補助の欄・on_hit_lua・timer_lua・rewind_lua は誤り
+#   （動く時が無いため）。statuses は段階 H3 から。
+const PASSIVE_KEYS := ["name", "kind", "hooks", "description"]
+
+
+static func _valid_passive(value: Dictionary) -> bool:
+	for key: Variant in value:
+		if not key is String or not PASSIVE_KEYS.has(key):
+			return false
+	return value.has("hooks") and Hooks.valid_entries(value.hooks, false, HitLua.SOURCE_LIMIT)
 
 
 # 補助の技（ally_buff）だけの欄。攻撃用の状態・誤射・経験値の奪取は持てない。
@@ -1182,6 +1201,13 @@ static func _whole_within(value: Variant, low: int, high: int) -> bool:
 # 兵種の攻撃に出撃する隊長の技を上書きし、召喚先のIDを登録済みの番号にする。
 static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dictionary:
 	var copy := unit.duplicate()
+	copy.erase("hooks")
+	# 常に効く技は攻撃の形を変えない（兵種の普通の攻撃のまま、合図だけを足す）。
+	if skill.get("kind") == "passive":
+		copy["hooks"] = (skill.hooks as Array).duplicate(true)
+		return copy
+	if skill.has("hooks"):
+		copy["hooks"] = (skill.hooks as Array).duplicate(true)
 	var summoned_type: Variant = type_index.get(skill.get("unit", ""), -1)
 	if skill.kind == "summon_wave" and (not summoned_type is int or summoned_type < 0):
 		return copy

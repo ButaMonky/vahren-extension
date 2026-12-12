@@ -2,12 +2,14 @@
 # ファイル選びとエラー表示を受け持ち、作品の変更は呼び出し元に任せる。
 extends AcceptDialog
 
+const Assets := preload("scenario_assets.gd")
+const Canvas := preload("cutscene_canvas.gd")
 const CONTENT_WIDTH := 560.0
 const FILTERS := {
 	"image": ["*.png ; PNG画像"],
 	"frame_png": ["*.png ; PNG画像"],
+	Assets.EMBEDDED_PARTICLE_PNG: ["*.png ; PNG画像"],
 	"gpu_font": ["*.ttf, *.otf, *.ttc ; 書体"],
-	"audio": ["*.wav, *.ogg, *.mp3 ; 音声"],
 	"rig": ["*.json ; 動きの定義"],
 }
 
@@ -40,7 +42,10 @@ func _ready() -> void:
 			return
 		_add_text(layout, "修復した戦場を別に作り、選んだ拠点で使います。")
 	var kind := String(issue.get("kind", ""))
-	if not FILTERS.has(kind) or not apply_replacement.is_valid():
+	if kind == Assets.EMBEDDED_PARTICLE_PNG and issue.get("track_locked", false):
+		_add_text(layout, "鍵がかかっている帯の画像は差し替えられません。")
+		return
+	if (kind != "audio" and not FILTERS.has(kind)) or not apply_replacement.is_valid():
 		_add_text(layout, "元の設定画面で使用箇所を確認してください。")
 		return
 	_replace_all = CheckButton.new()
@@ -74,7 +79,15 @@ func _choose_replacement(kind: String) -> void:
 	dialog.title = "差し替える素材を選ぶ"
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
-	dialog.filters = PackedStringArray(FILTERS[kind])
+	if kind == "audio":
+		dialog.filters = PackedStringArray([Canvas.audio_file_filter()])
+	elif Assets.supports_cutscene_images(issue):
+		var patterns := PackedStringArray()
+		for extension in Canvas.IMAGE_EXTENSIONS:
+			patterns.append("*." + extension)
+		dialog.add_filter(",".join(patterns), "画像")
+	else:
+		dialog.filters = PackedStringArray(FILTERS[kind])
 	var folder := ProjectSettings.globalize_path(String(issue.get("path", "")).get_base_dir())
 	if DirAccess.dir_exists_absolute(folder):
 		dialog.current_dir = folder

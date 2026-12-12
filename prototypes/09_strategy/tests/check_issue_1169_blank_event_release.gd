@@ -84,7 +84,7 @@ func _add_people_and_skill(editor: Control) -> bool:
 	if not _check(_press(editor, "勢力…"), "少人数側の進行順を作者画面で調整する"):
 		return false
 	var factions := _last_dialog(editor)
-	if not _check(_pick_text(factions.find_child("StrategyFactionList", true, false), FACTIONS[1]), "少人数の勢力を選ぶ"):
+	if not _check(_pick_listed(factions.find_child("StrategyFactionList", true, false), FACTIONS[1]), "少人数の勢力を選ぶ"):
 		return false
 	factions.find_child("StrategyFactionInitiative", true, false).value = 999
 	_close_window(factions)

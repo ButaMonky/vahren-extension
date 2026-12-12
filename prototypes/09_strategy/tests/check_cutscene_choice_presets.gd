@@ -55,6 +55,9 @@ func _formulas() -> void:
 			var step := minf(360.0, 1600.0 / maxf(1.0, float(n - 1)))
 			ok = ok and _near(t.items[i].looks.normal.x, 960.0 + (i - c) * step) and _near(t.items[i].looks.normal.y, 640.0)
 		_check(ok and _near(t.properties.title_y, 480.0), "横並び n=%d 位置" % n)
+		# 円形の半径300は板が重ならない8個まで。それより多い時は楕円へ広げる（#1368、check_issue_1368_choice_preset_centers）。
+		if n > 8:
+			continue
 		t = _track(n)
 		Presets.apply(t, "ring")
 		ok = true

@@ -31,6 +31,8 @@ func _run() -> void:
 		"コマ送り・キー追加・キーと目印の追加操作は名前から見つかる")
 	if _failed == 0:
 		await _exercise(work, previous, next, add, key_toggle, marker_toggle)
+	if _failed == 0:
+		await _aviutl_shortcuts(work)
 	work.queue_free()
 	await process_frame
 	print("演出の操作帯　成功 %d、失敗 %d" % [_passed, _failed])
@@ -128,6 +130,92 @@ func _exercise(work, previous: Button, next: Button, add: Button, key_toggle: Bu
 		_check(root.get_texture().get_image().save_png(capture) == OK, "操作帯の実画面を記録する")
 
 
+# キーを実際の窓へ送り、タイムラインにフォーカスがある間だけ編集する。
+func _aviutl_shortcuts(work: Control) -> void:
+	work.pause()
+	work._timeline.grab_focus()
+	_key(KEY_END)
+	_check(is_equal_approx(work.time, float(work.shot.duration)), "Endで演出の末尾へ")
+	_key(KEY_HOME)
+	_check(is_zero_approx(work.time), "Homeで演出の先頭へ")
+	_key(KEY_RIGHT)
+	_check(is_equal_approx(work.time, 1.0 / 60.0), "右で1コマ進む")
+	_key(KEY_LEFT)
+	_check(is_zero_approx(work.time), "左で1コマ戻る")
+	_key(KEY_SPACE, true)
+	_check(work._playing, "Ctrl+Spaceで下見を始める")
+	_key(KEY_SPACE, true)
+	_check(not work._playing, "Ctrl+Spaceで下見を一時停止する")
+	work.select_track(1)
+	work.seek(0.61)
+	var unchanged: Dictionary = work.shot.duplicate(true)
+	var previous_count: int = work._current().get("keys", {}).get(work.channel, []).size()
+	_key(KEY_P)
+	_check(work._current().get("keys", {}).get(work.channel, []).size() == previous_count + 1,
+		"Pで選んだ項目にキーを足す")
+	_key(KEY_P, false, true)
+	_check(work.shot == unchanged, "Shift+Pで選んだキーだけを消す")
+	_key(KEY_Z, true)
+	_check(work._current().get("keys", {}).get(work.channel, []).size() == previous_count + 1,
+		"Ctrl+Zで消したキーを戻せる")
+	_key(KEY_Z, true, true)
+	_check(work.shot == unchanged, "Ctrl+Shift+Zでキー削除をやり直せる")
+	var input := LineEdit.new()
+	work.add_child(input)
+	input.grab_focus()
+	_key(KEY_S, false, false, false, 115)
+	_key(KEY_P, false, false, false, 112)
+	_key(KEY_P, false, true, false, 80)
+	_check(work.shot == unchanged and input.text == "spP", "文字入力を通し、帯やキーは編集しない")
+	input.free()
+	work._timeline.grab_focus()
+	_key(KEY_P)
+	work.selected_key = -1
+	_key(KEY_P, false, true)
+	_check(work.shot == unchanged, "キーを選んでいない場合は再生位置にある同じ項目のキーを消す")
+	work._current().locked = true
+	var locked: Dictionary = work.shot.duplicate(true)
+	_key(KEY_P)
+	_key(KEY_P, false, true)
+	_key(KEY_S)
+	_check(work.shot == locked, "鍵をかけた帯はキー編集と分割を受け付けない")
+	work._current().erase("locked")
+	work._timeline._band_id = String(work._current().id)
+	_key(KEY_P)
+	_key(KEY_S)
+	work._timeline._band_id = ""
+	_check(work.shot == unchanged, "帯のドラッグ中にはショートカットでキー追加や分割をしない")
+	work._timeline._drag_key_x = 1.0
+	_key(KEY_P)
+	_key(KEY_S)
+	work._timeline._drag_key_x = -1.0
+	_check(work.shot == unchanged, "キーのドラッグ中にも追加や分割をしない")
+	_check_fractional_key(work)
+	var bands: int = work.shot.tracks.size()
+	_key(KEY_S, false, false, true)
+	_check(work.shot.tracks.size() == bands, "キーリピートで帯を分割しない")
+	_key(KEY_S)
+	_check(work.shot.tracks.size() == bands + 1, "Sで選んだ帯を再生位置で分割する")
+	await _settle()
+
+
+# ファイルから読んだミリ秒未満のキーでも、隣のキーと取り違えない。
+func _check_fractional_key(work: Control) -> void:
+	var track: Dictionary = work._current()
+	var keys: Array = track.keys[work.channel]
+	var origin := float(track.get("key_start", track.start))
+	var first := [0.6125 - origin, 1.0, "linear"]
+	var neighbor := [0.613 - origin, 1.0, "linear"]
+	keys.append_array([first, neighbor])
+	keys.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	work.seek(0.6125)
+	work.selected_key = -1
+	_key(KEY_P, false, true)
+	_check(not keys.has(first) and keys.has(neighbor), "再生位置の小数時刻と隣のキーを区別できる")
+	keys.erase(neighbor)
+	work.seek(0.61)
+
+
 # 画面の座標をルート窓または小窓へ届け、通常のクリックと同じ入力経路を通す。
 func _click(button: Control) -> void:
 	var window := button.get_window()
@@ -149,9 +237,13 @@ func _click(button: Control) -> void:
 
 
 # タイムラインへ届いたキーだけで移動する。
-func _key(code: Key) -> void:
+func _key(code: Key, ctrl := false, shift := false, repeat := false, character := 0) -> void:
 	var event := InputEventKey.new()
 	event.keycode = code
+	event.unicode = character
+	event.ctrl_pressed = ctrl
+	event.shift_pressed = shift
+	event.echo = repeat
 	event.pressed = true
 	root.push_input(event, true)
 

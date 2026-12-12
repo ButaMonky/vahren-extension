@@ -21,10 +21,19 @@ const WorldMapPreview := preload("scenario_world_map_preview.gd")
 const Authoring := preload("scenario_authoring.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Loader := preload("../data_loader.gd")
+# #1191：場面の行き先を選ぶ欄の名前（画面の見出しと同じ）。入口の案内に使う。
+const LINK_TITLES := {
+	"shot": {"next": "次の場面"}, "dialogue": {"next": "クリック後"}, "lua_effect": {"next": "変更した後"},
+	"branch": {"yes": "成立したとき", "no": "不成立のとき"},
+	"battle": {"win": "勝った後", "lose": "負けた後", "retreat": "撤退した後", "timeout": "時間切れの後"},
+}
 const BATTLE_FIELD_CONTROLS := {
 	"base": &"BattleBase", "win": &"BattleWinLink", "lose": &"BattleLoseLink",
 	"retreat": &"BattleRetreatLink", "timeout": &"BattleTimeoutLink",
 }
+# #1197：選んだ場面からの下見で引き継がないもの。ボタンの説明と下見中の札に使う。
+const MIDDLE_PREVIEW_NOTE := "選んだ場面から、下見の勢力で始めます。それより前の選択肢の答えや戦闘の結果は引き継がず、" \
+	+ "「選択なし」「戦闘なし」として進みます。前の選択や勝敗で分かれる場面は［冒頭から下見］で、実際に選びながら確かめてください。"
 const CONDITION_EXAMPLES := [
 	["遊んでいる勢力", "return faction_id() == 'blue'"],
 	["最後に選んだ選択肢", "return choice_value() == 'go'"],
@@ -71,6 +80,7 @@ var _choice_undo: Array[Dictionary] = []  # 並べ替えの逆操作 {node, from
 var node_index := -1
 var _dialogue_index := 0
 var _voice_preview: AudioStreamPlayer
+var _voice_button: Button  # #1195：選んだ行の［試聴］。鳴っているあいだは［停止］と表示する
 var _events: OptionButton
 var _nodes: ItemList
 var _new_kind: OptionButton
@@ -89,6 +99,7 @@ var _preview: Player
 var _preview_relations: Array = []
 var _preview_timed_truces: Array = []
 var _preview_strategy: StrategyCore
+var _preview_from_middle := false  # #1197：選んだ場面から始めた下見か（次章へ続けても札を出す）
 # #1298：最近削除した場面。この画面を開いているあいだだけ持ち、作品ファイルには保存しない。
 # 1件は {event（元のイベントそのもの）, event_name, node（消した場面の全内容）, index（元の並び順）, time}。古い順に並ぶ。
 const DELETED_SCENES_MAX := 10
@@ -144,6 +155,13 @@ func _ready() -> void:
 		_preview_faction.set_item_metadata(0, "")
 	_play_button = _button(preview_bar, "冒頭から下見", _play)
 	_play_scene_button = _button(preview_bar, "選んだ場面から下見", _play.bind(true))
+	# #1197：途中から始めると、飛ばした場面の選択や戦闘の結果が入らないことをボタンの近くで知らせる。
+	_play_scene_button.tooltip_text = MIDDLE_PREVIEW_NOTE
+	var entry_hint := _label(preview_bar, "途中からの下見は、前の選択・戦闘の結果を引き継ぎません", 14)
+	entry_hint.name = &"PreviewEntryHint"
+	entry_hint.tooltip_text = MIDDLE_PREVIEW_NOTE
+	entry_hint.mouse_filter = Control.MOUSE_FILTER_PASS
+	entry_hint.add_theme_color_override("font_color", Color("#aeb8c4"))
 	var body := HSplitContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(body)
@@ -253,20 +271,60 @@ func _stop_dialogue_voice() -> void:
 	if _voice_preview != null:
 		_voice_preview.stop()
 		_voice_preview.stream = null
+	_show_voice_idle()
+
+
+# #1195：試聴が止まったら、ボタンを押せば再生できる表示へ戻す。
+func _show_voice_idle() -> void:
+	if is_instance_valid(_voice_button):
+		_voice_button.text = "試聴"
+		_voice_button.tooltip_text = ""
 
 # 場面の一覧を作り直す。最初の場面からたどれない場面には印を付ける（#854）。
+# #1167：ほかの演出の部品として使われているだけの場面は ⚠ にせず ◇ を付け、説明で言い分ける。
 func _fill_node_list() -> void:
-	var nodes: Array = _event().get("nodes", [])
+	var event := _event()
+	var nodes: Array = event.get("nodes", [])
 	_nodes.clear()
-	var reachable := reachable_ids(_event())
+	var reachable := reachable_ids(event)
 	for node: Dictionary in nodes:
 		var lost := not reachable.has(node.id)
-		_nodes.add_item("%s%s　%s" % ["⚠ " if lost else "", Flow.NODE_KINDS[node.kind], node.get("title", node.id)])
+		var part := lost and not Composition.referrer(scenario, event.id, node.id).is_empty()
+		var mark := "◇ " if part else ("⚠ " if lost else "")
+		_nodes.add_item("%s%s　%s" % [mark, Flow.NODE_KINDS[node.kind], node.get("title", node.id)])
 		if lost:
-			_nodes.set_item_tooltip(_nodes.item_count - 1, "どの場面からもつながっていないので、遊んでも出てきません。前の場面の行き先をこの場面にしてください。")
-			_nodes.set_item_custom_fg_color(_nodes.item_count - 1, Color(1.0, 0.75, 0.45))
+			_nodes.set_item_tooltip(_nodes.item_count - 1, unreachable_note(event, node.id))
+			if not part:
+				_nodes.set_item_custom_fg_color(_nodes.item_count - 1, Color(1.0, 0.75, 0.45))
 	if node_index >= 0:
 		_nodes.select(node_index)
+	_update_scene_route_note()
+
+
+# #1167：最初の場面からたどれない場面の説明。前の場面からのつながりがあるか、演出の部品として使われているかで言い分ける。
+# 既にあるつながりを外させないよう、「どの場面の行き先にもなっていない」とは前の場面が本当に無いときだけ言う。
+func unreachable_note(event: Dictionary, node_id: String) -> String:
+	var note := "最初の場面からここまでたどれないので、冒頭から進めてもこの場面には来ません。"
+	var from := scenes_leading_to(event, node_id)
+	if from.is_empty():
+		note += "どの場面の行き先にもなっていません。"
+	else:
+		note += "「%s」からはつながっていますが、その場面にも最初の場面から来られません。今のつながりは外さなくて構いません。" % "」「".join(from)
+	var used := Composition.referrer(scenario, String(event.get("id", "")), node_id)
+	if not used.is_empty():
+		return note + "「%s」の演出が部品として使っています。部品として使うだけなら、このままで構いません。" % used
+	if from.is_empty():
+		return note + "遊べるようにするには、前の場面の行き先をこの場面にしてください。"
+	return note + "遊べるようにするには、最初の場面から続く場面の行き先を、このつながりの先頭の場面にしてください。"
+
+
+# この場面を行き先にしているほかの場面の名前（一覧の並び順）。自分自身へ戻る行き先は数えない。
+static func scenes_leading_to(event: Dictionary, node_id: String) -> PackedStringArray:
+	var names := PackedStringArray()
+	for other: Variant in event.get("nodes", []):
+		if other is Dictionary and other.get("id") != node_id and links_of(other).has(node_id):
+			names.append(String(other.get("title", other.get("id", ""))))
+	return names
 
 
 func add_event() -> void:
@@ -319,7 +377,9 @@ func _confirm_delete_event() -> void:
 	var ask := ConfirmationDialog.new()
 	ask.name = &"ConfirmDeleteEvent"
 	ask.title = "イベントを削除"
-	ask.dialog_text = "「%s」を削除しますか？\nこのイベントに含まれる場面も削除します。" % event.get("name", event_id)
+	# #1250：同じ表示名のイベントも見分けられるよう、IDと一緒に消える場面の数を出す。
+	ask.dialog_text = "次のイベントを削除しますか？\n\n「%s」\nID：%s\n場面：%d 個\n\nこのイベントに含まれる場面も削除します。" % [
+		event.get("name", event_id), event_id, (event.get("nodes", []) as Array).size()]
 	ask.get_ok_button().text = "削除"
 	ask.get_cancel_button().text = "キャンセル"
 	add_child(ask)
@@ -416,6 +476,33 @@ func duplicate_scene() -> void:
 	event.nodes.insert(index, copy)
 	select_node(index)
 	_changed()
+	# #1191：一覧ではすぐ下に並ぶが、元へ向かうつながりは変えていないことと、つなぐ欄を知らせる。
+	var notice := "「%s」を作りました。元の場面へのつながりは変えていないので、まだどの場面からも複製へは進みません。" % copy.title
+	var entrances := _entrances(event, String(original.id))
+	if not entrances.is_empty():
+		notice += "元の場面へは %s から進みます。" % "・".join(entrances)
+	_status.text = notice + "複製を使うには、前の場面の［クリック後］や［選んだ先］などの行き先を複製に変えてください。"
+
+
+# #1191：この場面へ進む入口を「場面名の［欄の名前］」の形で並べる。イベントの最初の場面なら先頭に書く。
+func _entrances(event: Dictionary, node_id: String) -> PackedStringArray:
+	var found := PackedStringArray()
+	if event.get("start") == node_id:
+		found.append("イベントの［最初の場面］")
+	for other: Variant in event.get("nodes", []):
+		if not other is Dictionary or other.get("id") == node_id:
+			continue
+		var title := String(other.get("title", other.get("id", "")))
+		var fields: Dictionary = LINK_TITLES.get(String(other.get("kind", "")), {})
+		for key: String in fields:
+			if other.get(key) == node_id:
+				found.append("「%s」の［%s］" % [title, fields[key]])
+		var options: Variant = other.get("options", [])
+		if options is Array:
+			for i in options.size():
+				if options[i] is Dictionary and options[i].get("next") == node_id:
+					found.append("「%s」の選択肢 %d の［選んだ先］" % [title, i + 1])
+	return found
 
 
 func add_node(kind: String) -> void:
@@ -522,12 +609,9 @@ func _rebuild() -> void:
 		_events.set_item_text(event_index, t))
 	_automatic_event_editor(event)
 	var start_options := _node_options()
-	_picker("最初の場面", start_options, event.start, func(id: String): event.start = id)
-	var chapters := {"": "なし"}
-	for e: Dictionary in scenario.events:
-		if e.id != event.id:
-			chapters[e.id] = e.get("name", e.id)
-	_picker("イベント共通の次章", chapters, event.get("next_event", ""), func(id: String): event.next_event = id)
+	_picker("最初の場面", start_options, event.start, _set_event_start.bind(event))
+	var chapters := _chapter_options(event.id)
+	_picker("イベント共通の次章", chapters, event.get("next_event", ""), func(id: String): event.next_event = id).name = &"EventNextEvent"
 	for side: Dictionary in scenario.get("factions", []):
 		if side.get("neutral", false) or side.get("dormant", false):
 			continue
@@ -547,6 +631,7 @@ func _rebuild() -> void:
 	if n.is_empty():
 		return
 	_label(_fields, Flow.NODE_KINDS[n.kind] + "　" + n.id, 20)
+	_scene_route_note()
 	_text("場面名", n.get("title", n.id), func(t: String):
 		n.title = t
 		_fill_node_list())
@@ -558,6 +643,11 @@ func _rebuild() -> void:
 		"dialogue":
 			_dialogue_editor(n)
 			_button(_fields, "会話を演出に複製…", _offer_dialogue_shot.bind(n))
+			# #1177：複製した演出と元の会話は本文を別々に持つ。あとから開いても分かるように常に書いておく。
+			var copy_note := _label(_fields, "演出に複製した場面とこの会話は、本文を別々に持ちます。片方を直しても、もう片方は変わりません。"
+				+ "遊ぶときに使われるのは、前の場面や［最初の場面］からつながっている方です（場面名の上の案内で確かめられます）。", 14)
+			copy_note.name = &"ScenarioDialogueCopyNote"
+			copy_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			_link(n, "クリック後", "next")
 		"choice":
 			_multiline("質問", n.text, func(t: String): n.text = t)
@@ -610,6 +700,41 @@ func _rebuild() -> void:
 				if not id.is_empty():
 					endings[id] = chapters[id]
 			_picker("この結末の次章", endings, n.get("next_event"), _set_ending_chapter.bind(n)).name = &"EndingNextEvent"
+
+
+# #1191：選んだ場面が最初の場面からたどれないときは、一覧の印と同じ説明を編集欄の上にも出す。
+# 別の場面へ移ってから戻っても、複製などがまだつながっていないことを確かめられる。
+func _scene_route_note() -> void:
+	var note := _label(_fields, "", 14)
+	note.name = &"EventSceneRoute"
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# #1177：冒頭からつながっている場面には、どこから進んでくるかを出す。元の会話と演出への複製のどちらが遊ぶ流れにあるか見分けられる。
+	var entrances := _label(_fields, "", 14)
+	entrances.name = &"EventSceneEntrances"
+	entrances.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	entrances.add_theme_color_override("font_color", Color("#9fd3a8"))
+	_update_scene_route_note()
+
+
+# 行き先を変えたら、選んでいる場面の説明も今のつながりに合わせる。
+func _update_scene_route_note() -> void:
+	var note := _fields.get_node_or_null(^"EventSceneRoute") as Label
+	var node := _node()
+	if note == null or node.is_empty():
+		return
+	var event := _event()
+	var lost := not reachable_ids(event).has(node.id)
+	var part := lost and not Composition.referrer(scenario, event.id, node.id).is_empty()
+	note.visible = lost
+	note.text = ("◇ " if part else "⚠ ") + unreachable_note(event, node.id) if lost else ""
+	var entrances := _fields.get_node_or_null(^"EventSceneEntrances") as Label
+	if entrances != null:
+		entrances.visible = not lost
+		entrances.text = "" if lost else "冒頭からつながっています。この場面へ進む入口：%s" % "・".join(_entrances(event, node.id))
+	if part or not lost:
+		note.remove_theme_color_override("font_color")
+	else:
+		note.add_theme_color_override("font_color", Color(1.0, 0.75, 0.45))
 
 
 # 一場面の台詞を順に置き、選んだ一行だけを編集する。
@@ -719,7 +844,9 @@ func _copy_dialogue_shot(node: Dictionary, prefer_rig: bool) -> void:
 	event.nodes.insert(insert_at, copy)
 	select_node(insert_at)
 	_changed()
-	_status.text = "演出に複製しました。再生に使うには前の場面からこの演出へつないでください。"
+	var entrances := _entrances(event, String(node.id))
+	var now := "今は %s から元の会話へ進みます。" % "・".join(entrances) if not entrances.is_empty() else ""
+	_status.text = "演出に複製しました。%s再生に使うには、前の場面の［クリック後］などの行き先をこの演出に変えてください。" % now
 
 
 # 音声の参照は台詞と一緒に保存し、選んだ行だけを試聴できる。
@@ -734,7 +861,9 @@ func _dialogue_voice_editor(node: Dictionary, lines: Array, line: Dictionary) ->
 	file.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	file.tooltip_text = source
 	_button(row, "音声を選ぶ…", _choose_dialogue_voice.bind(node, lines, line))
-	_button(row, "試聴", _listen_dialogue_voice.bind(source)).disabled = source.is_empty()
+	_voice_button = _button(row, "試聴", _listen_dialogue_voice.bind(source))
+	_voice_button.name = &"ScenarioDialogueVoiceListen"
+	_voice_button.disabled = source.is_empty()
 	_button(row, "解除", func():
 		line.erase("voice")
 		_rebuild()
@@ -746,7 +875,7 @@ func _choose_dialogue_voice(node: Dictionary, lines: Array, line: Dictionary) ->
 	dialog.title = "台詞の音声を選ぶ"
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
-	dialog.filters = PackedStringArray(["*.wav, *.ogg, *.mp3 ; 音声"])
+	dialog.filters = PackedStringArray([Canvas.audio_file_filter()])
 	var source := String(line.get("voice", ""))
 	dialog.current_dir = ProjectSettings.globalize_path("res://library/") if source.is_empty() \
 		else ProjectSettings.globalize_path(MotionRig.image_path(Canvas.SOURCE_BASE, source)).get_base_dir()
@@ -767,19 +896,25 @@ func _choose_dialogue_voice(node: Dictionary, lines: Array, line: Dictionary) ->
 
 func _listen_dialogue_voice(source: String) -> void:
 	if _voice_preview != null and _voice_preview.playing:
-		_voice_preview.stop()
-		_voice_preview.stream = null
+		_stop_dialogue_voice()
 		return
 	var sample := Player.load_dialogue_voice(source)
 	if sample == null:
-		_status.text = "この音声を開けません。音声を選び直してください。"
+		var path := MotionRig.image_path(Canvas.SOURCE_BASE, source)
+		_status.text = Canvas.ExternalAudio.MISSING_PROBLEM if Canvas.missing_audio_decoder(path) \
+			else "この音声を開けません。" + Authoring.Assets.AUDIO_REPLACEMENT_PROBLEM
 		return
 	if _voice_preview == null:
 		_voice_preview = AudioStreamPlayer.new()
 		_voice_preview.name = &"ScenarioDialogueVoicePreview"
 		add_child(_voice_preview)
+		# 最後まで流れたら［試聴］に戻す。
+		_voice_preview.finished.connect(_show_voice_idle)
 	_voice_preview.stream = sample
 	_voice_preview.play()
+	if _voice_preview.playing and is_instance_valid(_voice_button):
+		_voice_button.text = "停止"
+		_voice_button.tooltip_text = "もう一度押すと試聴を止めます。"
 
 
 # 台詞から人材の顔を参照するので、配布作品にも同じ素材を一つだけ入れる。
@@ -1102,6 +1237,10 @@ func _condition_editor(node: Dictionary) -> void:
 	signals.text_changed.connect(invalidate)
 	_fields.add_child(signals)
 	_label(_fields, "下見の拠点・人材・時期は作品の開始時の値を使います。", 14)
+	# #1197：この欄の値は［冒頭から下見］［選んだ場面から下見］には渡らない。
+	var trial_only := _label(_fields, "上の選択肢の値・戦闘結果・合図は［条件を試す］専用です。［冒頭から下見］［選んだ場面から下見］には渡りません。", 14)
+	trial_only.name = &"ScenarioConditionTrialOnly"
+	trial_only.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var trial := HBoxContainer.new()
 	_fields.add_child(trial)
 	_button(trial, "条件を試す", func():
@@ -1126,12 +1265,35 @@ func _condition_editor(node: Dictionary) -> void:
 	trial.add_child(result)
 
 
+# 最初の場面を変えたら、たどれる場面の印と説明も付け直す（#1191）。
+func _set_event_start(id: String, event: Dictionary) -> void:
+	event.start = id
+	_fill_node_list()
+
+
 # 共通を選んだ結末は設定自体を消し、終了を選んだ結末は空の行き先を保存する。
 func _set_ending_chapter(id: Variant, node: Dictionary) -> void:
 	if id == null:
 		node.erase("next_event")
 	else:
 		node.next_event = id
+
+
+# #1260：次章の候補（IDと表示名）。同じ表示名のイベントが並ぶときだけ、名前にIDを添えて見分けられるようにする。
+# 「なし」など決まった項目と同じ名前のイベントにもIDを添える。値はIDのままなので、並び順を変えても接続先は変わらない。
+func _chapter_options(current_id: String) -> Dictionary:
+	var chapters := {"": "なし"}
+	var name_counts := {"なし": 1, "イベント共通の設定を使う": 1, "この結末で終える": 1}
+	for e: Dictionary in scenario.events:
+		if e.id == current_id:
+			continue
+		var label: String = e.get("name", e.id)
+		chapters[e.id] = label
+		name_counts[label] = int(name_counts.get(label, 0)) + 1
+	for id: String in chapters.keys():
+		if not id.is_empty() and int(name_counts[chapters[id]]) > 1:
+			chapters[id] = "%s（%s）" % [chapters[id], id]
+	return chapters
 
 
 func _node_options() -> Dictionary:
@@ -1371,7 +1533,7 @@ func restore_deleted_scene(entry: Dictionary) -> bool:
 	if not missing.is_empty():
 		notes.append("行き先 %s は今はありません。行き先を選び直してください（作品の検査でも知らせます）。" % "".join(missing))
 	if not reachable_ids(event).has(node.id):
-		notes.append("どの場面からもつながっていません。前の場面の行き先をこの場面にすると遊べます。")
+		notes.append(unreachable_note(event, node.id))
 	_status.text = "場面「%s」を戻しました。%s" % [String(node.get("title", node.id)), "".join(notes)]
 	return true
 
@@ -1409,6 +1571,7 @@ func _play(from_selected := false) -> void:
 	var faction: String = _preview_faction.get_selected_metadata()
 	_preview_strategy = _new_preview_strategy(faction)
 	var entry: String = _node().id if from_selected else ""
+	_preview_from_middle = from_selected
 	_preview_chapter(event, {"faction": faction}, entry)
 
 
@@ -1450,6 +1613,32 @@ func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void
 	# 途中開始には再開用の一時状態を渡す。台本の開始点は本番と共有している。
 	var previous := {"node": entry, "context": facts} if not entry.is_empty() else {}
 	_preview.begin(event, facts, previous)
+	if _preview_from_middle:
+		_show_middle_preview_notice(event, entry)
+
+
+# #1197：途中から始めた下見のあいだ、上の端に勢力・開始場面と、前の選択や勝敗を引き継いでいないことを出す。
+# 次章へ続けても同じ下見なので、同じ札を出し続ける。
+func _show_middle_preview_notice(event: Dictionary, entry: String) -> void:
+	var start := "「%s」の冒頭" % event.get("name", event.id)
+	for node: Dictionary in event.get("nodes", []):
+		if node.id == entry:
+			start = "「%s」" % node.get("title", node.id)
+	var plate := PanelContainer.new()
+	plate.name = &"PreviewFromMiddleNotice"
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	plate.offset_left = 22.0
+	plate.offset_right = -22.0
+	plate.offset_top = 22.0
+	var label := Label.new()
+	label.text = "途中から下見中（勢力：%s／開始：%s）　前の選択肢の答えや戦闘の結果は引き継いでいません。" % [
+		_preview_faction.get_item_text(_preview_faction.selected), start] \
+		+ "前の選択や勝敗で分かれる場面は［冒頭から下見］で確かめてください。"
+	label.add_theme_font_size_override("font_size", 16)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	plate.add_child(label)
+	_preview.add_child(plate)
 
 
 # 前の場面で反映した土地・所属を条件から参照する。

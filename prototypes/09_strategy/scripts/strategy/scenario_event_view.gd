@@ -500,12 +500,13 @@ func _choice_input(event: InputEvent) -> bool:
 				_sync_choice()
 			return true
 	elif event is InputEventMouseMotion:
-		var hit: int = _canvas.choice_hit(_choice.band, event.global_position)
+		# #1352：当たりは見えている位置。今のカーソルに当たっている間は入れ替えない。
+		var hit: int = _canvas.choice_hit(_choice.band, event.global_position, _choice.cursor)
 		if hit >= 0 and hit != _choice.cursor:
 			_choice.cursor = hit
 			_sync_choice()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var hit: int = _canvas.choice_hit(_choice.band, event.global_position)
+		var hit: int = _canvas.choice_hit(_choice.band, event.global_position, _choice.cursor)
 		if hit >= 0:
 			_choice.cursor = hit
 			_choose_item(hit)

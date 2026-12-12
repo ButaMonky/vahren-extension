@@ -9,8 +9,11 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const AUDIO_READABLE := ""
 const AUDIO_MISSING := "missing"
 const AUDIO_UNREADABLE := "unreadable"
-# 中身を確かめられる音声の形式。ほかの拡張子は再生側の扱いが決まっていないので判定しない。
-const AUDIO_EXTENSIONS := ["wav", "ogg", "mp3"]
+const AUDIO_DECODER_MISSING := "decoder_missing"
+# 制作画面の［＋テキスト］・［トラックを足す］が新しいテキストに入れる仮の本文（#1257）。
+const PLACEHOLDER_TEXT := "テキスト"
+# 枠や画面の端との比較で、丸めの差を見切れと数えない幅（px）。
+const FIT_TOLERANCE := 1.0
 
 
 # 同じ作品検査の間は、別の場面で使い回した音も一度だけ開く。
@@ -33,6 +36,10 @@ static func _inspect_range(shot: Dictionary, from: float, until: float, lengths:
 		match track.kind:
 			"camera":
 				cameras.append(i)
+			"text":
+				var text_problem := text_message(shot, track, start, lengths)
+				if not text_problem.is_empty():
+					warnings.append({"track": i, "time": start, "message": text_problem})
 			"audio":
 				# 見つからない・読めない音源は配布でも止めるので「誤り」にする（#1227）。
 				var unusable := audio_source_message(track, lengths)
@@ -81,6 +88,112 @@ static func _inspect_range(shot: Dictionary, from: float, until: float, lengths:
 	return warnings
 
 
+# テキストの物の本文を調べ、作者に知らせる文を返す。問題がなければ空。保存や再生は止めない（注意だけ）。
+# #1257：本文が空（タグや空白だけ）・仮の本文のままの物。
+# #1198：描画と同じ書体・行幅で折り返した本文が、画面や重なる窓の枠に収まらない物。
+static func text_message(shot: Dictionary, track: Dictionary, at: float, cache: Dictionary) -> String:
+	var body: Variant = track.get("properties", {}).get("text", "")
+	if not body is String:
+		return ""
+	var shown := _strip_spaces(Cuts.Message.reveal_text(body, 0.0).text)
+	if shown.is_empty():
+		return "テキスト「%s」の本文が未入力です。プレイヤーには何も表示されません。本文を入力してください（文字を出さない物なら、この注意はそのままで構いません）。" % _title(track)
+	if shown == PLACEHOLDER_TEXT:
+		return "テキスト「%s」の本文が、追加したときの仮の「%s」のままです。プレイヤーに見せる本文を入力してください。" % [_title(track), PLACEHOLDER_TEXT]
+	return _overflow_message(shot, track, at, cache)
+
+
+# 本文が出そろった形で行の箱を並べ、画面の外や窓の枠の外にある行を数える。
+static func _overflow_message(shot: Dictionary, track: Dictionary, at: float, cache: Dictionary) -> String:
+	var frame := {}
+	var windows: Array = []
+	var pose := Cuts.sample(shot, at, false)
+	for candidate: Dictionary in pose.get("texts", []):
+		if candidate.get("id") == track.id:
+			frame = candidate
+	if frame.is_empty():
+		return ""
+	for window: Dictionary in pose.get("message_windows", []):
+		if float(window.pose.get("opacity", 1.0)) > 0.0:
+			windows.append(window)
+	var p: Dictionary = frame.pose
+	var font := _font_for_check(String(frame.get("font", "")), cache)
+	var text := String(p.text)
+	var lines := Canvas.wrap_text_lines(text, roundi(float(p.line_width)), font)
+	var left: bool = p.get("align", "center") == "left"
+	var outline := float(p.get("outline_size", 0.0))
+	var boxes: Array[Rect2] = []
+	var numbers: Array[int] = []
+	for i in lines.size():
+		var line: Dictionary = lines[i]
+		if text.substr(int(line.start), int(line.end) - int(line.start)).strip_edges().is_empty():
+			continue
+		var width := float(line.width)
+		var baseline := Vector2(float(p.x) if left else float(p.x) - width / 2.0, float(p.y) + i * Canvas.TEXT_LINE_SPACING)
+		var box := Rect2(baseline - Vector2(0.0, font.get_ascent(Canvas.TEXT_FONT_SIZE)),
+			Vector2(width, font.get_height(Canvas.TEXT_FONT_SIZE))).grow(outline)
+		boxes.append(box)
+		numbers.append(i + 1)
+	if boxes.is_empty():
+		return ""
+	var count := lines.size()
+	var outside := _rows_outside(boxes, numbers, Rect2(Vector2.ZERO, Cuts.STAGE_SIZE))
+	if not outside.is_empty():
+		return "テキスト「%s」の本文（%d行）は画面に収まらず、%sが見切れてプレイヤーに読めません。台詞を短くするか別のテキストに分ける、行幅や位置を変える、のどれかで直してください。" % [
+			_title(track), count, _row_names(outside)]
+	# 本文の書き出し（1行目の左上）が入っている窓を、その台詞の枠とみなす。後ろの窓ほど手前に描かれる。
+	for index in range(windows.size() - 1, -1, -1):
+		var w: Dictionary = windows[index].pose
+		var area := Rect2(float(w.x), float(w.y), float(w.width), float(w.height))
+		if not area.grow(FIT_TOLERANCE).has_point(boxes[0].position + Vector2(outline, outline)):
+			continue
+		outside = _rows_outside(boxes, numbers, area)
+		if outside.is_empty():
+			return ""
+		return "テキスト「%s」の本文（%d行）は窓「%s」の枠に収まらず、%sが枠の外に出ます。台詞を短くするか別のテキストに分ける、行幅を変える、窓を広げる、のどれかで直してください。" % [
+			_title(track), count, _title(windows[index].track), _row_names(outside)]
+	return ""
+
+
+# 枠に収まらない行の番号を返す（丸めの差は見切れにしない）。
+static func _rows_outside(boxes: Array[Rect2], numbers: Array[int], area: Rect2) -> Array[int]:
+	var result: Array[int] = []
+	var limit := area.grow(FIT_TOLERANCE)
+	for i in boxes.size():
+		if not limit.encloses(boxes[i]):
+			result.append(numbers[i])
+	return result
+
+
+# 「4〜8行目」「2行目と5行目」のように、見切れる行を短く書く。
+static func _row_names(rows: Array[int]) -> String:
+	if rows.size() == 1:
+		return "%d行目" % rows[0]
+	if rows[-1] - rows[0] == rows.size() - 1:
+		return "%d〜%d行目" % [rows[0], rows[-1]]
+	var names: Array[String] = []
+	for row: int in rows:
+		names.append(str(row))
+	return "%s行目" % "・".join(names)
+
+
+# 同じ作品検査の間は、同じ書体を一度だけ開く。
+static func _font_for_check(path: String, cache: Dictionary) -> Font:
+	var resolved := "" if path.is_empty() else Rig.image_path(Canvas.SOURCE_BASE, path)
+	var key := ["text_font", resolved]
+	if not cache.has(key):
+		cache[key] = Canvas.load_dialogue_font(resolved)
+	return cache[key]
+
+
+# 前後の半角・全角の空白と改行を取り除く。
+static func _strip_spaces(text: String) -> String:
+	var result := text.strip_edges()
+	while result.begins_with("　") or result.ends_with("　"):
+		result = result.trim_prefix("　").trim_suffix("　").strip_edges()
+	return result
+
+
 # 表示名が空欄の帯は、編集画面と同じくIDで区別する。
 static func _title(track: Dictionary) -> String:
 	var label := String(track.get("title", "")).strip_edges()
@@ -112,7 +225,7 @@ static func audio_source_message(track: Dictionary, lengths: Dictionary) -> Stri
 
 # 中身を確かめられる形式の音源だけを調べる（空欄・未知の拡張子は対象外）。
 static func checkable_audio_source(source: String) -> bool:
-	return not source.strip_edges().is_empty() and source.get_extension().to_lower() in AUDIO_EXTENSIONS
+	return not source.strip_edges().is_empty() and source.get_extension().to_lower() in Canvas.AUDIO_EXTENSIONS
 
 
 # 遊ぶ画面と同じ読み方で、音源が「読める／見つからない／あるが読めない」のどれかを返す。
@@ -130,24 +243,26 @@ static func _read_audio_state(path: String, lengths: Dictionary) -> String:
 	var imported := ResourceLoader.exists(path, "AudioStream")
 	if not on_disk and not imported:
 		return AUDIO_MISSING
-	# 外部のWAVは、先頭がRIFF/WAVEでなければ読み込みを試さずに「読めない」とする。
-	if on_disk and not imported and path.get_extension().to_lower() == "wav" and not _riff_wave(path):
+	if Canvas.missing_audio_decoder(path):
+		return AUDIO_DECODER_MISSING
+	# 外部のWAVは、RIFF/WAVEまたはRF64/WAVEのヘッダーを確認してから開く。
+	if on_disk and not imported and path.get_extension().to_lower() == "wav" and not _wave_header(path):
 		return AUDIO_UNREADABLE
-	var stream := Canvas.load_audio(path)
-	if stream == null:
+	var length := Canvas.probe_audio_length(path)
+	if length < 0.0:
 		return AUDIO_UNREADABLE
-	lengths[path] = stream.get_length()
+	lengths[path] = length
 	return AUDIO_READABLE
 
 
-# WAVファイルの先頭12バイトが「RIFF....WAVE」になっているかを見る。
-static func _riff_wave(path: String) -> bool:
+# WAVまたはRF64の識別子と、WAVEの種別を先頭12バイトから確認する。
+static func _wave_header(path: String) -> bool:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return false
 	var head := file.get_buffer(12)
 	file.close()
-	return head.size() == 12 and head.slice(0, 4).get_string_from_ascii() == "RIFF" \
+	return head.size() == 12 and head.slice(0, 4).get_string_from_ascii() in ["RIFF", "RF64"] \
 		and head.slice(8, 12).get_string_from_ascii() == "WAVE"
 
 
@@ -158,6 +273,8 @@ static func audio_problem_text(source: String, state: String) -> String:
 		shown += "（%s）" % source
 	var kind := source.get_extension().to_upper()
 	var fix := "同じ場所に正しい%sファイルを置き直すか、帯の音声を選び直してください。" % kind
+	if state == AUDIO_DECODER_MISSING:
+		return "音声ファイル%sを開くには、追加音声デコーダーが必要です。配布ZIP一式を展開してください。" % shown
 	if state == AUDIO_MISSING:
 		return "音声ファイル%sが見つかりません。%s" % [shown, fix]
 	return "音声ファイル%sはありますが、音声として読めません（中身が壊れているか、%sではない形式です）。%s" % [shown, kind, fix]
@@ -166,13 +283,12 @@ static func audio_problem_text(source: String, state: String) -> String:
 # 分割前の素材時計を含め、音源が尽きた後も音量がある帯を見つける。
 static func _missing_audio_time(track: Dictionary, start: float, end: float, lengths: Dictionary) -> float:
 	var source: String = track.get("source", "")
-	if source.get_extension().to_lower() not in AUDIO_EXTENSIONS:
+	if not checkable_audio_source(source):
 		return -1.0
 	var path := Rig.image_path(Canvas.SOURCE_BASE, source)
-	if not lengths.has(path):
-		var stream := Canvas.load_audio(path)
-		lengths[path] = stream.get_length() if stream != null else 0.0
-	# 読めない音源は audio_source_message が別に知らせる。ここでは長さ0として扱う。
+	if not lengths.has(path) and audio_source_state(path, lengths) != AUDIO_READABLE:
+		return -1.0
+	# 読めない音源は audio_source_message が別に知らせる。
 	var length: float = lengths[path]
 	if length <= 0.0:
 		return -1.0

@@ -3,7 +3,49 @@ extends SceneTree
 
 const Editor := preload("res://scripts/strategy/cutscene_editor.gd")
 const Waveform := preload("res://scripts/strategy/cutscene_waveform.gd")
+# ffmpegのsineで作成した44.1kHz・0.25秒のMP3。末尾の数サンプルが公称長より短い。
+const SHORT_MP3 := (
+	"SUQzBAAAAAAAIlRTU0UAAAAOAAADTGF2ZjYzLjUuMTAxAAAAAAAAAAAAAAD/+0DAAAAAAAAAAAAAAAAAAAAAAABJbmZvAAAADwAA" +
+	"AAsAAAUzADc3Nzc3Nzc3N0tLS0tLS0tLS19fX19fX19fX3Nzc3Nzc3Nzc4eHh4eHh4eHh5ubm5ubm5ubm6+vr6+vr6+vr8PDw8PD" +
+	"w8PDw9fX19fX19fX1+vr6+vr6+vr6////////////wAAAABMYXZjNjMuNy4AAAAAAAAAAAAAAAAkBC8AAAAAAAAFM3XEiuUAAAAA" +
+	"AP/7EMQAAAR0E1VUkIAwpgmvNxogAgABrTlAAAFZOj1QUAgGCQHwfB8HygIAgGEQfB/UCDsTh/iDcAST9sBgOBwOAAAAAAAoiSqZ" +
+	"FGQI6QJIFqP3hQHwExvwIpQvqBoS/CQNKgoAGDAA//sSxAKDxVgdIB3gACibA+NBr2hMzAkAvEAEhgDgeGfu9qZjA5ZhxBEmDAB+" +
+	"YEIGBgUgTGBeA8WatJWHmCCGZPnEtGF+KKar1KJqfiimGEDMc96Z9KZo8ZuOYkK4lOCbvpow0OMOHTHT//sQxAODxQQfGA37IkCt" +
+	"hGKBv2xIgz6DMK8b41DOHDTrG0MJ4G01zAIGbqh1fmsGyaWhz9f0JEGJiJmxwbvGmJcO0cFfXBv8DuGJqE+cIyGeIxmZ+Zk8GLCz" +
+	"B4xT4B/6voowoRMPHDH/+xLEAwPFAB8YDfsiQKsEIoG/bEijsz2GMKYck02+azS4G/MJcHA0kQEEbyZ2+GuEzWeDf6/oR/MUDjOT" +
+	"U3qEMTUcc4VuITgjHJMToJo4VlM7RzMD4y99MVF10S+oDn7PujCxAwwfMZP/+xDEA4PFAB8YDfsiQKcEIoGvbEjDOIkwnx0jSk60" +
+	"NIUcgwjAdTNUAwpwoHdybALNp0Ofp+hJAy403TA/v8xOhsDh/2COEobQxPwlThmIzpIMvQTLH4xIYXXKMwT/d6owoRMNHjFj0//7" +
+	"EsQEA8T8HxgN+yJAnIPjAa9oTDWMMJQd00b++zROHTMIUHgyGQcUcRp46ALJfs8G/0/Yr8xQA0507lQw8RNzaknlNnsTsw8gZjwx" +
+	"TSsTNLDM3TDjWuU4JnPrMKKMMZMe0NN7MHkaY//7EMQGg8SkHxoNeyJgkAPjga9oTTrtWjOVGcMGgGsAqBwpujHNOCpWbTpr9TQA" +
+	"cHMwMOC3MLYNw1LXNDUMDeMLkEU4iwyh4xp0xUICBH/qBlUwgswpgxjU0fwwbhrTN72RM2AaUwYQ//sSxAsDxKwfGg17ImCEg6PB" +
+	"n2RNbAYuLFG4KdMQOqaDPBv9TVwwA0xT2oMJ8LE0mF9TR9C1MKADY+YzPZMZYw+QaDGAxTAhgATMKsMxrMFcXoy2sDjLFFyMEgF8" +
+	"RpDwoGuOBkMdb6ys//sQxBGDxFwfHA17ImiPA+OBr2hNx0MFmaEHFWmF4GAaqbLxqYBhGF6B6cRUZQ8Ys6YaIDAj/1CyMECzAxgw" +
+	"g3MbgDBeG5Mwve0y9BsTBNByGHSZIBenW0EVNBnjP6AAAYo5NYHLdt7/+xLEF4BEuB8aDfsiYPcN5za2YAVwoCGFFR+mie+nmPhq" +
+	"EZe8BA5adlbgNcsfomTT1jCCDgAIy09iHIABDnkyabH34x7tiY/gihAAAGcGcHYGgOBQIAAAAABSoAqvDGRFvAx9A3KJYvb/+xDE" +
+	"D4AIiH1v+TiQEAAANIOAAAQaCBLGSeAqQMcM+V8R2RcbxCoo1+GrhSItA+hx/+aGoVBT8PuFakxBTUUzLjEwMSAoYmV0YSAzKaqq" +
+	"qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqg=="
+)
 const SILENCE_MP3 := "/+MYxAAAAANIAAAAAExBTUUzLjEwMSAoYmV0YSAzKVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxDsAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxHYAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxLEAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV"
+
+# ffmpegのaevalsrcで作った、前半が無音で後半に440 Hzの正弦波がある8 kHzのMP3。
+const TONE_MP3 := (
+	"/+MYxAAAAANIAAAAAExBTUUzLjEwMSAoYmV0YSAzKVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDEgKGJldGEgMylV"
+	+ "/+MYxDsAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDEgKGJldGEgMylV"
+	+ "/+MYxHYAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/D4xO5XD4/6g1WO8L/g2z9BsL"
+	+ "/+MYxLEAAANIAAAAAJsDDoQNSZC1v9vgFQAoBOBPAvA8P//JgwhKHB6FA4PT///NEi4aJFw0SMDT/8CBkEAIGQQ//xwZIDjK"
+	+ "/+MYxMQAAANIAAAAAB///5lD0gIIK6toIAHP/////TRMAAHvhYBf////8woD0sqFpoEIveFgTMi3fQC+DQONEGYDgaHCHYAC"
+	+ "/+MYxMQAAANIAAAAAGJEfASb/8dpIBFiRLgcokTT//xxGLEkYsXkWMv/DQMgsCoqEv/xKs6JVnRL//rDQlGgrf////////1/"
+	+ "/+MYxMQAAANIAUAAAP///jUMAfATDApwLwwBkBxHADYWAuzBJgJ4xN8hKMnlPRj7q2dU5yZG7MiIFdzDmgFUwg8I+MF+BPzA"
+	+ "/+MYxP8U+bKoAZRoABUDuMDXArDAnQHZkFrL//1f//T/////b0r///zUDAwBsAXMA4AGgwB2AoDcYDGCImCJBKRhaI9ybAFx"
+	+ "/+MYxOYZ6WKUwZ1oAFJmwoxaYUMEXGCdgl5gaAGccE7G5oZoxAZKLs1d//6K//r/zcDwwB4AdMBHARDAcgGcwKQDJMDFBSDB"
+	+ "/+MYxLkW6K4gAd8AADIJ7MKvH+jWSOmQzIEZQMIuCGzAyQPAwBgBTNeEOwjOKYNMTZv3///////d///1Vf/6v6zgIQZgQDoA"
+	+ "/+MYxJgQYKYsAIf2ZIFeBhNE0BjxEUBm2BOBs1D2Y8UE1H8YpSRxhAQsY0KB8mF5AcRgy4IWdb5mpXxib6CGZhTf//V//9P/"
+	+ "/+MYxJESiKosAIf0ZP9P/9vT/oX//////////////7K+TABQCQwHYBUMAcAaDApwD8wOkHvMFlBXjBhga01mbutMnZL/zHJx"
+	+ "/+MYxIETIKYcALf2gAdMNlCnzBHwBEwAMCpMEVA4TAmwI0wGEAJZr//9CiSSf////93Hjfty////+6bA0xhijfsyMwkHe4yk"
+	+ "/+MYxG8UWKYsAV8AANZcWgl8wCOgp0BSf+v4BrCiB2ByB2iV//+O8kh4EwukudNv//8lDiJudSNFMb//lQIHAdAgcP//yoEN"
+	+ "/+MYxFgYUba0KZtoAAeeaQ///80h5qoa5AB2qt7zO+ZztVY1VXNBQDppGWqnI68zOeiUlgaeCp4FQ0WDigaeJfDkGniWsNKB"
+	+ "/+MYxDEOkLrAWcYIApg0eK1gryx7iWpMQU1FMy4xMDEgKGJldGEgMymqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+)
 
 var passed := 0
 var failed := 0
@@ -32,23 +74,44 @@ func _run() -> void:
 	quit(0 if failed == 0 else 1)
 
 
-# 4秒のPCMを2種類と、既存再生用の短い無音MP3を1本使う。
+# 4秒のPCMと、無音・発音・破損を持つMP3の素材を使う。
 func _exercise(work, folder: String) -> void:
 	var mono := folder.path_join("mono.wav")
 	var stereo := folder.path_join("stereo.wav")
 	var mp3 := folder.path_join("silence.mp3")
 	var compressed := Marshalls.base64_to_raw(SILENCE_MP3)
-	if not _check(_wav(mono, false) and _wav(stereo, true) and _write(mp3, compressed),
+	var tone := folder.path_join("tone.mp3")
+	var broken := folder.path_join("broken.mp3")
+	if not _check(_wav(mono, false) and _wav(stereo, true) and _write(mp3, compressed)
+			and _write(tone, Marshalls.base64_to_raw(TONE_MP3))
+			and _write(broken, "broken".to_ascii_buffer()),
 			"無音と強弱を持つ8ビット、片方だけ鳴る16ビット、MP3の素材を作る"):
 		return
+	var short_path := folder.path_join("short.mp3")
+	if not _check(_write(short_path, Marshalls.base64_to_raw(SHORT_MP3)), "公称長を持つMP3を作る"):
+		return
+	var removed := Waveform.new(short_path)
+	removed.advance()
+	removed = null
+	var short_wave := Waveform.new(short_path)
+	var deadline := Time.get_ticks_msec() + 4000
+	while not short_wave.done and Time.get_ticks_msec() < deadline:
+		short_wave.advance()
+		await process_frame
+	_check(short_wave.done and is_equal_approx(short_wave.seconds, 0.25)
+		and short_wave.analyzed == short_wave.seconds and not short_wave.peaks.is_empty()
+		and short_wave.peaks[-1] > 0.01, "読込中の帯を外しても次のMP3の末尾まで波形を保持する")
 	var tracks := [
 		_audio("mono", "素材の後ろに空き", mono, 2.0, 7.0),
 		_audio("stereo", "途中で切る音", stereo, 0.5, 3.0),
 		_audio("mp3", "圧縮音声", mp3, 8.0, 10.0),
+		_audio("tone", "無音から始まるMP3", tone, 0.0, 2.0),
+		_audio("tone_trim", "発音区間から始まるMP3", tone, 2.0, 4.0),
+		_audio("broken", "破損したMP3", broken, 10.0, 11.0),
 		{"id": "title", "kind": "text", "title": "場面の字幕", "start": 0.0, "end": 11.0,
-			"properties": {"text": "港の鐘
-音の長さと無音をタイムラインで確認", "x": 960.0, "y": 540.0}, "keys": {}},
+			"properties": {"text": "港の鐘\n音の長さと無音をタイムラインで確認", "x": 960.0, "y": 540.0}, "keys": {}},
 	]
+	tracks[4].source_in = 0.8
 	var original := tracks.duplicate(true)
 	work.edit_shot({"duration": 11.0, "tracks": tracks})
 	if not _check(work._timeline.has_method("_audio_waveform"), "タイムラインに波形表示がある"):
@@ -56,9 +119,10 @@ func _exercise(work, folder: String) -> void:
 	var wait_until := Time.get_ticks_msec() + 4000
 	while work._timeline.is_processing() and Time.get_ticks_msec() < wait_until:
 		await process_frame
-	var waves: Array = [work._timeline._audio_waveform(tracks[0]), work._timeline._audio_waveform(tracks[1]),
-		work._timeline._audio_waveform(tracks[2])]
-	if not _check(waves.all(func(wave): return wave != null and wave.done), "編集を止めず2つのWAVの解析を終える"):
+	var waves: Array[Waveform] = []
+	for index in 6:
+		waves.append(work._timeline._audio_waveform(tracks[index]))
+	if not _check(waves.all(func(wave): return wave != null and wave.done), "編集を止めずWAVとMP3の解析を終える"):
 		return
 	var a = waves[0]
 	var b = waves[1]
@@ -69,7 +133,15 @@ func _exercise(work, folder: String) -> void:
 		"8ビットの無音と強い区間を区別する")
 	_check(is_equal_approx(_peak(b, 1.5), 0.5) and is_equal_approx(_peak(b, 3.5), 0.375),
 		"16ビットの左右をまとめ、片側の負のピークも描く")
-	_check(waves[2].peaks.is_empty() and waves[2].message.contains("波形なし"), "MP3は波形なしと区別する")
+	_check(waves[2].seconds > 0.0 and not waves[2].peaks.is_empty() and waves[2].message.is_empty()
+		and waves[2].peaks.count(0.0) == waves[2].peaks.size(), "無音のMP3を解析して無音波形を作る")
+	_check(waves[3] == waves[4], "途中開始を指定した帯も同じMP3の解析を共有する")
+	if _check(waves[3].seconds > 0.95 and not waves[3].peaks.is_empty() and waves[3].message.is_empty(),
+			"発音があるMP3の波形と素材長を取得する"):
+		_check(_peak(waves[3], 0.25) < 0.01 and _peak(waves[3], 0.90) > 0.3,
+			"MP3の前半の無音と後半の発音を素材時刻で区別する")
+	_check(waves[5].peaks.is_empty() and waves[5].message.contains("解析不可"),
+		"破損したMP3は無音波形と区別する")
 	var partial := Waveform.new(mono)
 	partial.advance()
 	partial.advance()
@@ -88,7 +160,7 @@ func _exercise(work, folder: String) -> void:
 	_check(not work._canvas._playing.has("mono"), "帯が続いていても素材の終わりで再生が止まる")
 	work.seek(8.02)
 	_check(work._canvas._playing.has("mp3") and work._canvas._playing.mp3.stream is AudioStreamMP3,
-		"波形のない実ファイルのMP3も再生できる")
+		"解析した実ファイルのMP3も再生できる")
 	work.pause()
 
 
@@ -117,9 +189,26 @@ func _check_screen(work) -> void:
 	_check(loud.g > silence.g + 0.1, "波形が鳴る所と無音を画面で見分けられる")
 	_check(active_band.g > long_band.g + 0.1 and within_trim.g > trimmed.g + 0.1,
 		"素材長と帯の終了のうち早い時刻まで波形を描く")
+	var mp3_silence := _wave_columns(scene, work, 0.25, 3)
+	var mp3_tone := _wave_columns(scene, work, 0.90, 3)
+	var mp3_trimmed_tone := _wave_columns(scene, work, 2.10, 4)
+	_check(mp3_silence == 0 and mp3_tone >= 4 and mp3_trimmed_tone >= 4,
+		"MP3の発音を元の帯の後半と途中開始した帯の冒頭に描く")
 	var capture := OS.get_environment("VAHREN_CUTSCENE_WAVEFORM_CAPTURE")
 	if not capture.is_empty():
 		_check(scene.save_png(capture) == OK, "1920×1080の編集画面を保存する")
+
+
+# 帯に重なる文字や正弦波の零点を避け、前後40msで波形の縦線を数える。
+func _wave_columns(image: Image, work, at: float, row: int) -> int:
+	var count := 0
+	for i in range(-5, 6):
+		var time := at + 0.008 * i
+		for offset in [2.0, 3.0, -2.0, -3.0]:
+			if _pixel(image, work, time, row, offset).to_html(false) == "c5fff0":
+				count += 1
+				break
+	return count
 
 
 # 音の帯の指定時刻を、画面上の画素へ変換して読む。
