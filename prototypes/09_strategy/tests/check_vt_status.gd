@@ -46,6 +46,7 @@ func _initialize() -> void:
 		_check_suck()
 		_check_death()
 		_check_checkpoint()
+		_check_old_checkpoint()
 		_check_old_mode()
 		_check_battle_sim()
 	print("新方式の状態異常　成功 %d、失敗 %d" % [passed, failed])
@@ -188,6 +189,62 @@ func _check_checkpoint() -> void:
 		same = same and original.get_vt_status() == restored.get_vt_status()
 	_check(same and original.get_hp() == restored.get_hp() and original.checksum() == restored.checksum(),
 		"読み戻した後も同じように掛かり、戻る（状態の値・体力・照合値）")
+
+
+# 版31（状態の値なし）の途中保存：版32の保存から各ユニットの状態の値（7×4バイト）を取り除き、版を31に直して読む。
+# 状態の値はユニットの記録の最後にあるので、get_vt_status() の値の並びを保存の中から探して取り除く。
+func _check_old_checkpoint() -> void:
+	var original := _status_duel()
+	for i in 47:
+		original.step()
+	var bytes: PackedByteArray = original.capture_checkpoint()
+	var status: PackedFloat32Array = original.get_vt_status()
+	var gauges: PackedFloat32Array = original.get_vt_gauges()
+	var mp: PackedFloat32Array = original.get_vt_mp()
+	var cut := bytes.slice(0, bytes.size() - 8)  # 末尾8バイトは照合用のハッシュ（後で付け直す）
+	var from := 0
+	var found := 0
+	for unit in status.size() / 7:
+		var pattern := status.slice(unit * 7, unit * 7 + 7).to_byte_array()
+		var at := _find_bytes(cut, pattern, from)
+		if at < 0:
+			break
+		cut = cut.slice(0, at) + cut.slice(at + pattern.size())
+		from = at
+		found += 1
+	if not _check(found == 2, "版32の保存から2人分の状態の値（7×4バイト）を取り除けた"):
+		return
+	cut.encode_u32(4, 31)
+	cut.resize(cut.size() + 8)
+	cut.encode_s64(cut.size() - 8, _fnv1a(cut.slice(0, cut.size() - 8)))
+	var restored := _status_duel()
+	if not _check(restored.restore_checkpoint(cut), "版31の新方式の途中保存を読める"):
+		return
+	var full := PackedFloat32Array()
+	full.resize(status.size())
+	full.fill(100.0)
+	_check(restored.get_vt_status() == full, "版31の読み戻しは状態の値が全員満タン")
+	_check(restored.get_vt_gauges() == gauges and restored.get_vt_mp() == mp, "ゲージ・魔力は保存した値のまま")
+
+
+# 途中保存の末尾の照合用ハッシュ（FNV-1a 64bit。native/core/battle_checkpoint.cpp の checksum_bytes と同じ）。
+func _fnv1a(data: PackedByteArray) -> int:
+	var hash := -3750763034362895579  # 14695981039346656037 を符号付きで書いた値
+	for b in data:
+		hash = (hash ^ b) * 1099511628211
+	return hash
+
+
+func _find_bytes(data: PackedByteArray, pattern: PackedByteArray, from: int) -> int:
+	for i in range(from, data.size() - pattern.size() + 1):
+		var ok := true
+		for k in pattern.size():
+			if data[i + k] != pattern[k]:
+				ok = false
+				break
+		if ok:
+			return i
+	return -1
 
 
 # 旧方式：技の add・add_per を渡しても、計算・乱数・途中保存の中身が段階③と同じ。
