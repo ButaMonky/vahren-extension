@@ -50,6 +50,17 @@ func _move(layer: int) -> void:
 	root.push_input(e, true)
 
 
+# 枠線を除外して段名の最も明るい部分を測る。
+func _label_peak() -> float:
+	var pixels := root.get_texture().get_image()
+	var origin := Vector2i(line.get_global_rect().position) + Vector2i(4, line.HEADER + line.ROW + 5)
+	var peak := 0.0
+	for x in 60:
+		for y in 22:
+			peak = maxf(peak, pixels.get_pixelv(origin + Vector2i(x, y)).r)
+	return peak
+
+
 # 二段目に時間の異なる二本を置く。段ごとの入れ替えと帯単体の移動を区別する。
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
@@ -67,11 +78,15 @@ func _run() -> void:
 	board.select_track(1)
 	board.seek(1.0)
 	await _settle()
+	var visible_peak := _label_peak()
 	var original := board.shot.duplicate(true)
 	var history: int = board.get_edit_history().position
 	_send(2, true)
 	_check(not board._canvas._pose.texts.is_empty(), "押した時点では表示を維持")
 	_send(2, false)
+	await _settle()
+	var hidden_peak := _label_peak()
+	_check(visible_peak > 0.8 and hidden_peak < 0.65 and hidden_peak > 0.35, "非表示の段名は暗い文字で残る")
 	_check(board._canvas._pose.texts.is_empty() and board._preview_hidden_ids == {"a": true, "b": true}, "離した時点で段ごと非表示")
 	_send(2, true)
 	_send(2, false)
@@ -106,6 +121,12 @@ func _run() -> void:
 	_check(board.shot.tracks.map(func(t: Dictionary): return t.id) == ["first", "third", "fourth", "a", "b"], "確定後の並び")
 	_check(board._current().id == "a" and board._preview_hidden_ids.is_empty(), "選択と表示を維持")
 	_check(board.get_edit_history().position == history + 1 and board.undo_edit() and board.shot == original, "取り消し一回で復元")
+	_send(6, true)
+	_move(2)
+	_check(line.rows[1].members.is_empty() and line.rows[2].members == [1, 2], "空段をつかんで挿入位置を確認")
+	_send(2, false)
+	_check(board.shot.tracks[1].layer == 3 and board.shot.tracks[4].layer == 5, "間の段をまとめて下へ送る")
+	_check(board.undo_edit() and board.shot == original, "空段の移動を取り消す")
 	board.shot.tracks[3].locked = true
 	var locked := board.shot.duplicate(true)
 	_send(2, true)

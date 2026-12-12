@@ -1043,12 +1043,9 @@ class Timeline extends Control:
 			else:
 				workbench._open_add_menu(int(row.layer), time_at(event.position.x))
 			return true
-		if index < 0:
-			return event.position.x < LABELS
-		var track: Dictionary = workbench.shot.tracks[index]
-		var locked: bool = track.get("locked", false)
 		if not prop.is_empty():
-			if locked:
+			var track: Dictionary = workbench.shot.tracks[index]
+			if track.get("locked", false):
 				return true
 			grab_focus()
 			if event.shift_pressed and event.position.x >= LABELS:
@@ -1114,7 +1111,8 @@ class Timeline extends Control:
 			if target != _order_source:
 				workbench._move_layer(_order_source, target)
 		elif point.x >= 0 and point.x < LABELS and _row_at(point) >= 0 and _row_at(point) < rows.size():
-			workbench._toggle_layer_preview(_order_source, _order_alt)
+			if not rows[_row_at(point)].members.is_empty():
+				workbench._toggle_layer_preview(_order_source, _order_alt)
 
 
 	func _marker_at(x: float) -> int:
@@ -1378,12 +1376,15 @@ class Timeline extends Control:
 			var members: Array = item.members
 			var active: bool = workbench.selected in members
 			var shade := Color("#3c4054") if active else Color("#404040")
+			var hidden := not members.is_empty()
 			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
 			for i: int in members:
 				var track: Dictionary = tracks[i]
 				var selected: bool = i == workbench.selected
 				var ink := Color("#303fd0") if selected else Color("#30399e")
 				var state: String = workbench._preview_state(track)
+				if state.is_empty() or state == "単独":
+					hidden = false
 				if not state.is_empty():
 					ink = Color("#ffd283") if state == "単独" else Color("#77838a")
 				var band := _band_rect(track, top)
@@ -1418,7 +1419,8 @@ class Timeline extends Control:
 			if _order_drag and item.layer == _order_target:
 				face = Color("585858")
 			_draw_header_box(Rect2(0, top - 1, LABELS, ROW + 1), face)
-			draw_string(font, Vector2(5, top + 21), "Layer%d" % int(item.layer), 0, LABELS - 10, 14, Color.WHITE)
+			var label_color := Color.WHITE.lerp(face, 2.0 / 3.0) if hidden else Color.WHITE
+			draw_string(font, Vector2(5, top + 21), "Layer%d" % int(item.layer), 0, LABELS - 10, 14, label_color)
 		for row in range(visible.x, visible.y):
 			var item := rows[row]
 			if not String(item.prop).is_empty():
