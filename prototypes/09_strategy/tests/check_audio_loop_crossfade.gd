@@ -16,13 +16,14 @@ class NativeRecorder extends RefCounted:
 	var starts: Array[Dictionary] = []
 	var ranges: Array[Array] = []
 	var fades := 0
+	var now := 0
 
 	func play(_key: String, _bus: int, options: Dictionary) -> int:
 		starts.append(options)
 		return starts.size()
 
 	func time() -> int:
-		return 0
+		return now
 
 	func sample_rate() -> int:
 		return 48000
@@ -73,7 +74,9 @@ func _initialize() -> void:
 		"名前付き区間を選んでも明示した無効設定を保つ")
 
 	audio.free()
+	_check_second_settings()
 	_check_native_pcm()
+	_check_second_pcm()
 	print("BGMのA/B周回設定　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed > 0))
 
@@ -139,3 +142,100 @@ func _check(condition: bool, label: String) -> bool:
 		_failed += 1
 		print("NG: " + label)
 	return condition
+
+
+func _check_second_settings() -> void:
+	var audio := AudioFixture.new()
+	var native := NativeRecorder.new()
+	audio.native = native
+	audio.tracks = {
+		"seconds": {"file": "probe", "bpm": 120, "offset": 0.5, "loop_bars": [1, 4],
+			"loop_seconds": [1.125, 3.875], "sections": {"chorus": [2, 4]}},
+		"fallback": {"file": "probe", "bpm": 120, "loop_bars": [1, 4], "loop_seconds": [true, 3.0]},
+		"reversed": {"file": "probe", "loop_seconds": [3.0, 1.0]},
+		"tiny": {"file": "probe", "loop_seconds": [0.0, 0.00001]},
+		"one_shot": {"file": "probe", "loop": false, "loop_seconds": [1.125, 3.875]},
+		"limited": {"file": "probe", "loop_seconds": [1.25, 40.0]},
+		"outside": {"file": "probe", "loop_seconds": [29.9999, 40.0]},
+	}
+	audio.cues = {"strategy": "seconds"}
+	audio.cue("strategy", {"sync": "now"})
+	var intro: Dictionary = native.starts.back()
+	_check(intro.start_pos == 0.0 and intro.loop_begin == 1.125 and intro.loop_end == 3.875,
+		"共通キューが曲頭から再生し秒単位のA/Bを小節指定より先に使う")
+	_check(audio.loop_section("chorus", {"mode": "wait"}) and native.ranges.back().slice(1) == [true, 4.5, 8.5],
+		"秒単位で既定区間を指定しても、名前付きの小節区間を使用できる")
+	native.now = 5 * 48000
+	audio.release_loop()
+	_check(native.ranges.back().slice(1) == [true, 1.125, 3.875] and audio.music_position().loop == [1.125, 3.875],
+		"名前付き区間を解除すると秒単位の既定値に戻る")
+	_check(audio.next_sync("loop_end") == 30 * 48000 and is_equal_approx(audio.music_position().sec, 5.0),
+		"設定されたBより後ろで解除すると、最初の同期先は曲末になる")
+	native.now = 31 * 48000
+	_check(is_equal_approx(audio.music_position().sec, 2.125), "曲末を越えた位置表示がAからの周回に戻る")
+	audio.play_music("fallback", {"sync": "now"})
+	_check(native.starts.back().loop_begin == 2.0 and native.starts.back().loop_end == 8.0,
+		"数値ではない秒指定は既存の小節指定へ戻る")
+	audio.play_music("reversed", {"sync": "now"})
+	_check(native.starts.back().loop_begin == -1.0 and native.starts.back().loop_end == -1.0,
+		"前後が逆の区間は全曲ループを使う")
+	audio.play_music("tiny", {"sync": "now"})
+	_check(native.starts.back().loop_begin == -1.0 and native.starts.back().loop_end == -1.0,
+		"実際のフレームで空になる短すぎる秒区間は全曲ループへ戻る")
+	audio.play_music("one_shot", {"sync": "now"})
+	_check(not native.starts.back().loop and audio.music_position().loop.is_empty(),
+		"秒指定があってもループ無効を維持する")
+	audio.play_music("limited", {"sync": "now"})
+	_check(audio.music_position().loop == [1.25, 30.0],
+		"曲末を越える秒指定では位置表示を実際の曲末に合わせる")
+	audio.release_loop()
+	_check(native.ranges.back().slice(1) == [true, 1.25, 30.0],
+		"区間を戻すときも曲末を越える範囲を渡さない")
+	audio.play_music("outside", {"sync": "now"})
+	_check(native.ranges.back().slice(1) == [true, -1.0, -1.0] and audio.music_position().loop == [0.0, 30.0],
+		"曲末へ丸めると短すぎる範囲ではネイティブと表示を全曲へ戻す")
+	audio.free()
+
+
+func _check_second_pcm() -> void:
+	var engine: Object = ClassDB.instantiate("AudioNative")
+	if engine == null or not engine.init(true, 48000):
+		_check(false, "秒単位ループを音声機器なしで再生する")
+		return
+	var wave := AudioStreamWAV.load_from_file("user://loop_crossfade_fixture.wav")
+	var data := wave.data
+	# 曲頭だけ小さくし、Aから始めた場合と区別する。
+	for frame in 600:
+		data.encode_s16(frame * 2, 6000)
+	wave.data = data
+	var source := "user://loop_seconds_fixture.wav"
+	if not _check(wave.save_to_wav(source) == OK, "曲頭を区別できる対照音源を作る"):
+		engine.shutdown()
+		return
+	if _check(engine.load_bytes(source, FileAccess.get_file_as_bytes(source)), "秒単位ループの対照音源を登録する"):
+		var audio := AudioFixture.new()
+		audio.native = engine
+		audio.tracks = {"seconds": {"file": source, "loop_seconds": [0.02, 0.07], "loop_crossfade": 0.015}}
+		audio.play_music("seconds", {"sync": "now"})
+		var samples: PackedFloat32Array = engine.render(6000)
+		_check(samples.size() == 12000 and samples[100 * 2] > 0.15 and samples[100 * 2] < 0.22
+			and samples[1100 * 2] > 0.3 and samples[2500 * 2] < -0.1
+			and samples[3400 * 2] > 0.1 and samples[5800 * 2] > 0.1,
+			"共通再生は曲頭から始まり、BからAへ二周する")
+		if samples.size() == 12000:
+			_check(_peak_step(samples, 3360) < 0.05 and _peak_step(samples, 5760) < 0.05,
+				"秒単位の二つの周回境界も滑らかにつながる")
+		engine.voice_stop(audio.music.voice, 0, 0.0)
+		engine.render(512)
+		audio.music.clear()
+		audio.play_music("seconds", {"sync": "now", "from": 0.08})
+		_check(absi(audio.next_sync("loop_end") - engine.time() - 960) <= 2,
+			"実音源でもBより後ろから始めた時の同期先は曲末になる")
+		var after_b: PackedFloat32Array = engine.render(1440)
+		var shown: float = audio.music_position().sec
+		var actual: float = engine.voice_position(audio.music.voice)
+		_check(is_equal_approx(shown, 0.03) and absf(actual - shown) < 0.003
+			and after_b.size() == 2880 and after_b[480 * 2] < -0.1 and after_b[1160 * 2] > 0.1,
+			"曲末からAへ戻った後の表示位置がネイティブの音源位置と一致する")
+		audio.free()
+	engine.shutdown()
