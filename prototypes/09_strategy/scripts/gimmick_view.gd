@@ -686,6 +686,8 @@ func update(t: float, delta: float, play_cutscene_audio := true, playback_speed 
 func _make_rain(kind: String) -> Dictionary:
 	var vs := get_viewport_rect().size
 	var rain := GPUParticles2D.new()
+	# 再開時に未来の台本を読み直しても、時刻を評価するまでは降らせない。
+	rain.emitting = false
 	rain.amount = 1400
 	rain.lifetime = 0.9
 	rain.preprocess = 1.0
