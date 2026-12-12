@@ -1,6 +1,7 @@
 # 巻き戻しでも消えない時限の印（#1468 段階B、docs/codex/tasks/BATTLE-REWIND-PARTS.md §1.3・§2.1・§3・§5、§8 B）を、
 #   画面なしで確かめる。timer_set・timer_set_after・timer_clear・timer_left・timer_now、印の Lua（技の timer_lua）、
 #   1刻みの上限・順番、誤り、対象の生死、勝敗、途中保存（版8）と古い保存の読み込み、技のデータの timer_lua。
+#   人材の技（leader_skill）に付けた timer_lua と、印の型番号 type の保存・検査・互換（#1489）。
 # 使い方：godot --headless --path . --script res://tests/check_battle_timers.gd
 extends SceneTree
 
@@ -50,6 +51,7 @@ func _initialize() -> void:
 		_file_save()
 		_same_at_save()
 		_no_timer_same()
+		_leader_skill_timer()
 	print("時限の印　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -64,7 +66,8 @@ func _check(ok: bool, message: String) -> bool:
 
 
 # 弓（隊長0、陣営0）が的（1、陣営1）を撃つ戦場。2・3 は陣営0、4・5 は陣営1 の的（勝敗が決まらないための見張り）。
-func _battle(on_hit: String, timer_lua: String, sim: Sim = null) -> Sim:
+#   leader_skill を渡すと、弓の隊長にその人材の技を持たせる（型は元の兵種と同じIDで別の番号になる）。
+func _battle(on_hit: String, timer_lua: String, sim: Sim = null, leader_skill := {}) -> Sim:
 	var units: Dictionary = data.units.duplicate(true)
 	units["rt_dummy"] = data.units.soldier.merged({"name": "的", "hp": 100000, "atk": 0, "speed": 0.0}, true)
 	var archer: Dictionary = data.units.archer.merged({"name": "印の弓", "hp": 1000, "speed": 0.0, "atk": 1,
@@ -82,6 +85,8 @@ func _battle(on_hit: String, timer_lua: String, sim: Sim = null) -> Sim:
 		var row: Array = rows[i]
 		squads.append({"team": row[1], "leader": row[0], "x": row[2], "y": row[3], "facing": [1, 0], "hold": true, "troops": []})
 		owners.append("rt_person_%d" % i)
+	if not leader_skill.is_empty():
+		squads[0]["leader_skill"] = leader_skill.duplicate(true)
 	var stage := {"_owners": owners, "_attack_team": 0, "squads": squads, "_growth_rules": Growth.rules_with(NO_LEVEL)}
 	var rules: Dictionary = data.rules.duplicate(true)
 	rules["time_limit_sec"] = 300
@@ -192,19 +197,19 @@ func _order_and_limit() -> void:
 	var skill := _skill_id(sim, archer)
 	_steps(sim, 3)
 	var now := sim.native_tick
-	sim._timers.put(dummy, "late", now + 2, archer, skill)
+	sim._timers.put(dummy, "late", now + 2, archer, skill, sim.utype[archer])
 	var expected: Array = []
 	for i in 70:
 		var label := "n%02d" % i
-		sim._timers.put(dummy, label, now + 1, archer, skill)
+		sim._timers.put(dummy, label, now + 1, archer, skill, sim.utype[archer])
 		expected.append(label)
-	sim._timers.put(dummy, "dup", now + 9, archer, skill)
+	sim._timers.put(dummy, "dup", now + 9, archer, skill, sim.utype[archer])
 	var first_seq: int = sim._timers.list[sim._timers.find(dummy, "dup")].seq
-	sim._timers.put(dummy, "dup", now + 5, archer, skill)
+	sim._timers.put(dummy, "dup", now + 5, archer, skill, sim.utype[archer])
 	var dup: Dictionary = sim._timers.list[sim._timers.find(dummy, "dup")]
 	_check(sim._timers.size() == 72 and int(dup.at) == now + 5 and int(dup.seq) > first_seq,
 		"同じ (u, name) は上書きし、通し番号も新しくなる")
-	sim._timers.put(dummy, "gone", now + 2, archer, skill)
+	sim._timers.put(dummy, "gone", now + 2, archer, skill, sim.utype[archer])
 	var clear := HitLua.new()
 	clear.compile("clear", "timer_clear(hit_target(), \"gone\")\ntimer_clear(hit_target(), \"never\")")
 	var result := clear.evaluate("clear", 0.0, sim.tick, [], archer, dummy, sim._hit_lua_read, sim._lua_context("hit"))
@@ -274,9 +279,9 @@ func _errors() -> void:
 	var full := Timers.new()
 	var accepted := 0
 	for i in 257:
-		accepted += int(full.put(1, "f%d" % i, 10, 0, "s"))
-	var again := full.put(2, "more", 10, 0, "s")
-	var replace := full.put(1, "f0", 20, 0, "s")
+		accepted += int(full.put(1, "f%d" % i, 10, 0, "s", 0))
+	var again := full.put(2, "more", 10, 0, "s", 0)
+	var replace := full.put(1, "f0", 20, 0, "s", 0)
 	_check(accepted == 256 and not again and replace and full.size() == 256 and full._warned_full,
 		"1戦闘で256件まで。超えた印は捨て、満杯でも付け直しはできる")
 
@@ -291,8 +296,8 @@ func _living() -> void:
 	var keeper := _leader(sim, 5)
 	_steps(sim, 3)
 	var now := sim.native_tick
-	sim._timers.put(victim, "boom", now + 3, archer, skill)
-	sim._timers.put(keeper, "boom", now + 3, guard, skill)
+	sim._timers.put(victim, "boom", now + 3, archer, skill, sim.utype[archer])
+	sim._timers.put(keeper, "boom", now + 3, guard, skill, sim.utype[archer])
 	sim.native.adjust_unit_hp(victim, -1000000.0)
 	sim.native.adjust_unit_hp(guard, -1000000.0)
 	sim.notes.clear()
@@ -313,11 +318,11 @@ func _winner_and_no_lua() -> void:
 	var dummy := _leader(sim, 1)
 	_steps(sim, 3)
 	var now := sim.native_tick
-	sim._timers.put(dummy, "plain", now + 1, archer, _skill_id(sim, dummy))
+	sim._timers.put(dummy, "plain", now + 1, archer, _skill_id(sim, dummy), sim.utype[dummy])
 	sim.notes.clear()
 	sim.step()
 	_check(sim.notes.is_empty() and sim._timers.is_empty(), "印の Lua の無い技の印は、時刻が来たら外れるだけ")
-	sim._timers.put(dummy, "end", sim.native_tick + 1, archer, _skill_id(sim, archer))
+	sim._timers.put(dummy, "end", sim.native_tick + 1, archer, _skill_id(sim, archer), sim.utype[archer])
 	sim._scripted_winner = 0
 	sim.step()
 	_check(sim.winner != -1 and sim.notes.is_empty() and sim._timers.size() == 1,
@@ -336,8 +341,8 @@ func _chain() -> void:
 	var dummy := _leader(sim, 1)
 	_steps(sim, 3)
 	var now := sim.native_tick
-	sim._timers.put(dummy, "first", now + 1, archer, _skill_id(sim, archer))
-	sim._timers.put(dummy, "bad", now + 1, archer, _skill_id(sim, archer))
+	sim._timers.put(dummy, "first", now + 1, archer, _skill_id(sim, archer), sim.utype[archer])
+	sim._timers.put(dummy, "bad", now + 1, archer, _skill_id(sim, archer), sim.utype[archer])
 	sim.notes.clear()
 	sim.step()
 	_check(_names(sim.notes) == ["first", "bad"] and sim._timers.size() == 1 and sim._timers.find(dummy, "third") < 0,
@@ -365,9 +370,9 @@ func _file_save() -> void:
 	var dummy := _leader(sim, 1)
 	var skill := _skill_id(sim, archer)
 	_steps(sim, 20)
-	sim._timers.put(dummy, "warm", 25, archer, skill)
-	sim._timers.put(dummy, "boom", 60, archer, skill)
-	sim._timers.put(_leader(sim, 4), "boom", 60, archer, skill)
+	sim._timers.put(dummy, "warm", 25, archer, skill, sim.utype[archer])
+	sim._timers.put(dummy, "boom", 60, archer, skill, sim.utype[archer])
+	sim._timers.put(_leader(sim, 4), "boom", 60, archer, skill, sim.utype[archer])
 	_steps(sim, 10)
 	_check(_names(sim.notes) == ["warm"], "保存の前に1つ動いた")
 	var bytes := sim.capture_checkpoint()
@@ -419,7 +424,7 @@ func _same_at_save() -> void:
 	_steps(sim, 3)
 	var at := sim.native_tick + 1
 	for i in 65:
-		sim._timers.put(dummy, "s%02d" % i, at, archer, skill)
+		sim._timers.put(dummy, "s%02d" % i, at, archer, skill, sim.utype[archer])
 	sim.step()
 	var first := sim.notes.size()
 	_check(sim.native_tick == at and first == 64 and sim._timers.size() == 1, "1刻み目は64件で、1件が過ぎたまま残る（%d 件）" % first)
@@ -453,3 +458,98 @@ func _no_timer_same() -> void:
 	_steps(without, 200)
 	_check(with_lua._timers.is_empty() and with_lua.checksum() == without.checksum()
 		and with_lua.native.get_hp() == without.native.get_hp(), "印が無ければ timer_lua の有無で戦闘の結果は変わらない")
+
+
+# #1489：人材の技（leader_skill）に付けた timer_lua が動く。途中保存→読み込みでも動く。
+#   印は型番号 type を持ち、type が skill と食い違う保存は拒否。type の無い版8の行は skill から補って読める。
+func _leader_skill_timer() -> void:
+	var on_hit := "local t = hit_target()\nif timer_left(t, \"done\") == nil then\n" \
+		+ "    timer_set_after(t, \"fuse\", 1)\n    timer_set(t, \"done\", timer_now() + %d)\nend" % (3600 * int(data.rules.tick_rate))
+	var skill := Skill.homing_shot("印の人材技").merged({"on_hit_lua": on_hit,
+		"timer_lua": "if timer_name() == \"fuse\" then " + RECORD_LUA + " end"}, true)
+	var sim: RecordingSim = _battle("local x = 1", "", null, skill)
+	if not _check(sim.prepare_checkpoint(), "人材の技の印：途中保存の準備"):
+		return
+	var archer := _leader(sim, 0)
+	var dummy := _leader(sim, 1)
+	var type_number: int = sim.utype[archer]
+	_check(sim.type_ids[type_number] == "rt_archer" and sim.type_ids.find("rt_archer") != type_number,
+		"人材の技の型は元の兵種と同じIDで別の番号（%d／%d）" % [type_number, sim.type_ids.find("rt_archer")])
+	while sim._timers.find(dummy, "fuse") < 0 and sim.native_tick < 900 and sim.winner == -1:
+		sim.step()
+	var index := sim._timers.find(dummy, "fuse")
+	if not _check(index >= 0, "人材の技の命中で印が付く"):
+		return
+	var row: Dictionary = sim._timers.list[index]
+	_check(int(row.type) == type_number and String(row.skill) == "rt_archer",
+		"印は人材の技の型番号を持つ（%s）" % [row])
+	var bytes := sim.capture_checkpoint()
+	var state: Dictionary = bytes_to_var(bytes.slice(0, bytes.size() - 32))
+	_check(state.version == 8 and state.timers.all(func(saved: Dictionary) -> bool: return saved.has("type")),
+		"版8の印の行に type を書く（%s）" % [state.get("timers")])
+	var fuse_at := int(row.at)
+	sim.notes.clear()
+	_advance_to(sim, fuse_at + 5)
+	var fired := sim.notes.filter(func(note: Array) -> bool: return String(note[1]).begins_with("fuse|"))
+	_check(fired.size() == 1 and int(fired[0][0]) == fuse_at,
+		"人材の技に付けた timer_lua が時刻に1回動く（%s）" % [sim.notes])
+	var loaded: RecordingSim = _battle("local x = 1", "", null, skill)
+	if not _check(loaded.prepare_checkpoint() and loaded.restore_checkpoint(bytes)
+			and loaded._timers.list == _rows_before(state), "人材の技の印のある保存を読める（%s）" % loaded.checkpoint_problem):
+		return
+	_advance_to(loaded, fuse_at + 5)
+	var loaded_fired := loaded.notes.filter(func(note: Array) -> bool: return String(note[1]).begins_with("fuse|"))
+	_check(loaded_fired.size() == 1 and int(loaded_fired[0][0]) == fuse_at,
+		"読み込んだ戦闘でも人材の技の timer_lua が同じ刻みに動く（%s）" % [loaded.notes])
+	# type が skill と食い違う・範囲外・整数でない保存は拒否。
+	var other_type: int = sim.utype[dummy]
+	var bad_cases := {
+		"別の型の番号": func(s: Dictionary) -> void: s.timers[0].type = other_type,
+		"範囲外の番号": func(s: Dictionary) -> void: s.timers[0].type = sim.type_ids.size(),
+		"負の番号": func(s: Dictionary) -> void: s.timers[0].type = -1,
+		"整数でない番号": func(s: Dictionary) -> void: s.timers[0].type = float(type_number),
+		"余計な欄": func(s: Dictionary) -> void: s.timers[0].extra = 1,
+	}
+	for label: String in bad_cases:
+		var damaged: Dictionary = state.duplicate(true)
+		(bad_cases[label] as Callable).call(damaged)
+		var bad := var_to_bytes(damaged)
+		bad.append_array(Sim._checkpoint_hash(bad))
+		var reader: RecordingSim = _battle("local x = 1", "", null, skill)
+		reader.prepare_checkpoint()
+		_check(not reader.restore_checkpoint(bad) and reader.native_tick == 0 and reader._timers.is_empty(),
+			"type が skill と食い違う印の欄（%s）は拒否（%s）" % [label, reader.checkpoint_problem])
+	_old_rows_without_type()
+
+
+# 保存した印の行（seq の順）を、読み込み後の list と比べられる形にする。
+func _rows_before(state: Dictionary) -> Array:
+	var rows: Array = []
+	for saved: Dictionary in state.timers:
+		rows.append(saved.duplicate())
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.seq) < int(b.seq))
+	return rows
+
+
+# type の無い版8の行（#1489 より前の保存）も読め、skill の型番号で補って時刻に動く。
+func _old_rows_without_type() -> void:
+	var sim: RecordingSim = _battle("local x = 1", RECORD_LUA)
+	if not _check(sim.prepare_checkpoint(), "type の無い行：途中保存の準備"):
+		return
+	var archer := _leader(sim, 0)
+	var dummy := _leader(sim, 1)
+	_steps(sim, 20)
+	sim._timers.put(dummy, "boom", 40, archer, _skill_id(sim, archer), sim.utype[archer])
+	var bytes := sim.capture_checkpoint()
+	var state: Dictionary = bytes_to_var(bytes.slice(0, bytes.size() - 32))
+	for saved: Dictionary in state.timers:
+		saved.erase("type")
+	var old := var_to_bytes(state)
+	old.append_array(Sim._checkpoint_hash(old))
+	var loaded: RecordingSim = _battle("local x = 1", RECORD_LUA)
+	if not _check(loaded.prepare_checkpoint() and loaded.restore_checkpoint(old) and loaded._timers.size() == 1
+			and int(loaded._timers.list[0].type) == sim.utype[archer],
+			"type の無い版8の行も読め、skill の型番号で補う（%s）" % loaded.checkpoint_problem):
+		return
+	_advance_to(loaded, 45)
+	_check(_names(loaded.notes) == ["boom"] and int(loaded.notes[0][0]) == 40, "補った印も時刻に動く（%s）" % [loaded.notes])

@@ -2143,7 +2143,7 @@ func _apply_timer_requests(rows: Variant, source: int, type_number: int) -> void
 			continue
 		if unit < 0 or unit >= n or unit >= alive.size() or alive[unit] == 0:
 			continue
-		_timers.put(unit, label, int(row[3]), source, type_ids[type_number])
+		_timers.put(unit, label, int(row[3]), source, type_ids[type_number], type_number)
 
 
 # 時刻が来た時限の印（#1468 段階B §1.3）を at → seq の順に外し、その技の印の Lua を動かす（1刻み FIRE_LIMIT 件まで）。
@@ -2157,7 +2157,10 @@ func _fire_timers(exp_raised: Array) -> void:
 		var unit := int(due.unit)
 		if unit < 0 or unit >= n or unit >= alive.size() or alive[unit] == 0:
 			continue
-		var type_number := type_ids.find(String(due.skill))
+		# 型番号で引く（人材の技の型は元の兵種と同じIDで別の番号のため、IDで引き直さない。#1489）。
+		var type_number := int(due.get("type", -1))
+		if type_number < 0 or type_number >= type_ids.size():
+			continue
 		var program: String = _skill_hit_programs.get(Vector2i(type_number, TIMER_LUA_CHANNEL), "")
 		if program.is_empty() or _skill_hit_runner == null:
 			continue
@@ -3558,7 +3561,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	_rewound_ticks = maxi(0, _checkpoint_rewound(state))
 	_rewind_loaded_used = int(state.get("rewind_used", 0)) if _rewound_ticks > 0 else 0
 	if has_timers:
-		_timers.restore(state.timers, state.timer_seq)
+		_timers.restore(state.timers, state.timer_seq, type_ids)
 	else:
 		_timers.restore([], 0)
 	# C++ への入れ直しは _finish_checkpoint_restore（_pull の前）で行う。
