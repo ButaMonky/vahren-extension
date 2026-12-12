@@ -9,6 +9,8 @@ const Equipment := preload("scenario_equipment.gd")
 const Growth := preload("res://scripts/growth.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
 const SkillHitLua := preload("res://scripts/skill_hit_lua.gd")
+const SkillCastLua := preload("res://scripts/skill_cast_lua.gd")
+const TargetPickLua := preload("res://scripts/target_pick_lua.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
@@ -552,6 +554,7 @@ static func validate(value: Variant, allow_unresolved_refs := false, allow_missi
 		var problem := Equipment.definition_problem(str(id), equipment[id])
 		if not id is String or not problem.is_empty():
 			return problem if not problem.is_empty() else "装備のIDは文字で指定してください。"
+	var lua_runners := {}
 	for id in skills:
 		if not id is String or id.is_empty() or not skills[id] is Dictionary:
 			return "戦闘の技「%s」の定義を確認してください。" % str(id)
@@ -577,10 +580,9 @@ static func validate(value: Variant, allow_unresolved_refs := false, allow_missi
 				return "戦闘の技「%s」　%s" % [id, vt_problem]
 		if not Skill.valid(skill, effects):
 			return "戦闘の技「%s」の名前・射程・発動条件を確認してください。" % id
-		if skill.has("on_hit_lua") and ClassDB.class_exists("LuaAPI"):
-			var lua_problem := SkillHitLua.new().compile(id, skill.on_hit_lua)
-			if not lua_problem.is_empty():
-				return "戦闘の技「%s」の命中時のLua　%s" % [skill.name, lua_problem]
+		var lua_problem := _skill_lua_problem(skill, lua_runners)
+		if not lua_problem.is_empty():
+			return "戦闘の技「%s」の%s" % [skill.get("name", id), lua_problem]
 		if skill.kind == "summon_wave" and not Skill.summon_unit_exists(skill.unit, unit_defs):
 			return "召喚の技「%s」で選んだ兵種「%s」が見つかりません。" % [skill.name, skill.unit]
 	for person in value.persons:
@@ -675,6 +677,48 @@ static func person_start_problems(scenario: Dictionary) -> Dictionary:
 
 # 勢力選択に出す絵と説明は、古い作品では省略できる。
 # 新方式の戦闘の欄（#1581、BATTLE-VT-COMBAT.md §3〜§5）。書いていなければ確かめない。
+# 技の Lua を書き出しの前に組み立てて確かめる（#1468 の残り）。誤りは「欄の名前　誤りの文」、無ければ空。
+#   命中時・印・戻る直前・合図の Lua は命中時の係、発動条件は発動条件の係、「Luaで選ぶ」は選ぶ係で組み立てる。
+#   runners は係を技の間で使い回す入れ物（Lua を起動できない環境では何もしない）。
+static func _skill_lua_problem(skill: Dictionary, runners: Dictionary) -> String:
+	if not ClassDB.class_exists("LuaAPI"):
+		return ""
+	var hit_bodies: Array = []
+	for pair: Array in [["on_hit_lua", "命中時のLua"], ["timer_lua", "印のLua"], ["rewind_lua", "戻る直前のLua"]]:
+		var body: Variant = skill.get(pair[0], "")
+		if body is String and not body.is_empty():
+			hit_bodies.append([body, pair[1]])
+	var hooks: Variant = skill.get("hooks", [])
+	if hooks is Array:
+		for row: Variant in hooks:
+			var body: Variant = row.get("lua", "") if row is Dictionary else ""
+			if body is String and not body.is_empty():
+				var hook_name: Variant = row.get("name", "")
+				hit_bodies.append([body, "合図のLua" if not hook_name is String or hook_name.is_empty() else "合図「%s」のLua" % hook_name])
+	for entry: Array in hit_bodies:
+		if not runners.has("hit"):
+			runners["hit"] = SkillHitLua.new()
+		var problem: String = runners.hit.compile("check", entry[0], entry[1])
+		if not problem.is_empty():
+			return "%s　%s" % [entry[1], problem]
+	var cast: Variant = skill.get("cast_lua", "")
+	if cast is String and not cast.is_empty():
+		if not runners.has("cast"):
+			runners["cast"] = SkillCastLua.new()
+		var problem: String = runners.cast.compile("check", cast)
+		if not problem.is_empty():
+			return "発動条件のLua　%s" % problem
+	var target: Variant = skill.get("target", {})
+	var pick: Variant = target.get("pick_lua", "") if target is Dictionary else ""
+	if pick is String and not pick.is_empty():
+		if not runners.has("pick"):
+			runners["pick"] = TargetPickLua.new()
+		var problem: String = runners.pick.compile("check", pick)
+		if not problem.is_empty():
+			return "「Luaで選ぶ」のLua　%s" % problem
+	return ""
+
+
 static func _vt_skill_problem(skill: Dictionary) -> String:
 	if skill.has("str") and UnitStats.parse_str(skill.str).is_empty():
 		return "威力の元（str）の種類を確認してください（attack・magic・attack_magic・attack_dext・magic_dext・fixed のどれかと%）。"
