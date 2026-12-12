@@ -368,6 +368,10 @@ struct VtStats {
 	}
 };
 
+}  // namespace vx
+#include "classic_core.h"
+namespace vx {
+
 struct UnitType {
 	VtStats vt;                           // 新方式の能力・技の欄（旧方式では使わない）
 	TargetSpec target;                    // 対象選び（今は ally_buff だけが使う）。途中保存には入れない

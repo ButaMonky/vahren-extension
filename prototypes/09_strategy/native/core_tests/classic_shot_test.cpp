@@ -1,0 +1,204 @@
+// #1493 段階2：原作式の技の弾（ClassicRunner）の C++ 単体試験。自作の数値だけを使う。
+// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/classic_shot_test.cpp classic_core.cpp battle_core.cpp battle_checkpoint.cpp -o classic_shot_test && ./classic_shot_test
+// 解析資料 §11 の当たりの規則ごとに1件ずつ：動く弾の hard、止まった弾の hard=0 で1回、damage −1、−2 以下、
+// onehit、bom、next_first・next_interval・next_last・当たったとき、rush、部品の輪の上限。
+#include "battle_core.h"
+#include <cmath>
+#include <cstdio>
+#include <vector>
+using namespace vx;
+static int fails = 0;
+#define CHECK(c, msg) do { if (!(c)) { std::printf("NG %s\n", msg); fails++; } else { std::printf("ok %s\n", msg); } } while (0)
+
+// 試しの世界：敵は四角の中心が並ぶ点（px）。半径 r の円と四角の重なりで当たりを見る。
+struct FakeWorld : ClassicWorld {
+	struct U { Vec2 p; int team; bool alive = true; int hits = 0; };
+	std::vector<U> units;
+	std::vector<int> hit_log;      // 当たった部品の番号
+	float r = 8;
+	Rng rng;
+	bool unit_alive(int u) const override { return u >= 0 && u < (int)units.size() && units[u].alive; }
+	Vec2 unit_center_px(int u) const override { return units[u].p; }
+	void units_in_rect(int team, Vec2 c, float w, float h, bool first, std::vector<int> &out) const override {
+		for (int i = 0; i < (int)units.size(); i++) {
+			const U &u = units[i];
+			if (!u.alive || u.team == team) continue;
+			const float dx = std::max(0.0f, std::fabs(u.p.x - c.x) - w * 0.5f);
+			const float dy = std::max(0.0f, std::fabs(u.p.y - c.y) - h * 0.5f);
+			if (dx * dx + dy * dy <= r * r) {
+				out.push_back(i);
+				if (first) return;
+			}
+		}
+	}
+	void hit(const ClassicShot &, const ClassicPart &part, int victim) override {
+		units[victim].hits++;
+		hit_log.push_back((int)(&part - parts_base));
+	}
+	float rand01() override { return rng.randf(); }
+	const ClassicPart *parts_base = nullptr;
+};
+
+static ClassicPart missile(float speed, float range) {
+	ClassicPart p;
+	p.func = CLASSIC_MISSILE;
+	p.has_str = true;
+	p.speed = speed;
+	p.range = range;
+	p.w = 8;
+	p.h = 8;
+	return p;
+}
+
+static int run(ClassicBook &book, FakeWorld &w, ClassicRunner &r, int frames) {
+	w.parts_base = book.parts.data();
+	for (int i = 0; i < frames; i++) r.step_frame(book, w);
+	int total = 0;
+	for (auto &u : w.units) total += u.hits;
+	return total;
+}
+
+static ClassicBook one(const ClassicPart &p) {
+	ClassicBook b;
+	b.parts.push_back(p);
+	b.skills.push_back({0});
+	return b;
+}
+
+int main() {
+	{   // 動く弾 hard=0：最初の敵に1回当たって消える（貫かない）。
+		ClassicBook b = one(missile(10, 400));
+		FakeWorld w; w.units = {{Vec2(100, 0), 1}, {Vec2(140, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), 0, w);
+		run(b, w, r, 60);
+		CHECK(w.units[0].hits == 1 && w.units[1].hits == 0, "hard=0 の弾は最初の1体で止まる");
+		CHECK(r.shots.empty(), "当たった弾は消える");
+	}
+	{   // 動く弾 hard=4：貫いて、4コマごとに当たり直す。
+		ClassicPart p = missile(2, 400); p.hard = 4;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(100, 0), 1}, {Vec2(200, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), 0, w);
+		run(b, w, r, 200);
+		CHECK(w.units[0].hits >= 2 && w.units[1].hits >= 2, "hard の弾は貫いて当たり直す");
+		CHECK(w.units[0].hits <= 3, "当たり直しは hard コマおき（重なる 8+8+4px を 2px ずつ ≒ 2〜3回）");
+	}
+	{   // 止まった弾 hard=0：経過 == damage+1 の1回だけ調べる（bom で範囲の全員）。
+		ClassicPart p = missile(0, 0); p.time = 20; p.damage = 3; p.bom = true; p.w = 64; p.h = 64;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(10, 0), 1}, {Vec2(-10, 5), 1}, {Vec2(300, 0), 1}, {Vec2(0, 0), 0}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), 0, w);
+		run(b, w, r, 30);
+		CHECK(w.units[0].hits == 1 && w.units[1].hits == 1, "止まった bom は範囲の全員に1回");
+		CHECK(w.units[2].hits == 0 && w.units[3].hits == 0, "範囲の外と味方には当たらない");
+	}
+	{   // 止まった弾 hard=5：5コマごと。time 20 なら f=20 のコマは先に終わるので f=0,5,10,15 の4回。
+		ClassicPart p = missile(0, 0); p.time = 20; p.hard = 5; p.bom = true; p.w = 64; p.h = 64;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(10, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), 0, w);
+		run(b, w, r, 40);
+		CHECK(w.units[0].hits == 4, "止まった弾の hard は hard コマごと（終わりの判定が先）");
+	}
+	{   // damage −1：当たるがダメージなし。−2：調べない。
+		ClassicPart p = missile(10, 400); p.damage = -1;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(100, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), 0, w);
+		run(b, w, r, 60);
+		CHECK(w.units[0].hits == 0 && r.shots.empty(), "damage −1 は当たって消えるがダメージなし");
+		ClassicPart q = missile(10, 400); q.damage = -2;
+		ClassicBook b2 = one(q);
+		FakeWorld w2; w2.units = {{Vec2(100, 0), 1}};
+		ClassicRunner r2; r2.cast(b2, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), 0, w2);
+		run(b2, w2, r2, 25);
+		CHECK(w2.units[0].hits == 0 && r2.shots.size() == 1, "damage −2 は当たりを調べず飛び続ける");
+	}
+	{   // range：進んだ距離が range 以上で終わり、next_last の部品を出す。
+		ClassicPart a = missile(10, 100); a.next_last = true; a.next[CLASSIC_NEXT] = {1};
+		ClassicPart c = missile(0, 0); c.time = 2; c.damage = -2;
+		ClassicBook b; b.parts = {a, c}; b.skills = {{0}};
+		FakeWorld w;
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		run(b, w, r, 9);
+		CHECK(r.shots.size() == 1 && r.shots[0].part == 0, "range の前は飛んでいる");
+		run(b, w, r, 1);
+		CHECK(r.shots.size() == 1 && r.shots[0].part == 1, "range で終わって next_last を出す");
+		CHECK(std::fabs(r.shots[0].pos.x - 100.0f) < 0.01f, "次の部品は終わった所から");
+	}
+	{   // 当たったとき・next_first・next_interval。
+		ClassicPart a = missile(10, 400); a.next[CLASSIC_NEXT] = {1};
+		ClassicPart c = missile(0, 0); c.time = 10; c.damage = -2;
+		ClassicBook b; b.parts = {a, c}; b.skills = {{0}};
+		FakeWorld w; w.units = {{Vec2(100, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), 0, w);
+		run(b, w, r, 12);
+		CHECK(r.shots.size() == 1 && r.shots[0].part == 1 && std::fabs(r.shots[0].pos.x - 100.0f) < 0.01f,
+				"当たったとき：当たった相手の所から次の部品");
+		ClassicPart f = missile(10, 50); f.next_first = true; f.next[CLASSIC_NEXT] = {1};
+		ClassicBook bf; bf.parts = {f, c}; bf.skills = {{0}};
+		FakeWorld wf;
+		ClassicRunner rf; rf.cast(bf, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, wf);
+		run(bf, wf, rf, 2);
+		CHECK(rf.shots.size() == 2 && rf.shots[1].part == 1 && std::fabs(rf.shots[1].pos.x) < 0.01f, "next_first は最初のコマ");
+		ClassicPart iv = missile(1, 0); iv.time = 30; iv.next_interval = 10; iv.next[CLASSIC_NEXT] = {1}; iv.damage = -2;
+		ClassicBook bi; bi.parts = {iv, c}; bi.skills = {{0}};
+		FakeWorld wi;
+		ClassicRunner ri; ri.cast(bi, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, wi);
+		int children = 0;
+		wi.parts_base = bi.parts.data();
+		for (int i = 0; i < 31; i++) {
+			ri.step_frame(bi, wi);
+			for (auto &s : ri.shots) if (s.part == 1 && s.frame == 0 && s.wait == 0) children++;
+		}
+		CHECK(children == 3, "next_interval 10 で time 30 なら f=0,10,20 の3回");
+	}
+	{   // onehit：hard があっても1回で終わる。
+		ClassicPart p = missile(2, 400); p.hard = 2; p.onehit = true;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(100, 0), 1}, {Vec2(150, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), 0, w);
+		run(b, w, r, 200);
+		CHECK(w.units[0].hits == 1 && w.units[1].hits == 0, "onehit は貫く弾でも1回で終わる");
+	}
+	{   // rush 3・rush_interval 5：3発、5コマずつずれて出る。rush_degree で開く。
+		ClassicPart p = missile(10, 400); p.rush = 3; p.rush_interval = 5; p.rush_degree = 10; p.damage = -2;
+		ClassicBook b = one(p);
+		FakeWorld w;
+		ClassicRunner r;
+		const int made = r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		run(b, w, r, 1);
+		CHECK(made == 3 && r.shots.size() == 3, "rush 3 で3発");
+		CHECK(r.shots[1].wait == 4 && r.shots[2].wait == 9, "rush_interval でずれる");
+		CHECK(r.shots[0].dir.y < -0.1f && std::fabs(r.shots[1].dir.y) < 1e-4f && r.shots[2].dir.y > 0.1f, "rush_degree で左右に開く");
+	}
+	{   // 部品の輪：自分を next_interval ごとに出し続けても、1つの発動の弾の数は上限で止まる。
+		ClassicPart p = missile(1, 0); p.time = 5; p.next_interval = 1; p.next[CLASSIC_NEXT] = {0}; p.damage = -2;
+		ClassicBook b = one(p);
+		FakeWorld w;
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		run(b, w, r, 200);
+		CHECK(r.cast_counts.back() == ClassicRunner::SHOTS_PER_CAST_MAX, "輪の弾は1つの発動につき上限まで");
+		run(b, w, r, 20);
+		CHECK(r.shots.empty(), "上限の後は増えずに消えていく");
+	}
+	{   // 近接（sword）：狙う相手に1回当てて、相手の所から次の部品。
+		ClassicPart s; s.func = CLASSIC_SWORD; s.has_str = true; s.next[CLASSIC_NEXT] = {1};
+		ClassicPart c = missile(0, 0); c.time = 1; c.damage = -2;
+		ClassicBook b; b.parts = {s, c}; b.skills = {{0}};
+		FakeWorld w; w.units = {{Vec2(20, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), 0, w);
+		run(b, w, r, 2);
+		CHECK(w.units[0].hits == 1 && r.shots.size() == 1 && r.shots[0].part == 1, "sword は1回当てて次の部品");
+	}
+	{   // homing：向きを1コマ最大 homing 度ずつ相手へ曲げる。
+		ClassicPart p = missile(4, 1000); p.homing = 10; p.damage = -1;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(0, 200), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), 0, w);
+		run(b, w, r, 120);
+		CHECK(r.shots.empty(), "homing は横を向いて撃っても相手に届く");
+	}
+	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
+	return fails ? 1 : 0;
+}
