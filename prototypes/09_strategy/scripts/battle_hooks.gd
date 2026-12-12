@@ -26,8 +26,9 @@ const PARAM_KEYS := {
 	"status_added": ["status"], "status_removed": ["status"],
 	"area_enter": ["area"], "area_exit": ["area"],
 	"touch": ["distance", "to", "origin", "same_origin", "side"],
+	"event_done": ["event"],
 }
-const ALL_PARAM_KEYS := ["percent", "status", "area", "distance", "to", "origin", "same_origin", "side"]
+const ALL_PARAM_KEYS := ["percent", "status", "area", "distance", "to", "origin", "same_origin", "side", "event"]
 const STATE_IDS := {"hp_below": true, "status_added": true, "status_removed": true, "area_enter": true,
 	"area_exit": true, "touch": true}
 const TOUCH_PAIR_LIMIT := 4096       # 1刻みに比べる「触れた」の組の数
@@ -35,12 +36,16 @@ const TOUCH_DISTANCE_DEFAULT := 0.5
 const TOUCH_DISTANCE_MAX := 20.0
 const ROW_KEYS := ["unit", "on", "name", "skill", "source", "params", "times_left", "until", "seq"]
 const QUEUE_KEYS := ["on", "unit", "other", "amount", "detail", "reg"]
-# 英字の ID → 日本語の名前（H1 の6つと H2 の6つ）。Lua・データはどちらでも書ける。保存・内部は ID にそろえる。
+# 戦闘のイベントの要求（段階 H4、§4・§6）。待っている要求は最大 EVENT_LIMIT 件。
+const EVENT_LIMIT := 16
+const EVENT_KEYS := ["seq", "name", "unit", "watcher", "skill", "origin", "tick"]
+# 英字の ID → 日本語の名前（H1 の6つ・H2 の6つ・H4 の1つ）。Lua・データはどちらでも書ける。保存・内部は ID にそろえる。
 const NAMES := {
 	"fallen": "倒れた", "kill": "敵を倒した", "attacked": "攻撃を受けた", "hit": "攻撃を当てた",
 	"summoned": "召喚した", "level_up": "レベルが上がった",
 	"hp_below": "体力が○％を切った", "status_added": "状態が付いた", "status_removed": "状態が外れた",
 	"area_enter": "区域に入った", "area_exit": "区域を出た", "touch": "触れた",
+	"event_done": "イベントが終わった",
 }
 
 var list: Array[Dictionary] = []
@@ -130,6 +135,11 @@ static func normalize_params(on: String, raw: Variant) -> Variant:
 			return null
 	var out := {}
 	match on:
+		"event_done":
+			if src.has("event"):
+				if not _label(src.event):
+					return null
+				out["event"] = String(src.event)
 		"hp_below":
 			if not src.has("percent") or not _whole(src.percent, 1, 99):
 				return null
@@ -405,6 +415,36 @@ static func _has_index(skills: Array, types: Array, skill: String, index: int) -
 			if entries is Array and index >= 0 and index < (entries as Array).size():
 				return true
 	return false
+
+
+# 途中保存の battle_events（段階 H4 §6）を確かめる。rows は待っている要求の一覧、next_seq は次に使う通し番号、
+#   unit_count は保存の C++ の状態のユニット数、skills は今の戦闘の型 ID。
+static func events_valid(rows: Variant, next_seq: Variant, unit_count: int, skills: Array) -> bool:
+	if not rows is Array or not next_seq is int or next_seq < 0 or next_seq > 2000000000 or rows.size() > EVENT_LIMIT:
+		return false
+	var seen := {}
+	var last := -1
+	for row: Variant in rows:
+		if not row is Dictionary or row.size() != EVENT_KEYS.size():
+			return false
+		for key: String in EVENT_KEYS:
+			if not row.has(key):
+				return false
+		if not row.seq is int or not row.unit is int or not row.watcher is int or not row.tick is int \
+				or not row.name is String or not row.skill is String or not row.origin is String:
+			return false
+		if row.seq < 0 or row.seq >= next_seq or seen.has(row.seq) or row.seq <= last:
+			return false
+		if row.unit < 0 or row.unit >= unit_count or row.watcher < 0 or row.watcher >= unit_count or row.tick < 0:
+			return false
+		var bytes: int = String(row.name).to_utf8_buffer().size()
+		if bytes < 1 or bytes > NAME_BYTES or String(row.origin).to_utf8_buffer().size() > 256:
+			return false
+		if not skills.has(row.skill):
+			return false
+		seen[row.seq] = true
+		last = row.seq
+	return true
 
 
 # 途中保存から読み直す（checkpoint_valid を通った値だけ渡す）。見張りは seq の順に並べ直す。

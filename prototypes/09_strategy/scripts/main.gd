@@ -121,6 +121,13 @@ var _save_status: Label
 var _save_prepare_ms := 0.0
 var _can_retreat := true
 var _personal_defense := false
+# 戦闘のイベントの入口（#1603 段階 H4）。合図の Lua の battle_event("名前") で戦闘が止まる間の受け手。
+#   差し込めば（外のイベント側が）その要求 {"seq", "name", "unit", ...} を受け取り、終えたら sim.finish_battle_event(seq) を呼ぶまで
+#   戦闘は止まったまま。差し込まなければ仮の受け手が1フレーム後に終える（イベント側が無いので警告つき）。
+var battle_event_handler := Callable()
+var _battle_event_dispatched := -1             # 受け手へ渡した最後の要求の通し番号
+var _battle_event_warned := {}                 # 仮の受け手の警告を出したイベント名
+var _battle_event_warn_log: Array[String] = [] # 警告を出したイベント名（出した順。試験で数える）
 
 
 func _ready() -> void:
@@ -233,6 +240,12 @@ func _restart(p_seed: int) -> void:
 
 # 復元後は保存された地形と戦闘の計算から画面を組み立てる。
 func _setup_battle_view() -> void:
+	# 画面のある戦闘は戦闘のイベントを待つ（途中保存で待っていた要求は知らせ直す）。
+	sim.auto_finish_battle_events = false
+	if not sim.battle_event_requested.is_connected(_on_battle_event_requested):
+		sim.battle_event_requested.connect(_on_battle_event_requested)
+	_battle_event_dispatched = -1
+	sim.battle_event_reannounce()
 	if is_instance_valid(_hit_log) and _hit_log.visible:
 		_start_hit_log()
 	var m = sim.map
@@ -368,6 +381,43 @@ var level_up_overlay := LevelUpOverlay.new()
 var rewind_effect := RewindEffect.new()   # 巻き戻しの青い膜と「◀◀ n秒もどった」（#1427 ③）
 var _tab_fade := false   # Tab を押している間、木などを薄くしている
 
+# 要求が出た知らせ。受け手へ渡すのは _process の _battle_event_pump（ギミックの会話が先）。
+func _on_battle_event_requested(_request: Dictionary) -> void:
+	pass
+
+
+# 待っている先頭の要求を受け手へ渡す。待っている間は true（戦闘を進めない）。ギミックの会話の間は渡さない（会話が先）。
+func _battle_event_pump() -> bool:
+	var head: Dictionary = sim.battle_event_waiting()
+	if head.is_empty():
+		return false
+	if gimmick_view.dialogue_active():
+		return true
+	var seq := int(head.seq)
+	if seq != _battle_event_dispatched:
+		_battle_event_dispatched = seq
+		if battle_event_handler.is_valid():
+			battle_event_handler.call(head)
+		else:
+			_battle_event_provisional(head)
+	return not sim.battle_event_waiting().is_empty()
+
+
+# イベント側がつながるまでの仮の受け手：名前ごとに1回警告して、1フレーム後に終える。
+func _battle_event_provisional(request: Dictionary) -> void:
+	var event_name := String(request.name)
+	if not _battle_event_warned.has(event_name):
+		_battle_event_warned[event_name] = true
+		_battle_event_warn_log.append(event_name)
+		push_warning("イベント「%s」はまだイベント側につながっていません。戦闘を続けます。" % event_name)
+	get_tree().process_frame.connect(_battle_event_finish_later.bind(sim, int(request.seq)), CONNECT_ONE_SHOT)
+
+
+func _battle_event_finish_later(target: Object, seq: int) -> void:
+	if target == sim:
+		sim.finish_battle_event(seq)
+
+
 func _process(delta: float) -> void:
 	var in_dialogue := gimmick_view.dialogue_active()
 	# Ctrl を押している間は、クリック待ちの会話をどんどん進める（スキップ）
@@ -375,7 +425,9 @@ func _process(delta: float) -> void:
 		gimmick_view.continue_dialogue()
 	if not in_dialogue and not paused and sim.winner == -1:
 		in_dialogue = gimmick_view.begin_due_dialogue(sim.tick)
-	if not paused and not in_dialogue:
+	# 戦闘のイベントを待っている間は、会話の時と同じく刻みを進めない（ギミックの会話が先）。
+	var event_wait := _battle_event_pump()
+	if not paused and not in_dialogue and not event_wait:
 		_acc += delta * SPEEDS[speed_i]
 		var step_t: float = sim.dt
 		var guard := 0
@@ -393,7 +445,10 @@ func _process(delta: float) -> void:
 			if gimmick_view.runner != sim.gimmicks or (sim.winner == -1 and gimmick_view.begin_due_dialogue(sim.tick)):
 				in_dialogue = gimmick_view.dialogue_active()
 				break
-		if in_dialogue or guard >= guard_max:
+			if not sim.battle_event_waiting().is_empty():
+				event_wait = true
+				break
+		if in_dialogue or event_wait or guard >= guard_max:
 			_acc = 0.0   # 計算が追いつかないときは、遅れを捨てる（ゆっくり進む）
 	# 計算側からの知らせ（マップの切り替え）
 	for ev in sim.view_events:
@@ -444,9 +499,9 @@ func _process(delta: float) -> void:
 			box.active = false
 			box.queue_redraw()
 		gimmick_view.advance_dialogue(delta)
-	var battle_delta := 0.0 if in_dialogue else delta
-	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused or in_dialogue else _acc), battle_delta,
-		not paused and not in_dialogue, 1.0, sim.winner != -1 and not Bridge.battle_request.is_empty())
+	var battle_delta := 0.0 if in_dialogue or event_wait else delta
+	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused or in_dialogue or event_wait else _acc), battle_delta,
+		not paused and not in_dialogue and not event_wait, 1.0, sim.winner != -1 and not Bridge.battle_request.is_empty())
 	# 全面演出が隠す描画だけ省く。戦闘と戦場の更新はそのまま続ける。
 	var show_battle := not gimmick_view.covers_battle_view()
 	view.visible = show_battle
@@ -573,6 +628,9 @@ func _update_hud() -> void:
 		var label := "指揮対象外" if _personal_defense else "台本が操作中"
 		hud.text += "\n%s %d 部隊（選択中 %d）" % [label, locked, selected_locked]
 	hud.text += _objective_progress_text()
+	var waiting_event: Dictionary = sim.battle_event_waiting()
+	if not waiting_event.is_empty():
+		hud.text += "\nイベント：%s" % String(waiting_event.name)
 
 
 # 占領・確保の進みがある条件を1行ずつ。秒は切り捨て。すぐ決まる条件（0秒）は出さない。
