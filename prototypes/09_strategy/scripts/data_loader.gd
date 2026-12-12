@@ -11,6 +11,7 @@ const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
 const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
 
 const SquadAuthoring := preload("res://scripts/strategy/squad_authoring.gd")
+const UnitStats := preload("res://scripts/unit_stats.gd")
 
 const TEST_BATTLE_WORK_KEY := "_test_battle_work"
 const TEST_BATTLE_SETUP_KEY := "_test_battle_setup"
@@ -37,7 +38,13 @@ static func load_json(path: String) -> Variant:
 
 
 # 本体の兵種の順を保ち、作品固有の兵種を後ろに足す。
+#   能力の名前は原作と同じ名前（attack・defense・move）も受け付け、計算で使う名前にそろえる（unit_stats.gd）。
 static func units_for(scenario_or_stage: Dictionary) -> Dictionary:
+	return UnitStats.units(raw_units_for(scenario_or_stage), UnitStats.vt_combat(scenario_or_stage))
+
+
+# units_for と同じ並びで、書かれたままの兵種（名前をそろえる前）。制作画面で複製・書き戻すときに使う。
+static func raw_units_for(scenario_or_stage: Dictionary) -> Dictionary:
 	var stock: Variant = load_json("res://data/units.json")
 	if not stock is Dictionary:
 		return {}

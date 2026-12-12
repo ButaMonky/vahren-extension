@@ -9,6 +9,7 @@
 extends RefCounted
 
 const BattleMap := preload("res://scripts/battle_map.gd")
+const UnitStats := preload("res://scripts/unit_stats.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
@@ -306,7 +307,9 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 	_fill_cell_properties(walk, cost, tfx)
 	native.set_map(map.width, map.height, map.surface_heights(), walk, cost, tfx)
 	native.set_rules(rules)
-	_setup_rest(stage, unit_defs, p_seed, p_gimmicks, p_effects, p_move_types)
+	# 原作と同じ能力の名前（attack・defense・move）も、計算で使う名前にそろえてから渡す（unit_stats.gd）。
+	var vt := UnitStats.vt_combat(stage) or UnitStats.vt_combat(rules)
+	_setup_rest(stage, UnitStats.units(unit_defs, vt), p_seed, p_gimmicks, p_effects, p_move_types)
 	map.cover_changed.connect(_on_cover_changed)
 
 

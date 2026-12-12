@@ -12,6 +12,7 @@ const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
+const UnitStats := preload("res://scripts/unit_stats.gd")
 const UNIT_FIELDS := {
 	"hp": [1.0, 9999.0], "atk": [0.0, 9999.0], "def": [0.0, 9999.0],
 	"speed": [0.0, 20.0], "range": [0.0, 30.0], "cooldown": [0.05, 60.0], "radius": [0.05, 5.0]
@@ -478,7 +479,7 @@ static func validate(value: Variant, allow_unresolved_refs := false, allow_missi
 	var custom: Variant = value.get("unit_defs", {})
 	if not custom is Dictionary:
 		return "この作品の兵種一覧が正しくありません。"
-	var unit_problem := _validate_unit_defs(custom, unit_defs)
+	var unit_problem := _validate_unit_defs(custom, unit_defs, UnitStats.vt_combat(value))
 	if not unit_problem.is_empty():
 		return unit_problem
 	unit_defs.merge(custom)
@@ -629,7 +630,9 @@ static func _initial_faction_relation_problem(relations: Variant, factions: Arra
 
 
 # 兵種は元の戦闘定義を複製して作り、絵の差し替えはボーンの動きで指定する。
-static func _validate_unit_defs(custom: Dictionary, stock: Dictionary) -> String:
+#   原作と同じ能力の名前（attack・defense・move・movetype）は、計算で使う名前にそろえてから範囲を確かめる。
+#   新しい欄（mp・magic など）は残すだけで、ここではまだ確かめない（段階①）。
+static func _validate_unit_defs(custom: Dictionary, stock: Dictionary, vt := false) -> String:
 	if custom.is_empty():
 		return ""
 	var moves := EffectData.move_types(DataLoader.load_json("res://data/move_types.json"))
@@ -639,7 +642,7 @@ static func _validate_unit_defs(custom: Dictionary, stock: Dictionary) -> String
 	for id in custom:
 		if not id is String or id.is_empty() or id != id.strip_edges() or stock.has(id):
 			return "この作品の兵種ID「%s」が空か、本体の兵種と重複しています。" % str(id)
-		var unit: Variant = custom[id]
+		var unit: Variant = UnitStats.unit_def(custom[id], vt) if custom[id] is Dictionary else custom[id]
 		if not Skill.summon_unit_exists(id, custom):
 			return "兵種「%s」の名前を確認してください。" % id
 		if not chips.has(unit.get("chip")) or not moves.has(unit.get("move")) or not unit.get("ranged") is bool:

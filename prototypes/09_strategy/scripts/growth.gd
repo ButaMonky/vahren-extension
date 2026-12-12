@@ -7,9 +7,12 @@
 #     3つ目（省略可）はその兵だけの伸ばした分。項目は hp・atk・def・speed、範囲は人材の battle_bonuses と同じ。
 #     4つ目（省略可）はその兵の兵種ID（転職した兵。成長③ #1361）。4つ目があるときは3つ目は {} でもよい。
 #     4つ目が無ければ人材の troop。存在しない兵種は読むときに4つ目を外して人材の troop に戻す（誤りにしない）。
+#   能力の名前は原作と同じ attack・defense・move も受け付ける（新しい名前を優先、unit_stats.gd）。
+#   新方式（"combat": "vt"）の兵種の growth の speed は行動の速さなので、移動の速さには足さない。
 extends RefCounted
 
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
+const UnitStats := preload("res://scripts/unit_stats.gd")
 
 const STATS: Array[String] = ["hp", "atk", "def", "speed"]
 const RULES_PATH := "res://data/strategy/rules.json"
@@ -153,8 +156,8 @@ static func rank_bonus_problem(bonus: Variant) -> String:
 	if not bonus is Dictionary:
 		return "能力補正の形式を確認してください。"
 	for stat: Variant in bonus:
-		if not stat is String or not STATS.has(stat):
-			return "能力補正「%s」の項目か値を確認してください（兵ごとは hp・atk・def・speed だけ）。" % str(stat)
+		if not stat is String or not STATS.has(UnitStats.internal_name(stat)):
+			return "能力補正「%s」の項目か値を確認してください（兵ごとは hp・atk・def・speed（attack・defense・move）だけ）。" % str(stat)
 	return Equipment.bonuses_problem(bonus)
 
 
@@ -162,8 +165,9 @@ static func rank_bonus_problem(bonus: Variant) -> String:
 static func rank_bonus(row: Variant) -> Dictionary:
 	var out := {"hp": 0.0, "atk": 0.0, "def": 0.0, "speed": 0.0}
 	if row is Array and row.size() >= 3 and row[2] is Dictionary and rank_bonus_problem(row[2]).is_empty():
-		for stat: String in row[2]:
-			out[stat] = float(row[2][stat])
+		var bonus := UnitStats.stat_table(row[2])
+		for stat: String in bonus:
+			out[stat] = float(bonus[stat])
 	return out
 
 
@@ -229,7 +233,7 @@ static func _clean_rank(row: Variant, level_max: int, unit_defs: Variant = null,
 	if row.size() >= 3 and row[2] is Dictionary:
 		for stat: Variant in row[2]:
 			var value: Variant = row[2][stat]
-			if stat is String and STATS.has(stat) and rank_bonus_problem({stat: value}).is_empty() and float(value) != 0.0:
+			if stat is String and STATS.has(UnitStats.internal_name(stat)) and rank_bonus_problem({stat: value}).is_empty() and float(value) != 0.0:
 				kept[stat] = value
 	if not kept.is_empty() or not unit.is_empty():
 		out.append(kept)
@@ -279,12 +283,13 @@ static func clean_exp(value: Variant) -> Variant:
 # 人材の上書きを項目ごとに重ねた表（growth・growth_pct・growth_max）。
 static func _table(unit_def: Dictionary, person: Dictionary, key: String) -> Dictionary:
 	var out := {}
+	var vt := UnitStats.is_vt(unit_def)
 	var own: Variant = unit_def.get(key, {})
 	if own is Dictionary:
-		out.merge(own, true)
+		out.merge(UnitStats.stat_table(own, vt), true)
 	var over: Variant = person.get(key, {})
 	if over is Dictionary:
-		out.merge(over, true)
+		out.merge(UnitStats.stat_table(over, vt), true)
 	return out
 
 

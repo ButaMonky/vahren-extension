@@ -1,6 +1,7 @@
 # 作品ごとの装備と人材の装備欄を検査し、元の兵種から戦闘用の能力を作る。
 extends RefCounted
 
+const UnitStats := preload("res://scripts/unit_stats.gd")
 const SLOTS := {"weapon":"武器", "armor":"防具", "trinket":"装飾品"}
 
 # 表示名、刻み、補正の絶対値上限、合算した後の最小・最大。
@@ -55,12 +56,14 @@ static func definition_problem(id: String, definition: Variant) -> String:
 	return ""
 
 
-# 装備と人材本人の補正は同じ能力名と有効範囲を使う。
+# 装備と人材本人の補正は同じ能力名と有効範囲を使う。原作と同じ attack・defense・move も受け付ける。
+#   補正の speed（と move）は移動の速さ（新方式の作品でも今と同じ）。
 static func bonuses_problem(values: Variant) -> String:
 	if not values is Dictionary:
 		return "能力補正の形式を確認してください。"
 	for stat: Variant in values:
-		if not BONUSES.has(stat) or not _finite_number(values[stat]) or absf(float(values[stat])) > BONUSES[stat][2]:
+		var key: Variant = UnitStats.internal_name(stat) if stat is String else stat
+		if not BONUSES.has(key) or not _finite_number(values[stat]) or absf(float(values[stat])) > BONUSES[key][2]:
 			return "能力補正「%s」の項目か値を確認してください。" % str(stat)
 	return ""
 
@@ -99,7 +102,7 @@ static func resolve(loadout: Variant, catalog: Dictionary) -> Array[Dictionary]:
 
 # 合算した値だけを最後に範囲に収める。元の兵種と同じ部隊の配下には波及しない。
 static func apply(unit: Dictionary, equipped: Array, personal: Variant = {}) -> Dictionary:
-	var bonus_totals: Dictionary = personal.duplicate() if bonuses_problem(personal).is_empty() else {}
+	var bonus_totals: Dictionary = UnitStats.stat_table(personal).duplicate() if bonuses_problem(personal).is_empty() else {}
 	if equipped.is_empty() and bonus_totals.is_empty():
 		return unit
 	var resist_totals := {}
@@ -109,7 +112,7 @@ static func apply(unit: Dictionary, equipped: Array, personal: Variant = {}) -> 
 		if not definition_problem("battle_equipment", raw).is_empty():
 			continue
 		var entry: Dictionary = raw
-		_sum_into(bonus_totals, entry.get("bonuses", {}))
+		_sum_into(bonus_totals, UnitStats.stat_table(entry.get("bonuses", {})))
 		_sum_into(resist_totals, entry.get("resist", {}))
 		active = true
 	if not active:

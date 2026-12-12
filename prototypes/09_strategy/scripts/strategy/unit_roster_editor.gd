@@ -7,6 +7,7 @@ const MotionRig := preload("res://scripts/motion_rig.gd")
 const Document := preload("scenario_authoring.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
 const Equipment := preload("scenario_equipment.gd")
+const UnitStats := preload("res://scripts/unit_stats.gd")
 const FormationStrip := preload("formation_strip.gd")
 const UnitChips := preload("res://scripts/formation_unit_chip.gd")
 const FORMATION_CHIP_LIMIT := 24
@@ -222,7 +223,8 @@ func _ready() -> void:
 	confirmed.connect(_close_editor)
 	canceled.connect(_close_editor)
 	about_to_popup.connect(func(): _restore_editor_size.call_deferred(), CONNECT_ONE_SHOT)
-	_catalog = DataLoader.units_for(scenario)
+	# 複製した兵種を作品へ書き戻すので、名前をそろえる前の兵種を使う（表示は _stats_view でそろえる）。
+	_catalog = DataLoader.raw_units_for(scenario)
 	_move_types = EffectData.move_types(DataLoader.load_json("res://data/move_types.json"))
 	var layout := VBoxContainer.new()
 	add_child(layout)
@@ -432,8 +434,9 @@ func _duplicate_unit() -> void:
 	var source := _record()
 	var copy: Dictionary = source.duplicate(true)
 	var baseline := {}
+	var shown := _stats_view(source)
 	for spec: Array in STATS:
-		baseline[spec[0]] = source[spec[0]]
+		baseline[spec[0]] = shown.get(spec[0])
 	copy[STAT_REFERENCE] = baseline
 	var next := 1
 	while _catalog.has("custom_%d" % next):
@@ -466,6 +469,7 @@ func _rebuild_fields() -> void:
 		_refresh_preview({})
 		return
 	var unit := _record()
+	var shown := _stats_view(unit)
 	_refresh_preview(unit)
 	var writable := _can_edit()
 	var grid := GridContainer.new()
@@ -491,7 +495,7 @@ func _rebuild_fields() -> void:
 		spin.min_value = bounds[0]
 		spin.max_value = bounds[1]
 		spin.step = spec[3]
-		spin.value = float(unit.get(spec[0], bounds[0]))
+		spin.value = float(shown.get(spec[0], bounds[0]))
 		spin.editable = writable
 		spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		spin.tooltip_text = String(spec[2])
@@ -510,11 +514,11 @@ func _rebuild_fields() -> void:
 	var move_names := {}
 	for id: String in _move_types:
 		move_names[id] = _move_types[id].name
-	_set_items(move, move_names, String(unit.get("move", "")))
+	_set_items(move, move_names, String(shown.get("move", "")))
 	move.disabled = not writable or move.item_count == 0
 	if writable:
 		move.item_selected.connect(func(index: int):
-			unit.move = String(move.get_item_metadata(index))
+			unit[UnitStats.move_type_key(unit)] = String(move.get_item_metadata(index))
 			edited.emit()
 			_refresh_formation(_person()))
 	_label(grid, "攻撃")
@@ -623,7 +627,8 @@ func _write_resistance(percent: float, unit: Dictionary, id: String, legacy_note
 
 
 func _write_stat(value: float, unit: Dictionary, key: String, result: Label) -> void:
-	unit[key] = value
+	# 作者が原作と同じ名前（attack など）で書いた兵種は、その名前へ書き戻す（unit_stats.gd）。
+	unit[UnitStats.authored_key(unit, key, UnitStats.vt_combat(scenario))] = value
 	_update_delta(result, unit, key)
 	edited.emit()
 	_refresh_formation(_person())
@@ -637,7 +642,7 @@ func _update_delta(result: Label, unit: Dictionary, key: String) -> void:
 	var before: Variant = saved.get(key)
 	if not before is int and not before is float:
 		return
-	var delta := snappedf(float(unit[key]) - float(before), 0.01)
+	var delta := snappedf(float(_stats_view(unit).get(key, before)) - float(before), 0.01)
 	result.text = ("+" if delta > 0 else "") + String.num(delta, 2).trim_suffix(".0")
 	result.tooltip_text = "複製時の値からの差（%s）" % String.num(float(before), 2)
 	result.modulate = Color("#9fd9c2") if delta > 0 else Color("#efb8a6") if delta < 0 else Color("#abb6c3")
@@ -826,8 +831,8 @@ func _refresh_formation(person: Dictionary) -> void:
 		return
 	var leader_id: String = person.get("leader", "")
 	var troop_id: String = person.get("troop", "")
-	var leader := _unit_for(leader_id)
-	var troop := _unit_for(troop_id)
+	var leader := _stats_view(_unit_for(leader_id))
+	var troop := _stats_view(_unit_for(troop_id))
 	var leader_name := String(leader.get("name", leader_id))
 	var troop_name := String(troop.get("name", troop_id))
 	var count := maxi(0, int(person.get("troops", 0)))
@@ -897,6 +902,11 @@ func _person() -> Dictionary:
 
 func _can_edit() -> bool:
 	return scenario.get("unit_defs", {}).has(_unit_id)
+
+
+# 表示用に、原作と同じ名前の能力も計算で使う名前にそろえた兵種（元の辞書は書き換えない）。
+func _stats_view(unit: Dictionary) -> Dictionary:
+	return UnitStats.unit_def(unit, UnitStats.vt_combat(scenario))
 
 
 func _unit_for(id: String) -> Dictionary:
