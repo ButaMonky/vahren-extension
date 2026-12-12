@@ -1,11 +1,11 @@
-# 演出のタイムライン用に、PCM WAVとMP3の左右をまとめたピークを少しずつ読む。
+# 演出のタイムライン用に、PCM WAV・MP3・Ogg Vorbisの左右をまとめたピークを少しずつ読む。
 # 元の音声の再生・保存とは独立し、展開後の音声を丸ごと保持しない。
 extends RefCounted
 
 const BLOCK_FRAMES := 1024
 const PEAK_LIMIT := 1024
 const END_TOLERANCE_FRAMES := 8
-const FORMAT_NOTE := "波形なし（PCM 8/16ビット WAV・MP3のみ）"
+const FORMAT_NOTE := "波形なし（PCM 8/16ビット WAV・MP3・Ogg Vorbisのみ）"
 
 var seconds := 0.0
 var analyzed := 0.0
@@ -14,6 +14,7 @@ var done := false
 var message := "波形を準備中…"
 
 var _path: String
+var _format: String
 var _file: FileAccess
 var _channels := 0
 var _bytes_per_sample := 0
@@ -27,9 +28,10 @@ var _shown_bins := 0
 # 素材未選択と対応外の形式は読み込み待ちにしない。
 func _init(path: String) -> void:
 	_path = path
+	_format = path.get_extension().to_lower()
 	if path.is_empty():
 		_finish("素材未選択")
-	elif path.get_extension().to_lower() not in ["wav", "mp3"]:
+	elif _format not in ["wav", "mp3", "ogg"]:
 		_finish(FORMAT_NOTE)
 
 
@@ -37,8 +39,8 @@ func _init(path: String) -> void:
 func advance() -> void:
 	if done:
 		return
-	if _path.get_extension().to_lower() == "mp3":
-		_advance_mp3()
+	if _format != "wav":
+		_advance_compressed()
 		return
 	if _file == null:
 		_open_pcm()
@@ -64,35 +66,38 @@ func advance() -> void:
 
 
 # 短すぎる素材はデコーダーへ渡さない。
-static func _load_mp3(path: String) -> AudioStreamMP3:
+static func _load_compressed(path: String, format: String) -> AudioStream:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null or file.get_length() < 24:
 		return null
-	return AudioStreamMP3.load_from_buffer(file.get_buffer(file.get_length()))
+	var bytes := file.get_buffer(file.get_length())
+	if format == "ogg":
+		return AudioStreamOggVorbis.load_from_buffer(bytes)
+	return AudioStreamMP3.load_from_buffer(bytes)
 
 
 # 圧縮データの読込と索引作成は編集画面を止めない。
-func _advance_mp3() -> void:
+func _advance_compressed() -> void:
 	if _playback == null:
 		if _loader == null:
 			_loader = Thread.new()
-			if _loader.start(_load_mp3.bind(_path)) != OK:
+			if _loader.start(_load_compressed.bind(_path, _format)) != OK:
 				_loader = null
-				_finish("波形解析不可（MP3）")
+				_finish("波形解析不可（%s）" % _format.to_upper())
 			return
 		if _loader.is_alive():
 			return
-		var stream: AudioStreamMP3 = _loader.wait_to_finish()
+		var stream: AudioStream = _loader.wait_to_finish()
 		_loader = null
 		if stream == null or stream.get_length() <= 0.0:
-			_finish("波形解析不可（MP3）")
+			_finish("波形解析不可（%s）" % _format.to_upper())
 			return
 		seconds = stream.get_length()
 		_frames = maxi(1, roundi(seconds * AudioServer.get_mix_rate()))
 		peaks.resize(mini(PEAK_LIMIT, _frames))
 		_playback = stream.instantiate_playback()
 		if _playback == null:
-			_finish("波形解析不可（MP3）")
+			_finish("波形解析不可（%s）" % _format.to_upper())
 			return
 		_playback.start()
 		return
@@ -105,7 +110,7 @@ func _advance_mp3() -> void:
 	if not _playback.is_playing() and _offset + read > 0 and remaining - read <= END_TOLERANCE_FRAMES:
 		read = remaining
 	if read == 0:
-		_finish("波形解析不可（MP3）")
+		_finish("波形解析不可（%s）" % _format.to_upper())
 		return
 	for i in samples.size():
 		var sample := samples[i]
