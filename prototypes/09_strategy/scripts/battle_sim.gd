@@ -3154,6 +3154,16 @@ func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Varian
 				root = summon_sources[root]
 				guard += 1
 			return root
+		# 召喚の親子（#1362）：呼び手（元のユニットは nil）と、呼んだ生きているユニットの一覧（番号の小さい順）。
+		"summon_parent":
+			var parent := summon_sources[unit] if unit < summon_sources.size() else -1
+			return parent if parent >= 0 else null
+		"summon_children":
+			var children: Array = []
+			for other in mini(n, summon_sources.size()):
+				if summon_sources[other] == unit and alive[other] != 0:
+					children.append(other)
+			return children
 		"select_units":
 			return _script_select_units(unit, extra)
 	if String(what).begins_with("unit_"):
@@ -3180,6 +3190,12 @@ func _apply_exp_requests(requests: Variant, raised: Array) -> void:
 			"scale":
 				if unit >= 0 and Growth.is_number(other):
 					growth.script_scale(unit, float(other), raised)
+			"set":
+				if unit >= 0 and Growth.is_number(other):
+					growth.script_set(unit, float(other), raised)
+			"level_up":
+				if unit >= 0 and Growth.is_number(other):
+					growth.script_level_up(unit, int(other), raised)
 			"take":
 				var to := _exp_owner(other)
 				if unit >= 0 and to >= 0 and request.size() > 3 and Growth.is_number(request[3]):

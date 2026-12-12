@@ -431,6 +431,32 @@ func script_take(from: int, to: int, amount: float, raised: Array) -> float:
 	return moved
 
 
+# 今のレベルの中の経験値を n にする（#1362）。増やす分は script_add と同じ（倍率なし・内訳 script・
+#   必要量に届けばレベルが上がる）。減らしてもレベルは下がらない。
+func script_set(unit: int, amount: float, raised: Array) -> void:
+	if units.has(unit) and is_finite(amount) and amount >= 0.0:
+		script_add(unit, amount - float(units[unit].exp), raised)
+
+
+# レベルを steps 段上げる（#1362）。経験値（今のレベルの中）はそのまま残し、上がった先の必要量に
+#   届いていればさらに上がる。得た量・内訳には数えない（経験値を足したのではないため）。上限で止まる。
+func script_level_up(unit: int, steps: int, raised: Array) -> void:
+	if not units.has(unit) or steps <= 0:
+		return
+	var info: Dictionary = units[unit]
+	var cap := Growth.level_cap(info.def, rules)
+	var target := mini(cap, int(info.level) + steps)
+	if target <= int(info.level):
+		return
+	var next := Growth.add_exp(target, float(info.exp), 0.0, info.def, rules)
+	info.level = int(next.level)
+	info.exp = float(next.exp)
+	_update_change(info)
+	level_ups.append([unit, int(info.level)])
+	if not raised.has(unit):
+		raised.append(unit)
+
+
 # 読み取り（Lua の exp_get など）。持たないユニットは null。
 func read_value(unit: int, what: String, kind := "") -> Variant:
 	if not units.has(unit):
@@ -452,6 +478,12 @@ func read_value(unit: int, what: String, kind := "") -> Variant:
 			return int(info.level)
 		"level_start":
 			return int(_start[unit][0]) if _start.has(unit) else int(info.level)
+		# 出撃したときの今のレベルの中の経験値（level_start と組。#1362）。
+		"exp_start":
+			return float(_start[unit][1]) if _start.has(unit) else float(info.exp)
+		# 届いた転職先の兵種ID の一覧（#1362）。
+		"can_change":
+			return can_change(unit)
 		"level_max":
 			return cap
 		"exp_rate_get":

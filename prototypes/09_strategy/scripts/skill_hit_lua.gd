@@ -96,7 +96,8 @@ local function reader(what)
     end
 end
 for _, what in ipairs({"exp_get", "exp_total", "exp_next", "exp_need", "exp_earned", "level_get",
-        "level_start", "level_max", "exp_rate_get", "is_alive", "summon_root"}) do
+        "level_start", "level_max", "exp_rate_get", "is_alive", "summon_root", "exp_start", "can_change",
+        "summon_parent", "summon_children"}) do
     api[what] = reader(what)
 end
 function api.exp_earned_by(u, kind)
@@ -118,6 +119,18 @@ local function request(...)
 end
 function api.exp_add(u, n) request("add", unit_number(u), finite(n, "経験値の量")) end
 function api.exp_scale(u, rate) request("scale", unit_number(u), finite(rate, "倍率")) end
+function api.exp_set(u, n)
+    n = finite(n, "経験値の量")
+    if n < 0 then error("経験値の量は0以上で指定してください", 2) end
+    request("set", unit_number(u), n)
+end
+function api.level_up(u, steps)
+    if steps == nil then steps = 1 end
+    if type(steps) ~= "number" or steps ~= steps or steps % 1 ~= 0 or steps < 1 or steps > 100 then
+        error("上げる段は1〜100の整数で指定してください", 2)
+    end
+    request("level_up", unit_number(u), steps)
+end
 function api.exp_take(from, to, n) request("take", unit_number(from), unit_number(to), finite(n, "経験値の量")) end
 function api.exp_rate_set(u, name, rate, seconds)
     request("rate_set", unit_number(u), rate_name(name), finite(rate, "倍率"), finite(seconds, "秒"))

@@ -32,6 +32,7 @@ func _initialize() -> void:
 		_battle_steal()
 		_growth_off()
 		_gimmick()
+		_more_functions()
 	print("経験値の Lua　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -309,6 +310,67 @@ func _gimmick() -> void:
 	var plain := Trigger.new()
 	plain.prepare('return battle_person_level("captain") == 0', "係なし")
 	_check(plain.evaluate(Vector2i.ZERO, Vector2i.ZERO, false, 0, 30), "読み取りの係が無いときは 0")
+
+
+# 段階④の残り（Claude Duet、2026-12-13）：exp_set・level_up・exp_start・can_change・summon_parent・summon_children。
+func _more_functions() -> void:
+	var lua := HitLua.new()
+	var source := """
+		exp_set(hit_attacker(), 12)
+		level_up(hit_attacker())
+		level_up(hit_target(), 3)
+		if exp_start(hit_attacker()) == 10 and #can_change(hit_attacker()) == 1 and summon_parent(hit_target()) == 2
+			and #summon_children(hit_attacker()) == 2 then exp_add(hit_attacker(), 1) end
+	"""
+	_check(lua.compile("more", source).is_empty(), "新しい関数を使う命中時の Lua を組み立てられる")
+	var read := func(what: String, _unit: Variant, _extra: Variant) -> Variant:
+		match what:
+			"exp_start": return 10.0
+			"can_change": return ["knight"]
+			"summon_parent": return 2
+			"summon_children": return [4, 6]
+		return null
+	var result := lua.evaluate("more", 1.0, 1, [], 2, 8, read)
+	var got: Array = result.get("exp", [])
+	_check(String(result.problem).is_empty() and got.size() == 4 and got[0] == ["set", 2.0, 12.0] and got[1] == ["level_up", 2.0, 1.0]
+		and got[2] == ["level_up", 8.0, 3.0] and got[3] == ["add", 2.0, 1.0], "要求と読み取りが並ぶ（%s）" % str(got))
+	for bad: String in ["exp_set(hit_attacker(), -1)", "level_up(hit_attacker(), 0)", "level_up(hit_attacker(), 1.5)",
+			"level_up(hit_attacker(), 101)", "exp_set(hit_attacker(), 0/0)"]:
+		lua.compile("bad", bad)
+		_check(not String(lua.evaluate("bad", 1.0, 1, [], 0, 1).problem).is_empty(), "誤り：" + bad)
+	# 戦闘側：exp_set は今のレベルの中を n にし、届けばレベルが上がる。level_up は段だけ上がり、得た量に数えない。
+	var sim := _fixture(true, 2, {"leader_exp": 10})
+	var blue := _blue(sim)
+	var g: BattleGrowth = sim.growth
+	g.rules = Growth.rules_with({"exp": 10, "exp_mul": 1.0, "level_max": 5})
+	g.units[blue].def = (g.units[blue].def as Dictionary).merged({"change": [{"unit": "knight", "level": 3}]}, true)
+	var raised: Array = []
+	g.units[blue].exp = 4.0
+	sim._apply_exp_requests([["set", blue, 2]], raised)
+	_check(is_equal_approx(float(g.units[blue].exp), 2.0) and g.level_of(blue) == 1 and raised.is_empty(),
+		"exp_set で減らすとレベルはそのまま")
+	sim._apply_exp_requests([["set", blue, 25]], raised)
+	_check(g.level_of(blue) == 3 and is_equal_approx(float(g.units[blue].exp), 5.0) and raised == [blue],
+		"exp_set で必要量に届けばレベルが上がる（25 → レベル3・残り5）")
+	_check(g.read_value(blue, "can_change") == ["knight"], "can_change は届いた転職先の一覧")
+	var earned_before := g.earned(blue)
+	g.level_ups.clear()
+	sim._apply_exp_requests([["level_up", blue, 1]], raised)
+	_check(g.level_of(blue) == 4 and is_equal_approx(float(g.units[blue].exp), 5.0) and g.earned(blue) == earned_before
+		and g.level_ups == [[blue, 4]], "level_up は段だけ上がり、経験値は残り、得た量に数えない")
+	sim._apply_exp_requests([["level_up", blue, 50]], raised)
+	_check(g.level_of(blue) == 5, "level_up は上限で止まる")
+	_check(float(g.read_value(blue, "exp_start")) == 10.0 and g.read_value(blue, "level_start") == 1,
+		"exp_start・level_start は出撃したときの値")
+	# 召喚の親子（兵2人を隊長が呼んだ召喚物に見立てる）。
+	var members: PackedInt32Array = sim.native.get_squad_members(sim.stage_squad_ids[0])
+	sim.summon_sources[members[1]] = blue
+	sim.summon_sources[members[2]] = blue
+	_check(sim._hit_lua_read("summon_parent", members[1], "") == blue and sim._hit_lua_read("summon_parent", blue, "") == null
+		and sim._hit_lua_read("summon_children", blue, "") == [members[1], members[2]],
+		"summon_parent は呼び手（元のユニットは nil）、summon_children は呼んだ生きている一覧")
+	sim.alive[members[2]] = 0
+	_check(sim._hit_lua_read("summon_children", blue, "") == [members[1]], "倒れた召喚物は summon_children に入らない")
 
 
 func _motion_battle(skill: Dictionary, growth_on: bool, red_exp: int) -> Sim:
