@@ -169,7 +169,7 @@ struct FxNode {
 	ma_lpf_node lpf;
 	ma_hpf_node hpf;
 	ma_delay_node delay;
-	ma_reverb_node reverb;
+	std::unique_ptr<ma_reverb_node> reverb;
 	PitchNode *pitch = nullptr;
 	EnvNode *gain = nullptr;
 	ma_node *node = nullptr;
@@ -214,8 +214,9 @@ static FxNode *make_fx(ma_node_graph *g, ma_uint32 sr, const Effect &f, ma_engin
 		c.width = (float)P(f, "width", 1.0);
 		c.wetVolume = (float)P(f, "wet", 0.3);
 		c.dryVolume = (float)P(f, "dry", 1.0);
-		ok = ma_reverb_node_init(g, &c, nullptr, &x->reverb) == MA_SUCCESS;
-		x->node = (ma_node *)&x->reverb;
+		x->reverb = std::make_unique<ma_reverb_node>();
+	ok = ma_reverb_node_init(g, &c, nullptr, x->reverb.get()) == MA_SUCCESS;
+		x->node = (ma_node *)x->reverb.get();
 	} else if (f.type == "pitch") {
 		PitchNode *p = new PitchNode();
 		ma_uint32 ch[1] = {CH};
@@ -269,11 +270,11 @@ static bool update_fx(ma_engine *eng, FxNode *x, const Effect &f) {
 		return true;
 	}
 	if (f.type == "reverb") {
-		verblib_set_room_size(&x->reverb.reverb, (float)P(f, "room", 0.7));
-		verblib_set_damping(&x->reverb.reverb, (float)P(f, "damping", 0.5));
-		verblib_set_width(&x->reverb.reverb, (float)P(f, "width", 1.0));
-		verblib_set_wet(&x->reverb.reverb, (float)P(f, "wet", 0.3));
-		verblib_set_dry(&x->reverb.reverb, (float)P(f, "dry", 1.0));
+		verblib_set_room_size(&x->reverb->reverb, (float)P(f, "room", 0.7));
+		verblib_set_damping(&x->reverb->reverb, (float)P(f, "damping", 0.5));
+		verblib_set_width(&x->reverb->reverb, (float)P(f, "width", 1.0));
+		verblib_set_wet(&x->reverb->reverb, (float)P(f, "wet", 0.3));
+		verblib_set_dry(&x->reverb->reverb, (float)P(f, "dry", 1.0));
 		return true;
 	}
 	if (f.type == "pitch") {
@@ -293,13 +294,17 @@ static void free_fx(FxNode *x) {
 	if (x->type == "lpf") ma_lpf_node_uninit(&x->lpf, nullptr);
 	else if (x->type == "hpf") ma_hpf_node_uninit(&x->hpf, nullptr);
 	else if (x->type == "echo") ma_delay_node_uninit(&x->delay, nullptr);
-	else if (x->type == "reverb") ma_reverb_node_uninit(&x->reverb, nullptr);
+	else if (x->type == "reverb") ma_reverb_node_uninit(x->reverb.get(), nullptr);
 	else if (x->type == "pitch" && x->pitch) {
 		ma_node_uninit(&x->pitch->base, nullptr);
 		delete x->pitch;
 	} else if (x->type == "gain") free_env(x->gain);
 	delete x;
 }
+
+// 同時再生する帯で遅延の履歴を共有せず、メモリの総量を制限する。
+static constexpr size_t CUTSCENE_DSP_BUFFER_LIMIT = 128 * 1024 * 1024;
+static std::atomic<size_t> cutscene_dsp_bytes{0};
 
 // ミキサーから渡されたステレオのブロックを、既存の効果の順番で処理する。
 struct AudioEffectChain::State {
@@ -311,6 +316,7 @@ struct AudioEffectChain::State {
 	std::vector<FxNode *> effects;
 	float input_frames[block_frames * CH];
 	float output_frames[block_frames * CH];
+	size_t reserved_bytes = 0;
 	bool graph_ready = false;
 	bool input_ready = false;
 	bool source_ready = false;
@@ -320,6 +326,7 @@ struct AudioEffectChain::State {
 		if (input_ready) ma_audio_buffer_ref_uninit(&input);
 		for (auto *node : effects) free_fx(node);
 		if (graph_ready) ma_node_graph_uninit(&graph, nullptr);
+		cutscene_dsp_bytes.fetch_sub(reserved_bytes, std::memory_order_relaxed);
 	}
 };
 
@@ -328,6 +335,23 @@ AudioEffectChain::~AudioEffectChain() = default;
 
 bool AudioEffectChain::init(int sample_rate, const std::vector<Effect> &effects) {
 	auto next = std::make_unique<State>();
+	size_t bytes = sizeof(State);
+	for (const auto &effect : effects) {
+		bytes += sizeof(FxNode);
+		if (effect.type == "echo") {
+			bytes += (size_t)std::ceil(P(effect, "delay", 0.3) * sample_rate) * CH * sizeof(float);
+		} else if (effect.type == "reverb") {
+			bytes += sizeof(ma_reverb_node);
+		} else if (effect.type == "pitch") {
+			// 変換窓とブロック入出力を含め、1秒分を上限計算に見込む。
+			bytes += (size_t)sample_rate * CH * sizeof(float);
+		}
+	}
+	size_t allocated = cutscene_dsp_bytes.load(std::memory_order_relaxed);
+	do {
+		if (bytes > CUTSCENE_DSP_BUFFER_LIMIT - allocated) return false;
+	} while (!cutscene_dsp_bytes.compare_exchange_weak(allocated, allocated + bytes, std::memory_order_relaxed));
+	next->reserved_bytes = bytes;
 	// 既存のミキサーが出力と素材読み込みを担当する。ここではDSPのグラフだけを持つ。
 	auto config = ma_node_graph_config_init(CH);
 	if (ma_node_graph_init(&config, nullptr, &next->graph) != MA_SUCCESS) return false;

@@ -115,7 +115,9 @@ void AudioNative::_bind_methods() {
 }
 
 void CutsceneAudioEffectInstanceNative::init(int sample_rate, const std::vector<vx::Effect> &effects) {
-	if (sample_rate > 0) chain.init(sample_rate, effects);
+	if (sample_rate > 0 && !chain.init(sample_rate, effects)) {
+		WARN_PRINT_ONCE("演出の音声エフェクトを始められませんでした。素材の音を再生します。");
+	}
 }
 
 void CutsceneAudioEffectInstanceNative::_process(const void *input, AudioFrame *output, int32_t frames) {
