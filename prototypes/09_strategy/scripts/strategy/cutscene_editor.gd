@@ -3309,7 +3309,8 @@ func _refresh_track_preview() -> void:
 	_sync_preview_controls()
 	if _display != 0:
 		_sync_track_picker()
-	seek(time)
+	# 表示と試聴だけを更新し、クリック待ち中の経過と動きを保つ。
+	_render_time()
 
 
 func _reset_track_preview() -> void:
