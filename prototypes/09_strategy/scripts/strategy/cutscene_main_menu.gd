@@ -4,6 +4,7 @@ extends HBoxContainer
 # 実機のメニュー領域。1920px基準での幅。代替書体で足りない場合は自然に広げる。
 const WIDTHS := {"ファイル": 73, "編集": 58, "表示": 58, "設定": 58, "その他": 68}
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
+const ANCHOR_LOCK := "オブジェクトのアンカー操作をロック"
 var board: Variant
 var actions := {}
 const PREVIEW_SIZES := {"WindowSize": 0, "25%": 25, "50%": 50, "100%": 100, "200%": 200, "300%": 300, "400%": 400, "800%": 800}
@@ -15,6 +16,7 @@ func setup(editor: Control) -> void:
 	name = &"StoryMainMenu"
 	add_theme_constant_override("separation", 0)
 	actions = {
+		ANCHOR_LOCK: board._toggle_anchor_lock,
 		"オブジェクトを切り取り": board._remove_bands.bind(true), "オブジェクトをコピー": board._copy_bands,
 		"オブジェクトを貼り付け": board._paste_bands, "オブジェクトを削除": board._remove_bands.bind(false),
 		"オブジェクトを複製": board._duplicate_bands, "オブジェクトを分割": board._split_current_track,
@@ -83,7 +85,7 @@ func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
 			menu.add_submenu_node_item(label, child)
 		elif PREVIEW_SIZES.has(label):
 			menu.add_radio_check_item(label, command)
-		elif label == "音声波形の表示":
+		elif label in ["音声波形の表示", ANCHOR_LOCK]:
 			menu.add_check_item(label, command)
 		else:
 			menu.add_item(label, command)
@@ -97,6 +99,7 @@ func _available(command: String) -> bool:
 	if board.shot.is_empty() or not actions.has(command):
 		return false
 	match command:
+		ANCHOR_LOCK: return board._has_preview_anchor(board._current().get("kind", ""))
 		"元に戻す": return board.can_undo_edit()
 		"やり直し": return board.can_redo_edit()
 		"オブジェクトを貼り付け": return not board._band_clipboard.is_empty()
@@ -118,6 +121,8 @@ func _refresh(menu: PopupMenu) -> void:
 			menu.set_item_disabled(i, not _available(command))
 		if PREVIEW_SIZES.has(command):
 			menu.set_item_checked(i, board._canvas.editor_percent == PREVIEW_SIZES[command])
+		if command == ANCHOR_LOCK:
+			menu.set_item_checked(i, _available(command) and board._anchor_locks.has(board._current().id))
 		if command == "音声波形の表示":
 			menu.set_item_checked(i, board._timeline.show_waveform)
 
