@@ -25,3 +25,11 @@
 
 - 設定パネルと操作は作者が決める。実機で聴く下見と、通常戦闘画面からの表示・音声の照合は未確認。
 - 旧Linux同梱SOの更新はこの枝の範囲外。組み直したDLL・SOでは専用試験を必須とする経路をCIに加えた。
+
+## 本線取り込み後のWindows配布候補
+
+- 本線 `200fdc13` を `51e65879` で取り込んだ。素材のデコード・PSD・帯移動の更新を含む。C++のソース、ビルドのスクリプトとプロファイルは [再ビルドCI](https://github.com/ButaMonky/vahren-extension/actions/runs/48937289010) の `ab72f351` と一致した。
+- 上記CIの `native-bin` から試験済みのWindows DLLを採用。SHA-256 `21630B580967D4DC7590240AFEC5E8BA2FEECA66B613929D395FDBBC781FB7B9`。同じDLLをgit archiveで配布候補に含める。旧同梱SOの更新は対象外。
+- Windows Godot 4.7.2、ヘッドレス・Dummy。旧同梱DLLは原音・左右定位15件合格。配布と同じ場所にデコーダーを置いてPATHを空にした作業コピーで、同梱デコーダーから読んだM4Aの523 Hzが1046 Hzに変わり、同時再生の950 Hzを保った。専用試験の一時派生を含む46件合格。初回の採取はデコード中の無音を含んだため、デコードが済んだ直後に採取バッファーを空にして再確認した。これは立ち上がり時間の測定ではない。
+- この作業ツリーの場所 `C:/Users/Saito/.codex/worktrees/audio-fx-package/vahren-extension`。元の作業コピーの改変DLLは保全した。ローカルMinGWでも別ツリーで規定コマンド `scons platform=windows target=template_release use_mingw=yes` を使用した。配布候補は上記CI成果物。GitHub受入の結果はドラフトPRで更新する。
+- 設定画面と操作は作者判断待ち。実機での試聴、配布ZIPとしての公開、Linux同梱SOの更新は未確認。
