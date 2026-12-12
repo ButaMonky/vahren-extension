@@ -49,6 +49,8 @@ var _playing := {}
 var _audio_origins := {}
 var _camera_overview: Variant = null
 var _audio_panners: Dictionary[Variant, AudioEffectPanner] = {}
+var _audio_effects: Dictionary[Variant, Dictionary] = {}
+static var _missing_audio_effect_reported := false
 var _preview_hidden := {}
 var _preview_muted := {}
 var _preview_solo := ""
@@ -239,7 +241,8 @@ func set_preview_tracks(hidden: Dictionary, muted: Dictionary, solo: String) -> 
 	_preview_solo = solo
 
 
-func seek(time: float, playing := false, clock := {}) -> void:
+# 再生中に時刻を指定して移動するときは、素材の再生位置と音の残響をそろえて戻す。
+func seek(time: float, playing := false, clock := {}, seek_audio := false) -> void:
 	var at := clampf(time, 0.0, float(shot.get("duration", 0)))
 	var rewind := at < seconds
 	var preview := not _preview_hidden.is_empty() or not _preview_muted.is_empty() or not _preview_solo.is_empty()
@@ -255,7 +258,7 @@ func seek(time: float, playing := false, clock := {}) -> void:
 	if clock.has("scene"):
 		_collect_dialogue_frames(frame, _dialogue_frames)
 	_apply_frame(frame, _composition_resolution(frame.count))
-	_sync_audio(sounds, at, rewind)
+	_sync_audio(sounds, at, rewind, seek_audio)
 
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
@@ -2767,13 +2770,18 @@ static func _load_native_audio(path: String, header: String) -> AudioStreamWAV:
 
 
 # 同じ素材時刻が続く分割の境目は、再生中の音声プレーヤーを使い続ける。
-func _sync_audio(frames: Array, at: float, rewind := false) -> void:
+func _sync_audio(frames: Array, at: float, rewind: bool, seek_audio: bool) -> void:
 	var mix: Dictionary = shot.get("audio_mix", {})
 	var duck := float(mix.get("duck_music", 100.0)) / 100.0
 	var attenuate_music := duck < 1.0 and float(mix.get("voice", 100.0)) > 0.0 and _voice_audible(frames)
-	var active := {}
+	# 同じ時刻の素材を先に読み、後続のデコード中に先に並ぶ帯の再生が進まないようにする。
+	var streams: Array[AudioStream] = []
 	for frame: Dictionary in frames:
-		var stream := _audio_frame_stream(frame)
+		streams.append(_audio_frame_stream(frame))
+	var active := {}
+	for index in frames.size():
+		var frame: Dictionary = frames[index]
+		var stream := streams[index]
 		if stream == null:
 			continue
 		var offset: float = frame.offset
@@ -2789,15 +2797,21 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 			player = AudioStreamPlayer.new()
 			add_child(player)
 			_playing[frame.id] = player
-		_sync_audio_pan(frame, player)
-		if player.stream != stream:
+		var source_changed := player.stream != stream
+		var restart_effects := seek_audio and _audio_effects.has(frame.id)
+		var restart := rewind or restart_effects or source_jumped or source_changed or not player.playing \
+				or absf(player.get_playback_position() - offset) > 0.25
+		if restart and _audio_effects.has(frame.id):
+			_retire_audio_bus(frame.id, player)
+		var route_changed := _sync_audio_bus(frame, player)
+		if source_changed:
 			player.stream = stream
 		var group: String = frame.get("track", {}).get("audio_group", "")
 		var gain := float(frame.pose.volume) * (float(mix.get(group, 100.0)) / 100.0)
 		if group == "music" and attenuate_music:
 			gain *= duck
 		player.volume_db = linear_to_db(maxf(0.0001, gain))
-		if rewind or source_jumped or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
+		if restart or route_changed:
 			player.play(offset)
 	for id in _playing.keys():
 		if not active.has(id):
@@ -2805,20 +2819,77 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 	_audio_origins = active
 
 
-# 定位を使う帯だけを一時バスに送り、既存の音量・出力先を使う。
-func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
+# 必要な帯だけを一時バスへ送り、エフェクトの後で左右の定位を適用する。
+func _sync_audio_bus(frame: Dictionary, player: AudioStreamPlayer) -> bool:
+	var chain: Variant = frame.track.get("audio_effects", [])
+	var previous: Dictionary = _audio_effects.get(frame.id, {})
+	var effect: AudioEffect = previous.get("effect")
+	var chain_changed: bool = chain != previous.get("chain", [])
+	if chain_changed:
+		effect = _make_audio_effect(chain)
+	var panner: AudioEffectPanner = _audio_panners.get(frame.id)
 	var amount := float(frame.pose.pan) / Cuts.AUDIO_PAN_LIMIT
-	var effect: AudioEffectPanner = _audio_panners.get(frame.id)
-	if effect != null:
-		if not is_equal_approx(effect.pan, amount):
-			# パナーは同じ値を別のスレッドのミックスで直接読む。
-			AudioServer.lock()
-			effect.pan = amount
-			AudioServer.unlock()
-		return
-	if amount == 0.0 and frame.track.get("keys", {}).get("pan", []).is_empty():
-		return
-	var bus := "CutscenePan_%d" % player.get_instance_id()
+	var track_uses_pan: bool = amount != 0.0 or not frame.track.get("keys", {}).get("pan", []).is_empty()
+	# 途中でパナーを追加すると、Godot がバス上の全履歴を作り直す。
+	var needs_pan := effect != null or track_uses_pan or (panner != null and previous.is_empty())
+	var has_bus := panner != null
+	if not has_bus and effect == null and not needs_pan:
+		return false
+	var index := AudioServer.get_bus_index(player.bus) if has_bus else _add_audio_bus(player)
+	if index <= 0:
+		return false
+	if effect == null and not needs_pan:
+		player.bus = AudioServer.get_bus_send(index)
+		player.playback_type = AudioServer.PLAYBACK_TYPE_DEFAULT
+		AudioServer.remove_bus(index)
+		_audio_effects.erase(frame.id)
+		_audio_panners.erase(frame.id)
+		return true
+	if panner == null:
+		panner = AudioEffectPanner.new()
+		panner.pan = amount
+		AudioServer.add_bus_effect(index, panner)
+		_audio_panners[frame.id] = panner
+	elif not is_equal_approx(panner.pan, amount):
+		# パナーは同じ値を別のスレッドのミックスで直接読む。
+		AudioServer.lock()
+		panner.pan = amount
+		AudioServer.unlock()
+	if chain_changed:
+		# エフェクトを編集したら、この帯のバス上の処理を交換する。
+		if not previous.is_empty():
+			AudioServer.remove_bus_effect(index, 0)
+		if effect != null:
+			AudioServer.add_bus_effect(index, effect, 0)
+		if chain_changed:
+			_audio_effects.erase(frame.id)
+			if effect != null:
+				_audio_effects[frame.id] = {"effect": effect, "chain": chain.duplicate(true)}
+	if not has_bus:
+		player.stop()
+		player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+		player.bus = AudioServer.get_bus_name(index)
+	return not has_bus
+
+
+# 拡張が入っていない環境でも、素材と音量は既存のプレーヤーで再生できる。
+func _make_audio_effect(chain: Variant) -> AudioEffect:
+	if not chain is Array or chain.is_empty() or chain.size() > Cuts.AUDIO_EFFECT_LIMIT:
+		return null
+	if not ClassDB.class_exists(&"CutsceneAudioEffectNative"):
+		if not _missing_audio_effect_reported:
+			push_warning("演出の音声エフェクトに対応するネイティブ拡張がありません。素材は元の音で再生します。")
+			_missing_audio_effect_reported = true
+		return null
+	var effect := ClassDB.instantiate(&"CutsceneAudioEffectNative") as AudioEffect
+	if effect == null or not effect.call(&"configure", chain, roundi(AudioServer.get_mix_rate())):
+		return null
+	return effect
+
+
+# そのプレーヤー専用のバスを元の出力先につなぐ。
+func _add_audio_bus(player: AudioStreamPlayer) -> int:
+	var bus := "CutsceneAudio_%d" % player.get_instance_id()
 	while AudioServer.get_bus_index(bus) >= 0:
 		bus += "_"
 	var send := player.bus
@@ -2831,25 +2902,47 @@ func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
 		AudioServer.set_bus_send(index, send)
 	AudioServer.unlock()
 	if not added:
-		return
+		return -1
 	# 改名・効果の登録・削除は Godot がロックを取る。
 	AudioServer.set_bus_name(index, bus)
-	effect = AudioEffectPanner.new()
-	effect.pan = amount
-	AudioServer.add_bus_effect(index, effect)
-	_audio_panners[frame.id] = effect
-	player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
-	player.bus = bus
+	return index
 
 
-# 保持していたプレーヤーと、そのプレーヤーだけの定位バスを解放する。
+# 停止直後の短いフェードを古いバスで受け、新しい効果へ流さない。
+func _retire_audio_bus(id: Variant, player: AudioStreamPlayer) -> void:
+	var bus := player.bus
+	var index := AudioServer.get_bus_index(bus)
+	player.stop()
+	_audio_effects.erase(id)
+	_audio_panners.erase(id)
+	if index <= 0:
+		return
+	player.bus = AudioServer.get_bus_send(index)
+	AudioServer.set_bus_mute(index, true)
+	AudioServer.remove_bus_effect(index, 0)
+	var tree := get_tree()
+	if tree == null:
+		AudioServer.remove_bus(index)
+		return
+	var delay := maxf(0.08, AudioServer.get_time_to_next_mix() * 2.0)
+	# 場面が閉じても、SceneTreeタイマーから古いバスを返す。
+	tree.create_timer(delay, true, false, true).timeout.connect(func() -> void:
+		var retired := AudioServer.get_bus_index(bus)
+		if retired > 0:
+			AudioServer.remove_bus(retired))
+
+
+# 保持していたプレーヤーと、そのプレーヤー専用のバスを解放する。
 func _stop_audio(id: Variant) -> void:
 	var player: AudioStreamPlayer = _playing[id]
-	player.stop()
-	if _audio_panners.erase(id):
-		var index := AudioServer.get_bus_index(player.bus)
-		if index > 0:
-			AudioServer.remove_bus(index)
+	if _audio_effects.has(id):
+		_retire_audio_bus(id, player)
+	else:
+		player.stop()
+		if _audio_panners.erase(id):
+			var index := AudioServer.get_bus_index(player.bus)
+			if index > 0:
+				AudioServer.remove_bus(index)
 	player.queue_free()
 	_playing.erase(id)
 

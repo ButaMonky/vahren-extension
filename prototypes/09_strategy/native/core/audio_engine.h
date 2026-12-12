@@ -40,6 +40,20 @@ struct PlayOpts {
 struct EnvNode;
 struct FxNode;
 
+// 別のミキサーが渡すインターリーブ済みのステレオ float PCM 用。
+class AudioEffectChain {
+public:
+	AudioEffectChain();
+	~AudioEffectChain();
+
+	bool init(int sample_rate, const std::vector<Effect> &effects);
+	void process(const void *input, void *output, int frames);
+
+private:
+	struct State;
+	std::unique_ptr<State> state_;
+};
+
 class AudioEngine {
 public:
 	AudioEngine();

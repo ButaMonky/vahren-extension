@@ -1660,10 +1660,10 @@ func seek(seconds: float) -> void:
 			_preview_stops.append(float(marker.time))
 			_preview_waits.append(_preview_wait_of(marker))
 	_preview_clock = Clock.preview_at(_preview_stops, _preview_waits, duration, time)
-	_render_time()
+	_render_time(true)
 
 
-func _render_time() -> void:
+func _render_time(seek_audio := false) -> void:
 	_clock_label.text = "%.2f / %.2f 秒" % [time, shot.get("duration", 0)]
 	_sync_split_button()
 	_sync_marker_navigation()
@@ -1671,7 +1671,8 @@ func _render_time() -> void:
 	var clock := {} if _preview_stops.is_empty() else {
 		"e": _preview_clock.e, "stops": _preview_stops, "waits": _preview_clock.waits,
 		"play_loops": _playing and _preview_clock.waiting}
-	_canvas.seek(time, _playing and not _preview_clock.waiting, clock)
+	_canvas.seek(time, _playing and not _preview_clock.waiting, clock, seek_audio or _preview_audio_seek)
+	_preview_audio_seek = false
 	_sync_preview_choice()
 	_sync_preview_bounds()
 	_sync_property_rows()
@@ -2051,6 +2052,7 @@ func _release_preview_wait() -> void:
 
 
 var _preview_hold := {}
+var _preview_audio_seek := false
 
 
 func _finish_preview_hold() -> void:
@@ -2064,6 +2066,7 @@ func _finish_preview_hold() -> void:
 	var target := Clock.label_time(shot, goto) if not goto.is_empty() else -1.0
 	if target >= 0.0:
 		Clock.jump(_preview_clock, _preview_stops, target)
+		_preview_audio_seek = true
 	else:
 		Clock.release(_preview_clock)
 
