@@ -2878,7 +2878,7 @@ func _split_current_track() -> void:
 	_changed("トラックを分割", before)
 
 
-# #1221：選んだテキストの物の、再生位置より前（または後）を一度で取り除く。残す帯のID・キーの見た目は保つ。
+# 再生位置より前または後を取り除く。残す帯のIDと、キー・コマの再生時刻は保つ。
 func _trim_current_track(keep_after: bool) -> void:
 	var track := _current()
 	if track.is_empty() or (_trim_start.disabled if keep_after else _trim_end.disabled):
@@ -2926,8 +2926,8 @@ func _sync_split_button() -> void:
 	var trim_reason := reason
 	if trim_reason.is_empty() and track.get("locked", false):
 		trim_reason = "鍵をかけた帯は切り詰められません。"
-	elif trim_reason.is_empty() and track.kind != "text":
-		trim_reason = "今はテキストの物だけ切り詰められます（音や入れ子の演出は読み出し位置の確認が済んでから）。"
+	elif trim_reason.is_empty() and track.kind not in ["text", Cuts.FRAME_CLIP]:
+		trim_reason = "テキストとコマ送り素材（GIF・動画の映像など）を切り詰められます。"
 	if trim_reason.begins_with("先に分割"):
 		trim_reason = "先に切り詰める帯を選んでください。"
 	_action_state(_trim_start, trim_reason, "選んだ帯の、再生位置より前を取り除きます（開始を再生位置にします）。")

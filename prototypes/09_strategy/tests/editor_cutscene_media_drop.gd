@@ -82,10 +82,36 @@ func _run() -> void:
 		_check(editor.shot.tracks.is_empty(), "変換中に別の場面へ移動しても入れ先を取り違えない")
 		_check(DirAccess.get_directories_at("user://cutscene_imports") == import_folders,
 			"場面を切り替えると採用しなかった素材を回収する")
-	_verify_portable(folder, before, gif, video)
+	editor.edit_shot(before.duplicate(true))
+	_trim_media(editor)
+	_verify_portable(folder, editor.shot, gif, video)
 	editor.queue_free()
 	await create_timer(0.20).timeout
 	_finish()
+
+
+# 既存の切り詰めボタンで素材の両端を編集し、コマと編集履歴を確かめる。
+func _trim_media(editor: Control) -> void:
+	var gif_id: String = editor.shot.tracks[1].id
+	var video_id: String = editor.shot.tracks[2].id
+	editor.select_track(1)
+	editor.seek(0.12)
+	if not _check(not editor._trim_start.disabled, "GIFの開始を再生位置まで切り詰められる"):
+		return
+	editor._trim_start.pressed.emit()
+	_check(editor.shot.tracks[1].id == gif_id and is_equal_approx(editor.shot.tracks[1].start, 0.12)
+		and _gif_frame(editor, 0.07) == -1 and _gif_frame(editor, 0.13) == 1,
+		"GIFの前を落としても、残した部分は元の2コマ目から表示する")
+	_check(editor.undo_edit() and _gif_frame(editor, 0.07) == 0
+		and editor.redo_edit() and _gif_frame(editor, 0.07) == -1
+		and _gif_frame(editor, 0.13) == 1, "GIFの開始位置と再生コマをUndo/Redoで戻せる")
+	editor.select_track(2)
+	editor.seek(0.32)
+	if not _check(not editor._trim_end.disabled, "動画の終了を再生位置まで切り詰められる"):
+		return
+	editor._trim_end.pressed.emit()
+	_check(editor.shot.tracks[2].id == video_id and is_equal_approx(editor.shot.tracks[2].end, 0.32)
+		and float(editor.shot.tracks[3].end) > 0.32, "動画の帯だけの終了を切り詰める")
 
 
 # OS ドロップと同じ窓のシグナルを送れるよう内部ポインターを合わせる。
@@ -177,6 +203,8 @@ func _verify_portable(folder: String, shot: Dictionary, gif: String, video: Stri
 			"書き出した作品を元のGIF・動画なしで開く " + str(readback.problem)):
 		return false
 	var tracks: Array = readback.data.events[0].nodes[0].shot.tracks
+	_check(is_equal_approx(tracks[1].start, 0.12) and is_equal_approx(tracks[2].end, 0.32),
+		"移設後もGIFの開始位置と動画の終了位置を保つ")
 	var png: String = tracks[1].frame_clip.images[0].source
 	var wav: String = tracks[3].source
 	if not _check(png.begins_with(package) and wav.begins_with(package)
