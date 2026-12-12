@@ -523,11 +523,8 @@ func _rebuild() -> void:
 	_automatic_event_editor(event)
 	var start_options := _node_options()
 	_picker("最初の場面", start_options, event.start, func(id: String): event.start = id)
-	var chapters := {"": "なし"}
-	for e: Dictionary in scenario.events:
-		if e.id != event.id:
-			chapters[e.id] = e.get("name", e.id)
-	_picker("イベント共通の次章", chapters, event.get("next_event", ""), func(id: String): event.next_event = id)
+	var chapters := _chapter_options(event.id)
+	_picker("イベント共通の次章", chapters, event.get("next_event", ""), func(id: String): event.next_event = id).name = &"EventNextEvent"
 	for side: Dictionary in scenario.get("factions", []):
 		if side.get("neutral", false) or side.get("dormant", false):
 			continue
@@ -1134,6 +1131,23 @@ func _set_ending_chapter(id: Variant, node: Dictionary) -> void:
 		node.erase("next_event")
 	else:
 		node.next_event = id
+
+
+# #1260：次章の候補（IDと表示名）。同じ表示名のイベントが並ぶときだけ、名前にIDを添えて見分けられるようにする。
+# 「なし」など決まった項目と同じ名前のイベントにもIDを添える。値はIDのままなので、並び順を変えても接続先は変わらない。
+func _chapter_options(current_id: String) -> Dictionary:
+	var chapters := {"": "なし"}
+	var name_counts := {"なし": 1, "イベント共通の設定を使う": 1, "この結末で終える": 1}
+	for e: Dictionary in scenario.events:
+		if e.id == current_id:
+			continue
+		var label: String = e.get("name", e.id)
+		chapters[e.id] = label
+		name_counts[label] = int(name_counts.get(label, 0)) + 1
+	for id: String in chapters.keys():
+		if not id.is_empty() and int(name_counts[chapters[id]]) > 1:
+			chapters[id] = "%s（%s）" % [chapters[id], id]
+	return chapters
 
 
 func _node_options() -> Dictionary:
