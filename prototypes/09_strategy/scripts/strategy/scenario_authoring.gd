@@ -100,13 +100,14 @@ func set_base_owner(base: Dictionary, owner: String) -> bool:
 
 
 # allow_draft は制作の［開く…］だけが使う。下書きの外枠を確かめ、中の作品データを開く。
-# 制作画面で開いた作品に限り、行き先が切れた選択肢を編集できる。
+# 制作画面で開いた作品に限り、選択肢と結末の切れた行き先を編集できる。
 func open_for_editing(path: String) -> Error:
-	return open(path, true, true, true, true, true)
+	return open(path, true, true, true, true, true, true)
 
 
 func open(path: String, allow_unresolved_refs := false, allow_missing_assets := false,
-		allow_draft := false, allow_missing_choice_destinations := false, allow_damaged_particle_images := false) -> Error:
+		allow_draft := false, allow_missing_choice_destinations := false, allow_damaged_particle_images := false,
+		allow_missing_ending_chapters := false) -> Error:
 	problem = ""
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
@@ -124,7 +125,8 @@ func open(path: String, allow_unresolved_refs := false, allow_missing_assets := 
 			return ERR_INVALID_DATA
 		draft_info = _draft_summary(content, path)
 		content = content.data
-	problem = validate(content, allow_unresolved_refs, allow_missing_choice_destinations, allow_damaged_particle_images)
+	problem = validate(content, allow_unresolved_refs, allow_missing_choice_destinations,
+		allow_damaged_particle_images, allow_missing_ending_chapters)
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
 	var opened: Dictionary = content
@@ -392,7 +394,7 @@ func validate_switch_maps() -> String:
 
 
 static func validate(value: Variant, allow_unresolved_refs := false, allow_missing_choice_destinations := false,
-		allow_damaged_particle_images := false) -> String:
+		allow_damaged_particle_images := false, allow_missing_ending_chapters := false) -> String:
 	if value is Dictionary and value.get("format") == DRAFT_FORMAT:
 		return DRAFT_REJECTED
 	if not value is Dictionary or value.get("format") != "vahren-strategy" or value.get("version") != 1:
@@ -563,7 +565,8 @@ static func validate(value: Variant, allow_unresolved_refs := false, allow_missi
 			if not problem.is_empty():
 				return "開始人材「%s」：%s" % [id, problem]
 			seen[id] = true
-	return _validate_events(value, bases, allow_unresolved_refs, allow_missing_choice_destinations)
+	return _validate_events(value, bases, allow_unresolved_refs, allow_missing_choice_destinations,
+		allow_missing_ending_chapters)
 
 
 # 作品の検査と設定画面で、同じ配置・所属を使って開始できる人材を選ぶ。
@@ -655,7 +658,7 @@ static func _validate_unit_defs(custom: Dictionary, stock: Dictionary) -> String
 
 
 static func _validate_events(value: Dictionary, bases: Dictionary, allow_unresolved_refs: bool,
-		allow_missing_choice_destinations: bool) -> String:
+		allow_missing_choice_destinations: bool, allow_missing_ending_chapters: bool) -> String:
 	var events: Variant = value.get("events", [])
 	var intro: Variant = value.get("intro_events", {})
 	if not events is Array or not intro is Dictionary:
@@ -675,7 +678,11 @@ static func _validate_events(value: Dictionary, bases: Dictionary, allow_unresol
 		if not _optional_base(entry, "next_event", ids):
 			return "結末の後に開くイベントが見つかりません。"
 		for node: Dictionary in entry.nodes:
-			if node.kind == "end" and (not _optional_base(node, "next_event", ids) or node.get("next_event") == entry.id):
+			if node.kind != "end":
+				continue
+			var next_chapter: String = node.get("next_event", "")
+			if next_chapter == entry.id or (not _optional_base(node, "next_event", ids)
+					and (not allow_missing_ending_chapters or next_chapter.strip_edges().is_empty())):
 				return "イベント「%s」の結末「%s」の次の章を確認してください。" % [entry.id, node.id]
 	for id: Variant in intro.values():
 		if not ids.has(id):

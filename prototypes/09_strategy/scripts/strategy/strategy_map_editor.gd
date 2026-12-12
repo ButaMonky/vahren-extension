@@ -1590,8 +1590,8 @@ func _load(path: String) -> void:
 		if not _normal_save_problem().is_empty():
 			_inspect_project.call_deferred()
 	elif not Document.validate(candidate.data, true).is_empty():
-		# 制作用の読込では受け付けた選択肢を、既存の検査で案内する。
-		_status.text = "行き先が見つからない選択肢を、作品の検査から直してください。"
+		# 制作画面では、読み込めた場面や次章の参照切れを作品の検査に案内する。
+		_status.text = "行き先が見つからない場面があります。作品の検査から直してください。"
 		_inspect_project.call_deferred()
 
 
