@@ -26,11 +26,14 @@ static func same_identity(a: Variant, b: Variant) -> bool:
 
 
 # 選択肢には場面の表示名と長さを添え、保存には変わらないIDだけを使う。
+# #1182：表示名が同じ場面がほかにあるときだけ、イベントIDと場面IDを添えて見分けられるようにする。
 static func choices(project: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	for entry: Dictionary in _index(project).values():
-		result.append({"event": entry.event, "node": entry.node, "label": entry.label,
-			"duration": float(entry.shot.get("duration", 0.0))})
+	var indexed := _index(project)
+	for key: Array in indexed:
+		var entry: Dictionary = indexed[key]
+		result.append({"event": entry.event, "node": entry.node, "label": _scene_name(indexed, key),
+			"duration": float(entry.shot.get("duration", 0.0)), "shared_name": _scene_name(indexed, key) != entry.label})
 	return result
 
 

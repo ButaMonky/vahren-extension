@@ -7038,8 +7038,10 @@ func _choose_composition(track: Dictionary = {}, insert_at := -1, nested_path: A
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(notice)
 	for choice: Dictionary in choices:
-		picker.add_item(choice.label)
+		# #1182：同じ表示名の候補は、IDに加えて長さも行に出して選ぶ前に見分けられるようにする。
+		picker.add_item("%s　%.2f秒" % [choice.label, choice.duration] if choice.shared_name else choice.label)
 		var index := picker.item_count - 1
+		picker.set_item_tooltip(index, "イベントID：%s　場面ID：%s　長さ %.2f秒" % [choice.event, choice.node, choice.duration])
 		var reference := {"event": choice.event, "node": choice.node}
 		picker.set_item_metadata(index, reference)
 		if track.get("shot_ref", {}) == reference:
