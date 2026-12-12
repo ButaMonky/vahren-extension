@@ -165,6 +165,11 @@ func _show_choice(view: Control) -> bool:
 		and _press(view, "次へ") and _shows(view, QUESTION)
 
 
+# 本文を編集した派生試験では、移設後も同じ本文を要求する。
+func _expected_shot_text() -> String:
+	return SHOT_TEXT
+
+
 # 移設した作品を作者画面でも開き、作った台本と演出を再編集できる形で確かめる。
 func _author_and_move(map_path: String) -> String:
 	var moved := await super._author_and_move(map_path)
@@ -189,7 +194,7 @@ func _author_and_move(map_path: String) -> String:
 			return ""
 		_selected_row(events._nodes, "演出", "街道の演出")
 		var shot: Dictionary = events._shot.shot
-		if not _check(shot.get("tracks", []).size() == 1 and shot.tracks[0].properties.text == SHOT_TEXT,
+		if not _check(shot.get("tracks", []).size() == 1 and shot.tracks[0].properties.text == _expected_shot_text(),
 				"開き直した作品に作者のテキスト帯が残る"):
 			return ""
 	return moved
