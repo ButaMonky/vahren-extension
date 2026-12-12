@@ -282,7 +282,7 @@ func _holder_rewind() -> void:
 	var saved_tick := int(sim._rewind.saves[archer].native_tick)
 	for i in 30:
 		sim.step()
-	sim._timers.put(holder, "boom", sim.native_tick + 1, archer, sim.type_ids[sim.utype[archer]])
+	sim._timers.put(holder, "boom", sim.native_tick + 1, archer, sim.type_ids[sim.utype[archer]], sim.utype[archer])
 	sim.view_events.clear()
 	sim.step()
 	var rewinds := sim.view_events.filter(func(ev: Dictionary) -> bool: return ev.type == "rewind")
