@@ -794,7 +794,7 @@ static func _inspect_hidden_battle_bases(out: Array[Dictionary], events: Diction
 		# 同じイベントの Lua変更ごとに、その後に進める場面を集める。
 		var after_effect := {}
 		for at: Array in reveals:
-			if at[0] == id:
+			if at[0] == id and from_start.has(at[1]):
 				after_effect[at[1]] = _walk_scenes(links.get(at[1], []), links)
 		for node: Dictionary in event.nodes:
 			if node.kind != "battle" or not hidden.has(node.base) or not from_start.has(node.id):
@@ -840,7 +840,7 @@ static func _lua_revealed_bases(source: String) -> Dictionary:
 static func _revealed_elsewhere(reveals: Dictionary, after_effect: Dictionary, event_id: String,
 		node_id: String, base: String) -> bool:
 	for at: Array in reveals:
-		if at[0] == event_id and after_effect[at[1]].has(node_id):
+		if at[0] == event_id and (not after_effect.has(at[1]) or after_effect[at[1]].has(node_id)):
 			continue
 		if reveals[at].has(base) or reveals[at].has(ANY_BASE):
 			return true
@@ -897,7 +897,10 @@ static func _scene_links(node: Dictionary) -> Array:
 			return routes
 		"branch": return [node.get("yes"), node.get("no")]
 		"choice":
-			return _records(node.get("options")).map(func(option: Dictionary) -> Variant: return option.get("next"))
+			# 本編が表示しない空欄は経路に数えない。行き先の参照は個別検査で扱う。
+			var options := _records(node.get("options")).filter(
+				func(option: Dictionary) -> bool: return not Flow.is_blank_label(option.get("label")))
+			return options.map(func(option: Dictionary) -> Variant: return option.get("next"))
 	return []
 
 
