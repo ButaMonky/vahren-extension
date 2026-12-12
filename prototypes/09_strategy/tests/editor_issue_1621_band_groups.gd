@@ -95,7 +95,8 @@ func _select_and_move() -> void:
 	var label := first
 	label.x = 48.0
 	_click(other, false)
-	_click(label, false)
+	_click(other)
+	_click(label)
 	_check(_pair(), "一段目の段名から二段とも選ぶ")
 	_click(other)
 	_check(_board._band_selection == {"first": true, "second": true, "other": true}, "組に別の帯を追加する")

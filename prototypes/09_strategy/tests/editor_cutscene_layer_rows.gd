@@ -47,7 +47,7 @@ func run() -> void:
 	check(board.channel == "x" and is_equal_approx(float(board.shot.tracks[1].keys.x[0][0]), 0.75), "項目行で中間点を選んで移動")
 	check(board.undo_edit() and board.shot.tracks[1].keys.x[0][0] == 0.5, "中間点の移動を取り消せる")
 	await capture("expanded")
-	click(timeline, point(timeline, "letter", 48.0))
+	click(timeline, point(timeline, "letter", timeline.pixel(3.0)))
 	var to := Vector2(timeline.pixel(3.0), timeline.HEADER + (timeline.layer_slot(5) + 0.5) * timeline.ROW)
 	drag(timeline, point(timeline, "letter", timeline.pixel(3.0)), to)
 	check(ids(board) == ["sky", "bell", "tint", "letter"] and board._current().id == "letter" and board.shot.tracks[3].layer == 5,
@@ -55,7 +55,7 @@ func run() -> void:
 	check(board.undo_edit() and ids(board) == ["sky", "letter", "bell", "tint"], "ドラッグを取り消せる")
 	drag(timeline, point(timeline, "letter", timeline.pixel(3.0)), point(timeline, "bell", timeline.pixel(3.0)))
 	check(ids(board) == ["sky", "letter", "bell", "tint"] and int(board.shot.tracks[1].get("layer", 2)) == 2, "ほかの物と重なる段へは移らない")
-	click(timeline, point(timeline, "letter", 48.0))
+	click(timeline, point(timeline, "letter", timeline.pixel(3.0)))
 	var shortcut := InputEventKey.new()
 	shortcut.keycode = KEY_DOWN
 	shortcut.ctrl_pressed = true
@@ -78,9 +78,9 @@ func run() -> void:
 	choose_layer(timeline, "bell", "単独で表示")
 	check(board._preview_muted_ids.has("bell") and board._preview_solo_id == "bell", "音と単独試聴の下見ボタンが働く")
 	board._reset_track_preview()
-	button(timeline, point(timeline, "letter", 48.0), true, MOUSE_BUTTON_LEFT, true)
+	choose_layer(timeline, "letter", "レイヤー名を変更")
 	var name_field: LineEdit = board.find_child("StoryLayerName", true, false)
-	if check(name_field != null, "段の名前をダブルクリックで開く"):
+	if check(name_field != null, "段の名前を右クリックメニューから開く"):
 		name_field.text = "合図の字幕"
 		name_field.text_submitted.emit(name_field.text)
 		check(board.shot.tracks[1].name == "合図の字幕", "作者の名前を保存する")

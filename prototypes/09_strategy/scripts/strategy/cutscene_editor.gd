@@ -371,7 +371,10 @@ class Timeline extends Control:
 	var rows: Array[Dictionary] = []
 	var _band_slots: Array[int] = []
 	var _expanded := {}
-	var _order_pointer := Vector2.ZERO
+	var _order_source := -1
+	var _order_layers: Array[int] = []
+	var _order_moved := false
+	var _order_alt := false
 	var _order_drag := false
 	var _order_target := -1
 	var _drag_key_x := -1.0
@@ -527,6 +530,8 @@ class Timeline extends Control:
 		var last_layer := 0
 		for index in track_layers.size():
 			var layer := track_layers[index]
+			if _order_drag:
+				layer = workbench._reordered_layer(layer, _order_source, _order_target)
 			var members: Array[int] = members_by_layer.get_or_add(layer, [] as Array[int])
 			members.append(index)
 			last_layer = maxi(last_layer, layer)
@@ -637,7 +642,7 @@ class Timeline extends Control:
 				var label: String = workbench._preview_track_label(track)
 				if track.kind == Cuts.REGION_GLOW:
 					label += "\n発光の帯は、今は段の位置に関係なくテキスト以外の全部にかかります。"
-				return "段%d：%s\n下の段ほど手前に描きます。1つの段に物を時間をずらして何個でも置けます。" % [int(row.layer), label]
+				return "段%d：%s\nクリックで表示切替、ドラッグで並べ替え。Ctrlで段内選択、Altで他の段の表示切替。" % [int(row.layer), label]
 		return tooltip_text
 
 
@@ -868,6 +873,15 @@ class Timeline extends Control:
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
 			return
+		if _order_drag:
+			if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+				_clear_layer_drag()
+			elif event is InputEventMouseMotion:
+				_update_layer_drag(event.position)
+			elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+				_finish_layer_drag(event.position)
+			accept_event()
+			return
 		if workbench._display == 0 and _band_box_input(event):
 			accept_event()
 			return
@@ -999,21 +1013,10 @@ class Timeline extends Control:
 	# 左端の操作と段の移動を、帯の時間方向のドラッグより先に扱う。
 	func _layer_input(event: InputEvent) -> bool:
 		if event is InputEventMouseMotion:
-			if _order_drag:
-				_order_target = _drop_slot(event.position) if absf(event.position.y - _order_pointer.y) >= 5.0 else -1
-				queue_redraw()
-				return true
 			return _drag_key_x >= 0.0
 		if not event is InputEventMouseButton:
 			return false
 		if event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
-			if _order_drag:
-				_order_drag = false
-				if absf(event.position.y - _order_pointer.y) >= 5.0:
-					workbench._move_bands_to(_drop_slot(event.position))
-				_order_target = -1
-				queue_redraw()
-				return true
 			if _drag_key_x >= 0.0:
 				var from := _drag_key_x
 				_drag_key_x = -1.0
@@ -1040,12 +1043,9 @@ class Timeline extends Control:
 			else:
 				workbench._open_add_menu(int(row.layer), time_at(event.position.x))
 			return true
-		if index < 0:
-			return event.position.x < LABELS
-		var track: Dictionary = workbench.shot.tracks[index]
-		var locked: bool = track.get("locked", false)
 		if not prop.is_empty():
-			if locked:
+			var track: Dictionary = workbench.shot.tracks[index]
+			if track.get("locked", false):
 				return true
 			grab_focus()
 			if event.shift_pressed and event.position.x >= LABELS:
@@ -1066,28 +1066,53 @@ class Timeline extends Control:
 		if event.position.x >= LABELS:
 			return false
 		grab_focus()
-		if not locked:
-			if event.double_click:
-				workbench._rename_layer(track)
-			else:
-				var add: bool = event.is_command_or_control_pressed()
-				if add or not workbench._band_selection.has(track.id):
-					workbench._select_band(index, add)
-				else:
-					workbench._key_selection.clear()
-					workbench.select_track(index)
+		_order_source = int(row.layer)
+		_order_target = _order_source
+		_order_moved = false
+		_order_alt = event.alt_pressed
+		_order_layers.clear()
+		for entry in rows:
+			_order_layers.append(entry.layer)
+		_order_drag = true
+		queue_redraw()
 		return true
 
 
-	# 開いた項目行は同じ帯に属するため、次の帯の手前を挿入位置にする。
-	func _drop_slot(point: Vector2) -> int:
-		var row := _row_data(point)
-		if row.is_empty():
-			return 0 if point.y < HEADER else _band_slots.size()
-		if not String(row.prop).is_empty():
-			return int(row.track) + 1
-		var top := HEADER + _row_at(point) * ROW
-		return int(row.track) + (1 if point.y >= top + ROW * 0.5 else 0)
+	# 押し始めの段番号を使い、展開行の高さが移動しても行先を安定させる。
+	func _update_layer_drag(point: Vector2) -> void:
+		var slot := clampi(_row_at(point), 0, _order_layers.size() - 1)
+		var target := _order_layers[slot]
+		if target == _order_target:
+			return
+		_order_moved = true
+		_order_target = target
+		if target != _order_source:
+			var changes: Dictionary = workbench._layer_reorder_changes(_order_source, target)
+			if changes.is_empty() or not workbench._clip_edit_problem(changes, []).is_empty():
+				_order_target = _order_source
+		sync_rows()
+		queue_redraw()
+
+
+	# 仮の並びだけを戻す。移動確定はボタンを離したときに一度だけ行う。
+	func _clear_layer_drag() -> void:
+		_order_drag = false
+		_order_target = -1
+		_order_layers.clear()
+		sync_rows()
+		queue_redraw()
+
+
+	func _finish_layer_drag(point: Vector2) -> void:
+		_update_layer_drag(point)
+		var target := _order_target
+		_clear_layer_drag()
+		if _order_moved:
+			if target != _order_source:
+				workbench._move_layer(_order_source, target)
+		elif point.x >= 0 and point.x < LABELS and _row_at(point) >= 0 and _row_at(point) < rows.size():
+			if not rows[_row_at(point)].members.is_empty():
+				workbench._toggle_layer_preview(_order_source, _order_alt)
 
 
 	func _marker_at(x: float) -> int:
@@ -1351,12 +1376,15 @@ class Timeline extends Control:
 			var members: Array = item.members
 			var active: bool = workbench.selected in members
 			var shade := Color("#3c4054") if active else Color("#404040")
+			var hidden := not members.is_empty()
 			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
 			for i: int in members:
 				var track: Dictionary = tracks[i]
 				var selected: bool = i == workbench.selected
 				var ink := Color("#303fd0") if selected else Color("#30399e")
 				var state: String = workbench._preview_state(track)
+				if state.is_empty() or state == "単独":
+					hidden = false
 				if not state.is_empty():
 					ink = Color("#ffd283") if state == "単独" else Color("#77838a")
 				var band := _band_rect(track, top)
@@ -1387,8 +1415,12 @@ class Timeline extends Control:
 				if not workbench._key_selection.is_empty():
 					tracks_by_id[track.id] = [Cuts.key_origin(track), top + ROW * 0.5]
 			# 段名を左に寄せ、表示・鍵などは段名の右クリックにまとめる。
-			_draw_header_box(Rect2(0, top - 1, LABELS, ROW + 1), shade if active else Color("4a4a4a"))
-			draw_string(font, Vector2(5, top + 21), "Layer%d" % int(item.layer), 0, LABELS - 10, 14, Color.WHITE)
+			var face := shade if active else Color("4a4a4a")
+			if _order_drag and item.layer == _order_target:
+				face = Color("585858")
+			_draw_header_box(Rect2(0, top - 1, LABELS, ROW + 1), face)
+			var label_color := Color.WHITE.lerp(face, 2.0 / 3.0) if hidden else Color.WHITE
+			draw_string(font, Vector2(5, top + 21), "Layer%d" % int(item.layer), 0, LABELS - 10, 14, label_color)
 		for row in range(visible.x, visible.y):
 			var item := rows[row]
 			if not String(item.prop).is_empty():
@@ -3173,30 +3205,68 @@ func _move_selected_track(direction: int) -> void:
 
 
 
-func _move_bands_to(slot: int) -> void:
-	# 帯のドラッグ移動。段の方式では「その段の位置へ、選んだ帯の段ごと移す」（_move_layer へ回す）。
-	var current := _current()
-	if current.is_empty() or current.get("locked", false):
-		return
-	var from := Layers.of(shot, current)
-	var to := clampi(slot + 1, Layers.LAYER_MIN, Layers.row_count(shot))
-	_move_layer(from, to)
+# 表示だけを切り替える。音声は消音、映像は非表示にし、作品や履歴には書き込まない。
+func _toggle_layer_preview(layer: int, others: bool) -> void:
+	var layers := Layers.layers_in_track_order(shot)
+	var hide := false
+	for i in layers.size():
+		var own := layers[i] == layer
+		if (others and own) or (not others and not own):
+			continue
+		var track: Dictionary = shot.tracks[i]
+		var states := _preview_muted_ids if track.kind == "audio" else _preview_hidden_ids
+		if not states.has(track.id):
+			hide = true
+			break
+	for i in layers.size():
+		var track: Dictionary = shot.tracks[i]
+		var own := layers[i] == layer
+		if not own and not others:
+			continue
+		var states := _preview_muted_ids if track.kind == "audio" else _preview_hidden_ids
+		if hide and (not others or not own):
+			states[track.id] = true
+		else:
+			states.erase(track.id)
+		if track.id == _preview_solo_id and (others or hide):
+			_preview_solo_id = ""
+	_refresh_track_preview()
+
+
+# ドラッグ中の描画と確定時で同じ並びを使う。
+func _reordered_layer(layer: int, from: int, to: int) -> int:
+	if layer == from:
+		return to
+	if from < layer and layer <= to:
+		return layer - 1
+	if to <= layer and layer < from:
+		return layer + 1
+	return layer
 
 
 # 段 from の中身を段 to へ移し、間の段を1つずつずらす。
 func _move_layer(from: int, to: int) -> void:
 	if from == to:
 		return
-	var changes := {}
-	for track: Dictionary in shot.tracks:
-		var layer := Layers.of(shot, track)
-		if layer == from:
-			changes[track.id] = {"layer": to}
-		elif from < to and layer > from and layer <= to:
-			changes[track.id] = {"layer": layer - 1}
-		elif from > to and layer >= to and layer < from:
-			changes[track.id] = {"layer": layer + 1}
+	var changes := _layer_reorder_changes(from, to)
+	if changes.is_empty():
+		_show_track_status("鍵のかかった段を動かせません。")
+		return
 	_commit_layer_changes(changes, "段を並べ替え")
+
+
+# 間にある段も動くため、施錠は移動範囲全体で調べる。
+func _layer_reorder_changes(from: int, to: int) -> Dictionary:
+	var changes := {}
+	var layers := Layers.layers_in_track_order(shot)
+	for index in layers.size():
+		var track: Dictionary = shot.tracks[index]
+		var target := _reordered_layer(layers[index], from, to)
+		if target != layers[index]:
+			if track.get("locked", false):
+				return {}
+			changes[track.id] = {"layer": target}
+	return changes
 
 
 # 段の変更を試し、クリッピングを壊すときは選択も履歴も保つ。
@@ -3320,6 +3390,8 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 			visual = shot.tracks.find_custom(func(other: Dictionary) -> bool:
 				return other.kind != "audio" and Layers.of(shot, other) == layer)
 		var shown := visual >= 0 and not _preview_hidden_ids.has(shot.tracks[visual].id)
+		popup.add_item("レイヤー名を変更", 6)
+		popup.set_item_disabled(popup.item_count - 1, locked)
 		var checked := [_timeline._expanded.has(track.id), shown,
 			not _preview_muted_ids.has(track.id), locked, _preview_solo_id == track.id]
 		popup.add_separator()
@@ -3329,6 +3401,9 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 			popup.add_check_item(Terms.text(Timeline.ROW_BUTTONS[button]), Timeline.ROW_ACTION_BASE + button)
 			popup.set_item_checked(popup.item_count - 1, checked[button])
 	popup.id_pressed.connect(func(action: int):
+		if action == 6 and index >= 0 and not locked:
+			_rename_layer(shot.tracks[index])
+			return
 		if action >= Timeline.ROW_ACTION_BASE:
 			var button := action - Timeline.ROW_ACTION_BASE
 			if index >= 0 and button < Timeline.ROW_BUTTONS.size():
