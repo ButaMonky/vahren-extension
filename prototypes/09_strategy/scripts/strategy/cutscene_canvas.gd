@@ -2774,9 +2774,14 @@ func _sync_audio(frames: Array, at: float, rewind: bool, seek_audio: bool) -> vo
 	var mix: Dictionary = shot.get("audio_mix", {})
 	var duck := float(mix.get("duck_music", 100.0)) / 100.0
 	var attenuate_music := duck < 1.0 and float(mix.get("voice", 100.0)) > 0.0 and _voice_audible(frames)
-	var active := {}
+	# 同じ時刻の素材を先に読み、後続のデコード中に先に並ぶ帯の再生が進まないようにする。
+	var streams: Array[AudioStream] = []
 	for frame: Dictionary in frames:
-		var stream := _audio_frame_stream(frame)
+		streams.append(_audio_frame_stream(frame))
+	var active := {}
+	for index in frames.size():
+		var frame: Dictionary = frames[index]
+		var stream := streams[index]
 		if stream == null:
 			continue
 		var offset: float = frame.offset

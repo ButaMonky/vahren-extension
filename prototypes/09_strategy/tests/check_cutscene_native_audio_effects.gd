@@ -24,8 +24,21 @@ var _burst: String
 var _tone: String
 var _other: String
 var _silence: String
-var _canvas: Control
+var _canvas: DecoderOrderProbe
 var _capture := AudioEffectCapture.new()
+
+
+class DecoderOrderProbe extends Canvas:
+	var observe_load_order := false
+	var observed_second_source := false
+	var first_started_early := false
+
+	func _audio_frame_stream(frame: Dictionary) -> AudioStream:
+		if observe_load_order and frame.id == "other":
+			observed_second_source = true
+			var first: AudioStreamPlayer = _playing.get("fx")
+			first_started_early = first != null and first.playing
+		return super._audio_frame_stream(frame)
 
 
 # オートロードの準備が終わってから試験を始める。
@@ -56,7 +69,7 @@ func _run() -> void:
 		var capture_index := AudioServer.get_bus_effect_count(BUS_MASTER)
 		var buses := AudioServer.bus_count
 		AudioServer.add_bus_effect(BUS_MASTER, _capture)
-		_canvas = Canvas.new()
+		_canvas = DecoderOrderProbe.new()
 		root.add_child(_canvas)
 		_check_validation()
 		if native:
@@ -110,7 +123,13 @@ func _check_echo() -> void:
 	var other := _track("other", _other)
 	var buses := AudioServer.bus_count
 	await _prepare(_shot([plain, other]))
+	_canvas.observe_load_order = true
 	_canvas.seek(0.0, true)
+	# 素材を初めて読み込む間の無音が、短い原音の採取区間に入らないようにする。
+	_capture.clear_buffer()
+	_canvas.observe_load_order = false
+	_check(_canvas.observed_second_source and not _canvas.first_started_early,
+		"同じ時刻の別音源を読む間、先の帯を再生しない")
 	var dry: PackedVector2Array = await _take_pcm(0.43)
 
 	var affected := plain.duplicate(true)
@@ -121,6 +140,7 @@ func _check_echo() -> void:
 	divided.shot.tracks[1].properties.pan = 100.0
 	await _prepare(divided.shot)
 	_canvas.seek(0.0, true)
+	_capture.clear_buffer()
 	var player: AudioStreamPlayer = _canvas._playing.get("fx")
 	var unaffected: AudioStreamPlayer = _canvas._playing.get("other")
 	var effect := _effect(player)
