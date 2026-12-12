@@ -39,8 +39,13 @@ const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
 const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
 const BattleRewind := preload("res://scripts/battle_rewind.gd")
 # 読める途中保存の最新の版。巻き戻しを使った戦闘だけ版6（rewound_ticks を持つ）で書き、それ以外は版5のまま（#1427）。
-const CHECKPOINT_VERSION := 6
+#   勝ち条件の占領の進みがある戦闘は版7（objective_progress を持つ。rewound_ticks は巻き戻したときだけ）。
+const CHECKPOINT_VERSION := 7
 const CHECKPOINT_BASE_VERSION := 5
+const MAX_OBJECTIVE_BITS := 16
+# 1つだけ立っているビット 2^k を 37 で割った余り → k（2^0〜2^35 の余りはすべて違う）。占領の数えで使う。
+const OBJECTIVE_BIT_OF: PackedInt32Array = [-1, 0, 1, 26, 2, 23, 27, 32, 3, 16, 24, 30, 28, 11, 33, 13, 4, 7, 17,
+	35, 25, 22, 31, 15, 29, 10, 12, 6, 34, 21, 14, 9, 5, 20, 8, 19, 18]
 const CHECKPOINT_LIMIT := 128 * 1024 * 1024
 var checkpoint_problem := ""
 var _checkpoint_origin := PackedByteArray()
@@ -173,6 +178,13 @@ var _attack_team := 0
 var _scripted_winner := -1
 var objectives: Array = []                # 勝ち条件（battle_objectives.gd）。どれか1つで決着
 var _objective_marks := {}                # 目印の名前 → 戦闘設定の部隊の並び
+var _objective_progress := PackedInt32Array()  # 条件ごとの占領の進み（take・hold の刻み数。ほかは 0）
+var _objective_targets: Array = []        # 条件ごとの今の地図での対象（_bind_objectives で作る）
+var _objective_cells := PackedInt32Array()  # マス番号 → そこを範囲に含む take・hold の条件のビット（最大16件）
+var _objective_fixed := PackedByteArray()   # ユニットの番号 → 耐久物のユニットなら 1（占領の数に入れない）
+var _objective_zone_count := 0            # take・hold で範囲を持つ条件の数（0 なら数えない）
+var objective_warnings := PackedStringArray()  # 存在しない名前の警告（試験で数える。表示には使わない）
+var objective_result := {}                # 勝ち条件で決着したとき {"index", "kind"}。それ以外は空
 var stage_squad_ids := PackedInt32Array()  # 戦闘設定の並び → 実際の部隊番号。配置できなかった部隊は -1
 
 
@@ -783,6 +795,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	structures.link_units()
 	siege.setup(self, stage)
 	_setup_rewind()
+	_setup_objectives()
 
 
 # 出撃した部隊の隊長と兵へ、レベルの能力（レベル L の能力 − 基本値）と兵ごとの伸ばした分を戦闘の計算に渡す。
@@ -1065,18 +1078,46 @@ func battle_person_in_area(person: String, area: String) -> bool:
 	return unit >= 0 and bounds.has_point(Vector2i(pos[unit].floor()))
 
 
-# 勝ち条件のどれか1つが成立したら、その側の勝ちで決着する。同じ刻みに複数成立したら、並びの先のもの。
+# 勝ち条件を調べて、成立したものがあれば決着する（BATTLE-OBJECTIVES-2 §2.5）。
+#   take・hold の進みは成立の有無に関わらず全部数える。同じ刻みに成立したものの勝つ側がすべて同じならその側、
+#   攻め側の勝ちと守り側の勝ちが混ざったら守り側の勝ち（相打ちは守り側）。
 func _check_objectives() -> void:
-	for entry: Dictionary in objectives:
-		if _objective_met(entry):
-			if native.has_method("resolve_battle"):
-				native.resolve_battle(_attack_team if entry.winner == "attack" else 1 - _attack_team)
-				_pull()
-			return
+	_count_objective_zones()
+	var first_attack := -1
+	var first_defend := -1
+	for i in objectives.size():
+		var entry: Dictionary = objectives[i]
+		if not _objective_met(i, entry):
+			continue
+		if entry.winner == "attack":
+			if first_attack < 0:
+				first_attack = i
+		elif first_defend < 0:
+			first_defend = i
+	var chosen := first_defend if first_defend >= 0 else first_attack
+	if chosen < 0 or not native.has_method("resolve_battle"):
+		return
+	var side: String = objectives[chosen].winner
+	objective_result = {"index": chosen, "kind": String(objectives[chosen].kind)}
+	native.resolve_battle(_attack_team if side == "attack" else 1 - _attack_team)
+	_pull()
+
+
+# 条件 i が今の刻みで成立しているか。take・hold は進み（_count_objective_zones で数えた後）で決める。
+func _objective_met(i: int, entry: Dictionary) -> bool:
+	match String(entry.kind):
+		"defeat":
+			return _objective_defeated(entry)
+		"destroy":
+			return _objective_destroyed(i)
+		"take", "hold":
+			var target: Dictionary = _objective_targets[i] if i < _objective_targets.size() else {}
+			return not target.is_empty() and _objective_progress[i] >= int(target.need)
+	return false
 
 
 # 倒す相手：人材は出撃した本人、目印は戦闘設定の部隊の元の隊長。出撃していない・撤退しただけなら成立しない。
-func _objective_met(entry: Dictionary) -> bool:
+func _objective_defeated(entry: Dictionary) -> bool:
 	if entry.has("person"):
 		return battle_person_state(String(entry.person)) == "defeated"
 	var index: int = _objective_marks.get(String(entry.get("mark", "")), -1)
@@ -1084,6 +1125,219 @@ func _objective_met(entry: Dictionary) -> bool:
 		return false
 	var members: PackedInt32Array = squad_members[stage_squad_ids[index]]
 	return not members.is_empty() and alive[members[0]] == 0
+
+
+# 壊す物：耐久物は状態が broken、景観物は体力が 0 以下で成立。誰が壊しても成立する。
+func _objective_destroyed(i: int) -> bool:
+	var target: Dictionary = _objective_targets[i] if i < _objective_targets.size() else {}
+	if target.is_empty():
+		return false
+	var rows: Array = structures.list if target.list == "structures" else scenery.list
+	var k: int = target.k
+	if k >= rows.size() or not is_same(rows[k].ob, target.ob):
+		# 途中保存の読み込みなどで並びが変わったときは、同じ物を探し直す。
+		k = _objective_row(rows, target.ob)
+		if k < 0:
+			return false
+		target.k = k
+	if target.list == "structures":
+		return String(rows[k].state) == "broken"
+	return float(rows[k].hp) <= 0.0
+
+
+# 物の辞書そのものを持つ耐久物・景観物の並びの番号。無ければ -1。
+static func _objective_row(rows: Array, ob: Dictionary) -> int:
+	for k in rows.size():
+		if is_same(rows[k].ob, ob):
+			return k
+	return -1
+
+
+# take・hold の範囲にいるユニットを1回だけなめて数え、条件ごとの進みを更新する（§2.4）。
+#   取る側だけ → 1刻み進む、両方 → 止まる、取る側がいない → 0 に戻る。
+#   数えるのは生きている陣営 0・1 のユニットで、耐久物のユニットは除く。
+func _count_objective_zones() -> void:
+	if _objective_zone_count == 0:
+		return
+	var counts := PackedInt32Array()
+	counts.resize(MAX_OBJECTIVE_BITS * 2)
+	var width: int = map.width
+	var height: int = map.height
+	# 1刻みに2000体を見るので、配列は手元の変数で読む（メンバーを毎回引くより速い）。
+	var living := alive
+	var teams := team
+	var places := pos
+	var cells := _objective_cells
+	var fixed := _objective_fixed
+	var fixed_size := fixed.size()
+	for u in n:
+		if living[u] == 0:
+			continue
+		var side: int = teams[u]
+		if side < 0 or side > 1 or (u < fixed_size and fixed[u] != 0):
+			continue
+		var p: Vector2 = places[u]
+		if p.x < 0.0 or p.y < 0.0:
+			continue
+		var cx := int(p.x)
+		var cy := int(p.y)
+		if cx >= width or cy >= height:
+			continue
+		var bits: int = cells[cy * width + cx]
+		while bits != 0:
+			var low := bits & -bits
+			counts[OBJECTIVE_BIT_OF[low % 37] * 2 + side] += 1
+			bits ^= low
+	for i in objectives.size():
+		var target: Dictionary = _objective_targets[i]
+		if not target.has("bit"):
+			continue
+		var bit: int = target.bit
+		var own := counts[bit * 2 + int(target.side)]
+		var other := counts[bit * 2 + 1 - int(target.side)]
+		if own == 0:
+			_objective_progress[i] = 0
+		elif other == 0:
+			_objective_progress[i] = mini(_objective_progress[i] + 1, int(target.need))
+		# 両方いるときは止まる
+
+
+# 戦闘の開始時：進みを 0 にし、名前を地図に結び付け、存在しない名前を1回だけ警告する（§3.3）。
+func _setup_objectives() -> void:
+	objective_result = {}
+	objective_warnings = PackedStringArray()
+	_bind_objectives()
+	for i in objectives.size():
+		var text := _objective_warning(i, objectives[i])
+		if not text.is_empty() and not objective_warnings.has(text):
+			objective_warnings.append(text)
+			push_warning(text)
+
+
+# 条件 i の名前が見つからないときの文。見つかれば空。人材IDの欠場は警告しない。
+func _objective_warning(i: int, entry: Dictionary) -> String:
+	var head := "勝ち条件 %d 番目：" % (i + 1)
+	var tail := "（この条件は成立しません）"
+	match String(entry.kind):
+		"defeat":
+			if entry.has("mark") and not _objective_marks.has(String(entry.mark)):
+				return head + "部隊に目印「%s」がありません" % entry.mark + tail
+		"destroy":
+			var ob := map.object_by_event_name(String(entry.object))
+			if ob.is_empty():
+				return head + "地図に物「%s」がありません" % entry.object + tail
+			if not (ob.def as Dictionary).has("hp"):
+				return head + "物「%s」には耐久がありません" % entry.object + tail
+		"take":
+			if entry.has("object") and map.object_by_event_name(String(entry.object)).is_empty():
+				return head + "地図に物「%s」がありません" % entry.object + tail
+			if entry.has("point") and not map.points.has(String(entry.point)):
+				return head + "地図に地点「%s」がありません" % entry.point + tail
+		"hold":
+			if not map.areas.has(String(entry.area)):
+				return head + "地図に区域「%s」がありません" % entry.area + tail
+	return ""
+
+
+# 今の地図で、条件の名前を物・地点・区域に結び付け、進みを 0 に戻す（開始時・地図の切り替え・途中保存の読み込み）。
+#   見つからない名前の条件は空の対象になり、成立しない。
+func _bind_objectives(keep_progress := false) -> void:
+	_objective_targets.clear()
+	_objective_zone_count = 0
+	_objective_cells = PackedInt32Array()
+	_objective_fixed = PackedByteArray()
+	if not keep_progress or _objective_progress.size() != objectives.size():
+		_objective_progress = PackedInt32Array()
+		_objective_progress.resize(objectives.size())
+	if objectives.is_empty():
+		return
+	for i in objectives.size():
+		_objective_targets.append(_objective_target(i, objectives[i]))
+	if _objective_zone_count == 0:
+		return
+	_objective_cells.resize(map.width * map.height)
+	for i in objectives.size():
+		var target: Dictionary = _objective_targets[i]
+		if target.has("bit"):
+			_mark_objective_cells(target)
+			target.erase("cells")
+			target.erase("rect")
+	_objective_fixed.resize(n)
+	for s: Dictionary in structures.list:
+		var u: int = s.unit
+		if u >= 0 and u < n:
+			_objective_fixed[u] = 1
+
+
+# 条件 1 件の対象。destroy は耐久物・景観物の並びの番号、take・hold は範囲（マスの集合か四角）と必要な刻み数。
+func _objective_target(i: int, entry: Dictionary) -> Dictionary:
+	var kind := String(entry.kind)
+	if kind == "destroy":
+		var ob := map.object_by_event_name(String(entry.object))
+		if ob.is_empty() or not (ob.def as Dictionary).has("hp"):
+			return {}
+		var k := _objective_row(structures.list, ob)
+		if k >= 0:
+			return {"list": "structures", "k": k, "ob": ob}
+		k = _objective_row(scenery.list, ob)
+		return {"list": "scenery", "k": k, "ob": ob} if k >= 0 else {}
+	if kind != "take" and kind != "hold":
+		return {}
+	var seconds := BattleObjectives.seconds_of(entry)
+	var target := {"bit": _objective_zone_count, "side": _attack_team if entry.winner == "attack" else 1 - _attack_team,
+		"need": maxi(1, seconds * rate())}
+	if kind == "hold":
+		if not map.areas.has(String(entry.area)):
+			return {}
+		target.rect = map.areas[String(entry.area)]
+	else:
+		var reach := BattleObjectives.range_of(entry)
+		var centers: Array[Vector2i] = []
+		if entry.has("point"):
+			if not map.points.has(String(entry.point)):
+				return {}
+			centers.append(Vector2i((map.points[String(entry.point)] as Vector2).floor()))
+		else:
+			var ob := map.object_by_event_name(String(entry.object))
+			if ob.is_empty():
+				return {}
+			centers = map.object_cells(ob)
+		target.cells = centers
+		target.reach = reach
+	_objective_zone_count += 1
+	return target
+
+
+# 条件の範囲のマスに、その条件のビットを立てる。地図の外は捨てる。
+func _mark_objective_cells(target: Dictionary) -> void:
+	var flag: int = 1 << int(target.bit)
+	var bounds := Rect2i(0, 0, map.width, map.height)
+	var rects: Array[Rect2i] = []
+	if target.has("rect"):
+		rects.append(target.rect)
+	else:
+		var reach: int = target.reach
+		for c: Vector2i in target.cells:
+			rects.append(Rect2i(c - Vector2i(reach, reach), Vector2i(reach * 2 + 1, reach * 2 + 1)))
+	for r: Rect2i in rects:
+		var clip := r.intersection(bounds)
+		for y in range(clip.position.y, clip.end.y):
+			for x in range(clip.position.x, clip.end.x):
+				_objective_cells[y * map.width + x] |= flag
+
+
+# 表示用：進みのある take・hold の条件の一覧（§4）。
+# 戻り値：[{"index": int, "kind": String, "name": String, "winner": String, "ticks": int, "need_ticks": int}]
+func objective_progress_rows() -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for i in mini(objectives.size(), _objective_progress.size()):
+		if _objective_progress[i] <= 0 or i >= _objective_targets.size() or not _objective_targets[i].has("bit"):
+			continue
+		var entry: Dictionary = objectives[i]
+		var label: Variant = entry.get("area", entry.get("point", entry.get("object", "")))
+		rows.append({"index": i, "kind": String(entry.kind), "name": String(label), "winner": String(entry.winner),
+			"ticks": _objective_progress[i], "need_ticks": int(_objective_targets[i].need)})
+	return rows
 
 
 # 同じ刻みの勝敗指定は台本順で最初のものを保留する。
@@ -1390,8 +1644,6 @@ func _step_battle() -> void:
 		_scripted_winner = -1
 	_pull()
 	if running: siege.step()
-	if running and winner == -1 and not objectives.is_empty():
-		_check_objectives()
 	var broken_cells: Array[Vector2i] = []
 	if running:
 		if _read_area_impacts and not scenery.list.is_empty():
@@ -1400,6 +1652,9 @@ func _step_battle() -> void:
 		if not broken_cells.is_empty():
 			rewind_cut("景観が壊れた")
 	structures.step(broken_cells)
+	# 勝ち条件は耐久物・景観の壊れを入れた後に見る（壊れた刻みに決着させる。§2.1）。
+	if running and winner == -1 and not objectives.is_empty():
+		_check_objectives()
 	events.clear()
 	var has_hit_lua := running and not _skill_hit_programs.is_empty()
 	var counts_growth := running and growth != null
@@ -2412,6 +2667,8 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 	_pull()
 	if register_structures:
 		structures.link_units()
+	# 新しい地図で名前を引き直し、占領の進みを 0 に戻す（警告は出さない。§2.4）。
+	_bind_objectives()
 	if _checkpoint_ready():
 		var entry := [checkpoint_path, tick, _checkpoint_terrain_hash()]
 		if register_structures:
@@ -2502,7 +2759,8 @@ func _rewind_record() -> void:
 	_rewind.push({"native_tick": native_tick, "story_tick": tick, "core": core,
 		"growth": growth.checkpoint_state() if growth != null else {},
 		"siege_plans": siege.plans.duplicate(true), "structures": structures.rewind_states(),
-		"units": native.unit_count(), "squads": native.squad_count(), "bytes": core.size()})
+		"units": native.unit_count(), "squads": native.squad_count(), "bytes": core.size(),
+		"objective_progress": _objective_progress.duplicate()})
 
 
 # 受け付けた要求をこの刻みの最後に1回だけ実行する。戻した秒数（切り捨て）を返す。0 は戻れなかった。
@@ -2529,6 +2787,10 @@ func _apply_rewind_request() -> int:
 		push_warning("巻き戻しの経験値の記録が部隊と合いません。")
 	siege.plans = (snapshot.siege_plans as Dictionary).duplicate(true)
 	var changed_structures := structures.apply_rewind_states(snapshot.structures)
+	# 占領の進みも位置と一緒に戻す（BATTLE-OBJECTIVES-2 §2.6）。
+	var saved_progress: PackedInt32Array = snapshot.get("objective_progress", PackedInt32Array())
+	if saved_progress.size() == _objective_progress.size():
+		_objective_progress = saved_progress.duplicate()
 	for t in 2:
 		native.set_auto_team(t, auto_teams[t])
 	_rewound_ticks += back
@@ -2751,6 +3013,10 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.version = 6
 		payload.rewound_ticks = _rewound_ticks
 		payload.rewind_used = _rewind.used if _rewind != null else _rewind_loaded_used
+	# 占領の進みがあるときだけ版7にして残す（BATTLE-OBJECTIVES-2 §2.6）。
+	if _objective_progress.count(0) != _objective_progress.size():
+		payload.version = 7
+		payload.objective_progress = _objective_progress.duplicate()
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -2773,6 +3039,9 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		return _checkpoint_error("この版の戦闘データを読めません。")
 	if _checkpoint_rewound(state) < 0:
 		return _checkpoint_error("この版の戦闘データを読めません。")
+	var progress: Variant = _checkpoint_objective_progress(state)
+	if progress == null:
+		return _checkpoint_error("保存された勝ち条件の進みが今の勝ち条件と合いません。")
 	_resolve_checkpoint_origin()
 	if state.get("origin") != _checkpoint_origin:
 		return _checkpoint_error("保存時と別の戦場か戦闘設定です。")
@@ -2797,17 +3066,43 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		_install_checkpoint_candidate(candidate)
 		_restore_growth(state)
 		_rewind_after_load()
+		_restore_objective_progress(progress)
 		return true
 	if not _restore_checkpoint_state(state):
 		return false
 	_restore_growth(state)
 	_rewind_after_load()
+	_restore_objective_progress(progress)
 	return true
+
+
+# 版7の占領の進みを読む。版6以前は全部 0。長さが今の条件の数と違う・型違い・負の値は null（読み込みを拒否）。
+func _checkpoint_objective_progress(state: Dictionary) -> Variant:
+	var zeros := PackedInt32Array()
+	zeros.resize(objectives.size())
+	if int(state.version) < 7:
+		return zeros
+	var saved: Variant = state.get("objective_progress")
+	if not saved is PackedInt32Array or saved.size() != objectives.size():
+		return null
+	for value: int in saved:
+		if value < 0:
+			return null
+	return saved
+
+
+# 途中保存の読み込みの後：地図が入れ替わっていることがあるので名前を結び直し、保存した進みを入れる。
+func _restore_objective_progress(progress: PackedInt32Array) -> void:
+	_bind_objectives()
+	_objective_progress = progress.duplicate()
 
 
 # 版6の巻き戻しの欄を読む。版5以前は 0。版6で欄が無い・0 以下・型違い、使用回数が負・型違いは -1（読み込みを拒否）。
 static func _checkpoint_rewound(state: Dictionary) -> int:
 	if int(state.version) < 6:
+		return 0
+	# 版7は占領の進みのための版で、巻き戻していなければ rewound_ticks を持たない。
+	if int(state.version) >= 7 and not state.has("rewound_ticks"):
 		return 0
 	var rewound: Variant = state.get("rewound_ticks")
 	var used: Variant = state.get("rewind_used", 0)
