@@ -1,8 +1,9 @@
-# 演出のドロップ経路に透過GIFと音声つきMP4を渡し、保存と移設まで確かめる。
+# 演出に画像・動画・音声を取り込み、編集、保存と移設まで確かめる。
 extends SceneTree
 
 const Workbench := preload("res://scripts/strategy/cutscene_editor.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 const Document := preload("res://scripts/strategy/scenario_authoring.gd")
 const Inspector := preload("res://scripts/strategy/scenario_project_inspector.gd")
 const ProjectEditor := preload("res://scripts/strategy/strategy_map_editor.gd")
@@ -10,6 +11,8 @@ const Player := preload("res://scripts/strategy/scenario_event_view.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Media := preload("res://scripts/strategy/cutscene_media_import.gd")
 const GIF_FIXTURE := "R0lGODlhCAAIAIEAAAAAAP8AAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJCgAAACwAAAAACAAIAAAIGAABCBxIsODAAAgDEEyo8GDChQ8NSiQYEAAh+QQJHgAAACwCAAIABAAEAIEAAAAA/wAAAAAAAAAICQADCBxIsGCAgAA7"
+const CONVERTED_AUDIO := [["flac", "flac"], ["aac", "aac"], ["m4a", "aac"], ["opus", "libopus"], ["aiff", "pcm_s16be"]]
+const DIRECT_AUDIO := [["wav", "pcm_s16le"], ["ogg", "libvorbis"], ["mp3", "libmp3lame"]]
 
 var _passed := 0
 var _failed := 0
@@ -29,8 +32,15 @@ func _run() -> void:
 	var video := folder.path_join("音のある動画.mp4")
 	var png := folder.path_join("いつもの画像.png")
 	var bad := folder.path_join("壊れた.gif")
+	var chooser_audio := folder.path_join("選び直した音.flac")
 	if not _check(DirAccess.make_dir_recursive_absolute(folder) == OK and _make_inputs(gif, video, png, bad),
 			"透過GIF、音声つきMP4、PNG、壊れたファイルを用意"):
+		_finish()
+		return
+	var audio_paths := _make_audio_inputs(folder)
+	var audio_count := CONVERTED_AUDIO.size() + DIRECT_AUDIO.size()
+	if not _check(audio_paths.size() == audio_count and _make_audio_file(chooser_audio, "flac", 940),
+			"追加形式とWAV・Ogg Vorbis・MP3の音声ファイルを用意"):
 		_finish()
 		return
 	root.size = Vector2i(1920, 1080)
@@ -39,13 +49,15 @@ func _run() -> void:
 	editor.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	editor.edit_shot({"duration": 0.25, "tracks": []})
 	await _point_at_editor(editor)
-	root.files_dropped.emit(PackedStringArray([png, gif, video]))
+	var dropped := PackedStringArray([png, gif, video])
+	dropped.append_array(audio_paths)
+	root.files_dropped.emit(dropped)
 	root.canvas_transform = Transform2D.IDENTITY
 	if not await _wait_import(editor):
 		_finish()
 		return
 	var shot: Dictionary = editor.shot
-	if not _check(Cuts.validate(shot).is_empty() and shot.tracks.size() == 4,
+	if not _check(Cuts.validate(shot).is_empty() and shot.tracks.size() == 4 + audio_count,
 			"1回で映像と音を追加 %s / %s / %d" % [Cuts.validate(shot), editor._track_status.text, shot.tracks.size()]):
 		_finish()
 		return
@@ -71,12 +83,15 @@ func _run() -> void:
 	_check(audio != null and audio.mix_rate == 48000 and audio.get_length() >= 0.45, "動画の音声を既存プレーヤーで開ける")
 	_check(audio != null and _peak(audio, 0.02, 0.08) < 0.002 and _peak(audio, 0.22, 0.29) > 0.06,
 		"元動画の音が遅れて始まる位置をPCMで保つ")
+	var audio_folders := _check_dropped_audio(shot.tracks.slice(4), audio_paths)
+	var imported: Dictionary = editor.shot.duplicate(true)
 	_check(editor.undo_edit() and editor.shot.tracks.is_empty() and editor.redo_edit()
-		and editor.shot.tracks.size() == 4, "1回の取り消しとやり直しでドロップ全体を復元する")
+		and editor.shot == imported, "1回の取り消しとやり直しで混在したドロップ全体を復元する")
 	var before: Dictionary = editor.shot.duplicate(true)
 	editor._import_dropped_media(PackedStringArray([png, bad]))
 	if await _wait_import(editor):
 		_check(editor.shot == before, "壊れたGIFを混ぜたドロップでは帯を部分追加しない")
+	await _reject_long_audio(editor, folder.path_join("長すぎる音.flac"), audio_paths[0])
 	var import_folders := DirAccess.get_directories_at("user://cutscene_imports")
 	editor._import_dropped_media(PackedStringArray([gif]))
 	editor.edit_shot({"duration": 1.0, "tracks": []})
@@ -86,10 +101,14 @@ func _run() -> void:
 			"場面を切り替えると採用しなかった素材を回収する")
 	editor.edit_shot(before.duplicate(true))
 	_trim_media(editor)
+	var chosen_folder := await _choose_converted_audio(editor, chooser_audio, 4)
+	if not chosen_folder.is_empty():
+		audio_folders.append(chosen_folder)
+	audio_paths.append(chooser_audio)
 	var edited_shot: Dictionary = editor.shot.duplicate(true)
 	editor.queue_free()
 	await process_frame
-	await _verify_portable(folder, edited_shot, gif, video)
+	await _verify_portable(folder, edited_shot, gif, video, audio_paths, audio_folders)
 	await create_timer(0.20).timeout
 	_finish()
 
@@ -160,6 +179,103 @@ func _make_inputs(gif: String, video: String, png: String, bad: String) -> bool:
 		"-c:v", "mpeg4", "-c:a", "aac", "-shortest", video], [], true) == 0
 
 
+# 拡張子だけでなく、形式に対応するエンコーダーで短い実音源を作る。
+func _make_audio_inputs(folder: String) -> PackedStringArray:
+	var paths := PackedStringArray()
+	for format: Array in CONVERTED_AUDIO + DIRECT_AUDIO:
+		var path := folder.path_join("単体の音_%s.%s" % [format[0], format[0]])
+		if not _make_audio_file(path, format[1], 280 + 70 * paths.size()):
+			return PackedStringArray()
+		paths.append(path)
+	return paths
+
+
+# 別の周波数を与え、音声がすべて同じ内容に置き換わる誤りを見つけられるようにする。
+func _make_audio_file(path: String, codec: String, frequency: int) -> bool:
+	var source := "sine=frequency=%d:sample_rate=48000:duration=0.44" % frequency
+	return OS.execute("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin",
+		"-f", "lavfi", "-i", source, "-c:a", codec, path], [], true) == 0
+
+
+# 合成音の長さと中身を、変換したPCMと既存の直読みの両方で確認する。
+func _check_dropped_audio(tracks: Array, inputs: PackedStringArray) -> PackedStringArray:
+	var folders := PackedStringArray()
+	var waveform_hashes := {}
+	for index in inputs.size():
+		var original := inputs[index]
+		var track: Dictionary = tracks[index]
+		var path := ProjectSettings.globalize_path(String(track.source))
+		var ext := original.get_extension()
+		_check(track.kind == "audio" and track.start == 0.0 and track.name == original.get_file().get_basename(),
+			"指定順に単独の音声帯を置く　" + ext)
+		if index < CONVERTED_AUDIO.size():
+			var wave := _converted_wave(path)
+			if _check(wave != null and is_equal_approx(float(track.end), wave.get_length()),
+					"音源をPCM WAVに変換し、元の長さで置く　" + ext):
+				folders.append(path.get_base_dir())
+				var digest := FileAccess.get_sha256(path)
+				_check(not waveform_hashes.has(digest), "変換先にも音源ごとの波形が残る　" + ext)
+				waveform_hashes[digest] = true
+		else:
+			var stream := Canvas.load_audio(path)
+			_check(path == original and stream != null and stream.get_length() >= 0.4
+				and is_equal_approx(float(track.end), stream.get_length()), "元形式を直接参照し、長さを保つ　" + ext)
+	return folders
+
+
+# 変換物は持ち運べる形式で、実際に音のあるWAVとする。
+func _converted_wave(path: String) -> AudioStreamWAV:
+	var cache_root := ProjectSettings.globalize_path(Media.IMPORT_ROOT) + "/"
+	if not path.begins_with(cache_root) or path.get_extension().to_lower() != "wav":
+		return null
+	var wave := AudioStreamWAV.load_from_file(path)
+	return wave if wave != null and wave.mix_rate == 48000 and wave.get_length() >= 0.4 \
+		and wave.get_length() < 0.6 and _peak(wave, 0.1, 0.2) > 0.02 else null
+
+
+# ファイル選択で追加形式を差し替え、指定した帯の参照だけをUndo/Redoする。
+func _choose_converted_audio(editor: Control, source: String, index: int) -> String:
+	editor.select_track(index)
+	var before: Dictionary = editor.shot.duplicate(true)
+	editor._choose_asset(editor.shot.tracks[index])
+	var dialogs := editor.find_children("*", "FileDialog", false, false)
+	if not _check(dialogs.size() == 1 and (dialogs[0] as FileDialog).visible, "音声帯のファイル選択を開く"):
+		return ""
+	var chooser := dialogs[0] as FileDialog
+	_check(", ".join(chooser.filters).contains("*.flac"), "音声帯のファイル選択に追加形式がある")
+	chooser.file_selected.emit(source)
+	if not await _wait_import(editor):
+		return ""
+	var path: String = editor.shot.tracks[index].source
+	var absolute := ProjectSettings.globalize_path(path)
+	var expected := before.duplicate(true)
+	expected.tracks[index].source = path
+	var after: Dictionary = editor.shot.duplicate(true)
+	if not _check(path != before.tracks[index].source and _converted_wave(absolute) != null
+			and after == expected, "選んだ帯の音源だけを変換して置き換える"):
+		return ""
+	_check(editor.undo_edit() and editor.shot == before and editor.redo_edit()
+		and editor.shot == after, "差し替えも1回で取り消し・やり直しできる")
+	return absolute.get_base_dir()
+
+
+# 入力が短い音源と混ざっていても、上限を超える長さは切り詰めず、一括で拒否する。
+func _reject_long_audio(editor: Control, oversized: String, valid: String) -> void:
+	if not _check(OS.execute("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin",
+			"-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "601", "-c:a", "flac",
+			oversized], [], true) == 0, "小さいファイルで10分を超える音源を用意"):
+		return
+	var before: Dictionary = editor.shot.duplicate(true)
+	var history: int = editor.get_edit_history().position
+	var folders := DirAccess.get_directories_at(Media.IMPORT_ROOT)
+	editor._import_dropped_media(PackedStringArray([valid, oversized]))
+	if await _wait_import(editor):
+		_check(editor.shot == before and editor.get_edit_history().position == history
+			and DirAccess.get_directories_at(Media.IMPORT_ROOT) == folders
+			and not String(editor._track_status.text).is_empty(),
+			"上限を超えた音は一括で拒否し、前の変換物と履歴を残さない")
+
+
 func _wait_import(editor: Control) -> bool:
 	var deadline := Time.get_ticks_msec() + 30000
 	while editor.get("_media_import_thread") != null and Time.get_ticks_msec() < deadline:
@@ -175,7 +291,8 @@ func _gif_frame(editor: Control, seconds: float) -> int:
 	return -1
 
 
-func _verify_portable(folder: String, shot: Dictionary, gif: String, video: String) -> bool:
+func _verify_portable(folder: String, shot: Dictionary, gif: String, video: String,
+		audio_paths: PackedStringArray, audio_folders: PackedStringArray) -> bool:
 	var data: Dictionary = Loader.load_json("res://data/strategy/city_workshop.json")
 	data.events = [{"id": "media", "name": "素材取り込みの試験", "start": "shot", "nodes": [
 		{"id": "shot", "kind": "shot", "shot": shot, "next": "done"},
@@ -193,20 +310,41 @@ func _verify_portable(folder: String, shot: Dictionary, gif: String, video: Stri
 			"通常保存、再読込、素材を同梱した書き出し " + str(readback.problem)):
 		return false
 	var tracks_before: Array = shot.tracks
+	var audio_hashes := {}
+	for track: Dictionary in tracks_before:
+		if track.kind == "audio":
+			audio_hashes[track.id] = FileAccess.get_sha256(track.source)
 	var gif_cache: String = String(tracks_before[1].frame_clip.images[0].source).get_base_dir()
 	var video_cache: String = String(tracks_before[2].frame_clip.images[0].source).get_base_dir()
 	Media.discard(gif_cache)
 	Media.discard(video_cache)
+	for audio_folder in audio_folders:
+		Media.discard(audio_folder)
 	if not _check(DirAccess.rename_absolute(gif, gif + ".offline") == OK
 		and DirAccess.rename_absolute(video, video + ".offline") == OK
 		and DirAccess.rename_absolute(exported, package) == OK
 		and not DirAccess.dir_exists_absolute(gif_cache) and not DirAccess.dir_exists_absolute(video_cache),
 		"元ファイル・制作側の変換データを外し、配布フォルダーを移す"):
 		return false
+	var audio_sources_removed := true
+	for audio_path in audio_paths:
+		audio_sources_removed = (DirAccess.rename_absolute(audio_path, audio_path + ".offline") == OK) and audio_sources_removed
+	if not _check(audio_sources_removed and Array(audio_folders).all(
+			func(audio_folder: String) -> bool: return not DirAccess.dir_exists_absolute(audio_folder)),
+			"直接参照の音源も変換前の音源も、制作側の変換フォルダーも外す"):
+		return false
 	if not _check(readback.open(package.path_join("シナリオ.json")) == OK,
 			"書き出した作品を元のGIF・動画なしで開く " + str(readback.problem)):
 		return false
 	var tracks: Array = readback.data.events[0].nodes[0].shot.tracks
+	var packaged_audio := 0
+	for track: Dictionary in tracks:
+		if track.kind != "audio":
+			continue
+		var packaged_path := String(track.source)
+		if packaged_path.begins_with(package + "/") and FileAccess.get_sha256(packaged_path) == audio_hashes.get(track.id, ""):
+			packaged_audio += 1
+	_check(packaged_audio == audio_hashes.size(), "すべての音声帯に元の音声データを同梱する")
 	_check(is_equal_approx(tracks[1].start, 0.12) and is_equal_approx(tracks[2].end, 0.32),
 		"移設後もGIFの開始位置と動画の終了位置を保つ")
 	var png: String = tracks[1].frame_clip.images[0].source
@@ -215,7 +353,7 @@ func _verify_portable(folder: String, shot: Dictionary, gif: String, video: Stri
 			and Image.load_from_file(png) != null and AudioStreamWAV.load_from_file(wav) != null,
 			"移設版の既存画像と音声の読み込みで素材を開く"):
 		return false
-	if not _check(_play_packaged(readback.data), "移設した章でGIF、動画の帯、音声を再生する"):
+	if not _check(_play_packaged(readback.data), "移設した章でGIF、動画の帯、全音声帯を再生する"):
 		return false
 	return await _repair_packaged_gif(folder, package, tracks)
 
@@ -363,8 +501,12 @@ func _play_packaged(data: Dictionary, repaired_size := Vector2i.ZERO) -> bool:
 				var art: Dictionary = player._canvas._frame_clip_art(frame)
 				found = art.get("index", -1) == 1 and (repaired_size == Vector2i.ZERO
 					or (art.get("region", Rect2()).size == Vector2(repaired_size)))
-		var audio_id: String = chapter.nodes[0].shot.tracks[3].id
-		played = clips == 2 and found and player._canvas._playing.has(audio_id)
+		var playing: Dictionary = player._canvas._playing
+		played = clips == 2 and found
+		for track: Dictionary in chapter.nodes[0].shot.tracks:
+			if track.kind == "audio":
+				var sound: AudioStreamPlayer = playing.get(track.id)
+				played = played and sound != null and sound.playing
 	player.free()
 	return played
 
