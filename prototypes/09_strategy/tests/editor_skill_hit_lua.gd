@@ -137,7 +137,7 @@ func _check_rewind_buttons(editor: Node, skills: Node, skill: Dictionary) -> voi
 	if not _check(rewind != null and timer != null and rewind.text == "Luaを書く…" and timer.text == "Luaを書く…",
 			"E2 命中する技に「戻る直前のLua」「印のLua」のボタンがある"):
 		return
-	var cases := [["rewind_lua", "SkillRewindLuaOpen", "SkillRewindLua", 'unit_hp_set(0, 1)\nlocal x = 1'],
+	var cases := [["rewind_lua", "SkillRewindLuaOpen", "SkillRewindLua", 'unit_damage(0, 1)\nlocal x = 1'],
 		["timer_lua", "SkillTimerLuaOpen", "SkillTimerLua", "local y = 2"]]
 	for row: Array in cases:
 		var open := skills.find_child(row[1], true, false) as Button
@@ -154,17 +154,24 @@ func _check_rewind_buttons(editor: Node, skills: Node, skill: Dictionary) -> voi
 			"E2 %s の構文エラーは画面に残り保存しない" % row[0])
 		source.text = ""
 		source.grab_focus()
-		for ch: String in String(row[3]).split("\n")[-1]:
+		for ch: String in String(row[3]):
 			var key := InputEventKey.new()
-			key.unicode = ch.unicode_at(0)
-			key.keycode = ch.unicode_at(0) as Key
+			if ch == "\n":
+				key.keycode = KEY_ENTER
+				key.physical_keycode = KEY_ENTER
+				key.unicode = 10
+			else:
+				key.keycode = ch.to_upper().unicode_at(0) as Key
+				key.physical_keycode = key.keycode
+				key.unicode = ch.unicode_at(0)
 			for down in [true, false]:
 				key.pressed = down
 				root.push_input(key.duplicate(), true)
 		await process_frame
-		if source.text != String(row[3]).split("\n")[-1]:
-			source.text = row[3]
-		var typed := source.text
+		var typed_ok := _check(source.text == String(row[3]), "E2 %s はキー入力で本文が入った" % row[0])
+		if typed_ok:
+			print("E2 %s：キー入力で本文が入った（%d文字）" % [row[0], source.text.length()])
+		var typed: String = row[3]
 		await _click_lua_trial(dialog, dialog.get_ok_button())
 		await process_frame
 		_check(skill.get(row[0]) == typed and not skill.get(row[0], "").is_empty(), "E2 %s を保存すると技に入る" % row[0])
@@ -176,7 +183,7 @@ func _check_rewind_buttons(editor: Node, skills: Node, skill: Dictionary) -> voi
 		await process_frame
 		var dialog2 := skills.find_child(row[2] + "Dialog", true, false) as ConfirmationDialog
 		(dialog2.find_child(row[2] + "Source", true, false) as CodeEdit).text = "  "
-		dialog2.get_ok_button().pressed.emit()
+		await _click_lua_trial(dialog2, dialog2.get_ok_button())
 		await process_frame
 		_check(not skill.has(row[0]), "E2 空にして保存すると %s の欄が消える" % row[0])
 	# 補助の技には出る。命中しない種類（回復）には出ない。
