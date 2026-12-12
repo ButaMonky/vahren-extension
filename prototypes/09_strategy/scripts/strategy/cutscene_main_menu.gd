@@ -5,6 +5,10 @@ extends HBoxContainer
 const WIDTHS := {"ファイル": 73, "編集": 58, "表示": 58, "設定": 58, "その他": 68}
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
 const ANCHOR_LOCK := "オブジェクトのアンカー操作をロック"
+const SWITCHES := {
+	"カメラ制御の対象オブジェクトの有効・無効": "camera",
+	"クリッピングオブジェクトの有効・無効": "light",
+}
 var board: Variant
 var actions := {}
 const PREVIEW_SIZES := {"WindowSize": 0, "25%": 25, "50%": 50, "100%": 100, "200%": 200, "300%": 300, "400%": 400, "800%": 800}
@@ -31,6 +35,8 @@ func setup(editor: Control) -> void:
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
 		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
 	}
+	for label: String in SWITCHES:
+		actions[label] = board._inspector.toggle_heading.bind(SWITCHES[label])
 	for label: String in PREVIEW_SIZES:
 		actions[label] = board._set_preview_percent.bind(PREVIEW_SIZES[label])
 	var menus: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
@@ -85,7 +91,7 @@ func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
 			menu.add_submenu_node_item(label, child)
 		elif PREVIEW_SIZES.has(label):
 			menu.add_radio_check_item(label, command)
-		elif label in ["音声波形の表示", ANCHOR_LOCK]:
+		elif label in ["音声波形の表示", ANCHOR_LOCK] or SWITCHES.has(label):
 			menu.add_check_item(label, command)
 		else:
 			menu.add_item(label, command)
@@ -98,8 +104,9 @@ func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
 func _available(command: String) -> bool:
 	if board.shot.is_empty() or not actions.has(command):
 		return false
+	if command == ANCHOR_LOCK or SWITCHES.has(command):
+		return board._has_preview_anchor(board._current().get("kind", ""))
 	match command:
-		ANCHOR_LOCK: return board._has_preview_anchor(board._current().get("kind", ""))
 		"元に戻す": return board.can_undo_edit()
 		"やり直し": return board.can_redo_edit()
 		"オブジェクトを貼り付け": return not board._band_clipboard.is_empty()
@@ -121,6 +128,8 @@ func _refresh(menu: PopupMenu) -> void:
 			menu.set_item_disabled(i, not _available(command))
 		if PREVIEW_SIZES.has(command):
 			menu.set_item_checked(i, board._canvas.editor_percent == PREVIEW_SIZES[command])
+		if SWITCHES.has(command):
+			menu.set_item_checked(i, _available(command) and board._inspector.heading_active(SWITCHES[command]))
 		if command == ANCHOR_LOCK:
 			menu.set_item_checked(i, _available(command) and board._anchor_locks.has(board._current().id))
 		if command == "音声波形の表示":

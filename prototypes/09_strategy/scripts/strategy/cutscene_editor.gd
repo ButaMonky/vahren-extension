@@ -181,6 +181,7 @@ var _preview_solo: CheckButton
 var _preview_reset: Button
 var _preview_hidden_ids := {}
 var _anchor_locks := {}
+var _heading_flags := {}
 var _preview_muted_ids := {}
 var _preview_solo_id := ""
 var _timeline_scroll: ScrollContainer
@@ -2048,6 +2049,7 @@ func end_edit_session() -> void:
 	_finish_current_gesture()
 	pause()
 	_anchor_locks.clear()
+	_heading_flags.clear()
 	_reset_track_preview()
 	_release_detail_panels()
 	shot = {}
@@ -3922,11 +3924,14 @@ func _set_track_preview_solo(on: bool) -> void:
 
 # 削除された帯の設定を、同じIDで後から足した帯へ引き継がない。
 func _prune_preview_tracks() -> void:
-	if _anchor_locks.is_empty() and _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty():
+	if _heading_flags.is_empty() and _anchor_locks.is_empty() and _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty():
 		return
 	var kinds := {}
 	for track: Dictionary in shot.get("tracks", []):
 		kinds[track.id] = track.kind
+	for id: String in _heading_flags.keys():
+		if not _has_preview_anchor(kinds.get(id, "")):
+			_heading_flags.erase(id)
 	for id: String in _anchor_locks.keys():
 		if not _has_preview_anchor(kinds.get(id, "")):
 			_anchor_locks.erase(id)
