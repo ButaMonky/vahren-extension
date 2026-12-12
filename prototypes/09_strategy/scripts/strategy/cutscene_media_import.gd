@@ -1,4 +1,4 @@
-# GIF や短い動画を、既存のコマ送り帯と音声帯で再生できる素材へ変換する。
+# GIF、短い動画、追加の音声形式を、既存の演出で使える素材へ変換する。
 # 読み取りと変換だけを行うため、ワーカースレッドから呼び出せる。
 extends RefCounted
 
@@ -6,6 +6,12 @@ const FrameClip := preload("res://scripts/strategy/cutscene_frame_clip.gd")
 const EXTENSIONS := ["gif", "mp4", "webm", "mov", "ogv", "mkv"]
 const INPUT_FORMATS := {"gif": "gif", "mp4": "mov", "webm": "matroska", "mov": "mov",
 	"ogv": "ogg", "mkv": "matroska"}
+const AUDIO_EXTENSIONS := ["wav", "ogg", "mp3", "flac", "m4a", "m4b", "aac", "opus", "oga",
+	"aiff", "aif", "aifc", "wma", "caf", "ac3", "eac3", "amr", "au", "mka", "wv", "ape"]
+const AUDIO_INPUT_FORMATS := {"ogg": "ogg", "flac": "flac", "m4a": "mov", "m4b": "mov",
+	"aac": "aac", "opus": "ogg", "oga": "ogg", "aiff": "aiff", "aif": "aiff", "aifc": "aiff",
+	"wma": "asf", "caf": "caf", "ac3": "ac3", "eac3": "eac3", "amr": "amr", "au": "au",
+	"mka": "matroska", "wv": "wv", "ape": "ape"}
 const IMPORT_ROOT := "user://cutscene_imports"
 const FOLDER_PREFIX := "clip_"
 const MARKER := ".cutscene-import"
@@ -14,6 +20,9 @@ const MAX_RGBA_BYTES := 256 * 1024 * 1024
 const MAX_SIDE := 1920
 const MAX_FRAMES := 900
 const MAX_SECONDS := 30.0
+const MAX_AUDIO_INPUT_BYTES := 128 * 1024 * 1024
+const MAX_AUDIO_SECONDS := 600.0
+const AUDIO_LIMIT_PROBLEM := "音声の変換上限を超えています（128 MiB、10分、展開後約110 MiBまで）。"
 const PCM_BYTES_PER_SECOND := 48000 * 2 * 2
 const PCM_WAV_HEADER_BYTES := 44
 const PROCESS_TIMEOUT_MS := 30000
@@ -39,7 +48,7 @@ static func read(source: String, is_cancelled := Callable()) -> Dictionary:
 		return _failure(DECODE_PROBLEM)
 	if input_bytes > MAX_INPUT_BYTES:
 		return _failure(LIMIT_PROBLEM)
-	var options := _input_options(extension)
+	var options := _input_options(INPUT_FORMATS[extension])
 	var probe_args := PackedStringArray(["-v", "error"])
 	probe_args.append_array(options)
 	probe_args.append_array(PackedStringArray(["-threads", "1", "-max_pixels", str(MAX_SIDE * MAX_SIDE),
@@ -81,6 +90,107 @@ static func read(source: String, is_cancelled := Callable()) -> Dictionary:
 	return result
 
 
+# 従来の三形式は元のファイルを使い、Ogg 内の別コーデックだけを判別する。
+static func needs_audio_conversion(source: String) -> bool:
+	var extension := source.get_extension().to_lower()
+	if extension == "ogg":
+		return _ogg_needs_conversion(source)
+	return AUDIO_INPUT_FORMATS.has(extension)
+
+
+# 単独の音声を読み込み、必要な形式だけを持ち運べる PCM WAV にする。
+static func read_audio(source: String, is_cancelled := Callable()) -> Dictionary:
+	if _is_cancelled(is_cancelled):
+		return _failure(CANCEL_PROBLEM)
+	var extension := source.get_extension().to_lower()
+	if extension not in AUDIO_EXTENSIONS:
+		return _failure("この音声形式は取り込めません。")
+	var path := ProjectSettings.globalize_path(source).simplify_path()
+	if not path.is_absolute_path() or not FileAccess.file_exists(path):
+		return _failure("素材ファイルが見つかりません。")
+	var input_bytes := FileAccess.get_size(path)
+	if input_bytes <= 0:
+		return _failure(DECODE_PROBLEM)
+	if input_bytes > MAX_AUDIO_INPUT_BYTES:
+		return _failure(AUDIO_LIMIT_PROBLEM)
+	if not needs_audio_conversion(path):
+		var direct := _direct_audio(path, extension)
+		if direct == null or direct.get_length() <= 0.0:
+			return _failure(DECODE_PROBLEM)
+		if _is_cancelled(is_cancelled):
+			return _failure(CANCEL_PROBLEM)
+		return {"problem": "", "source": path, "audio": path, "audio_duration": direct.get_length(), "folder": ""}
+	var options := _input_options(AUDIO_INPUT_FORMATS[extension])
+	var probe_args := PackedStringArray(["-v", "error"])
+	probe_args.append_array(options)
+	probe_args.append_array(PackedStringArray(["-threads", "1", "-max_pixels", str(MAX_SIDE * MAX_SIDE),
+		"-select_streams", "a:0",
+		"-show_entries", "stream=index,codec_type,duration:format=duration", "-of", "json", "-i", path]))
+	var probe := _run("ffprobe", probe_args, false, is_cancelled)
+	if not probe.problem.is_empty():
+		return _failure(probe.problem)
+	var metadata: Variant = JSON.parse_string(probe.output)
+	if not metadata is Dictionary:
+		return _failure(DECODE_PROBLEM)
+	var audio := _stream(metadata, "audio")
+	if audio.is_empty():
+		return _failure("音声のある素材を選んでください。")
+	var container: Dictionary = metadata.get("format", {})
+	if _number(audio.get("duration")) > MAX_AUDIO_SECONDS or _number(container.get("duration")) > MAX_AUDIO_SECONDS:
+		return _failure(AUDIO_LIMIT_PROBLEM)
+
+	var folder := _make_folder()
+	if folder.is_empty():
+		return _failure("変換先フォルダーを作れません。")
+	var wave := folder.path_join("audio.wav")
+	var pcm := _write_pcm(_decode_options(options), path, wave, int(audio.index),
+		"asetpts=N/SR/TB,aresample=48000", MAX_AUDIO_SECONDS, is_cancelled)
+	if not pcm.problem.is_empty() or _is_cancelled(is_cancelled):
+		discard(folder)
+		return _failure(pcm.problem if not pcm.problem.is_empty() else CANCEL_PROBLEM)
+	return {"problem": "", "source": path, "audio": wave, "audio_duration": pcm.duration, "folder": folder}
+
+
+# Ogg の先頭にある各ストリームの識別ヘッダーを調べる。
+static func _ogg_needs_conversion(source: String) -> bool:
+	var file := FileAccess.open(source, FileAccess.READ)
+	if file == null:
+		return false
+	var alternative := false
+	for page in range(16):
+		var header := file.get_buffer(27)
+		if header.size() != 27 or header.slice(0, 4) != "OggS".to_ascii_buffer() \
+				or header[4] != 0 or (header[5] & 2) == 0:
+			break
+		var segments := file.get_buffer(header[26])
+		if segments.size() != header[26] or segments.is_empty():
+			break
+		var body_start := file.get_position()
+		var body_size := 0
+		for segment in segments:
+			body_size += segment
+		if body_start + body_size > file.get_length():
+			break
+		var signature := file.get_buffer(mini(segments[0], 8))
+		if signature.slice(0, 7) == PackedByteArray([1, 118, 111, 114, 98, 105, 115]):
+			return false
+		if signature == "OpusHead".to_ascii_buffer() or signature == "Speex   ".to_ascii_buffer() \
+				or signature.slice(0, 5) == PackedByteArray([127, 70, 76, 65, 67]) \
+				or signature.slice(0, 4) == "fLaC".to_ascii_buffer():
+			alternative = true
+		file.seek(body_start + body_size)
+	return alternative
+
+
+# Godot が直接読み込む既存形式は、そのまま同じデコーダーに渡す。
+static func _direct_audio(path: String, extension: String) -> AudioStream:
+	match extension:
+		"wav": return AudioStreamWAV.load_from_file(path)
+		"ogg": return AudioStreamOggVorbis.load_from_file(path)
+		"mp3": return AudioStreamMP3.load_from_file(path)
+	return null
+
+
 # 取り込み時に作ったフォルダーから、生成したファイルだけを片付ける。
 static func discard(folder: String) -> void:
 	var root := ProjectSettings.globalize_path(IMPORT_ROOT).simplify_path()
@@ -110,13 +220,22 @@ static func discard(folder: String) -> void:
 
 
 # 拡張子で入力形式を固定する。読める入力プロトコルもローカルファイルに絞る。
-static func _input_options(extension: String) -> PackedStringArray:
+static func _input_options(input_format: String) -> PackedStringArray:
 	var options := PackedStringArray(["-protocol_whitelist", "file", "-max_streams", "16",
 		"-probesize", "8388608", "-analyzeduration", "5000000", "-max_probe_packets", "512",
 		"-max_alloc", "67108864",
-		"-f", INPUT_FORMATS[extension]])
-	if extension == "gif":
+		"-f", input_format])
+	if input_format == "gif":
 		options.append_array(PackedStringArray(["-ignore_loop", "1", "-min_delay", "1"]))
+	return options
+
+
+# 変換用にデコーダーを設定する。入力形式と読み込み制限は検査時と同じものを使う。
+static func _decode_options(input: PackedStringArray) -> PackedStringArray:
+	var options := PackedStringArray(["-hide_banner", "-nostdin", "-nostats", "-xerror",
+		"-copyts", "-start_at_zero"])
+	options.append_array(input)
+	options.append_array(PackedStringArray(["-err_detect", "explode", "-threads", "1"]))
 	return options
 
 
@@ -151,10 +270,7 @@ static func _make_folder() -> String:
 # 描画素材と時刻を同じ映像デコードから取り出す。
 static func _convert(path: String, options: PackedStringArray, folder: String,
 		video: Dictionary, audio: Dictionary, frame_limit: int, is_cancelled: Callable) -> Dictionary:
-	var common := PackedStringArray(["-hide_banner", "-nostdin", "-nostats", "-xerror",
-		"-copyts", "-start_at_zero"])
-	common.append_array(options)
-	common.append_array(PackedStringArray(["-err_detect", "explode", "-threads", "1"]))
+	var common := _decode_options(options)
 	var args := common.duplicate()
 	args.append_array(PackedStringArray(["-loglevel", "info", "-filter_threads", "1",
 		"-max_pixels", str(MAX_SIDE * MAX_SIDE)]))
@@ -203,10 +319,11 @@ static func _convert(path: String, options: PackedStringArray, folder: String,
 	var audio_duration := 0.0
 	if not audio.is_empty():
 		audio_path = folder.path_join("audio.wav")
-		var problem := _convert_audio(common, path, audio_path, int(audio.index), timing.start, is_cancelled)
-		if not problem.is_empty():
-			return _failure(problem)
-		audio_duration = (FileAccess.get_size(audio_path) - PCM_WAV_HEADER_BYTES) / float(PCM_BYTES_PER_SECOND)
+		var filter := "asetpts=PTS-(%.9f)/TB,aresample=48000:async=1:first_pts=0" % float(timing.start)
+		var pcm := _write_pcm(common, path, audio_path, int(audio.index), filter, MAX_SECONDS, is_cancelled)
+		if not pcm.problem.is_empty():
+			return _failure(pcm.problem)
+		audio_duration = pcm.duration
 	var clip := {"world": "", "id": folder.get_file(), "name": path.get_file(),
 		"frames": images.size(), "fps": images.size() / float(timing.duration), "images": images,
 		"durations_ms": timing.durations_ms, "tags": {}, "foot": [size.x * 0.5, size.y * 0.5]}
@@ -268,22 +385,25 @@ static func _timing(log_text: String, count: int, video: Dictionary) -> Dictiona
 	return {"duration": elapsed + last_duration, "durations_ms": durations, "start": timestamps[0] * time_base}
 
 
-# 映像の先頭に合わせ、必要なら先頭に無音を加えた PCM WAV を作る。
-static func _convert_audio(common: PackedStringArray, path: String, wave: String,
-		index: int, video_start: float, is_cancelled: Callable) -> String:
+# 出力を PCM WAV に揃え、上限を超えた素材は途中までの WAV ごと破棄する。
+static func _write_pcm(common: PackedStringArray, path: String, wave: String,
+		index: int, filter: String, max_seconds: float, is_cancelled: Callable) -> Dictionary:
 	var args := common.duplicate()
+	var max_bytes := int(max_seconds) * PCM_BYTES_PER_SECOND + PCM_WAV_HEADER_BYTES
 	args.append_array(PackedStringArray(["-loglevel", "error", "-filter_threads", "1",
 		"-i", path, "-map", "0:%d" % index, "-map_metadata", "-1",
-		"-af", "asetpts=PTS-(%.9f)/TB,aresample=48000:async=1:first_pts=0" % video_start,
+		"-af", filter + ",asetnsamples=n=1024:p=0",
 		"-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", "-fflags", "+bitexact",
-		"-t", str(MAX_SECONDS + 1.0), wave]))
+		"-fs", str(max_bytes + PCM_BYTES_PER_SECOND), "-t", str(max_seconds + 1.0), wave]))
 	var decode := _run("ffmpeg", args, false, is_cancelled)
 	if not decode.problem.is_empty():
-		return decode.problem
+		return {"problem": decode.problem}
 	var size := FileAccess.get_size(wave)
-	if size > int(MAX_SECONDS) * PCM_BYTES_PER_SECOND + PCM_WAV_HEADER_BYTES:
-		return LIMIT_PROBLEM
-	return "" if size > PCM_WAV_HEADER_BYTES else DECODE_PROBLEM
+	if size > max_bytes:
+		return {"problem": AUDIO_LIMIT_PROBLEM if max_seconds == MAX_AUDIO_SECONDS else LIMIT_PROBLEM}
+	if size <= PCM_WAV_HEADER_BYTES:
+		return {"problem": DECODE_PROBLEM}
+	return {"problem": "", "duration": (size - PCM_WAV_HEADER_BYTES) / float(PCM_BYTES_PER_SECOND)}
 
 
 # 生成された PNG の寸法を、コマ全体をメモリに読み込まず調べる。

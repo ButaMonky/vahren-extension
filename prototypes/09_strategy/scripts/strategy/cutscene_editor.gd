@@ -100,6 +100,7 @@ var _media_import_timer: Timer
 var _media_import_job: MediaDropJob
 var _media_import_shot := {}
 var _media_import_model := {}
+var _media_import_target := ""
 var _history: Array[Dictionary] = []
 var _history_position := 0
 var _group_view := {}
@@ -2336,16 +2337,15 @@ func _drop_portraits(paths: PackedStringArray) -> void:
 func _import_dropped_media(paths: PackedStringArray) -> void:
 	if shot.is_empty():
 		return
-	var files := DropPaths.collect(paths, ["png"] + MediaImport.EXTENSIONS)
+	var files := DropPaths.collect(paths, ["png"] + MediaImport.EXTENSIONS + MediaImport.AUDIO_EXTENSIONS)
 	if files.is_empty():
 		return
 	if _media_import_thread != null:
 		_show_track_status("素材を取り込み中です。")
 		return
-	var job := MediaDropJob.new()
-	var needs_conversion := Array(files).any(func(path: String) -> bool: return path.get_extension().to_lower() != "png")
-	if not needs_conversion:
-		var result := job.read(files, files.size())
+	var has_media := Array(files).any(func(path: String) -> bool: return path.get_extension().to_lower() != "png")
+	if not has_media:
+		var result := MediaDropJob.new().read(files, files.size())
 		if not String(result.problem).is_empty():
 			_show_track_status(result.problem)
 		else:
@@ -2355,7 +2355,16 @@ func _import_dropped_media(paths: PackedStringArray) -> void:
 	if files.size() > capacity:
 		_show_track_status(MediaDropJob.TRACK_LIMIT_MESSAGE)
 		return
+	_start_media_import(files, capacity)
+
+
+# ドロップと音声帯のファイル選択で同じ変換・取消処理を使う。
+func _start_media_import(files: PackedStringArray, capacity: int, target_id := "") -> void:
+	if _media_import_thread != null:
+		_show_track_status("素材を取り込み中です。")
+		return
 	var worker := Thread.new()
+	var job := MediaDropJob.new()
 	if worker.start(job.read.bind(files, capacity)) != OK:
 		_show_track_status("素材の取り込みを開始できませんでした。")
 		return
@@ -2363,6 +2372,7 @@ func _import_dropped_media(paths: PackedStringArray) -> void:
 	_media_import_thread = worker
 	_media_import_shot = shot
 	_media_import_model = shot.duplicate(true)
+	_media_import_target = target_id
 	_media_import_timer.start()
 	_show_track_status("素材を取り込み中です。")
 
@@ -2375,6 +2385,7 @@ func _cancel_media_import() -> void:
 			_show_track_status("")
 	_media_import_shot = {}
 	_media_import_model = {}
+	_media_import_target = ""
 
 
 # 操作中の編集面を止めずに完了を待ち、別の編集が入った場合は変換物を片付ける。
@@ -2387,10 +2398,15 @@ func _poll_media_import() -> void:
 	_media_import_job = null
 	var current := is_same(shot, _media_import_shot) and not shot.is_empty()
 	var unchanged := current and shot == _media_import_model
+	var target_id := _media_import_target
 	_media_import_shot = {}
 	_media_import_model = {}
-	if unchanged and String(result.problem).is_empty() and _apply_dropped_media(result.entries, true):
-		return
+	_media_import_target = ""
+	if unchanged and String(result.problem).is_empty():
+		var applied := _apply_dropped_media(result.entries, true) if target_id.is_empty() \
+			else _apply_imported_audio(result.entries, target_id)
+		if applied:
+			return
 	MediaDropJob.discard(result.entries)
 	if current and not unchanged:
 		_show_track_status("場面が変わったため、素材を取り込みませんでした。")
@@ -2408,6 +2424,7 @@ func _exit_tree() -> void:
 		_media_import_timer.stop()
 		_media_import_shot = {}
 		_media_import_model = {}
+		_media_import_target = ""
 
 
 # 複製に段と時間を割り当て、全部置けた場合だけ、場面と履歴に反映する。
@@ -2418,24 +2435,28 @@ func _apply_dropped_media(entries: Array[Dictionary], converted: bool) -> bool:
 	var primary: Dictionary
 	for entry in entries:
 		var source := String(entry.source)
-		var picture: Dictionary
+		var audio := String(entry.get("audio", ""))
+		var title := source.get_file().get_basename()
+		var tracks: Array[Dictionary] = []
 		if entry.has("clip"):
-			picture = _new_track(Cuts.FRAME_CLIP, "", model)
+			var picture := _new_track(Cuts.FRAME_CLIP, "", model)
 			picture.frame_clip = entry.clip
 			picture.end = float(entry.duration)
 			picture.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
+			picture.name = title
 			model.duration = maxf(float(model.duration), picture.end)
-		else:
-			picture = _new_track("portrait", ProjectSettings.localize_path(source), model)
+			tracks.append(picture)
+		elif audio.is_empty():
+			var picture := _new_track("portrait", ProjectSettings.localize_path(source), model)
 			picture.end = shot.duration
-		picture.name = source.get_file().get_basename()
-		var tracks: Array[Dictionary] = [picture]
-		var audio := String(entry.get("audio", ""))
+			picture.name = title
+			tracks.append(picture)
 		if not audio.is_empty():
-			var sound := _new_track("audio", audio, model)
-			sound.start = picture.start
+			var sound := _new_track("audio", ProjectSettings.localize_path(audio), model)
+			if not tracks.is_empty():
+				sound.start = tracks[0].start
 			sound.end = float(sound.start) + float(entry.audio_duration)
-			sound.name = picture.name + "（音声）"
+			sound.name = title + ("（音声）" if entry.has("clip") else "")
 			model.duration = maxf(float(model.duration), sound.end)
 			tracks.append(sound)
 		for track in tracks:
@@ -2446,7 +2467,7 @@ func _apply_dropped_media(entries: Array[Dictionary], converted: bool) -> bool:
 			track.layer = layer if layer > 0 else Layers.limit(model, 1)
 			model.tracks.append(track)
 			additions.append(track)
-		primary = picture
+		primary = tracks[0]
 	if additions.is_empty():
 		return false
 	_finish_current_gesture()
@@ -2463,9 +2484,30 @@ func _apply_dropped_media(entries: Array[Dictionary], converted: bool) -> bool:
 	return true
 
 
+# ファイル選択では、変換を始めた音声帯だけの素材を置き換える。
+func _apply_imported_audio(entries: Array[Dictionary], target_id: String) -> bool:
+	var index := KeyTools.track_index(shot, target_id)
+	if entries.size() != 1 or index < 0:
+		_show_track_status("置き換える音声帯を確認できませんでした。")
+		return false
+	var track: Dictionary = shot.tracks[index]
+	var source := String(entries[0].get("audio", ""))
+	if track.kind != "audio" or track.get("locked", false) or source.is_empty():
+		_show_track_status("選んだ音声帯の素材を置き換えられませんでした。")
+		return false
+	_finish_current_gesture()
+	var before := _edit_view()
+	track.source = ProjectSettings.localize_path(source)
+	_rebuild()
+	_changed("音声素材を変更", before, true)
+	_show_track_status("")
+	return true
+
+
 # 場面のノードに触らず、変換途中で閉じたという通知だけを受け取る。
 class MediaDropJob extends RefCounted:
 	const TRACK_LIMIT_MESSAGE := "取り込み後の帯は%d本までです（動画の音声も含みます）。" % Cuts.COMPOSITION_MAX_TRACKS
+	const AUDIO_BATCH_LIMIT_BYTES := 256 * 1024 * 1024
 	const FRAME_LIMIT_MESSAGE := "一度に取り込むコマの展開後の合計は%d MiBまでです。" % (MediaImport.MAX_RGBA_BYTES >> 20)
 	var _mutex := Mutex.new()
 	var _cancelled := false
@@ -2489,6 +2531,7 @@ class MediaDropJob extends RefCounted:
 		var entries: Array[Dictionary] = []
 		var problem := ""
 		var rgba_bytes := 0
+		var audio_bytes := 0
 		for path in paths:
 			if _is_cancelled():
 				break
@@ -2498,7 +2541,10 @@ class MediaDropJob extends RefCounted:
 					problem = "PNGを開けませんでした　" + path.get_file()
 					break
 			else:
-				entry.merge(MediaImport.read(path, _is_cancelled))
+				var extension := path.get_extension().to_lower()
+				var imported := MediaImport.read_audio(path, _is_cancelled) if extension in MediaImport.AUDIO_EXTENSIONS \
+					else MediaImport.read(path, _is_cancelled)
+				entry.merge(imported)
 				problem = String(entry.problem)
 			entries.append(entry)
 			if not problem.is_empty():
@@ -2507,7 +2553,13 @@ class MediaDropJob extends RefCounted:
 			if rgba_bytes > MediaImport.MAX_RGBA_BYTES:
 				problem = FRAME_LIMIT_MESSAGE
 				break
-			capacity -= 1 + int(not String(entry.get("audio", "")).is_empty())
+			var audio := String(entry.get("audio", ""))
+			if not audio.is_empty():
+				audio_bytes += maxi(0, FileAccess.get_size(audio))
+			if audio_bytes > AUDIO_BATCH_LIMIT_BYTES:
+				problem = "一度に取り込める音声の合計は256 MiBまでです。"
+				break
+			capacity -= 1 + int(entry.has("clip") and not audio.is_empty())
 			if capacity < 0:
 				problem = TRACK_LIMIT_MESSAGE
 				break
@@ -7495,12 +7547,18 @@ func _choose_asset(track: Dictionary) -> void:
 	match track.kind:
 		"background": chooser.filters = PackedStringArray(["*.png ; PNG"])
 		"portrait": chooser.filters = PackedStringArray(["*.png,*.json ; PNG・動きの文書"])
-		"audio": chooser.filters = PackedStringArray(["*.ogg,*.wav,*.mp3 ; 音声"])
+		"audio": chooser.filters = PackedStringArray(["*." + ",*.".join(MediaImport.AUDIO_EXTENSIONS) + " ; 音声"])
+	var opened_shot := shot
 	chooser.file_selected.connect(func(path: String):
+		if not is_same(shot, opened_shot) or not shot.tracks.has(track):
+			chooser.queue_free()
+			return
 		var source := ProjectSettings.localize_path(path)
-		if track.kind == "audio" and Canvas.load_audio(source) == null:
+		if track.kind == "audio" and MediaImport.needs_audio_conversion(path):
+			_start_media_import(PackedStringArray([path]), 1, String(track.id))
+		elif track.kind == "audio" and Canvas.load_audio(source) == null:
 			_rebuild()
-			_label("音声を開けませんでした。WAV・OGG・MP3 の音声を選んでください。")
+			_label("音声を開けませんでした。形式とファイルを確認してください。")
 		else:
 			var problem := Canvas.asset_problem(track.kind, path)
 			if problem.is_empty():
