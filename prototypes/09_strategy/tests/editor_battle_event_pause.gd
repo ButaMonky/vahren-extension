@@ -119,6 +119,7 @@ func _battle() -> void:
 	root.size = Vector2i(1920, 1080)
 	await _with_handler()
 	await _provisional()
+	await _dialogue_first()
 
 
 # 差し込んだ受け手が終えるまで止まったままで、Space・F5 の本物の入力が通る。保存を読み込んでも同じ要求が渡る。
@@ -204,5 +205,28 @@ func _provisional() -> void:
 	_check(requests == 2 and sim._battle_event_seq == 2, "2回目の要求も出る")
 	await process_frame
 	_check(game._battle_event_warn_log == ["真の姿"], "警告は名前ごとに1回だけ（%s）" % [game._battle_event_warn_log])
+	game.queue_free()
+	await process_frame
+
+
+# ギミックの会話と同時に要求が出たら、会話が先（会話の間は受け手へ渡さず、戦闘も止めたまま。終わってから渡す）。
+#   会話そのものの再生は check_battle_dialogue_pause が確かめるので、ここは「会話中」の状態を直接立てて受け渡しの順だけを見る。
+func _dialogue_first() -> void:
+	var sim := _fixture(1)
+	var game: Node = await _new_game(sim)
+	received.clear()
+	game.battle_event_handler = _handler
+	if not _check(_frames_until_waiting(game, sim), "（会話が先）要求が出る"):
+		return
+	game._battle_event_dispatched = -1
+	var view = game.gimmick_view
+	view._dialogue = {"id": "ev_test"}
+	_check(view.dialogue_active() and game._battle_event_pump() and received.is_empty() and game._battle_event_dispatched == -1,
+		"（会話が先）会話の間は戦闘を止めたまま、受け手へ渡さない")
+	view._dialogue = {}
+	_check(game._battle_event_pump() and received.size() == 1 and received[0].name == "真の姿",
+		"（会話が先）会話が終わると受け手へ渡す")
+	game._battle_event_pump()
+	_check(received.size() == 1, "（会話が先）二重には渡さない")
 	game.queue_free()
 	await process_frame

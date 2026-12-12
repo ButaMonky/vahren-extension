@@ -4362,6 +4362,9 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		_restore_growth(state)
 		_rewind_after_load()
 		_restore_objective_progress(progress)
+		# 待っている戦闘のイベントを、この画面側の sim から知らせ直す（候補の sim の知らせは画面に届かない）。
+		if not auto_finish_battle_events:
+			_announce_battle_events()
 		return true
 	if not _restore_checkpoint_state(state):
 		return false
@@ -4549,9 +4552,9 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	_battle_event_fresh.clear()
 	_battle_event_new.clear()
 	_battle_event_warned_wait = false
-	_battle_event_seq = 0
+	# 通し番号は戦闘の中で増えるだけ（再利用しない）。欄が無い保存でも今の値を下げない。
 	if has_events:
-		_battle_event_seq = int(state.battle_event_seq)
+		_battle_event_seq = maxi(_battle_event_seq, int(state.battle_event_seq))
 		for request: Dictionary in state.battle_events:
 			_battle_events.append(request.duplicate())
 			_battle_event_fresh.append(request.duplicate())
@@ -4769,6 +4772,18 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_rewind_loaded_used = candidate._rewind_loaded_used
 	_timers = candidate._timers
 	_hooks = candidate._hooks
+	# 合図の出来事の持ち越しと警告は、古い戦闘の分を残さない（前の刻みの記録は _finish_checkpoint_restore が取り直す）。
+	_hook_damage.clear()
+	_hook_levelups.clear()
+	_hook_warned_carry = false
+	# 戦闘のイベントの待ち：保存の要求へ置き換える。古い要求・未通知・待ちの警告は消す。通し番号は下げない。
+	_battle_events = candidate._battle_events.duplicate(true)
+	_battle_event_fresh.clear()
+	for request: Dictionary in _battle_events:
+		_battle_event_fresh.append(request.duplicate())
+	_battle_event_new.clear()
+	_battle_event_warned_wait = false
+	_battle_event_seq = maxi(_battle_event_seq, candidate._battle_event_seq)
 	_skill_seals = candidate._skill_seals
 	types = candidate.types
 	type_ids = candidate.type_ids

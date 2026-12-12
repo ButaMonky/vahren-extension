@@ -65,6 +65,7 @@ func _initialize() -> void:
 		_limits_and_winner()
 		_rewind()
 		_checkpoint()
+		_checkpoint_other_route()
 		_params()
 	print("戦闘のイベントの入口　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
@@ -88,7 +89,7 @@ func _types(extra := {}) -> Dictionary:
 	return units
 
 
-func _battle(rows: Array, units: Dictionary, sim: Sim = null) -> Sim:
+func _battle(rows: Array, units: Dictionary, sim: Sim = null, stage_extra := {}) -> Sim:
 	var map := Map.new()
 	map.setup(Map.blank_dict(28, 24), data.terrains, data.rules, data.objects)
 	var squads: Array = []
@@ -102,6 +103,7 @@ func _battle(rows: Array, units: Dictionary, sim: Sim = null) -> Sim:
 		owners.append("ev_person_%d" % i)
 	var stage := {"_owners": owners, "_attack_team": 0, "squads": squads, "_growth_on": true,
 		"_growth_rules": Growth.rules_with(NO_LEVEL)}
+	stage.merge(stage_extra, true)
 	var rules: Dictionary = data.rules.duplicate(true)
 	rules["time_limit_sec"] = 300
 	if sim == null:
@@ -368,6 +370,81 @@ func _checkpoint() -> void:
 		other.prepare_checkpoint()
 		_check(not other.restore_checkpoint(bad) and other.native_tick == 0 and other.battle_event_waiting().is_empty(),
 			"壊れた戦闘のイベントの欄（%s）は拒否（%s）" % [label, other.checkpoint_problem])
+
+
+const SWITCH_MAP := "maps/st_field.json"
+
+
+# 地図切替の記録が今の戦闘と違う保存を読む（候補の sim で復元して中身を移す道）。
+func _routed_duel(auto_finish: bool) -> RecordingSim:
+	var rows := [["hk_archer", 0, 5.5, 5.5], ["hk_dummy", 1, 8.5, 5.5, _skill()], ["hk_dummy", 0, 2.5, 20.5],
+		["hk_dummy", 1, 24.5, 20.5]]
+	var extra := {"events": [{"when": {"type": "time", "t": 0.1}, "do": [{"type": "switch_map", "map": SWITCH_MAP, "delay": 0.1}]}]}
+	var sim := _battle(rows, _types(), null, extra) as RecordingSim
+	var other := Map.blank_dict(28, 24)
+	other.name = "切替先"
+	sim.stage_events.maps = {SWITCH_MAP: other}
+	sim.stage_events.gimmick_files = {SWITCH_MAP: []}
+	sim.auto_finish_battle_events = auto_finish
+	return sim
+
+
+func _checkpoint_other_route() -> void:
+	var source := _routed_duel(false)
+	var plain := _routed_duel(false)
+	if not _check(source.prepare_checkpoint() and plain.prepare_checkpoint(), "（別の地図切替）途中保存の準備"):
+		return
+	# 切替の前（経路が空・要求なし）の保存と、切替の後に要求を待っている保存を取る。
+	var before := plain.capture_checkpoint()
+	if not _check(_until_waiting(source) and not source._checkpoint_route.is_empty(), "（別の地図切替）切替の後で要求が出る"):
+		return
+	var waiting_bytes := source.capture_checkpoint()
+	# 1. 切替後に要求を待っている戦闘が、経路の違う（要求の無い）保存を読む：古い要求は消え、通し番号は戻らない。
+	var holder := _routed_duel(false)
+	holder.prepare_checkpoint()
+	if not _check(_until_waiting(holder) and not holder._checkpoint_route.is_empty(), "（別の地図切替）読む側が切替の後に要求を待つ"):
+		return
+	var seq_before := holder._battle_event_seq
+	var announced := holder.requested.size()
+	if _check(holder.restore_checkpoint(before), "（別の地図切替）別の経路の保存を読める（%s）" % holder.checkpoint_problem):
+		_check(holder.battle_event_waiting().is_empty() and holder._battle_events.is_empty() and holder._battle_event_fresh.is_empty()
+			and holder._battle_event_new.is_empty() and holder.requested.size() == announced, "（別の地図切替）前の要求が消えて知らせ直さない")
+		_check(holder._battle_event_seq >= seq_before, "（別の地図切替）通し番号は戻らない（%d→%d）" % [seq_before, holder._battle_event_seq])
+	# 2. 待っている要求を持つ保存を読む：画面側の sim が知らせ直し、終えるまで進まない。
+	var reader := _routed_duel(false)
+	reader.prepare_checkpoint()
+	if _check(reader.restore_checkpoint(waiting_bytes) and not reader._checkpoint_route.is_empty(), "（別の地図切替）待っている間の保存を読める（%s）" % reader.checkpoint_problem):
+		_check(reader.requested.size() == 1 and reader.requested[0] == source.battle_event_waiting()
+			and reader.battle_event_waiting() == source.battle_event_waiting() and reader._battle_event_seq == source._battle_event_seq,
+			"（別の地図切替）同じ要求をこちらの sim から知らせ直す")
+		var held := reader.native_tick
+		_steps(reader, 5)
+		_check(reader.native_tick == held, "（別の地図切替）読んだ後も終えるまで進まない")
+		_check(reader.finish_battle_event(0), "（別の地図切替）終えられる")
+	# 3. 自動で終える戦闘：読み込みでは知らせず、最初の step() でその場で知らせて終える。
+	var auto := _routed_duel(true)
+	auto.prepare_checkpoint()
+	if _check(auto.restore_checkpoint(waiting_bytes) and auto.requested.is_empty(), "（別の地図切替・自動）読み込みでは知らせない"):
+		auto.step()
+		_check(auto.requested.size() == 1 and auto.battle_event_waiting().is_empty(), "（別の地図切替・自動）その場で知らせて終えた")
+	# 4. 欄の無い保存を読んでも通し番号を下げない（同じ経路の読み直し）。
+	var again := _routed_duel(false)
+	again.prepare_checkpoint()
+	_until_waiting(again)
+	var seq_now := again._battle_event_seq
+	var same_route := _routed_duel(false)
+	same_route.prepare_checkpoint()
+	_until_waiting(same_route)
+	var plain_bytes := same_route.capture_checkpoint()
+	same_route._battle_event_seq = 7
+	var empty_state: Dictionary = bytes_to_var(plain_bytes.slice(0, plain_bytes.size() - 32))
+	empty_state.erase("battle_events")
+	empty_state.erase("battle_event_seq")
+	var empty_bytes := var_to_bytes(empty_state)
+	empty_bytes.append_array(Sim._checkpoint_hash(empty_bytes))
+	if _check(same_route.restore_checkpoint(empty_bytes), "（欄の無い保存）読める（%s）" % same_route.checkpoint_problem):
+		_check(same_route._battle_event_seq >= 7 and same_route.battle_event_waiting().is_empty(), "（欄の無い保存）通し番号は下がらず、要求は消える")
+	_check(seq_now >= 1, "（欄の無い保存）参考：要求の通し番号 %d" % seq_now)
 
 
 func _too_many_events(state: Dictionary) -> void:
