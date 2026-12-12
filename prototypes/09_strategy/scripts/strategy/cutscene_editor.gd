@@ -1592,6 +1592,8 @@ func _ready() -> void:
 	stage.custom_minimum_size = Vector2(240, 145)
 	_canvas = Canvas.new()
 	_canvas.editor_backdrop = true
+	_canvas.tree_entered.connect(_watch_preview_window.bind(true))
+	_canvas.tree_exiting.connect(_watch_preview_window.bind(false))
 	stage.add_child(_canvas)
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_object_guide = ObjectGuide.new()
@@ -8036,6 +8038,29 @@ func _mask_rect(track: Dictionary) -> Rect2:
 	var at := clampf(time, float(track.start), float(track.end)) - Cuts.key_origin(track)
 	var mask := Cuts._sample_mask(track, at)
 	return Rect2(mask.x, mask.y, mask.width, mask.height)
+
+
+# 編集中の見え方だけを更新し、選択枠と各ガイドも同じ倍率に合わせる。
+func _set_preview_percent(percent: int) -> void:
+	_canvas.editor_percent = percent
+	_canvas._on_resize()
+	_sync_preview_bounds()
+
+
+# 別窓に移したときは、倍率の監視先も切り替える。
+func _watch_preview_window(entering: bool) -> void:
+	var viewport := _canvas.get_viewport()
+	if entering:
+		viewport.size_changed.connect(_refresh_preview_percent)
+		_refresh_preview_percent.call_deferred()
+	elif viewport.size_changed.is_connected(_refresh_preview_percent):
+		viewport.size_changed.disconnect(_refresh_preview_percent)
+
+
+# 論理サイズが同じままウィンドウの物理サイズだけが変わることがある。
+func _refresh_preview_percent() -> void:
+	if _canvas.is_inside_tree() and _canvas.editor_percent > 0:
+		_set_preview_percent(_canvas.editor_percent)
 
 
 func _sync_preview_bounds() -> void:
