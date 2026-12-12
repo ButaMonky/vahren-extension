@@ -306,6 +306,9 @@ class BoundsOverlay extends Control:
 
 class Timeline extends Control:
 	const RulerScale := preload("res://scripts/editor/timeline_ruler.gd")
+	const MarkerSnap := preload("cutscene_marker_snap.gd")
+	# #1218：Shift で帯の端を目印に合わせるとき、端からこの画面距離（px）以内の目印だけを吸着先にする。
+	const MARKER_SNAP := 8.0
 	const LABELS := 240.0
 	const ROW_BUTTONS := ["layer.expand", "layer.show", "layer.audio", "layer.lock", "layer.solo"]
 	const BUTTON_WIDTH := 20.0
@@ -341,6 +344,8 @@ class Timeline extends Control:
 	var _band_pointer := 0.0
 	var _band_shift := 0.0
 	var _band_guide := PackedFloat64Array([0.0, 0.0])
+	# #1218：いまの帯のガイドが合っている目印（MarkerSnap.nearest の結果）。目盛りへの吸着や吸着なしなら空。
+	var _band_snap := {}
 	var rows: Array[Dictionary] = []
 	var _band_slots: Array[int] = []
 	var _expanded := {}
@@ -600,9 +605,9 @@ class Timeline extends Control:
 					return "%s：%s（%.1f秒）" % [Terms.text("marker.stop"), marker.name, marker.get("preview_wait", Clock.DEFAULT_WAIT)]
 		var hit := _band_hit(point)
 		if hit == BandHit.BODY:
-			return "ドラッグで帯とキーを移動。途中でShiftを押すと目盛りに吸着、Altで吸着なし。"
+			return "ドラッグで帯とキーを移動。途中でShiftを押すと目盛りに吸着（近くに目印があれば目印に吸着）、Altで吸着なし。"
 		if hit != BandHit.OUTSIDE:
-			return "ドラッグで帯の端を調整。Shiftで目盛りに吸着、Altで吸着なし。"
+			return "ドラッグで帯の端を調整。Shiftで目盛りに吸着（近くに目印があれば目印に吸着）、Altで吸着なし。"
 		if _at_seek_handle(point):
 			return "ドラッグで再生位置か目印の時刻を移動します。"
 		if point.x < LABELS and workbench._display == 0:
@@ -631,6 +636,7 @@ class Timeline extends Control:
 		_band_pointer = point.x
 		_band_shift = 0.0
 		_band_guide = PackedFloat64Array([track.start, track.end])
+		_band_snap = {}
 		dragging = false
 
 
@@ -642,11 +648,14 @@ class Timeline extends Control:
 			return -1
 		var track: Dictionary = workbench.shot.tracks[row]
 		var delta: float = (event.position.x - _band_pointer) * _visible_duration() / _timeline_width()
+		_band_snap = {}
 		if absf(event.position.x - _band_pointer) < 2.0:
 			delta = 0.0
 		elif event.shift_pressed and not event.alt_pressed:
 			var anchor := float(track.end) if _band_action == BandHit.RIGHT_EDGE else float(track.start)
-			delta = snappedf(anchor + delta, _step()) - anchor
+			# #1218：端の近くに目印があれば、目盛りより先にその時刻へ合わせる。
+			var snap := _marker_snap_delta(track, delta)
+			delta = float(snap.delta) if snap.has("delta") else snappedf(anchor + delta, _step()) - anchor
 		if _band_action == BandHit.BODY:
 			# 縦に動かすと別の段へ移せる（離したときに重なりを確かめる）。
 			var destination := _row_data(event.position)
@@ -659,8 +668,37 @@ class Timeline extends Control:
 		var plan: Dictionary = workbench._band_drag_plan(track, _band_action, delta, _band_layer)
 		_band_guide = plan.guide
 		_band_shift = plan.shift
+		_fit_band_snap()
 		queue_redraw()
 		return row
+
+
+	# #1218：Shift の吸着先を選ぶ。目印が近ければ {"delta": 端を目印に合わせる差} を返し、_band_snap に覚える。
+	func _marker_snap_delta(track: Dictionary, delta: float) -> Dictionary:
+		var origins := PackedFloat64Array()
+		if _band_action != BandHit.RIGHT_EDGE:
+			origins.append(float(track.start))
+		if _band_action != BandHit.LEFT_EDGE:
+			origins.append(float(track.end))
+		var edges := PackedFloat64Array()
+		for origin in origins:
+			edges.append(origin + delta)
+		_band_snap = MarkerSnap.nearest(workbench._markers(), edges, MARKER_SNAP * _visible_duration() / _timeline_width())
+		if _band_snap.is_empty():
+			return {}
+		return {"delta": float(_band_snap.time) - origins[int(_band_snap.edge)]}
+
+
+	# #1218：となりの物などで目印まで届かなかったら、吸着の表示を消す。端を動かすときは目印の時刻ぴったりに置く。
+	func _fit_band_snap() -> void:
+		if _band_snap.is_empty():
+			return
+		var at := float(_band_snap.time)
+		var slot := 1 if _band_action == BandHit.RIGHT_EDGE or (_band_action == BandHit.BODY and int(_band_snap.edge) == 1) else 0
+		if absf(_band_guide[slot] - at) > 0.000001:
+			_band_snap = {}
+		elif _band_action != BandHit.BODY:
+			_band_guide[slot] = at
 
 
 	func _gui_input(event: InputEvent) -> void:
@@ -965,6 +1003,13 @@ class Timeline extends Control:
 			guide = guide.intersection(Rect2(LABELS, HEADER, _timeline_width(), size.y - HEADER))
 			if guide.has_area():
 				draw_rect(guide, Color("#fee095"), false, 2.0)
+			# #1218：目印に吸着しているときは、その時刻に線と「目印『…』に吸着」を出して目盛りへの吸着と見分ける。
+			if not _band_snap.is_empty():
+				var snap_x := pixel(float(_band_snap.time))
+				if snap_x >= LABELS and snap_x <= size.x:
+					draw_line(Vector2(snap_x, MARKER_TOP), Vector2(snap_x, size.y), Color("#7fe0ff"), 2.0)
+					draw_string(font, Vector2(minf(snap_x + 4.0, size.x - 200.0), guide.end.y + 14.0),
+						MarkerSnap.label(_band_snap), HORIZONTAL_ALIGNMENT_LEFT, 200.0, 12, Color("#7fe0ff"))
 		var cursor := pixel(workbench.time)
 		if cursor >= LABELS and cursor <= size.x:
 			draw_line(Vector2(cursor, 0), Vector2(cursor, size.y), Color("#ffbb6e"), 2.0)
