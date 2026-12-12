@@ -38,9 +38,13 @@ const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
 const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
 const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
 const BattleRewind := preload("res://scripts/battle_rewind.gd")
+const BattleTimers := preload("res://scripts/battle_timers.gd")
+# 印の Lua（技の timer_lua、#1468 段階B）を登録するチャンネル。今の最大は連鎖の 64 + HOMING_CHAIN_OPTIONS(128) - 1 = 191
+#   （旧子弾 4〜12・設置先 13〜36・終点からの子弾 37〜52）なので重ならない 257 にする（256 は段階C の rewind_lua 用に空ける）。
+const TIMER_LUA_CHANNEL := 257
 # 読める途中保存の最新の版。巻き戻しを使った戦闘だけ版6（rewound_ticks を持つ）で書き、それ以外は版5のまま（#1427）。
 #   勝ち条件の占領の進みがある戦闘は版7（objective_progress を持つ。rewound_ticks は巻き戻したときだけ）。
-const CHECKPOINT_VERSION := 7
+const CHECKPOINT_VERSION := 8
 const CHECKPOINT_BASE_VERSION := 5
 const MAX_OBJECTIVE_BITS := 16
 # 1つだけ立っているビット 2^k を 37 で割った余り → k（2^0〜2^35 の余りはすべて違う）。占領の数えで使う。
@@ -77,6 +81,7 @@ var native_tick := 0                  # C++ の刻み（巻き戻しで戻る）
 var _rewound_ticks := 0               # 巻き戻した刻みの合計。tick == native_tick + _rewound_ticks
 var _rewind: BattleRewind = null      # 巻き戻しの保存の係。技の Lua に rewind_save( がある戦闘だけ作る（#1447）
 var _rewind_loaded_used := 0          # 途中保存から読んだ巻き戻しの回数
+var _timers := BattleTimers.new()      # 時限の印の係（#1468 段階B）。巻き戻しで戻らない。途中保存の版8に入る
 var _rewind_units := 0                # 前の刻みの最後のユニット数・部隊数（増えたら区切る）
 var _rewind_squads := 0
 var rewind_capture_calls := 0         # 巻き戻しの保存で C++ の capture_checkpoint を呼んだ回数（試験用）
@@ -792,6 +797,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_pull()
 	structures.link_units()
 	siege.setup(self, stage)
+	_timers = BattleTimers.new()
 	_setup_rewind()
 	_setup_objectives()
 
@@ -1655,7 +1661,9 @@ func _step_battle() -> void:
 	events.clear()
 	var has_hit_lua := running and not _skill_hit_programs.is_empty()
 	var counts_growth := running and growth != null
-	if not want_events and not has_hit_lua and not counts_growth:
+	# 時限の印がある戦闘は、表示・命中の Lua・成長が無くても印の処理を通す（#1468 §2.1 の 1-5）。
+	var has_timers := running and not _timers.is_empty()
+	if not want_events and not has_hit_lua and not counts_growth and not has_timers:
 		return
 	# get_events は読んでも消えない（次の刻みの始めに C++ が空にする）ので、表示側も同じ刻みに読める。
 	var ev: PackedFloat32Array = native.get_events()
@@ -1665,6 +1673,9 @@ func _step_battle() -> void:
 		growth.level_ups.clear()
 	if has_hit_lua:
 		_apply_skill_hit_lua(ev, script_raised)
+	# 時限の印は命中時の Lua の後、レベル上げの前（印の Lua の撃破の経験値もこの刻みに上がる）。
+	if running and winner == -1 and not _timers.is_empty():
+		_fire_timers(script_raised)
 	if counts_growth:
 		if not _exp_steal_types.is_empty():
 			_apply_exp_steal(ev, script_raised)
@@ -1797,6 +1808,11 @@ func _setup_skill_hit_lua() -> void:
 		if source is String and not source.is_empty() and _has_hit_lua_route(definition):
 			_skill_hit_sources.append([type_number, source])
 			_register_skill_hit_program(type_number, 0, source, compiled)
+		# 印の Lua（#1468 段階B）：その技の Lua が付けた時限の印の時刻が来たときに動く。
+		var timer_body: Variant = definition.get("timer_lua", "")
+		if timer_body is String and not timer_body.is_empty() and _has_hit_lua_route(definition):
+			_skill_hit_sources.append([type_number, timer_body, "timer"])
+			_register_skill_hit_program(type_number, TIMER_LUA_CHANNEL, timer_body, compiled, "印のLua")
 		var followup: Variant = definition.get("impact_field_lua", "")
 		if followup is String and not followup.is_empty() and native.has_method("set_unit_type_impact_field_effect"):
 			_skill_hit_sources.append([type_number, followup, "impact_field"])
@@ -1859,7 +1875,8 @@ func _has_hit_lua_route(definition: Dictionary) -> bool:
 
 
 # 同じ本文は一度だけ組み立て、元の技と派生の設置を書いた場所ごとに結び付ける。
-func _register_skill_hit_program(type_number: int, channel: int, source: String, compiled: Dictionary) -> void:
+#   label は誤りの文の頭（省略すると命中時・かけたときの Lua）。
+func _register_skill_hit_program(type_number: int, channel: int, source: String, compiled: Dictionary, label := "") -> void:
 	if not native.has_method("apply_effect") or not native.has_method("get_fixed_units"):
 		return
 	if _skill_hit_runner == null:
@@ -1867,11 +1884,13 @@ func _register_skill_hit_program(type_number: int, channel: int, source: String,
 		_skill_hit_effects = CombatSkill.on_hit_effect_ids(effect_defs)
 	if not compiled.has(source):
 		var key := str(compiled.size())
-		var problem := _skill_hit_runner.compile(key, source,
-			"かけたときのLua" if types[type_number].get("ally_buff") is Dictionary else "命中時のLua")
+		var title := label
+		if title.is_empty():
+			title = "かけたときのLua" if types[type_number].get("ally_buff") is Dictionary else "命中時のLua"
+		var problem := _skill_hit_runner.compile(key, source, title)
 		compiled[source] = key if problem.is_empty() else ""
 		if not problem.is_empty():
-			push_warning("命中時のLua（%s）: %s" % [type_ids[type_number], problem])
+			push_warning("%s（%s）: %s" % ["命中時のLua" if label.is_empty() else label, type_ids[type_number], problem])
 	var program: String = compiled[source]
 	if not program.is_empty():
 		_skill_hit_programs[Vector2i(type_number, channel)] = program
@@ -1931,7 +1950,7 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array, exp_raised: Array = []) -> vo
 		if fixed[target] != 0:
 			continue
 		var result := _skill_hit_runner.evaluate(program, raw[row + 4], tick, _skill_hit_effects, source, target,
-			_hit_lua_read)
+			_hit_lua_read, _lua_context("hit"))
 		var remove: String = result.get("remove", "")
 		if not remove.is_empty() and not native.has_method("remove_effect"):
 			result.problem = "この戦闘ライブラリでは指定した状態を解除できません。"
@@ -1946,6 +1965,7 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array, exp_raised: Array = []) -> vo
 			native.apply_effect(target, effect_ids.find(result.effect), 1)
 		_apply_status_requests(result.get("status", []))
 		_apply_exp_requests(result.get("exp", []), exp_raised)
+		_apply_timer_requests(result.get("timers", []), source, source_type)
 		_request_rewind_save_from_lua(result, source)
 
 
@@ -1962,7 +1982,8 @@ func _apply_buff_lua(raw: PackedFloat32Array, row: int, profiles: PackedInt32Arr
 	var program: String = _skill_hit_programs.get(Vector2i(source_type, 0), "")
 	if program.is_empty():
 		return
-	var result := _skill_hit_runner.evaluate(program, 0.0, tick, _skill_hit_effects, source, target, _hit_lua_read)
+	var result := _skill_hit_runner.evaluate(program, 0.0, tick, _skill_hit_effects, source, target, _hit_lua_read,
+		_lua_context("buff"))
 	var remove: String = result.get("remove", "")
 	if not remove.is_empty() and not native.has_method("remove_effect"):
 		result.problem = "この戦闘ライブラリでは指定した状態を解除できません。"
@@ -1977,7 +1998,72 @@ func _apply_buff_lua(raw: PackedFloat32Array, row: int, profiles: PackedInt32Arr
 		native.apply_effect(target, effect_ids.find(result.effect), 1)
 	_apply_status_requests(result.get("status", []))
 	_apply_exp_requests(result.get("exp", []), exp_raised)
+	_apply_timer_requests(result.get("timers", []), source, source_type)
 	_request_rewind_save_from_lua(result, source)
+
+
+# 技の Lua に渡す場所と時計（#1468）。now は C++ の刻み、rate は1秒の刻み数。extra は印の Lua の値など。
+func _lua_context(place: String, extra := {}) -> Dictionary:
+	var context := {"place": place, "now": native_tick, "rate": rate()}
+	context.merge(extra, true)
+	return context
+
+
+# 時限の印の要求（#1468 段階B §1.3）を書いた順に適用する。source は印を付けた人（その Lua の hit_attacker）、
+#   type_number はその Lua の技の型（印の Lua はこの技の timer_lua）。倒れた人・範囲外への印は黙って捨てる。
+func _apply_timer_requests(rows: Variant, source: int, type_number: int) -> void:
+	if not rows is Array or type_number < 0 or type_number >= type_ids.size():
+		return
+	for row: Variant in rows:
+		if not row is Array or row.size() < 3:
+			continue
+		var unit := int(row[1])
+		var label := String(row[2])
+		if row[0] == "clear":
+			_timers.remove(unit, label)
+			continue
+		if row[0] != "set" or row.size() < 4:
+			continue
+		if unit < 0 or unit >= n or unit >= alive.size() or alive[unit] == 0:
+			continue
+		_timers.put(unit, label, int(row[3]), source, type_ids[type_number])
+
+
+# 時刻が来た時限の印（#1468 段階B §1.3）を at → seq の順に外し、その技の印の Lua を動かす（1刻み FIRE_LIMIT 件まで）。
+#   印の付いた人が倒れていれば動かさずに外す。技に印の Lua が無ければ外すだけ。付けた人の生死は見ない。
+func _fire_timers(exp_raised: Array) -> void:
+	var fired := 0
+	while fired < BattleTimers.FIRE_LIMIT:
+		var due := _timers.pop_due(native_tick)
+		if due.is_empty():
+			return
+		var unit := int(due.unit)
+		if unit < 0 or unit >= n or unit >= alive.size() or alive[unit] == 0:
+			continue
+		var type_number := type_ids.find(String(due.skill))
+		var program: String = _skill_hit_programs.get(Vector2i(type_number, TIMER_LUA_CHANNEL), "")
+		if program.is_empty() or _skill_hit_runner == null:
+			continue
+		fired += 1
+		var source := int(due.source)
+		var result := _skill_hit_runner.evaluate(program, 0.0, tick, _skill_hit_effects, source, unit, _hit_lua_read,
+			_lua_context("timer", {"timer_unit": unit, "timer_source": source, "timer_name": String(due.name)}))
+		var remove: String = result.get("remove", "")
+		if not remove.is_empty() and not native.has_method("remove_effect"):
+			result.problem = "この戦闘ライブラリでは指定した状態を解除できません。"
+		if not String(result.problem).is_empty():
+			if not _skill_hit_problems.has("timer:" + program):
+				_skill_hit_problems["timer:" + program] = true
+				push_warning("印のLua（%s）: %s" % [type_ids[type_number], result.problem])
+			continue
+		if not remove.is_empty():
+			native.remove_effect(unit, effect_ids.find(remove))
+		elif not String(result.effect).is_empty():
+			native.apply_effect(unit, effect_ids.find(result.effect), 1)
+		_apply_status_requests(result.get("status", []))
+		_apply_exp_requests(result.get("exp", []), exp_raised)
+		_apply_timer_requests(result.get("timers", []), source, type_number)
+		_request_rewind_save_from_lua(result, source)
 
 
 # Lua の rewind_save() の要求（#1447）。Lua が正常に終わったときだけ、使い手（技を使った人）の保存を受け付ける。
@@ -2017,6 +2103,9 @@ func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Varian
 			return rewind_can_save(unit)
 		"rewind_saved":
 			return rewind_saved(unit)
+		# 時限の印の残りの刻み数（#1468）。無ければ nil。
+		"timer_left":
+			return _timers.left(unit, String(extra), native_tick) if extra is String else null
 		"is_alive":
 			return alive[unit] != 0
 		"same_side":
@@ -3042,6 +3131,11 @@ func capture_checkpoint() -> PackedByteArray:
 	if _objective_progress.count(0) != _objective_progress.size():
 		payload.version = 7
 		payload.objective_progress = _objective_progress.duplicate()
+	# 時限の印があるときだけ版8にして残す（#1468 §3。版8は版6・7の欄も持てる）。
+	if not _timers.is_empty():
+		payload.version = 8
+		payload.timers = _timers.checkpoint_rows()
+		payload.timer_seq = _timers.seq
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -3106,6 +3200,9 @@ func _checkpoint_objective_progress(state: Dictionary) -> Variant:
 	var zeros := PackedInt32Array()
 	zeros.resize(objectives.size())
 	if int(state.version) < 7:
+		return zeros
+	# 版8は印・封印のための版で、占領の進みが無ければ欄を持たない（#1468）。
+	if int(state.version) >= 8 and not state.has("objective_progress"):
 		return zeros
 	var saved: Variant = state.get("objective_progress")
 	if not saved is PackedInt32Array or saved.size() != objectives.size():
@@ -3187,6 +3284,10 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if not locked is Array:
 		return _checkpoint_error("保存された部隊の操作権を読めません。")
 	var relink: bool = not _checkpoint_route.is_empty() and _checkpoint_route[-1].size() == 4
+	# 時限の印（#1468 §3）：版8だけが持てる。中身は保存の C++ の状態（ユニット数・刻み）と照らして確かめる。
+	var has_timers: bool = state.has("timers") or state.has("timer_seq")
+	if has_timers and (int(state.version) != 8 or not state.has("timers") or not state.has("timer_seq")):
+		return _checkpoint_error("保存された時限の印を読めません。")
 	if state.version == 1:
 		if not structures.list.is_empty() or not scenery.list.is_empty():
 			return _checkpoint_error("この版では耐久物と景観の状態を読めません。")
@@ -3210,7 +3311,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			"area": String(trigger.get("area", "")), "object": String(trigger.get("object", ""))})
 	var restored_locks := {}
 	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
-	if not structures.list.is_empty() or relink or not _reserves.is_empty() or not held.is_empty() or not locked.is_empty():
+	if not structures.list.is_empty() or relink or not _reserves.is_empty() or not held.is_empty() or not locked.is_empty() \
+			or has_timers:
 		# 保存された部隊と物の対応も、実行中の戦闘へ入れる前に確かめる。
 		var probe = ClassDB.instantiate("BattleNative")
 		if not probe.restore_checkpoint(state.native):
@@ -3226,11 +3328,18 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			if not _checkpoint_index(squad, count) or restored_locks.has(squad):
 				return _checkpoint_error("保存された操作権の部隊を読めません。")
 			restored_locks[squad] = true
+		if has_timers and not BattleTimers.checkpoint_valid(state.timers, state.timer_seq, probe.unit_count(),
+				probe.get_tick(), type_ids):
+			return _checkpoint_error("保存された時限の印を読めません。")
 	if not native.restore_checkpoint(state.native):
 		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
 	# 台本の指示・結果の合図の組み直しより前、_pull() より前に、物語の時計との差を戻す（#1427 §3.1）。
 	_rewound_ticks = maxi(0, _checkpoint_rewound(state))
 	_rewind_loaded_used = int(state.get("rewind_used", 0)) if _rewound_ticks > 0 else 0
+	if has_timers:
+		_timers.restore(state.timers, state.timer_seq)
+	else:
+		_timers.restore([], 0)
 	scripted_squad_holds.clear()
 	for squad: int in held:
 		scripted_squad_holds[squad] = true
@@ -3418,6 +3527,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	native = candidate.native
 	_rewound_ticks = candidate._rewound_ticks
 	_rewind_loaded_used = candidate._rewind_loaded_used
+	_timers = candidate._timers
 	types = candidate.types
 	type_ids = candidate.type_ids
 	_scripted_skill_types = candidate._scripted_skill_types
