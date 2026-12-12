@@ -1,6 +1,8 @@
 # AviUtl2 2.1.21a のメニュー順。履歴やPC固有の項目はコピーしない。
 extends HBoxContainer
 
+# 実機のメニュー領域。1920px基準での幅。代替書体で足りない場合は自然に広げる。
+const WIDTHS := {"ファイル": 73, "編集": 58, "表示": 58, "設定": 58, "その他": 68}
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
 var board: Variant
 var actions := {}
@@ -34,16 +36,21 @@ func setup(editor: Control) -> void:
 		var button := MenuButton.new()
 		button.text = data[0]
 		button.switch_on_hover = true
-		button.add_theme_font_size_override("font_size", 16)
+		button.custom_minimum_size = Vector2(WIDTHS.get(button.text, 0), 29)
+		button.add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
+		button.add_theme_font_size_override("font_size", 18)
 		button.add_theme_color_override("font_color", Color.BLACK)
 		button.add_theme_color_override("font_hover_color", Color.BLACK)
 		button.add_theme_color_override("font_pressed_color", Color.BLACK)
+		button.add_theme_color_override("font_hover_pressed_color", Color.BLACK)
 		for state in ["normal", "hover", "pressed", "hover_pressed"]:
 			var box := StyleBoxFlat.new()
 			box.bg_color = Color.WHITE if state == "normal" else Color("cce8ff")
-			box.set_content_margin_all(5)
-			box.content_margin_left = 10
-			box.content_margin_right = 10
+			box.set_content_margin_all(0)
+			box.content_margin_left = 2
+			box.content_margin_right = 2
+			box.border_width_bottom = 1
+			box.border_color = Color("f2f2f2")
 			button.add_theme_stylebox_override(state, box)
 		add_child(button)
 		var menu := button.get_popup()
@@ -56,6 +63,7 @@ func setup(editor: Control) -> void:
 # メニューの背面は右端まで白くつなぐ。
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color.WHITE)
+	draw_rect(Rect2(0, size.y - 1, size.x, 1), Color("f2f2f2"))
 
 
 # 実機にある未接続項目も並べ、実行できないものは明示する。

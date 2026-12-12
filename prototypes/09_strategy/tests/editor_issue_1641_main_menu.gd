@@ -86,6 +86,52 @@ func _run() -> void:
 	var capture := OS.get_environment("VAHREN_BAND_CAPTURE")
 	if not capture.is_empty():
 		root.get_texture().get_image().save_png(capture)
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		await _settle()
+		await _settle()
+		var pixels := root.get_texture().get_image()
+		var scale := Vector2(pixels.get_size()) / root.get_visible_rect().size
+		var edges := [0, 73, 131, 189, 247, 315]
+		var exact: bool = bar.get_child(0).get_theme_font("font").get_font_name() == "Yu Gothic UI"
+		print("上部 ", extent, " ", bar.size, " ", scale)
+		for i in labels.size():
+			var button := bar.get_child(i) as MenuButton
+			var rect := button.get_rect()
+			if exact:
+				_check(rect.position.x == edges[i] and rect.end.x == edges[i + 1] and rect.size.y == 29, labels[i] + "の実寸")
+			var area := Rect2i(button.global_position * scale, rect.size * scale)
+			var ink := Rect2i()
+			for y in range(area.position.y, area.end.y):
+				for x in range(area.position.x, area.end.x):
+					var color := pixels.get_pixel(x, y)
+					if maxf(color.r, maxf(color.g, color.b)) < 0.55:
+						var dot := Rect2i(x, y, 1, 1)
+						ink = ink.merge(dot) if ink.has_area() else dot
+			print(labels[i], " ", rect, " ", ink)
+			_check(ink.has_area() and area.grow(-1).encloses(ink), labels[i] + "の文字と余白")
+		if extent.x == 1920:
+			_check(pixels.get_pixel(400, int(bar.size.y) - 1) == Color("f2f2f2"), "右端へ続く下辺")
+		elif not capture.is_empty():
+			pixels.save_png(capture.get_basename() + "-small.png")
+	# 実際の表示ボタンを開き、押下中も明るい背景に黒の字が残るか調べる。
+	var target := bar.get_child(2) as MenuButton
+	var point := target.get_global_rect().get_center()
+	var move_to := InputEventMouseMotion.new()
+	move_to.position = point
+	move_to.global_position = point
+	root.push_input(move_to, true)
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.position = point
+		click.global_position = point
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = down
+		root.push_input(click, true)
+	await _settle()
+	_check(view.visible and target.button_pressed, "表示メニューをクリックして展開")
+	_check(target.get_theme_color("font_hover_pressed_color") == Color.BLACK, "展開中のホバー文字色")
+	view.hide()
 	board.free()
 	print("上部メニュー 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
