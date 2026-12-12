@@ -17,7 +17,8 @@ func setup(editor: Control) -> void:
 	name = &"StoryPreviewTransport"
 	add_theme_constant_override("h_separation", 6)
 	add_theme_constant_override("v_separation", 1)
-	clock.add_theme_font_size_override("font_size", 13)
+	clock.add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
+	clock.add_theme_font_size_override("font_size", 16)
 	clock.custom_minimum_size = Vector2(96, 40)
 	clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	clock.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -171,7 +172,7 @@ func _end() -> void:
 # 再生による位置変更はユーザー入力として扱わない。
 func sync_time(at: float, duration: float) -> void:
 	var ticks := floori(at * 100.0 + 0.00001)
-	clock.text = " %02d:%02d:%02d.%02d" % [floori(ticks / 360000.0), floori(ticks / 6000.0) % 60, floori(ticks / 100.0) % 60, ticks % 100]
+	clock.text = "%02d:%02d:%02d.%02d" % [floori(ticks / 360000.0), floori(ticks / 6000.0) % 60, floori(ticks / 100.0) % 60, ticks % 100]
 	scrub.set_block_signals(true)
 	scrub.max_value = duration
 	scrub.set_value_no_signal(at)
