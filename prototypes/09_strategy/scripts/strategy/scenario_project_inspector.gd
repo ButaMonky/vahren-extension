@@ -13,6 +13,7 @@ const Routes := preload("scenario_routes.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Core := preload("core.gd")
+const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 # 拠点を公開できる Lua の命令と、拠点IDを文字で書いた呼び出し（#1270）。
 const REVEAL_CALLS := r"""\b(set_base_visible|reveal_fortress)\b"""
 const REVEAL_NAMED := r"""\b(set_base_visible|reveal_fortress)\s*\(\s*(["'])([^"'\\\n]*)\2\s*(?:,\s*(true|false)\s*\))?"""
@@ -336,6 +337,7 @@ static func _inspect_bases(out: Array[Dictionary], bases: Dictionary, factions: 
 		var switch_problem := Author.battle_switch_problem(entry, true)
 		if not switch_problem.is_empty():
 			_add(out, "repair_battle_switch", id, switch_problem)
+		_inspect_objective_marks(out, id, label, entry)
 		var maps: Variant = entry.get("maps", {})
 		if not maps is Dictionary:
 			_add(out, "base", id, label + "の戦う地図を指定し直してください。")
@@ -352,6 +354,26 @@ static func _inspect_bases(out: Array[Dictionary], bases: Dictionary, factions: 
 				var season := "標準" if when == "default" else str(when)
 				_add(out, "base", id, "%sで戦う地図（%s）　%s" % [label, season, problem])
 				out[-1]["map_slot"] = str(when)
+
+
+# #1350：拠点の「目印の部隊を倒す」で、通常の出撃の戦場にその目印の部隊がいなければ注意で知らせる。
+# 条件そのものは消さず、保存・配布も止めない。目印が空の条件は保存の検査（Author.validate）が誤りにする。
+static func _inspect_objective_marks(out: Array[Dictionary], id: String, label: String, base: Dictionary) -> void:
+	var objectives: Variant = base.get(BattleObjectives.BASE_FIELD, [])
+	if not objectives is Array:
+		return
+	var marks := BattleObjectives.sortie_marks(base)
+	for i in objectives.size():
+		var objective: Variant = objectives[i]
+		if not objective is Dictionary or objective.get("kind") != "defeat" or not objective.get("mark") is String:
+			continue
+		var mark: String = objective.mark
+		if mark.strip_edges().is_empty() or marks.has(mark):
+			continue
+		_add(out, "base", id, ("%sの戦闘の勝ち条件 %d 番目（目印「%s」の部隊を倒す）は成立しません。通常の出撃で戦場に出る部隊には目印が付かないため、" +
+			"目印「%s」の部隊がいません。この条件では決着しない（全滅・時間切れでは決着する）ので、「人材を倒す」に変えるか、この条件を外してください。") % [
+			label, i + 1, mark, mark], "", "warning")
+		out[-1]["objective_index"] = i
 
 
 static func _inspect_factions(out: Array[Dictionary], factions: Dictionary, bases: Dictionary) -> void:

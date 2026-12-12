@@ -72,3 +72,10 @@ static func clean(value: Variant) -> Array:
 			if valid_entry(entry) and result.size() < MAX_ENTRIES:
 				result.append(entry.duplicate(true))
 	return result
+
+
+# #1350：戦略の通常出撃（strategy_battle.gd の build_stage）で戦場に出る部隊が持つ目印の名前。
+# 部隊は人材から作り、今は目印（squad の mark）を付けないので空。作品の検査が「目印の部隊を倒す」と照合する。
+# 目印を通常出撃へ受け渡すようにしたら、ここも同じ名前を返すようにする。
+static func sortie_marks(_base: Dictionary) -> Dictionary:
+	return {}
