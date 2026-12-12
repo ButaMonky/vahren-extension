@@ -2,6 +2,7 @@
 # 元の音声の再生・保存とは独立し、展開後の音声を丸ごと保持しない。
 extends RefCounted
 
+const BundledAudio := preload("res://scripts/strategy/cutscene_external_audio.gd")
 const BLOCK_FRAMES := 1024
 const PEAK_LIMIT := 1024
 const END_TOLERANCE_FRAMES := 8
@@ -67,6 +68,9 @@ func advance() -> void:
 
 # 短すぎる素材はデコーダーへ渡さない。
 static func _load_compressed(path: String, format: String) -> AudioStream:
+	# 拡張子が同じOpusは追加音声の再生経路に任せ、Vorbisとして展開しない。
+	if format == "ogg" and BundledAudio.handles(path):
+		return null
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null or file.get_length() < 24:
 		return null

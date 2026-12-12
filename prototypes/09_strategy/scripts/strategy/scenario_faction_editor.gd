@@ -1,4 +1,5 @@
 # 作品に勢力を足し、自分の拠点の中から本拠地を選ぶ。
+# 左に勢力の一覧（色の印つき）、右に選んだ勢力の設定を出す。
 extends AcceptDialog
 
 signal edited
@@ -8,10 +9,14 @@ const Assets := preload("scenario_assets.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RELATIONS := {"hostile": "敵対", "truce": "停戦", "allied": "同盟"}
 const ART := {"flag": ["旗", "Flag"], "crest": ["紋章", "Crest"]}
+# 複製で写さない項目。本拠地と指揮役は元の勢力の拠点・人材を指し、player は開始時に決まる値。
+const NOT_COPIED := ["capital", "leader_person", "player"]
 
 var document
 var _active := 0
-var _list: OptionButton
+var _list: ItemList
+var _duplicate: Button
+var _playable: Label
 var _name_field: LineEdit
 var _color: ColorPickerButton
 var _capital: OptionButton
@@ -36,28 +41,20 @@ func _ready() -> void:
 	confirmed.connect(queue_free)
 	canceled.connect(queue_free)
 	var columns := HBoxContainer.new()
-	columns.custom_minimum_size = Vector2(860, 470)
+	columns.custom_minimum_size = Vector2(1100, 470)
 	columns.add_theme_constant_override("separation", 16)
 	add_child(columns)
+	_build_roster(columns)
+	columns.add_child(VSeparator.new())
 	var layout := VBoxContainer.new()
 	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	columns.add_child(layout)
-	var row := HBoxContainer.new()
-	layout.add_child(row)
-	_list = OptionButton.new()
-	_list.name = "StrategyFactionList"
-	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_list.item_selected.connect(_select_faction)
-	row.add_child(_list)
-	_button(row, "勢力を足す", _add_faction)
-	_remove = _button(row, "削除…", _request_remove)
-	_remove.tooltip_text = "選んだ勢力を作品から消します。拠点・人材・開始イベントで使われている勢力は消せません。"
 	_label(layout, "名前")
 	_name_field = LineEdit.new()
 	_name_field.name = "StrategyFactionName"
 	_name_field.text_changed.connect(_rename)
 	layout.add_child(_name_field)
-	row = HBoxContainer.new()
+	var row := HBoxContainer.new()
 	layout.add_child(row)
 	_label(row, "地図で使う色")
 	_color = ColorPickerButton.new()
@@ -94,6 +91,12 @@ func _ready() -> void:
 	_dormant.tooltip_text = "中立ではなく、開始時の拠点を持たない勢力に指定できます。"
 	_dormant.toggled.connect(func(on: bool): _set_field("dormant", on))
 	layout.add_child(_dormant)
+	# 遊べるかは保存する値ではなく、中立・休眠と拠点から決まる。読むだけで見せる。
+	_playable = _label(layout, "")
+	_playable.name = "StrategyFactionPlayable"
+	# 自動の折り返しは開く前の幅0で縦に伸び、窓が画面いっぱいになるので、改行を文に入れる。
+	_playable.mouse_filter = Control.MOUSE_FILTER_PASS
+	_playable.tooltip_text = "遊ぶ人が勢力を選ぶ画面には、中立でも休眠でもない勢力が出ます。保存する値ではなく、中立・休眠の指定と拠点の持ち主から決まります。"
 	_notice = _label(layout, "")
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	columns.add_child(VSeparator.new())
@@ -105,26 +108,56 @@ func _ready() -> void:
 	_refresh()
 
 
+# 左の列：勢力の一覧と、足す・複製・削除のボタン（人材・技・装備の画面と同じ形）。
+func _build_roster(columns: HBoxContainer) -> void:
+	var roster := VBoxContainer.new()
+	roster.custom_minimum_size.x = 230
+	columns.add_child(roster)
+	_label(roster, "作品の勢力")
+	_list = ItemList.new()
+	_list.name = "StrategyFactionList"
+	_list.custom_minimum_size.y = 300
+	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_list.item_selected.connect(_select_faction)
+	roster.add_child(_list)
+	var add := _button(roster, "勢力を足す", _add_faction)
+	add.name = "StrategyFactionAdd"
+	var actions := HBoxContainer.new()
+	roster.add_child(actions)
+	_duplicate = _button(actions, "複製", _duplicate_faction)
+	_duplicate.name = "StrategyFactionDuplicate"
+	_duplicate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_duplicate.tooltip_text = "選んだ勢力の色・行動順の値・初期のお金・中立・休眠・旗・紋章・説明を、新しいIDの勢力に写します。拠点・人材・本拠地・指揮役・開始イベント・関係は写しません。"
+	_remove = _button(actions, "削除…", _request_remove)
+	_remove.name = "StrategyFactionRemove"
+	_remove.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_remove.tooltip_text = "選んだ勢力を作品から消します。拠点・人材・開始イベントで使われている勢力は消せません。"
+
+
 # 勢力の名前と、選んだ勢力が持っている拠点を表示する。
 func _refresh() -> void:
 	_list.clear()
 	for faction: Dictionary in document.data.factions:
 		# 色の印を付けて、地図の色と結びつける。
-		var swatch := Image.create_empty(14, 14, false, Image.FORMAT_RGB8)
-		swatch.fill(Color(String(faction.get("color", "#888888"))))
-		_list.add_icon_item(ImageTexture.create_from_image(swatch), faction.name)
+		var index := _list.add_item(String(faction.name), _swatch(Color(String(faction.get("color", "#888888")))))
+		_list.set_item_tooltip(index, "%s（%s）" % [faction.name, faction.id])
 	_select_faction(clampi(_active, 0, document.data.factions.size() - 1) if _list.item_count > 0 else -1)
 
 
 func _select_faction(index: int) -> void:
 	_active = index
-	_list.select(index)
+	if index >= 0:
+		_list.select(index)
+		_list.ensure_current_is_visible()
+	else:
+		_list.deselect_all()
 	var faction := _faction()
 	var editable := not faction.is_empty()
 	_show_identity(faction)
 	_show_commander(faction)
 	_name_field.editable = editable
 	_remove.disabled = not editable
+	_duplicate.disabled = not editable
 	_color.disabled = not editable
 	var dormant := bool(faction.get("dormant", false))
 	_capital.disabled = not editable or dormant
@@ -142,6 +175,7 @@ func _select_faction(index: int) -> void:
 	_capital.add_item("指定なし")
 	_capital.set_item_metadata(0, "")
 	_capital.select(0)
+	_playable.text = _playable_text(faction)
 	if not editable:
 		_notice.text = "最初の勢力を足してください。"
 		return
@@ -376,6 +410,60 @@ func _add_faction() -> void:
 	edited.emit()
 
 
+# 遊ぶ人が勢力を選ぶ画面（strategy_main.gd）と同じ決め方で、選べるかと理由を出す。
+func _playable_text(faction: Dictionary) -> String:
+	if faction.is_empty():
+		return ""
+	if bool(faction.get("neutral", false)):
+		return "遊べる勢力：いいえ\n中立なので、遊ぶ人は選べません。"
+	if bool(faction.get("dormant", false)):
+		return "遊べる勢力：いいえ（開始時）\n休眠なので、章の途中で登場します。"
+	for base: Dictionary in document.data.bases:
+		if base.get("owner", "") == faction.id:
+			return "遊べる勢力：はい\n遊ぶ人が勢力を選ぶ画面に出ます。"
+	return "遊べる勢力：はい（拠点がまだありません）\n遊ぶ人が勢力を選ぶ画面に出ます。"
+
+
+# 設定だけを写した勢力を一覧の最後に足す。拠点・人材・開始イベント・関係は元の勢力のまま。
+func _duplicate_faction() -> void:
+	var source := _faction()
+	if source.is_empty():
+		return
+	var copy: Dictionary = source.duplicate(true)
+	for key: String in NOT_COPIED:
+		copy.erase(key)
+	# 「.」で足すと StringName の鍵になるので、文字列の鍵で書く。
+	copy["id"] = _copy_id(String(source.id))
+	copy["name"] = "%s（複製）" % String(source.name)
+	copy["capital"] = ""
+	document.data.factions.append(copy)
+	_active = document.data.factions.size() - 1
+	_refresh()
+	_notice.text = "「%s」を複製しました。拠点・人材・本拠地・指揮役・開始イベント・関係は写していません。" % String(source.name)
+	_name_field.grab_focus()
+	_name_field.select_all()
+	edited.emit()
+
+
+# 元のIDから、ほかの勢力と重ならないIDを作る。
+func _copy_id(source: String) -> String:
+	var known := {}
+	for faction: Dictionary in document.data.factions:
+		known[faction.id] = true
+	var id := "%s_copy" % source
+	var number := 2
+	while known.has(id):
+		id = "%s_copy_%d" % [source, number]
+		number += 1
+	return id
+
+
+func _swatch(value: Color) -> ImageTexture:
+	var swatch := Image.create_empty(14, 14, false, Image.FORMAT_RGB8)
+	swatch.fill(value)
+	return ImageTexture.create_from_image(swatch)
+
+
 func _rename(value: String) -> void:
 	var faction := _faction()
 	if faction.is_empty():
@@ -386,6 +474,7 @@ func _rename(value: String) -> void:
 		return
 	faction.name = label
 	_list.set_item_text(_active, label)
+	_list.set_item_tooltip(_active, "%s（%s）" % [label, faction.id])
 	_notice.text = ""
 	edited.emit()
 
@@ -395,9 +484,7 @@ func _change_color(value: Color) -> void:
 	if faction.is_empty():
 		return
 	faction.color = "#" + value.to_html(false)
-	var swatch := Image.create_empty(14, 14, false, Image.FORMAT_RGB8)
-	swatch.fill(value)
-	_list.set_item_icon(_active, ImageTexture.create_from_image(swatch))
+	_list.set_item_icon(_active, _swatch(value))
 	edited.emit()
 
 

@@ -108,11 +108,11 @@ func _author(folder: String) -> void:
 
 	_press(editor, "勢力…")
 	faction_editor = _latest(editor, "AcceptDialog")
-	var picker := faction_editor.find_child("StrategyFactionList", true, false) as OptionButton
+	var picker := faction_editor.find_child("StrategyFactionList", true, false) as ItemList
 	var capital := faction_editor.find_child("StrategyFactionCapital", true, false) as OptionButton
-	_pick(picker, "東の商会")
+	_pick_listed(picker, "東の商会")
 	_check(capital.item_count == 2 and _pick_value(capital, east_home), "東の本拠地は東の拠点から選べる")
-	_pick(picker, "西の騎士団")
+	_pick_listed(picker, "西の騎士団")
 	_check(capital.item_count == 2 and _pick_value(capital, west_home), "西の本拠地は西の拠点から選べる")
 	_press(faction_editor, "削除…")
 	warning = _latest(faction_editor, "ConfirmationDialog") as ConfirmationDialog
@@ -130,7 +130,7 @@ func _author(folder: String) -> void:
 	faction_editor = _latest(editor, "AcceptDialog")
 	picker = faction_editor.find_child("StrategyFactionList", true, false)
 	capital = faction_editor.find_child("StrategyFactionCapital", true, false)
-	_pick(picker, "西の騎士団")
+	_pick_listed(picker, "西の騎士団")
 	_check(_pick_value(capital, west_home), "持ち主を戻して本拠地を指定し直せる")
 	faction_editor.confirmed.emit()
 	await process_frame
@@ -177,6 +177,15 @@ func _pick(button: OptionButton, value: String) -> void:
 		if button.get_item_text(i) == value:
 			button.select(i)
 			button.item_selected.emit(i)
+			return
+
+
+# 勢力の一覧（ItemList）から名前で選ぶ。
+func _pick_listed(list: ItemList, value: String) -> void:
+	for i in list.item_count:
+		if list.get_item_text(i) == value:
+			list.select(i)
+			list.item_selected.emit(i)
 			return
 
 
