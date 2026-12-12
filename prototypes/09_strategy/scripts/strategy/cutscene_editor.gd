@@ -3916,7 +3916,7 @@ func _track_settings(track: Dictionary) -> void:
 
 # テキストの物の設定（本文・話し手・声・表情・揃え・名前の板）。キーは打てない。
 func _text_settings(track: Dictionary) -> void:
-	var properties: Dictionary = track.get_or_add("properties", {})
+	var properties: Dictionary = track.get("properties", {})
 	_label("本文")
 	var body := TextEdit.new()
 	body.name = &"TextBody"
@@ -3980,7 +3980,7 @@ func _edit_text_expression(value: String, track: Dictionary, portrait: String) -
 
 # 窓の物の設定（色・枠の色・画像）。大きさと位置は右の欄の数値で変える。
 func _window_settings(track: Dictionary) -> void:
-	var properties: Dictionary = track.get_or_add("properties", {})
+	var properties: Dictionary = track.get("properties", {})
 	_color_input("窓の色", String(properties.get("color", Cuts.CHANNELS.message_window.color)), _edit_window_value.bind(track, "color")).name = &"WindowColor"
 	_color_input("枠の色", String(properties.get("border_color", Cuts.CHANNELS.message_window.border_color)), _edit_window_value.bind(track, "border_color")).name = &"WindowBorderColor"
 	_text("窓の画像（空なら色の箱）", String(properties.get("image", "")), _edit_window_value.bind(track, "image")).name = &"WindowImage"
@@ -3991,8 +3991,8 @@ var _choice_item := 0
 
 
 func _choice_settings(track: Dictionary) -> void:
-	var properties: Dictionary = track.get_or_add("properties", {})
-	var items: Array = track.get_or_add("items", [])
+	var properties: Dictionary = track.get("properties", {})
+	var items: Array = track.get("items", [])
 	if items.is_empty():
 		return
 	_choice_item = clampi(_choice_item, 0, items.size() - 1)

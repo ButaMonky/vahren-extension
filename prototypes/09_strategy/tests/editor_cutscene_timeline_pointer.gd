@@ -89,6 +89,7 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		_check(root.get_texture().get_image().save_png(capture) == OK, "画面写真を保存")
 	await _check_split_media(work, line)
+	await _check_optional_properties_history(work, line)
 	work.queue_free()
 	await process_frame
 	print("演出タイムラインのマウス操作　成功 %d、失敗 %d" % [passed, failed])
@@ -118,6 +119,35 @@ func _check_split_media(work: Control, line: Control) -> void:
 	_check(is_equal_approx(float(right.start), 3.5) and Cuts.validate(work.shot).is_empty(),
 		"分割した帯が元の片側に重なる位置では境目までで止まる")
 
+
+
+# 旧作品の省略欄は、右の設定を開き直しても履歴の外から書き足さない。
+func _check_optional_properties_history(work: CutEditor, line: CutEditor.Timeline) -> void:
+	for kind: String in ["text", "message_window", "choice"]:
+		var band := {"id": "legacy_band", "kind": kind, "start": 1.0, "end": 7.0, "layer": 100}
+		if kind == "choice":
+			band.items = [CutEditor.Choice.default_item(0, 1, "continue", "続ける")]
+		var shot := {"duration": 9.0, "tracks": [band]}
+		if not _check(Cuts.validate(shot).is_empty(), "%s の省略欄を保存形式が受け入れる" % kind):
+			continue
+		work.edit_shot(shot)
+		await process_frame
+		var scroll := work._timeline_scroll
+		scroll.scroll_vertical = roundi(scroll.get_v_scroll_bar().max_value)
+		await process_frame
+		var from := Vector2(line.pixel(4.0), line.HEADER + (line.layer_slot(100) + 0.5) * line.ROW)
+		var to := Vector2(from.x, from.y + line.ROW)
+		_drag(line, from, to)
+		if not _check(work.shot.tracks[0].layer == 101, "%s の帯を101段目へ移せる" % kind):
+			continue
+		var undone := work.undo_edit()
+		_check(undone and work.shot.tracks[0].layer == 100
+			and not work.shot.tracks[0].has("properties") and line.layer_slot(104) < 0,
+			"%s の取り消しで段と省略した設定が戻る" % kind)
+		var redone := work.redo_edit()
+		_check(redone and work.shot.tracks[0].layer == 101
+			and not work.shot.tracks[0].has("properties") and line.layer_slot(104) >= 0,
+			"%s のやり直しで帯と予備行が戻る" % kind)
 
 func _drag(line: Control, from: Vector2, to: Vector2, shift := false, alt := false, grabber := false) -> void:
 	var transform := line.get_global_transform_with_canvas()
