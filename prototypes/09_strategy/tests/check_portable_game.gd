@@ -105,6 +105,10 @@ func _register_and_move(folder: String, path: String, draft: Dictionary) -> void
 	changed.icon = "missing.png"
 	Document._write_document(mismatch, changed)
 	_check(not Package.register(mismatch).problem.is_empty(), "配布したゲームのアイコン欠落を登録時に検出")
+	changed = raw.duplicate(true)
+	changed.music_loop_seconds = [2.0, 1.0]
+	Document._write_document(mismatch, changed)
+	_check("A/B" in Package.register(mismatch).problem, "手編集された配布用A/B点も登録時に検査する")
 	var scenario_path: String = result.game.scenarios[0].source
 	var source_data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(scenario_path))
 	var escaped := source_data.duplicate(true)
@@ -137,6 +141,21 @@ func _register_and_move(folder: String, path: String, draft: Dictionary) -> void
 			and String(result.game.music_path).begins_with(moved + "/")
 			and playback.music_position().get("loop", []) == draft.music_loop_seconds,
 			"同じIDで移設を登録し直した後、移設先の曲とA/Bに切り替える")
+		var voice := int(playback.music.get("voice", -1))
+		var pcm: PackedFloat32Array = playback.native.render(48000)
+		var cursor: float = playback.native.voice_position(voice)
+		_check(pcm.size() == 96000 and is_equal_approx(playback.music_position().sec, 0.5)
+			and cursor >= 0.375 and cursor < 0.875,
+			"移設先の曲を1秒再生するとBを越えてAから続く")
+		var revised := raw.duplicate(true)
+		revised.music_loop_seconds = [0.5, 1.0]
+		Document._write_document(new_path, revised)
+		var edited_loop := Package.register(new_path)
+		if _check(edited_loop.problem.is_empty(), "同じ場所でA/B点だけを更新して登録できる"):
+			Catalog.play_menu(edited_loop.game, playback)
+			_check(playback.music.get("voice", -1) != voice
+				and playback.music_position().get("loop", []) == revised.music_loop_seconds,
+				"曲の場所が同じならA/B点が変わった場合だけ再生を始め直す")
 		playback.native.shutdown()
 	playback.free()
 	var other := draft.duplicate(true)
