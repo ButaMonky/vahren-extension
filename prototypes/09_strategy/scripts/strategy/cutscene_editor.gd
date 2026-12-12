@@ -180,6 +180,7 @@ var _preview_mute: CheckButton
 var _preview_solo: CheckButton
 var _preview_reset: Button
 var _preview_hidden_ids := {}
+var _anchor_locks := {}
 var _preview_muted_ids := {}
 var _preview_solo_id := ""
 var _timeline_scroll: ScrollContainer
@@ -2038,6 +2039,7 @@ func end_edit_session() -> void:
 		return
 	_finish_current_gesture()
 	pause()
+	_anchor_locks.clear()
 	_reset_track_preview()
 	_release_detail_panels()
 	shot = {}
@@ -3912,11 +3914,14 @@ func _set_track_preview_solo(on: bool) -> void:
 
 # 削除された帯の設定を、同じIDで後から足した帯へ引き継がない。
 func _prune_preview_tracks() -> void:
-	if _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty():
+	if _anchor_locks.is_empty() and _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty():
 		return
 	var kinds := {}
 	for track: Dictionary in shot.get("tracks", []):
 		kinds[track.id] = track.kind
+	for id: String in _anchor_locks.keys():
+		if not _has_preview_anchor(kinds.get(id, "")):
+			_anchor_locks.erase(id)
 	var changed := false
 	for id: String in _preview_hidden_ids.keys():
 		if not kinds.has(id) or kinds[id] == "audio":
@@ -8376,6 +8381,24 @@ func _guide_toggle(parent: Control, id: String, label: String, active: bool) -> 
 	return control
 
 
+# 操作枠を持つ種類だけを対象にし、帯そのもののロックや作品の値は変更しない。
+func _has_preview_anchor(kind: String) -> bool:
+	return kind in ["background", "portrait", "text", "message_window", Cuts.FRAME_CLIP]
+
+
+func _toggle_anchor_lock() -> void:
+	if shot.is_empty():
+		return
+	var track := _current()
+	if not _has_preview_anchor(track.get("kind", "")):
+		return
+	_object_guide.finish_gesture()
+	if not _anchor_locks.erase(track.id):
+		_anchor_locks[track.id] = true
+	_inspector.sync_time()
+	_sync_object_guide(track)
+
+
 func _sync_object_guide(track: Dictionary) -> void:
 	if _object_guide == null:
 		return
@@ -8386,12 +8409,17 @@ func _sync_object_guide(track: Dictionary) -> void:
 		return
 	var view: Transform2D = _canvas._stage_view()
 	var items := ObjectGeometry.items(_canvas, shot)
+	if not _anchor_locks.is_empty():
+		items = items.filter(func(item: Dictionary) -> bool: return not _anchor_locks.has(item.id))
 	var ids := PackedStringArray()
 	var primary := String(track.get("id", ""))
-	if items.any(func(item: Dictionary) -> bool: return item.id == primary):
+	if _anchor_locks.has(primary) or items.any(func(item: Dictionary) -> bool: return item.id == primary):
 		for item in items:
 			if item.id == primary or _band_selection.has(item.id):
 				ids.append(item.id)
+	# 右欄の主選択は維持し、操作枠だけ未ロックの帯へ移す。
+	if _anchor_locks.has(primary):
+		primary = ids[-1] if not ids.is_empty() else ""
 	_object_guide.present(items, ids, primary, Rect2(view.origin, Canvas.FRAME * view.x.x))
 	_object_guide.show()
 
@@ -8415,7 +8443,7 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 		if index < 0 or shown < 0:
 			continue
 		var track: Dictionary = shot.tracks[index]
-		if track.get("locked", false) or _preview_hidden_ids.has(track.id):
+		if track.get("locked", false) or _preview_hidden_ids.has(track.id) or _anchor_locks.has(track.id):
 			continue
 		var item: Dictionary = _object_guide.items[shown]
 		var at := _key_time(track)

@@ -10,6 +10,8 @@ var presets: Button
 var effects: Button
 var title: HBoxContainer
 var master: Button
+const HeadingIcon := preload("cutscene_heading_icon.gd")
+var anchor_lock: Button
 var enabled: Button
 var groups := {}
 var folded := {}
@@ -103,7 +105,8 @@ func _arrow(shade: Color, down: bool) -> Texture2D:
 # 背景と時間帯の境界。
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("202020"))
-	draw_rect(Rect2(0, 0, size.x - 20, 48), Color("383838"))
+	draw_rect(Rect2(0, 0, size.x - 20, size.y), Color("383838"))
+	draw_rect(Rect2(0, 48, size.x - 20, 2), Color("202020"))
 
 
 # 操作列の小ボタン。未接続の処理は無効にする。
@@ -163,6 +166,7 @@ func clear_selection() -> void:
 	if board._fields != null:
 		board._fields.show()
 	title = null
+	anchor_lock = null
 	enabled = null
 	master = null
 	groups.clear()
@@ -186,14 +190,15 @@ func begin(track: Dictionary, kind: String) -> Button:
 	body.move_child(title, 0)
 	master = _fold_button(title, kind + (" [標準描画]" if track.kind != "audio" else ""), "all")
 	master.tooltip_text = board.track_title(track)
-	for symbol: String in ["◉", "⛓", "☼", "☷", "↻", "◇"]:
-		var icon := _button(title, symbol, "", Callable())
-		icon.flat = true
-		icon.custom_minimum_size.x = 18
-		icon.add_theme_font_size_override("font_size", 11)
-	enabled = _button(title, "☑", "下見での表示・試聴", _toggle_visibility)
+	title.custom_minimum_size.y = 24
+	for key in ["camera", "link", "light", "list", "cycle"]:
+		title.add_child(HeadingIcon.new(key, ""))
+	anchor_lock = HeadingIcon.new("lock", "オブジェクトのアンカー操作をロック", board._toggle_anchor_lock)
+	anchor_lock.disabled = not board._has_preview_anchor(track.kind)
+	title.add_child(anchor_lock)
+	enabled = HeadingIcon.new("visible", "下見での表示・試聴", _toggle_visibility)
 	enabled.name = &"StoryInspectorEnabled"
-	enabled.flat = true
+	title.add_child(enabled)
 	sync_time()
 	return master
 
@@ -214,13 +219,35 @@ func _hidden(track: Dictionary) -> bool:
 func _fold_button(parent: Control, label: String, id: String) -> Button:
 	var button := _button(parent, label, label, _toggle.bind(id))
 	button.name = "StoryInspectorFold_" + id
-	button.set_meta("label", label)
 	button.flat = true
 	button.clip_text = true
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.size_flags_horizontal = SIZE_EXPAND_FILL
-	button.add_theme_font_size_override("font_size", 12)
+	button.custom_minimum_size.y = 24 if id == "all" else 22
+	for state in ["normal", "hover", "pressed", "hover_pressed"]:
+		var face := StyleBoxFlat.new()
+		face.bg_color = Color("383838") if state == "normal" else Color("484848")
+		face.content_margin_left = 24 if id == "all" else 30
+		button.add_theme_stylebox_override(state, face)
+	button.draw.connect(_draw_fold.bind(button, id))
+	button.add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
+	button.add_theme_font_size_override("font_size", 13)
+	button.add_theme_color_override("font_color", Color.WHITE)
 	return button
+
+
+# 折り畳みを示す三角と、グループを分ける横線。
+func _draw_fold(button: Button, id: String) -> void:
+	var whole := id == "all"
+	var center := Vector2(11, 12) if whole else Vector2(17, 11)
+	var radius := 5 if whole else 4
+	var points := PackedVector2Array([Vector2(-1, -0.7), Vector2(1, -0.7), Vector2(0, 0.9)])
+	for i in points.size():
+		var direction := points[i].rotated(-PI / 2) if folded.get(id, false) else points[i]
+		points[i] = center + direction * radius
+	button.draw_colored_polygon(points, Color("909090"))
+	if not whole:
+		button.draw_rect(Rect2(6, 0, maxf(0, button.size.x - 12), 1), Color("4c4c4c"))
 
 
 # 既存の入力欄を同じ親に保つ。数値欄を作り直さず開閉する。
@@ -244,12 +271,12 @@ func refresh() -> void:
 	if master == null:
 		return
 	var closed: bool = folded.get("all", false)
-	master.text = ("▶ " if closed else "▼ ") + str(master.get_meta("label"))
+	master.queue_redraw()
 	board._fields.visible = not closed
 	for id: String in groups:
 		var button: Button = groups[id].button
 		var local: bool = folded.get(id, false)
-		button.text = ("  ▶ " if local else "  ▾ ") + str(button.get_meta("label"))
+		button.queue_redraw()
 		for item: Control in groups[id].items:
 			item.visible = not local
 
@@ -264,7 +291,8 @@ func sync_time() -> void:
 	start = track.start
 	duration = maxf(0, track.end - start)
 	elapsed = clampf(board.time - start, 0, duration)
-	enabled.text = "☐" if _hidden(track) else "☑"
+	enabled.set_pressed_no_signal(not _hidden(track))
+	anchor_lock.set_pressed_no_signal(board._anchor_locks.has(track.id))
 	strip.queue_redraw()
 
 
