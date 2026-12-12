@@ -28,6 +28,7 @@ var _offsets := {}
 var _windows := {}
 var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true, "text": true, "curve": true, "color": true, "player": true, "media1": true, "media2": true, "media3": true, "media4": true, "histogram": true, "log": true, "system": true}
 var _last_rect := {}
+var _blank_grabber := ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8))
 
 
 # 編集内容を持つ各パネルは移動時も同じものを使う。
@@ -105,8 +106,17 @@ func _combine(parts: Array[Control], vertical: bool, title: String, area := -1) 
 		divider.name = title if i == 0 else title + str(i)
 		divider.size_flags_horizontal = SIZE_EXPAND_FILL
 		divider.size_flags_vertical = SIZE_EXPAND_FILL
-		divider.add_theme_constant_override("separation", 5)
-		divider.add_theme_constant_override("autohide", 0)
+		# 実機の7pxの境界。つまみを描かず、境界全体でドラッグを受ける。
+		divider.add_theme_constant_override("separation", 7)
+		# 非表示でも既定のつまみ画像の幅が最小幅になる。
+		divider.add_theme_icon_override("grabber", _blank_grabber)
+		divider.dragger_visibility = SplitContainer.DRAGGER_HIDDEN
+		var edge := StyleBoxFlat.new()
+		edge.bg_color = Color.BLACK
+		edge.border_color = Color("585858")
+		edge.set_border_width(SIDE_TOP if vertical else SIDE_LEFT, 1)
+		edge.set_border_width(SIDE_BOTTOM if vertical else SIDE_RIGHT, 1)
+		divider.add_theme_stylebox_override("split_bar_background", edge)
 		divider.add_child(parts[i])
 		divider.add_child(tail)
 		var ratio := float(parts.size() - i - 1)
