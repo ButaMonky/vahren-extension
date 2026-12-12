@@ -1,7 +1,9 @@
 # 同じ刻みの複数イベントを通常登録、実F5、別起動のEnter/Ctrlで照合する。
 extends "res://tests/editor_active_battle_save.gd"
 
+const BattleDeadline := preload("res://scripts/battle_time.gd")
 const TRIGGER_TICK := 6
+const TIMEOUT_SECONDS := 2
 const SHOT_A := {"duration": 1.0, "tracks": [
 	{"id": "dialogue_a", "kind": "text", "start": 0.0, "end": 1.0, "properties": {"text": "橋が崩れた。隊列を整えろ。"}}],
 	"markers": [{"kind": "stop", "time": 0.25, "name": "最初の会話"}]}
@@ -20,6 +22,11 @@ const FrontCanvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 var _normal_result := {}
 var _authored_hold_map := ""
 var _game_id := ""
+
+
+# 勝利と時間切れで、保存・再開の操作と同刻の台本を共有する。
+func _timeout_case() -> bool:
+	return false
 
 
 # 親は保存と再開を別プロセスで起動し、同じ専用プロフィールだけを渡す。
@@ -239,29 +246,54 @@ func _diagnose_resume(use_ctrl: bool) -> void:
 
 func _finish_and_reload(battle: Node, path: String) -> void:
 	var sim = battle.sim
+	var timeout_case := _timeout_case()
 	for step in range(120):
 		if sim.winner != -1:
 			break
 		battle._process(sim.dt)
-	if not _check(sim.tick > TRIGGER_TICK and sim.battle_signals() == [SIGNAL_ID] and sim.winner == 0,
-		"勝利まで同じ崩落の合図を保つ"):
+	var wanted := BattleDeadline.TIMEOUT_WINNER if timeout_case else 0
+	if not _check(sim.tick > TRIGGER_TICK and sim.battle_signals() == [SIGNAL_ID]
+			and sim.winner == wanted and battle.end_label.visible, "決着まで同じ崩落の合図を保つ"):
 		print("BATTLE_END=", sim.tick, ",", sim.winner, ",", sim.battle_signals())
 		return
+	var survivors := {}
+	var attack: Dictionary = _bridge.battle_request.attack
+	if timeout_case:
+		if not _check(sim.native_tick == sim.time_limit_ticks() and sim.remaining_seconds() == 0
+				and sim.time_limit_ticks() == TIMEOUT_SECONDS * sim.rate()
+				and "守り側の勝ち" in battle.end_label.text, "設定した制限まで実際に進め、守り側勝利の表示を確認"):
+			return
+		survivors = _living_troops(sim, _bridge.battle_request.stage._owners, [HOLD_PERSON, RESERVE, "keeper"])
+		if not _check(survivors.size() == 3 and survivors[RESERVE] > 0, "両陣営と到着済み増援の生存兵を戦場で数える"):
+			return
 	_key(KEY_ENTER)
 	var game := await _wait_for_scene("res://scenes/strategy.tscn")
 	if not _check(game != null, "Enterで戦果画面へ戻る"):
 		return
 	var saved: Dictionary = Loader.load_json(path)
+	var saved_story: Dictionary = saved.get("story", {})
 	if not _check(game.core.last_battle_facts.get("battle_signals") == [SIGNAL_ID]
-		and game.core.story.get("battle_won") == true and not saved.has("active_battle")
-		and saved.get("story", {}).get("battle_signals") == [SIGNAL_ID],
-		"同じF5枠が橋の合図と勝利を持つ戦略セーブへ進む"):
+		and game.core.story.get("battle_won") == not timeout_case and not saved.has("active_battle")
+		and saved_story.get("battle_won") == not timeout_case
+		and saved_story.get("battle_timed_out", false) == timeout_case
+		and saved_story.get("battle_signals") == [SIGNAL_ID]
+		and _bridge.battle_request.is_empty() and _bridge.battle_result.is_empty(),
+		"同じF5枠に決着と橋の合図が保存され、戦闘用の受け渡しを消費する"):
 		return
 	var expected := _strategic_state(game)
-	if not _check(expected.owner == "blue" and expected.people.pilot == ["workshop_city", 0, 1, 1, true]
-		and expected.people[RESERVE] == ["workshop_city", 12, 1, 1, true] and expected.victories == 1
-		and _bridge.battle_request.is_empty() and _bridge.battle_result.is_empty(),
-		"戦果で占領・両隊の経験値を一度反映して戦果の受け渡しを消費する"):
+	if timeout_case:
+		if not _check(game.core.last_battle_facts.get("battle_timed_out") == true
+				and game.core.last_battle_facts.get("battle_withdrawn") == false
+				and expected.owner == attack.defender and expected.victories == 0 and expected.timeouts == 1
+				and expected.people.pilot == [attack.from, survivors[HOLD_PERSON], 0, 1, true]
+				and expected.people[RESERVE] == [attack.from, survivors[RESERVE], 0, 1, true]
+				and expected.people.keeper.slice(0, 4) == [attack.to, survivors.keeper, 1, 1],
+				"攻め側の兵は出撃元に帰り、守り側の領有と経験値を保ち、時間切れを一度記録する"):
+			print("TIMEOUT_STATE=", expected, " survivors=", survivors, " attack_from=", attack.from)
+			return
+	elif not _check(expected.owner == "blue" and expected.people.pilot == ["workshop_city", 0, 1, 1, true]
+			and expected.people[RESERVE] == ["workshop_city", 12, 1, 1, true] and expected.victories == 1,
+			"戦果で占領と両隊の経験値を一度反映する"):
 		return
 	print("CAMPAIGN_STATE=", expected)
 	if not _check(_press(game.dialog, "閉じる [Esc]"), "戦果を閉じる"):
@@ -276,15 +308,19 @@ func _finish_and_reload(battle: Node, path: String) -> void:
 		game = await _reload_chapter()
 		if game == null or not await _check_ending(game, "戦果に更新された枠の再開"):
 			return
-		if not _check(_strategic_state(game) == expected and FileAccess.get_file_as_bytes(path) == result_bytes,
-			"適用済みの戦果を開き直しても戦果は一度ずつ %d" % (attempt + 1)):
+		if not _check(_strategic_state(game) == expected and FileAccess.get_file_as_bytes(path) == result_bytes
+				and not game.core.story.has("battle_timed_out") and not game.core.story.has("battle_won"),
+			"適用済みの戦果を開き直しても章の戦果は一度ずつ %d" % (attempt + 1)):
 			return
+	if not _check(saved_story.get("node") == "siege", "更新前の戦果枠は戦闘ノードを指す"):
+		return
 	_key(KEY_F5)
 	await process_frame
 	var dialogue_save: Dictionary = Loader.load_json(path)
-	if not _check(dialogue_save.get("story", {}).get("node") == "ledger", "復旧費を記録した会話中にF5"):
-		return
 	var saved_bytes := FileAccess.get_file_as_bytes(path)
+	if not _check(dialogue_save.get("story", {}).get("node") == "ledger" and saved_bytes != result_bytes,
+			"復旧費の会話中のF5で戦果枠を新しい位置に更新する"):
+		return
 	game = await _reload_chapter()
 	if game == null or not await _check_ending(game, "会話中にF5した枠の再開"):
 		return
@@ -302,12 +338,30 @@ func _reload_chapter() -> Node:
 
 func _strategic_state(game: Node) -> Dictionary:
 	var people := {}
-	for id: String in ["pilot", RESERVE]:
+	for id: String in [HOLD_PERSON, RESERVE, "keeper"]:
 		var person: Dictionary = game.core.persons[id]
 		people[id] = [person.base, person.troops, person.get("exp"), person.get("level"), person.acted]
 	return {"people": people, "owner": game.core.bases.workshop_city.owner,
 		"money": [game.core.faction("blue").money, game.core.faction("wild").money],
-		"victories": _victory_log_count(game)}
+		"victories": _victory_log_count(game), "timeouts": game.core.log_lines.count(
+			"%s は時間切れで %s から引き上げた" % [game.core.faction_name("blue"), game.core.bases.workshop_city.name])}
+
+
+# 戦果の帰還兵数は、画面遷移前に実戦の各部隊から数える。
+func _living_troops(sim, owners: Array, people: Array) -> Dictionary:
+	var counts := {}
+	for person: String in people:
+		var slot := owners.find(person)
+		if slot < 0 or slot >= sim.stage_squad_ids.size():
+			continue
+		var squad: int = sim.stage_squad_ids[slot]
+		if squad < 0:
+			continue
+		var count := 0
+		for unit: int in sim.squad_members[squad].slice(1):
+			count += int(sim.alive[unit])
+		counts[person] = count
+	return counts
 
 
 func _victory_log_count(game: Node) -> int:
@@ -421,9 +475,10 @@ func _install_fixture(_game: Node) -> bool:
 	for base: Dictionary in scenario.bases:
 		if base.id == "workshop_city":
 			base.maps = {"default": ProjectSettings.globalize_path(FIXTURE)}
-			base.battle_time_limit_sec = 4
+			base.battle_time_limit_sec = TIMEOUT_SECONDS if _timeout_case() else 4
 	scenario.events = [{"id": "river_story", "name": "同じ刻みの水路戦", "start": "siege", "nodes": [
-		{"id": "siege", "kind": "battle", "base": "workshop_city", "win": "signal", "lose": "signal", "timeout": "signal"},
+		{"id": "siege", "kind": "battle", "base": "workshop_city", "win": "intact" if _timeout_case() else "signal",
+			"lose": "intact" if _timeout_case() else "signal", "timeout": "signal"},
 		{"id": "signal", "kind": "branch", "lua": 'return battle_signal("%s")' % SIGNAL_ID, "yes": "grant", "no": "intact"},
 		{"id": "grant", "kind": "lua_effect", "lua": "add_faction_money('blue', 37)", "next": "ledger"},
 		{"id": "ledger", "kind": "dialogue", "speaker": "隊長", "text": "崩落後の復旧費37金を記録した。", "next": "broken"},
@@ -432,7 +487,7 @@ func _install_fixture(_game: Node) -> bool:
 	]}]
 	var units: Dictionary = Loader.load_json("res://data/units.json")
 	scenario.unit_defs = {
-		"checkpoint_archer": units.archer.merged({"speed": 0.0, "range": 10.0, "atk": 32,
+		"checkpoint_archer": units.archer.merged({"speed": 0.0, "range": 10.0, "atk": 0 if _timeout_case() else 32,
 			"cooldown": 0.3, "homing_shot": {"speed": 1.5, "distance": 10.0}}, true),
 		"checkpoint_guard": units.soldier.merged({"speed": 0.0, "hp": 60, "atk": 0, "def": 0}, true),
 	}
