@@ -3256,7 +3256,8 @@ func _refresh_track_preview() -> void:
 	_sync_preview_controls()
 	if _display != 0:
 		_sync_track_picker()
-	seek(time)
+	# #1171：表示と音だけの切り替えなので、クリック待ちの経過を作り直さずに今の時計で描き直す。
+	_render_time()
 
 
 func _reset_track_preview() -> void:
