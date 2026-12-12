@@ -238,7 +238,7 @@ const EXAMPLES := [
 	["timer", "時戻しの爆弾　3 印（組み合わせの例）", "見本の技 b04_rewind_bomb の印の Lua です。show の印で「爆弾の印」の状態を見せ、boom の印（前の時間で味方が倒れた時刻）で状態を外して120のダメージを与えます。",
 		'-- 印の時刻が来た\nlocal foe = timer_unit()\nif timer_name() == "show" then\n    status_apply(foe, "b04_bomb_mark")\nelseif timer_name() == "boom" then\n    status_remove(foe, "b04_bomb_mark")\n    unit_damage(foe, 120)\nend'],
 	# 合図（BATTLE-HOOKS §1・§2、#1608）。合図の Lua は技の欄「合図」に書き、技の Lua と同じ関数も使える。
-	["hook", "合図の一覧", "技の欄「合図」と watch で使える合図です。日本語の名前と英字の ID のどちらでも書けます。倒れた fallen・敵を倒した kill・攻撃を受けた attacked・攻撃を当てた hit・召喚した summoned・レベルが上がった level_up・体力が○％を切った hp_below（percent）・状態が付いた status_added／状態が外れた status_removed（status）・区域に入った area_enter／区域を出た area_exit（area）・触れた touch（distance・side など）・イベントが終わった event_done（event）。かっこの中は条件の欄です。",
+	["hook", "合図の一覧", "技の欄「合図」と watch で使える合図です。日本語の名前と英字の ID のどちらでも書けます。倒れた fallen・敵を倒した kill・攻撃を受けた attacked・攻撃を当てた hit・召喚した summoned・レベルが上がった level_up・体力が○％を切った hp_below（percent）・状態が付いた status_added／状態が外れた status_removed（status）・区域に入った area_enter／区域を出た area_exit（area）・触れた touch（distance・side など）・技を使った cast（skill）・踏みとどまった endured・イベントが終わった event_done（event）。かっこの中は条件の欄です。",
 		'return hook_on() == "attacked"'],
 	["hook", "watch(units, on, name, options)", "units（番号か select_units の結果、64件まで）を合図 on で見張り、起きたらこの技の欄「合図」の name の行の Lua を動かします。options は times（既定 1）・seconds（既定 0＝終わりまで）と条件の欄です。受け付けた数を返し、次の刻みから効きます。命中時・かけたとき・印・合図の Lua で使えます。",
 		'watch(select_units{shape = "circle", radius = 4, side = "ally"}, "攻撃を受けた", "盾の経験", {times = 3, seconds = 30})'],

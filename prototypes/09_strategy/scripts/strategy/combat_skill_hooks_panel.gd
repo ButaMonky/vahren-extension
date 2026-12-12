@@ -10,9 +10,9 @@ const Hooks := preload("res://scripts/battle_hooks.gd")
 const HitLua := preload("res://scripts/skill_hit_lua.gd")
 const Reference := preload("res://scripts/strategy/lua_author_reference.gd")
 const WATCH_ONLY := "（watch から呼ぶだけ）"
-# 合図の一覧に出す順（§1 の表の順。H3 の「技を使った」「踏みとどまった」は H5b で足す）。
+# 合図の一覧に出す順（§1 の表の順）。
 const ORDER := ["fallen", "kill", "attacked", "hit", "summoned", "level_up", "hp_below", "status_added",
-	"status_removed", "area_enter", "area_exit", "touch", "event_done"]
+	"status_removed", "area_enter", "area_exit", "touch", "cast", "endured", "event_done"]
 const SIDES := [["enemy", "敵"], ["ally", "味方"], ["both", "両方"]]
 const DEFAULT_LUA := "-- 合図が起きたときに動く Lua（例：exp_add(hook_unit(), 5)）"
 
@@ -141,6 +141,8 @@ func _params(entry: Dictionary, on: String) -> Control:
 			_text(line, "SkillHookStatus", "状態ID", "空＝どれでも", entry, "status", false)
 		"area_enter", "area_exit":
 			_text(line, "SkillHookArea", "区域", "区域の名前", entry, "area", true)
+		"cast":
+			_text(line, "SkillHookSkill", "技ID", "空＝どれでも", entry, "skill", false)
 		"event_done":
 			_text(line, "SkillHookEvent", "イベント", "空＝どれでも", entry, "event", false)
 		"touch":
