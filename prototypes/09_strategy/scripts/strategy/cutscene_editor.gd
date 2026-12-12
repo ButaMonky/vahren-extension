@@ -664,6 +664,11 @@ class Timeline extends Control:
 			queue_redraw()
 			accept_event()
 			return
+		# #1244：クリック待ちなどの目印を動かしている途中の Esc も、移動を確定せずにやめ、再生位置をつかむ前に戻す。
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and marker_drag >= 0:
+			_cancel_marker_drag_by_escape()
+			accept_event()
+			return
 		if event is InputEventKey and event.pressed and not event.echo and event.is_command_or_control_pressed() \
 				and not event.shift_pressed and not event.alt_pressed and event.keycode in [KEY_UP, KEY_DOWN]:
 			workbench._move_selected_track(-1 if event.keycode == KEY_UP else 1)
@@ -885,6 +890,16 @@ class Timeline extends Control:
 		dragging = false
 		workbench._select_marker(marker_drag)
 		return true
+
+
+	# 目印のドラッグを取り消す。台本と履歴には触れず、つかむ前の再生位置へ戻す。
+	func _cancel_marker_drag_by_escape() -> void:
+		var view := _marker_drag_view
+		marker_drag = -1
+		_marker_drag_view = {}
+		if view.has("time"):
+			workbench.seek(float(view.time))
+		queue_redraw()
 
 
 	func cancel_marker_drag() -> void:
