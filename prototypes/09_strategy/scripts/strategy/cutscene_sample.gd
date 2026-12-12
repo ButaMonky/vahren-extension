@@ -666,7 +666,11 @@ static func _valid_source_in(track: Dictionary) -> bool:
 	var clock: Variant = track.source_clock
 	if not clock is Array or clock.size() != 2 or not _num(clock[0]) or not _num(clock[1]):
 		return false
-	return float(clock[0]) >= 0.0 and float(clock[0]) <= float(track.start) and float(clock[1]) >= 0.0
+	var origin := float(clock[0])
+	# 周回位置を保つために場面の前へ移した素材時計は、周回を解除しても使える。
+	var embedded: bool = track.kind == COMPOSITION
+	return (origin >= 0.0 or embedded) and origin <= float(track.start) and float(clock[1]) >= 0.0 \
+		and is_finite((float(track.end) - origin) + float(clock[1]))
 
 
 # 元と同じ順番で引き算と足し算を行い、分割後も小数時刻の境界が動かないようにする。

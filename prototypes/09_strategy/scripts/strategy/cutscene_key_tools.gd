@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const Layers := preload("res://scripts/strategy/cutscene_layers.gd")
 const TIME_EPSILON := 0.000001
 const PORTRAIT_ASSET_CHANNELS := ["clip", "expression", "mouth"]
 
@@ -108,6 +109,76 @@ static func transform(shot: Dictionary, entries: Array[Dictionary], target: floa
 		lane.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
 	var failure := Cuts.validate(draft)
 	return {"shot": draft, "selection": result, "problem": ""} if failure.is_empty() else _problem(failure)
+
+
+# 選んだ帯の時計をまとめて進め、移動後の段と重なりを検査する。
+static func translate_bands(shot: Dictionary, ids: Array, shift: float, target_layers := {}) -> Dictionary:
+	if ids.is_empty() or not is_finite(shift):
+		return _problem("移す帯と時刻の差を指定してください。")
+	var failure := Cuts.validate(shot)
+	if not failure.is_empty():
+		return _problem(failure)
+	var indices := {}
+	for id: Variant in ids:
+		if not id is String or id.is_empty() or indices.has(id):
+			return _problem("移す帯のIDが空、不正、または重複しています。")
+		var index := track_index(shot, id)
+		if index < 0:
+			return _problem("選んだ帯「%s」がありません。" % id)
+		var track: Dictionary = shot.tracks[index]
+		if track.get("locked", false):
+			return _problem("帯「%s」は鍵がかかっています。" % id)
+		indices[id] = index
+	for id: Variant in target_layers:
+		if not indices.has(id) or not Layers.valid_value(target_layers[id]):
+			return _problem("移す帯と移動先の段を確認してください。")
+
+	var draft := shot.duplicate(true)
+	var duration := float(draft.duration)
+	var fixed_split_parts := {}
+	for other: Dictionary in shot.tracks:
+		if other.has("split_group") and not indices.has(other.id):
+			var group: String = other.split_group
+			if not fixed_split_parts.has(group):
+				fixed_split_parts[group] = []
+			fixed_split_parts[group].append(other)
+	for index: int in indices.values():
+		var track: Dictionary = draft.tracks[index]
+		var first := float(track.start)
+		var last := float(track.end)
+		# 境界から求めた差を使う場合は、足し戻しの丸めを避けて同じ境界に置く。
+		var start := 0.0 if shift == -first else first + shift
+		var end := duration if shift == duration - last else last + shift
+		for sibling: Dictionary in fixed_split_parts.get(track.get("split_group", ""), []):
+			var previous_end := float(sibling.end)
+			var next_start := float(sibling.start)
+			if shift <= 0.0 and previous_end <= first and shift == previous_end - first:
+				start = previous_end
+			if shift >= 0.0 and next_start >= last and shift == next_start - last:
+				end = next_start
+		if not is_finite(start) or not is_finite(end) or start < 0.0 or end <= start or end > duration:
+			return _problem("帯「%s」を指定した時刻へ移すと演出の範囲を超えるか幅がなくなります。" % track.id)
+		track.start = start
+		track.end = end
+		if track.has("key_start"):
+			track.key_start = float(track.key_start) + shift
+		if track.has("source_clock"):
+			var clock: Array = track.source_clock
+			var origin := float(clock[0]) + shift
+			if track.kind == Cuts.COMPOSITION and track.get("loop", false):
+				# 参照演出の繰り返し範囲の始点にも使うので、素材時刻は変えない。
+				track.source_clock = [origin, clock[1]]
+			else:
+				track.source_clock = [maxf(0.0, origin), float(clock[1]) - minf(0.0, origin)]
+
+	if not target_layers.is_empty():
+		Layers.normalize(draft)
+		for track: Dictionary in draft.tracks:
+			if target_layers.has(track.id):
+				track.layer = int(target_layers[track.id])
+		Layers.sort(draft)
+	failure = Cuts.validate(draft)
+	return {"shot": draft, "problem": ""} if failure.is_empty() else _problem(failure)
 
 
 # 帯の境界と曲線の時計を伸縮し、素材の等速再生と素材の読み始めを保つ。

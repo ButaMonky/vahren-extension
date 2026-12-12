@@ -331,6 +331,7 @@ class Timeline extends Control:
 			return row if row >= 0 and not workbench.shot.tracks[row].get("locked", false) else -1
 	var _band_action := BandHit.OUTSIDE
 	var _band_pointer := 0.0
+	var _band_shift := 0.0
 	var _band_guide := PackedFloat64Array([0.0, 0.0])
 	var rows: Array[Dictionary] = []
 	var _band_slots: Array[int] = []
@@ -620,6 +621,7 @@ class Timeline extends Control:
 		_band_layer = Layers.of(workbench.shot, track)
 		_band_action = hit
 		_band_pointer = point.x
+		_band_shift = 0.0
 		_band_guide = PackedFloat64Array([track.start, track.end])
 		dragging = false
 
@@ -646,7 +648,9 @@ class Timeline extends Control:
 				_band_layer = Layers.row_count(workbench.shot)
 		else:
 			_band_layer = Layers.of(workbench.shot, track)
-		_band_guide = workbench._band_drag_time(track, _band_action, delta, _band_layer)
+		var plan: Dictionary = workbench._band_drag_plan(track, _band_action, delta, _band_layer)
+		_band_guide = plan.guide
+		_band_shift = plan.shift
 		queue_redraw()
 		return row
 
@@ -688,7 +692,7 @@ class Timeline extends Control:
 				var row := _update_band_guide(event)
 				_band_id = ""
 				if row >= 0:
-					workbench._commit_band_drag(row, _band_action, _band_guide, time_at(event.position.x), _band_layer)
+					workbench._commit_band_drag(row, _band_action, _band_guide, time_at(event.position.x), _band_layer, _band_shift)
 				accept_event()
 				return
 			if not event.pressed and marker_drag >= 0:
@@ -5350,7 +5354,7 @@ func _track_timing_limits(track: Dictionary) -> Dictionary:
 
 
 # 物の重なりを避ける条件と、キーが収まる長さは数値欄と同じにする。
-func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1) -> PackedFloat64Array:
+func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1) -> Dictionary:
 	var first := float(track.start)
 	var last := float(track.end)
 	var limits := _track_timing_limits(track)
@@ -5367,48 +5371,55 @@ func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float, 
 			limits.end_max = minf(limits.end_max, float(other.start))
 	match action:
 		Timeline.BandHit.LEFT_EDGE:
-			return PackedFloat64Array([clampf(first + delta, limits.start_min, limits.start_max), last])
+			return {"guide": PackedFloat64Array([clampf(first + delta, limits.start_min, limits.start_max), last]), "shift": 0.0}
 		Timeline.BandHit.RIGHT_EDGE:
-			return PackedFloat64Array([first, clampf(last + delta, limits.end_min, limits.end_max)])
+			return {"guide": PackedFloat64Array([first, clampf(last + delta, limits.end_min, limits.end_max)]), "shift": 0.0}
 		_:
 			delta = clampf(delta, limits.start_min - first, limits.end_max - last)
-			return PackedFloat64Array([first + delta, last + delta])
+			# ガイドの丸めで逆算した差が境界を越えないよう、元の差を確定側にも渡す。
+			return {"guide": PackedFloat64Array([maxf(limits.start_min, first + delta),
+				minf(limits.end_max, last + delta)]), "shift": delta}
+
+
+# 通常の帯の編集でも、先に求めたガイドの区間を返す。
+func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1) -> PackedFloat64Array:
+	return _band_drag_plan(track, action, delta, target_layer).guide
 
 
 # ドラッグを一回の履歴にし、元の位置で離したクリックは再生位置だけを変える。
-func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64Array, at: float, layer := -1) -> void:
+func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64Array, at: float,
+		layer := -1, shift := NAN) -> void:
 	var track: Dictionary = shot.tracks[row]
 	var before := _edit_view()
 	var to_layer := layer >= Layers.LAYER_MIN and layer != Layers.of(shot, track) and action == Timeline.BandHit.BODY
-	if to_layer:
-		if Layers.overlaps(shot, layer, guide[0], guide[1], [track.id]):
-			_show_track_status("移す先の段で、ほかの物と時間が重なります。")
-			return
-		if not _allow_clip_edit({track.id: {"layer": layer}}):
-			return
-	elif is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
+	if not to_layer and is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
 		select_track(row)
 		seek(at)
 		return
-	select_track(row)
 	var label := "トラックを時刻方向に移動"
 	if action == Timeline.BandHit.BODY:
-		var shift := float(guide[0]) - float(track.start)
-		if track.has("key_start"):
-			track.key_start = float(track.key_start) + shift
-		if track.has("source_clock"):
-			var clock: Array = track.source_clock
-			var origin := float(clock[0]) + shift
-			track.source_clock = [maxf(0.0, origin), float(clock[1]) - minf(0.0, origin)]
-		track.start = float(guide[0])
-		track.end = float(guide[1])
+		var target_layers := {track.id: layer} if to_layer else {}
+		var movement: float = shift
+		if is_nan(movement):
+			movement = float(guide[1]) - float(track.end) if guide[0] > float(track.start) \
+				else float(guide[0]) - float(track.start)
+		var move := KeyTools.translate_bands(shot, [track.id], movement, target_layers)
+		if not String(move.problem).is_empty():
+			_show_track_status(move.problem)
+			return
+		select_track(row)
+		var replacement: Dictionary = move.shot.tracks[KeyTools.track_index(move.shot, track.id)]
+		for field: String in ["start", "end", "key_start", "source_clock"]:
+			if replacement.has(field):
+				track[field] = replacement[field]
 		if to_layer:
 			Layers.normalize(shot)
-			track.layer = layer
+			track.layer = replacement.layer
 			Layers.sort(shot)
 			selected = KeyTools.track_index(shot, track.id)
 			label = "物を別の段へ移動"
 	else:
+		select_track(row)
 		var edge := "start" if action == Timeline.BandHit.LEFT_EDGE else "end"
 		_apply_track_edge(track, edge, guide[0] if edge == "start" else guide[1])
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
