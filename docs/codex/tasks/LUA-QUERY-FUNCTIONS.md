@@ -282,7 +282,7 @@ func hire_types_for(pid: String) -> Array[String]             # hire_types(勢�
 2. `take`・`filter`・`count`・`contains`・`union`・`except` が §2.1 の順番・重なりの決まりどおり。
 3. `sort_by`：同じ値は元の順（安定）、`"desc"`、`nil`・混在・NaN は誤り。
 4. 引数の配列が書き換わらない。配列でない表・4097 件・`nil` は誤り。`random_int` の範囲と `a > b` の誤り。
-5. 命令数：上限 10000 の下で、1000 件の `sort_by(list, function(x) return x end)` と `filter` が通る（並べ替えの本体が命令数を使わない）。
+5. 命令数：上限 10000 の下で、700 件の `sort_by(list, function(x) return x end)`・`filter`・`count` が通る（並べ替えの本体は GDScript なので命令数を使わない）。※ 実装（#1535）で実測すると1件あたり約13命令（作者の関数を呼ぶ・並べ直す・配列の確認）で、1000 件は上限 10000 を超えるため 700 件に直した（2026-12-12、親の判断）。技の Lua（上限 10000）で一度に扱えるのは約700件まで。戦略の一覧（上限 100000）は約7000件まで（配列は4096件まで）。
 6. `rand_index` を渡さないと、乱数を使う呼び方だけ「ここでは乱数を使えません」。
 7. 名前が `skill_hit_lua.gd`・`gimmick_trigger.gd` の今の api と重ならない。
 
