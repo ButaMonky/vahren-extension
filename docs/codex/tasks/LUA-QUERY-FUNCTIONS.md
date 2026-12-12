@@ -8,7 +8,7 @@
 - 関係する仕様：[BATTLE-HOOKS.md](BATTLE-HOOKS.md)（合図。段階 H）・[BATTLE-SUMMON-SKILLS.md](BATTLE-SUMMON-SKILLS.md)（召喚・付与。段階 S）。**3本の段階の順番は §11 にまとめる**。原作の関数との対応は §10（ほかの2本はここを参照する）。
 - 起点：`prototypes-02-09`。段階ごとに 1 Issue・1 PR（§12）。設計時の HEAD は `3c0398da`（行番号はこの時点）。
 - **触らないファイル（全段階）**：`scripts/strategy/scenario_event_editor.gd`・`scenario_event.gd`・`scenario_event_view.gd`・`cutscene_editor.gd`・`strategy_map_editor.gd`、`scripts/event_runner.gd`（イベント側は Codex が作業中。章の Lua へつなぐのは **Codex の後**の段階 Q7）、`SConstruct`、既存の合格試験の期待値（§13 で明記した件数の更新を除く）。
-- §16 の相談点は作者の返事待ち。おすすめ案で書いてある。**Q3 は §16-9・§16-10 の返事が来てから始める**。Q1・Q2 は返事で変わらない。
+- §16 の相談10点は**作者決定 2026-12-12：全部おすすめ（★）のとおり**。
 
 ## 用語（初心者向け）
 - **配列**：Lua の `{"a", "b", "c"}` のような、1番から順に並んだ表。人材 ID やユニット番号の一覧はいつも配列で受け渡す。
