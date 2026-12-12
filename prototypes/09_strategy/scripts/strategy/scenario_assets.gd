@@ -1177,6 +1177,11 @@ static func _shot_fields(out: Array[Dictionary], shot: Dictionary, parent: Dicti
 			"text":
 				_ref(out, track, "voice", "audio", _with_field(context, "voice", "台詞の声"))
 				_ref(out, track, "font", "gpu_font", _with_field(context, "font", "文字の書体"))
+			Cuts.Choice.KIND:
+				for item: Dictionary in Cuts.Choice.image_items(track):
+					var id := String(item.get("id", ""))
+					var label := "選択項目「%s」（%s）の絵" % [item.get("label", ""), id]
+					_ref(out, item, "image", "image", _with_field(context, "choice/%s/image" % id, label))
 			"message_window":
 				var settings: Variant = track.get("properties", {})
 				if settings is Dictionary:

@@ -64,6 +64,16 @@ static func filled_properties(properties: Dictionary) -> Dictionary:
 	return result
 
 
+# 作品の移設と戦闘への複製で、同じ項目の画像参照を書き換える。
+static func image_items(track: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if track.get("items") is Array:
+		for item: Variant in track.items:
+			if item is Dictionary and item.get("image") is String and not item.image.is_empty():
+				result.append(item)
+	return result
+
+
 static func label_names(markers: Variant) -> Array[String]:
 	var names: Array[String] = []
 	if markers is Array:
