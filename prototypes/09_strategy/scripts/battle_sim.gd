@@ -96,7 +96,8 @@ var _hooks := BattleHooks.new()        # 合図の係（#1539 段階 H1）。見
 var _hook_own_ons := {}                # 型の hooks に書かれた常に効く合図の ID の集合（戦闘の始めに作る）
 var _hook_damage: Array = []           # Lua の unit_damage が作った出来事 [当てた人, 受けた人, 量, 倒れたか]（次の合図の処理が読む）
 var _hook_levelups: Array = []         # レベルが上がった [人, 新しいレベル]（同上）
-var _hook_warned_carry := false        # 持ち越しの上限を超えた警告を出したか
+var _hook_warned_carry := false        # 持ち越しの上限を超えた警告を出したか（途中保存には入れない。読み込むと偽に戻る）
+var _hook_units := {}                  # 今の刻みで見張られている人（watch の対象と、常に効く合図を持つ型の人）の集合
 var _skill_seals := {}                 # 技を封じた人の番号 → true（#1468 段階D）。巻き戻しで戻らない。途中保存の版8に入る
 var _native_seal_hp := false           # 戦闘ライブラリに封印と体力の変更（段階A）があるか。試験は false にして古いライブラリを真似る
 var _seal_hp_warned := false           # 古いライブラリで封印・体力の要求を捨てた警告を出したか（1戦闘1回）
@@ -2227,9 +2228,23 @@ func _fire_timers(exp_raised: Array) -> void:
 
 # ---- 合図（#1539 段階 H1、仕様 docs/codex/tasks/BATTLE-HOOKS.md） ----
 
-# 合図の係を通す必要があるか：見張り・使った回数・持ち越しのどれかがある、または型に常に効く合図がある。
+# 合図の係を通す必要があるか：見張り・持ち越しのどれかがある、または型に常に効く合図がある。
+#   使った回数（used）だけが残っている間は通さない（used は常に効く合図が出たときだけ読むため）。
 func _hooks_active() -> bool:
-	return not _hooks.is_idle() or not _hook_own_ons.is_empty()
+	return not _hooks.list.is_empty() or not _hooks.queue.is_empty() or not _hook_own_ons.is_empty()
+
+
+# 見張られている人の集合を作る（watch の対象 → 常に効く合図を持つ型の人。番号の順に入れる）。
+func _hook_watched_units() -> Dictionary:
+	var result := {}
+	for row: Dictionary in _hooks.list:
+		result[int(row.unit)] = true
+	if not _hook_own_ons.is_empty():
+		for unit in mini(n, utype.size()):
+			var type_number := utype[unit]
+			if type_number >= 0 and type_number < types.size() and types[type_number].get("hooks") is Array:
+				result[unit] = true
+	return result
 
 
 # 出来事の記録（Lua の体力・レベル上げ）を取っておく必要があるか。
@@ -2299,6 +2314,7 @@ func _fire_hooks(ev: PackedFloat32Array, units_before: int) -> void:
 		return
 	var interest := _hooks.watched_ons()
 	interest.merge(_hook_own_ons)
+	_hook_units = _hook_watched_units()
 	var events := _collect_hook_events(ev, units_before, interest)
 	for event: Dictionary in events:
 		_hooks_enqueue(event)
@@ -2315,6 +2331,7 @@ func _fire_hooks(ev: PackedFloat32Array, units_before: int) -> void:
 	if not _hook_damage.is_empty() or not _hook_levelups.is_empty():
 		var late_interest := _hooks.watched_ons()
 		late_interest.merge(_hook_own_ons)
+		_hook_units = _hook_watched_units()
 		for event: Dictionary in _collect_hook_events(PackedFloat32Array(), n, late_interest, true):
 			_hooks_enqueue(event)
 	if _hooks.queue.size() > BattleHooks.CARRY_LIMIT:
@@ -2370,6 +2387,8 @@ func _collect_hook_events(ev: PackedFloat32Array, units_before: int, interest: D
 	_hook_damage.clear()
 	if interest.has("level_up"):
 		for row: Array in _hook_levelups:
+			if not _hook_units.has(int(row[0])):
+				continue
 			out.append({"on": "level_up", "unit": int(row[0]), "other": -1, "amount": int(row[1]), "detail": null})
 	_hook_levelups.clear()
 	return out
@@ -2379,19 +2398,20 @@ func _collect_hook_events(ev: PackedFloat32Array, units_before: int, interest: D
 func _hook_hit_events(out: Array[Dictionary], interest: Dictionary, from: int, to: int, amount: float, detail: String) -> void:
 	if from < 0 or from >= n:
 		return
-	if interest.has("attacked"):
+	if interest.has("attacked") and _hook_units.has(to):
 		out.append({"on": "attacked", "unit": to, "other": from, "amount": amount, "detail": detail})
-	if interest.has("hit"):
+	if interest.has("hit") and _hook_units.has(from):
 		out.append({"on": "hit", "unit": from, "other": to, "amount": amount, "detail": detail})
 
 
 # 「倒れた」→（見張りを外す印）→「敵を倒した」の順に足す。killer は最後に当てた人（無ければ -1）。
 func _hook_fall_events(out: Array[Dictionary], interest: Dictionary, fallen_unit: int, killer: int, drop: bool) -> void:
-	if interest.has("fallen"):
+	var watched := _hook_units.has(fallen_unit)
+	if interest.has("fallen") and watched:
 		out.append({"on": "fallen", "unit": fallen_unit, "other": killer, "amount": 0, "detail": null})
-	if drop:
+	if drop and watched:
 		out.append({"on": "fallen", "unit": fallen_unit, "other": -1, "amount": 0, "detail": null, "drop": true})
-	if interest.has("kill") and killer >= 0 and killer < n and team[killer] != team[fallen_unit]:
+	if interest.has("kill") and _hook_units.has(killer) and killer >= 0 and killer < n and team[killer] != team[fallen_unit]:
 		out.append({"on": "kill", "unit": killer, "other": fallen_unit, "amount": 1, "detail": null})
 
 
@@ -2402,7 +2422,7 @@ func _hook_summon_events(out: Array[Dictionary], interest: Dictionary, units_bef
 	var groups := {}
 	for unit in range(maxi(0, units_before), mini(n, summon_sources.size())):
 		var caller := summon_sources[unit]
-		if caller < 0 or caller >= n:
+		if caller < 0 or caller >= n or not _hook_units.has(caller):
 			continue
 		if not groups.has(caller):
 			groups[caller] = [unit, 0]
@@ -2858,7 +2878,12 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			def = def.duplicate()
 			def["fixed_strike"] = {"duration": strike.duration, "hit_start": config.hit_start,
 				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
-	if not skill.is_empty():
+	if skill.is_empty():
+		# 兵種に直接書いた hooks は読まない（兵全員に付けない。#1539 §12-3）。技（passive・hooks）経由だけ写す。
+		if def.has("hooks"):
+			def = def.duplicate()
+			def.erase("hooks")
+	else:
 		def = CombatSkill.apply(def, skill, type_index)
 	CombatSkill.apply_homing_followups(def, followup)
 	types.append(def)
@@ -3957,6 +3982,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		_hooks.reset()
 	_hook_damage.clear()
 	_hook_levelups.clear()
+	_hook_warned_carry = false
 	# C++ への入れ直しは _finish_checkpoint_restore（_pull の前）で行う。
 	_skill_seals = {}
 	if has_seals:

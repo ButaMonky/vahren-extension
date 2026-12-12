@@ -60,6 +60,7 @@ func _initialize() -> void:
 		_rewind()
 		_checkpoint()
 		_no_hooks()
+		_same_tick_and_direct()
 	print("合図　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -90,8 +91,19 @@ func _battle(rows: Array, units: Dictionary, sim: Sim = null) -> Sim:
 	map.setup(Map.blank_dict(28, 24), data.terrains, data.rules, data.objects)
 	var squads: Array = []
 	var owners: Array = []
+	# 兵種に直接書いた hooks は読まれない（§12-3）ので、書いた型の隊長には同じ hooks の passive の技を付ける（技の写しだけが効く）。
+	units = units.duplicate(true)
+	var direct_hooks := {}
+	for id: String in units:
+		if units[id] is Dictionary and (units[id] as Dictionary).has("hooks") and not (units[id] as Dictionary).has("_keep_hooks"):
+			direct_hooks[id] = units[id].hooks
+			(units[id] as Dictionary).erase("hooks")
 	for i in rows.size():
 		var row: Array = rows[i]
+		if direct_hooks.has(row[0]) and (row.size() < 5 or (row[4] as Dictionary).is_empty()):
+			row = row.duplicate()
+			row.resize(4)
+			row.append({"name": "合図の技", "kind": "passive", "hooks": direct_hooks[row[0]]})
 		var squad := {"team": row[1], "leader": row[0], "x": row[2], "y": row[3], "facing": [1, 0], "hold": true, "troops": []}
 		if row.size() > 4 and not (row[4] as Dictionary).is_empty():
 			squad["leader_skill"] = (row[4] as Dictionary).duplicate(true)
@@ -277,6 +289,8 @@ func _kinds() -> void:
 	var dummy := _leader(sim, 1)
 	var friend := _leader(sim, 2)
 	var interest := {"fallen": true, "kill": true, "attacked": true, "hit": true}
+	for unit in sim.n:
+		sim._hook_units[unit] = true    # 出来事の集め方だけを見るので、全員を見張られている人にする
 	# [種類, 当てた人, 受けた人, 印, 量]（C++ の出来事）：敵を倒した → 倒した側の kill。同じ陣営どうしなら kill は出ない。
 	var enemy_ev := PackedFloat32Array([0, archer, dummy, 0, 5.0, 1, dummy, 0, 0, 0])
 	var out: Array[Dictionary] = sim._collect_hook_events(enemy_ev, sim.n, interest)
@@ -617,3 +631,38 @@ func _no_hooks() -> void:
 	_steps(b, 200)
 	_check(not a._hooks_active() and not b._hooks_active() and a.checksum() == b.checksum()
 		and a.native.get_hp() == b.native.get_hp(), "合図の無い戦闘（呼ぶだけの合図を持つ型も含む）は結果が同じで、合図の係は通らない")
+
+
+# レビューの直し：(1) 同じ刻みで初めて watch を付けた合図は、その刻みの出来事には間に合わない（§2.2。次の刻みから効く）。
+#   (2) 兵種に直接書いた hooks は読まない（§12-3）。(3) 使った回数だけが残る間は合図の係を通さない。
+func _same_tick_and_direct() -> void:
+	var hooks: Array = [{"name": "w", "lua": RECORD}]
+	var on_hit := "if tostring(hit_target()) ~= \"\" then watch(hit_target(), \"攻撃を受けた\", \"w\") end"
+	var sim := _duel("hk_dummy", {"on_hit_lua": on_hit, "hooks": hooks})
+	var dummy := _leader(sim, 1)
+	var guard := 0
+	while sim._hooks.list.is_empty() and guard < 400:
+		sim.step()
+		guard += 1
+	var first_tick := sim.native_tick if not sim._hooks.list.is_empty() else -1
+	var found := false
+	for i in 400:
+		sim.step()
+		if not _hook_rows(sim, "attacked").is_empty():
+			found = true
+			break
+	var after: Array = _hook_rows(sim, "attacked")
+	_check(found and int(after[0][0]) > first_tick and after[0][2] == dummy, "次の刻みの出来事からは出る（%s）" % [after.slice(0, 1)])
+	# 直接書いた hooks は型に残らない。
+	var direct := {"name": "直書き", "kind": "passive", "hooks": [{"on": "攻撃を受けた", "lua": RECORD}]}
+	var units := _types({"hk_dummy": _types().hk_dummy.merged({"hooks": direct.hooks, "_keep_hooks": true}, true)})
+	var checked := _battle([["hk_archer", 0, 5.5, 5.5], ["hk_dummy", 1, 8.5, 5.5], ["hk_dummy", 0, 2.5, 20.5],
+		["hk_dummy", 1, 24.5, 20.5]], units) as RecordingSim
+	_steps(checked, 200)
+	_check(checked.native.get_hp().size() > 0 and not checked.types[checked.utype[_leader(checked, 1)]].has("hooks")
+		and checked._hook_own_ons.is_empty() and _hook_rows(checked, "attacked").is_empty(),
+		"兵種に直接書いた hooks は読まない（技の passive・hooks 経由だけ）")
+	# used だけが残っても合図の係は通らない。
+	var idle := _duel("hk_dummy")
+	idle._hooks.used[[0, "x", 0]] = 1
+	_check(not idle._hooks_active(), "使った回数だけが残る間は合図の係を通さない")
