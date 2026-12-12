@@ -109,9 +109,16 @@ static func issues(project: Dictionary) -> Array[Dictionary]:
 			continue
 		var path: Array[String] = []
 		_missing_references(result, entry.shot, indexed, entry, path, entry.label)
-		var resolved := _resolve(entry.shot, indexed, key, true)
+		var resolved := _resolve(entry.shot, indexed, key, true, false, true)
 		if not resolved.problem.is_empty():
-			result.append({"event": entry.event, "node": entry.node, "label": entry.label, "problem": resolved.problem})
+			var row := {"event": entry.event, "node": entry.node, "label": entry.label, "problem": resolved.problem}
+			# #1175：循環は、起点から輪を閉じた帯（その帯を持つ場面と帯の道筋）を開けるようにする。
+			var cycle: Dictionary = resolved.get("cycle", {})
+			if not cycle.is_empty():
+				row.merge({"event": cycle.key[0], "node": cycle.key[1], "track_path": cycle.path,
+					"track_identity": UseIdentity.new(cycle.track), "field": "shot_ref",
+					"shot_ref": {"event": cycle.track.shot_ref.event, "node": cycle.track.shot_ref.node}}, true)
+			result.append(row)
 	return result
 
 
@@ -271,8 +278,9 @@ static func _index(project: Dictionary) -> Dictionary:
 	return result
 
 
+# trace を付けると、循環を見つけたときに輪を閉じた帯の場所（cycle）も返す（作品の検査用）。
 static func _resolve(shot: Dictionary, indexed: Dictionary, origin: Array, skip_missing := false,
-		skip_cycles := false) -> Dictionary:
+		skip_cycles := false, trace := false) -> Dictionary:
 	var problem := Cuts.validate(shot)
 	if not problem.is_empty() or not _has_compositions(shot):
 		return {"shot": shot if problem.is_empty() else {}, "problem": problem}
@@ -280,10 +288,16 @@ static func _resolve(shot: Dictionary, indexed: Dictionary, origin: Array, skip_
 	if not String(origin[0]).is_empty() and not String(origin[1]).is_empty():
 		active[origin] = true
 	var limit := {"tracks": 0, "problem": "", "skip_missing": skip_missing, "skip_cycles": skip_cycles}
+	if trace:
+		# 展開中の場面ごとに、たどっている帯のIDと元の帯を積む。
+		limit.stack = [{"key": origin, "path": [], "tracks": []}]
 	var output := _expand(shot, indexed, active, limit, 0)
 	if limit.problem.is_empty():
 		limit.problem = Cuts.validate(output)
-	return {"shot": output if limit.problem.is_empty() else {}, "problem": limit.problem}
+	var result := {"shot": output if limit.problem.is_empty() else {}, "problem": limit.problem}
+	if limit.has("cycle"):
+		result.cycle = limit.cycle
+	return result
 
 
 static func _has_compositions(shot: Dictionary) -> bool:
@@ -311,9 +325,16 @@ static func _expand(shot: Dictionary, indexed: Dictionary, active: Dictionary, l
 			return {}
 		var track: Dictionary = raw.duplicate()
 		if track.get("kind") == "composition":
+			var frame: Dictionary = limit.stack.back() if limit.has("stack") else {}
+			if not frame.is_empty():
+				frame.path.append(String(raw.get("id", "")))
+				frame.tracks.append(raw)
 			var child := _expand_track(track, indexed, active, limit, depth + 1)
 			if not limit.problem.is_empty():
 				return {}
+			if not frame.is_empty():
+				frame.path.pop_back()
+				frame.tracks.pop_back()
 			# 診断では欠落した枝を外して、残りの参照にある問題を調べる。
 			if child.is_empty():
 				output.tracks.append(track)
@@ -344,12 +365,44 @@ static func _expand_track(track: Dictionary, indexed: Dictionary, active: Dictio
 	var entry: Dictionary = indexed[target]
 	if active.has(target):
 		if not limit.get("skip_cycles", false):
-			limit.problem = "演出の参照が「%s」で循環しています。" % entry.label
+			limit.problem = _cycle_problem(active.keys(), target, indexed, track)
+			if limit.has("stack"):
+				var owner: Dictionary = limit.stack.back()
+				limit.cycle = {"key": owner.key, "path": owner.path.duplicate(), "track": owner.tracks.back()}
 		return {}
 	active[target] = true
+	if limit.has("stack"):
+		limit.stack.append({"key": target, "path": [], "tracks": []})
 	var result := _expand(entry.shot, indexed, active, limit, depth)
+	if limit.has("stack") and limit.problem.is_empty():
+		limit.stack.pop_back()
 	active.erase(target)
 	return result
+
+
+# #1175：循環の文に、起点から通った場面の順と、輪を閉じた帯（どの場面のどの帯が戻るか）を入れる。
+# active は展開中の場面を入った順に持つ（辞書は追加順を保つ）。最後の場面が、今の帯を持つ場面。
+static func _cycle_problem(chain: Array, target: Array, indexed: Dictionary, track: Dictionary) -> String:
+	var names: Array[String] = []
+	for key: Variant in chain:
+		names.append("「%s」" % _scene_name(indexed, key))
+	names.append("「%s」" % _scene_name(indexed, target))
+	var band := String(track.get("title", "")).strip_edges()
+	var band_name := "「%s」（ID：%s）" % [band, track.get("id", "")] if not band.is_empty() and band != track.get("id") \
+		else "「%s」" % track.get("id", "")
+	return "演出の参照が「%s」で循環しています（%s）。「%s」の帯%sが「%s」へ戻っています。この帯の参照先を、輪にならない演出へ選び直してください。" % [
+		indexed[target].label, " → ".join(names), _scene_name(indexed, chain.back()), band_name, _scene_name(indexed, target)]
+
+
+# 表示名が同じ場面がほかにあれば、イベントIDと場面IDを添えて見分けられるようにする。
+static func _scene_name(indexed: Dictionary, key: Array) -> String:
+	if not indexed.has(key):
+		return "%s ／ %s" % key
+	var label: String = indexed[key].label
+	for other: Array in indexed:
+		if other != key and indexed[other].label == label:
+			return "%s（%s ／ %s）" % [label, key[0], key[1]]
+	return label
 
 
 # 場面IDが空ならイベント全体を調べ、埋め込んだ演出の内側も探す。
