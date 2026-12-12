@@ -12,6 +12,7 @@ const DataLoader := preload("res://scripts/data_loader.gd")
 const Equipment := preload("scenario_equipment.gd")
 const TargetPanel := preload("combat_skill_target_panel.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
+const ClassicEditor := preload("classic_skill_editor.gd")
 # 新方式の戦闘の欄（#1581、BATTLE-VT-COMBAT.md §3〜§5）：威力の元 str・属性 attr・消費魔力 mp・状態 add・add_per。
 #   [種類, 画面の名前]。保存は {"type": 種類, "pct": 数}。fixed は守りを引かない固定の量。
 const VT_STR_CHOICES := [["attack", "攻撃"], ["magic", "魔力"], ["attack_magic", "攻撃＋魔力"],
@@ -1865,6 +1866,7 @@ func _add_skill_menu(parent: VBoxContainer) -> void:
 	_button(items, "召喚を追加", _add_summon)
 	_button(items, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
 	_button(items, "補助を追加", _add_skill.bind("buff", "補助", Skill.ally_buff)).name = &"SkillAddBuff"
+	_button(items, "原作式の技を追加", _add_skill.bind("classic", "原作式の技", _new_classic_skill)).name = &"SkillAddClassic"
 	for choice: Button in items.get_children():
 		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		choice.pressed.connect(popup.hide)
@@ -1950,6 +1952,13 @@ func _add_skill(prefix: String, label: String, make: Callable) -> void:
 	scenario["battle_skills"] = skills
 	edited.emit()
 	_reload()
+
+
+# 原作式の技（#1497）：まっすぐ飛ぶ矢の部品1つから始める（自作の数値）。
+static func _new_classic_skill(skill_name: String) -> Dictionary:
+	return {"name": skill_name, "kind": Skill.Classic.KIND, "entry": "shot", "parts": {"shot": {
+		"note": "まっすぐ飛ぶ矢", "func": "missile", "str": {"type": "attack", "pct": 100},
+		"check": 256, "range": 320, "speed": 10, "w": 8, "h": 8}}}
 
 
 # 新規と複製のどちらでも既存の割り当てに使うIDを上書きしない。
@@ -2552,14 +2561,15 @@ func _show_skill(id: String) -> void:
 		_skills.set_item_text(scenario.battle_skills.keys().find(id), value)
 		edited.emit())
 	_settings.add_child(name_field)
-	# 原作式の技（#1492）は部品の木を持つ。欄の画面は段階7（#1497）で作るので、今は名前だけを直せる。
-	# 今の種類の欄（射程など）を書き足すと原作式の技として読めなくなるため、ほかの欄は出さない。
+	# 原作式の技（#1492）は部品の木を持つ。専用の画面（#1497）で、真ん中の列に部品の木・再生・Lua、
+	# 右の列に選んだ部品の欄を出す。今の種類の欄（射程など）は原作式の技には書かない。
 	if skill.kind == Skill.Classic.KIND:
-		var notice := Label.new()
-		notice.name = "ClassicSkillNotice"
-		notice.text = "原作式の技です（部品 %d 個）。部品の欄はまだこの画面では直せません。" % skill.get("parts", {}).size()
-		notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_settings.add_child(notice)
+		var classic := ClassicEditor.new(scenario, id)
+		classic.edited.connect(func():
+			edited.emit()
+			_status())
+		_settings.add_child(classic)
+		_preview_panel.add_child(classic.side)
 		return
 	var grid := GridContainer.new()
 	grid.columns = 2

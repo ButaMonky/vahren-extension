@@ -1,4 +1,4 @@
-# #1492 原作式の技 段階1：技の制作画面で原作式の技を開いても、欄を書き足して壊さない。保存し直しても同じ。
+# #1492 原作式の技 段階1（#1497 で専用の画面に）：技の制作画面で原作式の技を開いても、欄を書き足して壊さない。保存し直しても同じ。
 # 使い方：godot --headless --path . --script res://tests/editor_classic_skill.gd
 extends SceneTree
 
@@ -31,7 +31,7 @@ func _run() -> void:
 		var window: Window = editor.get_child(editor.get_child_count() - 1)
 		window._show_skill("bolt")
 		await process_frame
-		_check(window.find_child("ClassicSkillNotice", true, false) != null, "原作式の技だと知らせる")
+		_check(window.find_child("ClassicSkillEditor", true, false) != null, "原作式の技の専用の欄を出す（#1497）")
 		_check(window.find_child("SkillReach", true, false) == null, "今の種類の欄は出さない")
 		var skill: Dictionary = editor.doc.data.battle_skills.bolt
 		_check(skill == Check.bolt() and Skill.valid(skill), "開いただけでは技が変わらない")
