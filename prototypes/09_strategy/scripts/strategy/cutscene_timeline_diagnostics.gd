@@ -12,6 +12,8 @@ const AUDIO_UNREADABLE := "unreadable"
 const AUDIO_DECODER_MISSING := "decoder_missing"
 # 制作画面の［＋テキスト］・［トラックを足す］が新しいテキストに入れる仮の本文（#1257）。
 const PLACEHOLDER_TEXT := "テキスト"
+# 枠や画面の端との比較で、丸めの差を見切れと数えない幅（px）。
+const FIT_TOLERANCE := 1.0
 
 
 # 同じ作品検査の間は、別の場面で使い回した音も一度だけ開く。
@@ -88,7 +90,8 @@ static func _inspect_range(shot: Dictionary, from: float, until: float, lengths:
 
 # テキストの物の本文を調べ、作者に知らせる文を返す。問題がなければ空。保存や再生は止めない（注意だけ）。
 # #1257：本文が空（タグや空白だけ）・仮の本文のままの物。
-static func text_message(_shot: Dictionary, track: Dictionary, _at: float, _cache: Dictionary) -> String:
+# #1198：描画と同じ書体・行幅で折り返した本文が、画面や重なる窓の枠に収まらない物。
+static func text_message(shot: Dictionary, track: Dictionary, at: float, cache: Dictionary) -> String:
 	var body: Variant = track.get("properties", {}).get("text", "")
 	if not body is String:
 		return ""
@@ -97,7 +100,90 @@ static func text_message(_shot: Dictionary, track: Dictionary, _at: float, _cach
 		return "テキスト「%s」の本文が未入力です。プレイヤーには何も表示されません。本文を入力してください（文字を出さない物なら、この注意はそのままで構いません）。" % _title(track)
 	if shown == PLACEHOLDER_TEXT:
 		return "テキスト「%s」の本文が、追加したときの仮の「%s」のままです。プレイヤーに見せる本文を入力してください。" % [_title(track), PLACEHOLDER_TEXT]
+	return _overflow_message(shot, track, at, cache)
+
+
+# 本文が出そろった形で行の箱を並べ、画面の外や窓の枠の外にある行を数える。
+static func _overflow_message(shot: Dictionary, track: Dictionary, at: float, cache: Dictionary) -> String:
+	var frame := {}
+	var windows: Array = []
+	var pose := Cuts.sample(shot, at, false)
+	for candidate: Dictionary in pose.get("texts", []):
+		if candidate.get("id") == track.id:
+			frame = candidate
+	if frame.is_empty():
+		return ""
+	for window: Dictionary in pose.get("message_windows", []):
+		if float(window.pose.get("opacity", 1.0)) > 0.0:
+			windows.append(window)
+	var p: Dictionary = frame.pose
+	var font := _font_for_check(String(frame.get("font", "")), cache)
+	var text := String(p.text)
+	var lines := Canvas.wrap_text_lines(text, roundi(float(p.line_width)), font)
+	var left: bool = p.get("align", "center") == "left"
+	var outline := float(p.get("outline_size", 0.0))
+	var boxes: Array[Rect2] = []
+	var numbers: Array[int] = []
+	for i in lines.size():
+		var line: Dictionary = lines[i]
+		if text.substr(int(line.start), int(line.end) - int(line.start)).strip_edges().is_empty():
+			continue
+		var width := float(line.width)
+		var baseline := Vector2(float(p.x) if left else float(p.x) - width / 2.0, float(p.y) + i * Canvas.TEXT_LINE_SPACING)
+		var box := Rect2(baseline - Vector2(0.0, font.get_ascent(Canvas.TEXT_FONT_SIZE)),
+			Vector2(width, font.get_height(Canvas.TEXT_FONT_SIZE))).grow(outline)
+		boxes.append(box)
+		numbers.append(i + 1)
+	if boxes.is_empty():
+		return ""
+	var count := lines.size()
+	var outside := _rows_outside(boxes, numbers, Rect2(Vector2.ZERO, Cuts.STAGE_SIZE))
+	if not outside.is_empty():
+		return "テキスト「%s」の本文（%d行）は画面に収まらず、%sが見切れてプレイヤーに読めません。台詞を短くするか別のテキストに分ける、行幅や位置を変える、のどれかで直してください。" % [
+			_title(track), count, _row_names(outside)]
+	# 本文の書き出し（1行目の左上）が入っている窓を、その台詞の枠とみなす。後ろの窓ほど手前に描かれる。
+	for index in range(windows.size() - 1, -1, -1):
+		var w: Dictionary = windows[index].pose
+		var area := Rect2(float(w.x), float(w.y), float(w.width), float(w.height))
+		if not area.grow(FIT_TOLERANCE).has_point(boxes[0].position + Vector2(outline, outline)):
+			continue
+		outside = _rows_outside(boxes, numbers, area)
+		if outside.is_empty():
+			return ""
+		return "テキスト「%s」の本文（%d行）は窓「%s」の枠に収まらず、%sが枠の外に出ます。台詞を短くするか別のテキストに分ける、行幅を変える、窓を広げる、のどれかで直してください。" % [
+			_title(track), count, _title(windows[index].track), _row_names(outside)]
 	return ""
+
+
+# 枠に収まらない行の番号を返す（丸めの差は見切れにしない）。
+static func _rows_outside(boxes: Array[Rect2], numbers: Array[int], area: Rect2) -> Array[int]:
+	var result: Array[int] = []
+	var limit := area.grow(FIT_TOLERANCE)
+	for i in boxes.size():
+		if not limit.encloses(boxes[i]):
+			result.append(numbers[i])
+	return result
+
+
+# 「4〜8行目」「2行目と5行目」のように、見切れる行を短く書く。
+static func _row_names(rows: Array[int]) -> String:
+	if rows.size() == 1:
+		return "%d行目" % rows[0]
+	if rows[-1] - rows[0] == rows.size() - 1:
+		return "%d〜%d行目" % [rows[0], rows[-1]]
+	var names: Array[String] = []
+	for row: int in rows:
+		names.append(str(row))
+	return "%s行目" % "・".join(names)
+
+
+# 同じ作品検査の間は、同じ書体を一度だけ開く。
+static func _font_for_check(path: String, cache: Dictionary) -> Font:
+	var resolved := "" if path.is_empty() else Rig.image_path(Canvas.SOURCE_BASE, path)
+	var key := ["text_font", resolved]
+	if not cache.has(key):
+		cache[key] = Canvas.load_dialogue_font(resolved)
+	return cache[key]
 
 
 # 前後の半角・全角の空白と改行を取り除く。

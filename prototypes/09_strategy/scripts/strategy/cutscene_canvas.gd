@@ -2375,11 +2375,20 @@ func _dialogue_font(path: String) -> Font:
 		return fallback
 	var resolved := Rig.image_path(SOURCE_BASE, path)
 	if not _dialogue_fonts.has(resolved):
-		var font := Cuts.Gpu.load_font(resolved)
-		if font != null:
-			font.fallbacks = [fallback]
-		_dialogue_fonts[resolved] = font if font != null else fallback
+		_dialogue_fonts[resolved] = load_dialogue_font(resolved)
 	return _dialogue_fonts[resolved]
+
+
+# 書体ファイルを開き、足りない文字は従来の書体で補う。開けなければ従来の書体を返す（作品の検査と共通）。
+static func load_dialogue_font(resolved: String) -> Font:
+	var fallback := _default_text_font()
+	if resolved.is_empty():
+		return fallback
+	var font := Cuts.Gpu.load_font(resolved)
+	if font == null:
+		return fallback
+	font.fallbacks = [fallback]
+	return font
 
 
 # 本文が出そろったときの行位置を先に決め、途中まで表示しても文字が動かないようにする。
@@ -2388,11 +2397,21 @@ func _text_layout(id: String, body: String, width: int, font_path := "") -> Dict
 	if cached.get("body") == body and cached.get("width") == width and cached.get("font_path") == font_path:
 		return cached
 	var font := _dialogue_font(font_path)
+	var lines := wrap_text_lines(body, width, font)
+	var boundaries: Variant = cached.get("boundaries") if cached.get("body") == body else null
+	var result := {"body": body, "width": width, "font_path": font_path, "font": font,
+		"lines": lines, "boundaries": boundaries, "speaker": "", "speaker_width": 0.0}
+	_text_layouts[id] = result
+	return result
+
+
+# 本文を改行と行幅で行に分ける。描画と作品の検査（枠に収まるか、#1198）で同じ分け方を使う。
+static func wrap_text_lines(body: String, width: int, font: Font) -> Array[Dictionary]:
 	var lines: Array[Dictionary] = []
 	var start := 0
 	for paragraph: String in body.split("\n"):
 		if width == 0 or paragraph.is_empty():
-			lines.append({"start": start, "end": start + paragraph.length(), "width": _text_line_width(paragraph, TEXT_FONT_SIZE, font)})
+			lines.append({"start": start, "end": start + paragraph.length(), "width": font.get_string_size(paragraph, HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_FONT_SIZE).x})
 		else:
 			var shaped := TextParagraph.new()
 			shaped.width = maxf(width, TEXT_FONT_SIZE)
@@ -2402,11 +2421,7 @@ func _text_layout(id: String, body: String, width: int, font_path := "") -> Dict
 				var range_at := shaped.get_line_range(i)
 				lines.append({"start": start + range_at.x, "end": start + range_at.y, "width": shaped.get_line_width(i)})
 		start += paragraph.length() + 1
-	var boundaries: Variant = cached.get("boundaries") if cached.get("body") == body else null
-	var result := {"body": body, "width": width, "font_path": font_path, "font": font,
-		"lines": lines, "boundaries": boundaries, "speaker": "", "speaker_width": 0.0}
-	_text_layouts[id] = result
-	return result
+	return lines
 
 
 func _text_line_width(line: String, size_px: int, font: Font = null) -> float:
