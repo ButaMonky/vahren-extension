@@ -314,6 +314,17 @@
       "on_hit_lua": "-- 選ばれた味方1人に憑りつく。憑りついている間、自分の技は封じる\nlocal me, ally = hit_attacker(), hit_target()\nif rewind_save(ally) then\n    skill_seal(me)\nend",
       "rewind_lua": "-- 憑りついた味方が倒れた：まわりの敵に爆弾を仕掛けてから時を戻す\nlocal fallen = rewind_holder()\nlocal foes = select_units{base = \"unit\", base_unit = fallen, shape = \"circle\", radius = 4, side = \"enemy\", count = 8}\nfor _, foe in ipairs(foes) do\n    timer_set(foe, \"show\", rewind_to_tick() + 1)\n    timer_set(foe, \"boom\", rewind_fallen_tick())\nend\nskill_unseal(rewind_caster())",
       "timer_lua": "-- 印の時刻が来た\nlocal foe = timer_unit()\nif timer_name() == \"show\" then\n    status_apply(foe, \"b04_bomb_mark\")\nelseif timer_name() == \"boom\" then\n    status_remove(foe, \"b04_bomb_mark\")\n    unit_damage(foe, 120)\nend"
+    },
+    "b04_guard_lesson": {
+      "name": "盾の心得",
+      "kind": "passive",
+      "description": "攻撃を受けるたびに、受けたダメージの半分の経験値を得る。",
+      "hooks": [
+        {
+          "on": "attacked",
+          "lua": "exp_add(hook_unit(), hook_amount() * 0.5)"
+        }
+      ]
     }
   }
 }

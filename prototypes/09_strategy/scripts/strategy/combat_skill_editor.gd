@@ -11,6 +11,7 @@ const RigArt := preload("res://scripts/motion_rig_art.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const Equipment := preload("scenario_equipment.gd")
 const TargetPanel := preload("combat_skill_target_panel.gd")
+const HooksPanel := preload("combat_skill_hooks_panel.gd")
 
 signal edited
 
@@ -1858,6 +1859,7 @@ func _add_skill_menu(parent: VBoxContainer) -> void:
 	_button(items, "召喚を追加", _add_summon)
 	_button(items, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
 	_button(items, "補助を追加", _add_skill.bind("buff", "補助", Skill.ally_buff)).name = &"SkillAddBuff"
+	_button(items, "常に効く技を追加", _add_skill.bind("passive", "常に効く技", _new_passive_skill)).name = &"SkillAddPassive"
 	for choice: Button in items.get_children():
 		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		choice.pressed.connect(popup.hide)
@@ -1918,6 +1920,11 @@ func _reload() -> void:
 	if not _active.is_empty():
 		_skills.select(skills.keys().find(_active))
 	_show_skill(_active)
+
+
+# 常に効く技（攻撃の形を持たず、合図だけを持つ。#1608）。最初から1件の合図を入れて、保存できる形にする。
+func _new_passive_skill(name: String) -> Dictionary:
+	return {"name": name, "kind": "passive", "hooks": [{"on": "fallen", "lua": HooksPanel.NEW_LUA}]}
 
 
 # 放物線は着弾時に一度だけ範囲判定を行う。
@@ -2322,15 +2329,21 @@ func _save_cast_lua(dialog: ConfirmationDialog, skill: Dictionary, source: CodeE
 
 
 # 本文を試す欄は保存から分け、試し実行では作品にも戦闘にも変更を加えない。
-func _open_hit_lua(skill: Dictionary, key := "on_hit_lua") -> void:
+# key が "hook_lua" のときは、合図の1行 hook の Lua を「合図のLua」の見出しで編集する（#1608）。
+func _open_hit_lua(skill: Dictionary, key := "on_hit_lua", hook := {}) -> void:
 	var extra := key != "on_hit_lua"
+	var hooked := key == "hook_lua"
 	var prefix := "SkillRewindLua" if key == "rewind_lua" else ("SkillTimerLua" if key == "timer_lua" else "SkillHitLua")
+	if hooked:
+		prefix = "SkillHookLua"
 	var dialog := ConfirmationDialog.new()
 	dialog.name = prefix + "Dialog"
 	var buff: bool = skill.get("kind") == "ally_buff"
 	dialog.title = String(skill.name) + ("のかけたときのLua" if buff else "の命中時のLua")
 	if extra:
 		dialog.title = String(skill.name) + ("の戻る直前のLua" if key == "rewind_lua" else "の印のLua")
+	if hooked:
+		dialog.title = String(skill.name) + "の合図のLua"
 	dialog.ok_button_text = "保存"
 	dialog.cancel_button_text = "キャンセル"
 	dialog.dialog_hide_on_ok = false
@@ -2343,6 +2356,8 @@ func _open_hit_lua(skill: Dictionary, key := "on_hit_lua") -> void:
 	if extra:
 		intro.text = ("時が保存の刻みへ戻る直前に、戻る前の戦場で1回動きます。" if key == "rewind_lua"
 			else "この技のLuaが付けた時限の印の時刻が来たときに動きます。") + "\nLuaを空欄で保存すると、Luaを使いません。"
+	if hooked:
+		intro.text = "合図が起きた刻みに動きます。hook_unit() が見張られる人、hook_other() が相手、hook_amount() が数（ダメージなど）です。\nLuaは空にできません。"
 	fields.add_child(intro)
 	var source := CodeEdit.new()
 	source.name = prefix + "Source"
@@ -2350,17 +2365,20 @@ func _open_hit_lua(skill: Dictionary, key := "on_hit_lua") -> void:
 	source.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	source.gutters_draw_line_numbers = true
 	source.placeholder_text = "if hit_damage() >= 12 then\n    apply_status(\"poison\")\nend"
-	source.text = skill.get(key, "")
+	source.text = hook.get("lua", "") if hooked else skill.get(key, "")
 	fields.add_child(source)
 	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(fields, source,
-		"rewind" if key == "rewind_lua" else ("timer" if key == "timer_lua" else "hit"))
+		"hook" if hooked else "rewind" if key == "rewind_lua" else ("timer" if key == "timer_lua" else "hit"))
 	if extra:
 		var problem_only := Label.new()
 		problem_only.name = prefix + "Problem"
 		problem_only.custom_minimum_size = Vector2(560, 40)
 		problem_only.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		fields.add_child(problem_only)
-		dialog.confirmed.connect(_save_hit_lua.bind(dialog, skill, source, problem_only, key))
+		if hooked:
+			dialog.confirmed.connect(_save_hook_lua.bind(dialog, hook, source, problem_only))
+		else:
+			dialog.confirmed.connect(_save_hit_lua.bind(dialog, skill, source, problem_only, key))
 		dialog.canceled.connect(dialog.queue_free)
 		add_child(dialog)
 		dialog.popup_centered(Vector2i(620, 300))
@@ -2509,6 +2527,34 @@ func _save_hit_lua(dialog: ConfirmationDialog, skill: Dictionary, source: CodeEd
 	edited.emit()
 
 
+# 合図の Lua は必須。構文が正しい本文だけを、その合図の行へ書く。
+func _save_hook_lua(dialog: ConfirmationDialog, hook: Dictionary, source: CodeEdit, notice: Label) -> void:
+	if source.text.strip_edges().is_empty():
+		notice.text = "合図のLuaは空にできません。"
+		return
+	var problem := HitLua.new().compile("合図", source.text, "合図のLua")
+	if not problem.is_empty():
+		notice.text = problem
+		return
+	hook["lua"] = source.text
+	dialog.queue_free()
+	_show_skill(_active)
+	edited.emit()
+
+
+# 合図の部品を技の欄の下に置く。Lua の編集は命中のLuaと同じ画面を使う。
+func _add_hooks_panel(skill: Dictionary) -> void:
+	var panel := HooksPanel.new()
+	panel.setup(skill)
+	panel.changed.connect(edited.emit)
+	panel.lua_requested.connect(_open_hook_lua.bind(skill))
+	_settings.add_child(panel)
+
+
+func _open_hook_lua(entry: Dictionary, skill: Dictionary) -> void:
+	_open_hit_lua(skill, "hook_lua", entry)
+
+
 # 保存値は表示名と分け、各言語で同じ状態を使う。
 func _choose_on_hit(index: int, options: OptionButton, skill: Dictionary) -> void:
 	var id: String = options.get_item_metadata(index)
@@ -2545,9 +2591,18 @@ func _show_skill(id: String) -> void:
 		_skills.set_item_text(scenario.battle_skills.keys().find(id), value)
 		edited.emit())
 	_settings.add_child(name_field)
+	if skill.kind == "passive":
+		var about := Label.new()
+		about.text = "常に効く技：攻撃の形は変えず、下の合図だけを持ちます。人材に割り当てると、その隊長に効きます。"
+		about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		about.custom_minimum_size.x = 380
+		_settings.add_child(about)
+		_add_hooks_panel(skill)
+		return
 	var grid := GridContainer.new()
 	grid.columns = 2
 	_settings.add_child(grid)
+	_add_hooks_panel(skill)
 	var numbers := {}
 	var strike: bool = skill.kind == "fixed_strike"
 	var area: bool = skill.kind == "area_burst"
