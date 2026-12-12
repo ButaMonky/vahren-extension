@@ -2252,6 +2252,8 @@ func add_short_text() -> void:
 	select_track(index)
 	_show_track_status("")
 	_changed("トラックを追加（%s・再生位置から）" % Cuts.KINDS["text"], before)
+	# #1259：足した帯の行が縦の表示範囲の外なら、［選択へ］と同じく縦だけ動かして見せる。
+	_reveal_track(index)
 
 
 # 選んだ場面に、手動の追加と同じ長さ・初期値の帯を作る。
