@@ -24,6 +24,34 @@ float spread(ClassicWorld &world, float r) {
 	return r > 0.0f ? (world.rand01() * 2.0f - 1.0f) * r : 0.0f;
 }
 
+Vec2 unit_at(float degree) {
+	return Vec2(std::cos(degree * DEG), std::sin(degree * DEG));
+}
+
+// 落ちる所へ飛んで落ちてから当たる型（throw・arc・下へ落ちる drop）。
+bool lands(const ClassicPart &part) {
+	return part.movetype == CLASSIC_MOVE_THROW || part.movetype == CLASSIC_MOVE_ARC ||
+			(part.movetype == CLASSIC_MOVE_DROP && part.speed > 0.0f);
+}
+
+// 1つの値の変化（resize_*）。f はこのコマの前の経過。
+void resize_value(float &value, const ClassicResize &r, const ClassicPart &part, int f) {
+	if (r.step == 0.0f) return;
+	const int start = r.start >= 0 ? r.start : part.resize_start;
+	const int interval = std::max(1, part.resize_interval);
+	if (f < start || (f - start) % interval != 0) return;
+	const bool back = part.resize_reverse > 0 && ((f - start) / part.resize_reverse) % 2 == 1;
+	value += back ? -r.step : r.step;
+	if (r.min >= 0.0f) value = std::max(value, r.min);
+	if (r.max >= 0.0f) value = std::min(value, r.max);
+}
+
+// 持ち主の中心（倒れていれば最後に見た所）。circle・swing の回る中心。
+Vec2 owner_center(ClassicShot &shot, ClassicWorld &world) {
+	if (shot.owner >= 0 && world.unit_alive(shot.owner)) shot.start = world.unit_center_px(shot.owner);
+	return shot.start;
+}
+
 }  // namespace
 
 void ClassicRunner::clear() {
@@ -93,6 +121,36 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		s.w = part.w;
 		s.h = part.h;
 		s.wait = extra_wait + std::max(0, part.wait_time) + std::max(0, part.rush_interval) * i;
+		s.speed = part.speed;
+		s.alpha = part.alpha;
+		s.start = origin;
+		s.goal = aim;
+		switch (part.movetype) {
+			case CLASSIC_MOVE_DROP:   // 目標の所に出る。下へ落ちる型は高さ height から、上がる型は地面から
+				s.pos = aim;
+				s.z = part.speed > 0.0f ? std::max(0.0f, part.height) : 0.0f;
+				if (part.speed <= 0.0f || s.z <= 0.0f) s.landed = 0;
+				break;
+			case CLASSIC_MOVE_THROW:
+			case CLASSIC_MOVE_ARC:
+				if (origin.distance_to(aim) < 1.0f) {
+					s.pos = aim;
+					s.landed = 0;
+				}
+				break;
+			case CLASSIC_MOVE_CIRCLE:   // 持ち主のまわりを回る。始めの角度は出す向き
+				s.radius = std::max(0.0f, part.circle_radius);
+				s.turn = std::atan2(s.dir.y, s.dir.x) / DEG;
+				s.spin = part.circle_spin == 1 ? -1 : part.circle_spin == 2 ? 1 : (world.rand01() < 0.5f ? -1 : 1);
+				s.pos = origin + unit_at(s.turn) * s.radius;
+				break;
+			case CLASSIC_MOVE_SWING:   // 持ち主を軸に、start_degree でずらした向きから目標の側へ振る
+				s.spin = part.start_degree > 0.0f ? -1 : 1;
+				s.pos = origin + s.dir * (s.h * 0.5f);
+				break;
+			default:
+				break;
+		}
 		(in_frame ? pending : shots).push_back(s);
 		count_cast(cast_id);
 		made++;
@@ -167,6 +225,95 @@ void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, Cla
 	if (struck && (part.onehit || part.hard == 0)) finish(book, shot, world);
 }
 
+// 1コマ動かす（§2.3）。swing で回りきったら true。f はこのコマの前の経過。
+bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world) {
+	const float speed = shot.speed;
+	switch (part.movetype) {
+		case CLASSIC_MOVE_DROP:
+			if (speed > 0.0f) {
+				if (shot.landed < 0) {
+					shot.z -= speed;
+					if (shot.z <= 0.0f) {
+						shot.z = 0.0f;
+						shot.landed = f;
+					}
+				}
+			} else {
+				shot.z = std::min(std::max(0.0f, part.height), shot.z - speed);
+			}
+			return false;
+		case CLASSIC_MOVE_THROW:
+		case CLASSIC_MOVE_ARC: {
+			if (shot.landed >= 0) return false;
+			const Vec2 line = shot.goal - shot.start;
+			const float distance = line.length();
+			const Vec2 dir = distance > 1e-3f ? line * (1.0f / distance) : Vec2(1, 0);
+			shot.dir = dir;
+			if (part.movetype == CLASSIC_MOVE_THROW) {
+				const float rest = shot.pos.distance_to(shot.goal);
+				if (std::fabs(speed) >= rest) {
+					shot.pos = shot.goal;
+					shot.z = 0.0f;
+					shot.landed = f;
+					return false;
+				}
+				shot.pos = shot.pos + dir * std::fabs(speed);
+				shot.travel += std::fabs(speed);
+				// 山の高さ：距離 × height%（0 は 50%）、throw_max で止める。放物線。
+				const float peak = std::min(distance * (part.height != 0.0f ? part.height : 50.0f) / 100.0f, part.throw_max);
+				const float p = std::clamp(shot.start.distance_to(shot.pos) / std::max(distance, 1e-3f), 0.0f, 1.0f);
+				shot.z = std::max(0.0f, 4.0f * peak * p * (1.0f - p));
+				return false;
+			}
+			// arc：出た所と落ちる所を直径にした半円を、1コマに |speed| 度ずつ進む（height% で山を高く・低く）。
+			shot.turn += std::fabs(speed);
+			if (shot.turn >= 180.0f) {
+				shot.pos = shot.goal;
+				shot.z = 0.0f;
+				shot.landed = f;
+				return false;
+			}
+			const float r = distance * 0.5f;
+			shot.pos = shot.start + dir * (r * (1.0f - std::cos(shot.turn * DEG)));
+			shot.z = std::max(0.0f, r * std::sin(shot.turn * DEG) * (1.0f + part.height / 100.0f));
+			return false;
+		}
+		case CLASSIC_MOVE_CIRCLE: {
+			const Vec2 center = owner_center(shot, world);
+			const float r = std::max(1.0f, shot.radius);
+			const float step = std::fabs(speed) / r / DEG;   // 円の上を |speed| px 進む角度
+			shot.turn += shot.spin * step;
+			shot.radius = std::max(0.0f, shot.radius + part.height * step / 360.0f);
+			shot.pos = center + unit_at(shot.turn) * shot.radius;
+			shot.dir = unit_at(shot.turn + shot.spin * 90.0f);
+			shot.travel += std::fabs(speed);
+			return false;
+		}
+		case CLASSIC_MOVE_SWING: {
+			const Vec2 center = owner_center(shot, world);
+			shot.turn += std::fabs(speed);
+			shot.dir = rotate(shot.dir, shot.spin * std::fabs(speed)).normalized();
+			shot.pos = center + shot.dir * (shot.h * 0.5f);
+			return part.range > 0.0f && shot.turn >= part.range;
+		}
+		default:
+			break;
+	}
+	// まっすぐ：homing は1コマに向きを変えられる角度。homing2 は向きが合うまでだけ直す。
+	if (shot.target >= 0 && world.unit_alive(shot.target) && (part.homing > 0.0f || (part.homing2 > 0.0f && !shot.aligned))) {
+		const Vec2 to = world.unit_center_px(shot.target) - shot.pos;
+		if (to.length_sq() > 1e-6f) {
+			const float angle = signed_angle(shot.dir, to);
+			const float limit = part.homing > 0.0f ? part.homing : part.homing2;
+			if (part.homing <= 0.0f && std::fabs(angle) <= limit) shot.aligned = true;
+			shot.dir = rotate(shot.dir, std::clamp(angle, -limit, limit)).normalized();
+		}
+	}
+	shot.pos = shot.pos + shot.dir * speed;
+	shot.travel += std::fabs(speed);
+	return false;
+}
+
 void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	frame_count++;
 	in_frame = true;
@@ -188,19 +335,26 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			continue;
 		}
 		if (part.next_first && f == 0) spawn_next(book, shot, shot.pos, world);
-		// 動く。homing は1コマに向きを変えられる角度。
-		if (part.homing > 0.0f && shot.target >= 0 && world.unit_alive(shot.target)) {
-			const Vec2 to = world.unit_center_px(shot.target) - shot.pos;
-			if (to.length_sq() > 1e-6f) {
-				const float turn = std::clamp(signed_angle(shot.dir, to), -part.homing, part.homing);
-				shot.dir = rotate(shot.dir, turn).normalized();
-			}
+		if (part.resizes()) {
+			resize_value(shot.w, part.resize_w, part, f);
+			resize_value(shot.h, part.resize_h, part, f);
+			resize_value(shot.alpha, part.resize_a, part, f);
+			resize_value(shot.speed, part.resize_s, part, f);
+			shot.w = std::max(0.0f, shot.w);
+			shot.h = std::max(0.0f, shot.h);
+			shot.alpha = std::clamp(shot.alpha, 0.0f, 255.0f);
 		}
-		shot.pos = shot.pos + shot.dir * part.speed;
-		shot.travel += std::fabs(part.speed);
+		const bool swept = move(part, shot, f, world);
 		shot.frame++;
-		// 終わり：経過が time を超えた、または進んだ距離が range 以上。
-		if ((part.time >= 0 && shot.frame > part.time) || (part.range > 0.0f && std::floor(shot.travel) >= part.range)) {
+		const bool landing = lands(part);
+		if (landing && shot.landed < 0) continue;   // まだ空中：終わらず、当たらない
+		// 終わり：経過が time を超えた（落ちる型は落ちてからの経過）、または進んだ距離が range 以上
+		// （swing は回った角度が range 以上。落ちる型と drop は距離で終わらない）。
+		const int elapsed = landing ? shot.frame - 1 - shot.landed : shot.frame;
+		const bool by_range = part.movetype == CLASSIC_MOVE_SWING ? swept :
+				(part.movetype == CLASSIC_MOVE_STRAIGHT || part.movetype == CLASSIC_MOVE_CIRCLE) &&
+						part.range > 0.0f && std::floor(shot.travel) >= part.range;
+		if ((part.time >= 0 && elapsed > part.time) || by_range) {
 			finish(book, shot, world);
 			continue;
 		}
@@ -208,7 +362,10 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		// 当たりを調べるコマか。
 		if (part.damage < -1) continue;
 		bool check;
-		if (part.speed != 0.0f) {
+		if (landing) {
+			// 落ちる型：落ちたコマに1回（hard≠0 なら落ちてから hard コマごと）。仮
+			check = part.hard != 0 ? elapsed % part.hard == 0 : elapsed == 0;
+		} else if (shot.speed != 0.0f) {
 			check = f >= part.damage && (part.hard == 0 || f % part.hard == 0);
 		} else {
 			check = part.hard != 0 ? f % part.hard == 0 : shot.frame == part.damage + 1;

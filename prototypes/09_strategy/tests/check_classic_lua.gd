@@ -215,7 +215,7 @@ func _battle() -> void:
 	_lua(sim, "fire(skill_part(\"slash_kit#cut\"), {at = %d})" % foe, shooter, foe)
 	_check(sim.native.get_classic_part_count() == fixed + 2, "登録していない保存の部品は足して撃つ")
 	var core: PackedByteArray = sim.native.capture_checkpoint()
-	_check(core.size() > 8 and core[4] == 34, "Lua の部品のある途中保存は版34")
+	_check(core.size() > 8 and core[4] == 35, "Lua の部品のある途中保存は版35（#1495 で動きの型の欄を足した）")
 	var saved: PackedByteArray = sim.capture_checkpoint()
 	var shots_at_save: int = sim.native.get_classic_shots().size()
 	var hits := 0
