@@ -314,7 +314,14 @@ class Timeline extends Control:
 	var _wave_lines := {}
 	var _view_start := 0.0
 	var _zoom := 1.0
-	var _band_row := -1
+	var _band_id := ""
+	var _band_row: int:
+		get:
+			# 段を入れ替えた後も、つかんだ帯の現在の位置をIDから求める。
+			if _band_id.is_empty():
+				return -1
+			var row := KeyTools.track_index(workbench.shot, _band_id)
+			return row if row >= 0 and not workbench.shot.tracks[row].get("locked", false) else -1
 	var _band_action := BandHit.OUTSIDE
 	var _band_pointer := 0.0
 	var _band_guide := PackedFloat64Array([0.0, 0.0])
@@ -547,7 +554,7 @@ class Timeline extends Control:
 
 
 	func _get_cursor_shape(point: Vector2) -> int:
-		var hit := _band_action if _band_row >= 0 else _band_hit(point)
+		var hit := _band_action if not _band_id.is_empty() else _band_hit(point)
 		if hit == BandHit.BODY:
 			return CURSOR_MOVE
 		if hit != BandHit.OUTSIDE or _at_seek_handle(point):
@@ -595,17 +602,22 @@ class Timeline extends Control:
 	# 帯の仮の位置はガイドだけで示し、マウスを離したときに一度だけ編集する。
 	func _start_band_drag(point: Vector2, hit: BandHit) -> void:
 		_band_hit(point)
-		_band_row = _hit_track
-		_band_layer = Layers.of(workbench.shot, workbench.shot.tracks[_band_row])
+		var track: Dictionary = workbench.shot.tracks[_hit_track]
+		_band_id = track.id
+		_band_layer = Layers.of(workbench.shot, track)
 		_band_action = hit
 		_band_pointer = point.x
-		var track: Dictionary = workbench.shot.tracks[_band_row]
 		_band_guide = PackedFloat64Array([track.start, track.end])
 		dragging = false
 
 
-	func _update_band_guide(event: InputEventMouse) -> void:
-		var track: Dictionary = workbench.shot.tracks[_band_row]
+	func _update_band_guide(event: InputEventMouse) -> int:
+		var row := _band_row
+		if row < 0:
+			_band_id = ""
+			queue_redraw()
+			return -1
+		var track: Dictionary = workbench.shot.tracks[row]
 		var delta: float = (event.position.x - _band_pointer) * _visible_duration() / _timeline_width()
 		if absf(event.position.x - _band_pointer) < 2.0:
 			delta = 0.0
@@ -614,21 +626,24 @@ class Timeline extends Control:
 			delta = snappedf(anchor + delta, _step()) - anchor
 		if _band_action == BandHit.BODY:
 			# 縦に動かすと別の段へ移せる（離したときに重なりを確かめる）。
-			var row := _row_data(event.position)
-			if not row.is_empty():
-				_band_layer = int(row.layer)
+			var destination := _row_data(event.position)
+			if not destination.is_empty():
+				_band_layer = int(destination.layer)
 			elif event.position.y >= HEADER:
 				_band_layer = Layers.row_count(workbench.shot)
+		else:
+			_band_layer = Layers.of(workbench.shot, track)
 		_band_guide = workbench._band_drag_time(track, _band_action, delta, _band_layer)
 		queue_redraw()
+		return row
 
 
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
 			return
 		# #1222：帯を動かしている・伸ばしている途中の Esc は、仮のガイドを消すだけで台本も履歴も変えない。
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and _band_row >= 0:
-			_band_row = -1
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and not _band_id.is_empty():
+			_band_id = ""
 			queue_redraw()
 			accept_event()
 			return
@@ -645,16 +660,16 @@ class Timeline extends Control:
 			if event.position.x < LABELS and not event.is_command_or_control_pressed() \
 				and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 				return
-			if event.pressed and _band_row < 0 and not dragging and marker_drag < 0 and _key_range_start < 0.0:
+			if event.pressed and _band_id.is_empty() and not dragging and marker_drag < 0 and _key_range_start < 0.0:
 				_wheel(event)
 			accept_event()
 			return
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-			if not event.pressed and _band_row >= 0:
-				_update_band_guide(event)
-				var row := _band_row
-				_band_row = -1
-				workbench._commit_band_drag(row, _band_action, _band_guide, time_at(event.position.x), _band_layer)
+			if not event.pressed and not _band_id.is_empty():
+				var row := _update_band_guide(event)
+				_band_id = ""
+				if row >= 0:
+					workbench._commit_band_drag(row, _band_action, _band_guide, time_at(event.position.x), _band_layer)
 				accept_event()
 				return
 			if not event.pressed and marker_drag >= 0:
@@ -708,7 +723,7 @@ class Timeline extends Control:
 			if not event.pressed:
 				dragging = false
 			accept_event()
-		elif event is InputEventMouseMotion and _band_row >= 0:
+		elif event is InputEventMouseMotion and not _band_id.is_empty():
 			_update_band_guide(event)
 			accept_event()
 		elif event is InputEventMouseMotion and _key_range_start >= 0.0:
@@ -850,9 +865,9 @@ class Timeline extends Control:
 
 
 	func cancel_marker_drag() -> void:
-		if _band_row >= 0:
+		if not _band_id.is_empty():
 			queue_redraw()
-		_band_row = -1
+		_band_id = ""
 		marker_drag = -1
 		_marker_drag_view = {}
 		_key_range_start = -1.0
@@ -889,10 +904,11 @@ class Timeline extends Control:
 			var left := maxf(LABELS, pixel(minf(_key_range_start, _key_range_end)))
 			var right := pixel(maxf(_key_range_start, _key_range_end))
 			draw_rect(Rect2(left, HEADER, maxf(1, right - left), size.y - HEADER), Color(0.91, 0.67, 0.28, 0.22))
-		if _band_row >= 0:
-			var guide_slot := layer_slot(_band_layer) if _band_layer >= 1 else _band_slots[_band_row]
+		var band_row := _band_row
+		if band_row >= 0:
+			var guide_slot := layer_slot(_band_layer) if _band_action == BandHit.BODY else _band_slots[band_row]
 			if guide_slot < 0:
-				guide_slot = _band_slots[_band_row]
+				guide_slot = _band_slots[band_row]
 			var guide := Rect2(pixel(_band_guide[0]), HEADER + guide_slot * ROW + 3.0,
 				maxf(1.0, pixel(_band_guide[1]) - pixel(_band_guide[0])), ROW - 7.0)
 			guide = guide.intersection(Rect2(LABELS, HEADER, _timeline_width(), size.y - HEADER))
