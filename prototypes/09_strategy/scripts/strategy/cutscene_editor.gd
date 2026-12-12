@@ -35,6 +35,7 @@ const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const PropertySlider := preload("res://scripts/editor/number_slider.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
 const FrameClip := preload("cutscene_frame_clip.gd")
+const MediaImport := preload("cutscene_media_import.gd")
 const Units := preload("cutscene_time_units.gd")
 const ParticlePresets := preload("cutscene_particle_presets.gd")
 const ParticlePreview := preload("cutscene_particle_preview.gd")
@@ -94,6 +95,11 @@ var _pending_place := {}  # 右クリックの「物の追加」で決めた段�
 var saved_shots := {}
 var _saved_model := {}
 var _last_model := {}
+var _media_import_thread: Thread
+var _media_import_timer: Timer
+var _media_import_job: MediaDropJob
+var _media_import_shot := {}
+var _media_import_model := {}
 var _history: Array[Dictionary] = []
 var _history_position := 0
 var _group_view := {}
@@ -1137,6 +1143,10 @@ class Timeline extends Control:
 
 func _ready() -> void:
 	get_window().files_dropped.connect(_drop_portraits)
+	_media_import_timer = Timer.new()
+	_media_import_timer.wait_time = 0.05
+	_media_import_timer.timeout.connect(_poll_media_import)
+	add_child(_media_import_timer)
 	add_to_group("cutscene_terms")
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1350,6 +1360,7 @@ func _ready() -> void:
 	set_process(false)
 	visibility_changed.connect(func():
 		if not is_visible_in_tree():
+			_cancel_media_import()
 			_finish_current_gesture()
 			pause()
 			_reset_track_preview())
@@ -1425,6 +1436,7 @@ func _mark_numbered_embedded_layers(parent: Dictionary, depth := 0) -> void:
 
 # 別の場面から前の場面を取り消せないよう、操作の列を閉じる。
 func end_edit_session() -> void:
+	_cancel_media_import()
 	if shot.is_empty():
 		return
 	_finish_current_gesture()
@@ -2202,8 +2214,9 @@ func add_short_text() -> void:
 
 
 # 選んだ場面に、手動の追加と同じ長さ・初期値の帯を作る。
-func _new_track(kind: String, source := "") -> Dictionary:
-	return {"id": _id(kind), "kind": kind, "start": 0.0, "end": shot.duration,
+func _new_track(kind: String, source := "", model := {}) -> Dictionary:
+	var document := shot if model.is_empty() else model
+	return {"id": _id(kind, document), "kind": kind, "start": 0.0, "end": document.duration,
 		"source": source, "properties": {}, "keys": {}}
 
 
@@ -2225,15 +2238,20 @@ func _place_new_track(track: Dictionary, insert_at := -1) -> int:
 		Layers.shift_from(shot, layer, 1)
 		track.layer = layer
 	else:
-		track.layer = clampi(Layers.max_layer(shot) + 1, Layers.LAYER_MIN, Layers.limit(shot, 1))
-		if Layers.overlaps(shot, track.layer, float(track.start), float(track.end)):
-			# 最後の段まで使っているときは、重ならない一番手前の空き段へ置く。
-			var free := Layers.free_layer(shot, float(track.start), float(track.end))
-			track.layer = free if free > 0 else Layers.limit(shot, 1)
+		var layer := _append_track_layer(shot, track)
+		track.layer = layer if layer > 0 else Layers.limit(shot, 1)
 	shot.tracks.append(track)
 	Layers.sort(shot)
 	_last_placed = shot.tracks.find(track)
 	return _last_placed
+
+
+# 最後の段まで使っているときは、重ならない一番手前の空き段を探す。
+static func _append_track_layer(model: Dictionary, track: Dictionary) -> int:
+	var layer := clampi(Layers.max_layer(model) + 1, Layers.LAYER_MIN, Layers.limit(model, 1))
+	var start := float(track.start)
+	var end := float(track.end)
+	return Layers.free_layer(model, start, end) if Layers.overlaps(model, layer, start, end) else layer
 
 
 # 空いた段の右クリック：その時刻から置ける長さで「物の追加」をする。
@@ -2290,7 +2308,7 @@ func _band_menu_action(id: int, track_id: String) -> void:
 		3: _move_selected_track(1)
 
 
-# ドロップ一回の画像を各一枚の立ち絵として追加し、履歴も一件にまとめる。
+# この編集面が受けたドロップだけを処理する。
 func _drop_portraits(paths: PackedStringArray) -> void:
 	if not is_visible_in_tree() or shot.is_empty():
 		return
@@ -2303,23 +2321,216 @@ func _drop_portraits(paths: PackedStringArray) -> void:
 		return
 	if hovered != null and hovered != self and not is_ancestor_of(hovered):
 		return
-	var images := DropPaths.collect(paths)
-	if images.is_empty():
+	_import_dropped_media(paths)
+
+
+# PNGだけならその場で読み込み、変換が要る場合は別スレッドで全素材を確認する。
+func _import_dropped_media(paths: PackedStringArray) -> void:
+	if shot.is_empty():
 		return
-	for path in images:
-		if not FrameClip.readable_png(path):
-			_show_track_status("PNGを開けませんでした　" + path.get_file())
-			return
+	var files := DropPaths.collect(paths, ["png"] + MediaImport.EXTENSIONS)
+	if files.is_empty():
+		return
+	if _media_import_thread != null:
+		_show_track_status("素材を取り込み中です。")
+		return
+	var job := MediaDropJob.new()
+	var needs_conversion := Array(files).any(func(path: String) -> bool: return path.get_extension().to_lower() != "png")
+	if not needs_conversion:
+		var result := job.read(files, files.size())
+		if not String(result.problem).is_empty():
+			_show_track_status(result.problem)
+		else:
+			_apply_dropped_media(result.entries, false)
+		return
+	var capacity: int = Cuts.COMPOSITION_MAX_TRACKS - shot.tracks.size()
+	if files.size() > capacity:
+		_show_track_status(MediaDropJob.TRACK_LIMIT_MESSAGE)
+		return
+	var worker := Thread.new()
+	if worker.start(job.read.bind(files, capacity)) != OK:
+		_show_track_status("素材の取り込みを開始できませんでした。")
+		return
+	_media_import_job = job
+	_media_import_thread = worker
+	_media_import_shot = shot
+	_media_import_model = shot.duplicate(true)
+	_media_import_timer.start()
+	_show_track_status("素材を取り込み中です。")
+
+
+# 別の場面を開いた場合は、変換中の処理が戻っても帯を追加しない。
+func _cancel_media_import() -> void:
+	if _media_import_job != null:
+		_media_import_job.cancel()
+		if not _media_import_shot.is_empty():
+			_show_track_status("")
+	_media_import_shot = {}
+	_media_import_model = {}
+
+
+# 操作中の編集面を止めずに完了を待ち、別の編集が入った場合は変換物を片付ける。
+func _poll_media_import() -> void:
+	if _media_import_thread.is_alive():
+		return
+	_media_import_timer.stop()
+	var result: Dictionary = _media_import_thread.wait_to_finish()
+	_media_import_thread = null
+	_media_import_job = null
+	var current := is_same(shot, _media_import_shot) and not shot.is_empty()
+	var unchanged := current and shot == _media_import_model
+	_media_import_shot = {}
+	_media_import_model = {}
+	if unchanged and String(result.problem).is_empty() and _apply_dropped_media(result.entries, true):
+		return
+	MediaDropJob.discard(result.entries)
+	if current and not unchanged:
+		_show_track_status("場面が変わったため、素材を取り込みませんでした。")
+	elif current and not String(result.problem).is_empty():
+		_show_track_status(result.problem)
+
+
+# 編集面を閉じても、場面の外で変換の終了と素材の回収を待てるようにする。
+func _exit_tree() -> void:
+	if _media_import_thread != null:
+		_media_import_job.cancel()
+		_media_import_job.reap(_media_import_thread, get_tree())
+		_media_import_thread = null
+		_media_import_job = null
+		_media_import_timer.stop()
+		_media_import_shot = {}
+		_media_import_model = {}
+
+
+# 複製に段と時間を割り当て、全部置けた場合だけ、場面と履歴に反映する。
+func _apply_dropped_media(entries: Array[Dictionary], converted: bool) -> bool:
+	var model := shot.duplicate(true)
+	Layers.normalize(model)
+	var additions: Array[Dictionary] = []
+	var primary: Dictionary
+	for entry in entries:
+		var source := String(entry.source)
+		var picture: Dictionary
+		if entry.has("clip"):
+			picture = _new_track(Cuts.FRAME_CLIP, "", model)
+			picture.frame_clip = entry.clip
+			picture.end = float(entry.duration)
+			picture.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
+			model.duration = maxf(float(model.duration), picture.end)
+		else:
+			picture = _new_track("portrait", ProjectSettings.localize_path(source), model)
+			picture.end = shot.duration
+		picture.name = source.get_file().get_basename()
+		var tracks: Array[Dictionary] = [picture]
+		var audio := String(entry.get("audio", ""))
+		if not audio.is_empty():
+			var sound := _new_track("audio", audio, model)
+			sound.start = picture.start
+			sound.end = float(sound.start) + float(entry.audio_duration)
+			sound.name = picture.name + "（音声）"
+			model.duration = maxf(float(model.duration), sound.end)
+			tracks.append(sound)
+		for track in tracks:
+			var layer := _append_track_layer(model, track)
+			if layer == 0 and converted:
+				_show_track_status("素材を置ける空き段がありません。")
+				return false
+			track.layer = layer if layer > 0 else Layers.limit(model, 1)
+			model.tracks.append(track)
+			additions.append(track)
+		primary = picture
+	if additions.is_empty():
+		return false
 	_finish_current_gesture()
 	pause()
 	var before := _edit_view()
-	for path in images:
-		var track := _new_track("portrait", ProjectSettings.localize_path(path))
-		track.name = path.get_file().get_basename()
-		_place_new_track(track)
+	shot.duration = model.duration
+	Layers.normalize(shot)
+	shot.tracks.append_array(additions)
+	Layers.sort(shot)
+	_last_placed = shot.tracks.find(primary)
 	_settings_open = true
 	select_track(_last_placed)
-	_changed("画像を立ち絵の帯として追加", before, true)
+	_changed("素材を帯として追加" if converted else "画像を立ち絵の帯として追加", before, true)
+	return true
+
+
+# 場面のノードに触らず、変換途中で閉じたという通知だけを受け取る。
+class MediaDropJob extends RefCounted:
+	const TRACK_LIMIT_MESSAGE := "取り込み後の帯は%d本までです（動画の音声も含みます）。" % Cuts.COMPOSITION_MAX_TRACKS
+	const FRAME_LIMIT_MESSAGE := "一度に取り込むコマの展開後の合計は%d MiBまでです。" % (MediaImport.MAX_RGBA_BYTES >> 20)
+	var _mutex := Mutex.new()
+	var _cancelled := false
+	var _orphan_worker: Thread
+
+	# 変換中の1ファイルが戻ったら、残りの読み込みを取りやめる。
+	func cancel() -> void:
+		_mutex.lock()
+		_cancelled = true
+		_mutex.unlock()
+
+	# エディター側の停止通知を共有する。
+	func _is_cancelled() -> bool:
+		_mutex.lock()
+		var cancelled := _cancelled
+		_mutex.unlock()
+		return cancelled
+
+	# 途中で失敗しても、それ以前に作った素材の回収先を返す。
+	func read(paths: PackedStringArray, capacity: int) -> Dictionary:
+		var entries: Array[Dictionary] = []
+		var problem := ""
+		var rgba_bytes := 0
+		for path in paths:
+			if _is_cancelled():
+				break
+			var entry := {"source": path}
+			if path.get_extension().to_lower() == "png":
+				if not FrameClip.readable_png(path):
+					problem = "PNGを開けませんでした　" + path.get_file()
+					break
+			else:
+				entry.merge(MediaImport.read(path, _is_cancelled))
+				problem = String(entry.problem)
+			entries.append(entry)
+			if not problem.is_empty():
+				break
+			rgba_bytes += int(entry.get("rgba_bytes", 0))
+			if rgba_bytes > MediaImport.MAX_RGBA_BYTES:
+				problem = FRAME_LIMIT_MESSAGE
+				break
+			capacity -= 1 + int(not String(entry.get("audio", "")).is_empty())
+			if capacity < 0:
+				problem = TRACK_LIMIT_MESSAGE
+				break
+		return {"entries": entries, "problem": problem}
+
+	# 帯になる前に中止した変換物だけを削除する。
+	static func discard(entries: Array[Dictionary]) -> void:
+		for entry in entries:
+			var folder := String(entry.get("folder", ""))
+			if not folder.is_empty():
+				MediaImport.discard(folder)
+
+	# 編集面を閉じたあとの回収を引き受ける。アプリの終了時は待って片付ける。
+	func reap(worker: Thread, tree: SceneTree) -> void:
+		_orphan_worker = worker
+		var root_window := tree.root
+		root_window.tree_exiting.connect(_discard_after_exit, CONNECT_ONE_SHOT)
+		while _orphan_worker != null and _orphan_worker.is_alive():
+			var poll := tree.create_timer(0.05)
+			# 待機中は編集面からの参照がなくなるため、タイマーが回収処理を保持する。
+			poll.set_meta(&"media_drop_job", self)
+			await poll.timeout
+		if _orphan_worker != null:
+			root_window.tree_exiting.disconnect(_discard_after_exit)
+			_discard_after_exit()
+
+	# スレッドを一度だけ回収し、帯から参照されない素材を削除する。
+	func _discard_after_exit() -> void:
+		var result: Dictionary = _orphan_worker.wait_to_finish()
+		_orphan_worker = null
+		discard(result.entries)
 
 
 # 画面の読み取り順を一意にするため、一つの場面につき一つに絞る。
@@ -2360,10 +2571,11 @@ func _update_kind_choice() -> void:
 				_kinds.select(0)
 
 
-func _id(prefix: String) -> String:
+func _id(prefix: String, model := {}) -> String:
 	var n := 1
 	var ids := {}
-	for track: Dictionary in shot.tracks:
+	var document := shot if model.is_empty() else model
+	for track: Dictionary in document.tracks:
 		ids[track.id] = true
 		if track.has("split_group"):
 			ids[track.split_group] = true
