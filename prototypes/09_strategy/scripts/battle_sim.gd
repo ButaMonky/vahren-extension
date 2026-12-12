@@ -2748,6 +2748,9 @@ func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Diction
 	if skill.kind == "ally_buff" and not native.has_method(&"set_unit_type_ally_buff"):
 		_target_warn("この戦闘ライブラリは補助の技（%s）に対応していません。攻撃しない技として使わず、普通の兵として出します。" % skill.name)
 		return false
+	if skill.kind == CombatSkill.Classic.KIND and not native.has_method(&"supports_classic_skill"):
+		_target_warn("この戦闘ライブラリは原作式の技（%s）にまだ対応していません。普通の兵として出します。" % skill.name)
+		return false
 	var pulses := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
 	var method := CombatSkill.native_method(String(skill.kind), pulses, skill.has("arc_height"),
 		skill.get("arc_drop", false), skill.has("orbit_radius"), skill.has("rehit_distance"))
