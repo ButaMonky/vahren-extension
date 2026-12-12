@@ -1,6 +1,13 @@
 # AviUtl2 の左右列と、その間の上・中央・下の各エリアに編集パネルを配置する。
 extends MarginContainer
 
+signal files_received(paths: PackedStringArray)
+signal panel_key(event: InputEvent, viewport: Viewport)
+
+const VIEW_ORDER := ["timeline", "inspector", "preview"]
+const DETACH := 102
+const INTEGRATE := 103
+const CLOSE_PANEL := 104
 const AREAS := ["左側エリア", "右側エリア", "上側エリア", "下側エリア", "中央エリア"]
 const ORDER := ["先頭に移動", "上に移動", "下に移動", "最後に移動"]
 const TITLES := {"preview": "プレビュー編集", "inspector": "オブジェクト設定", "timeline": "レイヤー編集"}
@@ -11,10 +18,14 @@ var _areas: Array = [[], ["inspector"], ["preview"], ["timeline"], []]
 var _panels: Dictionary
 var _frame: Control
 var _offsets := {}
+var _windows := {}
+var _closed := {}
+var _last_rect := {}
 
 
 # 編集内容を持つ各パネルは移動時も同じものを使う。
 func mount(preview: Control, inspector: Control, timeline: Control) -> void:
+	visibility_changed.connect(_sync_windows)
 	_panels = {"preview": preview, "inspector": inspector, "timeline": timeline}
 	for id: String in _panels:
 		var panel: Control = _panels[id]
@@ -45,11 +56,18 @@ func _remember(node: Control) -> void:
 func _arrange() -> void:
 	if _frame:
 		_remember(_frame)
-		for panel: Control in _panels.values():
+	for id: String in _panels:
+		if _windows.has(id):
+			continue
+		var panel: Control = _panels[id]
+		if panel.get_parent():
 			panel.get_parent().remove_child(panel)
-			panel.show()
-		if not _panels.values().has(_frame):
-			_frame.free()
+		panel.visible = not _closed.has(id)
+		if not panel.visible:
+			add_child(panel)
+	if _frame and not _panels.values().has(_frame):
+		_frame.free()
+	_frame = null
 	var columns: Array[Control] = []
 	var middle: Array[Control] = []
 	for area: int in [0, 2, 4, 3, 1]:
@@ -66,6 +84,8 @@ func _arrange() -> void:
 			columns.append(group)
 		else:
 			middle.append(group)
+	if columns.is_empty():
+		return
 	_frame = _combine(columns, false, "StoryColumnSplit")
 	add_child(_frame)
 
@@ -84,12 +104,12 @@ func _combine(parts: Array[Control], vertical: bool, title: String, area := -1) 
 		divider.add_child(tail)
 		var ratio := float(parts.size() - i - 1)
 		if title == "StoryColumnSplit" and parts.size() == 2:
-			ratio = 0.25 if _areas[0].is_empty() else 4.0
-		elif title == "StoryTimelineSplit" and parts.size() == 2 and not _areas[3].is_empty():
+			ratio = 0.25 if _slots(0).is_empty() else 4.0
+		elif title == "StoryTimelineSplit" and parts.size() == 2 and not _slots(3).is_empty():
 			ratio = 0.4
 		parts[i].size_flags_stretch_ratio = 1.0
 		tail.size_flags_stretch_ratio = ratio
-		var layout_key := str(divider.name) + str(_areas) + str(_groups.map(func(g: Dictionary): return g.tabs))
+		var layout_key := str(divider.name) + str(_areas) + str(_windows.keys()) + str(_closed.keys()) + str(_groups.map(func(g: Dictionary): return g.tabs))
 		divider.set_meta("layout_key", layout_key)
 		divider.split_offset = _offsets.get(layout_key, 0)
 		var handle: Control = divider.get_drag_area_controls()[0]
@@ -149,6 +169,9 @@ func reorder_panel(id: String, index: int) -> void:
 		for old_id: String in previous:
 			if old_id == member or (not tabs.is_empty() and old_id in tabs.tabs):
 				_areas[area].append(old_id)
+	for i in previous.size():
+		if _closed.has(previous[i]) or _windows.has(previous[i]):
+			_areas[area].insert(i, previous[i])
 	_arrange()
 
 
@@ -165,10 +188,15 @@ func append_menu(menu: PopupMenu, id: String) -> void:
 func _fill_placement(placement: PopupMenu, id: String) -> void:
 	var area := _area_of(id)
 	placement.name = &"StoryWindowPlacement"
+	placement.id_pressed.connect(_placement_action.bind(id), CONNECT_DEFERRED)
+	if _windows.has(id):
+		placement.add_item("ウィンドウを統合", INTEGRATE)
+		placement.add_separator()
+		placement.add_item("ウィンドウを閉じる", CLOSE_PANEL)
+		return
 	for i in AREAS.size():
 		placement.add_check_item(AREAS[i], i)
 		placement.set_item_checked(i, area == i)
-	placement.id_pressed.connect(_placement_action.bind(id), CONNECT_DEFERRED)
 	var order := PopupMenu.new()
 	var slots := _slots(area)
 	var group := _group_of(id)
@@ -181,14 +209,22 @@ func _fill_placement(placement: PopupMenu, id: String) -> void:
 	order.id_pressed.connect(func(i: int): reorder_panel.call_deferred(id, targets[i]))
 	placement.add_separator()
 	placement.add_submenu_node_item("ウィンドウの移動", order)
+	placement.add_item("ウィンドウを分離", DETACH)
 	_group_menu(placement, id)
+	placement.add_separator()
+	placement.add_item("ウィンドウを閉じる", CLOSE_PANEL)
 
 
 # 数値の直接入力や本文の右クリックは各入力欄の編集メニューに譲る。
 func _input(event: InputEvent) -> void:
+	_panel_input(event, get_window())
+
+
+# 分離後は入力を受けたウィンドウ内だけで対象部品を探す。
+func _panel_input(event: InputEvent, window: Window) -> void:
 	if not is_visible_in_tree() or not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_RIGHT:
 		return
-	var hovered := get_viewport().gui_get_hovered_control()
+	var hovered := window.gui_get_hovered_control()
 	if not hovered or hovered is LineEdit or hovered is TextEdit:
 		return
 	if hovered.name == &"StoryTimelineCanvas":
@@ -206,16 +242,25 @@ func open_menu(id: String) -> void:
 	var menu := PopupMenu.new()
 	menu.name = &"StoryPanelMenu"
 	append_menu(menu, id)
-	_show_popup(menu)
+	_show_popup(menu, id)
 
 
 # パネル配置のメニューをポインター位置に開く。
-func _show_popup(menu: PopupMenu) -> void:
+func _show_popup(menu: PopupMenu, id := "") -> void:
 	menu.popup_hide.connect(menu.queue_free)
-	add_child(menu)
-	menu.position = Vector2i(get_screen_position() + get_local_mouse_position())
+	popup_at_panel(menu, id)
+
+
+# 右クリックした窓の座標で、時間軸の編集メニューも表示する。
+func popup_at_panel(menu: PopupMenu, id: String) -> void:
+	var window: Window = _windows.get(id, get_window())
+	if _windows.has(id):
+		window.add_child(menu)
+	else:
+		add_child(menu)
+	menu.position = Vector2i(window.get_mouse_position() if window.gui_embed_subwindows else window.get_screen_transform() * window.get_mouse_position())
 	menu.popup()
-	get_viewport().set_input_as_handled()
+	window.set_input_as_handled()
 
 
 # 一つのグループは表示枠を一つ使う。解除後の順番はエリア側に残す。
@@ -230,6 +275,8 @@ func _group_of(id: String) -> Dictionary:
 func _slots(area: int) -> Array[String]:
 	var ids: Array[String] = []
 	for id: String in _areas[area]:
+		if _closed.has(id) or _windows.has(id):
+			continue
 		var group := _group_of(id)
 		if group.is_empty() or group.tabs[0] == id:
 			ids.append(id)
@@ -348,6 +395,137 @@ func _group_menu(menu: PopupMenu, id: String) -> void:
 # メニューが閉じてから分割枠を組み直す。
 func _placement_action(action: int, id: String) -> void:
 	match action:
+		DETACH: _detach(id)
+		INTEGRATE: _integrate(id)
+		CLOSE_PANEL: _set_open(id, false)
 		CREATE_GROUP: _join(id, {})
 		LEAVE_GROUP: _ungroup(id)
 		_: move_panel(id, action)
+
+
+# 表示メニューはタブで隠れたパネルも開いているものとして扱う。
+func add_view_menu(bar: Control) -> void:
+	var button := MenuButton.new()
+	button.name = &"StoryPanelView"
+	button.text = "表示"
+	bar.add_child(button)
+	var menu := button.get_popup()
+	for i in VIEW_ORDER.size():
+		menu.add_check_item(TITLES[VIEW_ORDER[i]], i)
+	menu.about_to_popup.connect(_refresh_view.bind(menu))
+	menu.id_pressed.connect(func(i: int): _set_open.call_deferred(VIEW_ORDER[i], _closed.has(VIEW_ORDER[i])))
+	_refresh_view(menu)
+
+
+# 別窓の閉じるボタンを使った場合も次に開くときにチェックを同期する。
+func _refresh_view(menu: PopupMenu) -> void:
+	for i in VIEW_ORDER.size():
+		menu.set_item_checked(i, not _closed.has(VIEW_ORDER[i]))
+
+
+# 閉じた別窓は表示を戻したときも同じ場所を使う。
+func _set_open(id: String, opened: bool) -> void:
+	if opened:
+		_closed.erase(id)
+	else:
+		_closed[id] = true
+	if _windows.has(id):
+		_sync_windows()
+	else:
+		if not opened:
+			_leave(id)
+		_arrange()
+
+
+# 編集画面から離れたときに、分離したパネルだけが残るのを防ぐ。
+func _sync_windows() -> void:
+	for id: String in _windows:
+		var window: Window = _windows[id]
+		window.visible = is_visible_in_tree() and not _closed.has(id)
+
+
+# ネイティブウィンドウの表示領域に収まるよう初回の位置・サイズを決める。
+func _window_rect(id: String, panel: Control) -> Rect2i:
+	var screen := get_window().current_screen
+	var available := DisplayServer.screen_get_usable_rect(screen)
+	var rect: Rect2i = _last_rect.get(id, Rect2i(Vector2i(panel.get_screen_position()), Vector2i(panel.size)))
+	for i in DisplayServer.get_screen_count():
+		var bounds := DisplayServer.screen_get_usable_rect(i)
+		if bounds.has_point(rect.get_center()):
+			available = bounds
+			break
+	rect.size = rect.size.max(Vector2i(360, 240)).min(available.size)
+	rect.position = rect.position.clamp(available.position, available.end - rect.size)
+	return rect
+
+
+# 分離先のビューポートで親と同じ入力段階に右クリックを受け取る。
+class PanelHost extends MarginContainer:
+	var receive: Callable
+	var key_handler: Callable
+
+	# 各入力欄で使い終わったキーを除き、親と共通のショートカットへ渡す。
+	func _unhandled_key_input(event: InputEvent) -> void:
+		key_handler.call(event, get_viewport())
+
+
+	# 操作を受けた窓を渡し、背景の親画面へ誤ってメニューを出さない。
+	func _input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+			receive.call(event, get_window())
+
+
+# タブを分離すると単独の窓になる。残りのタブと他の別窓は再作成しない。
+func _detach(id: String) -> void:
+	if _windows.has(id):
+		return
+	var panel: Control = _panels[id]
+	var rect := _window_rect(id, panel)
+	_leave(id)
+	var window := Window.new()
+	window.name = "StoryWindow_" + id
+	window.title = TITLES[id]
+	window.visible = false
+	window.force_native = true
+	window.transient = true
+	window.exclusive = false
+	window.wrap_controls = true
+	window.min_size = Vector2i(320, 220)
+	window.size = rect.size
+	window.initial_position = Window.WINDOW_INITIAL_POSITION_ABSOLUTE
+	window.position = rect.position
+	window.close_requested.connect(_set_open.bind(id, false))
+	window.files_dropped.connect(_receive_files.bind(id))
+	add_child(window)
+	var host := PanelHost.new()
+	host.receive = _panel_input
+	host.key_handler = panel_key.emit
+	window.add_child(host)
+	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_windows[id] = window
+	panel.reparent(host, false)
+	panel.show()
+	_arrange()
+	_sync_windows()
+
+
+# 別窓が受けたドロップだけを、元の編集面と同じ素材読み込みへ渡す。
+func _receive_files(paths: PackedStringArray, id: String) -> void:
+	var parent_window := get_window()
+	var exclusive := parent_window.get_last_exclusive_window()
+	if exclusive != null and exclusive != parent_window:
+		return
+	if is_visible_in_tree() and _windows.has(id) and not _closed.has(id):
+		files_received.emit(paths)
+
+
+# 元のエリアに単独枠として戻し、次の分離時に前回の窓位置を使う。
+func _integrate(id: String) -> void:
+	if not _windows.has(id):
+		return
+	var window: Window = _windows[id]
+	_last_rect[id] = Rect2i(window.position, window.size)
+	_windows.erase(id)
+	window.hide()
+	_arrange()
+	window.queue_free()

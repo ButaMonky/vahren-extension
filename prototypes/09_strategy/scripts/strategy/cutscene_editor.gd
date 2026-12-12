@@ -1455,6 +1455,9 @@ func _ready() -> void:
 	var bar := HFlowContainer.new()
 	bar.name = &"StoryTransportBar"
 	add_child(bar)
+	_panel_layout.add_view_menu(bar)
+	_panel_layout.files_received.connect(_import_dropped_media)
+	_panel_layout.panel_key.connect(_panel_key_input)
 	_play = _button(bar, "▶ 再生", _toggle)
 	_play.custom_minimum_size.x = 96
 	_play.tooltip_text = "演出を再生します。" + TEXT_SPACE_HINT
@@ -1960,7 +1963,7 @@ func _render_time() -> void:
 func _toolbar_popup(bar: Control, id: String, title: String, tooltip: String) -> VBoxContainer:
 	var popup := PopupPanel.new()
 	popup.name = id + "Popup"
-	add_child(popup)
+	bar.add_child(popup)
 	var content := VBoxContainer.new()
 	content.add_theme_constant_override("separation", 6)
 	popup.add_child(content)
@@ -1972,7 +1975,7 @@ func _toolbar_popup(bar: Control, id: String, title: String, tooltip: String) ->
 	anchor.pressed.connect(func() -> void:
 		var size_needed := Vector2i(content.get_combined_minimum_size().ceil()) + Vector2i(16, 16)
 		var bounds := anchor.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, anchor.size)
-		var x := clampi(int(bounds.position.x), 0, maxi(0, int(get_viewport_rect().size.x) - size_needed.x))
+		var x := clampi(int(bounds.position.x), 0, maxi(0, int(anchor.get_viewport_rect().size.x) - size_needed.x))
 		var y := maxi(0, int(bounds.position.y) - size_needed.y)
 		popup.popup_on_parent(Rect2i(Vector2i(x, y), size_needed)))
 	visibility_changed.connect(func() -> void:
@@ -2582,9 +2585,7 @@ func _open_add_menu(layer: int, at: float) -> void:
 		_pending_place = {})
 	_panel_layout.append_menu(popup, "timeline")
 	popup.popup_hide.connect(popup.queue_free)
-	add_child(popup)
-	popup.position = Vector2i(get_screen_position() + get_local_mouse_position())
-	popup.popup()
+	_panel_layout.popup_at_panel(popup, "timeline")
 
 
 # 帯の右クリック：選んで、削除・分割・段の移動を出す。
@@ -2602,9 +2603,7 @@ func _open_band_menu(index: int) -> void:
 	popup.id_pressed.connect(_band_menu_action.bind(String(track.id)))
 	_panel_layout.append_menu(popup, "timeline")
 	popup.popup_hide.connect(popup.queue_free)
-	add_child(popup)
-	popup.position = Vector2i(get_screen_position() + get_local_mouse_position())
-	popup.popup()
+	_panel_layout.popup_at_panel(popup, "timeline")
 
 
 func _band_menu_action(id: int, track_id: String) -> void:
@@ -3217,9 +3216,7 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 		_layer_menu_action(action, layer))
 	_panel_layout.append_menu(popup, "timeline")
 	popup.popup_hide.connect(popup.queue_free)
-	add_child(popup)
-	popup.position = Vector2i(get_screen_position() + get_local_mouse_position())
-	popup.popup()
+	_panel_layout.popup_at_panel(popup, "timeline")
 
 
 
@@ -8586,19 +8583,24 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 
 # 入力欄自身の取り消しを優先し、演出パネル内で残ったキーだけ扱う。
 func _unhandled_key_input(event: InputEvent) -> void:
+	_panel_key_input(event, get_viewport())
+
+
+# ウィンドウごとにフォーカスと処理済みの入力を管理する。
+func _panel_key_input(event: InputEvent, viewport: Viewport) -> void:
 	if not is_visible_in_tree() or not event is InputEventKey or not event.pressed or event.echo:
 		return
-	var focus := get_viewport().gui_get_focus_owner()
+	var focus := viewport.gui_get_focus_owner()
 	if focus == null or not is_ancestor_of(focus) or focus is LineEdit or focus is TextEdit:
 		return
 	if focus in [_timeline, _frame_table] and not (event.is_command_or_control_pressed() or event.alt_pressed or event.shift_pressed):
 		if event.keycode in [KEY_PAGEUP, KEY_PAGEDOWN]:
 			_step_timeline_frame(-1 if event.keycode == KEY_PAGEUP else 1)
-			get_viewport().set_input_as_handled()
+			viewport.set_input_as_handled()
 			return
 		if event.keycode == KEY_SPACE and not _play.disabled:
 			_toggle()
-			get_viewport().set_input_as_handled()
+			viewport.set_input_as_handled()
 			return
 	if not event.is_command_or_control_pressed() or event.alt_pressed:
 		return
@@ -8615,7 +8617,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_paste_keys(false)
 			handled = true
 	if handled:
-		get_viewport().set_input_as_handled()
+		viewport.set_input_as_handled()
 
 
 # 無効なときは手順を、押せるときは操作の結果を同じ場所で読めるようにする。
