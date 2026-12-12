@@ -151,6 +151,7 @@ var _fields: VBoxContainer
 var _property_rows := {}
 var _property_details: Control
 var _property_details_dirty := false
+var _inspector := preload("res://scripts/strategy/cutscene_object_inspector.gd").new()
 var _preview_row := preload("res://scripts/strategy/cutscene_preview_row.gd").new()
 var _undo_button: Button
 var _redo_button: Button
@@ -1590,7 +1591,8 @@ func _ready() -> void:
 	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	preview.add_child(stage)
 	preview.add_child(_preview_row)
-	var panels := {"preview": preview, "inspector": inspector, "timeline": bottom,
+	_inspector.setup(self, inspector)
+	var panels := {"preview": preview, "inspector": _inspector, "timeline": bottom,
 		"objects": _objects, "scenes": _scenes, "layer": _layer_panel, "markers": _mark_panel,
 		"text": _text_panel, "curve": _curve_panel, "color": _color_panel, "player": _scene_player}
 	for i in 4:
@@ -1605,6 +1607,7 @@ func _ready() -> void:
 	_panel_layout.mount(panels)
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fields.add_theme_constant_override("separation", 1)
 	inspector.add_child(_fields)
 	var views := HFlowContainer.new()
 	views.name = &"StoryTimelineActions"
@@ -1778,6 +1781,7 @@ func end_edit_session() -> void:
 	_reset_track_preview()
 	_release_detail_panels()
 	shot = {}
+	_inspector.clear_selection()
 	_histogram.timing = {}
 	_histogram.release_frame()
 	_scene_player.sync_frame()
@@ -1996,6 +2000,7 @@ func seek(seconds: float) -> void:
 
 
 func _render_time() -> void:
+	_inspector.sync_time()
 	_preview_row.sync_time(time, shot.get("duration", 0))
 	_sync_split_button()
 	_sync_marker_navigation()
@@ -4142,6 +4147,15 @@ func _current() -> Dictionary:
 
 
 func _rebuild() -> void:
+	_inspector.clear_selection()
+	_rebuild_fields()
+	_inspector.refresh()
+	if not shot.is_empty():
+		_build_audio_mix()
+
+
+# 選択帯の種類に応じた入力欄を組み立てる。
+func _rebuild_fields() -> void:
 	_release_detail_panels()
 	_property_details_dirty = false
 	_property_rows.clear()
@@ -4165,8 +4179,6 @@ func _rebuild() -> void:
 	for c in _fields.get_children():
 		_fields.remove_child(c)
 		c.queue_free()
-	if not shot.is_empty():
-		_build_audio_mix()
 	var track := _current()
 	if track.get("locked", false):
 		selected = -1
@@ -4177,7 +4189,7 @@ func _rebuild() -> void:
 		_length_field()
 		_sync_preview_bounds()
 		return
-	var heading := _label(Cuts.KINDS[track.kind] + "　" + track_title(track))
+	var heading := _inspector.begin(track, Cuts.KINDS[track.kind])
 	if _clip_participant(track):
 		heading.tooltip_text = "クリッピングで使う帯は通常合成です。マスク・輪郭・残像は使えません。"
 		heading.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -4196,15 +4208,24 @@ func _rebuild() -> void:
 				_changed("背景のカメラ追従を変更", before), 1.0)
 		follow.name = &"StoryBackgroundPanFollow"
 		follow.tooltip_text = "0％は移動しない、100％は通常の移動。遠景は小さく、手前は大きくします。拡大と揺れは共通です。"
-	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
-		_settings_open = not _settings_open
-		_rebuild())
+	var first_input := _fields.get_child_count()
 	if track.kind == "text":
 		_text_settings(track)
 	elif track.kind == "message_window":
 		_window_settings(track)
 	elif track.kind == Choice.KIND:
 		_choice_settings(track)
+	if first_input < _fields.get_child_count():
+		if not _inspector.groups.has("object"):
+			_inspector.section(_fields, Cuts.KINDS[track.kind], "object")
+			_fields.move_child(_inspector.groups.object.button, first_input)
+			first_input += 1
+		for child: Control in _fields.get_children().slice(first_input):
+			if child.visible:
+				_inspector.register_item("object", child)
+	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
+		_settings_open = not _settings_open
+		_rebuild())
 	if _settings_open:
 		_track_settings(track)
 	if track.kind == "portrait":
@@ -4338,10 +4359,14 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 	for prop: String in ordered:
 		if prop in dedicated:
 			continue
+		var group := "drawing" if prop in ["x", "y", "scale", "rotation", "opacity"] else "object"
+		if not _inspector.groups.has(group):
+			_inspector.section(rows, "描画" if group == "drawing" else Cuts.KINDS[track.kind], group)
 		var title := _row_title(prop, track)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 1)
 		rows.add_child(row)
+		_inspector.register_item(group, row)
 		var label := _button(row, title, _open_property_details.bind(prop))
 		label.name = "StoryPropertyLabel_" + prop
 		label.custom_minimum_size.x = 96.0

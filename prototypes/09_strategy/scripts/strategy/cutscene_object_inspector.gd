@@ -1,0 +1,275 @@
+# 選択中の帯の時間と設定をまとめる。スクロールしても時間表示は固定する。
+extends VBoxContainer
+
+const MENU_PATH := "res://scripts/strategy/cutscene_inspector_menus.json"
+var board: Variant
+var menus: Dictionary
+var strip := Control.new()
+var presets: Button
+var effects: Button
+var title: HBoxContainer
+var master: Button
+var enabled: Button
+var groups := {}
+var folded := {}
+var contents: ScrollContainer
+var source_id := ""
+var frames := false
+var start := 0.0
+var duration := 0.0
+var elapsed := 0.0
+
+
+# 上端の時間表示とリスト、追加ボタンは選択なしでも位置を保つ。
+func setup(editor: Control, scroll: ScrollContainer) -> void:
+	board = editor
+	menus = JSON.parse_string(FileAccess.get_file_as_string(MENU_PATH))
+	add_theme_constant_override("separation", 0)
+	var top := HBoxContainer.new()
+	top.name = &"StoryInspectorTime"
+	top.add_theme_constant_override("separation", 5)
+	add_child(top)
+	strip.custom_minimum_size = Vector2(86, 48)
+	strip.size_flags_horizontal = SIZE_EXPAND_FILL
+	strip.draw.connect(_draw_time)
+	strip.gui_input.connect(_scrub)
+	top.add_child(strip)
+	presets = _button(top, "☷", "プリセット", _popup.bind("preset"))
+	effects = _button(top, "＋", "フィルタ効果を追加", _popup.bind("effects"))
+	contents = scroll
+	scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	add_child(scroll)
+	clear_selection()
+
+
+# 背景と時間帯の境界。
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color("202020"))
+	draw_rect(Rect2(0, 0, size.x, 47), Color("383838"))
+
+
+# 操作列の小ボタン。未接続の処理は無効にする。
+func _button(parent: Control, symbol: String, hint: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = symbol
+	button.tooltip_text = hint
+	button.custom_minimum_size = Vector2(22, 22)
+	button.size_flags_vertical = SIZE_SHRINK_CENTER
+	button.add_theme_font_size_override("font_size", 13)
+	var face := StyleBoxFlat.new()
+	face.bg_color = Color("565656")
+	face.border_color = Color("949494")
+	face.set_border_width_all(1)
+	button.add_theme_stylebox_override("normal", face)
+	button.disabled = not action.is_valid()
+	if action.is_valid():
+		button.pressed.connect(action)
+	parent.add_child(button)
+	return button
+
+
+# 選択解除時は前のボタンを参照しない。
+func clear_selection() -> void:
+	if title:
+		remove_child(title)
+		title.queue_free()
+	contents.visible = true
+	title = null
+	enabled = null
+	master = null
+	groups.clear()
+	duration = 0.0
+	presets.disabled = true
+	effects.disabled = true
+	strip.queue_redraw()
+
+
+# オブジェクト全体と配下のグループは別々に折りたためる。
+func begin(track: Dictionary, kind: String) -> Button:
+	if source_id != track.id:
+		folded.clear()
+		source_id = track.id
+	presets.disabled = false
+	effects.disabled = false
+	title = HBoxContainer.new()
+	title.name = &"StoryInspectorHeading"
+	title.add_theme_constant_override("separation", 0)
+	add_child(title)
+	move_child(title, 1)
+	master = _fold_button(title, kind + (" [標準描画]" if track.kind != "audio" else ""), "all")
+	master.tooltip_text = board.track_title(track)
+	for symbol: String in ["◉", "⛓", "☼", "☷", "↻", "◇"]:
+		var icon := _button(title, symbol, "", Callable())
+		icon.flat = true
+		icon.custom_minimum_size.x = 18
+		icon.add_theme_font_size_override("font_size", 11)
+	enabled = _button(title, "☑", "下見での表示・試聴", _toggle_visibility)
+	enabled.name = &"StoryInspectorEnabled"
+	enabled.flat = true
+	sync_time()
+	return master
+
+
+# 下見のローカル設定と連動させ、作品の値は変えない。
+func _toggle_visibility() -> void:
+	var track: Dictionary = board._current()
+	if not track.is_empty() and track.id == source_id:
+		board._set_track_preview_mute(not _hidden(track))
+
+
+# 選択更新の順番に依存せず、対象のIDで状態を確認する。
+func _hidden(track: Dictionary) -> bool:
+	return board._preview_muted_ids.has(track.id) if track.kind == "audio" else board._preview_hidden_ids.has(track.id)
+
+
+# 左寄せの見出しを作る。
+func _fold_button(parent: Control, label: String, id: String) -> Button:
+	var button := _button(parent, label, label, _toggle.bind(id))
+	button.name = "StoryInspectorFold_" + id
+	button.set_meta("label", label)
+	button.flat = true
+	button.clip_text = true
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.size_flags_horizontal = SIZE_EXPAND_FILL
+	button.add_theme_font_size_override("font_size", 12)
+	return button
+
+
+# 既存の入力欄を同じ親に保つ。数値欄を作り直さず開閉する。
+func section(parent: Control, label: String, id: String) -> void:
+	groups[id] = {"button": _fold_button(parent, label, id), "items": []}
+
+
+# グループの子だけを対象にして、個別の有効状態は保つ。
+func register_item(id: String, control: Control) -> void:
+	groups[id].items.append(control)
+
+
+# 見出しを押したときの展開状態を保持。
+func _toggle(id: String) -> void:
+	folded[id] = not folded.get(id, false)
+	refresh()
+
+
+# 全体を再展開したときに個別の折りたたみを復元する。
+func refresh() -> void:
+	if master == null:
+		return
+	var closed: bool = folded.get("all", false)
+	master.text = ("▶ " if closed else "▼ ") + str(master.get_meta("label"))
+	contents.visible = not closed
+	for id: String in groups:
+		var button: Button = groups[id].button
+		var local: bool = folded.get(id, false)
+		button.text = ("  ▶ " if local else "  ▾ ") + str(button.get_meta("label"))
+		for item: Control in groups[id].items:
+			item.visible = not local
+
+
+# 現在の時刻を帯の先頭からの時間に換算する。
+func sync_time() -> void:
+	if master == null:
+		return
+	var track: Dictionary = board._current()
+	if track.is_empty() or track.id != source_id:
+		return
+	start = track.start
+	duration = maxf(0, track.end - start)
+	elapsed = clampf(board.time - start, 0, duration)
+	enabled.text = "☐" if _hidden(track) else "☑"
+	strip.queue_redraw()
+
+
+# 秒と百分の一秒の表示。
+func _stamp(at: float) -> String:
+	var ticks := floori(at * 100.0 + 0.00001)
+	return "%02d:%02d.%02d" % [floori(ticks / 6000.0), floori(ticks / 100.0) % 60, ticks % 100]
+
+
+# 青帯と赤い再生線、左にコマ番号、右に経過時間を描画する。
+func _draw_time() -> void:
+	var width := strip.size.x - 18.0
+	strip.draw_rect(Rect2(9, 17, width, 13), Color("202020"))
+	var left := "---- / ----"
+	var right := "--:--.-- / --:--.--"
+	if duration > 0.0:
+		strip.draw_rect(Rect2(9, 18, width, 11), Color("3040c8"))
+		var x: float = 9.0 + width * elapsed / duration
+		strip.draw_line(Vector2(x, 10), Vector2(x, 31), Color("bd5858"))
+		var total := maxi(1, roundi(duration * board.MARKER_FPS))
+		var current := mini(total, 1 + floori(elapsed * board.MARKER_FPS + 0.00001))
+		left = "%d / %d" % [current, total]
+		right = _stamp(elapsed) + " / " + _stamp(duration)
+		if frames:
+			right = "%d / %d" % [roundi((start + elapsed) * board.MARKER_FPS), roundi((start + duration) * board.MARKER_FPS)]
+	for x in [9.0, width + 9.0]:
+		strip.draw_colored_polygon(PackedVector2Array([Vector2(x - 6, 11), Vector2(x + 6, 11), Vector2(x, 17)]), Color("999999"))
+	var font := get_theme_default_font()
+	strip.draw_string(font, Vector2(9, 43), left, HORIZONTAL_ALIGNMENT_LEFT, width if width < 200 else width - 130, 12)
+	if width >= 200:
+		strip.draw_string(font, Vector2(9, 43), right, HORIZONTAL_ALIGNMENT_RIGHT, width, 12)
+
+
+# 時間帯内で位置を指定し、ドラッグは端で止める。
+func _scrub(event: InputEvent) -> void:
+	if duration <= 0:
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		board.pause()
+	elif not (event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+		return
+	var ratio := clampf((event.position.x - 9) / (strip.size.x - 18), 0, 1)
+	var count := maxi(1, roundi(duration * board.MARKER_FPS))
+	var frame := mini(count - 1, roundi(ratio * count))
+	board.seek(start + float(frame) / board.MARKER_FPS)
+	strip.accept_event()
+
+
+# 実機で取得した項目順と階層を保ち、未接続の末端は無効表示する。
+func _menu(items: Dictionary) -> PopupMenu:
+	var menu := PopupMenu.new()
+	for label: String in items:
+		var child: Variant = items[label]
+		if child is String:
+			child = menus[child]
+		if child is Dictionary:
+			menu.add_submenu_node_item(label, _menu(child))
+		elif label == "全ての項目を折りたたみ/展開":
+			menu.add_item(label, 9001)
+		elif label == "再生位置をフレーム番号で表示":
+			menu.add_check_item(label, 9002)
+			menu.set_item_checked(menu.item_count - 1, frames)
+		else:
+			menu.add_item(label)
+			menu.set_item_disabled(menu.item_count - 1, true)
+	menu.id_pressed.connect(_command)
+	return menu
+
+
+# 表示にだけ作用するメニュー操作。
+func _command(id: int) -> void:
+	if id == 9001:
+		_toggle("all")
+	elif id == 9002:
+		frames = not frames
+		strip.queue_redraw()
+
+
+# 右クリックしたウィンドウで配置操作も行える。
+func open_context() -> void:
+	var hover := get_window().gui_get_hovered_control()
+	if hover and (hover == strip or hover == presets or hover == effects or hover == strip.get_parent()):
+		_popup("time")
+	elif hover and title and (hover == title or title.is_ancestor_of(hover)):
+		_popup("title")
+	else:
+		board._panel_layout.open_menu("inspector")
+
+
+# 分離中もメニューを操作元に所属させる。
+func _popup(key: String) -> void:
+	var menu := _menu(menus[key])
+	menu.name = &"StoryInspectorMenu"
+	if key in ["time", "title"]:
+		board._panel_layout.append_menu(menu, "inspector")
+	board._panel_layout._show_popup(menu, "inspector")
