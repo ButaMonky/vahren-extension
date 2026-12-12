@@ -572,6 +572,20 @@ func _update_hud() -> void:
 	if locked > 0:
 		var label := "指揮対象外" if _personal_defense else "台本が操作中"
 		hud.text += "\n%s %d 部隊（選択中 %d）" % [label, locked, selected_locked]
+	hud.text += _objective_progress_text()
+
+
+# 占領・確保の進みがある条件を1行ずつ。秒は切り捨て。すぐ決まる条件（0秒）は出さない。
+func _objective_progress_text() -> String:
+	var text := ""
+	var rate: int = maxi(1, sim.rate())
+	for row: Dictionary in sim.objective_progress_rows():
+		if int(row.need_ticks) <= 1:
+			continue
+		var verb := "占領中" if row.kind == "hold" else "確保中"
+		var side := "攻め側" if row.winner == "attack" else "守り側"
+		text += "\n「%s」%s %d/%d秒（%s）" % [row.name, verb, int(row.ticks) / rate, int(row.need_ticks) / rate, side]
+	return text
 
 
 func _apply_zoom() -> void:
