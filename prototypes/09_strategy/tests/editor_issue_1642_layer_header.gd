@@ -77,6 +77,8 @@ func _run() -> void:
 		press.position = Vector2(48, line.HEADER + 16)
 		press.pressed = true
 		line._gui_input(press)
+		press.pressed = false
+		line._gui_input(press)
 		var popup := board._panel_layout.get_child(-1) as PopupMenu
 		if popup == null:
 			_check(false, "右クリックで開く")

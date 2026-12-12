@@ -33,6 +33,7 @@ func _exercise(board: Board) -> void:
 	var timeline: Control = board._timeline
 	var header := Vector2(10.0, timeline.HEADER + 0.5 * timeline.ROW)
 	_button(timeline, header, true, MOUSE_BUTTON_RIGHT)
+	_button(timeline, header, false, MOUSE_BUTTON_RIGHT)
 	var menu := root.find_child("StoryLayerMenu", true, false) as PopupMenu
 	if not _check_menu(menu):
 		return
