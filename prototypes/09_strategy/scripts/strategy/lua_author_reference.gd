@@ -13,6 +13,7 @@ const CONTEXTS := {
 	"pick": "Luaで選ぶ",
 	"rewind": "戻る直前",
 	"timer": "時限の印",
+	"hook": "合図",
 }
 # 利用場所、引数、値の意味、貼り付けて使う本文。
 const EXAMPLES := [
@@ -236,6 +237,25 @@ const EXAMPLES := [
 		'if timer_name() == "fuse" then\n    unit_damage(timer_unit(), 60)\nend'],
 	["timer", "時戻しの爆弾　3 印（組み合わせの例）", "見本の技 b04_rewind_bomb の印の Lua です。show の印で「爆弾の印」の状態を見せ、boom の印（前の時間で味方が倒れた時刻）で状態を外して120のダメージを与えます。",
 		'-- 印の時刻が来た\nlocal foe = timer_unit()\nif timer_name() == "show" then\n    status_apply(foe, "b04_bomb_mark")\nelseif timer_name() == "boom" then\n    status_remove(foe, "b04_bomb_mark")\n    unit_damage(foe, 120)\nend'],
+	# 合図（BATTLE-HOOKS §1・§2、#1608）。合図の Lua は技の欄「合図」に書き、技の Lua と同じ関数も使える。
+	["hook", "合図の一覧", "技の欄「合図」と watch で使える合図です。日本語の名前と英字の ID のどちらでも書けます。倒れた fallen・敵を倒した kill・攻撃を受けた attacked・攻撃を当てた hit・召喚した summoned・レベルが上がった level_up・体力が○％を切った hp_below（percent）・状態が付いた status_added／状態が外れた status_removed（status）・区域に入った area_enter／区域を出た area_exit（area）・触れた touch（distance・side など）・イベントが終わった event_done（event）。かっこの中は条件の欄です。",
+		'return hook_on() == "attacked"'],
+	["hook", "watch(units, on, name, options)", "units（番号か select_units の結果、64件まで）を合図 on で見張り、起きたらこの技の欄「合図」の name の行の Lua を動かします。options は times（既定 1）・seconds（既定 0＝終わりまで）と条件の欄です。受け付けた数を返し、次の刻みから効きます。命中時・かけたとき・印・合図の Lua で使えます。",
+		'watch(select_units{shape = "circle", radius = 4, side = "ally"}, "攻撃を受けた", "盾の経験", {times = 3, seconds = 30})'],
+	["hook", "unwatch(units, name)", "この技の name の見張りを外し、外した数を返します。",
+		'unwatch(hit_target(), "盾の経験")'],
+	["hook", "hook_unit()", "合図の Lua で、合図が起きた人（見張られる人）の番号です。合図の Lua の外では nil です。hit_target() も同じ人です。",
+		"exp_add(hook_unit(), 5)"],
+	["hook", "hook_other()", "合図の Lua で、誰から・相手の番号です（攻撃を受けたなら当てた人、触れたなら触れた相手）。無ければ nil です。",
+		"if hook_other() ~= nil then status_apply(hook_other(), \"slow\") end"],
+	["hook", "hook_amount()", "合図の Lua で、どれだけ（ダメージ・体力の％・新しいレベル・重ね数など）です。hit_damage() も同じ値です。",
+		"exp_add(hook_unit(), hook_amount() * 0.5)"],
+	["hook", "hook_on()", "合図の Lua で、起きた合図の ID（例 \"attacked\"）です。hook_detail() は状態ID・区域名・技ID・イベント名（無ければ nil）、hook_name() は動いている行の名前（無ければ \"\"）、hook_watcher() は見張る人（技の欄なら持ち主本人。hit_attacker() も同じ）です。",
+		'if hook_on() == "status_added" and hook_detail() == "poison" then status_remove(hook_unit(), "poison") end'],
+	["hook", "battle_event(name)", "合図の Lua の中だけで使えます。戦闘を止めて外のイベント name を呼び、終わったら戦闘を続けます（1回の実行で1件）。終わった後は合図「イベントが終わった」が動きます。",
+		'battle_event("真の姿")'],
+	["hook", "盾の心得（組み合わせの例）", "見本の技 b04_guard_lesson（常に効く技）の合図の Lua です。技の持ち主が攻撃を受けるたびに、受けたダメージの半分を経験値にします。",
+		"exp_add(hook_unit(), hook_amount() * 0.5)"],
 	["terrain", "battle_weather()", "戦闘開始時の天気IDを文字列で返します。add_terrain_effect(効果ID, 重数) で登録済みの地形効果を指定します。",
 		'if battle_weather() == "rain" then\n    add_terrain_effect("slow", 1)\nend'],
 	["terrain", "log(message)", "文字列または数値をログに出します。戻り値なし。terrain_id は現在の地形IDです。",
