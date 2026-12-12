@@ -5,6 +5,7 @@ const MENU_PATH := "res://scripts/strategy/cutscene_inspector_menus.json"
 var board: Variant
 var menus: Dictionary
 var strip := Control.new()
+var time_area := MarginContainer.new()
 var presets: Button
 var effects: Button
 var title: HBoxContainer
@@ -27,15 +28,18 @@ func setup(editor: Control, scroll: ScrollContainer) -> void:
 	add_theme_constant_override("separation", 0)
 	var top := HBoxContainer.new()
 	top.name = &"StoryInspectorTime"
-	top.add_theme_constant_override("separation", 5)
-	add_child(top)
+	top.add_theme_constant_override("separation", 6)
+	time_area.add_theme_constant_override("margin_left", 6)
+	time_area.add_theme_constant_override("margin_right", 26)
+	add_child(time_area)
+	time_area.add_child(top)
 	strip.custom_minimum_size = Vector2(86, 48)
 	strip.size_flags_horizontal = SIZE_EXPAND_FILL
 	strip.draw.connect(_draw_time)
 	strip.gui_input.connect(_scrub)
 	top.add_child(strip)
-	presets = _button(top, "☷", "プリセット", _popup.bind("preset"))
-	effects = _button(top, "＋", "フィルタ効果を追加", _popup.bind("effects"))
+	presets = _time_button(top, "プリセット", "preset")
+	effects = _time_button(top, "フィルタ効果を追加", "effects")
 	contents = scroll
 	scroll.size_flags_vertical = SIZE_EXPAND_FILL
 	add_child(scroll)
@@ -45,7 +49,7 @@ func setup(editor: Control, scroll: ScrollContainer) -> void:
 # 背景と時間帯の境界。
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("202020"))
-	draw_rect(Rect2(0, 0, size.x, 47), Color("383838"))
+	draw_rect(Rect2(0, 0, size.x - 20, 48), Color("383838"))
 
 
 # 操作列の小ボタン。未接続の処理は無効にする。
@@ -66,6 +70,35 @@ func _button(parent: Control, symbol: String, hint: String, action: Callable) ->
 		button.pressed.connect(action)
 	parent.add_child(button)
 	return button
+
+
+# 実機の上端の2ボタン。字形に依存せず一覧と追加を描く。
+func _time_button(parent: Control, hint: String, key: String) -> Button:
+	var button := _button(parent, "", hint, _popup.bind(key))
+	button.accessibility_name = hint
+	button.custom_minimum_size = Vector2(24, 24)
+	var colors := {"normal": "606060", "hover": "808080", "pressed": "a0a0a0",
+		"hover_pressed": "a0a0a0", "disabled": "484848"}
+	for state: String in colors:
+		var box := StyleBoxFlat.new()
+		box.bg_color = Color(colors[state])
+		box.border_color = Color("909090")
+		box.set_border_width_all(1)
+		button.add_theme_stylebox_override(state, box)
+	button.draw.connect(_draw_time_button.bind(button, key))
+	return button
+
+
+# 無選択時は枠を残して線を暗くする。
+func _draw_time_button(button: Button, key: String) -> void:
+	var ink := Color("909090") if button.disabled else Color.WHITE
+	if key == "effects":
+		button.draw_rect(Rect2(11, 6, 2, 12), ink)
+		button.draw_rect(Rect2(6, 11, 12, 2), ink)
+	else:
+		for y in [5, 12, 19]:
+			button.draw_circle(Vector2(5, y), 2.5, ink, true, -1, true)
+			button.draw_rect(Rect2(9, y - 1, 11, 2), ink)
 
 
 # 選択解除時は前のボタンを参照しない。
@@ -186,28 +219,41 @@ func _stamp(at: float) -> String:
 	return "%02d:%02d.%02d" % [floori(ticks / 6000.0), floori(ticks / 100.0) % 60, ticks % 100]
 
 
-# 青帯と赤い再生線、左にコマ番号、右に経過時間を描画する。
+# 帯の先頭と最終コマの間を描く。描画とマウス入力の両方で同じ幅を使う。
+func _time_width() -> float:
+	return maxf(1, strip.size.x - 13)
+
+
 func _draw_time() -> void:
-	var width := strip.size.x - 18.0
-	strip.draw_rect(Rect2(9, 17, width, 13), Color("202020"))
+	var width := _time_width()
+	strip.draw_rect(Rect2(6, 11, width, 19), Color("202020"))
+	var playhead := -1.0
 	var left := "---- / ----"
 	var right := "--:--.-- / --:--.--"
 	if duration > 0.0:
-		strip.draw_rect(Rect2(9, 18, width, 11), Color("3040c8"))
-		var x: float = 9.0 + width * elapsed / duration
-		strip.draw_line(Vector2(x, 10), Vector2(x, 31), Color("bd5858"))
+		var start_color := Color("3040e0")
+		var end_color := Color("2030c0")
+		strip.draw_polygon(PackedVector2Array([Vector2(6, 19), Vector2(6 + width, 19),
+			Vector2(6 + width, 30), Vector2(6, 30)]),
+			PackedColorArray([start_color, end_color, end_color, start_color]))
 		var total := maxi(1, roundi(duration * board.MARKER_FPS))
 		var current := mini(total, 1 + floori(elapsed * board.MARKER_FPS + 0.00001))
+		playhead = 6.0 + roundf(width * elapsed / duration)
 		left = "%d / %d" % [current, total]
 		right = _stamp(elapsed) + " / " + _stamp(duration)
 		if frames:
 			right = "%d / %d" % [roundi((start + elapsed) * board.MARKER_FPS), roundi((start + duration) * board.MARKER_FPS)]
-	for x in [9.0, width + 9.0]:
-		strip.draw_colored_polygon(PackedVector2Array([Vector2(x - 6, 11), Vector2(x + 6, 11), Vector2(x, 17)]), Color("999999"))
-	var font := get_theme_default_font()
-	strip.draw_string(font, Vector2(9, 43), left, HORIZONTAL_ALIGNMENT_LEFT, width if width < 200 else width - 130, 12)
-	if width >= 200:
-		strip.draw_string(font, Vector2(9, 43), right, HORIZONTAL_ALIGNMENT_RIGHT, width, 12)
+	for x in [6.0, width + 6.0]:
+		strip.draw_rect(Rect2(x, 19, 1, 11), Color("909090"))
+		strip.draw_colored_polygon(PackedVector2Array([Vector2(x - 6, 12), Vector2(x + 7, 12), Vector2(x + 0.5, 19)]), Color("a0a0a0"))
+	if playhead >= 0:
+		strip.draw_rect(Rect2(playhead, 11, 1, 19), Color("b53245"))
+	var font := preload("cutscene_ui_font.gd").regular()
+	var left_size := font.get_string_size(left, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+	var right_size := font.get_string_size(right, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+	strip.draw_string(font, Vector2(6, 43), left, HORIZONTAL_ALIGNMENT_LEFT, width, 13)
+	if width >= left_size + right_size + 6:
+		strip.draw_string(font, Vector2(6, 43), right, HORIZONTAL_ALIGNMENT_RIGHT, width, 13)
 
 
 # 時間帯内で位置を指定し、ドラッグは端で止める。
@@ -218,7 +264,7 @@ func _scrub(event: InputEvent) -> void:
 		board.pause()
 	elif not (event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT):
 		return
-	var ratio := clampf((event.position.x - 9) / (strip.size.x - 18), 0, 1)
+	var ratio := clampf((event.position.x - 6) / _time_width(), 0, 1)
 	var count := maxi(1, roundi(duration * board.MARKER_FPS))
 	var frame := mini(count - 1, roundi(ratio * count))
 	board.seek(start + float(frame) / board.MARKER_FPS)
@@ -258,7 +304,7 @@ func _command(id: int) -> void:
 # 右クリックしたウィンドウで配置操作も行える。
 func open_context() -> void:
 	var hover := get_window().gui_get_hovered_control()
-	if hover and (hover == strip or hover == presets or hover == effects or hover == strip.get_parent()):
+	if hover and (hover == time_area or time_area.is_ancestor_of(hover)):
 		_popup("time")
 	elif hover and title and (hover == title or title.is_ancestor_of(hover)):
 		_popup("title")
