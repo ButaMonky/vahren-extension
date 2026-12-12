@@ -15,6 +15,7 @@ allow: prototypes/09_strategy/native/godot/audio_native.h
 allow: prototypes/09_strategy/native/godot/register_types.cpp
 allow: prototypes/09_strategy/bin/libbattle.windows.x86_64.dll
 allow: prototypes/09_strategy/scripts/strategy/cutscene_canvas.gd
+allow: prototypes/09_strategy/scripts/strategy/cutscene_editor.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_sample.gd
 allow: prototypes/09_strategy/tests/check_cutscene_native_audio_effects.gd
 allow: prototypes/09_strategy/tests/check_cutscene_native_audio_effects.gd.uid
