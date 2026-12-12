@@ -12,6 +12,7 @@ const StrategyData := preload("res://scripts/strategy/strategy_data.gd")
 const StrategyCore := preload("res://scripts/strategy/core.gd")
 const CpuQuick := preload("res://scripts/strategy/cpu_quick.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
+const Authoring := preload("res://scripts/strategy/scenario_authoring.gd")
 
 const RECRUIT_RULE := "local ids = filter(list_candidates(), function(id) return id ~= \"p27\" end)\nreturn sort_by(ids, function(id) return -person_get(id, \"level\") end)"
 const HIRE_RULE := "if person_get(list_person(), \"level\") < 3 then return filter(list_candidates(), function(t) return t ~= \"soldier\" end) end"
@@ -187,6 +188,10 @@ func _load_checks() -> void:
 	_check(StrategyCore.list_rules_problem({"hire": "return nil -- " + "あ".repeat(30000)}).contains("64 KiB"), "64 KiB 超えは誤り")
 	_check(StrategyCore.list_rules_problem({"hire": "return (("}).contains("文法"), "文法の誤りは誤り")
 	_check(StrategyCore.list_rules_problem({"recruit": "return nil", "hire": "return (("}).contains("hire"), "どの規則の誤りかが分かる")
+	# 作品の検査（validate）でも同じ理由で止まる。規則の無い作品・正しい規則の作品は通る
+	var base_problem := Authoring.validate(_scenario())
+	_check(Authoring.validate(_scenario({"recruit": RECRUIT_RULE, "hire": HIRE_RULE})) == base_problem, "正しい規則の作品は検査の結果が変わらない")
+	_check(Authoring.validate(_scenario({"hire": "return (("})).contains("hire"), "作品の検査で規則の文法の誤りが分かる")
 	# 誤りのある作品でも遊びは止まらない：規則を使わず今のまま
 	var bad = _core({"recruit": "return {}", "zzz": "x"})
 	_check(_ids(bad.recruit_candidates("b01", "blue")) == _ids(bad.persons_in("b01", "")), "検査に通らない作品は規則を使わない")
