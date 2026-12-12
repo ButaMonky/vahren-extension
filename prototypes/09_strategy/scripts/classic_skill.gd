@@ -297,7 +297,7 @@ const PX_PER_TILE := 32.0
 
 # 技の入口から辿れる部品を、ほかの技の部品も含めて番号を振った一覧にする（輪は同じ番号を指す）。
 # 戻り値：{"entry": 0, "parts": [部品の辞書…], "next": [[部品の番号, 一覧の番号, [行き先の番号…]]…],
-#          "check": px, "range_min": px, "mp": 数}。形や参照が誤りなら空の辞書。
+#          "check": px, "range_min": px, "mp": 数, "names": ["技ID#部品名"…（番号の順）]}。形や参照が誤りなら空の辞書。
 # skill_id は skill 自身の技ID（「技ID#部品名」で自分を指す参照のため）。
 static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary) -> Dictionary:
 	if not shape_problem(skill).is_empty() or not reference_problem(skill, skills).is_empty():
@@ -337,7 +337,7 @@ static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary) -> 
 		parts.append(owner_skill.parts[pieces[1]])
 	var entry: Dictionary = parts[0]
 	return {"entry": 0, "parts": parts, "next": links, "check": float(entry.get("check", entry.get("range", 0.0))),
-		"range_min": float(entry.get("range_min", 0.0)), "mp": float(entry.get("mp", 0.0))}
+		"range_min": float(entry.get("range_min", 0.0)), "mp": float(entry.get("mp", 0.0)), "names": order}
 
 
 # 部品1つを C++ の add_classic_part の辞書にする。attr は属性の名前 → 番号の表で直す（無い名前は属性なし）。
@@ -367,3 +367,138 @@ static func reach_tiles(skill: Dictionary) -> float:
 		return 0.0
 	var entry: Dictionary = parts[skill.entry]
 	return float(entry.get("check", entry.get("range", 0.0))) / PX_PER_TILE
+
+
+# ---------- エディターの欄のまとまりと「Lua で書くと」（#1497 段階7） ----------
+# FIELDS を上から読み、この欄から次のまとまりが始まる。[始まりの欄, まとまりの名前]
+const GROUP_STARTS := [["func", "基本"], ["hard", "当たり方"], ["next", "つなぎ"], ["rush", "弾の出し方"],
+	["allfunc", "回復"], ["movetype", "動きの型"], ["resize_interval", "見た目"], ["summon_level", "大きな機能"]]
+# 戦闘で効くようになった段階（これより後の段階の欄は保存だけ）。
+const WORKING_STAGE := 2
+const LUA_KEYWORDS := ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if",
+	"in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"]
+
+
+# 欄のまとまり：[{"name": まとまりの名前, "stage": 段階, "fields": [FIELDS の行…]}…]（FIELDS の順）。
+static func field_groups() -> Array:
+	var starts := {}
+	for row: Array in GROUP_STARTS:
+		starts[row[0]] = row[1]
+	var groups: Array = []
+	for row: Array in FIELDS:
+		if starts.has(row[0]) or groups.is_empty():
+			groups.append({"name": starts.get(row[0], "基本"), "stage": int(row[3]), "fields": []})
+		groups[-1].fields.append(row)
+	return groups
+
+
+# 入口から同じ技の部品を辿った順（入口が先頭）。辿れない部品は名前の順で後ろに足す。
+static func part_order(skill: Dictionary, skill_id := "") -> Array[String]:
+	var parts: Dictionary = skill.get("parts", {}) if skill.get("parts") is Dictionary else {}
+	var order: Array[String] = []
+	var entry := String(skill.get("entry", ""))
+	if parts.has(entry):
+		order.append(entry)
+	var cursor := 0
+	while cursor < order.size():
+		var part: Variant = parts[order[cursor]]
+		cursor += 1
+		if not part is Dictionary:
+			continue
+		for list: String in NEXT_LISTS:
+			var refs: Variant = part.get(list)
+			if not refs is Array:
+				continue
+			for ref: Variant in refs:
+				var name := own_part(String(ref), skill_id)
+				if not name.is_empty() and parts.has(name) and not name in order:
+					order.append(name)
+	var rest: Array[String] = []
+	for name: Variant in parts:
+		if not String(name) in order:
+			rest.append(String(name))
+	rest.sort()
+	order.append_array(rest)
+	return order
+
+
+# 参照が同じ技の部品なら部品名、別の技の部品なら空。
+static func own_part(ref: String, skill_id: String) -> String:
+	var pieces := split_ref(ref)
+	if pieces[0].is_empty() or (not skill_id.is_empty() and pieces[0] == skill_id):
+		return pieces[1]
+	return ""
+
+
+# 保存された技を §4 の Lua の書き方の文字にする（読み取り専用の表示用。Lua → データは作らない）。
+# 部品は入口から辿った順に shot{...} で作り、つなぎは「部品:next{...}」、別の技の部品は skill_part("技ID#部品名")。
+static func lua_text(skill: Dictionary, skill_id: String) -> String:
+	var parts: Dictionary = skill.get("parts", {}) if skill.get("parts") is Dictionary else {}
+	var lines: Array[String] = []
+	lines.append("-- 原作式の技「%s」（%s）" % [String(skill.get("name", "")), skill_id])
+	var order := part_order(skill, skill_id)
+	for name: String in order:
+		var part: Dictionary = parts[name] if parts[name] is Dictionary else {}
+		if String(part.get("note", "")) != "":
+			lines.append("-- %s" % String(part.note).replace("\n", " "))
+		var items: Array[String] = []
+		for row: Array in FIELDS:
+			if part.has(row[0]) and row[2] != "refs":
+				items.append("%s = %s" % [_lua_key(row[0]), _lua_value(part[row[0]])])
+		var unknown: Array[String] = []
+		for key: Variant in part:
+			if key is String and not key in PART_META and field(key).is_empty():
+				unknown.append(key)
+		unknown.sort()
+		for key: String in unknown:
+			items.append("%s = %s" % [_lua_key(key), _lua_value(part[key])])
+		lines.append("local %s = shot{ %s }" % [_lua_var(name), ", ".join(items)])
+	for name: String in order:
+		var part: Dictionary = parts[name] if parts[name] is Dictionary else {}
+		for list: String in NEXT_LISTS:
+			var refs: Variant = part.get(list)
+			if not refs is Array or refs.is_empty():
+				continue
+			var targets: Array[String] = []
+			for ref: Variant in refs:
+				var own := own_part(String(ref), skill_id)
+				targets.append(_lua_var(own) if not own.is_empty() and parts.has(own) else "skill_part(%s)" % _lua_value(String(ref)))
+			lines.append("%s:%s{ %s }" % [_lua_var(name), list, ", ".join(targets)])
+	if parts.has(String(skill.get("entry", ""))):
+		lines.append("fire(%s)" % _lua_var(String(skill.entry)))
+	return "\n".join(lines) + "\n"
+
+
+static func _lua_var(part_name: String) -> String:
+	return "p_" + part_name
+
+
+static func _lua_key(key: String) -> String:
+	if key.is_valid_ascii_identifier() and not key in LUA_KEYWORDS:
+		return key
+	return "[%s]" % _lua_value(key)
+
+
+static func _lua_value(value: Variant) -> String:
+	if value is bool:
+		return "true" if value else "false"
+	if value is int:
+		return str(value)
+	if value is float:
+		return str(int(value)) if is_finite(value) and value == floorf(value) and absf(value) < 1e15 else str(value)
+	if value is String:
+		return "\"%s\"" % value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+	if value is Array:
+		var items: Array[String] = []
+		for item: Variant in value:
+			items.append(_lua_value(item))
+		return "{%s}" % ", ".join(items)
+	if value is Dictionary:
+		var items: Array[String] = []
+		var keys: Array = value.keys()
+		if value.has("type") and value.has("pct"):
+			keys = ["type", "pct"] + keys.filter(func(k): return not k in ["type", "pct"])
+		for key: Variant in keys:
+			items.append("%s = %s" % [_lua_key(str(key)), _lua_value(value[key])])
+		return "{%s}" % ", ".join(items)
+	return "nil"

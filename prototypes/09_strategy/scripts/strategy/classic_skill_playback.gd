@@ -1,0 +1,112 @@
+# 原作式の技の下見（#1497 段階7）：小さな戦場で撃ち手が的へ技を使い、弾の位置と当たりを刻みごとに記録する。
+# 弾の動きと当たりは本番の戦闘と同じ C++ に任せ、ここでは画面用の位置だけを取る。作者の Lua は動かさない。
+extends RefCounted
+
+const Skill := preload("res://scripts/combat_skill.gd")
+const Classic := preload("res://scripts/classic_skill.gd")
+const FRAMES := 150          # 5秒ぶん（1秒30刻み）
+const TICK_RATE := 30
+const CASTER_X := 2.5
+const MARGIN := 4
+const EVENT_HIT := 0
+const EVENT_STRIDE := 5
+const TARGET_HP := 100000.0
+
+var problem := ""
+var board := Vector2i.ZERO
+var caster := Vector2.ZERO
+var target := Vector2.ZERO
+# 刻みごとの弾：8つ組（部品の番号・x・y（マス）・向きx・向きy・幅・高さ（px）・撃った人）。
+var frames: Array[PackedFloat32Array] = []
+# 刻みごとの、そこまでの当たりの数。
+var hits := PackedInt32Array()
+# 部品の番号 → 「技ID#部品名」。
+var names := PackedStringArray()
+var _skill_id := ""
+
+
+# skills は作品の battle_skills 全体（別の技の部品を辿るため）。attr_index は属性の名前 → 番号。
+func _init(skill: Dictionary, skill_id: String, skills: Dictionary, attr_index := {}) -> void:
+	_skill_id = skill_id
+	if not ClassDB.class_exists(&"BattleNative") or not ClassDB.class_has_method(&"BattleNative", &"add_classic_skill"):
+		problem = "戦闘の部品が原作式の技に対応していないため、再生できません。"
+		return
+	var all := skills.duplicate()
+	all[skill_id] = skill
+	var flat := Classic.resolve(skill, skill_id, all)
+	if flat.is_empty():
+		problem = "部品の形かつなぎに誤りがあるため、再生できません。"
+		return
+	for key: String in flat.get("names", []):
+		names.append(key)
+	var reach := maxf(1.0, float(flat.check) / Classic.PX_PER_TILE)
+	var near := float(flat.range_min) / Classic.PX_PER_TILE
+	var distance := clampf(reach * 0.75, minf(near + 0.5, reach), reach)
+	caster = Vector2(CASTER_X, 0)
+	target = caster + Vector2(distance, 0)
+	board = Vector2i(ceili(target.x + reach) + MARGIN, ceili(reach) + MARGIN)
+	caster.y = board.y * 0.5
+	target.y = caster.y
+	_run(skill, flat, attr_index)
+
+
+func _run(skill: Dictionary, flat: Dictionary, attr_index: Dictionary) -> void:
+	var battle: Object = ClassDB.instantiate("BattleNative")
+	var heights := PackedInt32Array()
+	heights.resize(board.x * board.y)
+	var walk := PackedByteArray()
+	walk.resize(heights.size())
+	walk.fill(1)
+	var costs := PackedInt32Array()
+	costs.resize(heights.size())
+	costs.fill(10)
+	var effects := PackedInt32Array()
+	effects.resize(heights.size())
+	battle.set_map(board.x, board.y, heights, walk, costs, effects)
+	battle.set_rules({"tick_rate": TICK_RATE, "time_limit_sec": 1800, "max_step": 6})
+	var shooter_def := Skill.apply({"hp": 1000, "atk": 30, "def": 0, "radius": 0.3, "speed": 0.0, "cooldown": 1.0}, skill)
+	var shooter: int = battle.add_unit_type(shooter_def)
+	var idle: int = battle.add_unit_type({"hp": TARGET_HP, "atk": 0, "def": 0, "radius": 0.3, "speed": 0.0, "range": 0.0})
+	var numbers := PackedInt32Array()
+	for part: Dictionary in flat.parts:
+		numbers.append(battle.add_classic_part(Classic.native_part(part, attr_index)))
+	for link: Array in flat.next:
+		var targets := PackedInt32Array()
+		for to: int in link[2]:
+			targets.append(numbers[to])
+		battle.set_classic_part_next(numbers[link[0]], link[1], targets)
+	var skill_number: int = battle.add_classic_skill(numbers[0])
+	if skill_number < 0 or not battle.set_unit_type_classic_skill(shooter, skill_number, float(flat.range_min), float(flat.check)):
+		problem = "技を撃ち手に持たせられなかったため、再生できません。"
+		return
+	battle.begin(1497)
+	battle.add_squad(0, shooter, caster, Vector2.RIGHT)
+	battle.add_squad(1, idle, target, Vector2.LEFT)
+	battle.finish_setup()
+	battle.set_auto_team(0, false)
+	battle.set_auto_team(1, false)
+	var total := 0
+	for i in FRAMES:
+		battle.step()
+		frames.append(battle.get_classic_shots())
+		var events: PackedFloat32Array = battle.get_events()
+		for k in range(0, events.size(), EVENT_STRIDE):
+			if int(events[k]) == EVENT_HIT and int(events[k + 1]) == 0:
+				total += 1
+		hits.append(total)
+
+
+# 部品の番号を画面に出す名前にする（同じ技の部品は部品名だけ）。
+func part_label(number: int) -> String:
+	if number < 0 or number >= names.size():
+		return "?"
+	var pieces := Classic.split_ref(names[number])
+	return pieces[1] if pieces[0] == _skill_id else names[number]
+
+
+# その刻みまでに出た弾の数（同じ刻みに見えている弾の数の最大）。
+func most_shots() -> int:
+	var most := 0
+	for shots: PackedFloat32Array in frames:
+		most = maxi(most, shots.size() / 8)
+	return most
