@@ -26,9 +26,10 @@ const PARAM_KEYS := {
 	"status_added": ["status"], "status_removed": ["status"],
 	"area_enter": ["area"], "area_exit": ["area"],
 	"touch": ["distance", "to", "origin", "same_origin", "side"],
+	"cast": ["skill"],
 	"event_done": ["event"],
 }
-const ALL_PARAM_KEYS := ["percent", "status", "area", "distance", "to", "origin", "same_origin", "side", "event"]
+const ALL_PARAM_KEYS := ["percent", "status", "area", "distance", "to", "origin", "same_origin", "side", "skill", "event"]
 const STATE_IDS := {"hp_below": true, "status_added": true, "status_removed": true, "area_enter": true,
 	"area_exit": true, "touch": true}
 const TOUCH_PAIR_LIMIT := 4096       # 1刻みに比べる「触れた」の組の数
@@ -39,12 +40,13 @@ const QUEUE_KEYS := ["on", "unit", "other", "amount", "detail", "reg"]
 # 戦闘のイベントの要求（段階 H4、§4・§6）。待っている要求は最大 EVENT_LIMIT 件。
 const EVENT_LIMIT := 16
 const EVENT_KEYS := ["seq", "name", "unit", "watcher", "skill", "origin", "tick"]
-# 英字の ID → 日本語の名前（H1 の6つ・H2 の6つ・H4 の1つ）。Lua・データはどちらでも書ける。保存・内部は ID にそろえる。
+# 英字の ID → 日本語の名前（H1 の6つ・H2 の6つ・H3 の2つ・H4 の1つ）。Lua・データはどちらでも書ける。保存・内部は ID にそろえる。
 const NAMES := {
 	"fallen": "倒れた", "kill": "敵を倒した", "attacked": "攻撃を受けた", "hit": "攻撃を当てた",
 	"summoned": "召喚した", "level_up": "レベルが上がった",
 	"hp_below": "体力が○％を切った", "status_added": "状態が付いた", "status_removed": "状態が外れた",
 	"area_enter": "区域に入った", "area_exit": "区域を出た", "touch": "触れた",
+	"cast": "技を使った", "endured": "踏みとどまった",
 	"event_done": "イベントが終わった",
 }
 
@@ -122,7 +124,7 @@ static func _label(value: Variant) -> bool:
 
 
 # 合図 on の条件の欄 raw を整える（保存・照合用の正しい形）。誤りなら null。
-#   hp_below：percent（1〜99、必須）。status_*：status（省略＝どれでも）。area_*：area（必須）。
+#   hp_below：percent（1〜99、必須）。status_*：status（省略＝どれでも）。cast：skill（技の ID、省略＝どれでも）。area_*：area（必須）。
 #   touch：distance（0〜20、既定 0.5）・相手の指定は to／origin／same_origin のどれか1つまで（side は to 以外と組める。
 #   指定が1つも無ければ side の既定は "enemy"）。ほかの合図は欄を持てない。
 static func normalize_params(on: String, raw: Variant) -> Variant:
@@ -135,6 +137,11 @@ static func normalize_params(on: String, raw: Variant) -> Variant:
 			return null
 	var out := {}
 	match on:
+		"cast":
+			if src.has("skill"):
+				if not _label(src.skill):
+					return null
+				out["skill"] = String(src.skill)
 		"event_done":
 			if src.has("event"):
 				if not _label(src.event):

@@ -391,6 +391,7 @@ local HOOK_IDS = {
     area_enter = "area_enter", area_exit = "area_exit", touch = "touch",
     ["体力が○％を切った"] = "hp_below", ["状態が付いた"] = "status_added", ["状態が外れた"] = "status_removed",
     ["区域に入った"] = "area_enter", ["区域を出た"] = "area_exit", ["触れた"] = "touch",
+    cast = "cast", endured = "endured", ["技を使った"] = "cast", ["踏みとどまった"] = "endured",
     event_done = "event_done", ["イベントが終わった"] = "event_done",
 }
 -- 様子の合図（段階 H2）の条件の欄。watch の4つ目の表に書ける（合図ごとに使えるものだけ）。
@@ -398,9 +399,10 @@ local HOOK_PARAMS = {
     hp_below = {percent = true}, status_added = {status = true}, status_removed = {status = true},
     area_enter = {area = true}, area_exit = {area = true},
     touch = {distance = true, to = true, origin = true, same_origin = true, side = true},
+    cast = {skill = true},
     event_done = {event = true},
 }
-local HOOK_PARAM_ORDER = {"percent", "status", "area", "distance", "to", "origin", "same_origin", "side", "event"}
+local HOOK_PARAM_ORDER = {"percent", "status", "area", "distance", "to", "origin", "same_origin", "side", "skill", "event"}
 local function whole(value, low, high)
     return type(value) == "number" and value == value and value % 1 == 0 and value >= low and value <= high
 end
@@ -414,6 +416,7 @@ local function check_params(id, params)
     end
     if params.status ~= nil and not label_ok(params.status) then error("status は1〜64バイトの文字で指定してください", 3) end
     if params.event ~= nil and not label_ok(params.event) then error("event は1〜64バイトの文字で指定してください", 3) end
+    if params.skill ~= nil and not label_ok(params.skill) then error("skill は1〜64バイトの技の ID で指定してください", 3) end
     if id == "area_enter" or id == "area_exit" then
         if not label_ok(params.area) then error("区域の合図には area（区域の名前）が要ります", 3) end
     end

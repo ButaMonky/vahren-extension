@@ -216,7 +216,10 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return _valid_classic(value)
 	# 常に効く技（#1539）：攻撃の形を持たず、合図 hooks だけを持つ。
 	if value.get("kind") == "passive":
-		return _valid_passive(value)
+		return _valid_passive(value, effect_defs)
+	# 常にかかる状態 statuses（#1539 段階 H3）は常に効く技だけ。
+	if value.has("statuses"):
+		return false
 	# 合図（#1539）：どの種類の技にも書ける。
 	if value.has("hooks") and not Hooks.valid_entries(value.hooks, true, HitLua.SOURCE_LIMIT):
 		return false
@@ -374,16 +377,46 @@ static func _valid_classic(value: Dictionary) -> bool:
 	return Classic.shape_problem(value).is_empty()
 
 
-# 常に効く技 passive（#1539 段階 H1）：name・kind・hooks（1件以上）だけ。攻撃・補助の欄・on_hit_lua・timer_lua・rewind_lua は誤り
-#   （動く時が無いため）。statuses は段階 H3 から。
-const PASSIVE_KEYS := ["name", "kind", "hooks", "description"]
+# 常に効く技 passive（#1539 段階 H1・H3）：name・kind・hooks・statuses だけ。攻撃・補助の欄・on_hit_lua・timer_lua・rewind_lua は誤り
+#   （動く時が無いため）。hooks か statuses の少なくとも一方が要る（statuses だけの passive は H3 から正しい）。
+const PASSIVE_KEYS := ["name", "kind", "hooks", "statuses", "description"]
+const PASSIVE_STATUS_LIMIT := 8
+const PASSIVE_STACKS_MAX := 16
 
 
-static func _valid_passive(value: Dictionary) -> bool:
+static func _valid_passive(value: Dictionary, effect_defs: Variant = null) -> bool:
 	for key: Variant in value:
 		if not key is String or not PASSIVE_KEYS.has(key):
 			return false
-	return value.has("hooks") and Hooks.valid_entries(value.hooks, false, HitLua.SOURCE_LIMIT)
+	if not value.has("hooks") and not value.has("statuses"):
+		return false
+	# statuses があれば hooks は空でもよい。無ければ1件以上要る。
+	if value.has("hooks") and not Hooks.valid_entries(value.hooks, value.has("statuses"), HitLua.SOURCE_LIMIT):
+		return false
+	return not value.has("statuses") or passive_statuses_problem(value.statuses, effect_defs).is_empty()
+
+
+# 常に効く技の statuses（#1539 段階 H3）：[{"id": 状態ID, "stacks": 1〜16}]（1〜8件）。状態は続く時間を持つ作品の状態
+#   （on_hit_effect_ids と同じ条件）。同じ状態を2回書くのは誤り。誤りを1つ返す。空なら正しい。
+static func passive_statuses_problem(rows: Variant, effect_defs: Variant) -> String:
+	if not rows is Array or (rows as Array).is_empty() or (rows as Array).size() > PASSIVE_STATUS_LIMIT:
+		return "常にかかる状態は1〜%d件の配列で書いてください。" % PASSIVE_STATUS_LIMIT
+	var seen := {}
+	for row: Variant in rows:
+		if not row is Dictionary:
+			return "常にかかる状態の1件は {\"id\": 状態ID, \"stacks\": 重ね数} で書いてください。"
+		for key: Variant in row:
+			if not key in ["id", "stacks"]:
+				return "常にかかる状態に知らない欄 %s があります。" % str(key)
+		var id: Variant = row.get("id")
+		if not id is String or not buff_status_known(id, effect_defs):
+			return "常にかかる状態「%s」は、続く時間を持つ作品の状態にしてください。" % str(id)
+		if seen.has(id):
+			return "常にかかる状態「%s」が2回あります。" % id
+		seen[id] = true
+		if row.has("stacks") and not _whole_within(row.stacks, 1, PASSIVE_STACKS_MAX):
+			return "常にかかる状態の重ね数は1〜%dです。" % PASSIVE_STACKS_MAX
+	return ""
 
 
 # 補助の技（ally_buff）だけの欄。攻撃用の状態・誤射・経験値の奪取は持てない。
@@ -1204,7 +1237,11 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("hooks")
 	# 常に効く技は攻撃の形を変えない（兵種の普通の攻撃のまま、合図だけを足す）。
 	if skill.get("kind") == "passive":
-		copy["hooks"] = (skill.hooks as Array).duplicate(true)
+		if skill.has("hooks") and not (skill.hooks as Array).is_empty():
+			copy["hooks"] = (skill.hooks as Array).duplicate(true)
+		copy.erase("passive_statuses")
+		if skill.has("statuses"):
+			copy["passive_statuses"] = (skill.statuses as Array).duplicate(true)
 		return copy
 	if skill.has("hooks"):
 		copy["hooks"] = (skill.hooks as Array).duplicate(true)
