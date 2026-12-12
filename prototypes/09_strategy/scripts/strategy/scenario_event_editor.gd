@@ -634,6 +634,11 @@ func _rebuild() -> void:
 		"dialogue":
 			_dialogue_editor(n)
 			_button(_fields, "会話を演出に複製…", _offer_dialogue_shot.bind(n))
+			# #1177：複製した演出と元の会話は本文を別々に持つ。あとから開いても分かるように常に書いておく。
+			var copy_note := _label(_fields, "演出に複製した場面とこの会話は、本文を別々に持ちます。片方を直しても、もう片方は変わりません。"
+				+ "遊ぶときに使われるのは、前の場面や［最初の場面］からつながっている方です（場面名の上の案内で確かめられます）。", 14)
+			copy_note.name = &"ScenarioDialogueCopyNote"
+			copy_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			_link(n, "クリック後", "next")
 		"choice":
 			_multiline("質問", n.text, func(t: String): n.text = t)
@@ -694,6 +699,11 @@ func _scene_route_note() -> void:
 	var note := _label(_fields, "", 14)
 	note.name = &"EventSceneRoute"
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# #1177：冒頭からつながっている場面には、どこから進んでくるかを出す。元の会話と演出への複製のどちらが遊ぶ流れにあるか見分けられる。
+	var entrances := _label(_fields, "", 14)
+	entrances.name = &"EventSceneEntrances"
+	entrances.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	entrances.add_theme_color_override("font_color", Color("#9fd3a8"))
 	_update_scene_route_note()
 
 
@@ -708,6 +718,10 @@ func _update_scene_route_note() -> void:
 	var part := lost and not Composition.referrer(scenario, event.id, node.id).is_empty()
 	note.visible = lost
 	note.text = ("◇ " if part else "⚠ ") + unreachable_note(event, node.id) if lost else ""
+	var entrances := _fields.get_node_or_null(^"EventSceneEntrances") as Label
+	if entrances != null:
+		entrances.visible = not lost
+		entrances.text = "" if lost else "冒頭からつながっています。この場面へ進む入口：%s" % "・".join(_entrances(event, node.id))
 	if part or not lost:
 		note.remove_theme_color_override("font_color")
 	else:
@@ -821,7 +835,9 @@ func _copy_dialogue_shot(node: Dictionary, prefer_rig: bool) -> void:
 	event.nodes.insert(insert_at, copy)
 	select_node(insert_at)
 	_changed()
-	_status.text = "演出に複製しました。再生に使うには前の場面からこの演出へつないでください。"
+	var entrances := _entrances(event, String(node.id))
+	var now := "今は %s から元の会話へ進みます。" % "・".join(entrances) if not entrances.is_empty() else ""
+	_status.text = "演出に複製しました。%s再生に使うには、前の場面の［クリック後］などの行き先をこの演出に変えてください。" % now
 
 
 # 音声の参照は台詞と一緒に保存し、選んだ行だけを試聴できる。
