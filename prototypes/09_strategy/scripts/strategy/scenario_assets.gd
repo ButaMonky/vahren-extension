@@ -40,7 +40,7 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 		if kind in ["frame_png", "gpu_font", "dialogue_audio"] and not _exists(_source_path(ref), kind):
 			problem = "%s の素材を開けません：%s" % [ref.label, ref.path]
 			return ERR_INVALID_DATA
-		if _checks_shot_image(ref):
+		if _checks_image_content(ref):
 			var source := _source_path(ref)
 			if _exists(source, "image") and not _checked_image(source, image_checks):
 				problem = "%s の画像を開けません：%s" % [ref.label, ref.path]
@@ -135,7 +135,7 @@ func resolve(data: Dictionary, root: String, allow_missing := false, check_map_h
 		var kind: String = ref.get("pack_kind", ref.kind)
 		if not ref.path.begins_with(PREFIX):
 			continue
-		if (kind in ["frame_png", "gpu_font", "dialogue_audio"] or _checks_shot_image(ref)
+		if (kind in ["frame_png", "gpu_font", "dialogue_audio"] or _checks_image_content(ref)
 				or _checks_timeline_audio(ref)) and _embedded_asset_missing(ref, resolved, kind, image_checks, audio_checks):
 			if allow_missing:
 				has_missing = true
@@ -149,7 +149,7 @@ func _embedded_asset_missing(ref: Dictionary, resolved: String, kind: String,
 	var missing_only: bool = problem == "作品のフォルダーに素材が見つかりません：" + ref.path
 	if not problem.is_empty() and not missing_only:
 		return false
-	if _checks_shot_image(ref):
+	if _checks_image_content(ref):
 		return not missing_only and not _checked_image(resolved, image_checks)
 	if _checks_timeline_audio(ref):
 		return not missing_only and Timing.audio_source_state(resolved, audio_checks) != Timing.AUDIO_READABLE
@@ -193,7 +193,7 @@ static func _missing_references(refs: Array[Dictionary], root: String, audio_che
 				_add_missing(result, unavailable, root)
 		elif not _exists(source, ref.get("pack_kind", ref.kind)):
 			_add_missing(result, ref, root)
-		elif _checks_shot_image(ref) and not _checked_image(source, image_checks):
+		elif _checks_image_content(ref) and not _checked_image(source, image_checks):
 			var unreadable := ref.duplicate()
 			unreadable.image_unreadable = true
 			_add_missing(result, unreadable, root)
@@ -202,9 +202,10 @@ static func _missing_references(refs: Array[Dictionary], root: String, audio_che
 	return result
 
 
-# 戦略の演出帯には実際に読める画像が必要。同じ画像は検査の一巡につき一度だけ読む。
-static func _checks_shot_image(ref: Dictionary) -> bool:
-	return ref.kind == "image" and ref.has("track_path")
+# 演出帯と戦略画面の画像は、存在するだけでなく描画できることを確かめる。
+static func _checks_image_content(ref: Dictionary) -> bool:
+	return ref.kind == "image" and (
+		ref.has("track_path") or ref.route in ["repair_background", "repair_faction"])
 
 
 static func _checked_image(path: String, readings: Dictionary[String, bool]) -> bool:
