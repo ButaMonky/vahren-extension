@@ -141,6 +141,35 @@ static func particle_anchor_issues(shot: Dictionary, map) -> Array[String]:
 	return issues
 
 
+# 外部参照をたどらず、地図の台本自身に保存されたCPU粒子の絵だけを調べる。
+static func particle_image_issues(shot: Dictionary) -> Array[Dictionary]:
+	var issues: Array[Dictionary] = []
+	_collect_particle_image_issues(shot, [], false, issues)
+	return issues
+
+
+static func _collect_particle_image_issues(shot: Dictionary, prefix: Array, parent_locked: bool,
+		issues: Array[Dictionary]) -> void:
+	var tracks: Variant = shot.get("tracks", [])
+	if prefix.size() > Cuts.COMPOSITION_MAX_DEPTH or not tracks is Array:
+		return
+	for track: Variant in tracks:
+		if not track is Dictionary:
+			continue
+		var path := prefix.duplicate()
+		path.append(String(track.id) if track.get("id") is String else "")
+		var locked: bool = parent_locked or track.get("locked", false) == true
+		if track.get("kind") == Cuts.COMPOSITION and not track.has("shot_ref") and track.get("shot") is Dictionary:
+			_collect_particle_image_issues(track.shot, path, locked, issues)
+		elif track.get("kind") == Cuts.PARTICLE and track.get("emitter") is Dictionary and track.emitter.has("sprite"):
+			var sprite: Variant = track.emitter.sprite
+			var problem := Cuts.ParticleSprites.validate(sprite)
+			if not problem.is_empty():
+				issues.append({"track_path": path, "track_locked": locked, "sprite": sprite,
+					"repairable": not Cuts.ParticleSprites.repairable_image_problem(sprite).is_empty(),
+					"message": "帯「%s」の粒の絵：%s" % ["／".join(path), problem]})
+
+
 # 従来の演出を下に一件置き、指定のある演出を小さい順に重ねる。同値は台本の順。
 static func active_layers(cues: Array[Dictionary], at: float) -> Array[Dictionary]:
 	var legacy := {}
@@ -245,12 +274,35 @@ static func adjacent_asset_path(document_path: String, path: String, reject_link
 
 # 作品内の地図は、同じフォルダーにある素材だけを ./名前 で指す。
 # 絶対参照・ゲーム本体の参照は、通常の編集ファイルで従来どおり使う。
-static func resolve_map(map: Dictionary, map_path: String) -> Dictionary:
+static func resolve_map(map: Dictionary, map_path: String, allow_damaged_particle_images := false) -> Dictionary:
 	var result := {"relative": false, "problem": ""}
+	var particle_problem := ""
 	for shot: Dictionary in map_shots(map):
+		var issues := particle_image_issues(shot)
+		var unusable := false
+		for issue: Dictionary in issues:
+			if not allow_damaged_particle_images or not issue.repairable:
+				if particle_problem.is_empty():
+					particle_problem = "戦闘の粒子画像を開けません： " + issue.message
+				unusable = true
+				break
+		# 壊れた演出は再生できないが、同じ地図の後続の演出素材は解決しておく。
+		if unusable:
+			continue
+		var validation_shot := shot
+		if not issues.is_empty():
+			var problem := Cuts.validate(shot, true)
+			if not problem.is_empty():
+				result.problem = "戦闘の演出の参照を確認してください。 " + problem
+				return result
+			# 参照の検証に使う複製だけから画像を外し、修復する実データは保持する。
+			validation_shot = shot.duplicate(true)
+			for issue: Dictionary in issues:
+				var track := Composition.track_at_path(validation_shot, issue.track_path)
+				track.emitter.erase("sprite")
 		var tracks: Variant = shot.get("tracks", [])
 		if tracks is Array and tracks.any(func(track: Variant): return track is Dictionary and track.get("kind") == Cuts.COMPOSITION):
-			var compiled := Composition.resolve(shot, {})
+			var compiled := Composition.resolve(validation_shot, {})
 			if not compiled.problem.is_empty():
 				result.problem = "戦闘の演出の参照を確認してください。 " + compiled.problem
 				return result
@@ -268,6 +320,8 @@ static func resolve_map(map: Dictionary, map_path: String) -> Dictionary:
 			if not FileAccess.file_exists(resolved) or not _typed_asset_readable(resolved, kind):
 				result.problem = "戦闘の演出素材が見つかりません：" + resolved
 			return resolved)
+	if result.problem.is_empty():
+		result.problem = particle_problem
 	return result
 
 

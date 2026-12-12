@@ -8,6 +8,7 @@ const CONTENT_WIDTH := 560.0
 const FILTERS := {
 	"image": ["*.png ; PNG画像"],
 	"frame_png": ["*.png ; PNG画像"],
+	Assets.EMBEDDED_PARTICLE_PNG: ["*.png ; PNG画像"],
 	"gpu_font": ["*.ttf, *.otf, *.ttc ; 書体"],
 	"rig": ["*.json ; 動きの定義"],
 }
@@ -41,6 +42,9 @@ func _ready() -> void:
 			return
 		_add_text(layout, "修復した戦場を別に作り、選んだ拠点で使います。")
 	var kind := String(issue.get("kind", ""))
+	if kind == Assets.EMBEDDED_PARTICLE_PNG and issue.get("track_locked", false):
+		_add_text(layout, "鍵がかかっている帯の画像は差し替えられません。")
+		return
 	if (kind != "audio" and not FILTERS.has(kind)) or not apply_replacement.is_valid():
 		_add_text(layout, "元の設定画面で使用箇所を確認してください。")
 		return

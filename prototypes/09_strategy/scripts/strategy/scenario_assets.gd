@@ -2,6 +2,7 @@
 extends RefCounted
 
 const BATTLE_SWITCH_SLOT := "battle_map_switch"
+const EMBEDDED_PARTICLE_PNG := "embedded_particle_png"
 const Rig := preload("res://scripts/motion_rig.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Canvas := preload("cutscene_canvas.gd")
@@ -328,6 +329,14 @@ static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, p
 				issue.merge({"map_revision": raw.sha256_text(), "map_owner": Composition.UseIdentity.new(base_ref.owner),
 					"sheet_field": missing.sheet_field, "sheet_path": missing.sheet_path})
 			_add_missing(out, issue, root)
+		for issue: Dictionary in _embedded_particle_images(path, base_ref, model):
+			if not issue.repairable:
+				continue
+			issue.erase("sprite")
+			issue.map_revision = raw.sha256_text()
+			issue.map_owner = Composition.UseIdentity.new(base_ref.owner)
+			issue.original_path = stored_path(path, root)
+			out.append(issue)
 	for ref: Dictionary in _embedded_fields(path, base_ref, model):
 		var source := _embedded_source(path, ref.path)
 		var safe: bool = not ref.path.begins_with("./") or not BattleCutscene.adjacent_asset_path(path, ref.path, true).is_empty()
@@ -382,6 +391,11 @@ func _check_battle_shot_assets(path: String, map: Dictionary, allow_missing := f
 	var audio_checks := {}
 	var image_checks: Dictionary[String, bool] = {}
 	var scope := {"id": "", "slot": "", "label": "戦闘"}
+	for issue: Dictionary in _embedded_particle_images(path, scope, map):
+		if not allow_missing or not issue.repairable:
+			problem = issue.message
+			return
+		has_missing = true
 	for ref: Dictionary in _embedded_fields(path, scope, map):
 		if not _checks_timeline_audio(ref) and ref.kind != "image":
 			continue
@@ -407,6 +421,33 @@ static func _embedded_fields(path: String, base_ref: Dictionary, map: Variant = 
 	var out: Array[Dictionary] = []
 	if map == null:
 		map = JSON.parse_string(FileAccess.get_file_as_string(path))
+	for entry: Dictionary in _embedded_cutscenes(path, base_ref, map):
+		_shot_fields(out, entry.shot, entry.context)
+	return out
+
+
+# 画像本体は外部パスではなく、地図の版と帯までの経路で特定する。
+static func _embedded_particle_images(path: String, base_ref: Dictionary, map: Variant) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for entry: Dictionary in _embedded_cutscenes(path, base_ref, map):
+		for damage: Dictionary in BattleCutscene.particle_image_issues(entry.shot):
+			var issue: Dictionary = entry.context.duplicate()
+			issue.merge(damage)
+			issue.slot = JSON.stringify([base_ref.slot, entry.program, entry.index, damage.track_path])
+			issue.node = str(entry.program)
+			issue.track = entry.index
+			issue.kind = EMBEDDED_PARTICLE_PNG
+			issue.field = "particle_image"
+			issue.path = path
+			issue.label = "%s／%s" % [issue.label, damage.message]
+			issue.message = issue.label
+			out.append(issue)
+	return out
+
+
+# 外部素材と埋め込み画像を調べるときに、同じ戦場演出の使用箇所を使う。
+static func _embedded_cutscenes(path: String, base_ref: Dictionary, map: Variant) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
 	if not map is Dictionary or not map.get("gimmick_scripts", {}) is Dictionary:
 		return out
 	for program: Variant in map.get("gimmick_scripts", {}):
@@ -422,7 +463,7 @@ static func _embedded_fields(path: String, base_ref: Dictionary, map: Variant = 
 				"map_slot": base_ref.slot, "map_path": path,
 				"label": "%s／地図「%s」／ギミック「%s」の%d番目の演出" % [base_ref.label, path.get_file(), program, index + 1]}
 			context.scene_name = String(track.get("shot_name", ""))
-			_shot_fields(out, track.shot, context)
+			out.append({"shot": track.shot, "context": context, "program": program, "index": index})
 	return out
 
 
@@ -568,6 +609,10 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 		if sheet.is_empty():
 			return false
 	var found := not sheet.is_empty()
+	if issue.kind == EMBEDDED_PARTICLE_PNG:
+		if not _replace_embedded_particle(parsed, path, selected, issue, stored):
+			return false
+		found = true
 	var staged_motion: Array[String] = []
 	var audio_checks := {}
 	var image_checks: Dictionary[String, bool] = {}
@@ -611,6 +656,31 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 	for ref: Dictionary in maps:
 		if is_same(ref, selected) or (replace_all and _asset_key(_source_path(ref)) == _asset_key(path)):
 			ref.owner[ref.key] = destination
+	return true
+
+
+# 格子や支点を維持したまま、新しいPNGが元の設定で読める場合にだけ交換する。
+func _replace_embedded_particle(map: Dictionary, source: String, base_ref: Dictionary,
+		issue: Dictionary, replacement: String) -> bool:
+	var rows := _embedded_particle_images(source, base_ref, map).filter(
+		func(row: Dictionary) -> bool: return row.slot == issue.slot)
+	if rows.size() != 1 or not rows[0].repairable:
+		problem = "欠落状態が変わりました。作品の検査から選び直してください。"
+		return false
+	var row: Dictionary = rows[0]
+	if row.track_locked:
+		problem = "鍵がかかっている帯の画像は差し替えられません。"
+		return false
+	var loaded := Cuts.ParticleSprites.read_png_file(replacement)
+	problem = loaded.problem
+	if not problem.is_empty():
+		return false
+	var candidate: Dictionary = row.sprite.duplicate()
+	candidate.png = Marshalls.raw_to_base64(loaded.bytes)
+	problem = Cuts.ParticleSprites.validate(candidate)
+	if not problem.is_empty():
+		return false
+	row.sprite.png = candidate.png
 	return true
 
 
@@ -1390,7 +1460,7 @@ func _check_battle_map(path: String, allow_missing := false, check_header := fal
 	_check_battle_shot_assets(path, map, allow_missing)
 	if not problem.is_empty():
 		return
-	var resolved := BattleCutscene.resolve_map(map, path)
+	var resolved := BattleCutscene.resolve_map(map, path, allow_missing)
 	if not resolved.problem.is_empty():
 		if not allow_missing or not String(resolved.problem).begins_with("戦闘の演出素材が見つかりません："):
 			problem = _describe_missing_frame(path, resolved.problem)
