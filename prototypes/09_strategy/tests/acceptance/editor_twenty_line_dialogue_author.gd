@@ -1,8 +1,11 @@
 # 作者画面で独自の台詞を仕上げ、通常のゲーム登録で配布作品を作る。
 extends "res://tests/editor_game_launcher.gd"
 
+const ProjectEditor := preload("res://scripts/strategy/strategy_map_editor.gd")
+const Menu := preload("res://tests/strategy_menu_test_input.gd")
 const State := preload("res://scripts/strategy/scenario_authoring.gd")
 const EventEditor := preload("res://scripts/strategy/scenario_event_editor.gd")
+const Message := preload("res://scripts/strategy/cutscene_message.gd")
 const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const Cast := preload("res://tests/cutscene_person_cast_fixture.gd")
@@ -104,7 +107,9 @@ func _author() -> void:
 	var first_line: Dictionary = by_line[0]
 	if not await _reorder_and_undo(board, first_line, float(shots.duration) - 0.3):
 		return
-	var expected: Array = _stage_tracks(board.shot)
+	if not _preview_tenth(board, by_line[9]):
+		return
+	var expected: Array = _stage_tracks(board.shot).duplicate(true)
 	var capture := OS.get_environment("VAHREN_DIALOGUE_AUTHOR_CAPTURE")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
 		board.seek(float(shots.schedule[9]) + 1.0)
@@ -121,7 +126,118 @@ func _author() -> void:
 		return
 	editor.queue_free()
 	await process_frame
-	await _register_game(source_path, shots.background)
+	var repaired_path := _trial.path_join("霧の渡し場_修復済み.json")
+	if await _repair_tenth(reopened, repaired_path):
+		await _register_game(repaired_path, shots.background)
+
+
+# 下見で10行目の本文を出し切り、待ちを解除しても台本を変えない。
+func _preview_tenth(board: Control, row: Dictionary) -> bool:
+	board.seek(float(row.start))
+	if not _check(board._preview_stops.size() == 20 and board._preview_markers[9].get("text") == row.id,
+			"下見の待ち20個のうち10番目が対象の台詞を指す"):
+		return false
+	board._play.pressed.emit()
+	board.set_process(false)
+	board._process((float(board._preview_stops[9]) - board.time) * 0.5)
+	var key := "%d:%s%s" % [String(row.id).length(), row.id, Message.LINE_ID]
+	var audio: AudioStreamPlayer = board._canvas._playing.get(key)
+	if not _check(is_instance_valid(audio) and audio.playing and audio.stream is AudioStreamWAV,
+			"下見の10行目で音声プレーヤーが再生する"):
+		board.pause()
+		return false
+	# 一度に台詞の尺全体を進めると、下見の自動解除時間まで消費してしまう。
+	board._process(maxf(0.0, float(board._preview_stops[9]) - board.time) + 0.000001)
+	var held: bool = board._preview_clock.waiting and board._preview_clock.next_stop == 9
+	var shown := false
+	for frame: Dictionary in board._canvas._pose.get("texts", []):
+		if frame.id == row.id and frame.pose.text == _plain(row) and frame.voice == row.voice and frame.visible_characters == -1:
+			shown = true
+	board._play.pressed.emit()
+	var released: bool = not board._preview_clock.waiting
+	board.pause()
+	return _check(held and shown and released, "下見の10行目で本文と声を確認しクリック待ちを解除する（待ち=%s 表示=%s 解除=%s）" % [
+		held, shown, released])
+
+
+# 試験用にコピーした声だけを移動し、作者画面の検査から同じ音源を指定し直す。
+func _repair_tenth(doc: RefCounted, path: String) -> bool:
+	var shot: Dictionary = doc.data.events[0].nodes[0].shot
+	var expected := _stage_tracks(shot).duplicate(true)
+	var rows := _dialogue(shot)
+	var original: String = rows[9].voice
+	var folder := _trial.path_join("author-input")
+	var replacement := folder.path_join("十行目の声.wav")
+	var evidence: Array = []
+	for row: Dictionary in rows:
+		var digest := FileAccess.get_sha256(row.voice)
+		if digest.is_empty():
+			return _check(false, "修復前の音源を照合できない " + row.id)
+		evidence.append({"id": row.id, "text": row.properties.text, "speaker": row.speaker,
+			"expressions": row.expressions, "sha256": digest})
+	if not _check(original.get_base_dir() == folder and not FileAccess.file_exists(replacement)
+			and DirAccess.rename_absolute(original, replacement) == OK, "試験用の10行目の声だけを移動する"):
+		return false
+	var author := ProjectEditor.new()
+	author.initial_data = doc.data
+	root.add_child(author)
+	await process_frame
+	var repaired := await _pick_voice(author, rows[9].id, replacement)
+	var opened := State.new()
+	if repaired:
+		author._save(path, true)
+		repaired = _check(author._status.text.begins_with("保存しました") and not author.doc.repairing_assets
+			and opened.open(path) == OK,
+			"修復後の通常保存と再読込 " + author.doc.problem + opened.problem)
+	author.queue_free()
+	await process_frame
+	if not repaired:
+		return false
+	for track: Dictionary in expected:
+		if track.id == rows[9].id:
+			track.voice = replacement
+	var difference := stage_difference(expected, _stage_tracks(opened.data.events[0].nodes[0].shot))
+	if not _check(difference.is_empty(), "10行目の声の場所だけを変更し、すべての本文と待ちと配役を維持 " + difference):
+		return false
+	# 照合表はゲームの外に置き、移設した音源そのものと比較する。
+	var file := FileAccess.open(_trial.path_join("dialogue-before-repair.json"), FileAccess.WRITE)
+	if not _check(file != null, "受取先で照合する原稿を記録する"):
+		return false
+	file.store_string(JSON.stringify(evidence))
+	file.close()
+	return true
+
+
+func _pick_voice(author: Control, id: String, replacement: String) -> bool:
+	if not _check(Menu.press_item(author, "作品の検査…"), "作品の検査を開く"):
+		return false
+	var list := author.find_child("StrategyProjectIssues", true, false) as ItemList
+	var index := -1
+	for i in list.item_count:
+		var issue: Dictionary = list.get_item_metadata(i)
+		if issue.get("track_path") == [id] and issue.get("field") == "voice":
+			index = i
+			break
+	if not _check(index >= 0, "10行目の台詞の声を検査結果から選ぶ"):
+		return false
+	list.select(index)
+	for button: Button in author._project_issues.find_children("*", "Button", true, false):
+		if button.text == "問題の場所へ":
+			button.pressed.emit()
+			break
+	await process_frame
+	await process_frame
+	var replace := author.find_child("RepairAssetReplace", true, false) as Button
+	if not _check(replace != null, "台詞の声の修復画面を開く"):
+		return false
+	var window := replace.get_window()
+	replace.pressed.emit()
+	for picker: FileDialog in window.find_children("*", "FileDialog", true, false):
+		picker.file_selected.emit(replacement)
+		await process_frame
+		await process_frame
+		return _check(not is_instance_valid(window) or not window.visible, "移動先の声を指定する")
+	return _check(false, "差し替え用の音声ファイル選択を開く")
 
 
 # 外部の画像と音声にしておき、移設時に本当に同梱されるか見分ける。
