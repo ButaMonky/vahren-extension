@@ -94,8 +94,22 @@ static func max_layer(shot: Dictionary) -> int:
 	return result
 
 
+# 表示行を作るときは、段のない旧形式かどうかを先に一度だけ確かめる。
+static func layers_in_track_order(shot: Dictionary) -> Array[int]:
+	var tracks: Array = shot.get("tracks", [])
+	var explicit := layered(shot)
+	var layers: Array[int] = []
+	for track: Dictionary in tracks:
+		layers.append(layer_of(track) if explicit else tracks.find(track) + 1)
+	return layers
+
+
+static func rows_for_last_layer(layer: int) -> int:
+	return clampi(maxi(MIN_ROWS, layer + SPARE_ROWS), 1, LAYER_HARD_MAX)
+
+
 static func row_count(shot: Dictionary) -> int:
-	return clampi(maxi(MIN_ROWS, max_layer(shot) + SPARE_ROWS), 1, LAYER_HARD_MAX)
+	return rows_for_last_layer(max_layer(shot))
 
 
 # 指定の段・時間に、ほかの帯（exclude の id を除く）が重なるか。

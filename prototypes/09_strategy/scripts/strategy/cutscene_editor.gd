@@ -478,13 +478,19 @@ class Timeline extends Control:
 		_band_slots.clear()
 		var tracks: Array = workbench.shot.get("tracks", [])
 		_band_slots.resize(tracks.size())
-		for layer in range(Layers.LAYER_MIN, Layers.row_count(workbench.shot) + 1):
+		var track_layers := Layers.layers_in_track_order(workbench.shot)
+		var members_by_layer: Dictionary[int, Array] = {}
+		var last_layer := 0
+		for index in track_layers.size():
+			var layer := track_layers[index]
+			var members: Array[int] = members_by_layer.get_or_add(layer, [] as Array[int])
+			members.append(index)
+			last_layer = maxi(last_layer, layer)
+		for layer in range(Layers.LAYER_MIN, Layers.rows_for_last_layer(last_layer) + 1):
 			var slot := rows.size()
-			var members: Array[int] = []
-			for index in tracks.size():
-				if Layers.of(workbench.shot, tracks[index]) == layer:
-					members.append(index)
-					_band_slots[index] = slot
+			var members: Array[int] = members_by_layer.get(layer, [] as Array[int])
+			for index in members:
+				_band_slots[index] = slot
 			var lead := -1
 			if workbench.selected in members:
 				lead = workbench.selected
