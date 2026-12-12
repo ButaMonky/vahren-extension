@@ -1,6 +1,7 @@
-# 戦闘の巻き戻しの見た目（#1427 段階③、docs/codex/tasks/BATTLE-REWIND.md §4.4）。
+# 戦闘の巻き戻しの見た目（#1427 段階③・#1447、docs/codex/tasks/BATTLE-REWIND.md §4.4）。
 #   計算側の知らせ {"type": "rewind", "seconds": n} を main.gd が受け取り、show_rewind(n) を呼ぶ。
-#   画面全体に薄い青の膜（透明度 0.35 → 0、0.4秒）と、上部中央に「◀◀ n秒もどった」（1.2秒で消える）を出すだけ。
+#   画面全体に薄い青の膜（透明度 0.35 → 0、0.4秒）と、上部中央に「◀◀ 時が戻った」（1.2秒で消える）を出すだけ。
+#   戻った秒数は文字に出さない（#1447：保存の時へ戻るので、秒数は技を使った時によって変わるため）。
 #   時間は画面の時間（戦闘の速さに関係なく同じ長さ）。入力は受け取らない（mouse_filter は IGNORE）。
 extends Control
 
@@ -8,6 +9,7 @@ const VEIL_COLOR := Color(0.35, 0.6, 1.0)
 const VEIL_ALPHA := 0.35
 const VEIL_SEC := 0.4
 const TEXT_SEC := 1.2
+const TEXT := "◀◀ 時が戻った"
 
 var veil := ColorRect.new()
 var label := Label.new()
@@ -43,9 +45,9 @@ func _init() -> void:
 	add_child(label)
 
 
-# 巻き戻しの知らせを受けて、膜と文字を最初から出し直す。
-func show_rewind(seconds: int) -> void:
-	label.text = "◀◀ %d秒もどった" % seconds
+# 巻き戻しの知らせを受けて、膜と文字を最初から出し直す。seconds は main.gd との受け渡しの形のために残す（文字には使わない）。
+func show_rewind(_seconds := 0) -> void:
+	label.text = TEXT
 	_veil_left = VEIL_SEC
 	_text_left = TEXT_SEC
 	advance(0.0)

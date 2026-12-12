@@ -1,6 +1,6 @@
-# 戦闘の巻き戻し 段階②（#1427、docs/codex/tasks/BATTLE-REWIND.md §4.2・§4.3・§6 ②）を、画面なしで確かめる。
-#   命中時の Lua と補助の技のかけたときの Lua の battle_rewind(seconds)・battle_rewind_ready()・battle_rewind_left()、
-#   呼べない場所（発動条件・周期・Luaで選ぶ）、誤った値、§4.3 の「時間を戻すキャラ」の技データ、作者向けの一覧。
+# 戦闘の巻き戻しの Lua（#1447、docs/codex/tasks/BATTLE-REWIND.md §4.2・§4.3・§6 ②）を、画面なしで確かめる。
+#   命中時の Lua と補助の技のかけたときの Lua の rewind_save()・rewind_saved()、呼べない場所（発動条件・周期・Luaで選ぶ）、
+#   やめた battle_rewind(seconds) が無いこと、§4.3 の「時間を戻すキャラ」の技データ、作者向けの一覧。
 # 使い方：godot --headless --path . --script res://tests/check_battle_rewind_lua.gd
 extends SceneTree
 
@@ -16,8 +16,7 @@ const PeriodLua := preload("res://scripts/effect_period_lua.gd")
 const PickLua := preload("res://scripts/target_pick_lua.gd")
 const Reference := preload("res://scripts/strategy/lua_author_reference.gd")
 const NO_LEVEL := {"exp": 100000000, "exp_mul": 1.0, "level_max": 7}
-const LATE := "if battle_tick() >= 150 then battle_rewind(2) end"
-# §4.3 の例（target は今の combat_skill.gd に合わせて「自分だけ」＝近い順に1人）。試験の作品データとしてそのまま読む。
+# §4.3 の例（技を使ったときに保存し、倒れたら1回だけ戻る）。試験の作品データとしてそのまま読む。
 const EXAMPLE_JSON := """{
   "battle_skills": {
     "time_rewind": {
@@ -26,25 +25,24 @@ const EXAMPLE_JSON := """{
       "reach": 1,
       "target": {"base": "self", "shape": "circle", "pick": "nearest", "count": 1},
       "cooldown": 40,
-      "cast_lua": "return caster_hp() / caster_max_hp() < 0.3",
-      "on_hit_lua": "if battle_rewind_ready() >= 5 then battle_rewind(5) end"
+      "on_hit_lua": "if not rewind_saved() then rewind_save() end"
     }
   }
 }"""
 const TEST_EFFECTS := {
 	"t_short": {"name": "短い印", "color": "#99ccff", "stack": "refresh", "max_stacks": 1, "duration_sec": 1, "def_add": 0.5},
 	"t_pulse": {"name": "時の脈", "color": "#cccccc", "stack": "refresh", "max_stacks": 1, "duration_sec": 5,
-		"period_sec": 1, "hp_per_period": -1.0, "period_lua": "battle_rewind(1)\nreturn 0"},
+		"period_sec": 1, "hp_per_period": -1.0, "period_lua": "rewind_save()\nreturn 0"},
 }
 
 
-# 巻き戻しの要求の数を数えるための差し替え（同じ刻みに何回要求が来たか）。
+# 保存の要求の数を数えるための差し替え（同じ刻みに何回要求が来たか）。
 class CountingSim extends "res://scripts/battle_sim.gd":
-	var rewind_requests := 0
+	var save_requests := 0
 
-	func request_rewind(seconds: int, source_unit := -1) -> bool:
-		rewind_requests += 1
-		return super(seconds, source_unit)
+	func request_rewind_save(unit: int) -> bool:
+		save_requests += 1
+		return super(unit)
 
 
 var passed := 0
@@ -59,11 +57,11 @@ func _initialize() -> void:
 		data = Loader.load_all()
 		effects = EffectData.effects_v2(data.effects)
 		effects.merge(TEST_EFFECTS.duplicate(true), true)
-		_hit_rewind()
-		_buff_rewind_once()
+		_hit_save()
+		_buff_save_once()
 		_read_values()
 		_forbidden_places()
-		_bad_values()
+		_failed_lua()
 		_example_skill()
 		_reference()
 	print("巻き戻しの Lua　成功 %d、失敗 %d" % [passed, failed])
@@ -131,139 +129,135 @@ func _step_notes(sim: Sim) -> Array:
 	return sim.view_events.filter(func(ev: Dictionary) -> bool: return ev.type == "rewind")
 
 
-# ②1：命中時の Lua の battle_rewind(2) で、その刻みの最後に2秒戻る。何度当たっても回数と待ち時間で止まる。
-func _hit_rewind() -> void:
-	var sim := _archer_battle(LATE)
+# 命中時の Lua の rewind_save()：使い手は当てた人（hit_attacker）。使い手が倒れたら1回だけ保存の時へ戻る。
+func _hit_save() -> void:
+	var units := _types({"rw_archer": _types().rw_archer.merged({"hp": 300, "on_hit_lua": "rewind_save()"}, true),
+		"rw_killer": _types().rw_archer.merged({"name": "狙い手", "atk": 30, "cooldown": 0.5, "range": 6}, true)})
+	# 味方の見張り（3）を遠くに置く（弓が倒れても勝敗が決まらないように。勝敗が決まった刻みでは戻らない）。
+	var sim := _battle([["rw_archer", 0, 5.5, 5.5], ["rw_dummy", 1, 8.5, 5.5], ["rw_killer", 1, 9.5, 5.5],
+		["rw_dummy", 0, 2.5, 20.5]], units)
 	if not _check(sim._rewind != null and not sim._skill_hit_programs.is_empty(),
-			"命中時の Lua に battle_rewind( がある戦闘は記録を作る（rules に battle_rewind が無くても）"):
+			"命中時の Lua に rewind_save( がある戦闘は保存の係を作る（rules に battle_rewind が無くても）"):
 		return
 	var archer := _leader(sim, 0)
+	while not sim._rewind.saves.has(archer) and sim.native_tick < 600 and sim.winner == -1:
+		sim.step()
+	_check(sim._rewind.saves.has(archer) and sim._rewind.saves.size() == 1, "当てた人（弓）の保存ができる（刻み %d）" % sim.native_tick)
 	var notes: Array = []
-	var before := -1
-	while notes.is_empty() and sim.tick < 600 and sim.winner == -1:
-		before = sim.native_tick
+	var saved_tick := -1
+	while notes.is_empty() and sim.tick < 3000 and sim.winner == -1:
+		if sim._rewind.saves.has(archer):
+			saved_tick = int(sim._rewind.saves[archer].native_tick)
 		notes = _step_notes(sim)
-	var back := before + 1 - sim.native_tick
-	_check(notes.size() == 1 and notes[0].seconds == 2 and notes[0].source == archer and sim._rewind.used == 1,
-		"命中の刻みの最後に1回戻り、知らせに秒数と当てたユニット（%s）" % [notes])
-	_check(sim.tick >= 150 and back >= 60 and back < 90 and sim._rewound_ticks == back,
-		"2秒以上・3秒未満だけ戻り、物語の時計は戻らない（戻した刻み %d、物語 %d）" % [back, sim.tick])
+	_check(notes.size() == 1 and notes[0].source == archer and sim.native_tick == saved_tick and sim.alive[archer] == 1,
+		"当たるたびに上書きし、倒れたら最後の保存の時へ戻る（%s、刻み %d／保存 %d）" % [notes, sim.native_tick, saved_tick])
 	var total := 1
-	for i in 1200:
+	for i in 1500:
 		total += _step_notes(sim).size()
-	_check(total == 3 and sim._rewind.used == 3 and sim.rewind_left() == 0,
-		"当たるたびに要求しても、1戦闘3回で止まる（%d 回）" % total)
+	_check(total == 1 and sim.alive[archer] == 0 and not sim.rewind_saved(archer),
+		"戻った人はもう保存できず、二度目に倒れても戻らない（%d 回）" % total)
 
 
-# ②1・2：補助の技のかけたときの Lua からも戻る。5人にかかっても戻るのは1回だけ。
-func _buff_rewind_once() -> void:
+# 補助の技のかけたときの Lua からも保存する。5人にかかって5回呼ばれても、写すのは1回だけ。
+func _buff_save_once() -> void:
 	var skill := {"name": "時の歌", "kind": "ally_buff", "reach": 4, "cooldown": 2, "status": "t_short",
-		"target": {"shape": "circle"}, "on_hit_lua": LATE}
+		"target": {"shape": "circle"}, "on_hit_lua": "rewind_save()"}
 	_check(Skill.valid(skill, effects), "試験の補助の技が正しい")
 	var sim := CountingSim.new()
 	_battle([["rw_dummy", 0, 5.5, 5.5, skill], ["rw_dummy", 0, 6.5, 5.5], ["rw_dummy", 0, 5.5, 6.5],
 		["rw_dummy", 0, 4.5, 5.5], ["rw_dummy", 0, 5.5, 4.5], ["rw_dummy", 1, 20.5, 20.5]], _types(), {}, sim)
-	if not _check(sim._rewind != null, "かけたときの Lua に battle_rewind( がある戦闘も記録を作る"):
+	if not _check(sim._rewind != null, "かけたときの Lua に rewind_save( がある戦闘も保存の係を作る"):
 		return
-	var notes: Array = []
-	var before := -1
-	while notes.is_empty() and sim.tick < 600 and sim.winner == -1:
-		before = sim.native_tick
-		sim.rewind_requests = 0
-		notes = _step_notes(sim)
-	var back := before + 1 - sim.native_tick
-	_check(notes.size() == 1 and sim.rewind_requests == 5 and sim._rewind.used == 1 and back >= 60 and back < 90,
-		"5人にかかって5回要求しても、戻るのは1回だけ（要求 %d、知らせ %d、戻した刻み %d）"
-			% [sim.rewind_requests, notes.size(), back])
-	_check(notes.size() == 1 and notes[0].source == _leader(sim, 0), "知らせの source は技を使った人")
+	var caster := _leader(sim, 0)
+	while sim.save_requests == 0 and sim.tick < 600 and sim.winner == -1:
+		sim.step()
+	_check(sim.save_requests == 5 and sim.rewind_capture_calls == 1 and sim._rewind.saves.keys() == [caster],
+		"5人にかかって5回要求しても、保存は技を使った人の1件だけ（要求 %d、写した回数 %d、%s）"
+			% [sim.save_requests, sim.rewind_capture_calls, sim._rewind.saves.keys()])
 
 
-# ②3：battle_rewind_ready()・battle_rewind_left() は §4.1 の関数と同じ値。
+# rewind_save() の戻り値と rewind_saved() の値。戦闘につながっていないとき（エディターの下見）は false。
 func _read_values() -> void:
-	var sim := _archer_battle("if false then battle_rewind(1) end")
+	var sim := _archer_battle("if false then rewind_save() end")
 	var hit := HitLua.new()
-	_check(hit.compile("read", "exp_add(0, battle_rewind_ready())\nexp_add(0, battle_rewind_left())").is_empty(),
-		"読む関数を使った本文を組み立てられる")
+	var source := "local a = rewind_saved()\nlocal b = rewind_save()\nlocal c = rewind_saved()\n" \
+		+ "exp_add(0, a and 1 or 0)\nexp_add(0, b and 1 or 0)\nexp_add(0, c and 1 or 0)"
+	_check(hit.compile("read", source).is_empty(), "rewind_save・rewind_saved を使った本文を組み立てられる")
 	var archer := _leader(sim, 0)
 	var target := _leader(sim, 1)
-	var same := func() -> bool:
-		var result := hit.evaluate("read", 0.0, sim.tick, [], archer, target, sim._hit_lua_read)
-		var rows: Array = result.get("exp", [])
-		return String(result.problem).is_empty() and rows.size() == 2 \
-			and int(rows[0][2]) == sim.rewind_available_seconds() and int(rows[1][2]) == sim.rewind_left()
-	var labels := []
-	if not same.call():
-		labels.append("開始時")
-	for i in 200:
-		sim.step()
-	if not same.call() or sim.rewind_available_seconds() <= 0:
-		labels.append("6秒後（%d）" % sim.rewind_available_seconds())
-	sim.request_rewind(2)
+	var first := hit.evaluate("read", 0.0, sim.tick, [], archer, target, sim._hit_lua_read)
+	_check(_values(first) == [0, 1, 1] and first.get("rewind") == {"save": true},
+		"保存の前は false、保存できたら true、その後の rewind_saved() は true（%s）" % [_values(first)])
+	sim.request_rewind_save(archer)
 	sim.step()
-	if not same.call() or sim.rewind_available_seconds() != 0 or sim.rewind_left() != 2:
-		labels.append("戻した直後（待ち中・残り2）")
-	_check(labels.is_empty(), "ready・left が戦闘側の値と同じ %s" % [labels])
+	var later := hit.evaluate("read", 0.0, sim.tick, [], archer, target, sim._hit_lua_read)
+	_check(_values(later) == [1, 1, 1], "保存を持っていれば rewind_saved() は true（%s）" % [_values(later)])
+	sim._rewind.used[archer] = true
+	var spent := hit.evaluate("read", 0.0, sim.tick, [], archer, target, sim._hit_lua_read)
+	_check(_values(spent)[1] == 0 and not spent.has("rewind"), "もう戻った人の rewind_save() は false で、要求は出ない")
 	var none := hit.evaluate("read", 0.0, 0, [], 0, 1)
-	_check(none.get("exp", []).size() == 2 and int(none.exp[0][2]) == 0 and int(none.exp[1][2]) == 0,
-		"戦闘につながっていないとき（エディターの下見）は 0")
+	_check(_values(none) == [0, 0, 0] and not none.has("rewind"), "戦闘につながっていないとき（エディターの下見）は false")
+	hit.compile("plain", "local x = 1")
+	_check(not hit.evaluate("plain", 0.0, 0, []).has("rewind"), "使わない本文の戻り値には rewind の欄が無い（今までと同じ形）")
 
 
-# ②4：発動条件・周期・Luaで選ぶでは battle_rewind が無い（Lua のエラー）。戦闘は止まらず、警告は本文ごとに1回。
+# exp_add の要求の値を並べる（試験で Lua の真偽を 0・1 で受け取るため）。
+func _values(result: Dictionary) -> Array:
+	var rows: Array = result.get("exp", [])
+	return rows.map(func(row: Array) -> int: return int(row[2]))
+
+
+# 発動条件・周期・Luaで選ぶでは rewind_save が無い（Lua のエラー）。やめた battle_rewind は命中時にも無い。戦闘は止まらない。
 func _forbidden_places() -> void:
 	var cast := CastLua.new()
-	cast.compile("c", "battle_rewind(1)\nreturn true")
+	cast.compile("c", "rewind_save()\nreturn true")
 	var cast_result := cast.evaluate("c", 3, 10.0, 10.0, null, null)
 	var period := PeriodLua.new()
-	period.compile(0, "battle_rewind(1)\nreturn 0")
+	period.compile(0, "rewind_save()\nreturn 0")
 	var period_result := period.evaluate(0, 10.0, 10.0, 1, 3)
 	var pick := PickLua.new()
-	pick.compile("p", "battle_rewind(1)\nreturn {}")
+	pick.compile("p", "rewind_save()\nreturn {}")
 	var pick_result := pick.evaluate("p", 0, 1, [])
 	for row: Array in [["発動条件", cast_result], ["周期", period_result], ["Luaで選ぶ", pick_result]]:
 		var problem := String(row[1].get("problem", ""))
-		_check(problem.contains("battle_rewind"), "%sの Lua では battle_rewind が無いエラー（%s）" % [row[0], problem.left(120)])
-	for fn: String in ["battle_rewind_ready", "battle_rewind_left"]:
-		cast.compile(fn, "return %s() > 0" % fn)
-		_check(String(cast.evaluate(fn, 3, 10.0, 10.0, null, null).problem).contains(fn), "発動条件では %s も無い" % fn)
+		_check(problem.contains("rewind_save"), "%sの Lua では rewind_save が無いエラー（%s）" % [row[0], problem.left(120)])
+	cast.compile("saved", "return rewind_saved()")
+	_check(String(cast.evaluate("saved", 3, 10.0, 10.0, null, null).problem).contains("rewind_saved"), "発動条件では rewind_saved も無い")
+	var hit := HitLua.new()
+	for fn: String in ["battle_rewind(2)", "return battle_rewind_ready()", "return battle_rewind_left()"]:
+		hit.compile(fn, fn)
+		var result := hit.evaluate(fn, 0.0, 0, [])
+		_check(String(result.problem).contains("battle_rewind") and not result.has("rewind"), "やめた関数は無い：%s" % fn)
 	# 戦闘の中：発動条件の Lua・Luaで選ぶ・周期の Lua に書いても、戦闘は進み、警告の記録は1つずつ。
 	var buff := {"name": "迷う歌", "kind": "ally_buff", "reach": 4, "cooldown": 1, "status": "t_short",
-		"target": {"shape": "circle", "pick": "lua", "pick_lua": "battle_rewind(1)\nreturn {}"}}
-	var units := _types({"rw_archer": _types().rw_archer.merged({"cast_lua": "battle_rewind(1)\nreturn true"}, true)})
+		"target": {"shape": "circle", "pick": "lua", "pick_lua": "rewind_save()\nreturn {}"}}
+	var units := _types({"rw_archer": _types().rw_archer.merged({"cast_lua": "rewind_save()\nreturn true"}, true)})
 	var sim := _battle([["rw_archer", 0, 5.5, 5.5], ["rw_dummy", 1, 8.5, 5.5], ["rw_dummy", 0, 4.5, 5.5, buff]], units)
 	var pulse: int = sim.effect_ids.find("t_pulse")
 	sim.native.apply_effect(_leader(sim, 1), pulse, 1)
 	for i in 120:
 		sim.step()
 	_check(sim.native_tick == 120 and sim.winner == -1 and sim._rewind == null and sim._rewound_ticks == 0,
-		"戦闘は止まらず、巻き戻しも起きない")
+		"戦闘は止まらず、保存の係も作らない")
 	_check(sim._cast_lua_runtime_issues.size() == 1 and sim._target_pick_problems.size() == 1
 		and sim._period_lua_issues.has(pulse) and sim._period_lua_issues.size() == 1,
 		"発動条件・Luaで選ぶ・周期の誤りは本文ごとに1回だけ記録して警告")
 
 
-# ②5：battle_rewind("abc")・battle_rewind(0) はエラーで戻らない。小数は切り捨て、2つ目以降は無視。
-func _bad_values() -> void:
+# rewind_save() の後に Lua がエラーで止まったら、保存の要求は出ない。戦闘は続く。
+func _failed_lua() -> void:
 	var hit := HitLua.new()
-	var cases := {"abc": 'battle_rewind("abc")', "zero": "battle_rewind(0)", "minus": "battle_rewind(-2)",
-		"nan": "battle_rewind(0/0)", "none": "battle_rewind()"}
-	for key: String in cases:
-		hit.compile(key, cases[key])
-		var result := hit.evaluate(key, 0.0, 0, [])
-		_check(not String(result.problem).is_empty() and not result.has("rewind"), "%s は Lua のエラーで、要求は出ない" % cases[key])
-	hit.compile("half", "battle_rewind(2.7)\nbattle_rewind(4)")
-	var half := hit.evaluate("half", 0.0, 0, [])
-	_check(String(half.problem).is_empty() and half.get("rewind", {}) == {"seconds": 2}, "小数は切り捨て、1回の実行で最初の1つだけ")
-	hit.compile("plain", "local x = 1")
-	_check(not hit.evaluate("plain", 0.0, 0, []).has("rewind"), "使わない本文の戻り値には rewind の欄が無い（今までと同じ形）")
-	# 戦闘の中：誤った値は戻らず、警告の記録は1回だけで戦闘は続く。
-	var sim := _archer_battle('battle_rewind("abc")')
+	hit.compile("boom", "rewind_save()\nerror(\"止まる\")")
+	var sim := _archer_battle("rewind_save()\nerror(\"止まる\")")
+	var result := hit.evaluate("boom", 0.0, 0, [], _leader(sim, 0), _leader(sim, 1), sim._hit_lua_read)
+	_check(not String(result.problem).is_empty() and not result.has("rewind"), "エラーで止まった Lua の保存は要求にならない")
 	for i in 300:
 		sim.step()
-	_check(sim._rewind != null and sim._rewind.used == 0 and sim._rewound_ticks == 0 and sim.native_tick == 300
-		and sim._skill_hit_problems.size() == 1, "誤った値の Lua では戻らず、戦闘は続く")
+	_check(sim._rewind != null and sim._rewind.saves.is_empty() and sim.rewind_capture_calls == 0 and sim.native_tick == 300
+		and sim._skill_hit_problems.size() == 1, "戦闘の中でも保存せず、警告は1回だけで戦闘は続く")
 
 
-# ②6：§4.3 の例の技データで、体力が3割を切ったときに5秒戻る。
+# §4.3 の例の技データ：技を使った時に保存し、倒れたら1回だけその時へ戻る。
 func _example_skill() -> void:
 	var doc: Variant = JSON.parse_string(EXAMPLE_JSON)
 	var skill: Dictionary = doc.battle_skills.time_rewind
@@ -271,31 +265,38 @@ func _example_skill() -> void:
 		return
 	var units := _types({"rw_caster": data.units.soldier.merged({"name": "時の番人", "hp": 1000, "atk": 0, "speed": 0.0}, true),
 		"rw_archer": _types().rw_archer.merged({"atk": 40, "cooldown": 0.5}, true)})
-	var sim := _battle([["rw_caster", 0, 5.5, 5.5, skill], ["rw_archer", 1, 8.5, 5.5]], units)
-	if not _check(sim._rewind != null, "例の技を持つ戦闘は記録を作る"):
+	var sim := _battle([["rw_caster", 0, 5.5, 5.5, skill], ["rw_archer", 1, 8.5, 5.5], ["rw_dummy", 0, 2.5, 20.5]], units)
+	if not _check(sim._rewind != null, "例の技を持つ戦闘は保存の係を作る"):
 		return
 	var caster := _leader(sim, 0)
+	while not sim._rewind.saves.has(caster) and sim.tick < 600 and sim.winner == -1:
+		sim.step()
+	if not _check(sim._rewind.saves.has(caster), "技を使うと保存する（物語 %d）" % sim.tick):
+		return
+	var saved: Dictionary = sim._rewind.saves[caster]
+	var saved_hp: float = sim.native.get_hp()[caster] if sim.native_tick == int(saved.native_tick) else -1.0
 	var notes: Array = []
-	var hp_before := 0.0
-	while notes.is_empty() and sim.alive[caster] == 1 and sim.tick < 3000:
-		hp_before = sim.hp[caster]
+	while notes.is_empty() and sim.tick < 3000 and sim.winner == -1:
 		notes = _step_notes(sim)
-	var max_hp: float = sim.native.get_max_hp()[caster]
-	_check(notes.size() == 1 and notes[0].seconds == 5 and notes[0].source == caster,
-		"体力が減ると技が出て5秒戻る（%s、物語 %d）" % [notes, sim.tick])
-	_check(hp_before < max_hp * 0.3 and sim.hp[caster] > hp_before and sim.alive[caster] == 1,
-		"戻した後は5秒前の体力に戻る（前 %.0f → 後 %.0f／最大 %.0f）" % [hp_before, sim.hp[caster], max_hp])
+	_check(notes.size() == 1 and notes[0].source == caster and sim.native_tick == int(saved.native_tick),
+		"倒れたら保存の時へ戻る（%s、物語 %d）" % [notes, sim.tick])
+	_check(sim.alive[caster] == 1 and sim.hp[caster] == saved_hp, "保存の時の体力で生き返る（%.0f）" % sim.hp[caster])
 
 
-# ②7：作者向けの一覧に3つの関数が命中時の場所で載り、例がそのまま組み立てられる。
+# 作者向けの一覧に2つの関数が命中時の場所で載り、例がそのまま組み立てられる。やめた関数は載っていない。
 func _reference() -> void:
 	var hit := HitLua.new()
-	for fn: String in ["battle_rewind(", "battle_rewind_ready(", "battle_rewind_left("]:
+	for fn: String in ["rewind_save(", "rewind_saved("]:
 		var found := false
 		for entry: Array in Reference.EXAMPLES:
 			if entry[0] == "hit" and String(entry[1]).begins_with(fn):
 				found = hit.compile(fn, entry[3]).is_empty()
 		_check(found, "一覧の命中時に %s) が載り、例を組み立てられる" % fn)
+	var retired := false
+	for entry: Array in Reference.EXAMPLES:
+		if String(entry[1]).begins_with("battle_rewind"):
+			retired = true
+	_check(not retired, "やめた battle_rewind の関数は一覧に無い")
 	var cast_note := false
 	for entry: Array in Reference.EXAMPLES:
 		if entry[0] == "cast" and String(entry[1]) == "battle_tick()" and String(entry[2]).contains("戻ります"):

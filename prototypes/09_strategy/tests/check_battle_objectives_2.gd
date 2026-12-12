@@ -342,23 +342,26 @@ func _check_checkpoint() -> void:
 	_check(reader.restore_checkpoint(plain) and reader._objective_progress[0] == 0, "版5の保存は進み 0 で読める")
 
 
-# 11：巻き戻すと進みも戻る。
+# 11：巻き戻すと進みも戻る（#1447：保存した時へ戻す。倒れる代わりに戻す処理を直接呼ぶ）。
 func _check_rewind() -> void:
-	var sim := _fixture([_hold(30)], {"rewind": {"always_record": true}})
-	if not _check(sim._rewind != null, "巻き戻しの記録を作る"):
+	var sim := _fixture([_hold(30)])
+	sim._start_rewind()
+	if not _check(sim._rewind != null, "巻き戻しの保存の係を作る"):
 		return
 	sim.order_move(0, Vector2(15.5, 2.5))
-	var by_tick := {}
 	_until_inside(sim, 0)
-	for i in 200:
+	for i in 100:
 		sim.step()
-		by_tick[sim.native_tick] = sim._objective_progress[0]
-	var now: int = sim._objective_progress[0]
-	_check(sim.request_rewind(3), "3秒の巻き戻しを受け付ける")
+	var holder: int = sim.squad_leader[0]
+	_check(sim.request_rewind_save(holder), "保存を受け付ける")
 	sim.step()
+	var saved: int = sim._objective_progress[0]
+	for i in 100:
+		sim.step()
+	var now: int = sim._objective_progress[0]
+	sim._rewind_restore(holder)
 	var back: int = sim._objective_progress[0]
-	_check(back < now and by_tick.has(sim.native_tick) and back == by_tick[sim.native_tick],
-		"進みも記録の時点へ戻る（%d → %d）" % [now, back])
+	_check(back < now and back == saved, "進みも保存の時点へ戻る（%d → %d、保存 %d）" % [now, back, saved])
 
 
 # 12：地図の切り替えで進みは 0、新しい地図に無い区域の条件は成立しない。
