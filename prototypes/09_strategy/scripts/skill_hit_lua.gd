@@ -346,7 +346,49 @@ local HOOK_IDS = {
     fallen = "fallen", kill = "kill", attacked = "attacked", hit = "hit", summoned = "summoned", level_up = "level_up",
     ["倒れた"] = "fallen", ["敵を倒した"] = "kill", ["攻撃を受けた"] = "attacked", ["攻撃を当てた"] = "hit",
     ["召喚した"] = "summoned", ["レベルが上がった"] = "level_up",
+    hp_below = "hp_below", status_added = "status_added", status_removed = "status_removed",
+    area_enter = "area_enter", area_exit = "area_exit", touch = "touch",
+    ["体力が○％を切った"] = "hp_below", ["状態が付いた"] = "status_added", ["状態が外れた"] = "status_removed",
+    ["区域に入った"] = "area_enter", ["区域を出た"] = "area_exit", ["触れた"] = "touch",
 }
+-- 様子の合図（段階 H2）の条件の欄。watch の4つ目の表に書ける（合図ごとに使えるものだけ）。
+local HOOK_PARAMS = {
+    hp_below = {percent = true}, status_added = {status = true}, status_removed = {status = true},
+    area_enter = {area = true}, area_exit = {area = true},
+    touch = {distance = true, to = true, origin = true, same_origin = true, side = true},
+}
+local HOOK_PARAM_ORDER = {"percent", "status", "area", "distance", "to", "origin", "same_origin", "side"}
+local function whole(value, low, high)
+    return type(value) == "number" and value == value and value % 1 == 0 and value >= low and value <= high
+end
+local function label_ok(value)
+    return type(value) == "string" and #value >= 1 and #value <= 64
+end
+local function check_params(id, params)
+    local allowed = HOOK_PARAMS[id] or {}
+    if id == "hp_below" and not whole(params.percent, 1, 99) then
+        error("体力の合図には percent（1〜99の整数）が要ります", 3)
+    end
+    if params.status ~= nil and not label_ok(params.status) then error("status は1〜64バイトの文字で指定してください", 3) end
+    if id == "area_enter" or id == "area_exit" then
+        if not label_ok(params.area) then error("区域の合図には area（区域の名前）が要ります", 3) end
+    end
+    if params.distance ~= nil and not (type(params.distance) == "number" and params.distance == params.distance
+            and params.distance >= 0 and params.distance <= 20) then
+        error("distance は0〜20の数で指定してください", 3)
+    end
+    if params.to ~= nil and not whole(params.to, 0, 2000000000) then error("to はユニット番号で指定してください", 3) end
+    if params.origin ~= nil and not label_ok(params.origin) then error("origin は人材のIDで指定してください", 3) end
+    if params.same_origin ~= nil and type(params.same_origin) ~= "boolean" then
+        error("same_origin は true か false で指定してください", 3)
+    end
+    if params.side ~= nil and params.side ~= "ally" and params.side ~= "enemy" and params.side ~= "both" then
+        error("side は \"ally\"・\"enemy\"・\"both\" のどれかで指定してください", 3)
+    end
+    local picks = (params.to ~= nil and 1 or 0) + (params.origin ~= nil and 1 or 0) + (params.same_origin and 1 or 0)
+    if picks > 1 then error("触れた相手の指定は to・origin・same_origin のどれか1つまでです", 3) end
+    if params.to ~= nil and params.side ~= nil then error("to と side は一緒に指定できません", 3) end
+end
 local function hook_id(on)
     if type(on) ~= "string" then error("合図は文字で指定してください", 3) end
     local id = HOOK_IDS[on]
@@ -383,6 +425,7 @@ function api.watch(targets, on, name, options)
         error("この技の合図の一覧に「" .. name .. "」がありません", 2)
     end
     local times, seconds = 1, 0
+    local params = {}
     if options ~= nil then
         if type(options) ~= "table" then error("watch の4つ目は表 {times = 1, seconds = 30} で指定してください", 2) end
         for key, value in pairs(options) do
@@ -390,8 +433,22 @@ function api.watch(targets, on, name, options)
                 times = value
             elseif key == "seconds" or key == "秒数" then
                 seconds = value
+            elseif HOOK_PARAMS[id] ~= nil and HOOK_PARAMS[id][key] then
+                params[key] = value
             else
                 error("watch の4つ目の表に知らない欄 " .. tostring(key) .. " があります", 2)
+            end
+        end
+    end
+    -- 条件の欄が無い合図（H1 の合図など）は何も調べない（1回の実行の命令数の上限に響かないように）。
+    local flat = nil
+    if next(params) ~= nil or id == "hp_below" or id == "area_enter" or id == "area_exit" then
+        check_params(id, params)
+        flat = {}
+        for _, key in ipairs(HOOK_PARAM_ORDER) do
+            if params[key] ~= nil then
+                flat[#flat + 1] = key
+                flat[#flat + 1] = params[key]
             end
         end
     end
@@ -404,7 +461,7 @@ function api.watch(targets, on, name, options)
     local accepted = 0
     for i = 1, #list do
         local u = list[i]
-        request_watch({"watch", u, id, name, times, seconds})
+        request_watch({"watch", u, id, name, times, seconds, flat})  -- 条件の欄が無いときは6つ組
         if read == nil then
             accepted = accepted + 1
         elseif read("is_alive", u, "") == true then
@@ -489,7 +546,7 @@ local function watch_list()
     local rows = {}
     for i, row in ipairs(watch_requests) do
         if row[1] == "watch" then
-            rows[i] = {row[1], row[2], row[3], row[4], row[5], row[6]}
+            rows[i] = {row[1], row[2], row[3], row[4], row[5], row[6], row[7]}   -- row[7] が nil なら6つ組
         else
             rows[i] = {row[1], row[2], row[3]}
         end
@@ -572,7 +629,7 @@ func compile(id: String, source: String, label := "命中時のLua") -> String:
 #     空なら今までと同じ（印の要求は出ない）。
 #   戻り値の timers：印の要求 [["set", 番号, 名前, 刻み] か ["clear", 番号, 名前], ...]（書いた順。無ければ欄なし）。
 #   戻り値の seals：封印の要求 [["seal" か "unseal", 番号], ...]（#1468 段階D。書いた順。無ければ欄なし）。
-#   戻り値の watches：合図の要求 [["watch", 番号, 合図ID, 名前, 回数, 秒] か ["unwatch", 番号, 名前], ...]（#1539。無ければ欄なし）。
+#   戻り値の watches：合図の要求 [["watch", 番号, 合図ID, 名前, 回数, 秒, 条件の表] か ["unwatch", 番号, 名前], ...]（#1539。無ければ欄なし）。
 #     context に hook_unit・hook_on・hook_other・hook_amount・hook_detail・hook_name・hook_watcher（合図の Lua だけ）、
 #     hook_names（この技の合図の名前の一覧）・hook_skill（この技の型 ID）を入れる。
 #   戻り値の hp：体力の要求 [["damage" か "heal", 番号, 量], ...]（#1468 段階D。書いた順。無ければ欄なし）。
@@ -668,13 +725,29 @@ static func _hp_rows(value: Variant) -> Array:
 	return rows
 
 
-# 合図の要求を ["watch", 番号, 合図ID, 名前, 回数, 秒] か ["unwatch", 番号, 名前] の配列に直す（形の崩れた行は捨てる）。
+# 合図の要求を ["watch", 番号, 合図ID, 名前, 回数, 秒, 条件の表] か ["unwatch", 番号, 名前] の配列に直す（形の崩れた行は捨てる）。
+#   条件の表は Lua から [キー, 値, キー, 値, …] の並びで来るので、Dictionary に直す（段階 H2）。
 static func _watch_rows(value: Variant) -> Array:
 	var rows: Array = []
 	for row: Array in _requests(value):
-		if row.size() == 6 and row[0] == "watch" and (row[1] is int or row[1] is float) and row[2] is String \
+		if (row.size() == 7 or row.size() == 6) and row[0] == "watch" and (row[1] is int or row[1] is float) and row[2] is String \
 				and row[3] is String and (row[4] is int or row[4] is float) and (row[5] is int or row[5] is float):
-			rows.append(["watch", int(row[1]), row[2], row[3], int(row[4]), float(row[5])])
+			var params := {}
+			var flat: Variant = row[6] if row.size() == 7 else []
+			var cells: Array = []
+			if flat is Array:
+				cells = flat
+			elif flat is Dictionary:
+				for k in range(1, flat.size() + 1):
+					cells.append(flat.get(k, flat.get(float(k))))
+			if cells.size() % 2 == 0:
+				for i in range(0, cells.size(), 2):
+					if cells[i] is String:
+						params[cells[i]] = cells[i + 1]
+			if params.is_empty():
+				rows.append(["watch", int(row[1]), row[2], row[3], int(row[4]), float(row[5])])
+			else:
+				rows.append(["watch", int(row[1]), row[2], row[3], int(row[4]), float(row[5]), params])
 		elif row.size() == 3 and row[0] == "unwatch" and (row[1] is int or row[1] is float) and row[2] is String:
 			rows.append(["unwatch", int(row[1]), row[2]])
 	return rows
@@ -699,7 +772,7 @@ static func _requests(value: Variant) -> Array:
 		var row: Array = []
 		var cells: Array = item if item is Array else []
 		if item is Dictionary:
-			for k in range(1, 7):
+			for k in range(1, 8):
 				cells.append(item.get(k, item.get(float(k), "")))
 		for cell: Variant in cells:
 			if not (cell is String and cell.is_empty()):

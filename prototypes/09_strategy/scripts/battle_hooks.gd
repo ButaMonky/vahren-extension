@@ -1,10 +1,12 @@
-# 合図の係（#1539 段階 H1、仕様 docs/codex/tasks/BATTLE-HOOKS.md §1・§2・§3・§6）。
+# 合図の係（#1539 段階 H1・H2、仕様 docs/codex/tasks/BATTLE-HOOKS.md §1・§2・§3・§6）。
 #   「倒れた」「攻撃を受けた」など戦闘の出来事が起きた瞬間に、登録された Lua だけを動かすための帳面。
 #   Lua の watch(...) で付けた見張り（list）と、常に効く合図の使った回数（used）、前の刻みから持ち越した出来事（queue）を持つ。
 #   時刻は C++ の刻み（sim.native_tick。巻き戻しで戻る時計）。巻き戻しでも見張りと回数は戻らない（時限の印と同じ）。
 #   技の欄 hooks の常に効く合図そのものは型（types[n].hooks）にあり、ここには入れない。
 #   途中保存（版9）には入れる。C++ のチェックポイントには入れない。
 #   見張り1件：{"unit", "on", "name", "skill", "source", "params", "times_left", "until", "seq"}。list は seq の小さい順。
+#   params は様子の合図（H2）の条件の欄（percent・status・area・distance・to・origin・same_origin・side）を
+#   normalize_params で整えた形。ほかの合図は空。
 #   持ち越し1件：{"on", "unit", "other", "amount", "detail", "reg"}。reg は {"t": "own", "skill", "index"}・
 #   {"t": "watch", "seq"}・{"t": "drop"}（倒れた人の見張りを外す印）のどれか。
 extends RefCounted
@@ -18,12 +20,27 @@ const TARGET_LIMIT := 64     # watch の相手の配列の件数
 const TIMES_MAX := 9999
 const SECONDS_MAX := 3600
 const ENTRY_KEYS := ["on", "name", "lua", "times", "seconds"]
+# 条件の欄（段階 H2。skill は H3、event は H4 から）。on を書いた行にだけ、その合図で使えるものを書ける。
+const PARAM_KEYS := {
+	"hp_below": ["percent"],
+	"status_added": ["status"], "status_removed": ["status"],
+	"area_enter": ["area"], "area_exit": ["area"],
+	"touch": ["distance", "to", "origin", "same_origin", "side"],
+}
+const ALL_PARAM_KEYS := ["percent", "status", "area", "distance", "to", "origin", "same_origin", "side"]
+const STATE_IDS := {"hp_below": true, "status_added": true, "status_removed": true, "area_enter": true,
+	"area_exit": true, "touch": true}
+const TOUCH_PAIR_LIMIT := 4096       # 1刻みに比べる「触れた」の組の数
+const TOUCH_DISTANCE_DEFAULT := 0.5
+const TOUCH_DISTANCE_MAX := 20.0
 const ROW_KEYS := ["unit", "on", "name", "skill", "source", "params", "times_left", "until", "seq"]
 const QUEUE_KEYS := ["on", "unit", "other", "amount", "detail", "reg"]
-# 英字の ID → 日本語の名前（H1 の6つ）。Lua・データはどちらでも書ける。保存・内部は ID にそろえる。
+# 英字の ID → 日本語の名前（H1 の6つと H2 の6つ）。Lua・データはどちらでも書ける。保存・内部は ID にそろえる。
 const NAMES := {
 	"fallen": "倒れた", "kill": "敵を倒した", "attacked": "攻撃を受けた", "hit": "攻撃を当てた",
 	"summoned": "召喚した", "level_up": "レベルが上がった",
+	"hp_below": "体力が○％を切った", "status_added": "状態が付いた", "status_removed": "状態が外れた",
+	"area_enter": "区域に入った", "area_exit": "区域を出た", "touch": "触れた",
 }
 
 var list: Array[Dictionary] = []
@@ -58,12 +75,14 @@ static func valid_entries(value: Variant, allow_empty: bool, source_limit: int) 
 		if not entry is Dictionary:
 			return false
 		for key: Variant in entry:
-			if not key is String or not ENTRY_KEYS.has(key):
+			if not key is String or not (ENTRY_KEYS.has(key) or ALL_PARAM_KEYS.has(key)):
 				return false
 		var has_on: bool = entry.has("on")
 		if has_on and resolve(entry.on).is_empty():
 			return false
 		if not has_on and not entry.has("name"):
+			return false
+		if entry_params(entry) == null:
 			return false
 		if entry.has("name"):
 			var hook_name: Variant = entry.name
@@ -80,6 +99,82 @@ static func valid_entries(value: Variant, allow_empty: bool, source_limit: int) 
 				and is_finite(float(entry.seconds)) and float(entry.seconds) >= 0.0 and float(entry.seconds) <= SECONDS_MAX):
 			return false
 	return true
+
+
+# 技の欄の1行の条件の欄を整えた形（on を書いていない行は条件を持てない）。誤りなら null。
+static func entry_params(entry: Dictionary) -> Variant:
+	var raw := {}
+	for key: String in ALL_PARAM_KEYS:
+		if entry.has(key):
+			raw[key] = entry[key]
+	if not entry.has("on"):
+		return null if not raw.is_empty() else {}
+	return normalize_params(resolve(entry.on), raw)
+
+
+static func _label(value: Variant) -> bool:
+	return value is String and not value.is_empty() and value.to_utf8_buffer().size() <= NAME_BYTES
+
+
+# 合図 on の条件の欄 raw を整える（保存・照合用の正しい形）。誤りなら null。
+#   hp_below：percent（1〜99、必須）。status_*：status（省略＝どれでも）。area_*：area（必須）。
+#   touch：distance（0〜20、既定 0.5）・相手の指定は to／origin／same_origin のどれか1つまで（side は to 以外と組める。
+#   指定が1つも無ければ side の既定は "enemy"）。ほかの合図は欄を持てない。
+static func normalize_params(on: String, raw: Variant) -> Variant:
+	if not raw is Dictionary:
+		return null
+	var src: Dictionary = raw
+	var allowed: Array = PARAM_KEYS.get(on, [])
+	for key: Variant in src:
+		if not key is String or not allowed.has(key):
+			return null
+	var out := {}
+	match on:
+		"hp_below":
+			if not src.has("percent") or not _whole(src.percent, 1, 99):
+				return null
+			out["percent"] = int(src.percent)
+		"status_added", "status_removed":
+			if src.has("status"):
+				if not _label(src.status):
+					return null
+				out["status"] = String(src.status)
+		"area_enter", "area_exit":
+			if not src.has("area") or not _label(src.area):
+				return null
+			out["area"] = String(src.area)
+		"touch":
+			var distance: Variant = src.get("distance", TOUCH_DISTANCE_DEFAULT)
+			if not (distance is int or distance is float) or not is_finite(float(distance)) or float(distance) < 0.0 \
+					or float(distance) > TOUCH_DISTANCE_MAX:
+				return null
+			out["distance"] = float(distance)
+			var picks := 0
+			if src.has("to"):
+				if not _whole(src.to, 0, 2000000000):
+					return null
+				out["to"] = int(src.to)
+				picks += 1
+			if src.has("origin"):
+				if not _label(src.origin):
+					return null
+				out["origin"] = String(src.origin)
+				picks += 1
+			if src.has("same_origin"):
+				if not src.same_origin is bool:
+					return null
+				if src.same_origin:
+					out["same_origin"] = true
+					picks += 1
+			if picks > 1:
+				return null
+			if src.has("side"):
+				if not src.side is String or not ["ally", "enemy", "both"].has(src.side) or out.has("to"):
+					return null
+				out["side"] = String(src.side)
+			elif not out.has("to") and picks == 0:
+				out["side"] = "enemy"
+	return out
 
 
 static func _whole(value: Variant, low: int, high: int) -> bool:
@@ -124,7 +219,8 @@ func find_seq(row_seq: int) -> int:
 
 
 # 見張りを付ける（同じ (unit, skill, name) は上書きし、通し番号も新しくする）。上限で付けられなければ false（1戦闘1回警告）。
-func put(unit: int, on: String, hook_name: String, skill: String, source: int, times: int, until: int) -> bool:
+func put(unit: int, on: String, hook_name: String, skill: String, source: int, times: int, until: int,
+		params := {}) -> bool:
 	var index := find(unit, skill, hook_name)
 	if index >= 0:
 		list.remove_at(index)
@@ -133,7 +229,7 @@ func put(unit: int, on: String, hook_name: String, skill: String, source: int, t
 			_warned_full = true
 			push_warning("合図の見張りは1戦闘で同時に%d件までです。超えた分は付けません。" % LIMIT)
 		return false
-	list.append({"unit": unit, "on": on, "name": hook_name, "skill": skill, "source": source, "params": {},
+	list.append({"unit": unit, "on": on, "name": hook_name, "skill": skill, "source": source, "params": params.duplicate(),
 		"times_left": times, "until": until, "seq": seq})
 	seq += 1
 	return true
@@ -232,7 +328,10 @@ static func checkpoint_valid(rows: Variant, next_seq: Variant, used_rows: Varian
 			return false
 		if row.unit < 0 or row.unit >= unit_count or row.source < 0 or row.source >= unit_count:
 			return false
-		if not NAMES.has(row.on) or not row.params.is_empty():
+		if not NAMES.has(row.on):
+			return false
+		var canonical: Variant = normalize_params(row.on, row.params)
+		if canonical == null or canonical != row.params:
 			return false
 		var bytes: int = String(row.name).to_utf8_buffer().size()
 		if bytes < 1 or bytes > NAME_BYTES:
@@ -313,7 +412,7 @@ func restore(rows: Array, next_seq: int, used_rows: Array, queue_rows: Array) ->
 	reset()
 	for row: Dictionary in rows:
 		list.append({"unit": int(row.unit), "on": String(row.on), "name": String(row.name), "skill": String(row.skill),
-			"source": int(row.source), "params": {}, "times_left": int(row.times_left), "until": int(row.until),
+			"source": int(row.source), "params": (row.params as Dictionary).duplicate(), "times_left": int(row.times_left), "until": int(row.until),
 			"seq": int(row.seq)})
 	list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.seq) < int(b.seq))
 	seq = next_seq
