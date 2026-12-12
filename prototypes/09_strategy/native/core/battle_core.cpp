@@ -170,6 +170,8 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	}
 	// 新方式：戦闘開始時（召喚も）の魔力は最大（§4）。乱数は引かない。
 	if (rules.vt.enabled) u.vt_mp = std::max(0.0f, t.vt.mp);
+	// 新方式：状態異常の値は満タンから（§5、段階④）。乱数は引かない。
+	if (rules.vt.enabled) u.vt_status.fill(rules.vt.status_hp);
 	u.facing = sq.facing;
 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
 	sq.members.push_back(u.id);
@@ -621,6 +623,7 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	double t3 = now_us();
 	separate();
 	apply_hazards();
+	if (rules.vt.enabled) vt_update_status();   // 状態異常の値を戻し、掛かっている間の効果を保つ（§5、段階④）
 	update_effects(scripted_effects, scripted_count, evaluate);
 	if (has_fixed_strikes) {
 		for (Unit &u : units) {
@@ -1223,6 +1226,8 @@ void Battle::update_defeated_skill(Unit &source, const SkillCastGate &casts) {
 void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
+	// 新方式：麻痺・石化の間は行動しない。ゲージも足さず、動かず、技も選ばない（§5、段階④）。
+	if (vt_stunned(u)) return;
 	if (rules.vt.enabled && !u.fixed) {
 		// 新方式（§2）：行動のゲージ2本に speed×(100÷tick_rate) を足す。効果の cooldown_mul は足す量を割る。
 		const float add = vt_action_speed(t) * (100.0f / (float)rules.tick_rate) / std::max(0.01f, u.m_cooldown);
@@ -2911,6 +2916,94 @@ void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int ex
 	} else if (effect >= 0 && (extra_flags & HIT_SECONDARY) == 0 && o.alive && !o.fixed && o.team != u.team) {
 		// 確実に命中した直接攻撃なので、地面の効果の飛行免除や追加の乱数は使わない。
 		add_stacks(o, effect, 1, false);
+	}
+	// 新方式：技の add（状態異常・吸血・魔吸・即死）を掛ける（§5、段階④）。旧方式は何もしない（乱数も引かない）。
+	if (rules.vt.enabled && !t.vt.add_kind.empty() && (extra_flags & HIT_SECONDARY) == 0 && o.alive && !o.fixed
+			&& o.team != u.team) {
+		vt_apply_status(u, o, t);
+	}
+}
+
+// 状態異常の掛かり方（§5、段階④。解析の要約が正、細部は §5 の式）。乱数の順：
+//   発動確率（add_per が 100 未満のときだけ 1 回）→ 状態ごとに［耐性の α² の判定（α が 1 以上・即死以外）→
+//   量の乱数 2 回（攻め側・受け側）→ 即死だけ 0〜10 の乱数］。
+// 量 = 攻め側の dext × 修正値(α) × 乱数(status_min〜max) − 受け側の dext × 乱数(status_guard_min〜max)。0 以下は何もしない。
+void Battle::vt_apply_status(Unit &u, Unit &o, const UnitType &t) {
+	const Rules::Vt &v = rules.vt;
+	const VtStats &s = t.vt;
+	if (s.add_per < 100.0f && (float)vt_roll(100) >= s.add_per) return;
+	const UnitType &ot = types[o.type];
+	const float attacker_dext = types[u.type].vt.dext, target_dext = ot.vt.dext;
+	for (size_t k = 0; k < s.add_kind.size(); k++) {
+		const int kind = s.add_kind[k];
+		const int alpha = std::clamp(ot.vt.consti_of(k < s.add_attr.size() ? s.add_attr[k] : -1), 0, VT_CONSTI_MAX);
+		if (alpha >= VT_CONSTI_MAX) continue;   // α＝10 は掛からない
+		if (kind != VT_ST_DEATH && alpha > 0 && vt_roll(100) < alpha * alpha) continue;
+		const float c1 = rng.range(v.status_min, v.status_max);
+		const float c2 = rng.range(v.status_guard_min, v.status_guard_max);
+		const float amount = attacker_dext * v.status_rate[alpha] * c1 - target_dext * c2;
+		if (!(amount > 0.0f)) continue;
+		if (kind >= 0 && kind < VT_STATUS_COUNT) {
+			float &value = o.vt_status[kind];
+			value = std::max(v.status_floor, value - amount);
+			if (value < 0.0f) vt_hold_effect(o, v.status_effect[kind]);
+		} else if (kind == VT_ST_SUCK) {
+			// 吸血：量だけ受け側の体力を奪い、攻め側の体力に足す（最大まで）。
+			const float taken = std::min(amount, std::max(0.0f, o.hp));
+			o.hp -= taken;
+			events.push_back({EV_EFFECT, -1, o.id, 0, -taken, -1});
+			if (u.alive && u.hp < u.max_hp) {
+				const float gained = std::min(taken, u.max_hp - u.hp);
+				u.hp += gained;
+				events.push_back({EV_EFFECT, -1, u.id, 0, gained, -1});
+			}
+			if (o.hp <= 0.0f) {
+				kill(o);
+				return;
+			}
+		} else if (kind == VT_ST_MAGSUCK) {
+			// 魔吸：量だけ受け側の魔力を奪い、攻め側の魔力に足す（最大まで）。
+			const float taken = std::min(amount, std::max(0.0f, o.vt_mp));
+			o.vt_mp -= taken;
+			if (u.alive) u.vt_mp = std::min(std::max(0.0f, types[u.type].vt.mp), u.vt_mp + taken);
+		} else if (kind == VT_ST_DEATH) {
+			// 即死：量が境目を超え、0〜10 の乱数が耐性の段階以上なら倒す。
+			if (amount > v.death_threshold && vt_roll(VT_CONSTI_MAX + 1) >= alpha) {
+				events.push_back({EV_EFFECT, -1, o.id, 0, -o.hp, -1});
+				o.hp = 0.0f;
+				kill(o);
+				return;
+			}
+		}
+	}
+}
+
+// 掛かっている間は効果を保つ：無ければ1重かけ、消える刻みを「次の間隔の後」より前にしない。
+void Battle::vt_hold_effect(Unit &u, int def) {
+	if (def < 0 || def >= (int)effect_defs.size()) return;
+	const int keep = tick + effect_defs[def].period_ticks + 1;
+	auto it = std::find_if(u.active.begin(), u.active.end(), [def](const ActiveEffect &a) { return a.def == def; });
+	if (it == u.active.end()) {
+		add_stacks(u, def, 1, false);
+		it = std::find_if(u.active.begin(), u.active.end(), [def](const ActiveEffect &a) { return a.def == def; });
+		if (it != u.active.end()) it->expire_tick = keep;   // 掛け始めは効果の duration ではなく、状態の値で長さを決める
+		return;
+	}
+	it->expire_tick = std::max(it->expire_tick, keep);
+}
+
+// 刻みごとに状態の値を 1秒あたり status_recover だけ満タンへ戻す（麻痺・石化の間も戻る）。乱数は引かない。
+void Battle::vt_update_status() {
+	const Rules::Vt &v = rules.vt;
+	const float back = v.status_recover * dt;
+	for (Unit &u : units) {
+		if (!u.alive || u.fixed) continue;
+		for (int k = 0; k < VT_STATUS_COUNT; k++) {
+			float &value = u.vt_status[k];
+			if (value >= v.status_hp) continue;
+			value = std::min(v.status_hp, value + back);
+			if (value < 0.0f) vt_hold_effect(u, v.status_effect[k]);
+		}
 	}
 }
 

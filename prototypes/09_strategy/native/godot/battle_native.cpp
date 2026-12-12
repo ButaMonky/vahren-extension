@@ -42,6 +42,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
 	ClassDB::bind_method(D_METHOD("get_vt_gauges"), &BattleNative::get_vt_gauges);
 	ClassDB::bind_method(D_METHOD("get_vt_mp"), &BattleNative::get_vt_mp);
+	ClassDB::bind_method(D_METHOD("get_vt_status"), &BattleNative::get_vt_status);
 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
 	ClassDB::bind_method(D_METHOD("set_area_burst_repeat", "type", "count", "interval"), &BattleNative::set_area_burst_repeat);
 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
@@ -298,6 +299,40 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	}
 	const float move_scale = (float)vt.get("move_scale", v.move_scale);
 	if (std::isfinite(move_scale)) v.move_scale = std::max(0.0f, move_scale);
+	// 状態異常（§5、段階④）。数でない値は既定のまま。満タンは 1 以上、下限は 0 以下、戻りは 0 以上、範囲は min ≦ max。
+	const auto number = [&vt](const char *key, float fallback) {
+		const Variant value = vt.get(key, Variant());
+		const bool ok = value.get_type() == Variant::INT || value.get_type() == Variant::FLOAT;
+		return ok && std::isfinite((float)value) ? (float)value : fallback;
+	};
+	v.status_hp = std::max(1.0f, number("status_hp", v.status_hp));
+	v.status_floor = std::min(0.0f, number("status_floor", v.status_floor));
+	v.status_recover = std::max(0.0f, number("status_recover", v.status_recover));
+	const float s_min = number("damage_min2", v.status_min), s_max = number("damage_max2", v.status_max);
+	v.status_min = std::min(s_min, s_max);
+	v.status_max = std::max(s_min, s_max);
+	const float g_min = number("status_guard_min", v.status_guard_min), g_max = number("status_guard_max", v.status_guard_max);
+	v.status_guard_min = std::min(g_min, g_max);
+	v.status_guard_max = std::max(g_min, g_max);
+	v.death_threshold = number("death_threshold", v.death_threshold);
+	const Variant status_rate_value = vt.get("status_rate", Variant());
+	if (status_rate_value.get_type() == Variant::ARRAY) {
+		const Array rate = status_rate_value;
+		// 段階 10（無効）は掛からないので、0〜9 の数だけ読む。
+		for (int k = 0; k < (int)v.status_rate.size() - 1 && k < rate.size(); k++) {
+			const Variant value = rate[k];
+			if (value.get_type() == Variant::INT || value.get_type() == Variant::FLOAT) v.status_rate[k] = std::max(0.0f, (float)value);
+		}
+	}
+	// 状態 → 効果の番号。GDScript が効果の ID を番号にしてから "_status_effect_index" に入れる（-1 = 印だけ）。
+	const Variant effect_value = vt.get("_status_effect_index", Variant());
+	if (effect_value.get_type() == Variant::ARRAY || effect_value.get_type() == Variant::PACKED_INT32_ARRAY) {
+		const Array index = effect_value;
+		for (int k = 0; k < vx::VT_STATUS_COUNT && k < index.size(); k++) {
+			const Variant value = index[k];
+			if (value.get_type() == Variant::INT) v.status_effect[k] = std::max(-1, (int)value);
+		}
+	}
 	return v;
 }
 
@@ -1753,6 +1788,16 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 	v.hprec = non_negative("hprec");
 	v.mprec = non_negative("mprec");
 	v.skill_mp = non_negative("skill_mp");
+	// 状態異常の掛け方（§5、段階④）。add_kind と add_attr は同じ長さ。種類の範囲外は捨てる。
+	const PackedInt32Array add_kind = d.get("add_kind", PackedInt32Array());
+	const PackedInt32Array add_attr = d.get("add_attr", PackedInt32Array());
+	for (int i = 0; i < add_kind.size(); i++) {
+		if (add_kind[i] < 0 || add_kind[i] > vx::VT_ADD_KIND_MAX) continue;
+		v.add_kind.push_back((int8_t)add_kind[i]);
+		v.add_attr.push_back(i < add_attr.size() ? add_attr[i] : -1);
+	}
+	const float add_per = (float)d.get("add_per", 100);
+	v.add_per = std::isfinite(add_per) ? std::clamp(add_per, 0.0f, 100.0f) : 100.0f;
 	return battle.set_unit_type_vt(type, v);
 }
 
@@ -1874,6 +1919,16 @@ PackedFloat32Array BattleNative::get_vt_mp() const {
 	for (size_t i = 0; i < battle.units.size(); i++) {
 		a.set((int64_t)i * 2, battle.units[i].vt_mp);
 		a.set((int64_t)i * 2 + 1, battle.vt_mp_max((int)i));
+	}
+	return a;
+}
+
+// 新方式の状態異常の値（§5、段階④）：ユニットの番号の順に7つずつ（負 = 掛かっている）。旧方式では 0。
+PackedFloat32Array BattleNative::get_vt_status() const {
+	PackedFloat32Array a;
+	a.resize((int64_t)battle.units.size() * vx::VT_STATUS_COUNT);
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		for (int k = 0; k < vx::VT_STATUS_COUNT; k++) a.set((int64_t)i * vx::VT_STATUS_COUNT + k, battle.units[i].vt_status[k]);
 	}
 	return a;
 }
