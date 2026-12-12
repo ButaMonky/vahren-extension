@@ -163,6 +163,11 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	u.cooldown = summon_source < 0 && !fixed ? rng.range(0.0f, t.cooldown) : t.cooldown;
 	// 補助の技は乱数を引いた後で最初の待ちだけ置き換える（他の兵の乱数の列を変えない）。
 	if (t.ally_buff.enabled) u.cooldown = t.ally_buff.first_delay;
+	// 新方式：行動のゲージの初め（§2）。召喚・建物は既存の乱数の列を進めない。旧方式は乱数を引かない。
+	if (rules.vt.enabled && summon_source < 0 && !fixed) {
+		u.vt_action_gauge = rng.range(rules.vt.action_reset_min, rules.vt.action_reset_max);
+		u.vt_skill_gauge = rng.range(0.0f, rules.vt.action_border);
+	}
 	u.facing = sq.facing;
 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
 	sq.members.push_back(u.id);
@@ -222,6 +227,11 @@ bool Battle::transform_unit(int id, int type) {
 	u.cooldown = 0.0f;
 	u.target = -1;
 	u.next_search = tick;
+	// 新方式：変身の直後もすぐ狙いを決め、技を使える（旧方式の cooldown 0・すぐ探すと同じ扱い）。
+	if (rules.vt.enabled) {
+		u.vt_action_gauge = rules.vt.action_border;
+		u.vt_skill_gauge = rules.vt.action_border;
+	}
 	u.strike = {};
 	u.volley = {};
 	if (u.area_burst.start_tick >= 0) {
@@ -1025,7 +1035,7 @@ static int projectile_volley_ticks(double seconds, int rate) {
 
 // 最後の一発または中断の刻みから、硬直と元の攻撃間隔をそれぞれ数える。
 void Battle::finish_projectile_volley(Unit &source, const UnitType &type) {
-	source.cooldown = type.cooldown * source.m_cooldown;
+	spend_skill(source, type.cooldown * source.m_cooldown);
 	const int recovery = projectile_volley_ticks(type.projectile_volley.recovery, rules.tick_rate);
 	if (recovery > 0) {
 		source.volley.next_shot = -1;
@@ -1134,6 +1144,7 @@ void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int pr
 			const int first = tick + projectile_volley_ticks(volley.windup, rules.tick_rate);
 			has_projectile_volleys = true;
 			u.volley = {target ? target->id : -1, tick, first, volley.count, -1, target ? Vec2{} : point, !target, profile};
+			if (rules.vt.enabled) u.vt_skill_gauge = 0.0f;   // 新方式：使い始めでゲージ2を0へ（撃ち終わりでも0へ）
 			advance_projectile_volley(u, t);
 			return;
 		}
@@ -1169,7 +1180,7 @@ void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int pr
 	} else {
 		attack(u, *target, false, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
 	}
-	u.cooldown = t.cooldown * u.m_cooldown;
+	spend_skill(u, t.cooldown * u.m_cooldown);
 }
 
 // 戦闘不能の本人には、命令で新しく始めた技だけを進める。
@@ -1207,6 +1218,12 @@ void Battle::update_defeated_skill(Unit &source, const SkillCastGate &casts) {
 void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
+	if (rules.vt.enabled && !u.fixed) {
+		// 新方式（§2）：行動のゲージ2本に speed×(100÷tick_rate) を足す。効果の cooldown_mul は足す量を割る。
+		const float add = vt_action_speed(t) * (100.0f / (float)rules.tick_rate) / std::max(0.01f, u.m_cooldown);
+		u.vt_action_gauge = std::min(rules.vt.action_border, u.vt_action_gauge + add);
+		u.vt_skill_gauge = std::min(rules.vt.action_border, u.vt_skill_gauge + add);
+	}
 	if (u.volley.active()) {
 		const UnitType &cast_type = types[u.volley.cast_profile < 0 ? u.type : u.volley.cast_profile];
 		if (u.volley.recovery_end < 0 || tick < u.volley.recovery_end) {
@@ -1246,20 +1263,26 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		const float step = u.fly || chosen.ranged ? 0.0f : chosen.fixed_strike.lunge_distance;
 		const bool in_reach = target ? target->alive && target->team != u.team &&
 				can_attack(u, *target, step, false, order->profile) : can_aim_at(u, point, order->profile);
-		if (u.cooldown <= 0 && in_reach && casts.permits(u, target, tick, order->profile)) {
+		if (skill_ready(u) && in_reach && casts.permits(u, target, tick, order->profile)) {
 			const Vec2 delta = point - u.pos;
 			if (delta.length_sq() > 0) u.facing = delta.normalized();
 			start_attack(u, target, point, step, order->profile);
 		}
 		return;
 	}
+	// 新方式（§2）：ゲージ1が境目に届いた刻みが「行動の回」。狙いと行き先を決め直し、ゲージ1を乱数へ戻す。
+	bool action_round = false;
+	if (rules.vt.enabled && vt_border_reached(u.vt_action_gauge)) {
+		action_round = true;
+		u.vt_action_gauge = rng.range(rules.vt.action_reset_min, rules.vt.action_reset_max);
+	}
 	int tgt = t.ally_heal_amount > 0 || t.ally_buff.enabled ? -1 : u.target;
 	if (tgt >= 0 && !units[tgt].alive) {
 		tgt = -1;
 		u.target = -1;
-		u.next_search = tick;      // 相手が倒れたら、すぐ次を探す
+		u.next_search = tick;      // 相手が倒れたら、すぐ次を探す（新方式は次の行動の回で）
 	}
-	if (t.ally_heal_amount <= 0 && !t.ally_buff.enabled && tick >= u.next_search) {
+	if (t.ally_heal_amount <= 0 && !t.ally_buff.enabled && (rules.vt.enabled ? action_round : tick >= u.next_search)) {
 		u.next_search = tick + rules.retarget_interval_ticks;
 		float r = rules.engage_radius + (t.ranged ? t.reach : lunge);
 		if (t.instant_beam.width > 0) {
@@ -1269,17 +1292,22 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		tgt = nearest_enemy(u, r);
 		u.target = tgt;
 	}
+	// 新方式：移動の命令で歩いている間は行動しない（原作どおり。技を始めず、敵へ寄りもしない）。
+	if (vt_walking(u)) {
+		move_in_formation(u, sq, 1.0f);
+		return;
+	}
 	if (tgt >= 0) {
 		Unit &o = units[tgt];
 		if (can_attack(u, o, lunge)) {
-			if (u.cooldown <= 0.0f && !casts.permits(u, &o, tick)) {
+			if (skill_ready(u) && !casts.permits(u, &o, tick)) {
 				return;
 			}
 			Vec2 d = o.pos - u.pos;
 			if (d.length_sq() > 0.0f) {
 				u.facing = d.normalized();
 			}
-			if (u.cooldown <= 0.0f) {
+			if (skill_ready(u)) {
 				start_attack(u, &o, o.pos, lunge);
 			}
 			return;
@@ -2396,10 +2424,11 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 		const UnitType &type = types[profile < 0 ? caster.type : profile];
 		if (order && (caster.volley.active() || caster.strike.start_tick >= 0 ||
 				caster.area_burst.start_tick >= 0 || caster.summon_start >= 0)) continue;
-		if (type.ally_heal_amount <= 0 || !caster.alive || caster.fixed || caster.cooldown > 0 ||
+		if (type.ally_heal_amount <= 0 || !caster.alive || caster.fixed || !skill_ready(caster) ||
 				caster.team < 0 || caster.team >= (int)wounded.size()) {
 			continue;
 		}
+		if (!order && vt_walking(caster)) continue;   // 新方式：歩いている間は技を始めない
 		const float reach = std::max(0.0f, type.reach + caster.m_range);
 		Unit *best = nullptr;
 		float best_loss = 0, best_gap = 0;
@@ -2434,7 +2463,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 		if (direction.length_sq() > 0) {
 			caster.facing = direction.normalized();
 		}
-		caster.cooldown = type.cooldown * caster.m_cooldown;
+		spend_skill(caster, type.cooldown * caster.m_cooldown);
 		events.push_back({EV_HEAL, caster.id, best->id, 0, recovered, profile});
 	}
 }
@@ -2689,7 +2718,8 @@ void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHand
 		const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(caster.id);
 		const int profile = order ? order->profile : -1;
 		const UnitType &type = types[profile < 0 ? caster.type : profile];
-		if (!type.ally_buff.enabled || !caster.alive || caster.fixed || caster.cooldown > 0) continue;
+		if (!type.ally_buff.enabled || !caster.alive || caster.fixed || !skill_ready(caster)) continue;
+		if (!order && vt_walking(caster)) continue;   // 新方式：歩いている間は技を始めない
 		if (order ? (caster.volley.active() || caster.strike.start_tick >= 0 ||
 				caster.area_burst.start_tick >= 0 || caster.summon_start >= 0) : tick < caster.next_search) continue;
 		Vec2 center;
@@ -2716,7 +2746,7 @@ void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHand
 			add_stacks(units[id], type.ally_buff.effect, type.ally_buff.stacks, false);
 			events.push_back({EV_BUFF, caster.id, id, 0, (float)type.ally_buff.stacks, profile});
 		}
-		caster.cooldown = type.cooldown * caster.m_cooldown;
+		spend_skill(caster, type.cooldown * caster.m_cooldown);
 		if (chosen.size() == 1 && chosen[0] != caster.id) {
 			const Vec2 direction = units[chosen[0]].pos - caster.pos;
 			if (direction.length_sq() > 0) caster.facing = direction.normalized();
@@ -2897,6 +2927,18 @@ float Battle::vt_strength(const Unit &u, const UnitType &t) const {
 
 // 新方式のダメージ（高い所の補正の前）。乱数は c1（攻撃側）→ c2（守り側）の順に2回だけ引く。
 // 致死・無効・str 0・固定は乱数を引かない。
+// 行動の速さ（§2）。書いていなければ、今の cooldown 秒ごとに技を使える値（境目 ÷ (cooldown × 100)）。
+float Battle::vt_action_speed(const UnitType &t) const {
+	if (t.vt.action_speed >= 0.0f) return t.vt.action_speed;
+	return rules.vt.action_border / (std::max(t.cooldown, dt) * 100.0f);
+}
+
+// 新方式で、移動の命令（ORDER_MOVE）を受けた部隊が歩いている間か。旧方式は常に偽。
+bool Battle::vt_walking(const Unit &u) const {
+	return rules.vt.enabled && !u.fixed && u.squad >= 0 && u.squad < (int)squads.size() &&
+			squads[u.squad].order == ORDER_MOVE;
+}
+
 float Battle::vt_damage(const Unit &u, const Unit &o, const UnitType &t, float atk_factor) {
 	const Rules::Vt &v = rules.vt;
 	const UnitType &ot = types[o.type];
@@ -3455,6 +3497,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	int c = cidx(u.pos);
 	// 加算が無いときは兵種の値をそのまま使う（従来と同じ計算にする）。
 	float spd = (u.add_speed != 0.0f ? std::max(0.0f, t.speed + u.add_speed) : t.speed) * mult * u.m_speed;
+	if (rules.vt.enabled) spd *= rules.vt.move_scale;   // 新方式：歩く速さ move の換算（§2。既定 1 = そのまま）
 	if (!u.fly) {
 		if (const MoveLayer *L = layer(u.mt)) {
 			spd *= 10.0f / (float)L->cost[c] * L->speed[c];

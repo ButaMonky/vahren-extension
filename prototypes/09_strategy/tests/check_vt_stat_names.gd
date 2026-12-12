@@ -134,6 +134,15 @@ func _run_moves(units: Dictionary, rules: Dictionary) -> PackedVector2Array:
 	return sim.pos
 
 
+# 移動の命令で敵から離れる方へ60刻み歩かせ、青（隊長と兵2人）の位置を返す。
+func _run_walk(units: Dictionary, rules: Dictionary) -> PackedVector2Array:
+	var sim := _fixture(units, rules)
+	sim.order_move(sim.stage_squad_ids[0], Vector2(2.5, 18.5))
+	for i in 60:
+		sim.step()
+	return sim.pos.slice(0, 3)
+
+
 func _units_with(soldier: Dictionary) -> Dictionary:
 	var units: Dictionary = data.units.duplicate(true)
 	units["vt_dummy"] = data.units.soldier.merged({"name": "的", "hp": 5000}, true)
@@ -169,9 +178,10 @@ func _vt_speed() -> void:
 	var units := _units_with(vt_soldier)
 	units["vt_dummy"]["move"] = soldier.speed
 	units["vt_dummy"]["movetype"] = soldier.move
-	# 段階②a（#1482）から新方式はダメージの式が変わるので、ぶつかる前の歩いた位置だけを比べる。
-	var old_run := _run_moves(_units_with(soldier.duplicate(true)), data.rules)
-	var vt_run := _run_moves(units, vt_rules)
+	# 段階②a（#1482）から新方式はダメージの式が、段階②b から狙いを決める間（行動のゲージ）が変わるので、
+	# 敵から離れる移動の命令で歩いた青の位置だけを比べる。
+	var old_run := _run_walk(_units_with(soldier.duplicate(true)), data.rules)
+	var vt_run := _run_walk(units, vt_rules)
 	_check(old_run == vt_run, "新方式の戦闘で speed（行動の速さ）が移動の速さにならない（%s / %s）" % [str(old_run), str(vt_run)])
 	var authored := {"attack": 1, "speed": 250}
 	_check(UnitStats.authored_key(authored, "atk") == "attack" and UnitStats.authored_key(authored, "speed", true) == "move"

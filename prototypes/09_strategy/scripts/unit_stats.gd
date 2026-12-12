@@ -227,6 +227,8 @@ static func vt_native(definition: Dictionary, attr_index: Dictionary) -> Diction
 		"str_ratio": float(ratio) if _number(ratio) else -1.0,
 		"attr": int(attr_index.get(String(attr), -1)) if attr is String and not attr.is_empty() else -1,
 		"range_adjust": maxf(0.0, float(adjust)) if _number(adjust) else 0.0,
+		# 行動の速さ（§2、段階②b）。書いていなければ -1（C++ が今の cooldown と同じ間隔の値を使う）。
+		"action_speed": maxf(0.0, float(definition[ACTION_SPEED])) if _number(definition.get(ACTION_SPEED)) else -1.0,
 	}
 
 

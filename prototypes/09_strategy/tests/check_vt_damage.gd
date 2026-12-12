@@ -176,6 +176,9 @@ func _sim_fixture(data: Dictionary, consti: Dictionary, vt: bool) -> Sim:
 	var units: Dictionary = data.units.duplicate(true)
 	units["soldier"]["attr"] = "火"
 	units["vt_dummy"] = data.units.soldier.merged({"name": "的", "hp": 5000, "consti": consti}, true)
+	if vt:
+		# 段階②b から新方式の speed は行動の速さ（原作の値の大きさ）。歩く速さは move に移す。
+		units["soldier"].merge({"speed": 100, "move": data.units.soldier.speed, "movetype": data.units.soldier.move}, true)
 	var map := Map.new()
 	map.setup(Map.blank_dict(28, 24), data.terrains, data.rules, data.objects)
 	var stage := {"_owners": ["captain", "enemy"], "squads": [

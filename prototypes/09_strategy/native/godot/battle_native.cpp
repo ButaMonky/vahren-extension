@@ -40,6 +40,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("adjust_unit_hp", "unit", "delta"), &BattleNative::adjust_unit_hp);
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
+	ClassDB::bind_method(D_METHOD("get_vt_gauges"), &BattleNative::get_vt_gauges);
 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
 	ClassDB::bind_method(D_METHOD("set_area_burst_repeat", "type", "count", "interval"), &BattleNative::set_area_burst_repeat);
 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
@@ -285,6 +286,17 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	v.damage_max = std::max(v.damage_min, (float)vt.get("damage_max", v.damage_max));
 	v.lethal_damage = (float)vt.get("lethal_damage", v.lethal_damage);
 	v.btl_min_damage = (float)vt.get("btl_min_damage", v.btl_min_damage);
+	// 行動のゲージ（§2、段階②b）。境目は 1 以上、戻す範囲は min ≦ max、歩く速さの換算は 0 以上。
+	const float border = (float)vt.get("action_border", v.action_border);
+	if (std::isfinite(border)) v.action_border = std::max(1.0f, border);
+	const float reset_min = (float)vt.get("action_reset_min", v.action_reset_min);
+	const float reset_max = (float)vt.get("action_reset_max", v.action_reset_max);
+	if (std::isfinite(reset_min) && std::isfinite(reset_max)) {
+		v.action_reset_min = std::min(reset_min, reset_max);
+		v.action_reset_max = std::max(reset_min, reset_max);
+	}
+	const float move_scale = (float)vt.get("move_scale", v.move_scale);
+	if (std::isfinite(move_scale)) v.move_scale = std::max(0.0f, move_scale);
 	return v;
 }
 
@@ -1728,6 +1740,9 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 	v.str_ratio = (float)d.get("str_ratio", -1);
 	v.attr = (int)d.get("attr", -1);
 	v.range_adjust = std::max(0.0f, (float)d.get("range_adjust", 0));
+	// 行動の速さ（§2）。負・書いていない = 今の cooldown と同じ間隔。
+	const float action_speed = (float)d.get("action_speed", -1);
+	v.action_speed = std::isfinite(action_speed) && action_speed >= 0.0f ? action_speed : -1.0f;
 	return battle.set_unit_type_vt(type, v);
 }
 
@@ -1828,6 +1843,17 @@ PackedFloat32Array BattleNative::get_unit_mods(int unit) const {
 	a.append(u.m_cooldown);
 	a.append(u.m_def);
 	a.append(u.m_range);
+	return a;
+}
+
+// 新方式の行動のゲージ（§2）：ユニットの番号の順に [ゲージ1（行動の回）, ゲージ2（技）] を並べる。旧方式では 0。
+PackedFloat32Array BattleNative::get_vt_gauges() const {
+	PackedFloat32Array a;
+	a.resize((int64_t)battle.units.size() * 2);
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		a.set((int64_t)i * 2, battle.units[i].vt_action_gauge);
+		a.set((int64_t)i * 2 + 1, battle.units[i].vt_skill_gauge);
+	}
 	return a;
 }
 

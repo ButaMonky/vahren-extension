@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 29;
+constexpr uint32_t VERSION = 30;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -194,6 +194,8 @@ struct BattleCheckpoint {
 		if (io.version >= 28) io(v.add_hp, v.add_atk, v.add_def, v.add_speed);
 		// 版29：隊長ユニットの人材の番号（古い途中保存は -1 のまま読む。GDScript が付け直す）。
 		if (io.version >= 29) io(v.person);
+		// 版30：新方式（rules.combat = "vt"）の行動のゲージ2本（古い途中保存・旧方式の戦闘は 0 のまま読む）。
+		if (io.version >= 30) io(v.vt_action_gauge, v.vt_skill_gauge);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -739,6 +741,8 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	if (std::any_of(units.begin(), units.end(), [](const Unit &u) { return u.person >= 0; })) {
 		writer.version = 29;
 	}
+	// 新方式（rules.combat = "vt"）の戦闘だけ版30で保存し、行動のゲージを書く（旧方式の戦闘は従来の版のまま）。
+	if (rules.vt.enabled) writer.version = 30;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};

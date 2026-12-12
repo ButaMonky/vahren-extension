@@ -356,6 +356,8 @@ struct VtStats {
 	float str_ratio = -1;                 // attack_magic の攻撃側の割合 %（負 = 書いていない：A = attack＋magic）
 	int attr = -1;                        // 技の属性の番号（-1 = 属性なし）
 	float range_adjust = 0;               // damage_range_adjust（0 = 使わない）
+	// 行動の速さ（原作の speed、§2）。負 = 書いていない：今の cooldown と同じ間隔になる値を使う（vt_action_speed）。
+	float action_speed = -1;
 	int consti_of(int a) const {
 		return a >= 0 && a < (int)consti.size() ? consti[a] : VT_CONSTI_DEFAULT;
 	}
@@ -494,6 +496,12 @@ struct Rules {
 		float damage_min = 0.8f, damage_max = 1.2f;
 		float lethal_damage = 1000000.0f;
 		float btl_min_damage = 1.0f;
+		// 行動のゲージ（§2、段階②b）：毎刻み speed×(100÷tick_rate) を足し、この値で「行動の回」・技を使える。
+		float action_border = 4000.0f;
+		// 行動の回の後に戻すゲージ1の値の範囲（原作は −400〜0）。
+		float action_reset_min = -400.0f, action_reset_max = 0.0f;
+		// 歩く速さの換算（原作の move → マス/秒）。1 = 今の速さの値そのまま。
+		float move_scale = 1.0f;
 	} vt;
 };
 
@@ -548,6 +556,9 @@ struct Unit {
 	int person = -1;                      // 隊長ユニットだけに付く人材の番号（-1 = なし）。版29で保存
 	// 技を封じられている（GDScript が持つ封印の写し）。途中保存には書かない（復元で false に戻る。版29のまま）
 	bool skill_sealed = false;
+	// 新方式（rules.combat = "vt"）の行動のゲージ（§2）。1本目 = 行動の回、2本目 = 技。旧方式では使わない。
+	// 途中保存は新方式の戦闘だけ版30で書く（旧方式の保存の中身は変えない）。
+	float vt_action_gauge = 0, vt_skill_gauge = 0;
 };
 
 // 設定された兵種だけ、発動直前の術者と対象の情報で作者の条件を調べる。
@@ -847,6 +858,18 @@ private:
 	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false, int profile = -1) const;
 	float vt_damage(const Unit &u, const Unit &o, const UnitType &t, float atk_factor);
 	float vt_strength(const Unit &u, const UnitType &t) const;
+	// 行動の速さ（§2）：技を使えるか・使った後の待ち（旧方式は cooldown、新方式はゲージ2）。
+	float vt_action_speed(const UnitType &t) const;
+	// 境目に届いたか。speed×(100÷tick_rate) の足し算の丸めで 4000 にわずかに届かないことがあるので、0.01 の余裕を見る。
+	bool vt_border_reached(float gauge) const { return gauge + 0.01f >= rules.vt.action_border; }
+	bool skill_ready(const Unit &u) const {
+		return rules.vt.enabled ? vt_border_reached(u.vt_skill_gauge) : u.cooldown <= 0.0f;
+	}
+	void spend_skill(Unit &u, float cooldown) {
+		if (rules.vt.enabled) u.vt_skill_gauge = 0.0f;
+		else u.cooldown = cooldown;
+	}
+	bool vt_walking(const Unit &u) const;
 	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f, int extra_flags = 0,
 			int effect_override = GROUND_FIELD_SOURCE_EFFECT, int profile = -1);
 	void advance_homing_shots();
