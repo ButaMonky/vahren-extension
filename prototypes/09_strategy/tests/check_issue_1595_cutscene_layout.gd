@@ -54,10 +54,10 @@ func _settle() -> void:
 
 func _check_layout(board: Control) -> void:
 	var inspector: Control = board._fields.get_parent()
-	_check(inspector.size.x >= 370 and inspector.get_global_rect().end.x <= 1920, "右欄が収まる")
+	_check(inspector.size.x >= 370 and Rect2(0, 0, 1920, 1080).encloses(inspector.get_global_rect()), "右欄が収まる")
 	for id in ["StoryTransportBar", "StoryTimelineActions"]:
 		var row := board.find_child(id, true, false) as Control
-		var fits := row.get_global_rect().end.x <= 1920
+		var fits := Rect2(0, 0, 1920, 1080).encloses(row.get_global_rect())
 		for item in row.get_children():
 			if item is Control and item.visible:
 				fits = fits and row.get_global_rect().encloses(item.get_global_rect())
