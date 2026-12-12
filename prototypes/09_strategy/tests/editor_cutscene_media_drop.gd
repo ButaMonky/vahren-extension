@@ -10,6 +10,10 @@ const Player := preload("res://scripts/strategy/scenario_event_view.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Media := preload("res://scripts/strategy/cutscene_media_import.gd")
 const GIF_FIXTURE := "R0lGODlhCAAIAIEAAAAAAP8AAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJCgAAACwAAAAACAAIAAAIGAABCBxIsODAAAgDEEyo8GDChQ8NSiQYEAAh+QQJHgAAACwCAAIABAAEAIEAAAAA/wAAAAAAAAAICQADCBxIsGCAgAA7"
+const STILL_SIZE := Vector2i(12, 10)
+const STILL_COLOR := Color("#4d99c0")
+const EXTRA_VIDEOS := [["avi", "mpeg4"], ["asf", "wmv2"], ["wmv", "wmv2"], ["flv", "flv"],
+	["mpeg", "mpeg1video"], ["ts", "mpeg2video"], ["3gp", "mpeg4"]]
 
 var _passed := 0
 var _failed := 0
@@ -90,6 +94,7 @@ func _run() -> void:
 	editor.queue_free()
 	await process_frame
 	await _verify_portable(folder, edited_shot, gif, video)
+	await _verify_extended_media(folder.path_join("追加形式"))
 	await create_timer(0.20).timeout
 	_finish()
 
@@ -367,6 +372,193 @@ func _play_packaged(data: Dictionary, repaired_size := Vector2i.ZERO) -> bool:
 		played = clips == 2 and found and player._canvas._playing.has(audio_id)
 	player.free()
 	return played
+
+
+# 本物の静止画像と追加の短い動画を一度にドロップし、元の画像と変換した動画を区別する。
+func _verify_extended_media(folder: String) -> void:
+	if not _check(DirAccess.make_dir_absolute(folder) == OK, "追加形式の試験フォルダーを用意する"):
+		return
+	var stills := _make_extra_stills(folder)
+	var videos := _make_extra_videos(folder)
+	if not _check(stills.size() == 5 and videos.size() == EXTRA_VIDEOS.size(),
+			"5形式の静止画とAVI・ASF・WMV・FLV・MPEG・TS・3GPを用意する"):
+		return
+	var editor := Workbench.new()
+	root.add_child(editor)
+	editor.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	editor.edit_shot({"duration": 0.1, "tracks": []})
+	await _point_at_editor(editor)
+	var files := stills.duplicate()
+	files.append_array(videos)
+	root.files_dropped.emit(files)
+	root.canvas_transform = Transform2D.IDENTITY
+	var finished := await _wait_import(editor)
+	var shot: Dictionary = editor.shot.duplicate(true)
+	var notice: String = editor._track_status.text
+	var imported := finished and _check(shot.tracks.size() == files.size() and Cuts.validate(shot).is_empty(),
+		"静止画と追加動画を同じドロップで帯にする " + notice)
+	if imported:
+		_check(_extended_frames_match(editor._canvas, stills.size(), videos.size()),
+			"作者の下見で静止画像と全動画のコマを読む")
+	editor.queue_free()
+	await process_frame
+	if not imported:
+		return
+	var image_hashes := {}
+	var conversion_folders := PackedStringArray()
+	for index in stills.size():
+		var original := stills[index]
+		var track: Dictionary = shot.tracks[index]
+		_check(track.kind == "portrait" and ProjectSettings.globalize_path(track.source) == original,
+			"再変換せず元の画像を立ち絵にする　" + original.get_extension())
+		image_hashes[track.id] = [original.get_extension(), FileAccess.get_sha256(original)]
+	for index in videos.size():
+		var track: Dictionary = shot.tracks[stills.size() + index]
+		var ext := videos[index].get_extension()
+		if _check(track.kind == Cuts.FRAME_CLIP and track.get("frame_clip", {}).get("frames", 0) >= 2
+				and absf(float(track.end) - 0.32) < 0.08, "追加形式の動画を複数のコマと再生尺にする　" + ext):
+			conversion_folders.append(String(track.frame_clip.images[0].source).get_base_dir())
+	await _verify_still_picker(stills)
+	if conversion_folders.size() == videos.size():
+		_verify_extended_package(folder, shot, files, image_hashes, conversion_folders)
+
+
+# GodotかFFmpegで画像形式ごとの実ファイルを作る。
+func _make_extra_stills(folder: String) -> PackedStringArray:
+	var image := Image.create_empty(STILL_SIZE.x, STILL_SIZE.y, false, Image.FORMAT_RGB8)
+	image.fill(STILL_COLOR)
+	var jpg := folder.path_join("絵.jpg")
+	var webp := folder.path_join("絵.webp")
+	var bmp := folder.path_join("絵.bmp")
+	var tga := folder.path_join("絵.tga")
+	var svg := folder.path_join("絵.svg")
+	if image.save_jpg(jpg, 0.95) != OK or image.save_webp(webp) != OK:
+		return PackedStringArray()
+	for target in [bmp, tga]:
+		if OS.execute("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin",
+				"-i", jpg, "-frames:v", "1", "-pix_fmt", "bgr24", target], [], true) != 0:
+			return PackedStringArray()
+	var file := FileAccess.open(svg, FileAccess.WRITE)
+	if file == null:
+		return PackedStringArray()
+	file.store_string('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="10"><rect width="12" height="10" fill="#4d99c0"/></svg>')
+	file.close()
+	return PackedStringArray([jpg, webp, bmp, tga, svg])
+
+
+# 拡張子の変更だけで済ませず、対象のコンテナとコーデックで動画を生成する。
+func _make_extra_videos(folder: String) -> PackedStringArray:
+	var paths := PackedStringArray()
+	for format: Array in EXTRA_VIDEOS:
+		var path := folder.path_join("短い動画." + String(format[0]))
+		if OS.execute("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin",
+				"-f", "lavfi", "-i", "testsrc2=s=32x24:r=25:d=0.32",
+				"-an", "-c:v", format[1], path], [], true) != 0:
+			return PackedStringArray()
+		paths.append(path)
+	return paths
+
+
+# 既存のファイル選択から背景・立ち絵の元パスを設定できることを確かめる。
+func _verify_still_picker(stills: PackedStringArray) -> void:
+	var editor := Workbench.new()
+	root.add_child(editor)
+	var tracks: Array[Dictionary] = [
+		{"id": "backdrop", "kind": "background", "start": 0.0, "end": 1.0, "source": ""},
+		{"id": "figure", "kind": "portrait", "start": 0.0, "end": 1.0, "source": ""},
+	]
+	editor.edit_shot({"duration": 1.0, "tracks": tracks})
+	for index in tracks.size():
+		editor.select_track(index)
+		editor._choose_asset(editor.shot.tracks[index])
+		var dialogs := editor.find_children("*", "FileDialog", false, false)
+		if not _check(dialogs.size() == 1 and (dialogs[0] as FileDialog).visible, "画像の素材選択を開く"):
+			break
+		var picker := dialogs[0] as FileDialog
+		var source := stills[0] if index == 0 else stills[4]
+		_check(", ".join(picker.filters).contains("*." + source.get_extension()), "素材選択に画像形式がある")
+		picker.file_selected.emit(source)
+		await process_frame
+		_check(ProjectSettings.globalize_path(String(editor.shot.tracks[index].get("source", ""))) == source,
+			"素材選択の画像を元のパスのまま参照する　" + source.get_extension())
+	editor.queue_free()
+	await process_frame
+
+
+# 元ファイルも変換キャッシュも外した配布先から、画像のバイト列と章再生を検証する。
+func _verify_extended_package(folder: String, shot: Dictionary, files: PackedStringArray,
+		image_hashes: Dictionary, conversion_folders: PackedStringArray) -> void:
+	var data: Dictionary = Loader.load_json("res://data/strategy/city_workshop.json")
+	data.events = [{"id": "media", "name": "追加形式の演出", "start": "shot", "nodes": [
+		{"id": "shot", "kind": "shot", "shot": shot, "next": "done"},
+		{"id": "done", "kind": "end", "text": "終わり"},
+	]}]
+	data.intro_events = {"blue": "media"}
+	var doc := Document.new()
+	doc.begin_trial_edit(data, {})
+	var saved := folder.path_join("作品.json")
+	var outgoing := folder.path_join("書き出し")
+	var moved := folder.path_join("移設")
+	var readback := Document.new()
+	if not _check(doc.save(saved) == OK and readback.open(saved) == OK and readback.export_portable(outgoing) == OK,
+			"追加形式のある作品を保存・再読込・同梱書き出しする " + readback.problem):
+		return
+	for path in conversion_folders:
+		Media.discard(path)
+	var hidden := true
+	for path in files:
+		hidden = (DirAccess.rename_absolute(path, path + ".offline") == OK) and hidden
+	if not _check(hidden and DirAccess.rename_absolute(outgoing, moved) == OK
+			and Array(conversion_folders).all(func(path: String) -> bool: return not DirAccess.dir_exists_absolute(path)),
+			"追加形式の元ファイルと変換キャッシュを外す"):
+		return
+	if not _check(readback.open(moved.path_join("シナリオ.json")) == OK,
+			"移設版だけを通常読込する " + readback.problem):
+		return
+	for track: Dictionary in readback.data.events[0].nodes[0].shot.tracks:
+		if track.kind != "portrait":
+			continue
+		var source := String(track.source)
+		_check(source.begins_with(moved + "/")
+				and [source.get_extension(), FileAccess.get_sha256(source)] == image_hashes.get(track.id, []),
+				"配布先の画像の拡張子と実バイトを保つ　" + source.get_extension())
+	_play_extended_package(readback.data, image_hashes.size(), conversion_folders.size())
+
+
+# 章の再生画面が移設先から全画像を読み、動画を進めることを観測する。
+func _play_extended_package(data: Dictionary, still_count: int, video_count: int) -> void:
+	var player := Player.new()
+	player.project = data
+	root.add_child(player)
+	if not _check(player.begin(data.events[0], {}) and player._shot_active, "移設先で追加形式の章を開く"):
+		player.free()
+		return
+	player.set_process(false)
+	_check(_extended_frames_match(player._canvas, still_count, video_count),
+		"移設した章で静止画像と全動画のコマを読む")
+	player.free()
+
+
+# 下見と章再生で、同じ2時刻の描画素材を確認する。
+func _extended_frames_match(canvas: Control, still_count: int, video_count: int) -> bool:
+	canvas.seek(0.04)
+	var first_frames := {}
+	var stills := 0
+	for frame: Dictionary in canvas._pose.portraits:
+		if frame.has("frame_clip"):
+			first_frames[frame.id] = canvas._frame_clip_art(frame).get("index", -1)
+		else:
+			var texture: Texture2D = canvas._texture(frame.source)
+			if texture != null and texture.get_size() == Vector2(STILL_SIZE):
+				stills += 1
+	canvas.seek(0.16)
+	var advanced := 0
+	for frame: Dictionary in canvas._pose.portraits:
+		if frame.has("frame_clip"):
+			var first: int = first_frames.get(frame.id, -1)
+			if first >= 0 and canvas._frame_clip_art(frame).get("index", -1) > first:
+				advanced += 1
+	return stills == still_count and advanced == video_count
 
 
 # 16ビットPCMを短い区間だけ調べ、動画の音の開始位置を照合する。

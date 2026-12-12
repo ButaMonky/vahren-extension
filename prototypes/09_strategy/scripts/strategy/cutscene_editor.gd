@@ -2332,18 +2332,19 @@ func _drop_portraits(paths: PackedStringArray) -> void:
 	_import_dropped_media(paths)
 
 
-# PNGだけならその場で読み込み、変換が要る場合は別スレッドで全素材を確認する。
+# 静止画だけならその場で読み込み、動画がある場合は別スレッドで全素材を確認する。
 func _import_dropped_media(paths: PackedStringArray) -> void:
 	if shot.is_empty():
 		return
-	var files := DropPaths.collect(paths, ["png"] + MediaImport.EXTENSIONS)
+	var files := DropPaths.collect(paths, Canvas.IMAGE_EXTENSIONS + MediaImport.INPUT_FORMATS.keys())
 	if files.is_empty():
 		return
 	if _media_import_thread != null:
 		_show_track_status("素材を取り込み中です。")
 		return
 	var job := MediaDropJob.new()
-	var needs_conversion := Array(files).any(func(path: String) -> bool: return path.get_extension().to_lower() != "png")
+	var needs_conversion := Array(files).any(func(path: String) -> bool:
+		return MediaImport.INPUT_FORMATS.has(path.get_extension().to_lower()))
 	if not needs_conversion:
 		var result := job.read(files, files.size())
 		if not String(result.problem).is_empty():
@@ -2493,10 +2494,8 @@ class MediaDropJob extends RefCounted:
 			if _is_cancelled():
 				break
 			var entry := {"source": path}
-			if path.get_extension().to_lower() == "png":
-				if not FrameClip.readable_png(path):
-					problem = "PNGを開けませんでした　" + path.get_file()
-					break
+			if path.get_extension().to_lower() in Canvas.IMAGE_EXTENSIONS:
+				problem = Canvas.asset_problem("portrait", path)
 			else:
 				entry.merge(MediaImport.read(path, _is_cancelled))
 				problem = String(entry.problem)
@@ -7492,10 +7491,15 @@ func _choose_asset(track: Dictionary) -> void:
 	chooser.title = "演出に使う素材"
 	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	chooser.access = FileDialog.ACCESS_FILESYSTEM
-	match track.kind:
-		"background": chooser.filters = PackedStringArray(["*.png ; PNG"])
-		"portrait": chooser.filters = PackedStringArray(["*.png,*.json ; PNG・動きの文書"])
-		"audio": chooser.filters = PackedStringArray(["*.ogg,*.wav,*.mp3 ; 音声"])
+	if track.kind == "background" or track.kind == "portrait":
+		var patterns := PackedStringArray()
+		for extension in Canvas.IMAGE_EXTENSIONS:
+			patterns.append("*." + extension)
+		chooser.add_filter(",".join(patterns), "画像")
+		if track.kind == "portrait":
+			chooser.add_filter("*.json", "動きの文書")
+	elif track.kind == "audio":
+		chooser.add_filter("*.ogg,*.wav,*.mp3", "音声")
 	chooser.file_selected.connect(func(path: String):
 		var source := ProjectSettings.localize_path(path)
 		if track.kind == "audio" and Canvas.load_audio(source) == null:
