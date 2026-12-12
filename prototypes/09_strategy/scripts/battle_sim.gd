@@ -9,6 +9,7 @@
 extends RefCounted
 
 const BattleMap := preload("res://scripts/battle_map.gd")
+const UnitStats := preload("res://scripts/unit_stats.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
@@ -84,6 +85,9 @@ var area_pulses_enabled := false        # 連続する発動を戦闘画面で�
 var _read_summon_sources := false       # 召喚を使う戦闘だけ、呼び手の番号を受け取る
 var object_cells_changed: Array[Vector2i] = []   # 物が壊れて変わったマス（表示側が描き直したら空にする）
 var rules := {}
+# 新方式（rules.combat = "vt"）の戦闘か。属性の ID・表示名 → 番号（unit_stats.gd）。
+var vt_combat := false
+var _vt_attr_index := {}
 var native                            # BattleNative（C++）
 var dt := 1.0 / 30.0
 var tick := 0                         # 物語の時計（巻き戻しても戻らない）。イベント・ギミック・会話・表示・経験値の倍率が使う
@@ -316,9 +320,41 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 	_select_terrains()
 	_fill_cell_properties(walk, cost, tfx)
 	native.set_map(map.width, map.height, map.surface_heights(), walk, cost, tfx)
+	# 原作と同じ能力の名前（attack・defense・move）も、計算で使う名前にそろえてから渡す（unit_stats.gd）。
+	var vt := UnitStats.vt_combat(stage) or UnitStats.vt_combat(rules)
+	_setup_vt_combat(vt, stage)
 	native.set_rules(rules)
-	_setup_rest(stage, unit_defs, p_seed, p_gimmicks, p_effects, p_move_types)
+	_setup_rest(stage, UnitStats.units(unit_defs, vt), p_seed, p_gimmicks, p_effects, p_move_types)
 	map.cover_changed.connect(_on_cover_changed)
+
+
+# 新方式（BATTLE-VT-COMBAT.md §3・§6）：C++ に "combat": "vt" を渡し、属性の一覧から名前 → 番号を作る。
+#   旧方式では何もしない（rules も C++ への登録も今と同じ）。作品の一覧は stage の _attributes に置ける。
+func _setup_vt_combat(vt: bool, stage: Dictionary) -> void:
+	vt_combat = vt
+	_vt_attr_index.clear()
+	if not vt:
+		return
+	if rules.get("combat") != "vt":
+		rules = rules.duplicate()
+		rules["combat"] = "vt"
+	var attributes: Variant = stage.get("_attributes")
+	_vt_attr_index = UnitStats.attribute_index(attributes if attributes is Dictionary else UnitStats.load_attributes())
+
+
+# 新方式なら、型（兵種・技を当てた型・物）の能力と技の欄を C++ に渡す。
+func set_native_vt_type(index: int, def: Dictionary) -> void:
+	if vt_combat and native.has_method(&"set_unit_type_vt"):
+		native.set_unit_type_vt(index, UnitStats.vt_native(def, _vt_attr_index))
+
+
+# 途中保存を新しい計算へ戻した後に、新方式の表とすべての型の欄を入れ直す（旧方式では何もしない）。
+func _register_vt_types() -> void:
+	if not vt_combat or not native.has_method(&"set_vt_rules"):
+		return
+	native.set_vt_rules(rules)
+	for index in types.size():
+		set_native_vt_type(index, types[index])
 
 
 func rate() -> int:
@@ -2888,10 +2924,13 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			def.erase("hooks")
 	else:
 		def = CombatSkill.apply(def, skill, type_index)
+		if vt_combat:
+			def = UnitStats.with_skill_damage(def, skill)
 	CombatSkill.apply_homing_followups(def, followup)
 	types.append(def)
 	type_ids.append(id)
 	native.add_unit_type(def)
+	set_native_vt_type(index, def)
 	var circle: Dictionary = def.get("area_burst", {})
 	if circle.has("arc_height") and native.has_method(&"get_arc_shots"):
 		area_pulses_enabled = true
@@ -4153,6 +4192,10 @@ func _checkpoint_candidate(route: Array):
 	candidate._target_by_script = _target_by_script
 	candidate.target_warnings = target_warnings
 	candidate._register_target_select()
+	# 新方式の表と型の欄も途中保存に入らないので、新しい計算へ登録し直す。
+	candidate.vt_combat = vt_combat
+	candidate._vt_attr_index = _vt_attr_index
+	candidate._register_vt_types()
 	candidate.structures.bind_checkpoint_start(start, _checkpoint_start.structures, _checkpoint_start.structure_types)
 	if candidate._checkpoint_terrain_hash() != _checkpoint_start.terrain_hash:
 		return null

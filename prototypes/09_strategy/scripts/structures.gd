@@ -57,10 +57,16 @@ func add_types(map, types: Array, type_ids: Array) -> void:
 			"range": 0.0, "ranged": false, "cooldown": 1.0, "speed": 0.0, "move": "foot", "radius": r, "chip": {}}
 		if key is Array:
 			t.hp *= fortification_percent / 100.0
+		# 新方式では物も兵種と同じ耐性 consti・魔守り magdef を持てる（BATTLE-VT-COMBAT.md §3）。
+		if sim.vt_combat:
+			for field: String in ["magdef", "consti"]:
+				if def.has(field):
+					t[field] = def[field]
 		_type_of[key] = types.size()
 		types.append(t)
 		type_ids.append(("守備物:" if key is Array else "物:") + String(ob["id"]))
 		sim.native.add_unit_type(t)
+		sim.set_native_vt_type(_type_of[key], t)
 
 
 # 物ごとに動かないユニットを置く（native.begin の後、finish_setup の前）

@@ -8,6 +8,7 @@ const Equipment := preload("scenario_equipment.gd")
 const ScenarioAssets := preload("scenario_assets.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const Growth := preload("res://scripts/growth.gd")
+const UnitStats := preload("res://scripts/unit_stats.gd")
 const HIDDEN_FORTRESS := "hidden_until_revealed"
 const FORTRESS_APPROACH := "revealed_from"
 const CHAPTER_HIDDEN := "chapter_hidden"
@@ -74,7 +75,8 @@ func setup_data(p_scenario: Dictionary, p_rules: Dictionary, p_skills: Dictionar
 	rules = p_rules
 	skills = p_skills
 	domestic = p_domestic
-	unit_defs = p_units
+	# 原作と同じ能力の名前（attack・defense・move）も、強さの見積もりなどで使う名前にそろえる（unit_stats.gd）。
+	unit_defs = UnitStats.units(p_units, UnitStats.vt_combat(p_scenario) or UnitStats.vt_combat(p_rules))
 
 
 func new_game(p_seed: int, person_id := "") -> void:

@@ -41,6 +41,8 @@ public:
 	//   "t0","t1"（刻み）, "dps", "push"(Vector2 マス/秒), "hit_fly"}
 	void add_hazard(const Dictionary &h);
 	void set_rules(const Dictionary &r);
+	// 新方式の表（"combat" と "vt"）だけを入れ直す。途中保存を新しい計算へ戻した後に使う。
+	void set_vt_rules(const Dictionary &r);
 	// 効果（set_rules の後、begin の前に）。秒は刻みに直す
 	int add_effect_def(const Dictionary &d);
 	// 地形に立ったときの効果と、その地形の分類を登録する。
@@ -55,6 +57,7 @@ public:
 	void add_zone_effect_rect(int x0, int y0, int x1, int y1, int def, int stacks);
 	// 指定の兵種に耐性の番号順で強さを設定する。
 	void set_unit_type_resist(int type, const PackedFloat32Array &resist);
+	bool set_unit_type_vt(int type, const Dictionary &def);
 	// 指定の兵種が地形の印から受ける効果を登録する。
 	void add_unit_type_tag_effect(int type, int tag, int def, int stacks);
 	// 技などから対象に一度だけ効果をかける。
@@ -88,6 +91,8 @@ public:
 	PackedInt32Array get_unit_effects(int unit) const;
 	// 速さ・攻撃・攻撃間隔・守り・射程の補正をこの順で返す。
 	PackedFloat32Array get_unit_mods(int unit) const;
+	PackedFloat32Array get_vt_gauges() const;
+	PackedFloat32Array get_vt_mp() const;
 	// 動き方（2 以降を追加。set_rules の後、add_squad の前に）
 	void set_traversal(const PackedByteArray &borders, const PackedInt32Array &up, const PackedInt32Array &down);
 	void set_move_layer(int mt, int max_step, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed);

@@ -21,6 +21,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_zone_effect_circle", "cx", "cy", "r", "def", "stacks"), &BattleNative::add_zone_effect_circle);
 	ClassDB::bind_method(D_METHOD("add_zone_effect_rect", "x0", "y0", "x1", "y1", "def", "stacks"), &BattleNative::add_zone_effect_rect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_resist", "type", "resist"), &BattleNative::set_unit_type_resist);
+	ClassDB::bind_method(D_METHOD("set_unit_type_vt", "type", "def"), &BattleNative::set_unit_type_vt);
+	ClassDB::bind_method(D_METHOD("set_vt_rules", "rules"), &BattleNative::set_vt_rules);
 	ClassDB::bind_method(D_METHOD("add_unit_type_tag_effect", "type", "tag", "def", "stacks"), &BattleNative::add_unit_type_tag_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_on_hit_effect", "type", "def"), &BattleNative::set_unit_type_on_hit_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_impact_field_effect", "type", "def"), &BattleNative::set_unit_type_impact_field_effect);
@@ -38,6 +40,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("adjust_unit_hp", "unit", "delta"), &BattleNative::adjust_unit_hp);
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
+	ClassDB::bind_method(D_METHOD("get_vt_gauges"), &BattleNative::get_vt_gauges);
+	ClassDB::bind_method(D_METHOD("get_vt_mp"), &BattleNative::get_vt_mp);
 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
 	ClassDB::bind_method(D_METHOD("set_area_burst_repeat", "type", "count", "interval"), &BattleNative::set_area_burst_repeat);
 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
@@ -263,6 +267,40 @@ void BattleNative::set_cells(const PackedInt32Array &cells, const PackedInt32Arr
 	battle.set_cells(cs, hs, wk, mc, fx);
 }
 
+// 新方式（BATTLE-VT-COMBAT.md §3・§6）："combat": "vt" と表 "vt"。無ければ旧方式（今の式）。
+static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
+	vx::Rules::Vt v;
+	v.enabled = String(r.get("combat", "")) == "vt";
+	const Variant vt_value = r.get("vt", Variant());
+	if (vt_value.get_type() != Variant::DICTIONARY) return v;
+	const Dictionary vt = vt_value;
+	const Variant rate_value = vt.get("consti_rate", Variant());
+	if (rate_value.get_type() == Variant::ARRAY) {
+		const Array rate = rate_value;
+		// 段階 0（致死）と 10（無効）は別に扱うので、1〜9 の数だけ読む。
+		for (int k = 1; k < (int)v.consti_rate.size() - 1 && k < rate.size(); k++) {
+			const Variant value = rate[k];
+			if (value.get_type() == Variant::INT || value.get_type() == Variant::FLOAT) v.consti_rate[k] = std::max(0.0f, (float)value);
+		}
+	}
+	v.damage_min = (float)vt.get("damage_min", v.damage_min);
+	v.damage_max = std::max(v.damage_min, (float)vt.get("damage_max", v.damage_max));
+	v.lethal_damage = (float)vt.get("lethal_damage", v.lethal_damage);
+	v.btl_min_damage = (float)vt.get("btl_min_damage", v.btl_min_damage);
+	// 行動のゲージ（§2、段階②b）。境目は 1 以上、戻す範囲は min ≦ max、歩く速さの換算は 0 以上。
+	const float border = (float)vt.get("action_border", v.action_border);
+	if (std::isfinite(border)) v.action_border = std::max(1.0f, border);
+	const float reset_min = (float)vt.get("action_reset_min", v.action_reset_min);
+	const float reset_max = (float)vt.get("action_reset_max", v.action_reset_max);
+	if (std::isfinite(reset_min) && std::isfinite(reset_max)) {
+		v.action_reset_min = std::min(reset_min, reset_max);
+		v.action_reset_max = std::max(reset_min, reset_max);
+	}
+	const float move_scale = (float)vt.get("move_scale", v.move_scale);
+	if (std::isfinite(move_scale)) v.move_scale = std::max(0.0f, move_scale);
+	return v;
+}
+
 void BattleNative::set_rules(const Dictionary &r) {
 	vx::Rules x;
 	x.tick_rate = (int)r.get("tick_rate", 30);
@@ -278,7 +316,12 @@ void BattleNative::set_rules(const Dictionary &r) {
 	x.retarget_interval_ticks = (int)r.get("retarget_interval_ticks", 10);
 	x.engage_radius = (float)r.get("engage_radius", 5.0);
 	x.time_limit_ticks = (int)((double)r.get("time_limit_sec", 300) * (double)x.tick_rate);
+	x.vt = read_vt_rules(r);
 	battle.set_rules(x);
+}
+
+void BattleNative::set_vt_rules(const Dictionary &r) {
+	battle.set_vt_rules(read_vt_rules(r));
 }
 
 int BattleNative::add_unit_type(const Dictionary &t) {
@@ -1684,6 +1727,35 @@ void BattleNative::set_unit_type_resist(int type, const PackedFloat32Array &resi
 	battle.set_unit_type_resist(type, r);
 }
 
+// 新方式の能力・技の欄。属性は GDScript が名前を番号にしてから渡す（consti は番号ごとの段階）。
+bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
+	vx::VtStats v;
+	v.magic = (float)d.get("magic", 0);
+	v.magdef = (float)d.get("magdef", 0);
+	v.dext = (float)d.get("dext", 0);
+	const PackedInt32Array consti = d.get("consti", PackedInt32Array());
+	v.consti.resize(consti.size());
+	for (int i = 0; i < consti.size(); i++) v.consti[i] = (int8_t)std::clamp((int)consti[i], 0, vx::VT_CONSTI_MAX);
+	v.str_type = std::clamp((int)d.get("str_type", -1), (int)vx::VT_STR_NONE, (int)vx::VT_STR_FIXED);
+	v.str_pct = (float)d.get("str_pct", 100);
+	v.str_ratio = (float)d.get("str_ratio", -1);
+	v.attr = (int)d.get("attr", -1);
+	v.range_adjust = std::max(0.0f, (float)d.get("range_adjust", 0));
+	// 行動の速さ（§2）。負・書いていない = 今の cooldown と同じ間隔。
+	const float action_speed = (float)d.get("action_speed", -1);
+	v.action_speed = std::isfinite(action_speed) && action_speed >= 0.0f ? action_speed : -1.0f;
+	// 魔力と回復（§4、段階③）。数でない・負は 0（技の消費の -1 も 0 = 消費なし）。
+	const auto non_negative = [&d](const char *key) {
+		const float value = (float)d.get(key, 0);
+		return std::isfinite(value) ? std::max(0.0f, value) : 0.0f;
+	};
+	v.mp = non_negative("mp");
+	v.hprec = non_negative("hprec");
+	v.mprec = non_negative("mprec");
+	v.skill_mp = non_negative("skill_mp");
+	return battle.set_unit_type_vt(type, v);
+}
+
 void BattleNative::add_unit_type_tag_effect(int type, int tag, int def, int stacks) {
 	vx::EffectApply ap;
 	ap.def = def;
@@ -1781,6 +1853,28 @@ PackedFloat32Array BattleNative::get_unit_mods(int unit) const {
 	a.append(u.m_cooldown);
 	a.append(u.m_def);
 	a.append(u.m_range);
+	return a;
+}
+
+// 新方式の行動のゲージ（§2）：ユニットの番号の順に [ゲージ1（行動の回）, ゲージ2（技）] を並べる。旧方式では 0。
+PackedFloat32Array BattleNative::get_vt_gauges() const {
+	PackedFloat32Array a;
+	a.resize((int64_t)battle.units.size() * 2);
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		a.set((int64_t)i * 2, battle.units[i].vt_action_gauge);
+		a.set((int64_t)i * 2 + 1, battle.units[i].vt_skill_gauge);
+	}
+	return a;
+}
+
+// 新方式の魔力（§4）：ユニットの番号の順に [今の魔力, 最大] を並べる。旧方式では 0。
+PackedFloat32Array BattleNative::get_vt_mp() const {
+	PackedFloat32Array a;
+	a.resize((int64_t)battle.units.size() * 2);
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		a.set((int64_t)i * 2, battle.units[i].vt_mp);
+		a.set((int64_t)i * 2 + 1, battle.vt_mp_max((int)i));
+	}
 	return a;
 }
 
