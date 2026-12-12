@@ -508,6 +508,8 @@ static func validate(value: Variant, allow_unresolved_refs := false, allow_missi
 			var classic_problem := Skill.Classic.shape_problem(skill)
 			if classic_problem.is_empty():
 				classic_problem = Skill.Classic.reference_problem(skill, skills)
+			if classic_problem.is_empty() and not Skill.valid(skill, effects):
+				classic_problem = "今使える欄は %s です（ほかの欄は後の段階で使えるようになります）。" % ", ".join(Skill.CLASSIC_KEYS)
 			if not classic_problem.is_empty():
 				return "原作式の技「%s」　%s" % [id, classic_problem]
 		if not Skill.valid(skill, effects):

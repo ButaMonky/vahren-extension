@@ -245,6 +245,7 @@ static func str_problem(value: Variant) -> String:
 
 
 # 部品を指す名前を、ほかの技も見て確かめる。skills は作品の battle_skills 全体。
+# shape_problem が空のとき（形が正しいとき）だけ呼ぶこと。
 static func reference_problem(skill: Dictionary, skills: Dictionary) -> String:
 	var parts: Dictionary = skill.get("parts", {})
 	for name: String in parts:
@@ -255,6 +256,8 @@ static func reference_problem(skill: Dictionary, skills: Dictionary) -> String:
 				continue
 			for ref: String in part[key]:
 				var pieces := split_ref(ref)
+				if ref.begins_with("#"):
+					return "部品「%s」の「%s」の「%s」は「技ID#部品名」の技IDが空です。" % [name, row[1], ref]
 				if pieces[0].is_empty():
 					if not parts.has(pieces[1]):
 						return "部品「%s」の「%s」が指す部品「%s」がありません。" % [name, row[1], ref]

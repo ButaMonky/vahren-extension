@@ -112,9 +112,17 @@ func _run() -> void:
 	_check(not Classic.reference_problem(missing, skills).is_empty(), "別の技の無い部品を指すと誤り")
 	missing.parts.spark.next = ["no_skill#cut"]
 	_check(not Classic.reference_problem(missing, skills).is_empty(), "無い技を指すと誤り")
+	missing.parts.spark.next = ["#cut"]
+	_check(not Classic.reference_problem(missing, skills).is_empty(), "技IDが空の「#部品名」は誤り")
 	var loop := bolt()
 	loop.parts.spark.next = ["shot"]
 	_check(Skill.valid(loop) and Classic.reference_problem(loop, skills).is_empty(), "部品の輪は通る")
+
+	# 部品の名前の境界
+	_check(Classic.valid_part_name("a".repeat(Classic.NAME_MAX)) and not Classic.valid_part_name("a".repeat(Classic.NAME_MAX + 1)),
+		"部品の名前は48文字まで")
+	_check(not Classic.valid_part_name("斬り") and not Classic.valid_part_name("a#b") and not Classic.valid_part_name(""),
+		"部品の名前に日本語・#・空は使えない")
 
 	# 知らない欄は残る
 	var extra := bolt()
@@ -134,3 +142,8 @@ func _run() -> void:
 	scenario.battle_skills.bolt.parts.spark.next = ["slash_kit#nothing"]
 	problem = Document.validate(scenario)
 	_check(problem.contains("原作式の技") and problem.contains("slash_kit#nothing"), "作品の検査が参照の誤りを伝える：%s" % problem)
+	scenario.battle_skills.bolt.parts.spark.next = ["shot"]
+	_check(Document.validate(scenario).is_empty(), "部品の輪は作品の検査も通る")
+	scenario.battle_skills.bolt["hooks"] = []
+	problem = Document.validate(scenario)
+	_check(problem.contains("原作式の技") and problem.contains("cast_lua"), "まだ使えない欄は使える欄の一覧で伝える：%s" % problem)
