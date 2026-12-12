@@ -16,6 +16,7 @@ const TEXT_RESUME_WAIT := "▶ 続ける（クリック待ち）"
 # #1214：タイムラインや表を選んでいる間は、Space でも再生・一時停止を切り替えられる。
 const TEXT_SPACE_HINT := "\nタイムラインを選んでいる間は Space または Ctrl+Space でも切り替えられます。"
 const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置けます。"
+const BandClipboard := preload("cutscene_band_clipboard.gd")
 const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
 const Layers := preload("cutscene_layers.gd")
@@ -79,6 +80,10 @@ var selected := -1
 var channel := ""
 var selected_key := -1
 var _key_selection := {}
+var _band_clipboard: Array[Dictionary] = []
+var _band_source := {}
+var _band_origin := {}
+var _last_copy_was_bands := false
 var _key_clipboard: Array[Dictionary] = []
 # コピーした場面。別の場面へ貼るときに、同じIDの別の帯へ入れないために使う（#1228）。
 var _key_clipboard_shot := {}
@@ -916,6 +921,7 @@ class Timeline extends Control:
 				if add or not workbench._band_selection.has(track.id):
 					workbench._select_band(index, add)
 				else:
+					workbench._key_selection.clear()
 					workbench.select_track(index)
 		return true
 
@@ -3544,6 +3550,7 @@ func _add_toolbar_key() -> void:
 
 
 func _select_band(index: int, add: bool) -> void:
+	_key_selection.clear()
 	if shot.tracks[index].get("locked", false):
 		return
 	var id: String = shot.tracks[index].id
@@ -3551,6 +3558,7 @@ func _select_band(index: int, add: bool) -> void:
 		_band_selection.clear()
 	if _band_selection.has(id):
 		_band_selection.erase(id)
+		index = -1 if _band_selection.is_empty() else KeyTools.track_index(shot, _band_selection.keys().back())
 	else:
 		_band_selection[id] = true
 	_key_status.hide()
@@ -3603,7 +3611,44 @@ func _select_key_range(a: float, b: float, add: bool, only_track := "", only_pro
 	_timeline.queue_redraw()
 
 
+func _copy_bands() -> void:
+	var track := _current()
+	if track.is_empty():
+		return
+	var ids := _band_selection if _band_selection.has(track.id) else {track.id: true}
+	_band_source = shot
+	_band_origin = _origin.duplicate()
+	_band_clipboard = BandClipboard.capture(shot, ids)
+	_last_copy_was_bands = not _band_clipboard.is_empty()
+	if _last_copy_was_bands:
+		_show_track_status("帯を %d 本コピーしました。" % _band_clipboard.size())
+
+
+func _paste_bands() -> void:
+	var same := is_same(shot, _band_source) if _origin.is_empty() else _origin == _band_origin
+	var result := BandClipboard.paste(shot, _band_clipboard, time, same)
+	var problem: String = result.problem
+	if problem.is_empty():
+		problem = Composition.replacement_problem(result.shot, _project, _origin)
+	if not problem.is_empty():
+		_show_track_status(problem)
+		return
+	var before := _edit_view()
+	pause()
+	shot.duration = result.shot.duration
+	shot.tracks = result.shot.tracks
+	_key_selection.clear()
+	_band_selection = result.ids
+	_update_kind_choice()
+	select_track(KeyTools.track_index(shot, result.ids.keys()[0]))
+	seek(result.at)
+	_changed("帯を貼り付け", before, true)
+	_timeline.reveal_time(time)
+	_show_track_status("帯を %d 本貼り付けました。" % result.ids.size())
+
+
 func _copy_keys() -> void:
+	_last_copy_was_bands = false
 	_key_clipboard = KeyTools.capture(shot, _key_selection.keys())
 	# 帯のIDは場面の中でしか重ならないので、どの場面からコピーしたかも覚える（#1228）。
 	_key_clipboard_shot = shot
@@ -5550,6 +5595,9 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 	var before := _edit_view()
 	var to_layer := layer >= Layers.LAYER_MIN and layer != Layers.of(shot, track) and action == Timeline.BandHit.BODY
 	if not to_layer and is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
+		_key_selection.clear()
+		if not _band_selection.has(track.id):
+			_band_selection.clear()
 		select_track(row)
 		seek(at)
 		return
@@ -5593,6 +5641,9 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float) -> vo
 	var track: Dictionary = shot.tracks[row]
 	var change_layer: bool = plan.layers[track.id] != Layers.of(shot, track)
 	if not change_layer and is_zero_approx(plan.shift):
+		_key_selection.clear()
+		if not _band_selection.has(track.id):
+			_band_selection.clear()
 		select_track(row)
 		seek(at)
 		return
@@ -8104,6 +8155,13 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 	if event.alt_pressed:
 		return false
 	if event.is_command_or_control_pressed():
+		if not event.shift_pressed and _display == 0:
+			if event.keycode == KEY_C and _key_selection.is_empty() and not _current().is_empty():
+				_copy_bands()
+				return true
+			if event.keycode == KEY_V and _last_copy_was_bands:
+				_paste_bands()
+				return true
 		if not event.shift_pressed and event.keycode == KEY_SPACE and not _play.disabled:
 			_toggle()
 			return true

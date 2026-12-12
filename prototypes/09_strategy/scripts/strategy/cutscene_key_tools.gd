@@ -160,16 +160,7 @@ static func translate_bands(shot: Dictionary, ids: Array, shift: float, target_l
 			return _problem("帯「%s」を指定した時刻へ移すと演出の範囲を超えるか幅がなくなります。" % track.id)
 		track.start = start
 		track.end = end
-		if track.has("key_start"):
-			track.key_start = float(track.key_start) + shift
-		if track.has("source_clock"):
-			var clock: Array = track.source_clock
-			var origin := float(clock[0]) + shift
-			if track.kind == Cuts.COMPOSITION and track.get("loop", false):
-				# 参照演出の繰り返し範囲の始点にも使うので、素材時刻は変えない。
-				track.source_clock = [origin, clock[1]]
-			else:
-				track.source_clock = [maxf(0.0, origin), float(clock[1]) - minf(0.0, origin)]
+		shift_source_origins(track, shift)
 
 	if not target_layers.is_empty():
 		Layers.normalize(draft)
@@ -304,3 +295,17 @@ static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_de
 			break
 		shift = maxf(shift, interval[1])
 	return {"shift": shift, "layers": moving, "duration": maxf(shot.duration, last + shift), "problem": ""}
+
+
+# 移動と複写で、トリミング前の素材とキーの基準時刻を同じ量だけずらす。
+static func shift_source_origins(track: Dictionary, shift: float) -> void:
+	if track.has("key_start"):
+		track.key_start = float(track.key_start) + shift
+	if track.has("source_clock"):
+		var clock: Array = track.source_clock
+		var origin := float(clock[0]) + shift
+		if track.kind == Cuts.COMPOSITION and track.get("loop", false):
+			# 参照演出の繰り返し範囲の始点にも使うので、素材時刻は変えない。
+			track.source_clock = [origin, clock[1]]
+		else:
+			track.source_clock = [maxf(0.0, origin), float(clock[1]) - minf(0.0, origin)]
