@@ -8,7 +8,7 @@
 ## 戦闘中（技・合図・ギミックの Lua）
 | 分野 | 情報 |
 |---|---|
-| 1人のユニット | ○ 体力・最大体力・陣営・人材ID・兵種・生きているか・隊長か・建物か・位置・距離・状態が付いているか（unit_*）・技が封じられているか（skill_sealed）・時限の印の残り（timer_left）（#1468）<br>＋ レベル・経験値・能力値・持っている技・部隊・召喚した人・元の人材 |
+| 1人のユニット | ○ 体力・最大体力・陣営・人材ID・兵種・生きているか・隊長か・建物か・位置・距離・状態が付いているか（unit_*）・技が封じられているか（skill_sealed）・時限の印の残り（timer_left）（#1468）<br>○ 能力値（#1582）：`unit_stat(u, "magic")`。名前は原作と同じ attack・defense・magic・magdef・dext・speed（行動の速さ）・move（移動の速さ）・hp（最大体力）・mp（魔力の最大）・hprec・mprec・brave・summon_max。耐性と自作の能力は `unit_stat(u, "consti", "火")`・`unit_stat(u, "custom", "名前")`（属性は ID・表示名のどちらでも、書いていない耐性は 5）。兵種の値にレベルの加算を足した値で、効果・装備の一時的な倍率は入れない。読むだけ。知らない名前・倒れた人は nil。技の Lua（命中時・かけたとき）と合図の Lua から読める<br>＋ レベル・経験値・今の魔力・効果を入れた今の能力値・持っている技・部隊・召喚した人・元の人材・発動条件の Lua から能力を読む |
 | 探す（ID の配列） | ○ select_units（範囲・敵/味方/両方・役割・人材・兵種・体力○％以下・近い順 など）<br>＋ 人材ID → 戦場のユニット・元の人材で探す・召喚物だけ・関数で絞る（where） |
 | 配列を扱う | ＋ pick_random・take・sort_by・filter・count・contains・つなぐ/除く（戦略と同じ名前） |
 | 勢力 | ○ 陣営ごとの生存数（`#select_units{shape = "all", side = "ally"／"enemy"／"both" などの文字列}` で数えられる。count は Q4 で足す）<br>＋ 中立（team 2）の数（`unit_side` が 2。召喚の ⑧）・召喚の数（summon_count、BATTLE-SUMMON-SKILLS S2） |

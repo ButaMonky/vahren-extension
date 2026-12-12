@@ -187,6 +187,8 @@ var _reserves := {}
 var _arrived_reserves := {}
 var _reserve_growth := {}      # 遅れて出る部隊 → 出撃時に渡すレベルの能力の材料（途中保存の照合には入れない）
 var growth: BattleGrowth = null  # 戦闘中の経験値（作品に growth があるときだけ。stage の _growth_on）
+var _unit_stat_growth := {}     # ユニット → C++ に渡したレベルの能力の加算（Lua の unit_stat が読む。#1582）
+var _unit_stat_attr_index := {} # 旧方式の戦闘で Lua の unit_stat(u, "consti", 属性) が使う属性の名前 → 番号（初めて読むときに作る）
 var scripted_squad_holds := {}  # 攻城AIにも適用する台本の待機。
 var player_locked_squads := {}
 var _initial_squad_count := 0
@@ -786,6 +788,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_reserves.clear()
 	_arrived_reserves.clear()
 	_reserve_growth.clear()
+	_unit_stat_growth.clear()
 	scripted_squad_holds.clear()
 	player_locked_squads.clear()
 	var requested: Dictionary = GimmickRunner.reserve_requests(p_gimmicks, map.areas) if native.has_method("deploy_reserve") else {}
@@ -891,6 +894,7 @@ func _set_unit_growth(unit: int, def: Dictionary, level: int, personal: Dictiona
 		bonus[stat] = float(bonus[stat]) + float(extra.get(stat, 0.0))
 	if not Growth.is_zero_bonus(bonus):
 		native.set_unit_growth(unit, bonus.hp, bonus.atk, bonus.def, bonus.speed)
+		_unit_stat_growth[unit] = bonus
 
 
 # 戦闘中の経験値を数える部隊として登録する（成長が無効な戦闘では何もしない）。
@@ -3231,7 +3235,84 @@ func _unit_read(what: String, unit: int, extra: Variant) -> Variant:
 				if list[row] == effect:
 					return true
 			return false
+		"unit_stat":
+			return _unit_stat(unit, String(extra)) if extra is String else null
+		"unit_stat_consti":
+			return _unit_stat_consti(unit, String(extra)) if extra is String else null
+		"unit_stat_custom":
+			var custom: Variant = _unit_stat_def(unit).get("custom")
+			var value: Variant = custom.get(extra) if custom is Dictionary and extra is String else null
+			return float(value) if Growth.is_number(value) else null
 	return null
+
+
+# Lua の unit_stat（#1582、BATTLE-VT-COMBAT.md §1）：原作と同じ名前の能力を読む（読むだけ）。
+#   兵種の値にレベルの加算（attack・defense・move・hp）を足した値。効果・装備の一時的な倍率は入れない。
+#   speed は行動の速さ（書いていなければ今の cooldown と同じ間隔になる値）、move は移動の速さ。知らない名前は nil。
+func _unit_stat(unit: int, stat: String) -> Variant:
+	var def := _unit_stat_def(unit)
+	var bonus := _unit_stat_bonus(unit)
+	match stat:
+		"hp":
+			return max_hp[unit]
+		"attack":
+			return _unit_stat_number(def, "atk", 1.0) + float(bonus.get("atk", 0.0))
+		"defense":
+			return _unit_stat_number(def, "def", 0.0) + float(bonus.get("def", 0.0))
+		"move":
+			return _unit_stat_number(def, "speed", 1.0) + float(bonus.get("speed", 0.0))
+		"speed":
+			if Growth.is_number(def.get(UnitStats.ACTION_SPEED)):
+				return maxf(0.0, float(def[UnitStats.ACTION_SPEED]))
+			var vt_rules: Variant = rules.get("vt")
+			var border: Variant = vt_rules.get("action_border", 4000.0) if vt_rules is Dictionary else 4000.0
+			return (float(border) if Growth.is_number(border) else 4000.0) / (maxf(_unit_stat_number(def, "cooldown", 1.0), dt) * 100.0)
+		"mp", "magic", "magdef", "dext", "hprec", "mprec", "brave":
+			return _unit_stat_number(def, stat, 0.0)
+		"summon_max":
+			var value: Variant = def.get("summon_max")
+			return float(value) if Growth.is_number(value) else null
+	return null
+
+
+# 耐性 consti の1つの属性（ID・表示名のどちらでも）。書いていなければ 5。属性の一覧に無い名前は nil。
+func _unit_stat_consti(unit: int, attr: String) -> Variant:
+	var index := _vt_attr_index
+	if index.is_empty():
+		if _unit_stat_attr_index.is_empty():
+			_unit_stat_attr_index = UnitStats.attribute_index(UnitStats.load_attributes())
+		index = _unit_stat_attr_index
+	var table: Variant = _unit_stat_def(unit).get("consti")
+	if table is Dictionary:
+		for key: Variant in table:
+			var same: bool = String(key) == attr or (index.has(String(key)) and index.get(String(key)) == index.get(attr, -1))
+			if same and Growth.is_number(table[key]):
+				return float(clampi(roundi(float(table[key])), 0, UnitStats.CONSTI_MAX))
+	return float(UnitStats.CONSTI_DEFAULT) if index.has(attr) else null
+
+
+# ユニットの今の型（変身の後はその型）の定義。
+func _unit_stat_def(unit: int) -> Dictionary:
+	return types[utype[unit]] if unit < utype.size() and utype[unit] >= 0 and utype[unit] < types.size() else {}
+
+
+# レベルの能力の加算。経験値の記録があればそこから求める（巻き戻し・途中保存でもレベルと合う）。
+#   無ければ C++ に渡したときの控え（経験値の無い戦闘で出撃時のレベルだけ効く場合）。
+func _unit_stat_bonus(unit: int) -> Dictionary:
+	if growth != null and growth.units.has(unit):
+		var info: Dictionary = growth.units[unit]
+		var bonus := Growth.stat_bonus(info.def, int(info.level), info.personal, growth.rules)
+		var extra: Variant = info.get("extra", {})
+		for stat: String in Growth.STATS:
+			bonus[stat] = float(bonus[stat]) + (float(extra.get(stat, 0.0)) if extra is Dictionary else 0.0)
+		return bonus
+	return _unit_stat_growth.get(unit, {})
+
+
+# 定義の数の欄（数でなければ既定の値）。
+static func _unit_stat_number(def: Dictionary, key: String, fallback: float) -> float:
+	var value: Variant = def.get(key, fallback)
+	return float(value) if Growth.is_number(value) else fallback
 
 
 # 出撃枠の本人（出撃時に部隊の先頭だった隊長）なら人材ID、それ以外は ""。
