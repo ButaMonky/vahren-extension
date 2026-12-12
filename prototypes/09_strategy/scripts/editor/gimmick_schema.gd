@@ -92,6 +92,22 @@ static func key_lists(tr: Dictionary) -> Array:
 	return out
 
 
+# 時刻欄の下に出す説明（#1166）。入力前に丸める単位を示し、確定した値が実際に使われる秒を示す。
+# 刻みで判定する欄（tick_rate が 1 以上）は、戦闘の何刻み目に当たるかも示す。値や丸め方は変えない。
+static func time_step_note(seconds: float, step: float, tick_rate := 0) -> String:
+	var unit := "1/%d秒（戦闘の1刻み）" % tick_rate if tick_rate > 0 else "%s秒" % seconds_text(step)
+	var used := "%s秒" % seconds_text(seconds)
+	if tick_rate > 0:
+		used += "（%d刻み目）" % roundi(seconds * tick_rate)
+	return "%sごとに丸めます。使われる時刻：%s" % [unit, used]
+
+
+# 秒を小数4桁までで短く書く（整数でも「1.0」のように小数点を付ける）。
+static func seconds_text(seconds: float) -> String:
+	var text := String.num(seconds, 4)
+	return text if text.contains(".") else text + ".0"
+
+
 # 当たり判定は終わりのコマを含まない。戦闘側の刻みと同じ範囲を下見に出す。
 static func hazard_active_at(track: Dictionary, tick: int, rate: int) -> bool:
 	return tick >= roundi(float(track.get("t0", 0.0)) * rate) and tick < roundi(float(track.get("t1", 0.0)) * rate)
