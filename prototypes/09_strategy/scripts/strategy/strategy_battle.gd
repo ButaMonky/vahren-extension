@@ -4,6 +4,7 @@
 #   collect：戦い終わった戦闘の計算から、生き残りを戦略の形に直す
 extends RefCounted
 
+const UnitStats := preload("res://scripts/unit_stats.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
@@ -107,6 +108,9 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	var private_units: Variant = core.scenario.get("unit_defs", {})
 	if private_units is Dictionary and not private_units.is_empty():
 		stage["unit_defs"] = private_units.duplicate(true)
+	# 新方式の作品（"combat": "vt"）なら、戦闘でも兵種の speed を移動の速さとして読まない（unit_stats.gd）。
+	if UnitStats.vt_combat(core.scenario) or UnitStats.vt_combat(core.rules):
+		stage["combat"] = "vt"
 	var private_effects: Variant = core.scenario.get("effect_defs", {})
 	if private_effects is Dictionary and not private_effects.is_empty():
 		stage["effect_defs"] = private_effects.duplicate(true)

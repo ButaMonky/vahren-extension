@@ -1,0 +1,29 @@
+{
+ "comment": "属性の一覧（BATTLE-VT-COMBAT.md §3.1）。技の attr と兵種・物の consti（耐性 0〜10）は ID か表示名で書く。番号は書いた順。初期は原作の属性・状態異常と、effects.json の resist の名前。作者が足せる。色は仮。",
+ "format": "vahren-attributes",
+ "version": 1,
+ "attributes": {
+  "arrow":     {"name": "弓矢",     "color": "#c8a878"},
+  "wall":      {"name": "城壁",     "color": "#9a8c7a"},
+  "dispel":    {"name": "解呪",     "color": "#d8d0ff"},
+  "holy":      {"name": "神聖",     "color": "#fff2a8"},
+  "undead":    {"name": "死霊",     "color": "#7a6a9a"},
+  "fire":      {"name": "火",       "color": "#ff6a2a"},
+  "water":     {"name": "水",       "color": "#4a90e2"},
+  "wind":      {"name": "風",       "color": "#7ad6a0"},
+  "earth":     {"name": "土",       "color": "#a07a4a"},
+  "light":     {"name": "光",       "color": "#fff8d0"},
+  "dark":      {"name": "闇",       "color": "#4a3a6a"},
+  "poison":    {"name": "毒",       "color": "#7ac040"},
+  "paralysis": {"name": "麻痺",     "color": "#e0d040"},
+  "illusion":  {"name": "幻覚",     "color": "#d080e0"},
+  "silence":   {"name": "沈黙",     "color": "#8090a0"},
+  "confusion": {"name": "混乱",     "color": "#e09060"},
+  "stone":     {"name": "石化",     "color": "#a0a0a0"},
+  "drain_hp":  {"name": "吸血",     "color": "#c03040"},
+  "drain_mp":  {"name": "魔吸",     "color": "#4060c0"},
+  "drain":     {"name": "ドレイン", "color": "#a04080"},
+  "death":     {"name": "即死",     "color": "#303030"},
+  "cold":      {"name": "冷気",     "color": "#a8d8ff"}
+ }
+}

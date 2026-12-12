@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 29;
+constexpr uint32_t VERSION = 31;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -194,6 +194,10 @@ struct BattleCheckpoint {
 		if (io.version >= 28) io(v.add_hp, v.add_atk, v.add_def, v.add_speed);
 		// 版29：隊長ユニットの人材の番号（古い途中保存は -1 のまま読む。GDScript が付け直す）。
 		if (io.version >= 29) io(v.person);
+		// 版30：新方式（rules.combat = "vt"）の行動のゲージ2本（古い途中保存・旧方式の戦闘は 0 のまま読む）。
+		if (io.version >= 30) io(v.vt_action_gauge, v.vt_skill_gauge);
+		// 版31：新方式の今の魔力（§4、段階③）。版30以前は読み戻した後に型の最大で埋める（restore_checkpoint）。
+		if (io.version >= 31) io(v.vt_mp);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -739,6 +743,9 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	if (std::any_of(units.begin(), units.end(), [](const Unit &u) { return u.person >= 0; })) {
 		writer.version = 29;
 	}
+	// 新方式（rules.combat = "vt"）の戦闘だけ版31で保存し、行動のゲージ（版30）と魔力（版31）を書く
+	// （旧方式の戦闘は従来の版のまま）。
+	if (rules.vt.enabled) writer.version = 31;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
@@ -777,8 +784,17 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].ally_buff = types[i].ally_buff;
 			// friendly_fire も型の記録に入らないので、登録した今の値を残す（以前は復元で 0 に戻っていた）。
 			candidate.types[i].friendly_fire = types[i].friendly_fire;
+			// 新方式の能力・技の欄も型の記録に入らないので、登録した今の値を残す。
+			candidate.types[i].vt = types[i].vt;
 		}
+		candidate.rules.vt = rules.vt;
 		candidate.target_marks = target_marks;
+	}
+	// 版30以前の新方式の途中保存には魔力が無いので、型の最大で埋める（旧方式の戦闘では使わない値）。
+	if (version < 31 && candidate.rules.vt.enabled) {
+		for (Unit &u : candidate.units) {
+			if (u.type >= 0 && u.type < (int)candidate.types.size()) u.vt_mp = std::max(0.0f, candidate.types[u.type].vt.mp);
+		}
 	}
 	candidate.has_ally_buffers = std::any_of(candidate.types.begin(), candidate.types.end(),
 			[](const UnitType &t) { return t.ally_buff.enabled; });
