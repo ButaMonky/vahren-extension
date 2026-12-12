@@ -25,7 +25,10 @@
 | C++ `core_tests/classic_battle_test.cpp`（回復 9 件を追加） | 失敗 0 |
 | C++ 単体試験の残り6本 | すべて失敗 0 |
 | `tests/check_classic_heal.gd`（新規） | 7 成功・0 失敗 |
-| 回帰（下の表） | 後で記入 |
+| 原作式の技の試験（check_classic_lua 62、check_classic_missile 20、check_classic_skill 136、editor_classic_skill 7、editor_classic_skill_tree 55） | すべて失敗 0 |
+| check_strategy の照合値 | `9d4e0516a15f36f1`（本線と同じ） |
+| 途中保存・巻き戻し（checkpoint 26、rewind 101、rewind_lua 88、after_switch 19） | すべて失敗 0 |
+| 回復・弾・新方式（ally_heal 11、ally_buff 31、homing 18、piercing 13、vt_damage 41、vt_mp 25、vt_action_speed 22、vt_stat_names 37、battle_hooks 110、b04 26、skill_seal 45、combat_skill_editor 10） | すべて失敗 0 |
 
 ## 組み立て
 - Windows 用 DLL：`scons platform=windows target=template_release use_mingw=yes -j8`（MinGW-w64 WinLibs UCRT、SCons 4.11.1、godot-cpp 4.5）。日本語のフォルダーでは最後に失敗するので、`%LOCALAPPDATA%\CodexCpp\build-classic` に native を写して組み立てた。SConstruct は変えていない。
