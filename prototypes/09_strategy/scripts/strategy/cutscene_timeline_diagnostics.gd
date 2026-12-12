@@ -9,6 +9,7 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const AUDIO_READABLE := ""
 const AUDIO_MISSING := "missing"
 const AUDIO_UNREADABLE := "unreadable"
+const AUDIO_DECODER_MISSING := "decoder_missing"
 
 
 # 同じ作品検査の間は、別の場面で使い回した音も一度だけ開く。
@@ -128,6 +129,8 @@ static func _read_audio_state(path: String, lengths: Dictionary) -> String:
 	var imported := ResourceLoader.exists(path, "AudioStream")
 	if not on_disk and not imported:
 		return AUDIO_MISSING
+	if Canvas.missing_audio_decoder(path):
+		return AUDIO_DECODER_MISSING
 	# 外部のWAVは、RIFF/WAVEまたはRF64/WAVEのヘッダーを確認してから開く。
 	if on_disk and not imported and path.get_extension().to_lower() == "wav" and not _wave_header(path):
 		return AUDIO_UNREADABLE
@@ -156,6 +159,8 @@ static func audio_problem_text(source: String, state: String) -> String:
 		shown += "（%s）" % source
 	var kind := source.get_extension().to_upper()
 	var fix := "同じ場所に正しい%sファイルを置き直すか、帯の音声を選び直してください。" % kind
+	if state == AUDIO_DECODER_MISSING:
+		return "音声ファイル%sを開くには、追加音声デコーダーが必要です。配布ZIP一式を展開してください。" % shown
 	if state == AUDIO_MISSING:
 		return "音声ファイル%sが見つかりません。%s" % [shown, fix]
 	return "音声ファイル%sはありますが、音声として読めません（中身が壊れているか、%sではない形式です）。%s" % [shown, kind, fix]

@@ -5,7 +5,8 @@ const Cuts := preload("cutscene_sample.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
 const IMAGE_EXTENSIONS := ["png", "jpg", "jpeg", "webp", "bmp", "tga", "svg"]
-const AUDIO_EXTENSIONS := ["wav", "ogg", "mp3", "flac", "w64", "rf64"]
+const ExternalAudio := preload("cutscene_external_audio.gd")
+const AUDIO_EXTENSIONS := ["wav", "ogg", "mp3", "flac", "w64", "rf64"] + ExternalAudio.EXTENSIONS
 const NATIVE_AUDIO_HEADERS := {"flac": "fLaC", "w64": "riff", "rf64": "RF64"}
 const NATIVE_AUDIO_RATE := 48000
 const NATIVE_AUDIO_BLOCK_FRAMES := 32768
@@ -2616,6 +2617,16 @@ static func asset_problem(kind: String, path: String) -> String:
 static func load_audio(path: String) -> AudioStream:
 	if path.is_empty():
 		return null
+	if ExternalAudio.handles(path):
+		var decoded := ExternalAudio.decode(path, true)
+		if not String(decoded.problem).is_empty():
+			return null
+		var stream := AudioStreamWAV.new()
+		stream.format = AudioStreamWAV.FORMAT_16_BITS
+		stream.mix_rate = NATIVE_AUDIO_RATE
+		stream.stereo = true
+		stream.data = decoded.pcm
+		return stream
 	if ResourceLoader.exists(path, "AudioStream"):
 		return ResourceLoader.load(path, "AudioStream") as AudioStream
 	if not FileAccess.file_exists(path):
@@ -2631,7 +2642,10 @@ static func load_audio(path: String) -> AudioStream:
 
 
 # 読める音の長さを調べる。追加形式は短い単位で最後まで読み、PCMを保持しない。
-static func probe_audio_length(path: String) -> float:
+static func probe_audio_length(path: String, cancelled := Callable()) -> float:
+	if ExternalAudio.handles(path):
+		var decoded := ExternalAudio.decode(path, false, cancelled)
+		return float(decoded.frames) / NATIVE_AUDIO_RATE if String(decoded.problem).is_empty() else -1.0
 	var header := _native_audio_header(path)
 	if not header.is_empty():
 		var decoder := _open_native_audio(path, header)
@@ -2658,6 +2672,11 @@ static func _native_audio_header(path: String) -> String:
 		if input != null and input.get_buffer(4).get_string_from_ascii() == "RF64":
 			return "RF64"
 	return NATIVE_AUDIO_HEADERS.get(extension, "")
+
+
+# 元音源の形式が読めても、配布したデコーダーがない場合は素材と区別して案内する。
+static func missing_audio_decoder(path: String) -> bool:
+	return ExternalAudio.handles(path) and not ExternalAudio.available()
 
 
 # 音声の選択窓は、演出と会話・作品検査で同じ形式を表示する。

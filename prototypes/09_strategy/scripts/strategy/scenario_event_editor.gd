@@ -772,7 +772,9 @@ func _listen_dialogue_voice(source: String) -> void:
 		return
 	var sample := Player.load_dialogue_voice(source)
 	if sample == null:
-		_status.text = "この音声を開けません。" + Authoring.Assets.AUDIO_REPLACEMENT_PROBLEM
+		var path := MotionRig.image_path(Canvas.SOURCE_BASE, source)
+		_status.text = Canvas.ExternalAudio.MISSING_PROBLEM if Canvas.missing_audio_decoder(path) \
+			else "この音声を開けません。" + Authoring.Assets.AUDIO_REPLACEMENT_PROBLEM
 		return
 	if _voice_preview == null:
 		_voice_preview = AudioStreamPlayer.new()
