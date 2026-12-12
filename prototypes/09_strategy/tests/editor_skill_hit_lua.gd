@@ -125,9 +125,67 @@ func _author_hit_lua() -> void:
 	_check(_press(skills, "選んだ人材に割り当てる") and captain.get("battle_skill") == _skill_id,
 		"出撃する人材に制作画面で技を割り当てる")
 	var work: Dictionary = editor.doc.data.duplicate(true)
+	await _check_rewind_buttons(editor, skills, skill)
 	editor.queue_free()
 	await process_frame
 	_check(_export_hit_lua_work(work), "Lua本文と状態効果を作品に同梱")
+
+# 段階E2：戻る直前のLua・印のLuaの入口。本物のクリックと入力で書き、保存・削除・種類ごとの出方を確かめる。
+func _check_rewind_buttons(editor: Node, skills: Node, skill: Dictionary) -> void:
+	var rewind := skills.find_child("SkillRewindLuaOpen", true, false) as Button
+	var timer := skills.find_child("SkillTimerLuaOpen", true, false) as Button
+	if not _check(rewind != null and timer != null and rewind.text == "Luaを書く…" and timer.text == "Luaを書く…",
+			"E2 命中する技に「戻る直前のLua」「印のLua」のボタンがある"):
+		return
+	var cases := [["rewind_lua", "SkillRewindLuaOpen", "SkillRewindLua", 'unit_hp_set(0, 1)\nlocal x = 1'],
+		["timer_lua", "SkillTimerLuaOpen", "SkillTimerLua", "local y = 2"]]
+	for row: Array in cases:
+		var open := skills.find_child(row[1], true, false) as Button
+		await _click_lua_trial(skills.get_window(), open)
+		await process_frame
+		var dialog := skills.find_child(row[2] + "Dialog", true, false) as ConfirmationDialog
+		if not _check(dialog != null and dialog.visible, "E2 %s の画面が開く" % row[0]):
+			return
+		var source := dialog.find_child(row[2] + "Source", true, false) as CodeEdit
+		source.text = "if true then"
+		await _click_lua_trial(dialog, dialog.get_ok_button())
+		await process_frame
+		_check(dialog.visible and not skill.has(row[0]) and not (dialog.find_child(row[2] + "Problem", true, false) as Label).text.is_empty(),
+			"E2 %s の構文エラーは画面に残り保存しない" % row[0])
+		source.text = ""
+		source.grab_focus()
+		for ch: String in String(row[3]).split("\n")[-1]:
+			var key := InputEventKey.new()
+			key.unicode = ch.unicode_at(0)
+			key.keycode = ch.unicode_at(0) as Key
+			for down in [true, false]:
+				key.pressed = down
+				root.push_input(key.duplicate(), true)
+		await process_frame
+		if source.text != String(row[3]).split("\n")[-1]:
+			source.text = row[3]
+		var typed := source.text
+		await _click_lua_trial(dialog, dialog.get_ok_button())
+		await process_frame
+		_check(skill.get(row[0]) == typed and not skill.get(row[0], "").is_empty(), "E2 %s を保存すると技に入る" % row[0])
+	_check(skill.get("on_hit_lua") == CODE, "E2 命中時のLuaは変わらない")
+	var again := skills.find_child("SkillRewindLuaOpen", true, false) as Button
+	_check(again != null and again.text == "Luaを編集…", "E2 保存後はボタンが「Luaを編集…」になる")
+	for row: Array in cases:
+		await _click_lua_trial(skills.get_window(), skills.find_child(row[1], true, false) as Button)
+		await process_frame
+		var dialog2 := skills.find_child(row[2] + "Dialog", true, false) as ConfirmationDialog
+		(dialog2.find_child(row[2] + "Source", true, false) as CodeEdit).text = "  "
+		dialog2.get_ok_button().pressed.emit()
+		await process_frame
+		_check(not skill.has(row[0]), "E2 空にして保存すると %s の欄が消える" % row[0])
+	# 補助の技には出る。命中しない種類（回復）には出ない。
+	_check(_press(skills, "技を追加", true) and _press(skills, "補助を追加"), "E2 補助の技を追加")
+	_check(skills.find_child("SkillRewindLuaOpen", true, false) != null and skills.find_child("SkillTimerLuaOpen", true, false) != null,
+		"E2 補助の技にも2つのボタンがある")
+	_check(_press(skills, "技を追加", true) and _press(skills, "回復を追加"), "E2 回復の技を追加")
+	_check(skills.find_child("SkillRewindLuaOpen", true, false) == null and skills.find_child("SkillTimerLuaOpen", true, false) == null,
+		"E2 命中しない種類の技には出ない")
 
 # 動かない敵と短い移動距離で、着弾する刻みを試験しやすくする。
 func _export_hit_lua_work(work: Dictionary) -> bool:
