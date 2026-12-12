@@ -8,7 +8,11 @@
 ```scope
 allow: prototypes/09_strategy/scripts/strategy/cutscene_message.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_sample.gd
+allow: prototypes/09_strategy/scripts/strategy/cutscene_clock.gd
+allow: prototypes/09_strategy/scripts/gimmick_view.gd
 allow: prototypes/09_strategy/tests/check_issue_1541_grapheme_timing.gd
 allow: prototypes/09_strategy/tests/check_issue_1541_grapheme_timing.gd.uid
+allow: prototypes/09_strategy/tests/check_issue_1541_battle_text_resume.gd
+allow: prototypes/09_strategy/tests/check_issue_1541_battle_text_resume.gd.uid
 allow: docs/codex/reports/2026-12-12_ISSUE-1541-cutscene-grapheme-timing.md
 ```
