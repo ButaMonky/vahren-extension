@@ -1,7 +1,7 @@
-# 同刻の橋崩落・増援・会話待ちを、時間切れの戦果から章の再開まで照合する。
+# 同じ水路戦で時間切れの戦果から章の再開までを確認する。
 extends "res://tests/check_issue_1115_same_tick_resume.gd"
 
 
-# 同じ台本で時間切れ専用の決着分岐を使う。
-func _timeout_case() -> bool:
-	return true
+# 共通の会話と橋の台本を使い、決着を切り替える。
+func _outcome() -> String:
+	return "timeout"
