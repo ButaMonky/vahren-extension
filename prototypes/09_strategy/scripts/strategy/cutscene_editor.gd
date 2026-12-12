@@ -346,6 +346,7 @@ class Timeline extends Control:
 	var _marker_drag_start := 0.0
 	var _marker_drag_x := 0.0
 	var _marker_drag_view := {}
+	var show_waveform := true
 	var _waveforms := {}
 	var _wave_lines := {}
 	var _view_start := 0.0
@@ -1430,6 +1431,9 @@ class Timeline extends Control:
 
 	# 濃い帯は音声が届く範囲。素材が先に終わった場合は残りを薄くする。
 	func _draw_audio_band(font: Font, track: Dictionary, band: Rect2, ink: Color) -> void:
+		if not show_waveform:
+			draw_rect(band, ink)
+			return
 		draw_rect(band, Color(ink, 0.20))
 		var wave := _audio_waveform(track)
 		if wave == null:
@@ -1523,10 +1527,12 @@ func _ready() -> void:
 	add_to_group("cutscene_terms")
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var menu := preload("res://scripts/strategy/cutscene_main_menu.gd").new()
+	add_child(menu)
+	menu.setup(self)
 	var bar := HFlowContainer.new()
 	bar.name = &"StoryTransportBar"
 	add_child(bar)
-	_panel_layout.add_view_menu(bar, _status.meter)
 	_panel_layout.files_received.connect(_import_dropped_media)
 	_panel_layout.panel_key.connect(_panel_key_input)
 	_preview_row.setup(self)
