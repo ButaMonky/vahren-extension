@@ -98,7 +98,7 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 	return result
 
 
-# 音の帯の音源（台詞の声や素材の追加時の確認とは別）が、見つからない・読めないときの理由を返す。
+# 演出の帯が使う音源について、見つからない・読めないときの理由を返す。
 static func _timeline_audio_problem(ref: Dictionary, audio_checks: Dictionary) -> String:
 	if not _checks_timeline_audio(ref):
 		return ""
@@ -109,7 +109,10 @@ static func _timeline_audio_problem(ref: Dictionary, audio_checks: Dictionary) -
 
 
 static func _checks_timeline_audio(ref: Dictionary) -> bool:
-	return ref.kind == "audio" and ref.get("field", "") == "source" and Timing.checkable_audio_source(ref.path)
+	var field: String = ref.get("field", "")
+	# 通常会話の voice は、演出の帯とは別の経路で検査する。
+	var text_voice: bool = field == "voice" and (ref.has("track_path") or ref.route == "repair_embedded")
+	return ref.kind == "audio" and (field == "source" or text_voice) and Timing.checkable_audio_source(ref.path)
 
 
 # 旧セーブの参照も維持するため、同じ作品の再書き出しでは未使用の素材も同名で残す。
