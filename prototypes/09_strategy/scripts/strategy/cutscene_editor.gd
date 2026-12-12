@@ -1702,6 +1702,8 @@ class Timeline extends Control:
 
 
 func _ready() -> void:
+	# 上下の列をパネルに直結し、下端の枠をステータスに接する。
+	add_theme_constant_override("separation", 0)
 	get_window().files_dropped.connect(_drop_portraits)
 	_media_import_timer = Timer.new()
 	_media_import_timer.wait_time = 0.05
@@ -1825,7 +1827,7 @@ func _ready() -> void:
 	_color_panel.setup(self, "color")
 	_scene_player.setup(self)
 	var preview := VBoxContainer.new()
-	preview.add_theme_constant_override("separation", 2)
+	preview.add_theme_constant_override("separation", 0)
 	var picture := HBoxContainer.new()
 	picture.add_theme_constant_override("separation", 1)
 	picture.size_flags_vertical = Control.SIZE_EXPAND_FILL
