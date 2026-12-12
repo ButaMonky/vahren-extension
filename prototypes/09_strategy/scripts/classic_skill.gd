@@ -1,0 +1,281 @@
+# 原作式の技（kind "classic"）の保存の形・欄の表・検査（docs/codex/tasks/CLASSIC-SKILL.md、#1492）。
+# 技は「部品」（原作の弾1つぶん）の木。数値は原作の単位（px・コマ・%）のまま持つ。
+# 欄の表 FIELDS はエディター・「Lua で書くと」・検査が同じものを使う。
+extends RefCounted
+
+const KIND := "classic"
+const PARTS_MAX := 256
+const NOTE_MAX := 200
+const NAME_MAX := 48
+const REF_MAX := 32
+const NUMBER_LIMIT := 1000000.0
+
+# 欄の型：
+# num＝数、bool＝真偽、text＝文字、refs＝部品を指す名前の配列、str＝威力の元、
+# func＝技の働き、mixed＝数・真偽・文字のどれか（原作で書き方が複数ある欄）。
+const FUNCS := ["sword", "missile", "heal", "summon", "status"]
+const STR_TYPES := ["attack", "magic", "attack_magic", "attack_dext", "magic_dext", "fix"]
+
+# [欄, 日本語の名前, 型, 段階, 一行の説明]
+const FIELDS := [
+	# 段階2 基本
+	["func", "働き", "func", 2, "sword＝隣の敵へ、missile＝弾、heal＝回復、summon＝召喚、status＝能力の変化"],
+	["attr", "属性", "text", 2, "受け手の耐性を引く属性の名前（空なら属性なし）"],
+	["str", "威力の元", "str", 2, "どの能力の何%で攻撃するか（例：攻撃の100%）"],
+	["str_ratio", "混ぜる割合（%）", "num", 2, "二つの能力を混ぜる威力の元で、前の能力を使う割合"],
+	["damage", "当たり始め（コマ）", "mixed", 2, "このコマから当たる。−1＝当たるがダメージなし、−2以下＝当たらない（演出だけ）"],
+	["range", "射程（px）", "num", 2, "弾が進める距離。これを超えると消える"],
+	["range_min", "最短距離（px）", "num", 2, "目標がこれより近いと使わない"],
+	["check", "使う距離（px）", "num", 2, "目標がこの距離以内なら技を使う"],
+	["speed", "弾の速さ（px/コマ）", "num", 2, "0なら止まったまま"],
+	["w", "幅（px）", "num", 2, "絵と当たりの四角の幅"],
+	["h", "高さ（px）", "num", 2, "絵と当たりの四角の高さ"],
+	["a", "不透明度", "num", 2, "0〜255"],
+	["time", "続く時間（コマ）", "num", 2, "このコマ数で消える"],
+	["homing", "追いかける", "mixed", 2, "目標へ向きを変えながら飛ぶ"],
+	["bom", "範囲に当たる", "bool", 2, "当たりの四角の中の全員に当たる"],
+	["mp", "使う魔力", "num", 2, "足りないと使えない"],
+	["image", "絵", "text", 2, "弾の絵の名前"],
+	["icon", "アイコン", "text", 2, "技の一覧に出す絵"],
+	["sound", "音", "text", 2, "出すときの音"],
+	["msg", "せりふ", "text", 2, "使うときの言葉"],
+	["center", "中心から出す", "mixed", 2, "撃ち手の中心から出す（end＝終わりの位置）"],
+	["far", "遠くの目標も狙う", "bool", 2, ""],
+	["force_fire", "必ず撃つ", "bool", 2, "射線に味方がいても撃つ"],
+	# 段階2 当たり方
+	["hard", "貫通の間隔（コマ）", "mixed", 2, "0なら当たると消える。1以上ならこのコマごとに当たり直す"],
+	["hard2", "貫通の間隔その2（コマ）", "num", 2, ""],
+	["onehit", "1回だけ当たる", "bool", 2, "当たったら消える"],
+	["knock", "吹き飛ばし", "num", 2, ""],
+	["knock_power", "吹き飛ばす距離", "num", 2, ""],
+	["knock_speed", "吹き飛ばす速さ", "num", 2, ""],
+	["slow_per", "使った後の歩く速さ（%）", "num", 2, "撃ち手がしばらくこの割合で歩く"],
+	["slow_time", "遅くなる時間（コマ）", "num", 2, ""],
+	["attack_us", "味方にも当たる", "num", 2, ""],
+	["send_target", "目標を次へ渡す", "bool", 2, "次の部品も同じ目標を狙う"],
+	["add", "付ける状態", "text", 2, "毒・麻痺などの名前（並べてもよい）"],
+	["add2", "付ける状態その2", "text", 2, ""],
+	["add_per", "状態の確率（%）", "num", 2, ""],
+	# 段階2 つなぎ
+	["next", "次の部品", "refs", 2, "当たったとき（または下の時に）出す部品"],
+	["next2", "次の部品その2", "refs", 2, ""],
+	["next3", "次の部品その3", "refs", 2, ""],
+	["next4", "次の部品その4", "refs", 2, ""],
+	["next_first", "最初に出す", "bool", 2, "次の部品を当たったときでなく最初のコマに出す"],
+	["next_last", "終わりに出す", "bool", 2, "次の部品を消えるときに出す"],
+	["next_interval", "出す間隔（コマ）", "num", 2, "このコマごとに次の部品を出す"],
+	["next_order", "順番に出す", "bool", 2, "次の部品を並べた順に1つずつ出す"],
+	["pair_next", "一緒に出す部品", "refs", 2, ""],
+	["joint_skill", "つなぎ専用", "bool", 2, "人材の技の一覧には出さず、ほかの部品から呼ばれるだけ"],
+	["just_next", "すぐ次の部品", "refs", 2, ""],
+	["gun_delay", "使い直しの待ち", "mixed", 2, "名前*回数。同じ名前の技は、技を使う回がこの回数たつまで使えない"],
+	["delay", "使った後の待ち（コマ）", "num", 2, ""],
+	# 段階2 弾の出し方
+	["rush", "連射の数", "num", 2, "1回に出す弾の数"],
+	["rush_interval", "連射の間隔（コマ）", "num", 2, ""],
+	["rush_degree", "連射の角度（度）", "num", 2, "1発ごとにずらす角度"],
+	["rush_random_degree", "連射の角度のばらつき（度）", "num", 2, ""],
+	["d360", "向きに合わせて回す", "bool", 2, "飛ぶ向きに合わせて絵を回す"],
+	["start_degree", "撃つ角度（度）", "num", 2, ""],
+	["start_random_degree", "撃つ角度のばらつき（度）", "num", 2, ""],
+	["start_degree_type", "角度の基準", "num", 2, ""],
+	["random_space", "出る位置のばらつき（px）", "num", 2, ""],
+	["random_space_min", "ばらつきの最小（px）", "num", 2, ""],
+	["wait_time", "出るまでの待ち（コマ）", "num", 2, ""],
+	["offset", "ずらして出す", "mixed", 2, ""],
+	["origin", "元の位置から出す", "mixed", 2, ""],
+	# 段階3 回復
+	["allfunc", "全員に効く", "bool", 3, ""],
+	# 段階4 動きの型
+	["movetype", "動きの型", "text", 4, "drop＝落ちる、swing＝振り回す、throw＝投げる、arc＝弧、circle＝回る"],
+	["drop_degree", "落ちる角度（度）", "num", 4, ""],
+	["slide", "撃ち手が滑る距離", "mixed", 4, ""],
+	["slide_speed", "滑る速さ", "num", 4, ""],
+	["follow", "撃ち手について行く", "mixed", 4, ""],
+	["forward", "前へ出す", "bool", 4, ""],
+	["height", "高さ（px）", "num", 4, ""],
+	["ground", "地面に置く", "mixed", 4, ""],
+	["collision", "当たり方の型", "text", 4, ""],
+	["homing2", "追いかける強さ", "num", 4, ""],
+	# 段階4 見た目
+	["resize_interval", "大きさを変える間隔（コマ）", "num", 4, ""],
+	["resize_a", "不透明度の変化", "num", 4, ""],
+	["resize_w", "幅の変化", "num", 4, ""],
+	["resize_h", "高さの変化", "num", 4, ""],
+	["resize_s", "大きさの変化", "num", 4, ""],
+	["resize_x", "横位置の変化", "num", 4, ""],
+	["resize_y", "縦位置の変化", "num", 4, ""],
+	["resize_start", "変化の始まり（コマ）", "num", 4, ""],
+	["resize_reverse", "変化を折り返す", "mixed", 4, ""],
+	["anime", "コマ送りの枚数", "mixed", 4, ""],
+	["anime_interval", "コマ送りの間隔（コマ）", "num", 4, ""],
+	["bright", "光らせる", "mixed", 4, "加算で描く"],
+	["color", "色", "text", 4, "赤,緑,青"],
+	["rotate", "回す速さ", "mixed", 4, ""],
+	["alpha_butt", "根元の透明度", "num", 4, ""],
+	["alpha_tip", "先の透明度", "num", 4, ""],
+	["flash", "光る", "num", 4, ""],
+	["flash_image", "光の絵", "text", 4, ""],
+	["shake", "画面を揺らす", "mixed", 4, ""],
+	# 段階6 大きな機能（保存だけ。動きは後の段階）
+	["summon_level", "召喚の強さ（%）", "num", 6, ""],
+	["type", "変化の種類", "mixed", 6, ""],
+	["value", "変化の量", "mixed", 6, ""],
+	["yorozu", "万能指定", "text", 6, ""],
+	["special", "特殊", "mixed", 6, ""],
+	["add_all", "全員に付ける", "mixed", 6, ""],
+	["afterdeath", "倒れた後の部品", "text", 6, ""],
+	["wave", "波の動き", "text", 6, ""],
+	["ray", "光線の色", "text", 6, ""],
+	["force_ray", "必ず光線", "text", 6, ""],
+	["cutin", "カットイン", "mixed", 6, ""],
+	["picture", "一枚絵", "text", 6, ""],
+]
+
+# 部品の欄ではない、部品の側の決まった欄。
+const PART_META := ["note"]
+
+static var _by_key := {}
+
+
+static func field(key: String) -> Array:
+	if _by_key.is_empty():
+		for row: Array in FIELDS:
+			_by_key[row[0]] = row
+	return _by_key.get(key, [])
+
+
+static func is_classic(skill: Variant) -> bool:
+	return skill is Dictionary and skill.get("kind") == KIND
+
+
+# 部品の名前：英数字と _、1〜48 文字。
+static func valid_part_name(name: Variant) -> bool:
+	if not name is String or name.is_empty() or name.length() > NAME_MAX:
+		return false
+	for c: String in name:
+		if not (c == "_" or (c >= "0" and c <= "9") or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z")):
+			return false
+	return true
+
+
+# 部品を指す名前：同じ技の部品名、または「技ID#部品名」。
+static func split_ref(ref: String) -> PackedStringArray:
+	var at := ref.find("#")
+	if at < 0:
+		return PackedStringArray(["", ref])
+	return PackedStringArray([ref.substr(0, at), ref.substr(at + 1)])
+
+
+# 技の形だけを確かめる（ほかの技を見ない）。問題が無ければ空の文字。
+static func shape_problem(skill: Dictionary) -> String:
+	var parts: Variant = skill.get("parts")
+	if not parts is Dictionary or parts.is_empty():
+		return "部品（parts）が1つもありません。"
+	if parts.size() > PARTS_MAX:
+		return "部品は %d 個までです。" % PARTS_MAX
+	var entry: Variant = skill.get("entry")
+	if not entry is String or not parts.has(entry):
+		return "入口の部品（entry）が部品の中にありません。"
+	for name: Variant in parts:
+		if not valid_part_name(name):
+			return "部品の名前「%s」は英数字と _ の %d 文字以内にしてください。" % [str(name), NAME_MAX]
+		var part: Variant = parts[name]
+		if not part is Dictionary:
+			return "部品「%s」の形を確認してください。" % name
+		var problem := part_problem(part)
+		if not problem.is_empty():
+			return "部品「%s」　%s" % [name, problem]
+	return ""
+
+
+# 部品1つの欄を確かめる。知らない欄は誤りにしない（unknown_fields で知らせ、保存では残す）。
+static func part_problem(part: Dictionary) -> String:
+	var note: Variant = part.get("note", "")
+	if not note is String or note.length() > NOTE_MAX:
+		return "説明（note）は %d 文字以内の文字にしてください。" % NOTE_MAX
+	for key: Variant in part:
+		if not key is String or key in PART_META:
+			continue
+		var row := field(key)
+		if row.is_empty():
+			continue
+		if not _value_ok(part[key], String(row[2])):
+			return "欄「%s」（%s）の値を確認してください。" % [row[1], key]
+	return ""
+
+
+static func _value_ok(value: Variant, kind: String) -> bool:
+	match kind:
+		"num":
+			return _number(value)
+		"bool":
+			return value is bool
+		"text":
+			return value is String
+		"mixed":
+			return value is bool or value is String or _number(value)
+		"func":
+			return value is String and value in FUNCS
+		"refs":
+			if not value is Array or value.is_empty() or value.size() > REF_MAX:
+				return false
+			for ref: Variant in value:
+				if not ref is String or ref.is_empty():
+					return false
+			return true
+		"str":
+			return str_problem(value).is_empty()
+	return false
+
+
+static func _number(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(float(value)) and absf(float(value)) <= NUMBER_LIMIT
+
+
+# 威力の元：{"type": "attack", "pct": 100}（BATTLE-VT-COMBAT.md と同じ形）。
+static func str_problem(value: Variant) -> String:
+	if not value is Dictionary:
+		return "威力の元は {\"type\": …, \"pct\": …} の形にしてください。"
+	if not value.get("type") is String or not value.type in STR_TYPES:
+		return "威力の元の種類を確認してください。"
+	if not _number(value.get("pct")):
+		return "威力の元の%を確認してください。"
+	return ""
+
+
+# 部品を指す名前を、ほかの技も見て確かめる。skills は作品の battle_skills 全体。
+static func reference_problem(skill: Dictionary, skills: Dictionary) -> String:
+	var parts: Dictionary = skill.get("parts", {})
+	for name: String in parts:
+		var part: Dictionary = parts[name]
+		for key: String in part:
+			var row := field(key)
+			if row.is_empty() or row[2] != "refs":
+				continue
+			for ref: String in part[key]:
+				var pieces := split_ref(ref)
+				if pieces[0].is_empty():
+					if not parts.has(pieces[1]):
+						return "部品「%s」の「%s」が指す部品「%s」がありません。" % [name, row[1], ref]
+					continue
+				var other: Variant = skills.get(pieces[0])
+				if not is_classic(other) or not other.get("parts") is Dictionary or not other.parts.has(pieces[1]):
+					return "部品「%s」の「%s」が指す「%s」（別の技の部品）がありません。" % [name, row[1], ref]
+	return ""
+
+
+# 表に無い欄の一覧（「部品名.欄」の形、名前の順）。読み込みで警告に使う。
+static func unknown_fields(skill: Dictionary) -> Array[String]:
+	var found: Array[String] = []
+	var parts: Variant = skill.get("parts")
+	if not parts is Dictionary:
+		return found
+	for name: Variant in parts:
+		if not parts[name] is Dictionary:
+			continue
+		for key: Variant in parts[name]:
+			if key is String and not key in PART_META and field(key).is_empty():
+				found.append("%s.%s" % [name, key])
+	found.sort()
+	return found

@@ -3,6 +3,7 @@ extends RefCounted
 
 const CastLua := preload("res://scripts/skill_cast_lua.gd")
 const HitLua := preload("res://scripts/skill_hit_lua.gd")
+const Classic := preload("res://scripts/classic_skill.gd")
 
 const SUMMON_COUNT_MAX := 12
 const SUMMON_ALIVE_MAX := 24
@@ -156,6 +157,9 @@ static func native_method(kind: String, pulse_count := 1, arc := false, drop := 
 			return &"get_heal_events"
 		"ally_buff":
 			return &"set_unit_type_ally_buff"
+		"classic":
+			# 弾が動く段階（#1493）で戦闘ライブラリに足す。無い間は普通の兵として出す。
+			return &"supports_classic_skill"
 	return &""
 
 
@@ -206,6 +210,9 @@ static func _timed_effect(definition: Variant) -> bool:
 static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if not value is Dictionary or not value.get("name") is String or value.name.strip_edges().is_empty():
 		return false
+	# 原作式の技（#1492）は射程などを部品の側に原作の単位で持つ。形は Classic が確かめる。
+	if value.get("kind") == Classic.KIND:
+		return _valid_classic(value)
 	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
 		return false
 	# 対象選び target は今は補助の技だけで有効（攻撃・回復の読み替えは⑥）。
@@ -341,6 +348,23 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 				and _within(value.get("hit_end"), float(value.hit_start), float(value.duration)) \
 				and value.hit_start < value.hit_end
 	return false
+
+
+# 原作式の技：今は発動条件の Lua だけを共通の欄として受ける。命中時の Lua などは弾が動く段階（#1493）で開く。
+const CLASSIC_KEYS := ["name", "kind", "help", "entry", "parts", "cast_lua"]
+
+
+static func _valid_classic(value: Dictionary) -> bool:
+	for key: Variant in value:
+		if not key in CLASSIC_KEYS:
+			return false
+	if value.has("help") and not value.help is String:
+		return false
+	var condition: Variant = value.get("cast_lua", "")
+	if not condition is String or (value.has("cast_lua")
+			and (condition.strip_edges().is_empty() or condition.to_utf8_buffer().size() > CastLua.SOURCE_LIMIT)):
+		return false
+	return Classic.shape_problem(value).is_empty()
 
 
 # 補助の技（ally_buff）だけの欄。攻撃用の状態・誤射・経験値の奪取は持てない。
