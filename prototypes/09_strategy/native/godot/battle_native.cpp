@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace godot;
 
@@ -33,6 +34,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_type_flight_field_effect", "type", "def"), &BattleNative::set_unit_type_flight_field_effect);
 	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
 	ClassDB::bind_method(D_METHOD("remove_effect", "unit", "def"), &BattleNative::remove_effect);
+	ClassDB::bind_method(D_METHOD("set_unit_skill_sealed", "unit", "sealed"), &BattleNative::set_unit_skill_sealed);
+	ClassDB::bind_method(D_METHOD("adjust_unit_hp", "unit", "delta"), &BattleNative::adjust_unit_hp);
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
@@ -1746,6 +1749,16 @@ void BattleNative::apply_effect(int unit, int def, int stacks) {
 
 bool BattleNative::remove_effect(int unit, int def) {
 	return battle.remove_effect(unit, def);
+}
+
+bool BattleNative::set_unit_skill_sealed(int unit, bool sealed) {
+	return battle.set_unit_skill_sealed(unit, sealed);
+}
+
+double BattleNative::adjust_unit_hp(int unit, double delta) {
+	// float に収まらない量は変換せずに捨てる（非有限も同じ）。
+	if (!std::isfinite(delta) || std::abs(delta) > (double)std::numeric_limits<float>::max()) return 0.0;
+	return battle.adjust_hp(unit, (float)delta);
 }
 
 PackedInt32Array BattleNative::get_unit_effects(int unit) const {

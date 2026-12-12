@@ -3005,6 +3005,29 @@ struct EffectModifiers {
 	}
 };
 
+bool Battle::set_unit_skill_sealed(int unit, bool sealed) {
+	if (unit < 0 || unit >= (int)units.size()) return false;
+	units[unit].skill_sealed = sealed;
+	return true;
+}
+
+// 隊長の交代・部隊の全滅・勝敗は、刻みの中で倒れたときと同じく次の刻みの計算で決まる。
+// 召喚の数・倒れた地点・予約中の技の取り消しは kill（deactivate_unit）がその場で行う。
+float Battle::adjust_hp(int unit, float delta) {
+	if (winner != -1 || unit < 0 || unit >= (int)units.size() || !std::isfinite(delta)) return 0.0f;
+	Unit &u = units[unit];
+	if (!u.alive || delta == 0.0f) return 0.0f;
+	const float before = u.hp;
+	float after = before + delta;
+	if (delta > 0.0f) after = std::max(before, std::min(after, u.max_hp));   // 回復は最大で止め、減らさない
+	if (after <= 0.0f) {
+		kill(u);
+		return -before;
+	}
+	u.hp = after;
+	return after - before;
+}
+
 bool Battle::remove_effect(int unit, int def) {
 	if (unit < 0 || unit >= (int)units.size() || def < 0 || def >= (int)effect_defs.size()) {
 		return false;

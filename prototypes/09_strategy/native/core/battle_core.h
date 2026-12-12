@@ -517,6 +517,8 @@ struct Unit {
 	// 個別の能力の加算（レベルの成長など。兵種の値に足す。既定 0）。set_unit_growth で置き換える
 	float add_hp = 0, add_atk = 0, add_def = 0, add_speed = 0;
 	int person = -1;                      // 隊長ユニットだけに付く人材の番号（-1 = なし）。版29で保存
+	// 技を封じられている（GDScript が持つ封印の写し）。途中保存には書かない（復元で false に戻る。版29のまま）
+	bool skill_sealed = false;
 };
 
 // 設定された兵種だけ、発動直前の術者と対象の情報で作者の条件を調べる。
@@ -526,6 +528,7 @@ struct SkillCastGate {
 	std::function<bool(const Unit &, const Unit *, int, int)> evaluate;
 
 	bool permits(const Unit &caster, const Unit *target, int tick, int profile = -1) const {
+		if (caster.skill_sealed) return false;   // 封じられた人は、作者の条件を調べる前に止める
 		const size_t type = (size_t)(profile < 0 ? caster.type : profile);
 		return !enabled || type >= count || enabled[type] == 0 ||
 				(evaluate && evaluate(caster, target, tick, (int)type));
@@ -613,6 +616,11 @@ public:
 	bool set_unit_type_homing_child_slot_effect(int type, int slot, int def);
 	bool set_unit_type_chain_effect(int type, int slot, int def);
 	bool remove_effect(int unit, int def);
+	// 技の封印の印を付け外しする（倒れた人にも付けられる）。範囲外は false。刻みの外だけで呼ぶ
+	bool set_unit_skill_sealed(int unit, bool sealed);
+	// 刻みの外（Lua の要求など）で体力を増減する。勝敗の後・範囲外・倒れた人・非有限の量は 0。
+	// 体力を [0, 最大] に収め、0 になったら刻みの中と同じ kill で倒す。実際に変わった量を返す
+	float adjust_hp(int unit, float delta);
 	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
 	void set_traversal(const std::vector<uint8_t> &borders, const std::vector<int> &up, const std::vector<int> &down);
