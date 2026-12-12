@@ -1294,7 +1294,7 @@ func _ready() -> void:
 	add_to_group("cutscene_terms")
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var bar := HBoxContainer.new()
+	var bar := HFlowContainer.new()
 	bar.name = &"StoryTransportBar"
 	add_child(bar)
 	_play = _button(bar, "▶ 再生", _toggle)
@@ -1417,7 +1417,7 @@ func _ready() -> void:
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inspector.add_child(_fields)
-	var views := HBoxContainer.new()
+	var views := HFlowContainer.new()
 	views.name = &"StoryTimelineActions"
 	bottom.add_child(views)
 	var pick := OptionButton.new()
