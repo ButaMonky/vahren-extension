@@ -19,6 +19,7 @@ const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 signal dialogue_ended(track: Dictionary)
 
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
+const ChoicePlay := preload("res://scripts/strategy/cutscene_choice_play.gd")
 const CutsceneClock := preload("res://scripts/strategy/cutscene_clock.gd")
 const CutsceneCanvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 
@@ -45,6 +46,9 @@ var _dialogue_clock: CutsceneClock.State
 var _dialogue_stops := PackedFloat64Array()
 var _dialogue_canvas: CutsceneCanvas
 var _dialogue_continue: Button
+var _dialogue_markers: Array = []
+var _choice: ChoicePlay.Session
+var _choice_track := {}
 var _layer: CanvasLayer
 var _modulate: CanvasModulate
 var _flash: ColorRect
@@ -136,6 +140,9 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 	_cutscene_hosts.clear()
 	_cutscene_cues.clear()
 	_cutscene_overlays.clear()
+	_choice = null
+	_choice_track = {}
+	_dialogue_markers.clear()
 	_dialogue_cues.clear()
 	_dialogue_completed.clear()
 	_dialogue = {}
@@ -464,7 +471,10 @@ func begin_due_dialogue(tick: int) -> bool:
 func _begin_dialogue(cue: Dictionary) -> void:
 	_dialogue = cue
 	_dialogue_clock = CutsceneClock.State.new()
-	_dialogue_stops = CutsceneClock.stop_times(cue.track.shot)
+	_dialogue_markers = CutsceneClock.effective_stops(cue.track.shot)
+	_dialogue_stops = PackedFloat64Array()
+	for marker: Dictionary in _dialogue_markers:
+		_dialogue_stops.append(marker.time)
 	_dialogue_canvas = _add_cutscene_canvas(BattleCutscene.layer_order(cue.track) != null,
 		BattleCutscene.placement(cue.track))
 	_dialogue_canvas.z_index += 1
@@ -483,16 +493,76 @@ func _begin_dialogue(cue: Dictionary) -> void:
 	advance_dialogue(0.0)
 
 
+func dialogue_choice_active() -> bool:
+	return _choice != null
+
+
+func dialogue_choice_input(event: InputEvent) -> void:
+	if _choice != null:
+		ChoicePlay.handle_input(_choice, _choice_track, _dialogue_canvas, event, _draw_choice, _decide_choice)
+
+
+func _draw_choice() -> void:
+	_dialogue_canvas.set_choice_state({"track": _choice.band, "cursor": _choice.cursor, "selected": _choice.selected})
+
+
+func _open_choice() -> void:
+	if _choice != null or not _dialogue_clock.waiting:
+		return
+	var marker: Dictionary = _dialogue_markers[_dialogue_clock.next_stop]
+	if not marker.has("choice"):
+		return
+	for track: Dictionary in _dialogue.track.shot.tracks:
+		if track.id == marker.choice and track.kind == "choice" and not track.items.is_empty():
+			_choice_track = track
+			_choice = ChoicePlay.open(track)
+			_draw_choice()
+			return
+
+
+func _decide_choice(index: int) -> void:
+	_choice.cursor = index
+	_choice.selected = index
+	_choice.wait = ChoicePlay.selected_seconds(_choice_track, index)
+	_dialogue_clock.choices[ChoicePlay.result_name(_choice_track)] = String(_choice_track.items[index].value)
+	_draw_choice()
+
+
+func _advance_choice(delta: float) -> void:
+	if _choice == null or not _choice.is_decided():
+		return
+	_choice.timer += delta
+	if _choice.timer < _choice.wait:
+		return
+	var label := String(_choice_track.items[_choice.selected].get("goto", ""))
+	var target := CutsceneClock.label_time(_dialogue.track.shot, label) if not label.is_empty() else -1.0
+	_clear_choice()
+	if target >= 0.0:
+		CutsceneClock.jump(_dialogue_clock, _dialogue_stops, target)
+	else:
+		CutsceneClock.release(_dialogue_clock)
+
+
+func _clear_choice() -> void:
+	_choice = null
+	_choice_track = {}
+	_dialogue_canvas.set_choice_state({})
+
+
 func advance_dialogue(delta: float) -> void:
 	if not dialogue_active():
 		return
 	CutsceneClock.advance(_dialogue_clock, _dialogue_stops, float(_dialogue.track.shot.duration), delta)
+	_advance_choice(delta)
 	var clock := {"e": _dialogue_clock.e, "stops": _dialogue_stops, "waits": _dialogue_clock.waits,
 		"play_loops": _dialogue_clock.waiting and not _dialogue_clock.finished}
 	_dialogue_canvas.visible = _place_cutscene(_dialogue_canvas, _dialogue.track)
 	_dialogue_canvas.seek(_dialogue_clock.t, _dialogue_canvas.visible and not _dialogue_clock.waiting and not _dialogue_clock.finished, clock)
 	if _dialogue_clock.finished:
 		var track: Dictionary = _dialogue.track
+		if not _dialogue_clock.choices.is_empty():
+			track = track.duplicate()
+			track["choice_results"] = _dialogue_clock.choices.duplicate()
 		_dialogue_completed[_dialogue.id] = true
 		_dialogue = {}
 		_pause_cutscene(_dialogue_canvas)
@@ -502,11 +572,12 @@ func advance_dialogue(delta: float) -> void:
 		_dialogue_clock = null
 		dialogue_ended.emit(track)
 	else:
-		_dialogue_continue.visible = _dialogue_clock.waiting
+		_open_choice()
+		_dialogue_continue.visible = _dialogue_clock.waiting and _choice == null
 
 
 func continue_dialogue() -> void:
-	if dialogue_active() and _dialogue_clock.waiting:
+	if dialogue_active() and _dialogue_clock.waiting and _choice == null:
 		CutsceneClock.release(_dialogue_clock)
 		advance_dialogue(0.0)
 
@@ -517,6 +588,10 @@ func dialogue_state() -> Dictionary:
 	if dialogue_active():
 		result["id"] = _dialogue.id
 		result["clock"] = _dialogue_clock.to_dict()
+		# 目印で同じ帯へ戻る場合、前回の結果と今回の決定状態を区別する。
+		if _choice != null:
+			result["choice"] = {"band": _choice.band, "cursor": _choice.cursor,
+				"selected": _choice.selected, "timer": _choice.timer}
 	return result
 
 
@@ -536,8 +611,24 @@ func restore_dialogue_state(state: Variant, tick: int) -> void:
 			var seconds := float(cue.track.shot.duration)
 			var clock: Variant = state.get("clock")
 			if _valid_dialogue_clock(clock, seconds):
+				_clear_choice()
 				_dialogue_clock = CutsceneClock.State.from_dict(clock, seconds)
 				advance_dialogue(0.0)
+				_restore_choice(state.get("choice"))
+
+
+func _restore_choice(saved: Variant) -> void:
+	if _choice == null or not saved is Dictionary or saved.get("band") != _choice.band:
+		return
+	var last: int = _choice_track.items.size() - 1
+	if _clock_number(saved.get("cursor"), last):
+		_choice.cursor = int(saved.cursor)
+	if _clock_number(saved.get("selected"), last):
+		_decide_choice(int(saved.selected))
+		if _clock_number(saved.get("timer"), _choice.wait):
+			_choice.timer = float(saved.timer)
+	else:
+		_draw_choice()
 
 
 func _valid_dialogue_clock(clock: Variant, duration: float) -> bool:

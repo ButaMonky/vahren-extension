@@ -28,6 +28,57 @@ static func open(track: Dictionary) -> Session:
 	return session
 
 
+# 決定に使う入力（Enter・矢印・左クリック）か。決めた後もこれだけは選択画面で止め、ほかは通す。
+static func is_control(event: InputEvent) -> bool:
+	if event is InputEventMouseButton:
+		return event.button_index == MOUSE_BUTTON_LEFT
+	if not (event is InputEventKey or event is InputEventAction):
+		return false
+	for action in ["ui_accept", "ui_up", "ui_down", "ui_left", "ui_right"]:
+		if event.is_action(action):
+			return true
+	return false
+
+
+# 戦略・戦闘で同じ描画位置を使い、選択と決定後の入力を扱う。
+static func handle_input(session: Session, track: Dictionary, canvas: Control, event: InputEvent,
+		redraw: Callable, decide: Callable) -> bool:
+	if session.is_decided():
+		return is_control(event)
+	if (event is InputEventKey or event is InputEventAction) and event.pressed and not event.is_echo():
+		if event.is_action_pressed("ui_accept"):
+			decide.call(session.cursor)
+			return true
+		var dir := Vector2.ZERO
+		if event.is_action_pressed("ui_up"):
+			dir = Vector2.UP
+		elif event.is_action_pressed("ui_down"):
+			dir = Vector2.DOWN
+		elif event.is_action_pressed("ui_left"):
+			dir = Vector2.LEFT
+		elif event.is_action_pressed("ui_right"):
+			dir = Vector2.RIGHT
+		if dir != Vector2.ZERO:
+			var frame: Dictionary = canvas.choice_frame(session.band)
+			if not frame.is_empty():
+				session.cursor = neighbor(centers(track, frame.pose), session.cursor, dir)
+				redraw.call()
+			return true
+	elif event is InputEventMouseMotion:
+		# #1352：当たりは見えている位置。今のカーソルに当たっている間は入れ替えない。
+		var hit: int = canvas.choice_hit(session.band, event.global_position, session.cursor)
+		if hit >= 0 and hit != session.cursor:
+			session.cursor = hit
+			redraw.call()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var hit: int = canvas.choice_hit(session.band, event.global_position, session.cursor)
+		if hit >= 0:
+			session.cursor = hit
+			decide.call(hit)
+		return true  # 項目の外のクリックでは待ちを解かない
+	return false
+
+
 # 結果の名前（空なら帯の id）。
 static func result_name(track: Dictionary) -> String:
 	var name := String(track.get("properties", {}).get("result_name", ""))

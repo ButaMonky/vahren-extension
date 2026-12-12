@@ -462,56 +462,12 @@ func _restore_or_clear_choice(track: Dictionary) -> void:
 	_stop_state.choices.erase(key)
 
 
-# 決定に使う入力（Enter・矢印・左クリック）か。決めた後もこれだけは選択画面で止め、ほかは通す。
 static func is_choice_control(event: InputEvent) -> bool:
-	if event is InputEventMouseButton:
-		return event.button_index == MOUSE_BUTTON_LEFT
-	if not (event is InputEventKey or event is InputEventAction):
-		return false
-	for action in ["ui_accept", "ui_up", "ui_down", "ui_left", "ui_right"]:
-		if event.is_action(action):
-			return true
-	return false
+	return ChoicePlay.is_control(event)
 
 
-# 選べるのは止まっている間だけ。決めたあとは、決定に使う入力だけ受けて何もしない。
-# #1347：それ以外のキー（F5 の保存など）は吸わずに戦略画面へ通す。
 func _choice_input(event: InputEvent) -> bool:
-	if _choice.is_decided():
-		return is_choice_control(event)
-	var track: Dictionary = _choice_tracks[_choice.band]
-	if (event is InputEventKey or event is InputEventAction) and event.pressed and not event.is_echo():
-		if event.is_action_pressed("ui_accept"):
-			_choose_item(_choice.cursor)
-			return true
-		var dir := Vector2.ZERO
-		if event.is_action_pressed("ui_up"):
-			dir = Vector2.UP
-		elif event.is_action_pressed("ui_down"):
-			dir = Vector2.DOWN
-		elif event.is_action_pressed("ui_left"):
-			dir = Vector2.LEFT
-		elif event.is_action_pressed("ui_right"):
-			dir = Vector2.RIGHT
-		if dir != Vector2.ZERO:
-			var frame: Dictionary = _canvas.choice_frame(_choice.band)
-			if not frame.is_empty():
-				_choice.cursor = ChoicePlay.neighbor(ChoicePlay.centers(track, frame.pose), _choice.cursor, dir)
-				_sync_choice()
-			return true
-	elif event is InputEventMouseMotion:
-		# #1352：当たりは見えている位置。今のカーソルに当たっている間は入れ替えない。
-		var hit: int = _canvas.choice_hit(_choice.band, event.global_position, _choice.cursor)
-		if hit >= 0 and hit != _choice.cursor:
-			_choice.cursor = hit
-			_sync_choice()
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var hit: int = _canvas.choice_hit(_choice.band, event.global_position, _choice.cursor)
-		if hit >= 0:
-			_choice.cursor = hit
-			_choose_item(hit)
-		return true  # 項目の外のクリックでは待ちを解かない
-	return false
+	return ChoicePlay.handle_input(_choice, _choice_tracks[_choice.band], _canvas, event, _sync_choice, _choose_item)
 
 
 # 決めた項目の結果を残し、「選んだ」の見た目の秒数だけ止まったまま待つ。

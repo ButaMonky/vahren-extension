@@ -101,6 +101,8 @@ const FLASH_OUT := 1.6
 var seed_value := 12345
 var zoom_i := 1
 var speed_i := 0
+# この戦闘で終了したカットシーンの結果。途中保存にも含める。
+var dialogue_choice_results := {}
 var paused := false
 var _acc := 0.0
 var _panning := false
@@ -240,6 +242,7 @@ func _restart(p_seed: int) -> void:
 
 # 復元後は保存された地形と戦闘の計算から画面を組み立てる。
 func _setup_battle_view() -> void:
+	dialogue_choice_results.clear()
 	# 画面のある戦闘は戦闘のイベントを待つ（途中保存で待っていた要求は知らせ直す）。
 	sim.auto_finish_battle_events = false
 	if not sim.battle_event_requested.is_connected(_on_battle_event_requested):
@@ -296,10 +299,7 @@ func _save_battle(suspend: bool) -> void:
 		var focused := get_viewport().gui_get_focus_owner()
 		if focused != null and focused.get_parent() == _save_status.get_parent():
 			focused.release_focus()
-	var at: Vector2 = view.screen_to_map(camera.position)
-	if not Bridge.save_active_battle(sim, seed_value,
-			{"x": at.x, "y": at.y, "zoom": zoom_i, "speed": speed_i,
-				"dialogue": gimmick_view.dialogue_state()}, data.get(TerrainLua.SAVED_EFFECTS, [])):
+	if not Bridge.save_active_battle(sim, seed_value, _battle_view_state(), data.get(TerrainLua.SAVED_EFFECTS, [])):
 		_save_status.text = Bridge.save_problem
 		return
 	_save_status.text = "戦闘をすばやく 0 に保存しました。"
@@ -311,10 +311,18 @@ func _save_battle(suspend: bool) -> void:
 		get_tree().change_scene_to_file("res://scenes/strategy.tscn")
 
 
+func _battle_view_state() -> Dictionary:
+	var at: Vector2 = view.screen_to_map(camera.position)
+	return {"x": at.x, "y": at.y, "zoom": zoom_i, "speed": speed_i,
+		"choice_results": dialogue_choice_results.duplicate(), "dialogue": gimmick_view.dialogue_state()}
+
+
 # 保存した位置を現在の高さで表示し、燃焼中の物にだけ今の火を出す。
 func _restore_battle_view(saved: Variant) -> void:
 	camera.position = view.map_center()
 	if saved is Dictionary:
+		if saved.get("choice_results") is Dictionary:
+			dialogue_choice_results = saved.choice_results.duplicate()
 		gimmick_view.restore_dialogue_state(saved.get("dialogue"), sim.tick)
 		var x: Variant = saved.get("x")
 		var y: Variant = saved.get("y")
@@ -587,6 +595,8 @@ func _back_to_strategy() -> void:
 	if withdrawing:
 		res["winner"] = "defend" if int(stage._attack_team) == PLAYER_TEAM else "attack"
 		res["retreat"] = true
+	if not dialogue_choice_results.is_empty():
+		res["choice_results"] = dialogue_choice_results.duplicate()
 	Bridge.battle_result = res
 	get_tree().change_scene_to_file("res://scenes/strategy.tscn")
 
@@ -659,6 +669,8 @@ func _start_hit_log() -> void:
 
 
 func _finish_battle_dialogue(track: Dictionary) -> void:
+	if track.get("choice_results") is Dictionary:
+		dialogue_choice_results.merge(track.choice_results, true)
 	var form := DataLoader.BattleCutscene.awakening(track)
 	if form.is_empty():
 		return
@@ -673,6 +685,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if gimmick_view.dialogue_active():
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F5:
 			_save_battle(false)
+		elif gimmick_view.dialogue_choice_active():
+			gimmick_view.dialogue_choice_input(event)
 		elif (event.is_action_pressed("ui_accept") and not event.is_echo()) or (
 				event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed):
 			gimmick_view.continue_dialogue()
