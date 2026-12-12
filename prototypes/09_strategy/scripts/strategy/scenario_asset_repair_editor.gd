@@ -9,7 +9,6 @@ const FILTERS := {
 	"image": ["*.png ; PNG画像"],
 	"frame_png": ["*.png ; PNG画像"],
 	"gpu_font": ["*.ttf, *.otf, *.ttc ; 書体"],
-	"audio": ["*.wav, *.ogg, *.mp3 ; 音声"],
 	"rig": ["*.json ; 動きの定義"],
 }
 
@@ -42,7 +41,7 @@ func _ready() -> void:
 			return
 		_add_text(layout, "修復した戦場を別に作り、選んだ拠点で使います。")
 	var kind := String(issue.get("kind", ""))
-	if not FILTERS.has(kind) or not apply_replacement.is_valid():
+	if (kind != "audio" and not FILTERS.has(kind)) or not apply_replacement.is_valid():
 		_add_text(layout, "元の設定画面で使用箇所を確認してください。")
 		return
 	_replace_all = CheckButton.new()
@@ -76,7 +75,9 @@ func _choose_replacement(kind: String) -> void:
 	dialog.title = "差し替える素材を選ぶ"
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
-	if Assets.supports_cutscene_images(issue):
+	if kind == "audio":
+		dialog.filters = PackedStringArray([Canvas.audio_file_filter()])
+	elif Assets.supports_cutscene_images(issue):
 		var patterns := PackedStringArray()
 		for extension in Canvas.IMAGE_EXTENSIONS:
 			patterns.append("*." + extension)

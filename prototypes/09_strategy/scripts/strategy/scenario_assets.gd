@@ -5,6 +5,7 @@ const BATTLE_SWITCH_SLOT := "battle_map_switch"
 const Rig := preload("res://scripts/motion_rig.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Canvas := preload("cutscene_canvas.gd")
+const AUDIO_REPLACEMENT_PROBLEM := "開けるWAV・Ogg Vorbis・MP3・FLAC・Wave64・RF64の音声を選んでください。"
 const Cuts := preload("cutscene_sample.gd")
 const Composition := preload("cutscene_composition.gd")
 const Timing := preload("cutscene_timeline_diagnostics.gd")
@@ -255,7 +256,7 @@ static func _exists(path: String, kind: String) -> bool:
 	if kind == "gpu_font":
 		return Cuts.Gpu.load_font(path) != null
 	if kind == "dialogue_audio":
-		return Canvas.load_audio(path) != null
+		return Canvas.probe_audio_length(path) >= 0.0
 	if FileAccess.file_exists(path):
 		return true
 	if kind == "image":
@@ -779,8 +780,8 @@ func replacement_problem(kind: String, path: String) -> String:
 			if not _png_signature(path) or Rig.read_image(path, path) == null:
 				return "開けるPNG画像を選んでください。"
 		"audio":
-			if Canvas.load_audio(path) == null:
-				return "開けるWAV・OGG・MP3の音声を選んでください。"
+			if Canvas.probe_audio_length(path) < 0.0:
+				return AUDIO_REPLACEMENT_PROBLEM
 		"gpu_font":
 			if Cuts.Gpu.load_font(path) == null:
 				return "開けるTTF・OTF・TTCの書体を選んでください。"

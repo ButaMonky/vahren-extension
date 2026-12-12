@@ -5,6 +5,12 @@ const Cuts := preload("cutscene_sample.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
 const IMAGE_EXTENSIONS := ["png", "jpg", "jpeg", "webp", "bmp", "tga", "svg"]
+const AUDIO_EXTENSIONS := ["wav", "ogg", "mp3", "flac", "w64", "rf64"]
+const NATIVE_AUDIO_HEADERS := {"flac": "fLaC", "w64": "riff", "rf64": "RF64"}
+const NATIVE_AUDIO_RATE := 48000
+const NATIVE_AUDIO_BLOCK_FRAMES := 32768
+const NATIVE_AUDIO_MAX_SECONDS := 600.0
+const NATIVE_AUDIO_MAX_INPUT_BYTES := 256 * 1024 * 1024
 const FrameClip := preload("cutscene_frame_clip.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
@@ -2491,11 +2497,131 @@ static func load_audio(path: String) -> AudioStream:
 		return ResourceLoader.load(path, "AudioStream") as AudioStream
 	if not FileAccess.file_exists(path):
 		return null
+	var header := _native_audio_header(path)
+	if not header.is_empty():
+		return _load_native_audio(path, header)
 	match path.get_extension().to_lower():
 		"wav": return AudioStreamWAV.load_from_file(path)
 		"ogg": return AudioStreamOggVorbis.load_from_file(path)
 		"mp3": return AudioStreamMP3.load_from_file(path)
 	return null
+
+
+# 読める音の長さを調べる。追加形式は短い単位で最後まで読み、PCMを保持しない。
+static func probe_audio_length(path: String) -> float:
+	var header := _native_audio_header(path)
+	if not header.is_empty():
+		var decoder := _open_native_audio(path, header)
+		if decoder.is_empty():
+			return -1.0
+		var native: RefCounted = decoder.native
+		var frames: int = decoder.frames
+		while frames > 0:
+			var block_size := mini(frames, NATIVE_AUDIO_BLOCK_FRAMES)
+			var samples: PackedFloat32Array = native.call("render", block_size)
+			if samples.size() != block_size * 2:
+				return -1.0
+			frames -= block_size
+		return float(decoder.frames) / NATIVE_AUDIO_RATE if _native_audio_reached_end(decoder) else -1.0
+	var stream := load_audio(path)
+	return stream.get_length() if stream != null else -1.0
+
+
+# RF64 は通常 .wav の名前でも保存される。
+static func _native_audio_header(path: String) -> String:
+	var extension := path.get_extension().to_lower()
+	if extension == "wav":
+		var input := FileAccess.open(path, FileAccess.READ)
+		if input != null and input.get_buffer(4).get_string_from_ascii() == "RF64":
+			return "RF64"
+	return NATIVE_AUDIO_HEADERS.get(extension, "")
+
+
+# 音声の選択窓は、演出と会話・作品検査で同じ形式を表示する。
+static func audio_file_filter() -> String:
+	var patterns := PackedStringArray()
+	for extension in AUDIO_EXTENSIONS:
+		patterns.append("*." + extension)
+	return ",".join(patterns) + " ; 音声"
+
+
+# 元ファイルを既存のC++デコーダーで開き、この時点ではサンプルを展開しない。
+static func _open_native_audio(path: String, header: String) -> Dictionary:
+	var input := FileAccess.open(path, FileAccess.READ)
+	if input == null or input.get_length() > NATIVE_AUDIO_MAX_INPUT_BYTES:
+		return {}
+	if input.get_buffer(4).get_string_from_ascii() != header:
+		return {}
+	input.seek(0)
+	var native := ClassDB.instantiate("AudioNative") as RefCounted if ClassDB.class_exists("AudioNative") else null
+	if native == null or not native.call("init", true, NATIVE_AUDIO_RATE):
+		return {}
+	if not native.call("load_bytes", path, input.get_buffer(input.get_length())):
+		return {}
+	input.close()
+	var bus: int = native.call("bus", "decode", "")
+	var voice: int = native.call("play", path, bus, {"stream": true})
+	if voice < 0:
+		return {}
+	var seconds: float = native.call("voice_length", voice)
+	if not is_finite(seconds) or seconds <= 0.0 or seconds > NATIVE_AUDIO_MAX_SECONDS:
+		return {}
+	var frames := roundi(seconds * NATIVE_AUDIO_RATE)
+	if frames <= 0:
+		return {}
+	return {"native": native, "voice": voice, "frames": frames}
+
+
+# ミキサーが無音で埋めた時間と、元音源を読めた時間を区別する。
+static func _native_audio_reached_end(decoder: Dictionary) -> bool:
+	var position: float = decoder.native.call("voice_position", decoder.voice)
+	return position > 0.0 and position + 0.01 >= float(decoder.frames) / NATIVE_AUDIO_RATE
+
+
+# C++の展開結果を短い単位で16ビットPCMへ渡す。WAVのヘッダーとデータはメモリだけに作る。
+static func _load_native_audio(path: String, header: String) -> AudioStreamWAV:
+	var decoder := _open_native_audio(path, header)
+	if decoder.is_empty():
+		return null
+	var native: RefCounted = decoder.native
+	var frames: int = decoder.frames
+	var wave := "RIFF".to_ascii_buffer()
+	wave.resize(8)
+	wave.append_array("WAVEfmt ".to_ascii_buffer())
+	wave.resize(36)
+	wave.append_array("data".to_ascii_buffer())
+	wave.resize(44)
+	wave.encode_u32(16, 16)
+	wave.encode_u16(20, 3)
+	wave.encode_u16(22, 2)
+	wave.encode_u32(24, NATIVE_AUDIO_RATE)
+	wave.encode_u32(28, NATIVE_AUDIO_RATE * 8)
+	wave.encode_u16(32, 8)
+	wave.encode_u16(34, 32)
+	var pcm := PackedByteArray()
+	while frames > 0:
+		var block_size := mini(frames, NATIVE_AUDIO_BLOCK_FRAMES)
+		var samples: PackedFloat32Array = native.call("render", block_size)
+		if samples.size() != block_size * 2:
+			return null
+		var byte_count := block_size * 8
+		wave.resize(44)
+		wave.encode_u32(4, 36 + byte_count)
+		wave.encode_u32(40, byte_count)
+		wave.append_array(samples.to_byte_array())
+		var block := AudioStreamWAV.load_from_buffer(wave)
+		if block == null or block.format != AudioStreamWAV.FORMAT_16_BITS:
+			return null
+		pcm.append_array(block.data)
+		frames -= block_size
+	if not _native_audio_reached_end(decoder):
+		return null
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = NATIVE_AUDIO_RATE
+	stream.stereo = true
+	stream.data = pcm
+	return stream
 
 
 # 同じ素材時刻が続く分割の境目は、再生中の音声プレーヤーを使い続ける。
