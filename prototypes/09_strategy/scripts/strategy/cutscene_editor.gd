@@ -80,6 +80,9 @@ var channel := ""
 var selected_key := -1
 var _key_selection := {}
 var _key_clipboard: Array[Dictionary] = []
+# コピーした場面。別の場面へ貼るときに、同じIDの別の帯へ入れないために使う（#1228）。
+var _key_clipboard_shot := {}
+var _key_clipboard_origin := {}
 var _key_status: Label
 var _key_count: Label
 var _key_shift: SpinBox
@@ -664,6 +667,11 @@ class Timeline extends Control:
 			queue_redraw()
 			accept_event()
 			return
+		# #1244：クリック待ちなどの目印を動かしている途中の Esc も、移動を確定せずにやめ、再生位置をつかむ前に戻す。
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and marker_drag >= 0:
+			_cancel_marker_drag_by_escape()
+			accept_event()
+			return
 		if event is InputEventKey and event.pressed and not event.echo and event.is_command_or_control_pressed() \
 				and not event.shift_pressed and not event.alt_pressed and event.keycode in [KEY_UP, KEY_DOWN]:
 			workbench._move_selected_track(-1 if event.keycode == KEY_UP else 1)
@@ -885,6 +893,16 @@ class Timeline extends Control:
 		dragging = false
 		workbench._select_marker(marker_drag)
 		return true
+
+
+	# 目印のドラッグを取り消す。台本と履歴には触れず、つかむ前の再生位置へ戻す。
+	func _cancel_marker_drag_by_escape() -> void:
+		var view := _marker_drag_view
+		marker_drag = -1
+		_marker_drag_view = {}
+		if view.has("time"):
+			workbench.seek(float(view.time))
+		queue_redraw()
 
 
 	func cancel_marker_drag() -> void:
@@ -3395,7 +3413,7 @@ func _sync_key_controls() -> void:
 		"先頭のキーを固定し、選んだキーの間隔を左の倍率にします。")
 	_action_state(_key_copy, empty_keys, "Ctrl+C。選んだキーの値、補間、時間間隔をコピーします。")
 	var empty_clipboard := "先にキーをコピーしてください。" if _key_clipboard.is_empty() else ""
-	_action_state(_key_paste, empty_clipboard, "Ctrl+V。元の帯・項目へ、先頭のキーを再生位置に合わせて貼ります。")
+	_action_state(_key_paste, empty_clipboard, "Ctrl+V。元の帯・項目へ、先頭のキーを再生位置に合わせて貼ります。別の場面では、選んでいる項目へ貼ります。")
 	var reason := empty_clipboard
 	if reason.is_empty() and (_current().is_empty() or channel.is_empty()):
 		reason = "先に貼り付ける帯と項目を選んでください。"
@@ -3471,13 +3489,33 @@ func _select_key_range(a: float, b: float, add: bool, only_track := "", only_pro
 
 func _copy_keys() -> void:
 	_key_clipboard = KeyTools.capture(shot, _key_selection.keys())
+	# 帯のIDは場面の中でしか重ならないので、どの場面からコピーしたかも覚える（#1228）。
+	_key_clipboard_shot = shot
+	_key_clipboard_origin = _origin.duplicate()
 	_key_feedback("キーを %d 件コピーしました。" % _key_clipboard.size()
 		if not _key_clipboard.is_empty() else "先にキーを選んでください。")
 	_sync_key_controls()
 
 
+# いま開いている場面が、キーをコピーした場面と同じかを返す。
+func _key_clipboard_from_current_shot() -> bool:
+	if not _origin.is_empty() or not _key_clipboard_origin.is_empty():
+		return _origin == _key_clipboard_origin
+	return is_same(shot, _key_clipboard_shot)
+
+
 func _paste_keys(current_channel: bool) -> void:
 	var destination := []
+	# 別の場面では、同じIDの帯を元の帯と見なさない。選んでいる項目へ貼るか、貼らずに案内する（#1228）。
+	if not current_channel and not _key_clipboard.is_empty() and not _key_clipboard_from_current_shot():
+		var single_lane := true
+		for entry: Dictionary in _key_clipboard:
+			if entry.ref.slice(0, 2) != _key_clipboard[0].ref.slice(0, 2):
+				single_lane = false
+		if not single_lane or _current().is_empty() or channel.is_empty():
+			_key_feedback("コピーした場面とは別の場面です。貼り付ける帯と項目を選び、［選んでいる項目に貼る］を使ってください。")
+			return
+		current_channel = true
 	if current_channel:
 		for entry: Dictionary in _key_clipboard:
 			if entry.ref.slice(0, 2) != _key_clipboard[0].ref.slice(0, 2):
