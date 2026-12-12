@@ -39,6 +39,7 @@ static func paste(shot: Dictionary, bands: Array[Dictionary], at: float, same_sc
 	var model := shot.duplicate(true)
 	Layers.normalize(model)
 	var copies := bands.duplicate(true)
+	preload("cutscene_band_groups.gd").remap(model, copies)
 	var names := _new_ids(model, copies)
 	if not same_scene:
 		for band: Dictionary in copies:
