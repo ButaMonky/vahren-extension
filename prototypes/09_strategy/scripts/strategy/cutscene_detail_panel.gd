@@ -1,0 +1,224 @@
+# テキスト、色、時間制御の独立した編集面。
+# 設定欄の選択に対応する入力部品を参照し、同じ編集履歴を使う。
+extends VBoxContainer
+
+const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
+var board: Variant
+var panel_id: String
+var source: Variant
+var title := Label.new()
+var text_box: TextEdit
+var picker: ColorPicker
+var graph: Ease
+var auto_open := false
+var _updating := false
+
+
+# パネルの見出しと入力領域を組み立てる。
+func setup(editor: Control, id: String) -> void:
+	board = editor
+	panel_id = id
+	add_theme_constant_override("separation", 1)
+	var header := HBoxContainer.new()
+	header.custom_minimum_size.y = 23
+	add_child(header)
+	title.size_flags_horizontal = SIZE_EXPAND_FILL
+	title.clip_text = true
+	title.add_theme_font_size_override("font_size", 12)
+	header.add_child(title)
+	var close := Button.new()
+	close.text = "×"
+	close.flat = true
+	close.add_theme_font_size_override("font_size", 12)
+	close.pressed.connect(func(): board._panel_layout._set_open.call_deferred(panel_id, false))
+	header.add_child(close)
+	match id:
+		"text":
+			text_box = TextEdit.new()
+			text_box.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+			text_box.size_flags_vertical = SIZE_EXPAND_FILL
+			text_box.custom_minimum_size = Vector2(120, 66)
+			text_box.context_menu_enabled = false
+			var face := StyleBoxFlat.new()
+			face.bg_color = Color("202020")
+			face.border_color = Color("8c8c8c")
+			face.set_border_width_all(1)
+			text_box.add_theme_stylebox_override("normal", face)
+			text_box.add_theme_stylebox_override("read_only", face)
+			text_box.text_changed.connect(_send_text)
+			add_child(text_box)
+		"color":
+			var scroll := ScrollContainer.new()
+			scroll.size_flags_vertical = SIZE_EXPAND_FILL
+			scroll.custom_minimum_size = Vector2(160, 75)
+			add_child(scroll)
+			picker = ColorPicker.new()
+			picker.picker_shape = ColorPicker.SHAPE_HSV_WHEEL
+			picker.size_flags_horizontal = SIZE_EXPAND_FILL
+			picker.color_changed.connect(_send_color)
+			scroll.add_child(picker)
+		"curve":
+			graph = Ease.new()
+			graph.size_flags_vertical = SIZE_EXPAND_FILL
+			add_child(graph)
+			graph.changed.connect(_send_curve)
+			graph.edit_started.connect(board._begin_edit_group)
+			graph.edit_finished.connect(board._finish_edit_group)
+			auto_open = true
+	bind_source(null)
+
+
+# 共通の見出し色を使う。
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color("202020"))
+	draw_rect(Rect2(0, 0, size.x, 23), Color("393939"))
+
+
+# 複数の色欄では最後にフォーカスした欄を対象にする。
+func offer_color(button: ColorPickerButton, caption: String, active: bool) -> void:
+	button.focus_entered.connect(bind_source.bind(button, caption))
+	if active or not is_instance_valid(source):
+		bind_source(button, caption)
+
+
+# 以前の部品の通知を切り、現在の値だけ写す。
+func bind_source(control: Variant, caption := "") -> void:
+	if is_instance_valid(source):
+		if panel_id == "curve":
+			graph.finish_drag()
+		match panel_id:
+			"text": source.text_changed.disconnect(_read_text)
+			"color": source.color_changed.disconnect(_read_color)
+			"curve": source.changed.disconnect(_read_curve)
+	source = control
+	var icon: String = {"text": "T", "color": "◉", "curve": "◷"}[panel_id]
+	title.text = " " + icon + "  " + board._panel_layout.TITLES[panel_id] + ("  [" + caption + "]" if caption else "")
+	title.modulate = Color.WHITE if source else Color.GRAY
+	match panel_id:
+		"text":
+			text_box.editable = source != null
+			_read_text()
+			if source:
+				source.text_changed.connect(_read_text)
+				source.focus_entered.connect(_show_on_focus)
+		"color":
+			picker.visible = source != null
+			if source:
+				_read_color(source.color)
+				source.color_changed.connect(_read_color)
+		"curve":
+			graph.visible = source != null
+			if source:
+				_read_curve(source._kind, source._handles)
+				source.changed.connect(_read_curve)
+				_show_on_focus()
+
+
+# 設定欄の本文を選択したときの自動表示。
+func _show_on_focus() -> void:
+	if auto_open and board._panel_layout._closed.has(panel_id):
+		_open_for.call_deferred(source)
+
+
+# 再配置で入力中の欄が一度ツリーを離れても、同じ対象ならフォーカスを戻す。
+func _open_for(expected: Control) -> void:
+	if not is_instance_valid(expected) or source != expected or not board._panel_layout._closed.has(panel_id):
+		return
+	var focus := expected.get_viewport().gui_get_focus_owner()
+	board._panel_layout._set_open(panel_id, true)
+	if is_instance_valid(focus) and focus.is_visible_in_tree():
+		focus.grab_focus()
+
+
+# 色の連続操作をマウスを離したところで一つの履歴にまとめる。
+func _input(event: InputEvent) -> void:
+	if panel_id != "color" or not is_visible_in_tree() or not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var hovered := get_viewport().gui_get_hovered_control()
+	if event.pressed and (not picker.is_visible_in_tree() or not hovered or (hovered != picker and not picker.is_ancestor_of(hovered))):
+		return
+	board._pointer_edit_input(event, picker)
+
+
+# 書き込み中に相手側のカーソルを移動させない。
+func _read_text() -> void:
+	var value: String = source.text if is_instance_valid(source) else ""
+	if text_box.text != value:
+		text_box.text = value
+		text_box.clear_undo_history()
+
+
+# 本文の反映は設定欄の変更処理に一本化する。
+func _send_text() -> void:
+	if is_instance_valid(source) and source.text != text_box.text:
+		source.text = text_box.text
+		source.text_changed.emit()
+
+
+# カラーサークルと選択欄を同期する。
+func _read_color(value: Color) -> void:
+	if not _updating:
+		picker.color = value
+
+
+# 色の通知を一度だけ送る。
+func _send_color(value: Color) -> void:
+	if is_instance_valid(source) and source.color != value:
+		_updating = true
+		source.color = value
+		source.color_changed.emit(value)
+		_updating = false
+
+
+# 設定欄で選択した区間をグラフへ写す。
+func _read_curve(kind: String, handles: Array) -> void:
+	if _updating:
+		return
+	graph.set_segment(kind, handles)
+	graph._coordinates.hide()
+	graph._progress_label.hide()
+	graph._preset.hide()
+	graph._graph.size_flags_vertical = SIZE_EXPAND_FILL
+
+
+# 制御点のドラッグを設定欄に送る。
+func _send_curve(kind: String, handles: Array) -> void:
+	if is_instance_valid(source):
+		_updating = true
+		source.set_segment(kind, handles)
+		source.changed.emit(kind, handles)
+		graph._coordinates.hide()
+		_updating = false
+
+
+# 実機と同じ位置にオプションと配置メニューを置く。
+func open_context() -> void:
+	var menu := PopupMenu.new()
+	var options := PopupMenu.new()
+	match panel_id:
+		"text":
+			options.add_check_item("テキストオブジェクトのフォーカス時にウィンドウを表示")
+		"color":
+			options.add_item("カラーサークルの基準角度")
+			options.set_item_disabled(0, true)
+			options.add_check_item("カラーコードを常に表示")
+			options.set_item_checked(1, picker.hex_visible)
+			options.id_pressed.connect(func(_id: int): picker.hex_visible = not picker.hex_visible)
+		"curve":
+			for label in ["制御点を追加", "制御点を削除", "コピー", "貼り付け", "中間点の位置を表示", "中間点の時間を表示"]:
+				menu.add_item(label)
+				menu.set_item_disabled(menu.item_count - 1, true)
+			var zoom := PopupMenu.new()
+			for label in ["横方向のみ", "50%", "75%", "100%", "125%", "150%", "200%", "250%", "300%", "400%", "500%", "600%", "800%"]:
+				zoom.add_item(label)
+				zoom.set_item_disabled(zoom.item_count - 1, true)
+			menu.add_submenu_node_item("拡大表示", zoom)
+			options.add_check_item("時間制御の設定対象へ変更した時にウィンドウを表示")
+			options.add_check_item("時間制御へ変更した時に中間点と制御点のリンクを有効にする")
+			options.set_item_disabled(1, true)
+	if panel_id != "color":
+		options.set_item_checked(0, auto_open)
+		options.id_pressed.connect(func(_id: int): auto_open = not auto_open)
+	menu.add_submenu_node_item("オプション", options)
+	board._panel_layout.append_menu(menu, panel_id)
+	board._panel_layout._show_popup(menu, panel_id)
