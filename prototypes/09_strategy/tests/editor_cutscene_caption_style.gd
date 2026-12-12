@@ -8,6 +8,8 @@ const LONG := "日が暮れる前に石橋を渡ります。灯を落とさず�
 const REPLY := "わかりました。先に門を開けます。"
 const FILL := Color("#ffdb81")
 const EDGE := Color("#6840b8")
+# #1545：二人目の帯には一人目と別の縁色を付け、戦場で切り替わった後の帯の縁色を確かめる。
+const REPLY_EDGE := Color("#e0287c")
 const SAMPLE_TIME := 1.42
 const OLD_STAGE := Rect2(690, 888, 540, 56)
 
@@ -111,10 +113,19 @@ func _make_captions() -> Dictionary:
 	panel.add_short_text()
 	await process_frame
 	_set_body(panel, REPLY, SECOND)
+	# 二人目も一人目と同じ会話の位置に置く。既定の下端のままだと戦場の確認範囲から外れる。
+	_set_caption(panel, "x", 930.0)
+	_set_caption(panel, "y", 525.0)
+	_set_caption(panel, "outline_color", REPLY_EDGE)
 	panel._edit_property_row(32.0, String(panel._current().id), "reveal_speed")
 	_check(Cuts.validate(shot).is_empty() and shot.tracks.size() == 2 and _caption(shot, SAMPLE_TIME).speaker == FIRST
 		and _caption(shot, 2.35).speaker == SECOND and _caption(shot, 2.35).pose.text == REPLY,
 		"二人の会話と切替時刻を画面から設定")
+	var reply_pose: Dictionary = _caption(shot, 2.35).pose
+	_check(Color(_caption(shot, SAMPLE_TIME).pose.outline_color).is_equal_approx(EDGE)
+		and Color(reply_pose.outline_color).is_equal_approx(REPLY_EDGE)
+		and reply_pose.x == 930.0 and reply_pose.y == 525.0,
+		"二人目の帯に一人目と同じ位置と別の縁色を画面から設定")
 	_seek(panel, 0.4)
 	var early: Dictionary = panel._canvas._pose.texts[0]
 	_seek(panel, SAMPLE_TIME)
@@ -343,4 +354,9 @@ func _play_battle_caption(path: String) -> void:
 		_check(painter._pose.texts[0].speaker == SECOND
 			and painter._pose.texts[0].pose.text == REPLY, "戦闘の再生経過で二人目の話者に切り替わる")
 		if DisplayServer.get_name() != "headless":
-			_check(_color_pixels(await _screen(), painter, EDGE) > 50, "通常戦闘に指定した縁色を描く")
+			# 戦場で確かめる時刻は二人目の帯なので、二人目に指定した縁色を探す。一人目の縁色は残らない。
+			var frame := await _screen()
+			var current_edge := _color_pixels(frame, painter, REPLY_EDGE)
+			var ended_edge := _color_pixels(frame, painter, EDGE)
+			_check(current_edge > 50 and ended_edge == 0,
+				"通常戦闘で表示中の帯に指定した縁色を描く（二人目=%d、一人目=%d）" % [current_edge, ended_edge])

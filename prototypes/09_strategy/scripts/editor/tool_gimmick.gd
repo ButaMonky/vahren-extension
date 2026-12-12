@@ -15,6 +15,8 @@ const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const Composition := preload("res://scripts/strategy/cutscene_composition.gd")
 const ScenarioDocument := preload("res://scripts/strategy/scenario_authoring.gd")
 const RATE := 30
+# 時刻として丸めの説明を出す数の欄（#1166）。
+const TIME_KEYS := ["at", "t0", "t1"]
 
 var doc_i := 0                  # 編集中の台本（editor.gimmick_docs の番号）
 var selected := -1              # 選んでいるトラック
@@ -806,6 +808,20 @@ func _set_field(tr: Dictionary, k: String, v) -> void:
 	changed()
 
 
+# 時刻欄の下に、丸める単位と実際に使われる秒（刻みで判定する欄は刻み番号も）を出す（#1166）。
+func time_note(spin: SpinBox, note_name: String, tick_rate := 0) -> Label:
+	var note: Label = editor.make_note(Schema.time_step_note(spin.value, spin.step, tick_rate))
+	note.name = note_name
+	spin.value_changed.connect(_update_time_note.bind(note, spin.step, tick_rate))
+	return note
+
+
+# 確定した値に合わせて時刻欄の説明を書き直す。
+func _update_time_note(seconds: float, note: Label, step: float, tick_rate: int) -> void:
+	if is_instance_valid(note):
+		note.text = Schema.time_step_note(seconds, step, tick_rate)
+
+
 func _spin(v: float, lo: float, hi: float, st: float, cb: Callable) -> SpinBox:
 	var s := preload("number_slider.gd").new()
 	s.min_value = lo
@@ -842,7 +858,12 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 			field.focus_exited.connect(save)
 			_props.add_child(field)
 		"number":
-			_props.add_child(_spin(float(tr.get(k, 0)), f["min"], f["max"], f["step"], func(v: float) -> void: _set_field(tr, k, v)))
+			var spin := _spin(float(tr.get(k, 0)), f["min"], f["max"], f["step"], func(v: float) -> void: _set_field(tr, k, v))
+			_props.add_child(spin)
+			if k in TIME_KEYS:
+				spin.name = "GimmickTrack_" + k
+				var rate := battle_tick_rate() if tr.type == "hazard" and k in ["t0", "t1"] else 0
+				_props.add_child(time_note(spin, "GimmickTrackTimeNote_" + k, rate))
 		"bool":
 			var cb := CheckBox.new()
 			cb.name = "GimmickTrack_" + k
