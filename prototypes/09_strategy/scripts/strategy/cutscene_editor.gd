@@ -332,10 +332,16 @@ class Timeline extends Control:
 	const MARKER_TOP := 15.0
 	const ScaleBar := preload("res://scripts/strategy/cutscene_timeline_scale.gd")
 	const HEADER := 33.0
+	const ROW := 32.0
+	const BAND_TOP := 5.0
+	const BAND_HEIGHT := ROW - BAND_TOP - 1.0
+	const VIDEO := Color("3040e0")
+	const AUDIO := Color("d04030")
+	const CONTROL := Color("30b0c0")
+	const FILTER := Color("30b030")
 	const MARKER_HIT := 7.0
 	# 目印は最初の帯の上余白までつかめる。
 	const MARKER_BOTTOM := HEADER + 3.0
-	const ROW := 32.0
 	const EDGE_HIT := 6.0
 	enum BandHit { OUTSIDE, BODY, LEFT_EDGE, RIGHT_EDGE }
 	const WAVE_BUDGET_USEC := 1600
@@ -375,6 +381,8 @@ class Timeline extends Control:
 	var rows: Array[Dictionary] = []
 	var _band_slots: Array[int] = []
 	var _expanded := {}
+	var _hover_point := Vector2.INF
+	var _hover_index := -1
 	var _right_origin := Vector2.INF
 	var _right_scroll := 0.0
 	var _right_moved := false
@@ -396,6 +404,7 @@ class Timeline extends Control:
 			scroll.get_v_scroll_bar().value_changed.connect(queue_redraw.unbind(1))
 			scroll.resized.connect(queue_redraw)
 		resized.connect(clamp_view)
+		mouse_exited.connect(_hover_changed.bind(Vector2.INF))
 
 
 	# 展開済みの表示行を使い、スクロール境界の前後も一行ずつ描く。
@@ -403,9 +412,9 @@ class Timeline extends Control:
 		var scroll := get_parent() as ScrollContainer
 		if scroll == null:
 			return Vector2i(0, count)
-		var top := float(scroll.scroll_vertical) - HEADER
+		var top := float(scroll.scroll_vertical)
 		var first := clampi(floori(top / ROW) - 1, 0, count)
-		var end := clampi(ceili((top + scroll.size.y) / ROW) + 1, first, count)
+		var end := clampi(ceili((top + scroll.size.y - HEADER) / ROW) + 1, first, count)
 		return Vector2i(first, end)
 
 
@@ -622,8 +631,8 @@ class Timeline extends Control:
 		var row := _row_at(point)
 		var row_data := _row_data(point)
 		if workbench._display != 0 or row_data.is_empty() or not String(row_data.prop).is_empty() \
-			or point.x < LABELS or point.y - HEADER - row * ROW < 3.0 \
-			or point.y - HEADER - row * ROW > ROW - 4.0:
+			or point.x < LABELS or point.y - HEADER - row * ROW < BAND_TOP \
+			or point.y - HEADER - row * ROW >= BAND_TOP + BAND_HEIGHT:
 			return BandHit.OUTSIDE
 		_hit_track = -1
 		var body := -1
@@ -911,7 +920,7 @@ class Timeline extends Control:
 
 	# 描画と矩形選択で短い帯の最小幅も一致させる。
 	func _band_rect(track: Dictionary, top: float) -> Rect2:
-		return Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7)
+		return Rect2(pixel(track.start), top + BAND_TOP, maxf(2, pixel(track.end) - pixel(track.start)), BAND_HEIGHT)
 
 
 	# 素材一覧から時間軸へのドロップだけを受け付ける。
@@ -987,6 +996,8 @@ class Timeline extends Control:
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
 			return
+		if event is InputEventMouseMotion or event is InputEventMouseButton:
+			_hover_changed(event.position)
 		if _order_drag:
 			if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 				_clear_layer_drag()
@@ -1278,8 +1289,8 @@ class Timeline extends Control:
 	func _draw_band_guide(slot: int, first: float, last: float) -> void:
 		if slot < 0:
 			return
-		var guide := Rect2(pixel(first), HEADER + slot * ROW + 3.0,
-			maxf(1.0, pixel(last) - pixel(first)), ROW - 7.0)
+		var guide := Rect2(pixel(first), HEADER + slot * ROW + BAND_TOP,
+			maxf(1.0, pixel(last) - pixel(first)), BAND_HEIGHT)
 		guide = guide.intersection(Rect2(LABELS, HEADER, _timeline_width(), size.y - HEADER))
 		if guide.has_area():
 			draw_rect(guide, Color("#fee095"), false, 2.0)
@@ -1310,8 +1321,8 @@ class Timeline extends Control:
 		for slot: int in beyond:
 			var note := "%s ～ %s ▶" % [_seconds_text(beyond[slot][0]), _seconds_text(beyond[slot][1])]
 			var width := minf(_timeline_width(), font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0)
-			var pos := Vector2(LABELS + _timeline_width() - width, HEADER + slot * ROW + 3.0)
-			draw_rect(Rect2(pos, Vector2(width, ROW - 7.0)), Color("#fee095"))
+			var pos := Vector2(LABELS + _timeline_width() - width, HEADER + slot * ROW + BAND_TOP)
+			draw_rect(Rect2(pos, Vector2(width, BAND_HEIGHT)), Color("#fee095"))
 			draw_string(font, pos + Vector2(5, 14), note, HORIZONTAL_ALIGNMENT_LEFT, width - 6, 13, Color("#19212b"))
 
 
@@ -1370,7 +1381,7 @@ class Timeline extends Control:
 		if band.size.x <= 2.0:
 			draw_dashed_line(Vector2(band.position.x + 1, band.position.y), Vector2(band.position.x + 1, band.end.y), Color.WHITE, 1.0, 3.0)
 			return
-		var box := band.grow(-1.0)
+		var box := band.grow(-0.5)
 		if not box.has_area():
 			return
 		var left := maxf(LABELS, box.position.x)
@@ -1478,7 +1489,56 @@ class Timeline extends Control:
 		draw_string(font, Vector2(left, HEADER - 5), String(marker.name), HORIZONTAL_ALIGNMENT_LEFT,
 			minf(90.0, size.x - left), 13, ink)
 
+	# 帯全体を基準に補間し、拡大で一部だけが見えても同じコマに同じ色を使う。
+	func _fill_band(band: Rect2, ink: Color, opacity := 1.0, until := INF) -> void:
+		var left := maxf(LABELS, band.position.x)
+		var right := minf(minf(size.x, band.end.x), until)
+		if right <= left:
+			return
+		var end := ink
+		match ink:
+			VIDEO: end = Color("2030c0")
+			AUDIO: end = Color("b83020")
+			CONTROL: end = Color("2090a0")
+			FILTER: end = Color("209020")
+		var first := Color(ink.lerp(end, (left - band.position.x) / band.size.x), opacity)
+		var last := Color(ink.lerp(end, (right - band.position.x) / band.size.x), opacity)
+		draw_polygon(PackedVector2Array([Vector2(left, band.position.y), Vector2(right, band.position.y),
+			Vector2(right, band.end.y), Vector2(left, band.end.y)]), PackedColorArray([first, last, last, first]))
+
+
+	static func _band_color(kind: String) -> Color:
+		match kind:
+			"audio": return AUDIO
+			"camera", Cuts.CAMERA_SHAKE: return CONTROL
+			"effect", Cuts.REGION_GRAYSCALE, Cuts.REGION_GLOW, Cuts.REGION_DISTORTION: return FILTER
+		return VIDEO
+
+
+	# 選択とは別に、ポインターが乗っている帯だけに白い枠を重ねる。
+	func _hover_at(point: Vector2) -> int:
+		if point == Vector2.INF or point.x < LABELS or point.x >= size.x or workbench._display != 0:
+			return -1
+		var row := _row_data(point)
+		if row.is_empty() or not String(row.prop).is_empty():
+			return -1
+		var top := HEADER + _row_at(point) * ROW
+		# 縮小時の最小幅が重なる場合、後から描いた手前の帯を優先する。
+		for slot in range(row.members.size() - 1, -1, -1):
+			var i: int = row.members[slot]
+			if _band_rect(workbench.shot.tracks[i], top).has_point(point):
+				return i
+		return -1
+
+
+	func _hover_changed(point: Vector2) -> void:
+		_hover_point = point - Vector2(0, _scroll_y())
+		if _hover_at(point) != _hover_index:
+			queue_redraw()
+
+
 	func _draw_bands(font: Font) -> void:
+		_hover_index = _hover_at(_hover_point + Vector2(0, _scroll_y()))
 		var tracks_by_id := {}
 		var tracks: Array = workbench.shot.tracks
 		var visible := _visible_rows(rows.size())
@@ -1495,7 +1555,7 @@ class Timeline extends Control:
 			for i: int in members:
 				var track: Dictionary = tracks[i]
 				var selected: bool = i == workbench.selected
-				var ink := Color("#303fd0") if selected else Color("#30399e")
+				var ink := _band_color(track.kind)
 				var state: String = workbench._preview_state(track)
 				if state.is_empty() or state == "単独":
 					hidden = false
@@ -1506,7 +1566,7 @@ class Timeline extends Control:
 					if track.kind == "audio":
 						_draw_audio_band(font, track, band, ink)
 					else:
-						draw_rect(band, ink)
+						_fill_band(band, ink)
 					var shown := band.intersection(Rect2(LABELS, top, size.x - LABELS, ROW))
 					if shown.size.x > 18.0:
 						draw_string(font, Vector2(shown.position.x + 4, top + 21), "%s%s%s" % [
@@ -1514,6 +1574,8 @@ class Timeline extends Control:
 							"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "",
 							workbench._preview_track_label(track)], 0, shown.size.x - 6, 13,
 							Color.WHITE)
+					if i == _hover_index:
+						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
 					if selected or workbench._band_selection.has(track.id):
 						_draw_selection(band)
 				if track.get("locked", false):
@@ -1550,9 +1612,9 @@ class Timeline extends Control:
 	# 濃い帯は音声が届く範囲。素材が先に終わった場合は残りを薄くする。
 	func _draw_audio_band(font: Font, track: Dictionary, band: Rect2, ink: Color) -> void:
 		if not show_waveform:
-			draw_rect(band, ink)
+			_fill_band(band, ink)
 			return
-		draw_rect(band, Color(ink, 0.20))
+		_fill_band(band, ink, 0.20)
 		var wave := _audio_waveform(track)
 		if wave == null:
 			return
@@ -1568,9 +1630,9 @@ class Timeline extends Control:
 		var audio_rect := Rect2(band.position, Vector2(right - band.position.x, band.size.y))
 		if audio_rect.size.x < 1.0:
 			return
-		draw_rect(audio_rect, Color(ink, 0.53))
+		_fill_band(band, ink, 1.0, right)
 		var middle := audio_rect.get_center().y
-		draw_line(Vector2(audio_rect.position.x, middle), Vector2(right, middle), Color("#a5cfc9"))
+		draw_line(Vector2(audio_rect.position.x, middle), Vector2(right, middle), Color("e0e0e038"))
 		var fraction := analyzed_time / wave.seconds
 		var source_fraction := source_time / wave.seconds
 		var saved: Dictionary = _wave_lines.get(track.id, {})
@@ -1579,7 +1641,7 @@ class Timeline extends Control:
 				"lines": _audio_lines(wave.peaks, audio_rect, fraction, source_fraction)}
 			_wave_lines[track.id] = saved
 		if not saved.lines.is_empty():
-			draw_multiline(saved.lines, Color("#c5fff0"), 1.0)
+			draw_multiline(saved.lines, Color("f0f0f080"), 1.0)
 
 	# 縮小時に短いピークを捨てないよう、画面上の同じ列に来る山は最大値を使う。
 	func _audio_lines(peaks: PackedFloat32Array, bounds: Rect2, fraction: float, source_fraction := 0.0) -> PackedVector2Array:
