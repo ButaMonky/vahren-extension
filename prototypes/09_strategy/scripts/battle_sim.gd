@@ -1951,6 +1951,7 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array, exp_raised: Array = []) -> vo
 			native.apply_effect(target, effect_ids.find(result.effect), 1)
 		_apply_status_requests(result.get("status", []))
 		_apply_exp_requests(result.get("exp", []), exp_raised)
+		_request_rewind_from_lua(result, source)
 
 
 # 補助の技をかけたときの Lua（#1383）：かかった1人ずつ、命中時と同じ形で動かす（hit_damage() は 0）。
@@ -1981,6 +1982,14 @@ func _apply_buff_lua(raw: PackedFloat32Array, row: int, profiles: PackedInt32Arr
 		native.apply_effect(target, effect_ids.find(result.effect), 1)
 	_apply_status_requests(result.get("status", []))
 	_apply_exp_requests(result.get("exp", []), exp_raised)
+	_request_rewind_from_lua(result, source)
+
+
+# Lua の battle_rewind(seconds) の要求（#1427 ②）。受け付けの条件は request_rewind と同じ（同じ刻みの2つ目は無視）。
+func _request_rewind_from_lua(result: Dictionary, source: int) -> void:
+	var rewind: Variant = result.get("rewind")
+	if rewind is Dictionary:
+		request_rewind(int(rewind.get("seconds", 0)), source)
 
 
 # status_apply / status_remove の要求（#1383 ⑤d）を書いた順にかける・外す。範囲外・倒れた人には何もしない。
@@ -2004,6 +2013,11 @@ func _apply_status_requests(rows: Variant) -> void:
 # 命中時の Lua の読み取り（成長④ #1362）。経験値の値は成長が有効な戦闘だけ（無効なら nil）。
 #   経験値を持たないユニットは、召喚物なら一番上の本人を読む（建物は nil）。
 func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Variant:
+	# 巻き戻しの読み取り（#1427 ②）はユニットに関係しない。
+	if String(what) == "rewind_ready":
+		return rewind_available_seconds()
+	if String(what) == "rewind_left":
+		return rewind_left()
 	if not Growth.is_number(unit_value) or int(unit_value) < 0 or int(unit_value) >= n:
 		return null
 	var unit := int(unit_value)

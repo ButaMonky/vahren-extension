@@ -28,6 +28,8 @@ func _initialize() -> void:
 	_check_file_save()
 	_check_broken_record()
 	_check_structure_names()
+	_check_twice_deadline()
+	_check_cut_same_tick()
 	print("戦闘の巻き戻しの土台　成功 %d、失敗 %d" % [_ok, _ng])
 	quit(int(_ng != 0))
 
@@ -419,3 +421,49 @@ func _check_structure_names() -> void:
 	sim.step()
 	_check(tower.state == structures_before and sim.view_events.filter(func(ev: Dictionary) -> bool: return ev.type == "object_state").is_empty(),
 		"次の刻みで状態を変えない（体力と食い違わない）")
+
+
+# レビューの指摘（段階②で追加）：2回続けて戻しても時間制限の残りは延びない。
+func _check_twice_deadline() -> void:
+	var sim := _fixture({"rewind": _always()})
+	_advance_to(sim, 240)
+	var story_start := sim.tick
+	var left_start := sim.time_limit_ticks() - sim.native_tick
+	_check(sim.request_rewind(2), "1回目（2秒）を受け付ける")
+	sim.step()
+	var left_first := sim.time_limit_ticks() - sim.native_tick
+	_steps(sim, 90)
+	_check(sim.request_rewind(3), "待ち時間の後に2回目（3秒）を受け付ける")
+	sim.step()
+	var left_second := sim.time_limit_ticks() - sim.native_tick
+	var elapsed := sim.tick - story_start
+	_check(sim._rewind.used == 2 and left_first <= left_start - 1 and left_second <= left_start - elapsed,
+		"2回続けて戻しても、残りは物語の時計で進んだ分だけ減る（始め %d、1回目 %d、2回目 %d、経過 %d）"
+			% [left_start, left_first, left_second, elapsed])
+
+
+# レビューの指摘（段階②で追加）：区切りと同じ刻みの要求は戻らず、used も増えない。
+func _check_cut_same_tick() -> void:
+	var grown := _fixture({"rewind": _always()})
+	_steps(grown, 40)
+	grown._rewind.records[-1].units = int(grown._rewind.records[-1].units) - 1
+	_check(grown.request_rewind(5), "区切りの前に要求を受け付ける")
+	grown.view_events.clear()
+	grown.step()
+	var notes := grown.view_events.filter(func(ev: Dictionary) -> bool: return ev.type == "rewind")
+	_check(grown._rewind.last_cut.contains("ユニット・部隊が増えた") and grown._rewind.used == 0
+		and grown._rewound_ticks == 0 and grown.native_tick == 41 and notes.is_empty(),
+		"ユニット数の区切りと同じ刻みの要求は戻らず、used が増えない")
+	# 地形を変えるギミックの区切り：区切りの刻みを先に調べ、その刻みに要求を出す。
+	var terrain := [{"name": "地形", "start": {"t": 2.0}, "tracks": [{"type": "terrain", "t0": 0.0, "duration": 0.1, "cells": [[8, 1, 6, ""]]}]}]
+	var probe := _fixture({"rewind": _always(), "gimmicks": terrain})
+	while not probe._rewind.last_cut.contains("地形の変化") and probe.native_tick < 150:
+		probe.step()
+	var cut_tick := probe.native_tick
+	var sim := _fixture({"rewind": _always(), "gimmicks": terrain})
+	_advance_to(sim, cut_tick - 1)
+	_check(sim._rewind.last_cut.is_empty() and sim.request_rewind(1), "区切りの1刻み前に要求を出す（区切り %d）" % cut_tick)
+	sim.step()
+	_check(sim._rewind.last_cut.contains("地形の変化") and sim._rewind.used == 0 and sim._rewound_ticks == 0
+		and sim.native_tick == cut_tick and sim._rewind.records.size() == 1,
+		"地形の区切りと同じ刻みの要求は戻らず、used が増えない")

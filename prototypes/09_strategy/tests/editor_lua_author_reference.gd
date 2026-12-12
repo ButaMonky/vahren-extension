@@ -35,7 +35,7 @@ func _run() -> void:
 	search.text = ""
 	search.text_changed.emit("")
 	_pick_text(context, "技の命中")
-	_check(rows.item_count == 18 and "apply_status" in rows.get_item_text(0)
+	_check(rows.item_count == 21 and "apply_status" in rows.get_item_text(0)
 		and "remove_status" in rows.get_item_text(1), "技の命中だけに絞る")
 	_pick_text(context, "すべての場所")
 	var win := _example(dialog, rows, "battle_result")
@@ -94,7 +94,7 @@ func _check_insertion(capture: String, take_shot: bool) -> void:
 	var context := dialog.find_child("LuaReferenceContext", true, false) as OptionButton
 	var rows := dialog.find_child("LuaReferenceEntries", true, false) as ItemList
 	var insert := dialog.find_child("LuaReferenceInsert", true, false) as Button
-	_check(context.get_selected_metadata() == "hit" and rows.item_count == 18 and not insert.disabled,
+	_check(context.get_selected_metadata() == "hit" and rows.item_count == 21 and not insert.disabled,
 		"命中Luaの入力欄では、最初から命中の用例が出る")
 	_pick_text(context, "技の発動")
 	_check(insert.disabled and source.text == original, "別の場面の用例は読めるが挿入できない")

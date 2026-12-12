@@ -115,6 +115,7 @@ var _fps_frames := 0
 var _fps := 0.0
 var _step_ms := 0.0
 const HitLog := preload("res://scripts/battle_hit_log.gd")
+const RewindEffect := preload("res://scripts/battle_rewind_effect.gd")
 var _hit_log: HitLog
 var _save_status: Label
 var _save_prepare_ms := 0.0
@@ -178,6 +179,7 @@ func _ready() -> void:
 	level_up_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	level_up_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(level_up_overlay)
+	layer.add_child(rewind_effect)
 	layer.add_child(hud)
 	layer.add_child(minimap)
 	end_label.add_theme_font_override("font", font)
@@ -363,6 +365,7 @@ class LevelUpOverlay extends Control:
 
 
 var level_up_overlay := LevelUpOverlay.new()
+var rewind_effect := RewindEffect.new()   # 巻き戻しの青い膜と「◀◀ n秒もどった」（#1427 ③）
 var _tab_fade := false   # Tab を押している間、木などを薄くしている
 
 func _process(delta: float) -> void:
@@ -402,6 +405,8 @@ func _process(delta: float) -> void:
 				_rebuild_after_switch()
 			"level_up":
 				level_up_overlay.add(int(ev["id"]), int(ev["level"]), bool(ev.get("can_change", false)))
+			"rewind":
+				rewind_effect.show_rewind(int(ev["seconds"]))
 			"object_state", "scenery_state":
 				if ev.get("map", sim.map) != sim.map: continue
 				var ob: Dictionary = ev["ob"] if ev.has("ob") else sim.structures.list[int(ev["index"])]["ob"]
