@@ -1,9 +1,11 @@
 # 戦闘の巻き戻し（時間を戻す技）の保存の係（#1447、仕様 docs/codex/tasks/BATTLE-REWIND.md）。
-#   技の Lua の rewind_save() で、その時の戦場全体を写して「使い手」に結びつけて持つ（1人につき1つ、新しく呼べば上書き）。
-#   使い手が倒れたら、戦闘側（battle_sim）がその刻みの最後に1回だけ保存の時へ戻す。戻ったら保存は使い切り（1人1回）。
+#   技の Lua の rewind_save([u]) で、その時の戦場全体を写して「使い手」ごとに1件持つ（新しく呼べば持ち主が別の人でも上書き）。
+#   持ち主（#1468 段階C。省略すると使い手）が倒れたら、戦闘側（battle_sim）がその刻みの最後に1回だけ保存の時へ戻す。
+#   「1戦闘1回」は使い手で数える（戻った使い手は、だれを持ち主にしてももう保存できない）。
 #   1秒ごとの記録（#1427 のリングバッファ）はやめた。ファイルには保存しない（メモリの中だけ）。
 #   1件の中身：{"native_tick", "story_tick", "core", "growth", "siege_plans", "structures", "units", "squads", "bytes",
-#   "objective_progress"}。同じ刻みに保存した人どうしは同じ1件を共有する。
+#   "objective_progress", "holder", "caster", "skill_type"}。同じ刻みに保存した人どうしは写し（core など）を共有し、
+#   holder・caster・skill_type だけを使い手ごとに持つ（skill_type はその Lua の技の型番号。戻る直前の Lua を引く。無ければ -1）。
 extends RefCounted
 
 const DEFAULTS := {"memory_mb": 64}
@@ -13,10 +15,12 @@ const RETIRED := ["interval_sec", "keep_sec", "max_per_battle", "cooldown_sec", 
 # 区切りの決まり（作者に相談中のおすすめ案）。true：区切りの刻みの最後に、生きている使い手の保存を自動で取り直す。
 #   false にすると「区切りで保存が消える」になる。決まりはここと cut() の1か所だけ。
 const RESAVE_AFTER_CUT := true
+# 写す予定の1件の既定（使い手が持ち主、技なし）。
+const NO_SKILL := -1
 
 var memory_limit := 64 * 1024 * 1024
 var saves := {}        # 使い手のユニット番号 → 保存（上の1件）
-var pending := {}      # 使い手のユニット番号 → true：この刻みの最後に写す（技の要求・区切りの取り直し）
+var pending := {}      # 使い手のユニット番号 → {"holder", "skill_type"}：この刻みの最後に写す（技の要求・区切りの取り直し）
 var used := {}         # 使い手のユニット番号 → true：この戦闘で戻った人（1人1回）
 var rewinds := 0       # この戦闘で戻った回数（途中保存の版6の rewind_used に書く）
 var last_cut := ""     # 最後に区切った理由（同じ刻みの区切りは「、」でつなぐ）
@@ -48,26 +52,37 @@ func setup(rules: Dictionary) -> void:
 	memory_limit = int(values.memory_mb) * 1024 * 1024
 
 
-# 使い手が保存できるか（この戦闘でまだ戻っていない・上限で止まっていない）。生死・勝敗は戦闘側が見る。
-func can_save(holder: int) -> bool:
-	return not stopped and not used.has(holder)
+# 使い手が保存できるか（この戦闘でまだ戻っていない・上限で止まっていない）。生死・陣営・勝敗は戦闘側が見る。
+func can_save(caster: int) -> bool:
+	return not stopped and not used.has(caster)
 
 
 # 保存を持っているか（この刻みの最後に写す予定も含む）。
-func has_save(holder: int) -> bool:
-	return saves.has(holder) or pending.has(holder)
+func has_save(caster: int) -> bool:
+	return saves.has(caster) or pending.has(caster)
 
 
-# この刻みの最後に写す。
-func request(holder: int) -> void:
-	if can_save(holder):
-		pending[holder] = true
+# 使い手の保存の持ち主（この刻みの最後に写す予定を先に見る）。無ければ -1。
+func holder_of(caster: int) -> int:
+	if pending.has(caster):
+		return int(pending[caster].holder)
+	if saves.has(caster):
+		return int(saves[caster].holder)
+	return -1
+
+
+# この刻みの最後に写す。holder は持ち主（省略・負なら使い手）、skill_type はその Lua の技の型番号（無ければ -1）。
+func request(caster: int, holder := -1, skill_type := NO_SKILL) -> void:
+	if can_save(caster):
+		pending[caster] = {"holder": caster if holder < 0 else holder, "skill_type": skill_type}
 
 
 # 写した1件を、待っていた使い手全員に結びつける（上書き）。メモリの上限を超えるなら結びつけない。
-func store(holders: Array, snapshot: Dictionary) -> void:
+#   casters は使い手の番号の配列。持ち主・技は pending の値から取る（無ければ使い手が持ち主、技なし）。
+func store(casters: Array, snapshot: Dictionary) -> void:
+	var plan := pending.duplicate()
 	pending.clear()
-	if stopped or holders.is_empty():
+	if stopped or casters.is_empty():
 		return
 	var size := int(snapshot.bytes)
 	if size > memory_limit:
@@ -76,15 +91,20 @@ func store(holders: Array, snapshot: Dictionary) -> void:
 		_warn("巻き戻しの保存1件（%d バイト）がメモリの上限を超えるため、この戦闘では巻き戻せません。" % size)
 		return
 	var old := {}
-	for holder: int in holders:
-		old[holder] = saves.get(holder)
-		saves[holder] = snapshot
+	for caster: int in casters:
+		old[caster] = saves.get(caster)
+		var info: Dictionary = plan.get(caster, {})
+		var entry := snapshot.duplicate()
+		entry["caster"] = caster
+		entry["holder"] = int(info.get("holder", caster))
+		entry["skill_type"] = int(info.get("skill_type", NO_SKILL))
+		saves[caster] = entry
 	if total_bytes() > memory_limit:
-		for holder: int in holders:
-			if old[holder] == null:
-				saves.erase(holder)
+		for caster: int in casters:
+			if old[caster] == null:
+				saves.erase(caster)
 			else:
-				saves[holder] = old[holder]
+				saves[caster] = old[caster]
 		_warn("巻き戻しの保存の合計がメモリの上限を超えるため、新しい保存をしませんでした。")
 
 
@@ -92,8 +112,8 @@ func store(holders: Array, snapshot: Dictionary) -> void:
 func total_bytes() -> int:
 	var seen := {}
 	var total := 0
-	for holder: int in saves:
-		var snapshot: Dictionary = saves[holder]
+	for caster: int in saves:
+		var snapshot: Dictionary = saves[caster]
 		var at := int(snapshot.native_tick)
 		if not seen.has(at):
 			seen[at] = true
@@ -101,24 +121,25 @@ func total_bytes() -> int:
 	return total
 
 
-# 倒れた使い手のうち、いちばん古い保存の人（同じ刻みならユニット番号の小さい人）。無ければ -1。
-static func oldest(saves_by_holder: Dictionary, fallen: Array) -> int:
+# 持ち主が倒れた使い手（fallen）のうち、いちばん古い保存の使い手（同じ刻みなら使い手の番号の小さい人）。無ければ -1。
+#   表は使い手 → 保存（保存の中に持ち主）。
+static func oldest(saves_by_caster: Dictionary, fallen: Array) -> int:
 	var best := -1
 	var best_tick := 0
-	for holder: int in fallen:
-		if not saves_by_holder.has(holder):
+	for caster: int in fallen:
+		if not saves_by_caster.has(caster):
 			continue
-		var at := int(saves_by_holder[holder].native_tick)
-		if best < 0 or at < best_tick or (at == best_tick and holder < best):
-			best = holder
+		var at := int(saves_by_caster[caster].native_tick)
+		if best < 0 or at < best_tick or (at == best_tick and caster < best):
+			best = caster
 			best_tick = at
 	return best
 
 
-# 戻った後：使い手の保存を使い切り、戻った時より後に取ったほかの人の保存と、この刻みの要求を消す。
-func consume(holder: int, native_tick: int) -> void:
-	saves.erase(holder)
-	used[holder] = true
+# 戻った後：使い手の保存を使い切り（もう戻った印は使い手に付く）、戻った時より後に取ったほかの人の保存と、この刻みの要求を消す。
+func consume(caster: int, native_tick: int) -> void:
+	saves.erase(caster)
+	used[caster] = true
 	rewinds += 1
 	pending.clear()
 	for other: int in saves.keys():
@@ -126,17 +147,21 @@ func consume(holder: int, native_tick: int) -> void:
 			saves.erase(other)
 
 
-# 使い手の保存を捨てる（倒れたのに戻れなかった・撤退した）。
-func drop(holder: int) -> void:
-	saves.erase(holder)
-	pending.erase(holder)
+# 使い手の保存を捨てる（持ち主が倒れたのに戻れなかった・撤退した）。
+func drop(caster: int) -> void:
+	saves.erase(caster)
+	pending.erase(caster)
 
 
-# 区切り：これより前の保存へは戻れない。RESAVE_AFTER_CUT なら、使い手をこの刻みの最後に写し直す予定に入れる。
+# 区切り：これより前の保存へは戻れない。RESAVE_AFTER_CUT なら、使い手ごとに同じ持ち主でこの刻みの最後に写し直す予定に入れる
+#   （持ち主が生きていなければ写す時に飛ばす。battle_sim の _rewind_capture）。
 func cut(reason: String) -> void:
 	if RESAVE_AFTER_CUT:
-		for holder: int in saves:
-			pending[holder] = true
+		for caster: int in saves:
+			if pending.has(caster):
+				continue  # この刻みの新しい要求（持ち主が別の人でも）を優先する
+			var saved: Dictionary = saves[caster]
+			pending[caster] = {"holder": int(saved.get("holder", caster)), "skill_type": int(saved.get("skill_type", NO_SKILL))}
 	saves.clear()
 	if _cut_open and not last_cut.is_empty():
 		if reason not in last_cut.split("、"):

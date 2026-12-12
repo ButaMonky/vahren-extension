@@ -240,6 +240,11 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if not timer_lua is String or (value.has("timer_lua") and (not supports_hit_lua(String(value.get("kind", "")))
 			or timer_lua.strip_edges().is_empty() or timer_lua.to_utf8_buffer().size() > HitLua.SOURCE_LIMIT)):
 		return false
+	# 戻る直前の Lua（#1468 段階C）：この技の Lua の保存へ実際に戻る刻みに、戻る前の戦場で動く本文。同じ技・同じ検査。
+	var rewind_lua: Variant = value.get("rewind_lua", "")
+	if not rewind_lua is String or (value.has("rewind_lua") and (not supports_hit_lua(String(value.get("kind", "")))
+			or rewind_lua.strip_edges().is_empty() or rewind_lua.to_utf8_buffer().size() > HitLua.SOURCE_LIMIT)):
+		return false
 	if value.has("exp_steal") and (not accepts_on_hit(String(value.get("kind", "")))
 			or not _within(value.exp_steal, 0.0, EXP_STEAL_MAX) or float(value.exp_steal) <= 0.0):
 		return false
@@ -1197,6 +1202,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("timer_lua")
 	if supports_hit_lua(skill.kind) and skill.has("timer_lua"):
 		copy["timer_lua"] = skill.timer_lua
+	copy.erase("rewind_lua")
+	if supports_hit_lua(skill.kind) and skill.has("rewind_lua"):
+		copy["rewind_lua"] = skill.rewind_lua
 	# Luaを使う間は固定の状態を型に登録しない。作品側には元の選択が残る。
 	if supports_hit_lua(skill.kind) and skill.has("on_hit_lua"):
 		copy["on_hit_lua"] = skill.on_hit_lua

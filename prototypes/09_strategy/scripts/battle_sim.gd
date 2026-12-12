@@ -42,6 +42,8 @@ const BattleTimers := preload("res://scripts/battle_timers.gd")
 # 印の Lua（技の timer_lua、#1468 段階B）を登録するチャンネル。今の最大は連鎖の 64 + HOMING_CHAIN_OPTIONS(128) - 1 = 191
 #   （旧子弾 4〜12・設置先 13〜36・終点からの子弾 37〜52）なので重ならない 257 にする（256 は段階C の rewind_lua 用に空ける）。
 const TIMER_LUA_CHANNEL := 257
+# 戻る直前の Lua（技の rewind_lua、#1468 段階C）のチャンネル。上と同じ理由で、連鎖の最大 191 と印の 257 に重ならない 256。
+const REWIND_LUA_CHANNEL := 256
 # 読める途中保存の最新の版。巻き戻しを使った戦闘だけ版6（rewound_ticks を持つ）で書き、それ以外は版5のまま（#1427）。
 #   勝ち条件の占領の進みがある戦闘は版7（objective_progress を持つ。rewound_ticks は巻き戻したときだけ）。
 const CHECKPOINT_VERSION := 8
@@ -1813,6 +1815,11 @@ func _setup_skill_hit_lua() -> void:
 		if timer_body is String and not timer_body.is_empty() and _has_hit_lua_route(definition):
 			_skill_hit_sources.append([type_number, timer_body, "timer"])
 			_register_skill_hit_program(type_number, TIMER_LUA_CHANNEL, timer_body, compiled, "印のLua")
+		# 戻る直前の Lua（#1468 段階C）：その技の Lua が rewind_save で作った保存へ実際に戻る刻みに、戻る前の戦場で1回動く。
+		var rewind_body: Variant = definition.get("rewind_lua", "")
+		if rewind_body is String and not rewind_body.is_empty() and _has_hit_lua_route(definition):
+			_skill_hit_sources.append([type_number, rewind_body, "rewind"])
+			_register_skill_hit_program(type_number, REWIND_LUA_CHANNEL, rewind_body, compiled, "戻る直前のLua")
 		var followup: Variant = definition.get("impact_field_lua", "")
 		if followup is String and not followup.is_empty() and native.has_method("set_unit_type_impact_field_effect"):
 			_skill_hit_sources.append([type_number, followup, "impact_field"])
@@ -1966,7 +1973,7 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array, exp_raised: Array = []) -> vo
 		_apply_status_requests(result.get("status", []))
 		_apply_exp_requests(result.get("exp", []), exp_raised)
 		_apply_timer_requests(result.get("timers", []), source, source_type)
-		_request_rewind_save_from_lua(result, source)
+		_request_rewind_save_from_lua(result, source, source_type)
 
 
 # 補助の技をかけたときの Lua（#1383）：かかった1人ずつ、命中時と同じ形で動かす（hit_damage() は 0）。
@@ -1999,7 +2006,7 @@ func _apply_buff_lua(raw: PackedFloat32Array, row: int, profiles: PackedInt32Arr
 	_apply_status_requests(result.get("status", []))
 	_apply_exp_requests(result.get("exp", []), exp_raised)
 	_apply_timer_requests(result.get("timers", []), source, source_type)
-	_request_rewind_save_from_lua(result, source)
+	_request_rewind_save_from_lua(result, source, source_type)
 
 
 # 技の Lua に渡す場所と時計（#1468）。now は C++ の刻み、rate は1秒の刻み数。extra は印の Lua の値など。
@@ -2063,14 +2070,16 @@ func _fire_timers(exp_raised: Array) -> void:
 		_apply_status_requests(result.get("status", []))
 		_apply_exp_requests(result.get("exp", []), exp_raised)
 		_apply_timer_requests(result.get("timers", []), source, type_number)
-		_request_rewind_save_from_lua(result, source)
+		_request_rewind_save_from_lua(result, source, type_number)
 
 
-# Lua の rewind_save() の要求（#1447）。Lua が正常に終わったときだけ、使い手（技を使った人）の保存を受け付ける。
-func _request_rewind_save_from_lua(result: Dictionary, source: int) -> void:
+# Lua の rewind_save([u]) の要求（#1447・#1468 段階C）。Lua が正常に終わったときだけ、使い手（技を使った人）の保存を受け付ける。
+#   持ち主は rewind_save(u) の u（省略なら使い手）。type_number はその Lua の技の型（戻る直前の Lua を引く）。
+func _request_rewind_save_from_lua(result: Dictionary, source: int, type_number := -1) -> void:
 	var rewind: Variant = result.get("rewind")
 	if rewind is Dictionary and rewind.get("save") == true:
-		request_rewind_save(source)
+		var holder: Variant = rewind.get("holder", source)
+		request_rewind_save(source, int(holder) if Growth.is_number(holder) else source, type_number)
 
 
 # status_apply / status_remove の要求（#1383 ⑤d）を書いた順にかける・外す。範囲外・倒れた人には何もしない。
@@ -2100,9 +2109,13 @@ func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Varian
 	match String(what):
 		# 巻き戻し（#1447）：保存できるか・保存を持っているか（使い手は hit_attacker）。
 		"rewind_can_save":
-			return rewind_can_save(unit)
+			return rewind_can_save(unit, int(extra)) if Growth.is_number(extra) else rewind_can_save(unit)
 		"rewind_saved":
 			return rewind_saved(unit)
+		# 使い手の保存の持ち主（#1468 段階C）。保存が無ければ nil。
+		"rewind_holder":
+			var owner_unit := _rewind.holder_of(unit) if _rewind != null else -1
+			return owner_unit if owner_unit >= 0 else null
 		# 時限の印の残りの刻み数（#1468）。無ければ nil。
 		"timer_left":
 			return _timers.left(unit, String(extra), native_tick) if extra is String else null
@@ -2617,12 +2630,26 @@ func _script_select_units(caster: int, raw: Variant) -> Variant:
 		target[key] = value
 	if target.get("pick") == "lua":
 		return "select_units では pick = \"lua\" は使えません。"
+	# 基準「指定のユニット」（#1468 段階C §1.6）：base_unit の人を「自分」にして選ぶ（倒れた人の場所も基準にできる）。
+	#   味方・敵と include_self は base_unit の人から見た向き。技の欄 target には無い（Lua の select_units だけ）。
+	var from := caster
+	if target.get("base") == "unit" or target.has("base_unit"):
+		if target.get("base") != "unit":
+			return "select_units の base_unit は base = \"unit\" のときだけ書けます。"
+		var chosen: Variant = target.get("base_unit")
+		if not Growth.is_number(chosen):
+			return "select_units の base = \"unit\" には base_unit（ユニット番号）が要ります。"
+		if float(chosen) != floorf(float(chosen)) or float(chosen) < 0.0 or float(chosen) >= float(n):
+			return "select_units の base_unit のユニットがいません。"
+		from = int(chosen)
+		target.erase("base_unit")
+		target["base"] = "self"
 	var problem := CombatSkill.target_problem(target, {}, effect_defs)
 	if not problem.is_empty():
 		return "select_units: " + problem
 	if not native.has_method(&"select_units"):
 		return []
-	return Array(native.select_units(caster, _native_target(target, "Lua の select_units")))
+	return Array(native.select_units(from, _native_target(target, "Lua の select_units")))
 
 
 # Lua の unit_*（刻みの外だけ）。倒れた人は nil（真偽は false）。
@@ -2795,18 +2822,35 @@ func _start_rewind() -> void:
 	_rewind_squads = native.squad_count()
 
 
-# 読み込んだ命中時の Lua（補助の技の Lua を含む）の本文に rewind_save( があるか。
+# 読み込んだ技の Lua（命中時・かけたとき・印の Lua など）の本文に rewind_save( があるか。
+#   戻る直前の Lua の中の rewind_save は必ず false なので数えない（#1468 段階C §1.1）。
 func _uses_rewind_lua() -> bool:
 	for row: Array in _skill_hit_sources:
+		if row.size() > 2 and row[2] == "rewind":
+			continue
 		if String(row[1]).contains("rewind_save("):
 			return true
 	return false
 
 
-# unit が今、巻き戻しの保存をできるか（保存の係がある・勝敗が決まっていない・生きている・この戦闘でまだ戻っていない）。
-func rewind_can_save(unit: int) -> bool:
-	return _rewind != null and winner == -1 and unit >= 0 and unit < n and unit < alive.size() and alive[unit] != 0 \
-		and _rewind.can_save(unit)
+# caster（使い手）が今、holder（持ち主。省略・負なら使い手）を持ち主にして巻き戻しの保存をできるか。
+#   保存の係がある・勝敗が決まっていない・使い手がこの戦闘でまだ戻っていない・持ち主が生きている。
+#   持ち主を書いたとき（#1468 段階C）は、持ち主が建物でなく、使い手と同じ陣営であること（使い手の生死は見ない）。
+func rewind_can_save(caster: int, holder := -1) -> bool:
+	if _rewind == null or winner != -1 or caster < 0 or caster >= n or not _rewind.can_save(caster):
+		return false
+	var named := holder >= 0
+	if not named:
+		holder = caster
+	if holder >= n or holder >= alive.size() or alive[holder] == 0:
+		return false
+	if named and holder != caster:
+		if caster >= team.size() or holder >= team.size() or team[holder] != team[caster]:
+			return false
+		var fixed: PackedByteArray = native.get_fixed_units() if native.has_method("get_fixed_units") else PackedByteArray()
+		if holder < fixed.size() and fixed[holder] != 0:
+			return false
+	return true
 
 
 # unit が巻き戻しの保存を持っているか（この刻みの最後に写す予定も含む）。
@@ -2815,11 +2859,17 @@ func rewind_saved(unit: int) -> bool:
 
 
 # 保存の要求を受け付ける（すぐには写さない。この刻みの最後に写す）。受け付けたら true。
-func request_rewind_save(unit: int) -> bool:
-	if not rewind_can_save(unit):
+#   caster は使い手、holder は持ち主（省略で使い手）、skill_type はその Lua の技の型番号（戻る直前の Lua を引く。無ければ -1）。
+func request_rewind_save(caster: int, holder := -1, skill_type := -1) -> bool:
+	if not rewind_can_save(caster, holder):
 		return false
-	_rewind.request(unit)
+	_rewind.request(caster, holder, skill_type)
 	return true
+
+
+# 使い手の保存の持ち主（この刻みの最後に写す予定を含む）。無ければ -1。
+func rewind_holder(caster: int) -> int:
+	return _rewind.holder_of(caster) if _rewind != null else -1
 
 
 # 区切り：戻すと GDScript 側とずれる出来事が起きた。保存の係が無い戦闘では何もしない。
@@ -2828,7 +2878,8 @@ func rewind_cut(reason: String) -> void:
 		_rewind.cut(reason)
 
 
-# 刻みの最後に毎回1回：ユニット・部隊が増えたかの区切り → 倒れた使い手の巻き戻し → 保存（技の要求・区切りの取り直し）。
+# 刻みの最後に毎回1回：ユニット・部隊が増えたかの区切り → 倒れた持ち主の巻き戻し（戻る直前の Lua → 復元 → 消えない要求）
+#   → 保存（技の要求・区切りの取り直し）。#1468 §2.1 の 2。
 func _rewind_end_of_step() -> void:
 	if winner != -1:
 		# 勝敗が決まった刻みでは戻らず、新しく保存もしない。
@@ -2839,22 +2890,32 @@ func _rewind_end_of_step() -> void:
 		rewind_cut("ユニット・部隊が増えた")
 	_rewind_units = native.unit_count()
 	_rewind_squads = native.squad_count()
-	# 倒れた（体力 0）使い手を集める。撤退した人（体力が残ったまま戦場を出た）は戻さず、保存を捨てる。
+	# 持ち主が倒れた（体力 0）使い手を集める。持ち主が撤退した（体力が残ったまま戦場を出た）保存は戻さずに捨てる。
+	#   使い手が倒れても保存は残る（持ち主が倒れたら戻り、使い手も生き返る）。
 	var fallen: Array = []
-	for holder: int in _rewind.saves.keys():
+	for caster: int in _rewind.saves.keys():
+		var holder := int(_rewind.saves[caster].get("holder", caster))
 		if holder < alive.size() and alive[holder] != 0:
 			continue
 		if holder < hp.size() and hp[holder] > 0.0:
-			_rewind.drop(holder)
+			_rewind.drop(caster)
 		else:
-			fallen.append(holder)
+			fallen.append(caster)
 	if not fallen.is_empty():
 		var chosen := BattleRewind.oldest(_rewind.saves, fallen)
+		# 戻る直前の Lua は戻る前の戦場で動かし、巻き戻しでも消えない要求（印）だけを取っておく。
+		var kept := _run_rewind_lua(chosen)
 		var rewound := _rewind_restore(chosen) > 0
-		# 倒れたのに戻らなかった人（撤退・戻れなかった・ほかの人で戻った後も倒れたまま）の保存は捨てる。
-		for holder: int in fallen:
-			if _rewind.saves.has(holder) and (holder >= alive.size() or alive[holder] == 0):
-				_rewind.drop(holder)
+		# 戻れたときだけ、取っておいた要求を書いた順に適用する（使い手が付けた印。戻った後の生死で捨てるかを決める）。
+		if rewound and not kept.is_empty():
+			_apply_timer_requests(kept.get("timers", []), chosen, int(kept.type))
+		# 持ち主が倒れたのに戻らなかった保存（撤退・戻れなかった・ほかの人で戻った後も倒れたまま）は捨てる。
+		for caster: int in fallen:
+			if not _rewind.saves.has(caster):
+				continue
+			var holder := int(_rewind.saves[caster].get("holder", caster))
+			if holder >= alive.size() or alive[holder] == 0:
+				_rewind.drop(caster)
 		if rewound:
 			_rewind.end_step()
 			return
@@ -2863,33 +2924,36 @@ func _rewind_end_of_step() -> void:
 	_rewind.end_step()
 
 
-# 待っている使い手（生きている人だけ）のために、C++ の状態・経験値・城攻めの計画・耐久物の状態の名前を写す。
-#   写せない刻み（発動の予約が残る）は要求を残して次の刻みで試す。
+# 待っている使い手（持ち主が生きている人だけ。使い手の生死は見ない）のために、C++ の状態・経験値・城攻めの計画・
+#   耐久物の状態の名前を写す。写せない刻み（発動の予約が残る）は要求を残して次の刻みで試す。
 func _rewind_capture() -> void:
-	var holders: Array = []
-	for holder: int in _rewind.pending:
-		if holder < alive.size() and alive[holder] != 0 and _rewind.can_save(holder):
-			holders.append(holder)
-	if holders.is_empty():
+	var casters: Array = []
+	for caster: int in _rewind.pending.keys():
+		var holder := int(_rewind.pending[caster].get("holder", caster))
+		if holder < alive.size() and alive[holder] != 0 and _rewind.can_save(caster):
+			casters.append(caster)
+		else:
+			_rewind.pending.erase(caster)
+	if casters.is_empty():
 		_rewind.pending.clear()
 		return
-	holders.sort()
+	casters.sort()
 	rewind_capture_calls += 1
 	var core: PackedByteArray = native.capture_checkpoint()
 	if core.is_empty():
 		return
-	_rewind.store(holders, {"native_tick": native_tick, "story_tick": tick, "core": core,
+	_rewind.store(casters, {"native_tick": native_tick, "story_tick": tick, "core": core,
 		"growth": growth.checkpoint_state() if growth != null else {},
 		"siege_plans": siege.plans.duplicate(true), "structures": structures.rewind_states(),
 		"units": native.unit_count(), "squads": native.squad_count(), "bytes": core.size(),
 		"objective_progress": _objective_progress.duplicate()})
 
 
-# 倒れた使い手 holder の保存の時へ戻す（刻みの最後に1回だけ）。戻した秒数（切り捨て、最低1）を返す。0 は戻れなかった。
-func _rewind_restore(holder: int) -> int:
-	if _rewind == null or winner != -1 or not _rewind.saves.has(holder):
+# 持ち主が倒れた使い手 caster の保存の時へ戻す（刻みの最後に1回だけ）。戻した秒数（切り捨て、最低1）を返す。0 は戻れなかった。
+func _rewind_restore(caster: int) -> int:
+	if _rewind == null or winner != -1 or not _rewind.saves.has(caster):
 		return 0
-	var snapshot: Dictionary = _rewind.saves[holder]
+	var snapshot: Dictionary = _rewind.saves[caster]
 	if int(snapshot.units) != native.unit_count() or int(snapshot.squads) != native.squad_count():
 		push_warning("巻き戻しの保存と今の部隊の数が合わないため戻しません（区切りの漏れ）。")
 		rewind_cut("保存と部隊の数が合わない")
@@ -2925,11 +2989,45 @@ func _rewind_restore(holder: int) -> int:
 	siege.log.clear()
 	# 1秒未満しか戻らなかったとき（保存の直後に倒れたなど）も、戻ったことが分かるよう 1 とする。
 	var whole_seconds := maxi(1, floori(float(back) / rate()))
-	view_events.append({"type": "rewind", "seconds": whole_seconds, "source": holder})
+	view_events.append({"type": "rewind", "seconds": whole_seconds, "source": caster,
+		"holder": int(snapshot.get("holder", caster))})
 	for k in changed_structures:
 		view_events.append({"type": "object_state", "index": k, "state": String(structures.list[k].state), "map": map})
-	_rewind.consume(holder, int(snapshot.native_tick))
+	_rewind.consume(caster, int(snapshot.native_tick))
 	return whole_seconds
+
+
+# 戻る直前の Lua（技の rewind_lua、#1468 段階C §1.2）。持ち主が倒れた刻みの終わり（戻る前）の戦場で1回動かす。
+#   hit_attacker は使い手、hit_target は倒れた持ち主。印の下限は戻り先の C++ の刻み。
+#   返すのは巻き戻しでも消えない要求だけ {"timers": [...], "type": 技の型番号}（無ければ空）。
+#   ほかの要求（状態・経験値・apply_status）は捨て、本文ごとに1回警告。誤りで止まったら全部捨てる（巻き戻しは行う）。
+func _run_rewind_lua(caster: int) -> Dictionary:
+	if _skill_hit_runner == null or not _rewind.saves.has(caster):
+		return {}
+	var saved: Dictionary = _rewind.saves[caster]
+	var type_number := int(saved.get("skill_type", -1))
+	if type_number < 0 or type_number >= type_ids.size():
+		return {}
+	var program: String = _skill_hit_programs.get(Vector2i(type_number, REWIND_LUA_CHANNEL), "")
+	if program.is_empty():
+		return {}
+	var holder := int(saved.get("holder", caster))
+	var to_tick := int(saved.native_tick)
+	var result := _skill_hit_runner.evaluate(program, 0.0, tick, _skill_hit_effects, caster, holder, _hit_lua_read,
+		_lua_context("rewind", {"floor": to_tick, "rewind_holder": holder, "rewind_caster": caster,
+			"rewind_fallen_tick": native_tick, "rewind_to_tick": to_tick}))
+	if not String(result.problem).is_empty():
+		if not _skill_hit_problems.has("rewind:" + program):
+			_skill_hit_problems["rewind:" + program] = true
+			push_warning("戻る直前のLua（%s）: %s" % [type_ids[type_number], result.problem])
+		return {}
+	var dropped: bool = result.has("status") or result.has("exp") or not String(result.get("effect", "")).is_empty() \
+		or not String(result.get("remove", "")).is_empty()
+	if dropped and not _skill_hit_problems.has("rewind-drop:" + program):
+		_skill_hit_problems["rewind-drop:" + program] = true
+		push_warning("戻る直前のLua（%s）: unit_damage などの要求は巻き戻しで消えるため使われません。timer_set で戻った後に行ってください。"
+			% type_ids[type_number])
+	return {"timers": result.get("timers", []), "type": type_number}
 
 
 func record_battle_signal(id: String) -> void:
