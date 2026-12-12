@@ -23,6 +23,11 @@ const GROUND_PARTICLE_PHASES := {"place": "設置の粒子", "hit": "命中の�
 const SUMMON_PARTICLE_PHASES := {"cast": "詠唱の粒子", "appear": "出現の粒子"}
 const STRIKE_PARTICLE_PHASES := {"prepare": "構えの粒子", "hit": "命中の粒子"}
 const AREA_PARTICLE_PHASES := {"activate": "発動の粒子", "hit": "命中の粒子"}
+const PARTICLE_FIELDS := {
+	"beam_particles": PARTICLE_PHASES, "projectile_particles": PARTICLE_PHASES,
+	"ground_particles": GROUND_PARTICLE_PHASES, "summon_particles": SUMMON_PARTICLE_PHASES,
+	"fixed_strike_particles": STRIKE_PARTICLE_PHASES, "area_burst_particles": AREA_PARTICLE_PHASES,
+}
 const ParticlePresets := preload("res://scripts/strategy/cutscene_particle_presets.gd")
 const VOLLEY_SHOT_COUNT_MAX := 8
 const VOLLEY_FAN_MAX_DEGREES := 140.0
@@ -1033,6 +1038,23 @@ static func _apply_followup_field(definition: Dictionary, field: Dictionary, pre
 
 
 # 演出の衝突形状は場面の絶対位置を使うので、戦場の発射点・足元に置く粒子には持ち込まない。
+# 技に保存した粒子のどの欄に、差し替えが必要な画像があるかを調べる。
+static func damaged_particle_images(skill: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for field: String in PARTICLE_FIELDS:
+		var presets: Variant = skill.get(field)
+		if not presets is Dictionary:
+			continue
+		for phase: String in PARTICLE_FIELDS[field]:
+			var preset: Variant = presets.get(phase)
+			if not preset is Dictionary or not preset.get("emitter") is Dictionary or not preset.emitter.has("sprite"):
+				continue
+			var problem := ParticlePresets.Cuts.ParticleSprites.repairable_image_problem(preset.emitter.sprite)
+			if not problem.is_empty():
+				result.append({"field": field, "phase": phase, "caption": PARTICLE_FIELDS[field][phase], "problem": problem})
+	return result
+
+
 static func particle_problem(preset: Variant) -> String:
 	var problem := ParticlePresets.validate(preset)
 	if not problem.is_empty():
