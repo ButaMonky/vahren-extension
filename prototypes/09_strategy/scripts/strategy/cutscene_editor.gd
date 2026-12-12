@@ -301,6 +301,8 @@ class BoundsOverlay extends Control:
 
 class Timeline extends Control:
 	const RulerScale := preload("res://scripts/editor/timeline_ruler.gd")
+	const MarkerSnap := preload("cutscene_marker_snap.gd")
+	const MARKER_SNAP_PX := 8.0
 	const LABELS := 240.0
 	const ROW_BUTTONS := ["layer.expand", "layer.show", "layer.audio", "layer.lock", "layer.solo"]
 	const BUTTON_WIDTH := 20.0
@@ -335,6 +337,8 @@ class Timeline extends Control:
 	var _band_action := BandHit.OUTSIDE
 	var _band_pointer := 0.0
 	var _band_shift := 0.0
+	var _band_snap := {}
+	var _band_point := Vector2.ZERO
 	var _group_ids: Array = []
 	var _group_plan := {}
 	var _band_guide := PackedFloat64Array([0.0, 0.0])
@@ -597,9 +601,9 @@ class Timeline extends Control:
 					return "%s：%s（%.1f秒）" % [Terms.text("marker.stop"), marker.name, marker.get("preview_wait", Clock.DEFAULT_WAIT)]
 		var hit := _band_hit(point)
 		if hit == BandHit.BODY:
-			return "ドラッグで帯とキーを移動。途中でShiftを押すと目盛りに吸着、Altで吸着なし。"
+			return "ドラッグで帯とキーを移動。途中でShiftを押すと近くの目印・クリック待ち、なければ目盛りに吸着。Altで吸着なし。"
 		if hit != BandHit.OUTSIDE:
-			return "ドラッグで帯の端を調整。Shiftで目盛りに吸着、Altで吸着なし。"
+			return "ドラッグで帯の端を調整。Shiftで近くの目印・クリック待ち、なければ目盛りに吸着。Altで吸着なし。"
 		if _at_seek_handle(point):
 			return "ドラッグで再生位置か目印の時刻を移動します。"
 		if point.x < LABELS and workbench._display == 0:
@@ -622,10 +626,12 @@ class Timeline extends Control:
 	func _start_band_drag(point: Vector2, hit: BandHit) -> void:
 		_band_hit(point)
 		var track: Dictionary = workbench.shot.tracks[_hit_track]
+		_band_snap = {}
 		_band_id = track.id
 		_band_layer = Layers.of(workbench.shot, track)
 		_band_action = hit
 		_band_pointer = point.x
+		_band_point = point
 		_group_ids = []
 		_group_plan = {}
 		if hit == BandHit.BODY and workbench._band_selection.size() > 1 and workbench._band_selection.has(track.id):
@@ -635,25 +641,44 @@ class Timeline extends Control:
 		dragging = false
 
 
-	func _update_band_guide(event: InputEventMouse) -> int:
+	# 複数選択でもつかんだ帯の両端を基準にし、すべてを同じ量だけ動かす。
+	func _snap_delta(track: Dictionary, delta: float) -> float:
+		var first := float(track.start)
+		var last := float(track.end)
+		var edges := PackedFloat64Array()
+		if _band_action != BandHit.RIGHT_EDGE:
+			edges.append(first + delta)
+		if _band_action != BandHit.LEFT_EDGE:
+			edges.append(last + delta)
+		var anchor := last if _band_action == BandHit.RIGHT_EDGE else first
+		_band_snap = MarkerSnap.nearest(workbench._markers(), edges, MARKER_SNAP_PX * _visible_duration() / _timeline_width())
+		if _band_snap.is_empty():
+			return snappedf(anchor + delta, _step()) - anchor
+		if _band_snap.edge == 1:
+			anchor = last
+		return float(_band_snap.time) - anchor
+
+
+	func _update_band_guide(point: Vector2, shift: bool, alt: bool) -> int:
+		_band_point = point
+		_band_snap = {}
 		var row := _band_row
 		if row < 0:
 			_band_id = ""
 			queue_redraw()
 			return -1
 		var track: Dictionary = workbench.shot.tracks[row]
-		var delta: float = (event.position.x - _band_pointer) * _visible_duration() / _timeline_width()
-		if absf(event.position.x - _band_pointer) < 2.0:
+		var delta: float = (point.x - _band_pointer) * _visible_duration() / _timeline_width()
+		if absf(point.x - _band_pointer) < 2.0:
 			delta = 0.0
-		elif event.shift_pressed and not event.alt_pressed:
-			var anchor := float(track.end) if _band_action == BandHit.RIGHT_EDGE else float(track.start)
-			delta = snappedf(anchor + delta, _step()) - anchor
+		elif shift and not alt:
+			delta = _snap_delta(track, delta)
 		if _band_action == BandHit.BODY:
 			# 縦に動かすと別の段へ移せる（離したときに重なりを確かめる）。
-			var destination := _row_data(event.position)
+			var destination := _row_data(point)
 			if not destination.is_empty():
 				_band_layer = int(destination.layer)
-			elif event.position.y >= HEADER:
+			elif point.y >= HEADER:
 				_band_layer = Layers.row_count(workbench.shot)
 			elif not _group_ids.is_empty():
 				_band_layer = Layers.LAYER_MIN
@@ -662,17 +687,34 @@ class Timeline extends Control:
 		if not _group_ids.is_empty():
 			var step := _band_layer - Layers.of(workbench.shot, track)
 			_group_plan = KeyTools.group_drag_plan(workbench.shot, _group_ids, delta, step)
+			if not _group_plan.has("layers") or _group_plan.shift != delta:
+				_band_snap = {}
 			queue_redraw()
 			return row
-		var plan: Dictionary = workbench._band_drag_plan(track, _band_action, delta, _band_layer)
+		var plan: Dictionary = workbench._band_drag_plan(track, _band_action, delta, _band_layer,
+			_band_snap.get("time", NAN))
 		_band_guide = plan.guide
 		_band_shift = plan.shift
+		# 隣の帯やキーの制約で届かなければ吸着表示を残さない。
+		if not _band_snap.is_empty():
+			var edge := 1 if _band_action == BandHit.RIGHT_EDGE else int(_band_snap.edge)
+			if _band_action != BandHit.BODY:
+				if _band_guide[edge] != _band_snap.time:
+					_band_snap = {}
+			elif _band_shift != delta or Layers.overlaps(workbench.shot, _band_layer, _band_guide[0], _band_guide[1], [track.id]):
+				_band_snap = {}
 		queue_redraw()
 		return row
 
 
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
+			return
+		# ポインターを止めたままでも、修飾キーを切り替えた時点の確定位置を示す。
+		if event is InputEventKey and not event.echo and not _band_id.is_empty() and event.keycode in [KEY_SHIFT, KEY_ALT]:
+			_update_band_guide(_band_point, event.pressed if event.keycode == KEY_SHIFT else event.shift_pressed,
+				event.pressed if event.keycode == KEY_ALT else event.alt_pressed)
+			accept_event()
 			return
 		# #1222：帯を動かしている・伸ばしている途中の Esc は、仮のガイドを消すだけで台本も履歴も変えない。
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and not _band_id.is_empty():
@@ -715,7 +757,7 @@ class Timeline extends Control:
 			return
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if not event.pressed and not _band_id.is_empty():
-				var row := _update_band_guide(event)
+				var row := _update_band_guide(event.position, event.shift_pressed, event.alt_pressed)
 				_band_id = ""
 				if row >= 0 and not _group_ids.is_empty():
 					workbench._commit_group_drag(row, _group_ids, _group_plan, time_at(event.position.x))
@@ -775,7 +817,7 @@ class Timeline extends Control:
 				dragging = false
 			accept_event()
 		elif event is InputEventMouseMotion and not _band_id.is_empty():
-			_update_band_guide(event)
+			_update_band_guide(event.position, event.shift_pressed, event.alt_pressed)
 			accept_event()
 		elif event is InputEventMouseMotion and _key_range_start >= 0.0:
 			_key_range_end = time_at(event.position.x)
@@ -1016,6 +1058,21 @@ class Timeline extends Control:
 		var cursor := pixel(workbench.time)
 		if cursor >= LABELS and cursor <= size.x:
 			draw_line(Vector2(cursor, 0), Vector2(cursor, size.y), Color("#ffbb6e"), 2.0)
+		if band_row >= 0 and not _band_snap.is_empty():
+			_draw_marker_snap(font)
+
+
+	func _draw_marker_snap(font: Font) -> void:
+		var x := pixel(_band_snap.time)
+		if x < LABELS or x > size.x:
+			return
+		var ink := Color("#7fe0ff")
+		draw_line(Vector2(x, MARKER_TOP), Vector2(x, size.y), ink, 2.0)
+		var note := MarkerSnap.label(_band_snap)
+		var width := minf(_timeline_width(), font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0)
+		var left := clampf(x + 4.0, LABELS, size.x - width)
+		draw_rect(Rect2(left, MARKER_TOP, width, HEADER - MARKER_TOP), Color("#132333"))
+		draw_string(font, Vector2(left + 6.0, HEADER - 6.0), note, HORIZONTAL_ALIGNMENT_LEFT, width - 12.0, 13, ink)
 
 
 	# 目盛りの下に目印を置き、帯と波形の上へ細い目安線を通す。
@@ -5451,7 +5508,8 @@ func _track_timing_limits(track: Dictionary) -> Dictionary:
 
 
 # 物の重なりを避ける条件と、キーが収まる長さは数値欄と同じにする。
-func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1) -> Dictionary:
+func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1,
+		snap_time := NAN) -> Dictionary:
 	var first := float(track.start)
 	var last := float(track.end)
 	var limits := _track_timing_limits(track)
@@ -5468,9 +5526,11 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 			limits.end_max = minf(limits.end_max, float(other.start))
 	match action:
 		Timeline.BandHit.LEFT_EDGE:
-			return {"guide": PackedFloat64Array([clampf(first + delta, limits.start_min, limits.start_max), last]), "shift": 0.0}
+			var at := first + delta if is_nan(snap_time) else snap_time
+			return {"guide": PackedFloat64Array([clampf(at, limits.start_min, limits.start_max), last]), "shift": 0.0}
 		Timeline.BandHit.RIGHT_EDGE:
-			return {"guide": PackedFloat64Array([first, clampf(last + delta, limits.end_min, limits.end_max)]), "shift": 0.0}
+			var at := last + delta if is_nan(snap_time) else snap_time
+			return {"guide": PackedFloat64Array([first, clampf(at, limits.end_min, limits.end_max)]), "shift": 0.0}
 		_:
 			delta = clampf(delta, limits.start_min - first, limits.end_max - last)
 			# ガイドの丸めで逆算した差が境界を越えないよう、元の差を確定側にも渡す。
