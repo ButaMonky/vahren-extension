@@ -1,0 +1,11 @@
+# #1489 人材の技の timer_lua が動かない不具合の修正
+- ブランチ claude/project-thread-3c1jb4／起点 c6dac0be／コミット 48f7dde1
+- 原因：印は技を型IDの文字列で持ち、時刻が来たら `type_ids.find(skill)` で型を引いていた。人材の技（leader_skill）の型は元の兵種と同じIDで別の番号に登録されるため、印の Lua の無い元の型を引いていた（#1468 段階E1 の試験で発見）。
+- 修正：印の1件に型番号 `type` を足した（battle_timers.gd）。`_fire_timers` は `type` で印の Lua を引く。
+- 途中保存（版8）：印の行に `type` を書く。読み込みでは「整数・0 ≤ type < 型の数・type_ids[type] == skill」を確かめ、違えば拒否する。
+- 互換：`type` の無い版8の行は `type_ids.find(skill)` で補って読む（版8は入ったばかりのため許容）。
+- 確認：ほかに型IDから型番号を引き直す所は無かった（戻る直前の Lua、印の Lua の中の印は型番号を渡している）。
+- 変更：scripts/battle_timers.gd、scripts/battle_sim.gd、tests/check_battle_timers.gd、tests/check_lua_unit_hp.gd（put の引数1行）、docs/codex/tasks/BATTLE-REWIND-PARTS.md（行の形と検査）
+- 修正前のコードでは、追加した試験のうち2件が失敗することを確認した（87/2）。
+- 結果：timers 89/0、rewind 101/0、rewind_lua 88/0、skill_seal 45/0、lua_unit_hp 36/0、checkpoint 26/0、skill_hit_lua 39/0、strategy 照合値 9d4e0516a15f36f1 一致。
+- 独立レビュー：承認（軽微：restore の skills 引数の既定値は次に触るときに必須にする）。
