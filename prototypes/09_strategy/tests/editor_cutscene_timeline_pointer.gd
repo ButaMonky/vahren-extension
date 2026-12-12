@@ -28,7 +28,8 @@ func _run() -> void:
 	root.add_child(work)
 	work.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var track := {"id":"first", "kind": "text", "title":"港の灯", "start":1.0, "end":4.0,
-		"keys":{"text":[[0.8, "灯がつく"], [1.2, "海を照らす"]]}}
+		# テキストの文はキーを打てない（TEXT_NO_KEY）ので、帯と一緒に運ぶキーは不透明度で確かめる。
+		"keys":{"opacity":[[0.8, 0.0], [1.2, 1.0]]}}
 	var shot := {"duration":9.0, "tracks":[track,
 		{"id":"second", "kind": "text", "title":"港の灯", "start":2.0, "end":6.0},
 		{"id":"vista", "kind":"background", "title":"水門の夕暮れ", "start":0.0, "end":9.0,
@@ -53,7 +54,7 @@ func _run() -> void:
 	_drag(line, center, Vector2(line.pixel(3.5), row))
 	var changed: Dictionary = work.shot.tracks[first]
 	_check(is_equal_approx(float(changed.start), 2.0) and is_equal_approx(float(changed.end), 5.0)
-		and is_equal_approx(Cuts.key_origin(changed) + float(changed.keys.text[0][0]), 2.8),
+		and is_equal_approx(Cuts.key_origin(changed) + float(changed.keys.opacity[0][0]), 2.8),
 		"帯とキーを1秒移動する")
 	_check(int(work.get_edit_history().position) == 1 and work.undo_edit(), "ドラッグは一度で取り消せる")
 	_check(is_equal_approx(float(work.shot.tracks[first].start), 1.0) and work.redo_edit(),
