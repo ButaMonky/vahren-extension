@@ -10,6 +10,8 @@ const AUDIO_READABLE := ""
 const AUDIO_MISSING := "missing"
 const AUDIO_UNREADABLE := "unreadable"
 const AUDIO_DECODER_MISSING := "decoder_missing"
+# 制作画面の［＋テキスト］・［トラックを足す］が新しいテキストに入れる仮の本文（#1257）。
+const PLACEHOLDER_TEXT := "テキスト"
 
 
 # 同じ作品検査の間は、別の場面で使い回した音も一度だけ開く。
@@ -32,6 +34,10 @@ static func _inspect_range(shot: Dictionary, from: float, until: float, lengths:
 		match track.kind:
 			"camera":
 				cameras.append(i)
+			"text":
+				var text_problem := text_message(shot, track, start, lengths)
+				if not text_problem.is_empty():
+					warnings.append({"track": i, "time": start, "message": text_problem})
 			"audio":
 				# 見つからない・読めない音源は配布でも止めるので「誤り」にする（#1227）。
 				var unusable := audio_source_message(track, lengths)
@@ -78,6 +84,28 @@ static func _inspect_range(shot: Dictionary, from: float, until: float, lengths:
 			warnings.append({"track": index, "time": first, "message":
 				"カメラ「%s」が「%s」に隠れます。" % [_title(camera), _title(shot.tracks[covering])]})
 	return warnings
+
+
+# テキストの物の本文を調べ、作者に知らせる文を返す。問題がなければ空。保存や再生は止めない（注意だけ）。
+# #1257：本文が空（タグや空白だけ）・仮の本文のままの物。
+static func text_message(_shot: Dictionary, track: Dictionary, _at: float, _cache: Dictionary) -> String:
+	var body: Variant = track.get("properties", {}).get("text", "")
+	if not body is String:
+		return ""
+	var shown := _strip_spaces(Cuts.Message.reveal_text(body, 0.0).text)
+	if shown.is_empty():
+		return "テキスト「%s」の本文が未入力です。プレイヤーには何も表示されません。本文を入力してください（文字を出さない物なら、この注意はそのままで構いません）。" % _title(track)
+	if shown == PLACEHOLDER_TEXT:
+		return "テキスト「%s」の本文が、追加したときの仮の「%s」のままです。プレイヤーに見せる本文を入力してください。" % [_title(track), PLACEHOLDER_TEXT]
+	return ""
+
+
+# 前後の半角・全角の空白と改行を取り除く。
+static func _strip_spaces(text: String) -> String:
+	var result := text.strip_edges()
+	while result.begins_with("　") or result.ends_with("　"):
+		result = result.trim_prefix("　").trim_suffix("　").strip_edges()
+	return result
 
 
 # 表示名が空欄の帯は、編集画面と同じくIDで区別する。
