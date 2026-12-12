@@ -37,6 +37,7 @@ func _initialize() -> void:
 	_unchanged()
 	_recruit()
 	_hire()
+	_cpu_economy()
 	_bad_rules()
 	_load_checks()
 	_timing()
@@ -155,6 +156,29 @@ func _hire() -> void:
 	var f = _core({"hire": "if list_faction() == \"blue\" then return {list_candidates()[1]} end"})
 	_check(f.hire_types_for("p01") == [f.hire_types("blue")[0]], "list_faction・list_candidates が読める")
 	_check(f.hire_types_for("p07") == f.hire_types("red"), "ほかの勢力は今のまま")
+
+
+# CPU の経済は規則で変わらない：全部を通す規則あり・なしで行動（兵種・回数・お金）が一致する。
+func _cpu_economy() -> void:
+	var a = _core()
+	var b = _core({"hire": "return list_candidates()"})
+	var acts_a := _cpu_actions(a)
+	var acts_b := _cpu_actions(b)
+	_check(acts_a == acts_b, "全部を通す hire 規則で CPU の行動が同じ")
+	_check(a.faction("blue")["money"] == b.faction("blue")["money"], "お金も同じ")
+	_check(_world(a) == _world(b), "世界の状態も同じ")
+	_check(acts_a.any(func(x: Dictionary) -> bool: return x["type"] == "hire"), "（前提）補充が起きる")
+	# soldier だけ外す規則：今の兵種で補充する（hire_rules の無い勢力）
+	var c = _core({"hire": "return filter(list_candidates(), function(t) return t ~= \"soldier\" end)"})
+	var d = _core()
+	var plain_hires: Array = _cpu_actions(d).filter(func(x: Dictionary) -> bool: return x["type"] == "hire")
+	var ruled_hires: Array = _cpu_actions(c).filter(func(x: Dictionary) -> bool: return x["type"] == "hire")
+	var ok := not ruled_hires.is_empty()
+	for x: Dictionary in ruled_hires:
+		if x["troop"] == "soldier" or x["troop"] != c.persons[x["person"]]["troop"]:
+			ok = false
+	_check(ok, "soldier だけ外すと今の兵種で補充する：%s" % str(ruled_hires))
+	_check(ruled_hires.size() <= plain_hires.size(), "補充の回数は増えない")
 
 
 func _bad_rules() -> void:

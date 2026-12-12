@@ -2053,10 +2053,10 @@ func hire_troops(pid: String, type: String) -> String:
 	return ""
 
 
-# ---------- 一覧の決まり（作品の list_rules の Lua。#1594。絞る・並べるだけで、候補に無い物は足せない） ----------
 const LIST_RULE_KEYS := ["recruit", "hire"]
 
 
+# ---------- 一覧の決まり（作品の list_rules の Lua。#1594。絞る・並べるだけで、候補に無い物は足せない） ----------
 # 作品の list_rules の検査（誤りなら理由の文、よければ ""）。
 static func list_rules_problem(value: Variant) -> String:
 	if not value is Dictionary:
@@ -2086,7 +2086,6 @@ func _list_warn(rule: String, kind: String, message: String) -> void:
 		return
 	list_rule_warnings.append(key)
 	push_warning(message)
-	add_log("【一覧の決まり】" + message)
 
 
 # 規則を候補にかける（候補は文字の ID の配列）。誤り・nil・配列でない返り値は候補のまま。
@@ -2820,7 +2819,7 @@ func cpu_next(fid: String) -> Dictionary:
 	for p in faction_persons(fid):
 		if p.id == player_person_id or not is_base_visible(p["base"]):
 			continue
-		if not f.get("hire_rules", {}).is_empty() or _list_rules.has("hire"):
+		if not f.get("hire_rules", {}).is_empty():
 			if int(p.troops) >= max_troops(p) or used_once.has("cpuhire|" + String(p.id)):
 				continue
 			var candidates: Array = [p.troop, "soldier"]
@@ -2840,8 +2839,19 @@ func cpu_next(fid: String) -> Dictionary:
 			continue
 		if int(p["troops"]) < max_troops(p) and int(f["money"]) >= troop_cost(String(p["troop"])) * 2 and not used_once.has("cpuhire|" + String(p["id"])):
 			var type := String(p["troop"])
-			if can_hire_type(p, type) != "":
+			if _can_hire_type_base(p, type) != "":
 				type = "soldier"
+			# 一覧の決まり（hire）は候補を絞るだけ：選んだ兵種が外れたときだけ、今の兵種→soldier の順で残る最初のものにする
+			if _list_rules.has("hire"):
+				var allowed: Array[String] = hire_types_for(String(p["id"]))
+				if not allowed.has(type):
+					type = ""
+					for unit: String in [String(p["troop"]), "soldier"]:
+						if allowed.has(unit) and _can_hire_type_base(p, unit).is_empty():
+							type = unit
+							break
+					if type.is_empty():
+						continue
 			return {"type": "hire", "person": p["id"], "troop": type}
 	# 3) 攻める：となりの敵・空き地のうち、勝てそうなところ
 	var best := {}
