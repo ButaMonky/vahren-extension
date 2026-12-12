@@ -22,7 +22,7 @@ func _author_additional_content(editor: Node) -> bool:
 	var window := _last_dialog(editor)
 	for faction: Dictionary in _reference.factions:
 		if faction.has("leader_person"):
-			_pick_text(window.find_child("StrategyFactionList", true, false), faction.name)
+			_pick_listed(window.find_child("StrategyFactionList", true, false), faction.name)
 			_check(_pick_id(window.find_child("StrategyFactionInitialCommander", true, false), faction.leader_person),
 				faction.name + " の最初の指揮役を所属者から選ぶ")
 	_close_window(window)

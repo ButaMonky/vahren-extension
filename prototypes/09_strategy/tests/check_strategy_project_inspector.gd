@@ -97,8 +97,8 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	var faction_editor := _dialog(editor)
-	var factions := faction_editor.find_child("StrategyFactionList", true, false) as OptionButton
-	_check(factions != null and factions.selected == 1, "問題の勢力を選んで勢力画面を開く")
+	var factions := faction_editor.find_child("StrategyFactionList", true, false) as ItemList
+	_check(factions != null and factions.is_selected(1), "問題の勢力を選んで勢力画面を開く")
 	_pick_id(faction_editor.find_child("StrategyFactionCapital", true, false), "workshop_east")
 	_close(faction_editor)
 	await process_frame

@@ -36,7 +36,7 @@ func _run() -> void:
 	var initiative := editor.find_child("StrategyFactionInitiative", true, false) as SpinBox
 	var money := editor.find_child("StrategyFactionMoney", true, false) as SpinBox
 	var neutral := editor.find_child("StrategyFactionNeutral", true, false) as CheckBox
-	var list := editor.find_child("StrategyFactionList", true, false) as OptionButton
+	var list := editor.find_child("StrategyFactionList", true, false) as ItemList
 	check("行動順の値・初期のお金・中立の欄があり、最初の勢力の欄は出さない（動作を決めてから）", initiative != null and money != null
 		and neutral != null and editor.find_child("StrategyFactionPlayer", true, false) == null)
 	check("最初の勢力の値を表示する", initiative.value == 70 and money.value == 600 and not neutral.button_pressed)
@@ -98,7 +98,7 @@ func _run() -> void:
 
 
 # 指揮役は選んだ勢力の所属者だけ。欠損した旧指定は開いただけで上書きしない。
-func _check_initial_commander(doc: RefCounted, editor: Window, list: OptionButton, edits: Array) -> void:
+func _check_initial_commander(doc: RefCounted, editor: Window, list: ItemList, edits: Array) -> void:
 	var choose := editor.find_child("StrategyFactionInitialCommander", true, false) as OptionButton
 	check("勢力に開始時の指揮役の欄がある", choose != null)
 	if choose == null:
