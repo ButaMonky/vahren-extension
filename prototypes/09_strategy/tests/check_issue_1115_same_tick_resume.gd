@@ -97,9 +97,11 @@ func _diagnose_capture() -> void:
 	var story: Control = game._story_view
 	if not _check(story != null, "通常の冒頭演出"):
 		return
-	story._advance()
-	story._advance()
-	if not _check(_press(story._footer, "街へ進む") and _press(story._footer, "戦略地図へ"), "出撃できる戦略状態"):
+	if not _check(_press(story, "戦略地図へ"), "出撃できる戦略状態"):
+		return
+	if not _check(game.core.bases.workshop_city.owner != "blue" and _victory_log_count(game) == 0
+		and game.core.persons.pilot.exp == 0 and game.core.persons.escort.exp == 0,
+		"出撃前は未占領、両隊の経験値と勝利記録はゼロ"):
 		return
 	var attack: Dictionary = game.core.make_attack(["pilot", RESERVE], "workshop_city")
 	if not _check(not attack.is_empty(), "隊長と予備隊が選べる"):
@@ -231,6 +233,97 @@ func _diagnose_resume(use_ctrl: bool) -> void:
 	else:
 		_normal_result = result
 	print("再開完了 ", key_name, " ", result)
+	if use_ctrl:
+		await _finish_and_reload(battle, path)
+
+
+func _finish_and_reload(battle: Node, path: String) -> void:
+	var sim = battle.sim
+	for step in range(120):
+		if sim.winner != -1:
+			break
+		battle._process(sim.dt)
+	if not _check(sim.tick > TRIGGER_TICK and sim.battle_signals() == [SIGNAL_ID] and sim.winner == 0,
+		"勝利まで同じ崩落の合図を保つ"):
+		print("BATTLE_END=", sim.tick, ",", sim.winner, ",", sim.battle_signals())
+		return
+	_key(KEY_ENTER)
+	var game := await _wait_for_scene("res://scenes/strategy.tscn")
+	if not _check(game != null, "Enterで戦果画面へ戻る"):
+		return
+	var saved: Dictionary = Loader.load_json(path)
+	if not _check(game.core.last_battle_facts.get("battle_signals") == [SIGNAL_ID]
+		and game.core.story.get("battle_won") == true and not saved.has("active_battle")
+		and saved.get("story", {}).get("battle_signals") == [SIGNAL_ID],
+		"同じF5枠が橋の合図と勝利を持つ戦略セーブへ進む"):
+		return
+	var expected := _strategic_state(game)
+	if not _check(expected.owner == "blue" and expected.people.pilot == ["workshop_city", 0, 1, 1, true]
+		and expected.people[RESERVE] == ["workshop_city", 12, 1, 1, true] and expected.victories == 1
+		and _bridge.battle_request.is_empty() and _bridge.battle_result.is_empty(),
+		"戦果で占領・両隊の経験値を一度反映して戦果の受け渡しを消費する"):
+		return
+	print("CAMPAIGN_STATE=", expected)
+	if not _check(_press(game.dialog, "閉じる [Esc]"), "戦果を閉じる"):
+		return
+	if not await _check_ending(game, "戦果の後"):
+		return
+	expected.money[0] += 37
+	if not _check(_strategic_state(game) == expected, "橋の分岐で復旧費37金だけを一度記録する"):
+		return
+	var result_bytes := FileAccess.get_file_as_bytes(path)
+	for attempt in 2:
+		game = await _reload_chapter()
+		if game == null or not await _check_ending(game, "戦果に更新された枠の再開"):
+			return
+		if not _check(_strategic_state(game) == expected and FileAccess.get_file_as_bytes(path) == result_bytes,
+			"適用済みの戦果を開き直しても戦果は一度ずつ %d" % (attempt + 1)):
+			return
+	_key(KEY_F5)
+	await process_frame
+	var dialogue_save: Dictionary = Loader.load_json(path)
+	if not _check(dialogue_save.get("story", {}).get("node") == "ledger", "復旧費を記録した会話中にF5"):
+		return
+	var saved_bytes := FileAccess.get_file_as_bytes(path)
+	game = await _reload_chapter()
+	if game == null or not await _check_ending(game, "会話中にF5した枠の再開"):
+		return
+	_check(_strategic_state(game) == expected and FileAccess.get_file_as_bytes(path) == saved_bytes,
+		"会話中のF5から再開しても復旧費・領有・人員・成長を再適用しない")
+	var story: Control = game._story_view
+	_check(_press(story, "次へ") and story.flow.current_id == "broken", "復旧費の会話から崩落側の結末に進む")
+
+
+func _reload_chapter() -> Node:
+	var game := await _registered_title()
+	return game if _check(game != null and _press_named(game, "GameMenuContinue")
+		and _press(game.dialog, "すばやく 0", true), "通常タイトルで同じ枠を開く") else null
+
+
+func _strategic_state(game: Node) -> Dictionary:
+	var people := {}
+	for id: String in ["pilot", RESERVE]:
+		var person: Dictionary = game.core.persons[id]
+		people[id] = [person.base, person.troops, person.get("exp"), person.get("level"), person.acted]
+	return {"people": people, "owner": game.core.bases.workshop_city.owner,
+		"money": [game.core.faction("blue").money, game.core.faction("wild").money],
+		"victories": _victory_log_count(game)}
+
+
+func _victory_log_count(game: Node) -> int:
+	var entry := "%s が %s を攻め落とした" % [game.core.faction_name("blue"), game.core.bases.workshop_city.name]
+	return game.core.log_lines.count(entry)
+
+
+func _check_ending(game: Node, label: String) -> bool:
+	var deadline := Time.get_ticks_msec() + 5000
+	while game._story_view == null and Time.get_ticks_msec() < deadline:
+		await process_frame
+	var story: Control = game._story_view
+	if story != null and story.flow.current_id != "ledger":
+		print("ENDING_NODE=", story.flow.current_id)
+	return _check(story != null and story.flow.current_id == "ledger",
+		label + "に同じ崩落の合図で正しい章へ進む")
 
 
 # 物理デバイスを操作せず、本体が参照するGodotの入力状態に押下を渡す。
@@ -328,6 +421,15 @@ func _install_fixture(_game: Node) -> bool:
 	for base: Dictionary in scenario.bases:
 		if base.id == "workshop_city":
 			base.maps = {"default": ProjectSettings.globalize_path(FIXTURE)}
+			base.battle_time_limit_sec = 4
+	scenario.events = [{"id": "river_story", "name": "同じ刻みの水路戦", "start": "siege", "nodes": [
+		{"id": "siege", "kind": "battle", "base": "workshop_city", "win": "signal", "lose": "signal", "timeout": "signal"},
+		{"id": "signal", "kind": "branch", "lua": 'return battle_signal("%s")' % SIGNAL_ID, "yes": "grant", "no": "intact"},
+		{"id": "grant", "kind": "lua_effect", "lua": "add_faction_money('blue', 37)", "next": "ledger"},
+		{"id": "ledger", "kind": "dialogue", "speaker": "隊長", "text": "崩落後の復旧費37金を記録した。", "next": "broken"},
+		{"id": "broken", "kind": "end", "text": "橋は崩れ、予備隊は帰還した。"},
+		{"id": "intact", "kind": "end", "text": "橋は残っている。"},
+	]}]
 	var units: Dictionary = Loader.load_json("res://data/units.json")
 	scenario.unit_defs = {
 		"checkpoint_archer": units.archer.merged({"speed": 0.0, "range": 10.0, "atk": 32,
