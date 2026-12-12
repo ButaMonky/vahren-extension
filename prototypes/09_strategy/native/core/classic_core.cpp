@@ -49,7 +49,11 @@ void ClassicRunner::count_cast(int cast_id) {
 int ClassicRunner::cast(const ClassicBook &book, int skill, int owner, int team, Vec2 origin, Vec2 aim, int target,
 		ClassicWorld &world) {
 	if (skill < 0 || skill >= (int)book.skills.size()) return 0;
-	const int entry = book.skills[skill].entry;
+	return cast_part(book, book.skills[skill].entry, skill, owner, team, origin, aim, target, world);
+}
+
+int ClassicRunner::cast_part(const ClassicBook &book, int entry, int skill, int owner, int team, Vec2 origin, Vec2 aim,
+		int target, ClassicWorld &world) {
 	if (entry < 0 || entry >= (int)book.parts.size()) return 0;
 	// 弾の無い発動の組は前から捨てる（番号を詰めずに first_cast を進める）。
 	while (!cast_counts.empty() && first_cast < next_cast - 64) {

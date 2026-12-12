@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 33;
+constexpr uint32_t VERSION = 34;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -116,6 +116,12 @@ struct BattleCheckpoint {
 	// 版32：原作式の技の弾（#1493）。部品の表は保存せず、登録し直した今の表を使う。
 	CHECKPOINT_RECORD(ClassicShot, v.id, v.part, v.skill, v.owner, v.team, v.target, v.cast, v.pos, v.dir, v.travel,
 			v.w, v.h, v.wait, v.frame, v.order_cursor, v.done)
+	// 版34：Lua で作った部品（#1496）。新方式の値は部品が使う4つ（威力の元・%・割合・属性）だけ。
+	CHECKPOINT_RECORD(ClassicPart, v.func, v.vt.str_type, v.vt.str_pct, v.vt.str_ratio, v.vt.attr, v.has_str, v.damage,
+			v.range, v.range_min, v.check, v.speed, v.w, v.h, v.time, v.homing, v.bom, v.onehit, v.hard, v.wait_time,
+			v.next_first, v.next_last, v.next_order, v.next_interval, v.rush, v.rush_interval, v.rush_degree,
+			v.rush_random_degree, v.start_degree, v.start_random_degree, v.mp, v.delay, v.gun_delay, v.next)
+	CHECKPOINT_RECORD(ClassicLuaGraph, v.key, v.first, v.count)
 	CHECKPOINT_RECORD(ArcShot, v.source, v.type, v.start_tick, v.impact_tick, v.origin, v.landing,
 			v.start_height, v.end_height)
 	template <class A, class T> static void record_field_def(A &io, T &v) {
@@ -236,6 +242,7 @@ struct BattleCheckpoint {
 			io(b.classic.shots, b.classic.next_id, b.classic.next_cast, b.classic.cast_counts, b.classic.first_cast,
 					b.classic.frame_count);
 		}
+		if (io.version >= 34) io(b.classic_lua_graphs, b.classic_lua_parts);
 	}
 
 	struct Writer {
@@ -758,6 +765,8 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	// 新方式（rules.combat = "vt"）の戦闘だけ版33で保存し、行動のゲージ（版30）・魔力（版31）・状態異常の値（版33）を書く
 	// （旧方式の戦闘は従来の版のまま。版33は版32の弾の欄も含む）。
 	if (rules.vt.enabled) writer.version = 33;
+	// Lua で作った部品（#1496）がある戦闘だけ版34で保存し、その部品を書く。
+	if (!classic_lua_graphs.empty()) writer.version = 34;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
@@ -803,7 +812,9 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].classic_range_min = types[i].classic_range_min;
 			candidate.types[i].classic_check = types[i].classic_check;
 		}
+		// 登録した部品は今の表を使い、その後ろに保存した Lua の部品を並べ直す（#1496）。
 		candidate.classic_book = classic_book;
+		candidate.classic_book.parts.resize(classic_fixed_parts());
 		candidate.rules.vt = rules.vt;
 		candidate.target_marks = target_marks;
 	}
@@ -816,6 +827,26 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	// 版32以前の新方式の途中保存には状態異常の値が無いので、満タン（掛かっていない）で埋める。
 	if (version < 33 && candidate.rules.vt.enabled) {
 		for (Unit &u : candidate.units) u.vt_status.fill(candidate.rules.vt.status_hp);
+	}
+	// Lua の部品の組の番号が、登録した部品の後ろに隙間なく並んでいるか確かめてから足す。
+	{
+		const int fixed = (int)candidate.classic_book.parts.size();
+		const int total = fixed + (int)candidate.classic_lua_parts.size();
+		if (candidate.classic_lua_parts.size() > (size_t)CLASSIC_LUA_PARTS_MAX) return false;
+		int expect = fixed;
+		for (const ClassicLuaGraph &g : candidate.classic_lua_graphs) {
+			if (g.first != expect || g.count < 1 || g.key.empty()) return false;
+			expect += g.count;
+		}
+		if (expect != total) return false;
+		for (const ClassicPart &p : candidate.classic_lua_parts) {
+			for (const std::vector<int> &list : p.next) {
+				for (int n : list) {
+					if (n < 0 || n >= total) return false;
+				}
+			}
+			candidate.classic_book.parts.push_back(p);
+		}
 	}
 	// 弾の部品・技の番号が今の表の外なら、別の戦闘の保存なので読まない。
 	for (const ClassicShot &shot : candidate.classic.shots) {

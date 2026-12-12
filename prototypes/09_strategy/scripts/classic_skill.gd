@@ -299,12 +299,15 @@ const PX_PER_TILE := 32.0
 # 戻り値：{"entry": 0, "parts": [部品の辞書…], "next": [[部品の番号, 一覧の番号, [行き先の番号…]]…],
 #          "check": px, "range_min": px, "mp": 数, "names": ["技ID#部品名"…（番号の順）]}。形や参照が誤りなら空の辞書。
 # skill_id は skill 自身の技ID（「技ID#部品名」で自分を指す参照のため）。
-static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary) -> Dictionary:
+# start_part を渡すと、入口の代わりにその部品から辿る（Lua の skill_part、#1496）。無い部品なら空の辞書。
+static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary, start_part := "") -> Dictionary:
 	if not shape_problem(skill).is_empty() or not reference_problem(skill, skills).is_empty():
+		return {}
+	if not start_part.is_empty() and not skill.parts.has(start_part):
 		return {}
 	var order: Array[String] = []      # "技ID#部品名" を見つけた順
 	var index := {}
-	var start := "%s#%s" % [skill_id, skill.entry]
+	var start := "%s#%s" % [skill_id, skill.entry if start_part.is_empty() else start_part]
 	order.append(start)
 	index[start] = 0
 	var cursor := 0
@@ -502,3 +505,109 @@ static func _lua_value(value: Variant) -> String:
 			items.append("%s = %s" % [_lua_key(str(key)), _lua_value(value[key])])
 		return "{%s}" % ", ".join(items)
 	return "nil"
+
+
+# ---------- Lua の fire（#1496、仕様 §4） ----------
+# Lua の fire の要求（skill_hit_lua.gd の fires の1行の2つ目）を、C++ の add_classic_lua_graph に渡す形にする。
+#   what：{"parts": [欄の辞書…], "links": [[部品, 一覧の番号, 行き先…]…]}（行き先は番号か「技ID#部品名」）か「技ID#部品名」。
+#   registered：「技ID#部品名」→ 戦闘に登録した部品の番号（登録した部品はそのまま指す）。
+#   保存された技の部品で登録していないものは、その部品から辿った部品をこの組に足す。
+# 戻り値：{"fixed": 番号}（登録した部品をそのまま撃つ）、
+#   {"key": 文字, "parts": [C++ の部品の辞書…], "links": [[部品, 一覧, PackedInt32Array]…]}（入口は 0）、
+#   または {"problem": 文字}。unknown は表に無い欄の名前の一覧（警告用。値は使わない）。
+static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary, attr_index: Dictionary) -> Dictionary:
+	var parts: Array = []
+	var links: Array = []
+	var pulled := {}
+	var unknown: Array[String] = []
+	if what is String:
+		var problem := _ref_problem(what, skills)
+		if not problem.is_empty():
+			return {"problem": problem}
+		if registered.has(what):
+			return {"fixed": int(registered[what])}
+		problem = _pull(what, skills, registered, parts, links, pulled)
+		if not problem.is_empty():
+			return {"problem": problem}
+	elif what is Dictionary and what.get("parts") is Array:
+		for fields: Variant in what.parts:
+			if not fields is Dictionary:
+				return {"problem": "部品の形を確認してください。"}
+			var problem := part_problem(fields)
+			if not problem.is_empty():
+				return {"problem": "shot の%s" % problem}
+			for key: Variant in fields:
+				if key is String and not key in PART_META and field(key).is_empty() and not key in unknown:
+					unknown.append(key)
+			parts.append(fields)
+		var own := parts.size()
+		for link: Variant in what.get("links", []):
+			if not link is Array or link.size() < 3:
+				return {"problem": "つなぎの形を確認してください。"}
+			var targets: Array = []
+			for k in range(2, link.size()):
+				var to: Variant = link[k]
+				if to is int:
+					if to < 0 or to >= own:
+						return {"problem": "つなぎの行き先を確認してください。"}
+					targets.append(to)
+				else:
+					var ref := String(to)
+					var problem := _ref_problem(ref, skills)
+					if not problem.is_empty():
+						return {"problem": problem}
+					if registered.has(ref):
+						targets.append(-int(registered[ref]) - 1)
+					else:
+						if not pulled.has(ref):
+							problem = _pull(ref, skills, registered, parts, links, pulled)
+							if not problem.is_empty():
+								return {"problem": problem}
+						targets.append(int(pulled[ref]))
+			links.append([int(link[0]), int(link[1]), targets])
+	else:
+		return {"problem": "fire の部品を確認してください。"}
+	if parts.is_empty() or parts.size() > PARTS_MAX:
+		return {"problem": "1回に撃てる部品は %d 個までです。" % PARTS_MAX}
+	var native_parts: Array = []
+	for fields: Dictionary in parts:
+		native_parts.append(native_part(fields, attr_index))
+	var native_links: Array = []
+	for link: Array in links:
+		native_links.append([link[0], link[1], PackedInt32Array(link[2])])
+	var key := JSON.stringify({"parts": native_parts, "links": links}, "", true)
+	return {"key": key, "parts": native_parts, "links": native_links, "unknown": unknown}
+
+
+# skill_part の「技ID#部品名」が、原作式の技の部品を指しているか。
+static func _ref_problem(ref: String, skills: Dictionary) -> String:
+	var pieces := split_ref(ref)
+	if pieces[0].is_empty() or not valid_part_name(pieces[1]):
+		return "skill_part(\"%s\") は「技ID#部品名」の形にしてください。" % ref.left(80)
+	var skill: Variant = skills.get(pieces[0])
+	if not is_classic(skill) or not skill.get("parts") is Dictionary or not skill.parts.has(pieces[1]):
+		return "skill_part(\"%s\") の部品がありません。" % ref.left(80)
+	return ""
+
+
+# 保存された技の部品 ref から辿った部品を parts・links の後ろに足す（登録した部品はそのまま指す）。
+#   pulled に「技ID#部品名」→ この組の中の番号を書く。
+static func _pull(ref: String, skills: Dictionary, registered: Dictionary, parts: Array, links: Array,
+		pulled: Dictionary) -> String:
+	var pieces := split_ref(ref)
+	var resolved := resolve(skills[pieces[0]], pieces[0], skills, pieces[1])
+	if resolved.is_empty():
+		return "skill_part(\"%s\") の技の形や参照に誤りがあります。" % ref.left(80)
+	var offset := parts.size()
+	var names: Array = resolved.names
+	for i in names.size():
+		parts.append(resolved.parts[i])
+		if not pulled.has(names[i]):
+			pulled[names[i]] = offset + i
+	for link: Array in resolved.next:
+		var targets: Array = []
+		for to: int in link[2]:
+			var name: String = names[to]
+			targets.append(-int(registered[name]) - 1 if registered.has(name) else offset + to)
+		links.append([offset + int(link[0]), int(link[1]), targets])
+	return ""

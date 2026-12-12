@@ -82,6 +82,9 @@ public:
 	int add_classic_skill(int entry_part);
 	bool set_unit_type_classic_skill(int type, int skill, double range_min_px, double check_px);
 	PackedFloat32Array get_classic_shots() const;
+	int add_classic_lua_graph(const String &key, const Array &parts, const Array &links);
+	int fire_classic_part(int part, int owner, int target, int at_unit);
+	int get_classic_part_count() const;
 	bool set_unit_type_range_end_field_effect(int type, int def);
 	PackedByteArray get_ground_field_range_ends() const;
 	PackedByteArray get_ground_field_channels() const;

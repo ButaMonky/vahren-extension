@@ -14,6 +14,9 @@
 #   合図（#1539 段階 H1）：watch・unwatch（要求。巻き戻しでも消えない）、合図の Lua（場所 "hook"）の中だけ
 #   hook_unit・hook_on・hook_other・hook_amount・hook_detail・hook_name・hook_watcher。要求は WATCH_REQUEST_LIMIT 件まで。
 #   戦闘のイベントの入口（段階 H4）：battle_event("名前")（合図の Lua の中だけ。1回の実行で1件。要求）。
+#   原作式の技（#1496）：shot{...}（部品を作る）・部品:next{...}（つなぎ）・skill_part("技ID#部品名")（保存済みの部品）・
+#   fire(部品, {at = 番号, target = 番号})（撃つ要求。持ち主は hit_attacker）。要求は1回の実行で FIRE_REQUEST_LIMIT 件まで。
+#   作った部品は戦闘の部品の表に足し、途中保存（版34）にも残る。戻る直前の Lua では撃てない（巻き戻しで消えるため）。
 #   発動条件・周期・Luaで選ぶ・ギミックの開始条件の Lua には置かない。
 #   ファイル・OS の関数は置かない。置くのは値だけを扱う基本の関数（ipairs など）だけ。
 extends RefCounted
@@ -30,13 +33,16 @@ const WATCH_REQUEST_LIMIT := 64
 const WATCH_TARGET_LIMIT := 64
 const WATCH_TIMES_MAX := 9999
 const WATCH_SECONDS_MAX := 3600
+const SHOT_LIMIT := 64
+const FIRE_REQUEST_LIMIT := 16
+const FIRE_PART_LIMIT := 64
 
 const DRIVER := r"""
 local limit = debug.sethook
 local math_huge = 1 / 0
 local EXP_REQUEST_LIMIT, STATUS_REQUEST_LIMIT, TIMER_REQUEST_LIMIT, TIMER_MAX_SECONDS,
     SEAL_REQUEST_LIMIT, HP_REQUEST_LIMIT, HP_AMOUNT_MAX, WATCH_REQUEST_LIMIT, WATCH_TARGET_LIMIT,
-    WATCH_TIMES_MAX, WATCH_SECONDS_MAX = ...
+    WATCH_TIMES_MAX, WATCH_SECONDS_MAX, SHOT_LIMIT, FIRE_REQUEST_LIMIT, FIRE_PART_LIMIT = ...
 local set_environment = debug.setupvalue
 local scripts = {}
 -- rewind_holder_req：rewind_save で受け付けた持ち主の番号（受け付けていなければ false）。
@@ -52,6 +58,8 @@ local seal_requests, hp_requests
 local watch_requests, hook_info, hook_name_set, hook_skill
 -- 戦闘のイベントの要求（#1603。合図の Lua の中の battle_event の名前。無ければ nil）。
 local event_request
+-- 原作式の技（#1496）：この実行で作った部品の数・撃つ要求 {"fire", 部品の組か "技ID#部品名", at, target}。
+local shot_count, fire_requests
 local api = {}
 -- 値だけを扱う基本の関数（ファイル・OS・pcall は置かない）。
 for _, name in ipairs({"ipairs", "pairs", "next", "type", "tostring", "tonumber"}) do api[name] = _G[name] end
@@ -527,6 +535,141 @@ function api.battle_event(name)
     if now ~= nil then event_request = name end
 end
 
+
+-- 原作式の技の部品（#1496、仕様 CLASSIC-SKILL.md §4）。部品は中身の見えない表で、中身は shot_data に置く。
+-- 欄の値の細かい確かめは戦闘側（classic_skill.gd の部品の検査）が行う。ここでは形だけを見る。
+local NEXT_LISTS = {"next", "next2", "next3", "next4", "pair_next", "just_next"}
+local NEXT_SET = {}
+for _, list_name in ipairs(NEXT_LISTS) do NEXT_SET[list_name] = true end
+local shot_data = setmetatable({}, {__mode = "k"})
+local shot_methods = {}
+local shot_meta = {
+    __index = shot_methods,
+    __newindex = function() error("部品の欄は shot{...} の中で書いてください", 2) end,
+    __metatable = false
+}
+local function shot_of(p, what)
+    local data = type(p) == "table" and shot_data[p] or nil
+    if data == nil then error(what .. "は shot{...} か skill_part(...) で作った部品にしてください", 3) end
+    return data
+end
+local function copy_value(key, value)
+    local kind = type(value)
+    if kind == "number" then
+        if value ~= value or value == math_huge or value == -math_huge then
+            error("欄 " .. key .. " の数を確かめてください", 4)
+        end
+        return value
+    end
+    if kind == "boolean" or kind == "string" then return value end
+    if kind == "table" and key == "str" then
+        local out = {}
+        for k, v in pairs(value) do
+            if (k ~= "type" and k ~= "pct") or (type(v) ~= "string" and type(v) ~= "number") then
+                error("str は {type = \"attack\", pct = 100} の形にしてください", 4)
+            end
+            out[k] = v
+        end
+        return out
+    end
+    error("欄 " .. key .. " には数・真偽・文字を書いてください", 4)
+end
+function api.shot(fields)
+    if fields ~= nil and type(fields) ~= "table" then error("shot には欄の表 {...} を渡してください", 2) end
+    if shot_count >= SHOT_LIMIT then error("1回の実行で作れる部品は" .. SHOT_LIMIT .. "個までです", 2) end
+    shot_count = shot_count + 1
+    local copy = {}
+    for key, value in pairs(fields or {}) do
+        if type(key) ~= "string" then error("shot の欄の名前は文字にしてください", 2) end
+        if NEXT_SET[key] then error("つなぎは 部品:" .. key .. "{...} で書いてください", 2) end
+        copy[key] = copy_value(key, value)
+    end
+    local p = setmetatable({}, shot_meta)
+    shot_data[p] = {fields = copy, links = {}}
+    return p
+end
+function api.skill_part(ref)
+    -- 「#」の位置と、指した部品があるかは戦闘側が確かめる（この Lua には文字の関数を置かないため）。
+    if type(ref) ~= "string" or #ref < 3 or #ref > 160 then
+        error("skill_part には「技ID#部品名」の文字を渡してください", 2)
+    end
+    local p = setmetatable({}, shot_meta)
+    shot_data[p] = {ref = ref}
+    return p
+end
+for list_index, list_name in ipairs(NEXT_LISTS) do
+    shot_methods[list_name] = function(self, targets)
+        local data = shot_of(self, "つなぎの元")
+        if data.ref ~= nil then error("保存された部品（skill_part）にはつなぎを足せません", 2) end
+        if type(targets) ~= "table" then error(list_name .. " には部品の表 {...} を渡してください", 2) end
+        local list = {}
+        for i = 1, #targets do
+            shot_of(targets[i], list_name .. " の行き先")
+            list[i] = targets[i]
+        end
+        data.links[list_index] = list
+        return self
+    end
+end
+-- 部品の組を、入口から辿った順の番号つきの表に直す（同じ部品は同じ番号。輪も通る）。
+local function flatten(root)
+    local parts, links, number, order = {}, {}, {}, {root}
+    number[root] = 1
+    local cursor = 1
+    while cursor <= #order do
+        local data = shot_data[order[cursor]]
+        parts[cursor] = data.fields
+        for list_index = 1, #NEXT_LISTS do
+            local list = data.links[list_index]
+            if list ~= nil and #list > 0 then
+                local row = {cursor, list_index}
+                for i = 1, #list do
+                    local target = list[i]
+                    local target_data = shot_data[target]
+                    if target_data.ref ~= nil then
+                        row[#row + 1] = target_data.ref
+                    else
+                        if number[target] == nil then
+                            if #order >= FIRE_PART_LIMIT then
+                                error("1回に撃てる部品の組は" .. FIRE_PART_LIMIT .. "個までです", 3)
+                            end
+                            order[#order + 1] = target
+                            number[target] = #order
+                        end
+                        row[#row + 1] = number[target]
+                    end
+                end
+                links[#links + 1] = row
+            end
+        end
+        cursor = cursor + 1
+    end
+    return {parts = parts, links = links}
+end
+function api.fire(p, options)
+    local data = shot_of(p, "fire の部品")
+    if place == "rewind" then error("戻る直前の Lua では fire を使えません（巻き戻しで消えるため）", 2) end
+    if attacker == nil then error("fire は撃つ人（hit_attacker）のいる Lua で使えます", 2) end
+    local at, aim = -1, target
+    if options ~= nil then
+        if type(options) ~= "table" then error("fire の2つ目は表 {at = 番号, target = 番号} にしてください", 2) end
+        for key, value in pairs(options) do
+            if key == "at" then
+                at = unit_number(value)
+            elseif key == "target" then
+                aim = unit_number(value)
+            else
+                error("fire の2つ目の表に知らない欄 " .. tostring(key) .. " があります", 2)
+            end
+        end
+    end
+    if #fire_requests >= FIRE_REQUEST_LIMIT then
+        error("1回の実行で出せる fire の要求は" .. FIRE_REQUEST_LIMIT .. "件までです", 2)
+    end
+    local what = data.ref or flatten(p)
+    fire_requests[#fire_requests + 1] = {"fire", what, at, aim or -1}
+end
+
 local environment = setmetatable({}, {
     __index = api,
     __newindex = function() error("命中時のLuaでは大域変数を変更できません", 2) end,
@@ -574,6 +717,12 @@ local function hp_list()
     return rows
 end
 
+local function fire_list()
+    local rows = {}
+    for i, row in ipairs(fire_requests) do rows[i] = {row[1], row[2], row[3], row[4]} end
+    return rows
+end
+
 local function watch_list()
     local rows = {}
     for i, row in ipairs(watch_requests) do
@@ -594,6 +743,7 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     if not chunk then return {effect = "", problem = "命中時のLuaが登録されていません"} end
     damage, tick, requested, removing, rewind_holder_req = hit_damage, battle_tick, nil, false, false
     event_request = nil
+    shot_count, fire_requests = 0, {}
     seal_requests, hp_requests, watch_requests = {}, {}, {}
     attacker, target, read, exp_requests, status_requests = hit_attacker, hit_target, lookup, {}, {}
     context = type(context) == "table" and context or {}
@@ -620,10 +770,12 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     end
     if removing then
         return {effect = "", remove = requested, problem = "", exp = request_list(), status = status_list(), rewind = rewind,
-            timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request}
+            timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request,
+            fires = fire_list()}
     end
     return {effect = requested or "", problem = "", exp = request_list(), status = status_list(), rewind = rewind,
-        timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request}
+        timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request,
+            fires = fire_list()}
 end
 """
 
@@ -642,7 +794,7 @@ func compile(id: String, source: String, label := "命中時のLua") -> String:
 		_vm.bind_libraries(["base", "debug"])
 		var loaded = _vm.do_string(DRIVER, [EXP_REQUEST_LIMIT, STATUS_REQUEST_LIMIT, TIMER_REQUEST_LIMIT, TIMER_MAX_SECONDS,
 			SEAL_REQUEST_LIMIT, HP_REQUEST_LIMIT, HP_AMOUNT_MAX, WATCH_REQUEST_LIMIT, WATCH_TARGET_LIMIT,
-			WATCH_TIMES_MAX, WATCH_SECONDS_MAX])
+			WATCH_TIMES_MAX, WATCH_SECONDS_MAX, SHOT_LIMIT, FIRE_REQUEST_LIMIT, FIRE_PART_LIMIT])
 		if not _vm.function_exists("compile_skill_hit"):
 			_vm = null
 			return _problem(loaded)
@@ -666,6 +818,9 @@ func compile(id: String, source: String, label := "命中時のLua") -> String:
 #     context に hook_unit・hook_on・hook_other・hook_amount・hook_detail・hook_name・hook_watcher（合図の Lua だけ）、
 #     hook_names（この技の合図の名前の一覧）・hook_skill（この技の型 ID）を入れる。
 #   戻り値の battle_event：battle_event("名前") の名前（合図の Lua だけ。#1603 H4。無ければ欄なし）。
+#   戻り値の fires：撃つ要求 [["fire", 部品の組 か "技ID#部品名", at, target], ...]（#1496。書いた順。無ければ欄なし）。
+#     部品の組は {"parts": [欄の辞書, ...], "links": [[部品, 一覧の番号 0〜5, 行き先...], ...]}。部品・行き先の番号は 0 から、
+#     行き先の文字は「技ID#部品名」。at・target は番号（無ければ −1）。
 #   戻り値の hp：体力の要求 [["damage" か "heal", 番号, 量], ...]（#1468 段階D。書いた順。無ければ欄なし）。
 func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := -1, target := -1,
 		lookup := Callable(), context := {}) -> Dictionary:
@@ -708,6 +863,10 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 	result.erase("watches")
 	if not watch_rows.is_empty():
 		result["watches"] = watch_rows
+	var fire_rows := _fire_rows(result.get("fires"))
+	result.erase("fires")
+	if not fire_rows.is_empty():
+		result["fires"] = fire_rows
 	var event_name: Variant = result.get("battle_event")
 	result.erase("battle_event")
 	if event_name is String and not event_name.is_empty():
@@ -789,6 +948,89 @@ static func _watch_rows(value: Variant) -> Array:
 		elif row.size() == 3 and row[0] == "unwatch" and (row[1] is int or row[1] is float) and row[2] is String:
 			rows.append(["unwatch", int(row[1]), row[2]])
 	return rows
+
+
+# 撃つ要求を ["fire", 部品の組 か 文字, at, target] の配列に直す（形の崩れた行は捨てる）。
+#   Lua の番号（1 から）を 0 からに直す。欄の値は戦闘側が classic_skill.gd の検査で確かめる。
+static func _fire_rows(value: Variant) -> Array:
+	var rows: Array = []
+	for row: Array in _requests(value):
+		if row.size() != 4 or row[0] != "fire" or not (row[2] is int or row[2] is float) \
+				or not (row[3] is int or row[3] is float):
+			continue
+		var what: Variant = row[1]
+		if what is Dictionary:
+			what = _fire_graph(what)
+			if what.is_empty():
+				continue
+		elif not what is String:
+			continue
+		rows.append(["fire", what, int(row[2]), int(row[3])])
+	return rows
+
+
+static func _fire_graph(graph: Dictionary) -> Dictionary:
+	var parts: Array = []
+	for fields: Variant in _lua_list(graph.get("parts")):
+		if fields is Dictionary:
+			var copy := {}
+			for key: Variant in fields:
+				if not key is String:
+					return {}
+				var cell: Variant = _whole(fields[key])
+				if cell is Dictionary:
+					var inner := {}
+					for k: Variant in cell:
+						inner[k] = _whole(cell[k])
+					cell = inner
+				copy[key] = cell
+			parts.append(copy)
+		elif fields is Array and fields.is_empty():
+			parts.append({})
+		else:
+			return {}
+	if parts.is_empty():
+		return {}
+	var links: Array = []
+	for link: Variant in _lua_list(graph.get("links")):
+		var cells := _lua_list(link)
+		if cells.size() < 3 or not (cells[0] is int or cells[0] is float) or not (cells[1] is int or cells[1] is float):
+			return {}
+		var out: Array = [int(cells[0]) - 1, int(cells[1]) - 1]
+		for k in range(2, cells.size()):
+			var to: Variant = cells[k]
+			if to is int or to is float:
+				if int(to) < 1 or int(to) > parts.size():
+					return {}
+				out.append(int(to) - 1)
+			elif to is String:
+				out.append(to)
+			else:
+				return {}
+		if out[0] < 0 or out[0] >= parts.size() or out[1] < 0 or out[1] > 5:
+			return {}
+		links.append(out)
+	return {"parts": parts, "links": links}
+
+
+# Lua の数は小数で届くので、整数の値は整数に直す（保存の技と同じ形にするため）。
+static func _whole(value: Variant) -> Variant:
+	if value is float and is_finite(value) and value == floorf(value) and absf(value) < 1e9:
+		return int(value)
+	return value
+
+
+# Lua の配列（Array か、1 から始まる番号の辞書）を配列に直す。
+static func _lua_list(value: Variant) -> Array:
+	if value is Array:
+		return value
+	var items: Array = []
+	if value is Dictionary:
+		for i in range(1, value.size() + 1):
+			if not (value.has(i) or value.has(float(i))):
+				return []
+			items.append(value.get(i, value.get(float(i))))
+	return items
 
 
 func _problem(result: Variant) -> String:
