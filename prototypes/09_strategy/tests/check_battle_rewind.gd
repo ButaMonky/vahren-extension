@@ -1,6 +1,8 @@
 # 戦闘の巻き戻し（#1447、docs/codex/tasks/BATTLE-REWIND.md §6 ①）を、画面なしで確かめる。
 #   技で保存 → 使い手が倒れる → その刻みの最後に1回だけ保存の時へ戻る、を小さな戦場で調べる。
-#   Lua を通さず、戦闘側の request_rewind_save(使い手) で保存する（Lua からの呼び出しは check_battle_rewind_lua.gd）。
+#   Lua を通さず、戦闘側の request_rewind_save(使い手[, 持ち主]) で保存する（Lua からの呼び出しは check_battle_rewind_lua.gd）。
+#   #1468 段階C（BATTLE-REWIND-PARTS.md §8 C の 1・2・3・9）：持ち主と使い手を分けた保存、1戦闘1回を使い手で数える、
+#   保存できない持ち主、区切りの後の取り直し。
 extends SceneTree
 
 const Loader := preload("res://scripts/data_loader.gd")
@@ -35,6 +37,11 @@ func _initialize() -> void:
 	_check_twice_deadline()
 	_check_withdrawn_holder()
 	_check_winner_first()
+	_check_holder_and_caster()
+	_check_caster_falls_first()
+	_check_holder_withdrawn()
+	_check_holder_limits()
+	_check_holder_cuts()
 	print("戦闘の巻き戻し　成功 %d、失敗 %d" % [_ok, _ng])
 	quit(int(_ng != 0))
 
@@ -71,6 +78,9 @@ func _fixture(options := {}) -> Sim:
 		{"team": 1, "leader": "weak", "troops": [], "x": 6.5, "y": 7.5, "facing": [-1, 0]},
 		{"team": 1, "leader": "tank", "troops": [], "x": 14.5, "y": 10.5, "facing": [-1, 0]},
 		{"team": 0, "leader": "post", "troops": [], "x": POST.x + 0.5, "y": POST.y + 0.5, "facing": [1, 0]}]
+	# spare：陣営1 の見張りを遠くに1人足す（陣営1 の2人が倒れても勝敗が決まらないように）。
+	if options.get("spare", false):
+		squads.append({"team": 1, "leader": "post", "troops": [], "x": 14.5, "y": 1.5, "facing": [-1, 0]})
 	var gimmicks: Array = options.get("gimmicks", []).duplicate()
 	if options.get("pit", false):
 		squads.append({"team": 0, "leader": "victim", "troops": [], "x": PIT.x + 0.5, "y": PIT.y + 0.5, "facing": [1, 0]})
@@ -217,7 +227,8 @@ func _check_future_saves() -> void:
 	sim.request_rewind_save(tank)
 	_check(sim.request_rewind_save(post), "保存し直し（上書き）を受け付ける")
 	sim.step()
-	_check(sim._rewind.saves[tank] == sim._rewind.saves[post] and int(sim._rewind.saves[post].native_tick) == 61
+	_check(sim._rewind.saves[tank].core == sim._rewind.saves[post].core and int(sim._rewind.saves[tank].native_tick) == 61
+		and int(sim._rewind.saves[post].native_tick) == 61
 		and sim._rewind.total_bytes() == int(sim._rewind.saves[weak].bytes) + int(sim._rewind.saves[tank].bytes),
 		"同じ刻みの保存は1件を共有し、上書きで古い保存は残らない")
 	var notes := _until_rewind(sim)
@@ -563,3 +574,120 @@ func _check_winner_first() -> void:
 	_check(not sim._rewind.used.has(a) and sim.rewind_capture_calls == 1, "戻らなかったので使い切りにならず、新しく保存もしない")
 	_steps(sim, 30)
 	_check(sim.winner == 1 and sim._rewound_ticks == 0 and sim.alive[a] == 0, "その後も勝敗は動かず、戻らない")
+
+
+# ---------- #1468 段階C：持ち主と使い手（BATTLE-REWIND-PARTS.md §1.1・§1.7・§8 C） ----------
+
+# 持ち主（弱い的）と使い手（硬い的）を分けた保存：持ち主が倒れたら1回戻り、もう戻った印は使い手に付く。
+#   同じ使い手が別の人に保存し直すと、前の保存は消える（使い手ごとに1件）。
+func _check_holder_and_caster() -> void:
+	var sim := _fixture()
+	var weak := _leader(sim, 2)
+	var tank := _leader(sim, 3)
+	_advance_to(sim, 30)
+	_check(sim.request_rewind_save(tank, weak) and sim.rewind_holder(tank) == weak and sim.rewind_saved(tank)
+		and not sim.rewind_saved(weak), "持ち主と使い手を分けて保存を受け付け、保存は使い手のもの")
+	sim.step()
+	var saved: Dictionary = sim._rewind.saves.get(tank, {})
+	_check(sim._rewind.saves.size() == 1 and int(saved.get("holder", -1)) == weak and int(saved.get("caster", -1)) == tank
+		and int(saved.get("skill_type", 0)) == -1 and int(saved.get("native_tick", 0)) == 31,
+		"保存の1件に持ち主・使い手・技の型が入る（%s）" % [[saved.get("holder"), saved.get("caster"), saved.get("skill_type")]])
+	var notes := _until_rewind(sim)
+	_check(notes.size() == 1 and notes[0].source == tank and notes[0].get("holder") == weak and sim.native_tick == 31
+		and sim.alive[weak] == 1 and sim.alive[tank] == 1, "持ち主が倒れたら使い手の保存の時へ1回戻る（%s）" % [notes])
+	_check(sim._rewind.used.has(tank) and not sim._rewind.used.has(weak) and sim._rewind.saves.is_empty(),
+		"もう戻った印は使い手に付く（%s）" % [sim._rewind.used.keys()])
+	_check(not sim.request_rewind_save(tank, weak) and not sim.request_rewind_save(tank) and not sim.rewind_can_save(tank, weak),
+		"戻った使い手は、だれを持ち主にしてももう保存できない")
+	_check(sim.request_rewind_save(weak), "持ち主だった人は自分の保存ができる（使い手で数える）")
+	var swap := _fixture()
+	var s_mover := _leader(swap, 0)
+	var s_archer := _leader(swap, 1)
+	var s_post := _leader(swap, 4)
+	_advance_to(swap, 10)
+	swap.request_rewind_save(s_post, s_archer)
+	swap.step()
+	_check(swap.request_rewind_save(s_post, s_mover), "同じ使い手が別の持ち主で保存し直す")
+	swap.step()
+	_check(swap._rewind.saves.size() == 1 and int(swap._rewind.saves[s_post].holder) == s_mover
+		and int(swap._rewind.saves[s_post].native_tick) == 12 and swap.rewind_holder(s_post) == s_mover,
+		"前の保存（持ち主が弓）は消え、新しい持ち主の1件だけ")
+
+
+# 使い手が倒れても戻らず保存は残る。その後に持ち主が倒れたら戻り、使い手も保存の時の状態で生き返る。
+func _check_caster_falls_first() -> void:
+	var sim := _fixture({"spare": true})
+	if not _check(sim.native.has_method("adjust_unit_hp"), "戦闘コアに体力の変更（段階A）がある"):
+		return
+	var weak := _leader(sim, 2)
+	var tank := _leader(sim, 3)
+	_advance_to(sim, 20)
+	_check(sim.request_rewind_save(weak, tank), "使い手＝弱い的、持ち主＝硬い的で保存を受け付ける")
+	sim.step()
+	var quiet := true
+	while sim.alive[weak] == 1 and sim.native_tick < 3000 and sim.winner == -1:
+		quiet = _step_notes(sim).is_empty() and quiet
+	_check(quiet and sim.alive[weak] == 0 and sim._rewind.saves.has(weak) and sim.rewind_saved(weak),
+		"使い手が倒れても戻らず、保存は残る（刻み %d）" % sim.native_tick)
+	sim.native.adjust_unit_hp(tank, -10000000.0)
+	var notes := _step_notes(sim)
+	_check(notes.size() == 1 and notes[0].source == weak and sim.native_tick == 21 and sim.alive[weak] == 1
+		and sim.alive[tank] == 1 and sim.winner == -1, "持ち主が倒れたら戻り、使い手も生き返る（%s、刻み %d）" % [notes, sim.native_tick])
+
+
+# 持ち主が撤退したら保存を捨てる（戻らず、使い切りにもならない）。
+func _check_holder_withdrawn() -> void:
+	var sim := _fixture()
+	var archer := _leader(sim, 1)
+	var post := _leader(sim, 4)
+	_advance_to(sim, 30)
+	sim.request_rewind_save(post, archer)
+	sim.step()
+	_check(sim._rewind.saves.has(post) and sim.native.withdraw_squad(1), "持ち主（弓）の部隊を撤退させる")
+	var notes := _step_notes(sim)
+	_check(notes.is_empty() and sim._rewound_ticks == 0 and not sim._rewind.saves.has(post) and not sim._rewind.used.has(post),
+		"持ち主が撤退したら保存を捨て、使い手は使い切りにならない")
+
+
+# 保存できない持ち主：別の陣営・建物・倒れた人・範囲外は false。
+func _check_holder_limits() -> void:
+	var sim := _fixture({"tower": true})
+	var weak := _leader(sim, 2)
+	var tank := _leader(sim, 3)
+	var post := _leader(sim, 4)
+	_check(not sim.request_rewind_save(post, weak) and not sim.rewind_can_save(post, weak), "別の陣営の持ち主は保存できない")
+	_check(not sim.request_rewind_save(post, sim.n) and not sim.request_rewind_save(post, 100000), "範囲外の持ち主は保存できない")
+	var fixed: PackedByteArray = sim.native.get_fixed_units()
+	var tower := -1
+	for i in sim.n:
+		if i < fixed.size() and fixed[i] != 0:
+			tower = i
+	_check(tower >= 0 and sim.team[tower] == sim.team[tank] and not sim.request_rewind_save(tank, tower),
+		"建物の持ち主は保存できない（建物 %d）" % tower)
+	while sim.alive[weak] == 1 and sim.native_tick < 3000 and sim.winner == -1:
+		sim.step()
+	_check(sim.alive[weak] == 0 and not sim.request_rewind_save(tank, weak), "倒れた持ち主は保存できない")
+	_check(sim._rewind.saves.is_empty() and sim._rewind.pending.is_empty(), "どれも要求に残らない")
+
+
+# 区切りの後の取り直しは同じ持ち主で行い、持ち主が倒れていれば取り直さない。
+func _check_holder_cuts() -> void:
+	var sim := _fixture()
+	var weak := _leader(sim, 2)
+	var tank := _leader(sim, 3)
+	_steps(sim, 20)
+	sim.request_rewind_save(tank, weak)
+	_steps(sim, 20)
+	sim._rewind_units -= 1
+	sim.step()
+	_check(sim._rewind.last_cut.contains("ユニット・部隊が増えた") and int(sim._rewind.saves[tank].native_tick) == 41
+		and int(sim._rewind.saves[tank].holder) == weak, "区切りの後、同じ持ち主で取り直す")
+	var probe := _fixture({"start": false})
+	while probe.alive[_leader(probe, 2)] == 1 and probe.native_tick < 3000:
+		probe.step()
+	_advance_to(sim, probe.native_tick - 1)
+	sim._rewind_units -= 1
+	var notes := _step_notes(sim)
+	_check(notes.is_empty() and sim.alive[weak] == 0 and sim.alive[tank] == 1 and not sim._rewind.saves.has(tank)
+		and sim._rewind.pending.is_empty() and not sim._rewind.used.has(tank),
+		"区切りと同じ刻みに持ち主が倒れたら戻らず、取り直しもしない（使い手は生きている）")

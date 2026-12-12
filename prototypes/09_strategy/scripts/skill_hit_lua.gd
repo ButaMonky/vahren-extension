@@ -4,6 +4,8 @@
 #   成長⑤d（#1383）：select_units{...}（対象選び）・unit_*（ユニットを読む）・status_apply/remove（状態の要求）。
 #   どれも刻みの外（命中時・補助の技のかけたとき）だけで動く。状態の要求は1回の実行で STATUS_REQUEST_LIMIT まで。
 #   巻き戻し（#1447）：rewind_save()（使い手＝hit_attacker の保存の要求。この刻みの最後に写す）・rewind_saved()（読むだけ）。
+#   持ち主と使い手（#1468 段階C）：rewind_save(u)（持ち主 u・使い手 hit_attacker）・rewind_holder()。戻る直前の Lua
+#   （技の rewind_lua）の中だけ rewind_caster・rewind_fallen_tick・rewind_to_tick。select_units の base = "unit"（base_unit）。
 #   時限の印（#1468 段階B）：timer_set・timer_set_after・timer_clear（要求。巻き戻しでも消えない）・timer_left・timer_now、
 #   印の Lua（技の timer_lua）の中だけ timer_unit・timer_source・timer_name。1回の実行で出せる印の要求は TIMER_REQUEST_LIMIT まで。
 #   発動条件・周期・Luaで選ぶ・ギミックの開始条件の Lua には置かない。
@@ -24,8 +26,9 @@ local set_environment = debug.setupvalue
 local scripts = {}
 local damage, tick, requested, removing, rewind_save
 local attacker, target, read, exp_requests, status_requests
--- 場所（"hit"・"buff"・"timer"）・C++ の刻み・1秒の刻み数・印の下限・動いている印・印の要求（#1468）。
-local place, now, rate, floor_tick, timer_info, timer_requests
+-- 場所（"hit"・"buff"・"timer"・"rewind"）・C++ の刻み・1秒の刻み数・印の下限・動いている印・印の要求・
+-- 戻る直前の値 {持ち主, 使い手, 倒れた刻み, 戻り先の刻み}（#1468）。
+local place, now, rate, floor_tick, timer_info, timer_requests, rewind_info
 local api = {}
 -- 値だけを扱う基本の関数（ファイル・OS・pcall は置かない）。
 for _, name in ipairs({"ipairs", "pairs", "next", "type", "tostring", "tonumber"}) do api[name] = _G[name] end
@@ -100,18 +103,31 @@ local function request_status(id, remove)
 end
 function api.apply_status(id) request_status(id, false) end
 
--- 巻き戻し（#1447）。使い手（hit_attacker）の保存を要求する。保存できるときだけ true を返し、
--- 要求は Lua が正常に終わったあと戦闘側へ渡す（写すのはその刻みの最後）。
-function api.rewind_save()
-    if read == nil or attacker == nil then return false end
-    if read("rewind_can_save", attacker, "") ~= true then return false end
-    rewind_save = true
+-- 巻き戻し（#1447・#1468 段階C）。使い手（hit_attacker）の保存を要求する。持ち主は u（省略なら使い手）。
+-- 保存できるときだけ true を返し、要求は Lua が正常に終わったあと戦闘側へ渡す（写すのはその刻みの最後）。
+-- 戻る直前の Lua の中では必ず false（巻き戻しの途中で新しく保存しても意味がないため）。
+function api.rewind_save(u)
+    if u ~= nil then u = unit_number(u) end
+    if place == "rewind" or read == nil or attacker == nil then return false end
+    if read("rewind_can_save", attacker, u == nil and "" or u) ~= true then return false end
+    rewind_save = u == nil and attacker or u
     return true
 end
 function api.rewind_saved()
     if read == nil or attacker == nil then return false end
-    return read("rewind_saved", attacker, "") == true or rewind_save == true
+    return read("rewind_saved", attacker, "") == true or rewind_save ~= false
 end
+-- 使い手の保存の持ち主の番号。戻る直前の Lua では倒れた持ち主。保存が無ければ nil。
+function api.rewind_holder()
+    if place == "rewind" then return rewind_info[1] end
+    if rewind_save ~= false then return rewind_save end
+    if read == nil or attacker == nil then return nil end
+    return read("rewind_holder", attacker, "")
+end
+-- 戻る直前の Lua だけの値（ほかの場所では nil）。刻みは C++ の刻み。
+function api.rewind_caster() if place == "rewind" then return rewind_info[2] end return nil end
+function api.rewind_fallen_tick() if place == "rewind" then return rewind_info[3] end return nil end
+function api.rewind_to_tick() if place == "rewind" then return rewind_info[4] end return nil end
 function api.remove_status(id) request_status(id, true) end
 
 -- ユニットを読む（#1383 ⑤d）。範囲外の番号・倒れた人は nil（真偽の関数は false）。
@@ -172,7 +188,7 @@ local SELECT_KEYS = {base = "string", base_person = "string", base_mark = "strin
     area = "string", side = "string", in_area = "string", with_status = "string", without_status = "string",
     pick = "string", radius = "number", angle = "number", length = "number", width = "number",
     hp_below = "number", count = "number", include_self = "boolean", skip_affected = "boolean",
-    roles = "list", persons = "list", unit_types = "list"}
+    roles = "list", persons = "list", unit_types = "list", base_unit = "number"}
 local function select_spec(spec)
     if type(spec) ~= "table" then error("select_units には表 {...} を渡してください", 3) end
     if spec.pick == "lua" then error("select_units では pick = \"lua\" は使えません", 3) end
@@ -195,6 +211,17 @@ local function select_spec(spec)
         else
             out[key] = value
         end
+    end
+    -- 基準「指定のユニット」（#1468 段階C）：base = "unit" のときだけ base_unit（0以上の整数）を書く。
+    if out.base == "unit" then
+        if out.base_unit == nil then
+            error("select_units の base = \"unit\" には base_unit（ユニット番号）が要ります", 3)
+        end
+        if out.base_unit ~= out.base_unit or out.base_unit % 1 ~= 0 or out.base_unit < 0 then
+            error("ユニット番号は0以上の整数で指定してください", 3)
+        end
+    elseif out.base_unit ~= nil then
+        error("select_units の base_unit は base = \"unit\" のときだけ書けます", 3)
     end
     return out
 end
@@ -299,8 +326,9 @@ local function timer_list()
     return rows
 end
 
--- context（省略可）：{place = "hit"/"buff"/"timer", now = C++ の刻み, rate = 1秒の刻み数, floor = 印の下限,
---   timer_unit, timer_source, timer_name}。省略したときは今までと同じ動き（印の要求は出ない）。
+-- context（省略可）：{place = "hit"/"buff"/"timer"/"rewind", now = C++ の刻み, rate = 1秒の刻み数, floor = 印の下限,
+--   timer_unit, timer_source, timer_name, rewind_holder, rewind_caster, rewind_fallen_tick, rewind_to_tick}。
+--   省略したときは今までと同じ動き（印の要求は出ない）。
 function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_target, lookup, context)
     local chunk = scripts[id]
     if not chunk then return {effect = "", problem = "命中時のLuaが登録されていません"} end
@@ -310,13 +338,18 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     place, now, rate = context.place or "hit", context.now, context.rate or 30
     floor_tick = context.floor or now
     timer_info, timer_requests = {context.timer_unit, context.timer_source, context.timer_name}, {}
+    rewind_info = {context.rewind_holder, context.rewind_caster, context.rewind_fallen_tick, context.rewind_to_tick}
     set_environment(chunk, 1, environment)
     limit(function() error("命中時のLuaの命令数が多すぎます") end, "", 10000)
     local ok, reason = pcall(chunk)
     limit()
     read = nil
     if not ok then return {effect = "", problem = tostring(reason)} end
-    local rewind = rewind_save and {save = true} or nil
+    local rewind = nil
+    if rewind_save ~= false then
+        rewind = {save = true}
+        if rewind_save ~= attacker then rewind.holder = rewind_save end
+    end
     if removing then
         return {effect = "", remove = requested, problem = "", exp = request_list(), status = status_list(), rewind = rewind,
             timers = timer_list()}
@@ -352,8 +385,11 @@ func compile(id: String, source: String, label := "命中時のLua") -> String:
 #   戻り値の exp：経験値の要求の一覧 [[種類, 値...], ...]（書いた順）。
 #   戻り値の status：状態の要求の一覧 [["apply" か "remove", 番号, 状態ID, 重ね数], ...]（書いた順。無ければ欄なし）。
 #   戻り値の rewind：rewind_save() の要求 {"save": true}（受け付けたときだけ。無ければ欄なし）。
-#   context（#1468）：{"place": "hit"/"buff"/"timer", "now": C++ の刻み, "rate": 1秒の刻み数, "floor": 印の下限（省略で now）,
-#     "timer_unit", "timer_source", "timer_name"（印の Lua だけ）}。空なら今までと同じ（印の要求は出ない）。
+#     rewind_save(u) で持ち主が使い手と別の人のときは {"save": true, "holder": u}（#1468 段階C）。
+#   context（#1468）：{"place": "hit"/"buff"/"timer"/"rewind", "now": C++ の刻み, "rate": 1秒の刻み数,
+#     "floor": 印の下限（省略で now。戻る直前の Lua は戻り先の刻み）, "timer_unit", "timer_source", "timer_name"（印の Lua だけ）,
+#     "rewind_holder", "rewind_caster", "rewind_fallen_tick", "rewind_to_tick"（戻る直前の Lua だけ）}。
+#     空なら今までと同じ（印の要求は出ない）。
 #   戻り値の timers：印の要求 [["set", 番号, 名前, 刻み] か ["clear", 番号, 名前], ...]（書いた順。無ければ欄なし）。
 func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := -1, target := -1,
 		lookup := Callable(), context := {}) -> Dictionary:
@@ -377,6 +413,9 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 	result.erase("rewind")
 	if rewind is Dictionary and rewind.get("save") == true:
 		result["rewind"] = {"save": true}
+		var holder: Variant = rewind.get("holder")
+		if (holder is int or holder is float) and float(holder) >= 0.0 and float(holder) == floorf(float(holder)):
+			result["rewind"]["holder"] = int(holder)
 	var timers := _timer_rows(result.get("timers"))
 	result.erase("timers")
 	if not timers.is_empty():
