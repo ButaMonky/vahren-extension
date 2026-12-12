@@ -295,6 +295,13 @@ func _rebuild() -> void:
 	fly.button_pressed = definition.fly_immune
 	fly.toggled.connect(_set_field.bind("fly_immune", id))
 	_add_row("飛行ユニット", fly)
+	# 踏みとどまる（#1539 段階 H5b）：倒れる代わりに体力1で残り、この状態が1重減る。外したら欄ごと消す。
+	var endure := CheckBox.new()
+	endure.name = "ScenarioEffect_endure"
+	endure.text = "倒れる代わりに体力1で残る（1重減る）"
+	endure.button_pressed = definition.get("endure", false) == true
+	endure.toggled.connect(_set_field.bind("endure", id))
+	_add_row("踏みとどまる", endure)
 	var period := Button.new()
 	period.name = &"ScenarioEffectPeriodLua"
 	period.text = "Luaを書く…" if String(definition.period_lua).is_empty() else "Luaを編集…"
@@ -517,10 +524,13 @@ func _write_number(value: float, input: SpinBox, key: String, id: String) -> voi
 func _set_field(value: Variant, key: String, id: String) -> void:
 	var definition: Dictionary = _definitions().get(id, {})
 	var saved: Variant = int(value) if key == "max_stacks" else value
-	var default: Variant = EffectData.EFFECT_DEFAULTS[key]
+	var default: Variant = EffectData.EFFECT_DEFAULTS.get(key, false)
 	if definition.is_empty() or definition.get(key, default) == saved:
 		return
-	definition[key] = saved
+	if key == "endure" and saved == false:
+		definition.erase(key)
+	else:
+		definition[key] = saved
 	if key == "name":
 		_refresh_list()
 	edited.emit()
