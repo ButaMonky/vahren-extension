@@ -12,6 +12,8 @@ enum Drag { NONE, SCALE_BARS, THUMB }
 var line: Variant
 var _drag := Drag.NONE
 var _offset := 0.0
+var _arrow := 0
+var _repeat := Timer.new()
 
 
 func setup(timeline: Control) -> void:
@@ -21,7 +23,20 @@ func setup(timeline: Control) -> void:
 	line.draw.connect(queue_redraw)
 	var scroll := timeline.get_parent() as ScrollContainer
 	scroll.visibility_changed.connect(func(): visible = scroll.visible)
-	visibility_changed.connect(func(): _drag = Drag.NONE)
+	_repeat.one_shot = true
+	add_child(_repeat)
+	_repeat.timeout.connect(_advance)
+	visibility_changed.connect(_release)
+
+
+# 独立ウィンドウに付け替えた場合も新しい窓でボタンを解放する。
+func _enter_tree() -> void:
+	get_window().focus_exited.connect(_release)
+
+
+func _exit_tree() -> void:
+	_release()
+	get_window().focus_exited.disconnect(_release)
 
 
 # 「全体」など連続倍率のときも最寄りの青い目盛りを示す。
@@ -61,6 +76,22 @@ func _slide(x: float) -> void:
 			line.scroll_to_time((x - TRACK - _offset) / travel * (line.scroll_length() - line._visible_duration()))
 
 
+# 横矢印の押下中は100コマずつ送る。
+func _advance(first := false) -> void:
+	if _arrow == 0:
+		return
+	var before: float = line._view_start
+	line.scroll_to_time(before + _arrow * 100.0 / line.FPS)
+	if not is_equal_approx(before, line._view_start):
+		_repeat.start(0.52 if first else 0.033)
+
+
+func _release() -> void:
+	_repeat.stop()
+	_arrow = 0
+	_drag = Drag.NONE
+
+
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and _drag != Drag.NONE:
 		_slide(event.position.x)
@@ -69,12 +100,13 @@ func _gui_input(event: InputEvent) -> void:
 		var thumb := _thumb()
 		if not event.pressed:
 			_slide(x)
-			_drag = Drag.NONE
+			_release()
 		elif x < line.LABELS:
 			_drag = Drag.SCALE_BARS
 			_slide(x)
 		elif x < TRACK or x >= size.x - RIGHT:
-			line.scroll_to_time(line._view_start + (-100.0 if x < TRACK else 100.0) / line.FPS)
+			_arrow = -1 if x < TRACK else 1
+			_advance(true)
 		elif x >= thumb.position.x and x < thumb.end.x:
 			_drag = Drag.THUMB
 			_offset = x - thumb.position.x

@@ -87,10 +87,20 @@ func _run() -> void:
 	var path := OS.get_environment("VAHREN_BAND_CAPTURE")
 	if not path.is_empty():
 		root.get_texture().get_image().save_png(path)
-	_drag(bar.size.x - 27, bar.size.x - 27)
+	_button(bar.size.x - 27, true)
+	await create_timer(0.1).timeout
+	_button(bar.size.x - 27, false)
 	_check(is_equal_approx(line._view_start, 100.0 / 60), "右矢印で100コマ")
 	_drag(104, 104)
 	_check(is_zero_approx(line._view_start), "左矢印で先頭へ")
+	_button(bar.size.x - 27, true)
+	await create_timer(0.8).timeout
+	_button(bar.size.x - 27, false)
+	var stopped: float = line._view_start
+	_check(stopped > 100.0 / 60, "右矢印を押している間は送り続ける")
+	await create_timer(0.15).timeout
+	_check(line._view_start == stopped, "ボタンを離すと停止")
+	line.scroll_to_time(0.0)
 	var thumb: Rect2 = bar._thumb()
 	_drag(thumb.get_center().x, bar.size.x - 42)
 	_check(is_equal_approx(line._view_start + line._visible_duration(), 45.0), "つまみで最後へ")
