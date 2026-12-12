@@ -327,10 +327,12 @@ class Timeline extends Control:
 	const LABELS := 192.0
 	const ROW_BUTTONS := ["layer.expand", "layer.show", "layer.audio", "layer.lock", "layer.solo"]
 	const BUTTON_WIDTH := 20.0
-	const MARKER_TOP := 28.0
-	const HEADER := 50.0
+	const MARKER_TOP := 15.0
+	const HEADER := 33.0
 	const MARKER_HIT := 7.0
-	const ROW := 24.0
+	# 目印は最初の帯の上余白までつかめる。
+	const MARKER_BOTTOM := HEADER + 3.0
+	const ROW := 32.0
 	const EDGE_HIT := 6.0
 	enum BandHit { OUTSIDE, BODY, LEFT_EDGE, RIGHT_EDGE }
 	const WAVE_BUDGET_USEC := 1600
@@ -609,14 +611,14 @@ class Timeline extends Control:
 
 
 	func _at_seek_handle(point: Vector2) -> bool:
-		if point.x < LABELS or point.y >= HEADER:
+		if point.x < LABELS or point.y >= MARKER_BOTTOM:
 			return false
-		return absf(pixel(workbench.time) - point.x) <= MARKER_HIT \
+		return (point.y < HEADER and absf(pixel(workbench.time) - point.x) <= MARKER_HIT) \
 			or (point.y >= MARKER_TOP and _marker_at(point.x) >= 0)
 
 
 	func _get_tooltip(point: Vector2) -> String:
-		if point.y >= MARKER_TOP and point.y < HEADER:
+		if point.y >= MARKER_TOP and point.y < MARKER_BOTTOM:
 			var index := _marker_at(point.x)
 			if index >= 0:
 				var marker: Dictionary = workbench._markers()[index]
@@ -951,7 +953,7 @@ class Timeline extends Control:
 				return
 			if event.pressed:
 				grab_focus()
-				if event.position.y >= MARKER_TOP and event.position.y < HEADER and _start_marker_drag(event.position.x):
+				if event.position.y >= MARKER_TOP and event.position.y < MARKER_BOTTOM and _start_marker_drag(event.position.x):
 					accept_event()
 					return
 				var hit := _band_hit(event.position)
@@ -1190,24 +1192,74 @@ class Timeline extends Control:
 			var width := minf(_timeline_width(), font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0)
 			var pos := Vector2(LABELS + _timeline_width() - width, HEADER + slot * ROW + 3.0)
 			draw_rect(Rect2(pos, Vector2(width, ROW - 7.0)), Color("#fee095"))
-			draw_string(font, pos + Vector2(5, 14), note, HORIZONTAL_ALIGNMENT_LEFT, width - 6, 13, Color("#19212b"))
+			draw_string(font, pos + Vector2(5, 14), note, HORIZONTAL_ALIGNMENT_LEFT, width - 6, 13, Color("#888888"))
+
+
+	# 実機の時分秒と百分の一秒。先頭からの時刻で目盛の位相を保つ。
+	static func _stamp(at: float) -> String:
+		var ticks := floori(at * 100.0 + 0.00001)
+		return "%02d:%02d:%02d.%02d" % [floori(ticks / 360000.0), floori(ticks / 6000.0) % 60, floori(ticks / 100.0) % 60, ticks % 100]
+
+
+	# 小目盛りは整数コマの約数で区切る。拡大時は毎コマ描く。
+	static func _subdivisions(major: float, pixels: float) -> int:
+		var frames := maxi(1, roundi(major * FPS))
+		for n in range(mini(frames, 10), 1, -1):
+			if frames % n == 0 and major * pixels >= 6 * n:
+				return n
+		return 1
+
+
+	# ラベル間隔は読み取れる幅を確保し、小目盛は1コマ未満にしない。
+	func _draw_clock(font: Font, last: float) -> void:
+		draw_rect(Rect2(0, 0, size.x, HEADER), Color("202020"))
+		draw_rect(Rect2(1, 2, LABELS - 3, HEADER - 5), Color("606060"))
+		draw_rect(Rect2(1, 2, LABELS - 3, HEADER - 5), Color("a0a0a0"), false)
+		draw_string(font, Vector2(1, 21), "Root", HORIZONTAL_ALIGNMENT_CENTER, LABELS - 3, 13)
+		var pixels := _timeline_width() / _visible_duration()
+		var step := RulerScale.interval(pixels, FPS)
+		if step <= 0:
+			return
+		var major := step * maxi(1, ceili(92.0 / (step * pixels)))
+		var divisions := _subdivisions(major, pixels)
+		for i in range(floori(_view_start / major), floori(last / major) + 1):
+			var at := i * major
+			var x := pixel(at)
+			if x >= LABELS - 0.01 and x + 78 <= size.x:
+				draw_string(font, Vector2(x + 1, 13), _stamp(at), HORIZONTAL_ALIGNMENT_LEFT, major * pixels, 12)
+			for j in divisions:
+				var tick := pixel(at + major * j / float(divisions))
+				if tick >= LABELS and tick < size.x:
+					var height := 14 if j == 0 else (9 if j == 5 else 6)
+					draw_line(Vector2(tick, HEADER - height), Vector2(tick, HEADER), Color("909090"))
+
+
+	# 点線は帯の内側へ描き、隣の帯の色を覆わない。
+	func _draw_selection(band: Rect2) -> void:
+		if band.size.x <= 2.0:
+			draw_dashed_line(Vector2(band.position.x + 1, band.position.y), Vector2(band.position.x + 1, band.end.y), Color.WHITE, 1.0, 3.0)
+			return
+		var box := band.grow(-1.0)
+		if not box.has_area():
+			return
+		var left := maxf(LABELS, box.position.x)
+		var right := minf(size.x, box.end.x)
+		if right <= left:
+			return
+		for y in [box.position.y, box.end.y]:
+			draw_dashed_line(Vector2(left, y), Vector2(right, y), Color.WHITE, 1.0, 4.0)
+		for x in [box.position.x, box.end.x]:
+			if x >= LABELS and x < size.x:
+				draw_dashed_line(Vector2(x, box.position.y), Vector2(x, box.end.y), Color.WHITE, 1.0, 4.0)
 
 
 	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, size), Color("#19212b"))
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#888888"))
 		if workbench.shot.is_empty():
 			return
 		var font := get_theme_default_font()
 		var last := _view_start + _visible_duration()
-		for mark in RulerScale.marks(_view_start, last, _timeline_width() / _visible_duration(), FPS):
-			var x := pixel(mark.at)
-			var label: String = mark.text
-			if not label.is_empty():
-				# フレーム（60）と秒を並べて出す。
-				label = "%d  %s" % [roundi(float(mark.at) * FPS), _seconds_text(float(mark.at))]
-			draw_line(Vector2(x, 22), Vector2(x, size.y), Color("#354350"))
-			if not label.is_empty() and x + 5 + font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x <= size.x:
-				draw_string(font, Vector2(x + 3, 18), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#bbcad6"))
+		_draw_clock(font, last)
 		if workbench._display == 1:
 			var track: Dictionary = workbench._current()
 			if not track.is_empty():
@@ -1240,7 +1292,7 @@ class Timeline extends Control:
 				_draw_group_guides(font, last)
 		var cursor := pixel(workbench.time)
 		if cursor >= LABELS and cursor <= size.x:
-			draw_line(Vector2(cursor, 0), Vector2(cursor, size.y), Color("#ffbb6e"), 2.0)
+			draw_line(Vector2(cursor, 0), Vector2(cursor, size.y), Color("#ad5252"), 1.0)
 		if band_row >= 0 and not _band_snap.is_empty():
 			_draw_marker_snap(font)
 
@@ -1260,8 +1312,6 @@ class Timeline extends Control:
 
 	# 目盛りの下に目印を置き、帯と波形の上へ細い目安線を通す。
 	func _draw_markers(font: Font) -> void:
-		draw_rect(Rect2(0, MARKER_TOP, size.x, HEADER - MARKER_TOP), Color("#202c39"))
-		draw_string(font, Vector2(8, HEADER - 6), "目印", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#9aaebd"))
 		var markers: Array = workbench._markers()
 		var selected: int = workbench._marker_index
 		for i in markers.size():
@@ -1305,12 +1355,12 @@ class Timeline extends Control:
 			var top: float = HEADER + slot * ROW
 			var members: Array = item.members
 			var active: bool = workbench.selected in members
-			var shade := Color("#253948") if active else (Color("#202a35") if slot % 2 == 0 else Color("#1d2731"))
+			var shade := Color("#3c4054") if active else Color("#333333")
 			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
 			for i: int in members:
 				var track: Dictionary = tracks[i]
 				var selected: bool = i == workbench.selected
-				var ink := Color("#9adcc7") if selected else Color("#5d9f9b")
+				var ink := Color("#303fd0") if selected else Color("#30399e")
 				var state: String = workbench._preview_state(track)
 				if not state.is_empty():
 					ink = Color("#ffd283") if state == "単独" else Color("#77838a")
@@ -1319,16 +1369,16 @@ class Timeline extends Control:
 					if track.kind == "audio":
 						_draw_audio_band(font, track, band, ink)
 					else:
-						draw_rect(band, Color(ink, 0.55))
+						draw_rect(band, ink)
 					var shown := band.intersection(Rect2(LABELS, top, size.x - LABELS, ROW))
 					if shown.size.x > 18.0:
-						draw_string(font, Vector2(shown.position.x + 4, top + 16), "%s%s%s" % [
+						draw_string(font, Vector2(shown.position.x + 4, top + 21), "%s%s%s" % [
 							"↻ " if track.get("loop", false) else "",
 							"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "",
 							workbench._preview_track_label(track)], 0, shown.size.x - 6, 13,
-							Color("#0f1a20") if track.kind != "audio" else Color.WHITE)
+							Color.WHITE)
 					if selected or workbench._band_selection.has(track.id):
-						draw_rect(band, Color("#ffdf9d"), false, 2.0)
+						_draw_selection(band)
 				if track.get("locked", false):
 					var visible_band := band.intersection(Rect2(LABELS, top, size.x - LABELS, ROW))
 					for x in range(floori(visible_band.position.x), floori(visible_band.end.x) - 6, 8):
@@ -1338,21 +1388,16 @@ class Timeline extends Control:
 					for pair: Array in track.get("keys", {}).get(workbench.channel, []):
 						var at := origin + float(pair[0])
 						if workbench._time_in_track(track, at) and pixel(at) >= LABELS:
-							draw_circle(Vector2(pixel(at), top + 11), 3, Color("#ffdf9d"))
+							draw_circle(Vector2(pixel(at), top + ROW * 0.5), 3, Color("#ffdf9d"))
 				if not workbench._key_selection.is_empty():
-					tracks_by_id[track.id] = [Cuts.key_origin(track), top + 11]
+					tracks_by_id[track.id] = [Cuts.key_origin(track), top + ROW * 0.5]
 			# 左の見出し：段の番号と、段ごとの表示・鍵。
-			draw_rect(Rect2(0, top, LABELS, ROW - 1), shade)
+			draw_rect(Rect2(0, top, LABELS - 1, ROW - 1), shade if active else Color("#404040"))
+			draw_line(Vector2(LABELS - 1, top), Vector2(LABELS - 1, top + ROW), Color("#909090"))
 			var lead: int = item.track
 			if lead >= 0:
 				_draw_row_actions(font, tracks[lead], top, members)
-			var heading := "Layer %d" % int(item.layer)
-			if members.size() == 1:
-				heading += "  " + workbench._preview_track_label(tracks[lead])
-			elif members.size() > 1:
-				heading += "  （%d個）" % members.size()
-			draw_string(font, Vector2(103, top + 17), heading, 0, LABELS - 108, 14,
-				Color.WHITE if lead >= 0 else Color("#6f8291"))
+			draw_string(font, Vector2(103, top + 21), "Layer%d" % int(item.layer), 0, LABELS - 108, 14, Color.WHITE)
 		for row in range(visible.x, visible.y):
 			var item := rows[row]
 			if not String(item.prop).is_empty():
@@ -1377,8 +1422,8 @@ class Timeline extends Control:
 				continue
 			var x := index * BUTTON_WIDTH
 			var box := Rect2(x + 1, top + 3, BUTTON_WIDTH - 2, ROW - 6)
-			draw_rect(box, Color("#34556d") if on[index] else Color("#17212b"))
-			draw_string(font, Vector2(x + 4, top + 17), labels[index], 0, -1, 13,
+			draw_rect(box, Color("#606060") if on[index] else Color("#303030"))
+			draw_string(font, Vector2(x + 4, top + 21), labels[index], 0, -1, 13,
 				Color("#f5d499") if index == 3 and on[index] else Color.WHITE)
 
 
@@ -1446,19 +1491,19 @@ class Timeline extends Control:
 
 
 	func _draw_channel_row(font: Font, track: Dictionary, prop: String, top: float, active: bool) -> void:
-		var shade := Color("#253948") if active else Color("#1a2530")
+		var shade := Color("#3c4054") if active else Color("#333333")
 		draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
 		if pixel(track.end) >= LABELS:
-			draw_line(Vector2(maxf(LABELS, pixel(track.start)), top + 11),
-				Vector2(pixel(track.end), top + 11), Color("#597489"))
-		draw_string(font, Vector2(23, top + 17), workbench._property_title(prop, track.kind, track), 0, LABELS - 35, 14, Color.WHITE)
+			draw_line(Vector2(maxf(LABELS, pixel(track.start)), top + ROW * 0.5),
+				Vector2(pixel(track.end), top + ROW * 0.5), Color("#597489"))
+		draw_string(font, Vector2(23, top + 21), workbench._property_title(prop, track.kind, track), 0, LABELS - 35, 14, Color.WHITE)
 		var keys: Array = track.get("keys", {}).get(prop, [])
 		var origin := Cuts.key_origin(track)
 		for index in keys.size():
 			var at := origin + float(keys[index][0])
 			if not workbench._time_in_track(track, at) or pixel(at) < LABELS:
 				continue
-			var p := Vector2(pixel(at), top + 11)
+			var p := Vector2(pixel(at), top + ROW * 0.5)
 			var marked: bool = workbench._key_selection.has([track.id, prop, float(keys[index][0])])
 			var ink := Color("#ffbb6e") if marked else Color("#9adcc7")
 			if track.get("locked", false):
