@@ -68,22 +68,35 @@ static func neighbor(points: Array[Vector2], from: int, dir: Vector2) -> int:
 
 
 # 点 point（舞台の座標）に当たる項目。重なれば後ろの項目（手前に描かれる）を優先。無ければ -1。
-static func item_at(track: Dictionary, pose: Dictionary, point: Vector2) -> int:
-	var shift := Vector2(float(pose.get("x", 0.0)), float(pose.get("y", 0.0)))
-	var font := float(Choice.filled_properties(track.get("properties", {})).font_size)
+# #1352：shown を渡すと、項目ごとの今出ている見た目（移り変わりの途中ならその時点の x・y・大きさ・回転）
+# で当たりを取る。渡さなければ「ふつう」の見た目。見えている場所だけが選べ、空いた元の場所は当たらない。
+# prefer（今のカーソル）に当たっていれば、重なる手前の項目よりそちらを優先する
+# （カーソルの項目が動いて別の項目に重なっても、ポインターを少し動かしただけで入れ替わらない）。
+static func item_at(track: Dictionary, pose: Dictionary, point: Vector2, shown: Array = [], prefer := -1) -> int:
 	var items: Array = track.get("items", [])
+	if prefer >= 0 and prefer < items.size() and _hits(track, pose, point, shown, prefer):
+		return prefer
 	for index in range(items.size() - 1, -1, -1):
-		var item := Choice.filled_item(items[index])
-		var look: Dictionary = item.looks.normal
-		var size := Vector2(float(item.plate.width), float(item.plate.height))
-		if size.x <= 0.0 or size.y <= 0.0:
-			size = Vector2(maxf(font * String(item.label).length(), font), font * 1.4)
-		var scale := float(look.scale)
-		var center := Vector2(float(look.x), float(look.y)) + shift
-		var local := (point - center).rotated(-deg_to_rad(float(look.rotation))) / scale
-		if absf(local.x) <= size.x * 0.5 + HIT_PADDING and absf(local.y) <= size.y * 0.5 + HIT_PADDING:
+		if _hits(track, pose, point, shown, index):
 			return index
 	return -1
+
+
+# 点 point が項目 index の板（板が無ければ文字の大きさ）に当たるか。
+static func _hits(track: Dictionary, pose: Dictionary, point: Vector2, shown: Array, index: int) -> bool:
+	var shift := Vector2(float(pose.get("x", 0.0)), float(pose.get("y", 0.0)))
+	var font := float(Choice.filled_properties(track.get("properties", {})).font_size)
+	var item := Choice.filled_item(track.items[index])
+	var look: Dictionary = item.looks.normal
+	if index < shown.size() and shown[index] is Dictionary:
+		look = shown[index]
+	var size := Vector2(float(item.plate.width), float(item.plate.height))
+	if size.x <= 0.0 or size.y <= 0.0:
+		size = Vector2(maxf(font * String(item.label).length(), font), font * 1.4)
+	var scale := maxf(float(look.scale), 0.0001)
+	var center := Vector2(float(look.x), float(look.y)) + shift
+	var local := (point - center).rotated(-deg_to_rad(float(look.rotation))) / scale
+	return absf(local.x) <= size.x * 0.5 + HIT_PADDING and absf(local.y) <= size.y * 0.5 + HIT_PADDING
 
 
 # 項目ごとの見た目の移り変わり。「その見た目へ変わる時」の補間と秒（その見た目の easing・duration）で、
