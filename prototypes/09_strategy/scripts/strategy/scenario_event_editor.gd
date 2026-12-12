@@ -80,6 +80,7 @@ var _choice_undo: Array[Dictionary] = []  # 並べ替えの逆操作 {node, from
 var node_index := -1
 var _dialogue_index := 0
 var _voice_preview: AudioStreamPlayer
+var _voice_button: Button  # #1195：選んだ行の［試聴］。鳴っているあいだは［停止］と表示する
 var _events: OptionButton
 var _nodes: ItemList
 var _new_kind: OptionButton
@@ -270,6 +271,14 @@ func _stop_dialogue_voice() -> void:
 	if _voice_preview != null:
 		_voice_preview.stop()
 		_voice_preview.stream = null
+	_show_voice_idle()
+
+
+# #1195：試聴が止まったら、ボタンを押せば再生できる表示へ戻す。
+func _show_voice_idle() -> void:
+	if is_instance_valid(_voice_button):
+		_voice_button.text = "試聴"
+		_voice_button.tooltip_text = ""
 
 # 場面の一覧を作り直す。最初の場面からたどれない場面には印を付ける（#854）。
 # #1167：ほかの演出の部品として使われているだけの場面は ⚠ にせず ◇ を付け、説明で言い分ける。
@@ -852,7 +861,9 @@ func _dialogue_voice_editor(node: Dictionary, lines: Array, line: Dictionary) ->
 	file.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	file.tooltip_text = source
 	_button(row, "音声を選ぶ…", _choose_dialogue_voice.bind(node, lines, line))
-	_button(row, "試聴", _listen_dialogue_voice.bind(source)).disabled = source.is_empty()
+	_voice_button = _button(row, "試聴", _listen_dialogue_voice.bind(source))
+	_voice_button.name = &"ScenarioDialogueVoiceListen"
+	_voice_button.disabled = source.is_empty()
 	_button(row, "解除", func():
 		line.erase("voice")
 		_rebuild()
@@ -885,8 +896,7 @@ func _choose_dialogue_voice(node: Dictionary, lines: Array, line: Dictionary) ->
 
 func _listen_dialogue_voice(source: String) -> void:
 	if _voice_preview != null and _voice_preview.playing:
-		_voice_preview.stop()
-		_voice_preview.stream = null
+		_stop_dialogue_voice()
 		return
 	var sample := Player.load_dialogue_voice(source)
 	if sample == null:
@@ -898,8 +908,13 @@ func _listen_dialogue_voice(source: String) -> void:
 		_voice_preview = AudioStreamPlayer.new()
 		_voice_preview.name = &"ScenarioDialogueVoicePreview"
 		add_child(_voice_preview)
+		# 最後まで流れたら［試聴］に戻す。
+		_voice_preview.finished.connect(_show_voice_idle)
 	_voice_preview.stream = sample
 	_voice_preview.play()
+	if _voice_preview.playing and is_instance_valid(_voice_button):
+		_voice_button.text = "停止"
+		_voice_button.tooltip_text = "もう一度押すと試聴を止めます。"
 
 
 # 台詞から人材の顔を参照するので、配布作品にも同じ素材を一つだけ入れる。
