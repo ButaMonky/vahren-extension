@@ -330,6 +330,24 @@ class Timeline extends Control:
 	var _range_track := ""
 	var _range_prop := ""
 
+	func _ready() -> void:
+		var scroll := get_parent() as ScrollContainer
+		if scroll != null:
+			scroll.get_v_scroll_bar().value_changed.connect(queue_redraw.unbind(1))
+			scroll.resized.connect(queue_redraw)
+
+
+	# 展開済みの表示行を使い、スクロール境界の前後も一行ずつ描く。
+	func _visible_rows(count: int) -> Vector2i:
+		var scroll := get_parent() as ScrollContainer
+		if scroll == null:
+			return Vector2i(0, count)
+		var top := float(scroll.scroll_vertical) - HEADER
+		var first := clampi(floori(top / ROW) - 1, 0, count)
+		var end := clampi(ceili((top + scroll.size.y) / ROW) + 1, first, count)
+		return Vector2i(first, end)
+
+
 	# 同じ素材を使う複数の帯は解析を共有する。押した再生位置は解析に影響しない。
 	func sync_waveforms(tracks: Array) -> void:
 		var next := {}
@@ -924,7 +942,8 @@ class Timeline extends Control:
 	func _draw_bands(font: Font) -> void:
 		var tracks_by_id := {}
 		var tracks: Array = workbench.shot.tracks
-		for slot in rows.size():
+		var visible := _visible_rows(rows.size())
+		for slot in range(visible.x, visible.y):
 			var item := rows[slot]
 			if not String(item.prop).is_empty():
 				continue
@@ -979,7 +998,7 @@ class Timeline extends Control:
 				heading += "  （%d個）" % members.size()
 			draw_string(font, Vector2(103, top + 17), heading, 0, LABELS - 108, 14,
 				Color.WHITE if lead >= 0 else Color("#6f8291"))
-		for row in rows.size():
+		for row in range(visible.x, visible.y):
 			var item := rows[row]
 			if not String(item.prop).is_empty():
 				_draw_channel_row(font, tracks[item.track], item.prop, HEADER + row * ROW,
@@ -1064,10 +1083,11 @@ class Timeline extends Control:
 		return result
 
 	func _draw_channels(font: Font, track: Dictionary) -> void:
-		var index := 0
-		for prop: String in workbench._current_channels():
+		var channels: Array = workbench._current_channels()
+		var visible := _visible_rows(channels.size())
+		for index in range(visible.x, visible.y):
+			var prop: String = channels[index]
 			_draw_channel_row(font, track, prop, HEADER + index * ROW, workbench.channel == prop)
-			index += 1
 
 
 	func _draw_channel_row(font: Font, track: Dictionary, prop: String, top: float, active: bool) -> void:
