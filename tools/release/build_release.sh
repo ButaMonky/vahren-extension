@@ -7,13 +7,52 @@
 #   game/                       … このリポジトリの prototypes/09_strategy（試験・道具・C++ の元は除く）
 # 使い方：tools/release/build_release.sh <Godot の Windows 版 zip> [出力先フォルダー]
 # 作業用の環境（Linux）で動かす。中で godot（Linux 版）を使って取り込み（.godot/imported）を作る。
+# VAHREN_AUDIO_DECODER_BUNDLE を指定すると、組み立て済みの音声デコーダーを使う。
 set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+AUDIO_DECODER_BUILDER="$ROOT/tools/release/build_audio_decoder.sh"
+AUDIO_DECODER_TMP=""
+AUDIO_SOURCE_FILES=(ffmpeg-9.1.tar.xz COPYING.LGPLv2.1 BUILD.txt build_audio_decoder.sh)
+
+# 自分で組み立てた場合だけ一時フォルダーを片付ける。
+cleanup_audio_decoder() {
+    if [[ -n "$AUDIO_DECODER_TMP" ]]; then rm -rf -- "$AUDIO_DECODER_TMP"; fi
+}
+trap cleanup_audio_decoder EXIT
+
+prepare_audio_decoder() {
+    AUDIO_DECODER_BUNDLE="${VAHREN_AUDIO_DECODER_BUNDLE:-}"
+    if [[ -z "$AUDIO_DECODER_BUNDLE" ]]; then
+        AUDIO_DECODER_TMP="$(mktemp -d "${TMPDIR:-/tmp}/vahren-audio-decoder.XXXXXX")"
+        AUDIO_DECODER_BUNDLE="$AUDIO_DECODER_TMP/bundle"
+        bash "$AUDIO_DECODER_BUILDER" "$AUDIO_DECODER_BUNDLE"
+    fi
+    bash "$AUDIO_DECODER_BUILDER" --verify-bundle "$AUDIO_DECODER_BUNDLE"
+}
+
+stage_audio_decoder() {
+    local game="$1" asset
+    mkdir -p -- "$game/bin/audio_decode" "$game/licenses/ffmpeg"
+    install -m 755 -- "$AUDIO_DECODER_BUNDLE/ffmpeg.exe" "$game/bin/audio_decode/ffmpeg.exe"
+    for asset in "${AUDIO_SOURCE_FILES[@]}"; do
+        install -m 644 -- "$AUDIO_DECODER_BUNDLE/source/$asset" "$game/licenses/ffmpeg/$asset"
+    done
+}
+
+# 配布ZIPを作らず、同じ配置だけをWindowsの再生試験へ渡す。
+if [[ "${1:-}" == --stage-audio-decoder ]]; then
+    GAME_DIR="${2:?音声デコーダーを配置するゲームフォルダーを指定してください}"
+    prepare_audio_decoder
+    stage_audio_decoder "$GAME_DIR"
+    exit 0
+fi
+
 GODOT_WIN_ZIP="${1:?Godot_v4.7.2-stable_win64.exe.zip を指定してください}"
 OUT="${2:-$(pwd)/build/release}"
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 VERSION="$(cd "$ROOT" && git describe --always --dirty)"
 NAME="vahren-extension-${VERSION}"
 STAGE="$OUT/$NAME"
+prepare_audio_decoder
 rm -rf "$STAGE" && mkdir -p "$STAGE/game" "$STAGE/godot"
 
 # 1) 作品のフォルダー（リポジトリに入っているファイルだけ。手元の曲などは入らない）
@@ -29,6 +68,7 @@ cp "$T/signalsmith/LICENSE_linear.txt" "$STAGE/game/licenses/signalsmith_linear.
 cp "$T/bullet/LICENSE.txt" "$STAGE/game/licenses/bullet.txt"
 cp "$STAGE/game/addons/luaAPI/LICENSE" "$STAGE/game/licenses/luaAPI.txt"
 (cd "$STAGE/game" && rm -rf tests tools native *.bat recent.json data/audio/local)
+stage_audio_decoder "$STAGE/game"
 
 # 2) 取り込み（.godot/imported）を作っておく。無いと起動時に絵が読めない。
 godot --headless --path "$STAGE/game" --import > "$OUT/import.log" 2>&1 || true

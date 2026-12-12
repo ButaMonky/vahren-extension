@@ -3,9 +3,13 @@
 extends RefCounted
 
 const FrameClip := preload("res://scripts/strategy/cutscene_frame_clip.gd")
-const EXTENSIONS := ["gif", "mp4", "webm", "mov", "ogv", "mkv"]
-const INPUT_FORMATS := {"gif": "gif", "mp4": "mov", "webm": "matroska", "mov": "mov",
-	"ogv": "ogg", "mkv": "matroska"}
+const INPUT_FORMATS := {
+	"gif": "gif", "mp4": "mov", "webm": "matroska", "mov": "mov", "ogv": "ogg", "mkv": "matroska",
+	"avi": "avi", "divx": "avi", "wmv": "asf", "asf": "asf", "flv": "flv", "f4v": "mov",
+	"3gp": "mov", "3g2": "mov", "m4v": "mov", "mpg": "mpeg", "mpeg": "mpeg", "vob": "mpeg",
+	"ts": "mpegts", "mts": "mpegts", "m2ts": "mpegts", "m2t": "mpegts", "m1v": "mpegvideo",
+	"m2v": "mpegvideo", "mxf": "mxf", "dv": "dv", "rm": "rm", "rmvb": "rm",
+}
 const IMPORT_ROOT := "user://cutscene_imports"
 const FOLDER_PREFIX := "clip_"
 const MARKER := ".cutscene-import"
@@ -39,7 +43,7 @@ static func read(source: String, is_cancelled := Callable()) -> Dictionary:
 		return _failure(DECODE_PROBLEM)
 	if input_bytes > MAX_INPUT_BYTES:
 		return _failure(LIMIT_PROBLEM)
-	var options := _input_options(extension)
+	var options := _input_options(extension, path)
 	var probe_args := PackedStringArray(["-v", "error"])
 	probe_args.append_array(options)
 	probe_args.append_array(PackedStringArray(["-threads", "1", "-max_pixels", str(MAX_SIDE * MAX_SIDE),
@@ -110,11 +114,17 @@ static func discard(folder: String) -> void:
 
 
 # 拡張子で入力形式を固定する。読める入力プロトコルもローカルファイルに絞る。
-static func _input_options(extension: String) -> PackedStringArray:
+static func _input_options(extension: String, path: String) -> PackedStringArray:
+	var format: String = INPUT_FORMATS[extension]
+	if extension == "m4v":
+		# M4V は MP4 コンテナーのほか、MPEG-4 映像だけのファイルにも使われる。
+		var file := FileAccess.open(path, FileAccess.READ)
+		if file != null and file.get_buffer(3) == PackedByteArray([0x00, 0x00, 0x01]):
+			format = "m4v"
 	var options := PackedStringArray(["-protocol_whitelist", "file", "-max_streams", "16",
 		"-probesize", "8388608", "-analyzeduration", "5000000", "-max_probe_packets", "512",
 		"-max_alloc", "67108864",
-		"-f", INPUT_FORMATS[extension]])
+		"-f", format])
 	if extension == "gif":
 		options.append_array(PackedStringArray(["-ignore_loop", "1", "-min_delay", "1"]))
 	return options

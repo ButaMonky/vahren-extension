@@ -1,25 +1,44 @@
-# 戦場に埋め込まれた画像の破損を、拠点単位の修復と移設後の読込で照合する。
+# 戦場に埋め込まれた背景・立ち絵の破損を、拠点単位の修復と移設後の読込で照合する。
 extends "res://tests/editor_issue_1137_map_asset_repair.gd"
 
 const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 
 
 func _run() -> void:
-	_folder = ProjectSettings.globalize_path("user://battle-image-repair-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	await _run_kind("background", "png")
+	await _run_kind("background", "jpg")
+	await _run_kind("portrait", "webp")
+	print("戦場の埋め込み画像の修復　成功 %d、失敗 %d" % [_ok, _ng])
+	quit(int(_ng != 0))
+
+
+# 背景と立ち絵を別々の作品にして、どちらも拠点単位の修復から再配布まで通す。
+func _run_kind(kind: String, extension: String) -> void:
+	_folder = ProjectSettings.globalize_path("user://battle-image-repair-%s-%d-%d" % [
+		kind, OS.get_process_id(), Time.get_ticks_usec()])
 	DirAccess.make_dir_recursive_absolute(_folder)
 	var map_path := _folder.path_join("field.json")
 	var broken := _folder.path_join("共有.png")
 	var good := _folder.path_join("正常.png")
-	var replacement := _folder.path_join("交換.png")
+	var replacement := _folder.path_join("交換." + extension)
+	var invalid := _folder.path_join("壊れた交換." + extension)
 	_write(broken, "not a PNG")
+	_write(invalid, "not an image")
 	var image := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
 	image.fill(Color.ROYAL_BLUE)
 	_check(image.save_png(good) == OK, "同じ演出の正常な帯のPNGを作る")
 	image.fill(Color.GREEN)
-	_check(image.save_png(replacement) == OK, "差し替え用のPNGを作る")
+	var saved_image: Error
+	match extension:
+		"jpg": saved_image = image.save_jpg(replacement)
+		"webp": saved_image = image.save_webp(replacement)
+		_: saved_image = image.save_png(replacement)
+	_check(saved_image == OK, "差し替え用の%sを作る" % extension.to_upper())
+	var signal_track := _track("signal_board", "./共有.png")
+	signal_track.kind = kind
 	var map: Dictionary = Loader.load_json("res://data/maps/town_workshop_bridge.json")
 	map.gimmick_scripts = {"canal_warning": {"tracks": [{"type": "cutscene", "shot": {
-		"duration": 1.0, "tracks": [_track("signal_board", "./共有.png"), _track("other_image", "./正常.png")],
+		"duration": 1.0, "tracks": [signal_track, _track("other_image", "./正常.png")],
 	}}]}}
 	_write(map_path, JSON.stringify(map))
 	var map_hash := FileAccess.get_sha256(map_path)
@@ -46,24 +65,28 @@ func _run() -> void:
 			"関連する拠点と帯が分かり、破損を欠落と区別できる")
 		_check(not editor.doc.repair_embedded_map_asset(first, broken, false) and east.maps.default == map_path,
 			"交換候補が壊れている場合は元の参照を維持する")
+		_check(not editor.doc.repair_embedded_map_asset(first, invalid, false) and east.maps.default == map_path,
+			"拡張子が対応形式でも画像の中身が壊れていれば拒む")
 		await _replace(editor, list, rows[0], replacement, false)
-		_check(east.maps.default != map_path and west.maps.default == map_path, "選んだ拠点の地図コピーだけを更新する")
+		if not _check(east.maps.default != map_path and west.maps.default == map_path,
+				"選んだ拠点の地図コピーだけを更新する"):
+			editor.free()
+			return
 		_check(FileAccess.get_sha256(map_path) == map_hash and FileAccess.get_sha256(broken) == broken_hash,
 			"元の地図と壊れた画像を上書きしない")
 		var tracks := _image_tracks(Loader.load_json(east.maps.default))
-		_check(tracks[0].source == replacement and tracks[1].source == good, "正常な別の画像帯はそのまま")
+		_check(tracks[0].kind == kind and tracks[0].source == replacement and tracks[1].source == good,
+			"選んだ画像帯だけに%sを設定し、正常な画像帯はそのまま" % extension.to_upper())
 		_check(editor.doc.export_portable(out) != OK, "破損がある共有先を残した状態では配布できない")
 		rows = _map_rows(list)
 		if _check(rows.size() == 1 and list.get_item_metadata(rows[0]).id == second.id, "再検査には残りの拠点だけが出る"):
 			await _replace(editor, list, rows[0], replacement, false)
 			_check(_map_rows(list).is_empty(), "両拠点を直せば指摘が消える")
-			_verify_moved_package(editor.doc, out, good, replacement)
+			_verify_moved_package(editor.doc, out, good, replacement, kind)
 	editor.free()
-	print("戦場の埋め込み画像の修復　成功 %d、失敗 %d" % [_ok, _ng])
-	quit(int(_ng != 0))
 
 
-func _verify_moved_package(doc, out: String, good: String, replacement: String) -> void:
+func _verify_moved_package(doc, out: String, good: String, replacement: String, kind: String) -> void:
 	var saved := _folder.path_join("fixed.json")
 	var reopened := Document.new()
 	_check(doc.save(saved) == OK and reopened.open(saved) == OK, "修復した作品を保存して厳格に再読込する")
@@ -85,9 +108,9 @@ func _verify_moved_package(doc, out: String, good: String, replacement: String) 
 	var canvas := Canvas.new()
 	var fixed: Texture2D = canvas._texture(tracks[0].source)
 	var unchanged: Texture2D = canvas._texture(tracks[1].source)
-	_check(String(tracks[0].source).begins_with(moved + "/") and fixed != null
+	_check(tracks[0].kind == kind and String(tracks[0].source).begins_with(moved + "/") and fixed != null
 		and FileAccess.get_sha256(tracks[0].source) == FileAccess.get_sha256(replacement + ".offline"),
-		"移設先の戦場から修復したPNGを演出の画像読込で開く")
+		"移設先の戦場から修復した%sを演出の画像読込で開く" % replacement.get_extension().to_upper())
 	_check(String(tracks[1].source).begins_with(moved + "/") and unchanged != null
 		and FileAccess.get_sha256(tracks[1].source) == FileAccess.get_sha256(good + ".offline"),
 		"同じ戦場の正常な帯も移設先に残る")

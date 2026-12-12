@@ -5,6 +5,7 @@ const BATTLE_SWITCH_SLOT := "battle_map_switch"
 const Rig := preload("res://scripts/motion_rig.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Canvas := preload("cutscene_canvas.gd")
+const AUDIO_REPLACEMENT_PROBLEM := "開ける音声を選んでください（WAV・OGG・MP3・FLAC・AAC・M4A・Opusなど）。"
 const Cuts := preload("cutscene_sample.gd")
 const Composition := preload("cutscene_composition.gd")
 const Timing := preload("cutscene_timeline_diagnostics.gd")
@@ -255,7 +256,7 @@ static func _exists(path: String, kind: String) -> bool:
 	if kind == "gpu_font":
 		return Cuts.Gpu.load_font(path) != null
 	if kind == "dialogue_audio":
-		return Canvas.load_audio(path) != null
+		return Canvas.probe_audio_length(path) >= 0.0
 	if FileAccess.file_exists(path):
 		return true
 	if kind == "image":
@@ -508,7 +509,7 @@ func replace_missing(data: Dictionary, root: String, issue: Dictionary, replacem
 		problem = "帯に鍵がかかっています。鍵を外してから素材を選び直してください。"
 		return false
 	var stored := ProjectSettings.localize_path(ProjectSettings.globalize_path(replacement).simplify_path())
-	problem = replacement_problem(selected.kind, stored)
+	problem = _replacement_use_problem(selected, stored)
 	if not problem.is_empty():
 		return false
 	var matches: Array[Dictionary] = []
@@ -518,6 +519,16 @@ func replace_missing(data: Dictionary, root: String, issue: Dictionary, replacem
 				and ref.kind == selected.kind and ref.has("rig_source") == selected.has("rig_source")
 				and _asset_key(_source_path(ref)) == _asset_key(_source_path(selected))):
 			matches.append(ref)
+	if replace_all and supports_cutscene_images(selected) and stored.get_extension().to_lower() != "png":
+		var original := _asset_key(_source_path(selected))
+		for ref: Dictionary in uses:
+			var png_only_use: bool = (ref.kind in ["image", "frame_png"]
+				and ref.route != "repair_embedded" and not supports_cutscene_images(ref)
+				and (not respect_lock or not ref.get("track_locked", false))
+				and _asset_key(_source_path(ref)) == original)
+			if png_only_use:
+				problem = "同じ画像を使うPNG専用の欄があります。一括置換を外して選び直してください。"
+				return false
 	if selected.has("rig_source"):
 		return _replace_rig_images(matches, stored, staged)
 	for ref: Dictionary in matches:
@@ -548,11 +559,11 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 	if not problem.is_empty():
 		return false
 	var stored := ProjectSettings.localize_path(ProjectSettings.globalize_path(replacement).simplify_path())
-	problem = replacement_problem(issue.kind, stored)
-	if not problem.is_empty():
-		return false
 	var sheet := {}
 	if issue.has("sheet_field"):
+		problem = replacement_problem(issue.kind, stored)
+		if not problem.is_empty():
+			return false
 		sheet = _prepare_bundled_sheet(parsed, path, issue, stored)
 		if sheet.is_empty():
 			return false
@@ -572,12 +583,18 @@ func replace_embedded_source(data: Dictionary, issue: Dictionary, replacement: S
 				return false
 		if sheet.is_empty() and ref.slot == issue.slot and ref.kind == "rig" and issue.has("rig_slot") \
 				and _asset_key(source) == _asset_key(issue.rig_source):
+			problem = replacement_problem(issue.kind, stored)
+			if not problem.is_empty():
+				return false
 			if not _repair_embedded_rig_part(ref, source, issue, stored, staged_motion):
 				return false
 			found = true
 		elif sheet.is_empty() and ref.slot == issue.slot and ref.kind == issue.kind and _asset_key(source) == _asset_key(issue.path) \
 				and (not _exists(source, ref.kind) or _embedded_audio_state(ref, source, audio_checks) != Timing.AUDIO_READABLE
 					or _embedded_image_unreadable(ref, source, image_checks)):
+			problem = _replacement_use_problem(ref, stored)
+			if not problem.is_empty():
+				return false
 			ref.owner[ref.key] = stored
 			found = true
 		elif relative:
@@ -739,6 +756,19 @@ static func _asset_key(path: String) -> String:
 	return absolute.to_lower() if OS.get_name() == "Windows" else absolute
 
 
+# 背景と立ち絵の画像本体に限って、演出の画像選択と同じ形式を使える。
+static func supports_cutscene_images(ref: Dictionary) -> bool:
+	return ref.get("kind") == "image" and ref.get("field") == "source" \
+		and ref.get("track_kind") in ["background", "portrait"] and not ref.has("rig_slot")
+
+
+# 現在の参照欄を確かめてから、その欄で使える画像として開く。
+func _replacement_use_problem(ref: Dictionary, path: String) -> String:
+	if supports_cutscene_images(ref):
+		return Canvas.asset_problem("background", path)
+	return replacement_problem(ref.kind, path)
+
+
 # 実際の下見と同じデコーダーで、差し替え元を検査する。
 func replacement_problem(kind: String, path: String) -> String:
 	if not FileAccess.file_exists(path):
@@ -750,8 +780,10 @@ func replacement_problem(kind: String, path: String) -> String:
 			if not _png_signature(path) or Rig.read_image(path, path) == null:
 				return "開けるPNG画像を選んでください。"
 		"audio":
-			if Canvas.load_audio(path) == null:
-				return "開けるWAV・OGG・MP3の音声を選んでください。"
+			if Canvas.missing_audio_decoder(path):
+				return Canvas.ExternalAudio.MISSING_PROBLEM
+			if Canvas.probe_audio_length(path) < 0.0:
+				return AUDIO_REPLACEMENT_PROBLEM
 		"gpu_font":
 			if Cuts.Gpu.load_font(path) == null:
 				return "開けるTTF・OTF・TTCの書体を選んでください。"
@@ -1048,13 +1080,13 @@ static func _shot_fields(out: Array[Dictionary], shot: Dictionary, parent: Dicti
 		var context := parent.duplicate()
 		context.slot = "%s/%d/%s" % [parent.slot, index, track.get("id", "")]
 		context.track = index if depth == 0 else parent.track
+		context.track_kind = track.get("kind")
 		if context.has("track_path"):
 			if not track.get("id") is String or String(track.id).is_empty():
 				continue
 			context.track_path = parent.track_path.duplicate()
 			context.track_path.append(track.id)
 			context.track_identity = Composition.UseIdentity.new(track)
-			context.track_kind = track.get("kind")
 			context.track_locked = parent.get("track_locked", false) or track.get("locked", false) == true
 		context.label = "%s／帯「%s」" % [parent.label, track.get("title", track.get("id", index + 1))]
 		var kind: String = track.kind if track.get("kind") is String else ""

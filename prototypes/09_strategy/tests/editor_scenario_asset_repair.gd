@@ -20,6 +20,10 @@ func _run() -> void:
 	node_added.connect(_use_inner_file_dialog)
 	_bridge = root.get_node("Bridge")
 	_folder = ProjectSettings.globalize_path("user://scenario-asset-repair-check-%d" % Time.get_ticks_usec())
+	if "--image-formats" in OS.get_cmdline_user_args():
+		await _run_image_repair()
+		_finish("作品の検査からJPEG背景とWebP立ち絵を修復")
+		return
 	if "--media" in OS.get_cmdline_user_args():
 		await _run_media_repair()
 		_finish("欠落した演出素材の画面修復と下見")
@@ -291,6 +295,150 @@ func _capture(filename: String) -> void:
 		return
 
 # 演出用の試験では、持ち運び版の素材を欠けた状態から実際の編集窓で直す。
+func _run_image_repair() -> void:
+	var replacement := _folder.path_join("replacement")
+	for dir in [replacement, _folder.path_join("work"), _folder.path_join("out")]:
+		DirAccess.make_dir_recursive_absolute(dir)
+	var original := _folder.path_join(SCENARIO_FILE)
+	var jpeg := replacement.path_join("背景.jpg")
+	var webp := replacement.path_join("立ち絵.webp")
+	var png := replacement.path_join("マスク.png")
+	var bitmap := Image.create_empty(8, 8, false, Image.FORMAT_RGB8)
+	bitmap.fill(Color.RED)
+	var jpeg_result := bitmap.save_jpg(jpeg)
+	bitmap.fill(Color.BLUE)
+	if not _check(jpeg_result == OK and bitmap.save_webp(webp) == OK and _media_png(png, Color.WHITE)
+			and _image_repair_project(original), "マスク・コマと共有する欠落画像および実形式の代替画像を用意する"):
+		return
+	var before := FileAccess.get_sha256(original)
+	var hashes := [FileAccess.get_sha256(jpeg), FileAccess.get_sha256(webp), FileAccess.get_sha256(png)]
+	var game := await _title()
+	var editor := _show_strategy_editor(game)
+	if editor == null or not await _open_project(editor, original):
+		return
+	for attempt: Dictionary in [
+		{"track": 0, "field": "source", "path": jpeg, "filter": "jpg", "all": true, "accept": false},
+		{"track": 0, "field": "source", "path": jpeg, "filter": "jpg", "all": false, "accept": true},
+		{"track": 1, "field": "source", "path": webp, "filter": "webp", "all": true, "accept": false},
+		{"track": 1, "field": "source", "path": webp, "filter": "webp", "all": false, "accept": true},
+		{"track": 1, "field": "mask", "path": webp, "filter": "png", "all": false, "accept": false},
+		{"track": 1, "field": "mask", "path": png, "filter": "png", "all": false, "accept": true},
+		{"track": 2, "field": "frame/0", "path": png, "filter": "png", "all": false, "accept": true},
+	]:
+		if not await _repair_image_from_inspector(editor, attempt):
+			return
+	if not _check(editor.doc.asset_issues().is_empty() and FileAccess.get_sha256(original) == before,
+			"四箇所を直して作品の検査から欠落が消え、元の作品は変わらない"):
+		return
+	var moved := await _save_and_move_media(editor, replacement)
+	if moved.is_empty():
+		return
+	var reopened := RepairDocument.new()
+	if not _check(reopened.open(moved) == OK, "代替画像を外した移設先で修復済み作品を開ける"):
+		return
+	var tracks: Array = reopened.data.events[0].nodes[0].shot.tracks
+	var paths: Array[String] = [tracks[0].source, tracks[1].source, tracks[1].mask.source, tracks[2].frame_clip.images[0].source]
+	var extensions := ["jpg", "webp", "png", "png"]
+	hashes.append(hashes[2])
+	for i in paths.size():
+		var asset := ProjectSettings.globalize_path(paths[i]).simplify_path()
+		_check(asset.begins_with(moved.get_base_dir().path_join("assets") + "/")
+			and asset.get_extension() == extensions[i] and FileAccess.get_sha256(asset) == hashes[i],
+			"移設した同梱画像 %s が拡張子とバイト列を保つ" % extensions[i])
+
+
+# 背景とマスクで一つ、立ち絵とコマでもう一つの欠落画像を参照する。
+func _image_repair_project(path: String) -> bool:
+	var data: Dictionary = Loader.load_json("res://data/strategy/city_workshop.json")
+	data.name = "演出画像の修復見本"
+	var background := _media_track("opening_bg", "background", "")
+	background.source = _folder.path_join("背景とマスク.png")
+	var portrait := _media_track("figure", "portrait", "")
+	portrait.source = _folder.path_join("立ち絵とコマ.png")
+	portrait.mask = {"kind": "png_alpha", "source": background.source}
+	var frames := {"id": "animation", "kind": "frame_clip", "start": 0.0, "end": 1.0,
+		"frame_clip": {"world": "", "id": "frame-one", "name": "試験のコマ", "frames": 1, "fps": 1,
+			"images": [{"source": portrait.source}]}}
+	data.intro_events = {"blue": "media"}
+	data.events = [{"id": "media", "name": "素材の試験", "start": "first", "nodes": [
+		{"id": "first", "title": "最初の場面", "kind": "shot", "next": "end",
+			"shot": {"duration": 1.0, "tracks": [background, portrait, frames]}},
+		{"id": "end", "title": "終わり", "kind": "end", "text": "再生を終えた。"},
+	]}]
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(JSON.stringify(data))
+	file.flush()
+	return file.get_error() == OK
+
+
+func _repair_image_from_inspector(editor: Control, attempt: Dictionary) -> bool:
+	if not _check(_press(editor, "作品の検査…"), "通常の作品検査を開く"):
+		return false
+	await process_frame
+	var inspector: Control = editor._project_issues
+	if not _check(inspector.is_visible_in_tree(), "通常の作品検査の下欄を確認する"):
+		return false
+	var list := inspector.find_child("StrategyProjectIssues", true, false) as ItemList
+	if not _check(list != null, "作品の検査で使用箇所の一覧を確認する"):
+		return false
+	var row := -1
+	for i in list.item_count:
+		var issue: Dictionary = list.get_item_metadata(i)
+		if issue.get("node") == "first" and issue.get("track") == attempt.track and issue.get("field") == attempt.field:
+			row = i
+			break
+	if not _check(row >= 0, "検査に修復対象の帯 %d の %s が載る" % [attempt.track, attempt.field]):
+		return false
+	list.select(row)
+	list.item_selected.emit(row)
+	if not _check(_press(inspector, "問題の場所へ"), "通常の検査結果から演出の修復を開く"):
+		return false
+	await process_frame
+	var event_editor := _media_event_editor(editor)
+	var dialog := _window(editor, "演出素材の修復")
+	if not _check(event_editor != null and event_editor._shot.selected == attempt.track and dialog != null,
+			"対象の帯と演出素材の修復画面に移動する"):
+		return false
+	var all := dialog.find_child("RepairAssetAll", true, false) as CheckButton
+	if not _check(all != null and not all.button_pressed, "一括差し替えの初期値はオフ"):
+		return false
+	all.button_pressed = attempt.all
+	var original: Array = editor.doc.data.events[0].nodes[0].shot.tracks.duplicate(true)
+	if not _check(_press(dialog, "素材を選び直す…"), "既存の素材選択を開く"):
+		return false
+	await process_frame
+	var chooser := _last_file(dialog)
+	var pattern := "*." + String(attempt.filter)
+	if not _check(chooser != null and pattern in ",".join(chooser.filters)
+			and (attempt.filter != "png" or not "*.webp" in ",".join(chooser.filters)),
+			"素材選択で %s を案内し、マスクとコマはPNGに限る" % pattern):
+		return false
+	chooser.file_selected.emit(attempt.path)
+	await process_frame
+	await process_frame
+	var tracks: Array = editor.doc.data.events[0].nodes[0].shot.tracks
+	if attempt.accept:
+		if attempt.field == "mask":
+			original[attempt.track].mask.source = attempt.path
+		elif attempt.field == "frame/0":
+			original[attempt.track].frame_clip.images[0].source = attempt.path
+		else:
+			original[attempt.track].source = attempt.path
+		if not _check(_window(editor, "演出素材の修復") == null and tracks == original,
+				"個別修復では対象の使用箇所だけを更新する"):
+			return false
+	else:
+		var error := dialog.find_child("RepairAssetError", true, false) as Label
+		if not _check(dialog.visible and error != null and not error.text.is_empty() and tracks == original,
+				"PNG専用のマスクやコマに非PNGが及ぶ差し替えは、どの参照も変えずに拒否する"):
+			return false
+		dialog.get_ok_button().pressed.emit()
+		await process_frame
+	return _check(_press(event_editor, "地図に戻る"), "既存のイベント画面から戦略地図に戻る")
+
+
 func _run_media_repair() -> void:
 	var source := _folder.path_join("broken")
 	var replacement := _folder.path_join("replacement")
@@ -476,7 +624,7 @@ func _save_and_move_media(editor: Control, replacement: String) -> String:
 	if not _check(folders.size() == 1 and DirAccess.rename_absolute(output.path_join(folders[0]), moved) == OK
 			and DirAccess.rename_absolute(replacement, _folder.path_join("退避した素材")) == OK
 			and not DirAccess.dir_exists_absolute(replacement),
-			"書き出した作品を移動し、差し替えに使った元の素材を外す"):
+			"書き出した作品を移動し、差し替えに使った元の素材を外す (%s)" % editor._status.text):
 		return ""
 	return moved.path_join(SCENARIO_FILE)
 
