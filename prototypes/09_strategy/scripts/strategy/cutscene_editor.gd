@@ -3611,22 +3611,78 @@ func _select_key_range(a: float, b: float, add: bool, only_track := "", only_pro
 	_timeline.queue_redraw()
 
 
-func _copy_bands() -> void:
+# 現在の帯が複数選択に含まれるときだけ、まとめて操作する。
+func _command_band_ids() -> Dictionary:
 	var track := _current()
-	if track.is_empty():
-		return
-	var ids := _band_selection if _band_selection.has(track.id) else {track.id: true}
+	if track.is_empty() or track.get("locked", false):
+		return {}
+	return _band_selection if _band_selection.has(track.id) else {track.id: true}
+
+
+func _copy_bands() -> void:
+	var bands := BandClipboard.capture(shot, _command_band_ids())
+	if not bands.is_empty():
+		_store_bands(bands)
+		_show_track_status("帯を %d 本コピーしました。" % bands.size())
+
+
+func _store_bands(bands: Array[Dictionary]) -> void:
 	_band_source = shot
 	_band_origin = _origin.duplicate()
-	_band_clipboard = BandClipboard.capture(shot, ids)
-	_last_copy_was_bands = not _band_clipboard.is_empty()
-	if _last_copy_was_bands:
-		_show_track_status("帯を %d 本コピーしました。" % _band_clipboard.size())
+	_band_clipboard = bands
+	_last_copy_was_bands = true
+
+
+# 参照の残る土台などを取り除けないときは、元のコピーも選択も維持する。
+func _remove_bands(cut: bool) -> void:
+	var ids := _command_band_ids()
+	if ids.is_empty():
+		return
+	var draft := shot.duplicate()
+	draft.tracks = shot.tracks.filter(func(t: Dictionary) -> bool:
+		return not ids.has(t.id) or t.get("locked", false))
+	if shot.tracks.size() - draft.tracks.size() != ids.size():
+		_show_track_status("鍵のかかっていない帯を選び直してください。")
+		return
+	# 骨の設定は形式だけでなく、残る粒子から取り除く立ち絵への参照も調べる。
+	for remaining: Dictionary in draft.tracks:
+		if remaining.has("bone_emitter") and ids.has(remaining.bone_emitter.portrait):
+			_show_track_status("立ち絵を使っている粒子「%s」も一緒に選んでください。" % track_title(remaining))
+			return
+	var problem := Cuts.validate(draft)
+	if problem.is_empty():
+		problem = Composition.replacement_problem(draft, _project, _origin)
+	if not problem.is_empty():
+		_show_track_status(problem)
+		return
+	var before := _edit_view()
+	pause()
+	if cut:
+		_store_bands(BandClipboard.capture(shot, ids))
+	shot.tracks = draft.tracks
+	_band_selection = {}
+	_update_kind_choice()
+	select_track(-1)
+	_changed("帯を切り取り" if cut else "帯を削除", before, true)
+
+
+# Ctrl+D はコピーした内容に触れず、選択範囲の終端に次の組を置く。
+func _duplicate_bands() -> void:
+	var bands := BandClipboard.capture(shot, _command_band_ids())
+	if bands.is_empty():
+		return
+	var at := 0.0
+	for track: Dictionary in bands:
+		at = maxf(at, track.end)
+	_insert_bands(BandClipboard.paste(shot, bands, at), "帯を複製")
 
 
 func _paste_bands() -> void:
 	var same := is_same(shot, _band_source) if _origin.is_empty() else _origin == _band_origin
-	var result := BandClipboard.paste(shot, _band_clipboard, time, same)
+	_insert_bands(BandClipboard.paste(shot, _band_clipboard, time, same), "帯を貼り付け")
+
+
+func _insert_bands(result: Dictionary, label: String) -> void:
 	var problem: String = result.problem
 	if problem.is_empty():
 		problem = Composition.replacement_problem(result.shot, _project, _origin)
@@ -3642,9 +3698,9 @@ func _paste_bands() -> void:
 	_update_kind_choice()
 	select_track(KeyTools.track_index(shot, result.ids.keys()[0]))
 	seek(result.at)
-	_changed("帯を貼り付け", before, true)
+	_changed(label, before, true)
 	_timeline.reveal_time(time)
-	_show_track_status("帯を %d 本貼り付けました。" % result.ids.size())
+	_show_track_status("%s（%d 本）" % [label, result.ids.size()])
 
 
 func _copy_keys() -> void:
@@ -8156,8 +8212,11 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 		return false
 	if event.is_command_or_control_pressed():
 		if not event.shift_pressed and _display == 0:
-			if event.keycode == KEY_C and _key_selection.is_empty() and not _current().is_empty():
-				_copy_bands()
+			if event.keycode in [KEY_C, KEY_X, KEY_D] and _key_selection.is_empty() and not _current().is_empty():
+				match event.keycode:
+					KEY_C: _copy_bands()
+					KEY_X: _remove_bands(true)
+					KEY_D: _duplicate_bands()
 				return true
 			if event.keycode == KEY_V and _last_copy_was_bands:
 				_paste_bands()
@@ -8184,6 +8243,10 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 		KEY_HOME, KEY_END:
 			pause()
 			seek(0.0 if event.keycode == KEY_HOME else float(shot.duration))
+		KEY_DELETE:
+			if _display != 0 or not _key_selection.is_empty() or _current().is_empty():
+				return false
+			_remove_bands(false)
 		KEY_S:
 			_split_current_track()
 		KEY_P:
