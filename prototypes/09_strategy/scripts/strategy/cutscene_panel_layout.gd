@@ -7,6 +7,8 @@ signal panel_key(event: InputEvent, viewport: Viewport)
 const VIEW_ORDER := ["timeline", "inspector", "preview", "player", "color", "curve", "text", "layer", "scenes", "objects", "markers", "histogram", "log", "system"]
 # 既存メニューの操作番号は表示順の変更から独立させる。
 const VIEW_IDS := ["timeline", "inspector", "preview", "scenes", "objects", "markers", "layer", "color", "curve", "text", "player", "media1", "media2", "media3", "media4", "histogram", "log", "system"]
+const LEVEL_METER := 200
+var _meter: Control
 const DETACH := 102
 const INTEGRATE := 103
 const CLOSE_PANEL := 104
@@ -414,7 +416,8 @@ func _placement_action(action: int, id: String) -> void:
 
 
 # 表示メニューはタブで隠れたパネルも開いているものとして扱う。
-func add_view_menu(bar: Control) -> void:
+func add_view_menu(bar: Control, meter: Control = null) -> void:
+	_meter = meter
 	var button := MenuButton.new()
 	button.name = &"StoryPanelView"
 	button.text = "表示"
@@ -430,6 +433,8 @@ func add_view_menu(bar: Control) -> void:
 	explorers.about_to_popup.connect(_refresh_view.bind(explorers))
 	explorers.id_pressed.connect(_toggle_view)
 	menu.add_submenu_node_item("メディアエクスプローラー", explorers)
+	if _meter:
+		menu.add_check_item("音量レベルメーターの表示", LEVEL_METER)
 	menu.about_to_popup.connect(_refresh_view.bind(menu))
 	menu.id_pressed.connect(_toggle_view)
 	_refresh_view(menu)
@@ -438,12 +443,17 @@ func add_view_menu(bar: Control) -> void:
 # 別窓の閉じるボタンを使った場合も次に開くときにチェックを同期する。
 func _refresh_view(menu: PopupMenu) -> void:
 	for i in menu.item_count:
-		if menu.is_item_checkable(i):
+		if menu.get_item_id(i) == LEVEL_METER:
+			menu.set_item_checked(i, _meter.visible)
+		elif menu.is_item_checkable(i):
 			menu.set_item_checked(i, not _closed.has(VIEW_IDS[menu.get_item_id(i)]))
 
 
 # 表示とエクスプローラーの階層で共通の番号を使う。
 func _toggle_view(index: int) -> void:
+	if index == LEVEL_METER:
+		_meter.visible = not _meter.visible
+		return
 	_set_open.call_deferred(VIEW_IDS[index], _closed.has(VIEW_IDS[index]))
 
 
