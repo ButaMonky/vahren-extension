@@ -119,6 +119,7 @@ void Battle::begin(uint64_t seed) {
 	ricochets.clear();
 	chains.clear();
 	arcs.clear();
+	classic.clear();
 	fields.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
@@ -644,6 +645,9 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	if (!chains.empty()) {
 		advance_chain_shots();
 	}
+	if (!classic.shots.empty()) {
+		advance_classic_shots();
+	}
 	if (pending_area_bursts > 0) {
 		advance_area_bursts();
 	}
@@ -1128,6 +1132,13 @@ const Battle::ScriptedCast *Battle::scripted_cast(int caster) const {
 // 各弾や溜めに今回使う技を残す。術者の兵種は変更しない。
 void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int profile) {
 	const UnitType &t = types[profile < 0 ? u.type : profile];
+	if (t.classic_skill >= 0) {
+		// 原作式の技（#1493）：距離が range_min より近ければ使わない（待ちも魔力も減らさない）。
+		if (!cast_classic(u, target, point, t)) return;
+		spend_skill(u, t.cooldown * u.m_cooldown);
+		vt_spend_mp(u, t);
+		return;
+	}
 	if (t.fixed_strike.duration > 0 && !t.ranged) {
 		u.strike = {};
 		u.strike.start_tick = tick;
@@ -2915,20 +2926,22 @@ void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int ex
 }
 
 // 新方式の「強さ」＝威力の元 × str%（攻撃側の能力は使い手の兵種＋成長の加算）。固定は pct そのもの。
-float Battle::vt_strength(const Unit &u, const UnitType &t) const {
+float Battle::vt_strength(const Unit &u, const UnitType &t) const { return vt_strength_of(u, t.vt); }
+
+float Battle::vt_strength_of(const Unit &u, const VtStats &sv) const {
 	const UnitType &ct = types[u.type];
 	const float attack = ct.atk + u.add_atk, magic = ct.vt.magic, dext = ct.vt.dext;
-	const float pct = t.vt.str_pct / 100.0f;
-	switch (t.vt.str_type) {
+	const float pct = sv.str_pct / 100.0f;
+	switch (sv.str_type) {
 		case VT_STR_MAGIC: return magic * pct;
 		case VT_STR_ATTACK_MAGIC: {
-			if (t.vt.str_ratio < 0) return (attack + magic) * pct;
-			const float ratio = std::clamp(t.vt.str_ratio, 0.0f, 100.0f) / 100.0f;
+			if (sv.str_ratio < 0) return (attack + magic) * pct;
+			const float ratio = std::clamp(sv.str_ratio, 0.0f, 100.0f) / 100.0f;
 			return (attack * ratio + magic * (1.0f - ratio)) * pct;
 		}
 		case VT_STR_ATTACK_DEXT: return (attack + dext) * pct;
 		case VT_STR_MAGIC_DEXT: return (magic + dext) * pct;
-		case VT_STR_FIXED: return t.vt.str_pct;
+		case VT_STR_FIXED: return sv.str_pct;
 		default: return attack * pct;   // attack、または書いていない（attack×100%）
 	}
 }
@@ -2958,33 +2971,38 @@ bool Battle::vt_walking(const Unit &u) const {
 }
 
 float Battle::vt_damage(const Unit &u, const Unit &o, const UnitType &t, float atk_factor) {
+	return vt_damage_of(u, o, t.vt, t.reach, atk_factor);
+}
+
+// 技の欄（VtStats）と射程を直接渡す形。原作式の技の部品（#1493）もこれを使う。
+float Battle::vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, float skill_reach, float atk_factor) {
 	const Rules::Vt &v = rules.vt;
 	const UnitType &ot = types[o.type];
-	const int stage = std::clamp(ot.vt.consti_of(t.vt.attr), 0, VT_CONSTI_MAX);
+	const int stage = std::clamp(ot.vt.consti_of(sv.attr), 0, VT_CONSTI_MAX);
 	if (stage == 0) return v.lethal_damage;
-	if (stage == VT_CONSTI_MAX || t.vt.str_pct == 0) return 0.0f;
+	if (stage == VT_CONSTI_MAX || sv.str_pct == 0) return 0.0f;
 	const float rate = v.consti_rate[stage];
 	// 遠い相手ほど弱まる：f = clamp((射程 − 距離) ÷ (射程 − adjust), 0, 1)。
 	float far = 1.0f;
-	if (t.vt.range_adjust > 0) {
-		const float reach = t.reach + u.m_range;
-		if (reach > t.vt.range_adjust) {
+	if (sv.range_adjust > 0) {
+		const float reach = skill_reach + u.m_range;
+		if (reach > sv.range_adjust) {
 			const float gap = std::max(0.0f, u.pos.distance_to(o.pos) - u.radius - o.radius);
-			far = std::clamp((reach - gap) / (reach - t.vt.range_adjust), 0.0f, 1.0f);
+			far = std::clamp((reach - gap) / (reach - sv.range_adjust), 0.0f, 1.0f);
 		}
 	}
-	if (t.vt.str_type == VT_STR_FIXED) {
+	if (sv.str_type == VT_STR_FIXED) {
 		// 固定：round(倍率 × 100)。守りを引かず、最低値もない。
-		return (float)std::round((double)(t.vt.str_pct / 100.0f * rate * atk_factor * 100.0f)) * far;
+		return (float)std::round((double)(sv.str_pct / 100.0f * rate * atk_factor * 100.0f)) * far;
 	}
-	const float strength = vt_strength(u, t) * u.m_atk * atk_factor;
+	const float strength = vt_strength_of(u, sv) * u.m_atk * atk_factor;
 	const float defense = ot.def + o.add_def, magdef = ot.vt.magdef;
 	float guard;
-	switch (t.vt.str_type) {
+	switch (sv.str_type) {
 		case VT_STR_MAGIC: case VT_STR_MAGIC_DEXT: guard = magdef; break;
 		case VT_STR_ATTACK_MAGIC: {
-			if (t.vt.str_ratio < 0) { guard = (defense + magdef) / 2.0f; break; }
-			const float ratio = std::clamp(t.vt.str_ratio, 0.0f, 100.0f) / 100.0f;
+			if (sv.str_ratio < 0) { guard = (defense + magdef) / 2.0f; break; }
+			const float ratio = std::clamp(sv.str_ratio, 0.0f, 100.0f) / 100.0f;
 			guard = defense * ratio + magdef * (1.0f - ratio);
 			break;
 		}
@@ -3388,6 +3406,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	ricochets.clear();
 	chains.clear();
 	arcs.clear();
+	classic.clear();
 	fields.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
@@ -3968,4 +3987,108 @@ void Battle::set_gate_cells(const std::vector<int> &cells, const std::vector<int
 		if (sq.alive && sq.order != ORDER_NONE) sq.path_tick = -1000;
 	}
 }
+} // namespace vx
+
+// ---- 原作式の技（#1493 段階2、CLASSIC-SKILL.md §2）----
+// 位置は Ex のマス（1マス＝原作の 32px）。弾の係には px で渡す。
+namespace vx {
+
+namespace {
+constexpr float CLASSIC_PX = 32.0f;
+}
+
+struct Battle::ClassicBridge : ClassicWorld {
+	Battle &b;
+	explicit ClassicBridge(Battle &p_b) : b(p_b) {}
+	bool unit_alive(int unit) const override {
+		return unit >= 0 && unit < (int)b.units.size() && b.units[unit].alive;
+	}
+	Vec2 unit_center_px(int unit) const override { return b.units[unit].pos * CLASSIC_PX; }
+	void units_in_rect(int team, Vec2 c, float w, float h, bool first, std::vector<int> &out) const override {
+		// 番号の順に見る（辞書の並びに頼らない）。当たりは「ユニットの円」と「弾の四角」の重なり。
+		for (const Unit &o : b.units) {
+			if (!o.alive || o.team == team) continue;
+			const Vec2 p = o.pos * CLASSIC_PX;
+			const float rad = o.radius * CLASSIC_PX;
+			const float dx = std::max(0.0f, std::abs(p.x - c.x) - w * 0.5f);
+			const float dy = std::max(0.0f, std::abs(p.y - c.y) - h * 0.5f);
+			if (dx * dx + dy * dy <= rad * rad) {
+				out.push_back(o.id);
+				if (first) return;
+			}
+		}
+	}
+	void hit(const ClassicShot &shot, const ClassicPart &part, int victim) override {
+		if (shot.owner < 0 || shot.owner >= (int)b.units.size()) return;
+		Unit &u = b.units[shot.owner];
+		Unit &o = b.units[victim];
+		// 高い所の補正は今の攻撃と同じ（Ex で足した仕組み）。
+		const int dh = std::clamp(u.h - o.h, 0, b.rules.high_ground_damage_max_steps);
+		const float high = 1.0f + b.rules.high_ground_damage_per_step * (float)dh;
+		const float dmg = b.vt_damage_of(u, o, part.vt, part.range / CLASSIC_PX, 1.0f) * high;
+		o.hp -= dmg;
+		Event e;
+		e.type = EV_HIT;
+		e.a = u.id;
+		e.b = o.id;
+		e.flags = (part.func == CLASSIC_MISSILE ? 1 : 0) | (dh > 0 ? 2 : 0);
+		e.value = dmg;
+		e.cast_profile = -1;
+		b.events.push_back(e);
+		if (o.hp <= 0.0f) b.kill(o);
+	}
+	float rand01() override { return b.rng.randf(); }
+};
+
+int Battle::add_classic_part(const ClassicPart &part) {
+	classic_book.parts.push_back(part);
+	return (int)classic_book.parts.size() - 1;
+}
+
+int Battle::add_classic_skill(int entry_part) {
+	if (entry_part < 0 || entry_part >= (int)classic_book.parts.size()) return -1;
+	classic_book.skills.push_back({entry_part});
+	return (int)classic_book.skills.size() - 1;
+}
+
+bool Battle::set_unit_type_classic_skill(int type, int skill, float range_min_px, float check_px) {
+	if (type < 0 || type >= (int)types.size() || skill < -1 || skill >= (int)classic_book.skills.size()) return false;
+	// 部品の next が範囲の外を指していたら登録しない（読み込む側の誤り）。
+	for (const ClassicPart &p : classic_book.parts) {
+		for (const std::vector<int> &list : p.next) {
+			for (int n : list) {
+				if (n < 0 || n >= (int)classic_book.parts.size()) return false;
+			}
+		}
+	}
+	UnitType &t = types[type];
+	t.classic_skill = skill;
+	t.classic_range_min = std::max(0.0f, range_min_px);
+	t.classic_check = std::max(0.0f, check_px);
+	return true;
+}
+
+// 発動（§2.1）。目標との距離（中心どうし、px）が range_min 以上でなければ使わない。
+// check（届く距離）は今の射程 reach（マス）で can_attack が確かめている。
+bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) {
+	const Vec2 aim = (target ? target->pos : point) * CLASSIC_PX;
+	const Vec2 origin = u.pos * CLASSIC_PX;
+	if (t.classic_range_min > 0.0f && origin.distance_to(aim) < t.classic_range_min) return false;
+	// 弾が無かったあいだのコマは数えない（前の刻みまでに追いついた所から動き始める）。
+	if (classic.shots.empty()) classic.frame_count = (int64_t)(tick - 1) * 100 / std::max(1, rules.tick_rate);
+	ClassicBridge bridge(*this);
+	return classic.cast(classic_book, t.classic_skill, u.id, u.team, origin, aim, target ? target->id : -1, bridge) > 0;
+}
+
+// 原作の 1 秒 100 コマ。Ex の刻みの終わりまでに「刻み × 100 ÷ tick_rate」の切り捨てまでコマを進める。
+void Battle::advance_classic_shots() {
+	ClassicBridge bridge(*this);
+	const int64_t goal = (int64_t)tick * 100 / std::max(1, rules.tick_rate);
+	while (classic.frame_count < goal && !classic.shots.empty()) {
+		classic.step_frame(classic_book, bridge);
+	}
+	// 弾が無いあいだはコマを数えずに追いつく（次の弾は今の刻みから数える）。
+	if (classic.shots.empty()) classic.frame_count = goal;
+}
+
 } // namespace vx

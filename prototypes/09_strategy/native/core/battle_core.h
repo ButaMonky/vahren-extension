@@ -374,6 +374,9 @@ namespace vx {
 
 struct UnitType {
 	VtStats vt;                           // 新方式の能力・技の欄（旧方式では使わない）
+	// 原作式の技（#1493）：Battle::classic_book の技の番号（−1 = 使わない）。距離は原作の px（当たりの中心どうし）。
+	int classic_skill = -1;
+	float classic_range_min = 0, classic_check = 0;
 	TargetSpec target;                    // 対象選び（今は ally_buff だけが使う）。途中保存には入れない
 	AllyBuffDef ally_buff;                // 補助の技。途中保存には入れない（復元時は今の型の値を残す）
 	int friendly_fire = 0;                // 味方への当たり方：0=当たらない 1=味方の建物だけ 2=味方の兵と建物
@@ -663,6 +666,13 @@ public:
 	int add_target_mark(const TargetMark &m);
 	bool set_unit_type_target(int type, const TargetSpec &spec);
 	bool set_unit_type_ally_buff(int type, const AllyBuffDef &def);
+	// 原作式の技（#1493）。部品を足して番号を受け取り、技（入口の部品）を作り、兵種に持たせる。
+	// 部品の next の番号は足した部品の番号（読み込む側が「技ID#部品名」を番号に直す）。戦闘の開始前に呼ぶ。
+	int add_classic_part(const ClassicPart &part);
+	int add_classic_skill(int entry_part);
+	bool set_unit_type_classic_skill(int type, int skill, float range_min_px, float check_px);
+	const std::vector<ClassicShot> &classic_shots() const { return classic.shots; }
+	const ClassicBook &classic_parts() const { return classic_book; }
 	bool set_unit_person(int unit, int person);
 	// 結果は out に入る（毎回 clear）。乱数は random のときだけ使う。
 	void select_targets(const Unit &caster, int profile, const TargetSpec &spec,
@@ -812,6 +822,11 @@ private:
 	std::vector<AreaImpact> impacts;
 	std::vector<GroundField> fields;
 	std::vector<ArcShot> arcs;
+	ClassicBook classic_book;             // 原作式の技の部品（戦闘の開始前に登録。途中保存には入れない）
+	ClassicRunner classic;                // 動いている原作式の技の弾
+	struct ClassicBridge;                 // 弾の係から見た戦場（battle_core.cpp）
+	bool cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t);
+	void advance_classic_shots();
 
 	// 空間グリッド（1マス = 1区画）
 	std::vector<int> head, next;
@@ -875,6 +890,8 @@ private:
 	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false, int profile = -1) const;
 	float vt_damage(const Unit &u, const Unit &o, const UnitType &t, float atk_factor);
 	float vt_strength(const Unit &u, const UnitType &t) const;
+	float vt_strength_of(const Unit &u, const VtStats &sv) const;
+	float vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, float skill_reach, float atk_factor);
 	// 行動の速さ（§2）：技を使えるか・使った後の待ち（旧方式は cooldown、新方式はゲージ2）。
 	float vt_action_speed(const UnitType &t) const;
 	// 境目に届いたか。speed×(100÷tick_rate) の足し算の丸めで 4000 にわずかに届かないことがあるので、0.01 の余裕を見る。
