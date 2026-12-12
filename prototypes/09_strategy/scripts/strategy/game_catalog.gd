@@ -103,7 +103,10 @@ static func menu_track(game: Dictionary, audio: Node) -> String:
 	var path: String = game.get("music_path", "")
 	if not path.is_empty():
 		var id: String = game.id + "_menu"
-		audio.tracks[id] = {"file": path, "loop": true}
+		var track := {"file": path, "loop": true}
+		if game.has("music_loop_seconds"):
+			track.loop_seconds = game.music_loop_seconds.duplicate()
+		audio.tracks[id] = track
 		return id
 	return audio.cues.get(game.get("music", ""), "")
 
