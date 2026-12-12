@@ -151,7 +151,7 @@ var _fields: VBoxContainer
 var _property_rows := {}
 var _property_details: Control
 var _property_details_dirty := false
-var _clock_label: Label
+var _preview_row := preload("res://scripts/strategy/cutscene_preview_row.gd").new()
 var _undo_button: Button
 var _redo_button: Button
 var _history_menu: MenuButton
@@ -1482,18 +1482,11 @@ func _ready() -> void:
 	_panel_layout.add_view_menu(bar)
 	_panel_layout.files_received.connect(_import_dropped_media)
 	_panel_layout.panel_key.connect(_panel_key_input)
-	_play = _button(bar, "▶ 再生", _toggle)
-	_play.custom_minimum_size.x = 96
+	_preview_row.setup(self)
+	_play = _preview_row.play
 	_play.tooltip_text = "演出を再生します。" + TEXT_SPACE_HINT
-	var first := _button(bar, "|‹ 最初", seek.bind(0.0))
-	first.tooltip_text = "演出の最初へ移ります。"
-	_frame_previous = _button(bar, "‹ 1コマ", _step_timeline_frame.bind(-1))
-	_frame_previous.name = &"StoryFramePrevious"
-	_frame_next = _button(bar, "1コマ ›", _step_timeline_frame.bind(1))
-	_frame_next.name = &"StoryFrameNext"
-	_clock_label = Label.new()
-	_clock_label.custom_minimum_size.x = 152
-	bar.add_child(_clock_label)
+	_frame_previous = _preview_row.previous
+	_frame_next = _preview_row.next
 	# #1216：秒・コマ番号を打って、その位置へ移る。
 	var go := LineEdit.new()
 	go.name = &"StorySeekField"
@@ -1592,7 +1585,12 @@ func _ready() -> void:
 	_curve_panel.setup(self, "curve")
 	_color_panel.setup(self, "color")
 	_scene_player.setup(self)
-	var panels := {"preview": stage, "inspector": inspector, "timeline": bottom,
+	var preview := VBoxContainer.new()
+	preview.add_theme_constant_override("separation", 2)
+	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	preview.add_child(stage)
+	preview.add_child(_preview_row)
+	var panels := {"preview": preview, "inspector": inspector, "timeline": bottom,
 		"objects": _objects, "scenes": _scenes, "layer": _layer_panel, "markers": _mark_panel,
 		"text": _text_panel, "curve": _curve_panel, "color": _color_panel, "player": _scene_player}
 	for i in 4:
@@ -1728,7 +1726,7 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 		_composition_labels[[candidate.event, candidate.node]] = candidate.label
 	_playing = false
 	set_process(false)
-	_play.text = "再生"
+	_play.text = "▶"
 	_canvas.present(_resolved_preview())
 	_update_kind_choice()
 	if same_shot:
@@ -1998,7 +1996,7 @@ func seek(seconds: float) -> void:
 
 
 func _render_time() -> void:
-	_clock_label.text = "%.2f / %.2f 秒" % [time, shot.get("duration", 0)]
+	_preview_row.sync_time(time, shot.get("duration", 0))
 	_sync_split_button()
 	_sync_marker_navigation()
 	_sync_timeline_transport()
@@ -2161,6 +2159,8 @@ func _refresh_markers() -> void:
 func _sync_marker_navigation() -> void:
 	_action_state(_marker_previous, "再生位置より前に目印がありません。" if _adjacent_marker(-1) < 0 else "", "前の目印へ移ります。")
 	_action_state(_marker_next, "再生位置より後ろに目印がありません。" if _adjacent_marker(1) < 0 else "", "次の目印へ移ります。")
+	_preview_row.back.disabled = _marker_previous.disabled
+	_preview_row.forward.disabled = _marker_next.disabled
 
 
 func _adjacent_marker(direction: int) -> int:
@@ -2436,7 +2436,7 @@ func _set_playing(enabled: bool) -> void:
 	if enabled and not _playing:
 		follow_suspended = false
 	_playing = enabled
-	_play.text = "Ⅱ 一時停止" if _playing else "▶ 再生"
+	_play.text = "Ⅱ" if _playing else "▶"
 	_play.tooltip_text = ("再生を一時停止します。" if _playing else "演出を再生します。") + TEXT_SPACE_HINT
 	set_process(_playing)
 
@@ -2455,10 +2455,10 @@ func _process(delta: float) -> void:
 	if _preview_clock.finished:
 		_set_playing(false)
 	elif _preview_clock.waiting:
-		_play.text = TEXT_RESUME_WAIT
-		_play.tooltip_text = TEXT_PREVIEW_WAIT_HELP
+		_play.text = "続ける"
+		_play.tooltip_text = TEXT_RESUME_WAIT + "\n" + TEXT_PREVIEW_WAIT_HELP
 	else:
-		_play.text = "Ⅱ 一時停止"
+		_play.text = "Ⅱ"
 		_play.tooltip_text = "再生を一時停止します。" + TEXT_SPACE_HINT
 		_follow_playhead()
 	_render_time()
