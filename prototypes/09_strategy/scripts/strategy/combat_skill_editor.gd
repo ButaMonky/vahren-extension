@@ -13,6 +13,7 @@ const Equipment := preload("scenario_equipment.gd")
 const TargetPanel := preload("combat_skill_target_panel.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 const ClassicEditor := preload("classic_skill_editor.gd")
+const HooksPanel := preload("res://scripts/strategy/combat_skill_hooks_panel.gd")
 # 新方式の戦闘の欄（#1581、BATTLE-VT-COMBAT.md §3〜§5）：威力の元 str・属性 attr・消費魔力 mp・状態 add・add_per。
 #   [種類, 画面の名前]。保存は {"type": 種類, "pct": 数}。fixed は守りを引かない固定の量。
 const VT_STR_CHOICES := [["attack", "攻撃"], ["magic", "魔力"], ["attack_magic", "攻撃＋魔力"],
@@ -1867,6 +1868,7 @@ func _add_skill_menu(parent: VBoxContainer) -> void:
 	_button(items, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
 	_button(items, "補助を追加", _add_skill.bind("buff", "補助", Skill.ally_buff)).name = &"SkillAddBuff"
 	_button(items, "原作式の技を追加", _add_skill.bind("classic", "原作式の技", _new_classic_skill)).name = &"SkillAddClassic"
+	_button(items, "常に効く技を追加", _add_skill.bind("passive", "常に効く技", _new_passive_skill)).name = &"SkillAddPassive"
 	for choice: Button in items.get_children():
 		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		choice.pressed.connect(popup.hide)
@@ -1952,6 +1954,12 @@ func _add_skill(prefix: String, label: String, make: Callable) -> void:
 	scenario["battle_skills"] = skills
 	edited.emit()
 	_reload()
+
+
+# 常に効く技（BATTLE-HOOKS §2.1、#1608）：攻撃の形を変えず、合図だけを持つ。例は「盾の心得」と同じ形。
+static func _new_passive_skill(skill_name: String) -> Dictionary:
+	return {"name": skill_name, "kind": "passive",
+		"hooks": [{"on": "attacked", "lua": "exp_add(hook_unit(), hook_amount() * 0.5)"}]}
 
 
 # 原作式の技（#1497）：まっすぐ飛ぶ矢の部品1つから始める（自作の数値）。
@@ -2571,6 +2579,15 @@ func _show_skill(id: String) -> void:
 		_settings.add_child(classic)
 		_preview_panel.add_child(classic.side)
 		return
+	# 常に効く技（#1608）は攻撃の欄を持たず、合図の部品だけを出す。
+	if skill.kind == "passive":
+		var about := Label.new()
+		about.name = &"SkillPassiveAbout"
+		about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		about.text = "常に効く技：攻撃の形は変えず、合図だけを足します（人材の隊長は兵種の普通の攻撃のままです）。"
+		_settings.add_child(about)
+		_add_hooks_panel(skill)
+		return
 	var grid := GridContainer.new()
 	grid.columns = 2
 	_settings.add_child(grid)
@@ -2740,6 +2757,16 @@ func _show_skill(id: String) -> void:
 			if volley_timeline != null:
 				volley_timeline.queue_redraw()
 			edited.emit())
+	_add_hooks_panel(skill)
+
+
+# 合図の部品（#1608）。どの種類の技の欄の下にも置く（BATTLE-HOOKS §7）。
+func _add_hooks_panel(skill: Dictionary) -> void:
+	var panel := HooksPanel.new(skill)
+	panel.edited.connect(func():
+		edited.emit()
+		_status())
+	_settings.add_child(panel)
 
 
 # 新方式の戦闘の欄（#1581）は、新方式の作品か、技にもう欄が書いてあるときだけ出す
