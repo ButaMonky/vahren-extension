@@ -343,6 +343,7 @@ class Timeline extends Control:
 	var _band_action := BandHit.OUTSIDE
 	var _band_pointer := 0.0
 	var _band_shift := 0.0
+	var _edge_guides := {}
 	var _band_snap := {}
 	var _band_point := Vector2.ZERO
 	var _group_ids: Array = []
@@ -647,6 +648,7 @@ class Timeline extends Control:
 			if ids.size() > 1:
 				_group_ids = ids.keys()
 		_band_shift = 0.0
+		_edge_guides.clear()
 		_band_guide = PackedFloat64Array([track.start, track.end])
 		dragging = false
 
@@ -703,6 +705,7 @@ class Timeline extends Control:
 			return row
 		var plan: Dictionary = workbench._band_drag_plan(track, _band_action, delta, _band_layer,
 			_band_snap.get("time", NAN))
+		_edge_guides = plan.get("edges", {})
 		_band_guide = plan.guide
 		_band_shift = plan.shift
 		# 隣の帯やキーの制約で届かなければ吸着表示を残さない。
@@ -1195,7 +1198,12 @@ class Timeline extends Control:
 			draw_rect(Rect2(left, HEADER, maxf(1, right - left), size.y - HEADER), Color(0.91, 0.67, 0.28, 0.22))
 		var band_row := _band_row
 		if band_row >= 0:
-			if _group_ids.is_empty():
+			if not _edge_guides.is_empty():
+				for index: int in _edge_guides:
+					if index < _band_slots.size():
+						var span: PackedFloat64Array = _edge_guides[index]
+						_draw_band_guide(_band_slots[index], span[0], span[1])
+			elif _group_ids.is_empty():
 				var slot := layer_slot(_band_layer) if _band_action == BandHit.BODY else _band_slots[band_row]
 				_draw_band_guide(slot if slot >= 0 else _band_slots[band_row], _band_guide[0], _band_guide[1])
 			elif _group_plan.has("layers"):
@@ -5811,11 +5819,87 @@ func _track_timing_limits(track: Dictionary) -> Dictionary:
 		"end_min": float(track.start) + required, "end_max": latest}
 
 
+# 切り取り前のキーは残す。現在の範囲内で最も遅いキーだけを最小長に含める。
+func _aligned_minimum(track: Dictionary) -> float:
+	var length := float(track.end) - float(track.start)
+	var minimum := minf(TRACK_MIN_LENGTH, length)
+	if track.has("split_group"):
+		return minimum
+	var offset := float(track.start) - Cuts.key_origin(track)
+	for lane: Array in track.get("keys", {}).values():
+		for i in range(lane.size() - 1, -1, -1):
+			var relative := float(lane[i][0]) - offset
+			if relative <= length:
+				minimum = maxf(minimum, relative)
+				break
+	return minimum
+
+
+# 同じ組でつかんだ側が揃った帯の共通可動域を求める。別の段の隣接帯も一巡で調べる。
+func _aligned_edge_plan(track: Dictionary, left: bool, requested: float) -> Dictionary:
+	var edge := "start" if left else "end"
+	var anchor := float(track[edge])
+	var group := BandGroups.group_of(track)
+	var low := 0.0
+	var high := float(shot.duration)
+	var layers := {}
+	var splits := {}
+	var edges := {}
+	var locked := false
+	for index in shot.tracks.size():
+		var member: Dictionary = shot.tracks[index]
+		if BandGroups.group_of(member) != group:
+			continue
+		locked = locked or member.get("locked", false)
+		if absf(float(member[edge]) - anchor) > KeyTools.TIME_EPSILON:
+			continue
+		# 分割片ごとに全帯を探さず、後段の隣接判定で分割元もまとめて調べる。
+		if member.has("split_group"):
+			splits[member.split_group] = true
+		var minimum := _aligned_minimum(member)
+		# 例として1.2秒から1秒を引いた結果が0.2秒を下回る場合だけ内側へ補正する。
+		var first := float(member.start)
+		var last := float(member.end)
+		var rounding := maxf(1.0, last) * 2.220446049250313e-16
+		if left:
+			var latest := last - minimum
+			if last - latest < minimum:
+				latest = maxf(first, latest - rounding)
+			high = minf(high, latest)
+		else:
+			var earliest := first + minimum
+			if earliest - first < minimum:
+				earliest = minf(last, earliest + rounding)
+			low = maxf(low, earliest)
+		if member.has("layer"):
+			layers[Layers.layer_of(member)] = true
+		edges[index] = PackedFloat64Array([member.start, member.end])
+	for index in shot.tracks.size():
+		if edges.has(index):
+			continue
+		var other: Dictionary = shot.tracks[index]
+		if not layers.has(Layers.layer_of(other)) and not splits.has(other.get("split_group", other.id)):
+			continue
+		if left and float(other.end) <= anchor + KeyTools.TIME_EPSILON:
+			low = maxf(low, other.end)
+		elif not left and float(other.start) >= anchor - KeyTools.TIME_EPSILON:
+			high = minf(high, other.start)
+	var position := anchor if locked or high < low or requested == anchor else clampf(requested, low, high)
+	for index: int in edges:
+		edges[index][0 if left else 1] = position
+	var guide := PackedFloat64Array([track.start, track.end])
+	guide[0 if left else 1] = position
+	return {"guide": guide, "shift": 0.0, "edges": edges, "locked": locked}
+
+
 # 物の重なりを避ける条件と、キーが収まる長さは数値欄と同じにする。
 func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1,
 		snap_time := NAN) -> Dictionary:
 	var first := float(track.start)
 	var last := float(track.end)
+	if action != Timeline.BandHit.BODY and not BandGroups.group_of(track).is_empty():
+		var left := action == Timeline.BandHit.LEFT_EDGE
+		return _aligned_edge_plan(track, left, (first if left else last) + delta if is_nan(snap_time) else snap_time)
 	var limits := _track_timing_limits(track)
 	# 同じ段のとなりの物にぶつかる所で止める。
 	var layer := Layers.of(shot, track)
@@ -5847,10 +5931,44 @@ func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float, 
 	return _band_drag_plan(track, action, delta, target_layer).guide
 
 
+# 離す直前の組と境界で再検査し、複数段を一度の取り消しで戻せるようにする。
+func _commit_aligned_edge(row: int, left: bool, position: float, at: float) -> void:
+	var track: Dictionary = shot.tracks[row]
+	var plan := _aligned_edge_plan(track, left, position)
+	var edge := "start" if left else "end"
+	var value := float(plan.guide[0 if left else 1])
+	if plan.locked or absf(value - float(track[edge])) <= KeyTools.TIME_EPSILON:
+		_select_band(row, false)
+		if plan.locked:
+			_show_track_status("組に鍵のかかった帯があります。鍵を外してから操作してください。")
+		else:
+			seek(at)
+		return
+	var before := _edit_view()
+	var draft := shot.duplicate()
+	draft.tracks = shot.tracks.duplicate()
+	for index: int in plan.edges:
+		var changed: Dictionary = shot.tracks[index].duplicate()
+		_apply_track_edge(changed, edge, value)
+		draft.tracks[index] = changed
+	var problem := Cuts.validate(draft)
+	if not problem.is_empty():
+		_show_track_status(problem)
+		return
+	pause()
+	shot.tracks = draft.tracks
+	_select_band(row, false)
+	_changed("組の開始を変更" if left else "組の終了を変更", before)
+
+
 # ドラッグを一回の履歴にし、元の位置で離したクリックは再生位置だけを変える。
 func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64Array, at: float,
 		layer := -1, shift := NAN) -> void:
 	var track: Dictionary = shot.tracks[row]
+	if action != Timeline.BandHit.BODY and not BandGroups.group_of(track).is_empty():
+		var left := action == Timeline.BandHit.LEFT_EDGE
+		_commit_aligned_edge(row, left, guide[0 if left else 1], at)
+		return
 	var before := _edit_view()
 	var to_layer := layer >= Layers.LAYER_MIN and layer != Layers.of(shot, track) and action == Timeline.BandHit.BODY
 	if not to_layer and is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
@@ -5933,7 +6051,8 @@ func _apply_track_edge(track: Dictionary, edge: String, position: float) -> void
 	track[edge] = position
 	if edge == "start":
 		if track.has("key_start"):
-			track.key_start = float(track.key_start) + (position - old_start)
+			# 旧開始との差を先に取る。丸めでキーの起点が帯の開始より後になるのを防ぐ。
+			track.key_start = position - (old_start - float(track.key_start))
 		track.erase("source_clock")
 	if track.has("key_duration"):
 		track.key_duration = maxf(float(track.key_duration), maxf(old_horizon, float(track.end) - Cuts.key_origin(track)))
