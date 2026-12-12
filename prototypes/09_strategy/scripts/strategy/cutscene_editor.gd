@@ -38,6 +38,7 @@ const FrameClip := preload("cutscene_frame_clip.gd")
 const MediaImport := preload("cutscene_media_import.gd")
 const PsdImport := preload("cutscene_psd_import.gd")
 const Units := preload("cutscene_time_units.gd")
+const Limits := preload("cutscene_timeline_limits.gd")
 const ParticlePresets := preload("cutscene_particle_presets.gd")
 const ParticlePreview := preload("cutscene_particle_preview.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
@@ -168,6 +169,8 @@ var _marker_name: LineEdit
 var _marker_seconds: SpinBox
 var _marker_frames: SpinBox
 var _marker_delete: Button
+# #1193：クリック待ちを動かせなかった理由を、時刻の欄の下にホバーなしで出す。
+var _marker_notice: Label
 var _marker_previous: Button
 var _marker_next: Button
 var _marker_index := -1
@@ -1765,6 +1768,12 @@ func _make_marker_controls(parent: Control) -> void:
 	fields.add_child(_marker_frames)
 	_marker_delete = _button(fields, "目印を削除", _delete_marker)
 	_marker_delete.name = &"TimelineMarkerDelete"
+	_marker_notice = Label.new()
+	_marker_notice.name = &"TimelineMarkerNotice"
+	_marker_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_marker_notice.custom_minimum_size.x = 360.0
+	_marker_notice.hide()
+	content.add_child(_marker_notice)
 	var waits := HBoxContainer.new()
 	content.add_child(waits)
 	var kind_label := Label.new()
@@ -1913,14 +1922,30 @@ func _change_marker_kind(index: int) -> void:
 	var is_stop := index == 1
 	if is_stop and _stop_position_used(float(marker.time), _marker_index):
 		_refresh_markers()
-		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
+		_show_stop_conflict(Limits.stop_conflict(_markers(), float(marker.time), _marker_index))
 		return
-	_marker_kind.tooltip_text = ""
+	_show_stop_conflict(-1)
 	var before := _edit_view()
 	marker.kind = Clock.KIND_STOP if is_stop else Clock.KIND_LABEL
 	if not is_stop:
 		marker.erase("preview_wait")
 	_markers_changed(TEXT_MARKER_KIND, before)
+
+
+# #1193：ぶつかったクリック待ちの時刻と名前を、種類の欄のツールチップ・時刻の欄の下・タイムラインの上に出す。
+# conflict が -1 なら、前に出した理由だけを消す（ほかの案内は残す）。
+func _show_stop_conflict(conflict: int) -> void:
+	var markers := _markers()
+	var reason := ""
+	if conflict >= 0 and conflict < markers.size():
+		reason = Limits.stop_conflict_text(markers[conflict], TEXT_DUPLICATE_STOP)
+	_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP if conflict >= 0 else ""
+	if reason.is_empty() and _marker_notice.visible and _track_status.text == _marker_notice.text:
+		_show_track_status("")
+	_marker_notice.text = reason
+	_marker_notice.visible = not reason.is_empty()
+	if not reason.is_empty():
+		_show_track_status(reason)
 
 
 func _change_marker_wait(seconds: float) -> void:
@@ -1944,9 +1969,9 @@ func _move_marker(index: int, at: float, before: Dictionary = {}) -> void:
 	at = clampf(at, 0.0, float(shot.duration))
 	if markers[index].get("kind") == Clock.KIND_STOP and _stop_position_used(at, index):
 		_refresh_markers()
-		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
+		_show_stop_conflict(Limits.stop_conflict(markers, at, index))
 		return
-	_marker_kind.tooltip_text = ""
+	_show_stop_conflict(-1)
 	pause()
 	seek(at)
 	if absf(float(markers[index].time) - at) > MARKER_TIME_EPSILON:
