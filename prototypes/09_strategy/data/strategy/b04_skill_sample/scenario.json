@@ -217,6 +217,20 @@
       "max_stacks": 1,
       "duration_sec": 2,
       "atk_mul": 1.2
+    },
+    "b04_possessed": {
+      "name": "憑りつき",
+      "color": "#b9a7f2",
+      "stack": "refresh",
+      "max_stacks": 1,
+      "duration_sec": 600
+    },
+    "b04_bomb_mark": {
+      "name": "爆弾の印",
+      "color": "#f28c6b",
+      "stack": "refresh",
+      "max_stacks": 1,
+      "duration_sec": 120
     }
   },
   "battle_skills": {
@@ -282,6 +296,24 @@
         "shape": "all"
       },
       "on_hit_lua": "exp_add(hit_attacker(), 1)"
+    },
+    "b04_rewind_bomb": {
+      "name": "時戻しの爆弾",
+      "kind": "ally_buff",
+      "reach": 6,
+      "cooldown": 2,
+      "status": "b04_possessed",
+      "target": {
+        "side": "ally",
+        "shape": "circle",
+        "radius": 6,
+        "include_self": false,
+        "pick": "random",
+        "count": 1
+      },
+      "on_hit_lua": "-- 選ばれた味方1人に憑りつく。憑りついている間、自分の技は封じる\nlocal me, ally = hit_attacker(), hit_target()\nif rewind_save(ally) then\n    skill_seal(me)\nend",
+      "rewind_lua": "-- 憑りついた味方が倒れた：まわりの敵に爆弾を仕掛けてから時を戻す\nlocal fallen = rewind_holder()\nlocal foes = select_units{base = \"unit\", base_unit = fallen, shape = \"circle\", radius = 4, side = \"enemy\", count = 8}\nfor _, foe in ipairs(foes) do\n    timer_set(foe, \"show\", rewind_to_tick() + 1)\n    timer_set(foe, \"boom\", rewind_fallen_tick())\nend\nskill_unseal(rewind_caster())",
+      "timer_lua": "-- 印の時刻が来た\nlocal foe = timer_unit()\nif timer_name() == \"show\" then\n    status_apply(foe, \"b04_bomb_mark\")\nelseif timer_name() == \"boom\" then\n    status_remove(foe, \"b04_bomb_mark\")\n    unit_damage(foe, 120)\nend"
     }
   }
 }
