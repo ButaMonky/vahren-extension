@@ -3,6 +3,8 @@ extends SceneTree
 
 const Package := preload("res://scripts/strategy/portable_game.gd")
 const Document := preload("res://scripts/strategy/scenario_authoring.gd")
+const Catalog := preload("res://scripts/strategy/game_catalog.gd")
+const AudioScript := preload("res://scripts/audio/audio.gd")
 const SAMPLE := "res://data/strategy/wanderer_snow_trial.json"
 const IMAGE := "res://data/strategy/world.png"
 const MUSIC := "res://assets/sounds/rumble.wav"
@@ -14,7 +16,7 @@ var failed := 0
 func _initialize() -> void:
 	var folder := ProjectSettings.globalize_path("user://game-export-%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_absolute(folder)
-	var draft := {"name": "雪の道", "description": "二人の旅人の物語", "background": IMAGE, "icon": IMAGE, "music_path": MUSIC,
+	var draft := {"name": "雪の道", "description": "二人の旅人の物語", "background": IMAGE, "icon": IMAGE, "music_path": MUSIC, "music_loop_seconds": [0.375, 0.875],
 			"factions": [{"id": "knights", "kind": "faction", "name": "王国"}, {"id": "pilgrim", "kind": "person", "name": "旅人"}],
 			"scenarios": [{"id": "snow", "name": "峠", "source": SAMPLE, "factions": {"knights": "blue"}, "persons": {"pilgrim": "p01"}}]}
 	_check(not Package.valid_game_id("standard") and not Package.valid_game_id("author_../escape"), "標準・パス文字は追加ゲームのIDにしない")
@@ -44,6 +46,14 @@ func _initialize() -> void:
 	invalid.scenarios[1].source = unfinished
 	_check(not Package.export_game(folder, invalid).problem.is_empty() and DirAccess.get_directories_at(folder).is_empty(),
 			"最初の作品と素材をコピーした後でも次の作品の欠落で新しいフォルダーだけを片付ける")
+	for loop_points: Variant in [[true, 1.0], [1.0, 0.5], [0.0, 0.00001], "0.375,0.875"]:
+		var invalid_music := draft.duplicate(true)
+		invalid_music.music_loop_seconds = loop_points
+		_check(not Package.export_game(folder, invalid_music).problem.is_empty()
+			and DirAccess.get_directories_at(folder).is_empty(), "無効なA/B指定では書き出し先を作らない")
+	var orphaned := draft.duplicate(true)
+	orphaned.music_path = ""
+	_check(not Package.export_game(folder, orphaned).problem.is_empty(), "曲なしのA/B指定を拒否する")
 	var result := Package.export_game(folder, draft)
 	if _check(result.problem.is_empty() and FileAccess.file_exists(result.path), "ゲームと必要な素材をひとまとめに書き出す"):
 		_register_and_move(folder, result.path, draft)
@@ -68,6 +78,7 @@ func _register_and_move(folder: String, path: String, draft: Dictionary) -> void
 	_check(raw.id.begins_with("author_") and Package.valid_game_id(raw.id) and raw.format == "vahren-game" and raw.version == 1, "ゲームIDと形式を記録")
 	for field in ["background", "icon", "music_path"]:
 		_check(not raw[field].is_absolute_path() and FileAccess.get_sha256(path.get_base_dir().path_join(raw[field])) == FileAccess.get_sha256(draft[field]), "素材の内容と相対パス " + field)
+	_check(raw.get("music_loop_seconds", []) == draft.music_loop_seconds, "曲の秒単位A/B点を配布設定に残す")
 	var file := Document.new()
 	_check(not raw.scenarios[0].source.is_absolute_path() and file.open(path.get_base_dir().path_join(raw.scenarios[0].source)) == OK
 			and file.data.get("portable_assets") == 1, "シナリオは独立した持ち運び作品")
@@ -101,6 +112,18 @@ func _register_and_move(folder: String, path: String, draft: Dictionary) -> void
 	Document._write_document(scenario_path, escaped)
 	_check(not Package.register(path).problem.is_empty(), "持ち運びシナリオ内の画像を別PCの絶対パスから読まない")
 	Document._write_document(scenario_path, source_data)
+	var playback := AudioScript.new()
+	playback.native = ClassDB.instantiate("AudioNative")
+	var ready: bool = playback.native != null and playback.native.init(true, 48000)
+	if _check(ready, "音声機器を開かず配布ゲームのタイトルBGMを試す"):
+		Catalog.play_menu(result.game, playback)
+		_check(playback.music.get("key", "") == result.game.music_path
+			and playback.music_position().get("loop", []) == draft.music_loop_seconds,
+			"通常のタイトル再生が同梱曲とA/B点を使う")
+		var initial_voice := int(playback.music.get("voice", -1))
+		Catalog.play_menu(result.game, playback)
+		_check(initial_voice > 0 and int(playback.music.get("voice", -1)) == initial_voice,
+			"同じ曲と区間を選んでも再生を始め直さない")
 	var moved := folder.path_join("移動先")
 	_check(DirAccess.rename_absolute(path.get_base_dir(), moved) == OK, "別の場所に作品を移す")
 	var broken := _registered(raw.id)
@@ -108,8 +131,17 @@ func _register_and_move(folder: String, path: String, draft: Dictionary) -> void
 	var new_path := moved.path_join("game.json")
 	result = Package.register(new_path)
 	_check(result.problem.is_empty() and result.game.id == raw.id and result.game.manifest_path == new_path, "同一ゲームの移動では登録場所を更新")
+	if result.problem.is_empty() and ready:
+		Catalog.play_menu(result.game, playback)
+		_check(playback.music.get("key", "") == result.game.music_path
+			and String(result.game.music_path).begins_with(moved + "/")
+			and playback.music_position().get("loop", []) == draft.music_loop_seconds,
+			"同じIDで移設を登録し直した後、移設先の曲とA/Bに切り替える")
+		playback.native.shutdown()
+	playback.free()
 	var other := draft.duplicate(true)
 	other.music_path = ""
+	other.erase("music_loop_seconds")
 	var second := Package.export_game(folder, other)
 	if _check(second.problem.is_empty(), "曲のない作品も書き出せる"):
 		var fake: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(second.path))

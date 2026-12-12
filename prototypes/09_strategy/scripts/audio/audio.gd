@@ -23,6 +23,7 @@ extends Node
 const DataLoader := preload("res://scripts/data_loader.gd")
 
 const CURVES := {"linear": 0, "equal_power": 1, "s": 2, "db": 3}
+const MIN_BGM_LOOP_SECONDS := 0.001
 const BGM_LOOP_CROSSFADE := 0.015
 
 var native = null                   # AudioNative（C++）
@@ -257,24 +258,32 @@ func _loop_crossfade(track: Dictionary) -> float:
 	return BGM_LOOP_CROSSFADE
 
 
+# 秒単位のA/B点を再生と配布検査で同じ規則で判定する。
+static func valid_loop_seconds(value: Variant) -> bool:
+	if not value is Array or value.size() != 2:
+		return false
+	var first: Variant = value[0]
+	var last: Variant = value[1]
+	if not (first is int or first is float) or not (last is int or last is float):
+		return false
+	var begin := float(first)
+	var end := float(last)
+	# 最大のPCMサンプルレートでも、フレーム番号の整数範囲に入る秒数だけを渡す。
+	var frame_limit := float(0x7fffffffffffffff) / float(0xffffffff)
+	return begin >= 0.0 and end - begin > MIN_BGM_LOOP_SECONDS and end <= frame_limit
+
+
 # 秒指定を優先し、従来の小節指定も受け付ける。曲長が分かった後は実際の周回範囲を返す。
 func _music_loop_bounds(track: Dictionary, length := 0.0) -> PackedFloat64Array:
 	var seconds: Variant = track.get("loop_seconds")
-	if seconds is Array and seconds.size() == 2:
-		var first: Variant = seconds[0]
-		var last: Variant = seconds[1]
-		if (first is int or first is float) and (last is int or last is float):
-			var begin := float(first)
-			var end := float(last)
-			# 最大のPCMサンプルレートでも、フレーム番号の整数範囲に入る秒数だけを渡す。
-			var frame_limit := float(0x7fffffffffffffff) / float(0xffffffff)
-			const MIN_SPAN := 0.001
-			if begin >= 0.0 and end - begin > MIN_SPAN and end <= frame_limit:
-				if length > 0.0:
-					end = minf(end, length)
-					if end - begin <= MIN_SPAN:
-						return PackedFloat64Array([-1.0, -1.0])
-				return PackedFloat64Array([begin, end])
+	if valid_loop_seconds(seconds):
+		var begin := float(seconds[0])
+		var end := float(seconds[1])
+		if length > 0.0:
+			end = minf(end, length)
+			if end - begin <= MIN_BGM_LOOP_SECONDS:
+				return PackedFloat64Array([-1.0, -1.0])
+		return PackedFloat64Array([begin, end])
 	if track.has("loop_bars"):
 		return PackedFloat64Array([bar_to_sec(track, float(track.loop_bars[0])),
 			bar_to_sec(track, float(track.loop_bars[1]))])
@@ -288,9 +297,9 @@ func cue(name: String, opts := {}) -> void:
 func play_music(id: String, opts := {}) -> void:
 	if native == null or not tracks.has(id):
 		return
-	if not music.is_empty() and music["id"] == id and not bool(opts.get("restart", false)):
-		return
 	var tr: Dictionary = tracks[id]
+	if music.get("id") == id and music.get("track") == tr and not bool(opts.get("restart", false)):
+		return
 	var key := _load(String(tr["file"]))
 	if key == "":
 		return

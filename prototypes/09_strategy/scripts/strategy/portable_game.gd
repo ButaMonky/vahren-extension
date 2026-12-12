@@ -6,6 +6,7 @@ const Assets := preload("res://scripts/strategy/scenario_assets.gd")
 # 作品の検査は scenario_authoring.gd を読むので、書き出し本体ではなく、この呼び出し側の層で使う（#1399）。
 const Inspector := preload("res://scripts/strategy/scenario_project_inspector.gd")
 const REGISTRY_DIR := "user://registered_games"
+const AudioSettings := preload("res://scripts/audio/audio.gd")
 const MEDIA := {"background": "背景", "icon": "アイコン", "music_path": "曲"}
 
 
@@ -139,6 +140,11 @@ static func _inspect(raw: Dictionary, root: String) -> Dictionary:
 		if extension not in allowed:
 			return {"problem": "%sのファイル形式を確認してください：%s" % [MEDIA[key], reference]}
 		game[key] = absolute
+	if raw.has("music_loop_seconds"):
+		var bounds: Variant = raw.music_loop_seconds
+		if String(game.music_path).is_empty() or not AudioSettings.valid_loop_seconds(bounds):
+			return {"problem": "タイトルBGMの曲とA/B点の秒数を確認してください。"}
+		game.music_loop_seconds = [float(bounds[0]), float(bounds[1])]
 	var roles := {}
 	var role_rows: Variant = raw.get("factions")
 	if not role_rows is Array or role_rows.is_empty():
