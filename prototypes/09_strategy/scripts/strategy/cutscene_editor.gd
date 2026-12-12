@@ -2332,20 +2332,20 @@ func _drop_portraits(paths: PackedStringArray) -> void:
 	_import_dropped_media(paths)
 
 
-# 静止画だけならその場で読み込み、動画がある場合は別スレッドで全素材を確認する。
+# 静止画だけならその場で読み込み、音声や動画がある場合は別スレッドで確認する。
 func _import_dropped_media(paths: PackedStringArray) -> void:
 	if shot.is_empty():
 		return
-	var files := DropPaths.collect(paths, Canvas.IMAGE_EXTENSIONS + MediaImport.INPUT_FORMATS.keys())
+	var files := DropPaths.collect(paths, Canvas.IMAGE_EXTENSIONS + Canvas.AUDIO_EXTENSIONS + MediaImport.INPUT_FORMATS.keys())
 	if files.is_empty():
 		return
 	if _media_import_thread != null:
 		_show_track_status("素材を取り込み中です。")
 		return
 	var job := MediaDropJob.new()
-	var needs_conversion := Array(files).any(func(path: String) -> bool:
-		return MediaImport.INPUT_FORMATS.has(path.get_extension().to_lower()))
-	if not needs_conversion:
+	var needs_worker := Array(files).any(func(path: String) -> bool:
+		return path.get_extension().to_lower() not in Canvas.IMAGE_EXTENSIONS)
+	if not needs_worker:
 		var result := job.read(files, files.size())
 		if not String(result.problem).is_empty():
 			_show_track_status(result.problem)
@@ -2412,42 +2412,46 @@ func _exit_tree() -> void:
 
 
 # 複製に段と時間を割り当て、全部置けた場合だけ、場面と履歴に反映する。
-func _apply_dropped_media(entries: Array[Dictionary], converted: bool) -> bool:
+func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool) -> bool:
 	var model := shot.duplicate(true)
 	Layers.normalize(model)
 	var additions: Array[Dictionary] = []
 	var primary: Dictionary
 	for entry in entries:
 		var source := String(entry.source)
-		var picture: Dictionary
+		var title := source.get_file().get_basename()
+		var audio := String(entry.get("audio", ""))
+		var tracks: Array[Dictionary] = []
 		if entry.has("clip"):
-			picture = _new_track(Cuts.FRAME_CLIP, "", model)
+			var picture := _new_track(Cuts.FRAME_CLIP, "", model)
 			picture.frame_clip = entry.clip
 			picture.end = float(entry.duration)
 			picture.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
+			picture.name = title
 			model.duration = maxf(float(model.duration), picture.end)
-		else:
-			picture = _new_track("portrait", ProjectSettings.localize_path(source), model)
+			tracks.append(picture)
+		elif audio.is_empty():
+			var picture := _new_track("portrait", ProjectSettings.localize_path(source), model)
 			picture.end = shot.duration
-		picture.name = source.get_file().get_basename()
-		var tracks: Array[Dictionary] = [picture]
-		var audio := String(entry.get("audio", ""))
+			picture.name = title
+			tracks.append(picture)
 		if not audio.is_empty():
-			var sound := _new_track("audio", audio, model)
-			sound.start = picture.start
+			var sound := _new_track("audio", ProjectSettings.localize_path(audio), model)
+			if not tracks.is_empty():
+				sound.start = tracks[0].start
 			sound.end = float(sound.start) + float(entry.audio_duration)
-			sound.name = picture.name + "（音声）"
+			sound.name = title + ("（音声）" if entry.has("clip") else "")
 			model.duration = maxf(float(model.duration), sound.end)
 			tracks.append(sound)
 		for track in tracks:
 			var layer := _append_track_layer(model, track)
-			if layer == 0 and converted:
+			if layer == 0 and has_audio_or_video:
 				_show_track_status("素材を置ける空き段がありません。")
 				return false
 			track.layer = layer if layer > 0 else Layers.limit(model, 1)
 			model.tracks.append(track)
 			additions.append(track)
-		primary = picture
+		primary = tracks[0]
 	if additions.is_empty():
 		return false
 	_finish_current_gesture()
@@ -2460,7 +2464,7 @@ func _apply_dropped_media(entries: Array[Dictionary], converted: bool) -> bool:
 	_last_placed = shot.tracks.find(primary)
 	_settings_open = true
 	select_track(_last_placed)
-	_changed("素材を帯として追加" if converted else "画像を立ち絵の帯として追加", before, true)
+	_changed("素材を帯として追加" if has_audio_or_video else "画像を立ち絵の帯として追加", before, true)
 	return true
 
 
@@ -2490,12 +2494,25 @@ class MediaDropJob extends RefCounted:
 		var entries: Array[Dictionary] = []
 		var problem := ""
 		var rgba_bytes := 0
+		var audio_seconds := 0.0
 		for path in paths:
 			if _is_cancelled():
 				break
 			var entry := {"source": path}
-			if path.get_extension().to_lower() in Canvas.IMAGE_EXTENSIONS:
+			var extension := path.get_extension().to_lower()
+			if extension in Canvas.IMAGE_EXTENSIONS:
 				problem = Canvas.asset_problem("portrait", path)
+			elif extension in Canvas.AUDIO_EXTENSIONS:
+				var seconds := Canvas.probe_audio_length(path)
+				if seconds <= 0.0:
+					problem = "音声を開けませんでした　" + path.get_file()
+					break
+				audio_seconds += seconds
+				if audio_seconds > Canvas.NATIVE_AUDIO_MAX_SECONDS:
+					problem = "一度に取り込める音声は合計10分までです。"
+					break
+				entry.audio = path
+				entry.audio_duration = seconds
 			else:
 				entry.merge(MediaImport.read(path, _is_cancelled))
 				problem = String(entry.problem)
@@ -2506,7 +2523,7 @@ class MediaDropJob extends RefCounted:
 			if rgba_bytes > MediaImport.MAX_RGBA_BYTES:
 				problem = FRAME_LIMIT_MESSAGE
 				break
-			capacity -= 1 + int(not String(entry.get("audio", "")).is_empty())
+			capacity -= 1 + int(entry.has("clip") and not String(entry.get("audio", "")).is_empty())
 			if capacity < 0:
 				problem = TRACK_LIMIT_MESSAGE
 				break
@@ -4106,7 +4123,7 @@ func _track_settings(track: Dictionary) -> void:
 		_source_offset_field(track, "元の音の何秒から使うか", &"StoryAudioSourceIn")
 		_build_audio_source_end()
 		_audio_group_picker(track)
-		_label("PCM 8/16ビット WAV は帯に波形を表示します。OGG・MP3 は再生できます。")
+		_label("PCM 8/16ビット WAV は帯に波形を表示します。ほかの対応形式は再生できます。")
 	if track.kind == "portrait":
 		_motion_edit_button = _button(_fields, "現在の姿勢をボーン編集…", _open_scene_motion)
 		_motion_edit_button.name = &"StoryEditMotion"
@@ -7499,12 +7516,12 @@ func _choose_asset(track: Dictionary) -> void:
 		if track.kind == "portrait":
 			chooser.add_filter("*.json", "動きの文書")
 	elif track.kind == "audio":
-		chooser.add_filter("*.ogg,*.wav,*.mp3", "音声")
+		chooser.filters = PackedStringArray([Canvas.audio_file_filter()])
 	chooser.file_selected.connect(func(path: String):
 		var source := ProjectSettings.localize_path(path)
 		if track.kind == "audio" and Canvas.load_audio(source) == null:
 			_rebuild()
-			_label("音声を開けませんでした。WAV・OGG・MP3 の音声を選んでください。")
+			_label("音声を開けませんでした。選択した音声の形式と長さを確認してください。")
 		else:
 			var problem := Canvas.asset_problem(track.kind, path)
 			if problem.is_empty():

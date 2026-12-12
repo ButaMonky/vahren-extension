@@ -746,7 +746,7 @@ func _choose_dialogue_voice(node: Dictionary, lines: Array, line: Dictionary) ->
 	dialog.title = "台詞の音声を選ぶ"
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
-	dialog.filters = PackedStringArray(["*.wav, *.ogg, *.mp3 ; 音声"])
+	dialog.filters = PackedStringArray([Canvas.audio_file_filter()])
 	var source := String(line.get("voice", ""))
 	dialog.current_dir = ProjectSettings.globalize_path("res://library/") if source.is_empty() \
 		else ProjectSettings.globalize_path(MotionRig.image_path(Canvas.SOURCE_BASE, source)).get_base_dir()
@@ -772,7 +772,7 @@ func _listen_dialogue_voice(source: String) -> void:
 		return
 	var sample := Player.load_dialogue_voice(source)
 	if sample == null:
-		_status.text = "この音声を開けません。音声を選び直してください。"
+		_status.text = "この音声を開けません。" + Authoring.Assets.AUDIO_REPLACEMENT_PROBLEM
 		return
 	if _voice_preview == null:
 		_voice_preview = AudioStreamPlayer.new()
