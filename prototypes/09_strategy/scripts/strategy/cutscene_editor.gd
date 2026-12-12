@@ -14,7 +14,7 @@ const TEXT_PREVIEW_WAIT_HELP := "下見ではこの秒数で進みます。遊�
 const TEXT_SKIP_WAIT := "クリック待ちを飛ばして再生"
 const TEXT_RESUME_WAIT := "▶ 続ける（クリック待ち）"
 # #1214：タイムラインや表を選んでいる間は、Space でも再生・一時停止を切り替えられる。
-const TEXT_SPACE_HINT := "\nタイムラインを選んでいる間は Space でも切り替えられます。"
+const TEXT_SPACE_HINT := "\nタイムラインを選んでいる間は Space または Ctrl+Space でも切り替えられます。"
 const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置けます。"
 const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
@@ -664,6 +664,12 @@ class Timeline extends Control:
 			workbench._move_selected_track(-1 if event.keycode == KEY_UP else 1)
 			accept_event()
 			return
+		if event is InputEventKey and event.pressed and not event.echo and has_focus() \
+				and _band_id.is_empty() and not dragging and marker_drag < 0 and _key_range_start < 0.0 \
+				and _drag_key_x < 0.0 and not _order_drag:
+			if workbench._timeline_shortcut(event):
+				accept_event()
+				return
 		if workbench._display == 0 and _layer_input(event):
 			accept_event()
 			return
@@ -1299,7 +1305,7 @@ func _ready() -> void:
 	_track_split = _button(views, "分割", _split_current_track)
 	_track_split.name = &"StoryTrackSplit"
 	_track_split.disabled = true
-	_track_split.tooltip_text = "選んだ帯を再生位置で前後に分けます。左右にそれぞれ0.01秒以上残る位置で使えます。"
+	_track_split.tooltip_text = "選んだ帯を再生位置で前後に分けます（S）。左右にそれぞれ0.01秒以上残る位置で使えます。"
 	_trim_start = _button(views, "開始をここに", _trim_current_track.bind(true))
 	_trim_start.name = &"StoryTrimStart"
 	_trim_end = _button(views, "終了をここに", _trim_current_track.bind(false))
@@ -1950,16 +1956,18 @@ func _step_timeline_frame(direction: int) -> void:
 func _sync_timeline_transport() -> void:
 	var duration := float(shot.get("duration", 0.0))
 	_action_state(_frame_previous, "すでに演出の先頭です。" if time <= 0.0 else "",
-		"1コマ戻ります（Page Up）。1秒は60コマです。")
+		"1コマ戻ります（←／Page Up）。1秒は60コマです。")
 	_action_state(_frame_next, "すでに演出の末尾です。" if time >= duration else "",
-		"1コマ進みます（Page Down）。1秒は60コマです。")
+		"1コマ進みます（→／Page Down）。1秒は60コマです。")
 	var track := _current()
 	var reason := ""
 	if track.is_empty() or channel.is_empty():
 		reason = "キーを追加する帯と項目を先に選んでください。"
+	elif track.get("locked", false):
+		reason = "鍵をかけた帯にキーを追加できません。"
 	elif not _time_in_track(track, time):
 		reason = "再生位置を選んだ帯の中に移してください。"
-	_action_state(_toolbar_add_key, reason, "選んだ項目のキーを再生位置に追加します。")
+	_action_state(_toolbar_add_key, reason, "選んだ項目のキーを再生位置に追加します（P）。")
 
 
 # 秒・コマ番号・「秒:コマ」を読み、場面の中なら一時停止してそこへ移る。読めない・場面の外なら理由を出して動かさない。
@@ -3241,7 +3249,7 @@ func _sync_key_controls() -> void:
 
 # 条件を満たした操作は従来の項目別の追加処理を通す。
 func _add_toolbar_key() -> void:
-	if not _toolbar_add_key.disabled:
+	if not _toolbar_add_key.disabled and not _current().get("locked", false):
 		_insert_keys([channel])
 
 
@@ -3608,12 +3616,8 @@ func _rebuild() -> void:
 			_changed("キーの値を変更"))
 		if not Cuts.is_discrete_channel(channel, base):
 			_motion_fields(key, selected_key == keys.size() - 1, Cuts.is_color_channel(channel))
-		_button(_fields, "このキーを消す", func():
-			var before := _edit_view()
-			keys.remove_at(selected_key)
-			selected_key = -1
-			_rebuild()
-			_changed("キーを削除", before))
+		var remove_key := _button(_fields, "このキーを消す", _remove_channel_key.bind(selected_key))
+		remove_key.tooltip_text = "選んだキーを消します（Shift+P）。"
 	var remove_track := _button(_fields, "このトラックを外す", _remove_track_at.bind(selected))
 	remove_track.name = "StoryTrackRemove"
 	remove_track.disabled = _feeds_particles(track.id) or Cuts.bone_emitter_uses(shot, track.id)
@@ -4009,6 +4013,21 @@ func _insert_keys(props: Array) -> void:
 			selected_key = index
 	_rebuild()
 	_changed("キーを追加", before)
+
+
+# 右パネルとタイムラインで、同じキー削除と履歴を使う。
+func _remove_channel_key(index: int) -> void:
+	var track := _current()
+	if track.is_empty() or track.get("locked", false):
+		return
+	var keys: Array = track.get("keys", {}).get(channel, [])
+	if index < 0 or index >= keys.size():
+		return
+	var before := _edit_view()
+	keys.remove_at(index)
+	selected_key = -1
+	_rebuild()
+	_changed("キーを削除", before)
 
 
 func _length_field() -> void:
@@ -7572,6 +7591,42 @@ func _populate_history_menu() -> void:
 	for label: String in history.labels:
 		popup.add_radio_check_item(label, popup.item_count)
 	popup.set_item_checked(history.position, true)
+
+
+# タイムライン自身がフォーカスを持つときだけ、専用の編集キーを受け取る。
+func _timeline_shortcut(event: InputEventKey) -> bool:
+	if event.alt_pressed:
+		return false
+	if event.is_command_or_control_pressed():
+		if not event.shift_pressed and event.keycode == KEY_SPACE and not _play.disabled:
+			_toggle()
+			return true
+		return false
+	if event.shift_pressed:
+		if event.keycode != KEY_P:
+			return false
+		var track := _current()
+		var index := selected_key
+		if index < 0 and not track.is_empty() and _time_in_track(track, time):
+			var at := time - Cuts.key_origin(track)
+			var keys: Array = track.get("keys", {}).get(channel, [])
+			index = keys.find_custom(func(key: Array) -> bool:
+				return absf(float(key[0]) - at) <= KeyTools.TIME_EPSILON)
+		_remove_channel_key(index)
+		return true
+	match event.keycode:
+		KEY_LEFT, KEY_RIGHT:
+			_step_timeline_frame(-1 if event.keycode == KEY_LEFT else 1)
+		KEY_HOME, KEY_END:
+			pause()
+			seek(0.0 if event.keycode == KEY_HOME else float(shot.duration))
+		KEY_S:
+			_split_current_track()
+		KEY_P:
+			_add_toolbar_key()
+		_:
+			return false
+	return true
 
 
 # 入力欄自身の取り消しを優先し、演出パネル内で残ったキーだけ扱う。
