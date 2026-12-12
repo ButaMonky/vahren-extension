@@ -183,6 +183,7 @@ var _preview_hidden_ids := {}
 var _preview_muted_ids := {}
 var _preview_solo_id := ""
 var _timeline_scroll: ScrollContainer
+var _timeline_area := HBoxContainer.new()
 var _marker_list: OptionButton
 var _marker_kind: OptionButton
 var _marker_wait: SpinBox
@@ -1844,11 +1845,19 @@ func _ready() -> void:
 	_track_status.hide()
 	bottom.add_child(_track_status)
 
+	_timeline_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_timeline_area.add_theme_constant_override("separation", 0)
+	bottom.add_child(_timeline_area)
+	var tracks := VBoxContainer.new()
+	tracks.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tracks.add_theme_constant_override("separation", 0)
+	_timeline_area.add_child(tracks)
 	_timeline_scroll = ScrollContainer.new()
+	_timeline_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	_timeline_scroll.custom_minimum_size.y = 175
 	_timeline_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_timeline_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	bottom.add_child(_timeline_scroll)
+	tracks.add_child(_timeline_scroll)
 	_timeline = Timeline.new()
 	_timeline.name = &"StoryTimelineCanvas"
 	_timeline.clip_contents = true
@@ -1860,7 +1869,10 @@ func _ready() -> void:
 	_timeline_scroll.add_child(_timeline)
 	var scale_bar := Timeline.ScaleBar.new()
 	scale_bar.setup(_timeline)
-	bottom.add_child(scale_bar)
+	tracks.add_child(scale_bar)
+	var layer_bar := preload("res://scripts/strategy/cutscene_layer_scrollbar.gd").new()
+	layer_bar.setup(_timeline_scroll, _timeline)
+	_timeline_area.add_child(layer_bar)
 	_frame_table = Tree.new()
 	_frame_table.columns = 4
 	_frame_table.column_titles_visible = true
@@ -3727,6 +3739,7 @@ func _select_display(value: int) -> void:
 	_display = value
 	_track_picker.visible = value != 0
 	_timeline_scroll.visible = value != 2
+	_timeline_area.visible = value != 2
 	_frame_table.visible = value == 2
 	_sync_timeline()
 

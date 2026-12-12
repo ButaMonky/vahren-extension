@@ -5,7 +5,7 @@ extends Control
 const SCALE := [0.003, 0.004, 0.005, 0.0075, 0.01, 0.015, 0.02, 0.03, 0.04, 0.05, 0.075,
 	0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 7.5, 10.0, 15.0, 20.0]
 const TRACK := 116.0
-const RIGHT := 40.0
+const RIGHT := 20.0
 const INK := Color("606060")
 enum Drag { NONE, SCALE_BARS, THUMB }
 
@@ -21,8 +21,6 @@ func setup(timeline: Control) -> void:
 	line = timeline
 	custom_minimum_size = Vector2(180, 18)
 	line.draw.connect(queue_redraw)
-	var scroll := timeline.get_parent() as ScrollContainer
-	scroll.visibility_changed.connect(func(): visible = scroll.visible)
 	_repeat.one_shot = true
 	add_child(_repeat)
 	_repeat.timeout.connect(_advance)
@@ -62,7 +60,7 @@ func _draw() -> void:
 	for i in SCALE.size():
 		draw_rect(Rect2(6 + i * 3, 1, 2, 16), Color("60a0ff") if i <= level else Color("204080"))
 	for side in [-1, 1]:
-		var x := 101.0 if side < 0 else size.x - 25.0
+		var x := 101.0 if side < 0 else size.x - 5.0
 		draw_colored_polygon(PackedVector2Array([Vector2(x, 9), Vector2(x - side * 9, 2), Vector2(x - side * 9, 16)]), INK)
 	draw_rect(_thumb(), INK)
 
