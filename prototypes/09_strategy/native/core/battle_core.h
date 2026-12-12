@@ -342,7 +342,27 @@ struct Unit;
 struct TargetPickRow { int unit; float hp, max_hp, distance; bool leader; int person, type; };
 using TargetPickHandler = std::function<std::vector<int>(const Unit &caster, int profile, const std::vector<TargetPickRow> &candidates)>;
 
+// ---- 新方式（rules.combat = "vt"、BATTLE-VT-COMBAT.md §3）の能力と技の欄 ----
+// 威力の元の種類（原作の str）。NONE は「書いていない」：新方式では attack×100% として読む。
+enum VtStrType { VT_STR_NONE = -1, VT_STR_ATTACK = 0, VT_STR_MAGIC = 1, VT_STR_ATTACK_MAGIC = 2,
+		VT_STR_ATTACK_DEXT = 3, VT_STR_MAGIC_DEXT = 4, VT_STR_FIXED = 5 };
+constexpr int VT_CONSTI_DEFAULT = 5, VT_CONSTI_MAX = 10;
+// 途中保存には入れない（復元時は登録し直した今の値を残す。restore_checkpoint）。
+struct VtStats {
+	float magic = 0, magdef = 0, dext = 0;
+	std::vector<int8_t> consti;           // 属性の番号ごとの耐性の段階 0〜10（無い番号は 5）
+	int str_type = VT_STR_NONE;           // 技の威力の元
+	float str_pct = 100;                  // 威力の元の %（0 ならダメージ 0）
+	float str_ratio = -1;                 // attack_magic の攻撃側の割合 %（負 = 書いていない：A = attack＋magic）
+	int attr = -1;                        // 技の属性の番号（-1 = 属性なし）
+	float range_adjust = 0;               // damage_range_adjust（0 = 使わない）
+	int consti_of(int a) const {
+		return a >= 0 && a < (int)consti.size() ? consti[a] : VT_CONSTI_DEFAULT;
+	}
+};
+
 struct UnitType {
+	VtStats vt;                           // 新方式の能力・技の欄（旧方式では使わない）
 	TargetSpec target;                    // 対象選び（今は ally_buff だけが使う）。途中保存には入れない
 	AllyBuffDef ally_buff;                // 補助の技。途中保存には入れない（復元時は今の型の値を残す）
 	int friendly_fire = 0;                // 味方への当たり方：0=当たらない 1=味方の建物だけ 2=味方の兵と建物
@@ -466,6 +486,15 @@ struct Rules {
 	int retarget_interval_ticks = 10;
 	float engage_radius = 5.0f;
 	int time_limit_ticks = 9000;
+	// 新方式（rules.combat = "vt"）の表。途中保存には入れない（復元時は今の値を残す）。
+	struct Vt {
+		bool enabled = false;
+		// 耐性の段階ごとの倍率。段階 0 は致死（lethal_damage）、段階 10 は 0 として別に扱う。
+		std::array<float, VT_CONSTI_MAX + 1> consti_rate{0.0f, 2.5f, 2.0f, 1.5f, 1.25f, 1.0f, 0.8f, 0.6f, 0.4f, 0.2f, 0.0f};
+		float damage_min = 0.8f, damage_max = 1.2f;
+		float lethal_damage = 1000000.0f;
+		float btl_min_damage = 1.0f;
+	} vt;
 };
 
 struct StrikeState {
@@ -594,6 +623,8 @@ public:
 	void set_cell_kinds_at(const std::vector<int> &cells, const std::vector<int> &kinds);
 	// 兵種ごとに耐性を番号順に設定する。
 	void set_unit_type_resist(int type, const std::vector<float> &r) { if (type >= 0 && type < (int)types.size()) types[type].resist = r; }
+	// 新方式の能力・技の欄（add_unit_type の後に。旧方式の作品では呼ばない）
+	bool set_unit_type_vt(int type, const VtStats &v) { if (type < 0 || type >= (int)types.size()) return false; types[type].vt = v; return true; }
 	// 指定の印がある地形で兵種にかかる効果を追加する。
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
 	bool set_unit_type_on_hit_effect(int type, int def);
@@ -812,6 +843,8 @@ private:
 	void advance_lunge(Unit &u, const FixedStrike &def);
 	bool lunge_path_open(const Unit &u, Vec2 goal) const;
 	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false, int profile = -1) const;
+	float vt_damage(const Unit &u, const Unit &o, const UnitType &t, float atk_factor);
+	float vt_strength(const Unit &u, const UnitType &t) const;
 	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f, int extra_flags = 0,
 			int effect_override = GROUND_FIELD_SOURCE_EFFECT, int profile = -1);
 	void advance_homing_shots();

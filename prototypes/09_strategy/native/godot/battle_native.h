@@ -55,6 +55,7 @@ public:
 	void add_zone_effect_rect(int x0, int y0, int x1, int y1, int def, int stacks);
 	// 指定の兵種に耐性の番号順で強さを設定する。
 	void set_unit_type_resist(int type, const PackedFloat32Array &resist);
+	bool set_unit_type_vt(int type, const Dictionary &def);
 	// 指定の兵種が地形の印から受ける効果を登録する。
 	void add_unit_type_tag_effect(int type, int tag, int def, int stacks);
 	// 技などから対象に一度だけ効果をかける。

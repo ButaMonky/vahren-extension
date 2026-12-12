@@ -777,7 +777,10 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].ally_buff = types[i].ally_buff;
 			// friendly_fire も型の記録に入らないので、登録した今の値を残す（以前は復元で 0 に戻っていた）。
 			candidate.types[i].friendly_fire = types[i].friendly_fire;
+			// 新方式の能力・技の欄も型の記録に入らないので、登録した今の値を残す。
+			candidate.types[i].vt = types[i].vt;
 		}
+		candidate.rules.vt = rules.vt;
 		candidate.target_marks = target_marks;
 	}
 	candidate.has_ally_buffers = std::any_of(candidate.types.begin(), candidate.types.end(),

@@ -21,6 +21,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_zone_effect_circle", "cx", "cy", "r", "def", "stacks"), &BattleNative::add_zone_effect_circle);
 	ClassDB::bind_method(D_METHOD("add_zone_effect_rect", "x0", "y0", "x1", "y1", "def", "stacks"), &BattleNative::add_zone_effect_rect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_resist", "type", "resist"), &BattleNative::set_unit_type_resist);
+	ClassDB::bind_method(D_METHOD("set_unit_type_vt", "type", "def"), &BattleNative::set_unit_type_vt);
 	ClassDB::bind_method(D_METHOD("add_unit_type_tag_effect", "type", "tag", "def", "stacks"), &BattleNative::add_unit_type_tag_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_on_hit_effect", "type", "def"), &BattleNative::set_unit_type_on_hit_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_impact_field_effect", "type", "def"), &BattleNative::set_unit_type_impact_field_effect);
@@ -278,6 +279,25 @@ void BattleNative::set_rules(const Dictionary &r) {
 	x.retarget_interval_ticks = (int)r.get("retarget_interval_ticks", 10);
 	x.engage_radius = (float)r.get("engage_radius", 5.0);
 	x.time_limit_ticks = (int)((double)r.get("time_limit_sec", 300) * (double)x.tick_rate);
+	// 新方式（BATTLE-VT-COMBAT.md §3・§6）："combat": "vt" と表 "vt"。無ければ旧方式（今の式）。
+	x.vt.enabled = String(r.get("combat", "")) == "vt";
+	const Variant vt_value = r.get("vt", Variant());
+	if (vt_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary vt = vt_value;
+		const Variant rate_value = vt.get("consti_rate", Variant());
+		if (rate_value.get_type() == Variant::ARRAY) {
+			const Array rate = rate_value;
+			// 段階 0（致死）と 10（無効）は別に扱うので、1〜9 の数だけ読む。
+			for (int k = 1; k < (int)x.vt.consti_rate.size() - 1 && k < rate.size(); k++) {
+				const Variant value = rate[k];
+				if (value.get_type() == Variant::INT || value.get_type() == Variant::FLOAT) x.vt.consti_rate[k] = (float)value;
+			}
+		}
+		x.vt.damage_min = (float)vt.get("damage_min", x.vt.damage_min);
+		x.vt.damage_max = (float)vt.get("damage_max", x.vt.damage_max);
+		x.vt.lethal_damage = (float)vt.get("lethal_damage", x.vt.lethal_damage);
+		x.vt.btl_min_damage = (float)vt.get("btl_min_damage", x.vt.btl_min_damage);
+	}
 	battle.set_rules(x);
 }
 
@@ -1682,6 +1702,23 @@ void BattleNative::set_unit_type_resist(int type, const PackedFloat32Array &resi
 	std::vector<float> r(resist.size());
 	for (int i = 0; i < resist.size(); i++) r[i] = resist[i];
 	battle.set_unit_type_resist(type, r);
+}
+
+// 新方式の能力・技の欄。属性は GDScript が名前を番号にしてから渡す（consti は番号ごとの段階）。
+bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
+	vx::VtStats v;
+	v.magic = (float)d.get("magic", 0);
+	v.magdef = (float)d.get("magdef", 0);
+	v.dext = (float)d.get("dext", 0);
+	const PackedInt32Array consti = d.get("consti", PackedInt32Array());
+	v.consti.resize(consti.size());
+	for (int i = 0; i < consti.size(); i++) v.consti[i] = (int8_t)std::clamp((int)consti[i], 0, vx::VT_CONSTI_MAX);
+	v.str_type = std::clamp((int)d.get("str_type", -1), (int)vx::VT_STR_NONE, (int)vx::VT_STR_FIXED);
+	v.str_pct = (float)d.get("str_pct", 100);
+	v.str_ratio = (float)d.get("str_ratio", -1);
+	v.attr = (int)d.get("attr", -1);
+	v.range_adjust = std::max(0.0f, (float)d.get("range_adjust", 0));
+	return battle.set_unit_type_vt(type, v);
 }
 
 void BattleNative::add_unit_type_tag_effect(int type, int tag, int def, int stacks) {

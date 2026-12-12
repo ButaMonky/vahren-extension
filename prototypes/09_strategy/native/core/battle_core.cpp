@@ -2422,7 +2422,10 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 			continue;
 		}
 		const float before = best->hp;
-		best->hp = std::min(best->max_hp, before + type.ally_heal_amount);
+		// 新方式で str を書いた回復の技は A × pct ÷ 100（守りは引かない）。それ以外は今の量。
+		const float amount = rules.vt.enabled && type.vt.str_type != VT_STR_NONE ?
+				vt_strength(caster, type) : type.ally_heal_amount;
+		best->hp = std::min(best->max_hp, before + amount);
 		const float recovered = best->hp - before;
 		if (recovered <= 0) {
 			continue;
@@ -2844,10 +2847,17 @@ void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int ex
 	const UnitType &t = types[profile < 0 ? u.type : profile];
 	const UnitType &ot = types[o.type];
 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
-	float base = std::max(1.0f, (t.atk + u.add_atk) * u.m_atk * atk_factor - (ot.def + o.add_def + o.m_def));
 	float high = 1.0f + rules.high_ground_damage_per_step * (float)dh;
-	float r = rules.damage_random;
-	float dmg = base * high * (1.0f + rng.range(-r, r));
+	float dmg;
+	if (rules.vt.enabled) {
+		// 新方式（BATTLE-VT-COMBAT.md §3・§3.2）：原作の式の後に、Ex の高い所の補正を掛ける。
+		dmg = vt_damage(u, o, t, atk_factor) * high;
+	} else {
+		// 旧方式：式も乱数を引く回数も変えない。
+		float base = std::max(1.0f, (t.atk + u.add_atk) * u.m_atk * atk_factor - (ot.def + o.add_def + o.m_def));
+		float r = rules.damage_random;
+		dmg = base * high * (1.0f + rng.range(-r, r));
+	}
 	o.hp -= dmg;
 	Event e;
 	e.type = EV_HIT;
@@ -2864,6 +2874,69 @@ void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int ex
 		// 確実に命中した直接攻撃なので、地面の効果の飛行免除や追加の乱数は使わない。
 		add_stacks(o, effect, 1, false);
 	}
+}
+
+// 新方式の「強さ」＝威力の元 × str%（攻撃側の能力は使い手の兵種＋成長の加算）。固定は pct そのもの。
+float Battle::vt_strength(const Unit &u, const UnitType &t) const {
+	const UnitType &ct = types[u.type];
+	const float attack = ct.atk + u.add_atk, magic = ct.vt.magic, dext = ct.vt.dext;
+	const float pct = t.vt.str_pct / 100.0f;
+	switch (t.vt.str_type) {
+		case VT_STR_MAGIC: return magic * pct;
+		case VT_STR_ATTACK_MAGIC: {
+			if (t.vt.str_ratio < 0) return (attack + magic) * pct;
+			const float ratio = std::clamp(t.vt.str_ratio, 0.0f, 100.0f) / 100.0f;
+			return (attack * ratio + magic * (1.0f - ratio)) * pct;
+		}
+		case VT_STR_ATTACK_DEXT: return (attack + dext) * pct;
+		case VT_STR_MAGIC_DEXT: return (magic + dext) * pct;
+		case VT_STR_FIXED: return t.vt.str_pct;
+		default: return attack * pct;   // attack、または書いていない（attack×100%）
+	}
+}
+
+// 新方式のダメージ（高い所の補正の前）。乱数は c1（攻撃側）→ c2（守り側）の順に2回だけ引く。
+// 致死・無効・str 0・固定は乱数を引かない。
+float Battle::vt_damage(const Unit &u, const Unit &o, const UnitType &t, float atk_factor) {
+	const Rules::Vt &v = rules.vt;
+	const UnitType &ot = types[o.type];
+	const int stage = std::clamp(ot.vt.consti_of(t.vt.attr), 0, VT_CONSTI_MAX);
+	if (stage == 0) return v.lethal_damage;
+	if (stage == VT_CONSTI_MAX || t.vt.str_pct == 0) return 0.0f;
+	const float rate = v.consti_rate[stage];
+	// 遠い相手ほど弱まる：f = clamp((射程 − 距離) ÷ (射程 − adjust), 0, 1)。
+	float far = 1.0f;
+	if (t.vt.range_adjust > 0) {
+		const float reach = t.reach + u.m_range;
+		if (reach > t.vt.range_adjust) {
+			const float gap = std::max(0.0f, u.pos.distance_to(o.pos) - u.radius - o.radius);
+			far = std::clamp((reach - gap) / (reach - t.vt.range_adjust), 0.0f, 1.0f);
+		}
+	}
+	if (t.vt.str_type == VT_STR_FIXED) {
+		// 固定：round(倍率 × 100)。守りを引かず、最低値もない。
+		return (float)std::round((double)(t.vt.str_pct / 100.0f * rate * atk_factor * 100.0f)) * far;
+	}
+	const float strength = vt_strength(u, t) * u.m_atk * atk_factor;
+	const float defense = ot.def + o.add_def, magdef = ot.vt.magdef;
+	float guard;
+	switch (t.vt.str_type) {
+		case VT_STR_MAGIC: case VT_STR_MAGIC_DEXT: guard = magdef; break;
+		case VT_STR_ATTACK_MAGIC: {
+			if (t.vt.str_ratio < 0) { guard = (defense + magdef) / 2.0f; break; }
+			const float ratio = std::clamp(t.vt.str_ratio, 0.0f, 100.0f) / 100.0f;
+			guard = defense * ratio + magdef * (1.0f - ratio);
+			break;
+		}
+		default: guard = defense; break;
+	}
+	guard += o.m_def;   // 効果・装備の守りの加算
+	const float c1 = rng.range(v.damage_min, v.damage_max);
+	const float c2 = rng.range(v.damage_min, v.damage_max);
+	const double attack_value = std::round((double)(strength * rate * c1));
+	float dmg = (float)(attack_value - std::round((double)(c2 * guard))) * far;
+	// 潰走中の補正（unit_retreat_damage）は Ex に潰走が無いので使わない。
+	return std::max(dmg, v.btl_min_damage);
 }
 
 // ---- 効果 ----
