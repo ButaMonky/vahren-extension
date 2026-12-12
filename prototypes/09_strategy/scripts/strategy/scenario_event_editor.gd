@@ -21,6 +21,12 @@ const WorldMapPreview := preload("scenario_world_map_preview.gd")
 const Authoring := preload("scenario_authoring.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Loader := preload("../data_loader.gd")
+# #1191：場面の行き先を選ぶ欄の名前（画面の見出しと同じ）。入口の案内に使う。
+const LINK_TITLES := {
+	"shot": {"next": "次の場面"}, "dialogue": {"next": "クリック後"}, "lua_effect": {"next": "変更した後"},
+	"branch": {"yes": "成立したとき", "no": "不成立のとき"},
+	"battle": {"win": "勝った後", "lose": "負けた後", "retreat": "撤退した後", "timeout": "時間切れの後"},
+}
 const BATTLE_FIELD_CONTROLS := {
 	"base": &"BattleBase", "win": &"BattleWinLink", "lose": &"BattleLoseLink",
 	"retreat": &"BattleRetreatLink", "timeout": &"BattleTimeoutLink",
@@ -272,6 +278,7 @@ func _fill_node_list() -> void:
 				_nodes.set_item_custom_fg_color(_nodes.item_count - 1, Color(1.0, 0.75, 0.45))
 	if node_index >= 0:
 		_nodes.select(node_index)
+	_update_scene_route_note()
 
 
 # #1167：最初の場面からたどれない場面の説明。前の場面からのつながりがあるか、演出の部品として使われているかで言い分ける。
@@ -449,6 +456,33 @@ func duplicate_scene() -> void:
 	event.nodes.insert(index, copy)
 	select_node(index)
 	_changed()
+	# #1191：一覧ではすぐ下に並ぶが、元へ向かうつながりは変えていないことと、つなぐ欄を知らせる。
+	var notice := "「%s」を作りました。元の場面へのつながりは変えていないので、まだどの場面からも複製へは進みません。" % copy.title
+	var entrances := _entrances(event, String(original.id))
+	if not entrances.is_empty():
+		notice += "元の場面へは %s から進みます。" % "・".join(entrances)
+	_status.text = notice + "複製を使うには、前の場面の［クリック後］や［選んだ先］などの行き先を複製に変えてください。"
+
+
+# #1191：この場面へ進む入口を「場面名の［欄の名前］」の形で並べる。イベントの最初の場面なら先頭に書く。
+func _entrances(event: Dictionary, node_id: String) -> PackedStringArray:
+	var found := PackedStringArray()
+	if event.get("start") == node_id:
+		found.append("イベントの［最初の場面］")
+	for other: Variant in event.get("nodes", []):
+		if not other is Dictionary or other.get("id") == node_id:
+			continue
+		var title := String(other.get("title", other.get("id", "")))
+		var fields: Dictionary = LINK_TITLES.get(String(other.get("kind", "")), {})
+		for key: String in fields:
+			if other.get(key) == node_id:
+				found.append("「%s」の［%s］" % [title, fields[key]])
+		var options: Variant = other.get("options", [])
+		if options is Array:
+			for i in options.size():
+				if options[i] is Dictionary and options[i].get("next") == node_id:
+					found.append("「%s」の選択肢 %d の［選んだ先］" % [title, i + 1])
+	return found
 
 
 func add_node(kind: String) -> void:
@@ -555,7 +589,7 @@ func _rebuild() -> void:
 		_events.set_item_text(event_index, t))
 	_automatic_event_editor(event)
 	var start_options := _node_options()
-	_picker("最初の場面", start_options, event.start, func(id: String): event.start = id)
+	_picker("最初の場面", start_options, event.start, _set_event_start.bind(event))
 	var chapters := _chapter_options(event.id)
 	_picker("イベント共通の次章", chapters, event.get("next_event", ""), func(id: String): event.next_event = id).name = &"EventNextEvent"
 	for side: Dictionary in scenario.get("factions", []):
@@ -577,6 +611,7 @@ func _rebuild() -> void:
 	if n.is_empty():
 		return
 	_label(_fields, Flow.NODE_KINDS[n.kind] + "　" + n.id, 20)
+	_scene_route_note()
 	_text("場面名", n.get("title", n.id), func(t: String):
 		n.title = t
 		_fill_node_list())
@@ -640,6 +675,32 @@ func _rebuild() -> void:
 				if not id.is_empty():
 					endings[id] = chapters[id]
 			_picker("この結末の次章", endings, n.get("next_event"), _set_ending_chapter.bind(n)).name = &"EndingNextEvent"
+
+
+# #1191：選んだ場面が最初の場面からたどれないときは、一覧の印と同じ説明を編集欄の上にも出す。
+# 別の場面へ移ってから戻っても、複製などがまだつながっていないことを確かめられる。
+func _scene_route_note() -> void:
+	var note := _label(_fields, "", 14)
+	note.name = &"EventSceneRoute"
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_update_scene_route_note()
+
+
+# 行き先を変えたら、選んでいる場面の説明も今のつながりに合わせる。
+func _update_scene_route_note() -> void:
+	var note := _fields.get_node_or_null(^"EventSceneRoute") as Label
+	var node := _node()
+	if note == null or node.is_empty():
+		return
+	var event := _event()
+	var lost := not reachable_ids(event).has(node.id)
+	var part := lost and not Composition.referrer(scenario, event.id, node.id).is_empty()
+	note.visible = lost
+	note.text = ("◇ " if part else "⚠ ") + unreachable_note(event, node.id) if lost else ""
+	if part or not lost:
+		note.remove_theme_color_override("font_color")
+	else:
+		note.add_theme_color_override("font_color", Color(1.0, 0.75, 0.45))
 
 
 # 一場面の台詞を順に置き、選んだ一行だけを編集する。
@@ -1156,6 +1217,12 @@ func _condition_editor(node: Dictionary) -> void:
 		else:
 			result.text = "Luaのエラー　" + String(decision)).name = &"ScenarioConditionCheck"
 	trial.add_child(result)
+
+
+# 最初の場面を変えたら、たどれる場面の印と説明も付け直す（#1191）。
+func _set_event_start(id: String, event: Dictionary) -> void:
+	event.start = id
+	_fill_node_list()
 
 
 # 共通を選んだ結末は設定自体を消し、終了を選んだ結末は空の行き先を保存する。
