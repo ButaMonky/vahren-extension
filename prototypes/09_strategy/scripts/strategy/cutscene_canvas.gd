@@ -4,6 +4,8 @@ extends Control
 const Cuts := preload("cutscene_sample.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
+const IMAGE_EXTENSIONS := ["png", "jpg", "jpeg", "webp", "bmp", "tga", "svg"]
+const FrameClip := preload("cutscene_frame_clip.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
 const Glow := preload("res://shaders/cutscene_region_glow.gdshader")
@@ -2458,25 +2460,28 @@ func _clip_edge(polygon: Array[Vector4], axis: int, edge: float, keep_after: boo
 
 
 # 素材を選び直す前に、読めるかを確かめる。読めなければ理由を返し、空なら使える。
-# 画像は PNG の中身を、立ち絵の動きの文書は既存の読み込み規則（Rig.load_file）で確かめる。
+# 立ち絵の動きの文書は既存の読み込み規則で、画像は実際に開いて確かめる。
 static func asset_problem(kind: String, path: String) -> String:
+	if kind != "background" and kind != "portrait":
+		return ""
 	var name := path.get_file()
-	match [kind, path.get_extension().to_lower()]:
-		["background", "png"], ["portrait", "png"]:
-			var bytes := FileAccess.get_file_as_bytes(path)
+	var extension := path.get_extension().to_lower()
+	if kind == "portrait" and extension == "json":
+		# JSON.parse_string は構文が不正だとエラーを記録するので、JSON インスタンスで静かに読む。
+		var reader := JSON.new()
+		var content := FileAccess.get_file_as_string(path)
+		if reader.parse(content) != OK or not reader.data is Dictionary or not Rig.validate(reader.data).is_empty():
+			return "「%s」は立ち絵の動きの文書として読めませんでした。動きの文書（JSON）か画像を選び直してください。" % name
+		return ""
+	if extension in IMAGE_EXTENSIONS:
+		if extension == "png":
+			if FrameClip.readable_png(path):
+				return ""
+		elif FileAccess.file_exists(path):
 			var image := Image.new()
-			# 先頭の印で PNG でないものを弾く（読み込みエラーの記録を増やさない）。
-			var signature := PackedByteArray([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
-			if bytes.size() < 8 or bytes.slice(0, 8) != signature \
-					or image.load_png_from_buffer(bytes) != OK or image.is_empty():
-				return "「%s」は画像として読めませんでした。PNG の画像を選び直してください。" % name
-		["portrait", "json"]:
-			# JSON.parse_string は構文が不正だとエラーを記録するので、JSON インスタンスで静かに読む。
-			var reader := JSON.new()
-			var text := FileAccess.get_file_as_string(path)
-			if reader.parse(text) != OK or not reader.data is Dictionary or not Rig.validate(reader.data).is_empty():
-				return "「%s」は立ち絵の動きの文書として読めませんでした。動きの文書（JSON）か PNG を選び直してください。" % name
-	return ""
+			if image.load(path) == OK and not image.is_empty():
+				return ""
+	return "「%s」は画像として読めませんでした。対応する画像を選び直してください。" % name
 
 
 static func load_audio(path: String) -> AudioStream:
