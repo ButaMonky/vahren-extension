@@ -1841,9 +1841,9 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 			return std::isfinite(f) ? std::clamp(f, lo, hi) : fallback;
 		};
 		r.step = get(base, 0, -BIG, BIG);
-		r.start = (int)std::lround(get(base + "_start", -1, -1, BIG));
-		r.min = get(base + "_min", -1, -1, BIG);
-		r.max = get(base + "_max", -1, -1, BIG);
+		r.start = (int)std::lround(get(base + String("_start"), -1, -1, BIG));
+		r.min = get(base + String("_min"), -1, -1, BIG);
+		r.max = get(base + String("_max"), -1, -1, BIG);
 	};
 	resize("w", p.resize_w);
 	resize("h", p.resize_h);

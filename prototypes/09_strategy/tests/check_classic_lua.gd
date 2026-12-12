@@ -227,7 +227,7 @@ func _battle() -> void:
 				hits += 1
 	_check(hits >= 3, "Lua で撃った矢が当たる（%d 回）" % hits)
 	var reload := _make_sim()
-	_check(reload.restore_checkpoint(saved), "版34を読み戻せる（%s）" % reload.checkpoint_problem)
+	_check(reload.restore_checkpoint(saved), "版35を読み戻せる（%s）" % reload.checkpoint_problem)
 	_check(reload.native.get_classic_part_count() == fixed + 2 and reload.native.get_classic_shots().size() == shots_at_save,
 		"読み戻すと Lua の部品と弾が戻る")
 	_lua(reload, ARROW_LUA, shooter, foe)
