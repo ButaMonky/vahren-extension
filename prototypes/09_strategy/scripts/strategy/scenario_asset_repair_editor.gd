@@ -2,6 +2,8 @@
 # ファイル選びとエラー表示を受け持ち、作品の変更は呼び出し元に任せる。
 extends AcceptDialog
 
+const Assets := preload("scenario_assets.gd")
+const Canvas := preload("cutscene_canvas.gd")
 const CONTENT_WIDTH := 560.0
 const FILTERS := {
 	"image": ["*.png ; PNG画像"],
@@ -74,7 +76,13 @@ func _choose_replacement(kind: String) -> void:
 	dialog.title = "差し替える素材を選ぶ"
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
-	dialog.filters = PackedStringArray(FILTERS[kind])
+	if Assets.supports_cutscene_images(issue):
+		var patterns := PackedStringArray()
+		for extension in Canvas.IMAGE_EXTENSIONS:
+			patterns.append("*." + extension)
+		dialog.add_filter(",".join(patterns), "画像")
+	else:
+		dialog.filters = PackedStringArray(FILTERS[kind])
 	var folder := ProjectSettings.globalize_path(String(issue.get("path", "")).get_base_dir())
 	if DirAccess.dir_exists_absolute(folder):
 		dialog.current_dir = folder
