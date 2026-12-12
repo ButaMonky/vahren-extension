@@ -692,6 +692,14 @@ public:
 	bool set_unit_type_classic_skill(int type, int skill, float range_min_px, float check_px);
 	const std::vector<ClassicShot> &classic_shots() const { return classic.shots; }
 	const ClassicBook &classic_parts() const { return classic_book; }
+	// Lua で作った部品（#1496）。parts の next の番号は、0 以上＝この組の中の番号、負＝登録した部品 (−n−1)。
+	// 同じ key の組がもうあれば足さずにその最初の番号を返す。足せないとき −1。戦闘の途中でも呼べ、途中保存に残る（版34）。
+	static constexpr int CLASSIC_LUA_PARTS_MAX = 2048;
+	int add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<ClassicPart> parts);
+	// 部品を持ち主から撃つ。at_unit ≥ 0 ならその人の所から出す。狙いは target（いなければ持ち主の狙い、それも無ければ向き）。
+	// 魔力・待ちは使わない（技を使う条件ではなく、Lua から出す弾なので）。出した弾の数を返す。
+	int fire_classic_part(int part, int owner, int target, int at_unit);
+	int classic_fixed_parts() const { return (int)classic_book.parts.size() - (int)classic_lua_parts.size(); }
 	bool set_unit_person(int unit, int person);
 	// 結果は out に入る（毎回 clear）。乱数は random のときだけ使う。
 	void select_targets(const Unit &caster, int profile, const TargetSpec &spec,
@@ -841,7 +849,9 @@ private:
 	std::vector<AreaImpact> impacts;
 	std::vector<GroundField> fields;
 	std::vector<ArcShot> arcs;
-	ClassicBook classic_book;             // 原作式の技の部品（戦闘の開始前に登録。途中保存には入れない）
+	ClassicBook classic_book;             // 原作式の技の部品（登録した部品は途中保存に入れない。Lua の部品は後ろに並ぶ）
+	std::vector<ClassicLuaGraph> classic_lua_graphs;   // Lua で作った部品の組（#1496。版34で途中保存に入れる）
+	std::vector<ClassicPart> classic_lua_parts;        // classic_book.parts の後ろの Lua の部品の写し（途中保存用）
 	ClassicRunner classic;                // 動いている原作式の技の弾
 	struct ClassicBridge;                 // 弾の係から見た戦場（battle_core.cpp）
 	bool cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t);

@@ -34,6 +34,9 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_type_classic_skill", "type", "skill", "range_min_px", "check_px"),
 			&BattleNative::set_unit_type_classic_skill);
 	ClassDB::bind_method(D_METHOD("get_classic_shots"), &BattleNative::get_classic_shots);
+	ClassDB::bind_method(D_METHOD("add_classic_lua_graph", "key", "parts", "links"), &BattleNative::add_classic_lua_graph);
+	ClassDB::bind_method(D_METHOD("fire_classic_part", "part", "owner", "target", "at_unit"), &BattleNative::fire_classic_part);
+	ClassDB::bind_method(D_METHOD("get_classic_part_count"), &BattleNative::get_classic_part_count);
 	ClassDB::bind_method(D_METHOD("set_unit_type_range_end_field_effect", "type", "def"), &BattleNative::set_unit_type_range_end_field_effect);
 	ClassDB::bind_method(D_METHOD("get_ground_field_range_ends"), &BattleNative::get_ground_field_range_ends);
 	ClassDB::bind_method(D_METHOD("get_ground_field_slots"), &BattleNative::get_ground_field_slots);
@@ -1771,7 +1774,7 @@ void BattleNative::set_unit_type_resist(int type, const PackedFloat32Array &resi
 
 // 原作式の技の部品（#1493）。数値は原作の単位（px・コマ）のまま。str・attr は GDScript が番号にしてから渡す。
 // 数でない値・範囲の外は既定に戻す（読み込みの検査 classic_skill.gd を通った後なので、ここは守りだけ）。
-int BattleNative::add_classic_part(const Dictionary &d) {
+static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	vx::ClassicPart p;
 	const auto num = [&d](const char *key, float fallback, float lo, float hi) {
 		const Variant v = d.get(key, fallback);
@@ -1815,7 +1818,45 @@ int BattleNative::add_classic_part(const Dictionary &d) {
 	p.mp = num("mp", 0, 0, BIG);
 	p.delay = whole("delay", 0, 0, BIG);
 	p.gun_delay = whole("gun_delay", 0, 0, BIG);
-	return battle.add_classic_part(p);
+	return p;
+}
+
+int BattleNative::add_classic_part(const Dictionary &d) {
+	return battle.add_classic_part(classic_part_from(d));
+}
+
+// Lua の shot{...} で作った部品の組（#1496）。parts は add_classic_part と同じ形の辞書、
+// links は [部品, つなぎの一覧の番号, PackedInt32Array 先] の並び（先の 0 以上＝この組の中、負＝登録した部品 −n−1）。
+int BattleNative::add_classic_lua_graph(const String &key, const Array &parts, const Array &links) {
+	if (parts.is_empty() || parts.size() > 256) return -1;
+	std::vector<vx::ClassicPart> list;
+	list.reserve(parts.size());
+	for (int i = 0; i < parts.size(); i++) {
+		if (parts[i].get_type() != Variant::DICTIONARY) return -1;
+		list.push_back(classic_part_from(parts[i]));
+	}
+	for (int i = 0; i < links.size(); i++) {
+		if (links[i].get_type() != Variant::ARRAY) return -1;
+		const Array link = links[i];
+		if (link.size() != 3) return -1;
+		const int part = link[0], kind = link[1];
+		if (part < 0 || part >= (int)list.size() || kind < 0 || kind >= vx::CLASSIC_NEXT_LISTS) return -1;
+		const PackedInt32Array to = link[2];
+		std::vector<int> &next = list[part].next[kind];
+		next.clear();
+		for (int k = 0; k < to.size(); k++) next.push_back(to[k]);
+	}
+	const CharString utf8 = key.utf8();
+	const std::vector<uint8_t> bytes(utf8.get_data(), utf8.get_data() + utf8.length());
+	return battle.add_classic_lua_graph(bytes, std::move(list));
+}
+
+int BattleNative::fire_classic_part(int part, int owner, int target, int at_unit) {
+	return battle.fire_classic_part(part, owner, target, at_unit);
+}
+
+int BattleNative::get_classic_part_count() const {
+	return (int)battle.classic_parts().parts.size();
 }
 
 bool BattleNative::set_classic_part_next(int part, int list, const PackedInt32Array &next) {

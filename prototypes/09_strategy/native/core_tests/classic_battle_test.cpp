@@ -109,6 +109,48 @@ int main() {
 		Battle other; map(other); other.add_unit_type(idle_type(1)); other.add_unit_type(idle_type(1));
 		CHECK(!other.restore_checkpoint(saved.data(), saved.size()), "別の戦闘には読まない");
 	}
+	{   // #1496：Lua で作った部品。登録の後ろに足し、同じ組は2回足さない。撃てる。途中保存（版34）に残る。
+		Setup s; setup(s, 4.0f, 0);
+		Battle &b = s.b;
+		const int fixed = (int)b.classic_book.parts.size();
+		const std::vector<uint8_t> key{'a'}, key2{'b'};
+		ClassicPart head = arrow(); head.next[CLASSIC_NEXT] = {1, -1};   // 1＝この組の2つ目、−1＝登録した部品0
+		ClassicPart tail = arrow(); tail.speed = 0; tail.time = 5; tail.bom = true;
+		const std::vector<uint8_t> v33 = b.capture_checkpoint();
+		const int first = b.add_classic_lua_graph(key, {head, tail});
+		CHECK(first == fixed && (int)b.classic_book.parts.size() == fixed + 2, "Lua の部品は登録の後ろに並ぶ");
+		CHECK(b.classic_book.parts[first].next[CLASSIC_NEXT] == std::vector<int>({first + 1, 0}), "つなぎの番号を表の番号に直す");
+		CHECK(b.add_classic_lua_graph(key, {head, tail}) == first && (int)b.classic_book.parts.size() == fixed + 2,
+				"同じ組は2回足さない");
+		ClassicPart bad = arrow(); bad.next[CLASSIC_NEXT] = {5};
+		CHECK(b.add_classic_lua_graph(key2, {bad}) == -1, "組の外を指す部品は足さない");
+		ClassicPart bad_fixed = arrow(); bad_fixed.next[CLASSIC_NEXT] = {-1 - fixed};
+		CHECK(b.add_classic_lua_graph(key2, {bad_fixed}) == -1, "Lua の部品を登録の部品として指せない");
+		CHECK(b.add_classic_part(arrow()) == -1, "Lua の部品の後には登録の部品を足さない");
+		CHECK(b.fire_classic_part(first, s.archer, s.foe, -1) == 1, "Lua の部品を撃てる");
+		CHECK(b.fire_classic_part(first, s.foe + 100, -1, -1) == 0, "持ち主がいなければ撃たない");
+		const std::vector<uint8_t> saved = b.capture_checkpoint();
+		CHECK(saved.size() > 8 && saved[4] == 34, "Lua の部品のある戦闘は版34で保存する");
+		const int shots = (int)b.classic.shots.size();
+		b.add_classic_lua_graph(key2, {arrow()});
+		for (int i = 0; i < 5; i++) b.step();
+		CHECK(b.restore_checkpoint(saved.data(), saved.size()), "版34を読み戻せる");
+		CHECK((int)b.classic_book.parts.size() == fixed + 2 && b.classic_lua_graphs.size() == 1,
+				"読み戻すと Lua の部品は保存した時の数に戻る");
+		CHECK((int)b.classic.shots.size() == shots && b.classic.shots[0].part == first, "Lua の部品の弾も戻る");
+		CHECK(b.add_classic_lua_graph(key, {head, tail}) == first, "読み戻した後も同じ組は足さない");
+		float sum = 0;
+		for (int i = 0; i < 20; i++) b.step();
+		CHECK(hits_by(b, s.archer, &sum) > 0, "読み戻した後、Lua の弾が当たる");
+		CHECK(b.restore_checkpoint(v33.data(), v33.size()) && (int)b.classic_book.parts.size() == fixed &&
+				b.classic_lua_graphs.empty(), "Lua の部品の前の保存（版33）に戻すと、Lua の部品は消える");
+		b.add_classic_lua_graph(key, {head, tail});
+		b.begin(8);
+		CHECK((int)b.classic_book.parts.size() == fixed && b.classic_lua_parts.empty(), "次の戦闘では Lua の部品を捨てる");
+		std::vector<uint8_t> broken = saved;
+		Battle other; map(other); other.add_unit_type(idle_type(1)); other.add_unit_type(idle_type(1));
+		CHECK(!other.restore_checkpoint(broken.data(), broken.size()), "登録の部品が無い戦闘には読まない");
+	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;
 }

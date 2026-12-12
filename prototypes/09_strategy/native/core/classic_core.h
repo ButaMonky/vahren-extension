@@ -4,6 +4,7 @@
 // このファイルは battle_core.h の中（Vec2・Rng・VtStats の後）から読み込む。単体では読み込まない。
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -37,12 +38,19 @@ struct ClassicPart {
 	float start_degree = 0, start_random_degree = 0;
 	float mp = 0;
 	int delay = 0, gun_delay = 0;
-	std::vector<int> next[CLASSIC_NEXT_LISTS];
+	std::array<std::vector<int>, CLASSIC_NEXT_LISTS> next;
 };
 
 // 技1つ（入口の部品と、発動の条件に使う値）。
 struct ClassicSkillDef {
 	int entry = -1;                // ClassicBook::parts の添字
+};
+
+// Lua の shot{...} で作った部品の組（#1496）。key は部品の組を並べた文字（同じ組は2回足さない）。
+// 部品は ClassicBook::parts の first から count 個。登録した部品の後ろに、作った順に並ぶ。
+struct ClassicLuaGraph {
+	std::vector<uint8_t> key;
+	int first = 0, count = 0;
 };
 
 // 全部の技の部品をまとめた表（技どうしの参照「技ID#部品名」は読み込み時に添字へ直してある）。
@@ -94,6 +102,9 @@ public:
 	void clear();
 	// 技の入口を出す。origin・aim は px。target は狙う相手（−1 可）。出した弾の数を返す。
 	int cast(const ClassicBook &book, int skill, int owner, int team, Vec2 origin, Vec2 aim, int target, ClassicWorld &world);
+	// 部品を直接出す（Lua の fire、#1496）。skill は −1 でよい。出した弾の数を返す。
+	int cast_part(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 origin, Vec2 aim, int target,
+			ClassicWorld &world);
 	void step_frame(const ClassicBook &book, ClassicWorld &world);
 
 private:

@@ -89,6 +89,10 @@ var rules := {}
 # 新方式（rules.combat = "vt"）の戦闘か。属性の ID・表示名 → 番号（unit_stats.gd）。
 var vt_combat := false
 var _vt_attr_index := {}
+# 原作式の技の Lua の fire（#1496）：「技ID#部品名」→ 登録した部品の番号、作品の技の一覧（skill_part で使う）。
+var _classic_ref_index := {}
+var _classic_skills := {}
+var _classic_fire_warned := false
 var native                            # BattleNative（C++）
 var dt := 1.0 / 30.0
 var tick := 0                         # 物語の時計（巻き戻しても戻らない）。イベント・ギミック・会話・表示・経験値の倍率が使う
@@ -738,6 +742,8 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 
 func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
 	target_warnings.clear()
+	_classic_ref_index.clear()
+	_classic_skills = stage.get("_battle_transform_skills", {})
 	# 保存した戦略を読み直しても、記録の並び順で初期照合が変わらないようにする。
 	_battle_chapter_values.clear()
 	var chapter_values: Variant = stage.get("_chapter_values")
@@ -2159,6 +2165,45 @@ func _apply_lua_result(result: Dictionary, source: int, target: int, type_number
 	_apply_timer_requests(result.get("timers", []), source, type_number)
 	_request_rewind_save_from_lua(result, source, type_number)
 	_apply_watch_requests(result.get("watches", []), source, type_number)
+	_apply_fire_requests(result.get("fires", []), source, type_number)
+
+
+# 原作式の技の fire の要求（#1496）を書いた順に出す。部品は C++ の部品の表に足し（同じ組は1回だけ）、
+#   source（その Lua の hit_attacker）から撃つ。形の誤りは Lua の問題と同じく1回だけ警告して捨てる。
+func _apply_fire_requests(rows: Variant, source: int, type_number: int) -> void:
+	if not rows is Array or (rows as Array).is_empty():
+		return
+	if not native.has_method(&"fire_classic_part"):
+		if not _classic_fire_warned:
+			_classic_fire_warned = true
+			push_warning("この戦闘ライブラリでは Lua の fire（原作式の技）を使えません。")
+		return
+	for row: Variant in rows:
+		if not row is Array or row.size() != 4:
+			continue
+		var made := CombatSkill.Classic.fire_graph(row[1], _classic_skills, _classic_ref_index, _vt_attr_index)
+		var part := -1
+		if made.has("fixed"):
+			part = int(made.fixed)
+		elif made.has("key"):
+			part = native.add_classic_lua_graph(made.key, made.parts, made.links)
+			if part < 0:
+				made["problem"] = "Lua で作った部品をこれ以上足せません（1戦闘 2048 個まで）。"
+			elif not (made.unknown as Array).is_empty():
+				_fire_warn("shot の知らない欄 %s は使われません。" % ", ".join(made.unknown), type_number)
+		if made.has("problem"):
+			_fire_warn(String(made.problem), type_number)
+			continue
+		native.fire_classic_part(part, source, int(row[3]), int(row[2]))
+		classic_enabled = true
+
+
+func _fire_warn(problem: String, type_number: int) -> void:
+	var label: String = type_ids[type_number] if type_number >= 0 and type_number < type_ids.size() else ""
+	if _skill_hit_problems.has("fire:" + label + problem):
+		return
+	_skill_hit_problems["fire:" + label + problem] = true
+	push_warning("Lua の fire（%s）: %s" % [label, problem])
 
 
 # 封印・体力の要求を使えるか（段階A の戦闘ライブラリがあるか）。無ければ1戦闘1回だけ警告し、要求は捨てる（#1468 §7）。
@@ -3414,6 +3459,10 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		for to: int in link[2]:
 			targets.append(numbers[to])
 		native.set_classic_part_next(numbers[link[0]], link[1], targets)
+	var names: Array = classic.get("names", [])
+	for i in mini(names.size(), numbers.size()):
+		if numbers[i] >= 0 and not _classic_ref_index.has(names[i]):
+			_classic_ref_index[names[i]] = numbers[i]
 	var skill_number: int = native.add_classic_skill(numbers[int(classic.get("entry", 0))])
 	if skill_number < 0 or not native.set_unit_type_classic_skill(type_number, skill_number,
 			float(classic.get("range_min", 0.0)), float(classic.get("check", 0.0))):
@@ -4133,7 +4182,7 @@ func _run_rewind_lua(caster: int) -> Dictionary:
 			_skill_hit_problems["rewind:" + program] = true
 			push_warning("戻る直前のLua（%s）: %s" % [type_ids[type_number], result.problem])
 		return {}
-	var dropped: bool = result.has("status") or result.has("exp") or result.has("hp") \
+	var dropped: bool = result.has("status") or result.has("exp") or result.has("hp") or result.has("fires") \
 		or not String(result.get("effect", "")).is_empty() or not String(result.get("remove", "")).is_empty()
 	if dropped and not _skill_hit_problems.has("rewind-drop:" + program):
 		_skill_hit_problems["rewind-drop:" + program] = true

@@ -120,6 +120,10 @@ void Battle::begin(uint64_t seed) {
 	chains.clear();
 	arcs.clear();
 	classic.clear();
+	// 前の戦闘で Lua が作った部品は捨てる（登録した部品は残す）。
+	classic_book.parts.resize(classic_fixed_parts());
+	classic_lua_parts.clear();
+	classic_lua_graphs.clear();
 	fields.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
@@ -4134,6 +4138,8 @@ struct Battle::ClassicBridge : ClassicWorld {
 };
 
 int Battle::add_classic_part(const ClassicPart &part) {
+	// Lua の部品の後ろに登録の部品を足すと、途中保存の番号がずれるので断る。
+	if (!classic_lua_parts.empty()) return -1;
 	classic_book.parts.push_back(part);
 	return (int)classic_book.parts.size() - 1;
 }
@@ -4181,6 +4187,59 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 	if (classic.shots.empty()) classic.frame_count = (int64_t)(tick - 1) * 100 / std::max(1, rules.tick_rate);
 	ClassicBridge bridge(*this);
 	return classic.cast(classic_book, t.classic_skill, u.id, u.team, origin, aim, target ? target->id : -1, bridge) > 0;
+}
+
+int Battle::add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<ClassicPart> parts) {
+	for (const ClassicLuaGraph &g : classic_lua_graphs) {
+		if (g.key == key) return g.first;
+	}
+	if (parts.empty() || key.empty() || key.size() > 65536 ||
+			classic_lua_parts.size() + parts.size() > (size_t)CLASSIC_LUA_PARTS_MAX) {
+		return -1;
+	}
+	const int fixed = classic_fixed_parts();
+	const int first = (int)classic_book.parts.size();
+	const int count = (int)parts.size();
+	for (ClassicPart &p : parts) {
+		for (std::vector<int> &list : p.next) {
+			for (int &n : list) {
+				if (n >= 0) {
+					if (n >= count) return -1;
+					n += first;
+				} else {
+					n = -n - 1;
+					if (n >= fixed) return -1;
+				}
+			}
+		}
+	}
+	for (const ClassicPart &p : parts) {
+		classic_book.parts.push_back(p);
+		classic_lua_parts.push_back(p);
+	}
+	classic_lua_graphs.push_back({key, first, count});
+	return first;
+}
+
+int Battle::fire_classic_part(int part, int owner, int target, int at_unit) {
+	if (part < 0 || part >= (int)classic_book.parts.size()) return 0;
+	if (owner < 0 || owner >= (int)units.size() || !units[owner].alive) return 0;
+	const Unit &u = units[owner];
+	Vec2 origin = u.pos;
+	if (at_unit >= 0) {
+		if (at_unit >= (int)units.size() || !units[at_unit].alive) return 0;
+		origin = units[at_unit].pos;
+	}
+	int aim_unit = target;
+	if (aim_unit < 0 || aim_unit >= (int)units.size() || !units[aim_unit].alive) aim_unit = -1;
+	if (aim_unit < 0 && u.target >= 0 && u.target < (int)units.size() && units[u.target].alive) aim_unit = u.target;
+	Vec2 aim = aim_unit >= 0 ? units[aim_unit].pos : origin + u.facing;
+	// 自分の所から自分へ（相手の所から出して相手を狙うなど）は、持ち主から相手への向きにする。
+	if ((aim - origin).length_sq() < 1e-6f) aim = origin + (aim_unit >= 0 ? units[aim_unit].pos - u.pos : u.facing);
+	if ((aim - origin).length_sq() < 1e-6f) aim = origin + u.facing;
+	if (classic.shots.empty()) classic.frame_count = (int64_t)tick * 100 / std::max(1, rules.tick_rate);
+	ClassicBridge bridge(*this);
+	return classic.cast_part(classic_book, part, -1, u.id, u.team, origin * CLASSIC_PX, aim * CLASSIC_PX, aim_unit, bridge);
 }
 
 // 原作の 1 秒 100 コマ。Ex の刻みの終わりまでに「刻み × 100 ÷ tick_rate」の切り捨てまでコマを進める。
