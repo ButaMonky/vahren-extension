@@ -4,6 +4,7 @@ extends HBoxContainer
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
 var board: Variant
 var actions := {}
+const PREVIEW_SIZES := {"WindowSize": 0, "25%": 25, "50%": 50, "100%": 100, "200%": 200, "300%": 300, "400%": 400, "800%": 800}
 
 
 # 実機の項目番号は起動状態で異なるため表示名で操作を対応付ける。
@@ -25,6 +26,8 @@ func setup(editor: Control) -> void:
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
 		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
 	}
+	for label: String in PREVIEW_SIZES:
+		actions[label] = board._set_preview_percent.bind(PREVIEW_SIZES[label])
 	var menus: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
 	for data: Array in menus:
 		var button := MenuButton.new()
@@ -69,6 +72,8 @@ func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
 			var child := PopupMenu.new()
 			_fill(child, children)
 			menu.add_submenu_node_item(label, child)
+		elif PREVIEW_SIZES.has(label):
+			menu.add_radio_check_item(label, command)
 		elif label == "音声波形の表示":
 			menu.add_check_item(label, command)
 		else:
@@ -102,6 +107,8 @@ func _refresh(menu: PopupMenu) -> void:
 		var command := menu.get_item_text(i)
 		if actions.has(command):
 			menu.set_item_disabled(i, not _available(command))
+		if PREVIEW_SIZES.has(command):
+			menu.set_item_checked(i, board._canvas.editor_percent == PREVIEW_SIZES[command])
 		if command == "音声波形の表示":
 			menu.set_item_checked(i, board._timeline.show_waveform)
 

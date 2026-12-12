@@ -61,6 +61,8 @@ var _glow_scene_output: TextureRect
 var _opaque_glow_source := false
 # カットシーン編集用。通常再生や素材のサムネイルとは背景を分ける。
 var editor_backdrop := false
+# 0はWindowSize。固定倍率は作品のピクセル数を基準にする。
+var editor_percent := 0
 var _glows: Array[Dictionary] = []
 var _grayscale_buffer: BackBufferCopy
 var _grayscale_rect: ColorRect
@@ -1398,6 +1400,8 @@ func _refresh_frame() -> void:
 # 演出座標を余白のある下見と全画面の両方に当てはめる。
 func _stage_view() -> Transform2D:
 	var fitted := minf(size.x / FRAME.x, size.y / FRAME.y)
+	if editor_percent > 0:
+		fitted = editor_percent / 100.0 / get_viewport().get_stretch_transform().x.length()
 	return Transform2D(Vector2.RIGHT * fitted, Vector2.DOWN * fitted, (size - FRAME * fitted) * 0.5)
 
 
