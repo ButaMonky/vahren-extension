@@ -3,6 +3,7 @@ extends "res://tests/editor_cutscene_direct_audio.gd"
 
 const BundledAudio := preload("res://scripts/strategy/cutscene_external_audio.gd")
 const CutsceneCanvas := preload("res://scripts/strategy/cutscene_canvas.gd")
+const Waveform := preload("res://scripts/strategy/cutscene_waveform.gd")
 const SAMPLES := {
 	"aac": ["aac", "adts"], "m4a": ["aac", "ipod"], "opus": ["libopus", "ogg"],
 	"ogg": ["libopus", "ogg"], "aiff": ["pcm_s16be", "aiff"], "caf": ["pcm_s16le", "caf"],
@@ -46,6 +47,9 @@ func _run() -> void:
 	_check(not BundledAudio.handles(vorbis) and CutsceneCanvas.load_audio(vorbis) is AudioStreamOggVorbis,
 		"Ogg Vorbisは従来の経路を使う")
 	_check(BundledAudio.handles(_sources.path_join("sample.ogg")), "Ogg拡張子のOpusをファイル内容で振り分ける")
+	_check(Waveform._load_compressed(_sources.path_join("sample.ogg"), "ogg") == null
+		and Waveform._load_compressed(vorbis, "ogg") is AudioStreamOggVorbis,
+		"同じogg拡張子でもVorbisだけを波形用に読み込む")
 	if fixtures.size() == SAMPLES.size():
 		root.size = Vector2i(1920, 1080)
 		_capture.buffer_length = 0.5
