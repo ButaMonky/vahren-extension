@@ -1736,7 +1736,15 @@ func _ready() -> void:
 		if seek_text(text):
 			go.clear())
 	bar.add_child(go)
-	bar.add_child(VSeparator.new())
+	# 既定の区切り線が1px上の編集メニューまで伸びるのを防ぐ。
+	var separator := VSeparator.new()
+	var rule := StyleBoxLine.new()
+	rule.vertical = true
+	rule.color = Color("808080")
+	rule.grow_begin = 0
+	rule.grow_end = 0
+	separator.add_theme_stylebox_override("separator", rule)
+	bar.add_child(separator)
 	_build_history_controls(bar)
 	_object_guide_mode = _guide_toggle(bar, "StoryObjectGuideMode", "直接操作", true)
 	_object_guide_mode.tooltip_text = "下見で画像やテキストを選び、移動・拡大・回転します。使える操作は帯の種類で変わります。"
