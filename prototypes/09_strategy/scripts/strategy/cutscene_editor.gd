@@ -16,6 +16,7 @@ const TEXT_RESUME_WAIT := "▶ 続ける（クリック待ち）"
 # #1214：タイムラインや表を選んでいる間は、Space でも再生・一時停止を切り替えられる。
 const TEXT_SPACE_HINT := "\nタイムラインを選んでいる間は Space または Ctrl+Space でも切り替えられます。"
 const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置けます。"
+const BandGroups := preload("cutscene_band_groups.gd")
 const BandClipboard := preload("cutscene_band_clipboard.gd")
 const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
@@ -640,8 +641,11 @@ class Timeline extends Control:
 		_band_point = point
 		_group_ids = []
 		_group_plan = {}
-		if hit == BandHit.BODY and workbench._band_selection.size() > 1 and workbench._band_selection.has(track.id):
-			_group_ids = workbench._band_selection.keys()
+		if hit == BandHit.BODY:
+			var ids: Dictionary = workbench._band_selection if workbench._band_selection.has(track.id) else {track.id: true}
+			ids = BandGroups.expand(workbench.shot, ids)
+			if ids.size() > 1:
+				_group_ids = ids.keys()
 		_band_shift = 0.0
 		_band_guide = PackedFloat64Array([track.start, track.end])
 		dragging = false
@@ -810,12 +814,14 @@ class Timeline extends Control:
 			ids = _boxed_ids(Rect2(0, HEADER + _row_at(_box_from) * ROW, size.x, ROW), true)
 		else:
 			ids = _boxed_ids(_band_box(), labels)
+		ids = BandGroups.selectable(workbench.shot, ids)
 		if click and not _box_double and not _box_range:
 			if ids.is_empty():
 				return
 			var selected: Dictionary = workbench._band_selection.duplicate()
 			if not current.is_empty():
 				selected[current.id] = true
+			selected = BandGroups.selectable(workbench.shot, selected)
 			if ids.keys().all(func(id): return selected.has(id)):
 				for id: String in ids:
 					selected.erase(id)
@@ -3031,9 +3037,10 @@ func _moving_layers() -> Array[int]:
 	var current := _current()
 	if current.is_empty() or current.get("locked", false):
 		return indices
+	var ids := _command_band_ids()
 	for index in shot.tracks.size():
 		var track: Dictionary = shot.tracks[index]
-		if not track.get("locked", false) and (index == selected or _band_selection.has(track.id)):
+		if ids.has(track.id):
 			indices.append(index)
 	return indices
 
@@ -3111,6 +3118,14 @@ func _commit_layer_changes(changes: Dictionary, label: String) -> void:
 
 # 元の帯は置き換えず、仮の場面だけで移動・削除後の順序を検査する。
 func _clip_edit_problem(changes: Dictionary, removed: Array, added: Array = []) -> String:
+	if not changes.is_empty() and BandGroups.protected_group(shot, changes):
+		return "鍵のかかった帯を含むグループは移動できません。"
+	if not removed.is_empty():
+		var deleting := {}
+		for id: String in removed:
+			deleting[id] = true
+		if BandGroups.protected_group(shot, deleting, true):
+			return "組の一部だけを外すには、先にグループを解除してください。"
 	if not shot.tracks.any(func(track: Dictionary) -> bool: return track.has("clip_base")):
 		return ""
 	var model := shot.duplicate()
@@ -3205,6 +3220,18 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 
 func _layer_menu_action(id: int, layer: int) -> void:
 	var last := maxi(1, Layers.max_layer(shot))
+	if id in [4, 5]:
+		var affected := {}
+		var deleted := {}
+		for track: Dictionary in shot.tracks:
+			var number := Layers.of(shot, track)
+			if number >= layer:
+				affected[track.id] = true
+			if id == 5 and number == layer:
+				deleted[track.id] = true
+		if BandGroups.protected_group(shot, affected) or BandGroups.protected_group(shot, deleted, true):
+			_show_track_status("組の鍵を外すか、グループを解除してから段を編集してください。")
+			return
 	match id:
 		0: _move_layer(layer, maxi(1, layer - 1))
 		1: _move_layer(layer, mini(Layers.limit(shot), layer + 1))
@@ -3279,6 +3306,9 @@ func _remove_track_at(index: int) -> void:
 	if index < 0 or index >= shot.tracks.size():
 		return
 	var track: Dictionary = shot.tracks[index]
+	if not BandGroups.group_of(track).is_empty():
+		_show_track_status("この帯だけを外すには Ctrl+Shift+G でグループを解除してください。組全体は帯表示で Delete で削除できます。")
+		return
 	if track.get("locked", false) or _feeds_particles(track.id) or Cuts.bone_emitter_uses(shot, track.id):
 		return
 	if not _allow_clip_edit({}, [track.id]):
@@ -3694,6 +3724,7 @@ func _select_band(index: int, add: bool) -> void:
 		index = -1 if _band_selection.is_empty() else KeyTools.track_index(shot, _band_selection.keys().back())
 	else:
 		_band_selection[id] = true
+	_band_selection = BandGroups.selectable(shot, _band_selection)
 	_key_status.hide()
 	select_track(index)
 
@@ -3749,7 +3780,40 @@ func _command_band_ids() -> Dictionary:
 	var track := _current()
 	if track.is_empty() or track.get("locked", false):
 		return {}
-	return _band_selection if _band_selection.has(track.id) else {track.id: true}
+	var ids := BandGroups.expand(shot, _band_selection if _band_selection.has(track.id) else {track.id: true})
+	for member: Dictionary in shot.tracks:
+		if ids.has(member.id) and member.get("locked", false):
+			_show_track_status("組に鍵のかかった帯があります。鍵を外してから操作してください。")
+			return {}
+	return ids
+
+
+# 再選択しても同時に動くようにする。組の変更だけを一回の履歴に残す。
+func _group_bands(release: bool) -> void:
+	var ids := _command_band_ids()
+	if ids.is_empty():
+		return
+	if not release and ids.size() < 2:
+		_show_track_status("グループ化する帯を2本以上選んでください。")
+		return
+	var members: Array = shot.tracks.filter(func(t: Dictionary) -> bool: return ids.has(t.id))
+	var first := BandGroups.group_of(members[0])
+	if release and not members.any(func(t: Dictionary) -> bool: return t.has("band_group")):
+		return
+	if not release and not first.is_empty() and members.all(func(t: Dictionary) -> bool:
+			return BandGroups.group_of(t) == first):
+		return
+	var before := _edit_view()
+	var name := "" if release else BandGroups.fresh(shot, 1)[0]
+	for member: Dictionary in members:
+		if release:
+			member.erase("band_group")
+		else:
+			member.band_group = name
+	_band_selection = {_current().id: true} if release else ids
+	var label := "グループ解除" if release else "グループ化"
+	_changed(label, before)
+	_show_track_status("%s（%d 本）" % [label, ids.size()])
 
 
 func _copy_bands() -> void:
@@ -3891,6 +3955,9 @@ func _retime_selected_keys(stretch: bool) -> void:
 func _stretch_selected_bands() -> void:
 	var factor := _key_scale.value
 	if factor == 1.0:
+		return
+	if BandGroups.protected_group(shot, _band_selection):
+		_show_track_status("鍵のかかった帯を含むグループは伸縮できません。")
 		return
 	var result := KeyTools.stretch_bands(shot, _band_selection.keys(), factor)
 	if result.problem.is_empty():
@@ -5097,6 +5164,9 @@ func _apply_text_paste(track: Dictionary, dialog: AcceptDialog, text: TextEdit, 
 		for item: Dictionary in placed:
 			item.layer = layer + 1
 		added.append({"id": "", "kind": "message_window", "layer": layer})
+	if not stretch.is_empty() and BandGroups.protected_group(shot, {stretch.id: true}):
+		error.text = "鍵のかかった帯を含むグループの窓は延長できません。"
+		return
 	var clip_problem := _clip_edit_problem(changes, skip, added)
 	if not clip_problem.is_empty():
 		error.text = clip_problem
@@ -5825,14 +5895,18 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 # 選択全体を検査してから、場面の延長と段の変更を一回の履歴にまとめる。
 func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float) -> void:
 	if not String(plan.problem).is_empty():
+		if not BandGroups.group_of(shot.tracks[row]).is_empty():
+			_select_band(row, false)
 		_show_track_status(plan.problem)
 		return
 	var track: Dictionary = shot.tracks[row]
+	var picked := {}
+	for id: String in ids:
+		picked[id] = true
 	var change_layer: bool = plan.layers[track.id] != Layers.of(shot, track)
 	if not change_layer and is_zero_approx(plan.shift):
 		_key_selection.clear()
-		if not _band_selection.has(track.id):
-			_band_selection.clear()
+		_band_selection = picked
 		select_track(row)
 		seek(at)
 		return
@@ -5844,6 +5918,8 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float) -> vo
 		return
 	var before := _edit_view()
 	pause()
+	_band_selection = picked
+	_key_selection.clear()
 	shot.duration = move.shot.duration
 	shot.tracks = move.shot.tracks
 	select_track(KeyTools.track_index(shot, track.id))
@@ -8344,6 +8420,9 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 	if event.alt_pressed:
 		return false
 	if event.is_command_or_control_pressed():
+		if event.keycode == KEY_G and _display == 0 and _key_selection.is_empty():
+			_group_bands(event.shift_pressed)
+			return true
 		if not event.shift_pressed and _display == 0:
 			if event.keycode in [KEY_C, KEY_X, KEY_D] and _key_selection.is_empty() and not _current().is_empty():
 				match event.keycode:
