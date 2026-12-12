@@ -230,7 +230,7 @@ select_units{base = "unit", base_unit = fallen, shape = "circle", radius = 4, si
   payload.timer_seq = int          # 次に使う通し番号
   payload.skill_seals = PackedInt32Array([...])   # 小さい順
   ```
-- 読み込みの検査（違えば既存の `_checkpoint_error` で拒否）：版が8でないのに欄がある／件数 256 超え／`unit`・`source` が範囲外／`name` が 1〜64 バイトでない／`at` が保存時の C++ の刻み以下（もう動いたはずの印）／`skill` が今の戦闘の型にない／`seq` が重なる・`timer_seq` 以上／封印の番号が範囲外・重なる。
+- 読み込みの検査（違えば既存の `_checkpoint_error` で拒否）：版が8でないのに欄がある／件数 256 超え／`unit`・`source` が範囲外／`name` が 1〜64 バイトでない／`at` が 1 未満か 2000000000 超え（保存時の刻み以下は許す。1刻み64件の打ち切りや勝敗の刻みで、過ぎた印が残るため。読み込み後の次の刻みで動く）／`skill` が今の戦闘の型にない／`seq` が重なる・`timer_seq` 以上／封印の番号が範囲外・重なる。
 - 読み込んだら封印を C++ へ全部入れ直す（`_finish_checkpoint_restore` の中、`_pull()` の前）。検査用の候補（`candidate._restore_checkpoint_state`）でも同じ順。
 - 印も封印も無い戦闘は今の版（5〜7）のまま。今の照合値の試験は変わらない。
 - `strategy/active_battle_save.gd`・`bridge.gd` は版の数を見ていないことを段階 B で grep して確かめ、見ていれば PR に書く（直すのは版の上限の1か所だけ）。
@@ -307,7 +307,7 @@ select_units{base = "unit", base_unit = fallen, shape = "circle", radius = 4, si
 4. 印の時刻に対象が倒れていれば動かない。付けた人が倒れていても動く。
 5. 勝敗が決まった刻みでは動かない。`timer_lua` が無い技の印は外れるだけ。
 6. 印の Lua の中の `timer_set` は早くても次の刻み。
-7. 途中保存：印のある戦闘は版8で、読み込むと同じ C++ の刻みに1回だけ動く。印の無い戦闘は今の版のまま。壊れた欄（範囲外・重なり・もう過ぎた `at`・知らない技）は拒否。
+7. 途中保存：印のある戦闘は版8で、読み込むと同じ C++ の刻みに1回だけ動く。印の無い戦闘は今の版のまま。壊れた欄（範囲外・重なり・範囲外の `at`・知らない技）は拒否。
 8. 印が無い戦闘は C++ の呼び出しの回数・照合値が今と同じ（`check_strategy` の `9d4e0516a15f36f1`）。
 
 ### C（`tests/check_battle_rewind.gd`・`check_battle_rewind_lua.gd` に追加）
