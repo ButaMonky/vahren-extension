@@ -416,15 +416,25 @@ func _placement_action(action: int, id: String) -> void:
 
 
 # 表示メニューはタブで隠れたパネルも開いているものとして扱う。
-func add_view_menu(bar: Control, meter: Control = null) -> void:
+func install_view_menu(menu: PopupMenu, meter: Control) -> void:
 	_meter = meter
-	var button := MenuButton.new()
-	button.name = &"StoryPanelView"
-	button.text = "表示"
-	bar.add_child(button)
-	var menu := button.get_popup()
-	for i in VIEW_ORDER.size():
-		menu.add_check_item(TITLES[VIEW_ORDER[i]], VIEW_IDS.find(VIEW_ORDER[i]))
+	menu.about_to_popup.connect(_refresh_view.bind(menu))
+	menu.id_pressed.connect(_toggle_view)
+
+
+# 各パネルと追加の表示項目を、実機の順で同じメニューに入れる。
+func append_view_item(menu: PopupMenu, label: String) -> bool:
+	for id: String in VIEW_ORDER:
+		if label == TITLES[id]:
+			menu.add_check_item(label, VIEW_IDS.find(id))
+			menu.set_item_checked(menu.item_count - 1, not _closed.has(id))
+			return true
+	if label == "音量レベルメーターの表示":
+		menu.add_check_item(label, LEVEL_METER)
+		menu.set_item_checked(menu.item_count - 1, _meter.visible)
+		return true
+	if label != "メディアエクスプローラー":
+		return false
 	var explorers := PopupMenu.new()
 	explorers.name = &"StoryMediaViews"
 	for i in 4:
@@ -433,11 +443,7 @@ func add_view_menu(bar: Control, meter: Control = null) -> void:
 	explorers.about_to_popup.connect(_refresh_view.bind(explorers))
 	explorers.id_pressed.connect(_toggle_view)
 	menu.add_submenu_node_item("メディアエクスプローラー", explorers)
-	if _meter:
-		menu.add_check_item("音量レベルメーターの表示", LEVEL_METER)
-	menu.about_to_popup.connect(_refresh_view.bind(menu))
-	menu.id_pressed.connect(_toggle_view)
-	_refresh_view(menu)
+	return true
 
 
 # 別窓の閉じるボタンを使った場合も次に開くときにチェックを同期する。
@@ -445,7 +451,7 @@ func _refresh_view(menu: PopupMenu) -> void:
 	for i in menu.item_count:
 		if menu.get_item_id(i) == LEVEL_METER:
 			menu.set_item_checked(i, _meter.visible)
-		elif menu.is_item_checkable(i):
+		elif menu.is_item_checkable(i) and menu.get_item_id(i) >= 0 and menu.get_item_id(i) < VIEW_IDS.size():
 			menu.set_item_checked(i, not _closed.has(VIEW_IDS[menu.get_item_id(i)]))
 
 
@@ -454,7 +460,8 @@ func _toggle_view(index: int) -> void:
 	if index == LEVEL_METER:
 		_meter.visible = not _meter.visible
 		return
-	_set_open.call_deferred(VIEW_IDS[index], _closed.has(VIEW_IDS[index]))
+	if index >= 0 and index < VIEW_IDS.size():
+		_set_open.call_deferred(VIEW_IDS[index], _closed.has(VIEW_IDS[index]))
 
 
 # 閉じた別窓は表示を戻したときも同じ場所を使う。
