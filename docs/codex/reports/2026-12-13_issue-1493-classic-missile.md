@@ -25,8 +25,15 @@
 | C++ `core_tests/classic_shot_test.cpp`（新規・弾の係） | 23 成功・0 失敗 |
 | C++ `core_tests/classic_battle_test.cpp`（新規・戦闘につないだ所と途中保存） | 13 成功・0 失敗 |
 | C++ 既存の単体試験5本（arrive_facing・friendly_fire・skill_seal_hp・target_select・unit_growth） | すべて失敗 0 |
-| `tests/check_classic_missile.gd`（新規） | （DLL を作り直してから記入） |
+| `tests/check_classic_missile.gd`（新規） | 20 成功・0 失敗（Linux、作り直した .so） |
+| `tests/check_classic_skill.gd`・`editor_classic_skill.gd` | 136・7 成功、0 失敗 |
+| 照合値の7本（check_determinism・switch・strategy・climb・effects・terrain_effects・move_types） | すべて終了コード 0 |
+| 途中保存・巻き戻し・新方式の試験（check_battle_checkpoint ほか16本） | すべて終了コード 0 |
+
+## 組み立て（Claude Duet が引き継いで実施、2026-12-13）
+- `tools/build_native.sh` と同じ手順：`scons platform=linux target=template_release build_profile=tools/godot_cpp_build_profile.json` と `scons platform=windows use_mingw=yes target=template_release build_profile=...`。どちらも `scons: done building targets.`。
+- 道具の版：g++ 13.3.0（Ubuntu 24.04）、MinGW-w64 GCC 13（win32）、SCons 4、godot-cpp 4.5 ブランチ 27d9dd2。
+- 既存の C++ 単体試験5本の組み立て方の行に `classic_core.cpp` を足した（`battle_core.cpp` が弾の係を呼ぶようになったため。足さないとリンクで失敗する）。
 
 ## 残り・注意
-- Linux 用の `.so` はこの PC（WSL なし）では作れない。作り直せる環境（Claude Duet・作業用の Linux 環境）で作って同梱し、照合値を比べる必要がある。
 - 段階3（回復 #1494）、段階4（動きの型と見た目 #1495）、段階5（Lua #1496）は別の PR。

@@ -1,5 +1,5 @@
 // #1383 成長⑤a：共通の対象選び（select_targets）と補助の技（resolve_ally_buffs）、途中保存 版29 の C++ 単体試験。
-// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/target_select_test.cpp battle_core.cpp battle_checkpoint.cpp -o /tmp/ts && /tmp/ts
+// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/target_select_test.cpp battle_core.cpp classic_core.cpp battle_checkpoint.cpp -o /tmp/ts && /tmp/ts
 #define private public
 #include "battle_core.h"
 #undef private

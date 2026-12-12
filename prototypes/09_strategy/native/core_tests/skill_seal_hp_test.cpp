@@ -1,5 +1,5 @@
 // #1468 段階A：技の封印（Unit::skill_sealed）と刻みの外の体力の増減（adjust_hp）の C++ 単体試験。
-// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/skill_seal_hp_test.cpp battle_core.cpp battle_checkpoint.cpp -o /tmp/ssh && /tmp/ssh
+// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/skill_seal_hp_test.cpp battle_core.cpp classic_core.cpp battle_checkpoint.cpp -o /tmp/ssh && /tmp/ssh
 // 封じた人は通常の攻撃・回復・補助・台本の予約・倒れたときの技を出さず、外すと出すこと、
 // 封印は途中保存に入らないこと（バイト列が同じ・復元で外れる・版29のまま）、
 // adjust_hp の増減・最大で止まる・0 で倒れる（刻みの中で倒れたときと同じ後始末）・0 を返す場合を確かめる。
