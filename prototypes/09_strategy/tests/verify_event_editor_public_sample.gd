@@ -63,15 +63,19 @@ func _verify_play() -> void:
 		return
 	for entry in definition.factions:
 		var game := await _registered_title()
-		if not _check(game != null and _named(game, "GameMenuNew") and _named(game, "GameFaction_" + entry.id),
-				"通常タイトルから勢力を選ぶ"):
+		if not _check(game != null and _named(game, "GameMenuNew") and _named(game, "GameFaction_" + entry.id)
+			and game.core != null and game.core.player_faction() == entry.id, "通常タイトルで選んだ勢力を開始する"):
 			return
 		if not _reach_voiced_wait(game._story_view):
 			return
 		var scene_id: String = game._story_view.flow.current_id
+		var event_id: String = game._story_view._document.id
 		game = await _f5_resume()
 		if not _check(game != null and game._story_view.flow.current_id == scene_id
-				and _waiting_on_line(game._story_view), "展開した作品でF5から同じ台詞に復帰"):
+				and game.core != null and game.core.player_faction() == entry.id
+			and game._story_view._document.id == event_id
+			and _waiting_on_line(game._story_view), "選んだ勢力の同じ台詞へF5で復帰"):
 			return
 		if not _release_to_choice(game._story_view):
 			return
+		print("PUBLIC_SAMPLE_FACTION=", entry.id, " EVENT=", event_id)
