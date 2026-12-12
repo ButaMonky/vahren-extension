@@ -11,6 +11,9 @@ var effects: Button
 var title: HBoxContainer
 var master: Button
 const HeadingIcon := preload("cutscene_heading_icon.gd")
+const HEADING_DEFAULTS := {"camera": true, "link": true, "light": false}
+const HEADING_HINTS := {"camera": "カメラ制御の対象", "link": "グループ制御の対象", "light": "クリッピングオブジェクト"}
+var switches := {}
 var anchor_lock: Button
 var enabled: Button
 var groups := {}
@@ -166,6 +169,7 @@ func clear_selection() -> void:
 	if board._fields != null:
 		board._fields.show()
 	title = null
+	switches.clear()
 	anchor_lock = null
 	enabled = null
 	master = null
@@ -191,7 +195,13 @@ func begin(track: Dictionary, kind: String) -> Button:
 	master = _fold_button(title, kind + (" [標準描画]" if track.kind != "audio" else ""), "all")
 	master.tooltip_text = board.track_title(track)
 	title.custom_minimum_size.y = 24
-	for key in ["camera", "link", "light", "list", "cycle"]:
+	for key: String in HEADING_DEFAULTS:
+		var icon := HeadingIcon.new(key, HEADING_HINTS[key], toggle_heading.bind(key))
+		icon.disabled = not board._has_preview_anchor(track.kind)
+		title.add_child(icon)
+		switches[key] = icon
+	_sync_heading(track)
+	for key in ["list", "cycle"]:
 		title.add_child(HeadingIcon.new(key, ""))
 	anchor_lock = HeadingIcon.new("lock", "オブジェクトのアンカー操作をロック", board._toggle_anchor_lock)
 	anchor_lock.disabled = not board._has_preview_anchor(track.kind)
@@ -294,6 +304,35 @@ func sync_time() -> void:
 	enabled.set_pressed_no_signal(not _hidden(track))
 	anchor_lock.set_pressed_no_signal(board._anchor_locks.has(track.id))
 	strip.queue_redraw()
+
+
+# 実機の見出しはカメラとクリッピングが排他。鎖は独立している。
+func heading_active(key: String) -> bool:
+	var track: Dictionary = board._current()
+	return board._heading_flags.get(track.id, HEADING_DEFAULTS)[key]
+
+
+func _sync_heading(track: Dictionary) -> void:
+	var flags: Dictionary = board._heading_flags.get(track.id, HEADING_DEFAULTS)
+	for key: String in switches:
+		switches[key].set_pressed_no_signal(flags[key])
+
+
+func toggle_heading(key: String) -> void:
+	if board.shot.is_empty():
+		return
+	var track: Dictionary = board._current()
+	if not board._has_preview_anchor(track.get("kind", "")) or track.id != source_id:
+		return
+	var flags: Dictionary = board._heading_flags.get(track.id, HEADING_DEFAULTS).duplicate()
+	flags[key] = not flags[key]
+	if flags[key] and key in ["camera", "light"]:
+		flags["camera" if key == "light" else "light"] = false
+	if flags == HEADING_DEFAULTS:
+		board._heading_flags.erase(track.id)
+	else:
+		board._heading_flags[track.id] = flags
+	_sync_heading(track)
 
 
 # 秒と百分の一秒の表示。
