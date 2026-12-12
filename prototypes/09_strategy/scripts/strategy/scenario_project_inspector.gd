@@ -266,6 +266,10 @@ static func inspect(data: Dictionary, asset_root := "") -> Array[Dictionary]:
 		if issue.has("track_path"):
 			result[-1].merge({"track_path": issue.track_path, "track_identity": issue.track_identity,
 				"field": issue.field, "shot_ref": issue.shot_ref})
+	# #1179：一度も映らない入れ子の帯は、保存は止めずに注意として示し、帯と読み始めの欄を開けるようにする。
+	for issue: Dictionary in Composition.empty_windows(data):
+		_add(result, "event", issue.event, "%s　%s" % [issue.label, issue.problem], issue.node, "warning")
+		result[-1].merge({"track_path": issue.track_path, "field": issue.field, "time": issue.time})
 	# 詳しい誤りがまだなければ、保存・試遊の検査にも進む（注意だけなら試遊側の誤りを見落とさない）。
 	if not result.any(func(issue: Dictionary) -> bool: return severity_of(issue) == "error"):
 		var first := Author.validate(data)

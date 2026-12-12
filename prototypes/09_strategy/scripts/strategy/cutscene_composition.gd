@@ -115,6 +115,64 @@ static func issues(project: Dictionary) -> Array[Dictionary]:
 	return result
 
 
+# #1179：子の演出の範囲外だけを読むため一度も映らない入れ子の帯を、作品検査の注意として示す。
+# 保存を止める issues() とは分け、直している途中の保存は止めない。
+# 参照先の場面の中は、その場面自身の行で調べるので、祖先の帯から同じ欠けを重ねて数えない。
+static func empty_windows(project: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var indexed := _index(project)
+	for key: Array in indexed:
+		var entry: Dictionary = indexed[key]
+		var path: Array[String] = []
+		_empty_windows(result, entry.shot, indexed, entry, path, entry.label)
+	return result
+
+
+static func _empty_windows(out: Array[Dictionary], shot: Dictionary, indexed: Dictionary,
+		entry: Dictionary, prefix: Array[String], label: String) -> void:
+	var tracks: Variant = shot.get("tracks", [])
+	if prefix.size() > Cuts.COMPOSITION_MAX_DEPTH or not tracks is Array:
+		return
+	for track: Variant in tracks:
+		if not track is Dictionary or track.get("kind") != Cuts.COMPOSITION or not track.get("id") is String:
+			continue
+		var path := prefix.duplicate()
+		path.append(track.id)
+		var use_label := "%s／帯「%s」" % [label, track.get("title", track.id)]
+		var child: Variant = null
+		var ref: Variant = track.get("shot_ref")
+		if track.has("shot"):
+			if track.has("shot_ref") or not track.shot is Dictionary:
+				continue
+			child = track.shot
+			_empty_windows(out, child, indexed, entry, path, use_label)
+		elif ref is Dictionary and indexed.has([ref.get("event"), ref.get("node")]):
+			child = indexed[[ref.event, ref.node]].shot
+		var reading := _unreadable_window(track, child)
+		if not reading.is_empty():
+			out.append({"event": entry.event, "node": entry.node, "label": use_label,
+				"track_path": path, "field": "source_in", "time": float(track.start),
+				"problem": "子の演出（長さ %.2f秒）を %.2f秒から読むため、この帯では一度も映りません。読み始めを子の長さより前にするか、子の演出を長くしてください。"
+					% [reading.length, reading.begin]})
+
+
+# 帯の始まりと終わりで子の再生位置を求め、子の長さと重ならなければ読み始めと長さを返す。
+# 繰り返す帯は範囲の頭へ戻るので対象外。形の誤りは保存の検査が別に示す。
+static func _unreadable_window(track: Dictionary, child: Variant) -> Dictionary:
+	if not child is Dictionary or not Cuts._num(child.get("duration")) or not Cuts._valid_source_in(track):
+		return {}
+	if not Cuts._num(track.get("start")) or not Cuts._num(track.get("end")) or float(track.end) <= float(track.start):
+		return {}
+	var length := float(child.duration)
+	if track.get("loop", false) and Cuts._valid_composition_loop(track, length):
+		return {}
+	var begin := Cuts._media_time(track, float(track.start))
+	var finish := Cuts._media_time(track, float(track.end))
+	if begin < length and finish > 0.0:
+		return {}
+	return {"begin": begin, "length": length}
+
+
 # 共有の参照先は作品一覧の走査で調べ、ここでは埋め込みの子帯だけをたどる。
 static func _missing_references(out: Array[Dictionary], shot: Dictionary, indexed: Dictionary,
 		entry: Dictionary, prefix: Array[String], label: String) -> void:
