@@ -2,6 +2,7 @@
 extends VBoxContainer
 
 const Lua := preload("res://scripts/terrain_lua.gd")
+const NumberSlider := preload("number_slider.gd")
 
 var tool
 var _list: ItemList
@@ -14,7 +15,7 @@ var _area: OptionButton
 var _object: OptionButton
 var _source: CodeEdit
 var _notice: Label
-var _start_caption: Label
+var _start_time: NumberSlider
 
 
 func setup(owner_tool) -> void:
@@ -78,21 +79,17 @@ func _build_details(event: Dictionary) -> void:
 	_title.text_submitted.connect(_rename)
 	_details.add_child(_title)
 
-	var time_row := HBoxContainer.new()
-	_start_caption = tool.editor.make_label("")
-	time_row.add_child(_start_caption)
-	var start := preload("number_slider.gd").new()
-	start.min_value = 0
-	start.max_value = 9999
-	start.step = 0.5
-	start.suffix = "秒"
-	start.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_start_time = NumberSlider.new()
+	_start_time.name = "GimmickStartTime"
+	_start_time.min_value = 0
+	_start_time.max_value = 9999
+	_start_time.step = 0.5
+	_start_time.suffix = "秒"
 	var data: Variant = event.get("start", {})
 	var typed_start: Dictionary = data if data is Dictionary else {}
-	start.value = float(typed_start.get("t", 0.0))
-	start.value_changed.connect(tool.set_event_start)
-	time_row.add_child(start)
-	_details.add_child(time_row)
+	_start_time.value = float(typed_start.get("t", 0.0))
+	_start_time.value_changed.connect(tool.set_event_start)
+	_details.add_child(_start_time)
 
 	var signal_row := HBoxContainer.new()
 	signal_row.add_child(tool.editor.make_label("章に返す合図"))
@@ -188,4 +185,5 @@ func _apply_trigger() -> void:
 
 
 func _update_start_caption(lua: String) -> void:
-	_start_caption.text = "戦闘開始から" if lua.strip_edges().is_empty() else "条件成立から"
+	_start_time.prefix = "戦闘開始から" if lua.strip_edges().is_empty() else "条件成立から"
+	_start_time.bar.queue_redraw()

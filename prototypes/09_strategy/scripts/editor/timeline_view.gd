@@ -12,6 +12,7 @@ const ROW_H := 21
 const RULER_H := 24
 const LABEL_W := 170
 const MAX_ZOOM := 1800.0
+const EMPTY_TIMELINE_DURATION := 30.0
 const FRAME_STEP := 1.0 / 30.0
 
 var tool                      # tool_gimmick.gd
@@ -45,7 +46,7 @@ func _ready() -> void:
 	add_child(vbar)
 	resized.connect(func():
 		if _fit_on_resize:
-			fit_event())
+			fit_event(true))
 
 
 func _process(_d: float) -> void:
@@ -102,11 +103,10 @@ func fit_if_event_changed() -> void:
 	fit_event()
 
 
-func fit_event() -> void:
+func fit_event(keep_scroll_row := false) -> void:
 	if size.x <= LABEL_W + 32:
 		_fit_on_resize = true
 		return
-	_fit_on_resize = false
 	var end := 0.0
 	if _is_ensemble():
 		for entry: Dictionary in tool.ensemble_rows():
@@ -120,12 +120,16 @@ func fit_event() -> void:
 			for key in Schema.key_lists(tr):
 				for point in tr[key]:
 					end = maxf(end, float(point[0]))
-	var extent := maxf(0.5, end) * 1.05 + 0.1
+	# 雷鳴だけの台本も、時刻がまだない間は秒の目盛りで開く。
+	_fit_on_resize = end <= 0.0
+	var content_duration := EMPTY_TIMELINE_DURATION if _fit_on_resize else maxf(0.5, end)
+	var extent := content_duration * 1.05 + 0.1
 	px_per_sec = clampf((size.x - LABEL_W - 18.0) / extent, 0.1, MAX_ZOOM)
 	scroll = 0.0
-	scroll_row = 0
-	if vbar != null:
-		vbar.set_value_no_signal(0)
+	if not keep_scroll_row:
+		scroll_row = 0
+		if vbar != null:
+			vbar.set_value_no_signal(0)
 	queue_redraw()
 
 
@@ -291,6 +295,7 @@ func _gui_input(event: InputEvent) -> void:
 				return
 			var d := 1.0 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
 			if mb.ctrl_pressed:
+				_fit_on_resize = false
 				var at := x_to_t(mb.position.x)
 				px_per_sec = clampf(px_per_sec * (1.25 if d > 0 else 0.8), 0.1, MAX_ZOOM)
 				scroll = maxf(0.0, at - (mb.position.x - LABEL_W) / px_per_sec)
@@ -298,6 +303,7 @@ func _gui_input(event: InputEvent) -> void:
 				scroll_row = clampi(scroll_row - int(d), 0, maxi(0, _row_count() - 1))
 				vbar.value = scroll_row
 			else:
+				_fit_on_resize = false
 				scroll = maxf(0.0, scroll - d * 60.0 / px_per_sec)
 			queue_redraw()
 			# 拡大・スクロールで下にある物が変わるので、マウスを止めたままでもカーソルを合わせ直す。
