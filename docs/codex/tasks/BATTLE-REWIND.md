@@ -1,4 +1,6 @@
-# BATTLE-REWIND：戦闘の巻き戻しの土台（時間を戻す技のため）
+# BATTLE-REWIND：戦闘の巻き戻し（時間を戻す技）
+
+> **2026-12-12 作り直し（#1447）**：作者の意図「巻き戻しの技は発動時にクイックセーブを行い、その人物が倒れた時に一度だけ時間を戻してクイックセーブ時に戻すという技です。常にセーブをし続ける必要は多分ないです」に合わせ、**1秒ごとの記録（リングバッファ）と `battle_rewind(seconds)` をやめた**。今の形は §2（保存のしかた）・§4（呼び出し口）・§6（合格試験）。時計を2つに分ける（§3.1）・戻すもの戻さないもの（§3.2）・時間制限（§3.3）・区切りの理由（§3.4）は #1427 のまま使う。§0・§1 と §7 の段階①〜③は #1427 当時の記録。
 
 - 元の要望：#1357 の順番3「巻き戻しの土台（既存の `battle_checkpoint.cpp` を使う）」。作者の言葉：「途中セーブ（クイックセーブ）は最後。ただし時間巻き戻しキャラ（技で戦場の時間を数秒戻すようなキャラ）用に、状態の記録・復元の仕組みは欲しい」。
 - 設計の分かれ道は、作者が「おすすめで決めて理由を Issue に残す」と任せたため、§9 のとおりおすすめで決定（2026-12-11）。作者は後で見直せる。見直しで変わるのは §9 の項目だけで、段階の分け方は変えずに済むようにしてある。
@@ -8,7 +10,8 @@
 
 ## 用語（初心者向け）
 - **刻み（tick）**：戦闘の計算の1歩。既定で1秒＝30刻み（`rules.tick_rate`）。
-- **リングバッファ**：決まった数だけ入る箱。満杯になったら一番古いものを捨てて新しいものを入れる。
+- **保存（巻き戻しの保存）**：技を使った時の戦場全体の写し。メモリの中だけに持ち、ファイルには書かない。
+- **使い手**：`rewind_save()` を呼んだ技を使った人（Lua の `hit_attacker()`）。保存は使い手に結びつく。
 - **スナップショット**：ある瞬間の戦闘の計算の状態を丸ごと写したもの（バイト列）。
 - **区切り**：これより前へは戻れない、という線。地図の作り替えなど、戻すと食い違う出来事が起きたら引く。
 
@@ -44,10 +47,13 @@
 
 - **決定：A**。B・C は A の記録（同じリングバッファ）から値を読むだけで後から作れるので、将来の段階候補に回す（§8）。
 
-## 2. 記録のしかた
+## 2. 保存のしかた（#1447）
 
-### 2.1 リングバッファ（新しいファイル `scripts/battle_rewind.gd`、`class_name` なし・`RefCounted`）
-1件のスナップショット（`Dictionary`）：
+### 2.0 やめたもの：1秒ごとの記録（#1427 段階①）
+- #1427 では、巻き戻しの技がある戦闘で1秒ごとに写し、10秒分をリングバッファに持って `battle_rewind(seconds)` で n 秒前へ戻していた。作者の意図（技を使った時に保存し、倒れたら1回だけ戻る）と違うので #1447 でやめた。`interval_sec`・`keep_sec`・`max_per_battle`・`cooldown_sec`・`always_record`、`want_record`・`push`・`pick`・`drop_after`・`available_seconds`、`request_rewind`・`rewind_available_seconds`・`rewind_left` は消した。
+
+### 2.1 保存の係（`scripts/battle_rewind.gd`、`class_name` なし・`RefCounted`）
+1件の保存（`Dictionary`。同じ刻みに保存した人どうしは同じ1件を共有する）：
 ```gdscript
 {
 	"native_tick": int,          # C++ の刻み（native.get_tick()）
@@ -55,51 +61,55 @@
 	"core": PackedByteArray,     # native.capture_checkpoint()
 	"growth": Dictionary,        # growth.checkpoint_state()（growth が無い戦闘は {}）
 	"siege_plans": Variant,      # siege.plans.duplicate(true)
-	"structures": Array,         # 耐久物の状態の名前だけ。list の順に String（"normal"・"damaged"・"burning"・"broken"）。§3.2
-	"units": int, "squads": int, # 記録時のユニット数・部隊数（照合用）
+	"structures": Array,         # 耐久物の状態の名前だけ（§3.2）
+	"units": int, "squads": int, # 保存時のユニット数・部隊数（照合用）
 	"bytes": int,                # core.size()（メモリ計算用）
+	"objective_progress": PackedInt32Array,  # 勝ち条件の占領の進み（BATTLE-OBJECTIVES-2 §2.6）
 }
 ```
-型付きの関数（すべて battle_rewind.gd）：
+持つ値と関数：
 ```gdscript
-func setup(rules: Dictionary, tick_rate: int) -> void      # §2.2 の既定値を読み、範囲外は既定値へ
-func want_record(native_tick: int) -> bool                 # 前回の記録から interval 刻み以上たったか
-func push(snapshot: Dictionary) -> void                    # 入れて、keep 秒より古い分（基準は §2.3）とメモリ上限を超えた分を古い順に捨てる
-func pick(native_tick: int, seconds: int) -> Dictionary    # §2.3。無ければ {}
-func drop_after(native_tick: int) -> void                  # 戻した先より新しい記録を捨てる（その「未来」は無くなったので）
-func cut(reason: String) -> void                           # 区切り。全部捨てる。理由を last_cut に残す（試験と警告用）
-func available_seconds(native_tick: int) -> int            # 今から何秒前まで戻れるか（切り捨て）
-var used := 0                                              # この戦闘で使った回数
-var last_cut := ""
-var total_bytes := 0
+const RESAVE_AFTER_CUT := true   # 区切りの決まり（§2.4）。決まりはここと cut() の1か所だけ
+var saves := {}       # 使い手のユニット番号 → 保存（1人につき1つ。新しく保存すれば上書き）
+var pending := {}     # 使い手 → true：この刻みの最後に写す（技の要求・区切りの取り直し）
+var used := {}        # 使い手 → true：この戦闘で戻った人（1人1回）
+var rewinds := 0      # この戦闘で戻った回数（途中保存の版6の rewind_used）
+var last_cut := ""    # 最後の区切りの理由（同じ刻みは「、」でつなぐ）
+func setup(rules: Dictionary) -> void
+func can_save(holder: int) -> bool          # まだ戻っていない・上限で止まっていない
+func has_save(holder: int) -> bool          # 保存を持っている（この刻みに写す予定も含む）
+func request(holder: int) -> void           # この刻みの最後に写す
+func store(holders: Array, snapshot: Dictionary) -> void   # 写した1件を待っていた全員に結びつける（メモリの上限を見る）
+func total_bytes() -> int                   # 共有の1件は1回だけ数える
+static func oldest(saves: Dictionary, fallen: Array) -> int # 倒れた人のうち、いちばん古い保存の人（同じ刻みは番号の小さい人）
+func consume(holder: int, native_tick: int) -> void        # 使い切り・1人1回の印・戻った時より後の保存と要求を消す
+func drop(holder: int) -> void
+func cut(reason: String) -> void            # §2.4
+func clear(reason: String) -> void          # 途中保存の読み込み：全部消す（取り直さない）
+func end_step() -> void
 ```
 
-### 2.2 既定値（作品の `rules.json` の `battle_rewind` で上書き可。欄はすべて省略可）
+### 2.2 rules の `battle_rewind`（作品の `rules.json`。省略可）
 ```json
-"battle_rewind": {
-  "interval_sec": 1,
-  "keep_sec": 10,
-  "memory_mb": 64,
-  "max_per_battle": 3,
-  "cooldown_sec": 3,
-  "always_record": false
-}
+"battle_rewind": {"memory_mb": 64}
 ```
-- `interval_sec`：記録の間隔（整数 1〜5）。1秒にする理由は §9-3。
-- `keep_sec`：保持する秒数（整数 1〜30）。戻せる最大の秒数もこれ。
-- `memory_mb`：記録の合計の上限（整数 8〜512）。超えたら古い順に捨てる。1件だけで超える場合は記録をやめ、`push_warning` を1回だけ出す（以後その戦闘では巻き戻せない）。
-- `max_per_battle`：1戦闘で巻き戻せる回数（整数 0〜99。0 は禁止）。
-- `cooldown_sec`：巻き戻した後、次の巻き戻しを受け付けない時間（物語の時計で数える）。実際には `max(cooldown_sec, 戻した秒数)` 秒。巻き戻した直後に同じ技がまた撃てて無限に戻り続けるのを防ぐ（技の待ち時間も一緒に戻るため）。
-- `always_record`：true なら、巻き戻しを使う技が無くても記録する（試験・デバッグ用）。
+- `memory_mb`：持っている保存の合計の上限（整数 8〜512、既定 64）。1件だけで超えるならその戦闘では保存をやめ、`push_warning` を1回だけ。合計が超える新しい保存はしない（前の保存のまま。警告は1回だけ）。
+- 使わなくなった欄（`interval_sec`・`keep_sec`・`max_per_battle`・`cooldown_sec`・`always_record`）が書いてあれば、1つずつ `push_warning` して無視する。1戦闘の回数は「1人1回」で決まっていて、rules では変えない。
 - 範囲外・型違いの値は既定値にして `push_warning`。
 
-### 2.3 記録する・選ぶ規則
-- **記録するのは「巻き戻しを使える戦闘」だけ**：出撃時に、その戦闘で読み込んだ `on_hit_lua`（補助の技の Lua を含む）の本文に `battle_rewind(` が含まれるか、`always_record` が true のとき。それ以外の戦闘では `capture_checkpoint` を一度も呼ばない（今の戦闘の速さを変えない）。
-- 記録の時点：`battle_sim.gd` の `step()` の最後（勝敗が決まっていない間だけ。途中の早期 return でも飛ばさない。§4.1）。`want_record(native_tick)` が true のとき。戦闘開始時（`finish_setup` 後の最初の刻みの前）にも1件記録する。
-- `native.capture_checkpoint()` が空（Lua 発動の予約が残っている等）なら、その刻みは飛ばし、**次の刻みでまた試す**（間隔を待たない）。
-- **古さの基準（push）**：入れる記録の `native_tick`（＝その時点の今の刻み）を基準にし、`新しい記録.native_tick - 古い記録.native_tick > keep_sec * tick_rate` のものを古い順に捨てる。今の刻みとは別に「最新の記録」を基準にはしない。このため、記録が空で飛ばす状態が `keep_sec` より長く続くと、次に入れたときに古い記録が全部捨てられ、しばらく巻き戻せない（`available_seconds` は 0）。これは「戻せる最大は `keep_sec`」を守るための仕様とする（ふつう発動の予約は数刻みで消えるので、長く続くことはまれ）。
-- `pick(now, seconds)`：`target = now - seconds * tick_rate`。`native_tick <= target` の記録のうち一番新しいものを選ぶ。無ければ一番古い記録（`native_tick < now` のときだけ。つまり「戻れるところまで戻る」）。記録が無いか、一番古い記録が今と同じ刻みなら `{}`。**`now - native_tick > keep_sec * tick_rate` の記録は選ばない**（push の後に記録が飛ばされ続けた場合でも、`keep_sec` より前へは戻らない）。`available_seconds(now)` も同じ条件で数える。
-- 戻した後：`drop_after(戻した先の native_tick)`。戻した先の記録自体は残す（続けてもう一度戻すとき使える）。前回記録の刻みは戻した先の刻みにする。
+### 2.3 保存する・戻す規則
+- **保存の係を作るのは巻き戻しの技がある戦闘だけ**：出撃時に、読み込んだ `on_hit_lua`（補助の技のかけたときの Lua を含む）の本文に `rewind_save(` があるとき。それ以外の戦闘では係を作らず、`capture_checkpoint` を一度も呼ばない（rules に `battle_rewind` があっても同じ）。係があっても、保存の要求が無いうちは写さない。
+- **保存**：Lua の `rewind_save()` が受け付けたら、その刻みの最後に1回だけ写す（その刻みに何人分・何回要求があっても1回。写した1件を全員で共有）。`capture_checkpoint()` が空（Lua 発動の予約が残る）なら要求を残して次の刻みで試す。写す前に使い手が倒れたら保存しない。
+- **保存できる人**：生きている・この戦闘でまだ戻っていない・勝敗が決まっていない・保存の上限で止まっていない。新しく保存すれば前の保存を上書きする。
+- **戻す**：刻みの最後に、保存を持つ使い手のうち倒れた（`alive == 0` かつ体力 0）人がいれば、いちばん古い保存の人の保存へ1回だけ戻す。戻ったらその人の保存は使い切りで、`used` に入る（もう保存できない＝1人1回）。
+- **何人もいるとき**：戻った時より後に取ったほかの人の保存は消える（その未来は無くなったので）。戻った時以前の保存は残る。同じ刻みに2人以上倒れたら、いちばん古い保存へ1回だけ戻り、その人の保存を使い切る（同じ刻みの保存を共有していた人は、戻った先で生きているので保存も残る）。
+- **戻らない場合**：撤退した（体力が残ったまま戦場を出た）使い手、勝敗が決まった刻み、区切りと同じ刻みに倒れた使い手（§2.4）。戻らなかった倒れた人の保存は捨てる。
+- 刻みの最後の順番（`_rewind_end_of_step`）：勝敗が決まっていたら要求を捨てて終わり → ユニット・部隊が増えたかの区切り（§3.4-3）→ 倒れた使い手の巻き戻し（戻ったらこの刻みの保存の要求は捨てて終わり）→ 保存（技の要求・区切りの取り直し）。
+
+### 2.4 区切りの後（作者に相談中。おすすめ案で実装）
+- 保存の後に区切り（§3.4 の理由すべて）が起きたら、その保存は使えなくなる。**おすすめ案：区切りの刻みの最後に、生きている使い手の保存を自動で取り直す**（`RESAVE_AFTER_CUT := true`）。使い手は区切りより後の状態へ戻ることになる。
+- 区切りと同じ刻みに倒れた使い手は、区切りより前の保存しか無いので戻らない。
+- 別案「区切りで保存が消える」にするときは `RESAVE_AFTER_CUT` を false にするだけ（`cut()` が使い手を取り直しの予定に入れなくなる）。
 
 ## 3. GDScript 側の状態の扱い
 
@@ -123,7 +133,8 @@ var total_bytes := 0
   | `strategy/active_battle_save.gd` :79 の `sim.tick != int(saved.tick)`、`bridge.gd` :148 の `"tick": sim.tick` | 物語 | 保存時と読み込み後の物語の時計どうしを比べるので、そのまま（読み込みで `_rewound_ticks` が戻るため一致する） |
   | C++ から受け取った刻み（`_evaluate_skill_cast_lua` の `at_tick` など）と比べる箇所 | C++ | C++ の刻みどうし |
   | `stage_events.step(tick + 1)`・`gimmicks.step(tick + 1)`・会話・表示の光・`growth.set_clock` | 物語 | §3.1 冒頭の理由（二重に起きない） |
-- 途中保存（ファイル）：`_rewound_ticks` が 0 でないときだけ、`capture_checkpoint()` の payload に `"rewound_ticks": int` と `"rewind_used": int` を入れ、その場合だけ `"version"` を 6 にする（`CHECKPOINT_VERSION := 6`）。0 のときは今と同じ版5の形で書く（C++ の「使うときだけ版を上げる」と同じ考え方）。読み込みで欄が無ければ 0。負の値・型違いは読み込みを拒否（既存の `_checkpoint_error`）。**`rewound_ticks` の読み込みと `_rewound_ticks` への代入は、`_restore_checkpoint_state` の中で `gimmicks.restore_person_orders`・`restore_result_signals` を呼ぶより前、かつ `_pull()` より前に行う**（上の表の1行目）。検査用の候補（`candidate._restore_checkpoint_state`）でも同じ順にする。リングバッファ自体はファイルに保存しない（読み込み直後は巻き戻せない）。
+- 途中保存（ファイル）：`_rewound_ticks` が 0 でないときだけ、`capture_checkpoint()` の payload に `"rewound_ticks": int` と `"rewind_used": int` を入れ、その場合だけ `"version"` を 6 にする（`CHECKPOINT_VERSION := 6`）。0 のときは今と同じ版5の形で書く（C++ の「使うときだけ版を上げる」と同じ考え方）。読み込みで欄が無ければ 0。負の値・型違いは読み込みを拒否（既存の `_checkpoint_error`）。**`rewound_ticks` の読み込みと `_rewound_ticks` への代入は、`_restore_checkpoint_state` の中で `gimmicks.restore_person_orders`・`restore_result_signals` を呼ぶより前、かつ `_pull()` より前に行う**（上の表の1行目）。検査用の候補（`candidate._restore_checkpoint_state`）でも同じ順にする。
+- **#1447**：巻き戻しの保存そのものはファイルに入れない（1件が大きな戦場で約1MB あり、途中保存を重くするため）。**途中保存から再開すると巻き戻しの保存は全部消え、取り直さない**（もう一度技で保存するまで戻れない）。`rewind_used` には戻った回数を書く（99 で頭打ち。読み手の検査の範囲のため）。だれが戻ったか（1人1回の印）はファイルに無いので、読み込むと消える。版6・`rewound_ticks` の扱いは #1427 のまま。
 
 ### 3.2 一緒に戻すもの・戻さないもの
 
@@ -143,117 +154,110 @@ var total_bytes := 0
 | 表示だけの記録（`events`・`view_events`・`order_log`・`siege.log`） | 戻した刻みで空にする（既存 `_finish_checkpoint_restore` と同じ） | 古い知らせを表示しない |
 
 ### 3.3 時間制限
-- 時間制限がある戦闘では、戻した後に「残り時間」が戻す前と同じか少し短くなるよう、`native.change_deadline(-ceili(float(戻した刻み数) / tick_rate))` を呼ぶ（秒単位でしか変えられないので、1秒未満は切り上げ＝プレイヤーに不利な側へ寄せる）。
+- 時間制限がある戦闘では、戻した後に「残り時間」が戻す前と同じか少し短くなるよう、締め切りを秒単位で補う（`change_deadline(floor((戻す前の残り − 戻した後の残り) / tick_rate))`。秒単位でしか変えられないので、1秒未満はプレイヤーに不利な側へ寄せる）。何回戻しても残りは延びない（#1447 でも同じ）。
 - 「時間制限が無い」の判定は `get_deadline_ticks()` の戻り値の意味を段階①で確かめ、無い戦闘では呼ばない（呼ぶと新しく制限ができてしまうため）。確かめた結果を PR に書く。
 
 ### 3.4 区切り（ここより前へは戻れない）
-次のどれかが起きたら `rewind.cut(理由)` で記録を全部捨て、その刻みの最後に新しく1件記録する。
+次のどれかが起きたら `rewind_cut(理由)` で保存を全部使えなくする（#1447：その刻みの最後に、生きている使い手の保存を取り直す。§2.4）。
 1. 地図の切り替え（`switch_map`）。
 2. C++ の地形を変える呼び出し（`set_cells`・`set_gate_cells`・`set_layer_cells`、門の開け閉め `gates_closed` の変更、ギミックの地形変化・物の変化、耐久物・景観が壊れてマスが変わったとき＝`structures.step`・`scenery.step` で `broken_cells` が空でないとき）。理由：地形はスナップショットに入っていて戻るのに、GDScript の地図（`map.heights` 等）とギミックの進みは戻らないため。耐久物の状態の名前だけが変わる（マスが変わらない）ときは区切らず、記録から書き戻す（§3.2）。
-3. ユニット数・部隊数が増えたとき（召喚・予備隊の到着・耐久物の登録）。`step()` の最後で `native.unit_count()`・`squad_count()` が直前の記録より大きければ区切る。理由：表示側が「ユニットは増えるだけ」を前提にしているため。
+3. ユニット数・部隊数が増えたとき（召喚・予備隊の到着・耐久物の登録）。`step()` の最後で `native.unit_count()`・`squad_count()` が前の刻みの最後より大きければ区切る。理由：表示側が「ユニットは増えるだけ」を前提にしているため。
 4. 覚醒（`transform_unit`）。
 5. 台本・ギミックからの部隊への指示。`gimmick_runner.gd` の台本の指示を実行する所（:258-306、その刻みの `_person_orders` を取り出して1件以上実行したとき）で1回区切る。対象は全種類：`person_withdraw`・`person_follow`・`person_release`・`person_hold`・`person_control`・`person_march`・`person_arrival`、台本からの勝敗の決定（`battle_finish`）、時間制限の変更（`deadline_change`）、**台本の技の予約**（`person_skill`・`person_skill_area`・`defeated_skill` → `battle_sim.gd` の `use_person_skill`・`use_person_skill_at`・`use_defeated_skill`（:1086-1143）が C++ の `queue_person_skill` 系で発動の予約 `scripted_casts` を足す）。理由：指示は GDScript 側で消費済み（戻らない）なのに、C++ 側の命令・予約は記録へ戻すと消えるため。
 6. **当たり判定のギミック**（`gimmick_runner.gd` の `_add_hazard`、:597-609）。当たり判定は C++ のスナップショットに入る（`battle_checkpoint.cpp` の `hazards`）ので、記録の後に足した当たり判定は戻すと消えるのに、ギミックの開始（`started`）は戻らない。`_add_hazard` の中で `native.add_hazard` を呼んだ後に区切る。記録より前に足した当たり判定は記録に入っているので、戻すとその残りの時間がもう一度効く（戦場の出来事として戻る。区切らない）。
 - 段階①の PR では、`battle_sim.gd`・`gimmick_runner.gd`・`structures.gd`・`scenery.gd`・`siege_ai.gd` から C++ の状態を変える呼び出しを全部 grep し、「区切る／区切らない」の表を PR に載せる。区切らないのは「戦闘そのもの」の操作だけ：プレイヤーと CPU の命令、命中時 Lua の状態のかけ外し、経験値によるレベルの加算（どれも一緒に戻るので食い違わない）。
-- 区切った理由は `rewind.last_cut` に残す。巻き戻しが「0秒」で失敗したとき、デバッグ表示や警告で理由が分かるようにする。
+- 区切った理由は `_rewind.last_cut` に残す。戻らなかったとき、デバッグ表示や警告で理由が分かるようにする。
+- 途中保存の読み込みは区切りではなく、保存を全部消す（§3.1 の #1447 の項）。
 
-## 4. 呼び出し口
+## 4. 呼び出し口（#1447）
 
 ### 4.1 battle_sim.gd の関数
 ```gdscript
-# 戻す要求を受け付ける（すぐには戻さない）。受け付けたら true。
-func request_rewind(seconds: int, source_unit := -1) -> bool
-# 今の刻みの最後に1回だけ実行する。戻した秒数（切り捨て）を返す。0 は戻れなかった。
-func _apply_rewind_request() -> int
-func rewind_available_seconds() -> int   # 今から戻れる秒数（回数切れ・待ち中・勝敗決定後は 0）
-func rewind_left() -> int                # この戦闘で残りの回数
-func rewind_cut(reason: String) -> void  # §3.4 の区切り。記録していない戦闘では何もしない。gimmick_runner.gd・structures.gd・scenery.gd からはこれを呼ぶ
+func rewind_can_save(unit: int) -> bool      # 保存できるか（§2.3 の「保存できる人」）
+func rewind_saved(unit: int) -> bool         # 保存を持っているか（この刻みに写す予定も含む）
+func request_rewind_save(unit: int) -> bool  # 保存の要求（この刻みの最後に写す）。受け付けたら true
+func rewind_cut(reason: String) -> void      # §3.4 の区切り。保存の係が無い戦闘では何もしない
+func _rewind_end_of_step() -> void           # step() の最後に毎回1回（§2.3 の順番）。途中の早期 return でも飛ばさない
+func _rewind_capture() -> void               # 待っている使い手の分を1回だけ写す
+func _rewind_restore(holder: int) -> int     # holder の保存の時へ戻す。戻した秒数（切り捨て、最低1）。0 は戻れなかった
+func _start_rewind() -> void                 # 保存の係を作る（出撃時。試験からも呼ぶ）
 ```
-- **`step()` の早期 return に注意**：今の `step()` は途中（:1371-1374、`if not want_events and not has_hit_lua and not counts_growth: return`）で抜ける。巻き戻しの処理（ユニット数・部隊数の区切りの判定 → 要求の実行 → 記録）は、この return より前でも後でも**毎刻み必ず1回**通るようにする。やり方は、これらをまとめた小さな関数（例 `_rewind_end_of_step()`）を作り、早期 return の直前と `step()` の最後の両方で呼ぶ（return した刻みは命中時 Lua も経験値の処理も無いので、順番 §4.1 は崩れない）。`always_record` だけの戦闘（命中時 Lua も成長も無い）は毎刻みこの return を通るので、ここを漏らすと試験①が記録0件で落ちる。
-- 受け付けない（false）：勝敗が決まった後、回数切れ、待ち中（§2.2 `cooldown_sec`）、`seconds` が 1〜`keep_sec` の整数でない、記録していない戦闘。
-- **1刻みに1回だけ**：同じ刻みに2つ以上の要求が来たら最初の1つだけ使う（範囲技で何人にも当たったときなど）。
-- 実行の順番：`step()` の最後、命中時 Lua・経験値の処理・区切りの判定の**後**、記録の**前**。
-- 実行の中身：`pick` → `native.restore_checkpoint(core)`（失敗したら何も変えずに 0 を返し `push_warning`）→ `growth.restore_checkpoint(growth)` → `siege.plans` → 耐久物の状態の名前を書き戻す（§3.2。変わったものだけ `object_state` の通知を後で足す）→ `auto_teams` を C++ へ入れ直す → `_rewound_ticks` を足す → 時間制限の補い（§3.3）→ `_sync_unit_info(0, native.unit_count())`・部隊の顔ぶれの取り直し・`_pull()`（`_finish_checkpoint_restore` の後半と同じ処理。共通にできるなら小さな関数に切り出してよい）→ `events`・`order_log`・`siege.log` を空にする → `view_events.append({"type": "rewind", "seconds": 戻した秒数, "source": source_unit})` と耐久物の `object_state` の通知 → `drop_after`・`used += 1`。
-- 戻した先の記録のユニット数・部隊数が今と違ったら（区切りの漏れ）、戻さずに 0 を返し、記録を全部捨てて `push_warning`。
+- `_rewind_restore` の中身は #1427 の `_apply_rewind_request` と同じ：`native.restore_checkpoint(core)`（失敗したら何も変えずに 0 と `push_warning`）→ 経験値 → `siege.plans` → 耐久物の状態の名前（§3.2）→ 占領の進み → `auto_teams` を入れ直す → `_rewound_ticks` を足す → 時間制限の補い（§3.3）→ ユニット・部隊の顔ぶれの取り直しと `_pull()` → `events`・`order_log`・`siege.log` を空に → `view_events.append({"type": "rewind", "seconds": 戻した秒数, "source": 使い手})` と耐久物の `object_state` → `consume`。
+- 保存のユニット数・部隊数が今と違ったら（区切りの漏れ）、戻さずに 0 を返し、区切り（理由「保存と部隊の数が合わない」）にして `push_warning`。
 
-### 4.2 Lua の関数（「分野_動作」の命名）
-`scripts/skill_hit_lua.gd` の api に足す（命中時の Lua と補助の技の「かけたときの Lua」の両方で使える）：
-- `battle_rewind(seconds)`：戻す要求。すぐには戻らない（この刻みの最後に戻る）。`seconds` は 1 以上の整数（小数は切り捨て、数でなければ Lua のエラー）。戻り値なし。要求は1回の実行で1つまで（2つ目以降は無視）。
-- `battle_rewind_ready()`：今から戻せる秒数（0 は戻せない）。読むだけ。
-- `battle_rewind_left()`：この戦闘で残りの回数。読むだけ。
-- 結果の受け渡しは既存と同じ「要求の一覧」の形：`evaluate()` の戻り値に `"rewind": {"seconds": int}` を足し、GDScript が `request_rewind(seconds, 攻撃側のユニット)` を呼ぶ。読む関数は既存の `read(...)` の仕組みで `rewind_ready`・`rewind_left` を足す。
-- **呼べない場所**（関数を定義しない＝呼ぶと「関数が無い」エラー）：発動条件の Lua（`cast_lua`）、状態の周期 Lua、対象を選ぶ Lua（`pick_lua`）、ギミックの開始条件 Lua、地形の Lua（`battle_start_lua`）。理由：前の3つは C++ の計算の途中で呼ばれ、そこで状態を入れ替えると壊れるため。開始条件は判定だけの場所のため。
-- 作者向けリファレンス（`scripts/strategy/lua_author_reference.gd`）に3つの関数と例を足す。
+### 4.2 Lua の関数（`scripts/skill_hit_lua.gd`）
+命中時の Lua と補助の技の「かけたときの Lua」の両方で使える。使い手は `hit_attacker()`（技を使った人・当てた人）。
+- `rewind_save()`：使い手の保存を要求する。保存できるとき true（この刻みの最後に写す）、できないとき false（倒れている・もう戻った・勝敗が決まった後・保存の上限で止まった・戦闘につながっていないエディターの下見）。Lua がエラーで止まったら要求は出ない（ほかの要求と同じ「正常に終わったら渡す」）。
+- `rewind_saved()`：使い手が保存を持っているか（この刻みの要求も含む）。読むだけ。
+- 受け渡し：`evaluate()` の戻り値に `"rewind": {"save": true}`（受け付けたときだけ。無ければ欄なし）。読み取りは既存の `read(...)` に `rewind_can_save`・`rewind_saved` を足す（番号の範囲外は nil＝false）。
+- **やめた関数**：`battle_rewind(seconds)`・`battle_rewind_ready()`・`battle_rewind_left()`（作品で使われる前にやめた。呼ぶと「関数が無い」エラー）。
+- **呼べない場所**（関数を置かない）：発動条件の Lua（`cast_lua`）、状態の周期 Lua、対象を選ぶ Lua（`pick_lua`）、ギミックの開始条件 Lua、地形の Lua。理由は #1427 と同じ（前の3つは C++ の計算の途中で呼ばれる）。
+- 作者向けの一覧（`scripts/strategy/lua_author_reference.gd`）に2つの関数と例を載せる。
 
 ### 4.3 技のデータからの使い方（新しい欄は作らない）
-「時間を戻すキャラ」は、既存の補助の技＋Lua で作る（例）：
+「時間を戻すキャラ」は、既存の補助の技＋Lua で作る（試験の作品データと同じ）：
 ```json
 "battle_skills": {
   "time_rewind": {
+    "name": "時の巻き戻し",
     "kind": "ally_buff",
     "reach": 1,
-    "target": {"base": "self", "shape": "circle"},
+    "target": {"base": "self", "shape": "circle", "pick": "nearest", "count": 1},
     "cooldown": 40,
-    "cast_lua": "return caster_hp() / caster_max_hp() < 0.3",
-    "on_hit_lua": "if battle_rewind_ready() >= 5 then battle_rewind(5) end"
+    "on_hit_lua": "if not rewind_saved() then rewind_save() end"
   }
 }
 ```
-- `caster_hp()`・`caster_max_hp()` は今の発動条件の Lua（`skill_cast_lua.gd`）にある関数。`battle_rewind_ready()` は発動条件の Lua では呼べない（§4.2）ので、残りの確認は `on_hit_lua` 側で行う。欄名・`target` の書き方（自分だけにかける指定）は段階②で今の `combat_skill.gd`（`TARGET_BASES`・`TARGET_SHAPES`・`_valid_ally_buff`）に合わせて直し、同じ JSON を試験データにする。
-- 発動条件の Lua の `battle_tick()` は C++ の刻み（巻き戻しで戻る）を返す。リファレンスにその旨を1行足す。
-- 攻撃の技の `on_hit_lua` に `battle_rewind(3)` と書けば「当てると時間が戻る」技にもなる。
-- ギミックやイベントからの巻き戻しは今回作らない（イベントエディターが作業中のため。§8）。
+- 技を使った時に保存し、その人が倒れたら1回だけその時へ戻る。毎回 `rewind_save()` を呼べば「最後に技を使った時」へ戻る技になる。攻撃の技の `on_hit_lua` に書けば「当てた時に保存」になる。
+- 発動条件の Lua の `battle_tick()` は C++ の刻み（巻き戻しで戻る）。命中時の Lua の `battle_tick()` は物語の時計（戻らない）。
+- ギミックやイベントからの巻き戻しは今回作らない（§8）。
 
 ### 4.4 巻き戻した後の見た目（最小限）
-- `main.gd` が `view_events` の `"rewind"` を受け取り、画面全体に薄い青の膜（`ColorRect`、透明度 0.35 → 0、0.4秒）と、画面上部中央に「◀◀ n秒もどった」の文字（1.2秒で消える）を出す。新しいファイル `scripts/battle_rewind_effect.gd`（`CanvasLayer` の子）に作り、`main.gd` は生成と呼び出しの数行だけ。
-- ユニット・弾・設置技の絵は C++ の状態を毎コマ読んでいるので、そのまま正しい位置に描かれる（段階③で確かめる）。倒れていたユニットが生き返ったときに倒れた絵のまま残らないことも確かめる。
-- 音は今回付けない（§8）。
+- `main.gd` が `view_events` の `"rewind"` を受け取り、`battle_rewind_effect.gd` の `show_rewind()` で、画面全体に薄い青の膜（透明度 0.35 → 0、0.4秒）と、画面上部中央に「**◀◀ 時が戻った**」（1.2秒で消える）を出す。#1447 で文字から秒数を外した（保存の時へ戻るので、戻る長さは場合による）。`show_rewind(seconds)` の引数は `main.gd` との受け渡しの形のために残す。
+- ユニット・弾・設置技の絵は C++ の状態を毎コマ読んでいるので、そのまま正しい位置に描かれる。音は今回付けない（§8）。
 
 ## 5. 触るファイル（段階ごと）
 - 共通の禁止：`native/` 全部、`SConstruct`、イベントエディター4ファイル、`strategy_map_editor.gd`、`scripts/event_runner.gd`、既存の合格試験の期待値。
 - ①：`scripts/battle_rewind.gd`（新規）、`scripts/battle_sim.gd`、`scripts/gimmick_runner.gd`（区切りの呼び出しの追加と、`_add_hazard` で C++ へ渡す刻みから `_rewound_ticks` を引く直しだけ。§3.1 の表・§3.4）、`scripts/structures.gd`・`scripts/scenery.gd`（区切りの呼び出しと、耐久物の状態の名前の読み書きの小さな関数だけ）、`scripts/strategy/strategy_battle.gd`（:149 の時間制限との比較を `native_tick` にする1か所だけ）、`scripts/battle_growth.gd`（`restore_checkpoint` が巻き戻しに使えない場合の最小の修正だけ）、`tests/check_battle_rewind.gd`（新規）、`tests/bench_battle_rewind.gd`（新規）。
 - ②：`scripts/skill_hit_lua.gd`、`scripts/battle_sim.gd`（要求の受け渡しだけ）、`scripts/strategy/lua_author_reference.gd`、`tests/check_battle_rewind_lua.gd`（新規）、試験用の作品データ（`tests/` の下に置く。既存の作品データは変えない）。
 - ③：`scripts/battle_rewind_effect.gd`（新規）、`scripts/main.gd`（生成と `view_events` の受け取りの数行）、`tests/render_battle_rewind.gd`（新規）。
+- #1447（作り直し）：`scripts/battle_rewind.gd`・`scripts/battle_sim.gd`・`scripts/skill_hit_lua.gd`・`scripts/battle_rewind_effect.gd`・`scripts/strategy/lua_author_reference.gd`、`tests/check_battle_rewind.gd`・`check_battle_rewind_lua.gd`・`render_battle_rewind.gd`・`bench_battle_rewind.gd`・`editor_lua_author_reference.gd`（一覧の命中時の件数 21 → 20）、`tests/check_battle_objectives_2.gd`（巻き戻しで占領の進みが戻る1項目だけ、新しい呼び方に合わせる）、この仕様書。C++・イベントエディター・`strategy_map_editor.gd`・`event_runner.gd`・`main.gd` は変えない。
 
-## 6. 合格試験
+## 6. 合格試験（#1447）
 
-### ①（`tests/check_battle_rewind.gd`、headless。`always_record: true` の規則で、小さな戦場を作って刻みを進める）
-1. 記録：12秒進めると記録は 11 件（`keep_sec` 10・間隔1秒）、一番古いのは 10 秒前。`total_bytes` が各記録の合計と同じ。
-2. 戻す：3秒前に記録した時点の `get_positions()`・`get_hp()` を控えておき、`request_rewind(3)` の後の刻みで値が完全に同じ。`native_tick` は 90 刻み戻り、`sim.tick` は戻らない（増え続ける）。`remaining_seconds()` が `native_tick` で数えた値になる。
-   - 2-2（巻き戻し後にギミックの当たり判定を作る）：巻き戻しの後に始まる当たり判定のギミック（`t0` 1秒・`t1` 3秒）を置き、C++ に渡った当たり判定が物語の時計で開始から1秒後〜3秒後に効く（`_rewound_ticks` 分ずれない。範囲内のユニットの体力が減り始める刻みと止まる刻みで確かめる）。景観に渡した分は物語の時計のまま。
-3. 生き返り：記録の後に倒れたユニットが `alive == 1` に戻る。経験値・レベル・C++ の最大体力が記録時の値と同じ。
-4. 物語：記録より後に一度起きたイベント（試験用の `stage_events`）が、戻した後に二度起きない。戦闘の合図が消えない。
-5. 時間制限：戻す前の残り刻み数を R とすると、戻した後の残りは `R - 30 < 残り <= R`。時間制限の無い戦闘では締め切りが作られない。
-6. 区切り：地形を変えるギミック／召喚／地図の切り替え／当たり判定のギミック（`_add_hazard`）／台本の指示（`person_hold` など）／台本の技の予約（`person_skill`）のそれぞれで、記録が1件（区切りの後の記録）だけになり、`last_cut` に理由が入る。区切りの直後に `request_rewind(5)` しても区切りより前へは戻らない。
-7. 制限：4回目は `max_per_battle` 3 で拒否。戻した直後は `max(cooldown_sec, 戻した秒数)` 秒拒否。0・11・-1 秒は拒否。勝敗が決まった後は拒否。同じ刻みの2つ目の要求は無視。
-8. 記録の上限：`memory_mb` を小さくすると件数が減る。1件で超える大きさなら記録をやめ、警告は1回だけ。
-9. 発動の予約が残る刻み（`capture_checkpoint` が空）では記録を飛ばし、次の刻みで記録する。
-10. 記録しない戦闘：巻き戻しの技が無く `always_record` も無い戦闘では `capture_checkpoint` が一度も呼ばれない（呼び出し回数を数える差し替えで確かめる）、`sim.tick == native_tick` のまま。
-11. 途中保存（ファイル）：巻き戻しを使った後の保存は版6で `rewound_ticks` を持ち、読み込むと `sim.tick` と `native_tick` が保存時と同じ。使っていない戦闘の保存は今と同じ版5。版5の古い保存も読める。**巻き戻し後に保存→読み込み→刻みを進めても、台本の指示（例：`person_hold`、巻き戻しより前に実行済みのもの）が再度出ず、まだの指示と結果の合図は予定の物語の時刻に1回だけ出る**（`restore_person_orders`・`restore_result_signals` に物語の時計を渡していることの確認）。
-12. 失敗しても壊れない：壊したバイト列を入れた記録へ戻そうとすると 0 が返り、戦闘の状態（位置・体力・刻み）は変わらない。
-13. 耐久物の状態：記録の後に耐久物が「傷んだ」「燃えている」（マスが変わらない設定）になってから戻すと、状態の名前が記録時の値に戻り、`object_state` の通知が出る。次の刻みで `structures.step` が状態を変えない（体力と食い違わない）。
-14. 記録の古さ：`capture_checkpoint` が空の状態を `keep_sec` より長く続けた後は `available_seconds` が 0 で、`keep_sec` より前の記録へは戻らない（§2.3）。
-15. 早期 return：命中時 Lua も成長も無く `want_events` も false の戦闘でも、`always_record` なら毎秒記録される（§4.1）。
-- `tests/bench_battle_rewind.gd`：既存の大きな戦場（`bench_coalition_battle.gd` と同じ作品）で、記録1回・復元1回の時間と1件の大きさを表示する（合否は付けず、PR に数値を貼る）。
+### ①（`tests/check_battle_rewind.gd`、headless。小さな戦場で `_start_rewind()` と `request_rewind_save(使い手)` を使う）
+1. 保存の要求が無いうちは一度も写さない。要求は刻みの最後に1回だけ写す。
+2. 使い手が倒れた刻みに1回だけ戻り、保存の時の位置・体力・C++ の刻みと完全に同じ。倒れた人が生き返る。物語の時計は戻らない。時間制限の残りは戻す前と同じか1秒未満だけ短い。1秒ごとの記録はしない（写したのは保存の1回だけ）。
+3. 戻ったら保存は使い切り、もう保存できない。二度目に倒れても戻らない（1人1回）。イベントの印・戦闘の合図は戻らず、二度起きない。
+4. 経験値・レベル・C++ の最大体力が保存の時の値に戻る。
+5. 何人もいるとき：同じ刻みの保存は1件を共有し、上書きで古い保存は残らない。戻った時より後に取ったほかの人の保存は消え、前に取った保存は残る。
+6. 同じ刻みに2人倒れたら（毒の穴の2人）、いちばん古い保存へ1回だけ戻り、その人だけ使い切り、新しい保存は消える。2人とも生き返る。
+7. 区切り：地形の変化・当たり判定のギミック・台本の指示（待機・技の予約）・地図の切り替え・ユニット数の増加のそれぞれで、区切りの刻みの最後に保存し直す。区切りと同じ刻みに倒れた使い手は戻らず、保存も残らない。
+8. 巻き戻しの技が無い戦闘は（rules に `battle_rewind` があっても）係を作らず、`capture_checkpoint` を呼ばず、`tick == native_tick`。
+9. 番号の範囲外・倒れた人・勝敗が決まった後は保存できない。
+10. 保存の上限：1件で超えると保存をやめ警告は1回。合計が超える新しい保存はしない。同じ人の上書きは古い分を数えない。
+11. rules：既定値、型違い、使わなくなった欄の無視、`memory_mb` を読む。区切りの理由のつなぎ方。
+12. 途中保存：巻き戻していない保存は版5（巻き戻しの保存は入らない）。戻った後の保存は版6（`rewound_ticks`・`rewind_used`）。読み込むと時計は保存時と同じで、巻き戻しの保存は消える。台本の指示・結果の合図は予定の物語の時刻に1回だけ。負の `rewound_ticks` は拒否。
+13. 壊れた保存へ戻そうとしても 0 で、戦闘の状態は変わらない。
+14. 耐久物の状態の名前が保存の値に戻り、通知が出て、次の刻みで食い違わない。
+15. 2回続けて（別の人で）戻しても、時間制限の残りは物語の時計で進んだ分だけ減る（延びない）。
+- `tests/bench_battle_rewind.gd`：大きな戦場で保存1回・復元1回の時間と1件の大きさを表示する（合否なし）。
 
 ### ②（`tests/check_battle_rewind_lua.gd`、headless）
-1. `on_hit_lua` の `battle_rewind(2)` で、その刻みの最後に2秒戻る。補助の技の「かけたときの Lua」からも同じ。
-2. 範囲技で5人に当たっても戻るのは1回だけ。
-3. `battle_rewind_ready()`・`battle_rewind_left()` が §4.1 の関数と同じ値を返す。
-4. `cast_lua`・周期 Lua・`pick_lua` で `battle_rewind` を呼ぶと Lua のエラー（関数が無い）になり、戦闘は止まらない（既存の警告の仕組みで1回だけ警告）。
-5. `battle_rewind("abc")`・`battle_rewind(0)` はエラーまたは拒否で、戻らない。
-6. §4.3 の例の技データを試験の作品に入れ、体力が減ったときに実際に戻る。
-7. `lua_author_reference.gd` に3つの関数が載っている（既存のリファレンス試験の形で）。
+1. 命中時の Lua の `rewind_save()`：当てた人の保存。当たるたびに上書きし、倒れたら最後の保存の時へ戻る。戻った人は二度目に倒れても戻らない。
+2. 補助の技のかけたときの Lua：5人にかかって5回呼ばれても、保存は技を使った人の1件・写すのは1回。
+3. `rewind_save()` の戻り値と `rewind_saved()`：保存前 false／保存できたら true／その後 true／もう戻った人は false／エディターの下見は false。使わない本文の戻り値には `rewind` の欄が無い。
+4. 発動条件・周期・Luaで選ぶでは `rewind_save`・`rewind_saved` が無い（エラー、戦闘は止まらず警告は1回）。やめた `battle_rewind`・`battle_rewind_ready`・`battle_rewind_left` は命中時にも無い。
+5. `rewind_save()` の後に Lua がエラーで止まったら保存しない。
+6. §4.3 の例の技データで、技を使った時に保存し、倒れたらその時の体力で生き返る。
+7. 作者向けの一覧に2つの関数が載り、例を組み立てられる。やめた関数は載っていない。
 
-### ③（`tests/render_battle_rewind.gd`、描画あり）
-1. 巻き戻しの後、青い膜と「◀◀ n秒もどった」が出て、1.2秒後に消える（画面の写しを `tests/` の既存の撮影の形で保存）。
-2. 生き返ったユニットが立った絵で描かれ、消えた飛び道具が残らない。
-3. 入力の画面は増やさないので、マウス入力の試験は不要（入力を足す場合は `root.push_input` で実際の入力を流す試験を付ける。#1354 の教訓）。
+### ③（`tests/render_battle_rewind.gd`）
+1. 実際の戦闘画面で2秒の時点に全員の保存を1回で写し、最初に倒れた人の保存の時（区切りの後は取り直した時）へ戻る。
+2. 青い膜（透明度 0.35）と「◀◀ 時が戻った」が出て、0.4秒・1.2秒で消える。入力を受け取らない。消えた弾が残らない。描画ありでは画面の写しが青く寄る。
 
 ### 全段階の回帰
-- 既存の途中保存の試験：`check_battle_checkpoint.gd`・`check_checkpoint_after_switch.gd`・`check_checkpoint_flood.gd`・`check_checkpoint_objects.gd`・`check_lazy_checkpoint.gd`・`check_valley_stage_checkpoint.gd`。
-- Lua・成長：`check_skill_hit_lua.gd`・`check_extended_skill_hit_lua.gd`・`check_strike_hit_lua.gd` と成長の試験一式（`docs/claude/build-and-test.md` の手順で全体を流し、成功・失敗の数を PR に書く）。
-- C++ 単体試験（`native/core_tests/*.cpp`、組み立ては `unit_growth_test.cpp` の先頭の1行と同じ）は C++ を変えないので結果が変わらないこと。
+- `check_battle_objectives_2`（巻き戻しで占領の進みが戻る）、`check_ally_buff_skill`、`check_skill_hit_lua`、`check_target_select_lua`、`check_growth_lua`、`editor_lua_author_reference`、`check_battle_checkpoint`、`check_strategy`（照合値 `9d4e0516a15f36f1` が変わらない）。
 
 ## 7. 段階（1 Issue・1 PR ずつ）
 
@@ -263,16 +267,21 @@ func rewind_cut(reason: String) -> void  # §3.4 の区切り。記録してい�
 | ② Lua と技 | `battle_rewind` 等の Lua、技データの例、リファレンス | `claude/rewind-2-lua` | ① の取り込み後 | implementer |
 | ③ 見た目 | 青い膜と文字、描画の試験 | `claude/rewind-3-view` | ① の取り込み後（② と並べてよい：ファイルが分かれている） | lightweight-worker（試験は test-runner） |
 
+| #1447 作り直し | 技で保存・倒れたら1回戻る（§2・§4・§6） | `claude/project-thread-3c1jb4` | #1427 ①〜③ の取り込み後 | architect |
+
 - 各段階の Issue 番号は作成時に #228 と #1357 に記録する。各 PR は reviewer の独立レビューの後、作者または指名された取り込み担当が取り込む。
 
 ## 8. 今回作らないもの（将来の候補）
-- 特定の部隊だけ・特定ユニットだけの巻き戻し（§1 の B・C）。同じ記録から値を読めば作れる。
+- 特定の部隊だけ・特定ユニットだけの巻き戻し（§1 の B・C）。同じ保存から値を読めば作れる。
+- 勝敗が決まった刻み（使い手が倒れて負けが決まった等）でも戻す仕組み。勝敗の確定で経験値の締めなどが先に動くため、今は戻らない。必要なら作者に相談する。
+- 途中保存に巻き戻しの保存と「1人1回」の印を入れること（重いので今回は入れない）。
 - 区切りを減らす改良（召喚の後でも戻せるようにする等）。表示側の「増えるだけ」の前提を変える必要があり、範囲が大きい。
 - ギミック・イベントからの巻き戻し（イベントエディターの作業が終わってから）。
 - 巻き戻しの効果音、巻き戻し中の逆再生の演出。
-- クイックセーブ（#1357 の順番どおり最後）。今回の記録はメモリの中だけで、ファイルには書かない。
+- クイックセーブ（#1357 の順番どおり最後）。巻き戻しの保存はメモリの中だけで、ファイルには書かない。
 
 ## 9. 決めた点（2026-12-11、作者が「おすすめで決めて理由を Issue に残す」と任せたため、すべておすすめで決定。起きてから見直せる）
+- **#1427 当時の決定。3（間隔・保持・回数・待ち）・4（記録する戦闘）・9・10（`battle_rewind(seconds)`）は §10（#1447）で置き換えた。**
 1. **戻す範囲は戦場全体**（§1 の A）。既存の `restore_checkpoint` がそのまま使え、食い違いが起きない。部分的な巻き戻しは後から同じ記録で作れる。
 2. **記録は C++ の計算の状態＋経験値＋城攻め CPU の計画だけ**。GDScript の重い途中保存（地図の文字列化・照合値）は毎秒には使わない。
 3. **間隔1秒・保持10秒・上限64MB・1戦闘3回・待ち3秒**。1秒なら大きな戦場（256×256・1280体）でも記録は約3ms/秒、10件で約13MB。秒の単位で戻すので時間制限の補いもずれない。
@@ -285,3 +294,14 @@ func rewind_cut(reason: String) -> void  # §3.4 の区切り。記録してい�
 10. **新しい技の欄は作らず、Lua で書く**（`battle_rewind(seconds)` など「分野_動作」の3関数）。
 11. **見た目は青い膜と文字だけ**。音・逆再生の演出は後回し。
 12. **C++ は変えない**。Windows の dll の作り直しと作者の起動確認が要らない。
+
+## 10. 作り直しで決めた点（2026-12-12、#1447）
+1. **技を使った時だけ保存し、使い手が倒れたら1回だけ戻る**（作者の言葉どおり）。1秒ごとの記録はやめた。保存は使い手1人に1つ、上書き可。
+2. **戻ったら使い切り、1人1回**。1戦闘の回数（`max_per_battle`）と待ち時間（`cooldown_sec`）は無くした。
+3. **何人もいるとき、戻った時より後のほかの人の保存は消える**。同じ刻みに2人倒れたら、いちばん古い保存へ1回。
+4. **区切りの後は区切りの刻みの最後に自動で保存し直す**（相談中のおすすめ案。`RESAVE_AFTER_CUT` の1か所で「消える」に変えられる）。
+5. **戻るもの・戻らないもの・時間制限の補いは #1427 のまま**。
+6. **Lua は `rewind_save()`・`rewind_saved()` の2つ**。`battle_rewind` 系の3関数は作品で使われる前にやめた。
+7. **途中保存に巻き戻しの保存は入れない**。読み込むと保存は消える（1人1回の印も消える）。版6の `rewound_ticks` は今のまま。
+8. **撤退・勝敗が決まった刻み・区切りと同じ刻みに倒れたときは戻らない**（食い違いを起こさないための一番小さな決まり）。
+9. **見た目は文字だけ「◀◀ 時が戻った」に変える**。青い膜はそのまま。
