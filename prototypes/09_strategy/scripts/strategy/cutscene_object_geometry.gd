@@ -124,11 +124,8 @@ static func _text_bounds(canvas: Canvas, frame: Dictionary) -> Rect2:
 	var outline := int(roundf(p.outline_size)) if p.outline_color.a > 0.0 else 0
 	if p.color.a <= 0.0 and outline == 0:
 		return Rect2()
-	if Canvas._text_font == null:
-		# 描画命令より先に操作枠が求められた場合も、描画と同じ書体で組む。
-		Canvas._text_font = SystemFont.new()
-		Canvas._text_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
-	var layout := canvas._text_layout(frame.id, p.text, roundi(p.line_width))
+	var layout := canvas._text_layout(frame.id, p.text, roundi(p.line_width), String(frame.get("font", "")))
+	var font: Font = layout.font
 	var end := String(p.text).length()
 	if int(frame.visible_characters) >= 0:
 		if layout.boundaries == null:
@@ -143,9 +140,9 @@ static func _text_bounds(canvas: Canvas, frame: Dictionary) -> Rect2:
 	var left: bool = p.get("align", "center") == "left"
 	var speaker: String = frame.get("speaker", "")
 	if not speaker.strip_edges().is_empty():
-		var width := canvas._text_line_width(speaker, Canvas.TEXT_SPEAKER_SIZE)
+		var width := canvas._text_line_width(speaker, Canvas.TEXT_SPEAKER_SIZE, font)
 		var name_y: float = p.y + float(p.get("name_dy", -55.0))
-		bounds = _line_box(Vector2(p.x if left else p.x - width / 2.0, name_y), width, Canvas.TEXT_SPEAKER_SIZE)
+		bounds = _line_box(Vector2(p.x if left else p.x - width / 2.0, name_y), width, Canvas.TEXT_SPEAKER_SIZE, font)
 	for i in layout.lines.size():
 		var line: Dictionary = layout.lines[i]
 		if line.start >= end:
@@ -154,11 +151,11 @@ static func _text_bounds(canvas: Canvas, frame: Dictionary) -> Rect2:
 		if visible.strip_edges().is_empty():
 			continue
 		var at := Vector2(p.x if left else p.x - float(line.width) / 2.0, p.y + i * Canvas.TEXT_LINE_SPACING)
-		var box := _line_box(at, canvas._text_line_width(visible, Canvas.TEXT_FONT_SIZE), Canvas.TEXT_FONT_SIZE)
+		var width := canvas._text_line_width(visible, Canvas.TEXT_FONT_SIZE, font)
+		var box := _line_box(at, width, Canvas.TEXT_FONT_SIZE, font)
 		bounds = bounds.merge(box) if bounds.has_area() else box
 	return bounds.grow(outline) if bounds.has_area() else bounds
 
 
-static func _line_box(baseline: Vector2, width: float, font_size: int) -> Rect2:
-	var font := Canvas._text_font
+static func _line_box(baseline: Vector2, width: float, font_size: int, font: Font) -> Rect2:
 	return Rect2(baseline - Vector2(0.0, font.get_ascent(font_size)), Vector2(width, font.get_height(font_size)))
