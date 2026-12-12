@@ -2278,12 +2278,17 @@ func choice_frame(track_id: String) -> Dictionary:
 
 
 # 画面上の点（グローバル座標）に当たる項目。無ければ -1。
-func choice_hit(track_id: String, global_point: Vector2) -> int:
+# #1352：当たりは描いているのと同じ今の見た目（カーソルで動いた先・移り変わりの途中）で取る。
+# prefer（今のカーソル）に当たっていればそれを優先する。
+func choice_hit(track_id: String, global_point: Vector2, prefer := -1) -> int:
 	var frame := choice_frame(track_id)
 	if frame.is_empty():
 		return -1
+	var shown: Array = []
+	if _choice_motion != null and _choice_state.get("track") == track_id:
+		shown = _choice_motion.shown
 	var local := get_global_transform_with_canvas().affine_inverse() * global_point
-	return ChoicePlay.item_at(frame.track, frame.pose, _stage_view().affine_inverse() * local)
+	return ChoicePlay.item_at(frame.track, frame.pose, _stage_view().affine_inverse() * local, shown, prefer)
 
 
 # 文字の真ん中が pos に来るように描く（現在の変換のまま）。
