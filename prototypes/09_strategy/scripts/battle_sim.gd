@@ -42,6 +42,10 @@ const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
 const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
 const BattleRewind := preload("res://scripts/battle_rewind.gd")
 const BattleTimers := preload("res://scripts/battle_timers.gd")
+const BattleHooks := preload("res://scripts/battle_hooks.gd")
+# 合図の Lua（技の欄 hooks、#1539 段階 H1）を登録するチャンネルの始まり（hooks の n 行目は 512 + n）。
+#   命中 0〜191・戻る直前 256・印 257 に重ならない。
+const HOOK_LUA_CHANNEL := 512
 # 印の Lua（技の timer_lua、#1468 段階B）を登録するチャンネル。今の最大は連鎖の 64 + HOMING_CHAIN_OPTIONS(128) - 1 = 191
 #   （旧子弾 4〜12・設置先 13〜36・終点からの子弾 37〜52）なので重ならない 257 にする（256 は段階C の rewind_lua 用に空ける）。
 const TIMER_LUA_CHANNEL := 257
@@ -49,7 +53,8 @@ const TIMER_LUA_CHANNEL := 257
 const REWIND_LUA_CHANNEL := 256
 # 読める途中保存の最新の版。巻き戻しを使った戦闘だけ版6（rewound_ticks を持つ）で書き、それ以外は版5のまま（#1427）。
 #   勝ち条件の占領の進みがある戦闘は版7（objective_progress を持つ。rewound_ticks は巻き戻したときだけ）。
-const CHECKPOINT_VERSION := 8
+#   合図の見張り・持ち越しがある戦闘は版9（hooks・hook_seq・hook_used・hook_queue。#1539）。
+const CHECKPOINT_VERSION := 9
 const CHECKPOINT_BASE_VERSION := 5
 const MAX_OBJECTIVE_BITS := 16
 # 1つだけ立っているビット 2^k を 37 で割った余り → k（2^0〜2^35 の余りはすべて違う）。占領の数えで使う。
@@ -87,6 +92,11 @@ var _rewound_ticks := 0               # 巻き戻した刻みの合計。tick ==
 var _rewind: BattleRewind = null      # 巻き戻しの保存の係。技の Lua に rewind_save( がある戦闘だけ作る（#1447）
 var _rewind_loaded_used := 0          # 途中保存から読んだ巻き戻しの回数
 var _timers := BattleTimers.new()      # 時限の印の係（#1468 段階B）。巻き戻しで戻らない。途中保存の版8に入る
+var _hooks := BattleHooks.new()        # 合図の係（#1539 段階 H1）。見張りは巻き戻しで戻らない。途中保存の版9に入る
+var _hook_own_ons := {}                # 型の hooks に書かれた常に効く合図の ID の集合（戦闘の始めに作る）
+var _hook_damage: Array = []           # Lua の unit_damage が作った出来事 [当てた人, 受けた人, 量, 倒れたか]（次の合図の処理が読む）
+var _hook_levelups: Array = []         # レベルが上がった [人, 新しいレベル]（同上）
+var _hook_warned_carry := false        # 持ち越しの上限を超えた警告を出したか
 var _skill_seals := {}                 # 技を封じた人の番号 → true（#1468 段階D）。巻き戻しで戻らない。途中保存の版8に入る
 var _native_seal_hp := false           # 戦闘ライブラリに封印と体力の変更（段階A）があるか。試験は false にして古いライブラリを真似る
 var _seal_hp_warned := false           # 古いライブラリで封印・体力の要求を捨てた警告を出したか（1戦闘1回）
@@ -806,6 +816,10 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	structures.link_units()
 	siege.setup(self, stage)
 	_timers = BattleTimers.new()
+	_hooks = BattleHooks.new()
+	_hook_damage.clear()
+	_hook_levelups.clear()
+	_hook_warned_carry = false
 	_skill_seals = {}
 	_native_seal_hp = native.has_method("set_unit_skill_sealed") and native.has_method("adjust_unit_hp")
 	_seal_hp_warned = false
@@ -858,6 +872,8 @@ func _apply_level_ups(raised: Array) -> void:
 		if unit < alive.size() and alive[unit] == 1 and native.has_method("set_unit_growth"):
 			_set_unit_growth(unit, info.def, int(info.level), info.personal, growth.rules, info.extra)
 	for row: Array in growth.level_ups:
+		if _hooks_collecting() and _hook_levelups.size() < BattleHooks.CARRY_LIMIT:
+			_hook_levelups.append([int(row[0]), int(row[1])])
 		events.append({"type": "level_up", "id": int(row[0]), "level": int(row[1])})
 		# 表示側（main.gd）が「Lv UP」を出すための知らせ。転職の条件に届いていれば印も出す。
 		view_events.append({"type": "level_up", "id": int(row[0]), "level": int(row[1]),
@@ -1635,6 +1651,7 @@ func step() -> void:
 # 1刻み分の計算。巻き戻しの処理（区切りの判定・倒れた使い手の巻き戻し・保存）は step() が途中の return に関係なく最後に1回通す。
 func _step_battle() -> void:
 	var running := winner == -1
+	var units_before := n    # 合図「召喚した」：この刻みに増えたユニットを数える
 	if running:
 		stage_events.step(tick + 1)
 		gimmicks.step(tick + 1)
@@ -1674,7 +1691,9 @@ func _step_battle() -> void:
 	var counts_growth := running and growth != null
 	# 時限の印がある戦闘は、表示・命中の Lua・成長が無くても印の処理を通す（#1468 §2.1 の 1-5）。
 	var has_timers := running and not _timers.is_empty()
-	if not want_events and not has_hit_lua and not counts_growth and not has_timers:
+	# 合図（#1539）：見張り・持ち越し・型の常に効く合図があるときだけ通す。何も無い戦闘は今と同じ道を通る。
+	var has_hooks := running and _hooks_active()
+	if not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks:
 		return
 	# get_events は読んでも消えない（次の刻みの始めに C++ が空にする）ので、表示側も同じ刻みに読める。
 	var ev: PackedFloat32Array = native.get_events()
@@ -1694,6 +1713,9 @@ func _step_battle() -> void:
 		_apply_level_ups(growth.read_events(ev, self))
 		if winner != -1:
 			finish_growth()
+	# 合図は印・レベル上げの後（#1539 §3.1 の 5）。刻みの始めに決着が付いていない、かつ今も決着していないときだけ。
+	if has_hooks and winner == -1:
+		_fire_hooks(ev, units_before)
 	if not want_events:
 		return
 	for k in range(0, ev.size(), 5):
@@ -1809,6 +1831,7 @@ func _setup_skill_hit_lua() -> void:
 	_skill_hit_sources.clear()
 	_skill_hit_effects.clear()
 	_exp_steal_types.clear()
+	_hook_own_ons.clear()
 	var compiled := {}
 	for type_number in types.size():
 		var definition: Dictionary = types[type_number]
@@ -1829,6 +1852,16 @@ func _setup_skill_hit_lua() -> void:
 		if rewind_body is String and not rewind_body.is_empty() and _has_hit_lua_route(definition):
 			_skill_hit_sources.append([type_number, rewind_body, "rewind"])
 			_register_skill_hit_program(type_number, REWIND_LUA_CHANNEL, rewind_body, compiled, "戻る直前のLua")
+		# 合図の Lua（技の欄 hooks、#1539）：n 行目はチャンネル HOOK_LUA_CHANNEL + n。呼ぶのは合図の係だけ。
+		var hook_entries: Variant = definition.get("hooks", [])
+		if hook_entries is Array:
+			for slot in mini((hook_entries as Array).size(), BattleHooks.ENTRY_LIMIT):
+				var hook_body: Variant = hook_entries[slot].get("lua", "") if hook_entries[slot] is Dictionary else ""
+				if hook_body is String and not hook_body.is_empty():
+					_skill_hit_sources.append([type_number, hook_body, "hook", slot])
+					_register_skill_hit_program(type_number, HOOK_LUA_CHANNEL + slot, hook_body, compiled, "合図のLua")
+					if hook_entries[slot].has("on"):
+						_hook_own_ons[BattleHooks.resolve(hook_entries[slot].on)] = true
 		var followup: Variant = definition.get("impact_field_lua", "")
 		if followup is String and not followup.is_empty() and native.has_method("set_unit_type_impact_field_effect"):
 			_skill_hit_sources.append([type_number, followup, "impact_field"])
@@ -1966,7 +1999,7 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array, exp_raised: Array = []) -> vo
 		if fixed[target] != 0:
 			continue
 		var result := _skill_hit_runner.evaluate(program, raw[row + 4], tick, _skill_hit_effects, source, target,
-			_hit_lua_read, _lua_context("hit"))
+			_hit_lua_read, _lua_context("hit", {}, source_type))
 		var remove: String = result.get("remove", "")
 		if not remove.is_empty() and not native.has_method("remove_effect"):
 			result.problem = "この戦闘ライブラリでは指定した状態を解除できません。"
@@ -1992,7 +2025,7 @@ func _apply_buff_lua(raw: PackedFloat32Array, row: int, profiles: PackedInt32Arr
 	if program.is_empty():
 		return
 	var result := _skill_hit_runner.evaluate(program, 0.0, tick, _skill_hit_effects, source, target, _hit_lua_read,
-		_lua_context("buff"))
+		_lua_context("buff", {}, source_type))
 	var remove: String = result.get("remove", "")
 	if not remove.is_empty() and not native.has_method("remove_effect"):
 		result.problem = "この戦闘ライブラリでは指定した状態を解除できません。"
@@ -2019,6 +2052,7 @@ func _apply_lua_result(result: Dictionary, source: int, target: int, type_number
 	_apply_seal_requests(result.get("seals", []))
 	_apply_timer_requests(result.get("timers", []), source, type_number)
 	_request_rewind_save_from_lua(result, source, type_number)
+	_apply_watch_requests(result.get("watches", []), source, type_number)
 
 
 # 封印・体力の要求を使えるか（段階A の戦闘ライブラリがあるか）。無ければ1戦闘1回だけ警告し、要求は捨てる（#1468 §7）。
@@ -2057,6 +2091,8 @@ func _apply_hp_requests(rows: Variant, source: int, raised: Array) -> void:
 			if unit < all_alive.size():
 				alive[unit] = all_alive[unit]
 			killed = alive[unit] == 0
+		if damage and _hooks_collecting():
+			_hook_damage.append([source, unit, absf(changed), killed])
 		_count_lua_hp_exp(source, unit, amount if damage else changed, damage, killed, raised)
 
 
@@ -2120,9 +2156,19 @@ func skill_sealed(unit: int) -> bool:
 
 
 # 技の Lua に渡す場所と時計（#1468）。now は C++ の刻み、rate は1秒の刻み数。extra は印の Lua の値など。
-func _lua_context(place: String, extra := {}) -> Dictionary:
+#   type_number はその Lua の技の型番号。型に合図 hooks があれば、watch が引く名前の一覧と技の ID を足す（#1539）。
+func _lua_context(place: String, extra := {}, type_number := -1) -> Dictionary:
 	var context := {"place": place, "now": native_tick, "rate": rate()}
 	context.merge(extra, true)
+	if type_number >= 0 and type_number < types.size() and type_number < type_ids.size():
+		var entries: Variant = types[type_number].get("hooks")
+		if entries is Array and not (entries as Array).is_empty():
+			var names: Array = []
+			for entry: Variant in entries:
+				if entry is Dictionary and entry.has("name"):
+					names.append(String(entry.name))
+			context["hook_names"] = names
+			context["hook_skill"] = type_ids[type_number]
 	return context
 
 
@@ -2167,7 +2213,7 @@ func _fire_timers(exp_raised: Array) -> void:
 		fired += 1
 		var source := int(due.source)
 		var result := _skill_hit_runner.evaluate(program, 0.0, tick, _skill_hit_effects, source, unit, _hit_lua_read,
-			_lua_context("timer", {"timer_unit": unit, "timer_source": source, "timer_name": String(due.name)}))
+			_lua_context("timer", {"timer_unit": unit, "timer_source": source, "timer_name": String(due.name)}, type_number))
 		var remove: String = result.get("remove", "")
 		if not remove.is_empty() and not native.has_method("remove_effect"):
 			result.problem = "この戦闘ライブラリでは指定した状態を解除できません。"
@@ -2177,6 +2223,319 @@ func _fire_timers(exp_raised: Array) -> void:
 				push_warning("印のLua（%s）: %s" % [type_ids[type_number], result.problem])
 			continue
 		_apply_lua_result(result, source, unit, type_number, exp_raised)
+
+
+# ---- 合図（#1539 段階 H1、仕様 docs/codex/tasks/BATTLE-HOOKS.md） ----
+
+# 合図の係を通す必要があるか：見張り・使った回数・持ち越しのどれかがある、または型に常に効く合図がある。
+func _hooks_active() -> bool:
+	return not _hooks.is_idle() or not _hook_own_ons.is_empty()
+
+
+# 出来事の記録（Lua の体力・レベル上げ）を取っておく必要があるか。
+func _hooks_collecting() -> bool:
+	return (not _hooks.list.is_empty() or not _hook_own_ons.is_empty()) and _hook_damage.size() < BattleHooks.CARRY_LIMIT
+
+
+# 型 type_number の hooks の、名前が hook_name の行の番号。無ければ -1。
+func _hook_index(type_number: int, hook_name: String) -> int:
+	if type_number < 0 or type_number >= types.size():
+		return -1
+	return BattleHooks.entry_index(types[type_number].get("hooks"), hook_name)
+
+
+# skill（型ID）の型のうち、名前 hook_name の行を持つものの番号。優先する型 prefer（見張る人の型）が合えばそれ。無ければ -1。
+func _hook_type_for(skill: String, hook_name: String, prefer: int) -> int:
+	if prefer >= 0 and prefer < type_ids.size() and type_ids[prefer] == skill and _hook_index(prefer, hook_name) >= 0:
+		return prefer
+	for t in type_ids.size():
+		if type_ids[t] == skill and _hook_index(t, hook_name) >= 0:
+			return t
+	return -1
+
+
+# 秒を刻みに直す（切り上げ。小数の誤差で1刻み延びないよう、ごく小さな端は切り捨てる。最低1刻み）。
+func _hook_seconds_to_ticks(seconds: float) -> int:
+	var raw := seconds * float(rate())
+	var whole := int(floorf(raw))
+	if raw - float(whole) > 1e-9:
+		whole += 1
+	return maxi(1, whole)
+
+
+# watch・unwatch の要求（#1539 §2.2）を書いた順に適用する。source は見張る人（その Lua の hit_attacker）、
+#   type_number はその Lua の技の型（見張りは技の ID type_ids[type_number] に結び付く）。倒れた人・範囲外・知らない名前は黙って捨てる。
+func _apply_watch_requests(rows: Variant, source: int, type_number: int) -> void:
+	if not rows is Array or type_number < 0 or type_number >= type_ids.size():
+		return
+	var skill := type_ids[type_number]
+	for row: Variant in rows:
+		if not row is Array or row.size() < 3:
+			continue
+		var unit := int(row[1])
+		if row[0] == "unwatch":
+			_hooks.remove(unit, skill, String(row[2]))
+			continue
+		if row[0] != "watch" or row.size() != 6:
+			continue
+		if unit < 0 or unit >= n or unit >= alive.size() or alive[unit] == 0:
+			continue
+		var on := String(row[2])
+		var hook_name := String(row[3])
+		if BattleHooks.resolve(on) != on or _hook_index(type_number, hook_name) < 0:
+			continue
+		var seconds := float(row[5])
+		var until := 0 if seconds <= 0.0 else native_tick + _hook_seconds_to_ticks(seconds)
+		_hooks.put(unit, on, hook_name, skill, source, clampi(int(row[4]), 0, BattleHooks.TIMES_MAX), until)
+
+
+# この刻みの合図（§3.1 の 5）：起きた出来事を決まった順に集め、当てはまる登録と組にして持ち越しの列の後ろへ入れ、
+#   前の刻みから持ち越した分を先に FIRE_LIMIT 回まで Lua を動かす。Lua の中で起きた出来事は次の刻みの列に入れる。
+#   ev は C++ の出来事、units_before はこの刻みの始めのユニット数。
+func _fire_hooks(ev: PackedFloat32Array, units_before: int) -> void:
+	if _skill_hit_runner == null:
+		_hook_damage.clear()
+		_hook_levelups.clear()
+		return
+	var interest := _hooks.watched_ons()
+	interest.merge(_hook_own_ons)
+	var events := _collect_hook_events(ev, units_before, interest)
+	for event: Dictionary in events:
+		_hooks_enqueue(event)
+	var raised: Array = []
+	var next_index := _run_hook_queue(raised)
+	var rest: Array[Dictionary] = []
+	for i in range(next_index, _hooks.queue.size()):
+		rest.append(_hooks.queue[i])
+	_hooks.queue = rest
+	# Lua が作った経験値のレベル上げ。growth.level_ups には今の刻みの前の分も残っているので空にしてから知らせる。
+	if growth != null and not raised.is_empty():
+		_apply_level_ups(raised)
+	# 合図の Lua の中で起きた出来事（unit_damage・レベル上げ）は次の刻みに回す：今の登録と組にして持ち越しの列の後ろへ。
+	if not _hook_damage.is_empty() or not _hook_levelups.is_empty():
+		var late_interest := _hooks.watched_ons()
+		late_interest.merge(_hook_own_ons)
+		for event: Dictionary in _collect_hook_events(PackedFloat32Array(), n, late_interest, true):
+			_hooks_enqueue(event)
+	if _hooks.queue.size() > BattleHooks.CARRY_LIMIT:
+		_hooks.queue.resize(BattleHooks.CARRY_LIMIT)
+		_hook_carry_overflow()
+
+
+# 起きた出来事を決まった順に並べる（§3.1 の 5-1）：(a) C++ の出来事の順、(b) Lua の unit_damage、(c) 召喚した、(d) レベルが上がった。
+#   interest にある合図だけ作る。倒れた人の見張りを外す印（"drop"）は見張りがあるとき常に付ける。
+#   only_pending が真なら (b)(d) だけ（Lua の中で起きた分）。
+func _collect_hook_events(ev: PackedFloat32Array, units_before: int, interest: Dictionary, only_pending := false) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var drop := not _hooks.list.is_empty()
+	if not only_pending:
+		var want_hit: bool = interest.has("attacked") or interest.has("hit")
+		var profiles := PackedInt32Array()
+		if want_hit and not _scripted_skill_types.is_empty():
+			profiles = native.get_event_cast_profiles()
+		var last_hit := {}    # 倒れた者 → 同じ刻みで最後に当てた者（経験値の撃破と同じ決まり）
+		for row in range(0, ev.size(), 5):
+			var kind := int(ev[row])
+			var a := int(ev[row + 1])
+			var b := int(ev[row + 2])
+			if kind == 0:
+				if a < 0 or b < 0 or a >= n or b >= n:
+					continue
+				last_hit[b] = a
+				if want_hit:
+					var source_type := utype[a]
+					var index := row / 5
+					if index < profiles.size() and profiles[index] >= 0:
+						source_type = profiles[index]
+					var detail := type_ids[source_type] if source_type >= 0 and source_type < type_ids.size() else ""
+					_hook_hit_events(out, interest, a, b, float(ev[row + 4]), detail)
+			elif kind == 1:
+				if a < 0 or a >= n:
+					continue
+				_hook_fall_events(out, interest, a, int(last_hit.get(a, -1)), drop)
+	if not only_pending:
+		_hook_summon_events(out, interest, units_before)
+	# Lua の unit_damage が作った出来事（適用した順）。
+	for row: Array in _hook_damage:
+		var from := int(row[0])
+		var to := int(row[1])
+		if to < 0 or to >= n:
+			continue
+		var detail := ""
+		if from >= 0 and from < n and utype[from] >= 0 and utype[from] < type_ids.size():
+			detail = type_ids[utype[from]]
+		_hook_hit_events(out, interest, from, to, float(row[2]), detail)
+		if bool(row[3]):
+			_hook_fall_events(out, interest, to, from, drop)
+	_hook_damage.clear()
+	if interest.has("level_up"):
+		for row: Array in _hook_levelups:
+			out.append({"on": "level_up", "unit": int(row[0]), "other": -1, "amount": int(row[1]), "detail": null})
+	_hook_levelups.clear()
+	return out
+
+
+# 「攻撃を受けた」→「攻撃を当てた」の順に1組ぶん足す。from が負（出どころ不明）なら足さない。
+func _hook_hit_events(out: Array[Dictionary], interest: Dictionary, from: int, to: int, amount: float, detail: String) -> void:
+	if from < 0 or from >= n:
+		return
+	if interest.has("attacked"):
+		out.append({"on": "attacked", "unit": to, "other": from, "amount": amount, "detail": detail})
+	if interest.has("hit"):
+		out.append({"on": "hit", "unit": from, "other": to, "amount": amount, "detail": detail})
+
+
+# 「倒れた」→（見張りを外す印）→「敵を倒した」の順に足す。killer は最後に当てた人（無ければ -1）。
+func _hook_fall_events(out: Array[Dictionary], interest: Dictionary, fallen_unit: int, killer: int, drop: bool) -> void:
+	if interest.has("fallen"):
+		out.append({"on": "fallen", "unit": fallen_unit, "other": killer, "amount": 0, "detail": null})
+	if drop:
+		out.append({"on": "fallen", "unit": fallen_unit, "other": -1, "amount": 0, "detail": null, "drop": true})
+	if interest.has("kill") and killer >= 0 and killer < n and team[killer] != team[fallen_unit]:
+		out.append({"on": "kill", "unit": killer, "other": fallen_unit, "amount": 1, "detail": null})
+
+
+# 「召喚した」：この刻みに出たユニットを呼び手ごとにまとめる（呼び手の番号の小さい順。先頭は番号が一番小さい出たユニット）。
+func _hook_summon_events(out: Array[Dictionary], interest: Dictionary, units_before: int) -> void:
+	if not interest.has("summoned") or n <= units_before:
+		return
+	var groups := {}
+	for unit in range(maxi(0, units_before), mini(n, summon_sources.size())):
+		var caller := summon_sources[unit]
+		if caller < 0 or caller >= n:
+			continue
+		if not groups.has(caller):
+			groups[caller] = [unit, 0]
+		groups[caller][1] += 1
+	var callers := groups.keys()
+	callers.sort()
+	for caller: int in callers:
+		var first: int = groups[caller][0]
+		var detail := type_ids[utype[first]] if utype[first] >= 0 and utype[first] < type_ids.size() else ""
+		out.append({"on": "summoned", "unit": caller, "other": first, "amount": int(groups[caller][1]), "detail": detail})
+
+
+# 出来事 event に当てはまる登録を決まった順（型の常に効く合図 → watch の seq の順）に並べ、持ち越しの列へ入れる。
+#   倒れた人の見張りを外す印は1件だけ入れる。列が上限（持ち越し＋1刻みぶん）を越えたら入れず、警告を1戦闘1回出す。
+func _hooks_enqueue(event: Dictionary) -> void:
+	var base := {"on": event.on, "unit": int(event.unit), "other": int(event.other), "amount": event.amount,
+		"detail": event.detail}
+	var limit := BattleHooks.CARRY_LIMIT + BattleHooks.FIRE_LIMIT
+	if event.get("drop", false):
+		if _hooks.queue.size() < limit and not _hooks.list.is_empty():
+			base["reg"] = {"t": "drop"}
+			_hooks.queue.append(base)
+		return
+	var unit := int(event.unit)
+	var regs: Array[Dictionary] = []
+	if unit >= 0 and unit < utype.size() and utype[unit] >= 0 and utype[unit] < types.size():
+		var entries: Variant = types[utype[unit]].get("hooks")
+		if entries is Array:
+			for i in mini((entries as Array).size(), BattleHooks.ENTRY_LIMIT):
+				var entry: Variant = entries[i]
+				if entry is Dictionary and entry.has("on") and BattleHooks.resolve(entry.on) == String(event.on):
+					regs.append({"t": "own", "skill": type_ids[utype[unit]], "index": i})
+	for row: Dictionary in _hooks.list:
+		if int(row.unit) == unit and String(row.on) == String(event.on):
+			regs.append({"t": "watch", "seq": int(row.seq)})
+	for reg: Dictionary in regs:
+		if _hooks.queue.size() >= limit:
+			_hook_carry_overflow()
+			break
+		var item := base.duplicate()
+		item["reg"] = reg
+		_hooks.queue.append(item)
+
+
+# 持ち越しの上限を超えて合図を捨てた（1戦闘1回だけ警告）。
+func _hook_carry_overflow() -> void:
+	if not _hook_warned_carry:
+		_hook_warned_carry = true
+		push_warning("合図の持ち越しは%d件までです。超えた分は捨てます。" % BattleHooks.CARRY_LIMIT)
+
+
+# 持ち越しの列の先頭から Lua を動かす（1刻み FIRE_LIMIT 回まで。見張りを外す印と、もう無い登録は数えない）。
+#   動かした分の次の位置を返す。raised は経験値でレベルが上がった人。
+func _run_hook_queue(raised: Array) -> int:
+	var fired := 0
+	var index := 0
+	# 経験値で上がったレベルの知らせ（growth.level_ups）は、Lua の分だけを後で読めるよう、ここで空にしておく。
+	if growth != null:
+		growth.level_ups.clear()
+	while index < _hooks.queue.size() and fired < BattleHooks.FIRE_LIMIT:
+		var item: Dictionary = _hooks.queue[index]
+		index += 1
+		var reg: Dictionary = item.reg
+		var unit := int(item.unit)
+		if reg.t == "drop":
+			_hooks.remove_unit(unit)
+			continue
+		var type_number := -1
+		var slot := -1
+		var watcher := unit
+		var hook_name := ""
+		if reg.t == "own":
+			if unit < 0 or unit >= utype.size():
+				continue
+			type_number = utype[unit]
+			slot = int(reg.index)
+			if type_number < 0 or type_number >= types.size() or type_ids[type_number] != String(reg.skill):
+				continue
+			var entries: Variant = types[type_number].get("hooks")
+			if not entries is Array or slot >= (entries as Array).size() or not entries[slot] is Dictionary:
+				continue
+			var entry: Dictionary = entries[slot]
+			if not entry.has("on") or BattleHooks.resolve(entry.on) != String(item.on):
+				continue
+			hook_name = String(entry.get("name", ""))
+			var seconds := float(entry.get("seconds", 0.0))
+			if seconds > 0.0 and native_tick > _hook_seconds_to_ticks(seconds):
+				continue
+			var times := int(entry.get("times", 0))
+			if times > 0:
+				var key := [unit, String(reg.skill), slot]
+				var count := int(_hooks.used.get(key, 0))
+				if count >= times:
+					continue
+				_hooks.used[key] = count + 1
+		else:
+			var row_index := _hooks.find_seq(int(reg.seq))
+			if row_index < 0:
+				continue
+			var row: Dictionary = _hooks.list[row_index]
+			if int(row.until) > 0 and native_tick > int(row.until):
+				_hooks.list.remove_at(row_index)
+				continue
+			hook_name = String(row.name)
+			watcher = int(row.source)
+			var prefer := utype[watcher] if watcher >= 0 and watcher < utype.size() else -1
+			type_number = _hook_type_for(String(row.skill), hook_name, prefer)
+			slot = _hook_index(type_number, hook_name)
+			if type_number < 0 or slot < 0:
+				continue
+			if int(row.times_left) > 0:
+				row.times_left = int(row.times_left) - 1
+				if int(row.times_left) == 0:
+					_hooks.list.remove_at(row_index)
+		var program: String = _skill_hit_programs.get(Vector2i(type_number, HOOK_LUA_CHANNEL + slot), "")
+		if program.is_empty():
+			continue
+		fired += 1
+		var other := int(item.other)
+		var result := _skill_hit_runner.evaluate(program, float(item.amount), tick, _skill_hit_effects, watcher, unit,
+			_hit_lua_read, _lua_context("hook", {"hook_unit": unit, "hook_on": String(item.on),
+				"hook_other": other if other >= 0 else null, "hook_amount": item.amount, "hook_detail": item.detail,
+				"hook_name": hook_name, "hook_watcher": watcher}, type_number))
+		var remove: String = result.get("remove", "")
+		if not remove.is_empty() and not native.has_method("remove_effect"):
+			result.problem = "この戦闘ライブラリでは指定した状態を解除できません。"
+		if not String(result.problem).is_empty():
+			if not _skill_hit_problems.has("hook:" + program):
+				_skill_hit_problems["hook:" + program] = true
+				push_warning("合図のLua（%s）: %s" % [type_ids[type_number], result.problem])
+			continue
+		_apply_lua_result(result, watcher, unit, type_number, raised)
+	return index
 
 
 # Lua の rewind_save([u]) の要求（#1447・#1468 段階C）。Lua が正常に終わったときだけ、使い手（技を使った人）の保存を受け付ける。
@@ -2226,6 +2585,12 @@ func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Varian
 		# 時限の印の残りの刻み数（#1468）。無ければ nil。
 		"timer_left":
 			return _timers.left(unit, String(extra), native_tick) if extra is String else null
+		# 合図の見張りがあるか（unwatch の戻り値）。extra は「技の型ID\n名前」。
+		"hook_has":
+			if not extra is String:
+				return false
+			var parts := String(extra).split("\n", true, 1)
+			return parts.size() == 2 and _hooks.find(unit, parts[0], parts[1]) >= 0
 		# 技の封印（#1468 段階D）。この Lua の中の skill_seal はまだ入っていない。
 		"skill_sealed":
 			return skill_sealed(unit)
@@ -3022,6 +3387,7 @@ func _rewind_end_of_step() -> void:
 		if rewound and not kept.is_empty():
 			_apply_seal_requests(kept.get("seals", []))
 			_apply_timer_requests(kept.get("timers", []), chosen, int(kept.type))
+			_apply_watch_requests(kept.get("watches", []), chosen, int(kept.type))
 		# 持ち主が倒れたのに戻らなかった保存（撤退・戻れなかった・ほかの人で戻った後も倒れたまま）は捨てる。
 		for caster: int in fallen:
 			if not _rewind.saves.has(caster):
@@ -3077,6 +3443,10 @@ func _rewind_restore(caster: int) -> int:
 		return 0
 	# 封印は巻き戻しで戻らない（#1468 §2.3）。C++ の封印は復元で消えるので、表を全部入れ直す。
 	_push_skill_seals()
+	# 合図の見張りと使った回数は巻き戻しで戻らない。持ち越した出来事は戻る前の時間のものなので捨てる（#1539 §3.3）。
+	_hooks.clear_carry()
+	_hook_damage.clear()
+	_hook_levelups.clear()
 	var back := native_tick - int(snapshot.native_tick)
 	if growth != null and not growth.restore_checkpoint((snapshot.growth as Dictionary).duplicate(true)):
 		push_warning("巻き戻しの経験値の保存が部隊と合いません。")
@@ -3131,7 +3501,7 @@ func _run_rewind_lua(caster: int) -> Dictionary:
 	var to_tick := int(saved.native_tick)
 	var result := _skill_hit_runner.evaluate(program, 0.0, tick, _skill_hit_effects, caster, holder, _hit_lua_read,
 		_lua_context("rewind", {"floor": to_tick, "rewind_holder": holder, "rewind_caster": caster,
-			"rewind_fallen_tick": native_tick, "rewind_to_tick": to_tick}))
+			"rewind_fallen_tick": native_tick, "rewind_to_tick": to_tick}, type_number))
 	if not String(result.problem).is_empty():
 		if not _skill_hit_problems.has("rewind:" + program):
 			_skill_hit_problems["rewind:" + program] = true
@@ -3143,7 +3513,8 @@ func _run_rewind_lua(caster: int) -> Dictionary:
 		_skill_hit_problems["rewind-drop:" + program] = true
 		push_warning("戻る直前のLua（%s）: unit_damage などの要求は巻き戻しで消えるため使われません。timer_set で戻った後に行ってください。"
 			% type_ids[type_number])
-	return {"seals": result.get("seals", []), "timers": result.get("timers", []), "type": type_number}
+	return {"seals": result.get("seals", []), "timers": result.get("timers", []), "watches": result.get("watches", []),
+		"type": type_number}
 
 
 func record_battle_signal(id: String) -> void:
@@ -3354,6 +3725,13 @@ func capture_checkpoint() -> PackedByteArray:
 	if not _skill_seals.is_empty():
 		payload.version = 8
 		payload.skill_seals = _sorted_skill_seals()
+	# 合図の見張り・使った回数・持ち越しがあるときだけ版9にして残す（#1539 §6。版9は版6〜8の欄も持てる）。
+	if not _hooks.is_idle():
+		payload.version = 9
+		payload.hooks = _hooks.checkpoint_rows()
+		payload.hook_seq = _hooks.seq
+		payload.hook_used = _hooks.checkpoint_used()
+		payload.hook_queue = _hooks.checkpoint_queue()
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -3504,12 +3882,17 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var relink: bool = not _checkpoint_route.is_empty() and _checkpoint_route[-1].size() == 4
 	# 時限の印（#1468 §3）：版8だけが持てる。中身は保存の C++ の状態（ユニット数・刻み）と照らして確かめる。
 	var has_timers: bool = state.has("timers") or state.has("timer_seq")
-	if has_timers and (int(state.version) != 8 or not state.has("timers") or not state.has("timer_seq")):
+	if has_timers and (int(state.version) < 8 or not state.has("timers") or not state.has("timer_seq")):
 		return _checkpoint_error("保存された時限の印を読めません。")
 	# 技の封印（#1468 §3）：版8だけが持てる。番号は保存の C++ の状態のユニット数と照らして確かめる。
 	var has_seals: bool = state.has("skill_seals")
-	if has_seals and (int(state.version) != 8 or not state.skill_seals is PackedInt32Array):
+	if has_seals and (int(state.version) < 8 or not state.skill_seals is PackedInt32Array):
 		return _checkpoint_error("保存された技の封印を読めません。")
+	# 合図（#1539 §6）：版9だけが持てる。4つの欄がそろっていること。中身は保存の C++ の状態のユニット数と照らして確かめる。
+	var has_hooks: bool = state.has("hooks") or state.has("hook_seq") or state.has("hook_used") or state.has("hook_queue")
+	if has_hooks and (int(state.version) < 9 or not state.has("hooks") or not state.has("hook_seq")
+			or not state.has("hook_used") or not state.has("hook_queue")):
+		return _checkpoint_error("保存された合図の見張りを読めません。")
 	if state.version == 1:
 		if not structures.list.is_empty() or not scenery.list.is_empty():
 			return _checkpoint_error("この版では耐久物と景観の状態を読めません。")
@@ -3534,7 +3917,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var restored_locks := {}
 	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
 	if not structures.list.is_empty() or relink or not _reserves.is_empty() or not held.is_empty() or not locked.is_empty() \
-			or has_timers or has_seals:
+			or has_timers or has_seals or has_hooks:
 		# 保存された部隊と物の対応も、実行中の戦闘へ入れる前に確かめる。
 		var probe = ClassDB.instantiate("BattleNative")
 		if not probe.restore_checkpoint(state.native):
@@ -3555,6 +3938,9 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			return _checkpoint_error("保存された時限の印を読めません。")
 		if has_seals and not _checkpoint_seals_valid(state.skill_seals, probe.unit_count()):
 			return _checkpoint_error("保存された技の封印を読めません。")
+		if has_hooks and not BattleHooks.checkpoint_valid(state.hooks, state.hook_seq, state.hook_used, state.hook_queue,
+				probe.unit_count(), type_ids, types):
+			return _checkpoint_error("保存された合図の見張りを読めません。")
 	if not native.restore_checkpoint(state.native):
 		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
 	# 台本の指示・結果の合図の組み直しより前、_pull() より前に、物語の時計との差を戻す（#1427 §3.1）。
@@ -3564,6 +3950,13 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		_timers.restore(state.timers, state.timer_seq, type_ids)
 	else:
 		_timers.restore([], 0)
+	# 合図の見張り・使った回数・持ち越し（欄が無ければ空）。
+	if has_hooks:
+		_hooks.restore(state.hooks, state.hook_seq, state.hook_used, state.hook_queue)
+	else:
+		_hooks.reset()
+	_hook_damage.clear()
+	_hook_levelups.clear()
 	# C++ への入れ直しは _finish_checkpoint_restore（_pull の前）で行う。
 	_skill_seals = {}
 	if has_seals:
@@ -3769,6 +4162,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_rewound_ticks = candidate._rewound_ticks
 	_rewind_loaded_used = candidate._rewind_loaded_used
 	_timers = candidate._timers
+	_hooks = candidate._hooks
 	_skill_seals = candidate._skill_seals
 	types = candidate.types
 	type_ids = candidate.type_ids
