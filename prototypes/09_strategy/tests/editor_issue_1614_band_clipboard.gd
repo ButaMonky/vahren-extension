@@ -44,7 +44,7 @@ func _exercise(board: Board) -> void:
 	_click_label(timeline, 1, true)
 	var selection := {"first": true, "second": true}
 	if not _check(board._band_selection == selection and board._current().id == "first",
-			"段の名前をクリックして二本を選択する"):
+			"帯を選んでからCtrlと段名で二本を選択する"):
 		return
 	_click_label(timeline, 1, true)
 	_check(board._current().get("id") == "second", "外した帯を複写対象に残さない")
@@ -135,9 +135,9 @@ func _point(timeline: Control, layer: int, x: float) -> Vector2:
 	return Vector2(x, timeline.HEADER + (timeline.layer_slot(layer) + 0.5) * timeline.ROW)
 
 
-# 段の名前をクリックし、必要なら既存の選択に加える。
+# 帯本体から選び、追加時はCtrlと段名を使う。
 func _click_label(timeline: Control, layer: int, add: bool) -> void:
-	var position := _point(timeline, layer, 48.0)
+	var position := _point(timeline, layer, 48.0 if add else timeline.pixel(3.0))
 	_button(timeline, position, true, add)
 	_button(timeline, position, false, add)
 

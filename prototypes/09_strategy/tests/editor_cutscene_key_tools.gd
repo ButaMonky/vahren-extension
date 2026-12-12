@@ -218,7 +218,9 @@ func _click_band(panel, index: int, add: bool) -> void:
 	mouse.button_index = MOUSE_BUTTON_LEFT
 	mouse.pressed = true
 	mouse.ctrl_pressed = add
-	mouse.position = Vector2(48.0, panel.Timeline.HEADER + index * panel.Timeline.ROW + 11)
+	var track: Dictionary = panel.shot.tracks[index]
+	var x: float = 48.0 if add else panel._timeline.pixel((track.start + track.end) * 0.5)
+	mouse.position = Vector2(x, panel.Timeline.HEADER + index * panel.Timeline.ROW + 11)
 	panel._timeline._gui_input(mouse)
 	mouse.pressed = false
 	panel._timeline._gui_input(mouse)
