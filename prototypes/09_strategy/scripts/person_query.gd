@@ -1,0 +1,236 @@
+# 人材を探す・読む純粋な関数（#1537 段階Q2。戦略・戦闘で共通。Godot のノードを使わない）。
+#   filter(persons, spec, context)：表の欄で絞った人材 ID の配列（誤りなら String）。where・sort・limit は Lua 側（無視する）。
+#   sort_ids(ids, key, by_id, context)：sort の文字（"level" "-level" "name" "id" "cost" "-cost"）で安定に並べる。
+#   read(person, key, context)：値を読む（書き換えても元は変わらない写しを返す）。知らない欄かは known_field で先に確かめる。
+#   snapshot(core)：戦闘へ渡す人材の写し（person_order の順）。
+#   persons は並びの決まった人材の辞書の配列。人材の欄は core.persons のもの（戦闘の写しは欄が少なくてもよい）。
+#   context：{"in_battle": {id: true}, "leaders": {id: true}, "max_troops": Callable(person) -> int, "round": 手番の通し番号}
+extends RefCounted
+
+const Lib := preload("res://scripts/lua_list_lib.gd")
+
+const RESULT_LIMIT := 4096
+# find_persons の表の欄（where・sort・limit は Lua 側で扱う）。
+const FILTER_KEYS := ["ids", "faction", "base", "unit_type", "troop", "level_min", "level_max", "alive", "employed",
+	"in_battle", "has_skill", "faction_leader", "acted"]
+const LUA_SIDE_KEYS := ["where", "sort", "limit"]
+const SORT_KEYS := ["level", "-level", "name", "id", "cost", "-cost"]
+const GET_KEYS := ["id", "name", "faction", "base", "leader", "troop", "troops", "max_troops", "level", "exp",
+	"battle_skill", "skills", "cost", "alive", "employed", "acted", "faction_leader", "merits", "trust", "money",
+	"contract_months", "battle_bonuses", "in_battle"]
+const SNAPSHOT_KEYS := ["id", "name", "faction", "base", "leader", "troop", "level", "battle_skill", "skills", "cost",
+	"alive", "employed", "faction_leader", "acted", "battle_bonuses"]
+
+
+# Lua の表は 1 から始まる番号の辞書で来ることがある。配列として読めれば配列を、読めなければ null を返す。
+static func as_list(value: Variant) -> Variant:
+	if value is Array:
+		return value
+	if value is Dictionary:
+		var out: Array = []
+		for i in range(1, value.size() + 1):
+			if not value.has(i) and not value.has(float(i)):
+				return null
+			out.append(value[i] if value.has(i) else value[float(i)])
+		return out
+	return null
+
+
+static func _strings(value: Variant) -> Variant:
+	if value is String:
+		return [value]
+	var list: Variant = as_list(value)
+	if list == null:
+		return null
+	for v: Variant in list:
+		if not v is String:
+			return null
+	return list
+
+
+static func _whole(value: Variant) -> bool:
+	return (value is int) or (value is float and is_finite(value) and value == floorf(value))
+
+
+static func known_field(key: Variant) -> bool:
+	return key is String and GET_KEYS.has(key)
+
+
+static func filter(persons: Array, spec: Dictionary, context: Dictionary) -> Variant:
+	var sets := {}      # 欄 → 当てはまる文字の辞書
+	var ranges := {}
+	var flags := {}
+	var alive_mode: Variant = true
+	var skill := ""
+	var has_skill := false
+	var keys: Array = spec.keys()
+	keys.sort_custom(func(a: Variant, b: Variant) -> bool: return str(a) < str(b))
+	for key: Variant in keys:
+		var value: Variant = spec[key]
+		if not key is String or (not FILTER_KEYS.has(key) and not LUA_SIDE_KEYS.has(key)):
+			return "find_persons に知らない欄 %s があります" % str(key)
+		if LUA_SIDE_KEYS.has(key):
+			continue
+		match key:
+			"ids", "faction", "base", "unit_type", "troop":
+				var list: Variant = _strings(value)
+				if list == null:
+					return "find_persons の %s は文字（または文字の配列）で指定してください" % key
+				var set := {}
+				for s: String in list:
+					set[s] = true
+				sets[key] = set
+			"level_min", "level_max":
+				if not _whole(value):
+					return "find_persons の %s は整数で指定してください" % key
+				ranges[key] = int(value)
+			"alive":
+				if not (value is bool or (value is String and value == "any")):
+					return "find_persons の alive は true・false・\"any\" のどれかで指定してください"
+				alive_mode = value
+			"has_skill":
+				if not value is String:
+					return "find_persons の has_skill は技の ID（文字）で指定してください"
+				skill = value
+				has_skill = true
+			_:
+				if not value is bool:
+					return "find_persons の %s は true か false で指定してください" % key
+				flags[key] = value
+	var in_battle: Dictionary = context.get("in_battle", {})
+	var leaders: Dictionary = context.get("leaders", {})
+	var out: Array = []
+	for p: Dictionary in persons:
+		var id: String = String(p.get("id", ""))
+		if sets.has("ids") and not sets["ids"].has(id):
+			continue
+		if sets.has("faction") and not sets["faction"].has(String(p.get("faction", ""))):
+			continue
+		if sets.has("base") and not sets["base"].has(String(p.get("base", ""))):
+			continue
+		if sets.has("unit_type") and not sets["unit_type"].has(String(p.get("leader", ""))):
+			continue
+		if sets.has("troop") and not sets["troop"].has(String(p.get("troop", ""))):
+			continue
+		var level := int(p.get("level", 1))
+		if ranges.has("level_min") and level < ranges["level_min"]:
+			continue
+		if ranges.has("level_max") and level > ranges["level_max"]:
+			continue
+		var alive := bool(p.get("alive", true))
+		if alive_mode is bool and alive != alive_mode:
+			continue
+		if flags.has("employed") and _employed(p) != flags["employed"]:
+			continue
+		if flags.has("in_battle") and in_battle.has(id) != flags["in_battle"]:
+			continue
+		if flags.has("faction_leader") and _is_leader(p, leaders) != flags["faction_leader"]:
+			continue
+		if flags.has("acted") and bool(p.get("acted", false)) != flags["acted"]:
+			continue
+		if has_skill and not _has_skill(p, skill):
+			continue
+		out.append(id)
+	return out
+
+
+static func _employed(p: Dictionary) -> bool:
+	return bool(p["employed"]) if p.has("employed") else String(p.get("faction", "")) != ""
+
+
+static func _is_leader(p: Dictionary, leaders: Dictionary) -> bool:
+	return bool(p["faction_leader"]) if p.has("faction_leader") else leaders.has(String(p.get("id", "")))
+
+
+static func _has_skill(p: Dictionary, skill: String) -> bool:
+	if skill.is_empty():
+		return false
+	if String(p.get("battle_skill", "")) == skill:
+		return true
+	for key: String in ["skills", "battle_passives"]:
+		var list: Variant = p.get(key, [])
+		if list is Array and list.has(skill):
+			return true
+	return false
+
+
+# sort の文字で ids を安定に並べる。by_id は ID → 人材。知らない文字は String の誤り。ID が by_id に無ければ誤り。
+static func sort_ids(ids: Array, key: String, by_id: Dictionary) -> Variant:
+	if not SORT_KEYS.has(key):
+		return "find_persons の sort は \"level\" \"-level\" \"name\" \"id\" \"cost\" \"-cost\" か関数で指定してください"
+	var descending := key.begins_with("-")
+	var field := key.trim_prefix("-")
+	var keys: Array = []
+	for id: String in ids:
+		var p: Dictionary = by_id.get(id, {})
+		match field:
+			"level": keys.append(int(p.get("level", 1)))
+			"name": keys.append(String(p.get("name", "")))
+			"id": keys.append(id)
+			_: keys.append(int(p.get("cost", 0)))
+	var ranks: Variant = Lib.sort_order(keys, descending)
+	if not ranks is Array:
+		return str(ranks)
+	var out: Array = []
+	for r: int in ranks:
+		out.append(ids[r - 1])
+	return out
+
+
+# 値を読む。表・配列は写しを返す。知らない欄は null（先に known_field で確かめる）。
+static func read(person: Dictionary, key: String, context: Dictionary) -> Variant:
+	var id := String(person.get("id", ""))
+	match key:
+		"id": return id
+		"name": return String(person.get("name", ""))
+		"faction": return String(person.get("faction", ""))
+		"base": return String(person.get("base", ""))
+		"leader": return String(person.get("leader", ""))
+		"troop": return String(person.get("troop", ""))
+		"troops": return int(person.get("troops", 0))
+		"max_troops":
+			var f: Variant = context.get("max_troops")
+			return int(f.call(person)) if f is Callable and f.is_valid() else 0
+		"level": return int(person.get("level", 1))
+		"exp": return int(person.get("exp", 0))
+		"battle_skill": return String(person.get("battle_skill", ""))
+		"skills":
+			var skills: Variant = person.get("skills", [])
+			return (skills as Array).duplicate(true) if skills is Array else []
+		"cost": return int(person.get("cost", 0))
+		"alive": return bool(person.get("alive", true))
+		"employed": return _employed(person)
+		"acted": return bool(person.get("acted", false))
+		"faction_leader": return _is_leader(person, context.get("leaders", {}))
+		"merits": return int(person.get("merits", 0))
+		"trust": return int(person.get("trust", 0))
+		"money": return int(person.get("money", 0))
+		"contract_months":
+			var contract: Variant = person.get("mercenary_contract")
+			if contract is Dictionary and contract.get("employer") == person.get("faction", ""):
+				var expires: Variant = contract.get("expires_round")
+				if expires is int or expires is float:
+					return maxi(0, int(expires) - int(context.get("round", 0)))
+			return 0
+		"battle_bonuses":
+			var bonuses: Variant = person.get("battle_bonuses", {})
+			return (bonuses as Dictionary).duplicate(true) if bonuses is Dictionary else {}
+		"in_battle": return (context.get("in_battle", {}) as Dictionary).has(id)
+	return null
+
+
+# 戦闘へ渡す写し。core.person_order の順で全人材。欄は SNAPSHOT_KEYS（深い写し）。
+static func snapshot(core: Variant) -> Array:
+	var leaders := {}
+	for f: Dictionary in core.factions:
+		var leader := String(f.get("leader_person", ""))
+		if not leader.is_empty():
+			leaders[leader] = true
+	var out: Array = []
+	for id: String in core.person_order:
+		var p: Dictionary = core.persons[id]
+		var row := {}
+		for key: String in SNAPSHOT_KEYS:
+			row[key] = read(p, key, {"leaders": leaders})
+		out.append(row)
+	return out
