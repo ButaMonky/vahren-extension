@@ -61,6 +61,8 @@ var _glow_scene_output: TextureRect
 var _opaque_glow_source := false
 # カットシーン編集用。通常再生や素材のサムネイルとは背景を分ける。
 var editor_backdrop := false
+# 子演出は背景を透過したまま、字幕の補間だけを親から継承する。
+var _smooth_subtitles := false
 # 0はWindowSize。固定倍率は作品のピクセル数を基準にする。
 var editor_percent := 0
 var _glows: Array[Dictionary] = []
@@ -68,6 +70,8 @@ var _grayscale_buffer: BackBufferCopy
 var _grayscale_rect: ColorRect
 var _grayscale_material: ShaderMaterial
 var _texts: Control
+var _window_painter: Control
+var _choice_painter: Control
 var _particle_texture: GradientTexture2D
 var _particle_births := {}
 var _bone_origins := Cuts.bone_origins(_rig)
@@ -135,10 +139,23 @@ func _ready() -> void:
 	_glow_layer = Control.new()
 	_glow_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_glow_layer)
+	_smooth_subtitles = _smooth_subtitles or editor_backdrop
 	_texts = Control.new()
 	_texts.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_texts.draw.connect(_draw_texts)
+	# 下見の字幕だけを滑らかに縮小し、会話窓と選択肢の画像は元の補間を保つ。
+	if _smooth_subtitles:
+		_window_painter = Control.new()
+		_window_painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_window_painter.draw.connect(_draw_editor_windows)
+		add_child(_window_painter)
+		_texts.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(_texts)
+	if _smooth_subtitles:
+		_choice_painter = Control.new()
+		_choice_painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_choice_painter.draw.connect(_draw_editor_choices)
+		add_child(_choice_painter)
 	resized.connect(_on_resize)
 	get_viewport().size_changed.connect(_sync_screen_effects)
 	set_notify_transform(true)
@@ -457,10 +474,9 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 			_sync_compositions([], resolution)
 			_sync_portrait_outputs([], resolution, false)
 			_sync_particle_outputs([], resolution)
-			_glow_scene = _new_composition(resolution)
+			_glow_scene = _new_composition(resolution, editor_backdrop)
 			if not _glows.is_empty():
 				_glow_scene.reparent(_glows.back().filter)
-			_glow_scene.get_child(0).editor_backdrop = editor_backdrop
 			_glow_scene.get_child(0)._opaque_glow_source = not _inside_composition or _opaque_glow_source
 			_glow_scene_output = _new_output(_glow_scene, _glow_layer)
 			_glow_layer.move_child(_glow_scene_output, 0)
@@ -557,6 +573,8 @@ func _sync_layer_order() -> void:
 			add_child(painter)
 			_ordered_painters[id] = painter
 		_ordered_painters[id].z_index = _depth_for(id)
+		if _smooth_subtitles:
+			_ordered_painters[id].texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if frames[id].kind == "text" else CanvasItem.TEXTURE_FILTER_PARENT_NODE
 
 
 # 再生位置だけが動いたときは、粒ごとのデータを作り直さない。
@@ -1289,10 +1307,12 @@ func _new_surface(resolution: Vector2i) -> SubViewport:
 	return surface
 
 
-func _new_composition(resolution: Vector2i) -> SubViewport:
+func _new_composition(resolution: Vector2i, preview := false) -> SubViewport:
 	var surface := _new_surface(resolution)
 	var canvas = get_script().new()
 	canvas._inside_composition = true
+	canvas.editor_backdrop = preview
+	canvas._smooth_subtitles = _smooth_subtitles
 	canvas._textures = _textures
 	canvas._rigs = _rigs
 	canvas._sprite_bank = _sprite_bank
@@ -1393,7 +1413,7 @@ func _refresh_frame() -> void:
 	for painter: Control in _ordered_painters.values():
 		painter.queue_redraw()
 	if _texts != null:
-		_texts.queue_redraw()
+		_redraw_dialogue()
 		_sync_screen_effects()
 
 
@@ -2105,15 +2125,42 @@ static func paint_lifetime_particle(node: CanvasItem, texture: Texture2D, center
 
 
 # テキストは白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。
+# 再生時は一枚、編集時は会話枠・字幕・選択肢の順を保って更新する。
+func _redraw_dialogue() -> void:
+	_texts.queue_redraw()
+	if _window_painter != null:
+		_window_painter.queue_redraw()
+		_choice_painter.queue_redraw()
+
+
+# 個別に重なり順を指定している間は各帯の描画に任せる。
+func _draw_shared_dialogue() -> bool:
+	return not _pose.is_empty() and (_glow_scene != null or _draw_depth.is_empty())
+
+
+# 編集用の会話枠は字幕より奥に描く。
+func _draw_editor_windows() -> void:
+	if _draw_shared_dialogue():
+		_draw_window_frames(_pose.message_windows, _window_painter)
+
+
+# 選択肢の画像は字幕より手前に描く。
+func _draw_editor_choices() -> void:
+	if _draw_shared_dialogue():
+		_draw_choice_frames(_pose.choices, _choice_painter)
+
+
 func _draw_texts() -> void:
-	if _pose.is_empty() or (_pose.texts.is_empty() and _pose.message_windows.is_empty() and _pose.choices.is_empty()) or (_glow_scene == null and not _draw_depth.is_empty()):
+	if not _draw_shared_dialogue():
 		return
-	_draw_window_frames(_pose.message_windows, _texts)
-	_draw_text_frames(_pose.texts, _texts)
-	_draw_choice_frames(_pose.choices, _texts)
+	if _window_painter == null:
+		_draw_window_frames(_pose.message_windows, _texts)
+	if not _pose.texts.is_empty():
+		_draw_text_frames(_pose.texts, _texts)
+	if _choice_painter == null:
+		_draw_choice_frames(_pose.choices, _texts)
 
 
-# 窓の物：箱だけを描く。置き場所と大きさは物の設定で決まる。
 func _draw_window_frames(frames: Array, painter: CanvasItem) -> void:
 	if dialogue_hidden or frames.is_empty():
 		return
@@ -2257,7 +2304,7 @@ var _choice_track_hash := 0
 func _redraw_choice() -> void:
 	for painter: Control in _ordered_painters.values():
 		painter.queue_redraw()
-	_texts.queue_redraw()
+	_redraw_dialogue()
 
 
 # 見た目の移り変わりを delta 秒進める（画面の更新と試験から呼ぶ）。
@@ -2316,7 +2363,7 @@ func set_dialogue_hidden(hidden: bool) -> void:
 	dialogue_hidden = hidden
 	for painter: Control in _ordered_painters.values():
 		painter.queue_redraw()
-	_texts.queue_redraw()
+	_redraw_dialogue()
 	for surface: SubViewport in _compositions.values():
 		surface.get_child(0).set_dialogue_hidden(hidden)
 		surface.render_target_update_mode = SubViewport.UPDATE_ONCE
