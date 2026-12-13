@@ -365,6 +365,11 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	v.status_guard_min = std::min(g_min, g_max);
 	v.status_guard_max = std::max(g_min, g_max);
 	v.death_threshold = number("death_threshold", v.death_threshold);
+	// 原作式の技の状態異常（#1894）：行動の回ごとの戻り、幻覚・混乱の確率%。
+	v.status_recover_action = std::max(0.0f, number("status_recover_action", v.status_recover_action));
+	v.illusion_miss = (int)std::clamp(number("illusion_miss", (float)v.illusion_miss), 0.0f, 100.0f);
+	v.confusion_miss = (int)std::clamp(number("confusion_miss", (float)v.confusion_miss), 0.0f, 100.0f);
+	v.poison_per = std::clamp(number("poison_per", v.poison_per), 0.0f, 100.0f);
 	const Variant status_rate_value = vt.get("status_rate", Variant());
 	if (status_rate_value.get_type() == Variant::ARRAY) {
 		const Array rate = status_rate_value;
@@ -1896,6 +1901,26 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	if (p.slow_per == 0.0f) p.slow_per = 75;
 	p.slow_time = whole("slow_time", 1, -1, BIG);
 	if (p.slow_time == 0) p.slow_time = 1;
+	// 吹き飛ばし・当たる相手（#1892）。knock_speed は px/コマ（GDScript が原作の数 × 0.01 にしてから渡す。0 は既定）。
+	p.knock = whole("knock", 0, -100000, 100000);
+	p.knock_speed = num("knock_speed", 0, 0, 100000);
+	p.knock_power = whole("knock_power", 0, -1, 100000000);
+	p.attack_us = whole("attack_us", 0, 0, 7);
+	p.wait_time2 = whole("wait_time2", 0, -100000, 100000);       // 弾の出し方（#1902）
+	p.start_degree_type = whole("start_degree_type", 0, 0, 7);
+	p.random_space = num("random_space", 0, 0, BIG);
+	// 当たったときの状態（#1894）。add_kind と add_attr は同じ長さ。種類の範囲外は捨てる。
+	{
+		const PackedInt32Array kinds = d.get("add_kind", PackedInt32Array());
+		const PackedInt32Array attrs = d.get("add_attr", PackedInt32Array());
+		for (int i = 0; i < kinds.size(); i++) {
+			if (kinds[i] < 0 || kinds[i] > vx::VT_ADD_KIND_MAX) continue;
+			p.add_kind.push_back(kinds[i]);
+			p.add_attr.push_back(i < attrs.size() ? attrs[i] : -1);
+		}
+		p.add_pick = whole("add_pick", 0, 0, 1);
+		p.add_per = whole("add_per", 100, 0, 100);
+	}
 	// 段階4：動きの型と変化（#1495）
 	p.movetype = whole("movetype", vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_CIRCLE);
 	p.height = num("height", 0, -BIG, BIG);
@@ -2119,6 +2144,11 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 	}
 	const float add_per = (float)d.get("add_per", 100);
 	v.add_per = std::isfinite(add_per) ? std::clamp(add_per, 0.0f, 100.0f) : 100.0f;
+	// 吹き飛ばしの耐性（#1892）。on は GDScript が 1000000 にしてから渡す。
+	v.no_knock = (int)std::clamp((double)d.get("no_knock", 0), -1000000.0, 1000000.0);
+	// 吸血で戻せる体力の上限 %（#1894、原作 heal_max）。0 は最大体力、負は戻らない。
+	const float heal_max = (float)d.get("heal_max", 0);
+	v.heal_max = std::isfinite(heal_max) ? std::clamp(heal_max, -1000000.0f, 1000000.0f) : 0.0f;
 	return battle.set_unit_type_vt(type, v);
 }
 

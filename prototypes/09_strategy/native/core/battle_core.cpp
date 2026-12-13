@@ -121,6 +121,7 @@ void Battle::begin(uint64_t seed) {
 	arcs.clear();
 	classic.clear();
 	has_classic_slides = false;
+	has_classic_knocks = false;
 	// 前の戦闘で Lua が作った部品は捨てる（登録した部品は残す）。
 	classic_book.parts.resize(classic_fixed_parts());
 	classic_lua_parts.clear();
@@ -658,6 +659,9 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	}
 	if (has_classic_slides) {
 		advance_classic_slides();
+	}
+	if (has_classic_knocks) {
+		advance_classic_knocks();
 	}
 	if (pending_area_bursts > 0) {
 		advance_area_bursts();
@@ -1291,6 +1295,8 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		u.vt_action_gauge = std::min(rules.vt.action_border, u.vt_action_gauge + add);
 		u.vt_skill_gauge = std::min(rules.vt.action_border, u.vt_skill_gauge + add);
 	}
+	// 原作式の技で吹き飛ばされている間は、ゲージだけ貯めて行動しない（#1892、原作 0x57ABB2：数えるのは止めず、行動を後回し）。
+	if (u.classic_knock.active()) return;
 	if (u.volley.active()) {
 		const UnitType &cast_type = types[u.volley.cast_profile < 0 ? u.type : u.volley.cast_profile];
 		if (u.volley.recovery_end < 0 || tick < u.volley.recovery_end) {
@@ -1353,7 +1359,13 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		u.target = -1;
 		u.next_search = tick;      // 相手が倒れたら、すぐ次を探す（新方式は次の行動の回で）
 	}
-	if (t.ally_heal_amount <= 0 && !t.ally_buff.enabled && !classic_healer &&
+	// 恐怖（#1894、原作 0x57AD8C の前で +0xD4 を見る）：敵を探さず、今の目標も外す。原作式の技の兵だけ。
+	const bool afraid = (t.classic_skill >= 0 || !t.classic_alternates.empty()) && vt_has_status(u, VT_ST_FEAR);
+	if (afraid) {
+		tgt = -1;
+		u.target = -1;
+	}
+	if (!afraid && t.ally_heal_amount <= 0 && !t.ally_buff.enabled && !classic_healer &&
 			(rules.vt.enabled ? action_round : tick >= u.next_search)) {
 		u.next_search = tick + rules.retarget_interval_ticks;
 		if (sq.mv.style == MOVE_STYLE_CLASSIC) {
@@ -3231,6 +3243,60 @@ void Battle::vt_apply_status(Unit &u, Unit &o, const UnitType &t) {
 	}
 }
 
+// 原作式の技の当たりで状態を掛ける（#1894。原作 0x55119B〜0x55147A、本体 0x578B70）。乱数の順：
+//   add_per（いつも1回）→［add2 から1つなら候補の乱数］→ 候補ごとに［耐性 r の r² の判定 → 量の乱数2回 →（即死なら 0〜9）］。
+// 差 = round(攻め側 dext × 修正値(r) × 乱数) − round(受け側 dext × 乱数)。10 を超えたときだけ掛ける（原作の境目）。
+void Battle::classic_apply_status(Unit &u, Unit &o, const ClassicPart &p, float dmg) {
+	if (!rules.vt.enabled || p.add_kind.empty() || !o.alive || o.fixed) return;
+	const Rules::Vt &v = rules.vt;
+	if (vt_roll(100) >= std::clamp(p.add_per, 0, 100)) return;
+	size_t first = 0, last = p.add_kind.size();
+	if (p.add_pick == 1 && last > 1) {
+		first = (size_t)vt_roll((int)last);
+		last = first + 1;
+	}
+	const UnitType &ot = types[o.type];
+	const float attacker_dext = types[u.type].vt.dext, target_dext = ot.vt.dext;
+	for (size_t k = first; k < last; k++) {
+		const int kind = p.add_kind[k];
+		const int r = std::clamp(ot.vt.consti_of(k < p.add_attr.size() ? p.add_attr[k] : -1), 0, VT_CONSTI_MAX);
+		if (vt_roll(100) < r * r) continue;   // r＝10 は必ず飛ばす
+		const float att = std::floor(attacker_dext * v.status_rate[r] * rng.range(v.status_min, v.status_max) + 0.5f);
+		const float def = std::floor(target_dext * rng.range(v.status_guard_min, v.status_guard_max) + 0.5f);
+		const float score = att - def;
+		if (!(score > 10.0f)) continue;
+		if (kind >= 0 && kind < VT_STATUS_COUNT) {
+			float &value = o.vt_status[kind];
+			value = std::max(v.status_floor, value - score);
+			if (value < 0.0f) vt_hold_effect(o, v.status_effect[kind]);
+		} else if (kind == VT_ST_SUCK) {
+			// 吸血（原作）：撃ち手の体力を max(10, ダメージ) 戻す。相手の体力は減らさない。
+			// 戻せる残り（最大体力 × heal_max%、0 は最大体力、負は戻らない）が正の間だけ。戻した量の半分を残りから引く。
+			const float hm = types[u.type].vt.heal_max;
+			const float limit = hm == 0.0f ? u.max_hp : std::floor(u.max_hp * hm * 0.01f + 0.5f);
+			if (u.alive && limit - u.classic_suck_used > 0.0f && u.hp < u.max_hp) {
+				const float gained = std::min(std::max(10.0f, dmg), u.max_hp - u.hp);
+				u.hp += gained;
+				u.classic_suck_used += gained * 0.5f;
+				events.push_back({EV_EFFECT, -1, u.id, 0, gained, -1});
+			}
+		} else if (kind == VT_ST_MAGSUCK) {
+			// 魔力吸収（原作）：差の分だけ相手の魔力を減らし、撃ち手に足す。ここは 0 と最大で止める（仮）。
+			const float taken = std::min(score, std::max(0.0f, o.vt_mp));
+			o.vt_mp -= taken;
+			if (u.alive) u.vt_mp = std::min(std::max(0.0f, types[u.type].vt.mp), u.vt_mp + taken);
+		} else if (kind == VT_ST_DEATH) {
+			// 即死（原作）：差が境目（unit_status_death）を超え、0〜9 の乱数が耐性 r 以上なら倒す。
+			if (score > v.death_threshold && vt_roll(10) >= r) {
+				events.push_back({EV_EFFECT, -1, o.id, 0, -o.hp, -1});
+				o.hp = 0.0f;
+				kill(o);
+				return;
+			}
+		}
+	}
+}
+
 // 掛かっている間は効果を保つ：無ければ1重かけ、消える刻みを「次の間隔の後」より前にしない。
 void Battle::vt_hold_effect(Unit &u, int def) {
 	if (def < 0 || def >= (int)effect_defs.size()) return;
@@ -3294,9 +3360,29 @@ float Battle::vt_action_speed(const UnitType &t) const {
 void Battle::vt_regen(Unit &u) {
 	if (!rules.vt.enabled || !u.alive || u.fixed) return;
 	const VtStats &v = types[u.type].vt;
+	// 原作式の毒（#1894、原作 0x57BAD8）：行動の回ごとに 最大体力 × poison_per% を減らす（0 で止めて倒れる）。
+	if (rules.vt.poison_per > 0.0f && vt_has_status(u, VT_ST_POISON)) {
+		const float loss = std::min(u.hp, std::floor(u.max_hp * rules.vt.poison_per * 0.01f));
+		if (loss > 0.0f) {
+			u.hp -= loss;
+			events.push_back({EV_EFFECT, -1, u.id, 0, -loss, -1});
+			if (u.hp <= 0.0f) {
+				u.hp = 0.0f;
+				kill(u);
+				return;
+			}
+		}
+	}
 	if (v.hprec > 0.0f && u.hp < u.max_hp && !vt_regen_hp_blocked(u)) u.hp = std::min(u.max_hp, u.hp + v.hprec);
 	const float mp_max = std::max(0.0f, v.mp);
 	if (v.mprec > 0.0f && u.vt_mp < mp_max && !vt_regen_mp_blocked(u)) u.vt_mp = std::min(mp_max, u.vt_mp + v.mprec);
+	// 原作式：行動の回ごとに状態の値を戻す（#1894、原作 0x57DF90 の unit_status_rec。満タンで止める）。
+	if (rules.vt.status_recover_action > 0.0f) {
+		for (int k = 0; k < VT_STATUS_COUNT; k++) {
+			float &value = u.vt_status[k];
+			if (value < rules.vt.status_hp) value = std::min(rules.vt.status_hp, value + rules.vt.status_recover_action);
+		}
+	}
 }
 
 // 新方式で、移動の命令（ORDER_MOVE）を受けた部隊が歩いている間か。旧方式は常に偽。
@@ -4625,6 +4711,45 @@ struct Battle::ClassicBridge : ClassicWorld {
 			}
 		}
 	}
+	// 当たる相手（#1892、原作 0x4E58A0〜0x4E5A72 の attack_us の分かれ道）。
+	//   1＝敵ではなく味方の側、2＝もう片方の側にも、4＝自分にも。7 は自分だけ（原作は 7 のとき側の判定を飛ばして自分だけ見る）。
+	void victims(const ClassicShot &shot, const ClassicPart &part, bool first, std::vector<int> &out) const override {
+		const int us = part.attack_us;
+		// 混乱（#1894、原作 0x4E58A0 の前段）：撃ち手の混乱の値が負なら、乱数 0〜99 が confusion_miss 未満のとき狙う側を入れかえる。
+		bool flip = false;
+		if (b.rules.vt.enabled && shot.owner >= 0 && shot.owner < (int)b.units.size() &&
+				b.units[shot.owner].vt_status[VT_ST_CONFUSION] < 0.0f) {
+			flip = b.vt_roll(100) < b.rules.vt.confusion_miss;
+		}
+		if (us == 0 && !flip) {
+			units_in_rect(shot.team, shot.pos, shot.w, shot.h, first, out);
+			return;
+		}
+		for (const Unit &o : b.units) {
+			if (!o.alive) continue;
+			bool take;
+			if (o.id == shot.owner) {
+				take = (us & 4) != 0;
+			} else if (us == 7) {
+				take = false;
+			} else {
+				const bool aimed = (((us & 1) != 0) != flip) == (o.team == shot.team);   // 狙う側（1 なら味方の側）
+				take = aimed || (us & 2) != 0;
+			}
+			if (!take) continue;
+			const Vec2 p = o.pos * CLASSIC_PX;
+			const float rad = o.radius * CLASSIC_PX;
+			const float dx = std::max(0.0f, std::abs(p.x - shot.pos.x) - shot.w * 0.5f);
+			const float dy = std::max(0.0f, std::abs(p.y - shot.pos.y) - shot.h * 0.5f);
+			if (dx * dx + dy * dy <= rad * rad) {
+				out.push_back(o.id);
+				if (first) return;
+			}
+		}
+	}
+	Vec2 unit_facing(int unit) const override {
+		return unit >= 0 && unit < (int)b.units.size() ? b.units[unit].facing : Vec2(1, 0);
+	}
 	int unit_kind(int unit) const override {
 		const Unit &o = b.units[unit];
 		return o.fixed ? CLASSIC_DEATH_OBJECT : o.summon_source >= 0 ? CLASSIC_DEATH_SUMMON : 0;
@@ -4650,7 +4775,33 @@ struct Battle::ClassicBridge : ClassicWorld {
 			b.kill(o);
 			return !o.alive;
 		}
+		// 状態異常（#1894）：倒れなかった相手だけ。原作はダメージの処理の後段で掛けてから吹き飛ばす。
+		if (!part.add_kind.empty() && o.alive) {
+			b.classic_apply_status(u, o, part, dmg);
+			if (!o.alive) return true;
+		}
+		if (part.knock != 0) knock(shot, part, o);
 		return false;
+	}
+	// 吹き飛ばし（#1892、原作 0x578431〜0x578543）。倒れなかった相手だけ。
+	//   乱数 floor(rand × (knock_power + 1)) が相手の no_knock 以上なら吹き飛ぶ（乱数は knock のある部品だけ引く）。
+	//   向き（原作 0x54D9A0）：速さのあるまっすぐの弾なら弾の進む向き、そうでなければ弾から相手へ。負の knock は逆向き。
+	//   もう一度当たったら残りを上書きする（原作も +0x1E4E0 を書きかえる）。
+	void knock(const ClassicShot &shot, const ClassicPart &part, Unit &o) {
+		const int64_t sides = (int64_t)part.knock_power + 1;
+		const int64_t roll = (int64_t)std::floor((double)b.rng.randf() * (double)sides);
+		if (roll < (int64_t)b.types[o.type].vt.no_knock) return;
+		Vec2 dir = shot.dir;
+		if (part.speed == 0.0f || part.movetype != CLASSIC_MOVE_STRAIGHT) {
+			const Vec2 d = o.pos * CLASSIC_PX - shot.pos;
+			if (d.length_sq() > 1e-6f) dir = d.normalized();
+		}
+		if (dir.length_sq() < 1e-6f) dir = Vec2(1, 0);
+		ClassicKnock &k = o.classic_knock;
+		k.dir = part.knock < 0 ? dir * -1.0f : dir;
+		k.left = (float)std::abs((int64_t)part.knock);
+		k.speed = part.knock_speed > 0.0f ? part.knock_speed : CLASSIC_KNOCK_SPEED;
+		b.has_classic_knocks = true;
 	}
 	float rand01() override { return b.rng.randf(); }
 	void message(int number, int owner) override {
@@ -4871,6 +5022,9 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 			if (entry.special < 100 && u.classic_specials >= entry.special) return false;
 			if (entry.func != CLASSIC_SUMMON && u.hp >= u.max_hp * 0.5f) return false;
 		}
+		// 幻覚（#1894、原作 0x546D58・0x57E788）：幻覚の値が負なら、乱数 0〜99 が illusion_miss 未満のとき技の中身を出さない。
+		// 待ちと魔力は使ったことにする（true を返す）。
+		if (vt_has_status(u, VT_ST_ILLUSION) && vt_roll(100) < rules.vt.illusion_miss) return true;
 		// 召喚（#1583）：弾を出さず、刻みの終わりにユニットを出す。
 		if (entry.func == CLASSIC_SUMMON) {
 			if (!order_classic_summon(u, target, t, entry)) return false;
@@ -5042,6 +5196,28 @@ void Battle::advance_classic_slides() {
 		if (s.back <= 1e-4f) s.back = 0;
 	}
 	has_classic_slides = any;
+}
+
+// 吹き飛ばされている兵を動かす（#1892、原作 0x57ABB2〜0x57AD36）。1コマに speed px、進めない所では動かずに残りを減らす。
+// 原作は一度に動く長さ（4 px 以上）を決めて道を調べ、塞がっていたらその長さを半分にして残りから引く。ここでは刻みの分を引く（仮）。
+void Battle::advance_classic_knocks() {
+	const float frames = 100.0f / std::max(1, rules.tick_rate);
+	bool any = false;
+	for (Unit &u : units) {
+		ClassicKnock &k = u.classic_knock;
+		if (!k.active()) continue;
+		if (!u.alive) {
+			k = ClassicKnock{};
+			continue;
+		}
+		const float want = std::min(k.left, k.speed * frames);
+		const Vec2 goal = u.pos + k.dir * (want / CLASSIC_PX);
+		if (lunge_path_open(u, goal)) u.pos = goal;
+		k.left -= want;
+		if (k.left <= 1e-4f) k = ClassicKnock{};
+		else any = true;
+	}
+	has_classic_knocks = any;
 }
 
 int Battle::add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<ClassicPart> parts) {

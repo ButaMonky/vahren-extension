@@ -13,6 +13,7 @@ const CELL_COPY := 2
 const CELL_PASTE := 3
 const CELL_NAME := 4
 const CELL_UNNAME := 5
+const MenuOrder := preload("cutscene_menu_order.gd")
 
 # コピーしたマスの色（6桁）。パレットを切り替えても残す。
 static var copied := ""
@@ -295,6 +296,12 @@ func fill_presets(menu: PopupMenu) -> void:
 			swatch.gradient.colors = PackedColorArray([Color(cell[0]), Color(cell[0])])
 			menu.add_icon_item(swatch, label)
 			menu.set_item_metadata(menu.item_count - 1, Color(cell[0]))
+	MenuOrder.arrange(menu, "color")
 	if menu.item_count == 0:
 		menu.add_item("プリセット色なし")
 		menu.set_item_disabled(0, true)
+
+
+# プリセット色メニューの階層の中も含め、番号から色を返す。
+func preset_color(menu: PopupMenu, id: int) -> Variant:
+	return MenuOrder.metadata(menu, id)

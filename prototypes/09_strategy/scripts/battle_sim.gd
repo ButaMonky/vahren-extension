@@ -430,6 +430,13 @@ func _setup_vt_combat(vt: bool, stage: Dictionary) -> void:
 	if rules.get("combat") != "vt":
 		rules = rules.duplicate()
 		rules["combat"] = "vt"
+	# 舞台の "vt"（#1894）：新方式の表 rules.vt の値を、その戦闘だけ上書きする（原作の context の値を舞台に持たせるため）。
+	var stage_vt: Variant = stage.get("vt")
+	if stage_vt is Dictionary and not (stage_vt as Dictionary).is_empty():
+		var vt_rules: Dictionary = (rules.get("vt") as Dictionary).duplicate() if rules.get("vt") is Dictionary else {}
+		vt_rules.merge(stage_vt, true)
+		rules = rules.duplicate()
+		rules["vt"] = vt_rules
 	var attributes: Variant = stage.get("_attributes")
 	_vt_attr_index = UnitStats.attribute_index(attributes if attributes is Dictionary else UnitStats.load_attributes())
 

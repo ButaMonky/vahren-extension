@@ -28,7 +28,7 @@ func enter(board: Control, track: Dictionary) -> void:
 		"hidden":board._preview_hidden_ids, "muted":board._preview_muted_ids, "solo":board._preview_solo_id,
 		"locks":board._anchor_locks, "flags":board._heading_flags, "groups":board._movement_groups,
 		"scale":line._scale_level, "zoom":line._zoom, "start":line._view_start,
-		"expanded":line._expanded.duplicate(), "scroll":line.get_parent().scroll_vertical,
+		"scroll":line.get_parent().scroll_vertical,
 	})
 	var at: float = board._child_positions.get(track.id, 0.0)
 	board._default_scene_title = board.track_title(track)
@@ -86,7 +86,6 @@ func back_to(board: Control, depth: int) -> void:
 		line._scale_level = parent.scale
 		line._zoom = parent.zoom
 		line._view_start = parent.start
-		line._expanded = parent.expanded
 		board._restore_scene_view(parent.view)
 		line.get_parent().scroll_vertical = parent.scroll
 		board._refresh_track_preview()

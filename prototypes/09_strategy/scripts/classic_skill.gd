@@ -40,18 +40,18 @@ const FIELDS := [
 	["sound", "音", "text", 2, "出すときに鳴らす効果音（音の設定の sounds の ID。連射でも1回）"],
 	["msg", "せりふ", "text", 2, "使うときの言葉。「台詞@声の ID」で声も鳴らす（$ は改行）"],
 	["center", "中心から出す", "mixed", 2, "撃ち手の中心から出す（end＝終わりの位置）"],
-	["far", "近いと使わない", "bool", 2, "原作の far（近接時使用不可）。まだ戦闘では効かない"],
+	["far", "近いと使わない", "bool", 2, "原作の far。range_min が 0 なら 1px にする（中心が重なるほど近いと使わない。原作 0x59D02F）"],
 	["force_fire", "必ず撃つ", "bool", 2, "射線に味方がいても撃つ"],
 	# 段階2 当たり方
 	["hard", "貫通の間隔（コマ）", "mixed", 2, "0なら当たると消える。1以上ならこのコマごとに当たり直す"],
 	["hard2", "魔法貫通の強さ", "mixed", 2, "相殺のとき、強さが相手より上なら一方的に打ち消して進む（on＝1）"],
 	["onehit", "1回だけ当たる", "bool", 2, "当たったら消える"],
-	["knock", "吹き飛ばし", "num", 2, ""],
-	["knock_power", "吹き飛ばす距離", "num", 2, ""],
-	["knock_speed", "吹き飛ばす速さ", "num", 2, ""],
+	["knock", "吹き飛ばし（px）", "num", 2, "当たって倒れなかった相手を、この px だけ動かす（負は引き寄せる）。動く間は行動しない"],
+	["knock_power", "吹き飛ばしの強さ", "num", 2, "0〜この数の乱数が相手の no_knock（兵種の欄）以上なら吹き飛ぶ"],
+	["knock_speed", "吹き飛ばす速さ", "num", 2, "1秒に動く px（100 なら 1コマに 1px）。0 は既定の 400"],
 	["slow_per", "使った後の歩く速さ（%）", "mixed", 2, "撃ち手がしばらくこの割合で歩く（既定 75。off＝遅くしない、on＝止まる）"],
 	["slow_time", "遅くなる回数（行動の回）", "mixed", 2, "技を使った後、この回数の行動のあいだ遅くなる（既定 1）"],
-	["attack_us", "味方にも当たる", "num", 2, ""],
+	["attack_us", "当たる相手", "num", 2, "1＝敵でなく味方、2＝反対の側にも、4＝自分にも（足して書く）。7 は自分だけ"],
 	["send_target", "目標を次へ渡す", "bool", 2, "次の部品も同じ目標を狙う"],
 	["add", "付ける状態・呼ぶ兵種", "text", 2, "毒・麻痺などの名前（並べてもよい）。func summon では呼ぶ兵種の ID"],
 	["add2", "付ける状態その2・呼ぶ兵種の候補", "text", 2, "func summon では呼ぶ兵種の候補（カンマ区切り。next_order なら順に、でなければ1体ごとにランダム）"],
@@ -78,10 +78,11 @@ const FIELDS := [
 	["d360", "向きに合わせて回す", "bool", 2, "飛ぶ向きに合わせて絵を回す"],
 	["start_degree", "撃つ角度（度）", "num", 2, ""],
 	["start_random_degree", "撃つ角度のばらつき（度）", "num", 2, ""],
-	["start_degree_type", "角度の基準", "num", 2, ""],
-	["random_space", "出る位置のばらつき（px）", "num", 2, ""],
+	["start_degree_type", "角度の基準", "num", 2, "0＝乱数で左右（既定）、1＝そのまま、2＝逆、3＝奇数発目は逆、4＝画面の向き、5＝±の乱数、6＝左向きなら逆、7＝撃ち手の向き"],
+	["random_space", "狙う点のばらつき（px）", "num", 2, "狙う点を、半径 random_space_min〜この数の輪の中の乱数の所へずらす（1発ごと）"],
 	["random_space_min", "ばらつきの最小（px）", "num", 2, ""],
 	["wait_time", "出るまでの待ち（コマ）", "num", 2, ""],
+	["wait_time2", "待ちの下限（コマ）", "num", 2, "0 でなければ、弾の待ちを wait_time2〜wait_time の乱数にする"],
 	["offset", "相殺", "mixed", 2, "相殺できる相手の属性・武器の名前の一覧。on＝相殺されるだけ。書かなければ相殺しない・されない"],
 	["offset_attr", "武器の名前（相殺用）", "text", 2, "相手の offset に書く名前。ふつうは技の名前"],
 	["origin", "元の位置から出す", "mixed", 2, ""],
@@ -312,11 +313,12 @@ const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next"
 # C++ の add_classic_part にそのまま渡す数・真偽の欄（段階2で効くもの）。
 const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", "h", "time", "homing", "hard",
 	"wait_time", "next_interval", "rush", "rush_interval", "rush_degree", "rush_random_degree", "start_degree",
-	"start_random_degree", "mp", "delay", "gun_delay", "random_space_min", "a", "height", "drop_degree", "homing2",
+	"start_random_degree", "mp", "delay", "gun_delay", "random_space_min", "random_space", "wait_time2", "start_degree_type", "a", "height", "drop_degree", "homing2",
 	"circle_radius", "circle_spin", "throw_max", "resize_interval", "resize_start", "resize_reverse",
 	"resize_w", "resize_w_start", "resize_w_min", "resize_w_max", "resize_h", "resize_h_start", "resize_h_min",
 	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
-	"resize_s_min", "resize_s_max", "slide", "slide_speed", "slide_delay", "afterdeath_kind", "summon_level"]
+	"resize_s_min", "resize_s_max", "slide", "slide_speed", "slide_delay", "afterdeath_kind", "summon_level",
+	"knock", "knock_power", "attack_us"]
 const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
 # 原作の yorozu の名前 → 同じ意味の欄（#1585。公開の説明：movetype circle の type・radius、throw の thm）。
 const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
@@ -371,7 +373,7 @@ static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary, sta
 		parts.append(owner_skill.parts[pieces[1]])
 	var entry: Dictionary = parts[0]
 	return {"entry": 0, "parts": parts, "next": links, "check": float(entry.get("check", entry.get("range", 0.0))),
-		"range_min": float(entry.get("range_min", 0.0)), "mp": float(entry.get("mp", 0.0)), "names": order}
+		"range_min": _range_min(entry), "mp": float(entry.get("mp", 0.0)), "names": order}
 
 
 # 部品1つを C++ の add_classic_part の辞書にする。attr は属性の名前 → 番号の表で直す（無い名前は属性なし）。
@@ -410,6 +412,13 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		out["slow_time"] = slow_time
 	elif str(slow_time) == "off":
 		out["slow_time"] = -1
+	# 当たったときの状態（#1894）。召喚では add・add2 は兵種なので見ない。
+	if String(part.get("func", "")) != "summon":
+		_native_status(part, attr_index, out)
+	# 吹き飛ばす速さ（#1892）：原作の数 × 0.01 が 1コマに進む px。
+	var knock_speed: Variant = part.get("knock_speed")
+	if (knock_speed is int or knock_speed is float) and is_finite(float(knock_speed)) and float(knock_speed) > 0.0:
+		out["knock_speed"] = float(knock_speed) * 0.01
 	# 段階6（#1585）：原作の yorozu の補足（type・radius・thm）は、同じ意味の欄が無いときだけ使う。
 	var extra := yorozu_values(part.get("yorozu"))
 	for key: String in YOROZU_FIELDS:
@@ -516,6 +525,39 @@ static func _names(value: Variant) -> Array[String]:
 		if not name.is_empty():
 			out.append(name)
 	return out
+
+
+# 使う距離の下限（#1902、原作 0x59D02F）：range_min が 0 で far が on なら 1px（中心が重なるほど近いと使わない）。
+static func _range_min(entry: Dictionary) -> float:
+	var raw: Variant = entry.get("range_min", 0.0)
+	var value := float(raw) if (raw is int or raw is float) else 0.0
+	return 1.0 if value == 0.0 and _on(entry.get("far", false)) else value
+
+
+# 当たったときの状態（#1894、原作 0x55119B〜）：add に何か書いてあれば add だけ。無ければ add2 の全部（add_all が on）か、
+#   add2 から乱数で1つ（add_pick 1）。状態でない名前（強化の hp など）は捨てる。add_per の 0 と無しは 100。
+static func _native_status(part: Dictionary, attr_index: Dictionary, out: Dictionary) -> void:
+	var add := _names(part.get("add", ""))
+	add.erase("@")
+	var names := add
+	if add.is_empty():
+		names = _names(part.get("add2", ""))
+		names.erase("@")
+	var kinds := PackedInt32Array()
+	var attrs := PackedInt32Array()
+	for name: String in names:
+		var id: String = load("res://scripts/unit_stats.gd").status_id(name, attr_index)
+		if id.is_empty():
+			continue
+		kinds.append(int(load("res://scripts/unit_stats.gd").STATUS_KINDS[id]))
+		attrs.append(int(attr_index.get(id, -1)))
+	if kinds.is_empty():
+		return
+	out["add_kind"] = kinds
+	out["add_attr"] = attrs
+	out["add_pick"] = 1 if add.is_empty() and not _on(part.get("add_all", false)) and kinds.size() > 1 else 0
+	var per: Variant = part.get("add_per", 100)
+	out["add_per"] = clampi(int(per), 0, 100) if (per is int or per is float) and int(per) > 0 else 100
 
 
 # 段階4c（#1690）：on・off や「数または on」の欄を C++ の形にする。相殺の名前は印の番号にする。

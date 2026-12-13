@@ -76,11 +76,10 @@ func _run() -> void:
 			"keys": {"opacity": [[0.5, 0.5], [1.5, 1.0]]}})
 	tracks.append({"id": "wave", "kind": "audio", "layer": 100, "start": 4.0, "end": 7.0, "source": path})
 	work.edit_shot({"duration": 90.0, "tracks": tracks})
-	probe._expanded["text_48"] = true
 	work._sync_timeline()
 	for frame in range(4):
 		await process_frame
-	_check(probe.rows.size() > 100 and not probe.bands.is_empty(), "展開した項目を含む長いタイムラインを描く")
+	_check(probe.rows.size() > 100 and not probe.bands.is_empty(), "末尾に空き段を含む長いタイムラインを描く")
 	_check(_drawn_visible(probe, scroll), "先頭では見える帯とその隣だけを描く")
 	print("TIMELINE_DRAW top ", probe.bands.size(), "/", probe.rows.size())
 	var wave_deadline := Time.get_ticks_msec() + 3000
@@ -92,14 +91,14 @@ func _run() -> void:
 	scroll.scroll_vertical = roundi(probe.HEADER + (probe.layer_slot(48) - 1) * probe.ROW + 3.0)
 	await process_frame
 	await process_frame
-	_check(probe.redraws > previous and not probe.channels.is_empty() and _drawn_visible(probe, scroll),
-		"停止中の縦スクロールだけで描画し直し、途中の項目行を描く")
-	print("TIMELINE_DRAW middle ", probe.bands.size() + probe.channels.size(), "/", probe.rows.size())
-	probe._expanded.erase("text_48")
-	work._sync_timeline()
+	_check(probe.redraws > previous and probe.bands.has(47) and probe.channels.is_empty() and _drawn_visible(probe, scroll),
+		"停止中の縦スクロールで48段目の帯を描き、項目行を描かない")
+	print("TIMELINE_DRAW middle ", probe.bands.size(), "/", probe.rows.size())
+	work.select_track(47)
 	await process_frame
 	await process_frame
-	_check(probe.channels.is_empty() and _drawn_visible(probe, scroll), "折り畳み後の行に描画が追従する")
+	_check(probe.layer_slot(49) == 48 and probe.bands.has(48) and probe.channels.is_empty()
+		and _drawn_visible(probe, scroll), "キーのある帯を選択しても次の段がずれない")
 	previous = probe.redraws
 	scroll.scroll_vertical = int(scroll.get_v_scroll_bar().max_value)
 	await process_frame
@@ -151,7 +150,7 @@ func _drawn_visible(probe: DrawProbe, scroll: ScrollContainer) -> bool:
 	var bottom := float(scroll.scroll_vertical) + scroll.size.y
 	for slot in probe.rows.size():
 		var item: Dictionary = probe.rows.at(slot)
-		if item.members.is_empty() and String(item.prop).is_empty():
+		if item.members.is_empty():
 			continue
 		var row_top := probe.HEADER + slot * probe.ROW
 		var row_bottom := row_top + probe.ROW
