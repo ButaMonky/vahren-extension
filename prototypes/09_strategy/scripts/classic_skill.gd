@@ -52,7 +52,7 @@ const FIELDS := [
 	["slow_per", "使った後の歩く速さ（%）", "mixed", 2, "撃ち手がしばらくこの割合で歩く（既定 75。off＝遅くしない、on＝止まる）"],
 	["slow_time", "遅くなる回数（行動の回）", "mixed", 2, "技を使った後、この回数の行動のあいだ遅くなる（既定 1）"],
 	["attack_us", "当たる相手", "num", 2, "1＝敵でなく味方、2＝反対の側にも、4＝自分にも（足して書く）。7 は自分だけ"],
-	["send_target", "目標を次へ渡す", "bool", 2, "次の部品も同じ目標を狙う"],
+	["send_target", "目標を次へ渡す", "bool", 2, "次の部品へ今の目標を渡し、その目標の方へ向けて出す（原作 0x54DFC8）"],
 	["add", "付ける状態・呼ぶ兵種", "text", 2, "毒・麻痺などの名前（並べてもよい）。func summon では呼ぶ兵種の ID"],
 	["add2", "付ける状態その2・呼ぶ兵種の候補", "text", 2, "func summon では呼ぶ兵種の候補（カンマ区切り。next_order なら順に、でなければ1体ごとにランダム）"],
 	["add_per", "状態の確率（%）", "num", 2, ""],
@@ -66,7 +66,7 @@ const FIELDS := [
 	["next_interval", "出す間隔（コマ）", "num", 2, "このコマごとに次の部品を出す"],
 	["next_order", "順番に出す", "bool", 2, "次の部品を並べた順に1つずつ出す"],
 	["pair_next", "一緒に出す部品", "refs", 2, ""],
-	["joint_skill", "つなぎ専用", "bool", 2, "人材の技の一覧には出さず、ほかの部品から呼ばれるだけ"],
+	["joint_skill", "つなぎ専用", "bool", 2, "次の部品へ今の目標を渡す（向きは目標の方へ）。人材の技の一覧には出さず、ほかの部品から呼ばれるだけ"],
 	["just_next", "すぐ次の部品", "refs", 2, ""],
 	["gun_delay", "使い直しの待ち", "mixed", 2, "名前*回数。同じ名前の技は、技を使う回がこの回数たつまで使えない"],
 	["delay", "使った後の待ち（コマ）", "num", 2, ""],
@@ -322,7 +322,7 @@ const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", 
 const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
 # 原作の yorozu の名前 → 同じ意味の欄（#1585。公開の説明：movetype circle の type・radius、throw の thm）。
 const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
-const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward"]
+const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward", "send_target", "joint_skill"]
 # 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
 const WEAPON_TAG_BASE := 1000
 const PX_PER_TILE := 32.0

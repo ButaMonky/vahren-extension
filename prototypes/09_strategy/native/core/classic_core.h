@@ -63,6 +63,7 @@ struct ClassicPart {
 	// 狙う点のばらつき（#1902、原作 +0x84・+0x88、0x5483A5）：半径 random_space_min〜random_space の輪の中へずらす。
 	float random_space = 0;
 	bool next_first = false, next_last = false, next_order = false;
+	bool send_target = false, joint_skill = false;   // 次の部品へ目標を渡す（#1905、原作 +0x1CD・+0x244）
 	int next_interval = 0;
 	int rush = 1, rush_interval = 0;
 	float rush_degree = 0, rush_random_degree = 0;
@@ -267,7 +268,8 @@ private:
 	int spawn_part(const ClassicBook &book, int part, int skill, int owner, int team, int cast_id, Vec2 origin,
 			Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain = false);
 	void strike(const ClassicBook &book, ClassicShot &shot, const ClassicPart &part, int victim, ClassicWorld &world);
-	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world);
+	// victim：当たって出したときの当たった相手（無ければ −1）。目標を渡さない次の部品はこの相手を目標にする（#1905）。
+	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim = -1);
 	bool cast_full(int cast_id) const;
 	void count_cast(int cast_id);
 	void resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
