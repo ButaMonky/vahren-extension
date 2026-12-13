@@ -82,12 +82,18 @@ static func apply(definition: Dictionary, parts: Array, vt := true) -> Dictionar
 			elif not STATS_VT.has(attr):
 				var consti: Dictionary = (out.get("consti") as Dictionary).duplicate() if out.get("consti") is Dictionary else {}
 				var level := float(consti.get(attr, CONSTI_DEFAULT))
-				if value >= 100.0:
+				# 原作（0x55E642・0x5744D9、#1976）：direct ならその数、無ければ今の強さに足す。
+				# 100 以上は最大、−100 以下は 0、ほかは 1〜最大−1 に収める。
+				# もう最大で、下げない数なら変えない（原作 0x55E62F）。
+				var sum := value if direct else level + value
+				if level >= CONSTI_MAX and value >= 0.0:
+					pass
+				elif sum >= 100.0:
 					level = CONSTI_MAX
-				elif value <= -100.0:
+				elif sum <= -100.0:
 					level = 0
 				else:
-					level = clampf(level + value, 0, CONSTI_MAX)
+					level = clampf(sum, 1, CONSTI_MAX - 1)
 				consti[attr] = level
 				out["consti"] = consti
 	return out

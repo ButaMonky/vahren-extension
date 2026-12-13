@@ -33,6 +33,11 @@ static var _textures := {}    # 絵のパス → Texture2D（読めなかった�
 
 
 # 部品の欄を描く形にする。part が空なら「絵の無い弾」（今までどおりの光の線）になる。
+# 飛ぶ向きに絵を回すか：d360＝on、または direct＝roll（原作 0x59D51A、#1976。classic_skill.gd の d360_on と同じ）。
+static func _d360(part: Dictionary) -> bool:
+	return _on(part.get("d360")) or str(part.get("direct", "")) == "roll"
+
+
 static func style(part: Dictionary) -> Dictionary:
 	var out := {
 		"image": _path(part.get("image")),
@@ -41,9 +46,9 @@ static func style(part: Dictionary) -> Dictionary:
 		"bright": _on(part.get("bright")),
 		"color": color_of(part.get("color")),
 		"spin": 0.0,                 # 1コマ（原作）に回す角度（度）
-		"face": _on(part.get("d360")),   # 飛ぶ向きに絵を回す
+		"face": _d360(part),   # 飛ぶ向きに絵を回す（direct＝roll も、#1976）
 		# d360_adj（度）：d360 で回すとき足す角度（原作 +0x3B8、0x54D5C1）。原作は反時計回りが＋なので Ex では引く。
-		"face_adj": float(part.get("d360_adj")) if _on(part.get("d360")) and _number(part.get("d360_adj")) else 0.0,
+		"face_adj": float(part.get("d360_adj")) if _d360(part) and _number(part.get("d360_adj")) else 0.0,
 		"wave_face": _on(part.get("wave_rotate")),
 		"alpha_butt": -1.0,
 		"alpha_tip": -1.0,

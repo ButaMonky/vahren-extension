@@ -19,6 +19,10 @@ func _initialize() -> void:
 	_check(alias.get("resize_w") == 4 and alias.get("resize_h_max") == 90, "resize_x・resize_y は resize_w・resize_h の別名（%s）" % alias)
 	var plain := Classic.native_part({"func": "missile", "center": "on"}, {})
 	_check(not plain.has("center_end"), "center=on は end ではない")
+	# #1976：direct＝roll は d360＝on と同じ。offset_on は offset＝on と同じ（相殺されるだけ）。
+	_check(Classic.native_part({"func": "missile", "direct": "roll"}, {}).get("d360") == true, "direct＝roll は d360")
+	_check(not Classic.native_part({"func": "missile", "direct": "on"}, {}).has("d360"), "direct＝on は d360 ではない")
+	_check(Classic.native_part({"func": "missile", "offset_on": "on"}, {}).get("offset_mode") == 1, "offset_on は相殺される")
 	print("check_issue_1915_classic_homing: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 

@@ -486,6 +486,8 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_BOOLS:
 		if part.get(key, false) == true:
 			out[key] = true
+	if d360_on(part):
+		out["d360"] = true   # direct＝roll は d360＝on と同じ（原作 0x59D51A、#1976）
 	_native_motion(part, attr_index, out)
 	if part.has("movetype"):
 		out["movetype"] = maxi(0, MOVETYPES.find(String(part.movetype)))
@@ -645,10 +647,15 @@ static func _native_motion(part: Dictionary, attr_index: Dictionary, out: Dictio
 			tags.append(_tag(String(name).strip_edges(), attr_index))
 		out["offset_mode"] = 2
 		out["offset_tags"] = tags
-	elif _on(offset):
-		out["offset_mode"] = 1
+	elif _on(offset) or _on(part.get("offset_on")):
+		out["offset_mode"] = 1   # offset_on を書けば相殺される（原作 +0x1FD、#1976）
 	if part.get("offset_attr") is String and not String(part.offset_attr).is_empty():
 		out["weapon_tag"] = weapon_tag(String(part.offset_attr))
+
+
+# 飛ぶ向きに絵を回すか：d360＝on、または direct＝roll（原作 0x59D51A〜0x59D5A4、#1976）。
+static func d360_on(part: Dictionary) -> bool:
+	return _on(part.get("d360")) or str(part.get("direct", "")) == "roll"
 
 
 static func _on(value: Variant) -> bool:
