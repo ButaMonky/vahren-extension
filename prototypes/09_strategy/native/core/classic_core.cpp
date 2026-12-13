@@ -242,6 +242,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			default:
 				break;
 		}
+		s.image_angle = std::atan2(s.dir.y, s.dir.x) / DEG;   // 絵の角度は進む向きから始める（原作 0x548D1E、#1956）
 		(in_frame ? pending : shots).push_back(s);
 		count_cast(cast_id);
 		made++;
@@ -284,7 +285,9 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 	auto launch = [&](int pick) {
 		const bool pass = book.parts[pick].homing != 0.0f || part.send_target || part.joint_skill;
 		const int target = pass ? from.target : victim;
-		Vec2 aim = at + from.dir;
+		// send_image_degree なら絵の角度の向き（回る絵なら回った向き）。回さない絵は進む向き（仮、#1956）。
+		const Vec2 heading = part.send_image_degree && part.rotate != 0.0f ? unit_at(from.image_angle) : from.dir;
+		Vec2 aim = at + heading;
 		if (pass && target >= 0 && world.unit_alive(target)) {
 			const Vec2 to = world.unit_center_px(target);
 			if ((to - at).length_sq() > 1e-6f) aim = to;
@@ -576,6 +579,7 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		}
 		const bool swept = follow_lead(part, shot) ? false : move(part, shot, f, world);
 		shot.frame++;
+		shot.image_angle += part.rotate;   // 絵を回す（原作 0x54BAB8、#1956）
 		// 地図の外へ遠く出た弾は消す（#1800）。地図の外で次の部品を出しても意味が無いので next_last は出さない。
 		if (outside_field(shot, world)) {
 			shot.done = true;
