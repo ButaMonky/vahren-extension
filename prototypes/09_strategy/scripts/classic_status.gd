@@ -11,6 +11,8 @@
 # まだ扱わないもの：training・movetype（と add）・value（意味が分からない）。読み飛ばす。
 extends RefCounted
 
+const ClassicSkill := preload("res://scripts/classic_skill.gd")
+
 const LEADER := 0
 const SELF := 1
 const SQUAD := 2
@@ -63,7 +65,7 @@ static func apply(definition: Dictionary, parts: Array, vt := true) -> Dictionar
 	for part: Dictionary in parts:
 		var direct := _on(part.get("direct", false))
 		var time: float = float(part.get("time", 0)) if _number(part.get("time")) else 0.0
-		var each := _yorozu(part.get("yorozu"))
+		var each := ClassicSkill.yorozu_values(part.get("yorozu"))
 		for attr: String in attrs_of(part):
 			if attr in SKIPPED:
 				continue
@@ -102,22 +104,6 @@ static func attrs_of(part: Dictionary) -> Array[String]:
 		var name := String(item).strip_edges()
 		if not name.is_empty() and not name in out:
 			out.append(name)
-	return out
-
-
-static func _yorozu(value: Variant) -> Dictionary:
-	if value is Dictionary:
-		var copy := {}
-		for key: Variant in value:
-			if _number(value[key]):
-				copy[String(key)] = float(value[key])
-		return copy
-	var out := {}
-	if value is String:
-		for item: String in String(value).split(",", false):
-			var pair := item.split("*")
-			if pair.size() == 2 and pair[1].strip_edges().is_valid_float():
-				out[pair[0].strip_edges()] = float(pair[1].strip_edges())
 	return out
 
 

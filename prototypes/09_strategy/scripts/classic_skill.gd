@@ -100,6 +100,7 @@ const FIELDS := [
 	["circle_radius", "回る半径（px）", "num", 4, "circle の始めの半径。省略は32"],
 	["circle_spin", "回る向き", "num", 4, "circle：1＝左回り、2＝右回り、省略＝ランダム"],
 	["throw_max", "山の高さの上限（px）", "num", 4, "throw の山の高さの上限。省略は160"],
+	["yorozu", "補足の設定", "text", 4, "名前*数の並び。type＝回る向き、radius＝回る半径、thm＝山の高さの上限（その欄が無いときに使う）。ほかの名前は保存だけ"],
 	["ground", "地面に置く", "mixed", 4, "見た目（#1689）"],
 	["collision", "相殺されたときの部品", "refs", 4, "この弾が相殺されて消えるときに、その所から出す部品"],
 	["homing2", "向きを直す強さ（度）", "num", 4, "start_degree でずらした向きから、目標へ1コマにこの角度まで直す。向きが合ったらまっすぐ"],
@@ -142,7 +143,6 @@ const FIELDS := [
 	# 段階6 大きな機能（保存だけ。動きは後の段階）
 	["type", "変化の種類", "mixed", 6, ""],
 	["value", "変化の量", "mixed", 6, ""],
-	["yorozu", "万能指定", "text", 6, ""],
 	["special", "特殊", "mixed", 6, ""],
 	["add_all", "全員に付ける", "mixed", 6, ""],
 	["wave", "波の動き", "text", 6, ""],
@@ -316,6 +316,8 @@ const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", 
 	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
 	"resize_s_min", "resize_s_max", "slide", "slide_speed", "slide_delay", "afterdeath_kind", "summon_level"]
 const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
+# 原作の yorozu の名前 → 同じ意味の欄（#1585。公開の説明：movetype circle の type・radius、throw の thm）。
+const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
 const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward"]
 # 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
 const WEAPON_TAG_BASE := 1000
@@ -378,6 +380,11 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	# 段階6（#1585）：原作の yorozu の補足（type・radius・thm）は、同じ意味の欄が無いときだけ使う。
+	var extra := yorozu_values(part.get("yorozu"))
+	for key: String in YOROZU_FIELDS:
+		if extra.has(key) and not out.has(YOROZU_FIELDS[key]):
+			out[YOROZU_FIELDS[key]] = extra[key]
 	for key: String in NATIVE_BOOLS:
 		if part.get(key, false) == true:
 			out[key] = true
@@ -409,6 +416,22 @@ static func _native_summon(part: Dictionary, unit_index: Dictionary, out: Dictio
 		out["summon_list"] = list
 	var special: Variant = part.get("special", 0)
 	out["special"] = int(special) if special is int or special is float else (1 if _on(special) else 0)
+
+
+# 原作の yorozu（"名前*数, 名前*数" の文字列か、名前 → 数の辞書）を辞書にする。数でない項目は捨てる。
+static func yorozu_values(value: Variant) -> Dictionary:
+	var out := {}
+	if value is Dictionary:
+		for key: Variant in value:
+			var number: Variant = value[key]
+			if (number is int or number is float) and is_finite(float(number)):
+				out[String(key).strip_edges()] = float(number)
+	elif value is String:
+		for item: String in String(value).split(",", false):
+			var pair := item.split("*")
+			if pair.size() == 2 and pair[1].strip_edges().is_valid_float():
+				out[pair[0].strip_edges()] = float(pair[1].strip_edges())
+	return out
 
 
 static func _names(value: Variant) -> Array[String]:
