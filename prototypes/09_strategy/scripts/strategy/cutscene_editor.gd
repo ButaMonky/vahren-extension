@@ -2320,6 +2320,7 @@ func is_edit_dirty() -> bool:
 func _edit_view() -> Dictionary:
 	return {"selected":selected, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
 		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
+		"hidden_ids":_preview_hidden_ids.keys(), "muted_ids":_preview_muted_ids.keys(),
 		"individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
 
 
@@ -2447,6 +2448,7 @@ func restore_edit_history_position(position: int) -> bool:
 	var entry := _history[position] if backward else _history[position - 1]
 	var view: Dictionary = entry.before_view if backward else entry.after_view
 	pause()
+	_restore_returning_preview(view, position)
 	_last_model = entry.before if backward else entry.after
 	shot.clear()
 	shot.merge(_last_model.duplicate(true))
@@ -3619,6 +3621,45 @@ func _move_selected_track(direction: int) -> void:
 		changes[track.id] = {"layer": target}
 	_commit_layer_changes(changes, "段を移す")
 
+
+
+# 下見だけの設定。新しいIDに移し、元と複製先を別々に切り替えられるようにする。
+func _inherit_layer_preview(copied_ids: Dictionary) -> void:
+	for id: String in copied_ids:
+		if _preview_hidden_ids.has(id):
+			_preview_hidden_ids[copied_ids[id]] = true
+		if _preview_muted_ids.has(id):
+			_preview_muted_ids[copied_ids[id]] = true
+	_canvas.set_preview_tracks(_preview_hidden_ids, _preview_muted_ids, _preview_solo_id)
+
+
+# 履歴の移動前から存在する帯には、編集中に切り替えた現在の表示状態を優先する。
+func _restore_returning_preview(view: Dictionary, position: int) -> void:
+	var hidden: Array = view.get("hidden_ids", [])
+	var muted: Array = view.get("muted_ids", [])
+	if hidden.is_empty() and muted.is_empty() and _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty():
+		return
+	var existing := {}
+	for track: Dictionary in shot.tracks:
+		existing[track.id] = true
+	# 途中で削除した帯と、新しく同じIDを割り当てた帯は別物として扱う。
+	for step in range(mini(_history_position, position), maxi(_history_position, position) - 1):
+		var continuous := {}
+		for track: Dictionary in _history[step].after.tracks:
+			if existing.has(track.id):
+				continuous[track.id] = true
+		existing = continuous
+	for states: Dictionary in [_preview_hidden_ids, _preview_muted_ids]:
+		for id: String in states.keys():
+			if not existing.has(id):
+				states.erase(id)
+	for id: String in hidden:
+		if not existing.has(id):
+			_preview_hidden_ids[id] = true
+	for id: String in muted:
+		if not existing.has(id):
+			_preview_muted_ids[id] = true
+	_canvas.set_preview_tracks(_preview_hidden_ids, _preview_muted_ids, _preview_solo_id)
 
 
 # 表示だけを切り替える。音声は消音、映像は非表示にし、作品や履歴には書き込まない。
