@@ -26,6 +26,34 @@ static func _matches(track: Dictionary, frame: int, fps: float, mode: Mode) -> b
 	return first <= frame and frame <= last
 
 
+# 段カーソルは独立。右の設定欄が示す帯と同じ段だけを調べる。
+static func follow(board: Control, at: float, clear_selection := false) -> void:
+	var line: Control = board._timeline
+	var source: int = board.selected
+	if board._display != 0 or source < 0 or source >= line._band_slots.size():
+		return
+	var tracks: Array = board.shot.tracks
+	var target := source
+	var frame: int = line.frame_range._frame(line, at)
+	if line.follow_selection and not _matches(tracks[source], frame, line.FPS, Mode.HERE):
+		var row: Dictionary = line.rows.at(line._band_slots[source])
+		for index: int in row.members:
+			if not tracks[index].get("locked", false) and _matches(tracks[index], frame, line.FPS, Mode.HERE):
+				target = index
+				break
+	if target == source and (not clear_selection or board._band_selection.is_empty()):
+		return
+	var cursor: int = board._layer_cursor
+	var keep: bool = not clear_selection and (board._ctrl_bands or board._band_selection.size() > 1)
+	if keep:
+		board._key_selection.clear()
+		board.select_track(target, board._individual_bands, true)
+	else:
+		board._select_band(target, false, not line.select_group_on_click)
+	if cursor > 0:
+		line._focus_layer(cursor)
+
+
 # タイムラインの並びは作品内の配列順と一致するとは限らない。
 static func _neighbor(board: Control, mode: Mode) -> int:
 	var line: Control = board._timeline

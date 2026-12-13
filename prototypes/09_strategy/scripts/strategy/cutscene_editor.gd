@@ -15,7 +15,7 @@ const TEXT_PREVIEW_WAIT_HELP := "下見ではこの秒数で進みます。遊�
 const TEXT_SKIP_WAIT := "クリック待ちを飛ばして再生"
 const TEXT_RESUME_WAIT := "▶ 続ける（クリック待ち）"
 # #1214：タイムラインや表を選んでいる間は、Space でも再生・一時停止を切り替えられる。
-const TEXT_SPACE_HINT := "\nタイムラインを選んでいる間は Space または Ctrl+Space でも切り替えられます。"
+const TEXT_SPACE_HINT := "\nタイムラインでは Space で再生・停止、Ctrl+Space で再生・一時停止。"
 const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置けます。"
 const ObjectSelection := preload("cutscene_object_selection.gd")
 const BandGroups := preload("cutscene_band_groups.gd")
@@ -129,6 +129,7 @@ var _group_label := ""
 var _pointer_owner: Control
 var _pointer_gesture := 0
 var _playing := false
+var _play_start := -1.0
 const ListPanel := preload("res://scripts/strategy/cutscene_list_panel.gd")
 var _scenes := ListPanel.new()
 var _objects := ListPanel.new()
@@ -379,9 +380,14 @@ class Timeline extends Control:
 	var _marker_drag_view := {}
 	var select_group_on_click := true
 	var focus_on_click := true
+	var follow_selection := true
 	var select_layer_on_click := true
 	var _double_band_press := false
 	var show_waveform := true
+	enum PreviewClick { OFF = -1, STOP, PAUSE, SEEK }
+	var preview_click := PreviewClick.STOP
+	var show_tempo := false
+	var tempo := preload("cutscene_tempo_grid.gd").new()
 	var absolute_waveform := false
 	var hide_waveform_name := false
 	var follow_band_name := false
@@ -537,6 +543,10 @@ class Timeline extends Control:
 	# 縮小時に見えた範囲は、再拡大してもスクロールで戻れる。
 	func scroll_length() -> float:
 		var end := maxf(workbench._memo_extent, workbench.shot.get("duration", 0.0))
+		if show_tempo and workbench.shot.has("tempo_grid"):
+			var items: Array = workbench.shot.tempo_grid
+			if not items.is_empty():
+				end = maxf(end, items.back().start + 1.0 / FPS)
 		return maxf(_visible_duration(), maxf(_extent, end))
 
 
@@ -762,7 +772,7 @@ class Timeline extends Control:
 		if point.x < LABELS or point.y >= MARKER_BOTTOM:
 			return false
 		return (point.y < HEADER and absf(pixel(workbench.time) - point.x) <= MARKER_HIT) \
-			or (point.y >= MARKER_TOP and _marker_at(point.x) >= 0)
+			or (point.y >= MARKER_TOP and (_marker_at(point.x) >= 0 or tempo.hit(self, point.x) >= 0))
 
 
 	func _layer_label(layer: int) -> String:
@@ -1176,7 +1186,8 @@ class Timeline extends Control:
 			if point.x < LABELS:
 				preload("cutscene_scene_heading.gd").open(workbench)
 			else:
-				preload("cutscene_ruler_menu.gd").open(self, point.x, _marker_at(point.x) if point.y - _scroll_y() >= MARKER_TOP else -1)
+				var bottom := point.y - _scroll_y() >= MARKER_TOP
+				preload("cutscene_ruler_menu.gd").open(self, point.x, _marker_at(point.x) if bottom else -1, tempo.hit(self, point.x) if bottom else -1)
 			return true
 		var row := _row_data(point)
 		if row.is_empty() or not String(row.prop).is_empty():
@@ -1243,6 +1254,23 @@ class Timeline extends Control:
 					accept_event()
 					workbench._navigation.enter(workbench, target)
 					return
+		if workbench._playing and preview_click != PreviewClick.OFF and workbench._display == 0 and event is InputEventMouseButton \
+				and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and event.position.x >= LABELS:
+			grab_focus()
+			match preview_click:
+				PreviewClick.STOP:
+					workbench._stop_preview()
+				PreviewClick.PAUSE:
+					workbench.pause()
+					ObjectSelection.follow(workbench, workbench.time)
+				PreviewClick.SEEK:
+					workbench.pause()
+					workbench.seek_display(frame_range._frame(self, time_at(event.position.x)) / FPS)
+			accept_event()
+			return
+		if workbench._display == 0 and tempo.handle(self, event):
+			accept_event()
+			return
 		if workbench._display == 0 and _points.handle(self, event):
 			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 				workbench._layer_cursor = -1
@@ -1391,7 +1419,7 @@ class Timeline extends Control:
 				if head_y < HEADER:
 					dragging = event.position.x >= LABELS
 					if dragging:
-						workbench.seek(_cursor_time(event, true))
+						workbench.seek_display(_cursor_time(event, true))
 					accept_event()
 					return
 				var hit := _band_hit(event.position)
@@ -1426,7 +1454,7 @@ class Timeline extends Control:
 						workbench.select_track(row.track)
 				dragging = event.position.x >= LABELS
 			if dragging:
-				workbench.seek(_cursor_time(event, event.pressed))
+				workbench.seek_display(_cursor_time(event, event.pressed))
 			if not event.pressed:
 				dragging = false
 			accept_event()
@@ -1445,7 +1473,7 @@ class Timeline extends Control:
 			queue_redraw()
 			accept_event()
 		elif event is InputEventMouseMotion and dragging:
-			workbench.seek(_cursor_time(event, false))
+			workbench.seek_display(_cursor_time(event, false))
 			accept_event()
 
 
@@ -1604,6 +1632,7 @@ class Timeline extends Control:
 
 
 	func cancel_marker_drag() -> void:
+		tempo.dragging = -1
 		_box_from = Vector2.INF
 		if not _band_id.is_empty():
 			queue_redraw()
@@ -1764,6 +1793,8 @@ class Timeline extends Control:
 		# 帯の上から目盛りを描き、縦スクロールしても目印と時刻を上端に保つ。
 		draw_set_transform(Vector2(0, _scroll_y()))
 		_draw_clock(font, last)
+		if workbench._display == 0:
+			tempo.draw(self, last)
 		_draw_markers(font)
 		_draw_frame_cursor()
 		if band_row >= 0 and not _band_snap.is_empty():
@@ -2433,6 +2464,7 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	for candidate: Dictionary in _composition_choices:
 		_composition_labels[[candidate.event, candidate.node]] = candidate.label
 	_playing = false
+	_play_start = -1.0
 	set_process(false)
 	_play.text = "▶"
 	_canvas.present(_resolved_preview())
@@ -2731,7 +2763,15 @@ func _restore_scene_view(view: Dictionary) -> void:
 	_refresh_markers()
 
 
+# 表示位置を明示的に移す操作だけを追従させる。履歴の復元・編集後の再描画は対象外。
+func seek_display(seconds: float, clear_selection := false) -> void:
+	seek(seconds)
+	ObjectSelection.follow(self, time, clear_selection)
+
+
 func seek(seconds: float) -> void:
+	if not _playing:
+		_play_start = -1.0
 	var duration := float(shot.get("duration", 0))
 	time = clampf(seconds, 0, duration)
 	_preview_stops.clear()
@@ -2955,7 +2995,7 @@ func _select_marker(index: int) -> void:
 	pause()
 	_refresh_markers()
 	if not _outside_memo(markers[index]):
-		seek(float(markers[index].time))
+		seek_display(float(markers[index].time))
 
 
 func _mark_current_frame() -> void:
@@ -3110,7 +3150,7 @@ func _markers_changed(label: String, before: Dictionary) -> void:
 # 目印のフレーム表示と同じ60フレーム/秒を使う。再生中の操作は一時停止してから移動する。
 func _step_timeline_frame(direction: int) -> void:
 	pause()
-	seek(time + float(direction) / MARKER_FPS)
+	seek_display(time + float(direction) / MARKER_FPS)
 
 
 # 境界と現在の選択を、その場で読める操作の説明に反映する。
@@ -3168,7 +3208,7 @@ func seek_text(text: String) -> bool:
 		_show_track_status("場面の長さ（%.2f 秒）より後には移れません。" % duration)
 		return false
 	pause()
-	seek(seconds)
+	seek_display(seconds, true)
 	_timeline.reveal_time(seconds)
 	_timeline.queue_redraw()
 	_show_track_status("")
@@ -3250,6 +3290,21 @@ func _sync_preview_choice() -> void:
 		"selected": int(_preview_hold.get("pick", -1)) if not _preview_hold.is_empty() else -1})
 
 
+func _stop_preview() -> void:
+	if _play_start < 0.0 or shot.is_empty():
+		return
+	_set_playing(false)
+	seek(_play_start)
+	_timeline.reveal_time(time)
+
+
+func _play_stop() -> void:
+	if _playing:
+		_stop_preview()
+	else:
+		_toggle()
+
+
 func _toggle() -> void:
 	if _playing and _preview_clock.waiting:
 		_release_preview_wait()
@@ -3257,12 +3312,17 @@ func _toggle() -> void:
 		return
 	if not _playing and time >= shot.duration:
 		seek(0.0)
-	_set_playing(not _playing)
+	if _playing:
+		pause()
+		ObjectSelection.follow(self, time)
+		return
+	_set_playing(true)
 	_render_time()
 
 
 func _set_playing(enabled: bool) -> void:
 	if enabled and not _playing:
+		_play_start = time
 		follow_suspended = false
 	_playing = enabled
 	_play.text = "Ⅱ" if _playing else "▶"
@@ -10152,7 +10212,7 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 			_step_timeline_frame(-1 if event.keycode == KEY_LEFT else 1)
 		KEY_HOME, KEY_END:
 			pause()
-			seek(0.0 if event.keycode == KEY_HOME else float(shot.duration))
+			seek_display(0.0 if event.keycode == KEY_HOME else float(shot.duration))
 		KEY_F2:
 			if _display != 0 or not _key_selection.is_empty() or _command_track().is_empty() or _command_track().get("locked", false):
 				return false
@@ -10191,7 +10251,10 @@ func _panel_key_input(event: InputEvent, viewport: Viewport) -> void:
 			viewport.set_input_as_handled()
 			return
 		if event.keycode == KEY_SPACE and not _play.disabled:
-			_toggle()
+			if _playing and _preview_clock.waiting:
+				_toggle()
+			else:
+				_play_stop()
 			viewport.set_input_as_handled()
 			return
 	if not event.is_command_or_control_pressed() or event.alt_pressed:

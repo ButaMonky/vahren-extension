@@ -44,6 +44,8 @@ func setup(editor: Control) -> void:
 	add_child(preload("cutscene_common_ops.gd").create(board), false, Node.INTERNAL_MODE_BACK)
 	actions = {
 		AUX_BARS: _toggle_aux_bars,
+		"グリッド(BPM)の表示": _toggle_tempo,
+		"現在のシーンのグリッド(BPM)を設定": _tempo_settings,
 		"現在のフレームに" + BlankMenu.MEDIA: _add_current.bind(BlankMenu.MEDIA),
 		"現在のフレームに" + BlankMenu.FILTER: _add_current.bind(BlankMenu.FILTER),
 		SET_START: _range_command.bind(SET_START), SET_END: _range_command.bind(SET_END),
@@ -68,12 +70,12 @@ func setup(editor: Control) -> void:
 		"オブジェクトのグループ化": board._group_bands.bind(false), "オブジェクトのグループ解除": board._group_bands.bind(true),
 		"オブジェクトにフィルタ効果を追加": _effects, "元に戻す": board.undo_edit, "やり直し": board.redo_edit,
 		"次のフレームに移動": board._step_timeline_frame.bind(1), "前のフレームに移動": board._step_timeline_frame.bind(-1),
-		"先頭のフレームに移動": board.seek.bind(0.0), "最後のフレームに移動": _last_frame,
+		"先頭のフレームに移動": board.seek_display.bind(0.0), "最後のフレームに移動": _last_frame,
 		"次のマークに移動": board._jump_marker.bind(1), "前のマークに移動": board._jump_marker.bind(-1),
 		"現在のフレームをマーク": board._mark_current_frame, "指定時間に移動": board._focus_seek,
 		"ズームイン": _preview_step.bind(11), "ズームアウト": _preview_step.bind(9),
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
-		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
+		"音声波形の表示": _waveform, "プレビュー再生・停止": board._play_stop, "プレビュー再生・一時停止": board._toggle
 	}
 	for slot in ["A", "B", "C", "D"]:
 		actions["カスタムフレーム次移動" + slot] = _custom_jump.bind(slot, 1)
@@ -150,7 +152,7 @@ func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
 			menu.add_submenu_node_item(label, child)
 		elif PREVIEW_SIZES.has(label):
 			menu.add_radio_check_item(label, command)
-		elif label in ["音声波形の表示", ANCHOR_LOCK] or SWITCHES.has(label):
+		elif label in ["音声波形の表示", "グリッド(BPM)の表示", ANCHOR_LOCK] or SWITCHES.has(label):
 			menu.add_check_item(label, command)
 		else:
 			menu.add_item(label, command)
@@ -226,6 +228,8 @@ func _refresh(menu: PopupMenu) -> void:
 			menu.set_item_checked(i, _available(command) and board._anchor_locks.has(_anchor_target().id))
 		if command == AUX_BARS:
 			menu.set_item_checked(i, board._transport_bar.visible)
+		if command == "グリッド(BPM)の表示":
+			menu.set_item_checked(i, board._timeline.show_tempo)
 		if command == "音声波形の表示":
 			menu.set_item_checked(i, board._timeline.show_waveform)
 
@@ -349,7 +353,7 @@ func _effects() -> void:
 
 
 func _last_frame() -> void:
-	board.seek(maxf(0.0, (ceili(board.shot.duration * board.MARKER_FPS - 0.00001) - 1) / float(board.MARKER_FPS)))
+	board.seek_display(maxf(0.0, (ceili(board.shot.duration * board.MARKER_FPS - 0.00001) - 1) / float(board.MARKER_FPS)))
 
 
 func _toggle_aux_bars() -> void:
@@ -399,16 +403,17 @@ func _zoom(factor: float) -> void:
 	line.queue_redraw()
 
 
+func _toggle_tempo() -> void:
+	BlankMenu._toggle(board._timeline, "show_tempo")
+
+
+func _tempo_settings() -> void:
+	board._timeline.tempo.settings(board)
+
+
 func _waveform() -> void:
 	board._timeline.show_waveform = not board._timeline.show_waveform
 	board._timeline.queue_redraw()
-
-
-func _play_stop() -> void:
-	if board._playing:
-		board._preview_row._stop()
-	else:
-		board._toggle()
 
 
 func _curve_settings() -> void:

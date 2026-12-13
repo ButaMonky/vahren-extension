@@ -1,13 +1,17 @@
 # レイヤー編集の空白メニュー。順序は AviUtl2 2.1.21a の実機記録。
 extends RefCounted
 
+const Insert := preload("cutscene_insert_frames.gd")
 const RangeCut := preload("cutscene_range_cut.gd")
 const Selection := preload("cutscene_object_selection.gd")
 const MENU := "res://scripts/strategy/cutscene_blank_menu.json"
 const MEDIA := "メディアオブジェクトを追加"
 const FILTER := "フィルタオブジェクトを追加"
 const OPTIONS := "オプション"
+const CLICK := "プレビュー再生をクリックで停止"
 const SWITCHES := {
+	"選択オブジェクトの追従": "follow_selection",
+	"グリッド(BPM)の表示": "show_tempo",
 	"シングルクリックでオブジェクトをフォーカス(レイヤー)": "focus_on_click",
 	"オブジェクトのクリック時にレイヤーを選択": "select_layer_on_click",
 	"スクロールバーを上側に表示": "scrollbar_above",
@@ -76,8 +80,17 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 		if entry is Array:
 			var child := PopupMenu.new()
 			var branch := label if parent.is_empty() else parent
-			_fill(child, entry[1], branch, board, layer, at, can_place)
+			if label == CLICK:
+				for mode in entry[1].size():
+					child.add_radio_check_item(entry[1][mode])
+					child.set_item_checked(mode, mode == board._timeline.preview_click)
+				child.index_pressed.connect(_preview_click.bind(board._timeline))
+			else:
+				_fill(child, entry[1], branch, board, layer, at, can_place)
 			menu.add_submenu_node_item(label, child)
+			if label == CLICK:
+				menu.set_item_as_checkable(index, true)
+				menu.set_item_checked(index, board._timeline.preview_click != board._timeline.PreviewClick.OFF)
 			if label == "オブジェクト選択":
 				menu.set_item_disabled(index, not Selection.available(board, Selection.Mode.ALL))
 			continue
@@ -88,13 +101,17 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 			action = _toggle.bind(board._timeline, SWITCHES[label])
 		else:
 			menu.add_item(label)
-			if parent == MEDIA and TRACKS.has(label) and can_place:
+			if label == "グリッド(BPM)の設定":
+				action = board._timeline.tempo.settings.bind(board)
+			elif parent == MEDIA and TRACKS.has(label) and can_place:
 				if label != "シーン" or not board._available_compositions().is_empty():
 					action = board._add_at_layer.bind(TRACKS[label], layer, at)
 			elif parent == "オブジェクト選択" and Selection.COMMANDS.has(label):
 				var mode: int = Selection.COMMANDS[label]
 				if Selection.available(board, mode):
 					action = Selection.apply.bind(board, mode)
+			elif parent.is_empty() and label == Insert.COMMAND and board._display == 0:
+				action = Insert.open.bind(board, at)
 			elif parent.is_empty() and RangeCut.COMMANDS.has(label) and RangeCut.available(board):
 				action = RangeCut.apply.bind(board, label)
 			elif parent.is_empty() and label == "貼り付け" and board._last_copy_was_bands and not board._band_clipboard.is_empty():
@@ -103,6 +120,10 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 		if action.is_valid():
 			menu.set_item_metadata(index, action)
 	menu.index_pressed.connect(_activate.bind(menu))
+
+
+static func _preview_click(index: int, line: Control) -> void:
+	line.preview_click = line.PreviewClick.OFF if line.preview_click == index else index
 
 
 static func _activate(index: int, menu: PopupMenu) -> void:
@@ -115,4 +136,7 @@ static func _activate(index: int, menu: PopupMenu) -> void:
 
 static func _toggle(line: Control, property: String) -> void:
 	line.set(property, not line.get(property))
+	if property == "show_tempo":
+		line.tempo.dragging = -1
+		line.clamp_view()
 	line.queue_redraw()
