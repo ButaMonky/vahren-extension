@@ -2528,7 +2528,10 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 		for id in a["defenders"]:
 			if id not in waiting and not persons[id].get("fled", false) and not grown is Dictionary:
 				_gain_exp(persons[id])
-		if timed_out:
+		if timed_out and bool(res.get("mutual", false)):
+			# 相打ち（#1791）：扱いは時間切れと同じ（守り側の勝ち）。記録の文言だけ分ける。
+			add_log("%s は %s で守り側と相打ちになり、拠点を取れなかった" % [faction_name(a["attacker"]), tname])
+		elif timed_out:
 			add_log("%s は時間切れで %s から引き上げた" % [faction_name(a["attacker"]), tname])
 		else:
 			add_log("%s は %s の守りを破れなかった" % [faction_name(a["attacker"]), tname])

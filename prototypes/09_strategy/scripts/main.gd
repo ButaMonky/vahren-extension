@@ -615,8 +615,9 @@ func _mutual_destruction() -> bool:
 
 
 # 勝敗の値と青・赤の生き残りの数から、相打ちかを決める（画面なしの試験からも呼べるよう static）。
+#   決まりそのものは BattleTime に1か所だけ置き、戦略へ返す戦闘結果（strategy_battle.gd）と共有する（#1791）。
 static func is_mutual_destruction(winner: int, alive_blue: int, alive_red: int) -> bool:
-	return winner == BattleTime.TIMEOUT_WINNER and alive_blue == 0 and alive_red == 0
+	return BattleTime.is_mutual_destruction(winner, alive_blue, alive_red)
 
 
 # 戦略から来た戦闘の決着の文言（[Enter] の案内は呼ぶ側で足す）。

@@ -1792,11 +1792,17 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 		_record_story_battle(at["to"], won, withdrew, timed_out, signals, people, choices)
 	if won:
 		Audio.stinger("fanfare", {"sync": "beat"})
+	# 相打ち（両軍が同じ刻みに全滅、#1791）は時間切れと同じく守り側の勝ち。文言だけ分ける。
+	var mutual := timed_out and bool(res.get("mutual", false))
 	var verdict := "勝利！" if won else "敗北……"
-	if timed_out:
+	if mutual:
+		verdict = "相打ち　防衛成功" if won else "相打ち　攻め側は拠点を取れず"
+	elif timed_out:
 		verdict = "時間切れ　防衛成功" if won else "時間切れ　攻め側は引き上げ"
 	var vb := _open_dialog(verdict + "　%s の戦い" % core.bases[at["to"]]["name"], 760)
-	if timed_out:
+	if mutual:
+		_label(vb, "両軍が同時に全滅しました。守り側の勝ちとなり、攻め側は拠点を取れません。", 20, Color(1, 0.85, 0.65))
+	elif timed_out:
 		_label(vb, "守り側が拠点を維持し、攻め側の生存兵は出撃元へ戻りました。", 20, Color(1, 0.85, 0.65))
 	elif res.get("retreat", false):
 		_label(vb, "退却しました", 20, Color(1, 0.7, 0.6))
