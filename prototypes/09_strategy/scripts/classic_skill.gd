@@ -32,7 +32,7 @@ const FIELDS := [
 	["h", "高さ（px）", "num", 2, "絵と当たりの四角の高さ"],
 	["a", "不透明度", "num", 2, "0〜255"],
 	["time", "続く時間（コマ）", "num", 2, "このコマ数で消える"],
-	["homing", "追いかける", "mixed", 2, "目標へ向きを変えながら飛ぶ"],
+	["homing", "追いかける", "mixed", 2, "目標へ向きを変えながら飛ぶ（1コマの度。on＝すぐ向き直る、origin＝撃ち手へ戻る。速さ 0 なら撃ち手にくっつく：fix＝ずれを保つ、hold＝撃ち手の向きへ）"],
 	["bom", "範囲に当たる", "bool", 2, "当たりの四角の中の全員に当たる"],
 	["mp", "使う魔力", "num", 2, "足りないと使えない"],
 	["image", "絵", "text", 2, "弾の絵の名前"],
@@ -92,6 +92,7 @@ const FIELDS := [
 	# 段階4 動きの型
 	["movetype", "動きの型", "text", 4, "省略＝まっすぐ、drop＝目標に落ちる（speed が負なら上がる）、throw＝放物線で投げる、arc＝半円で飛ぶ、circle＝撃ち手のまわりを回る、swing＝撃ち手を軸に振る"],
 	["drop_degree", "落ちる角度（度）", "num", 4, "drop の落ちてくる向きを真上からずらす（見た目だけ）"],
+	["drop_degree2", "落ちる向きの乱数の端", "num", 4, "0 でなければ drop_degree〜これの乱数を1発ごとに使う（原作 0x549AF4）"],
 	["slide", "撃ち手が滑る距離（px）", "num", 4, "技を使ったとき撃ち手が滑る。正＝目標の側、負＝反対。slide_stamp が無ければ元の所へ戻る"],
 	["slide_speed", "滑る速さ（px/コマ）", "num", 4, "省略は4"],
 	["slide_delay", "滑り始めの遅れ（コマ）", "num", 4, ""],
@@ -108,14 +109,16 @@ const FIELDS := [
 	["ground", "地面に置く", "mixed", 4, "見た目（#1689）"],
 	["collision", "相殺されたときの部品", "refs", 4, "この弾が相殺されて消えるときに、その所から出す部品"],
 	["homing2", "向きを直す強さ（度）", "num", 4, "start_degree でずらした向きから、目標へ1コマにこの角度まで直す。向きが合ったらまっすぐ"],
+	["start_degree_fix", "向きを直し始めるコマ", "num", 4, "homing2 で向きを直し始めるまでのコマ数（原作 0x54D03F）"],
+	["start_degree_turnunit", "撃ち手を向ける", "bool", 4, "弾を出すとき撃ち手を弾の向きへ向ける（原作 0x548C65）"],
 	# 段階4 見た目
 	["resize_interval", "大きさを変える間隔（コマ）", "num", 4, ""],
 	["resize_a", "不透明度の変化", "num", 4, ""],
 	["resize_w", "幅の変化", "num", 4, ""],
 	["resize_h", "高さの変化", "num", 4, ""],
 	["resize_s", "速さの変化", "num", 4, "1回に足す速さ（px/コマ）"],
-	["resize_x", "横位置の変化", "num", 4, ""],
-	["resize_y", "縦位置の変化", "num", 4, ""],
+	["resize_x", "幅の変化（別名）", "num", 4, "resize_w と同じ（0 でなければこちらが勝つ。原作 0x59D7E1）"],
+	["resize_y", "高さの変化（別名）", "num", 4, "resize_h と同じ（0 でなければこちらが勝つ）"],
 	["resize_start", "変化の始まり（コマ）", "num", 4, ""],
 	["resize_reverse", "変化を折り返す（コマ）", "mixed", 4, "このコマ数ごとに増やす・減らすを入れ替える"],
 	["resize_w_start", "幅の変化の始まり（コマ）", "num", 4, ""],
@@ -314,7 +317,7 @@ const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next"
 # C++ の add_classic_part にそのまま渡す数・真偽の欄（段階2で効くもの）。
 const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", "h", "time", "homing", "hard",
 	"wait_time", "next_interval", "rush", "rush_interval", "rush_degree", "rush_random_degree", "start_degree",
-	"start_random_degree", "mp", "delay", "gun_delay", "random_space_min", "random_space", "wait_time2", "start_degree_type", "a", "height", "drop_degree", "homing2",
+	"start_random_degree", "mp", "delay", "gun_delay", "random_space_min", "random_space", "wait_time2", "start_degree_type", "start_degree_fix", "a", "height", "drop_degree", "drop_degree2", "homing2",
 	"circle_radius", "circle_spin", "throw_max", "resize_interval", "resize_start", "resize_reverse",
 	"resize_w", "resize_w_start", "resize_w_min", "resize_w_max", "resize_h", "resize_h_start", "resize_h_min",
 	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
@@ -323,7 +326,9 @@ const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", 
 const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
 # 原作の yorozu の名前 → 同じ意味の欄（#1585。公開の説明：movetype circle の type・radius、throw の thm）。
 const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
-const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward", "send_target", "joint_skill"]
+# 原作の homing の言葉 → 度（#1915）
+const HOMING_WORDS := {"on": 180, "fix": 1810, "hold": 3610, "origin": -180, "off": 0}
+const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit"]
 # 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
 const WEAPON_TAG_BASE := 1000
 const PX_PER_TILE := 32.0
@@ -400,6 +405,18 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	# homing（#1915、原作 0x59B2FB）：on＝180、fix＝1810、hold＝3610、origin＝−180（度）。
+	var homing_word := str(part.get("homing", ""))
+	if HOMING_WORDS.has(homing_word):
+		out["homing"] = HOMING_WORDS[homing_word]
+	if str(part.get("center", "")) == "end":
+		out["center_end"] = true
+	# resize_x・resize_y（#1915、原作 0x59D7E1）：resize_w・resize_h と同じ欄の別名。0 でなければこちらが勝つ。
+	for pair: Array in [["x", "w"], ["y", "h"]]:
+		for suffix: String in ["", "_start", "_min", "_max"]:
+			var alias: Variant = part.get("resize_%s%s" % [pair[0], suffix])
+			if (alias is int or alias is float) and float(alias) != 0.0:
+				out["resize_%s%s" % [pair[1], suffix]] = alias
 	# 技中移動力（#1877）。原作：slow_per の off＝遅くしない（100%）、on＝止まる。slow_time の off＝遅くしない。
 	var slow_per: Variant = part.get("slow_per")
 	if slow_per is int or slow_per is float:

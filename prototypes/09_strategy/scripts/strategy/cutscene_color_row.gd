@@ -1,4 +1,4 @@
-# 色コード、見本、RGBをオブジェクト設定の1行に収める。
+# 色コード、見本、RGBをオブジェクト設定の1行に収める。色は RGB だけを見せる（半透明は物の不透明度で決める）。
 extends Button
 
 var presets := MenuButton.new()
@@ -15,7 +15,7 @@ func _init() -> void:
 	clip_text = true
 	code_button.name = &"StoryColorCode"
 	code_button.accessibility_name = "カラーコードを入力"
-	code_button.tooltip_text = "カラーコードを入力（RRGGBB または RRGGBBAA）"
+	code_button.tooltip_text = "カラーコードを入力（RRGGBB）"
 	code_button.mouse_default_cursor_shape = Control.CURSOR_IBEAM
 	code_button.flat = true
 	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
@@ -45,7 +45,7 @@ func show_value(value: String) -> void:
 	sample = next
 	code = "#" + sample.to_html(false)
 	rgb = "%d,%d,%d" % [sample.r8, sample.g8, sample.b8]
-	tooltip_text = "#%s  RGB %s  α %d" % [sample.to_html(), rgb, sample.a8]
+	tooltip_text = "%s  RGB %s" % [code, rgb]
 	accessibility_name = tooltip_text
 	queue_redraw()
 
@@ -121,10 +121,6 @@ func _draw() -> void:
 	draw_string(font, Vector2(0, 16), code, HORIZONTAL_ALIGNMENT_CENTER, width - 14, 12)
 	var chip := Rect2(width + 22 + gap, 0, 22, 22)
 	draw_rect(chip, Color("909090"))
-	if sample.a < 1.0:
-		for i in 16:
-			var tile := Vector2(i % 4, i / 4)
-			draw_rect(Rect2(chip.position + Vector2.ONE + tile * 5, Vector2(5, 5)), Color("777777") if (i + i / 4) % 2 else Color("bbbbbb"))
-	draw_rect(chip.grow(-1), sample)
+	draw_rect(chip.grow(-1), Color(sample, 1))
 	var start := chip.end.x + gap
 	draw_string(font, Vector2(start, 16), rgb, HORIZONTAL_ALIGNMENT_LEFT, size.x - start, 12)

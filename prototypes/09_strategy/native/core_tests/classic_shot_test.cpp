@@ -661,6 +661,69 @@ int main() {
 		const ClassicShot homing = child_of(false, false, 5);
 		CHECK(homing.target == 0, "#1905 次の部品に homing があれば目標を渡す");
 	}
+	{   // #1915 homing：速さ 0 の弾は撃ち手にくっつく。fix はずれを保ち、hold は撃ち手の向きへ。origin は撃ち手へ戻る。
+		struct MoveWorld : FakeWorld { Vec2 unit_facing(int) const override { return Vec2(0, 1); } };
+		const auto stuck = [](float homing, bool end) {
+			ClassicPart p = missile(0, 0); p.time = 20; p.homing = homing; p.damage = -2; p.h = 40; p.center_end = end;
+			p.start_degree_type = 1;
+			ClassicBook b = one(p);
+			MoveWorld w; w.units.push_back({Vec2(100, 100), 0}); w.units.push_back({Vec2(300, 100), 1});
+			ClassicRunner r; r.cast(b, 0, 0, 0, Vec2(110, 100), Vec2(300, 100), 1, w);
+			run(b, w, r, 2);
+			w.units[0].p = Vec2(200, 200);   // 撃ち手が動く
+			run(b, w, r, 2);
+			return r.shots.empty() ? Vec2(-1, -1) : r.shots[0].pos;
+		};
+		const Vec2 on = stuck(180, false);
+		CHECK(std::fabs(on.x - 200) < 0.01f && std::fabs(on.y - 200) < 0.01f, "#1915 on：撃ち手の中心について行く");
+		const Vec2 fix = stuck(1810, false);
+		CHECK(std::fabs(fix.x - 210) < 0.01f && std::fabs(fix.y - 200) < 0.01f, "#1915 fix：出たときのずれ（右 10）を保つ");
+		const Vec2 hold = stuck(3610, false);
+		CHECK(std::fabs(hold.x - 200) < 0.01f && std::fabs(hold.y - 210) < 0.01f, "#1915 hold：ずれの長さだけ撃ち手の向き（下）へ");
+		const Vec2 end = stuck(180, true);
+		CHECK(std::fabs(end.x - 220) < 0.01f && std::fabs(end.y - 200) < 0.01f, "#1915 center=end：絵の向きへ h の半分前");
+		ClassicPart back = missile(5, 0); back.time = 30; back.homing = -180; back.damage = -2; back.start_degree_type = 1;
+		ClassicBook bb = one(back);
+		FakeWorld w; w.units.push_back({Vec2(0, 0), 0}); w.units.push_back({Vec2(100, 0), 1});
+		ClassicRunner r; r.cast(bb, 0, 0, 0, Vec2(50, 0), Vec2(100, 0), 1, w);
+		run(bb, w, r, 3);
+		CHECK(!r.shots.empty() && r.shots[0].dir.x < -0.99f, "#1915 origin：撃ち手の方へ向き直る");
+	}
+	{   // #1915 start_degree_fix：homing2 はそのコマまで向きを直さない。
+		ClassicPart p = missile(10, 0); p.start_degree = 60; p.start_degree_type = 1; p.homing2 = 10; p.time = 100; p.damage = -2;
+		p.start_degree_fix = 5;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units.push_back({Vec2(0, 0), 0}); w.units.push_back({Vec2(1000, 0), 1});
+		ClassicRunner r; r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(1000, 0), 1, w);
+		run(b, w, r, 4);
+		const Vec2 early = r.shots[0].dir;
+		run(b, w, r, 4);
+		CHECK(std::fabs(early.y + 0.866f) < 0.01f && r.shots[0].dir.y > early.y + 0.1f, "#1915 start_degree_fix 5：5コマ目まで直さず、その後直す");
+	}
+	{   // #1915 start_degree_turnunit：弾を出すとき撃ち手をその向きへ向ける。
+		struct TurnWorld : FakeWorld { Vec2 faced; void turn_unit(int, Vec2 d) override { faced = d; } };
+		ClassicPart p = missile(10, 0); p.time = 5; p.start_degree_turnunit = true; p.start_degree_type = 1;
+		ClassicBook b = one(p);
+		TurnWorld w; w.units.push_back({Vec2(0, 0), 0});
+		ClassicRunner r; r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(0, 100), -1, w);
+		CHECK(w.faced.y > 0.99f, "#1915 start_degree_turnunit：撃ち手を弾の向き（下）へ向ける");
+	}
+	{   // #1919 drop_degree2：落ちる向きは drop_degree〜drop_degree2 の乱数。
+		ClassicPart p = missile(5, 0); p.time = 5; p.drop_degree = 10; p.drop_degree2 = 50;
+		ClassicBook b = one(p);
+		FakeWorld w;
+		float lo = 999, hi = -999;
+		for (int k = 0; k < 100; k++) {
+			ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), -1, w);
+			const ClassicShot &s = r.shots.empty() ? r.pending[0] : r.shots[0];
+			lo = std::min(lo, s.drop_degree); hi = std::max(hi, s.drop_degree);
+		}
+		CHECK(lo >= 10.0f && hi <= 50.0f && hi - lo > 20.0f, "#1919 drop_degree2：10〜50 度の乱数");
+		ClassicPart q = missile(5, 0); q.time = 5; q.drop_degree = 30;
+		ClassicBook bq = one(q);
+		ClassicRunner rq; rq.cast(bq, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), -1, w);
+		CHECK((rq.shots.empty() ? rq.pending[0] : rq.shots[0]).drop_degree == 30.0f, "#1919 drop_degree2 が無ければ drop_degree のまま");
+	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;
 }
