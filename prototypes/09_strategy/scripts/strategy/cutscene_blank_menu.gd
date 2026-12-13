@@ -1,6 +1,7 @@
 # レイヤー編集の空白メニュー。順序は AviUtl2 2.1.21a の実機記録。
 extends RefCounted
 
+const RangeCut := preload("cutscene_range_cut.gd")
 const Selection := preload("cutscene_object_selection.gd")
 const MENU := "res://scripts/strategy/cutscene_blank_menu.json"
 const MEDIA := "メディアオブジェクトを追加"
@@ -69,6 +70,8 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 				var mode: int = Selection.COMMANDS[label]
 				if Selection.available(board, mode):
 					action = Selection.apply.bind(board, mode)
+			elif parent.is_empty() and RangeCut.COMMANDS.has(label) and RangeCut.available(board):
+				action = RangeCut.apply.bind(board, label)
 			elif parent.is_empty() and label == "貼り付け" and board._last_copy_was_bands and not board._band_clipboard.is_empty():
 				action = board._paste_at_layer.bind(layer, at)
 		menu.set_item_disabled(index, not action.is_valid())

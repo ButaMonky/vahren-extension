@@ -4656,7 +4656,8 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 		}
 		return false;
 	}
-	if (profile >= 0 && !can_attack(u, o, lunge, false, profile)) return false;
+	// 自分の技（profile < 0）も届く距離を見る（#1815：ほかの技だけが届くときに、届かない自分の技を撃っていた）。
+	if (!can_attack(u, o, lunge, false, profile)) return false;
 	const float distance = (u.pos * CLASSIC_PX).distance_to(o.pos * CLASSIC_PX);
 	if (t.classic_range_min > 0.0f && distance < t.classic_range_min) return false;
 	if (entry.special > 0) {
