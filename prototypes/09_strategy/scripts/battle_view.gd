@@ -818,9 +818,12 @@ class HealLayer extends Node2D:
 
 
 # 台詞の窓（#1805・#1818）：原作の BattleMsg に合わせる（研究リポジトリ REF_SIMPLE_BATTLE_ENGINE §23）。
-# 画面の下の端・横の中央に、顔の絵 96×96（端をぼかす）とその右に文字を出す。窓の地は透明。
+# 話すユニットの所に、顔の絵 96×96（端をぼかす）とその右に文字を出し、ユニットについていく（#1858）。窓の地は透明。
+#   原作の置き方（0x404170）は「親の矩形の横の中央・下の端」。作者が見つけた原作の動画では顔がユニットの上に出るので、
+#   親の矩形をユニットとみなし、窓の横の中央をユニットの足元に、窓の下の端を足元に合わせる。ほかのユニットより前に描く。
+#   大きさは画面の px のまま（拡大しても変えない）。倒れたユニットは最後にいた所に出す。
 # 中央から 16 コマで大きくなり、frames コマ出て、32 コマで小さく薄くなって消える。窓は最大 24 個で、同じ人の窓は使い直す。
-# 1 コマ＝1/60 秒（仮。原作で戦闘の 1 コマか描く 1 回かは未確認）。重なりは上へ積む（仮）。
+# 1 コマ＝1/60 秒（仮。原作で戦闘の 1 コマか描く 1 回かは未確認）。
 class LineLayer extends Node2D:
 	const FPS := 60.0
 	const GROW := 16
@@ -846,8 +849,16 @@ class LineLayer extends Node2D:
 				break
 		if windows.size() >= MAX:
 			windows.remove_at(0)
-		windows.append({"unit": unit, "text": text, "face": face, "frames": maxi(1, frames), "age": 0.0})
+		windows.append({"unit": unit, "text": text, "face": face, "frames": maxi(1, frames), "age": 0.0, "at": _unit_screen(unit, Vector2.ZERO)})
 		queue_redraw()
+
+	# ユニットの足元の画面の位置。倒れていれば前の位置のまま。
+	func _unit_screen(unit: int, fallback: Vector2) -> Vector2:
+		if view == null or view.sim == null or unit < 0 or unit >= view.sim.n:
+			return fallback
+		if fallback != Vector2.ZERO and view.sim.alive[unit] == 0:
+			return fallback
+		return view.get_global_transform_with_canvas() * Vector2(view.foot_of(unit))
 
 	func advance(delta: float) -> void:
 		if windows.is_empty():
@@ -886,9 +897,7 @@ class LineLayer extends Node2D:
 		if windows.is_empty():
 			return
 		var font := ThemeDB.fallback_font
-		var screen := get_viewport_rect().size
-		var bottom := screen.y - 8.0
-		for i in range(windows.size() - 1, -1, -1):
+		for i in windows.size():
 			var w: Dictionary = windows[i]
 			var age := float(w.age)
 			var frames := float(w.frames)
@@ -900,8 +909,8 @@ class LineLayer extends Node2D:
 				var over := age - frames - GROW
 				scale = maxf(0.0, 1.0 - over / GROW)
 				alpha = clampf((383.0 - over * 8.0) / 255.0, 0.0, 1.0)
-			var center := Vector2(screen.x * 0.5, bottom - HEIGHT * 0.5)
-			bottom -= HEIGHT
+			w.at = _unit_screen(int(w.unit), w.at)
+			var center: Vector2 = w.at - Vector2(0.0, HEIGHT * 0.5)
 			if scale <= 0.0:
 				continue
 			draw_set_transform(center, 0.0, Vector2(scale, scale))
