@@ -158,6 +158,7 @@ var _audio_source_end_info: Label
 var _audio_source_end_jump: Button
 var _audio_source_end_at := -1.0
 var _canvas: Control
+var _preview_stage: Control
 var _timeline: Timeline
 var _fields: VBoxContainer
 var _property_rows := {}
@@ -2193,14 +2194,14 @@ func _ready() -> void:
 	_panel_layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(_panel_layout)
 	var bottom := VBoxContainer.new()
-	var stage := Control.new()
+	var stage := preload("cutscene_preview_stage.gd").new()
 	stage.custom_minimum_size = Vector2(240, 145)
 	_canvas = Canvas.new()
 	_canvas.editor_backdrop = true
 	_canvas.tree_entered.connect(_watch_preview_window.bind(true))
 	_canvas.tree_exiting.connect(_watch_preview_window.bind(false))
-	stage.add_child(_canvas)
-	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stage.mount(_canvas)
+	_preview_stage = stage
 	_object_guide = ObjectGuide.new()
 	_object_guide.name = &"StoryObjectGuide"
 	stage.add_child(_object_guide)
@@ -9400,6 +9401,7 @@ func _mask_rect(track: Dictionary) -> Rect2:
 # 編集中の見え方だけを更新し、選択枠と各ガイドも同じ倍率に合わせる。
 func _set_preview_percent(percent: int) -> void:
 	_canvas.editor_percent = percent
+	_preview_stage.sync_clip()
 	_canvas._on_resize()
 	_sync_preview_bounds()
 

@@ -1886,6 +1886,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.next_first = flag("next_first");
 	p.next_last = flag("next_last");
 	p.next_order = flag("next_order");
+	p.send_target = flag("send_target");
+	p.joint_skill = flag("joint_skill");
 	p.next_interval = whole("next_interval", 0, 0, BIG);
 	p.rush = whole("rush", 1, 0, 1000);
 	p.rush_interval = whole("rush_interval", 0, 0, BIG);
