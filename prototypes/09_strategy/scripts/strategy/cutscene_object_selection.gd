@@ -70,6 +70,7 @@ static func apply(board: Control, mode: Mode) -> bool:
 		var track: Dictionary = board.shot.tracks[target]
 		board.pause()
 		_select(board, {track.id: true}, target)
+		board.reveal_selected_band()
 		board.seek(track.start)
 		line.reveal_time(board.time)
 		line.queue_redraw()
@@ -100,10 +101,11 @@ static func apply(board: Control, mode: Mode) -> bool:
 			primary = matches.front()
 		for index in matches:
 			ids[board.shot.tracks[index].id] = true
+	# 実機の順逆送りと一括選択では帯の焦点だけが変わり、段操作の対象は変わらない。
+	var cursor: int = board._paste_layer()
 	_select(board, ids, primary)
-	if cycle:
-		line.reveal_time(board.time)
-		line.queue_redraw()
+	if cursor > 0:
+		line._focus_layer(cursor)
 	return true
 
 
@@ -111,4 +113,3 @@ static func apply(board: Control, mode: Mode) -> bool:
 static func _select(board: Control, ids: Dictionary, primary: int) -> void:
 	var selected := Groups.selectable(board.shot, ids)
 	board._select_preview_objects(PackedStringArray(selected.keys()), board.shot.tracks[primary].id)
-	board.reveal_selected_band()
