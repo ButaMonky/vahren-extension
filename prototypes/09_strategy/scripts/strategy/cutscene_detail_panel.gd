@@ -10,6 +10,8 @@ var source: Variant
 var title := Label.new()
 var text_box: TextEdit
 var picker: CutscenePicker
+var targets: MenuButton
+var _colors: Array[Dictionary] = []
 var graph: Ease
 var auto_open := false
 var _updating := false
@@ -49,6 +51,17 @@ func setup(editor: Control, id: String) -> void:
 			text_box.text_changed.connect(_send_text)
 			add_child(text_box)
 		"color":
+			targets = MenuButton.new()
+			targets.name = &"StoryColorTargets"
+			targets.tooltip_text = "編集する色を選択"
+			targets.disabled = true
+			targets.flat = true
+			title.add_child(targets)
+			title.mouse_filter = Control.MOUSE_FILTER_PASS
+			targets.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			targets.about_to_popup.connect(_list_colors)
+			targets.get_popup().id_pressed.connect(_choose_color)
+			title.draw.connect(_draw_color_icon)
 			var scroll := ScrollContainer.new()
 			scroll.size_flags_vertical = SIZE_EXPAND_FILL
 			scroll.custom_minimum_size = Vector2(160, 75)
@@ -74,8 +87,58 @@ func _draw() -> void:
 	draw_rect(Rect2(0, 0, size.x, 23), Color("393939"))
 
 
+# 色設定の見出しに色相環を描く。
+func _draw_color_icon() -> void:
+	for i in 24:
+		var angle := -TAU * i / 24
+		title.draw_arc(Vector2(12, title.size.y / 2), 5, angle, angle - 0.3, 3, Color.from_hsv(i / 24.0, 1, 1), 4, true)
+
+
+# オブジェクト設定に現れた順で登録し、詳細欄の基準値・キー値は同じ一項目にまとめる。
+func add_color_target(caption: String, prop: String, button: ColorPickerButton = null) -> void:
+	_colors.append({"caption": caption, "prop": prop, "button": button})
+	targets.disabled = false
+
+
+func clear_color_targets() -> void:
+	if not targets:
+		return
+	targets.get_popup().hide()
+	targets.get_popup().clear()
+	targets.disabled = true
+	_colors.clear()
+
+
+func _list_colors() -> void:
+	var menu := targets.get_popup()
+	menu.clear()
+	for i in _colors.size():
+		var item := _colors[i]
+		menu.add_radio_check_item(item.caption, i)
+		var active := false
+		if is_instance_valid(source):
+			active = source == item.button if item.prop == "" else source.get_meta("color_channel", "") == item.prop
+		menu.set_item_checked(i, active)
+
+
+func _choose_color(index: int) -> void:
+	if index < 0 or index >= _colors.size():
+		return
+	var item := _colors[index]
+	if item.prop != "":
+		board._open_row_color(item.prop)
+	elif is_instance_valid(item.button) and board._fields.is_ancestor_of(item.button):
+		bind_source(item.button, item.caption)
+
+
 # 複数の色欄では最後にフォーカスした欄を対象にする。
 func offer_color(button: ColorPickerButton, caption: String, active: bool) -> void:
+	if active:
+		button.set_meta("color_channel", board.channel)
+		if board._property_rows.has(board.channel):
+			caption = board._property_rows[board.channel].caption.text
+	else:
+		add_color_target(caption, "", button)
 	button.focus_entered.connect(bind_source.bind(button, caption))
 	if active or not is_instance_valid(source):
 		bind_source(button, caption)
@@ -93,6 +156,12 @@ func bind_source(control: Variant, caption := "") -> void:
 	source = control
 	var icon: String = {"text": "T", "color": "◉", "curve": "◷"}[panel_id]
 	title.text = " " + icon + "  " + board._panel_layout.TITLES[panel_id] + ("  [" + caption + "]" if caption else "")
+	if panel_id == "color":
+		var kind: String = board._current().get("kind", "")
+		var label: String = board.Cuts.KINDS.get(kind, "色設定")
+		title.text = "      " + (label + " [" + caption + "]" if caption else "色設定")
+		targets.accessibility_name = title.text.strip_edges()
+		title.queue_redraw()
 	title.modulate = Color.WHITE if source else Color.GRAY
 	match panel_id:
 		"text":
