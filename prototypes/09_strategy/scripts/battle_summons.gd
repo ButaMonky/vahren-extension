@@ -6,6 +6,8 @@
 #   召喚は戦闘の乱数を引かない（並べた兵種を並べた順に全部出す）。
 #   ⑨ 限度数（§1.4、段階 S2b）：A の行（技の欄 limits）を発動の前と出す時に見る。uses・spawned は鍵ごとに数えて持ち、
 #   alive は召喚物の表から数える。C の足し引きは状態の summon_limit と Lua の summon_limit_add（戦闘の終わりまで、巻き戻しで戻らない）。
+#   人材を呼ぶ（写し。§2、段階 S3）：options.persons の人材を1人ずつ、隊長1人だけの部隊として出す。型は人材の兵種・技・補正・装備、
+#   強さはその人材のレベル（戦闘に本人がいればその時の値）。C++ の person は -1 のまま、origin に元の人材の番号を付ける。
 extends RefCounted
 
 const Growth := preload("res://scripts/growth.gd")
@@ -28,6 +30,8 @@ var rows: Array = []
 var counts := {}
 # Lua の summon_limit_add を適用した順：[unit, n, what（"" はどれでも）, skill（"" はどれでも）]
 var limit_adds: Array = []
+# 写し（段階 S3）：ユニット番号 → 元の人材ID。C++ の origin は保存に入らないので、復元のたびに入れ直す。
+var origins := {}
 var _warned := {}
 # 1回の Lua の実行で使った回数・体数（Lua を動かす前に begin_lua で 0 に戻す）。
 var lua_calls := 0
@@ -38,6 +42,7 @@ func clear() -> void:
 	rows.clear()
 	counts.clear()
 	limit_adds.clear()
+	origins.clear()
 	_warned.clear()
 	lua_calls = 0
 	lua_units = 0
@@ -221,6 +226,18 @@ func spawn(sim, source: int, options: Dictionary, kind := -1, limit := -1) -> Ar
 		room = mini(room, limit)
 	var kinds := PackedInt32Array()
 	var ids: Array[String] = []
+	var persons: Array[String] = []
+	for id: Variant in options.get("persons", []):
+		if kinds.size() >= room:
+			break
+		var person := String(id)
+		var number: int = sim.copy_type(person)
+		if number < 0:
+			warn_once("person:" + person, "呼ぶ人材 %s がこの戦闘の人材の一覧にいないため出しません。" % person)
+			continue
+		kinds.append(number)
+		ids.append(String(sim.copy_squad(person).leader))
+		persons.append(person)
 	for id: String in options.get("units", []):
 		var number: int = sim.form_type(id, "", "")
 		if number < 0:
@@ -256,7 +273,7 @@ func spawn(sim, source: int, options: Dictionary, kind := -1, limit := -1) -> Ar
 			"caster":
 				leash_to = source
 			"person":
-				leash_to = sim._living_person_unit(String(follow.get("person", "")))
+				leash_to = sim.living_origin_unit(String(follow.get("person", "")))
 			"unit":
 				var unit := int(follow.get("unit", -1))
 				leash_to = unit if unit >= 0 and unit < sim.n and sim.alive[unit] != 0 else -1
@@ -267,7 +284,10 @@ func spawn(sim, source: int, options: Dictionary, kind := -1, limit := -1) -> Ar
 	var until: int = sim.native_tick + maxi(1, roundi(float(seconds) / sim.dt)) if seconds > 0 else -1
 	var level := _level(sim, source, options.get("level", {}))
 	for i in out.size():
-		_set_level(sim, out[i], ids[i], level)
+		if i < persons.size():
+			_set_copy(sim, out[i], persons[i])
+		else:
+			_set_level(sim, out[i], ids[i], level)
 		if rows.size() < ROW_LIMIT:
 			rows.append({"unit": out[i], "source": source, "squad": squad, "type": kind,
 				"vanish_with_caster": bool(options.get("vanish_with_caster", true)), "until": until,
@@ -298,8 +318,9 @@ func step(sim) -> void:
 		sim._pull()
 
 
-# 途中保存の読み込み・巻き戻しの後：C++ に入らない印（つなぎ・cpu_always）を全部入れ直す。
+# 途中保存の読み込み・巻き戻しの後：C++ に入らない印（つなぎ・cpu_always・元の人材）を全部入れ直す。
 func reapply(sim) -> void:
+	sim.apply_unit_origins()
 	if not sim.native.has_method("set_squad_cpu_always"):
 		return
 	var done := {}
@@ -442,7 +463,7 @@ func _center(sim, source: int, options: Dictionary) -> Vector2:
 			if target >= 0 and target < sim.n and sim.alive[target] != 0:
 				at = sim.pos[target]
 		"person":
-			var unit: int = sim._living_person_unit(String(options.get("place_person", "")))
+			var unit: int = sim.living_origin_unit(String(options.get("place_person", "")))
 			if unit >= 0:
 				at = sim.pos[unit]
 		"point":
@@ -462,6 +483,41 @@ func _level(sim, source: int, value: Variant) -> int:
 		return maxi(1, int(value.fixed))
 	var percent := int(value.get("percent", 20)) if value is Dictionary else 20
 	return maxi(1, floori(float(sim.caster_level(source)) * float(percent) / 100.0))
+
+
+# 写し：元の人材の印（origin）を付け、その人材のレベル・成長の上書きで強さを入れる（§2.3）。
+func _set_copy(sim, unit: int, person: String) -> void:
+	origins[unit] = person
+	if sim.native.has_method("set_unit_origin"):
+		sim.native.set_unit_origin(unit, sim.origin_number(person))
+	var squad: Dictionary = sim.copy_squad(person)
+	var def: Variant = sim._late_source.get("unit_defs", {}).get(String(squad.get("leader", "")))
+	if not def is Dictionary or not sim.native.has_method("set_unit_growth"):
+		return
+	var personal: Variant = squad.get("leader_growth", {})
+	sim._set_unit_growth(unit, def, sim.person_level(person), personal if personal is Dictionary else {}, sim._growth_rules_all, {})
+
+
+# 保存の写しの表 [[unit, 人材ID], ...]（番号順）。
+func checkpoint_origins() -> Array:
+	var out: Array = []
+	var units := origins.keys()
+	units.sort()
+	for unit: int in units:
+		out.append([unit, origins[unit]])
+	return out
+
+
+static func read_origins(value: Variant, unit_count: int) -> Variant:
+	if not value is Array or value.size() > ROW_LIMIT:
+		return null
+	var out := {}
+	for row: Variant in value:
+		if not row is Array or row.size() != 2 or not row[0] is int or int(row[0]) < 0 or int(row[0]) >= unit_count \
+				or not row[1] is String or String(row[1]).is_empty() or out.has(row[0]):
+			return null
+		out[int(row[0])] = String(row[1])
+	return out
 
 
 func _set_level(sim, unit: int, id: String, level: int) -> void:

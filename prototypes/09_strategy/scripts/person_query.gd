@@ -322,6 +322,42 @@ static func snapshot(core: Variant) -> Array:
 	return out
 
 
+# 人材を呼ぶ技（写し。BATTLE-SUMMON-SKILLS §2.2、段階 S3）の型を作るために足す欄。
+#   equipment は装備の ID ではなく、作品の装備の表で引いた後の定義の配列（戦闘は装備の表を持たないため）。
+const COPY_KEYS := ["growth", "growth_pct", "growth_max", "equipment", "leader_motion"]
+
+
+# この戦闘に人材を呼ぶ技か summon_person を書いた Lua があるか（無ければ写しの欄を足さない。§2.2）。
+#   技の summon.persons と、技・状態の本文に summon_person の文字があるかで見る。
+static func needs_copies(skills: Variant, effects: Variant = {}) -> bool:
+	for table: Variant in [skills, effects]:
+		if not table is Dictionary:
+			continue
+		for id: Variant in table:
+			var entry: Variant = table[id]
+			if entry is Dictionary and entry.get("summon") is Dictionary and entry.summon.has("persons"):
+				return true
+			if JSON.stringify(entry).contains("summon_person"):
+				return true
+	return false
+
+
+# 写しの行に COPY_KEYS の欄を足す（行は snapshot の順と同じ）。gear は人材 ID → 装備の定義の配列。
+static func add_copy_fields(rows: Array, core: Variant, gear: Dictionary) -> void:
+	for row: Dictionary in rows:
+		var p: Variant = core.persons.get(row.id)
+		if not p is Dictionary:
+			continue
+		for key: String in ["growth", "growth_pct", "growth_max"]:
+			if p.get(key) is Dictionary and not (p[key] as Dictionary).is_empty():
+				row[key] = (p[key] as Dictionary).duplicate(true)
+		var equipped: Variant = gear.get(row.id, [])
+		if equipped is Array and not equipped.is_empty():
+			row["equipment"] = (equipped as Array).duplicate(true)
+		if p.get("leader_motion") is String and not String(p.leader_motion).is_empty():
+			row["leader_motion"] = p.leader_motion
+
+
 # 戦闘で受け取った写しを確かめる（#1721 段階Q4）。正しければ行の深い写しの配列、壊れていれば誤りの文。
 #   各行は辞書で id は空でない文字、ID は重ならない。SNAPSHOT_KEYS の欄はあれば型が合うこと（無い欄・知らない欄は許す）。
 static func check_snapshot(value: Variant) -> Variant:
@@ -338,7 +374,7 @@ static func check_snapshot(value: Variant) -> Variant:
 		if seen.has(id):
 			return "写しの人材 ID %s が重なっています" % id
 		seen[id] = true
-		for key: String in SNAPSHOT_KEYS:
+		for key: String in SNAPSHOT_KEYS + COPY_KEYS:
 			if row.has(key) and not _snapshot_type_ok(key, row[key]):
 				return "写しの %s の %s の型が違います" % [id, key]
 		rows.append((row as Dictionary).duplicate(true))
@@ -353,6 +389,8 @@ static func _snapshot_type_ok(key: String, value: Variant) -> bool:
 			return value is bool
 		"skills":
 			return _strings(value) != null and not value is String
-		"battle_bonuses":
+		"battle_bonuses", "growth", "growth_pct", "growth_max":
 			return value is Dictionary
+		"equipment":
+			return value is Array and (value as Array).all(func(item: Variant) -> bool: return item is Dictionary)
 	return value is String

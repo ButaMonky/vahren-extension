@@ -15,7 +15,8 @@ const SUMMON_PLACES := ["caster", "target", "person"]
 const SUMMON_SIDES := ["ally", "enemy", "neutral"]
 const SUMMON_SECONDS_MAX := 3600
 const SUMMON_FOLLOW_RADIUS_MAX := 12.0
-const SUMMON_KEYS := ["squad", "vanish_with_caster", "seconds", "level", "place", "place_person", "follow", "side", "limits"]
+const SUMMON_KEYS := ["squad", "vanish_with_caster", "seconds", "level", "place", "place_person", "follow", "side", "limits",
+	"persons"]
 # ⑨ 限度数 A（BATTLE-SUMMON-SKILLS §1.4）：技の欄 summon.limits の行。
 const SUMMON_LIMIT_ROWS := 8
 const SUMMON_LIMIT_WHATS := ["uses", "spawned", "alive"]
@@ -150,6 +151,30 @@ static func summon_unit_exists(unit_id: Variant, unit_defs: Dictionary) -> bool:
 
 
 # 召喚の技が呼ぶ兵種ID（並べた順）。1つなら1件の配列。形が違えば空。
+# 呼ぶ人材（写し。§2.1、段階 S3）：summon.persons の人材IDか 1〜8 件の配列。無い・形が違えば []。
+static func summon_person_ids(skill: Dictionary) -> Array:
+	var summon: Variant = skill.get("summon")
+	if not summon is Dictionary or not summon.has("persons"):
+		return []
+	var value: Variant = summon.persons
+	if value is String:
+		return [] if value.strip_edges().is_empty() else [value]
+	if not value is Array or value.is_empty() or value.size() > SUMMON_UNIT_LIST_MAX:
+		return []
+	for id: Variant in value:
+		if not id is String or id.strip_edges().is_empty():
+			return []
+	return value.duplicate()
+
+
+# 召喚の数：人材を呼ぶ技は並べた人数（count は書かないか、人数と同じ）、それ以外は count。
+static func summon_count_of(skill: Dictionary) -> Variant:
+	var persons := summon_person_ids(skill)
+	if persons.is_empty():
+		return skill.get("count")
+	return skill.get("count", persons.size())
+
+
 static func summon_unit_ids(skill: Dictionary) -> Array:
 	var value: Variant = skill.get("unit")
 	if value is String:
@@ -162,14 +187,22 @@ static func summon_unit_ids(skill: Dictionary) -> Array:
 	return value.duplicate()
 
 
-# 欄 summon（§1.1・§1.3・§1.4）の誤り。正しければ空。grant は S5、persons は S3、limits の forever は S6 で受け付ける。
+# 欄 summon（§1.1・§1.3・§1.4・§2.1）の誤り。正しければ空。grant は S5、limits の forever は S6 で受け付ける。
 static func summon_problem(skill: Dictionary) -> String:
 	if not skill.has("summon"):
 		return "" if skill.get("unit") is String else "兵種の配列は召喚の設定（summon）がある技だけで使えます"
 	var value: Variant = skill.summon
 	if not value is Dictionary:
 		return "召喚の設定は表で書いてください"
-	if summon_unit_ids(skill).is_empty():
+	if value.has("persons"):
+		var persons := summon_person_ids(skill)
+		if persons.is_empty():
+			return "呼ぶ人材は人材IDか、1〜%d 件の人材IDの配列です" % SUMMON_UNIT_LIST_MAX
+		if skill.has("unit") or value.has("level"):
+			return "人材を呼ぶ技には unit・level を書きません（強さは人材のもの）"
+		if skill.has("count") and not (_whole_within(skill.count, 1, SUMMON_COUNT_MAX) and int(skill.count) == persons.size()):
+			return "人材を呼ぶ技の count は書かないか、並べた人数（%d）と同じにします" % persons.size()
+	elif summon_unit_ids(skill).is_empty():
 		return "呼ぶ兵種は兵種IDか、1〜%d 件の兵種IDの配列です" % SUMMON_UNIT_LIST_MAX
 	for key: Variant in value:
 		if not SUMMON_KEYS.has(key):
@@ -251,11 +284,17 @@ static func summon_limit_row_problem(row: Variant) -> String:
 # 欄 summon を、既定（★）を埋めた形にする（戦闘の係が読む）。
 static func summon_options(skill: Dictionary) -> Dictionary:
 	var value: Dictionary = skill.get("summon", {})
-	var options := {"units": summon_unit_ids(skill), "count": int(skill.get("count", 1)),
+	var persons := summon_person_ids(skill)
+	var options := {"units": summon_unit_ids(skill), "count": int(summon_count_of(skill)) if persons.size() > 0 else int(skill.get("count", 1)),
 		"squad": String(value.get("squad", "new")), "vanish_with_caster": bool(value.get("vanish_with_caster", true)),
 		"seconds": int(value.get("seconds", 0)), "level": (value.get("level", {"percent": 20}) as Dictionary).duplicate(),
 		"place": String(value.get("place", "caster")), "place_person": String(value.get("place_person", "")),
-		"side": String(value.get("side", "ally")), "alive_cap": int(skill.get("alive_cap", skill.get("count", 1)))}
+		"side": String(value.get("side", "ally")),
+		"alive_cap": int(skill.get("alive_cap", summon_count_of(skill) if persons.size() > 0 else skill.get("count", 1)))}
+	if not persons.is_empty():
+		# 人材は1人ずつ並べた順に出す（count は使わない）。
+		options.persons = persons
+		options.count = 1
 	if value.has("follow"):
 		options.follow = (value.follow as Dictionary).duplicate()
 	# ⑨ A：今の alive_cap は先頭の行「この技で同時に居られる数」として読み替える（§1.4）。
@@ -484,9 +523,11 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		"ally_buff":
 			return true
 		"summon_wave":
-			return summon_problem(value).is_empty() and not summon_unit_ids(value).is_empty() \
-				and _whole_within(value.get("count"), 1, SUMMON_COUNT_MAX) \
-				and _whole_within(value.get("alive_cap"), int(value.count), SUMMON_ALIVE_MAX) \
+			var count: Variant = summon_count_of(value)
+			return summon_problem(value).is_empty() \
+				and (not summon_unit_ids(value).is_empty() or not summon_person_ids(value).is_empty()) \
+				and _whole_within(count, 1, SUMMON_COUNT_MAX) \
+				and _whole_within(value.get("alive_cap", count if not summon_person_ids(value).is_empty() else null), int(count), SUMMON_ALIVE_MAX) \
 				and _within(value.get("windup"), 0.01, 10.0)
 		"fixed_strike":
 			return _within(value.get("radius"), 0.0, 8.0) and float(value.radius) > 0.0 \
@@ -1384,6 +1425,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		copy["hooks"] = (skill.hooks as Array).duplicate(true)
 	var summoned_type: Variant = type_index.get(summon_unit_ids(skill).front() if skill.kind == "summon_wave" \
 		and not summon_unit_ids(skill).is_empty() else "", -1)
+	# 人材を呼ぶ技（§2.1）：C++ の発動に兵種の番号が要るが、出す物は戦闘の係が決めるので使われない。最初の型の番号を入れる。
+	if skill.kind == "summon_wave" and not summon_person_ids(skill).is_empty() and not type_index.is_empty():
+		summoned_type = 0
 	if skill.kind == "summon_wave" and (not summoned_type is int or summoned_type < 0):
 		return copy
 	copy["range"] = Classic.reach_tiles(skill) if skill.kind == Classic.KIND else float(skill.reach)
@@ -1495,8 +1539,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		"summon_wave":
 			if not skill.get("summon_particles", {}).is_empty():
 				copy["summon_particles"] = skill.summon_particles.duplicate(true)
-			copy["summon_wave"] = {"unit_type": summoned_type, "count": int(skill.count),
-				"alive_cap": int(skill.alive_cap), "windup": float(skill.windup)}
+			var wave_count := int(summon_count_of(skill))
+			copy["summon_wave"] = {"unit_type": summoned_type, "count": wave_count,
+				"alive_cap": int(skill.get("alive_cap", wave_count)), "windup": float(skill.windup)}
 			copy.erase("summon_options")
 			# 召喚の設定がある技（§1.2）：C++ は溜めの後に知らせだけを出し、出すのは戦闘の係（battle_summons.gd）。
 			if skill.has("summon"):

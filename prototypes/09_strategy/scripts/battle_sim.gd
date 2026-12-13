@@ -250,6 +250,11 @@ var _late_types: Array = []                  # 足した順の [兵種ID, 技ID,
 var _late_keys := {}                         # 型の鍵 [兵種ID, 技ID, (補正のある人材ID)] → 型の番号
 var _late_warned := false
 var _late_source := {}                       # 型を作るための兵種・技・効果の表（_setup_rest で入れる）
+# 人材を呼ぶ（写し。BATTLE-SUMMON-SKILLS §2、段階 S3）：人材ID → 元の人材の番号（C++ の Unit.origin）と、本人の隊長のユニット。
+#   番号は人材の写しの並び（無ければ出撃枠）の順、その後は初めて要った順。origin は C++ の保存に入らないので入れ直す。
+var _origin_numbers := {}
+var _person_origin_units := {}               # 本人の隊長のユニット番号 → 人材ID（出撃した時の隊長）
+var _copy_squads := {}                       # 人材ID → 写しの型を作る仮の部隊（作った分の覚え）
 var _checkpoint_type_count := 0              # 途中保存の準備をした時の型の数（足した型の番号はこれ以上）
 # 召喚の係（BATTLE-SUMMON-SKILLS §1.2、段階 S2）：欄 summon の技と Lua の summon_unit が出した召喚物。
 var summons := BattleSummons.new()
@@ -868,6 +873,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_battle_person_slots.clear()
 	var owners: Array = stage.get("_owners", [])
 	_setup_person_snapshot(stage, owners)
+	_setup_copy_sources(stage, owners)
 	_reserves.clear()
 	_arrived_reserves.clear()
 	_reserve_growth.clear()
@@ -1054,6 +1060,11 @@ func _record_person(person: String, squad: int) -> void:
 		var slots: Array = _battle_person_slots.get_or_add(person, [])
 		slots.append(squad)
 		_mark_person_unit(person, squad)
+		var members: PackedInt32Array = native.get_squad_members(squad)
+		if not members.is_empty():
+			_person_origin_units[members[0]] = person
+			if native.has_method("set_unit_origin"):
+				native.set_unit_origin(members[0], origin_number(person))
 
 
 func deploy_reserve(person: String, destination: Vector2) -> void:
@@ -1702,26 +1713,62 @@ func _lua_summon_unit(caster: int, spec: Variant) -> Variant:
 	var count: Variant = spec.get("count", 1)
 	if not Growth.is_number(count) or float(count) != floorf(float(count)) or int(count) < 1 or int(count) > CombatSkill.SUMMON_COUNT_MAX:
 		return "summon_unit の count は 1〜%d の整数です" % CombatSkill.SUMMON_COUNT_MAX
-	var options := {"units": units, "count": int(count), "squad": spec.get("squad", "new"), "side": spec.get("side", "ally"),
-		"place": spec.get("place", "caster"), "vanish_with_caster": spec.get("vanish_with_caster", true),
-		"seconds": spec.get("seconds", 0), "level": spec.get("level", {"percent": 20})}
-	if not CombatSkill.SUMMON_SQUADS.has(options.squad):
-		return "summon_unit の squad は new・join・new_player のどれかです"
-	if not CombatSkill.SUMMON_SIDES.has(options.side):
-		return "summon_unit の side は ally・enemy・neutral のどれかです"
-	if options.squad != "new" and options.side != "ally":
-		return "summon_unit の join・new_player は side が ally のときだけ使えます"
-	if not options.vanish_with_caster is bool:
-		return "summon_unit の vanish_with_caster は true か false です"
-	var seconds: Variant = options.seconds
-	if not Growth.is_number(seconds) or float(seconds) != floorf(float(seconds)) or int(seconds) < 0 \
-			or int(seconds) > CombatSkill.SUMMON_SECONDS_MAX:
-		return "summon_unit の seconds は 0〜%d の整数です" % CombatSkill.SUMMON_SECONDS_MAX
-	options.seconds = int(seconds)
+	var options := {"units": units, "count": int(count), "level": spec.get("level", {"percent": 20})}
 	var level: Variant = options.level
 	if not level is Dictionary or level.size() != 1 or not (_whole_in(level.get("percent"), 1, 1000) or _whole_in(level.get("fixed"), 1, 99)):
 		return "summon_unit の level は {percent = 1〜1000} か {fixed = 1〜99} です"
 	options.level = {"percent": int(level.percent)} if level.has("percent") else {"fixed": int(level.fixed)}
+	var problem := _lua_summon_common(spec, "summon_unit", options)
+	if not problem.is_empty():
+		return problem
+	return _lua_summon_run(caster, spec, options, units.size() * int(count), "summon_unit")
+
+
+# Lua の summon_person{...}（§6、段階 S3）。人材ID か配列。並べた全員を1人ずつ、並べた順に写しとして出す。
+#   一覧（写し元）に無い人材は飛ばして1戦闘1回警告。空の配列は何もせず空を返す。
+func _lua_summon_person(caster: int, spec: Variant) -> Variant:
+	if not spec is Dictionary:
+		return "summon_person には欄の表 {...} を渡してください"
+	var persons: Variant = PersonQuery.as_list(spec.get("person")) if not spec.get("person") is String else [spec.get("person")]
+	if persons == null or persons.any(func(id: Variant) -> bool: return not id is String or String(id).is_empty()):
+		return "summon_person の person は人材IDか、人材IDの配列です"
+	if not native.has_method(&"summon_units"):
+		summons.warn_once("old_native_lua", "この戦闘ライブラリでは召喚の Lua を使えません。")
+		return []
+	if persons.is_empty():
+		return []
+	var options := {"units": [], "count": 1, "persons": []}
+	var problem := _lua_summon_common(spec, "summon_person", options)
+	if not problem.is_empty():
+		return problem
+	for id: Variant in persons:
+		if copy_squad(String(id)).is_empty():
+			summons.warn_once("lua_person", "summon_person の人材 %s がこの戦闘の人材の一覧にいないため出しません（ほかの人も同じなら警告はこの1回だけ）。" % String(id))
+			continue
+		options.persons.append(String(id))
+	if options.persons.is_empty():
+		return []
+	return _lua_summon_run(caster, spec, options, options.persons.size(), "summon_person")
+
+
+# summon_unit と summon_person に共通の欄（squad・side・place・seconds・vanish_with_caster・follow）を options に入れる。
+func _lua_summon_common(spec: Dictionary, name: String, options: Dictionary) -> String:
+	options.merge({"squad": spec.get("squad", "new"), "side": spec.get("side", "ally"),
+		"place": spec.get("place", "caster"), "vanish_with_caster": spec.get("vanish_with_caster", true),
+		"seconds": spec.get("seconds", 0)}, true)
+	if not CombatSkill.SUMMON_SQUADS.has(options.squad):
+		return "%s の squad は new・join・new_player のどれかです" % name
+	if not CombatSkill.SUMMON_SIDES.has(options.side):
+		return "%s の side は ally・enemy・neutral のどれかです" % name
+	if options.squad != "new" and options.side != "ally":
+		return "%s の join・new_player は side が ally のときだけ使えます" % name
+	if not options.vanish_with_caster is bool:
+		return "%s の vanish_with_caster は true か false です" % name
+	var seconds: Variant = options.seconds
+	if not Growth.is_number(seconds) or float(seconds) != floorf(float(seconds)) or int(seconds) < 0 \
+			or int(seconds) > CombatSkill.SUMMON_SECONDS_MAX:
+		return "%s の seconds は 0〜%d の整数です" % [name, CombatSkill.SUMMON_SECONDS_MAX]
+	options.seconds = int(seconds)
 	match String(options.place):
 		"caster":
 			pass
@@ -1729,27 +1776,30 @@ func _lua_summon_unit(caster: int, spec: Variant) -> Variant:
 			var x: Variant = spec.get("x")
 			var y: Variant = spec.get("y")
 			if not Growth.is_number(x) or not Growth.is_number(y) or not is_finite(float(x)) or not is_finite(float(y)):
-				return "summon_unit の place = \"point\" には x・y（マス）が要ります"
+				return "%s の place = \"point\" には x・y（マス）が要ります" % name
 			options.point = Vector2(float(x), float(y))
 		"near":
 			if not _whole_in(spec.get("near"), 0, n - 1):
-				return "summon_unit の place = \"near\" には near（ユニット番号）が要ります"
+				return "%s の place = \"near\" には near（ユニット番号）が要ります" % name
 			options.near = int(spec.near)
 		_:
-			return "summon_unit の place は caster・point・near のどれかです"
+			return "%s の place は caster・point・near のどれかです" % name
 	if spec.has("follow"):
 		var follow: Variant = spec.follow
 		if not follow is Dictionary or not _whole_in(follow.get("unit"), 0, n - 1) \
 				or not Growth.is_number(follow.get("radius")) or float(follow.radius) < 1.0 \
 				or float(follow.radius) > CombatSkill.SUMMON_FOLLOW_RADIUS_MAX:
-			return "summon_unit の follow は {unit = ユニット番号, radius = 1〜12} です"
+			return "%s の follow は {unit = ユニット番号, radius = 1〜12} です" % name
 		options.follow = {"to": "unit", "unit": int(follow.unit), "radius": float(follow.radius)}
+	return ""
+
+
+# 1回の実行の残り（room）で切って出す。数え（⑨）はその Lua の技の分として入る（A の行は見ない。§1.4）。
+func _lua_summon_run(caster: int, spec: Dictionary, options: Dictionary, total: int, name: String) -> Variant:
 	var room: Variant = spec.get("room", BattleSummons.LUA_UNIT_LIMIT)
 	var limit := clampi(int(room) if Growth.is_number(room) else 0, 0, BattleSummons.LUA_UNIT_LIMIT)
-	var total: int = units.size() * int(count)
 	if total > limit:
-		summons.warn_once("lua_units", "summon_unit は1回の実行で %d 体までです。並べた順に上限まで出し、残りは出しません。" % BattleSummons.LUA_UNIT_LIMIT)
-	# 数え（⑨）はその Lua の技の分として入る（A の行は見ない。§1.4）。
+		summons.warn_once("lua_units", "%s は1回の実行で %d 体までです。並べた順に上限まで出し、残りは出しません。" % [name, BattleSummons.LUA_UNIT_LIMIT])
 	var kind: int = int(spec.skill_type) if _whole_in(spec.get("skill_type"), 0, types.size() - 1) else -1
 	return summons.spawn(self, caster, options, kind, limit)
 
@@ -1773,6 +1823,137 @@ func summon_skill_key(kind: int) -> String:
 	return "#%d" % kind
 
 
+# ---------- 人材を呼ぶ（写し。BATTLE-SUMMON-SKILLS §2、段階 S3） ----------
+# 写しの型の材料：出撃した本人は出撃時の部隊（leader_* の欄）、いない人は人材の写しの行。
+func _setup_copy_sources(stage: Dictionary, owners: Array) -> void:
+	var squads := {}
+	var list: Variant = stage.get("squads", [])
+	for i in (list as Array).size() if list is Array else 0:
+		var squad: Variant = list[i]
+		if squad is Dictionary:
+			var id := _stage_person(owners, squad, i)
+			if not id.is_empty() and not squads.has(id):
+				squads[id] = squad
+	_late_source["persons"] = squads
+	_late_source["person_rows"] = _person_snapshot_by_id
+	_copy_squads = {}
+	_origin_numbers = {}
+	_person_origin_units = {}
+	for row: Dictionary in _person_rows:
+		origin_number(String(row.id))
+
+
+const COPY_SQUAD_KEYS := ["leader", "leader_skill", "leader_skill_id", "leader_classic", "leader_impact_followup",
+	"leader_battle_bonuses", "leader_equipment", "leader_motion", "leader_growth", "leader_level"]
+
+
+# 写しを作る仮の部隊（SquadAuthoring.apply_person と同じ欄）。人材が分からなければ空。
+func copy_squad(person: String) -> Dictionary:
+	if _copy_squads.has(person):
+		return _copy_squads[person]
+	var out := {}
+	var stage_squad: Variant = _late_source.get("persons", {}).get(person)
+	var row: Variant = _late_source.get("person_rows", {}).get(person)
+	if stage_squad is Dictionary:
+		for key: String in COPY_SQUAD_KEYS:
+			if stage_squad.has(key):
+				out[key] = stage_squad[key]
+	elif row is Dictionary:
+		out = _copy_squad_from_row(row)
+	var unit_defs: Dictionary = _late_source.get("unit_defs", {})
+	if not unit_defs.get(String(out.get("leader", ""))) is Dictionary:
+		out = {}
+	_copy_squads[person] = out
+	return out
+
+
+# 写しの行（PersonQuery.snapshot ＋ COPY_KEYS）から仮の部隊を作る。
+func _copy_squad_from_row(row: Dictionary) -> Dictionary:
+	var squad := {"leader": String(row.get("leader", ""))}
+	var level: Variant = row.get("level", 1)
+	squad["leader_level"] = int(level) if Growth.is_number(level) else 1
+	var growth_override := {}
+	for key: String in ["growth", "growth_pct", "growth_max"]:
+		if row.get(key) is Dictionary and not (row[key] as Dictionary).is_empty():
+			growth_override[key] = row[key]
+	if not growth_override.is_empty():
+		squad["leader_growth"] = growth_override
+	if row.get("leader_motion") is String and not String(row.leader_motion).is_empty():
+		squad["leader_motion"] = row.leader_motion
+	var skill_id := String(row.get("battle_skill", "")) if row.get("battle_skill") is String else ""
+	var skills: Dictionary = _late_source.get("skills", {})
+	var skill: Variant = skills.get(skill_id)
+	if skill is Dictionary and _supported_personal_skill(skill, _late_source.get("type_index", {}), _late_source.get("catalog", {})):
+		squad["leader_skill"] = skill
+		squad["leader_skill_id"] = skill_id
+		if skill.get("kind") == CombatSkill.Classic.KIND:
+			squad["leader_classic"] = CombatSkill.Classic.resolve(skill, skill_id, skills)
+		var followup := CombatSkill.resolve_impact_followup(skill, skills, _late_source.get("catalog", {}))
+		if not followup.is_empty():
+			squad["leader_impact_followup"] = followup
+	var personal: Variant = row.get("battle_bonuses", {})
+	if personal is Dictionary and not personal.is_empty() and Equipment.bonuses_problem(personal).is_empty():
+		squad["leader_battle_bonuses"] = personal
+	var gear: Variant = row.get("equipment", [])
+	if gear is Array and not gear.is_empty():
+		squad["leader_equipment"] = gear
+	return squad
+
+
+# 写しの型の番号。人材が分からない・型を足せなければ -1。
+func copy_type(person: String) -> int:
+	var squad := copy_squad(person)
+	if squad.is_empty():
+		return -1
+	return form_type(String(squad.leader), String(squad.get("leader_skill_id", "")), "@" + person)
+
+
+# 写しのレベル：戦闘に本人がいればその時のレベル（レベル上げの分を含む）、いなければ一覧の値。
+func person_level(person: String) -> int:
+	var unit := _person_unit(person)
+	if unit >= 0 and growth != null and growth.has(unit):
+		return growth.level_of(unit)
+	var level: Variant = copy_squad(person).get("leader_level", 1)
+	return maxi(1, int(level) if Growth.is_number(level) else 1)
+
+
+# 元の人材の番号（C++ の Unit.origin）。無ければ足す。
+func origin_number(person: String) -> int:
+	if not _origin_numbers.has(person):
+		_origin_numbers[person] = _origin_numbers.size()
+	return int(_origin_numbers[person])
+
+
+# 本人と写しの元の人材の印を C++ へ全部入れ直す（途中保存の読み込み・巻き戻しの後）。
+func apply_unit_origins() -> void:
+	if not native.has_method("set_unit_origin"):
+		return
+	for unit: int in _person_origin_units:
+		native.set_unit_origin(unit, origin_number(String(_person_origin_units[unit])))
+	for unit: int in summons.origins:
+		native.set_unit_origin(unit, origin_number(String(summons.origins[unit])))
+
+
+# その人材の生きている人：本人を先に、居なければ番号の小さい写し（⑥ place・③ follow の person。§1.2）。無ければ -1。
+func living_origin_unit(person: String) -> int:
+	var unit := _living_person_unit(person)
+	if unit >= 0:
+		return unit
+	var units := summons.origins.keys()
+	units.sort()
+	for copy: int in units:
+		if String(summons.origins[copy]) == person and copy < n and alive[copy] != 0:
+			return copy
+	return -1
+
+
+# ユニットの元の人材ID：本人はその人材、写しは元の人材、それ以外は ""。
+func unit_origin_id(unit: int) -> String:
+	if summons.origins.has(unit):
+		return String(summons.origins[unit])
+	return _unit_person_id(unit)
+
+
 static func _whole_in(value: Variant, low: int, high: int) -> bool:
 	return Growth.is_number(value) and float(value) == floorf(float(value)) and int(value) >= low and int(value) <= high
 
@@ -1790,13 +1971,23 @@ func form_type(unit_id: String, skill_id: String, person_id: String) -> int:
 	if not ids.has(unit_id) or not unit_defs.get(unit_id) is Dictionary:
 		return -1
 	var form := {"unit": unit_id, "skill": skill_id, "person": person_id}
-	var key := _awakening_key(form)
-	if awakening_types.has(key):
+	# 写し（段階 S3）：人材ID の頭に "@"。型はその人材の兵種・技・補正・装備・見た目（_copy_squad）。
+	var copy := person_id.begins_with("@")
+	var key := [unit_id, skill_id, person_id] if copy else _awakening_key(form)
+	if not copy and awakening_types.has(key):
 		return int(awakening_types[key])
 	if _late_keys.has(key):
 		return int(_late_keys[key])
 	var synthetic := _awakening_squad(form)
-	if skill_id.is_empty():
+	if copy:
+		synthetic = copy_squad(person_id.substr(1)).duplicate()
+		if String(synthetic.get("leader", "")) != unit_id or String(synthetic.get("leader_skill_id", "")) != skill_id:
+			return -1
+		if not synthetic.has_all(["leader_skill"]) and not synthetic.has("leader_battle_bonuses") \
+				and not synthetic.has("leader_equipment") and not synthetic.has("leader_motion"):
+			_late_keys[key] = int(ids[unit_id])
+			return int(ids[unit_id])
+	elif skill_id.is_empty():
 		if not synthetic.has("leader_battle_bonuses"):
 			return int(ids[unit_id])
 	else:
@@ -3188,7 +3379,7 @@ func finish_battle_event(seq: int) -> bool:
 func origin_of(unit: int) -> String:
 	if unit < 0 or unit >= n:
 		return ""
-	return _unit_person_id(unit)
+	return unit_origin_id(unit)
 
 
 # 様子の合図の登録があるか（型の常に効く合図の行、または watch の行）。
@@ -3435,6 +3626,14 @@ func _hook_touch_candidates(unit: int, params: Dictionary, ctx: Dictionary) -> A
 						by_person[person] = []
 					by_person[person].append(leader)
 					person_of[leader] = person
+		# 写しも元の人材の人として数える（段階 S3 §2.4）。
+		for copy: int in summons.origins:
+			var origin := String(summons.origins[copy])
+			if copy < n and not person_of.has(copy):
+				if not by_person.has(origin):
+					by_person[origin] = []
+				by_person[origin].append(copy)
+				person_of[copy] = origin
 		for person: String in by_person:
 			(by_person[person] as Array).sort()
 		ctx["by_person"] = by_person
@@ -3608,6 +3807,8 @@ func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Varian
 		# 召喚（段階 S2 §6）：その場で出し、出た番号の配列を返す。
 		"summon_unit":
 			return _lua_summon_unit(unit, extra)
+		"summon_person":
+			return _lua_summon_person(unit, extra)
 		"summon_count":
 			return _summon_count(unit, extra)
 		# 巻き戻し（#1447）：保存できるか・保存を持っているか（使い手は hit_attacker）。
@@ -4246,12 +4447,33 @@ func _script_select_units(caster: int, raw: Variant) -> Variant:
 		from = int(chosen)
 		target.erase("base_unit")
 		target["base"] = "self"
+	# 同じ人物（段階 S3 §2.4）：origins＝その人材の本人と写し、same_origin＝そのユニットと同じ人物（そのユニット以外）。
+	#   技の欄 target には無い（Lua の select_units だけ）。
+	var origins: Variant = target.get("origins")
+	var same: Variant = target.get("same_origin")
+	target.erase("origins")
+	target.erase("same_origin")
+	if origins != null and (not origins is Array or (origins as Array).any(func(id: Variant) -> bool: return not id is String)):
+		return "select_units の origins は人材IDの配列です。"
+	if same != null and not _whole_in(same, 0, n - 1):
+		return "select_units の same_origin はユニット番号です。"
 	var problem := CombatSkill.target_problem(target, {}, effect_defs)
 	if not problem.is_empty():
 		return "select_units: " + problem
 	if not native.has_method(&"select_units"):
 		return []
-	return Array(native.select_units(from, _native_target(target, "Lua の select_units")))
+	var spec := _native_target(target, "Lua の select_units")
+	if origins != null:
+		var numbers := PackedInt32Array()
+		for id: String in origins:
+			# 戦闘に居ない人材は誰にも当たらない番号にする（C++ は origin が負の人を当てない）。
+			numbers.append(int(_origin_numbers.get(id, -2)))
+		if numbers.is_empty():
+			numbers.append(-2)
+		spec["origins"] = numbers
+	if same != null:
+		spec["same_origin_of"] = int(same)
+	return Array(native.select_units(from, spec))
 
 
 # 技の Lua の人材の写しを用意する（#1721 段階Q4）。写しが無い・壊れているときは、この戦闘の出撃枠の人材だけで作る。
@@ -4392,6 +4614,11 @@ func _unit_read(what: String, unit: int, extra: Variant) -> Variant:
 			return unit < fixed.size() and fixed[unit] != 0
 		"unit_person":
 			return _unit_person_id(unit)
+		# 写し（段階 S3 §2.4）：元の人材（本人も写しも）と、写しかどうか。
+		"unit_origin":
+			return unit_origin_id(unit)
+		"unit_is_copy":
+			return summons.origins.has(unit)
 		"unit_type":
 			return type_ids[utype[unit]] if utype[unit] >= 0 and utype[unit] < type_ids.size() else ""
 		"unit_pos":
@@ -5065,6 +5292,9 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.summon_counts = summons.checkpoint_counts()
 	if not summons.limit_adds.is_empty():
 		payload.summon_limit_adds = summons.limit_adds.duplicate(true)
+	# 写しの元の人材（段階 S3 §9.1）。C++ の origin は保存に入らないので、読み込みで入れ直す。
+	if not summons.origins.is_empty():
+		payload.origins = summons.checkpoint_origins()
 	# 合図の見張り・使った回数・持ち越しがあるときだけ版9にして残す（#1539 §6。版9は版6〜8の欄も持てる）。
 	if not _hooks.is_idle():
 		payload.version = 9
@@ -5247,6 +5477,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var summon_rows: Variant = []
 	var summon_counts: Variant = {}
 	var summon_adds: Variant = []
+	var summon_origins: Variant = {}
 	if has_seals and (int(state.version) < 8 or not state.skill_seals is PackedInt32Array):
 		return _checkpoint_error("保存された技の封印を読めません。")
 	# 合図（#1539 §6）：版9だけが持てる。4つの欄がそろっていること。中身は保存の C++ の状態のユニット数と照らして確かめる。
@@ -5315,6 +5546,10 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			summon_adds = BattleSummons.read_limit_adds(state.summon_limit_adds, probe.unit_count())
 			if summon_adds == null:
 				return _checkpoint_error("保存された召喚の上限の足し引きを読めません。")
+		if state.has("origins"):
+			summon_origins = BattleSummons.read_origins(state.origins, probe.unit_count())
+			if summon_origins == null:
+				return _checkpoint_error("保存された写しの元の人材を読めません。")
 		if has_hooks and not BattleHooks.checkpoint_valid(state.hooks, state.hook_seq, state.hook_used, state.hook_queue,
 				probe.unit_count(), type_ids, types):
 			return _checkpoint_error("保存された合図の見張りを読めません。")
@@ -5357,6 +5592,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	summons.rows = summon_rows
 	summons.counts = summon_counts
 	summons.limit_adds = summon_adds
+	summons.origins = summon_origins
 	scripted_squad_holds.clear()
 	for squad: int in held:
 		scripted_squad_holds[squad] = true
@@ -5477,6 +5713,8 @@ func _checkpoint_candidate(route: Array, late: Array = []):
 	var candidate = get_script().new()
 	# 途中で足した型を作り直すための表（BATTLE-SUMMON-SKILLS §8）。開始時の型の絵だけを渡す。
 	candidate._late_source = _late_source
+	candidate._origin_numbers = _origin_numbers.duplicate()
+	candidate._person_origin_units = _person_origin_units.duplicate()
 	candidate.effect_defs = effect_defs
 	candidate.resist_ids.assign(resist_ids)
 	for index: int in motion_rigs:
@@ -5596,6 +5834,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	summons.rows = candidate.summons.rows
 	summons.counts = candidate.summons.counts
 	summons.limit_adds = candidate.summons.limit_adds
+	summons.origins = candidate.summons.origins
 	types = candidate.types
 	type_ids = candidate.type_ids
 	_scripted_skill_types = candidate._scripted_skill_types

@@ -197,10 +197,10 @@ local function unit_value(what, empty)
         return value
     end
 end
-for _, what in ipairs({"unit_hp", "unit_max_hp", "unit_side", "unit_person", "unit_type"}) do
+for _, what in ipairs({"unit_hp", "unit_max_hp", "unit_side", "unit_person", "unit_type", "unit_origin"}) do
     api[what] = unit_value(what, nil)
 end
-for _, what in ipairs({"unit_alive", "unit_is_leader", "unit_is_building"}) do
+for _, what in ipairs({"unit_alive", "unit_is_leader", "unit_is_building", "unit_is_copy"}) do
     api[what] = unit_value(what, false)
 end
 function api.unit_pos(u)
@@ -261,7 +261,8 @@ local SELECT_KEYS = {base = "string", base_person = "string", base_mark = "strin
     area = "string", side = "string", in_area = "string", with_status = "string", without_status = "string",
     pick = "string", radius = "number", angle = "number", length = "number", width = "number",
     hp_below = "number", count = "number", include_self = "boolean", skip_affected = "boolean",
-    roles = "list", persons = "list", unit_types = "list", base_unit = "number"}
+    roles = "list", persons = "list", unit_types = "list", base_unit = "number",
+    origins = "list", same_origin = "number"}
 local function select_spec(spec)
     if type(spec) ~= "table" then error("select_units には表 {...} を渡してください", 3) end
     if spec.pick == "lua" then error("select_units では pick = \"lua\" は使えません", 3) end
@@ -372,29 +373,34 @@ local function summon_copy(value, key)
     end
     return out
 end
-function api.summon_unit(spec)
-    if type(spec) ~= "table" then error("summon_unit には欄の表 {...} を渡してください", 2) end
-    if place == "rewind" then error("戻る直前の Lua では召喚できません", 2) end
+-- 人材を呼ぶ（写し。段階 S3）：person は人材IDか配列。unit・count・level は無い。
+local SUMMON_PERSON_KEYS = {person = true, squad = true, place = true, x = true, y = true, near = true,
+    follow = true, seconds = true, vanish_with_caster = true, side = true}
+local function summon_call(name, keys, spec)
+    if type(spec) ~= "table" then error(name .. " には欄の表 {...} を渡してください", 3) end
+    if place == "rewind" then error("戻る直前の Lua では召喚できません", 3) end
     local out = {}
     for key, value in pairs(spec) do
-        if type(key) ~= "string" or not SUMMON_UNIT_KEYS[key] then
-            error("summon_unit に知らない欄 " .. tostring(key) .. " があります", 2)
+        if type(key) ~= "string" or not keys[key] then
+            error(name .. " に知らない欄 " .. tostring(key) .. " があります", 3)
         end
         out[key] = summon_copy(value, key)
     end
-    if summon_calls >= 4 then error("1回の実行で summon_unit を呼べるのは4回までです", 2) end
+    if summon_calls >= 4 then error("1回の実行で召喚（summon_unit・summon_person）を呼べるのは合わせて4回までです", 3) end
     summon_calls = summon_calls + 1
     if read == nil or attacker == nil then return {} end
     out.room = 24 - summon_total
     out.skill_type = summon_skill_type
-    local result = read("summon_unit", attacker, out)
-    if type(result) == "string" then error(result, 2) end
+    local result = read(name, attacker, out)
+    if type(result) == "string" then error(result, 3) end
     if type(result) ~= "table" then return {} end
     local copy = {}
     for i = 1, #result do copy[i] = result[i] end
     summon_total = summon_total + #copy
     return copy
 end
+function api.summon_unit(spec) return summon_call("summon_unit", SUMMON_UNIT_KEYS, spec) end
+function api.summon_person(spec) return summon_call("summon_person", SUMMON_PERSON_KEYS, spec) end
 
 -- ⑨ 限度数（段階 S2b）。summon_count は読むだけ（整数）。summon_limit_add は要求（Lua の後に適用、巻き戻しで戻らない）。
 local SUMMON_COUNT_KEYS = {what = true, by = true, span = true, unit = true, skill = true}
