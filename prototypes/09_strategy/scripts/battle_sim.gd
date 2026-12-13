@@ -97,6 +97,10 @@ var _vt_attr_index := {}
 # 原作式の技の Lua の fire（#1496）：「技ID#部品名」→ 登録した部品の番号、作品の技の一覧（skill_part で使う）。
 var _classic_ref_index := {}
 var _classic_skills := {}
+# 原作式の技の部品の番号（C++ の番号）→ 部品の元の欄（絵・色など）。画面（battle_view.gd）が弾の見た目を引く（#1689 の残り）。
+#   同じ技を2つ目の兵種が持ったときや、Lua の shot{...}・skill_part で足した部品も引けるよう、足すたびに書く。
+#   見た目だけに使い、計算・途中保存には入れない（途中保存から読んだ後は、技を登録し直す・Lua が撃ち直すと埋まる）。
+var classic_part_looks: Array = []
 var _classic_fire_warned := false
 var _classic_summons := false           # 原作式の召喚を持つ型がある（#1583。呼んだユニットの強さを入れる）
 # 原作式の技の効果音（#1776）：部品の sound（音の設定の ID）→ 番号。番号は戦闘ごとに出てきた順。
@@ -815,6 +819,7 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
 	target_warnings.clear()
 	_classic_ref_index.clear()
+	classic_part_looks = []
 	_classic_summons = false
 	_classic_sound_names.clear()
 	_classic_sound_numbers.clear()
@@ -2975,6 +2980,10 @@ func _apply_fire_requests(rows: Variant, source: int, type_number: int) -> void:
 			part = int(made.fixed)
 		elif made.has("key"):
 			part = native.add_classic_lua_graph(made.key, made.parts, made.links)
+			if part >= 0:
+				var looks: Array = made.get("looks", [])
+				for k in looks.size():
+					_note_classic_look(part + k, looks[k])
 			if part < 0:
 				made["problem"] = "Lua で作った部品をこれ以上足せません（1戦闘 2048 個まで）。"
 			elif not (made.unknown as Array).is_empty():
@@ -2984,6 +2993,15 @@ func _apply_fire_requests(rows: Variant, source: int, type_number: int) -> void:
 			continue
 		native.fire_classic_part(part, source, int(row[3]), int(row[2]))
 		classic_enabled = true
+
+
+# 部品の番号 number の見た目の欄を覚える（classic_part_looks）。番号が飛んでも入るよう、足りない分は空で埋める。
+func _note_classic_look(number: int, fields: Variant) -> void:
+	if number < 0 or number > 65535 or not fields is Dictionary:
+		return
+	if classic_part_looks.size() <= number:
+		classic_part_looks.resize(number + 1)
+	classic_part_looks[number] = fields
 
 
 func _fire_warn(problem: String, type_number: int) -> void:
@@ -4647,7 +4665,9 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		var line_number := _classic_line_number(part.get("msg"))
 		if line_number >= 0:
 			native_fields["msg"] = line_number
-		numbers.append(native.add_classic_part(native_fields))
+		var number: int = native.add_classic_part(native_fields)
+		numbers.append(number)
+		_note_classic_look(number, part)
 	for link: Array in classic.get("next", []):
 		var targets := PackedInt32Array()
 		for to: int in link[2]:
