@@ -109,7 +109,7 @@ func _throw_battle() -> void:
 	_check(saved.size() > 8, "途中保存の中身がある")
 	var reload := _make_sim()
 	reload.prepare_checkpoint()
-	_check(reload.restore_checkpoint(saved), "版37を読み戻せる（%s）" % reload.checkpoint_problem)
+	_check(reload.restore_checkpoint(saved), "版35を読み戻せる（%s）" % reload.checkpoint_problem)
 	var back: PackedFloat32Array = reload.native.get_classic_shot_looks()
 	_check(back.size() == looks_at_save.size() and back.size() >= 4 and is_equal_approx(back[0], looks_at_save[0]),
 		"読み戻すと空中の弾の高さが戻る")

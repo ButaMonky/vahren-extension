@@ -393,6 +393,7 @@ struct UnitType {
 	VtStats vt;                           // 新方式の能力・技の欄（旧方式では使わない）
 	// 原作式の技（#1493）：Battle::classic_book の技の番号（−1 = 使わない）。距離は原作の px（当たりの中心どうし）。
 	int classic_skill = -1;
+	int classic_summon_max = 12;   // 原作式の召喚：1人が戦闘中に呼べる数（原作の summon_max。既定は実機で見た 12、仮）
 	// 合図 HA（BATTLE-HOOKS.md §5）：この型で技を始めたら EV_CAST を出す。途中保存には入れない（復元時に登録し直す）。
 	bool notify_cast = false;
 	float classic_range_min = 0, classic_check = 0;
@@ -584,6 +585,10 @@ struct Unit {
 	ProjectileVolley volley;
 	StrikeState strike;
 	ClassicSlide classic_slide;       // 原作式の技の slide（#1690）
+	// 原作式の召喚（#1583）。classic_summon_level ≥ 0 は原作式の技で呼ばれたユニット（その強さ %）。
+	// classic_summons はこの人が戦闘中に呼んだ数（倒れても減らない。原作の summon_max と比べる）。
+	float classic_summon_level = -1;
+	int classic_summons = 0;
 	AreaBurstState area_burst;
 	int summon_source = -1, summon_alive = 0;
 	int summon_start = -1, summon_due = -1;
@@ -920,6 +925,12 @@ private:
 	void advance_classic_slides();
 	bool classic_forward(const UnitType &t) const;
 	bool has_classic_slides = false;
+	// 原作式の召喚の注文（技を使った刻みの終わりに出す。刻みの外には残らないので保存しない）。
+	struct ClassicSummonOrder { int caster = -1, part = -1, count = 1; Vec2 anchor; };
+	std::vector<ClassicSummonOrder> classic_summon_orders;
+	bool order_classic_summon(Unit &u, Unit *target, const UnitType &t, const ClassicPart &part);
+	void resolve_classic_summons();
+	std::vector<Vec2> summon_positions_at(Vec2 center, int team, const UnitType &child, int count) const;
 
 	// 空間グリッド（1マス = 1区画）
 	std::vector<int> head, next;
