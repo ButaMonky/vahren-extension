@@ -3355,6 +3355,8 @@ func add_track(kind: String, insert_at := -1) -> void:
 	var index := _place_new_track(track, insert_at)
 	if index < 0:
 		return
+	# 時間制御(オブジェクト)の位置は、置いた長さで 0→長さ（普通の速さ）にする。
+	Cuts.ObjectControl.seed_track(shot.tracks[index])
 	if kind == Choice.KIND:
 		_choice_item = 0
 	_update_kind_choice()
@@ -4676,6 +4678,8 @@ func _property_title(prop: String, kind: String, track := {}) -> String:
 		return Cuts.COMPOSITION_FIELDS[prop][0]
 	if kind == Cuts.GROUP_CONTROL and Cuts.GROUP_FIELDS.has(prop):
 		return Cuts.GROUP_FIELDS[prop][0]
+	if not Cuts.ObjectControl.field(kind, prop).is_empty():
+		return Cuts.ObjectControl.field(kind, prop)[0]
 	if kind == "text":
 		if Cuts.TEXT_FIELDS.has(prop):
 			return Cuts.TEXT_FIELDS[prop][0]
@@ -5578,6 +5582,9 @@ func _property_row_range(track: Dictionary, prop: String, value: float) -> Array
 		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
 	elif kind == Cuts.GROUP_CONTROL and Cuts.GROUP_FIELDS.has(prop):
 		var spec: Array = Cuts.GROUP_FIELDS[prop]
+		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
+	elif not Cuts.ObjectControl.field(kind, prop).is_empty():
+		var spec: Array = Cuts.ObjectControl.field(kind, prop)
 		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
 	elif kind == "camera" and prop == "zoom":
 		bounds = [Cuts.CAMERA_ZOOM_MIN, Cuts.CAMERA_ZOOM_MAX, 0.001]
