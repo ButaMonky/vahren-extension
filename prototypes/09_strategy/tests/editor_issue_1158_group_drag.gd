@@ -42,8 +42,9 @@ func _run() -> void:
 # 座標から帯の本体をつかみ、離すまで台本が変わらないことと確定後の位置を調べる。
 func _exercise(board: Board) -> void:
 	var timeline: Control = board._timeline
-	_click_label(timeline, 2, false)
+	_click_label(timeline, 1, false)
 	_click_label(timeline, 1, true)
+	_click_label(timeline, 2, true)
 	var selection := {"first": true, "second": true}
 	if not _check(board._band_selection == selection and board._current().id == "first",
 			"帯を選んでからCtrlと段名で二本を選択する"):
@@ -93,19 +94,23 @@ func _exercise(board: Board) -> void:
 	_check(board.undo_edit() and board.shot == original,
 		"一回の取り消しで水平移動の前に戻る")
 
+	_check(board._command_band_ids()=={"first":true},"水平移動を戻してもつかんだ帯が対象")
+	_click_label(timeline, 1, true)
+	_click_label(timeline, 2, true)
+	_check(board._band_selection==selection,"次の移動前に再度二本を明示選択")
 	_drag(timeline, grab, drop)
 	_check(_at(board, "first", 2, 7.0, 9.0) and _at(board, "second", 3, 8.0, 10.0)
 		and is_equal_approx(float(board.shot.duration), 10.0),
 		"一段下に動かした二本が時間差を保って後ろへずれ、演出が10秒まで伸びる")
-	_check(_track(board, "fixed") == original.tracks[2] and board._band_selection == selection
+	_check(_track(board, "fixed") == original.tracks[2] and board._band_selection == {"first": true} and board._current().id=="first"
 		and _track(board, "first").get("keys") == original.tracks[0].keys,
-		"固定字幕、選択、帯内のキーを保つ")
+		"固定字幕と帯内のキーを保ち、つかんだ帯を選択")
 	var moved := board.shot.duplicate(true)
 	_check(board.get_edit_history().labels.size() == history_size + 1,
 		"段移動と延長が一件の履歴になる")
-	_check(board.undo_edit() and board.shot == original and board._band_selection == selection,
+	_check(board.undo_edit() and board.shot == original and board._band_selection == {"first": true} and board._current().id=="first",
 		"一回の取り消しで元の段、時刻、演出の長さに戻る")
-	_check(board.redo_edit() and board.shot == moved and board._band_selection == selection,
+	_check(board.redo_edit() and board.shot == moved and board._band_selection == {"first": true} and board._current().id=="first",
 		"一回のやり直しで段移動と延長が復元される")
 	_save_and_preview(board)
 
@@ -197,7 +202,7 @@ func _point(timeline: Control, layer: int, x: float) -> Vector2:
 
 # 帯本体から選び、追加時はCtrlと段名を使う。
 func _click_label(timeline: Control, layer: int, add: bool) -> void:
-	var position := _point(timeline, layer, 48.0 if add else timeline.pixel(3.0))
+	var position := _point(timeline, layer, 48.0 if add else timeline.pixel(2.0))
 	_button(timeline, position, true, add)
 	_button(timeline, position, false, add)
 
