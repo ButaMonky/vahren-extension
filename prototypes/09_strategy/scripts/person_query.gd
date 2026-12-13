@@ -21,6 +21,92 @@ const GET_KEYS := ["id", "name", "faction", "base", "leader", "troop", "troops",
 const SNAPSHOT_KEYS := ["id", "name", "faction", "base", "leader", "troop", "level", "battle_skill", "skills", "cost",
 	"alive", "employed", "faction_leader", "acted", "battle_bonuses"]
 
+# find_persons・person_get の Lua の本文（戦略・戦闘で共通。#1721 段階Q4 で戦略の Lua から移した）。
+#   `local api, query_filter, query_sort, query_get, sort_order, warn = ...` で受け取り、api に2つの関数を足す。
+#   query_filter(表) → ID の配列か誤りの文、query_sort(ID の配列, 文字) → 配列か誤りの文、
+#   query_get(id, 欄) → {"ok", 値} か {"err", 文}、warn(文) → 警告（同じ文は呼ぶ側で1回にする）。
+#   処理の順：表の欄で絞る（GDScript）→ where → sort → limit。結果は最大 RESULT_LIMIT 件。
+const FIND_SOURCE := r"""
+local api, query_filter, query_sort, query_get, sort_order, warn = ...
+local type, next, error = type, next, error
+local RESULT_LIMIT = 4096
+
+function api.find_persons(spec)
+    if type(spec) ~= "table" then error("find_persons には表 {...} を渡してください", 2) end
+    local where, sort, limit = spec.where, spec.sort, spec.limit
+    local plain = {}
+    for k, v in next, spec do
+        if k ~= "where" and k ~= "sort" and k ~= "limit" then plain[k] = v end
+    end
+    local ids = query_filter(plain)
+    if type(ids) ~= "table" then error(ids, 2) end
+    local n = #ids
+    if where ~= nil then
+        if type(where) ~= "function" then error("find_persons の where は関数で指定してください", 2) end
+        local kept, m = {}, 0
+        for i = 1, n do
+            local id = ids[i]
+            if where(id) then
+                m = m + 1
+                kept[m] = id
+            end
+        end
+        ids, n = kept, m
+    end
+    if sort ~= nil and n > 0 then
+        if type(sort) == "string" then
+            ids = query_sort(ids, sort)
+            if type(ids) ~= "table" then error(ids, 2) end
+        elseif type(sort) == "function" then
+            local keys = {}
+            for i = 1, n do keys[i] = sort(ids[i]) end
+            local ranks = sort_order(keys, false)
+            if type(ranks) ~= "table" then error(ranks, 2) end
+            if ranks[n] == nil or ranks[n + 1] ~= nil then
+                error("find_persons の sort の関数は数か文字を返してください", 2)
+            end
+            local sorted = {}
+            for i = 1, n do sorted[i] = ids[ranks[i]] end
+            ids = sorted
+        else
+            error("find_persons の sort は文字か関数で指定してください", 2)
+        end
+    elseif sort ~= nil then
+        -- 0件でも sort の値の違いは誤りにする
+        if type(sort) == "string" then
+            local checked = query_sort(ids, sort)
+            if type(checked) ~= "table" then error(checked, 2) end
+        elseif type(sort) ~= "function" then
+            error("find_persons の sort は文字か関数で指定してください", 2)
+        end
+    end
+    if limit ~= nil then
+        if type(limit) ~= "number" or limit % 1 ~= 0 or limit < 1 or limit > RESULT_LIMIT then
+            error("find_persons の limit は1〜4096の整数で指定してください", 2)
+        end
+        if limit < n then
+            local head = {}
+            for i = 1, limit do head[i] = ids[i] end
+            ids, n = head, limit
+        end
+    end
+    if n > RESULT_LIMIT then
+        warn("find_persons の結果が4096件を越えたので、先頭の4096件だけにしました。")
+        local head = {}
+        for i = 1, RESULT_LIMIT do head[i] = ids[i] end
+        ids = head
+    end
+    return ids
+end
+
+function api.person_get(id, key)
+    if type(id) ~= "string" then error("person_get の id は人材 ID（文字）で指定してください", 2) end
+    local r = query_get(id, key)
+    if r[1] ~= "ok" then error(r[2], 2) end
+    return r[2]
+end
+"""
+
 
 # Lua の表は 1 から始まる番号の辞書で来ることがある。配列として読めれば配列を、読めなければ null を返す。
 static func as_list(value: Variant) -> Variant:
@@ -234,3 +320,39 @@ static func snapshot(core: Variant) -> Array:
 			row[key] = read(p, key, {"leaders": leaders})
 		out.append(row)
 	return out
+
+
+# 戦闘で受け取った写しを確かめる（#1721 段階Q4）。正しければ行の深い写しの配列、壊れていれば誤りの文。
+#   各行は辞書で id は空でない文字、ID は重ならない。SNAPSHOT_KEYS の欄はあれば型が合うこと（無い欄・知らない欄は許す）。
+static func check_snapshot(value: Variant) -> Variant:
+	if not value is Array:
+		return "写しが配列ではありません"
+	var seen := {}
+	var rows: Array = []
+	for row: Variant in value:
+		if not row is Dictionary:
+			return "写しの行が表ではありません"
+		var id: Variant = row.get("id")
+		if not id is String or id.is_empty():
+			return "写しの行に人材 ID がありません"
+		if seen.has(id):
+			return "写しの人材 ID %s が重なっています" % id
+		seen[id] = true
+		for key: String in SNAPSHOT_KEYS:
+			if row.has(key) and not _snapshot_type_ok(key, row[key]):
+				return "写しの %s の %s の型が違います" % [id, key]
+		rows.append((row as Dictionary).duplicate(true))
+	return rows
+
+
+static func _snapshot_type_ok(key: String, value: Variant) -> bool:
+	match key:
+		"level", "cost":
+			return _whole(value)
+		"alive", "employed", "faction_leader", "acted":
+			return value is bool
+		"skills":
+			return _strings(value) != null and not value is String
+		"battle_bonuses":
+			return value is Dictionary
+	return value is String

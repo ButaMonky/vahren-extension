@@ -17,9 +17,14 @@
 #   原作式の技（#1496）：shot{...}（部品を作る）・部品:next{...}（つなぎ）・skill_part("技ID#部品名")（保存済みの部品）・
 #   fire(部品, {at = 番号, target = 番号})（撃つ要求。持ち主は hit_attacker）。要求は1回の実行で FIRE_REQUEST_LIMIT 件まで。
 #   作った部品は戦闘の部品の表に足し、途中保存（版34）にも残る。戻る直前の Lua では撃てない（巻き戻しで消えるため）。
+#   人材（#1721 段階Q4）：find_persons{...}・person_get(id, 欄)（"state" も）・person_units(id)・unit_distance_to(u, x, y)・
+#   battle_time_left()・配列の小関数（lua_list_lib。pick_random・random_int は戦闘の乱数）。どれも読むだけ。
 #   発動条件・周期・Luaで選ぶ・ギミックの開始条件の Lua には置かない。
 #   ファイル・OS の関数は置かない。置くのは値だけを扱う基本の関数（ipairs など）だけ。
 extends RefCounted
+
+const ListLib := preload("res://scripts/lua_list_lib.gd")
+const PersonQuery := preload("res://scripts/person_query.gd")
 
 const SOURCE_LIMIT := 65536
 const EXP_REQUEST_LIMIT := 16
@@ -42,7 +47,8 @@ local limit = debug.sethook
 local math_huge = 1 / 0
 local EXP_REQUEST_LIMIT, STATUS_REQUEST_LIMIT, TIMER_REQUEST_LIMIT, TIMER_MAX_SECONDS,
     SEAL_REQUEST_LIMIT, HP_REQUEST_LIMIT, HP_AMOUNT_MAX, WATCH_REQUEST_LIMIT, WATCH_TARGET_LIMIT,
-    WATCH_TIMES_MAX, WATCH_SECONDS_MAX, SHOT_LIMIT, FIRE_REQUEST_LIMIT, FIRE_PART_LIMIT = ...
+    WATCH_TIMES_MAX, WATCH_SECONDS_MAX, SHOT_LIMIT, FIRE_REQUEST_LIMIT, FIRE_PART_LIMIT,
+    LIB_SOURCE, SORT_ORDER, FIND_SOURCE = ...
 local set_environment = debug.setupvalue
 local scripts = {}
 -- rewind_holder_req：rewind_save で受け付けた持ち主の番号（受け付けていなければ false）。
@@ -294,6 +300,59 @@ function api.select_units(spec)
     if type(result) == "string" then error(result, 2) end
     if type(result) ~= "table" then return {} end
     return result
+end
+
+-- 人材を探す・読む（#1721 段階Q4）。人材は戦闘へ渡した写し（戦略の戦闘は全人材、ほかは出撃枠の人材）。読むだけ。
+--   戦闘につながっていないとき（read が nil。エディターの下見）は find_persons は空、person_get は nil。
+local function query_filter(spec)
+    if read == nil then return {} end
+    return read("person_filter", 0, spec)
+end
+local function query_sort(ids, key)
+    if read == nil then return ids end
+    return read("person_sort", 0, {ids = ids, key = key})
+end
+local function query_get(id, key)
+    if read == nil then return {"ok", nil} end
+    return read("person_get", 0, {id = id, key = key})
+end
+local function query_warn(message)
+    if read ~= nil then read("person_warn", 0, message) end
+end
+-- 配列の小関数（lua_list_lib）の乱数は戦闘の乱数（C++ の rng_index）。乱数を使う呼び方のときだけ進む。
+local function battle_rand(count)
+    if read == nil then error("ここでは乱数を使えません", 4) end
+    local value = read("rand_index", 0, count)
+    if value == nil then error("戦闘ライブラリが古いため乱数を使えません", 4) end
+    return value
+end
+do
+    local lib_chunk, lib_problem = load(LIB_SOURCE, "@lua_list_lib", "t")
+    if not lib_chunk then error(lib_problem) end
+    lib_chunk(api, SORT_ORDER, battle_rand)
+    local find_chunk, find_problem = load(FIND_SOURCE, "@person_query", "t")
+    if not find_chunk then error(find_problem) end
+    find_chunk(api, query_filter, query_sort, query_get, SORT_ORDER, query_warn)
+end
+-- その人材の本人の隊長の生きているユニット番号（番号順。ふつう 0 か 1 件）。unit_person の逆。
+function api.person_units(id)
+    if type(id) ~= "string" then error("person_units の id は人材 ID（文字）で指定してください", 2) end
+    if read == nil then return {} end
+    local result = read("person_units", 0, id)
+    if type(result) ~= "table" then return {} end
+    return result
+end
+-- ユニットの中心と地点（マス）の距離（unit_distance と同じ測り方）。倒れた人は nil。
+function api.unit_distance_to(u, x, y)
+    u = unit_number(u)
+    x, y = finite(x, "x"), finite(y, "y")
+    if read == nil then return nil end
+    return read("unit_distance_to", u, {x, y})
+end
+-- 残り秒。制限が無ければ nil。
+function api.battle_time_left()
+    if read == nil then return nil end
+    return read("battle_time_left", 0, "")
 end
 
 -- 時限の印（#1468 段階B）。時刻は C++ の刻み（巻き戻しで戻る時計）。要求は Lua の後に書いた順に適用する。
@@ -810,7 +869,8 @@ func compile(id: String, source: String, label := "命中時のLua") -> String:
 		_vm.bind_libraries(["base", "debug"])
 		var loaded = _vm.do_string(DRIVER, [EXP_REQUEST_LIMIT, STATUS_REQUEST_LIMIT, TIMER_REQUEST_LIMIT, TIMER_MAX_SECONDS,
 			SEAL_REQUEST_LIMIT, HP_REQUEST_LIMIT, HP_AMOUNT_MAX, WATCH_REQUEST_LIMIT, WATCH_TARGET_LIMIT,
-			WATCH_TIMES_MAX, WATCH_SECONDS_MAX, SHOT_LIMIT, FIRE_REQUEST_LIMIT, FIRE_PART_LIMIT])
+			WATCH_TIMES_MAX, WATCH_SECONDS_MAX, SHOT_LIMIT, FIRE_REQUEST_LIMIT, FIRE_PART_LIMIT,
+			ListLib.SOURCE, Callable(ListLib, "sort_order"), PersonQuery.FIND_SOURCE])
 		if not _vm.function_exists("compile_skill_hit"):
 			_vm = null
 			return _problem(loaded)
