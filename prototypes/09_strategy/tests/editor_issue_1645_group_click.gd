@@ -63,6 +63,7 @@ func _run() -> void:
 		await _settle()
 		if path:
 			root.get_texture().get_image().save_png(path if extent.x == 1920 else path.get_basename() + "-small.png")
+		_click(_point(1, 1.5))
 		_click(_point(2, 2.5))
 		_check(_pair(), "Ctrlで1本ずつ追加")
 		_click(_point(1, 1.5))

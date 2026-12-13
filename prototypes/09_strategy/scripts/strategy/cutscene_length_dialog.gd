@@ -6,6 +6,7 @@ const UiFont := preload("cutscene_ui_font.gd")
 const EPS := 0.000001
 var board: Control
 var track: Dictionary
+var _row := -1
 var _ids: Dictionary
 var interval := false
 var first := 0.0
@@ -26,7 +27,12 @@ static func show_for(editor: Control, owner_control: Control, section := false) 
 	var dialog := new()
 	dialog._ids = ids.duplicate()
 	dialog.board = editor
-	dialog.track = current
+	# Ctrlで明示した帯があれば設定欄と違う段でもそちらを基準にする。
+	dialog._row = editor.selected if ids.has(current.id) else editor.KeyTools.track_index(editor.shot, ids.keys()[0])
+	if dialog._row < 0:
+		dialog.free()
+		return
+	dialog.track = editor.shot.tracks[dialog._row]
 	dialog.interval = section
 	editor.pause()
 	owner_control.get_window().add_child(dialog)
@@ -135,11 +141,16 @@ func _input_length(text: String, by_frame: bool) -> void:
 	ok.tooltip_text = "指定した長さでは範囲に収まりません。" if ok.disabled else ""
 
 
+func _same_target() -> bool:
+	return _row >= 0 and _row < board.shot.tracks.size() and is_same(board.shot.tracks[_row], track) \
+		and (not interval or is_same(board._current(), track))
+
+
 func _end_position() -> float:
-	if not is_same(board._current(), track) or track.get("locked", false):
+	if not _same_target() or track.get("locked", false):
 		return NAN
 	var end := float(track.end) + (_length - (last - first))
-	var plan: Dictionary = board._aligned_edge_plan(track, false, end, {board.selected: false})
+	var plan: Dictionary = board._aligned_edge_plan(track, false, end, {_row: false})
 	return plan.guide[1] if not plan.locked and absf(plan.guide[1] - end) <= EPS else NAN
 
 
@@ -171,7 +182,7 @@ func _submit() -> void:
 
 # 開始位置は固定。後ろから走査して、選択外も含む次の帯までの余白を段ごとに求める。
 func _submit_many() -> void:
-	if not is_same(board._current(), track) or board.BandGroups.protected_group(board.shot, _ids):
+	if not _same_target() or board.BandGroups.protected_group(board.shot, _ids):
 		return
 	var draft: Dictionary = board.shot.duplicate()
 	var tracks: Array = board.shot.tracks.duplicate()

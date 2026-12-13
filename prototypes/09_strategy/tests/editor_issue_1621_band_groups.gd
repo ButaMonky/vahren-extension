@@ -37,6 +37,7 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	_click(_point(1, 1.5), false)
+	_click(_point(1, 1.5))
 	_click(_point(2, 2.5))
 	var original := _board.shot.duplicate(true)
 	_key(KEY_G)
@@ -64,7 +65,7 @@ func _run() -> void:
 	_check(_board._current().get("id") == "first", "固定帯のある組を押した後に以前の選択を残さない")
 	_click(_point(3, 7.5), false)
 	_drag(_point(1, 0.5), _point(1, 1.75), true)
-	_check(_board._current().get("id") == "first", "囲んだ組の鍵なしの帯が主選択になる")
+	_check(_board._current().get("id") == "other" and _board._band_selection.has("first"), "囲んだ組と設定対象を区別する")
 	_drag(_point(1, 1.5), _point(1, 1.75), false)
 	_check(_board.shot == before, "固定帯のある組を一部だけ動かさない")
 	_key(KEY_DELETE, false, false)
@@ -95,7 +96,6 @@ func _select_and_move() -> void:
 	var label := first
 	label.x = 48.0
 	_click(other, false)
-	_click(other)
 	_click(label)
 	_check(_pair(), "一段目の段名から二段とも選ぶ")
 	_click(other)
@@ -103,7 +103,7 @@ func _select_and_move() -> void:
 	_click(first)
 	_check(_board._band_selection == {"other": true}, "Ctrlで組だけを外す")
 	_drag(_point(1, 0.5), _point(1, 1.75), true)
-	_check(_pair(), "一段目だけを囲んでも二段とも選ぶ")
+	_check(_board._band_selection == {"first": true, "second": true, "other": true}, "矩形で組全体を既存の選択に追加する")
 	_click(other, false)
 	_click(first, false)
 	_check(_pair(), "帯本体から組を選び直す")
