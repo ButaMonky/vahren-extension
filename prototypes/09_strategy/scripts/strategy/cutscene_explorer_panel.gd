@@ -2,6 +2,8 @@
 # ドラッグには素材のパスだけを渡し、読み込みは既存の取り込みに任せる。
 extends VBoxContainer
 
+signal folder_changed
+
 const DIRS := ["アプリケーションデータ", "スクリプト", "プラグイン", "図形ファイル", "遷移画像", "フォント", "エイリアス",
 	"オブジェクトプリセット", "初期値・プリセット", "バックアップファイル", "ログファイル", "言語ファイル"]
 
@@ -99,7 +101,7 @@ func navigate(folder: String) -> void:
 		next = history[cursor].path_join(next).simplify_path()
 	var directory := DirAccess.open(ProjectSettings.globalize_path(next))
 	if not directory:
-		path.text = history[cursor] if cursor >= 0 else ""
+		path.text = folder_label() if cursor >= 0 else ""
 		return
 	next = directory.get_current_dir()
 	if cursor < 0 or history[cursor] != next:
@@ -109,11 +111,19 @@ func navigate(folder: String) -> void:
 	_fill(directory)
 
 
+# 未表示の枠を開かず、入力途中の文字列にも左右されない現在位置を返す。
+func folder_label() -> String:
+	var folder := history[cursor] if cursor >= 0 else ProjectSettings.globalize_path("res://").simplify_path()
+	var local := OS.get_user_data_dir().replace("\\", "/")
+	if folder == local:
+		return "user://"
+	return "user://" + folder.trim_prefix(local + "/") if folder.begins_with(local + "/") else folder
+
+
 # 名前と実パスを分けて保持し、同名でも開いている枠を基準にする。
 func _fill(directory: DirAccess) -> void:
 	var folder := history[cursor]
-	var local := OS.get_user_data_dir().replace("\\", "/") + "/"
-	path.text = "user://" + folder.trim_prefix(local) if folder.begins_with(local) else folder
+	path.text = folder_label()
 	path.caret_column = path.text.length()
 	path.tooltip_text = folder
 	back.disabled = cursor <= 0
@@ -126,6 +136,7 @@ func _fill(directory: DirAccess) -> void:
 			var index := files.add_item(("📁  " if is_folder else "▧  ") + entry)
 			files.set_item_metadata(index, {"folder": is_folder, "path": folder.path_join(entry)})
 	files.get_v_scroll_bar().value = 0
+	folder_changed.emit()
 
 
 # 戻る・進むでは戻り先の履歴を消さない。

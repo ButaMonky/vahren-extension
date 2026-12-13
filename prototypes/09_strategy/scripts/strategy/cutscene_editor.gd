@@ -21,6 +21,7 @@ const ObjectSelection := preload("cutscene_object_selection.gd")
 const BandGroups := preload("cutscene_band_groups.gd")
 const BandClipboard := preload("cutscene_band_clipboard.gd")
 const KeyTools := preload("cutscene_key_tools.gd")
+const Shortcuts := preload("cutscene_shortcuts.gd")
 const Composition := preload("cutscene_composition.gd")
 const Layers := preload("cutscene_layers.gd")
 const SharedEdge := preload("cutscene_shared_edge.gd")
@@ -430,6 +431,7 @@ class Timeline extends Control:
 			scrollbar_above = value
 			scale_control.get_parent().move_child(scale_control, 0 if value else 1)
 	var point_at_playhead := false
+	var fixed_media_start := false
 	var _points := preload("cutscene_band_points.gd").new()
 	var move_adjacent := true
 	var snap_objects := true
@@ -988,7 +990,7 @@ class Timeline extends Control:
 		if _edge_guides.is_empty() and _band_action != BandHit.BODY:
 			var preview := track.duplicate()
 			var start := _band_action == BandHit.LEFT_EDGE
-			workbench._apply_timeline_edge(preview, "start" if start else "end", _band_guide[0 if start else 1])
+			workbench._apply_single_edge(preview, start, _band_guide)
 			_edge_preview[row] = preview
 		_band_shift = plan.shift
 		# 隣の帯やキーの制約で届かなければ吸着表示を残さない。
@@ -1330,9 +1332,9 @@ class Timeline extends Control:
 			_cancel_marker_drag_by_escape()
 			accept_event()
 			return
-		if event is InputEventKey and event.pressed and not event.echo and event.is_command_or_control_pressed() \
-				and not event.shift_pressed and not event.alt_pressed and event.keycode in [KEY_UP, KEY_DOWN]:
-			workbench._move_selected_track(-1 if event.keycode == KEY_UP else 1)
+		if event is InputEventKey and event.pressed and not event.echo and (workbench.Shortcuts.matches("オブジェクトを上のレイヤーに移動", event) \
+				or workbench.Shortcuts.matches("オブジェクトを下のレイヤーに移動", event)):
+			workbench._move_selected_track(-1 if workbench.Shortcuts.matches("オブジェクトを上のレイヤーに移動", event) else 1)
 			accept_event()
 			return
 		if event is InputEventKey and event.pressed and has_focus() and (not event.echo or event.keycode == KEY_TAB) \
@@ -2196,7 +2198,7 @@ func _ready() -> void:
 	var bottom := VBoxContainer.new()
 	var stage := preload("cutscene_preview_stage.gd").new()
 	stage.custom_minimum_size = Vector2(240, 145)
-	_canvas = Canvas.new()
+	_canvas = preload("cutscene_preview_canvas.gd").new()
 	_canvas.editor_backdrop = true
 	_canvas.tree_entered.connect(_watch_preview_window.bind(true))
 	_canvas.tree_exiting.connect(_watch_preview_window.bind(false))
@@ -2235,6 +2237,7 @@ func _ready() -> void:
 	_camera_guide.zoom_changed.connect(_resize_camera_frame)
 	_camera_guide.edit_finished.connect(_finish_camera_path_edit)
 	stage.resized.connect(_sync_preview_bounds)
+	_preview_row.lens.attach(stage, _object_guide)
 	var inspector := ScrollContainer.new()
 	inspector.follow_focus = true
 	inspector.custom_minimum_size = Vector2(120, 90)
@@ -5607,7 +5610,7 @@ func _property_at(track: Dictionary, prop: String, fallback: Variant, at: float)
 	if Cuts.is_discrete_channel(prop, base):
 		var previous := Cuts.step_key(keys, at)
 		return base if previous.is_empty() else previous[1]
-	var value = Motion.sample(keys, at, track.get("split_group", track.id))
+	var value = Motion.sample(keys, at, track.get("split_group", track.id), track.keys, prop)
 	return "#" + value.to_html() if value is Color else value
 
 
@@ -5977,6 +5980,8 @@ func _motion_fields(key: Array, last: bool, color: bool) -> void:
 		_changed("移動方法を変更", before))
 	if method in Motion.ENDLESS:
 		_motion_numbers(key[3], method, last)
+	elif method == "rotate":
+		_motion_number(key[3], "degrees", "回転角（度）", Motion.ROTATE_DEGREES, -100000.0, 100000.0)
 	elif not last and method in ["in", "out", "inout", "curve"]:
 		var ease := Ease.new()
 		_fields.add_child(ease)
@@ -7327,6 +7332,26 @@ func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked:
 	return {"guide": guide, "shift": 0.0, "edges": edges, "locked": locked, "linked": linked}
 
 
+const MediaCorrection := preload("cutscene_media_correction.gd")
+
+
+# ガイドと確定で同じ素材位置を使う。両端の補正は一度に反映する。
+func _apply_single_edge(track: Dictionary, left: bool, guide: PackedFloat64Array) -> void:
+	if not left:
+		_apply_timeline_edge(track, "end", guide[1])
+		return
+	var offset := MediaCorrection.offset(_canvas, track, guide[0])
+	var corrected := guide[1] != float(track.end)
+	if corrected:
+		# 補正前の右端で一時的にキー範囲を広げない。
+		track.end = guide[1]
+	_apply_timeline_edge(track, "start", guide[0])
+	if not is_nan(offset):
+		track.source_in = offset
+	if corrected:
+		MediaCorrection.preserve_last_key(track)
+
+
 # 物の重なりを避ける条件と、キーが収まる長さは数値欄と同じにする。
 func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1,
 		snap_time := NAN) -> Dictionary:
@@ -7354,12 +7379,17 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 		elif float(other.start) >= last - 0.000001:
 			limits.end_max = minf(limits.end_max, float(other.start))
 	match action:
-		Timeline.BandHit.LEFT_EDGE:
-			var at := KeyTools.frame_boundary(first + delta, Timeline.FPS) if is_nan(snap_time) else snap_time
-			return {"guide": PackedFloat64Array([clampf(at, limits.start_min, limits.start_max), last]), "shift": 0.0}
-		Timeline.BandHit.RIGHT_EDGE:
-			var at := KeyTools.frame_boundary(last + delta, Timeline.FPS) if is_nan(snap_time) else snap_time
-			return {"guide": PackedFloat64Array([first, clampf(at, limits.end_min, limits.end_max)]), "shift": 0.0}
+		Timeline.BandHit.LEFT_EDGE, Timeline.BandHit.RIGHT_EDGE:
+			var left := action == Timeline.BandHit.LEFT_EDGE
+			var at := KeyTools.frame_boundary((first if left else last) + delta, Timeline.FPS) if is_nan(snap_time) else snap_time
+			var guide := PackedFloat64Array([first, last])
+			if left:
+				guide[0] = clampf(at, limits.start_min, limits.start_max)
+			else:
+				guide[1] = clampf(at, limits.end_min, limits.end_max)
+			var minimum_end := BandPoints.limit(track, false, Timeline.FPS) if left and track.has("midpoints") else 0.0
+			MediaCorrection.correct(_canvas, track, left, guide, _timeline.fixed_media_start, minimum_end)
+			return {"guide": guide, "shift": 0.0}
 		_:
 			delta = clampf(delta, limits.start_min - first, limits.end_max - last)
 			# ガイドの丸めで逆算した差が境界を越えないよう、元の差を確定側にも渡す。
@@ -7452,13 +7482,14 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			label = "物を別の段へ移動"
 	else:
 		var edge := "start" if action == Timeline.BandHit.LEFT_EDGE else "end"
-		var position := guide[0] if edge == "start" else guide[1]
-		if not _check_clip_edge(track, edge, position):
+		var problem := _clip_edit_problem({track.id: {"start": guide[0], "end": guide[1]}}, [])
+		if not problem.is_empty():
+			_show_track_status(problem)
 			return
 		if _ctrl_bands and not _band_selection.has(track.id):
 			_band_selection = {track.id: true}
 		select_track(row, not _timeline.select_group_on_click)
-		_apply_timeline_edge(track, edge, position)
+		_apply_single_edge(track, edge == "start", guide)
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
 	pause()
 	_rebuild()
@@ -9402,8 +9433,9 @@ func _mask_rect(track: Dictionary) -> Rect2:
 
 
 # 編集中の見え方だけを更新し、選択枠と各ガイドも同じ倍率に合わせる。
-func _set_preview_percent(percent: int) -> void:
+func _set_preview_percent(percent: int, offset := Vector2.ZERO) -> void:
 	_canvas.editor_percent = percent
+	_canvas.pan = offset
 	_preview_stage.sync_clip()
 	_canvas._on_resize()
 	_sync_preview_bounds()
@@ -9422,7 +9454,7 @@ func _watch_preview_window(entering: bool) -> void:
 # 論理サイズが同じままウィンドウの物理サイズだけが変わることがある。
 func _refresh_preview_percent() -> void:
 	if _canvas.is_inside_tree() and _canvas.editor_percent > 0:
-		_set_preview_percent(_canvas.editor_percent)
+		_set_preview_percent(_canvas.editor_percent, _canvas.pan)
 
 
 func _sync_preview_bounds() -> void:
@@ -10138,6 +10170,9 @@ func _populate_history_menu() -> void:
 
 # タイムライン自身がフォーカスを持つときだけ、専用の編集キーを受け取る。
 func _timeline_shortcut(event: InputEventKey) -> bool:
+	event = Shortcuts.translate(event)  # #1563 設定で変えたキーを既定のキーへ読み替える
+	if event == null:
+		return true  # 割り当てを外した既定のキーは、ここで止めて何もしない
 	if event.alt_pressed:
 		return false
 	if event.is_command_or_control_pressed():
@@ -10225,6 +10260,9 @@ func _panel_key_input(event: InputEvent, viewport: Viewport) -> void:
 		return
 	var focus := viewport.gui_get_focus_owner()
 	if focus == null or not is_ancestor_of(focus) or focus is LineEdit or focus is TextEdit:
+		return
+	event = Shortcuts.translate(event)  # #1563
+	if event == null:
 		return
 	if focus in [_timeline, _frame_table] and not (event.is_command_or_control_pressed() or event.alt_pressed or event.shift_pressed):
 		if event.keycode in [KEY_PAGEUP, KEY_PAGEDOWN]:

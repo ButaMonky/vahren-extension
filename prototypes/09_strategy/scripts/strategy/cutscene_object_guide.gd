@@ -13,6 +13,8 @@ const GUIDE := Color("#ffc978")
 var items: Array[Dictionary] = []
 var selected := PackedStringArray()
 var snap_enabled := true
+var show_rotation := true
+var show_center := true
 var _stage := Rect2()
 var _primary := ""
 var _drag := {}
@@ -113,7 +115,7 @@ func handle_points(id: String) -> Dictionary:
 	var points := {}
 	if group.all(func(item: Dictionary) -> bool: return item.has("scale")):
 		points["scale"] = quad[2]
-	if group.all(func(item: Dictionary) -> bool: return item.has("rotation")):
+	if show_rotation and group.all(func(item: Dictionary) -> bool: return item.has("rotation")):
 		points["rotate"] = _rotation_handle(quad)
 	return points
 
@@ -333,6 +335,11 @@ func _key(event: InputEventKey) -> void:
 	accept_event()
 
 
+func toggle_rotation() -> void:
+	show_rotation = not show_rotation
+	queue_redraw()
+
+
 func _draw() -> void:
 	var group := _group()
 	for item in group:
@@ -343,6 +350,11 @@ func _draw() -> void:
 		var points := handle_points(group[0].id)
 		var quad := _control_quad(group)
 		var radius := HANDLE_RADIUS / _pixel_scale()
+		if show_center:
+			var center := _center(quad)
+			draw_arc(center, radius, 0, TAU, 20, INK, 1.0 / _pixel_scale(), true)
+			for axis in [Vector2.RIGHT, Vector2.DOWN]:
+				draw_line(center - axis * radius, center + axis * radius, INK, 1.0 / _pixel_scale())
 		if points.has("scale"):
 			for point in quad:
 				draw_rect(Rect2(point - Vector2.ONE * radius, Vector2.ONE * radius * 2.0), INK)

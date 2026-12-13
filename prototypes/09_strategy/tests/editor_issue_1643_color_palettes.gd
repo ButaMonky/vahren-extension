@@ -54,15 +54,19 @@ func _run() -> void:
 		event.global_position = point
 		root.push_input(event, true)
 	await _settle()
-	_check(switch.dialog.visible and switch.dialog.title == "パレットの色を設定", "マスを右クリック")
-	if not switch.dialog.visible:
+	_check(is_instance_valid(switch.cell_menu) and switch.cell_menu.visible, "マスを右クリック")
+	if not is_instance_valid(switch.cell_menu):
 		quit(1)
 		return
-	switch.label_field.text = "朝の海"
-	switch.code_field.get_parent().get_child(1).pressed.emit()
-	switch.dialog.confirmed.emit()
+	switch.cell_menu.id_pressed.emit(switch.CELL_STORE)
+	switch.cell_menu.hide()
 	await _settle()
 	_check(picker._cell(2, 2).to_html(false) == "2f86e0", "現在色を登録")
+	switch._cell_action(switch.CELL_NAME, 18, picker.color)
+	await _settle()
+	switch.label_field.text = "朝の海"
+	switch.dialog.confirmed.emit()
+	await _settle()
 	switch._select(switch.FIRST)
 	_check(picker._cell(2, 2).to_html(false) == "bfbf00", "元のパレットを保持")
 	switch._select(switch.FIRST + 1)

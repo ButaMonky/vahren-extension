@@ -79,8 +79,16 @@ func _exercise(board: Board) -> void:
 	await _settle()
 	board.shot.tracks[0].locked = true
 	board._open_band_menu(0)
-	var locked_menu := board.find_child("StoryPanelMenu", true, false) as PopupMenu
-	_check(locked_menu != null and locked_menu.item_count == 1, "鍵を掛けた帯でも配置だけは変更できる")
+	var locked_menu := board.find_child("StoryBandMenu", true, false) as PopupMenu
+	var placement_enabled := false
+	var delete_disabled := false
+	if locked_menu:
+		for i in locked_menu.item_count:
+			if locked_menu.get_item_text(i) == "ウィンドウ配置":
+				placement_enabled = not locked_menu.is_item_disabled(i) and locked_menu.get_item_submenu_node(i) != null
+			if locked_menu.get_item_text(i) == "削除":
+				delete_disabled = locked_menu.is_item_disabled(i)
+	_check(placement_enabled and delete_disabled, "鍵付き帯でも配置を開け、削除は無効")
 	if locked_menu:
 		locked_menu.hide()
 	board.shot.tracks[0].erase("locked")

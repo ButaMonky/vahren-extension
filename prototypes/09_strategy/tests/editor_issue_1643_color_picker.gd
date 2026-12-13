@@ -26,7 +26,8 @@ func _run() -> void:
 		var origin := picker.global_position
 		print(extent, " ", origin, picker.size, picker.palette)
 		_check(picker.is_visible_in_tree(), "色設定表示")
-		picker.fields[6].value = 128
+		picker.color = Color("ffffff80")
+		picker.color_changed.emit(picker.color)
 		await _click(origin + picker.palette.position + picker.palette.size * Vector2(1.5, 2.5) / 8)
 		_check(picker.color.to_html() == "dfdf0080", "黄の2段目と透明度")
 		_check(board._current().properties.color == "#dfdf0080", "設定対象と共有")
@@ -57,8 +58,9 @@ func _run() -> void:
 		picker.hex.text_submitted.emit("#00ff00")
 		_check(picker.color.to_html() == "00ff0080", "カラーコードで透明度を保持")
 		picker.hex.grab_focus()
-		picker.hex.text = "#00ff0080"
+		picker.hex.text = "#00ff0040"
 		picker.hex.release_focus()
+		_check(picker.color.to_html() == "00ff0080", "前の8桁は6桁として読み透明度を変えない")
 		picker.hex.grab_focus()
 		picker.hex.text = "#ff0000"
 		picker.hex.release_focus()
