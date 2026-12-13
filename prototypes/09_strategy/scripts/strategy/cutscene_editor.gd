@@ -2474,6 +2474,7 @@ func end_edit_session() -> void:
 		_default_scene_title = _navigation.parents.front().fallback
 		_navigation.parents.clear()
 	_child_positions = {}
+	_navigation.child_ranges = {}
 	pause()
 	_anchor_locks.clear()
 	_heading_flags.clear()
@@ -9007,6 +9008,7 @@ func _composition_settings(track: Dictionary) -> void:
 
 # 削除後に同じIDが再利用されても、別の子を途中から開かない。
 func _prune_child_positions(model: Dictionary) -> void:
+	_navigation.prune_ranges(model)
 	if _child_positions.is_empty():
 		return
 	var remaining := {}
