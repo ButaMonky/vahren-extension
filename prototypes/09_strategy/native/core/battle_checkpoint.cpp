@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 36;
+constexpr uint32_t VERSION = 37;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -120,6 +120,7 @@ struct BattleCheckpoint {
 				v.order_cursor, v.done);
 		if (io.version >= 35) io(v.speed, v.alpha, v.z, v.start, v.goal, v.turn, v.radius, v.spin, v.landed, v.aligned);
 		if (io.version >= 36) io(v.lead, v.rank);
+		if (io.version >= 37) io(v.plain);
 	}
 	template <class A> static void record(A &io, const ClassicShot &v) { record_classic_shot(io, v); }
 	template <class A> static void record(A &io, ClassicShot &v) { record_classic_shot(io, v); }
@@ -140,6 +141,7 @@ struct BattleCheckpoint {
 			io(v.slide, v.slide_speed, v.slide_delay, v.slide_stamp, v.follow, v.follow_gap, v.forward, v.offset_mode,
 					v.offset_tags, v.weapon_tag, v.hard2, v.collision);
 		}
+		if (io.version >= 37) io(v.afterdeath, v.afterdeath_kind);   // 版37：倒したときに出す部品（#1587）
 	}
 	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }
 	template <class A> static void record(A &io, ClassicPart &v) { record_classic_part(io, v); }
@@ -791,8 +793,8 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	if (rules.vt.enabled) writer.version = 33;
 	// Lua で作った部品（#1496）がある戦闘だけ版34で保存し、その部品を書く。
 	if (!classic_lua_graphs.empty()) writer.version = 34;
-	// 原作式の技の戦闘は版36で保存し、動きの型と変化（#1495、版35）・撃ち手の動きと相殺（#1690、版36）の欄も書く。
-	if (!classic_book.parts.empty()) writer.version = 36;
+	// 原作式の技の戦闘は版37で保存し、動きの型と変化（#1495、版35）・撃ち手の動きと相殺（#1690、版36）・倒したときの部品（#1587、版37）の欄も書く。
+	if (!classic_book.parts.empty()) writer.version = 37;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
@@ -866,13 +868,10 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 		}
 		if (expect != total) return false;
 		for (const ClassicPart &p : candidate.classic_lua_parts) {
-			for (const std::vector<int> &list : p.next) {
-				for (int n : list) {
+			for (int i = 0; i < CLASSIC_PART_LISTS; i++) {
+				for (int n : p.list(i)) {
 					if (n < 0 || n >= total) return false;
 				}
-			}
-			for (int n : p.collision) {
-				if (n < 0 || n >= total) return false;
 			}
 			candidate.classic_book.parts.push_back(p);
 		}

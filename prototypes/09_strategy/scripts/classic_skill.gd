@@ -142,7 +142,8 @@ const FIELDS := [
 	["yorozu", "万能指定", "text", 6, ""],
 	["special", "特殊", "mixed", 6, ""],
 	["add_all", "全員に付ける", "mixed", 6, ""],
-	["afterdeath", "倒れた後の部品", "text", 6, ""],
+	["afterdeath", "倒したときの部品", "refs", 4, "この部品で相手を倒したとき、撃ち手から倒した所へ向けて出す部品（1発だけ。飛び道具として動く）"],
+	["afterdeath_kind", "倒したときの部品の相手", "num", 4, "0＝普通のユニットだけ、1＝召喚物でも出す、2＝物でも出す、3＝両方"],
 	["wave", "波の動き", "text", 6, ""],
 	["ray", "光線の色", "text", 6, ""],
 	["force_ray", "必ず光線", "text", 6, ""],
@@ -304,7 +305,7 @@ static func unknown_fields(skill: Dictionary) -> Array[String]:
 
 # ---------- 戦闘へ渡す形（#1493 段階2） ----------
 # 部品を指す欄と C++ の一覧の番号（ClassicNextList と同じ順）。
-const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next", "collision"]
+const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next", "collision", "afterdeath"]
 # C++ の add_classic_part にそのまま渡す数・真偽の欄（段階2で効くもの）。
 const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", "h", "time", "homing", "hard",
 	"wait_time", "next_interval", "rush", "rush_interval", "rush_degree", "rush_random_degree", "start_degree",
@@ -312,7 +313,7 @@ const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", 
 	"circle_radius", "circle_spin", "throw_max", "resize_interval", "resize_start", "resize_reverse",
 	"resize_w", "resize_w_start", "resize_w_min", "resize_w_max", "resize_h", "resize_h_start", "resize_h_min",
 	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
-	"resize_s_min", "resize_s_max", "slide", "slide_speed", "slide_delay"]
+	"resize_s_min", "resize_s_max", "slide", "slide_speed", "slide_delay", "afterdeath_kind"]
 const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
 const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward"]
 # 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
@@ -455,6 +456,8 @@ const GROUP_STARTS := [["func", "基本"], ["hard", "当たり方"], ["next", "�
 	["allfunc", "回復"], ["movetype", "動きの型"], ["resize_interval", "見た目"], ["summon_level", "大きな機能"]]
 # 戦闘で効くようになった段階（これより後の段階の欄は保存だけ）。
 const WORKING_STAGE := 4
+# Lua の shot{...} ではまだつなげない一覧（「Lua で書くと」に断りの1行を出す）。
+const LUA_MISSING_LISTS := {"collision": "相殺されたときの部品", "afterdeath": "倒したときの部品"}
 const LUA_KEYWORDS := ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if",
 	"in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"]
 
@@ -539,8 +542,8 @@ static func lua_text(skill: Dictionary, skill_id: String) -> String:
 			var refs: Variant = part.get(list)
 			if not refs is Array or refs.is_empty():
 				continue
-			if list == "collision":   # Lua の shot にはまだ collision のつなぎが無い（#1690）
-				lines.append("-- %s の collision（相殺されたときの部品）は Lua ではまだ書けません" % _lua_var(name))
+			if list in LUA_MISSING_LISTS:   # Lua の shot にはまだこのつなぎが無い（#1690・#1587）
+				lines.append("-- %s の %s（%s）は Lua ではまだ書けません" % [_lua_var(name), list, LUA_MISSING_LISTS[list]])
 				continue
 			var targets: Array[String] = []
 			for ref: Variant in refs:

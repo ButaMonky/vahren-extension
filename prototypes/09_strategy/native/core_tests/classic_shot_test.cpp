@@ -12,7 +12,7 @@ static int fails = 0;
 
 // 試しの世界：敵は四角の中心が並ぶ点（px）。半径 r の円と四角の重なりで当たりを見る。
 struct FakeWorld : ClassicWorld {
-	struct U { Vec2 p; int team; bool alive = true; int hits = 0; };
+	struct U { Vec2 p; int team; bool alive = true; int hits = 0; int hp = 0; int kind = 0; };   // hp 0＝倒れない
 	std::vector<U> units;
 	std::vector<int> hit_log;      // 当たった部品の番号
 	float r = 8;
@@ -31,10 +31,16 @@ struct FakeWorld : ClassicWorld {
 			}
 		}
 	}
-	void hit(const ClassicShot &, const ClassicPart &part, int victim) override {
+	bool hit(const ClassicShot &, const ClassicPart &part, int victim) override {
 		units[victim].hits++;
 		hit_log.push_back((int)(&part - parts_base));
+		if (units[victim].hp > 0 && --units[victim].hp == 0) {
+			units[victim].alive = false;
+			return true;
+		}
+		return false;
 	}
+	int unit_kind(int u) const override { return units[u].kind; }
 	float rand01() override { return rng.randf(); }
 	const ClassicPart *parts_base = nullptr;
 };
@@ -400,6 +406,81 @@ int main() {
 		r.cast(b, 3, -1, 0, Vec2(60, -10), Vec2(61, -10), -1, w);
 		run(b, w, r, 12);
 		CHECK(r.cancels_this_run == 0 && r.shots.size() == 4, "属性が違う・offset 無し・同じ陣営は相殺しない");
+	}
+	{   // afterdeath（#1587）：倒したときだけ、撃ち手から倒した所へ向けて部品を出す。rush は見ず、func は飛び道具扱い。
+		ClassicBook b;
+		b.parts = {missile(10, 300), missile(0, 0)};
+		b.parts[0].afterdeath = {1};
+		b.parts[1].func = CLASSIC_SWORD;   // 剣でも飛び道具として残る
+		b.parts[1].rush = 3;
+		b.parts[1].damage = -2;
+		b.parts[1].time = 50;
+		b.skills = {{0}};
+		FakeWorld w;
+		w.units = {{Vec2(0, 0), 0}, {Vec2(40, 0), 1}, {Vec2(40, 30), 1}};
+		w.units[1].hp = 1;
+		w.units[2].hp = 5;
+		ClassicRunner r;
+		r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(40, 0), 1, w);
+		run(b, w, r, 6);
+		int deaths = 0;
+		for (const ClassicShot &s : r.shots) {
+			if (s.part == 1) {
+				deaths++;
+				CHECK(s.plain && s.pos.x < 1.0f && std::fabs(s.dir.x - 1.0f) < 1e-3f, "afterdeath：撃ち手の所から倒した所へ向けて出る");
+			}
+		}
+		CHECK(deaths == 1 && !w.units[1].alive, "afterdeath：倒したら1発だけ出る（rush を見ない）");
+		ClassicRunner r2;
+		r2.cast(b, 0, 0, 0, Vec2(0, 30), Vec2(40, 30), 2, w);
+		run(b, w, r2, 6);
+		bool any = false;
+		for (const ClassicShot &s : r2.shots) any = any || s.part == 1;
+		CHECK(w.units[2].alive && !any, "afterdeath：倒さなければ出ない");
+	}
+	{   // afterdeath の相手の種類：召喚物・物は afterdeath_kind に印があるときだけ。
+		for (int kind_flag = 0; kind_flag < 4; kind_flag++) {
+			int made = 0;
+			for (int victim_kind : {0, (int)CLASSIC_DEATH_SUMMON, (int)CLASSIC_DEATH_OBJECT}) {
+				ClassicBook b;
+				b.parts = {missile(10, 300), missile(1, 100)};
+				b.parts[0].afterdeath = {1};
+				b.parts[0].afterdeath_kind = kind_flag;
+				b.parts[1].damage = -2;
+				b.skills = {{0}};
+				FakeWorld w;
+				w.units = {{Vec2(0, 0), 0}, {Vec2(40, 0), 1}};
+				w.units[1].hp = 1;
+				w.units[1].kind = victim_kind;
+				ClassicRunner r;
+				r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(40, 0), 1, w);
+				run(b, w, r, 6);
+				for (const ClassicShot &s : r.shots) made += s.part == 1 ? 1 << victim_kind : 0;
+			}
+			// 普通（1）はいつも、召喚物（2）は印 1、物（4）は印 2 のとき。
+			const int expect = 1 | ((kind_flag & 1) ? 2 : 0) | ((kind_flag & 2) ? 4 : 0);
+			char label[96];
+			std::snprintf(label, sizeof label, "afterdeath_kind %d：出る相手の種類が合う", kind_flag);
+			CHECK(made == expect, label);
+		}
+	}
+	{   // collision の部品も rush を見ない（#1587 で原作の決まりに合わせた）。
+		ClassicPart spark = missile(0, 0);
+		spark.rush = 4;
+		spark.damage = -2;
+		spark.time = 50;
+		ClassicBook b;
+		b.parts = {shield, bolt, spark};
+		b.parts[1].collision = {2};
+		b.skills = {{0}, {1}};
+		FakeWorld w;
+		ClassicRunner r;
+		r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		r.cast(b, 1, -1, 1, Vec2(60, 0), Vec2(61, 0), -1, w);
+		run(b, w, r, 12);
+		int sparks = 0;
+		for (const ClassicShot &s : r.shots) sparks += s.part == 2 ? 1 : 0;
+		CHECK(sparks == 1, "collision の部品は1発だけ出る");
 	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;

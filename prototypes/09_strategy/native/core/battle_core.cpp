@@ -4133,8 +4133,12 @@ struct Battle::ClassicBridge : ClassicWorld {
 			}
 		}
 	}
-	void hit(const ClassicShot &shot, const ClassicPart &part, int victim) override {
-		if (shot.owner < 0 || shot.owner >= (int)b.units.size()) return;
+	int unit_kind(int unit) const override {
+		const Unit &o = b.units[unit];
+		return o.fixed ? CLASSIC_DEATH_OBJECT : o.summon_source >= 0 ? CLASSIC_DEATH_SUMMON : 0;
+	}
+	bool hit(const ClassicShot &shot, const ClassicPart &part, int victim) override {
+		if (shot.owner < 0 || shot.owner >= (int)b.units.size()) return false;
 		Unit &u = b.units[shot.owner];
 		Unit &o = b.units[victim];
 		// 高い所の補正は今の攻撃と同じ（Ex で足した仕組み）。
@@ -4150,7 +4154,11 @@ struct Battle::ClassicBridge : ClassicWorld {
 		e.value = dmg;
 		e.cast_profile = -1;
 		b.events.push_back(e);
-		if (o.hp <= 0.0f) b.kill(o);
+		if (o.hp <= 0.0f && o.alive) {
+			b.kill(o);
+			return !o.alive;
+		}
+		return false;
 	}
 	float rand01() override { return b.rng.randf(); }
 };
@@ -4164,15 +4172,11 @@ int Battle::add_classic_part(const ClassicPart &part) {
 
 // 部品の次の部品の一覧（next〜just_next）。輪や後で足す部品を指せるよう、部品を全部足した後に呼ぶ。
 bool Battle::set_classic_part_next(int part, int list, const std::vector<int> &next) {
-	if (part < 0 || part >= (int)classic_book.parts.size() || list < 0 || list > CLASSIC_COLLISION_LIST) return false;
+	if (part < 0 || part >= (int)classic_book.parts.size() || list < 0 || list >= CLASSIC_PART_LISTS) return false;
 	for (int n : next) {
 		if (n < 0 || n >= (int)classic_book.parts.size()) return false;
 	}
-	if (list == CLASSIC_COLLISION_LIST) {
-		classic_book.parts[part].collision = next;
-	} else {
-		classic_book.parts[part].next[list] = next;
-	}
+	classic_book.parts[part].list(list) = next;
 	return true;
 }
 
@@ -4186,13 +4190,10 @@ bool Battle::set_unit_type_classic_skill(int type, int skill, float range_min_px
 	if (type < 0 || type >= (int)types.size() || skill < -1 || skill >= (int)classic_book.skills.size()) return false;
 	// 部品の next が範囲の外を指していたら登録しない（読み込む側の誤り）。
 	for (const ClassicPart &p : classic_book.parts) {
-		for (const std::vector<int> &list : p.next) {
-			for (int n : list) {
+		for (int i = 0; i < CLASSIC_PART_LISTS; i++) {
+			for (int n : p.list(i)) {
 				if (n < 0 || n >= (int)classic_book.parts.size()) return false;
 			}
-		}
-		for (int n : p.collision) {
-			if (n < 0 || n >= (int)classic_book.parts.size()) return false;
 		}
 	}
 	UnitType &t = types[type];
@@ -4357,9 +4358,8 @@ int Battle::add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<C
 	const int first = (int)classic_book.parts.size();
 	const int count = (int)parts.size();
 	for (ClassicPart &p : parts) {
-		std::array<std::vector<int> *, CLASSIC_NEXT_LISTS + 1> lists{};
-		for (int i = 0; i < CLASSIC_NEXT_LISTS; i++) lists[i] = &p.next[i];
-		lists[CLASSIC_NEXT_LISTS] = &p.collision;
+		std::array<std::vector<int> *, CLASSIC_PART_LISTS> lists{};
+		for (int i = 0; i < CLASSIC_PART_LISTS; i++) lists[i] = &p.list(i);
 		for (std::vector<int> *list_ptr : lists) {
 			std::vector<int> &list = *list_ptr;
 			for (int &n : list) {
