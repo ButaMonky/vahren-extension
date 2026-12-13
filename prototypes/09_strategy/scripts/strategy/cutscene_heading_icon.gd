@@ -14,14 +14,14 @@ func _init(key: String, hint: String, action: Callable = Callable()) -> void:
 	disabled = not action.is_valid()
 	if not disabled:
 		pressed.connect(action)
-		toggle_mode = true
+		toggle_mode = key != "list"
 	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
 		add_theme_stylebox_override(state, StyleBoxEmpty.new())
 
 
 func _draw() -> void:
 	var ink := Color("909090") if disabled or (symbol != "visible" and not button_pressed) else Color.WHITE
-	if disabled and symbol in ["list", "cycle"]:
+	if symbol in ["list", "cycle"]:
 		ink = Color.WHITE
 	if not disabled and is_hovered():
 		draw_rect(Rect2(Vector2.ZERO, size), Color("606060"))

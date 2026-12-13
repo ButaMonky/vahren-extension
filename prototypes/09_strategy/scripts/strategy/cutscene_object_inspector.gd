@@ -1,6 +1,7 @@
 # 選択中の帯の時間と設定をまとめる。スクロールしても時間表示は固定する。
 extends HBoxContainer
 
+const TrackBar := preload("cutscene_track_bar.gd")
 const MENU_PATH := "res://scripts/strategy/cutscene_inspector_menus.json"
 var board: Variant
 var menus: Dictionary
@@ -201,8 +202,8 @@ func begin(track: Dictionary, kind: String) -> Button:
 		title.add_child(icon)
 		switches[key] = icon
 	_sync_heading(track)
-	for key in ["list", "cycle"]:
-		title.add_child(HeadingIcon.new(key, ""))
+	title.add_child(HeadingIcon.new("list", "プリセット", _popup.bind("preset")))
+	title.add_child(HeadingIcon.new("cycle", ""))
 	anchor_lock = HeadingIcon.new("lock", "オブジェクトのアンカー操作をロック", board._toggle_anchor_lock)
 	anchor_lock.disabled = not board._has_preview_anchor(track.kind)
 	title.add_child(anchor_lock)
@@ -430,16 +431,42 @@ func open_context() -> void:
 	var hover := get_window().gui_get_hovered_control()
 	if hover and (hover == time_area or time_area.is_ancestor_of(hover)):
 		_popup("time")
-	elif hover and title and (hover == title or title.is_ancestor_of(hover)):
-		_popup("title")
+	elif hover and title and (hover == title or title.is_ancestor_of(hover) or _over_number(hover)):
+		_popup("title", hover)
 	else:
 		board._panel_layout.open_menu("inspector")
 
 
+# 入力中の文字欄は自身の編集メニューを使う。
+func _over_number(node: Node) -> bool:
+	while node and node != self:
+		if node is LineEdit:
+			return false
+		if node is TrackBar:
+			return node.inspector_row and not node.editing
+		node = node.get_parent()
+	return false
+
+
 # 分離中もメニューを操作元に所属させる。
-func _popup(key: String) -> void:
+func _popup(key: String, anchor: Control = null) -> void:
 	var menu := _menu(menus[key])
 	menu.name = &"StoryInspectorMenu"
 	if key in ["time", "title"]:
 		board._panel_layout.append_menu(menu, "inspector")
-	board._panel_layout._show_popup(menu, "inspector")
+	var window := get_window()
+	if anchor == null and key == "preset":
+		anchor = window.gui_get_hovered_control()
+	if anchor and is_ancestor_of(anchor) and not anchor.get_global_rect().has_point(window.get_mouse_position()):
+		# OSのポインターと入力先が異なる場合にも、対象の近くで開く。
+		var point := anchor.get_global_rect().get_center()
+		menu.popup_hide.connect(menu.queue_free)
+		if window == board.get_window():
+			board._panel_layout.add_child(menu)
+		else:
+			window.add_child(menu)
+		menu.position = Vector2i(point if window.gui_embed_subwindows else window.get_screen_transform() * point)
+		menu.popup()
+		window.set_input_as_handled()
+	else:
+		board._panel_layout._show_popup(menu, "inspector")
