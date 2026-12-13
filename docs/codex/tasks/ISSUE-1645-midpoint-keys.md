@@ -2,6 +2,8 @@
 #1563 第1段階 3e27bc60。作者判断・Claude Duetとの分担、導入版2.1.21aの編集メニュー実測と説明書に従う。レイヤーに項目別のキー行を展開しない。P・Shift＋Pは再生位置または押下中の中間点を対象とし、既存のプロパティキーを保護する。設定パネルと別表示は維持。入力欄、ロック、取り消し、段移動、描画と関連試験、独立レビュー、範囲検査、CI。
 ```scope
 allow: prototypes/09_strategy/scripts/strategy/cutscene_editor.gd
+allow: prototypes/09_strategy/scripts/strategy/cutscene_frame_range.gd
+allow: prototypes/09_strategy/scripts/strategy/cutscene_layer_view_drag.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_layer_menu.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_scene_navigation.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_band_points.gd
