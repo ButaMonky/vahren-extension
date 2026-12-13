@@ -18,6 +18,7 @@ const BlockArt := preload("res://scripts/block_art.gd")
 const RigBattleView := preload("res://scripts/rig_battle_view.gd")
 const DecalArt := preload("res://scripts/decal_art.gd")
 const SkillParticles := preload("res://scripts/battle_skill_particles.gd")
+const ClassicLooks := preload("res://scripts/classic_shot_looks.gd")
 const ObjectDepth := preload("res://shaders/object_depth.gdshader")
 
 const DepthWrite := preload("res://shaders/depth_write.gdshader")
@@ -49,7 +50,7 @@ var _grid_layer: GridLayer
 var _hp_layer: HpLayer
 var _homing_layer: HomingLayer
 var _piercing_layer: StraightBoltLayer
-var _classic_layer: StraightBoltLayer
+var _classic_layer: ClassicShotLayer
 var _beam_layer: InstantBeamLayer
 var _beam_particles: SkillParticles
 var _projectile_particles: SkillParticles
@@ -332,6 +333,243 @@ class StraightBoltLayer extends Node2D:
 			draw_line(tail, tip, colors[0], 7.0, true)
 			draw_line(tail, tip, colors[1], 2.5, true)
 			draw_circle(tip, 2.5, colors[2], true, -1, true)
+
+
+# 原作式の技の弾（#1689、CLASSIC-SKILL.md §3 段階4「見た目」）。部品の絵（image）を、コマ送り（anime）・色（color）・
+# 回転（rotate・d360）・根元と先の透明度（alpha_butt・alpha_tip）付きで描く。絵の無い弾・読めない絵は今までの光の線。
+# 高さ（投げる・落ちる弾の浮き）・不透明度・向きは C++ の値（get_classic_shot_looks・get_classic_shots）をそのまま使う。
+# bright は加算（光を足す描き方）、ground はユニットの下に描く。消えた所の光（flash・flash_image）と画面の揺れ（shake）も出す。
+# 描く順の違うものは別々の子（ClassicShotPass）が描く：ふつう・加算・地面・地面の加算。
+class ClassicShotLayer extends Node2D:
+	const BASE_LIFT := 9.0      # 地面から少し上（今までの光の線と同じ高さ）に描く。ground の弾は地面に置く
+	const SHADOW_FROM := 4.0    # これより高く浮いた弾には地面に影を描く（px）
+	const LINE_COLORS := [Color(0.93, 0.83, 0.42, 0.45), Color("#fff0b0"), Color("#fffbe6")]
+	var view
+	var shots := PackedFloat32Array()   # get_classic_shots（8つ組）
+	var looks := PackedFloat32Array()   # get_classic_shot_looks（4つ組）
+	var rays := PackedFloat32Array()    # get_classic_shot_rays（8つ組）
+	var tracker := ClassicLooks.Tracker.new()
+	var flashes: Array[Dictionary] = []   # {"pos": マス, "size": px, "style", "born": 秒}
+	var shakes: Array = []                # [出た時刻（秒）, 幅 px]
+	var shake_offset := Vector2.ZERO      # 今の揺れ（カメラに足した分）
+	var now := 0.0                        # 戦闘の時刻（秒）
+	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算
+	var _styles := {}
+	var _last_tick := -1
+	var _cam_written := Vector2.ZERO      # 前にカメラに書いた offset
+	var _cam_shake := Vector2.ZERO        # そのうちの揺れの分
+
+	func _ready() -> void:
+		for k in 4:
+			var pass_node := ClassicShotPass.new()
+			pass_node.layer = self
+			pass_node.ground = k >= 2
+			pass_node.bright = k % 2 == 1
+			if pass_node.bright:
+				pass_node.material = ClassicLooks.additive_material()
+			if pass_node.ground:
+				pass_node.z_as_relative = false
+				pass_node.z_index = -1   # 背景（-1）の後に足すので、背景の上・ユニット（0）の下
+			passes.append(pass_node)
+			add_child(pass_node)
+
+	# 部品の番号 → 見た目（style）。部品の欄は、戦闘が登録した「技ID#部品名」→ 番号の表から引く。
+	# 表に無い番号（同じ技を2人目が持ったとき・Lua の shot{...} で作った部品）は絵の無い弾（光の線）。
+	func style_of(part: int) -> Dictionary:
+		if _styles.has(part):
+			return _styles[part]
+		_styles[part] = ClassicLooks.style(_part_fields(part))
+		return _styles[part]
+
+	func _part_fields(part: int) -> Dictionary:
+		var direct: Variant = view.sim.get("classic_part_looks")   # 番号 → 欄の表があれば使う（無ければ下の引き方）
+		if direct is Array and part >= 0 and part < (direct as Array).size() and direct[part] is Dictionary:
+			return direct[part]
+		var index: Variant = view.sim.get("_classic_ref_index")
+		var skills: Variant = view.sim.get("_classic_skills")
+		if not index is Dictionary or not skills is Dictionary:
+			return {}
+		for name: String in index:
+			if int(index[name]) != part:
+				continue
+			var at := name.find("#")   # 「技ID#部品名」
+			var skill: Variant = skills.get(name.left(at)) if at > 0 else null
+			var piece := name.substr(at + 1)
+			if skill is Dictionary and skill.get("parts") is Dictionary and skill.parts.get(piece) is Dictionary:
+				return skill.parts[piece]
+		return {}
+
+	func refresh() -> void:
+		var sim = view.sim
+		var tick: int = sim.tick
+		if tick == _last_tick:
+			_apply_shake(false)   # 刻みが進まない間（一時停止など）は揺れを動かさない
+			return
+		var rate := float(sim.rate())
+		var next: PackedFloat32Array = sim.native.get_classic_shots()
+		var quiet := _last_tick < 0 or tick < _last_tick   # 始め・巻き戻しでは光と揺れを出さない
+		if tick < _last_tick:
+			tracker.reset()
+			flashes.clear()
+			shakes.clear()
+		var elapsed := 0.0 if quiet else float(tick - _last_tick) / rate
+		var change := tracker.update(next, elapsed)
+		_last_tick = tick
+		now = float(tick) / rate
+		if not quiet:
+			for row: int in change.spawned:
+				var amount: float = style_of(int(next[row * ClassicLooks.SHOT_STRIDE])).shake
+				if amount > 0.0:
+					shakes.append([now, amount])
+			for gone: Dictionary in change.vanished:
+				var look := style_of(int(gone.part))
+				if look.flash:
+					flashes.append({"pos": gone.pos, "size": gone.size, "style": look, "born": now})
+		flashes = flashes.filter(func(f: Dictionary) -> bool: return now - float(f.born) < ClassicLooks.FLASH_SECONDS)
+		shakes = shakes.filter(func(row: Array) -> bool: return now - float(row[0]) < ClassicLooks.SHAKE_SECONDS)
+		var had := not shots.is_empty()
+		shots = next
+		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
+		rays = sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
+		if had or not shots.is_empty() or not flashes.is_empty() or quiet:
+			for pass_node in passes:
+				pass_node.queue_redraw()
+		_apply_shake(true)
+
+	# 画面の揺れ：カメラの offset に足す。ほかの揺れ（天気の雷など）が今の刻みに書いた値は残し、その上に足す。
+	func _apply_shake(moved: bool) -> void:
+		var amount := ClassicLooks.shake_amount(shakes, now)
+		if amount <= 0.05:
+			shake_offset = Vector2.ZERO
+		elif moved:
+			shake_offset = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * amount
+		var cam: Camera2D = get_viewport().get_camera_2d() if is_inside_tree() else null
+		if cam == null or (shake_offset == Vector2.ZERO and _cam_shake == Vector2.ZERO):
+			return
+		var base := cam.offset
+		if base.is_equal_approx(_cam_written):
+			base -= _cam_shake
+		cam.offset = base + shake_offset
+		_cam_written = cam.offset
+		_cam_shake = shake_offset
+
+	func _exit_tree() -> void:
+		var cam: Camera2D = get_viewport().get_camera_2d() if get_viewport() != null else null
+		if cam != null and _cam_shake != Vector2.ZERO and cam.offset.is_equal_approx(_cam_written):
+			cam.offset -= _cam_shake
+		_cam_shake = Vector2.ZERO
+
+	# 弾 i の地面の上の点（画面）と、地面の高さ。
+	func _foot(i: int) -> Array:
+		var k := i * ClassicLooks.SHOT_STRIDE
+		var height: float = view.renderer.ground_at(shots[k + 1], shots[k + 2])
+		return [view.world(shots[k + 1], shots[k + 2], height), height]
+
+	# マスの向きを画面の向きにする。
+	func _screen_heading(x: float, y: float, height: float, heading: Vector2) -> Vector2:
+		if heading.length_squared() < 1e-10:
+			return Vector2.ZERO
+		var d := heading.normalized() * 0.25
+		return (view.world(x + d.x, y + d.y, height) - view.world(x, y, height)).normalized()
+
+	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool) -> void:
+		var count := shots.size() / ClassicLooks.SHOT_STRIDE
+		for i in count:
+			var k := i * ClassicLooks.SHOT_STRIDE
+			var look := style_of(int(shots[k]))
+			var foot_height := _foot(i)
+			var foot: Vector2 = foot_height[0]
+			var z := looks[i * 4] if looks.size() >= (i + 1) * 4 else 0.0
+			var alpha := clampf(looks[i * 4 + 1] / 255.0, 0.0, 1.0) if looks.size() >= (i + 1) * 4 else 1.0
+			var movetype := int(looks[i * 4 + 2]) if looks.size() >= (i + 1) * 4 else 0
+			var drop_degree := looks[i * 4 + 3] if looks.size() >= (i + 1) * 4 else 0.0
+			if not view.cull_rect.grow(48.0 + z).has_point(foot):
+				continue
+			# 浮いた弾の影は地面の層に描く（ユニットの下）
+			if ground and not bright and not look.ground and z > SHADOW_FROM:
+				canvas.draw_set_transform(foot, 0.0, Vector2(1.0, 0.5))
+				canvas.draw_circle(Vector2.ZERO, clampf(maxf(shots[k + 5], shots[k + 6]) * 0.4, 3.0, 24.0), Color(0, 0, 0, 0.28 * alpha))
+				canvas.draw_set_transform(Vector2.ZERO)
+			if bool(look.ground) != ground or bool(look.bright) != bright:
+				continue
+			var base := foot - Vector2(0.0, 0.0 if look.ground else BASE_LIFT)
+			var center := base + ClassicLooks.lift(z, movetype, drop_degree)
+			var heading := Vector2(shots[k + 3], shots[k + 4])
+			if look.wave_face and i < tracker.shots.size():
+				heading = tracker.shots[i].heading
+			var screen_heading := _screen_heading(shots[k + 1], shots[k + 2], foot_height[1], heading)
+			if movetype == ClassicLooks.MOVETYPE_DROP and z > 0.0:
+				screen_heading = ClassicLooks.fall_heading(drop_degree)
+			var age: float = tracker.shots[i].age if i < tracker.shots.size() else 0.0
+			var color := Color(look.color, alpha)
+			var tex := ClassicLooks.texture(look.image)
+			if tex != null:
+				var region := ClassicLooks.frame_rect(look, tex.get_size(), age)
+				var size := Vector2(shots[k + 5], shots[k + 6])
+				if size.x <= 0.0 or size.y <= 0.0:
+					size = region.size
+				ClassicLooks.draw_image(canvas, tex, region, center, size, ClassicLooks.angle(look, screen_heading, age), color, look)
+			else:
+				var tail := center - screen_heading * 10.0
+				canvas.draw_line(tail, center, LINE_COLORS[0] * color, 7.0, true)
+				canvas.draw_line(tail, center, LINE_COLORS[1] * color, 2.5, true)
+				canvas.draw_circle(center, 2.5, LINE_COLORS[2] * color, true, -1, true)
+		if not ground and not bright:
+			_draw_rays(canvas)
+		if not ground and bright:
+			_draw_flashes(canvas)
+
+	# 射線（ray、§2.11）：色があり、force_ray か撃った人が人の操作する側のとき、出た所から弾まで線を引く。
+	func _draw_rays(canvas: CanvasItem) -> void:
+		var count := mini(shots.size() / ClassicLooks.SHOT_STRIDE, rays.size() / ClassicLooks.RAY_STRIDE)
+		for i in count:
+			var r := i * ClassicLooks.RAY_STRIDE
+			if rays[r] < 0.5:
+				continue
+			var owner := int(shots[i * ClassicLooks.SHOT_STRIDE + 7])
+			if rays[r + 7] < 0.5 and not _human_side(owner):
+				continue
+			var sx := rays[r + 1]
+			var sy := rays[r + 2]
+			var start: Vector2 = view.world(sx, sy, view.renderer.ground_at(sx, sy)) - Vector2(0.0, BASE_LIFT)
+			var end: Vector2 = _foot(i)[0] - Vector2(0.0, BASE_LIFT)
+			canvas.draw_line(start, end, Color8(int(rays[r + 4]), int(rays[r + 5]), int(rays[r + 6]), int(rays[r + 3])), 1.5, true)
+
+	func _human_side(unit: int) -> bool:
+		var sim = view.sim
+		if unit < 0 or unit >= sim.team.size():
+			return false
+		var side := int(sim.team[unit])
+		return side >= 0 and side < sim.auto_teams.size() and not bool(sim.auto_teams[side])
+
+	# 消えた所の光（flash・flash_image）。加算で、時間とともに薄くする。
+	func _draw_flashes(canvas: CanvasItem) -> void:
+		for flash: Dictionary in flashes:
+			var p: Vector2 = flash.pos
+			var point: Vector2 = view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y)) - Vector2(0.0, BASE_LIFT)
+			if not view.cull_rect.grow(64.0).has_point(point):
+				continue
+			var fade := 1.0 - (now - float(flash.born)) / ClassicLooks.FLASH_SECONDS
+			var look: Dictionary = flash.style
+			var tint := Color(look.color, clampf(fade, 0.0, 1.0))
+			var tex := ClassicLooks.texture(look.flash_image)
+			if tex != null:
+				canvas.draw_texture(tex, point - tex.get_size() * 0.5, tint)
+			else:
+				var radius := clampf(maxf(flash.size.x, flash.size.y) * 0.6, 6.0, 48.0)
+				canvas.draw_circle(point, radius, Color(tint, tint.a * 0.35), true, -1, true)
+				canvas.draw_circle(point, radius * 0.5, Color(tint, tint.a * 0.7), true, -1, true)
+
+
+# ClassicShotLayer の1つの描き方（ふつう・加算・地面・地面の加算）。描く中身は ClassicShotLayer が持つ。
+class ClassicShotPass extends Node2D:
+	var layer
+	var ground := false
+	var bright := false
+
+	func _draw() -> void:
+		if layer != null:
+			layer.draw_pass(self, ground, bright)
 
 
 # 同じ刻みで届いた発射点・終点・幅を地図へ投影して、短い残光を描く。
@@ -849,13 +1087,10 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		[Color(0.39, 0.82, 0.64, 0.42), Color("#a0efd3"), Color("#dbffeb")])
 	_chain_layer = _add_straight_bolts("chain_shot", &"get_chain_shots",
 		[Color(0.42, 0.64, 0.97, 0.52), Color("#9cdfff"), Color("#dfedff")]) as ChainBoltLayer
-	# 原作式の技（#1493 段階2）：絵（image）は段階4。今は向きの分かる仮の光の線で描く。
+	# 原作式の技（#1493 段階2・#1689 見た目）：部品の絵で描く（絵の無い弾は向きの分かる光の線）。
 	if sim.classic_enabled and sim.native.has_method("get_classic_shots"):
-		_classic_layer = StraightBoltLayer.new()
+		_classic_layer = ClassicShotLayer.new()
 		_classic_layer.view = self
-		_classic_layer.method = &"get_classic_shots"
-		_classic_layer.stride = 8
-		_classic_layer.colors = [Color(0.93, 0.83, 0.42, 0.45), Color("#fff0b0"), Color("#fffbe6")]
 		_classic_layer.z_index = 3
 		add_child(_classic_layer)
 	if sim.native.has_method("get_heal_events") and (sim.classic_enabled or sim.types.any(func(type: Dictionary) -> bool: return type.has("ally_heal"))):

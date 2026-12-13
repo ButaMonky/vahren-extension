@@ -1,0 +1,284 @@
+# 原作式の技の弾の見た目（#1689、docs/codex/tasks/CLASSIC-SKILL.md §3 段階4「見た目」）。
+# 戦闘画面（battle_view.gd）と技のエディターの再生（classic_skill_playback*.gd）が同じ決まりで描くための部品。
+#   - 部品の欄（image・anime・bright・color・rotate・alpha_butt・alpha_tip・flash・flash_image・shake・ground など）を
+#     描きやすい形（style）に直す。
+#   - C++ が返す弾の並び（get_classic_shots）には弾の名札（番号）が無いので、前の刻みの弾と今の弾を
+#     「同じ部品・同じ撃ち手・近い所」で突き合わせて、弾ごとの経過時間・進んだ向き・出た弾・消えた弾を出す（Tracker）。
+# 弾の位置・高さ・不透明度・向きは C++ の値（#1495 の get_classic_shot_looks）をそのまま使い、ここでは計算しない。
+# 「仮」と書いた所は、原作の描き方をまだ確かめていない決め事（変えやすいように定数にした）。
+extends RefCounted
+
+const SHOT_STRIDE := 8        # get_classic_shots：部品・x・y（マス）・向きx・向きy・幅・高さ（px）・撃った人
+const LOOK_STRIDE := 4        # get_classic_shot_looks：地面からの高さ px・不透明度 0〜255・動きの型・drop の傾き（度）
+const RAY_STRIDE := 8         # get_classic_shot_rays：射線があるか・出た所 x・y・α・R・G・B・force_ray
+const ORIGINAL_FPS := 100.0   # 原作のコマ（1秒100コマ。§2.2）。anime_interval・rotate はこのコマで数える
+const MOVETYPE_DROP := 1
+const PX_PER_TILE := 32.0     # 原作の 32px＝1マス
+const ANIME_MAX := 64
+const SHAKE_ON_PX := 4.0      # shake = on のときの揺れの幅（px、仮）
+const SHAKE_MAX_PX := 32.0
+const SHAKE_SECONDS := 0.3    # 揺れが収まるまで（仮）
+const FLASH_SECONDS := 0.25   # 当たった所の光が消えるまで（仮。flash の数の意味は未確認）
+const MATCH_TILES := 1.5      # 前の刻みの弾と同じ弾とみなす距離（マス）の基本
+const MATCH_PX_PER_FRAME := 24.0   # 1コマにこれだけ進んでも同じ弾とみなす（px、仮）
+
+static var _textures := {}    # 絵のパス → Texture2D（読めなかったら null）
+
+
+# 部品の欄を描く形にする。part が空なら「絵の無い弾」（今までどおりの光の線）になる。
+static func style(part: Dictionary) -> Dictionary:
+	var out := {
+		"image": _path(part.get("image")),
+		"anime": clampi(_int(part.get("anime"), 1), 1, ANIME_MAX),
+		"anime_interval": maxi(1, _int(part.get("anime_interval"), 1)),
+		"bright": _on(part.get("bright")),
+		"color": color_of(part.get("color")),
+		"spin": 0.0,                 # 1コマ（原作）に回す角度（度）
+		"face": _on(part.get("d360")),   # 飛ぶ向きに絵を回す
+		"wave_face": _on(part.get("wave_rotate")),
+		"alpha_butt": -1.0,
+		"alpha_tip": -1.0,
+		"flash": _on(part.get("flash")) or not _path(part.get("flash_image")).is_empty(),
+		"flash_image": _path(part.get("flash_image")),
+		"shake": 0.0,
+		"ground": _on(part.get("ground")),
+	}
+	# rotate：数なら1コマに回す角度（度、仮）。on なら飛ぶ向きに回す（d360 と同じ、仮）。
+	var rotate: Variant = part.get("rotate")
+	if _number(rotate):
+		out.spin = float(rotate)
+	elif _on(rotate):
+		out.face = true
+	# alpha_butt・alpha_tip：根元（絵の左端）と先（右端）の不透明度 0〜255。片方だけなら、もう片方は 255（仮）。
+	var butt: Variant = part.get("alpha_butt")
+	var tip: Variant = part.get("alpha_tip")
+	if _number(butt) or _number(tip):
+		out.alpha_butt = clampf(float(butt) if _number(butt) else 255.0, 0.0, 255.0) / 255.0
+		out.alpha_tip = clampf(float(tip) if _number(tip) else 255.0, 0.0, 255.0) / 255.0
+	# shake：数なら揺れの幅（px）、on なら SHAKE_ON_PX。
+	var shake: Variant = part.get("shake")
+	if _number(shake):
+		out.shake = clampf(absf(float(shake)), 0.0, SHAKE_MAX_PX)
+	elif _on(shake):
+		out.shake = SHAKE_ON_PX
+	return out
+
+
+# 「赤,緑,青」（0〜255）を色にする。読めなければ白（色を変えない）。配列 [R, G, B] も読む。
+static func color_of(value: Variant) -> Color:
+	var items: Array = []
+	if value is String:
+		for item: String in String(value).split(",", false):
+			items.append(item.strip_edges())
+	elif value is Array:
+		items = value
+	if items.size() < 3:
+		return Color.WHITE
+	var rgb := PackedFloat32Array()
+	for k in 3:
+		var item: Variant = items[k]
+		if item is String and String(item).is_valid_float():
+			item = float(item)
+		if not _number(item):
+			return Color.WHITE
+		rgb.append(clampf(float(item), 0.0, 255.0) / 255.0)
+	return Color(rgb[0], rgb[1], rgb[2])
+
+
+# 絵を読む（PNG のパス。res://・user://・絶対パス）。読めない絵は null（光の線で描く）。1つのパスは1回だけ読む。
+static func texture(path: String) -> Texture2D:
+	if path.is_empty():
+		return null
+	if _textures.has(path):
+		return _textures[path]
+	var tex: Texture2D = null
+	if path.get_extension().to_lower() == "png" and FileAccess.file_exists(path):
+		var image := Image.load_from_file(ProjectSettings.globalize_path(path))
+		if image != null and not image.is_empty():
+			tex = ImageTexture.create_from_image(image)
+	if tex == null:
+		push_warning("原作式の技の弾の絵を読めません（光の線で描きます）：%s" % path)
+	_textures[path] = tex
+	return tex
+
+
+static func forget_textures() -> void:
+	_textures.clear()
+
+
+# 経過（秒）を原作のコマにする。
+static func original_frames(seconds: float) -> int:
+	return floori(seconds * ORIGINAL_FPS + 1e-4)
+
+
+# コマ送りの何枚目か（anime 枚を anime_interval コマずつ。最後まで行ったら最初に戻る）。
+static func anime_frame(look: Dictionary, age_seconds: float) -> int:
+	var count: int = look.anime
+	if count <= 1:
+		return 0
+	return (original_frames(age_seconds) / int(look.anime_interval)) % count
+
+
+# 絵の中の、そのコマの四角（絵を横に anime 枚に分けた1枚、仮）。
+static func frame_rect(look: Dictionary, tex_size: Vector2, age_seconds: float) -> Rect2:
+	var count: int = look.anime
+	var width := tex_size.x / float(count)
+	return Rect2(width * anime_frame(look, age_seconds), 0.0, width, tex_size.y)
+
+
+# 絵を回す角度（ラジアン）。face なら飛ぶ向き（画面の向き screen_heading）、spin なら経過で回す。
+static func angle(look: Dictionary, screen_heading: Vector2, age_seconds: float) -> float:
+	var a := 0.0
+	if (look.face or look.wave_face) and screen_heading.length_squared() > 1e-8:
+		a = screen_heading.angle()
+	if look.spin != 0.0:
+		a += deg_to_rad(float(look.spin) * original_frames(age_seconds))
+	return a
+
+
+# drop の弾は drop_degree だけ真上からずらした所から落ちてくる（見た目だけ、§2.3）。高さ z px の弾を描く所のずれ。
+static func lift(z: float, movetype: int, drop_degree: float) -> Vector2:
+	if movetype == MOVETYPE_DROP and drop_degree != 0.0:
+		var d := deg_to_rad(drop_degree)
+		return Vector2(sin(d), -cos(d)) * z
+	return Vector2(0.0, -z)
+
+
+# drop の落ちてくる向き（画面）。まっすぐ落ちるなら真下。
+static func fall_heading(drop_degree: float) -> Vector2:
+	var d := deg_to_rad(drop_degree)
+	return Vector2(-sin(d), cos(d))
+
+
+# 絵を1枚描く（canvas の _draw の中で呼ぶ）。center は画面の位置、size は px（原作の幅・高さ）。
+# alpha_butt・alpha_tip があれば、左端（根元）から右端（先）へ不透明度を変える。
+static func draw_image(canvas: CanvasItem, tex: Texture2D, region: Rect2, center: Vector2, size: Vector2, rot: float,
+		color: Color, look: Dictionary) -> void:
+	var half := size * 0.5
+	var corners := [Vector2(-half.x, -half.y), Vector2(half.x, -half.y), Vector2(half.x, half.y), Vector2(-half.x, half.y)]
+	var tex_size := tex.get_size()
+	var uv0 := region.position / tex_size
+	var uv1 := region.end / tex_size
+	var uvs := PackedVector2Array([uv0, Vector2(uv1.x, uv0.y), uv1, Vector2(uv0.x, uv1.y)])
+	var points := PackedVector2Array()
+	for corner: Vector2 in corners:
+		points.append(center + corner.rotated(rot))
+	var colors := PackedColorArray()
+	if float(look.alpha_butt) >= 0.0:
+		var butt := Color(color, color.a * float(look.alpha_butt))
+		var tip := Color(color, color.a * float(look.alpha_tip))
+		colors = PackedColorArray([butt, tip, tip, butt])
+	else:
+		colors = PackedColorArray([color, color, color, color])
+	canvas.draw_polygon(points, colors, uvs, tex)
+
+
+# 加算で描く絵（bright）の材質。
+static func additive_material() -> CanvasItemMaterial:
+	var material := CanvasItemMaterial.new()
+	material.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	return material
+
+
+# 揺れの幅（px）。shakes は [出た時刻（秒）, 幅] の並び。now の時点で、収まりかけを足さずに最大を取る。
+static func shake_amount(shakes: Array, now: float) -> float:
+	var amount := 0.0
+	for row: Array in shakes:
+		var t := now - float(row[0])
+		if t >= 0.0 and t < SHAKE_SECONDS:
+			amount = maxf(amount, float(row[1]) * (1.0 - t / SHAKE_SECONDS))
+	return amount
+
+
+static func _path(value: Variant) -> String:
+	if not value is String:
+		return ""
+	var path := String(value).strip_edges()
+	return "" if path == "@" else path
+
+
+static func _int(value: Variant, fallback: int) -> int:
+	if _number(value):
+		return int(value)
+	if value is String and String(value).is_valid_int():
+		return int(value)
+	return fallback
+
+
+static func _number(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(float(value))
+
+
+static func _on(value: Variant) -> bool:
+	if value is bool:
+		return value
+	if value is int or value is float:
+		return value != 0
+	return value is String and String(value).strip_edges() == "on"
+
+
+# 刻みごとの弾の並びを突き合わせて、弾ごとの経過・向きと、出た弾・消えた弾を出す。
+# 弾の並びは作られた順（§2.2）で、消えた弾は抜け、新しい弾は後ろに足される。
+# 同じ部品・同じ撃ち手の弾どうしを前から順に比べ、進み方から見て近い弾を同じ弾、飛ばした前の弾は消えたとみなす。
+class Tracker:
+	extends RefCounted
+	# 今の弾（get_classic_shots と同じ順）：{"key": 部品と撃ち手, "pos": マス, "size": 幅・高さ px, "age": 秒,
+	#   "heading": 進んだ向き（マス）, "velocity": 前の刻みからの速さ（マス/秒。次の刻みの見当に使う）}
+	var shots: Array[Dictionary] = []
+
+	func reset() -> void:
+		shots.clear()
+
+	# raw は get_classic_shots。elapsed は前に呼んでからの秒。
+	# 戻り値：{"spawned": [今の並びの番号…], "vanished": [{"part", "owner", "pos"(マス), "size"(px), "index"(前の並びの番号)}…]}
+	func update(raw: PackedFloat32Array, elapsed: float) -> Dictionary:
+		var spawned: Array[int] = []
+		var vanished: Array[Dictionary] = []
+		var limit := MATCH_TILES + maxf(0.0, elapsed) * ORIGINAL_FPS * MATCH_PX_PER_FRAME / 32.0
+		var old_by_key := {}
+		for i in shots.size():
+			var key: Vector2i = shots[i].key
+			if not old_by_key.has(key):
+				old_by_key[key] = []
+			old_by_key[key].append(i)
+		var cursor := {}
+		var next: Array[Dictionary] = []
+		for k in range(0, raw.size(), SHOT_STRIDE):
+			var key := Vector2i(int(raw[k]), int(raw[k + 7]))
+			var pos := Vector2(raw[k + 1], raw[k + 2])
+			var row := {"key": key, "pos": pos, "size": Vector2(raw[k + 5], raw[k + 6]), "age": 0.0,
+				"heading": Vector2(raw[k + 3], raw[k + 4]), "velocity": Vector2.ZERO}
+			var olds: Array = old_by_key.get(key, [])
+			var c: int = cursor.get(key, 0)
+			# まだ突き合わせていない前の弾のうち、進み方から見ていちばん近いもの（順は変わらないので、それより前は消えた弾）
+			var best := -1
+			var best_distance := limit
+			for j in range(c, olds.size()):
+				var old: Dictionary = shots[olds[j]]
+				var guess: Vector2 = old.pos + old.velocity * elapsed
+				var distance := guess.distance_to(pos)
+				if distance < best_distance or (best < 0 and distance <= best_distance):
+					best = j
+					best_distance = distance
+			if best >= 0:
+				for j in range(c, best):
+					vanished.append(_gone(key, olds[j]))
+				var old: Dictionary = shots[olds[best]]
+				row.age = float(old.age) + elapsed
+				var moved: Vector2 = pos - old.pos
+				row.heading = moved if moved.length_squared() > 1e-8 else old.heading
+				row.velocity = moved / elapsed if elapsed > 0.0 else old.velocity
+				cursor[key] = best + 1
+			else:
+				spawned.append(next.size())
+			next.append(row)
+		for key: Vector2i in old_by_key:
+			var olds: Array = old_by_key[key]
+			for j in range(int(cursor.get(key, 0)), olds.size()):
+				vanished.append(_gone(key, olds[j]))
+		shots = next
+		return {"spawned": spawned, "vanished": vanished}
+
+	func _gone(key: Vector2i, index: int) -> Dictionary:
+		var old: Dictionary = shots[index]
+		return {"part": key.x, "owner": key.y, "pos": old.pos, "size": old.size, "index": index}

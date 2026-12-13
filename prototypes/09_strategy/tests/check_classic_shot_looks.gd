@@ -1,0 +1,183 @@
+# #1689 原作式の技 段階4「見た目」（docs/codex/tasks/CLASSIC-SKILL.md §3）。自作の数値と、試験の中で作る小さな絵だけを使う。
+#   部品の欄を描く形にする（image・anime・bright・color・rotate・alpha_butt/tip・flash・shake・ground）、
+#   コマ送りの何枚目か・回す角度・drop の傾き、刻みごとの弾の突き合わせ（経過・出た弾・消えた弾）、
+#   技のエディターの再生が高さ・不透明度・揺れ・光を記録する。
+# 使い方：godot --headless --path . --script res://tests/check_classic_shot_looks.gd
+extends SceneTree
+
+const Looks := preload("res://scripts/classic_shot_looks.gd")
+const Playback := preload("res://scripts/strategy/classic_skill_playback.gd")
+const DIR := "user://test_classic_shot_looks"
+const STRIP := DIR + "/strip.png"
+
+var passed := 0
+var failed := 0
+
+
+func _initialize() -> void:
+	_style()
+	_frames_and_angles()
+	_tracker()
+	_texture()
+	if _check(ClassDB.class_has_method("BattleNative", "get_classic_shot_looks"), "戦闘ライブラリが見た目の値を返す"):
+		_playback()
+		_playback_throw()
+	print("check_classic_shot_looks: %d passed, %d failed" % [passed, failed])
+	quit(1 if failed > 0 else 0)
+
+
+func _check(ok: bool, label: String) -> bool:
+	if ok:
+		passed += 1
+	else:
+		failed += 1
+		print("  失敗：", label)
+	return ok
+
+
+# 横に4コマ並べた 32×8 の絵（1コマ 8×8、赤・緑・青・白）を作る。
+static func make_strip(path: String) -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
+	var image := Image.create_empty(32, 8, false, Image.FORMAT_RGBA8)
+	var colors := [Color.RED, Color.GREEN, Color.BLUE, Color.WHITE]
+	for k in 4:
+		image.fill_rect(Rect2i(k * 8, 0, 8, 8), colors[k])
+	image.save_png(path)
+
+
+func _style() -> void:
+	var plain := Looks.style({})
+	_check(plain.image == "" and plain.anime == 1 and not plain.bright and plain.color == Color.WHITE and plain.spin == 0.0
+		and not plain.face and plain.alpha_butt < 0.0 and not plain.flash and plain.shake == 0.0 and not plain.ground,
+		"欄が無い部品は絵の無い弾（今までの光の線）")
+	var look := Looks.style({"image": " user://a.png ", "anime": 4, "anime_interval": 3, "bright": "on",
+		"color": "255, 128, 0", "rotate": 12, "alpha_butt": 0, "alpha_tip": 128, "flash": 1, "shake": "on", "ground": true})
+	_check(look.image == "user://a.png" and look.anime == 4 and look.anime_interval == 3 and look.bright and look.ground,
+		"絵・コマ送り・加算・地面の欄を読む")
+	_check(look.color.is_equal_approx(Color(1.0, 128.0 / 255.0, 0.0)), "色は「赤,緑,青」（0〜255）")
+	_check(look.spin == 12.0 and not look.face, "rotate の数は1コマに回す角度")
+	_check(is_zero_approx(look.alpha_butt) and is_equal_approx(look.alpha_tip, 128.0 / 255.0), "根元と先の透明度（0〜255）")
+	_check(look.flash and look.shake == Looks.SHAKE_ON_PX, "flash で光り、shake = on は決まった幅で揺れる")
+	_check(Looks.style({"rotate": "on"}).face and Looks.style({"d360": true}).face, "rotate = on と d360 は飛ぶ向きに回す")
+	_check(Looks.style({"alpha_tip": 0}).alpha_butt == 1.0, "片方だけの透明度は、もう片方を 255 にする")
+	_check(Looks.style({"shake": 500}).shake == Looks.SHAKE_MAX_PX and Looks.style({"shake": 0}).shake == 0.0, "揺れの幅は上限で止める")
+	_check(Looks.style({"flash_image": "user://f.png"}).flash and Looks.style({"image": "@"}).image == "", "flash_image だけでも光る、@ は絵なし")
+	_check(Looks.color_of("1,2") == Color.WHITE and Looks.color_of("a,b,c") == Color.WHITE and Looks.color_of([0, 0, 255]) == Color.BLUE,
+		"読めない色は白（色を変えない）")
+	_check(Looks.style({"anime": 0}).anime == 1 and Looks.style({"anime": 9999}).anime == Looks.ANIME_MAX, "コマ送りの枚数は 1〜上限")
+
+
+func _frames_and_angles() -> void:
+	var look := Looks.style({"anime": 4, "anime_interval": 5})
+	# 原作のコマは1秒100コマ。5コマずつ次の絵
+	_check(Looks.anime_frame(look, 0.0) == 0 and Looks.anime_frame(look, 0.05) == 1 and Looks.anime_frame(look, 0.19) == 3
+		and Looks.anime_frame(look, 0.2) == 0, "コマ送りは anime_interval コマずつ進み、最後の後は最初に戻る")
+	_check(Looks.frame_rect(look, Vector2(32, 8), 0.1) == Rect2(16, 0, 8, 8), "絵を横に anime 枚に分けた1枚を使う")
+	_check(Looks.frame_rect(Looks.style({}), Vector2(32, 8), 1.0) == Rect2(0, 0, 32, 8), "コマ送りの無い絵は全体")
+	var spin := Looks.style({"rotate": 10})
+	_check(is_equal_approx(Looks.angle(spin, Vector2.RIGHT, 0.09), deg_to_rad(90.0)), "rotate は経過で回る（9コマで90度）")
+	_check(is_equal_approx(Looks.angle(Looks.style({"d360": true}), Vector2.DOWN, 0.0), PI / 2.0), "d360 は飛ぶ向き")
+	_check(Looks.angle(Looks.style({}), Vector2.DOWN, 1.0) == 0.0, "回さない絵はいつもまっすぐ")
+	_check(Looks.lift(40.0, 0, 0.0) == Vector2(0, -40) and Looks.lift(40.0, Looks.MOVETYPE_DROP, 90.0).is_equal_approx(Vector2(40, 0)),
+		"高さは上へずらす。drop は drop_degree だけ真上から傾ける")
+	_check(Looks.fall_heading(0.0).is_equal_approx(Vector2.DOWN), "まっすぐ落ちる弾は下向き")
+	_check(is_equal_approx(Looks.shake_amount([[1.0, 8.0]], 1.0 + Looks.SHAKE_SECONDS * 0.5), 4.0)
+		and Looks.shake_amount([[1.0, 8.0]], 1.0 + Looks.SHAKE_SECONDS) == 0.0, "揺れは時間とともに収まる")
+
+
+# 弾の並び（8つ組）を作る。
+static func row(part: int, x: float, y: float, owner: int, w := 16.0) -> PackedFloat32Array:
+	return PackedFloat32Array([part, x, y, 1, 0, w, w, owner])
+
+
+func _tracker() -> void:
+	var tracker := Looks.Tracker.new()
+	var first := row(0, 1.0, 1.0, 5) + row(0, 1.0, 3.0, 5) + row(1, 2.0, 2.0, 6)
+	var change := tracker.update(first, 0.0)
+	_check(change.spawned == [0, 1, 2] and change.vanished.is_empty(), "初めの弾はすべて出た弾")
+	var dt := 1.0 / 30.0
+	# 1つ目が消え、2つ目は進み、3つ目はそのまま、新しい弾が後ろに足される
+	var second := row(0, 1.5, 3.0, 5) + row(1, 2.0, 2.0, 6) + row(0, 0.5, 0.5, 5)
+	change = tracker.update(second, dt)
+	_check(change.spawned == [2], "後ろに足された弾だけが出た弾")
+	_check(change.vanished.size() == 1 and change.vanished[0].pos == Vector2(1.0, 1.0) and change.vanished[0].part == 0
+		and change.vanished[0].size == Vector2(16, 16), "抜けた弾は消えた弾（消えた所と大きさ）")
+	_check(is_equal_approx(tracker.shots[0].age, dt) and is_equal_approx(tracker.shots[1].age, dt) and tracker.shots[2].age == 0.0,
+		"続いている弾は経過が進む")
+	_check(tracker.shots[0].heading.is_equal_approx(Vector2(0.5, 0.0)), "進んだ向きを覚える")
+	change = tracker.update(PackedFloat32Array(), dt)
+	_check(change.vanished.size() == 3 and tracker.shots.is_empty(), "全部消えたら全部消えた弾")
+	# 遠くへ飛んだ（同じ弾とみなせない）弾は、消えて新しく出たとみなす
+	tracker.update(row(2, 0.0, 0.0, 1), 0.0)
+	change = tracker.update(row(2, 30.0, 0.0, 1), dt)
+	_check(change.vanished.size() == 1 and change.spawned == [0], "遠すぎる弾は別の弾")
+	# 同じ所から同時に出た弾（連射）が別々の向きへ進んでも、どれも消えたとみなさない
+	tracker.update(row(3, 5.0, 5.0, 1) + row(3, 5.0, 5.0, 1), 0.0)
+	change = tracker.update(row(3, 5.5, 5.0, 1) + row(3, 5.0, 5.5, 1), dt)
+	_check(change.vanished.is_empty() and change.spawned.is_empty(), "同じ所から出た連射の弾を取り違えない")
+
+
+func _texture() -> void:
+	make_strip(STRIP)
+	Looks.forget_textures()
+	var tex := Looks.texture(STRIP)
+	_check(tex != null and tex.get_size() == Vector2(32, 8), "PNG の絵を読む")
+	_check(Looks.texture(STRIP) == tex, "同じ絵は1回だけ読む")
+	_check(Looks.texture(DIR + "/missing.png") == null and Looks.texture("bolt") == null and Looks.texture("") == null,
+		"読めない絵・名前だけの絵は光の線で描く")
+
+
+static func lights(image: String) -> Dictionary:
+	return {"name": "試しの光", "kind": "classic", "entry": "shot",
+		"parts": {
+			"shot": {"func": "missile", "str": {"type": "attack", "pct": 100}, "check": 200, "range": 240, "speed": 8,
+				"w": 16, "h": 16, "image": image, "anime": 4, "anime_interval": 5, "bright": true, "color": "255,128,0",
+				"alpha_butt": 0, "alpha_tip": 255, "d360": true, "flash": 1, "shake": 6, "next": ["burst"]},
+			"burst": {"func": "missile", "speed": 0, "time": 10, "w": 32, "h": 32, "damage": -2, "ground": true,
+				"rotate": 15},
+		}}
+
+
+func _playback() -> void:
+	var skill := lights(STRIP)
+	var record := Playback.new(skill, "cs_lights", {"cs_lights": skill})
+	if not _check(record.problem.is_empty(), "再生できる（%s）" % record.problem):
+		return
+	_check(record.looks.size() == record.frames.size() and record.ages.size() == record.frames.size()
+		and record.rays.size() == record.frames.size(), "刻みごとに見た目の値・経過・射線を記録する")
+	var aligned := true
+	var aged := false
+	var burst_seen := false
+	for i in record.frames.size():
+		var count: int = record.frames[i].size() / 8
+		aligned = aligned and record.looks[i].size() == count * 4 and record.ages[i].size() == count
+		for k in count:
+			aged = aged or record.ages[i][k] > 0.0
+			burst_seen = burst_seen or record.style_of(int(record.frames[i][k * 8])).ground
+	_check(aligned, "見た目の値と経過は弾と同じ順・同じ数")
+	_check(aged, "弾ごとの経過が進む")
+	_check(burst_seen, "当たった所から出た部品（ground）も記録する")
+	var shot_style: Dictionary = record.style_of(0)
+	_check(shot_style.image == STRIP and shot_style.bright and shot_style.shake == 6.0, "部品の番号から見た目を引ける")
+	_check(not record.shakes.is_empty() and record.shake_at(int(record.shakes[0][0])) > 0.0, "揺れる部品が出た刻みに揺れる")
+	_check(not record.flashes.is_empty(), "光る部品が消えた所を覚える")
+	if not record.flashes.is_empty():
+		var at: int = record.flashes[0].frame
+		var now := record.flashes_at(at).filter(func(f: Dictionary) -> bool: return f.frame == at)
+		var later := record.flashes_at(at + 8).filter(func(f: Dictionary) -> bool: return f.frame == at)
+		_check(now.size() >= 1 and now[0].fade == 1.0 and later.is_empty(), "光は消えた刻みに出て、しばらくで消える")
+
+
+func _playback_throw() -> void:
+	var skill := {"name": "試しの投げ", "kind": "classic", "entry": "rock",
+		"parts": {"rock": {"func": "missile", "movetype": "throw", "str": {"type": "attack", "pct": 100}, "check": 200,
+			"speed": 4, "height": 50, "w": 16, "h": 16, "time": 2}}}
+	var record := Playback.new(skill, "cs_lob", {"cs_lob": skill})
+	var highest := 0.0
+	var alpha_ok := true
+	for looks: PackedFloat32Array in record.looks:
+		for k in range(0, looks.size(), 4):
+			highest = maxf(highest, looks[k])
+			alpha_ok = alpha_ok and looks[k + 1] > 0.0 and int(looks[k + 2]) == 3
+	_check(highest > 20.0, "投げた弾の高さ（C++ の値）を再生でも使う（いちばん高くて %.1f px）" % highest)
+	_check(alpha_ok, "不透明度と動きの型も C++ の値")
