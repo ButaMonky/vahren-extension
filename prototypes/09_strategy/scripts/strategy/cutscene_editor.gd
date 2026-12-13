@@ -107,6 +107,8 @@ var _key_paste_here: Button
 var _key_stretch: Button
 var _key_band_stretch: Button
 var _band_selection := {}
+# 通常クリックで開いた設定対象と、Ctrlで明示した編集対象を区別する。
+var _ctrl_bands := false
 var _individual_bands := false
 var _pending_place := {}  # 右クリックの「物の追加」で決めた段と時間 {layer, start, end}
 # 地図の編集画面と共有し、演出の窓を開き直しても保存時点を引き継ぐ。
@@ -1040,12 +1042,11 @@ class Timeline extends Control:
 			workbench._select_key_range(time_at(_box_from.x), time_at(_box_to.x), true)
 			return
 		var hit := _band_hit(_box_from)
-		var current: Dictionary = workbench._current()
+		var selected: Dictionary = workbench._band_selection.duplicate() if workbench._ctrl_bands else {}
 		var ids := {}
-		var primary := ""
+		var toggle := false
 		if click and not labels and hit != BandHit.OUTSIDE:
 			var track: Dictionary = workbench.shot.tracks[_hit_track]
-			primary = track.id
 			if _box_double:
 				for index: int in _row_data(_box_from).members:
 					var other: Dictionary = workbench.shot.tracks[index]
@@ -1056,12 +1057,16 @@ class Timeline extends Control:
 					if hit == BandHit.RIGHT_EDGE and other.end < track.end:
 						continue
 					ids[other.id] = true
-			elif _box_range and not current.is_empty():
-				var anchor := _band_rect(current, HEADER + _band_slots[workbench.selected] * row_height)
-				var target := _band_rect(track, HEADER + _row_at(_box_from) * row_height)
-				ids = _boxed_ids(anchor.merge(target), false)
+			elif _box_range and not selected.is_empty():
+				var bounds := _band_rect(track, HEADER + _row_at(_box_from) * row_height)
+				for index in _band_slots.size():
+					var member: Dictionary = workbench.shot.tracks[index]
+					if selected.has(member.id):
+						bounds = bounds.merge(_band_rect(member, HEADER + _band_slots[index] * row_height))
+				ids = _boxed_ids(bounds, false)
 			else:
 				ids[track.id] = true
+				toggle = not _box_range
 		elif click:
 			if not labels:
 				return
@@ -1070,24 +1075,22 @@ class Timeline extends Control:
 		else:
 			ids = _boxed_ids(_band_box(), labels)
 		ids = BandGroups.selectable(workbench.shot, ids, select_group_on_click)
-		if click and not _box_double and not _box_range:
-			if ids.is_empty():
-				return
-			var selected: Dictionary = workbench._band_selection.duplicate()
-			if not current.is_empty():
-				selected[current.id] = true
-			selected = BandGroups.selectable(workbench.shot, selected, select_group_on_click)
-			if ids.keys().all(func(id): return selected.has(id)):
-				for id: String in ids:
-					selected.erase(id)
-			else:
-				selected.merge(ids)
-			ids = selected
-		if not ids.has(primary):
-			primary = "" if ids.is_empty() else ids.keys().back()
+		if ids.is_empty():
+			return
+		if toggle and ids.keys().all(func(id): return selected.has(id)):
+			for id: String in ids:
+				selected.erase(id)
+		else:
+			selected.merge(ids)
 		workbench._key_selection.clear()
-		workbench._band_selection = ids
-		workbench.select_track(-1 if primary.is_empty() else KeyTools.track_index(workbench.shot, primary), not select_group_on_click)
+		workbench._band_selection = selected
+		# 設定欄のスクロールや入力中の値は、Ctrlで選択を増減しても維持する。
+		if workbench._current().is_empty() and not selected.is_empty():
+			workbench.select_track(KeyTools.track_index(workbench.shot, selected.keys().back()), not select_group_on_click)
+		workbench._ctrl_bands = not selected.is_empty()
+		workbench._individual_bands = not select_group_on_click
+		workbench._sync_key_controls()
+		queue_redraw()
 
 
 	# 描画と矩形選択で短い帯の最小幅も一致させる。
@@ -1883,7 +1886,7 @@ class Timeline extends Control:
 						_draw_band_name(font, track, band, shown)
 					if i == _hover_index:
 						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
-					if selected or workbench._band_selection.has(track.id):
+					if workbench._band_selection.has(track.id) or (selected and (not workbench._ctrl_bands or workbench._band_selection.is_empty())):
 						_draw_selection(band)
 					if track.has("midpoints"):
 						_points.draw(self, track, top)
@@ -2420,6 +2423,7 @@ func end_edit_session() -> void:
 	_marker_index = -1
 	_audio_mix_open = false
 	_lifetime_open = false
+	_ctrl_bands = false
 	_key_selection.clear()
 	_band_selection.clear()
 	_key_status.hide()
@@ -2450,7 +2454,7 @@ func _edit_view() -> Dictionary:
 	return {"selected":selected, "layer_cursor":_layer_cursor, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
 		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
 		"empty_hidden":_empty_hidden.duplicate(), "hidden_ids":_preview_hidden_ids.keys(), "muted_ids":_preview_muted_ids.keys(),
-		"individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
+		"ctrl_bands":_ctrl_bands, "individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
 
 
 # ドラッグ中は下見だけ追随させ、履歴には動かす前後だけを置く。
@@ -2599,6 +2603,7 @@ func restore_edit_history_position(position: int) -> bool:
 	channel = view.channel
 	selected_key = view.key
 	_key_selection = view.get("key_selection", {}).duplicate()
+	_ctrl_bands = view.get("ctrl_bands", false)
 	_individual_bands = view.get("individual_bands", false)
 	_band_selection = view.get("band_selection", {}).duplicate()
 	_key_status.hide()
@@ -3714,6 +3719,7 @@ func select_track(i: int, individual := false) -> void:
 	if i >= 0 and i < shot.tracks.size() and shot.tracks[i].get("locked", false):
 		return
 	_layer_cursor = -1
+	_ctrl_bands = false
 	_individual_bands = individual and i >= 0
 	_lock_origin = ""
 	if not _repair_track_path.is_empty() and (i < 0 or i >= shot.tracks.size() or shot.tracks[i].id != _repair_track_path[0]):
@@ -4561,6 +4567,7 @@ func _build_key_controls(quick: Control, parent: Control) -> void:
 	var clear := _button(bar, "選択を解除", func():
 		_key_selection.clear()
 		_band_selection.clear()
+		_ctrl_bands = false
 		_key_status.hide()
 		_sync_timeline())
 	clear.tooltip_text = "キーと帯の複数選択を解除します。"
@@ -4713,7 +4720,9 @@ func _command_band_ids(show_warning := true) -> Dictionary:
 	var track := _current()
 	if track.is_empty() or track.get("locked", false):
 		return {}
-	var ids := _band_targets(track, false)
+	var ids := _band_selection if _ctrl_bands and not _band_selection.is_empty() else _band_targets(track, false)
+	if BandGroups.protected_group(shot, ids):
+		ids = BandGroups.expand(shot, ids)
 	for member: Dictionary in shot.tracks:
 		if ids.has(member.id) and member.get("locked", false):
 			if show_warning:
@@ -4744,7 +4753,11 @@ func _group_bands(release: bool) -> void:
 			member.erase("band_group")
 		else:
 			member.band_group = name
-	_band_selection = {_current().id: true} if release else ids
+	if release:
+		var keep: String = _current().id if ids.has(_current().id) else ids.keys()[0]
+		_band_selection = {keep: true}
+	else:
+		_band_selection = ids
 	var label := "グループ解除" if release else "グループ化"
 	_changed(label, before)
 	_show_track_status("%s（%d 本）" % [label, ids.size()])
@@ -4791,10 +4804,11 @@ func _remove_bands(cut: bool, shifted: Array = []) -> void:
 	pause()
 	if cut:
 		_store_bands(BandClipboard.capture(shot, ids))
+	var keep_id: String = _current().get("id", "") if _ctrl_bands else ""
 	shot.tracks = draft.tracks
 	_band_selection = {}
 	_update_kind_choice()
-	select_track(-1)
+	select_track(KeyTools.track_index(shot, keep_id) if not keep_id.is_empty() else -1)
 	_changed("帯を切り取り" if cut else "帯を削除", before, true)
 
 
@@ -7197,7 +7211,9 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 	var to_layer := layer >= Layers.LAYER_MIN and layer != Layers.of(shot, track) and action == Timeline.BandHit.BODY
 	if not to_layer and is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
 		_key_selection.clear()
-		if not _timeline.select_group_on_click and action == Timeline.BandHit.BODY:
+		if _ctrl_bands:
+			_band_selection = BandGroups.selectable(shot, {track.id: true}, _timeline.select_group_on_click)
+		elif not _timeline.select_group_on_click and action == Timeline.BandHit.BODY:
 			_band_selection = {track.id: true}
 		elif not _band_selection.has(track.id):
 			_band_selection.clear()
@@ -7215,7 +7231,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		if not String(move.problem).is_empty():
 			_show_track_status(move.problem)
 			return
-		if not _timeline.select_group_on_click:
+		if _ctrl_bands or not _timeline.select_group_on_click:
 			_band_selection = {track.id: true}
 			_key_selection.clear()
 		select_track(row, not _timeline.select_group_on_click)
@@ -7234,6 +7250,8 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		var position := guide[0] if edge == "start" else guide[1]
 		if not _check_clip_edge(track, edge, position):
 			return
+		if _ctrl_bands and not _band_selection.has(track.id):
+			_band_selection = {track.id: true}
 		select_track(row, not _timeline.select_group_on_click)
 		_apply_timeline_edge(track, edge, position)
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
@@ -7256,6 +7274,8 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps :
 	var change_layer: bool = plan.layers[track.id] != Layers.of(shot, track)
 	if not change_layer and is_zero_approx(plan.shift):
 		_key_selection.clear()
+		if _ctrl_bands:
+			picked = BandGroups.selectable(shot, {track.id: true}, _timeline.select_group_on_click)
 		_band_selection = picked
 		select_track(row, not _timeline.select_group_on_click)
 		seek(at)

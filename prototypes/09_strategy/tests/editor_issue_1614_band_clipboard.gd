@@ -40,14 +40,18 @@ func _run() -> void:
 # 段の名前とショートカットで複数帯を複写する。
 func _exercise(board: Board) -> void:
 	var timeline: Control = board._timeline
-	_click_label(timeline, 2, false)
+	# 貼り付けの起点を一段目に置いてから、Ctrlで二段分を明示する。
+	var first := _point(timeline, 1, timeline.pixel(2.0))
+	_button(timeline, first, true)
+	_button(timeline, first, false)
+	_click_label(timeline, 2, true)
 	_click_label(timeline, 1, true)
 	var selection := {"first": true, "second": true}
 	if not _check(board._band_selection == selection and board._current().id == "first",
 			"帯を選んでからCtrlと段名で二本を選択する"):
 		return
 	_click_label(timeline, 1, true)
-	_check(board._current().get("id") == "second", "外した帯を複写対象に残さない")
+	_check(board._current().get("id") == "first" and board._command_band_ids() == selection, "段名を再指定しても設定対象と選択を維持")
 	_click_label(timeline, 1, true)
 	board.seek(3.0)
 	var original := board.shot.duplicate(true)
