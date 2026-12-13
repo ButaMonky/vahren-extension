@@ -92,6 +92,16 @@ func _run() -> void:
 		_button(panel.strip, b, false)
 		_check(board.shot == before and not points.dragging(), "Escで連動を取消")
 		_button(line, left, true)
+		var remove := InputEventKey.new()
+		remove.pressed = true
+		remove.keycode = KEY_P
+		remove.shift_pressed = true
+		root.push_input(remove, true)
+		_button(line, left, false)
+		_check(points.visible_times(board._current()) == [3.0,7.0] and not points.dragging(), "Shift+Pは再生位置より押下中の点を優先")
+		_check(board.undo_edit() and board.shot == before, "中間点の削除を取り消す")
+		await _settle()
+		_button(line, left, true)
 		_move(line, target)
 		var split := InputEventKey.new()
 		split.pressed = true

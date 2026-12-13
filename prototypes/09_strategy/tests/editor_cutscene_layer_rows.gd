@@ -1,4 +1,4 @@
-# 段・項目の操作を実際の時間軸に送り、保存しても順番・名前・鍵が残ることを調べる。
+# 段と中間点の操作を実際の時間軸に送り、保存しても順番・名前・鍵が残ることを調べる。
 extends SceneTree
 
 const Board := preload("res://scripts/strategy/cutscene_editor.gd")
@@ -26,11 +26,13 @@ func run() -> void:
 		band("bell", "audio", "res://assets/sounds/rain_loop.wav"),
 		band("tint", "effect", "")]}
 	fixture.tracks[1].properties = {"text": "水門の合図"}
+	fixture.tracks[1].midpoints = [0.5, 2.0]
 	fixture.tracks[1].keys = {"x": [[0.5, 560.0], [2.0, 930.0]]}
 	var board := Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	board.edit_shot(fixture)
+	board._show_aux_bars(true)
 	var timeline: Control = board._timeline
 	var split: VSplitContainer = board.find_child("StoryTimelineSplit", true, false)
 	split.split_offset = -270
@@ -38,17 +40,18 @@ func run() -> void:
 	check(timeline.rows.size() >= 6 and range(4).map(timeline.rows.at).all(func(r: Dictionary) -> bool: return r.members.size() == 1)
 		and range(4, timeline.rows.size()).map(timeline.rows.at).all(func(r: Dictionary) -> bool: return r.members.is_empty()), "古い演出は1本ずつ別の段、下に空いた段")
 	await capture("closed")
-	choose_layer(timeline, "letter", "設定項目を開く")
-	choose_layer(timeline, "bell", "設定項目を開く")
-	check(row(timeline, "letter", "x") >= 0 and row(timeline, "bell", "pan") >= 0, "2つの段の項目を同時に開く")
-	var first := point(timeline, "letter", timeline.pixel(0.5), "x")
-	var after := point(timeline, "letter", timeline.pixel(0.75), "x")
+	var original := board.shot.duplicate(true)
+	var first := point(timeline, "letter", timeline.pixel(0.5))
+	var after := point(timeline, "letter", timeline.pixel(0.75))
 	drag(timeline, first, after)
-	check(board.channel == "x" and is_equal_approx(float(board.shot.tracks[1].keys.x[0][0]), 0.75), "項目行で中間点を選んで移動")
-	check(board.undo_edit() and board.shot.tracks[1].keys.x[0][0] == 0.5, "中間点の移動を取り消せる")
-	await capture("expanded")
+	check(board._current().id == "letter" and board.shot.tracks[1].midpoints == [0.75, 2.0]
+		and board.shot.tracks[1].keys == original.tracks[1].keys, "帯の中間点だけを動かし、同じ位置のX座標キーを保つ")
+	check(range(timeline.rows.size()).all(func(i: int) -> bool: return timeline.rows.at(i).layer == i + 1),
+		"キーがある帯を選択しても各段は1行で、項目別のキー行がない")
+	await capture("midpoint")
+	check(board.undo_edit() and board.shot == original, "中間点の移動を取り消せる")
 	click(timeline, point(timeline, "letter", timeline.pixel(3.0)))
-	var to := Vector2(timeline.pixel(3.0), timeline.HEADER + (timeline.layer_slot(5) + 0.5) * timeline.ROW)
+	var to := Vector2(timeline.pixel(3.0), timeline.HEADER + (timeline.layer_slot(5) + 0.5) * timeline.row_height)
 	drag(timeline, point(timeline, "letter", timeline.pixel(3.0)), to)
 	check(ids(board) == ["sky", "bell", "tint", "letter"] and board._current().id == "letter" and board.shot.tracks[3].layer == 5,
 		"物を縦にドラッグして空いた段へ移し、選択とIDを保つ")
@@ -63,14 +66,9 @@ func run() -> void:
 	timeline._gui_input(shortcut)
 	check(ids(board) == ["sky", "bell", "letter", "tint"], "Ctrl＋下で手前へ移す")
 	check(board.undo_edit(), "Ctrl＋下を取り消せる")
-	button(timeline, point(timeline, "letter", 48.0), true, MOUSE_BUTTON_RIGHT)
-	button(timeline, point(timeline, "letter", 48.0), false, MOUSE_BUTTON_RIGHT)
-	var menu := board._panel_layout.get_child(-1) as PopupMenu
-	if check(menu != null, "段の右クリックメニューを開く"):
-		menu.id_pressed.emit(3)
-		menu.hide()
-		check(ids(board).back() == "letter", "メニューで一番手前へ移す")
-		board.undo_edit()
+	choose_layer(timeline, "letter", "一番下のレイヤーへ（手前）")
+	check(ids(board).back() == "letter", "メニューで一番手前へ移す")
+	board.undo_edit()
 
 	choose_layer(timeline, "letter", "レイヤーの表示")
 	check(board._preview_hidden_ids.has("letter") and board._canvas._pose.texts.is_empty(), "表示ボタンは下見だけから帯を外す")
@@ -92,10 +90,10 @@ func run() -> void:
 		name_field.text_submitted.emit(name_field.text)
 		check(board.shot.tracks[1].name == "合図の字幕", "作者の名前を保存する")
 	choose_layer(timeline, "letter", "レイヤーのロック")
-	var locked_at: float = board.shot.tracks[1].keys.x[0][0]
-	drag(timeline, point(timeline, "letter", timeline.pixel(0.5), "x"), point(timeline, "letter", timeline.pixel(1.0), "x"))
-	check(board.shot.tracks[1].locked and board.shot.tracks[1].keys.x[0][0] == locked_at
-		and board._current().get("id") != "letter", "鍵をかけた段は選択・キーの移動ができない")
+	var locked := board.shot.duplicate(true)
+	drag(timeline, point(timeline, "letter", timeline.pixel(0.5)), point(timeline, "letter", timeline.pixel(1.0)))
+	check(board.shot.tracks[1].locked and board.shot == locked
+		and board._current().get("id") != "letter", "鍵をかけた段は選択できず、中間点もキーも動かない")
 	check(timeline._band_hit(point(timeline, "letter", timeline.pixel(1.1))) == 0, "鍵をかけた帯もドラッグ対象外")
 	await capture("locked")
 
@@ -121,16 +119,16 @@ func band(id: String, kind: String, source: String) -> Dictionary:
 	return {"id": id, "kind": kind, "source": source, "start": 0.0, "end": 6.0}
 
 
-func row(timeline: Control, id: String, prop := "") -> int:
+func row(timeline: Control, id: String) -> int:
 	for index in timeline.rows.size():
 		var item: Dictionary = timeline.rows.at(index)
-		if int(item.track) >= 0 and timeline.workbench.shot.tracks[item.track].id == id and item.prop == prop:
+		if int(item.track) >= 0 and timeline.workbench.shot.tracks[item.track].id == id:
 			return index
 	return -1
 
 
-func point(timeline: Control, id: String, x: float, prop := "") -> Vector2:
-	return Vector2(x, timeline.HEADER + (row(timeline, id, prop) + 0.5) * timeline.ROW)
+func point(timeline: Control, id: String, x: float) -> Vector2:
+	return Vector2(x, timeline.HEADER + (row(timeline, id) + 0.5) * timeline.row_height)
 
 
 func click(timeline: Control, at: Vector2, ctrl := false) -> void:
@@ -185,9 +183,14 @@ func choose_layer(timeline: Control, id: String, label: String) -> void:
 	var menu := timeline.workbench._panel_layout.get_child(-1) as PopupMenu
 	if not check(menu != null and menu.visible, "段名のメニュー " + label):
 		return
+	if label == "一番下のレイヤーへ（手前）":
+		check(range(menu.item_count).all(func(i: int) -> bool: return menu.get_item_text(i) != "設定項目を開く"),
+			"補助バー表示中も段メニューに設定項目の展開操作がない")
 	for i in menu.item_count:
 		if menu.get_item_text(i) == label and not menu.is_item_disabled(i):
-			menu.id_pressed.emit(menu.get_item_id(i))
+			var action_id := menu.get_item_id(i)
+			menu.id_pressed.emit(action_id)
+			menu.index_pressed.emit(i)
 			menu.hide()
 			return
 	menu.hide()

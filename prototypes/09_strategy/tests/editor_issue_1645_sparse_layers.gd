@@ -16,7 +16,7 @@ func _run() -> void:
 	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
 		root.size = extent
 		board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": [
-			{"id": "gate", "kind": "text", "layer": 100000, "start": 1.0, "end": 4.0, "properties": {"text": "霧の渡し場"}}]})
+			{"id": "gate", "kind": "text", "layer": 100000, "start": 1.0, "end": 4.0, "keys": {"x": [[0.5, 300.0]]}, "properties": {"text": "霧の渡し場"}}]})
 		await _settle()
 		scroll.scroll_vertical = 9999999
 		await _settle()
@@ -37,14 +37,11 @@ func _run() -> void:
 		board.undo_edit()
 		await _settle()
 		_check(board.shot.tracks[0].layer == 100000 and line.rows.size() == 100003, "元に戻す")
-		line._expanded["gate"] = true
-		line.sync_rows()
-		line.refresh_height()
+		board.select_track(0)
 		await _settle()
-		var extra: int = line.rows.property_count()
-		_check(extra > 0 and line.layer_slot(100000) == 99999 and line.layer_slot(100001) == 100000 + extra, "項目行を数えない")
-		_check(line.rows.at(100000).layer == 100000 and line.rows.at(100000 + extra).layer == 100001, "項目行の前後")
-		line._expanded.clear()
+		_check(line.layer_slot(100000) == 99999 and line.layer_slot(100001) == 100000, "選択した10万段の直下は10万1段")
+		_check(line.rows.at(99999).members == [0] and line.rows.at(100000).layer == 100001
+			and line.rows.at(100000).members.is_empty(), "10万段の帯と直下の空き段を区別する")
 		var box := Rect2(0, line.HEADER, line.size.x, 100000 * line.row_height)
 		_check(line._boxed_ids(box, true) == {"gate": true}, "10万段の範囲選択")
 		box.size.y -= line.row_height

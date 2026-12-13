@@ -51,8 +51,9 @@ func _tracks() -> int:
 	return board.shot.tracks.size()
 
 
+# P／Shift＋P は中間点の追加・削除（#1645 で AviUtl2 と同じに戻った）。
 func _keys() -> int:
-	return board._current().get("keys", {}).get(board.channel, []).size()
+	return board._current().get("midpoints", []).size()
 
 
 func _reset_shot() -> void:
@@ -92,9 +93,9 @@ func _defaults() -> void:
 	board.seek(1.0)
 	var keys := _keys()
 	_key("P")
-	_check(_keys() == keys + 1, "Pでキーを追加")
+	_check(_keys() == keys + 1, "Pで中間点を追加")
 	_key("Shift+P")
-	_check(_keys() == keys, "Shift+Pでキーを削除")
+	_check(_keys() == keys, "Shift+Pで中間点を削除")
 	_key("Ctrl+Z")
 	_check(_keys() == keys + 1, "Ctrl+Zで戻す")
 	_key("Ctrl+Shift+Z")
@@ -252,7 +253,7 @@ func _run() -> void:
 	_check(Shortcuts.conflicts(Shortcuts.defaults()).is_empty(), "既定のキーは重ならない")
 	var doubled := Shortcuts.defaults()
 	doubled["オブジェクトを分割"] = ["P", ""]
-	_check(Shortcuts.conflicts(doubled) == {"P": ["オブジェクトを分割", "選んだ項目にキーを追加"]}, "重なりを見つける")
+	_check(Shortcuts.conflicts(doubled) == {"P": ["オブジェクトを分割", "オブジェクトの中間点を追加"]}, "重なりを見つける")
 	board = Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

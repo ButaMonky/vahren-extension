@@ -15,6 +15,7 @@ const DUPLICATE_LAYER := "現在のレイヤーを複製"
 const DELETE_LAYER := "現在のレイヤーを削除"
 const BandPoints := preload("cutscene_band_points.gd")
 const BlankMenu := preload("cutscene_blank_menu.gd")
+const MenuOrder := preload("cutscene_menu_order.gd")
 const AUX_BARS := "補助操作バーを表示"
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
 const ANCHOR_LOCK := "オブジェクトのアンカー操作をロック"
@@ -77,6 +78,8 @@ func setup(editor: Control) -> void:
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
 		"音声波形の表示": _waveform, "プレビュー再生・停止": board._play_stop, "プレビュー再生・一時停止": board._toggle
 	}
+	for key: String in MenuOrder.MENUS:
+		actions[MenuOrder.MENUS[key]] = MenuOrder.open.bind(board, key)
 	for slot in ["A", "B", "C", "D"]:
 		actions["カスタムフレーム次移動" + slot] = _custom_jump.bind(slot, 1)
 		actions["カスタムフレーム前移動" + slot] = _custom_jump.bind(slot, -1)
