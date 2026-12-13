@@ -1,4 +1,4 @@
-# #1852 同時に鳴る効果音の数を抑える：同じ音は2つまで、全体は 32 まで、台詞の声（優先）は少し超えてよい。
+# #1852・#1856 同時に鳴る効果音の数を抑える：同じ音は5つまで（max_voices で変えられる）、全体は 100 まで、台詞の声（優先）は全体の数に入れない。
 # 試験の中で作る 1 秒の音（自作）だけを使う。画面なし（音は書き出すだけ）。
 # 使い方：godot --headless --path . --script res://tests/check_issue_1852_se_limit.gd
 extends SceneTree
@@ -17,27 +17,31 @@ func _initialize() -> void:
 		return
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://test_se_limit"))
 	_write_tone(ProjectSettings.globalize_path(WAV), 1.0)
-	for i in 40:
+	for i in 120:
 		au.sounds["t%d" % i] = {"file": ProjectSettings.globalize_path(WAV), "min_interval": 0.0}
 	au.sounds["v"] = {"file": ProjectSettings.globalize_path(WAV), "min_interval": 0.0}
-	au.sounds["wide"] = {"file": ProjectSettings.globalize_path(WAV), "min_interval": 0.0, "max_voices": 5}
+	au.sounds["wide"] = {"file": ProjectSettings.globalize_path(WAV), "min_interval": 0.0, "max_voices": 30}
 	# 同じ音は2つまで
 	var ok := 0
-	for i in 6:
+	for i in 8:
 		if au.se("t0") >= 0:
 			ok += 1
-	_check(ok == 2, "同じ音は同時に2つまで（%d）" % ok)
+	_check(ok == 5, "同じ音は同時に5つまで（%d）" % ok)
 	var wide := 0
-	for i in 8:
+	for i in 40:
 		if au.se("wide") >= 0:
 			wide += 1
-	_check(wide == 5, "効果音ごとの max_voices で変えられる（%d）" % wide)
-	# 全体は 32 まで
-	for i in range(1, 40):
+	_check(wide == 30, "効果音ごとの max_voices で変えられる（%d）" % wide)
+	# 全体は 100 まで（5 + 30 = 35 が鳴っている）
+	for i in range(1, 120):
 		au.se("t%d" % i)
-	_check(au.se_count() == 32, "全体は 32 まで（%d）" % au.se_count())
-	_check(au.se("t39") < 0, "上限なら鳴らさない")
-	_check(au.se("v", {"priority": true}) >= 0, "台詞の声（優先）は上限を超えても鳴る")
+	_check(au.se_count() == 100, "全体は 100 まで（%d）" % au.se_count())
+	_check(au.se("t119") < 0, "上限なら鳴らさない")
+	var voices := 0
+	for i in 5:
+		if au.se("v", {"priority": true}) >= 0:
+			voices += 1
+	_check(voices == 5, "台詞の声（優先）は全体の上限を超えても鳴る（%d）" % voices)
 	# 音が終われば、また鳴らせる
 	au.render(1.2)
 	_check(au.se_count() == 0 and au.se("t0") >= 0, "終わった音は数えから外れる（%d）" % au.se_count())
