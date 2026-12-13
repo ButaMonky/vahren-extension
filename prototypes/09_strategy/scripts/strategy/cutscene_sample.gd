@@ -64,6 +64,30 @@ const PARTICLE_LIFETIME_CHANNELS := {
 const PARTICLE_LIFETIME_MAX_KEYS := 32
 const PARTICLE_ASPECT_MIN := 0.2
 const COMPOSITION := "composition"
+# グループ制御（AviUtl2 のオブジェクト制御）：下の段の物に、自分の位置・拡大率・回転・透明度を重ねる。
+const GROUP_CONTROL := "group_control"
+# 数値の範囲（名前、最小、最大、きざみ、単位）。対象レイヤー数の 0 は「下のレイヤー全て」。
+const GROUP_FIELDS := {
+	"x": ["X", -10000.0, 10000.0, 0.1, " px"],
+	"y": ["Y", -10000.0, 10000.0, 0.1, " px"],
+	"z": ["Z", -1000.0, 10000.0, 0.1, " px"],
+	"scale": ["拡大率", 0.0, 100.0, 0.01, " 倍"],
+	"opacity": ["不透明度", 0.0, 1.0, 0.01, ""],
+	"rotation": ["回転", -36000.0, 36000.0, 0.01, "°"],
+	"layers": ["対象レイヤー数", 0.0, 100.0, 1.0, ""],
+}
+# Z の奥行きで見かけの大きさを変えるときの、画面までの距離（px）。
+const GROUP_DEPTH_FOCUS := 1024.0
+# 値ではなく描くときの行列でグループ制御を重ねる種類。
+const GROUP_MATRIX_KINDS := ["text", "message_window", PARTICLE]
+# グループ制御が効く種類。選択画面・音・範囲の効果は対象にしない。
+const GROUP_TARGET_KINDS := ["background", "portrait", FRAME_CLIP, "text", "message_window", PARTICLE, GPU_PARTICLE,
+	COMPOSITION, "effect"]
+# 物の見出しの切り替え。camera＝カメラ制御の対象、link＝グループ制御の対象、
+# light＝クリッピングオブジェクト、upper＝上のオブジェクトでクリッピング。
+# 既定と違うときだけ、帯の "heading" に4つとも保存する。
+const HEADING_DEFAULTS := {"camera": true, "link": true, "light": false, "upper": false}
+const HEADING_CLIPPED_DEFAULTS := {"camera": false, "link": true, "light": false, "upper": true}
 const COMPOSITION_MAX_DEPTH := 4
 const COMPOSITION_MAX_TRACKS := 512
 const COMPOSITION_FIELDS := {
@@ -97,6 +121,7 @@ const KINDS := {
 	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "text": "テキスト", "message_window": "窓", "choice": "選択画面",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", GPU_PARTICLE: "GPU粒子", COMPOSITION: "演出の参照",
+	GROUP_CONTROL: "グループ制御",
 }
 const AUDIO_GROUPS := {"voice": "台詞", "music": "音楽", "sfx": "効果音"}
 const AUDIO_MIX_FIELDS := ["voice", "music", "sfx", "duck_music"]
@@ -132,6 +157,7 @@ const CHANNELS := {
 	REGION_GLOW: {"strength": 100.0, "radius": 24.0, "threshold": 65.0, "feather": 16.0},
 	GPU_PARTICLE: {"x": 960.0, "y": 540.0, "scale": 1.0, "opacity": 1.0},
 	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
+	GROUP_CONTROL: {"x": 0.0, "y": 0.0, "z": 0.0, "scale": 1.0, "opacity": 1.0, "rotation": 0.0, "layers": 0.0},
 }
 const TEXT_FIELDS := {
 	"line_width": ["行幅", 0.0, 1920.0, 1.0, "px"],
@@ -150,6 +176,7 @@ const TEXT_ALIGNS := {"center": "中央", "left": "左"}
 # 本文・文字送り・揃え・名前の板はキーを打てない（一つの物の中で変わらない）。
 const TEXT_NO_KEY := ["text", "reveal_speed", "align", "name_dy", "name_plate_color"]
 const WINDOW_NO_KEY := ["radius", "color", "border_color", "image", "slice"]
+const GROUP_NO_KEY := ["layers"]
 const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", FRAME_CLIP: "portraits", "text": "texts", "message_window": "message_windows", "choice": "choices",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
 	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles", GPU_PARTICLE: "gpu_particles"}
@@ -354,6 +381,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			return "トラックのIDが空か重複しています。"
 		if not track.get("locked", false) is bool or not track.get("name", "") is String:
 			return "演出のレイヤーの鍵と名前を確認してください。"
+		if track.has("heading") and not _valid_heading(track.heading):
+			return "トラック「%s」の見出しの切り替え（カメラ制御の対象など）を確認してください。" % track.get("id")
 		var kind: Variant = track.get("kind")
 		var start: Variant = track.get("start")
 		var end: Variant = track.get("end")
@@ -578,6 +607,8 @@ static func no_key_channels(kind: Variant) -> Array:
 		return TEXT_NO_KEY
 	if kind == "message_window":
 		return WINDOW_NO_KEY
+	if kind == GROUP_CONTROL:
+		return GROUP_NO_KEY
 	return []
 
 
@@ -588,6 +619,31 @@ static func settings_for(track: Dictionary) -> Dictionary:
 	for fixed: String in no_key_channels(track.get("kind")):
 		channels[fixed] = all[fixed]
 	return channels
+
+
+# 読み込んだ画像のクリッピング（clip_base）は「上のオブジェクトでクリッピング」が既定で入る。
+static func heading_defaults(track: Dictionary) -> Dictionary:
+	return HEADING_CLIPPED_DEFAULTS if track.has("clip_base") else HEADING_DEFAULTS
+
+
+# 保存した見出しの切り替えを既定に重ねて返す。描画と編集画面の両方がこれを読む。
+static func heading_flags(track: Dictionary) -> Dictionary:
+	var flags := heading_defaults(track).duplicate()
+	var saved: Variant = track.get("heading")
+	if saved is Dictionary:
+		for key: String in flags:
+			if saved.get(key) is bool:
+				flags[key] = saved[key]
+	return flags
+
+
+static func _valid_heading(value: Variant) -> bool:
+	if not value is Dictionary:
+		return false
+	for key: Variant in value:
+		if not HEADING_DEFAULTS.has(key) or not value[key] is bool:
+			return false
+	return true
 
 
 # 宣言した表情だけをタイムライン・下見・実行の共通の項目に足す。
@@ -856,6 +912,10 @@ static func _value_matches(prop: String, value: Variant, example: Variant, kind:
 			return _num(value) and value >= 0.0 and value <= 1.0
 		var limits: Array = COMPOSITION_FIELDS[prop]
 		return _num(value) and value >= limits[1] and value <= limits[2]
+	if kind == GROUP_CONTROL and GROUP_FIELDS.has(prop):
+		var spec: Array = GROUP_FIELDS[prop]
+		var whole: bool = prop != "layers" or float(value) == roundf(float(value))
+		return _num(value) and whole and float(value) >= spec[1] and float(value) <= spec[2]
 	if kind in [REGION_DISTORTION, REGION_GLOW]:
 		var fields: Dictionary = DISTORTION_FIELDS if kind == REGION_DISTORTION else GLOW_FIELDS
 		var limits: Array = fields[prop]
@@ -939,6 +999,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	var timeline := Clock.BirthTimeline.new(clock) if not clock.is_empty() else null
 	var expressions := {}
 	var wait_onsets := _message_onsets(clock, at)
+	# グループ制御は下の段にだけ効く。先に今の時刻で効いているものを集める。
+	var groups := _active_groups(shot, at, duration, clock)
 	# テキストの物は、出ている間だけ立ち絵の表情を替える（後の物が勝つ）。
 	for track: Dictionary in shot.get("tracks", []):
 		if track.kind == "text":
@@ -961,6 +1023,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind == "camera":
 			result.camera = camera_at(track, travel)
 			continue
+		if kind == GROUP_CONTROL:
+			continue
 		var key_time := travel - key_origin(track)
 		if kind == CAMERA_SHAKE:
 			camera_shake += Shake.offset(track.get("shake", {}), key_time, _key_horizon(track),
@@ -971,6 +1035,9 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		var pose := _track_pose(track, key_time)
 		if kind == "portrait" and expressions.has(track.id):
 			pose.expression = expressions[track.id]
+		var group := {} if groups.is_empty() else group_effect(shot, track, groups)
+		if not group.is_empty():
+			_apply_group(kind, pose, group)
 		if kind == COMPOSITION:
 			var previous_frames: int = result.compositions.size()
 			var branch: Dictionary = clock.get("scene", {}).get("branches", {}).get(track.id, {})
@@ -982,6 +1049,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		else:
 			var frame := {"id": track.id, "source": track.get("source", ""),
 				"offset": key_time, "pose": pose, "track": track}
+			if not group.is_empty() and kind in GROUP_MATRIX_KINDS:
+				frame.group_transform = group.transform
 			if kind == FRAME_CLIP:
 				if not track.has("frame_clip"):
 					continue
@@ -1031,6 +1100,79 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	if camera_shake != Vector2.ZERO:
 		result[CAMERA_SHAKE] = camera_shake
 	return result
+
+
+# グループ制御の帯を今の時刻で読む。段の番号と、重ねる変形をまとめて返す。
+static func _active_groups(shot: Dictionary, at: float, duration: float, clock: Dictionary) -> Array[Dictionary]:
+	var groups: Array[Dictionary] = []
+	for track: Dictionary in shot.get("tracks", []):
+		if track.kind != GROUP_CONTROL:
+			continue
+		var start := float(track.start)
+		var end := float(track.end)
+		if at < start or at > end or (at == end and end < duration):
+			continue
+		var pose := _track_pose(track, Motion.key_time(track, at, clock) - key_origin(track))
+		var depth := GROUP_DEPTH_FOCUS / maxf(1.0, GROUP_DEPTH_FOCUS + float(pose.z))
+		var scale := float(pose.scale) * depth
+		var rotation := float(pose.rotation)
+		# 画面の中央を原点とし、自分の位置を中心に回転・拡大する（AviUtl2 と同じ座標の取り方）。
+		var transform := Transform2D(0.0, Vector2.ONE * depth, 0.0, STAGE_SIZE * 0.5) \
+			* Transform2D(deg_to_rad(rotation), Vector2.ONE * float(pose.scale), 0.0, Vector2(pose.x, pose.y)) \
+			* Transform2D(0.0, Vector2.ONE, 0.0, -STAGE_SIZE * 0.5)
+		groups.append({"id": track.id, "layer": Layers.of(shot, track), "range": maxi(0, int(pose.layers)),
+			"transform": transform, "scale": scale, "rotation": rotation,
+			"opacity": clampf(float(pose.opacity), 0.0, 1.0)})
+	return groups
+
+
+# 物の段より上にあり、対象レイヤー数の範囲に入るグループ制御を、近い順に重ねる。
+# グループ制御の中にグループ制御があっても、外側から順に効く（入れ子）。
+static func group_effect(shot: Dictionary, track: Dictionary, groups: Array[Dictionary]) -> Dictionary:
+	if track.kind not in GROUP_TARGET_KINDS or not heading_flags(track).link:
+		return {}
+	var layer := Layers.of(shot, track)
+	var hits: Array[Dictionary] = []
+	for group: Dictionary in groups:
+		var first: int = group.layer
+		if first < layer and (group.range == 0 or layer <= first + int(group.range)):
+			hits.append(group)
+	if hits.is_empty():
+		return {}
+	hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.layer > b.layer)
+	var result := {"transform": Transform2D.IDENTITY, "scale": 1.0, "rotation": 0.0, "opacity": 1.0}
+	for group: Dictionary in hits:
+		result.transform = group.transform * result.transform
+		result.scale *= float(group.scale)
+		result.rotation += float(group.rotation)
+		result.opacity *= float(group.opacity)
+	return result
+
+
+# 位置・拡大率・回転を持つ物は値に直接重ね、どの描き方でも同じ結果にする。
+# テキスト・窓・粒子は描くときに行列（group_transform）を掛ける。
+static func _apply_group(kind: String, pose: Dictionary, group: Dictionary) -> void:
+	if pose.has("opacity"):
+		pose.opacity = float(pose.opacity) * float(group.opacity)
+	var transform: Transform2D = group.transform
+	var scale := float(group.scale)
+	var rotation := float(group.rotation)
+	if kind in ["portrait", FRAME_CLIP, COMPOSITION, GPU_PARTICLE]:
+		var point := transform * Vector2(pose.x, pose.y)
+		pose.x = point.x
+		pose.y = point.y
+		pose.scale = float(pose.scale) * scale
+		pose.rotation = float(pose.get("rotation", 0.0)) + rotation
+	elif kind == "background":
+		# 背景は左上の座標なので、絵の中心を動かしてから左上に戻す。
+		var size := STAGE_SIZE * float(pose.scale)
+		var center := transform * (Vector2(pose.x, pose.y) + size * 0.5)
+		pose.scale = float(pose.scale) * scale
+		var corner := center - STAGE_SIZE * float(pose.scale) * 0.5
+		pose.x = corner.x
+		pose.y = corner.y
+		if rotation != 0.0:
+			pose.rotation = rotation
 
 
 # ちょうど帯の開始で止まった台詞だけ、差し引きの丸めを元の台本時刻で補う。
