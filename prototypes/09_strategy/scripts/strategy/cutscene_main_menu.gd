@@ -1,6 +1,8 @@
 # AviUtl2 2.1.21a のメニュー順。履歴やPC固有の項目はコピーしない。
 extends HBoxContainer
 
+const LengthDialog := preload("cutscene_length_dialog.gd")
+
 # 実機のメニュー領域。1920px基準での幅。代替書体で足りない場合は自然に広げる。
 const WIDTHS := {"ファイル": 73, "編集": 58, "表示": 58, "設定": 58, "その他": 68}
 const LOCK_LAYER := "現在のレイヤーをロック"
@@ -38,6 +40,7 @@ func setup(editor: Control) -> void:
 		JUMP_START: _range_command.bind(JUMP_START), JUMP_END: _range_command.bind(JUMP_END),
 		CLEAR_RANGE: _range_command.bind(CLEAR_RANGE),
 		"時間制御メニューの設定": _curve_settings,
+		"オブジェクトの長さを変更": LengthDialog.show_for.bind(board, self),
 		ANCHOR_LOCK: board._toggle_anchor_lock,
 		"オブジェクトを切り取り": board._remove_bands.bind(true), "オブジェクトをコピー": board._copy_bands,
 		"オブジェクトを貼り付け": board._paste_bands, "オブジェクトを削除": board._remove_bands.bind(false),
@@ -157,6 +160,7 @@ func _available(command: String) -> bool:
 		"元に戻す": return board.can_undo_edit()
 		"やり直し": return board.can_redo_edit()
 		"オブジェクトを貼り付け": return not board._band_clipboard.is_empty()
+		"オブジェクトの長さを変更": return board._command_band_ids(false).size() == 1
 		"オブジェクトを分割": return not board._track_split.disabled
 		"オブジェクトを切り取り", "オブジェクトをコピー", "オブジェクトを削除", "オブジェクトを複製", "オブジェクト名を変更", "オブジェクトの表示・非表示", "オブジェクトのグループ化", "オブジェクトのグループ解除", "オブジェクトにフィルタ効果を追加":
 			return not board._current().is_empty()

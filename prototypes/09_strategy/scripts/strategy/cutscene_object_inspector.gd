@@ -1,6 +1,8 @@
 # 選択中の帯の時間と設定をまとめる。スクロールしても時間表示は固定する。
 extends HBoxContainer
 
+const LengthDialog := preload("cutscene_length_dialog.gd")
+
 const Points := preload("cutscene_band_points.gd")
 const TrackBar := preload("cutscene_track_bar.gd")
 const MENU_PATH := "res://scripts/strategy/cutscene_inspector_menus.json"
@@ -434,6 +436,7 @@ func _point_menu(menu: PopupMenu, pos: Vector2) -> void:
 	menu.set_item_disabled(0, not Points.can_add(track, at))
 	menu.set_item_disabled(1, hit < 0 and not times.any(func(t: float) -> bool: return absf(t - at) < Points.EPS))
 	menu.set_item_disabled(3, times.is_empty() or count <= times.size())
+	menu.set_item_disabled(4, false)
 	menu.index_pressed.connect(_point_command.bind(menu, track, at, target))
 
 
@@ -444,6 +447,7 @@ func _point_command(i: int, menu: PopupMenu, track: Dictionary, at: float, targe
 		"カーソル位置に中間点を追加": Points.edit(board, track, at, false)
 		"中間点を削除": Points.edit(board, track, target, true)
 		"中間点を均等配置": Points.evenly(board, track)
+		"選択区間の長さを変更": LengthDialog.show_for(board, self, true)
 
 
 # 時間帯内で位置を指定し、ドラッグは端で止める。
