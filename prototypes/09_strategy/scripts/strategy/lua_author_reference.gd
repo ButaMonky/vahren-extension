@@ -170,7 +170,7 @@ const EXAMPLES := [
 		'exp_rate_set(hit_attacker(), "連撃", 1.5, 30)'],
 	["hit", "same_side(unit1, unit2)", "同じ陣営なら true。is_alive(unit) は生きていれば true、summon_root(unit) は召喚物を呼んだ一番上のユニットの番号です。",
 		"return is_alive(summon_root(hit_attacker()))"],
-	["hit", "select_units{...}", "対象を選び、ユニット番号の配列を返します。欄は技の target と同じ（shape・radius・side・roles・persons・pick・count など）で、基準 self は hit_attacker() です。命中時と補助の技のかけたときの Lua で使えます。pick = \"lua\" は使えません。",
+	["hit", "select_units{...}", "対象を選び、ユニット番号の配列を返します。欄は技の target と同じ（shape・radius・side・roles・persons・pick・count など）で、基準 self は hit_attacker() です。base_mark には地図の地点・区域のほか、名前の付いた物（城門など）も書けます（物の真ん中の点）。基準 impact（着弾した地点）は範囲の技の欄 target だけで、ここでは使えません。命中時と補助の技のかけたときの Lua で使えます。pick = \"lua\" は使えません。",
 		'for _, u in ipairs(select_units{shape = "circle", radius = 4, side = "ally"}) do\n    status_apply(u, "morale_up")\nend'],
 	["hit,gimmick", "unit_hp(unit)", "ユニットの今の体力です。unit_max_hp(unit) は最大値、unit_alive(unit) は生きていれば true。範囲外の番号や倒れた人は nil（unit_alive は false）です。",
 		"return unit_hp(hit_target()) * 2 <= unit_max_hp(hit_target())"],
