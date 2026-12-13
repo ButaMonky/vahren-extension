@@ -8,6 +8,8 @@ const MEDIA := "メディアオブジェクトを追加"
 const FILTER := "フィルタオブジェクトを追加"
 const OPTIONS := "オプション"
 const SWITCHES := {
+	"スクロールバーを上側に表示": "scrollbar_above",
+	"カーソルをフレーム範囲で表示": "frame_cursor_wide",
 	"中間点追加・分割を現在のフレームで行う": "point_at_playhead",
 	"オブジェクトの区間変更時に時間を表示": "show_edge_time",
 	"開始終了点移動時に隣接オブジェクトを移動": "move_adjacent",
