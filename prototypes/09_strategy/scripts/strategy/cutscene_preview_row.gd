@@ -16,6 +16,7 @@ var back: Button
 var forward: Button
 var range_start: Button
 var range_end: Button
+var lens := preload("cutscene_preview_lens.gd").new()
 
 
 # 時刻とシークの右に、実機の順でボタンを配置する。
@@ -54,7 +55,7 @@ func setup(editor: Control) -> void:
 	range_end = _key("▶Ⅰ", "範囲選択の終了フレームに設定", _endpoint.bind(false))
 	range_end.name = &"StoryRangeEnd"
 	_key("♪", "音量", Callable())
-	_key("⊕", "拡大表示", Callable())
+	lens.setup(editor, _key("⊕", "拡大表示", Callable()))
 	back.disabled = true
 	forward.disabled = true
 	range_start.disabled = true
@@ -124,9 +125,9 @@ func _draw_key(key: Button) -> void:
 			for radius in [4, 7]:
 				key.draw_arc(center, radius, -0.8, 0.8, 12, ink, 1.5, true)
 		"⊕":
-			var p := center - Vector2(2, 2)
-			key.draw_arc(p, 5, 0, TAU, 24, ink, 1.5, true)
-			key.draw_line(p + Vector2(4, 4), p + Vector2(9, 9), ink, 2, true)
+			var p := center - Vector2(5, 2)
+			key.draw_arc(p, 5, 0, TAU, 24, ink, 2, true)
+			key.draw_line(p + Vector2(4, 4), p + Vector2(8, 8), ink, 2.5, true)
 			key.draw_line(p - tip * 3, p + tip * 3, ink)
 			key.draw_line(p + Vector2.UP * 3, p + Vector2.DOWN * 3, ink)
 		"◀Ⅰ", "Ⅰ▶":
