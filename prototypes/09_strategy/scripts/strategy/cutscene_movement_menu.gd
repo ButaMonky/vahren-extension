@@ -101,7 +101,7 @@ func _choose(id: int) -> void:
 	board.selected_key = -1 if lane.is_empty() else interval(lane, at)
 	board._rebuild()
 	board._changed("移動方法を変更", before)
-	if method == "curve":
+	if method == "curve" and board._curve_panel.auto_open:
 		board._panel_layout._set_open("curve", true)
 
 
