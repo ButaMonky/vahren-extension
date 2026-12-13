@@ -38,6 +38,12 @@ var buses := {}                     # 名前 → 番号
 var music := {}                     # いまの曲（Deck）
 var _song := {}                     # いま歌っている歌
 var _last_se := {}                  # 効果音の id → 最後に鳴らした時刻（連打しすぎない）
+var _se_voices: Array[Array] = []   # 鳴っている効果音 [声の番号, id, 優先か]（同時に鳴る数を抑える、#1852）
+# 同時に鳴る効果音の数（#1852）。多すぎると混ぜる計算が間に合わず、音がブツブツ途切れる。
+#   audio.json の "se_max_voices"、効果音ごとの "max_voices" で変えられる。優先の音（台詞の声）は上限を少し超えてよい。
+const SE_MAX_VOICES := 32
+const SE_MAX_SAME := 2
+const SE_PRIORITY_EXTRA := 8
 var _rng := RandomNumberGenerator.new()
 var missing: Array[String] = []     # 見つからなかったファイル（サウンドテストで表示）
 
@@ -484,6 +490,9 @@ func se(id: String, opts := {}) -> int:
 	var now: int = native.time()
 	if _last_se.has(id) and float(now - int(_last_se[id])) / native.sample_rate() < float(d.get("min_interval", 0.02)):
 		return -1
+	var priority := bool(opts.get("priority", false))
+	if not se_room(id, priority):
+		return -1
 	_last_se[id] = now
 	var file := String(d["file"]) if d.has("file") else String(d["files"][_rng.randi() % (d["files"] as Array).size()])
 	var key := _load(file)
@@ -497,8 +506,34 @@ func se(id: String, opts := {}) -> int:
 		bus = "SE:" + String(opts["preset"])
 	elif opts.has("bus"):
 		bus = String(opts["bus"])
-	return native.play(key, _bus(bus), {"volume": float(d.get("volume", 1.0)) * float(opts.get("volume", 1.0)), "speed": speed,
+	var voice: int = native.play(key, _bus(bus), {"volume": float(d.get("volume", 1.0)) * float(opts.get("volume", 1.0)), "speed": speed,
 		"pan": float(opts.get("pan", 0.0)), "stream": false, "loop": bool(opts.get("loop", false))})
+	if voice >= 0:
+		_se_voices.append([voice, id, priority])
+	return voice
+
+
+# もう1つ効果音を鳴らしてよいか（#1852）。終わった音を数えから外してから、同じ id の数と全体の数を見る。
+func se_room(id: String, priority := false) -> bool:
+	var same := 0
+	var kept: Array[Array] = []
+	for e: Array in _se_voices:
+		if native.voice_playing(int(e[0])):
+			kept.append(e)
+			if e[1] == id:
+				same += 1
+	_se_voices = kept
+	var d: Dictionary = sounds.get(id, {})
+	if same >= int(d.get("max_voices", SE_MAX_SAME)):
+		return false
+	var limit := int(cfg.get("se_max_voices", SE_MAX_VOICES))
+	return _se_voices.size() < limit + (SE_PRIORITY_EXTRA if priority else 0)
+
+
+# 鳴っている効果音の数（確認用）。
+func se_count() -> int:
+	se_room("")
+	return _se_voices.size()
 
 
 # ---------- 確認用 ----------
