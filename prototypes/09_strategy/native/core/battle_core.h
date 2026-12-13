@@ -794,7 +794,7 @@ constexpr int HIT_RANGE_END_FIELD = 32;  // 射程切れ専用に指定した設
 constexpr int HIT_SECONDARY = 8;  // 元の弾とは別の効果による命中。
 constexpr int HIT_IMPACT_ONLY = 4;  // 追尾弾や範囲技は命中の光だけ出し、攻撃線は描かない。
 struct Event {
-	int type = 0, a = 0, b = 0, flags = 0;   // HIT: a=攻撃した b=された flags=1:飛び道具 2:高所  DEATH: a  PROMOTE: a=部隊 b=新しい隊長  HAZARD: b=受けた value=ダメージ
+	int type = 0, a = 0, b = 0, flags = 0;   // HIT: a=攻撃した b=された flags=1:飛び道具 2:高所 256 倍の桁:原作式の技の exp_per＋1（#1985）  DEATH: a  PROMOTE: a=部隊 b=新しい隊長  HAZARD: b=受けた value=ダメージ
 	float value = 0;
 	int cast_profile = -1;
 };

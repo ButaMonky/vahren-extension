@@ -111,6 +111,7 @@ const FIELDS := [
 	["homing2", "向きを直す強さ（度）", "num", 4, "start_degree でずらした向きから、目標へ1コマにこの角度まで直す。向きが合ったらまっすぐ"],
 	["start_degree_fix", "向きを直し始めるコマ", "num", 4, "homing2 で向きを直し始めるまでのコマ数（原作 0x54D03F）"],
 	["start_degree_turnunit", "撃ち手を向ける", "bool", 4, "弾を出すとき撃ち手を弾の向きへ向ける（原作 0x548C65）"],
+	["exp_per", "当てたときの経験値", "mixed", 4, "off＝入らない、on＝そのまま、数＝その %（原作 0x551E50）"],
 	["send_image_degree", "絵の向きへ次を出す", "bool", 4, "次の部品を、rotate で回った絵の角度の向きへ出す（原作 0x54DFA2）"],
 	# 段階4 見た目
 	["resize_interval", "大きさを変える間隔（コマ）", "num", 4, ""],
@@ -451,6 +452,14 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	var flash: Variant = part.get("flash")
 	if ((flash is int or flash is float) and float(flash) > 0.0) or ((flash is String or flash is bool) and _on(flash)):
 		out["flash_hit"] = true
+	# exp_per（#1985、原作 0x59BD57）：off＝0（当てても経験値が入らない）、on＝100、数＝その %。
+	var exp_per: Variant = part.get("exp_per")
+	if exp_per is int or exp_per is float:
+		out["exp_per"] = clampi(int(exp_per), 0, 10000)
+	elif exp_per is String and String(exp_per) in ["on", "off"]:
+		out["exp_per"] = 100 if exp_per == "on" else 0
+	elif exp_per is bool:
+		out["exp_per"] = 100 if exp_per else 0
 	# rotate（#1956）：数なら絵の角度に1コマごとに足す度（send_image_degree の向きに使う）。
 	var rotate: Variant = part.get("rotate")
 	if (rotate is int or rotate is float) and is_finite(float(rotate)) and float(rotate) != 0.0:

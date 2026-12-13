@@ -4774,6 +4774,8 @@ struct Battle::ClassicBridge : ClassicWorld {
 		e.a = u.id;
 		e.b = o.id;
 		e.flags = (part.func == CLASSIC_MISSILE ? 1 : 0) | (dh > 0 ? 2 : 0);
+		// exp_per（#1985）：倍率（%）＋1 を 256 倍して flags の上の桁に入れる（0 なら書いていない）。成長の数え方が読む。
+		if (part.exp_per >= 0) e.flags |= (part.exp_per + 1) << 8;
 		e.value = dmg;
 		e.cast_profile = -1;
 		b.events.push_back(e);
