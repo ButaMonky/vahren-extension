@@ -301,6 +301,8 @@ func collect_aux_fields() -> void:
 # 全体を再展開したときに個別の折りたたみを復元する。
 func refresh() -> void:
 	if master == null:
+		# 右欄が空のままCtrl選択している間は、場面の補助設定も明示した時だけ出す。
+		board._fields.visible = not board._ctrl_bands or board._transport_bar.visible
 		return
 	var closed: bool = folded.get("all", false)
 	master.queue_redraw()
@@ -351,6 +353,13 @@ func toggle_heading(key: String) -> void:
 	var track: Dictionary = board._current()
 	if not board._has_preview_anchor(track.get("kind", "")) or track.id != source_id:
 		return
+	toggle_target(key, track)
+
+
+# 編集メニューからは設定欄を切り替えず、最初にCtrlで選択した帯を変更する。
+func toggle_target(key: String, track: Dictionary) -> void:
+	if not board._has_preview_anchor(track.get("kind", "")):
+		return
 	var defaults := _heading_defaults(track)
 	var flags: Dictionary = board._heading_flags.get(track.id, defaults).duplicate()
 	flags[key] = not flags[key]
@@ -361,7 +370,8 @@ func toggle_heading(key: String) -> void:
 		board._heading_flags.erase(track.id)
 	else:
 		board._heading_flags[track.id] = flags
-	_sync_heading(track)
+	if track.id == source_id:
+		_sync_heading(track)
 
 
 # 秒と百分の一秒の表示。

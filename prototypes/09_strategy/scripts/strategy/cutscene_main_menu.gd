@@ -52,7 +52,7 @@ func setup(editor: Control) -> void:
 		"オブジェクトを切り取りして詰める": Alignment.ripple.bind(board, true),
 		RangeCut.EXTRACT: RangeCut.extract.bind(board),
 		"オブジェクトの長さを変更": LengthDialog.show_for.bind(board, self),
-		ANCHOR_LOCK: board._toggle_anchor_lock,
+		ANCHOR_LOCK: _lock_anchors,
 		"オブジェクトを切り取り": board._remove_bands.bind(true), "オブジェクトをコピー": board._copy_bands,
 		"オブジェクトを貼り付け": board._paste_bands, "オブジェクトを削除": board._remove_bands.bind(false),
 		"オブジェクトを複製": board._duplicate_bands, "オブジェクトを分割": board._split_current_track,
@@ -85,7 +85,7 @@ func setup(editor: Control) -> void:
 	for label: String in HEIGHT_STEP:
 		actions[label] = _height.bind(HEIGHT_STEP[label])
 	for label: String in SWITCHES:
-		actions[label] = board._inspector.toggle_heading.bind(SWITCHES[label])
+		actions[label] = _switch_target.bind(SWITCHES[label])
 	for label: String in PREVIEW_SIZES:
 		actions[label] = board._set_preview_percent.bind(PREVIEW_SIZES[label])
 	var menus: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
@@ -161,8 +161,10 @@ func _available(command: String) -> bool:
 		return true
 	if board.shot.is_empty() or not actions.has(command):
 		return false
-	if command == ANCHOR_LOCK or SWITCHES.has(command):
-		return board._has_preview_anchor(board._current().get("kind", ""))
+	if command == ANCHOR_LOCK:
+		return not _anchor_target().is_empty()
+	if SWITCHES.has(command):
+		return board._has_preview_anchor(board._command_track().get("kind", ""))
 	if BandPoints.COMMANDS.has(command):
 		return BandPoints.available(board, command)
 	if command == RangeCut.EXTRACT:
@@ -190,7 +192,14 @@ func _available(command: String) -> bool:
 		"オブジェクトを貼り付け": return not board._band_clipboard.is_empty()
 		"オブジェクトを左側に詰める", "オブジェクトを切り取りして詰める", "オブジェクトの長さを変更": return not board._command_band_ids(false).is_empty()
 		"オブジェクトを分割": return not board._track_split.disabled
-		"オブジェクトを切り取り", "オブジェクトをコピー", "オブジェクトを削除", "オブジェクトを複製", "オブジェクト名を変更", "オブジェクトの表示・非表示", "オブジェクトのグループ化", "オブジェクトのグループ解除", "オブジェクトにフィルタ効果を追加":
+		"オブジェクトのグループ化":
+			return board._command_band_ids(false).size() > 1
+		"オブジェクトのグループ解除":
+			var ids: Dictionary = board._command_band_ids(false)
+			return board.shot.tracks.any(func(t: Dictionary): return ids.has(t.id) and not board.BandGroups.group_of(t).is_empty())
+		"オブジェクトを切り取り", "オブジェクトをコピー", "オブジェクトを削除", "オブジェクトを複製", "オブジェクト名を変更", "オブジェクトの表示・非表示":
+			return not board._command_track().is_empty()
+		"オブジェクトにフィルタ効果を追加":
 			return not board._current().is_empty()
 		"次のフレームに移動": return not board._frame_next.disabled
 		"前のフレームに移動": return not board._frame_previous.disabled
@@ -208,9 +217,9 @@ func _refresh(menu: PopupMenu) -> void:
 		if PREVIEW_SIZES.has(command):
 			menu.set_item_checked(i, board._canvas.editor_percent == PREVIEW_SIZES[command])
 		if SWITCHES.has(command):
-			menu.set_item_checked(i, _available(command) and board._inspector.heading_active(SWITCHES[command]))
+			menu.set_item_checked(i, _available(command) and board._inspector.heading_active(SWITCHES[command], board._command_track()))
 		if command == ANCHOR_LOCK:
-			menu.set_item_checked(i, _available(command) and board._anchor_locks.has(board._current().id))
+			menu.set_item_checked(i, _available(command) and board._anchor_locks.has(_anchor_target().id))
 		if command == AUX_BARS:
 			menu.set_item_checked(i, board._transport_bar.visible)
 		if command == "音声波形の表示":
@@ -225,7 +234,7 @@ func _activate(index: int, menu: PopupMenu) -> void:
 
 
 func _rename() -> void:
-	board._rename_object(board._current())
+	board._rename_object(board._command_track())
 
 
 func _current_layer() -> int:
@@ -282,8 +291,48 @@ func _rename_current_layer() -> void:
 	board._rename_layer(_current_layer())
 
 
+# 音声から選択を始めても、アンカーを持つ帯があればロックできる。
+func _anchor_target() -> Dictionary:
+	if board._ctrl_bands:
+		var ids: Dictionary = board._command_band_ids(false)
+		for track: Dictionary in board.shot.tracks:
+			if ids.has(track.id) and board._has_preview_anchor(track.kind):
+				return track
+		return {}
+	var current: Dictionary = board._current()
+	return current if board._has_preview_anchor(current.get("kind", "")) else {}
+
+
+func _switch_target(key: String) -> void:
+	board._inspector.toggle_target(key, board._command_track())
+
+
+# 設定欄のボタンは開いている帯、編集メニューはCtrl選択全体が対象。
+func _lock_anchors() -> void:
+	if not board._ctrl_bands:
+		board._toggle_anchor_lock()
+		return
+	var ids: Dictionary = board._command_band_ids(false)
+	board._object_guide.finish_gesture()
+	for track: Dictionary in board.shot.tracks:
+		if ids.has(track.id) and board._has_preview_anchor(track.kind):
+			if not board._anchor_locks.erase(track.id):
+				board._anchor_locks[track.id] = true
+	board._inspector.sync_time()
+	board._sync_object_guide(board._current())
+
+
 func _visibility() -> void:
-	board._set_track_preview_mute(not board._preview_mute.button_pressed)
+	if not board._ctrl_bands:
+		board._set_track_preview_mute(not board._preview_mute.button_pressed)
+		return
+	var ids: Dictionary = board._command_band_ids(false)
+	for track: Dictionary in board.shot.tracks:
+		if ids.has(track.id):
+			var hidden: Dictionary = board._preview_muted_ids if track.kind == "audio" else board._preview_hidden_ids
+			if not hidden.erase(track.id):
+				hidden[track.id] = true
+	board._refresh_track_preview()
 
 
 func _add_current(branch: String) -> void:
