@@ -798,7 +798,7 @@ class Timeline extends Control:
 				var linked := SharedEdge.connected(workbench.shot, track, hit == BandHit.LEFT_EDGE, move_adjacent)
 				for index: int in linked:
 					moving.append(workbench.shot.tracks[index].id)
-			_layer_snap.prepare(workbench.shot.tracks, moving)
+			_layer_snap.prepare(workbench.shot.tracks, moving, workbench.time)
 		_band_shift = 0.0
 		_edge_guides.clear()
 		_edge_preview.clear()

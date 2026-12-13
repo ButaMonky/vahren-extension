@@ -93,7 +93,13 @@ func run() -> void:
 		button(line, inside, false, false, true)
 		check(board.time != 2.4, "帯クリックでAlt解除")
 		await _toggle(board, false)
+		# Altで置いた再生線は別段の開始から3px。先に競合を確認し、単独試験では離す。
 		var left := Vector2(line.pixel(1.0), y)
+		button(line, left, true)
+		move(line, inside)
+		check(line._band_guide[0] == board.time, "3px先の再生線が近ければそこに吸着")
+		button(line, left, false)
+		board.seek(1.5)
 		button(line, left, true)
 		move(line, inside)
 		check(line._band_guide[0] == 2.4, "左端を別の開始に吸着")
