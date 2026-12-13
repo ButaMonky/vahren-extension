@@ -1,0 +1,133 @@
+# 原作式の技 段階6：func status（能力を上げる技。リーダースキル・個人・部隊・アシスト、#1584）。
+# 仕様：docs/codex/tasks/CLASSIC-SKILL.md §2.7。戦闘の始めに、効く人の兵種の値を変えた写しを作る（戦闘中は変わらない。仮）。
+# 兵種（または部隊の隊長）の欄 classic_status に、status の部品（辞書）を並べる：
+#   type   0＝リーダー（部下に効く、既定）、1＝個人（自分だけ）、2＝部隊（隊長のときの自分と部下）、3＝アシスト（自分の隊長に効く）
+#   attr   上げる能力（hp・mp・attack・defense・magic・magdef・speed・dext・move・hprec・mprec）、
+#          状態・属性の耐性（poi・para・ill・conf・sil・stone・fear・ユーザー属性）、summon_max
+#   add2   attr のほかに上げる能力（カンマ区切りか配列）
+#   time   能力は上げる %（10 なら 110%、−100 なら 0。公開の説明は「125 なら 125%」だが、作者のデータが上げる % で書かれているのでこちら。仮）、
+#          direct が on なら足す数。耐性・summon_max は足す数（耐性は 100 で 10、−100 で 0）
+#   yorozu add2 で並べた能力ごとの値（"attack*120, magic*130" か辞書）。書いた能力は time の代わりにこれを使う
+# まだ扱わないもの：training・movetype（と add）・value（意味が分からない）。読み飛ばす。
+extends RefCounted
+
+const LEADER := 0
+const SELF := 1
+const SQUAD := 2
+const ASSIST := 3
+const CONSTI_MAX := 10
+const CONSTI_DEFAULT := 5
+# 原作の能力の名前 → 兵種の欄（UnitStats でそろえた後の名前）。新方式の speed は行動の速さ、move は移動の速さ。
+const STATS_VT := {"hp": "hp", "mp": "mp", "attack": "atk", "defense": "def", "magic": "magic", "magdef": "magdef",
+	"speed": "action_speed", "dext": "dext", "move": "speed", "hprec": "hprec", "mprec": "mprec"}
+const STATS_OLD := {"hp": "hp", "attack": "atk", "defense": "def", "move": "speed"}
+const SKIPPED := ["training", "movetype"]
+const PARTS_MAX := 32
+
+
+# 兵種の欄 classic_status（と extra）から、status の部品の一覧を取り出す（形の誤りは捨てる）。
+static func parts_of(definition: Dictionary, extra: Variant = null) -> Array:
+	var out: Array = []
+	for source: Variant in [definition.get("classic_status"), extra]:
+		if not source is Array:
+			continue
+		for part: Variant in source:
+			if part is Dictionary and out.size() < PARTS_MAX:
+				out.append(part)
+	return out
+
+
+static func kind_of(part: Dictionary) -> int:
+	var value: Variant = part.get("type", LEADER)
+	return clampi(int(value), LEADER, ASSIST) if value is int or value is float else LEADER
+
+
+# 隊長に効く部品：自分の個人・部隊の部品と、部下のアシストの部品。
+static func leader_parts(own: Array, troop_parts: Array) -> Array:
+	return own.filter(func(p: Dictionary) -> bool: return kind_of(p) in [SELF, SQUAD]) + \
+		troop_parts.filter(func(p: Dictionary) -> bool: return kind_of(p) == ASSIST)
+
+
+# 部下に効く部品：隊長のリーダー・部隊の部品と、自分の個人の部品。
+static func troop_parts(leader_own: Array, own: Array) -> Array:
+	return leader_own.filter(func(p: Dictionary) -> bool: return kind_of(p) in [LEADER, SQUAD]) + \
+		own.filter(func(p: Dictionary) -> bool: return kind_of(p) == SELF)
+
+
+# 兵種の値に部品を順に当てた写しを返す（部品が無ければ同じ辞書）。% は掛け合わせ、足す数は足し合わせる。
+static func apply(definition: Dictionary, parts: Array, vt := true) -> Dictionary:
+	if parts.is_empty():
+		return definition
+	var out := definition.duplicate(true)
+	var stats: Dictionary = STATS_VT if vt else STATS_OLD
+	for part: Dictionary in parts:
+		var direct := _on(part.get("direct", false))
+		var time: float = float(part.get("time", 0)) if _number(part.get("time")) else 0.0
+		var each := _yorozu(part.get("yorozu"))
+		for attr: String in attrs_of(part):
+			if attr in SKIPPED:
+				continue
+			var value: float = float(each.get(attr, time))
+			if stats.has(attr):
+				var key: String = stats[attr]
+				if not _number(out.get(key)):
+					if not direct:
+						continue
+					out[key] = 0.0
+				out[key] = float(out[key]) + value if direct else maxf(0.0, float(out[key]) * (100.0 + value) / 100.0)
+			elif attr == "summon_max":
+				out["summon_max"] = maxi(0, int(out.get("summon_max", 0)) + int(value))
+			elif not STATS_VT.has(attr):
+				var consti: Dictionary = (out.get("consti") as Dictionary).duplicate() if out.get("consti") is Dictionary else {}
+				var level := float(consti.get(attr, CONSTI_DEFAULT))
+				if value >= 100.0:
+					level = CONSTI_MAX
+				elif value <= -100.0:
+					level = 0
+				else:
+					level = clampf(level + value, 0, CONSTI_MAX)
+				consti[attr] = level
+				out["consti"] = consti
+	return out
+
+
+static func attrs_of(part: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	var first := String(part.get("attr", "")).strip_edges() if part.get("attr") is String else ""
+	if not first.is_empty():
+		out.append(first)
+	var more: Variant = part.get("add2")
+	var items: Array = more if more is Array else (Array(String(more).split(",", false)) if more is String else [])
+	for item: Variant in items:
+		var name := String(item).strip_edges()
+		if not name.is_empty() and not name in out:
+			out.append(name)
+	return out
+
+
+static func _yorozu(value: Variant) -> Dictionary:
+	if value is Dictionary:
+		var copy := {}
+		for key: Variant in value:
+			if _number(value[key]):
+				copy[String(key)] = float(value[key])
+		return copy
+	var out := {}
+	if value is String:
+		for item: String in String(value).split(",", false):
+			var pair := item.split("*")
+			if pair.size() == 2 and pair[1].strip_edges().is_valid_float():
+				out[pair[0].strip_edges()] = float(pair[1].strip_edges())
+	return out
+
+
+static func _on(value: Variant) -> bool:
+	if value is bool:
+		return value
+	if value is int or value is float:
+		return value != 0
+	return value is String and String(value) == "on"
+
+
+static func _number(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(float(value))

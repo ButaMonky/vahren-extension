@@ -10,6 +10,7 @@ extends RefCounted
 
 const BattleMap := preload("res://scripts/battle_map.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
+const ClassicStatus := preload("res://scripts/classic_status.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
@@ -836,6 +837,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_late_source = {"unit_defs": unit_defs, "type_index": type_index, "catalog": catalog,
 		"skills": stage.get("_battle_transform_skills", {})}
 	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index, catalog)
+	var status_troops := _status_troop_types(stage["squads"], unit_defs, type_index)
 	stage_events = EventRunner.new()
 	stage_events.setup(self, stage.get("events", []))
 	var programs := p_gimmicks.duplicate()
@@ -920,6 +922,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		for tr in s["troops"]:
 			var tr_type: int = type_index[String(tr["type"])]
 			var tr_def: Dictionary = unit_defs.get(String(tr["type"]), types[tr_type])
+			tr_type = int(status_troops[squad_i].get(String(tr["type"]), tr_type))   # 能力を上げる技を当てた写し（#1584）
 			var ranks := Growth.normalize_ranks(tr.get("ranks"), int(tr["count"]), Growth.level_cap(tr_def, growth_rules))
 			for i in int(tr["count"]):
 				troops.append(tr_type)
@@ -4186,9 +4189,13 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var gear: Array = saved_gear if saved_gear is Array else []
 		var personal: Variant = squad.get("leader_battle_bonuses", {})
 		var definition := Equipment.apply(unit_defs[id], gear, personal)
+		# 原作式の能力を上げる技（#1584）：自分の個人・部隊の部品と、部下のアシストの部品を隊長の型に当てる。
+		var statuses := ClassicStatus.leader_parts(ClassicStatus.parts_of(unit_defs[id], squad.get("leader_classic_status")),
+			_troop_status_parts(squad, unit_defs))
+		definition = ClassicStatus.apply(definition, statuses, vt_combat)
 		var adjusted := not is_same(definition, unit_defs[id])
 		if not path.is_empty() or custom or adjusted:
-			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", ""), squad.get("leader_skill_id", "")]
+			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", ""), squad.get("leader_skill_id", ""), statuses]
 			if not overrides.has(key):
 				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
 				var source := path
@@ -4320,6 +4327,46 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 		if native.set_area_burst_repeat(index, pulse_count, float(circle.get("pulse_interval", CombatSkill.PULSE_INTERVAL_DEFAULT))):
 			area_pulses_enabled = true
 	return index
+
+
+# 部下のアシストの部品を探すための、部隊の兵種ごとの status の部品（#1584）。
+func _troop_status_parts(squad: Dictionary, unit_defs: Dictionary) -> Array:
+	var out: Array = []
+	var seen := {}
+	for tr: Variant in squad.get("troops", []):
+		var id := String(tr.get("type", "")) if tr is Dictionary else ""
+		if seen.has(id) or not unit_defs.get(id) is Dictionary:
+			continue
+		seen[id] = true
+		out += ClassicStatus.parts_of(unit_defs[id])
+	return out
+
+
+# 部隊ごとに、能力を上げる技（#1584）を当てた兵の型を足す：[{兵種ID: 型の番号}…]（部隊の並び）。
+#   当てる部品は隊長のリーダー・部隊の部品と、その兵種の個人の部品。同じ組は1つの型を分け合う。
+func _status_troop_types(squads: Array, unit_defs: Dictionary, type_index: Dictionary) -> Array:
+	var out: Array = []
+	var made := {}
+	for squad: Dictionary in squads:
+		var row := {}
+		var leader_def: Variant = unit_defs.get(String(squad.get("leader", "")))
+		var leader_own := ClassicStatus.parts_of(leader_def if leader_def is Dictionary else {}, squad.get("leader_classic_status"))
+		for tr: Variant in squad.get("troops", []):
+			var id := String(tr.get("type", "")) if tr is Dictionary else ""
+			if row.has(id) or not type_index.has(id) or not unit_defs.get(id) is Dictionary:
+				continue
+			var parts := ClassicStatus.troop_parts(leader_own, ClassicStatus.parts_of(unit_defs[id]))
+			if parts.is_empty():
+				continue
+			var key := [id, parts]
+			if not made.has(key):
+				var index: int = type_index[id]
+				var base: Dictionary = motion_rigs.get(index, {})
+				made[key] = _add_motion_type(id, ClassicStatus.apply(types[index], parts, vt_combat), String(base.get("path", "")),
+					base.get("data", {}))
+			row[id] = made[key]
+		out.append(row)
+	return out
 
 
 # 原作式の技（#1493 段階2）：部品を C++ に足し、つなぎ（next など）を番号で入れ、兵種に持たせる。
