@@ -112,6 +112,7 @@ var _right_start := Vector2.ZERO
 var _right_start_world := Vector2.ZERO
 var move_line := MoveLineOverlay.new()
 var _left_start := Vector2.ZERO
+var _left_start_world := Vector2.ZERO   # 左ボタンを押した点の戦場の位置（押した時のカメラで直す。右クリックと同じ）
 var _fps_t := 0.0
 var _fps_frames := 0
 var _fps := 0.0
@@ -549,9 +550,7 @@ func _process(delta: float) -> void:
 	if not Bridge.battle_request.is_empty() and sim.winner != -1:
 		var att := int(Bridge.battle_request["stage"]["_attack_team"])
 		var won: bool = (sim.winner == att) == (att == PLAYER_TEAM)
-		var result := "勝利！" if won else "敗北……"
-		if sim.winner == BattleTime.TIMEOUT_WINNER:
-			result = "時間切れ　守り側の勝ち\n攻め側は出撃元へ引き上げ"
+		var result := end_result_text(sim.winner, won, _mutual_destruction())
 		end_label.text = result + "\n[Enter] 戦略画面へ戻る"
 		if not end_label.visible:
 			if won:
@@ -607,13 +606,39 @@ func _back_to_strategy() -> void:
 	get_tree().change_scene_to_file("res://scenes/strategy.tscn")
 
 
+# 両軍が同じ刻みに全滅した（相打ち）か。戦闘の計算（C++）は相打ちも時間切れと同じ値（2）で返し、
+#   守り側の勝ちとする。勝敗は変えず、両陣営の生き残りが 0 かどうかを読むだけで見分ける（表示の文言用）。
+func _mutual_destruction() -> bool:
+	if sim.winner != BattleTime.TIMEOUT_WINNER:
+		return false   # 決着前・青赤の勝ちでは数えない（毎フレーム呼ぶので軽くする）
+	return is_mutual_destruction(sim.winner, sim.alive_count(0), sim.alive_count(1))
+
+
+# 勝敗の値と青・赤の生き残りの数から、相打ちかを決める（画面なしの試験からも呼べるよう static）。
+static func is_mutual_destruction(winner: int, alive_blue: int, alive_red: int) -> bool:
+	return winner == BattleTime.TIMEOUT_WINNER and alive_blue == 0 and alive_red == 0
+
+
+# 戦略から来た戦闘の決着の文言（[Enter] の案内は呼ぶ側で足す）。
+static func end_result_text(winner: int, won: bool, mutual: bool) -> String:
+	if winner == BattleTime.TIMEOUT_WINNER:
+		if mutual:
+			return "相打ち　両軍が同時に全滅\n守り側の勝ち（攻め側は拠点を取れない）"
+		return "時間切れ　守り側の勝ち\n攻め側は出撃元へ引き上げ"
+	return "勝利！" if won else "敗北……"
+
+
+# 上の帯に出す戦いの様子。
+static func hud_state_text(winner: int, mutual: bool, is_paused: bool) -> String:
+	match winner:
+		0: return "青の勝ち"
+		1: return "赤の勝ち"
+		BattleTime.TIMEOUT_WINNER: return "相打ち（守り側の勝ち）" if mutual else "時間切れ（守り側の勝ち）"
+	return "一時停止中" if is_paused else "戦闘中"
+
+
 func _update_hud() -> void:
-	var state := ""
-	match sim.winner:
-		0: state = "青の勝ち"
-		1: state = "赤の勝ち"
-		BattleTime.TIMEOUT_WINNER: state = "時間切れ（守り側の勝ち）"
-		_: state = "一時停止中" if paused else "戦闘中"
+	var state := hud_state_text(sim.winner, _mutual_destruction(), paused)
 	var seconds: int = sim.remaining_seconds()
 	var back := ""
 	if not Bridge.battle_request.is_empty():
@@ -765,16 +790,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mb.pressed:
 				_left_down = true
 				_left_start = mb.position
+				_left_start_world = _world_of(mb.position)
 				box.start = mb.position
 				box.now = mb.position
 			elif _left_down:
 				_left_down = false
 				box.active = false
 				box.queue_redraw()
+				# 選択も右クリックと同じく、イベントの位置を _world_of で戦場の位置に直す
+				#   （マウスの今の位置には頼らない。拡大・スクロール中でもずれない）。
 				if mb.position.distance_to(_left_start) < 6.0:
-					_click_select(get_global_mouse_position(), mb.shift_pressed)
+					_click_select(_world_of(mb.position), mb.shift_pressed)
 				else:
-					_box_select(_left_start, mb.position, mb.shift_pressed)
+					_box_select(_left_start_world, _world_of(mb.position), mb.shift_pressed)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			if mb.pressed:
 				_right_down = true
@@ -854,12 +882,11 @@ func _click_select(wp: Vector2, add: bool) -> void:
 		view.selected[sim.squad_of[u]] = true
 
 
+# a・b は戦場の位置（_world_of で直したもの）。2点を角にした四角に足元が入る部隊を選ぶ。
 func _box_select(a: Vector2, b: Vector2, add: bool) -> void:
 	if not add:
 		view.selected = {}
-	# 画面の四角 → 戦場の四角
-	var inv := get_viewport().get_canvas_transform().affine_inverse()
-	var r := Rect2(inv * a, Vector2.ZERO).expand(inv * b)
+	var r := Rect2(a, Vector2.ZERO).expand(b)
 	for s in sim.squad_n:
 		if sim.squad_alive[s] == 0 or sim.squad_team[s] != PLAYER_TEAM or not _player_owns_squad(s):
 			continue
