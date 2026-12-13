@@ -52,12 +52,12 @@ func sync_time() -> void:
 
 # 時刻を優先し、狭い窓では右側が重ならないようにする。
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color("303e7c"))
-	var font := get_theme_default_font()
-	var left_width := font.get_string_size(left, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
-	draw_string(font, Vector2(8, 16), left, HORIZONTAL_ALIGNMENT_LEFT, maxf(0, size.x - 16), 13)
-	if size.x > left_width + font.get_string_size(right, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 32:
-		draw_string(font, Vector2(8, 16), right, HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16, 13)
+	draw_rect(Rect2(Vector2.ZERO, size), Color("304080"))
+	var font := preload("cutscene_ui_font.gd").regular()
+	var left_width := font.get_string_size(left, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+	draw_string(font, Vector2(8, 16), left, HORIZONTAL_ALIGNMENT_LEFT, maxf(0, size.x - 16), 14)
+	if size.x > left_width + font.get_string_size(right, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 32:
+		draw_string(font, Vector2(8, 16), right, HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16, 14)
 
 
 # 下見の音が出ている間にGodotの最終出力の左右ピークを読み取る。

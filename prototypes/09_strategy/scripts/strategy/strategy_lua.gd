@@ -16,7 +16,7 @@ const MEMORY_LIMIT := 4 * 1024 * 1024
 const CACHE_LIMIT := 64
 
 const DRIVER := r"""
-local lib_source, sort_order, rand_index, query_filter, query_sort, query_get, warn, list_get = ...
+local lib_source, sort_order, rand_index, query_filter, query_sort, query_get, warn, list_get, find_source = ...
 local type, next, error, pcall, load, setmetatable = type, next, error, pcall, load, setmetatable
 local sethook = debug.sethook
 local RESULT_LIMIT, CACHE_LIMIT, CACHE_SOURCE_LIMIT = 4096, 64, 16384
@@ -27,80 +27,9 @@ local lib_chunk, lib_problem = load(lib_source, "@lua_list_lib", "t")
 if not lib_chunk then error(lib_problem) end
 lib_chunk(api, sort_order, rand_index)
 
-function api.find_persons(spec)
-    if type(spec) ~= "table" then error("find_persons には表 {...} を渡してください", 2) end
-    local where, sort, limit = spec.where, spec.sort, spec.limit
-    local plain = {}
-    for k, v in next, spec do
-        if k ~= "where" and k ~= "sort" and k ~= "limit" then plain[k] = v end
-    end
-    local ids = query_filter(plain)
-    if type(ids) ~= "table" then error(ids, 2) end
-    local n = #ids
-    if where ~= nil then
-        if type(where) ~= "function" then error("find_persons の where は関数で指定してください", 2) end
-        local kept, m = {}, 0
-        for i = 1, n do
-            local id = ids[i]
-            if where(id) then
-                m = m + 1
-                kept[m] = id
-            end
-        end
-        ids, n = kept, m
-    end
-    if sort ~= nil and n > 0 then
-        if type(sort) == "string" then
-            ids = query_sort(ids, sort)
-            if type(ids) ~= "table" then error(ids, 2) end
-        elseif type(sort) == "function" then
-            local keys = {}
-            for i = 1, n do keys[i] = sort(ids[i]) end
-            local ranks = sort_order(keys, false)
-            if type(ranks) ~= "table" then error(ranks, 2) end
-            if ranks[n] == nil or ranks[n + 1] ~= nil then
-                error("find_persons の sort の関数は数か文字を返してください", 2)
-            end
-            local sorted = {}
-            for i = 1, n do sorted[i] = ids[ranks[i]] end
-            ids = sorted
-        else
-            error("find_persons の sort は文字か関数で指定してください", 2)
-        end
-    elseif sort ~= nil then
-        -- 0件でも sort の値の違いは誤りにする
-        if type(sort) == "string" then
-            local checked = query_sort(ids, sort)
-            if type(checked) ~= "table" then error(checked, 2) end
-        elseif type(sort) ~= "function" then
-            error("find_persons の sort は文字か関数で指定してください", 2)
-        end
-    end
-    if limit ~= nil then
-        if type(limit) ~= "number" or limit % 1 ~= 0 or limit < 1 or limit > RESULT_LIMIT then
-            error("find_persons の limit は1〜4096の整数で指定してください", 2)
-        end
-        if limit < n then
-            local head = {}
-            for i = 1, limit do head[i] = ids[i] end
-            ids, n = head, limit
-        end
-    end
-    if n > RESULT_LIMIT then
-        warn("find_persons の結果が4096件を越えたので、先頭の4096件だけにしました。")
-        local head = {}
-        for i = 1, RESULT_LIMIT do head[i] = ids[i] end
-        ids = head
-    end
-    return ids
-end
-
-function api.person_get(id, key)
-    if type(id) ~= "string" then error("person_get の id は人材 ID（文字）で指定してください", 2) end
-    local r = query_get(id, key)
-    if r[1] ~= "ok" then error(r[2], 2) end
-    return r[2]
-end
+local find_chunk, find_problem = load(find_source, "@person_query", "t")
+if not find_chunk then error(find_problem) end
+find_chunk(api, query_filter, query_sort, query_get, sort_order, warn)
 
 -- 一覧の決まり（段階Q3）の呼び所の関数。呼び所に当てはまらないものは nil。
 function api.list_candidates() return list_get("candidates") end
@@ -210,7 +139,8 @@ func _start() -> String:
 	vm.memory_limit = MEMORY_LIMIT
 	vm.bind_libraries(["base", "debug"])
 	var loaded: Variant = vm.do_string(DRIVER, [Lib.SOURCE, Callable(Lib, "sort_order"), Callable(self, "_rand_index"),
-		Callable(self, "_query_filter"), Callable(self, "_query_sort"), Callable(self, "_query_get"), Callable(self, "_warn"), Callable(self, "_list_get")])
+		Callable(self, "_query_filter"), Callable(self, "_query_sort"), Callable(self, "_query_get"), Callable(self, "_warn"), Callable(self, "_list_get"),
+		PersonQuery.FIND_SOURCE])
 	if not vm.function_exists("evaluate_strategy"):
 		return _problem(loaded)
 	_vm = vm

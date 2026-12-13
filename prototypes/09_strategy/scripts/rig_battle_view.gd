@@ -117,6 +117,11 @@ func append_atlas_images(sim, images: Array) -> Dictionary:
 	for kind: int in sim.awakening_types.values():
 		if sim.motion_rigs.has(kind):
 			used_types[kind] = true
+	# 戦闘の途中で足した型（BATTLE-SUMMON-SKILLS §8）は、足したときに読み足す。
+	if sim.has_method(&"late_type_numbers"):
+		for kind: int in sim.late_type_numbers():
+			if sim.motion_rigs.has(kind):
+				used_types[kind] = true
 	# 戦闘中の増員に備え、召喚できる兵種の絵も開始時に取り込む。
 	for definition: Dictionary in sim.types:
 		var wave: Dictionary = definition.get("summon_wave", {})

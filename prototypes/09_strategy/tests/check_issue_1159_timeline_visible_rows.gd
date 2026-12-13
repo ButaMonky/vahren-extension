@@ -21,9 +21,10 @@ class DrawProbe extends Board.Timeline:
 		redraws += 1
 		super._draw()
 
-	func _draw_row_actions(font: Font, track: Dictionary, top: float, members: Array = []) -> void:
-		bands.append(roundi((top - HEADER) / ROW))
-		super._draw_row_actions(font, track, top, members)
+	func _draw_header_box(box: Rect2, fill: Color) -> void:
+		if box.position.y >= HEADER - 1:
+			bands.append(roundi((box.position.y + 1 - HEADER) / ROW))
+		super._draw_header_box(box, fill)
 
 	func _draw_channel_row(font: Font, track: Dictionary, prop: String, top: float, active: bool) -> void:
 		channels.append(roundi((top - HEADER) / ROW))
@@ -54,6 +55,10 @@ func _run() -> void:
 	original.free()
 	work._timeline = probe
 	scroll.add_child(probe)
+	var scale_bar := work.find_child("StoryTimelineScale", true, false)
+	scale_bar.line = probe
+	probe.draw.connect(scale_bar.queue_redraw)
+	work.find_child("StoryLayerScrollBar", true, false).line = probe
 	var path := ProjectSettings.globalize_path("user://timeline-1159-%d-%d.wav" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS
@@ -142,10 +147,10 @@ func _drawn_visible(probe: DrawProbe, scroll: ScrollContainer) -> bool:
 	var drawn := probe.bands + probe.channels
 	if drawn.is_empty():
 		return false
-	var top := float(scroll.scroll_vertical)
-	var bottom := top + scroll.size.y
+	var top := float(scroll.scroll_vertical) + probe.HEADER
+	var bottom := float(scroll.scroll_vertical) + scroll.size.y
 	for slot in probe.rows.size():
-		var item: Dictionary = probe.rows[slot]
+		var item: Dictionary = probe.rows.at(slot)
 		if item.members.is_empty() and String(item.prop).is_empty():
 			continue
 		var row_top := probe.HEADER + slot * probe.ROW

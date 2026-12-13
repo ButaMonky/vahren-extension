@@ -14,9 +14,14 @@ const CONTEXTS := {
 	"rewind": "戻る直前",
 	"timer": "時限の印",
 	"hook": "合図",
+	"list": "一覧の決まり",
 }
-# 利用場所、引数、値の意味、貼り付けて使う本文。
+# #1764 段階Q6：技の Lua の VM（命中・補助・戻る直前・時限の印・合図）と、ギミックの開始・一覧の決まりで共通の関数の場所。
+const SHARED := "hit,rewind,timer,hook,gimmick,list"
+# 利用場所（「,」区切りで複数可）、引数、値の意味、貼り付けて使う本文。
 const EXAMPLES := [
+	["", "どこで何が使えるか", "配列の小関数と find_persons・person_get は、技の Lua（命中・補助のかけたとき・戻る直前・時限の印・合図）、ギミックの開始、一覧の決まり（作品の list_rules）で使えます。person_units・unit_hp などのユニットを読む関数と battle_time_left は技の Lua とギミックの開始で使えます。乱数（random_int と pick_random で選ぶ呼び方）は技の Lua と一覧の決まりだけで、ギミックの開始では「ここでは乱数を使えません」になります（開始条件は何度も確かめるため）。技の発動条件・Luaで選ぶ・地形の開始・周期効果・章の条件と変更では使えません。",
+		"-- 技の Lua　　　　：配列の小関数・find_persons・person_get・person_units・unit_*・battle_time_left・乱数\n-- ギミックの開始　：配列の小関数・find_persons・person_get・person_units・unit_hp など・battle_time_left（乱数なし）\n-- 一覧の決まり　　：配列の小関数・find_persons・person_get・list_candidates など・乱数"],
 	["condition", "battle_result()", "結果を文字列 win / lose で返します。章の開始条件では、プレイヤーが関わった直近の戦闘の結果を読みます。戦闘前は空文字です。",
 		'return battle_result() == "win"'],
 	["condition", "battle_timed_out()", "戦闘が時間切れなら true を返します。章の開始条件では、プレイヤーが関わった直近の戦闘を読みます。",
@@ -167,9 +172,9 @@ const EXAMPLES := [
 		"return is_alive(summon_root(hit_attacker()))"],
 	["hit", "select_units{...}", "対象を選び、ユニット番号の配列を返します。欄は技の target と同じ（shape・radius・side・roles・persons・pick・count など）で、基準 self は hit_attacker() です。命中時と補助の技のかけたときの Lua で使えます。pick = \"lua\" は使えません。",
 		'for _, u in ipairs(select_units{shape = "circle", radius = 4, side = "ally"}) do\n    status_apply(u, "morale_up")\nend'],
-	["hit", "unit_hp(unit)", "ユニットの今の体力です。unit_max_hp(unit) は最大値、unit_alive(unit) は生きていれば true。範囲外の番号や倒れた人は nil（unit_alive は false）です。",
+	["hit,gimmick", "unit_hp(unit)", "ユニットの今の体力です。unit_max_hp(unit) は最大値、unit_alive(unit) は生きていれば true。範囲外の番号や倒れた人は nil（unit_alive は false）です。",
 		"return unit_hp(hit_target()) * 2 <= unit_max_hp(hit_target())"],
-	["hit", "unit_side(unit)", "陣営を 0（青）か 1（赤）で返します。unit_is_leader(unit) は隊長なら true、unit_is_building(unit) は建物なら true です。",
+	["hit,gimmick", "unit_side(unit)", "陣営を 0（青）・1（赤）・2（中立。召喚の中立や地図の中立の物）で返します。unit_is_leader(unit) は隊長なら true、unit_is_building(unit) は建物なら true です（この2つは技の Lua だけ）。",
 		"return unit_side(hit_target()) == unit_side(hit_attacker()) and unit_is_leader(hit_target())"],
 	["hit", "unit_person(unit)", "出撃した人材の隊長なら人材ID、それ以外は空文字です。unit_type(unit) は兵種IDを返します。king・archer は作品のIDに置き換えます。",
 		'return unit_person(hit_target()) == "king" or unit_type(hit_target()) == "archer"'],
@@ -197,6 +202,26 @@ const EXAMPLES := [
 		'local left = timer_left(hit_target(), "fuse")\nreturn left ~= nil and left <= 30'],
 	["hit", "timer_now()", "今の戦闘の刻みです（時を戻すと戻る時計。戻る直前の Lua ではまだ戻る前の値）。timer_set の時刻を決めるのに使います。",
 		'timer_set(hit_attacker(), "again", timer_now() + 30)'],
+	["hit", "summon_unit{...}", "技を使った人（hit_attacker）が兵種を呼びます。要求ではなくその場で出し、出た番号の配列を出た順に返します（同じ Lua の続きで使えます。後で Lua が誤りで止まっても出た召喚物は残ります）。欄は unit（兵種ID か兵種IDの配列。並べた順にそれぞれ count 体）・count（1〜12）・squad（new・join・new_player）・place（caster・point と x・y・near とユニット番号）・follow = {unit = 番号, radius = 1〜12}（そのユニットから離れない）・seconds（0は消えない）・vanish_with_caster（使い手が倒れたら消える。省略は true）・level = {percent = 20} か {fixed = 5}・side（ally・enemy・neutral）。1回の実行で4回・24体まで、使い手ごとに同時に24体まで。戻る直前の Lua では使えません。grant（技IDの配列、4件まで）を書くと、呼んだ全員に戦闘中だけその技を付けます（召喚物に付けられるのは常に効く技だけ）。",
+		'local ids = summon_unit{unit = "soldier", count = 2, seconds = 10}\nfor _, u in ipairs(ids) do\n    status_apply(u, "morale_up")\nend'],
+	["hit", "summon_person{...}", "技を使った人（hit_attacker）が人材の写しを呼びます。person は人材ID か人材IDの配列で、並べた全員を1人ずつ、並べた順に出し、出た番号の配列を返します（重なりは重なった数だけ。空の配列は何もしません）。写しは隊長1人だけの部隊で、その人材の兵種・技・補正・装備・レベル（戦闘に本人がいればその時のレベル）で出ます。欄は summon_unit の squad・place・x・y・near・follow・seconds・vanish_with_caster・side と同じで、unit・count・level はありません。誰を呼ぶかは find_persons・pick_random で選んで渡します。人材の一覧にいない ID は飛ばします。写しは勝ち条件の「その人材」や戦果には数えず、戦闘の後には残りません。grant（技IDの配列、4件まで）を書くと、呼んだ全員に戦闘中だけその技を付けます（召喚物に付けられるのは常に効く技だけ）。",
+		'-- 援軍の幻：使い手の勢力の、この戦闘に出ていない人材から1人を60秒だけ呼ぶ\nlocal me = unit_person(hit_attacker())\nlocal ids = find_persons{faction = person_get(me, "faction"), in_battle = false}\nsummon_person{person = pick_random(except(ids, {me}), 1), place = "caster", seconds = 60}'],
+	["hit", "unit_origin(u)・unit_is_copy(u)", "同じ人物を読みます。unit_origin は本人も写しも元の人材ID（人材でなければ \"\"）、unit_is_copy は写しなら true。unit_person は本人だけです（写しは \"\"）。select_units にも origins = {人材ID, ...}（本人と写しの両方）と same_origin = 番号（その人と同じ人物の、その人以外）があります。",
+		'-- 並行世界の同一人物：写しが本人に触れたら写しは消え、本人に 300\nif unit_is_copy(hook_other()) and unit_origin(hook_other()) == unit_person(hook_unit()) then\n    unit_damage(hook_other(), 99999)\n    unit_damage(hook_unit(), 300)\nend'],
+	["hit", "summon_count{what, by}", "召喚の数を読みます（読むだけ）。what は uses（1体以上出た召喚の回数）・spawned（出た体数）・alive（今生きている召喚物）、by は skill（この人がこの技で）・caster（この人が）・squad（この人の部隊が）・side（この人の陣営が）・field（戦場の全員が）。unit = 番号で誰から見るか、skill = 技ID でどの技かを変えられます。数えはこの戦闘の中だけです。発動条件の Lua でも使えます（技の欄 limits の限度数と同じ数）。",
+		'return summon_count{what = "alive", by = "side"} < 5'],
+	["hit", "summon_limit_add(u, n[, {what, skill}])", "u の召喚の限度数（技の欄 limits の上限）に n（-99〜99）を足します。what・skill で、足す行を絞れます（省略はどれでも）。Lua が終わったあとに入り、戦闘の終わりまで残り、巻き戻しでも戻りません。上限は0未満になりません。状態の「召喚の上限を足す」（summon_limit）でも足せます。",
+		"summon_limit_add(hit_attacker(), 1, {what = \"alive\"})"],
+	["hit", "unit_skills(u)", "u の今の技を読みます（読むだけ）。{attack = 攻撃の技ID（無ければ nil）, passives = 常に効く技IDの一覧} が返ります。戦闘につながっていないとき（エディターの下見）は attack が nil です。",
+		'local s = unit_skills(hit_target())\nif s.attack == "fire_ball" then\n    skill_remove(hit_target(), s.attack)\nend'],
+	["hit", "skill_grant(u, id[, scope])", "u に技 id を付けます。攻撃の技なら今の攻撃の技と置き換わり（その技で攻撃します）、常に効く技なら一覧に足されて合図と状態が効き始めます（1人8件まで）。scope は \"battle\"（省略。戦闘中だけ。巻き戻しで戻ります）。ずっと残る付与（\"permanent\"）・倒れた人・建物は false、召喚物には常に効く技だけ付けられます。受け付けると true で、Lua が終わったあと書いた順に入ります。1回の実行で技の要求は16件まで。",
+		'skill_grant(hit_attacker(), "fire_ball")'],
+	["hit", "skill_remove(u, id[, scope])", "u の技 id を外します。攻撃の技なら兵種の普通の攻撃に戻り、常に効く技なら合図が止まって状態も外れます。持っていない技なら false です。範囲と受け付けない場合は skill_grant と同じです。",
+		'skill_remove(hit_target(), "fire_ball")'],
+	["hit", "skill_copy(from, to[, scope[, id]])", "from の技 id（省略すると from の攻撃の技）を to に付けます。from が持っていない技なら false です。from からは外れません（奪うときは skill_remove と組み合わせます）。",
+		'local foe = hit_target()\nlocal s = unit_skills(foe)\nif s.attack and skill_copy(foe, hit_attacker()) then\n    skill_remove(foe, s.attack)\nend'],
+	["hit", "transform(u, {unit, skill, scope})", "u を兵種 unit・攻撃の技 skill の姿に変えます。unit を省くと今の兵種、skill を省くと今の攻撃の技のままです。体力の割合・部隊・人材はそのままです。scope は \"battle\"（省略。戦闘中だけ）か \"permanent\"（人材の本人だけ。戦闘のあとも残り、巻き戻しの区切りになります）。倒れた人・召喚物・同じ姿は false です。",
+		'transform(hit_attacker(), {unit = "dragon_form", scope = "permanent"})'],
 	["hit", "skill_seal(u)", "u の技を封じます。封じられた人は攻撃（技を持たない人の通常の近接攻撃・射撃も含む）・回復・補助の技を出さず、倒れたときの技も出しません。歩くことはできます。回数は数えず、時間でも切れません（外すのは skill_unseal。時間で外したいときは印と組み合わせます）。倒れた人にも付けられ、巻き戻しでも戻りません。Lua が終わったあと書いた順に適用します。",
 		"skill_seal(hit_target())"],
 	["hit", "skill_unseal(u)", "u の封印を外します。2回封じていても1回で外れます。封じていなければ何もしません。",
@@ -238,7 +263,7 @@ const EXAMPLES := [
 	["timer", "時戻しの爆弾　3 印（組み合わせの例）", "見本の技 b04_rewind_bomb の印の Lua です。show の印で「爆弾の印」の状態を見せ、boom の印（前の時間で味方が倒れた時刻）で状態を外して120のダメージを与えます。",
 		'-- 印の時刻が来た\nlocal foe = timer_unit()\nif timer_name() == "show" then\n    status_apply(foe, "b04_bomb_mark")\nelseif timer_name() == "boom" then\n    status_remove(foe, "b04_bomb_mark")\n    unit_damage(foe, 120)\nend'],
 	# 合図（BATTLE-HOOKS §1・§2、#1608）。合図の Lua は技の欄「合図」に書き、技の Lua と同じ関数も使える。
-	["hook", "合図の一覧", "技の欄「合図」と watch で使える合図です。日本語の名前と英字の ID のどちらでも書けます。倒れた fallen・敵を倒した kill・攻撃を受けた attacked・攻撃を当てた hit・召喚した summoned・レベルが上がった level_up・体力が○％を切った hp_below（percent）・状態が付いた status_added／状態が外れた status_removed（status）・区域に入った area_enter／区域を出た area_exit（area）・触れた touch（distance・side など）・イベントが終わった event_done（event）。かっこの中は条件の欄です。",
+	["hook", "合図の一覧", "技の欄「合図」と watch で使える合図です。日本語の名前と英字の ID のどちらでも書けます。倒れた fallen・敵を倒した kill・攻撃を受けた attacked・攻撃を当てた hit・召喚した summoned・レベルが上がった level_up・体力が○％を切った hp_below（percent）・状態が付いた status_added／状態が外れた status_removed（status）・区域に入った area_enter／区域を出た area_exit（area）・触れた touch（distance・side など）・技を使った cast（skill）・踏みとどまった endured・イベントが終わった event_done（event）。かっこの中は条件の欄です。",
 		'return hook_on() == "attacked"'],
 	["hook", "watch(units, on, name, options)", "units（番号か select_units の結果、64件まで）を合図 on で見張り、起きたらこの技の欄「合図」の name の行の Lua を動かします。options は times（既定 1）・seconds（既定 0＝終わりまで）と条件の欄です。受け付けた数を返し、次の刻みから効きます。命中時・かけたとき・印・合図の Lua で使えます。",
 		'watch(select_units{shape = "circle", radius = 4, side = "ally"}, "攻撃を受けた", "盾の経験", {times = 3, seconds = 30})'],
@@ -284,6 +309,42 @@ const EXAMPLES := [
 		'return battle_person_in_area("captain", "出口")'],
 	["gimmick", "battle_person_level(person_id)", "その人材の隊長ユニットの今のレベルを返します。battle_person_exp_earned(person_id) はこの戦闘で得た経験値です。いない・成長の無い作品では 0 です。",
 		'return battle_person_level("captain") >= 5'],
+	[SHARED, "take(list, n)", "list の先頭から n 個（0以上の整数）を新しい配列で返します。配列の小関数はどれも渡した配列を書き換えず、いつも新しい配列を返します。配列は {...} で1番から隙間なく並べた表で、4096件までです。",
+		"return take({\"a\", \"b\", \"c\"}, 2)"],
+	[SHARED, "filter(list, fn)", "fn(要素) が真（nil・false 以外）を返した要素だけを、元の順で返します。",
+		"return filter({1, 5, 9}, function(x) return x >= 5 end)"],
+	[SHARED, "sort_by(list, fn, order)", "fn(要素) の値（数か文字）で並べた新しい配列を返します。order は \"asc\"（小さい順。省略）か \"desc\"（大きい順）。同じ値は元の順のままです（安定）。値が nil・数と文字の混ざり・NaN は誤りです。",
+		"return sort_by({\"b\", \"a\", \"c\"}, function(x) return x end, \"desc\")"],
+	[SHARED, "count(list, fn)", "要素の数を返します。fn を書くと、fn が真を返した要素の数です。",
+		"return count({1, 5, 9}, function(x) return x > 3 end) == 2"],
+	[SHARED, "contains(list, x)", "x と等しい要素があれば true です。",
+		"return contains({\"a\", \"b\"}, \"b\")"],
+	[SHARED, "union(a, b)・except(a, b)", "union は a の順に重なりを除いて並べ、続けて b のうちまだ無いものを b の順で足します。except は a の順で b に無いものだけを返します。要素は文字か整数です。",
+		"return except(union({\"a\", \"b\"}, {\"c\"}), {\"b\"})"],
+	[SHARED, "pick_random(list, n)・random_int(a, b)", "pick_random は list から重ならないように n 個（省略1）を選んだ新しい配列、random_int は a〜b の整数1つです。技の Lua では戦闘の乱数、一覧の決まりでは手番と呼び所から決まる乱数を使います。ギミックの開始では乱数を使えません（n が list の数以上の pick_random は乱数を使わないので使えます）。",
+		"return pick_random({\"a\", \"b\", \"c\"}, 3)"],
+	[SHARED, "find_persons{...}", "人材を探し、人材IDの配列を返します。欄は ids・faction・base・unit_type・troop・level_min・level_max・alive（既定は生きている人。false・\"any\"）・employed・in_battle（この戦闘に出ている）・has_skill・faction_leader・acted・where = function(id)・sort（\"level\"・\"-level\"・\"name\"・\"id\"・\"cost\"・\"-cost\" か function(id)）・limit（1〜4096）。読むだけです。戦闘では戦闘へ渡した人材の写しから探し、戦略を通らない戦闘では出撃した人材だけです。戦闘につながっていない下見では空の配列です。人材が多い作品では where より先に表の欄で絞ります。",
+		"return find_persons{in_battle = true, sort = \"-level\", limit = 3}"],
+	[SHARED, "person_get(id, key)", "人材の欄を読みます（読むだけ）。key は id・name・faction・base・leader・troop・level・battle_skill・skills・cost・alive・employed・faction_leader・acted・battle_bonuses・in_battle など。戦闘では state（alive・defeated・withdrawn・absent）も読めます。表や配列は写しが返ります。無い人材は nil、知らない欄は誤りです。",
+		"return person_get(\"captain\", \"level\")"],
+	["hit,gimmick", "person_units(id)", "その人材の本人の隊長の、生きているユニット番号の配列です（番号順。ふつう0か1件）。unit_person の逆です。倒れた人は入りません。",
+		"local us = person_units(\"captain\")\nreturn #us > 0 and unit_hp(us[1]) * 2 < unit_max_hp(us[1])"],
+	["hit,gimmick", "unit_distance_to(u, x, y)", "ユニットの中心と地点（マス）の距離です（unit_distance と同じ測り方）。unit_distance(a, b) は2人の距離です。倒れた人は nil です。",
+		"local us = person_units(\"captain\")\nreturn #us > 0 and unit_distance_to(us[1], 10, 8) <= 2"],
+	["hit,gimmick", "battle_time_left()", "戦闘の残り秒です。時間の制限が無ければ nil です。",
+		"local left = battle_time_left()\nreturn left ~= nil and left <= 60"],
+	["hit", "find_persons{...}　使い手の勢力から2人を呼ぶ", "使い手と同じ勢力の、この戦闘に出ていない人材から2人を選んで写しを呼びます。召喚の写し（summon_person）と組み合わせた例です。",
+		"local me = unit_person(hit_attacker())\nlocal ids = find_persons{faction = person_get(me, \"faction\"), in_battle = false}\nsummon_person{person = pick_random(except(ids, {me}), 2), place = \"caster\", seconds = 60}"],
+	["gimmick", "find_persons{...}　敵の残りが3人以下なら", "この戦闘に出た人材のうち、赤（1）の陣営で生きている隊長が3人以下になったら始めます。ギミックの開始では乱数は使えません。",
+		"local left = count(find_persons{in_battle = true}, function(id)\n    local u = person_units(id)[1]\n    return u ~= nil and unit_side(u) == 1\nend)\nreturn left <= 3"],
+	["list", "list_candidates()", "一覧の決まり（作品の list_rules の recruit・hire）で、今の候補の配列を返します。recruit は登用できる人材ID、hire は雇える兵種IDです。返した配列の順に、その中身だけが一覧に出ます（候補に無いものは足せません）。nil を返すと今のままです。CPU の登用・補充にも効きます。",
+		"return list_candidates()"],
+	["list", "list_base()・list_faction()・list_person()", "一覧の決まりの呼び所の値です。list_base は登用する拠点、list_faction は雇う側の勢力、list_person は兵を補充する人材です（hire のとき）。呼び所に無いものは nil です。",
+		"return filter(list_candidates(), function(id) return person_get(id, \"faction\") ~= list_faction() end)"],
+	["list", "list_candidates()　レベルの高い順に登用の一覧を並べる", "recruit の例です。登用の候補をレベルの高い順に並べます。",
+		"return sort_by(list_candidates(), function(id) return person_get(id, \"level\") end, \"desc\")"],
+	["list", "list_person()　Lv10 未満は騎士を雇えない", "hire の例です。補充する人材のレベルが10未満なら knight を候補から外します。knight は作品の兵種IDに置き換えます。",
+		"if person_get(list_person(), \"level\") < 10 then\n    return filter(list_candidates(), function(t) return t ~= \"knight\" end)\nend"],
 	["period", "heal(amount)", "継続効果の対象に回復を要求します。戻り値なし。量は正の数で、hp() と max_hp() で現在値と最大値を読めます。",
 		"if hp() < max_hp() then\n    heal(4)\nend"],
 	["period", "damage(amount)", "周期効果の対象にダメージを要求します。量は正の数です。heal と damage は合わせて1回だけ使えます。",
@@ -391,9 +452,9 @@ func _filter() -> void:
 	var query := _search.text.strip_edges().to_lower()
 	_entries.clear()
 	for entry: Array in EXAMPLES:
-		if not key.is_empty() and key != entry[0]:
+		if not key.is_empty() and not entry_contexts(entry).has(key):
 			continue
-		var text_to_search := "%s %s %s %s" % [CONTEXTS[entry[0]], entry[1], entry[2], entry[3]]
+		var text_to_search := "%s %s %s %s" % [context_label(entry), entry[1], entry[2], entry[3]]
 		if not query.is_empty() and query not in text_to_search.to_lower():
 			continue
 		_entries.add_item(entry[1])
@@ -414,11 +475,24 @@ func _filter() -> void:
 func _show_example(index: int) -> void:
 	var entry: Array = _entries.get_item_metadata(index)
 	_signature.text = entry[1]
-	_detail.text = "%s\n%s" % [CONTEXTS[entry[0]], entry[2]]
+	_detail.text = "%s\n%s" % [context_label(entry), entry[2]]
 	_example.text = entry[3]
 	_copy.disabled = false
 	if _insert != null:
-		_insert.disabled = not (_source.editable and entry[0] == _initial_context)
+		_insert.disabled = not (_source.editable and entry_contexts(entry).has(_initial_context))
+
+
+# 1行の利用場所（「,」区切り）。
+static func entry_contexts(entry: Array) -> PackedStringArray:
+	return String(entry[0]).split(",")
+
+
+# 利用場所の名前を「・」でつなぐ。
+static func context_label(entry: Array) -> String:
+	var names := PackedStringArray()
+	for key in entry_contexts(entry):
+		names.append(String(CONTEXTS.get(key, key)))
+	return "・".join(names)
 
 
 func _insert_example() -> void:

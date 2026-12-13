@@ -39,7 +39,7 @@ func run() -> void:
 	await process_frame
 	var row := -1
 	for i in board._timeline.rows.size():
-		if int(board._timeline.rows[i].track) == last and String(board._timeline.rows[i].prop).is_empty(): row = i
+		if int(board._timeline.rows.at(i).track) == last and String(board._timeline.rows.at(i).prop).is_empty(): row = i
 	var top: float = board._timeline.HEADER + row * board._timeline.ROW
 	var v := float(scroll.scroll_vertical)
 	check(top >= v and top + board._timeline.ROW <= v + scroll.size.y, "選んだ帯（c25）の行が見える（スクロール %d）" % scroll.scroll_vertical)

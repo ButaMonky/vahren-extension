@@ -249,6 +249,9 @@ func _setup_battle_view() -> void:
 		sim.battle_event_requested.connect(_on_battle_event_requested)
 	_battle_event_dispatched = -1
 	sim.battle_event_reannounce()
+	# 技の付け替え・Lua の変身・巻き戻しで姿が替わった人の絵を替える（段階 S5、覚醒と同じ入口）。
+	if not sim.unit_form_changed.is_connected(_on_unit_form_changed):
+		sim.unit_form_changed.connect(_on_unit_form_changed)
 	if is_instance_valid(_hit_log) and _hit_log.visible:
 		_start_hit_log()
 	var m = sim.map
@@ -681,6 +684,11 @@ func _finish_battle_dialogue(track: Dictionary) -> void:
 	view.on_unit_awakening(unit)
 
 
+func _on_unit_form_changed(unit: int) -> void:
+	if is_instance_valid(view):
+		view.on_unit_awakening(unit)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if gimmick_view.dialogue_active():
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F5:
@@ -816,7 +824,15 @@ func _unit_at(wp: Vector2, tm: int) -> int:
 
 # 人材プレイでは、台本が操作権を変更しても本人の部隊に限定する。
 func _player_owns_squad(squad: int) -> bool:
-	return _personal_squad_is_owned(data.stage, sim.stage_squad_ids, squad)
+	# 敵・中立の召喚物（cpu_always）はプレイヤーの陣営に出ても指示できない。new_player の召喚物は、
+	#   呼び手が自分の人材の部隊なら人材プレイでも指示できる（BATTLE-SUMMON-SKILLS §1.2 ②・§1.3）。
+	if sim.summons.cpu_squad(squad):
+		return false
+	if _personal_squad_is_owned(data.stage, sim.stage_squad_ids, squad):
+		return true
+	var source: int = sim.summons.player_source(squad)
+	return source >= 0 and source < sim.squad_of.size() \
+		and _personal_squad_is_owned(data.stage, sim.stage_squad_ids, sim.squad_of[source])
 
 
 static func _personal_squad_is_owned(stage: Dictionary, squad_ids: PackedInt32Array, squad: int) -> bool:
@@ -937,6 +953,9 @@ func _command(wp: Vector2) -> void:
 	if ids.is_empty():
 		return
 	var enemy := _unit_at(wp, 1 - PLAYER_TEAM)
+	# 狙われない相手（段階 S4）の上では、攻撃の代わりに地面への移動にする。
+	if enemy >= 0 and sim.unit_untargetable(sim.squad_leader[sim.squad_of[enemy]], PLAYER_TEAM):
+		enemy = -1
 	if enemy >= 0:
 		for sid in ids:
 			sim.order_attack(sid, sim.squad_of[enemy])

@@ -9,7 +9,10 @@ func _initialize() -> void:
 	run.call_deferred()
 
 func zoom_in(timeline: Control) -> void:
-	for i in 5:
+	# 実機の倍率表で3秒未満になるまで送る。上限で止まれば下の判定で検出する。
+	for i in timeline.ScaleBar.SCALE.size():
+		if timeline._visible_duration() < 3.0:
+			break
 		var wheel := InputEventMouseButton.new()
 		wheel.button_index = MOUSE_BUTTON_WHEEL_UP
 		wheel.ctrl_pressed = true

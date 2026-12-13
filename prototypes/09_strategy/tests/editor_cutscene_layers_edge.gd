@@ -24,8 +24,8 @@ func run() -> void:
 	var board := Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	# 1) 手書き JSON の不正な段（0・負・文字・1万超え）は、開くときに最下段へ振り直して見えるようにする
-	board.edit_shot({"duration": 10.0, "tracks": [band("ok", 2), band("zero", 0), band("neg", -3), band("text", "x"), band("big", 20000)]})
+	# 1) 手書き JSON の不正な段（0・負・文字・上限超過）は、開くときに最下段へ振り直して見えるようにする
+	board.edit_shot({"duration": 10.0, "tracks": [band("ok", 2), band("zero", 0), band("neg", -3), band("text", "x"), band("big", Layers.LAYER_HARD_MAX + 1)]})
 	await process_frame
 	var layers: Array = board.shot.tracks.map(func(t: Dictionary) -> int: return int(t.layer))
 	check(Cuts.validate(board.shot).is_empty(), "不正な段は開くと直り、検査を通る：%s" % Cuts.validate(board.shot))
