@@ -712,6 +712,9 @@ void Battle::clear_pending_actions() {
 	chains.clear();
 	arcs.clear();
 	fields.clear();
+	// 原作式の技の弾も、ほかの弾と同じく決着で消す（#1800。決着の後は進めないので、残すと画面に止まったまま残る）。
+	classic.shots.clear();
+	classic.pending.clear();
 	if (has_projectile_volleys) {
 		for (Unit &u : units) {
 			u.volley = {};
@@ -4407,6 +4410,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 		return false;
 	}
 	float rand01() override { return b.rng.randf(); }
+	Vec2 field_px() const override { return Vec2((float)b.W * CLASSIC_PX, (float)b.H * CLASSIC_PX); }
 	void sound(int number, int owner) override {
 		Event e;
 		e.type = EV_CLASSIC_SOUND;

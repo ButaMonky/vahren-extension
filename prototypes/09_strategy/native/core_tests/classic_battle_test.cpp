@@ -368,6 +368,13 @@ int main() {
 		CHECK(casts[2] > 2, "必殺技：100 以上なら何回でも使う");
 		CHECK(left[0] == 35 && left[1] == 2, "必殺技：使った回数を版35の途中保存に残す");
 	}
+	{   // #1800：決着したら原作式の弾も消す（ほかの弾と同じ。決着の後は進まないので、残ると画面に止まったまま残る）。
+		Setup s; setup(s, 8.0f, 0);
+		for (int i = 0; i < 40 && s.b.classic.shots.empty(); i++) s.b.step();
+		const bool flying = !s.b.classic.shots.empty();
+		s.b.resolve_battle(0);
+		CHECK(flying && s.b.classic.shots.empty() && s.b.classic.pending.empty(), "#1800 決着で原作式の弾が消える");
+	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;
 }
