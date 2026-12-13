@@ -1567,12 +1567,20 @@ func _build_atlas() -> void:
 	var images: Array = []
 	var object_defs := _atlas_object_definitions()
 	var unit_slot := PackedInt32Array()          # 兵種 × 2 + 陣営 → images の番号
+	# 同じ絵・同じ足元の兵種（技だけ違う型、戦闘の途中で足した型など）は1枚を使い回す。
+	# 型の数だけ同じ絵を詰めるとアトラスが大きくなりすぎ、絵の板が作れず灰色の四角になる。
+	var unit_image_slot := {}
 	for ti in sim.types.size():
 		var chip: Dictionary = sim.types[ti]["chip"]
 		for tm in 2:
 			if chip.has("image"):
-				unit_slot.append(images.size())
-				images.append([TilesetRes.load_png(String(chip["image"]).replace("%d", str(tm))), Vector2(float(chip["foot_x"]), float(chip["foot_y"]))])
+				var path := String(chip["image"]).replace("%d", str(tm))
+				var foot := Vector2(float(chip["foot_x"]), float(chip["foot_y"]))
+				var key := "%s|%s|%s" % [path, foot.x, foot.y]
+				if not unit_image_slot.has(key):
+					unit_image_slot[key] = images.size()
+					images.append([TilesetRes.load_png(path), foot])
+				unit_slot.append(int(unit_image_slot[key]))
 			else:
 				unit_slot.append(-1)
 	var rig_slots := _rig_view.append_atlas_images(sim, images)
@@ -1655,22 +1663,13 @@ func _build_atlas() -> void:
 		_register_object_art(ob, obj_slot, images)
 	for ob in sim.map.objects:
 		_register_object_art(ob, obj_slot, images)
-	# 棚に並べるように詰める（横幅 1024、高さは足りるだけ）
-	var aw := 1024
-	var x0 := 1
-	var y0 := 1
-	var row_h := 0
-	var places: Array[Vector2i] = []
-	for e in images:
-		var im: Image = e[0]
-		if x0 + im.get_width() + 1 > aw:
-			x0 = 1
-			y0 += row_h + 1
-			row_h = 0
-		places.append(Vector2i(x0, y0))
-		x0 += im.get_width() + 1
-		row_h = maxi(row_h, im.get_height())
-	var ah := y0 + row_h + 1
+	# 棚に並べるように詰める。横幅は 1024 から始め、高さが絵の板の上限を超えるときだけ横幅を広げる。
+	var packed := pack_atlas(images)
+	var aw: int = packed.width
+	var ah: int = packed.height
+	var places: Array[Vector2i] = packed.places
+	if aw > ATLAS_MAX_SIDE or ah > ATLAS_MAX_SIDE:
+		push_warning("戦闘の絵をまとめた板が大きすぎます（%d×%d px、上限 %d）。絵が灰色の四角になることがあります。" % [aw, ah, ATLAS_MAX_SIDE])
 	var atlas_img := Image.create_empty(aw, ah, false, Image.FORMAT_RGBA8)
 	atlas_img.fill(Color(0, 0, 0, 0))
 	var kind_of := _kind_of
@@ -1688,6 +1687,41 @@ func _build_atlas() -> void:
 	batcher.set_unit_kinds(uk)
 	_rig_view.set_atlas_kinds(rig_slots, kind_of, batcher, places, Vector2(aw, ah))
 	batcher.set_shadow_kind(kind_of[shadow_slot])
+
+
+# 絵をまとめる板の一辺の上限（px）。多くの GPU が扱える大きさ。これを超える板は作れず、絵が灰色の四角になる。
+const ATLAS_MAX_SIDE := 16384
+const ATLAS_MIN_WIDTH := 1024
+
+
+# 絵を棚に並べるように詰める。横幅 1024 で高さが上限（ATLAS_MAX_SIDE）を超えるなら、横幅を 2 倍ずつ広げる。
+# 返す値：{"width", "height", "places"（images と同じ順の左上）}。
+static func pack_atlas(images: Array) -> Dictionary:
+	var widest := 0
+	for e in images:
+		widest = maxi(widest, (e[0] as Image).get_width() + 2)
+	var aw := ATLAS_MIN_WIDTH
+	while aw < widest:
+		aw *= 2
+	while true:
+		var x0 := 1
+		var y0 := 1
+		var row_h := 0
+		var places: Array[Vector2i] = []
+		for e in images:
+			var im: Image = e[0]
+			if x0 + im.get_width() + 1 > aw:
+				x0 = 1
+				y0 += row_h + 1
+				row_h = 0
+			places.append(Vector2i(x0, y0))
+			x0 += im.get_width() + 1
+			row_h = maxi(row_h, im.get_height())
+		var ah := y0 + row_h + 1
+		if ah <= ATLAS_MAX_SIDE or aw >= ATLAS_MAX_SIDE:
+			return {"width": aw, "height": ah, "places": places}
+		aw *= 2
+	return {}
 
 
 # 動かない物（飾り・オブジェクト）を SpriteBatcher に登録する。地形が変わったら全部入れ直す
