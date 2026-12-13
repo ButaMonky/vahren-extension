@@ -47,14 +47,14 @@ func _run() -> void:
 	_check(not menu.is_item_checked(12), "連動解除")
 	await _choose(menu, 1)
 	_check(board._current().keys.x.size() == 2 and board._current().keys.get("y", []).is_empty(), "Xのみ")
-	var methods := {2: "curve", 4: "spline", 7: "random", 8: "step", 9: "rate", 10: "repeat", 1: "linear"}
+	var methods := {2: "linear_curve", 4: "spline", 7: "random", 8: "step", 9: "rate", 10: "repeat", 1: "linear"}
 	for id: int in methods:
 		menu = await _open(board)
 		await _choose(menu, id)
 		var key: Array = board._current().keys.x[0]
 		_check(key[2] == methods[id], "移動方法 " + methods[id])
 		if id == 2:
-			_check(board._curve_panel.source != null and key.size() == 4, "時間制御を接続")
+			_check(board._curve_panel.curve_channel == "x" and key.size() == 3, "時間制御を接続（物全体の曲線）")
 		if id in [7, 9, 10]:
 			_check(board.Motion.valid_settings(key[2], key[3]).is_empty(), "移動設定")
 	menu = await _open(board)

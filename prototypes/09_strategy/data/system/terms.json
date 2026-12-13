@@ -37,6 +37,10 @@
 			"aviutl": "中間点無視",
 			"ae": "時間ロービング"
 		},
+		"motion.linear_curve": {
+			"aviutl": "直線移動(時間制御)",
+			"ae": "リニア（速度グラフ）"
+		},
 		"motion.linear_rot": {
 			"aviutl": "直線移動(回転)",
 			"ae": "リニア（向きを最短で回す）"

@@ -1,6 +1,7 @@
 # AviUtl2と同じく秒とフレームを相互に反映し、OKで一度だけ履歴に入れる。
 extends "cutscene_time_dialog.gd"
 
+const Points := preload("cutscene_band_points.gd")
 const Cuts := preload("cutscene_sample.gd")
 const EPS := 0.000001
 var track: Dictionary
@@ -160,9 +161,11 @@ func _submit_objects() -> void:
 				end = minf(end, splits.get(split, INF))
 			if absf(end - item.end) > EPS:
 				tracks[i] = item.duplicate()
-				board._apply_track_edge(tracks[i], "end", end)
-				draft.duration = maxf(draft.duration, end)
-				changed = true
+				end = Points.resize_points(tracks[i], end, board.MARKER_FPS)
+				if absf(end - item.end) > EPS or tracks[i] != item:
+					board._apply_track_edge(tracks[i], "end", end)
+					draft.duration = maxf(draft.duration, end)
+					changed = true
 		layers[layer] = start
 		splits[split] = start
 	if changed:

@@ -7,6 +7,7 @@ const NAMES := ["white", "red", "yellow", "green", "aqua", "blue", "magenta", "b
 const CREATE := 1
 const RENAME := 2
 const FIRST := 10
+const ColorNames := preload("cutscene_color_names.gd")
 # パレットのマスの右クリックの項目。
 const CELL_STORE := 1
 const CELL_COPY := 2
@@ -18,6 +19,8 @@ const MenuOrder := preload("cutscene_menu_order.gd")
 # コピーしたマスの色（6桁）。パレットを切り替えても残す。
 static var copied := ""
 var path := FILE
+# プリセット名を書き写すゲームの色の名前の表。編集者の本来のパレット以外（試験など）では書かない。
+var names_path := ""
 var books: Array = []
 var active := 0
 var dialog: ConfirmationDialog
@@ -41,6 +44,7 @@ func _init() -> void:
 
 func load_palettes(file: String) -> void:
 	path = file
+	names_path = ColorNames.FILE if file == FILE else ""
 	books = []
 	active = 0
 	var config := ConfigFile.new()
@@ -237,6 +241,8 @@ func _confirm(slot: int, overwrite := false) -> void:
 			next[active].cells[taken] = [next[active].cells[taken][0], "", ""]
 		next[active].cells[slot] = [next[active].cells[slot][0], label, note]
 	if _save(next, selected):
+		if slot >= 0:
+			_share_name(label, books[active].cells[slot][0])
 		dialog.hide()
 	else:
 		warning.text = "パレットを保存できませんでした。"
@@ -279,6 +285,17 @@ func _save(next: Array, selected: int) -> bool:
 	_update_title()
 	palette_changed.emit()
 	return true
+
+
+# 台詞の <#名前> を遊ぶ画面でも読めるよう、付けた名前と色をゲームの色の名前の表へ書き写す。
+# 名前を外しても表からは消さない（使っている台詞が文字のまま出てしまうため）。
+func _share_name(label: String, code: String) -> void:
+	if label.is_empty() or names_path.is_empty() or not ColorNames.valid_name(label):
+		return
+	if ColorNames.path != names_path:
+		ColorNames.use_file(names_path)
+	if ColorNames.store(label, Color.html("#" + code)) != OK:
+		push_warning("色の名前の表に「%s」を保存できませんでした。" % label)
 
 
 # 同じ名前の色が別のパレットにある場合も選択元を識別できるようにする。

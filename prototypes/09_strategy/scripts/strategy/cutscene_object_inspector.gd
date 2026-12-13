@@ -20,10 +20,9 @@ var effects: Button
 var title: HBoxContainer
 var master: Button
 const HeadingIcon := preload("cutscene_heading_icon.gd")
-const HEADING_DEFAULTS := {"camera": true, "link": true, "light": false, "upper": false}
-const CLIPPED_DEFAULTS := {"camera": false, "link": true, "light": false, "upper": true}
 const EXCLUSIVE := ["camera", "light", "upper"]
 const HEADING_HINTS := {"camera": "カメラ制御の対象", "link": "グループ制御の対象", "light": "クリッピングオブジェクト"}
+const HEADING_NAMES := {"camera": "カメラ制御の対象", "link": "グループ制御の対象", "light": "クリッピングオブジェクト", "upper": "上のオブジェクトでクリッピング"}
 var switches := {}
 var anchor_lock: Button
 var enabled: Button
@@ -334,12 +333,12 @@ func sync_time() -> void:
 
 # 41229 はメニュー専用。読み込んだ画像のクリッピングを初期表示に反映する。
 func _heading_defaults(track: Dictionary) -> Dictionary:
-	return CLIPPED_DEFAULTS if track.has("clip_base") else HEADING_DEFAULTS
+	return Points.Cuts.heading_defaults(track)
 
 
 func heading_active(key: String, target: Dictionary = {}) -> bool:
 	var track: Dictionary = board._current() if target.is_empty() else target
-	return not track.is_empty() and board._heading_flags.get(track.id, _heading_defaults(track))[key]
+	return not track.is_empty() and Points.Cuts.heading_flags(track)[key]
 
 
 func _sync_heading(track: Dictionary) -> void:
@@ -361,15 +360,17 @@ func toggle_target(key: String, track: Dictionary) -> void:
 	if not board._has_preview_anchor(track.get("kind", "")):
 		return
 	var defaults := _heading_defaults(track)
-	var flags: Dictionary = board._heading_flags.get(track.id, defaults).duplicate()
+	var flags: Dictionary = Points.Cuts.heading_flags(track)
 	flags[key] = not flags[key]
 	if flags[key] and key in EXCLUSIVE:
 		for other: String in EXCLUSIVE:
 			flags[other] = other == key
+	# 作品に保存し、遊ぶ画面の描画にも効かせる（#1563 O1）。
 	if flags == defaults:
-		board._heading_flags.erase(track.id)
+		track.erase("heading")
 	else:
-		board._heading_flags[track.id] = flags
+		track.heading = flags
+	board._changed("見出しの切り替え（%s）" % HEADING_NAMES[key])
 	if track.id == source_id:
 		_sync_heading(track)
 

@@ -4673,6 +4673,8 @@ func _property_title(prop: String, kind: String, track := {}) -> String:
 		return REGION_EFFECTS[kind].fields[prop][0]
 	if kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(prop):
 		return Cuts.COMPOSITION_FIELDS[prop][0]
+	if kind == Cuts.GROUP_CONTROL and Cuts.GROUP_FIELDS.has(prop):
+		return Cuts.GROUP_FIELDS[prop][0]
 	if kind == "text":
 		if Cuts.TEXT_FIELDS.has(prop):
 			return Cuts.TEXT_FIELDS[prop][0]
@@ -5566,6 +5568,9 @@ func _property_row_range(track: Dictionary, prop: String, value: float) -> Array
 	elif kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(prop):
 		var spec: Array = Cuts.COMPOSITION_FIELDS[prop]
 		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
+	elif kind == Cuts.GROUP_CONTROL and Cuts.GROUP_FIELDS.has(prop):
+		var spec: Array = Cuts.GROUP_FIELDS[prop]
+		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
 	elif kind == "camera" and prop == "zoom":
 		bounds = [Cuts.CAMERA_ZOOM_MIN, Cuts.CAMERA_ZOOM_MAX, 0.001]
 	elif kind == "audio" and prop == "pan":
@@ -5605,7 +5610,7 @@ func _property_at(track: Dictionary, prop: String, fallback: Variant, at: float)
 	if Cuts.is_discrete_channel(prop, base):
 		var previous := Cuts.step_key(keys, at)
 		return base if previous.is_empty() else previous[1]
-	var value = Motion.sample(keys, at, track.get("split_group", track.id), track.keys, prop)
+	var value = Motion.sample(keys, at, track.get("split_group", track.id), track.keys, prop, track)
 	return "#" + value.to_html() if value is Color else value
 
 
@@ -5993,6 +5998,8 @@ func _motion_fields(key: Array, last: bool, color: bool) -> void:
 			picker.select(Motion.METHODS.find(kind))
 			_changed("キーの曲線を変更"))
 		_curve_panel.bind_source(ease, _row_title(channel, _current()))
+	if not last and method in Motion.TIMED:
+		_curve_panel.bind_curve(channel, _row_title(channel, _current()))
 
 
 func _motion_numbers(settings: Dictionary, method: String, last: bool) -> void:
@@ -10261,7 +10268,7 @@ func _panel_key_input(event: InputEvent, viewport: Viewport) -> void:
 		return
 	if focus in [_timeline, _frame_table] and not (event.is_command_or_control_pressed() or event.alt_pressed or event.shift_pressed):
 		if event.keycode in [KEY_PAGEUP, KEY_PAGEDOWN]:
-			_step_timeline_frame(-1 if event.keycode == KEY_PAGEUP else 1)
+			_timeline.frame_range.jump_custom(_timeline, "A", -1 if event.keycode == KEY_PAGEUP else 1)
 			viewport.set_input_as_handled()
 			return
 		if event.keycode == KEY_SPACE and not _play.disabled:

@@ -43,8 +43,7 @@ func jump(line: Control, start: bool) -> void:
 
 # 導入版のAは固定コマ数、B～Dは秒数。選択範囲を変えず場面端で止まる。
 func jump_custom(line: Control, slot: String, direction: int) -> void:
-	var seconds := {"B": 1, "C": 30, "D": 60}
-	var step := 5 if slot == "A" else roundi(seconds[slot] * line.FPS)
+	var step := preload("cutscene_common_ops.gd").frame_step(slot, line.FPS)
 	var frame := _frame(line, line.workbench.time) + direction * step
 	_seek_frame(line, clampi(frame, 0, _frame(line, line.workbench.shot.duration)))
 

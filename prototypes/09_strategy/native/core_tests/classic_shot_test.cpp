@@ -724,6 +724,22 @@ int main() {
 		ClassicRunner rq; rq.cast(bq, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), -1, w);
 		CHECK((rq.shots.empty() ? rq.pending[0] : rq.shots[0]).drop_degree == 30.0f, "#1919 drop_degree2 が無ければ drop_degree のまま");
 	}
+	{   // #1923 カットイン：部品が出た刻みに cutin(番号, 撃ち手) を1回呼ぶ。cutin が −1 なら呼ばない。
+		struct CutinWorld : FakeWorld {
+			int calls = 0, number = -1, owner = -1;
+			void cutin(int n, int o) override { calls++; number = n; owner = o; }
+		};
+		ClassicPart p = missile(5, 0); p.time = 5; p.rush = 3; p.rush_interval = 1; p.cutin = 7;
+		ClassicBook b = one(p);
+		CutinWorld w;
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), -1, w);
+		CHECK(w.calls == 1 && w.number == 7 && w.owner == -1, "#1923 カットインは部品が出た刻みに1回、番号と撃ち手を渡す");
+		ClassicPart q = missile(5, 0); q.time = 5;
+		ClassicBook bq = one(q);
+		CutinWorld wq;
+		ClassicRunner rq; rq.cast(bq, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), -1, wq);
+		CHECK(wq.calls == 0, "#1923 cutin が −1 なら呼ばない");
+	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;
 }
