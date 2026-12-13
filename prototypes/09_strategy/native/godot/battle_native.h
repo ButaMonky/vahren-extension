@@ -108,6 +108,11 @@ public:
 	bool set_unit_origin(int unit, int origin);
 	bool set_squad_leash(int squad, int unit, double radius);
 	bool set_squad_cpu_always(int squad, bool on);
+	// 動き方の型（#1813）
+	bool set_squad_move_style(int squad, int style, bool keep_form);
+	int get_squad_move_style(int squad) const;
+	PackedInt32Array get_unit_move_state(int unit) const;
+	int move_style_count() const { return vx::MOVE_STYLE_COUNT; }
 	int rng_index(int count);
 	bool remove_effect(int unit, int def);
 	// 技の封印の印（途中保存には入らない。復元のたびに GDScript が入れ直す）。範囲外は false

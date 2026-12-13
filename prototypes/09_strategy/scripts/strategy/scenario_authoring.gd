@@ -13,6 +13,7 @@ const SkillCastLua := preload("res://scripts/skill_cast_lua.gd")
 const TargetPickLua := preload("res://scripts/target_pick_lua.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
+const MoveStyles := preload("res://scripts/move_styles.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
@@ -797,6 +798,9 @@ static func _validate_unit_defs(custom: Dictionary, stock: Dictionary, vt := fal
 			return "兵種「%s」のチップ、動き方、攻撃の種類を確認してください。" % id
 		if not unit.get("motion", "") is String:
 			return "兵種「%s」の動きのファイルを確認してください。" % id
+		var style_problem := MoveStyles.unit_problem(id, unit)   # 動き方の型（#1813）
+		if not style_problem.is_empty():
+			return style_problem
 		for field: String in UNIT_FIELDS:
 			var bounds: Array = UNIT_FIELDS[field]
 			var number: Variant = unit.get(field)

@@ -49,6 +49,7 @@ const BattleUnitSkills := preload("res://scripts/battle_unit_skills.gd")
 const BattleHooks := preload("res://scripts/battle_hooks.gd")
 const PersonQuery := preload("res://scripts/person_query.gd")
 const BattleWeather := preload("res://scripts/battle_weather.gd")
+const MoveStyles := preload("res://scripts/move_styles.gd")
 # 合図の Lua（技の欄 hooks、#1539 段階 H1）を登録するチャンネルの始まり（hooks の n 行目は 512 + n）。
 #   命中 0〜191・戻る直前 256・印 257 に重ならない。
 const HOOK_LUA_CHANNEL := 512
@@ -930,6 +931,9 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	if stage.get("_growth_on", false) == true:
 		growth = BattleGrowth.new()
 		growth.setup(growth_rules)
+	# 動き方の型（#1813）：知らない名前は警告して ex で動かす。
+	for problem: String in MoveStyles.stage_problems(stage, unit_defs):
+		push_warning(problem)
 	var counts := {}
 	if not requested.is_empty():
 		for i in stage.squads.size():
@@ -955,11 +959,14 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		var leader_def: Dictionary = unit_defs.get(String(s.get("leader", "")), types[leader_types[squad_i]])
 		var growth_row := {"squad": s, "leader_def": leader_def, "troops": troop_growth, "rules": growth_rules, "person": person,
 			"base_troop": String(s.get("_base_troop", ""))}
+		# 動き方の型（#1813）：部隊の欄 > 隊長の兵種の欄 > 戦闘の欄 > "ex"。
+		var move_style := MoveStyles.resolve(s, leader_def, stage)
+		var keep_form := MoveStyles.keep_form(s, leader_def, stage)
 		if requested.has(person) and counts[person] == 1:
 			unit_skills.deploy_person(self, person, -1, _person_start_skill(person, s), _leader_passives(s))
 			_reserves[person] = {"slot": squad_i, "team": int(s.team), "leader": leader_types[squad_i],
 				"troops": troops, "facing": facing_vector, "form": int(s.get("formation", "") == "line"),
-				"hold": bool(s.get("hold", false))}
+				"hold": bool(s.get("hold", false)), "move_style": move_style, "keep_form": keep_form}
 			_reserve_growth[person] = growth_row
 			continue
 		var sid: int = native.add_squad(int(s.team), leader_types[squad_i], Vector2(float(s.x), float(s.y)), facing_vector)
@@ -969,6 +976,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 			native.set_squad_formation(sid, 1)
 		if bool(s.get("hold", false)):
 			native.set_squad_hold(sid, true)
+		_set_move_style(sid, move_style, keep_form)
 		native.add_troops(sid, troops)
 		var level_value: Variant = s.get("leader_level", 1)
 		_squad_leader_levels[sid] = int(level_value) if Growth.is_number(level_value) else 1
@@ -1170,6 +1178,7 @@ func deploy_reserve(person: String, destination: Vector2) -> void:
 	var row: Dictionary = _reserves[person]
 	var squad: int = native.deploy_reserve(row.team, row.leader, destination, row.facing, row.troops, row.form, row.hold)
 	if squad >= 0:
+		_set_move_style(squad, int(row.get("move_style", 0)), bool(row.get("keep_form", false)))
 		_apply_squad_growth(squad, _reserve_growth.get(person, {}))
 		_register_growth(squad, _reserve_growth.get(person, {}))
 		_arrived_reserves[person] = squad
@@ -1178,6 +1187,12 @@ func deploy_reserve(person: String, destination: Vector2) -> void:
 		_pull()
 		_apply_passive_statuses(Array(native.get_squad_members(squad)))
 		unit_skills.grant_start(self, person, squad_members[squad][0] if squad < squad_members.size() and not squad_members[squad].is_empty() else -1)
+
+
+# 部隊の動き方の型（#1813）を C++ に渡す。ex で keep_form も無ければ何もしない（今の戦闘と同じ呼び出しのまま）。
+func _set_move_style(squad: int, style: int, keep_form: bool) -> void:
+	if (style != 0 or keep_form) and native.has_method("set_squad_move_style"):
+		native.set_squad_move_style(squad, style, keep_form)
 
 
 func pending_reserve(person: String) -> bool:
