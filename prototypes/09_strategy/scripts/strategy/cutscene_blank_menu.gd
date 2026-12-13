@@ -26,10 +26,18 @@ static func build(board: Control, layer: int, at: float, can_place: bool) -> Pop
 	return menu
 
 
+# 空白・時間目盛・横倍率の末尾は同じ実機記録を持つ。
+static func append_view(menu: PopupMenu, board: Control) -> void:
+	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
+	_fill(menu, entries.slice(entries.find("グリッド(BPM)の表示")), "", board, 0, 0.0, false)
+	board._panel_layout.append_menu(menu, "timeline")
+	style_popup(menu)
+
+
 static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Control, layer: int, at: float, can_place: bool) -> void:
 	for entry: Variant in entries:
 		var label: String = entry[0] if entry is Array else entry
-		if parent.is_empty() and label in ["貼り付け", "選択範囲を切り取り", "オブジェクト選択", "グリッド(BPM)の表示", OPTIONS]:
+		if menu.item_count > 0 and parent.is_empty() and label in ["貼り付け", "選択範囲を切り取り", "オブジェクト選択", "グリッド(BPM)の表示", OPTIONS]:
 			menu.add_separator()
 		var index := menu.item_count
 		if entry is Array:

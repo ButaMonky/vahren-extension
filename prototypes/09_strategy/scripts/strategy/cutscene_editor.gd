@@ -361,6 +361,7 @@ class Timeline extends Control:
 	var _marker_drag_x := 0.0
 	var _marker_drag_view := {}
 	var show_waveform := true
+	var ruler_frames := false
 	var wheel_vertical := false
 	var wheel_playhead := true
 	var _waveforms := {}
@@ -1006,6 +1007,9 @@ class Timeline extends Control:
 
 	# 空白、帯、段名を押した位置で区別する。
 	func _open_row_menu(point: Vector2) -> bool:
+		if point.x >= LABELS and point.y >= _scroll_y() and point.y < _scroll_y() + HEADER:
+			preload("cutscene_ruler_menu.gd").open(self, point.x)
+			return true
 		var row := _row_data(point)
 		if row.is_empty() or not String(row.prop).is_empty():
 			return false
@@ -1357,6 +1361,10 @@ class Timeline extends Control:
 
 
 	# 実機の時分秒と百分の一秒。先頭からの時刻で目盛の位相を保つ。
+	func _ruler_label(at: float) -> String:
+		return str(roundi(at * FPS) + 1) if ruler_frames else _stamp(at)
+
+
 	static func _stamp(at: float) -> String:
 		var ticks := floori(at * 100.0 + 0.00001)
 		return "%02d:%02d:%02d.%02d" % [floori(ticks / 360000.0), floori(ticks / 6000.0) % 60, floori(ticks / 100.0) % 60, ticks % 100]
@@ -1397,13 +1405,13 @@ class Timeline extends Control:
 			major = maxi(1, floori(10.0 / _fixed_scale() + 0.00001)) * 10.0 / FPS
 		var divisions := 10 if _scale_level >= 0 else _subdivisions(major, pixels)
 		# 代替書体でも時刻の末尾を切らず、幅が足りない時だけ表示の間隔を広げる。
-		var label_width := font.get_string_size(_stamp(last), HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		var label_width := font.get_string_size(_ruler_label(last), HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 		var stride := maxi(1, ceili((label_width + 4.0) / (major * pixels)))
 		for i in range(floori(_view_start / major), floori(last / major) + 1):
 			var at := i * major
 			var x := pixel(at)
 			if i % stride == 0 and x >= LABELS - 0.01 and x + 1 + label_width <= size.x:
-				draw_string(font, Vector2(x + 1, 14), _stamp(at), HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
+				draw_string(font, Vector2(x + 1, 14), _ruler_label(at), HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
 			for j in divisions:
 				var tick := pixel(at + major * j / float(divisions))
 				if tick >= LABELS and tick < size.x:
@@ -1766,7 +1774,7 @@ func _ready() -> void:
 	go.name = &"StorySeekField"
 	go.custom_minimum_size.x = 120
 	go.placeholder_text = "移動：秒 / 757f"
-	go.tooltip_text = "入力して Enter で再生位置を移します。\n12.5 … 12.5秒　757f … 先頭から757コマ目（60コマ＝1秒、先頭は0）　12:37 … 12秒と37コマ"
+	go.tooltip_text = "入力して Enter で再生位置を移します。\n12.5 … 12.5秒　757f … 先頭から757コマ目（60コマ＝1秒、時間単位では先頭は0、フレーム単位では1）　12:37 … 12秒と37コマ"
 	go.text_submitted.connect(func(text: String) -> void:
 		if seek_text(text):
 			go.clear())
@@ -2506,10 +2514,14 @@ func _select_marker(index: int) -> void:
 
 
 func _add_marker() -> void:
+	_add_marker_at(time)
+
+
+func _add_marker_at(at: float) -> void:
 	var before := _edit_view()
 	pause()
 	var markers := _markers()
-	markers.append({"name": "目印 %d" % (markers.size() + 1), "time": time})
+	markers.append({"name": "目印 %d" % (markers.size() + 1), "time": at})
 	shot.markers = markers
 	_marker_index = markers.size() - 1
 	_markers_changed("目印を追加", before)
@@ -2637,7 +2649,7 @@ func seek_text(text: String) -> bool:
 	var pair_rx := RegEx.create_from_string("^(\\d+):(\\d+)$")
 	var hit := frame_rx.search(value)
 	if hit != null:
-		seconds = int(hit.get_string(1)) / 60.0
+		seconds = (int(hit.get_string(1)) - int(_timeline.ruler_frames)) / MARKER_FPS
 	else:
 		hit = pair_rx.search(value)
 		if hit != null:

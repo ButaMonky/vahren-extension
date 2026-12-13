@@ -12,6 +12,7 @@ enum Drag { NONE, SCALE_BARS, THUMB }
 var line: Variant
 var _drag := Drag.NONE
 var _offset := 0.0
+var _context := false
 var _arrow := 0
 var _repeat := Timer.new()
 
@@ -85,13 +86,23 @@ func _advance(first := false) -> void:
 
 
 func _release() -> void:
+	_context = false
 	_repeat.stop()
 	_arrow = 0
 	_drag = Drag.NONE
 
 
 func _gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion and _drag != Drag.NONE:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		if event.pressed:
+			_context = _drag == Drag.NONE and _arrow == 0 and event.position.x < line.LABELS
+		elif _context:
+			_context = false
+			if Rect2(Vector2.ZERO, size).has_point(event.position) and event.position.x < line.LABELS:
+				preload("cutscene_ruler_menu.gd").open(line)
+		else:
+			return
+	elif event is InputEventMouseMotion and _drag != Drag.NONE:
 		_slide(event.position.x)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var x: float = event.position.x
