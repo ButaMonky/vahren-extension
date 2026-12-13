@@ -54,6 +54,9 @@ static func private_effect_problem(raw: Variant, stock: Dictionary) -> String:
 		# 踏みとどまる（#1539 段階 H3）：倒れる代わりに体力1で残り、この状態が1重減る。省略は false（既定の欄には足さない）。
 		if not definition.get("endure", false) is bool:
 			return "効果「%s」の「踏みとどまる」は true か false で指定してください。" % id
+		# 狙われない（BATTLE-SUMMON-SKILLS §3、段階 S4）：相手の陣営の狙い・対象選びに入らない。省略は false（既定の欄には足さない）。
+		if not definition.get("untargetable", false) is bool:
+			return "効果「%s」の「狙われない」は true か false で指定してください。" % id
 		# 召喚の上限を足す（BATTLE-SUMMON-SKILLS §1.4 C）。省略は無し（既定の欄には足さない）。
 		if definition.has("summon_limit") and not summon_limit_problem(definition.summon_limit).is_empty():
 			return "効果「%s」の「召喚の上限を足す」：%s" % [id, summon_limit_problem(definition.summon_limit)]
