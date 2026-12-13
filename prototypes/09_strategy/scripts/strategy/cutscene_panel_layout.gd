@@ -29,6 +29,7 @@ var _offsets := {}
 var _windows := {}
 var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true, "text": true, "curve": true, "color": true, "player": true, "media1": true, "media2": true, "media3": true, "media4": true, "histogram": true, "log": true, "system": true}
 var _last_rect := {}
+var _maximized := {}
 var _context_window := 0
 var _context_frame := -1
 var _context_point := Vector2.ZERO
@@ -587,11 +588,44 @@ func _set_open(id: String, opened: bool) -> void:
 		_arrange()
 
 
+# Windowsでは非表示にした窓を作り直すとき、最大化中の寸法が通常寸法に変わる。
+# 移動だけではサイズ変更通知が来ないので、表示中の通常窓だけ位置も追う。
+class PanelWindow extends Window:
+	var normal_rect: Rect2i
+	var maximized := false
+
+	func _process(_delta: float) -> void:
+		remember()
+
+	func remember() -> void:
+		if not visible:
+			return
+		if mode == MODE_WINDOWED:
+			normal_rect = Rect2i(position, size)
+			maximized = false
+		elif mode == MODE_MAXIMIZED:
+			maximized = true
+
+	func display(opened: bool) -> void:
+		if visible == opened:
+			return
+		if not opened:
+			remember()
+			hide()
+			return
+		mode = MODE_WINDOWED
+		position = normal_rect.position
+		size = normal_rect.size
+		show()
+		if maximized:
+			mode = MODE_MAXIMIZED
+
+
 # 編集画面から離れたときに、分離したパネルだけが残るのを防ぐ。
 func _sync_windows() -> void:
 	for id: String in _windows:
-		var window: Window = _windows[id]
-		window.visible = is_visible_in_tree() and not _closed.has(id)
+		var window: PanelWindow = _windows[id]
+		window.display(is_visible_in_tree() and not _closed.has(id))
 
 
 # ネイティブウィンドウの表示領域に収まるよう初回の位置・サイズを決める。
@@ -635,7 +669,9 @@ func _detach(id: String) -> void:
 	var panel: Control = _panels[id]
 	var rect := _window_rect(id, panel)
 	_leave(id)
-	var window := Window.new()
+	var window := PanelWindow.new()
+	window.normal_rect = rect
+	window.maximized = _maximized.has(id)
 	window.name = "StoryWindow_" + id
 	window.title = TITLES[id]
 	window.visible = false
@@ -645,9 +681,7 @@ func _detach(id: String) -> void:
 	window.wrap_controls = true
 	# 色設定は固有の最小寸法まで縮められる。
 	window.min_size = Vector2i(panel.get_combined_minimum_size().ceil()) if id == "color" else Vector2i(320, 220)
-	window.size = rect.size
 	window.initial_position = Window.WINDOW_INITIAL_POSITION_ABSOLUTE
-	window.position = rect.position
 	window.close_requested.connect(_set_open.bind(id, false))
 	window.files_dropped.connect(_receive_files.bind(id))
 	add_child(window)
@@ -677,8 +711,13 @@ func _receive_files(paths: PackedStringArray, id: String) -> void:
 func _integrate(id: String) -> void:
 	if not _windows.has(id):
 		return
-	var window: Window = _windows[id]
-	_last_rect[id] = Rect2i(window.position, window.size)
+	var window: PanelWindow = _windows[id]
+	window.remember()
+	_last_rect[id] = window.normal_rect
+	if window.maximized:
+		_maximized[id] = true
+	else:
+		_maximized.erase(id)
 	_windows.erase(id)
 	window.hide()
 	_arrange()
