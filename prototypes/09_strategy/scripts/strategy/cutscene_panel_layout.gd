@@ -291,7 +291,7 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 			return # 一覧で右ドラッグとクリックを区別する。
 		if id == "curve" and hovered == panel.graph._graph:
 			return # グラフ側で右ドラッグとクリックを判別する。
-		if id == "color" and panel.has_method("open_context"):
+		if id in ["color", "inspector"] and panel.has_method("open_context"):
 			panel.open_context(event.position)
 		elif panel.has_method("open_context") and id != "markers":
 			panel.open_context()
