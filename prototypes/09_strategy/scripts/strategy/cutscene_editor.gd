@@ -5266,7 +5266,8 @@ func _rebuild() -> void:
 
 # 選択帯の種類に応じた入力欄を組み立てる。
 func _rebuild_fields() -> void:
-	_release_detail_panels()
+	var track := _current()
+	_release_detail_panels(track.get("kind") == "text" and not track.get("locked", false))
 	_property_details_dirty = false
 	_property_rows.clear()
 	_property_details = null
@@ -5289,7 +5290,6 @@ func _rebuild_fields() -> void:
 	for c in _fields.get_children():
 		_fields.remove_child(c)
 		c.queue_free()
-	var track := _current()
 	if track.get("locked", false):
 		selected = -1
 		selected_key = -1
@@ -6215,9 +6215,12 @@ func _track_settings(track: Dictionary) -> void:
 
 # テキストの物の設定（本文・話し手・声・表情・揃え・名前の板）。キーは打てない。
 # 選択を変える前に、別窓の古い入力対象と履歴を手放す。
-func _release_detail_panels() -> void:
+func _release_detail_panels(rebind_text := false) -> void:
+	# 本文から本文へは新しい欄に直接つなぎ替え、一時的に空の本文を流さない。
+	if not rebind_text:
+		_text_panel.bind_source(null)
 	_color_panel.clear_color_targets()
-	for panel: Control in [_text_panel, _color_panel, _curve_panel]:
+	for panel: Control in [_color_panel, _curve_panel]:
 		panel.bind_source(null)
 
 
