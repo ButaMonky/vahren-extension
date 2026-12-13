@@ -823,6 +823,9 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].classic_check = types[i].classic_check;
 			// 技を使った（合図 HA）も型の記録に入らないので、登録した今の値を残す。
 			candidate.types[i].notify_cast = types[i].notify_cast;
+			// 召喚の溜めの後に知らせだけ出す（召喚 SA の deferred）も型の記録に入らないので、登録した今の値を残す
+			//   （以前は復元で false に戻り、欄 summon の技が C++ の今の道で出ていた。段階 S2 で見つけた）。
+			candidate.types[i].summon_wave.deferred = types[i].summon_wave.deferred;
 		}
 		// 踏みとどまる（合図 HA）は状態の記録に入らないので、登録した今の値を残す（状態の並びは上で一致を確かめた）。
 		for (size_t i = 0; i < effect_defs.size(); i++) candidate.effect_defs[i].endure = effect_defs[i].endure;

@@ -8,6 +8,14 @@ const Hooks := preload("res://scripts/battle_hooks.gd")
 
 const SUMMON_COUNT_MAX := 12
 const SUMMON_ALIVE_MAX := 24
+# 召喚の設定（BATTLE-SUMMON-SKILLS §1.1、段階 S2）。欄 summon がある技は GDScript が出す（§1.2）。
+const SUMMON_UNIT_LIST_MAX := 8
+const SUMMON_SQUADS := ["new", "join", "new_player"]
+const SUMMON_PLACES := ["caster", "target", "person"]
+const SUMMON_SIDES := ["ally", "enemy", "neutral"]
+const SUMMON_SECONDS_MAX := 3600
+const SUMMON_FOLLOW_RADIUS_MAX := 12.0
+const SUMMON_KEYS := ["squad", "vanish_with_caster", "seconds", "level", "place", "place_person", "follow", "side"]
 const PULSE_COUNT_MAX := 8
 const PULSE_INTERVAL_DEFAULT := 0.50
 const PIERCING_HITS_MAX := 32
@@ -124,11 +132,90 @@ static func summon_wave(name: String, unit_id: String) -> Dictionary:
 		"alive_cap": 3, "reach": 6.0, "windup": 0.5}
 
 
-# 台本に保存した兵種IDは、ゲームが読む一覧と同じもので確認する。
-static func summon_unit_exists(unit_id: String, unit_defs: Dictionary) -> bool:
+# 台本に保存した兵種IDは、ゲームが読む一覧と同じもので確認する。召喚の設定がある技の配列（§1.1 ①）は全部を確かめる。
+static func summon_unit_exists(unit_id: Variant, unit_defs: Dictionary) -> bool:
+	if unit_id is Array:
+		return not unit_id.is_empty() and unit_id.all(func(id: Variant) -> bool: return id is String and summon_unit_exists(id, unit_defs))
+	if not unit_id is String:
+		return false
 	var def: Variant = unit_defs.get(unit_id)
 	return not unit_id.is_empty() and def is Dictionary and def.get("name") is String \
 		and not String(def.name).strip_edges().is_empty()
+
+
+# 召喚の技が呼ぶ兵種ID（並べた順）。1つなら1件の配列。形が違えば空。
+static func summon_unit_ids(skill: Dictionary) -> Array:
+	var value: Variant = skill.get("unit")
+	if value is String:
+		return [] if value.strip_edges().is_empty() else [value]
+	if not value is Array or value.is_empty() or value.size() > SUMMON_UNIT_LIST_MAX:
+		return []
+	for id: Variant in value:
+		if not id is String or id.strip_edges().is_empty():
+			return []
+	return value.duplicate()
+
+
+# 欄 summon（§1.1・§1.3）の誤り。正しければ空。limits（⑨）は段階 S2b、grant は S5、persons は S3 で受け付ける。
+static func summon_problem(skill: Dictionary) -> String:
+	if not skill.has("summon"):
+		return "" if skill.get("unit") is String else "兵種の配列は召喚の設定（summon）がある技だけで使えます"
+	var value: Variant = skill.summon
+	if not value is Dictionary:
+		return "召喚の設定は表で書いてください"
+	if summon_unit_ids(skill).is_empty():
+		return "呼ぶ兵種は兵種IDか、1〜%d 件の兵種IDの配列です" % SUMMON_UNIT_LIST_MAX
+	for key: Variant in value:
+		if not SUMMON_KEYS.has(key):
+			return "召喚の設定に知らない欄 %s があります" % str(key)
+	var side := String(value.get("side", "ally")) if value.get("side", "ally") is String else ""
+	if not SUMMON_SIDES.has(side):
+		return "side は ally・enemy・neutral のどれかです"
+	var squad := String(value.get("squad", "new")) if value.get("squad", "new") is String else ""
+	if not SUMMON_SQUADS.has(squad):
+		return "squad は new・join・new_player のどれかです"
+	if squad != "new" and side != "ally":
+		return "join・new_player は side が ally のときだけ使えます"
+	if value.has("vanish_with_caster") and not value.vanish_with_caster is bool:
+		return "vanish_with_caster は true か false です"
+	if value.has("seconds") and not _whole_within(value.seconds, 0, SUMMON_SECONDS_MAX):
+		return "seconds は 0〜%d の整数です" % SUMMON_SECONDS_MAX
+	if value.has("level"):
+		var level: Variant = value.level
+		if not level is Dictionary or level.size() != 1 \
+				or not (_whole_within(level.get("percent"), 1, 1000) or _whole_within(level.get("fixed"), 1, 99)):
+			return "level は {\"percent\": 1〜1000} か {\"fixed\": 1〜99} です"
+	var place := String(value.get("place", "caster")) if value.get("place", "caster") is String else ""
+	if not SUMMON_PLACES.has(place):
+		return "place は caster・target・person のどれかです"
+	if value.has("place_person") != (place == "person") \
+			or (value.has("place_person") and (not value.place_person is String or value.place_person.is_empty())):
+		return "place_person（人材ID）は place が person のときだけ書きます"
+	if value.has("follow"):
+		var follow: Variant = value.follow
+		if not follow is Dictionary or not ["caster", "person"].has(follow.get("to")) \
+				or not _within(follow.get("radius"), 1.0, SUMMON_FOLLOW_RADIUS_MAX):
+			return "follow は {\"to\": \"caster\" か \"person\", \"radius\": 1〜12} です"
+		for key: Variant in follow:
+			if not ["to", "radius", "person"].has(key):
+				return "follow に知らない欄 %s があります" % str(key)
+		if follow.has("person") != (follow.to == "person") \
+				or (follow.has("person") and (not follow.person is String or follow.person.is_empty())):
+			return "follow.person（人材ID）は to が person のときだけ書きます"
+	return ""
+
+
+# 欄 summon を、既定（★）を埋めた形にする（戦闘の係が読む）。
+static func summon_options(skill: Dictionary) -> Dictionary:
+	var value: Dictionary = skill.get("summon", {})
+	var options := {"units": summon_unit_ids(skill), "count": int(skill.get("count", 1)),
+		"squad": String(value.get("squad", "new")), "vanish_with_caster": bool(value.get("vanish_with_caster", true)),
+		"seconds": int(value.get("seconds", 0)), "level": (value.get("level", {"percent": 20}) as Dictionary).duplicate(),
+		"place": String(value.get("place", "caster")), "place_person": String(value.get("place_person", "")),
+		"side": String(value.get("side", "ally")), "alive_cap": int(skill.get("alive_cap", skill.get("count", 1)))}
+	if value.has("follow"):
+		options.follow = (value.follow as Dictionary).duplicate()
+	return options
 
 
 # 古い戦闘機能でも、対応している技は引き続き使う。
@@ -347,7 +434,7 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		"ally_buff":
 			return true
 		"summon_wave":
-			return value.get("unit") is String and not value.unit.strip_edges().is_empty() \
+			return summon_problem(value).is_empty() and not summon_unit_ids(value).is_empty() \
 				and _whole_within(value.get("count"), 1, SUMMON_COUNT_MAX) \
 				and _whole_within(value.get("alive_cap"), int(value.count), SUMMON_ALIVE_MAX) \
 				and _within(value.get("windup"), 0.01, 10.0)
@@ -1245,7 +1332,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		return copy
 	if skill.has("hooks"):
 		copy["hooks"] = (skill.hooks as Array).duplicate(true)
-	var summoned_type: Variant = type_index.get(skill.get("unit", ""), -1)
+	var summoned_type: Variant = type_index.get(summon_unit_ids(skill).front() if skill.kind == "summon_wave" \
+		and not summon_unit_ids(skill).is_empty() else "", -1)
 	if skill.kind == "summon_wave" and (not summoned_type is int or summoned_type < 0):
 		return copy
 	copy["range"] = Classic.reach_tiles(skill) if skill.kind == Classic.KIND else float(skill.reach)
@@ -1260,6 +1348,7 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("projectile_particles")
 	copy.erase("ground_particles")
 	copy.erase("summon_particles")
+	copy.erase("summon_options")
 	copy.erase("fixed_strike_particles")
 	copy.erase("area_burst_particles")
 	copy.erase("record_projectile_launch")
@@ -1358,6 +1447,11 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				copy["summon_particles"] = skill.summon_particles.duplicate(true)
 			copy["summon_wave"] = {"unit_type": summoned_type, "count": int(skill.count),
 				"alive_cap": int(skill.alive_cap), "windup": float(skill.windup)}
+			copy.erase("summon_options")
+			# 召喚の設定がある技（§1.2）：C++ は溜めの後に知らせだけを出し、出すのは戦闘の係（battle_summons.gd）。
+			if skill.has("summon"):
+				copy.summon_wave.deferred = true
+				copy["summon_options"] = summon_options(skill)
 		"fixed_strike":
 			if not skill.get("fixed_strike_particles", {}).is_empty():
 				copy["fixed_strike_particles"] = skill.fixed_strike_particles.duplicate(true)

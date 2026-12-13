@@ -20,6 +20,9 @@
 #   人材（#1721 段階Q4）：find_persons{...}・person_get(id, 欄)（"state" も）・person_units(id)・unit_distance_to(u, x, y)・
 #   battle_time_left()・配列の小関数（lua_list_lib。pick_random・random_int は戦闘の乱数）。どれも読むだけ。
 #   発動条件・周期・Luaで選ぶ・ギミックの開始条件の Lua には置かない。
+#   召喚（BATTLE-SUMMON-SKILLS §6、段階 S2）：summon_unit{...}。要求ではなくその場で出し、出た番号の配列を返す
+#   （同じ Lua の続きで watch などに渡せる）。後で Lua が誤りで止まっても出た召喚物は残る。1回の実行で4回・24体まで。
+#   戻る直前の Lua では使えない（戻るとユニットが消えるため）。
 #   ファイル・OS の関数は置かない。置くのは値だけを扱う基本の関数（ipairs など）だけ。
 extends RefCounted
 
@@ -66,6 +69,8 @@ local watch_requests, hook_info, hook_name_set, hook_skill
 local event_request
 -- 原作式の技（#1496）：この実行で作った部品の数・撃つ要求 {"fire", 部品の組か "技ID#部品名", at, target}。
 local shot_count, fire_requests
+-- 召喚（段階 S2）：この実行で summon_unit を呼んだ回数と出た体数。
+local summon_calls, summon_total
 local api = {}
 -- 値だけを扱う基本の関数（ファイル・OS・pcall は置かない）。
 for _, name in ipairs({"ipairs", "pairs", "next", "type", "tostring", "tonumber"}) do api[name] = _G[name] end
@@ -353,6 +358,41 @@ end
 function api.battle_time_left()
     if read == nil then return nil end
     return read("battle_time_left", 0, "")
+end
+
+-- 召喚（BATTLE-SUMMON-SKILLS §6、段階 S2）。欄の形をここで確かめ、値の範囲は戦闘側が確かめる。
+local SUMMON_UNIT_KEYS = {unit = true, count = true, squad = true, place = true, x = true, y = true, near = true,
+    follow = true, seconds = true, vanish_with_caster = true, level = true, side = true}
+local function summon_copy(value, key)
+    if type(value) ~= "table" then return value end
+    local out = {}
+    for k, v in pairs(value) do
+        if type(v) == "table" then error("summon_unit の " .. key .. " の中に表は書けません", 4) end
+        out[k] = v
+    end
+    return out
+end
+function api.summon_unit(spec)
+    if type(spec) ~= "table" then error("summon_unit には欄の表 {...} を渡してください", 2) end
+    if place == "rewind" then error("戻る直前の Lua では召喚できません", 2) end
+    local out = {}
+    for key, value in pairs(spec) do
+        if type(key) ~= "string" or not SUMMON_UNIT_KEYS[key] then
+            error("summon_unit に知らない欄 " .. tostring(key) .. " があります", 2)
+        end
+        out[key] = summon_copy(value, key)
+    end
+    if summon_calls >= 4 then error("1回の実行で summon_unit を呼べるのは4回までです", 2) end
+    summon_calls = summon_calls + 1
+    if read == nil or attacker == nil then return {} end
+    out.room = 24 - summon_total
+    local result = read("summon_unit", attacker, out)
+    if type(result) == "string" then error(result, 2) end
+    if type(result) ~= "table" then return {} end
+    local copy = {}
+    for i = 1, #result do copy[i] = result[i] end
+    summon_total = summon_total + #copy
+    return copy
 end
 
 -- 時限の印（#1468 段階B）。時刻は C++ の刻み（巻き戻しで戻る時計）。要求は Lua の後に書いた順に適用する。
@@ -819,6 +859,7 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     damage, tick, requested, removing, rewind_holder_req = hit_damage, battle_tick, nil, false, false
     event_request = nil
     shot_count, fire_requests = 0, {}
+    summon_calls, summon_total = 0, 0
     seal_requests, hp_requests, watch_requests = {}, {}, {}
     attacker, target, read, exp_requests, status_requests = hit_attacker, hit_target, lookup, {}, {}
     context = type(context) == "table" and context or {}

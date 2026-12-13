@@ -197,6 +197,8 @@ const EXAMPLES := [
 		'local left = timer_left(hit_target(), "fuse")\nreturn left ~= nil and left <= 30'],
 	["hit", "timer_now()", "今の戦闘の刻みです（時を戻すと戻る時計。戻る直前の Lua ではまだ戻る前の値）。timer_set の時刻を決めるのに使います。",
 		'timer_set(hit_attacker(), "again", timer_now() + 30)'],
+	["hit", "summon_unit{...}", "技を使った人（hit_attacker）が兵種を呼びます。要求ではなくその場で出し、出た番号の配列を出た順に返します（同じ Lua の続きで使えます。後で Lua が誤りで止まっても出た召喚物は残ります）。欄は unit（兵種ID か兵種IDの配列。並べた順にそれぞれ count 体）・count（1〜12）・squad（new・join・new_player）・place（caster・point と x・y・near とユニット番号）・follow = {unit = 番号, radius = 1〜12}（そのユニットから離れない）・seconds（0は消えない）・vanish_with_caster（使い手が倒れたら消える。省略は true）・level = {percent = 20} か {fixed = 5}・side（ally・enemy・neutral）。1回の実行で4回・24体まで、使い手ごとに同時に24体まで。戻る直前の Lua では使えません。",
+		'local ids = summon_unit{unit = "soldier", count = 2, seconds = 10}\nfor _, u in ipairs(ids) do\n    status_apply(u, "morale_up")\nend'],
 	["hit", "skill_seal(u)", "u の技を封じます。封じられた人は攻撃（技を持たない人の通常の近接攻撃・射撃も含む）・回復・補助の技を出さず、倒れたときの技も出しません。歩くことはできます。回数は数えず、時間でも切れません（外すのは skill_unseal。時間で外したいときは印と組み合わせます）。倒れた人にも付けられ、巻き戻しでも戻りません。Lua が終わったあと書いた順に適用します。",
 		"skill_seal(hit_target())"],
 	["hit", "skill_unseal(u)", "u の封印を外します。2回封じていても1回で外れます。封じていなければ何もしません。",
