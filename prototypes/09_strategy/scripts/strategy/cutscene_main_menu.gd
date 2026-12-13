@@ -1,6 +1,7 @@
 # AviUtl2 2.1.21a のメニュー順。履歴やPC固有の項目はコピーしない。
 extends HBoxContainer
 
+const RangeCut := preload("cutscene_range_cut.gd")
 const Alignment := preload("cutscene_band_alignment.gd")
 const LengthDialog := preload("cutscene_length_dialog.gd")
 
@@ -64,6 +65,8 @@ func setup(editor: Control) -> void:
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
 		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
 	}
+	for label: String in RangeCut.COMMANDS:
+		actions[label] = RangeCut.apply.bind(board, label)
 	for label: String in Alignment.COMMANDS:
 		actions[label] = Alignment.apply.bind(board, label)
 	for label: String in ObjectSelection.COMMANDS:
@@ -149,6 +152,8 @@ func _available(command: String) -> bool:
 		return false
 	if command == ANCHOR_LOCK or SWITCHES.has(command):
 		return board._has_preview_anchor(board._current().get("kind", ""))
+	if RangeCut.COMMANDS.has(command):
+		return RangeCut.available(board)
 	if Alignment.COMMANDS.has(command):
 		return board._command_band_ids(false).size() > 1
 	if ObjectSelection.COMMANDS.has(command):
