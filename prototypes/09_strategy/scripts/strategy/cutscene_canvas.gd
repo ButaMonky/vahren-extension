@@ -535,7 +535,9 @@ func _layer_depths(pose: Dictionary) -> Dictionary:
 	var order: Array = pose.get("order", [])
 	# クリッピングする組は1つの描画単位にまとめるため、帯ごとに重なり順を持たせる。
 	# 背景・テキスト・窓に合成モードがあるときも、帯ごとの描き手に分けて材質を付ける。
-	if not pose.gpu_particles.is_empty() or not _upper_runs.is_empty() or _uses_painter_blend(pose):
+	# カメラ制御で奥行きの順に並べ直したときも、帯ごとの重なり順を使う。
+	if not pose.gpu_particles.is_empty() or not _upper_runs.is_empty() or _uses_painter_blend(pose) \
+			or pose.get("camera_sorted", false):
 		var depths := {}
 		for index in order.size():
 			depths[order[index].id] = index + 1
