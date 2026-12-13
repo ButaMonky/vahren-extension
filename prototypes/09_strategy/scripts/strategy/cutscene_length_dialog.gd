@@ -6,6 +6,7 @@ const UiFont := preload("cutscene_ui_font.gd")
 const EPS := 0.000001
 var board: Control
 var track: Dictionary
+var _ids: Dictionary
 var interval := false
 var first := 0.0
 var last := 0.0
@@ -19,7 +20,11 @@ static func show_for(editor: Control, owner_control: Control, section := false) 
 	var current: Dictionary = editor._current()
 	if current.is_empty() or current.get("locked", false) or editor._timeline._points.dragging():
 		return
+	var ids: Dictionary = {current.id: true} if section else editor._command_band_ids(false)
+	if ids.is_empty() or editor.BandGroups.protected_group(editor.shot, ids):
+		return
 	var dialog := new()
+	dialog._ids = ids.duplicate()
 	dialog.board = editor
 	dialog.track = current
 	dialog.interval = section
@@ -120,13 +125,13 @@ func _input_length(text: String, by_frame: bool) -> void:
 	var count := value.to_float() if valid else 0.0
 	if not by_frame:
 		count *= board.MARKER_FPS
-	valid = is_finite(count) and count >= 0.5 and count <= float(board.shot.duration) * board.MARKER_FPS + EPS
+	valid = is_finite(count) and count >= 0.5 and count <= (2147483647.0 if _ids.size() > 1 else float(board.shot.duration) * board.MARKER_FPS + EPS)
 	_length = roundf(count) / board.MARKER_FPS if valid else 0.0
 	if by_frame:
 		seconds.text = String.num(_length, 6).trim_suffix(".0") if valid else ""
 	else:
 		frames.text = str(roundi(count)) if valid else ""
-	ok.disabled = not valid or not is_finite(_end_position())
+	ok.disabled = not valid or (_ids.size() == 1 and not is_finite(_end_position()))
 	ok.tooltip_text = "指定した長さでは範囲に収まりません。" if ok.disabled else ""
 
 
@@ -141,6 +146,11 @@ func _end_position() -> float:
 func _submit() -> void:
 	if not visible or ok.disabled:
 		return
+	if not interval and board._command_band_ids(false) != _ids:
+		return
+	if _ids.size() > 1:
+		_submit_many()
+		return
 	var end := _end_position()
 	if not is_finite(end):
 		return
@@ -154,6 +164,53 @@ func _submit() -> void:
 				if origin + float(offsets[i]) >= last - EPS:
 					offsets[i] += shift
 		board._apply_track_edge(track, "end", end)
+		board._rebuild()
+		board._changed(title, before)
+	_dismiss()
+
+
+# 開始位置は固定。後ろから走査して、選択外も含む次の帯までの余白を段ごとに求める。
+func _submit_many() -> void:
+	if not is_same(board._current(), track) or board.BandGroups.protected_group(board.shot, _ids):
+		return
+	var draft: Dictionary = board.shot.duplicate()
+	var tracks: Array = board.shot.tracks.duplicate()
+	draft.tracks = tracks
+	var order := range(tracks.size())
+	order.sort_custom(func(a: int, b: int) -> bool: return tracks[a].start > tracks[b].start)
+	var layers := {}
+	var splits := {}
+	var changed := false
+	for i: int in order:
+		var item: Dictionary = tracks[i]
+		var start := float(item.start)
+		var layer: int = board.Layers.layer_of(item)
+		var split: String = item.get("split_group", item.id)
+		if _ids.has(item.id):
+			var minimum: float = board._aligned_minimum(item)
+			var end := start + maxf(_length, minimum)
+			# 1.2 - 1.0 が 0.2 を割る場合などは最終キーを範囲内に残す。
+			if end - start < minimum:
+				end = minf(item.end, end + maxf(1.0, item.end) * 2.220446049250313e-16)
+			if item.has("layer"):
+				end = minf(end, layers.get(layer, INF))
+			if item.has("split_group"):
+				end = minf(end, splits.get(split, INF))
+			if absf(end - item.end) > EPS:
+				tracks[i] = item.duplicate()
+				board._apply_track_edge(tracks[i], "end", end)
+				draft.duration = maxf(draft.duration, end)
+				changed = true
+		layers[layer] = start
+		splits[split] = start
+	if changed:
+		var problem := Cuts.validate(draft)
+		if not problem.is_empty():
+			ok.tooltip_text = problem
+			return
+		var before: Dictionary = board._edit_view()
+		board.shot.tracks = tracks
+		board.shot.duration = draft.duration
 		board._rebuild()
 		board._changed(title, before)
 	_dismiss()
