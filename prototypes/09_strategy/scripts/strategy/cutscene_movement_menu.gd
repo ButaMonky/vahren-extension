@@ -4,13 +4,19 @@ extends PopupMenu
 const Motion := preload("cutscene_motion.gd")
 const Cuts := preload("cutscene_sample.gd")
 const MenuOrder := preload("cutscene_menu_order.gd")
+const Refs := preload("cutscene_reference.gd")
+const FieldDialog := preload("cutscene_field_dialog.gd")
+const Alias := preload("cutscene_alias.gd")
+# 移動方法のエイリアスの項目番号。元の項目の番号と重ならない値から振る。
+const ALIAS_ID := 1000
+const REFERENCE_HINT := "例：above.X + 100（上の段の物の X に 100 を足す）。$ は自分の項目、layer2.X は 2段目の物の X。関数は @max(X, 0) のように @ を付けます。空にすると参照式を外します。"
 const AXES := ["x", "y", "z"]
 const ITEMS := [
 	["移動無し", "fixed"], ["直線移動", "linear"], ["直線移動(時間制御)", "curve"],
 	["直線移動(回転)", "linear_rot"], ["補間移動", "spline"], ["補間移動(時間制御)", "spline_curve"],
 	["補間移動(回転)", "spline_rot"], ["ランダム移動", "random"], ["瞬間移動", "step"],
 	["移動量指定", "rate"], ["反復移動", "repeat"], ["回転", "rotate"],
-	["グループ化 [X,Y,Z]", "group"], ["参照式", ""], ["エイリアスを作成", ""],
+	["グループ化 [X,Y,Z]", "group"], ["参照式", "reference"], ["エイリアスを作成", "alias"],
 ]
 
 var board: Variant
@@ -68,15 +74,44 @@ func setup(editor: Control, property: String) -> void:
 		var action: String = ITEMS[i][1]
 		if action == "group" and prop not in AXES:
 			continue
-		if not action.is_empty():
+		if not action.is_empty() and action != "alias":
 			add_check_item(ITEMS[i][0], i)
 			set_item_checked(item_count - 1, grouped if action == "group" else method == action)
 		else:
 			add_item(ITEMS[i][0], i)
 		var single := action == "group" and not can_group
+		if action == "reference":
+			# 参照式を付けている項目には印を付ける。
+			set_item_checked(item_count - 1, source.get(Refs.FIELD, {}).has(prop))
+			single = not Refs.can_use(source, prop)
 		set_item_disabled(item_count - 1, locked or action.is_empty() or single)
 	MenuOrder.arrange(self, "movement")
+	if not locked:
+		_add_aliases()
 	id_pressed.connect(_choose)
+
+
+# 作った移動方法のエイリアスを最後に並べる。ラベルは階層（\ で区切ると多階層）。
+# 【未確認】AviUtl2 で一覧のどこに並ぶかは実機で未確認。
+func _add_aliases() -> void:
+	var list := Alias.entries(Alias.TRACK)
+	if list.is_empty():
+		return
+	add_separator()
+	var folders := {}
+	for i in list.size():
+		var parent: PopupMenu = self
+		var path := ""
+		for part: String in String(list[i].label).split("\\", false):
+			path += "\\" + part
+			if not folders.has(path):
+				var child := PopupMenu.new()
+				child.id_pressed.connect(func(id: int) -> void: id_pressed.emit(id))
+				parent.add_submenu_node_item(part, child)
+				folders[path] = child
+			parent = folders[path]
+		parent.add_item(list[i].name, ALIAS_ID + i)
+		parent.set_item_metadata(parent.item_count - 1, list[i].path)
 
 
 func _choose(id: int) -> void:
@@ -85,10 +120,55 @@ func _choose(id: int) -> void:
 		return
 	if not is_same(board._current(), source) or source.get("locked", false):
 		return
+	if id >= ALIAS_ID:
+		_use_alias(String(MenuOrder.metadata(self, id)))
+		return
 	var method: String = ITEMS[id][1]
+	if method == "reference":
+		open_reference(board, source, prop)
+		return
+	if method == "alias":
+		_create_alias()
+		return
 	if method == "group":
 		board._movement_groups[source.id] = not grouped
 		return
+	_set_method_all(method)
+
+
+# 今の区間の移動方法と設定を、移動方法のエイリアスとして書く。
+func _create_alias() -> void:
+	var keys: Array = source.get("keys", {}).get(prop, [])
+	var method := "fixed"
+	var settings: Variant = null
+	if not keys.is_empty():
+		var key: Array = keys[interval(keys, board._key_time(source))]
+		method = Motion._method(key)
+		if key.size() >= 4:
+			settings = key[3].duplicate(true) if key[3] is Dictionary or key[3] is Array else key[3]
+	var reserved := {}
+	for item: Array in ITEMS:
+		reserved[item[0]] = true
+	Alias.open_dialog(board, Alias.TRACK, reserved, Alias.save_track.bind(method, settings, reserved), "", Alias.TRACK_LABEL)
+
+
+# 移動方法のエイリアスを今の項目に使う。読めない・この項目に使えない設定なら何もしない。
+func _use_alias(path: String) -> void:
+	var stored := Alias.load_track(path)
+	var method: String = stored.get("method", "")
+	var settings: Variant = stored.get("settings")
+	var usable := method == "fixed" or (method in Motion.METHODS and method not in ["in", "out", "inout", "ignore_mid"])
+	if usable and settings != null:
+		usable = method in Motion.WITH_SETTINGS + ["linear_rot", "spline_rot"] and Motion.valid_settings(method, settings).is_empty()
+	elif usable and method in Motion.ENDLESS:
+		usable = false
+	if not usable:
+		board._show_track_status("エイリアスの読み込みに失敗しました。")
+		return
+	_set_method_all(method, settings)
+
+
+func _set_method_all(method: String, settings: Variant = null) -> void:
 	var channels: Dictionary = Cuts.channels_for(source)
 	for target in targets:
 		if not channels.has(target):
@@ -100,6 +180,11 @@ func _choose(id: int) -> void:
 		board._movement_groups[source.id] = true
 	for target in targets:
 		_apply(target, method, channels[target], at)
+		var moved: Array = source.get("keys", {}).get(target, [])
+		if settings != null and not moved.is_empty():
+			var key: Array = moved[interval(moved, at)]
+			key.resize(4)
+			key[3] = settings.duplicate(true) if settings is Dictionary or settings is Array else settings
 	board.channel = prop
 	board._key_selection.clear()
 	var lane: Array = source.get("keys", {}).get(prop, [])
@@ -108,6 +193,39 @@ func _choose(id: int) -> void:
 	board._changed("移動方法を変更", before)
 	if method == "curve" and board._curve_panel.auto_open:
 		board._panel_layout._set_open("curve", true)
+
+
+# 参照式の入力窓。OK で帯の ref_expr に書き、空なら外す。履歴には一度だけ積む。
+static func open_reference(editor: Control, track: Dictionary, property: String) -> Window:
+	var dialog := FieldDialog.new()
+	dialog.name = &"StoryReferenceDialog"
+	var current: String = track.get(Refs.FIELD, {}).get(property, "")
+	dialog.open(editor, "参照式", [["参照式", current]], _set_reference.bind(editor, track, property), REFERENCE_HINT)
+	return dialog
+
+
+static func _set_reference(values: Array[String], editor: Control, track: Dictionary, property: String) -> String:
+	if not is_same(editor._current(), track) or track.get("locked", false):
+		return ""
+	var text := values[0]
+	if not text.is_empty():
+		var reason := Refs.check(editor.shot, track, text)
+		if not reason.is_empty():
+			return reason
+	var formulas: Dictionary = track.get(Refs.FIELD, {})
+	if formulas.get(property, "") == text:
+		return ""
+	editor._finish_current_gesture()
+	var before: Dictionary = editor._edit_view()
+	if text.is_empty():
+		formulas.erase(property)
+		if formulas.is_empty():
+			track.erase(Refs.FIELD)
+	else:
+		track.get_or_add(Refs.FIELD, {})[property] = text
+	editor._rebuild()
+	editor._changed("参照式を変更", before)
+	return ""
 
 
 func _apply(target: String, method: String, fallback: Variant, at: float) -> void:

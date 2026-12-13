@@ -91,8 +91,8 @@ func _run() -> void:
 	_check(nested != null and folder.get_item_index(5) >= 0, "補間\\詳細 は2段の階層")
 	_check(nested != null and nested.get_item_text(0) == "補間移動" and nested.get_item_id(0) == 4, "2段目に補間移動")
 	_check(menu.is_item_checked(texts.find("移動無し")) and menu.is_item_checked(texts.find("グループ化 [X,Y,Z]")), "チェック状態を保つ")
-	# 移動方法4種がつながったので、まだ未接続の「参照式」で無効のままを確かめる。
-	_check(menu.is_item_disabled(texts.find("参照式")) and not folder.is_item_disabled(folder.get_item_index(5)), "未接続の項目は無効のまま、つながった項目は有効")
+	# 参照式もつながったので、並べ替えた後も有効なままを確かめる。
+	_check(not menu.is_item_disabled(texts.find("参照式")) and not folder.is_item_disabled(folder.get_item_index(5)), "並べ替えた後もつながった項目は有効")
 	# 階層内の項目を選んでも移動方法が変わる。
 	nested.id_pressed.emit(4)
 	menu.hide()
