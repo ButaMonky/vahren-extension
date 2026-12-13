@@ -52,7 +52,7 @@ func _run() -> void:
 	row.play.pressed.emit()
 	_check(board._playing, "再生")
 	row.find_child("StoryPreviewStop", true, false).pressed.emit()
-	_check(not board._playing and is_zero_approx(board.time) and is_zero_approx(row.scrub.value), "停止は先頭へ")
+	_check(not board._playing and is_equal_approx(board.time, 1.25) and is_equal_approx(row.scrub.value, 1.25), "停止は再生開始位置へ")
 	var width: float = row.play.size.x
 	row.play.text = "続ける"
 	await _settle()

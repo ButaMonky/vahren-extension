@@ -22,6 +22,9 @@ func _run() -> void:
 	var project: Dictionary = Loader.load_json("res://data/strategy/city_workshop.json")
 	work.edit_shot(project.events[0].nodes[0].shot, project, "intro", "opening")
 	await _settle()
+	var menu := work.find_child("StoryMainMenu", true, false)
+	menu.actions["補助操作バーを表示"].call()
+	await _settle()
 	var previous := work.find_child("StoryFramePrevious", true, false) as Button
 	var next := work.find_child("StoryFrameNext", true, false) as Button
 	var add := work.find_child("StoryToolbarAddKey", true, false) as Button
@@ -63,14 +66,14 @@ func _exercise(work, previous: Button, next: Button, add: Button, key_toggle: Bu
 	_key(KEY_PAGEUP)
 	await _settle()
 	_check(is_zero_approx(work.time), "タイムラインのPage Upで1コマ戻る")
-	# #1214：タイムラインを選んだまま Space で再生・一時停止。
+	# タイムラインを選んだまま Space で再生・停止。
 	_key(KEY_SPACE)
 	await _settle()
 	_check(work._playing, "タイムラインのSpaceで再生を始める")
 	_check(work._play.tooltip_text.contains("Space"), "再生ボタンの説明にSpaceの案内がある")
 	_key(KEY_SPACE)
 	await _settle()
-	_check(not work._playing, "もう一度Spaceで一時停止する")
+	_check(not work._playing, "もう一度Spaceで停止する")
 	work.seek(0.0)
 	work._select_display(1)
 	await _settle()

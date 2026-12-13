@@ -5,6 +5,7 @@ var board: Variant
 var scrub := HSlider.new()
 var clock := Label.new()
 var play: Button
+var stop: Button
 var previous: Button
 var next: Button
 var back: Button
@@ -33,7 +34,9 @@ func setup(editor: Control) -> void:
 	scrub.value_changed.connect(_seek)
 	add_child(scrub)
 	play = _key("▶", "再生", board._toggle)
-	_key("■", "停止して先頭へ", _stop).name = &"StoryPreviewStop"
+	stop = _key("■", "停止して再生開始位置へ", _stop)
+	stop.name = &"StoryPreviewStop"
+	stop.disabled = true
 	previous = _key("◀Ⅰ", "前のコマ", board._step_timeline_frame.bind(-1))
 	previous.name = &"StoryFramePrevious"
 	next = _key("Ⅰ▶", "次のコマ", board._step_timeline_frame.bind(1))
@@ -157,11 +160,8 @@ func _seek(at: float) -> void:
 		board.seek(at)
 
 
-# シーン再生と同じく停止では位置も戻す。
 func _stop() -> void:
-	if not board.shot.is_empty():
-		board.pause()
-		board.seek(0.0)
+	board._stop_preview()
 
 
 # 再生時間の変更を反映した末尾へ移る。
@@ -171,6 +171,7 @@ func _end() -> void:
 
 # 再生による位置変更はユーザー入力として扱わない。
 func sync_time(at: float, duration: float) -> void:
+	stop.disabled = board._play_start < 0.0
 	var ticks := floori(at * 100.0 + 0.00001)
 	clock.text = "%02d:%02d:%02d.%02d" % [floori(ticks / 360000.0), floori(ticks / 6000.0) % 60, floori(ticks / 100.0) % 60, ticks % 100]
 	scrub.set_block_signals(true)

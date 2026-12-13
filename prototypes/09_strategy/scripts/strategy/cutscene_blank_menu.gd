@@ -8,6 +8,7 @@ const MENU := "res://scripts/strategy/cutscene_blank_menu.json"
 const MEDIA := "メディアオブジェクトを追加"
 const FILTER := "フィルタオブジェクトを追加"
 const OPTIONS := "オプション"
+const CLICK := "プレビュー再生をクリックで停止"
 const SWITCHES := {
 	"グリッド(BPM)の表示": "show_tempo",
 	"シングルクリックでオブジェクトをフォーカス(レイヤー)": "focus_on_click",
@@ -78,8 +79,17 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 		if entry is Array:
 			var child := PopupMenu.new()
 			var branch := label if parent.is_empty() else parent
-			_fill(child, entry[1], branch, board, layer, at, can_place)
+			if label == CLICK:
+				for mode in entry[1].size():
+					child.add_radio_check_item(entry[1][mode])
+					child.set_item_checked(mode, mode == board._timeline.preview_click)
+				child.index_pressed.connect(_preview_click.bind(board._timeline))
+			else:
+				_fill(child, entry[1], branch, board, layer, at, can_place)
 			menu.add_submenu_node_item(label, child)
+			if label == CLICK:
+				menu.set_item_as_checkable(index, true)
+				menu.set_item_checked(index, true)
 			if label == "オブジェクト選択":
 				menu.set_item_disabled(index, not Selection.available(board, Selection.Mode.ALL))
 			continue
@@ -109,6 +119,10 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 		if action.is_valid():
 			menu.set_item_metadata(index, action)
 	menu.index_pressed.connect(_activate.bind(menu))
+
+
+static func _preview_click(index: int, line: Control) -> void:
+	line.preview_click = index
 
 
 static func _activate(index: int, menu: PopupMenu) -> void:
