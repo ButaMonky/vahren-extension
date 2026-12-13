@@ -820,7 +820,8 @@ int Battle::nearest_enemy(const Unit &u, float r) const {
 			while (i >= 0) {
 				const Unit &o = units[i];
 				if (o.team != u.team && (!needs_live_target || o.alive) && (!o.fixed || o.auto_target || ordered_target(u, o))
-						&& (o.fixed || o.fly || !melee_walker(u) || same_region(u, o))) {
+						&& (o.fixed || o.fly || !melee_walker(u) || same_region(u, o))
+						&& !untargetable(o) && leash_allows(u, o)) {
 					float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
 					if (d < best_d || (d == best_d && best >= 0 && o.id < best)) {
 						best_d = d;
@@ -856,9 +857,11 @@ void Battle::update_squad(Squad &sq) {
 	if (leader.fixed) {
 		return;   // 建物の部隊は何もしない
 	}
+	sq.leash_returning = false;
+	if (sq.leash_unit >= 0 && update_leash(sq, leader)) return;
 	if (sq.follow_target >= 0 && update_follow(sq, leader)) return;
 	// CPU の部隊は、ときどき一番近い敵の部隊を選び直す
-	if (auto_team[sq.team] && !sq.manual && !sq.hold && (tick + sq.id * 7) % 60 == 1) {
+	if (cpu_drives(sq) && !sq.manual && !sq.hold && (tick + sq.id * 7) % 60 == 1) {
 		int best = -1;
 		float best_d = 1e30f;
 		for (const Squad &o : squads) {
@@ -868,6 +871,9 @@ void Battle::update_squad(Squad &sq) {
 			const Unit &ol = units[o.leader];
 			if (ol.fixed && !ol.auto_target) {
 				continue;   // 狙わない建物
+			}
+			if (untargetable(ol) || (sq.leash_unit >= 0 && !leash_allows(leader, ol))) {
+				continue;   // 狙われない隊長・つないだ範囲の外（召喚 SA）
 			}
 			if (melee_walker(leader) && !ol.fixed && !ol.fly && !same_region(leader, ol)) {
 				continue;   // 歩いて行けない所にいる部隊は選ばない
@@ -889,7 +895,7 @@ void Battle::update_squad(Squad &sq) {
 		if (sq.target_squad < 0 || !squads[sq.target_squad].alive) {
 			sq.order = ORDER_NONE;
 			sq.has_arrive_facing = false;
-			if (auto_team[sq.team]) {
+			if (cpu_drives(sq)) {
 				sq.manual = false;
 			}
 			sq.path.clear();
@@ -1295,7 +1301,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		Unit *target = order->target < 0 ? nullptr : &units[order->target];
 		const Vec2 point = target ? target->pos : order->point;
 		const float step = u.fly || chosen.ranged ? 0.0f : chosen.fixed_strike.lunge_distance;
-		const bool in_reach = target ? target->alive && target->team != u.team &&
+		const bool in_reach = target ? target->alive && target->team != u.team && !untargetable(*target) &&
 				can_attack(u, *target, step, false, order->profile) : can_aim_at(u, point, order->profile);
 		if (skill_ready(u, order->profile) && in_reach && casts.permits(u, target, tick, order->profile)) {
 			const Vec2 delta = point - u.pos;
@@ -1350,13 +1356,13 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 			return;
 		}
 		// 追従中は射程外の別の敵へ部隊を引っぱらない。
-		if (!t.ranged && sq.follow_target < 0) {
+		if (!t.ranged && sq.follow_target < 0 && !sq.leash_returning) {
 			if (u.fly || std::abs(u.h - o.h) <= rules.melee_max_height_diff) {
 				move_to(u, o.pos, 1.0f);
 				return;
 			}
 			// 高低差が大きいときは部隊の道探しに任せ、階段へ回り込む。
-			if (auto_team[sq.team] && !sq.manual && !sq.hold && o.squad >= 0 && squads[o.squad].alive
+			if (cpu_drives(sq) && !sq.manual && !sq.hold && o.squad >= 0 && squads[o.squad].alive
 					&& (sq.order != ORDER_ATTACK || sq.target_squad != o.squad)) {
 				sq.order = ORDER_ATTACK;
 				sq.has_arrive_facing = false;
@@ -2542,7 +2548,7 @@ int Battle::add_target_mark(const TargetMark &m) {
 bool Battle::set_unit_type_target(int type, const TargetSpec &spec) {
 	if (type < 0 || type >= (int)types.size() || !spec.valid()) return false;
 	TargetSpec copy = spec;
-	for (std::vector<int> *list : {&copy.persons, &copy.types}) {
+	for (std::vector<int> *list : {&copy.persons, &copy.types, &copy.origins}) {
 		std::sort(list->begin(), list->end());
 		list->erase(std::unique(list->begin(), list->end()), list->end());
 	}
@@ -2637,6 +2643,13 @@ void Battle::select_targets(const Unit &caster, int profile, const TargetSpec &s
 	if (spec.shape == TS_AREA && area == nullptr) return;
 	const TargetMark *filter = spec.in_area == -1 ? nullptr : rect_mark(spec.in_area);
 	if (spec.in_area != -1 && filter == nullptr) return;
+	int same_origin = -1;
+	if (spec.same_origin_of != -1) {
+		// 同じ人物の絞り込み：番号が無い・その人に元の人材が無いなら誰も選ばない。
+		if (spec.same_origin_of < 0 || spec.same_origin_of >= (int)units.size()) return;
+		same_origin = units[spec.same_origin_of].origin;
+		if (same_origin < 0) return;
+	}
 	const bool fan_limited = spec.shape == TS_FAN && spec.angle < 360;
 	const float cos_half = fan_limited ? std::cos(spec.angle * 0.5f * 3.14159265358979f / 180.0f) : -1.0f;
 	for (const Unit &u : units) {
@@ -2645,6 +2658,9 @@ void Battle::select_targets(const Unit &caster, int profile, const TargetSpec &s
 		if (spec.side == SIDE_ALLY && u.team != caster.team) continue;
 		// 敵を選ぶときの味方の巻き込みは技の friendly_fire（splash_hits と同じ規則）。
 		if (spec.side == SIDE_ENEMY && u.team == caster.team && !splash_hits(caster, u, profile)) continue;
+		if (u.team != caster.team && untargetable(u)) continue;   // 狙われない（召喚 SA）：相手の陣営からは選ばない
+		if (!spec.origins.empty() && (u.origin < 0 || !std::binary_search(spec.origins.begin(), spec.origins.end(), u.origin))) continue;
+		if (same_origin >= 0 && (u.origin != same_origin || u.id == spec.same_origin_of)) continue;
 		if (!target_role_ok(u, spec.roles)) continue;
 		if (!spec.persons.empty() && (u.person < 0 || !std::binary_search(spec.persons.begin(), spec.persons.end(), u.person))) continue;
 		if (!spec.types.empty() && !std::binary_search(spec.types.begin(), spec.types.end(), u.type)) continue;
@@ -2750,6 +2766,7 @@ std::vector<int> Battle::select_for_script(int caster, const TargetSpec &spec) {
 	TargetSpec sorted = spec;
 	std::sort(sorted.persons.begin(), sorted.persons.end());
 	std::sort(sorted.types.begin(), sorted.types.end());
+	std::sort(sorted.origins.begin(), sorted.origins.end());
 	const Unit &u = units[caster];
 	Vec2 center;
 	if (!target_base_point(u, sorted, center)) return out;
@@ -2804,8 +2821,21 @@ void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHand
 
 // 呼び出す場所は近い四角い輪から行・列の順に見て、地面のないマスと体が重なる場所を避ける。
 std::vector<Vec2> Battle::summon_positions(const Unit &source, const UnitType &child, int count) const {
+	std::vector<std::pair<Vec2, float>> found;
+	summon_spots(source.pos, source.team, child, count, found);
 	std::vector<Vec2> spots;
-	const int cx = (int)std::floor(source.pos.x), cy = (int)std::floor(source.pos.y);
+	spots.reserve(found.size());
+	for (const auto &spot : found) spots.push_back(spot.first);
+	return spots;
+}
+
+// center のまわりで探す（召喚 SA で中心を使い手以外にできるように分けた。探し方は前と同じ）。
+// 先に決めた場所とは、半径の和より近いと重なりとみなす（同じ型どうしなら前と同じ 2×半径）。
+int Battle::summon_spots(Vec2 center, int team, const UnitType &child, int count,
+		std::vector<std::pair<Vec2, float>> &spots) const {
+	int added = 0;
+	if (count <= 0) return 0;
+	const int cx = (int)std::floor(center.x), cy = (int)std::floor(center.y);
 	const int mt = child.fly ? 1 : (layer(child.mt) != nullptr ? child.mt : 0);
 	for (int ring = 1; ring <= 3; ring++) {
 		for (int y = std::max(0, cy - ring); y <= std::min(H - 1, cy + ring); y++) {
@@ -2815,7 +2845,7 @@ std::vector<Vec2> Battle::summon_positions(const Unit &source, const UnitType &c
 				}
 				const int cell = y * W + x;
 				if (walk[cell] == 2 || !walkable(cell, mt) ||
-						(!child.fly && cell < (int)gate_team.size() && gate_team[cell] >= 0 && gate_team[cell] != source.team)) {
+						(!child.fly && cell < (int)gate_team.size() && gate_team[cell] >= 0 && gate_team[cell] != team)) {
 					continue;
 				}
 				const Vec2 p(x + 0.5f, y + 0.5f);
@@ -2823,19 +2853,20 @@ std::vector<Vec2> Battle::summon_positions(const Unit &source, const UnitType &c
 					const float radius = u.radius + child.radius;
 					return u.alive && (u.pos - p).length_sq() < radius * radius;
 				});
-				if (occupied || std::any_of(spots.begin(), spots.end(), [&](Vec2 spot) {
-						return (spot - p).length_sq() < 4 * child.radius * child.radius;
+				if (occupied || std::any_of(spots.begin(), spots.end(), [&](const std::pair<Vec2, float> &spot) {
+						const float radius = spot.second + child.radius;
+						return (spot.first - p).length_sq() < radius * radius;
 					})) {
 					continue;
 				}
-				spots.push_back(p);
-				if ((int)spots.size() == count) {
-					return spots;
+				spots.push_back({p, child.radius});
+				if (++added == count) {
+					return added;
 				}
 			}
 		}
 	}
-	return spots;
+	return added;
 }
 
 // 全員が動き終わってから番号順に部隊を加える。出た兵は次の刻みから行動する。
@@ -2851,6 +2882,15 @@ void Battle::resolve_summon_waves() {
 		const int profile = source.summon_profile;
 		const SummonWave &wave = types[profile < 0 ? source.type : profile].summon_wave;
 		source.summon_profile = -1;
+		if (wave.deferred) {
+			// 召喚 SA：出すのは GDScript（summon_units）。数の計算もそちらで行う。
+			Event due;
+			due.type = EV_SUMMON_DUE;
+			due.a = source.id;
+			due.cast_profile = profile < 0 ? source.type : profile;
+			events.push_back(due);
+			continue;
+		}
 		const int count = std::min(wave.count, wave.alive_cap - source.summon_alive);
 		if (count <= 0 || wave.unit_type >= (int)types.size()) {
 			continue;
@@ -3264,6 +3304,152 @@ bool Battle::set_effect_def_endure(int def, bool on) {
 	if (def < 0 || def >= (int)effect_defs.size()) return false;
 	effect_defs[def].endure = on;
 	return true;
+}
+
+bool Battle::set_effect_def_untargetable(int def, bool on) {
+	if (def < 0 || def >= (int)effect_defs.size()) return false;
+	effect_defs[def].untargetable = on;
+	has_untargetable_defs = std::any_of(effect_defs.begin(), effect_defs.end(), [](const EffectDef &d) { return d.untargetable; });
+	return true;
+}
+
+// ---- 召喚 SA（BATTLE-SUMMON-SKILLS.md §7） ----
+bool Battle::untargetable(const Unit &u) const {
+	if (!has_untargetable_defs) return false;
+	for (const ActiveEffect &a : u.active) {
+		if (a.stacks > 0 && a.def >= 0 && a.def < (int)effect_defs.size() && effect_defs[a.def].untargetable) return true;
+	}
+	return false;
+}
+
+bool Battle::leash_allows(const Unit &u, const Unit &o) const {
+	if (u.squad < 0 || u.squad >= (int)squads.size()) return true;
+	const Squad &sq = squads[u.squad];
+	if (sq.leash_unit < 0 || sq.leash_unit >= (int)units.size() || !units[sq.leash_unit].alive) return true;
+	const UnitType &t = types[u.type];
+	const float reach = std::max(0.0f, t.reach + u.m_range);
+	const float limit = sq.leash_radius + reach + o.radius;
+	return (o.pos - units[sq.leash_unit].pos).length_sq() <= limit * limit;
+}
+
+// 隊長がつないだ先から半径より遠ければ、update_follow と同じ動き方で戻る。つないだ先が倒れたら外す。
+bool Battle::update_leash(Squad &sq, const Unit &leader) {
+	if (sq.leash_unit < 0 || sq.leash_unit >= (int)units.size() || !units[sq.leash_unit].alive) {
+		sq.leash_unit = -1;
+		sq.leash_radius = 0;
+		return false;
+	}
+	const Unit &anchor = units[sq.leash_unit];
+	if (anchor.id == leader.id) return false;   // 隊長自身につないだときは何もしない
+	const Vec2 offset = anchor.pos - leader.pos;
+	const float distance = offset.length();
+	if (distance <= sq.leash_radius) return false;
+	sq.leash_returning = true;
+	if (sq.order == ORDER_MOVE && sq.path_tick >= 0 && tick - sq.path_tick < 8) return true;
+	const float stop = std::min(1.4f, std::max(0.0f, sq.leash_radius * 0.5f));
+	const Vec2 goal = landing(distance > 0 ? anchor.pos - offset * (stop / distance) : anchor.pos, leader.mt);
+	if (sq.order != ORDER_MOVE || sq.path_tick < 0 || sq.goal.distance_to(goal) >= 0.8f) {
+		sq.order = ORDER_MOVE;
+		sq.target_squad = -1;
+		sq.has_arrive_facing = false;
+		sq.goal = goal;
+		make_path(sq, leader);
+	}
+	return true;
+}
+
+int Battle::summon_units(int source, const std::vector<int> &unit_types, Vec2 center, bool join, int team,
+		std::vector<int> &out) {
+	out.clear();
+	if (winner != -1 || source < 0 || source >= (int)units.size() || team < 0 || team > 2
+			|| unit_types.empty() || unit_types.size() > 64
+			|| !std::isfinite(center.x) || !std::isfinite(center.y) || !in_map(center)) return -1;
+	for (int type : unit_types) {
+		if (type < 0 || type >= (int)types.size()) return -1;
+	}
+	Unit &caster = units[source];
+	if (join && (team != caster.team || caster.squad < 0 || caster.squad >= (int)squads.size()
+			|| !squads[caster.squad].alive || squads[caster.squad].withdrawn)) return -1;
+	// 置き場所を先に全部決める（今の召喚と同じく、決める間はユニットを足さない）。
+	std::vector<std::pair<Vec2, float>> spots;
+	std::vector<int> placed;
+	for (int type : unit_types) {
+		if (summon_spots(center, team, types[type], 1, spots) == 1) placed.push_back(type);
+	}
+	if (placed.empty()) return -1;
+	const Vec2 facing = caster.facing;
+	int squad_id;
+	if (join) {
+		squad_id = caster.squad;
+	} else {
+		Squad summoned;
+		summoned.id = (int)squads.size();
+		summoned.team = team;
+		summoned.facing = facing;
+		squads.push_back(summoned);
+		squad_id = summoned.id;
+	}
+	for (size_t i = 0; i < placed.size(); i++) {
+		Squad &squad = squads[squad_id];
+		const int unit = add_unit(squad, placed[i], spots[i].first, source);
+		Unit &child = units[unit];
+		child.h = hts[cidx(child.pos)];
+		child.effects = effects_at(child.pos, child.fly);
+		child.facing = facing;
+		if (!join && i == 0) squad.leader = unit;
+		out.push_back(unit);
+	}
+	units[source].summon_alive += (int)placed.size();
+	// 隊列を並べ直す（新しい部隊は先頭以外、加わった部隊は隊長以外の生きている人を番号順に）。
+	Squad &squad = squads[squad_id];
+	std::vector<int> rest;
+	for (int id : squad.members) {
+		if (id != squad.leader && units[id].alive) rest.push_back(id);
+	}
+	const std::vector<Vec2> slots = formation((int)rest.size(), join ? squad.form : 0);
+	for (size_t k = 0; k < rest.size(); k++) units[rest[k]].slot = slots[k];
+	next.resize(units.size(), -1);
+	return squad_id;
+}
+
+bool Battle::dismiss_unit(int id) {
+	if (winner != -1 || id < 0 || id >= (int)units.size()) return false;
+	Unit &u = units[id];
+	if (!u.alive || u.fixed) return false;
+	deactivate_unit(u);   // 呼び手の数を減らし、溜め中の技を取り消す。EV_DEATH は出さない
+	u.strike = {};
+	u.target = -1;
+	if (u.squad >= 0 && u.squad < (int)squads.size()) {
+		Squad &sq = squads[u.squad];
+		if (sq.leader == id) promote(sq);
+		if (!sq.alive && sq.follow_target >= 0) release_squad(sq.id);
+	}
+	return true;
+}
+
+bool Battle::set_unit_origin(int unit, int origin) {
+	if (unit < 0 || unit >= (int)units.size() || origin < -1) return false;
+	units[unit].origin = origin;
+	return true;
+}
+
+bool Battle::set_squad_leash(int squad, int unit, float radius) {
+	if (squad < 0 || squad >= (int)squads.size() || unit < -1 || unit >= (int)units.size()) return false;
+	if (unit >= 0 && !(std::isfinite(radius) && radius > 0 && radius <= 256)) return false;
+	squads[squad].leash_unit = unit;
+	squads[squad].leash_radius = unit < 0 ? 0.0f : radius;
+	return true;
+}
+
+bool Battle::set_squad_cpu_always(int squad, bool on) {
+	if (squad < 0 || squad >= (int)squads.size()) return false;
+	squads[squad].cpu_always = on;
+	return true;
+}
+
+int Battle::rng_index(int count) {
+	if (count <= 0) return -1;
+	return (int)((uint64_t(rng.next_u32()) * (uint32_t)count) >> 32);
 }
 
 void Battle::note_cast(const Unit &u, int target, int cast_type) {
