@@ -53,7 +53,7 @@ func _seek_frame(line: Control, frame: int) -> void:
 	var at: float = frame / float(line.FPS)
 	line.workbench.pause()
 	line.reveal_time(at)
-	line.workbench.seek(at)
+	line.workbench.seek_display(at)
 
 
 func begin(line: Control) -> void:
@@ -65,7 +65,7 @@ func begin(line: Control) -> void:
 
 func move(line: Control, at: float) -> void:
 	current = _frame(line, at)
-	line.workbench.seek(current / line.FPS)
+	line.workbench.seek_display(current / line.FPS)
 
 
 func handle(line: Control, event: InputEvent) -> bool:
