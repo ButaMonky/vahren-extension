@@ -38,7 +38,7 @@ func _run() -> void:
 		await _click_row(line, 2, 1.0)
 		var at := board.time
 		_check(board._layer_cursor == 2 and board.selected == 0 and at > 0.0 and not board.can_undo_edit(), "空き段と選択を分離")
-		_check(not _disabled(layers, duplicate) and _disabled(layers, "現在のレイヤーをロック"), "空き段で元の帯に鍵を掛けない")
+		_check(not _disabled(layers, duplicate) and not _disabled(layers, "現在のレイヤーをロック"), "空き段の複製と鍵が有効")
 		_choose(layers, duplicate)
 		await _settle()
 		_check(board.Layers.layers_in_track_order(board.shot) == [1,4,6], "空の2段目を複製")

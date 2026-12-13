@@ -99,6 +99,8 @@ static func duplicate_layer(shot: Dictionary, layer: int) -> Dictionary:
 			copy.layer = layer + 1
 			copies.append(copy)
 	Layers.remap_names(model, func(n: int) -> int: return n + 1 if n > layer else n)
+	if Layers.reserved(model, layer):
+		model.layer_locks[str(layer + 1)] = true
 	if model.get("layer_names", {}).has(str(layer)):
 		model.layer_names[str(layer + 1)] = model.layer_names[str(layer)]
 	preload("cutscene_band_groups.gd").remap(model, copies)
