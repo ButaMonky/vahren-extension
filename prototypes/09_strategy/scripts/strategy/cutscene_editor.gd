@@ -394,6 +394,9 @@ class Timeline extends Control:
 	var _band_shift := 0.0
 	var _edge_guides := {}
 	var _band_snap := {}
+	var snap_objects := true
+	var snap_cursor := false
+	var _layer_snap := preload("cutscene_layer_snap.gd").new()
 	var _band_point := Vector2.ZERO
 	var _group_ids: Array = []
 	var _group_plan := {}
@@ -777,6 +780,14 @@ class Timeline extends Control:
 			var ids: Dictionary = workbench._band_targets(track, true)
 			if ids.size() > 1:
 				_group_ids = ids.keys()
+		if snap_objects:
+			var moving := _group_ids if not _group_ids.is_empty() else [track.id]
+			if hit != BandHit.BODY and not BandGroups.group_of(track).is_empty():
+				var field := "start" if hit == BandHit.LEFT_EDGE else "end"
+				for other: Dictionary in workbench.shot.tracks:
+					if BandGroups.group_of(other) == track.band_group and absf(other[field] - track[field]) <= KeyTools.TIME_EPSILON:
+						moving.append(other.id)
+			_layer_snap.prepare(workbench.shot.tracks, moving)
 		_band_shift = 0.0
 		_edge_guides.clear()
 		_band_guide = PackedFloat64Array([track.start, track.end])
@@ -784,7 +795,7 @@ class Timeline extends Control:
 
 
 	# 複数選択でもつかんだ帯の両端を基準にし、すべてを同じ量だけ動かす。
-	func _snap_delta(track: Dictionary, delta: float) -> float:
+	func _snap_delta(track: Dictionary, delta: float, shift: bool) -> float:
 		var first := float(track.start)
 		var last := float(track.end)
 		var edges := PackedFloat64Array()
@@ -793,9 +804,10 @@ class Timeline extends Control:
 		if _band_action != BandHit.LEFT_EDGE:
 			edges.append(last + delta)
 		var anchor := last if _band_action == BandHit.RIGHT_EDGE else first
-		_band_snap = MarkerSnap.nearest(workbench._markers(), edges, MARKER_SNAP_PX * _visible_duration() / _timeline_width())
+		var radius := MARKER_SNAP_PX * _visible_duration() / _timeline_width()
+		_band_snap = MarkerSnap.nearest(workbench._markers(), edges, radius) if shift else _layer_snap.nearest(edges, radius)
 		if _band_snap.is_empty():
-			return snappedf(anchor + delta, _step()) - anchor
+			return snappedf(anchor + delta, _step()) - anchor if shift else delta
 		if _band_snap.edge == 1:
 			anchor = last
 		return float(_band_snap.time) - anchor
@@ -814,8 +826,8 @@ class Timeline extends Control:
 		var delta: float = (point.x - _band_pointer) * _visible_duration() / _timeline_width()
 		if absf(point.x - _band_pointer) < 2.0:
 			delta = 0.0
-		elif shift and not alt:
-			delta = _snap_delta(track, delta)
+		elif not alt and (shift or snap_objects):
+			delta = _snap_delta(track, delta, shift)
 		if _band_action == BandHit.BODY:
 			# 縦に動かすと別の段へ移せる（離したときに重なりを確かめる）。
 			var destination := _row_data(_visible_target(point))
@@ -1048,6 +1060,18 @@ class Timeline extends Control:
 		return true
 
 
+	func _cursor_time(event: InputEventMouse, prepare: bool) -> float:
+		var at := time_at(event.position.x)
+		if workbench._display != 0 or not snap_cursor:
+			return at
+		if prepare:
+			_layer_snap.prepare(workbench.shot.tracks)
+		if event.alt_pressed:
+			return at
+		var radius := MARKER_SNAP_PX * _visible_duration() / _timeline_width()
+		return _layer_snap.nearest(PackedFloat64Array([at]), radius).get("time", at)
+
+
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
 			return
@@ -1133,10 +1157,13 @@ class Timeline extends Control:
 				var row := _update_band_guide(_edge_scroll.release(self, event.position), event.shift_pressed, event.alt_pressed)
 				_band_id = ""
 				_edge_scroll.finish(self)
+				var at := time_at(event.position.x)
+				if snap_cursor and absf(event.position.x - _band_pointer) < 2.0:
+					at = _cursor_time(event, true)
 				if row >= 0 and not _group_ids.is_empty():
-					workbench._commit_group_drag(row, _group_ids, _group_plan, time_at(event.position.x))
+					workbench._commit_group_drag(row, _group_ids, _group_plan, at)
 				elif row >= 0:
-					workbench._commit_band_drag(row, _band_action, _band_guide, time_at(event.position.x), _band_layer, _band_shift)
+					workbench._commit_band_drag(row, _band_action, _band_guide, at, _band_layer, _band_shift)
 				accept_event()
 				return
 			if not event.pressed and marker_drag >= 0:
@@ -1163,7 +1190,7 @@ class Timeline extends Control:
 				if head_y < HEADER:
 					dragging = event.position.x >= LABELS
 					if dragging:
-						workbench.seek(time_at(event.position.x))
+						workbench.seek(_cursor_time(event, true))
 					accept_event()
 					return
 				var hit := _band_hit(event.position)
@@ -1193,7 +1220,7 @@ class Timeline extends Control:
 						workbench.select_track(row.track)
 				dragging = event.position.x >= LABELS
 			if dragging:
-				workbench.seek(time_at(event.position.x))
+				workbench.seek(_cursor_time(event, event.pressed))
 			if not event.pressed:
 				dragging = false
 			accept_event()
@@ -1209,7 +1236,7 @@ class Timeline extends Control:
 			workbench.seek(_marker_drag_time(event.position.x))
 			accept_event()
 		elif event is InputEventMouseMotion and dragging:
-			workbench.seek(time_at(event.position.x))
+			workbench.seek(_cursor_time(event, false))
 			accept_event()
 
 
@@ -1543,6 +1570,8 @@ class Timeline extends Control:
 			return
 		var ink := Color("#7fe0ff")
 		draw_line(Vector2(x, MARKER_TOP), Vector2(x, size.y), ink, 2.0)
+		if _band_snap.get("object", false):
+			return
 		var note := MarkerSnap.label(_band_snap)
 		var width := minf(_timeline_width(), font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0)
 		var left := clampf(x + 4.0, LABELS, size.x - width)
