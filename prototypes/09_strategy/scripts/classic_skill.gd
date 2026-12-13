@@ -773,7 +773,8 @@ static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary
 	for link: Array in links:
 		native_links.append([link[0], link[1], PackedInt32Array(link[2])])
 	var key := JSON.stringify({"parts": native_parts, "links": links}, "", true)
-	return {"key": key, "parts": native_parts, "links": native_links, "unknown": unknown}
+	# looks：部品の元の欄（絵・色など）。画面が部品の番号から見た目を引くのに使う（#1689 の残り）。
+	return {"key": key, "parts": native_parts, "links": native_links, "unknown": unknown, "looks": parts}
 
 
 # skill_part の「技ID#部品名」が、原作式の技の部品を指しているか。
