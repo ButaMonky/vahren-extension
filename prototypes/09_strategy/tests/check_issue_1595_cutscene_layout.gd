@@ -25,6 +25,10 @@ func _run() -> void:
 	var panel := editor._settings_panel
 	await _settle()
 	_check(toggle.visible and not panel.visible and board.visible, "初期は設定を畳む")
+	_check(not board._transport_bar.visible and not board._timeline_actions.visible, "補助操作バーは最初は非表示")
+	board._show_aux_bars(true)
+	await _settle()
+	_check(board._transport_bar.is_visible_in_tree() and board._timeline_actions.is_visible_in_tree(), "上下の操作バーを表示")
 	var width := board._timeline.size.x
 	_check_layout(board)
 	toggle.button_pressed = true

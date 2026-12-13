@@ -3,6 +3,7 @@ extends HBoxContainer
 
 # 実機のメニュー領域。1920px基準での幅。代替書体で足りない場合は自然に広げる。
 const WIDTHS := {"ファイル": 73, "編集": 58, "表示": 58, "設定": 58, "その他": 68}
+const AUX_BARS := "補助操作バーを表示"
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
 const ANCHOR_LOCK := "オブジェクトのアンカー操作をロック"
 const ObjectSelection := preload("cutscene_object_selection.gd")
@@ -27,6 +28,7 @@ func setup(editor: Control) -> void:
 	name = &"StoryMainMenu"
 	add_theme_constant_override("separation", 0)
 	actions = {
+		AUX_BARS: _toggle_aux_bars,
 		SET_START: _range_command.bind(SET_START), SET_END: _range_command.bind(SET_END),
 		JUMP_START: _range_command.bind(JUMP_START), JUMP_END: _range_command.bind(JUMP_END),
 		CLEAR_RANGE: _range_command.bind(CLEAR_RANGE),
@@ -41,7 +43,7 @@ func setup(editor: Control) -> void:
 		"次のフレームに移動": board._step_timeline_frame.bind(1), "前のフレームに移動": board._step_timeline_frame.bind(-1),
 		"先頭のフレームに移動": board.seek.bind(0.0), "最後のフレームに移動": _last_frame,
 		"次のマークに移動": board._jump_marker.bind(1), "前のマークに移動": board._jump_marker.bind(-1),
-		"現在のフレームをマーク": board._add_marker, "指定時間に移動": _focus_seek,
+		"現在のフレームをマーク": board._add_marker, "指定時間に移動": board._focus_seek,
 		"ズームイン": _preview_step.bind(11), "ズームアウト": _preview_step.bind(9),
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
 		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
@@ -81,6 +83,12 @@ func setup(editor: Control) -> void:
 			button.name = &"StoryPanelView"
 			board._panel_layout.install_view_menu(menu, board._status.meter)
 		_fill(menu, data[2], data[0] == "表示")
+		if data[0] == "その他":
+			menu.add_separator()
+			menu.add_check_item(AUX_BARS)
+		preload("cutscene_popup_style.gd").apply(menu)
+		if data[0] == "表示":
+			preload("cutscene_popup_style.gd").space_view(menu)
 
 
 # メニューの背面は右端まで白くつなぐ。
@@ -117,6 +125,8 @@ func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
 
 # 選択と履歴の状態を、開く直前と実行前に確認する。
 func _available(command: String) -> bool:
+	if command == AUX_BARS:
+		return true
 	if board.shot.is_empty() or not actions.has(command):
 		return false
 	if command == ANCHOR_LOCK or SWITCHES.has(command):
@@ -154,6 +164,8 @@ func _refresh(menu: PopupMenu) -> void:
 			menu.set_item_checked(i, _available(command) and board._inspector.heading_active(SWITCHES[command]))
 		if command == ANCHOR_LOCK:
 			menu.set_item_checked(i, _available(command) and board._anchor_locks.has(board._current().id))
+		if command == AUX_BARS:
+			menu.set_item_checked(i, board._transport_bar.visible)
 		if command == "音声波形の表示":
 			menu.set_item_checked(i, board._timeline.show_waveform)
 
@@ -182,9 +194,8 @@ func _last_frame() -> void:
 	board.seek(maxf(0.0, (ceili(board.shot.duration * board.MARKER_FPS - 0.00001) - 1) / float(board.MARKER_FPS)))
 
 
-func _focus_seek() -> void:
-	var field := board.find_child("StorySeekField", true, false) as LineEdit
-	field.grab_focus.call_deferred()
+func _toggle_aux_bars() -> void:
+	board._show_aux_bars(not board._transport_bar.visible)
 
 
 # 実機では毎回整数に丸め、固定倍率の候補の間でも止められる。

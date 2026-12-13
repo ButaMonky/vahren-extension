@@ -22,7 +22,6 @@ static func build(board: Control, layer: int, at: float, can_place: bool) -> Pop
 	menu.name = &"StoryAddObjectMenu"
 	_fill(menu, entries, "", board, layer, at, can_place)
 	board._panel_layout.append_menu(menu, "timeline")
-	style_popup(menu)
 	return menu
 
 
@@ -31,7 +30,6 @@ static func append_view(menu: PopupMenu, board: Control) -> void:
 	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
 	_fill(menu, entries.slice(entries.find("グリッド(BPM)の表示")), "", board, 0, 0.0, false)
 	board._panel_layout.append_menu(menu, "timeline")
-	style_popup(menu)
 
 
 static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Control, layer: int, at: float, can_place: bool) -> void:
@@ -81,37 +79,3 @@ static func _activate(index: int, menu: PopupMenu) -> void:
 static func _toggle(line: Control, property: String) -> void:
 	line.set(property, not line.get(property))
 	line.queue_redraw()
-
-
-# 実機の明るいポップアップ。子メニューにも同じ色と余白を使う。
-static func style_popup(menu: PopupMenu) -> void:
-	var theme := Theme.new()
-	var panel := StyleBoxFlat.new()
-	panel.bg_color = Color("fafafa")
-	panel.border_color = Color("d4d4d4")
-	panel.set_border_width_all(1)
-	panel.set_corner_radius_all(4)
-	panel.set_content_margin_all(6)
-	theme.set_stylebox("panel", "PopupMenu", panel)
-	var hover := StyleBoxFlat.new()
-	hover.bg_color = Color("eeeeee")
-	hover.set_corner_radius_all(3)
-	theme.set_stylebox("hover", "PopupMenu", hover)
-	var rule := StyleBoxLine.new()
-	rule.color = Color("d8d8d8")
-	theme.set_stylebox("separator", "PopupMenu", rule)
-	theme.set_color("font_color", "PopupMenu", Color("161616"))
-	theme.set_color("font_hover_color", "PopupMenu", Color.BLACK)
-	theme.set_color("font_disabled_color", "PopupMenu", Color("999999"))
-	theme.set_font_size("font_size", "PopupMenu", 17)
-	theme.set_constant("v_separation", "PopupMenu", 10)
-	theme.set_constant("h_separation", "PopupMenu", 12)
-	for icon: String in ["submenu", "checked", "unchecked"]:
-		var bitmap := Image.new()
-		var path := "M6 3L11 8L6 13" if icon == "submenu" else "M2 8L6 12L14 4" if icon == "checked" else ""
-		bitmap.load_svg_from_string('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path fill="none" stroke="#222" stroke-width="1.6" d="%s"/></svg>' % path)
-		theme.set_icon(icon, "PopupMenu", ImageTexture.create_from_image(bitmap))
-
-	menu.theme = theme
-	for child: Node in menu.find_children("*", "PopupMenu", true, false):
-		(child as PopupMenu).theme = theme

@@ -190,6 +190,8 @@ var _preview_muted_ids := {}
 var _preview_solo_id := ""
 var _timeline_scroll: ScrollContainer
 var _timeline_area := HBoxContainer.new()
+var _transport_bar := HFlowContainer.new()
+var _timeline_actions := HFlowContainer.new()
 var _marker_list: OptionButton
 var _marker_kind: OptionButton
 var _marker_wait: SpinBox
@@ -1759,7 +1761,8 @@ func _ready() -> void:
 	var menu := preload("res://scripts/strategy/cutscene_main_menu.gd").new()
 	add_child(menu)
 	menu.setup(self)
-	var bar := HFlowContainer.new()
+	var bar := _transport_bar
+	bar.hide()
 	bar.name = &"StoryTransportBar"
 	add_child(bar)
 	_panel_layout.files_received.connect(_import_dropped_media)
@@ -1907,7 +1910,8 @@ func _ready() -> void:
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_fields.add_theme_constant_override("separation", 1)
 	_inspector.body.add_child(_fields)
-	var views := HFlowContainer.new()
+	var views := _timeline_actions
+	views.hide()
 	views.name = &"StoryTimelineActions"
 	bottom.add_child(views)
 	var pick := OptionButton.new()
@@ -2639,6 +2643,17 @@ func _sync_timeline_transport() -> void:
 	elif not _time_in_track(track, time):
 		reason = "再生位置を選んだ帯の中に移してください。"
 	_action_state(_toolbar_add_key, reason, "選んだ項目のキーを再生位置に追加します（P）。")
+
+
+func _show_aux_bars(show_bars: bool) -> void:
+	_transport_bar.visible = show_bars
+	_timeline_actions.visible = show_bars
+
+
+func _focus_seek() -> void:
+	_show_aux_bars(true)
+	var field := _transport_bar.get_node("StorySeekField") as LineEdit
+	field.grab_focus.call_deferred()
 
 
 # 秒・コマ番号・「秒:コマ」を読み、場面の中なら一時停止してそこへ移る。読めない・場面の外なら理由を出して動かさない。
