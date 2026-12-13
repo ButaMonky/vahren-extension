@@ -389,8 +389,59 @@ struct VtStats {
 #include "classic_core.h"
 namespace vx {
 
+// ---- 動き方の型（move_style、#1813） ----
+// 部隊・兵がどう敵へ向かうかの決まりを、型ごとに切り替える。番号は GDScript の scripts/move_styles.gd の表と同じ。
+// 型を足すとき：ここに1つ、Battle::move_by_style（兵）と Battle::update_squad の切り替え（部隊）に1つずつ、
+// move_styles.gd の表に1行を足す。
+enum MoveStyle {
+	MOVE_STYLE_EX = 0,        // 今の動き（既定。照合値を変えない）
+	MOVE_STYLE_CLASSIC = 1,   // 原作の動き（解析資料 REF_SIMPLE_BATTLE_ENGINE.md §22。静的解析だけで実機の照合はまだ）
+	MOVE_STYLE_COUNT = 2
+};
+// 型ごとの調整値。今は既定の値だけ（データから変えられるようにするのは後で）。途中保存には入れない（復元時は今の値を残す）。
+// 距離は原作の px（1マス＝32px。原作式の技と同じ換算 CLASSIC_PX）、時間は原作のコマ（1秒＝100コマ）。
+struct MoveStyleParams {
+	struct Classic {
+		int search_ticks = 0;                // 敵を探し直す間隔（刻み）。0 = rules.retarget_interval_ticks（今の間隔と同じ）
+		float order_frames = 100.0f;         // CPU の部隊が狙いを見直して隊列の移動を出し直す間隔（§22.5 の 100 反復。仮）
+		int order_delay_frames = 100;        // 新しい狙いへの命令の前の待ち R(0, この値−1) コマ（§22.5 の R(0, 100)）
+		float chase_path_ai_px = 64.0f;      // 隊列の残りの道がこれ以下なら近接の兵が1人で追う（CPU 側、§22.4）
+		float chase_path_player_px = 32.0f;  // 同じ（人が操作する側）
+		float attack_range_px = -1.0f;       // 兵が1人で追い始める距離。−1 = rules.engage_radius × 32（原作の既定は未確認）
+		float escape_range_px = 0.0f;        // 射撃の兵が下がり始める距離。0 = 下がらない（原作の既定は未確認）
+		float escape_run_px = 64.0f;         // 下がる距離（兵種に escape_range だけ書いたときの既定。仮）
+		float escape_stop_px = 32.0f;        // 下がる先の手前これ未満で止まる（§22.4 の IdleMove）
+		float hand_px = 10.0f;               // 射撃の兵が「隣に敵がいる」とみなす隙間（届いていて、これ以内なら歩かない。仮）
+		float keep_form_frames = 100.0f;     // keep_form の部隊がまとまりを調べる間隔（§22.5）
+		float keep_form_ratio = 0.5f;        // 中心の近くにいる兵の割合がこれ未満なら組み直す（§22.5）
+	} classic;
+};
+// 兵種ごとの動き方の欄（原作の def の欄と同じ名前、px）。負 = 書いていない（型の既定を使う）。途中保存には入れない。
+struct UnitMoveTuning {
+	float attack_range = -1.0f, escape_range = -1.0f, escape_run = -1.0f;
+	float wake_range = 0.0f;               // 目標がこれより遠い間は動かない。0 = 使わない（§22.4）
+};
+// 兵ごとの動き方の状態（classic で使う。ex では変えない）。途中保存は版35の欄。
+struct UnitMoveState {
+	bool chase = false;                    // 隊列を離れて自分の目標を追っている
+	bool escape = false;                   // 下がる先へ向かっている
+	bool woke = false;                     // wake_range を一度越えて近づいた（以後 wake_range を使わない）
+	Vec2 escape_to;                        // 下がる先（マスの座標）
+};
+// 部隊ごとの動き方（型の番号と状態）。途中保存は版35の欄。
+struct SquadMoveState {
+	int style = MOVE_STYLE_EX;
+	bool keep_form = false;                // 隊列を保つ（§22.5。既定は切）
+	int target = -1;                       // classic：CPU の部隊が向かう敵のユニット（中心の狙い）
+	int delay = -1;                        // classic：命令までの残りの刻み（−1 = 予約なし）
+	int timer = -1;                        // classic：次に狙いを見直すまでの刻み（−1 = まだ始めていない）
+	int form_timer = -1;                   // classic：次にまとまりを調べるまでの刻み
+	bool regroup = false;                  // classic：組み直し中（中心が待ち、兵は隊列の位置へ戻る）
+};
+
 struct UnitType {
 	VtStats vt;                           // 新方式の能力・技の欄（旧方式では使わない）
+	UnitMoveTuning move_tuning;           // 動き方の欄（#1813）。途中保存には入れない（復元時は今の値を残す）
 	// 原作式の技（#1493）：Battle::classic_book の技の番号（−1 = 使わない）。距離は原作の px（当たりの中心どうし）。
 	int classic_skill = -1;
 	int classic_summon_max = 12;   // 原作式の召喚：1人が戦闘中に呼べる数（原作の summon_max。既定は実機で見た 12、仮）
@@ -628,6 +679,7 @@ struct Unit {
 	std::array<float, VT_STATUS_COUNT> vt_status{};
 	// 元の人材の番号（召喚 SA。人材の写しと本人に同じ番号）。途中保存に書かない（GDScript が復元のたびに入れ直す）
 	int origin = -1;
+	UnitMoveState mv;                     // 動き方の状態（#1813、classic で使う）。途中保存は版35の欄
 };
 
 // 設定された兵種だけ、発動直前の術者と対象の情報で作者の条件を調べる。
@@ -668,6 +720,7 @@ struct Squad {
 	float leash_radius = 0;
 	bool cpu_always = false;
 	bool leash_returning = false;      // 今の刻みで戻っている途中か（update_squad が毎回求める。保存しない）
+	SquadMoveState mv;                 // 動き方の型と状態（#1813）。途中保存は版35の欄
 };
 
 // 表示側へ渡す「この刻みに起きたこと」
@@ -792,6 +845,11 @@ public:
 	// unit -1 で外す
 	bool set_squad_leash(int squad, int unit, float radius);
 	bool set_squad_cpu_always(int squad, bool on);
+	// ---- 動き方の型（#1813） ----
+	// 部隊の型（MoveStyle）と keep_form を決める。範囲外の番号・型は false（何も変えない）。戦闘の途中でも呼べる。
+	bool set_squad_move_style(int squad, int style, bool keep_form);
+	int squad_move_style(int squad) const { return squad >= 0 && squad < (int)squads.size() ? squads[squad].mv.style : -1; }
+	MoveStyleParams move_params;          // 型ごとの調整値（途中保存に入れない。復元時は今の値を残す）
 	// 戦闘の乱数で 0〜count-1。count <= 0 なら -1（乱数を引かない）
 	int rng_index(int count);
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
@@ -1107,6 +1165,22 @@ private:
 	// つないだ部隊が新しく狙ってよい相手か
 	bool leash_allows(const Unit &u, const Unit &o) const;
 	bool cpu_drives(const Squad &sq) const { return auto_team[sq.team] || sq.cpu_always; }
+	// ---- 動き方の型（#1813、battle_core.cpp の終わり） ----
+	// nearest_enemy と同じ決まりで、o を狙ってよいか（needs_live：倒れた相手を除く）。
+	bool enemy_candidate(const Unit &u, const Unit &o, bool needs_live) const;
+	bool needs_live_target(const Unit &u) const;
+	int nearest_enemy_field(const Unit &u) const;           // 戦場全体でいちばん近い敵（距離の上限なし）
+	// 兵の動き（攻撃しなかった刻み）を型ごとに分ける1か所。ex は今の決まり（近接は敵へ寄り、ほかは隊形へ）。
+	void move_by_style(Unit &u, Squad &sq, int tgt);
+	void move_classic(Unit &u, Squad &sq, int tgt);
+	void classic_decide(Unit &u, Squad &sq, int tgt);       // 敵を探した刻みに、追う・下がるを決め直す
+	bool classic_latched(const Unit &u, const Unit &o) const;   // 届いていて隣にいる → 行動まで歩かない
+	float classic_attack_range_px(const UnitType &t) const;
+	float formation_left_px(const Unit &u, const Squad &sq) const;
+	bool update_squad_classic(Squad &sq, const Unit &leader);   // CPU の命令を出したら true
+	void classic_issue(Squad &sq, const Unit &leader, bool force);
+	bool classic_cohesive(const Squad &sq) const;
+	int classic_ticks(float frames) const { return std::max(1, (int)(frames * (float)rules.tick_rate / 100.0f)); }
 	void move_in_formation(Unit &u, Squad &sq, float mult);
 	void move_to(Unit &u, Vec2 goal, float mult);
 	void separate();
