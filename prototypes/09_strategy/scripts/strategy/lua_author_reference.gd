@@ -20,8 +20,8 @@ const CONTEXTS := {
 const SHARED := "hit,rewind,timer,hook,gimmick,list"
 # 利用場所（「,」区切りで複数可）、引数、値の意味、貼り付けて使う本文。
 const EXAMPLES := [
-	["", "どこで何が使えるか", "配列の小関数と find_persons・person_get は、技の Lua（命中・補助のかけたとき・戻る直前・時限の印・合図）、ギミックの開始、一覧の決まり（作品の list_rules）で使えます。person_units・unit_hp などのユニットを読む関数と battle_time_left は技の Lua とギミックの開始で使えます。いまの天気（battle_weather・weather_strength）はギミックの開始で使えます。乱数（random_int と pick_random で選ぶ呼び方）は技の Lua と一覧の決まりだけで、ギミックの開始では「ここでは乱数を使えません」になります（開始条件は何度も確かめるため）。技の発動条件・Luaで選ぶ・地形の開始・周期効果・章の条件と変更では使えません。",
-		"-- 技の Lua　　　　：配列の小関数・find_persons・person_get・person_units・unit_*・battle_time_left・乱数\n-- ギミックの開始　：配列の小関数・find_persons・person_get・person_units・unit_hp など・battle_time_left・battle_weather・weather_strength（乱数なし）\n-- 一覧の決まり　　：配列の小関数・find_persons・person_get・list_candidates など・乱数"],
+	["", "どこで何が使えるか", "配列の小関数と find_persons・person_get は、技の Lua（命中・補助のかけたとき・戻る直前・時限の印・合図）、ギミックの開始、一覧の決まり（作品の list_rules）で使えます。person_units・unit_hp などのユニットを読む関数（unit_*）と battle_time_left、対象を選ぶ select_units は技の Lua とギミックの開始で使えます（ギミックの開始の select_units には決まりがあります）。いまの天気（battle_weather・weather_strength）はギミックの開始で使えます。乱数（random_int と pick_random で選ぶ呼び方）は技の Lua と一覧の決まりだけで、ギミックの開始では「ここでは乱数を使えません」になります（開始条件は何度も確かめるため）。技の発動条件・Luaで選ぶ・地形の開始・周期効果・章の条件と変更では使えません。",
+		"-- 技の Lua　　　　：配列の小関数・find_persons・person_get・person_units・unit_*・battle_time_left・乱数\n-- ギミックの開始　：配列の小関数・find_persons・person_get・person_units・unit_*・select_units・battle_time_left・battle_weather・weather_strength（乱数なし）\n-- 一覧の決まり　　：配列の小関数・find_persons・person_get・list_candidates など・乱数"],
 	["condition", "battle_result()", "結果を文字列 win / lose で返します。章の開始条件では、プレイヤーが関わった直近の戦闘の結果を読みます。戦闘前は空文字です。",
 		'return battle_result() == "win"'],
 	["condition", "battle_timed_out()", "戦闘が時間切れなら true を返します。章の開始条件では、プレイヤーが関わった直近の戦闘を読みます。",
@@ -174,7 +174,7 @@ const EXAMPLES := [
 		'for _, u in ipairs(select_units{shape = "circle", radius = 4, side = "ally"}) do\n    status_apply(u, "morale_up")\nend'],
 	["hit,gimmick", "unit_hp(unit)", "ユニットの今の体力です。unit_max_hp(unit) は最大値、unit_alive(unit) は生きていれば true。範囲外の番号や倒れた人は nil（unit_alive は false）です。",
 		"return unit_hp(hit_target()) * 2 <= unit_max_hp(hit_target())"],
-	["hit,gimmick", "unit_side(unit)", "陣営を 0（青）・1（赤）・2（中立。召喚の中立や地図の中立の物）で返します。unit_is_leader(unit) は隊長なら true、unit_is_building(unit) は建物なら true です（この2つは技の Lua だけ）。",
+	["hit,gimmick", "unit_side(unit)", "陣営を 0（青）・1（赤）・2（中立。召喚の中立や地図の中立の物）で返します。unit_is_leader(unit) は隊長なら true、unit_is_building(unit) は建物なら true です。",
 		"return unit_side(hit_target()) == unit_side(hit_attacker()) and unit_is_leader(hit_target())"],
 	["hit", "unit_person(unit)", "出撃した人材の隊長なら人材ID、それ以外は空文字です。unit_type(unit) は兵種IDを返します。king・archer は作品のIDに置き換えます。",
 		'return unit_person(hit_target()) == "king" or unit_type(hit_target()) == "archer"'],
@@ -345,6 +345,10 @@ const EXAMPLES := [
 		'return battle_weather() == "rain" and weather_strength() >= 0.5'],
 	["hit", "find_persons{...}　使い手の勢力から2人を呼ぶ", "使い手と同じ勢力の、この戦闘に出ていない人材から2人を選んで写しを呼びます。召喚の写し（summon_person）と組み合わせた例です。",
 		"local me = unit_person(hit_attacker())\nlocal ids = find_persons{faction = person_get(me, \"faction\"), in_battle = false}\nsummon_person{person = pick_random(except(ids, {me}), 2), place = \"caster\", seconds = 60}"],
+	["gimmick", "select_units{...}　地点の周りに敵が3人以上なら", "ギミックの開始でも対象を選べます（#1792）。欄は技の select_units と同じですが、技を使う人がいないので、基準 base は unit（base_unit にユニット番号）・mark（地点・区域）・person（人材）だけです。mark・person で side を ally・enemy にするときは、どちらの陣営から見た味方・敵かを team = 0（青）か 1（赤）で書きます（side = \"both\" なら要りません）。unit では base_unit の人から見ます。形 circle・fan には radius が要り、fan・line は base = \"unit\" のときだけです。pick = \"random\" は「ここでは乱数を使えません」、skip_affected も使えません。地点の名前「橋」は作品のものに置き換えます。",
+		'-- 地点「橋」の半径4マスに、青（0）から見た敵が3人以上いたら始める\nlocal foes = select_units{base = "mark", base_mark = "橋", radius = 4, side = "enemy", team = 0}\nreturn #foes >= 3'],
+	["gimmick", "unit_pos(unit)・unit_is_leader(unit) など", "ギミックの開始でも技の Lua と同じユニットを読む関数が使えます：unit_is_leader・unit_is_building・unit_person・unit_origin・unit_is_copy・unit_type・unit_pos・unit_has_status・unit_stat（#1792）。範囲外の番号や倒れた人は nil（真偽の関数は false）、戦闘の外では空です。captain は作品の人材IDに置き換えます。",
+		'-- 人材 captain の隊長が x 20 より東へ出たら始める\nlocal u = person_units("captain")[1]\nif u == nil then return false end\nlocal x, y = unit_pos(u)\nreturn x > 20 and unit_is_leader(u)'],
 	["gimmick", "find_persons{...}　敵の残りが3人以下なら", "この戦闘に出た人材のうち、赤（1）の陣営で生きている隊長が3人以下になったら始めます。ギミックの開始では乱数は使えません。",
 		"local left = count(find_persons{in_battle = true}, function(id)\n    local u = person_units(id)[1]\n    return u ~= nil and unit_side(u) == 1\nend)\nreturn left <= 3"],
 	["list", "list_candidates()", "一覧の決まり（作品の list_rules の recruit・hire）で、今の候補の配列を返します。recruit は登用できる人材ID、hire は雇える兵種IDです。返した配列の順に、その中身だけが一覧に出ます（候補に無いものは足せません）。nil を返すと今のままです。CPU の登用・補充にも効きます。",

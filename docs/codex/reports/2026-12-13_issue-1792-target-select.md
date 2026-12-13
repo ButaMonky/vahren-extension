@@ -2,7 +2,8 @@
 
 #1357 の ⑥。Claude Duet 担当。起点 `origin/prototypes-02-09`（69368d36）。
 
-**結論：今回は調べた結果と選択肢だけを書き、作り始めていない。**
+**結論（最初の報告）：調べた結果と選択肢だけを書き、作り始めていなかった。**
+**追記：作者が案C を選んだので、② だけを作った（§7）。① はまだ残っている。**
 ①（攻撃・回復の読み替え）を「技のデータで本当に効く形」にするには C++（戦闘の計算の本体）を変える必要があり、
 作業の決まり（C++ を変えるなら止めて相談）に当たるため。②（ギミックの Lua）は GDScript だけでできる見込みなので、作り方の案を下に書いた。
 
@@ -98,9 +99,68 @@ issue の合格「読み替えた形で、着弾した地点・目印の物を�
 - 目印と人材の番号は、開始条件に `select_units` があるときにも登録する（今は命中時の Lua に `select_units` があるときだけ）。
 
 ## 5. 試験
-作り始めていないので、試験は回していない（照合値も変わる変更をしていない）。
+最初の報告の時点では作り始めていないので、試験は回していない。② の試験は §7.4。
 
 ## 6. 作者に決めてほしいこと
 1. ① を案A（C++ を小さく変える）・案B（GDScript だけ、Lua からだけ）のどちらにするか。
 2. 案A のとき、回復の「傷の無い人を除く・使う人の体の半径も足す」を、新しい欄にするか `hurt` の決まりに入れるか。
 3. ② の `select_units` で、地点・人材を基準にしたときの味方・敵を `team = 0/1` で決めるか（おすすめ）、`side = "both"` だけにするか。
+
+## 7. ② を作った（案C。2026-12-13 追記）
+作者が案C（② だけ先に作り、① は後で決める）を選んだので、ギミックの開始条件の Lua に `select_units` と足りない `unit_*` を足した。
+C++・SConstruct・third_party・照合値には触れていない（GDScript だけ）。
+
+### 7.1 足したもの
+- `scripts/gimmick_trigger.gd`（開始条件の Lua）
+  - `unit_is_leader`・`unit_is_building`・`unit_person`・`unit_origin`・`unit_is_copy`・`unit_type`・`unit_pos`・`unit_has_status`・`unit_stat`
+    （`unit_stat(u, "consti", 属性)`・`unit_stat(u, "custom", 名前)` も）。技の Lua（`skill_hit_lua.gd`）と同じ名前・戻り値・誤りの文。
+    範囲外の番号・倒れた人は nil（真偽の関数は false）、戦闘の外では nil・false。
+  - `select_units{...}`。欄は技の `select_units` と同じ＋ギミック用の `team`。欄の種類の検査は Lua の中、基準などの決まりは戦闘側。戦闘の外では `{}`。
+  - 技の Lua の `unit_skills`（技の持ち方）は今回の一覧に無いので足していない。
+- `scripts/battle_sim.gd`
+  - `battle_query_read`：上の `unit_*` を `_unit_read` へ、`select_units` を新しい `_gimmick_select_units` へ通す。
+  - `_gimmick_select_units`：ギミックの決まりを確かめてから、技の Lua と同じ `_script_select_units`（→ C++ の `select_units`）を使う。
+  - `_gimmick_trigger_selects`：開始条件の本文に `select_units` があれば、技の Lua と同じく人材の番号と目印（地図の地点・区域）を登録する
+    （`_target_by_script`）。地図の切り替え先の台本も見る。無い戦闘は今まで通り登録しない（途中保存の版も変わらない）。
+- `scripts/strategy/lua_author_reference.gd`：ギミックの開始に2件（`select_units` の地点の例と決まり、`unit_pos` などの例）を足し、
+  「どこで何が使えるか」と `unit_side` の行の「技の Lua だけ」を直した。技の命中の件数（65）は変わらない。
+
+### 7.2 決めたこと（作者の決定）
+- 基準 `self`・`target`・`impact` は誤り（ギミックには技を使う人がいない）。使えるのは `unit`＋`base_unit`、`mark`、`person`。基準を書かないのも誤り。
+- 形 `circle`・`fan` には `radius` が必須。`skip_affected` は誤り。
+- `pick = "random"` は候補が足りていても常に誤り「ここでは乱数を使えません」（開始条件は何度も評価されるので戦闘の乱数を引かない）。`pick = "lua"` は技の Lua と同じく誤り。
+- 味方・敵：ギミック用の `team = 0/1`（どちらの陣営から見た味方・敵か）。`side` が `ally`・`enemy`（省略は `ally`）で `team` が無いと誤り。`side = "both"` は `team` なしで使える。
+- 戦闘の外では空・nil（今の関数と同じ）。
+
+### 7.3 作る途中で決めたこと（作者の決定に無かった細かい点）
+- `base = "unit"` では、味方・敵は `base_unit` の人から見る（技の Lua と同じ）。ここに `team` を書くのは誤り（どちらから見るかが二重になるため）。
+- `base = "mark"`・`"person"` では向きが決まらないので、`shape = "fan"`・`"line"` は誤り（`base = "unit"` ならその人の向きで使える）。
+  `include_self` も「自分」がいないので誤り。
+- 作り方：`mark`・`person` のときは、陣営 `team` のいちばん小さい番号の兵を「見る人」にして C++ の対象選びを呼ぶ（読むだけで何も残さない）。
+  敵を選ぶときは、技が味方に当たらない（`friendly_fire` 0）兵を見る人に選び、念のため結果から `team` の陣営の人を除く。
+  「狙われない」状態の人の扱いは技の Lua と同じ（`team` の陣営から見て相手側の、狙われない人は選ばない）。
+  `side = "both"` で `team` を書かないときは陣営 0 から見る（違いが出るのは「狙われない」状態の人だけ）。
+- 今ある制限（今回は直していない）：目印は戦闘の始めの地図の地点・区域だけで、地図を切り替えた後の新しい地図の地点は目印にならない（技の Lua と同じ）。
+
+### 7.4 試験
+- 新しい試験 `tests/check_gimmick_select_units.gd`：成功 43、失敗 0。
+  - 「地点『橋』の半径3に、青から見た敵が3人以上」の開始条件：赤4人を橋へ歩かせ、3人目が入った刻み（142）の次の判定（143）で始まる。
+  - 途中保存（始まる5刻み前）から読み直して続けても同じ刻み（143）で始まり、戦場と C++ の照合値も同じ。
+  - 誤りの文（基準 self・target・impact・無し、radius 無し（円・扇）、skip_affected、pick random（候補が足りる場合も）、pick lua、
+    team 無し（enemy・side 省略）、team = 2、base unit に team、地点を基準に扇・線・include_self、欄の値の誤り）。
+  - 選んでも誤りでも戦闘の状態（乱数を含む照合値）は変わらない。`unit_*` の値、戦闘の外の空・nil、基準ごとの結果（mark・person・unit・区域）。
+- 回帰（下の §7.5）。
+
+### 7.5 回帰
+- 照合値：`check_strategy` hash=9d4e0516a15f36f1、`check_determinism` CHECKSUM tick=2942 winner=1 hash=cb28a9fe94cc8b20（どちらも変わらない）。
+- 頭なし（headless）で 37 本：成功 35 本。失敗 2 本は前からの既知（`check_gimmick_cutscene_order` は試験の文法の誤り、`audit_gimmick_sprite_portability`）。
+  主なもの：`check_gimmick_trigger_query` 24/0、`check_gimmick_trigger` 11/0、`check_battle_weather_state` 50/0、`check_battle_checkpoint` 26/0、
+  `check_target_select_lua` 35/0、`check_untargetable_status` 30/0、`check_save_additive` 7/0、`check_skill_hit_lua` 39/0、`check_lua_unit_stat` 19/0 ほか、
+  名前に select・target・gimmick・lua を含む試験すべて。
+- 画面あり（xvfb）で `editor_` の 41 本：成功 34 本。`editor_lua_author_reference` は 27/0。
+  失敗 7 本（`editor_combined_battle_lua`・`editor_gimmick_particle_scrub`・`editor_harbor_lua_chapters`・`editor_skill_hit_lua`・
+  `editor_strike_hit_lua`・`editor_terrain_lua`・`editor_terrain_lua_effects`）は、変更前の `origin/prototypes-02-09`（d938cc08）でも
+  同じ確認が同じように失敗する（試験用の保存枠・子プロセスの環境の問題）ので、今回の変更とは関係ない。
+
+### 7.6 残っていること
+- ①（攻撃・回復の読み替え。C++ の変更）は作者が案A・案B を選ぶまで手を付けていない（§6 の 1・2）。
