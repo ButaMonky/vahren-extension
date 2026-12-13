@@ -3114,9 +3114,9 @@ func _step_timeline_frame(direction: int) -> void:
 func _sync_timeline_transport() -> void:
 	var duration := float(shot.get("duration", 0.0))
 	_action_state(_frame_previous, "すでに演出の先頭です。" if time <= 0.0 else "",
-		"1コマ戻ります（←／Page Up）。1秒は60コマです。")
+		"1コマ戻ります。1秒は60コマです。")
 	_action_state(_frame_next, "すでに演出の末尾です。" if time >= duration else "",
-		"1コマ進みます（→／Page Down）。1秒は60コマです。")
+		"1コマ進みます。1秒は60コマです。")
 	var track := _current()
 	var reason := ""
 	if track.is_empty() or channel.is_empty():
