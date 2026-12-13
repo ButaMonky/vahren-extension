@@ -576,6 +576,9 @@ class Timeline extends Control:
 
 
 	func _wheel(event: InputEventMouseButton) -> void:
+		if workbench._display == 0:
+			preload("cutscene_layer_wheel.gd").apply(self, event)
+			return
 		var amount := event.factor if event.factor > 0.0 else 1.0
 		if event.button_index in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_RIGHT]:
 			amount = -amount
@@ -1075,7 +1078,7 @@ class Timeline extends Control:
 			return
 		if event is InputEventMouseButton and event.button_index in [
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
-			if event.position.x < LABELS and not event.is_command_or_control_pressed() \
+			if workbench._display != 0 and event.position.x < LABELS and not event.is_command_or_control_pressed() \
 				and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 				return
 			if event.pressed and _band_id.is_empty() and not dragging and marker_drag < 0 and _key_range_start < 0.0:
