@@ -151,11 +151,12 @@ const FIELDS := [
 	["afterdeath_kind", "倒したときの部品の相手", "num", 4, "0＝普通のユニットだけ、1＝召喚物でも出す、2＝物でも出す、3＝両方"],
 	["afterhit", "当たったときの部品", "refs", 4, "この部品が当たって相手が倒れなかったとき、撃ち手から当たった相手へ向けて出す部品。倒れたときは「倒したときの部品」のほう"],
 	["special", "必殺技", "mixed", 4, "on＝1回の戦闘で1回、数＝その回数（100 以上は何回でも）。召喚でなければ体力が半分を切ってから使う（仮）。召喚では数の上限を見ない"],
+	["cutin", "カットイン", "mixed", 4, "使った人の一枚絵（cutin_picture）を画面に出す。type・y・zoom・stop（出ている間は戦闘を止める）・wake_time・slide・trans・alpha・inflate を「名前*数」で並べる（#1923）"],
+	["cutin_picture", "カットインの一枚絵", "text", 4, "カットインに出す絵のファイル（原作の picture@人。書き出しが人ごとに入れる）"],
 	# 段階6 大きな機能（保存だけ。動きは後の段階）
 	["type", "変化の種類", "mixed", 6, ""],
 	["value", "変化の量", "mixed", 6, ""],
 	["add_all", "全員に付ける", "mixed", 6, ""],
-	["cutin", "カットイン", "mixed", 6, ""],
 	["picture", "一枚絵", "text", 6, ""],
 ]
 
@@ -309,6 +310,46 @@ static func unknown_fields(skill: Dictionary) -> Array[String]:
 				found.append("%s.%s" % [name, key])
 	found.sort()
 	return found
+
+
+# ---------- カットイン（#1923） ----------
+# 原作の cutin（"type*1,y*50,zoom*500,stop" の並び）を読む（原作 Vahren.exe 0x4210A0 と同じ既定値）。
+#   type：0＝その場で大きくなりながら出る、1・2＝画面の横から滑り込む、3＝下の隅から出る。
+#   y：画面の高さの %（絵の真ん中）。書かなければ下に付ける。zoom：絵の大きさの %。
+#   stop：出ている間は戦闘を止める。wake_time：出てから留まるコマ（既定 20、1 以上）。
+#   slide：滑る速さ（px／コマ、既定 50、type 2 は 40）。trans：濃くなる速さ（既定 8、type 1・2 は 10）。alpha：濃さ（既定 255）。
+#   inflate（infrate も同じ）：大きくなる割合（%）。phantom（fantom）：残像の数（25 まで。表示は仮）。nopic：絵を出さない。
+# 文字でなければ空の辞書。
+static func cutin_options(value: Variant) -> Dictionary:
+	if not value is String:
+		return {}
+	var text := String(value).strip_edges()
+	if text.is_empty() or text == "@" or text == "off":
+		return {}
+	var raw := {}
+	for item in text.split(",", false):
+		var pair := item.strip_edges().split("*", false)
+		if pair.is_empty():
+			continue
+		raw[pair[0].strip_edges()] = float(pair[1]) if pair.size() > 1 and pair[1].strip_edges().is_valid_float() else 1.0
+	var type := clampi(int(raw.get("type", 0)), 0, 3)
+	var out := {
+		"type": type,
+		"stop": raw.has("stop"),
+		"nopic": raw.has("nopic"),
+		"wake_time": maxi(1, int(raw.get("wake_time", 20))),
+		"alpha": clampi(int(raw.get("alpha", 255)), 0, 255),
+		"phantom": clampi(int(raw.get("phantom", raw.get("fantom", 5))), 0, 25),
+		"zoom": float(raw.get("zoom", 100)) * 0.01,
+		"slide": maxf(1.0, float(raw.get("slide", 40 if type == 2 else 50))),
+		"trans": maxi(1, int(raw.get("trans", 10 if type == 1 or type == 2 else 8))),
+		"inflate": float(raw.get("inflate", raw.get("infrate", 0))) * 0.01,
+	}
+	if type == 3:
+		out["phantom"] = 0
+	if raw.has("y"):
+		out["y"] = float(raw["y"]) * 0.01
+	return out
 
 
 # ---------- 戦闘へ渡す形（#1493 段階2） ----------

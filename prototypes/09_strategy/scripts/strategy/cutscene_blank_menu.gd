@@ -35,6 +35,7 @@ const SWITCHES := {
 const TRACKS := {
 	"画像ファイル": "background", "音声ファイル": "audio", "テキスト": "text",
 	"カメラ制御": "camera", "パーティクル出力": "particle", "シーン": "composition",
+	"グループ制御": "group_control",
 }
 
 

@@ -64,7 +64,11 @@ func _run() -> void:
 		_check(board._band_selection.size() == 2 and board._inspector.heading_active("upper",base) and board._inspector.heading_active("camera",child),"複数選択でも対象の1本だけ")
 		board.select_track(1)
 		_state(board,edit,2)
-		_check(board.shot == before,"作品は変更しない")
+		# #1563 O1：切り替えは作品の "heading" にだけ保存し、ほかの値は変えない。
+		var stripped := board.shot.duplicate(true)
+		for track: Dictionary in stripped.tracks:
+			track.erase("heading")
+		_check(stripped == before and board.shot.tracks.any(func(track: Dictionary) -> bool: return track.has("heading")),"切り替えだけを作品に保存")
 		board.select_track(-1)
 		edit.about_to_popup.emit()
 		_check(edit.is_item_disabled(edit.get_item_index(41229)),"未選択時は無効")

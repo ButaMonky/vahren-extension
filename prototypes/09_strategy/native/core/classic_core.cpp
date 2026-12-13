@@ -249,6 +249,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 	// 効果音（#1776）：部品が出たら1回だけ鳴らす（連射でも1回。仮）。
 	if (made > 0 && part.sound >= 0) world.sound(part.sound, owner);
 	if (made > 0 && part.msg >= 0) world.message(part.msg, owner);   // 台詞（#1805）
+	if (made > 0 && part.cutin >= 0) world.cutin(part.cutin, owner);   // カットイン（#1923）
 	return made;
 }
 

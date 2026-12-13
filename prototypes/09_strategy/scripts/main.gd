@@ -121,6 +121,7 @@ var _fps := 0.0
 var _step_ms := 0.0
 const HitLog := preload("res://scripts/battle_hit_log.gd")
 const RewindEffect := preload("res://scripts/battle_rewind_effect.gd")
+const BattleCutin := preload("res://scripts/battle_cutin.gd")
 var _hit_log: HitLog
 var _save_status: Label
 var _save_prepare_ms := 0.0
@@ -193,6 +194,7 @@ func _ready() -> void:
 	level_up_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(level_up_overlay)
 	layer.add_child(rewind_effect)
+	layer.add_child(cutin_view)
 	layer.add_child(hud)
 	layer.add_child(minimap)
 	end_label.add_theme_font_override("font", font)
@@ -396,6 +398,7 @@ class LevelUpOverlay extends Control:
 
 var level_up_overlay := LevelUpOverlay.new()
 var rewind_effect := RewindEffect.new()   # 巻き戻しの青い膜と「◀◀ n秒もどった」（#1427 ③）
+var cutin_view := BattleCutin.new()       # 原作式の技のカットイン（#1923）。stop の間は戦闘を止める
 var _tab_fade := false   # Tab を押している間、木などを薄くしている
 
 # 要求が出た知らせ。受け手へ渡すのは _process の _battle_event_pump（ギミックの会話が先）。
@@ -444,7 +447,8 @@ func _process(delta: float) -> void:
 		in_dialogue = gimmick_view.begin_due_dialogue(sim.tick)
 	# 戦闘のイベントを待っている間は、会話の時と同じく刻みを進めない（ギミックの会話が先）。
 	var event_wait := _battle_event_pump()
-	if not paused and not in_dialogue and not event_wait:
+	# カットイン（#1923）の stop が出ている間も刻みを進めない。
+	if not paused and not in_dialogue and not event_wait and not cutin_view.holds_battle():
 		_acc += delta * SPEEDS[speed_i]
 		var step_t: float = sim.dt
 		var guard := 0
@@ -464,6 +468,9 @@ func _process(delta: float) -> void:
 				break
 			if not sim.battle_event_waiting().is_empty():
 				event_wait = true
+				break
+			if _stop_cutin_queued():
+				_acc = 0.0   # 止まる前の遅れは捨てる（再開したときにまとめて進めない）
 				break
 		if in_dialogue or event_wait or guard >= guard_max:
 			_acc = 0.0   # 計算が追いつかないときは、遅れを捨てる（ゆっくり進む）
@@ -491,6 +498,13 @@ func _process(delta: float) -> void:
 					"burning": Audio.se("fire")
 			"sound":
 				Audio.se(String(ev["name"]))
+			"cutin":
+				# カットイン（#1923）：使った人と反対の側に一枚絵を出す。
+				var unit := int(ev.get("unit", -1))
+				var caster_left := true
+				if unit >= 0 and unit < sim.n:
+					caster_left = (view.get_global_transform_with_canvas() * Vector2(view.foot_of(unit))).x < get_viewport().get_visible_rect().size.x * 0.5
+				cutin_view.show_cutin(ev, caster_left)
 			"line":
 				# 台詞（#1805・#1818）：画面の下に顔の絵つきの窓を出し、声があれば鳴らす。
 				view.show_line(int(ev["unit"]), String(ev["text"]), String(ev.get("face", "")), int(ev.get("frames", 50)))
@@ -932,6 +946,14 @@ func _select_all() -> void:
 	for s in sim.squad_n:
 		if sim.squad_alive[s] == 1 and sim.squad_team[s] == PLAYER_TEAM and _player_owns_squad(s):
 			view.selected[s] = true
+
+
+# この刻みで stop のカットインの知らせが積まれたか（#1923）。積まれたら刻みを進めるのをやめる。
+func _stop_cutin_queued() -> bool:
+	for ev in sim.view_events:
+		if String(ev.get("type", "")) == "cutin" and bool(ev.get("stop", false)):
+			return true
+	return false
 
 
 # 画面の位置（イベントの位置）→ 世界の位置。マウスの現在位置に頼らない。
