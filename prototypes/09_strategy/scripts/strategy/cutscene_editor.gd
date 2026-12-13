@@ -367,6 +367,7 @@ class Timeline extends Control:
 	var _zoom := 1.0
 	var _scale_level := -1
 	var _extent := 0.0
+	var _edge_scroll := preload("cutscene_layer_edge_scroll.gd").new()
 	var _band_id := ""
 	var _band_row: int:
 		get:
@@ -728,6 +729,7 @@ class Timeline extends Control:
 		_band_hit(point)
 		var track: Dictionary = workbench.shot.tracks[_hit_track]
 		_band_snap = {}
+		_edge_scroll.begin(self, point)
 		_band_id = track.id
 		_band_layer = Layers.of(workbench.shot, track)
 		_band_action = hit
@@ -770,6 +772,7 @@ class Timeline extends Control:
 		var row := _band_row
 		if row < 0:
 			_band_id = ""
+			_edge_scroll.finish(self)
 			queue_redraw()
 			return -1
 		var track: Dictionary = workbench.shot.tracks[row]
@@ -1013,6 +1016,7 @@ class Timeline extends Control:
 		# #1222：帯を動かしている・伸ばしている途中の Esc は、仮のガイドを消すだけで台本も履歴も変えない。
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and not _band_id.is_empty():
 			_band_id = ""
+			_edge_scroll.finish(self)
 			queue_redraw()
 			accept_event()
 			return
@@ -1051,8 +1055,9 @@ class Timeline extends Control:
 			return
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if not event.pressed and not _band_id.is_empty():
-				var row := _update_band_guide(event.position, event.shift_pressed, event.alt_pressed)
+				var row := _update_band_guide(_edge_scroll.release(self, event.position), event.shift_pressed, event.alt_pressed)
 				_band_id = ""
+				_edge_scroll.finish(self)
 				if row >= 0 and not _group_ids.is_empty():
 					workbench._commit_group_drag(row, _group_ids, _group_plan, time_at(event.position.x))
 				elif row >= 0:
@@ -1118,7 +1123,8 @@ class Timeline extends Control:
 				dragging = false
 			accept_event()
 		elif event is InputEventMouseMotion and not _band_id.is_empty():
-			_update_band_guide(event.position, event.shift_pressed, event.alt_pressed)
+			var point: Vector2 = _edge_scroll.motion(self, event.position) if _band_action == BandHit.BODY else event.position
+			_update_band_guide(point, event.shift_pressed, event.alt_pressed)
 			accept_event()
 		elif event is InputEventMouseMotion and _key_range_start >= 0.0:
 			_key_range_end = time_at(event.position.x)
@@ -1266,6 +1272,7 @@ class Timeline extends Control:
 		if not _band_id.is_empty():
 			queue_redraw()
 		_band_id = ""
+		_edge_scroll.finish(self)
 		marker_drag = -1
 		_marker_drag_view = {}
 		_key_range_start = -1.0
