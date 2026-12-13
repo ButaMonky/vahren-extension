@@ -35,6 +35,7 @@ void BattleNative::_bind_methods() {
 			&BattleNative::set_unit_type_classic_skill);
 	ClassDB::bind_method(D_METHOD("get_classic_shots"), &BattleNative::get_classic_shots);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_looks"), &BattleNative::get_classic_shot_looks);
+	ClassDB::bind_method(D_METHOD("get_classic_shot_rays"), &BattleNative::get_classic_shot_rays);
 	ClassDB::bind_method(D_METHOD("add_classic_lua_graph", "key", "parts", "links"), &BattleNative::add_classic_lua_graph);
 	ClassDB::bind_method(D_METHOD("fire_classic_part", "part", "owner", "target", "at_unit"), &BattleNative::fire_classic_part);
 	ClassDB::bind_method(D_METHOD("get_classic_part_count"), &BattleNative::get_classic_part_count);
@@ -1905,6 +1906,9 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.wave_min = num("wave_min", 0, -3600, 3600);
 	p.wave_max = num("wave_max", 0, -3600, 3600);
 	p.wave_rotate = flag("wave_rotate");
+	// 段階6：ray（#1589）。GDScript が原作の「α,R,G,B」を1つの数にしてから渡す。
+	p.ray_color = (uint32_t)std::clamp((int64_t)d.get("ray_color", 0), (int64_t)0, (int64_t)0xFFFFFFFFLL);
+	p.force_ray = flag("force_ray");
 	p.summon_level = (float)std::clamp((double)d.get("summon_level", 0.0), 0.0, 100000.0);
 	if (d.has("summon_list")) {
 		const PackedInt32Array list = d["summon_list"];
@@ -1977,6 +1981,24 @@ PackedFloat32Array BattleNative::get_classic_shot_looks() const {
 		if (s.done || s.wait > 0) continue;
 		const vx::ClassicPart &p = parts[s.part];
 		const float row[4] = {s.z, s.alpha, (float)p.movetype, p.drop_degree};
+		for (float v : row) result.push_back(v);
+	}
+	return result;
+}
+
+// 原作式の弾の射線（ray、#1589）。get_classic_shots と同じ順で、1つの弾に8つ：
+// [射線があるか 0/1, 出た所 x・y（マス）, α, R, G, B（0〜255）, force_ray 0/1]。
+// 原作は色が 0 でなく、force_ray か撃った人が人の操作する側のときに、出た所から弾まで線を引く（どちらの側かは描く側が決める）。
+PackedFloat32Array BattleNative::get_classic_shot_rays() const {
+	const auto &shots = battle.classic_shots();
+	const auto &parts = battle.classic_parts().parts;
+	PackedFloat32Array result;
+	for (const vx::ClassicShot &s : shots) {
+		if (s.done || s.wait > 0) continue;
+		const vx::ClassicPart &p = parts[s.part];
+		const uint32_t c = p.ray_color;
+		const float row[8] = {c != 0 ? 1.0f : 0.0f, s.start.x / 32.0f, s.start.y / 32.0f, (float)((c >> 24) & 255),
+				(float)((c >> 16) & 255), (float)((c >> 8) & 255), (float)(c & 255), p.force_ray ? 1.0f : 0.0f};
 		for (float v : row) result.push_back(v);
 	}
 	return result;

@@ -106,6 +106,9 @@ struct ClassicPart {
 	int wave_fix = 0;              // 出てからこのコマ数は振らずにまっすぐ
 	float wave_min = 0, wave_max = 0;   // 毎コマ足す乱数の幅（度）
 	bool wave_rotate = false;      // 絵を進む向きに回す（見た目だけ）
+	// ---- 段階6：ray（#1589、原作 Vahren.exe 0x59F2B0・0x5489AB で確かめた。見た目だけ） ----
+	uint32_t ray_color = 0;        // 射線の色（原作の α,R,G,B を上から8ビットずつ。0＝出さない）
+	bool force_ray = false;        // 人の操作する側でなくても射線を出す
 	// 部品を指す一覧（0〜5 は next、6 は collision、7 は afterdeath）。
 	std::vector<int> &list(int i) { return i == CLASSIC_COLLISION_LIST ? collision : i == CLASSIC_AFTERDEATH_LIST ? afterdeath : next[i]; }
 	const std::vector<int> &list(int i) const {
