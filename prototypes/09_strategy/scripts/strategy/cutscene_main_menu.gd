@@ -5,6 +5,12 @@ extends HBoxContainer
 const WIDTHS := {"ファイル": 73, "編集": 58, "表示": 58, "設定": 58, "その他": 68}
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
 const ANCHOR_LOCK := "オブジェクトのアンカー操作をロック"
+const HEIGHT_STEP := {"レイヤーの縦幅を大きく": 1, "レイヤーの縦幅を小さく": -1}
+const SET_START := "現在のフレームを選択開始フレームにする"
+const SET_END := "現在のフレームを選択終了フレームにする"
+const JUMP_START := "選択開始フレームに移動"
+const JUMP_END := "選択終了フレームに移動"
+const CLEAR_RANGE := "フレーム範囲選択を解除"
 const SWITCHES := {
 	"カメラ制御の対象オブジェクトの有効・無効": "camera",
 	"クリッピングオブジェクトの有効・無効": "light",
@@ -20,6 +26,9 @@ func setup(editor: Control) -> void:
 	name = &"StoryMainMenu"
 	add_theme_constant_override("separation", 0)
 	actions = {
+		SET_START: _range_command.bind(SET_START), SET_END: _range_command.bind(SET_END),
+		JUMP_START: _range_command.bind(JUMP_START), JUMP_END: _range_command.bind(JUMP_END),
+		CLEAR_RANGE: _range_command.bind(CLEAR_RANGE),
 		"時間制御メニューの設定": _curve_settings,
 		ANCHOR_LOCK: board._toggle_anchor_lock,
 		"オブジェクトを切り取り": board._remove_bands.bind(true), "オブジェクトをコピー": board._copy_bands,
@@ -36,6 +45,8 @@ func setup(editor: Control) -> void:
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
 		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
 	}
+	for label: String in HEIGHT_STEP:
+		actions[label] = _height.bind(HEIGHT_STEP[label])
 	for label: String in SWITCHES:
 		actions[label] = board._inspector.toggle_heading.bind(SWITCHES[label])
 	for label: String in PREVIEW_SIZES:
@@ -107,7 +118,12 @@ func _available(command: String) -> bool:
 		return false
 	if command == ANCHOR_LOCK or SWITCHES.has(command):
 		return board._has_preview_anchor(board._current().get("kind", ""))
+	if HEIGHT_STEP.has(command):
+		return board._display == 0 and board._timeline._view_drag.can_step_height(board._timeline, HEIGHT_STEP[command])
 	match command:
+		SET_START, SET_END, JUMP_START, JUMP_END, CLEAR_RANGE:
+			var selection: RefCounted = board._timeline.frame_range
+			return board._display == 0 and not selection.extending and (command in [SET_START, SET_END] or selection.anchor >= 0)
 		"元に戻す": return board.can_undo_edit()
 		"やり直し": return board.can_redo_edit()
 		"オブジェクトを貼り付け": return not board._band_clipboard.is_empty()
@@ -174,6 +190,22 @@ func _preview_step(tenths: int) -> void:
 		var visible_scale: float = canvas.get_viewport().get_stretch_transform().x.length()
 		percent = floori(canvas._stage_view().x.x * visible_scale * 100.0 + 0.00001)
 	board._set_preview_percent(clampi(roundi(percent * tenths / 10.0), 10, 4000))
+
+
+func _height(step: int) -> void:
+	board._timeline._view_drag.step_height(board._timeline, step)
+
+
+func _range_command(command: String) -> void:
+	var line: Control = board._timeline
+	match command:
+		SET_START, SET_END:
+			line.frame_range.set_endpoint(line, command == SET_START)
+		JUMP_START, JUMP_END:
+			line.frame_range.jump(line, command == JUMP_START)
+		CLEAR_RANGE:
+			line.frame_range.clear()
+			line.queue_redraw()
 
 
 func _zoom(factor: float) -> void:
