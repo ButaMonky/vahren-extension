@@ -10,6 +10,7 @@ var interval := false
 var first := 0.0
 var last := 0.0
 var _length := 0.0
+var _negative := false
 
 
 static func show_for(editor: Control, owner_control: Control, section := false) -> void:
@@ -47,11 +48,19 @@ func _open() -> void:
 		if segment < points.size():
 			last = points[segment]
 	_length = last - first
-	_show_time(_length, _input_length, _submit)
+	var extent := Vector2i(407, 105) if _single_object() else Vector2i(409, 106)
+	_show_time(_length, _input_length, _submit, extent)
+
+
+func _single_object() -> bool:
+	return not interval and _ids.size() == 1
 
 
 func _input_length(text: String, by_frame: bool) -> void:
 	var value := text.strip_edges()
+	if _single_object():
+		_input_object(value, by_frame)
+		return
 	var valid := value.is_valid_int() if by_frame else value.is_valid_float()
 	var count := value.to_float() if valid else 0.0
 	if not by_frame:
@@ -64,6 +73,21 @@ func _input_length(text: String, by_frame: bool) -> void:
 		frames.text = str(roundi(count)) if valid else ""
 	ok.disabled = not valid or (_ids.size() == 1 and not is_finite(_end_position()))
 	ok.tooltip_text = "指定した長さでは範囲に収まりません。" if ok.disabled else ""
+
+
+# 0は入力欄では0のまま。OKで初めて1コマに補正する。
+func _input_object(value: String, by_frame: bool) -> void:
+	var count: float = value.to_float() * (1.0 if by_frame else board.MARKER_FPS)
+	var valid := value.is_valid_float() and is_finite(count) and absf(count) <= 2147483647.0
+	var whole := int(count if by_frame else count + 0.000001) if valid else 0
+	_negative = count < 0
+	_length = maxi(1, whole) / board.MARKER_FPS
+	if by_frame:
+		seconds.text = String.num(whole / board.MARKER_FPS, 6).trim_suffix(".0") if valid else ""
+	else:
+		frames.text = str(whole) if valid else ""
+	ok.disabled = not valid
+	ok.tooltip_text = ""
 
 
 func _same_target() -> bool:
@@ -84,8 +108,11 @@ func _submit() -> void:
 		return
 	if not interval and board._command_band_ids(false) != _ids:
 		return
-	if _ids.size() > 1:
-		_submit_many()
+	if not interval:
+		if _negative:
+			_dismiss()
+		else:
+			_submit_objects()
 		return
 	var end := _end_position()
 	if not is_finite(end):
@@ -93,12 +120,11 @@ func _submit() -> void:
 	var shift := end - float(track.end)
 	if absf(shift) > EPS:
 		var before: Dictionary = board._edit_view()
-		if interval:
-			var origin := Cuts.key_origin(track)
-			var offsets: Array = track.get("midpoints", [])
-			for i in offsets.size():
-				if origin + float(offsets[i]) >= last - EPS:
-					offsets[i] += shift
+		var origin := Cuts.key_origin(track)
+		var offsets: Array = track.get("midpoints", [])
+		for i in offsets.size():
+			if origin + float(offsets[i]) >= last - EPS:
+				offsets[i] += shift
 		board._apply_track_edge(track, "end", end)
 		board._rebuild()
 		board._changed(title, before)
@@ -106,7 +132,7 @@ func _submit() -> void:
 
 
 # 開始位置は固定。後ろから走査して、選択外も含む次の帯までの余白を段ごとに求める。
-func _submit_many() -> void:
+func _submit_objects() -> void:
 	if not _same_target() or board.BandGroups.protected_group(board.shot, _ids):
 		return
 	var draft: Dictionary = board.shot.duplicate()
@@ -140,13 +166,26 @@ func _submit_many() -> void:
 		layers[layer] = start
 		splits[split] = start
 	if changed:
+		# 元の場面がこの帯で終わる場合のみ短縮。明示的に空けた末尾を残す。
+		if _single_object() and absf(last - board.shot.duration) <= EPS and tracks[_row].end < last:
+			var tail := 0.0
+			for item: Dictionary in tracks:
+				tail = maxf(tail, item.end)
+			for marker: Dictionary in board._markers():
+				tail = maxf(tail, marker.time)
+			draft.duration = tail
 		var problem := Cuts.validate(draft)
 		if not problem.is_empty():
 			ok.tooltip_text = problem
 			return
 		var before: Dictionary = board._edit_view()
 		board.shot.tracks = tracks
+		var shortened: bool = draft.duration < board.shot.duration
 		board.shot.duration = draft.duration
+		if shortened and board.time >= draft.duration:
+			var line: Control = board._timeline
+			board.time = line.frame_range._frame(line, draft.duration) / board.MARKER_FPS
+			line.reveal_time(board.time)
 		board._rebuild()
 		board._changed(title, before)
 	_dismiss()

@@ -100,7 +100,7 @@ func _run() -> void:
 		_check(dialog != null and dialog.visible and dialog.frames.text == "360", "編集から帯全体")
 		dialog.seconds.text = "9"
 		dialog.seconds.text_changed.emit("9")
-		_check(dialog.ok.disabled, "上限を超えたら確定しない")
+		_check(not dialog.ok.disabled and dialog.frames.text == "540", "場面の終端を越える入力も可能")
 		var escape := InputEventKey.new()
 		escape.keycode = KEY_ESCAPE
 		escape.pressed = true
