@@ -816,7 +816,15 @@ func _unit_at(wp: Vector2, tm: int) -> int:
 
 # 人材プレイでは、台本が操作権を変更しても本人の部隊に限定する。
 func _player_owns_squad(squad: int) -> bool:
-	return _personal_squad_is_owned(data.stage, sim.stage_squad_ids, squad)
+	# 敵・中立の召喚物（cpu_always）はプレイヤーの陣営に出ても指示できない。new_player の召喚物は、
+	#   呼び手が自分の人材の部隊なら人材プレイでも指示できる（BATTLE-SUMMON-SKILLS §1.2 ②・§1.3）。
+	if sim.summons.cpu_squad(squad):
+		return false
+	if _personal_squad_is_owned(data.stage, sim.stage_squad_ids, squad):
+		return true
+	var source: int = sim.summons.player_source(squad)
+	return source >= 0 and source < sim.squad_of.size() \
+		and _personal_squad_is_owned(data.stage, sim.stage_squad_ids, sim.squad_of[source])
 
 
 static func _personal_squad_is_owned(stage: Dictionary, squad_ids: PackedInt32Array, squad: int) -> bool:

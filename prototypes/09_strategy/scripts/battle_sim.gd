@@ -43,6 +43,7 @@ const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
 const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
 const BattleRewind := preload("res://scripts/battle_rewind.gd")
 const BattleTimers := preload("res://scripts/battle_timers.gd")
+const BattleSummons := preload("res://scripts/battle_summons.gd")
 const BattleHooks := preload("res://scripts/battle_hooks.gd")
 const PersonQuery := preload("res://scripts/person_query.gd")
 # 合図の Lua（技の欄 hooks、#1539 段階 H1）を登録するチャンネルの始まり（hooks の n 行目は 512 + n）。
@@ -119,6 +120,7 @@ var _hook_warned_areas := {}
 # 段階 H3（#1539 §1・§5）：技を使った・踏みとどまった・常にかかる状態。
 const EV_CAST := 7
 const EV_ENDURE := 8
+const EV_SUMMON_DUE := 9      # 欄 summon の召喚の技の溜めが終わった（a＝使い手。出すのは GDScript。召喚 SA）
 var _hook_cast_on := false             # 技の型に「技を使った」を出させているか（必要になった時に付ける。途中保存に入れない）
 var _hook_native_cursor := 0           # 合図が読んだ C++ の出来事の件数（Lua の体力の変更で後から足された「踏みとどまった」を拾うため）
 var _hook_native_warned := false       # 古い戦闘ライブラリの警告を出したか
@@ -249,6 +251,11 @@ var _late_keys := {}                         # 型の鍵 [兵種ID, 技ID, (補�
 var _late_warned := false
 var _late_source := {}                       # 型を作るための兵種・技・効果の表（_setup_rest で入れる）
 var _checkpoint_type_count := 0              # 途中保存の準備をした時の型の数（足した型の番号はこれ以上）
+# 召喚の係（BATTLE-SUMMON-SKILLS §1.2、段階 S2）：欄 summon の技と Lua の summon_unit が出した召喚物。
+var summons := BattleSummons.new()
+var _summon_due := false                     # 欄 summon の技（溜めの後に知らせだけ出す型）がある戦闘
+var _growth_rules_all := {}                  # 成長の決まり（成長の無い戦闘でも召喚物の強さに使う）
+var _squad_leader_levels := {}               # 部隊の番号 → 出撃時の隊長のレベル（成長の無い戦闘の召喚物の強さ）
 var _scripted_winner := -1
 var objectives: Array = []                # 勝ち条件（battle_objectives.gd）。どれか1つで決着
 var _objective_marks := {}                # 目印の名前 → 戦闘設定の部隊の並び
@@ -846,6 +853,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_read_area_impacts = native.has_method("get_area_impacts") and (homing_splash_enabled or types.any(
 		func(def: Dictionary) -> bool: return def.has("area_burst") or def.has("ground_field")))
 	_read_summon_sources = native.has_method("get_summon_sources") and types.any(func(def: Dictionary) -> bool: return def.has("summon_wave"))
+	_summon_due = types.any(func(def: Dictionary) -> bool: return def.has("summon_options"))
 	# 部隊
 	native.begin(p_seed)
 	_enable_defeated_skills(programs)
@@ -870,6 +878,9 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	# 成長の決まり（戦略から来たときは作品の決まり、それ以外は rules.json の既定）。
 	var saved_growth: Variant = stage.get("_growth_rules")
 	var growth_rules: Dictionary = Growth.rules_with(saved_growth) if saved_growth is Dictionary else Growth.default_rules()
+	_growth_rules_all = growth_rules
+	_squad_leader_levels.clear()
+	summons.clear()
 	growth = null
 	if stage.get("_growth_on", false) == true:
 		growth = BattleGrowth.new()
@@ -912,6 +923,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		if bool(s.get("hold", false)):
 			native.set_squad_hold(sid, true)
 		native.add_troops(sid, troops)
+		var level_value: Variant = s.get("leader_level", 1)
+		_squad_leader_levels[sid] = int(level_value) if Growth.is_number(level_value) else 1
 		_apply_squad_growth(sid, growth_row)
 		_register_growth(sid, growth_row)
 	structures.add_units(map)
@@ -1649,6 +1662,100 @@ func _awakening_squad(form: Dictionary) -> Dictionary:
 
 
 # ---------- 戦闘の途中で型を足す（BATTLE-SUMMON-SKILLS §8、段階 S1） ----------
+# 欄 summon の技の溜めが終わった使い手ごとに、出来事の順に1件ずつ出す（BATTLE-SUMMON-SKILLS §1.2）。
+func _spawn_due_summons(ev: PackedFloat32Array) -> void:
+	var profiles: PackedInt32Array = native.get_event_cast_profiles() if native.has_method("get_event_cast_profiles") else PackedInt32Array()
+	for k in range(0, ev.size(), 5):
+		if int(ev[k]) != EV_SUMMON_DUE or winner != -1:
+			continue
+		var source := int(ev[k + 1])
+		var kind: int = profiles[k / 5] if k / 5 < profiles.size() else -1
+		if source < 0 or source >= n:
+			continue
+		if kind < 0 or kind >= types.size():
+			kind = utype[source]
+		var options: Variant = types[kind].get("summon_options")
+		if options is Dictionary:
+			summons.spawn_due(self, source, kind, options)
+
+
+# 召喚物の強さを決める使い手のレベル（⑤）。成長がある戦闘はその人のレベル、無い戦闘は出撃時の部隊のレベル。
+func caster_level(unit: int) -> int:
+	if growth != null and growth.has(unit):
+		return growth.level_of(unit)
+	if unit >= 0 and unit < squad_of.size():
+		return int(_squad_leader_levels.get(squad_of[unit], 1))
+	return 1
+
+
+# Lua の summon_unit{...}（§6）。欄を確かめて係の形に直し、その場で出す。誤りは Lua の誤りの文（String）を返す。
+func _lua_summon_unit(caster: int, spec: Variant) -> Variant:
+	if not spec is Dictionary:
+		return "summon_unit には欄の表 {...} を渡してください"
+	if not native.has_method(&"summon_units"):
+		summons.warn_once("old_native_lua", "この戦闘ライブラリでは summon_unit を使えません。")
+		return []
+	var units: Variant = PersonQuery.as_list(spec.get("unit")) if not spec.get("unit") is String else [spec.get("unit")]
+	if units == null or units.is_empty() or units.size() > CombatSkill.SUMMON_UNIT_LIST_MAX \
+			or units.any(func(id: Variant) -> bool: return not id is String or String(id).is_empty()):
+		return "summon_unit の unit は兵種IDか、1〜%d 件の兵種IDの配列です" % CombatSkill.SUMMON_UNIT_LIST_MAX
+	var count: Variant = spec.get("count", 1)
+	if not Growth.is_number(count) or float(count) != floorf(float(count)) or int(count) < 1 or int(count) > CombatSkill.SUMMON_COUNT_MAX:
+		return "summon_unit の count は 1〜%d の整数です" % CombatSkill.SUMMON_COUNT_MAX
+	var options := {"units": units, "count": int(count), "squad": spec.get("squad", "new"), "side": spec.get("side", "ally"),
+		"place": spec.get("place", "caster"), "vanish_with_caster": spec.get("vanish_with_caster", true),
+		"seconds": spec.get("seconds", 0), "level": spec.get("level", {"percent": 20})}
+	if not CombatSkill.SUMMON_SQUADS.has(options.squad):
+		return "summon_unit の squad は new・join・new_player のどれかです"
+	if not CombatSkill.SUMMON_SIDES.has(options.side):
+		return "summon_unit の side は ally・enemy・neutral のどれかです"
+	if options.squad != "new" and options.side != "ally":
+		return "summon_unit の join・new_player は side が ally のときだけ使えます"
+	if not options.vanish_with_caster is bool:
+		return "summon_unit の vanish_with_caster は true か false です"
+	var seconds: Variant = options.seconds
+	if not Growth.is_number(seconds) or float(seconds) != floorf(float(seconds)) or int(seconds) < 0 \
+			or int(seconds) > CombatSkill.SUMMON_SECONDS_MAX:
+		return "summon_unit の seconds は 0〜%d の整数です" % CombatSkill.SUMMON_SECONDS_MAX
+	options.seconds = int(seconds)
+	var level: Variant = options.level
+	if not level is Dictionary or level.size() != 1 or not (_whole_in(level.get("percent"), 1, 1000) or _whole_in(level.get("fixed"), 1, 99)):
+		return "summon_unit の level は {percent = 1〜1000} か {fixed = 1〜99} です"
+	options.level = {"percent": int(level.percent)} if level.has("percent") else {"fixed": int(level.fixed)}
+	match String(options.place):
+		"caster":
+			pass
+		"point":
+			var x: Variant = spec.get("x")
+			var y: Variant = spec.get("y")
+			if not Growth.is_number(x) or not Growth.is_number(y) or not is_finite(float(x)) or not is_finite(float(y)):
+				return "summon_unit の place = \"point\" には x・y（マス）が要ります"
+			options.point = Vector2(float(x), float(y))
+		"near":
+			if not _whole_in(spec.get("near"), 0, n - 1):
+				return "summon_unit の place = \"near\" には near（ユニット番号）が要ります"
+			options.near = int(spec.near)
+		_:
+			return "summon_unit の place は caster・point・near のどれかです"
+	if spec.has("follow"):
+		var follow: Variant = spec.follow
+		if not follow is Dictionary or not _whole_in(follow.get("unit"), 0, n - 1) \
+				or not Growth.is_number(follow.get("radius")) or float(follow.radius) < 1.0 \
+				or float(follow.radius) > CombatSkill.SUMMON_FOLLOW_RADIUS_MAX:
+			return "summon_unit の follow は {unit = ユニット番号, radius = 1〜12} です"
+		options.follow = {"to": "unit", "unit": int(follow.unit), "radius": float(follow.radius)}
+	var room: Variant = spec.get("room", BattleSummons.LUA_UNIT_LIMIT)
+	var limit := clampi(int(room) if Growth.is_number(room) else 0, 0, BattleSummons.LUA_UNIT_LIMIT)
+	var total: int = units.size() * int(count)
+	if total > limit:
+		summons.warn_once("lua_units", "summon_unit は1回の実行で %d 体までです。並べた順に上限まで出し、残りは出しません。" % BattleSummons.LUA_UNIT_LIMIT)
+	return summons.spawn(self, caster, options, -1, limit)
+
+
+static func _whole_in(value: Variant, low: int, high: int) -> bool:
+	return Growth.is_number(value) and float(value) == floorf(float(value)) and int(value) >= low and int(value) <= high
+
+
 # 兵種ID＋攻撃の技ID＋人材ID（本人の補正があるときだけ）の型の番号。無ければ作って足す。足せなければ -1。
 #   作り方は覚醒（_register_awakenings）と同じ。技ID が "" なら兵種のままの攻撃。同じ鍵は同じ番号を返す。
 #   型は増えるだけで、巻き戻しでも消さない（古い状態のユニットは古い番号の型を使う）。
@@ -1730,6 +1837,8 @@ func _setup_late_type(index: int) -> void:
 		_read_area_impacts = true
 	if native.has_method("get_summon_sources") and definition.has("summon_wave"):
 		_read_summon_sources = true
+	if definition.has("summon_options"):
+		_summon_due = true
 
 
 # 補助の技や select_units を開始時に使っていなかった戦闘で、目印と人材の番号を後から登録する。
@@ -1967,6 +2076,9 @@ func _step_battle() -> void:
 		if not broken_cells.is_empty():
 			rewind_cut("景観が壊れた")
 	structures.step(broken_cells)
+	# 召喚物の消える時（使い手が倒れた・秒数が来た。段階 S2 §1.2 ④）。倒れた扱いにしない。
+	if running and not summons.rows.is_empty():
+		summons.step(self)
 	# 勝ち条件は耐久物・景観の壊れを入れた後に見る（壊れた刻みに決着させる。§2.1）。
 	if running and winner == -1 and not objectives.is_empty():
 		_check_objectives()
@@ -1977,7 +2089,9 @@ func _step_battle() -> void:
 	var has_timers := running and not _timers.is_empty()
 	# 合図（#1539）：見張り・持ち越し・型の常に効く合図があるときだけ通す。何も無い戦闘は今と同じ道を通る。
 	var has_hooks := running and _hooks_active()
-	if not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks:
+	# 欄 summon の召喚の技（段階 S2）：溜めが終わった知らせ（EV_SUMMON_DUE）を読んで出す。
+	var has_summons := running and _summon_due
+	if not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons:
 		return
 	# get_events は読んでも消えない（次の刻みの始めに C++ が空にする）ので、表示側も同じ刻みに読める。
 	var ev: PackedFloat32Array = native.get_events()
@@ -1990,6 +2104,9 @@ func _step_battle() -> void:
 	# 時限の印は命中時の Lua の後、レベル上げの前（印の Lua の撃破の経験値もこの刻みに上がる）。
 	if running and winner == -1 and not _timers.is_empty():
 		_fire_timers(script_raised)
+	# 召喚は印の後・レベル上げの前（§1.2 の 2。合図より前なので「召喚した」はこの刻みに出る）。
+	if has_summons and winner == -1:
+		_spawn_due_summons(ev)
 	if counts_growth:
 		if not _exp_steal_types.is_empty():
 			_apply_exp_steal(ev, script_raised)
@@ -3412,6 +3529,9 @@ func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Varian
 		return null
 	var unit := int(unit_value)
 	match String(what):
+		# 召喚（段階 S2 §6）：その場で出し、出た番号の配列を返す。
+		"summon_unit":
+			return _lua_summon_unit(unit, extra)
 		# 巻き戻し（#1447）：保存できるか・保存を持っているか（使い手は hit_attacker）。
 		#   rewind_can_save の extra は持ち主の番号（#1468 段階C）。数でない（Lua で省略して "" が来た）ときは持ち主＝使い手。
 		"rewind_can_save":
@@ -3556,7 +3676,7 @@ func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Diction
 		skill.get("arc_drop", false), skill.has("orbit_radius"), skill.has("rehit_distance"))
 	return (method.is_empty() or native.has_method(method)) \
 		and (not skill.has("projectile_volley") or native.has_method(&"get_projectile_volleys")) \
-		and (skill.kind != "summon_wave" or ids.has(skill.get("unit")))
+		and (skill.kind != "summon_wave" or CombatSkill.summon_unit_ids(skill).all(func(id: String) -> bool: return ids.has(id)))
 
 
 # 人材ごとの動き・技・装備は同じ兵種のほかの隊長や一般兵に波及させない。
@@ -3739,6 +3859,12 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			if skill.kind == CombatSkill.Classic.KIND and float(classic.get("mp", 0.0)) > 0.0:
 				def[UnitStats.SKILL_MP] = float(classic.mp)
 	CombatSkill.apply_homing_followups(def, followup)
+	# 召喚の設定（段階 S2）を出せない古い戦闘ライブラリでは、今の召喚の道（C++ が出す）で動かす。
+	if def.has("summon_options") and not native.has_method(&"summon_units"):
+		def = def.duplicate(true)
+		def.erase("summon_options")
+		def.summon_wave.erase("deferred")
+		summons.warn_once("old_native", "この戦闘ライブラリでは召喚の設定（summon）を使えません。今の召喚の動きで出します。")
 	types.append(def)
 	type_ids.append(id)
 	native.add_unit_type(def)
@@ -4564,6 +4690,7 @@ func _rewind_restore(caster: int) -> int:
 		return 0
 	# 封印は巻き戻しで戻らない（#1468 §2.3）。C++ の封印は復元で消えるので、表を全部入れ直す。
 	_push_skill_seals()
+	summons.reapply(self)
 	# 合図の見張りと使った回数は巻き戻しで戻らない。持ち越した出来事は戻る前の時間のものなので捨てる（#1539 §3.3）。
 	_hooks.clear_carry()
 	_hook_damage.clear()
@@ -4851,6 +4978,9 @@ func capture_checkpoint() -> PackedByteArray:
 	if not _skill_seals.is_empty():
 		payload.version = 8
 		payload.skill_seals = _sorted_skill_seals()
+	# 召喚の係の召喚物（段階 S2 §9.1）：あるときだけ。版は上げない（#1482 の開発中の保存方針）。
+	if not summons.rows.is_empty():
+		payload.summons = summons.checkpoint_rows()
 	# 合図の見張り・使った回数・持ち越しがあるときだけ版9にして残す（#1539 §6。版9は版6〜8の欄も持てる）。
 	if not _hooks.is_idle():
 		payload.version = 9
@@ -5029,6 +5159,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		return _checkpoint_error("保存された時限の印を読めません。")
 	# 技の封印（#1468 §3）：版8だけが持てる。番号は保存の C++ の状態のユニット数と照らして確かめる。
 	var has_seals: bool = state.has("skill_seals")
+	var has_summons: bool = state.has("summons")
+	var summon_rows: Variant = []
 	if has_seals and (int(state.version) < 8 or not state.skill_seals is PackedInt32Array):
 		return _checkpoint_error("保存された技の封印を読めません。")
 	# 合図（#1539 §6）：版9だけが持てる。4つの欄がそろっていること。中身は保存の C++ の状態のユニット数と照らして確かめる。
@@ -5064,7 +5196,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var restored_locks := {}
 	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
 	if not structures.list.is_empty() or relink or not _reserves.is_empty() or not held.is_empty() or not locked.is_empty() \
-			or has_timers or has_seals or has_hooks:
+			or has_timers or has_seals or has_hooks or has_summons:
 		# 保存された部隊と物の対応も、実行中の戦闘へ入れる前に確かめる。
 		var probe = ClassDB.instantiate("BattleNative")
 		if not probe.restore_checkpoint(state.native):
@@ -5085,6 +5217,10 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			return _checkpoint_error("保存された時限の印を読めません。")
 		if has_seals and not _checkpoint_seals_valid(state.skill_seals, probe.unit_count()):
 			return _checkpoint_error("保存された技の封印を読めません。")
+		if has_summons:
+			summon_rows = BattleSummons.read_rows(state.summons, probe.unit_count(), probe.squad_count(), types.size())
+			if summon_rows == null:
+				return _checkpoint_error("保存された召喚物の記録を読めません。")
 		if has_hooks and not BattleHooks.checkpoint_valid(state.hooks, state.hook_seq, state.hook_used, state.hook_queue,
 				probe.unit_count(), type_ids, types):
 			return _checkpoint_error("保存された合図の見張りを読めません。")
@@ -5123,6 +5259,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if has_seals:
 		for unit: int in state.skill_seals:
 			_skill_seals[unit] = true
+	# 召喚物の表（つなぎ・cpu_always の入れ直しは _finish_checkpoint_restore）。
+	summons.rows = summon_rows
 	scripted_squad_holds.clear()
 	for squad: int in held:
 		scripted_squad_holds[squad] = true
@@ -5217,6 +5355,8 @@ static func _checkpoint_seals_valid(units: PackedInt32Array, unit_count: int) ->
 func _finish_checkpoint_restore() -> void:
 	# 技の封印は C++ のチェックポイントに入らないので、読み込んだ表を _pull() の前に C++ へ入れ直す（#1468 §3）。
 	_push_skill_seals()
+	# 召喚物のつなぎ・cpu_always も C++ の保存に入らない（段階 S2 §7）。
+	summons.reapply(self)
 	# 版28以前の途中保存は人材の番号を持たないので、出撃枠の本人へ付け直す（版29でも同じ値になる）。
 	for person: String in _battle_person_slots:
 		for squad: int in _battle_person_slots[person]:
@@ -5357,10 +5497,12 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_battle_event_warned_wait = false
 	_battle_event_seq = maxi(_battle_event_seq, candidate._battle_event_seq)
 	_skill_seals = candidate._skill_seals
+	summons.rows = candidate.summons.rows
 	types = candidate.types
 	type_ids = candidate.type_ids
 	_scripted_skill_types = candidate._scripted_skill_types
 	_install_late_types(candidate)
+	_summon_due = types.any(func(def: Dictionary) -> bool: return def.has("summon_options"))
 	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
 	_hook_native_cursor = 0
