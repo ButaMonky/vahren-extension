@@ -16,7 +16,9 @@ const SUMMON_SIDES := ["ally", "enemy", "neutral"]
 const SUMMON_SECONDS_MAX := 3600
 const SUMMON_FOLLOW_RADIUS_MAX := 12.0
 const SUMMON_KEYS := ["squad", "vanish_with_caster", "seconds", "level", "place", "place_person", "follow", "side", "limits",
-	"persons"]
+	"persons", "grant"]
+# 呼んだユニットに付ける技（§1.1 の grant、段階 S5）：技IDの配列、範囲は battle。
+const SUMMON_GRANT_MAX := 4
 # ⑨ 限度数 A（BATTLE-SUMMON-SKILLS §1.4）：技の欄 summon.limits の行。
 const SUMMON_LIMIT_ROWS := 8
 const SUMMON_LIMIT_WHATS := ["uses", "spawned", "alive"]
@@ -187,7 +189,7 @@ static func summon_unit_ids(skill: Dictionary) -> Array:
 	return value.duplicate()
 
 
-# 欄 summon（§1.1・§1.3・§1.4・§2.1）の誤り。正しければ空。grant は S5、limits の forever は S6 で受け付ける。
+# 欄 summon（§1.1・§1.3・§1.4・§2.1）の誤り。正しければ空。limits の forever は S6 で受け付ける。
 static func summon_problem(skill: Dictionary) -> String:
 	if not skill.has("summon"):
 		return "" if skill.get("unit") is String else "兵種の配列は召喚の設定（summon）がある技だけで使えます"
@@ -241,6 +243,10 @@ static func summon_problem(skill: Dictionary) -> String:
 		if follow.has("person") != (follow.to == "person") \
 				or (follow.has("person") and (not follow.person is String or follow.person.is_empty())):
 			return "follow.person（人材ID）は to が person のときだけ書きます"
+	if value.has("grant"):
+		var problem := summon_grant_problem(value.grant)
+		if not problem.is_empty():
+			return problem
 	if value.has("limits"):
 		var limits: Variant = value.limits
 		if not limits is Array or limits.size() > SUMMON_LIMIT_ROWS:
@@ -249,6 +255,18 @@ static func summon_problem(skill: Dictionary) -> String:
 			var problem := summon_limit_row_problem(row)
 			if not problem.is_empty():
 				return problem
+	return ""
+
+
+# grant（呼んだユニットに付ける技IDの配列）の誤り。正しければ空。技が作品にあるかは戦闘の係が見る（無ければ警告して飛ばす）。
+static func summon_grant_problem(value: Variant) -> String:
+	if not value is Array or value.size() > SUMMON_GRANT_MAX:
+		return "grant は技IDの配列（%d 件まで）です" % SUMMON_GRANT_MAX
+	var seen := {}
+	for id: Variant in value:
+		if not id is String or String(id).is_empty() or String(id).to_utf8_buffer().size() > 128 or seen.has(id):
+			return "grant は重ならない技IDの配列です"
+		seen[id] = true
 	return ""
 
 
@@ -297,6 +315,8 @@ static func summon_options(skill: Dictionary) -> Dictionary:
 		options.count = 1
 	if value.has("follow"):
 		options.follow = (value.follow as Dictionary).duplicate()
+	if value.has("grant"):
+		options.grant = (value.grant as Array).duplicate()
 	# ⑨ A：今の alive_cap は先頭の行「この技で同時に居られる数」として読み替える（§1.4）。
 	var limits: Array = [{"what": "alive", "by": "skill", "max": options.alive_cap}]
 	for row: Dictionary in value.get("limits", []):
