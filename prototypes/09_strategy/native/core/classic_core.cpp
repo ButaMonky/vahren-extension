@@ -96,12 +96,13 @@ int ClassicRunner::cast_part(const ClassicBook &book, int entry, int skill, int 
 // 部品を rush 回出す。新しい弾は pending に積み、今のコマの更新が終わってから動く一覧に入れる
 // （原作の「新しい飛び道具の一覧」と同じ。更新の途中で一覧を変えない）。
 int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill, int owner, int team, int cast_id,
-		Vec2 origin, Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world) {
+		Vec2 origin, Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain) {
 	if (part_index < 0 || part_index >= (int)book.parts.size()) return 0;
 	const ClassicPart &part = book.parts[part_index];
 	Vec2 base = aim - origin;
 	base = base.length_sq() > 1e-6f ? base.normalized() : Vec2(1, 0);
-	const int rush = std::max(1, part.rush);
+	// collision・afterdeath で出す部品は rush を見ない（1発だけ。原作の決まり）。
+	const int rush = plain ? 1 : std::max(1, part.rush);
 	int made = 0;
 	int lead = -1;
 	for (int i = 0; i < rush; i++) {
@@ -124,6 +125,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		s.wait = extra_wait + std::max(0, part.wait_time) + std::max(0, part.rush_interval) * i;
 		s.speed = part.speed;
 		s.alpha = part.alpha;
+		s.plain = plain;
 		// follow：2発目からは先頭の弾について行く（rush の何発目かで間をあける）。
 		if (part.follow && rush > 1) {
 			if (i == 0) lead = s.id;
@@ -223,13 +225,26 @@ void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, Cla
 		if (!world.unit_alive(victim)) continue;
 		struck = true;
 		// 1回の当たり（原作 0x54DAE0）。bom は範囲の全員にこれを行う。
-		if (part.damage >= 0 && part.has_str) world.hit(shot, part, victim);
+		if (part.damage >= 0 && part.has_str) strike(book, shot, part, victim, world);
 		if (part.next_interval == 0 && !part.next_first && !part.next_last) {
 			spawn_next(book, shot, world.unit_alive(victim) ? world.unit_center_px(victim) : shot.pos, world);
 		}
 	}
 	// onehit、または hard 0（貫かない）なら終わり。next_last は「終わるとき」なので、当たって消えるときも出す。
 	if (struck && (part.onehit || part.hard == 0)) finish(book, shot, world);
+}
+
+// 1回当てる。倒したら afterdeath の部品を、撃ち手（居なければ弾の所）から倒した所へ向けて出す（§2.5、仮）。
+void ClassicRunner::strike(const ClassicBook &book, ClassicShot &shot, const ClassicPart &part, int victim,
+		ClassicWorld &world) {
+	const Vec2 at = world.unit_center_px(victim);
+	const int kind = world.unit_kind(victim);
+	if (!world.hit(shot, part, victim) || part.afterdeath.empty()) return;
+	if (kind != 0 && (part.afterdeath_kind & kind) == 0) return;
+	const Vec2 origin = world.unit_alive(shot.owner) ? world.unit_center_px(shot.owner) : shot.pos;
+	for (int pick : part.afterdeath) {
+		spawn_part(book, pick, shot.skill, shot.owner, shot.team, shot.cast, origin, at, -1, 0.0f, 0, world, true);
+	}
 }
 
 // 1コマ動かす（§2.3）。swing で回りきったら true。f はこのコマの前の経過。
@@ -372,7 +387,7 @@ void ClassicRunner::resolve_cancels(const ClassicBook &book, ClassicWorld &world
 				const Vec2 aim = lost->pos + lost->dir;
 				for (int pick : part.collision) {
 					spawn_part(book, pick, lost->skill, lost->owner, lost->team, lost->cast, lost->pos, aim, lost->target,
-							0.0f, 0, world);
+							0.0f, 0, world, true);
 				}
 			}
 		}
@@ -391,9 +406,9 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		const ClassicPart &part = book.parts[shot.part];
 		const int f = shot.frame;   // このコマの前の経過（原作 +0x180）
 		// 近接（sword）：最初のコマに狙う相手へ1回当てて終わる（§2.1。隣にいるかは発動の側で確かめる）。
-		if (part.func == CLASSIC_SWORD) {
+		if (part.func == CLASSIC_SWORD && !shot.plain) {
 			if (shot.target >= 0 && world.unit_alive(shot.target)) {
-				if (part.damage >= 0 && part.has_str) world.hit(shot, part, shot.target);
+				if (part.damage >= 0 && part.has_str) strike(book, shot, part, shot.target, world);
 				spawn_next(book, shot, world.unit_alive(shot.target) ? world.unit_center_px(shot.target) : shot.pos, world);
 			}
 			shot.done = true;

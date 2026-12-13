@@ -26,8 +26,13 @@ struct ClassicResize {
 
 enum ClassicNextList { CLASSIC_NEXT = 0, CLASSIC_NEXT2, CLASSIC_NEXT3, CLASSIC_NEXT4, CLASSIC_PAIR_NEXT, CLASSIC_JUST_NEXT,
 		CLASSIC_NEXT_LISTS };
-// 相殺されたときに出す部品（collision）。set_classic_part_next の一覧の番号としてだけ使う（next とは別に持つ）。
+// 相殺されたときに出す部品（collision）・倒したときに出す部品（afterdeath、#1587）。
+// set_classic_part_next の一覧の番号としてだけ使う（next とは別に持つ）。部品を指す一覧は全部で CLASSIC_PART_LISTS 個。
 constexpr int CLASSIC_COLLISION_LIST = CLASSIC_NEXT_LISTS;
+constexpr int CLASSIC_AFTERDEATH_LIST = CLASSIC_NEXT_LISTS + 1;
+constexpr int CLASSIC_PART_LISTS = CLASSIC_NEXT_LISTS + 2;
+// afterdeath が出る相手の種類（afterdeath_kind の印）。普通のユニットにはいつも出る。
+enum ClassicDeathKind { CLASSIC_DEATH_SUMMON = 1, CLASSIC_DEATH_OBJECT = 2 };
 
 // 部品1つ（原作の skill 1つ分）。数値は原作の単位のまま。
 struct ClassicPart {
@@ -82,6 +87,14 @@ struct ClassicPart {
 	int weapon_tag = -1;           // 自分の武器の印（offset_attr。−1＝無し）
 	int hard2 = 0;                 // 魔法貫通の強さ。相手より強ければ一方的に打ち消して進む
 	std::vector<int> collision;    // 相殺されたときに出す部品
+	// ---- 段階6：倒したときに出す部品（#1587） ----
+	std::vector<int> afterdeath;   // この部品で倒したとき、撃ち手から倒した所へ向けて出す部品（rush は 1、func は missile 扱い）
+	int afterdeath_kind = 0;       // 召喚物（1）・物（2）を倒したときにも出すか（ClassicDeathKind の和）
+	// 部品を指す一覧（0〜5 は next、6 は collision、7 は afterdeath）。
+	std::vector<int> &list(int i) { return i == CLASSIC_COLLISION_LIST ? collision : i == CLASSIC_AFTERDEATH_LIST ? afterdeath : next[i]; }
+	const std::vector<int> &list(int i) const {
+		return i == CLASSIC_COLLISION_LIST ? collision : i == CLASSIC_AFTERDEATH_LIST ? afterdeath : next[i];
+	}
 	bool cancels(const ClassicPart &other) const {
 		if (offset_mode != 2 || other.offset_mode == 0) return false;
 		for (int tag : offset_tags) {
@@ -134,6 +147,8 @@ struct ClassicShot {
 	// ---- 段階4c ----
 	int lead = -1;                 // follow：ついて行く先頭の弾の番号（id）
 	int rank = 0;                  // follow：先頭から何発目か
+	// ---- 段階6（#1587） ----
+	bool plain = false;            // collision・afterdeath で出た弾：func に関わらず飛び道具として動く
 };
 
 // 世界とのつなぎ（Battle が実装する）。位置は px。
@@ -144,7 +159,10 @@ public:
 	virtual Vec2 unit_center_px(int unit) const = 0;
 	// 四角（中心 c、幅 w、高さ h）に重なる、team の敵。並びは番号の順。first なら最初の1体だけ。
 	virtual void units_in_rect(int team, Vec2 c, float w, float h, bool first, std::vector<int> &out) const = 0;
-	virtual void hit(const ClassicShot &shot, const ClassicPart &part, int victim) = 0;
+	// 当てる。この当たりで相手が倒れたら true。
+	virtual bool hit(const ClassicShot &shot, const ClassicPart &part, int victim) = 0;
+	// 相手の種類：0＝普通、CLASSIC_DEATH_SUMMON＝召喚物、CLASSIC_DEATH_OBJECT＝物（建物など）。
+	virtual int unit_kind(int) const { return 0; }
 	virtual float rand01() = 0;
 };
 
@@ -176,7 +194,8 @@ public:
 
 private:
 	int spawn_part(const ClassicBook &book, int part, int skill, int owner, int team, int cast_id, Vec2 origin,
-			Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world);
+			Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain = false);
+	void strike(const ClassicBook &book, ClassicShot &shot, const ClassicPart &part, int victim, ClassicWorld &world);
 	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world);
 	bool cast_full(int cast_id) const;
 	void count_cast(int cast_id);

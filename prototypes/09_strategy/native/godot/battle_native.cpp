@@ -1880,6 +1880,7 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	for (int i = 0; i < tags.size() && i < 64; i++) p.offset_tags.push_back(tags[i]);
 	p.weapon_tag = whole("weapon_tag", -1, -1, 2147483000);
 	p.hard2 = whole("hard2", 0, 0, 1000);
+	p.afterdeath_kind = whole("afterdeath_kind", 0, 0, 3);
 	return p;
 }
 
@@ -1902,9 +1903,9 @@ int BattleNative::add_classic_lua_graph(const String &key, const Array &parts, c
 		const Array link = links[i];
 		if (link.size() != 3) return -1;
 		const int part = link[0], kind = link[1];
-		if (part < 0 || part >= (int)list.size() || kind < 0 || kind > vx::CLASSIC_COLLISION_LIST) return -1;
+		if (part < 0 || part >= (int)list.size() || kind < 0 || kind >= vx::CLASSIC_PART_LISTS) return -1;
 		const PackedInt32Array to = link[2];
-		std::vector<int> &next = kind == vx::CLASSIC_COLLISION_LIST ? list[part].collision : list[part].next[kind];
+		std::vector<int> &next = list[part].list(kind);
 		next.clear();
 		for (int k = 0; k < to.size(); k++) next.push_back(to[k]);
 	}

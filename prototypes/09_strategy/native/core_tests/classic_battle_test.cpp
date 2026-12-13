@@ -96,7 +96,7 @@ int main() {
 		for (int i = 0; i < 40 && s.b.classic.shots.empty(); i++) s.b.step();
 		CHECK(!s.b.classic.shots.empty(), "途中保存の前に弾が飛んでいる");
 		const std::vector<uint8_t> saved = s.b.capture_checkpoint();
-		CHECK(saved.size() > 8 && saved[4] == 36, "原作式の技のある新方式の戦闘は版36で保存する（#1495・#1690 で欄を足した）");
+		CHECK(saved.size() > 8 && saved[4] == 37, "原作式の技のある新方式の戦闘は版37で保存する（#1495・#1690・#1587 で欄を足した）");
 		const float travel = s.b.classic.shots[0].travel;
 		const int count = (int)s.b.classic.shots.size();
 		for (int i = 0; i < 20; i++) s.b.step();
@@ -130,7 +130,7 @@ int main() {
 		CHECK(b.fire_classic_part(first, s.archer, s.foe, -1) == 1, "Lua の部品を撃てる");
 		CHECK(b.fire_classic_part(first, s.foe + 100, -1, -1) == 0, "持ち主がいなければ撃たない");
 		const std::vector<uint8_t> saved = b.capture_checkpoint();
-		CHECK(saved.size() > 8 && saved[4] == 36, "Lua の部品のある戦闘は版36で保存する（#1495・#1690）");
+		CHECK(saved.size() > 8 && saved[4] == 37, "Lua の部品のある戦闘は版37で保存する（#1495・#1690・#1587）");
 		const int shots = (int)b.classic.shots.size();
 		b.add_classic_lua_graph(key2, {arrow()});
 		for (int i = 0; i < 5; i++) b.step();
@@ -244,7 +244,7 @@ int main() {
 				far_x = std::max(far_x, b.units[shooter].pos.x);
 				if (i == 3 && stamp == 0) {
 					auto saved = b.capture_checkpoint();
-					CHECK(saved.size() > 8 && saved[4] == 36, "原作式の技のある戦闘は版36で保存する（#1690）");
+					CHECK(saved.size() > 8 && saved[4] == 37, "原作式の技のある戦闘は版37で保存する（#1690・#1587）");
 					const bool sliding = b.units[shooter].classic_slide.active();
 					const Vec2 at = b.units[shooter].pos;
 					for (int k = 0; k < 3; k++) b.step();
