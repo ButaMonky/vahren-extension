@@ -103,8 +103,8 @@ func _battle() -> void:
 		_check(is_equal_approx(sim.max_hp[kids[0]], expect), "強さはレベル 5（呼び手のレベル 10 × 50%%。最大体力 %.1f、期待 %.1f）" %
 			[sim.max_hp[kids[0]], expect])
 	var core: PackedByteArray = sim.native.capture_checkpoint()
-	_check(core.size() > 8 and core[4] == 38, "原作式の技のある途中保存は版38")
+	_check(core.size() > 8 and core[4] == 35, "原作式の技のある途中保存は版35")
 	var reload := _make_sim()
 	reload.prepare_checkpoint()
-	_check(not saved.is_empty() and reload.restore_checkpoint(saved), "版38を読み戻せる（%s）" % reload.checkpoint_problem)
+	_check(not saved.is_empty() and reload.restore_checkpoint(saved), "版35を読み戻せる（%s）" % reload.checkpoint_problem)
 	_check(_children(reload, caller).size() == 2, "読み戻した後も呼んだユニットがいる")

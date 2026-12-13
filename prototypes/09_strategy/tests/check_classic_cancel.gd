@@ -91,9 +91,9 @@ func _slide_battle() -> void:
 		if saved.is_empty() and not sim.native.get_classic_shots().is_empty():
 			saved = sim.capture_checkpoint()
 	var core: PackedByteArray = sim.native.capture_checkpoint()
-	_check(core.size() > 8 and core[4] == 38, "原作式の技のある途中保存は版38（#1587 で欄を足した・#1583）")
+	_check(core.size() > 8 and core[4] == 35, "原作式の技のある途中保存は版35（#1495 以降の原作式の技の欄）")
 	var reload := _make_sim()
 	reload.prepare_checkpoint()
-	_check(not saved.is_empty() and reload.restore_checkpoint(saved), "版38を読み戻せる（%s）" % reload.checkpoint_problem)
+	_check(not saved.is_empty() and reload.restore_checkpoint(saved), "版35を読み戻せる（%s）" % reload.checkpoint_problem)
 	_check(sim.native.get_positions()[runner].x > start_x + 0.5, "slide_stamp：撃ち手が前へ滑って留まる（%.2f → %.2f）" %
 		[start_x, sim.native.get_positions()[runner].x])
