@@ -90,7 +90,7 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 			menu.add_submenu_node_item(label, child)
 			if label == CLICK:
 				menu.set_item_as_checkable(index, true)
-				menu.set_item_checked(index, true)
+				menu.set_item_checked(index, board._timeline.preview_click != board._timeline.PreviewClick.OFF)
 			if label == "オブジェクト選択":
 				menu.set_item_disabled(index, not Selection.available(board, Selection.Mode.ALL))
 			continue
@@ -123,7 +123,7 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 
 
 static func _preview_click(index: int, line: Control) -> void:
-	line.preview_click = index
+	line.preview_click = line.PreviewClick.OFF if line.preview_click == index else index
 
 
 static func _activate(index: int, menu: PopupMenu) -> void:

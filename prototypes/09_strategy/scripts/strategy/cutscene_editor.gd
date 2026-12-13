@@ -383,7 +383,7 @@ class Timeline extends Control:
 	var select_layer_on_click := true
 	var _double_band_press := false
 	var show_waveform := true
-	enum PreviewClick { STOP, PAUSE, SEEK }
+	enum PreviewClick { OFF = -1, STOP, PAUSE, SEEK }
 	var preview_click := PreviewClick.STOP
 	var show_tempo := false
 	var tempo := preload("cutscene_tempo_grid.gd").new()
@@ -1253,7 +1253,7 @@ class Timeline extends Control:
 					accept_event()
 					workbench._navigation.enter(workbench, target)
 					return
-		if workbench._playing and workbench._display == 0 and event is InputEventMouseButton \
+		if workbench._playing and preview_click != PreviewClick.OFF and workbench._display == 0 and event is InputEventMouseButton \
 				and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and event.position.x >= LABELS:
 			grab_focus()
 			match preview_click:
