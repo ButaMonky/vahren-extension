@@ -50,6 +50,9 @@ func sync_rows() -> void:
 		queue_redraw()
 		return
 	if panel_id == "scenes":
+		# -1は現在、-2から順にRootとその下の親を表す。
+		for depth in board._navigation.parents.size():
+			rows.append(-2-depth)
 		rows.append(-1)
 	var tracks: Array = board.shot.get("tracks", [])
 	for i in tracks.size():
@@ -113,10 +116,12 @@ func _draw() -> void:
 		if panel_id == "markers":
 			_draw_marker(font, row, index, y)
 			continue
-		var active: bool = index < 0 or (panel_id == "objects" and selected_ids.has(board.shot.tracks[index].id))
+		var active: bool = index == -1 or (panel_id == "objects" and selected_ids.has(board.shot.tracks[index].id))
 		if active or row == _hover:
 			draw_rect(Rect2(1, y, _width() - 2, ROW - 1), Color("7070bc") if active else Color("494949"))
 		var title: String = board._scene_title() if index < 0 else ""
+		if index < -1:
+			title = board._navigation.parents[-2-index].title
 		if index >= 0:
 			var track: Dictionary = board.shot.tracks[index]
 			title = board._scene_title(track) if panel_id == "scenes" else board.track_title(track)
@@ -205,13 +210,16 @@ func _gui_input(event: InputEvent) -> void:
 			board._add_marker()
 		return
 	var row := _row_at(event.position)
+	if row >= 0 and panel_id == "scenes" and rows[row] < -1:
+		board._navigation.back_to(board, -2-rows[row])
+		return
 	if row < 0 or rows[row] < 0:
 		return
 	var index := rows[row]
 	if panel_id == "markers":
 		board._select_marker(index)
 	elif panel_id == "scenes":
-		board._open_embedded_scene(board.shot.tracks[index])
+		board._navigation.enter(board, board.shot.tracks[index])
 	elif event.position.x >= _width() - 25:
 		board._layer_action(index, 2 if board.shot.tracks[index].kind == "audio" else 1)
 	elif event.position.x >= _width() - 48:
@@ -234,6 +242,11 @@ func open_context(point := Vector2.INF) -> void:
 	var menu := PopupMenu.new()
 	menu.name = &"StoryListMenu"
 	if panel_id == "scenes":
+		if row >= 0 and rows[row] < -1:
+			board._navigation.back_to(board, -2-rows[row])
+			if board._navigation.parents.size() != row:
+				menu.free()
+				return
 		var track: Dictionary = board.shot.tracks[rows[row]] if row >= 0 and rows[row] >= 0 else {}
 		preload("cutscene_scene_heading.gd").fill(menu, board, track, false, row < 0)
 	else:

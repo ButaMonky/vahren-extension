@@ -200,6 +200,7 @@ var _preview_solo_id := ""
 var _timeline_scroll: ScrollContainer
 var _default_scene_title := "Root"
 var _child_positions := {}
+var _navigation := preload("cutscene_scene_navigation.gd").new()
 var _timeline_area := HBoxContainer.new()
 var _transport_bar := HFlowContainer.new()
 var _timeline_actions := HFlowContainer.new()
@@ -1225,7 +1226,7 @@ class Timeline extends Control:
 						and event.position.x >= pixel(target.start) and event.position.x < pixel(target.end)
 				if _alt_scene_press and event.double_click:
 					accept_event()
-					workbench._open_embedded_scene(target)
+					workbench._navigation.enter(workbench, target)
 					return
 		if workbench._display == 0 and _points.handle(self, event):
 			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -2392,11 +2393,14 @@ func _mark_numbered_embedded_layers(parent: Dictionary, depth := 0) -> void:
 
 # 別の場面から前の場面を取り消せないよう、操作の列を閉じる。
 func end_edit_session() -> void:
-	_child_positions = {}
 	_cancel_media_import()
 	if shot.is_empty():
 		return
 	_finish_current_gesture()
+	if not _navigation.parents.is_empty():
+		_default_scene_title = _navigation.parents.front().fallback
+		_navigation.parents.clear()
+	_child_positions = {}
 	pause()
 	_anchor_locks.clear()
 	_heading_flags.clear()
@@ -2441,7 +2445,7 @@ func mark_edit_saved(clear_saved_shots := true) -> void:
 		edit_shot(shot, _project, _origin.get("event", ""), _origin.get("node", ""))
 	if clear_saved_shots:
 		saved_shots.clear()
-	_saved_model = _last_model
+	_saved_model = _last_model if _navigation.parents.is_empty() else _navigation.document(shot).duplicate(true)
 	if not _origin.is_empty():
 		saved_shots[[_origin.event, _origin.node]] = _saved_model
 	history_changed.emit()
@@ -2449,7 +2453,7 @@ func mark_edit_saved(clear_saved_shots := true) -> void:
 
 # 保存時点と同じ内容に戻った場合も反映する。
 func is_edit_dirty() -> bool:
-	return shot != _saved_model
+	return _navigation.document(shot) != _saved_model
 
 
 # 編集に伴って動く選択と時刻を、操作の前後で独立して記録する。
@@ -2529,6 +2533,14 @@ func _watch_spin_edit(field: SpinBox) -> void:
 func _record_edit(label: String, before: Dictionary) -> void:
 	if shot == _last_model:
 		return
+	if not _navigation.parents.is_empty():
+		var problem := Composition.replacement_problem(_navigation.document(shot), _project, _origin)
+		if not problem.is_empty():
+			shot.clear()
+			shot.merge(_last_model.duplicate(true))
+			_restore_scene_view(before)
+			_show_track_status(problem)
+			return
 	_history.resize(_history_position)
 	var after := shot.duplicate(true)
 	_history.append({"label":label, "before":_last_model, "after":after,
@@ -2602,6 +2614,13 @@ func restore_edit_history_position(position: int) -> bool:
 	shot.clear()
 	shot.merge(_last_model.duplicate(true))
 	_history_position = position
+	_restore_scene_view(view)
+	history_changed.emit()
+	edited.emit()
+	return true
+
+
+func _restore_scene_view(view: Dictionary) -> void:
 	selected = view.selected
 	_layer_cursor = view.get("layer_cursor", -1)
 	_lock_origin = view.get("lock_origin", "")
@@ -2624,9 +2643,6 @@ func restore_edit_history_position(position: int) -> bool:
 	_sync_timeline()
 	seek(time)
 	_refresh_markers()
-	history_changed.emit()
-	edited.emit()
-	return true
 
 
 func seek(seconds: float) -> void:
@@ -4792,9 +4808,17 @@ func _copy_bands() -> void:
 		_show_track_status("帯を %d 本コピーしました。" % bands.size())
 
 
+func _clipboard_scene() -> Dictionary:
+	if _navigation.parents.is_empty() or _origin.is_empty():
+		return _origin.duplicate()
+	var location := _origin.duplicate()
+	location.path = _navigation.parents.map(func(parent: Dictionary): return parent.id)
+	return location
+
+
 func _store_bands(bands: Array[Dictionary]) -> void:
 	_band_source = shot
-	_band_origin = _origin.duplicate()
+	_band_origin = _clipboard_scene()
 	_band_clipboard = bands
 	_last_copy_was_bands = true
 
@@ -4859,7 +4883,7 @@ func _paste_bands_at(layer: int, at: float) -> void:
 		if not Layers.valid_value(band.layer):
 			_show_track_status("ここには貼り付けられません。")
 			return
-	var same := is_same(shot, _band_source) if _origin.is_empty() else _origin == _band_origin
+	var same := is_same(shot, _band_source) if _origin.is_empty() else _clipboard_scene() == _band_origin
 	_insert_bands(BandClipboard.paste(shot, copies, at, same, layer > 0), "帯を貼り付け")
 
 
@@ -4907,7 +4931,7 @@ func _copy_keys() -> void:
 	_key_clipboard = KeyTools.capture(shot, _key_selection.keys())
 	# 帯のIDは場面の中でしか重ならないので、どの場面からコピーしたかも覚える（#1228）。
 	_key_clipboard_shot = shot
-	_key_clipboard_origin = _origin.duplicate()
+	_key_clipboard_origin = _clipboard_scene()
 	_key_feedback("キーを %d 件コピーしました。" % _key_clipboard.size()
 		if not _key_clipboard.is_empty() else "先にキーを選んでください。")
 	_sync_key_controls()
@@ -4916,7 +4940,7 @@ func _copy_keys() -> void:
 # いま開いている場面が、キーをコピーした場面と同じかを返す。
 func _key_clipboard_from_current_shot() -> bool:
 	if not _origin.is_empty() or not _key_clipboard_origin.is_empty():
-		return _origin == _key_clipboard_origin
+		return _clipboard_scene() == _key_clipboard_origin
 	return is_same(shot, _key_clipboard_shot)
 
 
@@ -8826,7 +8850,7 @@ func _apply_embedded_scene(opened: Dictionary, workbench: Control, dialog: Confi
 	var path: Array = [opened.id]
 	var current := Composition.track_at_path(shot, path)
 	var owner_changed: bool = not is_same(shot, opened.parent) or not is_same(_project, opened.project) or _origin != opened.origin
-	if not _origin.is_empty() and not is_same(Composition.source_shot(_project, _origin), shot):
+	if not _origin.is_empty() and not is_same(Composition.source_shot(_project, _origin), _navigation.document(shot)):
 		owner_changed = true
 	var problem := ""
 	if owner_changed or not is_same(current, opened.track) or current.get("kind") != Cuts.COMPOSITION \
@@ -8837,12 +8861,20 @@ func _apply_embedded_scene(opened: Dictionary, workbench: Control, dialog: Confi
 		problem = "素材を取り込み中です。完了してから反映してください。"
 	else:
 		workbench._finish_current_gesture()
-		if workbench.shot == opened.baseline:
+		var edited_child: Dictionary = workbench._navigation.document(workbench.shot)
+		if edited_child == opened.baseline:
 			dialog.queue_free()
 			return
-		var candidate := shot.duplicate(true)
-		var updated := Composition.track_at_path(candidate, path)
-		updated.shot = workbench.shot.duplicate(true)
+		# 子を編集中でも、反映して窓を閉じる前にRootからの深さと総数を検査する。
+		var candidate := _navigation.document(shot).duplicate(true)
+		var full_path := _navigation.parents.map(func(parent: Dictionary): return parent.id)
+		full_path.append(opened.id)
+		var updated := Composition.track_at_path(candidate, full_path)
+		if updated.is_empty():
+			notice.text = "シーンを開き直してください。"
+			notice.show()
+			return
+		updated.shot = edited_child.duplicate(true)
 		problem = Composition.replacement_problem(candidate, _project, _origin)
 		if problem.is_empty():
 			var before := _edit_view()

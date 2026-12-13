@@ -103,12 +103,9 @@ func _run() -> void:
 	await _settle()
 	_check(scenes.rows.size() == 2, "埋め込み場面を表示")
 	await _click(scenes, 48, 1)
-	var dialog := board.find_child("StoryCompositionEdit", true, false) as ConfirmationDialog
-	_check(dialog != null and dialog.visible, "シーンの行で子を開く")
-	if dialog:
-		dialog.hide()
-		dialog.queue_free()
-	await _settle()
+	_check(board.find_child("StoryCompositionEdit",true,false)==null and board._navigation.parents.size()==1, "一覧から同じ画面で子を開く")
+	await _click(scenes,48,0)
+	_check(board._navigation.parents.is_empty() and scenes.rows.size()==2, "Rootをクリックして戻る")
 	_right_click(root, scenes)
 	await _settle()
 	var popup := board.find_child("StoryListMenu", true, false) as PopupMenu
