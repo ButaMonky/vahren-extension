@@ -11,6 +11,7 @@ const RigArt := preload("res://scripts/motion_rig_art.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const Equipment := preload("scenario_equipment.gd")
 const TargetPanel := preload("combat_skill_target_panel.gd")
+const TargetField := preload("combat_skill_target_field.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 const ClassicEditor := preload("classic_skill_editor.gd")
 const HooksPanel := preload("res://scripts/strategy/combat_skill_hooks_panel.gd")
@@ -2661,6 +2662,9 @@ func _show_skill(id: String) -> void:
 	if skill.kind == "ally_buff":
 		preview.buff_labels = TargetPanel.preview_labels(scenario.persons, _effect_catalog)
 		TargetPanel.add_to(grid, skill, scenario.persons, _effect_catalog, _effect_choices, _buff_changed.bind(preview))
+	# 範囲の技・回復の技の対象の選び方（#1836）。書かなければ今までどおり。
+	if skill.kind in TargetField.KINDS:
+		TargetField.add_to(grid, skill, scenario.persons, _effect_catalog, _buff_changed.bind(preview))
 	if skill.kind == "piercing_shot":
 		_add_piercing_rehit_settings(grid, skill, preview)
 	# 召喚の設定がある技は、呼ぶもの（兵種・人材の一覧）を召喚の設定の部品で選ぶ（段階 S7）。
