@@ -43,7 +43,7 @@ func setup(editor: Control) -> void:
 	next.name = &"StoryFrameNext"
 	back = _key("≪", "前の目印", board._jump_marker.bind(-1))
 	forward = _key("≫", "次の目印", board._jump_marker.bind(1))
-	_key("Ⅰ◀", "最初へ", board.seek.bind(0.0))
+	_key("Ⅰ◀", "最初へ", board.seek_display.bind(0.0))
 	_key("▶Ⅰ", "最後へ", _end).name = &"StoryPreviewEnd"
 	_key("♪", "音量", Callable())
 	_key("⊕", "拡大表示", Callable())
@@ -157,7 +157,7 @@ func _draw() -> void:
 func _seek(at: float) -> void:
 	if not board.shot.is_empty():
 		board.pause()
-		board.seek(at)
+		board.seek_display(at)
 
 
 func _stop() -> void:
@@ -166,7 +166,7 @@ func _stop() -> void:
 
 # 再生時間の変更を反映した末尾へ移る。
 func _end() -> void:
-	board.seek(float(board.shot.get("duration", 0.0)))
+	board.seek_display(float(board.shot.get("duration", 0.0)))
 
 
 # 再生による位置変更はユーザー入力として扱わない。

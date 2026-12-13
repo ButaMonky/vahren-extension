@@ -10,6 +10,7 @@ const FILTER := "フィルタオブジェクトを追加"
 const OPTIONS := "オプション"
 const CLICK := "プレビュー再生をクリックで停止"
 const SWITCHES := {
+	"選択オブジェクトの追従": "follow_selection",
 	"グリッド(BPM)の表示": "show_tempo",
 	"シングルクリックでオブジェクトをフォーカス(レイヤー)": "focus_on_click",
 	"オブジェクトのクリック時にレイヤーを選択": "select_layer_on_click",
