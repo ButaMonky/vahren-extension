@@ -368,6 +368,7 @@ class Timeline extends Control:
 	const VIDEO := Color("3040e0")
 	const AUDIO := Color("d04030")
 	const CONTROL := Color("30b0c0")
+	const ControlRanges := preload("cutscene_control_ranges.gd")
 	const FILTER := Color("30b030")
 	const MARKER_HIT := 7.0
 	# 目印は最初の帯の上余白までつかめる。
@@ -1881,6 +1882,8 @@ class Timeline extends Control:
 
 
 	static func _band_color(kind: String) -> Color:
+		if kind in ControlRanges.KINDS:
+			return CONTROL
 		match kind:
 			"audio": return AUDIO
 			"camera", Cuts.CAMERA_SHAKE: return CONTROL
@@ -1948,6 +1951,13 @@ class Timeline extends Control:
 				draw_rect(Rect2(x, start, width, end - start), ink)
 
 
+	# 中間点や端を動かしている間、帯と下段の対象範囲に同じ仮の位置を使う。
+	func _display_band(i: int, track: Dictionary) -> Dictionary:
+		if not _band_id.is_empty() and _edge_preview.has(i):
+			track = _edge_preview[i]
+		return _points.shown(track)
+
+
 	func _draw_bands(font: Font) -> void:
 		var pointer := _hover_point + Vector2(0, _scroll_y())
 		_hover_index = _hover_at(pointer)
@@ -1957,6 +1967,7 @@ class Timeline extends Control:
 		var boundary := maxf(LABELS, roundf(pixel(_bands_end)))
 		var tracks: Array = workbench.shot.tracks
 		var visible := _visible_rows(rows.size())
+		var spans := ControlRanges.collect(self, tracks, visible)
 		for slot in range(visible.x, visible.y):
 			var item := rows.at(slot)
 			var top: float = HEADER + slot * row_height
@@ -1971,6 +1982,7 @@ class Timeline extends Control:
 			draw_rect(Rect2(0, top, size.x, row_height - 1), shade)
 			if not active and not hovered and boundary < size.x:
 				draw_rect(Rect2(boundary, top, size.x - boundary, row_height - 1), Color("#343434"))
+			ControlRanges.draw_row(self, spans, slot, top)
 			if Layers.reserved(workbench.shot, source):
 				for x in range(LABELS, int(size.x) - 6, 8):
 					draw_line(Vector2(x, top + row_height - 1), Vector2(x + 6, top), Color("#a7a0b285"))
@@ -1983,9 +1995,7 @@ class Timeline extends Control:
 					hidden = false
 				if not state.is_empty():
 					ink = Color("#ffd283") if state == "単独" else Color("#77838a")
-				if not _band_id.is_empty() and _edge_preview.has(i):
-					track = _edge_preview[i]
-				track = _points.shown(track)
+				track = _display_band(i, track)
 				var band := _band_rect(track, top)
 				if band.end.x > LABELS and band.position.x < size.x:
 					if track.kind == "audio":
