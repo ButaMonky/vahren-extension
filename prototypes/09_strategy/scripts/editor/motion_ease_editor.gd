@@ -104,6 +104,10 @@ class CurveGraph extends Control:
 		ease.finish_drag()
 
 
+func _make_graph() -> CurveGraph:
+	return CurveGraph.new()
+
+
 func _ready() -> void:
 	_preset = OptionButton.new()
 	_preset.name = "MotionEasePreset"
@@ -114,7 +118,7 @@ func _ready() -> void:
 	_preset.item_selected.connect(_select_preset)
 	add_child(_preset)
 
-	_graph = CurveGraph.new()
+	_graph = _make_graph()
 	_graph.name = "MotionEaseGraph"
 	_graph.ease = self
 	add_child(_graph)

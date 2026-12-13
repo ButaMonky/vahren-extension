@@ -286,6 +286,8 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 		var panel: Control = _panels[id]
 		if hovered != panel and not panel.is_ancestor_of(hovered):
 			continue
+		if id == "curve" and hovered == panel.graph._graph:
+			return # グラフ側で右ドラッグとクリックを判別する。
 		if id == "color" and panel.has_method("open_context"):
 			panel.open_context(event.position)
 		elif panel.has_method("open_context") and id != "markers":
