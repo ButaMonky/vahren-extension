@@ -114,8 +114,21 @@ func _apply(board: Control, dialog: ConfirmationDialog, fields: Dictionary, open
 					return
 				next[key].append(entry.to_int())
 	dialog.hide()
-	if next != board.shot.get("xy_grid", DEFAULT):
+	if not _same_grid(next, board.shot.get("xy_grid", DEFAULT)):
 		var before: Dictionary = board._edit_view()
 		board.shot.xy_grid = next
 		board._changed(TITLE, before)
 		queue_redraw()
+
+
+# JSONを通った値は浮動小数になる。配列・辞書の型を含む比較を避け、数値を一つずつ比較する。
+static func _same_grid(a: Dictionary, b: Dictionary) -> bool:
+	if a.width != b.width or a.height != b.height:
+		return false
+	for axis in ["x", "y"]:
+		if a[axis].size() != b[axis].size():
+			return false
+		for i in a[axis].size():
+			if a[axis][i] != b[axis][i]:
+				return false
+	return true
