@@ -1677,8 +1677,11 @@ class Timeline extends Control:
 			for j in divisions:
 				var tick := pixel(at + major * j / float(divisions))
 				if tick >= LABELS and tick < size.x:
-					var height := 14 if j == 0 else (9 if j == 5 else 6)
-					draw_line(Vector2(tick, HEADER - height), Vector2(tick, HEADER), Color("909090"))
+					# 実機の目盛りは主16px、小8px。上端1pxだけ半透明。
+					var height := 16 if j == 0 else 8
+					var top := HEADER - 1 - height
+					draw_rect(Rect2(roundf(tick), top, 1, 1), Color("90909080"))
+					draw_rect(Rect2(roundf(tick), top + 1, 1, height - 1), Color("909090"))
 
 
 	func _draw() -> void:
@@ -3028,9 +3031,7 @@ func _show_aux_bars(show_bars: bool) -> void:
 
 
 func _focus_seek() -> void:
-	_show_aux_bars(true)
-	var field := _transport_bar.get_node("StorySeekField") as LineEdit
-	field.grab_focus.call_deferred()
+	preload("cutscene_seek_dialog.gd").open(self)
 
 
 # 秒・コマ番号・「秒:コマ」を読み、場面の中なら一時停止してそこへ移る。読めない・場面の外なら理由を出して動かさない。

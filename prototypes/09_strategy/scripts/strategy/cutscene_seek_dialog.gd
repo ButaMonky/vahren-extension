@@ -1,0 +1,45 @@
+# 入力は0起点。下端と目盛りの表示番号だけが1起点。
+extends "cutscene_time_dialog.gd"
+
+var _frame := 0
+
+
+static func open(editor: Control) -> void:
+	if editor.shot.is_empty():
+		return
+	editor.pause()
+	var dialog := new()
+	dialog.name = &"StorySeekDialog"
+	dialog.title = "指定時間に移動"
+	dialog.board = editor
+	editor._timeline.get_window().add_child(dialog)
+	dialog._frame = editor._timeline.frame_range._frame(editor._timeline, editor.time)
+	dialog._show_time(dialog._frame / editor.MARKER_FPS, dialog._update_target, dialog._submit, Vector2i(407, 105))
+
+
+func _update_target(text: String, by_frame: bool) -> void:
+	var value := text.strip_edges()
+	var valid := value.is_valid_float()
+	var count: float = value.to_float() * (1.0 if by_frame else board.MARKER_FPS)
+	ok.disabled = not valid or not is_finite(count) or absf(count) > 2147483647
+	if not ok.disabled:
+		# 実機は秒指定の端数を切り捨て、負の整数秒でも微小な補正後に整数化する。
+		_frame = int(count if by_frame else count + 0.000001)
+	if by_frame:
+		seconds.text = "" if ok.disabled else String.num(_frame / board.MARKER_FPS, 6).trim_suffix(".0")
+	else:
+		frames.text = "" if ok.disabled else str(_frame)
+
+
+func _submit() -> void:
+	if not visible or ok.disabled:
+		return
+	if _frame < 0:
+		_dismiss()
+		return
+	var line: Control = board._timeline
+	var target: int = line.frame_range._frame(line, _frame / board.MARKER_FPS)
+	board.seek(target / board.MARKER_FPS)
+	line.reveal_time(board.time)
+	line.queue_redraw()
+	_dismiss()
