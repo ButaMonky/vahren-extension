@@ -194,6 +194,10 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		s.speed = part.speed;
 		s.alpha = part.alpha;
 		s.plain = plain;
+		// くっつく弾のずれ（#1915、原作 0x5488B8）と、center=end の d360 の弾は絵の向きへ h の半分前から（原作 0x5490A8）。
+		if (owner >= 0 && world.unit_alive(owner)) s.stick = s.pos - world.unit_center_px(owner);
+		if (part.start_degree_turnunit && owner >= 0 && world.unit_alive(owner)) world.turn_unit(owner, s.dir);
+		if (part.center_end && part.d360) s.pos = s.pos + s.dir * (std::fabs(s.h) * 0.5f);
 		// follow：2発目からは先頭の弾について行く（rush の何発目かで間をあける）。
 		if (part.follow && rush > 1) {
 			if (i == 0) lead = s.id;
@@ -339,6 +343,23 @@ void ClassicRunner::strike(const ClassicBook &book, ClassicShot &shot, const Cla
 // 1コマ動かす（§2.3）。swing で回りきったら true。f はこのコマの前の経過。
 bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world) {
 	const float speed = shot.speed;
+	// 撃ち手にくっつく（#1915、原作 0x54C57C〜0x54C712）：速さ 0 で homing が 0 でない弾は、毎コマ撃ち手の中心へ置く。
+	// fix（1800 以上）は出たときのずれを保ち、hold（3600 以上）はずれの長さだけ撃ち手の向き（8方向）へ出して絵もその向き。
+	// center=end なら絵の向きへ h の半分前へ。
+	if (part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed == 0.0f && part.homing != 0.0f &&
+			shot.owner >= 0 && world.unit_alive(shot.owner)) {
+		Vec2 at = world.unit_center_px(shot.owner);
+		if (part.homing >= 3600.0f) {
+			const Vec2 face = world.unit_facing(shot.owner);
+			shot.dir = unit_at(std::round(std::atan2(face.y, face.x) / DEG / 45.0f) * 45.0f);
+			at = at + shot.dir * shot.stick.length();
+		} else if (part.homing >= 1800.0f) {
+			at = at + shot.stick;
+		}
+		if (part.center_end) at = at + shot.dir * (std::fabs(shot.h) * 0.5f);
+		shot.pos = at;
+		return false;
+	}
 	switch (part.movetype) {
 		case CLASSIC_MOVE_DROP:
 			if (speed > 0.0f) {
@@ -411,12 +432,15 @@ bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, Clas
 			break;
 	}
 	// まっすぐ：homing は1コマに向きを変えられる角度。homing2 は向きが合うまでだけ直す。
-	if (shot.target >= 0 && world.unit_alive(shot.target) && (part.homing > 0.0f || (part.homing2 > 0.0f && !shot.aligned))) {
-		const Vec2 to = world.unit_center_px(shot.target) - shot.pos;
+	// homing が負（origin）なら撃ち手の方へ向く（#1915、原作 0x54CE75）。180 以上は1コマで向き直る。
+	const float homing = std::fabs(part.homing);
+	const int chase = part.homing < 0.0f ? shot.owner : shot.target;
+	if (chase >= 0 && world.unit_alive(chase) && (homing > 0.0f || (part.homing2 > 0.0f && !shot.aligned && f >= part.start_degree_fix))) {
+		const Vec2 to = world.unit_center_px(chase) - shot.pos;
 		if (to.length_sq() > 1e-6f) {
 			const float angle = signed_angle(shot.dir, to);
-			const float limit = part.homing > 0.0f ? part.homing : part.homing2;
-			if (part.homing <= 0.0f && std::fabs(angle) <= limit) shot.aligned = true;
+			const float limit = homing > 0.0f ? homing : part.homing2;
+			if (homing <= 0.0f && std::fabs(angle) <= limit) shot.aligned = true;
 			shot.dir = rotate(shot.dir, std::clamp(angle, -limit, limit)).normalized();
 		}
 	}

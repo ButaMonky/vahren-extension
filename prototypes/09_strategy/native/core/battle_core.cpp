@@ -4750,6 +4750,9 @@ struct Battle::ClassicBridge : ClassicWorld {
 	Vec2 unit_facing(int unit) const override {
 		return unit >= 0 && unit < (int)b.units.size() ? b.units[unit].facing : Vec2(1, 0);
 	}
+	void turn_unit(int unit, Vec2 dir) override {
+		if (unit >= 0 && unit < (int)b.units.size() && dir.length_sq() > 1e-6f) b.units[unit].facing = dir.normalized();
+	}
 	int unit_kind(int unit) const override {
 		const Unit &o = b.units[unit];
 		return o.fixed ? CLASSIC_DEATH_OBJECT : o.summon_source >= 0 ? CLASSIC_DEATH_SUMMON : 0;
