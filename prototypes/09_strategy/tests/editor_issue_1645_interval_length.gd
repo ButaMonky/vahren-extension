@@ -89,7 +89,7 @@ func _run() -> void:
 		dialog.frames.text_changed.emit("1")
 		dialog.ok.pressed.emit()
 		await _settle()
-		_check(is_equal_approx(board._current().end, 2.0 + 1.0/60), "1フレーム")
+		_check(is_equal_approx(board._current().end, 2.0 + 3.0/60) and board._current().midpoints == [1.0,2.0 + 1.0/60,9.0], "1コマ指定でも始点・中間点・終点の3コマを確保")
 		board.undo_edit()
 		await _settle()
 		var bar := board.find_child("StoryMainMenu", true, false)
