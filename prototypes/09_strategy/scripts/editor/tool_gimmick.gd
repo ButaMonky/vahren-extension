@@ -858,7 +858,7 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 			field.focus_exited.connect(save)
 			_props.add_child(field)
 		"number":
-			var spin := _spin(float(tr.get(k, 0)), f["min"], f["max"], f["step"], func(v: float) -> void: _set_field(tr, k, v))
+			var spin := _spin(float(tr.get(k, f.get("default", 0))), f["min"], f["max"], f["step"], func(v: float) -> void: _set_field(tr, k, v))
 			_props.add_child(spin)
 			if k in TIME_KEYS:
 				spin.name = "GimmickTrack_" + k

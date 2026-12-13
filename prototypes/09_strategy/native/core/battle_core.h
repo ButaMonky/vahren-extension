@@ -564,7 +564,12 @@ struct Hazard {
 	float dps = 0;
 	Vec2 push;
 	bool hit_fly = false;                 // 飛んでいるユニットにも当たるか
+	// 流されている間の自分の歩き（#818）。0 = 今まで通り（押されながら歩ける）、1 = 弱まる（歩きの速さ×walk_scale）、
+	// 2 = 運ばれる（中にいる間は自分で歩けない。押す力だけで動く）。押す向きが 0 でも中では効く。
+	int sweep = 0;
+	float walk_scale = 0.3f;
 };
+enum HazardSweep { SWEEP_NONE = 0, SWEEP_WEAKEN = 1, SWEEP_CARRY = 2 };
 
 struct Rules {
 	int tick_rate = 30;
@@ -1205,6 +1210,8 @@ private:
 	void push_pair(Unit &a, Unit &b);
 	void try_move(Unit &u, Vec2 p);
 	void apply_hazards();
+	bool hazard_hits(const Hazard &hz, const Unit &u) const;
+	float swept_walk_scale(const Unit &u) const;   // 当たり判定の中で自分の歩きに掛ける倍率（#818。1 = そのまま）
 	void kill(Unit &o);
 	void check_end();
 	void clear_pending_actions();

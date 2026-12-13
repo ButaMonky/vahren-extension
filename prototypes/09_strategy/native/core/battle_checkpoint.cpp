@@ -214,8 +214,13 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(MoveLayer, v.max_step, v.walk, v.cost, v.speed)
 	CHECKPOINT_RECORD(Zone, v.shape, v.cx, v.cy, v.r, v.x0, v.y0, v.x1, v.y1,
 			v.effect_bit, v.effect_def, v.stacks)
-	CHECKPOINT_RECORD(Hazard, v.shape, v.cx, v.cy, v.r, v.x0, v.y0, v.x1, v.y1,
-			v.t0, v.t1, v.dps, v.push, v.hit_fly)
+	// 版35に欄を足す（版を上げない。作者の方針 2026-12-13、#1482）：流されている間の歩き（#818）。
+	template <class A, class T> static void record_hazard(A &io, T &v) {
+		io(v.shape, v.cx, v.cy, v.r, v.x0, v.y0, v.x1, v.y1, v.t0, v.t1, v.dps, v.push, v.hit_fly);
+		if (io.version >= 35) io(v.sweep, v.walk_scale);
+	}
+	template <class A> static void record(A &io, const Hazard &v) { record_hazard(io, v); }
+	template <class A> static void record(A &io, Hazard &v) { record_hazard(io, v); }
 	CHECKPOINT_RECORD(Rules, v.tick_rate, v.max_step, v.uphill_cost, v.uphill_speed, v.downhill_speed,
 			v.melee_max_height_diff, v.high_ground_damage_per_step, v.high_ground_damage_max_steps,
 			v.ranged_range_per_step, v.damage_random, v.retarget_interval_ticks, v.engage_radius, v.time_limit_ticks)
@@ -456,6 +461,9 @@ struct BattleCheckpoint {
 		}
 		for (const Zone &zone : b.zones) {
 			if (!optional_index(zone.effect_def, b.effect_defs.size())) return false;
+		}
+		for (const Hazard &hazard : b.hazards) {   // 流されている間の歩き（#818）
+			if (hazard.sweep < SWEEP_NONE || hazard.sweep > SWEEP_CARRY || !std::isfinite(hazard.walk_scale)) return false;
 		}
 		for (int kind : b.cell_kind) {
 			if (!optional_index(kind, kinds)) return false;
@@ -825,6 +833,10 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	// （ex だけの戦闘は従来の版のまま）。
 	if (std::any_of(squads.begin(), squads.end(),
 			[](const Squad &sq) { return sq.mv.style != MOVE_STYLE_EX || sq.mv.keep_form; })) {
+		writer.version = 35;
+	}
+	// 当たり判定の流され方（#818）を none 以外にした戦闘も版35で保存し、流され方と倍率を書く。
+	if (std::any_of(hazards.begin(), hazards.end(), [](const Hazard &hz) { return hz.sweep != SWEEP_NONE; })) {
 		writer.version = 35;
 	}
 	writer(MAGIC, writer.version);

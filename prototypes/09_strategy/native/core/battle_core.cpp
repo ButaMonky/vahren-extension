@@ -4006,23 +4006,40 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
 }
 
 // 時間つきの当たり判定。ユニットは番号の順、当たり判定は登録の順に処理する（同じ種なら同じ結果）
+// 今の刻みで、当たり判定がユニットに当たっているか（時刻・飛んでいるか・形）。
+bool Battle::hazard_hits(const Hazard &hz, const Unit &u) const {
+	if (tick < hz.t0 || tick >= hz.t1 || !u.alive || (u.fly && !hz.hit_fly)) {
+		return false;
+	}
+	if (hz.shape == 0) {
+		return (u.pos - Vec2(hz.cx, hz.cy)).length_sq() <= hz.r * hz.r;
+	}
+	int x = (int)std::floor(u.pos.x), y = (int)std::floor(u.pos.y);
+	return x >= hz.x0 && x <= hz.x1 && y >= hz.y0 && y <= hz.y1;
+}
+
+// 流されている間の歩きの倍率（#818）。重なっていれば一番弱い値を使う（並び順に左右されない）。
+float Battle::swept_walk_scale(const Unit &u) const {
+	float scale = 1.0f;
+	for (const Hazard &hz : hazards) {
+		if (hz.sweep == SWEEP_NONE || !hazard_hits(hz, u)) {
+			continue;
+		}
+		if (hz.sweep == SWEEP_CARRY) {
+			return 0.0f;
+		}
+		scale = std::min(scale, std::clamp(hz.walk_scale, 0.0f, 1.0f));
+	}
+	return scale;
+}
+
 void Battle::apply_hazards() {
 	for (const Hazard &hz : hazards) {
 		if (tick < hz.t0 || tick >= hz.t1) {
 			continue;
 		}
 		for (Unit &u : units) {
-			if (!u.alive || (u.fly && !hz.hit_fly)) {
-				continue;
-			}
-			bool in;
-			if (hz.shape == 0) {
-				in = (u.pos - Vec2(hz.cx, hz.cy)).length_sq() <= hz.r * hz.r;
-			} else {
-				int x = (int)std::floor(u.pos.x), y = (int)std::floor(u.pos.y);
-				in = x >= hz.x0 && x <= hz.x1 && y >= hz.y0 && y <= hz.y1;
-			}
-			if (!in) {
+			if (!hazard_hits(hz, u)) {
 				continue;
 			}
 			if (hz.push.x != 0.0f || hz.push.y != 0.0f) {
@@ -4058,6 +4075,15 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	// 加算が無いときは兵種の値をそのまま使う（従来と同じ計算にする）。
 	float spd = (u.add_speed != 0.0f ? std::max(0.0f, t.speed + u.add_speed) : t.speed) * mult * u.m_speed;
 	if (rules.vt.enabled) spd *= rules.vt.move_scale;   // 新方式：歩く速さ move の換算（§2。既定 1 = そのまま）
+	if (!hazards.empty()) {   // 流されている間は自分で歩けない・歩きが弱まる（#818）
+		const float swept = swept_walk_scale(u);
+		if (swept <= 0.0f) {
+			return;
+		}
+		if (swept < 1.0f) {
+			spd *= swept;
+		}
+	}
 	if (!u.fly) {
 		if (const MoveLayer *L = layer(u.mt)) {
 			spd *= 10.0f / (float)L->cost[c] * L->speed[c];

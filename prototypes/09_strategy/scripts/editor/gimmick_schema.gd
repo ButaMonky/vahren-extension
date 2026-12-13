@@ -326,6 +326,9 @@ static func fields(type: String) -> Array:
 				{"key": "rect", "label": "範囲", "kind": "rect"},
 				{"key": "dps", "label": "1秒あたりのダメージ", "kind": "number", "min": 0, "max": 9999, "step": 1},
 				{"key": "push", "label": "押し流す向き（マス/秒）", "kind": "vec2"},
+				{"key": "sweep", "label": "中にいる間の歩き（流され方）", "kind": "choice", "choices": "sweep_modes"},
+				{"key": "walk_scale", "label": "歩きが弱まるときの倍率（0〜1）", "kind": "number", "min": 0, "max": 1, "step": 0.05,
+					"default": 0.3},
 				{"key": "hit_fly", "label": "飛んでいるユニットにも当たる", "kind": "bool"}]
 	return []
 
@@ -367,6 +370,9 @@ static func choices(name: String, editor) -> Array:
 			return out
 		"presets":
 			return [["dust", "土煙"], ["debris", "土砂のかけら"]]
+		"sweep_modes":   # 当たり判定の中にいる間の自分の歩き（#818）。欄が無ければ "none"
+			return [["none", "押されながら歩ける（今まで通り）"], ["weaken", "歩きが弱まる（倍率をかける）"],
+				["carry", "流される（自分で歩けない）"]]
 		"anims":
 			var out: Array = []
 			var anims: Dictionary = preload("res://scripts/library.gd").load_anims()
