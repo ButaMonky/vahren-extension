@@ -2525,6 +2525,7 @@ func end_edit_session() -> void:
 	_reset_track_preview()
 	_release_detail_panels()
 	shot = {}
+	_preview_row.sync_sections(time)
 	_inspector.clear_selection()
 	_status.sync_time()
 	_histogram.timing = {}
@@ -2960,8 +2961,6 @@ func _refresh_markers() -> void:
 func _sync_marker_navigation() -> void:
 	_action_state(_marker_previous, "再生位置より前に目印がありません。" if _adjacent_marker(-1) < 0 else "", "前の目印へ移ります。")
 	_action_state(_marker_next, "再生位置より後ろに目印がありません。" if _adjacent_marker(1) < 0 else "", "次の目印へ移ります。")
-	_preview_row.back.disabled = _marker_previous.disabled
-	_preview_row.forward.disabled = _marker_next.disabled
 
 
 func _outside_memo(marker: Dictionary) -> bool:
@@ -4534,6 +4533,7 @@ func _select_display(value: int) -> void:
 
 
 func _sync_timeline() -> void:
+	_preview_row.sync_sections(time)
 	_timeline.clamp_view()
 	var no_track := "先に移動する物を選んでください。"
 	var layer := Layers.of(shot, _current()) if selected >= 0 else 0

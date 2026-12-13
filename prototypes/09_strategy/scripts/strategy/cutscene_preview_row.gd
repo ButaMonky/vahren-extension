@@ -1,6 +1,10 @@
 # プレビューを別窓へ出すときも映像と一緒に移動する再生操作列。
 extends HFlowContainer
 
+const Points := preload("cutscene_band_points.gd")
+const BACK := "前のセクションに移動"
+const FORWARD := "次のセクションに移動"
+
 var board: Variant
 var scrub := HSlider.new()
 var clock := Label.new()
@@ -10,6 +14,8 @@ var previous: Button
 var next: Button
 var back: Button
 var forward: Button
+var range_start: Button
+var range_end: Button
 
 
 # 時刻とシークの右に、実機の順でボタンを配置する。
@@ -41,12 +47,18 @@ func setup(editor: Control) -> void:
 	previous.name = &"StoryFramePrevious"
 	next = _key("Ⅰ▶", "次のコマ", board._step_timeline_frame.bind(1))
 	next.name = &"StoryFrameNext"
-	back = _key("≪", "前の目印", board._jump_marker.bind(-1))
-	forward = _key("≫", "次の目印", board._jump_marker.bind(1))
-	_key("Ⅰ◀", "最初へ", board.seek_display.bind(0.0))
-	_key("▶Ⅰ", "最後へ", _end).name = &"StoryPreviewEnd"
+	back = _key("≪", BACK, _section.bind(BACK))
+	forward = _key("≫", FORWARD, _section.bind(FORWARD))
+	range_start = _key("Ⅰ◀", "範囲選択の開始フレームに設定", _endpoint.bind(true))
+	range_start.name = &"StoryRangeStart"
+	range_end = _key("▶Ⅰ", "範囲選択の終了フレームに設定", _endpoint.bind(false))
+	range_end.name = &"StoryRangeEnd"
 	_key("♪", "音量", Callable())
 	_key("⊕", "拡大表示", Callable())
+	back.disabled = true
+	forward.disabled = true
+	range_start.disabled = true
+	range_end.disabled = true
 
 
 # 操作できないものは無効表示にする。
@@ -71,9 +83,11 @@ func _key(symbol: String, hint: String, action: Callable) -> Button:
 	for state in ["normal", "hover", "pressed", "disabled"]:
 		var face := box.duplicate() as StyleBoxFlat
 		if state == "hover":
-			face.bg_color = Color("787878")
-		elif state in ["pressed", "disabled"]:
-			face.bg_color = Color("404040")
+			face.bg_color = Color("808080")
+		elif state == "pressed":
+			face.bg_color = Color("a0a0a0")
+		elif state == "disabled":
+			face.bg_color = Color("484848")
 		key.add_theme_stylebox_override(state, face)
 	key.disabled = not action.is_valid()
 	if not key.disabled:
@@ -82,9 +96,9 @@ func _key(symbol: String, hint: String, action: Callable) -> Button:
 	return key
 
 
-# フォントに依存しないコマ移動・目印・端への移動の記号。
+# フォントに依存しないコマ移動・セクション移動・範囲設定の記号。
 func _draw_key(key: Button) -> void:
-	var ink := Color("808080") if key.disabled else Color.WHITE
+	var ink := Color("909090") if key.disabled else Color.WHITE
 	var center := (key.size / 2).floor()
 	var sign_x := -1 if key.text in ["◀Ⅰ", "≪", "Ⅰ◀"] else 1
 	var tip := Vector2(sign_x, 0)
@@ -101,9 +115,9 @@ func _draw_key(key: Button) -> void:
 				var p: Vector2 = center + tip * x
 				key.draw_polyline(PackedVector2Array([p - tip * 3 + Vector2.UP * 7, p + tip * 3, p - tip * 3 + Vector2.DOWN * 7]), ink, 3, true)
 		"Ⅰ◀", "▶Ⅰ":
-			key.draw_line(center - tip * 8, center + tip * 6, ink, 3)
-			key.draw_line(center + tip * 8 + Vector2.UP * 8, center + tip * 8 + Vector2.DOWN * 8, ink, 2)
-			_triangle(key, center + tip, tip, 4, ink)
+			key.draw_line(center - tip * 10, center + tip * 3, ink, 4)
+			key.draw_line(center + tip * 10 + Vector2.UP * 10, center + tip * 10 + Vector2.DOWN * 10, ink, 2)
+			_triangle(key, center + tip * 2, tip, 7, ink, 10)
 		"♪":
 			key.draw_rect(Rect2(center + Vector2(-7, -3), Vector2(4, 6)), ink)
 			_triangle(key, center - tip, -tip, 3, ink)
@@ -116,17 +130,17 @@ func _draw_key(key: Button) -> void:
 			key.draw_line(p - tip * 3, p + tip * 3, ink)
 			key.draw_line(p + Vector2.UP * 3, p + Vector2.DOWN * 3, ink)
 		"◀Ⅰ", "Ⅰ▶":
-			var bar := center - tip * 7
-			key.draw_line(bar + Vector2.UP * 7, bar + Vector2.DOWN * 7, ink, 2)
-			_triangle(key, center + tip * 2, tip, 5, ink)
+			var bar := center - tip * 7.5
+			key.draw_line(bar + Vector2.UP * 9, bar + Vector2.DOWN * 9, ink, 3)
+			_triangle(key, center + tip * 2.25, tip, 7.25, ink, 9)
 		_:
-			_triangle(key, center, tip, 6, ink)
+			_triangle(key, center + tip * 0.75, tip, 6.75, ink, 9)
 
 
 # 方向と幅を変えて三角形を共用する。
-func _triangle(key: Button, center: Vector2, direction: Vector2, half: int, ink: Color) -> void:
+func _triangle(key: Button, center: Vector2, direction: Vector2, half: float, ink: Color, height := 8) -> void:
 	var base := center - direction * half
-	key.draw_colored_polygon(PackedVector2Array([base + Vector2.UP * 8, center + direction * half, base + Vector2.DOWN * 8]), ink)
+	key.draw_colored_polygon(PackedVector2Array([base + Vector2.UP * height, center + direction * half, base + Vector2.DOWN * height]), ink)
 
 
 # つまみの中心を現在時刻に合わせ、背景の中央に6pxの溝を描く。
@@ -164,13 +178,32 @@ func _stop() -> void:
 	board._stop_preview()
 
 
-# 再生時間の変更を反映した末尾へ移る。
-func _end() -> void:
-	board.seek_display(float(board.shot.get("duration", 0.0)))
+func _endpoint(start: bool) -> void:
+	if board.shot.is_empty():
+		return
+	var line: Control = board._timeline
+	line.frame_range.set_endpoint(line, start)
+
+
+func _section(command: String) -> void:
+	if not board.shot.is_empty() and Points.available(board, command):
+		Points.activate(board, command)
+
+
+# 中間点は帯の内側に限られるため、移動可否は両端だけで判定できる。
+func sync_sections(at: float) -> void:
+	range_start.disabled = board.shot.is_empty()
+	range_end.disabled = range_start.disabled
+	var track: Dictionary = {} if range_start.disabled else board._current()
+	var fps: float = board._timeline.FPS
+	var frame := Points._frame(at, fps)
+	back.disabled = track.is_empty() or frame <= Points._frame(track.start, fps)
+	forward.disabled = track.is_empty() or frame >= ceili(float(track.end) * fps - Points.EPS) - 1
 
 
 # 再生による位置変更はユーザー入力として扱わない。
 func sync_time(at: float, duration: float) -> void:
+	sync_sections(at)
 	stop.disabled = board._play_start < 0.0
 	var ticks := floori(at * 100.0 + 0.00001)
 	clock.text = "%02d:%02d:%02d.%02d" % [floori(ticks / 360000.0), floori(ticks / 6000.0) % 60, floori(ticks / 100.0) % 60, ticks % 100]
