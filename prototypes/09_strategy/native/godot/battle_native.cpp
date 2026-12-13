@@ -1909,6 +1909,7 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	// 段階6：ray（#1589）。GDScript が原作の「α,R,G,B」を1つの数にしてから渡す。
 	p.ray_color = (uint32_t)std::clamp((int64_t)d.get("ray_color", 0), (int64_t)0, (int64_t)0xFFFFFFFFLL);
 	p.force_ray = flag("force_ray");
+	p.sound = whole("sound", -1, -1, 65535);   // 効果音の番号（#1776）
 	p.summon_level = (float)std::clamp((double)d.get("summon_level", 0.0), 0.0, 100000.0);
 	if (d.has("summon_list")) {
 		const PackedInt32Array list = d["summon_list"];

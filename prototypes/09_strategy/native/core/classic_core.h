@@ -94,6 +94,8 @@ struct ClassicPart {
 	int afterdeath_kind = 0;       // 召喚物（1）・物（2）を倒したときにも出すか（ClassicDeathKind の和）
 	// 当たって倒れなかったとき、撃ち手から当たった相手へ向けて出す部品（#1754、原作 0x55ABB0・0x55B080。相手の種類は問わない）
 	std::vector<int> afterhit;
+	// 効果音（#1776）：部品が出たときに鳴らす音の番号（GDScript が音の名前の表で決める。−1＝鳴らさない）。見た目と同じく当たりには関わらない。
+	int sound = -1;
 	// ---- 段階6：召喚（#1583、func summon） ----
 	int summon_type = -1;          // 呼ぶ兵種の型の番号（原作の add。−1＝summon_list から選ぶ）
 	std::vector<int> summon_list;  // 呼ぶ兵種の候補（原作の add2。next_order なら順に、でなければ乱数で1体ごとに選ぶ）
@@ -191,6 +193,8 @@ public:
 	virtual bool hit(const ClassicShot &shot, const ClassicPart &part, int victim) = 0;
 	// 相手の種類：0＝普通、CLASSIC_DEATH_SUMMON＝召喚物、CLASSIC_DEATH_OBJECT＝物（建物など）。
 	virtual int unit_kind(int) const { return 0; }
+	// 部品が出た（効果音 #1776）。sound は部品の音の番号、owner は撃った人。
+	virtual void sound(int, int) {}
 	virtual float rand01() = 0;
 };
 
