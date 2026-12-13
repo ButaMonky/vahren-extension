@@ -2,13 +2,14 @@
 # 設定欄の選択に対応する入力部品を参照し、同じ編集履歴を使う。
 extends VBoxContainer
 
+const CutscenePicker := preload("cutscene_color_picker.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 var board: Variant
 var panel_id: String
 var source: Variant
 var title := Label.new()
 var text_box: TextEdit
-var picker: ColorPicker
+var picker: CutscenePicker
 var graph: Ease
 var auto_open := false
 var _updating := false
@@ -52,8 +53,7 @@ func setup(editor: Control, id: String) -> void:
 			scroll.size_flags_vertical = SIZE_EXPAND_FILL
 			scroll.custom_minimum_size = Vector2(160, 75)
 			add_child(scroll)
-			picker = ColorPicker.new()
-			picker.picker_shape = ColorPicker.SHAPE_HSV_WHEEL
+			picker = CutscenePicker.new()
 			picker.size_flags_horizontal = SIZE_EXPAND_FILL
 			picker.color_changed.connect(_send_color)
 			scroll.add_child(picker)
