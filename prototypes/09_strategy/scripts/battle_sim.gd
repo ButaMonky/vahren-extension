@@ -48,6 +48,7 @@ const BattleSummons := preload("res://scripts/battle_summons.gd")
 const BattleUnitSkills := preload("res://scripts/battle_unit_skills.gd")
 const BattleHooks := preload("res://scripts/battle_hooks.gd")
 const PersonQuery := preload("res://scripts/person_query.gd")
+const BattleWeather := preload("res://scripts/battle_weather.gd")
 # 合図の Lua（技の欄 hooks、#1539 段階 H1）を登録するチャンネルの始まり（hooks の n 行目は 512 + n）。
 #   命中 0〜191・戻る直前 256・印 257 に重ならない。
 const HOOK_LUA_CHANNEL := 512
@@ -112,6 +113,9 @@ var _rewound_ticks := 0               # 巻き戻した刻みの合計。tick ==
 var _rewind: BattleRewind = null      # 巻き戻しの保存の係。技の Lua に rewind_save( がある戦闘だけ作る（#1447）
 var _rewind_loaded_used := 0          # 途中保存から読んだ巻き戻しの回数
 var _timers := BattleTimers.new()      # 時限の印の係（#1468 段階B）。巻き戻しで戻らない。途中保存の版8に入る
+# 天気の種類と強さ（#1558。battle_weather.gd）。物語の時計で進むので巻き戻しで戻らない。途中保存では版を上げずに欄 weather を足す。
+var weather := BattleWeather.new()
+var _weather_start := {}              # 戦闘の始めの天気（途中保存に欄 weather が無いときに使う）
 var _hooks := BattleHooks.new()        # 合図の係（#1539 段階 H1）。見張りは巻き戻しで戻らない。途中保存の版9に入る
 var _hook_own_ons := {}                # 型の hooks に書かれた常に効く合図の ID の集合（戦闘の始めに作る）
 var _hook_damage: Array = []           # Lua の unit_damage が作った出来事 [当てた人, 受けた人, 量, 倒れたか]（次の合図の処理が読む）
@@ -890,6 +894,11 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	stage_squad_ids.resize(stage["squads"].size())
 	stage_squad_ids.fill(-1)
 	objectives = BattleObjectives.clean(stage.get(BattleObjectives.RULE_FIELD))
+	# 始めの天気（#1558）：戦闘の設定（戦略の戦闘は strategy_battle.gd が決めた weather）、無ければ地図の天気。
+	#   地形の Lua（terrain_lua.gd）と同じ決め方。空は晴れ（clear）。
+	weather = BattleWeather.new()
+	weather.setup(String(stage.get("weather", map.weather)))
+	_weather_start = weather.to_dict()
 	_objective_marks.clear()
 	for mark_i in stage["squads"].size():
 		var mark: Variant = stage["squads"][mark_i].get("mark")
@@ -1250,7 +1259,30 @@ func battle_query_read(what: Variant, unit_value: Variant, extra: Variant) -> Va
 			if not Growth.is_number(unit_value) or int(unit_value) < 0 or int(unit_value) >= n:
 				return false if name == "unit_alive" else null
 			return _unit_read(name, int(unit_value), extra)
+		# 天気（#1558）：いまの種類の id と、強さ 0〜1。表示の雨粒ではなく計算側の状態を読む。
+		"battle_weather":
+			return weather.kind
+		"weather_strength":
+			return weather.strength
 	return null
+
+
+# 戦闘中に天気を変える（#1558）。いまの種類・強さから seconds 秒かけて id へ移る（0 秒ならすぐ）。
+#   移り変わりの途中で呼び直しても、その時点の値から続ける。空の id は晴れ。
+#   いまは台本や技からは呼ばない（技・Lua・ギミックの命令から変えるのは後続の項目）。
+func change_weather(id: String, seconds: float) -> bool:
+	if not id.strip_edges().is_empty() and not BattleWeather.valid_id(id):
+		return false
+	if not is_finite(seconds) or seconds < 0.0:
+		return false
+	weather.change(id, int(round(seconds * rate())))
+	return true
+
+
+# 晴れのまま一度も変えていないか（途中保存に天気の欄を書かなくてよいか）。
+func _weather_plain_clear() -> bool:
+	return weather.kind == BattleWeather.CLEAR and weather.target == BattleWeather.CLEAR \
+		and weather.from_kind == BattleWeather.CLEAR and weather.to_tick == 0 and _weather_start.get("kind") == BattleWeather.CLEAR
 
 
 # 部隊長が昇格しても、出撃時に先頭だった本人を判定する。
@@ -2384,6 +2416,8 @@ func _step_battle() -> void:
 	var running := winner == -1
 	var units_before := n    # 合図「召喚した」：この刻みに増えたユニットを数える
 	if running:
+		# 天気はギミックの開始条件より先に、この刻みの値にしておく（開始条件の battle_seconds と同じ刻みを読む）。
+		weather.step(tick + 1)
 		stage_events.step(tick + 1)
 		gimmicks.step(tick + 1)
 	if not _target_pick_mask.is_empty():
@@ -5625,6 +5659,9 @@ func capture_checkpoint() -> PackedByteArray:
 	# ⑨ forever のこの戦闘で増えた分（段階 S6b）。戦闘の前までの分はステージから読み直す。
 	if not summons.forever_added.is_empty():
 		payload.summon_forever = summons.checkpoint_forever()
+	# 天気（#1558）：晴れのまま一度も変えていない戦闘では書かない。版は上げない（#1482 の開発中の保存方針）。
+	if not _weather_plain_clear():
+		payload.weather = weather.to_dict()
 	# 写しの元の人材（段階 S3 §9.1）。C++ の origin は保存に入らないので、読み込みで入れ直す。
 	if not summons.origins.is_empty():
 		payload.origins = summons.checkpoint_origins()
@@ -5800,6 +5837,10 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var permanent_skills: Variant = unit_skills.read_permanent(self, state.get("permanent_skills", {}))
 	if permanent_skills == null:
 		return _checkpoint_error("保存されたずっと残る技の変更の人材・技を読めません。")
+	# 天気（#1558）：欄が無ければ戦闘の始めの天気。あれば確かめてから使う。
+	var weather_state: Variant = BattleWeather.read(state.weather) if state.has("weather") else _weather_start
+	if not weather_state is Dictionary or weather_state.is_empty():
+		return _checkpoint_error("保存された天気の状態を読めません。")
 	var signals: Variant = state.get("battle_signals", [])
 	if not signals is Array:
 		return _checkpoint_error("戦闘で起きた合図の一覧を読めません。")
@@ -5961,6 +6002,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	unit_skills.lasting = lua_lasting
 	unit_skills.permanent = permanent_skills
 	unit_skills.carried = unit_passives
+	weather.from_dict(weather_state)
 	_battle_signals = restored_signals
 	_restore_reserve_arrivals(arrivals)
 	map.heights = state.height
@@ -6060,6 +6102,8 @@ func _finish_checkpoint_restore() -> void:
 	_sync_unit_info(0, native.unit_count())
 	_sync_squad_members(0, native.squad_count())
 	_pull()
+	# 天気の強さは刻みから計算し直す（保存の値と同じ式・同じ刻みなので同じ値になる）。
+	weather.step(tick)
 	_hook_rebaseline()
 	view_events.clear()
 	object_cells_changed.clear()
@@ -6093,6 +6137,7 @@ func _checkpoint_candidate(route: Array, late: Array = []):
 	candidate._persistent_awakening_forms = _persistent_awakening_forms
 	candidate._battle_person_slots = _battle_person_slots.duplicate(true)
 	candidate._battle_chapter_values = _battle_chapter_values.duplicate()
+	candidate._weather_start = _weather_start
 	candidate._attack_team = _attack_team
 	candidate._reserves = _reserves
 	candidate._reserve_growth = _reserve_growth
@@ -6233,6 +6278,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	player_locked_squads = candidate.player_locked_squads
 	_lasting_awakenings = candidate._lasting_awakenings
 	unit_skills = candidate.unit_skills
+	weather = candidate.weather
 	_battle_signals = candidate._battle_signals
 	_restore_reserve_arrivals(candidate._arrived_reserves)
 	_finish_checkpoint_restore()

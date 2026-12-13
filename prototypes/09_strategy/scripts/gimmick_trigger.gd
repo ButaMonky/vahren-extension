@@ -1,6 +1,7 @@
 # 台本の開始を判定する Lua 環境。戦況を読み取る関数だけを公開する。
 #   #1762 段階Q5（LUA-QUERY-FUNCTIONS §7）：配列の小関数（乱数なし）・find_persons・person_get・person_units・
 #   unit_hp・unit_max_hp・unit_alive・unit_side・unit_distance・unit_distance_to・battle_time_left も読める。
+#   #1558：battle_weather()（天気の id。晴れは "clear"）・weather_strength()（強さ 0〜1）も読める。
 #   開始条件は何度も評価されるので、乱数（pick_random の選ぶ呼び方・random_int）は誤り「ここでは乱数を使えません」。
 extends RefCounted
 
@@ -97,6 +98,15 @@ end
 function api.battle_time_left()
     if read_query == nil then return nil end
     return read_query("battle_time_left", 0, "")
+end
+-- 天気（#1558）。いまの種類の id（晴れは "clear"）と強さ 0〜1。戦闘の計算の状態を読む（表示の雨粒ではない）。
+function api.battle_weather()
+    if read_query == nil then return "clear" end
+    return read_query("battle_weather", 0, "")
+end
+function api.weather_strength()
+    if read_query == nil then return 0 end
+    return read_query("weather_strength", 0, "")
 end
 -- 人材を探す・読む（技の Lua と同じ。人材は戦闘へ渡した写し）。戦闘につながっていなければ空・nil。
 local function query_filter(spec)

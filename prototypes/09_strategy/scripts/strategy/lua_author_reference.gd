@@ -20,8 +20,8 @@ const CONTEXTS := {
 const SHARED := "hit,rewind,timer,hook,gimmick,list"
 # 利用場所（「,」区切りで複数可）、引数、値の意味、貼り付けて使う本文。
 const EXAMPLES := [
-	["", "どこで何が使えるか", "配列の小関数と find_persons・person_get は、技の Lua（命中・補助のかけたとき・戻る直前・時限の印・合図）、ギミックの開始、一覧の決まり（作品の list_rules）で使えます。person_units・unit_hp などのユニットを読む関数と battle_time_left は技の Lua とギミックの開始で使えます。乱数（random_int と pick_random で選ぶ呼び方）は技の Lua と一覧の決まりだけで、ギミックの開始では「ここでは乱数を使えません」になります（開始条件は何度も確かめるため）。技の発動条件・Luaで選ぶ・地形の開始・周期効果・章の条件と変更では使えません。",
-		"-- 技の Lua　　　　：配列の小関数・find_persons・person_get・person_units・unit_*・battle_time_left・乱数\n-- ギミックの開始　：配列の小関数・find_persons・person_get・person_units・unit_hp など・battle_time_left（乱数なし）\n-- 一覧の決まり　　：配列の小関数・find_persons・person_get・list_candidates など・乱数"],
+	["", "どこで何が使えるか", "配列の小関数と find_persons・person_get は、技の Lua（命中・補助のかけたとき・戻る直前・時限の印・合図）、ギミックの開始、一覧の決まり（作品の list_rules）で使えます。person_units・unit_hp などのユニットを読む関数と battle_time_left は技の Lua とギミックの開始で使えます。いまの天気（battle_weather・weather_strength）はギミックの開始で使えます。乱数（random_int と pick_random で選ぶ呼び方）は技の Lua と一覧の決まりだけで、ギミックの開始では「ここでは乱数を使えません」になります（開始条件は何度も確かめるため）。技の発動条件・Luaで選ぶ・地形の開始・周期効果・章の条件と変更では使えません。",
+		"-- 技の Lua　　　　：配列の小関数・find_persons・person_get・person_units・unit_*・battle_time_left・乱数\n-- ギミックの開始　：配列の小関数・find_persons・person_get・person_units・unit_hp など・battle_time_left・battle_weather・weather_strength（乱数なし）\n-- 一覧の決まり　　：配列の小関数・find_persons・person_get・list_candidates など・乱数"],
 	["condition", "battle_result()", "結果を文字列 win / lose で返します。章の開始条件では、プレイヤーが関わった直近の戦闘の結果を読みます。戦闘前は空文字です。",
 		'return battle_result() == "win"'],
 	["condition", "battle_timed_out()", "戦闘が時間切れなら true を返します。章の開始条件では、プレイヤーが関わった直近の戦闘を読みます。",
@@ -339,6 +339,10 @@ const EXAMPLES := [
 		"local us = person_units(\"captain\")\nreturn #us > 0 and unit_distance_to(us[1], 10, 8) <= 2"],
 	["hit,gimmick", "battle_time_left()", "戦闘の残り秒です。時間の制限が無ければ nil です。",
 		"local left = battle_time_left()\nreturn left ~= nil and left <= 60"],
+	["gimmick", "battle_weather()　戦闘中の天気", "ギミックの開始で、いまの天気の id を文字で返します（雨 rain・雪 snow・嵐 storm、天気が無ければ晴れ clear）。天気が移り変わる途中は、弱まっている間は元の天気、強まり始めたら次の天気です。地形の開始の battle_weather() は戦闘開始時の天気です。",
+		'return battle_weather() == "rain" and battle_seconds() >= 30'],
+	["gimmick", "weather_strength()", "ギミックの開始で、いまの天気の強さを 0〜1 の数で返します（1 がいちばん強い。晴れは 0）。降り始め・止み際は刻みごとに少しずつ変わります。",
+		'return battle_weather() == "rain" and weather_strength() >= 0.5'],
 	["hit", "find_persons{...}　使い手の勢力から2人を呼ぶ", "使い手と同じ勢力の、この戦闘に出ていない人材から2人を選んで写しを呼びます。召喚の写し（summon_person）と組み合わせた例です。",
 		"local me = unit_person(hit_attacker())\nlocal ids = find_persons{faction = person_get(me, \"faction\"), in_battle = false}\nsummon_person{person = pick_random(except(ids, {me}), 2), place = \"caster\", seconds = 60}"],
 	["gimmick", "find_persons{...}　敵の残りが3人以下なら", "この戦闘に出た人材のうち、赤（1）の陣営で生きている隊長が3人以下になったら始めます。ギミックの開始では乱数は使えません。",
