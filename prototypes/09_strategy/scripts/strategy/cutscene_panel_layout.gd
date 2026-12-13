@@ -29,6 +29,9 @@ var _offsets := {}
 var _windows := {}
 var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true, "text": true, "curve": true, "color": true, "player": true, "media1": true, "media2": true, "media3": true, "media4": true, "histogram": true, "log": true, "system": true}
 var _last_rect := {}
+var _context_window := 0
+var _context_frame := -1
+var _context_point := Vector2.ZERO
 var _outline := Node2D.new()
 var _blank_grabber := ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8))
 
@@ -297,7 +300,13 @@ func _input(event: InputEvent) -> void:
 
 # 分離後は入力を受けたウィンドウ内だけで対象部品を探す。
 func _panel_input(event: InputEvent, window: Window) -> void:
-	if not is_visible_in_tree() or not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_RIGHT:
+	if not is_visible_in_tree() or not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_RIGHT:
+		return
+	# 子部品が解放時に開く場合も、同じ窓で受け取った入力位置を使う。
+	_context_window = window.get_instance_id()
+	_context_frame = Engine.get_process_frames()
+	_context_point = event.position
+	if not event.pressed:
 		return
 	var hovered := window.gui_get_hovered_control()
 	if not hovered or hovered is LineEdit or (hovered is TextEdit and hovered.context_menu_enabled):
@@ -344,7 +353,10 @@ func popup_at_panel(menu: PopupMenu, id: String) -> void:
 		window.add_child(menu)
 	else:
 		add_child(menu)
-	menu.position = Vector2i(window.get_mouse_position() if window.gui_embed_subwindows else window.get_screen_transform() * window.get_mouse_position())
+	var point := window.get_mouse_position()
+	if _context_window == window.get_instance_id() and _context_frame == Engine.get_process_frames():
+		point = _context_point
+	menu.position = Vector2i(point if window.gui_embed_subwindows else window.get_screen_transform() * point)
 	menu.popup()
 	window.set_input_as_handled()
 
@@ -612,7 +624,7 @@ class PanelHost extends MarginContainer:
 
 	# 操作を受けた窓を渡し、背景の親画面へ誤ってメニューを出さない。
 	func _input(event: InputEvent) -> void:
-		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 			receive.call(event, get_window())
 
 
