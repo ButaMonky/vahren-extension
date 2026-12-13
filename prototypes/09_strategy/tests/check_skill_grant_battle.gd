@@ -1,7 +1,8 @@
 # 戦闘の中の攻撃の技の付与・削除・コピー（BATTLE-SUMMON-SKILLS §5.1・§5.2・§9・§12 S5、段階 S5a）を、画面なしで確かめる。
 #   付与で型が替わってその技で攻撃し、削除で兵種の普通の攻撃に戻る。奪う例。召喚物・ずっと・常に効く技は受け付けない。
 #   戦果・戦略側は変わらない。巻き戻しで戻り、途中保存の往復で同じになる。
-#   常に効く技の付け外しは段階 S5b、ずっと残る変更は段階 S6。
+#   常に効く技（段階 S5b）：付けると合図が動き状態がかかり、外すと止まって状態が外れる。召喚物にも付けられる。
+#   常に効く技の隊長に攻撃の技を付けても常に効く技は残る。ずっと残る変更は段階 S6。
 # 使い方：godot --headless --path . --script res://tests/check_skill_grant_battle.gd
 extends SceneTree
 
@@ -12,7 +13,7 @@ const Skill := preload("res://scripts/combat_skill.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 const SkillHitLua := preload("res://scripts/skill_hit_lua.gd")
 
-const OWNERS := ["sg_hero", "sg_foe", "", ""]
+const OWNERS := ["sg_hero", "sg_foe", "", "", "sg_guardian"]
 
 var passed := 0
 var failed := 0
@@ -38,6 +39,12 @@ func _run() -> void:
 	_check_refused()
 	_check_rewind()
 	_check_checkpoint()
+	_check_passive_status()
+	_check_passive_hooks()
+	_check_passive_born()
+	_check_passive_summon()
+	_check_passive_rewind()
+	_check_passive_checkpoint()
 
 
 func _check(ok: bool, message: String) -> bool:
@@ -55,6 +62,7 @@ func _skills() -> Dictionary:
 		"sg_fire": Skill.homing_shot("火球").merged({"range": 6.0}, true),
 		"sg_ice": Skill.homing_shot("氷の矢").merged({"range": 6.0}, true),
 		"sg_guard": {"name": "守り", "kind": "passive", "statuses": [{"id": timed[0]}]},
+		"sg_watch": {"name": "見張り", "kind": "passive", "hooks": [{"on": "攻撃を受けた", "lua": "local x = 1", "times": 9999}]},
 	}
 
 
@@ -75,7 +83,9 @@ func _battle(rewind := false) -> Sim:
 		{"team": 1, "leader": "sg_man", "x": 9.5, "y": 5.5, "facing": [-1, 0], "hold": true, "troops": [],
 			"leader_skill": skills.sg_ice, "leader_skill_id": "sg_ice"},
 		{"team": 0, "leader": "sg_man", "x": 5.5, "y": 9.5, "facing": [1, 0], "hold": true, "troops": []},
-		{"team": 1, "leader": "sg_man", "x": 24.5, "y": 20.5, "facing": [-1, 0], "hold": true, "troops": []}]
+		{"team": 1, "leader": "sg_man", "x": 24.5, "y": 20.5, "facing": [-1, 0], "hold": true, "troops": []},
+		{"team": 0, "leader": "sg_man", "x": 2.5, "y": 20.5, "facing": [1, 0], "hold": true, "troops": [],
+			"leader_skill": skills.sg_guard, "leader_skill_id": "sg_guard"}]
 	var stage := {"_owners": OWNERS, "_attack_team": 0, "squads": squads, "_battle_transform_skills": skills}
 	var rules: Dictionary = data.rules.duplicate(true)
 	rules["time_limit_sec"] = 600
@@ -179,7 +189,6 @@ func _check_refused() -> void:
 	var mate := _leader(sim, 2)
 	_check(_lua_bool(sim, mate, "not skill_grant(hit_attacker(), \"sg_ice\", \"permanent\")") == true and _attack_of(sim, mate) == "",
 		"ずっと残る付与（S6）はまだ false")
-	_check(_lua_bool(sim, mate, "not skill_grant(hit_attacker(), \"sg_guard\")") == true, "常に効く技の付与（S5b）はまだ false")
 	_check(_lua_bool(sim, mate, "not skill_grant(hit_attacker(), \"no_such\")") == true, "作品に無い技は false")
 	_check(_lua_bool(sim, mate, "not skill_grant(9999, \"sg_ice\")") == true, "居ない人は false")
 	var got: Variant = _lua_bool(sim, hero, "c[1] ~= nil and not skill_grant(c[1], \"sg_ice\")",
@@ -241,3 +250,164 @@ func _check_checkpoint() -> void:
 		"読み込んだ後も付与した技のまま（型 %d）" % restored.utype[mate])
 	_check(_lua_bool(restored, mate, "skill_remove(hit_attacker(), \"sg_fire\")") == true and _attack_of(restored, mate) == "",
 		"読み込んだ後も外せる")
+
+
+# 人 unit に効いている状態の番号の一覧（C++ の [番号, 重ね, 残り] の組から）。
+func _effects(sim: Sim, unit: int) -> Array:
+	var out: Array = []
+	var list: PackedInt32Array = sim.native.get_unit_effects(unit)
+	for row in range(0, list.size(), 3):
+		if list[row + 1] > 0:
+			out.append(list[row])
+	return out
+
+
+func _guard_effect(sim: Sim) -> int:
+	return sim.effect_ids.find(String(_skills().sg_guard.statuses[0].id))
+
+
+func _passives_of(sim: Sim, unit: int) -> Array:
+	return sim.unit_skills.skills_of(sim, unit).passives
+
+
+# §5.1：常に効く技の状態は付けるとかかり、外すと外れる。型は替わらない。
+func _check_passive_status() -> void:
+	var sim := _battle()
+	var mate := _leader(sim, 2)
+	var plain: int = sim.utype[mate]
+	var guard := _guard_effect(sim)
+	_check(_lua_bool(sim, mate, "skill_grant(hit_attacker(), \"sg_guard\")") == true, "常に効く技の付与は true")
+	_check(_passives_of(sim, mate) == ["sg_guard"] and _attack_of(sim, mate) == "" and sim.utype[mate] == plain,
+		"常に効く技は一覧に入り、型（攻撃）は替わらない")
+	_check(_effects(sim, mate).has(guard), "付けた常に効く技の状態がかかる")
+	_check(_lua_bool(sim, mate, "s.passives[1] == \"sg_guard\" and s.attack == nil", "local s = unit_skills(hit_attacker())") == true,
+		"Lua の unit_skills に常に効く技が出る")
+	_check(_lua_bool(sim, mate, "not skill_grant(hit_attacker(), \"sg_guard\")") == true, "同じ常に効く技を2回は付けられない")
+	_check(_lua_bool(sim, mate, "skill_grant(hit_attacker(), \"sg_ice\")") == true and _passives_of(sim, mate) == ["sg_guard"]
+		and _attack_of(sim, mate) == "sg_ice", "攻撃の技を付けても常に効く技は残る")
+	_check(_lua_bool(sim, mate, "skill_remove(hit_attacker(), \"sg_guard\")") == true and _passives_of(sim, mate).is_empty()
+		and not _effects(sim, mate).has(guard) and _attack_of(sim, mate) == "sg_ice", "外すと一覧から消え、状態も外れる")
+	_check(_lua_bool(sim, mate, "not skill_remove(hit_attacker(), \"sg_guard\")") == true, "持っていない常に効く技は外せない")
+	_check(_lua_bool(sim, mate, "not skill_grant(hit_attacker(), \"sg_guard\", \"permanent\")") == true,
+		"ずっと残る付与（S6）はまだ false")
+
+
+# §5.1：付けた常に効く技の合図が動き、外すと止まる（回数つきの行の「使った回数」で数える）。
+func _hook_uses(sim: Sim, unit: int) -> int:
+	var total := 0
+	for key: Variant in sim._hooks.used:
+		if key is Array and int(key[0]) == unit:
+			total += int(sim._hooks.used[key])
+	return total
+
+
+func _check_passive_hooks() -> void:
+	var sim := _battle()
+	sim.prepare_checkpoint()
+	var hero := _leader(sim, 0)
+	_lua_bool(sim, hero, "skill_grant(hit_attacker(), \"sg_watch\")")
+	for i in 150:
+		sim.step()
+	var fired := _hook_uses(sim, hero)
+	_check(fired > 0, "付けた常に効く技の合図が攻撃を受けるたびに動く（%d 回）" % fired)
+	var restored := _battle()
+	if restored.prepare_checkpoint():
+		var saved := sim.capture_checkpoint()
+		_check(not saved.is_empty() and restored.restore_checkpoint(saved) and _hook_uses(restored, hero) == fired,
+			"付けた常に効く技の合図の使った回数も途中保存で往復する")
+	_lua_bool(sim, hero, "skill_remove(hit_attacker(), \"sg_watch\")")
+	for i in 150:
+		sim.step()
+	_check(_hook_uses(sim, hero) == fired, "外した後は合図が動かない（%d 回のまま）" % fired)
+
+
+# 常に効く技の隊長（型そのものが常に効く技）：攻撃の技を付けても合図・状態は残る。外すと兵種の普通の型へ。
+func _check_passive_born() -> void:
+	var sim := _battle()
+	var guardian := _leader(sim, 4)
+	var guard := _guard_effect(sim)
+	_check(_passives_of(sim, guardian) == ["sg_guard"] and _effects(sim, guardian).has(guard), "隊長の常に効く技が一覧に出る")
+	_check(_lua_bool(sim, guardian, "skill_grant(hit_attacker(), \"sg_fire\")") == true and _attack_of(sim, guardian) == "sg_fire"
+		and _passives_of(sim, guardian) == ["sg_guard"] and _effects(sim, guardian).has(guard),
+		"常に効く技の隊長に攻撃の技を付けても常に効く技と状態は残る")
+	_check(_lua_bool(sim, guardian, "skill_remove(hit_attacker(), \"sg_guard\")") == true and _passives_of(sim, guardian).is_empty()
+		and not _effects(sim, guardian).has(guard) and _attack_of(sim, guardian) == "sg_fire", "その後で常に効く技を外せる")
+	var other := _battle()
+	var holder := _leader(other, 4)
+	var born: int = other.utype[holder]
+	_check(_lua_bool(other, holder, "skill_remove(hit_attacker(), \"sg_guard\")") == true and other.utype[holder] != born
+		and _passives_of(other, holder).is_empty() and not _effects(other, holder).has(guard),
+		"型そのものの常に効く技を外すと兵種の普通の型になり、状態も外れる")
+	_check(_lua_bool(other, holder, "transform(hit_attacker(), {unit = \"sg_man\", skill = \"sg_ice\"})") == true
+		and _passives_of(other, holder).is_empty(), "外した後の変身で常に効く技は戻らない")
+	var third := _battle()
+	var keeper := _leader(third, 4)
+	_check(_lua_bool(third, keeper, "transform(hit_attacker(), {skill = \"sg_ice\"})") == true and _passives_of(third, keeper) == ["sg_guard"]
+		and _effects(third, keeper).has(guard), "変身しても常に効く技は持っていく")
+
+
+# §5.2：召喚物にも常に効く技は付けられる（攻撃の技は false）。
+func _check_passive_summon() -> void:
+	var sim := _battle()
+	var hero := _leader(sim, 0)
+	var got: Variant = _lua_bool(sim, hero, "c[1] ~= nil and skill_grant(c[1], \"sg_guard\") and not skill_grant(c[1], \"sg_ice\")",
+		"local c = summon_unit{unit = \"sg_man\", place = \"near\", near = hit_attacker()}")
+	var summoned := sim.n - 1
+	_check(got == true and _passives_of(sim, summoned) == ["sg_guard"] and _effects(sim, summoned).has(_guard_effect(sim)),
+		"召喚物に常に効く技を付けられる（%s）" % [got])
+
+
+# §9.2：保存の後に付けた常に効く技は、戻った後に外れている（状態も）。
+func _check_passive_rewind() -> void:
+	var sim := _battle(true)
+	var hero := _leader(sim, 0)
+	var mate := _leader(sim, 2)
+	sim._rewind.request(hero)
+	sim.step()
+	if not _check(sim._rewind.saves.has(hero), "巻き戻しの保存ができる（常に効く技）"):
+		return
+	_lua_bool(sim, mate, "skill_grant(hit_attacker(), \"sg_guard\")")
+	_check(_passives_of(sim, mate) == ["sg_guard"], "保存の後に常に効く技を付けた")
+	sim.native.add_hazard({"shape": "circle", "center": sim.pos[hero], "radius": 0.2, "t0": sim.native_tick,
+		"t1": sim.native_tick + 2, "dps": 9999999.0})
+	var rewound := false
+	for i in 6:
+		sim.view_events.clear()
+		sim.step()
+		if sim.view_events.any(func(ev: Dictionary) -> bool: return ev.type == "rewind"):
+			rewound = true
+			break
+	if not _check(rewound, "持ち主が倒れて保存の時へ戻る（常に効く技）"):
+		return
+	_check(_passives_of(sim, mate).is_empty() and not _effects(sim, mate).has(_guard_effect(sim)),
+		"戻った後は常に効く技も状態も付ける前に戻る")
+
+
+# §9.1：途中保存の往復で付けた常に効く技が同じになる。
+func _check_passive_checkpoint() -> void:
+	var sim := _battle()
+	var restored := _battle()
+	if not _check(sim.prepare_checkpoint() and restored.prepare_checkpoint(), "途中保存を準備（常に効く技）"):
+		return
+	var mate := _leader(sim, 2)
+	var guardian := _leader(sim, 4)
+	_lua_bool(sim, mate, "skill_grant(hit_attacker(), \"sg_guard\")")
+	_lua_bool(sim, guardian, "skill_grant(hit_attacker(), \"sg_fire\")")
+	sim.step()
+	var saved := sim.capture_checkpoint()
+	var payload: Variant = bytes_to_var(saved.slice(0, saved.size() - 32)) if saved.size() > 32 else {}
+	_check(payload is Dictionary and (payload.get("unit_passives", []) as Array).size() == 2, "途中保存に unit_passives が入る")
+	if not _check(not saved.is_empty() and restored.restore_checkpoint(saved), "常に効く技を付けた後の途中保存を読める"):
+		return
+	_check(_passives_of(restored, mate) == ["sg_guard"] and _effects(restored, mate).has(_guard_effect(restored))
+		and _passives_of(restored, guardian) == ["sg_guard"] and _attack_of(restored, guardian) == "sg_fire",
+		"読み込んだ後も常に効く技と状態が同じ")
+	_check(_lua_bool(restored, mate, "skill_remove(hit_attacker(), \"sg_guard\")") == true and _passives_of(restored, mate).is_empty(),
+		"読み込んだ後も外せる")
+	var bad: Dictionary = payload.duplicate(true)
+	bad.unit_passives = [[mate, [["sg_fire", 0]]]]
+	var broken := var_to_bytes(bad)
+	broken.append_array(sim._checkpoint_hash(broken))
+	var third := _battle()
+	third.prepare_checkpoint()
+	_check(not third.restore_checkpoint(broken), "常に効く技でない技の付与の記録は読まない")

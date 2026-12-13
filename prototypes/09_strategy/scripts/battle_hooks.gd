@@ -371,7 +371,7 @@ static func checkpoint_valid(rows: Variant, next_seq: Variant, used_rows: Varian
 			return false
 		if row[0] < 0 or row[0] >= unit_count or row[2] < 0 or row[2] >= ENTRY_LIMIT or row[3] < 1 or row[3] > TIMES_MAX:
 			return false
-		if not _has_index(skills, types, row[1], row[2]):
+		if not _has_used_index(skills, types, row[1], row[2]):
 			return false
 		var key := [row[0], row[1], row[2]]
 		if seen_used.has(key):
@@ -402,6 +402,10 @@ static func _valid_queue_row(row: Variant, unit_count: int, next_seq: int, skill
 		"watch":
 			return reg.size() == 2 and reg.get("seq") is int and reg.seq >= 0 and reg.seq < next_seq
 		"own":
+			if reg.size() == 4 and reg.get("type") is int:
+				# 戦闘中に付けた常に効く技の運び手の型（段階 S5b）。
+				return reg.get("skill") is String and reg.get("index") is int \
+					and _type_has_index(skills, types, reg.type, reg.skill, reg.index)
 			return reg.size() == 3 and reg.get("skill") is String and reg.get("index") is int \
 				and _has_index(skills, types, reg.skill, reg.index)
 	return false
@@ -413,6 +417,22 @@ static func _has_entry(skills: Array, types: Array, skill: String, hook_name: St
 		if String(skills[t]) == skill and t < types.size() and entry_index(types[t].get("hooks"), hook_name) >= 0:
 			return true
 	return false
+
+
+# 型 type_number が型ID skill で、index 行目の hooks を持つか。
+static func _type_has_index(skills: Array, types: Array, type_number: int, skill: String, index: int) -> bool:
+	if type_number < 0 or type_number >= skills.size() or type_number >= types.size() or String(skills[type_number]) != skill:
+		return false
+	var entries: Variant = types[type_number].get("hooks")
+	return entries is Array and index >= 0 and index < (entries as Array).size()
+
+
+# 使った回数の行の型ID。運び手の型（段階 S5b）は "型ID#型番号"。
+static func _has_used_index(skills: Array, types: Array, skill: String, index: int) -> bool:
+	var mark := skill.rfind("#")
+	if mark > 0 and skill.substr(mark + 1).is_valid_int():
+		return _type_has_index(skills, types, int(skill.substr(mark + 1)), skill.substr(0, mark), index)
+	return _has_index(skills, types, skill, index)
 
 
 static func _has_index(skills: Array, types: Array, skill: String, index: int) -> bool:
