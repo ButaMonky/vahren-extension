@@ -75,7 +75,7 @@ func _run() -> void:
 	_check(_board._key_selection.size() == 2, "Ctrl+Shiftドラッグで既存のキー選択に追加")
 	_check(_board.shot == original and _board.get_edit_history() == history,
 		"Ctrlで選択・取消・複写しても台本と履歴が変わらない")
-	_expanded_move(original)
+	_single_layer_move(original)
 	_board.free()
 	print("帯の複数選択　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed > 0))
@@ -153,25 +153,18 @@ func _layers() -> void:
 	_expect(whole, "Ctrl+Shiftで現在の帯から押した帯までを選ぶ")
 
 
-# 開いた段の項目を囲ってもキーが選ばれず、そのまま帯の組を移せる。
-func _expanded_move(original: Dictionary) -> void:
+# キーのある帯を囲み、直下の段を巻き込まずに移せることを確かめる。
+func _single_layer_move(original: Dictionary) -> void:
 	_click(_point(1, 1.5), false)
 	_board.seek(0.25)
 	_board._show_aux_bars(true)
-	var expand := _point(1, 1.0)
-	expand.x = 10
-	_button(expand, true, false, false, false, MOUSE_BUTTON_RIGHT)
-	_button(expand, false, false, false, false, MOUSE_BUTTON_RIGHT)
-	var menu := root.find_child("StoryLayerMenu", true, false) as PopupMenu
-	if not _check_menu(menu):
-		return
-	_check(_timeline.layer_slot(2) > 1, "一段目の項目を開く")
+	_check(_timeline.layer_slot(2) == 1, "キーのある帯を選んでも二段目が直下にある")
 	var start := _point(1, 0.5)
-	var finish := _point(1, 4.5) + Vector2(0, 2 * _timeline.ROW)
+	var finish := Vector2(_timeline.pixel(4.5), _timeline.HEADER + _timeline.row_height - 1)
 	_button(start, true)
 	_motion(finish)
 	_button(finish, false)
-	_expect(["first", "middle"], "項目行を含めて囲んでも一段目の帯だけを選ぶ")
+	_expect(["first", "middle"], "一段目の下端まで囲んでも二段目の帯を含めない")
 	var grab := _point(1, 1.5)
 	var target := _point(1, 1.75)
 	_button(grab, true, false)
@@ -242,16 +235,3 @@ func _check(ok: bool, label: String) -> void:
 	else:
 		_failed += 1
 		printerr("失敗　" + label)
-
-
-# 見出しのメニューから設定項目を開く。
-func _check_menu(menu: PopupMenu) -> bool:
-	if menu != null and menu.visible:
-		for i in menu.item_count:
-			if menu.get_item_text(i) == "設定項目を開く" and not menu.is_item_disabled(i):
-				menu.id_pressed.emit(menu.get_item_id(i))
-				menu.hide()
-				return true
-		menu.hide()
-	_check(false, "設定項目を開く操作が見つからない")
-	return false

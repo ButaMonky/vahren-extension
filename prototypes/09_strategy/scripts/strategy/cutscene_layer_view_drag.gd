@@ -26,7 +26,7 @@ func handle(line: Control, event: InputEvent) -> bool:
 	if origin == Vector2.INF:
 		if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_RIGHT or not event.pressed:
 			return false
-		if line.dragging or line.marker_drag >= 0 or not line._band_id.is_empty() or line._box_from != Vector2.INF or line._key_range_start >= 0.0 or line._drag_key_x >= 0.0:
+		if line.dragging or line.marker_drag >= 0 or not line._band_id.is_empty() or line._box_from != Vector2.INF or line._key_range_start >= 0.0:
 			return true
 		line.grab_focus()
 		origin = event.position

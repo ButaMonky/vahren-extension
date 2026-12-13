@@ -10,6 +10,7 @@ const FILTER := "フィルタオブジェクトを追加"
 const OPTIONS := "オプション"
 const CLICK := "プレビュー再生をクリックで停止"
 const SWITCHES := {
+	"レイヤーのロック時にオブジェクトのプレビュー編集もロック": "lock_preview_with_layer",
 	"選択オブジェクトの追従": "follow_selection",
 	"グリッド(BPM)の表示": "show_tempo",
 	"シングルクリックでオブジェクトをフォーカス(レイヤー)": "focus_on_click",
@@ -135,6 +136,9 @@ static func _activate(index: int, menu: PopupMenu) -> void:
 
 
 static func _toggle(line: Control, property: String) -> void:
+	if property == "lock_preview_with_layer":
+		line.workbench._toggle_layer_preview_lock()
+		return
 	line.set(property, not line.get(property))
 	if property == "show_tempo":
 		line.tempo.dragging = -1

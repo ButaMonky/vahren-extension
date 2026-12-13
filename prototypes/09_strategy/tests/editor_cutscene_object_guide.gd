@@ -37,6 +37,7 @@ func _run() -> void:
 	root.add_child(_work)
 	_work.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_work.edit_shot(_shot)
+	_work._show_aux_bars(true)
 	_work.select_track(_index(REAR))
 	_work.seek(PLAYHEAD)
 	await process_frame
