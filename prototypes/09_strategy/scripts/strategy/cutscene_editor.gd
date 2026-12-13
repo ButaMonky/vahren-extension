@@ -81,6 +81,7 @@ const REGION_EFFECTS := {
 var shot := {}
 var time := 0.0
 var selected := -1
+var _lock_origin := ""
 var channel := ""
 var selected_key := -1
 var _key_selection := {}
@@ -2036,6 +2037,7 @@ func _ready() -> void:
 
 
 func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "", node_id := "") -> void:
+	_lock_origin = ""
 	var origin := {"event": event_id, "node": node_id} if not event_id.is_empty() and not node_id.is_empty() else {}
 	var same_shot := is_same(shot, value) and _origin == origin
 	if not same_shot:
@@ -2166,7 +2168,7 @@ func is_edit_dirty() -> bool:
 
 # 編集に伴って動く選択と時刻を、操作の前後で独立して記録する。
 func _edit_view() -> Dictionary:
-	return {"selected":selected, "channel":channel, "key":selected_key, "time":time,
+	return {"selected":selected, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
 		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
 		"key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
 
@@ -2300,6 +2302,7 @@ func restore_edit_history_position(position: int) -> bool:
 	shot.merge(_last_model.duplicate(true))
 	_history_position = position
 	selected = view.selected
+	_lock_origin = view.get("lock_origin", "")
 	channel = view.channel
 	selected_key = view.key
 	_key_selection = view.get("key_selection", {}).duplicate()
@@ -3408,6 +3411,7 @@ func focus_repair_track(path: Array) -> void:
 func select_track(i: int) -> void:
 	if i >= 0 and i < shot.tracks.size() and shot.tracks[i].get("locked", false):
 		return
+	_lock_origin = ""
 	if not _repair_track_path.is_empty() and (i < 0 or i >= shot.tracks.size() or shot.tracks[i].id != _repair_track_path[0]):
 		_repair_track_path.clear()
 	_show_track_status("")
@@ -3585,6 +3589,16 @@ func _allow_clip_edit(changes: Dictionary, removed: Array = [], added: Array = [
 
 
 
+# ロックで選択を外した直後だけ、同じ帯を使って解除できる。
+func _layer_lock_target() -> int:
+	if not _current().is_empty():
+		return selected
+	if _lock_origin.is_empty():
+		return -1
+	var index := KeyTools.track_index(shot, _lock_origin)
+	return index if index >= 0 and shot.tracks[index].get("locked", false) else -1
+
+
 func _layer_action(index: int, button: int, layer := -1) -> void:
 	var members: Array = [index]
 	if layer >= 1:
@@ -3610,6 +3624,9 @@ func _layer_action(index: int, button: int, layer := -1) -> void:
 						_key_selection.erase(ref)
 				if selected == i:
 					select_track(-1)
+					_lock_origin = member.id
+			elif _lock_origin == member.id:
+				_lock_origin = ""
 		_changed(Terms.text("layer.lock"), before)
 	elif button == 1:
 		var hide: bool = not _preview_hidden_ids.has(track.id)
