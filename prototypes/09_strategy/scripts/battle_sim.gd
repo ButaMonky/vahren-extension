@@ -867,7 +867,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		native.set_vt_rules(_vt_native_rules())
 	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
-	_target_by_script = _hit_lua_selects()
+	_target_by_script = _hit_lua_selects() or _gimmick_trigger_selects(programs)
 	_target_person_numbers = _target_persons_of(stage)
 	_register_target_select()
 	_setup_target_pick_lua()
@@ -1250,15 +1250,22 @@ func _pull() -> void:
 
 # ギミックの開始条件の読み取り（#1762 段階Q5、LUA-QUERY-FUNCTIONS §7）。読むだけで、乱数は渡さない。
 #   人材（find_persons・person_get・person_units）・残り秒・ユニットの体力・生死・陣営・距離。知らない名前は nil。
+#   #1792：技の Lua と同じ unit_*（隊長か・建物か・人材・元の人材・写しか・兵種・位置・状態・能力）と select_units。
 func battle_query_read(what: Variant, unit_value: Variant, extra: Variant) -> Variant:
 	var name := String(what)
 	match name:
 		"person_filter", "person_sort", "person_get", "person_warn", "person_units", "battle_time_left":
 			return _person_query_read(name, extra)
-		"unit_hp", "unit_max_hp", "unit_alive", "unit_side", "unit_distance", "unit_distance_to":
+		"unit_hp", "unit_max_hp", "unit_alive", "unit_side", "unit_distance", "unit_distance_to",\
+				"unit_is_leader", "unit_is_building", "unit_person", "unit_origin", "unit_is_copy", "unit_type",\
+				"unit_pos", "unit_has_status", "unit_stat", "unit_stat_consti", "unit_stat_custom":
+			# #1792：技の Lua と同じ unit_* を読む（_unit_read。読むだけ）。
 			if not Growth.is_number(unit_value) or int(unit_value) < 0 or int(unit_value) >= n:
 				return false if name == "unit_alive" else null
 			return _unit_read(name, int(unit_value), extra)
+		# 対象選び（#1792）。乱数を引かない形だけ。誤りは文で返す。
+		"select_units":
+			return _gimmick_select_units(extra)
 		# 天気（#1558）：いまの種類の id と、強さ 0〜1。表示の雨粒ではなく計算側の状態を読む。
 		"battle_weather":
 			return weather.kind
@@ -4717,6 +4724,17 @@ func _hit_lua_selects() -> bool:
 	return false
 
 
+# ギミックの開始条件（trigger.lua）の本文に select_units があるか（#1792）。あれば人材の番号と目印を登録する。
+#   地図の切り替え先の台本も含める（開始時に登録しておかないと、途中から番号を付けられないため）。
+static func _gimmick_trigger_selects(programs: Array) -> bool:
+	for program: Variant in programs:
+		var trigger: Variant = program.get("trigger") if program is Dictionary else null
+		var source: Variant = trigger.get("lua") if trigger is Dictionary else null
+		if source is String and String(source).contains("select_units"):
+			return true
+	return false
+
+
 # 「Luaで選ぶ」（pick: "lua"）の本文を型ごとに組み立てる。同じ本文は1回だけ。
 func _setup_target_pick_lua() -> void:
 	_target_pick_runner = null
@@ -4837,6 +4855,81 @@ func _script_select_units(caster: int, raw: Variant) -> Variant:
 	if same != null:
 		spec["same_origin_of"] = int(same)
 	return Array(native.select_units(from, spec))
+
+
+# ギミックの開始条件の select_units{...}（#1792）。誤りは文で返し、Lua の側で error にする。
+#   ギミックには技を使う人（自分）がいないので、基準は unit（base_unit）・mark・person だけ。
+#   味方・敵は、base = "unit" なら base_unit の人から（技の Lua と同じ）、mark・person なら team（0/1）の陣営から見る。
+#   開始条件は何度も評価されるので、戦闘の乱数を引く pick = "random" は誤り（引くと戦闘の結果が変わる）。
+#   mark・person のときは、その陣営の兵を1人「見る人」にして C++ の対象選びを使う。見る人は計算には何も残さない。
+func _gimmick_select_units(raw: Variant) -> Variant:
+	if not raw is Dictionary:
+		return "select_units には表 {...} を渡してください。"
+	var target: Dictionary = (raw as Dictionary).duplicate()
+	var base: Variant = target.get("base")
+	if base in ["self", "target", "impact"]:
+		return "開始条件には技を使う人がいないので、select_units の base = \"%s\" は使えません（unit・mark・person を使えます）。" % base
+	if not base in ["unit", "mark", "person"]:
+		return "開始条件の select_units には base（\"unit\"・\"mark\"・\"person\" のどれか）を書いてください。"
+	if target.has("skip_affected"):
+		return "開始条件の select_units では skip_affected（技の状態がまだ無い人）は使えません。"
+	match target.get("pick"):
+		"random":
+			return "ここでは乱数を使えません（select_units の pick = \"random\"）。"
+		"lua":
+			return "select_units では pick = \"lua\" は使えません。"
+	var shape: Variant = target.get("shape", "circle")
+	if shape in ["circle", "fan"] and not target.has("radius"):
+		return "開始条件の select_units で shape = \"%s\" には radius（半径）が要ります。" % shape
+	var has_team := target.has("team")
+	var view: Variant = target.get("team")
+	target.erase("team")
+	if base == "unit":
+		if has_team:
+			return "開始条件の select_units で base = \"unit\" のときは team を書けません（味方・敵は base_unit の人から見ます）。"
+		return _script_select_units(-1, target)
+	if has_team and not _whole_in(view, 0, 1):
+		return "select_units の team は 0 か 1 で指定してください。"
+	if shape in ["fan", "line"]:
+		return "開始条件の select_units で base = \"%s\" のときは向きが決まらないので、shape = \"%s\" は使えません（base = \"unit\" なら使えます）。" % [base, shape]
+	if target.has("include_self"):
+		return "開始条件の select_units の include_self は base = \"unit\" のときだけ書けます。"
+	var side: Variant = target.get("side", "ally")
+	if side in ["ally", "enemy"] and not has_team:
+		return "開始条件の select_units で side = \"%s\" のときは、どちらの陣営から見た味方・敵かを team = 0 か 1 で書いてください。" % side
+	var view_team := int(view) if has_team else 0
+	var viewer := _gimmick_select_viewer(view_team, side == "enemy")
+	if viewer < 0:
+		return []
+	if side == "ally" and team[viewer] != view_team:
+		return []   # その陣営の兵が1人もいない
+	if side == "enemy" and team[viewer] != view_team:
+		target["side"] = "both"   # その陣営の兵が1人もいない：全員から、下でその陣営を除く
+	var chosen: Variant = _script_select_units(viewer, target)
+	if side == "enemy" and chosen is Array:
+		# 見る人の技が味方にも当たる（friendly_fire）ときの巻き込みを除く。ふつうは何も変わらない。
+		chosen = (chosen as Array).filter(func(unit: int) -> bool: return team[unit] != view_team)
+	return chosen
+
+
+# ギミックの select_units の「見る人」：陣営 view_team の一番小さい番号のユニット（倒れていてもよい）。
+#   敵を選ぶときは、技が味方に当たらない（friendly_fire 0）兵を先に選ぶ。陣営に誰もいなければ一番小さい番号。
+func _gimmick_select_viewer(view_team: int, enemy: bool) -> int:
+	var first := -1
+	var count := mini(n, team.size())
+	for unit in count:
+		if team[unit] != view_team:
+			continue
+		if first < 0:
+			first = unit
+		if not enemy:
+			return unit
+		var kind: int = utype[unit] if unit < utype.size() else -1
+		if kind >= 0 and kind < types.size() and int(types[kind].get("friendly_fire", 0)) == 0:
+			return unit
+	if first < 0 and count > 0:
+		first = 0
+	return first
 
 
 # 技の Lua の人材の写しを用意する（#1721 段階Q4）。写しが無い・壊れているときは、この戦闘の出撃枠の人材だけで作る。
