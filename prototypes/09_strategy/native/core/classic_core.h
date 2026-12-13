@@ -30,7 +30,9 @@ enum ClassicNextList { CLASSIC_NEXT = 0, CLASSIC_NEXT2, CLASSIC_NEXT3, CLASSIC_N
 // set_classic_part_next の一覧の番号としてだけ使う（next とは別に持つ）。部品を指す一覧は全部で CLASSIC_PART_LISTS 個。
 constexpr int CLASSIC_COLLISION_LIST = CLASSIC_NEXT_LISTS;
 constexpr int CLASSIC_AFTERDEATH_LIST = CLASSIC_NEXT_LISTS + 1;
-constexpr int CLASSIC_PART_LISTS = CLASSIC_NEXT_LISTS + 2;
+// 当たって倒れなかったときに出す部品（afterhit、#1754）。
+constexpr int CLASSIC_AFTERHIT_LIST = CLASSIC_NEXT_LISTS + 2;
+constexpr int CLASSIC_PART_LISTS = CLASSIC_NEXT_LISTS + 3;
 // afterdeath が出る相手の種類（afterdeath_kind の印）。普通のユニットにはいつも出る。
 enum ClassicDeathKind { CLASSIC_DEATH_SUMMON = 1, CLASSIC_DEATH_OBJECT = 2 };
 
@@ -90,6 +92,8 @@ struct ClassicPart {
 	// ---- 段階6：倒したときに出す部品（#1587） ----
 	std::vector<int> afterdeath;   // この部品で倒したとき、撃ち手から倒した所へ向けて出す部品（rush は 1、func は missile 扱い）
 	int afterdeath_kind = 0;       // 召喚物（1）・物（2）を倒したときにも出すか（ClassicDeathKind の和）
+	// 当たって倒れなかったとき、撃ち手から当たった相手へ向けて出す部品（#1754、原作 0x55ABB0・0x55B080。相手の種類は問わない）
+	std::vector<int> afterhit;
 	// ---- 段階6：召喚（#1583、func summon） ----
 	int summon_type = -1;          // 呼ぶ兵種の型の番号（原作の add。−1＝summon_list から選ぶ）
 	std::vector<int> summon_list;  // 呼ぶ兵種の候補（原作の add2。next_order なら順に、でなければ乱数で1体ごとに選ぶ）
@@ -109,10 +113,12 @@ struct ClassicPart {
 	// ---- 段階6：ray（#1589、原作 Vahren.exe 0x59F2B0・0x5489AB で確かめた。見た目だけ） ----
 	uint32_t ray_color = 0;        // 射線の色（原作の α,R,G,B を上から8ビットずつ。0＝出さない）
 	bool force_ray = false;        // 人の操作する側でなくても射線を出す
-	// 部品を指す一覧（0〜5 は next、6 は collision、7 は afterdeath）。
-	std::vector<int> &list(int i) { return i == CLASSIC_COLLISION_LIST ? collision : i == CLASSIC_AFTERDEATH_LIST ? afterdeath : next[i]; }
+	// 部品を指す一覧（0〜5 は next、6 は collision、7 は afterdeath、8 は afterhit）。
+	std::vector<int> &list(int i) {
+		return i == CLASSIC_COLLISION_LIST ? collision : i == CLASSIC_AFTERDEATH_LIST ? afterdeath : i == CLASSIC_AFTERHIT_LIST ? afterhit : next[i];
+	}
 	const std::vector<int> &list(int i) const {
-		return i == CLASSIC_COLLISION_LIST ? collision : i == CLASSIC_AFTERDEATH_LIST ? afterdeath : next[i];
+		return i == CLASSIC_COLLISION_LIST ? collision : i == CLASSIC_AFTERDEATH_LIST ? afterdeath : i == CLASSIC_AFTERHIT_LIST ? afterhit : next[i];
 	}
 	bool cancels(const ClassicPart &other) const {
 		if (offset_mode != 2 || other.offset_mode == 0) return false;
