@@ -582,6 +582,39 @@ const PASSIVE_STATUS_LIMIT := 8
 const PASSIVE_STACKS_MAX := 16
 
 
+# 人材の常に効く技の一覧 battle_passives（BATTLE-SUMMON-SKILLS §5.3、段階 S6）：常に効く技IDの配列、重なりなし、PERSON_PASSIVE_LIMIT 件まで。
+#   誤りを1つ返す。空なら正しい。skills は作品の battle_skills。
+const PERSON_PASSIVE_LIMIT := 8
+
+
+static func person_passives_problem(value: Variant, skills: Variant) -> String:
+	if not value is Array or (value as Array).size() > PERSON_PASSIVE_LIMIT:
+		return "常に効く技は %d 件までの技IDの配列で書いてください" % PERSON_PASSIVE_LIMIT
+	var seen := {}
+	for id: Variant in value:
+		if not id is String or seen.has(id):
+			return "常に効く技の技IDが空か重なっています"
+		seen[id] = true
+		var skill: Variant = skills.get(id) if skills is Dictionary else null
+		if not skill is Dictionary or skill.get("kind") != "passive":
+			return "常に効く技「%s」が作品の常に効く技にありません" % str(id)
+	return ""
+
+
+# 読み込み用：battle_passives から、作品にある常に効く技だけを重ならずに残す（上限まで）。捨てた ID は dropped に足す。
+static func clean_person_passives(value: Variant, skills: Variant, dropped: Array = []) -> Array:
+	var out: Array = []
+	if not value is Array:
+		return out
+	for id: Variant in value:
+		var skill: Variant = skills.get(id) if skills is Dictionary and id is String else null
+		if skill is Dictionary and skill.get("kind") == "passive" and not out.has(id) and out.size() < PERSON_PASSIVE_LIMIT:
+			out.append(id)
+		else:
+			dropped.append(str(id))
+	return out
+
+
 static func _valid_passive(value: Dictionary, effect_defs: Variant = null) -> bool:
 	for key: Variant in value:
 		if not key is String or not PASSIVE_KEYS.has(key):

@@ -259,6 +259,8 @@ var _origin_numbers := {}
 var _person_origin_units := {}               # 本人の隊長のユニット番号 → 人材ID（出撃した時の隊長）
 var _copy_squads := {}                       # 人材ID → 写しの型を作る仮の部隊（作った分の覚え）
 var _checkpoint_type_count := 0              # 途中保存の準備をした時の型の数（足した型の番号はこれ以上）
+var _late_base := 0                          # 途中保存の準備の前（開始時）に足した型の数。人材の常に効く技の型など（段階 S6）
+var _late_base_keys := {}                    # その時の _late_keys（地図切替を通し直す候補へ渡す）
 # 召喚の係（BATTLE-SUMMON-SKILLS §1.2、段階 S2）：欄 summon の技と Lua の summon_unit が出した召喚物。
 var summons := BattleSummons.new()
 var unit_skills := BattleUnitSkills.new()     # 戦闘の中の技の持ち方（段階 S5。型の姿の記録と Lua のずっと残る変身）
@@ -827,6 +829,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	var catalog := EffectData.effects_v2(p_effects)
 	_late_types.clear()
 	_late_keys.clear()
+	_late_base = 0
+	_late_base_keys.clear()
 	unit_skills.clear()
 	_late_warned = false
 	_late_source = {"unit_defs": unit_defs, "type_index": type_index, "catalog": catalog,
@@ -923,6 +927,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		var growth_row := {"squad": s, "leader_def": leader_def, "troops": troop_growth, "rules": growth_rules, "person": person,
 			"base_troop": String(s.get("_base_troop", ""))}
 		if requested.has(person) and counts[person] == 1:
+			unit_skills.deploy_person(self, person, -1, _person_start_skill(person, s), _leader_passives(s))
 			_reserves[person] = {"slot": squad_i, "team": int(s.team), "leader": leader_types[squad_i],
 				"troops": troops, "facing": facing_vector, "form": int(s.get("formation", "") == "line"),
 				"hold": bool(s.get("hold", false))}
@@ -963,6 +968,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_timers = BattleTimers.new()
 	_hooks = BattleHooks.new()
 	_hook_native_flags()
+	_deploy_person_skills(stage, owners)
 	_hook_damage.clear()
 	_hook_levelups.clear()
 	_hook_warned_carry = false
@@ -1057,6 +1063,36 @@ func finish_growth() -> void:
 	_apply_level_ups(growth.finish(growth_win_team(), self))
 
 
+# 出撃した人材の技の形を覚え、人材の常に効く技（battle_passives → leader_passives）を隊長へ付ける（段階 S6 §5.3）。
+func _deploy_person_skills(stage: Dictionary, owners: Array) -> void:
+	for squad_i in mini(stage["squads"].size(), stage_squad_ids.size()):
+		var sid: int = stage_squad_ids[squad_i]
+		if sid < 0 or sid >= squad_members.size() or squad_members[sid].is_empty():
+			continue
+		var s: Dictionary = stage["squads"][squad_i]
+		var person := _stage_person(owners, s, squad_i)
+		if not person.is_empty() and _battle_person_slots.has(person):
+			unit_skills.deploy_person(self, person, squad_members[sid][0], _person_start_skill(person, s), _leader_passives(s))
+
+
+# 人材の戦略の battle_skill（写しの一覧にあればその値。戦闘で使えない技でも、ずっと残る変更の元に残す）。
+func _person_start_skill(person: String, squad: Dictionary) -> String:
+	var row: Variant = _person_snapshot_by_id.get(person)
+	if row is Dictionary and row.get("battle_skill") is String:
+		return String(row.battle_skill)
+	return String(squad.get("leader_skill_id", ""))
+
+
+func _leader_passives(squad: Dictionary) -> Array:
+	var value: Variant = squad.get("leader_passives", [])
+	return (value as Array).filter(func(id: Variant) -> bool: return id is String) if value is Array else []
+
+
+# 本人の人材のずっと残る技の変更（戦闘の後の形）。無ければ空。倒れた人材にも返す（§15-3）。
+func returning_skill_change(person: String) -> Dictionary:
+	return (unit_skills.permanent.get(person, {}) as Dictionary).duplicate(true)
+
+
 func _stage_person(owners: Array, squad: Dictionary, slot: int) -> String:
 	var person := String(owners[slot]) if slot < owners.size() else ""
 	return person if not person.is_empty() else String(squad.get("leader_person", ""))
@@ -1087,6 +1123,7 @@ func deploy_reserve(person: String, destination: Vector2) -> void:
 		_record_person(person, squad)
 		_pull()
 		_apply_passive_statuses(Array(native.get_squad_members(squad)))
+		unit_skills.grant_start(self, person, squad_members[squad][0] if squad < squad_members.size() and not squad_members[squad].is_empty() else -1)
 
 
 func pending_reserve(person: String) -> bool:
@@ -1870,7 +1907,7 @@ func _setup_copy_sources(stage: Dictionary, owners: Array) -> void:
 
 
 const COPY_SQUAD_KEYS := ["leader", "leader_skill", "leader_skill_id", "leader_classic", "leader_impact_followup",
-	"leader_battle_bonuses", "leader_equipment", "leader_motion", "leader_growth", "leader_level"]
+	"leader_battle_bonuses", "leader_equipment", "leader_motion", "leader_growth", "leader_level", "leader_passives"]
 
 
 # 写しを作る仮の部隊（SquadAuthoring.apply_person と同じ欄）。人材が分からなければ空。
@@ -1923,6 +1960,10 @@ func _copy_squad_from_row(row: Dictionary) -> Dictionary:
 	var gear: Variant = row.get("equipment", [])
 	if gear is Array and not gear.is_empty():
 		squad["leader_equipment"] = gear
+	# 人材の常に効く技（段階 S6）。写しにも付ける。
+	var passives := CombatSkill.clean_person_passives(row.get("battle_passives", []), skills)
+	if not passives.is_empty():
+		squad["leader_passives"] = passives
 	return squad
 
 
@@ -2105,7 +2146,15 @@ func _checkpoint_late_types(state: Dictionary) -> Variant:
 	if not rows is Array or rows.size() > LATE_TYPE_LIMIT:
 		return null
 	var previous := start - 1
-	for row: Variant in rows:
+	if rows.size() < _late_base:
+		return null
+	for i in rows.size():
+		var row: Variant = rows[i]
+		# 開始時に足した型は、同じ開始なら必ず同じ順・同じ番号になる。
+		if i < _late_base:
+			if row != _late_types[i]:
+				return null
+			continue
 		if not row is Array or row.size() != 4 or not row[0] is String or not row[1] is String or not row[2] is String \
 				or not row[3] is int or row[3] <= previous or String(row[0]).is_empty():
 			return null
@@ -5256,6 +5305,8 @@ func prepare_checkpoint() -> bool:
 	if initial.is_empty():
 		return _checkpoint_error("戦闘の初期状態を保存できません。")
 	_checkpoint_type_count = types.size()
+	_late_base = _late_types.size()
+	_late_base_keys = _late_keys.duplicate()
 	_remember_checkpoint_map()
 	# 初回の保存まで地図の文字列化と照合を保留する。止めていた初期状態だけを使う。
 	_checkpoint_initial = [
@@ -5451,6 +5502,9 @@ func capture_checkpoint() -> PackedByteArray:
 	# Lua の permanent の変身（段階 S5 §9.1）：あるときだけ。人材の順に並べる。
 	if not unit_skills.lasting.is_empty():
 		payload.lua_lasting_forms = unit_skills.checkpoint_lasting()
+	# ずっと残る技の変更（段階 S6 §9.1）：あるときだけ。版は上げない。
+	if not unit_skills.permanent.is_empty():
+		payload.permanent_skills = unit_skills.checkpoint_permanent()
 	# 戦闘中だけ付けた常に効く技（段階 S5b §9.1）：あるときだけ。版は上げない。
 	if not unit_skills.carried.is_empty():
 		payload.unit_passives = unit_skills.checkpoint_carried()
@@ -5614,6 +5668,9 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var lua_lasting: Variant = unit_skills.read_lasting(self, state.get("lua_lasting_forms", []))
 	if lua_lasting == null:
 		return _checkpoint_error("保存された Lua の変身の人材・兵種・技を読めません。")
+	var permanent_skills: Variant = unit_skills.read_permanent(self, state.get("permanent_skills", {}))
+	if permanent_skills == null:
+		return _checkpoint_error("保存されたずっと残る技の変更の人材・技を読めません。")
 	var signals: Variant = state.get("battle_signals", [])
 	if not signals is Array:
 		return _checkpoint_error("戦闘で起きた合図の一覧を読めません。")
@@ -5767,6 +5824,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	player_locked_squads = restored_locks
 	_lasting_awakenings = awakenings.duplicate(true)
 	unit_skills.lasting = lua_lasting
+	unit_skills.permanent = permanent_skills
 	unit_skills.carried = unit_passives
 	_battle_signals = restored_signals
 	_restore_reserve_arrivals(arrivals)
@@ -5882,6 +5940,10 @@ func _checkpoint_candidate(route: Array, late: Array = []):
 	var candidate = get_script().new()
 	# 途中で足した型を作り直すための表（BATTLE-SUMMON-SKILLS §8）。開始時の型の絵だけを渡す。
 	candidate._late_source = _late_source
+	candidate._late_types = _late_types.slice(0, _late_base).duplicate(true)
+	candidate._late_keys = _late_base_keys.duplicate()
+	candidate._late_base = _late_base
+	candidate._late_base_keys = _late_base_keys
 	candidate._origin_numbers = _origin_numbers.duplicate()
 	candidate._person_origin_units = _person_origin_units.duplicate()
 	candidate.effect_defs = effect_defs

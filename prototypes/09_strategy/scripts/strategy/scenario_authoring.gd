@@ -627,6 +627,11 @@ static func validate(value: Variant, allow_unresolved_refs := false, allow_missi
 					person.get("name", person.get("id", "")), role, str(person[field])]
 		if person.has("battle_skill") and (not person.battle_skill is String or not skills.has(person.battle_skill)):
 			return "人材「%s」の戦闘の技が見つかりません。" % person.get("name", person.get("id", ""))
+		# 人材の常に効く技の一覧（BATTLE-SUMMON-SKILLS §5.3、段階 S6）。
+		if person.has("battle_passives"):
+			var passive_problem := Skill.person_passives_problem(person.battle_passives, skills)
+			if not passive_problem.is_empty():
+				return "人材「%s」の%s。" % [person.get("name", person.get("id", "")), passive_problem]
 		var gear_problem := Equipment.loadout_problem(person.get("equipment", {}), equipment)
 		if not gear_problem.is_empty():
 			return "人材「%s」の初期装備　%s" % [person.get("name", person.get("id", "")), gear_problem]

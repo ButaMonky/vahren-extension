@@ -295,6 +295,11 @@ func spawn(sim, source: int, options: Dictionary, kind := -1, limit := -1) -> Ar
 				"cpu_always": cpu})
 		else:
 			warn_once("rows", "召喚物が多すぎるため、これより後の召喚物は消える時刻・つなぎを覚えません。")
+	# 写しには、その人材の常に効く技の一覧（battle_passives。段階 S6）も付ける。
+	for i in mini(out.size(), persons.size()):
+		for skill: Variant in sim.copy_squad(persons[i]).get("leader_passives", []):
+			if not sim.unit_skills.grant_now(sim, out[i], String(skill)):
+				warn_once("copy_passive:" + String(skill), "写しに常に効く技「%s」を付けられません。" % String(skill))
 	# grant（段階 S5）：呼んだユニットに技を付ける（範囲 battle）。召喚物に付けられるのは常に効く技だけ。
 	for skill: Variant in options.get("grant", []):
 		for unit: int in out:

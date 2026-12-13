@@ -1833,6 +1833,8 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 		var form: Dictionary = res.get("awakenings", {}).get(id, {})
 		if not form.is_empty() and p.leader == form.get("unit") and p.get("battle_skill", "") == form.get("skill"):
 			_label(rows, "　%sの変身を引き継ぐ　%s" % [p.name, core.troop_name(p.leader)], 18, Color(0.65, 0.9, 1.0))
+		if res.get("skill_changes", {}).has(id):
+			_label(rows, "　%sの技が変わる（戦闘の後も残る）" % p.name, 18, Color(0.65, 0.9, 1.0))
 		_add_class_change_rows(rows, String(id), res, pf)
 	_label(vb, "%s の持ち主：%s" % [core.bases[at["to"]]["name"], core.faction_name(String(core.bases[at["to"]]["owner"]))], 20, Color(1, 0.9, 0.6))
 	if _personal_campaign():
