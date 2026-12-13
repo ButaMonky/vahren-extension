@@ -8,6 +8,7 @@ const CREATE := 1
 const RENAME := 2
 const FIRST := 10
 const ColorNames := preload("cutscene_color_names.gd")
+const MenuOrder := preload("cutscene_menu_order.gd")
 
 var path := FILE
 # プリセット名を書き写すゲームの色の名前の表。編集者の本来のパレット以外（試験など）では書かない。
@@ -218,6 +219,12 @@ func fill_presets(menu: PopupMenu) -> void:
 			swatch.gradient.colors = PackedColorArray([Color(cell[0]), Color(cell[0])])
 			menu.add_icon_item(swatch, label)
 			menu.set_item_metadata(menu.item_count - 1, Color(cell[0]))
+	MenuOrder.arrange(menu, "color")
 	if menu.item_count == 0:
 		menu.add_item("プリセット色なし")
 		menu.set_item_disabled(0, true)
+
+
+# プリセット色メニューの階層の中も含め、番号から色を返す。
+func preset_color(menu: PopupMenu, id: int) -> Variant:
+	return MenuOrder.metadata(menu, id)
