@@ -4,7 +4,7 @@ extends RefCounted
 const ViewMenu := preload("cutscene_blank_menu.gd")
 
 
-static func open(line: Control, x := -1.0, index := -1) -> void:
+static func open(line: Control, x := -1.0, index := -1, tempo_index := -1) -> void:
 	var board: Control = line.workbench
 	var menu := PopupMenu.new()
 	menu.name = &"StoryRulerMenu" if x >= 0 else &"StoryScaleMenu"
@@ -22,8 +22,7 @@ static func open(line: Control, x := -1.0, index := -1) -> void:
 		else:
 			menu.add_item("フレームをマーク")
 			menu.set_item_metadata(0, dialog.open.bind(board, frame / float(line.FPS)))
-		menu.add_item("グリッド(BPM)区間を追加")
-		menu.set_item_disabled(menu.item_count - 1, true)
+		line.tempo.append_menu(menu, line, frame / float(line.FPS), tempo_index if index < 0 else -1)
 		menu.add_item("指定時間に移動")
 		menu.set_item_metadata(menu.item_count - 1, board._focus_seek)
 		menu.add_item("フレーム範囲選択を解除")

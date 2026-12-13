@@ -42,6 +42,8 @@ func setup(editor: Control) -> void:
 	add_theme_constant_override("separation", 0)
 	actions = {
 		AUX_BARS: _toggle_aux_bars,
+		"グリッド(BPM)の表示": _toggle_tempo,
+		"現在のシーンのグリッド(BPM)を設定": _tempo_settings,
 		"現在のフレームに" + BlankMenu.MEDIA: _add_current.bind(BlankMenu.MEDIA),
 		"現在のフレームに" + BlankMenu.FILTER: _add_current.bind(BlankMenu.FILTER),
 		SET_START: _range_command.bind(SET_START), SET_END: _range_command.bind(SET_END),
@@ -146,7 +148,7 @@ func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
 			menu.add_submenu_node_item(label, child)
 		elif PREVIEW_SIZES.has(label):
 			menu.add_radio_check_item(label, command)
-		elif label in ["音声波形の表示", ANCHOR_LOCK] or SWITCHES.has(label):
+		elif label in ["音声波形の表示", "グリッド(BPM)の表示", ANCHOR_LOCK] or SWITCHES.has(label):
 			menu.add_check_item(label, command)
 		else:
 			menu.add_item(label, command)
@@ -222,6 +224,8 @@ func _refresh(menu: PopupMenu) -> void:
 			menu.set_item_checked(i, _available(command) and board._anchor_locks.has(_anchor_target().id))
 		if command == AUX_BARS:
 			menu.set_item_checked(i, board._transport_bar.visible)
+		if command == "グリッド(BPM)の表示":
+			menu.set_item_checked(i, board._timeline.show_tempo)
 		if command == "音声波形の表示":
 			menu.set_item_checked(i, board._timeline.show_waveform)
 
@@ -393,6 +397,14 @@ func _zoom(factor: float) -> void:
 	line._view_start = board.time - ratio * line._visible_duration()
 	line.clamp_view()
 	line.queue_redraw()
+
+
+func _toggle_tempo() -> void:
+	BlankMenu._toggle(board._timeline, "show_tempo")
+
+
+func _tempo_settings() -> void:
+	board._timeline.tempo.settings(board)
 
 
 func _waveform() -> void:

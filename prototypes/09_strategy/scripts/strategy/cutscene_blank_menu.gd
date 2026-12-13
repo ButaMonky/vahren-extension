@@ -9,6 +9,7 @@ const MEDIA := "メディアオブジェクトを追加"
 const FILTER := "フィルタオブジェクトを追加"
 const OPTIONS := "オプション"
 const SWITCHES := {
+	"グリッド(BPM)の表示": "show_tempo",
 	"シングルクリックでオブジェクトをフォーカス(レイヤー)": "focus_on_click",
 	"オブジェクトのクリック時にレイヤーを選択": "select_layer_on_click",
 	"スクロールバーを上側に表示": "scrollbar_above",
@@ -89,7 +90,9 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 			action = _toggle.bind(board._timeline, SWITCHES[label])
 		else:
 			menu.add_item(label)
-			if parent == MEDIA and TRACKS.has(label) and can_place:
+			if label == "グリッド(BPM)の設定":
+				action = board._timeline.tempo.settings.bind(board)
+			elif parent == MEDIA and TRACKS.has(label) and can_place:
 				if label != "シーン" or not board._available_compositions().is_empty():
 					action = board._add_at_layer.bind(TRACKS[label], layer, at)
 			elif parent == "オブジェクト選択" and Selection.COMMANDS.has(label):
@@ -118,4 +121,7 @@ static func _activate(index: int, menu: PopupMenu) -> void:
 
 static func _toggle(line: Control, property: String) -> void:
 	line.set(property, not line.get(property))
+	if property == "show_tempo":
+		line.tempo.dragging = -1
+		line.clamp_view()
 	line.queue_redraw()
