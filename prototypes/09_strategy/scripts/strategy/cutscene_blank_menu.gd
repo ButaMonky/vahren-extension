@@ -22,7 +22,7 @@ static func build(board: Control, layer: int, at: float, can_place: bool) -> Pop
 	menu.name = &"StoryAddObjectMenu"
 	_fill(menu, entries, "", board, layer, at, can_place)
 	board._panel_layout.append_menu(menu, "timeline")
-	_style(menu)
+	style_popup(menu)
 	return menu
 
 
@@ -76,7 +76,7 @@ static func _toggle(line: Control, property: String) -> void:
 
 
 # 実機の明るいポップアップ。子メニューにも同じ色と余白を使う。
-static func _style(menu: PopupMenu) -> void:
+static func style_popup(menu: PopupMenu) -> void:
 	var theme := Theme.new()
 	var panel := StyleBoxFlat.new()
 	panel.bg_color = Color("fafafa")

@@ -2951,31 +2951,14 @@ func _add_at_layer(kind: String, layer: int, at: float) -> void:
 	_pending_place = {}
 
 
-# 帯の右クリック：選んで、削除・分割・段の移動を出す。
+# 配置だけを開いたときは編集対象を変えない。
 func _open_band_menu(index: int) -> void:
-	var track: Dictionary = shot.tracks[index]
-	if track.get("locked", false):
+	if shot.tracks[index].get("locked", false):
 		_panel_layout.open_menu("timeline")
 		return
-	var popup := PopupMenu.new()
-	popup.name = &"StoryBandMenu"
-	popup.add_item("削除", 0)
-	popup.add_item("再生位置で分割", 1)
-	popup.add_item("1つ上の段へ", 2)
-	popup.add_item("1つ下の段へ", 3)
-	popup.id_pressed.connect(_band_menu_action.bind(String(track.id)))
-	_panel_layout.append_menu(popup, "timeline")
+	var popup := preload("cutscene_band_menu.gd").build(self, index)
 	popup.popup_hide.connect(popup.queue_free)
 	_panel_layout.popup_at_panel(popup, "timeline")
-
-
-func _band_menu_action(id: int, track_id: String) -> void:
-	select_track(KeyTools.track_index(shot, track_id))
-	match id:
-		0: _remove_track_at(KeyTools.track_index(shot, track_id))
-		1: _split_current_track()
-		2: _move_selected_track(-1)
-		3: _move_selected_track(1)
 
 
 # この編集面が受けたドロップだけを処理する。
@@ -3699,9 +3682,9 @@ func _layer_menu_action(id: int, layer: int) -> void:
 
 
 
-func _rename_layer(track: Dictionary) -> void:
+func _rename_layer(track: Dictionary, object_name := false) -> void:
 	var dialog := ConfirmationDialog.new()
-	dialog.title = "レイヤーの名前を変更"
+	dialog.title = "オブジェクト名を変更" if object_name else "レイヤーの名前を変更"
 	var field := LineEdit.new()
 	field.name = &"StoryLayerName"
 	field.text = track_title(track)
@@ -3717,7 +3700,7 @@ func _rename_layer(track: Dictionary) -> void:
 		else:
 			track.name = title
 		_rebuild()
-		_changed("レイヤー名を変更", before)
+		_changed("オブジェクト名を変更" if object_name else "レイヤー名を変更", before)
 		dialog.queue_free()
 	dialog.confirmed.connect(submit)
 	dialog.canceled.connect(dialog.queue_free)
