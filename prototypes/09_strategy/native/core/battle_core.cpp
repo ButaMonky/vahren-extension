@@ -1162,6 +1162,7 @@ void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int pr
 		note_cast(u, cast_target, cast_type);
 		spend_skill(u, t.cooldown * u.m_cooldown);
 		vt_spend_mp(u, t);
+		classic_gun_start(u, t);
 		return;
 	}
 	// 技を使った（EV_CAST、合図 HA）は技を始める前に出す。召喚の数の上限で止まるときは出さない。
@@ -1324,6 +1325,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	if (rules.vt.enabled && vt_border_reached(u.vt_action_gauge)) {
 		action_round = true;
 		u.vt_action_gauge = rng.range(rules.vt.action_reset_min, rules.vt.action_reset_max);
+		classic_gun_tick(u);   // gun_delay の残りを減らす（#1824、原作 §2 の +0x1E540）
 		vt_regen(u);   // 自然回復（§3.2・§4）
 	}
 	// 複数の技（#1797）を持つ人は、回復の技があっても敵を探す（回復は回復の処理のほうで選ぶ）。
@@ -1361,6 +1363,8 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 			reachable = can_attack(u, o, lunge, false, t.classic_alternates[i]);
 		}
 		if (reachable) {
+			// 旧方式は、技を使える（待ちが明けた）回ごとに gun_delay の残りを減らす（#1824、仮。新方式は行動の回で減らす）。
+			if (!rules.vt.enabled && u.cooldown <= 0.0f && (t.classic_gun_key >= 0 || !t.classic_alternates.empty())) classic_gun_tick(u);
 			if (skill_ready(u) && !casts.permits(u, &o, tick)) {
 				return;
 			}
@@ -1373,6 +1377,8 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 				const int chosen = pick_classic_profile(u, o, lunge);
 				const UnitType &chosen_type = types[chosen < 0 ? u.type : chosen];
 				if (chosen == -2) {
+					// 使える技が無い。旧方式は、この回を使ったことにして待つ（gun_delay の残りが毎刻み減らないように。#1824）。
+					if (!rules.vt.enabled && u.cooldown <= 0.0f) u.cooldown = t.cooldown * u.m_cooldown;
 				} else if (const ClassicPart *heal = classic_heal_part(chosen_type)) {
 					// 一覧で先にある回復の技が使える（傷ついた味方が届く所にいる）ので、回復する。
 					std::vector<Unit *> wounded;
@@ -4565,6 +4571,13 @@ bool Battle::set_unit_type_classic_skill(int type, int skill, float range_min_px
 	return true;
 }
 
+bool Battle::set_unit_type_classic_gun_delay(int type, int key, int delay) {
+	if (type < 0 || type >= (int)types.size() || key < -1 || key > 255 || (key >= 0 && (delay < 1 || delay > 10000))) return false;
+	types[type].classic_gun_key = key;
+	types[type].classic_gun_delay = key >= 0 ? delay : 0;
+	return true;
+}
+
 bool Battle::set_unit_type_classic_alternates(int type, const std::vector<int> &profiles) {
 	if (type < 0 || type >= (int)types.size() || profiles.size() > 8) return false;
 	for (int p : profiles) {
@@ -4590,6 +4603,7 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return profile < 0 && skill_ready(u);
 	const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
 	if (!skill_ready(u, profile)) return false;
+	if (classic_gun_waiting(u, t)) return false;   // gun_delay の待ち（#1824）
 	if (entry.func == CLASSIC_HEAL) {
 		// 回復：届く所（range、0 なら制限なし）に傷ついた味方がいれば使える。
 		const Vec2 origin = u.pos * CLASSIC_PX;
@@ -4638,6 +4652,7 @@ const ClassicPart *Battle::classic_heal_part(const UnitType &t) const {
 // ・効いた人ごとに、その人の所から次の部品を出す（光などの演出に使う）。
 void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
 		const SkillCastGate &casts) {
+	if (classic_gun_waiting(caster, type)) return;   // gun_delay の待ち（#1824）
 	if (heal.range_min > 0.0f && nearest_enemy(caster, rules.engage_radius) >= 0) {
 		const Unit &near = units[nearest_enemy(caster, rules.engage_radius)];
 		if (std::max(0.0f, caster.pos.distance_to(near.pos) - caster.radius - near.radius) <= 0.5f) return;
@@ -4684,6 +4699,7 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	if (!heal.allfunc && direction.length_sq() > 0) caster.facing = direction.normalized();
 	spend_skill(caster, type.cooldown * caster.m_cooldown);
 	vt_spend_mp(caster, type);
+	classic_gun_start(caster, type);
 }
 
 // 発動（§2.1）。目標との距離（中心どうし、px）が range_min 以上でなければ使わない。
@@ -4692,6 +4708,11 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 	const Vec2 aim = (target ? target->pos : point) * CLASSIC_PX;
 	const Vec2 origin = u.pos * CLASSIC_PX;
 	if (t.classic_range_min > 0.0f && origin.distance_to(aim) < t.classic_range_min) return false;
+	if (classic_gun_waiting(u, t)) {
+		// gun_delay の待ち（#1824）。原作は技を使えなくても行動の回を使うので、待ち（ゲージ）だけ使う。
+		spend_skill(u, t.cooldown * u.m_cooldown);
+		return false;
+	}
 	{
 		const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
 		// 必殺技（special、#1586。原作 0x57BC10）：100 未満なら使えるのはその回数まで。召喚でなければ体力が半分を切ってから（仮）。

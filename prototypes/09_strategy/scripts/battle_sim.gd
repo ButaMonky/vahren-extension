@@ -105,6 +105,7 @@ var _classic_sound_numbers := {}
 # 台詞（#1805）：部品の msg・兵種の death_line（「台詞@声の ID」）→ 番号。倒れたときの台詞を持つ型があるか。
 var _classic_line_texts: Array[String] = []
 var _classic_line_numbers := {}
+var _gun_keys := {}   # gun_delay の名前 → 番号（#1824）
 var _death_lines := false
 var play_classic_sounds := false        # 表示側（main.gd）が真にすると、効果音の知らせを view_events に積む
 var _classic_growth_rules := {}
@@ -820,6 +821,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_classic_sound_numbers.clear()
 	_classic_line_texts.clear()
 	_classic_line_numbers.clear()
+	_gun_keys.clear()
 	_death_lines = false
 	_classic_skills = stage.get("_battle_transform_skills", {})
 	# 保存した戦略を読み直しても、記録の並び順で初期照合が変わらないようにする。
@@ -4663,6 +4665,37 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		_target_warn("原作式の技（%s）を兵種に登録できませんでした。普通の兵として出します。" % label)
 		return
 	classic_enabled = true
+	# gun_delay（#1824）：入口の部品の「名前*回数」。同じ名前の技は、使った後その回数の行動のあいだ使わない。
+	var entry_index := int(classic.get("entry", 0))
+	if entry_index >= 0 and entry_index < parts.size() and native.has_method(&"set_unit_type_classic_gun_delay"):
+		var gun := gun_delay_of(parts[entry_index].get("gun_delay"), label)
+		if not gun.is_empty():
+			if not _gun_keys.has(gun[0]):
+				_gun_keys[gun[0]] = _gun_keys.size()
+			if int(_gun_keys[gun[0]]) > 255 or not native.set_unit_type_classic_gun_delay(type_number, int(_gun_keys[gun[0]]), gun[1]):
+				_target_warn("原作式の技（%s）の gun_delay を登録できませんでした。待ち無しで使います。" % label)
+
+
+# gun_delay の値「名前*回数」を [名前, 回数] にする（#1824）。名前が無ければ技の名前、回数が無いか 1 未満なら無し（[]）。
+static func gun_delay_of(value: Variant, fallback: String) -> Array:
+	if value is int or value is float:
+		return [fallback, int(value)] if int(value) >= 1 else []
+	if not value is String:
+		return []
+	var text := String(value).strip_edges()
+	if text.is_empty() or text == "@":
+		return []
+	var name := fallback
+	var count_text := text
+	var star := text.rfind("*")
+	if star >= 0:
+		name = text.substr(0, star).strip_edges()
+		count_text = text.substr(star + 1).strip_edges()
+		if name.is_empty():
+			name = fallback
+	if not count_text.is_valid_int() or int(count_text) < 1:
+		return []
+	return [name, mini(int(count_text), 10000)]
 
 
 # ---------- 補助の技と対象選び（#1383 成長⑤） ----------

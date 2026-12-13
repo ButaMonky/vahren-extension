@@ -35,6 +35,8 @@ void BattleNative::_bind_methods() {
 			&BattleNative::set_unit_type_classic_skill);
 	ClassDB::bind_method(D_METHOD("set_unit_type_classic_alternates", "type", "profiles"),
 			&BattleNative::set_unit_type_classic_alternates);
+	ClassDB::bind_method(D_METHOD("set_unit_type_classic_gun_delay", "type", "key", "delay"),
+			&BattleNative::set_unit_type_classic_gun_delay);
 	ClassDB::bind_method(D_METHOD("get_classic_shots"), &BattleNative::get_classic_shots);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_looks"), &BattleNative::get_classic_shot_looks);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_rays"), &BattleNative::get_classic_shot_rays);
@@ -1974,6 +1976,10 @@ bool BattleNative::set_unit_type_classic_skill(int type, int skill, double range
 }
 
 // 1人に複数の技（#1797）：ほかの原作式の技の型の番号を、使う順に並べて渡す（8 個まで）。
+bool BattleNative::set_unit_type_classic_gun_delay(int type, int key, int delay) {
+	return battle.set_unit_type_classic_gun_delay(type, key, delay);
+}
+
 bool BattleNative::set_unit_type_classic_alternates(int type, PackedInt32Array profiles) {
 	std::vector<int> list;
 	for (int64_t i = 0; i < profiles.size(); i++) list.push_back(profiles[i]);
