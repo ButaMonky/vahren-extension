@@ -383,7 +383,8 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.ranged = (bool)t.get("ranged", false);
 	u.friendly_fire = std::clamp((int)t.get("friendly_fire", 0), 0, 2);   // 0=味方に当たらない 1=味方の建物だけ 2=兵も建物も
 	u.fly = String(t.get("move", "foot")) == "fly";
-	u.classic_summon_max = std::clamp((int)t.get("summon_max", 12), 0, 1000);
+	const int summon_max = (int)t.get("summon_max", 0);   // 0・書いていない＝既定の 12（兵種の欄の決まり）
+	u.classic_summon_max = summon_max > 0 ? std::min(summon_max, 1000) : 12;
 	const Variant strike_value = t.get("fixed_strike", Variant());
 	if (strike_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary strike = strike_value;
