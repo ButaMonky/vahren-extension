@@ -14,6 +14,7 @@ const TargetPanel := preload("combat_skill_target_panel.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 const ClassicEditor := preload("classic_skill_editor.gd")
 const HooksPanel := preload("res://scripts/strategy/combat_skill_hooks_panel.gd")
+const SummonPanel := preload("res://scripts/strategy/combat_skill_summon_panel.gd")
 # 新方式の戦闘の欄（#1581、BATTLE-VT-COMBAT.md §3〜§5）：威力の元 str・属性 attr・消費魔力 mp・状態 add・add_per。
 #   [種類, 画面の名前]。保存は {"type": 種類, "pct": 数}。fixed は守りを引かない固定の量。
 const VT_STR_CHOICES := [["attack", "攻撃"], ["magic", "魔力"], ["attack_magic", "攻撃＋魔力"],
@@ -1316,16 +1317,30 @@ class SkillPreview extends Control:
 			HORIZONTAL_ALIGNMENT_CENTER, half_width, 14)
 		var waiting := floori(time * PREVIEW_TICK_RATE + 0.0001) < windup_frame(float(skill.windup))
 		var mark := Color("#9de8ba")
-		var count := int(skill.count)
+		var count := _summon_count()
 		draw_circle(center, 28.0, Color("#567388"), false, 2.0, true)
 		draw_circle(center, 7.0, Color("#70a8e2"), true, -1.0, true)
 		for i in count:
 			var spot := center + Vector2.from_angle(-PI / 2.0 + TAU * float(i) / count) * 28.0
 			draw_circle(spot, 5.0, Color(mark, 0.45 if waiting else 1.0), not waiting, 2.0 if waiting else -1.0, true)
 		var label := "溜め" if waiting else ("召喚" if active else "一時部隊が戦う")
-		var def: Dictionary = unit_defs.get(skill.unit, {})
 		draw_string(font, Vector2(12, size.y - 9),
-			"%.2f 秒　%s　%s" % [time, label, def.get("name", skill.unit)])
+			"%.2f 秒　%s　%s" % [time, label, _summon_names()])
+
+	func _summon_count() -> int:
+		var value: Variant = Skill.summon_count_of(skill)
+		return maxi(1, int(value)) if value is int or value is float else 1
+
+	# 呼ぶ兵種（並べたときは「、」でつなぐ）。人材を呼ぶ技は人数だけを出す。
+	func _summon_names() -> String:
+		var summon: Dictionary = skill.get("summon", {}) if skill.get("summon") is Dictionary else {}
+		if summon.has("persons"):
+			return "人材 %d 人" % _summon_count()
+		var units: Array = skill.unit if skill.get("unit") is Array else [skill.get("unit", "")]
+		var names := PackedStringArray()
+		for unit: Variant in units:
+			names.append(String((unit_defs.get(String(unit), {}) as Dictionary).get("name", String(unit))))
+		return "、".join(names)
 
 	# 変化より前に発射した弾だけが下見の戦場に残る。
 	func volley_shots_before_change() -> PackedFloat64Array:
@@ -2059,7 +2074,11 @@ func _add_summon() -> void:
 		_notice.text = "召喚できる兵種がありません。"
 		return
 	var first: String = "soldier" if "soldier" in choices else choices[0]
-	_add_skill("summon", "召喚", func(label: String) -> Dictionary: return Skill.summon_wave(label, first))
+	# 新しく作る召喚の技には★の召喚の設定を書く（BATTLE-SUMMON-SKILLS §1.1・§10、段階 S7）。
+	_add_skill("summon", "召喚", func(label: String) -> Dictionary:
+		var made := Skill.summon_wave(label, first)
+		made["summon"] = SummonPanel.star()
+		return made)
 
 
 # 表示名順に並べ、選択欄には名前と別に参照用のIDを保持する。
@@ -2078,7 +2097,7 @@ func _update_summon_summary(summary: Label, skill: Dictionary) -> void:
 	summary.text = ("基本射程 %.2f マス以内の敵を狙って詠唱します。\n" +
 		"一度に最大 %d 体　術者ごとの生存上限 %d 体\n" +
 		"出現位置は空き足場で決まり、足場や生存枠が足りなければ出る数が減ります。") % [
-		skill.reach, skill.count, skill.alive_cap]
+		skill.reach, int(Skill.summon_count_of(skill)), skill.alive_cap]
 
 
 # 同名の兵種にはIDを補い、空の項目や自由入力を使わせない。
@@ -2639,8 +2658,13 @@ func _show_skill(id: String) -> void:
 		TargetPanel.add_to(grid, skill, scenario.persons, _effect_catalog, _effect_choices, _buff_changed.bind(preview))
 	if skill.kind == "piercing_shot":
 		_add_piercing_rehit_settings(grid, skill, preview)
-	if summoning:
+	# 召喚の設定がある技は、呼ぶもの（兵種・人材の一覧）を召喚の設定の部品で選ぶ（段階 S7）。
+	if summoning and not skill.has("summon"):
 		_add_summon_picker(grid, skill, preview)
+	if summoning and SummonPanel.new(skill, unit_defs, [], {}).calls_persons():
+		# 人材を呼ぶ技は、呼ぶ数＝並べた人数（count は書かない）。
+		numbers.count.visible = false
+		grid.get_child(numbers.count.get_index() - 1).visible = false
 	_add_cast_lua_button(grid, skill)
 	if _shows_vt_fields(skill):
 		_add_vt_damage_fields(grid, skill)
@@ -2735,6 +2759,8 @@ func _show_skill(id: String) -> void:
 		_ground_limits(numbers, skill)
 	elif repeating_area:
 		numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
+	if summoning:
+		_add_summon_panel(skill, id, preview, summon_summary)
 	for key: String in numbers:
 		var data: Dictionary = skill.projectile_muzzle if beam and key in ["forward", "side"] else skill
 		numbers[key].value_changed.connect(func(value: float):
@@ -2759,6 +2785,19 @@ func _show_skill(id: String) -> void:
 				volley_timeline.queue_redraw()
 			edited.emit())
 	_add_hooks_panel(skill)
+
+
+# 召喚の設定の部品（BATTLE-SUMMON-SKILLS §10、段階 S7）。呼ぶものの切り替えなどで数の欄が変わるときは画面を作り直す。
+func _add_summon_panel(skill: Dictionary, id: String, preview: Control, summary: Label) -> void:
+	var panel := SummonPanel.new(skill, unit_defs, scenario.get("persons", []), scenario.get("battle_skills", {}))
+	panel.edited.connect(func():
+		preview.queue_redraw()
+		if is_instance_valid(summary):
+			_update_summon_summary(summary, skill)
+		edited.emit()
+		_status())
+	panel.layout_changed.connect(func(): _show_skill.call_deferred(id))
+	_settings.add_child(panel)
 
 
 # 合図の部品（#1608）。どの種類の技の欄の下にも置く（BATTLE-HOOKS §7）。
@@ -4385,7 +4424,7 @@ func _ground_limits(fields: Dictionary, skill: Dictionary) -> void:
 # 数は1回の上限と同時に場にいる上限の両方に収める。
 func _summon_limits(fields: Dictionary, skill: Dictionary) -> void:
 	fields.count.max_value = mini(Skill.SUMMON_COUNT_MAX, int(skill.alive_cap))
-	fields.alive_cap.min_value = int(skill.count)
+	fields.alive_cap.min_value = int(Skill.summon_count_of(skill))
 
 
 func _assign() -> void:
