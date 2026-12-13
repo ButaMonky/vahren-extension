@@ -9,6 +9,7 @@ const LOCK_LAYER := "現在のレイヤーをロック"
 const SHOW_LAYER := "現在のレイヤーを表示/非表示"
 const SHOW_OTHERS := "現在以外のレイヤーを表示/非表示"
 const INSERT_LAYER := "現在のレイヤーの上に挿入"
+const DUPLICATE_LAYER := "現在のレイヤーを複製"
 const DELETE_LAYER := "現在のレイヤーを削除"
 const AUX_BARS := "補助操作バーを表示"
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
@@ -47,7 +48,7 @@ func setup(editor: Control) -> void:
 		"オブジェクトを複製": board._duplicate_bands, "オブジェクトを分割": board._split_current_track,
 		LOCK_LAYER: _toggle_layer_lock,
 		SHOW_LAYER: _layer_preview.bind(false), SHOW_OTHERS: _layer_preview.bind(true),
-		INSERT_LAYER: _layer_edit.bind(4), DELETE_LAYER: _layer_edit.bind(5),
+		INSERT_LAYER: _layer_edit.bind(4), DUPLICATE_LAYER: _duplicate_layer, DELETE_LAYER: _layer_edit.bind(5),
 		"現在のレイヤー名を変更": _rename_current_layer,
 		"オブジェクト名を変更": _rename, "オブジェクトの表示・非表示": _visibility,
 		"オブジェクトのグループ化": board._group_bands.bind(false), "オブジェクトのグループ解除": board._group_bands.bind(true),
@@ -151,7 +152,7 @@ func _available(command: String) -> bool:
 		SET_START, SET_END, JUMP_START, JUMP_END, CLEAR_RANGE:
 			var selection: RefCounted = board._timeline.frame_range
 			return board._display == 0 and not selection.extending and (command in [SET_START, SET_END] or selection.anchor >= 0)
-		LOCK_LAYER:
+		LOCK_LAYER, DUPLICATE_LAYER:
 			return board._layer_lock_target() >= 0
 		SHOW_LAYER, SHOW_OTHERS, INSERT_LAYER:
 			return not board._current().is_empty()
@@ -215,6 +216,31 @@ func _layer_preview(others: bool) -> void:
 
 func _layer_edit(action: int) -> void:
 	board._layer_menu_action(action, _current_layer())
+
+
+func _duplicate_layer() -> void:
+	var index: int = board._layer_lock_target()
+	if index < 0:
+		return
+	var layer: int = board.Layers.of(board.shot, board.shot.tracks[index])
+	var result: Dictionary = board.BandClipboard.duplicate_layer(board.shot, layer)
+	var problem: String = result.problem
+	if problem.is_empty():
+		problem = board.Composition.replacement_problem(result.shot, board._project, board._origin)
+	if not problem.is_empty():
+		board._show_track_status(problem)
+		return
+	var before: Dictionary = board._edit_view()
+	var original: String = board._current().get("id", "")
+	board.pause()
+	board.shot.tracks = result.shot.tracks
+	if result.shot.has("layer_names"):
+		board.shot.layer_names = result.shot.layer_names
+	if before.selected >= 0:
+		board.selected = board.KeyTools.track_index(board.shot, original)
+	board._update_kind_choice()
+	board._rebuild()
+	board._changed(DUPLICATE_LAYER, before, true)
 
 
 func _rename_current_layer() -> void:

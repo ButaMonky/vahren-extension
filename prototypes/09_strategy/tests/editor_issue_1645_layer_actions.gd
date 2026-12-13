@@ -51,7 +51,7 @@ func _run() -> void:
 		_check(_disabled(layers, "現在のレイヤーを削除") and not board.shot.tracks[0].get("locked", false), "混在状態に戻す")
 		board.redo_edit()
 		_check(not _disabled(layers, "現在のレイヤーを削除"), "やり直しで解錠")
-		_check(_disabled(layers, "現在のレイヤーを複製"), "未接続は無効")
+		_check(not _disabled(layers, "現在のレイヤーを複製"), "やり直しで複製可能")
 		_choose(layers, "現在のレイヤーを表示/非表示")
 		_check(board._preview_hidden_ids.size() == 2 and not board._preview_hidden_ids.has("c"), "同じ段だけ非表示")
 		_choose(layers, "現在以外のレイヤーを表示/非表示")
