@@ -814,56 +814,115 @@ class HealLayer extends Node2D:
 			draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
 
 
-# 台詞（#1805）：ユニットの頭の上に、しばらく文字を出す（原作の出し方は未確認。仮）。
+# 台詞の窓（#1805・#1818）：原作の BattleMsg に合わせる（研究リポジトリ REF_SIMPLE_BATTLE_ENGINE §23）。
+# 画面の下の端・横の中央に、顔の絵 96×96（端をぼかす）とその右に文字を出す。窓の地は透明。
+# 中央から 16 コマで大きくなり、frames コマ出て、32 コマで小さく薄くなって消える。窓は最大 24 個で、同じ人の窓は使い直す。
+# 1 コマ＝1/60 秒（仮。原作で戦闘の 1 コマか描く 1 回かは未確認）。重なりは上へ積む（仮）。
 class LineLayer extends Node2D:
-	const LIFE := 2.5
-	const SIZE := 14
+	const FPS := 60.0
+	const GROW := 16
+	const CLOSE := 32
+	const MAX := 24
+	const WIDTH := 380
+	const HEIGHT := 96
+	const FACE := 96
+	const TEXT_X := 104
+	const TEXT_Y := 16
+	const SIZE := 16
 	var view
-	var lines := {}
+	var windows: Array = []   # [{unit, text, face: Texture2D, frames, age}]  古い順
+	var _faces := {}
 
-	func add(unit: int, text: String) -> void:
+	func add(unit: int, text: String, face_path: String, frames: int) -> void:
 		if text.is_empty():
 			return
-		lines[unit] = {"text": text, "left": LIFE}
+		var face := _face(face_path)
+		for w: Dictionary in windows:
+			if int(w.unit) == unit:
+				windows.erase(w)
+				break
+		if windows.size() >= MAX:
+			windows.remove_at(0)
+		windows.append({"unit": unit, "text": text, "face": face, "frames": maxi(1, frames), "age": 0.0})
 		queue_redraw()
 
 	func advance(delta: float) -> void:
-		if lines.is_empty():
+		if windows.is_empty():
 			return
-		for unit: int in lines.keys():
-			var line: Dictionary = lines[unit]
-			line.left = float(line.left) - delta
-			if line.left <= 0.0:
-				lines.erase(unit)
+		for i in range(windows.size() - 1, -1, -1):
+			var w: Dictionary = windows[i]
+			w.age = float(w.age) + delta * FPS
+			if float(w.age) >= float(w.frames) + GROW + CLOSE:
+				windows.remove_at(i)
 		queue_redraw()
 
+	# 顔の絵（res:// か、作者の PC の絵のパス）。丸く端をぼかした 96×96 にする（原作 0x403290）。読めなければ null。
+	func _face(path: String) -> Texture2D:
+		if path.is_empty():
+			return null
+		if _faces.has(path):
+			return _faces[path]
+		var image := Image.load_from_file(ProjectSettings.globalize_path(path)) if FileAccess.file_exists(path) else null
+		var texture: Texture2D = null
+		if image != null and not image.is_empty():
+			image.convert(Image.FORMAT_RGBA8)
+			image.resize(FACE, FACE, Image.INTERPOLATE_BILINEAR)
+			var r := FACE * 0.5
+			for y in FACE:
+				for x in FACE:
+					var c := image.get_pixel(x, y)
+					var d := Vector2(x + 0.5 - r, y + 0.5 - r).length()
+					# 原作：中心からの距離で、外側の 2 割を 0 まで薄くする（(1 − 距離/半径) / 0.2 を 0〜1 に）。
+					c.a *= clampf((1.0 - d / r) / 0.2, 0.0, 1.0)
+					image.set_pixel(x, y, c)
+			texture = ImageTexture.create_from_image(image)
+		_faces[path] = texture
+		return texture
+
 	func _draw() -> void:
+		if windows.is_empty():
+			return
 		var font := ThemeDB.fallback_font
-		for unit: int in lines:
-			if unit >= view.sim.n:
+		var screen := get_viewport_rect().size
+		var bottom := screen.y - 8.0
+		for i in range(windows.size() - 1, -1, -1):
+			var w: Dictionary = windows[i]
+			var age := float(w.age)
+			var frames := float(w.frames)
+			var scale := 1.0
+			var alpha := 1.0
+			if age < GROW:
+				scale = (floorf(age) + 1.0) / GROW
+			elif age > frames + GROW:
+				var over := age - frames - GROW
+				scale = maxf(0.0, 1.0 - over / GROW)
+				alpha = clampf((383.0 - over * 8.0) / 255.0, 0.0, 1.0)
+			var center := Vector2(screen.x * 0.5, bottom - HEIGHT * 0.5)
+			bottom -= HEIGHT
+			if scale <= 0.0:
 				continue
-			var line: Dictionary = lines[unit]
-			var rows: PackedStringArray = String(line.text).split("\n")
-			var top: Vector2 = view.body_center(unit) - Vector2(0, 28 + SIZE * (rows.size() - 1))
-			if not view.cull_rect.grow(200).has_point(top):
-				continue
-			var fade := clampf(float(line.left) / 0.4, 0.0, 1.0)
-			for i in rows.size():
-				var row := rows[i]
-				var width := font.get_string_size(row, HORIZONTAL_ALIGNMENT_LEFT, -1, SIZE).x
-				var origin := top + Vector2(-width * 0.5, SIZE * i)
-				draw_string_outline(font, origin, row, HORIZONTAL_ALIGNMENT_LEFT, -1, SIZE, 4, Color(0, 0, 0, 0.85 * fade))
-				draw_string(font, origin, row, HORIZONTAL_ALIGNMENT_LEFT, -1, SIZE, Color(1, 1, 1, fade))
+			draw_set_transform(center, 0.0, Vector2(scale, scale))
+			var origin := Vector2(-WIDTH * 0.5, -HEIGHT * 0.5)
+			if w.face != null:
+				draw_texture_rect(w.face, Rect2(origin, Vector2(FACE, FACE)), false, Color(1, 1, 1, alpha))
+			var rows: PackedStringArray = String(w.text).split("\n")
+			for r in rows.size():
+				var at := origin + Vector2(TEXT_X, TEXT_Y + SIZE + (SIZE + 4) * r)
+				draw_string_outline(font, at, rows[r], HORIZONTAL_ALIGNMENT_LEFT, WIDTH - TEXT_X, SIZE, 4, Color(0, 0, 0, 0.85 * alpha))
+				draw_string(font, at, rows[r], HORIZONTAL_ALIGNMENT_LEFT, WIDTH - TEXT_X, SIZE, Color(1, 1, 1, alpha))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-# 台詞を出す（main.gd が {"type": "line"} の知らせで呼ぶ。#1805）。
-func show_line(unit: int, text: String) -> void:
+# 台詞を出す（main.gd が {"type": "line"} の知らせで呼ぶ。#1805・#1818）。
+func show_line(unit: int, text: String, face := "", frames := 50) -> void:
 	if _line_layer == null:
+		var screen_layer := CanvasLayer.new()
+		screen_layer.layer = 5
+		add_child(screen_layer)
 		_line_layer = LineLayer.new()
 		_line_layer.view = self
-		_line_layer.z_index = 4
-		add_child(_line_layer)
-	_line_layer.add(unit, text)
+		screen_layer.add_child(_line_layer)
+	_line_layer.add(unit, text, face, frames)
 
 
 # 戦闘中の判定円を実際の地表へ投影する。

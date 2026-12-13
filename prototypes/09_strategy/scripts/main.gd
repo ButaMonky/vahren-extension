@@ -488,8 +488,8 @@ func _process(delta: float) -> void:
 			"sound":
 				Audio.se(String(ev["name"]))
 			"line":
-				# 台詞（#1805）：頭の上に文字を出し、声があれば鳴らす。
-				view.show_line(int(ev["unit"]), String(ev["text"]))
+				# 台詞（#1805・#1818）：画面の下に顔の絵つきの窓を出し、声があれば鳴らす。
+				view.show_line(int(ev["unit"]), String(ev["text"]), String(ev.get("face", "")), int(ev.get("frames", 50)))
 				if not String(ev["voice"]).is_empty():
 					Audio.se(String(ev["voice"]))
 	sim.view_events.clear()
