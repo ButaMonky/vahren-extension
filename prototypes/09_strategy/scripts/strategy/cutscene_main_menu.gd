@@ -152,13 +152,9 @@ func _available(command: String) -> bool:
 		SET_START, SET_END, JUMP_START, JUMP_END, CLEAR_RANGE:
 			var selection: RefCounted = board._timeline.frame_range
 			return board._display == 0 and not selection.extending and (command in [SET_START, SET_END] or selection.anchor >= 0)
-		LOCK_LAYER:
-			return board._layer_lock_target() >= 0
-		DUPLICATE_LAYER:
+		LOCK_LAYER, DUPLICATE_LAYER:
 			return board._layer_cursor > 0 or board._layer_lock_target() >= 0
-		SHOW_LAYER:
-			return _current_layer() > 0 and board._layer_member(_current_layer()) >= 0
-		SHOW_OTHERS, INSERT_LAYER:
+		SHOW_LAYER, SHOW_OTHERS, INSERT_LAYER:
 			return _current_layer() > 0
 		DELETE_LAYER, "現在のレイヤー名を変更":
 			return _current_layer() > 0 and not board._layer_is_locked(_current_layer())
@@ -213,7 +209,7 @@ func _current_layer() -> int:
 
 func _toggle_layer_lock() -> void:
 	var index: int = board._layer_lock_target()
-	board._layer_action(index, 3, board.Layers.of(board.shot, board.shot.tracks[index]))
+	board._layer_action(index, 3, _current_layer() if index < 0 else board.Layers.of(board.shot, board.shot.tracks[index]))
 
 
 func _layer_preview(others: bool) -> void:
@@ -243,6 +239,9 @@ func _duplicate_layer() -> void:
 	board.pause()
 	board.shot.tracks = result.shot.tracks
 	board._inherit_layer_preview(result.copied_ids)
+	board._shift_empty_preview(layer + 1, 1, true)
+	if result.shot.has("layer_locks"):
+		board.shot.layer_locks = result.shot.layer_locks
 	if result.shot.has("layer_names"):
 		board.shot.layer_names = result.shot.layer_names
 	if before.selected >= 0:

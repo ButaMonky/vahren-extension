@@ -120,26 +120,31 @@ static func rename(shot: Dictionary, layer: int, value: String) -> void:
 		shot.erase("layer_names")
 
 
+static func reserved(shot: Dictionary, layer: int) -> bool:
+	return shot.has("layer_locks") and shot.layer_locks.has(str(layer))
+
+
 static func last_named(shot: Dictionary) -> int:
 	var last := 0
-	for key: String in shot.get("layer_names", {}):
+	for key: String in shot.get("layer_names", {}).keys() + shot.get("layer_locks", {}).keys():
 		last = maxi(last, int(key))
 	return last
 
 
 # 並べ替え、挿入、削除を帯と同じ番号変換で処理する。0 は削除。
 static func remap_names(shot: Dictionary, target: Callable) -> void:
-	if not shot.has("layer_names"):
-		return
-	var result := {}
-	for key: String in shot.layer_names:
-		var number: int = target.call(int(key))
-		if number > 0:
-			result[str(number)] = shot.layer_names[key]
-	if result.is_empty():
-		shot.erase("layer_names")
-	else:
-		shot.layer_names = result
+	for field in ["layer_names", "layer_locks"]:
+		if not shot.has(field):
+			continue
+		var result := {}
+		for key: String in shot[field]:
+			var number: int = target.call(int(key))
+			if number > 0:
+				result[str(number)] = shot[field][key]
+		if result.is_empty():
+			shot.erase(field)
+		else:
+			shot[field] = result
 
 
 static func rows_for_last_layer(layer: int) -> int:
@@ -173,7 +178,7 @@ static func track_at(shot: Dictionary, layer: int, at: float) -> int:
 # その時刻から置ける区間（次の帯の始まりまで）を返す。置けなければ空。
 static func free_span(shot: Dictionary, layer: int, at: float, length: float) -> PackedFloat64Array:
 	var limit := float(shot.get("duration", 0.0))
-	if track_at(shot, layer, at) >= 0 or at >= limit:
+	if reserved(shot, layer) or track_at(shot, layer, at) >= 0 or at >= limit:
 		return PackedFloat64Array()
 	var end := minf(limit, at + length)
 	for track: Dictionary in shot.get("tracks", []):
@@ -184,6 +189,12 @@ static func free_span(shot: Dictionary, layer: int, at: float, length: float) ->
 
 # 段の中身の確かめ。段は 1〜LAYER_HARD_MAX、同じ段の帯は時間が重ならず、配列は段の番号順。
 static func problem(shot: Dictionary) -> String:
+	var locks: Variant = shot.get("layer_locks", {})
+	if not locks is Dictionary:
+		return "レイヤーの鍵は段番号ごとに指定してください。"
+	for key: Variant in locks:
+		if not key is String or not key.is_valid_int() or not valid_value(int(key)) or str(int(key)) != key or not is_same(locks[key], true):
+			return "レイヤーの鍵と段番号を確認してください。"
 	var names: Variant = shot.get("layer_names", {})
 	if not names is Dictionary:
 		return "レイヤー名は段番号ごとに指定してください。"
@@ -204,6 +215,8 @@ static func problem(shot: Dictionary) -> String:
 		if not valid_value(value):
 			return "帯「%s」の段は %d〜%d の整数で指定してください。" % [track.get("id", ""), LAYER_MIN, LAYER_HARD_MAX]
 		var layer := int(value)
+		if reserved(shot, layer):
+			return "鍵のかかった空き段に帯を置けません。"
 		if layer < previous:
 			return "帯は段の番号の順に並べてください。"
 		previous = layer
@@ -231,7 +244,7 @@ static func can_shift_down(shot: Dictionary, from: int) -> bool:
 # 重ならずに置ける、一番手前（番号の大きい）の空き段。無ければ 0。
 static func free_layer(shot: Dictionary, start: float, end: float) -> int:
 	for layer in range(limit(shot, 1), LAYER_MIN - 1, -1):
-		if not overlaps(shot, layer, start, end):
+		if not reserved(shot, layer) and not overlaps(shot, layer, start, end):
 			return layer
 	return 0
 

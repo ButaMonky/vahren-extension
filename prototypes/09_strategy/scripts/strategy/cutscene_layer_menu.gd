@@ -13,7 +13,7 @@ static func build(board: Control, index: int, layer: int) -> PopupMenu:
 	menu.name = &"StoryLayerMenu"
 	var tracks: Array = board.shot.tracks
 	var lock_index: int = board._layer_member(layer)
-	var shown := index < 0
+	var shown: bool = index < 0 and not board._empty_hidden.has(layer)
 	var visual := -1
 	var numbers := Layers.layers_in_track_order(board.shot)
 	for i in tracks.size():
@@ -24,14 +24,12 @@ static func build(board: Control, index: int, layer: int) -> PopupMenu:
 			visual = i
 		var hidden: Dictionary = board._preview_muted_ids if audio else board._preview_hidden_ids
 		shown = shown or not hidden.has(tracks[i].id)
-	var locked: bool = lock_index >= 0 and tracks[lock_index].get("locked", false)
+	var locked: bool = board._layer_is_locked(layer)
 	menu.add_check_item("レイヤーのロック")
 	menu.set_item_checked(0, locked)
-	menu.set_item_disabled(0, index < 0)
 	menu.set_item_metadata(0, board._layer_action.bind(lock_index, 3, layer))
 	menu.add_check_item("レイヤーの表示")
 	menu.set_item_checked(1, shown)
-	menu.set_item_disabled(1, index < 0)
 	menu.set_item_metadata(1, board._toggle_layer_preview.bind(layer, false))
 	menu.add_item("レイヤーを設定")
 	menu.set_item_metadata(2, board._layer_panel.show_layer.bind(layer))

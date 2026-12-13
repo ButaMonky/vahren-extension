@@ -132,6 +132,8 @@ static func translate_bands(shot: Dictionary, ids: Array, shift: float, target_l
 	for id: Variant in target_layers:
 		if not indices.has(id) or not Layers.valid_value(target_layers[id]):
 			return _problem("移す帯と移動先の段を確認してください。")
+		if Layers.reserved(shot, target_layers[id]):
+			return _problem("鍵のかかった段には移せません。")
 
 	var draft := shot.duplicate(true)
 	var duration := float(draft.duration)
