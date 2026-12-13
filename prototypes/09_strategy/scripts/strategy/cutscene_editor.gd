@@ -762,7 +762,7 @@ class Timeline extends Control:
 		if hit == BandHit.BODY:
 			return "ドラッグで帯とキーを移動。途中でShiftを押すと近くの目印・クリック待ち、なければ目盛りに吸着。Altで吸着なし。"
 		if hit != BandHit.OUTSIDE:
-			return "ドラッグで帯の端を調整。Shiftで近くの目印・クリック待ち、なければ目盛りに吸着。Altで吸着なし。"
+			return "ドラッグで帯の端を調整。Shiftで長さを保って帯全体を移動し、近くの目印・クリック待ちに吸着。Altで吸着なし。"
 		if _at_seek_handle(point):
 			return "ドラッグで再生位置か目印の時刻を移動します。"
 		if point.x < LABELS and workbench._display == 0:
@@ -841,6 +841,22 @@ class Timeline extends Control:
 		return _band_moved
 
 
+	# 固定倍率では、同じ距離でも押下位置によって越えるフレーム境界が異なる。
+	func _drag_frame(x: float) -> int:
+		return floori(_view_start * FPS + (x - LABELS) / _fixed_scale() + 1e-8)
+
+
+	func _pointer_shift(x: float) -> float:
+		if _scale_level >= 0:
+			return (_drag_frame(x) - _drag_frame(_band_press.x)) / FPS
+		# 全体表示は秒単位の編集を保ち、Vector2 の座標誤差内だけフレーム境界に戻す。
+		var pixels := _timeline_width() / _visible_duration()
+		var distance := x - _band_press.x
+		var exact := roundf(distance * FPS / pixels) / FPS
+		var tolerance := maxf(absf(x), absf(_band_press.x)) * 1.2e-7
+		return exact if absf(exact * pixels - distance) <= tolerance else distance / pixels
+
+
 	func _update_band_guide(point: Vector2, shift: bool, alt: bool) -> int:
 		_band_arrow = false
 		if not _band_drag_started(point):
@@ -855,7 +871,7 @@ class Timeline extends Control:
 			queue_redraw()
 			return -1
 		var track: Dictionary = workbench.shot.tracks[row]
-		var delta: float = (point.x - _band_press.x) * _visible_duration() / _timeline_width()
+		var delta := _pointer_shift(point.x)
 		if not _band_moved:
 			delta = 0.0
 		elif not alt and (shift or snap_objects):
@@ -1293,9 +1309,9 @@ class Timeline extends Control:
 					workbench._commit_group_drag(row, _edge_move.layers.keys(), _edge_move, at, FPS)
 					_edge_move = {}
 				elif row >= 0 and not _group_ids.is_empty():
-					workbench._commit_group_drag(row, _group_ids, _group_plan, at, FPS if _band_arrow else 0.0)
+					workbench._commit_group_drag(row, _group_ids, _group_plan, at, FPS if _band_arrow or _scale_level >= 0 else 0.0)
 				elif row >= 0:
-					workbench._commit_band_drag(row, _band_action, _band_guide, at, _band_layer, _band_shift, FPS if _band_arrow else 0.0)
+					workbench._commit_band_drag(row, _band_action, _band_guide, at, _band_layer, _band_shift, FPS if _band_arrow or _scale_level >= 0 else 0.0)
 				accept_event()
 				return
 			if not event.pressed and marker_drag >= 0:
@@ -7101,7 +7117,8 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 		var left := action == Timeline.BandHit.LEFT_EDGE
 		var linked := SharedEdge.connected(shot, track, left, _timeline.move_adjacent)
 		if not linked.is_empty():
-			return _aligned_edge_plan(track, left, (first if left else last) + delta if is_nan(snap_time) else snap_time, linked, true)
+			var requested := KeyTools.frame_boundary((first if left else last) + delta, Timeline.FPS)
+			return _aligned_edge_plan(track, left, requested if is_nan(snap_time) else snap_time, linked, true)
 	var limits := _track_timing_limits(track)
 	if action != Timeline.BandHit.BODY and track.has("midpoints"):
 		limits.start_max = minf(limits.start_max, BandPoints.limit(track, true, Timeline.FPS))
@@ -7119,10 +7136,10 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 			limits.end_max = minf(limits.end_max, float(other.start))
 	match action:
 		Timeline.BandHit.LEFT_EDGE:
-			var at := first + delta if is_nan(snap_time) else snap_time
+			var at := KeyTools.frame_boundary(first + delta, Timeline.FPS) if is_nan(snap_time) else snap_time
 			return {"guide": PackedFloat64Array([clampf(at, limits.start_min, limits.start_max), last]), "shift": 0.0}
 		Timeline.BandHit.RIGHT_EDGE:
-			var at := last + delta if is_nan(snap_time) else snap_time
+			var at := KeyTools.frame_boundary(last + delta, Timeline.FPS) if is_nan(snap_time) else snap_time
 			return {"guide": PackedFloat64Array([first, clampf(at, limits.end_min, limits.end_max)]), "shift": 0.0}
 		_:
 			delta = clampf(delta, limits.start_min - first, limits.end_max - last)
