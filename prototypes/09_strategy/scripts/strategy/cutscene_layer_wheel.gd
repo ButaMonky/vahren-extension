@@ -29,7 +29,9 @@ static func _zoom(line: Control, pixels: float, direction: int) -> void:
 		return
 	# 再生線から先頭までの距離を新しい倍率で整数コマに換算する。
 	var cursor := roundi(line.workbench.time * line.FPS)
-	var offset: float = (cursor - line._view_start * line.FPS) * pixels / ScaleBar.SCALE[level]
+	# 画面外も実機と同じく、0.5を加えてからゼロ方向に整数化する。
+	var distance := int(snappedf((cursor - line._view_start * line.FPS) * pixels + 0.5, 0.0000001))
+	var offset: float = distance / float(ScaleBar.SCALE[level])
 	line.set_scale_level(level)
 	line._view_start = (cursor - int(snappedf(offset, 0.0000001))) / line.FPS
 	line.clamp_view()
