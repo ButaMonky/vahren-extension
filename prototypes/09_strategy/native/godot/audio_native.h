@@ -26,6 +26,7 @@ public:
 	bool load_bytes(const String &key, const PackedByteArray &bytes);
 	bool has_data(const String &key) const;
 	void unload(const String &key);
+	Dictionary data_stats(const String &key);
 	int bus(const String &name, const String &parent);
 	int find_bus(const String &name) const;
 	void bus_volume(int b, double vol, double seconds, int curve);

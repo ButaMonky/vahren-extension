@@ -53,6 +53,10 @@ public:
 	bool load_data(const std::string &key, const uint8_t *data, size_t size);
 	bool has_data(const std::string &key) const { return data_.count(key) > 0; }
 	void unload_data(const std::string &key);
+	// 登録した音の中身を全部読んで、長さ（秒）・大きさ（RMS、0〜1）・一番大きい所（0〜1）を返す（#1872）。
+	// 効果音の優先度を自動で決めるのに使う。1回読んだら覚えておく。読めなければ false。
+	struct DataStats { double length = 0.0; double rms = 0.0; double peak = 0.0; };
+	bool data_stats(const std::string &key, DataStats &out);
 
 	// バス
 	int bus(const std::string &name, const std::string &parent);
@@ -91,6 +95,12 @@ private:
 	ma_engine *engine_ = nullptr;
 	bool offline_ = false;
 	std::map<std::string, std::vector<uint8_t>> data_;
+	std::map<std::string, DataStats> stats_;
+	// 効果音（stream=false）用に、先に全部読んだ中身（#1872）。鳴らすたびに読み直すと 1回 0.5 ms ほどかかるため。
+	struct Pcm { void *frames = nullptr; uint64_t count = 0; uint32_t channels = 0; uint32_t rate = 0; std::string name; };
+	std::map<std::string, Pcm> pcm_;
+	const Pcm *ensure_pcm(const std::string &key);
+	void free_pcm(const std::string &key);
 	std::vector<std::unique_ptr<Bus>> buses_;
 	std::map<int, std::unique_ptr<Voice>> voices_;
 	std::vector<Duck> ducks_;
