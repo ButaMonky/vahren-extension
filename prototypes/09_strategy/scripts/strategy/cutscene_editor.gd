@@ -368,6 +368,7 @@ class Timeline extends Control:
 	const VIDEO := Color("3040e0")
 	const AUDIO := Color("d04030")
 	const CONTROL := Color("30b0c0")
+	const ControlRanges := preload("cutscene_control_ranges.gd")
 	const FILTER := Color("30b030")
 	const MARKER_HIT := 7.0
 	# 目印は最初の帯の上余白までつかめる。
@@ -453,6 +454,7 @@ class Timeline extends Control:
 	var _bands_end := 0.0
 	var _hover_point := Vector2.INF
 	var _hover_index := -1
+	var _hover_heading := -1
 	var frame_range := preload("cutscene_frame_range.gd").new()
 	var _view_drag := preload("cutscene_layer_view_drag.gd").new()
 	var row_height := ROW
@@ -1880,6 +1882,8 @@ class Timeline extends Control:
 
 
 	static func _band_color(kind: String) -> Color:
+		if kind in ControlRanges.KINDS:
+			return CONTROL
 		match kind:
 			"audio": return AUDIO
 			"camera", Cuts.CAMERA_SHAKE: return CONTROL
@@ -1903,9 +1907,17 @@ class Timeline extends Control:
 		return -1
 
 
+	# 段名に乗ったときだけ、帯の背後まで同じ段を明るくする。
+	func _heading_at(point: Vector2) -> int:
+		if point.x < 0 or point.x >= LABELS or workbench._display != 0:
+			return -1
+		return int(_row_data(point).get("layer", -1))
+
+
+	# 帯のない段どうしを移動したときも背景を更新する。
 	func _hover_changed(point: Vector2) -> void:
 		_hover_point = point - Vector2(0, _scroll_y())
-		if _hover_at(point) != _hover_index:
+		if _hover_at(point) != _hover_index or _heading_at(point) != _hover_heading:
 			queue_redraw()
 
 
@@ -1939,23 +1951,38 @@ class Timeline extends Control:
 				draw_rect(Rect2(x, start, width, end - start), ink)
 
 
+	# 中間点や端を動かしている間、帯と下段の対象範囲に同じ仮の位置を使う。
+	func _display_band(i: int, track: Dictionary) -> Dictionary:
+		if not _band_id.is_empty() and _edge_preview.has(i):
+			track = _edge_preview[i]
+		return _points.shown(track)
+
+
 	func _draw_bands(font: Font) -> void:
-		_hover_index = _hover_at(_hover_point + Vector2(0, _scroll_y()))
+		var pointer := _hover_point + Vector2(0, _scroll_y())
+		_hover_index = _hover_at(pointer)
+		_hover_heading = _heading_at(pointer)
+		var highlighted := _order_target if _order_drag else _hover_heading
 		var tracks_by_id := {}
 		var boundary := maxf(LABELS, roundf(pixel(_bands_end)))
 		var tracks: Array = workbench.shot.tracks
 		var visible := _visible_rows(rows.size())
+		var spans := ControlRanges.collect(self, tracks, visible)
 		for slot in range(visible.x, visible.y):
 			var item := rows.at(slot)
 			var top: float = HEADER + slot * row_height
 			var members: Array = item.members
 			var active: bool = item.layer == workbench._layer_cursor if workbench._layer_cursor > 0 else workbench.selected in members
+			var hovered: bool = item.layer == highlighted
 			var shade := Color("#3c4054") if active else Color("#404040")
+			if hovered:
+				shade = Color("585858")
 			var source: int = workbench._reordered_layer(item.layer, _order_target, _order_source) if _order_drag else item.layer
 			var hidden: bool = not members.is_empty() or workbench._empty_hidden.has(source)
 			draw_rect(Rect2(0, top, size.x, row_height - 1), shade)
-			if not active and boundary < size.x:
+			if not active and not hovered and boundary < size.x:
 				draw_rect(Rect2(boundary, top, size.x - boundary, row_height - 1), Color("#343434"))
+			ControlRanges.draw_row(self, spans, slot, top)
 			if Layers.reserved(workbench.shot, source):
 				for x in range(LABELS, int(size.x) - 6, 8):
 					draw_line(Vector2(x, top + row_height - 1), Vector2(x + 6, top), Color("#a7a0b285"))
@@ -1968,9 +1995,7 @@ class Timeline extends Control:
 					hidden = false
 				if not state.is_empty():
 					ink = Color("#ffd283") if state == "単独" else Color("#77838a")
-				if not _band_id.is_empty() and _edge_preview.has(i):
-					track = _edge_preview[i]
-				track = _points.shown(track)
+				track = _display_band(i, track)
 				var band := _band_rect(track, top)
 				if band.end.x > LABELS and band.position.x < size.x:
 					if track.kind == "audio":
@@ -1999,9 +2024,7 @@ class Timeline extends Control:
 				if not workbench._key_selection.is_empty():
 					tracks_by_id[track.id] = [Cuts.key_origin(track), top + row_height * 0.5]
 			# 段名を左に寄せ、表示・鍵などは段名の右クリックにまとめる。
-			var face := shade if active else Color("4a4a4a")
-			if _order_drag and item.layer == _order_target:
-				face = Color("585858")
+			var face := shade if active or hovered else Color("4a4a4a")
 			_draw_header_box(Rect2(0, top - 1, LABELS, row_height + 1), face)
 			var label_color := Color.WHITE.lerp(face, 2.0 / 3.0) if hidden else Color.WHITE
 			var label := _layer_label(int(item.layer))
