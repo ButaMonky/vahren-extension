@@ -4715,30 +4715,22 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			_inspector.section(rows, "描画" if group == "drawing" else Cuts.KINDS[track.kind], group)
 		var title := _row_title(prop, track)
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 1)
+		var value = _property_at(track, prop, schema[prop], _property_sample_time(track))
+		var numeric := value is float or value is int
+		row.add_theme_constant_override("separation", 6)
 		rows.add_child(row)
 		_inspector.register_item(group, row)
-		var label := _button(row, title, _open_property_details.bind(prop))
+		row.add_child(Control.new())
+		var label := preload("cutscene_number_caption.gd").new()
+		label.text = title
 		label.name = "StoryPropertyLabel_" + prop
-		label.custom_minimum_size.x = 96.0
-		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		label.clip_text = true
-		label.alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.add_theme_font_size_override("font_size", 12)
-		var face := StyleBoxFlat.new()
-		face.bg_color = Color("606060")
-		face.border_color = Color("969696")
-		face.set_border_width_all(1)
-		label.add_theme_stylebox_override("normal", face)
-		for style in ["hover", "pressed", "disabled", "focus"]:
-			var variant_face := face.duplicate() as StyleBoxFlat
-			variant_face.bg_color = Color("747474") if style == "hover" else Color("4e4e4e")
-			label.add_theme_stylebox_override(style, variant_face)
 		label.tooltip_text = title + "の詳しいキー設定へ"
-		var value = _property_at(track, prop, schema[prop], _property_sample_time(track))
+		label.pressed.connect(_open_property_details.bind(prop))
+		row.add_child(label)
 		var input: Control
-		if value is float or value is int:
+		if numeric:
 			var slider := PropertySlider.new()
+			slider.inspector_row = true
 			var limits := _property_row_range(track, prop, float(value))
 			var range_px := _property_slider_range(prop, limits, float(value))
 			slider.min_value = range_px[0]
@@ -4762,16 +4754,12 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		input.custom_minimum_size.x = 122.0
 		row.add_child(input)
-		var key := _button(row, "◷", _add_property_row_key.bind(prop))
+		row.add_child(Control.new())
+		var key := label.key
 		key.name = "StoryPropertyKey_" + prop
-		key.custom_minimum_size.x = 19.0
-		key.add_theme_font_size_override("font_size", 13)
-		key.flat = true
-		for style in ["normal", "hover", "pressed", "disabled", "focus"]:
-			key.add_theme_stylebox_override(style, StyleBoxEmpty.new())
+		key.pressed.connect(_add_property_row_key.bind(prop))
 		key.visible = prop not in no_key
-		row.move_child(key, 1)
-		_property_rows[prop] = {"input": input, "key": key}
+		_property_rows[prop] = {"input": input, "key": key, "caption": label}
 	_sync_property_rows()
 
 
@@ -4857,8 +4845,7 @@ func _sync_property_rows() -> void:
 		var keys: Array = track.get("keys", {}).get(prop, [])
 		var index := _camera_key_at(keys, at) if within else -1
 		var value = _property_at(track, prop, schema[prop], sample_at)
-		entry.key.text = "◷" if index < 0 else "◉"
-		entry.key.modulate = Color.WHITE if not keys.is_empty() else Color("888888")
+		entry.caption.sync_clock(not keys.is_empty(), index >= 0)
 		entry.key.disabled = not within
 		entry.key.tooltip_text = "この時刻にキーあり・選択" if index >= 0 else (("キーあり・" if not keys.is_empty() else "") + "今の時刻にキーを足す" if within else "帯の内側でキーを追加できます。")
 		if entry.input is PropertySlider:
