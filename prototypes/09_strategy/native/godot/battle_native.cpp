@@ -45,7 +45,16 @@ void BattleNative::_bind_methods() {
 			&BattleNative::set_unit_type_field_option_effect);
 	ClassDB::bind_method(D_METHOD("get_ground_field_channels"), &BattleNative::get_ground_field_channels);
 	ClassDB::bind_method(D_METHOD("set_unit_type_flight_field_effect", "type", "def"), &BattleNative::set_unit_type_flight_field_effect);
-	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
+	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks", "permanent"), &BattleNative::apply_effect, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("set_unit_type_notify_cast", "type", "on"), &BattleNative::set_unit_type_notify_cast);
+	ClassDB::bind_method(D_METHOD("set_effect_def_endure", "def", "on"), &BattleNative::set_effect_def_endure);
+	ClassDB::bind_method(D_METHOD("set_effect_def_untargetable", "def", "on"), &BattleNative::set_effect_def_untargetable);
+	ClassDB::bind_method(D_METHOD("summon_units", "source", "types", "center", "join", "team"), &BattleNative::summon_units);
+	ClassDB::bind_method(D_METHOD("dismiss_unit", "unit"), &BattleNative::dismiss_unit);
+	ClassDB::bind_method(D_METHOD("set_unit_origin", "unit", "origin"), &BattleNative::set_unit_origin);
+	ClassDB::bind_method(D_METHOD("set_squad_leash", "squad", "unit", "radius"), &BattleNative::set_squad_leash);
+	ClassDB::bind_method(D_METHOD("set_squad_cpu_always", "squad", "on"), &BattleNative::set_squad_cpu_always);
+	ClassDB::bind_method(D_METHOD("rng_index", "count"), &BattleNative::rng_index);
 	ClassDB::bind_method(D_METHOD("remove_effect", "unit", "def"), &BattleNative::remove_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_skill_sealed", "unit", "sealed"), &BattleNative::set_unit_skill_sealed);
 	ClassDB::bind_method(D_METHOD("adjust_unit_hp", "unit", "delta"), &BattleNative::adjust_unit_hp);
@@ -829,6 +838,7 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		const double windup = (double)summon.get("windup", 0);
 		if (child >= 0 && count >= 1 && count <= 12 && cap >= 1 && cap <= 24 && windup > 0 && windup <= 10) {
 			u.summon_wave = { child, count, cap, windup };
+			u.summon_wave.deferred = (bool)summon.get("deferred", false);   // 召喚 SA
 		}
 	}
 	return battle.add_unit_type(u);
@@ -910,10 +920,14 @@ void BattleNative::step_author_lua(const PackedByteArray &effect_mask, const Cal
 		casts.enabled = cast_mask.ptr();
 		casts.count = (size_t)cast_mask.size();
 		if (cast_eval.is_valid()) {
-			casts.evaluate = [&cast_eval](const vx::Unit &caster, const vx::Unit *target, int tick, int profile) {
+			// 召喚 SA：7引数の Callable にだけ使い手の番号を渡す（6引数の今の呼び元はそのまま）。
+			const bool with_caster = cast_eval.get_argument_count() >= 7;
+			casts.evaluate = [&cast_eval, with_caster](const vx::Unit &caster, const vx::Unit *target, int tick, int profile) {
 				const Variant hp = target ? Variant(target->hp) : Variant();
 				const Variant max_hp = target ? Variant(target->max_hp) : Variant();
-				const Variant value = cast_eval.call(profile, tick, caster.hp, caster.max_hp, hp, max_hp);
+				const Variant value = with_caster
+						? cast_eval.call(profile, tick, caster.hp, caster.max_hp, hp, max_hp, caster.id)
+						: cast_eval.call(profile, tick, caster.hp, caster.max_hp, hp, max_hp);
 				return value.get_type() == Variant::BOOL && (bool)value;
 			};
 		}
@@ -995,6 +1009,8 @@ static vx::TargetSpec target_spec_from(const Dictionary &d) {
 	spec.skip_affected = (bool)d.get("skip_affected", spec.skip_affected);
 	spec.persons = dict_ints(d.get("persons", Variant()));
 	spec.types = dict_ints(d.get("unit_types", d.get("types", Variant())));
+	spec.origins = dict_ints(d.get("origins", Variant()));
+	spec.same_origin_of = (int)d.get("same_origin_of", spec.same_origin_of);
 	spec.in_area = (int)d.get("in_area", spec.in_area);
 	spec.with_status = (int)d.get("with_status", spec.with_status);
 	spec.without_status = (int)d.get("without_status", spec.without_status);
@@ -1727,6 +1743,8 @@ int BattleNative::add_effect_def(const Dictionary &d) {
 	e.range_add = (float)(double)d.get("range_add", 0.0);
 	e.fly_immune = (bool)d.get("fly_immune", false);
 	e.resist = (int)d.get("resist", -1);
+	e.endure = (bool)d.get("endure", false);   // 踏みとどまる（合図 HA）
+	e.untargetable = (bool)d.get("untargetable", false);   // 狙われない（召喚 SA）
 	return battle.add_effect_def(e);
 }
 
@@ -2063,9 +2081,42 @@ bool BattleNative::set_unit_type_impact_field_effect(int type, int def) {
 	return battle.set_unit_type_impact_field_effect(type, def);
 }
 
-void BattleNative::apply_effect(int unit, int def, int stacks) {
-	battle.apply_effect(unit, def, stacks);
+void BattleNative::apply_effect(int unit, int def, int stacks, bool permanent) {
+	battle.apply_effect(unit, def, stacks, permanent);
 }
+
+bool BattleNative::set_unit_type_notify_cast(int type, bool on) {
+	return battle.set_unit_type_notify_cast(type, on);
+}
+
+bool BattleNative::set_effect_def_endure(int def, bool on) {
+	return battle.set_effect_def_endure(def, on);
+}
+
+bool BattleNative::set_effect_def_untargetable(int def, bool on) {
+	return battle.set_effect_def_untargetable(def, on);
+}
+
+// 召喚 SA：{ "squad": 部隊番号（失敗 -1）, "units": 出た番号 }
+Dictionary BattleNative::summon_units(int source, const PackedInt32Array &types, Vector2 center, bool join, int team) {
+	std::vector<int> list;
+	list.reserve(types.size());
+	for (int i = 0; i < types.size(); i++) list.push_back(types[i]);
+	std::vector<int> out;
+	const int squad = battle.summon_units(source, list, vx::Vec2(center.x, center.y), join, team, out);
+	PackedInt32Array ids;
+	for (int id : out) ids.append(id);
+	Dictionary result;
+	result["squad"] = squad;
+	result["units"] = ids;
+	return result;
+}
+
+bool BattleNative::dismiss_unit(int unit) { return battle.dismiss_unit(unit); }
+bool BattleNative::set_unit_origin(int unit, int origin) { return battle.set_unit_origin(unit, origin); }
+bool BattleNative::set_squad_leash(int squad, int unit, double radius) { return battle.set_squad_leash(squad, unit, (float)radius); }
+bool BattleNative::set_squad_cpu_always(int squad, bool on) { return battle.set_squad_cpu_always(squad, on); }
+int BattleNative::rng_index(int count) { return battle.rng_index(count); }
 
 bool BattleNative::remove_effect(int unit, int def) {
 	return battle.remove_effect(unit, def);
