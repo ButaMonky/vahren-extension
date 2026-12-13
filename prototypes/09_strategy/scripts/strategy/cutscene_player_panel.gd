@@ -2,6 +2,7 @@
 # 音声は編集画面の再生だけに任せ、二重に鳴らさない。
 extends VBoxContainer
 
+const Transport := preload("cutscene_transport_style.gd")
 const SIZES := preload("cutscene_main_menu.gd").PREVIEW_SIZES
 const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 var board: Variant
@@ -11,6 +12,9 @@ var clock := Label.new()
 var scrub := HSlider.new()
 var controls := HBoxContainer.new()
 var play: Button
+var previous: Button
+var next: Button
+var volume := preload("cutscene_preview_volume.gd").new()
 var follow := true
 var _document := {}
 
@@ -31,27 +35,46 @@ func setup(editor: Control) -> void:
 	surface.size_flags_vertical = SIZE_EXPAND_FILL
 	add_child(surface)
 	add_child(controls)
-	controls.add_theme_constant_override("separation", 2)
-	clock.add_theme_font_size_override("font_size", 12)
-	controls.add_child(clock)
-	scrub.size_flags_horizontal = SIZE_EXPAND_FILL
+	controls.draw.connect(_draw_controls)
+	controls.add_theme_constant_override("separation", 6)
+	clock.add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
+	clock.add_theme_font_size_override("font_size", 16)
+	var clock_slot := MarginContainer.new()
+	clock_slot.custom_minimum_size = Vector2(90, 40)
+	clock_slot.add_theme_constant_override("margin_left", 4)
+	controls.add_child(clock_slot)
+	clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	clock.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	clock.clip_text = true
+	clock_slot.add_child(clock)
+	var slot := MarginContainer.new()
+	slot.add_theme_constant_override("margin_right", 6)
+	slot.size_flags_horizontal = SIZE_EXPAND_FILL
+	controls.add_child(slot)
+	scrub.size_flags_vertical = SIZE_SHRINK_CENTER
+	scrub.custom_minimum_size = Vector2(36, 38)
 	scrub.step = 0.0
+	Transport.setup_scrub(scrub)
 	scrub.value_changed.connect(_seek)
-	controls.add_child(scrub)
-	play = _button(controls, "▶", _play)
-	_button(controls, "■", _stop)
-	_button(controls, "◀Ⅰ", _step.bind(-1))
-	_button(controls, "Ⅰ▶", _step.bind(1))
-	_button(controls, "♪", Callable())
-	_button(controls, "⊕", _open_zoom)
-	_button(controls, "☷", _scene_list)
+	slot.add_child(scrub)
+	play = Transport.key_for(controls, "▶", "再生", _play)
+	Transport.key_for(controls, "■", "停止", _stop)
+	previous = Transport.key_for(controls, "◀Ⅰ", "前のコマ", _step.bind(-1))
+	next = Transport.key_for(controls, "Ⅰ▶", "次のコマ", _step.bind(1))
+	volume.setup(board, Transport.key_for(controls, "♪", "音量", Callable()), "player")
+	Transport.key_for(controls, "⊕", "拡大表示", _open_zoom)
+	Transport.key_for(controls, "☷", "シーンリスト", _scene_list)
 	visibility_changed.connect(sync_frame)
 
 
 # 背景と再生バーを描く。
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("404040"))
-	draw_rect(controls.get_rect(), Color("202020"))
+
+
+# 親の描画後に配置が変わっても、操作列の現在の大きさを使う。
+func _draw_controls() -> void:
+	controls.draw_rect(Rect2(Vector2.ZERO, controls.size), Color("202020"))
 
 
 # 未接続のボタンは無効にして区別する。
@@ -97,6 +120,9 @@ func sync_frame(timing := {}) -> void:
 func _update_frame(at: float, timing := {}) -> void:
 	var ticks := roundi(at * 100)
 	clock.text = "%02d:%02d:%02d.%02d" % [floori(ticks / 360000.0), floori(ticks / 6000.0) % 60, floori(ticks / 100.0) % 60, ticks % 100]
+	previous.disabled = at <= 0.0
+	next.disabled = at >= scrub.max_value
+	play.tooltip_text = "一時停止" if board._playing else "再生"
 	play.text = "Ⅱ" if board._playing else "▶"
 	surface.seek(at, false, timing)
 
@@ -152,9 +178,12 @@ func _scene_list() -> void:
 
 # 操作列と映像面で異なる右クリックメニューを表示する。
 func open_context() -> void:
+	var hovered := get_window().gui_get_hovered_control()
+	if hovered == volume.key:
+		volume.open_menu()
+		return
 	var menu := PopupMenu.new()
 	menu.name = &"StoryPanelMenu"
-	var hovered := get_window().gui_get_hovered_control()
 	var transport := hovered == controls or (hovered != null and controls.is_ancestor_of(hovered))
 	if transport:
 		menu.add_item("再生", 0)
