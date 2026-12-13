@@ -11,6 +11,7 @@
 extends RefCounted
 
 const Growth := preload("res://scripts/growth.gd")
+const Forever := preload("res://scripts/summon_forever.gd")
 
 const ALIVE_MAX := 24             # 使い手ごとに同時に居られる召喚物（C++ の SUMMON_ALIVE_MAX と同じ）
 const LUA_CALL_LIMIT := 4         # 1回の Lua の実行で summon_unit を呼べる回数
@@ -28,6 +29,10 @@ const CHECKPOINT_KEYS := ["unit", "source", "squad", "type", "vanish_with_caster
 var rows: Array = []
 # ⑨ の数え：[what, by, 鍵] → 数。鍵は skill：[使い手, 技の鍵]／caster：使い手／squad：部隊／side：陣営／field：0。
 var counts := {}
+# ⑨ forever（段階 S6b、#1779）：[what, by, 鍵] → 数。鍵は skill：[人材ID, 技ID]／caster・squad：人材ID／side：陣営／field：0。
+#   forever_base は戦闘の前までの数え（戦略の保存から。戦闘の途中保存には入れない）、forever_added はこの戦闘で増えた分。
+var forever_base := {}
+var forever_added := {}
 # Lua の summon_limit_add を適用した順：[unit, n, what（"" はどれでも）, skill（"" はどれでも）]
 var limit_adds: Array = []
 # 写し（段階 S3）：ユニット番号 → 元の人材ID。C++ の origin は保存に入らないので、復元のたびに入れ直す。
@@ -41,6 +46,8 @@ var lua_units := 0
 func clear() -> void:
 	rows.clear()
 	counts.clear()
+	forever_base.clear()
+	forever_added.clear()
 	limit_adds.clear()
 	origins.clear()
 	_warned.clear()
@@ -71,7 +78,11 @@ func room(sim, caster: int, kind: int, options: Dictionary) -> int:
 	var skill: String = sim.summon_skill_key(kind)
 	var left := ALIVE_MAX
 	for row: Dictionary in options.get("limits", []):
-		var used := count(sim, String(row.what), String(row.by), caster, skill)
+		var span := String(row.get("span", "battle"))
+		# 人材でない使い手の forever の行は数えない（その行は見ない。§15-8）。
+		if span == "forever" and forever_key(sim, String(row.by), caster, skill) == null:
+			continue
+		var used := count(sim, String(row.what), String(row.by), caster, skill, span)
 		var cap := limit_of(sim, caster, row, skill)
 		if row.what == "uses":
 			if used >= cap:
@@ -82,9 +93,15 @@ func room(sim, caster: int, kind: int, options: Dictionary) -> int:
 
 
 # ⑨ の数（B の summon_count と同じ）。alive は今生きている召喚物、uses・spawned はこの戦闘の数え。
-func count(sim, what: String, by: String, caster: int, skill: String) -> int:
+func count(sim, what: String, by: String, caster: int, skill: String, span := "battle") -> int:
 	if caster < 0 or caster >= sim.n:
 		return 0
+	if span == "forever":
+		var key: Variant = forever_key(sim, by, caster, skill)
+		if key == null or what == "alive":
+			return 0
+		var slot := [what, by, key]
+		return int(forever_base.get(slot, 0)) + int(forever_added.get(slot, 0))
 	if what != "alive":
 		return int(counts.get([what, by, _key(sim, by, caster, skill)], 0))
 	var total := 0
@@ -191,10 +208,108 @@ func _key(sim, by: String, caster: int, skill: String) -> Variant:
 	return 0
 
 
+# forever の鍵。使い手が本人の人材（写しでない元の隊長）でなければ null（数えない）。
+#   skill：[人材ID, 技ID]（技IDの無い Lua の召喚は null）／caster：人材ID／squad：使い手の部隊の元の隊長の人材ID／
+#   side：使い手の陣営／field：0。
+func forever_key(sim, by: String, caster: int, skill: String) -> Variant:
+	if caster < 0 or caster >= sim.n:
+		return null
+	var person: String = sim._unit_person_id(caster)
+	if person.is_empty():
+		return null
+	match by:
+		"skill":
+			var slot := Forever.slot_of(by, skill)
+			return null if slot.is_empty() else [person, skill]
+		"caster":
+			return person
+		"squad":
+			var squad: int = int(sim.squad_of[caster]) if caster < sim.squad_of.size() else -1
+			if squad < 0 or squad >= sim.squad_members.size() or sim.squad_members[squad].is_empty():
+				return null
+			var leader: String = sim._unit_person_id(int(sim.squad_members[squad][0]))
+			return null if leader.is_empty() else leader
+		"side":
+			return _key(sim, by, caster, skill)
+		"field":
+			return 0
+	return null
+
+
+# 戦闘の前までの forever の数え（ステージの _summon_forever：{"persons": {人材ID: 表}, "sides": {"陣営": 表}, "field": 表}）。
+func setup_forever(value: Variant) -> void:
+	forever_base.clear()
+	forever_added.clear()
+	if not value is Dictionary:
+		return
+	var persons: Variant = value.get("persons", {})
+	if persons is Dictionary:
+		for person: Variant in persons:
+			if not person is String:
+				continue
+			var holder := Forever.clean(persons[person], "person")
+			for what: String in holder:
+				for slot: String in holder[what]:
+					if slot.begins_with("skill:"):
+						forever_base[[what, "skill", [person, slot.substr(6)]]] = int(holder[what][slot])
+					else:
+						forever_base[[what, slot, person]] = int(holder[what][slot])
+	var sides: Variant = value.get("sides", {})
+	if sides is Dictionary:
+		for side: Variant in sides:
+			if side is String and String(side).is_valid_int() and int(side) >= 0 and int(side) <= 2:
+				var holder := Forever.clean(sides[side], "faction")
+				for what: String in holder:
+					forever_base[[what, "side", int(side)]] = int(holder[what].get("side", 0))
+	var field := Forever.clean(value.get("field", {}), "field")
+	for what: String in field:
+		forever_base[[what, "field", 0]] = int(field[what].get("field", 0))
+
+
+# この戦闘で増えた forever の数えを、戦略へ返す形にする。sides は陣営の番号 → 勢力ID。
+func forever_result(sides: Dictionary) -> Dictionary:
+	var out := {}
+	for slot: Array in forever_added:
+		var what: String = slot[0]
+		var by: String = slot[1]
+		var key: Variant = slot[2]
+		var n := int(forever_added[slot])
+		if n <= 0:
+			continue
+		var holder: Dictionary
+		var name := by
+		match by:
+			"skill":
+				holder = out.get_or_add("persons", {}).get_or_add(String(key[0]), {})
+				name = "skill:" + String(key[1])
+			"caster", "squad":
+				holder = out.get_or_add("persons", {}).get_or_add(String(key), {})
+			"side":
+				var faction: Variant = sides.get(int(key), sides.get(str(key)))
+				if not faction is String or String(faction).is_empty():
+					continue
+				holder = out.get_or_add("factions", {}).get_or_add(String(faction), {})
+			"field":
+				holder = out.get_or_add("field", {})
+			_:
+				continue
+		var row: Dictionary = holder.get_or_add(what, {})
+		row[name] = int(row.get(name, 0)) + n
+	return out
+
+
 # 1体以上出た召喚を数える（uses は1回、spawned は体数）。kind は技の型（Lua はその Lua の技の型、無ければ -1）。
 func _count_spawn(sim, caster: int, kind: int, amount: int) -> void:
 	var skill: String = sim.summon_skill_key(kind)
 	for by: String in BYS:
+		var forever: Variant = forever_key(sim, by, caster, skill)
+		if forever != null:
+			for what: String in ["uses", "spawned"]:
+				var slot := [what, by, forever]
+				if not forever_added.has(slot) and forever_added.size() >= COUNT_LIMIT:
+					warn_once("forever", "ずっと数える召喚の数えが多すぎるため、これより後の数えは覚えません。")
+					continue
+				forever_added[slot] = int(forever_added.get(slot, 0)) + (1 if what == "uses" else amount)
 		var key: Variant = _key(sim, by, caster, skill)
 		for what: String in ["uses", "spawned"]:
 			var slot := [what, by, key]
@@ -364,6 +479,41 @@ func checkpoint_counts() -> Array:
 	var out: Array = []
 	for slot: Array in counts:
 		out.append([slot[0], slot[1], slot[2], counts[slot]])
+	return out
+
+
+# forever のこの戦闘で増えた分（[what, by, 鍵, 数]）を途中保存の形にする。
+func checkpoint_forever() -> Array:
+	var out: Array = []
+	for slot: Array in forever_added:
+		out.append([slot[0], slot[1], slot[2], forever_added[slot]])
+	return out
+
+
+static func read_forever(value: Variant) -> Variant:
+	if not value is Array or value.size() > COUNT_LIMIT:
+		return null
+	var out := {}
+	for row: Variant in value:
+		if not row is Array or row.size() != 4 or not ["uses", "spawned"].has(row[0]) or not BYS.has(row[1]) \
+				or not row[3] is int or int(row[3]) < 0:
+			return null
+		var key: Variant = row[2]
+		var ok := false
+		match String(row[1]):
+			"skill":
+				ok = key is Array and key.size() == 2 and key[0] is String and not String(key[0]).is_empty() \
+					and key[1] is String and not String(key[1]).is_empty()
+			"caster", "squad":
+				ok = key is String and not String(key).is_empty()
+			"side":
+				ok = key is int and int(key) >= 0 and int(key) <= 2
+			"field":
+				ok = key is int and int(key) == 0
+		var slot := [row[0], row[1], key]
+		if not ok or out.has(slot):
+			return null
+		out[slot] = int(row[3])
 	return out
 
 

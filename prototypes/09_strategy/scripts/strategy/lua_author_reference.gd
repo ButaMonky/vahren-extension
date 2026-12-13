@@ -208,7 +208,7 @@ const EXAMPLES := [
 		'-- 援軍の幻：使い手の勢力の、この戦闘に出ていない人材から1人を60秒だけ呼ぶ\nlocal me = unit_person(hit_attacker())\nlocal ids = find_persons{faction = person_get(me, "faction"), in_battle = false}\nsummon_person{person = pick_random(except(ids, {me}), 1), place = "caster", seconds = 60}'],
 	["hit", "unit_origin(u)・unit_is_copy(u)", "同じ人物を読みます。unit_origin は本人も写しも元の人材ID（人材でなければ \"\"）、unit_is_copy は写しなら true。unit_person は本人だけです（写しは \"\"）。select_units にも origins = {人材ID, ...}（本人と写しの両方）と same_origin = 番号（その人と同じ人物の、その人以外）があります。",
 		'-- 並行世界の同一人物：写しが本人に触れたら写しは消え、本人に 300\nif unit_is_copy(hook_other()) and unit_origin(hook_other()) == unit_person(hook_unit()) then\n    unit_damage(hook_other(), 99999)\n    unit_damage(hook_unit(), 300)\nend'],
-	["hit", "summon_count{what, by}", "召喚の数を読みます（読むだけ）。what は uses（1体以上出た召喚の回数）・spawned（出た体数）・alive（今生きている召喚物）、by は skill（この人がこの技で）・caster（この人が）・squad（この人の部隊が）・side（この人の陣営が）・field（戦場の全員が）。unit = 番号で誰から見るか、skill = 技ID でどの技かを変えられます。数えはこの戦闘の中だけです。発動条件の Lua でも使えます（技の欄 limits の限度数と同じ数）。",
+	["hit", "summon_count{what, by}", "召喚の数を読みます（読むだけ）。what は uses（1体以上出た召喚の回数）・spawned（出た体数）・alive（今生きている召喚物）、by は skill（この人がこの技で）・caster（この人が）・squad（この人の部隊が）・side（この人の陣営が）・field（戦場の全員が）。unit = 番号で誰から見るか、skill = 技ID でどの技かを変えられます。span = \"forever\" で戦闘をまたいだ数え（人材・勢力・作品全体ごと。alive とは組めず、人材でない人は 0）を読みます。書かなければこの戦闘の中だけです。発動条件の Lua でも使えます（技の欄 limits の限度数と同じ数）。",
 		'return summon_count{what = "alive", by = "side"} < 5'],
 	["hit", "summon_limit_add(u, n[, {what, skill}])", "u の召喚の限度数（技の欄 limits の上限）に n（-99〜99）を足します。what・skill で、足す行を絞れます（省略はどれでも）。Lua が終わったあとに入り、戦闘の終わりまで残り、巻き戻しでも戻りません。上限は0未満になりません。状態の「召喚の上限を足す」（summon_limit）でも足せます。",
 		"summon_limit_add(hit_attacker(), 1, {what = \"alive\"})"],

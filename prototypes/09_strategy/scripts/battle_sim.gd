@@ -907,6 +907,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_growth_rules_all = growth_rules
 	_squad_leader_levels.clear()
 	summons.clear()
+	# ⑨ forever の戦闘の前までの数え（段階 S6b、#1779）。戦略の戦闘だけが渡す。
+	summons.setup_forever(stage.get("_summon_forever"))
 	growth = null
 	if stage.get("_growth_on", false) == true:
 		growth = BattleGrowth.new()
@@ -2604,10 +2606,10 @@ func _summon_count(caster: int, spec: Variant) -> Variant:
 	if not BattleSummons.BYS.has(spec.get("by")):
 		return "summon_count の by は skill・caster・squad・side・field のどれかです"
 	var span: Variant = spec.get("span", "battle")
-	if span == "forever":
-		return "ずっと数える限度数は S6 の後で使えます"
-	if span != "battle":
-		return "summon_count の span は battle です"
+	if span == "forever" and spec.get("what") == "alive":
+		return "summon_count の alive は forever と組めません"
+	if span != "battle" and span != "forever":
+		return "summon_count の span は battle か forever です"
 	var who: Variant = spec.get("unit", caster)
 	if not _whole_in(who, 0, n - 1):
 		return "summon_count の unit はユニット番号です"
@@ -2618,7 +2620,7 @@ func _summon_count(caster: int, spec: Variant) -> Variant:
 		skill = String(spec.skill)
 	elif Growth.is_number(spec.get("skill_type")):
 		skill = summon_skill_key(int(spec.skill_type))
-	return summons.count(self, String(spec.what), String(spec.by), int(who), skill)
+	return summons.count(self, String(spec.what), String(spec.by), int(who), skill, String(span))
 
 
 # 同じ本文は戦闘ごとに一度だけ組み立て、命中通知から隊長の型で引く。
@@ -5582,6 +5584,9 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.summon_counts = summons.checkpoint_counts()
 	if not summons.limit_adds.is_empty():
 		payload.summon_limit_adds = summons.limit_adds.duplicate(true)
+	# ⑨ forever のこの戦闘で増えた分（段階 S6b）。戦闘の前までの分はステージから読み直す。
+	if not summons.forever_added.is_empty():
+		payload.summon_forever = summons.checkpoint_forever()
 	# 写しの元の人材（段階 S3 §9.1）。C++ の origin は保存に入らないので、読み込みで入れ直す。
 	if not summons.origins.is_empty():
 		payload.origins = summons.checkpoint_origins()
@@ -5781,6 +5786,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var has_summons: bool = state.has("summons")
 	var summon_rows: Variant = []
 	var summon_counts: Variant = {}
+	var summon_forever: Variant = {}
 	var summon_adds: Variant = []
 	var summon_origins: Variant = {}
 	var unit_passives: Variant = {}
@@ -5848,6 +5854,10 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			summon_counts = BattleSummons.read_counts(state.summon_counts, probe.unit_count(), probe.squad_count())
 			if summon_counts == null:
 				return _checkpoint_error("保存された召喚の数えを読めません。")
+		if state.has("summon_forever"):
+			summon_forever = BattleSummons.read_forever(state.summon_forever)
+			if summon_forever == null:
+				return _checkpoint_error("保存されたずっと数える召喚の数えを読めません。")
 		if state.has("summon_limit_adds"):
 			summon_adds = BattleSummons.read_limit_adds(state.summon_limit_adds, probe.unit_count())
 			if summon_adds == null:
@@ -5901,6 +5911,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	# 召喚物の表（つなぎ・cpu_always の入れ直しは _finish_checkpoint_restore）。
 	summons.rows = summon_rows
 	summons.counts = summon_counts
+	summons.forever_added = summon_forever
 	summons.limit_adds = summon_adds
 	summons.origins = summon_origins
 	scripted_squad_holds.clear()
@@ -6150,6 +6161,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_skill_seals = candidate._skill_seals
 	summons.rows = candidate.summons.rows
 	summons.counts = candidate.summons.counts
+	summons.forever_added = candidate.summons.forever_added
 	summons.limit_adds = candidate.summons.limit_adds
 	summons.origins = candidate.summons.origins
 	types = candidate.types
