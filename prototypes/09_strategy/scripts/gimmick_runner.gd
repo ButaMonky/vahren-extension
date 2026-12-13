@@ -626,6 +626,17 @@ func _add_hazard(tr: Dictionary, start: int) -> void:
 	if h["shape"] == "circle":
 		h["center"] = Vector2(float(tr["center"][0]), float(tr["center"][1]))
 		h["radius"] = float(tr["radius"])
+	elif h["shape"] == "flow":
+		# 流れ（#817）：道筋の点はマスの番号（マスの中心を通る）。前線は t0 に最初の点を出て道筋に沿って進む。
+		var path := PackedVector2Array()
+		for p: Variant in tr.get("path", []):
+			if p is Array and p.size() >= 2:
+				path.append(Vector2(float(p[0]) + 0.5, float(p[1]) + 0.5))
+		h["path"] = path
+		h["front_speed"] = float(tr.get("front_speed", 0))
+		h["width"] = float(tr.get("width", 1))
+		h["strength"] = float(tr.get("strength", 0))
+		h["tail"] = float(tr.get("tail", 0))
 	else:
 		var r: Array = tr["rect"]
 		h["rect"] = Rect2i(int(r[0][0]), int(r[0][1]), int(r[1][0]) - int(r[0][0]) + 1, int(r[1][1]) - int(r[0][1]) + 1)
@@ -638,7 +649,8 @@ func _add_hazard(tr: Dictionary, start: int) -> void:
 		shifted.t0 = int(h.t0) - rewound
 		shifted.t1 = int(h.t1) - rewound
 		sim.native.add_hazard(shifted)
-	sim.scenery.add_hazard(h)
+	if h["shape"] != "flow":   # 流れは景観物には当てない（物は動かないので、前線の通過を調べない）
+		sim.scenery.add_hazard(h)
 	# 記録の後に足した当たり判定は戻すと消えるのに、ギミックの開始は戻らないので区切る。
 	sim.rewind_cut("当たり判定のギミック")
 

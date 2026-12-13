@@ -113,6 +113,60 @@ static func hazard_active_at(track: Dictionary, tick: int, rate: int) -> bool:
 	return tick >= roundi(float(track.get("t0", 0.0)) * rate) and tick < roundi(float(track.get("t1", 0.0)) * rate)
 
 
+# 流れの当たり判定（#817）の道筋を、マスの中心の点（マス単位）にする。戦闘側（gimmick_runner）と同じ。
+static func flow_points(track: Dictionary) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var path: Variant = track.get("path", [])
+	if path is Array:
+		for p: Variant in path:
+			if p is Array and p.size() >= 2:
+				out.append(Vector2(float(p[0]) + 0.5, float(p[1]) + 0.5))
+	return out
+
+
+# 流れの道筋の点（[[横, 縦], ...]）と、欄に書く文字「横,縦 横,縦」の相互の変換。読めない組は飛ばす。
+static func points_text(points: Variant) -> String:
+	var parts := PackedStringArray()
+	if points is Array:
+		for p: Variant in points:
+			if p is Array and p.size() >= 2:
+				parts.append("%s,%s" % [_num_text(float(p[0])), _num_text(float(p[1]))])
+	return " ".join(parts)
+
+
+static func parse_points(text: String) -> Array:
+	var out: Array = []
+	for part in text.replace("、", " ").replace("，", ",").split(" ", false):
+		var xy := part.split(",")
+		if xy.size() == 2 and xy[0].is_valid_float() and xy[1].is_valid_float():
+			out.append([_num_value(float(xy[0])), _num_value(float(xy[1]))])
+	return out
+
+
+static func _num_text(v: float) -> String:
+	return str(int(v)) if v == floorf(v) else str(v)
+
+
+static func _num_value(v: float) -> Variant:
+	return int(v) if v == floorf(v) else v
+
+
+# 流れの前線の位置（下見で描く）。始まる前・道筋が無いときは Vector2(-1, -1)、前線の速さ 0 以下なら終点。
+static func flow_front(track: Dictionary, tick: int, rate: int) -> Vector2:
+	var pts := flow_points(track)
+	var t0 := roundi(float(track.get("t0", 0.0)) * rate)
+	if pts.size() < 2 or tick < t0:
+		return Vector2(-1, -1)
+	var speed := float(track.get("front_speed", 0.0))
+	var left := INF if speed <= 0.0 else speed * float(tick - t0) / float(rate)
+	for i in pts.size() - 1:
+		var length := pts[i].distance_to(pts[i + 1])
+		if left <= length:
+			return pts[i].lerp(pts[i + 1], left / length) if length > 0.0 else pts[i]
+		left -= length
+	return pts[pts.size() - 1]
+
+
 # 棒として描く時間の幅（無ければ Vector2(-1, -1)）
 static func span(tr: Dictionary) -> Vector2:
 	match String(tr["type"]):
@@ -222,6 +276,7 @@ static func set_end(tr: Dictionary, t1: float, rate := 30) -> void:
 
 # 左の欄に出す設定の項目
 #   kind：number（数）/ text（文字）/ choice（選ぶ）/ bool（はい・いいえ）/ rect（地図の四角）/ keys（キーフレーム）/ times（時刻の並び）/ vec2（2つの数）
+#         / points（マスの点の並び。流れの道筋）。当たり判定の "flow" が true の欄は形が流れのときだけ、false の欄は流れ以外のときだけ出す
 static func fields(type: String) -> Array:
 	match type:
 		"cutscene":
@@ -323,9 +378,19 @@ static func fields(type: String) -> Array:
 		"hazard":
 			return [{"key": "t0", "label": "始まり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.0333333333333333},
 				{"key": "t1", "label": "終わり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.0333333333333333},
-				{"key": "rect", "label": "範囲", "kind": "rect"},
+				{"key": "shape", "label": "形", "kind": "choice", "choices": "hazard_shapes", "rebuild": true},
+				{"key": "rect", "label": "範囲", "kind": "rect", "flow": false},
+				{"key": "path", "label": "流れの道筋（マスの番号「横,縦」を空白で区切る）", "kind": "points", "flow": true},
+				{"key": "front_speed", "label": "前線の速さ（マス/秒、0 で道筋全体が最初から）", "kind": "number", "min": 0,
+					"max": 60, "step": 0.1, "flow": true},
+				{"key": "width", "label": "流れの幅（マス）", "kind": "number", "min": 0.5, "max": 30, "step": 0.5,
+					"default": 1, "flow": true},
+				{"key": "strength", "label": "押し流す強さ（マス/秒、道筋の向きに押す）", "kind": "number", "min": 0, "max": 30,
+					"step": 0.1, "flow": true},
+				{"key": "tail", "label": "前線が通ってから当たる秒数（0 で終わりまで）", "kind": "number", "min": 0, "max": 9999,
+					"step": 0.1, "flow": true},
 				{"key": "dps", "label": "1秒あたりのダメージ", "kind": "number", "min": 0, "max": 9999, "step": 1},
-				{"key": "push", "label": "押し流す向き（マス/秒）", "kind": "vec2"},
+				{"key": "push", "label": "押し流す向き（マス/秒）", "kind": "vec2", "flow": false},
 				{"key": "sweep", "label": "中にいる間の歩き（流され方）", "kind": "choice", "choices": "sweep_modes"},
 				{"key": "walk_scale", "label": "歩きが弱まるときの倍率（0〜1）", "kind": "number", "min": 0, "max": 1, "step": 0.05,
 					"default": 0.3},
@@ -370,6 +435,8 @@ static func choices(name: String, editor) -> Array:
 			return out
 		"presets":
 			return [["dust", "土煙"], ["debris", "土砂のかけら"]]
+		"hazard_shapes":   # 流れ（#817）は道筋に沿って前線が進む。円の中心と半径はデータで書く
+			return [["rect", "四角"], ["flow", "流れ（道筋に沿って前線が進む）"], ["circle", "円（中心と半径はデータで）"]]
 		"sweep_modes":   # 当たり判定の中にいる間の自分の歩き（#818）。欄が無ければ "none"
 			return [["none", "押されながら歩ける（今まで通り）"], ["weaken", "歩きが弱まる（倍率をかける）"],
 				["carry", "流される（自分で歩けない）"]]

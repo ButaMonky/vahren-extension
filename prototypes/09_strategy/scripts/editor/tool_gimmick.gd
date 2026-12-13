@@ -561,6 +561,9 @@ func _build_props() -> void:
 	for f in Schema.fields(String(tr["type"])):
 		if tr.type == "hazard" and f.key in ["t0", "t1"]:
 			f.step = 1.0 / battle_tick_rate()
+		# 流れ（#817）の欄は形が流れのときだけ、四角の範囲・押す向きは流れ以外のときだけ出す。
+		if tr.type == "hazard" and f.has("flow") and bool(f.flow) != (String(tr.get("shape", "rect")) == "flow"):
+			continue
 		_add_field(tr, f)
 	if tr["type"] == "cutscene":
 		for problem: String in BattleCutscene.particle_anchor_issues(tr.get("shot", {}), editor.map):
@@ -873,7 +876,7 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 			_props.add_child(cb)
 		"choice":
 			var ob := OptionButton.new()
-			if tr.type in ["person_march", "person_arrival", "person_skill_area", "defeated_skill", "battle_finish"]:
+			if tr.type in ["person_march", "person_arrival", "person_skill_area", "defeated_skill", "battle_finish", "hazard"]:
 				ob.name = "GimmickTrack_" + k
 			var cs := Schema.choices(String(f["choices"]), editor)
 			var carried := k == "anim" and GimmickSprites.has_reference(tr)
@@ -885,7 +888,10 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 				ob.add_item(id + "（地図に同梱）" if carried and selected_id else String(cs[i][1]))
 				if selected_id:
 					ob.selected = i
-			ob.item_selected.connect(func(i: int) -> void: _set_field(tr, k, cs[i][0]))
+			ob.item_selected.connect(func(i: int) -> void:
+				_set_field(tr, k, cs[i][0])
+				if f.get("rebuild", false):   # 選んだ値で出す欄が変わる（当たり判定の形）
+					_build_props.call_deferred())
 			_props.add_child(ob)
 		"vec2":
 			var row := HBoxContainer.new()
@@ -906,6 +912,8 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 				picking = k)
 			row.add_child(b)
 			_props.add_child(row)
+		"points":
+			_add_points(tr, k)
 		"keys":
 			_add_keys(tr, k, f)
 		"times":
@@ -949,6 +957,32 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 				picking = "path"))
 			row.add_child(editor._button("全部消す", func() -> void: _set_field(tr, k, [])))
 			_props.add_child(row)
+
+
+# 流れの道筋（#817）：「横,縦」を空白で区切って書くか、地図をクリックして点を足す。
+func _add_points(tr: Dictionary, k: String) -> void:
+	var field := LineEdit.new()
+	field.name = "GimmickTrack_" + k
+	field.text = Schema.points_text(tr.get(k, []))
+	field.placeholder_text = "例：3,5 12,5 12,14"
+	var save := func() -> void:
+		if not field.is_inside_tree():
+			return
+		var points := Schema.parse_points(field.text)
+		field.text = Schema.points_text(points)
+		if tr.get(k, []) != points:
+			_set_field(tr, k, points)
+	field.text_submitted.connect(func(_text: String) -> void: save.call())
+	field.focus_exited.connect(save)
+	_props.add_child(field)
+	var row := HBoxContainer.new()
+	row.add_child(editor._button("地図で点を足す", func() -> void:
+		stop()
+		picking = "flow_path"))
+	row.add_child(editor._button("全部消す", func() -> void:
+		_set_field(tr, k, [])
+		_build_props()))
+	_props.add_child(row)
 
 
 # コマの順序・再生方式・道筋を一度の操作で変更する。
@@ -1090,6 +1124,14 @@ func Keyframes_sample(keys: Array, t: float) -> float:
 
 # ---------- 地図の上の操作（範囲を引く・道筋を足す） ----------
 func begin_stroke(start: Vector2i) -> void:
+	if picking == "flow_path":   # 流れの道筋（#817）に点を足す
+		var flows := tracks()
+		if selected >= 0 and selected < flows.size():
+			var points: Array = flows[selected].get("path", []).duplicate(true)
+			points.append([start.x, start.y])
+			_set_field(flows[selected], "path", points)
+			_build_props()
+		return
 	if picking == "path":
 		var trs := tracks()
 		if selected < 0 or selected >= trs.size():
@@ -1110,12 +1152,12 @@ func begin_stroke(start: Vector2i) -> void:
 
 
 func apply(cells: Array[Vector2i]) -> void:
-	if picking != "" and picking != "path" and not cells.is_empty():
+	if picking != "" and picking != "path" and picking != "flow_path" and not cells.is_empty():
 		_pick_end = cells[0]
 
 
 func end_stroke() -> void:
-	if picking == "" or picking == "path" or _pick_start.x < 0:
+	if picking == "" or picking == "path" or picking == "flow_path" or _pick_start.x < 0:
 		return
 	var trs := tracks()
 	if selected >= 0 and selected < trs.size():
@@ -1165,6 +1207,20 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 		var sel: bool = entry.selected
 		if tr["type"] == "hazard":
 			if _preview and not Schema.hazard_active_at(tr, entry.tick, _preview_runner.rate):
+				continue
+			if tr.get("shape") == "flow":   # 流れ（#817）：道筋と、下見では前線の位置を描く
+				var flow_color := Schema.color("hazard")
+				var pts := PackedVector2Array()
+				for p: Vector2 in Schema.flow_points(tr):
+					pts.append(surface._g(p.x, p.y))
+				if pts.size() >= 2:
+					node.draw_polyline(pts, Color(flow_color, 0.9 if sel or _preview else 0.4), 2.0)
+				for p in pts:
+					node.draw_circle(p, 3.0, Color(flow_color, 0.9))
+				var front := Schema.flow_front(tr, entry.tick, _preview_runner.rate if _preview else battle_tick_rate())
+				if _preview and front.x >= 0.0:
+					editor.draw_ground_circle(node, front, float(tr.get("width", 1.0)) * 0.5, Color(flow_color, 0.9),
+						Color(flow_color, 0.25), surface)
 				continue
 			if tr.get("shape") == "circle" and tr.get("center") is Array:
 				var center := Vector2(float(tr.center[0]), float(tr.center[1]))
@@ -1233,6 +1289,8 @@ func _draw_projected_sprites(node: Node2D, surface, track: Dictionary, local_tim
 
 
 func status_text() -> String:
+	if picking == "flow_path":
+		return "流れの道筋を足しています：地図をクリックで点を足す（右クリックでやめる）"
 	if picking == "path":
 		return "道筋を足しています：地図をクリックで点を足す（右クリックでやめる）"
 	if picking != "":

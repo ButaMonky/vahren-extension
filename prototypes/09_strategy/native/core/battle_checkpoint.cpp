@@ -214,10 +214,11 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(MoveLayer, v.max_step, v.walk, v.cost, v.speed)
 	CHECKPOINT_RECORD(Zone, v.shape, v.cx, v.cy, v.r, v.x0, v.y0, v.x1, v.y1,
 			v.effect_bit, v.effect_def, v.stacks)
-	// 版35に欄を足す（版を上げない。作者の方針 2026-12-13、#1482）：流されている間の歩き（#818）。
+	// 版35に欄を足す（版を上げない。作者の方針 2026-12-13、#1482）：流されている間の歩き（#818）・流れ（#817）。
 	template <class A, class T> static void record_hazard(A &io, T &v) {
 		io(v.shape, v.cx, v.cy, v.r, v.x0, v.y0, v.x1, v.y1, v.t0, v.t1, v.dps, v.push, v.hit_fly);
 		if (io.version >= 35) io(v.sweep, v.walk_scale);
+		if (io.version >= 35) io(v.path, v.front_speed, v.width, v.strength, v.tail);   // 流れ（#817）
 	}
 	template <class A> static void record(A &io, const Hazard &v) { record_hazard(io, v); }
 	template <class A> static void record(A &io, Hazard &v) { record_hazard(io, v); }
@@ -462,8 +463,14 @@ struct BattleCheckpoint {
 		for (const Zone &zone : b.zones) {
 			if (!optional_index(zone.effect_def, b.effect_defs.size())) return false;
 		}
-		for (const Hazard &hazard : b.hazards) {   // 流されている間の歩き（#818）
+		for (const Hazard &hazard : b.hazards) {   // 流されている間の歩き（#818）・流れ（#817）
 			if (hazard.sweep < SWEEP_NONE || hazard.sweep > SWEEP_CARRY || !std::isfinite(hazard.walk_scale)) return false;
+			if (hazard.shape < HAZARD_CIRCLE || hazard.shape > HAZARD_FLOW) return false;
+			if (!std::isfinite(hazard.front_speed) || !std::isfinite(hazard.width) || !std::isfinite(hazard.strength)
+					|| !std::isfinite(hazard.tail)) return false;
+			for (const Vec2 &point : hazard.path) {
+				if (!std::isfinite(point.x) || !std::isfinite(point.y)) return false;
+			}
 		}
 		for (int kind : b.cell_kind) {
 			if (!optional_index(kind, kinds)) return false;
@@ -835,8 +842,9 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 			[](const Squad &sq) { return sq.mv.style != MOVE_STYLE_EX || sq.mv.keep_form; })) {
 		writer.version = 35;
 	}
-	// 当たり判定の流され方（#818）を none 以外にした戦闘も版35で保存し、流され方と倍率を書く。
-	if (std::any_of(hazards.begin(), hazards.end(), [](const Hazard &hz) { return hz.sweep != SWEEP_NONE; })) {
+	// 当たり判定の流され方（#818）を none 以外にした戦闘・流れ（#817）がある戦闘も版35で保存し、その欄を書く。
+	if (std::any_of(hazards.begin(), hazards.end(),
+			[](const Hazard &hz) { return hz.sweep != SWEEP_NONE || hz.shape == HAZARD_FLOW; })) {
 		writer.version = 35;
 	}
 	writer(MAGIC, writer.version);
