@@ -843,15 +843,33 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	motion_rigs.clear()
 	area_pulses_enabled = false
 	var type_index := {}
+	var skilled := []   # 兵種の原作式の技（#1815）：ほかの兵種を全部作ってから付ける（召喚で呼ぶ兵種を引けるように）
 	for id in unit_defs:
 		if typeof(unit_defs[id]) != TYPE_DICTIONARY:
 			continue
 		var def: Dictionary = unit_defs[id]
+		if not _type_classic_list(def).is_empty():
+			skilled.append(id)
+			continue
 		var path := String(def.get("motion", ""))
 		var rig: Dictionary = def.get("_motion_preview", {})
 		if rig.is_empty() and not path.is_empty():
 			rig = MotionRig.load_file(path)
 		type_index[id] = _add_motion_type(String(id), def, path, rig)
+	for id in skilled:
+		var def: Dictionary = unit_defs[id]
+		var path := String(def.get("motion", ""))
+		var rig: Dictionary = def.get("_motion_preview", {})
+		if rig.is_empty() and not path.is_empty():
+			rig = MotionRig.load_file(path)
+		var list := _type_classic_list(def)
+		type_index[id] = _add_motion_type(String(id), def, path, rig, list[0].skill, type_index, {"classic": list[0].classic})
+		if list.size() > 1 and native.has_method(&"set_unit_type_classic_alternates"):
+			var profiles := PackedInt32Array()
+			for entry: Dictionary in list.slice(1):
+				profiles.append(_add_motion_type(String(id), def, path, rig, entry.skill, type_index, {"classic": entry.classic}))
+			if not native.set_unit_type_classic_alternates(type_index[id], profiles):
+				_target_warn("兵種 %s のほかの技（classic_skills）を登録できませんでした。1つ目の技だけで戦います。" % id)
 	var catalog := EffectData.effects_v2(p_effects)
 	_late_types.clear()
 	_late_keys.clear()
@@ -4219,6 +4237,27 @@ func battle_person_growth(id: String, what: String) -> float:
 	if growth == null or unit < 0 or not growth.has(unit):
 		return 0.0
 	return float(growth.level_of(unit)) if what == "level" else growth.earned(unit)
+
+
+# 兵種の欄 classic_skills（#1815）：作品の技の一覧（_battle_transform_skills）の技 ID の並び（9 個まで）。
+# 原作式の技で、部品を解決できた物だけを [{"skill", "classic"}, ...] にして返す。
+func _type_classic_list(def: Dictionary) -> Array:
+	var out := []
+	var ids: Variant = def.get("classic_skills")
+	if not ids is Array:
+		return out
+	for id: Variant in ids:
+		if out.size() >= 9:
+			break
+		if not id is String or not _classic_skills.has(id):
+			continue
+		var skill: Variant = _classic_skills[id]
+		if not skill is Dictionary or skill.get("kind") != CombatSkill.Classic.KIND:
+			continue
+		var classic := CombatSkill.Classic.resolve(skill, id, _classic_skills)
+		if not classic.is_empty():
+			out.append({"skill": skill, "classic": classic})
+	return out
 
 
 # 部隊の欄 leader_classic_more（#1797）：[{"skill": 原作式の技, "classic": 解決した部品の組}, ...]（8 個まで）。
