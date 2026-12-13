@@ -39,7 +39,7 @@ func _submit() -> void:
 		return
 	var line: Control = board._timeline
 	var target: int = line.frame_range._frame(line, _frame / board.MARKER_FPS)
-	board.seek(target / board.MARKER_FPS)
+	board.seek_display(target / board.MARKER_FPS, true)
 	line.reveal_time(board.time)
 	line.queue_redraw()
 	_dismiss()
