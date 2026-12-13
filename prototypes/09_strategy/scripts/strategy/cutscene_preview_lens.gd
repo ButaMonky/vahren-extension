@@ -23,9 +23,7 @@ func setup(editor: Control, button: Button) -> void:
 	key.tree_exiting.connect(_cancel)
 	key.visibility_changed.connect(_cancel)
 	key.add_child(menu)
-	for caption: String in SIZES:
-		menu.add_radio_check_item(caption, SIZES[caption])
-	menu.id_pressed.connect(board._set_preview_percent)
+	fill_sizes(menu)
 	key.add_child(readout)
 	readout.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	readout.add_theme_stylebox_override("normal", _background())
@@ -40,6 +38,7 @@ func _background() -> StyleBoxFlat:
 
 
 func attach(stage: Control, guide: Control) -> void:
+	board._panel_layout.preview_context = preload("cutscene_preview_context.gd").open.bind(board)
 	stage.mouse_filter = Control.MOUSE_FILTER_STOP
 	for surface in [stage, guide]:
 		surface.gui_input.connect(_surface_input.bind(surface))
@@ -59,9 +58,19 @@ func _display() -> void:
 	readout.show()
 
 
+func fill_sizes(target: PopupMenu) -> void:
+	for caption: String in SIZES:
+		target.add_radio_check_item(caption, SIZES[caption])
+	target.id_pressed.connect(board._set_preview_percent)
+	target.about_to_popup.connect(_sync_sizes.bind(target))
+
+
+func _sync_sizes(target: PopupMenu) -> void:
+	for i in target.item_count:
+		target.set_item_checked(i, target.get_item_id(i) == board._canvas.editor_percent)
+
+
 func _popup() -> void:
-	for i in menu.item_count:
-		menu.set_item_checked(i, menu.get_item_id(i) == board._canvas.editor_percent)
 	menu.reset_size()
 	menu.popup(Rect2i(Vector2i(key.get_screen_position()) - menu.size, menu.size))
 
