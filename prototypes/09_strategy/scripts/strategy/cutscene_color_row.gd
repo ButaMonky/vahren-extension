@@ -1,6 +1,7 @@
 # 色コード、見本、RGBをオブジェクト設定の1行に収める。
 extends Button
 
+var dropper := preload("cutscene_eyedropper.gd").Icon.new()
 var sample := Color.WHITE
 var code := ""
 var rgb := ""
@@ -9,6 +10,9 @@ var rgb := ""
 func _init() -> void:
 	custom_minimum_size.y = 22
 	clip_text = true
+	add_child(dropper)
+	dropper.size = Vector2(22, 22)
+	resized.connect(_place_icon)
 	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
 		add_theme_stylebox_override(state, StyleBoxEmpty.new())
 	add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
@@ -26,15 +30,19 @@ func show_value(value: String) -> void:
 	queue_redraw()
 
 
+func _place_icon() -> void:
+	dropper.position = Vector2(minf(90, floorf(size.x / 2) - 23), 0)
+
+
 func _draw() -> void:
 	var font := get_theme_font("font")
 	var gap := 6.0
-	var width := clampf(size.x - 108, 60, 112)
+	var width := dropper.position.x
 	var box := Rect2(0, 0, width, 22)
 	draw_rect(box, Color("747474") if is_hovered() else Color("606060"))
 	draw_rect(box.grow(-0.5), Color.WHITE if has_focus() else Color("909090"), false, 1)
 	draw_string(font, Vector2(0, 16), code, HORIZONTAL_ALIGNMENT_CENTER, width, 12)
-	var chip := Rect2(width + gap, 0, 22, 22)
+	var chip := Rect2(width + 22 + gap, 0, 22, 22)
 	draw_rect(chip, Color("909090"))
 	if sample.a < 1.0:
 		for i in 16:
