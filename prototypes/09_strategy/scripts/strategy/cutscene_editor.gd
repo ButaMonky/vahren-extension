@@ -1851,7 +1851,7 @@ class Timeline extends Control:
 			caption = "%s%s%s" % [
 				"↻ " if track.get("loop", false) else "",
 				"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "",
-				workbench._preview_track_label(track)]
+				workbench._band_caption(track)]
 		if wave != null and not wave.message.is_empty():
 			if caption.is_empty():
 				label_x = shown.position.x
@@ -4039,38 +4039,59 @@ func _layer_menu_action(id: int, layer: int) -> void:
 
 
 
-func _rename_layer(layer: int) -> void:
-	_name_dialog({}, layer)
+const ObjectCaption := preload("cutscene_object_caption.gd")
 
 
+# 一覧の種別説明は帯には付けず、試聴状態の表示は残す。
+func _band_caption(track: Dictionary) -> String:
+	var title := ObjectCaption.caption(track)
+	if title.is_empty():
+		return _preview_track_label(track)
+	var state := _preview_state(track)
+	return title if state.is_empty() else "［%s］%s" % [state, title]
+
+
+# 名前のない帯の改名欄は空にし、本文や内部IDを初期値にしない。
 func _rename_object(track: Dictionary) -> void:
-	_name_dialog(track, -1)
+	if track.is_empty() or track.get("locked", false):
+		return
+	var dialog := ObjectCaption.new()
+	dialog.open(self, track.get("name", ""), _apply_object_name.bind(shot, track))
 
 
-func _name_dialog(track: Dictionary, layer: int) -> void:
-	var object_name := not track.is_empty()
+# 開いていた帯と作品が同じ時だけ履歴を残す。
+func _apply_object_name(title: String, owner_shot: Dictionary, track: Dictionary) -> void:
+	if not is_same(owner_shot, shot) or track.get("locked", false) or title == track.get("name", ""):
+		return
+	if not shot.tracks.any(func(item: Dictionary) -> bool: return is_same(item, track)):
+		return
+	var before := _edit_view()
+	if title.is_empty():
+		track.erase("name")
+	else:
+		track.name = title
+	_rebuild()
+	_changed("オブジェクト名を変更", before)
+
+
+func _rename_layer(layer: int) -> void:
 	var owner_shot := shot
 	var dialog := ConfirmationDialog.new()
-	dialog.title = "オブジェクト名を変更" if object_name else "レイヤーの名前を変更"
+	dialog.title = "レイヤーの名前を変更"
 	var field := LineEdit.new()
 	field.name = &"StoryLayerName"
-	field.text = track_title(track) if object_name else Layers.title(shot, layer)
+	field.text = Layers.title(shot, layer)
 	field.custom_minimum_size.x = 300.0
 	dialog.add_child(field)
 	var submit := func():
-		if not is_same(owner_shot, shot) or track.get("locked", false):
+		if not is_same(owner_shot, shot):
 			dialog.queue_free()
 			return
 		var before := _edit_view()
 		var title := field.text.strip_edges()
-		if not object_name:
-			Layers.rename(shot, layer, title)
-		elif title.is_empty():
-			track.erase("name")
-		else:
-			track.name = title
+		Layers.rename(shot, layer, title)
 		_rebuild()
-		_changed("オブジェクト名を変更" if object_name else "レイヤー名を変更", before)
+		_changed("レイヤー名を変更", before)
 		dialog.queue_free()
 	dialog.confirmed.connect(submit)
 	dialog.canceled.connect(dialog.queue_free)
