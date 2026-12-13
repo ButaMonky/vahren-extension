@@ -40,7 +40,8 @@ const TIME_EXEMPT_KINDS := ["audio", "choice", TIME_CONTROL]
 const COMPOSITE_TARGET_FLAG := "composite"
 const COMPOSITE_TARGET_DEFAULT := true
 # 画像合成の中へ一緒に持ち込む制御の物（範囲の中にあれば、まとめる前の物に効く）。
-const INNER_CONTROL_KINDS := ["group_control", TIME_CONTROL]
+# カメラ制御も、範囲の中にあれば、まとめる前の物に効く（範囲の外の物には効かない）。
+const INNER_CONTROL_KINDS := ["group_control", "camera_control", TIME_CONTROL]
 # 演出全体に効くカメラ。まとめた絵の中でも同じカメラで描き、見た目を変えない。
 const CAMERA_KINDS := ["camera", "camera_shake"]
 
