@@ -27,12 +27,11 @@ func endpoint(line: Control, start: bool) -> int:
 
 func set_endpoint(line: Control, start: bool) -> void:
 	var at := _frame(line, line.workbench.time)
-	if anchor < 0:
-		anchor = _frame(line, line.workbench.shot.duration) if start else 0
-	else:
-		anchor = endpoint(line, not start)
-	# 反対側を越えたときは現在の1コマに畳む。
-	anchor = maxi(anchor, at) if start else mini(anchor, at)
+	# 実機では反対端を越えたときだけ場面端まで選び直す。同一コマは両端を維持。
+	var opposite := endpoint(line, not start) if anchor >= 0 else -1
+	if opposite < 0 or (start and at > opposite) or (not start and at < opposite):
+		opposite = _frame(line, line.workbench.shot.duration) if start else 0
+	anchor = opposite
 	current = at
 	line.queue_redraw()
 
