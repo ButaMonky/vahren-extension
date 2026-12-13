@@ -1,0 +1,35 @@
+# #1583 原作式の技 段階6：召喚
+
+仕様書：docs/codex/tasks/CLASSIC-SKILL.md §2.6（この PR で足した）。ブランチ `claude/classic-summon`（PR #1707 の `claude/classic-afterdeath` の上）。
+
+## 決めたこと（作者の不在中に、おすすめで決めた）
+- **A 案**：原作式の召喚は、今の召喚の仕組み（`summon_wave`）とは別に C++ の中で直接出す。理由は #1583 のコメントに書いた（大きな計画を待たずに移植を進められる。後でつなぎ直せる）。作者が戻って別の判断をしたら直す。
+
+## 作ったもの
+- `native/core/battle_core.*`：`func summon` の技を使うと注文を積み、刻みの終わりに `resolve_classic_summons` で出す（出す所・兵種の選び方・上限は解析資料 §16.1）。呼び手が倒れたら、原作式の技で呼んだ生きているユニットも倒れる。置き場所の計算 `summon_positions_at` を、今の召喚と分け合う形にした（今の召喚の動きは変えていない）。
+- `native/core/classic_core.h`：部品の `summon_type`・`summon_list`・`summon_level`・`special`。
+- `native/core/battle_checkpoint.cpp`：途中保存を版38に（ユニットの `classic_summon_level`・`classic_summons`、部品の召喚の欄）。
+- `native/godot/battle_native.*`：部品の召喚の欄と兵種の `summon_max` を受け取る。`get_classic_summon_levels()` を足した。
+- `scripts/classic_skill.gd`：`func summon` の部品の `add`・`add2` を型の番号にする。`summon_level` を戦闘で効く欄にした。
+- `scripts/battle_sim.gd`：呼んだユニットにレベル（呼び手のレベル × summon_level %）の強さを入れる。原作式の召喚がある戦闘は呼び手の番号を読む。
+
+## 仮に決めたこと
+- `summon_max` の既定は 12（実機で見た値）。`summon_level` 0 は 100%。`range` 0 は 32px。斜めの向きは成分 ±1。
+- 出す所がふさがっていたら、まわり1〜3マスの空いた所に置く。
+
+## まだ入れていないもの
+- 召喚の部品の `time`（作者のデータで多く使われているが、意味が解析資料に無い）。
+- 召喚の部品の `next`、呼んだユニットが持つ原作式の技、Lua からの召喚。
+
+## 確かめたこと
+| 試験 | 結果 |
+|---|---|
+| C++ `classic_battle_test`（召喚：数・順の選び方・出す所・強さ・上限・special・版38・呼び手が倒れたとき を追加） | 失敗 0 |
+| C++ 単体試験の残り6本 | すべて失敗 0 |
+| `tests/check_classic_summon.gd`（新規） | 15 成功・0 失敗 |
+| 回帰 | 後で記入 |
+
+- 既存の試験の期待を変えた所：途中保存の版 37 → 38（`check_classic_lua`・`check_classic_motion`・`check_classic_cancel`・`check_classic_afterdeath`・`classic_battle_test`）。
+
+## 組み立て
+- Windows 用 DLL：`%LOCALAPPDATA%\CodexCpp\build-classic` で組み立てた。Linux 用 .so はこの PC では作れない。
