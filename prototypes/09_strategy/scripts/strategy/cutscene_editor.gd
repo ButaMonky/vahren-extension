@@ -394,7 +394,8 @@ class Timeline extends Control:
 			var row := KeyTools.track_index(workbench.shot, _band_id)
 			return row if row >= 0 and not workbench.shot.tracks[row].get("locked", false) else -1
 	var _band_action := BandHit.OUTSIDE
-	var _band_pointer := 0.0
+	var _band_press := Vector2.ZERO
+	var _band_moved := false
 	var _band_shift := 0.0
 	var _edge_guides := {}
 	var _edge_preview := {}
@@ -784,7 +785,8 @@ class Timeline extends Control:
 		_band_id = track.id
 		_band_layer = Layers.of(workbench.shot, track)
 		_band_action = hit
-		_band_pointer = point.x
+		_band_press = point
+		_band_moved = false
 		_band_point = point
 		_group_ids = []
 		_group_plan = {}
@@ -825,7 +827,16 @@ class Timeline extends Control:
 		return float(_band_snap.time) - anchor
 
 
+	# どちらかの軸で4px動いたら、押下点付近へ戻っても1px単位で追従する。
+	func _band_drag_started(point: Vector2) -> bool:
+		var distance := (point - _band_press).abs()
+		_band_moved = _band_moved or maxf(distance.x, distance.y) >= 4.0
+		return _band_moved
+
+
 	func _update_band_guide(point: Vector2, shift: bool, alt: bool) -> int:
+		if not _band_drag_started(point):
+			point = _band_press
 		_band_point = point
 		_band_snap = {}
 		var row := _band_row
@@ -836,8 +847,8 @@ class Timeline extends Control:
 			queue_redraw()
 			return -1
 		var track: Dictionary = workbench.shot.tracks[row]
-		var delta: float = (point.x - _band_pointer) * _visible_duration() / _timeline_width()
-		if absf(point.x - _band_pointer) < 2.0:
+		var delta: float = (point.x - _band_press.x) * _visible_duration() / _timeline_width()
+		if not _band_moved:
 			delta = 0.0
 		elif not alt and (shift or snap_objects):
 			delta = _snap_delta(track, delta, shift)
@@ -1214,7 +1225,7 @@ class Timeline extends Control:
 				_edge_preview.clear()
 				_edge_scroll.finish(self)
 				var at := time_at(event.position.x)
-				if snap_cursor and absf(event.position.x - _band_pointer) < 2.0:
+				if snap_cursor and not _band_moved:
 					at = _cursor_time(event, true)
 				if row >= 0 and not _group_ids.is_empty():
 					workbench._commit_group_drag(row, _group_ids, _group_plan, at)
@@ -1285,7 +1296,7 @@ class Timeline extends Control:
 				dragging = false
 			accept_event()
 		elif event is InputEventMouseMotion and not _band_id.is_empty():
-			var point: Vector2 = _edge_scroll.motion(self, event.position) if _band_action == BandHit.BODY else event.position
+			var point: Vector2 = _edge_scroll.motion(self, event.position) if _band_action == BandHit.BODY and _band_drag_started(event.position) else event.position
 			_update_band_guide(point, event.shift_pressed, event.alt_pressed)
 			accept_event()
 		elif event is InputEventMouseMotion and _key_range_start >= 0.0:
@@ -1622,7 +1633,7 @@ class Timeline extends Control:
 			draw_line(Vector2(cursor, 0), Vector2(cursor, size.y), Color("#ad5252"), 1.0)
 		if band_row >= 0 and not _band_snap.is_empty():
 			_draw_marker_snap(font)
-		if show_edge_time and band_row >= 0 and _band_action != BandHit.BODY and absf(_band_point.x - _band_pointer) >= 2.0:
+		if show_edge_time and band_row >= 0 and _band_action != BandHit.BODY and _band_moved:
 			_draw_edge_time(font)
 		if show_edge_time:
 			_points.draw_time(self, font)
