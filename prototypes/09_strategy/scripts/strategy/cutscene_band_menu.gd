@@ -48,6 +48,9 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	_fill(popup, entries, enabled)
 	for i in popup.item_count:
 		var label := popup.get_item_text(i)
+		if track.get("locked", false):
+			popup.set_item_disabled(i, true)
+			continue
 		if SWITCHES.has(label):
 			var available: bool = not track.get("locked", false) and board._has_preview_anchor(track.kind)
 			popup.set_item_as_checkable(i, true)

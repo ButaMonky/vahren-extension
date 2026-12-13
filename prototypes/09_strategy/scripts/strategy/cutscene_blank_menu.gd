@@ -8,6 +8,8 @@ const MEDIA := "メディアオブジェクトを追加"
 const FILTER := "フィルタオブジェクトを追加"
 const OPTIONS := "オプション"
 const SWITCHES := {
+	"シングルクリックでオブジェクトをフォーカス(レイヤー)": "focus_on_click",
+	"オブジェクトのクリック時にレイヤーを選択": "select_layer_on_click",
 	"スクロールバーを上側に表示": "scrollbar_above",
 	"カーソルをフレーム範囲で表示": "frame_cursor_wide",
 	"中間点追加・分割を現在のフレームで行う": "point_at_playhead",
