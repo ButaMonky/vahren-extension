@@ -159,8 +159,9 @@ struct BattleCheckpoint {
 			io(v.add_kind, v.add_attr, v.add_pick, v.add_per);         // 当たったときの状態（#1894）
 			io(v.wait_time2, v.start_degree_type, v.random_space);    // 弾の出し方（#1902）
 			io(v.send_target, v.joint_skill);                         // 目標を渡す（#1905）
-			io(v.center_end, v.d360, v.start_degree_fix, v.start_degree_turnunit);
-			io(v.drop_degree2);                                       // 落ちる向きの乱数（#1919）                                 // 先の端から出す（#1915）
+			io(v.center_end, v.d360, v.start_degree_fix, v.start_degree_turnunit);   // 先の端から出す（#1915）
+			io(v.drop_degree2);                                       // 落ちる向きの乱数（#1919）
+			io(v.cutin);                                              // カットインの番号（#1923）
 		}
 	}
 	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }
