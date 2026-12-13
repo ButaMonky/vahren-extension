@@ -41,8 +41,12 @@ const OPTIONS := [
 
 
 static func open(hovered: Control, board: Variant) -> bool:
-	if hovered == board._preview_row.scrub:
-		_open_scrub(board)
+	var row: Control = board._preview_row
+	if hovered == row.volume.key:
+		row.volume.open_menu()
+		return true
+	if hovered == row.scrub or hovered == row.play:
+		_open_transport(board)
 		return true
 	var stage: Control = board._preview_stage
 	if hovered != stage and not stage.is_ancestor_of(hovered):
@@ -103,8 +107,8 @@ static func _switch(menu: PopupMenu, label: String, enabled: bool, action: Calla
 			action.call())
 
 
-# シーク部分にはパネル配置を追加しない。映像面と倍率の候補は共通。
-static func _open_scrub(board: Control) -> void:
+# シーク部分と再生ボタンにはパネル配置を追加しない。映像面と倍率の候補は共通。
+static func _open_transport(board: Control) -> void:
 	var menu := PopupMenu.new()
 	menu.name = &"StoryPanelMenu"
 	var line: Control = board._timeline
