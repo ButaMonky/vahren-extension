@@ -30,6 +30,7 @@ func _run() -> void:
 
 
 func _exercise(board: Board) -> void:
+	board._show_aux_bars(true)
 	var timeline: Control = board._timeline
 	var header := Vector2(10.0, timeline.HEADER + 0.5 * timeline.ROW)
 	_button(timeline, header, true, MOUSE_BUTTON_RIGHT)
@@ -38,8 +39,12 @@ func _exercise(board: Board) -> void:
 	if not _check_menu(menu):
 		return
 	await process_frame
-	var row: int = timeline.rows.find_custom(func(entry: Dictionary) -> bool:
-		return entry.track == 0 and entry.prop == "x")
+	var row := -1
+	for slot in range(timeline.rows.size()):
+		var entry: Dictionary = timeline.rows.at(slot)
+		if entry.track == 0 and entry.prop == "x":
+			row = slot
+			break
 	if not _check(row >= 0, "字幕の帯を開いてX座標のキー行を表示する"):
 		return
 	var y: float = timeline.HEADER + (row + 0.5) * timeline.ROW
