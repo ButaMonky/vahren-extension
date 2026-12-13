@@ -1888,7 +1888,8 @@ class Timeline extends Control:
 		if right <= left:
 			return
 		var middle := band.position.y + band.size.y * 0.5
-		var bottom := band.position.y + band.size.y * 0.75
+		# 帯の下端を含む最後の1/4を音声色に寄せる。半画素上の境界で赤が1行増えるのを防ぐ。
+		var bottom := band.position.y + band.size.y * 0.75 + 0.25
 		var ink := Color("b83020")
 		var clear := Color(ink, 0.0)
 		draw_polygon(PackedVector2Array([Vector2(left, middle), Vector2(right, middle),
@@ -2055,7 +2056,7 @@ class Timeline extends Control:
 			var font_size := 16
 			while font_size > 10 and font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > LABELS - 10:
 				font_size -= 1
-			draw_string(font, Vector2(5, top + row_height * 0.5 + 6), label, 0, LABELS - 10, font_size, label_color)
+			draw_string(font, Vector2(5, top + floorf(row_height * 0.5) + roundf(font_size / 3.0)), label, 0, LABELS - 10, font_size, label_color)
 		for ref: Array in workbench._key_selection:
 			var slot: Array = tracks_by_id.get(ref[0], [])
 			if not slot.is_empty():
@@ -2080,7 +2081,8 @@ class Timeline extends Control:
 				caption += "  ·  "
 			caption += wave.message
 		if not caption.is_empty():
-			draw_string(font, Vector2(label_x + 4, band.position.y - BAND_TOP + row_height * 0.5 + 5),
+			# 段の上の余白を含めず、帯の中心から文字のベースラインを決める。
+			draw_string(font, Vector2(label_x + 4, floorf(band.get_center().y) + 6),
 				caption, HORIZONTAL_ALIGNMENT_LEFT, shown.end.x - label_x - 6, 16, Color.WHITE)
 
 
