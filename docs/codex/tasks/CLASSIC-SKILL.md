@@ -125,7 +125,7 @@ next_interval があり 経過 % next_interval == 0 → 次の部品を出す
 公開の説明（skill 構造体の func=status、リーダースキル・アシストスキル）を元にする。分からない所は「仮」。
 - **データの形（仮）**：原作では兵種の技の一覧に func=status の技を並べる。Ex では兵種（または部隊の隊長の `leader_classic_status`）の欄 `classic_status` に、その技の欄（`type`・`attr`・`add2`・`time`・`direct`・`yorozu`）を辞書で並べる。変換の道具が原作の技をここへ写す。弾を出す技（`classic` の部品）とは分ける。
 - `type`：0＝リーダー（部下に効く、既定）、1＝個人（自分だけ）、2＝部隊（隊長のときの自分と部下）、3＝アシスト（自分の隊長に効く）。
-- `attr` と `add2`：上げる能力。hp・mp・attack・defense・magic・magdef・speed（新方式では行動の速さ）・dext・move（移動の速さ）・hprec・mprec は `time` %（125 なら 125%）、`direct` が on なら `time` を足す。状態・属性の耐性（poi・para・ill・conf・sil・stone・fear・ユーザー属性）と summon_max は `time` を足す（耐性は 100 なら 10、−100 なら 0、0〜10 に収める）。`yorozu`（`能力*値` の並び）に書いた能力はその値を使う。
+- `attr` と `add2`：上げる能力。hp・mp・attack・defense・magic・magdef・speed（新方式では行動の速さ）・dext・move（移動の速さ）・hprec・mprec は `time` % 上げる（10 なら 110%、−100 なら 0。下は 0 まで。公開の説明は「125 なら 125%」だが、作者のデータの 79 個の技のうち 74 個が 100 以下で、上げる % と読まないと能力が下がるので、こちらにした。仮）。`direct` が on なら `time` を足す。状態・属性の耐性（poi・para・ill・conf・sil・stone・fear・ユーザー属性）と summon_max は `time` を足す（耐性は 100 なら 10、−100 なら 0、0〜10 に収める）。`yorozu`（`能力*値` の並び）に書いた能力はその値を使う。
 - 効く時：戦闘の始めに、効く人の兵種の値を変えた写しの型を作る。戦闘中は変わらない（隊長が倒れても残る。仮）。部品が2つ以上なら、% は掛け合わせ、足す数は足し合わせる（仮）。
 - まだ入れていないもの：`training`・`movetype`（と `add`）、`value`（作者のデータで多く使われているが、意味が公開の説明に無い）、旧方式の作品の mp・magic などの欄、戦闘中の召喚で出たユニット。
 

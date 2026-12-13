@@ -5,7 +5,8 @@
 
 ## したこと
 - 新しい部品 `scripts/classic_status.gd`：原作の func=status の技（リーダー・個人・部隊・アシスト）の欄を読み、兵種の値を変えた写しを返す。
-  - 能力（hp・mp・attack・defense・magic・magdef・speed・dext・move・hprec・mprec）は `time` %、`direct` なら足す数。
+  - 能力（hp・mp・attack・defense・magic・magdef・speed・dext・move・hprec・mprec）は `time` % 上げる（10 なら 110%、−100 なら 0）、`direct` なら足す数。
+    - 公開の説明は「125 なら 125%」だが、作者のデータの書き方（ほとんどが 100 以下・負の値もある）に合わせて「上げる %」と読む（仮。指摘を受けて直した）。
   - 状態・属性の耐性と summon_max は足す数（耐性は 100 で 10、−100 で 0）。`add2` で複数、`yorozu` で能力ごとの値。
 - `scripts/battle_sim.gd`：戦闘の始めに、隊長には「自分の個人・部隊の部品＋部下のアシストの部品」、部下には「隊長のリーダー・部隊の部品＋自分の個人の部品」を当てた型を作る。同じ組は1つの型を分け合う。
 - C++ と途中保存は変えていない（型は戦闘の始めに作るので、途中保存の版も上げない）。

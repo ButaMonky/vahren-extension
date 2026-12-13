@@ -47,7 +47,7 @@ func _shape() -> void:
 	var lua := Classic.lua_text({"entry": "a", "parts": {"a": {"func": "missile", "yorozu": "thm*30"}}}, "y")
 	_check(lua.contains("yorozu = \"thm*30\""), "Lua で書くとにも出る")
 	_check(is_equal_approx(Status.apply({"atk": 10.0, "magic": 10.0}, [{"attr": "attack", "add2": "magic", "time": 200,
-		"yorozu": "magic*300"}]).magic, 30.0), "能力を上げる技では能力ごとの値（#1584 と同じ読み方）")
+		"yorozu": "magic*200"}]).magic, 30.0), "能力を上げる技では能力ごとの値（#1584 と同じ読み方）")
 
 
 static func skill_with(part: Dictionary) -> Dictionary:
