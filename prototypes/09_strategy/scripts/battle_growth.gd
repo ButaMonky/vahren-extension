@@ -152,7 +152,11 @@ func count_events(ev: PackedFloat32Array, sim) -> Array:
 			if earner >= 0 and dmg > 0.0 and living_target:
 				var ratio := clampf(float(_level_for(b, sim)) / float(level_of(earner)),
 					float(rules.get("exp_level_ratio_min", 0.5)), float(rules.get("exp_level_ratio_max", 2.0)))
-				_gain(earner, dmg * float(rules.get("exp_hit", 1.0)) * ratio, "hit", earner != a, raised)
+				# 原作式の技の exp_per（#1985）：flags の 256 倍の桁が 倍率％＋1（0 なら書いていない）。
+				var per := (int(ev[k + 3]) >> 8) - 1
+				var scale := 1.0 if per < 0 else float(per) / 100.0
+				if scale > 0.0:
+					_gain(earner, dmg * float(rules.get("exp_hit", 1.0)) * ratio * scale, "hit", earner != a, raised)
 			# 受けて耐えた分は、この刻みの後も生きている者にだけ入る。
 			var taker := owner_of(b, sim.summon_sources)
 			if taker >= 0 and dmg > 0.0 and sim.alive[b] == 1:

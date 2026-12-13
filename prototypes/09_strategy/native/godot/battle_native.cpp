@@ -1992,7 +1992,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.sound = whole("sound", -1, -1, 65535);   // 効果音の番号（#1776）
 	p.msg = whole("msg", -1, -1, 65535);       // 台詞の番号（#1805）
 	p.cutin = whole("cutin", -1, -1, 65535);   // カットインの番号（#1923）
-	p.flash_hit = flag("flash_hit");   // 当たった相手の所の光（#1983）
+	p.flash_hit = flag("flash_hit");
+	p.exp_per = whole("exp_per", -1, -1, 10000);   // 当てたときの経験値の倍率 %（#1985）   // 当たった相手の所の光（#1983）
 	p.summon_level = (float)std::clamp((double)d.get("summon_level", 0.0), 0.0, 100000.0);
 	if (d.has("summon_list")) {
 		const PackedInt32Array list = d["summon_list"];
