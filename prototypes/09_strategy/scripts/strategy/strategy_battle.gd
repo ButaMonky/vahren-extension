@@ -213,6 +213,10 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 	var pending: Array = []
 	if timed_out:
 		res["timeout"] = true
+		# 相打ち（両軍が同じ刻みに全滅）の印（#1791）。勝敗・時間切れの扱いはそのままで、戦略画面の文言を分けるためだけに使う。
+		#   相打ちのときだけ書く（無ければ相打ちではない）。おまかせ戦闘（run_auto）もここを通る。
+		if BattleTime.is_mutual_destruction(sim.winner, sim.alive_count(0), sim.alive_count(1)):
+			res["mutual"] = true
 	# 元の出撃枠だけを集計する。召喚や地図の物に、戦略上の持ち主は割り当てない。
 	for slot in mini(owners.size(), sim.stage_squad_ids.size()):
 		var s: int = sim.stage_squad_ids[slot]
