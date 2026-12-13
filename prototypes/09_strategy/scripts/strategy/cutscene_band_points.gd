@@ -12,6 +12,10 @@ var _x := 0.0
 var _at := 0.0
 var _preview := 0.0
 var _strip_drag := false
+var _left := false
+var _requested := 0.0
+var _draft: Dictionary = {}
+var _top := 0.0
 
 
 static func inside(track: Dictionary, at: float) -> bool:
@@ -59,7 +63,10 @@ static func edit(board: Control, track: Dictionary, at: float, remove: bool) -> 
 func draw(line: Control, track: Dictionary, top: float) -> void:
 	var offsets: Array = track.get("midpoints", [])
 	for i in offsets.size():
-		var active := i == _index and is_same(track, _track)
+		var active := i == _index and is_same(track, shown(_track))
+		if active:
+			_top = top
+			line.draw_rect(Rect2(roundf(line.pixel(_preview)), top + 5, 2, line.row_height - 6), Color.WHITE)
 		var at := _preview if active else Cuts.key_origin(track) + float(offsets[i])
 		if not inside(track, at):
 			continue
@@ -78,12 +85,13 @@ func cancel() -> void:
 	_index = -1
 	_strip_drag = false
 	_track = {}
+	_draft = {}
 
 
 func hit_track(line: Control, point: Vector2) -> int:
 	var row: Dictionary = line._row_data(point)
 	if row.is_empty() or row.prop != "" or point.x < line.LABELS \
-			or fposmod(point.y - line.HEADER, line.row_height) > 8.0:
+			or fposmod(point.y - line.HEADER, line.row_height) >= line.row_height - 1:
 		return -1
 	for member: int in row.members:
 		var track: Dictionary = line.workbench.shot.tracks[member]
@@ -119,6 +127,12 @@ func _begin(line: Control, track: Dictionary, index: int, x: float) -> void:
 	_last_x = x
 	_at = Cuts.key_origin(track) + float(track.midpoints[index])
 	_preview = _at
+	_requested = _at
+	var center: float = line.pixel(_at)
+	if _strip_drag:
+		var panel: Control = line.workbench._inspector
+		center = 6.0 + panel._time_width() * (_at - panel.start) / panel.duration
+	_left = x < roundf(center)
 	line.queue_redraw()
 	line.workbench._inspector.strip.queue_redraw()
 
@@ -148,30 +162,39 @@ func handle_strip(panel: Control, event: InputEvent) -> bool:
 
 func _drag(line: Control, event: InputEvent, seconds_per_pixel: float) -> bool:
 	var board: Control = line.workbench
-	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+	if not is_same(board._current(), _track) or _track.get("locked", false):
 		cancel()
-	elif event is InputEventKey and event.pressed and event.get_modifiers_mask() == 0:
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		cancel()
+	elif event is InputEventKey and event.keycode == KEY_SHIFT:
+		_plan(line, event.pressed)
+	elif event is InputEventKey and event.pressed and not event.alt_pressed and not event.is_command_or_control_pressed():
 		if event.keycode in [KEY_LEFT, KEY_RIGHT]:
-			_preview += (1.0 if event.keycode == KEY_RIGHT else -1.0) / line.FPS
-			_limit(line.FPS)
-		elif event.keycode == KEY_S and not event.echo and is_same(board._current(), _track):
-			var index := _index
+			_requested = _preview + (1.0 if event.keycode == KEY_RIGHT else -1.0) / line.FPS
+			_plan(line, event.shift_pressed)
+		elif event.keycode == KEY_S and not event.echo:
 			var at := _preview
+			var draft := _draft
 			cancel()
-			board._split_current_track(at, index)
+			board._split_current_track(at, draft)
 	elif event is InputEventMouseMotion or (event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
 		var delta: float = event.position.x - _x
 		if event.position.x != _last_x:
 			_last_x = event.position.x
 			var target: float = _at + delta * seconds_per_pixel if _strip_drag else line.time_at(line.pixel(_at) + delta)
-			_preview = _at if absf(delta) < 2 else roundf(target * line.FPS) / line.FPS
-		_limit(line.FPS)
+			_requested = _at if absf(delta) < 2 else roundf(target * line.FPS) / line.FPS
+		_plan(line, event.shift_pressed)
 		if event is InputEventMouseButton:
-			var member := Keys.track_index(board.shot, _track.id)
-			if member >= 0 and is_same(board.shot.tracks[member], _track) and not _track.get("locked", false) and absf(_preview - _at) > EPS:
+			if absf(_preview - _at) > EPS:
 				var before: Dictionary = board._edit_view()
-				_track.midpoints[_index] = _preview - Cuts.key_origin(_track)
+				var resized: bool = _draft.start != _track.start or _draft.end != _track.end
+				if resized:
+					board.shot.tracks[board.selected] = _draft
+				else:
+					_track.midpoints = _draft.midpoints
 				cancel()
+				if resized:
+					board._rebuild()
 				board._changed("中間点を移動", before)
 			else:
 				cancel()
@@ -180,7 +203,14 @@ func _drag(line: Control, event: InputEvent, seconds_per_pixel: float) -> bool:
 	return true
 
 
-func _limit(fps: float) -> void:
+func shown(track: Dictionary) -> Dictionary:
+	return _draft if is_same(track, _track) and not _draft.is_empty() else track
+
+
+# つかんだ側の端と中間点は同じ量だけ動かし、反対側は絶対時刻を保つ。
+func _plan(line: Control, linked: bool) -> void:
+	var board: Control = line.workbench
+	var fps: float = line.FPS
 	var origin := Cuts.key_origin(_track)
 	var offsets: Array = _track.midpoints
 	var low := float(_track.start)
@@ -189,15 +219,48 @@ func _limit(fps: float) -> void:
 		low = maxf(low, origin + float(offsets[_index - 1]))
 	if _index + 1 < offsets.size():
 		high = minf(high, origin + float(offsets[_index + 1]))
-	_preview = clampf(_preview, minf(_at, (floorf(low * fps + EPS) + 1) / fps),
-		maxf(_at, (ceilf(high * fps - EPS) - 1) / fps))
+	var first := minf(_at, (floorf(low * fps + EPS) + 1) / fps)
+	var last := maxf(_at, (ceilf(high * fps - EPS) - 1) / fps)
+	_draft = _track.duplicate()
+	_draft.midpoints = offsets.duplicate()
+	if not linked:
+		_preview = clampf(_requested, first, last)
+		_draft.midpoints[_index] = _preview - origin
+		return
+	var edge := "start" if _left else "end"
+	var anchor := float(_track[edge])
+	var amount := minf(_requested, last) - _at if _left else maxf(_requested, first) - _at
+	var plan: Dictionary = board._aligned_edge_plan(_track, _left, anchor + amount, {board.selected: _left})
+	var position := float(plan.guide[0 if _left else 1])
+	var shift := position - anchor
+	_preview = _at + shift
+	if absf(shift) <= EPS:
+		return
+	board._apply_track_edge(_draft, edge, position)
+	# 開始を変えた場合は素材の時間原点も移るため、後方の点を逆向きに補正する。
+	for i in range(_index + 1 if _left else _index, offsets.size()):
+		_draft.midpoints[i] += -shift if _left else shift
 
 
-func visible_times(track: Dictionary) -> Array[float]:
+func draw_time(line: Control, font: Font) -> void:
+	if not dragging() or _strip_drag or absf(_preview - _at) <= EPS:
+		return
+	var note := "%s (%s)" % [line._stamp(_preview), line._stamp(_preview - float(_draft.start)).trim_prefix("00:")]
+	var width := font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12
+	var x := clampf(line.pixel(_preview), line.LABELS, maxf(line.LABELS, line.size.x - width))
+	var y: float = _top + line.row_height - line._scroll_y()
+	if y + 22 > line.get_parent_control().size.y:
+		y = maxf(line.HEADER, y - line.row_height - 22)
+	line.draw_rect(Rect2(x, y, width, 22), Color("fafafa"))
+	line.draw_string(font, Vector2(x + 6, y + 16), note, HORIZONTAL_ALIGNMENT_LEFT, width - 10, 13, Color("202020"))
+
+
+func visible_times(source: Dictionary) -> Array[float]:
+	var track := shown(source)
 	var result: Array[float] = []
 	var offsets: Array = track.get("midpoints", [])
 	for i in offsets.size():
-		var at := _preview if i == _index and is_same(track, _track) else Cuts.key_origin(track) + float(offsets[i])
+		var at := Cuts.key_origin(track) + float(offsets[i])
 		if inside(track, at):
 			result.append(at)
 	return result

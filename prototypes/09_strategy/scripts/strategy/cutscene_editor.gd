@@ -1592,6 +1592,8 @@ class Timeline extends Control:
 			_draw_marker_snap(font)
 		if show_edge_time and band_row >= 0 and _band_action != BandHit.BODY and absf(_band_point.x - _band_pointer) >= 2.0:
 			_draw_edge_time(font)
+		if show_edge_time:
+			_points.draw_time(self, font)
 		draw_set_transform(Vector2.ZERO)
 
 
@@ -1741,6 +1743,7 @@ class Timeline extends Control:
 					ink = Color("#ffd283") if state == "単独" else Color("#77838a")
 				if not _band_id.is_empty() and _edge_preview.has(i):
 					track = _edge_preview[i]
+				track = _points.shown(track)
 				var band := _band_rect(track, top)
 				if band.end.x > LABELS and band.position.x < size.x:
 					if track.kind == "audio":
@@ -1783,7 +1786,7 @@ class Timeline extends Control:
 			var item := rows.at(row)
 			if not String(item.prop).is_empty():
 				var shown_track: Dictionary = tracks[item.track] if _band_id.is_empty() else _edge_preview.get(item.track, tracks[item.track])
-				_draw_channel_row(font, shown_track, item.prop, HEADER + row * row_height,
+				_draw_channel_row(font, _points.shown(shown_track), item.prop, HEADER + row * row_height,
 					item.track == workbench.selected and item.prop == workbench.channel)
 		for ref: Array in workbench._key_selection:
 			var slot: Array = tracks_by_id.get(ref[0], [])
@@ -3943,7 +3946,7 @@ func _remove_track_at(index: int) -> void:
 
 
 # 元の場面辞書は開いている作品と共有したまま、分割した帯だけを保存する。
-func _split_current_track(at := -1.0, point := -1) -> void:
+func _split_current_track(at := -1.0, point_preview := {}) -> void:
 	var track := _current()
 	if at < 0.0:
 		if _track_split.disabled:
@@ -3951,11 +3954,12 @@ func _split_current_track(at := -1.0, point := -1) -> void:
 		at = time
 	if track.is_empty() or track.get("locked", false):
 		return
-	var result := Cuts.split_track(shot, selected, at, _id(String(track.kind)))
-	# 押下中に調整した点を分割位置へ移す。元データを変えず分割と一緒に履歴へ入れる。
-	if point >= 0 and result.problem.is_empty():
-		for side in [selected, selected + 1]:
-			result.shot.tracks[side].midpoints[point] = at - Cuts.key_origin(track)
+	var source := shot
+	if not point_preview.is_empty():
+		source = shot.duplicate()
+		source.tracks = shot.tracks.duplicate()
+		source.tracks[selected] = point_preview
+	var result := Cuts.split_track(source, selected, at, _id(String(track.kind)))
 	var problem: String = result.problem
 	if problem.is_empty():
 		problem = Composition.replacement_problem(result.shot, _project, _origin)
