@@ -1881,14 +1881,36 @@ class Timeline extends Control:
 			Vector2(right, band.end.y), Vector2(left, band.end.y)]), PackedColorArray([first, last, last, first]))
 
 
-	static func _band_color(kind: String) -> Color:
-		if kind in ControlRanges.KINDS:
-			return CONTROL
-		match kind:
-			"audio": return AUDIO
-			"camera", Cuts.CAMERA_SHAKE: return CONTROL
-			"effect", Cuts.REGION_GRAYSCALE, Cuts.REGION_GLOW, Cuts.REGION_DISTORTION: return FILTER
-		return VIDEO
+	# シーンは上を映像色、下を音声色にする。標準の26pxでは中央から7pxで移行。
+	func _scene_audio_color(band: Rect2) -> void:
+		var left := maxf(LABELS, band.position.x)
+		var right := minf(size.x, band.end.x)
+		if right <= left:
+			return
+		var middle := band.position.y + band.size.y * 0.5
+		var bottom := band.position.y + band.size.y * 0.75
+		var ink := Color("b83020")
+		var clear := Color(ink, 0.0)
+		draw_polygon(PackedVector2Array([Vector2(left, middle), Vector2(right, middle),
+			Vector2(right, bottom), Vector2(left, bottom)]), PackedColorArray([clear, clear, ink, ink]))
+		draw_rect(Rect2(left, bottom, right - left, band.end.y - bottom), ink)
+
+
+	# 一覧の表示フィルターと帯の配色は同じ種類を参照する。
+	func object_category(kind: String) -> int:
+		if kind in ControlRanges.KINDS or kind in ["camera", Cuts.CAMERA_SHAKE]:
+			return 2
+		if kind in ["effect", Cuts.REGION_GRAYSCALE, Cuts.REGION_GLOW, Cuts.REGION_DISTORTION]:
+			return 1
+		return 0
+
+
+	# 制御・フィルタ以外のメディアは映像と音声を色で分ける。
+	func _band_color(kind: String) -> Color:
+		match object_category(kind):
+			2: return CONTROL
+			1: return FILTER
+		return AUDIO if kind == "audio" else VIDEO
 
 
 	# 選択とは別に、ポインターが乗っている帯だけに白い枠を重ねる。
@@ -2002,6 +2024,8 @@ class Timeline extends Control:
 						_draw_audio_band(font, track, band, ink)
 					else:
 						_fill_band(band, ink)
+						if track.kind == Cuts.COMPOSITION and ink == VIDEO:
+							_scene_audio_color(band)
 					var shown := band.intersection(Rect2(LABELS, top, size.x - LABELS, row_height))
 					if shown.size.x > 18.0:
 						_draw_band_name(font, track, band, shown)
@@ -4367,11 +4391,33 @@ func _layer_menu_action(id: int, layer: int) -> void:
 const ObjectCaption := preload("cutscene_object_caption.gd")
 
 
-# 一覧の種別説明は帯には付けず、試聴状態の表示は残す。
-func _band_caption(track: Dictionary) -> String:
+# 帯と一覧の自動名。内部IDや種別の接頭辞は付けず、参照候補の識別名は維持する。
+func _object_label(track: Dictionary) -> String:
 	var title := ObjectCaption.caption(track)
-	if title.is_empty():
-		return _preview_track_label(track)
+	if not title.is_empty():
+		return title
+	title = String(track.get("title", "")).get_slice("\n", 0).strip_edges()
+	if not title.is_empty():
+		return title
+	match track.kind:
+		Cuts.COMPOSITION:
+			if track.get("shot_ref") is Dictionary:
+				return _composition_label(track)
+			var scene := String(track.get("shot", {}).get("scene_name", "")).strip_edges()
+			return scene if not scene.is_empty() else "シーン"
+		Cuts.FRAME_CLIP:
+			return track.get("frame_clip", {}).get("name", Cuts.KINDS[track.kind])
+		"audio", "background", "portrait":
+			var file := String(track.get("source", "")).get_file()
+			if not file.is_empty():
+				return file
+			return "音声ファイル" if track.kind == "audio" else "画像ファイル"
+	return Cuts.KINDS[track.kind]
+
+
+# 一覧には表示チェックがあるので、試聴状態の接頭辞は帯だけに付ける。
+func _band_caption(track: Dictionary) -> String:
+	var title := _object_label(track)
 	var state := _preview_state(track)
 	return title if state.is_empty() else "［%s］%s" % [state, title]
 
