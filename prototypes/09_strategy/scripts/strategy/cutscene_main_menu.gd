@@ -13,6 +13,7 @@ const SHOW_OTHERS := "現在以外のレイヤーを表示/非表示"
 const INSERT_LAYER := "現在のレイヤーの上に挿入"
 const DUPLICATE_LAYER := "現在のレイヤーを複製"
 const DELETE_LAYER := "現在のレイヤーを削除"
+const BandPoints := preload("cutscene_band_points.gd")
 const BlankMenu := preload("cutscene_blank_menu.gd")
 const AUX_BARS := "補助操作バーを表示"
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
@@ -70,6 +71,8 @@ func setup(editor: Control) -> void:
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
 		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
 	}
+	for label: String in BandPoints.COMMANDS:
+		actions[label] = BandPoints.activate.bind(board, label)
 	for label: String in RangeCut.COMMANDS:
 		actions[label] = RangeCut.apply.bind(board, label)
 	for label: String in Alignment.COMMANDS:
@@ -157,6 +160,8 @@ func _available(command: String) -> bool:
 		return false
 	if command == ANCHOR_LOCK or SWITCHES.has(command):
 		return board._has_preview_anchor(board._current().get("kind", ""))
+	if BandPoints.COMMANDS.has(command):
+		return BandPoints.available(board, command)
 	if command == RangeCut.EXTRACT:
 		return RangeCut.available(board) and not board._command_band_ids(false).is_empty()
 	if RangeCut.COMMANDS.has(command):

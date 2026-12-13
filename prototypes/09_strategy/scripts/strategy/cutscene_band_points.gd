@@ -3,6 +3,10 @@ extends RefCounted
 
 const Cuts := preload("cutscene_sample.gd")
 const Keys := preload("cutscene_key_tools.gd")
+const COMMANDS := {
+	"前のセクションに移動": -1, "次のセクションに移動": 1,
+	"オブジェクトの中間点を追加": 0, "オブジェクトの中間点を削除": 2,
+}
 const HIT := 6.0
 const EPS := 0.000001
 var _track: Dictionary = {}
@@ -16,6 +20,63 @@ var _left := false
 var _requested := 0.0
 var _draft: Dictionary = {}
 var _top := 0.0
+
+
+# 編集メニューはマウスの当たり幅を使わず、表示フレームで判定する。
+static func _frame(at: float, fps: float) -> int:
+	return floori(at * fps + EPS)
+
+
+static func _sections(track: Dictionary, fps: float) -> Array[int]:
+	var first := _frame(track.start, fps)
+	var last := maxi(first, ceili(float(track.end) * fps - EPS) - 1)
+	var frames: Array[int] = [first]
+	for offset: float in track.get("midpoints", []):
+		var frame := _frame(Cuts.key_origin(track) + offset, fps)
+		if frame > frames.back() and frame < last:
+			frames.append(frame)
+	frames.append(last)
+	return frames
+
+
+static func _point_time(track: Dictionary, frame: int, fps: float) -> float:
+	for offset: float in track.get("midpoints", []):
+		var at := Cuts.key_origin(track) + offset
+		if inside(track, at) and _frame(at, fps) == frame:
+			return at
+	return -1.0
+
+
+static func available(board: Control, command: String) -> bool:
+	var track: Dictionary = board._current()
+	if track.is_empty():
+		return false
+	if absi(COMMANDS[command]) == 1:
+		return true
+	var fps: float = board._timeline.FPS
+	var frame := _frame(board.time, fps)
+	if track.get("locked", false) or frame <= _frame(track.start, fps) or frame >= ceili(float(track.end) * fps - EPS) - 1:
+		return false
+	return (_point_time(track, frame, fps) >= 0.0) == (COMMANDS[command] == 2)
+
+
+static func activate(board: Control, command: String) -> void:
+	var track: Dictionary = board._current()
+	var fps: float = board._timeline.FPS
+	var frame := _frame(board.time, fps)
+	var direction: int = COMMANDS[command]
+	if absi(direction) == 1:
+		var frames := _sections(track, fps)
+		if direction < 0:
+			frames.reverse()
+		for target in frames:
+			if (target - frame) * direction > 0:
+				board.pause()
+				board.seek(target / fps)
+				return
+		return
+	var remove := direction == 2
+	edit(board, track, _point_time(track, frame, fps) if remove else frame / fps, remove)
 
 
 static func inside(track: Dictionary, at: float) -> bool:
