@@ -265,23 +265,31 @@ int ClassicRunner::follow(const ClassicBook &book, int part, int skill, int owne
 	from.pos = at;
 	from.dir = dir.length_sq() > 1e-6f ? dir.normalized() : Vec2(1, 0);
 	const size_t before = shots.size() + pending.size();
-	spawn_next(book, from, at, world);
+	spawn_next(book, from, at, world, target);   // Lua から渡した目標はそのまま使う
 	return (int)(shots.size() + pending.size() - before);
 }
 
-void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world) {
+void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim) {
 	const ClassicPart &part = book.parts[from.part];
-	const Vec2 aim = at + from.dir;
+	// 目標を渡すか（#1905、原作 0x54DF96）：次の部品の homing が 0 でない、または今の部品の send_target・joint_skill が on なら
+	// 今の目標を渡し、その目標の方へ向ける（いなければ今の進む向き）。そうでなければ目標は当たった相手（無ければ無し）で、向きは今の進む向き。
+	auto launch = [&](int pick) {
+		const bool pass = book.parts[pick].homing != 0.0f || part.send_target || part.joint_skill;
+		const int target = pass ? from.target : victim;
+		Vec2 aim = at + from.dir;
+		if (pass && target >= 0 && world.unit_alive(target)) {
+			const Vec2 to = world.unit_center_px(target);
+			if ((to - at).length_sq() > 1e-6f) aim = to;
+		}
+		spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, at, aim, target, 0.0f, 0, world);
+	};
 	for (int list = CLASSIC_NEXT; list <= CLASSIC_NEXT4; list++) {
 		const std::vector<int> &names = part.next[list];
 		if (names.empty()) continue;
 		if (part.next_order) {
-			const int pick = names[from.order_cursor % (int)names.size()];
-			spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, at, aim, from.target, 0.0f, 0, world);
+			launch(names[from.order_cursor % (int)names.size()]);
 		} else {
-			for (int pick : names) {
-				spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, at, aim, from.target, 0.0f, 0, world);
-			}
+			for (int pick : names) launch(pick);
 		}
 	}
 	if (part.next_order) from.order_cursor++;
@@ -305,7 +313,7 @@ void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, Cla
 		// 1回の当たり（原作 0x54DAE0）。bom は範囲の全員にこれを行う。
 		if (part.damage >= 0 && part.has_str) strike(book, shot, part, victim, world);
 		if (part.next_interval == 0 && !part.next_first && !part.next_last) {
-			spawn_next(book, shot, world.unit_alive(victim) ? world.unit_center_px(victim) : shot.pos, world);
+			spawn_next(book, shot, world.unit_alive(victim) ? world.unit_center_px(victim) : shot.pos, world, victim);
 		}
 	}
 	// onehit、または hard 0（貫かない）なら終わり。next_last は「終わるとき」なので、当たって消えるときも出す。
@@ -523,7 +531,7 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		if (part.func == CLASSIC_SWORD && !shot.plain) {
 			if (shot.target >= 0 && world.unit_alive(shot.target)) {
 				if (part.damage >= 0 && part.has_str) strike(book, shot, part, shot.target, world);
-				spawn_next(book, shot, world.unit_alive(shot.target) ? world.unit_center_px(shot.target) : shot.pos, world);
+				spawn_next(book, shot, world.unit_alive(shot.target) ? world.unit_center_px(shot.target) : shot.pos, world, shot.target);
 			}
 			shot.done = true;
 			continue;
