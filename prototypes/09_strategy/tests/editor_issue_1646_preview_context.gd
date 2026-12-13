@@ -1,0 +1,163 @@
+extends "res://tests/editor_issue_1642_preview_zoom.gd"
+
+
+func _open(win: Window, at: Vector2) -> PopupMenu:
+	var hover := InputEventMouseMotion.new()
+	hover.position = at
+	win.push_input(hover, true)
+	for down in [true,false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_RIGHT
+		click.position = at
+		click.pressed = down
+		win.push_input(click, true)
+	await _settle()
+	return win.find_child("StoryPanelMenu", true, false) as PopupMenu
+
+
+# メニューの行中央に移動し、実際にフォーカスされた項目を左クリックする。
+func _pick_zoom(menu: PopupMenu, zoom: PopupMenu) -> void:
+	var win := menu.get_parent().get_window()
+	var input := win if win.gui_embed_subwindows else menu
+	var hover := InputEventMouseMotion.new()
+	hover.position = Vector2(menu.size.x * 0.5, 11.5 * 35)
+	if input == win:
+		hover.position += Vector2(menu.position)
+	hover.global_position = hover.position
+	hover.relative = Vector2(12,4)
+	hover.velocity = Vector2(400,100)
+	input.push_input(hover,true)
+	await create_timer(0.35).timeout
+	await _settle()
+	_check(zoom.visible,"倍率一覧が展開する")
+	if not zoom.visible:
+		return
+	var pointed: Array[int] = []
+	zoom.id_focused.connect(func(id: int): pointed.append(id))
+	var move := InputEventMouseMotion.new()
+	move.position = Vector2(zoom.size.x * 0.5, zoom.size.y * 4.5 / 8.0)
+	move.relative = Vector2.DOWN * 5
+	input = win if win.gui_embed_subwindows else zoom
+	if input == win:
+		move.position += Vector2(zoom.position)
+	move.position.x -= 30
+	for step in 6:
+		move.position.x += 5
+		move.relative = Vector2.RIGHT * 5
+		move.velocity = Vector2.RIGHT * 300
+		move.global_position = move.position
+		input.push_input(move,true)
+		await process_frame
+	await _settle()
+	print("hover ",pointed, " focus ",zoom.get_focused_item(), " size ", zoom.size)
+	_check(200 in pointed or zoom.get_focused_item()==_index(zoom,"200%"),"200%を指す")
+	for down in [true,false]:
+		var click := InputEventMouseButton.new()
+		click.position = move.position
+		click.pressed = down
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.global_position = move.position
+		input.push_input(click,true)
+	await _settle()
+
+
+func _run() -> void:
+	root.mode = Window.MODE_WINDOWED
+	var fit := root.get_node("ScreenFit")
+	if root.size_changed.is_connected(fit.fit):
+		root.size_changed.disconnect(fit.fit)
+	for extent in [Vector2i(1920,1080), Vector2i(1366,768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		await _settle()
+		var board := Board.new()
+		root.add_child(board)
+		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var circle := Image.create(100,100,false,Image.FORMAT_RGBA8)
+		for y in 100:
+			for x in 100:
+				if Vector2(x,y).distance_to(Vector2(50,50)) < 50:
+					circle.set_pixel(x,y,Color.WHITE)
+		var file := ProjectSettings.globalize_path("user://context-circle.png")
+		_check(circle.save_png(file)==OK,"白円素材")
+		board.edit_shot({"duration":8.0,"tracks":[{"kind":"portrait","id":"circle","source":file,"start":0.0,"end":8.0,
+			"properties":{"x":960.0,"y":690.0,"scale":3.0}}]})
+		board.select_track(0)
+		board.seek(1.0)
+		var guide := board._object_guide
+		var original := board.shot.duplicate(true)
+		var bar := board.find_child("StoryMainMenu",true,false)
+		var view := (bar.get_child(2) as MenuButton).get_popup()
+		for separate in [false,true]:
+			if separate:
+				board._panel_layout._detach("preview")
+				await _settle()
+				guide.get_window().size = Vector2i(1100,700)
+			board._set_preview_percent(50)
+			await _settle()
+			var win := guide.get_window()
+			_check(guide.hit_test(guide.size*0.5).has("circle"),"白円上の位置")
+			var menu := await _open(win,guide.get_global_rect().get_center())
+			if not menu or not menu.visible or _index(menu,"拡大表示") < 0:
+				_check(false,"映像面から右クリック")
+				if menu:
+					menu.hide()
+				continue
+			var capture := OS.get_environment("VAHREN_BAND_CAPTURE")
+			if capture and not separate and extent.x == 1920:
+				menu.get_texture().get_image().save_png(capture)
+			var rows := PackedStringArray()
+			for i in menu.item_count:
+				if not menu.is_item_separator(i):
+					rows.append(menu.get_item_text(i))
+			_check(rows.size()==14 and rows[0]=="貼り付け" and rows[10]=="再生速度" and rows[13]=="ウィンドウ配置","14項目と配置の順序")
+			_check(menu.get_item_submenu_node(_index(menu,"再生速度")).item_count==7,"速度7項目")
+			var zoom := menu.get_item_submenu_node(_index(menu,"拡大表示"))
+			zoom.about_to_popup.emit()
+			_check(zoom.item_count==8 and zoom.is_item_checked(_index(zoom,"50%")),"50%を選択中")
+			zoom.id_pressed.emit(100)
+			var lens := board._preview_row.lens.menu
+			lens.about_to_popup.emit()
+			_check(board._canvas.editor_percent==100 and lens.is_item_checked(_index(lens,"100%")),"虫眼鏡にも反映")
+			var options := menu.get_item_submenu_node(_index(menu,"オプション"))
+			_check(options.item_count==14,"オプション14項目")
+			var snap := board.find_child("StoryObjectGuideSnap",true,false) as BaseButton
+			var initial := snap.button_pressed
+			_choose(options,"オブジェクトのスナップ(プレビュー)")
+			_check(snap.button_pressed != initial and guide.snap_enabled == snap.button_pressed,"補助バーの吸着も同期")
+			_choose(options,"オブジェクトの中心点を表示")
+			_check(guide.show_center==separate,"中心点切替")
+			_choose(menu,"回転アンカーの表示")
+			view.about_to_popup.emit()
+			_check(not view.is_item_checked(_index(view,"回転アンカーの表示")) and not guide.show_rotation,"上部の回転表示を解除")
+			_choose(view,"回転アンカーの表示")
+			_check(guide.show_rotation,"上部から再表示")
+			var meter := board._status.meter.visible
+			_choose(menu,"音量レベルメーターの表示(プレビュー)")
+			_check(board._status.meter.visible != meter,"音量計切替")
+			menu.hide()
+			await _settle()
+			board._set_preview_percent(50)
+			await _settle()
+			var bg := guide.size*0.5 + Vector2(-200,0)
+			_check(guide.hit_test(bg).is_empty(),"背景の位置")
+			var blank := await _open(win,guide.global_position + bg)
+			if blank:
+				_check(blank.is_item_checked(_index(blank,"回転アンカーの表示")),"背景でも最新のチェック")
+				var sizes := blank.get_item_submenu_node(_index(blank,"拡大表示"))
+				await _pick_zoom(blank,sizes)
+				var upper := view.get_item_submenu_node(_index(view,"プレビュー編集の拡大表示"))
+				upper.about_to_popup.emit()
+				lens.about_to_popup.emit()
+				_check(board._canvas.editor_percent==200 and upper.is_item_checked(_index(upper,"200%")) and lens.is_item_checked(_index(lens,"200%")),"背景から200%に変更して上部と虫眼鏡に反映")
+				if is_instance_valid(blank):
+					blank.hide()
+			else:
+				_check(false,"背景から右クリック")
+			await _settle()
+			_check(board.shot==original,"作品は不変")
+		board._panel_layout._integrate("preview")
+		await _settle()
+		board.free()
+	print("プレビューの右クリック 成功 %d 失敗 %d" % [passed,failed])
+	quit(int(failed>0))

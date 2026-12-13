@@ -1,0 +1,97 @@
+# AviUtl2 2.1.21a の背景と選択物は同じメニュー。未接続の行は無効にする。
+extends RefCounted
+
+const ROWS := [
+	"貼り付け",
+	"クリップボードにイメージをコピー",
+	"クリップボードにイメージをコピー(背景透過)",
+	"グリッド(XY軸)の表示",
+	"グリッド(カメラ制御)の表示",
+	"編集視点(カメラ制御)表示",
+	"回転アンカーの表示",
+	"クリッピングオブジェクトの視覚化",
+	"音量レベルメーターの表示(プレビュー)",
+	"フレーム移動時に音声を再生(プレビュー)",
+]
+const SPEEDS := [
+	"×1.0",
+	"×1.2",
+	"×1.5",
+	"×2.0",
+	"×3.0",
+	"×5.0",
+	"×8.0",
+]
+const OPTIONS := [
+	"グリッド(XY軸)の設定",
+	"グリッド(カメラ制御)の設定",
+	"音量レベルメーターの設定",
+	"再生中のみ音量レベルメーターを反映",
+	"シングルクリックでオブジェクトをフォーカス(プレビュー)",
+	"クリック時にオブジェクトのグループを選択(プレビュー)",
+	"オブジェクトのスナップ(プレビュー)",
+	"選択オブジェクトのアンカーを優先",
+	"マウスホバー時に対象以外のアンカーを非表示",
+	"オブジェクトの移動軌跡に点を表示",
+	"オブジェクトの中心点を表示",
+	"区間のアンカー表示をオブジェクトの中心位置にする",
+	"ショートカットキー操作の再生はシーン再生を優先",
+	"クリップボードにPNG形式でコピー",
+]
+
+
+static func open(hovered: Control, board: Variant) -> bool:
+	var stage: Control = board._preview_stage
+	if hovered != stage and not stage.is_ancestor_of(hovered):
+		return false
+	var layout: Variant = board._panel_layout
+	var guide: Variant = board._object_guide
+	var menu := PopupMenu.new()
+	menu.name = &"StoryPanelMenu"
+	for label: String in ROWS:
+		match label:
+			"回転アンカーの表示":
+				_switch(menu, label, guide.show_rotation, guide.toggle_rotation)
+			"音量レベルメーターの表示(プレビュー)":
+				_switch(menu, label, board._status.meter.visible, layout._toggle_view.bind(layout.LEVEL_METER))
+			_:
+				_disabled(menu, label)
+	var speed := PopupMenu.new()
+	for label: String in SPEEDS:
+		speed.add_radio_check_item(label)
+		speed.set_item_checked(speed.item_count - 1, label == "×1.0")
+		speed.set_item_disabled(speed.item_count - 1, true)
+	menu.add_submenu_node_item("再生速度", speed)
+	var zoom := PopupMenu.new()
+	board._preview_row.lens.fill_sizes(zoom)
+	menu.add_submenu_node_item("拡大表示", zoom)
+	var options := PopupMenu.new()
+	for label: String in OPTIONS:
+		match label:
+			"オブジェクトのスナップ(プレビュー)":
+				var snap := board.find_child("StoryObjectGuideSnap", true, false) as BaseButton
+				_switch(options, label, guide.snap_enabled, func(): snap.button_pressed = not snap.button_pressed)
+			"オブジェクトの中心点を表示":
+				_switch(options, label, guide.show_center, func():
+					guide.show_center = not guide.show_center
+					guide.queue_redraw())
+			_:
+				_disabled(options, label)
+	menu.add_submenu_node_item("オプション", options)
+	layout.append_menu(menu, "preview")
+	layout._show_popup(menu, "preview")
+	return true
+
+
+static func _disabled(menu: PopupMenu, label: String) -> void:
+	menu.add_item(label)
+	menu.set_item_disabled(menu.item_count - 1, true)
+
+
+static func _switch(menu: PopupMenu, label: String, enabled: bool, action: Callable) -> void:
+	var index := menu.item_count
+	menu.add_check_item(label)
+	menu.set_item_checked(index, enabled)
+	menu.index_pressed.connect(func(i: int):
+		if i == index:
+			action.call())

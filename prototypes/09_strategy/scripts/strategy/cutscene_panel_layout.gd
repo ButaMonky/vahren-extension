@@ -2,6 +2,7 @@
 extends MarginContainer
 
 signal files_received(paths: PackedStringArray)
+var preview_context: Callable
 signal panel_key(event: InputEvent, viewport: Viewport)
 
 const VIEW_ORDER := ["timeline", "inspector", "preview", "player", "color", "curve", "text", "layer", "scenes", "objects", "markers", "histogram", "log", "system"]
@@ -291,6 +292,8 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 			return # 一覧で右ドラッグとクリックを区別する。
 		if id == "curve" and hovered == panel.graph._graph:
 			return # グラフ側で右ドラッグとクリックを判別する。
+		if id == "preview" and preview_context.is_valid() and preview_context.call(hovered):
+			return
 		if id in ["color", "inspector"] and panel.has_method("open_context"):
 			panel.open_context(event.position)
 		elif panel.has_method("open_context") and id != "markers":
