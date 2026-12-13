@@ -6,6 +6,7 @@ const MENU := "res://scripts/strategy/cutscene_blank_menu.json"
 const MEDIA := "メディアオブジェクトを追加"
 const OPTIONS := "オプション"
 const SWITCHES := {
+	"クリック時にオブジェクトのグループを選択(レイヤー)": "select_group_on_click",
 	"音声波形の表示": "show_waveform",
 	"音声波形を絶対値で表示": "absolute_waveform",
 	"音声波形表示時はオブジェクト名を非表示": "hide_waveform_name",
