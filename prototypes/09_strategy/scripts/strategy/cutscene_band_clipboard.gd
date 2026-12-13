@@ -35,6 +35,62 @@ static func _new_ids(model: Dictionary, bands: Array[Dictionary]) -> Dictionary:
 	return names
 
 
+# 複製は元と同じ時刻を保ち、全段を同じ量だけ下へ送る。
+# 各段の最初から最後までを確保するため、帯の間の空白にも他の帯を挟まない。
+static func duplicate_bands(shot: Dictionary, ids: Dictionary, primary: String, repeat: bool) -> Dictionary:
+	var model := shot.duplicate(true)
+	Layers.normalize(model)
+	var copies := capture(model, ids)
+	if copies.is_empty():
+		return {"problem": "複製する帯を選んでください。"}
+	var spans := {}
+	var occupied := {}
+	for track: Dictionary in model.tracks:
+		occupied.get_or_add(track.layer, []).append(track)
+	for copy: Dictionary in copies:
+		var span: Array = spans.get_or_add(copy.layer, [copy.start, copy.end])
+		span[0] = minf(span[0], copy.start)
+		span[1] = maxf(span[1], copy.end)
+	var bottom := int(copies.back().layer)
+	var step := 1 if repeat else maxi(1, bottom - int(copies.front().layer))
+	preload("cutscene_band_groups.gd").remap(model, copies)
+	var names := _new_ids(model, copies)
+	var picked := {}
+	for copy: Dictionary in copies:
+		picked[names[copy.id]] = true
+	_remap_references(copies, names)
+	# 土台と子の間に別の描画が入る候補も避ける。既存の最下段を
+	# 越えれば描画順は変わらないので、それ以上は試す必要がない。
+	var tracks: Array = model.tracks
+	var last_step := maxi(step, Layers.max_layer(model) + 1 - int(copies.front().layer))
+	var previous := 0
+	while bottom + step <= Layers.LAYER_HARD_MAX:
+		if _layers_free(model, spans, occupied, step):
+			for copy: Dictionary in copies:
+				copy.layer += step - previous
+			previous = step
+			model.tracks = tracks + copies
+			Layers.sort(model)
+			if step >= last_step or Cuts.clipping_problem(model).is_empty():
+				break
+		step += 1
+	if bottom + step > Layers.LAYER_HARD_MAX:
+		return {"problem": "同じ時刻に複製できる空き段がありません。"}
+	return {"problem": Cuts.validate(model), "shot": model, "ids": picked, "primary": names[primary]}
+
+
+static func _layers_free(model: Dictionary, spans: Dictionary, occupied: Dictionary, step: int) -> bool:
+	for source: int in spans:
+		var layer := source + step
+		if Layers.reserved(model, layer):
+			return false
+		var span: Array = spans[source]
+		for other: Dictionary in occupied.get(layer, []):
+			if other.start < span[1] and span[0] < other.end:
+				return false
+	return true
+
+
 static func paste(shot: Dictionary, bands: Array[Dictionary], at: float, same_scene := true, target_layer := false) -> Dictionary:
 	var model := shot.duplicate(true)
 	Layers.normalize(model)

@@ -109,6 +109,7 @@ var _key_band_stretch: Button
 var _band_selection := {}
 # 通常クリックで開いた設定対象と、Ctrlで明示した編集対象を区別する。
 var _ctrl_bands := false
+var _duplicate_selection := false
 var _individual_bands := false
 var _pending_place := {}  # 右クリックの「物の追加」で決めた段と時間 {layer, start, end}
 # 地図の編集画面と共有し、演出の窓を開き直しても保存時点を引き継ぐ。
@@ -1085,6 +1086,7 @@ class Timeline extends Control:
 		workbench._key_selection.clear()
 		workbench._band_selection = selected
 		# 設定欄のスクロールや入力中の値は、Ctrlで選択を増減しても維持する。
+		workbench._duplicate_selection = false
 		workbench._ctrl_bands = not selected.is_empty()
 		workbench._individual_bands = not select_group_on_click
 		workbench._sync_key_controls()
@@ -2421,6 +2423,7 @@ func end_edit_session() -> void:
 	_marker_index = -1
 	_audio_mix_open = false
 	_lifetime_open = false
+	_duplicate_selection = false
 	_ctrl_bands = false
 	_key_selection.clear()
 	_band_selection.clear()
@@ -2452,7 +2455,7 @@ func _edit_view() -> Dictionary:
 	return {"selected":selected, "layer_cursor":_layer_cursor, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
 		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
 		"empty_hidden":_empty_hidden.duplicate(), "hidden_ids":_preview_hidden_ids.keys(), "muted_ids":_preview_muted_ids.keys(),
-		"ctrl_bands":_ctrl_bands, "individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
+		"duplicate_selection":_duplicate_selection, "ctrl_bands":_ctrl_bands, "individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
 
 
 # ドラッグ中は下見だけ追随させ、履歴には動かす前後だけを置く。
@@ -2601,6 +2604,7 @@ func restore_edit_history_position(position: int) -> bool:
 	channel = view.channel
 	selected_key = view.key
 	_key_selection = view.get("key_selection", {}).duplicate()
+	_duplicate_selection = view.get("duplicate_selection", false)
 	_ctrl_bands = view.get("ctrl_bands", false)
 	_individual_bands = view.get("individual_bands", false)
 	_band_selection = view.get("band_selection", {}).duplicate()
@@ -3717,6 +3721,7 @@ func select_track(i: int, individual := false) -> void:
 	if i >= 0 and i < shot.tracks.size() and shot.tracks[i].get("locked", false):
 		return
 	_layer_cursor = -1
+	_duplicate_selection = false
 	_ctrl_bands = false
 	_individual_bands = individual and i >= 0
 	_lock_origin = ""
@@ -4562,6 +4567,7 @@ func _build_key_controls(quick: Control, parent: Control) -> void:
 	var clear := _button(bar, "選択を解除", func():
 		_key_selection.clear()
 		_band_selection.clear()
+		_duplicate_selection = false
 		_ctrl_bands = false
 		_key_status.hide()
 		_sync_timeline())
@@ -4824,15 +4830,13 @@ func _remove_bands(cut: bool, shifted: Array = []) -> void:
 	_changed("帯を切り取り" if cut else "帯を削除", before, true)
 
 
-# Ctrl+D はコピーした内容に触れず、選択範囲の終端に次の組を置く。
+# Ctrl+Dは再生位置、カーソル段、クリップボードを動かさない。
 func _duplicate_bands() -> void:
-	var bands := BandClipboard.capture(shot, _command_band_ids())
-	if bands.is_empty():
+	var ids := _command_band_ids()
+	if ids.is_empty():
 		return
-	var at := 0.0
-	for track: Dictionary in bands:
-		at = maxf(at, track.end)
-	_insert_bands(BandClipboard.paste(shot, bands, at), "帯を複製")
+	var result := BandClipboard.duplicate_bands(shot, ids, _command_track().id, _duplicate_selection)
+	_insert_bands(result, "帯を複製")
 
 
 # 右クリック位置に合わせても、次の貼り付け用の段番号は変えない。
@@ -4879,10 +4883,18 @@ func _insert_bands(result: Dictionary, label: String) -> void:
 	_key_selection.clear()
 	_band_selection = result.ids
 	_update_kind_choice()
-	select_track(KeyTools.track_index(shot, result.ids.keys()[0]))
-	seek(result.at)
+	var cursor := _layer_cursor
+	select_track(KeyTools.track_index(shot, result.get("primary", result.ids.keys()[0])))
+	if result.has("at"):
+		seek(result.at)
+	else:
+		_duplicate_selection = true
+		_layer_cursor = cursor
 	_changed(label, before, true)
-	_timeline.reveal_time(time)
+	if _duplicate_selection:
+		reveal_selected_band()
+	else:
+		_timeline.reveal_time(time)
 	_show_track_status("%s（%d 本）" % [label, result.ids.size()])
 
 

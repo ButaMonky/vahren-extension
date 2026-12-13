@@ -54,7 +54,7 @@ func _run() -> void:
 		_check(not board.shot.tracks[1].has("band_group"), "組を解除")
 		board._select_band(0, false)
 		await _press(await _open(board, 0), "複製")
-		_check(board.shot.tracks.size() == 3, "複製")
+		_check(board.shot.tracks.size() == 3 and board._current().layer == 3 and board._current().start == 0.0 and board.time == 1.0, "右クリック複製で時刻維持")
 		await _press(await _open(board, board.selected), "削除")
 		_check(board.shot.tracks.size() == 2, "削除")
 		board.seek(1.0)
