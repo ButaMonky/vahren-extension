@@ -4878,7 +4878,7 @@ bool Battle::set_unit_type_classic_skill(int type, int skill, float range_min_px
 }
 
 bool Battle::set_unit_type_classic_gun_delay(int type, int key, int delay) {
-	if (type < 0 || type >= (int)types.size() || key < -1 || key > 255 || (key >= 0 && (delay < 1 || delay > 10000))) return false;
+	if (type < 0 || type >= (int)types.size() || key < -1 || key > CLASSIC_GUN_KEYS - 1 || (key >= 0 && (delay < 1 || delay > 10000))) return false;
 	types[type].classic_gun_key = key;
 	types[type].classic_gun_delay = key >= 0 ? delay : 0;
 	return true;

@@ -443,6 +443,8 @@ struct SquadMoveState {
 	bool regroup = false;                  // classic：組み直し中（中心が待ち、兵は隊列の位置へ戻る）
 };
 
+constexpr int CLASSIC_GUN_KEYS = 4096;   // gun_delay の名前の種類の上限（#1980。battle_sim.gd の GUN_KEYS と同じ）
+
 struct UnitType {
 	VtStats vt;                           // 新方式の能力・技の欄（旧方式では使わない）
 	UnitMoveTuning move_tuning;           // 動き方の欄（#1813）。途中保存には入れない（復元時は今の値を残す）
@@ -845,7 +847,7 @@ public:
 	bool set_unit_type_classic_skill(int type, int skill, float range_min_px, float check_px);
 	bool set_unit_type_classic_alternates(int type, const std::vector<int> &profiles);
 	bool set_unit_type_classic_charge(int type, int profile, const std::vector<int> &consti);
-	// gun_delay（#1824）：key＝名前の番号（0〜255）、delay＝回数（1〜10000）。key −1 で外す。
+	// gun_delay（#1824）：key＝名前の番号（0〜CLASSIC_GUN_KEYS−1、#1980 で 4096 種類に）、delay＝回数（1〜10000）。key −1 で外す。
 	bool set_unit_type_classic_gun_delay(int type, int key, int delay);
 	// 待ちがあれば技を使わない：その技の gun_delay の待ち（#1824）か、撃ち手の delay の待ち（#1862、どの技も使わない）。
 	bool classic_gun_waiting(const Unit &u, const UnitType &t) const {

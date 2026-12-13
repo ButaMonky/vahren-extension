@@ -25,6 +25,7 @@ func _initialize() -> void:
 		_shared_name()
 		_checkpoint()
 		_vt()
+		_many_keys()
 	print("check_classic_gun_delay: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -97,6 +98,14 @@ func _uses(sim: Sim, ticks: int) -> Array:
 			if ev.get("type") == "sound":
 				out.append(ev.name)
 	return out
+
+
+# #1980：名前の種類は 4096 まで（前は 256 まで）。
+func _many_keys() -> void:
+	var sim := _make(shot("se_many", "m*2"), [])
+	_check(sim.native.set_unit_type_classic_gun_delay(0, 300, 2) and sim.native.set_unit_type_classic_gun_delay(0, Sim.GUN_KEYS - 1, 2),
+		"名前の番号 300・4095 を登録できる")
+	_check(not sim.native.set_unit_type_classic_gun_delay(0, Sim.GUN_KEYS, 2), "名前の番号 4096 は登録できない")
 
 
 func _single() -> void:
