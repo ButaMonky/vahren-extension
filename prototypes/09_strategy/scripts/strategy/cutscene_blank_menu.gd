@@ -4,12 +4,14 @@ extends RefCounted
 const Insert := preload("cutscene_insert_frames.gd")
 const RangeCut := preload("cutscene_range_cut.gd")
 const Selection := preload("cutscene_object_selection.gd")
+const MenuOrder := preload("cutscene_menu_order.gd")
 const MENU := "res://scripts/strategy/cutscene_blank_menu.json"
 const MEDIA := "メディアオブジェクトを追加"
 const FILTER := "フィルタオブジェクトを追加"
 const OPTIONS := "オプション"
 const CLICK := "プレビュー再生をクリックで停止"
 const SWITCHES := {
+	"レイヤーのロック時にオブジェクトのプレビュー編集もロック": "lock_preview_with_layer",
 	"選択オブジェクトの追従": "follow_selection",
 	"グリッド(BPM)の表示": "show_tempo",
 	"シングルクリックでオブジェクトをフォーカス(レイヤー)": "focus_on_click",
@@ -57,7 +59,7 @@ static func open_current(board: Control, branch: String, layer: int) -> void:
 		if entry is Array and entry[0] == branch:
 			var menu := PopupMenu.new()
 			menu.name = &"StoryCurrentAddMenu"
-			_fill(menu, entry[1], branch, board, layer, at, can_place)
+			_fill(menu, MenuOrder.object_tree(branch, entry[1]), branch, board, layer, at, can_place)
 			preload("cutscene_popup_style.gd").apply(menu)
 			menu.popup_hide.connect(menu.queue_free)
 			board._panel_layout.popup_at_panel(menu, "timeline")
@@ -86,7 +88,7 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 					child.set_item_checked(mode, mode == board._timeline.preview_click)
 				child.index_pressed.connect(_preview_click.bind(board._timeline))
 			else:
-				_fill(child, entry[1], branch, board, layer, at, can_place)
+				_fill(child, MenuOrder.object_tree(label, entry[1]) if parent.is_empty() else entry[1], branch, board, layer, at, can_place)
 			menu.add_submenu_node_item(label, child)
 			if label == CLICK:
 				menu.set_item_as_checkable(index, true)
@@ -135,6 +137,9 @@ static func _activate(index: int, menu: PopupMenu) -> void:
 
 
 static func _toggle(line: Control, property: String) -> void:
+	if property == "lock_preview_with_layer":
+		line.workbench._toggle_layer_preview_lock()
+		return
 	line.set(property, not line.get(property))
 	if property == "show_tempo":
 		line.tempo.dragging = -1

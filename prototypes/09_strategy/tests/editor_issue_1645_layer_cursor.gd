@@ -61,14 +61,15 @@ func _run() -> void:
 		await _click_row(line, 1, 2.0)
 		_check(board._layer_cursor == -1 and bar._current_layer() == 1, "同じ帯の中間点を押し直す")
 		await _click_row(line, 2, 1.0)
-		board._layer_action(0, 0)
+		board._select_display(1)
 		await _settle()
-		for slot in line.rows.size():
-			if line.rows.at(slot).prop == "x":
-				await _click_row(line, slot+1, 1.0)
-				break
-		_check(board.selected_key == 0 and board._layer_cursor == -1 and bar._current_layer() == 1, "展開したキーを押し直す")
-		board._layer_action(0, 0)
+		var key_row: int = board._current_channels().find("x") + 1
+		if key_row > 0:
+			await _click_row(line, key_row, 1.0)
+		_check(key_row > 0 and board.selected_key == 0 and board._layer_cursor == -1 and bar._current_layer() == 1, "項目表示でキーを押して対象を戻す")
+		board._select_display(0)
+		await _settle()
+		_check(line.layer_slot(2) == 1 and line.rows.at(1).members.is_empty(), "帯表示に戻っても空き段がずれない")
 		board.select_track(-1)
 		await _settle()
 		await _click_row(line, 2, 1.0)

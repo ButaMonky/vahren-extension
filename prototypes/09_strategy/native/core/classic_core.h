@@ -33,6 +33,8 @@ constexpr int CLASSIC_AFTERDEATH_LIST = CLASSIC_NEXT_LISTS + 1;
 // 当たって倒れなかったときに出す部品（afterhit、#1754）。
 constexpr int CLASSIC_AFTERHIT_LIST = CLASSIC_NEXT_LISTS + 2;
 constexpr int CLASSIC_PART_LISTS = CLASSIC_NEXT_LISTS + 3;
+// 吹き飛ばしの既定の速さ（px/コマ。原作 context の unit_knock_speed の既定 400 × 0.01）。
+constexpr float CLASSIC_KNOCK_SPEED = 4.0f;
 // afterdeath が出る相手の種類（afterdeath_kind の印）。普通のユニットにはいつも出る。
 enum ClassicDeathKind { CLASSIC_DEATH_SUMMON = 1, CLASSIC_DEATH_OBJECT = 2 };
 
@@ -53,6 +55,13 @@ struct ClassicPart {
 	float random_space_min = 0;    // 回復の allfunc：これより近い味方には効かない（px）
 	int hard = 0;                  // 0＝貫かない、n＝n コマごとに当たり直す
 	int wait_time = 0;
+	// 待ちの下限（#1902、原作 +0x240）。0 でなければ、待ちは wait_time2〜wait_time の乱数（原作 0x548E90）。
+	int wait_time2 = 0;
+	// 角度の基準（#1902、原作 +0x2D0、0x548A3C）。0＝乱数で左右、1＝そのまま、2＝逆、3＝奇数発目は逆、
+	// 4＝目標と関係ない画面の向き、5＝±start_degree の乱数、6＝撃ち手が左向きなら逆、7＝撃ち手の向き（8方向）。
+	int start_degree_type = 0;   // 書いていなければ 0（原作の既定）
+	// 狙う点のばらつき（#1902、原作 +0x84・+0x88、0x5483A5）：半径 random_space_min〜random_space の輪の中へずらす。
+	float random_space = 0;
 	bool next_first = false, next_last = false, next_order = false;
 	int next_interval = 0;
 	int rush = 1, rush_interval = 0;
@@ -65,6 +74,18 @@ struct ClassicPart {
 	// slow_time：回数（既定 1）。−1 なら遅くしない（原作の off）。
 	float slow_per = 75;
 	int slow_time = 1;
+	// 吹き飛ばし（#1892、原作 +0x1E8・+0x1F0・+0x1F8）。当たって倒れなかった相手を knock px 動かす（負は引き寄せる）。
+	// knock_speed：1コマに進む px（原作の数×0.01。0 以下は既定 CLASSIC_KNOCK_SPEED）。knock_power：相手の no_knock との乱数の勝負。
+	int knock = 0;
+	float knock_speed = 0;
+	int knock_power = 0;
+	// 当たる相手（#1892、原作 attack_us +0x70）：1＝敵でなく味方、2＝反対の側にも、4＝自分にも（足し合わせ）。7 は自分だけ。
+	int attack_us = 0;
+	// 当たったときに掛ける状態（#1894、原作 add +0x13C・add2 +0x158・add_all +0x234・add_per +0x230）。
+	// add_kind は VtStatusKind、add_attr は耐性を見る属性の番号（-1＝既定の耐性 5）。add_pick：0＝全部、1＝乱数で1つ。
+	std::vector<int> add_kind, add_attr;
+	int add_pick = 0;
+	int add_per = 100;
 	std::array<std::vector<int>, CLASSIC_NEXT_LISTS> next;
 	// ---- 段階4：動きの型 ----
 	int movetype = CLASSIC_MOVE_STRAIGHT;
@@ -196,6 +217,11 @@ public:
 	virtual Vec2 unit_center_px(int unit) const = 0;
 	// 四角（中心 c、幅 w、高さ h）に重なる、team の敵。並びは番号の順。first なら最初の1体だけ。
 	virtual void units_in_rect(int team, Vec2 c, float w, float h, bool first, std::vector<int> &out) const = 0;
+	// 弾が当たる相手（#1892）。既定は units_in_rect と同じ（撃ち手の敵）。Battle は attack_us を見る。
+	virtual void victims(const ClassicShot &shot, const ClassicPart &part, bool first, std::vector<int> &out) const {
+		(void)part;
+		units_in_rect(shot.team, shot.pos, shot.w, shot.h, first, out);
+	}
 	// 当てる。この当たりで相手が倒れたら true。
 	virtual bool hit(const ClassicShot &shot, const ClassicPart &part, int victim) = 0;
 	// 相手の種類：0＝普通、CLASSIC_DEATH_SUMMON＝召喚物、CLASSIC_DEATH_OBJECT＝物（建物など）。
@@ -207,6 +233,8 @@ public:
 	virtual float rand01() = 0;
 	// 戦場の広さ（px、幅と高さ）。0 なら決めない。地図の外へ遠く出た弾を消すのに使う（#1800）。
 	virtual Vec2 field_px() const { return Vec2(0, 0); }
+	// 撃ち手の向き（#1902、start_degree_type 6・7）。既定は右。
+	virtual Vec2 unit_facing(int) const { return Vec2(1, 0); }
 };
 
 // 弾の係。1コマずつ進める。

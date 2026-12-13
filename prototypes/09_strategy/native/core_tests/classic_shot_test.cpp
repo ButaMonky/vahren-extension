@@ -281,18 +281,18 @@ int main() {
 		CHECK(std::fabs(r.shots[0].pos.distance_to(Vec2(500, 0)) - r.shots[0].radius) < 0.01f, "circle：動いた持ち主のまわりを回る");
 	}
 	{   // swing：start_degree −90 から目標の側へ range 度振る。
-		ClassicPart p = missile(30, 120); p.movetype = CLASSIC_MOVE_SWING; p.start_degree = -90; p.h = 96;
+		ClassicPart p = missile(30, 120); p.movetype = CLASSIC_MOVE_SWING; p.start_degree = -90; p.start_degree_type = 1; p.h = 96;
 		ClassicBook b = one(p);
 		FakeWorld w; w.units = {{Vec2(0, 0), 0}, {Vec2(48, 0), 1}};
 		ClassicRunner r; r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(100, 0), 1, w);
-		CHECK(std::fabs(r.shots[0].pos.y + 48) < 0.01f, "swing：−90度ずれた所（持ち主から h の半分）に出る");
+		CHECK(std::fabs(r.shots[0].pos.y - 48) < 0.01f, "swing：−90度（原作は反時計回りが＋なので画面の下）ずれた所（持ち主から h の半分）に出る");
 		run(b, w, r, 1);
 		CHECK(w.units[1].hits == 0, "swing：30度ではまだ届かない");
 		run(b, w, r, 2);
 		CHECK(w.units[1].hits == 1, "swing：振っている途中で目標の側の敵に当たる");
 	}
 	{   // swing：range 度振りきると消える。
-		ClassicPart p = missile(30, 120); p.movetype = CLASSIC_MOVE_SWING; p.start_degree = -90; p.h = 48;
+		ClassicPart p = missile(30, 120); p.movetype = CLASSIC_MOVE_SWING; p.start_degree = -90; p.start_degree_type = 1; p.h = 48;
 		ClassicBook b = one(p);
 		FakeWorld w; w.units = {{Vec2(0, 0), 0}};
 		ClassicRunner r; r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(100, 0), -1, w);
@@ -302,7 +302,7 @@ int main() {
 		CHECK(r.shots.empty(), "swing：120度振ったら消える");
 	}
 	{   // homing2：ずらした向きから目標へ直し、合ったらまっすぐ。
-		ClassicPart p = missile(10, 0); p.start_degree = 60; p.homing2 = 10; p.time = 100; p.damage = -2;
+		ClassicPart p = missile(10, 0); p.start_degree = 60; p.start_degree_type = 1; p.homing2 = 10; p.time = 100; p.damage = -2;
 		ClassicBook b = one(p);
 		FakeWorld w; w.units = {{Vec2(400, 0), 1}};
 		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(400, 0), 0, w);
@@ -597,6 +597,46 @@ int main() {
 		ClassicRunner r2; r2.cast(b, 0, -1, 0, Vec2(160, 160), Vec2(400, 160), -1, open);
 		run(b, open, r2, 50);
 		CHECK(r2.shots.size() == 1, "#1800 広さを決めない世界ではこれまでどおり進み続ける");
+	}
+	{   // #1902 start_degree_type：1＝そのまま（原作は反時計回りが＋＝画面の上）、2＝逆、4＝画面の向き、7＝撃ち手の向き。
+		struct FaceWorld : FakeWorld { Vec2 unit_facing(int) const override { return Vec2(0, 1); } };
+		const auto dir_of = [](int type, float degree) {
+			ClassicPart p = missile(10, 0); p.start_degree = degree; p.start_degree_type = type; p.time = 5;
+			ClassicBook b = one(p);
+			FaceWorld w;
+			ClassicRunner r; r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(100, 0), -1, w);
+			return r.shots.empty() ? Vec2(0, 0) : r.shots[0].dir;
+		};
+		CHECK(dir_of(1, 30).y < -0.4f, "#1902 型1：+30 度は画面の上へ");
+		CHECK(dir_of(2, 30).y > 0.4f, "#1902 型2：+30 度を逆にして画面の下へ");
+		const Vec2 abs4 = dir_of(4, 90);
+		CHECK(std::fabs(abs4.x) < 0.01f && abs4.y < -0.99f, "#1902 型4：目標が右でも 90 度＝画面の上へ");
+		const Vec2 face7 = dir_of(7, 30);
+		CHECK(std::fabs(face7.x) < 0.01f && face7.y > 0.99f, "#1902 型7：撃ち手の向き（下）へ。start_degree は使わない");
+	}
+	{   // #1902 start_random_degree は ±半分、random_space は狙う点を輪の中へ、wait_time2 は待ちの乱数。
+		ClassicPart p = missile(10, 0); p.start_random_degree = 40; p.start_degree_type = 1; p.time = 5;
+		p.random_space = 100; p.random_space_min = 50; p.wait_time = 10; p.wait_time2 = 2;
+		ClassicBook b = one(p);
+		FakeWorld w;
+		float widest = 0.0f;
+		bool ring = true, waits = true;
+		int lo = 99, hi = -1;
+		for (int k = 0; k < 200; k++) {
+			ClassicRunner r; r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(1000, 0), -1, w);
+			const ClassicShot &s = r.shots.empty() ? r.pending[0] : r.shots[0];
+			const Vec2 to = s.goal - Vec2(1000, 0);
+			const float off = to.length();
+			ring = ring && off >= 49.0f && off <= 100.5f;
+			const Vec2 aim_dir = s.goal.normalized();
+			widest = std::max(widest, std::fabs(std::atan2(aim_dir.x * s.dir.y - aim_dir.y * s.dir.x, aim_dir.x * s.dir.x + aim_dir.y * s.dir.y)) * 57.29578f);
+			waits = waits && s.wait >= 2 && s.wait <= 10;
+			lo = std::min(lo, s.wait);
+			hi = std::max(hi, s.wait);
+		}
+		CHECK(widest <= 20.01f && widest > 10.0f, "#1902 start_random_degree 40 は ±20 度まで");
+		CHECK(ring, "#1902 random_space：狙う点が半径 50〜100 の輪の中にずれる");
+		CHECK(waits && lo < hi, "#1902 wait_time2：待ちは 2〜10 の乱数");
 	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;

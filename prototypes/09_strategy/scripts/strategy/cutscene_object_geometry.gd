@@ -7,7 +7,7 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
 
 
-static func items(canvas: Canvas, shot: Dictionary) -> Array[Dictionary]:
+static func items(canvas: Canvas, shot: Dictionary, lock_with_layer := true) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var pose := canvas._pose
 	if pose.is_empty() or not canvas.size.x or not canvas.size.y:
@@ -19,7 +19,7 @@ static func items(canvas: Canvas, shot: Dictionary) -> Array[Dictionary]:
 				frames[frame.id] = frame
 	var editable := {}
 	for track: Dictionary in shot.get("tracks", []):
-		if not track.get("locked", false):
+		if not lock_with_layer or not track.get("locked", false):
 			editable[track.id] = true
 	var view := canvas._stage_view()
 	var camera := canvas._camera_pose()
