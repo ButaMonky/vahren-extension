@@ -3,6 +3,11 @@ extends HBoxContainer
 
 # 実機のメニュー領域。1920px基準での幅。代替書体で足りない場合は自然に広げる。
 const WIDTHS := {"ファイル": 73, "編集": 58, "表示": 58, "設定": 58, "その他": 68}
+const LOCK_LAYER := "現在のレイヤーをロック"
+const SHOW_LAYER := "現在のレイヤーを表示/非表示"
+const SHOW_OTHERS := "現在以外のレイヤーを表示/非表示"
+const INSERT_LAYER := "現在のレイヤーの上に挿入"
+const DELETE_LAYER := "現在のレイヤーを削除"
 const AUX_BARS := "補助操作バーを表示"
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
 const ANCHOR_LOCK := "オブジェクトのアンカー操作をロック"
@@ -37,6 +42,9 @@ func setup(editor: Control) -> void:
 		"オブジェクトを切り取り": board._remove_bands.bind(true), "オブジェクトをコピー": board._copy_bands,
 		"オブジェクトを貼り付け": board._paste_bands, "オブジェクトを削除": board._remove_bands.bind(false),
 		"オブジェクトを複製": board._duplicate_bands, "オブジェクトを分割": board._split_current_track,
+		LOCK_LAYER: _toggle_layer_lock,
+		SHOW_LAYER: _layer_preview.bind(false), SHOW_OTHERS: _layer_preview.bind(true),
+		INSERT_LAYER: _layer_edit.bind(4), DELETE_LAYER: _layer_edit.bind(5),
 		"現在のレイヤー名を変更": _rename_current_layer,
 		"オブジェクト名を変更": _rename, "オブジェクトの表示・非表示": _visibility,
 		"オブジェクトのグループ化": board._group_bands.bind(false), "オブジェクトのグループ解除": board._group_bands.bind(true),
@@ -140,7 +148,11 @@ func _available(command: String) -> bool:
 		SET_START, SET_END, JUMP_START, JUMP_END, CLEAR_RANGE:
 			var selection: RefCounted = board._timeline.frame_range
 			return board._display == 0 and not selection.extending and (command in [SET_START, SET_END] or selection.anchor >= 0)
-		"現在のレイヤー名を変更":
+		LOCK_LAYER:
+			return board._layer_lock_target() >= 0
+		SHOW_LAYER, SHOW_OTHERS, INSERT_LAYER:
+			return not board._current().is_empty()
+		DELETE_LAYER, "現在のレイヤー名を変更":
 			return not board._current().is_empty() and not board._current().get("locked", false)
 		"元に戻す": return board.can_undo_edit()
 		"やり直し": return board.can_redo_edit()
@@ -184,8 +196,25 @@ func _rename() -> void:
 	board._rename_object(board._current())
 
 
+func _current_layer() -> int:
+	return board.Layers.of(board.shot, board._current())
+
+
+func _toggle_layer_lock() -> void:
+	var index: int = board._layer_lock_target()
+	board._layer_action(index, 3, board.Layers.of(board.shot, board.shot.tracks[index]))
+
+
+func _layer_preview(others: bool) -> void:
+	board._toggle_layer_preview(_current_layer(), others)
+
+
+func _layer_edit(action: int) -> void:
+	board._layer_menu_action(action, _current_layer())
+
+
 func _rename_current_layer() -> void:
-	board._rename_layer(board.Layers.of(board.shot, board._current()))
+	board._rename_layer(_current_layer())
 
 
 func _visibility() -> void:
