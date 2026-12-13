@@ -102,7 +102,7 @@ const FIELDS := [
 	["throw_max", "山の高さの上限（px）", "num", 4, "throw の山の高さの上限。省略は160"],
 	["yorozu", "補足の設定", "text", 4, "名前*数の並び。type＝回る向き、radius＝回る半径、thm＝山の高さの上限（その欄が無いときに使う）。ほかの名前は保存だけ"],
 	["wave", "波のように進む", "text", 4, "数・on*数＝左右に90度まで振る、free*数＝自由に曲がる（数は1コマの角度×100）。interval・hold・oneside・fix・min・max・rotate も書ける"],
-	["wave_rotate", "波の向きに絵を回す", "bool", 4, "見た目だけ"],
+	["wave_rotate", "波の向きに絵を回す", "mixed", 4, "見た目だけ"],
 	["ground", "地面に置く", "mixed", 4, "見た目（#1689）"],
 	["collision", "相殺されたときの部品", "refs", 4, "この弾が相殺されて消えるときに、その所から出す部品"],
 	["homing2", "向きを直す強さ（度）", "num", 4, "start_degree でずらした向きから、目標へ1コマにこの角度まで直す。向きが合ったらまっすぐ"],
@@ -138,6 +138,8 @@ const FIELDS := [
 	["flash", "光る", "num", 4, ""],
 	["flash_image", "光の絵", "text", 4, ""],
 	["shake", "画面を揺らす", "mixed", 4, ""],
+	["ray", "射線の色", "text", 4, "α,R,G,B（それぞれ 0〜255）。人の操作する側が撃つと、出た所から弾まで線が出る（見た目だけ）"],
+	["force_ray", "どちらの側でも射線", "mixed", 4, "on なら敵が撃っても射線を出す"],
 	# 段階6 で戦闘で効くようになった欄（召喚 #1583・倒したとき #1587・必殺技 #1586）
 	["summon_level", "召喚の強さ（%）", "num", 4, "呼んだユニットのレベル＝使い手のレベル × これ %（0 は 100%）。数は rush、上限は兵種の summon_max（既定 12）"],
 	["afterdeath", "倒したときの部品", "refs", 4, "この部品で相手を倒したとき、撃ち手から倒した所へ向けて出す部品（1発だけ。飛び道具として動く）"],
@@ -147,8 +149,6 @@ const FIELDS := [
 	["type", "変化の種類", "mixed", 6, ""],
 	["value", "変化の量", "mixed", 6, ""],
 	["add_all", "全員に付ける", "mixed", 6, ""],
-	["ray", "光線の色", "text", 6, ""],
-	["force_ray", "必ず光線", "text", 6, ""],
 	["cutin", "カットイン", "mixed", 6, ""],
 	["picture", "一枚絵", "text", 6, ""],
 ]
@@ -382,6 +382,12 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	out.merge(wave_values(part.get("wave")))
 	if _on(part.get("wave_rotate")):
 		out["wave_rotate"] = true
+	# 段階6（#1589）：ray（射線の色）と force_ray。見た目だけ。
+	var ray := ray_color(part.get("ray"))
+	if ray != 0:
+		out["ray_color"] = ray
+	if _on(part.get("force_ray")):
+		out["force_ray"] = true
 	# 段階6（#1586）：special（必殺技）。on＝1回、数＝その回数（100 以上は何回でも）、off や読めない値＝0。
 	var special: Variant = part.get("special", 0)
 	var times := int(special) if (special is int or special is float) and is_finite(float(special)) else (1 if _on(special) else 0)
@@ -476,6 +482,16 @@ static func wave_values(value: Variant) -> Dictionary:
 				out["wave_rate"] = key.to_int() / 100.0
 				out["wave_mode"] = 1
 	return out
+
+
+# 原作の ray（"α,R,G,B" か4つの数の配列）を1つの数にする（原作 0x59F2B0：前から順に上の8ビットへ）。読めなければ 0。
+static func ray_color(value: Variant) -> int:
+	var items: Array = Array(String(value).split(",", false)) if value is String else (value if value is Array else [])
+	var color := 0
+	for i in mini(items.size(), 4):
+		var text := String(items[i]).strip_edges() if not (items[i] is int or items[i] is float) else str(int(items[i]))
+		color |= (text.to_int() & 255) << (24 - 8 * i)
+	return color
 
 
 static func _names(value: Variant) -> Array[String]:

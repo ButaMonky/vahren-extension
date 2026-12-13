@@ -147,6 +147,7 @@ struct BattleCheckpoint {
 		if (io.version >= 35) {   // wave（#1588）
 			io(v.wave_mode, v.wave_rate, v.wave_hold, v.wave_interval, v.wave_oneside, v.wave_fix, v.wave_min, v.wave_max,
 					v.wave_rotate);
+			io(v.ray_color, v.force_ray);   // ray（#1589）
 		}
 	}
 	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }

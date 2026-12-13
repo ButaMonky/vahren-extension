@@ -83,6 +83,7 @@ public:
 	bool set_unit_type_classic_skill(int type, int skill, double range_min_px, double check_px);
 	PackedFloat32Array get_classic_shots() const;
 	PackedFloat32Array get_classic_shot_looks() const;
+	PackedFloat32Array get_classic_shot_rays() const;
 	PackedFloat32Array get_classic_summon_levels() const;
 	int add_classic_lua_graph(const String &key, const Array &parts, const Array &links);
 	int fire_classic_part(int part, int owner, int target, int at_unit);
