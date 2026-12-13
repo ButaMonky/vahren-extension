@@ -3652,7 +3652,7 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 			tracks.append(picture)
 		elif audio.is_empty():
 			var picture := _new_track("portrait", ProjectSettings.localize_path(source), model)
-			picture.end = shot.duration if target.is_empty() else 3.0
+			picture.end = target.get("still_length", shot.duration)
 			picture.name = title
 			tracks.append(picture)
 		if not audio.is_empty():
@@ -3675,7 +3675,7 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 	if additions.is_empty():
 		return false
 	if not target.is_empty():
-		var placement := MediaPosition.arrange(model, additions, target)
+		var placement := MediaPosition.arrange(model, additions, target, not has_psd and not has_audio_or_video)
 		if not placement.is_empty():
 			_show_track_status(placement)
 			return false

@@ -1,6 +1,7 @@
 # ファイルを離した位置を、読み込み前に時間軸の段とフレームに変換する。
 extends RefCounted
 
+const TimeUnits := preload("cutscene_time_units.gd")
 const Layers := preload("cutscene_layers.gd")
 const Tools := preload("cutscene_key_tools.gd")
 
@@ -14,7 +15,10 @@ static func at_point(line: Control, point: Vector2) -> Dictionary:
 	if row.is_empty():
 		return {}
 	var frame := floori(line.ruler_time(point.x) * line.FPS + 0.000001)
-	return {"layer": int(row.layer), "at": frame / float(line.FPS)}
+	# 先頭と末尾を含む80px分を、終了時刻が開区間の帯へ変換する。
+	var frames_per_pixel: float = line._visible_duration() * line.FPS / line._timeline_width()
+	var length := floori(80.0 * frames_per_pixel + 0.000001) + 1
+	return {"layer": int(row.layer), "at": frame / float(line.FPS), "still_length": length / float(line.FPS)}
 
 
 static func from_window(line: Control, window: Window) -> Dictionary:
@@ -27,7 +31,7 @@ static func from_window(line: Control, window: Window) -> Dictionary:
 
 
 # まとまりを一度に動かし、映像と音声、PSDの各段の同期を保つ。
-static func arrange(model: Dictionary, additions: Array[Dictionary], target: Dictionary) -> String:
+static func arrange(model: Dictionary, additions: Array[Dictionary], target: Dictionary, stills_only := false) -> String:
 	var ids := []
 	var occupied := {}
 	for track: Dictionary in model.tracks:
@@ -41,6 +45,9 @@ static func arrange(model: Dictionary, additions: Array[Dictionary], target: Dic
 			return "鍵のかかった段には置けません。"
 		additions[i].layer = layer
 		ids.append(additions[i].id)
+	if stills_only:
+		_place_stills(model, additions, target)
+		return ""
 	var plan := Tools.group_drag_plan(model, ids, target.at, 0)
 	if not plan.problem.is_empty():
 		return plan.problem
@@ -51,3 +58,29 @@ static func arrange(model: Dictionary, additions: Array[Dictionary], target: Dic
 	model.duration = plan.duration
 	Layers.sort(model)
 	return ""
+
+# 静止画は各段で独立に、重なる帯の直後から次の帯の手前までに収める。
+static func _place_stills(model: Dictionary, additions: Array[Dictionary], target: Dictionary) -> void:
+	var by_layer := {}
+	for i in model.tracks.size() - additions.size():
+		var fixed: Dictionary = model.tracks[i]
+		var layer := Layers.layer_of(fixed)
+		if layer >= target.layer and layer < target.layer + additions.size():
+			by_layer.get_or_add(layer, []).append(fixed)
+	for track in additions:
+		var at := float(target.at)
+		var until := INF
+		var bands: Array = by_layer.get(track.layer, [])
+		bands.sort_custom(func(a,b): return a.start < b.start)
+		for fixed: Dictionary in bands:
+			if fixed.end <= at:
+				continue
+			if fixed.start <= at + 0.00000001:
+				at = fixed.end
+			else:
+				until = fixed.start
+				break
+		track.start = at
+		track.end = minf(until, Tools.frame_boundary(at + track.end, TimeUnits.FPS))
+		model.duration = maxf(model.duration, track.end)
+	Layers.sort(model)
