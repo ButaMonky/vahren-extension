@@ -144,6 +144,7 @@ const FIELDS := [
 	["summon_level", "召喚の強さ（%）", "num", 4, "呼んだユニットのレベル＝使い手のレベル × これ %（0 は 100%）。数は rush、上限は兵種の summon_max（既定 12）"],
 	["afterdeath", "倒したときの部品", "refs", 4, "この部品で相手を倒したとき、撃ち手から倒した所へ向けて出す部品（1発だけ。飛び道具として動く）"],
 	["afterdeath_kind", "倒したときの部品の相手", "num", 4, "0＝普通のユニットだけ、1＝召喚物でも出す、2＝物でも出す、3＝両方"],
+	["afterhit", "当たったときの部品", "refs", 4, "この部品が当たって相手が倒れなかったとき、撃ち手から当たった相手へ向けて出す部品。倒れたときは「倒したときの部品」のほう"],
 	["special", "必殺技", "mixed", 4, "on＝1回の戦闘で1回、数＝その回数（100 以上は何回でも）。召喚でなければ体力が半分を切ってから使う（仮）。召喚では数の上限を見ない"],
 	# 段階6 大きな機能（保存だけ。動きは後の段階）
 	["type", "変化の種類", "mixed", 6, ""],
@@ -307,7 +308,7 @@ static func unknown_fields(skill: Dictionary) -> Array[String]:
 
 # ---------- 戦闘へ渡す形（#1493 段階2） ----------
 # 部品を指す欄と C++ の一覧の番号（ClassicNextList と同じ順）。
-const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next", "collision", "afterdeath"]
+const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next", "collision", "afterdeath", "afterhit"]
 # C++ の add_classic_part にそのまま渡す数・真偽の欄（段階2で効くもの）。
 const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", "h", "time", "homing", "hard",
 	"wait_time", "next_interval", "rush", "rush_interval", "rush_degree", "rush_random_degree", "start_degree",
@@ -570,7 +571,7 @@ const GROUP_STARTS := [["func", "基本"], ["hard", "当たり方"], ["next", "�
 # 戦闘で効くようになった段階（これより後の段階の欄は保存だけ）。
 const WORKING_STAGE := 4
 # Lua の shot{...} ではまだつなげない一覧（「Lua で書くと」に断りの1行を出す）。
-const LUA_MISSING_LISTS := {"collision": "相殺されたときの部品", "afterdeath": "倒したときの部品"}
+const LUA_MISSING_LISTS := {"collision": "相殺されたときの部品", "afterdeath": "倒したときの部品", "afterhit": "当たったときの部品"}
 const LUA_KEYWORDS := ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if",
 	"in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"]
 

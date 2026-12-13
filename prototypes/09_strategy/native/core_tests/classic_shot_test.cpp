@@ -464,6 +464,46 @@ int main() {
 			CHECK(made == expect, label);
 		}
 	}
+	{   // afterhit（#1754）：当たって倒れなかったときだけ、撃ち手から当たった相手へ向けて出す。物・召喚物でも出る。
+		for (int victim_kind : {0, (int)CLASSIC_DEATH_SUMMON, (int)CLASSIC_DEATH_OBJECT}) {
+			for (float hp : {5.0f, 1.0f}) {
+				ClassicBook b;
+				b.parts = {missile(10, 300), missile(0, 0), missile(0, 0)};
+				b.parts[0].afterhit = {1};
+				b.parts[0].afterdeath = {2};
+				b.parts[1].rush = 3;
+				b.parts[1].damage = -2;
+				b.parts[1].time = 50;
+				b.parts[2].damage = -2;
+				b.parts[2].time = 50;
+				b.skills = {{0}};
+				FakeWorld w;
+				w.units = {{Vec2(0, 0), 0}, {Vec2(40, 0), 1}};
+				w.units[1].hp = hp;
+				w.units[1].kind = victim_kind;
+				ClassicRunner r;
+				r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(40, 0), 1, w);
+				run(b, w, r, 6);
+				int hits = 0, deaths = 0;
+				bool from_caster = true;
+				for (const ClassicShot &s : r.shots) {
+					if (s.part == 1) {
+						hits++;
+						from_caster = from_caster && s.plain && s.pos.x < 1.0f && std::fabs(s.dir.x - 1.0f) < 1e-3f;
+					}
+					deaths += s.part == 2 ? 1 : 0;
+				}
+				char label[96];
+				if (hp > 1.0f) {
+					std::snprintf(label, sizeof label, "afterhit（相手の種類 %d）：倒れなければ撃ち手から1発", victim_kind);
+					CHECK(w.units[1].alive && hits == 1 && deaths == 0 && from_caster, label);
+				} else {
+					std::snprintf(label, sizeof label, "afterhit（相手の種類 %d）：倒れたら出ない", victim_kind);
+					CHECK(!w.units[1].alive && hits == 0, label);
+				}
+			}
+		}
+	}
 	{   // collision の部品も rush を見ない（#1587 で原作の決まりに合わせた）。
 		ClassicPart spark = missile(0, 0);
 		spark.rush = 4;

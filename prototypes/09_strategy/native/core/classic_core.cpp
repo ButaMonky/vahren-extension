@@ -246,10 +246,13 @@ void ClassicRunner::strike(const ClassicBook &book, ClassicShot &shot, const Cla
 		ClassicWorld &world) {
 	const Vec2 at = world.unit_center_px(victim);
 	const int kind = world.unit_kind(victim);
-	if (!world.hit(shot, part, victim) || part.afterdeath.empty()) return;
-	if (kind != 0 && (part.afterdeath_kind & kind) == 0) return;
+	const bool killed = world.hit(shot, part, victim);
+	// 倒れなかったら afterhit（#1754）、倒れたら afterdeath（#1587）。原作はどちらも撃ち手から相手へ向けて出す。
+	const std::vector<int> &picks = killed ? part.afterdeath : part.afterhit;
+	if (picks.empty()) return;
+	if (killed && kind != 0 && (part.afterdeath_kind & kind) == 0) return;
 	const Vec2 origin = world.unit_alive(shot.owner) ? world.unit_center_px(shot.owner) : shot.pos;
-	for (int pick : part.afterdeath) {
+	for (int pick : picks) {
 		spawn_part(book, pick, shot.skill, shot.owner, shot.team, shot.cast, origin, at, -1, 0.0f, 0, world, true);
 	}
 }
