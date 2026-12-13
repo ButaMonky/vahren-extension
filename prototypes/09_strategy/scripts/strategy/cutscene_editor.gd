@@ -385,7 +385,8 @@ class Timeline extends Control:
 	var _group_ids: Array = []
 	var _group_plan := {}
 	var _band_guide := PackedFloat64Array([0.0, 0.0])
-	var rows: Array[Dictionary] = []
+	const LayerRows := preload("cutscene_layer_rows.gd")
+	var rows := LayerRows.new()
 	var _base_rows := 0
 	var _band_slots: Array[int] = []
 	var _expanded := {}
@@ -397,7 +398,7 @@ class Timeline extends Control:
 	var band_height: float:
 		get: return row_height - BAND_TOP - 1.0
 	var _order_source := -1
-	var _order_layers: Array[int] = []
+	var _order_layers: LayerRows
 	var _order_moved := false
 	var _order_alt := false
 	var _order_drag := false
@@ -596,7 +597,7 @@ class Timeline extends Control:
 	# 1行＝1つの段（AviUtl の Layer）。段の中の物は時間をずらして何個でも並ぶ。
 	# 開いた物の項目行は、その段の行のすぐ下に出す。
 	func sync_rows() -> void:
-		rows.clear()
+		rows = LayerRows.new()
 		_band_slots.clear()
 		var tracks: Array = workbench.shot.get("tracks", [])
 		_band_slots.resize(tracks.size())
@@ -610,37 +611,29 @@ class Timeline extends Control:
 			var members: Array[int] = members_by_layer.get_or_add(layer, [] as Array[int])
 			members.append(index)
 			last_layer = maxi(last_layer, layer)
-		for layer in range(Layers.LAYER_MIN, Layers.rows_for_last_layer(last_layer) + 1):
-			var slot := rows.size()
-			var members: Array[int] = members_by_layer.get(layer, [] as Array[int])
+		var used := members_by_layer.keys()
+		used.sort()
+		for layer: int in used:
+			var members: Array[int] = members_by_layer[layer]
+			var slot := rows.add_layer(layer, members, workbench.selected)
 			for index in members:
 				_band_slots[index] = slot
-			var lead := -1
-			if workbench.selected in members:
-				lead = workbench.selected
-			elif not members.is_empty():
-				lead = members[0]
-			rows.append({"track": lead, "prop": "", "layer": layer, "members": members})
-			for index in members:
 				if _expanded.has(tracks[index].id):
 					for prop: String in Cuts.channels_for(tracks[index]):
-						rows.append({"track": index, "prop": prop, "layer": layer, "members": [] as Array[int]})
-		_base_rows = rows.size()
+						rows.add_property(layer, index, prop)
+		_base_rows = Layers.rows_for_last_layer(last_layer) + rows.property_count()
+		rows.resize(_base_rows)
 
 
-	# 段の行の位置（項目行を除く）。
 	func layer_slot(layer: int) -> int:
-		for index in rows.size():
-			if String(rows[index].prop).is_empty() and int(rows[index].layer) == layer:
-				return index
-		return -1
+		return rows.layer_slot(layer)
 
 
 	func _row_data(point: Vector2) -> Dictionary:
 		if point.y < _scroll_y() + HEADER:
 			return {}
 		var index := _row_at(point)
-		return rows[index] if index >= 0 and index < rows.size() else {}
+		return rows.at(index) if index >= 0 and index < rows.size() else {}
 
 
 	# 帯を描く高さと同じ位置だけを操作対象にする。
@@ -869,8 +862,8 @@ class Timeline extends Control:
 	# 同じ段に複数の帯があっても、実際に描く長方形と交差したものだけを拾う。
 	func _boxed_ids(box: Rect2, whole_rows: bool) -> Dictionary:
 		var ids := {}
-		for slot in range(maxi(0, _row_at(box.position)), mini(rows.size(), ceili((box.end.y - HEADER) / row_height))):
-			for index: int in rows[slot].members:
+		for slot in rows.used_slots(_row_at(box.position), ceili((box.end.y - HEADER) / row_height)):
+			for index: int in rows.at(slot).members:
 				var track: Dictionary = workbench.shot.tracks[index]
 				if track.get("locked", false):
 					continue
@@ -974,9 +967,7 @@ class Timeline extends Control:
 
 
 	func append_blank_layers(count: int) -> void:
-		var last: int = rows.back().layer if not rows.is_empty() else 0
-		for offset in range(1, mini(count, Layers.LAYER_HARD_MAX - last) + 1):
-			rows.append({"track": -1, "prop": "", "layer": last + offset, "members": [] as Array[int]})
+		rows.resize(rows.size() + count)
 
 
 	func refresh_height() -> void:
@@ -1213,9 +1204,7 @@ class Timeline extends Control:
 		_order_target = _order_source
 		_order_moved = false
 		_order_alt = event.alt_pressed
-		_order_layers.clear()
-		for entry in rows:
-			_order_layers.append(entry.layer)
+		_order_layers = rows
 		_order_drag = true
 		queue_redraw()
 		return true
@@ -1224,7 +1213,7 @@ class Timeline extends Control:
 	# 押し始めの段番号を使い、展開行の高さが移動しても行先を安定させる。
 	func _update_layer_drag(point: Vector2) -> void:
 		var slot := clampi(_row_at(_visible_target(point)), 0, _order_layers.size() - 1)
-		var target := _order_layers[slot]
+		var target := int(_order_layers.at(slot).layer)
 		if target == _order_target:
 			return
 		_order_moved = true
@@ -1241,7 +1230,7 @@ class Timeline extends Control:
 	func _clear_layer_drag() -> void:
 		_order_drag = false
 		_order_target = -1
-		_order_layers.clear()
+		_order_layers = null
 		sync_rows()
 		refresh_height()
 
@@ -1254,7 +1243,7 @@ class Timeline extends Control:
 			if target != _order_source:
 				workbench._move_layer(_order_source, target)
 		elif point.y >= _scroll_y() + HEADER and point.x >= 0 and point.x < LABELS and _row_at(point) >= 0 and _row_at(point) < rows.size():
-			if not rows[_row_at(point)].members.is_empty():
+			if not rows.at(_row_at(point)).members.is_empty():
 				workbench._toggle_layer_preview(_order_source, _order_alt)
 
 
@@ -1326,8 +1315,8 @@ class Timeline extends Control:
 		var slots := {}
 		var visible := _visible_rows(rows.size())
 		for slot in range(visible.x, visible.y):
-			if String(rows[slot].prop).is_empty():
-				slots[rows[slot].layer] = slot
+			if String(rows.at(slot).prop).is_empty():
+				slots[rows.at(slot).layer] = slot
 		var beyond := {}
 		for track: Dictionary in workbench.shot.tracks:
 			var layer: int = _group_plan.layers.get(track.id, -1)
@@ -1573,7 +1562,7 @@ class Timeline extends Control:
 		var tracks: Array = workbench.shot.tracks
 		var visible := _visible_rows(rows.size())
 		for slot in range(visible.x, visible.y):
-			var item := rows[slot]
+			var item := rows.at(slot)
 			if not String(item.prop).is_empty():
 				continue
 			var top: float = HEADER + slot * row_height
@@ -1626,9 +1615,13 @@ class Timeline extends Control:
 				face = Color("585858")
 			_draw_header_box(Rect2(0, top - 1, LABELS, row_height + 1), face)
 			var label_color := Color.WHITE.lerp(face, 2.0 / 3.0) if hidden else Color.WHITE
-			draw_string(font, Vector2(5, top + row_height * 0.5 + 6), "Layer%d" % int(item.layer), 0, LABELS - 10, 16, label_color)
+			var label := "Layer%d" % int(item.layer)
+			var font_size := 16
+			while font_size > 10 and font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > LABELS - 10:
+				font_size -= 1
+			draw_string(font, Vector2(5, top + row_height * 0.5 + 6), label, 0, LABELS - 10, font_size, label_color)
 		for row in range(visible.x, visible.y):
-			var item := rows[row]
+			var item := rows.at(row)
 			if not String(item.prop).is_empty():
 				_draw_channel_row(font, tracks[item.track], item.prop, HEADER + row * row_height,
 					item.track == workbench.selected and item.prop == workbench.channel)
@@ -2833,14 +2826,9 @@ func reveal_selected_band() -> bool:
 func _reveal_track(index: int) -> bool:
 	if _display != 0 or index < 0 or index >= shot.get("tracks", []).size():
 		return false
-	var row := -1
-	for i in _timeline.rows.size():
-		var item: Dictionary = _timeline.rows[i]
-		if int(item.track) == index and String(item.prop).is_empty():
-			row = i
-			break
-	if row < 0:
+	if index >= _timeline._band_slots.size():
 		return false
+	var row: int = _timeline._band_slots[index]
 	var top: float = _timeline.HEADER + row * _timeline.row_height
 	var bottom: float = top + _timeline.row_height
 	var view := float(_timeline_scroll.scroll_vertical)

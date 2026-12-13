@@ -150,7 +150,7 @@ func _drawn_visible(probe: DrawProbe, scroll: ScrollContainer) -> bool:
 	var top := float(scroll.scroll_vertical) + probe.HEADER
 	var bottom := float(scroll.scroll_vertical) + scroll.size.y
 	for slot in probe.rows.size():
-		var item: Dictionary = probe.rows[slot]
+		var item: Dictionary = probe.rows.at(slot)
 		if item.members.is_empty() and String(item.prop).is_empty():
 			continue
 		var row_top := probe.HEADER + slot * probe.ROW

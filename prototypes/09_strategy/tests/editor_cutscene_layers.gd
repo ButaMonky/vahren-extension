@@ -28,7 +28,7 @@ func run() -> void:
 	var timeline = board._timeline
 	timeline.size = Vector2(1400, 400)
 	board._sync_timeline()
-	check(timeline.rows.size() >= Layers.MIN_ROWS and int(timeline.rows[0].layer) == 1, "空いた段も行として出す")
+	check(timeline.rows.size() >= Layers.MIN_ROWS and int(timeline.rows.at(0).layer) == 1, "空いた段も行として出す")
 
 	# 右クリックの「物の追加」と同じ流れ：段2の 5〜8秒に字幕をもう1つ。
 	board._pending_place = {"layer": 2, "start": 5.0, "end": 8.0}
@@ -38,7 +38,7 @@ func run() -> void:
 		"同じ段に時間をずらして2つ目を置ける：%s" % str(ids(board)))
 	check(Cuts.validate(board.shot).is_empty(), "同じ段の2つは検査を通る")
 	board._sync_timeline()
-	var row2: Dictionary = timeline.rows[timeline.layer_slot(2)]
+	var row2: Dictionary = timeline.rows.at(timeline.layer_slot(2))
 	check(row2.members.size() == 2, "段2の行に2つの物が並ぶ")
 	# 物の当たり：x で選ぶ。
 	var y: float = timeline.HEADER + timeline.layer_slot(2) * timeline.ROW + 11.0
