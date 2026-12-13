@@ -43,8 +43,11 @@ func setup(editor: Control) -> void:
 	board = editor
 	name = &"StoryMainMenu"
 	add_theme_constant_override("separation", 0)
+	# #1563 共通操作の設定（中ボタン・Alt+左を右ボタンとして扱う）。メニューの並びに数えない内部の子にする。
+	add_child(preload("cutscene_common_ops.gd").create(board), false, Node.INTERNAL_MODE_BACK)
 	actions = {
 		AUX_BARS: _toggle_aux_bars,
+		"回転アンカーの表示": func(): board._object_guide.toggle_rotation(),
 		"グリッド(BPM)の表示": _toggle_tempo,
 		"現在のシーンのグリッド(BPM)を設定": _tempo_settings,
 		"現在のフレームに" + BlankMenu.MEDIA: _add_current.bind(BlankMenu.MEDIA),
@@ -54,6 +57,8 @@ func setup(editor: Control) -> void:
 		CLEAR_RANGE: _range_command.bind(CLEAR_RANGE),
 		"時間制御メニューの設定": _curve_settings,
 		LOG_SETTINGS: func(): board._edit_log.open_settings(),
+		"ショートカットキーの設定": preload("cutscene_shortcuts.gd").open_dialog.bind(board),
+		"共通操作の設定": preload("cutscene_common_ops.gd").open_dialog.bind(board),
 		"オブジェクトを左側に詰める": Alignment.ripple.bind(board, false),
 		"オブジェクトを切り取りして詰める": Alignment.ripple.bind(board, true),
 		RangeCut.EXTRACT: RangeCut.extract.bind(board),
@@ -154,7 +159,7 @@ func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
 			menu.add_submenu_node_item(label, child)
 		elif PREVIEW_SIZES.has(label):
 			menu.add_radio_check_item(label, command)
-		elif label in ["音声波形の表示", "グリッド(BPM)の表示", ANCHOR_LOCK] or SWITCHES.has(label):
+		elif label in ["回転アンカーの表示", "音声波形の表示", "グリッド(BPM)の表示", ANCHOR_LOCK] or SWITCHES.has(label):
 			menu.add_check_item(label, command)
 		else:
 			menu.add_item(label, command)
@@ -232,6 +237,8 @@ func _refresh(menu: PopupMenu) -> void:
 			menu.set_item_checked(i, board._transport_bar.visible)
 		if command == "グリッド(BPM)の表示":
 			menu.set_item_checked(i, board._timeline.show_tempo)
+		if command == "回転アンカーの表示":
+			menu.set_item_checked(i, board._object_guide.show_rotation)
 		if command == "音声波形の表示":
 			menu.set_item_checked(i, board._timeline.show_waveform)
 
