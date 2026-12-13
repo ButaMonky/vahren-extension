@@ -2,6 +2,9 @@
 # 設定欄の選択に対応する入力部品を参照し、同じ編集履歴を使う。
 extends VBoxContainer
 
+const Dropper := preload("cutscene_eyedropper.gd")
+var dropper: Dropper.Icon
+var captures: Array[Dropper] = []
 const CutscenePicker := preload("cutscene_color_picker.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 var board: Variant
@@ -51,6 +54,12 @@ func setup(editor: Control, id: String) -> void:
 			text_box.text_changed.connect(_send_text)
 			add_child(text_box)
 		"color":
+			board.tree_exiting.connect(stop_sampling)
+			board.visibility_changed.connect(stop_sampling)
+			dropper = Dropper.Icon.new()
+			header.add_child(dropper)
+			header.move_child(dropper, 1)
+			dropper.pressed.connect(_sample_from_header)
 			targets = MenuButton.new()
 			targets.name = &"StoryColorTargets"
 			targets.tooltip_text = "編集する色を選択"
@@ -171,6 +180,8 @@ func bind_source(control: Variant, caption := "") -> void:
 				source.text_changed.connect(_read_text)
 				source.focus_entered.connect(_show_on_focus)
 		"color":
+			stop_sampling()
+			dropper.disabled = source == null
 			picker.visible = source != null
 			if source:
 				_read_color(source.color)
@@ -222,6 +233,58 @@ func _send_text() -> void:
 	if is_instance_valid(source) and source.text != text_box.text:
 		source.text = text_box.text
 		source.text_changed.emit()
+
+
+# 時間移動後に見出しを押した場合も、その時刻のキーを改めて選ぶ。
+func _sample_from_header() -> void:
+	if not is_instance_valid(source):
+		return
+	var prop: String = source.get_meta("color_channel", "")
+	if prop.is_empty():
+		start_sampling()
+	else:
+		board._open_row_color(prop, true)
+
+
+# 元の設定欄を切り替えた場合は採色を取り消す。
+func start_sampling() -> void:
+	if not is_instance_valid(source) or not captures.is_empty():
+		return
+	var windows: Array = [board.get_window()] + board._panel_layout._windows.values()
+	for window: Window in windows:
+		if not window.visible:
+			continue
+		var overlay := Dropper.new()
+		if window == board.get_window():
+			overlay.bounds = board
+		overlay.picked.connect(_sample_color)
+		overlay.cancelled.connect(stop_sampling)
+		captures.append(overlay)
+		window.add_child(overlay)
+
+
+func stop_sampling() -> void:
+	for overlay in captures:
+		if is_instance_valid(overlay):
+			overlay.hide()
+			overlay.queue_free()
+	captures.clear()
+
+
+func _sample_color(value: Color) -> void:
+	stop_sampling()
+	if not is_instance_valid(source):
+		return
+	var prop: String = source.get_meta("color_channel", "")
+	var track: Dictionary = board._current()
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	if not keys.is_empty():
+		var index: int = board._camera_key_at(keys, board._key_time(track))
+		if index < 0 or index != board.selected_key or not board._time_in_track(track, board.time):
+			return
+	var result := Color(value, source.color.a)
+	picker.color = result
+	_send_color(result)
 
 
 # カラーサークルと選択欄を同期する。

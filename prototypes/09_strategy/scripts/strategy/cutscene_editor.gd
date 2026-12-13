@@ -4757,7 +4757,9 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			_watch_spin_edit(slider)
 			input = slider
 		elif Cuts.is_color_channel(prop) and value is String:
-			input = ColorRow.new()
+			var color_row := ColorRow.new()
+			color_row.dropper.pressed.connect(_open_row_color.bind(prop, true))
+			input = color_row
 			_color_panel.add_color_target(title, prop)
 			input.pressed.connect(_open_row_color.bind(prop))
 		else:
@@ -4961,7 +4963,7 @@ func _sync_property_rows() -> void:
 
 
 # 補間中の見本に対して基準値や別のキーを書き換えない。
-func _open_row_color(prop: String) -> void:
+func _open_row_color(prop: String, sample := false) -> void:
 	var track := _current()
 	var keys: Array = track.get("keys", {}).get(prop, [])
 	if not keys.is_empty() and (not _time_in_track(track, time) or _camera_key_at(keys, _key_time(track)) < 0):
@@ -4969,6 +4971,9 @@ func _open_row_color(prop: String) -> void:
 		_show_track_status("色を変える位置のキーを選択するか、時計ボタンでキーを追加してください。")
 		return
 	_open_property_details(prop, false)
+	if sample:
+		_color_panel.start_sampling()
+		return
 	var group := _panel_layout._group_of("color")
 	if not group.is_empty():
 		group.active = "color"
