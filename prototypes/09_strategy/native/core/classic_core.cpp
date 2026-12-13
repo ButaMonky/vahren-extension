@@ -252,7 +252,7 @@ void ClassicRunner::finish(const ClassicBook &book, ClassicShot &shot, ClassicWo
 void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world) {
 	const ClassicPart &part = book.parts[shot.part];
 	std::vector<int> victims;
-	world.units_in_rect(shot.team, shot.pos, shot.w, shot.h, !part.bom, victims);
+	world.victims(shot, part, !part.bom, victims);
 	bool struck = false;
 	for (int victim : victims) {
 		if (!world.unit_alive(victim)) continue;

@@ -380,6 +380,8 @@ struct VtStats {
 	std::vector<int8_t> add_kind;
 	std::vector<int> add_attr;            // add_kind と同じ長さ。-1 = 属性なし（耐性は既定の 5）
 	float add_per = 100;
+	// 吹き飛ばしの耐性（#1892、原作 no_knock、Unit +0x1E4DC）。技の knock_power との乱数の勝負に使う。on は 1000000。
+	int no_knock = 0;
 	int consti_of(int a) const {
 		return a >= 0 && a < (int)consti.size() ? consti[a] : VT_CONSTI_DEFAULT;
 	}
@@ -651,12 +653,21 @@ struct ClassicSlide {
 	bool active() const { return out > 0.0f || back > 0.0f; }
 };
 
+// 原作式の技の吹き飛ばし（#1892、原作 Unit +0x1E4E0〜+0x1E4F0）。残りがある間は行動・歩き・回復をしない。
+struct ClassicKnock {
+	Vec2 dir;                      // 動く向き（長さ1、マスの座標）
+	float left = 0;                // 残りの距離 px
+	float speed = 0;               // px/コマ
+	bool active() const { return left > 0.0f; }
+};
+
 struct Unit {
 	std::array<uint32_t, 2> field_occurrences{}, terminal_child_occurrences{};
 	std::vector<std::array<uint32_t, 4>> chain_occurrences;
 	ProjectileVolley volley;
 	StrikeState strike;
 	ClassicSlide classic_slide;       // 原作式の技の slide（#1690）
+	ClassicKnock classic_knock;       // 原作式の技の吹き飛ばし（#1892）
 	// 原作式の召喚（#1583）。classic_summon_level ≥ 0 は原作式の技で呼ばれたユニット（その強さ %）。
 	// classic_summons はこの人が戦闘中に呼んだ数（倒れても減らない。原作の summon_max と比べる）。
 	float classic_summon_level = -1;
@@ -1048,8 +1059,10 @@ private:
 			const SkillCastGate &casts);
 	void advance_classic_shots();
 	void advance_classic_slides();
+	void advance_classic_knocks();
 	bool classic_forward(const UnitType &t) const;
 	bool has_classic_slides = false;
+	bool has_classic_knocks = false;
 	// 原作式の召喚の注文（技を使った刻みの終わりに出す。刻みの外には残らないので保存しない）。
 	struct ClassicSummonOrder { int caster = -1, part = -1, count = 1; Vec2 anchor; };
 	std::vector<ClassicSummonOrder> classic_summon_orders;
