@@ -7,6 +7,7 @@ signal history_changed
 const Cuts := preload("cutscene_sample.gd")
 const Clock := preload("cutscene_clock.gd")
 const Motion := preload("cutscene_motion.gd")
+const MovementMenu := preload("cutscene_movement_menu.gd")
 const Terms := preload("res://scripts/editor/editor_terms.gd")
 const TEXT_MARKER_KIND := "種類"
 const TEXT_PREVIEW_WAIT := "下見で待つ秒数"
@@ -182,6 +183,7 @@ var _preview_reset: Button
 var _preview_hidden_ids := {}
 var _anchor_locks := {}
 var _heading_flags := {}
+var _movement_groups := {}
 var _preview_muted_ids := {}
 var _preview_solo_id := ""
 var _timeline_scroll: ScrollContainer
@@ -2050,6 +2052,7 @@ func end_edit_session() -> void:
 	pause()
 	_anchor_locks.clear()
 	_heading_flags.clear()
+	_movement_groups.clear()
 	_reset_track_preview()
 	_release_detail_panels()
 	shot = {}
@@ -3924,11 +3927,14 @@ func _set_track_preview_solo(on: bool) -> void:
 
 # 削除された帯の設定を、同じIDで後から足した帯へ引き継がない。
 func _prune_preview_tracks() -> void:
-	if _heading_flags.is_empty() and _anchor_locks.is_empty() and _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty():
+	if _movement_groups.is_empty() and _heading_flags.is_empty() and _anchor_locks.is_empty() and _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty():
 		return
 	var kinds := {}
 	for track: Dictionary in shot.get("tracks", []):
 		kinds[track.id] = track.kind
+	for id: String in _movement_groups.keys():
+		if not kinds.has(id):
+			_movement_groups.erase(id)
 	for id: String in _heading_flags.keys():
 		if not _has_preview_anchor(kinds.get(id, "")):
 			_heading_flags.erase(id)
@@ -4695,6 +4701,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 	if schema.is_empty():
 		return
 	var no_key: Array = Cuts.no_key_channels(track.kind)
+	var movable := Cuts.channels_for(track)
 	# 文字列の設定は、専用の欄（本文・色・画像など）で編集する。
 	var dedicated: Array = ["text", "align", "name_plate_color"] if track.kind == "text" \
 		else (["color", "border_color", "image"] if track.kind == "message_window" else [])
@@ -4724,8 +4731,12 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		var label := preload("cutscene_number_caption.gd").new()
 		label.text = title
 		label.name = "StoryPropertyLabel_" + prop
-		label.tooltip_text = title + "の詳しいキー設定へ"
-		label.pressed.connect(_open_property_details.bind(prop))
+		if numeric and prop not in no_key and movable.has(prop):
+			label.tooltip_text = title + "の移動方法"
+			label.pressed.connect(_open_movement_menu.bind(prop))
+		else:
+			label.tooltip_text = title + "の詳しいキー設定へ"
+			label.pressed.connect(_open_property_details.bind(prop))
 		row.add_child(label)
 		var input: Control
 		if numeric:
@@ -4833,9 +4844,7 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 	slider.show_pair(paired)
 	if not paired:
 		return
-	var left := 0
-	while left + 2 < keys.size() and float(keys[left + 1][0]) <= at:
-		left += 1
+	var left := MovementMenu.interval(keys, at)
 	for side in 2:
 		var point: Array = keys[left + side]
 		var field: PropertySlider
@@ -4944,7 +4953,28 @@ func _sync_property_rows() -> void:
 			entry.input.tooltip_text = text + "\nクリックして詳しい設定へ"
 
 
-func _open_property_details(prop: String) -> void:
+func _open_movement_menu(prop: String) -> void:
+	if shot.is_empty() or _current().get("locked", false) or not _current_channels().has(prop):
+		return
+	var caption: Control = _property_rows[prop].caption
+	var window := caption.get_window()
+	var area := caption.get_global_rect()
+	var point := window.get_mouse_position()
+	if not area.has_point(point):
+		point = area.get_center()
+	var details := Input.is_key_pressed(KEY_ALT)
+	_open_property_details(prop, details)
+	if not details:
+		var menu := MovementMenu.new()
+		menu.setup(self, prop)
+		menu.popup_hide.connect(menu.queue_free)
+		window.add_child(menu)
+		menu.position = Vector2i(point if window.gui_embed_subwindows else window.get_screen_transform() * point)
+		menu.popup()
+		window.set_input_as_handled()
+
+
+func _open_property_details(prop: String, scroll_to_details := true) -> void:
 	var track := _current()
 	if not _without_clip_effects(track, Cuts.settings_for(track)).has(prop):
 		return
@@ -4953,7 +4983,8 @@ func _open_property_details(prop: String) -> void:
 	selected_key = _camera_key_at(track.get("keys", {}).get(prop, []), _key_time(track)) if _time_in_track(track, time) else -1
 	_rebuild()
 	_timeline.queue_redraw()
-	_show_property_details.call_deferred()
+	if scroll_to_details:
+		_show_property_details.call_deferred()
 
 
 func _show_property_details() -> void:
@@ -5048,14 +5079,7 @@ func _motion_fields(key: Array, last: bool, color: bool) -> void:
 	picker.item_selected.connect(func(index: int):
 		var next: String = Motion.METHODS[index]
 		var before := _edit_view()
-		var defaults: Dictionary = {"rate": {"rate": 90.0, "unit": "second"},
-			"random": {"interval": 0.1, "seed": 7, "range": 0.0}, "repeat": {"period": 1.0, "range": 0.0}}
-		key.resize(4 if next == "curve" or next in Motion.ENDLESS else 3)
-		key[2] = next
-		if next == "curve":
-			key[3] = [0.25, 0.25, 0.75, 0.75]
-		elif next in Motion.ENDLESS:
-			key[3] = defaults[next]
+		MovementMenu.set_method(key, next)
 		_rebuild()
 		_changed("移動方法を変更", before))
 	if method in Motion.ENDLESS:
