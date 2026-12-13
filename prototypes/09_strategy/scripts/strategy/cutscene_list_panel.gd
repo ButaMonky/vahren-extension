@@ -62,7 +62,7 @@ func sync_rows() -> void:
 				rows.append(i)
 		else:
 			var kind: String = track.kind
-			var category := 1 if board.REGION_EFFECTS.has(kind) else (2 if kind == "camera" else 0)
+			var category: int = board._timeline.object_category(kind)
 			if filters[category] and filters[4 if kind == "audio" else 3]:
 				rows.append(i)
 	_resize_bar()
@@ -124,7 +124,7 @@ func _draw() -> void:
 			title = board._navigation.parents[-2-index].title
 		if index >= 0:
 			var track: Dictionary = board.shot.tracks[index]
-			title = board._scene_title(track) if panel_id == "scenes" else board.track_title(track)
+			title = board._scene_title(track) if panel_id == "scenes" else board._object_label(track)
 			if panel_id == "objects":
 				var x := _width() - 41
 				var locked: bool = track.get("locked", false)
