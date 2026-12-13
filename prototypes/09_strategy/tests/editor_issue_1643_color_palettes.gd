@@ -1,0 +1,133 @@
+# パレットの作成、再読込、色欄からの適用を確認する。
+extends "res://tests/editor_issue_1642_inspector_time.gd"
+
+
+func _run() -> void:
+	root.gui_embed_subwindows = true
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(1920, 1080)
+	await _settle()
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": []})
+	board.add_short_text()
+	board.seek(0.4)
+	await _settle()
+	var split := board.find_child("StoryColumnSplit", true, false) as SplitContainer
+	split.split_offset += int(board._inspector.size.x) - 316
+	await _settle()
+	var panel := board._color_panel
+	var switch := panel.palettes
+	var file := "user://test_color_%d.cfg" % Time.get_ticks_usec()
+	switch.load_palettes(file)
+	await _click(board._property_rows.color.input.get_global_rect().get_center())
+	var picker := panel.picker
+	picker._apply(Color("2f86e080"), false, "rgba")
+	await _settle()
+	var before := board.shot.duplicate(true)
+	await _click(switch.get_global_rect().get_center())
+	var menu := switch.get_popup()
+	_check(menu.visible and menu.is_item_checked(0), "見出しでパレットを選択")
+	menu.hide()
+	menu.id_pressed.emit(switch.CREATE)
+	await _settle()
+	switch.label_field.text = "港町"
+	switch.dialog.confirmed.emit()
+	await _settle()
+	_check(switch.books.size() == 2 and switch.active == 1, "作成して選択")
+	switch._select(switch.RENAME)
+	switch.label_field.text = "海辺"
+	switch.dialog.confirmed.emit()
+	await _settle()
+	_check(switch.books[1].name == "海辺", "名前変更")
+	var point := picker.global_position + picker.palette.position + picker.palette.size * Vector2(2.5, 2.5) / 8
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	root.push_input(motion, true)
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_RIGHT
+		event.pressed = down
+		event.position = point
+		event.global_position = point
+		root.push_input(event, true)
+	await _settle()
+	_check(switch.dialog.visible and switch.dialog.title == "パレットの色を設定", "マスを右クリック")
+	if not switch.dialog.visible:
+		quit(1)
+		return
+	switch.label_field.text = "朝の海"
+	switch.code_field.get_parent().get_child(1).pressed.emit()
+	switch.dialog.confirmed.emit()
+	await _settle()
+	_check(picker._cell(2, 2).to_html(false) == "2f86e0", "現在色を登録")
+	switch._select(switch.FIRST)
+	_check(picker._cell(2, 2).to_html(false) == "bfbf00", "元のパレットを保持")
+	switch._select(switch.FIRST + 1)
+	switch.load_palettes(file)
+	_check(switch.active == 1 and switch.books[1].cells[18][1] == "朝の海", "再読込")
+	_check(board.shot == before, "パレット編集で作品を変更しない")
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		await _settle()
+		var path := OS.get_environment("VAHREN_BAND_CAPTURE")
+		if not path.is_empty() and extent.x == 1920:
+			root.get_texture().get_image().save_png(path.get_basename() + "-grid.png")
+		var row: Button = board._property_rows.outline_color.input
+		var list: PopupMenu = row.presets.get_popup()
+		await _click(row.presets.get_global_rect().get_center())
+		_check(list.visible and list.item_count == 17, "2パレットの候補")
+		var index := -1
+		for i in list.item_count:
+			if list.get_item_text(i) == "海辺 ／ 朝の海":
+				index = i
+		_check(index >= 0, "名前で選ぶ")
+		if not path.is_empty():
+			root.get_texture().get_image().save_png(path if extent.x == 1920 else path.get_basename() + "-small.png")
+		if index < 0:
+			quit(1)
+			return
+		await _pick_color(list, index)
+		await _settle()
+		_check(board._current().properties.outline_color == "#2f86e0ff" and board._current().properties.color == "#2f86e080", "縁取りだけに適用")
+		_check(board.undo_edit() and board.shot == before, "一度で戻す")
+		await _settle()
+	var stale: PopupMenu = board._property_rows.outline_color.input.presets.get_popup()
+	board._prepare_color_presets(stale, "outline_color")
+	board.time += 0.1
+	stale.index_pressed.emit(1)
+	_check(board.shot == before, "時刻変更後に古い候補を適用しない")
+	var config := ConfigFile.new()
+	config.set_value("colors", "palettes", [{}, switch.books[1], switch.books[0]])
+	config.set_value("colors", "selected", 1)
+	config.save(file)
+	switch.load_palettes(file)
+	_check(switch.books[switch.active].name == "海辺", "読み込めたパレットの選択を維持")
+	board.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
+	print("パレット 成功 %d 失敗 %d" % [passed, failed])
+	quit(int(failed > 0))
+
+
+func _pick_color(menu: PopupMenu, index: int) -> void:
+	await create_timer(0.22).timeout
+	var point := Vector2(menu.position) + Vector2(72, (index + 0.5) * menu.size.y / menu.item_count)
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	motion.relative = Vector2(2, 5)
+	root.push_input(motion, true)
+	await process_frame
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.position = point
+		click.global_position = point
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		click.pressed = down
+		root.push_input(click, true)
+		await process_frame
+	await _settle()
+	_check(not is_instance_valid(menu) or not menu.visible, "候補をクリックすると閉じる")

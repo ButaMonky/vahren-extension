@@ -92,6 +92,7 @@ func _process(delta: float) -> void:
 				return
 			if _surface == null:
 				_surface = preload("res://scripts/strategy/cutscene_canvas.gd").new()
+				_surface.editor_backdrop = canvas.editor_backdrop
 				_target.add_child(_surface)
 				_surface.size = Vector2(_target.size)
 			if not is_same(_source, board.shot):
