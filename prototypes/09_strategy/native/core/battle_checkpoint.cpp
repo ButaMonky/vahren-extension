@@ -279,6 +279,7 @@ struct BattleCheckpoint {
 		if (io.version >= 35) io(v.classic_knock);   // 吹き飛ばし（#1892）
 		if (io.version >= 35) io(v.classic_suck_used);   // 吸血で戻した量（#1894）
 		if (io.version >= 35) io(v.classic_charge, v.classic_charge_walk);   // 突撃の溜め（#1929）
+		if (io.version >= 35) io(v.retreating, v.home);   // 逃げる（#1992）
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -934,6 +935,9 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].classic_consti = types[i].classic_consti;
 			// 押し合いの半径（#1990）も型の記録に入らないので、登録した今の値を残す。
 			candidate.types[i].press_radius = types[i].press_radius;
+			// 逃げる（#1992）も型の記録に入らないので、登録した今の値を残す。
+			candidate.types[i].retreat_at = types[i].retreat_at;
+			candidate.types[i].retreat_speed = types[i].retreat_speed;
 			// 技を使った（合図 HA）も型の記録に入らないので、登録した今の値を残す。
 			candidate.types[i].notify_cast = types[i].notify_cast;
 			// 召喚の溜めの後に知らせだけ出す（召喚 SA の deferred）も型の記録に入らないので、登録した今の値を残す

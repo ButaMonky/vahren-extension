@@ -160,6 +160,7 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	u.squad = sq.id;
 	u.summon_source = summon_source;
 	u.pos = fixed ? p : landing(p,t.fly ? 1 : t.mt);
+	u.home = u.pos;
 	u.hp = t.hp;
 	u.max_hp = t.hp;
 	u.radius = t.radius;
@@ -1352,6 +1353,8 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		classic_gun_tick(u);   // gun_delay の残りを減らす（#1824、原作 §2 の +0x1E540）
 		vt_regen(u);   // 自然回復（§3.2・§4）
 	}
+	// HP が減ると逃げる（#1992）。逃げている間は敵を探さず、攻撃しない（仮）。
+	if (t.retreat_at > 0 && update_retreat(u, t)) return;
 	// 複数の技（#1797）を持つ人は、回復の技があっても敵を探す（回復は回復の処理のほうで選ぶ）。
 	const bool classic_healer = classic_heal_part(t) != nullptr && t.classic_alternates.empty();
 	int tgt = t.ally_heal_amount > 0 || t.ally_buff.enabled || classic_healer ? -1 : u.target;
@@ -4343,6 +4346,50 @@ void Battle::push_pair(Unit &a, Unit &b) {
 	float wa = rb / (ra + rb);
 	try_move(a, a.pos - nrm * (over * wa));
 	try_move(b, b.pos + nrm * (over * (1.0f - wa)));
+}
+
+// HP が減ると逃げる（#1992、原作 0x57DBB0・0x578110・0x578300）。逃げている間は真を返す。
+//   逃げていない人の HP の割合が retreat_at より小さければ逃げ始め、逃げている人の割合が retreat_at × 1.2 を超えれば止める。
+//   逃げる先は同じ陣営の召喚でない人の出た位置の平均（原作は陣営の出撃の四角の真ん中）。道は探さず、まっすぐ歩く（仮）。
+bool Battle::update_retreat(Unit &u, const UnitType &t) {
+	const float ratio = u.max_hp > 0 ? u.hp / u.max_hp : 1.0f;
+	if (!u.retreating) {
+		if (ratio >= t.retreat_at) return false;
+		u.retreating = true;
+	} else if (ratio > t.retreat_at * 1.2f) {
+		u.retreating = false;
+		Event e;
+		e.type = EV_RETREAT;
+		e.a = u.id;
+		e.b = -1;
+		e.value = 0;
+		events.push_back(e);
+		return false;
+	} else {
+		u.target = -1;
+		move_to(u, retreat_goal(u), t.retreat_speed);
+		return true;
+	}
+	Event e;
+	e.type = EV_RETREAT;
+	e.a = u.id;
+	e.b = -1;
+	e.value = 1;
+	events.push_back(e);
+	u.target = -1;
+	move_to(u, retreat_goal(u), t.retreat_speed);
+	return true;
+}
+
+Vec2 Battle::retreat_goal(const Unit &u) const {
+	Vec2 sum;
+	int count = 0;
+	for (const Unit &o : units) {
+		if (o.team != u.team || o.summon_source >= 0 || o.fixed) continue;
+		sum = sum + o.home;
+		count++;
+	}
+	return count > 0 ? sum / (float)count : u.home;
 }
 
 // 押し合いの半径（#1990、原作 radius_press）。兵種に書いていなければ体の半径。

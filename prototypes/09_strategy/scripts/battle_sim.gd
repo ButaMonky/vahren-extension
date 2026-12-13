@@ -115,6 +115,7 @@ var _classic_cutins: Array[Dictionary] = []
 var _classic_cutin_numbers := {}
 var _gun_keys := {}   # gun_delay の名前 → 番号（#1824）
 var _death_lines := false
+var _retreat_lines := false   # 逃げ始めたときの台詞（兵種の retreat_line、#1992）を持つ型があるか
 # 当たった相手の所の光（#1983）：[相手の番号, 部品の番号] を表示側が読んで空にする。読まれなければ古いものから捨てる。
 var classic_hit_flashes: Array = []
 var _classic_flash_parts := false
@@ -151,6 +152,7 @@ const EV_CAST := 7
 const EV_ENDURE := 8
 const LINE_FRAMES := 50       # 台詞の窓が出ている長さの既定（原作の btl_msgtime の既定、#1818）
 const EV_CLASSIC_MSG := 11    # 原作式の技の部品が出た（a＝撃った人、value＝台詞の番号。#1805）
+const EV_RETREAT := 14  # 逃げ始めた（value＝1）・止めた（value＝0）（a＝人。#1992）
 const EV_CLASSIC_FLASH := 13  # 光る部品が当たった（a＝当たった相手、value＝部品の番号。#1983）
 const EV_CLASSIC_CUTIN := 12  # 原作式の技の部品が出た（a＝撃った人、value＝カットインの番号。#1923）
 const EV_CLASSIC_SOUND := 10  # 原作式の技の部品が出た（a＝撃った人、value＝音の番号。#1776）
@@ -872,6 +874,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	classic_hit_flashes.clear()
 	_gun_keys.clear()
 	_death_lines = false
+	_retreat_lines = false
 	_classic_skills = stage.get("_battle_transform_skills", {})
 	# 保存した戦略を読み直しても、記録の並び順で初期照合が変わらないようにする。
 	_battle_chapter_values.clear()
@@ -2579,7 +2582,7 @@ func _step_battle() -> void:
 	# 欄 summon の召喚の技（段階 S2）：溜めが終わった知らせ（EV_SUMMON_DUE）を読んで出す。
 	var has_summons := running and _summon_due
 	var has_sounds := play_classic_sounds and (not _classic_sound_names.is_empty() or not _classic_line_texts.is_empty() or _death_lines
-		or not _classic_cutins.is_empty() or _classic_flash_parts)
+		or _retreat_lines or not _classic_cutins.is_empty() or _classic_flash_parts)
 	if not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons \
 			and not has_sounds:
 		return
@@ -4616,6 +4619,8 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 	type_ids.append(id)
 	if def.get("death_line") is String and not String(def.death_line).strip_edges().is_empty():
 		_death_lines = true
+	if def.get("retreat_line") is String and not String(def.retreat_line).strip_edges().is_empty():
+		_retreat_lines = true
 	native.add_unit_type(def)
 	set_native_vt_type(index, def)
 	if not skill.is_empty() and skill.kind == CombatSkill.Classic.KIND:
@@ -4707,6 +4712,12 @@ func _queue_classic_sounds(ev: PackedFloat32Array) -> void:
 				cutin["type"] = "cutin"
 				cutin["unit"] = unit
 				view_events.append(cutin)
+		elif kind == EV_RETREAT and number == 1 and _retreat_lines and unit >= 0 and unit < utype.size():
+			var retreat_type := utype[unit]
+			if retreat_type >= 0 and retreat_type < types.size() and types[retreat_type].get("retreat_line") is String:
+				var said := String(types[retreat_type].retreat_line).strip_edges()
+				if not said.is_empty() and said != "@":
+					view_events.append(_line_for(said, unit))
 		elif kind == 1 and _death_lines and unit >= 0 and unit < utype.size():
 			var type_number := utype[unit]
 			if type_number >= 0 and type_number < types.size() and types[type_number].get("death_line") is String:
