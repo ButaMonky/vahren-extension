@@ -4,6 +4,11 @@ extends "res://scripts/editor/number_slider.gd"
 
 
 var inspector_row := false
+var endpoint := false
+var coordinate := false
+var key_time := INF
+var pair: HBoxContainer
+var pair_active := false
 
 
 # 数値の両端に増減を置き、他のエディターには影響させない。
@@ -19,7 +24,10 @@ func _ready() -> void:
 	menu.add_separator()
 	menu.add_item("設定を初期化", 1625)
 	menu.id_pressed.connect(_reset_from_menu)
-	custom_minimum_size = Vector2(94, 22 if inspector_row else 23)
+	if endpoint:
+		strip.get_child(0).hide()
+		strip.get_child(2).hide()
+	custom_minimum_size = Vector2(60 if endpoint else 94, 22 if inspector_row else 23)
 	add_theme_font_size_override("font_size", 12)
 	get_line_edit().alignment = HORIZONTAL_ALIGNMENT_CENTER
 	for node in strip.get_children():
@@ -60,12 +68,18 @@ func _draw_bar() -> void:
 	var font := get_theme_default_font()
 	var bounds := Rect2(Vector2.ZERO, bar.size)
 	bar.draw_rect(bounds, Color("606060"))
-	if inspector_row:
+	if endpoint:
+		var left := get_index() == 0
+		var edge := 0.0 if left else bar.size.x - 2
+		var inner := 3.0 if left else bar.size.x - 4
+		bar.draw_rect(Rect2(edge, 0, 2, bar.size.y), Color("909090"))
+		bar.draw_rect(Rect2(inner, 0, 1, bar.size.y), Color("909090"))
+	elif inspector_row:
 		for x in [0.0, bar.size.x - 2]:
 			bar.draw_rect(Rect2(x, 0, 2, bar.size.y), Color("909090"))
 	else:
 		bar.draw_rect(bounds, Color("858585"), false)
-	if max_value > min_value:
+	if not endpoint and max_value > min_value:
 		var x := clampf(inverse_lerp(min_value, max_value, value), 0, 1) * bar.size.x
 		bar.draw_line(Vector2(x, 1), Vector2(x, bar.size.y - 1), Color("373737"), 2)
 	var baseline := (bar.size.y - font.get_height(12)) * 0.5 + font.get_ascent(12)
@@ -78,3 +92,32 @@ func _reset_from_menu(id: int) -> void:
 	get_line_edit().text = str(initial)
 	_button("↺")
 	get_line_edit().release_focus()
+
+
+# 端点の短い横棒では、押した位置からの移動量で調整する。
+func _at_position(x: float, fine: bool) -> void:
+	if not endpoint:
+		super(x, fine)
+		return
+	# 2.1.21aのX・Yは12pxで120変化する。
+	var unit := 10.0 if coordinate else minf(_increment(false), maxf(step, (max_value - min_value) / 100.0))
+	value = start_value + (x - origin.x) * unit * (0.1 if fine else 1.0)
+
+
+# 現在値の直接入力を終えたときは表示中の区間に戻す。
+func _end_edit() -> void:
+	super()
+	if pair != null:
+		show_pair(pair_active)
+
+
+func show_pair(active: bool) -> void:
+	pair_active = active
+	if pair == null and active:
+		pair = HBoxContainer.new()
+		pair.add_theme_constant_override("separation", 2)
+		add_child(pair)
+		pair.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if pair != null:
+		pair.visible = active and not editing
+		strip.visible = not active and not editing
