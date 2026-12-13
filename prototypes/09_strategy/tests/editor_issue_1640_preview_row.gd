@@ -30,19 +30,28 @@ func _check(ok: bool, label: String) -> void:
 # 映像と再生操作列の位置と連動を確認する。
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
+	var fit := root.get_node("ScreenFit")
+	if root.size_changed.is_connected(fit.fit):
+		root.size_changed.disconnect(fit.fit)
 	root.size = Vector2i(1920, 1080)
 	await _settle()
 	var board := Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": []})
-	board.add_short_text()
+	board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": [
+		{"id":"a", "kind":"text", "layer":1, "start":1.0, "end":5.0, "midpoints":[2.0], "properties":{"text":"渡し場"}},
+		{"id":"b", "kind":"text", "layer":2, "start":2.0, "end":7.0, "properties":{"text":"灯り"}}]})
+	board.select_track(0)
 	var row := board._preview_row
 	var layout := board._panel_layout
 	await _settle()
 	for extent in [Vector2i(1366, 768), Vector2i(1920, 1080)]:
 		root.size = extent
+		root.content_scale_size = extent
 		await _settle()
+		var shot_path := OS.get_environment("VAHREN_BAND_CAPTURE")
+		if extent.x == 1366 and not shot_path.is_empty():
+			root.get_texture().get_image().save_png(shot_path.get_basename()+"-small.png")
 		var panel: Control = layout._panels.preview
 		_check(row.get_global_rect().position.y >= board._canvas.get_global_rect().end.y, "映像の下")
 		_check(panel.get_global_rect().encloses(row.get_global_rect()), "枠内に収まる")
@@ -58,8 +67,32 @@ func _run() -> void:
 	await _settle()
 	_check(is_equal_approx(width, row.play.size.x), "待機中も再生ボタンの幅を維持")
 	row.play.text = "▶"
-	row.find_child("StoryPreviewEnd", true, false).pressed.emit()
-	_check(is_equal_approx(board.time, 8.0) and row.next.disabled, "末尾")
+	var start := row.find_child("StoryRangeStart", true, false) as Button
+	var end := row.find_child("StoryRangeEnd", true, false) as Button
+	var line := board._timeline
+	var frames = line.frame_range
+	var history: int = board.get_edit_history().position
+	_check(not row.back.disabled and not row.forward.disabled, "目印なしでセクションを移動可能")
+	row.forward.pressed.emit()
+	_check(board.time == 3.0, "他段の開始を通過して中間点へ")
+	row.forward.pressed.emit()
+	_check(is_equal_approx(board.time,299.0/60) and row.forward.disabled, "帯の最終表示コマ")
+	end.pressed.emit()
+	_check(frames.endpoint(line,true)==0 and frames.endpoint(line,false)==299 and is_equal_approx(board.time,299.0/60), "終端だけ指定")
+	start.pressed.emit()
+	_check(frames.endpoint(line,true)==299 and frames.endpoint(line,false)==299, "同一コマ")
+	row.back.pressed.emit()
+	_check(board.time==3.0 and not row.forward.disabled, "中間点へ戻る")
+	end.pressed.emit()
+	_check(frames.endpoint(line,true)==0 and frames.endpoint(line,false)==180 and board.time==3.0, "終了を開始より前に設定")
+	row.forward.pressed.emit()
+	start.pressed.emit()
+	_check(frames.endpoint(line,true)==299 and frames.endpoint(line,false)==479 and is_equal_approx(board.time,299.0/60), "開始を終了より後に設定")
+	_check(board.get_edit_history().position==history, "帯の履歴は変化しない")
+	board.select_track(-1)
+	_check(row.back.disabled and row.forward.disabled, "未選択")
+	board.select_track(0)
+	frames.clear()
 	board.seek(1.25)
 	await _settle()
 	var capture := OS.get_environment("VAHREN_BAND_CAPTURE")
@@ -68,11 +101,15 @@ func _run() -> void:
 	layout._detach("preview")
 	await _settle()
 	_check(row.get_window() != root and row.get_window() == board._canvas.get_window(), "別窓でも映像と一緒")
+	start.pressed.emit()
+	_check(frames.endpoint(line,true)==75 and frames.endpoint(line,false)==479, "別窓でも開始を設定")
 	row.next.pressed.emit()
 	_check(is_equal_approx(board.time, 1.25 + 1.0 / 60.0), "別窓で1コマ")
 	layout._integrate("preview")
 	await _settle()
 	_check(row.get_window() == root and is_equal_approx(row.scrub.value, board.time), "再統合")
+	board.end_edit_session()
+	_check(start.disabled and end.disabled and row.back.disabled and row.forward.disabled, "編集終了後は4ボタン無効")
 	board.free()
 	print("プレビュー操作列 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))

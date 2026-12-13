@@ -66,7 +66,7 @@ func setup(editor: Control) -> void:
 		"オブジェクトのグループ化": board._group_bands.bind(false), "オブジェクトのグループ解除": board._group_bands.bind(true),
 		"オブジェクトにフィルタ効果を追加": _effects, "元に戻す": board.undo_edit, "やり直し": board.redo_edit,
 		"次のフレームに移動": board._step_timeline_frame.bind(1), "前のフレームに移動": board._step_timeline_frame.bind(-1),
-		"先頭のフレームに移動": board.seek.bind(0.0), "最後のフレームに移動": _last_frame,
+		"先頭のフレームに移動": board.seek_display.bind(0.0), "最後のフレームに移動": _last_frame,
 		"次のマークに移動": board._jump_marker.bind(1), "前のマークに移動": board._jump_marker.bind(-1),
 		"現在のフレームをマーク": board._mark_current_frame, "指定時間に移動": board._focus_seek,
 		"ズームイン": _preview_step.bind(11), "ズームアウト": _preview_step.bind(9),
@@ -349,7 +349,7 @@ func _effects() -> void:
 
 
 func _last_frame() -> void:
-	board.seek(maxf(0.0, (ceili(board.shot.duration * board.MARKER_FPS - 0.00001) - 1) / float(board.MARKER_FPS)))
+	board.seek_display(maxf(0.0, (ceili(board.shot.duration * board.MARKER_FPS - 0.00001) - 1) / float(board.MARKER_FPS)))
 
 
 func _toggle_aux_bars() -> void:
