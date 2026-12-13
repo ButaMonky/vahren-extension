@@ -283,7 +283,7 @@ func _check_ruler(board: Board) -> void:
 	step_event.pressed = true
 	win.push_input(step_event, true)
 	await _settle()
-	_check(board.time > 2.0 and board.time < 2.1, "分離先でPageDownを押すと一コマ進む")
+	_check(is_equal_approx(board.time, 2.0 + 5.0 / 60), "分離先でPageDownを押すと5コマ進む")
 	var marker := win.find_child("StoryMarkerOptions", true, false) as Button
 	marker.pressed.emit()
 	await _settle()

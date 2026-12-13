@@ -74,9 +74,9 @@ func _defaults() -> void:
 	_key("Left")
 	_check(is_equal_approx(board.time, 1.0), "←で1コマ戻る")
 	_key("PageDown")
-	_check(is_equal_approx(board.time, 1.0 + FRAME), "Page Downで1コマ進む")
+	_check(is_equal_approx(board.time, 1.0 + FRAME * 5), "Page Downで5コマ進む")
 	_key("PageUp")
-	_check(is_equal_approx(board.time, 1.0), "Page Upで1コマ戻る")
+	_check(is_equal_approx(board.time, 1.0), "Page Upで5コマ戻る")
 	_key("End")
 	_check(is_equal_approx(board.time, 8.0), "Endで末尾")
 	_key("Home")
@@ -89,7 +89,7 @@ func _defaults() -> void:
 	_key("Space")
 	_check(board._playing, "Spaceで再生")
 	_key("Space")
-	_check(not board._playing, "Spaceで一時停止")
+	_check(not board._playing, "Spaceで停止")
 	board.seek(1.0)
 	var keys := _keys()
 	_key("P")
@@ -119,10 +119,10 @@ func _defaults() -> void:
 func _reassigned() -> void:
 	var map := Shortcuts.bindings()
 	map["オブジェクトを分割"] = ["Q", ""]
-	map["次のフレームに移動"] = ["J", "PageDown"]
+	map["次のフレームに移動"] = ["J", "F8"]
 	map["オブジェクトを上のレイヤーに移動"] = ["U", ""]
 	map["元に戻す"] = ["", ""]
-	map["プレビュー再生・一時停止"] = ["Ctrl+Space", "K"]
+	map["プレビュー再生・停止"] = ["K", ""]
 	_check(Shortcuts.conflicts(map).is_empty(), "重なりのない割り当て")
 	_check(Shortcuts.save(map), "割り当てを保存")
 	_check(Shortcuts.matches("オブジェクトを分割", _event("Q")) and not Shortcuts.matches("オブジェクトを分割", _event("S")), "matchesは今の割り当てを見る")
@@ -139,14 +139,14 @@ func _reassigned() -> void:
 	_check(is_equal_approx(board.time, 1.0), "元の→では進まない")
 	_key("J")
 	_check(is_equal_approx(board.time, 1.0 + FRAME), "新しいJで進む")
-	_key("PageDown")
-	_check(is_equal_approx(board.time, 1.0 + FRAME * 2), "変えていない予備のPage Downはそのまま")
+	_key("F8")
+	_check(is_equal_approx(board.time, 1.0 + FRAME * 2), "予備のF8で1コマ進む")
 	_key("Left")
 	_check(is_equal_approx(board.time, 1.0 + FRAME), "ほかの操作の←はそのまま")
 	_key("Space")
 	_check(not board._playing, "消したSpaceでは再生しない")
 	_key("K")
-	_check(board._playing, "予備のKで再生")
+	_check(board._playing, "Kで再生")
 	_key("Ctrl+Space")
 	_check(not board._playing, "Ctrl+Spaceはそのまま")
 	_key("Ctrl+Up")
@@ -169,13 +169,13 @@ func _file_round_trip() -> void:
 	_check(config.load(Shortcuts.path) == OK, "設定ファイルを読める")
 	_check(config.get_section_keys("keys").size() == 5, "既定と違う操作だけを保存")
 	var saved := Shortcuts.bindings()
-	Shortcuts.reload()
+	Shortcuts.load_settings()
 	_check(Shortcuts.bindings() == saved, "読み直しても同じ割り当て")
 	config.set_value("keys", "オブジェクトを分割", ["Shift+Ctrl+Q", ""])
 	config.set_value("keys", "存在しない操作", ["X", ""])
 	config.set_value("keys", "先頭のフレームに移動", "壊れた値")
 	config.save(Shortcuts.path)
-	Shortcuts.reload()
+	Shortcuts.load_settings()
 	var map := Shortcuts.bindings()
 	_check(map["オブジェクトを分割"] == ["Ctrl+Shift+Q", ""] and not map.has("存在しない操作") and map["先頭のフレームに移動"] == ["Home", ""],
 		"書き方をそろえ、知らない操作と壊れた値は無視")
@@ -197,6 +197,14 @@ func _dialog() -> void:
 	if dialog == null:
 		return
 	_check(dialog.cell("オブジェクトを分割", 0).text == "S" and dialog.cell("やり直し", 1).text == "Ctrl+Y", "既定のキーを表示")
+	_check(dialog.cell("プレビュー再生・停止",0).text == "Space" and dialog.cell("プレビュー再生・一時停止",0).text == "Ctrl+Space", "実画面で再生の2行を確認")
+	if OS.get_environment("VAHREN_BAND_CAPTURE"):
+		var scroll := dialog.rows.get_parent() as ScrollContainer
+		scroll.scroll_vertical = int(dialog.cell("プレビュー再生・停止",0).position.y) - 70
+		await _settle()
+		root.get_texture().get_image().save_png(OS.get_environment("VAHREN_BAND_CAPTURE"))
+		scroll.scroll_vertical = 0
+		await _settle()
 	var split: Button = dialog.cell("オブジェクトを分割", 0)
 	split.grab_focus()
 	split.pressed.emit()
@@ -241,9 +249,34 @@ func _dialog() -> void:
 	_check(_tracks() == 2, "画面で変えたF9で分割")
 
 
+func _playback_keys() -> void:
+	var stop := "プレビュー再生・停止"
+	var pause := "プレビュー再生・一時停止"
+	var map := Shortcuts.defaults()
+	_check(map[stop] == ["Space",""] and map[pause] == ["Ctrl+Space",""], "停止と一時停止を別の行に表示")
+	map[stop] = ["F5","F6"]
+	map[pause] = ["F7","F8"]
+	Shortcuts.save(map)
+	Shortcuts.load_settings()
+	for command: String in [stop,pause]:
+		for key: String in map[command]:
+			_reset_shot()
+			_key(key)
+			_check(board._playing, key+" で再生開始")
+			board._process(0.5)
+			_key(key)
+			var expected := 1.0 if command == stop else 1.5
+			_check(not board._playing and is_equal_approx(board.time,expected), key+" "+command+"の位置")
+	_reset_shot()
+	for key in ["Space","Ctrl+Space"]:
+		_key(key)
+		_check(not board._playing,key+" の割り当てを解除")
+	Shortcuts.save(Shortcuts.defaults())
+
+
 func _run() -> void:
 	Shortcuts.path = "user://test_issue_1563_shortcuts_%d.cfg" % Time.get_ticks_usec()
-	Shortcuts.reload()
+	Shortcuts.load_settings()
 	root.gui_embed_subwindows = true
 	root.mode = Window.MODE_WINDOWED
 	root.size = Vector2i(1920, 1080)
@@ -262,6 +295,7 @@ func _run() -> void:
 	_defaults()
 	_reassigned()
 	_file_round_trip()
+	_playback_keys()
 	await _dialog()
 	board.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Shortcuts.path))

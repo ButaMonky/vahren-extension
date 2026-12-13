@@ -63,9 +63,11 @@ static func items(canvas: Canvas, shot: Dictionary, lock_with_layer := true) -> 
 		art.position = xy
 		art.world = world
 		art.anchor = world * xy
-		if p.has("scale"):
+		# 操作枠のつまみは今までどおり。標準描画で足した拡大率・回転（テキスト・窓・背景）はまだ枠に出さない。
+		var own: Dictionary = Cuts.CHANNELS.get(band.kind, {})
+		if own.has("scale"):
 			art.scale = float(p.scale)
-		if p.has("rotation"):
+		if own.has("rotation") or (band.kind == "background" and float(p.get("rotation", 0.0)) != 0.0):
 			art.rotation = float(p.rotation)
 		result.append(art)
 	return result

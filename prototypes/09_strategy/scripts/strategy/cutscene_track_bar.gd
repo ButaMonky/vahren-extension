@@ -4,7 +4,10 @@
 #  - 押しただけでは値が飛ばない。Alt＋クリックで押した位置の値にする。
 #  - ドラッグは押した所からの差で動かす。Shift を押している間は細かく動く。
 #  - ＋/－ボタンとドラッグ中の ←/→ キーは最小単位（step）ずつ。
+#  - 直接入力に計算式（100*2+5 など）を打つと、確定した時にその答えの数に置き換える。
 extends "res://scripts/editor/number_slider.gd"
+
+const Calc := preload("res://scripts/strategy/cutscene_calc.gd")
 
 # Shift＋ドラッグのときに 1px の量に掛ける倍率。AviUtl2 は刻みを10倍細かくする（静的解析からの推定）。
 const FINE_DRAG_RATIO := 0.1
@@ -50,6 +53,7 @@ func _ready() -> void:
 	custom_minimum_size = Vector2(60 if endpoint else 94, 22 if inspector_row else 23)
 	add_theme_font_size_override("font_size", 12)
 	get_line_edit().alignment = HORIZONTAL_ALIGNMENT_CENTER
+	get_line_edit().text_changed.connect(_keep_formula_chars)
 	for node in strip.get_children():
 		if node is Button:
 			node.add_theme_font_size_override("font_size", 12)
@@ -232,8 +236,41 @@ func _button(symbol: String) -> void:
 		value += _unit() * (-1 if symbol == "−" else 1)
 
 
+# Enter で確定する前に、計算式を答えの数に置き換える。
+func _edit_key(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		_apply_formula()
+	super(event)
+
+
+# 打った文字を計算して、欄の文字を答えの数にする。SpinBox はその数をそのまま読む。
+# 式が読めない・答えが数にならないときは、元の値に戻す（値は変えない）。
+# Godot の SpinBox は自前で式を実行するが、記号の意味が AviUtl2（Lua）と違い、関数も通るので使わない。
+func _apply_formula() -> void:
+	var field := get_line_edit()
+	var result := Calc.number_field(field.text)
+	field.text = String.num(result.value, 12) if result.ok else str(value)
+
+
+# AviUtl2 の数値欄と同じく、数字と計算の記号だけを打てるようにする。
+func _keep_formula_chars(text: String) -> void:
+	var kept := ""
+	for character in text:
+		if Calc.FIELD_CHARS.contains(character):
+			kept += character
+	if kept == text:
+		return
+	var field := get_line_edit()
+	var caret := field.caret_column - (text.length() - kept.length())
+	field.text = kept
+	field.caret_column = clampi(caret, 0, kept.length())
+
+
 # 現在値の直接入力を終えたときは表示中の区間に戻す。
+# 欄の外を押して確定したときも、SpinBox が読む前に計算式を数にしておく。
 func _end_edit() -> void:
+	if editing:
+		_apply_formula()
 	super()
 	if pair != null:
 		show_pair(pair_active)

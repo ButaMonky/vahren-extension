@@ -11,6 +11,10 @@ const ALT := "alt_left_as_right"
 # 中ボタンを自分で使う部品。カーソルがこの上（子を含む）にあるときは中ボタンを読み替えない。
 const KEEP_MIDDLE := [preload("cutscene_camera_guide.gd")]
 
+const MEDIA := {"move":"メディア移動量", "scale":"メディア拡大量", "rotation":"メディア回転量"}
+static var _media := {}
+const MOVES := {"A": "5f", "B": "1", "C": "30", "D": "60"}
+static var _moves := MOVES.duplicate()
 static var path := "user://cutscene_common_ops.cfg"
 static var _values := {}
 static var _loaded := false
@@ -24,7 +28,7 @@ var _pushing := false
 
 static func values() -> Dictionary:
 	if not _loaded:
-		reload()
+		load_settings()
 	return _values.duplicate()
 
 
@@ -32,8 +36,10 @@ static func enabled(key: String) -> bool:
 	return bool(values().get(key, false))
 
 
-static func reload() -> void:
+static func load_settings() -> void:
 	_values = {WHEEL: false, ALT: false}
+	_moves = MOVES.duplicate()
+	_media.clear()
 	_loaded = true
 	var config := ConfigFile.new()
 	if not FileAccess.file_exists(path) or config.load(path) != OK:
@@ -41,14 +47,66 @@ static func reload() -> void:
 	for key: String in _values:
 		var value: Variant = config.get_value("mouse", key, false)
 		_values[key] = value is bool and value
+	for slot: String in MOVES:
+		var text := str(config.get_value("frames", slot, MOVES[slot]))
+		if valid_move(text):
+			_moves[slot] = text
+	for key: String in MEDIA:
+		var step := str(config.get_value("media", key, "1"))
+		if valid_step(step):
+			_media[key] = step
 
 
-static func save(settings: Dictionary) -> bool:
+static func valid_step(text: String) -> bool:
+	return text.is_valid_float() and is_finite(text.to_float()) and text.to_float() > 0
+
+
+static func media_step(prop: String) -> float:
+	if not _loaded:
+		load_settings()
+	return float(_media.get("move" if prop in ["x","y"] else prop, "1"))
+
+
+static func valid_move(text: String) -> bool:
+	if text.ends_with("f"):
+		var count := text.trim_suffix("f")
+		return count.is_valid_int() and count.to_int() > 0
+	return text.is_valid_float() and is_finite(text.to_float()) and text.to_float() > 0
+
+
+static func frame_step(slot: String, fps: float) -> int:
+	if not _loaded:
+		load_settings()
+	var text: String = _moves[slot]
+	if text.ends_with("f"):
+		return text.trim_suffix("f").to_int()
+	return maxi(1, roundi(text.to_float() * fps))
+
+
+static func save(settings: Dictionary, moves: Dictionary = {}, media: Dictionary = {}) -> bool:
+	if not _loaded:
+		load_settings()
 	var config := ConfigFile.new()
 	for key in [WHEEL, ALT]:
 		config.set_value("mouse", key, bool(settings.get(key, false)))
+	var updated := _moves.duplicate()
+	for slot: String in MOVES:
+		var text := str(moves.get(slot, _moves[slot]))
+		if not valid_move(text):
+			return false
+		updated[slot] = text
+		config.set_value("frames", slot, text)
+	var amounts := _media.duplicate()
+	for key: String in MEDIA:
+		var step := str(media.get(key, amounts.get(key, "1")))
+		if not valid_step(step):
+			return false
+		amounts[key] = step
+		config.set_value("media", key, step)
 	if config.save(path) != OK:
 		return false
+	_media = amounts
+	_moves = updated
 	_values = {WHEEL: bool(settings.get(WHEEL, false)), ALT: bool(settings.get(ALT, false))}
 	_loaded = true
 	return true
@@ -60,7 +118,7 @@ static func open_dialog(target: Control) -> void:
 		dialog = load(DIALOG).new()
 		dialog.name = &"StoryCommonOpsDialog"
 		target.add_child(dialog)
-	dialog.edit(values())
+	dialog.edit(values(), _moves, _media)
 
 
 # 編集画面に1つ置く（メニューの帯の子）。タブを別窓に分けたときは、その窓にも同じものを置く。

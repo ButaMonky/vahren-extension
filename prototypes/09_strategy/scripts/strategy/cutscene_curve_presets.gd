@@ -1,16 +1,18 @@
 # 時間制御のリスト。作品には選択した曲線の値だけが入る。
+# 物全体の時間制御（制御点をいくつでも持つ曲線）を丸ごと置き換える。
 extends MenuButton
 
 const Settings := preload("cutscene_curve_menu_settings.gd")
+const TimeCurve := preload("cutscene_time_curve.gd")
 var settings: Settings
 
 const FILE := "user://cutscene_curve_presets.cfg"
-# 開始の速度は始点から、終了の速度は終点からの差分。
+# 点ごとに [時間, 値, 時間の速さ, 値の速さ]。速さは点から出る取っ手の向き（終点は入る取っ手の反対向き）。
 const BUILTIN := {
-	"等速移動": [0.0, 0.0, 1.0, 1.0],
-	"加速移動": [0.5, 0.0, 1.0, 1.0],
-	"減速移動": [0.0, 0.0, 0.5, 1.0],
-	"加減速移動": [0.5, 0.0, 0.5, 1.0],
+	"等速移動": [[0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0]],
+	"加速移動": [[0.0, 0.0, 0.5, 0.0], [1.0, 1.0, 0.0, 0.0]],
+	"減速移動": [[0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.5, 0.0]],
+	"加減速移動": [[0.0, 0.0, 0.5, 0.0], [1.0, 1.0, 0.5, 0.0]],
 }
 
 var panel: Variant
@@ -50,7 +52,11 @@ func bind_target() -> void:
 	queue_redraw()
 
 
+# 物全体の時間制御か、以前からの区間の曲線（ベジェ移動・加速移動等）を編集しているときに使える。
 func _identity() -> Array:
+	var whole: Dictionary = panel._whole_track()
+	if not whole.is_empty():
+		return [] if whole.get("locked", false) else [panel.get_instance_id(), whole.id, panel.curve_channel]
 	if not is_instance_valid(panel.source):
 		return []
 	var board: Variant = panel.board
@@ -76,12 +82,16 @@ func _read() -> bool:
 		return false
 	for label in saved:
 		var preset: Variant = saved[label]
-		if not preset is Dictionary or preset.get("kind") not in ["curve", "in", "out", "inout"]:
+		if not label is String or label.is_empty() or BUILTIN.has(label) or not preset is Dictionary:
 			continue
-		var data: Variant = preset.get("handles")
-		if label is String and not label.is_empty() and not BUILTIN.has(label) and data is Array and data.size() == 4:
-			if data.all(func(n: Variant): return (n is float or n is int) and n >= 0 and n <= 1):
-				custom[label] = preset
+		var data: Variant = preset.get("points")
+		# 以前の形（取っ手2つ）も読めるようにする。
+		var old: Variant = preset.get("handles")
+		if data == null and preset.get("kind") == "curve" and old is Array and old.size() == 4:
+			if old.all(func(n: Variant): return (n is float or n is int) and n >= 0 and n <= 1):
+				data = TimeCurve.from_handles(old)
+		if TimeCurve.problem_points(data).is_empty():
+			custom[label] = {"points": data}
 	return custom.size() == saved.size()
 
 
@@ -92,7 +102,10 @@ func _list() -> void:
 	if _target.is_empty():
 		return
 	_read()
-	_snapshot = {"kind": panel.graph._kind, "handles": panel.graph._handles.duplicate()}
+	if panel.curve_channel.is_empty():
+		_snapshot = {"points": TimeCurve.from_handles(panel.graph._handles)}
+	else:
+		_snapshot = {"points": panel._curve_model().get("points", []).duplicate(true)}
 	var folders := {}
 	var defaults := not FileAccess.file_exists(file + ".menu")
 	for item in Settings.entries(file + ".menu", BUILTIN.keys() + custom.keys()):
@@ -112,7 +125,7 @@ func _list() -> void:
 		if defaults and menu.item_count == BUILTIN.size():
 			menu.add_separator()
 		parent.add_item(label)
-		parent.set_item_metadata(parent.item_count - 1, {"kind": "curve", "handles": BUILTIN[label]} if BUILTIN.has(label) else custom[label])
+		parent.set_item_metadata(parent.item_count - 1, {"points": BUILTIN[label]} if BUILTIN.has(label) else custom[label])
 	if menu.item_count:
 		menu.add_separator()
 	menu.add_item("プリセットを作成")
@@ -136,14 +149,20 @@ func _choose(index: int, submenu: PopupMenu = null) -> void:
 	if menu.get_item_metadata(index) == null:
 		return
 	var preset: Dictionary = menu.get_item_metadata(index)
-	var kind: String = preset.kind
-	var handles: Array = preset.handles.duplicate() if kind == "curve" else []
-	var graph: Control = panel.graph
-	if graph._kind == kind and (kind != "curve" or graph._handles == handles):
+	if not panel.curve_channel.is_empty():
+		panel.apply_whole_points(preset.points.duplicate(true), "時間制御のプリセットを適用")
 		return
-	graph.set_segment(kind, handles)
+	# 区間の曲線は取っ手2つなので、始点と終点だけのプリセットを当てはめる。
+	var points: Array = preset.points
+	if points.size() != 2:
+		return
+	var handles := [float(points[0][2]), float(points[0][3]), 1.0 - float(points[1][2]), 1.0 - float(points[1][3])]
+	var graph: Control = panel.graph
+	if graph._kind == "curve" and graph._handles == handles:
+		return
+	graph.set_segment("curve", handles)
 	graph.edit_started.emit()
-	graph.changed.emit(kind, handles.duplicate())
+	graph.changed.emit("curve", handles.duplicate())
 	graph.edit_finished.emit()
 
 
