@@ -42,7 +42,13 @@ func _rules() -> void:
 		is_equal_approx(Status.apply(base, [{"attr": "move", "time": 50}], true).speed, 3.0), "speed は行動の速さ、move は移動の速さ")
 	_check(Status.apply(base, [{"attr": "poi", "time": 2}], true).consti.poi == 5.0 and
 		Status.apply(base, [{"attr": "poi", "time": 100}], true).consti.poi == 10.0 and
-		Status.apply(base, [{"attr": "fire", "time": -100}], true).consti.fire == 0.0, "耐性は足す数（100 で 10、−100 で 0、無ければ 5 から）")
+		Status.apply(base, [{"attr": "fire", "time": -105}], true).consti.fire == 0.0, "耐性は足す数（足して 100 以上で 10、−100 以下で 0、無ければ 5 から）")
+	# 原作（0x55E642、#1976）：足した結果を 1〜9 に収める。direct なら足さずにその数。最大のまま下げない数なら変えない。
+	_check(Status.apply(base, [{"attr": "fire", "time": -100}], true).consti.fire == 1.0, "足して −95 は 1（0 にはならない）")
+	_check(Status.apply(base, [{"attr": "fire", "time": 7}], true).consti.fire == 9.0, "足して 12 は 9")
+	_check(Status.apply(base, [{"attr": "fire", "time": 3, "direct": "on"}], true).consti.fire == 3.0, "direct ならその数")
+	var top := Status.apply(base, [{"attr": "fire", "time": 100}], true)
+	_check(Status.apply(top, [{"attr": "fire", "time": 2}], true).consti.fire == 10.0, "最大のまま足しても 10")
 	_check(Status.apply(base, [{"attr": "summon_max", "time": 3}], true).summon_max == 3, "summon_max は足す数")
 	_check(is_same(Status.apply(base, [], true), base) and Status.apply(base, [{"attr": "training", "time": 5}], true).atk == 20.0,
 		"部品が無ければ同じ辞書、training は読み飛ばす")

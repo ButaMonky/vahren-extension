@@ -85,6 +85,7 @@ func _frames_and_angles() -> void:
 	_check(is_equal_approx(Looks.angle(spin, Vector2.RIGHT, 0.09), deg_to_rad(90.0)), "rotate は経過で回る（9コマで90度）")
 	_check(is_equal_approx(Looks.angle(Looks.style({"d360": true}), Vector2.DOWN, 0.0), PI / 2.0), "d360 は飛ぶ向き")
 	_check(Looks.angle(Looks.style({}), Vector2.DOWN, 1.0) == 0.0, "回さない絵はいつもまっすぐ")
+	_check(Looks.style({"direct": "roll"}).face, "direct＝roll は飛ぶ向きに回す（#1976）")
 	# d360_adj（#1909）：d360 の向きに足す。原作は反時計回りが＋なので、右へ飛ぶ弾に 90 を足すと画面の上向き。
 	_check(is_equal_approx(Looks.angle(Looks.style({"d360": true, "d360_adj": 90}), Vector2.RIGHT, 0.0), -PI / 2.0), "d360_adj 90 は反時計回りに 90 度")
 	_check(Looks.angle(Looks.style({"d360_adj": 90}), Vector2.RIGHT, 0.0) == 0.0, "d360 が無ければ d360_adj は効かない")
