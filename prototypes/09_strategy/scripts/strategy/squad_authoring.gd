@@ -19,6 +19,8 @@ static func apply_person(squad: Dictionary, person: Dictionary, skills: Dictiona
 	var skill: Variant = skills.get(person.get("battle_skill", ""))
 	if CombatSkill.valid(skill, catalog):
 		squad["leader_skill"] = skill
+		# 技ID（召喚の限度数 ⑨ の「この技」の数えに使う。BATTLE-SUMMON-SKILLS §1.4）。
+		squad["leader_skill_id"] = String(person.battle_skill)
 		if skill.get("kind") == CombatSkill.Classic.KIND:
 			squad["leader_classic"] = CombatSkill.Classic.resolve(skill, String(person.battle_skill), skills)
 		var followup := CombatSkill.resolve_impact_followup(skill, skills, catalog)

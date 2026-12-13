@@ -74,7 +74,7 @@ func _run() -> void:
 	var menu := panel._menu(panel.menus.effects)
 	_check(menu.item_count == 15 and menu.get_item_text(1) == "クリッピング", "実機の追加メニュー")
 	menu.free()
-	var scroll := board._fields.get_parent() as ScrollContainer
+	var scroll := board._inspector.contents
 	var top := panel.strip.global_position
 	await _settle()
 	scroll.scroll_vertical = 500
@@ -105,9 +105,9 @@ func _run() -> void:
 	panel.enabled.pressed.emit()
 	board.add_short_text()
 	await _settle()
-	_check(panel.enabled.text == "☑", "別の帯に前の非表示を引き継がない")
+	_check(panel.enabled.button_pressed, "別の帯に前の非表示を引き継がない")
 	board.select_track(0)
-	_check(panel.enabled.text == "☐", "元の帯の非表示を復元")
+	_check(not panel.enabled.button_pressed, "元の帯の非表示を復元")
 	var optional := Label.new()
 	board._fields.add_child(optional)
 	optional.hide()

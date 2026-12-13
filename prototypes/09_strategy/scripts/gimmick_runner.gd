@@ -320,6 +320,7 @@ func _activate_pending(tick: int) -> void:
 	var person_area_lookup := Callable(sim, "battle_person_in_area")
 	var chapter_value_lookup := Callable(sim, "battle_chapter_value")
 	var growth_lookup := Callable(sim, "battle_person_growth") if sim.has_method("battle_person_growth") else Callable()
+	var query_lookup := Callable(sim, "battle_query_read") if sim.has_method("battle_query_read") else Callable()
 	for structure: Dictionary in sim.structures.list:
 		buildings[structure.unit] = true
 	for entry in _pending:
@@ -338,7 +339,7 @@ func _activate_pending(tick: int) -> void:
 			var count: Array = counts[key]
 			var destruction_lookup := _object_destroyed.bind(object) if not object.is_empty() else Callable()
 			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2],
-					person_lookup, person_area_lookup, chapter_value_lookup, growth_lookup, destruction_lookup):
+					person_lookup, person_area_lookup, chapter_value_lookup, growth_lookup, destruction_lookup, query_lookup):
 				_activate(entry.data, tick + int(entry.delay))
 				continue
 			problem = monitor.problem

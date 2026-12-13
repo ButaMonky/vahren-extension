@@ -10,9 +10,9 @@ const Hooks := preload("res://scripts/battle_hooks.gd")
 const HitLua := preload("res://scripts/skill_hit_lua.gd")
 const Reference := preload("res://scripts/strategy/lua_author_reference.gd")
 const WATCH_ONLY := "（watch から呼ぶだけ）"
-# 合図の一覧に出す順（§1 の表の順。H3 の「技を使った」「踏みとどまった」は H5b で足す）。
+# 合図の一覧に出す順（§1 の表の順）。
 const ORDER := ["fallen", "kill", "attacked", "hit", "summoned", "level_up", "hp_below", "status_added",
-	"status_removed", "area_enter", "area_exit", "touch", "event_done"]
+	"status_removed", "area_enter", "area_exit", "touch", "cast", "endured", "event_done"]
 const SIDES := [["enemy", "敵"], ["ally", "味方"], ["both", "両方"]]
 const DEFAULT_LUA := "-- 合図が起きたときに動く Lua（例：exp_add(hook_unit(), 5)）"
 
@@ -61,7 +61,7 @@ func _rebuild() -> void:
 	add_child(_problem)
 	_check()
 	# 技の欄が無いときは保存の形を変えない（空の hooks を書かない）。
-	if entries.is_empty() and skill.get("kind") != "passive":
+	if entries.is_empty() and not _needs_one():
 		skill.erase("hooks")
 
 
@@ -113,7 +113,7 @@ func _row(index: int, entry: Dictionary) -> Control:
 	var remove := Button.new()
 	remove.name = &"SkillHookRemove"
 	remove.text = "削除"
-	remove.disabled = skill.get("kind") == "passive" and _entries().size() <= 1
+	remove.disabled = _needs_one() and _entries().size() <= 1
 	if remove.disabled:
 		remove.tooltip_text = "常に効く技には合図が1つ以上要ります。"
 	remove.pressed.connect(func():
@@ -141,6 +141,8 @@ func _params(entry: Dictionary, on: String) -> Control:
 			_text(line, "SkillHookStatus", "状態ID", "空＝どれでも", entry, "status", false)
 		"area_enter", "area_exit":
 			_text(line, "SkillHookArea", "区域", "区域の名前", entry, "area", true)
+		"cast":
+			_text(line, "SkillHookSkill", "技ID", "空＝どれでも", entry, "skill", false)
 		"event_done":
 			_text(line, "SkillHookEvent", "イベント", "空＝どれでも", entry, "event", false)
 		"touch":
@@ -256,11 +258,16 @@ func _changed(rebuild := false) -> void:
 	edited.emit()
 
 
+# 常に効く技で常にかかる状態が無いときだけ、合図が1件以上要る（#1539 段階 H5b）。
+func _needs_one() -> bool:
+	return skill.get("kind") == "passive" and not skill.has("statuses")
+
+
 func _check() -> void:
 	if _problem == null:
 		return
 	var entries := _entries()
-	if Hooks.valid_entries(entries, skill.get("kind") != "passive", HitLua.SOURCE_LIMIT):
+	if Hooks.valid_entries(entries, not _needs_one(), HitLua.SOURCE_LIMIT):
 		_problem.text = ""
 		return
 	_problem.text = "合図の欄に誤りがあります。名前の重なり、watch から呼ぶだけの行の名前、区域の名前を確かめてください。"
