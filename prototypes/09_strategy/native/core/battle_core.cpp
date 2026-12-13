@@ -4431,6 +4431,14 @@ struct Battle::ClassicBridge : ClassicWorld {
 		return false;
 	}
 	float rand01() override { return b.rng.randf(); }
+	void message(int number, int owner) override {
+		Event e;
+		e.type = EV_CLASSIC_MSG;
+		e.a = owner;
+		e.b = -1;
+		e.value = (float)number;
+		b.events.push_back(e);
+	}
 	void sound(int number, int owner) override {
 		Event e;
 		e.type = EV_CLASSIC_SOUND;

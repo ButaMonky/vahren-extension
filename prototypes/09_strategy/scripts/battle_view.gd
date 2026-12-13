@@ -59,6 +59,7 @@ var _chain_layer: ChainBoltLayer
 var _volley_layer: VolleyLayer
 var _muzzle_layer: MuzzleLayer
 var _heal_layer: HealLayer
+var _line_layer: LineLayer   # 台詞（#1805）
 var _area_burst_layer: AreaBurstLayer
 var _area_burst_particles: SkillParticles
 var _area_particle_pulses := false
@@ -575,6 +576,58 @@ class HealLayer extends Node2D:
 			draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
 
 
+# 台詞（#1805）：ユニットの頭の上に、しばらく文字を出す（原作の出し方は未確認。仮）。
+class LineLayer extends Node2D:
+	const LIFE := 2.5
+	const SIZE := 14
+	var view
+	var lines := {}
+
+	func add(unit: int, text: String) -> void:
+		if text.is_empty():
+			return
+		lines[unit] = {"text": text, "left": LIFE}
+		queue_redraw()
+
+	func advance(delta: float) -> void:
+		if lines.is_empty():
+			return
+		for unit: int in lines.keys():
+			var line: Dictionary = lines[unit]
+			line.left = float(line.left) - delta
+			if line.left <= 0.0:
+				lines.erase(unit)
+		queue_redraw()
+
+	func _draw() -> void:
+		var font := ThemeDB.fallback_font
+		for unit: int in lines:
+			if unit >= view.sim.n:
+				continue
+			var line: Dictionary = lines[unit]
+			var rows: PackedStringArray = String(line.text).split("\n")
+			var top: Vector2 = view.body_center(unit) - Vector2(0, 28 + SIZE * (rows.size() - 1))
+			if not view.cull_rect.grow(200).has_point(top):
+				continue
+			var fade := clampf(float(line.left) / 0.4, 0.0, 1.0)
+			for i in rows.size():
+				var row := rows[i]
+				var width := font.get_string_size(row, HORIZONTAL_ALIGNMENT_LEFT, -1, SIZE).x
+				var origin := top + Vector2(-width * 0.5, SIZE * i)
+				draw_string_outline(font, origin, row, HORIZONTAL_ALIGNMENT_LEFT, -1, SIZE, 4, Color(0, 0, 0, 0.85 * fade))
+				draw_string(font, origin, row, HORIZONTAL_ALIGNMENT_LEFT, -1, SIZE, Color(1, 1, 1, fade))
+
+
+# 台詞を出す（main.gd が {"type": "line"} の知らせで呼ぶ。#1805）。
+func show_line(unit: int, text: String) -> void:
+	if _line_layer == null:
+		_line_layer = LineLayer.new()
+		_line_layer.view = self
+		_line_layer.z_index = 4
+		add_child(_line_layer)
+	_line_layer.add(unit, text)
+
+
 # 戦闘中の判定円を実際の地表へ投影する。
 class GroundRingLayer extends Node2D:
 	const SEGMENTS := 32
@@ -746,6 +799,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_volley_layer = null
 	_muzzle_layer = null
 	_heal_layer = null
+	_line_layer = null
 	_area_burst_layer = null
 	_area_burst_particles = null
 	_area_particle_pulses = false
@@ -2246,6 +2300,8 @@ func advance(delta: float) -> void:
 		_volley_layer.refresh()
 	if _heal_layer != null:
 		_heal_layer.advance(delta)
+	if _line_layer != null:
+		_line_layer.advance(delta)
 	if _area_burst_layer != null:
 		_area_burst_layer.refresh()
 	if _ground_field_layer != null:
