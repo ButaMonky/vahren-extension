@@ -9,6 +9,7 @@ const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
 const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
+const MapBackdrop := preload("res://scripts/map_backdrop.gd")
 
 const SquadAuthoring := preload("res://scripts/strategy/squad_authoring.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
@@ -157,6 +158,14 @@ static func resolve_gimmick_sprites(map_data: Dictionary, map_path: String) -> v
 		push_warning(issue.message)
 
 
+# 地図の遠景（#1793）も実際に開いた地図の隣から読む。欠けていたら警告だけで、遠景なしで続ける。
+static func resolve_backdrop(map_data: Dictionary, map_path: String) -> void:
+	MapBackdrop.attach_origin(map_data, map_path)
+	var problem := MapBackdrop.issue(map_data, map_path)
+	if not problem.is_empty():
+		push_warning(problem)
+
+
 static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	var stage: Dictionary
 	var map_data: Dictionary = {}
@@ -208,6 +217,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		if not resolved.problem.is_empty():
 			push_warning(resolved.problem)
 		resolve_gimmick_sprites(map_data, map_path)
+		resolve_backdrop(map_data, map_path)
 		ObjectLoops.attach_origin(map_data, map_path)
 		TerrainAssets.attach_origin(map_data, map_path)
 	# マップギミックの台本：地図ファイルの "gimmicks" に data フォルダからの相対パスで並べる

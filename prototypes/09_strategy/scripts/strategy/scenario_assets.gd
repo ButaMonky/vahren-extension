@@ -13,6 +13,7 @@ const Timing := preload("cutscene_timeline_diagnostics.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
+const MapBackdrop := preload("res://scripts/map_backdrop.gd")
 const Library := preload("res://scripts/library.gd")
 const FILE_NAME := "シナリオ.json"
 const PREFIX := "./assets/"
@@ -755,9 +756,11 @@ func _stage_repaired_map(map: Dictionary, source: String, staged: Array[String],
 	problem = terrain.problem
 	if not problem.is_empty():
 		return ""
+	MapBackdrop.attach_origin(map, source)
 	var sheets: Dictionary = sprites.sheets
 	sheets.merge(loops.sheets)
 	sheets.merge(terrain.sheets)
+	sheets.merge(MapBackdrop.plan_map(map).sheets)
 	if not repair_sheet.is_empty() and not _apply_bundled_sheet(map, repair_sheet, sheets):
 		return ""
 	var folder := ProjectSettings.globalize_path("user://scenario_asset_repairs").path_join(
@@ -1271,7 +1274,8 @@ func _pack_external(path: String, kind: String) -> String:
 				if not terrain.problem.is_empty():
 					problem = terrain.problem
 					return path
-				if terrain.changed or terrain.sheets.size() > 0 or GimmickSprites.has_references(model) or ObjectLoops.has_references(model):
+				if terrain.changed or terrain.sheets.size() > 0 or GimmickSprites.has_references(model) or ObjectLoops.has_references(model) \
+						or MapBackdrop.has_reference(model):
 					return _plan_copy(ProjectSettings.globalize_path(source).simplify_path(), kind)
 				_check_battle_shot_assets(source, model)
 				if not problem.is_empty():
@@ -1352,9 +1356,13 @@ func _pack_battle_map(path: String, entry: Dictionary) -> void:
 	if not terrain.problem.is_empty():
 		problem = terrain.problem
 		return
+	# 遠景（#1793）は地図の隣から読み、作品の assets へ同じ名前で並べる。欠けていても書き出しは止めない。
+	MapBackdrop.attach_origin(map, path)
+	var backdrop := MapBackdrop.plan_map(map)
 	var sheets: Dictionary = sprites.sheets
 	sheets.merge(loops.sheets)
 	sheets.merge(terrain.sheets)
+	sheets.merge(backdrop.sheets)
 	for filename: String in sheets:
 		var key := "map_sprite|" + filename
 		var relative := PREFIX + filename
@@ -1369,7 +1377,7 @@ func _pack_battle_map(path: String, entry: Dictionary) -> void:
 		_copies[key] = sprite
 		_reserved[relative] = sprite
 	if shots.is_empty():
-		if sprites.changed or loops.changed or terrain.changed:
+		if sprites.changed or loops.changed or terrain.changed or backdrop.changed:
 			entry.map = map
 		return
 	var resolved := BattleCutscene.resolve_map(map, path)

@@ -44,6 +44,7 @@ func setup(p_sim, list: Array) -> void:
 							if not resolved.problem.is_empty():
 								push_warning(resolved.problem)
 						DataLoader.resolve_gimmick_sprites(m, map_path)
+						DataLoader.resolve_backdrop(m, map_path)
 						DataLoader.ObjectLoops.attach_origin(m, map_path)
 						DataLoader.TerrainAssets.attach_origin(m, map_path)
 						maps[path] = m

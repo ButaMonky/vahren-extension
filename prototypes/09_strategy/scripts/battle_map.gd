@@ -10,6 +10,9 @@ var name := ""
 var world := ""                      # どの世界の素材を主に使うか（素材ライブラリの世界の名前。空なら決めない）
 var weather := ""                    # 既定の天気（data/strategy/rules.json の weathers の id。空なら天気なし）
 var bgm := ""                        # 戦闘の曲の合図（data/audio の cues の名前。空なら自動で選ぶ）
+const Backdrop := preload("map_backdrop.gd")
+var backdrop_image := ""             # 遠景の参照（地図の隣の ./名前.png。空なら遠景なし、#1793）
+var backdrop_source := ""            # 遠景の画像の実際の場所（地図を開いた側が決める。ファイルには書かない）
 var terrain: Array[String] = []      # マスごとの地形ID
 const Surface := preload("map_surface.gd")
 var cover := {}                      # マス番号 → 地面にかぶせる地形
@@ -107,6 +110,8 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 	base_terrain_defs = TerrainAssets.definitions(_terrain_asset_model, common_terrain_defs, terrain_library_root, terrain_aliases)
 	weather = String(m.get("weather", ""))
 	bgm = String(m.get("bgm", ""))
+	backdrop_image = Backdrop.image_ref(m)
+	backdrop_source = String(m.get(Backdrop.SOURCE, "")) if not backdrop_image.is_empty() else ""
 	gimmick_scripts = m.gimmick_scripts.duplicate(true) if m.get("gimmick_scripts") is Dictionary else {}
 	terrain_overrides = m.terrain_overrides.duplicate(true) if m.get("terrain_overrides") is Dictionary else {}
 	for old in terrain_aliases:
@@ -1234,6 +1239,9 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 	for k in ["world", "weather", "bgm"]:
 		if String(get(k)) != "":
 			result[k] = String(get(k))
+	if not backdrop_image.is_empty():
+		result[Backdrop.FIELD] = {"image": backdrop_image}
+		if not backdrop_source.is_empty(): result[Backdrop.SOURCE] = backdrop_source
 	if not gimmick_scripts.is_empty():
 		result["gimmick_scripts"] = gimmick_scripts.duplicate(true)
 	if _object_loop_bundle != null:
@@ -1258,7 +1266,7 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 
 # 地図ファイルの文字（行ごとに1行で、人が読みやすい形）
 static func dict_to_text(m: Dictionary) -> String:
-	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "variation_seed", "visual_seed", "variant_pins", "auto_exclusions", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts", ObjectLoops.FIELD, TerrainAssets.FIELD]
+	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "variation_seed", "visual_seed", "variant_pins", "auto_exclusions", "name", "world", "weather", "bgm", Backdrop.FIELD, "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts", ObjectLoops.FIELD, TerrainAssets.FIELD]
 	var parts: Array[String] = []
 	for k in keys:
 		if not m.has(k):

@@ -3,6 +3,7 @@ extends RefCounted
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 const TerrainAssets := preload("res://scripts/terrain_map_assets.gd")
 const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
+const MapBackdrop := preload("res://scripts/map_backdrop.gd")
 var recent_path := "user://editor_recent.json"
 var backup_dir := "user://editor_backups"
 var paths: Array[String] = []
@@ -30,6 +31,7 @@ func work_text(model: Dictionary = {}) -> String:
 	if model.is_empty(): model = editor.map_for_save()
 	model.erase(ObjectLoops.ORIGIN)
 	model.erase(TerrainAssets.ORIGIN)
+	model.erase(MapBackdrop.SOURCE)
 	model.editor_palette_group = editor._height_ui.palette.active_group
 	var area:=preload("../map_footprint.gd").ground_bounds(editor.map)
 	if editor.trim_void and area.size!=Vector2i(editor.map.width,editor.map.height):
@@ -61,10 +63,16 @@ func write_work(path: String, adopt_terrain_origin := false) -> String:
 		var terrain := TerrainAssets.plan_map(model, "", false)
 		problem = terrain.problem
 		plan.sheets.merge(terrain.sheets)
+	var backdrop := MapBackdrop.plan_map(model)
 	if problem.is_empty():
+		plan.sheets.merge(backdrop.sheets)
 		problem = GimmickSprites.write_sheets(plan.sheets, path)
 	if problem.is_empty() and not write_text(path, work_text(model)):
 		problem = "地図の書き込みに失敗しました。"
+	# 保存した後は、地図の隣に置いた遠景を読む（選んだ元の画像を動かしても消えない）。
+	if problem.is_empty() and adopt_terrain_origin and not backdrop.sheets.is_empty():
+		editor.map.backdrop_image = MapBackdrop.image_ref(model)
+		editor.map.backdrop_source = MapBackdrop.Paths.adjacent_asset_path(path, editor.map.backdrop_image, true)
 	if problem.is_empty() and adopt_terrain_origin and model.has(TerrainAssets.FIELD):
 		editor.map._terrain_asset_model = {"world": editor.map.world,
 			TerrainAssets.FIELD: model[TerrainAssets.FIELD], TerrainAssets.ORIGIN: path}

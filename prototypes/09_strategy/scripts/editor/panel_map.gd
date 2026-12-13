@@ -2,10 +2,13 @@
 #   地図の名前・世界・既定の天気・戦闘の曲の合図を決め、大きさを変え、地図を検査する。
 #   設定の変更は editor.push_custom で記録するので、元に戻す・やり直しができる。
 #   検査（scripts/map_check.gd）は、保存したときにも自動で行い、注意があれば知らせる。
+#   遠景（#1793）：透過PNGを1枚選ぶと、斜め表示の地形の奥に画面固定で出す。保存すると地図の隣にコピーする。
 extends "res://scripts/editor/editor_panel.gd"
 
 const MapCheck := preload("res://scripts/map_check.gd")
 const Library := preload("res://scripts/library.gd")
+const Backdrop := preload("res://scripts/map_backdrop.gd")
+const BACKDROP_PREVIEW := Vector2(240, 120)
 const SETTINGS := ["name", "world", "weather", "bgm"]
 const CUE_RULE := "^[a-z][a-z0-9_]*$"
 
@@ -85,6 +88,88 @@ func _apply_visual_seed(value: int) -> void:
 	if is_instance_valid(_box):
 		var input := _box.find_child("VisualSeed", true, false) as SpinBox
 		if input: input.set_value_no_signal(value)
+
+
+# 遠景にするPNGを選ぶ。だめなときは理由の文字列を返し、何も変えない。
+func set_backdrop_file(path: String) -> String:
+	var chosen := Backdrop.choose(path)
+	if chosen.has("problem"):
+		return chosen.problem
+	_change_backdrop(chosen.image, chosen.source, "地図の遠景を選ぶ")
+	return ""
+
+
+# 遠景を外す（元に戻すで戻せる）。
+func clear_backdrop() -> void:
+	_change_backdrop("", "", "地図の遠景を外す")
+
+
+func _change_backdrop(image: String, source: String, label: String) -> void:
+	var m = editor.map
+	if m.backdrop_image == image and m.backdrop_source == source:
+		return
+	var before := [m.backdrop_image, m.backdrop_source]
+	_apply_backdrop(image, source)
+	editor.push_custom(label, _apply_backdrop.bind(before[0], before[1]), _apply_backdrop.bind(image, source))
+
+
+func _apply_backdrop(image: String, source: String) -> void:
+	editor.map.backdrop_image = image
+	editor.map.backdrop_source = source if not image.is_empty() else ""
+	editor.dirty = true
+	editor._update_title()
+	editor.sync_backdrop()
+	_refresh()
+
+
+# 遠景の状態の案内（なし・ファイル名・欠落）。
+func backdrop_status() -> String:
+	var m = editor.map
+	if m == null or m.backdrop_image.is_empty():
+		return "なし"
+	if Backdrop.read_image(m.backdrop_source) == null:
+		return "画像が見つかりません（遠景なしで表示します）：" + m.backdrop_image.trim_prefix("./")
+	return m.backdrop_source.get_file()
+
+
+func _ask_backdrop() -> void:
+	var file := FileDialog.new()
+	file.access = FileDialog.ACCESS_FILESYSTEM
+	file.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	file.filters = PackedStringArray(["*.png ; PNG画像"])
+	file.title = "遠景の画像を選ぶ"
+	file.file_selected.connect(func(path: String) -> void: _show(set_backdrop_file(path)))
+	editor.add_child(file)
+	file.visibility_changed.connect(func(): if not file.visible: file.queue_free())
+	file.popup_centered_ratio(0.7)
+
+
+func _backdrop_row(grid: GridContainer) -> void:
+	grid.add_child(editor.make_label("遠景（PNG 1枚）"))
+	var column := VBoxContainer.new()
+	column.name = "Backdrop"
+	var row := HBoxContainer.new()
+	var status: Label = editor.make_label(backdrop_status())
+	status.name = "BackdropStatus"
+	row.add_child(editor._button("画像を選ぶ…", _ask_backdrop))
+	var clear: Button = editor._button("解除", clear_backdrop)
+	clear.name = "BackdropClear"
+	clear.disabled = editor.map.backdrop_image.is_empty()
+	row.add_child(clear)
+	row.add_child(status)
+	column.add_child(row)
+	var image: Image = null
+	if not editor.map.backdrop_image.is_empty():
+		image = Backdrop.read_image(editor.map.backdrop_source)
+	if image != null:
+		var preview := TextureRect.new()
+		preview.name = "BackdropPreview"
+		preview.texture = ImageTexture.create_from_image(image)
+		preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		preview.custom_minimum_size = BACKDROP_PREVIEW
+		column.add_child(preview)
+	grid.add_child(column)
 
 
 func run_check() -> Array:
@@ -204,6 +289,7 @@ func _refresh() -> void:
 	be.placeholder_text = "空なら自動（battle_field など）"
 	be.text_submitted.connect(func(v: String) -> void: _show(set_setting("bgm", v)))
 	grid.add_child(be)
+	_backdrop_row(grid)
 	grid.add_child(editor.make_label("大きさ"))
 	var sr := HBoxContainer.new()
 	sr.add_child(editor.make_label("%d × %d マス" % [m.width, m.height]))
@@ -211,6 +297,7 @@ func _refresh() -> void:
 		sr.add_child(editor._button("大きさを変える", func() -> void: preload("res://scripts/editor/resize_map.gd").ask(editor)))
 	grid.add_child(sr)
 	_box.add_child(editor.make_note("天気は、戦略画面から始めた戦闘では戦略画面の天気が使われます。曲の合図は、その名前の曲が設定に無ければ自動で選びます"))
+	_box.add_child(editor.make_note("遠景は斜め表示の地形の奥に、画面に固定して出します（真上表示・二画面では出しません）。通行や高さには影響しません。保存すると、地図ファイルの隣に画像をコピーします"))
 	_box.add_child(editor._button("地図を検査する", func() -> void: run_check()))
 	if results.is_empty():
 		_box.add_child(editor.make_note("検査の結果：まだ検査していないか、問題はありません"))
