@@ -1,0 +1,125 @@
+extends Node
+
+const SIZES := preload("cutscene_main_menu.gd").PREVIEW_SIZES
+var board: Variant
+var key: Button
+var menu := PopupMenu.new()
+var readout := Label.new()
+var _held := 0
+var _start := Vector2.ZERO
+var _percent := 0.0
+var _offset := Vector2.ZERO
+var _moved := false
+var _panning := false
+
+
+func setup(editor: Control, button: Button) -> void:
+	board = editor
+	key = button
+	key.name = &"StoryPreviewLens"
+	key.disabled = false
+	key.add_child(self)
+	key.gui_input.connect(_lens_input)
+	key.tree_exiting.connect(_cancel)
+	key.visibility_changed.connect(_cancel)
+	key.add_child(menu)
+	for caption: String in SIZES:
+		menu.add_radio_check_item(caption, SIZES[caption])
+	menu.id_pressed.connect(board._set_preview_percent)
+	key.add_child(readout)
+	readout.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	readout.add_theme_stylebox_override("normal", _background())
+	readout.hide()
+
+
+func _background() -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color("202020")
+	box.set_content_margin_all(4)
+	return box
+
+
+func attach(stage: Control, guide: Control) -> void:
+	stage.mouse_filter = Control.MOUSE_FILTER_STOP
+	for surface in [stage, guide]:
+		surface.gui_input.connect(_surface_input.bind(surface))
+
+
+func _cancel() -> void:
+	_held = 0
+	_panning = false
+	readout.hide()
+
+
+func _display() -> void:
+	var value: int = board._canvas.editor_percent
+	readout.text = "WindowSize" if value == 0 else "%d%%" % value
+	readout.reset_size()
+	readout.position = Vector2(key.size.x, -2) - readout.size
+	readout.show()
+
+
+func _popup() -> void:
+	for i in menu.item_count:
+		menu.set_item_checked(i, menu.get_item_id(i) == board._canvas.editor_percent)
+	menu.reset_size()
+	menu.popup(Rect2i(Vector2i(key.get_screen_position()) - menu.size, menu.size))
+
+
+func _actual_percent() -> float:
+	var canvas: Variant = board._canvas
+	return canvas._stage_view().x.x * canvas.get_viewport().get_stretch_transform().x.length() * 100.0
+
+
+func _lens_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if event.pressed and not _held:
+			_held = event.button_index
+			_start = event.position
+			_moved = false
+			_percent = _actual_percent()
+			_offset = board._canvas.current_pan()
+			if _held == MOUSE_BUTTON_LEFT:
+				_display()
+		elif not event.pressed and event.button_index == _held:
+			var open := _held == MOUSE_BUTTON_RIGHT and not _moved
+			_cancel()
+			if open:
+				_popup()
+	elif event is InputEventMouseMotion and _held:
+		var delta: Vector2 = event.position - _start
+		if not _moved and delta.length() < 3:
+			return
+		_moved = true
+		if _held == MOUSE_BUTTON_LEFT:
+			var percent := clampi(roundi(_percent * pow(1.1, -delta.y / 10.0)), 10, 4000)
+			board._set_preview_percent(percent, _offset * percent / _percent)
+			_display()
+		else:
+			board._set_preview_percent(board._canvas.editor_percent, _offset + delta)
+
+
+# 中ドラッグとホイールは通常の映像面と選択枠の両方で扱う。
+func _surface_input(event: InputEvent, surface: Control) -> void:
+	if board._camera_guide.visible or not board._object_guide._drag.is_empty():
+		_panning = false
+		return
+	var canvas: Variant = board._canvas
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
+		_panning = event.pressed
+		_start = event.position
+		_offset = canvas.current_pan()
+	elif event is InputEventMouseMotion and _panning:
+		board._set_preview_percent(canvas.editor_percent, _offset + event.position - _start)
+	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var up: bool = event.button_index == MOUSE_BUTTON_WHEEL_UP
+		if event.ctrl_pressed:
+			var current := _actual_percent()
+			var target := clampi(roundi(current * (1.1 if up else 0.9)), 10, 4000)
+			var anchor: Vector2 = event.position - canvas.size * 0.5
+			board._set_preview_percent(target, anchor + (canvas.current_pan() - anchor) * target / current)
+		else:
+			board._step_timeline_frame(-1 if up else 1)
+	else:
+		return
+	surface.accept_event()

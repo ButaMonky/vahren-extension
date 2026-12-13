@@ -281,7 +281,7 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 	var hovered := window.gui_get_hovered_control()
 	if not hovered or hovered is LineEdit or (hovered is TextEdit and hovered.context_menu_enabled):
 		return
-	if hovered.name == &"StoryTimelineCanvas":
+	if hovered.name in [&"StoryTimelineCanvas", &"StoryPreviewLens"]:
 		return
 	for id: String in _panels:
 		var panel: Control = _panels[id]
