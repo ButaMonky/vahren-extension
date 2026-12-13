@@ -624,6 +624,11 @@ class Timeline extends Control:
 		var track_layers := Layers.layers_in_track_order(workbench.shot)
 		var members_by_layer: Dictionary[int, Array] = {}
 		var last_layer := 0
+		for key: String in workbench.shot.get("layer_names", {}):
+			var named := int(key)
+			if _order_drag:
+				named = workbench._reordered_layer(named, _order_source, _order_target)
+			last_layer = maxi(last_layer, named)
 		for index in track_layers.size():
 			var layer := track_layers[index]
 			if _order_drag:
@@ -711,6 +716,13 @@ class Timeline extends Control:
 			or (point.y >= MARKER_TOP and _marker_at(point.x) >= 0)
 
 
+	func _layer_label(layer: int) -> String:
+		if not _order_drag:
+			return Layers.title(workbench.shot, layer)
+		var source: int = workbench._reordered_layer(layer, _order_target, _order_source)
+		return workbench.shot.get("layer_names", {}).get(str(source), "Layer%d" % layer)
+
+
 	func _get_tooltip(point: Vector2) -> String:
 		var head_y := point.y - _scroll_y()
 		if head_y >= MARKER_TOP and head_y < MARKER_BOTTOM:
@@ -730,12 +742,12 @@ class Timeline extends Control:
 			var row := _row_data(point)
 			if not row.is_empty() and String(row.prop).is_empty():
 				if int(row.track) < 0:
-					return "段%d（空き）\n右の空いた所を右クリックすると、物を追加できます。" % int(row.layer)
+					return "%s（空き）\n右の空いた所を右クリックすると、物を追加できます。" % _layer_label(row.layer)
 				var track: Dictionary = workbench.shot.tracks[row.track]
 				var label: String = workbench._preview_track_label(track)
 				if track.kind == Cuts.REGION_GLOW:
 					label += "\n発光の帯は、今は段の位置に関係なくテキスト以外の全部にかかります。"
-				return "段%d：%s\nクリックで表示切替、ドラッグで並べ替え。Ctrlで段内選択、Altで他の段の表示切替。" % [int(row.layer), label]
+				return "%s：%s\nクリックで表示切替、ドラッグで並べ替え。Ctrlで段内選択、Altで他の段の表示切替。" % [_layer_label(row.layer), label]
 		return tooltip_text
 
 
@@ -1245,8 +1257,8 @@ class Timeline extends Control:
 		_order_moved = true
 		_order_target = target
 		if target != _order_source:
-			var changes: Dictionary = workbench._layer_reorder_changes(_order_source, target)
-			if changes.is_empty() or not workbench._clip_edit_problem(changes, []).is_empty():
+			var plan: Dictionary = workbench._layer_reorder_plan(_order_source, target)
+			if plan.is_empty() or not workbench._clip_edit_problem(plan.changes, []).is_empty():
 				_order_target = _order_source
 		sync_rows()
 		refresh_height()
@@ -1645,7 +1657,7 @@ class Timeline extends Control:
 				face = Color("585858")
 			_draw_header_box(Rect2(0, top - 1, LABELS, row_height + 1), face)
 			var label_color := Color.WHITE.lerp(face, 2.0 / 3.0) if hidden else Color.WHITE
-			var label := "Layer%d" % int(item.layer)
+			var label := _layer_label(int(item.layer))
 			var font_size := 16
 			while font_size > 10 and font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > LABELS - 10:
 				font_size -= 1
@@ -3444,7 +3456,7 @@ func _move_selected_track(direction: int) -> void:
 					var layer := Layers.of(shot, member)
 					if layer == from or layer == target:
 						changes[member.id] = {"layer": target if layer == from else from}
-				_commit_layer_changes(changes, "段を入れ替え")
+				_commit_layer_changes(changes, "段を入れ替え", _reordered_layer.bind(from, target))
 				return
 			_show_track_status("移す先の段で、ほかの物と時間が重なります。")
 			return
@@ -3496,15 +3508,17 @@ func _reordered_layer(layer: int, from: int, to: int) -> int:
 func _move_layer(from: int, to: int) -> void:
 	if from == to:
 		return
-	var changes := _layer_reorder_changes(from, to)
-	if changes.is_empty():
+	var plan := _layer_reorder_plan(from, to)
+	if plan.is_empty():
 		_show_track_status("鍵のかかった段を動かせません。")
 		return
-	_commit_layer_changes(changes, "段を並べ替え")
+	_commit_layer_changes(plan.changes, "段を並べ替え", _reordered_layer.bind(from, to))
 
 
 # 間にある段も動くため、施錠は移動範囲全体で調べる。
-func _layer_reorder_changes(from: int, to: int) -> Dictionary:
+func _layer_reorder_plan(from: int, to: int) -> Dictionary:
+	if not Layers.valid_value(to):
+		return {}
 	var changes := {}
 	var layers := Layers.layers_in_track_order(shot)
 	for index in layers.size():
@@ -3514,15 +3528,17 @@ func _layer_reorder_changes(from: int, to: int) -> Dictionary:
 			if track.get("locked", false):
 				return {}
 			changes[track.id] = {"layer": target}
-	return changes
+	return {"changes": changes}
 
 
 # 段の変更を試し、クリッピングを壊すときは選択も履歴も保つ。
-func _commit_layer_changes(changes: Dictionary, label: String) -> void:
+func _commit_layer_changes(changes: Dictionary, label: String, remap := Callable()) -> void:
 	if not _allow_clip_edit(changes):
 		return
 	var before := _edit_view()
 	var primary: String = _current().get("id", "")
+	if remap.is_valid():
+		Layers.remap_names(shot, remap)
 	Layers.normalize(shot)
 	for track: Dictionary in shot.tracks:
 		if changes.has(track.id):
@@ -3630,6 +3646,8 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 		for item in [0, 1, 2, 3, 5]:
 			popup.set_item_disabled(item, true)
 	# 音声を選んでいる段でも、同じ段の映像は表示を切り替えられる。
+	popup.add_item("レイヤー名を変更", 6)
+	popup.set_item_disabled(popup.item_count - 1, locked)
 	var visual := index
 	if index >= 0:
 		var track: Dictionary = shot.tracks[index]
@@ -3638,8 +3656,6 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 			visual = shot.tracks.find_custom(func(other: Dictionary) -> bool:
 				return other.kind != "audio" and Layers.of(shot, other) == layer)
 		var shown := visual >= 0 and not _preview_hidden_ids.has(shot.tracks[visual].id)
-		popup.add_item("レイヤー名を変更", 6)
-		popup.set_item_disabled(popup.item_count - 1, locked)
 		var checked := [_timeline._expanded.has(track.id), shown,
 			not _preview_muted_ids.has(track.id), locked, _preview_solo_id == track.id]
 		popup.add_separator()
@@ -3649,8 +3665,8 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 			popup.add_check_item(Terms.text(Timeline.ROW_BUTTONS[button]), Timeline.ROW_ACTION_BASE + button)
 			popup.set_item_checked(popup.item_count - 1, checked[button])
 	popup.id_pressed.connect(func(action: int):
-		if action == 6 and index >= 0 and not locked:
-			_rename_layer(shot.tracks[index])
+		if action == 6 and not locked:
+			_rename_layer(layer)
 			return
 		if action >= Timeline.ROW_ACTION_BASE:
 			var button := action - Timeline.ROW_ACTION_BASE
@@ -3667,7 +3683,7 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 
 
 func _layer_menu_action(id: int, layer: int) -> void:
-	var last := maxi(1, Layers.max_layer(shot))
+	var last := maxi(1, maxi(Layers.last_named(shot), Layers.max_layer(shot)))
 	if id in [4, 5]:
 		var affected := {}
 		var deleted := {}
@@ -3713,20 +3729,33 @@ func _layer_menu_action(id: int, layer: int) -> void:
 
 
 
-func _rename_layer(track: Dictionary, object_name := false) -> void:
+func _rename_layer(layer: int) -> void:
+	_name_dialog({}, layer)
+
+
+func _rename_object(track: Dictionary) -> void:
+	_name_dialog(track, -1)
+
+
+func _name_dialog(track: Dictionary, layer: int) -> void:
+	var object_name := not track.is_empty()
+	var owner_shot := shot
 	var dialog := ConfirmationDialog.new()
 	dialog.title = "オブジェクト名を変更" if object_name else "レイヤーの名前を変更"
 	var field := LineEdit.new()
 	field.name = &"StoryLayerName"
-	field.text = track_title(track)
+	field.text = track_title(track) if object_name else Layers.title(shot, layer)
 	field.custom_minimum_size.x = 300.0
 	dialog.add_child(field)
 	var submit := func():
-		if track.get("locked", false):
+		if not is_same(owner_shot, shot) or track.get("locked", false):
+			dialog.queue_free()
 			return
 		var before := _edit_view()
 		var title := field.text.strip_edges()
-		if title.is_empty():
+		if not object_name:
+			Layers.rename(shot, layer, title)
+		elif title.is_empty():
 			track.erase("name")
 		else:
 			track.name = title

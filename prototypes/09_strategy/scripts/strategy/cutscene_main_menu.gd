@@ -37,6 +37,7 @@ func setup(editor: Control) -> void:
 		"オブジェクトを切り取り": board._remove_bands.bind(true), "オブジェクトをコピー": board._copy_bands,
 		"オブジェクトを貼り付け": board._paste_bands, "オブジェクトを削除": board._remove_bands.bind(false),
 		"オブジェクトを複製": board._duplicate_bands, "オブジェクトを分割": board._split_current_track,
+		"現在のレイヤー名を変更": _rename_current_layer,
 		"オブジェクト名を変更": _rename, "オブジェクトの表示・非表示": _visibility,
 		"オブジェクトのグループ化": board._group_bands.bind(false), "オブジェクトのグループ解除": board._group_bands.bind(true),
 		"オブジェクトにフィルタ効果を追加": _effects, "元に戻す": board.undo_edit, "やり直し": board.redo_edit,
@@ -139,6 +140,8 @@ func _available(command: String) -> bool:
 		SET_START, SET_END, JUMP_START, JUMP_END, CLEAR_RANGE:
 			var selection: RefCounted = board._timeline.frame_range
 			return board._display == 0 and not selection.extending and (command in [SET_START, SET_END] or selection.anchor >= 0)
+		"現在のレイヤー名を変更":
+			return not board._current().is_empty() and not board._current().get("locked", false)
 		"元に戻す": return board.can_undo_edit()
 		"やり直し": return board.can_redo_edit()
 		"オブジェクトを貼り付け": return not board._band_clipboard.is_empty()
@@ -178,7 +181,11 @@ func _activate(index: int, menu: PopupMenu) -> void:
 
 
 func _rename() -> void:
-	board._rename_layer(board._current())
+	board._rename_object(board._current())
+
+
+func _rename_current_layer() -> void:
+	board._rename_layer(board.Layers.of(board.shot, board._current()))
 
 
 func _visibility() -> void:

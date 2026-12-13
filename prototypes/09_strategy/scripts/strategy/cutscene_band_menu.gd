@@ -68,5 +68,5 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String) -> vo
 		"削除": board._remove_bands(false)
 		"複製": board._duplicate_bands()
 		"分割": board._split_current_track()
-		"オブジェクト名を変更": board._rename_layer(board.shot.tracks[index], true)
+		"オブジェクト名を変更": board._rename_object(board.shot.tracks[index])
 		"グループ化", "グループ解除": board._group_bands(action == "グループ解除")
