@@ -408,6 +408,12 @@ class Timeline extends Control:
 	var _edge_preview := {}
 	var _band_snap := {}
 	var show_edge_time := true
+	var frame_cursor_wide := true
+	var scale_control: Control
+	var scrollbar_above := false:
+		set(value):
+			scrollbar_above = value
+			scale_control.get_parent().move_child(scale_control, 0 if value else 1)
 	var point_at_playhead := false
 	var _points := preload("cutscene_band_points.gd").new()
 	var move_adjacent := true
@@ -1714,9 +1720,7 @@ class Timeline extends Control:
 		draw_set_transform(Vector2(0, _scroll_y()))
 		_draw_clock(font, last)
 		_draw_markers(font)
-		var cursor := pixel(workbench.time)
-		if cursor >= LABELS and cursor <= size.x:
-			draw_line(Vector2(cursor, 0), Vector2(cursor, size.y), Color("#ad5252"), 1.0)
+		_draw_frame_cursor()
 		if band_row >= 0 and not _band_snap.is_empty():
 			_draw_marker_snap(font)
 		if show_edge_time and band_row >= 0 and _band_action != BandHit.BODY and _band_moved:
@@ -1844,6 +1848,36 @@ class Timeline extends Control:
 		_hover_point = point - Vector2(0, _scroll_y())
 		if _hover_at(point) != _hover_index:
 			queue_redraw()
+
+
+	# 目盛りは固定、行は縦スクロールする。各行の末尾1pxは罫線を残す。
+	func _draw_frame_cursor() -> void:
+		var x := pixel(workbench.time)
+		if workbench._display != 0:
+			if x >= LABELS and x <= size.x:
+				draw_line(Vector2(x, 0), Vector2(x, size.y), Color("#ad5252"), 1.0)
+			return
+		var width := 1.0
+		if frame_cursor_wide:
+			var frame := frame_range._frame(self, workbench.time)
+			x = roundf(pixel(frame / FPS))
+			width = maxf(1.0, roundf(pixel((frame + 1) / FPS)) - x)
+		else:
+			x = roundf(x)
+		var ink := Color("#c8303080") if width > 1 else Color("#c83030e0")
+		width = minf(size.x, x + width) - maxf(LABELS, x)
+		if width <= 0:
+			return
+		x = maxf(LABELS, x)
+		draw_rect(Rect2(x, 0, width, HEADER), ink)
+		var visible := _visible_rows(rows.size())
+		var offset := _scroll_y()
+		for slot in range(visible.x, visible.y):
+			var top := HEADER + slot * row_height - offset
+			var start := maxf(HEADER, top)
+			var end := top + row_height - 1
+			if end > start:
+				draw_rect(Rect2(x, start, width, end - start), ink)
 
 
 	func _draw_bands(font: Font) -> void:
@@ -2293,6 +2327,7 @@ func _ready() -> void:
 	var scale_bar := Timeline.ScaleBar.new()
 	scale_bar.setup(_timeline)
 	tracks.add_child(scale_bar)
+	_timeline.scale_control = scale_bar
 	var layer_bar := preload("res://scripts/strategy/cutscene_layer_scrollbar.gd").new()
 	layer_bar.setup(_timeline_scroll, _timeline)
 	_timeline_area.add_child(layer_bar)
