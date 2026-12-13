@@ -112,7 +112,7 @@ static func transform(shot: Dictionary, entries: Array[Dictionary], target: floa
 
 
 # 選んだ帯の時計をまとめて進め、移動後の段と重なりを検査する。
-static func translate_bands(shot: Dictionary, ids: Array, shift: float, target_layers := {}) -> Dictionary:
+static func translate_bands(shot: Dictionary, ids: Array, shift: float, target_layers := {}, fps := 0.0) -> Dictionary:
 	if ids.is_empty() or not is_finite(shift):
 		return _problem("移す帯と時刻の差を指定してください。")
 	var failure := Cuts.validate(shot)
@@ -151,6 +151,9 @@ static func translate_bands(shot: Dictionary, ids: Array, shift: float, target_l
 		# 境界から求めた差を使う場合は、足し戻しの丸めを避けて同じ境界に置く。
 		var start := 0.0 if shift == -first else first + shift
 		var end := duration if shift == duration - last else last + shift
+		if fps > 0.0:
+			start = frame_boundary(start, fps)
+			end = minf(duration, frame_boundary(end, fps))
 		for sibling: Dictionary in fixed_split_parts.get(track.get("split_group", ""), []):
 			var previous_end := float(sibling.end)
 			var next_start := float(sibling.start)
@@ -163,6 +166,10 @@ static func translate_bands(shot: Dictionary, ids: Array, shift: float, target_l
 		track.start = start
 		track.end = end
 		shift_source_origins(track, shift)
+		if fps > 0.0 and track.has("key_start"):
+			track.key_start = frame_boundary(track.key_start, fps)
+		if fps > 0.0 and track.has("source_clock"):
+			track.source_clock[0] = frame_boundary(track.source_clock[0], fps)
 
 	if not target_layers.is_empty():
 		Layers.normalize(draft)
@@ -313,3 +320,9 @@ static func shift_source_origins(track: Dictionary, shift: float) -> void:
 			track.source_clock = [origin, clock[1]]
 		else:
 			track.source_clock = [maxf(0.0, origin), float(clock[1]) - minf(0.0, origin)]
+
+
+# 整数フレーム付近の加算誤差だけを除く。マウスで置いた端数は残す。
+static func frame_boundary(at: float, fps: float) -> float:
+	var exact := roundf(at * fps) / fps
+	return exact if absf(exact - at) < 1e-12 else at
