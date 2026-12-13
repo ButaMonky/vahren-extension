@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Motion := preload("cutscene_motion.gd")
+const TimeCurve := preload("cutscene_time_curve.gd")
 const Clock := preload("cutscene_clock.gd")
 
 const Keyframes := preload("res://scripts/keyframes.gd")
@@ -500,6 +501,10 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			var mask_key: bool = track.has("mask") and MASK_CHANNELS.has(prop)
 			if (not schema.has(prop) and not mask_key) or not _keys_match(prop, key_map[prop], schema.get(prop, 0.0), horizon, kind, true):
 				return "トラック「%s」のキーを確認してください。" % track.id
+		if track.has("time_curves"):
+			var curve_problem := TimeCurve.problem(track.time_curves, schema)
+			if not curve_problem.is_empty():
+				return "トラック「%s」：%s" % [track.id, curve_problem]
 		used[track.id] = true
 	var clip_problem := clipping_problem(shot)
 	if not clip_problem.is_empty():
@@ -924,7 +929,7 @@ static func camera_at(track: Dictionary, at: float) -> Dictionary:
 	for channel: String in track.get("keys", {}):
 		var keys: Array = track.keys[channel]
 		if not keys.is_empty():
-			pose[channel] = Motion.sample(keys, key_time, track.get("split_group", track.id), track.keys, channel)
+			pose[channel] = Motion.sample(keys, key_time, track.get("split_group", track.id), track.keys, channel, track)
 	return pose
 
 
@@ -1187,7 +1192,7 @@ static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
 				if prop == "clip":
 					pose["clip_offset"] = key_time - float(previous[0])
 		else:
-			pose[prop] = Motion.sample(keys, key_time, track.get("split_group", track.id), track.keys, prop)
+			pose[prop] = Motion.sample(keys, key_time, track.get("split_group", track.id), track.keys, prop, track)
 	if pose.get("color") is String:
 		pose["color"] = Color(pose.color)
 	if pose.get("outline_color") is String:
@@ -1347,7 +1352,7 @@ static func _sample_mask(track: Dictionary, offset: float) -> Dictionary:
 			mask[field] = 0.0
 		else:
 			var keys: Array = key_map.get(channel, [])
-			mask[field] = float(mask[field]) if keys.is_empty() else Motion.sample(keys, offset, track.get("split_group", track.id))
+			mask[field] = float(mask[field]) if keys.is_empty() else Motion.sample(keys, offset, track.get("split_group", track.id), key_map, channel, track)
 	return mask
 
 
@@ -1502,7 +1507,7 @@ static func _followup_state(track: Dictionary) -> Dictionary:
 	return {"emitter":emitter, "seed":int(emitter.seed), "origin":key_origin(track),
 		"position":Vector2(base.get("x", CHANNELS.particle.x), base.get("y", CHANNELS.particle.y)),
 		"key_x":keys.get("x", []), "key_y":keys.get("y", []),
-		"track_id":track.get("split_group", track.id),
+		"track_id":track.get("split_group", track.id), "track":track,
 		"removes":segments.any(func(segment: Dictionary) -> bool: return segment.response == "remove"),
 		"acceleration":acceleration, "drag":float(emitter.get("drag", 0.0)),
 		"direction":deg_to_rad(float(emitter.angle)) - PI * 0.5, "spread":deg_to_rad(float(emitter.spread)),
@@ -1520,9 +1525,9 @@ static func _followup_birth(state: Dictionary, time: float, ordinal: int, parent
 	if parent_position == null:
 		var at := time - float(state.origin)
 		if not state.key_x.is_empty():
-			point.x = Motion.sample(state.key_x, at, state.track_id, {"x": state.key_x, "y": state.key_y}, "x")
+			point.x = Motion.sample(state.key_x, at, state.track_id, {"x": state.key_x, "y": state.key_y}, "x", state.track)
 		if not state.key_y.is_empty():
-			point.y = Motion.sample(state.key_y, at, state.track_id, {"x": state.key_x, "y": state.key_y}, "y")
+			point.y = Motion.sample(state.key_y, at, state.track_id, {"x": state.key_x, "y": state.key_y}, "y", state.track)
 	if not state.emission.is_empty():
 		point += Emission.offset(state.emission, state.axes, ordinal, seed)
 	var angle := float(state.direction) + (_particle_scatter(ordinal, seed) - 0.5) * float(state.spread)
@@ -1680,9 +1685,9 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 			else:
 				position = origin
 				if not key_x.is_empty():
-					position.x = Motion.sample(key_x, birth, track.get("split_group", track.id), keys, "x")
+					position.x = Motion.sample(key_x, birth, track.get("split_group", track.id), keys, "x", track)
 				if not key_y.is_empty():
-					position.y = Motion.sample(key_y, birth, track.get("split_group", track.id), keys, "y")
+					position.y = Motion.sample(key_y, birth, track.get("split_group", track.id), keys, "y", track)
 			if shaped:
 				position += Emission.offset(emission, axes, i, seed)
 			if capacity > 0:

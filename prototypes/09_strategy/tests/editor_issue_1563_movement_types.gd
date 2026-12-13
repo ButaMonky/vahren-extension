@@ -6,6 +6,7 @@ const Keys := preload("res://scripts/keyframes.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
 const Menu := preload("res://scripts/strategy/cutscene_movement_menu.gd")
 const Stage3D := preload("res://scripts/strategy/cutscene_3d.gd")
+const TimeCurve := preload("res://scripts/strategy/cutscene_time_curve.gd")
 
 
 func _run() -> void:
@@ -45,12 +46,14 @@ func _check_rotate() -> void:
 	settings.degrees = 720.0
 	_check(at.call(1.0).distance_to(Vector2(-100, 0)) < 0.01, "720°は2周する")
 	settings.degrees = 360.0
-	settings.handles = [0.5, 0.0, 1.0, 1.0]
-	var progress := Keys.ease_t("curve", 0.5, settings.handles)
+	# 時間制御の曲線は帯の time_curves に持つ（#1563 T1）。回転は X の曲線を X・Y の両方で使う。
+	var ring := {"id": "ring", "kind": "text", "start": 0.0, "end": 4.0, "keys": lanes}
+	TimeCurve.store(ring, "x", TimeCurve.from_handles([0.5, 0.0, 1.0, 1.0]), false)
+	var progress := Keys.ease_t("curve", 0.5, [0.5, 0.0, 1.0, 1.0])
 	var angle := PI * 0.5 + TAU * progress
-	_check(at.call(2.0).distance_to(Vector2(100.0 * sin(angle), -100.0 * cos(angle))) < 0.01 and progress < 0.4,
+	var eased := Vector2(Motion.sample(lanes.x, 2.0, "", lanes, "x", ring), Motion.sample(lanes.y, 2.0, "", lanes, "y", ring))
+	_check(eased.distance_to(Vector2(100.0 * sin(angle), -100.0 * cos(angle))) < 0.01 and progress < 0.4,
 		"回転に時間制御が効く")
-	settings.erase("handles")
 	var alone := [[0.0, 100.0, "rotate", {"degrees": 360.0}], [4.0, 0.0]]
 	_check(_near(Motion.sample(alone, 1.0, "", {"x": alone}, "x"), 0.0) and _near(Motion.sample(alone, 2.0, "", {"x": alone}, "x"), -100.0),
 		"相方の無いXは相方が動かないとみなす")
@@ -133,9 +136,11 @@ func _check_spline_curve() -> void:
 	for i in 9:
 		same = same and _near(Motion.sample(single, i * 0.25), Motion.sample(plain, i * 0.25), 0.001)
 	_check(same, "直線の時間制御なら補間移動と同じ")
-	var eased := [[0.0, 0.0, "spline_curve", [0.5, 0.0, 1.0, 1.0]], [2.0, 30.0]]
-	var progress := Keys.ease_t("curve", 0.5, eased[0][3])
-	_check(_near(Motion.sample(eased, 1.0), Motion.sample(plain, 2.0 * progress), 0.001) and progress < 0.4, "時間制御の曲線で進む")
+	var eased := [[0.0, 0.0, "spline_curve"], [2.0, 30.0]]
+	var owner := {"id": "eased", "start": 0.0, "end": 2.0, "keys": {"x": eased}}
+	TimeCurve.store(owner, "x", TimeCurve.from_handles([0.5, 0.0, 1.0, 1.0]), false)
+	var progress := Keys.ease_t("curve", 0.5, [0.5, 0.0, 1.0, 1.0])
+	_check(_near(Motion.sample(eased, 1.0, "", owner.keys, "x", owner), Motion.sample(plain, 2.0 * progress), 0.001) and progress < 0.4, "時間制御の曲線で進む")
 	_check(Motion.sample(keys, 4.0) == 40.0 and Motion.sample(keys, 0.0) == 0.0, "両端の値")
 
 
@@ -143,14 +148,15 @@ func _check_settings() -> void:
 	_check(not Motion.valid_settings("rotate", null).is_empty(), "回転は角度が必要")
 	_check(Motion.valid_settings("rotate", {"degrees": -720.0}).is_empty(), "回転の負の角度")
 	_check(not Motion.valid_settings("rotate", {"degrees": 360.0, "handles": [2.0, 0.0, 1.0, 1.0]}).is_empty(), "回転の時間制御の範囲")
-	_check(not Motion.valid_settings("spline_curve", null).is_empty(), "補間移動(時間制御)は制御点が必要")
+	_check(Motion.valid_settings("spline_curve", null).is_empty() and Motion.valid_settings("linear_curve", null).is_empty(),
+		"時間制御の方法はキーに制御点を持たない（帯の time_curves）")
 	_check(Motion.valid_settings("linear_rot", null).is_empty() and Motion.valid_settings("spline_rot", {"decel": true}).is_empty(), "回転2種の設定")
 	_check(not Motion.valid_settings("linear_rot", {"accel": 1}).is_empty(), "加速は真偽値")
-	var key := [0.0, 10.0, "curve", [0.1, 0.2, 0.3, 0.4]]
+	var key := [0.0, 10.0, "linear_curve"]
 	Menu.set_method(key, "spline_curve")
-	_check(key[3] == [0.1, 0.2, 0.3, 0.4], "時間制御の制御点を補間移動(時間制御)へ引き継ぐ")
+	_check(key.size() == 3 and key[2] == "spline_curve", "時間制御の方法どうしの切り替えはキーに設定を持たない（曲線は帯に残る）")
 	Menu.set_method(key, "rotate")
-	_check(key[3] == {"degrees": 360.0, "handles": [0.1, 0.2, 0.3, 0.4]}, "回転へも制御点を引き継ぐ")
+	_check(key[3] == {"degrees": 360.0}, "回転へ切り替える")
 	Menu.set_method(key, "linear_rot")
 	_check(key.size() == 3, "直線移動(回転)は設定を持たない")
 	Menu.set_method(key, "rotate")
