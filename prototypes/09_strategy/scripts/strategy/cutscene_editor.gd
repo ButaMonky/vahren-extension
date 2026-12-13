@@ -4215,11 +4215,13 @@ func _layer_action(index: int, button: int, layer := -1) -> void:
 				for ref: Array in _key_selection.keys():
 					if ref[0] == member.id:
 						_key_selection.erase(ref)
-				if selected == i:
-					select_track(-1)
-					_lock_origin = member.id
 			elif _lock_origin == member.id:
 				_lock_origin = ""
+		if lock and selected in members:
+			# 設定欄だけを閉じ、施錠した段を除いた選択で編集を続ける。
+			var origin: String = shot.tracks[selected].id
+			select_track(-1, false, not _band_selection.is_empty())
+			_lock_origin = origin
 		_changed(Terms.text("layer.lock"), before)
 	elif button == 1:
 		var hide: bool = not _preview_hidden_ids.has(track.id)
@@ -4317,7 +4319,7 @@ func _band_caption(track: Dictionary) -> String:
 
 # 名前のない帯の改名欄は空にし、本文や内部IDを初期値にしない。
 func _rename_object(track: Dictionary) -> void:
-	if track.is_empty() or track.get("locked", false):
+	if not _can_edit_target(track):
 		return
 	var dialog := ObjectCaption.new()
 	dialog.open(self, track.get("name", ""), _apply_object_name.bind(shot, track))
@@ -4325,7 +4327,7 @@ func _rename_object(track: Dictionary) -> void:
 
 # 開いていた帯と作品が同じ時だけ履歴を残す。
 func _apply_object_name(title: String, owner_shot: Dictionary, track: Dictionary) -> void:
-	if not is_same(owner_shot, shot) or track.get("locked", false) or title == track.get("name", ""):
+	if not is_same(owner_shot, shot) or not _can_edit_target(track) or title == track.get("name", ""):
 		return
 	if not shot.tracks.any(func(item: Dictionary) -> bool: return is_same(item, track)):
 		return
@@ -4892,15 +4894,24 @@ func _band_targets(track: Dictionary, clicking: bool) -> Dictionary:
 	return BandGroups.expand(shot, ids)
 
 
+# 単独の帯を変更する操作にも、同じ組の施錠を適用する。
+func _can_edit_target(track: Dictionary) -> bool:
+	if track.is_empty() or track.get("locked", false):
+		return false
+	return BandGroups.group_of(track).is_empty() or not BandGroups.protected_group(shot, {track.id:true})
+
+
 # Ctrlで選び始めた帯を編集メニューの基準にする。右の設定欄は開かない。
 func _command_track() -> Dictionary:
-	if not _ctrl_bands:
-		return _current()
-	for id: String in _band_selection:
-		var index := KeyTools.track_index(shot, id)
-		if index >= 0:
-			return shot.tracks[index]
-	return {}
+	var target := _current()
+	if _ctrl_bands:
+		target = {}
+		for id: String in _band_selection:
+			var index := KeyTools.track_index(shot, id)
+			if index >= 0:
+				target = shot.tracks[index]
+				break
+	return target if _can_edit_target(target) else {}
 
 
 # 明示した帯がある場合は設定欄の有無にかかわらず、その集合だけを扱う。

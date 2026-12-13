@@ -211,7 +211,9 @@ func _available(command: String) -> bool:
 		"オブジェクトのグループ解除":
 			var ids: Dictionary = board._command_band_ids(false)
 			return board.shot.tracks.any(func(t: Dictionary): return ids.has(t.id) and not board.BandGroups.group_of(t).is_empty())
-		"オブジェクトを切り取り", "オブジェクトをコピー", "オブジェクトを削除", "オブジェクトを複製", "オブジェクト名を変更", "オブジェクトの表示・非表示":
+		"オブジェクトを切り取り", "オブジェクトをコピー", "オブジェクトを削除", "オブジェクトを複製":
+			return not board._command_band_ids(false).is_empty()
+		"オブジェクト名を変更", "オブジェクトの表示・非表示":
 			return not board._command_track().is_empty()
 		"オブジェクトにフィルタ効果を追加":
 			return not board._current().is_empty()
