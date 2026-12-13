@@ -3,12 +3,17 @@
 # 対象が無いときの案内、透明度（A）の欄と8桁の色コードを外したことを確かめる。
 extends "res://tests/editor_issue_1642_inspector_time.gd"
 
+const Palettes := preload("res://scripts/strategy/cutscene_color_palettes.gd")
+
 
 func _run() -> void:
 	root.gui_embed_subwindows = true
 	root.mode = Window.MODE_WINDOWED
 	root.size = Vector2i(1920, 1080)
 	await _settle()
+	# パレットは試験専用の一時フォルダに置く（1パレット1ファイル）。
+	var file := "user://test_palette_details_%d" % Time.get_ticks_usec()
+	Palettes.use_folder(file)
 	var board := Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -37,8 +42,6 @@ func _run() -> void:
 	_check(not panel.hint.visible, "色の項目がある物に戻すと案内を消す")
 
 	var switch := panel.palettes
-	var file := "user://test_palette_details_%d.cfg" % Time.get_ticks_usec()
-	switch.load_palettes(file)
 	switch.copied = ""
 	await _click(board._property_rows.color.input.get_global_rect().get_center())
 	var picker := panel.picker
@@ -145,7 +148,8 @@ func _run() -> void:
 	await _settle()
 	_check(switch.books.size() == 2 and switch.active == 1 and switch.books[1].label == "第2章", "ラベル付きで作成")
 	switch._list()
-	_check(list.get_item_tooltip(1) == "第2章", "切り替えメニューでラベルを見られる")
+	var chapter := list.get_item_submenu_node(1)
+	_check(list.get_item_text(1) == "第2章" and chapter != null and chapter.get_item_text(0) == "港町", "ラベルは切り替えメニューの置き場所（子メニュー）")
 	switch._select(switch.RENAME)
 	await _settle()
 	_check(switch.dialog.title == "パレット名を変更 - 色設定" and not is_instance_valid(switch.note_field), "名前の変更は名前だけ")
@@ -166,15 +170,18 @@ func _run() -> void:
 	_check(switch.books.size() == 2 and switch.active == 1 and switch.books[1].cells[3][1] == "red", "はいで同じ名前のパレットを上書き")
 	switch.load_palettes(file)
 	_check(switch.books.size() == 2 and switch.active == 1 and switch.books[0].cells[3][2] == "警告の文字", "ラベルも保存して読み直す")
-	# 前の形（ラベルの無いマス）も読める。
-	var config := ConfigFile.new()
-	var old_cells := []
+	# ラベルの無いマス（「番号=色|プリセット名」の行）も読める。
+	var folder := ProjectSettings.globalize_path(file)
+	for entry in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(entry))
+	var rows := PackedStringArray()
 	for i in 64:
-		old_cells.append(["112233", "古い色" if i == 5 else ""])
-	config.set_value("colors", "palettes", [{"name": "前の形", "cells": old_cells}])
-	config.save(file)
+		rows.append("%d=112233%s" % [i, "|古い色" if i == 5 else ""])
+	var plain := FileAccess.open(file.path_join("前の形.palette"), FileAccess.WRITE)
+	plain.store_string("\r\n".join(rows) + "\r\n")
+	plain.close()
 	switch.load_palettes(file)
-	_check(switch.books.size() == 1 and switch.books[0].name == "前の形" and switch.books[0].cells[5][1] == "古い色", "ラベルの無い前の保存を読む")
+	_check(switch.books.size() == 1 and switch.books[0].name == "前の形" and switch.books[0].cells[5][1] == "古い色", "ラベルの無いマスを読む")
 	switch.edit_cell(5, picker.color)
 	await _pick(switch.cell_menu, switch.CELL_NAME)
 	_check(switch.label_field.text == "古い色" and switch.note_field.text == "", "前の保存のマスも名前を直せる")
@@ -183,7 +190,11 @@ func _run() -> void:
 	if not path.is_empty():
 		root.get_texture().get_image().save_png(path)
 	board.free()
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
+	Palettes.use_folder("")
+	for entry in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(entry))
+	DirAccess.remove_absolute(folder)
+	DirAccess.remove_absolute(folder + ".cfg")
 	print("パレットの細部 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
