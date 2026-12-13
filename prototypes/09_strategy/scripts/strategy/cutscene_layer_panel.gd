@@ -120,7 +120,7 @@ func sync_target() -> void:
 		if Layers.of(board.shot, tracks[i]) == target:
 			_member = i
 			break
-	_title.text = "  ▣  Layer%d" % target
+	_title.text = "  ▣  " + Layers.title(board.shot, target)
 	_lock.disabled = _member < 0
 	_lock.toggle_mode = true
 	_lock.set_pressed_no_signal(_member >= 0 and tracks[_member].get("locked", false))

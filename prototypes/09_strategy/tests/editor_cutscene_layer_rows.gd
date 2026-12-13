@@ -82,6 +82,12 @@ func run() -> void:
 	choose_layer(timeline, "letter", "レイヤー名を変更")
 	var name_field: LineEdit = board.find_child("StoryLayerName", true, false)
 	if check(name_field != null, "段の名前を右クリックメニューから開く"):
+		name_field.text = "台詞"
+		name_field.text_submitted.emit(name_field.text)
+		check(Board.Layers.title(board.shot, 2) == "台詞" and not board.shot.tracks[1].has("name"), "段名は帯の名前と独立する")
+		await process_frame
+		board._rename_object(board.shot.tracks[1])
+		name_field = board.find_child("StoryLayerName", true, false)
 		name_field.text = "合図の字幕"
 		name_field.text_submitted.emit(name_field.text)
 		check(board.shot.tracks[1].name == "合図の字幕", "作者の名前を保存する")
@@ -102,6 +108,7 @@ func run() -> void:
 		{"id": "end", "kind": "end", "text": "終わり"}]}]
 	if check(doc.save(path) == OK and doc.open(path) == OK, "編集した段を保存して開き直せる"):
 		var reopened: Dictionary = doc.data.events[0].nodes[0].shot
+		check(Board.Layers.title(reopened, 2) == "台詞", "段名を読み直す")
 		check(reopened.layer_order == "free" and reopened.tracks[1].locked and reopened.tracks[1].name == "合図の字幕",
 			"重ね順の形式・鍵・名前を読み直す")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

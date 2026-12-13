@@ -23,7 +23,7 @@ static func layered(shot: Dictionary) -> bool:
 # 帯を消して本数が減っても、使っている段は不正にならない（正しい段の範囲は LAYER_HARD_MAX まで）。
 # extra は「これから足す帯」の数。
 static func limit(shot: Dictionary, extra := 0) -> int:
-	var used := 0
+	var used := last_named(shot)
 	for track: Variant in shot.get("tracks", []):
 		if track is Dictionary and valid_value(track.get("layer")):
 			used = maxi(used, int(track.layer))
@@ -104,12 +104,50 @@ static func layers_in_track_order(shot: Dictionary) -> Array[int]:
 	return layers
 
 
+# 空き段にも名前が付く。JSON のキーは文字列なので読み直しても同じ番号を使う。
+static func title(shot: Dictionary, layer: int) -> String:
+	return shot.get("layer_names", {}).get(str(layer), "Layer%d" % layer)
+
+
+static func rename(shot: Dictionary, layer: int, value: String) -> void:
+	var names: Dictionary = shot.get_or_add("layer_names", {})
+	var key := str(layer)
+	if value.is_empty() or value == "Layer%d" % layer:
+		names.erase(key)
+	else:
+		names[key] = value
+	if names.is_empty():
+		shot.erase("layer_names")
+
+
+static func last_named(shot: Dictionary) -> int:
+	var last := 0
+	for key: String in shot.get("layer_names", {}):
+		last = maxi(last, int(key))
+	return last
+
+
+# 並べ替え、挿入、削除を帯と同じ番号変換で処理する。0 は削除。
+static func remap_names(shot: Dictionary, target: Callable) -> void:
+	if not shot.has("layer_names"):
+		return
+	var result := {}
+	for key: String in shot.layer_names:
+		var number: int = target.call(int(key))
+		if number > 0:
+			result[str(number)] = shot.layer_names[key]
+	if result.is_empty():
+		shot.erase("layer_names")
+	else:
+		shot.layer_names = result
+
+
 static func rows_for_last_layer(layer: int) -> int:
 	return clampi(maxi(MIN_ROWS, layer + SPARE_ROWS), 1, LAYER_HARD_MAX)
 
 
 static func row_count(shot: Dictionary) -> int:
-	return rows_for_last_layer(max_layer(shot))
+	return rows_for_last_layer(maxi(max_layer(shot), last_named(shot)))
 
 
 # 指定の段・時間に、ほかの帯（exclude の id を除く）が重なるか。
@@ -146,6 +184,12 @@ static func free_span(shot: Dictionary, layer: int, at: float, length: float) ->
 
 # 段の中身の確かめ。段は 1〜LAYER_HARD_MAX、同じ段の帯は時間が重ならず、配列は段の番号順。
 static func problem(shot: Dictionary) -> String:
+	var names: Variant = shot.get("layer_names", {})
+	if not names is Dictionary:
+		return "レイヤー名は段番号ごとに指定してください。"
+	for key: Variant in names:
+		if not key is String or not key.is_valid_int() or not valid_value(int(key)) or str(int(key)) != key or not names[key] is String:
+			return "レイヤー名の段番号と名前を確認してください。"
 	var tracks: Array = shot.get("tracks", [])
 	if not tracks.any(func(t: Variant) -> bool: return t is Dictionary and t.has("layer")):
 		return ""
@@ -174,8 +218,12 @@ static func problem(shot: Dictionary) -> String:
 
 # 段 from 以降を1段ずつ後ろへずらしても、最後の段（limit）を超えないか。
 static func can_shift_down(shot: Dictionary, from: int) -> bool:
+	var last := last_named(shot)
+	var upper := limit(shot)
+	if last >= from and last >= upper:
+		return false
 	for track: Dictionary in shot.get("tracks", []):
-		if of(shot, track) >= from and of(shot, track) >= limit(shot):
+		if of(shot, track) >= from and of(shot, track) >= upper:
 			return false
 	return true
 
@@ -190,13 +238,19 @@ static func free_layer(shot: Dictionary, start: float, end: float) -> int:
 
 # 段 from 以降を amount だけずらす（段の挿入・削除用）。
 static func shift_from(shot: Dictionary, from: int, amount: int) -> void:
+	remap_names(shot, func(layer: int) -> int:
+		if layer >= from:
+			return layer + amount
+		return 0 if layer >= from + amount else layer)
+	var upper := limit(shot)
 	for track: Dictionary in shot.get("tracks", []):
 		if of(shot, track) >= from:
-			track.layer = clampi(of(shot, track) + amount, LAYER_MIN, limit(shot))
+			track.layer = clampi(of(shot, track) + amount, LAYER_MIN, upper)
 
 
 # 2つの段の中身を入れ替える。
 static func swap(shot: Dictionary, a: int, b: int) -> void:
+	remap_names(shot, func(layer: int) -> int: return b if layer == a else a if layer == b else layer)
 	for track: Dictionary in shot.get("tracks", []):
 		if of(shot, track) == a:
 			track.layer = b
