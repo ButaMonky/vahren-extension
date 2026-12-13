@@ -5,6 +5,7 @@ const Insert := preload("cutscene_insert_frames.gd")
 const RangeCut := preload("cutscene_range_cut.gd")
 const Selection := preload("cutscene_object_selection.gd")
 const MenuOrder := preload("cutscene_menu_order.gd")
+const Alias := preload("cutscene_alias.gd")
 const MENU := "res://scripts/strategy/cutscene_blank_menu.json"
 const MEDIA := "メディアオブジェクトを追加"
 const FILTER := "フィルタオブジェクトを追加"
@@ -61,7 +62,7 @@ static func open_current(board: Control, branch: String, layer: int) -> void:
 		if entry is Array and entry[0] == branch:
 			var menu := PopupMenu.new()
 			menu.name = &"StoryCurrentAddMenu"
-			_fill(menu, MenuOrder.object_tree(branch, entry[1]), branch, board, layer, at, can_place)
+			_fill(menu, MenuOrder.object_tree(branch, Alias.extend_tree(branch, entry[1])), branch, board, layer, at, can_place)
 			preload("cutscene_popup_style.gd").apply(menu)
 			menu.popup_hide.connect(menu.queue_free)
 			board._panel_layout.popup_at_panel(menu, "timeline")
@@ -90,7 +91,7 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 					child.set_item_checked(mode, mode == board._timeline.preview_click)
 				child.index_pressed.connect(_preview_click.bind(board._timeline))
 			else:
-				_fill(child, MenuOrder.object_tree(label, entry[1]) if parent.is_empty() else entry[1], branch, board, layer, at, can_place)
+				_fill(child, MenuOrder.object_tree(label, Alias.extend_tree(label, entry[1])) if parent.is_empty() else entry[1], branch, board, layer, at, can_place)
 			menu.add_submenu_node_item(label, child)
 			if label == CLICK:
 				menu.set_item_as_checkable(index, true)
@@ -110,6 +111,8 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 			elif parent == MEDIA and TRACKS.has(label) and can_place:
 				if label != "シーン" or not board._available_compositions().is_empty():
 					action = board._add_at_layer.bind(TRACKS[label], layer, at)
+			elif parent == MEDIA and not Alias.menu_path(label).is_empty():
+				action = Alias.add.bind(board, Alias.menu_path(label), layer, at)
 			elif parent == "オブジェクト選択" and Selection.COMMANDS.has(label):
 				var mode: int = Selection.COMMANDS[label]
 				if Selection.available(board, mode):

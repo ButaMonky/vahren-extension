@@ -43,6 +43,7 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 		"オブジェクト名を変更": true,
 		"グループ化": editable and ids.size() > 1 and not together,
 		"グループ解除": editable and members.any(func(t: Dictionary) -> bool: return t.has("band_group")),
+		"エイリアスを作成": editable,
 	}
 	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
 	_fill(popup, entries, enabled)
@@ -117,3 +118,4 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 		"中間点を削除": Points.edit(board, board.shot.tracks[index], cursor, true)
 		"オブジェクト名を変更": board._rename_object(board.shot.tracks[index])
 		"グループ化", "グループ解除": board._group_bands(action == "グループ解除")
+		"エイリアスを作成": preload("cutscene_alias.gd").open_create(board, board._command_band_ids())
