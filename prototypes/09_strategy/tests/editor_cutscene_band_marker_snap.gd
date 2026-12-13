@@ -1,5 +1,5 @@
 # #1218：演出タイムラインで帯の端・帯全体を Shift 付きでドラッグすると、近くの目印・クリック待ちの時刻へぴったり合う。
-# 目印が近くになければ今までどおり目盛りに吸着し、Alt では吸着しない。離したときに1回だけ編集し、Undo 1回で戻る。
+# 端のShift移動では長さを維持し、Alt では吸着しない。離したときに1回だけ編集し、Undo 1回で戻る。
 # 鍵のかかった帯は動かない。目印や待ちそのものは変えない。
 extends SceneTree
 
@@ -57,14 +57,14 @@ func run() -> void:
 	button(timeline, Vector2(target, y), false, true)
 	check(float(band(board, "letter").end) == 6.137, "クリック待ちの6.137秒にも0.01秒の刻みで丸めずに合う（いま %.4f 秒）" % float(band(board, "letter").end))
 	board.undo_edit()
-	# 目印から遠ければ今までどおり目盛りに吸着する。
+	# 目印から遠ければ端をマウスに合わせて帯全体を動かす。
 	target = timeline.pixel(8.07)
 	button(timeline, Vector2(timeline.pixel(4.0), y), true)
 	move(timeline, Vector2(target, y), true)
 	check(snap_of(timeline).is_empty(), "目印が遠いときは目印に吸着しない")
 	button(timeline, Vector2(target, y), false, true)
 	var end := float(band(board, "letter").end)
-	check(is_equal_approx(end, snappedf(end, timeline._step())), "目盛りに吸着する（いま %.4f 秒）" % end)
+	check(is_equal_approx(end, 8.07) and is_equal_approx(end - band(board, "letter").start, 3.0), "長さを保って移動（いま %.4f 秒）" % end)
 	board.undo_edit()
 	# Alt を足すと吸着しない。
 	target = timeline.pixel(6.13) - 2.0
@@ -84,13 +84,13 @@ func run() -> void:
 	check(is_equal_approx(float(band(board, "letter").start), 6.13) and is_equal_approx(float(band(board, "letter").end), 9.13),
 		"帯全体を動かすと開始が6.13秒に合い、長さは変わらない（%.4f〜%.4f）" % [float(band(board, "letter").start), float(band(board, "letter").end)])
 	check(board.undo_edit() and is_equal_approx(float(band(board, "letter").start), 1.0), "Undo 1回で元の位置に戻る")
-	# 左端だけを動かしても右端はそのまま。
+	# 左端を合わせると右端も同じ量だけ動く。
 	target = timeline.pixel(0.637) + 2.0
 	button(timeline, Vector2(timeline.pixel(1.0), y), true)
 	move(timeline, Vector2(target, y), true)
 	button(timeline, Vector2(target, y), false, true)
-	check(band(board, "letter").start == 0.637 and band(board, "letter").end == 4.0,
-		"左端だけを目印に合わせる")
+	check(band(board, "letter").start == 0.637 and is_equal_approx(band(board, "letter").end, 3.637),
+		"左端を目印に合わせ長さを維持")
 	check(board.undo_edit() and band(board, "letter").start == 1.0, "左端の変更を一度で戻す")
 	# 鍵のかかった帯は動かない。目印は変わらない。
 	var locked_y: float = row_y(board, "fixed")

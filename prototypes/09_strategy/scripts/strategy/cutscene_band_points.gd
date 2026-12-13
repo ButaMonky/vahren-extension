@@ -39,6 +39,16 @@ static func _sections(track: Dictionary, fps: float) -> Array[int]:
 	return frames
 
 
+# 両端は最寄りの中間点に重ねない。終了位置は最終表示フレームの次を指す。
+static func limit(track: Dictionary, left: bool, fps: float) -> float:
+	var sections := _sections(track, fps)
+	if sections.size() < 3:
+		return INF if left else -INF
+	if left:
+		return maxf(track.start, (sections[1] - 1) / fps)
+	return minf(track.end, (sections[-2] + 2) / fps)
+
+
 static func _point_time(track: Dictionary, frame: int, fps: float) -> float:
 	for offset: float in track.get("midpoints", []):
 		var at := Cuts.key_origin(track) + offset
