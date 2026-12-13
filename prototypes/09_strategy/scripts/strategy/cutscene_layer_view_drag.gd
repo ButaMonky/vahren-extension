@@ -1,0 +1,92 @@
+# レイヤー編集の右ボタン操作。押下位置で対象を決め、離すまで維持する。
+extends RefCounted
+
+enum Mode { SCROLL, SCALE, HEIGHT }
+const HEIGHTS := [24.0, 32.0, 48.0]
+const STEP := 16.0
+var origin := Vector2.INF
+var _mode := Mode.SCROLL
+var _moved := false
+var _scroll := 0.0
+var _height := 0
+var _level := 0
+var _anchor := 0.0
+var _start := 0.0
+var _extent := 0.0
+var _original_level := -1
+
+
+func cancel() -> void:
+	origin = Vector2.INF
+
+
+func handle(line: Control, event: InputEvent) -> bool:
+	if origin == Vector2.INF:
+		if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_RIGHT or not event.pressed:
+			return false
+		if line.dragging or line.marker_drag >= 0 or not line._band_id.is_empty() or line._box_from != Vector2.INF or line._key_range_start >= 0.0 or line._drag_key_x >= 0.0:
+			return true
+		line.grab_focus()
+		origin = event.position
+		_scroll = line._scroll_y()
+		_moved = false
+		_mode = Mode.SCROLL
+		if event.ctrl_pressed and origin.y >= _scroll + line.HEADER and line.workbench._display == 0:
+			_mode = Mode.HEIGHT if origin.x < line.LABELS else Mode.SCALE
+			_height = HEIGHTS.find(line.row_height)
+			_level = line.scale_level()
+			_original_level = line._scale_level
+			_start = line._view_start
+			_extent = line._extent
+			_anchor = _start + clampf((origin.x - line.LABELS) / line._timeline_width(), 0, 1) * line._visible_duration()
+		return true
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		cancel()
+		return true
+	if event is InputEventMouseMotion:
+		if not event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+			cancel()
+			return false
+		var delta: Vector2 = event.position - origin - Vector2(0, line._scroll_y() - _scroll)
+		_moved = _moved or delta.length() >= 4.0
+		if _moved:
+			_drag(line, delta)
+		return true
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+		var start := origin
+		cancel()
+		if not _moved and start.distance_to(event.position) < 4.0:
+			if line.workbench._display != 0 or not line._open_row_menu(start):
+				line.workbench._panel_layout.open_menu("timeline")
+	return true
+
+
+func _drag(line: Control, delta: Vector2) -> void:
+	var scroll := line.get_parent() as ScrollContainer
+	match _mode:
+		Mode.SCROLL:
+			if scroll:
+				scroll.scroll_vertical = roundi(_scroll - int(delta.y / line.row_height) * line.row_height)
+		Mode.HEIGHT:
+			var index := clampi(_height + int(delta.y / STEP), 0, HEIGHTS.size() - 1)
+			if line.row_height == HEIGHTS[index]:
+				return
+			line.row_height = HEIGHTS[index]
+			line.refresh_height()
+			if scroll:
+				scroll.set_deferred("scroll_vertical", roundi(_scroll * line.row_height / HEIGHTS[_height]))
+		Mode.SCALE:
+			var steps := int(delta.x / STEP)
+			# 折り返した場合にも、最初に押した時刻と全体表示を正確に復元する。
+			line._view_start = _start
+			line._scale_level = _original_level
+			line._extent = _extent
+			if steps:
+				var duration: float = line._visible_duration()
+				line.set_scale_level(_level + steps, _anchor)
+				# 全体表示が倍率表の範囲外でも、操作方向を逆転させない。
+				if _original_level < 0 and (line._visible_duration() - duration) * steps >= 0:
+					line._view_start = _start
+					line._scale_level = _original_level
+					line._extent = _extent
+			line.queue_redraw()
