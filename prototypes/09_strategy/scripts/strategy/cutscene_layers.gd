@@ -4,9 +4,9 @@ extends RefCounted
 
 const LAYER_MIN := 1
 const LAYER_MAX := 100
-const LAYER_HARD_MAX := 10000  # 手書き JSON などで書ける段の番号の上限（これを超える値は不正）
+const LAYER_HARD_MAX := 131072  # 手書き JSON などで書ける段の番号の上限（これを超える値は不正）
 const SPARE_ROWS := 3  # タイムラインで、使っている段の下に空けて見せる段の数
-const MIN_ROWS := LAYER_MAX
+const MIN_ROWS := SPARE_ROWS  # 表示面を埋める空き行はパネル側で補う。
 
 
 static func layer_of(track: Dictionary) -> int:
@@ -32,7 +32,7 @@ static func limit(shot: Dictionary, extra := 0) -> int:
 
 # 段の値が 1〜LAYER_HARD_MAX の整数か（JSON は数値を小数で返すので 2.0 も許す）。
 static func valid_value(value: Variant, upper := LAYER_HARD_MAX) -> bool:
-	return (value is int or (value is float and is_equal_approx(value, roundf(value)))) \
+	return (value is int or (value is float and value == roundf(value))) \
 			and int(value) >= LAYER_MIN and int(value) <= upper
 
 

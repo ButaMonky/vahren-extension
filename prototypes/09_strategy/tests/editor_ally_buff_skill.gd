@@ -148,8 +148,9 @@ func _run() -> void:
 	await _click(dialog.find_child("SkillAddMenu", true, false) as Control)
 	await _click(_button_with(dialog, "回復を追加"))
 	_check(String(dialog._active).begins_with("heal_"), "回復を追加する")
-	_check(_named_fields(dialog) == ["SkillCastLuaOpen", "SkillHealAmount", "SkillReach"],
-		"回復の欄は射程・回復量・発動条件のLuaだけ（%s）" % str(_named_fields(dialog)))
+	# 合図の追加（SkillHookAdd）は #1608 から全部の技に付く。
+	_check(_named_fields(dialog) == ["SkillCastLuaOpen", "SkillHealAmount", "SkillHookAdd", "SkillReach"],
+		"回復の欄は射程・回復量・発動条件のLua・合図だけ（%s）" % str(_named_fields(dialog)))
 	await _click(dialog.find_child("SkillAddMenu", true, false) as Control)
 	await _click(_button_with(dialog, "槍突きを追加"))
 	_check(String(dialog._active).begins_with("spear_"), "槍突きを追加する")

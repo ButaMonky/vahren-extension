@@ -1,4 +1,4 @@
-# 新しい場面から100段目を開き、通常のイベント編集で置いた帯を保存して下見する。
+# 新しい場面から100段目まで広げ、通常のイベント編集で置いた帯を保存して下見する。
 extends SceneTree
 
 const Editor := preload("res://scripts/strategy/strategy_map_editor.gd")
@@ -27,10 +27,10 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	var line: Board.Timeline = board._timeline
-	var last := line.layer_slot(100)
+	var initial := line.visible_capacity()
 	_check(board.shot.tracks.is_empty(), "空の段を開いても作品に帯を作らない")
-	if _check(line.rows.size() == 100 and last == 99 and int(line.rows[0].layer) == 1,
-		"新しいタイムラインに1から100までの段が並ぶ"):
+	if _check(line.rows.size() == initial and initial < 100 and int(line.rows.at(0).layer) == 1,
+		"新しいタイムラインは表示領域の段だけ並ぶ"):
 		await _exercise_last_row(board, line, editor.doc, path)
 	editor.queue_free()
 	await process_frame
@@ -43,34 +43,39 @@ func _run() -> void:
 # 実際の表示領域までスクロールし、空き行の追加メニューを使う。
 func _exercise_last_row(board: Board, line: Board.Timeline, doc: Editor.Document, path: String) -> void:
 	var scroll := board._timeline_scroll
-	scroll.scroll_vertical = roundi(scroll.get_v_scroll_bar().max_value)
-	await process_frame
-	await process_frame
-	var y: float = line.HEADER + (line.layer_slot(100) + 0.5) * line.ROW
-	var position := Vector2(line.pixel(1.0), y)
-	var screen := line.get_global_transform_with_canvas() * position
-	_check(scroll.scroll_vertical > 0 and scroll.get_global_rect().has_point(screen),
-		"スクロールして100段目を表示する")
-	var visible: Vector2i = line._visible_rows(line.rows.size())
-	_check(visible.y == 100 and visible.y - visible.x < 100,
-		"下までスクロールしても描画対象は表示付近の行だけ")
+	var position := Vector2(line.pixel(1.0), line.HEADER + 0.5 * line.ROW)
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_RIGHT
 	click.pressed = true
 	click.position = position
 	line._gui_input(click)
+	click.pressed = false
+	line._gui_input(click)
 	var menu := board.find_child("StoryAddObjectMenu", true, false) as PopupMenu
-	if not _check(menu != null, "100段目の空いた時刻で追加メニューが開く"):
+	if not _check(menu != null, "1段目の空いた時刻で追加メニューが開く"):
 		return
 	for index in menu.item_count:
 		if menu.get_item_text(index) == "%sを追加" % Board.Cuts.KINDS["text"]:
 			menu.id_pressed.emit(menu.get_item_id(index))
 			break
 	menu.hide()
-	if not _check(board.shot.tracks.size() == 1 and int(board.shot.tracks[0].layer) == 100
+	if not _check(board.shot.tracks.size() == 1 and int(board.shot.tracks[0].layer) == 1
 			and is_equal_approx(float(board.shot.tracks[0].start), 1.0),
-			"指定した100段目の時刻にテキスト帯だけが置かれる"):
+			"指定した1段目の時刻にテキスト帯だけが置かれる"):
 		return
+	var band: Dictionary = board.shot.tracks[0]
+	board._commit_band_drag(0, Board.Timeline.BandHit.BODY, PackedFloat64Array([band.start, band.end]), 1.0, 100, 0.0)
+	await process_frame
+	await process_frame
+	scroll.scroll_vertical = roundi(scroll.get_v_scroll_bar().max_value)
+	await process_frame
+	await process_frame
+	var y: float = line.HEADER + (line.layer_slot(100) + 0.5) * line.ROW
+	var screen := line.get_global_transform_with_canvas() * Vector2(line.pixel(1.0), y)
+	_check(scroll.scroll_vertical > 0 and scroll.get_global_rect().has_point(screen) and line.rows.size() == 103,
+		"100段目の下に空き3段を確保して表示する")
+	var visible: Vector2i = line._visible_rows(line.rows.size())
+	_check(visible.y == 103 and visible.y - visible.x < 100, "描画対象は表示付近の行だけ")
 	var body := board.find_child("TextBody", true, false) as TextEdit
 	if not _check(body != null and body.editable, "追加したテキストの本文欄が開く"):
 		return
@@ -79,10 +84,10 @@ func _exercise_last_row(board: Board, line: Board.Timeline, doc: Editor.Document
 	await process_frame
 	board._canvas.seek(1.5)
 	_check(_has_text(board._canvas), "作者の下見で100段目の本文が出る")
-	_check(board.undo_edit() and board.undo_edit() and board.shot.tracks.is_empty()
-		and line.rows.size() == 100 and board.redo_edit() and board.redo_edit()
+	_check(board.undo_edit() and board.undo_edit() and board.undo_edit() and board.shot.tracks.is_empty()
+		and line.rows.size() == line.visible_capacity() and board.redo_edit() and board.redo_edit() and board.redo_edit()
 		and board.shot.tracks[0].properties.text == TEXT,
-		"帯の追加と本文を取り消しても空の100段は使え、やり直せる")
+		"帯の追加・100段への移動・本文を取り消すと初期表示へ戻り、やり直せる")
 	var reopened := Editor.Document.new()
 	if _check(doc.save(path) == OK and reopened.open(path) == OK, "作品を通常保存して開き直す"):
 		var event: Dictionary = reopened.data.events[0]

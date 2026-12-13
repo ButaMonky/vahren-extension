@@ -17,9 +17,17 @@
 #   原作式の技（#1496）：shot{...}（部品を作る）・部品:next{...}（つなぎ）・skill_part("技ID#部品名")（保存済みの部品）・
 #   fire(部品, {at = 番号, target = 番号})（撃つ要求。持ち主は hit_attacker）。要求は1回の実行で FIRE_REQUEST_LIMIT 件まで。
 #   作った部品は戦闘の部品の表に足し、途中保存（版34）にも残る。戻る直前の Lua では撃てない（巻き戻しで消えるため）。
+#   人材（#1721 段階Q4）：find_persons{...}・person_get(id, 欄)（"state" も）・person_units(id)・unit_distance_to(u, x, y)・
+#   battle_time_left()・配列の小関数（lua_list_lib。pick_random・random_int は戦闘の乱数）。どれも読むだけ。
 #   発動条件・周期・Luaで選ぶ・ギミックの開始条件の Lua には置かない。
+#   召喚（BATTLE-SUMMON-SKILLS §6、段階 S2）：summon_unit{...}。要求ではなくその場で出し、出た番号の配列を返す
+#   （同じ Lua の続きで watch などに渡せる）。後で Lua が誤りで止まっても出た召喚物は残る。1回の実行で4回・24体まで。
+#   戻る直前の Lua では使えない（戻るとユニットが消えるため）。
 #   ファイル・OS の関数は置かない。置くのは値だけを扱う基本の関数（ipairs など）だけ。
 extends RefCounted
+
+const ListLib := preload("res://scripts/lua_list_lib.gd")
+const PersonQuery := preload("res://scripts/person_query.gd")
 
 const SOURCE_LIMIT := 65536
 const EXP_REQUEST_LIMIT := 16
@@ -42,7 +50,8 @@ local limit = debug.sethook
 local math_huge = 1 / 0
 local EXP_REQUEST_LIMIT, STATUS_REQUEST_LIMIT, TIMER_REQUEST_LIMIT, TIMER_MAX_SECONDS,
     SEAL_REQUEST_LIMIT, HP_REQUEST_LIMIT, HP_AMOUNT_MAX, WATCH_REQUEST_LIMIT, WATCH_TARGET_LIMIT,
-    WATCH_TIMES_MAX, WATCH_SECONDS_MAX, SHOT_LIMIT, FIRE_REQUEST_LIMIT, FIRE_PART_LIMIT = ...
+    WATCH_TIMES_MAX, WATCH_SECONDS_MAX, SHOT_LIMIT, FIRE_REQUEST_LIMIT, FIRE_PART_LIMIT,
+    LIB_SOURCE, SORT_ORDER, FIND_SOURCE = ...
 local set_environment = debug.setupvalue
 local scripts = {}
 -- rewind_holder_req：rewind_save で受け付けた持ち主の番号（受け付けていなければ false）。
@@ -60,6 +69,10 @@ local watch_requests, hook_info, hook_name_set, hook_skill
 local event_request
 -- 原作式の技（#1496）：この実行で作った部品の数・撃つ要求 {"fire", 部品の組か "技ID#部品名", at, target}。
 local shot_count, fire_requests
+-- 召喚（段階 S2）：この実行で summon_unit を呼んだ回数と出た体数・この Lua の技の型・上限の足し引きの要求。
+local summon_calls, summon_total, summon_skill_type, summon_limit_requests
+-- 技の持ち方（段階 S5）：skill_grant・skill_remove・skill_copy・transform の要求（書いた順）。
+local skill_change_requests
 local api = {}
 -- 値だけを扱う基本の関数（ファイル・OS・pcall は置かない）。
 for _, name in ipairs({"ipairs", "pairs", "next", "type", "tostring", "tonumber"}) do api[name] = _G[name] end
@@ -186,10 +199,10 @@ local function unit_value(what, empty)
         return value
     end
 end
-for _, what in ipairs({"unit_hp", "unit_max_hp", "unit_side", "unit_person", "unit_type"}) do
+for _, what in ipairs({"unit_hp", "unit_max_hp", "unit_side", "unit_person", "unit_type", "unit_origin"}) do
     api[what] = unit_value(what, nil)
 end
-for _, what in ipairs({"unit_alive", "unit_is_leader", "unit_is_building"}) do
+for _, what in ipairs({"unit_alive", "unit_is_leader", "unit_is_building", "unit_is_copy"}) do
     api[what] = unit_value(what, false)
 end
 function api.unit_pos(u)
@@ -250,7 +263,8 @@ local SELECT_KEYS = {base = "string", base_person = "string", base_mark = "strin
     area = "string", side = "string", in_area = "string", with_status = "string", without_status = "string",
     pick = "string", radius = "number", angle = "number", length = "number", width = "number",
     hp_below = "number", count = "number", include_self = "boolean", skip_affected = "boolean",
-    roles = "list", persons = "list", unit_types = "list", base_unit = "number"}
+    roles = "list", persons = "list", unit_types = "list", base_unit = "number",
+    origins = "list", same_origin = "number"}
 local function select_spec(spec)
     if type(spec) ~= "table" then error("select_units には表 {...} を渡してください", 3) end
     if spec.pick == "lua" then error("select_units では pick = \"lua\" は使えません", 3) end
@@ -294,6 +308,244 @@ function api.select_units(spec)
     if type(result) == "string" then error(result, 2) end
     if type(result) ~= "table" then return {} end
     return result
+end
+
+-- 人材を探す・読む（#1721 段階Q4）。人材は戦闘へ渡した写し（戦略の戦闘は全人材、ほかは出撃枠の人材）。読むだけ。
+--   戦闘につながっていないとき（read が nil。エディターの下見）は find_persons は空、person_get は nil。
+local function query_filter(spec)
+    if read == nil then return {} end
+    return read("person_filter", 0, spec)
+end
+local function query_sort(ids, key)
+    if read == nil then return ids end
+    return read("person_sort", 0, {ids = ids, key = key})
+end
+local function query_get(id, key)
+    if read == nil then return {"ok", nil} end
+    return read("person_get", 0, {id = id, key = key})
+end
+local function query_warn(message)
+    if read ~= nil then read("person_warn", 0, message) end
+end
+-- 配列の小関数（lua_list_lib）の乱数は戦闘の乱数（C++ の rng_index）。乱数を使う呼び方のときだけ進む。
+local function battle_rand(count)
+    if read == nil then error("ここでは乱数を使えません", 4) end
+    local value = read("rand_index", 0, count)
+    if value == nil then error("戦闘ライブラリが古いため乱数を使えません", 4) end
+    return value
+end
+do
+    local lib_chunk, lib_problem = load(LIB_SOURCE, "@lua_list_lib", "t")
+    if not lib_chunk then error(lib_problem) end
+    lib_chunk(api, SORT_ORDER, battle_rand)
+    local find_chunk, find_problem = load(FIND_SOURCE, "@person_query", "t")
+    if not find_chunk then error(find_problem) end
+    find_chunk(api, query_filter, query_sort, query_get, SORT_ORDER, query_warn)
+end
+-- その人材の本人の隊長の生きているユニット番号（番号順。ふつう 0 か 1 件）。unit_person の逆。
+function api.person_units(id)
+    if type(id) ~= "string" then error("person_units の id は人材 ID（文字）で指定してください", 2) end
+    if read == nil then return {} end
+    local result = read("person_units", 0, id)
+    if type(result) ~= "table" then return {} end
+    return result
+end
+-- ユニットの中心と地点（マス）の距離（unit_distance と同じ測り方）。倒れた人は nil。
+function api.unit_distance_to(u, x, y)
+    u = unit_number(u)
+    x, y = finite(x, "x"), finite(y, "y")
+    if read == nil then return nil end
+    return read("unit_distance_to", u, {x, y})
+end
+-- 残り秒。制限が無ければ nil。
+function api.battle_time_left()
+    if read == nil then return nil end
+    return read("battle_time_left", 0, "")
+end
+
+-- 召喚（BATTLE-SUMMON-SKILLS §6、段階 S2）。欄の形をここで確かめ、値の範囲は戦闘側が確かめる。
+local SUMMON_UNIT_KEYS = {unit = true, count = true, squad = true, place = true, x = true, y = true, near = true,
+    follow = true, seconds = true, vanish_with_caster = true, level = true, side = true, grant = true}
+local function summon_copy(value, key)
+    if type(value) ~= "table" then return value end
+    local out = {}
+    for k, v in pairs(value) do
+        if type(v) == "table" then error("summon_unit の " .. key .. " の中に表は書けません", 4) end
+        out[k] = v
+    end
+    return out
+end
+-- 人材を呼ぶ（写し。段階 S3）：person は人材IDか配列。unit・count・level は無い。
+local SUMMON_PERSON_KEYS = {person = true, squad = true, place = true, x = true, y = true, near = true,
+    follow = true, seconds = true, vanish_with_caster = true, side = true, grant = true}
+local function summon_call(name, keys, spec)
+    if type(spec) ~= "table" then error(name .. " には欄の表 {...} を渡してください", 3) end
+    if place == "rewind" then error("戻る直前の Lua では召喚できません", 3) end
+    local out = {}
+    for key, value in pairs(spec) do
+        if type(key) ~= "string" or not keys[key] then
+            error(name .. " に知らない欄 " .. tostring(key) .. " があります", 3)
+        end
+        out[key] = summon_copy(value, key)
+    end
+    if summon_calls >= 4 then error("1回の実行で召喚（summon_unit・summon_person）を呼べるのは合わせて4回までです", 3) end
+    summon_calls = summon_calls + 1
+    if read == nil or attacker == nil then return {} end
+    out.room = 24 - summon_total
+    out.skill_type = summon_skill_type
+    local result = read(name, attacker, out)
+    if type(result) == "string" then error(result, 3) end
+    if type(result) ~= "table" then return {} end
+    local copy = {}
+    for i = 1, #result do copy[i] = result[i] end
+    summon_total = summon_total + #copy
+    return copy
+end
+function api.summon_unit(spec) return summon_call("summon_unit", SUMMON_UNIT_KEYS, spec) end
+function api.summon_person(spec) return summon_call("summon_person", SUMMON_PERSON_KEYS, spec) end
+
+-- ⑨ 限度数（段階 S2b）。summon_count は読むだけ（整数）。summon_limit_add は要求（Lua の後に適用、巻き戻しで戻らない）。
+local SUMMON_COUNT_KEYS = {what = true, by = true, span = true, unit = true, skill = true}
+function api.summon_count(spec)
+    if type(spec) ~= "table" then error("summon_count には欄の表 {...} を渡してください", 2) end
+    local out = {}
+    for key, value in pairs(spec) do
+        if type(key) ~= "string" or not SUMMON_COUNT_KEYS[key] then
+            error("summon_count に知らない欄 " .. tostring(key) .. " があります", 2)
+        end
+        if type(value) == "table" then error("summon_count の欄に表は書けません", 2) end
+        out[key] = value
+    end
+    if read == nil or attacker == nil then return 0 end
+    out.skill_type = summon_skill_type
+    local result = read("summon_count", attacker, out)
+    if type(result) == "string" then error(result, 2) end
+    return type(result) == "number" and result or 0
+end
+function api.summon_limit_add(u, n, opts)
+    u = unit_number(u)
+    if type(n) ~= "number" or n % 1 ~= 0 or n < -99 or n > 99 then
+        error("summon_limit_add の n は -99〜99 の整数です", 2)
+    end
+    local what, skill = "", ""
+    if opts ~= nil then
+        if type(opts) ~= "table" then error("summon_limit_add の3つ目は {what = ..., skill = ...} です", 2) end
+        for key, value in pairs(opts) do
+            if key ~= "what" and key ~= "skill" then
+                error("summon_limit_add に知らない欄 " .. tostring(key) .. " があります", 2)
+            end
+        end
+        if opts.what ~= nil then
+            if opts.what ~= "uses" and opts.what ~= "spawned" and opts.what ~= "alive" then
+                error("summon_limit_add の what は uses・spawned・alive のどれかです", 2)
+            end
+            what = opts.what
+        end
+        if opts.skill ~= nil then
+            if type(opts.skill) ~= "string" or #opts.skill == 0 or #opts.skill > 128 then
+                error("summon_limit_add の skill は技IDです", 2)
+            end
+            skill = opts.skill
+        end
+    end
+    if #summon_limit_requests >= 64 then error("1回の実行で summon_limit_add は64件までです", 2) end
+    if now ~= nil then summon_limit_requests[#summon_limit_requests + 1] = {u, n, what, skill} end
+    return now ~= nil
+end
+
+-- 技の持ち方（段階 S5 §4・§5.2）。unit_skills は読むだけ。ほかは要求（Lua の後に書いた順に適用）で、戻り値は「受け付けた」。
+--   範囲は "battle"（省略）か "permanent"（日本語の "戦闘中"・"ずっと" も読む）。戦闘につながっていないときは false。
+local SKILL_SCOPES = {battle = "battle", permanent = "permanent", ["戦闘中"] = "battle", ["ずっと"] = "permanent"}
+local SKILL_REQUEST_LIMIT = 16
+local function skill_scope(scope, fname)
+    if scope == nil then return "battle" end
+    local name = SKILL_SCOPES[scope]
+    if name == nil then error(fname .. " の範囲は \"battle\" か \"permanent\" です", 3) end
+    return name
+end
+local function skill_id(id, fname)
+    if type(id) ~= "string" or #id == 0 or #id > 128 then error(fname .. " の技IDは1〜128バイトの文字です", 3) end
+    return id
+end
+local function skill_request(row)
+    if #skill_change_requests >= SKILL_REQUEST_LIMIT then
+        error("1回の実行で出せる技の要求は" .. SKILL_REQUEST_LIMIT .. "件までです", 3)
+    end
+    skill_change_requests[#skill_change_requests + 1] = row
+end
+local function skill_accept(u, spec)
+    if read == nil or now == nil then return false end
+    return read("skill_accept", u, spec) == true
+end
+local function held_skills(u)
+    if read == nil then return nil end
+    local held = read("unit_skills", u, "")
+    if type(held) ~= "table" then return nil end
+    local passives = {}
+    if type(held[2]) == "table" then
+        for i, id in ipairs(held[2]) do passives[i] = id end
+    end
+    local attack = held[1]
+    if attack == "" then attack = nil end
+    return {attack = attack, passives = passives}
+end
+function api.unit_skills(u)
+    u = unit_number(u)
+    return held_skills(u) or {passives = {}}
+end
+function api.skill_grant(u, id, scope)
+    u, id, scope = unit_number(u), skill_id(id, "skill_grant"), skill_scope(scope, "skill_grant")
+    if not skill_accept(u, {op = "grant", skill = id, scope = scope}) then return false end
+    skill_request({"grant", u, id, scope})
+    return true
+end
+function api.skill_remove(u, id, scope)
+    u, id, scope = unit_number(u), skill_id(id, "skill_remove"), skill_scope(scope, "skill_remove")
+    if not skill_accept(u, {op = "remove", skill = id, scope = scope}) then return false end
+    skill_request({"remove", u, id, scope})
+    return true
+end
+function api.skill_copy(from, to, scope, id)
+    from, to, scope = unit_number(from), unit_number(to), skill_scope(scope, "skill_copy")
+    if id ~= nil then id = skill_id(id, "skill_copy") end
+    local held = held_skills(from)
+    if held == nil or now == nil then return false end
+    if id == nil then id = held.attack end
+    if id == nil then return false end
+    local has = held.attack == id
+    if not has and type(held.passives) == "table" then
+        for _, other in ipairs(held.passives) do
+            if other == id then has = true end
+        end
+    end
+    if not has or not skill_accept(to, {op = "grant", skill = id, scope = scope}) then return false end
+    skill_request({"grant", to, id, scope})
+    return true
+end
+local TRANSFORM_KEYS = {unit = true, skill = true, scope = true}
+function api.transform(u, opts)
+    u = unit_number(u)
+    if opts == nil then opts = {} end
+    if type(opts) ~= "table" then error("transform の2つ目は {unit = ..., skill = ..., scope = ...} です", 2) end
+    for key in pairs(opts) do
+        if not TRANSFORM_KEYS[key] then error("transform に知らない欄 " .. tostring(key) .. " があります", 2) end
+    end
+    local base = ""
+    if opts.unit ~= nil then
+        if type(opts.unit) ~= "string" or #opts.unit == 0 or #opts.unit > 128 then
+            error("transform の unit は兵種IDです", 2)
+        end
+        base = opts.unit
+    end
+    local keep, attack = 1, ""
+    if opts.skill ~= nil then
+        if type(opts.skill) ~= "string" or #opts.skill > 128 then error("transform の skill は技ID（\"\" は技なし）です", 2) end
+        keep, attack = 0, opts.skill
+    end
+    local scope = skill_scope(opts.scope, "transform")
+    if not skill_accept(u, {op = "transform", unit = base, skill = attack, keep = keep == 1, scope = scope}) then return false end
+    skill_request({"transform", u, base, attack, scope, keep})
+    return true
 end
 
 -- 時限の印（#1468 段階B）。時刻は C++ の刻み（巻き戻しで戻る時計）。要求は Lua の後に書いた順に適用する。
@@ -391,6 +643,7 @@ local HOOK_IDS = {
     area_enter = "area_enter", area_exit = "area_exit", touch = "touch",
     ["体力が○％を切った"] = "hp_below", ["状態が付いた"] = "status_added", ["状態が外れた"] = "status_removed",
     ["区域に入った"] = "area_enter", ["区域を出た"] = "area_exit", ["触れた"] = "touch",
+    cast = "cast", endured = "endured", ["技を使った"] = "cast", ["踏みとどまった"] = "endured",
     event_done = "event_done", ["イベントが終わった"] = "event_done",
 }
 -- 様子の合図（段階 H2）の条件の欄。watch の4つ目の表に書ける（合図ごとに使えるものだけ）。
@@ -398,9 +651,10 @@ local HOOK_PARAMS = {
     hp_below = {percent = true}, status_added = {status = true}, status_removed = {status = true},
     area_enter = {area = true}, area_exit = {area = true},
     touch = {distance = true, to = true, origin = true, same_origin = true, side = true},
+    cast = {skill = true},
     event_done = {event = true},
 }
-local HOOK_PARAM_ORDER = {"percent", "status", "area", "distance", "to", "origin", "same_origin", "side", "event"}
+local HOOK_PARAM_ORDER = {"percent", "status", "area", "distance", "to", "origin", "same_origin", "side", "skill", "event"}
 local function whole(value, low, high)
     return type(value) == "number" and value == value and value % 1 == 0 and value >= low and value <= high
 end
@@ -414,6 +668,7 @@ local function check_params(id, params)
     end
     if params.status ~= nil and not label_ok(params.status) then error("status は1〜64バイトの文字で指定してください", 3) end
     if params.event ~= nil and not label_ok(params.event) then error("event は1〜64バイトの文字で指定してください", 3) end
+    if params.skill ~= nil and not label_ok(params.skill) then error("skill は1〜64バイトの技の ID で指定してください", 3) end
     if id == "area_enter" or id == "area_exit" then
         if not label_ok(params.area) then error("区域の合図には area（区域の名前）が要ります", 3) end
     end
@@ -757,10 +1012,13 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     damage, tick, requested, removing, rewind_holder_req = hit_damage, battle_tick, nil, false, false
     event_request = nil
     shot_count, fire_requests = 0, {}
+    summon_calls, summon_total, summon_limit_requests = 0, 0, {}
+    skill_change_requests = {}
     seal_requests, hp_requests, watch_requests = {}, {}, {}
     attacker, target, read, exp_requests, status_requests = hit_attacker, hit_target, lookup, {}, {}
     context = type(context) == "table" and context or {}
     place, now, rate = context.place or "hit", context.now, context.rate or 30
+    summon_skill_type = context.skill_type
     floor_tick = context.floor or now
     timer_info, timer_requests = {context.timer_unit, context.timer_source, context.timer_name}, {}
     hook_info = {context.hook_unit, context.hook_on, context.hook_other, context.hook_amount, context.hook_detail,
@@ -784,11 +1042,11 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     if removing then
         return {effect = "", remove = requested, problem = "", exp = request_list(), status = status_list(), rewind = rewind,
             timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request,
-            fires = fire_list()}
+            fires = fire_list(), summon_limits = summon_limit_requests, skill_changes = skill_change_requests}
     end
     return {effect = requested or "", problem = "", exp = request_list(), status = status_list(), rewind = rewind,
         timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request,
-            fires = fire_list()}
+            fires = fire_list(), summon_limits = summon_limit_requests, skill_changes = skill_change_requests}
 end
 """
 
@@ -807,7 +1065,8 @@ func compile(id: String, source: String, label := "命中時のLua") -> String:
 		_vm.bind_libraries(["base", "debug"])
 		var loaded = _vm.do_string(DRIVER, [EXP_REQUEST_LIMIT, STATUS_REQUEST_LIMIT, TIMER_REQUEST_LIMIT, TIMER_MAX_SECONDS,
 			SEAL_REQUEST_LIMIT, HP_REQUEST_LIMIT, HP_AMOUNT_MAX, WATCH_REQUEST_LIMIT, WATCH_TARGET_LIMIT,
-			WATCH_TIMES_MAX, WATCH_SECONDS_MAX, SHOT_LIMIT, FIRE_REQUEST_LIMIT, FIRE_PART_LIMIT])
+			WATCH_TIMES_MAX, WATCH_SECONDS_MAX, SHOT_LIMIT, FIRE_REQUEST_LIMIT, FIRE_PART_LIMIT,
+			ListLib.SOURCE, Callable(ListLib, "sort_order"), PersonQuery.FIND_SOURCE])
 		if not _vm.function_exists("compile_skill_hit"):
 			_vm = null
 			return _problem(loaded)
@@ -880,6 +1139,14 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 	result.erase("fires")
 	if not fire_rows.is_empty():
 		result["fires"] = fire_rows
+	var limit_rows := _summon_limit_rows(result.get("summon_limits"))
+	result.erase("summon_limits")
+	if not limit_rows.is_empty():
+		result["summon_limits"] = limit_rows
+	var skill_rows := _skill_change_rows(result.get("skill_changes"))
+	result.erase("skill_changes")
+	if not skill_rows.is_empty():
+		result["skill_changes"] = skill_rows
 	var event_name: Variant = result.get("battle_event")
 	result.erase("battle_event")
 	if event_name is String and not event_name.is_empty():
@@ -891,6 +1158,29 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 		if not row[2] in effects:
 			return {"effect": "", "problem": "続く時間のある効果「%s」が見つかりません。" % String(row[2]).left(120)}
 	return result
+
+
+# summon_limit_add の要求を [unit, n, what, skill] の配列に直す（形の崩れた行は捨てる）。
+# 技の要求（段階 S5）を ["grant"/"remove", 番号, 技ID, 範囲] か ["transform", 番号, 兵種ID, 技ID, 範囲, 技を保つか] に直す。
+static func _skill_change_rows(value: Variant) -> Array:
+	var rows: Array = []
+	for row: Variant in _lua_list(value):
+		var items := _lua_list(row)
+		if items.size() == 4 and items[0] in ["grant", "remove"] and _whole(items[1]) is int and items[2] is String and items[3] is String:
+			rows.append([String(items[0]), int(_whole(items[1])), String(items[2]), String(items[3])])
+		elif items.size() == 6 and items[0] == "transform" and _whole(items[1]) is int and items[2] is String and items[3] is String \
+				and items[4] is String and _whole(items[5]) is int:
+			rows.append(["transform", int(_whole(items[1])), String(items[2]), String(items[3]), String(items[4]), int(_whole(items[5]))])
+	return rows
+
+
+static func _summon_limit_rows(value: Variant) -> Array:
+	var rows: Array = []
+	for row: Variant in _lua_list(value):
+		var items := _lua_list(row)
+		if items.size() == 4 and _whole(items[0]) is int and _whole(items[1]) is int and items[2] is String and items[3] is String:
+			rows.append([int(_whole(items[0])), int(_whole(items[1])), String(items[2]), String(items[3])])
+	return rows
 
 
 # 状態の要求を [種類, 番号, 状態ID, 重ね数] の配列に直す（形の崩れた行は捨てる）。

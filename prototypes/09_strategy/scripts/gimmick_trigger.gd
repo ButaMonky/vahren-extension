@@ -1,11 +1,20 @@
 # 台本の開始を判定する Lua 環境。戦況を読み取る関数だけを公開する。
+#   #1762 段階Q5（LUA-QUERY-FUNCTIONS §7）：配列の小関数（乱数なし）・find_persons・person_get・person_units・
+#   unit_hp・unit_max_hp・unit_alive・unit_side・unit_distance・unit_distance_to・battle_time_left も読める。
+#   開始条件は何度も評価されるので、乱数（pick_random の選ぶ呼び方・random_int）は誤り「ここでは乱数を使えません」。
 extends RefCounted
+
+const ListLib := preload("res://scripts/lua_list_lib.gd")
+const PersonQuery := preload("res://scripts/person_query.gd")
 
 # debug は命令数の上限をかけるために実行係だけが使う。台本へは公開しない。
 const PREPARE := r"""
-local source, name = ...
+local source, name, LIB_SOURCE, SORT_ORDER, FIND_SOURCE = ...
 local limit = debug.sethook
+local math_huge = 1 / 0
 local area, object, footing, total, tick, seconds, read_person, read_person_area, read_chapter_value, read_growth, read_destruction
+-- 戦闘の読み取り（#1762 段階Q5）。read_query(名前, ユニット番号, 補足)。評価の間だけ入る。
+local read_query
 local function count(values, team)
     if team == nil then return values[1] + values[2] end
     if team == 0 or team == 1 then return values[team + 1] end
@@ -49,6 +58,78 @@ function api.chapter_value(id)
     if not read_chapter_value then return nil end
     return read_chapter_value(id)
 end
+-- ユニットを読む（#1762 段階Q5。技の Lua と同じ名前と決まり）。倒れた人は nil（unit_alive は false）。
+local function unit_number(u)
+    if type(u) ~= "number" or u % 1 ~= 0 or u < 0 then
+        error("ユニット番号は0以上の整数で指定してください", 3)
+    end
+    return u
+end
+local function finite(n, what)
+    if type(n) ~= "number" or n ~= n or n == math_huge or n == -math_huge then
+        error(what .. "は数で指定してください", 3)
+    end
+    return n
+end
+for _, what in ipairs({"unit_hp", "unit_max_hp", "unit_side"}) do
+    api[what] = function(u)
+        u = unit_number(u)
+        if read_query == nil then return nil end
+        return read_query(what, u, "")
+    end
+end
+function api.unit_alive(u)
+    u = unit_number(u)
+    return read_query ~= nil and read_query("unit_alive", u, "") == true
+end
+function api.unit_distance(a, b)
+    a, b = unit_number(a), unit_number(b)
+    if read_query == nil then return nil end
+    return read_query("unit_distance", a, b)
+end
+function api.unit_distance_to(u, x, y)
+    u = unit_number(u)
+    x, y = finite(x, "x"), finite(y, "y")
+    if read_query == nil then return nil end
+    return read_query("unit_distance_to", u, {x, y})
+end
+-- 残り秒。制限が無ければ nil。
+function api.battle_time_left()
+    if read_query == nil then return nil end
+    return read_query("battle_time_left", 0, "")
+end
+-- 人材を探す・読む（技の Lua と同じ。人材は戦闘へ渡した写し）。戦闘につながっていなければ空・nil。
+local function query_filter(spec)
+    if read_query == nil then return {} end
+    return read_query("person_filter", 0, spec)
+end
+local function query_sort(ids, key)
+    if read_query == nil then return ids end
+    return read_query("person_sort", 0, {ids = ids, key = key})
+end
+local function query_get(id, key)
+    if read_query == nil then return {"ok", nil} end
+    return read_query("person_get", 0, {id = id, key = key})
+end
+local function query_warn(message)
+    if read_query ~= nil then read_query("person_warn", 0, message) end
+end
+function api.person_units(id)
+    if type(id) ~= "string" then error("person_units の id は人材 ID（文字）で指定してください", 2) end
+    if read_query == nil then return {} end
+    local result = read_query("person_units", 0, id)
+    if type(result) ~= "table" then return {} end
+    return result
+end
+do
+    -- 乱数は渡さない（nil）。pick_random の選ぶ呼び方と random_int は「ここでは乱数を使えません」。
+    local lib_chunk, lib_problem = load(LIB_SOURCE, "@lua_list_lib", "t")
+    if not lib_chunk then return lib_problem end
+    lib_chunk(api, SORT_ORDER, nil)
+    local find_chunk, find_problem = load(FIND_SOURCE, "@person_query", "t")
+    if not find_chunk then return find_problem end
+    find_chunk(api, query_filter, query_sort, query_get, SORT_ORDER, query_warn)
+end
 local env = setmetatable({}, {
     __index = api,
     __newindex = function() error("開始条件からゲームの値は変更できません", 2) end,
@@ -56,16 +137,18 @@ local env = setmetatable({}, {
 })
 local predicate, problem = load(source, "@" .. name, "t", env)
 if not predicate then return problem end
-function evaluate_gimmick_trigger(a0, a1, o0, o1, f0, f1, use_area, at_tick, at_seconds, person_lookup, person_area_lookup, chapter_value_lookup, growth_lookup, destruction_lookup)
+function evaluate_gimmick_trigger(a0, a1, o0, o1, f0, f1, use_area, at_tick, at_seconds, person_lookup, person_area_lookup, chapter_value_lookup, growth_lookup, destruction_lookup, query_lookup)
     area, object, footing = {a0, a1}, {o0, o1}, {f0, f1}
     total = use_area and area or object
     tick, seconds, read_person, read_person_area, read_chapter_value = at_tick, at_seconds, person_lookup, person_area_lookup, chapter_value_lookup
     read_growth = growth_lookup
     read_destruction = destruction_lookup
+    read_query = query_lookup
     limit(function() error("開始条件の命令数が多すぎます") end, "", 10000)
     local ok, value = pcall(predicate)
     limit()
     read_person, read_person_area, read_chapter_value, read_growth, read_destruction = nil, nil, nil, nil, nil
+    read_query = nil
     if not ok then return tostring(value) end
     if type(value) ~= "boolean" then return "開始条件は true または false を返してください" end
     return value
@@ -87,13 +170,14 @@ func prepare(source: String, title: String) -> void:
 		return
 	_vm.memory_limit = 4 * 1024 * 1024
 	_vm.bind_libraries(["base", "debug"])
-	var result = _vm.do_string(PREPARE, [source, title])
+	var result = _vm.do_string(PREPARE, [source, title, ListLib.SOURCE, Callable(ListLib, "sort_order"), PersonQuery.FIND_SOURCE])
 	problem = _problem(result) if not result is String else result
 
 
 func evaluate(area: Vector2i, object: Vector2i, use_area: bool, tick: int, rate: int,
 		footing := Vector2i.ZERO, person_lookup := Callable(), person_area_lookup := Callable(),
-		chapter_value_lookup := Callable(), growth_lookup := Callable(), destruction_lookup := Callable()) -> bool:
+		chapter_value_lookup := Callable(), growth_lookup := Callable(), destruction_lookup := Callable(),
+		query_lookup := Callable()) -> bool:
 	if not problem.is_empty():
 		return false
 	var result = _vm.do_string("return evaluate_gimmick_trigger(...)", [
@@ -101,7 +185,8 @@ func evaluate(area: Vector2i, object: Vector2i, use_area: bool, tick: int, rate:
 		person_area_lookup if person_area_lookup.is_valid() else null,
 		chapter_value_lookup if chapter_value_lookup.is_valid() else null,
 		growth_lookup if growth_lookup.is_valid() else null,
-		destruction_lookup if destruction_lookup.is_valid() else null])
+		destruction_lookup if destruction_lookup.is_valid() else null,
+		query_lookup if query_lookup.is_valid() else null])
 	if result is bool:
 		return result
 	problem = result if result is String else _problem(result)

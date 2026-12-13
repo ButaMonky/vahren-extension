@@ -71,9 +71,10 @@ func _run() -> void:
 	_drag(line, Vector2(line.pixel(7.0), 12), Vector2(line.pixel(2.9), 12))
 	_check(absf(work.time - 2.9) < 0.004, "目盛りのドラッグはその場で再生位置を戻す")
 	var center_x: float = line.pixel(4.0)
+	var playhead: float = line.pixel(work.time)
 	_wheel(line, center_x, true, MOUSE_BUTTON_WHEEL_UP)
-	_check(is_equal_approx(line.time_at(center_x), 4.0) and line.pixel(5.0) - line.pixel(4.0) > center_x * 0.2,
-		"Ctrl＋ホイールでポインター下の時刻を保って拡大する")
+	_check(absf(line.pixel(work.time) - playhead) < line._fixed_scale() + 0.01 and line.pixel(4.0) > center_x,
+		"Ctrl＋ホイールで再生線を1コマ以内に保って拡大する")
 	var before_pan: float = line.time_at(center_x)
 	_wheel(line, center_x, false, MOUSE_BUTTON_WHEEL_DOWN)
 	_check(line.time_at(center_x) > before_pan, "ホイールで右へ送る")

@@ -40,7 +40,14 @@ func _run() -> void:
 	var layout := board._panel_layout
 	var player := board._scene_player
 	var menu := (board.find_child("StoryPanelView", true, false) as MenuButton).get_popup()
-	var media := menu.get_node(menu.get_item_submenu(menu.item_count - 1)) as PopupMenu
+	var media: PopupMenu
+	for i in menu.item_count:
+		if menu.get_item_text(i) == "メディアエクスプローラー":
+			media = menu.get_node(menu.get_item_submenu(i)) as PopupMenu
+	if media == null:
+		_check(false, "メディアエクスプローラーを表示から開ける")
+		quit(1)
+		return
 	_check(media.item_count == 4, "メディア4枠")
 	for i in 4:
 		media.id_pressed.emit(media.get_item_id(i))

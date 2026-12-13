@@ -1,18 +1,27 @@
 # 選択中の帯の時間と設定をまとめる。スクロールしても時間表示は固定する。
-extends VBoxContainer
+extends HBoxContainer
 
+const TrackBar := preload("cutscene_track_bar.gd")
 const MENU_PATH := "res://scripts/strategy/cutscene_inspector_menus.json"
 var board: Variant
 var menus: Dictionary
 var strip := Control.new()
+var time_area := MarginContainer.new()
 var presets: Button
 var effects: Button
 var title: HBoxContainer
 var master: Button
+const HeadingIcon := preload("cutscene_heading_icon.gd")
+const HEADING_DEFAULTS := {"camera": true, "link": true, "light": false}
+const HEADING_HINTS := {"camera": "カメラ制御の対象", "link": "グループ制御の対象", "light": "クリッピングオブジェクト"}
+var switches := {}
+var anchor_lock: Button
 var enabled: Button
 var groups := {}
 var folded := {}
 var contents: ScrollContainer
+var body := VBoxContainer.new()
+var rail := VScrollBar.new()
 var source_id := ""
 var frames := false
 var start := 0.0
@@ -25,27 +34,83 @@ func setup(editor: Control, scroll: ScrollContainer) -> void:
 	board = editor
 	menus = JSON.parse_string(FileAccess.get_file_as_string(MENU_PATH))
 	add_theme_constant_override("separation", 0)
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 2)
+	add_child(column)
 	var top := HBoxContainer.new()
 	top.name = &"StoryInspectorTime"
-	top.add_theme_constant_override("separation", 5)
-	add_child(top)
+	top.add_theme_constant_override("separation", 6)
+	time_area.add_theme_constant_override("margin_left", 6)
+	time_area.add_theme_constant_override("margin_right", 6)
+	column.add_child(time_area)
+	time_area.add_child(top)
 	strip.custom_minimum_size = Vector2(86, 48)
 	strip.size_flags_horizontal = SIZE_EXPAND_FILL
 	strip.draw.connect(_draw_time)
 	strip.gui_input.connect(_scrub)
 	top.add_child(strip)
-	presets = _button(top, "☷", "プリセット", _popup.bind("preset"))
-	effects = _button(top, "＋", "フィルタ効果を追加", _popup.bind("effects"))
+	presets = _time_button(top, "プリセット", "preset")
+	effects = _time_button(top, "フィルタ効果を追加", "effects")
 	contents = scroll
-	scroll.size_flags_vertical = SIZE_EXPAND_FILL
-	add_child(scroll)
+	_setup_scroll(column)
 	clear_selection()
+
+
+# 時間表示を除く見出しと本文は一緒に動き、右端のバーだけは全高を使う。
+func _setup_scroll(column: VBoxContainer) -> void:
+	contents.size_flags_vertical = SIZE_EXPAND_FILL
+	contents.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	contents.gui_input.connect(_wheel)
+	rail.gui_input.connect(_wheel)
+	column.add_child(contents)
+	body.size_flags_horizontal = SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 0)
+	contents.add_child(body)
+	rail.name = &"StoryInspectorScroll"
+	rail.custom_minimum_size.x = 20
+	rail.custom_step = 48
+	rail.add_theme_stylebox_override("scroll", StyleBoxEmpty.new())
+	rail.add_theme_stylebox_override("scroll_focus", StyleBoxEmpty.new())
+	for state: String in ["", "_highlight", "_pressed"]:
+		var shade := Color("606060") if state.is_empty() else Color("808080") if state == "_highlight" else Color("a0a0a0")
+		var grip := StyleBoxFlat.new()
+		grip.bg_color = shade
+		grip.expand_margin_left = -4
+		grip.expand_margin_right = -4
+		grip.content_margin_top = 6
+		grip.content_margin_bottom = 6
+		rail.add_theme_stylebox_override("grabber" + state, grip)
+		rail.add_theme_icon_override("decrement" + state, _arrow(shade, false))
+		rail.add_theme_icon_override("increment" + state, _arrow(shade, true))
+	add_child(rail)
+	contents.get_v_scroll_bar().share(rail)
+
+
+# 標準のホイール量は表示高で変わるため、矢印と同じ量を使う。
+func _wheel(event: InputEvent) -> void:
+	if not event is InputEventMouseButton or not event.pressed or event.shift_pressed:
+		return
+	if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var direction := 1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1
+		rail.value += direction * rail.custom_step * event.factor
+		accept_event()
+
+
+# 矢印は上下とも20pxの領域に収める。
+func _arrow(shade: Color, down: bool) -> Texture2D:
+	var image := Image.create(20, 20, false, Image.FORMAT_RGBA8)
+	for i in 8:
+		var y := 6 + i
+		image.fill_rect(Rect2i(9 - i, 19 - y if down else y, 2 + i * 2, 1), shade)
+	return ImageTexture.create_from_image(image)
 
 
 # 背景と時間帯の境界。
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("202020"))
-	draw_rect(Rect2(0, 0, size.x, 47), Color("383838"))
+	draw_rect(Rect2(0, 0, size.x - 20, size.y), Color("383838"))
+	draw_rect(Rect2(0, 48, size.x - 20, 2), Color("202020"))
 
 
 # 操作列の小ボタン。未接続の処理は無効にする。
@@ -68,13 +133,45 @@ func _button(parent: Control, symbol: String, hint: String, action: Callable) ->
 	return button
 
 
+# 実機の上端の2ボタン。字形に依存せず一覧と追加を描く。
+func _time_button(parent: Control, hint: String, key: String) -> Button:
+	var button := _button(parent, "", hint, _popup.bind(key))
+	button.accessibility_name = hint
+	button.custom_minimum_size = Vector2(24, 24)
+	var colors := {"normal": "606060", "hover": "808080", "pressed": "a0a0a0",
+		"hover_pressed": "a0a0a0", "disabled": "484848"}
+	for state: String in colors:
+		var box := StyleBoxFlat.new()
+		box.bg_color = Color(colors[state])
+		box.border_color = Color("909090")
+		box.set_border_width_all(1)
+		button.add_theme_stylebox_override(state, box)
+	button.draw.connect(_draw_time_button.bind(button, key))
+	return button
+
+
+# 無選択時は枠を残して線を暗くする。
+func _draw_time_button(button: Button, key: String) -> void:
+	var ink := Color("909090") if button.disabled else Color.WHITE
+	if key == "effects":
+		button.draw_rect(Rect2(11, 6, 2, 12), ink)
+		button.draw_rect(Rect2(6, 11, 12, 2), ink)
+	else:
+		for y in [5, 12, 19]:
+			button.draw_circle(Vector2(5, y), 2.5, ink, true, -1, true)
+			button.draw_rect(Rect2(9, y - 1, 11, 2), ink)
+
+
 # 選択解除時は前のボタンを参照しない。
 func clear_selection() -> void:
 	if title:
-		remove_child(title)
+		body.remove_child(title)
 		title.queue_free()
-	contents.visible = true
+	if board._fields != null:
+		board._fields.show()
 	title = null
+	switches.clear()
+	anchor_lock = null
 	enabled = null
 	master = null
 	groups.clear()
@@ -94,18 +191,25 @@ func begin(track: Dictionary, kind: String) -> Button:
 	title = HBoxContainer.new()
 	title.name = &"StoryInspectorHeading"
 	title.add_theme_constant_override("separation", 0)
-	add_child(title)
-	move_child(title, 1)
+	body.add_child(title)
+	body.move_child(title, 0)
 	master = _fold_button(title, kind + (" [標準描画]" if track.kind != "audio" else ""), "all")
 	master.tooltip_text = board.track_title(track)
-	for symbol: String in ["◉", "⛓", "☼", "☷", "↻", "◇"]:
-		var icon := _button(title, symbol, "", Callable())
-		icon.flat = true
-		icon.custom_minimum_size.x = 18
-		icon.add_theme_font_size_override("font_size", 11)
-	enabled = _button(title, "☑", "下見での表示・試聴", _toggle_visibility)
+	title.custom_minimum_size.y = 24
+	for key: String in HEADING_DEFAULTS:
+		var icon := HeadingIcon.new(key, HEADING_HINTS[key], toggle_heading.bind(key))
+		icon.disabled = not board._has_preview_anchor(track.kind)
+		title.add_child(icon)
+		switches[key] = icon
+	_sync_heading(track)
+	title.add_child(HeadingIcon.new("list", "プリセット", _popup.bind("preset")))
+	title.add_child(HeadingIcon.new("cycle", ""))
+	anchor_lock = HeadingIcon.new("lock", "オブジェクトのアンカー操作をロック", board._toggle_anchor_lock)
+	anchor_lock.disabled = not board._has_preview_anchor(track.kind)
+	title.add_child(anchor_lock)
+	enabled = HeadingIcon.new("visible", "下見での表示・試聴", _toggle_visibility)
 	enabled.name = &"StoryInspectorEnabled"
-	enabled.flat = true
+	title.add_child(enabled)
 	sync_time()
 	return master
 
@@ -126,13 +230,35 @@ func _hidden(track: Dictionary) -> bool:
 func _fold_button(parent: Control, label: String, id: String) -> Button:
 	var button := _button(parent, label, label, _toggle.bind(id))
 	button.name = "StoryInspectorFold_" + id
-	button.set_meta("label", label)
 	button.flat = true
 	button.clip_text = true
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.size_flags_horizontal = SIZE_EXPAND_FILL
-	button.add_theme_font_size_override("font_size", 12)
+	button.custom_minimum_size.y = 24 if id == "all" else 22
+	for state in ["normal", "hover", "pressed", "hover_pressed"]:
+		var face := StyleBoxFlat.new()
+		face.bg_color = Color("383838") if state == "normal" else Color("484848")
+		face.content_margin_left = 24 if id == "all" else 30
+		button.add_theme_stylebox_override(state, face)
+	button.draw.connect(_draw_fold.bind(button, id))
+	button.add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
+	button.add_theme_font_size_override("font_size", 13)
+	button.add_theme_color_override("font_color", Color.WHITE)
 	return button
+
+
+# 折り畳みを示す三角と、グループを分ける横線。
+func _draw_fold(button: Button, id: String) -> void:
+	var whole := id == "all"
+	var center := Vector2(11, 12) if whole else Vector2(17, 11)
+	var radius := 5 if whole else 4
+	var points := PackedVector2Array([Vector2(-1, -0.7), Vector2(1, -0.7), Vector2(0, 0.9)])
+	for i in points.size():
+		var direction := points[i].rotated(-PI / 2) if folded.get(id, false) else points[i]
+		points[i] = center + direction * radius
+	button.draw_colored_polygon(points, Color("909090"))
+	if not whole:
+		button.draw_rect(Rect2(6, 0, maxf(0, button.size.x - 12), 1), Color("4c4c4c"))
 
 
 # 既存の入力欄を同じ親に保つ。数値欄を作り直さず開閉する。
@@ -156,12 +282,12 @@ func refresh() -> void:
 	if master == null:
 		return
 	var closed: bool = folded.get("all", false)
-	master.text = ("▶ " if closed else "▼ ") + str(master.get_meta("label"))
-	contents.visible = not closed
+	master.queue_redraw()
+	board._fields.visible = not closed
 	for id: String in groups:
 		var button: Button = groups[id].button
 		var local: bool = folded.get(id, false)
-		button.text = ("  ▶ " if local else "  ▾ ") + str(button.get_meta("label"))
+		button.queue_redraw()
 		for item: Control in groups[id].items:
 			item.visible = not local
 
@@ -176,8 +302,38 @@ func sync_time() -> void:
 	start = track.start
 	duration = maxf(0, track.end - start)
 	elapsed = clampf(board.time - start, 0, duration)
-	enabled.text = "☐" if _hidden(track) else "☑"
+	enabled.set_pressed_no_signal(not _hidden(track))
+	anchor_lock.set_pressed_no_signal(board._anchor_locks.has(track.id))
 	strip.queue_redraw()
+
+
+# 実機の見出しはカメラとクリッピングが排他。鎖は独立している。
+func heading_active(key: String) -> bool:
+	var track: Dictionary = board._current()
+	return board._heading_flags.get(track.id, HEADING_DEFAULTS)[key]
+
+
+func _sync_heading(track: Dictionary) -> void:
+	var flags: Dictionary = board._heading_flags.get(track.id, HEADING_DEFAULTS)
+	for key: String in switches:
+		switches[key].set_pressed_no_signal(flags[key])
+
+
+func toggle_heading(key: String) -> void:
+	if board.shot.is_empty():
+		return
+	var track: Dictionary = board._current()
+	if not board._has_preview_anchor(track.get("kind", "")) or track.id != source_id:
+		return
+	var flags: Dictionary = board._heading_flags.get(track.id, HEADING_DEFAULTS).duplicate()
+	flags[key] = not flags[key]
+	if flags[key] and key in ["camera", "light"]:
+		flags["camera" if key == "light" else "light"] = false
+	if flags == HEADING_DEFAULTS:
+		board._heading_flags.erase(track.id)
+	else:
+		board._heading_flags[track.id] = flags
+	_sync_heading(track)
 
 
 # 秒と百分の一秒の表示。
@@ -186,28 +342,43 @@ func _stamp(at: float) -> String:
 	return "%02d:%02d.%02d" % [floori(ticks / 6000.0), floori(ticks / 100.0) % 60, ticks % 100]
 
 
-# 青帯と赤い再生線、左にコマ番号、右に経過時間を描画する。
+# 帯の先頭と最終コマの間を描く。描画とマウス入力の両方で同じ幅を使う。
+func _time_width() -> float:
+	return maxf(1, strip.size.x - 13)
+
+
 func _draw_time() -> void:
-	var width := strip.size.x - 18.0
-	strip.draw_rect(Rect2(9, 17, width, 13), Color("202020"))
+	var width := _time_width()
+	# 縮小時も再生線や両端の縦線が画素の隙間に落ちないようにする。
+	var stroke := maxf(1.0, 1.0 / strip.get_viewport().get_stretch_transform().get_scale().x)
+	strip.draw_rect(Rect2(6, 11, width, 19), Color("202020"))
+	var playhead := -1.0
 	var left := "---- / ----"
 	var right := "--:--.-- / --:--.--"
 	if duration > 0.0:
-		strip.draw_rect(Rect2(9, 18, width, 11), Color("3040c8"))
-		var x: float = 9.0 + width * elapsed / duration
-		strip.draw_line(Vector2(x, 10), Vector2(x, 31), Color("bd5858"))
+		var start_color := Color("3040e0")
+		var end_color := Color("2030c0")
+		strip.draw_polygon(PackedVector2Array([Vector2(6, 19), Vector2(6 + width, 19),
+			Vector2(6 + width, 30), Vector2(6, 30)]),
+			PackedColorArray([start_color, end_color, end_color, start_color]))
 		var total := maxi(1, roundi(duration * board.MARKER_FPS))
 		var current := mini(total, 1 + floori(elapsed * board.MARKER_FPS + 0.00001))
+		playhead = 6.0 + roundf(width * elapsed / duration)
 		left = "%d / %d" % [current, total]
 		right = _stamp(elapsed) + " / " + _stamp(duration)
 		if frames:
 			right = "%d / %d" % [roundi((start + elapsed) * board.MARKER_FPS), roundi((start + duration) * board.MARKER_FPS)]
-	for x in [9.0, width + 9.0]:
-		strip.draw_colored_polygon(PackedVector2Array([Vector2(x - 6, 11), Vector2(x + 6, 11), Vector2(x, 17)]), Color("999999"))
-	var font := get_theme_default_font()
-	strip.draw_string(font, Vector2(9, 43), left, HORIZONTAL_ALIGNMENT_LEFT, width if width < 200 else width - 130, 12)
-	if width >= 200:
-		strip.draw_string(font, Vector2(9, 43), right, HORIZONTAL_ALIGNMENT_RIGHT, width, 12)
+	for x in [6.0, width + 6.0]:
+		strip.draw_rect(Rect2(x, 19, stroke, 11), Color("909090"))
+		strip.draw_colored_polygon(PackedVector2Array([Vector2(x - 6, 12), Vector2(x + 7, 12), Vector2(x + 0.5, 19)]), Color("a0a0a0"))
+	if playhead >= 0:
+		strip.draw_rect(Rect2(playhead, 11, stroke, 19), Color("b53245"))
+	var font := preload("cutscene_ui_font.gd").regular()
+	var left_size := font.get_string_size(left, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+	var right_size := font.get_string_size(right, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+	strip.draw_string(font, Vector2(6, 43), left, HORIZONTAL_ALIGNMENT_LEFT, width, 13)
+	if width >= left_size + right_size + 6:
+		strip.draw_string(font, Vector2(6, 43), right, HORIZONTAL_ALIGNMENT_RIGHT, width, 13)
 
 
 # 時間帯内で位置を指定し、ドラッグは端で止める。
@@ -218,7 +389,7 @@ func _scrub(event: InputEvent) -> void:
 		board.pause()
 	elif not (event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT):
 		return
-	var ratio := clampf((event.position.x - 9) / (strip.size.x - 18), 0, 1)
+	var ratio := clampf((event.position.x - 6) / _time_width(), 0, 1)
 	var count := maxi(1, roundi(duration * board.MARKER_FPS))
 	var frame := mini(count - 1, roundi(ratio * count))
 	board.seek(start + float(frame) / board.MARKER_FPS)
@@ -258,18 +429,44 @@ func _command(id: int) -> void:
 # 右クリックしたウィンドウで配置操作も行える。
 func open_context() -> void:
 	var hover := get_window().gui_get_hovered_control()
-	if hover and (hover == strip or hover == presets or hover == effects or hover == strip.get_parent()):
+	if hover and (hover == time_area or time_area.is_ancestor_of(hover)):
 		_popup("time")
-	elif hover and title and (hover == title or title.is_ancestor_of(hover)):
-		_popup("title")
+	elif hover and title and (hover == title or title.is_ancestor_of(hover) or _over_number(hover)):
+		_popup("title", hover)
 	else:
 		board._panel_layout.open_menu("inspector")
 
 
+# 入力中の文字欄は自身の編集メニューを使う。
+func _over_number(node: Node) -> bool:
+	while node and node != self:
+		if node is LineEdit:
+			return false
+		if node is TrackBar:
+			return node.inspector_row and not node.editing
+		node = node.get_parent()
+	return false
+
+
 # 分離中もメニューを操作元に所属させる。
-func _popup(key: String) -> void:
+func _popup(key: String, anchor: Control = null) -> void:
 	var menu := _menu(menus[key])
 	menu.name = &"StoryInspectorMenu"
 	if key in ["time", "title"]:
 		board._panel_layout.append_menu(menu, "inspector")
-	board._panel_layout._show_popup(menu, "inspector")
+	var window := get_window()
+	if anchor == null and key == "preset":
+		anchor = window.gui_get_hovered_control()
+	if anchor and is_ancestor_of(anchor) and not anchor.get_global_rect().has_point(window.get_mouse_position()):
+		# OSのポインターと入力先が異なる場合にも、対象の近くで開く。
+		var point := anchor.get_global_rect().get_center()
+		menu.popup_hide.connect(menu.queue_free)
+		if window == board.get_window():
+			board._panel_layout.add_child(menu)
+		else:
+			window.add_child(menu)
+		menu.position = Vector2i(point if window.gui_embed_subwindows else window.get_screen_transform() * point)
+		menu.popup()
+		window.set_input_as_handled()
+	else:
+		board._panel_layout._show_popup(menu, "inspector")
