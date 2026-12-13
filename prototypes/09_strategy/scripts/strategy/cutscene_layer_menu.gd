@@ -85,15 +85,15 @@ static func _auxiliary(menu: PopupMenu, board: Control, index: int, layer: int, 
 		return
 	var track: Dictionary = board.shot.tracks[index]
 	var line: Control = board._timeline
-	var checked := [line._expanded.has(track.id),
-		visual >= 0 and not board._preview_hidden_ids.has(board.shot.tracks[visual].id),
-		not board._preview_muted_ids.has(track.id), locked, board._preview_solo_id == track.id]
-	for button in [0, 1, 2, 4]:
+	var checked := {
+		1: visual >= 0 and not board._preview_hidden_ids.has(board.shot.tracks[visual].id),
+		2: not board._preview_muted_ids.has(track.id), 4: board._preview_solo_id == track.id}
+	for button in [1, 2, 4]:
 		if (button == 1 and visual < 0) or (button in [2, 4] and track.kind != "audio"):
 			continue
 		menu.add_check_item(Terms.text(line.ROW_BUTTONS[button]), AUX + button)
 		menu.set_item_checked(menu.item_count - 1, checked[button])
 	menu.id_pressed.connect(func(id: int):
 		var button := id - AUX
-		if button in [0, 1, 2, 4]:
+		if button in [1, 2, 4]:
 			board._layer_action(visual if button == 1 else index, button, layer if button == 1 else -1))

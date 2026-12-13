@@ -81,7 +81,7 @@ func handle(line: Control, event: InputEvent) -> bool:
 			cancel_drag(line)
 			return true
 		return false
-	if line.dragging or line._key_range_start >= 0 or line._drag_key_x >= 0:
+	if line.dragging or line._key_range_start >= 0:
 		return false
 	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
 		return false

@@ -162,7 +162,7 @@ func cancel() -> void:
 
 func hit_track(line: Control, point: Vector2) -> int:
 	var row: Dictionary = line._row_data(point)
-	if row.is_empty() or row.prop != "" or point.x < line.LABELS \
+	if row.is_empty() or point.x < line.LABELS \
 			or fposmod(point.y - line.HEADER, line.row_height) >= line.row_height - 1:
 		return -1
 	for member: int in row.members:
@@ -245,6 +245,12 @@ func _drag(line: Control, event: InputEvent, seconds_per_pixel: float) -> bool:
 		if event.keycode in [KEY_LEFT, KEY_RIGHT]:
 			_requested = _preview + (1.0 if event.keycode == KEY_RIGHT else -1.0) / line.FPS
 			_plan(line, event.shift_pressed)
+		elif event.keycode == KEY_P and event.shift_pressed and not event.echo:
+			# 押している点を優先し、移動途中の予告は確定しない。
+			var track := _track
+			var at := _at
+			cancel()
+			edit(board, track, at, true)
 		elif event.keycode == KEY_S and not event.echo:
 			var at := _preview
 			var draft := _draft
