@@ -4703,10 +4703,15 @@ func _duplicate_bands() -> void:
 
 # 右クリック位置に合わせても、次の貼り付け用の段番号は変えない。
 func _paste_at_layer(layer: int, at: float) -> void:
-	if not _last_copy_was_bands or _band_clipboard.is_empty():
+	if _last_copy_was_bands:
+		_paste_bands_at(layer, at)
+
+
+func _paste_bands_at(layer: int, at: float) -> void:
+	if _band_clipboard.is_empty():
 		return
 	var copies := _band_clipboard.duplicate(true)
-	var offset := layer - int(copies[0].layer)
+	var offset := layer - int(copies[0].layer) if layer > 0 else 0
 	for band: Dictionary in copies:
 		band.layer += offset
 		if not Layers.valid_value(band.layer):
@@ -4717,8 +4722,13 @@ func _paste_at_layer(layer: int, at: float) -> void:
 
 
 func _paste_bands() -> void:
-	var same := is_same(shot, _band_source) if _origin.is_empty() else _origin == _band_origin
-	_insert_bands(BandClipboard.paste(shot, _band_clipboard, time, same), "帯を貼り付け")
+	_paste_bands_at(_paste_layer(), time)
+
+
+func _paste_layer() -> int:
+	if _layer_cursor > 0:
+		return _layer_cursor
+	return -1 if _current().is_empty() else Layers.of(shot, _current())
 
 
 func _insert_bands(result: Dictionary, label: String) -> void:
