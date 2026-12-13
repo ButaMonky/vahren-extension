@@ -24,8 +24,19 @@ var _colors: Array[Dictionary] = []
 var _color_group := {}
 var graph: Ease
 const CurvePresets := preload("cutscene_curve_presets.gd")
+const TimeCurve := preload("cutscene_time_curve.gd")
+const Motion := preload("cutscene_motion.gd")
+const MovementMenu := preload("cutscene_movement_menu.gd")
+const BandPoints := preload("cutscene_band_points.gd")
 var curve_presets: CurvePresets
 var _curve_clipboard: Array[Array] = []
+# 物全体の時間制御の写し（点の並び）。
+var _whole_clipboard: Array = []
+# 物全体の時間制御を編集中の項目（board.channel）と、その帯。空なら区間の曲線か未選択。
+var curve_channel := ""
+var _curve_track := ""
+# オプション「時間制御へ変更した時に中間点と制御点のリンクを有効にする」。【未確認】AviUtl2 の既定値。
+var link_on_change := false
 var auto_open := false
 var _updating := false
 
@@ -121,6 +132,9 @@ func setup(editor: Control, id: String) -> void:
 			add_child(graph)
 			graph.context_requested.connect(_open_graph_context)
 			graph.changed.connect(_send_curve)
+			graph.points_edited.connect(_drag_whole_curve)
+			graph.add_requested.connect(_add_curve_point)
+			graph.points_model = _curve_model
 			graph.edit_started.connect(board._begin_edit_group)
 			graph.edit_finished.connect(board._finish_edit_group)
 			auto_open = true
@@ -209,6 +223,11 @@ func offer_color(button: ColorPickerButton, caption: String, active: bool) -> vo
 
 # 以前の部品の通知を切り、現在の値だけ写す。
 func bind_source(control: Variant, caption := "") -> void:
+	if panel_id == "curve":
+		if graph._graph != null:
+			graph._graph._finish_points()
+		curve_channel = ""
+		_curve_track = ""
 	if is_instance_valid(source):
 		if panel_id == "curve":
 			graph.finish_drag()
@@ -377,7 +396,9 @@ func _send_color(value: Color) -> void:
 		_updating = false
 
 
-# 現在の帯で設定欄から編集できる区間だけを列挙する。
+# 現在の帯で時間制御編集の対象にできるものを列挙する。
+# 時間制御の方法（直線移動(時間制御)・補間移動(時間制御)・回転）は項目ごとに1つ（物全体の曲線）。
+# ベジェ移動・加速移動等の区間の曲線は、以前どおり区間ごと。
 func _curve_choices() -> Array[Dictionary]:
 	var choices: Array[Dictionary] = []
 	var track: Dictionary = board._current()
@@ -386,6 +407,13 @@ func _curve_choices() -> Array[Dictionary]:
 	var origin: float = board.Cuts.key_origin(track)
 	for prop: String in board._current_channels():
 		var keys: Array = track.keys.get(prop, [])
+		if keys.size() >= 2 and not board.Cuts.is_discrete_channel(prop, keys[0][1]):
+			for i in range(keys.size() - 1):
+				var method := Motion._method(keys[i])
+				if method in Motion.TIMED:
+					choices.append({"track": track.id, "prop": prop, "index": i, "whole": true, "curve": Motion.curve_channel(prop, method),
+						"label": "[%s] %s" % [board._row_title(prop, track), _method_name(method)]})
+					break
 		var start := choices.size()
 		for i in range(keys.size() - 1):
 			var key: Array = keys[i]
@@ -394,8 +422,7 @@ func _curve_choices() -> Array[Dictionary]:
 			var at := origin + float(key[0])
 			if not board._time_in_track(track, at) or board.Cuts.is_discrete_channel(prop, key[1]):
 				continue
-			var method: String = "直線移動(時間制御)" if key[2] == "curve" else board.Terms.text("motion." + str(key[2]))
-			var label := "[%s] %s" % [board._row_title(prop, track), method]
+			var label := "[%s] %s" % [board._row_title(prop, track), board.Terms.text("motion." + str(key[2]))]
 			choices.append({"track": track.id, "prop": prop, "index": i, "at": at, "label": label})
 		if choices.size() - start > 1:
 			for j in range(start, choices.size()):
@@ -403,7 +430,16 @@ func _curve_choices() -> Array[Dictionary]:
 	return choices
 
 
+static func _method_name(method: String) -> String:
+	for item: Array in MovementMenu.ITEMS:
+		if item[1] == method:
+			return item[0]
+	return method
+
+
 func _active_curve(item: Dictionary) -> bool:
+	if item.get("whole", false):
+		return not curve_channel.is_empty() and board.channel == item.prop
 	return is_instance_valid(source) and board.channel == item.prop and board.selected_key == item.index
 
 
@@ -563,12 +599,25 @@ func open_context(point := Vector2.INF) -> void:
 			for label in ["制御点を追加", "制御点を削除", "コピー", "貼り付け", "中間点の位置を表示", "中間点の時間を表示"]:
 				menu.add_item(label)
 				menu.set_item_disabled(menu.item_count - 1, true)
-			_curve_clipboard_menu(menu)
+			if curve_channel.is_empty():
+				_curve_clipboard_menu(menu)
 			menu.add_submenu_node_item("拡大表示", graph.zoom_menu())
+			# 【未確認】AviUtl2 の右クリックでの「中間点と制御点をリンク」の位置。拡大表示とオプションの間に置いた。
+			menu.add_check_item("中間点と制御点をリンク")
+			menu.set_item_disabled(menu.item_count - 1, true)
+			if not curve_channel.is_empty():
+				_whole_curve_menu(menu)
 			options.add_check_item("時間制御の設定対象へ変更した時にウィンドウを表示")
 			options.add_check_item("時間制御へ変更した時に中間点と制御点のリンクを有効にする")
-			options.set_item_disabled(1, true)
-	if panel_id != "color":
+			options.set_item_checked(1, link_on_change)
+	if panel_id == "curve":
+		options.set_item_checked(0, auto_open)
+		options.id_pressed.connect(func(id: int):
+			if id == 1:
+				link_on_change = not link_on_change
+			else:
+				auto_open = not auto_open)
+	elif panel_id != "color":
 		options.set_item_checked(0, auto_open)
 		options.id_pressed.connect(func(_id: int): auto_open = not auto_open)
 	menu.add_submenu_node_item("オプション", options)
@@ -607,3 +656,214 @@ func _color_option(id: int) -> void:
 func _set_circle_angle() -> void:
 	degrees.apply()
 	picker.circle_angle = roundi(degrees.value)
+
+
+# ---- 物全体の時間制御（項目ごとに1本の曲線） ----
+
+# 設定欄で時間制御の方法のキーを選んだときに呼ぶ。prop は項目名。
+func bind_curve(prop: String, caption := "") -> void:
+	bind_source(null, caption)
+	var track: Dictionary = board._current()
+	if track.is_empty():
+		return
+	curve_channel = prop
+	_curve_track = track.id
+	graph.visible = true
+	graph._coordinates.hide()
+	graph._progress_label.hide()
+	graph._preset.hide()
+	graph._graph.size_flags_vertical = SIZE_EXPAND_FILL
+	title.modulate = Color.WHITE
+	_update_curve_title()
+	if auto_open and board._panel_layout._closed.has(panel_id):
+		_open_whole.call_deferred(prop, track.id)
+
+
+func _open_whole(prop: String, id: String) -> void:
+	if curve_channel == prop and _curve_track == id and board._panel_layout._closed.has(panel_id):
+		var focus := get_viewport().gui_get_focus_owner()
+		board._panel_layout._set_open(panel_id, true)
+		if is_instance_valid(focus) and focus.is_visible_in_tree():
+			focus.grab_focus()
+
+
+func _process(_delta: float) -> void:
+	if panel_id == "curve" and not curve_channel.is_empty() and graph.is_visible_in_tree():
+		graph._graph.queue_redraw()
+
+
+# 編集中の帯（別の帯や取り消し後の古い帯は使わない）。
+func _whole_track() -> Dictionary:
+	if curve_channel.is_empty():
+		return {}
+	var track: Dictionary = board._current()
+	return track if not track.is_empty() and track.get("id") == _curve_track else {}
+
+
+# 実際に曲線を持つ項目。回転の Y は X の曲線を使う。
+func _curve_key(track: Dictionary) -> String:
+	var keys: Array = track.get("keys", {}).get(curve_channel, [])
+	var index: int = board.selected_key
+	var method := Motion._method(keys[index]) if index >= 0 and index < keys.size() else "linear_curve"
+	if method not in Motion.TIMED:
+		for key: Array in keys:
+			if Motion._method(key) in Motion.TIMED:
+				method = Motion._method(key)
+				break
+	return Motion.curve_channel(curve_channel, method)
+
+
+# グラフに渡す内容。
+func _curve_model() -> Dictionary:
+	var track := _whole_track()
+	if track.is_empty():
+		return {}
+	var key := _curve_key(track)
+	var ratios := []
+	for entry: Array in TimeCurve.midpoint_ratios(track):
+		ratios.append(entry[0])
+	var head: float = (float(board.time) - board.Cuts.key_origin(track)) / TimeCurve.span(track)
+	return {"points": TimeCurve.resolve(track, key), "link": TimeCurve.linked(track, key), "ratios": ratios,
+		"playhead": head if head >= 0.0 and head <= 1.0 else -1.0, "locked": track.get("locked", false)}
+
+
+# 書き込む項目。X・Y・Z をまとめて動かしているときは、時間制御を使う軸すべてに同じ曲線を入れる。
+func _curve_targets(track: Dictionary) -> Array:
+	var main := _curve_key(track)
+	var result := [main]
+	if main in MovementMenu.AXES and board._movement_groups.get(track.id, false):
+		for axis: String in MovementMenu.AXES:
+			var keys: Array = track.get("keys", {}).get(axis, [])
+			if axis != main and keys.any(func(key: Array) -> bool: return Motion._method(key) in Motion.TIMED):
+				result.append(axis)
+	return result
+
+
+func _store_whole(track: Dictionary, points: Array) -> void:
+	var link := TimeCurve.linked(track, _curve_key(track))
+	for target: String in _curve_targets(track):
+		TimeCurve.store(track, target, points, link)
+
+
+# 中間点の時刻（キーの時刻）を表示のコマにそろえる。
+func _frame_offset(track: Dictionary, offset: float) -> float:
+	var fps: float = board._timeline.FPS
+	var origin: float = board.Cuts.key_origin(track)
+	return roundf((origin + offset) * fps) / fps - origin
+
+
+# リンク中は、制御点の時間の変更を中間点の移動として書く。順番が入れ替わる移動や帯の外へは動かさない。
+func _move_linked_midpoints(track: Dictionary, points: Array) -> void:
+	var offsets: Array = track.get("midpoints", [])
+	var ratios := TimeCurve.midpoint_ratios(track)
+	var length := TimeCurve.span(track)
+	for i in ratios.size():
+		if i + 1 >= points.size() - 1:
+			break
+		var index: int = ratios[i][1]
+		var offset := _frame_offset(track, float(points[i + 1][0]) * length)
+		var low: float = offsets[index - 1] if index > 0 else -INF
+		var high: float = offsets[index + 1] if index + 1 < offsets.size() else INF
+		if offset > low + 0.000001 and offset < high - 0.000001 and BandPoints.inside(track, board.Cuts.key_origin(track) + offset):
+			offsets[index] = offset
+
+
+# ドラッグ中の変更。履歴はグラフの edit_started / edit_finished でひとまとめにする。
+func _drag_whole_curve(points: Array) -> void:
+	var track := _whole_track()
+	if track.is_empty() or track.get("locked", false):
+		return
+	if TimeCurve.linked(track, _curve_key(track)):
+		_move_linked_midpoints(track, points)
+	_store_whole(track, points)
+	board._changed("時間制御を変更")
+
+
+# 一度で終わる編集（追加・削除・リンク・貼り付け・プリセット）。
+func _edit_whole(label: String, change: Callable) -> void:
+	var track := _whole_track()
+	if track.is_empty() or track.get("locked", false):
+		return
+	board._finish_current_gesture()
+	var before: Dictionary = board._edit_view()
+	var snapshot: Dictionary = track.duplicate(true)
+	change.call(track)
+	if track == snapshot:
+		return
+	board._changed(label, before)
+
+
+func apply_whole_points(points: Array, label: String) -> void:
+	_edit_whole(label, func(track: Dictionary): _store_whole(track, points))
+
+
+# 制御点を足す。リンク中は中間点を足す（そこに結んだ制御点ができる）。
+func _add_curve_point(at: float) -> void:
+	_edit_whole("制御点を追加", func(track: Dictionary):
+		var key := _curve_key(track)
+		var length := TimeCurve.span(track)
+		if TimeCurve.linked(track, key):
+			var offset := _frame_offset(track, at * length)
+			if BandPoints.can_add(track, board.Cuts.key_origin(track) + offset):
+				TimeCurve.add_midpoint(track, offset)
+			return
+		var points := TimeCurve.resolve(track, key)
+		var place := 1
+		while place < points.size() - 1 and float(points[place][0]) < at:
+			place += 1
+		if at - float(points[place - 1][0]) < TimeCurve.MIN_GAP * 2.0 or float(points[place][0]) - at < TimeCurve.MIN_GAP * 2.0:
+			return
+		points.insert(place, TimeCurve.point_on(points, at))
+		_store_whole(track, points))
+
+
+# 制御点を消す（index は点の並びの番号。始点と終点は消せない）。リンク中は結んだ中間点を消す。
+func _remove_curve_point(index: int) -> void:
+	_edit_whole("制御点を削除", func(track: Dictionary):
+		var key := _curve_key(track)
+		var points := TimeCurve.resolve(track, key)
+		if index <= 0 or index >= points.size() - 1:
+			return
+		if TimeCurve.linked(track, key):
+			var ratios := TimeCurve.midpoint_ratios(track)
+			if index - 1 < ratios.size():
+				TimeCurve.remove_midpoint(track, ratios[index - 1][1])
+			return
+		points.remove_at(index)
+		_store_whole(track, points))
+
+
+func _toggle_link() -> void:
+	_edit_whole("中間点と制御点をリンク", func(track: Dictionary):
+		var link := not TimeCurve.linked(track, _curve_key(track))
+		for target: String in _curve_targets(track):
+			TimeCurve.set_link(track, target, link))
+
+
+# 右クリックした位置に合わせて、制御点の追加・削除・コピー・貼り付け・リンクを使えるようにする。
+func _whole_curve_menu(menu: PopupMenu) -> void:
+	var track := _whole_track()
+	if track.is_empty() or track.get("locked", false):
+		return
+	var view := graph._graph as Ease.TimeGraph
+	var key := _curve_key(track)
+	var points := TimeCurve.resolve(track, key)
+	var spot := view.to_curve(view._start)
+	var hit := view.point_at(view._start, points)
+	menu.set_item_disabled(0, hit >= 0 or spot.x <= 0.0 or spot.x >= 1.0)
+	menu.set_item_disabled(1, hit < 0)
+	menu.set_item_disabled(2, false)
+	menu.set_item_disabled(3, _whole_clipboard.is_empty())
+	var link := menu.item_count - 1
+	menu.set_item_disabled(link, false)
+	menu.set_item_checked(link, TimeCurve.linked(track, key))
+	menu.index_pressed.connect(func(i: int):
+		if not is_same(track, _whole_track()):
+			return
+		match i:
+			0: _add_curve_point(spot.x)
+			1: _remove_curve_point(hit)
+			2: _whole_clipboard = TimeCurve.resolve(track, key)
+			3: apply_whole_points(_whole_clipboard.duplicate(true), "時間制御を貼り付け")
+		if i == link:
+			_toggle_link())

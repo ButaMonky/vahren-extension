@@ -3,14 +3,19 @@ extends RefCounted
 
 const Keys := preload("res://scripts/keyframes.gd")
 const Clock := preload("cutscene_clock.gd")
+const TimeCurve := preload("cutscene_time_curve.gd")
 const METHODS := ["linear", "in", "out", "inout", "curve", "step", "spline", "ignore_mid",
-	"linear_rot", "spline_curve", "spline_rot", "rotate", "rate", "random", "repeat"]
+	"linear_curve", "linear_rot", "spline_curve", "spline_rot", "rotate", "rate", "random", "repeat"]
 const ENDLESS := ["rate", "random", "repeat"]
 # 第4要素に設定を持つ方法。
-const WITH_SETTINGS := ["curve", "spline_curve", "rotate", "rate", "random", "repeat"]
-# 時間制御（進み具合の曲線 [x1, y1, x2, y2]）を使える方法。切り替えても制御点を引き継ぐ。
-const TIMED := ["curve", "spline_curve", "rotate"]
+const WITH_SETTINGS := ["curve", "rotate", "rate", "random", "repeat"]
+# ベジェ移動（区間ごとの曲線）の初期の取っ手。
 const DEFAULT_HANDLES := [0.25, 0.25, 0.75, 0.75]
+# 時間制御を使える方法（直線移動(時間制御)・補間移動(時間制御)・回転）。
+# 曲線はキーではなく帯の time_curves に項目ごとに1本持つ（cutscene_time_curve.gd）。
+# そのため、時間制御の方法どうしで切り替えても制御点はそのまま残る。
+# "curve"（ベジェ移動）は以前からの区間ごとの曲線で、時間制御とは別物として残す（カメラ等も使う）。
+const TIMED := ["linear_curve", "spline_curve", "rotate"]
 # 「回転」の初期の角度（度）。正の値で画面上の時計回り。
 const ROTATE_DEGREES := 360.0
 # 3つでひと組になる回転の項目。「直線移動(回転)」「補間移動(回転)」はこの組でだけ働く。
@@ -19,20 +24,22 @@ const ROTATION_GROUPS := [["rot_x", "rot_y", "rot_z"]]
 # 演出の3D板（cutscene_3d.gd）は角度の符号を反転して YXZ の順で回すので、
 # その逆の ZXY にしておくと画面上の回り方が最短になる。確定したらこの1行だけ直す。
 const ROTATION_ORDER := EULER_ORDER_ZXY
-# 「補間移動(時間制御)」で、中間点を時間制御の進み具合のどこに置くか。
-#   "even"＝等間隔（中間点の時間を使わない） / "time"＝元の中間点の時間の比率
-# 【未確認】リンクしていないときの AviUtl2 の扱いは実機で未確認。説明書の「中間点の時間は無視」に合わせて等間隔にした。
-const SPLINE_CURVE_MIDPOINTS := "even"
+# 時間制御の方法で、中間点（キー）を進み具合のどこに置くか：
+#   リンクなし … 等間隔（中間点の時間を使わない。説明書の「中間点の時間は無視」に合わせた）
+#   リンクあり … 「キーの時刻で曲線を読んだ進み具合」。中間点の時刻に制御点があるので、その時刻にその値を通る。
+# 【未確認】リンクしていないときの AviUtl2 の扱い（等間隔か、元の時刻の比率か）は実機で未確認。
 const FRAMES_PER_SECOND := 60.0
 
 
 # lanes と channel を渡すと、組で動く方法（回転など）が同じ帯の他の項目も読める。
-static func sample(keys: Array, time: float, track_id: String = "", lanes: Dictionary = {}, channel: String = "") -> Variant:
+# track（帯そのもの）を渡すと、時間制御の曲線（track.time_curves）と物の長さ・中間点を使う。
+# 渡さないときは時間制御を等速とみなす。
+static func sample(keys: Array, time: float, track_id: String = "", lanes: Dictionary = {}, channel: String = "", track: Dictionary = {}) -> Variant:
 	if keys.is_empty() or time <= float(keys[0][0]):
 		return Keys.sample(keys, time)
 	for index in keys.size() - 1:
 		if time < float(keys[index + 1][0]):
-			return _segment(keys, index, time, track_id, lanes, channel)
+			return _segment(keys, index, time, track_id, lanes, channel, track)
 	var last: Array = keys.back()
 	var method: String = last[2] if last.size() >= 3 else "linear"
 	if method in ENDLESS:
@@ -40,21 +47,28 @@ static func sample(keys: Array, time: float, track_id: String = "", lanes: Dicti
 	return Keys.sample(keys, time)
 
 
-static func _segment(keys: Array, index: int, time: float, track_id: String, lanes: Dictionary, channel: String) -> Variant:
+static func _segment(keys: Array, index: int, time: float, track_id: String, lanes: Dictionary, channel: String, track: Dictionary) -> Variant:
 	var first: Array = keys[index]
 	var last: Array = keys[index + 1]
 	var method: String = first[2] if first.size() >= 3 else "linear"
 	if method in ENDLESS:
 		return _numeric_motion(method, first, last, time, index, track_id)
 	var numeric := not first[1] is String
-	if method in ["ignore_mid", "spline_curve", "rotate"]:
+	if method in TIMED:
+		var run := _run(keys, index)
+		var place := _timed_place(keys, run, time, track, curve_channel(channel, method))
+		if method == "rotate" and numeric:
+			return _rotate(keys[run.x], keys[run.y], place[2], lanes, channel)
+		if method == "rotate":
+			return Keys.sample([[0.0, keys[run.x][1]], [1.0, keys[run.y][1]]], place[2])
+		var at: int = place[0]
+		if method == "spline_curve" and numeric:
+			return _catmull_rom(keys, at, place[1])
+		return Keys.sample([[0.0, keys[at][1]], [1.0, keys[at + 1][1]]], place[1])
+	if method == "ignore_mid":
 		var run := _run(keys, index)
 		var start: Array = keys[run.x]
 		var finish: Array = keys[run.y]
-		if method == "spline_curve":
-			return _spline_curve(keys, run, time)
-		if method == "rotate" and numeric:
-			return _rotate(start, finish, time, lanes, channel)
 		return Keys.sample([[start[0], start[1]], [finish[0], finish[1]]], time)
 	if method in ["linear_rot", "spline_rot"] and numeric:
 		var group := _rotation_group(keys, index, lanes, channel)
@@ -94,51 +108,49 @@ static func _catmull_rom(keys: Array, index: int, u: float) -> float:
 		+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u * u * u)
 
 
-# 時間制御：時間の割合を、制御点の曲線で「進み具合」に変える。曲線が無ければそのまま。
-static func _timed(u: float, handles: Variant) -> float:
-	return Keys.ease_t("curve", u, handles) if handles is Array else u
+# どの項目の時間制御の曲線を使うか。回転は X と Y が同じ円を描くよう、両方とも X の曲線を使う。
+static func curve_channel(channel: String, method: String) -> String:
+	return "x" if method == "rotate" and channel in ["x", "y"] else channel
 
 
-# 時間制御が使える方法の制御点を読む（無ければ空）。
-static func timing(key: Array) -> Array:
-	if key.size() < 4 or _method(key) not in TIMED:
-		return []
-	var stored: Variant = key[3]
-	if stored is Dictionary:
-		stored = stored.get("handles")
-	return stored.duplicate() if stored is Array and stored.size() == 4 else []
-
-
-# 補間移動(時間制御)：まとまり全体を時間制御の曲線で進め、補間移動と同じ曲線の上を通る。
-# 時間制御の曲線はまとまりの最初の点のものを使う。
-static func _spline_curve(keys: Array, run: Vector2i, time: float) -> Variant:
-	var start: Array = keys[run.x]
-	var finish: Array = keys[run.y]
-	var progress := _timed(_span_position(start, finish, time), start[3] if start.size() >= 4 else null)
-	var index := run.x
-	var u := progress
-	if SPLINE_CURVE_MIDPOINTS == "even":
-		var place := progress * float(run.y - run.x)
-		index = mini(run.x + floori(place), run.y - 1)
-		u = place - float(index - run.x)
-	else:
-		var at := lerpf(float(start[0]), float(finish[0]), progress)
-		while index < run.y - 1 and at >= float(keys[index + 1][0]):
+# 時間制御のまとまり（run）の中で、今どこにいるかを返す。
+#   [区間の番号, 区間内の位置 0〜1, まとまり全体の進み具合 0〜1]
+# 時刻 → 物全体の曲線 → 進み具合 → キーの並びに当てはめる、の順に計算する。
+static func _timed_place(keys: Array, run: Vector2i, time: float, track: Dictionary, channel: String) -> Array:
+	var length := TimeCurve.span(track, keys)
+	var points := TimeCurve.resolve(track, channel)
+	var t0 := float(keys[run.x][0])
+	var t1 := float(keys[run.y][0])
+	var p := TimeCurve.progress(points, time / length)
+	var pa := TimeCurve.progress(points, t0 / length)
+	var pb := TimeCurve.progress(points, t1 / length)
+	var whole := _ratio(p, pa, pb, _span_position(keys[run.x], keys[run.y], time))
+	if TimeCurve.linked(track, channel):
+		var index := run.x
+		while index < run.y - 1 and time >= float(keys[index + 1][0]):
 			index += 1
-		u = _span_position(keys[index], keys[index + 1], at)
-	if keys[index][1] is String:
-		return Keys.sample([[0.0, keys[index][1]], [1.0, keys[index + 1][1]]], u)
-	return _catmull_rom(keys, index, u)
+		var from := TimeCurve.progress(points, float(keys[index][0]) / length)
+		var to := TimeCurve.progress(points, float(keys[index + 1][0]) / length)
+		return [index, _ratio(p, from, to, _span_position(keys[index], keys[index + 1], time)), whole]
+	var place := whole * float(run.y - run.x)
+	var at := mini(run.x + floori(place), run.y - 1)
+	return [at, clampf(place - float(at - run.x), 0.0, 1.0), whole]
+
+
+# p が from から to までのどこか（0〜1）。両端が同じなら時刻の割合 fallback を使う。
+static func _ratio(p: float, from: float, to: float, fallback: float) -> float:
+	if absf(to - from) < 0.000001:
+		return fallback
+	return clampf((p - from) / (to - from), 0.0, 1.0)
 
 
 # 回転：終了点を中心に、開始点から円を描く。角度は上向きを0°、正の値で画面上の時計回り。
 # X と Y は同じ帯のもう片方の値を使う。もう片方が回転でなければ、その座標は動かないものとみなす。
 # 【未確認】X・Y 以外（Z など）に付けたときの扱い。ここでは開始点の値のまま動かさない。
-static func _rotate(start: Array, finish: Array, time: float, lanes: Dictionary, channel: String) -> float:
+static func _rotate(start: Array, finish: Array, progress: float, lanes: Dictionary, channel: String) -> float:
 	if channel not in ["x", "y"]:
 		return float(start[1])
 	var settings: Dictionary = start[3] if start.size() >= 4 and start[3] is Dictionary else {}
-	var progress := _timed(_span_position(start, finish, time), settings.get("handles"))
 	var other := Vector2.ZERO
 	var partner: Variant = lanes.get("y" if channel == "x" else "x")
 	if partner is Array:
@@ -258,8 +270,11 @@ static func _random_point(seed: int, tick: int) -> float:
 
 static func valid_settings(method: String, settings: Variant) -> String:
 	match method:
+		"linear_curve":
+			return "" if settings == null else "直線移動(時間制御)はキーに設定を持ちません。"
 		"spline_curve":
-			return "" if _handles_ok(settings) else "時間制御の制御点が範囲外です。"
+			# 以前はキーごとに取っ手2つを持っていた。今は帯の time_curves を使うので、残っていても読み飛ばす。
+			return "" if settings == null or _handles_ok(settings) else "時間制御の制御点が範囲外です。"
 		"rotate":
 			if not settings is Dictionary or not _in_range(settings.get("degrees"), -100000.0, 100000.0):
 				return "回転の角度が範囲外です。"

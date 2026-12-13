@@ -1,9 +1,32 @@
 # 時間制御編集の独立パネル。内部のキーは時間、値の順のまま扱う。
+# 物全体の時間制御（制御点をいくつでも持つ1本の曲線）を編集する形と、
+# 以前からのキー区間の曲線（ゆっくり始まる等）を編集する形の2つを持つ。
 extends "res://scripts/editor/motion_ease_editor.gd"
 
 signal context_requested
+# 物全体の時間制御を編集した（ドラッグ中は何度も届く）。点は [時間, 値, 時間の速さ, 値の速さ] の並び。
+signal points_edited(points: Array)
+# 空いた所をダブルクリックした。at は時間の割合。
+signal add_requested(at: float)
 
+const TimeCurve := preload("cutscene_time_curve.gd")
 const LEVELS := [50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 600, 800]
+# 吸着の距離（画面上 px）。レイヤー編集・プレビューと同じ 8px（ghidra-findings.md）。時間制御の値は推定。
+const SNAP := 8.0
+# 点や取っ手をつかめる距離（px）。
+const GRAB := 7.0
+
+# 物全体の時間制御の内容を返す関数。空の辞書を返すと、以前の区間の形で動く。
+#   {"points": 点の並び, "link": リンク中か, "ratios": 中間点の時間の割合, "playhead": 再生位置の割合（無ければ負）, "locked": 編集不可}
+var points_model := Callable()
+
+
+# 物全体の時間制御の編集を、外の Ease から受け付ける。
+func edit_points(points: Array) -> void:
+	if not _drag_changed:
+		_drag_changed = true
+		edit_started.emit()
+	points_edited.emit(points.duplicate(true))
 
 
 class TimeGraph extends CurveGraph:
@@ -14,6 +37,9 @@ class TimeGraph extends CurveGraph:
 	var _moving := false
 	var _start := Vector2.ZERO
 	var _initial := Vector2.ZERO
+	var _work: Array = []
+	var _grab := ""
+	var _grab_index := -1
 
 	func _init() -> void:
 		super()
@@ -52,19 +78,152 @@ class TimeGraph extends CurveGraph:
 		ease.drag_to(_drag_handle, Vector2(1.0 - uv.y, uv.x))
 
 	func _cancel_pan() -> void:
+		_finish_points()
 		_right = false
 		_moving = false
 		mouse_default_cursor_shape = Control.CURSOR_CROSS
 
+	func data() -> Dictionary:
+		if ease == null or not ease.points_model.is_valid():
+			return {}
+		var result: Variant = ease.points_model.call()
+		return result if result is Dictionary else {}
+
+	func to_curve(point: Vector2) -> Vector2:
+		var rect := _plot_rect()
+		var uv := (point - rect.position) / rect.size
+		return Vector2(1.0 - uv.y, uv.x)
+
+	# 画面の点に近い制御点（間の点）の番号。無ければ -1。
+	func point_at(point: Vector2, points: Array) -> int:
+		var best := GRAB
+		var found := -1
+		for i in range(1, points.size() - 1):
+			var distance := plot_position(Vector2(points[i][0], points[i][1])).distance_to(point)
+			if distance <= best:
+				best = distance
+				found = i
+		return found
+
+	# 取っ手の位置。side は "out"（後ろへ出る側）か "in"（前から入る側）。
+	func handle_position(points: Array, index: int, side: String) -> Vector2:
+		var p: Array = points[index]
+		var sign := 1.0 if side == "out" else -1.0
+		return Vector2(float(p[0]) + sign * float(p[2]), float(p[1]) + sign * float(p[3]))
+
+	func _handle_at(point: Vector2, points: Array) -> Array:
+		var best := GRAB
+		var found := []
+		for i in points.size():
+			for side: String in ["out", "in"]:
+				if (i == 0 and side == "in") or (i == points.size() - 1 and side == "out"):
+					continue
+				var distance := plot_position(handle_position(points, i, side)).distance_to(point)
+				if distance <= best:
+					best = distance
+					found = [i, side]
+		return found
+
+	func _points_input(event: InputEvent, model_data: Dictionary) -> bool:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if model_data.get("locked", false):
+				return true
+			if event.pressed and event.double_click:
+				_finish_points()
+				var spot := to_curve(event.position)
+				if point_at(event.position, model_data.points) < 0 and spot.x > 0.0 and spot.x < 1.0:
+					ease.add_requested.emit(spot.x)
+				return true
+			if event.pressed:
+				_work = model_data.points.duplicate(true)
+				var index := point_at(event.position, _work)
+				if index >= 0:
+					_grab = "point"
+					_grab_index = index
+				else:
+					var handle := _handle_at(event.position, _work)
+					if handle.is_empty():
+						return true
+					_grab = handle[1]
+					_grab_index = handle[0]
+				grab_focus()
+				return true
+			_finish_points()
+			return true
+		if event is InputEventMouseMotion and not _grab.is_empty():
+			_drag_points(event.position, model_data)
+			return true
+		return false
+
+	func _drag_points(point: Vector2, model_data: Dictionary) -> void:
+		var spot := to_curve(point)
+		var p: Array = _work[_grab_index]
+		if _grab == "point":
+			var low := float(_work[_grab_index - 1][0]) + TimeCurve.MIN_GAP
+			var high := float(_work[_grab_index + 1][0]) - TimeCurve.MIN_GAP
+			var at := _snap_time(spot.x, model_data)
+			var value := _snap_value(spot.y)
+			p[0] = clampf(at, low, high)
+			p[1] = clampf(value, 0.0, 1.0)
+		else:
+			var sign := 1.0 if _grab == "out" else -1.0
+			p[2] = clampf(sign * (spot.x - float(p[0])), 0.0, 1.0)
+			p[3] = clampf(sign * (spot.y - float(p[1])), -1.0, 1.0)
+		ease.edit_points(_work)
+		queue_redraw()
+
+	# 再生位置・中間点・ほかの制御点の時間に吸着する（画面上で SNAP px 以内）。
+	func _snap_time(at: float, model_data: Dictionary) -> float:
+		var targets: Array = []
+		if float(model_data.get("playhead", -1.0)) >= 0.0:
+			targets.append(float(model_data.playhead))
+		if not model_data.get("link", false):
+			targets.append_array(model_data.get("ratios", []))
+		for i in _work.size():
+			if i != _grab_index:
+				targets.append(float(_work[i][0]))
+		return _nearest(at, targets, func(t: float) -> float: return plot_position(Vector2(t, 0.0)).y)
+
+	func _snap_value(value: float) -> float:
+		var targets: Array = []
+		for i in _work.size():
+			if i != _grab_index:
+				targets.append(float(_work[i][1]))
+		return _nearest(value, targets, func(v: float) -> float: return plot_position(Vector2(0.0, v)).x)
+
+	func _nearest(value: float, targets: Array, screen: Callable) -> float:
+		var best := SNAP
+		var result := value
+		var here: float = screen.call(value)
+		for target: float in targets:
+			var distance := absf(float(screen.call(target)) - here)
+			if distance <= best:
+				best = distance
+				result = target
+		return result
+
+	func _finish_points() -> void:
+		if _grab.is_empty():
+			return
+		_grab = ""
+		_grab_index = -1
+		_work = []
+		ease.finish_drag()
+
 	func _gui_input(event: InputEvent) -> void:
+		var model_data := data()
+		if not model_data.is_empty() and not _right and not (event is InputEventMouseButton and event.button_index != MOUSE_BUTTON_LEFT):
+			if _points_input(event, model_data):
+				accept_event()
+				return
 		if event is InputEventMouseButton:
 			if event.ctrl_pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-				if event.pressed and not _right and _drag_handle < 0:
+				if event.pressed and not _right and _drag_handle < 0 and _grab.is_empty():
 					zoom(level + (1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1), event.position, horizontal)
 				accept_event()
 				return
 			if event.button_index == MOUSE_BUTTON_RIGHT:
-				if event.pressed and _drag_handle < 0:
+				if event.pressed and _drag_handle < 0 and _grab.is_empty():
 					grab_focus()
 					_right = true
 					_start = event.position
@@ -100,6 +259,10 @@ class TimeGraph extends CurveGraph:
 		var line := PackedVector2Array()
 		var first := plot_position(Vector2.ZERO)
 		var last := plot_position(Vector2.ONE)
+		var model_data := data()
+		if not model_data.is_empty():
+			_draw_points(model_data, rect)
+			return
 		if ease._kind == "curve":
 			var a := plot_position(ease.handle_at(0))
 			var b := plot_position(ease.handle_at(1))
@@ -119,6 +282,42 @@ class TimeGraph extends CurveGraph:
 		draw_polyline(line, Color("bdbdbd"), 1, true)
 		for p in [first, last]:
 			draw_circle(p, 3.5, Color("bebebe"), true, -1, true)
+
+
+	# 物全体の時間制御：中間点の時間（点線）、再生位置、曲線、制御点と取っ手を描く。
+	# リンクした制御点はひし形、自由な制御点は丸で描く。
+	func _draw_points(model_data: Dictionary, rect: Rect2) -> void:
+		var points: Array = _work if not _work.is_empty() else model_data.points
+		for ratio: float in model_data.get("ratios", []):
+			var y := plot_position(Vector2(ratio, 0.0)).y
+			draw_dashed_line(Vector2(rect.position.x, y), Vector2(rect.end.x, y), Color("7a8a9a"), 1, 3)
+		var line := PackedVector2Array()
+		for i in 257:
+			var t := i / 256.0
+			line.append(plot_position(Vector2(t, TimeCurve.progress(points, t))))
+		draw_polyline(line, Color("bdbdbd"), 1, true)
+		var head := float(model_data.get("playhead", -1.0))
+		if head >= 0.0:
+			var y := plot_position(Vector2(head, 0.0)).y
+			draw_line(Vector2(rect.position.x, y), Vector2(rect.end.x, y), Color("b53245"), 1)
+			draw_circle(plot_position(Vector2(head, TimeCurve.progress(points, head))), 3, Color("e06070"), true, -1, true)
+		for i in points.size():
+			var p: Array = points[i]
+			var center := plot_position(Vector2(p[0], p[1]))
+			for side: String in ["out", "in"]:
+				if (i == 0 and side == "in") or (i == points.size() - 1 and side == "out"):
+					continue
+				var handle := plot_position(handle_position(points, i, side))
+				draw_line(center, handle, Color("bbbbbb"), 1.2, true)
+				draw_circle(handle, 3, Color("292929"), true, -1, true)
+				draw_circle(handle, 3, Color("89ee9b") if side == "out" else Color("fa8989"), false, 1.5, true)
+			if i == 0 or i == points.size() - 1:
+				draw_circle(center, 3.5, Color("bebebe"), true, -1, true)
+			elif model_data.get("link", false):
+				var diamond := PackedVector2Array([center + Vector2(0, -5), center + Vector2(5, 0), center + Vector2(0, 5), center + Vector2(-5, 0)])
+				draw_colored_polygon(diamond, Color("f0ce79"))
+			else:
+				draw_circle(center, 4.5, Color("f0ce79"), true, -1, true)
 
 
 func _make_graph() -> CurveGraph:
