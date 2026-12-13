@@ -71,6 +71,8 @@ local event_request
 local shot_count, fire_requests
 -- 召喚（段階 S2）：この実行で summon_unit を呼んだ回数と出た体数・この Lua の技の型・上限の足し引きの要求。
 local summon_calls, summon_total, summon_skill_type, summon_limit_requests
+-- 技の持ち方（段階 S5）：skill_grant・skill_remove・skill_copy・transform の要求（書いた順）。
+local skill_change_requests
 local api = {}
 -- 値だけを扱う基本の関数（ファイル・OS・pcall は置かない）。
 for _, name in ipairs({"ipairs", "pairs", "next", "type", "tostring", "tonumber"}) do api[name] = _G[name] end
@@ -449,6 +451,101 @@ function api.summon_limit_add(u, n, opts)
     if #summon_limit_requests >= 64 then error("1回の実行で summon_limit_add は64件までです", 2) end
     if now ~= nil then summon_limit_requests[#summon_limit_requests + 1] = {u, n, what, skill} end
     return now ~= nil
+end
+
+-- 技の持ち方（段階 S5 §4・§5.2）。unit_skills は読むだけ。ほかは要求（Lua の後に書いた順に適用）で、戻り値は「受け付けた」。
+--   範囲は "battle"（省略）か "permanent"（日本語の "戦闘中"・"ずっと" も読む）。戦闘につながっていないときは false。
+local SKILL_SCOPES = {battle = "battle", permanent = "permanent", ["戦闘中"] = "battle", ["ずっと"] = "permanent"}
+local SKILL_REQUEST_LIMIT = 16
+local function skill_scope(scope, fname)
+    if scope == nil then return "battle" end
+    local name = SKILL_SCOPES[scope]
+    if name == nil then error(fname .. " の範囲は \"battle\" か \"permanent\" です", 3) end
+    return name
+end
+local function skill_id(id, fname)
+    if type(id) ~= "string" or #id == 0 or #id > 128 then error(fname .. " の技IDは1〜128バイトの文字です", 3) end
+    return id
+end
+local function skill_request(row)
+    if #skill_change_requests >= SKILL_REQUEST_LIMIT then
+        error("1回の実行で出せる技の要求は" .. SKILL_REQUEST_LIMIT .. "件までです", 3)
+    end
+    skill_change_requests[#skill_change_requests + 1] = row
+end
+local function skill_accept(u, spec)
+    if read == nil or now == nil then return false end
+    return read("skill_accept", u, spec) == true
+end
+local function held_skills(u)
+    if read == nil then return nil end
+    local held = read("unit_skills", u, "")
+    if type(held) ~= "table" then return nil end
+    local passives = {}
+    if type(held[2]) == "table" then
+        for i, id in ipairs(held[2]) do passives[i] = id end
+    end
+    local attack = held[1]
+    if attack == "" then attack = nil end
+    return {attack = attack, passives = passives}
+end
+function api.unit_skills(u)
+    u = unit_number(u)
+    return held_skills(u) or {passives = {}}
+end
+function api.skill_grant(u, id, scope)
+    u, id, scope = unit_number(u), skill_id(id, "skill_grant"), skill_scope(scope, "skill_grant")
+    if not skill_accept(u, {op = "grant", skill = id, scope = scope}) then return false end
+    skill_request({"grant", u, id, scope})
+    return true
+end
+function api.skill_remove(u, id, scope)
+    u, id, scope = unit_number(u), skill_id(id, "skill_remove"), skill_scope(scope, "skill_remove")
+    if not skill_accept(u, {op = "remove", skill = id, scope = scope}) then return false end
+    skill_request({"remove", u, id, scope})
+    return true
+end
+function api.skill_copy(from, to, scope, id)
+    from, to, scope = unit_number(from), unit_number(to), skill_scope(scope, "skill_copy")
+    if id ~= nil then id = skill_id(id, "skill_copy") end
+    local held = held_skills(from)
+    if held == nil or now == nil then return false end
+    if id == nil then id = held.attack end
+    if id == nil then return false end
+    local has = held.attack == id
+    if not has and type(held.passives) == "table" then
+        for _, other in ipairs(held.passives) do
+            if other == id then has = true end
+        end
+    end
+    if not has or not skill_accept(to, {op = "grant", skill = id, scope = scope}) then return false end
+    skill_request({"grant", to, id, scope})
+    return true
+end
+local TRANSFORM_KEYS = {unit = true, skill = true, scope = true}
+function api.transform(u, opts)
+    u = unit_number(u)
+    if opts == nil then opts = {} end
+    if type(opts) ~= "table" then error("transform の2つ目は {unit = ..., skill = ..., scope = ...} です", 2) end
+    for key in pairs(opts) do
+        if not TRANSFORM_KEYS[key] then error("transform に知らない欄 " .. tostring(key) .. " があります", 2) end
+    end
+    local base = ""
+    if opts.unit ~= nil then
+        if type(opts.unit) ~= "string" or #opts.unit == 0 or #opts.unit > 128 then
+            error("transform の unit は兵種IDです", 2)
+        end
+        base = opts.unit
+    end
+    local keep, attack = 1, ""
+    if opts.skill ~= nil then
+        if type(opts.skill) ~= "string" or #opts.skill > 128 then error("transform の skill は技ID（\"\" は技なし）です", 2) end
+        keep, attack = 0, opts.skill
+    end
+    local scope = skill_scope(opts.scope, "transform")
+    if not skill_accept(u, {op = "transform", unit = base, skill = attack, keep = keep == 1, scope = scope}) then return false end
+    skill_request({"transform", u, base, attack, scope, keep})
+    return true
 end
 
 -- 時限の印（#1468 段階B）。時刻は C++ の刻み（巻き戻しで戻る時計）。要求は Lua の後に書いた順に適用する。
@@ -916,6 +1013,7 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     event_request = nil
     shot_count, fire_requests = 0, {}
     summon_calls, summon_total, summon_limit_requests = 0, 0, {}
+    skill_change_requests = {}
     seal_requests, hp_requests, watch_requests = {}, {}, {}
     attacker, target, read, exp_requests, status_requests = hit_attacker, hit_target, lookup, {}, {}
     context = type(context) == "table" and context or {}
@@ -944,11 +1042,11 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     if removing then
         return {effect = "", remove = requested, problem = "", exp = request_list(), status = status_list(), rewind = rewind,
             timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request,
-            fires = fire_list(), summon_limits = summon_limit_requests}
+            fires = fire_list(), summon_limits = summon_limit_requests, skill_changes = skill_change_requests}
     end
     return {effect = requested or "", problem = "", exp = request_list(), status = status_list(), rewind = rewind,
         timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request,
-            fires = fire_list(), summon_limits = summon_limit_requests}
+            fires = fire_list(), summon_limits = summon_limit_requests, skill_changes = skill_change_requests}
 end
 """
 
@@ -1045,6 +1143,10 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 	result.erase("summon_limits")
 	if not limit_rows.is_empty():
 		result["summon_limits"] = limit_rows
+	var skill_rows := _skill_change_rows(result.get("skill_changes"))
+	result.erase("skill_changes")
+	if not skill_rows.is_empty():
+		result["skill_changes"] = skill_rows
 	var event_name: Variant = result.get("battle_event")
 	result.erase("battle_event")
 	if event_name is String and not event_name.is_empty():
@@ -1059,6 +1161,19 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 
 
 # summon_limit_add の要求を [unit, n, what, skill] の配列に直す（形の崩れた行は捨てる）。
+# 技の要求（段階 S5）を ["grant"/"remove", 番号, 技ID, 範囲] か ["transform", 番号, 兵種ID, 技ID, 範囲, 技を保つか] に直す。
+static func _skill_change_rows(value: Variant) -> Array:
+	var rows: Array = []
+	for row: Variant in _lua_list(value):
+		var items := _lua_list(row)
+		if items.size() == 4 and items[0] in ["grant", "remove"] and _whole(items[1]) is int and items[2] is String and items[3] is String:
+			rows.append([String(items[0]), int(_whole(items[1])), String(items[2]), String(items[3])])
+		elif items.size() == 6 and items[0] == "transform" and _whole(items[1]) is int and items[2] is String and items[3] is String \
+				and items[4] is String and _whole(items[5]) is int:
+			rows.append(["transform", int(_whole(items[1])), String(items[2]), String(items[3]), String(items[4]), int(_whole(items[5]))])
+	return rows
+
+
 static func _summon_limit_rows(value: Variant) -> Array:
 	var rows: Array = []
 	for row: Variant in _lua_list(value):

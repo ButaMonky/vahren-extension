@@ -44,6 +44,7 @@ const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
 const BattleRewind := preload("res://scripts/battle_rewind.gd")
 const BattleTimers := preload("res://scripts/battle_timers.gd")
 const BattleSummons := preload("res://scripts/battle_summons.gd")
+const BattleUnitSkills := preload("res://scripts/battle_unit_skills.gd")
 const BattleHooks := preload("res://scripts/battle_hooks.gd")
 const PersonQuery := preload("res://scripts/person_query.gd")
 # 合図の Lua（技の欄 hooks、#1539 段階 H1）を登録するチャンネルの始まり（hooks の n 行目は 512 + n）。
@@ -246,6 +247,7 @@ var _automatic_awakening_pending: Array[Dictionary] = []
 var _attack_team := 0
 # 戦闘の途中で足す型（召喚・技の付与・変身の共通の土台。BATTLE-SUMMON-SKILLS §8、段階 S1）。
 signal types_added(first: int, count: int)   # 型が増えた（表示が絵を読み足す）
+signal unit_form_changed(unit: int)          # 技の付け替え・Lua の変身・巻き戻しで姿が替わった（表示が絵を替える。段階 S5）
 const LATE_TYPE_LIMIT := 128                 # 1戦闘で足せる件数
 var _late_types: Array = []                  # 足した順の [兵種ID, 技ID, 人材ID, 足した型の番号]（途中保存の late_types）
 var _late_keys := {}                         # 型の鍵 [兵種ID, 技ID, (補正のある人材ID)] → 型の番号
@@ -259,6 +261,7 @@ var _copy_squads := {}                       # 人材ID → 写しの型を作�
 var _checkpoint_type_count := 0              # 途中保存の準備をした時の型の数（足した型の番号はこれ以上）
 # 召喚の係（BATTLE-SUMMON-SKILLS §1.2、段階 S2）：欄 summon の技と Lua の summon_unit が出した召喚物。
 var summons := BattleSummons.new()
+var unit_skills := BattleUnitSkills.new()     # 戦闘の中の技の持ち方（段階 S5。型の姿の記録と Lua のずっと残る変身）
 var _summon_due := false                     # 欄 summon の技（溜めの後に知らせだけ出す型）がある戦闘
 var _growth_rules_all := {}                  # 成長の決まり（成長の無い戦闘でも召喚物の強さに使う）
 var _squad_leader_levels := {}               # 部隊の番号 → 出撃時の隊長のレベル（成長の無い戦闘の召喚物の強さ）
@@ -824,6 +827,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	var catalog := EffectData.effects_v2(p_effects)
 	_late_types.clear()
 	_late_keys.clear()
+	unit_skills.clear()
 	_late_warned = false
 	_late_source = {"unit_defs": unit_defs, "type_index": type_index, "catalog": catalog,
 		"skills": stage.get("_battle_transform_skills", {})}
@@ -2208,6 +2212,7 @@ func awaken_person(form: Dictionary) -> int:
 	rewind_cut("覚醒")
 	if form.get("persistent") == true and _persistent_awakening_forms.has([form.person, form.unit, form.skill]):
 		_lasting_awakenings[form.person] = {"unit": form.unit, "skill": form.skill}
+		unit_skills.lasting.erase(form.person)
 	var unit: int = members[0]
 	_sync_unit_info(unit, n)
 	_pull()
@@ -2216,7 +2221,12 @@ func awaken_person(form: Dictionary) -> int:
 
 # 元の隊長が生存して帰還するときだけ、戦略で登録した兵種IDと技IDを渡す。
 func returning_awakening(person: String) -> Dictionary:
-	if not _lasting_awakenings.has(person) or battle_person_state(person) not in ["alive", "withdrawn"]:
+	if battle_person_state(person) not in ["alive", "withdrawn"]:
+		return {}
+	# Lua の permanent の変身（段階 S5 §4）も同じ戦果に入れる。覚醒と Lua のうち後に起きた方だけが残る。
+	if unit_skills.lasting.has(person):
+		return (unit_skills.lasting[person] as Dictionary).duplicate()
+	if not _lasting_awakenings.has(person):
 		return {}
 	return _lasting_awakenings[person].duplicate()
 
@@ -2751,6 +2761,7 @@ func _apply_lua_result(result: Dictionary, source: int, target: int, type_number
 	_apply_watch_requests(result.get("watches", []), source, type_number)
 	_apply_fire_requests(result.get("fires", []), source, type_number)
 	summons.apply_limit_adds(self, result.get("summon_limits", []))
+	unit_skills.apply(self, result.get("skill_changes", []))
 
 
 # 原作式の技の fire の要求（#1496）を書いた順に出す。部品は C++ の部品の表に足し（同じ組は1回だけ）、
@@ -3823,6 +3834,11 @@ func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Varian
 			return _lua_summon_unit(unit, extra)
 		"summon_person":
 			return _lua_summon_person(unit, extra)
+		# 技の持ち方（段階 S5 §5.2）：unit_skills は読むだけ。skill_accept は要求を受け付けるか（適用は Lua の後）。
+		"unit_skills":
+			return unit_skills.lua_read(self, unit)
+		"skill_accept":
+			return unit_skills.accept(self, unit, extra)
 		"summon_count":
 			return _summon_count(unit, extra)
 		# 巻き戻し（#1447）：保存できるか・保存を持っているか（使い手は hit_attacker）。
@@ -4053,6 +4069,8 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					source = base.get("path", "")
 				if custom or not rig.is_empty() or adjusted:
 					overrides[key] = _add_motion_type(id, definition, source, rig, skill if custom else {}, type_index, followup)
+					# 型の姿（段階 S5）：技の付け替え・unit_skills が今の兵種と攻撃の技を型から読む。
+					unit_skills.forms[overrides[key]] = [id, String(squad.get("leader_skill_id", "")) if custom else ""]
 					_name_summon_skill(overrides[key], String(squad.get("leader_skill_id", "")))
 				else:
 					overrides[key] = index
@@ -5052,10 +5070,15 @@ func _rewind_restore(caster: int) -> int:
 		if shift != 0:
 			native.change_deadline(shift)
 	squad_members.clear()
+	var forms_before := utype.duplicate()
 	_sync_unit_info(0, native.unit_count())
 	_sync_squad_members(0, native.squad_count())
 	_pull()
 	_hook_rebaseline()
+	# 戦闘中だけの技の付け替え・変身は型ごと戻る（段階 S5 §9.2）。姿が替わった人を表示に知らせる。
+	for unit in mini(forms_before.size(), utype.size()):
+		if forms_before[unit] != utype[unit]:
+			unit_form_changed.emit(unit)
 	events.clear()
 	order_log.clear()
 	siege.log.clear()
@@ -5095,6 +5118,7 @@ func _run_rewind_lua(caster: int) -> Dictionary:
 			push_warning("戻る直前のLua（%s）: %s" % [type_ids[type_number], result.problem])
 		return {}
 	var dropped: bool = result.has("status") or result.has("exp") or result.has("hp") or result.has("fires") or result.has("summon_limits") \
+		or result.has("skill_changes") \
 		or not String(result.get("effect", "")).is_empty() or not String(result.get("remove", "")).is_empty()
 	if dropped and not _skill_hit_problems.has("rewind-drop:" + program):
 		_skill_hit_problems["rewind-drop:" + program] = true
@@ -5327,6 +5351,9 @@ func capture_checkpoint() -> PackedByteArray:
 	# 写しの元の人材（段階 S3 §9.1）。C++ の origin は保存に入らないので、読み込みで入れ直す。
 	if not summons.origins.is_empty():
 		payload.origins = summons.checkpoint_origins()
+	# Lua の permanent の変身（段階 S5 §9.1）：あるときだけ。人材の順に並べる。
+	if not unit_skills.lasting.is_empty():
+		payload.lua_lasting_forms = unit_skills.checkpoint_lasting()
 	# 合図の見張り・使った回数・持ち越しがあるときだけ版9にして残す（#1539 §6。版9は版6〜8の欄も持てる）。
 	if not _hooks.is_idle():
 		payload.version = 9
@@ -5484,6 +5511,9 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var awakenings: Variant = state.get("awakenings", {})
 	if not _valid_lasting_awakenings(awakenings, arrivals):
 		return _checkpoint_error("保存された覚醒の人材・兵種・技が戦場の台本と一致しません。")
+	var lua_lasting: Variant = unit_skills.read_lasting(self, state.get("lua_lasting_forms", []))
+	if lua_lasting == null:
+		return _checkpoint_error("保存された Lua の変身の人材・兵種・技を読めません。")
 	var signals: Variant = state.get("battle_signals", [])
 	if not signals is Array:
 		return _checkpoint_error("戦闘で起きた合図の一覧を読めません。")
@@ -5631,6 +5661,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		native.set_squad_hold(squad, true)
 	player_locked_squads = restored_locks
 	_lasting_awakenings = awakenings.duplicate(true)
+	unit_skills.lasting = lua_lasting
 	_battle_signals = restored_signals
 	_restore_reserve_arrivals(arrivals)
 	map.heights = state.height
@@ -5897,6 +5928,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	scripted_squad_holds = candidate.scripted_squad_holds
 	player_locked_squads = candidate.player_locked_squads
 	_lasting_awakenings = candidate._lasting_awakenings
+	unit_skills = candidate.unit_skills
 	_battle_signals = candidate._battle_signals
 	_restore_reserve_arrivals(candidate._arrived_reserves)
 	_finish_checkpoint_restore()
