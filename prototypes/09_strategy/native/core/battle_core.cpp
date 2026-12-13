@@ -1387,6 +1387,10 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		for (size_t i = 0; !reachable && i < t.classic_alternates.size(); i++) {
 			reachable = can_attack(u, o, lunge, false, t.classic_alternates[i]);
 		}
+		// 原作式の技（#1866）：届く技があっても、待ちが明けても使えない技ばかり（体力が半分を切るまでの必殺技、
+		// 魔力が足りない技、range_min より近いなど）なら、届かないのと同じに歩く。原作は一覧の先頭から使える技を探し、
+		// 無ければ技を使わずに動く（解析資料 §2・§5.1）。今までは、届くとみなして立ち止まり続けていた。
+		if (reachable && t.classic_skill >= 0 && !classic_any_usable_later(u, o, lunge)) reachable = false;
 		if (reachable) {
 			// 旧方式は、技を使える（待ちが明けた）回ごとに gun_delay の残りを減らす（#1824、仮。新方式は行動の回で減らす）。
 			if (!rules.vt.enabled && u.cooldown <= 0.0f && (t.classic_gun_key >= 0 || !t.classic_alternates.empty() || u.classic_wait > 0)) classic_gun_tick(u);
@@ -4734,12 +4738,14 @@ bool Battle::classic_heals(const UnitType &t) const {
 // 複数の技（#1797）：この技の型（profile、−1 なら自分の型）で、今 o へ使えるか。
 // 原作は技の種類ごとに調べる（0x57C180 から 0x57EB40・0x57F190 など）。ここでは Ex にある決まり
 // （魔力・届く距離・range_min・special・召喚の上限、回復なら届く所に傷ついた味方がいるか）で見る（仮）。
-bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge) const {
+bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready) const {
 	const UnitType &t = types[profile < 0 ? u.type : profile];
-	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return profile < 0 && skill_ready(u);
+	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return profile < 0 && (!ready || skill_ready(u));
 	const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
-	if (!skill_ready(u, profile)) return false;
-	if (classic_gun_waiting(u, t)) return false;   // gun_delay の待ち（#1824）
+	if (ready && !skill_ready(u, profile)) return false;
+	// 魔力が足りない技は、待っても使えるとは限らない（原作は使えない技として飛ばして動く）。
+	if (!ready && rules.vt.enabled && !vt_mp_enough(u, profile)) return false;
+	if (ready && classic_gun_waiting(u, t)) return false;   // gun_delay・delay の待ち（#1824・#1862）
 	if (entry.func == CLASSIC_HEAL) {
 		// 回復：届く所（range、0 なら制限なし）に傷ついた味方がいれば使える。
 		const Vec2 origin = u.pos * CLASSIC_PX;
@@ -4762,6 +4768,14 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 		if (t.classic_check > 0.0f && distance > t.classic_check) return false;
 	}
 	return true;
+}
+
+bool Battle::classic_any_usable_later(const Unit &u, const Unit &o, float lunge) const {
+	if (classic_choice_usable(u, o, -1, lunge, false)) return true;
+	for (int alt : types[u.type].classic_alternates) {
+		if (classic_choice_usable(u, o, alt, lunge, false)) return true;
+	}
+	return false;
 }
 
 int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) const {
