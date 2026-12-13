@@ -18,7 +18,7 @@ var _length := 0.0
 
 
 static func show_for(editor: Control, owner_control: Control, section := false) -> void:
-	var current: Dictionary = editor._current()
+	var current: Dictionary = editor._current() if section else editor._command_track()
 	if current.is_empty() or current.get("locked", false) or editor._timeline._points.dragging():
 		return
 	var ids: Dictionary = {current.id: true} if section else editor._command_band_ids(false)
@@ -28,7 +28,7 @@ static func show_for(editor: Control, owner_control: Control, section := false) 
 	dialog._ids = ids.duplicate()
 	dialog.board = editor
 	# Ctrlで明示した帯があれば設定欄と違う段でもそちらを基準にする。
-	dialog._row = editor.selected if ids.has(current.id) else editor.KeyTools.track_index(editor.shot, ids.keys()[0])
+	dialog._row = editor.KeyTools.track_index(editor.shot, current.id)
 	if dialog._row < 0:
 		dialog.free()
 		return

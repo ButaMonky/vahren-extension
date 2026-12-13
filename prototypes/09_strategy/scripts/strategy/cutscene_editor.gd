@@ -1085,8 +1085,6 @@ class Timeline extends Control:
 		workbench._key_selection.clear()
 		workbench._band_selection = selected
 		# 設定欄のスクロールや入力中の値は、Ctrlで選択を増減しても維持する。
-		if workbench._current().is_empty() and not selected.is_empty():
-			workbench.select_track(KeyTools.track_index(workbench.shot, selected.keys().back()), not select_group_on_click)
 		workbench._ctrl_bands = not selected.is_empty()
 		workbench._individual_bands = not select_group_on_click
 		workbench._sync_key_controls()
@@ -3739,9 +3737,6 @@ func select_track(i: int, individual := false) -> void:
 # 選んだレイヤーを、互いの順番と選択中のIDを保ったまま移動する。
 func _moving_layers() -> Array[int]:
 	var indices: Array[int] = []
-	var current := _current()
-	if current.is_empty() or current.get("locked", false):
-		return indices
 	var ids := _command_band_ids()
 	for index in shot.tracks.size():
 		var track: Dictionary = shot.tracks[index]
@@ -4617,6 +4612,8 @@ func _sync_key_controls() -> void:
 	for id: String in _band_selection.keys():
 		if KeyTools.track_index(shot, id) < 0:
 			_band_selection.erase(id)
+	if _inspector != null and _current().is_empty():
+		_inspector.refresh()
 	_key_count.text = "キー %d 件・帯 %d 本" % [_key_selection.size(), _band_selection.size()]
 	_action_state(_key_band_stretch, "先に伸縮する帯を選んでください。" if _band_selection.is_empty() else "",
 		"最初の帯を支点に、開始・終了とキーを伸縮します。音源は等速です。")
@@ -4715,12 +4712,27 @@ func _band_targets(track: Dictionary, clicking: bool) -> Dictionary:
 	return BandGroups.expand(shot, ids)
 
 
-# 現在の帯が複数選択に含まれるときだけ、まとめて操作する。
+# Ctrlで選び始めた帯を編集メニューの基準にする。右の設定欄は開かない。
+func _command_track() -> Dictionary:
+	if not _ctrl_bands:
+		return _current()
+	for id: String in _band_selection:
+		var index := KeyTools.track_index(shot, id)
+		if index >= 0:
+			return shot.tracks[index]
+	return {}
+
+
+# 明示した帯がある場合は設定欄の有無にかかわらず、その集合だけを扱う。
 func _command_band_ids(show_warning := true) -> Dictionary:
-	var track := _current()
-	if track.is_empty() or track.get("locked", false):
+	var ids := _band_selection
+	if not _ctrl_bands:
+		var track := _current()
+		if track.is_empty() or track.get("locked", false):
+			return {}
+		ids = _band_targets(track, false)
+	if ids.is_empty():
 		return {}
-	var ids := _band_selection if _ctrl_bands and not _band_selection.is_empty() else _band_targets(track, false)
 	if BandGroups.protected_group(shot, ids):
 		ids = BandGroups.expand(shot, ids)
 	for member: Dictionary in shot.tracks:
@@ -4754,7 +4766,7 @@ func _group_bands(release: bool) -> void:
 		else:
 			member.band_group = name
 	if release:
-		var keep: String = _current().id if ids.has(_current().id) else ids.keys()[0]
+		var keep: String = _command_track().id
 		_band_selection = {keep: true}
 	else:
 		_band_selection = ids
@@ -9885,7 +9897,7 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 			_group_bands(event.shift_pressed)
 			return true
 		if not event.shift_pressed and _display == 0:
-			if event.keycode in [KEY_C, KEY_X, KEY_D] and _key_selection.is_empty() and not _current().is_empty():
+			if event.keycode in [KEY_C, KEY_X, KEY_D] and _key_selection.is_empty() and not _command_track().is_empty():
 				match event.keycode:
 					KEY_C: _copy_bands()
 					KEY_X: _remove_bands(true)
@@ -9931,11 +9943,11 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 			pause()
 			seek(0.0 if event.keycode == KEY_HOME else float(shot.duration))
 		KEY_F2:
-			if _display != 0 or not _key_selection.is_empty() or _current().is_empty() or _current().get("locked", false):
+			if _display != 0 or not _key_selection.is_empty() or _command_track().is_empty() or _command_track().get("locked", false):
 				return false
-			_rename_object(_current())
+			_rename_object(_command_track())
 		KEY_DELETE:
-			if _display != 0 or not _key_selection.is_empty() or _current().is_empty():
+			if _display != 0 or not _key_selection.is_empty() or _command_track().is_empty():
 				return false
 			_remove_bands(false)
 		KEY_S:
