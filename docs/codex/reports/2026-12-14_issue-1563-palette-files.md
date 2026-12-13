@@ -27,7 +27,8 @@
 - 入れていないもの：切り替え・作成・改名のときのログの 1 行（「change palette : 名前」など）。エディタのログ表示の作りが決まってから足す。
 
 ## #1914（台詞の色タグ）との関係
-- #1914 はまだ取り込まれていない。#1914 の `load_palettes(file)` の `names_path = ColorNames.FILE if file == FILE else ""` がそのまま効くよう、`load_palettes(file)` の形と `FILE`（今はパレットのフォルダ）の名前は変えていない。試験の一時フォルダは `FILE` と違うので、ゲームの色の名前の表には書かない。
+- #1914 は取り込み済み（このブランチに最新の本線を取り込んだ）。試験 `editor_issue_1563_color_tags.gd` は `Palettes.use_folder(一時フォルダ)` に直し、フォルダの中身を消す後片付けを足した（成功 54・失敗 0）。
+- 取り込み前のメモ：#1914 の `load_palettes(file)` の `names_path = ColorNames.FILE if file == FILE else ""` がそのまま効くよう、`load_palettes(file)` の形と `FILE`（今はパレットのフォルダ）の名前は変えていない。試験の一時フォルダは `FILE` と違うので、ゲームの色の名前の表には書かない。
 - #1914 の試験 `editor_issue_1563_color_tags.gd` は `load_palettes("user://…cfg")` を呼んでいる。取り込み後は `Palettes.use_folder(一時フォルダ)` に直し、フォルダの中身を消す後片付けが要る。
 
 ## 変えた既存試験
@@ -47,6 +48,7 @@
 | editor_issue_1643_color_row | 21 / 0 | 21 / 0 |
 | editor_issue_1643_color_target | 27 / 0 | 27 / 0 |
 | editor_issue_1643_multi_color | 26 / 0 | 26 / 0 |
+| editor_issue_1563_color_tags（#1914） | 54 / 0 | 54 / 0 |
 
 - どれも SCRIPT ERROR なし。
 - 照合値は変わらない：check_strategy `hash=9d4e0516a15f36f1`、check_determinism `CHECKSUM tick=2942 winner=1 hash=cb28a9fe94cc8b20`。
