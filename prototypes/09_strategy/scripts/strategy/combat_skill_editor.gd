@@ -2584,8 +2584,9 @@ func _show_skill(id: String) -> void:
 		var about := Label.new()
 		about.name = &"SkillPassiveAbout"
 		about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		about.text = "常に効く技：攻撃の形は変えず、合図だけを足します（人材の隊長は兵種の普通の攻撃のままです）。"
+		about.text = "常に効く技：攻撃の形は変えず、合図と常にかかる状態だけを足します（人材の隊長は兵種の普通の攻撃のままです）。"
 		_settings.add_child(about)
+		_add_passive_statuses(skill, id)
 		_add_hooks_panel(skill)
 		return
 	var grid := GridContainer.new()
@@ -2767,6 +2768,93 @@ func _add_hooks_panel(skill: Dictionary) -> void:
 		edited.emit()
 		_status())
 	_settings.add_child(panel)
+
+
+# 常に効く技の「常にかかる状態」（#1539 段階 H5b、BATTLE-HOOKS §2.1・§7）：状態と重ね数の行（最大8行）。
+#   戦闘の始めと遅れて着いた部隊に、時間で切れない形でかかる。選べる状態は続く時間を持つ作品の状態だけ。
+#   行を足す・消すと画面を作り直す（合図の欄の「1件以上要る」が変わるため）。
+func _add_passive_statuses(skill: Dictionary, id: String) -> void:
+	var box := VBoxContainer.new()
+	box.name = &"SkillPassiveStatuses"
+	var head := Label.new()
+	head.text = "常にかかる状態（倒れる代わりに残る「踏みとどまる」状態などを、時間で切れない形でかけます）"
+	head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(head)
+	var rows: Array = skill.get("statuses", [])
+	for index in rows.size():
+		var row: Dictionary = rows[index]
+		var line := HBoxContainer.new()
+		line.name = "SkillPassiveStatus%d" % index
+		var pick := OptionButton.new()
+		pick.name = &"SkillPassiveStatusId"
+		pick.custom_minimum_size.x = 220
+		for choice: String in _effect_choices:
+			pick.add_item(String(_effect_catalog[choice].get("name", choice)) + "（" + choice + "）")
+			pick.set_item_metadata(pick.item_count - 1, choice)
+			if choice == String(row.get("id", "")):
+				pick.select(pick.item_count - 1)
+		pick.item_selected.connect(func(at: int):
+			row["id"] = String(pick.get_item_metadata(at))
+			edited.emit()
+			_status())
+		line.add_child(pick)
+		var count_label := Label.new()
+		count_label.text = "重ね数"
+		line.add_child(count_label)
+		var count := SpinBox.new()
+		count.name = &"SkillPassiveStatusStacks"
+		count.min_value = 1
+		count.max_value = Skill.PASSIVE_STACKS_MAX
+		count.step = 1
+		count.value = int(row.get("stacks", 1))
+		count.value_changed.connect(func(value: float):
+			if int(value) == 1:
+				row.erase("stacks")
+			else:
+				row["stacks"] = int(value)
+			edited.emit()
+			_status())
+		line.add_child(count)
+		var remove := Button.new()
+		remove.name = &"SkillPassiveStatusRemove"
+		remove.text = "削除"
+		remove.pressed.connect(func():
+			rows.erase(row)
+			if rows.is_empty():
+				skill.erase("statuses")
+			_passive_rows_changed(skill, id))
+		line.add_child(remove)
+		box.add_child(line)
+	var add := Button.new()
+	add.name = &"SkillPassiveStatusAdd"
+	add.text = "＋ 常にかかる状態を足す"
+	add.disabled = rows.size() >= Skill.PASSIVE_STATUS_LIMIT or _effect_choices.is_empty()
+	if _effect_choices.is_empty():
+		add.tooltip_text = "続く時間を持つ状態がこの作品にありません。状態の画面で作ってください。"
+	elif add.disabled:
+		add.tooltip_text = "常にかかる状態は%d件までです。" % Skill.PASSIVE_STATUS_LIMIT
+	add.pressed.connect(func():
+		var used := {}
+		for row: Dictionary in skill.get("statuses", []):
+			used[String(row.get("id", ""))] = true
+		var choice: String = _effect_choices[0]
+		for candidate: String in _effect_choices:
+			if not used.has(candidate):
+				choice = candidate
+				break
+		var list: Array = skill.get_or_add("statuses", [])
+		list.append({"id": choice})
+		_passive_rows_changed(skill, id))
+	box.add_child(add)
+	_settings.add_child(box)
+
+
+func _passive_rows_changed(skill: Dictionary, id: String) -> void:
+	# 状態が無くなったら合図が1件以上要る（無ければ例の1件を足して、保存できる形を保つ）。
+	if not skill.has("statuses") and (skill.get("hooks", []) as Array).is_empty():
+		skill["hooks"] = _new_passive_skill("").hooks
+	edited.emit()
+	_show_skill.call_deferred(id)
 
 
 # 新方式の戦闘の欄（#1581）は、新方式の作品か、技にもう欄が書いてあるときだけ出す

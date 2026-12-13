@@ -231,6 +231,14 @@
       "stack": "refresh",
       "max_stacks": 1,
       "duration_sec": 120
+    },
+    "b04_last_stand": {
+      "name": "踏みとどまる",
+      "color": "#e8e1c4",
+      "stack": "add",
+      "max_stacks": 1,
+      "duration_sec": 1,
+      "endure": true
     }
   },
   "battle_skills": {
@@ -323,6 +331,23 @@
         {
           "on": "攻撃を受けた",
           "lua": "exp_add(hook_unit(), hook_amount() * 0.5)"
+        }
+      ]
+    },
+    "b04_true_form": {
+      "name": "踏みとどまる真の姿",
+      "kind": "passive",
+      "description": "常に効く技の見本。1回だけ倒れずに体力1で踏みとどまり、そのとき戦闘のイベント「真の姿」を呼ぶ（変身などはイベントの側で書く）。",
+      "statuses": [
+        {
+          "id": "b04_last_stand"
+        }
+      ],
+      "hooks": [
+        {
+          "on": "踏みとどまった",
+          "times": 1,
+          "lua": "battle_event(\"真の姿\")"
         }
       ]
     }
