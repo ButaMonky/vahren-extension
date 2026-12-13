@@ -12,6 +12,7 @@ func _disabled(menu: PopupMenu, label: String) -> bool:
 
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
+	root.gui_embed_subwindows = true
 	root.size = Vector2i(1920, 1080)
 	await _settle()
 	var board := Board.new()
@@ -40,7 +41,25 @@ func _run() -> void:
 		line.fit_view()
 		scroll.scroll_vertical = 64
 		await _settle()
-		_check(_disabled(select, "フレーム範囲選択を解除") and _disabled(move, "選択開始フレームに移動"), "未選択時の無効状態")
+		_check(_disabled(select, "フレーム範囲選択を解除") and not _disabled(move, "選択開始フレームに移動") and not _disabled(move, "選択終了フレームに移動"), "未選択時も移動可能")
+		if path and extent.x == 1920:
+			(bar.get_child(1) as MenuButton).show_popup()
+			await _settle()
+			edit.set_focused_item(_index(edit, "移動"))
+			var key := InputEventKey.new()
+			key.keycode = KEY_RIGHT
+			key.pressed = true
+			root.push_input(key, true)
+			await create_timer(0.35).timeout
+			await _settle()
+			_check(move.visible, "移動メニューを開く")
+			root.get_texture().get_image().save_png(path.get_basename() + "-move.png")
+			edit.hide()
+			await _settle()
+		_choose(move, "選択終了フレームに移動")
+		_check(is_equal_approx(board.time, 479.0 / 60) and r.anchor < 0, "未選択時は場面末尾")
+		_choose(move, "選択開始フレームに移動")
+		_check(board.time == 0.0 and r.anchor < 0, "未選択時は先頭")
 		board.seek(2.0)
 		_choose(select, "現在のフレームを選択開始フレームにする")
 		_check(r.anchor == 479 and r.current == 120, "開始から最終コマ")
@@ -74,7 +93,7 @@ func _run() -> void:
 		_check(_disabled(zoom, "レイヤーの縦幅を小さく"), "下限")
 		_choose(zoom, "レイヤーの縦幅を大きく")
 		_choose(select, "フレーム範囲選択を解除")
-		_check(r.anchor == -1 and _disabled(move, "選択終了フレームに移動"), "解除後の無効状態")
+		_check(r.anchor == -1 and not _disabled(move, "選択終了フレームに移動") and _disabled(select, "フレーム範囲選択を解除"), "解除後も移動は有効")
 		_choose(select, "現在のフレームを選択終了フレームにする")
 		_check(r.anchor == 0 and r.current == 300, "終点を先に選択")
 		board.seek(6.0)
@@ -103,6 +122,28 @@ func _run() -> void:
 		_choose(select, "フレーム範囲選択を解除")
 		await _settle()
 		_check(board.shot == before and board.get_edit_history().position == history, "作品と履歴を維持")
+	board.edit_shot({"duration": 10001.0 / 60, "layer_order": "free", "tracks": []})
+	await _settle()
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		await _settle()
+		line.set_scale_level(27)
+		board.seek(5000.0 / 60)
+		_choose(select, "現在のフレームを選択開始フレームにする")
+		var steps := {"A": 5, "B": 60, "C": 1800, "D": 3600}
+		for slot: String in steps:
+			_choose(move, "カスタムフレーム次移動" + slot)
+			_check(roundi(board.time * 60) == 5000 + steps[slot] and line.pixel(board.time) < line.size.x, "次 " + slot)
+			_choose(move, "カスタムフレーム前移動" + slot)
+			_check(roundi(board.time * 60) == 5000 and line.pixel(board.time) >= line.LABELS, "前 " + slot)
+		_check(r.endpoint(line, true) == 5000 and r.endpoint(line, false) == 10000, "範囲を変えない")
+		board.seek(0.0)
+		_choose(move, "カスタムフレーム前移動A")
+		_check(board.time == 0.0, "先頭で止まる")
+		board.seek(9999.0 / 60)
+		_choose(move, "カスタムフレーム次移動B")
+		_check(roundi(board.time * 60) == 10000, "最終フレームで止まる")
+		_choose(select, "フレーム範囲選択を解除")
 	board.free()
 	print("レイヤー表示メニュー 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
