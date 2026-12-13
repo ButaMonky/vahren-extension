@@ -67,7 +67,11 @@ func _run() -> void:
 		var edit := (bar.get_child(1) as MenuButton).get_popup()
 		_choose(edit.get_node(edit.get_item_submenu(0)), "指定時間に移動")
 		await _settle()
-		_check(board.find_child("StorySeekField", true, false).has_focus(), "移動先入力を表示してフォーカス")
+		var dialog := root.find_child("StorySeekDialog", true, false) as Window
+		_check(dialog.visible and dialog.seconds.has_focus(), "移動窓の秒数欄にフォーカス")
+		dialog.close_requested.emit()
+		await _settle()
+		_check(board.time == 1.0 and board._timeline_area.size.y == height, "キャンセル後も時刻と表示領域を維持")
 		board.free()
 	print("共通メニュー 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))

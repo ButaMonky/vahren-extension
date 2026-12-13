@@ -20,9 +20,13 @@ func _ruler(board: Control) -> PopupMenu:
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.gui_embed_subwindows = true
+	var fit := root.get_node("ScreenFit")
+	if root.size_changed.is_connected(fit.fit):
+		root.size_changed.disconnect(fit.fit)
 	var path := OS.get_environment("VAHREN_BAND_CAPTURE")
 	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
 		root.size = extent
+		root.content_scale_size = extent
 		await _settle()
 		var board := Board.new()
 		root.add_child(board)
@@ -84,7 +88,54 @@ func _run() -> void:
 		_choose(menu, "指定時間に移動")
 		menu.hide()
 		await _settle()
-		_check(board.find_child("StorySeekField", true, false).has_focus(), "移動欄にフォーカス")
+		var dialog := root.find_child("StorySeekDialog", true, false) as Window
+		_check(dialog.visible and dialog.exclusive and dialog.seconds.has_focus(), "移動窓にフォーカス")
+		_check(dialog.seconds.text == "1" and dialog.frames.text == "60", "現在位置から0起点")
+		dialog.seconds.text = "2"
+		dialog.seconds.text_changed.emit("2")
+		_check(dialog.frames.text == "120" and board.time == 1.0, "秒からコマへ、確定前は移動しない")
+		dialog.seconds.text = "0.029"
+		dialog.seconds.text_changed.emit("0.029")
+		_check(dialog.frames.text == "1", "秒の端数を切り捨て")
+		dialog.frames.text = "90"
+		dialog.frames.text_changed.emit("90")
+		await _settle()
+		_check(dialog.seconds.text == "1.5", "コマから秒へ")
+		var img := root.get_texture().get_image()
+		if path:
+			img.save_png(path.get_basename() + ("-seek.png" if extent.x == 1920 else "-seek-small.png"))
+		var origin := Vector2i(line.global_position.round()) + Vector2i(int(line.LABELS) + 200, int(line._scroll_y() + line.HEADER) - 1)
+		for step in 10:
+			var x := origin.x + step * 10
+			var y := origin.y - (16 if step == 0 else 8)
+			_check(absf(img.get_pixel(x, y).r - 88.0/255) < 0.01 and absf(img.get_pixel(x, y+1).r - 144.0/255) < 0.01, "主目盛り16px・小目盛り8px %d" % step)
+		dialog.ok.pressed.emit()
+		await _settle()
+		_check(board.time == 1.5 and board.get_edit_history().position == history, "履歴を変えずに移動")
+		line.ruler_frames = true
+		menu = await _ruler(board)
+		_choose(menu, "指定時間に移動")
+		menu.hide()
+		await _settle()
+		dialog = root.find_child("StorySeekDialog", true, false)
+		_check(dialog.frames.text == "90" and line._ruler_label(1.5) == "91", "表示番号と入力を区別")
+		dialog.frames.text = "60"
+		dialog.frames.text_changed.emit("60")
+		dialog.frames.text_submitted.emit("60")
+		await _settle()
+		_check(board.time == 1.0 and not is_instance_valid(dialog), "Enterで確定")
+		for n in [-2, 6000, 0]:
+			board._focus_seek()
+			await _settle()
+			dialog = root.find_child("StorySeekDialog", true, false)
+			dialog.frames.text = str(n)
+			dialog.frames.text_changed.emit(str(n))
+			dialog.ok.pressed.emit()
+			await _settle()
+			var expected := 60 if n < 0 else mini(n, 2399)
+			_check(roundi(board.time * line.FPS) == expected and line.pixel(board.time) >= line.LABELS and line.pixel(board.time) < line.size.x, "負数は維持・末尾と先頭に移動 %d" % n)
+		board.seek(1.0)
+		line.ruler_frames = false
 		menu = await _ruler(board)
 		_choose(menu, "フレームをマーク")
 		menu.hide()
