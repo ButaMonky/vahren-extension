@@ -39,6 +39,7 @@ void BattleNative::_bind_methods() {
 			&BattleNative::set_unit_type_classic_gun_delay);
 	ClassDB::bind_method(D_METHOD("get_classic_shots"), &BattleNative::get_classic_shots);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_looks"), &BattleNative::get_classic_shot_looks);
+	ClassDB::bind_method(D_METHOD("get_classic_shot_ids"), &BattleNative::get_classic_shot_ids);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_rays"), &BattleNative::get_classic_shot_rays);
 	ClassDB::bind_method(D_METHOD("add_classic_lua_graph", "key", "parts", "links"), &BattleNative::add_classic_lua_graph);
 	ClassDB::bind_method(D_METHOD("fire_classic_part", "part", "owner", "target", "at_unit"), &BattleNative::fire_classic_part);
@@ -2067,6 +2068,17 @@ PackedFloat32Array BattleNative::get_classic_shots() const {
 		if (s.done || s.wait > 0) continue;
 		const float row[8] = {(float)s.part, s.pos.x / 32.0f, s.pos.y / 32.0f, s.dir.x, s.dir.y, s.w, s.h, (float)s.owner};
 		for (float v : row) result.push_back(v);
+	}
+	return result;
+}
+
+// 原作式の弾の番号（#1883）。get_classic_shots と同じ順。弾が作られた順の番号で、同じ弾なら刻みが進んでも変わらない。
+// 表示が前の刻みの弾と今の弾を突き合わせるのに使う（位置で探すより軽い）。
+PackedInt32Array BattleNative::get_classic_shot_ids() const {
+	PackedInt32Array result;
+	for (const vx::ClassicShot &s : battle.classic_shots()) {
+		if (s.done || s.wait > 0) continue;
+		result.push_back(s.id);
 	}
 	return result;
 }

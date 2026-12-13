@@ -21,6 +21,11 @@ const SHAKE_SECONDS := 0.3    # 揺れが収まるまで（仮）
 const FLASH_SECONDS := 0.25   # 当たった所の光が消えるまで（仮。flash の数の意味は未確認）
 const MATCH_TILES := 1.5      # 前の刻みの弾と同じ弾とみなす距離（マス）の基本
 const MATCH_PX_PER_FRAME := 24.0   # 1コマにこれだけ進んでも同じ弾とみなす（px、仮）
+# 突き合わせを軽くする（#1883）。予想の位置からこれ以内（マス）の前の弾があれば、それに決めて探すのをやめる。
+# 弾の順は変わらないので、いちばん手前でほぼ同じ所にいる前の弾が相手。
+const MATCH_EXACT_TILES := 0.05
+# 1つの弾について調べる前の弾の数の上限。同じ撃ち手・同じ部品の弾が多いとき、全部調べると弾の数の2乗で重くなる。
+const MATCH_LOOKAHEAD := 64
 
 static var _textures := {}    # 絵のパス → Texture2D（読めなかったら null）
 
@@ -225,13 +230,26 @@ class Tracker:
 	# 今の弾（get_classic_shots と同じ順）：{"key": 部品と撃ち手, "pos": マス, "size": 幅・高さ px, "age": 秒,
 	#   "heading": 進んだ向き（マス）, "velocity": 前の刻みからの速さ（マス/秒。次の刻みの見当に使う）}
 	var shots: Array[Dictionary] = []
+	var _ids := PackedInt32Array()      # 番号で突き合わせたときの弾の番号（#1883）
+	var _raw := PackedFloat32Array()    # そのときの get_classic_shots
+	var _age := PackedFloat32Array()    # そのときの弾の年（秒）
+	var _heading := PackedVector2Array()   # そのときの進んだ向き
+	var _by_id := false                 # 前の刻みを番号で突き合わせたか
 
 	func reset() -> void:
 		shots.clear()
+		_ids = PackedInt32Array()
+		_raw = PackedFloat32Array()
+		_by_id = false
 
 	# raw は get_classic_shots。elapsed は前に呼んでからの秒。
 	# 戻り値：{"spawned": [今の並びの番号…], "vanished": [{"part", "owner", "pos"(マス), "size"(px), "index"(前の並びの番号)}…]}
-	func update(raw: PackedFloat32Array, elapsed: float) -> Dictionary:
+	# ids（get_classic_shot_ids、#1883）を渡すと、位置で探さず弾の番号で突き合わせる（軽い）。
+	func update(raw: PackedFloat32Array, elapsed: float, ids := PackedInt32Array()) -> Dictionary:
+		if ids.size() * SHOT_STRIDE == raw.size() and (ids.size() > 0 or _by_id or shots.is_empty()):
+			return _update_by_id(raw, elapsed, ids)
+		_ids = PackedInt32Array()
+		_by_id = false
 		var spawned: Array[int] = []
 		var vanished: Array[Dictionary] = []
 		var limit := MATCH_TILES + maxf(0.0, elapsed) * ORIGINAL_FPS * MATCH_PX_PER_FRAME / 32.0
@@ -253,13 +271,15 @@ class Tracker:
 			# まだ突き合わせていない前の弾のうち、進み方から見ていちばん近いもの（順は変わらないので、それより前は消えた弾）
 			var best := -1
 			var best_distance := limit
-			for j in range(c, olds.size()):
+			for j in range(c, mini(olds.size(), c + MATCH_LOOKAHEAD)):
 				var old: Dictionary = shots[olds[j]]
 				var guess: Vector2 = old.pos + old.velocity * elapsed
 				var distance := guess.distance_to(pos)
 				if distance < best_distance or (best < 0 and distance <= best_distance):
 					best = j
 					best_distance = distance
+					if distance <= MATCH_EXACT_TILES:
+						break
 			if best >= 0:
 				for j in range(c, best):
 					vanished.append(_gone(key, olds[j]))
@@ -278,6 +298,57 @@ class Tracker:
 				vanished.append(_gone(key, olds[j]))
 		shots = next
 		return {"spawned": spawned, "vanished": vanished}
+
+	# 弾の番号で突き合わせる（#1883）。前の刻みに同じ番号があれば同じ弾。
+	# 弾ごとの辞書を作ると弾が多いとき重いので、年と向きは並びに持つ（shots は空のまま。age_of・heading_of で読む）。
+	func _update_by_id(raw: PackedFloat32Array, elapsed: float, ids: PackedInt32Array) -> Dictionary:
+		var spawned: Array[int] = []
+		var vanished: Array[Dictionary] = []
+		var old_index := {}
+		for i in _ids.size():
+			old_index[_ids[i]] = i
+		var used := PackedByteArray()
+		used.resize(_ids.size())
+		var n := ids.size()
+		var age := PackedFloat32Array()
+		age.resize(n)
+		var heading := PackedVector2Array()
+		heading.resize(n)
+		for i in n:
+			var k := i * SHOT_STRIDE
+			var j: int = old_index.get(ids[i], -1)
+			if j >= 0:
+				used[j] = 1
+				var o := j * SHOT_STRIDE
+				var moved := Vector2(raw[k + 1] - _raw[o + 1], raw[k + 2] - _raw[o + 2])
+				age[i] = _age[j] + elapsed
+				heading[i] = moved if moved.length_squared() > 1e-8 else _heading[j]
+			else:
+				spawned.append(i)
+				heading[i] = Vector2(raw[k + 3], raw[k + 4])
+		for j in _ids.size():
+			if used[j] == 0:
+				var o := j * SHOT_STRIDE
+				vanished.append({"part": int(_raw[o]), "owner": int(_raw[o + 7]), "pos": Vector2(_raw[o + 1], _raw[o + 2]),
+					"size": Vector2(_raw[o + 5], _raw[o + 6]), "index": j})
+		shots.clear()
+		_raw = raw
+		_age = age
+		_heading = heading
+		_ids = ids
+		_by_id = true
+		return {"spawned": spawned, "vanished": vanished}
+
+	# 並びの i 番目の弾の年（秒）と進んだ向き。番号で突き合わせたときも位置で突き合わせたときも読める。
+	func age_of(i: int) -> float:
+		if _by_id:
+			return _age[i] if i < _age.size() else 0.0
+		return float(shots[i].age) if i < shots.size() else 0.0
+
+	func heading_of(i: int, fallback := Vector2.ZERO) -> Vector2:
+		if _by_id:
+			return _heading[i] if i < _heading.size() else fallback
+		return shots[i].heading if i < shots.size() else fallback
 
 	func _gone(key: Vector2i, index: int) -> Dictionary:
 		var old: Dictionary = shots[index]

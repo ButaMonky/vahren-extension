@@ -417,7 +417,8 @@ class ClassicShotLayer extends Node2D:
 			flashes.clear()
 			shakes.clear()
 		var elapsed := 0.0 if quiet else float(tick - _last_tick) / rate
-		var change := tracker.update(next, elapsed)
+		var ids: PackedInt32Array = sim.native.get_classic_shot_ids() if sim.native.has_method(&"get_classic_shot_ids") else PackedInt32Array()
+		var change := tracker.update(next, elapsed, ids)
 		_last_tick = tick
 		now = float(tick) / rate
 		if not quiet:
@@ -499,12 +500,12 @@ class ClassicShotLayer extends Node2D:
 			var base := foot - Vector2(0.0, 0.0 if look.ground else BASE_LIFT)
 			var center := base + ClassicLooks.lift(z, movetype, drop_degree)
 			var heading := Vector2(shots[k + 3], shots[k + 4])
-			if look.wave_face and i < tracker.shots.size():
-				heading = tracker.shots[i].heading
+			if look.wave_face:
+				heading = tracker.heading_of(i, heading)
 			var screen_heading := _screen_heading(shots[k + 1], shots[k + 2], foot_height[1], heading)
 			if movetype == ClassicLooks.MOVETYPE_DROP and z > 0.0:
 				screen_heading = ClassicLooks.fall_heading(drop_degree)
-			var age: float = tracker.shots[i].age if i < tracker.shots.size() else 0.0
+			var age: float = tracker.age_of(i)
 			var color := Color(look.color, alpha)
 			var tex := ClassicLooks.texture(look.image)
 			if tex != null:
