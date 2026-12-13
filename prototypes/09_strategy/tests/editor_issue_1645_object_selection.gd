@@ -85,7 +85,7 @@ func _run() -> void:
 		_check(before == board.shot and history == board.get_edit_history().position, "作品と履歴を維持")
 	board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": [lock]})
 	await _settle()
-	_check(board.selected == -1 and line.rows[0].members.is_empty() and line.rows[1].members == [0], "鍵付き先頭でも別場面の段に更新")
+	_check(board.selected == -1 and line.rows.at(0).members.is_empty() and line.rows.at(1).members == [0], "鍵付き先頭でも別場面の段に更新")
 	multi.about_to_popup.emit()
 	_check(multi.is_item_disabled(0) and multi.is_item_disabled(3), "鍵付きのみでは選択不可")
 	board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": [_track("solo", 1, 2, 3)]})

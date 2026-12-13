@@ -32,7 +32,7 @@ static func _neighbor(board: Control, mode: Mode) -> int:
 	var source: int = board.selected
 	if source < 0 or source >= line._band_slots.size():
 		return -1
-	var row: Dictionary = line.rows[line._band_slots[source]]
+	var row: Dictionary = line.rows.at(line._band_slots[source])
 	var tracks: Array = board.shot.tracks
 	var origin: float = tracks[source].start
 	var direction := 1 if mode == Mode.LATER else -1
@@ -78,7 +78,7 @@ static func apply(board: Control, mode: Mode) -> bool:
 	var cycle := mode in [Mode.NEXT, Mode.PREVIOUS]
 	var matches: Array[int] = []
 	# 展開したキー行を飛ばし、作品内の配列順にかかわらず画面の段順で辿る。
-	for row: Dictionary in line.rows:
+	for row: Dictionary in line.rows.occupied():
 		for index: int in row.members:
 			var track: Dictionary = board.shot.tracks[index]
 			if not track.get("locked", false) and _matches(track, frame, line.FPS, mode):

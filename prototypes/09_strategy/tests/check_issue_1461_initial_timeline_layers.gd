@@ -29,7 +29,7 @@ func _run() -> void:
 	var line: Board.Timeline = board._timeline
 	var initial := line.visible_capacity()
 	_check(board.shot.tracks.is_empty(), "空の段を開いても作品に帯を作らない")
-	if _check(line.rows.size() == initial and initial < 100 and int(line.rows[0].layer) == 1,
+	if _check(line.rows.size() == initial and initial < 100 and int(line.rows.at(0).layer) == 1,
 		"新しいタイムラインは表示領域の段だけ並ぶ"):
 		await _exercise_last_row(board, line, editor.doc, path)
 	editor.queue_free()

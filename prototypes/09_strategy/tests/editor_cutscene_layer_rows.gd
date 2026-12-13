@@ -35,8 +35,8 @@ func run() -> void:
 	var split: VSplitContainer = board.find_child("StoryTimelineSplit", true, false)
 	split.split_offset = -270
 	await process_frame
-	check(timeline.rows.size() >= 6 and timeline.rows.slice(0, 4).all(func(r: Dictionary) -> bool: return r.members.size() == 1)
-		and timeline.rows.slice(4).all(func(r: Dictionary) -> bool: return r.members.is_empty()), "古い演出は1本ずつ別の段、下に空いた段")
+	check(timeline.rows.size() >= 6 and range(4).map(timeline.rows.at).all(func(r: Dictionary) -> bool: return r.members.size() == 1)
+		and range(4, timeline.rows.size()).map(timeline.rows.at).all(func(r: Dictionary) -> bool: return r.members.is_empty()), "古い演出は1本ずつ別の段、下に空いた段")
 	await capture("closed")
 	choose_layer(timeline, "letter", "設定項目を開く")
 	choose_layer(timeline, "bell", "設定項目を開く")
@@ -116,7 +116,7 @@ func band(id: String, kind: String, source: String) -> Dictionary:
 
 func row(timeline: Control, id: String, prop := "") -> int:
 	for index in timeline.rows.size():
-		var item: Dictionary = timeline.rows[index]
+		var item: Dictionary = timeline.rows.at(index)
 		if int(item.track) >= 0 and timeline.workbench.shot.tracks[item.track].id == id and item.prop == prop:
 			return index
 	return -1
