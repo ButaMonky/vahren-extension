@@ -16,6 +16,7 @@ var back: Button
 var forward: Button
 var range_start: Button
 var range_end: Button
+var volume := preload("cutscene_preview_volume.gd").new()
 var lens := preload("cutscene_preview_lens.gd").new()
 
 
@@ -54,7 +55,7 @@ func setup(editor: Control) -> void:
 	range_start.name = &"StoryRangeStart"
 	range_end = _key("▶Ⅰ", "範囲選択の終了フレームに設定", _endpoint.bind(false))
 	range_end.name = &"StoryRangeEnd"
-	_key("♪", "音量", Callable())
+	volume.setup(editor, _key("♪", "音量", Callable()))
 	lens.setup(editor, _key("⊕", "拡大表示", Callable()))
 	back.disabled = true
 	forward.disabled = true

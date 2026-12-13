@@ -46,6 +46,8 @@ var _textures := {}
 var _frame_timings: Dictionary = {}
 var _rigs := {}
 var _sounds := {}
+# 編集窓だけが変更する試聴用の倍率。作品のミックスと出力バスは共有しない。
+var monitor_gain := 1.0
 var _playing := {}
 var _audio_origins := {}
 var _camera_overview: Variant = null
@@ -3129,7 +3131,7 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 		var gain := float(frame.pose.volume) * (float(mix.get(group, 100.0)) / 100.0)
 		if group == "music" and attenuate_music:
 			gain *= duck
-		player.volume_db = linear_to_db(maxf(0.0001, gain))
+		player.volume_linear = maxf(0.0001, gain) * monitor_gain
 		if rewind or source_jumped or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
 			player.play(offset)
 	for id in _playing.keys():
