@@ -46,6 +46,7 @@ func setup(editor: Control) -> void:
 		"時間制御メニューの設定": _curve_settings,
 		"オブジェクトを左側に詰める": Alignment.ripple.bind(board, false),
 		"オブジェクトを切り取りして詰める": Alignment.ripple.bind(board, true),
+		RangeCut.EXTRACT: RangeCut.extract.bind(board),
 		"オブジェクトの長さを変更": LengthDialog.show_for.bind(board, self),
 		ANCHOR_LOCK: board._toggle_anchor_lock,
 		"オブジェクトを切り取り": board._remove_bands.bind(true), "オブジェクトをコピー": board._copy_bands,
@@ -153,6 +154,8 @@ func _available(command: String) -> bool:
 		return false
 	if command == ANCHOR_LOCK or SWITCHES.has(command):
 		return board._has_preview_anchor(board._current().get("kind", ""))
+	if command == RangeCut.EXTRACT:
+		return RangeCut.available(board) and not board._command_band_ids(false).is_empty()
 	if RangeCut.COMMANDS.has(command):
 		return RangeCut.available(board)
 	if Alignment.COMMANDS.has(command):
