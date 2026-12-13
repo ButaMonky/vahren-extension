@@ -440,6 +440,7 @@ class Timeline extends Control:
 	var rows := LayerRows.new()
 	var _base_rows := 0
 	var _band_slots: Array[int] = []
+	var _bands_end := 0.0
 	var _expanded := {}
 	var _hover_point := Vector2.INF
 	var _hover_index := -1
@@ -685,13 +686,17 @@ class Timeline extends Control:
 			if _order_drag:
 				named = workbench._reordered_layer(named, _order_source, _order_target)
 			last_layer = maxi(last_layer, named)
+		# 手動尺や目印は背景を延ばさない。透明な帯も含め、行更新時に一度だけ集計する。
+		var last_end := 0.0
 		for index in track_layers.size():
+			last_end = maxf(last_end, tracks[index].end)
 			var layer := track_layers[index]
 			if _order_drag:
 				layer = workbench._reordered_layer(layer, _order_source, _order_target)
 			var members: Array[int] = members_by_layer.get_or_add(layer, [] as Array[int])
 			members.append(index)
 			last_layer = maxi(last_layer, layer)
+		_bands_end = ceili(last_end * FPS - 0.000001) / float(FPS)
 		var used := members_by_layer.keys()
 		used.sort()
 		for layer: int in used:
@@ -1961,6 +1966,7 @@ class Timeline extends Control:
 	func _draw_bands(font: Font) -> void:
 		_hover_index = _hover_at(_hover_point + Vector2(0, _scroll_y()))
 		var tracks_by_id := {}
+		var boundary := maxf(LABELS, roundf(pixel(_bands_end)))
 		var tracks: Array = workbench.shot.tracks
 		var visible := _visible_rows(rows.size())
 		for slot in range(visible.x, visible.y):
@@ -1974,7 +1980,6 @@ class Timeline extends Control:
 			var source: int = workbench._reordered_layer(item.layer, _order_target, _order_source) if _order_drag else item.layer
 			var hidden: bool = not members.is_empty() or workbench._empty_hidden.has(source)
 			draw_rect(Rect2(0, top, size.x, row_height - 1), shade)
-			var boundary := maxf(LABELS, roundf(pixel(workbench.shot.duration)))
 			if not active and boundary < size.x:
 				draw_rect(Rect2(boundary, top, size.x - boundary, row_height - 1), Color("#343434"))
 			if Layers.reserved(workbench.shot, source):
