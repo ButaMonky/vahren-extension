@@ -1158,6 +1158,20 @@ func _pull() -> void:
 	squad_goal = native.get_squad_goals()
 
 
+# ギミックの開始条件の読み取り（#1762 段階Q5、LUA-QUERY-FUNCTIONS §7）。読むだけで、乱数は渡さない。
+#   人材（find_persons・person_get・person_units）・残り秒・ユニットの体力・生死・陣営・距離。知らない名前は nil。
+func battle_query_read(what: Variant, unit_value: Variant, extra: Variant) -> Variant:
+	var name := String(what)
+	match name:
+		"person_filter", "person_sort", "person_get", "person_warn", "person_units", "battle_time_left":
+			return _person_query_read(name, extra)
+		"unit_hp", "unit_max_hp", "unit_alive", "unit_side", "unit_distance", "unit_distance_to":
+			if not Growth.is_number(unit_value) or int(unit_value) < 0 or int(unit_value) >= n:
+				return false if name == "unit_alive" else null
+			return _unit_read(name, int(unit_value), extra)
+	return null
+
+
 # 部隊長が昇格しても、出撃時に先頭だった本人を判定する。
 func battle_person_state(id: String) -> String:
 	var state := "absent"
