@@ -6,7 +6,7 @@ const CutEditor := preload("res://scripts/strategy/cutscene_editor.gd")
 const Player := preload("res://scripts/strategy/scenario_event_view.gd")
 const MID := 3.5
 const LAST := 5.5
-const MARKER_ROW := 39.0
+const MARKER_ROW := 23.0
 const FRAME_SIZE := Vector2i(1920, 1080)
 
 
@@ -113,6 +113,7 @@ func _edit_markers(work: Control) -> bool:
 
 func _check_mouse(work: Control) -> void:
 	var timeline: Control = work._timeline
+	var original: float = work.time
 	var edits := [0]
 	var count_edit := func(): edits[0] += 1
 	work.edited.connect(count_edit)
@@ -121,8 +122,8 @@ func _check_mouse(work: Control) -> void:
 	motion.position = Vector2(timeline.pixel(MID), MARKER_ROW)
 	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
 	timeline._gui_input(motion)
-	_check(_marker_time(work.shot, "灯り") == 3.0 and edits[0] == 0 and _at_time(work, MID, "灯りがともる"),
-		"目印をドラッグ中は下見だけが移動し、台本は未確定になる")
+	_check(_marker_time(work.shot, "灯り") == 3.0 and edits[0] == 0 and work.time == original and is_equal_approx(timeline._marker_preview, MID),
+		"目印をドラッグ中はマークだけが移動し、台本は未確定になる")
 	_mouse_button(timeline, MID, MARKER_ROW, false)
 	_check(is_equal_approx(_marker_time(work.shot, "灯り"), MID) and edits[0] == 1,
 		"目印を離した位置で一度だけ台本に移動を記録する")
@@ -205,16 +206,25 @@ func _check_preview(work: Control) -> void:
 	var sound := _wave_pixel(image, timeline, 3.25)
 	var silent := _wave_pixel(image, timeline, 2.0)
 	var cursor := _wave_pixel(image, timeline, MID)
-	_check(sound.g > silent.g + 0.1 and cursor.r > 0.85 and cursor.r > cursor.g + 0.12,
-		"波形が音の時刻を保ち、目印の再生線が同じ位置を通る")
+	# 同じ位置の波形を背景に、実機のフレーム幅カーソルの合成色を確認する。
+	work.seek(1.5)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var base := _wave_pixel(timeline.get_viewport().get_texture().get_image(), timeline, MID)
+	work.seek(MID)
+	var expected := base.blend(Color("#c8303080"))
+	print("波形 ", sound, " 無音 ", silent, " 再生線 ", cursor, " 背景 ", base, " 期待 ", expected)
+	_check(sound.g > silent.g + 0.1, "音の区間に波形がある")
+	_check(absf(cursor.r - expected.r) < 0.01 and absf(cursor.g - expected.g) < 0.01 and absf(cursor.b - expected.b) < 0.01 and base.g > cursor.g + 0.1,
+		"目印と同じ位置に実機の幅広カーソルを合成")
 	var capture := OS.get_environment("VAHREN_CUTSCENE_MARKERS_CAPTURE")
 	if not capture.is_empty():
 		_check(image.save_png(capture) == OK, "目印と波形を含むタイムラインを記録する")
 
 
 func _wave_pixel(image: Image, timeline: Control, at: float) -> Color:
-	var local := Vector2(timeline.pixel(at), float(CutEditor.Timeline.HEADER) + 6.0)
-	return image.get_pixelv(Vector2i(timeline.get_global_transform() * local))
+	var local := Vector2(timeline.pixel(at), timeline.HEADER + timeline.BAND_TOP + timeline.band_height * 0.5 - 5.0)
+	return image.get_pixelv(Vector2i((timeline.get_global_transform() * local).round()))
 
 
 func _check_save_and_play(map: Control, folder: String) -> void:

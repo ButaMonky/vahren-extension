@@ -373,6 +373,7 @@ class Timeline extends Control:
 	var _key_range_start := -1.0
 	var _key_range_end := -1.0
 	var _marker_drag_start := 0.0
+	var _marker_preview := 0.0
 	var _marker_drag_x := 0.0
 	var _marker_drag_view := {}
 	var select_group_on_click := true
@@ -1167,7 +1168,7 @@ class Timeline extends Control:
 			if point.x < LABELS:
 				preload("cutscene_scene_heading.gd").open(workbench)
 			else:
-				preload("cutscene_ruler_menu.gd").open(self, point.x)
+				preload("cutscene_ruler_menu.gd").open(self, point.x, _marker_at(point.x) if point.y - _scroll_y() >= MARKER_TOP else -1)
 			return true
 		var row := _row_data(point)
 		if row.is_empty() or not String(row.prop).is_empty():
@@ -1349,6 +1350,7 @@ class Timeline extends Control:
 				marker_drag = -1
 				workbench._move_marker(index, _marker_drag_time(event.position.x), _marker_drag_view)
 				_marker_drag_view = {}
+				queue_redraw()
 				accept_event()
 				return
 			if not event.pressed and _key_range_start >= 0.0:
@@ -1362,7 +1364,7 @@ class Timeline extends Control:
 			if event.pressed:
 				grab_focus()
 				var head_y: float = event.position.y - _scroll_y()
-				if event.position.x >= LABELS and head_y >= MARKER_TOP and head_y < MARKER_BOTTOM and _start_marker_drag(event.position.x):
+				if event.position.x >= LABELS and head_y >= MARKER_TOP and head_y < MARKER_BOTTOM and _start_marker_drag(event.position.x, event.double_click):
 					accept_event()
 					return
 				if head_y < HEADER:
@@ -1415,7 +1417,10 @@ class Timeline extends Control:
 			queue_redraw()
 			accept_event()
 		elif event is InputEventMouseMotion and marker_drag >= 0:
-			workbench.seek(_marker_drag_time(event.position.x))
+			_marker_preview = _marker_drag_time(event.position.x)
+			if workbench._markers()[marker_drag].get("kind") == Clock.KIND_STOP:
+				workbench.seek(_marker_preview)
+			queue_redraw()
 			accept_event()
 		elif event is InputEventMouseMotion and dragging:
 			workbench.seek(_cursor_time(event, false))
@@ -1542,15 +1547,27 @@ class Timeline extends Control:
 		return found
 
 
-	func _start_marker_drag(x: float) -> bool:
-		marker_drag = _marker_at(x)
-		if marker_drag < 0:
+	func _start_marker_drag(x: float, double_click := false) -> bool:
+		var index := _marker_at(x)
+		if index < 0:
 			return false
+		if double_click:
+			preload("cutscene_mark_dialog.gd").open(workbench, 0.0, index)
+			return true
+		if workbench._markers()[index].get("locked", false):
+			return true
+		marker_drag = index
 		_marker_drag_x = x
 		_marker_drag_start = float(workbench._markers()[marker_drag].time)
 		_marker_drag_view = workbench._edit_view()
 		dragging = false
-		workbench._select_marker(marker_drag)
+		_marker_preview = _marker_drag_start
+		workbench.pause()
+		workbench._marker_index = index
+		workbench._refresh_markers()
+		if workbench._markers()[index].get("kind") == Clock.KIND_STOP:
+			workbench.seek(_marker_drag_start)
+		queue_redraw()
 		return true
 
 
@@ -1780,7 +1797,7 @@ class Timeline extends Control:
 				_draw_marker(font, markers[i], Color("#7cb7cb"), float(markers[i].time))
 		if selected >= 0 and selected < markers.size():
 			var marker: Dictionary = markers[selected]
-			var at: float = workbench.time if selected == marker_drag else float(marker.time)
+			var at: float = _marker_preview if selected == marker_drag else float(marker.time)
 			_draw_marker(font, marker, Color("#fee095"), at)
 
 
@@ -1797,10 +1814,13 @@ class Timeline extends Control:
 				center + Vector2(-6, 0), center + Vector2(0, -6),
 				center + Vector2(6, 0), center + Vector2(0, 6)]), ink)
 		else:
+			ink = Color("#68c868")
 			draw_line(Vector2(x, HEADER), Vector2(x, size.y), Color(ink, 0.24))
 			draw_colored_polygon(PackedVector2Array([
 				Vector2(x - 5, MARKER_TOP + 3), Vector2(x + 5, MARKER_TOP + 3),
 				Vector2(x, MARKER_TOP + 12)]), ink)
+		if marker.get("no_memo", false):
+			return
 		var left := x + 8.0 if x < size.x - 100.0 else maxf(LABELS, x - 96.0)
 		draw_string(font, Vector2(left, HEADER - 5), String(marker.name), HORIZONTAL_ALIGNMENT_LEFT,
 			minf(90.0, size.x - left), 13, ink)
@@ -2838,8 +2858,9 @@ func _refresh_markers() -> void:
 	_mark_panel.sync_rows()
 	var enabled := _marker_index >= 0 and _marker_index < markers.size()
 	_marker_name.editable = enabled
-	_marker_seconds.editable = enabled
-	_marker_frames.editable = enabled
+	var movable: bool = enabled and not markers[_marker_index].get("locked", false)
+	_marker_seconds.editable = movable
+	_marker_frames.editable = movable
 	_action_state(_marker_delete, "先に目印を選んでください。" if not enabled else "", "選んだ目印を削除します。")
 	# 入力範囲の更新で値が丸められても、別の編集として扱わない。
 	_marker_seconds.set_block_signals(true)
@@ -2895,18 +2916,53 @@ func _select_marker(index: int) -> void:
 	seek(float(markers[index].time))
 
 
+func _mark_current_frame() -> void:
+	if not shot.is_empty():
+		var frame := _timeline.frame_range._frame(_timeline, time)
+		preload("cutscene_mark_dialog.gd").open(self, frame / MARKER_FPS)
+
+
 func _add_marker() -> void:
-	_add_marker_at(time)
+	_add_marker_at(time, "目印 %d" % (_markers().size() + 1))
 
 
-func _add_marker_at(at: float) -> void:
+func _add_marker_at(at: float, memo: String) -> void:
 	var before := _edit_view()
 	pause()
 	var markers := _markers()
-	markers.append({"name": "目印 %d" % (markers.size() + 1), "time": at})
+	var marker := {"name": memo, "time": at}
+	if memo.is_empty():
+		marker.name = "目印 %d" % (markers.size() + 1)
+		marker.no_memo = true
+	markers.append(marker)
 	shot.markers = markers
 	_marker_index = markers.size() - 1
 	_markers_changed("目印を追加", before)
+
+
+func _edit_mark_memo(index: int, memo: String) -> void:
+	var marker: Dictionary = _markers()[index]
+	if memo == ("" if marker.get("no_memo", false) else marker.name):
+		return
+	var before := _edit_view()
+	_marker_index = index
+	if memo.is_empty():
+		marker.name = "目印 %d" % (index + 1)
+		marker.no_memo = true
+	else:
+		marker.name = memo
+		marker.erase("no_memo")
+	_markers_changed("マークのメモを変更", before)
+
+
+func _toggle_mark_lock(index: int) -> void:
+	var marker: Dictionary = _markers()[index]
+	var before := _edit_view()
+	if marker.get("locked", false):
+		marker.erase("locked")
+	else:
+		marker.locked = true
+	_markers_changed("マークのロックを切り替え", before)
 
 
 func _rename_marker(value: String) -> void:
@@ -2920,6 +2976,7 @@ func _rename_marker(value: String) -> void:
 	elif title != marker.name:
 		var before := _edit_view()
 		marker.name = title
+		marker.erase("no_memo")
 		_markers_changed("目印の名前を変更", before)
 
 
@@ -2962,9 +3019,10 @@ func _move_selected_marker(at: float) -> void:
 
 func _move_marker(index: int, at: float, before: Dictionary = {}) -> void:
 	var markers := _markers()
-	if index < 0 or index >= markers.size():
+	if index < 0 or index >= markers.size() or markers[index].get("locked", false):
 		return
-	if before.is_empty():
+	var from_ruler := not before.is_empty()
+	if not from_ruler:
 		before = _edit_view()
 	at = clampf(at, 0.0, float(shot.duration))
 	if markers[index].get("kind") == Clock.KIND_STOP and _stop_position_used(at, index):
@@ -2973,18 +3031,21 @@ func _move_marker(index: int, at: float, before: Dictionary = {}) -> void:
 		return
 	_marker_kind.tooltip_text = ""
 	pause()
-	seek(at)
+	if not from_ruler or markers[index].get("kind") == Clock.KIND_STOP:
+		seek(at)
 	if absf(float(markers[index].time) - at) > MARKER_TIME_EPSILON:
 		markers[index].time = at
 		_markers_changed("目印を移動", before)
 
 
-func _delete_marker() -> void:
+func _delete_marker(index := -1) -> void:
 	var markers := _markers()
-	if _marker_index < 0 or _marker_index >= markers.size():
+	if index < 0:
+		index = _marker_index
+	if index < 0 or index >= markers.size():
 		return
 	var before := _edit_view()
-	markers.remove_at(_marker_index)
+	markers.remove_at(index)
 	if markers.is_empty():
 		shot.erase("markers")
 	_marker_index = -1
