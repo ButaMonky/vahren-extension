@@ -1,0 +1,13 @@
+{
+	"version": 1,
+	"colors": {
+		"aqua": "#00ffff",
+		"black": "#000000",
+		"blue": "#0000ff",
+		"green": "#00ff00",
+		"magenta": "#ff00ff",
+		"red": "#ff0000",
+		"white": "#ffffff",
+		"yellow": "#ffff00"
+	}
+}

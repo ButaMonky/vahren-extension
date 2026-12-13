@@ -1,13 +1,36 @@
 # 中央エリアの情報表示。見えている間だけ実画面と実行環境を読み取る。
 # ログはカットシーンの編集操作と通知だけを保持する。
+# ログの行は AviUtl2 のログ表示に合わせ「[月/日 時:分:秒] [レベル] [出どころ] 本文」の形で、種類ごとに色を変える。
 extends VBoxContainer
+
+const LogSettings := preload("cutscene_log_settings.gd")
+# 行の種類 → 行の色。AviUtl2 の既定の6色に合わせる。
+const LOG_COLORS := {
+	"verbose": Color("cccccc"), "info": Color("ffffff"), "script": Color("7fff7f"),
+	"plugin": Color("7fff7f"), "warn": Color("ffff7f"), "error": Color("ff7f7f"),
+}
+# 行の種類 → 行に書くレベル名。
+const LOG_TAGS := {
+	"verbose": "VERBOSE", "info": "INFO", "script": "SCRIPT",
+	"plugin": "PLUGIN", "warn": "WARN", "error": "ERROR",
+}
+# 出どころを指定しないときの名前。
+const DEFAULT_SOURCE := "エディタ"
+const LOG_FONT_SIZE := 12
 
 var board: Variant
 var panel_id: String
-var output: Label
+# ログでは色付きの行を出すため RichTextLabel、システム情報では Label を使う。
+var output: Control
 var scroll: ScrollContainer
 var plot: Control
 var lines: Array[String] = []
+# lines と同じ並びで、各行の種類（verbose / info / script / plugin / warn / error）。
+var line_kinds: Array[String] = []
+# ログの設定（LogSettings.DEFAULTS と同じ項目）。初めて使うときに読み込む。
+var log_settings := {}
+# 再生中に届いた行は記録だけして、止まってから表示する。
+var _log_dirty := false
 var channels: Array[PackedInt32Array] = []
 var _elapsed := 0.0
 var _pending := false
@@ -25,7 +48,8 @@ func setup(editor: Control, id: String) -> void:
 	var header := HBoxContainer.new()
 	add_child(header)
 	var title := Label.new()
-	title.text = " ▦  " + board._panel_layout.TITLES[id]
+	# ログの窓の題名は短く「ログ」（表示メニューでは「ログ表示」のまま）。
+	title.text = " ▦  " + ("ログ" if id == "log" else board._panel_layout.TITLES[id])
 	title.add_theme_font_size_override("font_size", 11)
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
 	title.clip_text = true
@@ -52,9 +76,24 @@ func setup(editor: Control, id: String) -> void:
 		scroll.size_flags_vertical = SIZE_EXPAND_FILL
 		scroll.custom_minimum_size = Vector2(120, 54)
 		add_child(scroll)
-		output = Label.new()
-		output.add_theme_font_size_override("font_size", 12)
-		output.add_theme_color_override("font_color", Color.WHITE)
+		if id == "log":
+			# 長い行は折り返さず横にスクロールする。文字は等幅。
+			var view := RichTextLabel.new()
+			view.bbcode_enabled = true
+			view.fit_content = true
+			view.scroll_active = false
+			view.autowrap_mode = TextServer.AUTOWRAP_OFF
+			view.selection_enabled = true
+			view.context_menu_enabled = false
+			view.add_theme_font_override("normal_font", log_font())
+			view.add_theme_font_size_override("normal_font_size", LOG_FONT_SIZE)
+			view.add_theme_color_override("default_color", LOG_COLORS.info)
+			output = view
+		else:
+			var label := Label.new()
+			label.add_theme_font_size_override("font_size", 12)
+			label.add_theme_color_override("font_color", Color.WHITE)
+			output = label
 		scroll.add_child(output)
 	set_process(false)
 	visibility_changed.connect(_sync_visibility)
@@ -62,7 +101,7 @@ func setup(editor: Control, id: String) -> void:
 
 # 表示中だけ更新し、別窓に移したときにも読み直す。
 func _sync_visibility() -> void:
-	set_process(is_visible_in_tree() and panel_id != "log")
+	set_process(is_visible_in_tree() and (panel_id != "log" or _log_dirty))
 	if not is_visible_in_tree() and plot:
 		release_frame()
 	if is_visible_in_tree():
@@ -80,6 +119,12 @@ func _draw() -> void:
 
 # 高頻度の画面転送を避けて間引く。
 func _process(delta: float) -> void:
+	if panel_id == "log":
+		# 再生が止まるのを待ってから、ためた行を出す。
+		if not _board_playing():
+			_show_messages()
+			set_process(false)
+		return
 	_elapsed += delta
 	if _elapsed < (0.25 if plot else 1.0):
 		return
@@ -109,7 +154,7 @@ func _process(delta: float) -> void:
 			RenderingServer.frame_post_draw.connect(_sample, CONNECT_ONE_SHOT)
 	else:
 		var memory := OS.get_memory_info()
-		output.text = "[CPU] %s\nGodot: %s   RAM: %s\n\n[GPU] %s\nMemory: %s\n\n[Cache]\nTexture: %s" % [
+		(output as Label).text = "[CPU] %s\nGodot: %s   RAM: %s\n\n[GPU] %s\nMemory: %s\n\n[Cache]\nTexture: %s" % [
 			OS.get_processor_name(), String.humanize_size(OS.get_static_memory_usage()),
 			String.humanize_size(maxi(0, memory.get("physical", 0))), RenderingServer.get_video_adapter_name(),
 			String.humanize_size(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)),
@@ -172,34 +217,110 @@ func _draw_distribution() -> void:
 				plot.draw_rect(Rect2(bin * plot.size.x / 256.0, y + height - 1 - amount, maxf(1, plot.size.x / 256.0), amount), colors[c])
 
 
-# 隠しているときは行の記録だけを行う。
-func append_message(message: String) -> void:
-	lines.append(Time.get_time_string_from_system() + "  " + message)
-	if lines.size() > 500:
-		lines.pop_front()
-	if is_visible_in_tree():
-		_show_messages()
+# 等幅の書体。AviUtl2 の既定（Consolas 12）に近いものを順に探す。日本語は系統の代替書体で補う。
+static func log_font() -> Font:
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Consolas", "Cascadia Mono", "MS Gothic", "Noto Sans Mono CJK JP", "DejaVu Sans Mono", "monospace"])
+	return font
+
+
+# 行を1つ加える。kind は行の種類（色とレベル名を決める）、source は出どころ。
+# 既存の呼び出し（本文だけ）はエディタの情報として記録する。
+# 隠しているときや再生中は行の記録だけを行う。
+func append_message(message: String, kind := "info", source := DEFAULT_SOURCE) -> void:
+	if not LOG_COLORS.has(kind):
+		kind = "info"
+	var settings := get_log_settings()
+	var line := format_line(Time.get_datetime_dict_from_system(), kind, source, message)
+	if LogSettings.passes(kind, settings.DebuggerLogLevel):
+		print(line)
+	if not LogSettings.passes(kind, settings.ViewLogLevel):
+		return
+	lines.append(line)
+	line_kinds.append(kind)
+	_trim_lines()
+	_refresh_messages()
+
+
+# 1行の文字。stamp は Time の日時の辞書（month, day, hour, minute, second）。
+static func format_line(stamp: Dictionary, kind: String, source: String, message: String) -> String:
+	return "[%02d/%02d %02d:%02d:%02d] [%s] [%s] %s" % [
+		int(stamp.get("month", 0)), int(stamp.get("day", 0)), int(stamp.get("hour", 0)),
+		int(stamp.get("minute", 0)), int(stamp.get("second", 0)),
+		LOG_TAGS.get(kind, "INFO"), source, message.replace("\n", " ")]
+
+
+func get_log_settings() -> Dictionary:
+	if log_settings.is_empty():
+		log_settings = LogSettings.load_values()
+	return log_settings
+
+
+# 設定を変えたら行数の上限をすぐ反映する。
+func apply_log_settings(values: Dictionary) -> void:
+	log_settings = values.duplicate()
+	_trim_lines()
+	_refresh_messages()
+
+
+# 上限を超えた分は古い行から消す（実機の消し方は未確認）。
+func _trim_lines() -> void:
+	var limit: int = get_log_settings().MaxViewLine
+	if lines.size() > limit:
+		var extra := lines.size() - limit
+		lines = lines.slice(extra)
+		line_kinds = line_kinds.slice(extra)
+
+
+func _board_playing() -> bool:
+	return board != null and is_instance_valid(board) and board.get("_playing") == true
+
+
+# 見えていて再生中でないときだけ表示を作り直す。再生中は止まってから出す。
+func _refresh_messages() -> void:
+	if not is_visible_in_tree() or scroll == null:
+		return
+	if _board_playing():
+		_log_dirty = true
+		set_process(true)
+		return
+	_show_messages()
 
 
 # 末尾に追従していたときだけ最新の行まで送る。
 func _show_messages() -> void:
+	_log_dirty = false
+	if scroll == null:
+		return
 	var bar := scroll.get_v_scroll_bar()
 	var follow := bar.value >= bar.max_value - bar.page - 1
-	output.text = "\n".join(lines)
+	var parts := PackedStringArray()
+	for i in lines.size():
+		var text := lines[i].replace("[", "[lb]")
+		parts.append("[color=#%s]%s[/color]" % [LOG_COLORS[line_kinds[i]].to_html(false), text])
+	(output as RichTextLabel).text = "\n".join(parts)
 	if follow:
 		scroll.set_deferred("scroll_vertical", 1000000)
 
 
-# ログだけにコピーとクリアを表示する。
+# 表示中の全行を文字だけで返す（コピー用）。
+func log_text() -> String:
+	return "\n".join(lines)
+
+
+# ログはコピー・クリア・区切り線・オプション▶ログの設定の順に出す。
 func open_context() -> void:
 	var menu := PopupMenu.new()
 	if panel_id == "log":
 		menu.add_item("ログをコピー", 0)
 		menu.add_item("ログをクリア", 1)
+		menu.set_item_disabled(0, lines.is_empty())
+		menu.set_item_disabled(1, lines.is_empty())
 		menu.id_pressed.connect(_action)
+		menu.add_separator()
 		var options := PopupMenu.new()
-		options.add_item("ログの設定")
-		options.set_item_disabled(0, true)
+		options.add_item("ログの設定", 2)
+		options.id_pressed.connect(_action)
 		menu.add_submenu_node_item("オプション", options)
 	board._panel_layout.append_menu(menu, panel_id)
 	board._panel_layout._show_popup(menu, panel_id)
@@ -208,7 +329,23 @@ func open_context() -> void:
 # コピーは明示操作のときのみ。クリアしても作品と編集履歴は変えない。
 func _action(id: int) -> void:
 	if id == 0:
-		DisplayServer.clipboard_set("\n".join(lines))
+		DisplayServer.clipboard_set(log_text())
 	elif id == 1:
 		lines.clear()
-		_show_messages()
+		line_kinds.clear()
+		if scroll != null:
+			_show_messages()
+	elif id == 2:
+		open_settings()
+
+
+# ログの設定画面を開く。メインメニューの「設定 ▶ ログの設定」からも同じ画面を開く。
+func open_settings() -> ConfirmationDialog:
+	var dialog := board.get_node_or_null(^"StoryLogSettings") as ConfirmationDialog
+	if dialog == null:
+		dialog = LogSettings.new()
+		board.add_child(dialog)
+	if not dialog.saved.is_connected(apply_log_settings):
+		dialog.saved.connect(apply_log_settings)
+	dialog.edit()
+	return dialog

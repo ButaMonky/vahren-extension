@@ -358,6 +358,52 @@ func visible_times(source: Dictionary) -> Array[float]:
 	return result
 
 
+# 長さダイアログ専用。両端の表示コマの距離で比例配分し、同じコマに
+# 落ちた点は前の点の次へ送る。最後の点の次に終端を置ける長さを返す。
+static func resize_points(draft: Dictionary, end: float, fps: float) -> float:
+	if not draft.has("midpoints") or absf(end - draft.end) <= EPS:
+		return end
+	var origin := Cuts.key_origin(draft)
+	var first := _frame(draft.start, fps)
+	var old_span := ceili(float(draft.end) * fps - EPS) - 1 - first
+	var span := maxi(0, ceili(end * fps - EPS) - 1 - first)
+	if span == old_span:
+		return end
+	var offsets: Array = draft.midpoints.duplicate()
+	var previous := 0
+	for i in offsets.size():
+		var time := origin + float(offsets[i])
+		if old_span <= 0 or not inside(draft, time):
+			continue
+		var relative := _frame(time, fps) - first
+		@warning_ignore("integer_division")
+		var scaled := relative * span / old_span
+		previous = maxi(previous + 1, scaled)
+		offsets[i] = (first + previous) / fps - origin
+	if span > old_span:
+		# 再び帯に入る点も含め、末尾から1コマずつ確保する。
+		offsets.sort()
+		var limit := first + span
+		for i in range(offsets.size() - 1, -1, -1):
+			var at := origin + float(offsets[i])
+			if at >= end - EPS or at <= float(draft.start) + EPS:
+				continue
+			limit = mini(limit - 1, _frame(at, fps))
+			if limit <= first:
+				return float(draft.end)
+			if limit < _frame(at, fps):
+				offsets[i] = limit / fps - origin
+	elif previous == 0:
+		return end
+	elif previous >= span:
+		# 既存の帯より長く押し出すと同じ段の次の帯に重なる可能性がある。
+		if previous >= old_span:
+			return float(draft.end)
+		end = minf(float(draft.end), (first + previous + 2) / fps)
+	draft.midpoints = offsets
+	return end
+
+
 # 先頭と末尾も区切りに含める。分割前から残る範囲外の印は変更しない。
 static func evenly(board: Control, track: Dictionary) -> void:
 	var offsets: Array = track.get("midpoints", [])

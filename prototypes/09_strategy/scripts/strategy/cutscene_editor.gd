@@ -5617,7 +5617,7 @@ func _property_at(track: Dictionary, prop: String, fallback: Variant, at: float)
 	if Cuts.is_discrete_channel(prop, base):
 		var previous := Cuts.step_key(keys, at)
 		return base if previous.is_empty() else previous[1]
-	var value = Motion.sample(keys, at, track.get("split_group", track.id), track.keys, prop)
+	var value = Motion.sample(keys, at, track.get("split_group", track.id), track.keys, prop, track)
 	return "#" + value.to_html() if value is Color else value
 
 
@@ -6009,6 +6009,8 @@ func _motion_fields(key: Array, last: bool, color: bool) -> void:
 			picker.select(Motion.METHODS.find(kind))
 			_changed("キーの曲線を変更"))
 		_curve_panel.bind_source(ease, _row_title(channel, _current()))
+	if not last and method in Motion.TIMED:
+		_curve_panel.bind_curve(channel, _row_title(channel, _current()))
 
 
 func _motion_numbers(settings: Dictionary, method: String, last: bool) -> void:
@@ -10294,7 +10296,7 @@ func _panel_key_input(event: InputEvent, viewport: Viewport) -> void:
 		return
 	if focus in [_timeline, _frame_table] and not (event.is_command_or_control_pressed() or event.alt_pressed or event.shift_pressed):
 		if event.keycode in [KEY_PAGEUP, KEY_PAGEDOWN]:
-			_step_timeline_frame(-1 if event.keycode == KEY_PAGEUP else 1)
+			_timeline.frame_range.jump_custom(_timeline, "A", -1 if event.keycode == KEY_PAGEUP else 1)
 			viewport.set_input_as_handled()
 			return
 		if event.keycode == KEY_SPACE and not _play.disabled:

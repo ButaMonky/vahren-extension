@@ -1,9 +1,12 @@
-# テキストの物の本文（<w秒>・<p>・<<）の読み方と、<p> のクリック待ちの時刻を決める。
+# テキストの物の本文（<w秒>・<p>・<<・<#色>）の読み方と、<p> のクリック待ちの時刻を決める。
 # 台詞の窓（message_window）と台詞のテキストは別の物。旧「メッセージ窓」の帯は②bで廃止した。
 extends RefCounted
 
 const Units := preload("cutscene_time_units.gd")
+const ColorNames := preload("cutscene_color_names.gd")
 const WAIT_TAG := "<w"
+# 色の印：<#RRGGBB> は文字の色、<#RRGGBB,RRGGBB> は文字と縁取りの色、<#名前> は色の名前の表の色、<#> で元の色に戻す。
+const COLOR_TAG := "<#"
 const PAUSE_TAG := "<p>"
 const ESCAPED_TAG := "<<"
 const TEXT_PLAN_CACHE_LIMIT := 128
@@ -18,10 +21,13 @@ const LINE_DEFAULTS := {"x": 190.0, "y": 868.0, "line_width": 1540.0, "align": "
 
 
 static var _text_plans: Dictionary[String, Dictionary] = {}
+# 作り置きを作ったときの色の名前の表の版。表が変わったら作り直す。
+static var _plan_revision := -1
 
 
-# テキストの物の本文：<w秒> は間、<p> はクリック待ち、<< は「<」そのもの。
-# 速度と待機の文字数は画面で一つに見える文字の数。描画側と同じ境界で数える。
+# テキストの物の本文：<w秒> は間、<p> はクリック待ち、<< は「<」そのもの、<#…> は色の印。
+# 速度と待機の文字数は画面で一つに見える文字の数。描画側と同じ境界で数える。印は文字に数えない。
+# colors は色の区間 [{at: 印を除いた本文での位置, color: 色か null（元の色）, edge: 縁取りの色か null}]。
 static func reveal_text(source: String, speed: float, elapsed := INF) -> Dictionary:
 	var text_plan := _text_plan(source)
 	var total := 0.0
@@ -39,22 +45,41 @@ static func reveal_text(source: String, speed: float, elapsed := INF) -> Diction
 		total += float(segment.delay)
 		if segment.stop:
 			stops.append({"index": stops.size(), "time": total, "chars": chars})
-	return {"text": text_plan.text, "duration": total, "visible": visible, "stops": stops, "count": chars}
+	return {"text": text_plan.text, "duration": total, "visible": visible, "stops": stops, "count": chars,
+		"colors": text_plan.colors}
 
 
 # 同じ本文を毎フレーム分解しない。タグを取り除いた本文全体から文字境界を取る。
 static func _text_plan(source: String) -> Dictionary:
+	if _plan_revision != ColorNames.revision:
+		_text_plans.clear()
+		_plan_revision = ColorNames.revision
 	if _text_plans.has(source):
 		return _text_plans[source]
 	var segments: Array[Dictionary] = []
 	var parts := PackedStringArray()
 	var words := ""
 	var index := 0
+	var written := 0
+	var colors: Array[Dictionary] = []
+	var paint := {"color": null, "edge": null}
 	while index < source.length():
 		if source.substr(index, 2) == ESCAPED_TAG:
 			words += "<"
 			index += 2
+		elif source.substr(index, 2) == COLOR_TAG and not color_tag(source, index).is_empty():
+			var tag := color_tag(source, index)
+			paint = {"color": tag.color, "edge": tag.edge if tag.has("edge") else paint.edge} if not tag.reset \
+				else {"color": null, "edge": null}
+			var at := written + words.length()
+			if not colors.is_empty() and int(colors[-1].at) == at:
+				colors.pop_back()
+			var previous: Dictionary = colors[-1] if not colors.is_empty() else {"color": null, "edge": null}
+			if previous.color != paint.color or previous.edge != paint.edge:
+				colors.append({"at": at, "color": paint.color, "edge": paint.edge})
+			index += int(tag.length)
 		elif source.substr(index, 3) == PAUSE_TAG:
+			written += words.length()
 			parts.append(words)
 			segments.append({"length": words.length(), "delay": 0.0, "stop": true})
 			words = ""
@@ -64,6 +89,7 @@ static func _text_plan(source: String) -> Dictionary:
 			var delay := source.substr(index + 2, close - index - 2) if close >= 0 else ""
 			var seconds := wait_seconds(delay) if close >= 0 else NAN
 			if is_finite(seconds) and seconds >= 0.0:
+				written += words.length()
 				parts.append(words)
 				segments.append({"length": words.length(), "delay": seconds, "stop": false})
 				words = ""
@@ -89,11 +115,65 @@ static func _text_plan(source: String) -> Dictionary:
 			while complete < boundaries.size() and boundaries[complete] <= offset:
 				complete += 1
 		segment.count = complete - previous
-	var plan := {"text": text, "segments": segments}
+	var plan := {"text": text, "segments": segments, "colors": colors}
 	if _text_plans.size() >= TEXT_PLAN_CACHE_LIMIT:
 		_text_plans.erase(_text_plans.keys()[0])
 	_text_plans[source] = plan
 	return plan
+
+
+# index の位置から始まる色の印を読む。印でなければ（<#zz> や表に無い名前など）空を返し、文字のまま見せる。
+# 戻りは {length: 印の文字数, reset: <#> か, color: 文字の色, edge: 縁取りの色（指定したときだけ）}。
+static func color_tag(source: String, index: int) -> Dictionary:
+	if source.substr(index, 2) != COLOR_TAG:
+		return {}
+	var close := source.find(">", index + 2)
+	if close < 0:
+		return {}
+	var inside := source.substr(index + 2, close - index - 2)
+	if inside.contains("<") or inside.contains("\n"):
+		return {}
+	var length := close - index + 1
+	if inside.is_empty():
+		return {"length": length, "reset": true}
+	var parts := inside.split(",")
+	if parts.size() > 2:
+		return {}
+	var ink: Variant = color_value(parts[0])
+	if ink == null:
+		return {}
+	var tag := {"length": length, "reset": false, "color": ink}
+	if parts.size() == 2:
+		var edge: Variant = color_value(parts[1])
+		if edge == null:
+			return {}
+		tag.edge = edge
+	return tag
+
+
+# 色の印の中の一つの色：6桁の16進数か、色の名前の表にある名前。読めなければ null。
+static func color_value(text: String) -> Variant:
+	var code: Variant = ColorNames.hex_color(text)
+	return code if code != null else ColorNames.lookup(text)
+
+
+# 1行分の文字（本文の first 文字目から）を、色の区間で切った描く単位にする。
+# 戻りは [{from, to, ink, edge}]。from・to は行の中の位置。印の色は元の色の透明度を保つ。
+static func color_segments(line: String, first: int, colors: Array, ink: Color, edge: Color) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var start := 0
+	var now := [ink, edge]
+	for run: Dictionary in colors:
+		var at := int(run.at) - first
+		if at >= line.length():
+			break
+		if at > start:
+			result.append({"from": start, "to": at, "ink": now[0], "edge": now[1]})
+			start = at
+		now = [Color(run.color, ink.a) if run.color is Color else ink, Color(run.edge, edge.a) if run.edge is Color else edge]
+	if start < line.length():
+		result.append({"from": start, "to": line.length(), "ink": now[0], "edge": now[1]})
+	return result
 
 
 # <w> の中身：「0.3」は秒、「30f」は60フレーム/秒のフレーム数。読めなければ NAN。
@@ -197,7 +277,7 @@ static func parse_script(script: String, portraits: Dictionary) -> Dictionary:
 	return {"problem": "台詞を1行以上入力してください。" if rows.is_empty() else "", "rows": rows}
 
 
-# 台詞の本文を物の本文にする。「<」は <<、click なら最後に <p>（<w秒> は残す）。
+# 台詞の本文を物の本文にする。「<」は <<、click なら最後に <p>（<w秒> と正しい色の印は残す）。
 static func script_body(text: String, wait: String) -> String:
 	var out := ""
 	var index := 0
@@ -209,6 +289,11 @@ static func script_body(text: String, wait: String) -> String:
 				out += text.substr(index, close - index + 1)
 				index = close + 1
 				continue
+		var tag := color_tag(text, index)
+		if not tag.is_empty():
+			out += text.substr(index, int(tag.length))
+			index += int(tag.length)
+			continue
 		out += "<<" if text[index] == "<" else text[index]
 		index += 1
 	return out + (PAUSE_TAG if wait == "click" else "")

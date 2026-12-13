@@ -74,7 +74,7 @@ func _gesture(start: Vector2, end: Vector2, button: MouseButton, alt := false) -
 
 func _run() -> void:
 	CommonOps.path = "user://test_issue_1563_common_ops_%d.cfg" % Time.get_ticks_usec()
-	CommonOps.reload()
+	CommonOps.load_settings()
 	root.gui_embed_subwindows = true
 	root.mode = Window.MODE_WINDOWED
 	root.size = Vector2i(1920, 1080)
@@ -82,7 +82,7 @@ func _run() -> void:
 	# 設定の保存と読み直し。
 	_check(CommonOps.values() == {CommonOps.WHEEL: false, CommonOps.ALT: false}, "既定はどちらも切")
 	_check(CommonOps.save({CommonOps.WHEEL: true, CommonOps.ALT: false}), "設定を保存")
-	CommonOps.reload()
+	CommonOps.load_settings()
 	_check(CommonOps.enabled(CommonOps.WHEEL) and not CommonOps.enabled(CommonOps.ALT), "保存した設定を読み直す")
 	CommonOps.save({})
 	var board := Board.new()
