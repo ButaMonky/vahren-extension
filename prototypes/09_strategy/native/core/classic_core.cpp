@@ -122,16 +122,56 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		Vec2 origin, Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain) {
 	if (part_index < 0 || part_index >= (int)book.parts.size()) return 0;
 	const ClassicPart &part = book.parts[part_index];
-	Vec2 base = aim - origin;
-	base = base.length_sq() > 1e-6f ? base.normalized() : Vec2(1, 0);
+	const Vec2 aim0 = aim;
 	// collision・afterdeath で出す部品は rush を見ない（1発だけ。原作の決まり）。
 	const int rush = plain ? 1 : std::max(1, part.rush);
 	int made = 0;
 	int lead = -1;
 	for (int i = 0; i < rush; i++) {
 		if (cast_full(cast_id) || (int)(shots.size() + pending.size()) >= SHOTS_MAX) break;
-		// 角度：start_degree（＋乱数）に、rush の何発目かで rush_degree ずつずらす（真ん中を 0 にそろえる。仮）。
-		float degree = extra_degree + part.start_degree + spread(world, part.start_random_degree);
+		// 狙う点のばらつき（#1902、原作 0x5483A5）：1発ごと。狙う点が range より遠ければ range の所へ寄せてから
+		// （range 0 は寄せない、仮）、半径 random_space_min〜random_space・向きは乱数の所へずらす。
+		aim = aim0;
+		if (part.random_space > 0.0f) {
+			const Vec2 d = aim - origin;
+			const float dist = d.length();
+			if (part.range > 0.0f && dist > part.range) aim = origin + d * (part.range / dist);
+			const float turn = world.rand01() * 360.0f;
+			const float lo = std::min(part.random_space_min, part.random_space);
+			const float radius = std::floor(world.rand01() * (part.random_space - lo) + lo);
+			aim = aim + unit_at(turn) * radius;
+		}
+		Vec2 base = aim - origin;
+		base = base.length_sq() > 1e-6f ? base.normalized() : Vec2(1, 0);
+		// 角度（#1902、原作 0x548A3C〜0x548C63）。原作の角度は画面の反時計回りが＋、Ex の rotate は時計回りが＋なので、
+		// 原作の度は符号を変えて足す。start_degree_type で start_degree の使い方を変える。
+		float start = part.start_degree;
+		switch (part.start_degree_type) {
+			case 0: if (start != 0.0f && world.rand01() >= 0.5f) start = -start; break;
+			case 2: start = -start; break;
+			case 3: if (i & 1) start = -start; break;
+			case 5: start = (world.rand01() * 2.0f - 1.0f) * start; break;
+			case 6: if (owner >= 0 && world.unit_facing(owner).x < 0.0f) start = -start; break;
+			case 4:   // 画面の向き：目標と関係なく start_degree の方へ
+				base = unit_at(-start);
+				start = 0.0f;
+				break;
+			case 7: {   // 撃ち手の向き（8方向）。start_degree は使わない
+				const Vec2 f = owner >= 0 ? world.unit_facing(owner) : Vec2(1, 0);
+				const float a = std::round(std::atan2(f.y, f.x) / DEG / 45.0f) * 45.0f;
+				base = unit_at(a);
+				start = 0.0f;
+				break;
+			}
+			default: break;
+		}
+		// start_random_degree：原作は ±半分（乱数 × R − R/2）。負なら逆向き（+180 度）にして ±|R|/2。
+		const float sr = part.start_random_degree;
+		float wobble = 0.0f;
+		if (sr > 0.0f) wobble = world.rand01() * sr - sr * 0.5f;
+		else if (sr < 0.0f) wobble = 180.0f + world.rand01() * -sr + sr * 0.5f;
+		float degree = extra_degree - (start + wobble);
+		// rush の何発目かで rush_degree ずつずらす（真ん中を 0 にそろえる。仮）。
 		degree += part.rush_degree * ((float)i - (float)(rush - 1) * 0.5f) + spread(world, part.rush_random_degree);
 		ClassicShot s;
 		s.id = next_id++;
@@ -146,6 +186,11 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		s.w = part.w;
 		s.h = part.h;
 		s.wait = extra_wait + std::max(0, part.wait_time) + std::max(0, part.rush_interval) * i;
+		// wait_time2（#1902、原作 0x548E90）：待ちを wait_time − 乱数 ×（wait_time − wait_time2）にする。
+		if (part.wait_time2 != 0) {
+			s.wait -= (int)(world.rand01() * (float)(part.wait_time - part.wait_time2));
+			s.wait = std::max(0, s.wait);
+		}
 		s.speed = part.speed;
 		s.alpha = part.alpha;
 		s.plain = plain;
@@ -184,7 +229,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 				s.pos = origin + unit_at(s.turn) * s.radius;
 				break;
 			case CLASSIC_MOVE_SWING:   // 持ち主を軸に、start_degree でずらした向きから目標の側へ振る
-				s.spin = part.start_degree > 0.0f ? -1 : 1;
+				s.spin = start > 0.0f ? 1 : -1;   // ずらした側から目標の側へ（原作の度は符号を変えて使う、#1902）
 				s.pos = origin + s.dir * (s.h * 0.5f);
 				break;
 			default:

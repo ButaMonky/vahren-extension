@@ -155,6 +155,7 @@ struct BattleCheckpoint {
 			io(v.slow_per, v.slow_time);    // 技中移動力（#1877）
 			io(v.knock, v.knock_speed, v.knock_power, v.attack_us);   // 吹き飛ばし・当たる相手（#1892）
 			io(v.add_kind, v.add_attr, v.add_pick, v.add_per);         // 当たったときの状態（#1894）
+			io(v.wait_time2, v.start_degree_type, v.random_space);    // 弾の出し方（#1902）
 		}
 	}
 	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }

@@ -1906,6 +1906,9 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.knock_speed = num("knock_speed", 0, 0, 100000);
 	p.knock_power = whole("knock_power", 0, -1, 100000000);
 	p.attack_us = whole("attack_us", 0, 0, 7);
+	p.wait_time2 = whole("wait_time2", 0, -100000, 100000);       // 弾の出し方（#1902）
+	p.start_degree_type = whole("start_degree_type", 0, 0, 7);
+	p.random_space = num("random_space", 0, 0, BIG);
 	// 当たったときの状態（#1894）。add_kind と add_attr は同じ長さ。種類の範囲外は捨てる。
 	{
 		const PackedInt32Array kinds = d.get("add_kind", PackedInt32Array());
