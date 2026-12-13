@@ -20,7 +20,7 @@ var _repeat := Timer.new()
 func setup(timeline: Control) -> void:
 	name = &"StoryTimelineScale"
 	line = timeline
-	custom_minimum_size = Vector2(180, 18)
+	custom_minimum_size = Vector2(180, 20)
 	line.draw.connect(queue_redraw)
 	_repeat.one_shot = true
 	add_child(_repeat)
@@ -52,17 +52,17 @@ func _thumb() -> Rect2:
 	var length: float = line.scroll_length()
 	var grip := clampf(width * span / length, 6.0, width)
 	var ratio: float = line._view_start / (length - span) if length > span else 0.0
-	return Rect2(TRACK + (width - grip) * ratio, 3, grip, 12)
+	return Rect2(TRACK + (width - grip) * ratio, 4, grip, 12)
 
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("202020"))
 	var level: int = line.scale_level()
 	for i in SCALE.size():
-		draw_rect(Rect2(6 + i * 3, 1, 2, 16), Color("60a0ff") if i <= level else Color("204080"))
+		draw_rect(Rect2(6 + i * 3, 2, 2, 16), Color("60a0ff") if i <= level else Color("204080"))
 	for side in [-1, 1]:
 		var x := 101.0 if side < 0 else size.x - 5.0
-		draw_colored_polygon(PackedVector2Array([Vector2(x, 9), Vector2(x - side * 9, 2), Vector2(x - side * 9, 16)]), INK)
+		draw_colored_polygon(PackedVector2Array([Vector2(x, 10), Vector2(x - side * 9, 3), Vector2(x - side * 9, 17)]), INK)
 	draw_rect(_thumb(), INK)
 
 

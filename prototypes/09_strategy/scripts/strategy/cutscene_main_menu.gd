@@ -66,7 +66,7 @@ func setup(editor: Control) -> void:
 		"次のフレームに移動": board._step_timeline_frame.bind(1), "前のフレームに移動": board._step_timeline_frame.bind(-1),
 		"先頭のフレームに移動": board.seek.bind(0.0), "最後のフレームに移動": _last_frame,
 		"次のマークに移動": board._jump_marker.bind(1), "前のマークに移動": board._jump_marker.bind(-1),
-		"現在のフレームをマーク": board._add_marker, "指定時間に移動": board._focus_seek,
+		"現在のフレームをマーク": board._mark_current_frame, "指定時間に移動": board._focus_seek,
 		"ズームイン": _preview_step.bind(11), "ズームアウト": _preview_step.bind(9),
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
 		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
