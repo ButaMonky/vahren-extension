@@ -39,11 +39,13 @@ var music := {}                     # いまの曲（Deck）
 var _song := {}                     # いま歌っている歌
 var _last_se := {}                  # 効果音の id → 最後に鳴らした時刻（連打しすぎない）
 var _se_voices: Array[Array] = []   # 鳴っている効果音 [声の番号, id, 優先か]（同時に鳴る数を抑える、#1852）
-# 同時に鳴る効果音の数（#1852）。多すぎると混ぜる計算が間に合わず、音がブツブツ途切れる。
-#   audio.json の "se_max_voices"、効果音ごとの "max_voices" で変えられる。優先の音（台詞の声）は上限を少し超えてよい。
-const SE_MAX_VOICES := 32
-const SE_MAX_SAME := 2
-const SE_PRIORITY_EXTRA := 8
+# 同時に鳴る効果音の数（#1852・#1856）。多すぎると混ぜる計算が間に合わず、音がブツブツ途切れる。
+#   全体：audio.json の "se_max_voices"（既定 100。原作には全体の上限は無い。作者が試して決める）。
+#   同じ音：効果音ごとの "max_voices"（既定 5）。原作は context の sound_count（書かなければ 5）だけ
+#   同じ音のバッファを用意し、全部鳴っていれば鳴らさない（研究リポジトリ §25）。
+#   優先の音（台詞の声）は数に入れず、いつでも鳴らす（作者の決め事：声は無制限）。
+const SE_MAX_VOICES := 100
+const SE_MAX_SAME := 5
 var _rng := RandomNumberGenerator.new()
 var missing: Array[String] = []     # 見つからなかったファイル（サウンドテストで表示）
 
@@ -523,11 +525,17 @@ func se_room(id: String, priority := false) -> bool:
 			if e[1] == id:
 				same += 1
 	_se_voices = kept
+	if priority:
+		return true
 	var d: Dictionary = sounds.get(id, {})
 	if same >= int(d.get("max_voices", SE_MAX_SAME)):
 		return false
 	var limit := int(cfg.get("se_max_voices", SE_MAX_VOICES))
-	return _se_voices.size() < limit + (SE_PRIORITY_EXTRA if priority else 0)
+	var counted := 0
+	for e: Array in _se_voices:
+		if not bool(e[2]):
+			counted += 1
+	return counted < limit
 
 
 # 鳴っている効果音の数（確認用）。
