@@ -1,6 +1,7 @@
 # プレビューを別窓へ出すときも映像と一緒に移動する再生操作列。
 extends HFlowContainer
 
+const Icons := preload("cutscene_transport_icons.gd")
 const Points := preload("cutscene_band_points.gd")
 const BACK := "前のセクションに移動"
 const FORWARD := "次のセクションに移動"
@@ -102,47 +103,19 @@ func _key(symbol: String, hint: String, action: Callable) -> Button:
 func _draw_key(key: Button) -> void:
 	var ink := Color("909090") if key.disabled else Color.WHITE
 	var center := (key.size / 2).floor()
-	var sign_x := -1 if key.text in ["◀Ⅰ", "≪", "Ⅰ◀"] else 1
-	var tip := Vector2(sign_x, 0)
+	if not key.flat and key.get_draw_mode() == BaseButton.DRAW_NORMAL:
+		key.draw_rect(Rect2(Vector2(1.5, 1.5), key.size - Vector2(3, 3)), Color("787878"), false, 1)
 	match key.text:
 		"続ける":
 			key.draw_string(key.get_theme_font("font"), Vector2(0, center.y + 3), key.text, HORIZONTAL_ALIGNMENT_CENTER, key.size.x, 8, ink)
-		"■":
-			key.draw_rect(Rect2(center - Vector2(7, 7), Vector2(14, 14)), ink)
 		"Ⅱ":
 			for x in [-6, 2]:
 				key.draw_rect(Rect2(center + Vector2(x, -7), Vector2(4, 14)), ink)
-		"≪", "≫":
-			for x in [-4, 3]:
-				var p: Vector2 = center + tip * x
-				key.draw_polyline(PackedVector2Array([p - tip * 3 + Vector2.UP * 7, p + tip * 3, p - tip * 3 + Vector2.DOWN * 7]), ink, 3, true)
-		"Ⅰ◀", "▶Ⅰ":
-			key.draw_line(center - tip * 10, center + tip * 3, ink, 4)
-			key.draw_line(center + tip * 10 + Vector2.UP * 10, center + tip * 10 + Vector2.DOWN * 10, ink, 2)
-			_triangle(key, center + tip * 2, tip, 7, ink, 10)
-		"♪":
-			key.draw_rect(Rect2(center + Vector2(-7, -3), Vector2(4, 6)), ink)
-			_triangle(key, center - tip, -tip, 3, ink)
-			for radius in [4, 7]:
-				key.draw_arc(center, radius, -0.8, 0.8, 12, ink, 1.5, true)
-		"⊕":
-			var p := center - Vector2(5, 2)
-			key.draw_arc(p, 5, 0, TAU, 24, ink, 2, true)
-			key.draw_line(p + Vector2(4, 4), p + Vector2(8, 8), ink, 2.5, true)
-			key.draw_line(p - tip * 3, p + tip * 3, ink)
-			key.draw_line(p + Vector2.UP * 3, p + Vector2.DOWN * 3, ink)
-		"◀Ⅰ", "Ⅰ▶":
-			var bar := center - tip * 7.5
-			key.draw_line(bar + Vector2.UP * 9, bar + Vector2.DOWN * 9, ink, 3)
-			_triangle(key, center + tip * 2.25, tip, 7.25, ink, 9)
 		_:
-			_triangle(key, center + tip * 0.75, tip, 6.75, ink, 9)
-
-
-# 方向と幅を変えて三角形を共用する。
-func _triangle(key: Button, center: Vector2, direction: Vector2, half: float, ink: Color, height := 8) -> void:
-	var base := center - direction * half
-	key.draw_colored_polygon(PackedVector2Array([base + Vector2.UP * height, center + direction * half, base + Vector2.DOWN * height]), ink)
+			var origin := center - Vector2(14, 14)
+			if key.flat:
+				origin.x = -4 if key.text == "⊕" else 0
+			key.draw_texture(Icons.texture(key.text), origin, ink)
 
 
 # つまみの中心を現在時刻に合わせ、背景の中央に6pxの溝を描く。
