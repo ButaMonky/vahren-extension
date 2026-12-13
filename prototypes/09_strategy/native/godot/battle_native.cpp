@@ -1895,6 +1895,16 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.afterdeath_kind = whole("afterdeath_kind", 0, 0, 3);
 	p.summon_type = whole("summon_type", -1, -1, 1 << 20);
 	p.special = whole("special", 0, -1000000, 1000000);
+	// 段階6：wave（#1588）。GDScript が原作の wave の文字列を読んでから渡す。角度は度。
+	p.wave_mode = whole("wave_mode", 0, 0, 2);
+	p.wave_rate = num("wave_rate", 0, -3600, 3600);
+	p.wave_hold = whole("wave_hold", 0, -1000, 1000);
+	p.wave_interval = whole("wave_interval", 0, 0, 1000000);
+	p.wave_oneside = whole("wave_oneside", 0, -1000, 1000);
+	p.wave_fix = whole("wave_fix", 0, -1000000, 1000000);
+	p.wave_min = num("wave_min", 0, -3600, 3600);
+	p.wave_max = num("wave_max", 0, -3600, 3600);
+	p.wave_rotate = flag("wave_rotate");
 	p.summon_level = (float)std::clamp((double)d.get("summon_level", 0.0), 0.0, 100000.0);
 	if (d.has("summon_list")) {
 		const PackedInt32Array list = d["summon_list"];

@@ -134,6 +134,13 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		}
 		s.start = origin;
 		s.goal = aim;
+		if (part.wave_mode != 0) {   // wave（#1588、原作 0x548F05）：始めの向き。mode 1 は片側の端（−向き × 90 度）から振り始める
+			const int r = (int)(world.rand01() * 100.0f);
+			if (part.wave_oneside > r) s.wave_sign = part.wave_rate < 0.0f ? -1 : 1;
+			else s.wave_sign = world.rand01() < 0.5f ? 1 : -1;
+			s.wave_angle = part.wave_mode == 1 ? -s.wave_sign * 90.0f : 0.0f;
+			if (part.wave_fix > 0) s.wave_angle = 0.0f;
+		}
 		switch (part.movetype) {
 			case CLASSIC_MOVE_DROP:   // 目標の所に出る。下へ落ちる型は高さ height から、上がる型は地面から
 				s.pos = aim;
@@ -331,9 +338,42 @@ bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, Clas
 			shot.dir = rotate(shot.dir, std::clamp(angle, -limit, limit)).normalized();
 		}
 	}
-	shot.pos = shot.pos + shot.dir * speed;
+	if (part.wave_mode == 0) {
+		shot.pos = shot.pos + shot.dir * speed;
+	} else {
+		// 原作は y を引く向きで角度を足すので、画面（y が下向き）では左回り＝ rotate の負。
+		shot.pos = shot.pos + rotate(shot.dir, -shot.wave_angle) * speed;
+		step_wave(part, shot, world);
+	}
 	shot.travel += std::fabs(speed);
 	return false;
+}
+
+// wave（#1588、原作 0x54D1F7）：進んだ後に、次のコマのずれを決める。shot.frame はこのコマの前の経過。
+void ClassicRunner::step_wave(const ClassicPart &part, ClassicShot &shot, ClassicWorld &world) {
+	const auto noise = [&]() { return part.wave_min + world.rand01() * (part.wave_max - part.wave_min); };
+	const auto keep = [&]() { return part.wave_hold > (int)(world.rand01() * 100.0f); };
+	if (part.wave_mode == 2) {   // free：向きの側へ足し続け、間隔ごとに確率で向きを変える
+		const float d = noise() + part.wave_rate;
+		shot.wave_angle += shot.wave_sign == 1 ? d : -d;
+		if ((part.wave_interval <= 0 || shot.frame % part.wave_interval == 0) && !keep()) shot.wave_sign = -shot.wave_sign;
+	} else {   // 数・on：±90 度の端まで振り、端で確率で折り返す
+		const float d = std::fabs(part.wave_rate) + noise();
+		if (shot.wave_sign == 1) {
+			shot.wave_angle += d;
+			if (shot.wave_angle >= 90.0f && !keep()) {
+				shot.wave_sign = -1;
+				shot.wave_angle = 90.0f;
+			}
+		} else {
+			shot.wave_angle -= d;
+			if (shot.wave_angle <= -90.0f && !keep()) {
+				shot.wave_sign = 1;
+				shot.wave_angle = -90.0f;
+			}
+		}
+	}
+	if (shot.frame < part.wave_fix) shot.wave_angle = 0.0f;
 }
 
 // follow（§2.3）：先頭の弾が残っていれば、その後ろ（rank × 間）に並んで同じ向きへ進む。先頭が消えたら自分で動く。

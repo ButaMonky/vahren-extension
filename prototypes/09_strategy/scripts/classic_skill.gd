@@ -101,6 +101,8 @@ const FIELDS := [
 	["circle_spin", "回る向き", "num", 4, "circle：1＝左回り、2＝右回り、省略＝ランダム"],
 	["throw_max", "山の高さの上限（px）", "num", 4, "throw の山の高さの上限。省略は160"],
 	["yorozu", "補足の設定", "text", 4, "名前*数の並び。type＝回る向き、radius＝回る半径、thm＝山の高さの上限（その欄が無いときに使う）。ほかの名前は保存だけ"],
+	["wave", "波のように進む", "text", 4, "数・on*数＝左右に90度まで振る、free*数＝自由に曲がる（数は1コマの角度×100）。interval・hold・oneside・fix・min・max・rotate も書ける"],
+	["wave_rotate", "波の向きに絵を回す", "bool", 4, "見た目だけ"],
 	["ground", "地面に置く", "mixed", 4, "見た目（#1689）"],
 	["collision", "相殺されたときの部品", "refs", 4, "この弾が相殺されて消えるときに、その所から出す部品"],
 	["homing2", "向きを直す強さ（度）", "num", 4, "start_degree でずらした向きから、目標へ1コマにこの角度まで直す。向きが合ったらまっすぐ"],
@@ -145,7 +147,6 @@ const FIELDS := [
 	["type", "変化の種類", "mixed", 6, ""],
 	["value", "変化の量", "mixed", 6, ""],
 	["add_all", "全員に付ける", "mixed", 6, ""],
-	["wave", "波の動き", "text", 6, ""],
 	["ray", "光線の色", "text", 6, ""],
 	["force_ray", "必ず光線", "text", 6, ""],
 	["cutin", "カットイン", "mixed", 6, ""],
@@ -377,6 +378,10 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	var out := {"func": FUNCS.find(String(part.get("func", "missile"))) + 1}
 	if String(part.get("func", "")) == "summon":
 		_native_summon(part, unit_index, out)
+	# 段階6（#1588）：wave（波のように進む）。原作の文字列を読んで C++ の欄にする。
+	out.merge(wave_values(part.get("wave")))
+	if _on(part.get("wave_rotate")):
+		out["wave_rotate"] = true
 	# 段階6（#1586）：special（必殺技）。on＝1回、数＝その回数（100 以上は何回でも）、off や読めない値＝0。
 	var special: Variant = part.get("special", 0)
 	var times := int(special) if (special is int or special is float) and is_finite(float(special)) else (1 if _on(special) else 0)
@@ -434,6 +439,42 @@ static func yorozu_values(value: Variant) -> Dictionary:
 			var pair := item.split("*")
 			if pair.size() == 2 and pair[1].strip_edges().is_valid_float():
 				out[pair[0].strip_edges()] = float(pair[1].strip_edges())
+	return out
+
+
+# 原作の wave（"名前*数, 数, rotate" の並び、または配列）を C++ の欄にする（原作 Vahren.exe 0x59D2A0 と同じ順に読む）。
+#   数だけ＝左右に振る（1コマの角度×100）、on*数＝同じで始めの向きが数の符号、free*数＝自由。後に書いたものが勝つ。
+#   hold・interval・oneside・fix は数のまま、min・max は角度×100、rotate は絵を回す。何も無ければ空の辞書。
+static func wave_values(value: Variant) -> Dictionary:
+	var items: Array = []
+	if value is String:
+		items = Array(String(value).split(",", false))
+	elif value is Array:
+		items = value
+	elif (value is int or value is float) and is_finite(float(value)):
+		items = [str(value)]
+	var out := {}
+	for item: Variant in items:
+		var pair := String(item).strip_edges().split("*")
+		var key := pair[0].strip_edges()
+		var number := int(pair[1].strip_edges().to_float()) if pair.size() > 1 else 0
+		match key:
+			"on":
+				out["wave_rate"] = number / 100.0
+				out["wave_oneside"] = 100
+				out["wave_mode"] = 1
+			"free":
+				out["wave_rate"] = number / 100.0
+				out["wave_mode"] = 2
+			"hold", "interval", "oneside", "fix":
+				out["wave_" + key] = number
+			"min", "max":
+				out["wave_" + key] = number / 100.0
+			"rotate":
+				out["wave_rotate"] = true
+			_:   # 原作は数として読む（読めない文字は 0）
+				out["wave_rate"] = key.to_int() / 100.0
+				out["wave_mode"] = 1
 	return out
 
 
