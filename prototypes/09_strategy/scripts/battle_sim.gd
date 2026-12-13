@@ -115,6 +115,12 @@ var _hook_state_seq := 0               # この通し番号以上の watch は�
 var _hook_touch_budget := 0            # この刻みにまだ比べられる「触れた」の組の数
 var _hook_warned_touch := false
 var _hook_warned_areas := {}
+# 段階 H3（#1539 §1・§5）：技を使った・踏みとどまった・常にかかる状態。
+const EV_CAST := 7
+const EV_ENDURE := 8
+var _hook_cast_on := false             # 技の型に「技を使った」を出させているか（必要になった時に付ける。途中保存に入れない）
+var _hook_native_cursor := 0           # 合図が読んだ C++ の出来事の件数（Lua の体力の変更で後から足された「踏みとどまった」を拾うため）
+var _hook_native_warned := false       # 古い戦闘ライブラリの警告を出したか
 # 戦闘のイベントの入口（#1603 段階 H4、docs/codex/tasks/BATTLE-HOOKS.md §4）。
 #   合図の Lua の battle_event("名前") で戦闘を止め、外へ知らせる。途中保存の版9に入る（待っている要求だけ）。
 signal battle_event_requested(request: Dictionary)   # {"seq", "name", "unit", "watcher", "skill", "origin", "tick"}
@@ -890,10 +896,15 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	for t in 2:
 		native.set_auto_team(t, auto_teams[t])
 	_pull()
+	_hook_cast_on = false
+	_hook_native_warned = false
+	_hook_native_cursor = 0
+	_apply_passive_statuses(range(n))
 	structures.link_units()
 	siege.setup(self, stage)
 	_timers = BattleTimers.new()
 	_hooks = BattleHooks.new()
+	_hook_native_flags()
 	_hook_damage.clear()
 	_hook_levelups.clear()
 	_hook_warned_carry = false
@@ -1012,6 +1023,7 @@ func deploy_reserve(person: String, destination: Vector2) -> void:
 		stage_squad_ids[row.slot] = squad
 		_record_person(person, squad)
 		_pull()
+		_apply_passive_statuses(Array(native.get_squad_members(squad)))
 
 
 func pending_reserve(person: String) -> bool:
@@ -2454,9 +2466,11 @@ func _apply_watch_requests(rows: Variant, source: int, type_number: int) -> void
 			continue
 		var seconds := float(row[5])
 		var until := 0 if seconds <= 0.0 else native_tick + _hook_seconds_to_ticks(seconds)
-		if _hooks.put(unit, on, hook_name, skill, source, clampi(int(row[4]), 0, BattleHooks.TIMES_MAX), until, params) \
-				and BattleHooks.STATE_IDS.has(on):
-			_hook_fill_baseline(unit)
+		if _hooks.put(unit, on, hook_name, skill, source, clampi(int(row[4]), 0, BattleHooks.TIMES_MAX), until, params):
+			if BattleHooks.STATE_IDS.has(on):
+				_hook_fill_baseline(unit)
+			elif on == "cast":
+				_hook_enable_cast()
 
 
 # この刻みの合図（§3.1 の 5）：起きた出来事を決まった順に集め、当てはまる登録と組にして持ち越しの列の後ろへ入れ、
@@ -2509,8 +2523,10 @@ func _collect_hook_events(ev: PackedFloat32Array, units_before: int, interest: D
 	var drop := not _hooks.list.is_empty()
 	if not only_pending:
 		var want_hit: bool = interest.has("attacked") or interest.has("hit")
+		var want_cast: bool = interest.has("cast")
+		var want_endured: bool = interest.has("endured")
 		var profiles := PackedInt32Array()
-		if want_hit and not _scripted_skill_types.is_empty():
+		if (want_hit and not _scripted_skill_types.is_empty()) or want_cast:
 			profiles = native.get_event_cast_profiles()
 		var last_hit := {}    # 倒れた者 → 同じ刻みで最後に当てた者（経験値の撃破と同じ決まり）
 		for row in range(0, ev.size(), 5):
@@ -2532,6 +2548,18 @@ func _collect_hook_events(ev: PackedFloat32Array, units_before: int, interest: D
 				if a < 0 or a >= n:
 					continue
 				_hook_fall_events(out, interest, a, int(last_hit.get(a, -1)), drop)
+			elif kind == EV_CAST:
+				# 技を使った：a=使った人、b=狙った相手（無ければ -1）。技の ID は型（cast_profile）の ID（当てた技の ID と同じ決まり）。
+				var index := row / 5
+				if not want_cast or a < 0 or a >= n or not _hook_units.has(a) or index >= profiles.size():
+					continue
+				var cast_type := profiles[index]
+				var cast_detail := type_ids[cast_type] if cast_type >= 0 and cast_type < type_ids.size() else ""
+				out.append({"on": "cast", "unit": a, "other": b if b >= 0 and b < n else -1, "amount": 0, "detail": cast_detail})
+			elif kind == EV_ENDURE:
+				if want_endured:
+					_hook_endure_event(out, a, b, int(last_hit.get(a, -1)))
+		_hook_native_cursor = ev.size()
 	if not only_pending:
 		_hook_summon_events(out, interest, units_before)
 	# Lua の unit_damage が作った出来事（適用した順）。
@@ -2546,6 +2574,9 @@ func _collect_hook_events(ev: PackedFloat32Array, units_before: int, interest: D
 		_hook_hit_events(out, interest, from, to, float(row[2]), detail)
 		if bool(row[3]):
 			_hook_fall_events(out, interest, to, from, drop)
+	# Lua の体力の変更（unit_damage）で踏みとどまった分：C++ の出来事の後ろに足されているので、まだ読んでいない所だけ見る。
+	if interest.has("endured"):
+		_hook_late_endures(out)
 	_hook_damage.clear()
 	if interest.has("level_up"):
 		for row: Array in _hook_levelups:
@@ -2633,9 +2664,90 @@ func _hooks_enqueue(event: Dictionary) -> void:
 
 # 「イベントが終わった」の条件の欄 event（省略＝どれでも）がイベント名 detail に合うか。ほかの合図は常に合う。
 func _hook_event_name_ok(on: String, detail: Variant, params: Variant) -> bool:
-	if on != "event_done" or not params is Dictionary or not (params as Dictionary).has("event"):
+	if not params is Dictionary:
+		return true
+	# 「技を使った」の条件の欄 skill（省略＝どの技でも）が技の ID に合うか（段階 H3）。
+	if on == "cast" and (params as Dictionary).has("skill"):
+		return String(params.skill) == String(detail)
+	if on != "event_done" or not (params as Dictionary).has("event"):
 		return true
 	return String(params.event) == String(detail)
+
+
+# 「踏みとどまった」を1件足す（段階 H3）。unit は踏みとどまった人、def は使った状態の番号、other は最後に当てた人（無ければ -1）。
+func _hook_endure_event(out: Array[Dictionary], unit: int, def: int, other: int) -> void:
+	if unit < 0 or unit >= n or not _hook_units.has(unit):
+		return
+	var detail := effect_ids[def] if def >= 0 and def < effect_ids.size() else ""
+	out.append({"on": "endured", "unit": unit, "other": other if other >= 0 and other < n else -1, "amount": 0,
+		"detail": detail})
+
+
+# C++ の出来事のうち、合図がまだ読んでいない後ろの分から「踏みとどまった」だけを拾う（Lua の unit_damage で起きた分）。
+#   最後に当てた人は、その人に当てた Lua の体力の変更の行の当てた人。
+func _hook_late_endures(out: Array[Dictionary]) -> void:
+	var raw: PackedFloat32Array = native.get_events()
+	if raw.size() <= _hook_native_cursor:
+		return
+	var from_lua := {}
+	for row: Array in _hook_damage:
+		from_lua[int(row[1])] = int(row[0])
+	for row in range(_hook_native_cursor, raw.size(), 5):
+		if int(raw[row]) == EV_ENDURE:
+			var unit := int(raw[row + 1])
+			_hook_endure_event(out, unit, int(raw[row + 2]), int(from_lua.get(unit, -1)))
+	_hook_native_cursor = raw.size()
+
+
+# 新しい戦闘ライブラリの印（段階 H3）を登録する。戦闘の始めと、空の戦闘へ途中保存を読み込んだ後に呼ぶ
+#   （同じ戦闘への読み込みでは C++ が残す）。古いライブラリでは使う作品のときだけ1戦闘1回警告する。
+func _hook_native_flags() -> void:
+	var endure_defs: Array[int] = []
+	for index in effect_ids.size():
+		if effect_defs.get(effect_ids[index], {}).get("endure", false) == true:
+			endure_defs.append(index)
+	var wants_cast := _hook_cast_on or _hook_own_ons.has("cast") \
+		or (_hooks != null and _hooks.list.any(func(row: Dictionary) -> bool: return row.on == "cast"))
+	if not native.has_method("set_unit_type_notify_cast"):
+		var uses := not endure_defs.is_empty() or wants_cast or _hook_own_ons.has("endured") \
+			or types.any(func(def: Dictionary) -> bool: return def.has("passive_statuses"))
+		if uses and not _hook_native_warned:
+			_hook_native_warned = true
+			push_warning("この戦闘ライブラリは合図「技を使った」「踏みとどまった」と常にかかる状態に対応していません。ほかの合図はそのまま動きます。")
+		return
+	for index in endure_defs:
+		native.set_effect_def_endure(index, true)
+	if wants_cast:
+		_hook_cast_on = false
+		_hook_enable_cast()
+
+
+# 技から作った型に「技を使った」を出させる（必要になった時に1回。普通の兵の型には付けない）。
+func _hook_enable_cast() -> void:
+	if _hook_cast_on or not native.has_method("set_unit_type_notify_cast"):
+		return
+	_hook_cast_on = true
+	for index in types.size():
+		if types[index].get("_hook_cast", false):
+			native.set_unit_type_notify_cast(index, true)
+
+
+# 常に効く技の statuses（段階 H3、§2.1）：units の生きている人のうち、型に passive_statuses がある人に時間で切れない形でかける。
+func _apply_passive_statuses(units: Array) -> void:
+	if effect_ids.is_empty() or not native.has_method("set_unit_type_notify_cast"):
+		return
+	for unit: int in units:
+		if unit < 0 or unit >= n or unit >= alive.size() or alive[unit] == 0 or utype[unit] < 0 or utype[unit] >= types.size():
+			continue
+		var rows: Variant = types[utype[unit]].get("passive_statuses")
+		if not rows is Array:
+			continue
+		for row: Variant in rows:
+			if not row is Dictionary:
+				continue
+			var index := effect_ids.find(String(row.get("id", "")))
+			if index >= 0:
+				native.apply_effect(unit, index, int(row.get("stacks", 1)), true)
 
 
 # ---- 戦闘のイベントの入口（#1603 段階 H4、仕様 §4・§6） ----
@@ -3438,6 +3550,9 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			def.erase("hooks")
 	else:
 		def = CombatSkill.apply(def, skill, type_index)
+		# 「技を使った」（#1539 段階 H3）を出せる型の印。常に効く技は攻撃の形を変えないので付けない。
+		if skill.kind != "passive":
+			def["_hook_cast"] = true
 		if vt_combat:
 			def = UnitStats.with_skill_damage(def, skill)
 			# 原作式の技の魔力は入口の部品の mp（発動のたびに減らす）。
@@ -4909,6 +5024,8 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_scripted_skill_types = candidate._scripted_skill_types
 	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
+	_hook_native_cursor = 0
+	_hook_native_flags()
 	structures = candidate.structures
 	structures.sim = self
 	gimmicks = candidate.gimmicks

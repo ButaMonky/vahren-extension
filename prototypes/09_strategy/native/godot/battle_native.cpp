@@ -44,7 +44,9 @@ void BattleNative::_bind_methods() {
 			&BattleNative::set_unit_type_field_option_effect);
 	ClassDB::bind_method(D_METHOD("get_ground_field_channels"), &BattleNative::get_ground_field_channels);
 	ClassDB::bind_method(D_METHOD("set_unit_type_flight_field_effect", "type", "def"), &BattleNative::set_unit_type_flight_field_effect);
-	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
+	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks", "permanent"), &BattleNative::apply_effect, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("set_unit_type_notify_cast", "type", "on"), &BattleNative::set_unit_type_notify_cast);
+	ClassDB::bind_method(D_METHOD("set_effect_def_endure", "def", "on"), &BattleNative::set_effect_def_endure);
 	ClassDB::bind_method(D_METHOD("remove_effect", "unit", "def"), &BattleNative::remove_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_skill_sealed", "unit", "sealed"), &BattleNative::set_unit_skill_sealed);
 	ClassDB::bind_method(D_METHOD("adjust_unit_hp", "unit", "delta"), &BattleNative::adjust_unit_hp);
@@ -1714,6 +1716,7 @@ int BattleNative::add_effect_def(const Dictionary &d) {
 	e.range_add = (float)(double)d.get("range_add", 0.0);
 	e.fly_immune = (bool)d.get("fly_immune", false);
 	e.resist = (int)d.get("resist", -1);
+	e.endure = (bool)d.get("endure", false);   // 踏みとどまる（合図 HA）
 	return battle.add_effect_def(e);
 }
 
@@ -1984,8 +1987,16 @@ bool BattleNative::set_unit_type_impact_field_effect(int type, int def) {
 	return battle.set_unit_type_impact_field_effect(type, def);
 }
 
-void BattleNative::apply_effect(int unit, int def, int stacks) {
-	battle.apply_effect(unit, def, stacks);
+void BattleNative::apply_effect(int unit, int def, int stacks, bool permanent) {
+	battle.apply_effect(unit, def, stacks, permanent);
+}
+
+bool BattleNative::set_unit_type_notify_cast(int type, bool on) {
+	return battle.set_unit_type_notify_cast(type, on);
+}
+
+bool BattleNative::set_effect_def_endure(int def, bool on) {
+	return battle.set_effect_def_endure(def, on);
 }
 
 bool BattleNative::remove_effect(int unit, int def) {

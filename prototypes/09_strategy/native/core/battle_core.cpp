@@ -1138,14 +1138,23 @@ const Battle::ScriptedCast *Battle::scripted_cast(int caster) const {
 // 通常の照準と台本の照準で、溜めから命中へ進む処理を共有する。
 // 各弾や溜めに今回使う技を残す。術者の兵種は変更しない。
 void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int profile) {
-	const UnitType &t = types[profile < 0 ? u.type : profile];
+	const int cast_type = profile < 0 ? u.type : profile;
+	const UnitType &t = types[cast_type];
+	const int cast_target = target ? target->id : -1;
 	if (t.classic_skill >= 0) {
 		// 原作式の技（#1493）：距離が range_min より近ければ使わない（待ちも魔力も減らさない）。
 		if (!cast_classic(u, target, point, t)) return;
+		note_cast(u, cast_target, cast_type);
 		spend_skill(u, t.cooldown * u.m_cooldown);
 		vt_spend_mp(u, t);
 		return;
 	}
+	// 技を使った（EV_CAST、合図 HA）は技を始める前に出す。召喚の数の上限で止まるときは出さない。
+	const bool summon_only = !(t.fixed_strike.duration > 0 && !t.ranged) &&
+			!(t.homing.speed > 0 || t.piercing.speed > 0 || t.ricochet.speed > 0 || t.chain.speed > 0) &&
+			!(t.instant_beam.width > 0) && !(t.area_burst.windup > 0) && !(t.ground_field.duration > 0) &&
+			t.summon_wave.unit_type >= 0 && u.summon_source < 0;
+	if (!(summon_only && u.summon_alive >= t.summon_wave.alive_cap)) note_cast(u, cast_target, cast_type);
 	if (t.fixed_strike.duration > 0 && !t.ranged) {
 		u.strike = {};
 		u.strike.start_tick = tick;
@@ -2500,6 +2509,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 		}
 		spend_skill(caster, type.cooldown * caster.m_cooldown);
 		vt_spend_mp(caster, type);
+		note_cast(caster, best->id, profile < 0 ? caster.type : profile);
 		events.push_back({EV_HEAL, caster.id, best->id, 0, recovered, profile});
 	}
 }
@@ -2778,6 +2788,7 @@ void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHand
 			caster.next_search = tick + rules.retarget_interval_ticks;
 			continue;
 		}
+		note_cast(caster, chosen[0], profile < 0 ? caster.type : profile);
 		for (int id : chosen) {
 			add_stacks(units[id], type.ally_buff.effect, type.ally_buff.stacks, false);
 			events.push_back({EV_BUFF, caster.id, id, 0, (float)type.ally_buff.stacks, profile});
@@ -3199,7 +3210,8 @@ float Battle::resist_of(const Unit &u, const EffectDef &d) const {
 }
 
 // 効果を stacks 重かける。ground = 地形・効果範囲から（飛んでいて fly_immune ならかからない）
-void Battle::add_stacks(Unit &u, int def, int stacks, bool ground) {
+// permanent（合図 HA）：時間で切れない（expire_tick = EXPIRE_NEVER）。重ねがけでも max のままなので切れない。
+void Battle::add_stacks(Unit &u, int def, int stacks, bool ground, bool permanent) {
 	if (def < 0 || def >= (int)effect_defs.size() || stacks <= 0) {
 		return;
 	}
@@ -3211,6 +3223,7 @@ void Battle::add_stacks(Unit &u, int def, int stacks, bool ground) {
 		return;
 	}
 	int expire = d.duration_ticks > 0 ? tick + d.duration_ticks : tick + d.period_ticks + 1;
+	if (permanent) expire = EXPIRE_NEVER;
 	size_t k = 0;
 	while (k < u.active.size() && u.active[k].def < def) {
 		k++;
@@ -3235,10 +3248,43 @@ void Battle::add_stacks(Unit &u, int def, int stacks, bool ground) {
 	u.active.insert(u.active.begin() + (long)k, a);
 }
 
-void Battle::apply_effect(int unit, int def, int stacks) {
+void Battle::apply_effect(int unit, int def, int stacks, bool permanent) {
 	if (unit >= 0 && unit < (int)units.size() && units[unit].alive) {
-		add_stacks(units[unit], def, stacks, false);
+		add_stacks(units[unit], def, stacks, false, permanent);
 	}
+}
+
+bool Battle::set_unit_type_notify_cast(int type, bool on) {
+	if (type < 0 || type >= (int)types.size()) return false;
+	types[type].notify_cast = on;
+	return true;
+}
+
+bool Battle::set_effect_def_endure(int def, bool on) {
+	if (def < 0 || def >= (int)effect_defs.size()) return false;
+	effect_defs[def].endure = on;
+	return true;
+}
+
+void Battle::note_cast(const Unit &u, int target, int cast_type) {
+	if (cast_type < 0 || cast_type >= (int)types.size() || !types[cast_type].notify_cast) return;
+	events.push_back({EV_CAST, u.id, target, 0, 0.0f, cast_type});
+}
+
+// 踏みとどまる（合図 HA、BATTLE-HOOKS.md §5）：建物でなく生きている人に endure の状態があれば
+// （状態の番号の小さい順の最初の1つ）、1重減らして（0 なら外す）体力1で残し、EV_ENDURE を出す。
+bool Battle::try_endure(Unit &o) {
+	if (!o.alive || o.fixed) return false;
+	for (ActiveEffect &a : o.active) {
+		if (a.def < 0 || a.def >= (int)effect_defs.size() || !effect_defs[a.def].endure || a.stacks <= 0) continue;
+		const int def = a.def;
+		a.stacks--;
+		if (a.stacks <= 0) remove_effect(o.id, def);   // 補正も外す
+		o.hp = std::min(1.0f, o.max_hp);
+		events.push_back({EV_ENDURE, o.id, def, 0, 0.0f, -1});
+		return true;
+	}
+	return false;
 }
 
 // 残っている効果を番号順に合成する。解除時にも体力の周期処理を再実行せず補正だけを戻せる。
@@ -3279,7 +3325,7 @@ float Battle::adjust_hp(int unit, float delta) {
 	if (delta > 0.0f) after = std::max(before, std::min(after, u.max_hp));   // 回復は最大で止め、減らさない
 	if (after <= 0.0f) {
 		kill(u);
-		return -before;
+		return u.hp - before;   // 踏みとどまったときは体力1（合図 HA）
 	}
 	u.hp = after;
 	return after - before;
@@ -3464,6 +3510,7 @@ void Battle::deactivate_unit(Unit &o) {
 }
 
 void Battle::kill(Unit &o) {
+	if (try_endure(o)) return;   // 踏みとどまる（合図 HA）：倒さず、倒れた地点も立てない
 	if (defeated_skills_enabled && o.alive && !o.fixed) o.defeat_anchor = true;
 	deactivate_unit(o);
 	o.hp = 0.0f;

@@ -51,6 +51,9 @@ static func private_effect_problem(raw: Variant, stock: Dictionary) -> String:
 			return "効果「%s」の名前と表示色を確認してください。" % id
 		if not STACKS.has(definition.get("stack", EFFECT_DEFAULTS.stack)) or not definition.get("resist", "") is String or not definition.get("fly_immune", false) is bool:
 			return "効果「%s」の重なり方・耐性名・飛行時の設定を確認してください。" % id
+		# 踏みとどまる（#1539 段階 H3）：倒れる代わりに体力1で残り、この状態が1重減る。省略は false（既定の欄には足さない）。
+		if not definition.get("endure", false) is bool:
+			return "効果「%s」の「踏みとどまる」は true か false で指定してください。" % id
 		for key: String in NUMBERS:
 			var value: Variant = definition.get(key, EFFECT_DEFAULTS[key])
 			var field: Array = NUMBERS[key]

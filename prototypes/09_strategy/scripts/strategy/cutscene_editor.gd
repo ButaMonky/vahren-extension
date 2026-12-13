@@ -7,6 +7,7 @@ signal history_changed
 const Cuts := preload("cutscene_sample.gd")
 const Clock := preload("cutscene_clock.gd")
 const Motion := preload("cutscene_motion.gd")
+const MovementMenu := preload("cutscene_movement_menu.gd")
 const Terms := preload("res://scripts/editor/editor_terms.gd")
 const TEXT_MARKER_KIND := "種類"
 const TEXT_PREVIEW_WAIT := "下見で待つ秒数"
@@ -34,6 +35,7 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
 const ObjectGuide := preload("cutscene_object_guide.gd")
 const ObjectGeometry := preload("cutscene_object_geometry.gd")
+const ColorRow := preload("res://scripts/strategy/cutscene_color_row.gd")
 const PropertySlider := preload("res://scripts/strategy/cutscene_track_bar.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
 const FrameClip := preload("cutscene_frame_clip.gd")
@@ -180,9 +182,13 @@ var _preview_mute: CheckButton
 var _preview_solo: CheckButton
 var _preview_reset: Button
 var _preview_hidden_ids := {}
+var _anchor_locks := {}
+var _heading_flags := {}
+var _movement_groups := {}
 var _preview_muted_ids := {}
 var _preview_solo_id := ""
 var _timeline_scroll: ScrollContainer
+var _timeline_area := HBoxContainer.new()
 var _marker_list: OptionButton
 var _marker_kind: OptionButton
 var _marker_wait: SpinBox
@@ -325,15 +331,22 @@ class Timeline extends Control:
 	const RulerScale := preload("res://scripts/editor/timeline_ruler.gd")
 	const MarkerSnap := preload("cutscene_marker_snap.gd")
 	const MARKER_SNAP_PX := 8.0
-	const LABELS := 192.0
+	const LABELS := 96.0
 	const ROW_BUTTONS := ["layer.expand", "layer.show", "layer.audio", "layer.lock", "layer.solo"]
-	const BUTTON_WIDTH := 20.0
+	const ROW_ACTION_BASE := 10
 	const MARKER_TOP := 15.0
+	const ScaleBar := preload("res://scripts/strategy/cutscene_timeline_scale.gd")
 	const HEADER := 33.0
+	const ROW := 32.0
+	const BAND_TOP := 5.0
+	const BAND_HEIGHT := ROW - BAND_TOP - 1.0
+	const VIDEO := Color("3040e0")
+	const AUDIO := Color("d04030")
+	const CONTROL := Color("30b0c0")
+	const FILTER := Color("30b030")
 	const MARKER_HIT := 7.0
 	# 目印は最初の帯の上余白までつかめる。
 	const MARKER_BOTTOM := HEADER + 3.0
-	const ROW := 32.0
 	const EDGE_HIT := 6.0
 	enum BandHit { OUTSIDE, BODY, LEFT_EDGE, RIGHT_EDGE }
 	const WAVE_BUDGET_USEC := 1600
@@ -346,10 +359,13 @@ class Timeline extends Control:
 	var _marker_drag_start := 0.0
 	var _marker_drag_x := 0.0
 	var _marker_drag_view := {}
+	var show_waveform := true
 	var _waveforms := {}
 	var _wave_lines := {}
 	var _view_start := 0.0
 	var _zoom := 1.0
+	var _scale_level := -1
+	var _extent := 0.0
 	var _band_id := ""
 	var _band_row: int:
 		get:
@@ -370,7 +386,15 @@ class Timeline extends Control:
 	var rows: Array[Dictionary] = []
 	var _band_slots: Array[int] = []
 	var _expanded := {}
-	var _order_pointer := Vector2.ZERO
+	var _hover_point := Vector2.INF
+	var _hover_index := -1
+	var _right_origin := Vector2.INF
+	var _right_scroll := 0.0
+	var _right_moved := false
+	var _order_source := -1
+	var _order_layers: Array[int] = []
+	var _order_moved := false
+	var _order_alt := false
 	var _order_drag := false
 	var _order_target := -1
 	var _drag_key_x := -1.0
@@ -384,6 +408,8 @@ class Timeline extends Control:
 		if scroll != null:
 			scroll.get_v_scroll_bar().value_changed.connect(queue_redraw.unbind(1))
 			scroll.resized.connect(queue_redraw)
+		resized.connect(clamp_view)
+		mouse_exited.connect(_hover_changed.bind(Vector2.INF))
 
 
 	# 展開済みの表示行を使い、スクロール境界の前後も一行ずつ描く。
@@ -391,9 +417,9 @@ class Timeline extends Control:
 		var scroll := get_parent() as ScrollContainer
 		if scroll == null:
 			return Vector2i(0, count)
-		var top := float(scroll.scroll_vertical) - HEADER
+		var top := float(scroll.scroll_vertical)
 		var first := clampi(floori(top / ROW) - 1, 0, count)
-		var end := clampi(ceili((top + scroll.size.y) / ROW) + 1, first, count)
+		var end := clampi(ceili((top + scroll.size.y - HEADER) / ROW) + 1, first, count)
 		return Vector2i(first, end)
 
 
@@ -437,7 +463,41 @@ class Timeline extends Control:
 
 	# ラベルを固定し、右側の時間だけを拡大・横移動する。
 	func _visible_duration() -> float:
+		if _scale_level >= 0:
+			return _timeline_width() / (ScaleBar.SCALE[_scale_level] * FPS)
 		return maxf(0.01, float(workbench.shot.get("duration", 0.0))) / _zoom
+
+
+	func scale_level() -> int:
+		return _scale_level if _scale_level >= 0 else ScaleBar.nearest(_timeline_width() / (_visible_duration() * FPS))
+
+
+	# 縮小時に見えた範囲は、再拡大してもスクロールで戻れる。
+	func scroll_length() -> float:
+		return maxf(_visible_duration(), maxf(_extent, float(workbench.shot.get("duration", 0.0))))
+
+
+	func set_scale_level(level: int, anchor := -1.0) -> void:
+		level = clampi(level, 0, ScaleBar.SCALE.size() - 1)
+		if level == _scale_level:
+			return
+		var before := _visible_duration()
+		if anchor < 0:
+			anchor = clampf(workbench.time, _view_start, _view_start + before)
+		var ratio := (anchor - _view_start) / before
+		_scale_level = level
+		_extent = maxf(_extent, _visible_duration())
+		_view_start = anchor - ratio * _visible_duration()
+		clamp_view()
+		queue_redraw()
+
+
+	func scroll_to_time(at: float) -> void:
+		_view_start = at
+		clamp_view()
+		if workbench._playing:
+			workbench.follow_suspended = true
+		queue_redraw()
 
 
 	func _timeline_width() -> float:
@@ -460,6 +520,7 @@ class Timeline extends Control:
 
 
 	func reset_view() -> void:
+		_right_origin = Vector2.INF
 		_box_from = Vector2.INF
 		_expanded.clear()
 		_order_drag = false
@@ -467,12 +528,16 @@ class Timeline extends Control:
 		_drag_key_x = -1.0
 		_view_start = 0.0
 		_zoom = 1.0
+		_scale_level = -1
+		_extent = 0.0
 
 
 	# 横の表示だけを場面全体に戻す。再生位置・選択・開いた行・縦の位置は変えない。
 	func fit_view() -> void:
 		_view_start = 0.0
 		_zoom = 1.0
+		_scale_level = -1
+		_extent = 0.0
 		queue_redraw()
 
 
@@ -494,6 +559,9 @@ class Timeline extends Control:
 		if event.is_command_or_control_pressed():
 			var ratio := clampf((event.position.x - LABELS) / _timeline_width(), 0.0, 1.0)
 			var anchor := _view_start + ratio * _visible_duration()
+			if _scale_level >= 0:
+				set_scale_level(_scale_level + (1 if amount > 0 else -1), anchor)
+				return
 			_zoom = clampf(_zoom * pow(1.5, amount), 1.0, 32.0)
 			_view_start = anchor - ratio * _visible_duration()
 		else:
@@ -506,7 +574,7 @@ class Timeline extends Control:
 
 	func clamp_view() -> void:
 		_view_start = clampf(_view_start, 0.0,
-			maxf(0.0, float(workbench.shot.get("duration", 0.0)) - _visible_duration()))
+			maxf(0.0, scroll_length() - _visible_duration()))
 
 
 	func _row_at(point: Vector2) -> int:
@@ -526,6 +594,8 @@ class Timeline extends Control:
 		var last_layer := 0
 		for index in track_layers.size():
 			var layer := track_layers[index]
+			if _order_drag:
+				layer = workbench._reordered_layer(layer, _order_source, _order_target)
 			var members: Array[int] = members_by_layer.get_or_add(layer, [] as Array[int])
 			members.append(index)
 			last_layer = maxi(last_layer, layer)
@@ -555,13 +625,10 @@ class Timeline extends Control:
 
 
 	func _row_data(point: Vector2) -> Dictionary:
+		if point.y < _scroll_y() + HEADER:
+			return {}
 		var index := _row_at(point)
 		return rows[index] if index >= 0 and index < rows.size() else {}
-
-
-	func _layer_button(point: Vector2) -> int:
-		var index := floori(point.x / BUTTON_WIDTH)
-		return index if index >= 0 and index < ROW_BUTTONS.size() else -1
 
 
 	# 帯を描く高さと同じ位置だけを操作対象にする。
@@ -569,8 +636,8 @@ class Timeline extends Control:
 		var row := _row_at(point)
 		var row_data := _row_data(point)
 		if workbench._display != 0 or row_data.is_empty() or not String(row_data.prop).is_empty() \
-			or point.x < LABELS or point.y - HEADER - row * ROW < 3.0 \
-			or point.y - HEADER - row * ROW > ROW - 4.0:
+			or point.x < LABELS or point.y - HEADER - row * ROW < BAND_TOP \
+			or point.y - HEADER - row * ROW >= BAND_TOP + BAND_HEIGHT:
 			return BandHit.OUTSIDE
 		_hit_track = -1
 		var body := -1
@@ -612,6 +679,7 @@ class Timeline extends Control:
 
 
 	func _at_seek_handle(point: Vector2) -> bool:
+		point.y -= _scroll_y()
 		if point.x < LABELS or point.y >= MARKER_BOTTOM:
 			return false
 		return (point.y < HEADER and absf(pixel(workbench.time) - point.x) <= MARKER_HIT) \
@@ -619,7 +687,8 @@ class Timeline extends Control:
 
 
 	func _get_tooltip(point: Vector2) -> String:
-		if point.y >= MARKER_TOP and point.y < MARKER_BOTTOM:
+		var head_y := point.y - _scroll_y()
+		if head_y >= MARKER_TOP and head_y < MARKER_BOTTOM:
 			var index := _marker_at(point.x)
 			if index >= 0:
 				var marker: Dictionary = workbench._markers()[index]
@@ -637,14 +706,11 @@ class Timeline extends Control:
 			if not row.is_empty() and String(row.prop).is_empty():
 				if int(row.track) < 0:
 					return "段%d（空き）\n右の空いた所を右クリックすると、物を追加できます。" % int(row.layer)
-				var button := _layer_button(point)
-				if button >= 0:
-					return Terms.text(ROW_BUTTONS[button])
 				var track: Dictionary = workbench.shot.tracks[row.track]
 				var label: String = workbench._preview_track_label(track)
 				if track.kind == Cuts.REGION_GLOW:
 					label += "\n発光の帯は、今は段の位置に関係なくテキスト以外の全部にかかります。"
-				return "段%d：%s\n下の段ほど手前に描きます。1つの段に物を時間をずらして何個でも置けます。" % [int(row.layer), label]
+				return "段%d：%s\nクリックで表示切替、ドラッグで並べ替え。Ctrlで段内選択、Altで他の段の表示切替。" % [int(row.layer), label]
 		return tooltip_text
 
 
@@ -705,10 +771,10 @@ class Timeline extends Control:
 			delta = _snap_delta(track, delta)
 		if _band_action == BandHit.BODY:
 			# 縦に動かすと別の段へ移せる（離したときに重なりを確かめる）。
-			var destination := _row_data(point)
+			var destination := _row_data(_visible_target(point))
 			if not destination.is_empty():
 				_band_layer = int(destination.layer)
-			elif point.y >= HEADER:
+			elif point.y >= _scroll_y() + HEADER:
 				_band_layer = Layers.row_count(workbench.shot)
 			elif not _group_ids.is_empty():
 				_band_layer = Layers.LAYER_MIN
@@ -782,7 +848,8 @@ class Timeline extends Control:
 			box.size.x = size.x
 		box.size = box.size.max(Vector2.ONE)
 		var left := 0.0 if _box_from.x < LABELS else LABELS
-		return box.intersection(Rect2(left, HEADER, size.x - left, size.y - HEADER))
+		var top := _scroll_y() + HEADER
+		return box.intersection(Rect2(left, top, size.x - left, size.y - top))
 
 
 	# 同じ段に複数の帯があっても、実際に描く長方形と交差したものだけを拾う。
@@ -858,7 +925,7 @@ class Timeline extends Control:
 
 	# 描画と矩形選択で短い帯の最小幅も一致させる。
 	func _band_rect(track: Dictionary, top: float) -> Rect2:
-		return Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7)
+		return Rect2(pixel(track.start), top + BAND_TOP, maxf(2, pixel(track.end) - pixel(track.start)), BAND_HEIGHT)
 
 
 	# 素材一覧から時間軸へのドロップだけを受け付ける。
@@ -872,8 +939,81 @@ class Timeline extends Control:
 			workbench._import_dropped_media(data.cutscene_files)
 
 
+	# 描画する目盛りの位置と、マウスから見た目盛りの位置をそろえる。
+	func _scroll_y() -> float:
+		var scroll := get_parent() as ScrollContainer
+		return float(scroll.scroll_vertical) if scroll != null else 0.0
+
+
+	# 固定目盛りに重なったとき、隠れている段を移動先にしない。
+	func _visible_target(point: Vector2) -> Vector2:
+		if _scroll_y() > 0:
+			point.y = maxf(point.y, _scroll_y() + HEADER)
+		return point
+
+
+	# 右ボタンは離すまでメニューを開かず、ドラッグなら段単位でスクロールする。
+	func _right_input(event: InputEvent) -> bool:
+		if _right_origin == Vector2.INF:
+			if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_RIGHT or not event.pressed:
+				return false
+			if dragging or marker_drag >= 0 or not _band_id.is_empty() or _box_from != Vector2.INF or _key_range_start >= 0.0 or _drag_key_x >= 0.0:
+				return true
+			grab_focus()
+			_right_origin = event.position
+			_right_scroll = _scroll_y()
+			_right_moved = false
+			return true
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			_right_origin = Vector2.INF
+			return true
+		if event is InputEventMouseMotion:
+			var delta: Vector2 = event.position - _right_origin - Vector2(0, _scroll_y() - _right_scroll)
+			_right_moved = _right_moved or delta.length() >= 4.0
+			var scroll := get_parent() as ScrollContainer
+			if _right_moved and scroll != null:
+				scroll.scroll_vertical = roundi(_right_scroll - int(delta.y / ROW) * ROW)
+			return true
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+			var origin := _right_origin
+			_right_origin = Vector2.INF
+			if not _right_moved and origin.distance_to(event.position) < 4.0:
+				if workbench._display != 0 or not _open_row_menu(origin):
+					workbench._panel_layout.open_menu("timeline")
+			return true
+		return true
+
+
+	# 空白、帯、段名を押した位置で区別する。
+	func _open_row_menu(point: Vector2) -> bool:
+		var row := _row_data(point)
+		if row.is_empty() or not String(row.prop).is_empty():
+			return false
+		if point.x < LABELS:
+			workbench._open_layer_menu(row.track, int(row.layer))
+		elif _band_hit(point) != BandHit.OUTSIDE:
+			workbench._open_band_menu(_hit_track)
+		else:
+			workbench._open_add_menu(int(row.layer), time_at(point.x))
+		return true
+
+
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
+			return
+		if event is InputEventMouseMotion or event is InputEventMouseButton:
+			_hover_changed(event.position)
+		if _order_drag:
+			if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+				_clear_layer_drag()
+			elif event is InputEventMouseMotion:
+				_update_layer_drag(event.position)
+			elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+				_finish_layer_drag(event.position)
+			accept_event()
+			return
+		if _right_input(event):
+			accept_event()
 			return
 		if workbench._display == 0 and _band_box_input(event):
 			accept_event()
@@ -914,10 +1054,6 @@ class Timeline extends Control:
 		if workbench._display == 0 and _layer_input(event):
 			accept_event()
 			return
-		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
-			workbench._panel_layout.open_menu("timeline")
-			accept_event()
-			return
 		if event is InputEventMouseButton and event.button_index in [
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
 			if event.position.x < LABELS and not event.is_command_or_control_pressed() \
@@ -954,7 +1090,14 @@ class Timeline extends Control:
 				return
 			if event.pressed:
 				grab_focus()
-				if event.position.y >= MARKER_TOP and event.position.y < MARKER_BOTTOM and _start_marker_drag(event.position.x):
+				var head_y: float = event.position.y - _scroll_y()
+				if event.position.x >= LABELS and head_y >= MARKER_TOP and head_y < MARKER_BOTTOM and _start_marker_drag(event.position.x):
+					accept_event()
+					return
+				if head_y < HEADER:
+					dragging = event.position.x >= LABELS
+					if dragging:
+						workbench.seek(time_at(event.position.x))
 					accept_event()
 					return
 				var hit := _band_hit(event.position)
@@ -1006,21 +1149,10 @@ class Timeline extends Control:
 	# 左端の操作と段の移動を、帯の時間方向のドラッグより先に扱う。
 	func _layer_input(event: InputEvent) -> bool:
 		if event is InputEventMouseMotion:
-			if _order_drag:
-				_order_target = _drop_slot(event.position) if absf(event.position.y - _order_pointer.y) >= 5.0 else -1
-				queue_redraw()
-				return true
 			return _drag_key_x >= 0.0
 		if not event is InputEventMouseButton:
 			return false
 		if event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
-			if _order_drag:
-				_order_drag = false
-				if absf(event.position.y - _order_pointer.y) >= 5.0:
-					workbench._move_bands_to(_drop_slot(event.position))
-				_order_target = -1
-				queue_redraw()
-				return true
 			if _drag_key_x >= 0.0:
 				var from := _drag_key_x
 				_drag_key_x = -1.0
@@ -1028,31 +1160,16 @@ class Timeline extends Control:
 					workbench._drag_layer_keys(time_at(event.position.x) - time_at(from))
 				return true
 			return false
-		if not event.pressed or event.button_index not in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
 			return false
 		var row := _row_data(event.position)
 		if row.is_empty():
 			return false
 		var index: int = row.track
 		var prop: String = row.prop
-		if event.button_index == MOUSE_BUTTON_RIGHT:
-			if not prop.is_empty():
-				return false
-			if event.position.x < LABELS:
-				workbench._open_layer_menu(index, int(row.layer))
-				return true
-			# 物の上なら物のメニュー、空いた所なら「物の追加」。
-			if _band_hit(event.position) != BandHit.OUTSIDE:
-				workbench._open_band_menu(_hit_track)
-			else:
-				workbench._open_add_menu(int(row.layer), time_at(event.position.x))
-			return true
-		if index < 0:
-			return event.position.x < LABELS
-		var track: Dictionary = workbench.shot.tracks[index]
-		var locked: bool = track.get("locked", false)
 		if not prop.is_empty():
-			if locked:
+			var track: Dictionary = workbench.shot.tracks[index]
+			if track.get("locked", false):
 				return true
 			grab_focus()
 			if event.shift_pressed and event.position.x >= LABELS:
@@ -1073,35 +1190,53 @@ class Timeline extends Control:
 		if event.position.x >= LABELS:
 			return false
 		grab_focus()
-		var button := _layer_button(event.position)
-		if button == 0 and not event.is_command_or_control_pressed():
-			if not _expanded.erase(track.id):
-				_expanded[track.id] = true
-			workbench._sync_timeline()
-		elif button > 0 and not event.is_command_or_control_pressed():
-			workbench._layer_action(index, button, int(row.layer) if button in [1, 3] else -1)
-		elif not locked:
-			if event.double_click:
-				workbench._rename_layer(track)
-			else:
-				var add: bool = event.is_command_or_control_pressed()
-				if add or not workbench._band_selection.has(track.id):
-					workbench._select_band(index, add)
-				else:
-					workbench._key_selection.clear()
-					workbench.select_track(index)
+		_order_source = int(row.layer)
+		_order_target = _order_source
+		_order_moved = false
+		_order_alt = event.alt_pressed
+		_order_layers.clear()
+		for entry in rows:
+			_order_layers.append(entry.layer)
+		_order_drag = true
+		queue_redraw()
 		return true
 
 
-	# 開いた項目行は同じ帯に属するため、次の帯の手前を挿入位置にする。
-	func _drop_slot(point: Vector2) -> int:
-		var row := _row_data(point)
-		if row.is_empty():
-			return 0 if point.y < HEADER else _band_slots.size()
-		if not String(row.prop).is_empty():
-			return int(row.track) + 1
-		var top := HEADER + _row_at(point) * ROW
-		return int(row.track) + (1 if point.y >= top + ROW * 0.5 else 0)
+	# 押し始めの段番号を使い、展開行の高さが移動しても行先を安定させる。
+	func _update_layer_drag(point: Vector2) -> void:
+		var slot := clampi(_row_at(_visible_target(point)), 0, _order_layers.size() - 1)
+		var target := _order_layers[slot]
+		if target == _order_target:
+			return
+		_order_moved = true
+		_order_target = target
+		if target != _order_source:
+			var changes: Dictionary = workbench._layer_reorder_changes(_order_source, target)
+			if changes.is_empty() or not workbench._clip_edit_problem(changes, []).is_empty():
+				_order_target = _order_source
+		sync_rows()
+		queue_redraw()
+
+
+	# 仮の並びだけを戻す。移動確定はボタンを離したときに一度だけ行う。
+	func _clear_layer_drag() -> void:
+		_order_drag = false
+		_order_target = -1
+		_order_layers.clear()
+		sync_rows()
+		queue_redraw()
+
+
+	func _finish_layer_drag(point: Vector2) -> void:
+		_update_layer_drag(point)
+		var target := _order_target
+		_clear_layer_drag()
+		if _order_moved:
+			if target != _order_source:
+				workbench._move_layer(_order_source, target)
+		elif point.y >= _scroll_y() + HEADER and point.x >= 0 and point.x < LABELS and _row_at(point) >= 0 and _row_at(point) < rows.size():
+			if not rows[_row_at(point)].members.is_empty():
+				workbench._toggle_layer_preview(_order_source, _order_alt)
 
 
 	func _marker_at(x: float) -> int:
@@ -1159,8 +1294,8 @@ class Timeline extends Control:
 	func _draw_band_guide(slot: int, first: float, last: float) -> void:
 		if slot < 0:
 			return
-		var guide := Rect2(pixel(first), HEADER + slot * ROW + 3.0,
-			maxf(1.0, pixel(last) - pixel(first)), ROW - 7.0)
+		var guide := Rect2(pixel(first), HEADER + slot * ROW + BAND_TOP,
+			maxf(1.0, pixel(last) - pixel(first)), BAND_HEIGHT)
 		guide = guide.intersection(Rect2(LABELS, HEADER, _timeline_width(), size.y - HEADER))
 		if guide.has_area():
 			draw_rect(guide, Color("#fee095"), false, 2.0)
@@ -1191,9 +1326,9 @@ class Timeline extends Control:
 		for slot: int in beyond:
 			var note := "%s ～ %s ▶" % [_seconds_text(beyond[slot][0]), _seconds_text(beyond[slot][1])]
 			var width := minf(_timeline_width(), font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0)
-			var pos := Vector2(LABELS + _timeline_width() - width, HEADER + slot * ROW + 3.0)
-			draw_rect(Rect2(pos, Vector2(width, ROW - 7.0)), Color("#fee095"))
-			draw_string(font, pos + Vector2(5, 14), note, HORIZONTAL_ALIGNMENT_LEFT, width - 6, 13, Color("#888888"))
+			var pos := Vector2(LABELS + _timeline_width() - width, HEADER + slot * ROW + BAND_TOP)
+			draw_rect(Rect2(pos, Vector2(width, BAND_HEIGHT)), Color("#fee095"))
+			draw_string(font, pos + Vector2(5, 14), note, HORIZONTAL_ALIGNMENT_LEFT, width - 6, 13, Color("#19212b"))
 
 
 	# 実機の時分秒と百分の一秒。先頭からの時刻で目盛の位相を保つ。
@@ -1211,23 +1346,37 @@ class Timeline extends Control:
 		return 1
 
 
+	# 実機の見出しは外周1px、内側1pxは枠と地色の中間色。
+	func _draw_header_box(box: Rect2, fill: Color) -> void:
+		var edge := Color("909090")
+		draw_rect(box, edge)
+		draw_rect(box.grow(-1), fill.lerp(edge, 0.5))
+		draw_rect(box.grow(-2), fill)
+
+
 	# ラベル間隔は読み取れる幅を確保し、小目盛は1コマ未満にしない。
 	func _draw_clock(font: Font, last: float) -> void:
 		draw_rect(Rect2(0, 0, size.x, HEADER), Color("202020"))
-		draw_rect(Rect2(1, 2, LABELS - 3, HEADER - 5), Color("606060"))
-		draw_rect(Rect2(1, 2, LABELS - 3, HEADER - 5), Color("a0a0a0"), false)
-		draw_string(font, Vector2(1, 21), "Root", HORIZONTAL_ALIGNMENT_CENTER, LABELS - 3, 13)
+		_draw_header_box(Rect2(0, 2, LABELS - 2, HEADER - 7), Color("606060"))
+		draw_string(font, Vector2(0, 20), "Root", HORIZONTAL_ALIGNMENT_CENTER, LABELS - 2, 13)
+		draw_rect(Rect2(0, HEADER - 1, size.x, 1), Color("909090"))
 		var pixels := _timeline_width() / _visible_duration()
 		var step := RulerScale.interval(pixels, FPS)
 		if step <= 0:
 			return
 		var major := step * maxi(1, ceili(92.0 / (step * pixels)))
-		var divisions := _subdivisions(major, pixels)
+		if _scale_level >= 0:
+			# 実機では10小目盛りを一組とし、拡大時は1コマまで刻む。
+			major = maxi(1, floori(10.0 / ScaleBar.SCALE[_scale_level] + 0.00001)) * 10.0 / FPS
+		var divisions := 10 if _scale_level >= 0 else _subdivisions(major, pixels)
+		# 代替書体でも時刻の末尾を切らず、幅が足りない時だけ表示の間隔を広げる。
+		var label_width := font.get_string_size(_stamp(last), HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		var stride := maxi(1, ceili((label_width + 4.0) / (major * pixels)))
 		for i in range(floori(_view_start / major), floori(last / major) + 1):
 			var at := i * major
 			var x := pixel(at)
-			if x >= LABELS - 0.01 and x + 78 <= size.x:
-				draw_string(font, Vector2(x + 1, 13), _stamp(at), HORIZONTAL_ALIGNMENT_LEFT, major * pixels, 12)
+			if i % stride == 0 and x >= LABELS - 0.01 and x + 1 + label_width <= size.x:
+				draw_string(font, Vector2(x + 1, 14), _stamp(at), HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
 			for j in divisions:
 				var tick := pixel(at + major * j / float(divisions))
 				if tick >= LABELS and tick < size.x:
@@ -1240,7 +1389,7 @@ class Timeline extends Control:
 		if band.size.x <= 2.0:
 			draw_dashed_line(Vector2(band.position.x + 1, band.position.y), Vector2(band.position.x + 1, band.end.y), Color.WHITE, 1.0, 3.0)
 			return
-		var box := band.grow(-1.0)
+		var box := band.grow(-0.5)
 		if not box.has_area():
 			return
 		var left := maxf(LABELS, box.position.x)
@@ -1255,19 +1404,17 @@ class Timeline extends Control:
 
 
 	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, size), Color("#888888"))
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#909090"))
 		if workbench.shot.is_empty():
 			return
-		var font := get_theme_default_font()
+		var font := preload("cutscene_ui_font.gd").regular()
 		var last := _view_start + _visible_duration()
-		_draw_clock(font, last)
 		if workbench._display == 1:
 			var track: Dictionary = workbench._current()
 			if not track.is_empty():
 				_draw_channels(font, track)
 		else:
 			_draw_bands(font)
-		_draw_markers(font)
 		if _box_from != Vector2.INF and _box_from.distance_to(_box_to) >= 4.0:
 			var box := _band_box()
 			if _box_range:
@@ -1291,11 +1438,16 @@ class Timeline extends Control:
 				_draw_band_guide(slot if slot >= 0 else _band_slots[band_row], _band_guide[0], _band_guide[1])
 			elif _group_plan.has("layers"):
 				_draw_group_guides(font, last)
+		# 帯の上から目盛りを描き、縦スクロールしても目印と時刻を上端に保つ。
+		draw_set_transform(Vector2(0, _scroll_y()))
+		_draw_clock(font, last)
+		_draw_markers(font)
 		var cursor := pixel(workbench.time)
 		if cursor >= LABELS and cursor <= size.x:
 			draw_line(Vector2(cursor, 0), Vector2(cursor, size.y), Color("#ad5252"), 1.0)
 		if band_row >= 0 and not _band_snap.is_empty():
 			_draw_marker_snap(font)
+		draw_set_transform(Vector2.ZERO)
 
 
 	func _draw_marker_snap(font: Font) -> void:
@@ -1345,7 +1497,56 @@ class Timeline extends Control:
 		draw_string(font, Vector2(left, HEADER - 5), String(marker.name), HORIZONTAL_ALIGNMENT_LEFT,
 			minf(90.0, size.x - left), 13, ink)
 
+	# 帯全体を基準に補間し、拡大で一部だけが見えても同じコマに同じ色を使う。
+	func _fill_band(band: Rect2, ink: Color, opacity := 1.0, until := INF) -> void:
+		var left := maxf(LABELS, band.position.x)
+		var right := minf(minf(size.x, band.end.x), until)
+		if right <= left:
+			return
+		var end := ink
+		match ink:
+			VIDEO: end = Color("2030c0")
+			AUDIO: end = Color("b83020")
+			CONTROL: end = Color("2090a0")
+			FILTER: end = Color("209020")
+		var first := Color(ink.lerp(end, (left - band.position.x) / band.size.x), opacity)
+		var last := Color(ink.lerp(end, (right - band.position.x) / band.size.x), opacity)
+		draw_polygon(PackedVector2Array([Vector2(left, band.position.y), Vector2(right, band.position.y),
+			Vector2(right, band.end.y), Vector2(left, band.end.y)]), PackedColorArray([first, last, last, first]))
+
+
+	static func _band_color(kind: String) -> Color:
+		match kind:
+			"audio": return AUDIO
+			"camera", Cuts.CAMERA_SHAKE: return CONTROL
+			"effect", Cuts.REGION_GRAYSCALE, Cuts.REGION_GLOW, Cuts.REGION_DISTORTION: return FILTER
+		return VIDEO
+
+
+	# 選択とは別に、ポインターが乗っている帯だけに白い枠を重ねる。
+	func _hover_at(point: Vector2) -> int:
+		if point == Vector2.INF or point.x < LABELS or point.x >= size.x or workbench._display != 0:
+			return -1
+		var row := _row_data(point)
+		if row.is_empty() or not String(row.prop).is_empty():
+			return -1
+		var top := HEADER + _row_at(point) * ROW
+		# 縮小時の最小幅が重なる場合、後から描いた手前の帯を優先する。
+		for slot in range(row.members.size() - 1, -1, -1):
+			var i: int = row.members[slot]
+			if _band_rect(workbench.shot.tracks[i], top).has_point(point):
+				return i
+		return -1
+
+
+	func _hover_changed(point: Vector2) -> void:
+		_hover_point = point - Vector2(0, _scroll_y())
+		if _hover_at(point) != _hover_index:
+			queue_redraw()
+
+
 	func _draw_bands(font: Font) -> void:
+		_hover_index = _hover_at(_hover_point + Vector2(0, _scroll_y()))
 		var tracks_by_id := {}
 		var tracks: Array = workbench.shot.tracks
 		var visible := _visible_rows(rows.size())
@@ -1356,13 +1557,16 @@ class Timeline extends Control:
 			var top: float = HEADER + slot * ROW
 			var members: Array = item.members
 			var active: bool = workbench.selected in members
-			var shade := Color("#3c4054") if active else Color("#333333")
+			var shade := Color("#3c4054") if active else Color("#404040")
+			var hidden := not members.is_empty()
 			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
 			for i: int in members:
 				var track: Dictionary = tracks[i]
 				var selected: bool = i == workbench.selected
-				var ink := Color("#303fd0") if selected else Color("#30399e")
+				var ink := _band_color(track.kind)
 				var state: String = workbench._preview_state(track)
+				if state.is_empty() or state == "単独":
+					hidden = false
 				if not state.is_empty():
 					ink = Color("#ffd283") if state == "単独" else Color("#77838a")
 				var band := _band_rect(track, top)
@@ -1370,14 +1574,16 @@ class Timeline extends Control:
 					if track.kind == "audio":
 						_draw_audio_band(font, track, band, ink)
 					else:
-						draw_rect(band, ink)
+						_fill_band(band, ink)
 					var shown := band.intersection(Rect2(LABELS, top, size.x - LABELS, ROW))
 					if shown.size.x > 18.0:
 						draw_string(font, Vector2(shown.position.x + 4, top + 21), "%s%s%s" % [
 							"↻ " if track.get("loop", false) else "",
 							"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "",
-							workbench._preview_track_label(track)], 0, shown.size.x - 6, 13,
+							workbench._preview_track_label(track)], 0, shown.size.x - 6, 16,
 							Color.WHITE)
+					if i == _hover_index:
+						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
 					if selected or workbench._band_selection.has(track.id):
 						_draw_selection(band)
 				if track.get("locked", false):
@@ -1392,13 +1598,13 @@ class Timeline extends Control:
 							draw_circle(Vector2(pixel(at), top + ROW * 0.5), 3, Color("#ffdf9d"))
 				if not workbench._key_selection.is_empty():
 					tracks_by_id[track.id] = [Cuts.key_origin(track), top + ROW * 0.5]
-			# 左の見出し：段の番号と、段ごとの表示・鍵。
-			draw_rect(Rect2(0, top, LABELS - 1, ROW - 1), shade if active else Color("#404040"))
-			draw_line(Vector2(LABELS - 1, top), Vector2(LABELS - 1, top + ROW), Color("#909090"))
-			var lead: int = item.track
-			if lead >= 0:
-				_draw_row_actions(font, tracks[lead], top, members)
-			draw_string(font, Vector2(103, top + 21), "Layer%d" % int(item.layer), 0, LABELS - 108, 14, Color.WHITE)
+			# 段名を左に寄せ、表示・鍵などは段名の右クリックにまとめる。
+			var face := shade if active else Color("4a4a4a")
+			if _order_drag and item.layer == _order_target:
+				face = Color("585858")
+			_draw_header_box(Rect2(0, top - 1, LABELS, ROW + 1), face)
+			var label_color := Color.WHITE.lerp(face, 2.0 / 3.0) if hidden else Color.WHITE
+			draw_string(font, Vector2(5, top + 22), "Layer%d" % int(item.layer), 0, LABELS - 10, 16, label_color)
 		for row in range(visible.x, visible.y):
 			var item := rows[row]
 			if not String(item.prop).is_empty():
@@ -1411,26 +1617,12 @@ class Timeline extends Control:
 				if x >= LABELS:
 					draw_circle(Vector2(x, slot[1]), 4, Color("#ffbb6e"))
 
-	func _draw_row_actions(font: Font, track: Dictionary, top: float, members: Array = []) -> void:
-		var audio: bool = track.kind == "audio"
-		if members.size() > 1:
-			audio = false
-		var labels := ["▼" if _expanded.has(track.id) else "▶", "表", "音", "鍵", "単"]
-		var on := [_expanded.has(track.id), not workbench._preview_hidden_ids.has(track.id),
-			not workbench._preview_muted_ids.has(track.id), track.get("locked", false), workbench._preview_solo_id == track.id]
-		for index in labels.size():
-			if (index == 1 and audio) or (index in [2, 4] and not audio):
-				continue
-			var x := index * BUTTON_WIDTH
-			var box := Rect2(x + 1, top + 3, BUTTON_WIDTH - 2, ROW - 6)
-			draw_rect(box, Color("#606060") if on[index] else Color("#303030"))
-			draw_string(font, Vector2(x + 4, top + 21), labels[index], 0, -1, 13,
-				Color("#f5d499") if index == 3 and on[index] else Color.WHITE)
-
-
 	# 濃い帯は音声が届く範囲。素材が先に終わった場合は残りを薄くする。
 	func _draw_audio_band(font: Font, track: Dictionary, band: Rect2, ink: Color) -> void:
-		draw_rect(band, Color(ink, 0.20))
+		if not show_waveform:
+			_fill_band(band, ink)
+			return
+		_fill_band(band, ink, 0.20)
 		var wave := _audio_waveform(track)
 		if wave == null:
 			return
@@ -1446,9 +1638,9 @@ class Timeline extends Control:
 		var audio_rect := Rect2(band.position, Vector2(right - band.position.x, band.size.y))
 		if audio_rect.size.x < 1.0:
 			return
-		draw_rect(audio_rect, Color(ink, 0.53))
+		_fill_band(band, ink, 1.0, right)
 		var middle := audio_rect.get_center().y
-		draw_line(Vector2(audio_rect.position.x, middle), Vector2(right, middle), Color("#a5cfc9"))
+		draw_line(Vector2(audio_rect.position.x, middle), Vector2(right, middle), Color("e0e0e038"))
 		var fraction := analyzed_time / wave.seconds
 		var source_fraction := source_time / wave.seconds
 		var saved: Dictionary = _wave_lines.get(track.id, {})
@@ -1457,7 +1649,7 @@ class Timeline extends Control:
 				"lines": _audio_lines(wave.peaks, audio_rect, fraction, source_fraction)}
 			_wave_lines[track.id] = saved
 		if not saved.lines.is_empty():
-			draw_multiline(saved.lines, Color("#c5fff0"), 1.0)
+			draw_multiline(saved.lines, Color("f0f0f080"), 1.0)
 
 	# 縮小時に短いピークを捨てないよう、画面上の同じ列に来る山は最大値を使う。
 	func _audio_lines(peaks: PackedFloat32Array, bounds: Rect2, fraction: float, source_fraction := 0.0) -> PackedVector2Array:
@@ -1497,7 +1689,7 @@ class Timeline extends Control:
 		if pixel(track.end) >= LABELS:
 			draw_line(Vector2(maxf(LABELS, pixel(track.start)), top + ROW * 0.5),
 				Vector2(pixel(track.end), top + ROW * 0.5), Color("#597489"))
-		draw_string(font, Vector2(23, top + 21), workbench._property_title(prop, track.kind, track), 0, LABELS - 35, 14, Color.WHITE)
+		draw_string(font, Vector2(8, top + 21), workbench._property_title(prop, track.kind, track), 0, LABELS - 12, 14, Color.WHITE)
 		var keys: Array = track.get("keys", {}).get(prop, [])
 		var origin := Cuts.key_origin(track)
 		for index in keys.size():
@@ -1515,6 +1707,8 @@ class Timeline extends Control:
 
 
 func _ready() -> void:
+	# 上下の列をパネルに直結し、下端の枠をステータスに接する。
+	add_theme_constant_override("separation", 0)
 	get_window().files_dropped.connect(_drop_portraits)
 	_media_import_timer = Timer.new()
 	_media_import_timer.wait_time = 0.05
@@ -1523,10 +1717,12 @@ func _ready() -> void:
 	add_to_group("cutscene_terms")
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var menu := preload("res://scripts/strategy/cutscene_main_menu.gd").new()
+	add_child(menu)
+	menu.setup(self)
 	var bar := HFlowContainer.new()
 	bar.name = &"StoryTransportBar"
 	add_child(bar)
-	_panel_layout.add_view_menu(bar, _status.meter)
 	_panel_layout.files_received.connect(_import_dropped_media)
 	_panel_layout.panel_key.connect(_panel_key_input)
 	_preview_row.setup(self)
@@ -1544,7 +1740,15 @@ func _ready() -> void:
 		if seek_text(text):
 			go.clear())
 	bar.add_child(go)
-	bar.add_child(VSeparator.new())
+	# 既定の区切り線が1px上の編集メニューまで伸びるのを防ぐ。
+	var separator := VSeparator.new()
+	var rule := StyleBoxLine.new()
+	rule.vertical = true
+	rule.color = Color("808080")
+	rule.grow_begin = 0
+	rule.grow_end = 0
+	separator.add_theme_stylebox_override("separator", rule)
+	bar.add_child(separator)
 	_build_history_controls(bar)
 	_object_guide_mode = _guide_toggle(bar, "StoryObjectGuideMode", "直接操作", true)
 	_object_guide_mode.tooltip_text = "下見で画像やテキストを選び、移動・拡大・回転します。使える操作は帯の種類で変わります。"
@@ -1585,6 +1789,9 @@ func _ready() -> void:
 	var stage := Control.new()
 	stage.custom_minimum_size = Vector2(240, 145)
 	_canvas = Canvas.new()
+	_canvas.editor_backdrop = true
+	_canvas.tree_entered.connect(_watch_preview_window.bind(true))
+	_canvas.tree_exiting.connect(_watch_preview_window.bind(false))
 	stage.add_child(_canvas)
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_object_guide = ObjectGuide.new()
@@ -1633,7 +1840,7 @@ func _ready() -> void:
 	_color_panel.setup(self, "color")
 	_scene_player.setup(self)
 	var preview := VBoxContainer.new()
-	preview.add_theme_constant_override("separation", 2)
+	preview.add_theme_constant_override("separation", 0)
 	var picture := HBoxContainer.new()
 	picture.add_theme_constant_override("separation", 1)
 	picture.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1660,7 +1867,7 @@ func _ready() -> void:
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_fields.add_theme_constant_override("separation", 1)
-	inspector.add_child(_fields)
+	_inspector.body.add_child(_fields)
 	var views := HFlowContainer.new()
 	views.name = &"StoryTimelineActions"
 	bottom.add_child(views)
@@ -1718,11 +1925,19 @@ func _ready() -> void:
 	_track_status.hide()
 	bottom.add_child(_track_status)
 
+	_timeline_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_timeline_area.add_theme_constant_override("separation", 0)
+	bottom.add_child(_timeline_area)
+	var tracks := VBoxContainer.new()
+	tracks.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tracks.add_theme_constant_override("separation", 0)
+	_timeline_area.add_child(tracks)
 	_timeline_scroll = ScrollContainer.new()
+	_timeline_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	_timeline_scroll.custom_minimum_size.y = 175
 	_timeline_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_timeline_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	bottom.add_child(_timeline_scroll)
+	tracks.add_child(_timeline_scroll)
 	_timeline = Timeline.new()
 	_timeline.name = &"StoryTimelineCanvas"
 	_timeline.clip_contents = true
@@ -1732,6 +1947,12 @@ func _ready() -> void:
 	_timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_timeline.custom_minimum_size.y = 175
 	_timeline_scroll.add_child(_timeline)
+	var scale_bar := Timeline.ScaleBar.new()
+	scale_bar.setup(_timeline)
+	tracks.add_child(scale_bar)
+	var layer_bar := preload("res://scripts/strategy/cutscene_layer_scrollbar.gd").new()
+	layer_bar.setup(_timeline_scroll, _timeline)
+	_timeline_area.add_child(layer_bar)
 	_frame_table = Tree.new()
 	_frame_table.columns = 4
 	_frame_table.column_titles_visible = true
@@ -1830,6 +2051,9 @@ func end_edit_session() -> void:
 		return
 	_finish_current_gesture()
 	pause()
+	_anchor_locks.clear()
+	_heading_flags.clear()
+	_movement_groups.clear()
 	_reset_track_preview()
 	_release_detail_panels()
 	shot = {}
@@ -3145,7 +3369,7 @@ func select_track(i: int) -> void:
 	channel = channels[0] if not channels.is_empty() else ""
 	_rebuild()
 	if previous != selected:
-		(_fields.get_parent() as ScrollContainer).scroll_vertical = 0
+		_inspector.contents.scroll_vertical = 0
 	_sync_timeline()
 
 
@@ -3192,30 +3416,68 @@ func _move_selected_track(direction: int) -> void:
 
 
 
-func _move_bands_to(slot: int) -> void:
-	# 帯のドラッグ移動。段の方式では「その段の位置へ、選んだ帯の段ごと移す」（_move_layer へ回す）。
-	var current := _current()
-	if current.is_empty() or current.get("locked", false):
-		return
-	var from := Layers.of(shot, current)
-	var to := clampi(slot + 1, Layers.LAYER_MIN, Layers.row_count(shot))
-	_move_layer(from, to)
+# 表示だけを切り替える。音声は消音、映像は非表示にし、作品や履歴には書き込まない。
+func _toggle_layer_preview(layer: int, others: bool) -> void:
+	var layers := Layers.layers_in_track_order(shot)
+	var hide := false
+	for i in layers.size():
+		var own := layers[i] == layer
+		if (others and own) or (not others and not own):
+			continue
+		var track: Dictionary = shot.tracks[i]
+		var states := _preview_muted_ids if track.kind == "audio" else _preview_hidden_ids
+		if not states.has(track.id):
+			hide = true
+			break
+	for i in layers.size():
+		var track: Dictionary = shot.tracks[i]
+		var own := layers[i] == layer
+		if not own and not others:
+			continue
+		var states := _preview_muted_ids if track.kind == "audio" else _preview_hidden_ids
+		if hide and (not others or not own):
+			states[track.id] = true
+		else:
+			states.erase(track.id)
+		if track.id == _preview_solo_id and (others or hide):
+			_preview_solo_id = ""
+	_refresh_track_preview()
+
+
+# ドラッグ中の描画と確定時で同じ並びを使う。
+func _reordered_layer(layer: int, from: int, to: int) -> int:
+	if layer == from:
+		return to
+	if from < layer and layer <= to:
+		return layer - 1
+	if to <= layer and layer < from:
+		return layer + 1
+	return layer
 
 
 # 段 from の中身を段 to へ移し、間の段を1つずつずらす。
 func _move_layer(from: int, to: int) -> void:
 	if from == to:
 		return
-	var changes := {}
-	for track: Dictionary in shot.tracks:
-		var layer := Layers.of(shot, track)
-		if layer == from:
-			changes[track.id] = {"layer": to}
-		elif from < to and layer > from and layer <= to:
-			changes[track.id] = {"layer": layer - 1}
-		elif from > to and layer >= to and layer < from:
-			changes[track.id] = {"layer": layer + 1}
+	var changes := _layer_reorder_changes(from, to)
+	if changes.is_empty():
+		_show_track_status("鍵のかかった段を動かせません。")
+		return
 	_commit_layer_changes(changes, "段を並べ替え")
+
+
+# 間にある段も動くため、施錠は移動範囲全体で調べる。
+func _layer_reorder_changes(from: int, to: int) -> Dictionary:
+	var changes := {}
+	var layers := Layers.layers_in_track_order(shot)
+	for index in layers.size():
+		var track: Dictionary = shot.tracks[index]
+		var target := _reordered_layer(layers[index], from, to)
+		if target != layers[index]:
+			if track.get("locked", false):
+				return {}
+			changes[track.id] = {"layer": target}
+	return changes
 
 
 # 段の変更を試し、クリッピングを壊すときは選択も履歴も保つ。
@@ -3278,7 +3540,11 @@ func _layer_action(index: int, button: int, layer := -1) -> void:
 		return
 	var track: Dictionary = shot.tracks[index]
 	var audio: bool = track.kind == "audio"
-	if button == 3:
+	if button == 0:
+		if not _timeline._expanded.erase(track.id):
+			_timeline._expanded[track.id] = true
+		_sync_timeline()
+	elif button == 3:
 		var before := _edit_view()
 		var lock: bool = not track.get("locked", false)
 		for i: int in members:
@@ -3326,7 +3592,34 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 	if locked:
 		for item in [0, 1, 2, 3, 5]:
 			popup.set_item_disabled(item, true)
+	# 音声を選んでいる段でも、同じ段の映像は表示を切り替えられる。
+	var visual := index
+	if index >= 0:
+		var track: Dictionary = shot.tracks[index]
+		var audio: bool = track.kind == "audio"
+		if audio:
+			visual = shot.tracks.find_custom(func(other: Dictionary) -> bool:
+				return other.kind != "audio" and Layers.of(shot, other) == layer)
+		var shown := visual >= 0 and not _preview_hidden_ids.has(shot.tracks[visual].id)
+		popup.add_item("レイヤー名を変更", 6)
+		popup.set_item_disabled(popup.item_count - 1, locked)
+		var checked := [_timeline._expanded.has(track.id), shown,
+			not _preview_muted_ids.has(track.id), locked, _preview_solo_id == track.id]
+		popup.add_separator()
+		for button in Timeline.ROW_BUTTONS.size():
+			if (button == 1 and visual < 0) or (button in [2, 4] and not audio):
+				continue
+			popup.add_check_item(Terms.text(Timeline.ROW_BUTTONS[button]), Timeline.ROW_ACTION_BASE + button)
+			popup.set_item_checked(popup.item_count - 1, checked[button])
 	popup.id_pressed.connect(func(action: int):
+		if action == 6 and index >= 0 and not locked:
+			_rename_layer(shot.tracks[index])
+			return
+		if action >= Timeline.ROW_ACTION_BASE:
+			var button := action - Timeline.ROW_ACTION_BASE
+			if index >= 0 and button < Timeline.ROW_BUTTONS.size():
+				_layer_action(visual if button == 1 else index, button, layer if button in [1, 3] else -1)
+			return
 		if index >= 0 and not locked:
 			select_track(index)
 		_layer_menu_action(action, layer))
@@ -3529,6 +3822,7 @@ func _select_display(value: int) -> void:
 	_display = value
 	_track_picker.visible = value != 0
 	_timeline_scroll.visible = value != 2
+	_timeline_area.visible = value != 2
 	_frame_table.visible = value == 2
 	_sync_timeline()
 
@@ -3634,11 +3928,20 @@ func _set_track_preview_solo(on: bool) -> void:
 
 # 削除された帯の設定を、同じIDで後から足した帯へ引き継がない。
 func _prune_preview_tracks() -> void:
-	if _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty():
+	if _movement_groups.is_empty() and _heading_flags.is_empty() and _anchor_locks.is_empty() and _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty():
 		return
 	var kinds := {}
 	for track: Dictionary in shot.get("tracks", []):
 		kinds[track.id] = track.kind
+	for id: String in _movement_groups.keys():
+		if not kinds.has(id):
+			_movement_groups.erase(id)
+	for id: String in _heading_flags.keys():
+		if not _has_preview_anchor(kinds.get(id, "")):
+			_heading_flags.erase(id)
+	for id: String in _anchor_locks.keys():
+		if not _has_preview_anchor(kinds.get(id, "")):
+			_anchor_locks.erase(id)
 	var changed := false
 	for id: String in _preview_hidden_ids.keys():
 		if not kinds.has(id) or kinds[id] == "audio":
@@ -4399,6 +4702,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 	if schema.is_empty():
 		return
 	var no_key: Array = Cuts.no_key_channels(track.kind)
+	var movable := Cuts.channels_for(track)
 	# 文字列の設定は、専用の欄（本文・色・画像など）で編集する。
 	var dedicated: Array = ["text", "align", "name_plate_color"] if track.kind == "text" \
 		else (["color", "border_color", "image"] if track.kind == "message_window" else [])
@@ -4419,30 +4723,26 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			_inspector.section(rows, "描画" if group == "drawing" else Cuts.KINDS[track.kind], group)
 		var title := _row_title(prop, track)
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 1)
+		var value = _property_at(track, prop, schema[prop], _property_sample_time(track))
+		var numeric := value is float or value is int
+		row.add_theme_constant_override("separation", 6)
 		rows.add_child(row)
 		_inspector.register_item(group, row)
-		var label := _button(row, title, _open_property_details.bind(prop))
+		row.add_child(Control.new())
+		var label := preload("cutscene_number_caption.gd").new()
+		label.text = title
 		label.name = "StoryPropertyLabel_" + prop
-		label.custom_minimum_size.x = 96.0
-		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		label.clip_text = true
-		label.alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.add_theme_font_size_override("font_size", 12)
-		var face := StyleBoxFlat.new()
-		face.bg_color = Color("606060")
-		face.border_color = Color("969696")
-		face.set_border_width_all(1)
-		label.add_theme_stylebox_override("normal", face)
-		for style in ["hover", "pressed", "disabled", "focus"]:
-			var variant_face := face.duplicate() as StyleBoxFlat
-			variant_face.bg_color = Color("747474") if style == "hover" else Color("4e4e4e")
-			label.add_theme_stylebox_override(style, variant_face)
-		label.tooltip_text = title + "の詳しいキー設定へ"
-		var value = _property_at(track, prop, schema[prop], _property_sample_time(track))
+		if numeric and prop not in no_key and movable.has(prop):
+			label.tooltip_text = title + "の移動方法"
+			label.pressed.connect(_open_movement_menu.bind(prop))
+		else:
+			label.tooltip_text = title + "の詳しいキー設定へ"
+			label.pressed.connect(_open_property_details.bind(prop))
+		row.add_child(label)
 		var input: Control
-		if value is float or value is int:
+		if numeric:
 			var slider := PropertySlider.new()
+			slider.inspector_row = true
 			var limits := _property_row_range(track, prop, float(value))
 			var range_px := _property_slider_range(prop, limits, float(value))
 			slider.min_value = range_px[0]
@@ -4456,6 +4756,17 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			slider.bar.gui_input.connect(_pointer_edit_input.bind(slider))
 			_watch_spin_edit(slider)
 			input = slider
+		elif Cuts.is_color_channel(prop) and value is String:
+			label.add_color_icon(_open_selected_color.bind(prop))
+			var color_row := ColorRow.new()
+			var menu := color_row.presets.get_popup()
+			color_row.presets.about_to_popup.connect(_prepare_color_presets.bind(menu, prop))
+			menu.index_pressed.connect(_use_color_preset.bind(menu, prop))
+			color_row.code_button.pressed.connect(_open_row_color.bind(prop, false, true))
+			color_row.dropper.pressed.connect(_open_row_color.bind(prop, true))
+			input = color_row
+			_color_panel.add_color_target(title, prop)
+			input.pressed.connect(_open_row_color.bind(prop))
 		else:
 			var display := Button.new()
 			display.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -4466,16 +4777,12 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		input.custom_minimum_size.x = 122.0
 		row.add_child(input)
-		var key := _button(row, "◷", _add_property_row_key.bind(prop))
+		row.add_child(Control.new())
+		var key := label.key
 		key.name = "StoryPropertyKey_" + prop
-		key.custom_minimum_size.x = 19.0
-		key.add_theme_font_size_override("font_size", 13)
-		key.flat = true
-		for style in ["normal", "hover", "pressed", "disabled", "focus"]:
-			key.add_theme_stylebox_override(style, StyleBoxEmpty.new())
+		key.pressed.connect(_add_property_row_key.bind(prop))
 		key.visible = prop not in no_key
-		row.move_child(key, 1)
-		_property_rows[prop] = {"input": input, "key": key}
+		_property_rows[prop] = {"input": input, "key": key, "caption": label}
 	_sync_property_rows()
 
 
@@ -4543,6 +4850,73 @@ func _property_at(track: Dictionary, prop: String, fallback: Variant, at: float)
 	return "#" + value.to_html() if value is Color else value
 
 
+# 数値キーの区間を選ぶ。中間点ちょうどでは右側の区間、最後は最終区間。
+func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, keys: Array, at: float, within: bool) -> void:
+	var paired := keys.size() >= 2 and not Cuts.is_discrete_channel(prop, keys[0][1])
+	slider.show_pair(paired)
+	if not paired:
+		return
+	var left := MovementMenu.interval(keys, at)
+	for side in 2:
+		var point: Array = keys[left + side]
+		var field: PropertySlider
+		if slider.pair.get_child_count() <= side:
+			field = PropertySlider.new()
+			field.inspector_row = true
+			field.endpoint = true
+			field.coordinate = prop in ["x", "y"]
+			field.name = ("StoryIntervalStart_" if side == 0 else "StoryIntervalEnd_") + prop
+			field.bar.gui_input.connect(_pointer_edit_input.bind(field))
+			_watch_spin_edit(field)
+			slider.pair.add_child(field)
+			field.released.connect(_sync_property_rows, CONNECT_DEFERRED)
+			field.get_line_edit().focus_exited.connect(_sync_property_rows, CONNECT_DEFERRED)
+			field.value_changed.connect(_edit_interval.bind(String(track.id), prop, field))
+		else:
+			field = slider.pair.get_child(side)
+		# 入力途中に再生位置が動いても別のキーに書かない。
+		if field.held or field.editing:
+			continue
+		var v := float(point[1])
+		if field.key_time == float(point[0]) and field.editable == within and absf(field.value - v) < 0.000001:
+			continue
+		if field.key_time != float(point[0]):
+			field.initial = v
+		field.key_time = float(point[0])
+		var limits := _property_row_range(track, prop, v)
+		field.set_block_signals(true)
+		field.min_value = limits[0]
+		field.max_value = limits[1]
+		field.step = limits[2]
+		field.set_value_no_signal(v)
+		field.set_block_signals(false)
+		field.editable = within
+		field.modulate.a = 1.0 if within else 0.55
+		field.bar.tooltip_text = ("%s　%.3f秒" % ["開始値" if side == 0 else "終了値", field.key_time])
+		field.bar.queue_redraw()
+
+
+# 再生位置や自動キーを動かさず、押した端点の数値だけを入れ替える。
+func _edit_interval(value: float, id: String, prop: String, field: PropertySlider) -> void:
+	var track := _current()
+	if track.get("id") != id or not _property_rows.has(prop) or field.get_parent() != _property_rows[prop].input.pair:
+		return
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	var index := _camera_key_at(keys, field.key_time)
+	if keys.size() < 2 or index < 0 or not _time_in_track(track, time):
+		_sync_property_rows()
+		return
+	if float(keys[index][1]) == value:
+		return
+	var before := _edit_view() if _group_view.is_empty() else _group_view
+	keys[index][1] = value
+	_changed("区間の値を調整", before)
+	if prop == channel:
+		_property_details_dirty = true
+		if _group_view.is_empty():
+			_refresh_property_details.call_deferred()
+
+
 # 再生位置や直接操作からの変化を、変更通知を出さずに右欄へ写す。
 func _sync_property_rows() -> void:
 	if _property_rows.is_empty():
@@ -4561,8 +4935,7 @@ func _sync_property_rows() -> void:
 		var keys: Array = track.get("keys", {}).get(prop, [])
 		var index := _camera_key_at(keys, at) if within else -1
 		var value = _property_at(track, prop, schema[prop], sample_at)
-		entry.key.text = "◷" if index < 0 else "◉"
-		entry.key.modulate = Color.WHITE if not keys.is_empty() else Color("888888")
+		entry.caption.sync_clock(not keys.is_empty(), index >= 0)
 		entry.key.disabled = not within
 		entry.key.tooltip_text = "この時刻にキーあり・選択" if index >= 0 else (("キーあり・" if not keys.is_empty() else "") + "今の時刻にキーを足す" if within else "帯の内側でキーを追加できます。")
 		if entry.input is PropertySlider:
@@ -4580,9 +4953,12 @@ func _sync_property_rows() -> void:
 				slider.set_block_signals(false)
 				slider.bar.queue_redraw()
 			slider.editable = keys.is_empty() or (within and (index >= 0 or _object_auto_key))
-			slider.modulate.a = 1.0 if slider.editable else 0.55
+			_sync_interval(slider, track, prop, keys, at, within)
+			slider.modulate.a = 1.0 if slider.editable or (slider.pair != null and slider.pair.visible) else 0.55
 			slider.bar.tooltip_text = ("ドラッグで調整、数値をクリックして入力。今の値を編集します。"
 				if slider.editable else "帯の中に移動して、キーを選ぶか自動キーを有効にしてください。")
+		elif entry.input is ColorRow:
+			entry.input.show_value(str(value))
 		else:
 			var text := str(value)
 			if prop == "facing":
@@ -4591,7 +4967,144 @@ func _sync_property_rows() -> void:
 			entry.input.tooltip_text = text + "\nクリックして詳しい設定へ"
 
 
-func _open_property_details(prop: String) -> void:
+# 同じ種類の選択物を先に照合し、時刻の違うキーへの部分的な書き込みを防ぐ。
+func _selected_color_keys(prop: String) -> Dictionary:
+	var current := _current()
+	var targets := {}
+	if current.is_empty() or not _band_selection.has(current.id):
+		return targets
+	for track: Dictionary in shot.tracks:
+		if not _band_selection.has(track.id) or track.kind != current.kind or track.get("locked", false):
+			continue
+		if not _without_clip_effects(track, Cuts.settings_for(track)).has(prop):
+			continue
+		var keys: Array = track.get("keys", {}).get(prop, [])
+		var index := _camera_key_at(keys, _key_time(track))
+		if not keys.is_empty() and (not _time_in_track(track, time) or index < 0):
+			return {}
+		targets[track.id] = index
+	return targets
+
+
+func _open_selected_color(prop: String) -> void:
+	if not _band_selection.has(_current().id) or _band_selection.size() < 2:
+		_open_row_color(prop)
+		return
+	var targets := _selected_color_keys(prop)
+	if targets.is_empty():
+		_color_panel.bind_source(null, "編集するキーを選択してください")
+		_show_track_status("色をまとめて変更するには、キーがある各帯のキー位置を揃えてください。")
+		return
+	_open_row_color(prop)
+	if targets.size() > 1 and is_instance_valid(_color_panel.source):
+		_color_panel.set_color_group(targets)
+
+
+# 色設定の一操作につき作品と下見の更新は一度だけ行う。
+func _change_selected_color(prop: String, targets: Dictionary, value: Color, part: String) -> bool:
+	if targets != _selected_color_keys(prop):
+		_show_track_status("選択かキー位置が変わりました。色設定のアイコンを押し直してください。")
+		return false
+	var changed := false
+	for track: Dictionary in shot.tracks:
+		if not targets.has(track.id):
+			continue
+		var index: int = targets[track.id]
+		var old: String = track.keys[prop][index][1] if index >= 0 else _base_value(track, prop, Cuts.settings_for(track)[prop])
+		var previous := Color(old)
+		var next := value
+		if part == "rgb":
+			next.a = previous.a
+		elif part == "alpha":
+			next = Color(previous, value.a)
+		if next.to_html() == previous.to_html():
+			continue
+		if index >= 0:
+			track.keys[prop][index][1] = "#" + next.to_html()
+		else:
+			track.get_or_add("properties", {})[prop] = "#" + next.to_html()
+		changed = true
+	if changed:
+		_changed("選択した色をまとめて変更")
+	return true
+
+
+func _preset_target(prop: String) -> Array:
+	return [_current().get("id"), selected_key, time, _band_selection.duplicate(), _key_selection.duplicate(), _property_rows.get(prop, {}).get("input")]
+
+
+func _prepare_color_presets(menu: PopupMenu, prop: String) -> void:
+	menu.set_meta("target", _preset_target(prop))
+	_color_panel.palettes.fill_presets(menu)
+
+
+# 名前から選んだ色も、色見本と同じ時刻の編集先にだけ反映する。
+func _use_color_preset(index: int, menu: PopupMenu, prop: String) -> void:
+	if menu.get_meta("target", []) != _preset_target(prop):
+		return
+	var value: Color = menu.get_item_metadata(index)
+	_open_row_color(prop)
+	if is_instance_valid(_color_panel.source):
+		_color_panel.picker._apply(Color(value, _color_panel.source.color.a), false, "rgb", true)
+
+
+# 補間中の見本に対して基準値や別のキーを書き換えない。
+func _open_row_color(prop: String, sample := false, edit_code := false) -> void:
+	var track := _current()
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	if not keys.is_empty() and (not _time_in_track(track, time) or _camera_key_at(keys, _key_time(track)) < 0):
+		_color_panel.bind_source(null, "編集するキーを選択してください")
+		_show_track_status("色を変える位置のキーを選択するか、時計ボタンでキーを追加してください。")
+		return
+	_open_property_details(prop, false)
+	if edit_code:
+		var row: ColorRow = _property_rows[prop].input
+		row.edit_code.call_deferred(_commit_color_code.bind(prop, row, _color_panel.source, selected_key))
+		return
+	if sample:
+		_color_panel.start_sampling()
+		return
+	var group := _panel_layout._group_of("color")
+	if not group.is_empty():
+		group.active = "color"
+	if not _color_panel.is_visible_in_tree():
+		_panel_layout._set_open("color", true)
+
+
+# 入力開始時の行とキーが現在も編集対象のときだけ適用する。
+func _commit_color_code(value: Color, prop: String, row: ColorRow, source: ColorPickerButton, index: int) -> void:
+	if not _property_rows.has(prop) or _property_rows[prop].input != row or _color_panel.source != source:
+		return
+	var track := _current()
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	if not keys.is_empty() and (index < 0 or not _time_in_track(track, time) or _camera_key_at(keys, _key_time(track)) != index):
+		return
+	source.color = value
+	source.color_changed.emit(value)
+
+
+func _open_movement_menu(prop: String) -> void:
+	if shot.is_empty() or _current().get("locked", false) or not _current_channels().has(prop):
+		return
+	var caption: Control = _property_rows[prop].caption
+	var window := caption.get_window()
+	var area := caption.get_global_rect()
+	var point := window.get_mouse_position()
+	if not area.has_point(point):
+		point = area.get_center()
+	var details := Input.is_key_pressed(KEY_ALT)
+	_open_property_details(prop, details)
+	if not details:
+		var menu := MovementMenu.new()
+		menu.setup(self, prop)
+		menu.popup_hide.connect(menu.queue_free)
+		window.add_child(menu)
+		menu.position = Vector2i(point if window.gui_embed_subwindows else window.get_screen_transform() * point)
+		menu.popup()
+		window.set_input_as_handled()
+
+
+func _open_property_details(prop: String, scroll_to_details := true) -> void:
 	var track := _current()
 	if not _without_clip_effects(track, Cuts.settings_for(track)).has(prop):
 		return
@@ -4600,11 +5113,12 @@ func _open_property_details(prop: String) -> void:
 	selected_key = _camera_key_at(track.get("keys", {}).get(prop, []), _key_time(track)) if _time_in_track(track, time) else -1
 	_rebuild()
 	_timeline.queue_redraw()
-	_show_property_details.call_deferred()
+	if scroll_to_details:
+		_show_property_details.call_deferred()
 
 
 func _show_property_details() -> void:
-	var scroll := _fields.get_parent() as ScrollContainer
+	var scroll := _inspector.contents
 	if is_instance_valid(_property_details) and scroll.is_ancestor_of(_property_details):
 		scroll.ensure_control_visible(_property_details)
 
@@ -4695,14 +5209,7 @@ func _motion_fields(key: Array, last: bool, color: bool) -> void:
 	picker.item_selected.connect(func(index: int):
 		var next: String = Motion.METHODS[index]
 		var before := _edit_view()
-		var defaults: Dictionary = {"rate": {"rate": 90.0, "unit": "second"},
-			"random": {"interval": 0.1, "seed": 7, "range": 0.0}, "repeat": {"period": 1.0, "range": 0.0}}
-		key.resize(4 if next == "curve" or next in Motion.ENDLESS else 3)
-		key[2] = next
-		if next == "curve":
-			key[3] = [0.25, 0.25, 0.75, 0.75]
-		elif next in Motion.ENDLESS:
-			key[3] = defaults[next]
+		MovementMenu.set_method(key, next)
 		_rebuild()
 		_changed("移動方法を変更", before))
 	if method in Motion.ENDLESS:
@@ -4927,6 +5434,7 @@ func _track_settings(track: Dictionary) -> void:
 # テキストの物の設定（本文・話し手・声・表情・揃え・名前の板）。キーは打てない。
 # 選択を変える前に、別窓の古い入力対象と履歴を手放す。
 func _release_detail_panels() -> void:
+	_color_panel.clear_color_targets()
 	for panel: Control in [_text_panel, _color_panel, _curve_panel]:
 		panel.bind_source(null)
 
@@ -8031,6 +8539,29 @@ func _mask_rect(track: Dictionary) -> Rect2:
 	return Rect2(mask.x, mask.y, mask.width, mask.height)
 
 
+# 編集中の見え方だけを更新し、選択枠と各ガイドも同じ倍率に合わせる。
+func _set_preview_percent(percent: int) -> void:
+	_canvas.editor_percent = percent
+	_canvas._on_resize()
+	_sync_preview_bounds()
+
+
+# 別窓に移したときは、倍率の監視先も切り替える。
+func _watch_preview_window(entering: bool) -> void:
+	var viewport := _canvas.get_viewport()
+	if entering:
+		viewport.size_changed.connect(_refresh_preview_percent)
+		_refresh_preview_percent.call_deferred()
+	elif viewport.size_changed.is_connected(_refresh_preview_percent):
+		viewport.size_changed.disconnect(_refresh_preview_percent)
+
+
+# 論理サイズが同じままウィンドウの物理サイズだけが変わることがある。
+func _refresh_preview_percent() -> void:
+	if _canvas.is_inside_tree() and _canvas.editor_percent > 0:
+		_set_preview_percent(_canvas.editor_percent)
+
+
 func _sync_preview_bounds() -> void:
 	if _mask_overlay == null or _canvas == null:
 		return
@@ -8075,6 +8606,24 @@ func _guide_toggle(parent: Control, id: String, label: String, active: bool) -> 
 	return control
 
 
+# 操作枠を持つ種類だけを対象にし、帯そのもののロックや作品の値は変更しない。
+func _has_preview_anchor(kind: String) -> bool:
+	return kind in ["background", "portrait", "text", "message_window", Cuts.FRAME_CLIP]
+
+
+func _toggle_anchor_lock() -> void:
+	if shot.is_empty():
+		return
+	var track := _current()
+	if not _has_preview_anchor(track.get("kind", "")):
+		return
+	_object_guide.finish_gesture()
+	if not _anchor_locks.erase(track.id):
+		_anchor_locks[track.id] = true
+	_inspector.sync_time()
+	_sync_object_guide(track)
+
+
 func _sync_object_guide(track: Dictionary) -> void:
 	if _object_guide == null:
 		return
@@ -8085,12 +8634,17 @@ func _sync_object_guide(track: Dictionary) -> void:
 		return
 	var view: Transform2D = _canvas._stage_view()
 	var items := ObjectGeometry.items(_canvas, shot)
+	if not _anchor_locks.is_empty():
+		items = items.filter(func(item: Dictionary) -> bool: return not _anchor_locks.has(item.id))
 	var ids := PackedStringArray()
 	var primary := String(track.get("id", ""))
-	if items.any(func(item: Dictionary) -> bool: return item.id == primary):
+	if _anchor_locks.has(primary) or items.any(func(item: Dictionary) -> bool: return item.id == primary):
 		for item in items:
 			if item.id == primary or _band_selection.has(item.id):
 				ids.append(item.id)
+	# 右欄の主選択は維持し、操作枠だけ未ロックの帯へ移す。
+	if _anchor_locks.has(primary):
+		primary = ids[-1] if not ids.is_empty() else ""
 	_object_guide.present(items, ids, primary, Rect2(view.origin, Canvas.FRAME * view.x.x))
 	_object_guide.show()
 
@@ -8114,7 +8668,7 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 		if index < 0 or shown < 0:
 			continue
 		var track: Dictionary = shot.tracks[index]
-		if track.get("locked", false) or _preview_hidden_ids.has(track.id):
+		if track.get("locked", false) or _preview_hidden_ids.has(track.id) or _anchor_locks.has(track.id):
 			continue
 		var item: Dictionary = _object_guide.items[shown]
 		var at := _key_time(track)
@@ -8380,7 +8934,7 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 	curve_toggle.toggled.connect(func(open: bool):
 		curves.visible = open
 		curve_toggle.text = "曲線と色の途中点を閉じる" if open else "曲線と色の途中点を開く"
-		var scroll := _fields.get_parent() as ScrollContainer
+		var scroll := _inspector.contents
 		if open and scroll != null:
 			scroll.ensure_control_visible.call_deferred(curves))
 	_fields.add_child(curves)
