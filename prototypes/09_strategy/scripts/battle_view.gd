@@ -430,7 +430,7 @@ class ClassicShotLayer extends Node2D:
 				var look := style_of(int(gone.part))
 				if look.flash:
 					flashes.append({"pos": gone.pos, "size": gone.size, "style": look, "born": now})
-		flashes = flashes.filter(func(f: Dictionary) -> bool: return now - float(f.born) < ClassicLooks.FLASH_SECONDS)
+		flashes = flashes.filter(func(f: Dictionary) -> bool: return now - float(f.born) < ClassicLooks.flash_life(f.style))
 		shakes = shakes.filter(func(row: Array) -> bool: return now - float(row[0]) < ClassicLooks.SHAKE_SECONDS)
 		var had := not shots.is_empty()
 		shots = next
@@ -554,12 +554,20 @@ class ClassicShotLayer extends Node2D:
 			var point: Vector2 = view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y)) - Vector2(0.0, BASE_LIFT)
 			if not view.cull_rect.grow(64.0).has_point(point):
 				continue
-			var fade := 1.0 - (now - float(flash.born)) / ClassicLooks.FLASH_SECONDS
 			var look: Dictionary = flash.style
-			var tint := Color(look.color, clampf(fade, 0.0, 1.0))
+			var age := now - float(flash.born)
+			var fade := 1.0 - age / ClassicLooks.flash_life(look)
+			var tint := Color(look.color, clampf(fade, 0.0, 1.0) * float(look.get("flash_alpha", 1.0)))
 			var tex := ClassicLooks.texture(look.flash_image)
 			if tex != null:
-				canvas.draw_texture(tex, point - tex.get_size() * 0.5, tint)
+				# 原作（0x4DFBB0）：(flash+1)×16 px の四角に、flash_anime 枚のコマを順に出す（#1942）。
+				var count: int = look.get("flash_anime", 1)
+				var width := tex.get_width() / float(count)
+				var frame := mini(floori(age / ClassicLooks.FLASH_FRAME_SECONDS), count - 1)
+				var side: float = look.get("flash_size", 32.0)
+				tint.a = float(look.get("flash_alpha", 1.0))
+				canvas.draw_texture_rect_region(tex, Rect2(point - Vector2(side, side) * 0.5, Vector2(side, side)),
+					Rect2(width * frame, 0.0, width, tex.get_height()), tint)
 			else:
 				var radius := clampf(maxf(flash.size.x, flash.size.y) * 0.6, 6.0, 48.0)
 				canvas.draw_circle(point, radius, Color(tint, tint.a * 0.35), true, -1, true)
