@@ -10,6 +10,7 @@ const StrategyLua := preload("strategy_lua.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const Growth := preload("res://scripts/growth.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
+const CombatSkill := preload("res://scripts/combat_skill.gd")
 const HIDDEN_FORTRESS := "hidden_until_revealed"
 const FORTRESS_APPROACH := "revealed_from"
 const CHAPTER_HIDDEN := "chapter_hidden"
@@ -129,6 +130,7 @@ func new_game(p_seed: int, person_id := "") -> void:
 		persons[np["id"]] = np
 		person_order.append(np["id"])
 		sync_troop_ranks(np)
+		_clean_person_passives(np)
 	if not persons.has(player_person_id):
 		player_person_id = ""
 	_opened_roads.clear()
@@ -1613,6 +1615,7 @@ func from_dict(d: Dictionary) -> String:
 		p.exp = Growth.clean_exp(p.get("exp", 0))
 		# 古い保存（troop_ranks が無い・長さが違う）は兵の人数にそろえて読む。
 		sync_troop_ranks(p)
+		_clean_person_passives(p)
 	for f in factions:
 		f["money"] = int(f.get("money", 0))
 	for id in base_order:
@@ -2485,6 +2488,7 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 			# 実戦で戻った兵数は、本人の生存や占領・経験値の扱いと別に残す。
 			if surv[id].get("withdrawn", false) or not bool(surv[id]["leader"]):
 				p["fled"] = true
+		_apply_skill_change(p, res.get("skill_changes", {}).get(id))
 		_apply_lasting_awakening(p, surv.get(id, {}), res.get("awakenings", {}).get(id, {}))
 	for id in a["attackers"] + reinforcements.keys().filter(func(id): return id in a["defenders"]):
 		if id not in waiting:
@@ -2707,6 +2711,40 @@ func set_troop_count(p: Dictionary, count: int, new_type := false) -> void:
 	var fill := clampi(int(growth_rules().new_troop_level), 1, cap)
 	p["troops"] = maxi(0, count)
 	p["troop_ranks"] = Growth.resize_ranks(ranks, int(p["troops"]), fill)
+
+
+# ずっと残る技の変更（BATTLE-SUMMON-SKILLS §5.3、段階 S6）：戦闘の後の形を人材の battle_skill・battle_passives へ書く。
+#   倒れた人材にも反映する（§15-3）。作品に無い技は捨てる。変身（覚醒）はこの後に当てるので、そちらの技が残る。
+func _apply_skill_change(person: Dictionary, change: Variant) -> void:
+	if not change is Dictionary:
+		return
+	var skills: Dictionary = scenario.get("battle_skills", {})
+	var skill: Variant = change.get("battle_skill")
+	if skill is String and (String(skill).is_empty() or skills.has(skill)):
+		if String(skill).is_empty():
+			person.erase("battle_skill")
+		else:
+			person.battle_skill = skill
+	if change.get("battle_passives") is Array:
+		var passives := CombatSkill.clean_person_passives(change.battle_passives, skills)
+		if passives.is_empty():
+			person.erase("battle_passives")
+		else:
+			person.battle_passives = passives
+
+
+# 人材の battle_passives を、作品にある常に効く技だけにそろえる（古い保存・作品の技が消えた保存も読む）。捨てた技は警告。
+func _clean_person_passives(person: Dictionary) -> void:
+	if not person.has("battle_passives"):
+		return
+	var dropped: Array = []
+	var passives := CombatSkill.clean_person_passives(person.battle_passives, scenario.get("battle_skills", {}), dropped)
+	if not dropped.is_empty():
+		push_warning("人材「%s」の常に効く技のうち、作品に無い技を外しました：%s" % [person.get("name", person.get("id", "")), ", ".join(dropped)])
+	if passives.is_empty():
+		person.erase("battle_passives")
+	else:
+		person.battle_passives = passives
 
 
 # 戦果に残った本人の兵種と戦闘技を更新する。

@@ -26,6 +26,13 @@ static func apply_person(squad: Dictionary, person: Dictionary, skills: Dictiona
 		var followup := CombatSkill.resolve_impact_followup(skill, skills, catalog)
 		if not followup.is_empty():
 			squad["leader_impact_followup"] = followup
+	# 人材の常に効く技の一覧（BATTLE-SUMMON-SKILLS §5.3、段階 S6）。戦闘は出撃時に隊長へ付ける（範囲 battle と同じ持ち方）。
+	var passives: Array = []
+	for id: String in CombatSkill.clean_person_passives(person.get("battle_passives", []), skills):
+		if CombatSkill.valid(skills[id], catalog):
+			passives.append(id)
+	if not passives.is_empty():
+		squad["leader_passives"] = passives
 	var personal: Variant = person.get("battle_bonuses", {})
 	if personal is Dictionary and not personal.is_empty() and Equipment.bonuses_problem(personal).is_empty():
 		squad["leader_battle_bonuses"] = personal.duplicate()

@@ -5,7 +5,9 @@
 #   常に効く技の付け外し（段階 S5b）：型は替えず、ユニットごとの一覧 carried に「技ID と、その技の合図・状態を持つ型（運び手の型）」を
 #   付けた順に持つ。合図の係は人の型と運び手の型の hooks を読む。状態（statuses）は付けたときにかけ、外したときに外す。
 #   常に効く技の型（隊長の技が passive）の人の攻撃の技を替えるときは、前の型を運び手として一覧の先頭に移す（合図・状態を保つ）。
-#   ずっと残る技の変更（permanent の skill_grant など）は段階 S6。
+#   ずっと残る技の変更（段階 S6 §5.3）：本人の人材の隊長だけ。戦闘の中ではすぐ効き（battle と同じ持ち方）、加えて人材ごとの
+#   「戦闘の後の形」{"battle_skill", "battle_passives"} を permanent に記録する。戦闘の後に倒れた人材にも反映する（§15-3）。
+#   人材の常に効く技の一覧 battle_passives は、出撃時に隊長へ付ける（starts が出撃時の形）。
 extends RefCounted
 
 const SCOPES := {"battle": "battle", "permanent": "permanent", "戦闘中": "battle", "ずっと": "permanent"}
@@ -14,6 +16,8 @@ const PASSIVE_LIMIT := 8
 
 var forms := {}      # 型番号 → [兵種ID, 技ID]（技ID "" は兵種の普通の攻撃）。人材・覚醒・後から足した型だけ
 var lasting := {}    # 人材ID → {"unit", "skill"}：Lua の permanent の変身（隊長が生き残ったときだけ戦略へ。§4）
+var starts := {}     # 人材ID → {"battle_skill", "battle_passives"}：出撃時の人材の技の形（段階 S6。ずっと残る変更の元）
+var permanent := {}  # 人材ID → {"battle_skill", "battle_passives"}：ずっと残る変更の後の形（戦果・途中保存に入る。巻き戻しは区切り）
 var carried := {}    # ユニット番号 → [[常に効く技ID, 運び手の型番号], ...]（付けた順）。戦闘中だけ。巻き戻し・途中保存に入る
 var _warned := {}
 
@@ -21,6 +25,8 @@ var _warned := {}
 func clear() -> void:
 	forms.clear()
 	lasting.clear()
+	starts.clear()
+	permanent.clear()
 	carried.clear()
 	_warned.clear()
 
@@ -115,8 +121,8 @@ func accept(sim, unit: int, spec: Variant) -> bool:
 	var kind := _skill_kind(sim, skill)
 	if kind.is_empty():
 		return false
-	if scope == "permanent":
-		warn_once("permanent", "ずっと残る技の変更（skill_grant などの \"permanent\"）はまだ使えません。")
+	# ずっと残る変更は本人の人材の隊長だけ（写し・兵・召喚物は false。§5.3）。
+	if scope == "permanent" and not starts.has(_person_leader(sim, unit)):
 		return false
 	if kind == "passive":
 		if op == "grant":
@@ -183,13 +189,17 @@ func apply(sim, rows: Variant) -> void:
 			if not accept(sim, unit, {"op": row[0], "skill": row[2], "scope": row[3]}):
 				continue
 			var held := skills_of(sim, unit)
+			var done := false
 			if _skill_kind(sim, String(row[2])) == "passive":
 				if row[0] == "grant":
-					_grant_passive(sim, unit, held.base, String(row[2]))
+					done = _grant_passive(sim, unit, held.base, String(row[2]))
 				else:
-					_remove_passive(sim, unit, held.base, String(row[2]))
+					done = _remove_passive(sim, unit, held.base, String(row[2]))
 			else:
-				_change(sim, unit, held.base, String(row[2]) if row[0] == "grant" else "")
+				done = _change(sim, unit, held.base, String(row[2]) if row[0] == "grant" else "")
+			if done and scope_of(row[3]) == "permanent":
+				_record_permanent(sim, _person_leader(sim, unit), String(row[0]), String(row[2]))
+				sim.rewind_cut("技の変更（ずっと）")
 
 
 # 常に効く技を付ける：運び手の型（兵種＋その技。§8 の form_type）を用意し、一覧の末に足して状態をかける。
@@ -206,7 +216,7 @@ func _grant_passive(sim, unit: int, base: String, skill: String) -> bool:
 
 
 # 常に効く技を外す：一覧から外すか、人の型そのものの技なら兵種の普通の型へ替える。その技の状態を外す。
-func _remove_passive(sim, unit: int, base: String, skill: String) -> void:
+func _remove_passive(sim, unit: int, base: String, skill: String) -> bool:
 	var rows: Array = carried.get(unit, [])
 	for i in rows.size():
 		if String(rows[i][0]) == skill:
@@ -215,11 +225,82 @@ func _remove_passive(sim, unit: int, base: String, skill: String) -> void:
 			if rows.is_empty():
 				carried.erase(unit)
 			sim.passive_detached(unit, carrier)
-			return
+			return true
 	if _type_passive(sim, unit) == skill:
 		var own: int = sim.utype[unit]
 		if _change(sim, unit, base, "", false):
 			sim.passive_detached(unit, own)
+			return true
+	return false
+
+
+# ずっと残る変更を、人材の「戦闘の後の形」に当てる（§5.3）。攻撃の技は1つで置き換え、常に効く技は一覧に足す・外す。
+#   人材の battle_skill が常に効く技のときに攻撃の技を付けると、その技は一覧の先頭へ移す（戦闘の中の持ち方と同じ）。
+func _record_permanent(sim, person: String, op: String, skill: String) -> void:
+	var shape: Dictionary = permanent.get(person, starts.get(person, {"battle_skill": "", "battle_passives": []})).duplicate(true)
+	var passives: Array = shape.battle_passives
+	if _skill_kind(sim, skill) == "passive":
+		if op == "grant":
+			if not passives.has(skill) and String(shape.battle_skill) != skill and passives.size() < PASSIVE_LIMIT:
+				passives.append(skill)
+		else:
+			passives.erase(skill)
+			if String(shape.battle_skill) == skill:
+				shape.battle_skill = ""
+	elif op == "grant":
+		var old := String(shape.battle_skill)
+		if _skill_kind(sim, old) == "passive" and not passives.has(old) and passives.size() < PASSIVE_LIMIT:
+			passives.push_front(old)
+		shape.battle_skill = skill
+	elif String(shape.battle_skill) == skill:
+		shape.battle_skill = ""
+	permanent[person] = shape
+
+
+# 出撃時の人材の技の形を覚え、常に効く技の一覧を隊長 unit へ付ける（段階 S6）。passives は出撃枠の部隊の leader_passives。
+#   unit が -1（後から来る予備隊）は形だけ覚え、着いたときに grant_start で付ける。同じ人材の2つ目の部隊は何もしない。
+func deploy_person(sim, person: String, unit: int, battle_skill: String, passives: Array) -> void:
+	if person.is_empty() or starts.has(person):
+		return
+	starts[person] = {"battle_skill": battle_skill, "battle_passives": passives.duplicate()}
+	grant_start(sim, person, unit)
+
+
+func grant_start(sim, person: String, unit: int) -> void:
+	if unit < 0 or not starts.has(person):
+		return
+	for id: Variant in starts[person].battle_passives:
+		if not grant_now(sim, unit, String(id)):
+			warn_once("start:" + String(id), "人材「%s」に常に効く技「%s」を付けられません。" % [person, String(id)])
+
+
+# 途中保存の permanent_skills：{人材ID: {"battle_skill", "battle_passives"}}。
+func checkpoint_permanent() -> Dictionary:
+	return permanent.duplicate(true)
+
+
+# 読み込み：出撃枠の人材・知っている技（常に効く技の一覧は常に効く技だけ、上限まで、重なりなし）。誤りは null。
+func read_permanent(sim, value: Variant) -> Variant:
+	if not value is Dictionary:
+		return null
+	var out := {}
+	for person: Variant in value:
+		var shape: Variant = value[person]
+		if not person is String or not sim._battle_person_slots.has(person) or not shape is Dictionary or shape.size() != 2:
+			return null
+		var skill: Variant = shape.get("battle_skill")
+		var passives: Variant = shape.get("battle_passives")
+		if not skill is String or not passives is Array or (passives as Array).size() > PASSIVE_LIMIT:
+			return null
+		if not String(skill).is_empty() and _skill_kind(sim, skill).is_empty():
+			return null
+		var seen := {}
+		for id: Variant in passives:
+			if not id is String or seen.has(id) or _skill_kind(sim, id) != "passive":
+				return null
+			seen[id] = true
+		out[person] = {"battle_skill": skill, "battle_passives": (passives as Array).duplicate()}
+	return out
 
 
 # 兵種 base・攻撃の技 attack の型へ替える。本人の隊長は本人の補正つきの型。失敗は技ごとに1回警告。

@@ -324,7 +324,7 @@ static func snapshot(core: Variant) -> Array:
 
 # 人材を呼ぶ技（写し。BATTLE-SUMMON-SKILLS §2.2、段階 S3）の型を作るために足す欄。
 #   equipment は装備の ID ではなく、作品の装備の表で引いた後の定義の配列（戦闘は装備の表を持たないため）。
-const COPY_KEYS := ["growth", "growth_pct", "growth_max", "equipment", "leader_motion"]
+const COPY_KEYS := ["growth", "growth_pct", "growth_max", "equipment", "leader_motion", "battle_passives"]
 
 
 # この戦闘に人材を呼ぶ技か summon_person を書いた Lua があるか（無ければ写しの欄を足さない。§2.2）。
@@ -356,6 +356,8 @@ static func add_copy_fields(rows: Array, core: Variant, gear: Dictionary) -> voi
 			row["equipment"] = (equipped as Array).duplicate(true)
 		if p.get("leader_motion") is String and not String(p.leader_motion).is_empty():
 			row["leader_motion"] = p.leader_motion
+		if p.get("battle_passives") is Array and not (p.battle_passives as Array).is_empty():
+			row["battle_passives"] = (p.battle_passives as Array).duplicate()
 
 
 # 戦闘で受け取った写しを確かめる（#1721 段階Q4）。正しければ行の深い写しの配列、壊れていれば誤りの文。
@@ -393,4 +395,6 @@ static func _snapshot_type_ok(key: String, value: Variant) -> bool:
 			return value is Dictionary
 		"equipment":
 			return value is Array and (value as Array).all(func(item: Variant) -> bool: return item is Dictionary)
+		"battle_passives":
+			return value is Array and (value as Array).all(func(item: Variant) -> bool: return item is String)
 	return value is String

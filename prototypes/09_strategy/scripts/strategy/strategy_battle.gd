@@ -192,6 +192,11 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 		var form: Dictionary = sim.returning_awakening(owners[slot])
 		if not form.is_empty():
 			res.get_or_add("awakenings", {})[owners[slot]] = form
+		# ずっと残る技の変更（BATTLE-SUMMON-SKILLS §5.3、段階 S6）：倒れた人材にも返す。
+		if sim.has_method("returning_skill_change"):
+			var change: Dictionary = sim.returning_skill_change(owners[slot])
+			if not change.is_empty():
+				res.get_or_add("skill_changes", {})[owners[slot]] = change
 		if sim.squad_alive[s] == 0:
 			var withdrawal: PackedInt32Array = sim.squad_withdrawal(s)
 			if not withdrawal.is_empty():

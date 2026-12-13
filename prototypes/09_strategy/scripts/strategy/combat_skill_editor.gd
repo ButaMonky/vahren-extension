@@ -2036,7 +2036,7 @@ func _confirm_skill_deletion() -> void:
 		return
 	var names := PackedStringArray()
 	for person: Dictionary in scenario.persons:
-		if person.get("battle_skill", "") == _active:
+		if person.get("battle_skill", "") == _active or _active in person.get("battle_passives", []):
 			names.append(String(person.get("name", person.id)))
 	if names.is_empty():
 		_delete_skill(_active)
@@ -2063,6 +2063,11 @@ func _delete_skill(id: String) -> void:
 	for person: Dictionary in scenario.persons:
 		if person.get("battle_skill", "") == id:
 			person.erase("battle_skill")
+		var passives: Variant = person.get("battle_passives")
+		if passives is Array and (passives as Array).has(id):
+			(passives as Array).erase(id)
+			if (passives as Array).is_empty():
+				person.erase("battle_passives")
 	edited.emit()
 	_reload()
 
@@ -4430,15 +4435,45 @@ func _summon_limits(fields: Dictionary, skill: Dictionary) -> void:
 func _assign() -> void:
 	if _people.selected < 0 or _active.is_empty():
 		return
-	scenario.persons[_people.selected]["battle_skill"] = _active
+	var person: Dictionary = scenario.persons[_people.selected]
+	if _active_is_passive():
+		# 常に効く技は攻撃の技と別の一覧 battle_passives へ足す（段階 S6、#1773）。
+		var passives: Array = person.get("battle_passives", []).duplicate()
+		if passives.has(_active):
+			_status()
+			return
+		if passives.size() >= Skill.PERSON_PASSIVE_LIMIT:
+			_status()
+			_notice.text += "\n常に効く技は1人%d件までです。" % Skill.PERSON_PASSIVE_LIMIT
+			return
+		passives.append(_active)
+		person["battle_passives"] = passives
+	else:
+		person["battle_skill"] = _active
 	edited.emit()
 	_status()
 
 
 func _clear() -> void:
-	if _people.selected >= 0 and scenario.persons[_people.selected].erase("battle_skill"):
+	if _people.selected < 0:
+		return
+	var person: Dictionary = scenario.persons[_people.selected]
+	if _active_is_passive():
+		var passives: Array = person.get("battle_passives", []).duplicate()
+		if passives.has(_active):
+			passives.erase(_active)
+			if passives.is_empty():
+				person.erase("battle_passives")
+			else:
+				person["battle_passives"] = passives
+			edited.emit()
+	elif person.erase("battle_skill"):
 		edited.emit()
 	_status()
+
+
+func _active_is_passive() -> bool:
+	return scenario.get("battle_skills", {}).get(_active, {}).get("kind", "") == "passive"
 
 
 func _status() -> void:
@@ -4449,6 +4484,11 @@ func _status() -> void:
 	var id: String = scenario.persons[_people.selected].get("battle_skill", "")
 	var skill: Dictionary = scenario.get("battle_skills", {}).get(id, {})
 	_notice.text = "現在の攻撃：%s" % skill.get("name", "兵種の既定")
+	var passive_names := PackedStringArray()
+	for passive: Variant in scenario.persons[_people.selected].get("battle_passives", []):
+		passive_names.append(String(scenario.get("battle_skills", {}).get(passive, {}).get("name", passive)))
+	if not passive_names.is_empty():
+		_notice.text += "\n常に効く技：%s" % "、".join(passive_names)
 	var selected: Dictionary = scenario.get("battle_skills", {}).get(_active, {})
 	var drop: bool = selected.get("arc_drop", false)
 	var orbit := selected.has("orbit_radius")
