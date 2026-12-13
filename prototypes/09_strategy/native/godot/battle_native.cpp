@@ -35,6 +35,8 @@ void BattleNative::_bind_methods() {
 			&BattleNative::set_unit_type_classic_skill);
 	ClassDB::bind_method(D_METHOD("set_unit_type_classic_alternates", "type", "profiles"),
 			&BattleNative::set_unit_type_classic_alternates);
+	ClassDB::bind_method(D_METHOD("set_unit_type_classic_charge", "type", "profile", "consti"),
+			&BattleNative::set_unit_type_classic_charge);
 	ClassDB::bind_method(D_METHOD("set_unit_type_classic_gun_delay", "type", "key", "delay"),
 			&BattleNative::set_unit_type_classic_gun_delay);
 	ClassDB::bind_method(D_METHOD("get_classic_shots"), &BattleNative::get_classic_shots);
@@ -1862,7 +1864,7 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	};
 	const auto flag = [&d](const char *key) { return (bool)d.get(key, false); };
 	constexpr float BIG = 1000000.0f;
-	p.func = whole("func", vx::CLASSIC_MISSILE, vx::CLASSIC_SWORD, vx::CLASSIC_STATUS);
+	p.func = whole("func", vx::CLASSIC_MISSILE, vx::CLASSIC_SWORD, vx::CLASSIC_CHARGE);
 	p.has_str = d.has("str_type");
 	p.vt.str_type = whole("str_type", vx::VT_STR_ATTACK, vx::VT_STR_ATTACK, vx::VT_STR_FIXED);
 	p.vt.str_pct = num("str_pct", 100, -BIG, BIG);
@@ -2057,6 +2059,13 @@ bool BattleNative::set_unit_type_classic_alternates(int type, PackedInt32Array p
 	std::vector<int> list;
 	for (int64_t i = 0; i < profiles.size(); i++) list.push_back(profiles[i]);
 	return battle.set_unit_type_classic_alternates(type, list);
+}
+
+// 突撃（#1929）：突撃の技の型の番号と、地形の番号ごとの地形の値（原作 movetype の consti）。
+bool BattleNative::set_unit_type_classic_charge(int type, int profile, PackedInt32Array consti) {
+	std::vector<int> list;
+	for (int64_t i = 0; i < consti.size(); i++) list.push_back(consti[i]);
+	return battle.set_unit_type_classic_charge(type, profile, list);
 }
 
 // 動いている原作式の弾を、部品の番号・位置（マス）・向き・幅・高さ（px）・撃った人の番号の 8 つ組で返す。

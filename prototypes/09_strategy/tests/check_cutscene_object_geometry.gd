@@ -58,14 +58,19 @@ func _run() -> void:
 				"透明な画素を調べるための元画像と範囲")
 		var back := items[2]
 		_check(back.quad[0].is_equal_approx(Vector2(-480, -270)) and
-				back.quad[2].is_equal_approx(Vector2(960, 540)) and not back.has("rotation"),
+				back.quad[2].is_equal_approx(Vector2(960, 540)) and back.get("rotation") == 0.0
+				and back.get("scale") == 0.75,
 				"追従半分の背景は画像寸法でなく舞台寸法を使う")
 		var tile := items[3]
 		_check(tile.source_rect == Rect2(4, 0, 4, 8) and tile.quad[0].is_equal_approx(Vector2(679, 363)),
 				"コマ送りは現在の列と作者が指定した足元を使う")
 		var text := items[0]
 		_check(text.anchor == Vector2(75, 140) and text.quad[0].y < 112.5 and text.quad[2].y > 140 and
-				not text.has("scale") and not text.has("rotation"), "カメラを動かしても字幕の話者と本文を囲む")
+				text.get("scale") == 1.0 and text.get("rotation") == 0.0, "カメラを動かしても字幕の話者と本文を囲む")
+		# #1563 O3：標準描画の拡大率・回転は、背景・テキストでも操作枠のアンカーで扱う。
+		_check(back.pivot.is_equal_approx(Vector2(-480, -270).lerp(Vector2(960, 540), 0.5))
+				and text.pivot == text.anchor and png.pivot.is_equal_approx(png.anchor),
+				"中心点は背景で絵の中央、字幕と立ち絵で x・y の点")
 		_check(items[4].quad.size() == 4 and Vector2(items[4].quad[2]).distance_to(items[4].quad[0]) > 12.0,
 				"骨と画像の現在の姿勢を囲む")
 	view.seek(3.0)

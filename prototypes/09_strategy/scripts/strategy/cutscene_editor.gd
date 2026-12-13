@@ -2474,6 +2474,7 @@ func end_edit_session() -> void:
 		_default_scene_title = _navigation.parents.front().fallback
 		_navigation.parents.clear()
 	_child_positions = {}
+	_navigation.child_ranges = {}
 	pause()
 	_anchor_locks.clear()
 	_heading_flags.clear()
@@ -3114,9 +3115,9 @@ func _step_timeline_frame(direction: int) -> void:
 func _sync_timeline_transport() -> void:
 	var duration := float(shot.get("duration", 0.0))
 	_action_state(_frame_previous, "すでに演出の先頭です。" if time <= 0.0 else "",
-		"1コマ戻ります（←／Page Up）。1秒は60コマです。")
+		"1コマ戻ります。1秒は60コマです。")
 	_action_state(_frame_next, "すでに演出の末尾です。" if time >= duration else "",
-		"1コマ進みます（→／Page Down）。1秒は60コマです。")
+		"1コマ進みます。1秒は60コマです。")
 	var track := _current()
 	var reason := ""
 	if track.is_empty() or channel.is_empty():
@@ -9014,6 +9015,7 @@ func _composition_settings(track: Dictionary) -> void:
 
 # 削除後に同じIDが再利用されても、別の子を途中から開かない。
 func _prune_child_positions(model: Dictionary) -> void:
+	_navigation.prune_ranges(model)
 	if _child_positions.is_empty():
 		return
 	var remaining := {}
@@ -9593,6 +9595,10 @@ func _sync_object_guide(track: Dictionary) -> void:
 		primary = _preview_only_primary
 	elif _anchor_locks.has(primary) or (primary.is_empty() and not _preview_only_ids.is_empty()):
 		primary = ids[-1] if not ids.is_empty() else ""
+	# 選んだ物だけ、中間点で動く X・Y の道筋（移動軌跡）を足す。
+	for item in items:
+		if ids.has(item.id):
+			item.merge(ObjectGeometry.move_path(shot, item, Units.FPS))
 	_object_guide.present(items, ids, primary, Rect2(view.origin, Canvas.FRAME * view.x.x))
 	_object_guide.show()
 

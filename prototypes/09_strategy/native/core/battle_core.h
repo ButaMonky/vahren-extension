@@ -458,6 +458,10 @@ struct UnitType {
 	// gun_delay（#1824、原作 §5.1）：使った後、同じ名前（番号）の技を「回数＋1」回の行動のあいだ使わない。−1＝無し。
 	int classic_gun_key = -1;
 	int classic_gun_delay = 0;
+	// 突撃（func charge、#1929、原作 0x571B70・0x546A30）：突撃の技を持つ技の型の番号（−1＝無し）と、
+	// 地形の番号ごとの移動の型の地形の値（原作 movetype の consti。無い番号は 5）。途中保存には入れない（準備で登録し直す）。
+	int classic_charge = -1;
+	std::vector<int> classic_consti;
 	TargetSpec target;                    // 対象選び（補助の技、#1792 からは範囲の当たりと回復も）。途中保存には入れない
 	// #1792：技に対象の指定（target の欄）がある。範囲の当たり（resolve_area_impact）と回復（resolve_ally_heals）は
 	// これが真のときだけ共通の対象選びを使い、偽なら今までの決め方のまま（照合値を変えない）。途中保存には入れない。
@@ -685,6 +689,8 @@ struct Unit {
 	int classic_wait = 0;              // delay の待ちの残りの回数（#1862）。残っている間はどの技も使わない
 	int classic_slow_time = 0;         // 技中移動力の残りの回数（#1877、原作 +0x1E54C）。残っている間は歩く速さに classic_slow_per を掛ける
 	float classic_slow_per = 1.0f;     // 技中移動力の倍率（原作 +0x1E550）
+	int classic_charge = 0;            // 突撃の溜め（#1929、原作 +0x1868C）。32px 歩くごとに増える
+	float classic_charge_walk = 0;     // 突撃の溜め：次の1歩までに歩いた px
 	AreaBurstState area_burst;
 	int summon_source = -1, summon_alive = 0;
 	int summon_start = -1, summon_due = -1;
@@ -838,6 +844,7 @@ public:
 	bool set_classic_part_next(int part, int list, const std::vector<int> &next);
 	bool set_unit_type_classic_skill(int type, int skill, float range_min_px, float check_px);
 	bool set_unit_type_classic_alternates(int type, const std::vector<int> &profiles);
+	bool set_unit_type_classic_charge(int type, int profile, const std::vector<int> &consti);
 	// gun_delay（#1824）：key＝名前の番号（0〜255）、delay＝回数（1〜10000）。key −1 で外す。
 	bool set_unit_type_classic_gun_delay(int type, int key, int delay);
 	// 待ちがあれば技を使わない：その技の gun_delay の待ち（#1824）か、撃ち手の delay の待ち（#1862、どの技も使わない）。
@@ -1059,6 +1066,8 @@ private:
 	ClassicRunner classic;                // 動いている原作式の技の弾
 	struct ClassicBridge;                 // 弾の係から見た戦場（battle_core.cpp）
 	bool cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t);
+	void classic_charge_walked(Unit &u, Vec2 before);
+	bool try_classic_charge(Unit &u, Unit &target);
 	// 原作式の回復（段階3）。入口の部品が func heal の型ならその部品、そうでなければ nullptr。
 	const ClassicPart *classic_heal_part(const UnitType &t) const;
 	bool classic_heals(const UnitType &t) const;   // 自分か、ほかの技（#1797）に原作式の回復がある

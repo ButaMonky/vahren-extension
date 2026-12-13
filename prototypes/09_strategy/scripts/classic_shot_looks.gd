@@ -18,7 +18,9 @@ const ANIME_MAX := 64
 const SHAKE_ON_PX := 4.0      # shake = on のときの揺れの幅（px、仮）
 const SHAKE_MAX_PX := 32.0
 const SHAKE_SECONDS := 0.3    # 揺れが収まるまで（仮）
-const FLASH_SECONDS := 0.25   # 当たった所の光が消えるまで（仮。flash の数の意味は未確認）
+const FLASH_SECONDS := 0.25   # 絵の無い光が消えるまで（仮）
+const FLASH_FRAME_SECONDS := 0.04   # flash_image の1枚を出す長さ（原作の 4 コマ、仮）
+const FLASH_ANIME_MAX := 32   # flash_anime の上限（原作 0x59EF9B）
 const MATCH_TILES := 1.5      # 前の刻みの弾と同じ弾とみなす距離（マス）の基本
 const MATCH_PX_PER_FRAME := 24.0   # 1コマにこれだけ進んでも同じ弾とみなす（px、仮）
 # 突き合わせを軽くする（#1883）。予想の位置からこれ以内（マス）の前の弾があれば、それに決めて探すのをやめる。
@@ -45,8 +47,13 @@ static func style(part: Dictionary) -> Dictionary:
 		"wave_face": _on(part.get("wave_rotate")),
 		"alpha_butt": -1.0,
 		"alpha_tip": -1.0,
-		"flash": _on(part.get("flash")) or not _path(part.get("flash_image")).is_empty(),
+		# flash（#1942、原作 0x551177・0x4DFBB0）：0 より大きいときだけ光る。大きさ (flash+1)×16 px、濃さ min(255, (flash+2)×32)。
+		"flash": flash_amount(part.get("flash")) > 0,
+		"flash_size": float(flash_amount(part.get("flash")) + 1) * 16.0,
+		"flash_alpha": minf(255.0, float(flash_amount(part.get("flash")) + 2) * 32.0) / 255.0,
 		"flash_image": _path(part.get("flash_image")),
+		# flash_anime：flash_image のコマの数（名前0、名前1…を横に並べた絵）。省略は anime（原作 0x59EF84）。
+		"flash_anime": clampi(absi(_int(part.get("flash_anime"), _int(part.get("anime"), 1))), 1, FLASH_ANIME_MAX),
 		"shake": 0.0,
 		"ground": _on(part.get("ground")),
 	}
@@ -204,6 +211,20 @@ static func _path(value: Variant) -> String:
 		return ""
 	var path := String(value).strip_edges()
 	return "" if path == "@" else path
+
+
+# flash の数（on は 1、数でなければ 0）。
+static func flash_amount(value: Variant) -> int:
+	if _number(value) or (value is String and String(value).is_valid_int()):
+		return maxi(0, _int(value, 0))
+	return 1 if _on(value) else 0
+
+
+# 光が出ている長さ（秒）。絵があればコマの数だけ、無ければ FLASH_SECONDS。
+static func flash_life(look: Dictionary) -> float:
+	if String(look.get("flash_image", "")).is_empty():
+		return FLASH_SECONDS
+	return maxf(FLASH_FRAME_SECONDS, float(look.get("flash_anime", 1)) * FLASH_FRAME_SECONDS)
 
 
 static func _int(value: Variant, fallback: int) -> int:

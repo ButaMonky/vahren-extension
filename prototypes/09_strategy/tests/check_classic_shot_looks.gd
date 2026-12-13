@@ -61,7 +61,14 @@ func _style() -> void:
 	_check(Looks.style({"rotate": "on"}).face and Looks.style({"d360": true}).face, "rotate = on と d360 は飛ぶ向きに回す")
 	_check(Looks.style({"alpha_tip": 0}).alpha_butt == 1.0, "片方だけの透明度は、もう片方を 255 にする")
 	_check(Looks.style({"shake": 500}).shake == Looks.SHAKE_MAX_PX and Looks.style({"shake": 0}).shake == 0.0, "揺れの幅は上限で止める")
-	_check(Looks.style({"flash_image": "user://f.png"}).flash and Looks.style({"image": "@"}).image == "", "flash_image だけでも光る、@ は絵なし")
+	# #1942：原作（0x551177）は flash が 0 より大きいときだけ光る。flash_image だけでは光らない。
+	_check(not Looks.style({"flash_image": "user://f.png"}).flash and Looks.style({"image": "@"}).image == "", "flash_image だけでは光らない（原作どおり）、@ は絵なし")
+	var lit := Looks.style({"flash": 3, "flash_image": "user://f.png", "flash_anime": 8})
+	_check(lit.flash and lit.flash_size == 64.0 and is_equal_approx(lit.flash_alpha, 160.0 / 255.0), "大きさ (flash+1)×16、濃さ (flash+2)×32")
+	_check(lit.flash_anime == 8 and is_equal_approx(Looks.flash_life(lit), 8 * Looks.FLASH_FRAME_SECONDS), "flash_anime 枚のコマを順に出す")
+	_check(Looks.style({"flash": 10}).flash_alpha == 1.0 and Looks.style({"flash": 1, "anime": 5}).flash_anime == 5
+		and Looks.style({"flash": 1, "flash_anime": 99}).flash_anime == Looks.FLASH_ANIME_MAX, "濃さは 255 まで、コマの数の省略は anime、32 まで")
+	_check(not Looks.style({"flash": 0}).flash and Looks.style({"flash": "on"}).flash_size == 32.0, "flash 0 は光らない、on は 1")
 	_check(Looks.color_of("1,2") == Color.WHITE and Looks.color_of("a,b,c") == Color.WHITE and Looks.color_of([0, 0, 255]) == Color.BLUE,
 		"読めない色は白（色を変えない）")
 	_check(Looks.style({"anime": 0}).anime == 1 and Looks.style({"anime": 9999}).anime == Looks.ANIME_MAX, "コマ送りの枚数は 1〜上限")
