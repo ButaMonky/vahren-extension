@@ -96,6 +96,8 @@ struct ClassicPart {
 	std::vector<int> afterhit;
 	// 効果音（#1776）：部品が出たときに鳴らす音の番号（GDScript が音の名前の表で決める。−1＝鳴らさない）。見た目と同じく当たりには関わらない。
 	int sound = -1;
+	// 台詞（#1805）：部品が出たときに出す台詞の番号（GDScript が決める。−1＝出さない）。当たりには関わらない。
+	int msg = -1;
 	// ---- 段階6：召喚（#1583、func summon） ----
 	int summon_type = -1;          // 呼ぶ兵種の型の番号（原作の add。−1＝summon_list から選ぶ）
 	std::vector<int> summon_list;  // 呼ぶ兵種の候補（原作の add2。next_order なら順に、でなければ乱数で1体ごとに選ぶ）
@@ -195,6 +197,8 @@ public:
 	virtual int unit_kind(int) const { return 0; }
 	// 部品が出た（効果音 #1776）。sound は部品の音の番号、owner は撃った人。
 	virtual void sound(int, int) {}
+	// 部品が出た（台詞 #1805）。number は部品の台詞の番号、owner は撃った人。
+	virtual void message(int, int) {}
 	virtual float rand01() = 0;
 	// 戦場の広さ（px、幅と高さ）。0 なら決めない。地図の外へ遠く出た弾を消すのに使う（#1800）。
 	virtual Vec2 field_px() const { return Vec2(0, 0); }

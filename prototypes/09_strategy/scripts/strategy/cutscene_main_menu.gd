@@ -153,11 +153,11 @@ func _available(command: String) -> bool:
 			var selection: RefCounted = board._timeline.frame_range
 			return board._display == 0 and not selection.extending and (command in [SET_START, SET_END] or selection.anchor >= 0)
 		LOCK_LAYER, DUPLICATE_LAYER:
-			return board._layer_lock_target() >= 0
+			return board._layer_cursor > 0 or board._layer_lock_target() >= 0
 		SHOW_LAYER, SHOW_OTHERS, INSERT_LAYER:
-			return not board._current().is_empty()
+			return _current_layer() > 0
 		DELETE_LAYER, "現在のレイヤー名を変更":
-			return not board._current().is_empty() and not board._layer_is_locked(_current_layer())
+			return _current_layer() > 0 and not board._layer_is_locked(_current_layer())
 		"元に戻す": return board.can_undo_edit()
 		"やり直し": return board.can_redo_edit()
 		"オブジェクトを貼り付け": return not board._band_clipboard.is_empty()
@@ -202,12 +202,14 @@ func _rename() -> void:
 
 
 func _current_layer() -> int:
-	return board.Layers.of(board.shot, board._current())
+	if board._layer_cursor > 0:
+		return board._layer_cursor
+	return -1 if board._current().is_empty() else board.Layers.of(board.shot, board._current())
 
 
 func _toggle_layer_lock() -> void:
 	var index: int = board._layer_lock_target()
-	board._layer_action(index, 3, board.Layers.of(board.shot, board.shot.tracks[index]))
+	board._layer_action(index, 3, _current_layer() if index < 0 else board.Layers.of(board.shot, board.shot.tracks[index]))
 
 
 func _layer_preview(others: bool) -> void:
@@ -219,10 +221,12 @@ func _layer_edit(action: int) -> void:
 
 
 func _duplicate_layer() -> void:
-	var index: int = board._layer_lock_target()
-	if index < 0:
-		return
-	var layer: int = board.Layers.of(board.shot, board.shot.tracks[index])
+	var layer := _current_layer()
+	if layer < 1:
+		var index: int = board._layer_lock_target()
+		if index < 0:
+			return
+		layer = board.Layers.of(board.shot, board.shot.tracks[index])
 	var result: Dictionary = board.BandClipboard.duplicate_layer(board.shot, layer)
 	var problem: String = result.problem
 	if problem.is_empty():
@@ -234,6 +238,10 @@ func _duplicate_layer() -> void:
 	var original: String = board._current().get("id", "")
 	board.pause()
 	board.shot.tracks = result.shot.tracks
+	board._inherit_layer_preview(result.copied_ids)
+	board._shift_empty_preview(layer + 1, 1, true)
+	if result.shot.has("layer_locks"):
+		board.shot.layer_locks = result.shot.layer_locks
 	if result.shot.has("layer_names"):
 		board.shot.layer_names = result.shot.layer_names
 	if before.selected >= 0:

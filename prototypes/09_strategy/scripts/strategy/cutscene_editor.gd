@@ -82,6 +82,8 @@ const REGION_EFFECTS := {
 var shot := {}
 var time := 0.0
 var selected := -1
+# 空白を押した段は、設定欄で選択中の帯とは独立している。
+var _layer_cursor := -1
 var _lock_origin := ""
 var channel := ""
 var selected_key := -1
@@ -185,6 +187,7 @@ var _track_status: Label
 var _preview_mute: CheckButton
 var _preview_solo: CheckButton
 var _preview_reset: Button
+var _empty_hidden := {}
 var _preview_hidden_ids := {}
 var _anchor_locks := {}
 var _heading_flags := {}
@@ -643,7 +646,7 @@ class Timeline extends Control:
 		var track_layers := Layers.layers_in_track_order(workbench.shot)
 		var members_by_layer: Dictionary[int, Array] = {}
 		var last_layer := 0
-		for key: String in workbench.shot.get("layer_names", {}):
+		for key in workbench.shot.get("layer_names", {}).keys() + workbench.shot.get("layer_locks", {}).keys() + workbench._empty_hidden.keys():
 			var named := int(key)
 			if _order_drag:
 				named = workbench._reordered_layer(named, _order_source, _order_target)
@@ -1080,8 +1083,29 @@ class Timeline extends Control:
 		elif _band_hit(point) != BandHit.OUTSIDE:
 			workbench._open_band_menu(_hit_track, time_at(point.x))
 		else:
+			# 鍵付きの帯はドラッグ判定に含まれないが、そこは余白ではない。
+			var top := HEADER + _row_at(point) * row_height
+			var blank := true
+			for index: int in row.members:
+				var track: Dictionary = workbench.shot.tracks[index]
+				if not track.get("locked", false):
+					continue
+				var on_point := point.y < top + BAND_TOP and track.has("midpoints") \
+						and preload("cutscene_band_points.gd").nearest(self, track, time_at(point.x)) >= 0
+				if on_point or _band_rect(track, top).has_point(point):
+					blank = false
+					break
+			if blank:
+				_focus_layer(int(row.layer))
 			workbench._open_add_menu(int(row.layer), time_at(point.x))
 		return true
+
+
+	# 選択中の帯と再生位置は維持する。右ドラッグの途中では呼ばない。
+	func _focus_layer(layer: int) -> void:
+		workbench._layer_cursor = layer
+		workbench._layer_panel.sync_target()
+		queue_redraw()
 
 
 	func _cursor_time(event: InputEventMouse, prepare: bool) -> float:
@@ -1102,6 +1126,9 @@ class Timeline extends Control:
 		if event is InputEventMouseMotion or event is InputEventMouseButton:
 			_hover_changed(event.position)
 		if workbench._display == 0 and _points.handle(self, event):
+			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+				workbench._layer_cursor = -1
+				queue_redraw()
 			accept_event()
 			return
 		# 操作を拒否した場合も、離すまでは別の帯に次のキーを送らない。
@@ -1223,6 +1250,10 @@ class Timeline extends Control:
 					accept_event()
 					return
 				var hit := _band_hit(event.position)
+				if workbench._display == 0 and hit == BandHit.OUTSIDE and event.position.x >= LABELS and not event.shift_pressed:
+					var cursor_row := _row_data(event.position)
+					if not cursor_row.is_empty() and String(cursor_row.prop).is_empty():
+						_focus_layer(int(cursor_row.layer))
 				var edge := hit in [BandHit.LEFT_EDGE, BandHit.RIGHT_EDGE]
 				if hit != BandHit.OUTSIDE and not event.is_command_or_control_pressed() and (edge or not event.shift_pressed):
 					_start_band_drag(event.position, hit)
@@ -1295,6 +1326,8 @@ class Timeline extends Control:
 			if track.get("locked", false):
 				return true
 			grab_focus()
+			workbench._layer_cursor = -1
+			queue_redraw()
 			if event.shift_pressed and event.position.x >= LABELS:
 				_range_track = track.id
 				_range_prop = prop
@@ -1370,8 +1403,7 @@ class Timeline extends Control:
 			if target != _order_source:
 				workbench._move_layer(_order_source, target)
 		elif point.y >= _scroll_y() + HEADER and point.x >= 0 and point.x < LABELS and _row_at(point) >= 0 and _row_at(point) < rows.size():
-			if not rows.at(_row_at(point)).members.is_empty():
-				workbench._toggle_layer_preview(_order_source, _order_alt)
+			workbench._toggle_layer_preview(_order_source, _order_alt)
 
 
 	func _marker_at(x: float) -> int:
@@ -1728,10 +1760,14 @@ class Timeline extends Control:
 				continue
 			var top: float = HEADER + slot * row_height
 			var members: Array = item.members
-			var active: bool = workbench.selected in members
+			var active: bool = item.layer == workbench._layer_cursor if workbench._layer_cursor > 0 else workbench.selected in members
 			var shade := Color("#3c4054") if active else Color("#404040")
-			var hidden := not members.is_empty()
+			var source: int = workbench._reordered_layer(item.layer, _order_target, _order_source) if _order_drag else item.layer
+			var hidden: bool = not members.is_empty() or workbench._empty_hidden.has(source)
 			draw_rect(Rect2(0, top, size.x, row_height - 1), shade)
+			if Layers.reserved(workbench.shot, source):
+				for x in range(LABELS, int(size.x) - 6, 8):
+					draw_line(Vector2(x, top + row_height - 1), Vector2(x + 6, top), Color("#a7a0b285"))
 			for i: int in members:
 				var track: Dictionary = tracks[i]
 				var selected: bool = i == workbench.selected
@@ -2187,6 +2223,7 @@ func _ready() -> void:
 
 
 func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "", node_id := "") -> void:
+	_layer_cursor = -1
 	_lock_origin = ""
 	var origin := {"event": event_id, "node": node_id} if not event_id.is_empty() and not node_id.is_empty() else {}
 	var same_shot := is_same(shot, value) and _origin == origin
@@ -2318,8 +2355,9 @@ func is_edit_dirty() -> bool:
 
 # 編集に伴って動く選択と時刻を、操作の前後で独立して記録する。
 func _edit_view() -> Dictionary:
-	return {"selected":selected, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
+	return {"selected":selected, "layer_cursor":_layer_cursor, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
 		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
+		"empty_hidden":_empty_hidden.duplicate(), "hidden_ids":_preview_hidden_ids.keys(), "muted_ids":_preview_muted_ids.keys(),
 		"individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
 
 
@@ -2447,11 +2485,24 @@ func restore_edit_history_position(position: int) -> bool:
 	var entry := _history[position] if backward else _history[position - 1]
 	var view: Dictionary = entry.before_view if backward else entry.after_view
 	pause()
+	# 下見の切替自体は履歴に入れず、段の構成が変わった差分だけを往復する。
+	for step in range(_history_position, position, -1 if backward else 1):
+		var change := _history[step - 1 if backward else step]
+		var old: Dictionary = (change.after_view if backward else change.before_view).get("empty_hidden", {})
+		var next: Dictionary = (change.before_view if backward else change.after_view).get("empty_hidden", {})
+		for layer in old:
+			if not next.has(layer):
+				_empty_hidden.erase(layer)
+		for layer in next:
+			if not old.has(layer):
+				_empty_hidden[layer] = true
+	_restore_returning_preview(view, position)
 	_last_model = entry.before if backward else entry.after
 	shot.clear()
 	shot.merge(_last_model.duplicate(true))
 	_history_position = position
 	selected = view.selected
+	_layer_cursor = view.get("layer_cursor", -1)
 	_lock_origin = view.get("lock_origin", "")
 	channel = view.channel
 	selected_key = view.key
@@ -3107,12 +3158,16 @@ func _place_new_track(track: Dictionary, insert_at := -1) -> int:
 				changes[member.id] = {"layer": layer + 1}
 	else:
 		var layer := _append_track_layer(shot, track)
-		track.layer = layer if layer > 0 else Layers.limit(shot, 1)
+		if layer <= 0:
+			_show_track_status("追加できる空き段がありません。")
+			return -1
+		track.layer = layer
 	if not _allow_clip_edit(changes, [], [track]):
 		return -1
 	Layers.normalize(shot)
 	if shift_at > 0:
 		Layers.shift_from(shot, shift_at, 1)
+		_shift_empty_preview(shift_at, 1)
 	shot.tracks.append(track)
 	Layers.sort(shot)
 	_last_placed = shot.tracks.find(track)
@@ -3124,7 +3179,7 @@ static func _append_track_layer(model: Dictionary, track: Dictionary) -> int:
 	var layer := clampi(Layers.max_layer(model) + 1, Layers.LAYER_MIN, Layers.limit(model, 1))
 	var start := float(track.start)
 	var end := float(track.end)
-	return Layers.free_layer(model, start, end) if Layers.overlaps(model, layer, start, end) else layer
+	return Layers.free_layer(model, start, end) if Layers.reserved(model, layer) or Layers.overlaps(model, layer, start, end) else layer
 
 
 # 空き時間が短い場合も、表示や選択の操作は使える。
@@ -3299,10 +3354,10 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool) 
 			tracks.append(sound)
 		for track in tracks:
 			var layer := _psd_next_layer(model) if has_psd else _append_track_layer(model, track)
-			if layer == 0 and has_audio_or_video:
+			if layer == 0:
 				_show_track_status("素材を置ける空き段がありません。")
 				return false
-			track.layer = layer if layer > 0 else Layers.limit(model, 1)
+			track.layer = layer
 			model.tracks.append(track)
 			additions.append(track)
 		primary = tracks[0]
@@ -3341,6 +3396,8 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool) 
 # PSDの兄弟は奥から手前へ、空き段に戻らず同じ順番で並べる。
 static func _psd_next_layer(model: Dictionary) -> int:
 	var next := Layers.max_layer(model) + 1
+	while Layers.reserved(model, next):
+		next += 1
 	return next if Layers.valid_value(next) else 0
 
 
@@ -3562,6 +3619,7 @@ func focus_repair_track(path: Array) -> void:
 func select_track(i: int, individual := false) -> void:
 	if i >= 0 and i < shot.tracks.size() and shot.tracks[i].get("locked", false):
 		return
+	_layer_cursor = -1
 	_individual_bands = individual and i >= 0
 	_lock_origin = ""
 	if not _repair_track_path.is_empty() and (i < 0 or i >= shot.tracks.size() or shot.tracks[i].id != _repair_track_path[0]):
@@ -3604,6 +3662,9 @@ func _move_selected_track(direction: int) -> void:
 		if target < Layers.LAYER_MIN or target > Layers.limit(shot):
 			_show_track_status("これより先の段はありません。")
 			return
+		if Layers.reserved(shot, target):
+			_show_track_status("鍵のかかった段には移せません。")
+			return
 		if Layers.overlaps(shot, target, float(track.start), float(track.end), ids):
 			if indices.size() == 1:
 				# 移す先がふさがっていれば、段ごと入れ替える（重なり順を1つ変える操作として使える）。
@@ -3621,9 +3682,75 @@ func _move_selected_track(direction: int) -> void:
 
 
 
+# 下見だけの設定。新しいIDに移し、元と複製先を別々に切り替えられるようにする。
+func _inherit_layer_preview(copied_ids: Dictionary) -> void:
+	for id: String in copied_ids:
+		if _preview_hidden_ids.has(id):
+			_preview_hidden_ids[copied_ids[id]] = true
+		if _preview_muted_ids.has(id):
+			_preview_muted_ids[copied_ids[id]] = true
+	_canvas.set_preview_tracks(_preview_hidden_ids, _preview_muted_ids, _preview_solo_id)
+
+
+# 履歴の移動前から存在する帯には、編集中に切り替えた現在の表示状態を優先する。
+func _restore_returning_preview(view: Dictionary, position: int) -> void:
+	var hidden: Array = view.get("hidden_ids", [])
+	var muted: Array = view.get("muted_ids", [])
+	if hidden.is_empty() and muted.is_empty() and _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty():
+		return
+	var existing := {}
+	for track: Dictionary in shot.tracks:
+		existing[track.id] = true
+	# 途中で削除した帯と、新しく同じIDを割り当てた帯は別物として扱う。
+	for step in range(mini(_history_position, position), maxi(_history_position, position) - 1):
+		var continuous := {}
+		for track: Dictionary in _history[step].after.tracks:
+			if existing.has(track.id):
+				continuous[track.id] = true
+		existing = continuous
+	for states: Dictionary in [_preview_hidden_ids, _preview_muted_ids]:
+		for id: String in states.keys():
+			if not existing.has(id):
+				states.erase(id)
+	for id: String in hidden:
+		if not existing.has(id):
+			_preview_hidden_ids[id] = true
+	for id: String in muted:
+		if not existing.has(id):
+			_preview_muted_ids[id] = true
+	_canvas.set_preview_tracks(_preview_hidden_ids, _preview_muted_ids, _preview_solo_id)
+
+
 # 表示だけを切り替える。音声は消音、映像は非表示にし、作品や履歴には書き込まない。
+func _remap_empty_preview(target: Callable) -> void:
+	var moved := {}
+	for layer: int in _empty_hidden:
+		var number: int = target.call(layer)
+		if Layers.valid_value(number):
+			moved[number] = true
+	_empty_hidden = moved
+
+
+func _shift_empty_preview(first: int, amount: int, copy_previous := false) -> void:
+	_remap_empty_preview(func(n: int) -> int:
+		if n >= first:
+			return n + amount
+		return 0 if n >= first + amount else n)
+	if copy_previous and _empty_hidden.has(first - 1):
+		_empty_hidden[first] = true
+
+
 func _toggle_layer_preview(layer: int, others: bool) -> void:
 	var layers := Layers.layers_in_track_order(shot)
+	if not others and not layers.has(layer):
+		if not _empty_hidden.erase(layer):
+			_empty_hidden[layer] = true
+		_timeline.sync_rows()
+		_timeline.refresh_height()
+		_refresh_track_preview()
+		return
+	if others:
+		_empty_hidden.erase(layer)
 	var hide := false
 	for i in layers.size():
 		var own := layers[i] == layer
@@ -3675,6 +3802,9 @@ func _move_layer(from: int, to: int) -> void:
 func _layer_reorder_plan(from: int, to: int) -> Dictionary:
 	if not Layers.valid_value(to):
 		return {}
+	for key in shot.get("layer_locks", {}):
+		if _reordered_layer(int(key), from, to) != int(key):
+			return {}
 	var changes := {}
 	var layers := Layers.layers_in_track_order(shot)
 	for index in layers.size():
@@ -3695,6 +3825,7 @@ func _commit_layer_changes(changes: Dictionary, label: String, remap := Callable
 	var primary: String = _current().get("id", "")
 	if remap.is_valid():
 		Layers.remap_names(shot, remap)
+		_remap_empty_preview(remap)
 	Layers.normalize(shot)
 	for track: Dictionary in shot.tracks:
 		if changes.has(track.id):
@@ -3757,11 +3888,15 @@ func _layer_member(layer: int) -> int:
 
 
 func _layer_is_locked(layer: int) -> bool:
+	if Layers.reserved(shot, layer):
+		return true
 	var member := _layer_member(layer)
 	return member >= 0 and shot.tracks[member].get("locked", false)
 
 
 func _layer_lock_target() -> int:
+	if _layer_cursor > 0:
+		return _layer_member(_layer_cursor)
 	if not _current().is_empty():
 		return _layer_member(Layers.of(shot, _current()))
 	if _lock_origin.is_empty():
@@ -3774,6 +3909,16 @@ func _layer_action(index: int, button: int, layer := -1) -> void:
 	var members: Array = [index]
 	if layer >= 1:
 		members = range(shot.tracks.size()).filter(func(i: int) -> bool: return Layers.of(shot, shot.tracks[i]) == layer)
+	if members.is_empty() and button == 3 and Layers.valid_value(layer):
+		var before := _edit_view()
+		var locks: Dictionary = shot.get_or_add("layer_locks", {})
+		if not locks.erase(str(layer)):
+			locks[str(layer)] = true
+		if locks.is_empty():
+			shot.erase("layer_locks")
+		_changed(Terms.text("layer.lock"), before)
+		_layer_panel.sync_target(true)
+		return
 	if members.is_empty() or index < 0:
 		return
 	var track: Dictionary = shot.tracks[index]
@@ -3831,6 +3976,8 @@ func _open_layer_menu(index: int, layer := -1) -> void:
 
 func _layer_menu_action(id: int, layer: int) -> void:
 	var last := maxi(1, maxi(Layers.last_named(shot), Layers.max_layer(shot)))
+	if id == 5 and Layers.reserved(shot, layer):
+		return
 	if id in [4, 5]:
 		var affected := {}
 		var deleted := {}
@@ -3855,6 +4002,7 @@ func _layer_menu_action(id: int, layer: int) -> void:
 			var before := _edit_view()
 			Layers.normalize(shot)
 			Layers.shift_from(shot, layer, 1)
+			_shift_empty_preview(layer, 1)
 			Layers.sort(shot)
 			_changed("段を挿入", before)
 		5:
@@ -3869,9 +4017,11 @@ func _layer_menu_action(id: int, layer: int) -> void:
 			Layers.normalize(shot)
 			shot.tracks = shot.tracks.filter(func(t: Dictionary) -> bool: return Layers.of(shot, t) != layer)
 			Layers.shift_from(shot, layer + 1, -1)
+			_shift_empty_preview(layer + 1, -1)
 			Layers.sort(shot)
 			_update_kind_choice()
-			select_track(-1)
+			if not members.is_empty() or _layer_cursor != layer:
+				select_track(-1)
 			_changed("段を削除", before)
 
 
@@ -4122,7 +4272,7 @@ func _sync_preview_controls() -> void:
 	_action_state(_preview_solo, "音の帯を選ぶと使えます。" if not audio else "",
 		"選んだ音だけを聞きます。外すと、それまでの消音に戻ります。")
 	_preview_solo.set_pressed_no_signal(audio and _preview_solo_id == id)
-	var unchanged := _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty()
+	var unchanged := _empty_hidden.is_empty() and _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty()
 	_action_state(_preview_reset, "解除する下見設定がありません。" if unchanged else "",
 		"下見の非表示・消音・単独試聴を解除します。保存する作品は変わりません。")
 
@@ -4149,6 +4299,19 @@ func _set_track_preview_solo(on: bool) -> void:
 
 # 削除された帯の設定を、同じIDで後から足した帯へ引き継がない。
 func _prune_preview_tracks() -> void:
+	# 空き段に初めて帯を置いたら、以後は通常の帯単位の下見として扱う。
+	if not _empty_hidden.is_empty():
+		var occupied := {}
+		for track: Dictionary in shot.get("tracks", []):
+			var layer := Layers.of(shot, track)
+			if _empty_hidden.has(layer):
+				var states := _preview_muted_ids if track.kind == "audio" else _preview_hidden_ids
+				states[track.id] = true
+				occupied[layer] = true
+		for layer in occupied:
+			_empty_hidden.erase(layer)
+		if not occupied.is_empty():
+			_canvas.set_preview_tracks(_preview_hidden_ids, _preview_muted_ids, _preview_solo_id)
 	if _movement_groups.is_empty() and _heading_flags.is_empty() and _anchor_locks.is_empty() and _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty():
 		return
 	var kinds := {}
@@ -4191,6 +4354,7 @@ func _refresh_track_preview() -> void:
 func _reset_track_preview() -> void:
 	if _preview_reset == null or _preview_reset.disabled:
 		return
+	_empty_hidden.clear()
 	_preview_hidden_ids.clear()
 	_preview_muted_ids.clear()
 	_preview_solo_id = ""
@@ -4396,6 +4560,7 @@ func _show_primary_key(ref: Array) -> void:
 	var index := KeyTools.track_index(shot, ref[0])
 	if index < 0:
 		return
+	_layer_cursor = -1
 	selected = index
 	channel = ref[1]
 	selected_key = KeyTools.key_index(_current(), channel, ref[2])
@@ -6098,6 +6263,7 @@ func _apply_text_paste(track: Dictionary, dialog: AcceptDialog, text: TextEdit, 
 		stretch.end = at
 	if needs_window:
 		Layers.shift_from(shot, layer, 1)
+		_shift_empty_preview(layer, 1)
 		var box := {"id": _id("message_window"), "kind": "message_window", "layer": layer, "start": first, "end": at,
 			"source": "", "properties": Cuts.Message.WINDOW_DEFAULTS.duplicate(), "keys": {}}
 		shot.tracks.append(box)

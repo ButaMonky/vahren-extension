@@ -118,14 +118,15 @@ func sync_target(explicit := false) -> void:
 	if not is_visible_in_tree():
 		return
 	var current: Dictionary = {} if board.shot.is_empty() else board._current()
-	if not explicit and follow and not current.is_empty():
+	if not explicit and follow and board._layer_cursor > 0:
+		target = board._layer_cursor
+	elif not explicit and follow and not current.is_empty():
 		target = Layers.of(board.shot, current)
 	_member = board._layer_member(target)
-	var tracks: Array = board.shot.get("tracks", [])
 	_title.text = "  ▣  " + Layers.title(board.shot, target)
-	_lock.disabled = _member < 0
+	_lock.disabled = board.shot.is_empty()
 	_lock.toggle_mode = true
-	_lock.set_pressed_no_signal(_member >= 0 and tracks[_member].get("locked", false))
+	_lock.set_pressed_no_signal(board._layer_is_locked(target))
 	_lock.queue_redraw()
 	for prop: String in _fields:
 		var slider: TrackBar = _fields[prop]
@@ -135,8 +136,7 @@ func sync_target(explicit := false) -> void:
 
 # 段全体の鍵を時間軸と同じ処理で変更する。
 func _toggle_lock() -> void:
-	if _member >= 0:
-		board._layer_action(_member, 3, target)
+	board._layer_action(_member, 3, target)
 
 
 # 実機の右クリックメニューと共通の配置メニューを並べる。

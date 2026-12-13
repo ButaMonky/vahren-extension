@@ -487,6 +487,11 @@ func _process(delta: float) -> void:
 					"burning": Audio.se("fire")
 			"sound":
 				Audio.se(String(ev["name"]))
+			"line":
+				# 台詞（#1805・#1818）：画面の下に顔の絵つきの窓を出し、声があれば鳴らす。
+				view.show_line(int(ev["unit"]), String(ev["text"]), String(ev.get("face", "")), int(ev.get("frames", 50)))
+				if not String(ev["voice"]).is_empty():
+					Audio.se(String(ev["voice"]))
 	sim.view_events.clear()
 	if _flash_in > 0.0:
 		_flash_in = maxf(0.0, _flash_in - delta)

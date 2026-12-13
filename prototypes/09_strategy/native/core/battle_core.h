@@ -731,8 +731,9 @@ struct Squad {
 // EV_ENDURE（合図 HA）：a=踏みとどまった人 b=使った状態の番号。
 // EV_SUMMON_DUE（召喚 SA）：a=使い手 cast_profile=技の型。deferred の召喚の溜めが終わった刻みに1回。
 // EV_CLASSIC_SOUND（#1776）：a=撃った人 value=原作式の技の部品の音の番号。部品が出た刻みに1回。
+// EV_CLASSIC_MSG（#1805）：a=撃った人 value=原作式の技の部品の台詞の番号。部品が出た刻みに1回。
 enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5, EV_BUFF = 6,
-	EV_CAST = 7, EV_ENDURE = 8, EV_SUMMON_DUE = 9, EV_CLASSIC_SOUND = 10 };
+	EV_CAST = 7, EV_ENDURE = 8, EV_SUMMON_DUE = 9, EV_CLASSIC_SOUND = 10, EV_CLASSIC_MSG = 11 };
 // 時間で切れない状態の expire_tick（合図 HA）。remove_effect では外れる。
 constexpr int EXPIRE_NEVER = 2147483647;
 constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾から出た設置技の命中。
