@@ -30,28 +30,38 @@ func _run() -> void:
 		_finish()
 		return
 	var id: String = editor.doc.data.battle_skills.keys().back()
+	_check(editor.doc.data.battle_skills[id].get("summon") == {"squad": "new", "vanish_with_caster": true, "seconds": 0,
+		"level": {"percent": 20}, "place": "caster", "side": "ally"}, "新しい召喚の技には★の召喚の設定が入る")
+	# 呼ぶ兵種は召喚の設定の一覧で選ぶ（段階 S7）：弓兵を足して、初めの兵種を外す。
+	var chosen := false
+	var pick := dialog.find_child("SkillSummonAddPick", true, false) as OptionButton
+	if pick != null:
+		for i in pick.item_count:
+			if pick.get_item_text(i) == "弓兵（archer）" and pick.get_item_metadata(i) == "archer":
+				pick.select(i)
+				chosen = _press(dialog, "＋ 足す")
+				break
+	await process_frame
+	await process_frame
+	var remove := dialog.find_child("SkillSummonItem0", true, false)
+	if chosen and remove != null:
+		(remove.find_child("SkillSummonItemRemove", true, false) as Button).pressed.emit()
+		await process_frame
+		await process_frame
+	_check(chosen and editor.doc.data.battle_skills[id].get("unit") == "archer", "作者に見える兵種名の弓兵を、安定したIDで選ぶ")
 	var title := dialog.find_child("SkillName", true, false) as LineEdit
-	var species := dialog.find_child("SkillSummonUnit", true, false) as OptionButton
 	var reach := dialog.find_child("SkillReach", true, false) as SpinBox
 	var count := dialog.find_child("SkillSummonCount", true, false) as SpinBox
 	var alive_cap := dialog.find_child("SkillSummonAliveCap", true, false) as SpinBox
 	var windup := dialog.find_child("SkillWindup", true, false) as SpinBox
 	var seek := dialog.find_child("SkillPreviewTime", true, false) as HSlider
 	var preview := dialog.find_child("SkillPreview", true, false) as Control
-	if not _check(title != null and species != null and reach != null and count != null and alive_cap != null
-			and windup != null and seek != null and preview != null, "兵種の選択、召喚数、生存上限、射程、溜めと下見がある"):
+	if not _check(title != null and reach != null and count != null and alive_cap != null
+			and windup != null and seek != null and preview != null, "兵種の一覧、召喚数、生存上限、射程、溜めと下見がある"):
 		_finish()
 		return
 	title.text = TITLE
 	title.text_changed.emit(title.text)
-	var chosen := false
-	for i in species.item_count:
-		if species.get_item_text(i) == "弓兵" and species.get_item_metadata(i) == "archer":
-			species.select(i)
-			species.item_selected.emit(i)
-			chosen = true
-			break
-	_check(chosen, "作者に見える兵種名の弓兵を、安定したIDで選ぶ")
 	reach.value = 8.5
 	alive_cap.value = 3
 	count.value = 2
