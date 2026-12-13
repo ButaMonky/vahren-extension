@@ -1,0 +1,285 @@
+# #1563 O3・O4・O9：プレビューで物をつかむ操作と表示を AviUtl2 2.1.21a に合わせたことを、
+# エディターに本当の入力イベントを送って確かめる（xvfb-run で動かす）。
+#   O3：本体ドラッグ＝移動、頂点＝拡大、本体 Alt＝拡大、頂点 Alt＝Z軸回転、本体 Ctrl＋Alt＝中心座標、
+#       回転アンカー＝X/Y軸回転（Alt で Z軸回転）、Alt＋ダブルクリック＝正面、Shift＝吸着。
+#   O4：移動軌跡の線と1フレームごとの点、開始・終了の印、中心点。
+#   O9：style.conf の色と大きさ。
+extends "res://tests/editor_cutscene_object_guide.gd"
+
+const Guide := preload("res://scripts/strategy/cutscene_object_guide.gd")
+const ACTOR := "actor"
+const STILL := "still"
+const WINDOW := "window"
+
+
+func _run() -> void:
+	if DisplayServer.get_name() == "headless":
+		push_error("実描画の環境で試験してください。")
+		quit(1)
+		return
+	root.mode = Window.MODE_WINDOWED
+	root.borderless = true
+	root.size = Vector2i(1920, 1080)
+	var folder := ProjectSettings.globalize_path("user://preview-anchors-%d" % Time.get_ticks_usec())
+	DirAccess.make_dir_recursive_absolute(folder)
+	_shot = _anchor_fixture(folder)
+	_work = Workbench.new()
+	root.add_child(_work)
+	_work.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_work.edit_shot(_shot)
+	_work._show_aux_bars(true)
+	_work.select_track(_index(ACTOR))
+	_work.seek(PLAYHEAD)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	_guide = _work.find_child("StoryObjectGuide", true, false) as Control
+	if not _check(_guide != null and _guide.visible and not _item(ACTOR).is_empty() and not _item(STILL).is_empty(),
+			"下見に操作枠が出る"):
+		await _finish()
+		return
+	_check(_guide.show_rotation and _guide.show_center and _guide.show_move_points
+		and not _guide.section_anchor_at_center, "回転アンカー・中心点・軌跡の点は既定で表示（system.conf の既定）")
+	_check(Guide.ANCHOR == Color("c0c0c0") and Guide.ANCHOR_SELECT == Color("c8c8c8")
+		and Guide.ANCHOR_HOVER == Color("ffffff80") and Guide.ANCHOR_EDGE == Color("00000080")
+		and Guide.ANCHOR_LINE == Color("ffffff80") and Guide.ANCHOR_IN == Color("a0ffa0")
+		and Guide.ANCHOR_OUT == Color("ffa0a0") and Guide.CENTER_GROUP == Color("60c060")
+		and Guide.HANDLE_X == Color("f05050") and Guide.HANDLE_Y == Color("208020")
+		and Guide.HANDLE_Z == Color("5050f0") and Guide.ANCHOR_POINT_SIZE == 8.0, "色と大きさは style.conf の値")
+	await _path_and_colors()
+	_guide.snap_enabled = false
+	_move_and_scale()
+	_rotate_z()
+	_center_move()
+	_tilt_and_front()
+	_shift_snap()
+	_window_anchors()
+	await _finish()
+
+
+func _anchor_fixture(folder: String) -> Dictionary:
+	var actor := _portrait(folder, ACTOR, Color.CORAL, Vector2(700, 800))
+	actor.properties.scale = 2.0
+	actor.keys = {"x": [[0.0, 600.0, "linear"], [2.0, 900.0, "linear"], [4.0, 1100.0, "linear"]],
+		"y": [[0.0, 800.0, "linear"], [4.0, 700.0, "linear"]]}
+	var still := _portrait(folder, STILL, Color.STEEL_BLUE, Vector2(1400, 620))
+	still.properties.scale = 2.0
+	var window := {"id": WINDOW, "kind": "message_window", "start": 0.0, "end": 4.0,
+		"properties": {"x": 300.0, "y": 860.0, "width": 400.0, "height": 120.0}}
+	return {"duration": 4.0, "tracks": [actor, still, window]}
+
+
+# O4・O9：軌跡の点の数と位置、開始・終了の印、中心点、アンカーの色を画素で確かめる。
+func _path_and_colors() -> void:
+	_click(_screen(_center(_item(ACTOR))))
+	var item := _item(ACTOR)
+	var world: Transform2D = item.world
+	var path: PackedVector2Array = item.get("path", PackedVector2Array())
+	_check(path.size() == 241, "4秒の帯の軌跡は1フレームごとに241点（%d）" % path.size())
+	if path.size() != 241:
+		return
+	_check(path[0].distance_to(world * Vector2(600, 800)) < 0.1
+		and path[-1].distance_to(world * Vector2(1100, 700)) < 0.1, "軌跡の始めと終わりは帯の開始・終了の位置")
+	_check(path[75].distance_to(item.pivot) < 0.1, "再生位置（1.25秒＝75フレーム目）の点は今の中心座標の点に重なる")
+	var sections: PackedVector2Array = item.get("path_sections", PackedVector2Array())
+	_check(sections.size() == 1 and sections[0].distance_to(world * Vector2(900, 750)) < 0.1,
+		"途中の中間点（2秒）にも区間の印がある")
+	_check(_item(STILL).get("path", PackedVector2Array()).is_empty(), "中間点の無い物には軌跡が無い")
+	var points: Dictionary = _guide.handle_points(ACTOR)
+	_check(points.center.distance_to(item.anchor) < 0.1, "立ち絵の中心点は足元（x・y の点）")
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	_check(_color_near(image, _screen(points.scale), Guide.ANCHOR, 0), "頂点のアンカーは Anchor の色")
+	_check(_color_near(image, _screen(path[0]), Guide.ANCHOR_IN, 0), "開始の印は AnchorIn の色")
+	_check(_color_near(image, _screen(path[-1]), Guide.ANCHOR_OUT, 0), "終了の印は AnchorOut の色")
+	_check(_color_near(image, _screen(points.center), Guide.ANCHOR, 0), "中心点は Anchor の色")
+	var radius := Guide.ANCHOR_POINT_SIZE
+	var turn: Vector2 = points.rotate
+	_check(_color_near(image, _screen(turn + Vector2(radius, radius) * 0.7071), Guide.HANDLE_Z, 1),
+		"回転アンカーの奥行きの輪は HandleZ")
+	_check(_color_near(image, _screen(turn + Vector2(radius, 0)), Guide.HANDLE_X, 1), "横に寝た輪は HandleX")
+	_check(_color_near(image, _screen(turn + Vector2(0, -radius)), Guide.HANDLE_Y, 1), "縦に立った輪は HandleY")
+	var dot := path[20]
+	_check(_color_near(image, _screen(dot), Guide.ANCHOR, 0), "軌跡の1フレームごとの点が出る")
+	_guide.show_move_points = false
+	_guide.queue_redraw()
+	await RenderingServer.frame_post_draw
+	image = root.get_texture().get_image()
+	_check(not _color_near(image, _screen(dot), Guide.ANCHOR, 0), "点の表示を切ると線だけになる")
+	_guide.show_move_points = true
+	_click(_screen(_center(_item(STILL))), true)
+	await RenderingServer.frame_post_draw
+	image = root.get_texture().get_image()
+	_check(_color_near(image, _screen(_guide.handle_points(STILL).center), Guide.CENTER_GROUP, 0),
+		"二つ選ぶと中心点は CenterGroup の色")
+	_click(_screen(_center(_item(STILL))))
+
+
+# 本体のドラッグで移動、頂点のドラッグと本体の Alt＋ドラッグで拡大（中心座標の点は動かない）。
+func _move_and_scale() -> void:
+	var at := _center(_item(STILL))
+	var origin := _position(STILL)
+	var count := _history()
+	_drag(at, at + _delta(Vector2(40, -25)), false, false)
+	_check(_position(STILL).distance_to(origin + Vector2(40, -25)) < 1.0 and _history() == count + 1,
+		"本体のドラッグで移動し、一度の編集になる")
+	_work.undo_edit()
+	var points: Dictionary = _guide.handle_points(STILL)
+	var vertex: Vector2 = points.scale
+	var pivot: Vector2 = points.center
+	count = _history()
+	_drag(vertex, pivot + (vertex - pivot) * 1.5, false, false)
+	_check(absf(float(_pose(STILL).scale) - 3.0) < 0.05 and _position(STILL).distance_to(origin) < 0.01
+		and _history() == count + 1, "頂点のアンカーで拡大率だけが変わる")
+	_work.undo_edit()
+	at = _center(_item(STILL))
+	count = _history()
+	_drag(at, pivot + (at - pivot) * 0.75, false, true)
+	_check(absf(float(_pose(STILL).scale) - 1.5) < 0.05 and _position(STILL).distance_to(origin) < 0.01
+		and _history() == count + 1 and _selected_id() == STILL, "本体の Alt＋ドラッグで拡大率を変える")
+	_work.undo_edit()
+
+
+# 頂点の Alt＋ドラッグで Z軸回転。回転アンカーの Alt＋ドラッグでも Z軸回転。
+func _rotate_z() -> void:
+	var points: Dictionary = _guide.handle_points(STILL)
+	var vertex: Vector2 = points.vertices[1]
+	var pivot: Vector2 = points.center
+	var origin := _position(STILL)
+	var count := _history()
+	_drag(vertex, pivot + (vertex - pivot).rotated(deg_to_rad(-40.0)), false, true)
+	_check(absf(float(_pose(STILL).rotation) + 40.0) < 0.5 and _position(STILL).distance_to(origin) < 0.01
+		and float(_pose(STILL).scale) == 2.0 and _history() == count + 1, "頂点の Alt＋ドラッグでZ軸回転だけが変わる")
+	_work.undo_edit()
+	count = _history()
+	_drag(pivot, pivot + Vector2(30, 0), false, true)
+	_check(absf(float(_pose(STILL).rotation) - 30.0 * Guide.TILT_DEGREES_PER_PIXEL) < 0.1
+		and float(_pose(STILL).rotation_x) == 0.0 and _history() == count + 1, "回転アンカーの Alt＋ドラッグは奥行きの軸（Z軸）")
+	_work.undo_edit()
+
+
+# 本体の Ctrl＋Alt＋ドラッグ：見た目がマウスに付いて動き、変わるのは中心X・中心Yだけ。
+func _center_move() -> void:
+	var at := _center(_item(STILL))
+	var before: PackedVector2Array = _item(STILL).quad.duplicate()
+	var origin := _position(STILL)
+	var count := _history()
+	var move := Vector2(36, 18)
+	_drag(at, at + move, false, true, true)
+	var pose := _pose(STILL)
+	var after: PackedVector2Array = _item(STILL).quad
+	var stage_move := _stage_transform().affine_inverse().basis_xform(move) / 2.0
+	_check(_position(STILL).distance_to(origin) < 0.01 and absf(float(pose.center_x) + stage_move.x) < 0.2
+		and absf(float(pose.center_y) + stage_move.y) < 0.2, "Ctrl＋Alt＋ドラッグで中心X・中心Yだけが変わる")
+	_check(after[0].distance_to(before[0] + move) < 1.0 and _history() == count + 1,
+		"中心をずらした分だけ絵がマウスに付いて動き、一度の編集になる")
+	_check(_guide.handle_points(STILL).center.distance_to(_item(STILL).anchor) < 0.1,
+		"中心点（回転の支点）は x・y の点のまま")
+	_work.undo_edit()
+
+
+# 回転アンカーのドラッグで X/Y軸回転、Alt＋ダブルクリックで正面に向ける。
+func _tilt_and_front() -> void:
+	var pivot: Vector2 = _guide.handle_points(STILL).rotate
+	var count := _history()
+	_drag(pivot, pivot + Vector2(40, 20), false, false)
+	var pose := _pose(STILL)
+	_check(absf(float(pose.rotation_y) - 40.0 * Guide.TILT_DEGREES_PER_PIXEL) < 0.1
+		and absf(float(pose.rotation_x) - 20.0 * Guide.TILT_DEGREES_PER_PIXEL) < 0.1
+		and float(pose.rotation) == 0.0 and _history() == count + 1,
+		"回転アンカーを横へ引くとY軸、縦へ引くとX軸で回る")
+	var vertex: Vector2 = _guide.handle_points(STILL).vertices[1]
+	_drag(vertex, pivot + (vertex - pivot).rotated(deg_to_rad(25.0)), false, true)
+	_check(float(_pose(STILL).rotation) != 0.0, "Z軸も回しておく")
+	count = _history()
+	var body := _center(_item(STILL))
+	_double_click(_screen(body), true)
+	pose = _pose(STILL)
+	_check(float(pose.rotation_x) == 0.0 and float(pose.rotation_y) == 0.0 and float(pose.rotation) == 0.0
+		and _history() == count + 1, "Alt＋ダブルクリックでX/Y/Z軸回転を0にして正面に向け、一度の編集になる")
+	_double_click(_screen(body), false)
+	_check(_history() == count + 1 and _selected_id() == STILL, "Alt の無いダブルクリックでは向きを変えない")
+	count = _history()
+	pivot = _guide.handle_points(STILL).rotate
+	_drag(pivot, pivot + Vector2(50, 0), true, false)
+	_check(absf(float(_pose(STILL).rotation_y) - 30.0) < 0.01 and _history() == count + 1,
+		"Shift を足すと回転アンカーも15度刻みに吸着する")
+	_work.undo_edit()
+	_work.undo_edit()
+	_work.undo_edit()
+	_work.undo_edit()
+
+
+# Shift＋ドラッグで吸着する。吸着の設定を切っていても Shift の間は吸着する。
+func _shift_snap() -> void:
+	var stage: Rect2 = _guide.get("_stage")
+	var right: float = _item(STILL).quad[1].x
+	var at := _center(_item(STILL))
+	var shift := stage.end.x - right - 3.0
+	_drag(at, at + Vector2(shift, 0), false, false)
+	_check(absf(_item(STILL).quad[1].x - (stage.end.x - 3.0)) < 0.5, "吸着を切った本体のドラッグは端へ寄せない")
+	_work.undo_edit()
+	at = _center(_item(STILL))
+	_drag(at, at + Vector2(shift, 0), true, false)
+	_check(absf(_item(STILL).quad[1].x - stage.end.x) < 0.5, "Shift＋ドラッグで画面の端へ吸着する")
+	_work.undo_edit()
+
+
+# 窓にも標準描画の拡大・回転のアンカーが出て、回した枠が描いた窓に合う。
+func _window_anchors() -> void:
+	var box := _item(WINDOW)
+	_click(_screen(_center(box)))
+	var points: Dictionary = _guide.handle_points(WINDOW)
+	if not _check(points.has("rotate") and points.has("scale") and _selected_id() == WINDOW
+			and points.center.distance_to(_center(box)) < 0.1, "窓の中心点は枠の中央で、拡大と回転のアンカーがある"):
+		return
+	var count := _history()
+	var vertex: Vector2 = points.vertices[2]
+	var pivot: Vector2 = points.center
+	_drag(vertex, pivot + (vertex - pivot).rotated(deg_to_rad(20.0)), false, true)
+	var rotation := float(_window_pose().get("rotation", 0.0))
+	var quad: PackedVector2Array = _item(WINDOW).quad
+	_check(absf(rotation - 20.0) < 0.5 and _history() == count + 1, "窓も頂点の Alt＋ドラッグでZ軸回転する")
+	_check(quad[2].distance_to(pivot + (vertex - pivot).rotated(deg_to_rad(rotation))) < 1.0,
+		"回した窓の枠と頂点のアンカーが描いた向きに合う")
+	_work.undo_edit()
+
+
+func _window_pose() -> Dictionary:
+	for frame: Dictionary in Cuts.sample(_shot, PLAYHEAD).message_windows:
+		if frame.id == WINDOW:
+			return frame.pose
+	return {}
+
+
+func _double_click(point: Vector2, alt: bool) -> void:
+	for double in [false, true]:
+		for down in [true, false]:
+			var event := InputEventMouseButton.new()
+			event.position = point
+			event.global_position = point
+			event.button_index = MOUSE_BUTTON_LEFT
+			event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+			event.pressed = down
+			event.double_click = double and down
+			event.alt_pressed = alt
+			root.push_input(event, true)
+
+
+func _color_near(image: Image, point: Vector2, color: Color, reach: int) -> bool:
+	var center := Vector2i(point.floor())
+	for dy in range(-reach, reach + 1):
+		for dx in range(-reach, reach + 1):
+			var pixel := center + Vector2i(dx, dy)
+			if not Rect2i(Vector2i.ZERO, image.get_size()).has_point(pixel):
+				continue
+			var found := image.get_pixelv(pixel)
+			if absf(found.r - color.r) < 0.02 and absf(found.g - color.g) < 0.02 and absf(found.b - color.b) < 0.02:
+				return true
+	return false
+
+
+func _finish() -> void:
+	_work.queue_free()
+	await process_frame
+	print("プレビューのアンカー（O3・O4・O9）：成功 %d、失敗 %d" % [_passed, _failed])
+	quit(int(_failed > 0))

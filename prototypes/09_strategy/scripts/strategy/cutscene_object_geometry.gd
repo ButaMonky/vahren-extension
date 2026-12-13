@@ -39,8 +39,12 @@ static func items(canvas: Canvas, shot: Dictionary, lock_with_layer := true) -> 
 				if image == null:
 					continue
 				world *= canvas._background_camera(frame, camera)
-				art = _image(image, Rect2(Vector2.ZERO, image.get_size()), Rect2(xy, Canvas.FRAME * float(p.scale)))
-				art.quad = world * art.quad
+				var area := Rect2(xy, Canvas.FRAME * float(p.scale))
+				art = _image(image, Rect2(Vector2.ZERO, image.get_size()), area)
+				# 描くときと同じく、標準描画の行列と絵の中心でのZ軸回転を通す。
+				var turn := Transform2D(deg_to_rad(float(p.get("rotation", 0.0))), area.get_center()) \
+					* Transform2D(0.0, -area.get_center())
+				art.quad = world * Cuts.draw_transform(p) * turn * art.quad
 			"portrait", Cuts.FRAME_CLIP:
 				world *= camera
 				art = _portrait(canvas, frame)
@@ -51,26 +55,104 @@ static func items(canvas: Canvas, shot: Dictionary, lock_with_layer := true) -> 
 				var window_box := Rect2(xy, Vector2(float(p.width), float(p.height)))
 				if not window_box.has_area():
 					continue
-				art.quad = view * _corners(window_box)
+				art.quad = view * Canvas._group_matrix(frame) * _corners(window_box)
 			"text":
 				var box := _text_bounds(canvas, frame)
 				if not box.has_area():
 					continue
-				art.quad = view * _corners(box)
+				art.quad = view * Canvas._group_matrix(frame) * _corners(box)
 			_:
 				continue
 		art.id = band.id
+		art.kind = band.kind
 		art.position = xy
 		art.world = world
 		art.anchor = world * xy
-		# 操作枠のつまみは今までどおり。標準描画で足した拡大率・回転（テキスト・窓・背景）はまだ枠に出さない。
-		var own: Dictionary = Cuts.CHANNELS.get(band.kind, {})
-		if own.has("scale"):
-			art.scale = float(p.scale)
-		if own.has("rotation") or (band.kind == "background" and float(p.get("rotation", 0.0)) != 0.0):
-			art.rotation = float(p.rotation)
+		_standard(art, band.kind, p)
 		result.append(art)
 	return result
+
+
+# 標準描画の値と、アンカー操作に使う点と向きを足す（AviUtl2 のプレビュー編集）。
+# pivot：中心座標の点（拡大・回転の支点、中心点と回転アンカーの位置）。
+# local_basis：元の大きさの絵の1単位が画面でどちらへ何px進むか（中心座標の移動に使う）。
+# depth：Z による縮み。移動量を作品の距離へ直すときに割る。
+static func _standard(art: Dictionary, kind: String, p: Dictionary) -> void:
+	if kind not in Cuts.STANDARD_DRAW_KINDS:
+		return
+	for prop: String in Cuts.STANDARD_DRAW_DEFAULTS:
+		art[prop] = float(p.get(prop, Cuts.STANDARD_DRAW_DEFAULTS[prop]))
+	var world: Transform2D = art.world
+	var pivot := pivot_point(kind, p)
+	art.pivot = world * _depth_point(pivot, float(art.z))
+	art.depth = Cuts.STANDARD_DEPTH_FOCUS / maxf(1.0, Cuts.STANDARD_DEPTH_FOCUS + float(art.z))
+	var shape := p.duplicate()
+	for prop: String in ["center_x", "center_y", "center_z"]:
+		shape[prop] = 0.0
+	var tilt := Cuts.standard_matrix(Vector2.ZERO, shape)
+	art.local_basis = Transform2D(world.basis_xform(tilt.x), world.basis_xform(tilt.y), Vector2.ZERO)
+	# 背景の x / y は左上なので、絵の中心で拡大するには拡大率の差の半分だけ位置を戻す。
+	art.scale_shift = Canvas.FRAME * 0.5 if kind == "background" else Vector2.ZERO
+
+
+# 中心座標の点を作品の座標で返す（背景は絵の中心、窓は枠の中心、ほかは x / y）。
+static func pivot_point(kind: String, p: Dictionary) -> Vector2:
+	var point := Vector2(float(p.get("x", 0.0)), float(p.get("y", 0.0)))
+	if kind == "background":
+		point += Canvas.FRAME * float(p.get("scale", 1.0)) * 0.5
+	elif kind == "message_window":
+		point += Vector2(float(p.get("width", 0.0)), float(p.get("height", 0.0))) * 0.5
+	return point
+
+
+static func _depth_point(point: Vector2, z: float) -> Vector2:
+	return Cuts.standard_matrix(point, {"z": z}) * Vector2.ZERO
+
+
+# 選んだ物の、X・Y が中間点で動く区間の道筋（AviUtl2 の移動軌跡）。
+# 1フレームごとの中心座標の点を、今のカメラと舞台の向きで画面へ写す。
+# 中間点の無い物や、X・Y が動かない物は空を返す。
+static func move_path(shot: Dictionary, item: Dictionary, fps := 60.0, limit := 1200) -> Dictionary:
+	var track: Dictionary = {}
+	for row: Dictionary in shot.get("tracks", []):
+		if row.get("id") == item.get("id"):
+			track = row
+			break
+	if track.is_empty() or not item.has("world"):
+		return {}
+	var keys: Dictionary = track.get("keys", {})
+	var times := {}
+	for prop: String in ["x", "y"]:
+		for key: Array in keys.get(prop, []):
+			times[float(key[0])] = true
+	if times.size() < 2:
+		return {}
+	var origin := Cuts.key_origin(track)
+	var start := float(track.get("start", 0.0))
+	var end := maxf(start, float(track.get("end", start)))
+	var steps := maxi(1, ceili((end - start) * fps))
+	var stride := maxi(1, ceili(float(steps) / float(limit)))
+	var world: Transform2D = item.world
+	var kind := String(track.get("kind", ""))
+	var points := PackedVector2Array()
+	for step in range(0, steps + stride, stride):
+		var at := minf(end, start + float(mini(step, steps)) / fps)
+		points.append(world * _path_point(track, kind, at - origin))
+		if step >= steps:
+			break
+	var sections := PackedVector2Array()
+	var ordered: Array = times.keys()
+	ordered.sort()
+	for at: float in ordered:
+		var when := origin + at
+		if when > start and when < end:
+			sections.append(world * _path_point(track, kind, at))
+	return {"path": points, "path_start": points[0], "path_end": points[-1], "path_sections": sections}
+
+
+static func _path_point(track: Dictionary, kind: String, key_time: float) -> Vector2:
+	var pose := Cuts._track_pose(track, key_time)
+	return _depth_point(pivot_point(kind, pose), float(pose.get("z", 0.0)))
 
 
 static func _corners(rect: Rect2) -> PackedVector2Array:

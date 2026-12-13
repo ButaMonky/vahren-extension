@@ -9588,6 +9588,10 @@ func _sync_object_guide(track: Dictionary) -> void:
 		primary = _preview_only_primary
 	elif _anchor_locks.has(primary) or (primary.is_empty() and not _preview_only_ids.is_empty()):
 		primary = ids[-1] if not ids.is_empty() else ""
+	# 選んだ物だけ、中間点で動く X・Y の道筋（移動軌跡）を足す。
+	for item in items:
+		if ids.has(item.id):
+			item.merge(ObjectGeometry.move_path(shot, item, Units.FPS))
 	_object_guide.present(items, ids, primary, Rect2(view.origin, Canvas.FRAME * view.x.x))
 	_object_guide.show()
 
