@@ -2161,6 +2161,14 @@ func living_origin_unit(person: String) -> int:
 
 
 # ユニットの元の人材ID：本人はその人材、写しは元の人材、それ以外は ""。
+# 技 ID の表示名（情報の窓で使う）。原作式の技は名前、分からなければ ID のまま。
+func skill_display(skill_id: String) -> String:
+	var skill: Variant = _classic_skills.get(skill_id)
+	if skill is Dictionary and String(skill.get("name", "")) != "":
+		return String(skill.name)
+	return skill_id
+
+
 func unit_origin_id(unit: int) -> String:
 	if summons.origins.has(unit):
 		return String(summons.origins[unit])
