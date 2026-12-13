@@ -286,7 +286,9 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 		var panel: Control = _panels[id]
 		if hovered != panel and not panel.is_ancestor_of(hovered):
 			continue
-		if panel.has_method("open_context") and id != "markers":
+		if id == "color" and panel.has_method("open_context"):
+			panel.open_context(event.position)
+		elif panel.has_method("open_context") and id != "markers":
 			panel.open_context()
 		else:
 			open_menu(id)

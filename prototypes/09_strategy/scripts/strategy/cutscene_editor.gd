@@ -4759,6 +4759,9 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		elif Cuts.is_color_channel(prop) and value is String:
 			label.add_color_icon(_open_selected_color.bind(prop))
 			var color_row := ColorRow.new()
+			var menu := color_row.presets.get_popup()
+			color_row.presets.about_to_popup.connect(_prepare_color_presets.bind(menu, prop))
+			menu.index_pressed.connect(_use_color_preset.bind(menu, prop))
 			color_row.code_button.pressed.connect(_open_row_color.bind(prop, false, true))
 			color_row.dropper.pressed.connect(_open_row_color.bind(prop, true))
 			input = color_row
@@ -5024,6 +5027,25 @@ func _change_selected_color(prop: String, targets: Dictionary, value: Color, par
 	if changed:
 		_changed("選択した色をまとめて変更")
 	return true
+
+
+func _preset_target(prop: String) -> Array:
+	return [_current().get("id"), selected_key, time, _band_selection.duplicate(), _key_selection.duplicate(), _property_rows.get(prop, {}).get("input")]
+
+
+func _prepare_color_presets(menu: PopupMenu, prop: String) -> void:
+	menu.set_meta("target", _preset_target(prop))
+	_color_panel.palettes.fill_presets(menu)
+
+
+# 名前から選んだ色も、色見本と同じ時刻の編集先にだけ反映する。
+func _use_color_preset(index: int, menu: PopupMenu, prop: String) -> void:
+	if menu.get_meta("target", []) != _preset_target(prop):
+		return
+	var value: Color = menu.get_item_metadata(index)
+	_open_row_color(prop)
+	if is_instance_valid(_color_panel.source):
+		_color_panel.picker._apply(Color(value, _color_panel.source.color.a), false, "rgb", true)
 
 
 # 補間中の見本に対して基準値や別のキーを書き換えない。

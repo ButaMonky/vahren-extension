@@ -5,6 +5,7 @@ extends VBoxContainer
 const Dropper := preload("cutscene_eyedropper.gd")
 var dropper: Dropper.Icon
 var captures: Array[Dropper] = []
+const Palettes := preload("cutscene_color_palettes.gd")
 const CutscenePicker := preload("cutscene_color_picker.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 var board: Variant
@@ -13,6 +14,7 @@ var source: Variant
 var title := Label.new()
 var text_box: TextEdit
 var picker: CutscenePicker
+var palettes: Palettes
 var targets: MenuButton
 var _colors: Array[Dictionary] = []
 var _color_group := {}
@@ -61,6 +63,9 @@ func setup(editor: Control, id: String) -> void:
 			header.add_child(dropper)
 			header.move_child(dropper, 1)
 			dropper.pressed.connect(_sample_from_header)
+			palettes = Palettes.new()
+			header.add_child(palettes)
+			header.move_child(palettes, 1)
 			targets = MenuButton.new()
 			targets.name = &"StoryColorTargets"
 			targets.tooltip_text = "編集する色を選択"
@@ -77,6 +82,8 @@ func setup(editor: Control, id: String) -> void:
 			scroll.custom_minimum_size = Vector2(160, 75)
 			add_child(scroll)
 			picker = CutscenePicker.new()
+			picker.palettes = palettes
+			palettes.palette_changed.connect(picker.queue_redraw)
 			picker.size_flags_horizontal = SIZE_EXPAND_FILL
 			picker.color_changed.connect(_send_color)
 			scroll.add_child(picker)
@@ -342,7 +349,14 @@ func _send_curve(kind: String, handles: Array) -> void:
 
 
 # 実機と同じ位置にオプションと配置メニューを置く。
-func open_context() -> void:
+func open_context(point := Vector2.INF) -> void:
+	if panel_id == "color" and picker.is_visible_in_tree() and get_window().gui_get_hovered_control() == picker:
+		var local: Vector2 = point - picker.global_position
+		if picker.palette.has_point(local):
+			var cell := Vector2i((local - picker.palette.position) * 8 / picker.palette.size)
+			palettes.edit_cell(cell.y * 8 + cell.x, picker.color)
+			get_viewport().set_input_as_handled()
+			return
 	var menu := PopupMenu.new()
 	var options := PopupMenu.new()
 	match panel_id:
