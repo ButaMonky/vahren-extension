@@ -464,6 +464,9 @@ struct UnitType {
 	// 地形の番号ごとの移動の型の地形の値（原作 movetype の consti。無い番号は 5）。途中保存には入れない（準備で登録し直す）。
 	int classic_charge = -1;
 	std::vector<int> classic_consti;
+	// 押し合いの半径（マス、#1990、原作 radius_press・Unit +0x22C）。0 ＝ radius を使う（今までどおり）。
+	// 当たり・目標選びは radius のまま。途中保存には入れない（準備で登録し直す）。
+	float press_radius = 0;
 	TargetSpec target;                    // 対象選び（補助の技、#1792 からは範囲の当たりと回復も）。途中保存には入れない
 	// #1792：技に対象の指定（target の欄）がある。範囲の当たり（resolve_area_impact）と回復（resolve_ally_heals）は
 	// これが真のときだけ共通の対象選びを使い、偽なら今までの決め方のまま（照合値を変えない）。途中保存には入れない。
@@ -1276,6 +1279,7 @@ private:
 	void move_to(Unit &u, Vec2 goal, float mult);
 	void separate();
 	void push_pair(Unit &a, Unit &b);
+	float press_radius_of(const Unit &u) const;
 	void try_move(Unit &u, Vec2 p);
 	void apply_hazards();
 	bool hazard_hits(const Hazard &hz, const Unit &u, Vec2 *flow_dir = nullptr) const;

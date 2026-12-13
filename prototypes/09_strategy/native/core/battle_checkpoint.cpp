@@ -932,6 +932,8 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			// 突撃（#1929）も型の記録に入らないので、登録した今の値を残す。
 			candidate.types[i].classic_charge = types[i].classic_charge;
 			candidate.types[i].classic_consti = types[i].classic_consti;
+			// 押し合いの半径（#1990）も型の記録に入らないので、登録した今の値を残す。
+			candidate.types[i].press_radius = types[i].press_radius;
 			// 技を使った（合図 HA）も型の記録に入らないので、登録した今の値を残す。
 			candidate.types[i].notify_cast = types[i].notify_cast;
 			// 召喚の溜めの後に知らせだけ出す（召喚 SA の deferred）も型の記録に入らないので、登録した今の値を残す
