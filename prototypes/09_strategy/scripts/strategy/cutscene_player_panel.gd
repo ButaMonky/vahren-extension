@@ -6,7 +6,10 @@ const Transport := preload("cutscene_transport_style.gd")
 const SIZES := preload("cutscene_main_menu.gd").PREVIEW_SIZES
 const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 var board: Variant
+var header := preload("cutscene_player_header.gd").new()
+var meter := Control.new()
 var title := Label.new()
+var stage := preload("cutscene_preview_stage.gd").new()
 var surface := Canvas.new()
 var clock := Label.new()
 var scrub := HSlider.new()
@@ -23,17 +26,20 @@ var _document := {}
 func setup(editor: Control) -> void:
 	board = editor
 	add_theme_constant_override("separation", 0)
-	var header := HBoxContainer.new()
-	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	title.clip_text = true
-	title.add_theme_font_size_override("font_size", 12)
-	title.size_flags_horizontal = SIZE_EXPAND_FILL
-	header.add_child(title)
-	_button(header, "×", _close)
+	header.setup(title, _close)
 	add_child(header)
-	surface.custom_minimum_size = Vector2(138, 54)
-	surface.size_flags_vertical = SIZE_EXPAND_FILL
-	add_child(surface)
+	var picture := HBoxContainer.new()
+	picture.add_theme_constant_override("separation", 0)
+	picture.size_flags_vertical = SIZE_EXPAND_FILL
+	add_child(picture)
+	surface.editor_backdrop = true
+	stage.custom_minimum_size = Vector2(138, 54)
+	stage.size_flags_horizontal = SIZE_EXPAND_FILL
+	stage.mount(surface)
+	stage.grid.hide()
+	picture.add_child(stage)
+	picture.add_child(meter)
+	board._status.attach_player_meter(meter)
 	add_child(controls)
 	controls.draw.connect(_draw_controls)
 	controls.add_theme_constant_override("separation", 6)
@@ -77,19 +83,6 @@ func _draw_controls() -> void:
 	controls.draw_rect(Rect2(Vector2.ZERO, controls.size), Color("202020"))
 
 
-# 未接続のボタンは無効にして区別する。
-func _button(row: Control, label: String, action: Callable) -> Button:
-	var button := Button.new()
-	button.text = label
-	button.add_theme_font_size_override("font_size", 12)
-	button.custom_minimum_size.x = 25
-	button.disabled = not action.is_valid()
-	if not button.disabled:
-		button.pressed.connect(action)
-	row.add_child(button)
-	return button
-
-
 # 同じシーンの再生位置に連動する。閉じている間は描画しない。
 func sync_frame(timing := {}) -> void:
 	if not is_visible_in_tree() or board.shot.is_empty():
@@ -99,7 +92,7 @@ func sync_frame(timing := {}) -> void:
 			_document = {}
 		return
 	var caption: String = board._scene_title()
-	title.text = " ▣  " + caption
+	title.text = caption
 	board._panel_layout.set_window_title("player", caption)
 	var changed := not is_same(_document, board.shot)
 	if changed:
@@ -200,7 +193,10 @@ func open_context() -> void:
 	else:
 		menu.add_check_item("同じシーンのフレーム移動に連動", 10)
 		menu.set_item_checked(0, follow)
-		_disabled(menu, ["参照シーンのフレーム移動に連動", "音量レベルメーターの表示(シーン再生)", "フレーム移動時に音声を再生(シーン再生)"])
+		_disabled(menu, ["参照シーンのフレーム移動に連動"])
+		menu.add_check_item("音量レベルメーターの表示(シーン再生)", 11)
+		menu.set_item_checked(2, meter.visible)
+		_disabled(menu, ["フレーム移動時に音声を再生(シーン再生)"])
 		_speeds(menu)
 		menu.add_submenu_node_item("拡大表示", _zoom_menu())
 		board._panel_layout.append_menu(menu, "player")
@@ -227,6 +223,7 @@ func _open_zoom() -> void:
 
 func _set_zoom(percent: int) -> void:
 	surface.editor_percent = percent
+	stage.sync_clip()
 	surface._on_resize()
 
 
@@ -263,4 +260,5 @@ func _action(id: int) -> void:
 		2: _stop()
 		6: preload("cutscene_seek_dialog.gd").open(board, self)
 		10: follow = not follow
+		11: meter.visible = not meter.visible
 	sync_frame()
