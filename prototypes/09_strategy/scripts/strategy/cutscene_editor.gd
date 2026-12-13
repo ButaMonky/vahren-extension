@@ -409,6 +409,7 @@ class Timeline extends Control:
 	var _layer_snap := preload("cutscene_layer_snap.gd").new()
 	var _band_point := Vector2.ZERO
 	var _band_arrow := false
+	var _edge_move := {}
 	var _group_ids: Array = []
 	var _group_plan := {}
 	var _band_guide := PackedFloat64Array([0.0, 0.0])
@@ -789,6 +790,7 @@ class Timeline extends Control:
 		_band_press = point
 		_band_moved = false
 		_band_arrow = false
+		_edge_move = {}
 		_band_point = point
 		_group_ids = []
 		_group_plan = {}
@@ -822,8 +824,11 @@ class Timeline extends Control:
 		var anchor := last if _band_action == BandHit.RIGHT_EDGE else first
 		var radius := MARKER_SNAP_PX * _visible_duration() / _timeline_width()
 		_band_snap = MarkerSnap.nearest(workbench._markers(), edges, radius) if shift else _layer_snap.nearest(edges, radius)
+		# 端のShift移動では、目印がないときも通常の隣接帯への吸着を残す。
+		if shift and _band_action != BandHit.BODY and snap_objects and _band_snap.is_empty():
+			_band_snap = _layer_snap.nearest(edges, radius)
 		if _band_snap.is_empty():
-			return snappedf(anchor + delta, _step()) - anchor if shift else delta
+			return snappedf(anchor + delta, _step()) - anchor if shift and _band_action == BandHit.BODY else delta
 		if _band_snap.edge == 1:
 			anchor = last
 		return float(_band_snap.time) - anchor
@@ -866,6 +871,21 @@ class Timeline extends Control:
 				_band_layer = Layers.LAYER_MIN
 		else:
 			_band_layer = Layers.of(workbench.shot, track)
+		if shift and _band_moved and _band_action != BandHit.BODY:
+			_edge_move = preload("cutscene_edge_motion.gd").plan(workbench.shot, row, _band_action == BandHit.LEFT_EDGE, delta, FPS)
+			_edge_preview.clear()
+			_edge_guides = _edge_move.edges
+			_band_guide = _edge_guides[row]
+			for index: int in _edge_guides:
+				var preview: Dictionary = workbench.shot.tracks[index].duplicate()
+				preview.start = _edge_guides[index][0]
+				preview.end = _edge_guides[index][1]
+				KeyTools.shift_source_origins(preview, _edge_move.shift)
+				_edge_preview[index] = preview
+			if not is_equal_approx(_edge_move.shift, delta):
+				_band_snap = {}
+			queue_redraw()
+			return row
 		return _plan_band_delta(row, track, delta)
 
 
@@ -899,6 +919,7 @@ class Timeline extends Control:
 
 	# マウスとキーの両方に同じ衝突・隣接端・グループ制約を適用する。
 	func _plan_band_delta(row: int, track: Dictionary, delta: float) -> int:
+		_edge_move = {}
 		if not _group_ids.is_empty():
 			var step := _band_layer - Layers.of(workbench.shot, track)
 			_group_plan = KeyTools.group_drag_plan(workbench.shot, _group_ids, delta, step)
@@ -913,13 +934,13 @@ class Timeline extends Control:
 		for index: int in _edge_guides:
 			var preview: Dictionary = workbench.shot.tracks[index].duplicate()
 			var start: bool = plan.linked[index]
-			workbench._apply_track_edge(preview, "start" if start else "end", _edge_guides[index][0 if start else 1])
+			workbench._apply_timeline_edge(preview, "start" if start else "end", _edge_guides[index][0 if start else 1])
 			_edge_preview[index] = preview
 		_band_guide = plan.guide
 		if _edge_guides.is_empty() and _band_action != BandHit.BODY:
 			var preview := track.duplicate()
 			var start := _band_action == BandHit.LEFT_EDGE
-			workbench._apply_track_edge(preview, "start" if start else "end", _band_guide[0 if start else 1])
+			workbench._apply_timeline_edge(preview, "start" if start else "end", _band_guide[0 if start else 1])
 			_edge_preview[row] = preview
 		_band_shift = plan.shift
 		# 隣の帯やキーの制約で届かなければ吸着表示を残さない。
@@ -1268,7 +1289,10 @@ class Timeline extends Control:
 				var at: float = workbench.time if _band_arrow else time_at(event.position.x)
 				if snap_cursor and not _band_moved and not _band_arrow:
 					at = _cursor_time(event, true)
-				if row >= 0 and not _group_ids.is_empty():
+				if row >= 0 and not _edge_move.is_empty():
+					workbench._commit_group_drag(row, _edge_move.layers.keys(), _edge_move, at, FPS)
+					_edge_move = {}
+				elif row >= 0 and not _group_ids.is_empty():
 					workbench._commit_group_drag(row, _group_ids, _group_plan, at, FPS if _band_arrow else 0.0)
 				elif row >= 0:
 					workbench._commit_band_drag(row, _band_action, _band_guide, at, _band_layer, _band_shift, FPS if _band_arrow else 0.0)
@@ -7010,7 +7034,7 @@ func _aligned_minimum(track: Dictionary) -> float:
 
 
 # 同じ組でつかんだ側が揃った帯の共通可動域を求める。別の段の隣接帯も一巡で調べる。
-func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked: Dictionary) -> Dictionary:
+func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked: Dictionary, pin_points := false) -> Dictionary:
 	var edge := "start" if left else "end"
 	var anchor := float(track[edge])
 	var low := 0.0
@@ -7025,6 +7049,11 @@ func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked:
 		var start: bool = linked[index]
 		if member.has("split_group"):
 			splits[[member.split_group, start]] = true
+		if pin_points and member.has("midpoints"):
+			if start:
+				high = minf(high, BandPoints.limit(member, true, Timeline.FPS))
+			else:
+				low = maxf(low, BandPoints.limit(member, false, Timeline.FPS))
 		var minimum := _aligned_minimum(member)
 		# 例として1.2秒から1秒を引いた結果が0.2秒を下回る場合だけ内側へ補正する。
 		var first := float(member.start)
@@ -7072,8 +7101,11 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 		var left := action == Timeline.BandHit.LEFT_EDGE
 		var linked := SharedEdge.connected(shot, track, left, _timeline.move_adjacent)
 		if not linked.is_empty():
-			return _aligned_edge_plan(track, left, (first if left else last) + delta if is_nan(snap_time) else snap_time, linked)
+			return _aligned_edge_plan(track, left, (first if left else last) + delta if is_nan(snap_time) else snap_time, linked, true)
 	var limits := _track_timing_limits(track)
+	if action != Timeline.BandHit.BODY and track.has("midpoints"):
+		limits.start_max = minf(limits.start_max, BandPoints.limit(track, true, Timeline.FPS))
+		limits.end_min = maxf(limits.end_min, BandPoints.limit(track, false, Timeline.FPS))
 	# 同じ段のとなりの物にぶつかる所で止める。
 	var layer := Layers.of(shot, track)
 	for other: Dictionary in shot.tracks:
@@ -7107,7 +7139,7 @@ func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float, 
 # 離す直前の組と境界で再検査し、複数段を一度の取り消しで戻せるようにする。
 func _commit_aligned_edge(row: int, left: bool, position: float, at: float, linked: Dictionary) -> void:
 	var track: Dictionary = shot.tracks[row]
-	var plan := _aligned_edge_plan(track, left, position, linked)
+	var plan := _aligned_edge_plan(track, left, position, linked, true)
 	var edge := "start" if left else "end"
 	var value := float(plan.guide[0 if left else 1])
 	if plan.locked or absf(value - float(track[edge])) <= KeyTools.TIME_EPSILON:
@@ -7122,7 +7154,7 @@ func _commit_aligned_edge(row: int, left: bool, position: float, at: float, link
 	draft.tracks = shot.tracks.duplicate()
 	for index: int in plan.edges:
 		var changed: Dictionary = shot.tracks[index].duplicate()
-		_apply_track_edge(changed, "start" if linked[index] else "end", value)
+		_apply_timeline_edge(changed, "start" if linked[index] else "end", value)
 		draft.tracks[index] = changed
 	var problem := Cuts.validate(draft)
 	if not problem.is_empty():
@@ -7186,7 +7218,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		if not _check_clip_edge(track, edge, position):
 			return
 		select_track(row, not _timeline.select_group_on_click)
-		_apply_track_edge(track, edge, position)
+		_apply_timeline_edge(track, edge, position)
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
 	pause()
 	_rebuild()
@@ -7225,6 +7257,20 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps :
 	shot.tracks = move.shot.tracks
 	select_track(KeyTools.track_index(shot, track.id), not _timeline.select_group_on_click)
 	_changed("選択した帯をまとめて移動", before)
+
+
+const BandPoints := preload("cutscene_band_points.gd")
+
+
+# 通常の端ドラッグでは中間点の絶対時刻を保つ。予告と確定で共用する。
+func _apply_timeline_edge(track: Dictionary, edge: String, position: float) -> void:
+	var origin := Cuts.key_origin(track)
+	_apply_track_edge(track, edge, position)
+	if edge == "start" and track.has("midpoints"):
+		var offsets: Array = track.midpoints.duplicate()
+		for i in offsets.size():
+			offsets[i] = (origin + float(offsets[i])) - Cuts.key_origin(track)
+		track.midpoints = offsets
 
 
 # 端を縮めても曲線と素材の読み始めを数値欄と同じ規則で扱う。
