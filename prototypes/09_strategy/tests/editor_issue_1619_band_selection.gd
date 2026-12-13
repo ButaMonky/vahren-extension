@@ -143,6 +143,7 @@ func _layers() -> void:
 
 # 開いた段の項目を囲ってもキーが選ばれず、そのまま帯の組を移せる。
 func _expanded_move(original: Dictionary) -> void:
+	_board._show_aux_bars(true)
 	var expand := _point(1, 1.0)
 	expand.x = 10
 	_button(expand, true, false, false, false, MOUSE_BUTTON_RIGHT)

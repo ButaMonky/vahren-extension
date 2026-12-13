@@ -1320,9 +1320,8 @@ class Timeline extends Control:
 		if key == KEY_DELETE:
 			workbench._layer_menu_action(5, layer)
 			return
-		for track: Dictionary in workbench.shot.tracks:
-			if track.get("locked", false) and Layers.of(workbench.shot, track) == layer:
-				return
+		if workbench._layer_is_locked(layer):
+			return
 		_heading_key_used = false
 		workbench._rename_layer(layer)
 
@@ -3727,9 +3726,28 @@ func _allow_clip_edit(changes: Dictionary, removed: Array = [], added: Array = [
 
 
 # ロックで選択を外した直後だけ、同じ帯を使って解除できる。
+# 鍵が混在する段は施錠中として扱い、次の操作で段全体を解錠する。
+func _layer_member(layer: int) -> int:
+	var tracks: Array = shot.get("tracks", [])
+	var first := -1
+	for i in tracks.size():
+		if Layers.of(shot, tracks[i]) != layer:
+			continue
+		if tracks[i].get("locked", false):
+			return i
+		if first < 0:
+			first = i
+	return first
+
+
+func _layer_is_locked(layer: int) -> bool:
+	var member := _layer_member(layer)
+	return member >= 0 and shot.tracks[member].get("locked", false)
+
+
 func _layer_lock_target() -> int:
 	if not _current().is_empty():
-		return selected
+		return _layer_member(Layers.of(shot, _current()))
 	if _lock_origin.is_empty():
 		return -1
 	var index := KeyTools.track_index(shot, _lock_origin)
@@ -3789,48 +3807,7 @@ func _layer_action(index: int, button: int, layer := -1) -> void:
 func _open_layer_menu(index: int, layer := -1) -> void:
 	if layer < 1:
 		layer = Layers.of(shot, shot.tracks[index]) if index >= 0 else 1
-	var locked: bool = index >= 0 and shot.tracks[index].get("locked", false)
-	var popup := PopupMenu.new()
-	popup.name = &"StoryLayerMenu"
-	for label: String in ["段を1つ上へ", "段を1つ下へ", Terms.text("layer.to_back"), Terms.text("layer.to_front"), "段を挿入", "段を削除"]:
-		popup.add_item(label)
-	popup.set_item_tooltip(4, "この段の上に空の段を差し込みます。")
-	popup.set_item_tooltip(5, "この段の物を全部消し、下の段を詰めます。")
-	if locked:
-		for item in [0, 1, 2, 3, 5]:
-			popup.set_item_disabled(item, true)
-	# 音声を選んでいる段でも、同じ段の映像は表示を切り替えられる。
-	popup.add_item("レイヤー名を変更", 6)
-	popup.set_item_disabled(popup.item_count - 1, locked)
-	var visual := index
-	if index >= 0:
-		var track: Dictionary = shot.tracks[index]
-		var audio: bool = track.kind == "audio"
-		if audio:
-			visual = shot.tracks.find_custom(func(other: Dictionary) -> bool:
-				return other.kind != "audio" and Layers.of(shot, other) == layer)
-		var shown := visual >= 0 and not _preview_hidden_ids.has(shot.tracks[visual].id)
-		var checked := [_timeline._expanded.has(track.id), shown,
-			not _preview_muted_ids.has(track.id), locked, _preview_solo_id == track.id]
-		popup.add_separator()
-		for button in Timeline.ROW_BUTTONS.size():
-			if (button == 1 and visual < 0) or (button in [2, 4] and not audio):
-				continue
-			popup.add_check_item(Terms.text(Timeline.ROW_BUTTONS[button]), Timeline.ROW_ACTION_BASE + button)
-			popup.set_item_checked(popup.item_count - 1, checked[button])
-	popup.id_pressed.connect(func(action: int):
-		if action == 6 and not locked:
-			_rename_layer(layer)
-			return
-		if action >= Timeline.ROW_ACTION_BASE:
-			var button := action - Timeline.ROW_ACTION_BASE
-			if index >= 0 and button < Timeline.ROW_BUTTONS.size():
-				_layer_action(visual if button == 1 else index, button, layer if button in [1, 3] else -1)
-			return
-		if index >= 0 and not locked:
-			select_track(index)
-		_layer_menu_action(action, layer))
-	_panel_layout.append_menu(popup, "timeline")
+	var popup := preload("cutscene_layer_menu.gd").build(self, index, layer)
 	popup.popup_hide.connect(popup.queue_free)
 	_panel_layout.popup_at_panel(popup, "timeline")
 
