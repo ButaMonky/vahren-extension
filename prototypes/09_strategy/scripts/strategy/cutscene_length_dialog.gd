@@ -172,7 +172,8 @@ func _submit_objects() -> void:
 			for item: Dictionary in tracks:
 				tail = maxf(tail, item.end)
 			for marker: Dictionary in board._markers():
-				tail = maxf(tail, marker.time)
+				if marker.get("kind") != preload("cutscene_clock.gd").KIND_MEMO:
+					tail = maxf(tail, marker.time)
 			draft.duration = tail
 		var problem := Cuts.validate(draft)
 		if not problem.is_empty():

@@ -534,10 +534,10 @@ static func _marker_problem(markers: Variant, duration: float) -> String:
 		if not name is String or name.strip_edges().is_empty():
 			return "目印 %d に名前を指定してください。" % (index + 1)
 		var time: Variant = marker.get("time")
-		if not _num(time) or float(time) < 0.0 or float(time) > duration:
+		if not _num(time) or float(time) < 0.0 or (float(time) > duration and marker.get("kind") != "memo"):
 			return "目印「%s」の時刻は演出の開始から終了までの範囲で指定してください。" % name
 		match marker.get("kind", "label"):
-			"label":
+			"label", "memo":
 				pass
 			"stop":
 				var wait: Variant = marker.get("preview_wait", 1.0)
