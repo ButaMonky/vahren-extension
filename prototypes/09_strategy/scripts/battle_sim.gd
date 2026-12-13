@@ -44,6 +44,7 @@ const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
 const BattleRewind := preload("res://scripts/battle_rewind.gd")
 const BattleTimers := preload("res://scripts/battle_timers.gd")
 const BattleHooks := preload("res://scripts/battle_hooks.gd")
+const PersonQuery := preload("res://scripts/person_query.gd")
 # 合図の Lua（技の欄 hooks、#1539 段階 H1）を登録するチャンネルの始まり（hooks の n 行目は 512 + n）。
 #   命中 0〜191・戻る直前 256・印 257 に重ならない。
 const HOOK_LUA_CHANNEL := 512
@@ -199,6 +200,11 @@ var squad_team := PackedInt32Array()
 var squad_goal := PackedVector2Array()
 var squad_members: Array[PackedInt32Array] = []
 var _battle_person_slots := {}
+# 技の Lua の人材の写し（#1721 段階Q4）：stage._person_snapshot の行（無い・壊れているときは出撃枠の人材）と ID → 行。
+var _person_rows: Array = []
+var _person_snapshot_by_id := {}
+var _person_query_warned := {}
+var person_query_warnings: Array[String] = []   # 人材の写し・find_persons の警告（戦闘ごとに同じ文は1回だけ）
 # 補助の技と対象選び（#1383 成長⑤）。人材の番号＝この戦闘の人材IDを文字の順に並べた位置、目印＝地図の地点・区域の番号。
 var _target_person_numbers := {}
 var _target_points := {}
@@ -828,6 +834,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 			_objective_marks[mark] = mark_i
 	_battle_person_slots.clear()
 	var owners: Array = stage.get("_owners", [])
+	_setup_person_snapshot(stage, owners)
 	_reserves.clear()
 	_arrived_reserves.clear()
 	_reserve_growth.clear()
@@ -3228,6 +3235,9 @@ func _apply_status_requests(rows: Variant) -> void:
 # 命中時の Lua の読み取り（成長④ #1362）。経験値の値は成長が有効な戦闘だけ（無効なら nil）。
 #   経験値を持たないユニットは、召喚物なら一番上の本人を読む（建物は nil）。
 func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Variant:
+	match String(what):
+		"person_filter", "person_sort", "person_get", "person_warn", "person_units", "battle_time_left", "rand_index":
+			return _person_query_read(String(what), extra)
 	if not Growth.is_number(unit_value) or int(unit_value) < 0 or int(unit_value) >= n:
 		return null
 	var unit := int(unit_value)
@@ -3855,6 +3865,122 @@ func _script_select_units(caster: int, raw: Variant) -> Variant:
 	return Array(native.select_units(from, _native_target(target, "Lua の select_units")))
 
 
+# 技の Lua の人材の写しを用意する（#1721 段階Q4）。写しが無い・壊れているときは、この戦闘の出撃枠の人材だけで作る。
+func _setup_person_snapshot(stage: Dictionary, owners: Array) -> void:
+	_person_rows = []
+	_person_snapshot_by_id = {}
+	_person_query_warned = {}
+	person_query_warnings = []
+	var raw: Variant = stage.get("_person_snapshot")
+	var checked: Variant = PersonQuery.check_snapshot(raw) if raw != null else null
+	if checked is Array:
+		_person_rows = checked
+	else:
+		if checked is String:
+			_person_query_warn("人材の写しが正しくないので、出撃している人材だけで探します（%s）。" % checked)
+		var squads: Variant = stage.get("squads", [])
+		for i in (squads as Array).size() if squads is Array else 0:
+			var squad: Variant = squads[i]
+			if not squad is Dictionary:
+				continue
+			var id := _stage_person(owners, squad, i)
+			if id.is_empty() or _person_snapshot_by_id.has(id):
+				continue
+			var row := _sortie_person_row(id, squad)
+			_person_rows.append(row)
+			_person_snapshot_by_id[id] = row
+		return
+	for row: Dictionary in _person_rows:
+		_person_snapshot_by_id[String(row.id)] = row
+
+
+# 写しの無い戦闘の1人分：部隊から分かる欄だけ（勢力・拠点は分からないので ""）。
+static func _sortie_person_row(id: String, squad: Dictionary) -> Dictionary:
+	var troop := String(squad.get("_base_troop", ""))
+	var troops: Variant = squad.get("troops", [])
+	if troop.is_empty() and troops is Array and not troops.is_empty() and troops[0] is Dictionary:
+		troop = String(troops[0].get("type", ""))
+	var name: Variant = squad.get("name", "")
+	var level: Variant = squad.get("leader_level", 1)
+	return {"id": id, "name": name if name is String else "", "faction": "", "base": "",
+		"leader": String(squad.get("leader", "")), "troop": troop,
+		"level": int(level) if Growth.is_number(level) else 1, "alive": true}
+
+
+func _person_query_warn(message: String) -> void:
+	if not _person_query_warned.has(message):
+		_person_query_warned[message] = true
+		person_query_warnings.append(message)
+		push_warning(message)
+
+
+# 出撃枠の人材（出撃した本人と、まだ着いていない援軍）。生死を問わない。
+func _in_battle_persons() -> Dictionary:
+	var out := {}
+	for id: Variant in _battle_person_slots:
+		out[String(id)] = true
+	for id: Variant in _reserves:
+		out[String(id)] = true
+	return out
+
+
+# 写しの行。出撃していて成長のある戦闘なら、レベルを戦闘中の値にしてから返す。
+func _person_query_rows() -> Array:
+	if growth != null:
+		for id: Variant in _battle_person_slots:
+			var row: Variant = _person_snapshot_by_id.get(String(id))
+			var unit := _person_unit(String(id))
+			if row is Dictionary and unit >= 0 and growth.has(unit):
+				row["level"] = growth.level_of(unit)
+	return _person_rows
+
+
+# 技の Lua の人材・時間・乱数の読み取り（#1721 段階Q4）。ユニット番号を使わない。
+func _person_query_read(what: String, extra: Variant) -> Variant:
+	match what:
+		"person_filter":
+			if not extra is Dictionary:
+				return "find_persons には表 {...} を渡してください"
+			return PersonQuery.filter(_person_query_rows(), extra, {"in_battle": _in_battle_persons()})
+		"person_sort":
+			var ids: Variant = PersonQuery.as_list(extra.get("ids")) if extra is Dictionary else null
+			if ids == null or not extra.get("key") is String:
+				return "find_persons の sort の指定が正しくありません"
+			_person_query_rows()
+			return PersonQuery.sort_ids(ids, extra["key"], _person_snapshot_by_id)
+		"person_get":
+			var id: Variant = extra.get("id") if extra is Dictionary else null
+			var key: Variant = extra.get("key") if extra is Dictionary else null
+			if key != "state" and not PersonQuery.known_field(key):
+				return ["err", "person_get に知らない欄 %s があります" % str(key)]
+			if not id is String or not _person_snapshot_by_id.has(id):
+				return ["ok", null]
+			if key == "state":
+				return ["ok", battle_person_state(id)]
+			_person_query_rows()
+			return ["ok", PersonQuery.read(_person_snapshot_by_id[id], key, {"in_battle": _in_battle_persons()})]
+		"person_warn":
+			_person_query_warn(str(extra))
+			return null
+		"person_units":
+			var units: Array = []
+			if extra is String:
+				for squad: int in _battle_person_slots.get(extra, []):
+					if squad < squad_members.size() and not squad_members[squad].is_empty():
+						var unit: int = squad_members[squad][0]
+						if unit >= 0 and unit < alive.size() and alive[unit] != 0 and not units.has(unit):
+							units.append(unit)
+			units.sort()
+			return units
+		"battle_time_left":
+			return remaining_seconds() if time_limit_ticks() > 0 else null
+		"rand_index":
+			if not native.has_method(&"rng_index") or not Growth.is_number(extra) or int(extra) < 1:
+				return null
+			return int(native.rng_index(int(extra)))
+	return null
+
+
 # Lua の unit_*（刻みの外だけ）。倒れた人は nil（真偽は false）。
 func _unit_read(what: String, unit: int, extra: Variant) -> Variant:
 	var living := unit < alive.size() and alive[unit] != 0
@@ -3881,6 +4007,12 @@ func _unit_read(what: String, unit: int, extra: Variant) -> Variant:
 			return type_ids[utype[unit]] if utype[unit] >= 0 and utype[unit] < type_ids.size() else ""
 		"unit_pos":
 			return [pos[unit].x, pos[unit].y]
+		# 地点（マス）との距離（#1721 段階Q4）。extra は [x, y]。
+		"unit_distance_to":
+			var point: Variant = PersonQuery.as_list(extra)
+			if point == null or point.size() != 2 or not Growth.is_number(point[0]) or not Growth.is_number(point[1]):
+				return null
+			return pos[unit].distance_to(Vector2(float(point[0]), float(point[1])))
 		"unit_distance":
 			var other := int(extra) if Growth.is_number(extra) else -1
 			if other < 0 or other >= n or other >= alive.size() or alive[other] == 0:

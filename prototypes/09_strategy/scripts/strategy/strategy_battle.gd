@@ -4,6 +4,7 @@
 #   collect：戦い終わった戦闘の計算から、生き残りを戦略の形に直す
 extends RefCounted
 
+const PersonQuery := preload("res://scripts/person_query.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
@@ -116,6 +117,8 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 		stage["effect_defs"] = private_effects.duplicate(true)
 	if not skills.is_empty():
 		stage["_battle_transform_skills"] = skills.duplicate(true)
+	# 技の Lua の find_persons・person_get が読む全人材の写し（#1721 段階Q4。person_order の順）。
+	stage["_person_snapshot"] = PersonQuery.snapshot(core)
 	return stage
 
 
