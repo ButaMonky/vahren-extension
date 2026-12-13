@@ -49,6 +49,7 @@ const BattleUnitSkills := preload("res://scripts/battle_unit_skills.gd")
 const BattleHooks := preload("res://scripts/battle_hooks.gd")
 const PersonQuery := preload("res://scripts/person_query.gd")
 const BattleWeather := preload("res://scripts/battle_weather.gd")
+const MoveStyles := preload("res://scripts/move_styles.gd")
 # 合図の Lua（技の欄 hooks、#1539 段階 H1）を登録するチャンネルの始まり（hooks の n 行目は 512 + n）。
 #   命中 0〜191・戻る直前 256・印 257 に重ならない。
 const HOOK_LUA_CHANNEL := 512
@@ -97,6 +98,10 @@ var _vt_attr_index := {}
 # 原作式の技の Lua の fire（#1496）：「技ID#部品名」→ 登録した部品の番号、作品の技の一覧（skill_part で使う）。
 var _classic_ref_index := {}
 var _classic_skills := {}
+# 原作式の技の部品の番号（C++ の番号）→ 部品の元の欄（絵・色など）。画面（battle_view.gd）が弾の見た目を引く（#1689 の残り）。
+#   同じ技を2つ目の兵種が持ったときや、Lua の shot{...}・skill_part で足した部品も引けるよう、足すたびに書く。
+#   見た目だけに使い、計算・途中保存には入れない（途中保存から読んだ後は、技を登録し直す・Lua が撃ち直すと埋まる）。
+var classic_part_looks: Array = []
 var _classic_fire_warned := false
 var _classic_summons := false           # 原作式の召喚を持つ型がある（#1583。呼んだユニットの強さを入れる）
 # 原作式の技の効果音（#1776）：部品の sound（音の設定の ID）→ 番号。番号は戦闘ごとに出てきた順。
@@ -816,6 +821,7 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
 	target_warnings.clear()
 	_classic_ref_index.clear()
+	classic_part_looks = []
 	_classic_summons = false
 	_classic_sound_names.clear()
 	_classic_sound_numbers.clear()
@@ -959,6 +965,9 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	if stage.get("_growth_on", false) == true:
 		growth = BattleGrowth.new()
 		growth.setup(growth_rules)
+	# 動き方の型（#1813）：知らない名前は警告して ex で動かす。
+	for problem: String in MoveStyles.stage_problems(stage, unit_defs):
+		push_warning(problem)
 	var counts := {}
 	if not requested.is_empty():
 		for i in stage.squads.size():
@@ -984,11 +993,14 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		var leader_def: Dictionary = unit_defs.get(String(s.get("leader", "")), types[leader_types[squad_i]])
 		var growth_row := {"squad": s, "leader_def": leader_def, "troops": troop_growth, "rules": growth_rules, "person": person,
 			"base_troop": String(s.get("_base_troop", ""))}
+		# 動き方の型（#1813）：部隊の欄 > 隊長の兵種の欄 > 戦闘の欄 > "ex"。
+		var move_style := MoveStyles.resolve(s, leader_def, stage)
+		var keep_form := MoveStyles.keep_form(s, leader_def, stage)
 		if requested.has(person) and counts[person] == 1:
 			unit_skills.deploy_person(self, person, -1, _person_start_skill(person, s), _leader_passives(s))
 			_reserves[person] = {"slot": squad_i, "team": int(s.team), "leader": leader_types[squad_i],
 				"troops": troops, "facing": facing_vector, "form": int(s.get("formation", "") == "line"),
-				"hold": bool(s.get("hold", false))}
+				"hold": bool(s.get("hold", false)), "move_style": move_style, "keep_form": keep_form}
 			_reserve_growth[person] = growth_row
 			continue
 		var sid: int = native.add_squad(int(s.team), leader_types[squad_i], Vector2(float(s.x), float(s.y)), facing_vector)
@@ -998,6 +1010,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 			native.set_squad_formation(sid, 1)
 		if bool(s.get("hold", false)):
 			native.set_squad_hold(sid, true)
+		_set_move_style(sid, move_style, keep_form)
 		native.add_troops(sid, troops)
 		var level_value: Variant = s.get("leader_level", 1)
 		_squad_leader_levels[sid] = int(level_value) if Growth.is_number(level_value) else 1
@@ -1199,6 +1212,7 @@ func deploy_reserve(person: String, destination: Vector2) -> void:
 	var row: Dictionary = _reserves[person]
 	var squad: int = native.deploy_reserve(row.team, row.leader, destination, row.facing, row.troops, row.form, row.hold)
 	if squad >= 0:
+		_set_move_style(squad, int(row.get("move_style", 0)), bool(row.get("keep_form", false)))
 		_apply_squad_growth(squad, _reserve_growth.get(person, {}))
 		_register_growth(squad, _reserve_growth.get(person, {}))
 		_arrived_reserves[person] = squad
@@ -1207,6 +1221,12 @@ func deploy_reserve(person: String, destination: Vector2) -> void:
 		_pull()
 		_apply_passive_statuses(Array(native.get_squad_members(squad)))
 		unit_skills.grant_start(self, person, squad_members[squad][0] if squad < squad_members.size() and not squad_members[squad].is_empty() else -1)
+
+
+# 部隊の動き方の型（#1813）を C++ に渡す。ex で keep_form も無ければ何もしない（今の戦闘と同じ呼び出しのまま）。
+func _set_move_style(squad: int, style: int, keep_form: bool) -> void:
+	if (style != 0 or keep_form) and native.has_method("set_squad_move_style"):
+		native.set_squad_move_style(squad, style, keep_form)
 
 
 func pending_reserve(person: String) -> bool:
@@ -2977,6 +2997,10 @@ func _apply_fire_requests(rows: Variant, source: int, type_number: int) -> void:
 			part = int(made.fixed)
 		elif made.has("key"):
 			part = native.add_classic_lua_graph(made.key, made.parts, made.links)
+			if part >= 0:
+				var looks: Array = made.get("looks", [])
+				for k in looks.size():
+					_note_classic_look(part + k, looks[k])
 			if part < 0:
 				made["problem"] = "Lua で作った部品をこれ以上足せません（1戦闘 2048 個まで）。"
 			elif not (made.unknown as Array).is_empty():
@@ -2986,6 +3010,15 @@ func _apply_fire_requests(rows: Variant, source: int, type_number: int) -> void:
 			continue
 		native.fire_classic_part(part, source, int(row[3]), int(row[2]))
 		classic_enabled = true
+
+
+# 部品の番号 number の見た目の欄を覚える（classic_part_looks）。番号が飛んでも入るよう、足りない分は空で埋める。
+func _note_classic_look(number: int, fields: Variant) -> void:
+	if number < 0 or number > 65535 or not fields is Dictionary:
+		return
+	if classic_part_looks.size() <= number:
+		classic_part_looks.resize(number + 1)
+	classic_part_looks[number] = fields
 
 
 func _fire_warn(problem: String, type_number: int) -> void:
@@ -4649,7 +4682,9 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		var line_number := _classic_line_number(part.get("msg"))
 		if line_number >= 0:
 			native_fields["msg"] = line_number
-		numbers.append(native.add_classic_part(native_fields))
+		var number: int = native.add_classic_part(native_fields)
+		numbers.append(number)
+		_note_classic_look(number, part)
 	for link: Array in classic.get("next", []):
 		var targets := PackedInt32Array()
 		for to: int in link[2]:

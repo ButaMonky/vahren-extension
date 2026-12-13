@@ -223,6 +223,9 @@ struct BattleCheckpoint {
 			v.lunge_offset, v.lunge, v.interrupted)
 	CHECKPOINT_CAST_RECORD(AreaBurstState, v.start_tick, v.impact_tick, v.center, v.radius, v.pulse_index)
 	CHECKPOINT_RECORD(CastProfileCursor, v.profile, v.fields, v.terminals, v.chains)
+	// 動き方の型（#1813）。版35の欄（版を上げない。作者の方針 2026-12-13）。
+	CHECKPOINT_RECORD(UnitMoveState, v.chase, v.escape, v.woke, v.escape_to)
+	CHECKPOINT_RECORD(SquadMoveState, v.style, v.keep_form, v.target, v.delay, v.timer, v.form_timer, v.regroup)
 	template <class A, class T> static void record_unit(A &io, T &v) {
 		io(v.volley, v.strike, v.area_burst, v.summon_source, v.summon_alive,
 			v.summon_start, v.summon_due, v.id, v.team, v.type, v.squad, v.pos, v.facing, v.slot,
@@ -248,6 +251,8 @@ struct BattleCheckpoint {
 		if (io.version >= 35) io(v.classic_slide);
 		// 版35：原作式の召喚（#1583）。
 		if (io.version >= 35) io(v.classic_summon_level, v.classic_summons, v.classic_specials);
+		// 版35：動き方の状態（#1813）。
+		if (io.version >= 35) io(v.mv);
 		// 版35：gun_delay の残り（#1824）。
 		if (io.version >= 35) io(v.classic_gun_wait);
 	}
@@ -258,6 +263,8 @@ struct BattleCheckpoint {
 				v.facing, v.goal, v.order, v.target_squad, v.path, v.path_i, v.path_tick, v.manual, v.alive);
 		if (io.version >= 17) io(v.withdrawn);
 		if (io.version >= 18) io(v.follow_person, v.follow_target);
+		// 版35：動き方の型と状態（#1813）。
+		if (io.version >= 35) io(v.mv);
 	}
 	template <class A> static void record(A &io, const Squad &v) { record_squad(io, v); }
 	template <class A> static void record(A &io, Squad &v) { record_squad(io, v); }
@@ -577,6 +584,7 @@ struct BattleCheckpoint {
 			for (const ActiveEffect &effect : u.active) {
 				if (!index(effect.def, b.effect_defs.size())) return false;
 			}
+			if (u.mv.escape && !b.in_map(u.mv.escape_to)) return false;
 		}
 		for (const Squad &sq : b.squads) {
 			if (sq.id != &sq - b.squads.data() || !index(sq.team, 3) || !index(sq.leader, nu)
@@ -584,6 +592,8 @@ struct BattleCheckpoint {
 					|| sq.path_i < 0 || static_cast<size_t>(sq.path_i) > sq.path.size()) return false;
 			if (!optional_index(sq.follow_person, nu) || !optional_index(sq.follow_target, nu)
 					|| (sq.follow_person < 0) != (sq.follow_target < 0)) return false;
+			if (!index(sq.mv.style, MOVE_STYLE_COUNT) || !optional_index(sq.mv.target, nu) || sq.mv.delay < -1
+					|| sq.mv.timer < -1 || sq.mv.form_timer < -1) return false;
 			if (sq.follow_person >= 0) {
 				const Squad &target = b.squads[b.units[sq.follow_target].squad];
 				if (sq.members.empty() || sq.members.front() != sq.follow_person
@@ -811,6 +821,12 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	// 作者の方針（2026-12-13）：完成前は版を上げず、古い途中保存は読めなくてよい。原作式の技の欄を足すときは、
 	// 版35の分岐の中に足すだけにする（版を上げない。互換は公開前に一度だけ固める）。
 	if (!classic_book.parts.empty()) writer.version = 35;
+	// 動き方の型（#1813）を ex 以外にした部隊・keep_form の部隊がある戦闘も版35で保存し、型と状態を書く
+	// （ex だけの戦闘は従来の版のまま）。
+	if (std::any_of(squads.begin(), squads.end(),
+			[](const Squad &sq) { return sq.mv.style != MOVE_STYLE_EX || sq.mv.keep_form; })) {
+		writer.version = 35;
+	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
@@ -863,6 +879,8 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].friendly_fire = types[i].friendly_fire;
 			// 新方式の能力・技の欄も型の記録に入らないので、登録した今の値を残す。
 			candidate.types[i].vt = types[i].vt;
+			// 動き方の欄（#1813）も型の記録に入らないので、登録した今の値を残す。
+			candidate.types[i].move_tuning = types[i].move_tuning;
 			// 原作式の技の番号と距離も型の記録に入らないので、登録した今の値を残す（#1493）。
 			candidate.types[i].classic_skill = types[i].classic_skill;
 			candidate.types[i].classic_range_min = types[i].classic_range_min;
@@ -885,6 +903,7 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 		candidate.classic_book = classic_book;
 		candidate.classic_book.parts.resize(classic_fixed_parts());
 		candidate.rules.vt = rules.vt;
+		candidate.move_params = move_params;   // 動き方の型の調整値（#1813）も途中保存に入らない
 		candidate.target_marks = target_marks;
 	}
 	// 版30以前の新方式の途中保存には魔力が無いので、型の最大で埋める（旧方式の戦闘では使わない値）。

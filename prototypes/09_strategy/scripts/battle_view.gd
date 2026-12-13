@@ -379,8 +379,11 @@ class ClassicShotLayer extends Node2D:
 	func style_of(part: int) -> Dictionary:
 		if _styles.has(part):
 			return _styles[part]
-		_styles[part] = ClassicLooks.style(_part_fields(part))
-		return _styles[part]
+		var fields := _part_fields(part)
+		var look := ClassicLooks.style(fields)
+		if not fields.is_empty():
+			_styles[part] = look   # 欄が分かったものだけ覚える（途中保存の後など、あとで分かる番号を光の線のまま固めない）
+		return look
 
 	func _part_fields(part: int) -> Dictionary:
 		var direct: Variant = view.sim.get("classic_part_looks")   # 番号 → 欄の表があれば使う（無ければ下の引き方）

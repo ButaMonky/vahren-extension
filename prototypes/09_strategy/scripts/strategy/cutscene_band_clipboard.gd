@@ -53,14 +53,31 @@ static func paste(shot: Dictionary, bands: Array[Dictionary], at: float, same_sc
 	for track: Dictionary in copies:
 		first = minf(first, track.start)
 		ids[track.id] = true
-	# クリッピングの土台と子は描画順でも連続させる。既存の列には割り込ませない。
-	if copies.any(func(t: Dictionary) -> bool: return t.has("clip_base") and names.values().has(t.clip_base)):
-		var offset := Layers.max_layer(model) + 1 - int(copies[0].layer)
-		for copy: Dictionary in copies:
-			copy.layer += offset
-			if not Layers.valid_value(copy.layer):
-				return {"problem": "クリッピングをまとめて貼れる空き段がありません。"}
-	model.tracks.append_array(copies)
+	var arranged: Array = model.tracks + copies
+	var child_layers := {}
+	var copied_names := names.values()
+	for copy: Dictionary in copies:
+		if copy.has("clip_base") and copied_names.has(copy.clip_base):
+			child_layers[copy.layer] = true
+	if not child_layers.is_empty() and not Cuts.clipping_problem({"tracks": arranged}).is_empty():
+		# 段内の描画順だけを変える。子の段の既存帯はコピーの後へ回し、
+		# 実際の時刻の衝突は通常の一括移動に任せる。
+		var earlier := []
+		var later := []
+		for track: Dictionary in model.tracks:
+			if child_layers.has(track.layer):
+				later.append(track)
+			else:
+				earlier.append(track)
+		arranged = earlier + copies + later
+		if not Cuts.clipping_problem({"tracks": arranged}).is_empty():
+			var offset := Layers.max_layer(model) + 1 - int(copies[0].layer)
+			for copy: Dictionary in copies:
+				copy.layer += offset
+				if not Layers.valid_value(copy.layer):
+					return {"problem": "クリッピングをまとめて貼れる空き段がありません。"}
+			arranged = model.tracks + copies
+	model.tracks = arranged
 	var plan := Tools.group_drag_plan(model, ids.keys(), at - first, 0)
 	if not plan.problem.is_empty():
 		return plan

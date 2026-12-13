@@ -198,6 +198,20 @@ static func split_track(shot: Dictionary, index: int, at: float, new_id: String)
 		return {"shot": {}, "problem": "粒子連鎖で使う帯は、連鎖の設定を外してから分割してください。"}
 	if bone_emitter_uses(shot, original.id):
 		return {"shot": {}, "problem": "粒子の発生に使う立ち絵は、粒子帯で骨の指定を外してから分割してください。"}
+	var halves := split_parts(original, at, new_id)
+	var left := halves[0]
+	var right := halves[1]
+	var output := shot.duplicate()
+	var arranged := tracks.duplicate()
+	arranged[index] = left
+	arranged.insert(index + 1, right)
+	output.tracks = arranged
+	problem = validate(output)
+	return {"shot": output if problem.is_empty() else {}, "problem": problem}
+
+
+# 単独分割と範囲切り取りで素材時刻と曲線を共用。呼び出し側が分割位置と完成した場面を検査する。
+static func split_parts(original: Dictionary, at: float, new_id: String) -> Array[Dictionary]:
 	var left := original.duplicate(true)
 	var right := original.duplicate(true)
 	var origin := key_origin(original)
@@ -216,13 +230,7 @@ static func split_track(shot: Dictionary, index: int, at: float, new_id: String)
 		right.source_in = _media_time(original, at)
 		var clock: Array = original.get("source_clock", [float(original.start), float(original.get("source_in", 0.0))])
 		right.source_clock = clock.duplicate(true)
-	var output := shot.duplicate()
-	var arranged := tracks.duplicate()
-	arranged[index] = left
-	arranged.insert(index + 1, right)
-	output.tracks = arranged
-	problem = validate(output)
-	return {"shot": output if problem.is_empty() else {}, "problem": problem}
+	return [left, right]
 
 
 # 埋め込んだ演出も含めて同じ形式で検査する。

@@ -59,6 +59,11 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_origin", "unit", "origin"), &BattleNative::set_unit_origin);
 	ClassDB::bind_method(D_METHOD("set_squad_leash", "squad", "unit", "radius"), &BattleNative::set_squad_leash);
 	ClassDB::bind_method(D_METHOD("set_squad_cpu_always", "squad", "on"), &BattleNative::set_squad_cpu_always);
+	// 動き方の型（#1813）
+	ClassDB::bind_method(D_METHOD("set_squad_move_style", "squad", "style", "keep_form"), &BattleNative::set_squad_move_style);
+	ClassDB::bind_method(D_METHOD("get_squad_move_style", "squad"), &BattleNative::get_squad_move_style);
+	ClassDB::bind_method(D_METHOD("get_unit_move_state", "unit"), &BattleNative::get_unit_move_state);
+	ClassDB::bind_method(D_METHOD("move_style_count"), &BattleNative::move_style_count);
 	ClassDB::bind_method(D_METHOD("rng_index", "count"), &BattleNative::rng_index);
 	ClassDB::bind_method(D_METHOD("remove_effect", "unit", "def"), &BattleNative::remove_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_skill_sealed", "unit", "sealed"), &BattleNative::set_unit_skill_sealed);
@@ -398,6 +403,17 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.friendly_fire = std::clamp((int)t.get("friendly_fire", 0), 0, 2);   // 0=味方に当たらない 1=味方の建物だけ 2=兵も建物も
 	u.fly = String(t.get("move", "foot")) == "fly";
 	const int summon_max = (int)t.get("summon_max", 0);   // 0・書いていない＝既定の 12（兵種の欄の決まり）
+	// 動き方の欄（#1813、原作の def と同じ名前、px）。数でなければ書いていない扱い（型の既定）。classic の部隊だけが使う。
+	const auto move_px = [&t](const char *key, float fallback) {
+		const Variant value = t.get(key, Variant());
+		if (value.get_type() != Variant::INT && value.get_type() != Variant::FLOAT) return fallback;
+		const double px = (double)value;
+		return std::isfinite(px) ? (float)std::clamp(px, 0.0, 100000.0) : fallback;
+	};
+	u.move_tuning.attack_range = move_px("attack_range", -1.0f);
+	u.move_tuning.escape_range = move_px("escape_range", -1.0f);
+	u.move_tuning.escape_run = move_px("escape_run", -1.0f);
+	u.move_tuning.wake_range = move_px("wake_range", 0.0f);
 	u.classic_summon_max = summon_max > 0 ? std::min(summon_max, 1000) : 12;
 	const Variant strike_value = t.get("fixed_strike", Variant());
 	if (strike_value.get_type() == Variant::DICTIONARY) {
@@ -2165,6 +2181,20 @@ bool BattleNative::dismiss_unit(int unit) { return battle.dismiss_unit(unit); }
 bool BattleNative::set_unit_origin(int unit, int origin) { return battle.set_unit_origin(unit, origin); }
 bool BattleNative::set_squad_leash(int squad, int unit, double radius) { return battle.set_squad_leash(squad, unit, (float)radius); }
 bool BattleNative::set_squad_cpu_always(int squad, bool on) { return battle.set_squad_cpu_always(squad, on); }
+bool BattleNative::set_squad_move_style(int squad, int style, bool keep_form) {
+	return battle.set_squad_move_style(squad, style, keep_form);
+}
+int BattleNative::get_squad_move_style(int squad) const { return battle.squad_move_style(squad); }
+// [追っている, 下がっている, wake_range を越えた]（試験・表示の確かめ用）。範囲外は空。
+PackedInt32Array BattleNative::get_unit_move_state(int unit) const {
+	PackedInt32Array out;
+	if (unit < 0 || unit >= (int)battle.units.size()) return out;
+	const vx::UnitMoveState &m = battle.units[unit].mv;
+	out.push_back(m.chase ? 1 : 0);
+	out.push_back(m.escape ? 1 : 0);
+	out.push_back(m.woke ? 1 : 0);
+	return out;
+}
 int BattleNative::rng_index(int count) { return battle.rng_index(count); }
 
 bool BattleNative::remove_effect(int unit, int def) {
