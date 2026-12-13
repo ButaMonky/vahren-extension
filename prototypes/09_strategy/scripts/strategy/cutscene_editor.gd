@@ -35,6 +35,7 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
 const ObjectGuide := preload("cutscene_object_guide.gd")
 const ObjectGeometry := preload("cutscene_object_geometry.gd")
+const ColorRow := preload("res://scripts/strategy/cutscene_color_row.gd")
 const PropertySlider := preload("res://scripts/strategy/cutscene_track_bar.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
 const FrameClip := preload("cutscene_frame_clip.gd")
@@ -4755,6 +4756,9 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			slider.bar.gui_input.connect(_pointer_edit_input.bind(slider))
 			_watch_spin_edit(slider)
 			input = slider
+		elif Cuts.is_color_channel(prop) and value is String:
+			input = ColorRow.new()
+			input.pressed.connect(_open_row_color.bind(prop))
 		else:
 			var display := Button.new()
 			display.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -4945,12 +4949,30 @@ func _sync_property_rows() -> void:
 			slider.modulate.a = 1.0 if slider.editable or (slider.pair != null and slider.pair.visible) else 0.55
 			slider.bar.tooltip_text = ("ドラッグで調整、数値をクリックして入力。今の値を編集します。"
 				if slider.editable else "帯の中に移動して、キーを選ぶか自動キーを有効にしてください。")
+		elif entry.input is ColorRow:
+			entry.input.show_value(str(value))
 		else:
 			var text := str(value)
 			if prop == "facing":
 				text = {"near": "手前", "far": "奥"}.get(text, text)
 			entry.input.text = "（未設定）" if text.is_empty() else text.get_slice("\n", 0)
 			entry.input.tooltip_text = text + "\nクリックして詳しい設定へ"
+
+
+# 補間中の見本に対して基準値や別のキーを書き換えない。
+func _open_row_color(prop: String) -> void:
+	var track := _current()
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	if not keys.is_empty() and (not _time_in_track(track, time) or _camera_key_at(keys, _key_time(track)) < 0):
+		_color_panel.bind_source(null, "編集するキーを選択してください")
+		_show_track_status("色を変える位置のキーを選択するか、時計ボタンでキーを追加してください。")
+		return
+	_open_property_details(prop, false)
+	var group := _panel_layout._group_of("color")
+	if not group.is_empty():
+		group.active = "color"
+	if not _color_panel.is_visible_in_tree():
+		_panel_layout._set_open("color", true)
 
 
 func _open_movement_menu(prop: String) -> void:
