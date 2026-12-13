@@ -8,6 +8,7 @@ var captures: Array[Dropper] = []
 const Palettes := preload("cutscene_color_palettes.gd")
 const CutscenePicker := preload("cutscene_color_picker.gd")
 const Ease := preload("cutscene_time_control.gd")
+const ColorTagHint := preload("cutscene_color_tag_hint.gd")
 var board: Variant
 var panel_id: String
 var source: Variant
@@ -61,6 +62,8 @@ func setup(editor: Control, id: String) -> void:
 			text_box.add_theme_stylebox_override("normal", face)
 			text_box.add_theme_stylebox_override("read_only", face)
 			text_box.text_changed.connect(_send_text)
+			# 色の印（<#…>）の中で Ctrl＋Space を押すとプリセット色の候補を出す。
+			text_box.gui_input.connect(_text_key)
 			add_child(text_box)
 		"color":
 			board.tree_exiting.connect(stop_sampling)
@@ -280,6 +283,11 @@ func _read_text() -> void:
 	if text_box.text != value:
 		text_box.text = value
 		text_box.clear_undo_history()
+
+
+func _text_key(event: InputEvent) -> void:
+	if ColorTagHint.handle_key(text_box, event):
+		text_box.accept_event()
 
 
 # 本文の反映は設定欄の変更処理に一本化する。

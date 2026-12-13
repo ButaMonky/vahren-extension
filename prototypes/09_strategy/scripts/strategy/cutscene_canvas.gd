@@ -753,7 +753,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 					or a.get("bone_wait_history") != b.get("bone_wait_history")):
 				return true
 			if key == "texts" and (a.visible_characters != b.visible_characters
-					or a.get("font", "") != b.get("font", "")):
+					or a.get("font", "") != b.get("font", "") or a.get("color_runs", []) != b.get("color_runs", [])):
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
@@ -2219,7 +2219,25 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * TEXT_LINE_SPACING)
 			if left:
 				pos.x = p.x
-			_draw_text_line(visible, pos, TEXT_FONT_SIZE, thickness, ink, edge, painter, font)
+			if frame.has("color_runs"):
+				_draw_colored_line(visible, int(line.start), frame.color_runs, pos, thickness, ink, edge, painter, font)
+			else:
+				_draw_text_line(visible, pos, TEXT_FONT_SIZE, thickness, ink, edge, painter, font)
+
+
+# 本文の色の印（<#…>）で分けた区間ごとに色を変えて描く。縁取りを先に全部描いてから文字を重ねる。
+func _draw_colored_line(line: String, first: int, runs: Array, pos: Vector2, thickness: int, ink: Color, edge: Color,
+		painter: CanvasItem, font: Font) -> void:
+	var pieces := Cuts.Message.color_segments(line, first, runs, ink, edge)
+	for outline in [true, false]:
+		for piece: Dictionary in pieces:
+			var at := pos + Vector2(_text_line_width(line.left(piece.from), TEXT_FONT_SIZE, font), 0.0)
+			var words := line.substr(piece.from, piece.to - piece.from)
+			var paint: Color = piece.edge if outline else piece.ink
+			if outline and thickness > 0 and paint.a > 0.0:
+				painter.draw_string_outline(font, at, words, HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_FONT_SIZE, thickness, paint)
+			elif not outline:
+				painter.draw_string(font, at, words, HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_FONT_SIZE, paint)
 
 
 # 選択画面の帯：見出しと項目（ふつうの見た目）を描く。止まって選ぶ動きは段階B。

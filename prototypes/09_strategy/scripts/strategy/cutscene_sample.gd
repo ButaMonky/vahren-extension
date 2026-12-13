@@ -1061,6 +1061,9 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 	var rate := _text_rate(track, body, authored, float(clock.get("text_speed", 1.0)))
 	var words := Message.reveal_text(body, rate, maxf(key_time, 0.0))
 	pose.text = words.text
+	# 本文の色の印（<#…>）は文字から外し、色の区間として描く側へ渡す。
+	if not words.colors.is_empty():
+		frame["color_runs"] = words.colors
 	var complete: bool = rate <= 0.0 or maxf(key_time, 0.0) + 0.000001 >= float(words.duration)
 	frame.visible_characters = -1 if complete else int(words.visible)
 	# 今 <p> で待っているときは、そこまでの文字だけを見せる。
