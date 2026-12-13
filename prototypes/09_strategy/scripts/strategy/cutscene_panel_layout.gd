@@ -28,6 +28,7 @@ var _frame: Control
 var _offsets := {}
 var _windows := {}
 var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true, "text": true, "curve": true, "color": true, "player": true, "media1": true, "media2": true, "media3": true, "media4": true, "histogram": true, "log": true, "system": true}
+var _window_titles := {}
 var _last_rect := {}
 var _maximized := {}
 var _context_window := 0
@@ -662,6 +663,15 @@ class PanelHost extends MarginContainer:
 			receive.call(event, get_window())
 
 
+# 「表示」の固定名と区別し、別窓ではいま編集している対象を示す。
+func set_window_title(id: String, caption: String) -> void:
+	if _window_titles.get(id) == caption:
+		return
+	_window_titles[id] = caption
+	if _windows.has(id):
+		_windows[id].title = caption
+
+
 # タブを分離すると単独の窓になる。残りのタブと他の別窓は再作成しない。
 func _detach(id: String) -> void:
 	if _windows.has(id):
@@ -673,7 +683,7 @@ func _detach(id: String) -> void:
 	window.normal_rect = rect
 	window.maximized = _maximized.has(id)
 	window.name = "StoryWindow_" + id
-	window.title = TITLES[id]
+	window.title = _window_titles.get(id, TITLES[id])
 	window.visible = false
 	window.force_native = true
 	window.transient = true
