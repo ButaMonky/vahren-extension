@@ -2196,7 +2196,7 @@ func _ready() -> void:
 	var bottom := VBoxContainer.new()
 	var stage := preload("cutscene_preview_stage.gd").new()
 	stage.custom_minimum_size = Vector2(240, 145)
-	_canvas = Canvas.new()
+	_canvas = preload("cutscene_preview_canvas.gd").new()
 	_canvas.editor_backdrop = true
 	_canvas.tree_entered.connect(_watch_preview_window.bind(true))
 	_canvas.tree_exiting.connect(_watch_preview_window.bind(false))
@@ -2235,6 +2235,7 @@ func _ready() -> void:
 	_camera_guide.zoom_changed.connect(_resize_camera_frame)
 	_camera_guide.edit_finished.connect(_finish_camera_path_edit)
 	stage.resized.connect(_sync_preview_bounds)
+	_preview_row.lens.attach(stage, _object_guide)
 	var inspector := ScrollContainer.new()
 	inspector.follow_focus = true
 	inspector.custom_minimum_size = Vector2(120, 90)
@@ -9397,8 +9398,9 @@ func _mask_rect(track: Dictionary) -> Rect2:
 
 
 # 編集中の見え方だけを更新し、選択枠と各ガイドも同じ倍率に合わせる。
-func _set_preview_percent(percent: int) -> void:
+func _set_preview_percent(percent: int, offset := Vector2.ZERO) -> void:
 	_canvas.editor_percent = percent
+	_canvas.pan = offset
 	_preview_stage.sync_clip()
 	_canvas._on_resize()
 	_sync_preview_bounds()
@@ -9417,7 +9419,7 @@ func _watch_preview_window(entering: bool) -> void:
 # 論理サイズが同じままウィンドウの物理サイズだけが変わることがある。
 func _refresh_preview_percent() -> void:
 	if _canvas.is_inside_tree() and _canvas.editor_percent > 0:
-		_set_preview_percent(_canvas.editor_percent)
+		_set_preview_percent(_canvas.editor_percent, _canvas.pan)
 
 
 func _sync_preview_bounds() -> void:
