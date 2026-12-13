@@ -823,10 +823,20 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	}
 	if (!BattleCheckpoint::validate(candidate)) return false;
 	if (W > 0) {
+		// 型は戦闘の途中で後ろに足せる（BATTLE-SUMMON-SKILLS §8）。保存した型の並びは今の並びの先頭と同じでなければならない。
+		const size_t saved_types = candidate.types.size();
+		if (saved_types > types.size()) return false;
 		BattleCheckpoint::Writer before, after;
-		before(W, H, rules, types, effect_defs, terrain_kinds);
+		if (saved_types == types.size()) {
+			before(W, H, rules, types, effect_defs, terrain_kinds);
+		} else {
+			std::vector<UnitType> head(types.begin(), types.begin() + static_cast<std::ptrdiff_t>(saved_types));
+			before(W, H, rules, head, effect_defs, terrain_kinds);
+		}
 		after(candidate.W, candidate.H, candidate.rules, candidate.types, candidate.effect_defs, candidate.terrain_kinds);
 		if (!before.valid || !after.valid || before.bytes != after.bytes) return false;
+		// 保存の後に足した型は、今の型をそのまま後ろに並べる（保存の状態のユニットはまだ使っていない）。
+		for (size_t i = saved_types; i < types.size(); i++) candidate.types.push_back(types[i]);
 		// 保存しない対象選び・補助の技・目印は、登録し直した今の値を残す（型の並びは上で一致を確かめた）。
 		for (size_t i = 0; i < types.size(); i++) {
 			candidate.types[i].target = types[i].target;
@@ -839,7 +849,14 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].classic_skill = types[i].classic_skill;
 			candidate.types[i].classic_range_min = types[i].classic_range_min;
 			candidate.types[i].classic_check = types[i].classic_check;
+			// 技を使った（合図 HA）も型の記録に入らないので、登録した今の値を残す。
+			candidate.types[i].notify_cast = types[i].notify_cast;
+			// 召喚の溜めの後に知らせだけ出す（召喚 SA の deferred）も型の記録に入らないので、登録した今の値を残す
+			//   （以前は復元で false に戻り、欄 summon の技が C++ の今の道で出ていた。段階 S2 で見つけた）。
+			candidate.types[i].summon_wave.deferred = types[i].summon_wave.deferred;
 		}
+		// 踏みとどまる（合図 HA）は状態の記録に入らないので、登録した今の値を残す（状態の並びは上で一致を確かめた）。
+		for (size_t i = 0; i < effect_defs.size(); i++) candidate.effect_defs[i].endure = effect_defs[i].endure;
 		// 登録した部品は今の表を使い、その後ろに保存した Lua の部品を並べ直す（#1496）。
 		candidate.classic_book = classic_book;
 		candidate.classic_book.parts.resize(classic_fixed_parts());

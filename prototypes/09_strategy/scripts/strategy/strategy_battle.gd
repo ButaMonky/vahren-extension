@@ -4,6 +4,7 @@
 #   collect：戦い終わった戦闘の計算から、生き残りを戦略の形に直す
 extends RefCounted
 
+const PersonQuery := preload("res://scripts/person_query.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
@@ -11,6 +12,7 @@ const BattleSim := preload("res://scripts/battle_sim.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const SquadAuthoring := preload("squad_authoring.gd")
+const Equipment := preload("scenario_equipment.gd")
 const Growth := preload("res://scripts/growth.gd")
 
 const MAX_TICKS := 20000     # 念のための上限（ふつうは戦闘の決まりの時間切れ 300 秒で終わる。時間切れは守り側の勝ち）
@@ -116,6 +118,14 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 		stage["effect_defs"] = private_effects.duplicate(true)
 	if not skills.is_empty():
 		stage["_battle_transform_skills"] = skills.duplicate(true)
+	# 技の Lua の find_persons・person_get が読む全人材の写し（#1721 段階Q4。person_order の順）。
+	stage["_person_snapshot"] = PersonQuery.snapshot(core)
+	# 人材を呼ぶ技（写し）がある戦闘だけ、型を作る欄（成長の上書き・装備・見た目）を足す（BATTLE-SUMMON-SKILLS §2.2）。
+	if PersonQuery.needs_copies(skills, core.scenario.get("effect_defs", {})):
+		var gear := {}
+		for id: String in core.person_order:
+			gear[id] = Equipment.resolve(core.persons[id].get("equipment", {}), equipment)
+		PersonQuery.add_copy_fields(stage["_person_snapshot"], core, gear)
 	return stage
 
 

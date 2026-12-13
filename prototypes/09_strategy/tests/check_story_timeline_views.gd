@@ -1,6 +1,10 @@
 extends "res://tests/check_story_editor.gd"
 
-const PORTRAIT_CHANNELS := ["x", "y", "scale", "opacity", "rotation", "clip", "expression", "mouth", "facing", "silhouette"]
+const PORTRAIT_CHANNELS := [
+	"x", "y", "scale", "opacity", "rotation", "clip", "expression", "mouth", "facing", "silhouette",
+	"expression_motion", "expression_progress", "gaze_motion", "gaze_progress", "blink_motion", "blink_progress",
+	"mouth_open_motion", "mouth_open_progress", "figure_outline_size", "figure_outline_color",
+]
 
 
 func _run() -> void:
@@ -49,9 +53,14 @@ func _run() -> void:
 		var found := false
 		for key: Array in track.keys.get(prop, []):
 			if is_equal_approx(float(key[0]), 0.8):
-				found = key[1] == expected[prop] if expected[prop] is String else is_equal_approx(float(key[1]), expected[prop])
-				if expected[prop] is String:
-					found = found and key[2] == "step"
+				if expected[prop] is Color:
+					# 輪郭色はキーのHTML表記と下見のRGBAを照合する。
+					var html := str(key[1])
+					found = Color.html_is_valid(html) and Color.html(html).is_equal_approx(expected[prop])
+				elif expected[prop] is String:
+					found = key[1] == expected[prop] and key[2] == "step"
+				else:
+					found = is_equal_approx(float(key[1]), expected[prop])
 		complete = complete and found
 	_check(complete, "現在の項目の値をキーとして保存し、動作・表情は瞬時切替")
 	_check(track.keys.x[0] == originally, "既存の区間のキーと設定は維持")
@@ -75,7 +84,7 @@ func _run() -> void:
 		if entry[1] == "facing" and is_equal_approx(previous, 0.8):
 			target = item
 		item = item.get_next()
-	_check(ordered and target != null and target.get_text(3) == "瞬時", "コマ表は時刻順で瞬時切替を区別する")
+	_check(ordered and target != null and target.get_text(3) == panel.Terms.text("motion.step"), "コマ表は時刻順で瞬時切替を区別する")
 	if target != null:
 		target.select(0)
 		table.item_selected.emit()
