@@ -1,6 +1,7 @@
 # AviUtl2 2.1.21a の「レイヤー円」から取得した帯メニュー。
 extends RefCounted
 
+const RangeCut := preload("cutscene_range_cut.gd")
 const Alignment := preload("cutscene_band_alignment.gd")
 const LengthDialog := preload("cutscene_length_dialog.gd")
 
@@ -31,6 +32,7 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var enabled := {
 		"整列": editable and ids.size() > 1,
 		"左側に詰める": editable, "切り取りして詰める": editable,
+		"切り出し": editable and RangeCut.available(board),
 		"長さを変更": editable,
 		"中間点を追加": editable and Points.can_add(track, at),
 		"中間点を削除": editable and Points.nearest(line, track, cursor) >= 0,
@@ -106,6 +108,7 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 		"削除": board._remove_bands(false)
 		"複製": board._duplicate_bands()
 		"分割": board._split_current_track(at)
+		"切り出し": RangeCut.extract(board)
 		"長さを変更": LengthDialog.show_for(board, board._timeline)
 		"中間点を追加": Points.edit(board, board.shot.tracks[index], at, false)
 		"中間点を削除": Points.edit(board, board.shot.tracks[index], cursor, true)
