@@ -120,12 +120,8 @@ func sync_target(explicit := false) -> void:
 	var current: Dictionary = {} if board.shot.is_empty() else board._current()
 	if not explicit and follow and not current.is_empty():
 		target = Layers.of(board.shot, current)
-	_member = -1
+	_member = board._layer_member(target)
 	var tracks: Array = board.shot.get("tracks", [])
-	for i in tracks.size():
-		if Layers.of(board.shot, tracks[i]) == target:
-			if _member < 0 or tracks[i].get("locked", false):
-				_member = i
 	_title.text = "  ▣  " + Layers.title(board.shot, target)
 	_lock.disabled = _member < 0
 	_lock.toggle_mode = true

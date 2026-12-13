@@ -1320,9 +1320,8 @@ class Timeline extends Control:
 		if key == KEY_DELETE:
 			workbench._layer_menu_action(5, layer)
 			return
-		for track: Dictionary in workbench.shot.tracks:
-			if track.get("locked", false) and Layers.of(workbench.shot, track) == layer:
-				return
+		if workbench._layer_is_locked(layer):
+			return
 		_heading_key_used = false
 		workbench._rename_layer(layer)
 
@@ -3727,9 +3726,28 @@ func _allow_clip_edit(changes: Dictionary, removed: Array = [], added: Array = [
 
 
 # ロックで選択を外した直後だけ、同じ帯を使って解除できる。
+# 鍵が混在する段は施錠中として扱い、次の操作で段全体を解錠する。
+func _layer_member(layer: int) -> int:
+	var tracks: Array = shot.get("tracks", [])
+	var first := -1
+	for i in tracks.size():
+		if Layers.of(shot, tracks[i]) != layer:
+			continue
+		if tracks[i].get("locked", false):
+			return i
+		if first < 0:
+			first = i
+	return first
+
+
+func _layer_is_locked(layer: int) -> bool:
+	var member := _layer_member(layer)
+	return member >= 0 and shot.tracks[member].get("locked", false)
+
+
 func _layer_lock_target() -> int:
 	if not _current().is_empty():
-		return selected
+		return _layer_member(Layers.of(shot, _current()))
 	if _lock_origin.is_empty():
 		return -1
 	var index := KeyTools.track_index(shot, _lock_origin)
