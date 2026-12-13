@@ -129,6 +129,12 @@ next_interval があり 経過 % next_interval == 0 → 次の部品を出す
 - 効く時：戦闘の始めに、効く人の兵種の値を変えた写しの型を作る。戦闘中は変わらない（隊長が倒れても残る。仮）。部品が2つ以上なら、% は掛け合わせ、足す数は足し合わせる（仮）。
 - まだ入れていないもの：`training`・`movetype`（と `add`）、`value`（作者のデータで多く使われているが、意味が公開の説明に無い）、旧方式の作品の mp・magic などの欄、戦闘中の召喚で出たユニット。
 
+### 2.8 yorozu（補足の設定、段階6 #1585）
+公開の説明（skill 構造体の yorozu）を元にする。`名前*数` をカンマで並べる（辞書でもよい）。
+- 弾の技：`type`＝回る向き（`circle_spin`）、`radius`＝回る半径（`circle_radius`）、`thm`＝投げる山の高さの上限（`throw_max`）。同じ意味の欄が書いてあればそちらを使う。
+- 能力を上げる技：能力ごとの値（§2.7）。
+- ほかの名前（special の技で使うものなど）は保存だけ。それぞれの段階（#1586 など）で読む。
+
 ## 3. 欄の一覧と段階
 
 | 段階 | まとまり | 欄 |
@@ -140,7 +146,7 @@ next_interval があり 経過 % next_interval == 0 → 次の部品を出す
 | 4 | 動きの型 | movetype（drop・swing・throw・arc・circle）、drop_degree、slide、slide_speed、follow、forward、height、ground、collision、homing2 |
 | 4 | 見た目 | resize_*（a・w・h・s・x・y と start・min・max・interval・reverse）、anime、anime_interval、bright、color、rotate、alpha_butt、alpha_tip、flash、flash_image、shake |
 | 3 | 回復 | func=heal、allfunc（回復の対象は解析 §16.2） |
-| 6 | 大きな機能 | func=summon（`summon` の欄へ）、func=status（兵種の `classic_status` へ、§2.7）、yorozu、special、add_all、afterdeath、wave、ray、force_ray、cutin、picture |
+| 6 | 大きな機能 | func=summon（`summon` の欄へ）、func=status（兵種の `classic_status` へ、§2.7）、yorozu（§2.8）、special、add_all、afterdeath、wave、ray、force_ray、cutin、picture |
 
 - 知らない欄は読み込みで警告し、保存のときは消さずに残す（後の段階で効くようにするため）。
 - 欄ごとの日本語の名前と一行の説明は、`combat_skill.gd` に表 `CLASSIC_FIELDS` として持つ（エディター・Lua 表示・検査が同じ表を使う）。
