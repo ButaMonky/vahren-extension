@@ -14,3 +14,12 @@
 - 作業用の環境に Godot 4.7.2 を入れて、`godot --headless --path <プロジェクト> --script res://tests/...` で画面なしに確かめる。
 - 画面の確認は `xvfb-run` で画像に書き出して見る。
 - PC の Godot は winget で入っている（`%LOCALAPPDATA%\Microsoft\WinGet\Packages\GodotEngine.GodotEngine_Microsoft.Winget.Source_8wekyb3d8bbwe\`）。`godot` コマンドは無いので、起動用の bat を用意する。
+
+## 保存の形（完成まで。2026-12-13 作者決定、#1482）
+- 完成して有志に配るまでは、保存の形の「版上げ」と「古い保存を読むための変換」を作らない。古い途中保存・セーブは読めなくなってよい。
+- 新しい情報は、欄を足すだけで済む形にする。読み込みは「知らない欄は無視し、無い欄は初期値で読む」。試験 `tests/check_save_additive.gd` がこの約束を確かめる。
+  - 戦闘の途中保存の GDScript 側の表（`battle_sim.gd` の `capture_checkpoint`）：新しい欄は `payload.version` を上げずに足し、読む側は `state.get(欄, 初期値)` で読む。版で欄を断る検査は足さない。
+  - 戦略のセーブ（`core.gd` の `to_dict`／`from_dict`）：同じく `d.get(欄, 初期値)` で読む。
+  - C++ の途中保存（`battle_checkpoint.cpp`、並べて書く形なので欄を飛ばせない）：欄を足すときは `VERSION` を上げ、`if (io.version >= N)` の分岐は書かず、読める最も古い版をその版に上げて古いものは「読めない」と断る。
+- 既にある版の分岐・変換は、邪魔にならない限り残す（消すための作業はしない）。
+- 互換は配る直前に一度だけ固める。

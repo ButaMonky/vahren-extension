@@ -28,10 +28,20 @@ var _offsets := {}
 var _windows := {}
 var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true, "text": true, "curve": true, "color": true, "player": true, "media1": true, "media2": true, "media3": true, "media4": true, "histogram": true, "log": true, "system": true}
 var _last_rect := {}
+var _outline := Node2D.new()
+var _blank_grabber := ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8))
 
 
 # 編集内容を持つ各パネルは移動時も同じものを使う。
 func mount(panels: Dictionary) -> void:
+	for side in ["left", "right", "bottom"]:
+		add_theme_constant_override("margin_" + side, 1)
+	# 子パネルの丸めで外周が消えないよう、入力を受けない描画だけを手前に置く。
+	_outline.z_index = 1
+	add_child(_outline)
+	_outline.draw.connect(_draw_outline)
+	resized.connect(_outline.queue_redraw)
+	get_viewport().size_changed.connect(_outline.queue_redraw)
 	visibility_changed.connect(_sync_windows)
 	_panels = panels
 	for id: String in _panels:
@@ -40,6 +50,19 @@ func mount(panels: Dictionary) -> void:
 		panel.size_flags_horizontal = SIZE_EXPAND_FILL
 		panel.size_flags_vertical = SIZE_EXPAND_FILL
 	_arrange()
+
+
+# 実機の外周は左右と下辺のみ。縮小時も少なくとも1画素を確保する。
+func _draw_outline() -> void:
+	if _frame == null:
+		return
+	var edge := Color("585858")
+	var scale := get_viewport().get_stretch_transform().get_scale()
+	var width := maxf(1.0, 1.0 / scale.x)
+	var height := maxf(1.0, 1.0 / scale.y)
+	_outline.draw_rect(Rect2(0, 0, width, size.y), edge)
+	_outline.draw_rect(Rect2(size.x - width, 0, width, size.y), edge)
+	_outline.draw_rect(Rect2(0, size.y - height, size.x, height), edge)
 
 
 # 配置メニューのチェックと並べ替えに使う所属先を返す。
@@ -61,6 +84,7 @@ func _remember(node: Control) -> void:
 
 # 左右の列が全高を使い、中央の行は空のエリアを詰めて配置する。
 func _arrange() -> void:
+	_outline.queue_redraw()
 	if _frame:
 		_remember(_frame)
 	for id: String in _panels:
@@ -105,8 +129,17 @@ func _combine(parts: Array[Control], vertical: bool, title: String, area := -1) 
 		divider.name = title if i == 0 else title + str(i)
 		divider.size_flags_horizontal = SIZE_EXPAND_FILL
 		divider.size_flags_vertical = SIZE_EXPAND_FILL
-		divider.add_theme_constant_override("separation", 5)
-		divider.add_theme_constant_override("autohide", 0)
+		# 実機の7pxの境界。つまみを描かず、境界全体でドラッグを受ける。
+		divider.add_theme_constant_override("separation", 7)
+		# 非表示でも既定のつまみ画像の幅が最小幅になる。
+		divider.add_theme_icon_override("grabber", _blank_grabber)
+		divider.dragger_visibility = SplitContainer.DRAGGER_HIDDEN
+		var edge := StyleBoxFlat.new()
+		edge.bg_color = Color.BLACK
+		edge.border_color = Color("585858")
+		edge.set_border_width(SIDE_TOP if vertical else SIDE_LEFT, 1)
+		edge.set_border_width(SIDE_BOTTOM if vertical else SIDE_RIGHT, 1)
+		divider.add_theme_stylebox_override("split_bar_background", edge)
 		divider.add_child(parts[i])
 		divider.add_child(tail)
 		var ratio := float(parts.size() - i - 1)
@@ -118,6 +151,8 @@ func _combine(parts: Array[Control], vertical: bool, title: String, area := -1) 
 			ratio = 0.4
 		parts[i].size_flags_stretch_ratio = 1.0
 		tail.size_flags_stretch_ratio = ratio
+		if title == "StoryColumnSplit" and parts.size() == 2 and tail == _panels.inspector:
+			divider.resized.connect(_fit_inspector.bind(divider, tail))
 		var layout_key := str(divider.name) + str(_areas) + str(_windows.keys()) + str(_closed.keys()) + str(_groups.map(func(g: Dictionary): return g.tabs))
 		divider.set_meta("layout_key", layout_key)
 		divider.split_offset = _offsets.get(layout_key, 0)
@@ -127,6 +162,15 @@ func _combine(parts: Array[Control], vertical: bool, title: String, area := -1) 
 			handle.gui_input.connect(_check_swap.bind(area, i, vertical))
 		tail = divider
 	return tail
+
+
+# イベント設定を開いたときも初期幅を確保する。手動の分割位置と最小幅は変更しない。
+func _fit_inspector(divider: SplitContainer, panel: Control) -> void:
+	var available := divider.size.x - divider.get_theme_constant("separation")
+	if available > 0:
+		# 分割時に端数が左へ寄っても、設定側を370px以上にする。
+		var preferred := minf(371.0, available * 0.5)
+		panel.size_flags_stretch_ratio = maxf(0.25, preferred / (available - preferred))
 
 
 # 同一エリア内の境界を隣の枠の外まで引き切ったときに限り入れ替える。
@@ -242,7 +286,11 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 		var panel: Control = _panels[id]
 		if hovered != panel and not panel.is_ancestor_of(hovered):
 			continue
-		if panel.has_method("open_context") and id != "markers":
+		if id == "curve" and hovered == panel.graph._graph:
+			return # グラフ側で右ドラッグとクリックを判別する。
+		if id == "color" and panel.has_method("open_context"):
+			panel.open_context(event.position)
+		elif panel.has_method("open_context") and id != "markers":
 			panel.open_context()
 		else:
 			open_menu(id)
@@ -416,15 +464,25 @@ func _placement_action(action: int, id: String) -> void:
 
 
 # 表示メニューはタブで隠れたパネルも開いているものとして扱う。
-func add_view_menu(bar: Control, meter: Control = null) -> void:
+func install_view_menu(menu: PopupMenu, meter: Control) -> void:
 	_meter = meter
-	var button := MenuButton.new()
-	button.name = &"StoryPanelView"
-	button.text = "表示"
-	bar.add_child(button)
-	var menu := button.get_popup()
-	for i in VIEW_ORDER.size():
-		menu.add_check_item(TITLES[VIEW_ORDER[i]], VIEW_IDS.find(VIEW_ORDER[i]))
+	menu.about_to_popup.connect(_refresh_view.bind(menu))
+	menu.id_pressed.connect(_toggle_view)
+
+
+# 各パネルと追加の表示項目を、実機の順で同じメニューに入れる。
+func append_view_item(menu: PopupMenu, label: String) -> bool:
+	for id: String in VIEW_ORDER:
+		if label == TITLES[id]:
+			menu.add_check_item(label, VIEW_IDS.find(id))
+			menu.set_item_checked(menu.item_count - 1, not _closed.has(id))
+			return true
+	if label == "音量レベルメーターの表示":
+		menu.add_check_item(label, LEVEL_METER)
+		menu.set_item_checked(menu.item_count - 1, _meter.visible)
+		return true
+	if label != "メディアエクスプローラー":
+		return false
 	var explorers := PopupMenu.new()
 	explorers.name = &"StoryMediaViews"
 	for i in 4:
@@ -433,11 +491,7 @@ func add_view_menu(bar: Control, meter: Control = null) -> void:
 	explorers.about_to_popup.connect(_refresh_view.bind(explorers))
 	explorers.id_pressed.connect(_toggle_view)
 	menu.add_submenu_node_item("メディアエクスプローラー", explorers)
-	if _meter:
-		menu.add_check_item("音量レベルメーターの表示", LEVEL_METER)
-	menu.about_to_popup.connect(_refresh_view.bind(menu))
-	menu.id_pressed.connect(_toggle_view)
-	_refresh_view(menu)
+	return true
 
 
 # 別窓の閉じるボタンを使った場合も次に開くときにチェックを同期する。
@@ -445,7 +499,7 @@ func _refresh_view(menu: PopupMenu) -> void:
 	for i in menu.item_count:
 		if menu.get_item_id(i) == LEVEL_METER:
 			menu.set_item_checked(i, _meter.visible)
-		elif menu.is_item_checkable(i):
+		elif menu.is_item_checkable(i) and menu.get_item_id(i) >= 0 and menu.get_item_id(i) < VIEW_IDS.size():
 			menu.set_item_checked(i, not _closed.has(VIEW_IDS[menu.get_item_id(i)]))
 
 
@@ -454,7 +508,8 @@ func _toggle_view(index: int) -> void:
 	if index == LEVEL_METER:
 		_meter.visible = not _meter.visible
 		return
-	_set_open.call_deferred(VIEW_IDS[index], _closed.has(VIEW_IDS[index]))
+	if index >= 0 and index < VIEW_IDS.size():
+		_set_open.call_deferred(VIEW_IDS[index], _closed.has(VIEW_IDS[index]))
 
 
 # 閉じた別窓は表示を戻したときも同じ場所を使う。

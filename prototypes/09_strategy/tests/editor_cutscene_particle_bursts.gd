@@ -59,7 +59,7 @@ func _run() -> void:
 	file.close()
 	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(saved_path))
 	DirAccess.remove_absolute(saved_path)
-	var scroll := work._fields.get_parent() as ScrollContainer
+	var scroll := work._inspector.contents
 	await process_frame
 	scroll.ensure_control_visible(count)
 	await process_frame
