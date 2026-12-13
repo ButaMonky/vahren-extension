@@ -21,6 +21,7 @@ const ObjectSelection := preload("cutscene_object_selection.gd")
 const BandGroups := preload("cutscene_band_groups.gd")
 const BandClipboard := preload("cutscene_band_clipboard.gd")
 const KeyTools := preload("cutscene_key_tools.gd")
+const MediaKeys := preload("cutscene_media_keys.gd")
 const Shortcuts := preload("cutscene_shortcuts.gd")
 const Composition := preload("cutscene_composition.gd")
 const Layers := preload("cutscene_layers.gd")
@@ -10168,6 +10169,8 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 	event = Shortcuts.translate(event)  # #1563 設定で変えたキーを既定のキーへ読み替える
 	if event == null:
 		return true  # 割り当てを外した既定のキーは、ここで止めて何もしない
+	if MediaKeys.apply(self, event):
+		return true
 	if event.alt_pressed:
 		return false
 	if event.is_command_or_control_pressed():
@@ -10258,6 +10261,9 @@ func _panel_key_input(event: InputEvent, viewport: Viewport) -> void:
 		return
 	event = Shortcuts.translate(event)  # #1563
 	if event == null:
+		return
+	if MediaKeys.apply(self, event):
+		viewport.set_input_as_handled()
 		return
 	if focus in [_timeline, _frame_table] and not (event.is_command_or_control_pressed() or event.alt_pressed or event.shift_pressed):
 		if event.keycode in [KEY_PAGEUP, KEY_PAGEDOWN]:
