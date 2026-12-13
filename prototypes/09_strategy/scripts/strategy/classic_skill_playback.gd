@@ -1,9 +1,12 @@
 # 原作式の技の下見（#1497 段階7）：小さな戦場で撃ち手が的へ技を使い、弾の位置と当たりを刻みごとに記録する。
 # 弾の動きと当たりは本番の戦闘と同じ C++ に任せ、ここでは画面用の位置だけを取る。作者の Lua は動かさない。
+# 見た目（#1689）：弾の高さ・不透明度・射線も刻みごとに取り、弾ごとの経過・出た弾の揺れ・消えた所の光を前もって数える
+# （刻みの位置を動かしても同じ絵になるように）。決まりは戦闘画面と同じ classic_shot_looks.gd。
 extends RefCounted
 
 const Skill := preload("res://scripts/combat_skill.gd")
 const Classic := preload("res://scripts/classic_skill.gd")
+const Looks := preload("res://scripts/classic_shot_looks.gd")
 const FRAMES := 150          # 5秒ぶん（1秒30刻み）
 const TICK_RATE := 30
 const CASTER_X := 2.5
@@ -22,6 +25,18 @@ var frames: Array[PackedFloat32Array] = []
 var hits := PackedInt32Array()
 # 部品の番号 → 「技ID#部品名」。
 var names := PackedStringArray()
+# 刻みごとの弾の見た目の値（get_classic_shot_looks：地面からの高さ px・不透明度・動きの型・drop の傾き）と
+# 射線（get_classic_shot_rays）。frames と同じ順。
+var looks: Array[PackedFloat32Array] = []
+var rays: Array[PackedFloat32Array] = []
+# 刻みごとの弾の経過（秒）と進んだ向き（マス）。frames と同じ順。
+var ages: Array[PackedFloat32Array] = []
+var headings: Array[PackedVector2Array] = []
+# 出た弾の揺れ [出た刻み, 幅 px] と、消えた所の光 {"frame": 刻み, "pos": マス, "size": px, "part": 番号}。
+var shakes: Array = []
+var flashes: Array[Dictionary] = []
+# 部品の番号（C++）→ 見た目（classic_shot_looks.gd の style）。
+var styles := {}
 var _skill_id := ""
 
 
@@ -69,7 +84,9 @@ func _run(skill: Dictionary, flat: Dictionary, attr_index: Dictionary) -> void:
 	var idle: int = battle.add_unit_type({"hp": TARGET_HP, "atk": 0, "def": 0, "radius": 0.3, "speed": 0.0, "range": 0.0})
 	var numbers := PackedInt32Array()
 	for part: Dictionary in flat.parts:
-		numbers.append(battle.add_classic_part(Classic.native_part(part, attr_index)))
+		var number: int = battle.add_classic_part(Classic.native_part(part, attr_index))
+		numbers.append(number)
+		styles[number] = Looks.style(part)
 	for link: Array in flat.next:
 		var targets := PackedInt32Array()
 		for to: int in link[2]:
@@ -86,14 +103,67 @@ func _run(skill: Dictionary, flat: Dictionary, attr_index: Dictionary) -> void:
 	battle.set_auto_team(0, false)
 	battle.set_auto_team(1, false)
 	var total := 0
+	var tracker := Looks.Tracker.new()
+	var has_looks: bool = battle.has_method(&"get_classic_shot_looks")
+	var has_rays: bool = battle.has_method(&"get_classic_shot_rays")
 	for i in FRAMES:
 		battle.step()
-		frames.append(battle.get_classic_shots())
+		var shots: PackedFloat32Array = battle.get_classic_shots()
+		frames.append(shots)
+		looks.append(battle.get_classic_shot_looks() if has_looks else PackedFloat32Array())
+		rays.append(battle.get_classic_shot_rays() if has_rays else PackedFloat32Array())
+		_track(tracker, shots, i)
 		var events: PackedFloat32Array = battle.get_events()
 		for k in range(0, events.size(), EVENT_STRIDE):
 			if int(events[k]) == EVENT_HIT and int(events[k + 1]) == 0:
 				total += 1
 		hits.append(total)
+
+
+# 弾ごとの経過・向きと、出た弾の揺れ・消えた所の光を記録する（戦闘画面と同じ突き合わせ）。
+func _track(tracker: RefCounted, shots: PackedFloat32Array, frame: int) -> void:
+	var change: Dictionary = tracker.update(shots, 1.0 / TICK_RATE)
+	var age := PackedFloat32Array()
+	var heading := PackedVector2Array()
+	for row: Dictionary in tracker.shots:
+		age.append(row.age)
+		heading.append(row.heading)
+	ages.append(age)
+	headings.append(heading)
+	for row: int in change.spawned:
+		var amount: float = style_of(int(shots[row * Looks.SHOT_STRIDE])).shake
+		if amount > 0.0:
+			shakes.append([frame, amount])
+	for gone: Dictionary in change.vanished:
+		if style_of(int(gone.part)).flash:
+			flashes.append({"frame": frame, "pos": gone.pos, "size": gone.size, "part": int(gone.part)})
+
+
+# 部品の番号の見た目（無い番号は絵の無い弾）。
+func style_of(part: int) -> Dictionary:
+	if not styles.has(part):
+		styles[part] = Looks.style({})
+	return styles[part]
+
+
+# その刻みの画面の揺れの幅（px）。
+func shake_at(frame: int) -> float:
+	var rows: Array = []
+	for row: Array in shakes:
+		rows.append([float(row[0]) / TICK_RATE, row[1]])
+	return Looks.shake_amount(rows, float(frame) / TICK_RATE)
+
+
+# その刻みに見えている光（消えてから FLASH_SECONDS の間）。fade は 1（出たて）〜0。
+func flashes_at(frame: int) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for flash: Dictionary in flashes:
+		var t := float(frame - int(flash.frame)) / TICK_RATE
+		if t >= 0.0 and t < Looks.FLASH_SECONDS:
+			var row := flash.duplicate()
+			row["fade"] = 1.0 - t / Looks.FLASH_SECONDS
+			out.append(row)
+	return out
 
 
 # 部品の番号を画面に出す名前にする（同じ技の部品は部品名だけ）。
