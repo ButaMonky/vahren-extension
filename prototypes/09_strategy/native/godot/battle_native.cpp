@@ -1876,7 +1876,7 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.w = num("w", 32, 0, BIG);
 	p.h = num("h", 32, 0, BIG);
 	p.time = whole("time", -1, -1, BIG);
-	p.homing = num("homing", 0, 0, 180);
+	p.homing = num("homing", 0, -180, 3610);   // 原作の on・fix・hold・origin は GDScript で数にする（#1915）
 	p.bom = flag("bom");
 	p.onehit = flag("onehit");
 	p.allfunc = flag("allfunc");
@@ -1886,6 +1886,11 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.next_first = flag("next_first");
 	p.next_last = flag("next_last");
 	p.next_order = flag("next_order");
+	p.send_target = flag("send_target");
+	p.joint_skill = flag("joint_skill");
+	p.center_end = flag("center_end");
+	p.d360 = flag("d360");
+	p.start_degree_turnunit = flag("start_degree_turnunit");
 	p.next_interval = whole("next_interval", 0, 0, BIG);
 	p.rush = whole("rush", 1, 0, 1000);
 	p.rush_interval = whole("rush_interval", 0, 0, BIG);
@@ -1924,8 +1929,10 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	// 段階4：動きの型と変化（#1495）
 	p.movetype = whole("movetype", vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_CIRCLE);
 	p.height = num("height", 0, -BIG, BIG);
-	p.drop_degree = num("drop_degree", 0, -90, 90);
+	p.drop_degree = num("drop_degree", 0, -360, 360);
+	p.drop_degree2 = num("drop_degree2", 0, -360, 360);
 	p.homing2 = num("homing2", 0, 0, 180);
+	p.start_degree_fix = (int)num("start_degree_fix", 0, 0, 100000);
 	p.circle_radius = num("circle_radius", 32, 0, BIG);
 	p.circle_spin = whole("circle_spin", 0, 0, 2);
 	p.throw_max = num("throw_max", 160, 0, BIG);
@@ -2062,7 +2069,7 @@ PackedFloat32Array BattleNative::get_classic_shot_looks() const {
 	for (const vx::ClassicShot &s : shots) {
 		if (s.done || s.wait > 0) continue;
 		const vx::ClassicPart &p = parts[s.part];
-		const float row[4] = {s.z, s.alpha, (float)p.movetype, p.drop_degree};
+		const float row[4] = {s.z, s.alpha, (float)p.movetype, s.drop_degree};
 		for (float v : row) result.push_back(v);
 	}
 	return result;

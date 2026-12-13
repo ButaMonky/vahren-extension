@@ -105,7 +105,7 @@ static func values_at(data: Dictionary, defaults: Dictionary, time: float) -> Di
 	var keys: Dictionary = data.get("keys", {})
 	for key: String in keys:
 		if keys[key] is Array and not keys[key].is_empty():
-			values[key] = Motion.sample(keys[key], time)
+			values[key] = Motion.sample(keys[key], time, "", keys, key)
 	return values
 
 

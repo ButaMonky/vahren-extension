@@ -16,6 +16,7 @@ var title := Label.new()
 var text_box: TextEdit
 var picker: CutscenePicker
 var palettes: Palettes
+var hint: Label
 var angle_dialog: ConfirmationDialog
 var degrees: SpinBox
 var targets: MenuButton
@@ -85,6 +86,12 @@ func setup(editor: Control, id: String) -> void:
 			targets.about_to_popup.connect(_list_colors)
 			targets.get_popup().id_pressed.connect(_choose_color)
 			title.draw.connect(_draw_color_icon)
+			hint = Label.new()
+			hint.name = &"StoryColorHint"
+			hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			hint.add_theme_font_size_override("font_size", 12)
+			add_child(hint)
 			var scroll := ScrollContainer.new()
 			scroll.size_flags_vertical = SIZE_EXPAND_FILL
 			scroll.custom_minimum_size = Vector2(160, 75)
@@ -137,6 +144,7 @@ func _draw_color_icon() -> void:
 func add_color_target(caption: String, prop: String, button: ColorPickerButton = null) -> void:
 	_colors.append({"caption": caption, "prop": prop, "button": button})
 	targets.disabled = false
+	_update_color_hint()
 
 
 func clear_color_targets() -> void:
@@ -146,6 +154,19 @@ func clear_color_targets() -> void:
 	targets.get_popup().clear()
 	targets.disabled = true
 	_colors.clear()
+	_update_color_hint()
+
+
+# 色相環を出せないときの案内。物を選んでいないときと、色の項目が無い物のとき。
+func _update_color_hint() -> void:
+	if not hint:
+		return
+	hint.text = ""
+	if not is_instance_valid(source) and board._current().is_empty():
+		hint.text = "オブジェクトを選ぶと、ここで色を変えられます。"
+	elif not is_instance_valid(source) and _colors.is_empty():
+		hint.text = "このオブジェクトには色の項目がありません。"
+	hint.visible = hint.text != ""
 
 
 func _list_colors() -> void:
@@ -220,6 +241,7 @@ func bind_source(control: Variant, caption := "") -> void:
 			if source:
 				_read_color(source.color)
 				source.color_changed.connect(_read_color)
+			_update_color_hint()
 		"curve":
 			_update_curve_title()
 			graph.visible = source != null

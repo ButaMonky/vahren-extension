@@ -46,9 +46,10 @@ func _run() -> void:
 		await _settle()
 		var old := slider.value
 		await _click(offset + Vector2(284, 109))
-		_check(board._property_rows.x.input.value == old + 1, "右の増加")
+		# #1563 から増減ボタンは AviUtl2 と同じく最小単位（X は 0.01）ずつ動く。
+		_check(is_equal_approx(board._property_rows.x.input.value, old + board._property_rows.x.input.step), "右の増加")
 		await _click(offset + Vector2(113, 109))
-		_check(board._property_rows.x.input.value == old, "左の減少")
+		_check(is_equal_approx(board._property_rows.x.input.value, old), "左の減少")
 		await _click(offset + Vector2(91, 109))
 		await _settle()
 		_check(board._property_rows.x.caption.animated, "時計からキーを作る")

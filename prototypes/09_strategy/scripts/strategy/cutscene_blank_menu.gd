@@ -18,6 +18,7 @@ const SWITCHES := {
 	"オブジェクトのクリック時にレイヤーを選択": "select_layer_on_click",
 	"スクロールバーを上側に表示": "scrollbar_above",
 	"カーソルをフレーム範囲で表示": "frame_cursor_wide",
+	"メディアオブジェクトの長さ補正時に開始位置を固定する": "fixed_media_start",
 	"中間点追加・分割を現在のフレームで行う": "point_at_playhead",
 	"オブジェクトの区間変更時に時間を表示": "show_edge_time",
 	"開始終了点移動時に隣接オブジェクトを移動": "move_adjacent",

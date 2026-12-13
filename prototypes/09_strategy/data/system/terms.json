@@ -37,6 +37,22 @@
 			"aviutl": "中間点無視",
 			"ae": "時間ロービング"
 		},
+		"motion.linear_rot": {
+			"aviutl": "直線移動(回転)",
+			"ae": "リニア（向きを最短で回す）"
+		},
+		"motion.spline_curve": {
+			"aviutl": "補間移動(時間制御)",
+			"ae": "自動ベジェ（速度グラフ）"
+		},
+		"motion.spline_rot": {
+			"aviutl": "補間移動(回転)",
+			"ae": "自動ベジェ（向きを最短で回す）"
+		},
+		"motion.rotate": {
+			"aviutl": "回転",
+			"ae": "エクスプレッション：円を描いて回る"
+		},
 		"motion.rate": {
 			"aviutl": "移動量指定",
 			"ae": "エクスプレッション：time×速さ"

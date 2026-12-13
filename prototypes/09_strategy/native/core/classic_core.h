@@ -49,7 +49,9 @@ struct ClassicPart {
 	float speed = 0;               // 1コマに進む px（負は後ろ向き）
 	float w = 32, h = 32;          // 当たりの四角 px
 	int time = -1;                 // 経過がこれを超えたら終わり（負＝制限なし）
-	float homing = 0;              // 1コマに向きを変えられる角度（度）。0＝まっすぐ
+	// 1コマに向きを変えられる角度（度）。0＝まっすぐ。原作の on＝180、fix＝1810、hold＝3610、origin＝−180（#1915）。
+	// 負なら撃ち手の方へ向く。速さ 0 で 0 でなければ撃ち手にくっつく（fix はずれを保つ、hold は撃ち手の向きへ回す）。
+	float homing = 0;
 	bool bom = false, onehit = false;
 	bool allfunc = false;          // 回復（heal）：範囲の傷ついた味方全員に効く（段階3）
 	float random_space_min = 0;    // 回復の allfunc：これより近い味方には効かない（px）
@@ -63,6 +65,8 @@ struct ClassicPart {
 	// 狙う点のばらつき（#1902、原作 +0x84・+0x88、0x5483A5）：半径 random_space_min〜random_space の輪の中へずらす。
 	float random_space = 0;
 	bool next_first = false, next_last = false, next_order = false;
+	bool send_target = false, joint_skill = false;
+	bool center_end = false, d360 = false;   // center=end：絵の向きへ h の半分前へ出す（#1915、原作 0x5490A8・0x54C5DA）   // 次の部品へ目標を渡す（#1905、原作 +0x1CD・+0x244）
 	int next_interval = 0;
 	int rush = 1, rush_interval = 0;
 	float rush_degree = 0, rush_random_degree = 0;
@@ -92,6 +96,9 @@ struct ClassicPart {
 	float height = 0;              // drop：落ち始めの高さ／上がる高さ（px）。throw：距離に対する山の高さ（%、0＝50）。
 	                               // arc：山を高くする（%）。circle：1周ごとに伸びる半径（px）
 	float drop_degree = 0;         // drop：落ちる向きを真上からずらす角度（見た目だけ）
+	float drop_degree2 = 0;        // 0 でなければ drop_degree〜drop_degree2 の乱数を1発ごとに使う（#1919、原作 0x549AF4）
+	bool start_degree_turnunit = false;   // 弾を出すとき撃ち手をその向きへ向ける（#1915、原作 +0x2D8、0x548C65）
+	int start_degree_fix = 0;      // homing2 で向きを直し始めるコマ（#1915、原作 +0x2D4、0x54D03F）
 	float homing2 = 0;             // 1コマに直せる角度。向きが合ったらまっすぐ（start_degree と使う）
 	float circle_radius = 32;      // circle：始めの半径（px）
 	int circle_spin = 0;           // circle：1＝左回り、2＝右回り、0＝ランダム
@@ -207,6 +214,8 @@ struct ClassicShot {
 	int wave_sign = 1;             // wave：ずれを増やす向き（+1／−1）
 	// ---- 段階6（#1587） ----
 	bool plain = false;            // collision・afterdeath で出た弾：func に関わらず飛び道具として動く
+	float drop_degree = 0;         // この弾の落ちる向きのずれ（#1919）
+	Vec2 stick;                    // 撃ち手にくっつく弾の、出たときの撃ち手の中心からのずれ（#1915、原作 +0x168）
 };
 
 // 世界とのつなぎ（Battle が実装する）。位置は px。
@@ -235,6 +244,7 @@ public:
 	virtual Vec2 field_px() const { return Vec2(0, 0); }
 	// 撃ち手の向き（#1902、start_degree_type 6・7）。既定は右。
 	virtual Vec2 unit_facing(int) const { return Vec2(1, 0); }
+	virtual void turn_unit(int, Vec2) {}   // 撃ち手を弾の向きへ向ける（start_degree_turnunit、#1915）
 };
 
 // 弾の係。1コマずつ進める。
@@ -267,7 +277,8 @@ private:
 	int spawn_part(const ClassicBook &book, int part, int skill, int owner, int team, int cast_id, Vec2 origin,
 			Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain = false);
 	void strike(const ClassicBook &book, ClassicShot &shot, const ClassicPart &part, int victim, ClassicWorld &world);
-	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world);
+	// victim：当たって出したときの当たった相手（無ければ −1）。目標を渡さない次の部品はこの相手を目標にする（#1905）。
+	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim = -1);
 	bool cast_full(int cast_id) const;
 	void count_cast(int cast_id);
 	void resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);

@@ -71,7 +71,7 @@ func _run() -> void:
 		field = await _open_code(board)
 		field.text = "FF000040"
 		await _click(board._property_rows.outline_color.input.code_button.get_global_rect().get_center())
-		_check(board._current().properties.color == "#ff000040", "フォーカス移動で8桁を確定")
+		_check(board._current().properties.color == "#ff000080", "フォーカス移動で確定（前の8桁は6桁として読み透明度を維持）")
 		_check(board._property_rows.outline_color.input.field != null, "次の欄に移動")
 		await _key_code(KEY_ESCAPE)
 		_check(board.undo_edit() and board.shot == before, "移動後も1操作")
