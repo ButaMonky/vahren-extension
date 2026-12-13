@@ -410,6 +410,7 @@ class Timeline extends Control:
 	var _order_moved := false
 	var _order_alt := false
 	var _order_drag := false
+	var _heading_key_used := false
 	var _order_target := -1
 	var _drag_key_x := -1.0
 	var _hit_track := -1
@@ -426,6 +427,7 @@ class Timeline extends Control:
 		focus_exited.connect(frame_range.cancel_drag.bind(self))
 		visibility_changed.connect(frame_range.cancel_drag.bind(self))
 		focus_exited.connect(_view_drag.cancel)
+		focus_exited.connect(func(): _heading_key_used = false)
 		visibility_changed.connect(_view_drag.cancel)
 		mouse_exited.connect(_hover_changed.bind(Vector2.INF))
 
@@ -552,6 +554,7 @@ class Timeline extends Control:
 		_box_from = Vector2.INF
 		_expanded.clear()
 		_order_drag = false
+		_heading_key_used = false
 		_order_target = -1
 		_drag_key_x = -1.0
 		_view_start = 0.0
@@ -1046,9 +1049,20 @@ class Timeline extends Control:
 			return
 		if event is InputEventMouseMotion or event is InputEventMouseButton:
 			_hover_changed(event.position)
+		# 操作を拒否した場合も、離すまでは別の帯に次のキーを送らない。
+		if _heading_key_used:
+			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+				_heading_key_used = false
+			elif event is InputEventKey:
+				accept_event()
+				return
 		if _order_drag:
 			if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 				_clear_layer_drag()
+				_heading_key_used = true
+			elif event is InputEventKey and event.pressed and not event.echo and not _order_moved \
+					and event.get_modifiers_mask() == 0 and event.keycode in [KEY_DELETE, KEY_F2]:
+				_layer_heading_key(event.keycode)
 			elif event is InputEventMouseMotion:
 				_update_layer_drag(event.position)
 			elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
@@ -1247,6 +1261,21 @@ class Timeline extends Control:
 		_order_drag = true
 		queue_redraw()
 		return true
+
+
+	# 見出しを押したままの操作は、選択中の帯ではなく押し始めた段に送る。
+	func _layer_heading_key(key: Key) -> void:
+		var layer := _order_source
+		_clear_layer_drag()
+		_heading_key_used = true
+		if key == KEY_DELETE:
+			workbench._layer_menu_action(5, layer)
+			return
+		for track: Dictionary in workbench.shot.tracks:
+			if track.get("locked", false) and Layers.of(workbench.shot, track) == layer:
+				return
+		_heading_key_used = false
+		workbench._rename_layer(layer)
 
 
 	# 押し始めの段番号を使い、展開行の高さが移動しても行先を安定させる。
@@ -9412,6 +9441,10 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 		KEY_HOME, KEY_END:
 			pause()
 			seek(0.0 if event.keycode == KEY_HOME else float(shot.duration))
+		KEY_F2:
+			if _display != 0 or not _key_selection.is_empty() or _current().is_empty() or _current().get("locked", false):
+				return false
+			_rename_object(_current())
 		KEY_DELETE:
 			if _display != 0 or not _key_selection.is_empty() or _current().is_empty():
 				return false
