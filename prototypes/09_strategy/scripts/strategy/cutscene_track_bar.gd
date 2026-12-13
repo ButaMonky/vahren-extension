@@ -1,7 +1,17 @@
 # カットシーンの数値欄。中央の値と左右の増減ボタンを同じ高さに揃える。
-# 共通の数値入力、ドラッグ、Shift微調整、履歴の操作はそのまま使う。
+# 共通の数値入力と履歴の操作はそのまま使う。マウスとキーの操作は AviUtl2 に合わせる（#1563）。
+#  - ホイールだけでは値を変えず、設定画面のスクロールに渡す。Ctrl＋ホイールで値を変える。
+#  - 押しただけでは値が飛ばない。Alt＋クリックで押した位置の値にする。
+#  - ドラッグは押した所からの差で動かす。Shift を押している間は細かく動く。
+#  - ＋/－ボタンとドラッグ中の ←/→ キーは最小単位（step）ずつ。
 extends "res://scripts/editor/number_slider.gd"
 
+# Shift＋ドラッグのときに 1px の量に掛ける倍率。AviUtl2 は刻みを10倍細かくする（静的解析からの推定）。
+const FINE_DRAG_RATIO := 0.1
+# 1px で動く量の上限。AviUtl2 の既定と同じ 10（静的解析からの推定）。
+const DRAG_PER_PIXEL_MAX := 10.0
+# 1px で動く量の下限は最小単位のこの倍（静的解析からの推定）。
+const DRAG_PER_PIXEL_MIN_RATIO := 0.05
 
 var inspector_row := false
 var endpoint := false
@@ -9,11 +19,21 @@ var coordinate := false
 var key_time := INF
 var pair: HBoxContainer
 var pair_active := false
+# Alt＋クリックで始めたドラッグは、押した位置の値に追従する。
+var _jump_drag := false
+# ドラッグ中に Shift を押したか離したかを見て、そこから測り直す。
+var _fine_drag := false
 
 
 # 数値の両端に増減を置き、他のエディターには影響させない。
 func _ready() -> void:
 	super()
+	# Ctrl なしのホイールを親のスクロールまで届けるため、横棒と本体は入力を通す。
+	# それ以外のマウス入力は横棒で受け取り、親へは渡さない（_input_bar）。
+	mouse_filter = Control.MOUSE_FILTER_PASS
+	bar.mouse_filter = Control.MOUSE_FILTER_PASS
+	bar.tooltip_text = "ドラッグ：値を増減　Shift＋ドラッグ：細かく　Alt＋クリック：押した位置の値　Ctrl＋ホイール：増減　文字をクリック：直接入力"
+	set_process_input(false)
 	self_modulate.a = 0
 	get_line_edit().add_theme_font_size_override("font_size", 12)
 	get_line_edit().add_theme_stylebox_override("normal", StyleBoxEmpty.new())
@@ -101,7 +121,115 @@ func _at_position(x: float, fine: bool) -> void:
 		return
 	# 2.1.21aのX・Yは12pxで120変化する。
 	var unit := 10.0 if coordinate else minf(_increment(false), maxf(step, (max_value - min_value) / 100.0))
-	value = start_value + (x - origin.x) * unit * (0.1 if fine else 1.0)
+	value = start_value + (x - origin.x) * unit * (FINE_DRAG_RATIO if fine else 1.0)
+
+
+# 最小単位。step が 0 の欄でも動けるように小さな値を使う。
+func _unit() -> float:
+	return step if step > 0 else 0.001
+
+
+# 1px あたりの量。棒の幅いっぱい動かすと、表示している範囲（最小〜最大）を動き切る。
+func drag_per_pixel(fine: bool) -> float:
+	var amount := (max_value - min_value) / maxf(bar.size.x, 1)
+	amount = clampf(amount, _unit() * DRAG_PER_PIXEL_MIN_RATIO, DRAG_PER_PIXEL_MAX)
+	return amount * (FINE_DRAG_RATIO if fine else 1.0)
+
+
+# ドラッグの量を丸める刻み。最小単位の 1・2・5・10… 倍のうち、1px の量を超えない最大のもの。
+func drag_quantum(per_pixel: float) -> float:
+	var quantum := _unit()
+	var turn := 0
+	while true:
+		var next := quantum * (2.5 if turn % 3 == 1 else 2.0)
+		if next > per_pixel + 0.000001:
+			break
+		quantum = next
+		turn += 1
+	return quantum
+
+
+# 押した所からの差で値を決める。Alt＋クリックで始めたときだけ位置の値にする。
+func _drag_to(x: float, fine: bool) -> void:
+	if _jump_drag:
+		super._at_position(x, false)
+		return
+	if fine != _fine_drag:
+		# 途中で Shift を変えたら、今の位置と値から測り直して値を飛ばさない。
+		_fine_drag = fine
+		origin.x = x
+		start_value = value
+		return
+	if endpoint:
+		_at_position(x, fine)
+		return
+	var per_pixel := drag_per_pixel(fine)
+	value = start_value + snappedf((x - origin.x) * per_pixel, drag_quantum(per_pixel))
+
+
+# 棒のマウス操作。Ctrl なしのホイールだけは受け取らずに親（スクロール）へ渡す。
+func _input_bar(event: InputEvent) -> void:
+	if event is InputEventPanGesture:
+		return
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
+		if not event.ctrl_pressed or event.button_index in [MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
+			return
+		if event.pressed and editable:
+			# Ctrl＋Shift＋ホイールは最小単位ずつ。
+			var amount := _unit() if event.shift_pressed else _increment(false)
+			value += amount * (1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
+		bar.accept_event()
+		return
+	bar.accept_event()
+	if not editable:
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			held = true
+			set_process_input(true)
+			origin = event.position
+			start_value = value
+			_fine_drag = event.shift_pressed
+			_jump_drag = event.alt_pressed and not endpoint
+			var bounds := _number_bounds()
+			pending_text_click = not _jump_drag and (bounds.has_point(origin) or _label_bounds(bounds).has_point(origin))
+			if _jump_drag:
+				_drag_to(origin.x, false)
+		elif held:
+			held = false
+			set_process_input(false)
+			if pending_text_click:
+				_edit()
+			else:
+				released.emit()
+	elif event is InputEventMouseMotion and held:
+		if pending_text_click and absf(event.position.x - origin.x) < 2:
+			return
+		pending_text_click = false
+		_drag_to(event.position.x, event.shift_pressed)
+
+
+# ドラッグ中の ←/→ は最小単位で 1 つずつ動かす。押した所からの差も同じだけずらす。
+func _input(event: InputEvent) -> void:
+	if not held or not editable or not event is InputEventKey or not event.pressed:
+		return
+	if event.keycode not in [KEY_LEFT, KEY_RIGHT]:
+		return
+	var amount := _unit() * (1 if event.keycode == KEY_RIGHT else -1)
+	pending_text_click = false
+	start_value += amount
+	value += amount
+	get_viewport().set_input_as_handled()
+
+
+# ＋/－ボタンは最小単位ずつ。↺は初期値に戻す。
+func _button(symbol: String) -> void:
+	if not editable:
+		return
+	if symbol == "↺":
+		value = initial
+	else:
+		value += _unit() * (-1 if symbol == "−" else 1)
 
 
 # 現在値の直接入力を終えたときは表示中の区間に戻す。
