@@ -6,8 +6,6 @@ const HEAD := 23
 const ROW := 27
 const FILTERS := ["メディアオブジェクトを表示する", "フィルタオブジェクトを表示する", "制御オブジェクトを表示する",
 	"映像(画像)系のオブジェクトを表示する", "音声系のオブジェクトを表示する"]
-const SCENE_MENU := ["シーンを新規作成", "シーンを削除", "シーンを複製", "コピー", "貼り付け", "シーン名を変更",
-	"シーンの設定", "シーンをプリセットから追加", "シーンのプリセットを作成", "シーンをファイルから作成", "シーンをファイルに保存"]
 const COMMANDS := ["切り取り", "コピー", "貼り付け", "削除", "複製", "グループ化", "グループ解除"]
 
 var board: Variant
@@ -16,6 +14,9 @@ var rows: Array[int] = []
 var filters := [true, true, true, true, true]
 var _scroll := VScrollBar.new()
 var _hover := -1
+var _right_origin := Vector2.INF
+var _right_scroll := 0.0
+var _right_moved := false
 
 
 # 非表示のときは一覧の再構築を省く。
@@ -30,6 +31,7 @@ func setup(editor: Control, id: String) -> void:
 	_scroll.step = 1
 	_scroll.value_changed.connect(func(_value: float): queue_redraw())
 	visibility_changed.connect(sync_rows)
+	visibility_changed.connect(func(): _right_origin = Vector2.INF)
 	resized.connect(_resize_bar)
 	mouse_exited.connect(func(): _hover = -1; queue_redraw())
 
@@ -114,10 +116,10 @@ func _draw() -> void:
 		var active: bool = index < 0 or (panel_id == "objects" and selected_ids.has(board.shot.tracks[index].id))
 		if active or row == _hover:
 			draw_rect(Rect2(1, y, _width() - 2, ROW - 1), Color("7070bc") if active else Color("494949"))
-		var title := "Root"
+		var title: String = board._scene_title() if index < 0 else ""
 		if index >= 0:
 			var track: Dictionary = board.shot.tracks[index]
-			title = board.track_title(track)
+			title = board._scene_title(track) if panel_id == "scenes" else board.track_title(track)
 			if panel_id == "objects":
 				var x := _width() - 41
 				var locked: bool = track.get("locked", false)
@@ -152,8 +154,38 @@ func _draw_marker(font: Font, row: int, index: int, y: int) -> void:
 	draw_string(font, Vector2(6, y + 18), stamp + "  " + str(marker.name), HORIZONTAL_ALIGNMENT_LEFT, _width() - 10, 13)
 
 
+# 右ボタンは解放時にメニューを開く。ドラッグを始めたら元の行に戻っても開かない。
+func _scene_pointer(event: InputEvent) -> bool:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		if event.pressed:
+			_right_origin = event.position
+			_right_scroll = _scroll.value
+			_right_moved = false
+		elif _right_origin != Vector2.INF:
+			var start := _right_origin
+			_right_origin = Vector2.INF
+			if not _right_moved and start.distance_to(event.position) < 4.0:
+				open_context(start)
+		return true
+	if event is InputEventMouseMotion and _right_origin != Vector2.INF:
+		if not event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+			_right_origin = Vector2.INF
+			return false
+		var delta: Vector2 = event.position - _right_origin
+		_right_moved = _right_moved or delta.length() >= 4.0
+		if _right_moved:
+			_scroll.value = _right_scroll - roundf(delta.y / ROW)
+			_hover = _row_at(event.position)
+			queue_redraw()
+		return true
+	return false
+
+
 # 行の選択、表示、鍵は既存の編集操作を使う。
 func _gui_input(event: InputEvent) -> void:
+	if panel_id == "scenes" and _scene_pointer(event):
+		accept_event()
+		return
 	if event is InputEventMouseMotion:
 		_hover = _row_at(event.position)
 		queue_redraw()
@@ -197,18 +229,13 @@ func _selected_ids() -> Dictionary:
 
 
 # 行と余白で実機のメニューを切り替える。未接続の項目は無効表示する。
-func open_context() -> void:
-	var row := _row_at(get_local_mouse_position())
+func open_context(point := Vector2.INF) -> void:
+	var row := _row_at(get_local_mouse_position() if point == Vector2.INF else point)
 	var menu := PopupMenu.new()
 	menu.name = &"StoryListMenu"
 	if panel_id == "scenes":
-		for i in SCENE_MENU.size():
-			if row < 0 and i not in [0, 7]:
-				continue
-			if row >= 0 and i in [3, 5, 7, 9]:
-				menu.add_separator()
-			menu.add_item(SCENE_MENU[i])
-			menu.set_item_disabled(menu.item_count - 1, true)
+		var track: Dictionary = board.shot.tracks[rows[row]] if row >= 0 and rows[row] >= 0 else {}
+		preload("cutscene_scene_heading.gd").fill(menu, board, track, false, row < 0)
 	else:
 		if row >= 0 and not board.shot.tracks[rows[row]].get("locked", false):
 			if not _selected_ids().has(board.shot.tracks[rows[row]].id):
@@ -227,6 +254,12 @@ func open_context() -> void:
 		options.id_pressed.connect(_filter)
 		menu.add_submenu_node_item("オプション", options)
 	board._panel_layout.append_menu(menu, panel_id)
+	if panel_id == "scenes" and row >= 0:
+		# 実機の一覧行はチェックのない項目にも左の余白がある。
+		var panel := menu.theme.get_stylebox("panel", "PopupMenu").duplicate() as StyleBoxFlat
+		panel.content_margin_left += 16
+		panel.content_margin_right += 34
+		menu.add_theme_stylebox_override("panel", panel)
 	board._panel_layout._show_popup(menu, panel_id)
 
 

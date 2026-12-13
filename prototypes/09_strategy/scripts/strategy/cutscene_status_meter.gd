@@ -43,7 +43,7 @@ func sync_time() -> void:
 		var at := mini(total, 1 + floori(board.time * fps + 0.00001))
 		left = "%s / %s  |  %d / %d" % [board.Timeline._stamp(board.time), board.Timeline._stamp(duration), at, total]
 		var stage: Vector2 = board._canvas.FRAME
-		right = "Root   |   %d×%d   |   %dfps   |   %skHz" % [int(stage.x), int(stage.y), roundi(fps), String.num(AudioServer.get_mix_rate() / 1000.0, 2)]
+		right = "%s   |   %d×%d   |   %dfps   |   %skHz" % [board._scene_title(), int(stage.x), int(stage.y), roundi(fps), String.num(AudioServer.get_mix_rate() / 1000.0, 2)]
 		var track: Dictionary = board._current()
 		if not track.is_empty():
 			tooltip_text = board.track_title(track)
