@@ -90,6 +90,15 @@ func setup(editor: Control, id: String) -> void:
 			picker.color_changed.connect(_send_color)
 			scroll.add_child(picker)
 		"curve":
+			targets = MenuButton.new()
+			targets.name = &"StoryCurveTargets"
+			targets.tooltip_text = "時間制御の設定対象を選択"
+			targets.flat = true
+			title.add_child(targets)
+			title.mouse_filter = Control.MOUSE_FILTER_PASS
+			targets.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			targets.about_to_popup.connect(_list_curves)
+			targets.get_popup().index_pressed.connect(_choose_curve)
 			graph = Ease.new()
 			graph.size_flags_vertical = SIZE_EXPAND_FILL
 			add_child(graph)
@@ -202,6 +211,7 @@ func bind_source(control: Variant, caption := "") -> void:
 				_read_color(source.color)
 				source.color_changed.connect(_read_color)
 		"curve":
+			_update_curve_title()
 			graph.visible = source != null
 			if source:
 				_read_curve(source._kind, source._handles)
@@ -330,10 +340,83 @@ func _send_color(value: Color) -> void:
 		_updating = false
 
 
+# 現在の帯で設定欄から編集できる区間だけを列挙する。
+func _curve_choices() -> Array[Dictionary]:
+	var choices: Array[Dictionary] = []
+	var track: Dictionary = board._current()
+	if track.is_empty() or track.get("locked", false) or track.get("keys", {}).is_empty():
+		return choices
+	var origin: float = board.Cuts.key_origin(track)
+	for prop: String in board._current_channels():
+		var keys: Array = track.keys.get(prop, [])
+		var start := choices.size()
+		for i in range(keys.size() - 1):
+			var key: Array = keys[i]
+			if key.size() < 3 or key[2] not in ["curve", "in", "out", "inout"]:
+				continue
+			var at := origin + float(key[0])
+			if not board._time_in_track(track, at) or board.Cuts.is_discrete_channel(prop, key[1]):
+				continue
+			var method: String = "直線移動(時間制御)" if key[2] == "curve" else board.Terms.text("motion." + str(key[2]))
+			var label := "[%s] %s" % [board._row_title(prop, track), method]
+			choices.append({"track": track.id, "prop": prop, "index": i, "at": at, "label": label})
+		if choices.size() - start > 1:
+			for j in range(start, choices.size()):
+				choices[j].label += "　%.3f秒～" % choices[j].at
+	return choices
+
+
+func _active_curve(item: Dictionary) -> bool:
+	return is_instance_valid(source) and board.channel == item.prop and board.selected_key == item.index
+
+
+func _update_curve_title() -> void:
+	var menu := targets.get_popup()
+	menu.hide()
+	menu.clear()
+	var choices := _curve_choices()
+	title.text = " ◷  時間制御編集"
+	targets.disabled = choices.is_empty()
+	for item in choices:
+		if _active_curve(item):
+			var kind: String = board._current().kind
+			title.text = " ◷  %s %s" % [board.Cuts.KINDS[kind], item.label]
+			break
+	title.modulate = Color.GRAY if targets.disabled else Color.WHITE
+	targets.accessibility_name = title.text.strip_edges()
+	targets.tooltip_text = title.text.strip_edges() + "　設定対象を選択" if not choices.is_empty() else "時間制御の設定対象なし"
+
+
+func _list_curves() -> void:
+	var menu := targets.get_popup()
+	menu.clear()
+	for item in _curve_choices():
+		menu.add_radio_check_item(item.label)
+		menu.set_item_checked(menu.item_count - 1, _active_curve(item))
+		menu.set_item_metadata(menu.item_count - 1, item)
+
+
+func _choose_curve(index: int) -> void:
+	var menu := targets.get_popup()
+	if index < 0 or index >= menu.item_count:
+		return
+	var item: Dictionary = menu.get_item_metadata(index)
+	if _active_curve(item) or not _curve_choices().has(item):
+		return
+	board._finish_current_gesture()
+	board.channel = item.prop
+	board.selected_key = item.index
+	board._key_selection.clear()
+	board._rebuild()
+	board._timeline.queue_redraw()
+
+
 # 設定欄で選択した区間をグラフへ写す。
 func _read_curve(kind: String, handles: Array) -> void:
 	if _updating:
 		return
+	if graph._kind != kind:
+		_update_curve_title()
 	graph.set_segment(kind, handles)
 	graph._coordinates.hide()
 	graph._progress_label.hide()
@@ -345,8 +428,11 @@ func _read_curve(kind: String, handles: Array) -> void:
 func _send_curve(kind: String, handles: Array) -> void:
 	if is_instance_valid(source):
 		_updating = true
+		var changed_method: bool = source._kind != kind
 		source.set_segment(kind, handles)
 		source.changed.emit(kind, handles)
+		if changed_method:
+			_update_curve_title()
 		graph._coordinates.hide()
 		_updating = false
 
