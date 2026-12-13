@@ -10261,7 +10261,7 @@ func _panel_key_input(event: InputEvent, viewport: Viewport) -> void:
 		return
 	if focus in [_timeline, _frame_table] and not (event.is_command_or_control_pressed() or event.alt_pressed or event.shift_pressed):
 		if event.keycode in [KEY_PAGEUP, KEY_PAGEDOWN]:
-			_step_timeline_frame(-1 if event.keycode == KEY_PAGEUP else 1)
+			_timeline.frame_range.jump_custom(_timeline, "A", -1 if event.keycode == KEY_PAGEUP else 1)
 			viewport.set_input_as_handled()
 			return
 		if event.keycode == KEY_SPACE and not _play.disabled:
