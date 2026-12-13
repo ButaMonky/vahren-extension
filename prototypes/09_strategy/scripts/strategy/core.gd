@@ -11,6 +11,7 @@ const DataLoader := preload("res://scripts/data_loader.gd")
 const Growth := preload("res://scripts/growth.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 const CombatSkill := preload("res://scripts/combat_skill.gd")
+const SummonForever := preload("res://scripts/summon_forever.gd")
 const HIDDEN_FORTRESS := "hidden_until_revealed"
 const FORTRESS_APPROACH := "revealed_from"
 const CHAPTER_HIDDEN := "chapter_hidden"
@@ -69,6 +70,7 @@ var player_person_id := ""
 var person_turn := false
 var game_over := ""           # "" / "win" / "lose"
 var chapter_values := {}      # このプレイの章をまたぐ記録
+var summon_forever := {}      # ⑨ forever の作品全体（field）の数え（段階 S6b、#1779）。人材・勢力の分はそれぞれの summon_forever
 # 一覧の決まり（作品の list_rules。#1594）。保存しない（作品のデータから毎回作る）。
 var _list_rules := {}         # 検査を通した本文：recruit・hire
 var _lua_host: Variant = null
@@ -96,6 +98,7 @@ func setup_data(p_scenario: Dictionary, p_rules: Dictionary, p_skills: Dictionar
 func new_game(p_seed: int, person_id := "") -> void:
 	player_person_id = person_id if person_id in scenario.get("person_starts", []) else ""
 	chapter_values.clear()
+	summon_forever = {}
 	_automatic_events_started.clear()
 	last_battle_facts.clear()
 	seed_value = p_seed
@@ -1393,6 +1396,8 @@ func to_dict() -> Dictionary:
 		result["timed_truces"] = timed_truces.duplicate(true)
 	if not chapter_values.is_empty():
 		result["chapter_values"] = chapter_values.duplicate()
+	if not summon_forever.is_empty():
+		result["summon_forever"] = summon_forever.duplicate(true)
 	return result
 
 
@@ -1576,6 +1581,8 @@ func from_dict(d: Dictionary) -> String:
 	player_person_id = saved_player
 	person_turn = saved_person_turn
 	chapter_values = opened_values
+	# 保存の版は上げない：無ければ 0、形の崩れた枠は捨てる（段階 S6b）。
+	summon_forever = SummonForever.clean(d.get("summon_forever"), "field")
 	_automatic_events_started = opened_events
 	last_battle_facts = saved_battle_facts.duplicate(true)
 	timed_truces.clear()
@@ -1616,8 +1623,10 @@ func from_dict(d: Dictionary) -> String:
 		# 古い保存（troop_ranks が無い・長さが違う）は兵の人数にそろえて読む。
 		sync_troop_ranks(p)
 		_clean_person_passives(p)
+		_clean_summon_forever(p, "person")
 	for f in factions:
 		f["money"] = int(f.get("money", 0))
+		_clean_summon_forever(f, "faction")
 	for id in base_order:
 		bases[id]["income"] = int(bases[id]["income"])
 		if bases[id].has("fortification_percent"):
@@ -2490,6 +2499,7 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 				p["fled"] = true
 		_apply_skill_change(p, res.get("skill_changes", {}).get(id))
 		_apply_lasting_awakening(p, surv.get(id, {}), res.get("awakenings", {}).get(id, {}))
+	_apply_summon_forever(res.get("summon_forever"))
 	for id in a["attackers"] + reinforcements.keys().filter(func(id): return id in a["defenders"]):
 		if id not in waiting:
 			persons[id]["acted"] = true
@@ -2731,6 +2741,37 @@ func _apply_skill_change(person: Dictionary, change: Variant) -> void:
 			person.erase("battle_passives")
 		else:
 			person.battle_passives = passives
+
+
+# 戦果の forever の数え（{"persons": {人材ID: 表}, "factions": {勢力ID: 表}, "field": 表}）を足す。知らない人材・勢力は捨てる。
+func _apply_summon_forever(value: Variant) -> void:
+	if not value is Dictionary:
+		return
+	var people: Variant = value.get("persons", {})
+	if people is Dictionary:
+		for id: Variant in people:
+			if id is String and persons.has(id):
+				_set_summon_forever(persons[id], SummonForever.added(persons[id].get("summon_forever"), people[id], "person"))
+	var sides: Variant = value.get("factions", {})
+	if sides is Dictionary:
+		for id: Variant in sides:
+			var f: Dictionary = faction(String(id)) if id is String else {}
+			if not f.is_empty():
+				_set_summon_forever(f, SummonForever.added(f.get("summon_forever"), sides[id], "faction"))
+	if value.has("field"):
+		summon_forever = SummonForever.added(summon_forever, value.field, "field")
+
+
+func _clean_summon_forever(holder: Dictionary, owner: String) -> void:
+	if holder.has("summon_forever"):
+		_set_summon_forever(holder, SummonForever.clean(holder.summon_forever, owner))
+
+
+func _set_summon_forever(holder: Dictionary, value: Dictionary) -> void:
+	if value.is_empty():
+		holder.erase("summon_forever")
+	else:
+		holder["summon_forever"] = value
 
 
 # 人材の battle_passives を、作品にある常に効く技だけにそろえる（古い保存・作品の技が消えた保存も読む）。捨てた技は警告。

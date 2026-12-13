@@ -15,6 +15,7 @@ const SIDES := [["ally", "使い手の味方"], ["enemy", "使い手の敵"], ["
 const PLACES := [["caster", "使い手のそば"], ["target", "狙った地点"], ["person", "指定の人材のそば"]]
 const FOLLOWS := [["", "自由に動く"], ["caster", "使い手の周りから離れない"], ["person", "指定の人材の周りから離れない"]]
 const LIMIT_WHATS := [["uses", "使った回数"], ["spawned", "出た数（合計）"], ["alive", "今いる数"]]
+const LIMIT_SPANS := [["battle", "この戦闘の中だけ"], ["forever", "ずっと（戦闘をまたぐ）"]]
 const LIMIT_BYS := [["skill", "この技ごと"], ["caster", "使い手ごと"], ["squad", "部隊ごと"], ["side", "陣営ごと"], ["field", "戦場全体"]]
 
 var skill: Dictionary
@@ -397,7 +398,8 @@ func _limits_box() -> Control:
 	box.name = &"SkillSummonLimits"
 	var head := Label.new()
 	head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	head.text = "限度数（全部の行を満たすときだけ召喚できます。「同時に場に残る上限」は1行目として数えます。この戦闘の中だけ）"
+	head.text = "限度数（全部の行を満たすときだけ召喚できます。「同時に場に残る上限」は1行目として数えます。" \
+		+ "「ずっと」は戦闘をまたいで人材・勢力・作品全体ごとに数え、人材でない使い手には効きません）"
 	box.add_child(head)
 	var rows: Array = value.get("limits", [])
 	for i in rows.size():
@@ -420,13 +422,26 @@ func _limit_row(rows: Array, index: int) -> Control:
 	var what := _options("SkillSummonLimitWhat", LIMIT_WHATS, String(row.get("what", "uses")))
 	what.item_selected.connect(func(i: int):
 		row["what"] = LIMIT_WHATS[i][0]
-		_changed())
+		# 今いる数は戦闘ごとなので、ずっとと組めない（段階 S6b）。
+		if row.what == "alive":
+			row.erase("span")
+		_changed(true))
 	line.add_child(what)
 	var by := _options("SkillSummonLimitBy", LIMIT_BYS, String(row.get("by", "caster")))
 	by.item_selected.connect(func(i: int):
 		row["by"] = LIMIT_BYS[i][0]
 		_changed())
 	line.add_child(by)
+	var span := _options("SkillSummonLimitSpan", LIMIT_SPANS, String(row.get("span", "battle")))
+	span.disabled = row.get("what") == "alive"
+	span.tooltip_text = "今いる数は戦闘ごとに数えます。" if span.disabled else "ずっと：戦闘をまたいで数え続けます（戦略の保存に残ります）。"
+	span.item_selected.connect(func(i: int):
+		if LIMIT_SPANS[i][0] == "forever":
+			row["span"] = "forever"
+		else:
+			row.erase("span")
+		_changed())
+	line.add_child(span)
 	if row.get("max") is Dictionary:
 		var stat := Label.new()
 		stat.name = &"SkillSummonLimitStat"

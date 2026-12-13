@@ -85,6 +85,13 @@ func _run() -> void:
 	await _type_into(_find("SkillSummonLimitMax"), "6")
 	await _click(_find("SkillSummonLimitAdd"))
 	_check((skill.summon.limits as Array).size() == 2, "限度数の行を2行にできる")
+	# 2行目を「ずっと」にする（段階 S6b、#1779）。今いる数にすると「ずっと」は外れて選べなくなる。
+	await _pick_in("SkillSummonLimit1", "SkillSummonLimitSpan", 1)
+	_check(skill.summon.limits[1].get("span") == "forever" and Skill.valid(skill), "限度数の行を「ずっと」にできる")
+	await _pick_in("SkillSummonLimit1", "SkillSummonLimitWhat", 2)
+	var span := _find("SkillSummonLimit1").find_child("SkillSummonLimitSpan", true, false) as OptionButton
+	_check(skill.summon.limits[1].get("what") == "alive" and not skill.summon.limits[1].has("span")
+		and span != null and span.disabled and Skill.valid(skill), "今いる数にすると「ずっと」が外れ、選べない")
 	await _click(_find("SkillSummonLimit1").find_child("SkillSummonLimitRemove", true, false) as Control)
 	_check(skill.summon.get("limits") == [{"what": "spawned", "by": "caster", "max": 6}] and Skill.valid(skill),
 		"限度数の行を直し、消せる（%s）" % str(skill.summon.get("limits")))
@@ -151,6 +158,18 @@ func _pick(node_name: String, id: String) -> void:
 	if options == null:
 		return
 	await _pick_index(node_name, _item(options, id))
+
+
+# 行 row_name の中の一覧 node_name を、開いて下矢印と Enter で index 番目にする。
+func _pick_in(row_name: String, node_name: String, index: int) -> void:
+	var row := _find(row_name)
+	var options := row.find_child(node_name, true, false) as OptionButton if row != null else null
+	if options == null:
+		return
+	await _click(options)
+	for i in index + 1:
+		await _key(KEY_DOWN)
+	await _key(KEY_ENTER)
 
 
 func _pick_index(node_name: String, index: int) -> void:

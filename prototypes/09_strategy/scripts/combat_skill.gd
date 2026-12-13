@@ -189,7 +189,7 @@ static func summon_unit_ids(skill: Dictionary) -> Array:
 	return value.duplicate()
 
 
-# 欄 summon（§1.1・§1.3・§1.4・§2.1）の誤り。正しければ空。limits の forever は S6 で受け付ける。
+# 欄 summon（§1.1・§1.3・§1.4・§2.1）の誤り。正しければ空。limits の forever は S6b（#1779）から受け付ける。
 static func summon_problem(skill: Dictionary) -> String:
 	if not skill.has("summon"):
 		return "" if skill.get("unit") is String else "兵種の配列は召喚の設定（summon）がある技だけで使えます"
@@ -282,10 +282,10 @@ static func summon_limit_row_problem(row: Variant) -> String:
 	if not SUMMON_LIMIT_BYS.has(row.get("by")):
 		return "限度数の by は skill・caster・squad・side・field のどれかです"
 	var span: Variant = row.get("span", "battle")
-	if span == "forever":
-		return "ずっと数える限度数は S6 の後で使えます" if row.what != "alive" else "alive は forever と組めません"
-	if span != "battle":
-		return "限度数の span は battle です"
+	if span == "forever" and row.what == "alive":
+		return "alive は forever と組めません"
+	if span != "battle" and span != "forever":
+		return "限度数の span は battle か forever です"
 	var limit: Variant = row.get("max")
 	if limit is Dictionary:
 		for key: Variant in limit:
@@ -321,6 +321,8 @@ static func summon_options(skill: Dictionary) -> Dictionary:
 	var limits: Array = [{"what": "alive", "by": "skill", "max": options.alive_cap}]
 	for row: Dictionary in value.get("limits", []):
 		var copy := {"what": String(row.what), "by": String(row.by)}
+		if row.get("span") == "forever":
+			copy["span"] = "forever"
 		copy["max"] = (row.max as Dictionary).duplicate() if row.max is Dictionary else int(row.max)
 		limits.append(copy)
 	options.limits = limits

@@ -67,8 +67,10 @@ func _lua(sim: Sim, unit: int, source: String) -> Dictionary:
 func _check_fields() -> void:
 	_check(Skill.valid(_limited([{"what": "uses", "by": "caster", "max": 3}, {"what": "alive", "by": "side",
 		"max": {"stat": "level", "percent": 10, "add": 1}}])), "limits の正しい例")
-	_check(not Skill.valid(_limited([{"what": "spawned", "by": "skill", "span": "forever", "max": 20}]))
-		and not Skill.valid(_limited([{"what": "alive", "by": "skill", "span": "forever", "max": 2}])), "forever は S2 では誤り")
+	_check(Skill.valid(_limited([{"what": "spawned", "by": "skill", "span": "forever", "max": 20}]))
+		and not Skill.valid(_limited([{"what": "alive", "by": "skill", "span": "forever", "max": 2}]))
+		and not Skill.valid(_limited([{"what": "uses", "by": "skill", "span": "always", "max": 2}])),
+		"forever は uses・spawned と組める（S6b、#1779）。alive と forever・知らない span は誤り")
 	_check(not Skill.valid(_limited([{"what": "uses", "by": "team", "max": 3}])) and not Skill.valid(_limited([{"what": "uses", "by": "caster", "max": -1}]))
 		and not Skill.valid(_limited([{"what": "uses", "by": "caster", "max": {"stat": "mp"}}]))
 		and not Skill.valid(_limited([{"what": "uses", "by": "caster", "max": 1, "per": 2}])), "limits の誤り")
@@ -161,7 +163,7 @@ if a ~= 2 or b ~= 4 or c ~= 2 or d ~= 4 then unit_hp("数が違う " .. a .. " "
 	_check(String(read.problem).is_empty(), "命中時の Lua の summon_count は A と同じ数（%s）" % read.problem)
 	_check(sim.summons.count(sim, "alive", "skill", caster, sim.summon_skill_key(sim.utype[caster])) == 2, "A と同じ数")
 	var wrong := _lua(sim, caster, "summon_count{what = \"alive\", by = \"skill\", span = \"forever\"}")
-	_check(String(wrong.problem).contains("S6"), "summon_count の forever は誤り")
+	_check(String(wrong.problem).contains("alive は forever と組めません"), "summon_count の alive と forever は誤り（%s）" % wrong.problem)
 	_check(not sim._evaluate_skill_cast_lua(sim.utype[caster], sim.native_tick, 1.0, 1.0, null, null),
 		"使い手の番号が来ない（古い戦闘ライブラリ）ときは欄 summon の技を使わない")
 

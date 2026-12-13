@@ -14,6 +14,7 @@ const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const SquadAuthoring := preload("squad_authoring.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Growth := preload("res://scripts/growth.gd")
+const SummonForever := preload("res://scripts/summon_forever.gd")
 
 const MAX_TICKS := 20000     # 念のための上限（ふつうは戦闘の決まりの時間切れ 300 秒で終わる。時間切れは守り側の勝ち）
 
@@ -118,6 +119,8 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 		stage["effect_defs"] = private_effects.duplicate(true)
 	if not skills.is_empty():
 		stage["_battle_transform_skills"] = skills.duplicate(true)
+	# ⑨ forever の戦闘の前までの数えと、陣営の番号 → 勢力ID（段階 S6b、#1779）。
+	stage["_summon_forever"] = _summon_forever_stage(core, a, att_team)
 	# 技の Lua の find_persons・person_get が読む全人材の写し（#1721 段階Q4。person_order の順）。
 	stage["_person_snapshot"] = PersonQuery.snapshot(core)
 	# 人材を呼ぶ技（写し）がある戦闘だけ、型を作る欄（成長の上書き・装備・見た目）を足す（BATTLE-SUMMON-SKILLS §2.2）。
@@ -127,6 +130,32 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 			gear[id] = Equipment.resolve(core.persons[id].get("equipment", {}), equipment)
 		PersonQuery.add_copy_fields(stage["_person_snapshot"], core, gear)
 	return stage
+
+
+# 出撃する人材・両方の勢力・作品全体の forever の数え（無い持ち主は書かない）。sides_factions は陣営 → 勢力ID。
+static func _summon_forever_stage(core, a: Dictionary, att_team: int) -> Dictionary:
+	var persons := {}
+	for id: String in a["attackers"] + a["defenders"]:
+		var holder: Dictionary = SummonForever.clean(core.persons[id].get("summon_forever"), "person")
+		if not holder.is_empty():
+			persons[id] = holder
+	var sides := {}
+	var factions := {str(att_team): String(a.get("attacker", "")), str(1 - att_team): String(a.get("defender", ""))}
+	for team: String in factions:
+		var faction: Dictionary = core.faction(factions[team]) if not factions[team].is_empty() else {}
+		if not faction.is_empty():
+			var holder: Dictionary = SummonForever.clean(faction.get("summon_forever"), "faction")
+			if not holder.is_empty():
+				sides[team] = holder
+	var value := {"sides_factions": factions}
+	if not persons.is_empty():
+		value["persons"] = persons
+	if not sides.is_empty():
+		value["sides"] = sides
+	var field: Dictionary = SummonForever.clean(core.summon_forever, "field")
+	if not field.is_empty():
+		value["field"] = field
+	return value
 
 
 # 人材の兵を戦闘の squad.troops（[{type, count, ranks}]）にする。兵の並び（先に雇った順）を保ったまま、
@@ -173,6 +202,11 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 	var signals: Array = sim.battle_signals()
 	if not signals.is_empty():
 		res["battle_signals"] = signals
+	# ⑨ forever のこの戦闘で増えた分（段階 S6b、#1779）。倒れた人材の分も返す。
+	if "summons" in sim and not sim.summons.forever_added.is_empty():
+		var forever: Dictionary = sim.summons.forever_result(stage.get("_summon_forever", {}).get("sides_factions", {}))
+		if not forever.is_empty():
+			res["summon_forever"] = forever
 	var timed_out: bool = sim.winner == BattleTime.TIMEOUT_WINNER
 	if sim.growth != null:
 		sim.finish_growth()
