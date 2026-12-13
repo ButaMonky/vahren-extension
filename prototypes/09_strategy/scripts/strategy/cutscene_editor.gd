@@ -104,6 +104,7 @@ var _key_paste_here: Button
 var _key_stretch: Button
 var _key_band_stretch: Button
 var _band_selection := {}
+var _individual_bands := false
 var _pending_place := {}  # 右クリックの「物の追加」で決めた段と時間 {layer, start, end}
 # 地図の編集画面と共有し、演出の窓を開き直しても保存時点を引き継ぐ。
 var saved_shots := {}
@@ -364,6 +365,7 @@ class Timeline extends Control:
 	var _marker_drag_start := 0.0
 	var _marker_drag_x := 0.0
 	var _marker_drag_view := {}
+	var select_group_on_click := true
 	var show_waveform := true
 	var absolute_waveform := false
 	var hide_waveform_name := false
@@ -772,8 +774,7 @@ class Timeline extends Control:
 		_group_ids = []
 		_group_plan = {}
 		if hit == BandHit.BODY:
-			var ids: Dictionary = workbench._band_selection if workbench._band_selection.has(track.id) else {track.id: true}
-			ids = BandGroups.expand(workbench.shot, ids)
+			var ids: Dictionary = workbench._band_targets(track, true)
 			if ids.size() > 1:
 				_group_ids = ids.keys()
 		_band_shift = 0.0
@@ -948,14 +949,14 @@ class Timeline extends Control:
 			ids = _boxed_ids(Rect2(0, HEADER + _row_at(_box_from) * row_height, size.x, row_height), true)
 		else:
 			ids = _boxed_ids(_band_box(), labels)
-		ids = BandGroups.selectable(workbench.shot, ids)
+		ids = BandGroups.selectable(workbench.shot, ids, select_group_on_click)
 		if click and not _box_double and not _box_range:
 			if ids.is_empty():
 				return
 			var selected: Dictionary = workbench._band_selection.duplicate()
 			if not current.is_empty():
 				selected[current.id] = true
-			selected = BandGroups.selectable(workbench.shot, selected)
+			selected = BandGroups.selectable(workbench.shot, selected, select_group_on_click)
 			if ids.keys().all(func(id): return selected.has(id)):
 				for id: String in ids:
 					selected.erase(id)
@@ -966,7 +967,7 @@ class Timeline extends Control:
 			primary = "" if ids.is_empty() else ids.keys().back()
 		workbench._key_selection.clear()
 		workbench._band_selection = ids
-		workbench.select_track(-1 if primary.is_empty() else KeyTools.track_index(workbench.shot, primary))
+		workbench.select_track(-1 if primary.is_empty() else KeyTools.track_index(workbench.shot, primary), not select_group_on_click)
 
 
 	# 描画と矩形選択で短い帯の最小幅も一致させる。
@@ -2228,7 +2229,7 @@ func is_edit_dirty() -> bool:
 func _edit_view() -> Dictionary:
 	return {"selected":selected, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
 		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
-		"key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
+		"individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
 
 
 # ドラッグ中は下見だけ追随させ、履歴には動かす前後だけを置く。
@@ -2364,6 +2365,7 @@ func restore_edit_history_position(position: int) -> bool:
 	channel = view.channel
 	selected_key = view.key
 	_key_selection = view.get("key_selection", {}).duplicate()
+	_individual_bands = view.get("individual_bands", false)
 	_band_selection = view.get("band_selection", {}).duplicate()
 	_key_status.hide()
 	_marker_index = int(view.get("marker", -1))
@@ -3466,9 +3468,10 @@ func focus_repair_track(path: Array) -> void:
 	_reveal_track(index)
 
 
-func select_track(i: int) -> void:
+func select_track(i: int, individual := false) -> void:
 	if i >= 0 and i < shot.tracks.size() and shot.tracks[i].get("locked", false):
 		return
+	_individual_bands = individual and i >= 0
 	_lock_origin = ""
 	if not _repair_track_path.is_empty() and (i < 0 or i >= shot.tracks.size() or shot.tracks[i].id != _repair_track_path[0]):
 		_repair_track_path.clear()
@@ -4280,7 +4283,7 @@ func _add_toolbar_key() -> void:
 		_insert_keys([channel])
 
 
-func _select_band(index: int, add: bool) -> void:
+func _select_band(index: int, add: bool, individual := false) -> void:
 	_key_selection.clear()
 	if shot.tracks[index].get("locked", false):
 		return
@@ -4292,9 +4295,9 @@ func _select_band(index: int, add: bool) -> void:
 		index = -1 if _band_selection.is_empty() else KeyTools.track_index(shot, _band_selection.keys().back())
 	else:
 		_band_selection[id] = true
-	_band_selection = BandGroups.selectable(shot, _band_selection)
+	_band_selection = BandGroups.selectable(shot, _band_selection, not individual)
 	_key_status.hide()
-	select_track(index)
+	select_track(index, individual)
 
 
 func _select_key_ref(ref: Array, add: bool) -> void:
@@ -4343,12 +4346,23 @@ func _select_key_range(a: float, b: float, add: bool, only_track := "", only_pro
 	_timeline.queue_redraw()
 
 
+# 設定を変えただけでは、直前に個別選択した帯の操作対象を広げない。
+# 鍵のある組は全員を検査対象に戻し、従来の移動・編集禁止を維持する。
+func _band_targets(track: Dictionary, clicking: bool) -> Dictionary:
+	var individual := not _timeline.select_group_on_click if clicking else _band_selection.has(track.id)
+	var keep := _band_selection.has(track.id) and (not clicking or not individual or _individual_bands)
+	var ids: Dictionary = _band_selection if keep else {track.id: true}
+	if individual and not BandGroups.protected_group(shot, ids):
+		return ids
+	return BandGroups.expand(shot, ids)
+
+
 # 現在の帯が複数選択に含まれるときだけ、まとめて操作する。
 func _command_band_ids(show_warning := true) -> Dictionary:
 	var track := _current()
 	if track.is_empty() or track.get("locked", false):
 		return {}
-	var ids := BandGroups.expand(shot, _band_selection if _band_selection.has(track.id) else {track.id: true})
+	var ids := _band_targets(track, false)
 	for member: Dictionary in shot.tracks:
 		if ids.has(member.id) and member.get("locked", false):
 			if show_warning:
@@ -6758,7 +6772,7 @@ func _commit_aligned_edge(row: int, left: bool, position: float, at: float) -> v
 	var edge := "start" if left else "end"
 	var value := float(plan.guide[0 if left else 1])
 	if plan.locked or absf(value - float(track[edge])) <= KeyTools.TIME_EPSILON:
-		_select_band(row, false)
+		_select_band(row, false, not _timeline.select_group_on_click)
 		if plan.locked:
 			_show_track_status("組に鍵のかかった帯があります。鍵を外してから操作してください。")
 		else:
@@ -6777,7 +6791,7 @@ func _commit_aligned_edge(row: int, left: bool, position: float, at: float) -> v
 		return
 	pause()
 	shot.tracks = draft.tracks
-	_select_band(row, false)
+	_select_band(row, false, not _timeline.select_group_on_click)
 	_changed("組の開始を変更" if left else "組の終了を変更", before)
 
 
@@ -6793,9 +6807,11 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 	var to_layer := layer >= Layers.LAYER_MIN and layer != Layers.of(shot, track) and action == Timeline.BandHit.BODY
 	if not to_layer and is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
 		_key_selection.clear()
-		if not _band_selection.has(track.id):
+		if not _timeline.select_group_on_click and action == Timeline.BandHit.BODY:
+			_band_selection = {track.id: true}
+		elif not _band_selection.has(track.id):
 			_band_selection.clear()
-		select_track(row)
+		select_track(row, not _timeline.select_group_on_click)
 		seek(at)
 		return
 	var label := "トラックを時刻方向に移動"
@@ -6809,7 +6825,10 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		if not String(move.problem).is_empty():
 			_show_track_status(move.problem)
 			return
-		select_track(row)
+		if not _timeline.select_group_on_click:
+			_band_selection = {track.id: true}
+			_key_selection.clear()
+		select_track(row, not _timeline.select_group_on_click)
 		var replacement: Dictionary = move.shot.tracks[KeyTools.track_index(move.shot, track.id)]
 		for field: String in ["start", "end", "key_start", "source_clock"]:
 			if replacement.has(field):
@@ -6821,7 +6840,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			selected = KeyTools.track_index(shot, track.id)
 			label = "物を別の段へ移動"
 	else:
-		select_track(row)
+		select_track(row, not _timeline.select_group_on_click)
 		var edge := "start" if action == Timeline.BandHit.LEFT_EDGE else "end"
 		_apply_track_edge(track, edge, guide[0] if edge == "start" else guide[1])
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
@@ -6834,7 +6853,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float) -> void:
 	if not String(plan.problem).is_empty():
 		if not BandGroups.group_of(shot.tracks[row]).is_empty():
-			_select_band(row, false)
+			_select_band(row, false, not _timeline.select_group_on_click)
 		_show_track_status(plan.problem)
 		return
 	var track: Dictionary = shot.tracks[row]
@@ -6845,7 +6864,7 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float) -> vo
 	if not change_layer and is_zero_approx(plan.shift):
 		_key_selection.clear()
 		_band_selection = picked
-		select_track(row)
+		select_track(row, not _timeline.select_group_on_click)
 		seek(at)
 		return
 	var source := shot.duplicate()
@@ -6860,7 +6879,7 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float) -> vo
 	_key_selection.clear()
 	shot.duration = move.shot.duration
 	shot.tracks = move.shot.tracks
-	select_track(KeyTools.track_index(shot, track.id))
+	select_track(KeyTools.track_index(shot, track.id), not _timeline.select_group_on_click)
 	_changed("選択した帯をまとめて移動", before)
 
 

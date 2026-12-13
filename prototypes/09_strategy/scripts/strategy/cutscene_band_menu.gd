@@ -11,7 +11,7 @@ static func build(board: Control, index: int) -> PopupMenu:
 	var popup := PopupMenu.new()
 	popup.name = &"StoryBandMenu"
 	var track: Dictionary = board.shot.tracks[index]
-	var ids := Groups.expand(board.shot, board._band_selection if board._band_selection.has(track.id) else {track.id: true})
+	var ids: Dictionary = board._band_targets(track, not board._band_selection.has(track.id))
 	var members: Array = board.shot.tracks.filter(func(t: Dictionary) -> bool: return ids.has(t.id))
 	var editable := not members.any(func(t: Dictionary) -> bool: return t.get("locked", false))
 	var group := Groups.group_of(track)
@@ -59,9 +59,9 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String) -> vo
 		board._paste_bands()
 		return
 	if not board._band_selection.has(id):
-		board._select_band(index, false)
+		board._select_band(index, false, not board._timeline.select_group_on_click)
 	elif board.selected != index:
-		board.select_track(index)
+		board.select_track(index, board._individual_bands)
 	match action:
 		"切り取り": board._remove_bands(true)
 		"コピー": board._copy_bands()

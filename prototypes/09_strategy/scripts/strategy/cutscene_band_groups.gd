@@ -9,8 +9,8 @@ static func group_of(track: Dictionary) -> String:
 
 
 # 選択表示では鍵付きの帯を主選択にしない。編集の検査では組全体を扱う。
-static func selectable(shot: Dictionary, ids: Dictionary) -> Dictionary:
-	var result := expand(shot, ids).duplicate()
+static func selectable(shot: Dictionary, ids: Dictionary, include_group := true) -> Dictionary:
+	var result := (expand(shot, ids) if include_group else ids).duplicate()
 	for track: Dictionary in shot.tracks:
 		if track.get("locked", false):
 			result.erase(track.id)
