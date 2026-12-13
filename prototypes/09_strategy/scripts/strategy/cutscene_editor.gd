@@ -386,6 +386,7 @@ class Timeline extends Control:
 	var _group_plan := {}
 	var _band_guide := PackedFloat64Array([0.0, 0.0])
 	var rows: Array[Dictionary] = []
+	var _base_rows := 0
 	var _band_slots: Array[int] = []
 	var _expanded := {}
 	var _hover_point := Vector2.INF
@@ -411,7 +412,7 @@ class Timeline extends Control:
 		var scroll := get_parent() as ScrollContainer
 		if scroll != null:
 			scroll.get_v_scroll_bar().value_changed.connect(queue_redraw.unbind(1))
-			scroll.resized.connect(queue_redraw)
+			scroll.resized.connect(refresh_height)
 		resized.connect(clamp_view)
 		focus_exited.connect(frame_range.cancel_drag.bind(self))
 		visibility_changed.connect(frame_range.cancel_drag.bind(self))
@@ -624,6 +625,7 @@ class Timeline extends Control:
 				if _expanded.has(tracks[index].id):
 					for prop: String in Cuts.channels_for(tracks[index]):
 						rows.append({"track": index, "prop": prop, "layer": layer, "members": [] as Array[int]})
+		_base_rows = rows.size()
 
 
 	# 段の行の位置（項目行を除く）。
@@ -787,7 +789,7 @@ class Timeline extends Control:
 			if not destination.is_empty():
 				_band_layer = int(destination.layer)
 			elif point.y >= _scroll_y() + HEADER:
-				_band_layer = Layers.row_count(workbench.shot)
+				_band_layer = rows.back().layer if not rows.is_empty() else Layers.LAYER_MIN
 			elif not _group_ids.is_empty():
 				_band_layer = Layers.LAYER_MIN
 		else:
@@ -964,9 +966,34 @@ class Timeline extends Control:
 		return point
 
 
+	# 下端に一部だけ見える行も対象。空き行だけでスクロールは発生させない。
+	func visible_capacity() -> int:
+		var scroll := get_parent() as ScrollContainer
+		var height := scroll.size.y if scroll else 0.0
+		return clampi(ceili((height - HEADER) / row_height), 1, Layers.LAYER_HARD_MAX)
+
+
+	func append_blank_layers(count: int) -> void:
+		var last: int = rows.back().layer if not rows.is_empty() else 0
+		for offset in range(1, mini(count, Layers.LAYER_HARD_MAX - last) + 1):
+			rows.append({"track": -1, "prop": "", "layer": last + offset, "members": [] as Array[int]})
+
+
 	func refresh_height() -> void:
-		var count: int = workbench._current_channels().size() if workbench._display == 1 else rows.size()
-		custom_minimum_size.y = maxf(175, HEADER + row_height * count)
+		if workbench._display == 1:
+			custom_minimum_size.y = maxf(175, HEADER + row_height * workbench._current_channels().size())
+		else:
+			var capacity := visible_capacity()
+			if _base_rows > 0 and not _edge_scroll.has_extra():
+				var target := maxi(capacity, _base_rows)
+				if rows.size() > target:
+					rows.resize(target)
+				elif rows.size() < target:
+					append_blank_layers(target - rows.size())
+			var height := HEADER + row_height * rows.size()
+			if rows.size() <= capacity and get_parent() is ScrollContainer:
+				height = minf(height, get_parent().size.y)
+			custom_minimum_size.y = maxf(175, height)
 		queue_redraw()
 
 
@@ -1207,7 +1234,7 @@ class Timeline extends Control:
 			if changes.is_empty() or not workbench._clip_edit_problem(changes, []).is_empty():
 				_order_target = _order_source
 		sync_rows()
-		queue_redraw()
+		refresh_height()
 
 
 	# 仮の並びだけを戻す。移動確定はボタンを離したときに一度だけ行う。
@@ -1216,7 +1243,7 @@ class Timeline extends Control:
 		_order_target = -1
 		_order_layers.clear()
 		sync_rows()
-		queue_redraw()
+		refresh_height()
 
 
 	func _finish_layer_drag(point: Vector2) -> void:

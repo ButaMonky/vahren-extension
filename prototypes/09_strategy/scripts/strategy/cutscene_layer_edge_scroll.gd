@@ -10,6 +10,10 @@ var _pending := -1
 var _revision := 0
 
 
+func has_extra() -> bool:
+	return _extra
+
+
 func begin(line: Control, point: Vector2) -> void:
 	_start_y = point.y - line._scroll_y()
 	_last_y = INF
@@ -44,8 +48,7 @@ func motion(line: Control, point: Vector2) -> Vector2:
 		# 展開した項目行を段数に含めない。
 		var add := mini(needed - line.rows.size(), Layers.LAYER_HARD_MAX - last)
 		if add > 0:
-			for offset in range(1, add + 1):
-				line.rows.append({"track": -1, "prop": "", "layer": last + offset, "members": [] as Array[int]})
+			line.append_blank_layers(add)
 			_extra = true
 			line.refresh_height()
 			_pending = next
