@@ -78,5 +78,14 @@ func _initialize() -> void:
 		many["hk_%02d" % k] = {"name": str(k), "even": true}
 	var big := _make(data, many, "hk_00")
 	_check(big.move_ids.size() == BattleSim.MAX_MOVE_TYPES and BattleSim.MAX_MOVE_TYPES == 40, "追加の動き方は 40 個まで（%d）" % big.move_ids.size())
+	# 途中保存：追加の動き方が 6 個より多くても保存して戻せる（C++ の検査を 40 に上げた）。
+	var saved := _make(data, many, "hk_00")
+	var again := _make(data, many, "hk_00")
+	var ready := saved.prepare_checkpoint() and again.prepare_checkpoint()
+	for i in 30:
+		saved.step()
+	var bytes := saved.capture_checkpoint() if ready else PackedByteArray()
+	_check(not bytes.is_empty() and again.restore_checkpoint(bytes) and again.tick == saved.tick,
+		"動き方が 40 個でも途中保存から戻せる")
 	print("check_issue_1940_move_type_terrains: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
