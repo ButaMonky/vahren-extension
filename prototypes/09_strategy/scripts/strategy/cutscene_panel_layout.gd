@@ -122,8 +122,26 @@ func _arrange() -> void:
 	add_child(_frame)
 
 
+# 外枠の境界は列・行の組合せで決まる。別エリア内の表示切替やタブ順には依存しない。
+func _outer_slots(vertical: bool) -> Array[String]:
+	var ids: Array[String] = []
+	for area: int in [2, 4, 3]:
+		if not _slots(area).is_empty():
+			ids.append(str(area))
+	if vertical:
+		return ids
+	if not ids.is_empty():
+		ids = ["middle"]
+	if not _slots(0).is_empty():
+		ids.push_front("left")
+	if not _slots(1).is_empty():
+		ids.append("right")
+	return ids
+
+
 # 分割位置をパネル順ごとに記憶するため、同じ向きの境界にも別の名前を付ける。
 func _combine(parts: Array[Control], vertical: bool, title: String, area := -1) -> Control:
+	var layout := _slots(area) if area >= 0 else _outer_slots(vertical)
 	var tail: Control = parts.back()
 	for i in range(parts.size() - 2, -1, -1):
 		var divider: SplitContainer = VSplitContainer.new() if vertical else HSplitContainer.new()
@@ -152,9 +170,11 @@ func _combine(parts: Array[Control], vertical: bool, title: String, area := -1) 
 			ratio = 0.4
 		parts[i].size_flags_stretch_ratio = 1.0
 		tail.size_flags_stretch_ratio = ratio
-		if title == "StoryColumnSplit" and parts.size() == 2 and tail == _panels.inspector:
+		# 設定が右列の一部になっても、二列の基準幅を変えない。
+		if layout == ["middle", "right"] and _area_of("inspector") == 1 \
+				and not _closed.has("inspector") and not _windows.has("inspector"):
 			divider.resized.connect(_fit_inspector.bind(divider, tail))
-		var layout_key := str(divider.name) + str(_areas) + str(_windows.keys()) + str(_closed.keys()) + str(_groups.map(func(g: Dictionary): return g.tabs))
+		var layout_key := str(divider.name) + str(layout)
 		divider.set_meta("layout_key", layout_key)
 		divider.split_offset = _offsets.get(layout_key, 0)
 		var handle: Control = divider.get_drag_area_controls()[0]
