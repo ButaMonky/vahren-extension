@@ -16,7 +16,11 @@ const Minimap := preload("res://scripts/minimap.gd")
 const GimmickView := preload("res://scripts/gimmick_view.gd")
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
+const LineVoiceQueue := preload("res://scripts/line_voice_queue.gd")
 
+# 台詞の声は1人ずつ順に鳴らす（原作の決まり、#1862）
+var line_voices := LineVoiceQueue.new(func(v: String) -> int: return Audio.se(v, {"priority": true}),
+	func(n: int) -> bool: return Audio.native != null and Audio.native.voice_playing(n))
 const ZOOMS := [1, 2, 3, 4]       # ドット絵がにじまないよう、整数倍だけ
 # 速さの段階。保存は段階の番号なので、新しい段階は後ろに足す（前の番号の意味を変えない）。
 const SPEEDS := [1, 2, 4, 8, 16]
@@ -232,6 +236,7 @@ func _ready() -> void:
 
 func _restart(p_seed: int) -> void:
 	seed_value = p_seed
+	line_voices.clear()
 	# やり直したら前の「勝利／敗北」の表示を消す（残ると、戦闘中に敗北と出続ける）
 	end_label.visible = false
 	var battle_input: Dictionary = Bridge.battle_request.get("stage", data.stage)
@@ -436,6 +441,7 @@ func _battle_event_finish_later(target: Object, seq: int) -> void:
 
 
 func _process(delta: float) -> void:
+	line_voices.update()
 	var in_dialogue := gimmick_view.dialogue_active()
 	# Ctrl を押している間は、クリック待ちの会話をどんどん進める（スキップ）
 	if in_dialogue and Input.is_key_pressed(KEY_CTRL):
@@ -494,8 +500,8 @@ func _process(delta: float) -> void:
 			"line":
 				# 台詞（#1805・#1818）：画面の下に顔の絵つきの窓を出し、声があれば鳴らす。
 				view.show_line(int(ev["unit"]), String(ev["text"]), String(ev.get("face", "")), int(ev.get("frames", 50)))
-				if not String(ev["voice"]).is_empty():
-					Audio.se(String(ev["voice"]), {"priority": true})   # 台詞の声は効果音より先に鳴らす（#1852）
+				# 台詞の声は効果音より先に鳴らし（#1852）、1人ずつ順に鳴らす（#1862）
+				line_voices.add(int(ev["unit"]), String(ev["voice"]))
 	sim.view_events.clear()
 	if _flash_in > 0.0:
 		_flash_in = maxf(0.0, _flash_in - delta)
