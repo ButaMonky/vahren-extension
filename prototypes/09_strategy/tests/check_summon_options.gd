@@ -129,8 +129,8 @@ func _check_fields() -> void:
 	_check(Skill.valid(_skill({"level": {"fixed": 5}})) and not Skill.valid(_skill({"level": {"percent": 0}}))
 		and not Skill.valid(_skill({"level": {"percent": 20, "fixed": 3}})) and not Skill.valid(_skill({"seconds": -1})),
 		"level・seconds の範囲")
-	_check(Skill.valid(_skill({"limits": []})) and not Skill.valid(_skill({"grant": ["x"]})),
-		"limits（⑨）は受け付け、grant（S5）はまだ受け付けない")
+	_check(Skill.valid(_skill({"limits": []})) and Skill.valid(_skill({"grant": ["x"]})),
+		"limits（⑨）と grant（S5。詳しくは tests/check_summon_grant.gd）を受け付ける")
 	_check(Skill.summon_unit_exists(["sm_a", "archer"], _units()) and not Skill.summon_unit_exists(["sm_a", "無い"], _units()),
 		"兵種の配列は全部があるか確かめる")
 

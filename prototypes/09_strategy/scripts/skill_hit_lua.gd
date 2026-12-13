@@ -365,7 +365,7 @@ end
 
 -- 召喚（BATTLE-SUMMON-SKILLS §6、段階 S2）。欄の形をここで確かめ、値の範囲は戦闘側が確かめる。
 local SUMMON_UNIT_KEYS = {unit = true, count = true, squad = true, place = true, x = true, y = true, near = true,
-    follow = true, seconds = true, vanish_with_caster = true, level = true, side = true}
+    follow = true, seconds = true, vanish_with_caster = true, level = true, side = true, grant = true}
 local function summon_copy(value, key)
     if type(value) ~= "table" then return value end
     local out = {}
@@ -377,7 +377,7 @@ local function summon_copy(value, key)
 end
 -- 人材を呼ぶ（写し。段階 S3）：person は人材IDか配列。unit・count・level は無い。
 local SUMMON_PERSON_KEYS = {person = true, squad = true, place = true, x = true, y = true, near = true,
-    follow = true, seconds = true, vanish_with_caster = true, side = true}
+    follow = true, seconds = true, vanish_with_caster = true, side = true, grant = true}
 local function summon_call(name, keys, spec)
     if type(spec) ~= "table" then error(name .. " には欄の表 {...} を渡してください", 3) end
     if place == "rewind" then error("戻る直前の Lua では召喚できません", 3) end

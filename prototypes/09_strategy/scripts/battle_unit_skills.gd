@@ -132,6 +132,16 @@ func accept(sim, unit: int, spec: Variant) -> bool:
 	return false
 
 
+# その場で技を付ける（召喚の grant。範囲 battle）。受け付けて付けられたら true。
+func grant_now(sim, unit: int, skill: String) -> bool:
+	if not accept(sim, unit, {"op": "grant", "skill": skill, "scope": "battle"}):
+		return false
+	var held := skills_of(sim, unit)
+	if _skill_kind(sim, skill) == "passive":
+		return _grant_passive(sim, unit, held.base, skill)
+	return _change(sim, unit, held.base, skill)
+
+
 # 変身の行き先 [兵種ID, 技ID]（受け付けないなら []）。
 func _transform_target(sim, unit: int, spec: Dictionary, scope: String, held: Dictionary) -> Array:
 	var base := String(spec.get("unit", ""))

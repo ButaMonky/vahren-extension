@@ -295,6 +295,11 @@ func spawn(sim, source: int, options: Dictionary, kind := -1, limit := -1) -> Ar
 				"cpu_always": cpu})
 		else:
 			warn_once("rows", "召喚物が多すぎるため、これより後の召喚物は消える時刻・つなぎを覚えません。")
+	# grant（段階 S5）：呼んだユニットに技を付ける（範囲 battle）。召喚物に付けられるのは常に効く技だけ。
+	for skill: Variant in options.get("grant", []):
+		for unit: int in out:
+			if not sim.unit_skills.grant_now(sim, unit, String(skill)):
+				warn_once("grant:" + String(skill), "召喚物に技「%s」を付けられません（作品に無い技か、攻撃の技。召喚物に付けられるのは常に効く技だけです）。" % String(skill))
 	if not out.is_empty():
 		_count_spawn(sim, source, kind, out.size())
 	return out

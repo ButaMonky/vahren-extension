@@ -1798,6 +1798,11 @@ func _lua_summon_common(spec: Dictionary, name: String, options: Dictionary) -> 
 				or float(follow.radius) > CombatSkill.SUMMON_FOLLOW_RADIUS_MAX:
 			return "%s の follow は {unit = ユニット番号, radius = 1〜12} です" % name
 		options.follow = {"to": "unit", "unit": int(follow.unit), "radius": float(follow.radius)}
+	if spec.has("grant"):
+		var grant: Variant = PersonQuery.as_list(spec.grant) if not spec.grant is String else [spec.grant]
+		if grant == null or not CombatSkill.summon_grant_problem(grant).is_empty():
+			return "%s の grant は重ならない技IDの配列（%d 件まで）です" % [name, CombatSkill.SUMMON_GRANT_MAX]
+		options.grant = grant
 	return ""
 
 
