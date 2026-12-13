@@ -3,6 +3,7 @@ extends Control
 
 var board: Variant
 var meter := Control.new()
+var _player_meter: Control
 var left := ""
 var right := ""
 var peaks := Vector2.ZERO
@@ -24,11 +25,29 @@ func setup(editor: Control, preview: Control) -> void:
 	_monitor()
 
 
-# 実際に表示されているときだけ音量を読む。
+# シーン再生と編集プレビューのどちらかが見えている間だけ左右ピークを取得する。
+func attach_player_meter(target: Control) -> void:
+	_player_meter = target
+	target.name = &"StoryPlayerMeter"
+	target.custom_minimum_size.x = 18
+	target.draw.connect(_draw_player_meter)
+	target.visibility_changed.connect(_monitor)
+	target.resized.connect(target.queue_redraw)
+
+
 func _monitor() -> void:
-	set_process(meter.is_visible_in_tree())
-	peaks = Vector2.ZERO
-	meter.queue_redraw()
+	var active := meter.is_visible_in_tree() or (is_instance_valid(_player_meter) and _player_meter.is_visible_in_tree())
+	set_process(active)
+	if not active:
+		peaks = Vector2.ZERO
+	_refresh_meters()
+
+
+func _refresh_meters() -> void:
+	if meter.is_visible_in_tree():
+		meter.queue_redraw()
+	if is_instance_valid(_player_meter) and _player_meter.is_visible_in_tree():
+		_player_meter.queue_redraw()
 
 
 # 左から再生位置・全長・コマ、右から場面・大きさ・時計・サンプルレート。
@@ -72,7 +91,7 @@ func _process(delta: float) -> void:
 		value.y = _level(AudioServer.get_bus_peak_volume_right_db(0, 0))
 	if peaks != value:
 		peaks = value
-		meter.queue_redraw()
+		_refresh_meters()
 
 
 # -60dBから0dBまでの表示領域。
@@ -94,3 +113,26 @@ func _draw_meter() -> void:
 			var lit := maxf(top, y)
 			if lit < bottom:
 				meter.draw_rect(Rect2(x, lit, 7, bottom - lit), Color(zone[3]))
+
+
+# シーン再生の左右2列。上から赤、黄、緑の区間を8px刻みで描く。
+func _draw_player_meter() -> void:
+	var height := _player_meter.size.y
+	_player_meter.draw_rect(Rect2(Vector2.ZERO, _player_meter.size), Color("202020"))
+	for channel in 2:
+		var x := 2 + channel * 8
+		var threshold := height * (1.0 - peaks[channel])
+		for top in range(0, int(height), 8):
+			var bottom := minf(top + 7, height)
+			var dark := Color("003800")
+			var light := Color("4adb5b")
+			if top == 0:
+				dark = Color("480000")
+				light = Color("f34949")
+			elif top < height / 3.0:
+				dark = Color("483800")
+				light = Color("f5d83f")
+			_player_meter.draw_rect(Rect2(x, top, 6, bottom - top), dark)
+			var lit := maxf(top, threshold)
+			if lit < bottom:
+				_player_meter.draw_rect(Rect2(x, lit, 6, bottom - lit), light)

@@ -15,10 +15,29 @@ const LEVELS := [50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 600, 800]
 const SNAP := 8.0
 # 点や取っ手をつかめる距離（px）。
 const GRAB := 7.0
+# 右クリックのオプション「中間点の位置を表示」「中間点の時間を表示」の既定値。
+# AviUtl2 の system 設定 DisplaySectionPosition=1・DisplaySectionTime=1（どちらも有効）に合わせる。
+const SHOW_POSITION_DEFAULT := true
+const SHOW_TIME_DEFAULT := true
+# 中間点の表示の見た目。【未確認】AviUtl2 の実際の見た目（色・形・文字の大きさ）は実機で見ていない。
+const SECTION_COLOR := Color("7a8a9a")
+const SECTION_MARK_COLOR := Color("8fc7ef")
+const SECTION_FONT_SIZE := 11
 
 # 物全体の時間制御の内容を返す関数。空の辞書を返すと、以前の区間の形で動く。
-#   {"points": 点の並び, "link": リンク中か, "ratios": 中間点の時間の割合, "playhead": 再生位置の割合（無ければ負）, "locked": 編集不可}
+#   {"points": 点の並び, "link": リンク中か, "ratios": 中間点の時間の割合, "playhead": 再生位置の割合（無ければ負）, "locked": 編集不可,
+#    "length": 物の長さ（秒）, "fps": 1秒のコマ数}
 var points_model := Callable()
+# 中間点の位置（曲線の上の印）を描くか。
+var show_section_position := SHOW_POSITION_DEFAULT
+# 中間点の時間（横の点線とコマ数）を描くか。
+var show_section_time := SHOW_TIME_DEFAULT
+
+
+func set_section_display(position_shown: bool, time_shown: bool) -> void:
+	show_section_position = position_shown
+	show_section_time = time_shown
+	_graph.queue_redraw()
 
 
 # 物全体の時間制御の編集を、外の Ease から受け付ける。
@@ -40,6 +59,10 @@ class TimeGraph extends CurveGraph:
 	var _work: Array = []
 	var _grab := ""
 	var _grab_index := -1
+	# つかんだときの点の並び。ドラッグ中はここから作り直す（Shift のまとめ移動を戻せるように）。
+	var _base: Array = []
+	# 点の中心より後ろ（画面の上）をつかんだか。Shift＋移動でどちら側をまとめて動かすかに使う。
+	var _later := false
 
 	func _init() -> void:
 		super()
@@ -136,10 +159,13 @@ class TimeGraph extends CurveGraph:
 				return true
 			if event.pressed:
 				_work = model_data.points.duplicate(true)
+				_base = model_data.points.duplicate(true)
 				var index := point_at(event.position, _work)
 				if index >= 0:
 					_grab = "point"
 					_grab_index = index
+					# レイヤー編集の中間点と同じく、つかんだ位置が点のどちら側かで動かす側を決める（時間は上ほど後ろ）。
+					_later = event.position.y < roundf(plot_position(Vector2(_work[index][0], _work[index][1])).y)
 				else:
 					var handle := _handle_at(event.position, _work)
 					if handle.is_empty():
@@ -151,37 +177,56 @@ class TimeGraph extends CurveGraph:
 			_finish_points()
 			return true
 		if event is InputEventMouseMotion and not _grab.is_empty():
-			_drag_points(event.position, model_data)
+			_drag_points(event.position, model_data, event.shift_pressed)
 			return true
 		return false
 
-	func _drag_points(point: Vector2, model_data: Dictionary) -> void:
+	func _drag_points(point: Vector2, model_data: Dictionary, shift := false) -> void:
 		var spot := to_curve(point)
-		var p: Array = _work[_grab_index]
 		if _grab == "point":
-			var low := float(_work[_grab_index - 1][0]) + TimeCurve.MIN_GAP
-			var high := float(_work[_grab_index + 1][0]) - TimeCurve.MIN_GAP
-			var at := _snap_time(spot.x, model_data)
+			_work = _base.duplicate(true)
+			var p: Array = _work[_grab_index]
+			var group := _group(model_data, shift)
+			var first: int = group[0]
+			var last: int = group[-1]
+			var at := _snap_time(spot.x, model_data, group)
 			var value := _snap_value(spot.y)
-			p[0] = clampf(at, low, high)
+			# まとめて動かす点が前後の動かない点（始点・終点を含む）を越えないようにする。
+			var delta := at - float(_base[_grab_index][0])
+			var low := float(_base[first - 1][0]) + TimeCurve.MIN_GAP - float(_base[first][0])
+			var high := float(_base[last + 1][0]) - TimeCurve.MIN_GAP - float(_base[last][0])
+			delta = clampf(delta, minf(low, 0.0), maxf(high, 0.0))
+			for i: int in group:
+				_work[i][0] = float(_base[i][0]) + delta
 			p[1] = clampf(value, 0.0, 1.0)
 		else:
+			var p: Array = _work[_grab_index]
 			var sign := 1.0 if _grab == "out" else -1.0
 			p[2] = clampf(sign * (spot.x - float(p[0])), 0.0, 1.0)
 			p[3] = clampf(sign * (spot.y - float(p[1])), -1.0, 1.0)
 		ease.edit_points(_work)
 		queue_redraw()
 
+	# 時間を一緒に動かす点の番号。ふだんはつかんだ点だけ。
+	# リンク中に Shift を押しているときは、つかんだ側の点を全部（AviUtl2 の説明書「選択点以前以降が移動」）。
+	# 【未確認】どちら側を動かすかの決め方。ここではレイヤー編集の中間点と同じく、点のどちら側をつかんだかで決めた。
+	func _group(model_data: Dictionary, shift: bool) -> Array:
+		if not shift or not model_data.get("link", false):
+			return [_grab_index]
+		if _later:
+			return range(_grab_index, _base.size() - 1)
+		return range(1, _grab_index + 1)
+
 	# 再生位置・中間点・ほかの制御点の時間に吸着する（画面上で SNAP px 以内）。
-	func _snap_time(at: float, model_data: Dictionary) -> float:
+	func _snap_time(at: float, model_data: Dictionary, group: Array = []) -> float:
 		var targets: Array = []
 		if float(model_data.get("playhead", -1.0)) >= 0.0:
 			targets.append(float(model_data.playhead))
 		if not model_data.get("link", false):
 			targets.append_array(model_data.get("ratios", []))
-		for i in _work.size():
-			if i != _grab_index:
-				targets.append(float(_work[i][0]))
+		for i in _base.size():
+			if i != _grab_index and not group.has(i):
+				targets.append(float(_base[i][0]))
 		return _nearest(at, targets, func(t: float) -> float: return plot_position(Vector2(t, 0.0)).y)
 
 	func _snap_value(value: float) -> float:
@@ -208,6 +253,7 @@ class TimeGraph extends CurveGraph:
 		_grab = ""
 		_grab_index = -1
 		_work = []
+		_base = []
 		ease.finish_drag()
 
 	func _gui_input(event: InputEvent) -> void:
@@ -288,14 +334,15 @@ class TimeGraph extends CurveGraph:
 	# リンクした制御点はひし形、自由な制御点は丸で描く。
 	func _draw_points(model_data: Dictionary, rect: Rect2) -> void:
 		var points: Array = _work if not _work.is_empty() else model_data.points
-		for ratio: float in model_data.get("ratios", []):
-			var y := plot_position(Vector2(ratio, 0.0)).y
-			draw_dashed_line(Vector2(rect.position.x, y), Vector2(rect.end.x, y), Color("7a8a9a"), 1, 3)
+		if ease.show_section_time:
+			_draw_section_times(model_data, rect)
 		var line := PackedVector2Array()
 		for i in 257:
 			var t := i / 256.0
 			line.append(plot_position(Vector2(t, TimeCurve.progress(points, t))))
 		draw_polyline(line, Color("bdbdbd"), 1, true)
+		if ease.show_section_position:
+			_draw_section_positions(model_data, points, rect)
 		var head := float(model_data.get("playhead", -1.0))
 		if head >= 0.0:
 			var y := plot_position(Vector2(head, 0.0)).y
@@ -318,6 +365,28 @@ class TimeGraph extends CurveGraph:
 				draw_colored_polygon(diamond, Color("f0ce79"))
 			else:
 				draw_circle(center, 4.5, Color("f0ce79"), true, -1, true)
+
+	# 中間点の時間：横の点線と、物の開始からのコマ数（左端に小さく）。
+	func _draw_section_times(model_data: Dictionary, rect: Rect2) -> void:
+		var font := get_theme_default_font()
+		var frames_per_object := float(model_data.get("length", 0.0)) * float(model_data.get("fps", 0.0))
+		for ratio: float in model_data.get("ratios", []):
+			var y := plot_position(Vector2(ratio, 0.0)).y
+			draw_dashed_line(Vector2(rect.position.x, y), Vector2(rect.end.x, y), SECTION_COLOR, 1, 3)
+			if frames_per_object > 0.0 and font:
+				var text := str(roundi(ratio * frames_per_object))
+				draw_string(font, Vector2(rect.position.x + 3, y - 2), text, HORIZONTAL_ALIGNMENT_LEFT, -1, SECTION_FONT_SIZE, SECTION_COLOR)
+
+	# 中間点の位置：値の軸（下の辺）の目盛りと、曲線の上の小さな三角の印。
+	func _draw_section_positions(model_data: Dictionary, points: Array, rect: Rect2) -> void:
+		var ratios: Array = model_data.get("ratios", [])
+		for spot: Vector2 in TimeCurve.midpoint_positions(points, ratios, model_data.get("link", false)):
+			var x := plot_position(Vector2(0.0, spot.y)).x
+			draw_line(Vector2(x, rect.end.y - 6), Vector2(x, rect.end.y), SECTION_MARK_COLOR, 1.5)
+			if spot.x < 0.0:
+				continue
+			var center := plot_position(spot)
+			draw_colored_polygon(PackedVector2Array([center + Vector2(-4, 7), center + Vector2(4, 7), center + Vector2(0, 2)]), SECTION_MARK_COLOR)
 
 
 func _make_graph() -> CurveGraph:
