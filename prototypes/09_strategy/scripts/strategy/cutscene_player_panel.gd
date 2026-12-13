@@ -4,6 +4,7 @@ extends VBoxContainer
 
 const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 var board: Variant
+var title := Label.new()
 var surface := Canvas.new()
 var clock := Label.new()
 var scrub := HSlider.new()
@@ -18,8 +19,8 @@ func setup(editor: Control) -> void:
 	board = editor
 	add_theme_constant_override("separation", 0)
 	var header := HBoxContainer.new()
-	var title := Label.new()
-	title.text = " ▣  Root"
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title.clip_text = true
 	title.add_theme_font_size_override("font_size", 12)
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
 	header.add_child(title)
@@ -73,6 +74,7 @@ func sync_frame(timing := {}) -> void:
 			surface.hide()
 			_document = {}
 		return
+	title.text = " ▣  " + board._scene_title()
 	var changed := not is_same(_document, board.shot)
 	if changed:
 		_document = board.shot
@@ -139,8 +141,9 @@ func _close() -> void:
 # 現在表示しているシーンを示す。
 func _scene_list() -> void:
 	var menu := PopupMenu.new()
-	menu.add_check_item("Root")
+	menu.add_check_item(board._scene_title())
 	menu.set_item_checked(0, true)
+	preload("cutscene_popup_style.gd").apply(menu)
 	board._panel_layout._show_popup(menu, "player")
 
 

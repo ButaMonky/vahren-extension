@@ -189,6 +189,7 @@ var _movement_groups := {}
 var _preview_muted_ids := {}
 var _preview_solo_id := ""
 var _timeline_scroll: ScrollContainer
+var _default_scene_title := "Root"
 var _timeline_area := HBoxContainer.new()
 var _transport_bar := HFlowContainer.new()
 var _timeline_actions := HFlowContainer.new()
@@ -1009,8 +1010,11 @@ class Timeline extends Control:
 
 	# 空白、帯、段名を押した位置で区別する。
 	func _open_row_menu(point: Vector2) -> bool:
-		if point.x >= LABELS and point.y >= _scroll_y() and point.y < _scroll_y() + HEADER:
-			preload("cutscene_ruler_menu.gd").open(self, point.x)
+		if point.y >= _scroll_y() and point.y < _scroll_y() + HEADER:
+			if point.x < LABELS:
+				preload("cutscene_scene_heading.gd").open(workbench)
+			else:
+				preload("cutscene_ruler_menu.gd").open(self, point.x)
 			return true
 		var row := _row_data(point)
 		if row.is_empty() or not String(row.prop).is_empty():
@@ -1393,7 +1397,7 @@ class Timeline extends Control:
 	func _draw_clock(font: Font, last: float) -> void:
 		draw_rect(Rect2(0, 0, size.x, HEADER), Color("202020"))
 		_draw_header_box(Rect2(0, 2, LABELS - 2, HEADER - 7), Color("606060"))
-		draw_string(font, Vector2(0, 20), "Root", HORIZONTAL_ALIGNMENT_CENTER, LABELS - 2, 13)
+		draw_string(font, Vector2(0, 20), workbench._scene_title(), HORIZONTAL_ALIGNMENT_CENTER, LABELS - 2, 13)
 		draw_rect(Rect2(0, HEADER - 1, size.x, 1), Color("909090"))
 		if workbench._display == 0:
 			frame_range.draw(self)
@@ -8093,6 +8097,12 @@ func _stage_rect_inputs(region: Dictionary, prefix: String) -> GridContainer:
 
 
 # 場面名の変更が参照にも見えるよう、トラック名の既定値は保存しない。
+func _scene_title(track: Dictionary = {}) -> String:
+	if track.is_empty():
+		return shot.get("scene_name", _default_scene_title)
+	return track.shot.get("scene_name", track_title(track))
+
+
 func track_title(track: Dictionary) -> String:
 	var title := String(track.get("name", track.get("title", "")))
 	if not title.is_empty():
@@ -8174,7 +8184,7 @@ func _open_embedded_scene(track: Dictionary) -> void:
 		"project": _project, "origin": _origin.duplicate()}
 	var dialog := ConfirmationDialog.new()
 	dialog.name = &"StoryCompositionEdit"
-	dialog.title = track_title(track)
+	dialog.title = _scene_title(track)
 	dialog.ok_button_text = "反映する"
 	dialog.dialog_hide_on_ok = false
 	dialog.transient = true
@@ -8185,6 +8195,7 @@ func _open_embedded_scene(track: Dictionary) -> void:
 	dialog.add_child(panel)
 	var workbench := get_script().new() as Control
 	workbench.name = &"StoryCompositionWorkbench"
+	workbench._default_scene_title = track_title(track)
 	workbench.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	panel.add_child(workbench)
 	var notice := Label.new()
@@ -8192,6 +8203,7 @@ func _open_embedded_scene(track: Dictionary) -> void:
 	notice.hide()
 	panel.add_child(notice)
 	add_child(dialog)
+	workbench.history_changed.connect(func(): dialog.title = workbench._scene_title())
 	workbench.edit_shot(opened.original.duplicate(true), _project)
 	opened.baseline = workbench.shot.duplicate(true)
 	dialog.confirmed.connect(_apply_embedded_scene.bind(opened, workbench, dialog, notice))
