@@ -204,6 +204,8 @@ static func stretch_bands(shot: Dictionary, ids: Array, factor: float) -> Dictio
 		if track.has("key_duration"):
 			changed.key_duration = float(track.key_duration) * factor
 		var horizon := maxf(float(changed.get("key_duration", 0.0)), float(changed.end) - Cuts.key_origin(changed))
+		for point in changed.get("midpoints", []).size():
+			changed.midpoints[point] *= factor
 		for lane: Array in changed.get("keys", {}).values():
 			for key: Array in lane:
 				var offset := float(key[0]) * factor

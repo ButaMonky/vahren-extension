@@ -6,6 +6,7 @@ const MENU := "res://scripts/strategy/cutscene_blank_menu.json"
 const MEDIA := "メディアオブジェクトを追加"
 const OPTIONS := "オプション"
 const SWITCHES := {
+	"中間点追加・分割を現在のフレームで行う": "point_at_playhead",
 	"オブジェクトの区間変更時に時間を表示": "show_edge_time",
 	"開始終了点移動時に隣接オブジェクトを移動": "move_adjacent",
 	"オブジェクトのスナップ(レイヤー)": "snap_objects",

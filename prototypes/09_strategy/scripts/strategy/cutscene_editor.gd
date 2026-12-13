@@ -397,6 +397,8 @@ class Timeline extends Control:
 	var _edge_preview := {}
 	var _band_snap := {}
 	var show_edge_time := true
+	var point_at_playhead := false
+	var _points := preload("cutscene_band_points.gd").new()
 	var move_adjacent := true
 	var snap_objects := true
 	var snap_cursor := false
@@ -563,6 +565,7 @@ class Timeline extends Control:
 		frame_range.clear()
 		dragging = false
 		_view_drag.cancel()
+		_points.cancel()
 		_box_from = Vector2.INF
 		_expanded.clear()
 		_order_drag = false
@@ -716,6 +719,8 @@ class Timeline extends Control:
 
 
 	func _get_cursor_shape(point: Vector2) -> int:
+		if workbench != null and workbench._display == 0 and (_points._index >= 0 or _points.hit_track(self, point) >= 0):
+			return CURSOR_HSIZE
 		var hit := _band_action if not _band_id.is_empty() else _band_hit(point)
 		if hit == BandHit.BODY:
 			return CURSOR_MOVE
@@ -1067,10 +1072,13 @@ class Timeline extends Control:
 		var row := _row_data(point)
 		if row.is_empty() or not String(row.prop).is_empty():
 			return false
-		if point.x < LABELS:
+		var member: int = _points.hit_track(self, point)
+		if member >= 0:
+			workbench._open_band_menu(member, time_at(point.x))
+		elif point.x < LABELS:
 			workbench._open_layer_menu(row.track, int(row.layer))
 		elif _band_hit(point) != BandHit.OUTSIDE:
-			workbench._open_band_menu(_hit_track)
+			workbench._open_band_menu(_hit_track, time_at(point.x))
 		else:
 			workbench._open_add_menu(int(row.layer), time_at(point.x))
 		return true
@@ -1093,6 +1101,9 @@ class Timeline extends Control:
 			return
 		if event is InputEventMouseMotion or event is InputEventMouseButton:
 			_hover_changed(event.position)
+		if workbench._display == 0 and _points.handle(self, event):
+			accept_event()
+			return
 		# 操作を拒否した場合も、離すまでは別の帯に次のキーを送らない。
 		if _heading_key_used:
 			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
@@ -1743,6 +1754,8 @@ class Timeline extends Control:
 						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
 					if selected or workbench._band_selection.has(track.id):
 						_draw_selection(band)
+					if track.has("midpoints"):
+						_points.draw(self, track, top)
 				if track.get("locked", false):
 					var visible_band := band.intersection(Rect2(LABELS, top, size.x - LABELS, row_height))
 					for x in range(floori(visible_band.position.x), floori(visible_band.end.x) - 6, 8):
@@ -3133,11 +3146,11 @@ func _add_at_layer(kind: String, layer: int, at: float) -> void:
 
 
 # 配置だけを開いたときは編集対象を変えない。
-func _open_band_menu(index: int) -> void:
+func _open_band_menu(index: int, clicked := -1.0) -> void:
 	if shot.tracks[index].get("locked", false):
 		_panel_layout.open_menu("timeline")
 		return
-	var popup := preload("cutscene_band_menu.gd").build(self, index)
+	var popup := preload("cutscene_band_menu.gd").build(self, index, clicked)
 	popup.popup_hide.connect(popup.queue_free)
 	_panel_layout.popup_at_panel(popup, "timeline")
 
@@ -3930,11 +3943,19 @@ func _remove_track_at(index: int) -> void:
 
 
 # 元の場面辞書は開いている作品と共有したまま、分割した帯だけを保存する。
-func _split_current_track() -> void:
+func _split_current_track(at := -1.0, point := -1) -> void:
 	var track := _current()
-	if track.is_empty() or track.get("locked", false) or _track_split.disabled:
+	if at < 0.0:
+		if _track_split.disabled:
+			return
+		at = time
+	if track.is_empty() or track.get("locked", false):
 		return
-	var result := Cuts.split_track(shot, selected, time, _id(String(track.kind)))
+	var result := Cuts.split_track(shot, selected, at, _id(String(track.kind)))
+	# 押下中に調整した点を分割位置へ移す。元データを変えず分割と一緒に履歴へ入れる。
+	if point >= 0 and result.problem.is_empty():
+		for side in [selected, selected + 1]:
+			result.shot.tracks[side].midpoints[point] = at - Cuts.key_origin(track)
 	var problem: String = result.problem
 	if problem.is_empty():
 		problem = Composition.replacement_problem(result.shot, _project, _origin)
