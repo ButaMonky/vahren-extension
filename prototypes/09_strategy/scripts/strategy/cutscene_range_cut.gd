@@ -92,10 +92,13 @@ static func apply(board: Control, command: String) -> void:
 	board.pause()
 	if not clipboard.is_empty():
 		board._store_bands(clipboard)
+	var layer: int = board._paste_layer()
 	board.shot.tracks = remaining
 	board._band_selection = {}
 	board._update_kind_choice()
 	board.select_track(-1)
+	if layer > 0:
+		line._focus_layer(layer)
 	if ripple:
 		selection.clear()
 		board.seek(first)
