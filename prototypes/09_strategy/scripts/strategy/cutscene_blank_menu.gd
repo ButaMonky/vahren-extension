@@ -3,6 +3,7 @@ extends RefCounted
 
 const RangeCut := preload("cutscene_range_cut.gd")
 const Selection := preload("cutscene_object_selection.gd")
+const MenuOrder := preload("cutscene_menu_order.gd")
 const MENU := "res://scripts/strategy/cutscene_blank_menu.json"
 const MEDIA := "メディアオブジェクトを追加"
 const FILTER := "フィルタオブジェクトを追加"
@@ -53,7 +54,7 @@ static func open_current(board: Control, branch: String, layer: int) -> void:
 		if entry is Array and entry[0] == branch:
 			var menu := PopupMenu.new()
 			menu.name = &"StoryCurrentAddMenu"
-			_fill(menu, entry[1], branch, board, layer, at, can_place)
+			_fill(menu, MenuOrder.object_tree(branch, entry[1]), branch, board, layer, at, can_place)
 			preload("cutscene_popup_style.gd").apply(menu)
 			menu.popup_hide.connect(menu.queue_free)
 			board._panel_layout.popup_at_panel(menu, "timeline")
@@ -76,7 +77,7 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 		if entry is Array:
 			var child := PopupMenu.new()
 			var branch := label if parent.is_empty() else parent
-			_fill(child, entry[1], branch, board, layer, at, can_place)
+			_fill(child, MenuOrder.object_tree(label, entry[1]) if parent.is_empty() else entry[1], branch, board, layer, at, can_place)
 			menu.add_submenu_node_item(label, child)
 			if label == "オブジェクト選択":
 				menu.set_item_disabled(index, not Selection.available(board, Selection.Mode.ALL))

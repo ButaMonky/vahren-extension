@@ -5510,7 +5510,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			var color_row := ColorRow.new()
 			var menu := color_row.presets.get_popup()
 			color_row.presets.about_to_popup.connect(_prepare_color_presets.bind(menu, prop))
-			menu.index_pressed.connect(_use_color_preset.bind(menu, prop))
+			menu.id_pressed.connect(_use_color_preset.bind(menu, prop))
 			color_row.code_button.pressed.connect(_open_row_color.bind(prop, false, true))
 			color_row.dropper.pressed.connect(_open_row_color.bind(prop, true))
 			input = color_row
@@ -5789,9 +5789,9 @@ func _prepare_color_presets(menu: PopupMenu, prop: String) -> void:
 
 # 名前から選んだ色も、色見本と同じ時刻の編集先にだけ反映する。
 func _use_color_preset(index: int, menu: PopupMenu, prop: String) -> void:
-	if menu.get_meta("target", []) != _preset_target(prop):
+	var value: Variant = _color_panel.palettes.preset_color(menu, index)
+	if menu.get_meta("target", []) != _preset_target(prop) or not value is Color:
 		return
-	var value: Color = menu.get_item_metadata(index)
 	_open_row_color(prop)
 	if is_instance_valid(_color_panel.source):
 		_color_panel.picker._apply(Color(value, _color_panel.source.color.a), false, "rgb", true)
