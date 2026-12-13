@@ -13,13 +13,13 @@ const NUMBER_LIMIT := 1000000.0
 # 欄の型：
 # num＝数、bool＝真偽、text＝文字、refs＝部品を指す名前の配列、str＝威力の元、
 # func＝技の働き、mixed＝数・真偽・文字のどれか（原作で書き方が複数ある欄）。
-const FUNCS := ["sword", "missile", "heal", "summon", "status"]
+const FUNCS := ["sword", "missile", "heal", "summon", "status", "charge"]
 const STR_TYPES := ["attack", "magic", "attack_magic", "attack_dext", "magic_dext", "fix"]
 
 # [欄, 日本語の名前, 型, 段階, 一行の説明]
 const FIELDS := [
 	# 段階2 基本
-	["func", "働き", "func", 2, "sword＝隣の敵へ、missile＝弾、heal＝回復、summon＝召喚、status＝能力の変化"],
+	["func", "働き", "func", 2, "sword＝隣の敵へ、missile＝弾、heal＝回復、summon＝召喚、status＝能力の変化、charge＝突撃（歩いて溜め、前の敵へ使う。#1929）"],
 	["attr", "属性", "text", 2, "受け手の耐性を引く属性の名前（空なら属性なし）"],
 	["str", "威力の元", "str", 2, "どの能力の何%で攻撃するか（例：攻撃の100%）"],
 	["str_ratio", "混ぜる割合（%）", "num", 2, "二つの能力を混ぜる威力の元で、前の能力を使う割合"],
