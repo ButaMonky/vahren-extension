@@ -22,7 +22,10 @@
 | C++ `classic_battle_test`（版37） | 失敗 0 |
 | C++ 単体試験の残り5本 | すべて失敗 0 |
 | `tests/check_classic_afterdeath.gd`（新規） | 11 成功・0 失敗 |
-| 回帰 | 後で記入 |
+| 原作式の技の試験（cancel 12、heal 7、lua 62、missile 20、motion 13、skill 155、editor 7、editor_tree 55） | すべて失敗 0 |
+| check_strategy の照合値 | `9d4e0516a15f36f1`（本線と同じ） |
+| 途中保存・巻き戻し（checkpoint 26、rewind 101、rewind_lua 88、after_switch 19、flood 16、objects 16） | すべて失敗 0 |
+| 弾・回復・新方式など16本（ally_heal・ally_buff・homing・piercing・piercing_rehit・chain・area_burst・vt_damage・vt_mp・vt_action_speed・vt_stat_names・battle_hooks・b04・skill_seal・combat_skill_editor・homing_skill_editor） | すべて失敗 0 |
 
 - 既存の試験の期待を変えた所：途中保存の版 36 → 37（`check_classic_lua`・`check_classic_motion`・`check_classic_cancel`・`classic_battle_test`）。
 
