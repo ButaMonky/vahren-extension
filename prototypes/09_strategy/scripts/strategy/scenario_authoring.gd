@@ -787,7 +787,8 @@ static func _validate_unit_defs(custom: Dictionary, stock: Dictionary, vt := fal
 		var unit: Variant = UnitStats.unit_def(custom[id], vt) if custom[id] is Dictionary else custom[id]
 		if not Skill.summon_unit_exists(id, custom):
 			return "兵種「%s」の名前を確認してください。" % id
-		if not chips.has(unit.get("chip")) or not moves.has(unit.get("move")) or not unit.get("ranged") is bool:
+		if not (chips.has(unit.get("chip")) or own_chip_ok(unit.get("chip"))) or not moves.has(unit.get("move")) \
+				or not unit.get("ranged") is bool:
 			return "兵種「%s」のチップ、動き方、攻撃の種類を確認してください。" % id
 		if not unit.get("motion", "") is String:
 			return "兵種「%s」の動きのファイルを確認してください。" % id
@@ -843,6 +844,24 @@ static func _validate_events(value: Dictionary, bases: Dictionary, allow_unresol
 		if not issues.is_empty():
 			return "%s　%s" % [issues[0].label, issues[0].problem]
 	return ""
+
+
+# 作品の兵種の自分のチップ（#1761）：{"image": PNG のパス, "w", "h", "foot_x", "foot_y"}。
+#   両方の陣営で同じ絵を使う（陣営は縁取りの色で見分ける）。陣営ごとの %d の絵と本体の res:// の絵は、本体の兵種の chip だけ。
+const OWN_CHIP_SIZE_MAX := 256
+static func own_chip_ok(chip: Variant) -> bool:
+	if not chip is Dictionary or not chip.get("image") is String:
+		return false
+	var image: String = chip.image
+	if image.is_empty() or image.begins_with("res://") or "%d" in image or image.get_extension().to_lower() != "png":
+		return false
+	for key: String in ["w", "h"]:
+		if not _coordinate(chip.get(key)) or float(chip[key]) < 1.0 or float(chip[key]) > OWN_CHIP_SIZE_MAX:
+			return false
+	for key: String in ["foot_x", "foot_y"]:
+		if not _coordinate(chip.get(key)) or float(chip[key]) < 0.0 or float(chip[key]) > OWN_CHIP_SIZE_MAX:
+			return false
+	return true
 
 
 static func _coordinate(value: Variant) -> bool:

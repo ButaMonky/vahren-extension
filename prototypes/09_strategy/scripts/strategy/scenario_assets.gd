@@ -1057,6 +1057,12 @@ static func _project_references(data: Dictionary, include_maps := false) -> Arra
 				continue
 			_ref(out, unit, "motion", "rig", {"route": "repair_rig", "id": id, "slot": "motion",
 				"label": "兵種「%s」［ID %s］／動き" % [unit.get("name", id), id], "project_category": "兵種"})
+			# 自分のチップ画像（#1761）。陣営ごとの %d の絵と本体の res:// の絵は、作品の素材として運ばない。
+			var chip: Variant = unit.get("chip")
+			if chip is Dictionary and chip.get("image") is String and not String(chip.image).begins_with("res://") \
+					and not "%d" in String(chip.image):
+				_ref(out, chip, "image", "image", {"route": "repair_unit_chip", "id": id, "slot": "chip",
+					"label": "兵種「%s」［ID %s］／チップ" % [unit.get("name", id), id], "project_category": "兵種"})
 	var people: Variant = data.get("persons", [])
 	if people is Array:
 		for person: Variant in people:
