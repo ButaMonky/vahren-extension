@@ -102,7 +102,11 @@ static func duplicate_layer(shot: Dictionary, layer: int) -> Dictionary:
 	if model.get("layer_names", {}).has(str(layer)):
 		model.layer_names[str(layer + 1)] = model.layer_names[str(layer)]
 	preload("cutscene_band_groups.gd").remap(model, copies)
-	_remap_references(copies, _new_ids(model, copies))
+	var names := _new_ids(model, copies)
+	var copied_ids := {}
+	for copy: Dictionary in copies:
+		copied_ids[copy.id] = names[copy.id]
+	_remap_references(copies, names)
 	model.tracks.append_array(copies)
 	Layers.sort(model)
-	return {"problem": Cuts.validate(model), "shot": model}
+	return {"problem": Cuts.validate(model), "shot": model, "copied_ids": copied_ids}

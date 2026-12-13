@@ -234,6 +234,7 @@ func _duplicate_layer() -> void:
 	var original: String = board._current().get("id", "")
 	board.pause()
 	board.shot.tracks = result.shot.tracks
+	board._inherit_layer_preview(result.copied_ids)
 	if result.shot.has("layer_names"):
 		board.shot.layer_names = result.shot.layer_names
 	if before.selected >= 0:
