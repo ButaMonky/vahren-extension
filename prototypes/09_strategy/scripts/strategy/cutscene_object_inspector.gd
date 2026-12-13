@@ -1,6 +1,7 @@
 # 選択中の帯の時間と設定をまとめる。スクロールしても時間表示は固定する。
 extends HBoxContainer
 
+const Points := preload("cutscene_band_points.gd")
 const TrackBar := preload("cutscene_track_bar.gd")
 const MENU_PATH := "res://scripts/strategy/cutscene_inspector_menus.json"
 var board: Variant
@@ -47,6 +48,7 @@ func setup(editor: Control, scroll: ScrollContainer) -> void:
 	time_area.add_child(top)
 	strip.custom_minimum_size = Vector2(86, 48)
 	strip.size_flags_horizontal = SIZE_EXPAND_FILL
+	strip.focus_mode = Control.FOCUS_CLICK
 	strip.draw.connect(_draw_time)
 	strip.gui_input.connect(_scrub)
 	top.add_child(strip)
@@ -368,9 +370,7 @@ func _draw_time() -> void:
 		right = _stamp(elapsed) + " / " + _stamp(duration)
 		if frames:
 			right = "%d / %d" % [roundi((start + elapsed) * board.MARKER_FPS), roundi((start + duration) * board.MARKER_FPS)]
-	for x in [6.0, width + 6.0]:
-		strip.draw_rect(Rect2(x, 19, stroke, 11), Color("909090"))
-		strip.draw_colored_polygon(PackedVector2Array([Vector2(x - 6, 12), Vector2(x + 7, 12), Vector2(x + 0.5, 19)]), Color("a0a0a0"))
+	_draw_intervals(width, stroke)
 	if playhead >= 0:
 		strip.draw_rect(Rect2(playhead, 11, stroke, 19), Color("b53245"))
 	var font := preload("cutscene_ui_font.gd").regular()
@@ -381,9 +381,68 @@ func _draw_time() -> void:
 		strip.draw_string(font, Vector2(6, 43), right, HORIZONTAL_ALIGNMENT_RIGHT, width, 13)
 
 
+func point_at(pos: Vector2) -> int:
+	if duration <= 0 or pos.y < 10 or pos.y > 30:
+		return -1
+	var track: Dictionary = board._current()
+	var offsets: Array = track.get("midpoints", [])
+	var best := Points.HIT
+	var result := -1
+	for i in offsets.size():
+		var at := Points.Cuts.key_origin(track) + float(offsets[i])
+		var distance := absf(pos.x - 6 - _time_width() * (at - start) / duration)
+		if Points.inside(track, at) and distance <= best:
+			result = i
+			best = distance
+	return result
+
+
+func _draw_intervals(width: float, stroke: float) -> void:
+	var times: Array[float] = []
+	if duration > 0.0:
+		times = board._timeline._points.visible_times(board._current())
+	var segment := times.bsearch(start + elapsed, false)
+	times.push_front(start)
+	times.append(start + duration)
+	for i in times.size():
+		var x := 6.0 + (roundf(width * (times[i] - start) / duration) if duration > 0 else width * i)
+		strip.draw_rect(Rect2(x, 19, stroke, 11), Color("909090"))
+		if i == segment or i == segment + 1:
+			strip.draw_colored_polygon(PackedVector2Array([Vector2(x - 6, 12), Vector2(x + 7, 12), Vector2(x + 0.5, 19)]), Color("a0a0a0"))
+		elif i > 0 and i < times.size() - 1:
+			strip.draw_circle(Vector2(x, 15), 2, Color("909090"))
+
+
+func _point_menu(menu: PopupMenu, pos: Vector2) -> void:
+	var track: Dictionary = board._current()
+	if track.is_empty() or duration <= 0 or track.get("locked", false):
+		return
+	var at: float = board.time
+	var hit := point_at(pos)
+	var times: Array[float] = board._timeline._points.visible_times(track)
+	var target := Points.Cuts.key_origin(track) + float(track.midpoints[hit]) if hit >= 0 else at
+	var count := roundi(duration * board.MARKER_FPS)
+	menu.set_item_disabled(0, not Points.can_add(track, at))
+	menu.set_item_disabled(1, hit < 0 and not times.any(func(t: float) -> bool: return absf(t - at) < Points.EPS))
+	menu.set_item_disabled(3, times.is_empty() or count <= times.size())
+	menu.index_pressed.connect(_point_command.bind(menu, track, at, target))
+
+
+func _point_command(i: int, menu: PopupMenu, track: Dictionary, at: float, target: float) -> void:
+	if menu.is_item_disabled(i) or not is_same(track, board._current()) or track.get("locked", false):
+		return
+	match menu.get_item_text(i):
+		"カーソル位置に中間点を追加": Points.edit(board, track, at, false)
+		"中間点を削除": Points.edit(board, track, target, true)
+		"中間点を均等配置": Points.evenly(board, track)
+
+
 # 時間帯内で位置を指定し、ドラッグは端で止める。
 func _scrub(event: InputEvent) -> void:
 	if duration <= 0:
+		return
+	if board._timeline._points.handle_strip(self, event):
+		strip.accept_event()
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		board.pause()
@@ -400,6 +459,8 @@ func _scrub(event: InputEvent) -> void:
 func _menu(items: Dictionary) -> PopupMenu:
 	var menu := PopupMenu.new()
 	for label: String in items:
+		if label == "中間点を均等配置" or (label == "オプション" and items.has("中間点を均等配置")):
+			menu.add_separator()
 		var child: Variant = items[label]
 		if child is String:
 			child = menus[child]
@@ -427,10 +488,14 @@ func _command(id: int) -> void:
 
 
 # 右クリックしたウィンドウで配置操作も行える。
-func open_context() -> void:
+func open_context(position_in_window := Vector2.INF) -> void:
+	if board._timeline._points.dragging():
+		get_window().set_input_as_handled()
+		return
 	var hover := get_window().gui_get_hovered_control()
 	if hover and (hover == time_area or time_area.is_ancestor_of(hover)):
-		_popup("time")
+		var local := strip.get_global_transform_with_canvas().affine_inverse() * position_in_window if position_in_window.is_finite() else Vector2.INF
+		_popup("time", strip, local)
 	elif hover and title and (hover == title or title.is_ancestor_of(hover) or _over_number(hover)):
 		_popup("title", hover)
 	else:
@@ -449,17 +514,25 @@ func _over_number(node: Node) -> bool:
 
 
 # 分離中もメニューを操作元に所属させる。
-func _popup(key: String, anchor: Control = null) -> void:
+func _popup(key: String, anchor: Control = null, pos := Vector2.INF) -> void:
 	var menu := _menu(menus[key])
 	menu.name = &"StoryInspectorMenu"
+	if key == "time":
+		_point_menu(menu, pos)
 	if key in ["time", "title"]:
 		board._panel_layout.append_menu(menu, "inspector")
+		if key == "time" and menu.is_item_separator(menu.item_count - 2):
+			menu.remove_item(menu.item_count - 2)
 	var window := get_window()
 	if anchor == null and key == "preset":
 		anchor = window.gui_get_hovered_control()
-	if anchor and is_ancestor_of(anchor) and not anchor.get_global_rect().has_point(window.get_mouse_position()):
+	if anchor and is_ancestor_of(anchor) and (key == "time" or not anchor.get_global_rect().has_point(window.get_mouse_position())):
 		# OSのポインターと入力先が異なる場合にも、対象の近くで開く。
 		var point := anchor.get_global_rect().get_center()
+		if key == "time":
+			point.y = anchor.get_global_rect().end.y
+			if pos.is_finite():
+				point.x = (anchor.get_global_transform_with_canvas() * pos).x
 		menu.popup_hide.connect(menu.queue_free)
 		if window == board.get_window():
 			board._panel_layout.add_child(menu)

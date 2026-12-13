@@ -11,6 +11,7 @@ var _last_x := 0.0
 var _x := 0.0
 var _at := 0.0
 var _preview := 0.0
+var _strip_drag := false
 
 
 static func inside(track: Dictionary, at: float) -> bool:
@@ -69,8 +70,13 @@ func draw(line: Control, track: Dictionary, top: float) -> void:
 			Vector2(x, top + 5)]), Color.WHITE if active else Color("bfbfbf"))
 
 
+func dragging() -> bool:
+	return _index >= 0
+
+
 func cancel() -> void:
 	_index = -1
+	_strip_drag = false
 	_track = {}
 
 
@@ -99,14 +105,49 @@ func handle(line: Control, event: InputEvent) -> bool:
 		line.grab_focus()
 		if board.selected != member:
 			board._select_band(member, false, not line.select_group_on_click)
-		_track = track
-		_index = hit
-		_x = event.position.x
-		_last_x = _x
-		_at = Cuts.key_origin(track) + float(track.midpoints[hit])
-		_preview = _at
-		line.queue_redraw()
+		_begin(line, track, hit, event.position.x)
 		return true
+	if _strip_drag:
+		return false
+	return _drag(line, event, 0.0)
+
+
+func _begin(line: Control, track: Dictionary, index: int, x: float) -> void:
+	_track = track
+	_index = index
+	_x = x
+	_last_x = x
+	_at = Cuts.key_origin(track) + float(track.midpoints[index])
+	_preview = _at
+	line.queue_redraw()
+	line.workbench._inspector.strip.queue_redraw()
+
+
+func handle_strip(panel: Control, event: InputEvent) -> bool:
+	var line: Control = panel.board._timeline
+	var track: Dictionary = panel.board._current()
+	if _index < 0:
+		if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
+			return false
+		var hit: int = panel.point_at(event.position)
+		if hit < 0 or track.get("locked", false):
+			return false
+		panel.strip.grab_focus()
+		panel.board.pause()
+		_strip_drag = true
+		_begin(line, track, hit, event.position.x)
+		return true
+	if not _strip_drag:
+		return false
+	if not is_same(track, _track):
+		cancel()
+		line.queue_redraw()
+		return false
+	return _drag(line, event, panel.duration / panel._time_width())
+
+
+func _drag(line: Control, event: InputEvent, seconds_per_pixel: float) -> bool:
+	var board: Control = line.workbench
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		cancel()
 	elif event is InputEventKey and event.pressed and event.get_modifiers_mask() == 0:
@@ -122,7 +163,8 @@ func handle(line: Control, event: InputEvent) -> bool:
 		var delta: float = event.position.x - _x
 		if event.position.x != _last_x:
 			_last_x = event.position.x
-			_preview = _at if absf(delta) < 2 else roundf(line.time_at(line.pixel(_at) + delta) * line.FPS) / line.FPS
+			var target: float = _at + delta * seconds_per_pixel if _strip_drag else line.time_at(line.pixel(_at) + delta)
+			_preview = _at if absf(delta) < 2 else roundf(target * line.FPS) / line.FPS
 		_limit(line.FPS)
 		if event is InputEventMouseButton:
 			var member := Keys.track_index(board.shot, _track.id)
@@ -134,6 +176,7 @@ func handle(line: Control, event: InputEvent) -> bool:
 			else:
 				cancel()
 	line.queue_redraw()
+	board._inspector.strip.queue_redraw()
 	return true
 
 
@@ -148,3 +191,37 @@ func _limit(fps: float) -> void:
 		high = minf(high, origin + float(offsets[_index + 1]))
 	_preview = clampf(_preview, minf(_at, (floorf(low * fps + EPS) + 1) / fps),
 		maxf(_at, (ceilf(high * fps - EPS) - 1) / fps))
+
+
+func visible_times(track: Dictionary) -> Array[float]:
+	var result: Array[float] = []
+	var offsets: Array = track.get("midpoints", [])
+	for i in offsets.size():
+		var at := _preview if i == _index and is_same(track, _track) else Cuts.key_origin(track) + float(offsets[i])
+		if inside(track, at):
+			result.append(at)
+	return result
+
+
+# 先頭と末尾も区切りに含める。分割前から残る範囲外の印は変更しない。
+static func evenly(board: Control, track: Dictionary) -> void:
+	var offsets: Array = track.get("midpoints", [])
+	var origin := Cuts.key_origin(track)
+	var slots: Array[int] = []
+	for i in offsets.size():
+		if inside(track, origin + float(offsets[i])):
+			slots.append(i)
+	var count := slots.size() + 1
+	var frames := roundi((float(track.end) - float(track.start)) * board.MARKER_FPS)
+	if count <= 1 or frames < count:
+		return
+	var before: Dictionary = board._edit_view()
+	var changed := false
+	for i in slots.size():
+		var frame := roundi(float(frames) * (i + 1) / count)
+		var at: float = float(track.start) - origin + frame / board.MARKER_FPS
+		if absf(at - float(offsets[slots[i]])) > EPS:
+			offsets[slots[i]] = at
+			changed = true
+	if changed:
+		board._changed("中間点を均等配置", before)
