@@ -2396,6 +2396,21 @@ void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float r
 	const UnitType &type = types[profile < 0 ? source.type : profile];
 	const float damage = std::max(1.0f, (type.atk + source.add_atk) * source.m_atk);
 	impacts.push_back({center, radius, damage, source.id, false, profile});
+	if (type.target_enabled) {
+		// #1792：技に対象の指定（target）があれば、当てる相手を共通の対象選びで決める。
+		//   基準 impact ＝ この当たりの中心。半径を書いていなければ範囲の半径。扇・線の向きは使う人から中心へ。
+		//   味方の巻き込みは select_targets の中で splash_hits（friendly_fire）に従う。target の無い技は下の今までの道。
+		Vec2 base;
+		if (!target_base_point(source, type.target, base, &center)) return;
+		const Vec2 toward = center - source.pos;
+		std::vector<int> chosen;
+		select_targets(source, profile, type.target, base, toward.length_sq() > 0 ? toward : source.facing,
+				chosen, nullptr, radius);
+		for (int id : chosen) {
+			if (units[id].alive) attack(source, units[id], true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
+		}
+		return;
+	}
 	for (Unit &target : units) {
 		if (!splash_hits(source, target, profile)) continue;
 		const float extent = radius + target.radius;
@@ -2517,6 +2532,11 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 			continue;
 		}
 		if (!order && vt_walking(caster)) continue;   // 新方式：歩いている間は技を始めない
+		if (type.target_enabled) {
+			// #1792：target の欄を書いた回復は、書いたとおりに共通の対象選びで選ぶ（下の「傷の一番大きい1人」は使わない）。
+			resolve_target_heal(caster, profile, type, order, casts);
+			continue;
+		}
 		const float reach = std::max(0.0f, type.reach + caster.m_range);
 		Unit *best = nullptr;
 		float best_loss = 0, best_gap = 0;
@@ -2558,6 +2578,51 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 	}
 }
 
+// #1792：target の欄を書いた回復の技。選び方は書いたとおり（pick "hurt" でも傷の無い人は候補に残る）で、
+//   選んだ人のうち傷のある人だけを回復する。1人も回復できなければ技を使わない（待ち時間・魔力を減らさない）。
+//   射程（半径を書かないとき）は今までの回復と違い、使う人の体の半径を足さずに測る（共通の対象選びの決まり）。
+bool Battle::resolve_target_heal(Unit &caster, int profile, const UnitType &type, const ScriptedCast *order,
+		const SkillCastGate &casts) {
+	Vec2 center;
+	if (!target_base_point(caster, type.target, center)) return false;
+	std::vector<int> chosen;
+	select_targets(caster, profile, type.target, center, caster.facing, chosen, nullptr);
+	if (order && order->target >= 0) {
+		// 指定技で相手を指定したときは、選ばれた中にその人がいればその人だけ（補助の技と同じ）。
+		const bool listed = std::find(chosen.begin(), chosen.end(), order->target) != chosen.end();
+		chosen.assign(listed ? 1 : 0, order->target);
+	}
+	// 建物は回復しない（今までの回復と同じ）。傷の無い人は回復しても変わらないので除く。
+	chosen.erase(std::remove_if(chosen.begin(), chosen.end(), [this](int id) {
+		const Unit &u = units[id];
+		return !u.alive || u.fixed || !(u.hp < u.max_hp);
+	}), chosen.end());
+	if (chosen.empty() || !casts.permits(caster, &units[chosen[0]], tick, profile)) return false;
+	const float amount = rules.vt.enabled && type.vt.str_type != VT_STR_NONE ?
+			vt_strength(caster, type) : type.ally_heal_amount;
+	int first = -1;
+	for (int id : chosen) {
+		Unit &target = units[id];
+		const float before = target.hp;
+		target.hp = std::min(target.max_hp, before + amount);
+		const float recovered = target.hp - before;
+		if (recovered <= 0) continue;
+		if (first < 0) {
+			first = id;
+			note_cast(caster, id, profile < 0 ? caster.type : profile);
+		}
+		events.push_back({EV_HEAL, caster.id, id, 0, recovered, profile});
+	}
+	if (first < 0) return false;
+	if (first != caster.id) {
+		const Vec2 direction = units[first].pos - caster.pos;
+		if (direction.length_sq() > 0) caster.facing = direction.normalized();
+	}
+	spend_skill(caster, type.cooldown * caster.m_cooldown);
+	vt_spend_mp(caster, type);
+	return true;
+}
+
 // ---- 対象選び（#1383 成長⑤）：基準 × 形 × 絞り込み × 選び方 ----
 // 名前が作品や地図に無いときは、番号の代わりに範囲外の値（-1 以外の負など）が来る。その場合は「当てはまる人がいない」。
 bool TargetSpec::valid() const {
@@ -2591,6 +2656,7 @@ bool Battle::set_unit_type_target(int type, const TargetSpec &spec) {
 		list->erase(std::unique(list->begin(), list->end()), list->end());
 	}
 	types[type].target = std::move(copy);
+	types[type].target_enabled = true;
 	return true;
 }
 
@@ -2633,7 +2699,7 @@ bool Battle::target_role_ok(const Unit &u, int roles) const {
 	return (roles & (leader ? ROLE_LEADER : ROLE_TROOP)) != 0;
 }
 
-bool Battle::target_base_point(const Unit &caster, const TargetSpec &spec, Vec2 &point) const {
+bool Battle::target_base_point(const Unit &caster, const TargetSpec &spec, Vec2 &point, const Vec2 *impact) const {
 	switch (spec.base) {
 	case TB_SELF:
 		point = caster.pos;
@@ -2657,8 +2723,13 @@ bool Battle::target_base_point(const Unit &caster, const TargetSpec &spec, Vec2 
 		point = m.shape == 0 ? m.point : Vec2((float)(m.x0 + m.x1 + 1) * 0.5f, (float)(m.y0 + m.y1 + 1) * 0.5f);
 		return true;
 	}
+	case TB_IMPACT:
+		// 着弾した地点（範囲の当たりの中心、#1792）。当たりの外（補助の技・Lua）では無いので偽。
+		if (impact == nullptr) return false;
+		point = *impact;
+		return true;
 	default:
-		return false;  // TB_IMPACT は攻撃の読み替え（⑥）で使う
+		return false;
 	}
 }
 
@@ -2669,10 +2740,11 @@ static bool in_mark_rect(const TargetMark &m, Vec2 p) {
 
 // 決まった処理順：番号順に候補を集め → 形で絞り → 値で並べ（同じ値は番号順）→ 先頭から選ぶ。
 void Battle::select_targets(const Unit &caster, int profile, const TargetSpec &spec,
-		Vec2 center, Vec2 direction, std::vector<int> &out, const TargetPickHandler *lua) {
+		Vec2 center, Vec2 direction, std::vector<int> &out, const TargetPickHandler *lua, float default_radius) {
 	out.clear();
 	const UnitType &type = types[profile < 0 ? caster.type : profile];
-	const float radius = spec.radius > 0 ? spec.radius : std::max(0.0f, type.reach + caster.m_range);
+	const float radius = spec.radius > 0 ? spec.radius
+			: default_radius >= 0 ? default_radius : std::max(0.0f, type.reach + caster.m_range);
 	const Vec2 dir = direction.length_sq() > 0 ? direction.normalized() : Vec2(1, 0);
 	const auto rect_mark = [this](int index) -> const TargetMark * {
 		return index >= 0 && index < (int)target_marks.size() && target_marks[index].shape == 1 ? &target_marks[index] : nullptr;

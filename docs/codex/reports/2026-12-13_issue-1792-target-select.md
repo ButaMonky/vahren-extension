@@ -4,6 +4,7 @@
 
 **結論（最初の報告）：調べた結果と選択肢だけを書き、作り始めていなかった。**
 **追記：作者が案C を選んだので、② だけを作った（§7）。① はまだ残っている。**
+**追記2：作者が ① を案A に決めたので、範囲の当たりと回復の読み替えを C++ を小さく変えて作った（§8）。**
 ①（攻撃・回復の読み替え）を「技のデータで本当に効く形」にするには C++（戦闘の計算の本体）を変える必要があり、
 作業の決まり（C++ を変えるなら止めて相談）に当たるため。②（ギミックの Lua）は GDScript だけでできる見込みなので、作り方の案を下に書いた。
 
@@ -164,3 +165,83 @@ C++・SConstruct・third_party・照合値には触れていない（GDScript �
 
 ### 7.6 残っていること
 - ①（攻撃・回復の読み替え。C++ の変更）は作者が案A・案B を選ぶまで手を付けていない（§6 の 1・2）。
+
+## 8. ① を作った（案A。2026-12-13 追記）
+作者が案A（target の欄がある技だけ、範囲の当たりと回復を共通の対象選びで読む。C++ を小さく変える）に決めたので作った。
+起点 `origin/prototypes-02-09`（dcf7e23b）、作業ブランチ `claude-duet/1792-area-heal-target`。
+
+ことばの説明
+- **型（UnitType）**：戦闘の計算が持つ「兵種＋技」の設定の表。技の欄は GDScript がこの表に直して C++ に渡す。
+- **既定**：欄を書かなかったときに使う値。
+
+### 8.1 作ったもの
+- C++（`native/core/battle_core.*`・`battle_checkpoint.cpp`）
+  - 型に `target_enabled`（対象の指定がある）を足した。`set_unit_type_target` を呼んだ型だけ真。途中保存には入れず、読み直すときは登録し直した値を残す（ほかの型の欄と同じ）。
+  - 範囲の当たり（`resolve_area_impact`。溜めて当たる範囲・弧を描いて落ちる範囲の両方が通る所）：`target_enabled` のときだけ
+    `select_targets` で当てる相手を決める。基準 `impact` ＝ この当たりの中心。半径を書かなければ範囲の半径。扇・線の向きは使う人から中心へ。
+    味方の巻き込みは `select_targets` の中の `splash_hits`（friendly_fire）のまま。**target の無い技は今までの道をそのまま通る**。
+  - 回復（`resolve_ally_heals`）：`target_enabled` のときだけ新しい `resolve_target_heal` を使う。選んだ人のうち、傷のある人（建物は除く）を
+    全員回復する。1人も回復できなければ技を使わない（待ち時間・魔力を減らさない）。指定技で相手を指定したときは、選ばれた中にその人がいればその人だけ（補助の技と同じ）。
+  - `target_base_point` の `TB_IMPACT`：着弾した地点を渡されたときだけその点を返す（補助の技・Lua の `select_units` では今までどおり偽）。
+  - `select_targets` に「半径を書かないときの半径」の引数を足した（既定は今までどおり技の射程）。
+  - `.so`（Linux）と `.dll`（Windows）を作り直した。
+- GDScript
+  - `scripts/combat_skill.gd`：target を書ける技を「補助・回復・範囲（area_burst）」にした。種類ごとの既定（`target_defaults`）と、
+    書けない欄の日本語の理由（`target_problem`）。型を作るとき（`apply`）に、範囲・回復の技は既定を埋めた target を型に入れる。
+  - `scripts/battle_sim.gd`：target のある範囲・回復の技の型（`_target_skill_types`）を見つけて C++ に登録する。開始時・途中で足した型・途中保存の読み直しの3か所。
+    目印に「名前の付いた地図の物」を足した（下の 8.3）。
+  - `scripts/strategy/lua_author_reference.gd`：`select_units` の行に、物の目印と「基準 impact は範囲の技の欄だけ」を書き足した（件数は変わらない）。
+
+### 8.2 決めたこと
+- **書ける欄（技の種類ごと）**
+  - 範囲の技（area_burst）：基準は `impact`（既定）・`self`・`person`・`mark`。陣営は `enemy` だけ（味方への当たり方は今までどおり `friendly_fire`）。
+    既定は「`base: impact`・`side: enemy`・`roles: [leader, troop, building]`・`pick: all`、半径は範囲の半径」＝**今までの範囲の当たりと同じ意味**。
+    `include_self`・`skip_affected`・`pick: "lua"` は誤り。
+  - 回復の技（ally_heal）：基準は `self`（既定）・`person`・`mark`。陣営は `ally` だけ。`roles` に `building` は誤り（建物は回復しない）。
+    `skip_affected`・`pick: "lua"` は誤り。
+  - ほかの攻撃の技（弾・光線・設置など）は今までどおり target を書くと誤り。
+  - 基準 `target`（狙っている相手）は今の攻撃の相手探しそのものなので、書けない（予約のまま）。
+- **攻撃の相手探しは今のまま**：`nearest_enemy`（体の縁どうしがいちばん近い敵。建物・地続き・狙われない状態・つなぎ紐などの決まり付き）が
+  共通の言葉の `base: target` に当たる。範囲の技は「この相手を狙って撃ち（今のまま）→ 着弾した地点の周りで当てる相手を target で選ぶ（今回）」の2段。
+- **回復の決まりは共通の部品に入れなかった**（後で変えやすい方）：target を書いた回復は書いたとおりに選ぶ。今までの回復との違いは2つ。
+  1. 今までの回復は傷の無い人を候補にしない。target の `pick: "hurt"` は傷の無い人も候補に残る（並びの後ろになる）。
+     ただし「選んだ人のうち傷のある人だけ回復し、誰も回復できなければ使わない」ので、`pick: "hurt"`・`count: 1` は射程の測り方（下の2）を除いて今までと同じ人を回復する（傷が同じときの並びも、測り方の違いの分だけずれることがある）。
+     `pick: "nearest"`・`count: 1` で一番近い人に傷が無ければ使わない（書いたとおり）。
+  2. 射程（半径を書かないとき）を、今までの回復は「使う人の体の半径も足した隙間」で測るが、target は「中心から相手の体の縁まで」で測る（体の半径の分だけ狭い）。
+  必要になったら、欄を1つ足して（例 `gap_from_body`）共通の部品に入れられる。
+- **target の無い技は今までと同じ道を通る**（C++ は `target_enabled` が偽なら今までの処理へ進むだけ）ので、照合値は変わらない。
+- 範囲の技の target で、今までの道と違う点：共通の対象選びは「狙われない」状態（召喚 SA）の敵を選ばないので、その敵には範囲も当たらない。
+
+### 8.3 目印の物
+- 地図の物で名前（`event_name`）の付いたものを、地点・区域の後ろに名前の文字の順で**点の目印**として登録する（`_register_target_marks`）。
+  点は物が占めるマスの真ん中の平均。`base: "mark"`・`base_mark: "城門"` のように地点と同じ書き方で使える（技の target、命中時の Lua とギミックの開始の `select_units`）。
+- 地点・区域と同じ名前の物は足さない（地点・区域が先）。同じ名前の物が2つ以上あるときも足さない（どれか決まらないため）。
+- 目印は途中保存に入らないが、読み直すときも始めの地図からこの関数で同じ順に登録し直すので、番号は同じになる（試験で確かめた）。
+- 物の点は戦闘の始めの位置のまま（物が壊れても点は残る）。地図を切り替えた後の新しい地図の物は目印にならない（地点・区域と同じ、§7.3 の制限）。
+- 目印を登録するのは今までどおり、補助の技・target のある技・`select_units` を使う Lua がある戦闘だけ。
+
+### 8.4 試験
+- C++ の単体試験：新しい `native/core_tests/area_heal_target_test.cpp`（成功 18、失敗 0）。
+  今までの範囲と同じ意味の target は friendly_fire 0/1/2 で同じ体力になる、着弾した地点の近い1人だけ、半径、役割、目印の区域、
+  基準 impact の偽・真、溜めの途中で保存して読み直しても同じ人・同じ照合値、回復（欄なし・全員・近い1人・hurt・半径）。
+  ほかの C++ 単体試験 9 本もすべて成功（`target_select_test`・`friendly_fire_test`・`skill_seal_hp_test`・`battle_hooks_native_test` など）。
+- 新しい頭なし（headless）試験 `tests/check_issue_1792_area_heal_target.gd`：成功 25、失敗 0。
+  技の欄の正誤と理由の文、型に入る既定、target の無い範囲の技は今までどおり（敵3人、味方・遠くの敵は外れる）、既定だけの target は同じ人・同じ体力、
+  `base: impact` の近い1人だけ、半径、物「石碑」を目印にした範囲、Lua の `select_units` からの物の目印、回復（欄なし・全員・hurt・近い1人・体力の割合）、
+  途中保存（F5）から読み直して続けても同じ2人に当たり、体力と C++ の照合値が同じ。
+- 前からある試験の変更：`tests/check_ally_buff_skill.gd` の「回復の技に target を付けると偽」を「真」に直した（今回そうなるように決めたため。弾の技は偽のまま）。
+- 照合値：`check_strategy` hash=9d4e0516a15f36f1、`check_determinism` CHECKSUM tick=2942 winner=1 hash=cb28a9fe94cc8b20（作り直した .so で、どちらも変わらない）。
+- 回帰（作り直した .so で）：
+  - 頭なしで、名前に target・select・heal・area・splash・friendly・skill・checkpoint・rewind を含む試験と `check_save_additive`・照合値の試験 6 本（`check_switch`・`check_climb`・`check_effects`・`check_terrain_effects`・`check_move_types` ほか）の 59 本：
+    成功 56 本。失敗は前からの既知の `check_ground_skill` 1 本と、試験ではない部品の `selection_outside_checks`・`selection_range_cases`（SceneTree でないので単体では動かない）。
+    主なもの：`check_ally_buff_skill` 31/0、`check_target_select_lua`、`check_gimmick_select_units`、`check_ally_heal` 11/0、`check_classic_heal`、`check_battle_checkpoint` 26/0、`check_friendly_fire_skill` 24/0 など。
+  - 画面あり（xvfb）で、技・回復・範囲・Lua の一覧に関わる `editor_` の 28 本：成功 26 本。`editor_lua_author_reference` は 27/0。
+    失敗 2 本（`editor_skill_hit_lua`・`editor_skill_impact_followup`、どちらも「空の試験用保存枠」）は、変更前の `origin/prototypes-02-09` でも同じように失敗する（試験用の保存枠の環境の問題）。
+- 組み立て：`GODOT_CPP=/home/claude/godot-cpp bash tools/build_native.sh prototypes/09_strategy`（godot-cpp 4.5、`tools/godot_cpp_build_profile.json`、template_release、
+  Windows は MinGW-w64 13-win32、SCons 4.11.1、g++ 13.3.0）。古い `libbattle.*` を消してから作った。`SConstruct`・`third_party` は変えていない。
+
+
+### 8.5 残っていること
+- 技の編集画面には、範囲・回復の技の target を書く欄を作っていない（今は作品の JSON に書く。補助の技の欄の画面だけがある）。
+- 弾の技の着弾の巻き込み（`impact_splash`）・設置技（`ground_field`）・光線などは今回の対象外（target を書くと今までどおり誤り）。
+- Windows の実機での起動確認（CI の「Native .dll smoke test (Windows)」でも照合値を確かめる）。

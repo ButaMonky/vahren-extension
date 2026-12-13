@@ -229,6 +229,7 @@ var _target_person_numbers := {}
 var _target_points := {}
 var _target_areas := {}
 var _ally_buff_types: Array[int] = []
+var _target_skill_types: Array[int] = []  # target の欄を書いた範囲の技・回復の技の型（#1792）
 var _target_by_script := false            # 命中時・かけたときの Lua に select_units がある（人材の番号と目印を登録する）
 var _target_pick_runner: TargetPickLua = null   # 「Luaで選ぶ」（#1383 ⑤d）
 var _target_pick_mask := PackedByteArray()      # 型の番号 → 1 なら「Luaで選ぶ」を呼ぶ
@@ -2189,10 +2190,15 @@ func _setup_late_type(index: int) -> void:
 		var entry: Array = _skill_hit_sources[i]
 		selects = selects or (entry[1] is String and String(entry[1]).contains("select_units"))
 	var buff := definition.get("ally_buff") is Dictionary
-	if (buff or selects) and _late_target_registry() and buff:
-		_ally_buff_types.append(index)
-		_register_ally_buff_type(index)
-		_setup_target_pick_type(index)
+	var targeted := _has_skill_target(definition)
+	if (buff or selects or targeted) and _late_target_registry():
+		if buff:
+			_ally_buff_types.append(index)
+			_register_ally_buff_type(index)
+			_setup_target_pick_type(index)
+		elif targeted:
+			_target_skill_types.append(index)
+			_register_target_skill_type(index)
 	_hook_native_flags()
 	if native.has_method("get_homing_impact_splashes") and definition.has("homing_shot") and definition.has("impact_splash"):
 		homing_splash_enabled = true
@@ -2207,7 +2213,7 @@ func _setup_late_type(index: int) -> void:
 # 補助の技や select_units を開始時に使っていなかった戦闘で、目印と人材の番号を後から登録する。
 #   人材の番号は今のユニットにだけ付くので、これより前へは巻き戻さない。使えないライブラリなら false。
 func _late_target_registry() -> bool:
-	if not _ally_buff_types.is_empty() or _target_by_script:
+	if not _ally_buff_types.is_empty() or not _target_skill_types.is_empty() or _target_by_script:
 		return true
 	if not native.has_method(&"set_unit_type_ally_buff"):
 		_target_warn("この戦闘ライブラリは補助の技と select_units に対応していません。")
@@ -4560,7 +4566,7 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 
 # ---------- 補助の技と対象選び（#1383 成長⑤） ----------
 const EV_BUFF := 6
-const TARGET_BASE_NUMBERS := {"self": 0, "person": 3, "mark": 4}
+const TARGET_BASE_NUMBERS := {"self": 0, "impact": 2, "person": 3, "mark": 4}
 const TARGET_SHAPE_NUMBERS := {"circle": 0, "fan": 1, "line": 2, "area": 3, "all": 4}
 const TARGET_SIDE_NUMBERS := {"ally": 0, "enemy": 1, "both": 2}
 const TARGET_ROLE_BITS := {"leader": 1, "troop": 2, "building": 4}
@@ -4587,24 +4593,48 @@ func _target_persons_of(stage: Dictionary) -> Dictionary:
 #   目印と人材の番号は、補助の技か select_units を使う Lua がある戦闘だけ登録する（無い戦闘の途中保存は版28以下のまま）。
 func _register_target_select() -> void:
 	_ally_buff_types.clear()
+	_target_skill_types.clear()
 	_target_points.clear()
 	_target_areas.clear()
 	for index in types.size():
 		if types[index].get("ally_buff") is Dictionary:
 			_ally_buff_types.append(index)
-	if _ally_buff_types.is_empty() and not _target_by_script:
+		elif _has_skill_target(types[index]):
+			_target_skill_types.append(index)
+	if _ally_buff_types.is_empty() and _target_skill_types.is_empty() and not _target_by_script:
 		return
 	if not native.has_method(&"set_unit_type_ally_buff"):
 		_target_warn("この戦闘ライブラリは補助の技と select_units に対応していません。")
 		_ally_buff_types.clear()
+		_target_skill_types.clear()
 		_target_by_script = false
 		return
 	_register_target_marks()
 	for index: int in _ally_buff_types:
 		_register_ally_buff_type(index)
+	for index: int in _target_skill_types:
+		_register_target_skill_type(index)
+
+
+# 型 definition が target の欄を書いた範囲の技・回復の技か（#1792。補助の技は別に数える）。
+static func _has_skill_target(definition: Dictionary) -> bool:
+	return definition.get("target") is Dictionary and not definition.get("ally_buff") is Dictionary \
+		and (definition.has("area_burst") or definition.has("ally_heal"))
+
+
+# target の欄を書いた範囲の技・回復の技の型 index に、対象選びを登録する（#1792）。
+#   C++ はこの登録があるときだけ、当てる相手・回復する相手を共通の対象選びで決める（無い型は今までの決め方）。
+func _register_target_skill_type(index: int) -> void:
+	var definition: Dictionary = types[index]
+	var label := "%s（%s）" % ["範囲の技" if definition.has("area_burst") else "回復の技", type_ids[index]]
+	if not native.set_unit_type_target(index, _native_target(definition.target, label)):
+		_target_warn("%sの対象の指定を戦闘に登録できません。" % label)
 
 
 # 地図の地点・区域を、名前の文字の順に目印として C++ へ登録する。
+#   続けて、名前（event_name）の付いた地図の物（城門など）を、名前の文字の順に点の目印として足す（#1792）。
+#   物の点は、物が占めるマスの真ん中の平均。地点・区域と同じ名前の物は足さない（地点・区域が先）。
+#   目印は途中保存に入らないが、読み直すときも始めの地図からこの関数で同じ順に登録し直すので、番号は同じになる。
 func _register_target_marks() -> void:
 	var names := {}
 	for point_name: Variant in map.points:
@@ -4620,6 +4650,25 @@ func _register_target_marks() -> void:
 		if map.areas.has(mark_name):
 			var rect: Rect2i = map.areas[mark_name]
 			_target_areas[mark_name] = native.add_target_mark(1, Vector2(rect.position), Vector2(rect.end - Vector2i.ONE))
+	var objects := {}
+	for ob: Variant in map.objects:
+		var object_name := String(ob.get("event_name", "")).strip_edges() if ob is Dictionary else ""
+		if not object_name.is_empty() and not names.has(object_name):
+			objects[object_name] = true
+	var object_order := PackedStringArray(objects.keys())
+	object_order.sort()
+	for object_name: String in object_order:
+		var ob := map.object_by_event_name(object_name)   # 同じ名前の物が2つ以上なら空（どれか決まらないので足さない）
+		if ob.is_empty():
+			continue
+		var cells: Array[Vector2i] = map.object_cells(ob)
+		if cells.is_empty():
+			continue
+		var sum := Vector2.ZERO
+		for cell: Vector2i in cells:
+			sum += Vector2(cell) + Vector2(0.5, 0.5)
+		var point := sum / float(cells.size())
+		_target_points[object_name] = native.add_target_mark(0, point, point)
 
 
 # 補助の技の型 index に、対象選びとかける状態を登録する（後から足した型にも使う）。
@@ -4709,7 +4758,8 @@ func _target_warn(message: String) -> void:
 
 # 出撃枠の本人（部隊の先頭）に人材の番号を付ける。補助の技も select_units も無い戦闘では付けない（途中保存の版を変えない）。
 func _mark_person_unit(person: String, squad: int) -> void:
-	if (_ally_buff_types.is_empty() and not _target_by_script) or not _target_person_numbers.has(person):
+	if (_ally_buff_types.is_empty() and _target_skill_types.is_empty() and not _target_by_script) \
+			or not _target_person_numbers.has(person):
 		return
 	var members: PackedInt32Array = native.get_squad_members(squad)
 	if not members.is_empty():
@@ -6424,6 +6474,7 @@ func _install_late_types(candidate) -> void:
 	_read_area_impacts = _read_area_impacts or candidate._read_area_impacts
 	_read_summon_sources = _read_summon_sources or candidate._read_summon_sources
 	_ally_buff_types = candidate._ally_buff_types
+	_target_skill_types = candidate._target_skill_types
 	_target_by_script = candidate._target_by_script
 	_target_points = candidate._target_points
 	_target_areas = candidate._target_areas
