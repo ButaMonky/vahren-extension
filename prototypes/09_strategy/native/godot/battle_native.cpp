@@ -1929,7 +1929,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	// 段階4：動きの型と変化（#1495）
 	p.movetype = whole("movetype", vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_CIRCLE);
 	p.height = num("height", 0, -BIG, BIG);
-	p.drop_degree = num("drop_degree", 0, -90, 90);
+	p.drop_degree = num("drop_degree", 0, -360, 360);
+	p.drop_degree2 = num("drop_degree2", 0, -360, 360);
 	p.homing2 = num("homing2", 0, 0, 180);
 	p.start_degree_fix = (int)num("start_degree_fix", 0, 0, 100000);
 	p.circle_radius = num("circle_radius", 32, 0, BIG);
@@ -2068,7 +2069,7 @@ PackedFloat32Array BattleNative::get_classic_shot_looks() const {
 	for (const vx::ClassicShot &s : shots) {
 		if (s.done || s.wait > 0) continue;
 		const vx::ClassicPart &p = parts[s.part];
-		const float row[4] = {s.z, s.alpha, (float)p.movetype, p.drop_degree};
+		const float row[4] = {s.z, s.alpha, (float)p.movetype, s.drop_degree};
 		for (float v : row) result.push_back(v);
 	}
 	return result;

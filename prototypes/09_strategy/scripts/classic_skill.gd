@@ -92,6 +92,7 @@ const FIELDS := [
 	# 段階4 動きの型
 	["movetype", "動きの型", "text", 4, "省略＝まっすぐ、drop＝目標に落ちる（speed が負なら上がる）、throw＝放物線で投げる、arc＝半円で飛ぶ、circle＝撃ち手のまわりを回る、swing＝撃ち手を軸に振る"],
 	["drop_degree", "落ちる角度（度）", "num", 4, "drop の落ちてくる向きを真上からずらす（見た目だけ）"],
+	["drop_degree2", "落ちる向きの乱数の端", "num", 4, "0 でなければ drop_degree〜これの乱数を1発ごとに使う（原作 0x549AF4）"],
 	["slide", "撃ち手が滑る距離（px）", "num", 4, "技を使ったとき撃ち手が滑る。正＝目標の側、負＝反対。slide_stamp が無ければ元の所へ戻る"],
 	["slide_speed", "滑る速さ（px/コマ）", "num", 4, "省略は4"],
 	["slide_delay", "滑り始めの遅れ（コマ）", "num", 4, ""],
@@ -316,7 +317,7 @@ const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next"
 # C++ の add_classic_part にそのまま渡す数・真偽の欄（段階2で効くもの）。
 const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", "h", "time", "homing", "hard",
 	"wait_time", "next_interval", "rush", "rush_interval", "rush_degree", "rush_random_degree", "start_degree",
-	"start_random_degree", "mp", "delay", "gun_delay", "random_space_min", "random_space", "wait_time2", "start_degree_type", "start_degree_fix", "a", "height", "drop_degree", "homing2",
+	"start_random_degree", "mp", "delay", "gun_delay", "random_space_min", "random_space", "wait_time2", "start_degree_type", "start_degree_fix", "a", "height", "drop_degree", "drop_degree2", "homing2",
 	"circle_radius", "circle_spin", "throw_max", "resize_interval", "resize_start", "resize_reverse",
 	"resize_w", "resize_w_start", "resize_w_min", "resize_w_max", "resize_h", "resize_h_start", "resize_h_min",
 	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
