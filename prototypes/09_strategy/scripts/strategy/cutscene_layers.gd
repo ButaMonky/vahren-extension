@@ -112,7 +112,8 @@ static func title(shot: Dictionary, layer: int) -> String:
 static func rename(shot: Dictionary, layer: int, value: String) -> void:
 	var names: Dictionary = shot.get_or_add("layer_names", {})
 	var key := str(layer)
-	if value.is_empty() or value == "Layer%d" % layer:
+	# 自動番号と同じ文字列でも、入力した名前は段の移動に付いていく。
+	if value.is_empty():
 		names.erase(key)
 	else:
 		names[key] = value

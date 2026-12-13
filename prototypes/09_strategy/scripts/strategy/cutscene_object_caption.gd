@@ -1,4 +1,4 @@
-# レイヤー編集の帯名と、オブジェクト名の入力窓。
+# レイヤー編集の帯名と、段とオブジェクトの名前の入力窓。
 # 自動表示の本文を手動の名前として書き込まない。
 extends Window
 
@@ -15,8 +15,8 @@ static func caption(track: Dictionary) -> String:
 
 
 # 実測した内寸と入力欄を使う。確定までは帯を変更しない。
-func open(owner_control: Control, initial: String, submit: Callable) -> void:
-	title = "オブジェクト名を変更"
+func open(owner_control: Control, initial: String, submit: Callable, heading := "オブジェクト名を変更") -> void:
+	title = heading
 	transient = true
 	exclusive = true
 	unresizable = true
