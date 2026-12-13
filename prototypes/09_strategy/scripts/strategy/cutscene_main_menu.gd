@@ -20,6 +20,7 @@ func setup(editor: Control) -> void:
 	name = &"StoryMainMenu"
 	add_theme_constant_override("separation", 0)
 	actions = {
+		"時間制御メニューの設定": _curve_settings,
 		ANCHOR_LOCK: board._toggle_anchor_lock,
 		"オブジェクトを切り取り": board._remove_bands.bind(true), "オブジェクトをコピー": board._copy_bands,
 		"オブジェクトを貼り付け": board._paste_bands, "オブジェクトを削除": board._remove_bands.bind(false),
@@ -197,3 +198,7 @@ func _play_stop() -> void:
 		board._preview_row._stop()
 	else:
 		board._toggle()
+
+
+func _curve_settings() -> void:
+	board._curve_panel.curve_presets.open_settings()

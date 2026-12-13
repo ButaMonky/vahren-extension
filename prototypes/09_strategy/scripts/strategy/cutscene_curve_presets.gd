@@ -1,6 +1,9 @@
 # 時間制御のリスト。作品には選択した曲線の値だけが入る。
 extends MenuButton
 
+const Settings := preload("cutscene_curve_menu_settings.gd")
+var settings: Settings
+
 const FILE := "user://cutscene_curve_presets.cfg"
 # 開始の速度は始点から、終了の速度は終点からの差分。
 const BUILTIN := {
@@ -84,30 +87,53 @@ func _read() -> bool:
 
 func _list() -> void:
 	var menu := get_popup()
-	menu.clear()
+	menu.clear(true)
 	_target = _identity()
 	if _target.is_empty():
 		return
 	_read()
 	_snapshot = {"kind": panel.graph._kind, "handles": panel.graph._handles.duplicate()}
-	for group: Dictionary in [BUILTIN, custom]:
-		if group.is_empty():
+	var folders := {}
+	var defaults := not FileAccess.file_exists(file + ".menu")
+	for item in Settings.entries(file + ".menu", BUILTIN.keys() + custom.keys()):
+		if not item.shown:
 			continue
-		if menu.item_count:
+		var label: String = item.name
+		var parent := menu
+		var path := ""
+		for part in item.folder.split("\\", false):
+			path += "\\" + part
+			if not folders.has(path):
+				var child := PopupMenu.new()
+				parent.add_submenu_node_item(part, child)
+				child.index_pressed.connect(_choose.bind(child))
+				folders[path] = child
+			parent = folders[path]
+		if defaults and menu.item_count == BUILTIN.size():
 			menu.add_separator()
-		for label: String in group:
-			menu.add_item(label)
-			menu.set_item_metadata(menu.item_count - 1, {"kind": "curve", "handles": group[label]} if BUILTIN.has(label) else group[label])
-	menu.add_separator()
+		parent.add_item(label)
+		parent.set_item_metadata(parent.item_count - 1, {"kind": "curve", "handles": BUILTIN[label]} if BUILTIN.has(label) else custom[label])
+	if menu.item_count:
+		menu.add_separator()
 	menu.add_item("プリセットを作成")
 
 
-func _choose(index: int) -> void:
-	var menu := get_popup()
+func open_settings() -> void:
+	if not is_instance_valid(settings):
+		settings = Settings.new()
+		panel.board.add_child(settings)
+	_read()
+	settings.edit(file + ".menu", BUILTIN.keys() + custom.keys())
+
+
+func _choose(index: int, submenu: PopupMenu = null) -> void:
+	var menu := submenu if submenu else get_popup()
 	if _target.is_empty() or _target != _identity() or index < 0 or index >= menu.item_count or menu.is_item_separator(index):
 		return
-	if index == menu.item_count - 1:
+	if not submenu and index == menu.item_count - 1:
 		_create()
+		return
+	if menu.get_item_metadata(index) == null:
 		return
 	var preset: Dictionary = menu.get_item_metadata(index)
 	var kind: String = preset.kind
