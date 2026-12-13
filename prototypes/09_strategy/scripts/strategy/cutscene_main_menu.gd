@@ -160,7 +160,7 @@ func _available(command: String) -> bool:
 		"元に戻す": return board.can_undo_edit()
 		"やり直し": return board.can_redo_edit()
 		"オブジェクトを貼り付け": return not board._band_clipboard.is_empty()
-		"オブジェクトの長さを変更": return board._command_band_ids(false).size() == 1
+		"オブジェクトの長さを変更": return not board._command_band_ids(false).is_empty()
 		"オブジェクトを分割": return not board._track_split.disabled
 		"オブジェクトを切り取り", "オブジェクトをコピー", "オブジェクトを削除", "オブジェクトを複製", "オブジェクト名を変更", "オブジェクトの表示・非表示", "オブジェクトのグループ化", "オブジェクトのグループ解除", "オブジェクトにフィルタ効果を追加":
 			return not board._current().is_empty()

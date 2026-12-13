@@ -23,7 +23,7 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var cursor: float = board.time if clicked < 0.0 else clicked
 	var at: float = board.time if clicked < 0.0 or line.point_at_playhead else roundf(cursor * line.FPS) / line.FPS
 	var enabled := {
-		"長さを変更": editable and ids.size() == 1,
+		"長さを変更": editable,
 		"中間点を追加": editable and Points.can_add(track, at),
 		"中間点を削除": editable and Points.nearest(line, track, cursor) >= 0,
 		"切り取り": editable, "コピー": editable, "削除": editable, "複製": editable,
