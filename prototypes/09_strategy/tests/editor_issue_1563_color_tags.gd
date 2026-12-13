@@ -214,30 +214,33 @@ func _palette_share() -> void:
 	switch.load_palettes(palette_file)
 	_check(switch.names_path.is_empty(), "試験用のパレットは本来の表へ書かない")
 	switch.names_path = _table_file
-	switch.edit_cell(9, Color.WHITE)
-	await _settle()
+	# #1913 から、マスの右クリックはメニュー（現在の色を登録・プリセット名を設定・解除など）。
+	await _cell(switch, 9, Color("ff8800"), switch.CELL_STORE)
+	await _cell(switch, 9, Color("ff8800"), switch.CELL_NAME)
 	switch.label_field.text = "炎"
-	switch.code_field.text = "#ff8800"
 	switch.dialog.confirmed.emit()
 	await _settle()
 	_check(ColorNames.lookup("炎") == Color("ff8800") and ColorNames.read_file(_table_file).get("炎") == Color("ff8800"),
 		"プリセット名を表のファイルへ書き写す")
 	_check(Message.reveal_text("<#炎>火", 0.0).colors.size() == 1, "書き写した名前をすぐ本文で使える")
-	switch.edit_cell(9, Color.WHITE)
-	await _settle()
-	switch.label_field.text = ""
-	switch.dialog.confirmed.emit()
-	await _settle()
+	await _cell(switch, 9, Color("ff8800"), switch.CELL_UNNAME)
 	_check(ColorNames.lookup("炎") == Color("ff8800"), "パレットの名前を外しても表には残す")
-	switch.edit_cell(10, Color.WHITE)
-	await _settle()
+	await _cell(switch, 10, Color("123456"), switch.CELL_STORE)
+	await _cell(switch, 10, Color("123456"), switch.CELL_NAME)
 	switch.label_field.text = "a,b"
-	switch.code_field.text = "#123456"
 	switch.dialog.confirmed.emit()
 	await _settle()
 	_check(ColorNames.lookup("a,b") == null, "印に使えない名前は表へ書かない")
 	switch.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(palette_file))
+
+
+# マスの右クリックメニューで1つ選ぶ。
+func _cell(switch: Node, index: int, color: Color, id: int) -> void:
+	switch.edit_cell(index, color)
+	await _settle()
+	switch.cell_menu.id_pressed.emit(id)
+	await _settle()
 
 
 # テキスト編集の Ctrl＋Space：色の印の中だけ候補を出し、選んだ名前を入れる。
