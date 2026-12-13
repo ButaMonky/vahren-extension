@@ -12,7 +12,8 @@ const EPS := 0.000001
 var _track: Dictionary = {}
 var _index := -1
 var _last_x := 0.0
-var _x := 0.0
+var _press := Vector2.ZERO
+var _moved := false
 var _at := 0.0
 var _preview := 0.0
 var _strip_drag := false
@@ -184,18 +185,19 @@ func handle(line: Control, event: InputEvent) -> bool:
 		line.grab_focus()
 		if board.selected != member:
 			board._select_band(member, false, not line.select_group_on_click)
-		_begin(line, track, hit, event.position.x)
+		_begin(line, track, hit, event.position)
 		return true
 	if _strip_drag:
 		return false
 	return _drag(line, event, 0.0)
 
 
-func _begin(line: Control, track: Dictionary, index: int, x: float) -> void:
+func _begin(line: Control, track: Dictionary, index: int, point: Vector2) -> void:
 	_track = track
 	_index = index
-	_x = x
-	_last_x = x
+	_press = point
+	_moved = false
+	_last_x = point.x
 	_at = Cuts.key_origin(track) + float(track.midpoints[index])
 	_preview = _at
 	_requested = _at
@@ -203,7 +205,7 @@ func _begin(line: Control, track: Dictionary, index: int, x: float) -> void:
 	if _strip_drag:
 		var panel: Control = line.workbench._inspector
 		center = 6.0 + panel._time_width() * (_at - panel.start) / panel.duration
-	_left = x < roundf(center)
+	_left = point.x < roundf(center)
 	line.queue_redraw()
 	line.workbench._inspector.strip.queue_redraw()
 
@@ -220,7 +222,7 @@ func handle_strip(panel: Control, event: InputEvent) -> bool:
 		panel.strip.grab_focus()
 		panel.board.pause()
 		_strip_drag = true
-		_begin(line, track, hit, event.position.x)
+		_begin(line, track, hit, event.position)
 		return true
 	if not _strip_drag:
 		return false
@@ -249,11 +251,21 @@ func _drag(line: Control, event: InputEvent, seconds_per_pixel: float) -> bool:
 			cancel()
 			board._split_current_track(at, draft)
 	elif event is InputEventMouseMotion or (event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
-		var delta: float = event.position.x - _x
-		if event.position.x != _last_x:
+		var distance: Vector2 = event.position - _press
+		# 帯と同じく縦横どちらか4pxで開始し、その後は押下点近くでも追従する。
+		_moved = _moved or maxf(absf(distance.x), absf(distance.y)) >= 4.0
+		if event.position.x != _last_x and (_strip_drag or _moved):
 			_last_x = event.position.x
-			var target: float = _at + delta * seconds_per_pixel if _strip_drag else line.time_at(line.pixel(_at) + delta)
-			_requested = _at if absf(delta) < 2 else roundf(target * line.FPS) / line.FPS
+			if _strip_drag:
+				var target := _at + distance.x * seconds_per_pixel
+				_requested = _at if absf(distance.x) < 2 else roundf(target * line.FPS) / line.FPS
+			elif distance.x == 0:
+				_requested = _at
+			elif line._scale_level >= 0:
+				var frames: int = line._drag_frame(_last_x) - line._drag_frame(_press.x)
+				_requested = Keys.frame_boundary(_at + frames / line.FPS, line.FPS)
+			else:
+				_requested = roundf(line.time_at(line.pixel(_at) + distance.x) * line.FPS) / line.FPS
 		_plan(line, event.shift_pressed)
 		if event is InputEventMouseButton:
 			if absf(_preview - _at) > EPS:
@@ -291,7 +303,10 @@ func _plan(line: Control, linked: bool) -> void:
 	if _index + 1 < offsets.size():
 		high = minf(high, origin + float(offsets[_index + 1]))
 	var first := minf(_at, (floorf(low * fps + EPS) + 1) / fps)
-	var last := maxf(_at, (ceilf(high * fps - EPS) - 1) / fps)
+	# 終了時刻は最終表示の次なので、最終表示自体も中間点には使えない。
+	var upper := ceilf(high * fps - EPS) - 1
+	upper = minf(upper, ceilf(float(_track.end) * fps - EPS) - 2)
+	var last := maxf(_at, upper / fps)
 	_draft = _track.duplicate()
 	_draft.midpoints = offsets.duplicate()
 	if not linked:
@@ -301,7 +316,7 @@ func _plan(line: Control, linked: bool) -> void:
 	var edge := "start" if _left else "end"
 	var anchor := float(_track[edge])
 	var amount := minf(_requested, last) - _at if _left else maxf(_requested, first) - _at
-	var plan: Dictionary = board._aligned_edge_plan(_track, _left, anchor + amount, {board.selected: _left})
+	var plan: Dictionary = board._aligned_edge_plan(_track, _left, Keys.frame_boundary(anchor + amount, fps), {board.selected: _left})
 	var position := float(plan.guide[0 if _left else 1])
 	var shift := position - anchor
 	_preview = _at + shift
