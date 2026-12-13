@@ -97,12 +97,20 @@ func _hex_key(event: InputEvent) -> void:
 		hex.release_focus()
 
 
-func _submit(value: String) -> void:
+# 色設定とオブジェクト設定で同じコードを受け付ける。
+static func parse_code(value: String, previous: Color) -> Color:
 	var code := value.strip_edges().trim_prefix("#")
-	if code != color.to_html() and code.length() in [6, 8] and code.is_valid_html_color():
-		var next := Color(code)
-		if code.length() == 6:
-			next.a = color.a
+	if code.length() not in [6, 8] or not ("#" + code).is_valid_html_color():
+		return previous
+	var next := Color(code)
+	if code.length() == 6:
+		next.a = previous.a
+	return next
+
+
+func _submit(value: String) -> void:
+	var next := parse_code(value, color)
+	if next.to_html() != color.to_html():
 		_apply(next)
 	hex.text = "#" + color.to_html()
 	hex.release_focus()

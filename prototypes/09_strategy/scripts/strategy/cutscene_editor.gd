@@ -4758,6 +4758,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			input = slider
 		elif Cuts.is_color_channel(prop) and value is String:
 			var color_row := ColorRow.new()
+			color_row.code_button.pressed.connect(_open_row_color.bind(prop, false, true))
 			color_row.dropper.pressed.connect(_open_row_color.bind(prop, true))
 			input = color_row
 			_color_panel.add_color_target(title, prop)
@@ -4963,7 +4964,7 @@ func _sync_property_rows() -> void:
 
 
 # 補間中の見本に対して基準値や別のキーを書き換えない。
-func _open_row_color(prop: String, sample := false) -> void:
+func _open_row_color(prop: String, sample := false, edit_code := false) -> void:
 	var track := _current()
 	var keys: Array = track.get("keys", {}).get(prop, [])
 	if not keys.is_empty() and (not _time_in_track(track, time) or _camera_key_at(keys, _key_time(track)) < 0):
@@ -4971,6 +4972,10 @@ func _open_row_color(prop: String, sample := false) -> void:
 		_show_track_status("色を変える位置のキーを選択するか、時計ボタンでキーを追加してください。")
 		return
 	_open_property_details(prop, false)
+	if edit_code:
+		var row: ColorRow = _property_rows[prop].input
+		row.edit_code.call_deferred(_commit_color_code.bind(prop, row, _color_panel.source, selected_key))
+		return
 	if sample:
 		_color_panel.start_sampling()
 		return
@@ -4979,6 +4984,18 @@ func _open_row_color(prop: String, sample := false) -> void:
 		group.active = "color"
 	if not _color_panel.is_visible_in_tree():
 		_panel_layout._set_open("color", true)
+
+
+# 入力開始時の行とキーが現在も編集対象のときだけ適用する。
+func _commit_color_code(value: Color, prop: String, row: ColorRow, source: ColorPickerButton, index: int) -> void:
+	if not _property_rows.has(prop) or _property_rows[prop].input != row or _color_panel.source != source:
+		return
+	var track := _current()
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	if not keys.is_empty() and (index < 0 or not _time_in_track(track, time) or _camera_key_at(keys, _key_time(track)) != index):
+		return
+	source.color = value
+	source.color_changed.emit(value)
 
 
 func _open_movement_menu(prop: String) -> void:
