@@ -31,6 +31,8 @@ func _run() -> void:
 		if extent.x == 1920 and not path.is_empty():
 			root.get_texture().get_image().save_png(path)
 		_check(not board._property_rows.reveal_speed.key.visible, "固定項目は時計なし")
+		board._show_aux_bars(true)
+		await _settle()
 		var long_name: Button = board._property_rows.outline_size.caption
 		for over in [true, false]:
 			var motion := InputEventMouseMotion.new()
@@ -40,6 +42,8 @@ func _run() -> void:
 			await _settle()
 			var edge := long_name.get_theme_stylebox("normal").content_margin_right
 			_check(edge == (22 if over else 1), "長い項目名と時計の余白 " + str(over))
+		board._show_aux_bars(false)
+		await _settle()
 		var old := slider.value
 		await _click(offset + Vector2(284, 109))
 		_check(board._property_rows.x.input.value == old + 1, "右の増加")

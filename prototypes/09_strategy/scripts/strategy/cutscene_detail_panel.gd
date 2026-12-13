@@ -175,7 +175,7 @@ func offer_color(button: ColorPickerButton, caption: String, active: bool) -> vo
 	if active:
 		button.set_meta("color_channel", board.channel)
 		if board._property_rows.has(board.channel):
-			caption = board._property_rows[board.channel].caption.text
+			caption = board._row_title(board.channel, board._current())
 	else:
 		add_color_target(caption, "", button)
 	button.focus_entered.connect(bind_source.bind(button, caption))

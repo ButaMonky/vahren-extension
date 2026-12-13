@@ -5,7 +5,12 @@ const LengthDialog := preload("cutscene_length_dialog.gd")
 
 const Points := preload("cutscene_band_points.gd")
 const TrackBar := preload("cutscene_track_bar.gd")
+# 通常のテキスト欄は実機で確認できた行を順番に指定する。
+# 内部のチャンネルや台詞用の設定を追加しても通常欄には混ぜない。
+const TEXT_ROWS := {"reveal_speed": "表示速度", "color": "文字色", "outline_color": "影・縁色"}
 const MENU_PATH := "res://scripts/strategy/cutscene_inspector_menus.json"
+var aux_start := -1
+var aux_fields: Array[Control] = []
 var board: Variant
 var menus: Dictionary
 var strip := Control.new()
@@ -170,6 +175,8 @@ func _draw_time_button(button: Button, key: String) -> void:
 
 # 選択解除時は前のボタンを参照しない。
 func clear_selection() -> void:
+	aux_start = -1
+	aux_fields.clear()
 	if title:
 		body.remove_child(title)
 		title.queue_free()
@@ -283,6 +290,14 @@ func _toggle(id: String) -> void:
 	refresh()
 
 
+# 既存の詳細欄は入力先を保持し、元から非表示の子は対象に含めない。
+func collect_aux_fields() -> void:
+	if aux_start >= 0:
+		for field: Control in board._fields.get_children().slice(aux_start):
+			if field.visible:
+				aux_fields.append(field)
+
+
 # 全体を再展開したときに個別の折りたたみを復元する。
 func refresh() -> void:
 	if master == null:
@@ -290,12 +305,14 @@ func refresh() -> void:
 	var closed: bool = folded.get("all", false)
 	master.queue_redraw()
 	board._fields.visible = not closed
+	for field: Control in aux_fields:
+		field.visible = board._transport_bar.visible
 	for id: String in groups:
 		var button: Button = groups[id].button
 		var local: bool = folded.get(id, false)
 		button.queue_redraw()
 		for item: Control in groups[id].items:
-			item.visible = not local
+			item.visible = not local and (not item.has_meta(&"story_aux") or board._transport_bar.visible)
 
 
 # 現在の時刻を帯の先頭からの時間に換算する。
