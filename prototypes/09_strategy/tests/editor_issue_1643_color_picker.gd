@@ -31,8 +31,12 @@ func _run() -> void:
 		_check(picker.color.to_html() == "dfdf0080", "黄の2段目と透明度")
 		_check(board._current().properties.color == "#dfdf0080", "設定対象と共有")
 		_check(picker.fields[3].value == 60, "黄色の色相")
-		await _click(origin + picker.center + Vector2(picker.radius - 4, 0))
-		_check(picker.color.to_html() == "df000080", "環の右は赤")
+		var reach := picker.radius - 4
+		await _click(origin + picker.center + Vector2.RIGHT * reach)
+		_check(absf(picker.hue * 360 - 150) < 1 and picker.color.a8 == 128, "実機の右は150度")
+		await _click(origin + picker.center + Vector2.UP * reach)
+		_check(picker.color.to_html() == "dfdf0080", "実機の上は黄")
+		await _check_circle(board, picker, origin, reach)
 		await _click(origin + picker.square.get_center())
 		_check(absf(picker.color.s - 0.5) < 0.02 and absf(picker.color.v - 0.5) < 0.02, "彩度と明度")
 		picker.fields[3].value = 60
@@ -94,3 +98,51 @@ func _drag_square(start: Vector2) -> void:
 			root.push_input(click, true)
 		await process_frame
 	await _settle()
+
+
+func _check_circle(board: Board, picker: Control, origin: Vector2, reach: float) -> void:
+	await _settle()
+	var shot := board.shot.duplicate(true)
+	var history: int = board.get_edit_history().position
+	var image := root.get_texture().get_image()
+	var scale := Vector2(image.get_size()) / root.get_visible_rect().size
+	var matches := true
+	for i in 12:
+		if i == 9:
+			continue # 上端は選択マーカー
+		var point: Vector2 = origin + picker.center + Vector2.from_angle(i * TAU / 12) * reach
+		var pixel := image.get_pixelv(Vector2i(point * scale))
+		var error := wrapf(pixel.h * 360 - (150 + 30 * i), -180, 180)
+		matches = matches and absf(error) < 4 and pixel.s > 0.9
+	_check(matches, "実機の色相配置と照合")
+	var panel := board._color_panel
+	panel.open_context()
+	await _settle()
+	var menu := board._panel_layout.get_child(-1) as PopupMenu
+	var options := menu.get_item_submenu_node(0)
+	_check(not options.is_item_disabled(0), "基準角度を選択可能")
+	options.id_pressed.emit(options.get_item_id(0))
+	menu.hide()
+	await _settle()
+	_check(panel.angle_dialog.visible, "角度入力を開く")
+	panel.degrees.get_line_edit().text = "0"
+	await _click(Vector2(panel.angle_dialog.position) + panel.angle_dialog.get_ok_button().get_global_rect().get_center())
+	_check(not panel.angle_dialog.visible, "決定で閉じる")
+	_check(picker.circle_angle == 0 and not picker.hex_visible, "角度だけ変更")
+	_check(shot == board.shot and history == board.get_edit_history().position, "表示の回転で作品を変更しない")
+	var top := Vector2i((origin + picker.center + Vector2.UP * reach) * scale)
+	var red := root.get_texture().get_image().get_pixelv(top)
+	_check(red.r > 0.95 and red.g < 0.08 and red.b < 0.08, "基準角度変更後の上端を赤で描画")
+	await _click(origin + picker.center + Vector2.UP * reach)
+	_check(picker.color.to_html() == "df000080", "基準角度変更後の上は赤")
+	panel._color_option(0)
+	await _settle()
+	panel.degrees.get_line_edit().text = "180"
+	await _click(Vector2(panel.angle_dialog.position) + panel.angle_dialog.get_cancel_button().get_global_rect().get_center())
+	_check(not panel.angle_dialog.visible and picker.circle_angle == 0, "キャンセルで角度を維持")
+	panel._color_option(0)
+	await _settle()
+	panel.degrees.get_line_edit().text = "60"
+	await _click(Vector2(panel.angle_dialog.position) + panel.angle_dialog.get_ok_button().get_global_rect().get_center())
+	_check(not panel.angle_dialog.visible, "決定で閉じる")
+	_check(picker.circle_angle == 60, "基準角度を60度に戻す")

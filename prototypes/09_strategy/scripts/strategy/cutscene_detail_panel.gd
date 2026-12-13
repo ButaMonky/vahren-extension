@@ -15,6 +15,8 @@ var title := Label.new()
 var text_box: TextEdit
 var picker: CutscenePicker
 var palettes: Palettes
+var angle_dialog: ConfirmationDialog
+var degrees: SpinBox
 var targets: MenuButton
 var _colors: Array[Dictionary] = []
 var _color_group := {}
@@ -364,10 +366,9 @@ func open_context(point := Vector2.INF) -> void:
 			options.add_check_item("テキストオブジェクトのフォーカス時にウィンドウを表示")
 		"color":
 			options.add_item("カラーサークルの基準角度")
-			options.set_item_disabled(0, true)
 			options.add_check_item("カラーコードを常に表示")
 			options.set_item_checked(1, picker.hex_visible)
-			options.id_pressed.connect(func(_id: int): picker.hex_visible = not picker.hex_visible)
+			options.id_pressed.connect(_color_option, CONNECT_DEFERRED)
 		"curve":
 			for label in ["制御点を追加", "制御点を削除", "コピー", "貼り付け", "中間点の位置を表示", "中間点の時間を表示"]:
 				menu.add_item(label)
@@ -386,3 +387,31 @@ func open_context(point := Vector2.INF) -> void:
 	menu.add_submenu_node_item("オプション", options)
 	board._panel_layout.append_menu(menu, panel_id)
 	board._panel_layout._show_popup(menu, panel_id)
+
+
+func _color_option(id: int) -> void:
+	if id == 1:
+		picker.hex_visible = not picker.hex_visible
+		return
+	if not is_instance_valid(angle_dialog):
+		angle_dialog = ConfirmationDialog.new()
+		angle_dialog.title = "カラーサークルの基準角度"
+		angle_dialog.ok_button_text = "決定"
+		angle_dialog.cancel_button_text = "キャンセル"
+		add_child(angle_dialog)
+		degrees = SpinBox.new()
+		degrees.min_value = 0
+		degrees.max_value = 359
+		degrees.suffix = "°"
+		degrees.accessibility_name = "色相環の上端の色相"
+		angle_dialog.add_child(degrees)
+		angle_dialog.confirmed.connect(_set_circle_angle)
+	degrees.value = picker.circle_angle
+	angle_dialog.popup_centered(Vector2i(310, 108))
+	degrees.get_line_edit().grab_focus()
+	degrees.get_line_edit().select_all()
+
+
+func _set_circle_angle() -> void:
+	degrees.apply()
+	picker.circle_angle = roundi(degrees.value)
