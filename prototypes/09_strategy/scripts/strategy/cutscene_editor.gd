@@ -4657,12 +4657,13 @@ func _store_bands(bands: Array[Dictionary]) -> void:
 
 
 # 参照の残る土台などを取り除けないときは、元のコピーも選択も維持する。
-func _remove_bands(cut: bool) -> void:
+func _remove_bands(cut: bool, shifted: Array = []) -> void:
 	var ids := _command_band_ids()
 	if ids.is_empty():
 		return
 	var draft := shot.duplicate()
-	draft.tracks = shot.tracks.filter(func(t: Dictionary) -> bool:
+	var source: Array = shot.tracks if shifted.is_empty() else shifted
+	draft.tracks = source.filter(func(t: Dictionary) -> bool:
 		return not ids.has(t.id) or t.get("locked", false))
 	if shot.tracks.size() - draft.tracks.size() != ids.size():
 		_show_track_status("鍵のかかっていない帯を選び直してください。")

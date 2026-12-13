@@ -71,13 +71,65 @@ static func apply(board: Control, command: String) -> void:
 		model.duration = maxf(model.duration, track.end)
 	if tracks == board.shot.tracks:
 		return
+	_commit(board, model, command)
+
+
+# 選んだ帯の直前の空白、または切り取った長さを段ごとに累積する。
+static func ripple(board: Control, cut: bool) -> void:
+	var ids: Dictionary = board._command_band_ids()
+	if ids.is_empty() or Groups.protected_group(board.shot, ids):
+		return
+	var model: Dictionary = board.shot.duplicate()
+	var tracks: Array = board.shot.tracks.duplicate()
+	var numbers := Layers.layers_in_track_order(model)
+	var rows := {}
+	for i in tracks.size():
+		if ids.has(tracks[i].id):
+			rows[numbers[i]] = []
+	for i in tracks.size():
+		if rows.has(numbers[i]):
+			rows[numbers[i]].append(i)
+	var moved := {}
+	for row: Array in rows.values():
+		row.sort_custom(func(a: int, b: int) -> bool: return tracks[a].start < tracks[b].start)
+		var previous := 0.0
+		var removed := 0.0
+		var boundary := 0.0
+		for i: int in row:
+			var item: Dictionary = tracks[i]
+			var selected := ids.has(item.id)
+			if selected:
+				removed += item.end - item.start if cut else maxf(0.0, item.start - previous)
+			previous = item.end
+			if selected and cut:
+				continue
+			if removed > EPS:
+				if item.get("locked", false):
+					board._show_track_status("後ろに鍵のかかった帯があるため詰められません。")
+					return
+				var at := maxf(boundary, item.start - removed)
+				tracks[i] = item.duplicate()
+				_move(tracks[i], at, INF)
+				moved[item.id] = true
+			boundary = tracks[i].end
+	if Groups.protected_group(board.shot, moved):
+		board._show_track_status("後ろの組に鍵のかかった帯があります。")
+		return
+	if cut:
+		board._remove_bands(true, tracks)
+	elif not moved.is_empty():
+		model.tracks = tracks
+		_commit(board, model, "オブジェクトを左側に詰める")
+
+
+static func _commit(board: Control, model: Dictionary, command: String) -> void:
 	var problem := Cuts.validate(model)
 	if not problem.is_empty():
 		board._show_track_status(problem)
 		return
 	var before: Dictionary = board._edit_view()
 	board.pause()
-	board.shot.tracks = tracks
+	board.shot.tracks = model.tracks
 	board.shot.duration = model.duration
 	board._rebuild()
 	board._changed(command, before)
@@ -122,18 +174,22 @@ static func _pack(row: Array, begin: int, end: int, first: float, last: float, m
 	var at := clampf(first if mode == Mode.PACK_START else last - length, low, maxf(low, high - length))
 	for i in range(begin, end+1):
 		var item: Dictionary = row[i]
-		var offset: float = item.start - Cuts.key_origin(item)
-		var horizon: float = item.end - Cuts.key_origin(item)
-		var shift: float = at - item.start
-		var finish: float = at + (item.end - item.start)
-		if absf(shift) > EPS:
-			Keys.shift_source_origins(item, shift)
-		if item.has("key_start"):
-			item.key_start = at - offset
-		item.start = at
-		item.end = minf(high, finish)
-		_keep_curve(item, horizon)
+		_move(item, at, high)
 		at = item.end
+
+
+static func _move(item: Dictionary, at: float, high: float) -> void:
+	var offset: float = item.start - Cuts.key_origin(item)
+	var horizon: float = item.end - Cuts.key_origin(item)
+	var shift: float = at - item.start
+	var finish: float = at + (item.end - item.start)
+	if absf(shift) > EPS:
+		Keys.shift_source_origins(item, shift)
+	if item.has("key_start"):
+		item.key_start = at - offset
+	item.start = at
+	item.end = minf(high, finish)
+	_keep_curve(item, horizon)
 
 
 # 余りのフレームは左から1枚ずつ配る。

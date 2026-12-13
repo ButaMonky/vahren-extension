@@ -25,6 +25,7 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var at: float = board.time if clicked < 0.0 or line.point_at_playhead else roundf(cursor * line.FPS) / line.FPS
 	var enabled := {
 		"整列": editable and ids.size() > 1,
+		"左側に詰める": editable, "切り取りして詰める": editable,
 		"長さを変更": editable,
 		"中間点を追加": editable and Points.can_add(track, at),
 		"中間点を削除": editable and Points.nearest(line, track, cursor) >= 0,
@@ -85,6 +86,8 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 		Alignment.apply(board, action)
 		return
 	match action:
+		"左側に詰める": Alignment.ripple(board, false)
+		"切り取りして詰める": Alignment.ripple(board, true)
 		"切り取り": board._remove_bands(true)
 		"コピー": board._copy_bands()
 		"削除": board._remove_bands(false)

@@ -42,6 +42,8 @@ func setup(editor: Control) -> void:
 		JUMP_START: _range_command.bind(JUMP_START), JUMP_END: _range_command.bind(JUMP_END),
 		CLEAR_RANGE: _range_command.bind(CLEAR_RANGE),
 		"時間制御メニューの設定": _curve_settings,
+		"オブジェクトを左側に詰める": Alignment.ripple.bind(board, false),
+		"オブジェクトを切り取りして詰める": Alignment.ripple.bind(board, true),
 		"オブジェクトの長さを変更": LengthDialog.show_for.bind(board, self),
 		ANCHOR_LOCK: board._toggle_anchor_lock,
 		"オブジェクトを切り取り": board._remove_bands.bind(true), "オブジェクトをコピー": board._copy_bands,
@@ -166,7 +168,7 @@ func _available(command: String) -> bool:
 		"元に戻す": return board.can_undo_edit()
 		"やり直し": return board.can_redo_edit()
 		"オブジェクトを貼り付け": return not board._band_clipboard.is_empty()
-		"オブジェクトの長さを変更": return not board._command_band_ids(false).is_empty()
+		"オブジェクトを左側に詰める", "オブジェクトを切り取りして詰める", "オブジェクトの長さを変更": return not board._command_band_ids(false).is_empty()
 		"オブジェクトを分割": return not board._track_split.disabled
 		"オブジェクトを切り取り", "オブジェクトをコピー", "オブジェクトを削除", "オブジェクトを複製", "オブジェクト名を変更", "オブジェクトの表示・非表示", "オブジェクトのグループ化", "オブジェクトのグループ解除", "オブジェクトにフィルタ効果を追加":
 			return not board._current().is_empty()
