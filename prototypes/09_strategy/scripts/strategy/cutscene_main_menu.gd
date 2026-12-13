@@ -24,6 +24,7 @@ const JUMP_START := "選択開始フレームに移動"
 const JUMP_END := "選択終了フレームに移動"
 const CLEAR_RANGE := "フレーム範囲選択を解除"
 const SWITCHES := {
+	"上のオブジェクトでクリッピングの有効・無効": "upper",
 	"カメラ制御の対象オブジェクトの有効・無効": "camera",
 	"クリッピングオブジェクトの有効・無効": "light",
 }
