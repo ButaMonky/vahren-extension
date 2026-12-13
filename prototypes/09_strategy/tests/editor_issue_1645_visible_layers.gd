@@ -69,4 +69,3 @@ func _run() -> void:
 	board.free()
 	print("表示レイヤー 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
-
