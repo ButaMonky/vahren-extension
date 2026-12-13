@@ -4,6 +4,7 @@
 allow: prototypes/09_strategy/scripts/strategy/cutscene_editor.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_blank_menu.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_object_geometry.gd
+allow: prototypes/09_strategy/tests/editor_cutscene_object_guide.gd
 allow: prototypes/09_strategy/tests/editor_issue_1645_preview_lock.gd
 allow: docs/codex/reports/2026-12-14_ISSUE-1645-preview-lock.md
 allow: docs/codex/reports/images/issue-1645-preview-lock.png
