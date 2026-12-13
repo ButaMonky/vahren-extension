@@ -795,10 +795,20 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	}
 	if (!BattleCheckpoint::validate(candidate)) return false;
 	if (W > 0) {
+		// 型は戦闘の途中で後ろに足せる（BATTLE-SUMMON-SKILLS §8）。保存した型の並びは今の並びの先頭と同じでなければならない。
+		const size_t saved_types = candidate.types.size();
+		if (saved_types > types.size()) return false;
 		BattleCheckpoint::Writer before, after;
-		before(W, H, rules, types, effect_defs, terrain_kinds);
+		if (saved_types == types.size()) {
+			before(W, H, rules, types, effect_defs, terrain_kinds);
+		} else {
+			std::vector<UnitType> head(types.begin(), types.begin() + static_cast<std::ptrdiff_t>(saved_types));
+			before(W, H, rules, head, effect_defs, terrain_kinds);
+		}
 		after(candidate.W, candidate.H, candidate.rules, candidate.types, candidate.effect_defs, candidate.terrain_kinds);
 		if (!before.valid || !after.valid || before.bytes != after.bytes) return false;
+		// 保存の後に足した型は、今の型をそのまま後ろに並べる（保存の状態のユニットはまだ使っていない）。
+		for (size_t i = saved_types; i < types.size(); i++) candidate.types.push_back(types[i]);
 		// 保存しない対象選び・補助の技・目印は、登録し直した今の値を残す（型の並びは上で一致を確かめた）。
 		for (size_t i = 0; i < types.size(); i++) {
 			candidate.types[i].target = types[i].target;

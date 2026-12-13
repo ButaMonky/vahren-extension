@@ -169,6 +169,7 @@ var _cast_lua_sources: Array[Array] = []
 var _cast_lua_programs := {}
 var _cast_lua_compile_issues: Array[int] = []
 var _cast_lua_runtime_issues := {}
+var _cast_lua_compiled := {}   # 本文 → 鍵（同じ本文は1回だけ組み立てる。後から足した型も使う）
 
 var _skill_hit_runner: SkillHitLua
 var _skill_hit_sources: Array[Array] = []
@@ -176,6 +177,7 @@ var _skill_hit_programs := {}
 var _skill_hit_effects: Array[String] = []
 var _exp_steal_types := {}  # 兵種番号 → 技の欄 exp_steal（当てるたびに奪う量、成長④ #1362）
 var _skill_hit_problems := {}
+var _skill_hit_compiled := {}  # 本文 → 鍵（後から足した型も使う）
 var want_events := false              # 表示の光る・攻撃の線は C++ の SpriteBatcher が直接読むので、ふだんは作らない
 
 var n := 0
@@ -215,6 +217,7 @@ var _target_pick_runner: TargetPickLua = null   # 「Luaで選ぶ」（#1383 ⑤
 var _target_pick_mask := PackedByteArray()      # 型の番号 → 1 なら「Luaで選ぶ」を呼ぶ
 var _target_pick_programs := {}                 # 型の番号 → 組み立てた本文の鍵
 var _target_pick_problems := {}                 # 実行の誤りを警告した本文（戦闘で1回だけ）
+var _target_pick_compiled := {}                 # 本文 → 鍵（後から足した型も使う）
 var _target_person_ids := PackedStringArray()   # 人材の番号 → 人材ID
 var target_warnings: Array[String] = []   # 名前が無いなどの警告（戦闘ごとに同じ文は1回だけ）
 var _battle_chapter_values := {} # 出撃を決めた時点の章の記録
@@ -238,6 +241,14 @@ var _automatic_awakening_map := -1
 var _automatic_awakening_seen := 0
 var _automatic_awakening_pending: Array[Dictionary] = []
 var _attack_team := 0
+# 戦闘の途中で足す型（召喚・技の付与・変身の共通の土台。BATTLE-SUMMON-SKILLS §8、段階 S1）。
+signal types_added(first: int, count: int)   # 型が増えた（表示が絵を読み足す）
+const LATE_TYPE_LIMIT := 128                 # 1戦闘で足せる件数
+var _late_types: Array = []                  # 足した順の [兵種ID, 技ID, 人材ID, 足した型の番号]（途中保存の late_types）
+var _late_keys := {}                         # 型の鍵 [兵種ID, 技ID, (補正のある人材ID)] → 型の番号
+var _late_warned := false
+var _late_source := {}                       # 型を作るための兵種・技・効果の表（_setup_rest で入れる）
+var _checkpoint_type_count := 0              # 途中保存の準備をした時の型の数（足した型の番号はこれ以上）
 var _scripted_winner := -1
 var objectives: Array = []                # 勝ち条件（battle_objectives.gd）。どれか1つで決着
 var _objective_marks := {}                # 目印の名前 → 戦闘設定の部隊の並び
@@ -492,94 +503,99 @@ func _setup_effects(catalog: Dictionary) -> void:
 		tag_ids.resize(32)
 	_register_kinds()
 	# 兵種の耐性、地形の印、命中したときにかかる効果を、登録済みの効果番号にそろえる。
-	var can_bind_on_hit: bool = native.has_method(&"set_unit_type_on_hit_effect")
-	var can_bind_impact_field: bool = native.has_method(&"set_unit_type_impact_field_effect")
 	var on_hit_ids := CombatSkill.on_hit_effect_ids(effect_defs)
 	for ti in types.size():
-		var t: Dictionary = types[ti]
-		var status: String = String(t.get("on_hit_effect", ""))
-		if can_bind_on_hit and not status.is_empty() and (status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(status)):
-			var status_index := effect_ids.find(status)
-			if status_index >= 0:
-				native.set_unit_type_on_hit_effect(ti, status_index)
-		if can_bind_impact_field:
-			var field_status := String(t.get("impact_field_effect", ""))
-			if not field_status.is_empty() and (field_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(field_status)):
-				var field_status_index := effect_ids.find(field_status)
-				if field_status_index >= 0:
-					native.set_unit_type_impact_field_effect(ti, field_status_index)
-		if native.has_method(&"set_unit_type_range_end_field_effect"):
-			var field_status := String(t.get("range_end_field_effect", ""))
-			if not field_status.is_empty() and (field_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(field_status)):
-				var field_status_index := effect_ids.find(field_status)
-				if field_status_index >= 0:
-					native.set_unit_type_range_end_field_effect(ti, field_status_index)
-		if native.has_method(&"set_unit_type_flight_field_effect"):
-			var field_status := String(t.get("flight_field_effect", ""))
-			if not field_status.is_empty() and (field_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(field_status)):
-				var field_status_index := effect_ids.find(field_status)
-				if field_status_index >= 0:
-					native.set_unit_type_flight_field_effect(ti, field_status_index)
-		if native.has_method(&"set_unit_type_field_option_effect"):
-			var groups: Dictionary = t.get("field_options", {})
-			for channel in CombatSkill.FIELD_OPTION_BRANCHES.size():
-				var group: Dictionary = groups.get(CombatSkill.FIELD_OPTION_BRANCHES[channel], {})
-				var options: Array = group.get("effects", [])
-				for slot in options.size():
-					var status_id: String = options[slot]
-					if not status_id.is_empty() and (status_id in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(status_id)):
-						var effect_index := effect_ids.find(status_id)
-						if effect_index >= 0:
-							native.set_unit_type_field_option_effect(ti, channel, slot, effect_index)
-		if native.has_method(&"set_unit_type_homing_child_effect"):
-			var child_status := String(t.get("homing_child_effect", ""))
-			if not child_status.is_empty() and (child_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(child_status)):
-				var child_status_index := effect_ids.find(child_status)
-				if child_status_index >= 0:
-					native.set_unit_type_homing_child_effect(ti, child_status_index)
-		if native.has_method(&"set_unit_type_homing_child_slot_effect"):
-			var options: Array = t.get("homing_child_option_effects", [])
+		_bind_type_effects(ti, on_hit_ids)
+
+
+# 型 ti の耐性・地形の印・命中したときにかかる効果を、登録済みの効果番号で C++ へ渡す（後から足した型にも使う）。
+func _bind_type_effects(ti: int, on_hit_ids: Array) -> void:
+	var can_bind_on_hit: bool = native.has_method(&"set_unit_type_on_hit_effect")
+	var can_bind_impact_field: bool = native.has_method(&"set_unit_type_impact_field_effect")
+	var t: Dictionary = types[ti]
+	var status: String = String(t.get("on_hit_effect", ""))
+	if can_bind_on_hit and not status.is_empty() and (status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(status)):
+		var status_index := effect_ids.find(status)
+		if status_index >= 0:
+			native.set_unit_type_on_hit_effect(ti, status_index)
+	if can_bind_impact_field:
+		var field_status := String(t.get("impact_field_effect", ""))
+		if not field_status.is_empty() and (field_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(field_status)):
+			var field_status_index := effect_ids.find(field_status)
+			if field_status_index >= 0:
+				native.set_unit_type_impact_field_effect(ti, field_status_index)
+	if native.has_method(&"set_unit_type_range_end_field_effect"):
+		var field_status := String(t.get("range_end_field_effect", ""))
+		if not field_status.is_empty() and (field_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(field_status)):
+			var field_status_index := effect_ids.find(field_status)
+			if field_status_index >= 0:
+				native.set_unit_type_range_end_field_effect(ti, field_status_index)
+	if native.has_method(&"set_unit_type_flight_field_effect"):
+		var field_status := String(t.get("flight_field_effect", ""))
+		if not field_status.is_empty() and (field_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(field_status)):
+			var field_status_index := effect_ids.find(field_status)
+			if field_status_index >= 0:
+				native.set_unit_type_flight_field_effect(ti, field_status_index)
+	if native.has_method(&"set_unit_type_field_option_effect"):
+		var groups: Dictionary = t.get("field_options", {})
+		for channel in CombatSkill.FIELD_OPTION_BRANCHES.size():
+			var group: Dictionary = groups.get(CombatSkill.FIELD_OPTION_BRANCHES[channel], {})
+			var options: Array = group.get("effects", [])
 			for slot in options.size():
-				var effect: String = options[slot]
-				if not effect.is_empty() and (effect in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(effect)):
-					var effect_index := effect_ids.find(effect)
-					if effect_index >= 0:
-						native.set_unit_type_homing_child_slot_effect(ti, slot, effect_index)
-		if native.has_method(&"supports_terminal_homing_children"):
-			var terminal: Dictionary = t.get("homing_terminal_child_effects", {})
-			for slot: int in terminal:
-				var status_id: String = terminal[slot]
+				var status_id: String = options[slot]
 				if not status_id.is_empty() and (status_id in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(status_id)):
 					var effect_index := effect_ids.find(status_id)
 					if effect_index >= 0:
-						native.set_unit_type_homing_child_slot_effect(ti, slot, effect_index)
-		if native.has_method(&"set_unit_type_chain_effect"):
-			var metadata: Array = t.get("homing_chain_metadata", [])
-			for chain_slot in metadata.size():
-				var effect: String = metadata[chain_slot].effect
-				if not effect.is_empty() and (effect in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(effect)):
-					var effect_index := effect_ids.find(effect)
-					if effect_index >= 0:
-						native.set_unit_type_chain_effect(ti, chain_slot, effect_index)
-		if t.get("resist") is Dictionary:
-			var arr := PackedFloat32Array()
-			arr.resize(resist_ids.size())
-			for r in t["resist"]:
-				var k := resist_ids.find(String(r))
-				if k >= 0:
-					arr[k] = float(t["resist"][r])
-			native.set_unit_type_resist(ti, arr)
-		if t.get("on_tags") is Dictionary:
-			var keys: Array = (t["on_tags"] as Dictionary).keys()
-			keys.sort()
-			for tg in keys:
-				var b := tag_ids.find(String(tg))
-				if b < 0:
-					continue
-				for a in EffectData.normalize_applies(t["on_tags"][tg]):
-					var e := effect_ids.find(String(a["id"]))
-					if e >= 0:
-						native.add_unit_type_tag_effect(ti, b, e, int(a["stacks"]))
+						native.set_unit_type_field_option_effect(ti, channel, slot, effect_index)
+	if native.has_method(&"set_unit_type_homing_child_effect"):
+		var child_status := String(t.get("homing_child_effect", ""))
+		if not child_status.is_empty() and (child_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(child_status)):
+			var child_status_index := effect_ids.find(child_status)
+			if child_status_index >= 0:
+				native.set_unit_type_homing_child_effect(ti, child_status_index)
+	if native.has_method(&"set_unit_type_homing_child_slot_effect"):
+		var options: Array = t.get("homing_child_option_effects", [])
+		for slot in options.size():
+			var effect: String = options[slot]
+			if not effect.is_empty() and (effect in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(effect)):
+				var effect_index := effect_ids.find(effect)
+				if effect_index >= 0:
+					native.set_unit_type_homing_child_slot_effect(ti, slot, effect_index)
+	if native.has_method(&"supports_terminal_homing_children"):
+		var terminal: Dictionary = t.get("homing_terminal_child_effects", {})
+		for slot: int in terminal:
+			var status_id: String = terminal[slot]
+			if not status_id.is_empty() and (status_id in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(status_id)):
+				var effect_index := effect_ids.find(status_id)
+				if effect_index >= 0:
+					native.set_unit_type_homing_child_slot_effect(ti, slot, effect_index)
+	if native.has_method(&"set_unit_type_chain_effect"):
+		var metadata: Array = t.get("homing_chain_metadata", [])
+		for chain_slot in metadata.size():
+			var effect: String = metadata[chain_slot].effect
+			if not effect.is_empty() and (effect in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(effect)):
+				var effect_index := effect_ids.find(effect)
+				if effect_index >= 0:
+					native.set_unit_type_chain_effect(ti, chain_slot, effect_index)
+	if t.get("resist") is Dictionary:
+		var arr := PackedFloat32Array()
+		arr.resize(resist_ids.size())
+		for r in t["resist"]:
+			var k := resist_ids.find(String(r))
+			if k >= 0:
+				arr[k] = float(t["resist"][r])
+		native.set_unit_type_resist(ti, arr)
+	if t.get("on_tags") is Dictionary:
+		var keys: Array = (t["on_tags"] as Dictionary).keys()
+		keys.sort()
+		for tg in keys:
+			var b := tag_ids.find(String(tg))
+			if b < 0:
+				continue
+			for a in EffectData.normalize_applies(t["on_tags"][tg]):
+				var e := effect_ids.find(String(a["id"]))
+				if e >= 0:
+					native.add_unit_type_tag_effect(ti, b, e, int(a["stacks"]))
 
 
 # 今の地図の地形ごとに「地形の種類」を C++ に登録し、マスごとの種類を渡す（地図を切り替えたときも呼ぶ）
@@ -690,9 +706,13 @@ func _setup_moves(p_move_types: Dictionary) -> void:
 		move_ids.append(String(id))
 	_send_layers()
 	for ti in types.size():
-		var k := move_ids.find(String(types[ti].get("move", "foot")))
-		if k >= 0:
-			native.set_unit_type_move(ti, k + 2)
+		_bind_type_move(ti)
+
+
+func _bind_type_move(ti: int) -> void:
+	var k := move_ids.find(String(types[ti].get("move", "foot")))
+	if k >= 0:
+		native.set_unit_type_move(ti, k + 2)
 
 
 # 追加した動き方のマスごとの通りやすさを、今の地図で作って C++ に渡す（地図を切り替えたときも呼ぶ）
@@ -787,6 +807,11 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 			rig = MotionRig.load_file(path)
 		type_index[id] = _add_motion_type(String(id), def, path, rig)
 	var catalog := EffectData.effects_v2(p_effects)
+	_late_types.clear()
+	_late_keys.clear()
+	_late_warned = false
+	_late_source = {"unit_defs": unit_defs, "type_index": type_index, "catalog": catalog,
+		"skills": stage.get("_battle_transform_skills", {})}
 	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index, catalog)
 	stage_events = EventRunner.new()
 	stage_events.setup(self, stage.get("events", []))
@@ -1623,6 +1648,142 @@ func _awakening_squad(form: Dictionary) -> Dictionary:
 	return squad
 
 
+# ---------- 戦闘の途中で型を足す（BATTLE-SUMMON-SKILLS §8、段階 S1） ----------
+# 兵種ID＋攻撃の技ID＋人材ID（本人の補正があるときだけ）の型の番号。無ければ作って足す。足せなければ -1。
+#   作り方は覚醒（_register_awakenings）と同じ。技ID が "" なら兵種のままの攻撃。同じ鍵は同じ番号を返す。
+#   型は増えるだけで、巻き戻しでも消さない（古い状態のユニットは古い番号の型を使う）。
+func form_type(unit_id: String, skill_id: String, person_id: String) -> int:
+	if _late_source.is_empty():
+		return -1
+	var unit_defs: Dictionary = _late_source.unit_defs
+	var ids: Dictionary = _late_source.type_index
+	var catalog: Dictionary = _late_source.catalog
+	var skills: Dictionary = _late_source.skills
+	if not ids.has(unit_id) or not unit_defs.get(unit_id) is Dictionary:
+		return -1
+	var form := {"unit": unit_id, "skill": skill_id, "person": person_id}
+	var key := _awakening_key(form)
+	if awakening_types.has(key):
+		return int(awakening_types[key])
+	if _late_keys.has(key):
+		return int(_late_keys[key])
+	var synthetic := _awakening_squad(form)
+	if skill_id.is_empty():
+		if not synthetic.has("leader_battle_bonuses"):
+			return int(ids[unit_id])
+	else:
+		var skill: Variant = skills.get(skill_id)
+		if not _supported_personal_skill(skill, ids, catalog):
+			return -1
+		synthetic.leader_skill = skill
+		if skill.kind == CombatSkill.Classic.KIND:
+			synthetic.leader_classic = CombatSkill.Classic.resolve(skill, skill_id, skills)
+		synthetic.leader_impact_followup = CombatSkill.resolve_impact_followup(skill, skills, catalog)
+	if _late_types.size() >= LATE_TYPE_LIMIT:
+		if not _late_warned:
+			_late_warned = true
+			push_warning("戦闘の途中で足せる兵種と技の組は %d 件までです。それより後は足しません。" % LATE_TYPE_LIMIT)
+		return -1
+	var first := types.size()
+	var kind: int = _leader_motion_types([synthetic], unit_defs, ids, catalog)[0]
+	_late_keys[key] = kind
+	if types.size() == first:
+		return kind
+	_late_types.append([unit_id, skill_id, person_id, first])
+	for index in range(first, types.size()):
+		_setup_late_type(index)
+	types_added.emit(first, types.size() - first)
+	return kind
+
+
+# 途中で足した型の番号（足した順）。表示がモーションの絵を読み足すときに使う。
+func late_type_numbers() -> Array[int]:
+	var numbers: Array[int] = []
+	for row: Array in _late_types:
+		numbers.append(int(row[3]))
+	return numbers
+
+
+# 足した型を、開始時に型ごとに登録する表（効果・動き方・Lua・補助の技・合図・読む出来事の印）へ足す。
+#   耐性と地形の印の名前の表は開始時のまま（開始時に無かった名前は使わない）。
+func _setup_late_type(index: int) -> void:
+	var definition: Dictionary = types[index]
+	if not effect_defs.is_empty():
+		_bind_type_effects(index, CombatSkill.on_hit_effect_ids(effect_defs))
+	_bind_type_move(index)
+	_setup_skill_cast_type(index)
+	var hit_sources := _skill_hit_sources.size()
+	_setup_skill_hit_type(index)
+	var selects := false
+	for i in range(hit_sources, _skill_hit_sources.size()):
+		var entry: Array = _skill_hit_sources[i]
+		selects = selects or (entry[1] is String and String(entry[1]).contains("select_units"))
+	var buff := definition.get("ally_buff") is Dictionary
+	if (buff or selects) and _late_target_registry() and buff:
+		_ally_buff_types.append(index)
+		_register_ally_buff_type(index)
+		_setup_target_pick_type(index)
+	_hook_native_flags()
+	if native.has_method("get_homing_impact_splashes") and definition.has("homing_shot") and definition.has("impact_splash"):
+		homing_splash_enabled = true
+	if native.has_method("get_area_impacts") and (homing_splash_enabled or definition.has("area_burst") or definition.has("ground_field")):
+		_read_area_impacts = true
+	if native.has_method("get_summon_sources") and definition.has("summon_wave"):
+		_read_summon_sources = true
+
+
+# 補助の技や select_units を開始時に使っていなかった戦闘で、目印と人材の番号を後から登録する。
+#   人材の番号は今のユニットにだけ付くので、これより前へは巻き戻さない。使えないライブラリなら false。
+func _late_target_registry() -> bool:
+	if not _ally_buff_types.is_empty() or _target_by_script:
+		return true
+	if not native.has_method(&"set_unit_type_ally_buff"):
+		_target_warn("この戦闘ライブラリは補助の技と select_units に対応していません。")
+		return false
+	_register_target_marks()
+	_target_by_script = true
+	for person: String in _battle_person_slots:
+		for squad: int in _battle_person_slots[person]:
+			if squad >= 0:
+				_mark_person_unit(person, squad)
+	rewind_cut("補助の技の登録")
+	return true
+
+
+# 途中保存の late_types を確かめる。無ければ []、形が違えば null。
+func _checkpoint_late_types(state: Dictionary) -> Variant:
+	var rows: Variant = state.get("late_types", [])
+	var start := _checkpoint_type_count
+	if not rows is Array or rows.size() > LATE_TYPE_LIMIT:
+		return null
+	var previous := start - 1
+	for row: Variant in rows:
+		if not row is Array or row.size() != 4 or not row[0] is String or not row[1] is String or not row[2] is String \
+				or not row[3] is int or row[3] <= previous or String(row[0]).is_empty():
+			return null
+		previous = row[3]
+	return rows
+
+
+# 保存の late_types のうち、まだ足していない分を同じ順・同じ番号で足す。今の戦闘で足した分と食い違えば false。
+#   partial なら、番号が今の型の数より後の分（後の地図切替の後に足した分）の手前で止める（地図切替を通し直す候補用）。
+func _restore_late_types(rows: Array, partial := false) -> bool:
+	for i in rows.size():
+		var row: Array = rows[i]
+		if i < _late_types.size():
+			if _late_types[i] != row:
+				return false
+			continue
+		if partial and int(row[3]) > types.size():
+			return true
+		if int(row[3]) != types.size():
+			return false
+		var before := types.size()
+		if form_type(row[0], row[1], row[2]) < 0 or types.size() == before or _late_types.size() != i + 1:
+			return false
+	return true
+
+
 # 装備と兵種を保ったまま別の技を発動するため、台本にある組み合わせだけを開始時に用意する。
 func _register_scripted_skills(programs: Array, stage: Dictionary, leaders: PackedInt32Array, skills: Dictionary,
 		unit_defs: Dictionary, ids: Dictionary, catalog: Dictionary) -> void:
@@ -1904,33 +2065,37 @@ func _setup_skill_cast_lua() -> void:
 	_cast_lua_programs.clear()
 	_cast_lua_compile_issues.clear()
 	_cast_lua_runtime_issues.clear()
+	_cast_lua_compiled.clear()
 	for index in types.size():
-		var source: Variant = types[index].get("cast_lua", "")
-		if source is String and not source.is_empty():
-			_cast_lua_sources.append([index, source])
-	if _cast_lua_sources.is_empty():
+		_setup_skill_cast_type(index)
+
+
+# 型 index の発動条件の Lua を組み立てる（同じ本文は1回だけ。後から足した型にも使う）。
+func _setup_skill_cast_type(index: int) -> void:
+	var source: Variant = types[index].get("cast_lua", "")
+	if not source is String or source.is_empty():
 		return
+	_cast_lua_sources.append([index, source])
 	if not native.has_method(&"step_author_lua"):
-		push_warning("この戦闘ライブラリでは技の発動条件のLuaを使えません。")
+		if _cast_lua_sources.size() == 1:
+			push_warning("この戦闘ライブラリでは技の発動条件のLuaを使えません。")
 		return
-	_cast_lua_runner = SkillCastLua.new()
-	_cast_lua_mask.resize(types.size())
-	var compiled := {}
-	for entry in _cast_lua_sources:
-		var index: int = entry[0]
-		var source: String = entry[1]
-		_cast_lua_mask[index] = 1
-		if not compiled.has(source):
-			var key := str(index)
-			var problem := _cast_lua_runner.compile(key, source)
-			compiled[source] = key if problem.is_empty() else ""
-			if not problem.is_empty():
-				push_warning("発動条件のLua（%s）: %s" % [type_ids[index], problem])
-		var program: String = compiled[source]
-		if program.is_empty():
-			_cast_lua_compile_issues.append(index)
-		else:
-			_cast_lua_programs[index] = program
+	if _cast_lua_runner == null:
+		_cast_lua_runner = SkillCastLua.new()
+	if _cast_lua_mask.size() < types.size():
+		_cast_lua_mask.resize(types.size())
+	_cast_lua_mask[index] = 1
+	if not _cast_lua_compiled.has(source):
+		var key := str(index)
+		var problem := _cast_lua_runner.compile(key, source)
+		_cast_lua_compiled[source] = key if problem.is_empty() else ""
+		if not problem.is_empty():
+			push_warning("発動条件のLua（%s）: %s" % [type_ids[index], problem])
+	var program: String = _cast_lua_compiled[source]
+	if program.is_empty():
+		_cast_lua_compile_issues.append(index)
+	else:
+		_cast_lua_programs[index] = program
 
 
 # 発動直前の値を読む。失敗の警告は同じ本文につき戦闘で一度だけ出す。
@@ -1956,88 +2121,93 @@ func _setup_skill_hit_lua() -> void:
 	_exp_steal_types.clear()
 	_hook_own_ons.clear()
 	_hook_own_state.clear()
-	var compiled := {}
+	_skill_hit_compiled.clear()
 	for type_number in types.size():
-		var definition: Dictionary = types[type_number]
-		var steal: Variant = definition.get("exp_steal", 0)
-		if Growth.is_number(steal) and float(steal) > 0.0:
-			_exp_steal_types[type_number] = float(steal)
-		var source: Variant = definition.get("on_hit_lua", "")
-		if source is String and not source.is_empty() and _has_hit_lua_route(definition):
-			_skill_hit_sources.append([type_number, source])
-			_register_skill_hit_program(type_number, 0, source, compiled)
-		# 印の Lua（#1468 段階B）：その技の Lua が付けた時限の印の時刻が来たときに動く。
-		var timer_body: Variant = definition.get("timer_lua", "")
-		if timer_body is String and not timer_body.is_empty() and _has_hit_lua_route(definition):
-			_skill_hit_sources.append([type_number, timer_body, "timer"])
-			_register_skill_hit_program(type_number, TIMER_LUA_CHANNEL, timer_body, compiled, "印のLua")
-		# 戻る直前の Lua（#1468 段階C）：その技の Lua が rewind_save で作った保存へ実際に戻る刻みに、戻る前の戦場で1回動く。
-		var rewind_body: Variant = definition.get("rewind_lua", "")
-		if rewind_body is String and not rewind_body.is_empty() and _has_hit_lua_route(definition):
-			_skill_hit_sources.append([type_number, rewind_body, "rewind"])
-			_register_skill_hit_program(type_number, REWIND_LUA_CHANNEL, rewind_body, compiled, "戻る直前のLua")
-		# 合図の Lua（技の欄 hooks、#1539）：n 行目はチャンネル HOOK_LUA_CHANNEL + n。呼ぶのは合図の係だけ。
-		var hook_entries: Variant = definition.get("hooks", [])
-		if hook_entries is Array:
-			for slot in mini((hook_entries as Array).size(), BattleHooks.ENTRY_LIMIT):
-				var hook_body: Variant = hook_entries[slot].get("lua", "") if hook_entries[slot] is Dictionary else ""
-				if hook_body is String and not hook_body.is_empty():
-					_skill_hit_sources.append([type_number, hook_body, "hook", slot])
-					_register_skill_hit_program(type_number, HOOK_LUA_CHANNEL + slot, hook_body, compiled, "合図のLua")
-					if hook_entries[slot].has("on"):
-						var hook_id := BattleHooks.resolve(hook_entries[slot].on)
-						_hook_own_ons[hook_id] = true
-						if BattleHooks.STATE_IDS.has(hook_id):
-							var own_params: Variant = BattleHooks.entry_params(hook_entries[slot])
-							if own_params != null:
-								if not _hook_own_state.has(type_number):
-									_hook_own_state[type_number] = []
-								_hook_own_state[type_number].append([slot, hook_id, own_params])
-		var followup: Variant = definition.get("impact_field_lua", "")
-		if followup is String and not followup.is_empty() and native.has_method("set_unit_type_impact_field_effect"):
-			_skill_hit_sources.append([type_number, followup, "impact_field"])
-			_register_skill_hit_program(type_number, 1, followup, compiled)
-		var range_end: Variant = definition.get("range_end_field_lua", "")
-		if range_end is String and not range_end.is_empty():
-			_skill_hit_sources.append([type_number, range_end, "range_end_field"])
-			_register_skill_hit_program(type_number, 2, range_end, compiled)
-		var flight: Variant = definition.get("flight_field_lua", "")
-		if flight is String and not flight.is_empty():
-			_skill_hit_sources.append([type_number, flight, "flight_field"])
-			_register_skill_hit_program(type_number, 3, flight, compiled)
-		var child: Variant = definition.get("homing_child_lua", "")
-		if child is String and not child.is_empty():
-			_skill_hit_sources.append([type_number, child, "homing_child"])
-			_register_skill_hit_program(type_number, 4, child, compiled)
-		var option_lua: Array = definition.get("homing_child_option_lua", [])
-		for slot in option_lua.size():
-			var body: String = option_lua[slot]
+		_setup_skill_hit_type(type_number)
+
+
+# 型 type_number の命中時・印・戻る直前・合図・設置の Lua を登録する（後から足した型にも使う）。
+func _setup_skill_hit_type(type_number: int) -> void:
+	var definition: Dictionary = types[type_number]
+	var steal: Variant = definition.get("exp_steal", 0)
+	if Growth.is_number(steal) and float(steal) > 0.0:
+		_exp_steal_types[type_number] = float(steal)
+	var source: Variant = definition.get("on_hit_lua", "")
+	if source is String and not source.is_empty() and _has_hit_lua_route(definition):
+		_skill_hit_sources.append([type_number, source])
+		_register_skill_hit_program(type_number, 0, source, _skill_hit_compiled)
+	# 印の Lua（#1468 段階B）：その技の Lua が付けた時限の印の時刻が来たときに動く。
+	var timer_body: Variant = definition.get("timer_lua", "")
+	if timer_body is String and not timer_body.is_empty() and _has_hit_lua_route(definition):
+		_skill_hit_sources.append([type_number, timer_body, "timer"])
+		_register_skill_hit_program(type_number, TIMER_LUA_CHANNEL, timer_body, _skill_hit_compiled, "印のLua")
+	# 戻る直前の Lua（#1468 段階C）：その技の Lua が rewind_save で作った保存へ実際に戻る刻みに、戻る前の戦場で1回動く。
+	var rewind_body: Variant = definition.get("rewind_lua", "")
+	if rewind_body is String and not rewind_body.is_empty() and _has_hit_lua_route(definition):
+		_skill_hit_sources.append([type_number, rewind_body, "rewind"])
+		_register_skill_hit_program(type_number, REWIND_LUA_CHANNEL, rewind_body, _skill_hit_compiled, "戻る直前のLua")
+	# 合図の Lua（技の欄 hooks、#1539）：n 行目はチャンネル HOOK_LUA_CHANNEL + n。呼ぶのは合図の係だけ。
+	var hook_entries: Variant = definition.get("hooks", [])
+	if hook_entries is Array:
+		for slot in mini((hook_entries as Array).size(), BattleHooks.ENTRY_LIMIT):
+			var hook_body: Variant = hook_entries[slot].get("lua", "") if hook_entries[slot] is Dictionary else ""
+			if hook_body is String and not hook_body.is_empty():
+				_skill_hit_sources.append([type_number, hook_body, "hook", slot])
+				_register_skill_hit_program(type_number, HOOK_LUA_CHANNEL + slot, hook_body, _skill_hit_compiled, "合図のLua")
+				if hook_entries[slot].has("on"):
+					var hook_id := BattleHooks.resolve(hook_entries[slot].on)
+					_hook_own_ons[hook_id] = true
+					if BattleHooks.STATE_IDS.has(hook_id):
+						var own_params: Variant = BattleHooks.entry_params(hook_entries[slot])
+						if own_params != null:
+							if not _hook_own_state.has(type_number):
+								_hook_own_state[type_number] = []
+							_hook_own_state[type_number].append([slot, hook_id, own_params])
+	var followup: Variant = definition.get("impact_field_lua", "")
+	if followup is String and not followup.is_empty() and native.has_method("set_unit_type_impact_field_effect"):
+		_skill_hit_sources.append([type_number, followup, "impact_field"])
+		_register_skill_hit_program(type_number, 1, followup, _skill_hit_compiled)
+	var range_end: Variant = definition.get("range_end_field_lua", "")
+	if range_end is String and not range_end.is_empty():
+		_skill_hit_sources.append([type_number, range_end, "range_end_field"])
+		_register_skill_hit_program(type_number, 2, range_end, _skill_hit_compiled)
+	var flight: Variant = definition.get("flight_field_lua", "")
+	if flight is String and not flight.is_empty():
+		_skill_hit_sources.append([type_number, flight, "flight_field"])
+		_register_skill_hit_program(type_number, 3, flight, _skill_hit_compiled)
+	var child: Variant = definition.get("homing_child_lua", "")
+	if child is String and not child.is_empty():
+		_skill_hit_sources.append([type_number, child, "homing_child"])
+		_register_skill_hit_program(type_number, 4, child, _skill_hit_compiled)
+	var option_lua: Array = definition.get("homing_child_option_lua", [])
+	for slot in option_lua.size():
+		var body: String = option_lua[slot]
+		if not body.is_empty():
+			_skill_hit_sources.append([type_number, body, "homing_child_slot", slot])
+			_register_skill_hit_program(type_number, 5 + slot, body, _skill_hit_compiled)
+
+	var groups: Dictionary = definition.get("field_options", {})
+	for channel in CombatSkill.FIELD_OPTION_BRANCHES.size():
+		var group: Dictionary = groups.get(CombatSkill.FIELD_OPTION_BRANCHES[channel], {})
+		var bodies: Array = group.get("lua", [])
+		for slot in bodies.size():
+			var body: String = bodies[slot]
 			if not body.is_empty():
-				_skill_hit_sources.append([type_number, body, "homing_child_slot", slot])
-				_register_skill_hit_program(type_number, 5 + slot, body, compiled)
+				_skill_hit_sources.append([type_number, body, "field_option", channel, slot])
+				_register_skill_hit_program(type_number, _field_option_lua_channel(channel, slot), body, _skill_hit_compiled)
 
-		var groups: Dictionary = definition.get("field_options", {})
-		for channel in CombatSkill.FIELD_OPTION_BRANCHES.size():
-			var group: Dictionary = groups.get(CombatSkill.FIELD_OPTION_BRANCHES[channel], {})
-			var bodies: Array = group.get("lua", [])
-			for slot in bodies.size():
-				var body: String = bodies[slot]
-				if not body.is_empty():
-					_skill_hit_sources.append([type_number, body, "field_option", channel, slot])
-					_register_skill_hit_program(type_number, _field_option_lua_channel(channel, slot), body, compiled)
+	var terminal: Dictionary = definition.get("homing_terminal_child_lua", {})
+	for slot: int in terminal:
+		var body: String = terminal[slot]
+		_skill_hit_sources.append([type_number, body, "terminal_homing_child", slot])
+		_register_skill_hit_program(type_number, _child_lua_channel(slot), body, _skill_hit_compiled)
 
-		var terminal: Dictionary = definition.get("homing_terminal_child_lua", {})
-		for slot: int in terminal:
-			var body: String = terminal[slot]
-			_skill_hit_sources.append([type_number, body, "terminal_homing_child", slot])
-			_register_skill_hit_program(type_number, _child_lua_channel(slot), body, compiled)
-
-		var metadata: Array = definition.get("homing_chain_metadata", [])
-		for chain_slot in metadata.size():
-			var body: String = metadata[chain_slot].lua
-			if not body.is_empty():
-				_skill_hit_sources.append([type_number, body, "homing_chain", chain_slot])
-				_register_skill_hit_program(type_number, 64 + chain_slot, body, compiled)
+	var metadata: Array = definition.get("homing_chain_metadata", [])
+	for chain_slot in metadata.size():
+		var body: String = metadata[chain_slot].lua
+		if not body.is_empty():
+			_skill_hit_sources.append([type_number, body, "homing_chain", chain_slot])
+			_register_skill_hit_program(type_number, 64 + chain_slot, body, _skill_hit_compiled)
 
 
 # 作者の技を読めるDLLでだけ、既存の命中イベントにLuaをつなぐ。
@@ -3653,6 +3823,13 @@ func _register_target_select() -> void:
 		_ally_buff_types.clear()
 		_target_by_script = false
 		return
+	_register_target_marks()
+	for index: int in _ally_buff_types:
+		_register_ally_buff_type(index)
+
+
+# 地図の地点・区域を、名前の文字の順に目印として C++ へ登録する。
+func _register_target_marks() -> void:
 	var names := {}
 	for point_name: Variant in map.points:
 		names[String(point_name)] = true
@@ -3667,21 +3844,23 @@ func _register_target_select() -> void:
 		if map.areas.has(mark_name):
 			var rect: Rect2i = map.areas[mark_name]
 			_target_areas[mark_name] = native.add_target_mark(1, Vector2(rect.position), Vector2(rect.end - Vector2i.ONE))
-	for index: int in _ally_buff_types:
-		var definition: Dictionary = types[index]
-		var buff: Dictionary = definition.ally_buff
-		var label := String(buff.get("skill", type_ids[index]))
-		var target: Dictionary = definition.get("target", {})
-		var status := String(buff.get("status", ""))
-		var effect := effect_ids.find(status) if not status.is_empty() else -1
-		if not status.is_empty() and effect < 0:
-			_target_warn("補助の技（%s）の状態 %s が作品にありません。" % [label, status])
-			continue
-		if not native.set_unit_type_target(index, _native_target(target, "補助の技（%s）" % label)) \
-				or not native.set_unit_type_ally_buff(index, effect, int(buff.get("stacks", 1)),
-					bool(buff.get("cast_when_missing", true)), float(buff.get("first_delay", 0.0))):
-			_target_warn("補助の技（%s）を戦闘に登録できません。" % label)
-			continue
+
+
+# 補助の技の型 index に、対象選びとかける状態を登録する（後から足した型にも使う）。
+func _register_ally_buff_type(index: int) -> void:
+	var definition: Dictionary = types[index]
+	var buff: Dictionary = definition.ally_buff
+	var label := String(buff.get("skill", type_ids[index]))
+	var target: Dictionary = definition.get("target", {})
+	var status := String(buff.get("status", ""))
+	var effect := effect_ids.find(status) if not status.is_empty() else -1
+	if not status.is_empty() and effect < 0:
+		_target_warn("補助の技（%s）の状態 %s が作品にありません。" % [label, status])
+		return
+	if not native.set_unit_type_target(index, _native_target(target, "補助の技（%s）" % label)) \
+			or not native.set_unit_type_ally_buff(index, effect, int(buff.get("stacks", 1)),
+				bool(buff.get("cast_when_missing", true)), float(buff.get("first_delay", 0.0))):
+		_target_warn("補助の技（%s）を戦闘に登録できません。" % label)
 
 
 # 作品の名前で書いた対象選びを、戦闘の計算が読む番号の表に直す（§2.5）。label は警告の頭（例「補助の技（歌唱）」）。
@@ -3781,30 +3960,35 @@ func _setup_target_pick_lua() -> void:
 		var number := int(_target_person_numbers[id])
 		if number >= 0 and number < _target_person_ids.size():
 			_target_person_ids[number] = String(id)
-	var compiled := {}
+	_target_pick_compiled.clear()
 	for index: int in _ally_buff_types:
-		var target: Variant = types[index].get("target", {})
-		if not target is Dictionary or target.get("pick") != "lua":
-			continue
-		var source: Variant = target.get("pick_lua", "")
-		if not source is String or String(source).is_empty():
-			continue
-		var label := String(types[index].ally_buff.get("skill", type_ids[index]))
-		if _target_pick_runner == null:
-			_target_pick_runner = TargetPickLua.new()
-		if not compiled.has(source):
-			var key := str(index)
-			var problem := _target_pick_runner.compile(key, source)
-			compiled[source] = key if problem.is_empty() else ""
-			if not problem.is_empty():
-				_target_warn("補助の技（%s）の「Luaで選ぶ」: %s" % [label, problem])
-		var program: String = compiled[source]
-		if program.is_empty():
-			continue
-		if _target_pick_mask.is_empty():
-			_target_pick_mask.resize(types.size())
-		_target_pick_mask[index] = 1
-		_target_pick_programs[index] = program
+		_setup_target_pick_type(index)
+
+
+# 補助の技の型 index の「Luaで選ぶ」を組み立てる（後から足した型にも使う）。
+func _setup_target_pick_type(index: int) -> void:
+	var target: Variant = types[index].get("target", {})
+	if not target is Dictionary or target.get("pick") != "lua":
+		return
+	var source: Variant = target.get("pick_lua", "")
+	if not source is String or String(source).is_empty():
+		return
+	var label := String(types[index].ally_buff.get("skill", type_ids[index]))
+	if _target_pick_runner == null:
+		_target_pick_runner = TargetPickLua.new()
+	if not _target_pick_compiled.has(source):
+		var key := str(index)
+		var problem := _target_pick_runner.compile(key, source)
+		_target_pick_compiled[source] = key if problem.is_empty() else ""
+		if not problem.is_empty():
+			_target_warn("補助の技（%s）の「Luaで選ぶ」: %s" % [label, problem])
+	var program: String = _target_pick_compiled[source]
+	if program.is_empty():
+		return
+	if _target_pick_mask.size() < types.size():
+		_target_pick_mask.resize(types.size())
+	_target_pick_mask[index] = 1
+	_target_pick_programs[index] = program
 
 
 # 計算の途中で C++ から呼ばれる（§2.5）。rows は [番号, 体力, 最大, 距離, 隊長, 人材の番号, 型] の並び。
@@ -4485,6 +4669,7 @@ func prepare_checkpoint() -> bool:
 	var initial: PackedByteArray = native.capture_checkpoint()
 	if initial.is_empty():
 		return _checkpoint_error("戦闘の初期状態を保存できません。")
+	_checkpoint_type_count = types.size()
 	_remember_checkpoint_map()
 	# 初回の保存まで地図の文字列化と照合を保留する。止めていた初期状態だけを使う。
 	_checkpoint_initial = [
@@ -4645,6 +4830,9 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.battle_signals = battle_signals()
 	if growth != null:
 		payload.growth = growth.checkpoint_state()
+	# 途中で足した型（BATTLE-SUMMON-SKILLS §9.1）：あるときだけ。開発中は版を上げない（#1482 の保存の方針）。
+	if not _late_types.is_empty():
+		payload.late_types = _late_types.duplicate(true)
 	# 巻き戻しを使った戦闘だけ版6にして、物語の時計と C++ の刻みの差を残す（#1427）。
 	if _rewound_ticks != 0:
 		payload.version = 6
@@ -4716,8 +4904,11 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		return _checkpoint_error("この環境は新しい耐久建物の地図切替の読み込みに対応していません。")
 	if growth != null and state.has("growth") and not BattleGrowth.checkpoint_valid(state.growth):
 		return _checkpoint_error("保存された経験値の記録を読めません。")
+	var late: Variant = _checkpoint_late_types(state)
+	if late == null:
+		return _checkpoint_error("保存された途中で足した兵種の記録を読めません。")
 	if route != _checkpoint_route:
-		var candidate = _checkpoint_candidate(route)
+		var candidate = _checkpoint_candidate(route, late)
 		if candidate == null:
 			return _checkpoint_error("保存された戦場の地図切替を作り直せません。")
 		if not candidate._restore_checkpoint_state(state):
@@ -4732,6 +4923,9 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		if not auto_finish_battle_events:
 			_announce_battle_events()
 		return true
+	# C++ の状態を入れる前に、足した型を同じ順・同じ番号で足し直す（C++ と係の検査が型の番号の範囲を見るため）。
+	if not _restore_late_types(late):
+		return _checkpoint_error("保存した戦闘で途中で足した兵種が、今の戦闘と合いません。")
 	if not _restore_checkpoint_state(state):
 		return false
 	_restore_growth(state)
@@ -5041,10 +5235,17 @@ func _finish_checkpoint_restore() -> void:
 
 
 # 初期の兵種と地形の登録を持つ別候補へ、宣言済みの地図だけを同じ順で通す。
-func _checkpoint_candidate(route: Array):
+func _checkpoint_candidate(route: Array, late: Array = []):
 	if _checkpoint_start.is_empty():
 		return null
 	var candidate = get_script().new()
+	# 途中で足した型を作り直すための表（BATTLE-SUMMON-SKILLS §8）。開始時の型の絵だけを渡す。
+	candidate._late_source = _late_source
+	candidate.effect_defs = effect_defs
+	candidate.resist_ids.assign(resist_ids)
+	for index: int in motion_rigs:
+		if index < _checkpoint_start.types.size():
+			candidate.motion_rigs[index] = motion_rigs[index]
 	candidate._scripted_skill_types = _scripted_skill_types.duplicate()
 	candidate.awakening_types = awakening_types.duplicate()
 	candidate.awakening_keeps_bonuses = awakening_keeps_bonuses
@@ -5109,10 +5310,15 @@ func _checkpoint_candidate(route: Array):
 	candidate._pull()
 	for row: Array in route:
 		var path: String = row[0]
+		# 足した型は、地図切替で耐久物の型が増える前後の順を番号で守って足す。
+		if not candidate._restore_late_types(late, true):
+			return null
 		# 版4では切替先の耐久物を登録していなかった。過去の経路だけ旧状態を再現する。
 		candidate.switch_map(stage_events.maps[path], stage_events.gimmick_files[path], "keep", "", row.size() == 4)
 		if candidate._checkpoint_terrain_hash() != row[2]:
 			return null
+	if not candidate._restore_late_types(late):
+		return null
 	if route.is_empty():
 		candidate.scenery.setup(start)
 		candidate.gimmicks = GimmickRunner.new()
@@ -5154,6 +5360,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	types = candidate.types
 	type_ids = candidate.type_ids
 	_scripted_skill_types = candidate._scripted_skill_types
+	_install_late_types(candidate)
 	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
 	_hook_native_cursor = 0
@@ -5182,6 +5389,34 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_battle_signals = candidate._battle_signals
 	_restore_reserve_arrivals(candidate._arrived_reserves)
 	_finish_checkpoint_restore()
+
+
+# 候補で足し直した型の記録・絵・読む出来事の印・補助の技の登録を受け取る（足した型が無ければ何もしない）。
+func _install_late_types(candidate) -> void:
+	var start: int = _checkpoint_start.types.size()
+	if candidate._late_types.is_empty() and _late_types.is_empty():
+		return
+	_late_types = candidate._late_types
+	_late_keys = candidate._late_keys
+	_late_warned = _late_warned or candidate._late_warned
+	for index: int in motion_rigs.keys():
+		if index >= start:
+			motion_rigs.erase(index)
+	for index: int in candidate.motion_rigs:
+		if index >= start:
+			motion_rigs[index] = candidate.motion_rigs[index]
+	area_pulses_enabled = area_pulses_enabled or candidate.area_pulses_enabled
+	classic_enabled = classic_enabled or candidate.classic_enabled
+	homing_splash_enabled = homing_splash_enabled or candidate.homing_splash_enabled
+	_read_area_impacts = _read_area_impacts or candidate._read_area_impacts
+	_read_summon_sources = _read_summon_sources or candidate._read_summon_sources
+	_ally_buff_types = candidate._ally_buff_types
+	_target_by_script = candidate._target_by_script
+	_target_points = candidate._target_points
+	_target_areas = candidate._target_areas
+	_setup_target_pick_lua()
+	if types.size() > start:
+		types_added.emit(start, types.size() - start)
 
 
 func _validate_checkpoint_route(state: Dictionary, route: Array) -> bool:
