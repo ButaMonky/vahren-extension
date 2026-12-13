@@ -571,7 +571,7 @@ func _process(delta: float) -> void:
 	if paused and show_battle and not in_dialogue:
 		var to_screen: Transform2D = view.get_global_transform_with_canvas()
 		unit_info.update_hover(sim, get_viewport().get_mouse_position(),
-			func(i: int) -> Vector2: return to_screen * view.body_center(i))
+			func(i: int) -> Vector2: return to_screen * _info_point(i))
 	elif unit_info.visible:
 		unit_info.hide_info()
 	_fps_t += delta
@@ -751,6 +751,14 @@ func _finish_battle_dialogue(track: Dictionary) -> void:
 func _on_unit_form_changed(unit: int) -> void:
 	if is_instance_valid(view):
 		view.on_unit_awakening(unit)
+
+
+# 情報の窓（#1938）で拾う点：体の真ん中。絵の高さ（chip の h）が無い兵種は足元から 14px 上（#1951）。
+func _info_point(i: int) -> Vector2:
+	var chip: Variant = sim.types[sim.utype[i]].get("chip")
+	if chip is Dictionary and chip.has("h"):
+		return view.body_center(i)
+	return view.foot_of(i) - Vector2(0, 14)
 
 
 func _unhandled_input(event: InputEvent) -> void:
