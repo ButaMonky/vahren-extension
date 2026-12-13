@@ -42,11 +42,6 @@ func _run() -> void:
 		_check(board.undo_edit() and board.shot == before, "一度で元に戻る")
 		await _settle()
 		await _open_group(board)
-		picker.fields[6].value = 64
-		_check(board.shot.tracks[0].properties.color == "#ff000040" and board.shot.tracks[1].properties.color == "#00ffff40", "透明度だけ変更")
-		_check(board.undo_edit() and board.shot == before, "透明度を戻す")
-		await _settle()
-		await _open_group(board)
 		await _click(picker.global_position + picker.palette.position + picker.palette.size * Vector2(0.5, 2.5) / 8)
 		_check(board.shot.tracks[0].properties.color == "#ffff0080" and board.shot.tracks[1].properties.color == "#ffff00ff", "2件のRGB変更")
 		_check(board.undo_edit() and board.shot == before, "2件まとめて戻す")
@@ -69,7 +64,7 @@ func _run() -> void:
 		event.pressed = down
 		root.push_input(event, true)
 	await _settle()
-	_check(board.shot.tracks[0].properties.color == "#00ffffff", "表示中の8桁をそのまま確定しても一括反映")
+	_check(board.shot.tracks[0].properties.color == "#00ffff80" and board.shot.tracks[1].properties.color == "#00ffffff", "表示中の6桁をそのまま確定しても一括反映（透明度は各帯のまま）")
 	_check(board.undo_edit() and board.shot == before, "コードの一括確定を戻す")
 	panel.picker.hex_visible = false
 	await _settle()

@@ -1,4 +1,5 @@
 # AviUtl2の色設定。上端の基準角度から時計回りに色相が増える。無彩色でも選んだ色相を覚える。
+# 色は RGB だけを扱う。半透明は物の「不透明度」の項目で決める。前のデータに入っている色の透明度は変えずに残す。
 extends Control
 
 signal color_changed(value: Color)
@@ -8,8 +9,8 @@ class Channel extends "cutscene_track_bar.gd":
 		return "%.1f" % value if step < 1 else str(roundi(value))
 
 
-const LABELS := ["R", "G", "B", "H", "S", "V", "A"]
-const LIMITS := [255, 255, 255, 360, 100, 100, 255]
+const LABELS := ["R", "G", "B", "H", "S", "V"]
+const LIMITS := [255, 255, 255, 360, 100, 100]
 var fields: Array[Channel] = []
 var hex := LineEdit.new()
 var hex_visible := false:
@@ -72,8 +73,6 @@ func _layout() -> void:
 		var field := fields[i]
 		field.position = Vector2(84 + (column + 4 if i >= 3 else 0), 12 + (i % 3) * 24)
 		field.size = Vector2(column - 16, 22)
-	fields[6].position = Vector2(22, 260)
-	fields[6].size.x = floorf(size.x / 2) - 28
 	hex.position = Vector2(floorf(size.x / 2), 258)
 	hex.size = Vector2(floorf(size.x / 2) - 6, 26)
 	var side := minf(160, floorf((size.x - 16) / 16) * 8)
@@ -88,39 +87,40 @@ func _layout() -> void:
 func _sync() -> void:
 	if fields.is_empty():
 		return
-	var values := [color.r8, color.g8, color.b8, hue * 360, saturation * 100, color.v * 100, color.a8]
+	var values := [color.r8, color.g8, color.b8, hue * 360, saturation * 100, color.v * 100]
 	for i in fields.size():
 		fields[i].set_value_no_signal(values[i])
 		fields[i].bar.queue_redraw()
-	hex.text = "#" + color.to_html()
+	hex.text = "#" + color.to_html(false)
 	queue_redraw()
 
 
 func _hex_key(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		hex.text = "#" + color.to_html()
+		hex.text = "#" + color.to_html(false)
 		hex.accept_event()
 		hex.release_focus()
 
 
-# 色設定とオブジェクト設定で同じコードを受け付ける。
+# 色設定とオブジェクト設定で同じコードを受け付ける。色コードは6桁（RRGGBB）。
+# 前のデータの8桁（RRGGBBAA）は後ろの2桁を無視して6桁として読む。透明度は元の値を残す。
 static func parse_code(value: String, previous: Color) -> Color:
-	var code := value.strip_edges().trim_prefix("#")
-	if code.length() not in [6, 8] or not ("#" + code).is_valid_html_color():
+	if not valid_code(value):
 		return previous
-	var next := Color(code)
-	if code.length() == 6:
-		next.a = previous.a
-	return next
+	return Color(Color(value.strip_edges().trim_prefix("#").left(6)), previous.a)
+
+
+static func valid_code(value: String) -> bool:
+	var code := value.strip_edges().trim_prefix("#")
+	return code.length() in [6, 8] and ("#" + code).is_valid_html_color()
 
 
 # 同じコードもEnterなら選択全体に反映し、欄を離れただけなら変更しない。
 func _submit(value: String, explicit := false) -> void:
 	var next := parse_code(value, color)
-	var code := value.strip_edges().trim_prefix("#")
-	if code.length() in [6, 8] and ("#" + code).is_valid_html_color() and (explicit or value != "#" + color.to_html()):
-		_apply(next, false, "rgba" if code.length() == 8 else "rgb", true)
-	hex.text = "#" + color.to_html()
+	if valid_code(value) and (explicit or next.to_html(false) != color.to_html(false)):
+		_apply(next, false, "rgb", true)
+	hex.text = "#" + color.to_html(false)
 	hex.release_focus()
 
 
@@ -132,14 +132,16 @@ func _change_channel(value: float, i: int) -> void:
 		2: next.b8 = roundi(value)
 		3: hue = value / 360.0
 		4: saturation = value / 100.0
-		6: next.a8 = roundi(value)
 	if i in [3, 4, 5]:
 		next = Color.from_hsv(hue, saturation, value / 100 if i == 5 else color.v, color.a)
-	_apply(next, i in [3, 4, 5, 6], "alpha" if i == 6 else "rgb")
+	_apply(next, i in [3, 4, 5])
 
 
 func _apply(next: Color, keep_hsv := false, part := "rgb", force_emit := false) -> void:
 	var previous := color
+	# 透明度0（何も描かない色。名前の板の既定など）に色を選んだときは、見えるように不透明にする。
+	if next.a == 0.0 and next.to_html(false) != previous.to_html(false):
+		next.a = 1.0
 	_value = next
 	if not keep_hsv:
 		if next.s > 0:
@@ -161,7 +163,8 @@ func _get_tooltip(at_position: Vector2) -> String:
 		return ""
 	var cell := Vector2i((at_position - palette.position) * 8 / palette.size)
 	var item: Array = palettes.books[palettes.active].cells[cell.y * 8 + cell.x]
-	return "%s  #%s　右クリックで設定" % [item[1], item[0]]
+	var note: String = "　" + item[2] if item.size() > 2 and item[2] != "" else ""
+	return "%s  #%s%s　右クリックでメニュー" % [item[1], item[0], note]
 
 
 func _gui_input(event: InputEvent) -> void:

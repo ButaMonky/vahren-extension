@@ -7,14 +7,25 @@ const NAMES := ["white", "red", "yellow", "green", "aqua", "blue", "magenta", "b
 const CREATE := 1
 const RENAME := 2
 const FIRST := 10
+# パレットのマスの右クリックの項目。
+const CELL_STORE := 1
+const CELL_COPY := 2
+const CELL_PASTE := 3
+const CELL_NAME := 4
+const CELL_UNNAME := 5
 
+# コピーしたマスの色（6桁）。パレットを切り替えても残す。
+static var copied := ""
 var path := FILE
 var books: Array = []
 var active := 0
 var dialog: ConfirmationDialog
 var label_field: LineEdit
-var code_field: LineEdit
+# 「ラベル」の欄。名前とは別に短い説明を書いておける（パレットの作成とプリセット名の設定）。
+var note_field: LineEdit
 var warning: Label
+var cell_menu: PopupMenu
+var ask: ConfirmationDialog
 
 
 func _init() -> void:
@@ -53,11 +64,12 @@ func load_palettes(file: String) -> void:
 	_update_title()
 
 
+# マスは [色, プリセット名] か [色, プリセット名, ラベル]。ラベルの無い前の保存も読む。
 func _valid_book(book: Variant) -> bool:
-	if not book is Dictionary or not book.get("name") is String or not book.get("cells") is Array or book.cells.size() != 64:
+	if not book is Dictionary or not book.get("name") is String or not book.get("label", "") is String or not book.get("cells") is Array or book.cells.size() != 64:
 		return false
 	for cell in book.cells:
-		if not cell is Array or cell.size() != 2 or not cell[0] is String or not cell[1] is String:
+		if not cell is Array or cell.size() not in [2, 3] or not cell[0] is String or not cell[1] is String or cell.size() == 3 and not cell[2] is String:
 			return false
 		if cell[0].length() != 6 or not ("#" + cell[0]).is_valid_html_color():
 			return false
@@ -82,24 +94,69 @@ func _list() -> void:
 	for i in books.size():
 		menu.add_radio_check_item(books[i].name, FIRST + i)
 		menu.set_item_checked(i, i == active)
+		menu.set_item_tooltip(i, books[i].get("label", ""))
 	menu.add_separator()
-	menu.add_item("パレットを作成", CREATE)
+	menu.add_item("新しいパレットを作成", CREATE)
 	menu.add_item("パレット名を変更", RENAME)
 
 
 func _select(id: int) -> void:
 	if id >= FIRST:
 		_save(books, id - FIRST)
+	elif id == CREATE:
+		_form("パレットを作成 - 色設定", "", -1)
 	else:
-		_form("パレットを作成" if id == CREATE else "パレット名を変更", "" if id == CREATE else books[active].name, -1 if id == CREATE else -2)
+		_form("パレット名を変更 - 色設定", books[active].name, -2)
 
 
+# パレットのマスの右クリック。今の色の登録、色のコピーと貼り付け、プリセット名の設定と解除を選ぶ。
 func edit_cell(index: int, current: Color) -> void:
+	if is_instance_valid(cell_menu):
+		cell_menu.queue_free()
+	cell_menu = PopupMenu.new()
+	cell_menu.name = &"StoryPaletteCellMenu"
+	cell_menu.add_item("現在の色を登録", CELL_STORE)
+	cell_menu.add_separator()
+	cell_menu.add_item("コピー", CELL_COPY)
+	cell_menu.add_item("貼り付け", CELL_PASTE)
+	cell_menu.set_item_disabled(cell_menu.get_item_index(CELL_PASTE), copied.is_empty())
+	cell_menu.add_separator()
+	cell_menu.add_item("プリセット名を設定", CELL_NAME)
+	cell_menu.add_item("プリセット名を解除", CELL_UNNAME)
+	cell_menu.set_item_disabled(cell_menu.get_item_index(CELL_UNNAME), books[active].cells[index][1] == "")
+	cell_menu.id_pressed.connect(_cell_action.bind(index, current), CONNECT_DEFERRED)
+	add_child(cell_menu)
+	var window := get_window()
+	var point := window.get_mouse_position()
+	cell_menu.position = Vector2i(point if window.gui_embed_subwindows else window.get_screen_transform() * point)
+	cell_menu.popup()
+
+
+func _cell_action(id: int, index: int, current: Color) -> void:
 	var cell: Array = books[active].cells[index]
-	_form("パレットの色を設定", cell[1], index, current)
+	var note: String = cell[2] if cell.size() > 2 else ""
+	match id:
+		CELL_STORE:
+			_save_cell(index, [current.to_html(false), cell[1], note])
+		CELL_COPY:
+			copied = cell[0]
+		CELL_PASTE:
+			if not copied.is_empty():
+				_save_cell(index, [copied, cell[1], note])
+		CELL_NAME:
+			_form("プリセット名を設定 - 色設定", cell[1], index, note)
+		CELL_UNNAME:
+			_save_cell(index, [cell[0], "", ""])
 
 
-func _form(caption: String, value: String, slot: int, current := Color.WHITE) -> void:
+func _save_cell(index: int, cell: Array) -> void:
+	var next := books.duplicate(true)
+	next[active].cells[index] = cell
+	_save(next, active)
+
+
+# 名前の入力窓。slot は 0〜63 がマス（プリセット名）、-1 がパレットの作成、-2 がパレット名の変更。
+func _form(caption: String, value: String, slot: int, note := "") -> void:
 	if is_instance_valid(dialog):
 		dialog.queue_free()
 	dialog = ConfirmationDialog.new()
@@ -115,60 +172,97 @@ func _form(caption: String, value: String, slot: int, current := Color.WHITE) ->
 	box.add_child(label)
 	label_field = LineEdit.new()
 	label_field.text = value
-	label_field.placeholder_text = "空欄で名前を外す" if slot >= 0 else "名前を入力"
+	label_field.placeholder_text = "名前を入力"
 	box.add_child(label_field)
-	if slot >= 0:
-		var row := HBoxContainer.new()
-		box.add_child(row)
-		code_field = LineEdit.new()
-		code_field.text = "#" + str(books[active].cells[slot][0])
-		code_field.size_flags_horizontal = SIZE_EXPAND_FILL
-		row.add_child(code_field)
-		var use := Button.new()
-		use.text = "現在の色　#" + current.to_html(false)
-		use.pressed.connect(func(): code_field.text = "#" + current.to_html(false))
-		row.add_child(use)
-		code_field.text_submitted.connect(func(_s: String): _confirm(slot))
+	label_field.text_submitted.connect(func(_s: String): _confirm(slot))
+	note_field = null
+	if slot != -2:
+		var heading := Label.new()
+		heading.text = "ラベル"
+		box.add_child(heading)
+		note_field = LineEdit.new()
+		note_field.text = note
+		note_field.placeholder_text = "空欄でもよい"
+		box.add_child(note_field)
+		note_field.text_submitted.connect(func(_s: String): _confirm(slot))
 	warning = Label.new()
 	warning.add_theme_color_override("font_color", Color("ffad91"))
 	box.add_child(warning)
-	label_field.text_submitted.connect(func(_s: String): _confirm(slot))
 	dialog.confirmed.connect(_confirm.bind(slot))
-	dialog.popup_centered(Vector2i(340, 175 if slot >= 0 else 146))
+	dialog.popup_centered(Vector2i(340, 146 if slot == -2 else 196))
 	label_field.grab_focus()
 	label_field.select_all()
 
 
-func _confirm(slot: int) -> void:
+# 同じ名前があるときは上書きしてよいか聞く。「はい」で上書きし、「いいえ」で入力窓に戻る。
+func _confirm(slot: int, overwrite := false) -> void:
 	var label := label_field.text.strip_edges()
+	var note := note_field.text.strip_edges() if is_instance_valid(note_field) else ""
+	if label.is_empty():
+		warning.text = "プリセット名を入力してください。" if slot >= 0 else "パレット名を入力してください。"
+		return
 	var next := books.duplicate(true)
 	var selected := active
+	var taken := -1
 	if slot < 0:
-		if label.is_empty():
-			warning.text = "パレット名を入力してください。"
-			return
 		for i in next.size():
 			if next[i].name == label and (slot == -1 or i != active):
-				warning.text = "同じ名前のパレットがあります。"
-				return
-		if slot == -1:
-			next.append(next[active].duplicate(true))
-			selected = next.size() - 1
-		next[selected].name = label
+				taken = i
 	else:
-		var code := code_field.text.strip_edges().trim_prefix("#")
-		if code.length() != 6 or not ("#" + code).is_valid_html_color():
-			warning.text = "色を6桁の16進数で入力してください。"
-			return
 		for i in 64:
-			if i != slot and not label.is_empty() and next[active].cells[i][1] == label:
-				warning.text = "同じ名前の色があります。"
-				return
-		next[active].cells[slot] = [code.to_lower(), label]
+			if i != slot and next[active].cells[i][1] == label:
+				taken = i
+	if taken >= 0 and not overwrite:
+		_ask_overwrite(slot, label)
+		return
+	if slot == -1:
+		var book: Dictionary = next[active].duplicate(true)
+		book.name = label
+		book.label = note
+		if taken >= 0:
+			next[taken] = book
+			selected = taken
+		else:
+			next.append(book)
+			selected = next.size() - 1
+	elif slot == -2:
+		next[active].name = label
+		if taken >= 0:
+			next.remove_at(taken)
+			if taken < active:
+				selected -= 1
+	else:
+		if taken >= 0:
+			next[active].cells[taken] = [next[active].cells[taken][0], "", ""]
+		next[active].cells[slot] = [next[active].cells[slot][0], label, note]
 	if _save(next, selected):
 		dialog.hide()
 	else:
 		warning.text = "パレットを保存できませんでした。"
+
+
+func _ask_overwrite(slot: int, label: String) -> void:
+	if is_instance_valid(ask):
+		ask.queue_free()
+	ask = ConfirmationDialog.new()
+	ask.name = &"StoryPaletteOverwrite"
+	ask.title = dialog.title
+	if slot >= 0:
+		ask.dialog_text = "「%s」は別の色のプリセット名です。\nこの色の名前に付け替えますか？" % label
+	else:
+		ask.dialog_text = "「%s」という名前のパレットがあります。\n上書きしますか？" % label
+	ask.ok_button_text = "はい"
+	ask.cancel_button_text = "いいえ"
+	ask.confirmed.connect(_confirm.bind(slot, true))
+	ask.canceled.connect(_back_to_form)
+	dialog.add_child(ask)
+	ask.popup_centered()
+
+
+func _back_to_form() -> void:
+	if is_instance_valid(dialog) and dialog.visible:
+		label_field.grab_focus()
+		label_field.select_all()
 
 
 func _save(next: Array, selected: int) -> bool:
