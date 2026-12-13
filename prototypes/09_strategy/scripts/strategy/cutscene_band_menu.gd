@@ -1,6 +1,7 @@
 # AviUtl2 2.1.21a の「レイヤー円」から取得した帯メニュー。
 extends RefCounted
 
+const Alignment := preload("cutscene_band_alignment.gd")
 const LengthDialog := preload("cutscene_length_dialog.gd")
 
 const Points := preload("cutscene_band_points.gd")
@@ -23,6 +24,7 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var cursor: float = board.time if clicked < 0.0 else clicked
 	var at: float = board.time if clicked < 0.0 or line.point_at_playhead else roundf(cursor * line.FPS) / line.FPS
 	var enabled := {
+		"整列": editable and ids.size() > 1,
 		"長さを変更": editable,
 		"中間点を追加": editable and Points.can_add(track, at),
 		"中間点を削除": editable and Points.nearest(line, track, cursor) >= 0,
@@ -36,6 +38,11 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	}
 	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
 	_fill(popup, entries, enabled)
+	for i in popup.item_count:
+		if popup.get_item_text(i) == "整列":
+			var child := popup.get_node(popup.get_item_submenu(i)) as PopupMenu
+			child.index_pressed.connect(_activate.bind(child, board, String(track.id), at, cursor))
+			break
 	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id), at, cursor))
 	board._panel_layout.append_menu(popup, "timeline")
 	return popup
@@ -51,7 +58,10 @@ static func _fill(menu: PopupMenu, entries: Array, enabled := {}) -> void:
 			var child := PopupMenu.new()
 			_fill(child, item[1])
 			menu.add_submenu_node_item(label, child)
-			menu.set_item_disabled(i, label == "整列")
+			if label == "整列":
+				menu.set_item_disabled(i, not enabled.get(label, false))
+				for j in child.item_count:
+					child.set_item_disabled(j, menu.is_item_disabled(i) or not Alignment.COMMANDS.has(child.get_item_text(j)))
 		else:
 			menu.add_item(label)
 			menu.set_item_disabled(i, not enabled.get(label, false))
@@ -71,6 +81,9 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 		board._select_band(index, false, not board._timeline.select_group_on_click)
 	elif board.selected != index:
 		board.select_track(index, board._individual_bands)
+	if Alignment.COMMANDS.has(action):
+		Alignment.apply(board, action)
+		return
 	match action:
 		"切り取り": board._remove_bands(true)
 		"コピー": board._copy_bands()
