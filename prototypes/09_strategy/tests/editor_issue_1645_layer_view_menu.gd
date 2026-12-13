@@ -19,7 +19,8 @@ func _run() -> void:
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": [
 		{"id": "a", "kind": "text", "layer": 3, "start": 1.0, "end": 3.0, "properties": {"text": "旅の途中"}},
-		{"id": "b", "kind": "text", "layer": 4, "start": 3.0, "end": 6.0, "properties": {"text": "霧の渡し場"}}]})
+		{"id": "b", "kind": "text", "layer": 4, "start": 3.0, "end": 6.0, "properties": {"text": "霧の渡し場"}},
+		{"id": "lower", "kind": "text", "layer": 97, "start": 7.0, "end": 8.0, "properties": {"text": "下段"}}]})
 	board.select_track(0)
 	await _settle()
 	var before := board.shot.duplicate(true)

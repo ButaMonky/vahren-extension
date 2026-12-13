@@ -60,7 +60,8 @@ func _run() -> void:
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	board.edit_shot({"duration": 10.0, "layer_order": "free", "tracks": [
-		{"id": "dialog", "kind": "text", "layer": 2, "start": 0.0, "end": 6.0, "properties": {"text": "霧の渡し場"}}]})
+		{"id": "dialog", "kind": "text", "layer": 2, "start": 0.0, "end": 6.0, "properties": {"text": "霧の渡し場"}},
+		{"id": "lower", "kind": "text", "layer": 97, "start": 7.0, "end": 8.0, "properties": {"text": "下段"}}]})
 	line = board._timeline
 	bar = board.find_child("StoryLayerScrollBar", true, false)
 	var scale_bar := board.find_child("StoryTimelineScale", true, false) as Control
