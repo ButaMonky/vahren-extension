@@ -49,8 +49,8 @@ const FIELDS := [
 	["knock", "吹き飛ばし", "num", 2, ""],
 	["knock_power", "吹き飛ばす距離", "num", 2, ""],
 	["knock_speed", "吹き飛ばす速さ", "num", 2, ""],
-	["slow_per", "使った後の歩く速さ（%）", "num", 2, "撃ち手がしばらくこの割合で歩く"],
-	["slow_time", "遅くなる時間（コマ）", "num", 2, ""],
+	["slow_per", "使った後の歩く速さ（%）", "mixed", 2, "撃ち手がしばらくこの割合で歩く（既定 75。off＝遅くしない、on＝止まる）"],
+	["slow_time", "遅くなる回数（行動の回）", "mixed", 2, "技を使った後、この回数の行動のあいだ遅くなる（既定 1）"],
 	["attack_us", "味方にも当たる", "num", 2, ""],
 	["send_target", "目標を次へ渡す", "bool", 2, "次の部品も同じ目標を狙う"],
 	["add", "付ける状態・呼ぶ兵種", "text", 2, "毒・麻痺などの名前（並べてもよい）。func summon では呼ぶ兵種の ID"],
@@ -397,6 +397,19 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	# 技中移動力（#1877）。原作：slow_per の off＝遅くしない（100%）、on＝止まる。slow_time の off＝遅くしない。
+	var slow_per: Variant = part.get("slow_per")
+	if slow_per is int or slow_per is float:
+		out["slow_per"] = slow_per
+	elif str(slow_per) == "off":
+		out["slow_per"] = 100
+	elif str(slow_per) == "on":
+		out["slow_per"] = -100
+	var slow_time: Variant = part.get("slow_time")
+	if slow_time is int or slow_time is float:
+		out["slow_time"] = slow_time
+	elif str(slow_time) == "off":
+		out["slow_time"] = -1
 	# 段階6（#1585）：原作の yorozu の補足（type・radius・thm）は、同じ意味の欄が無いときだけ使う。
 	var extra := yorozu_values(part.get("yorozu"))
 	for key: String in YOROZU_FIELDS:

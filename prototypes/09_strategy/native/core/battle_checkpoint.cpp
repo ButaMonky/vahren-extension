@@ -151,6 +151,7 @@ struct BattleCheckpoint {
 			io(v.afterhit);                 // 当たったときに出す部品（#1754）
 			io(v.sound);                    // 効果音の番号（#1776）
 			io(v.msg);                      // 台詞の番号（#1805）
+			io(v.slow_per, v.slow_time);    // 技中移動力（#1877）
 		}
 	}
 	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }
@@ -263,6 +264,7 @@ struct BattleCheckpoint {
 		if (io.version >= 35) io(v.classic_gun_wait);
 		// 版35：delay の待ちの残り（#1862）。
 		if (io.version >= 35) io(v.classic_wait);
+		if (io.version >= 35) io(v.classic_slow_time, v.classic_slow_per);   // 技中移動力（#1877）
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }

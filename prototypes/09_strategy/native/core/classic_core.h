@@ -60,6 +60,11 @@ struct ClassicPart {
 	float start_degree = 0, start_random_degree = 0;
 	float mp = 0;
 	int delay = 0, gun_delay = 0;
+	// 技中移動力（#1877、原作 +0x200 / +0x208）。技を使えたら撃ち手は slow_time 回の行動のあいだ slow_per % の速さで歩く。
+	// slow_per：% （既定 75＝原作で context に unit_slow_per が無いとき）。負なら止まる（原作の on）。100 なら遅くならない（off）。
+	// slow_time：回数（既定 1）。−1 なら遅くしない（原作の off）。
+	float slow_per = 75;
+	int slow_time = 1;
 	std::array<std::vector<int>, CLASSIC_NEXT_LISTS> next;
 	// ---- 段階4：動きの型 ----
 	int movetype = CLASSIC_MOVE_STRAIGHT;

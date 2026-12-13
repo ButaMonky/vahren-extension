@@ -1393,7 +1393,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		if (reachable && t.classic_skill >= 0 && !classic_any_usable_later(u, o, lunge)) reachable = false;
 		if (reachable) {
 			// 旧方式は、技を使える（待ちが明けた）回ごとに gun_delay の残りを減らす（#1824、仮。新方式は行動の回で減らす）。
-			if (!rules.vt.enabled && u.cooldown <= 0.0f && (t.classic_gun_key >= 0 || !t.classic_alternates.empty() || u.classic_wait > 0)) classic_gun_tick(u);
+			if (!rules.vt.enabled && u.cooldown <= 0.0f && (t.classic_gun_key >= 0 || !t.classic_alternates.empty() || u.classic_wait > 0 || u.classic_slow_time > 0)) classic_gun_tick(u);
 			if (skill_ready(u) && !casts.permits(u, &o, tick)) {
 				return;
 			}
@@ -4131,6 +4131,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	int c = cidx(u.pos);
 	// 加算が無いときは兵種の値をそのまま使う（従来と同じ計算にする）。
 	float spd = (u.add_speed != 0.0f ? std::max(0.0f, t.speed + u.add_speed) : t.speed) * mult * u.m_speed;
+	if (u.classic_slow_time > 0) spd *= std::max(0.0f, u.classic_slow_per);   // 技中移動力（#1877、原作 0x579053）
 	if (rules.vt.enabled) spd *= rules.vt.move_scale;   // 新方式：歩く速さ move の換算（§2。既定 1 = そのまま）
 	if (!hazards.empty()) {   // 流されている間は自分で歩けない・歩きが弱まる（#818）
 		const float swept = swept_walk_scale(u);

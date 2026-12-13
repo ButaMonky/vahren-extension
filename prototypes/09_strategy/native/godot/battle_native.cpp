@@ -1890,6 +1890,11 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.mp = num("mp", 0, 0, BIG);
 	p.delay = whole("delay", 0, 0, BIG);
 	p.gun_delay = whole("gun_delay", 0, 0, BIG);
+	// 技中移動力（#1877）。原作どおり 0 は既定（slow_per は 75、slow_time は 1）。
+	p.slow_per = num("slow_per", 75, -100, 100000);
+	if (p.slow_per == 0.0f) p.slow_per = 75;
+	p.slow_time = whole("slow_time", 1, -1, BIG);
+	if (p.slow_time == 0) p.slow_time = 1;
 	// 段階4：動きの型と変化（#1495）
 	p.movetype = whole("movetype", vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_CIRCLE);
 	p.height = num("height", 0, -BIG, BIG);

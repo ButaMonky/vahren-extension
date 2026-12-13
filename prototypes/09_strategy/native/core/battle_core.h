@@ -664,6 +664,8 @@ struct Unit {
 	int classic_specials = 0;          // 必殺技（special、#1586）を使った回数
 	std::vector<int> classic_gun_wait; // gun_delay の名前（番号）ごとの残りの回数（#1824）
 	int classic_wait = 0;              // delay の待ちの残りの回数（#1862）。残っている間はどの技も使わない
+	int classic_slow_time = 0;         // 技中移動力の残りの回数（#1877、原作 +0x1E54C）。残っている間は歩く速さに classic_slow_per を掛ける
+	float classic_slow_per = 1.0f;     // 技中移動力の倍率（原作 +0x1E550）
 	AreaBurstState area_burst;
 	int summon_source = -1, summon_alive = 0;
 	int summon_start = -1, summon_due = -1;
@@ -827,6 +829,11 @@ public:
 			if (entry >= 0 && entry < (int)classic_book.parts.size() && classic_book.parts[entry].delay > 0) {
 				u.classic_wait = classic_book.parts[entry].delay + 1;
 			}
+			// 技中移動力（#1877）：原作 0x57BE78。技の slow_time が今の残り以上なら、残りと倍率を書きかえる。
+			if (entry >= 0 && entry < (int)classic_book.parts.size() && classic_book.parts[entry].slow_time >= u.classic_slow_time) {
+				u.classic_slow_time = classic_book.parts[entry].slow_time;
+				u.classic_slow_per = classic_book.parts[entry].slow_per * 0.01f;
+			}
 		}
 		if (t.classic_gun_key < 0 || t.classic_gun_delay <= 0) return;
 		if ((int)u.classic_gun_wait.size() <= t.classic_gun_key) u.classic_gun_wait.resize(t.classic_gun_key + 1, 0);
@@ -835,6 +842,7 @@ public:
 	// 行動の回ごとに 1 減らす（原作は技を選ぶ前に減らす）。
 	static void classic_gun_tick(Unit &u) {
 		if (u.classic_wait > 0) u.classic_wait--;
+		if (u.classic_slow_time > 0) u.classic_slow_time--;   // 技中移動力の残り（#1877）
 		for (int &w : u.classic_gun_wait) if (w > 0) w--;
 	}
 	const std::vector<ClassicShot> &classic_shots() const { return classic.shots; }
