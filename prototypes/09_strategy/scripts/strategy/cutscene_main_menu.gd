@@ -41,6 +41,8 @@ func setup(editor: Control) -> void:
 	board = editor
 	name = &"StoryMainMenu"
 	add_theme_constant_override("separation", 0)
+	# #1563 共通操作の設定（中ボタン・Alt+左を右ボタンとして扱う）。メニューの並びに数えない内部の子にする。
+	add_child(preload("cutscene_common_ops.gd").create(board), false, Node.INTERNAL_MODE_BACK)
 	actions = {
 		AUX_BARS: _toggle_aux_bars,
 		"回転アンカーの表示": func(): board._object_guide.toggle_rotation(),
@@ -52,6 +54,8 @@ func setup(editor: Control) -> void:
 		JUMP_START: _range_command.bind(JUMP_START), JUMP_END: _range_command.bind(JUMP_END),
 		CLEAR_RANGE: _range_command.bind(CLEAR_RANGE),
 		"時間制御メニューの設定": _curve_settings,
+		"ショートカットキーの設定": preload("cutscene_shortcuts.gd").open_dialog.bind(board),
+		"共通操作の設定": preload("cutscene_common_ops.gd").open_dialog.bind(board),
 		"オブジェクトを左側に詰める": Alignment.ripple.bind(board, false),
 		"オブジェクトを切り取りして詰める": Alignment.ripple.bind(board, true),
 		RangeCut.EXTRACT: RangeCut.extract.bind(board),

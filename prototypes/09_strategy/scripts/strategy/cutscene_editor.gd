@@ -21,6 +21,7 @@ const ObjectSelection := preload("cutscene_object_selection.gd")
 const BandGroups := preload("cutscene_band_groups.gd")
 const BandClipboard := preload("cutscene_band_clipboard.gd")
 const KeyTools := preload("cutscene_key_tools.gd")
+const Shortcuts := preload("cutscene_shortcuts.gd")
 const Composition := preload("cutscene_composition.gd")
 const Layers := preload("cutscene_layers.gd")
 const SharedEdge := preload("cutscene_shared_edge.gd")
@@ -1331,9 +1332,9 @@ class Timeline extends Control:
 			_cancel_marker_drag_by_escape()
 			accept_event()
 			return
-		if event is InputEventKey and event.pressed and not event.echo and event.is_command_or_control_pressed() \
-				and not event.shift_pressed and not event.alt_pressed and event.keycode in [KEY_UP, KEY_DOWN]:
-			workbench._move_selected_track(-1 if event.keycode == KEY_UP else 1)
+		if event is InputEventKey and event.pressed and not event.echo and (workbench.Shortcuts.matches("オブジェクトを上のレイヤーに移動", event) \
+				or workbench.Shortcuts.matches("オブジェクトを下のレイヤーに移動", event)):
+			workbench._move_selected_track(-1 if workbench.Shortcuts.matches("オブジェクトを上のレイヤーに移動", event) else 1)
 			accept_event()
 			return
 		if event is InputEventKey and event.pressed and has_focus() and (not event.echo or event.keycode == KEY_TAB) \
@@ -10162,6 +10163,9 @@ func _populate_history_menu() -> void:
 
 # タイムライン自身がフォーカスを持つときだけ、専用の編集キーを受け取る。
 func _timeline_shortcut(event: InputEventKey) -> bool:
+	event = Shortcuts.translate(event)  # #1563 設定で変えたキーを既定のキーへ読み替える
+	if event == null:
+		return true  # 割り当てを外した既定のキーは、ここで止めて何もしない
 	if event.alt_pressed:
 		return false
 	if event.is_command_or_control_pressed():
@@ -10249,6 +10253,9 @@ func _panel_key_input(event: InputEvent, viewport: Viewport) -> void:
 		return
 	var focus := viewport.gui_get_focus_owner()
 	if focus == null or not is_ancestor_of(focus) or focus is LineEdit or focus is TextEdit:
+		return
+	event = Shortcuts.translate(event)  # #1563
+	if event == null:
 		return
 	if focus in [_timeline, _frame_table] and not (event.is_command_or_control_pressed() or event.alt_pressed or event.shift_pressed):
 		if event.keycode in [KEY_PAGEUP, KEY_PAGEDOWN]:
