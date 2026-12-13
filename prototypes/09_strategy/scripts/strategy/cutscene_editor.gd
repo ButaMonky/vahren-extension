@@ -2869,6 +2869,8 @@ func _sync_timeline_transport() -> void:
 func _show_aux_bars(show_bars: bool) -> void:
 	_transport_bar.visible = show_bars
 	_timeline_actions.visible = show_bars
+	if _inspector != null:
+		_inspector.refresh()
 
 
 func _focus_seek() -> void:
@@ -4930,6 +4932,7 @@ func _current() -> Dictionary:
 func _rebuild() -> void:
 	_inspector.clear_selection()
 	_rebuild_fields()
+	_inspector.collect_aux_fields()
 	_inspector.refresh()
 	if not shot.is_empty():
 		_build_audio_mix()
@@ -5004,6 +5007,8 @@ func _rebuild_fields() -> void:
 		for child: Control in _fields.get_children().slice(first_input):
 			if child.visible:
 				_inspector.register_item("object", child)
+	if track.kind == "text":
+		_inspector.aux_start = _fields.get_child_count()
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
 		_settings_open = not _settings_open
 		_rebuild())
@@ -5135,6 +5140,10 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 	_fields.add_child(rows)
 	var ordered: Array = ["x", "y", "scale", "rotation", "opacity"].filter(func(prop: String) -> bool:
 		return schema.has(prop))
+	if track.kind == "text":
+		for prop: String in _inspector.TEXT_ROWS:
+			if schema.has(prop):
+				ordered.append(prop)
 	for prop: String in schema:
 		if not ordered.has(prop):
 			ordered.append(prop)
@@ -5146,6 +5155,11 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			_inspector.section(rows, "描画" if group == "drawing" else Cuts.KINDS[track.kind], group)
 		var title := _row_title(prop, track)
 		var row := HBoxContainer.new()
+		if track.kind == "text" and group == "object":
+			if _inspector.TEXT_ROWS.has(prop):
+				title = _inspector.TEXT_ROWS[prop]
+			elif not Cuts.MASK_CHANNELS.has(prop):
+				row.set_meta(&"story_aux", true)
 		var value = _property_at(track, prop, schema[prop], _property_sample_time(track))
 		var numeric := value is float or value is int
 		row.add_theme_constant_override("separation", 6)
@@ -5188,7 +5202,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			color_row.code_button.pressed.connect(_open_row_color.bind(prop, false, true))
 			color_row.dropper.pressed.connect(_open_row_color.bind(prop, true))
 			input = color_row
-			_color_panel.add_color_target(title, prop)
+			_color_panel.add_color_target(_row_title(prop, track), prop)
 			input.pressed.connect(_open_row_color.bind(prop))
 		else:
 			var display := Button.new()
@@ -5543,6 +5557,8 @@ func _open_property_details(prop: String, scroll_to_details := true) -> void:
 func _show_property_details() -> void:
 	var scroll := _inspector.contents
 	if is_instance_valid(_property_details) and scroll.is_ancestor_of(_property_details):
+		if _property_details in _inspector.aux_fields and not _property_details.visible:
+			_show_aux_bars(true)
 		scroll.ensure_control_visible(_property_details)
 
 
@@ -5864,7 +5880,7 @@ func _release_detail_panels() -> void:
 
 func _text_settings(track: Dictionary) -> void:
 	var properties: Dictionary = track.get("properties", {})
-	_label("本文")
+	_label("本文").set_meta(&"story_aux", true)
 	var body := TextEdit.new()
 	body.name = &"TextBody"
 	body.custom_minimum_size.y = 94
@@ -5873,10 +5889,9 @@ func _text_settings(track: Dictionary) -> void:
 	body.text_changed.connect(_edit_text_body.bind(body, track))
 	_fields.add_child(body)
 	_text_panel.bind_source(body)
+	var extra := _fields.get_child_count()
 	_text("話し手", String(track.get("speaker", "")), _edit_track_string.bind(track, "speaker", "話し手")).name = &"TextSpeaker"
 	_text("声（音声ファイル）", String(track.get("voice", "")), _edit_track_string.bind(track, "voice", "声")).name = &"TextVoice"
-	var align := _pick("揃え", Cuts.TEXT_ALIGNS, String(properties.get("align", "center")), _edit_text_align.bind(track))
-	align.name = &"TextAlign"
 	_button(_fields, "台詞をまとめて入力…", _text_paste_dialog.bind(track)).name = &"TextLinesPaste"
 	_color_input("名前の板の色（左揃えのとき）", String(properties.get("name_plate_color", "#00000000")), _edit_text_plate.bind(track)).name = &"TextNamePlate"
 	var faces: Dictionary = track.get("expressions", {})
@@ -5886,6 +5901,10 @@ func _text_settings(track: Dictionary) -> void:
 		var row := _text("表情：" + track_title(other), String(faces.get(other.id, "")), _edit_text_expression.bind(track, String(other.id)))
 		row.name = "TextExpression_" + String(other.id)
 		row.placeholder_text = "空なら変えない"
+	for child: Control in _fields.get_children().slice(extra):
+		child.set_meta(&"story_aux", true)
+	var align := _pick("揃え", Cuts.TEXT_ALIGNS, String(properties.get("align", "center")), _edit_text_align.bind(track))
+	align.name = &"TextAlign"
 
 
 func _edit_text_body(body: TextEdit, track: Dictionary) -> void:
