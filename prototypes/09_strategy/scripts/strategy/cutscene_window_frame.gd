@@ -6,7 +6,11 @@ var panel_id := ""
 var edge := 0
 var _dragging := false
 var _moved := false
+const WindowMenu := preload("cutscene_window_menu.gd")
+signal integrate_requested
 var _pending: Timer
+var _operation := -1
+var _offset := Vector2i.ZERO
 var _direction := Vector2i.ZERO
 var _origin := Vector2i.ZERO
 var _before := Rect2i()
@@ -58,6 +62,7 @@ func _open_targets() -> void:
 func _cancel() -> void:
 	if _pending:
 		_pending.stop()
+	_operation = -1
 	_dragging = false
 	mouse_default_cursor_shape = CURSOR_ARROW
 
@@ -87,13 +92,15 @@ func _caption_at(point: Vector2) -> bool:
 		return local.x < size.x - 2 * edge - 64
 	var panel := get_child(0)
 	var label: Label = panel._title if panel_id == "layer" else panel.title
-	if not label.get_global_rect().has_point(point):
-		return false
-	return panel_id not in ["color", "curve"] or local.x < 22
+	return label.get_global_rect().has_point(point)
 
 
 func frame_input(event: InputEvent) -> bool:
-	if panel_id.is_empty() or not event is InputEventMouse:
+	if panel_id.is_empty():
+		return false
+	if _operation >= 0:
+		return _operate(event)
+	if not event is InputEventMouse:
 		return false
 	var win := get_window()
 	if event is InputEventMouseMotion:
@@ -119,18 +126,22 @@ func frame_input(event: InputEvent) -> bool:
 		var captured := _dragging
 		_cancel()
 		if captured and not _moved and _direction == Vector2i.ZERO and _pending:
-			# アイコンのダブルクリックで最大化するときにメニューを開かない。
 			_pending.start(0.35)
 		return captured
 	_cancel()
 	_direction = _edge_at(event.position)
 	if _direction == Vector2i.ZERO:
+		if Rect2(edge, edge, 20, 22).has_point(event.position):
+			var menu := WindowMenu.new()
+			menu.id_pressed.connect(_command, CONNECT_DEFERRED)
+			menu.open_at(win, edge)
+			return true
 		if not _caption_at(event.position):
 			return false
 		if event.double_click:
 			win.set_frame_zoom(not win.maximized)
 			return true
-	if win.maximized and not _pending:
+	if win.maximized and panel_id not in ["color", "curve"]:
 		return false
 	_before = Rect2i(win.position, win.size)
 	_origin = win.position + Vector2i(event.position)
@@ -152,3 +163,50 @@ func _move(win: Window, delta: Vector2i) -> void:
 	if _direction.y < 0:
 		pos.y = _before.end.y - win.size.y
 	win.position = pos
+
+
+func _command(id: int) -> void:
+	var win := get_window()
+	match id:
+		WindowMenu.INTEGRATE: integrate_requested.emit()
+		WindowMenu.RESTORE: win.set_frame_zoom(false)
+		WindowMenu.MAXIMIZE: win.set_frame_zoom(true)
+		WindowMenu.MINIMIZE: win.mode = Window.MODE_MINIMIZED
+		WindowMenu.CLOSE: win.close_requested.emit()
+		WindowMenu.MOVE, WindowMenu.RESIZE:
+			_before = Rect2i(win.position, win.size)
+			_direction = Vector2i.ZERO
+			_offset = Vector2i.ZERO
+			_operation = id
+
+
+# メニューからは矢印またはマウスで操作し、Enter・クリックで確定、Escで戻す。
+func _operate(event: InputEvent) -> bool:
+	var win := get_window()
+	var step := Vector2i.ZERO
+	if event is InputEventKey and event.pressed:
+		match event.keycode:
+			KEY_ESCAPE:
+				win.size = _before.size
+				win.position = _before.position
+				_cancel()
+				return true
+			KEY_ENTER, KEY_KP_ENTER:
+				_cancel()
+				return true
+			KEY_LEFT: step = Vector2i.LEFT
+			KEY_RIGHT: step = Vector2i.RIGHT
+			KEY_UP: step = Vector2i.UP
+			KEY_DOWN: step = Vector2i.DOWN
+		step *= 1 if event.shift_pressed else 8
+	elif event is InputEventMouseMotion:
+		step = Vector2i(event.relative)
+	elif event is InputEventMouseButton and event.pressed:
+		_cancel()
+		return true
+	if step != Vector2i.ZERO:
+		if _operation == WindowMenu.RESIZE and _direction == Vector2i.ZERO:
+			_direction = step.sign()
+		_offset += step
+		_move(win, _offset)
+	return true

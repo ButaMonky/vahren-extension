@@ -68,11 +68,11 @@ func _toggle(win: Window, expand: bool) -> void:
 	if not win.borderless:
 		win.mode = Window.MODE_MAXIMIZED if expand else Window.MODE_WINDOWED
 		return
-	for pressed: bool in [true, false]:
+	for i in 4:
 		var click := InputEventMouseButton.new()
-		click.position = Vector2(16, 16)
+		click.position = Vector2(54, 16)
 		click.global_position = click.position
 		click.button_index = MOUSE_BUTTON_LEFT
-		click.pressed = pressed
-		click.double_click = pressed
+		click.pressed = i % 2 == 0
+		click.double_click = i == 2
 		win.push_input(click, true)

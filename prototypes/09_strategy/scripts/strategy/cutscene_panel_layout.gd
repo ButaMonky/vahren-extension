@@ -606,7 +606,7 @@ class PanelWindow extends Window:
 		if mode == MODE_WINDOWED:
 			normal_rect = Rect2i(position, size)
 			maximized = false
-		elif mode == MODE_MAXIMIZED:
+		elif not borderless and mode == MODE_MAXIMIZED:
 			maximized = true
 
 	# Windowsの枠なし窓は、OSの最大化後もMODE_WINDOWEDを返す。
@@ -720,6 +720,7 @@ func _detach(id: String) -> void:
 	_windows[id] = window
 	panel.reparent(host, false)
 	host.setup_frame(id)
+	host.integrate_requested.connect(_integrate.bind(id), CONNECT_DEFERRED)
 	panel.show()
 	_arrange()
 	_sync_windows()
