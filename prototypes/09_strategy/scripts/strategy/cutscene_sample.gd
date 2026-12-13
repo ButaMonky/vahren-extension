@@ -239,26 +239,34 @@ static func validate(shot: Variant, allow_damaged_particle_images := false) -> S
 	return _validate(shot, 0, count, allow_damaged_particle_images)
 
 
-# 同じ場面の描画順で、土台（分割した区切りを含む）の直後にクリップ帯が続くことを確かめる。
-static func clipping_problem(shot: Dictionary) -> String:
+# 同じ段に時間の異なる組を置ける。段内の挿入順を決めるときだけ時刻を無視する。
+static func clipping_problem(shot: Dictionary, strict_order := false) -> String:
 	var tracks: Array = shot.get("tracks", [])
 	if not tracks.any(func(track: Dictionary) -> bool: return track.has("clip_base")):
 		return ""
 	var ordered := {"tracks": tracks.duplicate()}
 	if Layers.layered(shot):
 		Layers.sort(ordered)
-	var base: Dictionary = {}
+	var bases := {}
+	var drawing: Array[Dictionary] = []
 	for track: Dictionary in ordered.tracks:
 		if not track.has("clip_base"):
 			if LEGACY_KIND_RANK.has(track.kind):
-				base = track
+				bases[track.id] = drawing.size()
+				if track.has("split_group"):
+					bases[track.split_group] = drawing.size()
+				drawing.append(track)
 			continue
 		var link: Variant = track.clip_base
-		if not link is String or link.is_empty() or link == track.id or base.is_empty() \
-				or (link != base.id and link != base.get("split_group", "")):
+		if not link is String or link.is_empty() or link == track.id or not bases.has(link):
 			return "クリッピング帯は同じ場面の土台のすぐ手前に並べてください。"
-		if not _supports_clip_stack(track) or not _supports_clip_stack(base):
+		var index: int = bases[link]
+		if not _supports_clip_stack(track) or not _supports_clip_stack(drawing[index]):
 			return "クリッピングには、マスク・輪郭・残像のない通常合成の画像帯を使ってください。"
+		for i in range(index + 1, drawing.size()):
+			var other := drawing[i]
+			if strict_order or (other.start < track.end and track.start < other.end):
+				return "クリッピング帯は同じ場面の土台のすぐ手前に並べてください。"
 	return ""
 
 
