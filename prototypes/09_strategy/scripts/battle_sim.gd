@@ -98,6 +98,10 @@ var _classic_ref_index := {}
 var _classic_skills := {}
 var _classic_fire_warned := false
 var _classic_summons := false           # 原作式の召喚を持つ型がある（#1583。呼んだユニットの強さを入れる）
+# 原作式の技の効果音（#1776）：部品の sound（音の設定の ID）→ 番号。番号は戦闘ごとに出てきた順。
+var _classic_sound_names: Array[String] = []
+var _classic_sound_numbers := {}
+var play_classic_sounds := false        # 表示側（main.gd）が真にすると、効果音の知らせを view_events に積む
 var _classic_growth_rules := {}
 var _classic_leader_levels: Array = []  # 出撃した部隊ごとの leader_level（呼び手のレベル、成長の無い戦闘）
 var native                            # BattleNative（C++）
@@ -125,6 +129,7 @@ var _hook_warned_areas := {}
 # 段階 H3（#1539 §1・§5）：技を使った・踏みとどまった・常にかかる状態。
 const EV_CAST := 7
 const EV_ENDURE := 8
+const EV_CLASSIC_SOUND := 10  # 原作式の技の部品が出た（a＝撃った人、value＝音の番号。#1776）
 const EV_SUMMON_DUE := 9      # 欄 summon の召喚の技の溜めが終わった（a＝使い手。出すのは GDScript。召喚 SA）
 var _hook_cast_on := false             # 技の型に「技を使った」を出させているか（必要になった時に付ける。途中保存に入れない）
 var _hook_native_cursor := 0           # 合図が読んだ C++ の出来事の件数（Lua の体力の変更で後から足された「踏みとどまった」を拾うため）
@@ -798,6 +803,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	target_warnings.clear()
 	_classic_ref_index.clear()
 	_classic_summons = false
+	_classic_sound_names.clear()
+	_classic_sound_numbers.clear()
 	_classic_skills = stage.get("_battle_transform_skills", {})
 	# 保存した戦略を読み直しても、記録の並び順で初期照合が変わらないようにする。
 	_battle_chapter_values.clear()
@@ -2373,10 +2380,14 @@ func _step_battle() -> void:
 	var has_hooks := running and _hooks_active()
 	# 欄 summon の召喚の技（段階 S2）：溜めが終わった知らせ（EV_SUMMON_DUE）を読んで出す。
 	var has_summons := running and _summon_due
-	if not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons:
+	var has_sounds := play_classic_sounds and not _classic_sound_names.is_empty()
+	if not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons \
+			and not has_sounds:
 		return
 	# get_events は読んでも消えない（次の刻みの始めに C++ が空にする）ので、表示側も同じ刻みに読める。
 	var ev: PackedFloat32Array = native.get_events()
+	if has_sounds:
+		_queue_classic_sounds(ev)
 	var script_raised: Array = []
 	if counts_growth:
 		growth.set_clock(tick, dt)
@@ -4369,6 +4380,29 @@ func _status_troop_types(squads: Array, unit_defs: Dictionary, type_index: Dicti
 	return out
 
 
+# 原作式の技の効果音（#1776）：音の ID を番号にする。書いていない・"@"・空なら −1。
+func _classic_sound_number(value: Variant) -> int:
+	if not value is String:
+		return -1
+	var name := String(value).strip_edges()
+	if name.is_empty() or name == "@":
+		return -1
+	if not _classic_sound_numbers.has(name):
+		_classic_sound_numbers[name] = _classic_sound_names.size()
+		_classic_sound_names.append(name)
+	return int(_classic_sound_numbers[name])
+
+
+# 部品が出た知らせ（EV_CLASSIC_SOUND）を、表示側への知らせ {"type": "sound", "name": 音の ID} にする。
+func _queue_classic_sounds(ev: PackedFloat32Array) -> void:
+	for row in range(0, ev.size(), 5):
+		if int(ev[row]) != EV_CLASSIC_SOUND:
+			continue
+		var number := int(ev[row + 4])
+		if number >= 0 and number < _classic_sound_names.size():
+			view_events.append({"type": "sound", "name": _classic_sound_names[number], "unit": int(ev[row + 1])})
+
+
 # 原作式の技（#1493 段階2）：部品を C++ に足し、つなぎ（next など）を番号で入れ、兵種に持たせる。
 # 解決できなかった技（resolve が空）は登録せず知らせる（兵種は普通の兵として動く）。
 func _register_classic_skill(type_number: int, label: String, classic: Dictionary) -> void:
@@ -4383,7 +4417,11 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 	for part: Dictionary in parts:
 		if String(part.get("func", "")) == "summon":
 			_classic_summons = true
-		numbers.append(native.add_classic_part(CombatSkill.Classic.native_part(part, _vt_attr_index, unit_index)))
+		var native_fields := CombatSkill.Classic.native_part(part, _vt_attr_index, unit_index)
+		var sound_number := _classic_sound_number(part.get("sound"))
+		if sound_number >= 0:
+			native_fields["sound"] = sound_number
+		numbers.append(native.add_classic_part(native_fields))
 	for link: Array in classic.get("next", []):
 		var targets := PackedInt32Array()
 		for to: int in link[2]:

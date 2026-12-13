@@ -245,6 +245,7 @@ func _setup_battle_view() -> void:
 	dialogue_choice_results.clear()
 	# 画面のある戦闘は戦闘のイベントを待つ（途中保存で待っていた要求は知らせ直す）。
 	sim.auto_finish_battle_events = false
+	sim.play_classic_sounds = true   # 原作式の技の効果音（#1776）
 	if not sim.battle_event_requested.is_connected(_on_battle_event_requested):
 		sim.battle_event_requested.connect(_on_battle_event_requested)
 	_battle_event_dispatched = -1
@@ -483,6 +484,8 @@ func _process(delta: float) -> void:
 						var broken_def: Dictionary = ob.def if previous_def.is_empty() else previous_def
 						Audio.se("collapse" if int(broken_def.get("hp", 0)) >= 500 else "break")
 					"burning": Audio.se("fire")
+			"sound":
+				Audio.se(String(ev["name"]))
 	sim.view_events.clear()
 	if _flash_in > 0.0:
 		_flash_in = maxf(0.0, _flash_in - delta)

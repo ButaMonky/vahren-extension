@@ -149,6 +149,7 @@ struct BattleCheckpoint {
 					v.wave_rotate);
 			io(v.ray_color, v.force_ray);   // ray（#1589）
 			io(v.afterhit);                 // 当たったときに出す部品（#1754）
+			io(v.sound);                    // 効果音の番号（#1776）
 		}
 	}
 	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }

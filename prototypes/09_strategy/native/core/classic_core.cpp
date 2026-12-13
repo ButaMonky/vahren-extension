@@ -171,6 +171,8 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		count_cast(cast_id);
 		made++;
 	}
+	// 効果音（#1776）：部品が出たら1回だけ鳴らす（連射でも1回。仮）。
+	if (made > 0 && part.sound >= 0) world.sound(part.sound, owner);
 	return made;
 }
 
