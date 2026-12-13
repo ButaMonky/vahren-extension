@@ -18,9 +18,12 @@ void fragment() {
 	vec3 source = clamp(front.rgb / max(front.a, 0.00001), vec3(0.0), vec3(1.0));
 	vec3 behind = clamp(back.rgb / max(back.a, 0.00001), vec3(0.0), vec3(1.0));
 	vec3 mixed = min(source + behind, vec3(1.0));
+	// 番号は Cuts.LAYER_BLENDS の並び（1 加算、2 減算、3 乗算、4 スクリーン）。
 	if (blend_mode == 2) {
-		mixed = source * behind;
+		mixed = max(behind - source, vec3(0.0));
 	} else if (blend_mode == 3) {
+		mixed = source * behind;
+	} else if (blend_mode == 4) {
 		mixed = source + behind - source * behind;
 	}
 	// 背後が透明な分だけ元の色を残し、既にある背後の色は描画側で重ねる。

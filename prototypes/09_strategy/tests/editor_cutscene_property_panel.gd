@@ -38,7 +38,7 @@ func _run() -> void:
 		await _finish()
 		return
 	_check(is_equal_approx(_number_at("x"), _position(FRONT).x)
-		and is_equal_approx(_number_at("opacity"), 0.75), "再生位置の横位置と透明度の値を表示する")
+		and is_equal_approx(_number_at("opacity"), 25.0), "再生位置の横位置と透明度の値を表示する")
 	_check(_state("x").contains("キーあり") and _state("y") == "今の時刻にキーを足す",
 		"キーがある項目と基本の値だけの項目を見分けられる")
 	_work.seek(KEY_TIME)
@@ -102,7 +102,8 @@ func _check_caption_speed() -> void:
 func _edit_base_values() -> void:
 	var changes := _history()
 	_field("y").set("value", 692.0)
-	_field("scale").set("value", 3.5)
+	# 拡大率の欄は AviUtl2 と同じ %（保存は倍）。
+	_field("scale").set("value", 350.0)
 	var actor: Dictionary = _shot.tracks[0]
 	_check(is_equal_approx(float(actor.properties.y), 692.0)
 		and is_equal_approx(float(actor.properties.scale), 3.5)

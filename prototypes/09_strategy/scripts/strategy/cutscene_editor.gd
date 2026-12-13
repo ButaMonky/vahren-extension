@@ -5445,8 +5445,9 @@ func _rebuild_fields() -> void:
 
 # 座標と変形の項目名を数値行と詳細欄で揃える。
 func _row_title(prop: String, track: Dictionary) -> String:
-	var names := {"x": "X", "y": "Y", "z": "Z", "rotation": "Z軸回転", "scale": "拡大率"}
-	return names.get(prop, _property_title(prop, track.kind, track))
+	if prop != "opacity" and Cuts.STANDARD_DRAW_FIELDS.has(prop):
+		return Cuts.STANDARD_DRAW_FIELDS[prop][0]
+	return _property_title(prop, track.kind, track)
 
 
 # 項目と数値を横に並べ、キーの状態は時計の印で示す。
@@ -5462,7 +5463,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 	rows.name = &"StoryPropertyRows"
 	rows.add_theme_constant_override("separation", 2)
 	_fields.add_child(rows)
-	var ordered: Array = ["x", "y", "scale", "rotation", "opacity"].filter(func(prop: String) -> bool:
+	var ordered: Array = Cuts.STANDARD_DRAW_ORDER.filter(func(prop: String) -> bool:
 		return schema.has(prop))
 	if track.kind == "text":
 		for prop: String in _inspector.TEXT_ROWS:
@@ -5474,10 +5475,10 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 	for prop: String in ordered:
 		if prop in dedicated:
 			continue
-		var group := "drawing" if prop in ["x", "y", "scale", "rotation", "opacity"] else "object"
+		var group := "drawing" if prop in Cuts.STANDARD_DRAW_ORDER else "object"
 		if not _inspector.groups.has(group):
 			_inspector.section(rows, "描画" if group == "drawing" else Cuts.KINDS[track.kind], group)
-		var title := _row_title(prop, track)
+		var title := Cuts.row_caption(track.kind, prop, _row_title(prop, track))
 		var row := HBoxContainer.new()
 		if track.kind == "text" and group == "object":
 			if _inspector.TEXT_ROWS.has(prop):
@@ -5504,14 +5505,15 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		if numeric:
 			var slider := PropertySlider.new()
 			slider.inspector_row = true
-			var limits := _property_row_range(track, prop, float(value))
-			var range_px := _property_slider_range(prop, limits, float(value))
+			var shown := Cuts.shown_value(track.kind, prop, float(value))
+			var limits := Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, float(value)))
+			var range_px := _property_slider_range(prop, limits, shown)
 			slider.min_value = range_px[0]
 			slider.max_value = range_px[1]
 			slider.allow_lesser = range_px[0] > limits[0]
 			slider.allow_greater = range_px[1] < limits[1]
 			slider.step = limits[2]
-			slider.value = value
+			slider.value = shown
 			slider.value_changed.connect(_edit_property_row.bind(String(track.id), prop))
 			# 子の横棒が入力を受けるため、横棒の最初の値より前に履歴を開く。
 			slider.bar.gui_input.connect(_pointer_edit_input.bind(slider))
@@ -5544,6 +5546,9 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		key.pressed.connect(_add_property_row_key.bind(prop))
 		key.visible = prop not in no_key
 		_property_rows[prop] = {"input": input, "key": key, "caption": label}
+		# 標準描画の最後（透明度の次）に合成モード。
+		if prop == "opacity" and Cuts.STANDARD_DRAW_KINDS.has(track.kind):
+			_layer_blend_setting(track, Cuts.PARTICLE_BLENDS if track.kind == Cuts.PARTICLE else Cuts.LAYER_BLENDS, rows)
 	_sync_property_rows()
 
 
@@ -5556,6 +5561,8 @@ func _property_row_range(track: Dictionary, prop: String, value: float) -> Array
 		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
 	elif prop == "opacity":
 		bounds = [0.0, 1.0, 0.01]
+	elif not Cuts.standard_limits(kind, prop).is_empty():
+		bounds = Cuts.standard_limits(kind, prop)
 	elif Cuts.MASK_CHANNELS.has(prop):
 		var spec: Vector2 = Cuts.MASK_CHANNELS[prop]
 		bounds = [spec.x, spec.y, 0.01]
@@ -5592,8 +5599,8 @@ func _property_slider_range(prop: String, limits: Array[float], value: float) ->
 	match prop:
 		"x": usual = Vector2(-960, 2880)
 		"y": usual = Vector2(-540, 1620)
-		"scale": usual = Vector2(0, 10)
-		"rotation": usual = Vector2(-180, 180)
+		"scale": usual = Vector2(0, 1000)
+		"rotation", "rotation_x", "rotation_y": usual = Vector2(-180, 180)
 	return [maxf(limits[0], minf(usual.x, value)), minf(limits[1], maxf(usual.y, value))]
 
 
@@ -5641,13 +5648,13 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 		# 入力途中に再生位置が動いても別のキーに書かない。
 		if field.held or field.editing:
 			continue
-		var v := float(point[1])
+		var v := Cuts.shown_value(track.kind, prop, float(point[1]))
 		if field.key_time == float(point[0]) and field.editable == within and absf(field.value - v) < 0.000001:
 			continue
 		if field.key_time != float(point[0]):
 			field.initial = v
 		field.key_time = float(point[0])
-		var limits := _property_row_range(track, prop, v)
+		var limits := Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, float(point[1])))
 		field.set_block_signals(true)
 		field.min_value = limits[0]
 		field.max_value = limits[1]
@@ -5670,6 +5677,7 @@ func _edit_interval(value: float, id: String, prop: String, field: PropertySlide
 	if keys.size() < 2 or index < 0 or not _time_in_track(track, time):
 		_sync_property_rows()
 		return
+	value = Cuts.stored_value(track.kind, prop, value)
 	if float(keys[index][1]) == value:
 		return
 	var before := _edit_view() if _group_view.is_empty() else _group_view
@@ -5704,8 +5712,10 @@ func _sync_property_rows() -> void:
 		entry.key.tooltip_text = "この時刻にキーあり・選択" if index >= 0 else (("キーあり・" if not keys.is_empty() else "") + "今の時刻にキーを足す" if within else "帯の内側でキーを追加できます。")
 		if entry.input is PropertySlider:
 			var slider: PropertySlider = entry.input
+			var stored := float(value)
+			value = Cuts.shown_value(track.kind, prop, stored)
 			if slider.value != float(value):
-				var limits := _property_row_range(track, prop, float(value))
+				var limits := Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, stored))
 				slider.set_block_signals(true)
 				if not slider.held:
 					var range_px := _property_slider_range(prop, limits, float(value))
@@ -5920,6 +5930,7 @@ func _edit_property_row(value: float, id: String, prop: String) -> void:
 	var sampled: float = _property_at(track, prop, schema[prop], _property_sample_time(track))
 	var limits := _property_row_range(track, prop, sampled)
 	var before := _edit_view() if _group_view.is_empty() else _group_view
+	value = Cuts.stored_value(track.kind, prop, value)
 	_write_playhead_number(track, prop, clampf(value, limits[0], limits[1]), at, keys, index)
 	_changed("項目の値を調整", before)
 	if prop == channel:
@@ -6185,7 +6196,6 @@ func _track_settings(track: Dictionary) -> void:
 				_particle_space_settings(track)
 			if track.get("space", "camera") == "camera":
 				_bone_emitter_settings(track)
-		_layer_blend_setting(track, Cuts.PARTICLE_BLENDS)
 		_particle_settings(track.emitter, track.has("followup"))
 	elif track.kind == Cuts.CAMERA_SHAKE:
 		_camera_shake_settings(track)
@@ -6193,7 +6203,6 @@ func _track_settings(track: Dictionary) -> void:
 		_composition_settings(track)
 	if (track.kind == "portrait" or track.kind == Cuts.COMPOSITION) and not _clip_participant(track):
 		_trail_settings(track)
-		_layer_blend_setting(track, Cuts.LAYER_BLENDS)
 		_mask_settings(track)
 	if track.kind == "text":
 		var hint := _label("位置は舞台の左上が起点です。行幅0は手動改行のみ、文字送り0は全文表示です。")
@@ -6975,8 +6984,27 @@ func _set_trail_option(value: float, track: Dictionary, prop: String, multiplier
 
 
 # 合成できる種類に合わせて、同じ設定欄に選択肢を並べる。
-func _layer_blend_setting(track: Dictionary, modes: Dictionary) -> void:
-	var blend := _pick("合成方法", modes, track.get("blend", "normal"), _set_layer_blend.bind(track))
+# AviUtl2 と同じく、標準描画の最後の行に置く。
+func _layer_blend_setting(track: Dictionary, modes: Dictionary, rows: Control) -> void:
+	var row := HBoxContainer.new()
+	row.name = &"StoryPropertyRow_blend"
+	row.add_theme_constant_override("separation", 6)
+	row.add_child(Control.new())
+	var caption := preload("cutscene_number_caption.gd").new()
+	caption.text = "合成モード"
+	caption.key.visible = false
+	row.add_child(caption)
+	var blend := OptionButton.new()
+	var ids := modes.keys()
+	for id: String in ids:
+		blend.add_item(modes[id])
+	blend.select(ids.find(track.get("blend", "normal")))
+	blend.item_selected.connect(func(i: int): _set_layer_blend(ids[i], track))
+	blend.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(blend)
+	row.add_child(Control.new())
+	rows.add_child(row)
+	_inspector.register_item("drawing", row)
 	blend.name = "StoryLayerBlend"
 	blend.tooltip_text = "下に描いた絵と色を重ねる方法です。透明部分には元の色が出ます。"
 

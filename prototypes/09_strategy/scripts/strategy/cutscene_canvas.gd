@@ -100,6 +100,16 @@ var _inside_composition := false
 var _draw_depth := {}
 var _ordered_painters := {}
 var _ordered_frames := {}
+# 背景・テキスト・窓の合成モード。帯ごとの描き手に付ける材質を、合成モードごとに1つ作って使い回す。
+var _painter_blends := {}
+const PAINTER_BLEND_KINDS := ["background", "text", "message_window"]
+# 乗算：透明な部分は白として掛け、背後の色を変えない。
+const MULTIPLY_CODE := "shader_type canvas_item;\nrender_mode unshaded, blend_mul;\n" \
+	+ "void fragment() { COLOR = mix(vec4(1.0), vec4(COLOR.rgb, 1.0), COLOR.a); }\n"
+# スクリーン：背後の色を読み、1−(1−前)(1−後) を透明さの分だけ重ねる。
+const SCREEN_CODE := "shader_type canvas_item;\nrender_mode unshaded;\n" \
+	+ "uniform sampler2D behind : hint_screen_texture, filter_nearest, repeat_disable;\n" \
+	+ "void fragment() { vec3 d = texture(behind, SCREEN_UV).rgb; COLOR = vec4(COLOR.rgb + d - COLOR.rgb * d, COLOR.a); }\n"
 # 上のオブジェクトでクリッピング：土台のIDごとに {base, clips}。clips は描く順。
 var _upper_runs := {}
 var _upper_base_of := {}
@@ -524,7 +534,8 @@ func _layer_depths(pose: Dictionary) -> Dictionary:
 		return {}
 	var order: Array = pose.get("order", [])
 	# クリッピングする組は1つの描画単位にまとめるため、帯ごとに重なり順を持たせる。
-	if not pose.gpu_particles.is_empty() or not _upper_runs.is_empty():
+	# 背景・テキスト・窓に合成モードがあるときも、帯ごとの描き手に分けて材質を付ける。
+	if not pose.gpu_particles.is_empty() or not _upper_runs.is_empty() or _uses_painter_blend(pose):
 		var depths := {}
 		for index in order.size():
 			depths[order[index].id] = index + 1
@@ -582,9 +593,39 @@ func _sync_layer_order() -> void:
 			add_child(painter)
 			_ordered_painters[id] = painter
 		_ordered_painters[id].z_index = _depth_for(id)
+		_ordered_painters[id].material = _painter_blend(frames[id].frame)
 		if _smooth_subtitles:
 			_ordered_painters[id].texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if frames[id].kind == "text" else CanvasItem.TEXTURE_FILTER_PARENT_NODE
 	_sync_upper_holders()
+
+
+static func _uses_painter_blend(pose: Dictionary) -> bool:
+	for key: String in ["backgrounds", "texts", "message_windows"]:
+		for frame: Dictionary in pose.get(key, []):
+			if frame.get("track", {}).get("blend", "normal") != "normal":
+				return true
+	return false
+
+
+# 加算・減算は Godot の材質、乗算とスクリーンは小さなシェーダーで描く。通常は材質なし。
+func _painter_blend(frame: Dictionary) -> Material:
+	var mode: String = frame.get("track", {}).get("blend", "normal")
+	if mode == "normal" or not Cuts.LAYER_BLENDS.has(mode):
+		return null
+	if not _painter_blends.has(mode):
+		var material: Material
+		if mode in ["add", "subtract"]:
+			var fixed := CanvasItemMaterial.new()
+			fixed.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD if mode == "add" else CanvasItemMaterial.BLEND_MODE_SUB
+			material = fixed
+		else:
+			var shader := Shader.new()
+			shader.code = MULTIPLY_CODE if mode == "multiply" else SCREEN_CODE
+			var shaded := ShaderMaterial.new()
+			shaded.shader = shader
+			material = shaded
+		_painter_blends[mode] = material
+	return _painter_blends[mode]
 
 
 # 再生位置だけが動いたときは、粒ごとのデータを作り直さない。
@@ -1909,9 +1950,9 @@ func _draw_background(frame: Dictionary, view: Transform2D, camera_pose: Transfo
 	if image == null:
 		return
 	var p: Dictionary = frame.pose
-	var placed := view * _background_camera(frame, camera_pose)
+	var placed := view * _background_camera(frame, camera_pose) * Cuts.draw_transform(p)
 	var area := Rect2(Vector2(p.x, p.y), FRAME * maxf(0, p.scale))
-	# グループ制御で回したときだけ、絵の中心で回す。
+	# Z軸回転は絵の中心で回す（残りの標準描画は上の行列）。
 	var turn := float(p.get("rotation", 0.0))
 	if turn != 0.0:
 		var center := area.get_center()
@@ -2693,7 +2734,8 @@ func _variant_options(source: String, field: String, default_label: String) -> D
 # 枠は画面に固定する。立ち絵とカメラの動きは枠の中の絵にだけかける。
 # 描画と切り出しで、立ち絵に同じ回転・倍率・位置を使う。
 func _portrait_pose_transform(pose: Dictionary, camera: Transform2D) -> Transform2D:
-	return camera * Transform2D(deg_to_rad(pose.rotation), Vector2.ONE * pose.scale, 0, Vector2(pose.x, pose.y))
+	return camera * Cuts.draw_transform(pose) \
+		* Transform2D(deg_to_rad(pose.rotation), Vector2.ONE * pose.scale, 0, Vector2(pose.x, pose.y))
 
 
 func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
