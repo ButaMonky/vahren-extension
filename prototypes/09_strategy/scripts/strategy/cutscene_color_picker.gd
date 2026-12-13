@@ -1,4 +1,4 @@
-# AviUtl2の色設定。色相は右を赤として反時計回り。無彩色でも選んだ色相を覚える。
+# AviUtl2の色設定。上端の基準角度から時計回りに色相が増える。無彩色でも選んだ色相を覚える。
 extends Control
 
 signal color_changed(value: Color)
@@ -25,6 +25,10 @@ var color: Color:
 		hue = color.h
 		saturation = color.s
 		_sync()
+var circle_angle := 60:
+	set(value):
+		circle_angle = posmod(value, 360)
+		queue_redraw()
 var hue := 0.0
 var saturation := 0.0
 var center := Vector2.ZERO
@@ -182,13 +186,18 @@ func _gui_input(event: InputEvent) -> void:
 	var point: Vector2 = event.position
 	var light := color.v
 	if _drag == "h":
-		hue = fposmod(-(point - center).angle() / TAU, 1.0)
+		hue = fposmod(((point - center).angle() + PI / 2) / TAU + circle_angle / 360.0, 1.0)
 	else:
 		var uv := (point - square.position) / square.size
 		saturation = clampf(uv.x, 0, 1)
 		light = clampf(1 - uv.y, 0, 1)
 	_apply(Color.from_hsv(hue, saturation, light, color.a), true)
 	accept_event()
+
+
+# 同じ座標変換で環と選択マーカーを描く。
+func _circle_angle(h: float) -> float:
+	return (h - circle_angle / 360.0) * TAU - PI / 2
 
 
 func _draw() -> void:
@@ -200,15 +209,15 @@ func _draw() -> void:
 	draw_rect(Rect2(10, 12, 50, 50), Color(color, 1))
 	draw_rect(Rect2(10, 12, 50, 50), Color("909090"), false)
 	for i in 180:
-		var angle := -TAU * i / 180
-		draw_arc(center, radius - 4, angle, angle - TAU / 180 - 0.012, 3, Color.from_hsv(i / 180.0, 1, 1), 8)
+		var angle := _circle_angle(i / 180.0)
+		draw_arc(center, radius - 4, angle, angle + TAU / 180 + 0.012, 3, Color.from_hsv(i / 180.0, 1, 1), 8)
 	var a := square.position
 	var b := square.end
 	var points := PackedVector2Array([a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)])
 	var tint := Color.from_hsv(hue, 1, 1)
 	draw_polygon(points, PackedColorArray([Color.WHITE, tint, tint, Color.WHITE]))
 	draw_polygon(points, PackedColorArray([Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color.BLACK, Color.BLACK]))
-	for pos: Vector2 in [center + Vector2.from_angle(-hue * TAU) * (radius - 4), a + square.size * Vector2(saturation, 1 - color.v)]:
+	for pos: Vector2 in [center + Vector2.from_angle(_circle_angle(hue)) * (radius - 4), a + square.size * Vector2(saturation, 1 - color.v)]:
 		draw_circle(pos, 4, Color.BLACK, false, 2, true)
 		draw_circle(pos, 3, Color.WHITE, false, 1, true)
 	var step_px := palette.size / 8
