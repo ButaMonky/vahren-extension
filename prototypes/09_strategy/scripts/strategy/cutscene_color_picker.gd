@@ -31,6 +31,7 @@ var center := Vector2.ZERO
 var radius := 0.0
 var square := Rect2()
 var palette := Rect2()
+var palettes: MenuButton
 var _drag := ""
 var edit_part := "rgb"
 
@@ -148,10 +149,15 @@ func _apply(next: Color, keep_hsv := false, part := "rgb", force_emit := false) 
 
 
 func _cell(column: int, row: int) -> Color:
-	var level := (8 - column) / 8.0
-	if row == 7:
-		return Color.BLACK
-	return Color.from_hsv((row - 1) / 6.0 if row else 0.0, 1.0 if row else 0.0, level)
+	return Color(palettes.books[palettes.active].cells[row * 8 + column][0])
+
+
+func _get_tooltip(at_position: Vector2) -> String:
+	if not palette.has_point(at_position):
+		return ""
+	var cell := Vector2i((at_position - palette.position) * 8 / palette.size)
+	var item: Array = palettes.books[palettes.active].cells[cell.y * 8 + cell.x]
+	return "%s  #%s　右クリックで設定" % [item[1], item[0]]
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -211,5 +217,5 @@ func _draw() -> void:
 		var row := floori(i / 8.0)
 		var rect := Rect2(palette.position + Vector2(col, row) * step_px, step_px)
 		draw_rect(rect, _cell(col, row))
-		if col == 0:
+		if palettes.books[palettes.active].cells[i][1] != "":
 			draw_rect(rect.grow(-1), Color.WHITE, false, 1)

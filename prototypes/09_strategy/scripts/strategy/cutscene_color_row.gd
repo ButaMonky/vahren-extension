@@ -1,6 +1,7 @@
 # 色コード、見本、RGBをオブジェクト設定の1行に収める。
 extends Button
 
+var presets := MenuButton.new()
 var code_button := Button.new()
 var field: LineEdit
 var dropper := preload("cutscene_eyedropper.gd").Icon.new()
@@ -22,6 +23,13 @@ func _init() -> void:
 	add_child(code_button)
 	for event in [code_button.mouse_entered, code_button.mouse_exited, code_button.focus_entered, code_button.focus_exited]:
 		event.connect(queue_redraw)
+	presets.name = &"StoryColorPresets"
+	presets.tooltip_text = "プリセット色を選択"
+	presets.flat = true
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+		presets.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	presets.draw.connect(_draw_arrow)
+	add_child(presets)
 	add_child(dropper)
 	dropper.size = Vector2(22, 22)
 	resized.connect(_place_icon)
@@ -44,9 +52,11 @@ func show_value(value: String) -> void:
 
 func _place_icon() -> void:
 	dropper.position = Vector2(minf(90, floorf(size.x / 2) - 23), 0)
-	code_button.size = Vector2(dropper.position.x, 22)
+	presets.size = Vector2(14, 22)
+	presets.position = Vector2(dropper.position.x - 14, 0)
+	code_button.size = Vector2(presets.position.x, 22)
 	if field:
-		field.size = code_button.size
+		field.size = Vector2(dropper.position.x, 22)
 
 
 # 再構築後の色行にだけ入力欄を作る。閉じるときのフォーカス通知で二重に確定しない。
@@ -68,7 +78,7 @@ func edit_code(commit: Callable) -> void:
 	field.add_theme_stylebox_override("normal", face)
 	field.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	add_child(field)
-	field.size = code_button.size
+	field.size = Vector2(dropper.position.x, 22)
 	field.gui_input.connect(_code_key)
 	field.text_submitted.connect(func(_text: String): field.release_focus())
 	field.focus_exited.connect(_finish_code.bind(commit))
@@ -95,6 +105,12 @@ func _finish_code(commit: Callable) -> void:
 		commit.call(next)
 
 
+func _draw_arrow() -> void:
+	if presets.is_hovered() or presets.has_focus():
+		presets.draw_rect(Rect2(0, 1, 13, 20), Color("808080"))
+	presets.draw_colored_polygon([Vector2(2, 9), Vector2(11, 9), Vector2(6.5, 14)], Color.WHITE)
+
+
 func _draw() -> void:
 	var font := get_theme_font("font")
 	var gap := 6.0
@@ -102,7 +118,7 @@ func _draw() -> void:
 	var box := Rect2(0, 0, width, 22)
 	draw_rect(box, Color("747474") if code_button.is_hovered() else Color("606060"))
 	draw_rect(box.grow(-0.5), Color.WHITE if code_button.has_focus() else Color("909090"), false, 1)
-	draw_string(font, Vector2(0, 16), code, HORIZONTAL_ALIGNMENT_CENTER, width, 12)
+	draw_string(font, Vector2(0, 16), code, HORIZONTAL_ALIGNMENT_CENTER, width - 14, 12)
 	var chip := Rect2(width + 22 + gap, 0, 22, 22)
 	draw_rect(chip, Color("909090"))
 	if sample.a < 1.0:
