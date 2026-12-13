@@ -23,7 +23,7 @@ func _run() -> void:
 	board._panel_layout._set_open("curve", true)
 	var button := panel.curve_presets
 	var menu := button.get_popup()
-	button.file = "user://test_time_%d.cfg" % Time.get_ticks_usec()
+	button.use_folder("user://test_time_%d" % Time.get_ticks_usec())
 	board.select_track(0)
 	board.channel = "y"
 	board.selected_key = 1
@@ -94,7 +94,7 @@ func _run() -> void:
 			popup.hide()
 			_check(rows.get_child(0).get_child(1) == item, "上へ移動")
 		dialog.hide()
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(button.file + ".menu"))
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(button.menu_file))
 	board.free()
 	print("時間制御メニュー 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))

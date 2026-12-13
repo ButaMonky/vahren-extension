@@ -270,3 +270,35 @@ static func _linked_channels(track: Dictionary, except: String) -> Array:
 
 static func _num(value: Variant) -> bool:
 	return (value is float or value is int) and is_finite(float(value))
+
+
+# 中間点の位置（T4「中間点の位置を表示」）。中間点ごとに Vector2(時間の割合, 値の割合) を返す。
+# リンク中：中間点の時刻で曲線を読んだ値（制御点そのものの場所）。
+# リンクなし：中間点を値の上に等間隔に置き（再生の計算と同じ考え方）、曲線がその値に届く時刻を探す。
+#   曲線が届かない値のときは時間を負にする（値の目盛りだけ描く）。
+# 【未確認】AviUtl2 が中間点の位置として何を描くか（ここでは「物がその中間点を通る所」にした）。
+static func midpoint_positions(points: Array, ratios: Array, link: bool) -> Array:
+	var result := []
+	for i in ratios.size():
+		if link:
+			var at := float(ratios[i])
+			result.append(Vector2(at, progress(points, at)))
+		else:
+			var value := float(i + 1) / float(ratios.size() + 1)
+			result.append(Vector2(time_of(points, value), value))
+	return result
+
+
+# 曲線が初めて値 value を通る時間の割合。通らなければ -1。
+static func time_of(points: Array, value: float, samples := 512) -> float:
+	var before := progress(points, 0.0)
+	if absf(before - value) < 0.000001:
+		return 0.0
+	for i in range(1, samples + 1):
+		var at := float(i) / samples
+		var now := progress(points, at)
+		if (before - value) * (now - value) <= 0.0:
+			var part := 0.0 if absf(now - before) < 0.000001 else (value - before) / (now - before)
+			return (float(i - 1) + part) / samples
+		before = now
+	return -1.0

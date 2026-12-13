@@ -615,9 +615,19 @@ func open_context(point := Vector2.INF) -> void:
 			options.set_item_checked(1, picker.hex_visible)
 			options.id_pressed.connect(_color_option, CONNECT_DEFERRED)
 		"curve":
-			for label in ["制御点を追加", "制御点を削除", "コピー", "貼り付け", "中間点の位置を表示", "中間点の時間を表示"]:
+			for label in ["制御点を追加", "制御点を削除", "コピー", "貼り付け"]:
 				menu.add_item(label)
 				menu.set_item_disabled(menu.item_count - 1, true)
+			# T4：中間点の位置・時間の表示の切り替え（既定は両方 有効）。
+			menu.add_check_item("中間点の位置を表示")
+			menu.set_item_checked(4, graph.show_section_position)
+			menu.add_check_item("中間点の時間を表示")
+			menu.set_item_checked(5, graph.show_section_time)
+			menu.index_pressed.connect(func(i: int):
+				if i == 4:
+					graph.set_section_display(not graph.show_section_position, graph.show_section_time)
+				elif i == 5:
+					graph.set_section_display(graph.show_section_position, not graph.show_section_time))
 			if curve_channel.is_empty():
 				_curve_clipboard_menu(menu)
 			menu.add_submenu_node_item("拡大表示", graph.zoom_menu())
@@ -743,7 +753,8 @@ func _curve_model() -> Dictionary:
 		ratios.append(entry[0])
 	var head: float = (float(board.time) - board.Cuts.key_origin(track)) / TimeCurve.span(track)
 	return {"points": TimeCurve.resolve(track, key), "link": TimeCurve.linked(track, key), "ratios": ratios,
-		"playhead": head if head >= 0.0 and head <= 1.0 else -1.0, "locked": track.get("locked", false)}
+		"playhead": head if head >= 0.0 and head <= 1.0 else -1.0, "locked": track.get("locked", false),
+		"length": TimeCurve.span(track), "fps": float(board._timeline.FPS)}
 
 
 # 書き込む項目。X・Y・Z をまとめて動かしているときは、時間制御を使う軸すべてに同じ曲線を入れる。
@@ -776,11 +787,26 @@ func _move_linked_midpoints(track: Dictionary, points: Array) -> void:
 	var offsets: Array = track.get("midpoints", [])
 	var ratios := TimeCurve.midpoint_ratios(track)
 	var length := TimeCurve.span(track)
+	# Shift でまとめて動かすときは複数の中間点が一度に動くので、先に全部の行き先を決めてから確かめる。
+	var planned := offsets.duplicate()
+	for i in ratios.size():
+		if i + 1 >= points.size() - 1:
+			break
+		planned[ratios[i][1]] = _frame_offset(track, float(points[i + 1][0]) * length)
+	var ordered := true
+	for i in planned.size():
+		if (i > 0 and planned[i] <= planned[i - 1] + 0.000001) or not BandPoints.inside(track, board.Cuts.key_origin(track) + planned[i]):
+			ordered = false
+			break
+	if ordered:
+		for i in planned.size():
+			offsets[i] = planned[i]
+		return
 	for i in ratios.size():
 		if i + 1 >= points.size() - 1:
 			break
 		var index: int = ratios[i][1]
-		var offset := _frame_offset(track, float(points[i + 1][0]) * length)
+		var offset: float = planned[index]
 		var low: float = offsets[index - 1] if index > 0 else -INF
 		var high: float = offsets[index + 1] if index + 1 < offsets.size() else INF
 		if offset > low + 0.000001 and offset < high - 0.000001 and BandPoints.inside(track, board.Cuts.key_origin(track) + offset):

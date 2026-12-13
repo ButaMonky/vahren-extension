@@ -23,7 +23,7 @@ func _run() -> void:
 	board._panel_layout._set_open("curve", true)
 	var button := panel.curve_presets
 	var menu := button.get_popup()
-	button.file = "user://test_time_%d.cfg" % Time.get_ticks_usec()
+	button.use_folder("user://test_time_%d" % Time.get_ticks_usec())
 	board.select_track(0)
 	board.channel = "y"
 	board.selected_key = 1
@@ -77,7 +77,9 @@ func _run() -> void:
 	_check(button.disabled and not menu.visible, "対象解除で閉じる")
 	menu.index_pressed.emit(1)
 	_check(board.shot == before, "古い選択を適用しない")
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(button.file))
+	for entry in DirAccess.get_files_at(ProjectSettings.globalize_path(button.folder)):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(button.folder.path_join(entry)))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(button.folder))
 	board.free()
 	print("時間制御プリセット 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
