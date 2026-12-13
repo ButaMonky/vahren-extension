@@ -88,6 +88,8 @@ var _tile_model: Dictionary = {}
 var sim
 var view
 var camera := Camera2D.new()
+# 地図の遠景（#1793）。地形の奥に画面固定で描く。遠景の無い地図では何も出さない。
+var backdrop := preload("res://scripts/map_backdrop_layer.gd").new()
 var hud := Label.new()
 var end_label := Label.new()     # 戦略から来た戦闘が終わったときの案内
 var minimap := Minimap.new()
@@ -159,6 +161,7 @@ func _ready() -> void:
 	view = BattleView.new()
 	view.windowed_terrain = true
 	view.restrict_object_atlas = true
+	add_child(backdrop)
 	add_child(view)
 	add_child(camera)
 	add_child(gimmick_view)
@@ -260,6 +263,7 @@ func _setup_battle_view() -> void:
 	view.effect_defs = data["effects"]
 	_sync_tiles_for(m)
 	view.setup(sim, tileset)
+	backdrop.sync(m, true)
 	view.selected = {}
 	minimap.setup(view, camera, m.terrain_defs)
 	view.minimap = minimap
@@ -571,6 +575,7 @@ func _rebuild_after_switch() -> void:
 	var at: Vector2 = view.screen_to_map(camera.position)
 	_sync_tiles_for(sim.map)
 	view.setup(sim, tileset)
+	backdrop.sync(sim.map, true)
 	view.selected = {}
 	minimap.setup(view, camera, sim.map.terrain_defs)
 	view.minimap = minimap

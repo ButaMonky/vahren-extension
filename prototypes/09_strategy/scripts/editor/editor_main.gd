@@ -75,6 +75,8 @@ var view_mode := "iso"
 var height_display_mode := "gray"
 var terrain_blend_enabled := true
 var top_view := TopView.new()
+# 地図の遠景（#1793）。斜め表示の一画面のときだけ、地形の奥に画面固定で出す。
+var backdrop := preload("res://scripts/map_backdrop_layer.gd").new()
 var _deferred_height_rect := Rect2i()
 var more_paint:=preload("more_paint.gd").new()
 var autosave:=preload("autosave.gd").new()
@@ -502,6 +504,7 @@ func _ready() -> void:
 	tileset = TilesetRes.new()
 	tileset.setup(data["tileset"])
 	view = BattleView.new()
+	add_child(backdrop)
 	add_child(view)
 	tree_exiting.connect(tool_cursor.apply.bind("arrow"))
 	top_view.name = "TopView"
@@ -620,6 +623,7 @@ func _read_tab(path: String, backup: bool) -> int:
 	sprite_assets.attach_origin(model, path)
 	DataLoader.ObjectLoops.attach_origin(model, path)
 	DataLoader.TerrainAssets.attach_origin(model, path)
+	DataLoader.MapBackdrop.attach_origin(model, path)
 	var missing_terrain := DataLoader.TerrainAssets.issues(model, path)
 	for issue: Dictionary in missing_terrain:
 		if issue.unsafe:
@@ -654,6 +658,8 @@ func _read_tab(path: String, backup: bool) -> int:
 		_message(map.object_loop_issues[0].message)
 	elif not missing_terrain.is_empty():
 		_message(missing_terrain[0].message)
+	elif not DataLoader.MapBackdrop.issue(model, path).is_empty():
+		_message(DataLoader.MapBackdrop.issue(model, path))
 	return i
 
 
@@ -1162,6 +1168,7 @@ func _export_map(path: String) -> bool:
 		problem = terrain.problem
 		plan.sheets.merge(terrain.sheets)
 	if problem.is_empty():
+		plan.sheets.merge(DataLoader.MapBackdrop.plan_map(model).sheets)
 		problem = sprite_assets.write_sheets(plan.sheets, path)
 	if not problem.is_empty():
 		_message("書き出せませんでした：%s　%s" % [path, problem])
@@ -1247,7 +1254,7 @@ func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}
 		if not trial_work.is_empty():
 			snapshot[DataLoader.TEST_BATTLE_WORK_KEY] = DataLoader.test_battle_work(trial_work)
 	if motion_preview.is_empty() and test_setup.is_empty() and not DataLoader.ObjectLoops.has_references(snapshot) \
-			and not snapshot.has(DataLoader.TerrainAssets.FIELD):
+			and not snapshot.has(DataLoader.TerrainAssets.FIELD) and not snapshot.has(DataLoader.MapBackdrop.SOURCE):
 		file.store_string(BattleMap.dict_to_text(snapshot))
 	else:
 		if not motion_preview.is_empty(): snapshot["_motion_preview"] = motion_preview
@@ -2516,7 +2523,14 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 
 
 # ---------- 毎フレーム ----------
+# 遠景は斜め表示の一画面だけ。真上・二画面・素材作りの画面・地図を閉じた後は出さない。
+func sync_backdrop() -> void:
+	var shown := map != null and view_mode == "iso" and not split_view.enabled and not EditorModes.is_maker(mode)
+	backdrop.sync(map, shown)
+
+
 func _process(delta: float) -> void:
+	sync_backdrop()
 	if EditorModes.is_maker(mode): return
 	precision.sync_document()
 	tool_cursor.poll(self)

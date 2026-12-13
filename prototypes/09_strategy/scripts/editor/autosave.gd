@@ -154,6 +154,7 @@ func _write(batch: Array,path: String,keep: int) -> bool:
 		var sprites := GimmickSprites.plan_map(model, "", false, true)
 		var terrain := TerrainAssets.plan_map(model, "", false, true)
 		sprites.sheets.merge(terrain.sheets)
+		sprites.sheets.merge(preload("res://scripts/map_backdrop.gd").plan_map(model).sheets)
 		if not String(sprites.problem).is_empty() or not String(terrain.problem).is_empty() \
 				or not GimmickSprites.write_sheets(sprites.sheets, dest).is_empty():
 			return false
