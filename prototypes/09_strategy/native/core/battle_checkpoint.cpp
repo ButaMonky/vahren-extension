@@ -238,7 +238,7 @@ struct BattleCheckpoint {
 		// 版35：原作式の技の slide（#1690）。
 		if (io.version >= 35) io(v.classic_slide);
 		// 版35：原作式の召喚（#1583）。
-		if (io.version >= 35) io(v.classic_summon_level, v.classic_summons);
+		if (io.version >= 35) io(v.classic_summon_level, v.classic_summons, v.classic_specials);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }

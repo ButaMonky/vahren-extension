@@ -136,14 +136,14 @@ const FIELDS := [
 	["flash", "光る", "num", 4, ""],
 	["flash_image", "光の絵", "text", 4, ""],
 	["shake", "画面を揺らす", "mixed", 4, ""],
-	# 段階6 で戦闘で効くようになった欄（召喚 #1583・倒したとき #1587）
+	# 段階6 で戦闘で効くようになった欄（召喚 #1583・倒したとき #1587・必殺技 #1586）
 	["summon_level", "召喚の強さ（%）", "num", 4, "呼んだユニットのレベル＝使い手のレベル × これ %（0 は 100%）。数は rush、上限は兵種の summon_max（既定 12）"],
 	["afterdeath", "倒したときの部品", "refs", 4, "この部品で相手を倒したとき、撃ち手から倒した所へ向けて出す部品（1発だけ。飛び道具として動く）"],
 	["afterdeath_kind", "倒したときの部品の相手", "num", 4, "0＝普通のユニットだけ、1＝召喚物でも出す、2＝物でも出す、3＝両方"],
+	["special", "必殺技", "mixed", 4, "on＝1回の戦闘で1回、数＝その回数（100 以上は何回でも）。召喚でなければ体力が半分を切ってから使う（仮）。召喚では数の上限を見ない"],
 	# 段階6 大きな機能（保存だけ。動きは後の段階）
 	["type", "変化の種類", "mixed", 6, ""],
 	["value", "変化の量", "mixed", 6, ""],
-	["special", "特殊", "mixed", 6, ""],
 	["add_all", "全員に付ける", "mixed", 6, ""],
 	["wave", "波の動き", "text", 6, ""],
 	["ray", "光線の色", "text", 6, ""],
@@ -377,6 +377,11 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	var out := {"func": FUNCS.find(String(part.get("func", "missile"))) + 1}
 	if String(part.get("func", "")) == "summon":
 		_native_summon(part, unit_index, out)
+	# 段階6（#1586）：special（必殺技）。on＝1回、数＝その回数（100 以上は何回でも）、off や読めない値＝0。
+	var special: Variant = part.get("special", 0)
+	var times := int(special) if (special is int or special is float) and is_finite(float(special)) else (1 if _on(special) else 0)
+	if times > 0:
+		out["special"] = mini(times, 100000)
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
@@ -414,8 +419,6 @@ static func _native_summon(part: Dictionary, unit_index: Dictionary, out: Dictio
 			list.append(int(unit_index[name]))
 	if not list.is_empty():
 		out["summon_list"] = list
-	var special: Variant = part.get("special", 0)
-	out["special"] = int(special) if special is int or special is float else (1 if _on(special) else 0)
 
 
 # 原作の yorozu（"名前*数, 名前*数" の文字列か、名前 → 数の辞書）を辞書にする。数でない項目は捨てる。
@@ -505,7 +508,7 @@ static func reach_tiles(skill: Dictionary) -> float:
 # ---------- エディターの欄のまとまりと「Lua で書くと」（#1497 段階7） ----------
 # FIELDS を上から読み、この欄から次のまとまりが始まる。[始まりの欄, まとまりの名前]
 const GROUP_STARTS := [["func", "基本"], ["hard", "当たり方"], ["next", "つなぎ"], ["rush", "弾の出し方"],
-	["allfunc", "回復"], ["movetype", "動きの型"], ["resize_interval", "見た目"], ["summon_level", "召喚・倒したとき"],
+	["allfunc", "回復"], ["movetype", "動きの型"], ["resize_interval", "見た目"], ["summon_level", "召喚・倒したとき・必殺技"],
 	["type", "大きな機能"]]
 # 戦闘で効くようになった段階（これより後の段階の欄は保存だけ）。
 const WORKING_STAGE := 4

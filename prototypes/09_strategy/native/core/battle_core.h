@@ -589,6 +589,7 @@ struct Unit {
 	// classic_summons はこの人が戦闘中に呼んだ数（倒れても減らない。原作の summon_max と比べる）。
 	float classic_summon_level = -1;
 	int classic_summons = 0;
+	int classic_specials = 0;          // 必殺技（special、#1586）を使った回数
 	AreaBurstState area_burst;
 	int summon_source = -1, summon_alive = 0;
 	int summon_start = -1, summon_due = -1;

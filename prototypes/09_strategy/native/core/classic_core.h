@@ -94,7 +94,8 @@ struct ClassicPart {
 	int summon_type = -1;          // 呼ぶ兵種の型の番号（原作の add。−1＝summon_list から選ぶ）
 	std::vector<int> summon_list;  // 呼ぶ兵種の候補（原作の add2。next_order なら順に、でなければ乱数で1体ごとに選ぶ）
 	float summon_level = 0;        // 呼んだユニットのレベル＝使い手のレベル × これ %（0＝100%、仮）
-	int special = 0;               // 0 以外なら召喚の数の上限（summon_max）を見ない
+	// special（必殺技、#1586）：1〜99＝1回の戦闘で使える回数、100 以上＝何回でも。0 以外なら召喚の数の上限（summon_max）を見ない。
+	int special = 0;
 	// 部品を指す一覧（0〜5 は next、6 は collision、7 は afterdeath）。
 	std::vector<int> &list(int i) { return i == CLASSIC_COLLISION_LIST ? collision : i == CLASSIC_AFTERDEATH_LIST ? afterdeath : next[i]; }
 	const std::vector<int> &list(int i) const {

@@ -135,6 +135,14 @@ next_interval があり 経過 % next_interval == 0 → 次の部品を出す
 - 能力を上げる技：能力ごとの値（§2.7）。
 - ほかの名前（special の技で使うものなど）は保存だけ。それぞれの段階（#1586 など）で読む。
 
+### 2.9 必殺技（special、段階6 #1586）
+解析資料（REF_SIMPLE_BATTLE_ENGINE §5.1 の 0x57BC10、途中まで）と公開の説明を元にする。分からない所は「仮」。
+- 値：`on`＝1、数＝1回の戦闘で使える回数、100 以上＝何回でも。`off` や読めない値（`@` など）＝0（必殺技でない）。
+- 使える条件：使った回数が special 未満（100 未満のとき）。召喚でない技は、撃ち手の体力が最大の半分を切ってから（原作ではコンピュータの陣営の決まり。Ex にはまだ人が必殺技を出す操作が無いので、両陣営に当てる。仮）。
+- 召喚の技では、0 以外なら召喚の数の上限（summon_max）を見ない（§2.6）。
+- 使った回数はユニットごとに数え、途中保存（版35）に残す。
+- まだ入れていないもの：原作の距離の条件（`check + 64` との比べ方、解析の続きが未読）、人が出す操作、カットイン・せりふ。
+
 ## 3. 欄の一覧と段階
 
 | 段階 | まとまり | 欄 |
@@ -146,7 +154,7 @@ next_interval があり 経過 % next_interval == 0 → 次の部品を出す
 | 4 | 動きの型 | movetype（drop・swing・throw・arc・circle）、drop_degree、slide、slide_speed、follow、forward、height、ground、collision、homing2 |
 | 4 | 見た目 | resize_*（a・w・h・s・x・y と start・min・max・interval・reverse）、anime、anime_interval、bright、color、rotate、alpha_butt、alpha_tip、flash、flash_image、shake |
 | 3 | 回復 | func=heal、allfunc（回復の対象は解析 §16.2） |
-| 6 | 大きな機能 | func=summon（`summon` の欄へ）、func=status（兵種の `classic_status` へ、§2.7）、yorozu（§2.8）、special、add_all、afterdeath、wave、ray、force_ray、cutin、picture |
+| 6 | 大きな機能 | func=summon（`summon` の欄へ）、func=status（兵種の `classic_status` へ、§2.7）、yorozu（§2.8）、special（§2.9）、add_all、afterdeath、wave、ray、force_ray、cutin、picture |
 
 - 知らない欄は読み込みで警告し、保存のときは消さずに残す（後の段階で効くようにするため）。
 - 欄ごとの日本語の名前と一行の説明は、`combat_skill.gd` に表 `CLASSIC_FIELDS` として持つ（エディター・Lua 表示・検査が同じ表を使う）。
