@@ -121,6 +121,7 @@ void Battle::begin(uint64_t seed) {
 	arcs.clear();
 	classic.clear();
 	has_classic_slides = false;
+	has_classic_knocks = false;
 	// 前の戦闘で Lua が作った部品は捨てる（登録した部品は残す）。
 	classic_book.parts.resize(classic_fixed_parts());
 	classic_lua_parts.clear();
@@ -658,6 +659,9 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	}
 	if (has_classic_slides) {
 		advance_classic_slides();
+	}
+	if (has_classic_knocks) {
+		advance_classic_knocks();
 	}
 	if (pending_area_bursts > 0) {
 		advance_area_bursts();
@@ -1291,6 +1295,8 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		u.vt_action_gauge = std::min(rules.vt.action_border, u.vt_action_gauge + add);
 		u.vt_skill_gauge = std::min(rules.vt.action_border, u.vt_skill_gauge + add);
 	}
+	// 原作式の技で吹き飛ばされている間は、ゲージだけ貯めて行動しない（#1892、原作 0x57ABB2：数えるのは止めず、行動を後回し）。
+	if (u.classic_knock.active()) return;
 	if (u.volley.active()) {
 		const UnitType &cast_type = types[u.volley.cast_profile < 0 ? u.type : u.volley.cast_profile];
 		if (u.volley.recovery_end < 0 || tick < u.volley.recovery_end) {
@@ -4625,6 +4631,36 @@ struct Battle::ClassicBridge : ClassicWorld {
 			}
 		}
 	}
+	// 当たる相手（#1892、原作 0x4E58A0〜0x4E5A72 の attack_us の分かれ道）。
+	//   1＝敵ではなく味方の側、2＝もう片方の側にも、4＝自分にも。7 は自分だけ（原作は 7 のとき側の判定を飛ばして自分だけ見る）。
+	void victims(const ClassicShot &shot, const ClassicPart &part, bool first, std::vector<int> &out) const override {
+		const int us = part.attack_us;
+		if (us == 0) {
+			units_in_rect(shot.team, shot.pos, shot.w, shot.h, first, out);
+			return;
+		}
+		for (const Unit &o : b.units) {
+			if (!o.alive) continue;
+			bool take;
+			if (o.id == shot.owner) {
+				take = (us & 4) != 0;
+			} else if (us == 7) {
+				take = false;
+			} else {
+				const bool aimed = ((us & 1) != 0) == (o.team == shot.team);   // 狙う側（1 なら味方の側）
+				take = aimed || (us & 2) != 0;
+			}
+			if (!take) continue;
+			const Vec2 p = o.pos * CLASSIC_PX;
+			const float rad = o.radius * CLASSIC_PX;
+			const float dx = std::max(0.0f, std::abs(p.x - shot.pos.x) - shot.w * 0.5f);
+			const float dy = std::max(0.0f, std::abs(p.y - shot.pos.y) - shot.h * 0.5f);
+			if (dx * dx + dy * dy <= rad * rad) {
+				out.push_back(o.id);
+				if (first) return;
+			}
+		}
+	}
 	int unit_kind(int unit) const override {
 		const Unit &o = b.units[unit];
 		return o.fixed ? CLASSIC_DEATH_OBJECT : o.summon_source >= 0 ? CLASSIC_DEATH_SUMMON : 0;
@@ -4650,7 +4686,28 @@ struct Battle::ClassicBridge : ClassicWorld {
 			b.kill(o);
 			return !o.alive;
 		}
+		if (part.knock != 0) knock(shot, part, o);
 		return false;
+	}
+	// 吹き飛ばし（#1892、原作 0x578431〜0x578543）。倒れなかった相手だけ。
+	//   乱数 floor(rand × (knock_power + 1)) が相手の no_knock 以上なら吹き飛ぶ（乱数は knock のある部品だけ引く）。
+	//   向き（原作 0x54D9A0）：速さのあるまっすぐの弾なら弾の進む向き、そうでなければ弾から相手へ。負の knock は逆向き。
+	//   もう一度当たったら残りを上書きする（原作も +0x1E4E0 を書きかえる）。
+	void knock(const ClassicShot &shot, const ClassicPart &part, Unit &o) {
+		const int64_t sides = (int64_t)part.knock_power + 1;
+		const int64_t roll = (int64_t)std::floor((double)b.rng.randf() * (double)sides);
+		if (roll < (int64_t)b.types[o.type].vt.no_knock) return;
+		Vec2 dir = shot.dir;
+		if (part.speed == 0.0f || part.movetype != CLASSIC_MOVE_STRAIGHT) {
+			const Vec2 d = o.pos * CLASSIC_PX - shot.pos;
+			if (d.length_sq() > 1e-6f) dir = d.normalized();
+		}
+		if (dir.length_sq() < 1e-6f) dir = Vec2(1, 0);
+		ClassicKnock &k = o.classic_knock;
+		k.dir = part.knock < 0 ? dir * -1.0f : dir;
+		k.left = (float)std::abs((int64_t)part.knock);
+		k.speed = part.knock_speed > 0.0f ? part.knock_speed : CLASSIC_KNOCK_SPEED;
+		b.has_classic_knocks = true;
 	}
 	float rand01() override { return b.rng.randf(); }
 	void message(int number, int owner) override {
@@ -5042,6 +5099,28 @@ void Battle::advance_classic_slides() {
 		if (s.back <= 1e-4f) s.back = 0;
 	}
 	has_classic_slides = any;
+}
+
+// 吹き飛ばされている兵を動かす（#1892、原作 0x57ABB2〜0x57AD36）。1コマに speed px、進めない所では動かずに残りを減らす。
+// 原作は一度に動く長さ（4 px 以上）を決めて道を調べ、塞がっていたらその長さを半分にして残りから引く。ここでは刻みの分を引く（仮）。
+void Battle::advance_classic_knocks() {
+	const float frames = 100.0f / std::max(1, rules.tick_rate);
+	bool any = false;
+	for (Unit &u : units) {
+		ClassicKnock &k = u.classic_knock;
+		if (!k.active()) continue;
+		if (!u.alive) {
+			k = ClassicKnock{};
+			continue;
+		}
+		const float want = std::min(k.left, k.speed * frames);
+		const Vec2 goal = u.pos + k.dir * (want / CLASSIC_PX);
+		if (lunge_path_open(u, goal)) u.pos = goal;
+		k.left -= want;
+		if (k.left <= 1e-4f) k = ClassicKnock{};
+		else any = true;
+	}
+	has_classic_knocks = any;
 }
 
 int Battle::add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<ClassicPart> parts) {

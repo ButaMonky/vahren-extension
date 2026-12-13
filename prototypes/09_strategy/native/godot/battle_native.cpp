@@ -1896,6 +1896,11 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	if (p.slow_per == 0.0f) p.slow_per = 75;
 	p.slow_time = whole("slow_time", 1, -1, BIG);
 	if (p.slow_time == 0) p.slow_time = 1;
+	// 吹き飛ばし・当たる相手（#1892）。knock_speed は px/コマ（GDScript が原作の数 × 0.01 にしてから渡す。0 は既定）。
+	p.knock = whole("knock", 0, -100000, 100000);
+	p.knock_speed = num("knock_speed", 0, 0, 100000);
+	p.knock_power = whole("knock_power", 0, -1, 100000000);
+	p.attack_us = whole("attack_us", 0, 0, 7);
 	// 段階4：動きの型と変化（#1495）
 	p.movetype = whole("movetype", vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_CIRCLE);
 	p.height = num("height", 0, -BIG, BIG);
@@ -2119,6 +2124,8 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 	}
 	const float add_per = (float)d.get("add_per", 100);
 	v.add_per = std::isfinite(add_per) ? std::clamp(add_per, 0.0f, 100.0f) : 100.0f;
+	// 吹き飛ばしの耐性（#1892）。on は GDScript が 1000000 にしてから渡す。
+	v.no_knock = (int)std::clamp((double)d.get("no_knock", 0), -1000000.0, 1000000.0);
 	return battle.set_unit_type_vt(type, v);
 }
 

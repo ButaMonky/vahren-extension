@@ -46,12 +46,12 @@ const FIELDS := [
 	["hard", "貫通の間隔（コマ）", "mixed", 2, "0なら当たると消える。1以上ならこのコマごとに当たり直す"],
 	["hard2", "魔法貫通の強さ", "mixed", 2, "相殺のとき、強さが相手より上なら一方的に打ち消して進む（on＝1）"],
 	["onehit", "1回だけ当たる", "bool", 2, "当たったら消える"],
-	["knock", "吹き飛ばし", "num", 2, ""],
-	["knock_power", "吹き飛ばす距離", "num", 2, ""],
-	["knock_speed", "吹き飛ばす速さ", "num", 2, ""],
+	["knock", "吹き飛ばし（px）", "num", 2, "当たって倒れなかった相手を、この px だけ動かす（負は引き寄せる）。動く間は行動しない"],
+	["knock_power", "吹き飛ばしの強さ", "num", 2, "0〜この数の乱数が相手の no_knock（兵種の欄）以上なら吹き飛ぶ"],
+	["knock_speed", "吹き飛ばす速さ", "num", 2, "1秒に動く px（100 なら 1コマに 1px）。0 は既定の 400"],
 	["slow_per", "使った後の歩く速さ（%）", "mixed", 2, "撃ち手がしばらくこの割合で歩く（既定 75。off＝遅くしない、on＝止まる）"],
 	["slow_time", "遅くなる回数（行動の回）", "mixed", 2, "技を使った後、この回数の行動のあいだ遅くなる（既定 1）"],
-	["attack_us", "味方にも当たる", "num", 2, ""],
+	["attack_us", "当たる相手", "num", 2, "1＝敵でなく味方、2＝反対の側にも、4＝自分にも（足して書く）。7 は自分だけ"],
 	["send_target", "目標を次へ渡す", "bool", 2, "次の部品も同じ目標を狙う"],
 	["add", "付ける状態・呼ぶ兵種", "text", 2, "毒・麻痺などの名前（並べてもよい）。func summon では呼ぶ兵種の ID"],
 	["add2", "付ける状態その2・呼ぶ兵種の候補", "text", 2, "func summon では呼ぶ兵種の候補（カンマ区切り。next_order なら順に、でなければ1体ごとにランダム）"],
@@ -316,7 +316,8 @@ const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", 
 	"circle_radius", "circle_spin", "throw_max", "resize_interval", "resize_start", "resize_reverse",
 	"resize_w", "resize_w_start", "resize_w_min", "resize_w_max", "resize_h", "resize_h_start", "resize_h_min",
 	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
-	"resize_s_min", "resize_s_max", "slide", "slide_speed", "slide_delay", "afterdeath_kind", "summon_level"]
+	"resize_s_min", "resize_s_max", "slide", "slide_speed", "slide_delay", "afterdeath_kind", "summon_level",
+	"knock", "knock_power", "attack_us"]
 const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
 # 原作の yorozu の名前 → 同じ意味の欄（#1585。公開の説明：movetype circle の type・radius、throw の thm）。
 const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
@@ -410,6 +411,10 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		out["slow_time"] = slow_time
 	elif str(slow_time) == "off":
 		out["slow_time"] = -1
+	# 吹き飛ばす速さ（#1892）：原作の数 × 0.01 が 1コマに進む px。
+	var knock_speed: Variant = part.get("knock_speed")
+	if (knock_speed is int or knock_speed is float) and is_finite(float(knock_speed)) and float(knock_speed) > 0.0:
+		out["knock_speed"] = float(knock_speed) * 0.01
 	# 段階6（#1585）：原作の yorozu の補足（type・radius・thm）は、同じ意味の欄が無いときだけ使う。
 	var extra := yorozu_values(part.get("yorozu"))
 	for key: String in YOROZU_FIELDS:

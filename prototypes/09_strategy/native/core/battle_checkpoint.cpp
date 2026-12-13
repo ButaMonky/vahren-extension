@@ -127,6 +127,7 @@ struct BattleCheckpoint {
 	template <class A> static void record(A &io, ClassicShot &v) { record_classic_shot(io, v); }
 	CHECKPOINT_RECORD(ClassicResize, v.step, v.start, v.min, v.max)
 	CHECKPOINT_RECORD(ClassicSlide, v.dir, v.out, v.back, v.speed, v.delay, v.stamp)
+	CHECKPOINT_RECORD(ClassicKnock, v.dir, v.left, v.speed)
 	// 版34：Lua で作った部品（#1496）。新方式の値は部品が使う4つ（威力の元・%・割合・属性）だけ。
 	template <class A, class T> static void record_classic_part(A &io, T &v) {
 		io(v.func, v.vt.str_type, v.vt.str_pct, v.vt.str_ratio, v.vt.attr, v.has_str, v.damage,
@@ -152,6 +153,7 @@ struct BattleCheckpoint {
 			io(v.sound);                    // 効果音の番号（#1776）
 			io(v.msg);                      // 台詞の番号（#1805）
 			io(v.slow_per, v.slow_time);    // 技中移動力（#1877）
+			io(v.knock, v.knock_speed, v.knock_power, v.attack_us);   // 吹き飛ばし・当たる相手（#1892）
 		}
 	}
 	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }
@@ -265,6 +267,7 @@ struct BattleCheckpoint {
 		// 版35：delay の待ちの残り（#1862）。
 		if (io.version >= 35) io(v.classic_wait);
 		if (io.version >= 35) io(v.classic_slow_time, v.classic_slow_per);   // 技中移動力（#1877）
+		if (io.version >= 35) io(v.classic_knock);   // 吹き飛ばし（#1892）
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -969,6 +972,8 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	}
 	candidate.has_classic_slides = std::any_of(candidate.units.begin(), candidate.units.end(),
 			[](const Unit &u) { return u.classic_slide.active(); });
+	candidate.has_classic_knocks = std::any_of(candidate.units.begin(), candidate.units.end(),
+			[](const Unit &u) { return u.classic_knock.active(); });
 	candidate.has_ally_buffers = std::any_of(candidate.types.begin(), candidate.types.end(),
 			[](const UnitType &t) { return t.ally_buff.enabled; });
 	BattleCheckpoint::rebuild(candidate);

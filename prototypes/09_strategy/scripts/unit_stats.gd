@@ -248,7 +248,15 @@ static func vt_native(definition: Dictionary, attr_index: Dictionary) -> Diction
 		# 魔力と回復（§4、段階③）。mp = 魔力の最大、skill_mp = 技の消費（負は C++ で 0 = 消費なし）。
 		"mp": maxf(0.0, _stat(definition, "mp")), "hprec": maxf(0.0, _stat(definition, "hprec")),
 		"mprec": maxf(0.0, _stat(definition, "mprec")), SKILL_MP: maxf(0.0, _stat(definition, SKILL_MP)),
+		"no_knock": no_knock(definition.get("no_knock")),
 	}.merged(status_native(definition, attr_index))
+
+
+# 吹き飛ばしの耐性（#1892、原作 no_knock）。数はそのまま、on は 1000000（原作 0x57255E）、無い・読めないは 0。
+static func no_knock(value: Variant) -> int:
+	if _number(value):
+		return clampi(roundi(float(value)), -1000000, 1000000)
+	return 1000000 if str(value) == "on" else 0
 
 
 # 技の add・add_per（§5、段階④）を C++ の形に：{"add_kind": 種類の番号, "add_attr": 耐性を見る属性の番号, "add_per": %}。
