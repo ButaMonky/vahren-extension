@@ -69,12 +69,7 @@ func _drag(line: Control, delta: Vector2) -> void:
 				scroll.scroll_vertical = roundi(_scroll - int(delta.y / line.row_height) * line.row_height)
 		Mode.HEIGHT:
 			var index := clampi(_height + int(delta.y / STEP), 0, HEIGHTS.size() - 1)
-			if line.row_height == HEIGHTS[index]:
-				return
-			line.row_height = HEIGHTS[index]
-			line.refresh_height()
-			if scroll:
-				scroll.set_deferred("scroll_vertical", roundi(_scroll * line.row_height / HEIGHTS[_height]))
+			_set_height(line, index, _scroll / HEIGHTS[_height])
 		Mode.SCALE:
 			var steps := int(delta.x / STEP)
 			# 折り返した場合にも、最初に押した時刻と全体表示を正確に復元する。
@@ -90,3 +85,24 @@ func _drag(line: Control, delta: Vector2) -> void:
 					line._scale_level = _original_level
 					line._extent = _extent
 			line.queue_redraw()
+
+
+func can_step_height(line: Control, step: int) -> bool:
+	var index := HEIGHTS.find(line.row_height)
+	return origin == Vector2.INF and index >= 0 and index + step >= 0 and index + step < HEIGHTS.size()
+
+
+func step_height(line: Control, step: int) -> void:
+	if can_step_height(line, step):
+		_set_height(line, HEIGHTS.find(line.row_height) + step, line._scroll_y() / line.row_height)
+
+
+# メニュー、ドラッグともに先頭のレイヤーとその中の位置を保つ。
+func _set_height(line: Control, index: int, first: float) -> void:
+	if line.row_height == HEIGHTS[index]:
+		return
+	line.row_height = HEIGHTS[index]
+	line.refresh_height()
+	var scroll := line.get_parent() as ScrollContainer
+	if scroll:
+		scroll.set_deferred("scroll_vertical", roundi(first * line.row_height))

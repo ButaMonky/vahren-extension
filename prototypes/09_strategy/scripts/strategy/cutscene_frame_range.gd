@@ -19,6 +19,33 @@ func _frame(line: Control, at: float) -> int:
 	return clampi(floori(at * line.FPS + 0.00001), 0, last)
 
 
+# 開始・終了はドラッグ方向にかかわらず時間順。尺変更後も画面と同じ端を使う。
+func endpoint(line: Control, start: bool) -> int:
+	var index := mini(anchor, current) if start else maxi(anchor, current)
+	return _frame(line, index / line.FPS)
+
+
+func set_endpoint(line: Control, start: bool) -> void:
+	var at := _frame(line, line.workbench.time)
+	if anchor < 0:
+		anchor = _frame(line, line.workbench.shot.duration) if start else 0
+	else:
+		anchor = endpoint(line, not start)
+	# 反対側を越えたときは現在の1コマに畳む。
+	anchor = maxi(anchor, at) if start else mini(anchor, at)
+	current = at
+	line.queue_redraw()
+
+
+func jump(line: Control, start: bool) -> void:
+	if anchor < 0:
+		return
+	var at: float = endpoint(line, start) / line.FPS
+	line.workbench.pause()
+	line.reveal_time(at)
+	line.workbench.seek(at)
+
+
 func begin(line: Control) -> void:
 	var at := _frame(line, line.workbench.time)
 	if current != at:
@@ -77,8 +104,8 @@ func cancel_drag(line: Control) -> void:
 func draw(line: Control) -> void:
 	if anchor < 0:
 		return
-	var lo := _frame(line, mini(anchor, current) / line.FPS)
-	var hi := _frame(line, maxi(anchor, current) / line.FPS)
+	var lo := endpoint(line, true)
+	var hi := endpoint(line, false)
 	var left: float = line.pixel(lo / line.FPS)
 	var right: float = line.pixel((hi + 1) / line.FPS)
 	line.draw_rect(Rect2(line.LABELS, 0, line.size.x - line.LABELS, line.MARKER_TOP), OUTSIDE)
