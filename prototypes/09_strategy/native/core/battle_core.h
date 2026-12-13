@@ -382,6 +382,8 @@ struct VtStats {
 	float add_per = 100;
 	// 吹き飛ばしの耐性（#1892、原作 no_knock、Unit +0x1E4DC）。技の knock_power との乱数の勝負に使う。on は 1000000。
 	int no_knock = 0;
+	// 吸血で戻せる体力の上限（#1894、原作 heal_max、Unit +0xD8）：最大体力 × heal_max%。0 は最大体力、負は戻らない。
+	float heal_max = 0;
 	int consti_of(int a) const {
 		return a >= 0 && a < (int)consti.size() ? consti[a] : VT_CONSTI_DEFAULT;
 	}
@@ -614,6 +616,12 @@ struct Rules {
 		float status_min = 0.5f, status_max = 1.0f, status_guard_min = 0.25f, status_guard_max = 0.75f;
 		std::array<float, VT_CONSTI_MAX + 1> status_rate{10.0f, 2.0f, 1.75f, 1.5f, 1.2f, 1.0f, 0.8f, 0.66f, 0.57f, 0.5f, 0.0f};
 		float death_threshold = 100.0f;
+		// 原作式の技の状態異常（#1894）。行動の回ごとの状態の値の戻り（原作 unit_status_rec。0 なら戻さない）、
+		// 幻覚で技が出ない確率%（unit_illusion_miss）、混乱で弾の狙う側が入れかわる確率%（unit_confusion_miss）。
+		float status_recover_action = 0.0f;
+		int illusion_miss = 50, confusion_miss = 50;
+		// 毒の間、行動の回ごとに最大体力の poison_per% を減らす（原作 0x57BAD8 の unit_poison_per。0 なら減らさない）。
+		float poison_per = 0.0f;
 		std::array<int, VT_STATUS_COUNT> status_effect{-1, -1, -1, -1, -1, -1, -1};
 	} vt;
 };
@@ -707,6 +715,8 @@ struct Unit {
 	// 新方式の状態異常の値（§5、段階④。VtStatusKind の 0〜6）。満タンは rules.vt.status_hp、負の間は掛かっている。
 	// 途中保存は新方式の戦闘だけ版32で書く。
 	std::array<float, VT_STATUS_COUNT> vt_status{};
+	// 吸血で戻した体力の半分の合計（#1894、原作は +0xD8 の残りから引く）。残り＝上限 − これ。途中保存は版35の欄
+	float classic_suck_used = 0;
 	// 元の人材の番号（召喚 SA。人材の写しと本人に同じ番号）。途中保存に書かない（GDScript が復元のたびに入れ直す）
 	int origin = -1;
 	UnitMoveState mv;                     // 動き方の状態（#1813、classic で使う）。途中保存は版35の欄
@@ -1167,6 +1177,8 @@ private:
 	bool vt_stunned(const Unit &u) const { return vt_has_status(u, VT_ST_PARALYSIS) || vt_has_status(u, VT_ST_STONE); }
 	// 命中したときに技の add を掛ける（攻め側 u、受け側 o、技の型 t）。
 	void vt_apply_status(Unit &u, Unit &o, const UnitType &t);
+	// 原作式の技の当たりで状態を掛ける（#1894、原作 0x55119B〜0x55147A と 0x578B70）。dmg は当たりのダメージ。
+	void classic_apply_status(Unit &u, Unit &o, const ClassicPart &p, float dmg);
 	// 刻みごとに状態の値を戻し、負の間は対応する効果を掛け続ける。
 	void vt_update_status();
 	void vt_hold_effect(Unit &u, int def);

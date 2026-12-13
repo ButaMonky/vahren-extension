@@ -74,6 +74,11 @@ struct ClassicPart {
 	int knock_power = 0;
 	// 当たる相手（#1892、原作 attack_us +0x70）：1＝敵でなく味方、2＝反対の側にも、4＝自分にも（足し合わせ）。7 は自分だけ。
 	int attack_us = 0;
+	// 当たったときに掛ける状態（#1894、原作 add +0x13C・add2 +0x158・add_all +0x234・add_per +0x230）。
+	// add_kind は VtStatusKind、add_attr は耐性を見る属性の番号（-1＝既定の耐性 5）。add_pick：0＝全部、1＝乱数で1つ。
+	std::vector<int> add_kind, add_attr;
+	int add_pick = 0;
+	int add_per = 100;
 	std::array<std::vector<int>, CLASSIC_NEXT_LISTS> next;
 	// ---- 段階4：動きの型 ----
 	int movetype = CLASSIC_MOVE_STRAIGHT;

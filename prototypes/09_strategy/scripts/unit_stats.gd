@@ -249,6 +249,7 @@ static func vt_native(definition: Dictionary, attr_index: Dictionary) -> Diction
 		"mp": maxf(0.0, _stat(definition, "mp")), "hprec": maxf(0.0, _stat(definition, "hprec")),
 		"mprec": maxf(0.0, _stat(definition, "mprec")), SKILL_MP: maxf(0.0, _stat(definition, SKILL_MP)),
 		"no_knock": no_knock(definition.get("no_knock")),
+		"heal_max": float(definition.get("heal_max")) if _number(definition.get("heal_max")) else 0.0,
 	}.merged(status_native(definition, attr_index))
 
 

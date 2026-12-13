@@ -411,6 +411,9 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		out["slow_time"] = slow_time
 	elif str(slow_time) == "off":
 		out["slow_time"] = -1
+	# 当たったときの状態（#1894）。召喚では add・add2 は兵種なので見ない。
+	if String(part.get("func", "")) != "summon":
+		_native_status(part, attr_index, out)
 	# 吹き飛ばす速さ（#1892）：原作の数 × 0.01 が 1コマに進む px。
 	var knock_speed: Variant = part.get("knock_speed")
 	if (knock_speed is int or knock_speed is float) and is_finite(float(knock_speed)) and float(knock_speed) > 0.0:
@@ -521,6 +524,32 @@ static func _names(value: Variant) -> Array[String]:
 		if not name.is_empty():
 			out.append(name)
 	return out
+
+
+# 当たったときの状態（#1894、原作 0x55119B〜）：add に何か書いてあれば add だけ。無ければ add2 の全部（add_all が on）か、
+#   add2 から乱数で1つ（add_pick 1）。状態でない名前（強化の hp など）は捨てる。add_per の 0 と無しは 100。
+static func _native_status(part: Dictionary, attr_index: Dictionary, out: Dictionary) -> void:
+	var add := _names(part.get("add", ""))
+	add.erase("@")
+	var names := add
+	if add.is_empty():
+		names = _names(part.get("add2", ""))
+		names.erase("@")
+	var kinds := PackedInt32Array()
+	var attrs := PackedInt32Array()
+	for name: String in names:
+		var id: String = load("res://scripts/unit_stats.gd").status_id(name, attr_index)
+		if id.is_empty():
+			continue
+		kinds.append(int(load("res://scripts/unit_stats.gd").STATUS_KINDS[id]))
+		attrs.append(int(attr_index.get(id, -1)))
+	if kinds.is_empty():
+		return
+	out["add_kind"] = kinds
+	out["add_attr"] = attrs
+	out["add_pick"] = 1 if add.is_empty() and not _on(part.get("add_all", false)) and kinds.size() > 1 else 0
+	var per: Variant = part.get("add_per", 100)
+	out["add_per"] = clampi(int(per), 0, 100) if (per is int or per is float) and int(per) > 0 else 100
 
 
 # 段階4c（#1690）：on・off や「数または on」の欄を C++ の形にする。相殺の名前は印の番号にする。
