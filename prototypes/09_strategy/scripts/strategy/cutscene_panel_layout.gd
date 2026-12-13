@@ -592,7 +592,10 @@ func _window_rect(id: String, panel: Control) -> Rect2i:
 		if bounds.has_point(rect.get_center()):
 			available = bounds
 			break
-	rect.size = rect.size.max(Vector2i(360, 240)).min(available.size)
+	# 初回だけ開きやすい寸法を使う。手動で縮めた別窓は前回の寸法で戻す。
+	if not _last_rect.has(id):
+		rect.size = rect.size.max(Vector2i(360, 240))
+	rect.size = rect.size.min(available.size)
 	rect.position = rect.position.clamp(available.position, available.end - rect.size)
 	return rect
 
@@ -628,7 +631,8 @@ func _detach(id: String) -> void:
 	window.transient = true
 	window.exclusive = false
 	window.wrap_controls = true
-	window.min_size = Vector2i(320, 220)
+	# 色設定は固有の最小寸法まで縮められる。
+	window.min_size = Vector2i(panel.get_combined_minimum_size().ceil()) if id == "color" else Vector2i(320, 220)
 	window.size = rect.size
 	window.initial_position = Window.WINDOW_INITIAL_POSITION_ABSOLUTE
 	window.position = rect.position
