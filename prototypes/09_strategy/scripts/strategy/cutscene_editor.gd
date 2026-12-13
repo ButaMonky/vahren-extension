@@ -9256,6 +9256,8 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 			_toggle()
 			return true
 		return false
+	if not event.shift_pressed and event.keycode in [KEY_PERIOD, KEY_COMMA] and _display == 0:
+		return ObjectSelection.apply(self, ObjectSelection.Mode.LATER if event.keycode == KEY_PERIOD else ObjectSelection.Mode.EARLIER)
 	if event.keycode == KEY_TAB and _display == 0:
 		if event.echo:
 			return ObjectSelection.available(self, ObjectSelection.Mode.HERE)
