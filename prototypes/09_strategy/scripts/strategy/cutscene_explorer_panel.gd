@@ -4,7 +4,8 @@ extends VBoxContainer
 
 signal folder_changed
 
-const DIRS := ["アプリケーションデータ", "スクリプト", "プラグイン", "図形ファイル", "遷移画像", "フォント", "エイリアス",
+const Style := preload("cutscene_explorer_style.gd")
+const DIRS := ["アプリケーションデータ", "スクリプト", "プラグイン", "図形ファイル", "遷移画像ファイル", "フォントファイル", "エイリアスファイル",
 	"オブジェクトプリセット", "初期値・プリセット", "バックアップファイル", "ログファイル", "言語ファイル"]
 
 var board: Variant
@@ -20,6 +21,29 @@ var bookmarks: Array[String] = []
 
 
 class FileRows extends ItemList:
+	var prefix := ""
+	var _last_key := 0
+
+
+	# 複数選択の一覧でも、入力した名前の行をそのままドラッグできるようにする。
+	func _gui_input(event: InputEvent) -> void:
+		if not event is InputEventKey or not event.pressed or event.is_command_or_control_pressed() or event.alt_pressed:
+			return
+		if event.unicode <= 32 or event.unicode == 127:
+			return
+		accept_event()
+		var now := Time.get_ticks_msec()
+		var letter := String.chr(event.unicode).to_lower()
+		prefix = prefix + letter if now - _last_key < 1000 else letter
+		_last_key = now
+		for i in item_count:
+			if get_item_text(i).to_lower().begins_with(prefix):
+				deselect_all()
+				select(i)
+				ensure_current_is_visible()
+				return
+
+
 	# 選択中のファイルだけを順番に渡す。
 	func _get_drag_data(at: Vector2) -> Variant:
 		var index := get_item_at_position(at, true)
@@ -44,35 +68,19 @@ func setup(editor: Control, id: String) -> void:
 	panel_id = id
 	add_theme_constant_override("separation", 0)
 	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 1)
+	bar.add_theme_constant_override("separation", 0)
 	add_child(bar)
-	back = _button(bar, "←", _step.bind(-1))
-	forward = _button(bar, "→", _step.bind(1))
-	up = _button(bar, "↑", _parent_folder)
-	path.size_flags_horizontal = SIZE_EXPAND_FILL
-	path.expand_to_text_length = false
-	path.add_theme_font_size_override("font_size", 11)
+	back = Style.navigation(bar, "戻る", _step.bind(-1))
+	forward = Style.navigation(bar, "進む", _step.bind(1))
+	up = Style.navigation(bar, "上へ", _parent_folder)
+	Style.address(path)
 	path.text_submitted.connect(navigate)
 	bar.add_child(path)
-	_button(bar, "📁", _folders)
+	Style.navigation(bar, "ブックマーク", _folders)
 	var heading := Label.new()
-	heading.text = "     名前"
-	heading.add_theme_color_override("font_color", Color("385682"))
-	var paper := StyleBoxFlat.new()
-	paper.bg_color = Color.WHITE
-	heading.add_theme_stylebox_override("normal", paper)
+	Style.listing(heading, files)
 	add_child(heading)
-	files.size_flags_vertical = SIZE_EXPAND_FILL
-	files.select_mode = ItemList.SELECT_MULTI
-	files.add_theme_stylebox_override("panel", paper)
-	files.add_theme_color_override("font_color", Color("161616"))
-	files.add_theme_color_override("font_hovered_color", Color.BLACK)
-	files.add_theme_color_override("font_selected_color", Color.BLACK)
-	var selection := StyleBoxFlat.new()
-	selection.bg_color = Color("cce8ff")
-	for style in ["selected", "selected_focus", "hovered", "hovered_selected", "hovered_selected_focus"]:
-		files.add_theme_stylebox_override(style, selection)
-	files.add_theme_constant_override("v_separation", 6)
+	files.allow_search = false
 	files.item_activated.connect(_activate)
 	add_child(files)
 	visibility_changed.connect(_first_show)
@@ -82,16 +90,6 @@ func setup(editor: Control, id: String) -> void:
 func _first_show() -> void:
 	if is_visible_in_tree() and cursor < 0:
 		navigate(ProjectSettings.globalize_path("res://"))
-
-
-# 操作ボタンは等幅で並べる。
-func _button(bar: Control, label: String, action: Callable) -> Button:
-	var button := Button.new()
-	button.text = label
-	button.custom_minimum_size.x = 26
-	button.pressed.connect(action)
-	bar.add_child(button)
-	return button
 
 
 # 実在するフォルダに移動した場合だけ履歴を進める。
@@ -124,16 +122,17 @@ func folder_label() -> String:
 func _fill(directory: DirAccess) -> void:
 	var folder := history[cursor]
 	path.text = folder_label()
-	path.caret_column = path.text.length()
+	path.caret_column = 0
 	path.tooltip_text = folder
 	back.disabled = cursor <= 0
 	forward.disabled = cursor >= history.size() - 1
 	up.disabled = folder.get_base_dir() == folder
 	files.clear()
+	files.prefix = ""
 	for is_folder in [true, false]:
 		var names := directory.get_directories() if is_folder else directory.get_files()
 		for entry in names:
-			var index := files.add_item(("📁  " if is_folder else "▧  ") + entry)
+			var index := files.add_item(entry, Style.file_icon(entry, is_folder))
 			files.set_item_metadata(index, {"folder": is_folder, "path": folder.path_join(entry)})
 	files.get_v_scroll_bar().value = 0
 	folder_changed.emit()
@@ -167,13 +166,13 @@ func _activate(index: int) -> void:
 
 # ブックマークから選ぶ。
 func _folders() -> void:
+	if bookmarks.is_empty():
+		open_context()
+		return
 	var menu := PopupMenu.new()
 	for i in bookmarks.size():
 		menu.add_item(bookmarks[i], i)
-	if bookmarks.is_empty():
-		open_context()
-		menu.free()
-		return
+	preload("cutscene_popup_style.gd").apply(menu)
 	menu.id_pressed.connect(func(i: int): navigate(bookmarks[i]))
 	board._panel_layout._show_popup(menu, panel_id)
 
