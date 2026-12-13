@@ -181,7 +181,8 @@ func _check_menu() -> void:
 		return
 	for i in [3, 5, 6, 11]:
 		_check(not menu.is_item_disabled(i), "選べる " + menu.get_item_text(i))
-	_check(menu.is_item_disabled(13) and menu.is_item_disabled(14), "参照式とエイリアスは未接続のまま")
+	# 参照式とエイリアスは #1563 の計算式・参照式・エイリアスでつながった。
+	_check(not menu.is_item_disabled(13) and not menu.is_item_disabled(14), "参照式とエイリアスも選べる")
 	var methods := {3: "linear_rot", 5: "spline_curve", 6: "spline_rot", 11: "rotate"}
 	for id: int in methods:
 		menu = await _open(board)

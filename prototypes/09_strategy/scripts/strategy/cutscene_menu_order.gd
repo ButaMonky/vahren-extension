@@ -186,7 +186,7 @@ static func _labels(board: Control, key: String) -> Dictionary:
 			for branch: String in [OBJECT_BRANCHES[0], OBJECT_BRANCHES[2], OBJECT_BRANCHES[1]]:
 				for entry: Variant in tree:
 					if entry is Array and entry[0] == branch:
-						_leaves(entry[1], "", labels, defaults)
+						_leaves(preload("cutscene_alias.gd").extend_tree(branch, entry[1]), "", labels, defaults)
 		"movement":
 			for item: Array in load(MOVEMENT_MENU).ITEMS:
 				labels.append(item[0])

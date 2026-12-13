@@ -110,7 +110,45 @@ const TRAIL_MAX_PER_TRACK := 4
 const TRAIL_MAX_PER_SHOT := 12
 const TRAIL_INTERVAL_MIN := 0.02
 const TRAIL_INTERVAL_MAX := 1.0
-const LAYER_BLENDS := {"normal": "通常", "add": "加算", "multiply": "乗算", "screen": "スクリーン"}
+# 合成モード（AviUtl2 の並び）。番号は合成の描画（cutscene_layer_blend.gdshader）の blend_mode と同じ。
+# AviUtl2 にある オーバーレイ・比較(明)・比較(暗)・輝度・色差・陰影・明暗・差分 はまだ無い。
+const LAYER_BLENDS := {"normal": "通常", "add": "加算", "subtract": "減算", "multiply": "乗算", "screen": "スクリーン"}
+# 標準描画（AviUtl2 の「標準描画」）：映像を描く物すべてに同じ項目を持たせる。
+# 保存は今までどおり properties / keys の数値で、足りない項目は既定値として扱う（保存の版は上げない）。
+#  - x / y は種類ごとの元の基準点のまま（背景と窓は左上、立ち絵は足元、テキストは文字の基準点）。
+#  - rotation は Z軸回転、scale は拡大率（1＝等倍）、opacity は 1＝不透明。
+#  - 項目の欄では AviUtl2 に合わせ、拡大率を %、透明度を 0〜100（100＝見えない）で見せる。
+#  - 合成モードは項目ではなく帯の "blend"（キーを打てない）。
+const STANDARD_DRAW_KINDS := ["background", "portrait", FRAME_CLIP, "text", "message_window", COMPOSITION, PARTICLE]
+# AviUtl2 の標準描画の並び（縦横比の次が透明度、最後に合成モード）。
+const STANDARD_DRAW_ORDER := ["x", "y", "z", "center_x", "center_y", "center_z",
+	"rotation_x", "rotation_y", "rotation", "scale", "aspect", "opacity"]
+# 項目の欄の名前・最小・最大・きざみ・単位。拡大率と透明度は欄に見せる値（% と 0〜100）の範囲。
+const STANDARD_DRAW_FIELDS := {
+	"x": ["X", -10000.0, 10000.0, 0.01, " px"],
+	"y": ["Y", -10000.0, 10000.0, 0.01, " px"],
+	"z": ["Z", -1000.0, 10000.0, 0.01, " px"],
+	"center_x": ["中心X", -10000.0, 10000.0, 0.01, " px"],
+	"center_y": ["中心Y", -10000.0, 10000.0, 0.01, " px"],
+	"center_z": ["中心Z", -10000.0, 10000.0, 0.01, " px"],
+	"rotation_x": ["X軸回転", -36000.0, 36000.0, 0.01, "°"],
+	"rotation_y": ["Y軸回転", -36000.0, 36000.0, 0.01, "°"],
+	"rotation": ["Z軸回転", -36000.0, 36000.0, 0.01, "°"],
+	"scale": ["拡大率", 0.0, 10000.0, 0.01, "%"],
+	"aspect": ["縦横比", -100.0, 100.0, 0.01, ""],
+	"opacity": ["透明度", 0.0, 100.0, 0.01, ""],
+}
+# 今まで項目が無かった種類に足す既定値。保存の値はこれと同じ単位（拡大率は倍、不透明度は 0〜1）。
+const STANDARD_DRAW_DEFAULTS := {"z": 0.0, "center_x": 0.0, "center_y": 0.0, "center_z": 0.0,
+	"rotation_x": 0.0, "rotation_y": 0.0, "rotation": 0.0, "scale": 1.0, "aspect": 0.0, "opacity": 1.0}
+# 保存の範囲（倍・0〜1）。今まであった項目（x・y・既存の scale と rotation）は従来の検査に任せる。
+const STANDARD_DRAW_LIMITS := {"z": Vector2(-1000.0, 10000.0), "center_x": Vector2(-10000.0, 10000.0),
+	"center_y": Vector2(-10000.0, 10000.0), "center_z": Vector2(-10000.0, 10000.0),
+	"rotation_x": Vector2(-36000.0, 36000.0), "rotation_y": Vector2(-36000.0, 36000.0),
+	"rotation": Vector2(-36000.0, 36000.0), "scale": Vector2(0.0, 100.0), "aspect": Vector2(-100.0, 100.0),
+	"opacity": Vector2(0.0, 1.0)}
+# 奥行き Z で見かけの大きさを変えるときの、画面までの距離（グループ制御と同じ）。
+const STANDARD_DEPTH_FOCUS := 1024.0
 const PARTICLE_BLENDS := {"normal": "通常", "add": "加算"}
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FrameClip := preload("cutscene_frame_clip.gd")
@@ -118,6 +156,7 @@ const FRAME_CLIP := "frame_clip"
 const Message := preload("cutscene_message.gd")
 const Layers := preload("cutscene_layers.gd")
 const Choice := preload("cutscene_choice.gd")
+const Refs := preload("cutscene_reference.gd")  # 参照式（#1563）
 const KINDS := {
 	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "text": "テキスト", "message_window": "窓", "choice": "選択画面",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
@@ -415,6 +454,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			return "トラック「%s」の音の区分を確認してください。" % track.id
 		if not track.get("source", "") is String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
+		if not Refs.problem(track).is_empty():
+			return Refs.problem(track)
 		if track.has("font"):
 			var font: Variant = track.font
 			if kind != "text" or not font is String or font.is_empty() or not Gpu.font_path_valid(font):
@@ -449,7 +490,7 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 				trail_counts[group_id] = maxi(int(trail_counts.get(group_id, 0)), int(track.trail.count))
 		if track.has("blend"):
 			var modes: Dictionary = PARTICLE_BLENDS if kind == PARTICLE else LAYER_BLENDS
-			if (kind != PARTICLE and kind not in MASKABLE_KINDS) or not track.blend is String or not modes.has(track.blend):
+			if kind not in STANDARD_DRAW_KINDS or not track.blend is String or not modes.has(track.blend):
 				return "トラック「%s」の合成方法を確認してください。" % track.id
 		if track.has("space") or track.has("anchor"):
 			var space: Variant = track.get("space", "camera")
@@ -654,6 +695,11 @@ static func _valid_heading(value: Variant) -> bool:
 # 宣言した表情だけをタイムライン・下見・実行の共通の項目に足す。
 static func _track_channels(track: Dictionary) -> Dictionary:
 	var channels: Dictionary = CHANNELS.get(track.get("kind"), {}).duplicate()
+	# 標準描画の項目は、映像を描く種類すべてに同じものを足す（既にある項目の既定値は種類ごとのまま）。
+	if track.get("kind") in STANDARD_DRAW_KINDS:
+		for prop: String in STANDARD_DRAW_DEFAULTS:
+			if not channels.has(prop):
+				channels[prop] = STANDARD_DRAW_DEFAULTS[prop]
 	if track.get("kind") == "portrait":
 		for parameter: Dictionary in track.get("expression_parameters", []):
 			channels[expression_motion_channel(parameter.id)] = ""
@@ -904,6 +950,10 @@ static func is_discrete_channel(prop: String, value: Variant) -> bool:
 
 
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
+	# 標準描画で足した項目は共通の範囲で調べる（合成の参照の位置・拡大率などは下の従来の範囲）。
+	if kind in STANDARD_DRAW_KINDS and STANDARD_DRAW_LIMITS.has(prop) and not CHANNELS.get(kind, {}).has(prop):
+		var bounds: Vector2 = STANDARD_DRAW_LIMITS[prop]
+		return _num(value) and float(value) >= bounds.x and float(value) <= bounds.y
 	if MASK_CHANNELS.has(prop):
 		return _valid_mask_number(prop, value)
 	if is_expression_progress_channel(prop):
@@ -1038,11 +1088,19 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
 			continue
 		var pose := _track_pose(track, key_time)
+		Refs.apply(shot, track, pose, position, clock)
 		if kind == "portrait" and expressions.has(track.id):
 			pose.expression = expressions[track.id]
+		# 標準描画で足りない変形（中心・X/Y軸回転・縦横比・Z など）は、元の位置と変形を残したまま行列で重ねる。
+		var extra := standard_extra(kind, pose)
 		var group := {} if groups.is_empty() else group_effect(shot, track, groups)
 		if not group.is_empty():
 			_apply_group(kind, pose, group)
+		var outer: Transform2D = group.get("transform", Transform2D.IDENTITY)
+		if extra != Transform2D.IDENTITY and kind not in GROUP_MATRIX_KINDS:
+			# 値で重ねたグループ制御の内側で効くよう、グループの行列で挟む。
+			pose.draw_transform = outer * extra * outer.affine_inverse() \
+				if outer != Transform2D.IDENTITY and absf(outer.determinant()) > 0.0 else extra
 		if kind == COMPOSITION:
 			var previous_frames: int = result.compositions.size()
 			var branch: Dictionary = clock.get("scene", {}).get("branches", {}).get(track.id, {})
@@ -1054,14 +1112,14 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		else:
 			var frame := {"id": track.id, "source": track.get("source", ""),
 				"offset": key_time, "pose": pose, "track": track}
-			if not group.is_empty() and kind in GROUP_MATRIX_KINDS:
-				frame.group_transform = group.transform
+			if kind in GROUP_MATRIX_KINDS and (not group.is_empty() or extra != Transform2D.IDENTITY):
+				frame.group_transform = outer * extra
 			if kind == FRAME_CLIP:
 				if not track.has("frame_clip"):
 					continue
 				frame["frame_clip"] = track.frame_clip
 				frame["frame_tag"] = track.get("frame_tag", "")
-				frame["blend"] = "normal"
+				frame["blend"] = track.get("blend", "normal")
 			elif kind == "portrait":
 				frame["mask"] = _sample_mask(track, key_time)
 				frame["blend"] = track.get("blend", "normal")
@@ -1176,8 +1234,7 @@ static func _apply_group(kind: String, pose: Dictionary, group: Dictionary) -> v
 		var corner := center - STAGE_SIZE * float(pose.scale) * 0.5
 		pose.x = corner.x
 		pose.y = corner.y
-		if rotation != 0.0:
-			pose.rotation = rotation
+		pose.rotation = float(pose.get("rotation", 0.0)) + rotation
 
 
 # ちょうど帯の開始で止まった台詞だけ、差し引きの丸めを元の台本時刻で補う。
@@ -1377,6 +1434,10 @@ static func _attach_trails(shot: Dictionary, track: Dictionary, at: float, frame
 		var fade := float(options.opacity) * float(count - index + 1) / float(count)
 		var local := when - key_origin(source)
 		var pose := _track_pose(source, local)
+		# 残像も同じ時刻の標準描画で描く（グループ制御は今まで通り残像には掛けない）。
+		var extra := standard_extra(track.kind, pose)
+		if extra != Transform2D.IDENTITY:
+			pose.draw_transform = extra
 		var key := [track.id, index]
 		if track.kind == COMPOSITION:
 			var item := []
@@ -1479,7 +1540,106 @@ static func composition_placement(pose: Dictionary) -> Transform2D:
 	var result := Transform2D(deg_to_rad(float(pose.rotation)), Vector2.ONE * float(pose.scale),
 		0.0, Vector2(pose.x, pose.y))
 	result.origin -= result.basis_xform(STAGE_SIZE * 0.5)
-	return result
+	return draw_transform(pose) * result
+
+
+# 項目の欄だけで単位を変える物か（保存は倍と 0〜1、欄は AviUtl2 と同じ % と透明度）。
+static func shown_converted(kind: Variant, prop: String) -> bool:
+	return prop in ["scale", "opacity"] and (kind in STANDARD_DRAW_KINDS or kind == GROUP_CONTROL)
+
+
+# 項目の欄の名前。単位を変える項目は AviUtl2 の名前（拡大率・透明度）にする。
+static func row_caption(kind: Variant, prop: String, fallback: String) -> String:
+	return STANDARD_DRAW_FIELDS[prop][0] if shown_converted(kind, prop) else fallback
+
+
+# 保存の値 → 欄に見せる値。拡大率は倍を %、透明度は 100 −（不透明度 × 100）。
+static func shown_value(kind: Variant, prop: String, stored: float) -> float:
+	if not shown_converted(kind, prop):
+		return stored
+	return stored * 100.0 if prop == "scale" else (1.0 - stored) * 100.0
+
+
+# 欄に入れた値 → 保存の値。
+static func stored_value(kind: Variant, prop: String, shown: float) -> float:
+	if not shown_converted(kind, prop):
+		return shown
+	return shown / 100.0 if prop == "scale" else 1.0 - shown / 100.0
+
+
+# 保存の範囲 [最小, 最大, きざみ] を欄の範囲へ。透明度は向きが逆になるので入れ替える。
+static func shown_limits(kind: Variant, prop: String, limits: Array[float]) -> Array[float]:
+	if not shown_converted(kind, prop):
+		return limits
+	var a := shown_value(kind, prop, limits[0])
+	var b := shown_value(kind, prop, limits[1])
+	return [minf(a, b), maxf(a, b), 0.01]
+
+
+# 標準描画で足した項目の保存の範囲 [最小, 最大, きざみ]。足した項目でなければ空。
+static func standard_limits(kind: Variant, prop: String) -> Array[float]:
+	if kind not in STANDARD_DRAW_KINDS or not STANDARD_DRAW_LIMITS.has(prop) or CHANNELS.get(kind, {}).has(prop):
+		return []
+	var bounds: Vector2 = STANDARD_DRAW_LIMITS[prop]
+	return [bounds.x, bounds.y, 0.0001 if prop == "scale" else 0.01]
+
+
+# 標準描画で足した変形（無ければ単位行列）。立ち絵・コマ送り・背景・演出の参照が使う。
+static func draw_transform(pose: Dictionary) -> Transform2D:
+	return pose.get("draw_transform", Transform2D.IDENTITY)
+
+
+# AviUtl2 の標準描画の行列。物の基準点 pivot を原点とする「元の大きさの座標」を舞台へ写す。
+# 順番：中心をずらす → 縦横比と拡大率 → X軸回転 → Y軸回転 → Z軸回転 → 位置 → Z の奥行き。
+# X/Y軸回転は正面から見た平行投影（遠近の歪みは付けない）。中心Zは回転の支点の奥行き。
+# 回転の向き（正の値でどちらへ倒れるか）と縦横比の向きは実機で未確認。
+static func standard_matrix(pivot: Vector2, pose: Dictionary) -> Transform2D:
+	var scale := float(pose.get("scale", 1.0))
+	var aspect := clampf(float(pose.get("aspect", 0.0)), -100.0, 100.0)
+	var stretch := Vector2(1.0 - maxf(aspect, 0.0) / 100.0, 1.0 + minf(aspect, 0.0) / 100.0) * scale
+	var center := Vector2(float(pose.get("center_x", 0.0)), float(pose.get("center_y", 0.0)))
+	var depth_center := float(pose.get("center_z", 0.0)) * scale
+	var a := deg_to_rad(float(pose.get("rotation_x", 0.0)))
+	var b := deg_to_rad(float(pose.get("rotation_y", 0.0)))
+	# 点 (u, v, -中心Z) を X軸、Y軸の順に回してから、奥行きを捨てて画面へ写す。
+	var tilt := Transform2D(Vector2(cos(b), 0.0), Vector2(sin(a) * sin(b), cos(a)),
+		Vector2(-depth_center * cos(a) * sin(b), depth_center * sin(a)))
+	var z := float(pose.get("z", 0.0))
+	var depth := STANDARD_DEPTH_FOCUS / maxf(1.0, STANDARD_DEPTH_FOCUS + z)
+	var perspective := Transform2D(0.0, Vector2.ONE * depth, 0.0, STAGE_SIZE * 0.5) \
+		* Transform2D(0.0, -STAGE_SIZE * 0.5)
+	return perspective * Transform2D(deg_to_rad(float(pose.get("rotation", 0.0))), pivot) * tilt \
+		* Transform2D(0.0, stretch, 0.0, Vector2.ZERO) * Transform2D(0.0, -center)
+
+
+# 種類ごとの描き方が既に行う変形（位置・Z軸回転・拡大率）に、標準描画の残りを足す行列。
+# 全部既定値なら単位行列を返し、今までと同じ描き方のままにする。
+static func standard_extra(kind: String, pose: Dictionary) -> Transform2D:
+	if kind not in STANDARD_DRAW_KINDS:
+		return Transform2D.IDENTITY
+	var native := kind in ["background", "portrait", FRAME_CLIP, COMPOSITION]
+	var changed := false
+	for prop: String in ["z", "center_x", "center_y", "center_z", "rotation_x", "rotation_y", "aspect"]:
+		changed = changed or float(pose.get(prop, 0.0)) != 0.0
+	if not native:
+		changed = changed or float(pose.get("rotation", 0.0)) != 0.0 or float(pose.get("scale", 1.0)) != 1.0
+	if not changed:
+		return Transform2D.IDENTITY
+	var pivot := Vector2(float(pose.get("x", 0.0)), float(pose.get("y", 0.0)))
+	if kind == "background":
+		# 背景の x / y は左上。回転と拡大は絵の中心で行う。
+		pivot += STAGE_SIZE * float(pose.get("scale", 1.0)) * 0.5
+	elif kind == "message_window":
+		pivot += Vector2(float(pose.get("width", 0.0)), float(pose.get("height", 0.0))) * 0.5
+	var own := Transform2D.IDENTITY
+	if native:
+		own = Transform2D(deg_to_rad(float(pose.get("rotation", 0.0))), Vector2.ONE * float(pose.get("scale", 1.0)),
+			0.0, pivot)
+	else:
+		own = Transform2D(0.0, pivot)
+	if absf(own.determinant()) <= 0.0:
+		return Transform2D.IDENTITY
+	return standard_matrix(pivot, pose) * own.affine_inverse()
 
 
 # マスクだけの曲線を親の帯の時刻で引く。PNGのぼかしは画像の透過を使う。

@@ -28,8 +28,9 @@ func _initialize() -> void:
 	portrait.blend = "wrong"
 	_check(not Cuts.validate(shot).is_empty(), "未知の合成指定は拒む")
 	portrait.blend = "multiply"
+	# 標準描画（#1563 O8）で、テキストも合成モードを持てる。
 	portrait.kind = "text"
-	_check(not Cuts.validate(shot).is_empty(), "字幕には合成の指定を持たせない")
+	_check(Cuts.validate(shot).is_empty(), "字幕にも合成モードを指定できる")
 	print("演出の合成　成功 %d、失敗 %d" % [_passes, _fails])
 	quit(int(_fails != 0))
 

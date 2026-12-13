@@ -127,6 +127,9 @@ func _run() -> void:
 			and probe.bands.size() > old_count and _drawn_visible(probe, scroll),
 		"表示領域を広げるとスクロールなしで新しく見える行を描く")
 	work.select_track(47)
+	# 標準描画（#1563 O8）で項目が増えたので、全項目が収まる高さにしてから切り替える。
+	scroll.custom_minimum_size.y = maxf(scroll.custom_minimum_size.y,
+		probe.HEADER + (work._current_channels().size() + 1) * probe.ROW)
 	var display := work.find_child("StoryTimelineDisplay", true, false) as OptionButton
 	display.select(1)
 	display.item_selected.emit(1)

@@ -2052,7 +2052,7 @@ func _setup_copy_sources(stage: Dictionary, owners: Array) -> void:
 		origin_number(String(row.id))
 
 
-const COPY_SQUAD_KEYS := ["leader", "leader_skill", "leader_skill_id", "leader_classic", "leader_classic_more", "leader_impact_followup",
+const COPY_SQUAD_KEYS := ["leader", "leader_skill", "leader_skill_id", "leader_classic", "leader_classic_more", "leader_classic_charge", "leader_impact_followup",
 	"leader_battle_bonuses", "leader_equipment", "leader_motion", "leader_growth", "leader_level", "leader_passives"]
 
 
@@ -4317,6 +4317,28 @@ func _type_classic_list(def: Dictionary) -> Array:
 	return out
 
 
+# 部隊の欄 leader_classic_charge（突撃、#1929）：{"skill": 原作式の技（func charge）, "classic": 解決した部品の組,
+#   "consti": {地形の id: 地形の値（原作 movetype の consti、0〜100）}}。1つ目の技が原作式のときだけ読む。読めなければ {}。
+func _classic_charge(squad: Dictionary, main_classic: bool, type_index: Dictionary, catalog: Dictionary) -> Dictionary:
+	var entry: Variant = squad.get("leader_classic_charge")
+	if not main_classic or not entry is Dictionary or not entry.get("classic") is Dictionary or (entry.classic as Dictionary).is_empty():
+		return {}
+	var skill: Variant = entry.get("skill")
+	if not _supported_personal_skill(skill, type_index, catalog) or skill.kind != CombatSkill.Classic.KIND:
+		return {}
+	var consti: Variant = entry.get("consti", {})
+	return {"skill": skill, "classic": entry.classic, "consti": consti if consti is Dictionary else {}}
+
+
+# 突撃の地形の値を、C++ に渡す地形の番号の順に並べる（書いていない地形は原作の既定 5）。
+func _classic_consti(values: Dictionary) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for id: String in _terrain_ids:
+		var v: Variant = values.get(id, 5)
+		out.append(clampi(int(v), 0, 100) if v is int or v is float else 5)
+	return out
+
+
 # 部隊の欄 leader_classic_more（#1797）：[{"skill": 原作式の技, "classic": 解決した部品の組}, ...]（8 個まで）。
 # 1つ目の技（leader_skill）が原作式のときだけ読む。読めない物は飛ばす。
 func _classic_more(squad: Dictionary, main_classic: bool, type_index: Dictionary, catalog: Dictionary) -> Array:
@@ -4429,7 +4451,8 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var adjusted := not is_same(definition, unit_defs[id])
 		if not path.is_empty() or custom or adjusted:
 			var more: Array = _classic_more(squad, custom and skill.kind == CombatSkill.Classic.KIND, type_index, catalog)
-			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", ""), squad.get("leader_skill_id", ""), statuses, more]
+			var charge: Dictionary = _classic_charge(squad, custom and skill.kind == CombatSkill.Classic.KIND, type_index, catalog)
+			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", ""), squad.get("leader_skill_id", ""), statuses, more, charge]
 			if not overrides.has(key):
 				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
 				var source := path
@@ -4449,6 +4472,11 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 							profiles.append(_add_motion_type(id, definition, source, rig, entry.skill, type_index, {"classic": entry.classic}))
 						if not native.set_unit_type_classic_alternates(overrides[key], profiles):
 							_target_warn("ほかの技（leader_classic_more）を登録できませんでした。1つ目の技だけで戦います。")
+					# 突撃（#1929）：突撃の技の型を作り、地形の値と一緒に C++ へ渡す。
+					if not charge.is_empty() and native.has_method(&"set_unit_type_classic_charge"):
+						var profile := _add_motion_type(id, definition, source, rig, charge.skill, type_index, {"classic": charge.classic})
+						if not native.set_unit_type_classic_charge(overrides[key], profile, _classic_consti(charge.consti)):
+							_target_warn("突撃の技（leader_classic_charge）を登録できませんでした。突撃しません。")
 				else:
 					overrides[key] = index
 			index = overrides[key]

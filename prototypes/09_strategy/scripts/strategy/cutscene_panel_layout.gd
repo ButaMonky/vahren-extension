@@ -28,7 +28,12 @@ var _frame: Control
 var _offsets := {}
 var _windows := {}
 var _closed := {"scenes": true, "objects": true, "markers": true, "layer": true, "text": true, "curve": true, "color": true, "player": true, "media1": true, "media2": true, "media3": true, "media4": true, "histogram": true, "log": true, "system": true}
+var _window_titles := {}
 var _last_rect := {}
+var _maximized := {}
+var _context_window := 0
+var _context_frame := -1
+var _context_point := Vector2.ZERO
 var _outline := Node2D.new()
 var _blank_grabber := ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8))
 
@@ -297,7 +302,13 @@ func _input(event: InputEvent) -> void:
 
 # 分離後は入力を受けたウィンドウ内だけで対象部品を探す。
 func _panel_input(event: InputEvent, window: Window) -> void:
-	if not is_visible_in_tree() or not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_RIGHT:
+	if not is_visible_in_tree() or not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_RIGHT:
+		return
+	# 子部品が解放時に開く場合も、同じ窓で受け取った入力位置を使う。
+	_context_window = window.get_instance_id()
+	_context_frame = Engine.get_process_frames()
+	_context_point = event.position
+	if not event.pressed:
 		return
 	var hovered := window.gui_get_hovered_control()
 	if not hovered or hovered is LineEdit or (hovered is TextEdit and hovered.context_menu_enabled):
@@ -344,7 +355,10 @@ func popup_at_panel(menu: PopupMenu, id: String) -> void:
 		window.add_child(menu)
 	else:
 		add_child(menu)
-	menu.position = Vector2i(window.get_mouse_position() if window.gui_embed_subwindows else window.get_screen_transform() * window.get_mouse_position())
+	var point := window.get_mouse_position()
+	if _context_window == window.get_instance_id() and _context_frame == Engine.get_process_frames():
+		point = _context_point
+	menu.position = Vector2i(point if window.gui_embed_subwindows else window.get_screen_transform() * point)
 	menu.popup()
 	window.set_input_as_handled()
 
@@ -575,11 +589,44 @@ func _set_open(id: String, opened: bool) -> void:
 		_arrange()
 
 
+# Windowsでは非表示にした窓を作り直すとき、最大化中の寸法が通常寸法に変わる。
+# 移動だけではサイズ変更通知が来ないので、表示中の通常窓だけ位置も追う。
+class PanelWindow extends Window:
+	var normal_rect: Rect2i
+	var maximized := false
+
+	func _process(_delta: float) -> void:
+		remember()
+
+	func remember() -> void:
+		if not visible:
+			return
+		if mode == MODE_WINDOWED:
+			normal_rect = Rect2i(position, size)
+			maximized = false
+		elif mode == MODE_MAXIMIZED:
+			maximized = true
+
+	func display(opened: bool) -> void:
+		if visible == opened:
+			return
+		if not opened:
+			remember()
+			hide()
+			return
+		mode = MODE_WINDOWED
+		position = normal_rect.position
+		size = normal_rect.size
+		show()
+		if maximized:
+			mode = MODE_MAXIMIZED
+
+
 # 編集画面から離れたときに、分離したパネルだけが残るのを防ぐ。
 func _sync_windows() -> void:
 	for id: String in _windows:
-		var window: Window = _windows[id]
-		window.visible = is_visible_in_tree() and not _closed.has(id)
+		var window: PanelWindow = _windows[id]
+		window.display(is_visible_in_tree() and not _closed.has(id))
 
 
 # ネイティブウィンドウの表示領域に収まるよう初回の位置・サイズを決める。
@@ -592,7 +639,10 @@ func _window_rect(id: String, panel: Control) -> Rect2i:
 		if bounds.has_point(rect.get_center()):
 			available = bounds
 			break
-	rect.size = rect.size.max(Vector2i(360, 240)).min(available.size)
+	# 初回だけ開きやすい寸法を使う。手動で縮めた別窓は前回の寸法で戻す。
+	if not _last_rect.has(id):
+		rect.size = rect.size.max(Vector2i(360, 240))
+	rect.size = rect.size.min(available.size)
 	rect.position = rect.position.clamp(available.position, available.end - rect.size)
 	return rect
 
@@ -609,8 +659,17 @@ class PanelHost extends MarginContainer:
 
 	# 操作を受けた窓を渡し、背景の親画面へ誤ってメニューを出さない。
 	func _input(event: InputEvent) -> void:
-		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 			receive.call(event, get_window())
+
+
+# 「表示」の固定名と区別し、別窓ではいま編集している対象を示す。
+func set_window_title(id: String, caption: String) -> void:
+	if _window_titles.get(id) == caption:
+		return
+	_window_titles[id] = caption
+	if _windows.has(id):
+		_windows[id].title = caption
 
 
 # タブを分離すると単独の窓になる。残りのタブと他の別窓は再作成しない。
@@ -620,18 +679,19 @@ func _detach(id: String) -> void:
 	var panel: Control = _panels[id]
 	var rect := _window_rect(id, panel)
 	_leave(id)
-	var window := Window.new()
+	var window := PanelWindow.new()
+	window.normal_rect = rect
+	window.maximized = _maximized.has(id)
 	window.name = "StoryWindow_" + id
-	window.title = TITLES[id]
+	window.title = _window_titles.get(id, TITLES[id])
 	window.visible = false
 	window.force_native = true
 	window.transient = true
 	window.exclusive = false
 	window.wrap_controls = true
-	window.min_size = Vector2i(320, 220)
-	window.size = rect.size
+	# 色設定は固有の最小寸法まで縮められる。
+	window.min_size = Vector2i(panel.get_combined_minimum_size().ceil()) if id == "color" else Vector2i(320, 220)
 	window.initial_position = Window.WINDOW_INITIAL_POSITION_ABSOLUTE
-	window.position = rect.position
 	window.close_requested.connect(_set_open.bind(id, false))
 	window.files_dropped.connect(_receive_files.bind(id))
 	add_child(window)
@@ -661,8 +721,13 @@ func _receive_files(paths: PackedStringArray, id: String) -> void:
 func _integrate(id: String) -> void:
 	if not _windows.has(id):
 		return
-	var window: Window = _windows[id]
-	_last_rect[id] = Rect2i(window.position, window.size)
+	var window: PanelWindow = _windows[id]
+	window.remember()
+	_last_rect[id] = window.normal_rect
+	if window.maximized:
+		_maximized[id] = true
+	else:
+		_maximized.erase(id)
 	_windows.erase(id)
 	window.hide()
 	_arrange()
