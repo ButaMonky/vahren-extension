@@ -366,6 +366,7 @@ class Timeline extends Control:
 	var _view_start := 0.0
 	var _zoom := 1.0
 	var _scale_level := -1
+	var _drag_scale := 0.0
 	var _extent := 0.0
 	var _edge_scroll := preload("cutscene_layer_edge_scroll.gd").new()
 	var _band_id := ""
@@ -472,9 +473,13 @@ class Timeline extends Control:
 		set_process(false)
 
 	# ラベルを固定し、右側の時間だけを拡大・横移動する。
+	func _fixed_scale() -> float:
+		return _drag_scale if _drag_scale > 0.0 else ScaleBar.SCALE[_scale_level]
+
+
 	func _visible_duration() -> float:
 		if _scale_level >= 0:
-			return _timeline_width() / (ScaleBar.SCALE[_scale_level] * FPS)
+			return _timeline_width() / (_fixed_scale() * FPS)
 		return maxf(0.01, float(workbench.shot.get("duration", 0.0))) / _zoom
 
 
@@ -488,14 +493,18 @@ class Timeline extends Control:
 
 
 	func set_scale_level(level: int, anchor := -1.0) -> void:
+		# 連続拡縮は左端の目盛りより小さくできる。縮小操作で逆に広げない。
+		if level < 0 and _drag_scale > 0.0 and _drag_scale < ScaleBar.SCALE[0]:
+			return
 		level = clampi(level, 0, ScaleBar.SCALE.size() - 1)
-		if level == _scale_level:
+		if level == _scale_level and _drag_scale == 0.0:
 			return
 		var before := _visible_duration()
 		if anchor < 0:
 			anchor = clampf(workbench.time, _view_start, _view_start + before)
 		var ratio := (anchor - _view_start) / before
 		_scale_level = level
+		_drag_scale = 0.0
 		_extent = maxf(_extent, _visible_duration())
 		_view_start = anchor - ratio * _visible_duration()
 		clamp_view()
@@ -541,6 +550,7 @@ class Timeline extends Control:
 		_view_start = 0.0
 		_zoom = 1.0
 		_scale_level = -1
+		_drag_scale = 0.0
 		_extent = 0.0
 
 
@@ -549,6 +559,7 @@ class Timeline extends Control:
 		_view_start = 0.0
 		_zoom = 1.0
 		_scale_level = -1
+		_drag_scale = 0.0
 		_extent = 0.0
 		queue_redraw()
 
@@ -1378,7 +1389,7 @@ class Timeline extends Control:
 		var major := step * maxi(1, ceili(92.0 / (step * pixels)))
 		if _scale_level >= 0:
 			# 実機では10小目盛りを一組とし、拡大時は1コマまで刻む。
-			major = maxi(1, floori(10.0 / ScaleBar.SCALE[_scale_level] + 0.00001)) * 10.0 / FPS
+			major = maxi(1, floori(10.0 / _fixed_scale() + 0.00001)) * 10.0 / FPS
 		var divisions := 10 if _scale_level >= 0 else _subdivisions(major, pixels)
 		# 代替書体でも時刻の末尾を切らず、幅が足りない時だけ表示の間隔を広げる。
 		var label_width := font.get_string_size(_stamp(last), HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
