@@ -249,6 +249,9 @@ func _setup_battle_view() -> void:
 		sim.battle_event_requested.connect(_on_battle_event_requested)
 	_battle_event_dispatched = -1
 	sim.battle_event_reannounce()
+	# 技の付け替え・Lua の変身・巻き戻しで姿が替わった人の絵を替える（段階 S5、覚醒と同じ入口）。
+	if not sim.unit_form_changed.is_connected(_on_unit_form_changed):
+		sim.unit_form_changed.connect(_on_unit_form_changed)
 	if is_instance_valid(_hit_log) and _hit_log.visible:
 		_start_hit_log()
 	var m = sim.map
@@ -679,6 +682,11 @@ func _finish_battle_dialogue(track: Dictionary) -> void:
 		push_warning("人材「%s」を兵種「%s」に変身できませんでした。" % [form.person, form.unit])
 		return
 	view.on_unit_awakening(unit)
+
+
+func _on_unit_form_changed(unit: int) -> void:
+	if is_instance_valid(view):
+		view.on_unit_awakening(unit)
 
 
 func _unhandled_input(event: InputEvent) -> void:
