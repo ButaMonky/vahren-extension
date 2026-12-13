@@ -1596,12 +1596,20 @@ func _build_atlas() -> void:
 	var images: Array = []
 	var object_defs := _atlas_object_definitions()
 	var unit_slot := PackedInt32Array()          # 兵種 × 2 + 陣営 → images の番号
+	# 同じ絵・同じ足元の兵種（技だけ違う型、戦闘の途中で足した型など）は1枚を使い回す。
+	# 型の数だけ同じ絵を詰めるとアトラスが大きくなりすぎ、絵の板が作れず灰色の四角になる。
+	var unit_image_slot := {}
 	for ti in sim.types.size():
 		var chip: Dictionary = sim.types[ti]["chip"]
 		for tm in 2:
 			if chip.has("image"):
-				unit_slot.append(images.size())
-				images.append([TilesetRes.load_png(String(chip["image"]).replace("%d", str(tm))), Vector2(float(chip["foot_x"]), float(chip["foot_y"]))])
+				var path := String(chip["image"]).replace("%d", str(tm))
+				var foot := Vector2(float(chip["foot_x"]), float(chip["foot_y"]))
+				var key := "%s|%s|%s" % [path, foot.x, foot.y]
+				if not unit_image_slot.has(key):
+					unit_image_slot[key] = images.size()
+					images.append([TilesetRes.load_png(path), foot])
+				unit_slot.append(int(unit_image_slot[key]))
 			else:
 				unit_slot.append(-1)
 	var rig_slots := _rig_view.append_atlas_images(sim, images)
