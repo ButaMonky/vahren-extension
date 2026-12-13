@@ -397,6 +397,9 @@ struct UnitType {
 	// 合図 HA（BATTLE-HOOKS.md §5）：この型で技を始めたら EV_CAST を出す。途中保存には入れない（復元時に登録し直す）。
 	bool notify_cast = false;
 	float classic_range_min = 0, classic_check = 0;
+	// 1人に複数の技（#1797）：ほかの原作式の技を持つ型（技の型）の番号を、原作の技の一覧の順に並べる（8 個まで）。
+	// 攻撃するときは自分の技 → この順に見て、使える最初の技を使う（原作 0x57C180）。途中保存には入れない（準備で作り直す）。
+	std::vector<int> classic_alternates;
 	TargetSpec target;                    // 対象選び（今は ally_buff だけが使う）。途中保存には入れない
 	AllyBuffDef ally_buff;                // 補助の技。途中保存には入れない（復元時は今の型の値を残す）
 	int friendly_fire = 0;                // 味方への当たり方：0=当たらない 1=味方の建物だけ 2=味方の兵と建物
@@ -735,6 +738,7 @@ public:
 	int add_classic_skill(int entry_part);
 	bool set_classic_part_next(int part, int list, const std::vector<int> &next);
 	bool set_unit_type_classic_skill(int type, int skill, float range_min_px, float check_px);
+	bool set_unit_type_classic_alternates(int type, const std::vector<int> &profiles);
 	const std::vector<ClassicShot> &classic_shots() const { return classic.shots; }
 	const ClassicBook &classic_parts() const { return classic_book; }
 	// Lua で作った部品（#1496）。parts の next の番号は、0 以上＝この組の中の番号、負＝登録した部品 (−n−1)。
@@ -921,6 +925,9 @@ private:
 	bool cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t);
 	// 原作式の回復（段階3）。入口の部品が func heal の型ならその部品、そうでなければ nullptr。
 	const ClassicPart *classic_heal_part(const UnitType &t) const;
+	bool classic_heals(const UnitType &t) const;   // 自分か、ほかの技（#1797）に原作式の回復がある
+	bool classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge) const;
+	int pick_classic_profile(const Unit &u, const Unit &o, float lunge) const;   // −1=自分の技 −2=使える技が無い
 	void resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
 			const SkillCastGate &casts);
 	void advance_classic_shots();
