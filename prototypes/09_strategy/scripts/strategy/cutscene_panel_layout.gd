@@ -2,6 +2,7 @@
 extends MarginContainer
 
 signal files_received(paths: PackedStringArray)
+var drop_window: Window
 var preview_context: Callable
 signal panel_key(event: InputEvent, viewport: Viewport)
 
@@ -733,7 +734,9 @@ func _receive_files(paths: PackedStringArray, id: String) -> void:
 	if exclusive != null and exclusive != parent_window:
 		return
 	if is_visible_in_tree() and _windows.has(id) and not _closed.has(id):
+		drop_window = _windows[id]
 		files_received.emit(paths)
+		drop_window = null
 
 
 # 元のエリアに単独枠として戻し、次の分離時に前回の窓位置を使う。
