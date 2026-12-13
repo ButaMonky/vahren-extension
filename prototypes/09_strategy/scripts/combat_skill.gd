@@ -15,7 +15,13 @@ const SUMMON_PLACES := ["caster", "target", "person"]
 const SUMMON_SIDES := ["ally", "enemy", "neutral"]
 const SUMMON_SECONDS_MAX := 3600
 const SUMMON_FOLLOW_RADIUS_MAX := 12.0
-const SUMMON_KEYS := ["squad", "vanish_with_caster", "seconds", "level", "place", "place_person", "follow", "side"]
+const SUMMON_KEYS := ["squad", "vanish_with_caster", "seconds", "level", "place", "place_person", "follow", "side", "limits"]
+# ⑨ 限度数 A（BATTLE-SUMMON-SKILLS §1.4）：技の欄 summon.limits の行。
+const SUMMON_LIMIT_ROWS := 8
+const SUMMON_LIMIT_WHATS := ["uses", "spawned", "alive"]
+const SUMMON_LIMIT_BYS := ["skill", "caster", "squad", "side", "field"]
+const SUMMON_LIMIT_STATS := ["level", "hp", "atk", "def", "speed"]
+const SUMMON_LIMIT_MAX := 9999
 const PULSE_COUNT_MAX := 8
 const PULSE_INTERVAL_DEFAULT := 0.50
 const PIERCING_HITS_MAX := 32
@@ -156,7 +162,7 @@ static func summon_unit_ids(skill: Dictionary) -> Array:
 	return value.duplicate()
 
 
-# 欄 summon（§1.1・§1.3）の誤り。正しければ空。limits（⑨）は段階 S2b、grant は S5、persons は S3 で受け付ける。
+# 欄 summon（§1.1・§1.3・§1.4）の誤り。正しければ空。grant は S5、persons は S3、limits の forever は S6 で受け付ける。
 static func summon_problem(skill: Dictionary) -> String:
 	if not skill.has("summon"):
 		return "" if skill.get("unit") is String else "兵種の配列は召喚の設定（summon）がある技だけで使えます"
@@ -202,6 +208,43 @@ static func summon_problem(skill: Dictionary) -> String:
 		if follow.has("person") != (follow.to == "person") \
 				or (follow.has("person") and (not follow.person is String or follow.person.is_empty())):
 			return "follow.person（人材ID）は to が person のときだけ書きます"
+	if value.has("limits"):
+		var limits: Variant = value.limits
+		if not limits is Array or limits.size() > SUMMON_LIMIT_ROWS:
+			return "limits（限度数）は %d 行までの配列です" % SUMMON_LIMIT_ROWS
+		for row: Variant in limits:
+			var problem := summon_limit_row_problem(row)
+			if not problem.is_empty():
+				return problem
+	return ""
+
+
+# ⑨ A の1行の誤り。正しければ空。
+static func summon_limit_row_problem(row: Variant) -> String:
+	if not row is Dictionary:
+		return "限度数の行は {\"what\", \"by\", \"max\"} の表です"
+	for key: Variant in row:
+		if not ["what", "by", "span", "max"].has(key):
+			return "限度数の行に知らない欄 %s があります" % str(key)
+	if not SUMMON_LIMIT_WHATS.has(row.get("what")):
+		return "限度数の what は uses・spawned・alive のどれかです"
+	if not SUMMON_LIMIT_BYS.has(row.get("by")):
+		return "限度数の by は skill・caster・squad・side・field のどれかです"
+	var span: Variant = row.get("span", "battle")
+	if span == "forever":
+		return "ずっと数える限度数は S6 の後で使えます" if row.what != "alive" else "alive は forever と組めません"
+	if span != "battle":
+		return "限度数の span は battle です"
+	var limit: Variant = row.get("max")
+	if limit is Dictionary:
+		for key: Variant in limit:
+			if not ["stat", "percent", "add"].has(key):
+				return "限度数の max に知らない欄 %s があります" % str(key)
+		if not SUMMON_LIMIT_STATS.has(limit.get("stat")) or not _whole_within(limit.get("percent", 100), 1, 1000) \
+				or not _whole_within(limit.get("add", 0), -99, 99):
+			return "限度数の max は {\"stat\": level・hp・atk・def・speed, \"percent\": 1〜1000, \"add\": -99〜99} です"
+	elif not _whole_within(limit, 0, SUMMON_LIMIT_MAX):
+		return "限度数の max は 0〜%d の整数か、能力から決める表です" % SUMMON_LIMIT_MAX
 	return ""
 
 
@@ -215,6 +258,13 @@ static func summon_options(skill: Dictionary) -> Dictionary:
 		"side": String(value.get("side", "ally")), "alive_cap": int(skill.get("alive_cap", skill.get("count", 1)))}
 	if value.has("follow"):
 		options.follow = (value.follow as Dictionary).duplicate()
+	# ⑨ A：今の alive_cap は先頭の行「この技で同時に居られる数」として読み替える（§1.4）。
+	var limits: Array = [{"what": "alive", "by": "skill", "max": options.alive_cap}]
+	for row: Dictionary in value.get("limits", []):
+		var copy := {"what": String(row.what), "by": String(row.by)}
+		copy["max"] = (row.max as Dictionary).duplicate() if row.max is Dictionary else int(row.max)
+		limits.append(copy)
+	options.limits = limits
 	return options
 
 
@@ -1451,6 +1501,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 			# 召喚の設定がある技（§1.2）：C++ は溜めの後に知らせだけを出し、出すのは戦闘の係（battle_summons.gd）。
 			if skill.has("summon"):
 				copy.summon_wave.deferred = true
+				# 同時の数は戦闘の係が ⑨ A の行で見る。C++ には使い手ごとの上限 24 だけを残す（§1.4）。
+				copy.summon_wave.alive_cap = SUMMON_ALIVE_MAX
 				copy["summon_options"] = summon_options(skill)
 		"fixed_strike":
 			if not skill.get("fixed_strike_particles", {}).is_empty():

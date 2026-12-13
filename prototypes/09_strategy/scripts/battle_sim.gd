@@ -1749,7 +1749,28 @@ func _lua_summon_unit(caster: int, spec: Variant) -> Variant:
 	var total: int = units.size() * int(count)
 	if total > limit:
 		summons.warn_once("lua_units", "summon_unit は1回の実行で %d 体までです。並べた順に上限まで出し、残りは出しません。" % BattleSummons.LUA_UNIT_LIMIT)
-	return summons.spawn(self, caster, options, -1, limit)
+	# 数え（⑨）はその Lua の技の分として入る（A の行は見ない。§1.4）。
+	var kind: int = int(spec.skill_type) if _whole_in(spec.get("skill_type"), 0, types.size() - 1) else -1
+	return summons.spawn(self, caster, options, kind, limit)
+
+
+# 欄 summon の技の型に技ID を書く（⑨ の「この技」の数えの鍵。技ID が分からない型は型の ID で数える）。
+func _name_summon_skill(index: int, skill_id: String) -> void:
+	if index < 0 or index >= types.size() or skill_id.is_empty():
+		return
+	var options: Variant = types[index].get("summon_options")
+	if options is Dictionary and not options.has("skill"):
+		options["skill"] = skill_id
+
+
+# ⑨ の「この技」の鍵：技ID（分からなければ型の ID）。
+func summon_skill_key(kind: int) -> String:
+	if kind < 0 or kind >= types.size():
+		return ""
+	var options: Variant = types[kind].get("summon_options")
+	if options is Dictionary and String(options.get("skill", "")) != "":
+		return String(options.skill)
+	return "#%d" % kind
 
 
 static func _whole_in(value: Variant, low: int, high: int) -> bool:
@@ -1783,6 +1804,7 @@ func form_type(unit_id: String, skill_id: String, person_id: String) -> int:
 		if not _supported_personal_skill(skill, ids, catalog):
 			return -1
 		synthetic.leader_skill = skill
+		synthetic.leader_skill_id = skill_id
 		if skill.kind == CombatSkill.Classic.KIND:
 			synthetic.leader_classic = CombatSkill.Classic.resolve(skill, skill_id, skills)
 		synthetic.leader_impact_followup = CombatSkill.resolve_impact_followup(skill, skills, catalog)
@@ -2190,6 +2212,11 @@ func _setup_skill_cast_lua() -> void:
 # 型 index の発動条件の Lua を組み立てる（同じ本文は1回だけ。後から足した型にも使う）。
 func _setup_skill_cast_type(index: int) -> void:
 	var source: Variant = types[index].get("cast_lua", "")
+	# ⑨ 限度数 A（BATTLE-SUMMON-SKILLS §1.4）：欄 summon の技は発動条件の門で行を見る（Lua が無くても門を通す）。
+	if types[index].has("summon_options") and native.has_method(&"step_author_lua"):
+		if _cast_lua_mask.size() < types.size():
+			_cast_lua_mask.resize(types.size())
+		_cast_lua_mask[index] = 1
 	if not source is String or source.is_empty():
 		return
 	_cast_lua_sources.append([index, source])
@@ -2216,16 +2243,62 @@ func _setup_skill_cast_type(index: int) -> void:
 
 
 # 発動直前の値を読む。失敗の警告は同じ本文につき戦闘で一度だけ出す。
-func _evaluate_skill_cast_lua(type_index: int, at_tick: int, hp: float, maximum: float, target_hp: Variant, target_max: Variant) -> bool:
+#   caster は使い手の番号（7つ目の引数。古い戦闘ライブラリは渡さないので -1）。
+func _evaluate_skill_cast_lua(type_index: int, at_tick: int, hp: float, maximum: float, target_hp: Variant, target_max: Variant,
+		caster := -1) -> bool:
+	var options: Variant = types[type_index].get("summon_options") if type_index >= 0 and type_index < types.size() else null
+	if options is Dictionary:
+		# ⑨ A：使い手が分からない（古いライブラリ）ときは数えを調べられないので使わない。
+		if caster < 0:
+			summons.warn_once("gate_caster", "この戦闘ライブラリでは召喚の限度数を調べられないため、召喚の設定がある技を使いません。")
+			return false
+		if summons.room(self, caster, type_index, options) <= 0:
+			return false
+		if not _cast_lua_programs.has(type_index) and not _cast_lua_compile_issues.has(type_index):
+			return true
 	var program: String = _cast_lua_programs.get(type_index, "")
 	if program.is_empty():
 		return false
-	var result := _cast_lua_runner.evaluate(program, at_tick, hp, maximum, target_hp, target_max)
+	var result := _cast_lua_runner.evaluate(program, at_tick, hp, maximum, target_hp, target_max, _cast_lua_read, caster, type_index)
 	var problem: String = result.problem
 	if not problem.is_empty() and not _cast_lua_runtime_issues.has(program):
 		_cast_lua_runtime_issues[program] = true
 		push_warning("発動条件のLua（%s）: %s" % [type_ids[type_index], problem])
 	return bool(result.allowed)
+
+
+# 発動条件の Lua の読み取り（今は summon_count だけ。§1.4 B）。
+func _cast_lua_read(kind: String, unit: int, extra: Variant) -> Variant:
+	if kind == "summon_count":
+		return _summon_count(unit, extra)
+	return null
+
+
+# ⑨ B：summon_count{what, by, span, unit, skill}。誤りは文字列で返す（Lua が error にする）。
+#   extra.skill_type はその Lua の技の型（skill を省いたときの「この技」）。
+func _summon_count(caster: int, spec: Variant) -> Variant:
+	if not spec is Dictionary:
+		return "summon_count には欄の表 {...} を渡してください"
+	if not ["uses", "spawned", "alive"].has(spec.get("what")):
+		return "summon_count の what は uses・spawned・alive のどれかです"
+	if not BattleSummons.BYS.has(spec.get("by")):
+		return "summon_count の by は skill・caster・squad・side・field のどれかです"
+	var span: Variant = spec.get("span", "battle")
+	if span == "forever":
+		return "ずっと数える限度数は S6 の後で使えます"
+	if span != "battle":
+		return "summon_count の span は battle です"
+	var who: Variant = spec.get("unit", caster)
+	if not _whole_in(who, 0, n - 1):
+		return "summon_count の unit はユニット番号です"
+	var skill := ""
+	if spec.has("skill"):
+		if not spec.skill is String or String(spec.skill).is_empty():
+			return "summon_count の skill は技IDです"
+		skill = String(spec.skill)
+	elif Growth.is_number(spec.get("skill_type")):
+		skill = summon_skill_key(int(spec.skill_type))
+	return summons.count(self, String(spec.what), String(spec.by), int(who), skill)
 
 
 # 同じ本文は戦闘ごとに一度だけ組み立て、命中通知から隊長の型で引く。
@@ -2472,6 +2545,7 @@ func _apply_lua_result(result: Dictionary, source: int, target: int, type_number
 	_request_rewind_save_from_lua(result, source, type_number)
 	_apply_watch_requests(result.get("watches", []), source, type_number)
 	_apply_fire_requests(result.get("fires", []), source, type_number)
+	summons.apply_limit_adds(self, result.get("summon_limits", []))
 
 
 # 原作式の技の fire の要求（#1496）を書いた順に出す。部品は C++ の部品の表に足し（同じ組は1回だけ）、
@@ -2617,6 +2691,8 @@ func skill_sealed(unit: int) -> bool:
 func _lua_context(place: String, extra := {}, type_number := -1) -> Dictionary:
 	var context := {"place": place, "now": native_tick, "rate": rate()}
 	context.merge(extra, true)
+	if type_number >= 0:
+		context["skill_type"] = type_number
 	if type_number >= 0 and type_number < types.size() and type_number < type_ids.size():
 		var entries: Variant = types[type_number].get("hooks")
 		if entries is Array and not (entries as Array).is_empty():
@@ -3532,6 +3608,8 @@ func _hit_lua_read(what: Variant, unit_value: Variant, extra: Variant) -> Varian
 		# 召喚（段階 S2 §6）：その場で出し、出た番号の配列を返す。
 		"summon_unit":
 			return _lua_summon_unit(unit, extra)
+		"summon_count":
+			return _summon_count(unit, extra)
 		# 巻き戻し（#1447）：保存できるか・保存を持っているか（使い手は hit_attacker）。
 		#   rewind_can_save の extra は持ち主の番号（#1468 段階C）。数でない（Lua で省略して "" が来た）ときは持ち主＝使い手。
 		"rewind_can_save":
@@ -3750,7 +3828,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var definition := Equipment.apply(unit_defs[id], gear, personal)
 		var adjusted := not is_same(definition, unit_defs[id])
 		if not path.is_empty() or custom or adjusted:
-			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", "")]
+			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", ""), squad.get("leader_skill_id", "")]
 			if not overrides.has(key):
 				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
 				var source := path
@@ -3760,6 +3838,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					source = base.get("path", "")
 				if custom or not rig.is_empty() or adjusted:
 					overrides[key] = _add_motion_type(id, definition, source, rig, skill if custom else {}, type_index, followup)
+					_name_summon_skill(overrides[key], String(squad.get("leader_skill_id", "")))
 				else:
 					overrides[key] = index
 			index = overrides[key]
@@ -4756,7 +4835,7 @@ func _run_rewind_lua(caster: int) -> Dictionary:
 			_skill_hit_problems["rewind:" + program] = true
 			push_warning("戻る直前のLua（%s）: %s" % [type_ids[type_number], result.problem])
 		return {}
-	var dropped: bool = result.has("status") or result.has("exp") or result.has("hp") or result.has("fires") \
+	var dropped: bool = result.has("status") or result.has("exp") or result.has("hp") or result.has("fires") or result.has("summon_limits") \
 		or not String(result.get("effect", "")).is_empty() or not String(result.get("remove", "")).is_empty()
 	if dropped and not _skill_hit_problems.has("rewind-drop:" + program):
 		_skill_hit_problems["rewind-drop:" + program] = true
@@ -4981,6 +5060,11 @@ func capture_checkpoint() -> PackedByteArray:
 	# 召喚の係の召喚物（段階 S2 §9.1）：あるときだけ。版は上げない（#1482 の開発中の保存方針）。
 	if not summons.rows.is_empty():
 		payload.summons = summons.checkpoint_rows()
+	# ⑨ の数え・Lua の上限の足し引き（段階 S2b §9.1）：あるときだけ。
+	if not summons.counts.is_empty():
+		payload.summon_counts = summons.checkpoint_counts()
+	if not summons.limit_adds.is_empty():
+		payload.summon_limit_adds = summons.limit_adds.duplicate(true)
 	# 合図の見張り・使った回数・持ち越しがあるときだけ版9にして残す（#1539 §6。版9は版6〜8の欄も持てる）。
 	if not _hooks.is_idle():
 		payload.version = 9
@@ -5161,6 +5245,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var has_seals: bool = state.has("skill_seals")
 	var has_summons: bool = state.has("summons")
 	var summon_rows: Variant = []
+	var summon_counts: Variant = {}
+	var summon_adds: Variant = []
 	if has_seals and (int(state.version) < 8 or not state.skill_seals is PackedInt32Array):
 		return _checkpoint_error("保存された技の封印を読めません。")
 	# 合図（#1539 §6）：版9だけが持てる。4つの欄がそろっていること。中身は保存の C++ の状態のユニット数と照らして確かめる。
@@ -5221,6 +5307,14 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			summon_rows = BattleSummons.read_rows(state.summons, probe.unit_count(), probe.squad_count(), types.size())
 			if summon_rows == null:
 				return _checkpoint_error("保存された召喚物の記録を読めません。")
+		if state.has("summon_counts"):
+			summon_counts = BattleSummons.read_counts(state.summon_counts, probe.unit_count(), probe.squad_count())
+			if summon_counts == null:
+				return _checkpoint_error("保存された召喚の数えを読めません。")
+		if state.has("summon_limit_adds"):
+			summon_adds = BattleSummons.read_limit_adds(state.summon_limit_adds, probe.unit_count())
+			if summon_adds == null:
+				return _checkpoint_error("保存された召喚の上限の足し引きを読めません。")
 		if has_hooks and not BattleHooks.checkpoint_valid(state.hooks, state.hook_seq, state.hook_used, state.hook_queue,
 				probe.unit_count(), type_ids, types):
 			return _checkpoint_error("保存された合図の見張りを読めません。")
@@ -5261,6 +5355,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			_skill_seals[unit] = true
 	# 召喚物の表（つなぎ・cpu_always の入れ直しは _finish_checkpoint_restore）。
 	summons.rows = summon_rows
+	summons.counts = summon_counts
+	summons.limit_adds = summon_adds
 	scripted_squad_holds.clear()
 	for squad: int in held:
 		scripted_squad_holds[squad] = true
@@ -5498,6 +5594,8 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_battle_event_seq = maxi(_battle_event_seq, candidate._battle_event_seq)
 	_skill_seals = candidate._skill_seals
 	summons.rows = candidate.summons.rows
+	summons.counts = candidate.summons.counts
+	summons.limit_adds = candidate.summons.limit_adds
 	types = candidate.types
 	type_ids = candidate.type_ids
 	_scripted_skill_types = candidate._scripted_skill_types

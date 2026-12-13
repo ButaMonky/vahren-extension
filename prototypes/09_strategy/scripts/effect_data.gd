@@ -54,6 +54,9 @@ static func private_effect_problem(raw: Variant, stock: Dictionary) -> String:
 		# 踏みとどまる（#1539 段階 H3）：倒れる代わりに体力1で残り、この状態が1重減る。省略は false（既定の欄には足さない）。
 		if not definition.get("endure", false) is bool:
 			return "効果「%s」の「踏みとどまる」は true か false で指定してください。" % id
+		# 召喚の上限を足す（BATTLE-SUMMON-SKILLS §1.4 C）。省略は無し（既定の欄には足さない）。
+		if definition.has("summon_limit") and not summon_limit_problem(definition.summon_limit).is_empty():
+			return "効果「%s」の「召喚の上限を足す」：%s" % [id, summon_limit_problem(definition.summon_limit)]
 		for key: String in NUMBERS:
 			var value: Variant = definition.get(key, EFFECT_DEFAULTS[key])
 			var field: Array = NUMBERS[key]
@@ -65,6 +68,26 @@ static func private_effect_problem(raw: Variant, stock: Dictionary) -> String:
 		var stacks := float(definition.get("max_stacks", EFFECT_DEFAULTS.max_stacks))
 		if stacks != floorf(stacks):
 			return "効果「%s」の重なりの上限は整数で指定してください。" % id
+	return ""
+
+
+# 状態の欄 summon_limit（§1.4 C）：[{"add": -99〜99, "what": 省略＝どれでも, "skill": 技ID 省略＝どれでも}]、4件まで。
+static func summon_limit_problem(value: Variant) -> String:
+	if not value is Array or value.size() > 4:
+		return "4件までの配列で書いてください"
+	for row: Variant in value:
+		if not row is Dictionary:
+			return "行は {\"add\": 数} の表です"
+		for key: Variant in row:
+			if not ["add", "what", "skill"].has(key):
+				return "知らない欄 %s があります" % str(key)
+		var add: Variant = row.get("add")
+		if not (add is int or add is float) or float(add) != floorf(float(add)) or float(add) < -99.0 or float(add) > 99.0:
+			return "add は -99〜99 の整数です"
+		if row.has("what") and not ["uses", "spawned", "alive"].has(row.what):
+			return "what は uses・spawned・alive のどれかです"
+		if row.has("skill") and (not row.skill is String or row.skill.is_empty()):
+			return "skill は技IDです"
 	return ""
 
 

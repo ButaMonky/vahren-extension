@@ -69,8 +69,8 @@ local watch_requests, hook_info, hook_name_set, hook_skill
 local event_request
 -- 原作式の技（#1496）：この実行で作った部品の数・撃つ要求 {"fire", 部品の組か "技ID#部品名", at, target}。
 local shot_count, fire_requests
--- 召喚（段階 S2）：この実行で summon_unit を呼んだ回数と出た体数。
-local summon_calls, summon_total
+-- 召喚（段階 S2）：この実行で summon_unit を呼んだ回数と出た体数・この Lua の技の型・上限の足し引きの要求。
+local summon_calls, summon_total, summon_skill_type, summon_limit_requests
 local api = {}
 -- 値だけを扱う基本の関数（ファイル・OS・pcall は置かない）。
 for _, name in ipairs({"ipairs", "pairs", "next", "type", "tostring", "tonumber"}) do api[name] = _G[name] end
@@ -386,6 +386,7 @@ function api.summon_unit(spec)
     summon_calls = summon_calls + 1
     if read == nil or attacker == nil then return {} end
     out.room = 24 - summon_total
+    out.skill_type = summon_skill_type
     local result = read("summon_unit", attacker, out)
     if type(result) == "string" then error(result, 2) end
     if type(result) ~= "table" then return {} end
@@ -393,6 +394,55 @@ function api.summon_unit(spec)
     for i = 1, #result do copy[i] = result[i] end
     summon_total = summon_total + #copy
     return copy
+end
+
+-- ⑨ 限度数（段階 S2b）。summon_count は読むだけ（整数）。summon_limit_add は要求（Lua の後に適用、巻き戻しで戻らない）。
+local SUMMON_COUNT_KEYS = {what = true, by = true, span = true, unit = true, skill = true}
+function api.summon_count(spec)
+    if type(spec) ~= "table" then error("summon_count には欄の表 {...} を渡してください", 2) end
+    local out = {}
+    for key, value in pairs(spec) do
+        if type(key) ~= "string" or not SUMMON_COUNT_KEYS[key] then
+            error("summon_count に知らない欄 " .. tostring(key) .. " があります", 2)
+        end
+        if type(value) == "table" then error("summon_count の欄に表は書けません", 2) end
+        out[key] = value
+    end
+    if read == nil or attacker == nil then return 0 end
+    out.skill_type = summon_skill_type
+    local result = read("summon_count", attacker, out)
+    if type(result) == "string" then error(result, 2) end
+    return type(result) == "number" and result or 0
+end
+function api.summon_limit_add(u, n, opts)
+    u = unit_number(u)
+    if type(n) ~= "number" or n % 1 ~= 0 or n < -99 or n > 99 then
+        error("summon_limit_add の n は -99〜99 の整数です", 2)
+    end
+    local what, skill = "", ""
+    if opts ~= nil then
+        if type(opts) ~= "table" then error("summon_limit_add の3つ目は {what = ..., skill = ...} です", 2) end
+        for key, value in pairs(opts) do
+            if key ~= "what" and key ~= "skill" then
+                error("summon_limit_add に知らない欄 " .. tostring(key) .. " があります", 2)
+            end
+        end
+        if opts.what ~= nil then
+            if opts.what ~= "uses" and opts.what ~= "spawned" and opts.what ~= "alive" then
+                error("summon_limit_add の what は uses・spawned・alive のどれかです", 2)
+            end
+            what = opts.what
+        end
+        if opts.skill ~= nil then
+            if type(opts.skill) ~= "string" or #opts.skill == 0 or #opts.skill > 128 then
+                error("summon_limit_add の skill は技IDです", 2)
+            end
+            skill = opts.skill
+        end
+    end
+    if #summon_limit_requests >= 64 then error("1回の実行で summon_limit_add は64件までです", 2) end
+    if now ~= nil then summon_limit_requests[#summon_limit_requests + 1] = {u, n, what, skill} end
+    return now ~= nil
 end
 
 -- 時限の印（#1468 段階B）。時刻は C++ の刻み（巻き戻しで戻る時計）。要求は Lua の後に書いた順に適用する。
@@ -859,11 +909,12 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     damage, tick, requested, removing, rewind_holder_req = hit_damage, battle_tick, nil, false, false
     event_request = nil
     shot_count, fire_requests = 0, {}
-    summon_calls, summon_total = 0, 0
+    summon_calls, summon_total, summon_limit_requests = 0, 0, {}
     seal_requests, hp_requests, watch_requests = {}, {}, {}
     attacker, target, read, exp_requests, status_requests = hit_attacker, hit_target, lookup, {}, {}
     context = type(context) == "table" and context or {}
     place, now, rate = context.place or "hit", context.now, context.rate or 30
+    summon_skill_type = context.skill_type
     floor_tick = context.floor or now
     timer_info, timer_requests = {context.timer_unit, context.timer_source, context.timer_name}, {}
     hook_info = {context.hook_unit, context.hook_on, context.hook_other, context.hook_amount, context.hook_detail,
@@ -887,11 +938,11 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
     if removing then
         return {effect = "", remove = requested, problem = "", exp = request_list(), status = status_list(), rewind = rewind,
             timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request,
-            fires = fire_list()}
+            fires = fire_list(), summon_limits = summon_limit_requests}
     end
     return {effect = requested or "", problem = "", exp = request_list(), status = status_list(), rewind = rewind,
         timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request,
-            fires = fire_list()}
+            fires = fire_list(), summon_limits = summon_limit_requests}
 end
 """
 
@@ -984,6 +1035,10 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 	result.erase("fires")
 	if not fire_rows.is_empty():
 		result["fires"] = fire_rows
+	var limit_rows := _summon_limit_rows(result.get("summon_limits"))
+	result.erase("summon_limits")
+	if not limit_rows.is_empty():
+		result["summon_limits"] = limit_rows
 	var event_name: Variant = result.get("battle_event")
 	result.erase("battle_event")
 	if event_name is String and not event_name.is_empty():
@@ -995,6 +1050,16 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 		if not row[2] in effects:
 			return {"effect": "", "problem": "続く時間のある効果「%s」が見つかりません。" % String(row[2]).left(120)}
 	return result
+
+
+# summon_limit_add の要求を [unit, n, what, skill] の配列に直す（形の崩れた行は捨てる）。
+static func _summon_limit_rows(value: Variant) -> Array:
+	var rows: Array = []
+	for row: Variant in _lua_list(value):
+		var items := _lua_list(row)
+		if items.size() == 4 and _whole(items[0]) is int and _whole(items[1]) is int and items[2] is String and items[3] is String:
+			rows.append([int(_whole(items[0])), int(_whole(items[1])), String(items[2]), String(items[3])])
+	return rows
 
 
 # 状態の要求を [種類, 番号, 状態ID, 重ね数] の配列に直す（形の崩れた行は捨てる）。

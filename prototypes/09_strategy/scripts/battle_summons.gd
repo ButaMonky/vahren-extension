@@ -4,6 +4,8 @@
 #   出した召喚物の行は消えても残す（巻き戻しで生き返ったユニットにも同じ決まりが効くように）。
 #   つなぐ・CPU が動かす（cpu_always）は C++ の途中保存に入らないので、復元のたびに入れ直す（§7）。
 #   召喚は戦闘の乱数を引かない（並べた兵種を並べた順に全部出す）。
+#   ⑨ 限度数（§1.4、段階 S2b）：A の行（技の欄 limits）を発動の前と出す時に見る。uses・spawned は鍵ごとに数えて持ち、
+#   alive は召喚物の表から数える。C の足し引きは状態の summon_limit と Lua の summon_limit_add（戦闘の終わりまで、巻き戻しで戻らない）。
 extends RefCounted
 
 const Growth := preload("res://scripts/growth.gd")
@@ -12,12 +14,20 @@ const ALIVE_MAX := 24             # 使い手ごとに同時に居られる召�
 const LUA_CALL_LIMIT := 4         # 1回の Lua の実行で summon_unit を呼べる回数
 const LUA_UNIT_LIMIT := 24        # 1回の Lua の実行で出せる体数の合計
 const ROW_LIMIT := 4096           # 1戦闘で覚えておく召喚物の行
+const COUNT_LIMIT := 4096         # ⑨ の数えの鍵（uses・spawned）
+const ADD_LIMIT := 4096           # Lua の summon_limit_add の行
+const ADD_TOTAL_MAX := 999        # Lua の足し引きの合計（-999〜999）
+const BYS := ["skill", "caster", "squad", "side", "field"]
 const CHECKPOINT_KEYS := ["unit", "source", "squad", "type", "vanish_with_caster", "until", "leash_to", "leash_radius",
 	"player", "cpu_always"]
 
 # 出した召喚物：{unit, source, squad, type（召喚した技の型。Lua は -1）, vanish_with_caster, until（C++ の刻み。-1＝消えない）,
 #   leash_to, leash_radius, player（プレイヤーが指示できる new_player）, cpu_always}
 var rows: Array = []
+# ⑨ の数え：[what, by, 鍵] → 数。鍵は skill：[使い手, 技の鍵]／caster：使い手／squad：部隊／side：陣営／field：0。
+var counts := {}
+# Lua の summon_limit_add を適用した順：[unit, n, what（"" はどれでも）, skill（"" はどれでも）]
+var limit_adds: Array = []
 var _warned := {}
 # 1回の Lua の実行で使った回数・体数（Lua を動かす前に begin_lua で 0 に戻す）。
 var lua_calls := 0
@@ -26,6 +36,8 @@ var lua_units := 0
 
 func clear() -> void:
 	rows.clear()
+	counts.clear()
+	limit_adds.clear()
 	_warned.clear()
 	lua_calls = 0
 	lua_units = 0
@@ -42,10 +54,149 @@ func begin_lua() -> void:
 	lua_units = 0
 
 
-# 欄 summon の技の溜めが終わった（EV_SUMMON_DUE）。今の技の数（alive_cap）の残りで切って出す。
+# 欄 summon の技の溜めが終わった（EV_SUMMON_DUE）。⑨ A の行の残りで切って出す（溜めの間にほかの人が呼んだ分）。
 func spawn_due(sim, source: int, kind: int, options: Dictionary) -> Array[int]:
-	var cap := int(options.get("alive_cap", ALIVE_MAX)) - _alive_by(sim, source, kind)
-	return spawn(sim, source, options, kind, cap)
+	return spawn(sim, source, options, kind, room(sim, source, kind, options))
+
+
+# ⑨ A：この技であと何体出せるか（uses の行が使い切りなら 0）。行は全部満たすときだけ。
+func room(sim, caster: int, kind: int, options: Dictionary) -> int:
+	if caster < 0 or caster >= sim.n:
+		return 0
+	var skill: String = sim.summon_skill_key(kind)
+	var left := ALIVE_MAX
+	for row: Dictionary in options.get("limits", []):
+		var used := count(sim, String(row.what), String(row.by), caster, skill)
+		var cap := limit_of(sim, caster, row, skill)
+		if row.what == "uses":
+			if used >= cap:
+				return 0
+		else:
+			left = mini(left, cap - used)
+	return maxi(0, left)
+
+
+# ⑨ の数（B の summon_count と同じ）。alive は今生きている召喚物、uses・spawned はこの戦闘の数え。
+func count(sim, what: String, by: String, caster: int, skill: String) -> int:
+	if caster < 0 or caster >= sim.n:
+		return 0
+	if what != "alive":
+		return int(counts.get([what, by, _key(sim, by, caster, skill)], 0))
+	var total := 0
+	match by:
+		"skill":
+			for row: Dictionary in rows:
+				var unit := int(row.unit)
+				if int(row.source) == caster and unit < sim.n and sim.alive[unit] != 0 \
+						and sim.summon_skill_key(int(row.type)) == skill:
+					total += 1
+		_:
+			var key: Variant = _key(sim, by, caster, skill)
+			for unit in mini(sim.n, sim.summon_sources.size()):
+				var source: int = sim.summon_sources[unit]
+				if source >= 0 and sim.alive[unit] != 0 and _key(sim, by, source, skill) == key:
+					total += 1
+	return total
+
+
+# ⑨ A の行の上限：max（数か能力から）＋ C の足し引き。0 未満は 0。
+func limit_of(sim, caster: int, row: Dictionary, skill: String) -> int:
+	var cap := 0
+	var limit: Variant = row.get("max", 0)
+	if limit is Dictionary:
+		var stat := String(limit.get("stat", "level"))
+		var value := 0.0
+		match stat:
+			"level":
+				value = float(sim.caster_level(caster))
+			"hp":
+				value = float(sim.max_hp[caster])
+			"atk":
+				value = float(sim._unit_stat(caster, "attack"))
+			"def":
+				value = float(sim._unit_stat(caster, "defense"))
+			"speed":
+				value = float(sim._unit_stat(caster, "move"))
+		cap = floori(value * float(limit.get("percent", 100)) / 100.0) + int(limit.get("add", 0))
+	else:
+		cap = int(limit)
+	return maxi(0, maxi(0, cap) + added(sim, caster, String(row.what), skill))
+
+
+# ⑨ C：使い手にかかっている状態の summon_limit（add × 重ね数）と、Lua の summon_limit_add の合計。
+func added(sim, caster: int, what: String, skill: String) -> int:
+	var total := 0
+	if sim.native.has_method("get_unit_effects"):
+		var list: PackedInt32Array = sim.native.get_unit_effects(caster)
+		for i in range(0, list.size(), 3):
+			var effect := list[i]
+			if effect < 0 or effect >= sim.effect_ids.size():
+				continue
+			var rows_c: Variant = sim.effect_defs.get(sim.effect_ids[effect], {}).get("summon_limit")
+			if not rows_c is Array:
+				continue
+			for item: Variant in rows_c:
+				if item is Dictionary and _matches(item.get("what", ""), item.get("skill", ""), what, skill) \
+						and (item.get("add") is int or item.get("add") is float):
+					total += int(item.add) * list[i + 1]
+	var lua := 0
+	for item: Array in limit_adds:
+		if int(item[0]) == caster and _matches(item[2], item[3], what, skill):
+			lua = clampi(lua + int(item[1]), -ADD_TOTAL_MAX, ADD_TOTAL_MAX)
+	return total + lua
+
+
+# Lua の summon_limit_add の要求（[unit, n, what, skill]）を書いた順に足す。
+func apply_limit_adds(sim, requests: Variant) -> void:
+	if not requests is Array:
+		return
+	for row: Variant in requests:
+		if not row is Array or row.size() != 4 or not (row[0] is int or row[0] is float) or not (row[1] is int or row[1] is float):
+			continue
+		var unit := int(row[0])
+		var n := clampi(int(row[1]), -99, 99)
+		if unit < 0 or unit >= sim.n:
+			continue
+		if limit_adds.size() >= ADD_LIMIT:
+			warn_once("adds", "summon_limit_add が多すぎるため、これより後の足し引きは使いません。")
+			return
+		limit_adds.append([unit, n, String(row[2]), String(row[3])])
+
+
+static func _matches(row_what: Variant, row_skill: Variant, what: String, skill: String) -> bool:
+	return (String(row_what).is_empty() or String(row_what) == what) and (String(row_skill).is_empty() or String(row_skill) == skill)
+
+
+# by の鍵。side は呼び手の陣営（召喚物の陣営ではない）。
+func _key(sim, by: String, caster: int, skill: String) -> Variant:
+	match by:
+		"skill":
+			return [caster, skill]
+		"caster":
+			return caster
+		"squad":
+			return int(sim.squad_of[caster]) if caster < sim.squad_of.size() else -1
+		"side":
+			var root := caster
+			var guard := 0
+			while root < sim.summon_sources.size() and sim.summon_sources[root] >= 0 and guard < 64:
+				root = sim.summon_sources[root]
+				guard += 1
+			return int(sim.team[root])
+	return 0
+
+
+# 1体以上出た召喚を数える（uses は1回、spawned は体数）。kind は技の型（Lua はその Lua の技の型、無ければ -1）。
+func _count_spawn(sim, caster: int, kind: int, amount: int) -> void:
+	var skill: String = sim.summon_skill_key(kind)
+	for by: String in BYS:
+		var key: Variant = _key(sim, by, caster, skill)
+		for what: String in ["uses", "spawned"]:
+			var slot := [what, by, key]
+			if not counts.has(slot) and counts.size() >= COUNT_LIMIT:
+				warn_once("counts", "召喚の数えが多すぎるため、これより後の数えは覚えません。")
+				continue
+			counts[slot] = int(counts.get(slot, 0)) + (1 if what == "uses" else amount)
 
 
 # 出す本体。options は CombatSkill.summon_options の形（Lua は sim が同じ形に直して渡す）。
@@ -124,6 +275,8 @@ func spawn(sim, source: int, options: Dictionary, kind := -1, limit := -1) -> Ar
 				"cpu_always": cpu})
 		else:
 			warn_once("rows", "召喚物が多すぎるため、これより後の召喚物は消える時刻・つなぎを覚えません。")
+	if not out.is_empty():
+		_count_spawn(sim, source, kind, out.size())
 	return out
 
 
@@ -173,6 +326,57 @@ func player_source(squad: int) -> int:
 		if int(row.squad) == squad and row.player:
 			return int(row.source)
 	return -1
+
+
+# ⑨ の数え（[what, by, 鍵, 数]）と Lua の足し引き（[unit, n, what, skill]）を途中保存の形にする（§9.1）。
+func checkpoint_counts() -> Array:
+	var out: Array = []
+	for slot: Array in counts:
+		out.append([slot[0], slot[1], slot[2], counts[slot]])
+	return out
+
+
+# 保存の数えを確かめる。正しければ数えの辞書、誤りなら null。
+static func read_counts(value: Variant, unit_count: int, squad_count: int) -> Variant:
+	if not value is Array or value.size() > COUNT_LIMIT:
+		return null
+	var out := {}
+	for row: Variant in value:
+		if not row is Array or row.size() != 4 or not ["uses", "spawned"].has(row[0]) or not BYS.has(row[1]) \
+				or not row[3] is int or int(row[3]) < 0:
+			return null
+		var key: Variant = row[2]
+		var ok := false
+		match String(row[1]):
+			"skill":
+				ok = key is Array and key.size() == 2 and key[0] is int and int(key[0]) >= 0 and int(key[0]) < unit_count \
+					and key[1] is String
+			"caster":
+				ok = key is int and int(key) >= 0 and int(key) < unit_count
+			"squad":
+				ok = key is int and int(key) >= -1 and int(key) < squad_count
+			"side":
+				ok = key is int and int(key) >= 0 and int(key) <= 2
+			"field":
+				ok = key is int and int(key) == 0
+		var slot := [row[0], row[1], key]
+		if not ok or out.has(slot):
+			return null
+		out[slot] = int(row[3])
+	return out
+
+
+static func read_limit_adds(value: Variant, unit_count: int) -> Variant:
+	if not value is Array or value.size() > ADD_LIMIT:
+		return null
+	var out: Array = []
+	for row: Variant in value:
+		if not row is Array or row.size() != 4 or not row[0] is int or int(row[0]) < 0 or int(row[0]) >= unit_count \
+				or not row[1] is int or absi(int(row[1])) > 99 or not row[2] is String or not row[3] is String \
+				or not ["", "uses", "spawned", "alive"].has(row[2]):
+			return null
+		out.append(row.duplicate())
+	return out
 
 
 func checkpoint_rows() -> Array:
