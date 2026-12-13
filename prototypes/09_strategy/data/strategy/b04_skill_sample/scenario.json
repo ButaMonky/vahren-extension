@@ -239,6 +239,14 @@
       "max_stacks": 1,
       "duration_sec": 1,
       "endure": true
+    },
+    "b04_unseen": {
+      "name": "狙われない",
+      "color": "#b9c6d8",
+      "stack": "refresh",
+      "max_stacks": 1,
+      "duration_sec": 30,
+      "untargetable": true
     }
   },
   "battle_skills": {
@@ -348,6 +356,70 @@
           "on": "踏みとどまった",
           "times": 1,
           "lua": "battle_event(\"真の姿\")"
+        }
+      ]
+    },
+    "b04_spirit_call": {
+      "name": "霊を呼ぶ",
+      "kind": "summon_wave",
+      "description": "召喚の見本。使い手のそばに稽古相手を2体呼ぶ。この戦闘で3回まで、同時に4体まで。使い手が倒れると消える。",
+      "unit": "b04_partner",
+      "count": 2,
+      "alive_cap": 4,
+      "reach": 6,
+      "windup": 0.5,
+      "summon": {
+        "squad": "new",
+        "vanish_with_caster": true,
+        "seconds": 0,
+        "level": {
+          "percent": 20
+        },
+        "place": "caster",
+        "side": "ally",
+        "limits": [
+          {
+            "what": "uses",
+            "by": "caster",
+            "max": 3
+          }
+        ]
+      }
+    },
+    "b04_other_self": {
+      "name": "写し身の召喚",
+      "kind": "summon_wave",
+      "description": "人材を呼ぶ見本。ミオの写しをミオのそばに1人呼び、「同一人物の反発」を付ける。写しは戦闘の後には残らない。",
+      "count": 1,
+      "alive_cap": 1,
+      "reach": 6,
+      "windup": 1.0,
+      "summon": {
+        "persons": [
+          "mio"
+        ],
+        "squad": "new",
+        "vanish_with_caster": true,
+        "seconds": 0,
+        "place": "person",
+        "place_person": "mio",
+        "side": "ally",
+        "grant": [
+          "b04_paradox_touch"
+        ]
+      }
+    },
+    "b04_paradox_touch": {
+      "name": "同一人物の反発",
+      "kind": "passive",
+      "description": "常に効く技の見本。同じ人物（本人と写し）が1マスまで近づくと、持ち主は消え、相手に300のダメージ。",
+      "hooks": [
+        {
+          "on": "触れた",
+          "same_origin": true,
+          "distance": 1,
+          "times": 1,
+          "lua": "unit_damage(hook_unit(), 99999)\nunit_damage(hook_other(), 300)"
         }
       ]
     }

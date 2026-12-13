@@ -302,11 +302,119 @@ func _rebuild() -> void:
 	endure.button_pressed = definition.get("endure", false) == true
 	endure.toggled.connect(_set_field.bind("endure", id))
 	_add_row("踏みとどまる", endure)
+	# 狙われない・召喚の上限を足す（BATTLE-SUMMON-SKILLS §3・§1.4 C、段階 S7b #1770）。外したら欄ごと消す。
+	var hidden := CheckBox.new()
+	hidden.name = "ScenarioEffect_untargetable"
+	hidden.text = "敵の狙いと技の的から外れる"
+	hidden.button_pressed = definition.get("untargetable", false) == true
+	hidden.toggled.connect(_set_field.bind("untargetable", id))
+	_add_row("狙われない", hidden)
+	_add_summon_limit_rows(id)
 	var period := Button.new()
 	period.name = &"ScenarioEffectPeriodLua"
 	period.text = "Luaを書く…" if String(definition.period_lua).is_empty() else "Luaを編集…"
 	period.pressed.connect(_open_period_lua.bind(id))
 	_add_row("周期のLua", period)
+
+
+const SUMMON_LIMIT_WHATS := [["", "どれでも"], ["uses", "使った回数"], ["spawned", "出た数（合計）"], ["alive", "今いる数"]]
+const SUMMON_LIMIT_ROWS_MAX := 4
+
+
+# 召喚の上限を足す（§1.4 C）：[{"add", "what"?, "skill"?}] の行を、足す・直す・消す。空になったら欄ごと消す。
+func _add_summon_limit_rows(id: String) -> void:
+	var rows: Array = _summon_limit_list(id)
+	var box := VBoxContainer.new()
+	box.name = "ScenarioEffectSummonLimit"
+	for i in rows.size():
+		var row: Dictionary = rows[i]
+		var line := HBoxContainer.new()
+		line.name = "ScenarioEffectSummonLimit%d" % i
+		var add := SpinBox.new()
+		add.name = "ScenarioEffectSummonLimitAdd"
+		add.min_value = -99
+		add.max_value = 99
+		add.step = 1
+		add.prefix = "＋" if float(row.get("add", 1)) >= 0.0 else ""
+		add.value = float(row.get("add", 1))
+		add.tooltip_text = "限度数に足す数です。負の数で減らします。"
+		add.value_changed.connect(func(value: float):
+			row.add = int(value)
+			add.prefix = "＋" if value >= 0.0 else ""
+			_write_summon_limits(id, rows))
+		line.add_child(add)
+		var what := OptionButton.new()
+		what.name = "ScenarioEffectSummonLimitWhat"
+		for pair: Array in SUMMON_LIMIT_WHATS:
+			what.add_item(pair[1])
+			what.set_item_metadata(what.item_count - 1, pair[0])
+			if pair[0] == String(row.get("what", "")):
+				what.select(what.item_count - 1)
+		what.item_selected.connect(func(index: int):
+			_set_or_erase(row, "what", String(what.get_item_metadata(index)))
+			_write_summon_limits(id, rows))
+		line.add_child(what)
+		var skill := OptionButton.new()
+		skill.name = "ScenarioEffectSummonLimitSkill"
+		skill.add_item("どの召喚の技でも")
+		skill.set_item_metadata(0, "")
+		var skills: Dictionary = scenario.get("battle_skills", {})
+		var ids := skills.keys()
+		ids.sort()
+		for key: Variant in ids:
+			if String((skills[key] as Dictionary).get("kind", "")) != "summon_wave" and String(key) != String(row.get("skill", "")):
+				continue
+			skill.add_item("%s（%s）" % [(skills[key] as Dictionary).get("name", key), key])
+			skill.set_item_metadata(skill.item_count - 1, String(key))
+			if String(key) == String(row.get("skill", "")):
+				skill.select(skill.item_count - 1)
+		skill.item_selected.connect(func(index: int):
+			_set_or_erase(row, "skill", String(skill.get_item_metadata(index)))
+			_write_summon_limits(id, rows))
+		line.add_child(skill)
+		var remove := Button.new()
+		remove.name = "ScenarioEffectSummonLimitRemove"
+		remove.text = "消す"
+		remove.pressed.connect(func():
+			rows.remove_at(i)
+			_write_summon_limits(id, rows)
+			_rebuild.call_deferred())
+		line.add_child(remove)
+		box.add_child(line)
+	var more := Button.new()
+	more.name = "ScenarioEffectSummonLimitMore"
+	more.text = "＋ 召喚の上限を足す"
+	more.tooltip_text = "この状態にかかっている間、召喚の技の限度数を増やしたり減らしたりします（%d 行まで）。" % SUMMON_LIMIT_ROWS_MAX
+	more.disabled = rows.size() >= SUMMON_LIMIT_ROWS_MAX
+	more.pressed.connect(func():
+		rows.append({"add": 1})
+		_write_summon_limits(id, rows)
+		_rebuild.call_deferred())
+	box.add_child(more)
+	_add_row("召喚の上限を足す", box)
+
+
+func _summon_limit_list(id: String) -> Array:
+	var value: Variant = _definitions().get(id, {}).get("summon_limit", [])
+	return (value as Array).duplicate(true) if value is Array else []
+
+
+func _set_or_erase(row: Dictionary, key: String, value: String) -> void:
+	if value.is_empty():
+		row.erase(key)
+	else:
+		row[key] = value
+
+
+func _write_summon_limits(id: String, rows: Array) -> void:
+	var definition: Dictionary = _definitions().get(id, {})
+	if definition.is_empty():
+		return
+	if rows.is_empty():
+		definition.erase("summon_limit")
+	else:
+		definition["summon_limit"] = rows.duplicate(true)
+	edited.emit()
 
 
 # 内蔵の効果を読むだけで見せ、［複製して作る］で作品の効果として写す。
@@ -527,7 +635,7 @@ func _set_field(value: Variant, key: String, id: String) -> void:
 	var default: Variant = EffectData.EFFECT_DEFAULTS.get(key, false)
 	if definition.is_empty() or definition.get(key, default) == saved:
 		return
-	if key == "endure" and saved == false:
+	if (key == "endure" or key == "untargetable") and saved == false:
 		definition.erase(key)
 	else:
 		definition[key] = saved

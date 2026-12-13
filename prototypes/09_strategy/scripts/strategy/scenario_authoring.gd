@@ -583,8 +583,16 @@ static func validate(value: Variant, allow_unresolved_refs := false, allow_missi
 		var lua_problem := _skill_lua_problem(skill, lua_runners)
 		if not lua_problem.is_empty():
 			return "戦闘の技「%s」の%s" % [skill.get("name", id), lua_problem]
-		if skill.kind == "summon_wave" and not Skill.summon_unit_exists(skill.unit, unit_defs):
-			return "召喚の技「%s」で選んだ兵種「%s」が見つかりません。" % [skill.name, skill.unit]
+		# 人材を呼ぶ技（BATTLE-SUMMON-SKILLS §2）は unit を持たず、名指しの人材が作品にいるかを見る（#1770）。
+		var called_persons := Skill.summon_person_ids(skill)
+		if skill.kind == "summon_wave" and not called_persons.is_empty():
+			var known: Array = value.persons.map(func(person: Variant) -> Variant:
+				return person.get("id") if person is Dictionary else null)
+			for person_id: Variant in called_persons:
+				if not person_id in known:
+					return "召喚の技「%s」で選んだ人材「%s」が見つかりません。" % [skill.name, person_id]
+		elif skill.kind == "summon_wave" and not Skill.summon_unit_exists(skill.get("unit"), unit_defs):
+			return "召喚の技「%s」で選んだ兵種「%s」が見つかりません。" % [skill.name, skill.get("unit")]
 	for person in value.persons:
 		if not person is Dictionary or not _optional_base(person, "base", bases):
 			return "人材の拠点が見つかりません。"
