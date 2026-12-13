@@ -280,6 +280,11 @@ next_interval があり 経過 % next_interval == 0 → 次の部品を出す
 - resize_x・resize_y（原作 0x59D7E1）：resize_w・resize_h と同じ欄（+0x350・+0x358）の別名。_start・_min・_max も同じ。0 でなければこちらが勝つ。
 - 途中保存に残る（版35：部品の欄と弾のずれ）。
 
+### 2.27 落ちる向きの乱数（drop_degree2、#1919）
+- 原作（0x549AF4）：drop_degree2 が 0 でなければ、落ちる向きを drop_degree〜drop_degree2 の一様な乱数で1発ごとに決める（0x4208A0）。
+- drop_degree・drop_degree2 は ±360 度まで受ける（原作の値に 360 がある）。見た目だけ。
+- 途中保存に残る（版35：部品の欄と弾の落ちる向き）。
+
 ## 3. 欄の一覧と段階
 
 | 段階 | まとまり | 欄 |

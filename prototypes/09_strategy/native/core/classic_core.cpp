@@ -198,6 +198,9 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		if (owner >= 0 && world.unit_alive(owner)) s.stick = s.pos - world.unit_center_px(owner);
 		if (part.start_degree_turnunit && owner >= 0 && world.unit_alive(owner)) world.turn_unit(owner, s.dir);
 		if (part.center_end && part.d360) s.pos = s.pos + s.dir * (std::fabs(s.h) * 0.5f);
+		// 落ちる向き（#1919、原作 0x549AF4）：drop_degree2 が 0 でなければ drop_degree〜drop_degree2 の乱数。
+		s.drop_degree = part.drop_degree;
+		if (part.drop_degree2 != 0.0f) s.drop_degree = part.drop_degree + world.rand01() * (part.drop_degree2 - part.drop_degree);
 		// follow：2発目からは先頭の弾について行く（rush の何発目かで間をあける）。
 		if (part.follow && rush > 1) {
 			if (i == 0) lead = s.id;

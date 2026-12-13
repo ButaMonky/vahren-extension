@@ -708,6 +708,22 @@ int main() {
 		ClassicRunner r; r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(0, 100), -1, w);
 		CHECK(w.faced.y > 0.99f, "#1915 start_degree_turnunit：撃ち手を弾の向き（下）へ向ける");
 	}
+	{   // #1919 drop_degree2：落ちる向きは drop_degree〜drop_degree2 の乱数。
+		ClassicPart p = missile(5, 0); p.time = 5; p.drop_degree = 10; p.drop_degree2 = 50;
+		ClassicBook b = one(p);
+		FakeWorld w;
+		float lo = 999, hi = -999;
+		for (int k = 0; k < 100; k++) {
+			ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), -1, w);
+			const ClassicShot &s = r.shots.empty() ? r.pending[0] : r.shots[0];
+			lo = std::min(lo, s.drop_degree); hi = std::max(hi, s.drop_degree);
+		}
+		CHECK(lo >= 10.0f && hi <= 50.0f && hi - lo > 20.0f, "#1919 drop_degree2：10〜50 度の乱数");
+		ClassicPart q = missile(5, 0); q.time = 5; q.drop_degree = 30;
+		ClassicBook bq = one(q);
+		ClassicRunner rq; rq.cast(bq, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), -1, w);
+		CHECK((rq.shots.empty() ? rq.pending[0] : rq.shots[0]).drop_degree == 30.0f, "#1919 drop_degree2 が無ければ drop_degree のまま");
+	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;
 }
