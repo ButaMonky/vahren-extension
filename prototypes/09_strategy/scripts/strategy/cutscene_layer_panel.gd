@@ -123,7 +123,9 @@ func sync_target(explicit := false) -> void:
 	elif not explicit and follow and not current.is_empty():
 		target = Layers.of(board.shot, current)
 	_member = board._layer_member(target)
-	_title.text = "  ▣  " + Layers.title(board.shot, target)
+	var caption := Layers.title(board.shot, target)
+	_title.text = "  ▣  " + caption
+	board._panel_layout.set_window_title("layer", caption)
 	_lock.disabled = board.shot.is_empty()
 	_lock.toggle_mode = true
 	_lock.set_pressed_no_signal(board._layer_is_locked(target))
