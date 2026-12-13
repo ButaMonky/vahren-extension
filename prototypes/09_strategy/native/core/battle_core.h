@@ -556,11 +556,23 @@ struct CastProfileCursor {
 	std::vector<std::array<uint32_t, 4>> chains;
 };
 
+// 原作式の技で撃ち手が滑る（slide、#1690）。距離・速さは px（原作の単位）。
+struct ClassicSlide {
+	Vec2 dir;                      // 滑る向き（長さ1、マスの座標）
+	float out = 0;                 // これから滑る距離 px
+	float back = 0;                // 戻る距離 px（滑り終わってから）
+	float speed = 0;               // px/コマ
+	float delay = 0;               // 滑り始めまでのコマ
+	bool stamp = false;            // 滑った先に留まる
+	bool active() const { return out > 0.0f || back > 0.0f; }
+};
+
 struct Unit {
 	std::array<uint32_t, 2> field_occurrences{}, terminal_child_occurrences{};
 	std::vector<std::array<uint32_t, 4>> chain_occurrences;
 	ProjectileVolley volley;
 	StrikeState strike;
+	ClassicSlide classic_slide;       // 原作式の技の slide（#1690）
 	AreaBurstState area_burst;
 	int summon_source = -1, summon_alive = 0;
 	int summon_start = -1, summon_due = -1;
@@ -860,6 +872,9 @@ private:
 	void resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
 			const SkillCastGate &casts);
 	void advance_classic_shots();
+	void advance_classic_slides();
+	bool classic_forward(const UnitType &t) const;
+	bool has_classic_slides = false;
 
 	// 空間グリッド（1マス = 1区画）
 	std::vector<int> head, next;

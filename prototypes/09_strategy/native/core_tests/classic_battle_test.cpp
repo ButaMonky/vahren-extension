@@ -96,7 +96,7 @@ int main() {
 		for (int i = 0; i < 40 && s.b.classic.shots.empty(); i++) s.b.step();
 		CHECK(!s.b.classic.shots.empty(), "途中保存の前に弾が飛んでいる");
 		const std::vector<uint8_t> saved = s.b.capture_checkpoint();
-		CHECK(saved.size() > 8 && saved[4] == 35, "原作式の技のある新方式の戦闘は版35で保存する（#1495 で動きの型の欄を足した）");
+		CHECK(saved.size() > 8 && saved[4] == 36, "原作式の技のある新方式の戦闘は版36で保存する（#1495・#1690 で欄を足した）");
 		const float travel = s.b.classic.shots[0].travel;
 		const int count = (int)s.b.classic.shots.size();
 		for (int i = 0; i < 20; i++) s.b.step();
@@ -130,7 +130,7 @@ int main() {
 		CHECK(b.fire_classic_part(first, s.archer, s.foe, -1) == 1, "Lua の部品を撃てる");
 		CHECK(b.fire_classic_part(first, s.foe + 100, -1, -1) == 0, "持ち主がいなければ撃たない");
 		const std::vector<uint8_t> saved = b.capture_checkpoint();
-		CHECK(saved.size() > 8 && saved[4] == 35, "Lua の部品のある戦闘は版35で保存する（#1495）");
+		CHECK(saved.size() > 8 && saved[4] == 36, "Lua の部品のある戦闘は版36で保存する（#1495・#1690）");
 		const int shots = (int)b.classic.shots.size();
 		b.add_classic_lua_graph(key2, {arrow()});
 		for (int i = 0; i < 5; i++) b.step();
@@ -218,6 +218,64 @@ int main() {
 		b.units[hurt].hp = 500;
 		for (int i = 0; i < 5; i++) b.step();
 		CHECK(b.units[hurt].hp == 500, "隣に敵がいて range_min ≠ 0 なら回復しない");
+	}
+	{   // slide（#1690）：技を使うと撃ち手が目標の側へ滑り、slide_stamp が無ければ元の所へ戻る。
+		for (int stamp = 0; stamp < 2; stamp++) {
+			Battle b; map(b);
+			UnitType a = idle_type(1000); a.atk = 10; a.reach = 8; a.ranged = true; a.vt.action_speed = 4000;
+			const int ta = b.add_unit_type(a);
+			const int tf = b.add_unit_type(idle_type(100000));
+			ClassicPart p = arrow(); p.slide = 32; p.slide_speed = 4; p.slide_stamp = stamp == 1;
+			CHECK(b.set_unit_type_classic_skill(ta, b.add_classic_skill(b.add_classic_part(p)), 0, 256), "slide の技を持たせる");
+			b.begin(5);
+			const int shooter = leader(b, 0, ta, Vec2(5.5f, 5.5f));
+			const int foe = leader(b, 1, tf, Vec2(12.5f, 5.5f));
+			b.finish_setup();
+			b.units[shooter].target = foe;
+			float far_x = 0;
+			bool moved_away = false;
+			for (int i = 0; i < 15; i++) {
+				b.step();
+				// 1回撃ったら的を射程の外へ動かし、2回目を撃たせない（滑りを1回分だけ見る）。
+				if (!moved_away && b.units[shooter].classic_slide.active()) {
+					b.units[foe].pos = Vec2(28.5f, 5.5f);
+					moved_away = true;
+				}
+				far_x = std::max(far_x, b.units[shooter].pos.x);
+				if (i == 3 && stamp == 0) {
+					auto saved = b.capture_checkpoint();
+					CHECK(saved.size() > 8 && saved[4] == 36, "原作式の技のある戦闘は版36で保存する（#1690）");
+					const bool sliding = b.units[shooter].classic_slide.active();
+					const Vec2 at = b.units[shooter].pos;
+					for (int k = 0; k < 3; k++) b.step();
+					CHECK(sliding && b.restore_checkpoint(saved.data(), saved.size()) && b.units[shooter].classic_slide.active() &&
+							b.units[shooter].pos.distance_to(at) < 1e-4f, "滑っている途中を保存して読み戻せる");
+				}
+			}
+			CHECK(far_x > 6.4f, stamp ? "slide_stamp：1マス（32px）滑る" : "slide：1マス（32px）滑る");
+			const float x = b.units[shooter].pos.x;
+			if (stamp) CHECK(std::fabs(x - 6.5f) < 0.05f, "slide_stamp：滑った先に留まる");
+			else CHECK(std::fabs(x - 5.5f) < 0.05f, "slide：元の所へ戻る");
+		}
+	}
+	{   // forward（#1690）：技を使いながら目標へ近づく。forward が無ければ止まって撃つ。
+		float moved[2] = {0, 0};
+		for (int fw = 0; fw < 2; fw++) {
+			Battle b; map(b);
+			UnitType a = idle_type(1000); a.atk = 10; a.reach = 8; a.ranged = true; a.speed = 2; a.vt.action_speed = 4000;
+			const int ta = b.add_unit_type(a);
+			const int tf = b.add_unit_type(idle_type(100000));
+			ClassicPart p = arrow(); p.forward = fw == 1;
+			CHECK(b.set_unit_type_classic_skill(ta, b.add_classic_skill(b.add_classic_part(p)), 0, 256), "forward の技を持たせる");
+			b.begin(5);
+			const int shooter = leader(b, 0, ta, Vec2(5.5f, 5.5f));
+			const int foe = leader(b, 1, tf, Vec2(12.5f, 5.5f));
+			b.finish_setup();
+			b.units[shooter].target = foe;
+			for (int i = 0; i < 30; i++) b.step();
+			moved[fw] = b.units[shooter].pos.x - 5.5f;
+		}
+		CHECK(moved[0] < 0.05f && moved[1] > 0.5f, "forward：使いながら目標へ近づく（無ければ止まる）");
 	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;

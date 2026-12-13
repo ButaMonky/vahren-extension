@@ -1849,6 +1849,19 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	resize("h", p.resize_h);
 	resize("a", p.resize_a);
 	resize("s", p.resize_s);
+	// 段階4c：撃ち手の動きと相殺（#1690）。相殺の印は GDScript が属性・武器の名前を番号にしてから渡す。
+	p.slide = num("slide", 0, -BIG, BIG);
+	p.slide_speed = num("slide_speed", 4, 0, BIG);
+	p.slide_delay = whole("slide_delay", 0, 0, BIG);
+	p.slide_stamp = flag("slide_stamp");
+	p.follow = flag("follow");
+	p.follow_gap = num("follow_gap", 0, 0, BIG);
+	p.forward = flag("forward");
+	p.offset_mode = whole("offset_mode", 0, 0, 2);
+	const PackedInt32Array tags = d.get("offset_tags", PackedInt32Array());
+	for (int i = 0; i < tags.size() && i < 64; i++) p.offset_tags.push_back(tags[i]);
+	p.weapon_tag = whole("weapon_tag", -1, -1, 2147483000);
+	p.hard2 = whole("hard2", 0, 0, 1000);
 	return p;
 }
 
@@ -1871,9 +1884,9 @@ int BattleNative::add_classic_lua_graph(const String &key, const Array &parts, c
 		const Array link = links[i];
 		if (link.size() != 3) return -1;
 		const int part = link[0], kind = link[1];
-		if (part < 0 || part >= (int)list.size() || kind < 0 || kind >= vx::CLASSIC_NEXT_LISTS) return -1;
+		if (part < 0 || part >= (int)list.size() || kind < 0 || kind > vx::CLASSIC_COLLISION_LIST) return -1;
 		const PackedInt32Array to = link[2];
-		std::vector<int> &next = list[part].next[kind];
+		std::vector<int> &next = kind == vx::CLASSIC_COLLISION_LIST ? list[part].collision : list[part].next[kind];
 		next.clear();
 		for (int k = 0; k < to.size(); k++) next.push_back(to[k]);
 	}
