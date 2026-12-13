@@ -85,6 +85,7 @@ public:
 	bool set_unit_type_classic_gun_delay(int type, int key, int delay);
 	PackedFloat32Array get_classic_shots() const;
 	PackedFloat32Array get_classic_shot_looks() const;
+	PackedInt32Array get_classic_shot_ids() const;
 	PackedFloat32Array get_classic_shot_rays() const;
 	PackedFloat32Array get_classic_summon_levels() const;
 	int add_classic_lua_graph(const String &key, const Array &parts, const Array &links);
