@@ -425,6 +425,12 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.cooldown = (float)t.get("cooldown", 1);
 	u.speed = (float)t.get("speed", 1);
 	u.radius = (float)t.get("radius", 0.5);
+	// 押し合いの半径（#1990、原作 radius_press）。0.05〜4 マスの数だけ使う。無ければ 0（radius を使う）。
+	const Variant press_value = t.get("radius_press", Variant());
+	if (press_value.get_type() == Variant::FLOAT || press_value.get_type() == Variant::INT) {
+		const double press = press_value;
+		if (std::isfinite(press) && press >= 0.05 && press <= 4.0) u.press_radius = (float)press;
+	}
 	u.ranged = (bool)t.get("ranged", false);
 	u.friendly_fire = std::clamp((int)t.get("friendly_fire", 0), 0, 2);   // 0=味方に当たらない 1=味方の建物だけ 2=兵も建物も
 	u.fly = String(t.get("move", "foot")) == "fly";

@@ -4301,10 +4301,11 @@ void Battle::separate() {
 	}
 	// 大きいユニット（ボスなど）は隣の区画より遠くまで届くので、別に調べる
 	for (Unit &a : units) {
-		if (!a.alive || a.radius <= 1.0f) {
+		const float big = std::max(a.radius, press_radius_of(a));
+		if (!a.alive || big <= 1.0f) {
 			continue;
 		}
-		int reach = (int)std::ceil(a.radius * 2.0f) + 1;
+		int reach = (int)std::ceil(big * 2.0f) + 1;
 		int gx = std::clamp((int)a.pos.x, 0, W - 1);
 		int gy = std::clamp((int)a.pos.y, 0, H - 1);
 		for (int yy = std::max(0, gy - reach); yy <= std::min(H - 1, gy + reach); yy++) {
@@ -4327,7 +4328,9 @@ void Battle::push_pair(Unit &a, Unit &b) {
 		return;   // 建物は押し合わない（建物のマスはもともと通れない）
 	}
 	Vec2 d = b.pos - a.pos;
-	float min_d = a.radius + b.radius;
+	// 押し合いは押し合いの半径（#1990。書いていなければ radius）で見る。
+	const float pa = press_radius_of(a), pb = press_radius_of(b);
+	float min_d = pa + pb;
 	float ls = d.length_sq();
 	if (ls >= min_d * min_d) {
 		return;
@@ -4335,11 +4338,17 @@ void Battle::push_pair(Unit &a, Unit &b) {
 	float len = std::sqrt(ls);
 	Vec2 nrm = len > 0.0001f ? d / len : (a.id < b.id ? Vec2(1, 0) : Vec2(-1, 0));
 	float over = (min_d - len) * 0.5f;
-	float ra = a.radius * a.radius;
-	float rb = b.radius * b.radius;
+	float ra = pa * pa;
+	float rb = pb * pb;
 	float wa = rb / (ra + rb);
 	try_move(a, a.pos - nrm * (over * wa));
 	try_move(b, b.pos + nrm * (over * (1.0f - wa)));
+}
+
+// 押し合いの半径（#1990、原作 radius_press）。兵種に書いていなければ体の半径。
+float Battle::press_radius_of(const Unit &u) const {
+	const float p = u.type >= 0 && u.type < (int)types.size() ? types[u.type].press_radius : 0.0f;
+	return p > 0.0f ? p : u.radius;
 }
 
 void Battle::try_move(Unit &u, Vec2 p) {
