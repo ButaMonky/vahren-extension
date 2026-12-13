@@ -924,7 +924,7 @@ static func camera_at(track: Dictionary, at: float) -> Dictionary:
 	for channel: String in track.get("keys", {}):
 		var keys: Array = track.keys[channel]
 		if not keys.is_empty():
-			pose[channel] = Motion.sample(keys, key_time, track.get("split_group", track.id))
+			pose[channel] = Motion.sample(keys, key_time, track.get("split_group", track.id), track.keys, channel)
 	return pose
 
 
@@ -1187,7 +1187,7 @@ static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
 				if prop == "clip":
 					pose["clip_offset"] = key_time - float(previous[0])
 		else:
-			pose[prop] = Motion.sample(keys, key_time, track.get("split_group", track.id))
+			pose[prop] = Motion.sample(keys, key_time, track.get("split_group", track.id), track.keys, prop)
 	if pose.get("color") is String:
 		pose["color"] = Color(pose.color)
 	if pose.get("outline_color") is String:
@@ -1520,9 +1520,9 @@ static func _followup_birth(state: Dictionary, time: float, ordinal: int, parent
 	if parent_position == null:
 		var at := time - float(state.origin)
 		if not state.key_x.is_empty():
-			point.x = Motion.sample(state.key_x, at, state.track_id)
+			point.x = Motion.sample(state.key_x, at, state.track_id, {"x": state.key_x, "y": state.key_y}, "x")
 		if not state.key_y.is_empty():
-			point.y = Motion.sample(state.key_y, at, state.track_id)
+			point.y = Motion.sample(state.key_y, at, state.track_id, {"x": state.key_x, "y": state.key_y}, "y")
 	if not state.emission.is_empty():
 		point += Emission.offset(state.emission, state.axes, ordinal, seed)
 	var angle := float(state.direction) + (_particle_scatter(ordinal, seed) - 0.5) * float(state.spread)
@@ -1680,9 +1680,9 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 			else:
 				position = origin
 				if not key_x.is_empty():
-					position.x = Motion.sample(key_x, birth, track.get("split_group", track.id))
+					position.x = Motion.sample(key_x, birth, track.get("split_group", track.id), keys, "x")
 				if not key_y.is_empty():
-					position.y = Motion.sample(key_y, birth, track.get("split_group", track.id))
+					position.y = Motion.sample(key_y, birth, track.get("split_group", track.id), keys, "y")
 			if shaped:
 				position += Emission.offset(emission, axes, i, seed)
 			if capacity > 0:

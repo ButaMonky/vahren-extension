@@ -5605,7 +5605,7 @@ func _property_at(track: Dictionary, prop: String, fallback: Variant, at: float)
 	if Cuts.is_discrete_channel(prop, base):
 		var previous := Cuts.step_key(keys, at)
 		return base if previous.is_empty() else previous[1]
-	var value = Motion.sample(keys, at, track.get("split_group", track.id))
+	var value = Motion.sample(keys, at, track.get("split_group", track.id), track.keys, prop)
 	return "#" + value.to_html() if value is Color else value
 
 
@@ -5975,6 +5975,8 @@ func _motion_fields(key: Array, last: bool, color: bool) -> void:
 		_changed("移動方法を変更", before))
 	if method in Motion.ENDLESS:
 		_motion_numbers(key[3], method, last)
+	elif method == "rotate":
+		_motion_number(key[3], "degrees", "回転角（度）", Motion.ROTATE_DEGREES, -100000.0, 100000.0)
 	elif not last and method in ["in", "out", "inout", "curve"]:
 		var ease := Ease.new()
 		_fields.add_child(ease)
