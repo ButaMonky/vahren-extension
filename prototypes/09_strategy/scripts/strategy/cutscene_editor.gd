@@ -342,6 +342,7 @@ class BoundsOverlay extends Control:
 
 class Timeline extends Control:
 	const RulerScale := preload("res://scripts/editor/timeline_ruler.gd")
+	var _outline := preload("cutscene_band_outline.gd").new()
 	const MarkerSnap := preload("cutscene_marker_snap.gd")
 	const MARKER_SNAP_PX := 8.0
 	const LABELS := 96.0
@@ -1654,25 +1655,6 @@ class Timeline extends Control:
 					draw_line(Vector2(tick, HEADER - height), Vector2(tick, HEADER), Color("909090"))
 
 
-	# 点線は帯の内側へ描き、隣の帯の色を覆わない。
-	func _draw_selection(band: Rect2) -> void:
-		if band.size.x <= 2.0:
-			draw_dashed_line(Vector2(band.position.x + 1, band.position.y), Vector2(band.position.x + 1, band.end.y), Color.WHITE, 1.0, 3.0)
-			return
-		var box := band.grow(-0.5)
-		if not box.has_area():
-			return
-		var left := maxf(LABELS, box.position.x)
-		var right := minf(size.x, box.end.x)
-		if right <= left:
-			return
-		for y in [box.position.y, box.end.y]:
-			draw_dashed_line(Vector2(left, y), Vector2(right, y), Color.WHITE, 1.0, 4.0)
-		for x in [box.position.x, box.end.x]:
-			if x >= LABELS and x < size.x:
-				draw_dashed_line(Vector2(x, box.position.y), Vector2(x, box.end.y), Color.WHITE, 1.0, 4.0)
-
-
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#909090"))
 		if workbench.shot.is_empty():
@@ -1887,7 +1869,7 @@ class Timeline extends Control:
 					if i == _hover_index:
 						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
 					if workbench._band_selection.has(track.id) or (selected and (not workbench._ctrl_bands or workbench._band_selection.is_empty())):
-						_draw_selection(band)
+						_outline.draw(self, band, int(LABELS))
 					if track.has("midpoints"):
 						_points.draw(self, track, top)
 				if track.get("locked", false):
@@ -3717,12 +3699,12 @@ func focus_repair_track(path: Array) -> void:
 	_reveal_track(index)
 
 
-func select_track(i: int, individual := false) -> void:
+func select_track(i: int, individual := false, explicit_bands := false) -> void:
 	if i >= 0 and i < shot.tracks.size() and shot.tracks[i].get("locked", false):
 		return
 	_layer_cursor = -1
 	_duplicate_selection = false
-	_ctrl_bands = false
+	_ctrl_bands = explicit_bands
 	_individual_bands = individual and i >= 0
 	_lock_origin = ""
 	if not _repair_track_path.is_empty() and (i < 0 or i >= shot.tracks.size() or shot.tracks[i].id != _repair_track_path[0]):
@@ -9311,7 +9293,7 @@ func _select_preview_objects(ids: PackedStringArray, primary: String) -> void:
 	for id in ids:
 		_band_selection[id] = true
 	var index: int = shot.tracks.find_custom(func(track: Dictionary) -> bool: return track.id == primary)
-	select_track(index)
+	select_track(index, false, not ids.is_empty() and not _band_selection.has(primary))
 
 
 # 変形に必要な項目を先に調べ、自動キーがオフなら一部分だけ書き換えない。
