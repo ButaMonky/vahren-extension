@@ -96,6 +96,16 @@ struct ClassicPart {
 	float summon_level = 0;        // 呼んだユニットのレベル＝使い手のレベル × これ %（0＝100%、仮）
 	// special（必殺技、#1586）：1〜99＝1回の戦闘で使える回数、100 以上＝何回でも。0 以外なら召喚の数の上限（summon_max）を見ない。
 	int special = 0;
+	// ---- 段階6：wave（#1588、原作 Vahren.exe 0x548F05・0x54D1F7 で確かめた） ----
+	// 進む向きを、もとの向き（homing で変わる）から wave_angle だけずらす。1コマごとにずらす量を変える。
+	int wave_mode = 0;             // 0＝なし、1＝左右に ±90 度まで振る（数・on）、2＝自由（free）
+	float wave_rate = 0;           // 1コマに変える角度（度。原作の数 ÷ 100）。正負は向き
+	int wave_hold = 0;             // 向きを変える所で、変えない確率 %
+	int wave_interval = 0;         // free：向きを変えるか試す間隔（コマ。0＝毎コマ）
+	int wave_oneside = 0;          // 始めの向きを wave_rate の符号にする確率 %（on は 100）
+	int wave_fix = 0;              // 出てからこのコマ数は振らずにまっすぐ
+	float wave_min = 0, wave_max = 0;   // 毎コマ足す乱数の幅（度）
+	bool wave_rotate = false;      // 絵を進む向きに回す（見た目だけ）
 	// 部品を指す一覧（0〜5 は next、6 は collision、7 は afterdeath）。
 	std::vector<int> &list(int i) { return i == CLASSIC_COLLISION_LIST ? collision : i == CLASSIC_AFTERDEATH_LIST ? afterdeath : next[i]; }
 	const std::vector<int> &list(int i) const {
@@ -153,6 +163,9 @@ struct ClassicShot {
 	// ---- 段階4c ----
 	int lead = -1;                 // follow：ついて行く先頭の弾の番号（id）
 	int rank = 0;                  // follow：先頭から何発目か
+	// ---- 段階6（#1588） ----
+	float wave_angle = 0;          // wave：もとの向きからのずれ（度。正＝画面で左回り）
+	int wave_sign = 1;             // wave：ずれを増やす向き（+1／−1）
 	// ---- 段階6（#1587） ----
 	bool plain = false;            // collision・afterdeath で出た弾：func に関わらず飛び道具として動く
 };
@@ -209,6 +222,7 @@ private:
 	void finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	bool move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world);
 	bool follow_lead(const ClassicPart &part, ClassicShot &shot);
+	void step_wave(const ClassicPart &part, ClassicShot &shot, ClassicWorld &world);
 	void resolve_cancels(const ClassicBook &book, ClassicWorld &world);
 };
 

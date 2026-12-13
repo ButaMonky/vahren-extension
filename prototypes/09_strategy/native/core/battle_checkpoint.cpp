@@ -120,6 +120,7 @@ struct BattleCheckpoint {
 				v.order_cursor, v.done);
 		if (io.version >= 35) {
 			io(v.speed, v.alpha, v.z, v.start, v.goal, v.turn, v.radius, v.spin, v.landed, v.aligned, v.lead, v.rank, v.plain);
+			io(v.wave_angle, v.wave_sign);   // wave（#1588）
 		}
 	}
 	template <class A> static void record(A &io, const ClassicShot &v) { record_classic_shot(io, v); }
@@ -143,6 +144,10 @@ struct BattleCheckpoint {
 		}
 		if (io.version >= 35) io(v.afterdeath, v.afterdeath_kind);   // 倒したときに出す部品（#1587）
 		if (io.version >= 35) io(v.summon_type, v.summon_list, v.summon_level, v.special);   // 召喚（#1583）
+		if (io.version >= 35) {   // wave（#1588）
+			io(v.wave_mode, v.wave_rate, v.wave_hold, v.wave_interval, v.wave_oneside, v.wave_fix, v.wave_min, v.wave_max,
+					v.wave_rotate);
+		}
 	}
 	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }
 	template <class A> static void record(A &io, ClassicPart &v) { record_classic_part(io, v); }

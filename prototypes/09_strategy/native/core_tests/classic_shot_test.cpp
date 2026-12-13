@@ -482,6 +482,35 @@ int main() {
 		for (const ClassicShot &s : r.shots) sparks += s.part == 2 ? 1 : 0;
 		CHECK(sparks == 1, "collision の部品は1発だけ出る");
 	}
+	{   // wave（#1588、原作 0x548F05・0x54D1F7）：mode 1 は片側の端から ±90 度の間を振る。
+		ClassicPart p = missile(4, 4000); p.wave_mode = 1; p.wave_rate = 10; p.wave_oneside = 100;
+		ClassicBook b = one(p);
+		FakeWorld w;
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		const ClassicShot first = r.pending.empty() ? r.shots[0] : r.pending[0];
+		CHECK(first.wave_sign == 1 && std::fabs(first.wave_angle + 90.0f) < 1e-4f, "wave：on なら数の向き、mode 1 は −90 度の端から");
+		float lo = 0, hi = 0, max_y = 0, min_y = 0;
+		for (int i = 0; i < 80; i++) {
+			r.step_frame(b, w);
+			if (r.shots.empty()) break;
+			lo = std::min(lo, r.shots[0].wave_angle); hi = std::max(hi, r.shots[0].wave_angle);
+			max_y = std::max(max_y, r.shots[0].pos.y); min_y = std::min(min_y, r.shots[0].pos.y);
+		}
+		CHECK(lo >= -90.0f && hi <= 90.0f && hi > 80.0f && lo < -80.0f, "wave：±90 度の端で折り返す");
+		CHECK(max_y > 10.0f && min_y < -10.0f && !r.shots.empty() && r.shots[0].pos.x > 40.0f, "wave：左右に揺れながら前へ進む");
+	}
+	{   // wave：fix のあいだはまっすぐ。free は向きに足し続ける。
+		ClassicPart p = missile(4, 4000); p.wave_mode = 2; p.wave_rate = 5; p.wave_oneside = 100; p.wave_fix = 10; p.wave_hold = 100;
+		ClassicBook b = one(p);
+		FakeWorld w;
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		for (int i = 0; i < 10; i++) r.step_frame(b, w);
+		const bool straight = !r.shots.empty() && std::fabs(r.shots[0].pos.y) < 1e-3f && std::fabs(r.shots[0].wave_angle) < 1e-4f;
+		for (int i = 0; i < 10; i++) r.step_frame(b, w);
+		CHECK(straight, "wave：fix のコマ数はまっすぐ進む");
+		CHECK(!r.shots.empty() && r.shots[0].wave_angle > 40.0f && r.shots[0].pos.y < -5.0f,
+				"wave：free は同じ向きへ曲がり続ける（hold 100 なら向きを変えない）。正は画面で左回り（上へ）");
+	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;
 }
