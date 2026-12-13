@@ -21,6 +21,8 @@ var targets: MenuButton
 var _colors: Array[Dictionary] = []
 var _color_group := {}
 var graph: Ease
+const CurvePresets := preload("cutscene_curve_presets.gd")
+var curve_presets: CurvePresets
 var auto_open := false
 var _updating := false
 
@@ -99,6 +101,10 @@ func setup(editor: Control, id: String) -> void:
 			targets.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 			targets.about_to_popup.connect(_list_curves)
 			targets.get_popup().index_pressed.connect(_choose_curve)
+			curve_presets = CurvePresets.new()
+			curve_presets.panel = self
+			header.add_child(curve_presets)
+			header.move_child(curve_presets, 1)
 			graph = Ease.new()
 			graph.size_flags_vertical = SIZE_EXPAND_FILL
 			add_child(graph)
@@ -371,6 +377,7 @@ func _active_curve(item: Dictionary) -> bool:
 
 
 func _update_curve_title() -> void:
+	curve_presets.bind_target()
 	var menu := targets.get_popup()
 	menu.hide()
 	menu.clear()
