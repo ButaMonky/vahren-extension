@@ -51,8 +51,13 @@ func _run() -> void:
 		await _settle()
 		var dialog := root.find_child("StoryMarkDialog", true, false) as Window
 		_check(dialog.visible and dialog.memo.has_focus() and board._markers().is_empty(), "確定前は追加しない")
+		_check(dialog.size == Vector2i(351, 45) and dialog.memo.get_rect() == Rect2(39, 12, 300, 21), "実機と同じメモ窓と入力領域")
 		dialog.memo.text = "船着場"
-		dialog.memo.text_submitted.emit(dialog.memo.text)
+		for down in [true, false]:
+			var enter := InputEventKey.new()
+			enter.keycode = KEY_ENTER
+			enter.pressed = down
+			dialog.push_input(enter, true)
 		await _settle()
 		_check(board.time == 0.5 and board._markers()[0].name == "船着場" and board._markers()[0].time == 2.0, "位置とメモ")
 		menu = await _mark_menu(board, 2.0)

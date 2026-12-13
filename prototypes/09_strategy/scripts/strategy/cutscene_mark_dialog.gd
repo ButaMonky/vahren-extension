@@ -35,33 +35,27 @@ func _show_memo() -> void:
 	add_child(background)
 	var caption := Label.new()
 	caption.text = "メモ"
-	caption.position = Vector2(12, 13)
-	memo.position = Vector2(56, 12)
-	var ok := Button.new()
-	ok.text = "OK"
-	ok.position = Vector2(311, 46)
-	for control: Control in [caption, memo, ok]:
+	caption.position = Vector2(12, 12)
+	memo.position = Vector2(39, 12)
+	for control: Control in [caption, memo]:
 		control.add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
 		control.add_theme_font_size_override("font_size", 13)
-		for key in ["font_color", "font_focus_color", "font_hover_color", "font_pressed_color", "caret_color"]:
+		for key in ["font_color", "font_focus_color", "caret_color"]:
 			control.add_theme_color_override(key, Color.BLACK)
 		add_child(control)
-	for control: Control in [memo, ok]:
-		for state in ["normal", "hover", "focus", "pressed"]:
-			var box := StyleBoxFlat.new()
-			box.bg_color = Color.WHITE if state == "normal" else Color("deebfa")
-			box.border_color = Color("656565") if state == "normal" else Color("2979c5")
-			box.set_border_width_all(1)
-			box.content_margin_left = 3
-			box.draw_center = state != "focus"
-			control.add_theme_stylebox_override(state, box)
-	memo.size = Vector2(339, 21)
-	ok.size = Vector2(84, 21)
+	for state in ["normal", "read_only", "focus"]:
+		var box := StyleBoxFlat.new()
+		box.bg_color = Color.WHITE
+		box.border_color = Color("2979c5") if state == "focus" else Color("656565")
+		box.set_border_width_all(1)
+		box.content_margin_left = 3
+		box.draw_center = state != "focus"
+		memo.add_theme_stylebox_override(state, box)
+	memo.size = Vector2(300, 21)
 	memo.add_theme_color_override("selection_color", Color("0078d7"))
 	memo.text_submitted.connect(func(_text: String): _submit())
-	ok.pressed.connect(_submit)
 	close_requested.connect(_dismiss)
-	popup_centered(Vector2i(407, 80))
+	popup_centered(Vector2i(351, 45))
 	memo.grab_focus()
 	memo.select_all()
 
