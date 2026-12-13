@@ -5,7 +5,8 @@
 #   attr   上げる能力（hp・mp・attack・defense・magic・magdef・speed・dext・move・hprec・mprec）、
 #          状態・属性の耐性（poi・para・ill・conf・sil・stone・fear・ユーザー属性）、summon_max
 #   add2   attr のほかに上げる能力（カンマ区切りか配列）
-#   time   能力は %（125 なら 125%）、direct が on なら足す数。耐性・summon_max は足す数（耐性は 100 で 10、−100 で 0）
+#   time   能力は上げる %（10 なら 110%、−100 なら 0。公開の説明は「125 なら 125%」だが、作者のデータが上げる % で書かれているのでこちら。仮）、
+#          direct が on なら足す数。耐性・summon_max は足す数（耐性は 100 で 10、−100 で 0）
 #   yorozu add2 で並べた能力ごとの値（"attack*120, magic*130" か辞書）。書いた能力は time の代わりにこれを使う
 # まだ扱わないもの：training・movetype（と add）・value（意味が分からない）。読み飛ばす。
 extends RefCounted
@@ -73,7 +74,7 @@ static func apply(definition: Dictionary, parts: Array, vt := true) -> Dictionar
 					if not direct:
 						continue
 					out[key] = 0.0
-				out[key] = float(out[key]) + value if direct else float(out[key]) * value / 100.0
+				out[key] = float(out[key]) + value if direct else maxf(0.0, float(out[key]) * (100.0 + value) / 100.0)
 			elif attr == "summon_max":
 				out["summon_max"] = maxi(0, int(out.get("summon_max", 0)) + int(value))
 			elif not STATS_VT.has(attr):

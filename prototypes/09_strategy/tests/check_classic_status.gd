@@ -30,21 +30,23 @@ func _check(ok: bool, label: String) -> bool:
 
 func _rules() -> void:
 	var base := {"hp": 100.0, "atk": 20.0, "def": 10.0, "magic": 8.0, "action_speed": 50.0, "speed": 2.0, "consti": {"poi": 3}}
-	var up := Status.apply(base, [{"attr": "attack", "time": 150}], true)
-	_check(is_equal_approx(up.atk, 30.0) and is_equal_approx(base.atk, 20.0), "time は %（150 なら 1.5 倍）、元の辞書は変えない")
+	var up := Status.apply(base, [{"attr": "attack", "time": 50}], true)
+	_check(is_equal_approx(up.atk, 30.0) and is_equal_approx(base.atk, 20.0), "time は上げる %（50 なら 1.5 倍）、元の辞書は変えない")
+	_check(is_equal_approx(Status.apply(base, [{"attr": "attack", "time": -100}], true).atk, 0.0) and
+		is_equal_approx(Status.apply(base, [{"attr": "attack", "time": -300}], true).atk, 0.0), "−100 で 0、それより下も 0")
 	_check(is_equal_approx(Status.apply(base, [{"attr": "attack", "time": 7, "direct": "on"}], true).atk, 27.0), "direct なら足す数")
-	var many := Status.apply(base, [{"attr": "attack", "add2": "magic, defense", "time": 200, "yorozu": "magic*300"}], true)
+	var many := Status.apply(base, [{"attr": "attack", "add2": "magic, defense", "time": 100, "yorozu": "magic*200"}], true)
 	_check(is_equal_approx(many.atk, 40.0) and is_equal_approx(many.def, 20.0) and is_equal_approx(many.magic, 24.0),
 		"add2 で並べた能力にも効き、yorozu の能力はその値")
-	_check(is_equal_approx(Status.apply(base, [{"attr": "speed", "time": 200}], true).action_speed, 100.0) and
-		is_equal_approx(Status.apply(base, [{"attr": "move", "time": 150}], true).speed, 3.0), "speed は行動の速さ、move は移動の速さ")
+	_check(is_equal_approx(Status.apply(base, [{"attr": "speed", "time": 100}], true).action_speed, 100.0) and
+		is_equal_approx(Status.apply(base, [{"attr": "move", "time": 50}], true).speed, 3.0), "speed は行動の速さ、move は移動の速さ")
 	_check(Status.apply(base, [{"attr": "poi", "time": 2}], true).consti.poi == 5.0 and
 		Status.apply(base, [{"attr": "poi", "time": 100}], true).consti.poi == 10.0 and
 		Status.apply(base, [{"attr": "fire", "time": -100}], true).consti.fire == 0.0, "耐性は足す数（100 で 10、−100 で 0、無ければ 5 から）")
 	_check(Status.apply(base, [{"attr": "summon_max", "time": 3}], true).summon_max == 3, "summon_max は足す数")
 	_check(is_same(Status.apply(base, [], true), base) and Status.apply(base, [{"attr": "training", "time": 5}], true).atk == 20.0,
 		"部品が無ければ同じ辞書、training は読み飛ばす")
-	var both := Status.apply(base, [{"attr": "attack", "time": 150}, {"attr": "attack", "time": 200}], true)
+	var both := Status.apply(base, [{"attr": "attack", "time": 50}, {"attr": "attack", "time": 100}], true)
 	_check(is_equal_approx(both.atk, 60.0), "% の部品が2つなら掛け合わせる")
 	var own := [{"type": 0, "attr": "attack"}, {"type": 1, "attr": "hp"}, {"type": 2, "attr": "magic"}, {"type": 3, "attr": "dext"}]
 	_check(Status.leader_parts(own, own).map(func(p: Dictionary) -> String: return p.attr) == ["hp", "magic", "dext"],
@@ -57,10 +59,10 @@ func _battle() -> void:
 	var data := Loader.load_all()
 	var units: Dictionary = data.units.duplicate(true)
 	units["st_lead"] = data.units.soldier.merged({"name": "能力を上げる隊長", "hp": 100, "atk": 20, "def": 10, "speed": 0.0,
-		"classic_status": [{"type": 0, "attr": "attack", "time": 150}, {"type": 1, "attr": "defense", "time": 200},
+		"classic_status": [{"type": 0, "attr": "attack", "time": 50}, {"type": 1, "attr": "defense", "time": 100},
 			{"type": 2, "attr": "magic", "time": 50, "direct": "on"}]}, true)
 	units["st_troop"] = data.units.soldier.merged({"name": "支える兵", "hp": 40, "atk": 10, "def": 4, "speed": 0.0,
-		"classic_status": [{"type": 3, "attr": "hp", "time": 200}, {"type": 1, "attr": "poi", "time": 100}]}, true)
+		"classic_status": [{"type": 3, "attr": "hp", "time": 100}, {"type": 1, "attr": "poi", "time": 100}]}, true)
 	var map := Map.new()
 	map.setup(Map.blank_dict(24, 20), data.terrains, data.rules, data.objects)
 	var squads := [
