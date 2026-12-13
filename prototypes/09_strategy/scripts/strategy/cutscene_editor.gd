@@ -109,6 +109,7 @@ var _key_band_stretch: Button
 var _band_selection := {}
 # 通常クリックで開いた設定対象と、Ctrlで明示した編集対象を区別する。
 var _ctrl_bands := false
+var _duplicate_selection := false
 var _individual_bands := false
 var _pending_place := {}  # 右クリックの「物の追加」で決めた段と時間 {layer, start, end}
 # 地図の編集画面と共有し、演出の窓を開き直しても保存時点を引き継ぐ。
@@ -198,6 +199,8 @@ var _preview_muted_ids := {}
 var _preview_solo_id := ""
 var _timeline_scroll: ScrollContainer
 var _default_scene_title := "Root"
+var _child_positions := {}
+var _navigation := preload("cutscene_scene_navigation.gd").new()
 var _timeline_area := HBoxContainer.new()
 var _transport_bar := HFlowContainer.new()
 var _timeline_actions := HFlowContainer.new()
@@ -341,6 +344,7 @@ class BoundsOverlay extends Control:
 
 class Timeline extends Control:
 	const RulerScale := preload("res://scripts/editor/timeline_ruler.gd")
+	var _outline := preload("cutscene_band_outline.gd").new()
 	const MarkerSnap := preload("cutscene_marker_snap.gd")
 	const MARKER_SNAP_PX := 8.0
 	const LABELS := 96.0
@@ -397,6 +401,7 @@ class Timeline extends Control:
 			return row if row >= 0 and not workbench.shot.tracks[row].get("locked", false) else -1
 	var _band_action := BandHit.OUTSIDE
 	var _band_press := Vector2.ZERO
+	var _alt_scene_press := false
 	var _band_moved := false
 	var _band_shift := 0.0
 	var _edge_guides := {}
@@ -1085,6 +1090,7 @@ class Timeline extends Control:
 		workbench._key_selection.clear()
 		workbench._band_selection = selected
 		# 設定欄のスクロールや入力中の値は、Ctrlで選択を増減しても維持する。
+		workbench._duplicate_selection = false
 		workbench._ctrl_bands = not selected.is_empty()
 		workbench._individual_bands = not select_group_on_click
 		workbench._sync_key_controls()
@@ -1210,6 +1216,18 @@ class Timeline extends Control:
 			return
 		if event is InputEventMouseMotion or event is InputEventMouseButton:
 			_hover_changed(event.position)
+		# 帯の中間点上でも子を開ける。固定見出しの下に隠れた段は除く。
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			_alt_scene_press = false
+			if event.alt_pressed and not event.is_command_or_control_pressed() and not event.shift_pressed \
+					and event.position.y - _scroll_y() >= HEADER and _band_hit(event.position) != BandHit.OUTSIDE:
+				var target: Dictionary = workbench.shot.tracks[_hit_track]
+				_alt_scene_press = target.kind == Cuts.COMPOSITION and target.get("shot") is Dictionary \
+						and event.position.x >= pixel(target.start) and event.position.x < pixel(target.end)
+				if _alt_scene_press and event.double_click:
+					accept_event()
+					workbench._navigation.enter(workbench, target)
+					return
 		if workbench._display == 0 and _points.handle(self, event):
 			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 				workbench._layer_cursor = -1
@@ -1303,6 +1321,11 @@ class Timeline extends Control:
 				_band_id = ""
 				_edge_preview.clear()
 				_edge_scroll.finish(self)
+				# Altの1回目では親をシークしない。実際に動かしたときは通常のドラッグを確定。
+				if _alt_scene_press and not _band_moved and not _band_arrow:
+					queue_redraw()
+					accept_event()
+					return
 				var at: float = workbench.time if _band_arrow else time_at(event.position.x)
 				if snap_cursor and not _band_moved and not _band_arrow:
 					at = _cursor_time(event, true)
@@ -1652,25 +1675,6 @@ class Timeline extends Control:
 					draw_line(Vector2(tick, HEADER - height), Vector2(tick, HEADER), Color("909090"))
 
 
-	# 点線は帯の内側へ描き、隣の帯の色を覆わない。
-	func _draw_selection(band: Rect2) -> void:
-		if band.size.x <= 2.0:
-			draw_dashed_line(Vector2(band.position.x + 1, band.position.y), Vector2(band.position.x + 1, band.end.y), Color.WHITE, 1.0, 3.0)
-			return
-		var box := band.grow(-0.5)
-		if not box.has_area():
-			return
-		var left := maxf(LABELS, box.position.x)
-		var right := minf(size.x, box.end.x)
-		if right <= left:
-			return
-		for y in [box.position.y, box.end.y]:
-			draw_dashed_line(Vector2(left, y), Vector2(right, y), Color.WHITE, 1.0, 4.0)
-		for x in [box.position.x, box.end.x]:
-			if x >= LABELS and x < size.x:
-				draw_dashed_line(Vector2(x, box.position.y), Vector2(x, box.end.y), Color.WHITE, 1.0, 4.0)
-
-
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#909090"))
 		if workbench.shot.is_empty():
@@ -1885,7 +1889,7 @@ class Timeline extends Control:
 					if i == _hover_index:
 						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
 					if workbench._band_selection.has(track.id) or (selected and (not workbench._ctrl_bands or workbench._band_selection.is_empty())):
-						_draw_selection(band)
+						_outline.draw(self, band, int(LABELS))
 					if track.has("midpoints"):
 						_points.draw(self, track, top)
 				if track.get("locked", false):
@@ -2393,6 +2397,10 @@ func end_edit_session() -> void:
 	if shot.is_empty():
 		return
 	_finish_current_gesture()
+	if not _navigation.parents.is_empty():
+		_default_scene_title = _navigation.parents.front().fallback
+		_navigation.parents.clear()
+	_child_positions = {}
 	pause()
 	_anchor_locks.clear()
 	_heading_flags.clear()
@@ -2421,6 +2429,7 @@ func end_edit_session() -> void:
 	_marker_index = -1
 	_audio_mix_open = false
 	_lifetime_open = false
+	_duplicate_selection = false
 	_ctrl_bands = false
 	_key_selection.clear()
 	_band_selection.clear()
@@ -2436,7 +2445,7 @@ func mark_edit_saved(clear_saved_shots := true) -> void:
 		edit_shot(shot, _project, _origin.get("event", ""), _origin.get("node", ""))
 	if clear_saved_shots:
 		saved_shots.clear()
-	_saved_model = _last_model
+	_saved_model = _last_model if _navigation.parents.is_empty() else _navigation.document(shot).duplicate(true)
 	if not _origin.is_empty():
 		saved_shots[[_origin.event, _origin.node]] = _saved_model
 	history_changed.emit()
@@ -2444,7 +2453,7 @@ func mark_edit_saved(clear_saved_shots := true) -> void:
 
 # 保存時点と同じ内容に戻った場合も反映する。
 func is_edit_dirty() -> bool:
-	return shot != _saved_model
+	return _navigation.document(shot) != _saved_model
 
 
 # 編集に伴って動く選択と時刻を、操作の前後で独立して記録する。
@@ -2452,7 +2461,7 @@ func _edit_view() -> Dictionary:
 	return {"selected":selected, "layer_cursor":_layer_cursor, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
 		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
 		"empty_hidden":_empty_hidden.duplicate(), "hidden_ids":_preview_hidden_ids.keys(), "muted_ids":_preview_muted_ids.keys(),
-		"ctrl_bands":_ctrl_bands, "individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
+		"duplicate_selection":_duplicate_selection, "ctrl_bands":_ctrl_bands, "individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
 
 
 # ドラッグ中は下見だけ追随させ、履歴には動かす前後だけを置く。
@@ -2524,6 +2533,14 @@ func _watch_spin_edit(field: SpinBox) -> void:
 func _record_edit(label: String, before: Dictionary) -> void:
 	if shot == _last_model:
 		return
+	if not _navigation.parents.is_empty():
+		var problem := Composition.replacement_problem(_navigation.document(shot), _project, _origin)
+		if not problem.is_empty():
+			shot.clear()
+			shot.merge(_last_model.duplicate(true))
+			_restore_scene_view(before)
+			_show_track_status(problem)
+			return
 	_history.resize(_history_position)
 	var after := shot.duplicate(true)
 	_history.append({"label":label, "before":_last_model, "after":after,
@@ -2532,6 +2549,7 @@ func _record_edit(label: String, before: Dictionary) -> void:
 		_history.pop_front()
 	_history_position = _history.size()
 	_last_model = after
+	_prune_child_positions(after)
 	_edit_log.append_message(label)
 	history_changed.emit()
 	edited.emit()
@@ -2582,6 +2600,7 @@ func restore_edit_history_position(position: int) -> bool:
 	# 下見の切替自体は履歴に入れず、段の構成が変わった差分だけを往復する。
 	for step in range(_history_position, position, -1 if backward else 1):
 		var change := _history[step - 1 if backward else step]
+		_prune_child_positions(change.before if backward else change.after)
 		var old: Dictionary = (change.after_view if backward else change.before_view).get("empty_hidden", {})
 		var next: Dictionary = (change.before_view if backward else change.after_view).get("empty_hidden", {})
 		for layer in old:
@@ -2595,12 +2614,20 @@ func restore_edit_history_position(position: int) -> bool:
 	shot.clear()
 	shot.merge(_last_model.duplicate(true))
 	_history_position = position
+	_restore_scene_view(view)
+	history_changed.emit()
+	edited.emit()
+	return true
+
+
+func _restore_scene_view(view: Dictionary) -> void:
 	selected = view.selected
 	_layer_cursor = view.get("layer_cursor", -1)
 	_lock_origin = view.get("lock_origin", "")
 	channel = view.channel
 	selected_key = view.key
 	_key_selection = view.get("key_selection", {}).duplicate()
+	_duplicate_selection = view.get("duplicate_selection", false)
 	_ctrl_bands = view.get("ctrl_bands", false)
 	_individual_bands = view.get("individual_bands", false)
 	_band_selection = view.get("band_selection", {}).duplicate()
@@ -2616,9 +2643,6 @@ func restore_edit_history_position(position: int) -> bool:
 	_sync_timeline()
 	seek(time)
 	_refresh_markers()
-	history_changed.emit()
-	edited.emit()
-	return true
 
 
 func seek(seconds: float) -> void:
@@ -3713,11 +3737,12 @@ func focus_repair_track(path: Array) -> void:
 	_reveal_track(index)
 
 
-func select_track(i: int, individual := false) -> void:
+func select_track(i: int, individual := false, explicit_bands := false) -> void:
 	if i >= 0 and i < shot.tracks.size() and shot.tracks[i].get("locked", false):
 		return
 	_layer_cursor = -1
-	_ctrl_bands = false
+	_duplicate_selection = false
+	_ctrl_bands = explicit_bands
 	_individual_bands = individual and i >= 0
 	_lock_origin = ""
 	if not _repair_track_path.is_empty() and (i < 0 or i >= shot.tracks.size() or shot.tracks[i].id != _repair_track_path[0]):
@@ -4562,6 +4587,7 @@ func _build_key_controls(quick: Control, parent: Control) -> void:
 	var clear := _button(bar, "選択を解除", func():
 		_key_selection.clear()
 		_band_selection.clear()
+		_duplicate_selection = false
 		_ctrl_bands = false
 		_key_status.hide()
 		_sync_timeline())
@@ -4782,9 +4808,17 @@ func _copy_bands() -> void:
 		_show_track_status("帯を %d 本コピーしました。" % bands.size())
 
 
+func _clipboard_scene() -> Dictionary:
+	if _navigation.parents.is_empty() or _origin.is_empty():
+		return _origin.duplicate()
+	var location := _origin.duplicate()
+	location.path = _navigation.parents.map(func(parent: Dictionary): return parent.id)
+	return location
+
+
 func _store_bands(bands: Array[Dictionary]) -> void:
 	_band_source = shot
-	_band_origin = _origin.duplicate()
+	_band_origin = _clipboard_scene()
 	_band_clipboard = bands
 	_last_copy_was_bands = true
 
@@ -4824,15 +4858,13 @@ func _remove_bands(cut: bool, shifted: Array = []) -> void:
 	_changed("帯を切り取り" if cut else "帯を削除", before, true)
 
 
-# Ctrl+D はコピーした内容に触れず、選択範囲の終端に次の組を置く。
+# Ctrl+Dは再生位置、カーソル段、クリップボードを動かさない。
 func _duplicate_bands() -> void:
-	var bands := BandClipboard.capture(shot, _command_band_ids())
-	if bands.is_empty():
+	var ids := _command_band_ids()
+	if ids.is_empty():
 		return
-	var at := 0.0
-	for track: Dictionary in bands:
-		at = maxf(at, track.end)
-	_insert_bands(BandClipboard.paste(shot, bands, at), "帯を複製")
+	var result := BandClipboard.duplicate_bands(shot, ids, _command_track().id, _duplicate_selection)
+	_insert_bands(result, "帯を複製")
 
 
 # 右クリック位置に合わせても、次の貼り付け用の段番号は変えない。
@@ -4851,7 +4883,7 @@ func _paste_bands_at(layer: int, at: float) -> void:
 		if not Layers.valid_value(band.layer):
 			_show_track_status("ここには貼り付けられません。")
 			return
-	var same := is_same(shot, _band_source) if _origin.is_empty() else _origin == _band_origin
+	var same := is_same(shot, _band_source) if _origin.is_empty() else _clipboard_scene() == _band_origin
 	_insert_bands(BandClipboard.paste(shot, copies, at, same, layer > 0), "帯を貼り付け")
 
 
@@ -4879,10 +4911,18 @@ func _insert_bands(result: Dictionary, label: String) -> void:
 	_key_selection.clear()
 	_band_selection = result.ids
 	_update_kind_choice()
-	select_track(KeyTools.track_index(shot, result.ids.keys()[0]))
-	seek(result.at)
+	var cursor := _layer_cursor
+	select_track(KeyTools.track_index(shot, result.get("primary", result.ids.keys()[0])))
+	if result.has("at"):
+		seek(result.at)
+	else:
+		_duplicate_selection = true
+		_layer_cursor = cursor
 	_changed(label, before, true)
-	_timeline.reveal_time(time)
+	if _duplicate_selection:
+		reveal_selected_band()
+	else:
+		_timeline.reveal_time(time)
 	_show_track_status("%s（%d 本）" % [label, result.ids.size()])
 
 
@@ -4891,7 +4931,7 @@ func _copy_keys() -> void:
 	_key_clipboard = KeyTools.capture(shot, _key_selection.keys())
 	# 帯のIDは場面の中でしか重ならないので、どの場面からコピーしたかも覚える（#1228）。
 	_key_clipboard_shot = shot
-	_key_clipboard_origin = _origin.duplicate()
+	_key_clipboard_origin = _clipboard_scene()
 	_key_feedback("キーを %d 件コピーしました。" % _key_clipboard.size()
 		if not _key_clipboard.is_empty() else "先にキーを選んでください。")
 	_sync_key_controls()
@@ -4900,7 +4940,7 @@ func _copy_keys() -> void:
 # いま開いている場面が、キーをコピーした場面と同じかを返す。
 func _key_clipboard_from_current_shot() -> bool:
 	if not _origin.is_empty() or not _key_clipboard_origin.is_empty():
-		return _origin == _key_clipboard_origin
+		return _clipboard_scene() == _key_clipboard_origin
 	return is_same(shot, _key_clipboard_shot)
 
 
@@ -8750,6 +8790,17 @@ func _composition_settings(track: Dictionary) -> void:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
+# 削除後に同じIDが再利用されても、別の子を途中から開かない。
+func _prune_child_positions(model: Dictionary) -> void:
+	if _child_positions.is_empty():
+		return
+	var remaining := {}
+	for track: Dictionary in model.tracks:
+		if track.has("shot") and _child_positions.has(track.id):
+			remaining[track.id] = _child_positions[track.id]
+	_child_positions = remaining
+
+
 # 子の帯を同じ編集面で操作できるよう、親に反映するまで別の辞書で編集する。
 func _open_embedded_scene(track: Dictionary) -> void:
 	if not track.get("shot") is Dictionary or track.get("locked", false):
@@ -8781,6 +8832,13 @@ func _open_embedded_scene(track: Dictionary) -> void:
 	add_child(dialog)
 	workbench.history_changed.connect(func(): dialog.title = workbench._scene_title())
 	workbench.edit_shot(opened.original.duplicate(true), _project)
+	# 親子の再生位置は独立。閉じたときの位置だけをこの編集セッションに残す。
+	if _child_positions.has(opened.id):
+		workbench.seek(_child_positions[opened.id])
+		workbench._timeline.reveal_time(workbench.time)
+	dialog.tree_exiting.connect(func():
+		if is_same(shot, opened.parent) and is_same(Composition.track_at_path(shot, [opened.id]), opened.track):
+			_child_positions[opened.id] = workbench.time)
 	opened.baseline = workbench.shot.duplicate(true)
 	dialog.confirmed.connect(_apply_embedded_scene.bind(opened, workbench, dialog, notice))
 	dialog.canceled.connect(dialog.queue_free)
@@ -8792,7 +8850,7 @@ func _apply_embedded_scene(opened: Dictionary, workbench: Control, dialog: Confi
 	var path: Array = [opened.id]
 	var current := Composition.track_at_path(shot, path)
 	var owner_changed: bool = not is_same(shot, opened.parent) or not is_same(_project, opened.project) or _origin != opened.origin
-	if not _origin.is_empty() and not is_same(Composition.source_shot(_project, _origin), shot):
+	if not _origin.is_empty() and not is_same(Composition.source_shot(_project, _origin), _navigation.document(shot)):
 		owner_changed = true
 	var problem := ""
 	if owner_changed or not is_same(current, opened.track) or current.get("kind") != Cuts.COMPOSITION \
@@ -8803,12 +8861,20 @@ func _apply_embedded_scene(opened: Dictionary, workbench: Control, dialog: Confi
 		problem = "素材を取り込み中です。完了してから反映してください。"
 	else:
 		workbench._finish_current_gesture()
-		if workbench.shot == opened.baseline:
+		var edited_child: Dictionary = workbench._navigation.document(workbench.shot)
+		if edited_child == opened.baseline:
 			dialog.queue_free()
 			return
-		var candidate := shot.duplicate(true)
-		var updated := Composition.track_at_path(candidate, path)
-		updated.shot = workbench.shot.duplicate(true)
+		# 子を編集中でも、反映して窓を閉じる前にRootからの深さと総数を検査する。
+		var candidate := _navigation.document(shot).duplicate(true)
+		var full_path := _navigation.parents.map(func(parent: Dictionary): return parent.id)
+		full_path.append(opened.id)
+		var updated := Composition.track_at_path(candidate, full_path)
+		if updated.is_empty():
+			notice.text = "シーンを開き直してください。"
+			notice.show()
+			return
+		updated.shot = edited_child.duplicate(true)
 		problem = Composition.replacement_problem(candidate, _project, _origin)
 		if problem.is_empty():
 			var before := _edit_view()
@@ -9299,7 +9365,7 @@ func _select_preview_objects(ids: PackedStringArray, primary: String) -> void:
 	for id in ids:
 		_band_selection[id] = true
 	var index: int = shot.tracks.find_custom(func(track: Dictionary) -> bool: return track.id == primary)
-	select_track(index)
+	select_track(index, false, not ids.is_empty() and not _band_selection.has(primary))
 
 
 # 変形に必要な項目を先に調べ、自動キーがオフなら一部分だけ書き換えない。

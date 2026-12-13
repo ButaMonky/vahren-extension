@@ -38,7 +38,12 @@ var buses := {}                     # 名前 → 番号
 var music := {}                     # いまの曲（Deck）
 var _song := {}                     # いま歌っている歌
 var _last_se := {}                  # 効果音の id → 最後に鳴らした時刻（連打しすぎない）
-var _se_voices: Array[Array] = []   # 鳴っている効果音 [声の番号, id, 優先か]（同時に鳴る数を抑える、#1852）
+var _se_voices: Array[Array] = []   # 鳴っている効果音 [声の番号, id, 優先か, 優先度]（同時に鳴る数を抑える、#1852・#1872）
+var _se_same := {}                  # id → 鳴っている数（_se_voices から数えた値。受け付けを軽くする、#1872）
+var _se_counted := 0                # 全体の上限に数える音（台詞の声を除く）の数
+var _se_pruned_frame := -1          # 終わった音を最後に外したコマ。1コマに1回だけ C++ に聞き直す
+var _se_pri := {}                   # 登録の名前 → 自動の優先度（#1872）
+var _se_low := -1                   # 一番優先度の低い音の _se_voices での位置（-1 は数え直しが要る）
 # 同時に鳴る効果音の数（#1852・#1856）。多すぎると混ぜる計算が間に合わず、音がブツブツ途切れる。
 #   全体：audio.json の "se_max_voices"（既定 100。原作には全体の上限は無い。作者が試して決める）。
 #   同じ音：効果音ごとの "max_voices"（既定 5）。原作は context の sound_count（書かなければ 5）だけ
@@ -46,6 +51,13 @@ var _se_voices: Array[Array] = []   # 鳴っている効果音 [声の番号, id
 #   優先の音（台詞の声）は数に入れず、いつでも鳴らす（作者の決め事：声は無制限）。
 const SE_MAX_VOICES := 100
 const SE_MAX_SAME := 5
+# 効果音の優先度（#1872、作者の決定：案 C）。
+#   自動：音の大きさ（RMS）× 音量 × 長さ（秒。0.05〜4 に収める）。大きくて長い音ほど大事にする。
+#   上書き：sounds の "se_priority"（数）。自動の値は小さな数（ふつうは 0.001〜1 くらい）。
+#   全体の上限に達したとき、来た音の優先度が鳴っている音の一番低いものより高ければ、その音を短く消して入れ替える。
+const SE_PRI_LEN_MIN := 0.05
+const SE_PRI_LEN_MAX := 4.0
+const SE_CUT_FADE := 0.03            # 入れ替えで消す音を消す速さ（秒）。いきなり切るとプツッと鳴る
 var _rng := RandomNumberGenerator.new()
 var missing: Array[String] = []     # 見つからなかったファイル（サウンドテストで表示）
 
@@ -493,13 +505,14 @@ func se(id: String, opts := {}) -> int:
 	if _last_se.has(id) and float(now - int(_last_se[id])) / native.sample_rate() < float(d.get("min_interval", 0.02)):
 		return -1
 	var priority := bool(opts.get("priority", false))
-	if not se_room(id, priority):
-		return -1
-	_last_se[id] = now
 	var file := String(d["file"]) if d.has("file") else String(d["files"][_rng.randi() % (d["files"] as Array).size()])
 	var key := _load(file)
 	if key == "":
 		return -1
+	var pri := se_priority(id, key) * float(opts.get("volume", 1.0))
+	if not se_room(id, priority, pri):
+		return -1
+	_last_se[id] = now
 	var speed := float(opts.get("speed", 1.0))
 	if d.has("speed_random"):
 		speed *= _rng.randf_range(float(d["speed_random"][0]), float(d["speed_random"][1]))
@@ -511,36 +524,85 @@ func se(id: String, opts := {}) -> int:
 	var voice: int = native.play(key, _bus(bus), {"volume": float(d.get("volume", 1.0)) * float(opts.get("volume", 1.0)), "speed": speed,
 		"pan": float(opts.get("pan", 0.0)), "stream": false, "loop": bool(opts.get("loop", false))})
 	if voice >= 0:
-		_se_voices.append([voice, id, priority])
+		_se_voices.append([voice, id, priority, pri])
+		_se_same[id] = int(_se_same.get(id, 0)) + 1
+		if not priority:
+			_se_counted += 1
+			if _se_low >= 0 and pri < float(_se_voices[_se_low][3]):
+				_se_low = _se_voices.size() - 1
 	return voice
 
 
-# もう1つ効果音を鳴らしてよいか（#1852）。終わった音を数えから外してから、同じ id の数と全体の数を見る。
-func se_room(id: String, priority := false) -> bool:
-	var same := 0
+# 効果音の優先度（#1872）。sounds の "se_priority" があればそれ。無ければ音の大きさ × 音量 × 長さ。
+func se_priority(id: String, key := "") -> float:
+	var d: Dictionary = sounds.get(id, {})
+	if d.has("se_priority"):
+		return float(d["se_priority"])
+	if key == "":
+		key = _load(String(d["file"]) if d.has("file") else String((d.get("files", [""]) as Array)[0]))
+	if key == "":
+		return 0.0
+	if not _se_pri.has(key):
+		var st: Dictionary = native.data_stats(key) if native.has_method(&"data_stats") else {}
+		_se_pri[key] = float(st.get("rms", 0.1)) * clampf(float(st.get("length", 1.0)), SE_PRI_LEN_MIN, SE_PRI_LEN_MAX)
+	return float(_se_pri[key]) * float(d.get("volume", 1.0))
+
+
+# 終わった音を数えから外す。1コマに1回だけ（force なら今すぐ）。
+func _se_prune(force := false) -> void:
+	var frame := Engine.get_process_frames()
+	if not force and frame == _se_pruned_frame:
+		return
+	_se_pruned_frame = frame
 	var kept: Array[Array] = []
+	_se_same.clear()
+	_se_counted = 0
 	for e: Array in _se_voices:
 		if native.voice_playing(int(e[0])):
 			kept.append(e)
-			if e[1] == id:
-				same += 1
+			_se_same[e[1]] = int(_se_same.get(e[1], 0)) + 1
+			if not bool(e[2]):
+				_se_counted += 1
 	_se_voices = kept
+	_se_low = -1
+
+
+# もう1つ効果音を鳴らしてよいか（#1852・#1872）。同じ id の数と全体の数を見る。
+# 全体の上限に達していても、pri が鳴っている音（台詞の声を除く）の一番低いものより高ければ、その音を消して入れ替える。
+func se_room(id: String, priority := false, pri := -1.0) -> bool:
+	_se_prune()
 	if priority:
 		return true
 	var d: Dictionary = sounds.get(id, {})
-	if same >= int(d.get("max_voices", SE_MAX_SAME)):
+	if int(_se_same.get(id, 0)) >= int(d.get("max_voices", SE_MAX_SAME)):
 		return false
 	var limit := int(cfg.get("se_max_voices", SE_MAX_VOICES))
-	var counted := 0
-	for e: Array in _se_voices:
-		if not bool(e[2]):
-			counted += 1
-	return counted < limit
+	if _se_counted < limit:
+		return true
+	if pri < 0.0:
+		return false
+	if _se_low < 0:
+		var low_pri := INF
+		for i in _se_voices.size():
+			var e: Array = _se_voices[i]
+			if not bool(e[2]) and float(e[3]) < low_pri:
+				_se_low = i
+				low_pri = float(e[3])
+	var low := _se_low
+	if low < 0 or pri <= float(_se_voices[low][3]):
+		return false
+	_se_low = -1
+	var cut: Array = _se_voices[low]
+	native.voice_stop(int(cut[0]), 0, SE_CUT_FADE)
+	_se_voices.remove_at(low)
+	_se_same[cut[1]] = int(_se_same.get(cut[1], 1)) - 1
+	_se_counted -= 1
+	return true
 
 
 # 鳴っている効果音の数（確認用）。
 func se_count() -> int:
-	se_room("")
+	_se_prune(true)
 	return _se_voices.size()
 
 
@@ -549,6 +611,7 @@ func se_count() -> int:
 func render(seconds: float) -> PackedFloat32Array:
 	var out: PackedFloat32Array = native.render(int(seconds * native.sample_rate()))
 	native.update()
+	_se_pruned_frame = -1   # 書き出しで時間が進んだので、次の受け付けで数え直す
 	if not _song.is_empty() and not native.voice_playing(int(_song["voice"])):
 		_end_song()
 	return out

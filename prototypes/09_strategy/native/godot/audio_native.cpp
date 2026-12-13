@@ -14,6 +14,17 @@ void AudioNative::shutdown() { eng.shutdown(); }
 bool AudioNative::load_bytes(const String &key, const PackedByteArray &bytes) { return eng.load_data(S(key), bytes.ptr(), (size_t)bytes.size()); }
 bool AudioNative::has_data(const String &key) const { return eng.has_data(S(key)); }
 void AudioNative::unload(const String &key) { eng.unload_data(S(key)); }
+
+// 音の長さ・大きさ（#1872）。{"length": 秒, "rms": 0〜1, "peak": 0〜1}。読めなければ空。
+Dictionary AudioNative::data_stats(const String &key) {
+	Dictionary d;
+	vx::AudioEngine::DataStats st;
+	if (!eng.data_stats(S(key), st)) return d;
+	d["length"] = st.length;
+	d["rms"] = st.rms;
+	d["peak"] = st.peak;
+	return d;
+}
 int AudioNative::bus(const String &name, const String &parent) { return eng.bus(S(name), S(parent)); }
 int AudioNative::find_bus(const String &name) const { return eng.find_bus(S(name)); }
 void AudioNative::bus_volume(int b, double vol, double seconds, int curve) { eng.bus_volume(b, vol, seconds, curve); }
@@ -88,6 +99,7 @@ void AudioNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_bytes", "key", "bytes"), &AudioNative::load_bytes);
 	ClassDB::bind_method(D_METHOD("has_data", "key"), &AudioNative::has_data);
 	ClassDB::bind_method(D_METHOD("unload", "key"), &AudioNative::unload);
+	ClassDB::bind_method(D_METHOD("data_stats", "key"), &AudioNative::data_stats);
 	ClassDB::bind_method(D_METHOD("bus", "name", "parent"), &AudioNative::bus);
 	ClassDB::bind_method(D_METHOD("find_bus", "name"), &AudioNative::find_bus);
 	ClassDB::bind_method(D_METHOD("bus_volume", "bus", "volume", "seconds", "curve"), &AudioNative::bus_volume);

@@ -56,8 +56,8 @@ func _commands(board: Board) -> void:
 	board._select_band(0, true)
 	_press(KEY_D)
 	var copies: Array = board.shot.tracks.filter(func(t): return t.id in board._band_selection)
-	_check(board.shot.tracks.size() == 5 and copies.size() == 2 and copies[0].start == 4.0
-		and copies[1].start == 5.0, "組の最終時刻から間隔を維持して複製し、複製分を選択")
+	_check(board.shot.tracks.size() == 5 and copies.size() == 2 and copies[0].start == 1.0
+		and copies[1].start == 2.0 and copies[0].layer == 4 and copies[1].layer == 5, "元の時刻を保ち、使用中の三段目を避けて複製分を選択")
 	_check(saved.size() == 1 and board._band_clipboard == saved and board._last_copy_was_bands,
 		"複製しても複写内容を保持")
 	_history(board, before, "複製")

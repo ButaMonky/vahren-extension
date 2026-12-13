@@ -55,7 +55,7 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 			popup.set_item_checked(i, available and board._inspector.heading_active(SWITCHES[label], track))
 		if label == "整列":
 			var child := popup.get_node(popup.get_item_submenu(i)) as PopupMenu
-			child.index_pressed.connect(_activate.bind(child, board, String(track.id), at, cursor))
+			child.index_pressed.connect(_activate.bind(child, board, String(track.id), at, cursor, ids.duplicate()))
 	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id), at, cursor))
 	board._panel_layout.append_menu(popup, "timeline")
 	return popup
@@ -80,7 +80,7 @@ static func _fill(menu: PopupMenu, entries: Array, enabled := {}) -> void:
 			menu.set_item_disabled(i, not enabled.get(label, false))
 
 
-static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: float, cursor: float) -> void:
+static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: float, cursor: float, menu_ids := {}) -> void:
 	if menu.is_item_disabled(i) or menu.is_item_separator(i) or not menu.get_item_submenu(i).is_empty():
 		return
 	var index := Keys.track_index(board.shot, id)
@@ -92,13 +92,13 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 		return
 	if not board._band_selection.has(id):
 		board._select_band(index, false, not board._timeline.select_group_on_click)
-	elif board.selected != index:
+	if Alignment.COMMANDS.has(action):
+		Alignment.apply(board, action, id, menu_ids)
+		return
+	if board.selected != index:
 		board.select_track(index, board._individual_bands)
 	if SWITCHES.has(action):
 		board._inspector.toggle_heading(SWITCHES[action])
-		return
-	if Alignment.COMMANDS.has(action):
-		Alignment.apply(board, action)
 		return
 	match action:
 		"左側に詰める": Alignment.ripple(board, false)
