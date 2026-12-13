@@ -365,6 +365,9 @@ class Timeline extends Control:
 	var _marker_drag_x := 0.0
 	var _marker_drag_view := {}
 	var show_waveform := true
+	var absolute_waveform := false
+	var hide_waveform_name := false
+	var follow_band_name := false
 	var ruler_frames := false
 	var wheel_vertical := false
 	var wheel_playhead := true
@@ -1660,11 +1663,7 @@ class Timeline extends Control:
 						_fill_band(band, ink)
 					var shown := band.intersection(Rect2(LABELS, top, size.x - LABELS, row_height))
 					if shown.size.x > 18.0:
-						draw_string(font, Vector2(shown.position.x + 4, top + row_height * 0.5 + 5), "%s%s%s" % [
-							"↻ " if track.get("loop", false) else "",
-							"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "",
-							workbench._preview_track_label(track)], 0, shown.size.x - 6, 16,
-							Color.WHITE)
+						_draw_band_name(font, track, band, shown)
 					if i == _hover_index:
 						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
 					if selected or workbench._band_selection.has(track.id):
@@ -1704,6 +1703,27 @@ class Timeline extends Control:
 				if x >= LABELS:
 					draw_circle(Vector2(x, slot[1]), 4, Color("#ffbb6e"))
 
+	# 段見出しは帯の後で描く。追従しない名前の左側は見出しで隠れる。
+	func _draw_band_name(font: Font, track: Dictionary, band: Rect2, shown: Rect2) -> void:
+		var label_x := shown.position.x if follow_band_name else band.position.x
+		var caption := ""
+		var wave := _audio_waveform(track) if track.kind == "audio" and show_waveform else null
+		if wave == null or not hide_waveform_name or not _wave_lines.has(track.id):
+			caption = "%s%s%s" % [
+				"↻ " if track.get("loop", false) else "",
+				"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "",
+				workbench._preview_track_label(track)]
+		if wave != null and not wave.message.is_empty():
+			if caption.is_empty():
+				label_x = shown.position.x
+			else:
+				caption += "  ·  "
+			caption += wave.message
+		if not caption.is_empty():
+			draw_string(font, Vector2(label_x + 4, band.position.y - BAND_TOP + row_height * 0.5 + 5),
+				caption, HORIZONTAL_ALIGNMENT_LEFT, shown.end.x - label_x - 6, 16, Color.WHITE)
+
+
 	# 濃い帯は音声が届く範囲。素材が先に終わった場合は残りを薄くする。
 	func _draw_audio_band(font: Font, track: Dictionary, band: Rect2, ink: Color) -> void:
 		if not show_waveform:
@@ -1712,31 +1732,40 @@ class Timeline extends Control:
 		_fill_band(band, ink, 0.20)
 		var wave := _audio_waveform(track)
 		if wave == null:
+			_wave_lines.erase(track.id)
 			return
 		var source_time := float(track.get("source_in", 0.0))
 		var visible_time := minf(maxf(wave.seconds - source_time, 0.0), float(track.end) - float(track.start))
 		var analyzed_time := minf(visible_time, maxf(wave.analyzed - source_time, 0.0))
 		var right := pixel(float(track.start) + analyzed_time)
-		if not wave.message.is_empty():
-			var note_end := pixel(float(track.start) + visible_time) if wave.seconds > 0.0 else band.end.x
-			if note_end - right > 12.0:
-				draw_string(font, Vector2(right + 5, band.position.y + 13), wave.message,
-					HORIZONTAL_ALIGNMENT_LEFT, note_end - right - 10, 12, Color("#d2e2e9"))
 		var audio_rect := Rect2(band.position, Vector2(right - band.position.x, band.size.y))
 		if audio_rect.size.x < 1.0:
+			_wave_lines.erase(track.id)
 			return
 		_fill_band(band, ink, 1.0, right)
-		var middle := audio_rect.get_center().y
+		var middle := _wave_baseline(audio_rect)
 		draw_line(Vector2(audio_rect.position.x, middle), Vector2(right, middle), Color("e0e0e038"))
 		var fraction := analyzed_time / wave.seconds
 		var source_fraction := source_time / wave.seconds
 		var saved: Dictionary = _wave_lines.get(track.id, {})
-		if saved.get("rect") != audio_rect or saved.get("fraction") != fraction or saved.get("source_fraction") != source_fraction:
-			saved = {"rect": audio_rect, "fraction": fraction, "source_fraction": source_fraction,
+		if saved.get("rect") != audio_rect or saved.get("fraction") != fraction or saved.get("source_fraction") != source_fraction \
+				or saved.get("absolute") != absolute_waveform:
+			saved = {"absolute": absolute_waveform, "rect": audio_rect, "fraction": fraction, "source_fraction": source_fraction,
 				"lines": _audio_lines(wave.peaks, audio_rect, fraction, source_fraction)}
 			_wave_lines[track.id] = saved
 		if not saved.lines.is_empty():
-			draw_multiline(saved.lines, Color("f0f0f080"), 1.0)
+			# 拡大しても隣り合う解析区間の間に無音のような隙間を作らない。
+			var width := audio_rect.size.x / _wave_columns(audio_rect, wave.peaks.size() * fraction)
+			draw_multiline(saved.lines, Color("f0f0f080"), width)
+
+
+	func _wave_columns(bounds: Rect2, bins: float) -> int:
+		return maxi(1, floori(minf(bounds.size.x, bins)))
+
+
+	func _wave_baseline(bounds: Rect2) -> float:
+		return bounds.get_center().y + (bounds.size.y * 0.45 if absolute_waveform else 0.0)
+
 
 	# 縮小時に短いピークを捨てないよう、画面上の同じ列に来る山は最大値を使う。
 	func _audio_lines(peaks: PackedFloat32Array, bounds: Rect2, fraction: float, source_fraction := 0.0) -> PackedVector2Array:
@@ -1744,13 +1773,13 @@ class Timeline extends Control:
 		var visible_bins := minf(fraction * peaks.size(), peaks.size() - first)
 		if visible_bins <= 0.0:
 			return PackedVector2Array()
-		var columns := clampi(floori(bounds.size.x), 1, peaks.size())
+		var columns := _wave_columns(bounds, visible_bins)
 		var compressed := PackedFloat32Array()
 		compressed.resize(columns)
 		for i in range(floori(first), mini(peaks.size(), ceili(first + visible_bins))):
 			var column := clampi(floori((i - first) * columns / visible_bins), 0, columns - 1)
 			compressed[column] = maxf(compressed[column], peaks[i])
-		var middle := bounds.get_center().y
+		var middle := _wave_baseline(bounds)
 		var max_height := bounds.size.y * 0.45
 		var result := PackedVector2Array()
 		for i in columns:
@@ -1758,8 +1787,8 @@ class Timeline extends Control:
 			if height < 0.5:
 				continue
 			var x := bounds.position.x + (i + 0.5) * bounds.size.x / columns
-			result.append(Vector2(x, middle - height))
-			result.append(Vector2(x, middle + height))
+			result.append(Vector2(x, middle - (height * 2.0 if absolute_waveform else height)))
+			result.append(Vector2(x, middle if absolute_waveform else middle + height))
 		return result
 
 	func _draw_channels(font: Font, track: Dictionary) -> void:

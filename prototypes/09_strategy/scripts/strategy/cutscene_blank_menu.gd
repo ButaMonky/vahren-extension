@@ -7,6 +7,9 @@ const MEDIA := "メディアオブジェクトを追加"
 const OPTIONS := "オプション"
 const SWITCHES := {
 	"音声波形の表示": "show_waveform",
+	"音声波形を絶対値で表示": "absolute_waveform",
+	"音声波形表示時はオブジェクト名を非表示": "hide_waveform_name",
+	"オブジェクト名を常に先頭から表示": "follow_band_name",
 	"マウスホイールで縦スクロール(レイヤー)": "wheel_vertical",
 	"マウスホイールの拡大縮小を現在のフレーム基準にする": "wheel_playhead",
 }
