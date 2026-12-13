@@ -115,6 +115,9 @@ var _classic_cutins: Array[Dictionary] = []
 var _classic_cutin_numbers := {}
 var _gun_keys := {}   # gun_delay の名前 → 番号（#1824）
 var _death_lines := false
+# 当たった相手の所の光（#1983）：[相手の番号, 部品の番号] を表示側が読んで空にする。読まれなければ古いものから捨てる。
+var classic_hit_flashes: Array = []
+var _classic_flash_parts := false
 var play_classic_sounds := false        # 表示側（main.gd）が真にすると、効果音の知らせを view_events に積む
 var _classic_growth_rules := {}
 var _classic_leader_levels: Array = []  # 出撃した部隊ごとの leader_level（呼び手のレベル、成長の無い戦闘）
@@ -148,6 +151,7 @@ const EV_CAST := 7
 const EV_ENDURE := 8
 const LINE_FRAMES := 50       # 台詞の窓が出ている長さの既定（原作の btl_msgtime の既定、#1818）
 const EV_CLASSIC_MSG := 11    # 原作式の技の部品が出た（a＝撃った人、value＝台詞の番号。#1805）
+const EV_CLASSIC_FLASH := 13  # 光る部品が当たった（a＝当たった相手、value＝部品の番号。#1983）
 const EV_CLASSIC_CUTIN := 12  # 原作式の技の部品が出た（a＝撃った人、value＝カットインの番号。#1923）
 const EV_CLASSIC_SOUND := 10  # 原作式の技の部品が出た（a＝撃った人、value＝音の番号。#1776）
 const EV_SUMMON_DUE := 9      # 欄 summon の召喚の技の溜めが終わった（a＝使い手。出すのは GDScript。召喚 SA）
@@ -864,6 +868,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_classic_line_numbers.clear()
 	_classic_cutins.clear()
 	_classic_cutin_numbers.clear()
+	_classic_flash_parts = false
+	classic_hit_flashes.clear()
 	_gun_keys.clear()
 	_death_lines = false
 	_classic_skills = stage.get("_battle_transform_skills", {})
@@ -2573,7 +2579,7 @@ func _step_battle() -> void:
 	# 欄 summon の召喚の技（段階 S2）：溜めが終わった知らせ（EV_SUMMON_DUE）を読んで出す。
 	var has_summons := running and _summon_due
 	var has_sounds := play_classic_sounds and (not _classic_sound_names.is_empty() or not _classic_line_texts.is_empty() or _death_lines
-		or not _classic_cutins.is_empty())
+		or not _classic_cutins.is_empty() or _classic_flash_parts)
 	if not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons \
 			and not has_sounds:
 		return
@@ -4690,6 +4696,10 @@ func _queue_classic_sounds(ev: PackedFloat32Array) -> void:
 		elif kind == EV_CLASSIC_MSG:
 			if number >= 0 and number < _classic_line_texts.size():
 				view_events.append(_line_for(_classic_line_texts[number], unit))
+		elif kind == EV_CLASSIC_FLASH:
+			classic_hit_flashes.append([unit, number])
+			if classic_hit_flashes.size() > 512:
+				classic_hit_flashes.pop_front()
 		elif kind == EV_CLASSIC_CUTIN:
 			if number >= 0 and number < _classic_cutins.size():
 				var cutin: Dictionary = _classic_cutins[number].duplicate()
@@ -4773,6 +4783,8 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		if String(part.get("func", "")) == "summon":
 			_classic_summons = true
 		var native_fields := CombatSkill.Classic.native_part(part, _vt_attr_index, unit_index)
+		if native_fields.get("flash_hit", false):
+			_classic_flash_parts = true
 		var sound_number := _classic_sound_number(part.get("sound"))
 		if sound_number >= 0:
 			native_fields["sound"] = sound_number

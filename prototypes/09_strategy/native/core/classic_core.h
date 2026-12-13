@@ -137,6 +137,7 @@ struct ClassicPart {
 	int msg = -1;
 	// カットイン（#1923）：部品が出たときに出す一枚絵の番号（GDScript が決める。−1＝出さない）。当たりには関わらない。
 	int cutin = -1;
+	bool flash_hit = false;        // 当たった相手の所に光を出す（flash が正、見た目だけ。原作 0x551177、#1983）
 	// ---- 段階6：召喚（#1583、func summon） ----
 	int summon_type = -1;          // 呼ぶ兵種の型の番号（原作の add。−1＝summon_list から選ぶ）
 	std::vector<int> summon_list;  // 呼ぶ兵種の候補（原作の add2。next_order なら順に、でなければ乱数で1体ごとに選ぶ）

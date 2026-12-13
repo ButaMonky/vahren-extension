@@ -781,9 +781,10 @@ struct Squad {
 // EV_CLASSIC_SOUND（#1776）：a=撃った人 value=原作式の技の部品の音の番号。部品が出た刻みに1回。
 // EV_CLASSIC_MSG（#1805）：a=撃った人 value=原作式の技の部品の台詞の番号。部品が出た刻みに1回。
 // EV_CLASSIC_CUTIN（#1923）：a=撃った人 value=カットインの番号。部品が出た刻みに1回。
+// EV_CLASSIC_FLASH（#1983）：a=当たった相手 value=部品の番号。flash のある部品が当たったとき（見た目だけ）。
 enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5, EV_BUFF = 6,
 	EV_CAST = 7, EV_ENDURE = 8, EV_SUMMON_DUE = 9, EV_CLASSIC_SOUND = 10, EV_CLASSIC_MSG = 11,
-	EV_CLASSIC_CUTIN = 12 };
+	EV_CLASSIC_CUTIN = 12, EV_CLASSIC_FLASH = 13 };
 // 時間で切れない状態の expire_tick（合図 HA）。remove_effect では外れる。
 constexpr int EXPIRE_NEVER = 2147483647;
 constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾から出た設置技の命中。

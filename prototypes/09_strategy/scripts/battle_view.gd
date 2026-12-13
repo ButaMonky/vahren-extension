@@ -426,10 +426,14 @@ class ClassicShotLayer extends Node2D:
 				var amount: float = style_of(int(next[row * ClassicLooks.SHOT_STRIDE])).shake
 				if amount > 0.0:
 					shakes.append([now, amount])
-			for gone: Dictionary in change.vanished:
-				var look := style_of(int(gone.part))
-				if look.flash:
-					flashes.append({"pos": gone.pos, "size": gone.size, "style": look, "born": now})
+			# 当たった相手の所の光（#1983、原作 0x551177 → 0x576F10）。当たらずに消えた弾は光らない。
+			for hit: Array in sim.classic_hit_flashes:
+				var unit := int(hit[0])
+				var look := style_of(int(hit[1]))
+				if look.flash and unit >= 0 and unit < sim.pos.size():
+					var side: float = look.get("flash_size", 32.0)
+					flashes.append({"pos": sim.pos[unit], "size": Vector2(side, side), "style": look, "born": now})
+		sim.classic_hit_flashes.clear()
 		flashes = flashes.filter(func(f: Dictionary) -> bool: return now - float(f.born) < ClassicLooks.flash_life(f.style))
 		shakes = shakes.filter(func(row: Array) -> bool: return now - float(row[0]) < ClassicLooks.SHAKE_SECONDS)
 		var had := not shots.is_empty()
