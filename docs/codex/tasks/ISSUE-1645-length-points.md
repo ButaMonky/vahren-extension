@@ -6,4 +6,5 @@ allow: prototypes/09_strategy/scripts/strategy/cutscene_band_points.gd
 allow: prototypes/09_strategy/tests/editor_issue_1645_length_points.gd
 allow: docs/codex/reports/2026-12-14_ISSUE-1645-length-points.md
 allow: docs/codex/reports/images/issue-1645-length-points.png
+allow: prototypes/09_strategy/tests/editor_issue_1645_interval_length.gd
 ```
