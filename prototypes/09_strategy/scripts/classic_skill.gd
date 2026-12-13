@@ -111,6 +111,7 @@ const FIELDS := [
 	["homing2", "向きを直す強さ（度）", "num", 4, "start_degree でずらした向きから、目標へ1コマにこの角度まで直す。向きが合ったらまっすぐ"],
 	["start_degree_fix", "向きを直し始めるコマ", "num", 4, "homing2 で向きを直し始めるまでのコマ数（原作 0x54D03F）"],
 	["start_degree_turnunit", "撃ち手を向ける", "bool", 4, "弾を出すとき撃ち手を弾の向きへ向ける（原作 0x548C65）"],
+	["send_image_degree", "絵の向きへ次を出す", "bool", 4, "次の部品を、rotate で回った絵の角度の向きへ出す（原作 0x54DFA2）"],
 	# 段階4 見た目
 	["resize_interval", "大きさを変える間隔（コマ）", "num", 4, ""],
 	["resize_a", "不透明度の変化", "num", 4, ""],
@@ -369,7 +370,7 @@ const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
 const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
 # 原作の homing の言葉 → 度（#1915）
 const HOMING_WORDS := {"on": 180, "fix": 1810, "hold": 3610, "origin": -180, "off": 0}
-const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit"]
+const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit", "send_image_degree"]
 # 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
 const WEAPON_TAG_BASE := 1000
 const PX_PER_TILE := 32.0
@@ -446,6 +447,10 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	# rotate（#1956）：数なら絵の角度に1コマごとに足す度（send_image_degree の向きに使う）。
+	var rotate: Variant = part.get("rotate")
+	if (rotate is int or rotate is float) and is_finite(float(rotate)) and float(rotate) != 0.0:
+		out["rotate"] = rotate
 	# homing（#1915、原作 0x59B2FB）：on＝180、fix＝1810、hold＝3610、origin＝−180（度）。
 	var homing_word := str(part.get("homing", ""))
 	if HOMING_WORDS.has(homing_word):

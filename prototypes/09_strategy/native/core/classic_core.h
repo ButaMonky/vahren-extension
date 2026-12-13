@@ -97,6 +97,10 @@ struct ClassicPart {
 	                               // arc：山を高くする（%）。circle：1周ごとに伸びる半径（px）
 	float drop_degree = 0;         // drop：落ちる向きを真上からずらす角度（見た目だけ）
 	float drop_degree2 = 0;        // 0 でなければ drop_degree〜drop_degree2 の乱数を1発ごとに使う（#1919、原作 0x549AF4）
+	// rotate：絵の角度に1コマごとに足す角度（度、原作 +0x3C0、0x54BAB8）。send_image_degree：次の部品を
+	// 進む向きでなく絵の角度の向きへ出す（原作 +0x1CE、0x54DFA2、#1956）。
+	float rotate = 0;
+	bool send_image_degree = false;
 	bool start_degree_turnunit = false;   // 弾を出すとき撃ち手をその向きへ向ける（#1915、原作 +0x2D8、0x548C65）
 	int start_degree_fix = 0;      // homing2 で向きを直し始めるコマ（#1915、原作 +0x2D4、0x54D03F）
 	float homing2 = 0;             // 1コマに直せる角度。向きが合ったらまっすぐ（start_degree と使う）
@@ -217,6 +221,7 @@ struct ClassicShot {
 	// ---- 段階6（#1587） ----
 	bool plain = false;            // collision・afterdeath で出た弾：func に関わらず飛び道具として動く
 	float drop_degree = 0;         // この弾の落ちる向きのずれ（#1919）
+	float image_angle = 0;         // 絵の角度（度。出たときの進む向きから始め、rotate を毎コマ足す。#1956）
 	Vec2 stick;                    // 撃ち手にくっつく弾の、出たときの撃ち手の中心からのずれ（#1915、原作 +0x168）
 };
 
