@@ -120,6 +120,7 @@ struct BattleCheckpoint {
 				v.order_cursor, v.done);
 		if (io.version >= 35) {
 			io(v.speed, v.alpha, v.z, v.start, v.goal, v.turn, v.radius, v.spin, v.landed, v.aligned, v.lead, v.rank, v.plain);
+			io(v.stick);   // くっつく弾のずれ（#1915）
 			io(v.wave_angle, v.wave_sign);   // wave（#1588）
 		}
 	}
@@ -157,6 +158,7 @@ struct BattleCheckpoint {
 			io(v.add_kind, v.add_attr, v.add_pick, v.add_per);         // 当たったときの状態（#1894）
 			io(v.wait_time2, v.start_degree_type, v.random_space);    // 弾の出し方（#1902）
 			io(v.send_target, v.joint_skill);                         // 目標を渡す（#1905）
+			io(v.center_end, v.d360, v.start_degree_fix, v.start_degree_turnunit);                                 // 先の端から出す（#1915）
 		}
 	}
 	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }
