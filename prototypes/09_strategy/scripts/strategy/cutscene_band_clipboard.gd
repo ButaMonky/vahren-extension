@@ -53,8 +53,9 @@ static func paste(shot: Dictionary, bands: Array[Dictionary], at: float, same_sc
 	for track: Dictionary in copies:
 		first = minf(first, track.start)
 		ids[track.id] = true
-	# クリッピングの土台と子は描画順でも連続させる。既存の列には割り込ませない。
-	if copies.any(func(t: Dictionary) -> bool: return t.has("clip_base") and names.values().has(t.clip_base)):
+	# 指定段で土台と子の描画順を保てない場合だけ、既存の列の後ろへ移す。
+	if copies.any(func(t: Dictionary) -> bool: return t.has("clip_base") and names.values().has(t.clip_base)) \
+			and not Cuts.clipping_problem({"tracks": model.tracks + copies}).is_empty():
 		var offset := Layers.max_layer(model) + 1 - int(copies[0].layer)
 		for copy: Dictionary in copies:
 			copy.layer += offset
