@@ -255,7 +255,7 @@ func _rejections(api: Variant) -> void:
 	_rejected(api, shot, ["second", "late"], 2.0, {}, "一方の終了が場面外なら移動を一括で拒む")
 	_rejected(api, shot, ["second", "first"], -0.75, {}, "一方の開始が0秒より前なら移動を一括で拒む")
 	_rejected(api, shot, ["first", "second"], 0.25, {"second": 0}, "有効な段より上へ出る移動を拒む")
-	_rejected(api, shot, ["first", "second"], 0.25, {"second": 10001}, "有効な段より下へ出る移動を拒む")
+	_rejected(api, shot, ["first", "second"], 0.25, {"second": preload("res://scripts/strategy/cutscene_layers.gd").LAYER_HARD_MAX + 1}, "有効な段より下へ出る移動を拒む")
 	_rejected(api, shot, ["first", "second"], 1.25, {}, "動かさない帯と同じ段で重なる移動を拒む")
 	var touching: Dictionary = api.translate_bands(shot, ["first", "second"], 1.0)
 	if _accepted(touching, "同じ段の固定帯に境界だけが接する候補は受け付ける"):

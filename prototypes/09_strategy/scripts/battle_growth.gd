@@ -146,6 +146,9 @@ func count_events(ev: PackedFloat32Array, sim) -> Array:
 			var earner := owner_of(a, sim.summon_sources)
 			# 建物・地図の物（経験値を持つ者にも召喚物にも当たらない的）を叩いても命中の経験値は入らない（城攻めで稼ぎすぎない）。
 			var living_target: bool = not _is_fixed(b, sim)
+			# 敵・中立の召喚物（BATTLE-SUMMON-SKILLS §1.3）が呼び手の味方に当てた分は、呼び手に入れない。
+			if earner >= 0 and sim.team[earner] == sim.team[b]:
+				earner = -1
 			if earner >= 0 and dmg > 0.0 and living_target:
 				var ratio := clampf(float(_level_for(b, sim)) / float(level_of(earner)),
 					float(rules.get("exp_level_ratio_min", 0.5)), float(rules.get("exp_level_ratio_max", 2.0)))
@@ -162,6 +165,8 @@ func count_events(ev: PackedFloat32Array, sim) -> Array:
 			if not last_hit.has(a):
 				continue
 			var killer := owner_of(int(last_hit[a]), sim.summon_sources)
+			if killer >= 0 and sim.team[killer] == sim.team[a]:
+				killer = -1
 			# 建物は、兵種（物の定義）に has_exp を書いたときだけ壊した者に入る。
 			var counts_kill: bool = not _is_fixed(a, sim) or sim.types[sim.utype[a]].has("has_exp")
 			if killer >= 0 and counts_kill:

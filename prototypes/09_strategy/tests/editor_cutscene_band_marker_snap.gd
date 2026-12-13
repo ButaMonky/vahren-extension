@@ -166,7 +166,7 @@ func band(board: Control, id: String) -> Dictionary:
 func row_y(board: Control, id: String) -> float:
 	var timeline: Control = board._timeline
 	for i in timeline.rows.size():
-		for index: int in timeline.rows[i].members:
+		for index: int in timeline.rows.at(i).members:
 			if board.shot.tracks[index].id == id:
 				return timeline.HEADER + (i + 0.5) * timeline.ROW
 	return -1.0
