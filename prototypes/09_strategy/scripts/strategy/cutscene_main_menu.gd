@@ -5,6 +5,7 @@ extends HBoxContainer
 const WIDTHS := {"ファイル": 73, "編集": 58, "表示": 58, "設定": 58, "その他": 68}
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
 const ANCHOR_LOCK := "オブジェクトのアンカー操作をロック"
+const ObjectSelection := preload("cutscene_object_selection.gd")
 const HEIGHT_STEP := {"レイヤーの縦幅を大きく": 1, "レイヤーの縦幅を小さく": -1}
 const SET_START := "現在のフレームを選択開始フレームにする"
 const SET_END := "現在のフレームを選択終了フレームにする"
@@ -45,6 +46,8 @@ func setup(editor: Control) -> void:
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
 		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
 	}
+	for label: String in ObjectSelection.COMMANDS:
+		actions[label] = ObjectSelection.apply.bind(board, ObjectSelection.COMMANDS[label])
 	for label: String in HEIGHT_STEP:
 		actions[label] = _height.bind(HEIGHT_STEP[label])
 	for label: String in SWITCHES:
@@ -118,6 +121,8 @@ func _available(command: String) -> bool:
 		return false
 	if command == ANCHOR_LOCK or SWITCHES.has(command):
 		return board._has_preview_anchor(board._current().get("kind", ""))
+	if ObjectSelection.COMMANDS.has(command):
+		return ObjectSelection.available(board, ObjectSelection.COMMANDS[command])
 	if HEIGHT_STEP.has(command):
 		return board._display == 0 and board._timeline._view_drag.can_step_height(board._timeline, HEIGHT_STEP[command])
 	match command:

@@ -17,6 +17,7 @@ const TEXT_RESUME_WAIT := "▶ 続ける（クリック待ち）"
 # #1214：タイムラインや表を選んでいる間は、Space でも再生・一時停止を切り替えられる。
 const TEXT_SPACE_HINT := "\nタイムラインを選んでいる間は Space または Ctrl+Space でも切り替えられます。"
 const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置けます。"
+const ObjectSelection := preload("cutscene_object_selection.gd")
 const BandGroups := preload("cutscene_band_groups.gd")
 const BandClipboard := preload("cutscene_band_clipboard.gd")
 const KeyTools := preload("cutscene_key_tools.gd")
@@ -1030,7 +1031,7 @@ class Timeline extends Control:
 			workbench._move_selected_track(-1 if event.keycode == KEY_UP else 1)
 			accept_event()
 			return
-		if event is InputEventKey and event.pressed and not event.echo and has_focus() \
+		if event is InputEventKey and event.pressed and has_focus() and (not event.echo or event.keycode == KEY_TAB) \
 				and _band_id.is_empty() and not dragging and marker_drag < 0 and _key_range_start < 0.0 \
 				and _drag_key_x < 0.0 and not _order_drag:
 			if workbench._timeline_shortcut(event):
@@ -2014,7 +2015,8 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 			if not saved_shots.has(id):
 				saved_shots[id] = _last_model
 			_saved_model = saved_shots[id]
-		select_track(0 if not shot.tracks.is_empty() else -1)
+		# 先頭がロック中でも選択なしで行を作り直し、直前の場面の帯を残さない。
+		select_track(-1 if shot.tracks.is_empty() or shot.tracks[0].get("locked", false) else 0)
 		seek(0.0)
 	_refresh_markers()
 	history_changed.emit()
@@ -9254,6 +9256,12 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 			_toggle()
 			return true
 		return false
+	if not event.shift_pressed and event.keycode in [KEY_PERIOD, KEY_COMMA] and _display == 0:
+		return ObjectSelection.apply(self, ObjectSelection.Mode.LATER if event.keycode == KEY_PERIOD else ObjectSelection.Mode.EARLIER)
+	if event.keycode == KEY_TAB and _display == 0:
+		if event.echo:
+			return ObjectSelection.available(self, ObjectSelection.Mode.HERE)
+		return ObjectSelection.apply(self, ObjectSelection.Mode.PREVIOUS if event.shift_pressed else ObjectSelection.Mode.NEXT)
 	if event.shift_pressed:
 		if _display == 0 and event.keycode in [KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END]:
 			pause()
