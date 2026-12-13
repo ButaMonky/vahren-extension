@@ -70,7 +70,7 @@ func _native_shape() -> void:
 	var out := Classic.native_part(part, {"thunder": 3})
 	_check(out.func == 2 and out.str_type == 1 and out.str_pct == 30, "func と威力の元は番号に直す")
 	_check(out.get("bom") == true and out.get("next_last") == true and not out.has("onehit"), "真偽は true のものだけ渡す")
-	_check(not out.has("resize_w") and not out.has("note") and not out.has("next"), "段階2で効かない欄・説明・参照は渡さない")
+	_check(out.get("resize_w") == 4 and not out.has("note") and not out.has("next"), "段階4の欄（resize_w）は渡し、説明・参照は渡さない")
 	var bolt_part := Classic.native_part(Sample.bolt().parts.shot, {"thunder": 3})
 	_check(bolt_part.attr == 3 and Classic.native_part({"attr": "nope"}, {}).attr == -1, "属性は名前の表で番号に（無い名前は −1）")
 	_check(is_equal_approx(Classic.reach_tiles(Sample.bolt()), 300.0 / 32.0), "射程は入口の check ÷ 32（マス）")

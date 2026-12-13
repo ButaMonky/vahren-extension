@@ -34,6 +34,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_type_classic_skill", "type", "skill", "range_min_px", "check_px"),
 			&BattleNative::set_unit_type_classic_skill);
 	ClassDB::bind_method(D_METHOD("get_classic_shots"), &BattleNative::get_classic_shots);
+	ClassDB::bind_method(D_METHOD("get_classic_shot_looks"), &BattleNative::get_classic_shot_looks);
 	ClassDB::bind_method(D_METHOD("add_classic_lua_graph", "key", "parts", "links"), &BattleNative::add_classic_lua_graph);
 	ClassDB::bind_method(D_METHOD("fire_classic_part", "part", "owner", "target", "at_unit"), &BattleNative::fire_classic_part);
 	ClassDB::bind_method(D_METHOD("get_classic_part_count"), &BattleNative::get_classic_part_count);
@@ -1838,6 +1839,34 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.mp = num("mp", 0, 0, BIG);
 	p.delay = whole("delay", 0, 0, BIG);
 	p.gun_delay = whole("gun_delay", 0, 0, BIG);
+	// 段階4：動きの型と変化（#1495）
+	p.movetype = whole("movetype", vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_CIRCLE);
+	p.height = num("height", 0, -BIG, BIG);
+	p.drop_degree = num("drop_degree", 0, -90, 90);
+	p.homing2 = num("homing2", 0, 0, 180);
+	p.circle_radius = num("circle_radius", 32, 0, BIG);
+	p.circle_spin = whole("circle_spin", 0, 0, 2);
+	p.throw_max = num("throw_max", 160, 0, BIG);
+	p.alpha = num("a", 255, 0, 255);
+	p.resize_interval = whole("resize_interval", 0, 0, BIG);
+	p.resize_start = whole("resize_start", 0, 0, BIG);
+	p.resize_reverse = whole("resize_reverse", 0, 0, BIG);
+	const auto resize = [&](const char *name, vx::ClassicResize &r) {
+		const String base = String("resize_") + name;
+		const auto get = [&](const String &key, float fallback, float lo, float hi) {
+			const Variant v = d.get(key, fallback);
+			const float f = (v.get_type() == Variant::INT || v.get_type() == Variant::FLOAT) ? (float)v : fallback;
+			return std::isfinite(f) ? std::clamp(f, lo, hi) : fallback;
+		};
+		r.step = get(base, 0, -BIG, BIG);
+		r.start = (int)std::lround(get(base + String("_start"), -1, -1, BIG));
+		r.min = get(base + String("_min"), -1, -1, BIG);
+		r.max = get(base + String("_max"), -1, -1, BIG);
+	};
+	resize("w", p.resize_w);
+	resize("h", p.resize_h);
+	resize("a", p.resize_a);
+	resize("s", p.resize_s);
 	return p;
 }
 
@@ -1893,6 +1922,21 @@ bool BattleNative::set_unit_type_classic_skill(int type, int skill, double range
 
 // 動いている原作式の弾を、部品の番号・位置（マス）・向き・幅・高さ（px）・撃った人の番号の 8 つ組で返す。
 // 待ちの残っている弾（まだ出ていない rush の弾など）は返さない。
+// 原作式の弾の見た目の値（#1495）。get_classic_shots と同じ順で、1つの弾に4つ：
+// [地面からの高さ px, 不透明度 0〜255, 部品の動きの型, drop の傾き（度）]。
+PackedFloat32Array BattleNative::get_classic_shot_looks() const {
+	const auto &shots = battle.classic_shots();
+	const auto &parts = battle.classic_parts().parts;
+	PackedFloat32Array result;
+	for (const vx::ClassicShot &s : shots) {
+		if (s.done || s.wait > 0) continue;
+		const vx::ClassicPart &p = parts[s.part];
+		const float row[4] = {s.z, s.alpha, (float)p.movetype, p.drop_degree};
+		for (float v : row) result.push_back(v);
+	}
+	return result;
+}
+
 PackedFloat32Array BattleNative::get_classic_shots() const {
 	const auto &shots = battle.classic_shots();
 	PackedFloat32Array result;

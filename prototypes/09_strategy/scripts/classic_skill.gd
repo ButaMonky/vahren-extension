@@ -87,26 +87,41 @@ const FIELDS := [
 	# 段階3 回復
 	["allfunc", "全員に効く", "bool", 3, "回復が届く範囲の傷ついた味方全員に効く（random_space_min より近い人は除く）"],
 	# 段階4 動きの型
-	["movetype", "動きの型", "text", 4, "drop＝落ちる、swing＝振り回す、throw＝投げる、arc＝弧、circle＝回る"],
-	["drop_degree", "落ちる角度（度）", "num", 4, ""],
-	["slide", "撃ち手が滑る距離", "mixed", 4, ""],
-	["slide_speed", "滑る速さ", "num", 4, ""],
-	["follow", "撃ち手について行く", "mixed", 4, ""],
-	["forward", "前へ出す", "bool", 4, ""],
-	["height", "高さ（px）", "num", 4, ""],
-	["ground", "地面に置く", "mixed", 4, ""],
-	["collision", "当たり方の型", "text", 4, ""],
-	["homing2", "追いかける強さ", "num", 4, ""],
+	["movetype", "動きの型", "text", 4, "省略＝まっすぐ、drop＝目標に落ちる（speed が負なら上がる）、throw＝放物線で投げる、arc＝半円で飛ぶ、circle＝撃ち手のまわりを回る、swing＝撃ち手を軸に振る"],
+	["drop_degree", "落ちる角度（度）", "num", 4, "drop の落ちてくる向きを真上からずらす（見た目だけ）"],
+	["slide", "撃ち手が滑る距離", "mixed", 4, "まだ戦闘では効かない（#1690）"],
+	["slide_speed", "滑る速さ", "num", 4, "まだ戦闘では効かない（#1690）"],
+	["follow", "先頭の弾について行く", "mixed", 4, "まだ戦闘では効かない（#1690）"],
+	["forward", "前へ出す", "bool", 4, "まだ戦闘では効かない（#1690）"],
+	["height", "高さ", "num", 4, "drop＝落ち始めの高さ（px）、throw＝距離に対する山の高さ（%、省略は50）、arc＝山を高くする（%）、circle＝1周ごとに伸びる半径（px）"],
+	["circle_radius", "回る半径（px）", "num", 4, "circle の始めの半径。省略は32"],
+	["circle_spin", "回る向き", "num", 4, "circle：1＝左回り、2＝右回り、省略＝ランダム"],
+	["throw_max", "山の高さの上限（px）", "num", 4, "throw の山の高さの上限。省略は160"],
+	["ground", "地面に置く", "mixed", 4, "見た目（#1689）"],
+	["collision", "相殺されたときの部品", "text", 4, "まだ戦闘では効かない（#1690）"],
+	["homing2", "向きを直す強さ（度）", "num", 4, "start_degree でずらした向きから、目標へ1コマにこの角度まで直す。向きが合ったらまっすぐ"],
 	# 段階4 見た目
 	["resize_interval", "大きさを変える間隔（コマ）", "num", 4, ""],
 	["resize_a", "不透明度の変化", "num", 4, ""],
 	["resize_w", "幅の変化", "num", 4, ""],
 	["resize_h", "高さの変化", "num", 4, ""],
-	["resize_s", "大きさの変化", "num", 4, ""],
+	["resize_s", "速さの変化", "num", 4, "1回に足す速さ（px/コマ）"],
 	["resize_x", "横位置の変化", "num", 4, ""],
 	["resize_y", "縦位置の変化", "num", 4, ""],
 	["resize_start", "変化の始まり（コマ）", "num", 4, ""],
-	["resize_reverse", "変化を折り返す", "mixed", 4, ""],
+	["resize_reverse", "変化を折り返す（コマ）", "mixed", 4, "このコマ数ごとに増やす・減らすを入れ替える"],
+	["resize_w_start", "幅の変化の始まり（コマ）", "num", 4, ""],
+	["resize_w_min", "幅の下限", "num", 4, ""],
+	["resize_w_max", "幅の上限", "num", 4, ""],
+	["resize_h_start", "高さの変化の始まり（コマ）", "num", 4, ""],
+	["resize_h_min", "高さの下限", "num", 4, ""],
+	["resize_h_max", "高さの上限", "num", 4, ""],
+	["resize_a_start", "不透明度の変化の始まり（コマ）", "num", 4, ""],
+	["resize_a_min", "不透明度の下限", "num", 4, ""],
+	["resize_a_max", "不透明度の上限", "num", 4, ""],
+	["resize_s_start", "速さの変化の始まり（コマ）", "num", 4, ""],
+	["resize_s_min", "速さの下限", "num", 4, ""],
+	["resize_s_max", "速さの上限", "num", 4, ""],
 	["anime", "コマ送りの枚数", "mixed", 4, ""],
 	["anime_interval", "コマ送りの間隔（コマ）", "num", 4, ""],
 	["bright", "光らせる", "mixed", 4, "加算で描く"],
@@ -290,7 +305,12 @@ const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next"
 # C++ の add_classic_part にそのまま渡す数・真偽の欄（段階2で効くもの）。
 const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", "h", "time", "homing", "hard",
 	"wait_time", "next_interval", "rush", "rush_interval", "rush_degree", "rush_random_degree", "start_degree",
-	"start_random_degree", "mp", "delay", "gun_delay", "random_space_min"]
+	"start_random_degree", "mp", "delay", "gun_delay", "random_space_min", "a", "height", "drop_degree", "homing2",
+	"circle_radius", "circle_spin", "throw_max", "resize_interval", "resize_start", "resize_reverse",
+	"resize_w", "resize_w_start", "resize_w_min", "resize_w_max", "resize_h", "resize_h_start", "resize_h_min",
+	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
+	"resize_s_min", "resize_s_max"]
+const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
 const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc"]
 const PX_PER_TILE := 32.0
 
@@ -352,6 +372,8 @@ static func native_part(part: Dictionary, attr_index: Dictionary) -> Dictionary:
 	for key: String in NATIVE_BOOLS:
 		if part.get(key, false) == true:
 			out[key] = true
+	if part.has("movetype"):
+		out["movetype"] = maxi(0, MOVETYPES.find(String(part.movetype)))
 	var power: Variant = part.get("str")
 	if power is Dictionary:
 		out["str_type"] = STR_TYPES.find(String(power.get("type", "attack")))
@@ -377,7 +399,7 @@ static func reach_tiles(skill: Dictionary) -> float:
 const GROUP_STARTS := [["func", "基本"], ["hard", "当たり方"], ["next", "つなぎ"], ["rush", "弾の出し方"],
 	["allfunc", "回復"], ["movetype", "動きの型"], ["resize_interval", "見た目"], ["summon_level", "大きな機能"]]
 # 戦闘で効くようになった段階（これより後の段階の欄は保存だけ）。
-const WORKING_STAGE := 3
+const WORKING_STAGE := 4
 const LUA_KEYWORDS := ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if",
 	"in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"]
 

@@ -199,6 +199,147 @@ int main() {
 		run(b, w, r, 120);
 		CHECK(r.shots.empty(), "homing は横を向いて撃っても相手に届く");
 	}
+	// ---- 段階4（#1495）：動きの型と変化 ----
+	{   // throw：放物線で飛び、途中の敵には当たらず、落ちた所で1回当たる。time は落ちてからのコマ。
+		ClassicPart p = missile(10, 0); p.movetype = CLASSIC_MOVE_THROW; p.time = 5;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(50, 0), 1}, {Vec2(100, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), 1, w);
+		run(b, w, r, 5);
+		CHECK(std::fabs(r.shots[0].pos.x - 50) < 0.01f && std::fabs(r.shots[0].z - 50) < 0.01f,
+				"throw：半分進んだ所で山の高さ（距離100 × 50% = 50px）");
+		run(b, w, r, 5);
+		CHECK(w.units[0].hits == 0 && w.units[1].hits == 1, "throw：空中の敵には当たらず、落ちた所の敵に当たる");
+	}
+	{   // throw：落ちた後 time コマで消える（hard≠0 なら落ちてから hard コマごとに当たる）。
+		ClassicPart p = missile(50, 0); p.movetype = CLASSIC_MOVE_THROW; p.time = 6; p.hard = 3;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(100, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), 0, w);
+		run(b, w, r, 30);
+		CHECK(w.units[0].hits == 3 && r.shots.empty(), "throw hard=3 time=6：落ちてから 0・3・6 コマ目の3回当たって消える");
+	}
+	{   // drop：目標の上 height から speed ずつ落ち、落ちたコマに当たる。
+		ClassicPart p = missile(20, 0); p.movetype = CLASSIC_MOVE_DROP; p.height = 100; p.time = 3;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(60, 60), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(60, 60), 0, w);
+		CHECK(r.pending.empty() && r.shots.size() == 1 && r.shots[0].pos.x == 60 && r.shots[0].z == 100,
+				"drop：目標の所の高さ100に出る");
+		run(b, w, r, 4);
+		CHECK(w.units[0].hits == 0, "drop：落ちるまで当たらない");
+		run(b, w, r, 1);
+		CHECK(w.units[0].hits == 1, "drop：5コマ目に落ちて当たる");
+	}
+	{   // drop で speed が負：地面から上がる。すぐ当たる。
+		ClassicPart p = missile(-10, 0); p.movetype = CLASSIC_MOVE_DROP; p.height = 30; p.time = 10; p.hard = 100;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(60, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(60, 0), 0, w);
+		run(b, w, r, 5);
+		CHECK(w.units[0].hits == 1 && r.shots[0].z == 30, "drop 上がる型：最初のコマに当たり、height まで上がって止まる");
+	}
+	{   // arc：半円で飛ぶ。90度で真ん中・高さ＝半径。
+		ClassicPart p = missile(30, 0); p.movetype = CLASSIC_MOVE_ARC; p.time = 0;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(50, 0), 1}, {Vec2(100, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), 1, w);
+		run(b, w, r, 3);
+		CHECK(std::fabs(r.shots[0].pos.x - 50) < 0.01f && std::fabs(r.shots[0].z - 50) < 0.01f, "arc：90度で真ん中、高さは半径50");
+		run(b, w, r, 10);
+		CHECK(w.units[0].hits == 0 && w.units[1].hits == 1 && r.shots.empty(), "arc：落ちた所で当たり、time 0 で消える");
+	}
+	{   // circle：持ち主のまわりを回る（右回り、1コマ90度）。
+		ClassicPart p = missile(32.0f * 3.14159265f / 2.0f, 0); p.movetype = CLASSIC_MOVE_CIRCLE; p.circle_spin = 2; p.time = 20;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(0, 0), 0}, {Vec2(0, 32), 1}};
+		ClassicRunner r; r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(100, 0), 1, w);
+		CHECK(std::fabs(r.shots[0].pos.x - 32) < 0.01f, "circle：出す向きに半径32で出る");
+		run(b, w, r, 1);
+		CHECK(w.units[1].hits == 1, "circle：90度回った所の敵に当たる");
+	}
+	{   // circle：height は1周ごとに伸びる半径。持ち主が動くとついて行く。
+		ClassicPart p = missile(10, 0); p.movetype = CLASSIC_MOVE_CIRCLE; p.circle_spin = 1; p.height = 64; p.time = 1000;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(0, 0), 0}};
+		ClassicRunner r; r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		float turned = 0;
+		for (int i = 0; i < 2000 && std::fabs(turned) < 360; i++) {
+			const float before = r.shots[0].turn;
+			run(b, w, r, 1);
+			turned += r.shots[0].turn - before;
+		}
+		CHECK(turned < 0 && std::fabs(r.shots[0].radius - 96) < 1.5f, "circle：左回りで1周すると半径が 32 → 96");
+		w.units[0].p = Vec2(500, 0);
+		run(b, w, r, 1);
+		CHECK(std::fabs(r.shots[0].pos.distance_to(Vec2(500, 0)) - r.shots[0].radius) < 0.01f, "circle：動いた持ち主のまわりを回る");
+	}
+	{   // swing：start_degree −90 から目標の側へ range 度振る。
+		ClassicPart p = missile(30, 120); p.movetype = CLASSIC_MOVE_SWING; p.start_degree = -90; p.h = 96;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(0, 0), 0}, {Vec2(48, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(100, 0), 1, w);
+		CHECK(std::fabs(r.shots[0].pos.y + 48) < 0.01f, "swing：−90度ずれた所（持ち主から h の半分）に出る");
+		run(b, w, r, 1);
+		CHECK(w.units[1].hits == 0, "swing：30度ではまだ届かない");
+		run(b, w, r, 2);
+		CHECK(w.units[1].hits == 1, "swing：振っている途中で目標の側の敵に当たる");
+	}
+	{   // swing：range 度振りきると消える。
+		ClassicPart p = missile(30, 120); p.movetype = CLASSIC_MOVE_SWING; p.start_degree = -90; p.h = 48;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(0, 0), 0}};
+		ClassicRunner r; r.cast(b, 0, 0, 0, Vec2(0, 0), Vec2(100, 0), -1, w);
+		run(b, w, r, 3);
+		CHECK(r.shots.size() == 1, "swing：90度ではまだ残る");
+		run(b, w, r, 1);
+		CHECK(r.shots.empty(), "swing：120度振ったら消える");
+	}
+	{   // homing2：ずらした向きから目標へ直し、合ったらまっすぐ。
+		ClassicPart p = missile(10, 0); p.start_degree = 60; p.homing2 = 10; p.time = 100; p.damage = -2;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(400, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(400, 0), 0, w);
+		run(b, w, r, 3);
+		CHECK(!r.shots[0].aligned, "homing2：3コマではまだ向きが合わない");
+		run(b, w, r, 7);
+		CHECK(r.shots[0].aligned, "homing2：向きが合う");
+		const Vec2 d = r.shots[0].dir;
+		w.units[0].p = Vec2(0, 400);
+		run(b, w, r, 3);
+		CHECK(r.shots[0].dir.distance_to(d) < 1e-4f, "homing2：合った後は目標が動いてもまっすぐ");
+	}
+	{   // resize：幅は resize_start から resize_interval ごとに足し、上限で止める。
+		ClassicPart p = missile(0, 0); p.time = 50; p.damage = -2; p.w = 10;
+		p.resize_w.step = 2; p.resize_interval = 2; p.resize_start = 4; p.resize_w.max = 14;
+		ClassicBook b = one(p);
+		FakeWorld w;
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		run(b, w, r, 4);
+		CHECK(r.shots[0].w == 10, "resize：resize_start まで変わらない");
+		run(b, w, r, 1);
+		CHECK(r.shots[0].w == 12, "resize：始まりのコマで足す");
+		run(b, w, r, 10);
+		CHECK(r.shots[0].w == 14, "resize：上限で止まる");
+	}
+	{   // resize_reverse：決めたコマ数ごとに増やす・減らすが入れ替わる。不透明度は 255 で止まる。
+		ClassicPart p = missile(0, 0); p.time = 50; p.damage = -2; p.resize_a.step = -10; p.resize_reverse = 2;
+		ClassicBook b = one(p);
+		FakeWorld w;
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		run(b, w, r, 2);
+		CHECK(r.shots[0].alpha == 235, "resize_reverse：始めの2コマは減る");
+		run(b, w, r, 3);
+		CHECK(r.shots[0].alpha == 245, "resize_reverse：次の2コマは増え、その次はまた減る");
+	}
+	{   // resize_s：速さが変わる。
+		ClassicPart p = missile(2, 0); p.time = 50; p.damage = -2; p.resize_s.step = 1;
+		ClassicBook b = one(p);
+		FakeWorld w;
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		run(b, w, r, 3);
+		CHECK(std::fabs(r.shots[0].travel - 12) < 0.01f, "resize_s：速さ 3・4・5 で 12 進む");
+	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;
 }

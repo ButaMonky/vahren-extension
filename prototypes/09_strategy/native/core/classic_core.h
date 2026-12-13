@@ -13,6 +13,17 @@ namespace vx {
 enum ClassicFunc { CLASSIC_SWORD = 1, CLASSIC_MISSILE = 2, CLASSIC_HEAL = 3, CLASSIC_SUMMON = 4, CLASSIC_STATUS = 5 };
 
 // 次の部品の一覧（部品を指す欄）。番号は ClassicBook::parts の添字。
+// 動きの型（movetype、段階4）。仕様：CLASSIC-SKILL.md §2.3。
+enum ClassicMove { CLASSIC_MOVE_STRAIGHT = 0, CLASSIC_MOVE_DROP, CLASSIC_MOVE_SWING, CLASSIC_MOVE_THROW, CLASSIC_MOVE_ARC,
+		CLASSIC_MOVE_CIRCLE };
+
+// 大きさ・速さ・不透明度の変化（resize_*、段階4）。1つの値について。
+struct ClassicResize {
+	float step = 0;                // 1回に足す量（0＝変えない）
+	int start = -1;                // 変化を始めるコマ（−1＝resize_start を使う）
+	float min = -1, max = -1;      // 下限・上限（−1＝決めない）
+};
+
 enum ClassicNextList { CLASSIC_NEXT = 0, CLASSIC_NEXT2, CLASSIC_NEXT3, CLASSIC_NEXT4, CLASSIC_PAIR_NEXT, CLASSIC_JUST_NEXT,
 		CLASSIC_NEXT_LISTS };
 
@@ -41,6 +52,20 @@ struct ClassicPart {
 	float mp = 0;
 	int delay = 0, gun_delay = 0;
 	std::array<std::vector<int>, CLASSIC_NEXT_LISTS> next;
+	// ---- 段階4：動きの型 ----
+	int movetype = CLASSIC_MOVE_STRAIGHT;
+	float height = 0;              // drop：落ち始めの高さ／上がる高さ（px）。throw：距離に対する山の高さ（%、0＝50）。
+	                               // arc：山を高くする（%）。circle：1周ごとに伸びる半径（px）
+	float drop_degree = 0;         // drop：落ちる向きを真上からずらす角度（見た目だけ）
+	float homing2 = 0;             // 1コマに直せる角度。向きが合ったらまっすぐ（start_degree と使う）
+	float circle_radius = 32;      // circle：始めの半径（px）
+	int circle_spin = 0;           // circle：1＝左回り、2＝右回り、0＝ランダム
+	float throw_max = 160;         // throw：山の高さの上限（px）
+	// ---- 段階4：大きさ・速さ・不透明度の変化 ----
+	float alpha = 255;             // 不透明度（1〜255）
+	int resize_interval = 0, resize_start = 0, resize_reverse = 0;
+	ClassicResize resize_w, resize_h, resize_a, resize_s;
+	bool resizes() const { return resize_w.step != 0 || resize_h.step != 0 || resize_a.step != 0 || resize_s.step != 0; }
 };
 
 // 技1つ（入口の部品と、発動の条件に使う値）。
@@ -73,6 +98,16 @@ struct ClassicShot {
 	int frame = 0;                 // 待ちの後に数えるコマ（原作 +0x180）
 	int order_cursor = 0;          // next_order で次に出す番号
 	bool done = false;
+	// ---- 段階4 ----
+	float speed = 0;               // 今の速さ（resize_s で変わる）
+	float alpha = 255;             // 今の不透明度
+	float z = 0;                   // 地面からの高さ（px、見た目と「落ちるまで当たらない」に使う）
+	Vec2 start, goal;              // 出た所・落ちる所（throw・arc・drop）
+	float turn = 0;                // swing：回った角度。circle：今の角度（度）。arc：進んだ角度
+	float radius = 0;              // circle の今の半径
+	int spin = 1;                  // circle・swing の回る向き（+1／−1）
+	int landed = -1;               // 落ちたコマ（−1＝まだ空中、または落ちない型）
+	bool aligned = false;          // homing2：向きが合った
 };
 
 // 世界とのつなぎ（Battle が実装する）。位置は px。
@@ -120,6 +155,7 @@ private:
 	void count_cast(int cast_id);
 	void resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	void finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
+	bool move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world);
 };
 
 }  // namespace vx

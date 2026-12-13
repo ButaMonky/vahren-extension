@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 34;
+constexpr uint32_t VERSION = 35;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -114,13 +114,29 @@ struct BattleCheckpoint {
 	template <class A> static void record(A &io, ProjectileVolley &v) { record_volley(io, v); }
 	CHECKPOINT_RECORD(AreaBurstDef, v.radius, v.windup, v.pulse_count, v.pulse_interval)
 	// 版32：原作式の技の弾（#1493）。部品の表は保存せず、登録し直した今の表を使う。
-	CHECKPOINT_RECORD(ClassicShot, v.id, v.part, v.skill, v.owner, v.team, v.target, v.cast, v.pos, v.dir, v.travel,
-			v.w, v.h, v.wait, v.frame, v.order_cursor, v.done)
+	// 版35：動きの型と変化（#1495）の欄を足す。
+	template <class A, class T> static void record_classic_shot(A &io, T &v) {
+		io(v.id, v.part, v.skill, v.owner, v.team, v.target, v.cast, v.pos, v.dir, v.travel, v.w, v.h, v.wait, v.frame,
+				v.order_cursor, v.done);
+		if (io.version >= 35) io(v.speed, v.alpha, v.z, v.start, v.goal, v.turn, v.radius, v.spin, v.landed, v.aligned);
+	}
+	template <class A> static void record(A &io, const ClassicShot &v) { record_classic_shot(io, v); }
+	template <class A> static void record(A &io, ClassicShot &v) { record_classic_shot(io, v); }
+	CHECKPOINT_RECORD(ClassicResize, v.step, v.start, v.min, v.max)
 	// 版34：Lua で作った部品（#1496）。新方式の値は部品が使う4つ（威力の元・%・割合・属性）だけ。
-	CHECKPOINT_RECORD(ClassicPart, v.func, v.vt.str_type, v.vt.str_pct, v.vt.str_ratio, v.vt.attr, v.has_str, v.damage,
-			v.range, v.range_min, v.check, v.speed, v.w, v.h, v.time, v.homing, v.bom, v.onehit, v.hard, v.wait_time,
-			v.next_first, v.next_last, v.next_order, v.next_interval, v.rush, v.rush_interval, v.rush_degree,
-			v.rush_random_degree, v.start_degree, v.start_random_degree, v.mp, v.delay, v.gun_delay, v.next)
+	template <class A, class T> static void record_classic_part(A &io, T &v) {
+		io(v.func, v.vt.str_type, v.vt.str_pct, v.vt.str_ratio, v.vt.attr, v.has_str, v.damage,
+				v.range, v.range_min, v.check, v.speed, v.w, v.h, v.time, v.homing, v.bom, v.onehit, v.hard, v.wait_time,
+				v.next_first, v.next_last, v.next_order, v.next_interval, v.rush, v.rush_interval, v.rush_degree,
+				v.rush_random_degree, v.start_degree, v.start_random_degree, v.mp, v.delay, v.gun_delay, v.next);
+		if (io.version >= 35) {
+			io(v.allfunc, v.random_space_min, v.movetype, v.height, v.drop_degree, v.homing2, v.circle_radius,
+					v.circle_spin, v.throw_max, v.alpha, v.resize_interval, v.resize_start, v.resize_reverse,
+					v.resize_w, v.resize_h, v.resize_a, v.resize_s);
+		}
+	}
+	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }
+	template <class A> static void record(A &io, ClassicPart &v) { record_classic_part(io, v); }
 	CHECKPOINT_RECORD(ClassicLuaGraph, v.key, v.first, v.count)
 	CHECKPOINT_RECORD(ArcShot, v.source, v.type, v.start_tick, v.impact_tick, v.origin, v.landing,
 			v.start_height, v.end_height)
@@ -767,6 +783,8 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	if (rules.vt.enabled) writer.version = 33;
 	// Lua で作った部品（#1496）がある戦闘だけ版34で保存し、その部品を書く。
 	if (!classic_lua_graphs.empty()) writer.version = 34;
+	// 原作式の技の戦闘は版35で保存し、動きの型と変化（#1495）の欄も書く（版34までの欄も全部含む）。
+	if (!classic_book.parts.empty()) writer.version = 35;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
