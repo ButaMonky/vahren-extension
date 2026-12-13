@@ -50,6 +50,8 @@ static func open(hovered: Control, board: Variant) -> bool:
 	menu.name = &"StoryPanelMenu"
 	for label: String in ROWS:
 		match label:
+			"グリッド(XY軸)の表示":
+				_switch(menu, label, stage.grid.visible, stage.grid.toggle.bind(board))
 			"回転アンカーの表示":
 				_switch(menu, label, guide.show_rotation, guide.toggle_rotation)
 			"音量レベルメーターの表示(プレビュー)":
@@ -68,6 +70,12 @@ static func open(hovered: Control, board: Variant) -> bool:
 	var options := PopupMenu.new()
 	for label: String in OPTIONS:
 		match label:
+			"グリッド(XY軸)の設定":
+				var index := options.item_count
+				options.add_item(label)
+				options.index_pressed.connect(func(i: int):
+					if i == index:
+						stage.grid.settings(board))
 			"オブジェクトのスナップ(プレビュー)":
 				var snap := board.find_child("StoryObjectGuideSnap", true, false) as BaseButton
 				_switch(options, label, guide.snap_enabled, func(): snap.button_pressed = not snap.button_pressed)
