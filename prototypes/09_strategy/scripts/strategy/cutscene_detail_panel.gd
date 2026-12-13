@@ -23,6 +23,7 @@ var _color_group := {}
 var graph: Ease
 const CurvePresets := preload("cutscene_curve_presets.gd")
 var curve_presets: CurvePresets
+var _curve_clipboard: Array[Array] = []
 var auto_open := false
 var _updating := false
 
@@ -108,7 +109,7 @@ func setup(editor: Control, id: String) -> void:
 			graph = Ease.new()
 			graph.size_flags_vertical = SIZE_EXPAND_FILL
 			add_child(graph)
-			graph.context_requested.connect(open_context)
+			graph.context_requested.connect(_open_graph_context)
 			graph.changed.connect(_send_curve)
 			graph.edit_started.connect(board._begin_edit_group)
 			graph.edit_finished.connect(board._finish_edit_group)
@@ -444,6 +445,71 @@ func _send_curve(kind: String, handles: Array) -> void:
 		_updating = false
 
 
+# 右クリック時の項目と全区間を記録。コピーするのは補間設定だけで、時刻や値は含めない。
+func _curve_target() -> Dictionary:
+	if not is_instance_valid(source):
+		return {}
+	var track: Dictionary = board._current()
+	if track.is_empty() or track.get("locked", false):
+		return {}
+	var keys: Array = track.get("keys", {}).get(board.channel, [])
+	var indices: Array[int] = []
+	var times: Array[Vector2] = []
+	for choice in _curve_choices():
+		if choice.prop == board.channel:
+			var i: int = choice.index
+			indices.append(i)
+			times.append(Vector2(keys[i][0], keys[i + 1][0]))
+	if not indices.has(board.selected_key):
+		return {}
+	return {"source": source.get_instance_id(), "track": track.id, "prop": board.channel,
+		"index": board.selected_key, "indices": indices, "times": times}
+
+
+func _curve_clipboard_menu(menu: PopupMenu) -> void:
+	var target := _curve_target()
+	if target.is_empty():
+		return
+	menu.set_item_disabled(2, false)
+	var count: int = target.indices.size()
+	menu.set_item_disabled(3, _curve_clipboard.size() != count)
+	menu.set_item_tooltip(2, "この項目の時間制御をすべてコピー（%d区間）" % count)
+	if _curve_clipboard.is_empty():
+		menu.set_item_tooltip(3, "時間制御を先にコピーしてください。")
+	elif count != _curve_clipboard.size():
+		menu.set_item_tooltip(3, "時間制御の区間数が異なります（コピー元%d、貼り付け先%d）。" % [_curve_clipboard.size(), count])
+	else:
+		menu.set_item_tooltip(3, "キーの時刻と値を保ち、時間制御を貼り付け（%d区間）" % count)
+	menu.index_pressed.connect(_curve_clipboard_action.bind(target))
+
+
+func _curve_clipboard_action(index: int, target: Dictionary) -> void:
+	if index not in [2, 3] or target != _curve_target():
+		return
+	var keys: Array = board._current().keys[target.prop]
+	if index == 2:
+		_curve_clipboard.clear()
+		for i: int in target.indices:
+			_curve_clipboard.append(keys[i].slice(2, 4, 1, true))
+		return
+	if _curve_clipboard.size() != target.indices.size():
+		return
+	board._finish_current_gesture()
+	var before: Dictionary = board._edit_view()
+	for j in _curve_clipboard.size():
+		var key: Array = keys[target.indices[j]]
+		key.resize(2)
+		key.append_array(_curve_clipboard[j].duplicate(true))
+	board._rebuild()
+	board._changed("時間制御を貼り付け", before)
+
+
+# 右ドラッグ判定に使った押下位置にメニューを開く。
+func _open_graph_context() -> void:
+	var view := graph._graph as Ease.TimeGraph
+	open_context(view.get_global_transform_with_canvas() * view._start)
+
+
 # 実機と同じ位置にオプションと配置メニューを置く。
 func open_context(point := Vector2.INF) -> void:
 	if panel_id == "color" and picker.is_visible_in_tree() and get_window().gui_get_hovered_control() == picker:
@@ -467,6 +533,7 @@ func open_context(point := Vector2.INF) -> void:
 			for label in ["制御点を追加", "制御点を削除", "コピー", "貼り付け", "中間点の位置を表示", "中間点の時間を表示"]:
 				menu.add_item(label)
 				menu.set_item_disabled(menu.item_count - 1, true)
+			_curve_clipboard_menu(menu)
 			menu.add_submenu_node_item("拡大表示", graph.zoom_menu())
 			options.add_check_item("時間制御の設定対象へ変更した時にウィンドウを表示")
 			options.add_check_item("時間制御へ変更した時に中間点と制御点のリンクを有効にする")
@@ -475,6 +542,11 @@ func open_context(point := Vector2.INF) -> void:
 		options.set_item_checked(0, auto_open)
 		options.id_pressed.connect(func(_id: int): auto_open = not auto_open)
 	menu.add_submenu_node_item("オプション", options)
+	if panel_id == "curve" and point.is_finite():
+		var window := get_window()
+		menu.about_to_popup.connect(func():
+			menu.position = Vector2i(point if window.gui_embed_subwindows else window.get_screen_transform() * point)
+		)
 	board._panel_layout.append_menu(menu, panel_id)
 	board._panel_layout._show_popup(menu, panel_id)
 
