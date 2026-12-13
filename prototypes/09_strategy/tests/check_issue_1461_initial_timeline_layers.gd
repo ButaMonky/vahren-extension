@@ -54,10 +54,10 @@ func _exercise_last_row(board: Board, line: Board.Timeline, doc: Editor.Document
 	var menu := board.find_child("StoryAddObjectMenu", true, false) as PopupMenu
 	if not _check(menu != null, "1段目の空いた時刻で追加メニューが開く"):
 		return
-	for index in menu.item_count:
-		if menu.get_item_text(index) == "%sを追加" % Board.Cuts.KINDS["text"]:
-			menu.id_pressed.emit(menu.get_item_id(index))
-			break
+	var media := menu.get_item_submenu_node(0) as PopupMenu
+	if not _check(media != null and media.get_item_text(4) == "テキスト", "メディアの5番目はテキスト"):
+		return
+	media.index_pressed.emit(4)
 	menu.hide()
 	if not _check(board.shot.tracks.size() == 1 and int(board.shot.tracks[0].layer) == 1
 			and is_equal_approx(float(board.shot.tracks[0].start), 1.0),

@@ -361,6 +361,8 @@ class Timeline extends Control:
 	var _marker_drag_x := 0.0
 	var _marker_drag_view := {}
 	var show_waveform := true
+	var wheel_vertical := false
+	var wheel_playhead := true
 	var _waveforms := {}
 	var _wave_lines := {}
 	var _view_start := 0.0
@@ -2928,30 +2930,25 @@ static func _append_track_layer(model: Dictionary, track: Dictionary) -> int:
 	return Layers.free_layer(model, start, end) if Layers.overlaps(model, layer, start, end) else layer
 
 
-# 空いた段の右クリック：その時刻から置ける長さで「物の追加」をする。
+# 空き時間が短い場合も、表示や選択の操作は使える。
 func _open_add_menu(layer: int, at: float) -> void:
-	var span := Layers.free_span(shot, layer, at, maxf(1.0, minf(3.0, float(shot.duration) - at)))
-	if span.is_empty() or span[1] - span[0] < TRACK_MIN_LENGTH:
-		_show_track_status("ここには置けません（ほかの物と重なるか、場面の最後です）。")
-		_panel_layout.open_menu("timeline")
-		return
-	var popup := PopupMenu.new()
-	popup.name = &"StoryAddObjectMenu"
-	var kinds: Array = []
-	for kind: String in Cuts.KINDS:
-		if kind == Cuts.REGION_GRAYSCALE and _has_grayscale():
-			continue
-		if REGION_EFFECTS.has(kind) and _region_effect_count(kind) >= int(REGION_EFFECTS[kind].limit):
-			continue
-		kinds.append(kind)
-		popup.add_item("%sを追加" % Cuts.KINDS[kind], kinds.size() - 1)
-	popup.id_pressed.connect(func(id: int) -> void:
-		_pending_place = {"layer": layer, "start": span[0], "end": span[1]}
-		add_track(kinds[id])
-		_pending_place = {})
-	_panel_layout.append_menu(popup, "timeline")
+	var span := Layers.free_span(shot, layer, at, 3.0)
+	var can_place := not span.is_empty() and span[1] - span[0] >= TRACK_MIN_LENGTH
+	var popup := preload("cutscene_blank_menu.gd").build(self, layer, at, can_place)
 	popup.popup_hide.connect(popup.queue_free)
 	_panel_layout.popup_at_panel(popup, "timeline")
+
+
+func _add_at_layer(kind: String, layer: int, at: float) -> void:
+	var span := Layers.free_span(shot, layer, at, 3.0)
+	if span.is_empty() or span[1] - span[0] < TRACK_MIN_LENGTH:
+		return
+	if kind == Cuts.COMPOSITION:
+		_choose_composition({}, -1, [], {"layer": layer, "at": at})
+		return
+	_pending_place = {"layer": layer, "start": span[0], "end": span[1]}
+	add_track(kind)
+	_pending_place = {}
 
 
 # 帯の右クリック：選んで、削除・分割・段の移動を出す。
@@ -4326,6 +4323,21 @@ func _duplicate_bands() -> void:
 	for track: Dictionary in bands:
 		at = maxf(at, track.end)
 	_insert_bands(BandClipboard.paste(shot, bands, at), "帯を複製")
+
+
+# 右クリック位置に合わせても、次の貼り付け用の段番号は変えない。
+func _paste_at_layer(layer: int, at: float) -> void:
+	if not _last_copy_was_bands or _band_clipboard.is_empty():
+		return
+	var copies := _band_clipboard.duplicate(true)
+	var offset := layer - int(copies[0].layer)
+	for band: Dictionary in copies:
+		band.layer += offset
+		if not Layers.valid_value(band.layer):
+			_show_track_status("ここには貼り付けられません。")
+			return
+	var same := is_same(shot, _band_source) if _origin.is_empty() else _origin == _band_origin
+	_insert_bands(BandClipboard.paste(shot, copies, at, same), "帯を貼り付け")
 
 
 func _paste_bands() -> void:
@@ -8271,7 +8283,7 @@ func _source_offset_field(track: Dictionary, title: String, field_id: StringName
 
 
 # 参照先を決めるまで、現在の演出にはトラックを増やさない。
-func _choose_composition(track: Dictionary = {}, insert_at := -1, nested_path: Array[String] = []) -> void:
+func _choose_composition(track: Dictionary = {}, insert_at := -1, nested_path: Array[String] = [], place := {}) -> void:
 	var choices := _available_compositions()
 	if choices.is_empty():
 		_show_composition_problem("この場面とは別に、同じ作品へ演出の場面を作ってください。")
@@ -8326,7 +8338,15 @@ func _choose_composition(track: Dictionary = {}, insert_at := -1, nested_path: A
 		if not problem.is_empty():
 			notice.text = problem
 			return
-		_set_composition(reference, float(choices[picker.selected].duration), current, insert_at, path)
+		var length := float(choices[picker.selected].duration)
+		if not place.is_empty():
+			var span := Layers.free_span(shot, place.layer, place.at, length)
+			if span.is_empty() or span[1] - span[0] < TRACK_MIN_LENGTH:
+				notice.text = "ここには置けません。"
+				return
+			_pending_place = {"layer": place.layer, "start": span[0], "end": span[1]}
+		_set_composition(reference, length, current, insert_at, path)
+		_pending_place = {}
 		dialog.queue_free())
 	dialog.canceled.connect(dialog.queue_free)
 	add_child(dialog)
