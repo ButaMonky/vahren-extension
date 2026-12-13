@@ -318,6 +318,7 @@ struct AudioEngine::Voice {
 	ma_sound snd;
 	ma_decoder dec;              // BGM（少しずつ読む）は、登録した中身から自分で読む
 	bool has_dec = false;
+	std::string pcm_key;         // 先に全部読んだ中身（pcm_）を使う効果音なら、その登録の名前（#1872）
 	std::unique_ptr<AudioLoopSource> loop_source;
 	EnvNode *env = nullptr;
 	double speed = 1.0;
@@ -363,8 +364,10 @@ void AudioEngine::shutdown() {
 	}
 	buses_.clear();
 	ma_resource_manager *rm = ma_engine_get_resource_manager(engine_);
+	while (!pcm_.empty()) free_pcm(pcm_.begin()->first);
 	for (auto &kv : data_) ma_resource_manager_unregister_data(rm, kv.first.c_str());
 	data_.clear();
+	stats_.clear();
 	ma_engine_uninit(engine_);
 	delete engine_;
 	engine_ = nullptr;
@@ -386,7 +389,103 @@ bool AudioEngine::load_data(const std::string &key, const uint8_t *data, size_t 
 void AudioEngine::unload_data(const std::string &key) {
 	if (!engine_ || !data_.count(key)) return;
 	ma_resource_manager_unregister_data(ma_engine_get_resource_manager(engine_), key.c_str());
+	free_pcm(key);
 	data_.erase(key);
+	stats_.erase(key);
+}
+
+const AudioEngine::Pcm *AudioEngine::ensure_pcm(const std::string &key) {
+	auto pit = pcm_.find(key);
+	if (pit != pcm_.end()) return &pit->second;
+	auto dit = data_.find(key);
+	if (!engine_ || dit == data_.end()) return nullptr;
+	ma_decoder_config dc = ma_decoder_config_init(ma_format_f32, 0, 0);
+	ma_uint64 count = 0;
+	void *frames = nullptr;
+	if (ma_decode_memory(dit->second.data(), dit->second.size(), &dc, &count, &frames) != MA_SUCCESS || frames == nullptr) return nullptr;
+	Pcm pcm;
+	pcm.frames = frames;
+	pcm.count = count;
+	pcm.channels = dc.channels > 0 ? dc.channels : 1;
+	pcm.rate = dc.sampleRate > 0 ? dc.sampleRate : 48000;
+	pcm.name = "pcm:" + key;
+	ma_resource_manager *rm = ma_engine_get_resource_manager(engine_);
+	if (ma_resource_manager_register_decoded_data(rm, pcm.name.c_str(), frames, count, ma_format_f32, pcm.channels, pcm.rate) != MA_SUCCESS) {
+		ma_free(frames, nullptr);
+		return nullptr;
+	}
+	// ついでに長さと大きさも覚える（data_stats がもう一度読まなくて済む）。
+	if (!stats_.count(key)) {
+		const float *x = (const float *)frames;
+		const uint64_t n = count * pcm.channels;
+		double sum = 0.0, peak = 0.0;
+		for (uint64_t i = 0; i < n; i++) {
+			sum += (double)x[i] * x[i];
+			peak = std::max(peak, (double)std::fabs(x[i]));
+		}
+		DataStats st;
+		st.length = (double)count / (double)pcm.rate;
+		st.rms = n > 0 ? std::sqrt(sum / (double)n) : 0.0;
+		st.peak = peak;
+		stats_[key] = st;
+	}
+	return &(pcm_[key] = pcm);
+}
+
+void AudioEngine::free_pcm(const std::string &key) {
+	auto it = pcm_.find(key);
+	if (it == pcm_.end()) return;
+	// 鳴っている声がこの中身を使っていれば先に止める（中身を消すと読めなくなる）。
+	for (auto vit = voices_.begin(); vit != voices_.end();) {
+		if (vit->second->pcm_key == key) {
+			ma_sound_uninit(&vit->second->snd);
+			if (vit->second->has_dec) ma_decoder_uninit(&vit->second->dec);
+			free_env(vit->second->env);
+			vit = voices_.erase(vit);
+		} else {
+			++vit;
+		}
+	}
+	if (engine_) ma_resource_manager_unregister_data(ma_engine_get_resource_manager(engine_), it->second.name.c_str());
+	ma_free(it->second.frames, nullptr);
+	pcm_.erase(it);
+}
+
+bool AudioEngine::data_stats(const std::string &key, DataStats &out) {
+	auto sit = stats_.find(key);
+	if (sit != stats_.end()) {
+		out = sit->second;
+		return true;
+	}
+	auto dit = data_.find(key);
+	if (dit == data_.end()) return false;
+	ma_decoder dec;
+	ma_decoder_config dc = ma_decoder_config_init(ma_format_f32, 0, 0);
+	if (ma_decoder_init_memory(dit->second.data(), dit->second.size(), &dc, &dec) != MA_SUCCESS) return false;
+	const ma_uint32 ch = dec.outputChannels > 0 ? dec.outputChannels : 1;
+	const ma_uint32 rate = dec.outputSampleRate > 0 ? dec.outputSampleRate : 48000;
+	std::vector<float> buf(4096 * ch);
+	double sum = 0.0, peak = 0.0;
+	uint64_t frames = 0;
+	for (;;) {
+		ma_uint64 got = 0;
+		ma_result r = ma_decoder_read_pcm_frames(&dec, buf.data(), 4096, &got);
+		for (ma_uint64 i = 0; i < got * ch; i++) {
+			const double x = buf[i];
+			sum += x * x;
+			peak = std::max(peak, std::fabs(x));
+		}
+		frames += got;
+		if (r != MA_SUCCESS || got == 0) break;
+	}
+	ma_decoder_uninit(&dec);
+	DataStats st;
+	st.length = (double)frames / (double)rate;
+	st.rms = frames > 0 ? std::sqrt(sum / (double)(frames * ch)) : 0.0;
+	st.peak = peak;
+	stats_[key] = st;
+	out = st;
+	return true;
 }
 
 int AudioEngine::find_bus(const std::string &name) const {
@@ -540,6 +639,11 @@ int AudioEngine::play(const std::string &key, int b, const PlayOpts &o) {
 			if (auto *source = v->loop_source->source()) sc.pDataSource = source;
 			else v->loop_source.reset();
 		}
+	} else if (const Pcm *pcm = ensure_pcm(key)) {
+		// 先に全部読んだ中身を使う（#1872）。
+		v->pcm_key = key;
+		sc.pFilePath = pcm->name.c_str();
+		sc.flags |= MA_SOUND_FLAG_DECODE;
 	} else {
 		sc.pFilePath = key.c_str();
 		sc.flags |= MA_SOUND_FLAG_DECODE;
