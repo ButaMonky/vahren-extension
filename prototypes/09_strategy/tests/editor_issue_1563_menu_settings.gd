@@ -4,12 +4,15 @@ extends "res://tests/editor_issue_1643_movement_menu.gd"
 
 const MenuOrder := preload("res://scripts/strategy/cutscene_menu_order.gd")
 const BlankMenu := preload("res://scripts/strategy/cutscene_blank_menu.gd")
+const Palettes := preload("res://scripts/strategy/cutscene_color_palettes.gd")
 const MOVES := ["移動無し", "直線移動", "直線移動(時間制御)", "直線移動(回転)", "補間移動", "補間移動(時間制御)", "補間移動(回転)", "ランダム移動", "瞬間移動", "移動量指定", "反復移動", "回転", "グループ化 [X,Y,Z]", "参照式", "エイリアスを作成"]
 
 
 func _run() -> void:
 	var original_prefix := MenuOrder.prefix
 	MenuOrder.prefix = "user://test_menu_%d_" % Time.get_ticks_usec()
+	# 色の候補は既定のパレットだけにする（試験専用の一時フォルダ）。
+	Palettes.use_folder(MenuOrder.prefix + "palettes")
 	root.gui_embed_subwindows = true
 	root.mode = Window.MODE_WINDOWED
 	root.size = Vector2i(1920, 1080)
@@ -24,8 +27,6 @@ func _run() -> void:
 	var split := board.find_child("StoryColumnSplit", true, false) as SplitContainer
 	split.split_offset += int(board._inspector.size.x) - 316
 	await _settle()
-	# 色の候補は既定のパレットだけにする（保存はしない）。
-	board._color_panel.palettes.load_palettes(MenuOrder.prefix + "palettes.cfg")
 
 	# 1. 設定メニューの4項目が有効で、正しい題名の画面を開く。
 	var bar := board.find_child("StoryMainMenu", true, false)
@@ -208,6 +209,12 @@ func _run() -> void:
 func _finish(board: Control, original_prefix: String) -> void:
 	for key: String in MenuOrder.MENUS:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(MenuOrder.file(key)))
+	var folder := ProjectSettings.globalize_path(MenuOrder.prefix + "palettes")
+	for entry in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(entry))
+	DirAccess.remove_absolute(folder)
+	DirAccess.remove_absolute(folder + ".cfg")
+	Palettes.use_folder("")
 	MenuOrder.prefix = original_prefix
 	board.free()
 	print("メニュー設定 成功 %d 失敗 %d" % [passed, failed])

@@ -1,12 +1,17 @@
 # パレットの作成、再読込、色欄からの適用を確認する。
 extends "res://tests/editor_issue_1642_inspector_time.gd"
 
+const Palettes := preload("res://scripts/strategy/cutscene_color_palettes.gd")
+
 
 func _run() -> void:
 	root.gui_embed_subwindows = true
 	root.mode = Window.MODE_WINDOWED
 	root.size = Vector2i(1920, 1080)
 	await _settle()
+	# パレットは試験専用の一時フォルダに置く（1パレット1ファイル）。
+	var file := "user://test_color_%d" % Time.get_ticks_usec()
+	Palettes.use_folder(file)
 	var board := Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -19,8 +24,6 @@ func _run() -> void:
 	await _settle()
 	var panel := board._color_panel
 	var switch := panel.palettes
-	var file := "user://test_color_%d.cfg" % Time.get_ticks_usec()
-	switch.load_palettes(file)
 	await _click(board._property_rows.color.input.get_global_rect().get_center())
 	var picker := panel.picker
 	picker._apply(Color("2f86e080"), false, "rgba")
@@ -103,14 +106,19 @@ func _run() -> void:
 	board.time += 0.1
 	stale.index_pressed.emit(1)
 	_check(board.shot == before, "時刻変更後に古い候補を適用しない")
-	var config := ConfigFile.new()
-	config.set_value("colors", "palettes", [{}, switch.books[1], switch.books[0]])
-	config.set_value("colors", "selected", 1)
-	config.save(file)
+	# 選んだパレットは名前で記録する。読めないファイルがあっても名前で選び直す。
+	var broken := FileAccess.open(file.path_join("ab.palette"), FileAccess.WRITE)
+	broken.store_string("こわれた行\r\n")
+	broken.close()
 	switch.load_palettes(file)
-	_check(switch.books[switch.active].name == "海辺", "読み込めたパレットの選択を維持")
+	_check(switch.books.size() == 3 and switch.books[switch.active].name == "海辺", "読み込めたパレットの選択を維持")
 	board.free()
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
+	Palettes.use_folder("")
+	var folder := ProjectSettings.globalize_path(file)
+	for entry in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(entry))
+	DirAccess.remove_absolute(folder)
+	DirAccess.remove_absolute(folder + ".cfg")
 	print("パレット 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
