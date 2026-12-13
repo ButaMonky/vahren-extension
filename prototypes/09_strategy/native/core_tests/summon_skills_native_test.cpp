@@ -8,6 +8,7 @@
 // 5. origins・same_origin_of の絞り込み。origin・leash・cpu_always は途中保存のバイト列に入らない（版は変わらない）。
 // 6. leash：半径の外では戻り、中では戦い、つないだ先が倒れたら外れる。
 // 7. begin の後に足した型で transform_unit・summon_units ができ、途中保存を往復できる。rng_index は同じ種で同じ。
+// 7b. 足す前に取った保存へ戻せる（型の並びが今の先頭と同じとき）。型の多い保存・並びの違う保存は読まない。
 // 8. 中立（team 2）：summon_units で出る。deploy_reserve は team 2 を拒む。cpu_always で auto_team[2] が偽でも動き、
 //    地図に置いた team 2 の部隊は動かない。勝敗に数えない。青から見て敵。join で陣営違い・team 3 は -1。
 // （9. 発動条件の7つ目の引数は tests/check_summon_native_bind.gd。10. 既存の core_tests と照合値は別に流す）
@@ -371,6 +372,41 @@ int main() {
 		const Rng keep = r1.rng;
 		CHECK(same && in_range, "rng_index：同じ種で同じ、0〜count-1");
 		CHECK(r1.rng_index(0) == -1 && r1.rng_index(-3) == -1 && r1.rng.state == keep.state, "rng_index：count <= 0 は -1 で乱数を引かない");
+	}
+	// ---- 7b. 足す前の保存へ戻す（BATTLE-SUMMON-SKILLS §8・段階 S1：保存の型の並びが今の先頭と同じなら読める） ----
+	{
+		Battle b; map(b);
+		const int ti = b.add_unit_type(idle_type(100));
+		b.begin(11);
+		const int a = leader(b, 0, ti, Vec2(10, 10));
+		leader(b, 1, ti, Vec2(28, 28));
+		b.finish_setup();
+		b.step();
+		const std::vector<uint8_t> before = b.capture_checkpoint();
+		const int late = b.add_unit_type(idle_type(321));
+		CHECK(b.transform_unit(a, late), "足す前の保存：足した型へ変える");
+		b.step();
+		const std::vector<uint8_t> after = b.capture_checkpoint();
+		CHECK(b.restore_checkpoint(before.data(), before.size()) && b.units[a].type == ti && (int)b.types.size() == 2
+				&& b.types[late].hp == 321.0f, "足す前の保存へ戻せる（型は消えず、ユニットは元の型）");
+		CHECK(b.transform_unit(a, late) && b.units[a].max_hp == 321, "戻した後も足した型を使える");
+		CHECK(b.restore_checkpoint(after.data(), after.size()) && b.units[a].type == late, "足した後の保存へも戻せる");
+		Battle s; map(s);
+		s.add_unit_type(idle_type(100));
+		s.begin(11);
+		leader(s, 0, ti, Vec2(10, 10));
+		leader(s, 1, ti, Vec2(28, 28));
+		s.finish_setup();
+		CHECK(!s.restore_checkpoint(after.data(), after.size()), "型の少ない戦闘へ、型の多い保存は読まない");
+		Battle d; map(d);
+		d.add_unit_type(idle_type(100));
+		d.begin(11);
+		leader(d, 0, ti, Vec2(10, 10));
+		leader(d, 1, ti, Vec2(28, 28));
+		d.finish_setup();
+		d.add_unit_type(idle_type(999));
+		d.add_unit_type(idle_type(321));
+		CHECK(!d.restore_checkpoint(after.data(), after.size()), "先頭の並びが違う型の保存は読まない");
 	}
 	// ---- 8. 中立（team 2）・cpu_always ----
 	{
