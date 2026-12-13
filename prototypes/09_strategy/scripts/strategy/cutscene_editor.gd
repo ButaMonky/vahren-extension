@@ -430,6 +430,7 @@ class Timeline extends Control:
 			scrollbar_above = value
 			scale_control.get_parent().move_child(scale_control, 0 if value else 1)
 	var point_at_playhead := false
+	var fixed_media_start := false
 	var _points := preload("cutscene_band_points.gd").new()
 	var move_adjacent := true
 	var snap_objects := true
@@ -988,7 +989,7 @@ class Timeline extends Control:
 		if _edge_guides.is_empty() and _band_action != BandHit.BODY:
 			var preview := track.duplicate()
 			var start := _band_action == BandHit.LEFT_EDGE
-			workbench._apply_timeline_edge(preview, "start" if start else "end", _band_guide[0 if start else 1])
+			workbench._apply_single_edge(preview, start, _band_guide)
 			_edge_preview[row] = preview
 		_band_shift = plan.shift
 		# 隣の帯やキーの制約で届かなければ吸着表示を残さない。
@@ -7323,6 +7324,26 @@ func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked:
 	return {"guide": guide, "shift": 0.0, "edges": edges, "locked": locked, "linked": linked}
 
 
+const MediaCorrection := preload("cutscene_media_correction.gd")
+
+
+# ガイドと確定で同じ素材位置を使う。両端の補正は一度に反映する。
+func _apply_single_edge(track: Dictionary, left: bool, guide: PackedFloat64Array) -> void:
+	if not left:
+		_apply_timeline_edge(track, "end", guide[1])
+		return
+	var offset := MediaCorrection.offset(_canvas, track, guide[0])
+	var corrected := guide[1] != float(track.end)
+	if corrected:
+		# 補正前の右端で一時的にキー範囲を広げない。
+		track.end = guide[1]
+	_apply_timeline_edge(track, "start", guide[0])
+	if not is_nan(offset):
+		track.source_in = offset
+	if corrected:
+		MediaCorrection.preserve_last_key(track)
+
+
 # 物の重なりを避ける条件と、キーが収まる長さは数値欄と同じにする。
 func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1,
 		snap_time := NAN) -> Dictionary:
@@ -7350,12 +7371,17 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 		elif float(other.start) >= last - 0.000001:
 			limits.end_max = minf(limits.end_max, float(other.start))
 	match action:
-		Timeline.BandHit.LEFT_EDGE:
-			var at := KeyTools.frame_boundary(first + delta, Timeline.FPS) if is_nan(snap_time) else snap_time
-			return {"guide": PackedFloat64Array([clampf(at, limits.start_min, limits.start_max), last]), "shift": 0.0}
-		Timeline.BandHit.RIGHT_EDGE:
-			var at := KeyTools.frame_boundary(last + delta, Timeline.FPS) if is_nan(snap_time) else snap_time
-			return {"guide": PackedFloat64Array([first, clampf(at, limits.end_min, limits.end_max)]), "shift": 0.0}
+		Timeline.BandHit.LEFT_EDGE, Timeline.BandHit.RIGHT_EDGE:
+			var left := action == Timeline.BandHit.LEFT_EDGE
+			var at := KeyTools.frame_boundary((first if left else last) + delta, Timeline.FPS) if is_nan(snap_time) else snap_time
+			var guide := PackedFloat64Array([first, last])
+			if left:
+				guide[0] = clampf(at, limits.start_min, limits.start_max)
+			else:
+				guide[1] = clampf(at, limits.end_min, limits.end_max)
+			var minimum_end := BandPoints.limit(track, false, Timeline.FPS) if left and track.has("midpoints") else 0.0
+			MediaCorrection.correct(_canvas, track, left, guide, _timeline.fixed_media_start, minimum_end)
+			return {"guide": guide, "shift": 0.0}
 		_:
 			delta = clampf(delta, limits.start_min - first, limits.end_max - last)
 			# ガイドの丸めで逆算した差が境界を越えないよう、元の差を確定側にも渡す。
@@ -7448,13 +7474,14 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			label = "物を別の段へ移動"
 	else:
 		var edge := "start" if action == Timeline.BandHit.LEFT_EDGE else "end"
-		var position := guide[0] if edge == "start" else guide[1]
-		if not _check_clip_edge(track, edge, position):
+		var problem := _clip_edit_problem({track.id: {"start": guide[0], "end": guide[1]}}, [])
+		if not problem.is_empty():
+			_show_track_status(problem)
 			return
 		if _ctrl_bands and not _band_selection.has(track.id):
 			_band_selection = {track.id: true}
 		select_track(row, not _timeline.select_group_on_click)
-		_apply_timeline_edge(track, edge, position)
+		_apply_single_edge(track, edge == "start", guide)
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
 	pause()
 	_rebuild()
