@@ -194,6 +194,9 @@ var _preview_reset: Button
 var _empty_hidden := {}
 var _preview_hidden_ids := {}
 var _anchor_locks := {}
+# 段の編集対象に入れず、プレビューの枠だけを選べる帯。
+var _preview_only_ids := {}
+var _preview_only_primary := ""
 var _heading_flags := {}
 var _movement_groups := {}
 var _preview_muted_ids := {}
@@ -380,6 +383,7 @@ class Timeline extends Control:
 	var select_group_on_click := true
 	var focus_on_click := true
 	var follow_selection := true
+	var lock_preview_with_layer := true
 	var select_layer_on_click := true
 	var _double_band_press := false
 	var show_waveform := true
@@ -2384,6 +2388,7 @@ func _ready() -> void:
 func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "", node_id := "") -> void:
 	_layer_cursor = -1
 	_lock_origin = ""
+	_clear_preview_only()
 	var origin := {"event": event_id, "node": node_id} if not event_id.is_empty() and not node_id.is_empty() else {}
 	var same_shot := is_same(shot, value) and _origin == origin
 	if not same_shot:
@@ -2523,6 +2528,7 @@ func is_edit_dirty() -> bool:
 # 編集に伴って動く選択と時刻を、操作の前後で独立して記録する。
 func _edit_view() -> Dictionary:
 	return {"selected":selected, "layer_cursor":_layer_cursor, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
+		"preview_only":_preview_only_ids.duplicate(), "preview_primary":_preview_only_primary,
 		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
 		"empty_hidden":_empty_hidden.duplicate(), "hidden_ids":_preview_hidden_ids.keys(), "muted_ids":_preview_muted_ids.keys(),
 		"duplicate_selection":_duplicate_selection, "ctrl_bands":_ctrl_bands, "individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
@@ -2688,6 +2694,8 @@ func _restore_scene_view(view: Dictionary) -> void:
 	selected = view.selected
 	_layer_cursor = view.get("layer_cursor", -1)
 	_lock_origin = view.get("lock_origin", "")
+	_preview_only_ids = {} if _timeline.lock_preview_with_layer else view.get("preview_only", {}).duplicate()
+	_preview_only_primary = "" if _preview_only_ids.is_empty() else view.get("preview_primary", "")
 	channel = view.channel
 	selected_key = view.key
 	_key_selection = view.get("key_selection", {}).duplicate()
@@ -3890,6 +3898,7 @@ func select_track(i: int, individual := false, explicit_bands := false) -> void:
 	_ctrl_bands = explicit_bands
 	_individual_bands = individual and i >= 0
 	_lock_origin = ""
+	_clear_preview_only()
 	if not _repair_track_path.is_empty() and (i < 0 or i >= shot.tracks.size() or shot.tracks[i].id != _repair_track_path[0]):
 		_repair_track_path.clear()
 	_show_track_status("")
@@ -4190,6 +4199,7 @@ func _layer_action(index: int, button: int, layer := -1) -> void:
 	var audio: bool = track.kind == "audio"
 	if button == 3:
 		var before := _edit_view()
+		_clear_preview_only()
 		var lock: bool = not track.get("locked", false)
 		for i: int in members:
 			var member: Dictionary = shot.tracks[i]
@@ -4719,12 +4729,15 @@ func _build_key_controls(quick: Control, parent: Control) -> void:
 	_key_count = Label.new()
 	bar.add_child(_key_count)
 	var clear := _button(bar, "選択を解除", func():
+		_clear_preview_only()
 		_key_selection.clear()
 		_band_selection.clear()
 		_duplicate_selection = false
 		_ctrl_bands = false
 		_key_status.hide()
-		_sync_timeline())
+		_sync_timeline()
+		_sync_object_guide(_current()))
+	clear.name = &"StoryClearMultiSelection"
 	clear.tooltip_text = "キーと帯の複数選択を解除します。"
 	bar = HBoxContainer.new()
 	content.add_child(bar)
@@ -4832,6 +4845,7 @@ func _show_primary_key(ref: Array) -> void:
 	var index := KeyTools.track_index(shot, ref[0])
 	if index < 0:
 		return
+	_clear_preview_only()
 	_layer_cursor = -1
 	selected = index
 	channel = ref[1]
@@ -9466,6 +9480,19 @@ func _toggle_anchor_lock() -> void:
 	_sync_object_guide(track)
 
 
+func _clear_preview_only() -> void:
+	_preview_only_ids.clear()
+	_preview_only_primary = ""
+
+
+func _toggle_layer_preview_lock() -> void:
+	_object_guide.finish_gesture()
+	_timeline.lock_preview_with_layer = not _timeline.lock_preview_with_layer
+	_clear_preview_only()
+	if not shot.is_empty():
+		_sync_object_guide(_current())
+
+
 func _sync_object_guide(track: Dictionary) -> void:
 	if _object_guide == null:
 		return
@@ -9475,17 +9502,19 @@ func _sync_object_guide(track: Dictionary) -> void:
 		_object_guide.hide()
 		return
 	var view: Transform2D = _canvas._stage_view()
-	var items := ObjectGeometry.items(_canvas, shot)
+	var items := ObjectGeometry.items(_canvas, shot, _timeline.lock_preview_with_layer)
 	if not _anchor_locks.is_empty():
 		items = items.filter(func(item: Dictionary) -> bool: return not _anchor_locks.has(item.id))
 	var ids := PackedStringArray()
 	var primary := String(track.get("id", ""))
-	if _anchor_locks.has(primary) or items.any(func(item: Dictionary) -> bool: return item.id == primary):
+	if not _preview_only_ids.is_empty() or _anchor_locks.has(primary) or items.any(func(item: Dictionary) -> bool: return item.id == primary):
 		for item in items:
-			if item.id == primary or _band_selection.has(item.id):
+			if item.id == primary or _band_selection.has(item.id) or _preview_only_ids.has(item.id):
 				ids.append(item.id)
 	# 右欄の主選択は維持し、操作枠だけ未ロックの帯へ移す。
-	if _anchor_locks.has(primary):
+	if primary.is_empty() and ids.has(_preview_only_primary):
+		primary = _preview_only_primary
+	elif _anchor_locks.has(primary) or (primary.is_empty() and not _preview_only_ids.is_empty()):
 		primary = ids[-1] if not ids.is_empty() else ""
 	_object_guide.present(items, ids, primary, Rect2(view.origin, Canvas.FRAME * view.x.x))
 	_object_guide.show()
@@ -9497,8 +9526,21 @@ func _select_preview_objects(ids: PackedStringArray, primary: String) -> void:
 	_key_selection.clear()
 	for id in ids:
 		_band_selection[id] = true
-	var index: int = shot.tracks.find_custom(func(track: Dictionary) -> bool: return track.id == primary)
-	select_track(index, false, not ids.is_empty() and not _band_selection.has(primary))
+	var preview_only := {}
+	var index := -1
+	for i in shot.tracks.size():
+		var track: Dictionary = shot.tracks[i]
+		if track.get("locked", false):
+			if _band_selection.erase(track.id) and not _timeline.lock_preview_with_layer:
+				preview_only[track.id] = true
+		elif track.id == primary:
+			index = i
+	select_track(index, false, not _band_selection.is_empty() and not _band_selection.has(primary))
+	if not preview_only.is_empty():
+		_preview_only_ids = preview_only
+		if preview_only.has(primary):
+			_preview_only_primary = primary
+		_sync_object_guide(_current())
 
 
 # 変形に必要な項目を先に調べ、自動キーがオフなら一部分だけ書き換えない。
@@ -9510,7 +9552,7 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 		if index < 0 or shown < 0:
 			continue
 		var track: Dictionary = shot.tracks[index]
-		if track.get("locked", false) or _preview_hidden_ids.has(track.id) or _anchor_locks.has(track.id):
+		if (_timeline.lock_preview_with_layer and track.get("locked", false)) or _preview_hidden_ids.has(track.id) or _anchor_locks.has(track.id):
 			continue
 		var item: Dictionary = _object_guide.items[shown]
 		var at := _key_time(track)
