@@ -1389,7 +1389,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		}
 		if (reachable) {
 			// 旧方式は、技を使える（待ちが明けた）回ごとに gun_delay の残りを減らす（#1824、仮。新方式は行動の回で減らす）。
-			if (!rules.vt.enabled && u.cooldown <= 0.0f && (t.classic_gun_key >= 0 || !t.classic_alternates.empty())) classic_gun_tick(u);
+			if (!rules.vt.enabled && u.cooldown <= 0.0f && (t.classic_gun_key >= 0 || !t.classic_alternates.empty() || u.classic_wait > 0)) classic_gun_tick(u);
 			if (skill_ready(u) && !casts.permits(u, &o, tick)) {
 				return;
 			}

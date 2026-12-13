@@ -663,6 +663,7 @@ struct Unit {
 	int classic_summons = 0;
 	int classic_specials = 0;          // 必殺技（special、#1586）を使った回数
 	std::vector<int> classic_gun_wait; // gun_delay の名前（番号）ごとの残りの回数（#1824）
+	int classic_wait = 0;              // delay の待ちの残りの回数（#1862）。残っている間はどの技も使わない
 	AreaBurstState area_burst;
 	int summon_source = -1, summon_alive = 0;
 	int summon_start = -1, summon_due = -1;
@@ -814,16 +815,26 @@ public:
 	bool set_unit_type_classic_alternates(int type, const std::vector<int> &profiles);
 	// gun_delay（#1824）：key＝名前の番号（0〜255）、delay＝回数（1〜10000）。key −1 で外す。
 	bool set_unit_type_classic_gun_delay(int type, int key, int delay);
+	// 待ちがあれば技を使わない：その技の gun_delay の待ち（#1824）か、撃ち手の delay の待ち（#1862、どの技も使わない）。
 	bool classic_gun_waiting(const Unit &u, const UnitType &t) const {
+		if (u.classic_wait > 0) return true;
 		return t.classic_gun_key >= 0 && t.classic_gun_key < (int)u.classic_gun_wait.size() && u.classic_gun_wait[t.classic_gun_key] > 0;
 	}
+	// 技を使えたとき：gun_delay の待ちと、入口の部品の delay（原作 +0x20C → 撃ち手 +0x1E538 = delay + 1、#1862）。
 	void classic_gun_start(Unit &u, const UnitType &t) {
+		if (t.classic_skill >= 0 && t.classic_skill < (int)classic_book.skills.size()) {
+			const int entry = classic_book.skills[t.classic_skill].entry;
+			if (entry >= 0 && entry < (int)classic_book.parts.size() && classic_book.parts[entry].delay > 0) {
+				u.classic_wait = classic_book.parts[entry].delay + 1;
+			}
+		}
 		if (t.classic_gun_key < 0 || t.classic_gun_delay <= 0) return;
 		if ((int)u.classic_gun_wait.size() <= t.classic_gun_key) u.classic_gun_wait.resize(t.classic_gun_key + 1, 0);
 		u.classic_gun_wait[t.classic_gun_key] = t.classic_gun_delay + 1;
 	}
 	// 行動の回ごとに 1 減らす（原作は技を選ぶ前に減らす）。
 	static void classic_gun_tick(Unit &u) {
+		if (u.classic_wait > 0) u.classic_wait--;
 		for (int &w : u.classic_gun_wait) if (w > 0) w--;
 	}
 	const std::vector<ClassicShot> &classic_shots() const { return classic.shots; }

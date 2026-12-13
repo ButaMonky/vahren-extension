@@ -261,6 +261,8 @@ struct BattleCheckpoint {
 		if (io.version >= 35) io(v.mv);
 		// 版35：gun_delay の残り（#1824）。
 		if (io.version >= 35) io(v.classic_gun_wait);
+		// 版35：delay の待ちの残り（#1862）。
+		if (io.version >= 35) io(v.classic_wait);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
