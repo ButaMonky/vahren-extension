@@ -2,6 +2,7 @@
 extends RefCounted
 
 const SHAPES := {
+	"☷": '<path d="M6 8H6.2 M6 14H6.2 M6 20H6.2" stroke="white" stroke-width="3" stroke-linecap="round"/><path d="M10 8H19 M10 14H19 M10 20H19" stroke="white" stroke-width="2.6"/>',
 	"▶": '<path d="M8.35 5.5L21.4 14 8.35 22.5Z"/>',
 	"■": '<rect x="7" y="7" width="14" height="14"/>',
 	"Ⅰ▶": '<path d="M5.55 5.3H8.45V22.7H5.55Z M11.2 5.3L22.35 14 11.2 22.5Z"/>',

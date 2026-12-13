@@ -3,17 +3,21 @@ extends Node
 
 var key: Button
 var readout := Label.new()
-var percent := 100
+var percent: int:
+	get:
+		return roundi(_board._canvas.monitor_gain * 100.0) if _board else 100
+var _panel := "preview"
 var _board: Control
 var _dragging := false
 var _start_y := 0.0
 var _initial := 100
 
 
-func setup(board: Control, button: Button) -> void:
+func setup(board: Control, button: Button, panel := "preview") -> void:
+	_panel = panel
 	_board = board
 	key = button
-	key.name = &"StoryPreviewVolume"
+	key.name = &"StoryPreviewVolume" if panel == "preview" else &"StoryPlayerVolume"
 	key.disabled = false
 	key.add_child(self)
 	key.gui_input.connect(_input_key)
@@ -37,12 +41,11 @@ func open_menu() -> void:
 		menu.set_item_checked(menu.item_count - 1, value == percent)
 	menu.id_pressed.connect(_set_percent)
 	preload("cutscene_popup_style.gd").apply(menu)
-	_board._panel_layout._show_popup(menu, "preview")
+	_board._panel_layout._show_popup(menu, _panel)
 
 
 func _set_percent(value: int) -> void:
-	percent = clampi(value, 0, 100)
-	_board._canvas.monitor_gain = percent / 100.0
+	_board._canvas.monitor_gain = clampi(value, 0, 100) / 100.0
 	if _dragging:
 		readout.text = "%d%%" % percent
 		readout.reset_size()
