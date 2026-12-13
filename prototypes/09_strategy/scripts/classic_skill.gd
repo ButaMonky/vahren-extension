@@ -539,6 +539,9 @@ static func lua_text(skill: Dictionary, skill_id: String) -> String:
 			var refs: Variant = part.get(list)
 			if not refs is Array or refs.is_empty():
 				continue
+			if list == "collision":   # Lua の shot にはまだ collision のつなぎが無い（#1690）
+				lines.append("-- %s の collision（相殺されたときの部品）は Lua ではまだ書けません" % _lua_var(name))
+				continue
 			var targets: Array[String] = []
 			for ref: Variant in refs:
 				var own := own_part(String(ref), skill_id)

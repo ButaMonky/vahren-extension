@@ -45,7 +45,7 @@ func _shape() -> void:
 		"circle_spin": 2}, {})
 	_check(out.height == 40 and out.homing2 == 5 and out.resize_w_max == 30 and out.a == 128 and out.circle_spin == 2,
 		"段階4の数の欄を渡す")
-	_check(not Classic.native_part({"slide": 10, "anime": 3}, {}).has("slide"), "まだ効かない欄（slide など）は渡さない")
+	_check(not Classic.native_part({"anime": 3, "bright": true}, {}).has("anime"), "見た目だけの欄（anime など、#1689）は渡さない")
 	_check(Classic.WORKING_STAGE >= 4 and not Classic.field("throw_max").is_empty(), "段階4の欄は戦闘で効き、表にある")
 
 

@@ -551,7 +551,7 @@ end
 
 -- 原作式の技の部品（#1496、仕様 CLASSIC-SKILL.md §4）。部品は中身の見えない表で、中身は shot_data に置く。
 -- 欄の値の細かい確かめは戦闘側（classic_skill.gd の部品の検査）が行う。ここでは形だけを見る。
-local NEXT_LISTS = {"next", "next2", "next3", "next4", "pair_next", "just_next", "collision"}
+local NEXT_LISTS = {"next", "next2", "next3", "next4", "pair_next", "just_next"}
 local NEXT_SET = {}
 for _, list_name in ipairs(NEXT_LISTS) do NEXT_SET[list_name] = true end
 local shot_data = setmetatable({}, {__mode = "k"})
