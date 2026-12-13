@@ -388,9 +388,10 @@ class Timeline extends Control:
 	var _expanded := {}
 	var _hover_point := Vector2.INF
 	var _hover_index := -1
-	var _right_origin := Vector2.INF
-	var _right_scroll := 0.0
-	var _right_moved := false
+	var _view_drag := preload("cutscene_layer_view_drag.gd").new()
+	var row_height := ROW
+	var band_height: float:
+		get: return row_height - BAND_TOP - 1.0
 	var _order_source := -1
 	var _order_layers: Array[int] = []
 	var _order_moved := false
@@ -409,6 +410,8 @@ class Timeline extends Control:
 			scroll.get_v_scroll_bar().value_changed.connect(queue_redraw.unbind(1))
 			scroll.resized.connect(queue_redraw)
 		resized.connect(clamp_view)
+		focus_exited.connect(_view_drag.cancel)
+		visibility_changed.connect(_view_drag.cancel)
 		mouse_exited.connect(_hover_changed.bind(Vector2.INF))
 
 
@@ -418,8 +421,8 @@ class Timeline extends Control:
 		if scroll == null:
 			return Vector2i(0, count)
 		var top := float(scroll.scroll_vertical)
-		var first := clampi(floori(top / ROW) - 1, 0, count)
-		var end := clampi(ceili((top + scroll.size.y - HEADER) / ROW) + 1, first, count)
+		var first := clampi(floori(top / row_height) - 1, 0, count)
+		var end := clampi(ceili((top + scroll.size.y - HEADER) / row_height) + 1, first, count)
 		return Vector2i(first, end)
 
 
@@ -520,7 +523,7 @@ class Timeline extends Control:
 
 
 	func reset_view() -> void:
-		_right_origin = Vector2.INF
+		_view_drag.cancel()
 		_box_from = Vector2.INF
 		_expanded.clear()
 		_order_drag = false
@@ -578,7 +581,7 @@ class Timeline extends Control:
 
 
 	func _row_at(point: Vector2) -> int:
-		return floori((point.y - HEADER) / ROW)
+		return floori((point.y - HEADER) / row_height)
 
 
 	# 表示する行を帯の番号とは別に持つ。開いた複数の帯の項目も同じ操作に通す。
@@ -636,8 +639,8 @@ class Timeline extends Control:
 		var row := _row_at(point)
 		var row_data := _row_data(point)
 		if workbench._display != 0 or row_data.is_empty() or not String(row_data.prop).is_empty() \
-			or point.x < LABELS or point.y - HEADER - row * ROW < BAND_TOP \
-			or point.y - HEADER - row * ROW >= BAND_TOP + BAND_HEIGHT:
+			or point.x < LABELS or point.y - HEADER - row * row_height < BAND_TOP \
+			or point.y - HEADER - row * row_height >= BAND_TOP + band_height:
 			return BandHit.OUTSIDE
 		_hit_track = -1
 		var body := -1
@@ -855,12 +858,12 @@ class Timeline extends Control:
 	# 同じ段に複数の帯があっても、実際に描く長方形と交差したものだけを拾う。
 	func _boxed_ids(box: Rect2, whole_rows: bool) -> Dictionary:
 		var ids := {}
-		for slot in range(maxi(0, _row_at(box.position)), mini(rows.size(), ceili((box.end.y - HEADER) / ROW))):
+		for slot in range(maxi(0, _row_at(box.position)), mini(rows.size(), ceili((box.end.y - HEADER) / row_height))):
 			for index: int in rows[slot].members:
 				var track: Dictionary = workbench.shot.tracks[index]
 				if track.get("locked", false):
 					continue
-				if whole_rows or box.intersects(_band_rect(track, HEADER + slot * ROW)):
+				if whole_rows or box.intersects(_band_rect(track, HEADER + slot * row_height)):
 					ids[track.id] = true
 		return ids
 
@@ -890,8 +893,8 @@ class Timeline extends Control:
 						continue
 					ids[other.id] = true
 			elif _box_range and not current.is_empty():
-				var anchor := _band_rect(current, HEADER + _band_slots[workbench.selected] * ROW)
-				var target := _band_rect(track, HEADER + _row_at(_box_from) * ROW)
+				var anchor := _band_rect(current, HEADER + _band_slots[workbench.selected] * row_height)
+				var target := _band_rect(track, HEADER + _row_at(_box_from) * row_height)
 				ids = _boxed_ids(anchor.merge(target), false)
 			else:
 				ids[track.id] = true
@@ -899,7 +902,7 @@ class Timeline extends Control:
 			if not labels:
 				return
 			# クリックとみなす微小な移動で、隣の段を巻き込まない。
-			ids = _boxed_ids(Rect2(0, HEADER + _row_at(_box_from) * ROW, size.x, ROW), true)
+			ids = _boxed_ids(Rect2(0, HEADER + _row_at(_box_from) * row_height, size.x, row_height), true)
 		else:
 			ids = _boxed_ids(_band_box(), labels)
 		ids = BandGroups.selectable(workbench.shot, ids)
@@ -925,7 +928,7 @@ class Timeline extends Control:
 
 	# 描画と矩形選択で短い帯の最小幅も一致させる。
 	func _band_rect(track: Dictionary, top: float) -> Rect2:
-		return Rect2(pixel(track.start), top + BAND_TOP, maxf(2, pixel(track.end) - pixel(track.start)), BAND_HEIGHT)
+		return Rect2(pixel(track.start), top + BAND_TOP, maxf(2, pixel(track.end) - pixel(track.start)), band_height)
 
 
 	# 素材一覧から時間軸へのドロップだけを受け付ける。
@@ -952,36 +955,10 @@ class Timeline extends Control:
 		return point
 
 
-	# 右ボタンは離すまでメニューを開かず、ドラッグなら段単位でスクロールする。
-	func _right_input(event: InputEvent) -> bool:
-		if _right_origin == Vector2.INF:
-			if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_RIGHT or not event.pressed:
-				return false
-			if dragging or marker_drag >= 0 or not _band_id.is_empty() or _box_from != Vector2.INF or _key_range_start >= 0.0 or _drag_key_x >= 0.0:
-				return true
-			grab_focus()
-			_right_origin = event.position
-			_right_scroll = _scroll_y()
-			_right_moved = false
-			return true
-		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-			_right_origin = Vector2.INF
-			return true
-		if event is InputEventMouseMotion:
-			var delta: Vector2 = event.position - _right_origin - Vector2(0, _scroll_y() - _right_scroll)
-			_right_moved = _right_moved or delta.length() >= 4.0
-			var scroll := get_parent() as ScrollContainer
-			if _right_moved and scroll != null:
-				scroll.scroll_vertical = roundi(_right_scroll - int(delta.y / ROW) * ROW)
-			return true
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
-			var origin := _right_origin
-			_right_origin = Vector2.INF
-			if not _right_moved and origin.distance_to(event.position) < 4.0:
-				if workbench._display != 0 or not _open_row_menu(origin):
-					workbench._panel_layout.open_menu("timeline")
-			return true
-		return true
+	func refresh_height() -> void:
+		var count: int = workbench._current_channels().size() if workbench._display == 1 else rows.size()
+		custom_minimum_size.y = maxf(175, HEADER + row_height * count)
+		queue_redraw()
 
 
 	# 空白、帯、段名を押した位置で区別する。
@@ -1012,7 +989,7 @@ class Timeline extends Control:
 				_finish_layer_drag(event.position)
 			accept_event()
 			return
-		if _right_input(event):
+		if _view_drag.handle(self, event):
 			accept_event()
 			return
 		if workbench._display == 0 and _band_box_input(event):
@@ -1112,7 +1089,7 @@ class Timeline extends Control:
 					queue_redraw()
 					accept_event()
 					return
-				var i := floori((event.position.y - HEADER) / ROW)
+				var i := floori((event.position.y - HEADER) / row_height)
 				if workbench._display == 1:
 					var props: Array = workbench._current_channels()
 					if i >= 0 and i < props.size():
@@ -1294,8 +1271,8 @@ class Timeline extends Control:
 	func _draw_band_guide(slot: int, first: float, last: float) -> void:
 		if slot < 0:
 			return
-		var guide := Rect2(pixel(first), HEADER + slot * ROW + BAND_TOP,
-			maxf(1.0, pixel(last) - pixel(first)), BAND_HEIGHT)
+		var guide := Rect2(pixel(first), HEADER + slot * row_height + BAND_TOP,
+			maxf(1.0, pixel(last) - pixel(first)), band_height)
 		guide = guide.intersection(Rect2(LABELS, HEADER, _timeline_width(), size.y - HEADER))
 		if guide.has_area():
 			draw_rect(guide, Color("#fee095"), false, 2.0)
@@ -1326,8 +1303,8 @@ class Timeline extends Control:
 		for slot: int in beyond:
 			var note := "%s ～ %s ▶" % [_seconds_text(beyond[slot][0]), _seconds_text(beyond[slot][1])]
 			var width := minf(_timeline_width(), font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0)
-			var pos := Vector2(LABELS + _timeline_width() - width, HEADER + slot * ROW + BAND_TOP)
-			draw_rect(Rect2(pos, Vector2(width, BAND_HEIGHT)), Color("#fee095"))
+			var pos := Vector2(LABELS + _timeline_width() - width, HEADER + slot * row_height + BAND_TOP)
+			draw_rect(Rect2(pos, Vector2(width, band_height)), Color("#fee095"))
 			draw_string(font, pos + Vector2(5, 14), note, HORIZONTAL_ALIGNMENT_LEFT, width - 6, 13, Color("#19212b"))
 
 
@@ -1530,7 +1507,7 @@ class Timeline extends Control:
 		var row := _row_data(point)
 		if row.is_empty() or not String(row.prop).is_empty():
 			return -1
-		var top := HEADER + _row_at(point) * ROW
+		var top := HEADER + _row_at(point) * row_height
 		# 縮小時の最小幅が重なる場合、後から描いた手前の帯を優先する。
 		for slot in range(row.members.size() - 1, -1, -1):
 			var i: int = row.members[slot]
@@ -1554,12 +1531,12 @@ class Timeline extends Control:
 			var item := rows[slot]
 			if not String(item.prop).is_empty():
 				continue
-			var top: float = HEADER + slot * ROW
+			var top: float = HEADER + slot * row_height
 			var members: Array = item.members
 			var active: bool = workbench.selected in members
 			var shade := Color("#3c4054") if active else Color("#404040")
 			var hidden := not members.is_empty()
-			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
+			draw_rect(Rect2(0, top, size.x, row_height - 1), shade)
 			for i: int in members:
 				var track: Dictionary = tracks[i]
 				var selected: bool = i == workbench.selected
@@ -1575,9 +1552,9 @@ class Timeline extends Control:
 						_draw_audio_band(font, track, band, ink)
 					else:
 						_fill_band(band, ink)
-					var shown := band.intersection(Rect2(LABELS, top, size.x - LABELS, ROW))
+					var shown := band.intersection(Rect2(LABELS, top, size.x - LABELS, row_height))
 					if shown.size.x > 18.0:
-						draw_string(font, Vector2(shown.position.x + 4, top + 21), "%s%s%s" % [
+						draw_string(font, Vector2(shown.position.x + 4, top + row_height * 0.5 + 5), "%s%s%s" % [
 							"↻ " if track.get("loop", false) else "",
 							"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "",
 							workbench._preview_track_label(track)], 0, shown.size.x - 6, 16,
@@ -1587,7 +1564,7 @@ class Timeline extends Control:
 					if selected or workbench._band_selection.has(track.id):
 						_draw_selection(band)
 				if track.get("locked", false):
-					var visible_band := band.intersection(Rect2(LABELS, top, size.x - LABELS, ROW))
+					var visible_band := band.intersection(Rect2(LABELS, top, size.x - LABELS, row_height))
 					for x in range(floori(visible_band.position.x), floori(visible_band.end.x) - 6, 8):
 						draw_line(Vector2(x, band.end.y), Vector2(x + 6, band.position.y), Color("#a7a0b285"))
 				if selected:
@@ -1595,20 +1572,20 @@ class Timeline extends Control:
 					for pair: Array in track.get("keys", {}).get(workbench.channel, []):
 						var at := origin + float(pair[0])
 						if workbench._time_in_track(track, at) and pixel(at) >= LABELS:
-							draw_circle(Vector2(pixel(at), top + ROW * 0.5), 3, Color("#ffdf9d"))
+							draw_circle(Vector2(pixel(at), top + row_height * 0.5), 3, Color("#ffdf9d"))
 				if not workbench._key_selection.is_empty():
-					tracks_by_id[track.id] = [Cuts.key_origin(track), top + ROW * 0.5]
+					tracks_by_id[track.id] = [Cuts.key_origin(track), top + row_height * 0.5]
 			# 段名を左に寄せ、表示・鍵などは段名の右クリックにまとめる。
 			var face := shade if active else Color("4a4a4a")
 			if _order_drag and item.layer == _order_target:
 				face = Color("585858")
-			_draw_header_box(Rect2(0, top - 1, LABELS, ROW + 1), face)
+			_draw_header_box(Rect2(0, top - 1, LABELS, row_height + 1), face)
 			var label_color := Color.WHITE.lerp(face, 2.0 / 3.0) if hidden else Color.WHITE
-			draw_string(font, Vector2(5, top + 22), "Layer%d" % int(item.layer), 0, LABELS - 10, 16, label_color)
+			draw_string(font, Vector2(5, top + row_height * 0.5 + 6), "Layer%d" % int(item.layer), 0, LABELS - 10, 16, label_color)
 		for row in range(visible.x, visible.y):
 			var item := rows[row]
 			if not String(item.prop).is_empty():
-				_draw_channel_row(font, tracks[item.track], item.prop, HEADER + row * ROW,
+				_draw_channel_row(font, tracks[item.track], item.prop, HEADER + row * row_height,
 					item.track == workbench.selected and item.prop == workbench.channel)
 		for ref: Array in workbench._key_selection:
 			var slot: Array = tracks_by_id.get(ref[0], [])
@@ -1680,23 +1657,23 @@ class Timeline extends Control:
 		var visible := _visible_rows(channels.size())
 		for index in range(visible.x, visible.y):
 			var prop: String = channels[index]
-			_draw_channel_row(font, track, prop, HEADER + index * ROW, workbench.channel == prop)
+			_draw_channel_row(font, track, prop, HEADER + index * row_height, workbench.channel == prop)
 
 
 	func _draw_channel_row(font: Font, track: Dictionary, prop: String, top: float, active: bool) -> void:
 		var shade := Color("#3c4054") if active else Color("#333333")
-		draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
+		draw_rect(Rect2(0, top, size.x, row_height - 1), shade)
 		if pixel(track.end) >= LABELS:
-			draw_line(Vector2(maxf(LABELS, pixel(track.start)), top + ROW * 0.5),
-				Vector2(pixel(track.end), top + ROW * 0.5), Color("#597489"))
-		draw_string(font, Vector2(8, top + 21), workbench._property_title(prop, track.kind, track), 0, LABELS - 12, 14, Color.WHITE)
+			draw_line(Vector2(maxf(LABELS, pixel(track.start)), top + row_height * 0.5),
+				Vector2(pixel(track.end), top + row_height * 0.5), Color("#597489"))
+		draw_string(font, Vector2(8, top + row_height * 0.5 + 5), workbench._property_title(prop, track.kind, track), 0, LABELS - 12, 14, Color.WHITE)
 		var keys: Array = track.get("keys", {}).get(prop, [])
 		var origin := Cuts.key_origin(track)
 		for index in keys.size():
 			var at := origin + float(keys[index][0])
 			if not workbench._time_in_track(track, at) or pixel(at) < LABELS:
 				continue
-			var p := Vector2(pixel(at), top + ROW * 0.5)
+			var p := Vector2(pixel(at), top + row_height * 0.5)
 			var marked: bool = workbench._key_selection.has([track.id, prop, float(keys[index][0])])
 			var ink := Color("#ffbb6e") if marked else Color("#9adcc7")
 			if track.get("locked", false):
@@ -2817,8 +2794,8 @@ func _reveal_track(index: int) -> bool:
 			break
 	if row < 0:
 		return false
-	var top: float = _timeline.HEADER + row * _timeline.ROW
-	var bottom: float = top + _timeline.ROW
+	var top: float = _timeline.HEADER + row * _timeline.row_height
+	var bottom: float = top + _timeline.row_height
 	var view := float(_timeline_scroll.scroll_vertical)
 	var height := _timeline_scroll.size.y
 	if top < view + _timeline.HEADER:
@@ -3837,8 +3814,7 @@ func _sync_timeline() -> void:
 		"選んだ物を1つ下の段（手前）へ移します（Ctrl+↓）。")
 	_sync_split_button()
 	_timeline.sync_rows()
-	var rows: int = _current_channels().size() if _display == 1 else _timeline.rows.size()
-	_timeline.custom_minimum_size.y = maxf(175, Timeline.HEADER + Timeline.ROW * rows)
+	_timeline.refresh_height()
 	_timeline.sync_waveforms(shot.get("tracks", []))
 	_timeline.queue_redraw()
 	_prune_preview_tracks()

@@ -66,7 +66,7 @@ func _draw() -> void:
 
 func _step(first := false) -> void:
 	var before := scroll.scroll_vertical
-	scroll.scroll_vertical += roundi(_direction * line.ROW)
+	scroll.scroll_vertical += roundi(_direction * line.row_height)
 	if scroll.scroll_vertical != before:
 		_repeat.start(0.52 if first else 0.033)
 
@@ -81,7 +81,7 @@ func _slide(y: float) -> void:
 		return
 	var ratio := clampf((y - END - _offset) / travel, 0, 1)
 	var at := ratio * _limit()
-	scroll.scroll_vertical = roundi(_limit() if ratio >= 1 else snappedf(at, line.ROW))
+	scroll.scroll_vertical = roundi(_limit() if ratio >= 1 else snappedf(at, line.row_height))
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -92,7 +92,7 @@ func _gui_input(event: InputEvent) -> void:
 		var thumb := _thumb()
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			if event.pressed:
-				scroll.scroll_vertical += roundi(line.ROW * (-1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1))
+				scroll.scroll_vertical += roundi(line.row_height * (-1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1))
 		elif event.button_index != MOUSE_BUTTON_LEFT:
 			return
 		elif not event.pressed:
@@ -108,8 +108,8 @@ func _gui_input(event: InputEvent) -> void:
 			_press_scroll = scroll.scroll_vertical
 			_offset = y - thumb.position.y
 		else:
-			var rows := maxi(1, floori((scroll.size.y - line.HEADER) / line.ROW))
-			scroll.scroll_vertical += roundi(rows * line.ROW * (-1 if y < thumb.position.y else 1))
+			var rows := maxi(1, floori((scroll.size.y - line.HEADER) / line.row_height))
+			scroll.scroll_vertical += roundi(rows * line.row_height * (-1 if y < thumb.position.y else 1))
 	else:
 		return
 	accept_event()
