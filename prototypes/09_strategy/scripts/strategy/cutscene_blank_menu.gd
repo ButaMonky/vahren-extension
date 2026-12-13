@@ -6,6 +6,8 @@ const MENU := "res://scripts/strategy/cutscene_blank_menu.json"
 const MEDIA := "メディアオブジェクトを追加"
 const OPTIONS := "オプション"
 const SWITCHES := {
+	"オブジェクトのスナップ(レイヤー)": "snap_objects",
+	"カーソル移動のスナップ(レイヤー)": "snap_cursor",
 	"クリック時にオブジェクトのグループを選択(レイヤー)": "select_group_on_click",
 	"音声波形の表示": "show_waveform",
 	"音声波形を絶対値で表示": "absolute_waveform",
