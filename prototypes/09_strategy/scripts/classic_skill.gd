@@ -85,7 +85,7 @@ const FIELDS := [
 	["offset", "ずらして出す", "mixed", 2, ""],
 	["origin", "元の位置から出す", "mixed", 2, ""],
 	# 段階3 回復
-	["allfunc", "全員に効く", "bool", 3, ""],
+	["allfunc", "全員に効く", "bool", 3, "回復が届く範囲の傷ついた味方全員に効く（random_space_min より近い人は除く）"],
 	# 段階4 動きの型
 	["movetype", "動きの型", "text", 4, "drop＝落ちる、swing＝振り回す、throw＝投げる、arc＝弧、circle＝回る"],
 	["drop_degree", "落ちる角度（度）", "num", 4, ""],
@@ -290,8 +290,8 @@ const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next"
 # C++ の add_classic_part にそのまま渡す数・真偽の欄（段階2で効くもの）。
 const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", "h", "time", "homing", "hard",
 	"wait_time", "next_interval", "rush", "rush_interval", "rush_degree", "rush_random_degree", "start_degree",
-	"start_random_degree", "mp", "delay", "gun_delay"]
-const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order"]
+	"start_random_degree", "mp", "delay", "gun_delay", "random_space_min"]
+const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc"]
 const PX_PER_TILE := 32.0
 
 
@@ -377,7 +377,7 @@ static func reach_tiles(skill: Dictionary) -> float:
 const GROUP_STARTS := [["func", "基本"], ["hard", "当たり方"], ["next", "つなぎ"], ["rush", "弾の出し方"],
 	["allfunc", "回復"], ["movetype", "動きの型"], ["resize_interval", "見た目"], ["summon_level", "大きな機能"]]
 # 戦闘で効くようになった段階（これより後の段階の欄は保存だけ）。
-const WORKING_STAGE := 2
+const WORKING_STAGE := 3
 const LUA_KEYWORDS := ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if",
 	"in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"]
 

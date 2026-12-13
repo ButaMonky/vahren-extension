@@ -151,6 +151,74 @@ int main() {
 		Battle other; map(other); other.add_unit_type(idle_type(1)); other.add_unit_type(idle_type(1));
 		CHECK(!other.restore_checkpoint(broken.data(), broken.size()), "登録の部品が無い戦闘には読まない");
 	}
+	{   // 回復（#1494 段階3）：一番体力を失った味方1人を、威力の元 × pct だけ回復し、次の部品を出す。
+		Battle b; map(b);
+		UnitType h = idle_type(1000); h.atk = 10; h.vt.magic = 40; h.reach = 6; h.vt.action_speed = 4000;
+		const int th = b.add_unit_type(h);
+		const int ta = b.add_unit_type(idle_type(1000));
+		ClassicPart heal; heal.func = CLASSIC_HEAL; heal.has_str = true; heal.vt.str_type = VT_STR_MAGIC; heal.vt.str_pct = 50;
+		heal.range = 160;
+		ClassicPart glow; glow.func = CLASSIC_MISSILE; glow.speed = 0; glow.time = 5; glow.damage = -2;
+		const int hp = b.add_classic_part(heal);
+		const int gp = b.add_classic_part(glow);
+		CHECK(b.set_classic_part_next(hp, CLASSIC_NEXT, {gp}), "回復の次の部品をつなぐ");
+		CHECK(b.set_unit_type_classic_skill(th, b.add_classic_skill(hp), 0, 160), "回復の技を兵種に持たせる");
+		b.begin(3);
+		const int healer = leader(b, 0, th, Vec2(5.5f, 5.5f));
+		const int light = leader(b, 0, ta, Vec2(7.5f, 5.5f));
+		const int heavy = leader(b, 0, ta, Vec2(5.5f, 8.5f));
+		const int far = leader(b, 0, ta, Vec2(15.5f, 5.5f));
+		leader(b, 1, ta, Vec2(25.5f, 25.5f));
+		b.finish_setup();
+		b.units[light].hp = 900; b.units[heavy].hp = 500; b.units[far].hp = 100;
+		b.step();
+		CHECK(std::fabs(b.units[heavy].hp - 520.0f) < 0.01f && b.units[light].hp == 900 && b.units[far].hp == 100,
+				"一番体力を失った届く味方1人だけ、magic 40 × 50% = 20 回復（届かない人は除く）");
+		int heals = 0;
+		for (const Event &e : b.events) if (e.type == EV_HEAL && e.a == healer && e.b == heavy) heals++;
+		CHECK(heals == 1, "回復の出来事が出る");
+		CHECK(!b.classic.shots.empty() && b.classic.shots[0].part == gp, "回復した人の所から次の部品が出る");
+		b.units[heavy].hp = 999.5f; b.units[light].hp = 1000; b.units[far].hp = 1000;
+		for (int i = 0; i < 10; i++) b.step();
+		CHECK(b.units[heavy].hp == 1000.0f, "最大体力で止まる");
+	}
+	{   // allfunc：届く傷ついた味方全員（random_space_min より近い人は除く）。
+		Battle b; map(b);
+		UnitType h = idle_type(1000); h.vt.magic = 40; h.reach = 6; h.vt.action_speed = 4000;
+		const int th = b.add_unit_type(h);
+		const int ta = b.add_unit_type(idle_type(1000));
+		ClassicPart heal; heal.func = CLASSIC_HEAL; heal.has_str = true; heal.vt.str_type = VT_STR_MAGIC; heal.vt.str_pct = 25;
+		heal.range = 160; heal.allfunc = true; heal.random_space_min = 40;
+		CHECK(b.set_unit_type_classic_skill(th, b.add_classic_skill(b.add_classic_part(heal)), 0, 160), "全体回復を持たせる");
+		b.begin(3);
+		leader(b, 0, th, Vec2(5.5f, 5.5f));
+		const int a1 = leader(b, 0, ta, Vec2(8.5f, 5.5f));
+		const int a2 = leader(b, 0, ta, Vec2(5.5f, 8.5f));
+		const int nearby = leader(b, 0, ta, Vec2(6.5f, 5.5f));
+		leader(b, 1, ta, Vec2(25.5f, 25.5f));
+		b.finish_setup();
+		b.units[a1].hp = 500; b.units[a2].hp = 500; b.units[nearby].hp = 500;
+		b.step();
+		CHECK(b.units[a1].hp == 510 && b.units[a2].hp == 510, "届く傷ついた味方全員に 10 ずつ");
+		CHECK(b.units[nearby].hp == 500, "random_space_min（40px）より近い味方には効かない");
+	}
+	{   // range_min があると、隣に敵がいる間は回復しない。
+		Battle b; map(b);
+		UnitType h = idle_type(1000); h.vt.magic = 40; h.reach = 6; h.vt.action_speed = 4000;
+		const int th = b.add_unit_type(h);
+		const int ta = b.add_unit_type(idle_type(1000));
+		ClassicPart heal; heal.func = CLASSIC_HEAL; heal.has_str = true; heal.vt.str_type = VT_STR_MAGIC; heal.range = 160;
+		heal.range_min = 1;
+		CHECK(b.set_unit_type_classic_skill(th, b.add_classic_skill(b.add_classic_part(heal)), 1, 160), "range_min つきの回復");
+		b.begin(3);
+		leader(b, 0, th, Vec2(5.5f, 5.5f));
+		const int hurt = leader(b, 0, ta, Vec2(5.5f, 8.5f));
+		leader(b, 1, ta, Vec2(6.4f, 5.5f));
+		b.finish_setup();
+		b.units[hurt].hp = 500;
+		for (int i = 0; i < 5; i++) b.step();
+		CHECK(b.units[hurt].hp == 500, "隣に敵がいて range_min ≠ 0 なら回復しない");
+	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;
 }

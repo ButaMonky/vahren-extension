@@ -146,7 +146,7 @@ void Battle::begin(uint64_t seed) {
 int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed) {
 	const UnitType &t = types[type];
 	has_fixed_strikes |= t.fixed_strike.duration > 0 && !t.ranged;
-	has_ally_healers |= t.ally_heal_amount > 0;
+	has_ally_healers |= t.ally_heal_amount > 0 || classic_heal_part(t) != nullptr;
 	has_projectile_volleys |= t.projectile_volley.count > 0;
 	Unit u;
 	u.id = (int)units.size();
@@ -271,7 +271,7 @@ bool Battle::transform_unit(int id, int type) {
 		squad.path_tick = -1000;
 	}
 	has_fixed_strikes |= t.fixed_strike.duration > 0 && !t.ranged;
-	has_ally_healers |= t.ally_heal_amount > 0;
+	has_ally_healers |= t.ally_heal_amount > 0 || classic_heal_part(t) != nullptr;
 	has_projectile_volleys |= t.projectile_volley.count > 0;
 	return true;
 }
@@ -1311,13 +1311,15 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		u.vt_action_gauge = rng.range(rules.vt.action_reset_min, rules.vt.action_reset_max);
 		vt_regen(u);   // 自然回復（§3.2・§4）
 	}
-	int tgt = t.ally_heal_amount > 0 || t.ally_buff.enabled ? -1 : u.target;
+	const bool classic_healer = classic_heal_part(t) != nullptr;
+	int tgt = t.ally_heal_amount > 0 || t.ally_buff.enabled || classic_healer ? -1 : u.target;
 	if (tgt >= 0 && !units[tgt].alive) {
 		tgt = -1;
 		u.target = -1;
 		u.next_search = tick;      // 相手が倒れたら、すぐ次を探す（新方式は次の行動の回で）
 	}
-	if (t.ally_heal_amount <= 0 && !t.ally_buff.enabled && (rules.vt.enabled ? action_round : tick >= u.next_search)) {
+	if (t.ally_heal_amount <= 0 && !t.ally_buff.enabled && !classic_healer &&
+			(rules.vt.enabled ? action_round : tick >= u.next_search)) {
 		u.next_search = tick + rules.retarget_interval_ticks;
 		float r = rules.engage_radius + (t.ranged ? t.reach : lunge);
 		if (t.instant_beam.width > 0) {
@@ -2459,6 +2461,13 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 		const UnitType &type = types[profile < 0 ? caster.type : profile];
 		if (order && (caster.volley.active() || caster.strike.start_tick >= 0 ||
 				caster.area_burst.start_tick >= 0 || caster.summon_start >= 0)) continue;
+		// 原作式の回復（#1494）：命令で出す技ではないときだけ、別の決まりで選ぶ。
+		if (!order && caster.alive && !caster.fixed && caster.team >= 0 && caster.team < (int)wounded.size()) {
+			if (const ClassicPart *heal = classic_heal_part(type)) {
+				if (skill_ready(caster) && !vt_walking(caster)) resolve_classic_heal(caster, type, *heal, wounded[caster.team], casts);
+				continue;
+			}
+		}
 		if (type.ally_heal_amount <= 0 || !caster.alive || caster.fixed || !skill_ready(caster, profile) ||
 				caster.team < 0 || caster.team >= (int)wounded.size()) {
 			continue;
@@ -4222,6 +4231,70 @@ bool Battle::set_unit_type_classic_skill(int type, int skill, float range_min_px
 	t.classic_range_min = std::max(0.0f, range_min_px);
 	t.classic_check = std::max(0.0f, check_px);
 	return true;
+}
+
+const ClassicPart *Battle::classic_heal_part(const UnitType &t) const {
+	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return nullptr;
+	const int entry = classic_book.skills[t.classic_skill].entry;
+	if (entry < 0 || entry >= (int)classic_book.parts.size()) return nullptr;
+	const ClassicPart &p = classic_book.parts[entry];
+	return p.func == CLASSIC_HEAL ? &p : nullptr;
+}
+
+// 原作式の回復（#1494 段階3、CLASSIC-SKILL.md §3、解析 §5.1・§16.2）。
+// ・隣に敵がいて range_min ≠ 0 なら使わない。
+// ・距離（中心どうし、px）が range 以内の傷ついた味方に効く。allfunc なら全員（random_space_min より遠い人だけ）、
+//   そうでなければ一番多く体力を失った1人（同じなら近い人、さらに同じなら番号の小さい人。仮）。
+// ・量は威力の元 × pct（守りは引かない。乱数は使わない。仮）。最大体力で止まる。
+// ・効いた人ごとに、その人の所から次の部品を出す（光などの演出に使う）。
+void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
+		const SkillCastGate &casts) {
+	if (heal.range_min > 0.0f && nearest_enemy(caster, rules.engage_radius) >= 0) {
+		const Unit &near = units[nearest_enemy(caster, rules.engage_radius)];
+		if (std::max(0.0f, caster.pos.distance_to(near.pos) - caster.radius - near.radius) <= 0.5f) return;
+	}
+	const Vec2 origin = caster.pos * CLASSIC_PX;
+	std::vector<Unit *> chosen;
+	Unit *best = nullptr;
+	float best_loss = 0, best_distance = 0;
+	for (Unit *target : wounded) {
+		if (!target->alive || target->hp >= target->max_hp) continue;
+		const float distance = origin.distance_to(target->pos * CLASSIC_PX);
+		if (heal.range > 0.0f && distance > heal.range) continue;
+		if (heal.allfunc) {
+			if (distance > heal.random_space_min || target == &caster) chosen.push_back(target);
+			continue;
+		}
+		const float loss = target->max_hp - target->hp;
+		if (best && (loss < best_loss || (loss == best_loss && distance >= best_distance))) continue;
+		best = target;
+		best_loss = loss;
+		best_distance = distance;
+	}
+	if (best) chosen.push_back(best);
+	if (chosen.empty() || !casts.permits(caster, chosen.front(), tick)) return;
+	const float amount = std::max(0.0f, vt_strength_of(caster, heal.vt));
+	if (amount <= 0.0f) return;
+	ClassicBridge bridge(*this);
+	if (classic.shots.empty()) classic.frame_count = (int64_t)(tick - 1) * 100 / std::max(1, rules.tick_rate);
+	const int part_index = (int)(&heal - classic_book.parts.data());
+	bool any = false;
+	for (Unit *target : chosen) {
+		const float before = target->hp;
+		target->hp = std::min(target->max_hp, before + amount);
+		const float recovered = target->hp - before;
+		if (recovered <= 0.0f) continue;
+		any = true;
+		events.push_back({EV_HEAL, caster.id, target->id, 0, recovered, -1});
+		const Vec2 at = target->pos * CLASSIC_PX;
+		classic.follow(classic_book, part_index, type.classic_skill, caster.id, caster.team, at, at - origin, target->id,
+				bridge);
+	}
+	if (!any) return;
+	const Vec2 direction = chosen.front()->pos - caster.pos;
+	if (!heal.allfunc && direction.length_sq() > 0) caster.facing = direction.normalized();
+	spend_skill(caster, type.cooldown * caster.m_cooldown);
+	vt_spend_mp(caster, type);
 }
 
 // 発動（§2.1）。目標との距離（中心どうし、px）が range_min 以上でなければ使わない。

@@ -1806,6 +1806,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.homing = num("homing", 0, 0, 180);
 	p.bom = flag("bom");
 	p.onehit = flag("onehit");
+	p.allfunc = flag("allfunc");
+	p.random_space_min = num("random_space_min", 0, 0, BIG);
 	p.hard = whole("hard", 0, 0, BIG);
 	p.wait_time = whole("wait_time", 0, 0, BIG);
 	p.next_first = flag("next_first");
