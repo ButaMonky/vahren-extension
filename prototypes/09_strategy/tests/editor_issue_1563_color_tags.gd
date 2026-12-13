@@ -208,10 +208,11 @@ func _pixels() -> void:
 
 # パレットでプリセット名を付けると、ゲームの色の名前の表へ書き写す。
 func _palette_share() -> void:
+	# パレットは1つ1ファイル（#1563 パレットの保存）。試験用の一時フォルダを読む。
+	var palette_file := "user://test_color_share_%d" % Time.get_ticks_usec()
+	Palettes.use_folder(palette_file)
 	var switch := Palettes.new()
 	root.add_child(switch)
-	var palette_file := "user://test_color_share_%d.cfg" % Time.get_ticks_usec()
-	switch.load_palettes(palette_file)
 	_check(switch.names_path.is_empty(), "試験用のパレットは本来の表へ書かない")
 	switch.names_path = _table_file
 	# #1913 から、マスの右クリックはメニュー（現在の色を登録・プリセット名を設定・解除など）。
@@ -232,7 +233,12 @@ func _palette_share() -> void:
 	await _settle()
 	_check(ColorNames.lookup("a,b") == null, "印に使えない名前は表へ書かない")
 	switch.free()
+	for entry in DirAccess.get_files_at(ProjectSettings.globalize_path(palette_file)):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(palette_file.path_join(entry)))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(palette_file))
+	for extra in [palette_file + ".cfg", palette_file + "_old.cfg"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(extra))
+	Palettes.use_folder("")
 
 
 # マスの右クリックメニューで1つ選ぶ。
