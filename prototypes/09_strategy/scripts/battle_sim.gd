@@ -137,6 +137,7 @@ var _hook_warned_areas := {}
 # 段階 H3（#1539 §1・§5）：技を使った・踏みとどまった・常にかかる状態。
 const EV_CAST := 7
 const EV_ENDURE := 8
+const LINE_FRAMES := 50       # 台詞の窓が出ている長さの既定（原作の btl_msgtime の既定、#1818）
 const EV_CLASSIC_MSG := 11    # 原作式の技の部品が出た（a＝撃った人、value＝台詞の番号。#1805）
 const EV_CLASSIC_SOUND := 10  # 原作式の技の部品が出た（a＝撃った人、value＝音の番号。#1776）
 const EV_SUMMON_DUE := 9      # 欄 summon の召喚の技の溜めが終わった（a＝使い手。出すのは GDScript。召喚 SA）
@@ -4540,13 +4541,26 @@ func _queue_classic_sounds(ev: PackedFloat32Array) -> void:
 				view_events.append({"type": "sound", "name": _classic_sound_names[number], "unit": unit})
 		elif kind == EV_CLASSIC_MSG:
 			if number >= 0 and number < _classic_line_texts.size():
-				view_events.append(line_event(_classic_line_texts[number], unit))
+				view_events.append(_line_for(_classic_line_texts[number], unit))
 		elif kind == 1 and _death_lines and unit >= 0 and unit < utype.size():
 			var type_number := utype[unit]
 			if type_number >= 0 and type_number < types.size() and types[type_number].get("death_line") is String:
 				var text := String(types[type_number].death_line).strip_edges()
 				if not text.is_empty() and text != "@":
-					view_events.append(line_event(text, unit))
+					view_events.append(_line_for(text, unit))
+
+
+# 台詞の知らせに、話す人の顔の絵（兵種の face）と出ている長さ（決まりの btl_msgtime、コマ）を足す（#1818）。
+func _line_for(text: String, unit: int) -> Dictionary:
+	var ev := line_event(text, unit)
+	var face := ""
+	if unit >= 0 and unit < utype.size():
+		var type_number := utype[unit]
+		if type_number >= 0 and type_number < types.size() and types[type_number].get("face") is String:
+			face = String(types[type_number].face)
+	ev["face"] = face
+	ev["frames"] = clampi(int(rules.get("btl_msgtime", LINE_FRAMES)), 1, 6000)
+	return ev
 
 
 # 台詞の番号（#1805）。書いていない・"@"・空なら −1。
