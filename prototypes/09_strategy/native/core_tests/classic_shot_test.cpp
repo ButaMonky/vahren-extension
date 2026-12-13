@@ -661,6 +661,26 @@ int main() {
 		const ClassicShot homing = child_of(false, false, 5);
 		CHECK(homing.target == 0, "#1905 次の部品に homing があれば目標を渡す");
 	}
+	{   // #1956 send_image_degree：次の部品を、rotate で回った絵の角度の向きへ出す。無ければ進む向き。
+		const auto child_of = [](bool image) {
+			ClassicPart a = missile(0, 0); a.time = 30; a.next_interval = 10; a.rotate = 9; a.send_image_degree = image;
+			a.start_degree_type = 1;
+			a.next[CLASSIC_NEXT] = {1};
+			ClassicPart c = missile(10, 0); c.time = 5; c.start_degree_type = 1;
+			ClassicBook b; b.parts = {a, c}; b.skills.push_back({0});
+			FakeWorld w; w.units.push_back({Vec2(0, -300), 1});
+			ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), -1, w);
+			run(b, w, r, 11);
+			ClassicShot last;   // 0コマ目と10コマ目に出る。後の方を見る
+			for (const ClassicShot &s : r.shots) if (s.part == 1 && s.id > last.id) last = s;
+			for (const ClassicShot &s : r.pending) if (s.part == 1 && s.id > last.id) last = s;
+			return last;
+		};
+		const ClassicShot turned = child_of(true);
+		CHECK(turned.part == 1 && turned.dir.y > 0.98f, "#1956 send_image_degree：回った絵の角度（11コマ × 9度）の向き（ほぼ下）へ出す");
+		const ClassicShot plain = child_of(false);
+		CHECK(plain.part == 1 && plain.dir.x > 0.99f, "#1956 send_image_degree なし：進む向き（右）へ出す");
+	}
 	{   // #1915 homing：速さ 0 の弾は撃ち手にくっつく。fix はずれを保ち、hold は撃ち手の向きへ。origin は撃ち手へ戻る。
 		struct MoveWorld : FakeWorld { Vec2 unit_facing(int) const override { return Vec2(0, 1); } };
 		const auto stuck = [](float homing, bool end) {

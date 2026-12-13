@@ -123,6 +123,7 @@ struct BattleCheckpoint {
 			io(v.stick);   // くっつく弾のずれ（#1915）
 			io(v.drop_degree);   // この弾の落ちる向き（#1919）
 			io(v.wave_angle, v.wave_sign);   // wave（#1588）
+			io(v.image_angle);   // 絵の角度（#1956）
 		}
 	}
 	template <class A> static void record(A &io, const ClassicShot &v) { record_classic_shot(io, v); }

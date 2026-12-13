@@ -1893,6 +1893,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.center_end = flag("center_end");
 	p.d360 = flag("d360");
 	p.start_degree_turnunit = flag("start_degree_turnunit");
+	p.send_image_degree = flag("send_image_degree");
+	p.rotate = num("rotate", 0, -3600, 3600);   // 度／コマ（#1956）
 	p.next_interval = whole("next_interval", 0, 0, BIG);
 	p.rush = whole("rush", 1, 0, 1000);
 	p.rush_interval = whole("rush_interval", 0, 0, BIG);

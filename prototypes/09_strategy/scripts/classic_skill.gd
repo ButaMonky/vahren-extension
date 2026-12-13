@@ -369,7 +369,7 @@ const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
 const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
 # 原作の homing の言葉 → 度（#1915）
 const HOMING_WORDS := {"on": 180, "fix": 1810, "hold": 3610, "origin": -180, "off": 0}
-const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit"]
+const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit", "send_image_degree"]
 # 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
 const WEAPON_TAG_BASE := 1000
 const PX_PER_TILE := 32.0
@@ -446,6 +446,10 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	# rotate（#1956）：数なら絵の角度に1コマごとに足す度（send_image_degree の向きに使う）。
+	var rotate: Variant = part.get("rotate")
+	if (rotate is int or rotate is float) and is_finite(float(rotate)) and float(rotate) != 0.0:
+		out["rotate"] = rotate
 	# homing（#1915、原作 0x59B2FB）：on＝180、fix＝1810、hold＝3610、origin＝−180（度）。
 	var homing_word := str(part.get("homing", ""))
 	if HOMING_WORDS.has(homing_word):
