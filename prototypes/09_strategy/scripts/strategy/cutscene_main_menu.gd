@@ -17,6 +17,8 @@ const BandPoints := preload("cutscene_band_points.gd")
 const BlankMenu := preload("cutscene_blank_menu.gd")
 const MenuOrder := preload("cutscene_menu_order.gd")
 const AUX_BARS := "補助操作バーを表示"
+# ログ表示の右クリック「オプション」と同じ設定画面を開く。台本が無くても使える。
+const LOG_SETTINGS := "ログの設定"
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
 const ANCHOR_LOCK := "オブジェクトのアンカー操作をロック"
 const ObjectSelection := preload("cutscene_object_selection.gd")
@@ -51,6 +53,7 @@ func setup(editor: Control) -> void:
 		JUMP_START: _range_command.bind(JUMP_START), JUMP_END: _range_command.bind(JUMP_END),
 		CLEAR_RANGE: _range_command.bind(CLEAR_RANGE),
 		"時間制御メニューの設定": _curve_settings,
+		LOG_SETTINGS: func(): board._edit_log.open_settings(),
 		"オブジェクトを左側に詰める": Alignment.ripple.bind(board, false),
 		"オブジェクトを切り取りして詰める": Alignment.ripple.bind(board, true),
 		RangeCut.EXTRACT: RangeCut.extract.bind(board),
@@ -162,7 +165,7 @@ func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
 
 # 選択と履歴の状態を、開く直前と実行前に確認する。
 func _available(command: String) -> bool:
-	if command == AUX_BARS:
+	if command == AUX_BARS or command == LOG_SETTINGS:
 		return true
 	if board.shot.is_empty() or not actions.has(command):
 		return false
