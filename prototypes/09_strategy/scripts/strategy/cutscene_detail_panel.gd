@@ -7,7 +7,7 @@ var dropper: Dropper.Icon
 var captures: Array[Dropper] = []
 const Palettes := preload("cutscene_color_palettes.gd")
 const CutscenePicker := preload("cutscene_color_picker.gd")
-const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
+const Ease := preload("cutscene_time_control.gd")
 var board: Variant
 var panel_id: String
 var source: Variant
@@ -93,6 +93,7 @@ func setup(editor: Control, id: String) -> void:
 			graph = Ease.new()
 			graph.size_flags_vertical = SIZE_EXPAND_FILL
 			add_child(graph)
+			graph.context_requested.connect(open_context)
 			graph.changed.connect(_send_curve)
 			graph.edit_started.connect(board._begin_edit_group)
 			graph.edit_finished.connect(board._finish_edit_group)
@@ -373,11 +374,7 @@ func open_context(point := Vector2.INF) -> void:
 			for label in ["制御点を追加", "制御点を削除", "コピー", "貼り付け", "中間点の位置を表示", "中間点の時間を表示"]:
 				menu.add_item(label)
 				menu.set_item_disabled(menu.item_count - 1, true)
-			var zoom := PopupMenu.new()
-			for label in ["横方向のみ", "50%", "75%", "100%", "125%", "150%", "200%", "250%", "300%", "400%", "500%", "600%", "800%"]:
-				zoom.add_item(label)
-				zoom.set_item_disabled(zoom.item_count - 1, true)
-			menu.add_submenu_node_item("拡大表示", zoom)
+			menu.add_submenu_node_item("拡大表示", graph.zoom_menu())
 			options.add_check_item("時間制御の設定対象へ変更した時にウィンドウを表示")
 			options.add_check_item("時間制御へ変更した時に中間点と制御点のリンクを有効にする")
 			options.set_item_disabled(1, true)
