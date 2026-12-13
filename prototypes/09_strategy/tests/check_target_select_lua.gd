@@ -396,7 +396,8 @@ func _reference() -> void:
 	for name: String in names:
 		var found := false
 		for entry: Array in Reference.EXAMPLES:
-			if (String(entry[1]).contains(name) or String(entry[2]).contains(name)) and String(entry[0]) in ["hit", "pick"]:
+			if (String(entry[1]).contains(name) or String(entry[2]).contains(name)) \
+					and (Reference.entry_contexts(entry).has("hit") or Reference.entry_contexts(entry).has("pick")):
 				found = true
 		if not found:
 			missing.append(name)
