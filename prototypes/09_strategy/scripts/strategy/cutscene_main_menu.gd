@@ -71,6 +71,9 @@ func setup(editor: Control) -> void:
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
 		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
 	}
+	for slot in ["A", "B", "C", "D"]:
+		actions["カスタムフレーム次移動" + slot] = _custom_jump.bind(slot, 1)
+		actions["カスタムフレーム前移動" + slot] = _custom_jump.bind(slot, -1)
 	for label: String in BandPoints.COMMANDS:
 		actions[label] = BandPoints.activate.bind(board, label)
 	for label: String in RangeCut.COMMANDS:
@@ -175,7 +178,7 @@ func _available(command: String) -> bool:
 	match command:
 		SET_START, SET_END, JUMP_START, JUMP_END, CLEAR_RANGE:
 			var selection: RefCounted = board._timeline.frame_range
-			return board._display == 0 and not selection.extending and (command in [SET_START, SET_END] or selection.anchor >= 0)
+			return board._display == 0 and not selection.extending and (command != CLEAR_RANGE or selection.anchor >= 0)
 		LOCK_LAYER, DUPLICATE_LAYER:
 			return board._layer_cursor > 0 or board._layer_lock_target() >= 0
 		SHOW_LAYER, SHOW_OTHERS, INSERT_LAYER:
@@ -312,6 +315,11 @@ func _preview_step(tenths: int) -> void:
 
 func _height(step: int) -> void:
 	board._timeline._view_drag.step_height(board._timeline, step)
+
+
+func _custom_jump(slot: String, direction: int) -> void:
+	var line: Control = board._timeline
+	line.frame_range.jump_custom(line, slot, direction)
 
 
 func _range_command(command: String) -> void:
