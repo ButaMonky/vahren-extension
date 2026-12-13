@@ -19,6 +19,10 @@ func _initialize() -> void:
 	_check(alias.get("resize_w") == 4 and alias.get("resize_h_max") == 90, "resize_x・resize_y は resize_w・resize_h の別名（%s）" % alias)
 	var plain := Classic.native_part({"func": "missile", "center": "on"}, {})
 	_check(not plain.has("center_end"), "center=on は end ではない")
+	# #1956：send_image_degree と数の rotate を C++ へ渡す。rotate の言葉や 0 は渡さない。
+	var image := Classic.native_part({"func": "missile", "send_image_degree": true, "rotate": 9}, {})
+	_check(image.get("send_image_degree") == true and image.get("rotate") == 9, "send_image_degree と rotate を渡す（%s）" % [image])
+	_check(not Classic.native_part({"func": "missile", "rotate": "on"}, {}).has("rotate"), "rotate の言葉は渡さない")
 	print("check_issue_1915_classic_homing: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 

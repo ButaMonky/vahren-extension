@@ -111,6 +111,7 @@ const FIELDS := [
 	["homing2", "向きを直す強さ（度）", "num", 4, "start_degree でずらした向きから、目標へ1コマにこの角度まで直す。向きが合ったらまっすぐ"],
 	["start_degree_fix", "向きを直し始めるコマ", "num", 4, "homing2 で向きを直し始めるまでのコマ数（原作 0x54D03F）"],
 	["start_degree_turnunit", "撃ち手を向ける", "bool", 4, "弾を出すとき撃ち手を弾の向きへ向ける（原作 0x548C65）"],
+	["send_image_degree", "絵の向きへ次を出す", "bool", 4, "次の部品を、rotate で回った絵の角度の向きへ出す（原作 0x54DFA2）"],
 	# 段階4 見た目
 	["resize_interval", "大きさを変える間隔（コマ）", "num", 4, ""],
 	["resize_a", "不透明度の変化", "num", 4, ""],
