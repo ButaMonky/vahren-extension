@@ -12,6 +12,9 @@ var _height := 0
 var _level := 0
 var _anchor := 0.0
 var _start := 0.0
+var _panel_origin := Vector2.ZERO
+var _panned := false
+var _pixels_per_frame := 1.0
 var _extent := 0.0
 var _original_level := -1
 
@@ -28,7 +31,11 @@ func handle(line: Control, event: InputEvent) -> bool:
 			return true
 		line.grab_focus()
 		origin = event.position
+		_panel_origin = origin + line.position
+		_panned = false
 		_scroll = line._scroll_y()
+		_start = line._view_start
+		_pixels_per_frame = line._timeline_width() / (line._visible_duration() * line.FPS)
 		_moved = false
 		_mode = Mode.SCROLL
 		if event.ctrl_pressed and origin.y >= _scroll + line.HEADER and line.workbench._display == 0:
@@ -36,7 +43,6 @@ func handle(line: Control, event: InputEvent) -> bool:
 			_height = HEIGHTS.find(line.row_height)
 			_level = line.scale_level()
 			_original_level = line._scale_level
-			_start = line._view_start
 			_extent = line._extent
 			_anchor = _start + clampf((origin.x - line.LABELS) / line._timeline_width(), 0, 1) * line._visible_duration()
 		return true
@@ -47,7 +53,7 @@ func handle(line: Control, event: InputEvent) -> bool:
 		if not event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 			cancel()
 			return false
-		var delta: Vector2 = event.position - origin - Vector2(0, line._scroll_y() - _scroll)
+		var delta: Vector2 = event.position + line.position - _panel_origin
 		_moved = _moved or delta.length() >= 4.0
 		if _moved:
 			_drag(line, delta)
@@ -65,6 +71,12 @@ func _drag(line: Control, delta: Vector2) -> void:
 	var scroll := line.get_parent() as ScrollContainer
 	match _mode:
 		Mode.SCROLL:
+			# 左右はフレーム単位、上下は行単位。押下時点からの差で折り返しも扱う。
+			var frames := int(snappedf(delta.x / _pixels_per_frame, 0.0000001))
+			var target := clampf(_start - frames / line.FPS, 0.0, line.scroll_length() - line._visible_duration())
+			if (_panned or frames != 0) and target != line._view_start:
+				_panned = true
+				line.scroll_to_time(target)
 			if scroll:
 				scroll.scroll_vertical = roundi(_scroll - int(delta.y / line.row_height) * line.row_height)
 		Mode.HEIGHT:
