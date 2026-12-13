@@ -215,7 +215,7 @@ func _battle() -> void:
 	_lua(sim, "fire(skill_part(\"slash_kit#cut\"), {at = %d})" % foe, shooter, foe)
 	_check(sim.native.get_classic_part_count() == fixed + 2, "登録していない保存の部品は足して撃つ")
 	var core: PackedByteArray = sim.native.capture_checkpoint()
-	_check(core.size() > 8 and core[4] == 35, "Lua の部品のある途中保存は版35（#1495 で動きの型の欄を足した）")
+	_check(core.size() > 8 and core[4] == 36, "Lua の部品のある途中保存は版36（#1495・#1690 で欄を足した）")
 	var saved: PackedByteArray = sim.capture_checkpoint()
 	var shots_at_save: int = sim.native.get_classic_shots().size()
 	var hits := 0
@@ -227,7 +227,7 @@ func _battle() -> void:
 				hits += 1
 	_check(hits >= 3, "Lua で撃った矢が当たる（%d 回）" % hits)
 	var reload := _make_sim()
-	_check(reload.restore_checkpoint(saved), "版35を読み戻せる（%s）" % reload.checkpoint_problem)
+	_check(reload.restore_checkpoint(saved), "版36を読み戻せる（%s）" % reload.checkpoint_problem)
 	_check(reload.native.get_classic_part_count() == fixed + 2 and reload.native.get_classic_shots().size() == shots_at_save,
 		"読み戻すと Lua の部品と弾が戻る")
 	_lua(reload, ARROW_LUA, shooter, foe)

@@ -40,11 +40,11 @@ const FIELDS := [
 	["sound", "音", "text", 2, "出すときの音"],
 	["msg", "せりふ", "text", 2, "使うときの言葉"],
 	["center", "中心から出す", "mixed", 2, "撃ち手の中心から出す（end＝終わりの位置）"],
-	["far", "遠くの目標も狙う", "bool", 2, ""],
+	["far", "近いと使わない", "bool", 2, "原作の far（近接時使用不可）。まだ戦闘では効かない"],
 	["force_fire", "必ず撃つ", "bool", 2, "射線に味方がいても撃つ"],
 	# 段階2 当たり方
 	["hard", "貫通の間隔（コマ）", "mixed", 2, "0なら当たると消える。1以上ならこのコマごとに当たり直す"],
-	["hard2", "貫通の間隔その2（コマ）", "num", 2, ""],
+	["hard2", "魔法貫通の強さ", "mixed", 2, "相殺のとき、強さが相手より上なら一方的に打ち消して進む（on＝1）"],
 	["onehit", "1回だけ当たる", "bool", 2, "当たったら消える"],
 	["knock", "吹き飛ばし", "num", 2, ""],
 	["knock_power", "吹き飛ばす距離", "num", 2, ""],
@@ -82,23 +82,26 @@ const FIELDS := [
 	["random_space", "出る位置のばらつき（px）", "num", 2, ""],
 	["random_space_min", "ばらつきの最小（px）", "num", 2, ""],
 	["wait_time", "出るまでの待ち（コマ）", "num", 2, ""],
-	["offset", "ずらして出す", "mixed", 2, ""],
+	["offset", "相殺", "mixed", 2, "相殺できる相手の属性・武器の名前の一覧。on＝相殺されるだけ。書かなければ相殺しない・されない"],
+	["offset_attr", "武器の名前（相殺用）", "text", 2, "相手の offset に書く名前。ふつうは技の名前"],
 	["origin", "元の位置から出す", "mixed", 2, ""],
 	# 段階3 回復
 	["allfunc", "全員に効く", "bool", 3, "回復が届く範囲の傷ついた味方全員に効く（random_space_min より近い人は除く）"],
 	# 段階4 動きの型
 	["movetype", "動きの型", "text", 4, "省略＝まっすぐ、drop＝目標に落ちる（speed が負なら上がる）、throw＝放物線で投げる、arc＝半円で飛ぶ、circle＝撃ち手のまわりを回る、swing＝撃ち手を軸に振る"],
 	["drop_degree", "落ちる角度（度）", "num", 4, "drop の落ちてくる向きを真上からずらす（見た目だけ）"],
-	["slide", "撃ち手が滑る距離", "mixed", 4, "まだ戦闘では効かない（#1690）"],
-	["slide_speed", "滑る速さ", "num", 4, "まだ戦闘では効かない（#1690）"],
-	["follow", "先頭の弾について行く", "mixed", 4, "まだ戦闘では効かない（#1690）"],
-	["forward", "前へ出す", "bool", 4, "まだ戦闘では効かない（#1690）"],
+	["slide", "撃ち手が滑る距離（px）", "num", 4, "技を使ったとき撃ち手が滑る。正＝目標の側、負＝反対。slide_stamp が無ければ元の所へ戻る"],
+	["slide_speed", "滑る速さ（px/コマ）", "num", 4, "省略は4"],
+	["slide_delay", "滑り始めの遅れ（コマ）", "num", 4, ""],
+	["slide_stamp", "滑った先に留まる", "mixed", 4, "on なら戻らない（行けない所に当たったら戻る）"],
+	["follow", "先頭の弾について行く", "mixed", 4, "rush の2発目からが先頭の弾の後ろに並んで進む。数なら間（px）"],
+	["forward", "近づきながら使う", "bool", 4, "技を使いながら目標へ近づく"],
 	["height", "高さ", "num", 4, "drop＝落ち始めの高さ（px）、throw＝距離に対する山の高さ（%、省略は50）、arc＝山を高くする（%）、circle＝1周ごとに伸びる半径（px）"],
 	["circle_radius", "回る半径（px）", "num", 4, "circle の始めの半径。省略は32"],
 	["circle_spin", "回る向き", "num", 4, "circle：1＝左回り、2＝右回り、省略＝ランダム"],
 	["throw_max", "山の高さの上限（px）", "num", 4, "throw の山の高さの上限。省略は160"],
 	["ground", "地面に置く", "mixed", 4, "見た目（#1689）"],
-	["collision", "相殺されたときの部品", "text", 4, "まだ戦闘では効かない（#1690）"],
+	["collision", "相殺されたときの部品", "refs", 4, "この弾が相殺されて消えるときに、その所から出す部品"],
 	["homing2", "向きを直す強さ（度）", "num", 4, "start_degree でずらした向きから、目標へ1コマにこの角度まで直す。向きが合ったらまっすぐ"],
 	# 段階4 見た目
 	["resize_interval", "大きさを変える間隔（コマ）", "num", 4, ""],
@@ -301,7 +304,7 @@ static func unknown_fields(skill: Dictionary) -> Array[String]:
 
 # ---------- 戦闘へ渡す形（#1493 段階2） ----------
 # 部品を指す欄と C++ の一覧の番号（ClassicNextList と同じ順）。
-const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next"]
+const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next", "collision"]
 # C++ の add_classic_part にそのまま渡す数・真偽の欄（段階2で効くもの）。
 const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", "h", "time", "homing", "hard",
 	"wait_time", "next_interval", "rush", "rush_interval", "rush_degree", "rush_random_degree", "start_degree",
@@ -309,9 +312,11 @@ const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", 
 	"circle_radius", "circle_spin", "throw_max", "resize_interval", "resize_start", "resize_reverse",
 	"resize_w", "resize_w_start", "resize_w_min", "resize_w_max", "resize_h", "resize_h_start", "resize_h_min",
 	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
-	"resize_s_min", "resize_s_max"]
+	"resize_s_min", "resize_s_max", "slide", "slide_speed", "slide_delay"]
 const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
-const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc"]
+const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward"]
+# 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
+const WEAPON_TAG_BASE := 1000
 const PX_PER_TILE := 32.0
 
 
@@ -372,6 +377,7 @@ static func native_part(part: Dictionary, attr_index: Dictionary) -> Dictionary:
 	for key: String in NATIVE_BOOLS:
 		if part.get(key, false) == true:
 			out[key] = true
+	_native_motion(part, attr_index, out)
 	if part.has("movetype"):
 		out["movetype"] = maxi(0, MOVETYPES.find(String(part.movetype)))
 	var power: Variant = part.get("str")
@@ -383,6 +389,55 @@ static func native_part(part: Dictionary, attr_index: Dictionary) -> Dictionary:
 	if part.has("attr"):
 		out["attr"] = int(attr_index.get(String(part.attr), -1))
 	return out
+
+
+# 段階4c（#1690）：on・off や「数または on」の欄を C++ の形にする。相殺の名前は印の番号にする。
+static func _native_motion(part: Dictionary, attr_index: Dictionary, out: Dictionary) -> void:
+	if _on(part.get("slide_stamp", false)):
+		out["slide_stamp"] = true
+	var follow: Variant = part.get("follow", false)
+	if _on(follow):
+		out["follow"] = true
+		if follow is int or follow is float:
+			out["follow_gap"] = follow
+	var hard2: Variant = part.get("hard2", 0)
+	if hard2 is int or hard2 is float:
+		out["hard2"] = hard2
+	elif _on(hard2):
+		out["hard2"] = 1
+	var offset: Variant = part.get("offset")
+	var names: Array = []
+	if offset is Array:
+		names = offset
+	elif offset is String and not String(offset) in ["on", "off", ""]:
+		names = Array(String(offset).split(",", false))
+	if not names.is_empty():
+		var tags := PackedInt32Array()
+		for name: Variant in names:
+			tags.append(_tag(String(name).strip_edges(), attr_index))
+		out["offset_mode"] = 2
+		out["offset_tags"] = tags
+	elif _on(offset):
+		out["offset_mode"] = 1
+	if part.get("offset_attr") is String and not String(part.offset_attr).is_empty():
+		out["weapon_tag"] = weapon_tag(String(part.offset_attr))
+
+
+static func _on(value: Variant) -> bool:
+	if value is bool:
+		return value
+	if value is int or value is float:
+		return value != 0
+	return value is String and String(value) == "on"
+
+
+static func _tag(name: String, attr_index: Dictionary) -> int:
+	return int(attr_index[name]) if attr_index.has(name) else weapon_tag(name)
+
+
+# 武器の名前の印。名前の文字から決める（同じ名前はいつも同じ番号）。
+static func weapon_tag(name: String) -> int:
+	return WEAPON_TAG_BASE + (name.hash() & 0x3FFFFFFF)
 
 
 # 兵種の射程（マス）。入口の部品の check（無ければ range）を 32px で割る。
@@ -483,6 +538,9 @@ static func lua_text(skill: Dictionary, skill_id: String) -> String:
 		for list: String in NEXT_LISTS:
 			var refs: Variant = part.get(list)
 			if not refs is Array or refs.is_empty():
+				continue
+			if list == "collision":   # Lua の shot にはまだ collision のつなぎが無い（#1690）
+				lines.append("-- %s の collision（相殺されたときの部品）は Lua ではまだ書けません" % _lua_var(name))
 				continue
 			var targets: Array[String] = []
 			for ref: Variant in refs:

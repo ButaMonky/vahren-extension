@@ -26,6 +26,8 @@ struct ClassicResize {
 
 enum ClassicNextList { CLASSIC_NEXT = 0, CLASSIC_NEXT2, CLASSIC_NEXT3, CLASSIC_NEXT4, CLASSIC_PAIR_NEXT, CLASSIC_JUST_NEXT,
 		CLASSIC_NEXT_LISTS };
+// 相殺されたときに出す部品（collision）。set_classic_part_next の一覧の番号としてだけ使う（next とは別に持つ）。
+constexpr int CLASSIC_COLLISION_LIST = CLASSIC_NEXT_LISTS;
 
 // 部品1つ（原作の skill 1つ分）。数値は原作の単位のまま。
 struct ClassicPart {
@@ -66,6 +68,27 @@ struct ClassicPart {
 	int resize_interval = 0, resize_start = 0, resize_reverse = 0;
 	ClassicResize resize_w, resize_h, resize_a, resize_s;
 	bool resizes() const { return resize_w.step != 0 || resize_h.step != 0 || resize_a.step != 0 || resize_s.step != 0; }
+	// ---- 段階4c：撃ち手の動き（#1690） ----
+	float slide = 0;               // 技を使ったとき撃ち手が滑る距離 px（正＝目標の側、負＝反対）
+	float slide_speed = 4;         // 滑る速さ px/コマ
+	int slide_delay = 0;           // 滑り始めを遅らせるコマ
+	bool slide_stamp = false;      // 滑った先に留まる（false なら滑って元の所へ戻る）
+	bool follow = false;           // rush の後の弾が先頭の弾について行く
+	float follow_gap = 0;          // ついて行くときの間 px
+	bool forward = false;          // 技を使いながら目標へ近づく
+	// ---- 段階4c：相殺（#1690） ----
+	int offset_mode = 0;           // 0＝相殺しない・されない、1＝相殺されるだけ、2＝offset_tags の弾を相殺する（自分も相殺される）
+	std::vector<int> offset_tags;  // 相殺できる相手の印（属性の番号、または武器の印）
+	int weapon_tag = -1;           // 自分の武器の印（offset_attr。−1＝無し）
+	int hard2 = 0;                 // 魔法貫通の強さ。相手より強ければ一方的に打ち消して進む
+	std::vector<int> collision;    // 相殺されたときに出す部品
+	bool cancels(const ClassicPart &other) const {
+		if (offset_mode != 2 || other.offset_mode == 0) return false;
+		for (int tag : offset_tags) {
+			if (tag >= 0 && (tag == other.vt.attr || tag == other.weapon_tag)) return true;
+		}
+		return false;
+	}
 };
 
 // 技1つ（入口の部品と、発動の条件に使う値）。
@@ -108,6 +131,9 @@ struct ClassicShot {
 	int spin = 1;                  // circle・swing の回る向き（+1／−1）
 	int landed = -1;               // 落ちたコマ（−1＝まだ空中、または落ちない型）
 	bool aligned = false;          // homing2：向きが合った
+	// ---- 段階4c ----
+	int lead = -1;                 // follow：ついて行く先頭の弾の番号（id）
+	int rank = 0;                  // follow：先頭から何発目か
 };
 
 // 世界とのつなぎ（Battle が実装する）。位置は px。
@@ -143,6 +169,7 @@ public:
 	int cast_part(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 origin, Vec2 aim, int target,
 			ClassicWorld &world);
 	void step_frame(const ClassicBook &book, ClassicWorld &world);
+	int cancels_this_run = 0;      // 相殺の数（試験用。保存しない）
 	// 弾を出さずに効いた部品（回復など、段階3）の「次の部品」を、at（px）から出す。出した弾の数を返す。
 	int follow(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 at, Vec2 dir, int target,
 			ClassicWorld &world);
@@ -156,6 +183,8 @@ private:
 	void resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	void finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	bool move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world);
+	bool follow_lead(const ClassicPart &part, ClassicShot &shot);
+	void resolve_cancels(const ClassicBook &book, ClassicWorld &world);
 };
 
 }  // namespace vx

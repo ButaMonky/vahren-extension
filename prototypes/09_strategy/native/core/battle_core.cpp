@@ -120,6 +120,7 @@ void Battle::begin(uint64_t seed) {
 	chains.clear();
 	arcs.clear();
 	classic.clear();
+	has_classic_slides = false;
 	// 前の戦闘で Lua が作った部品は捨てる（登録した部品は残す）。
 	classic_book.parts.resize(classic_fixed_parts());
 	classic_lua_parts.clear();
@@ -654,6 +655,9 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	}
 	if (!classic.shots.empty()) {
 		advance_classic_shots();
+	}
+	if (has_classic_slides) {
+		advance_classic_slides();
 	}
 	if (pending_area_bursts > 0) {
 		advance_area_bursts();
@@ -1352,6 +1356,11 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 			}
 			if (skill_ready(u)) {
 				start_attack(u, &o, o.pos, lunge);
+			}
+			// forward（#1690）：原作式の技の「前進型」は、技を使いながら目標へ近づく（触れるまで。仮）。
+			if (classic_forward(t) && !sq.hold && !u.classic_slide.active() &&
+					u.pos.distance_to(o.pos) - u.radius - o.radius > 0.05f) {
+				move_to(u, o.pos, 1.0f);
 			}
 			return;
 		}
@@ -4388,11 +4397,15 @@ int Battle::add_classic_part(const ClassicPart &part) {
 
 // 部品の次の部品の一覧（next〜just_next）。輪や後で足す部品を指せるよう、部品を全部足した後に呼ぶ。
 bool Battle::set_classic_part_next(int part, int list, const std::vector<int> &next) {
-	if (part < 0 || part >= (int)classic_book.parts.size() || list < 0 || list >= CLASSIC_NEXT_LISTS) return false;
+	if (part < 0 || part >= (int)classic_book.parts.size() || list < 0 || list > CLASSIC_COLLISION_LIST) return false;
 	for (int n : next) {
 		if (n < 0 || n >= (int)classic_book.parts.size()) return false;
 	}
-	classic_book.parts[part].next[list] = next;
+	if (list == CLASSIC_COLLISION_LIST) {
+		classic_book.parts[part].collision = next;
+	} else {
+		classic_book.parts[part].next[list] = next;
+	}
 	return true;
 }
 
@@ -4410,6 +4423,9 @@ bool Battle::set_unit_type_classic_skill(int type, int skill, float range_min_px
 			for (int n : list) {
 				if (n < 0 || n >= (int)classic_book.parts.size()) return false;
 			}
+		}
+		for (int n : p.collision) {
+			if (n < 0 || n >= (int)classic_book.parts.size()) return false;
 		}
 	}
 	UnitType &t = types[type];
@@ -4492,7 +4508,74 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 	// 弾が無かったあいだのコマは数えない（前の刻みまでに追いついた所から動き始める）。
 	if (classic.shots.empty()) classic.frame_count = (int64_t)(tick - 1) * 100 / std::max(1, rules.tick_rate);
 	ClassicBridge bridge(*this);
-	return classic.cast(classic_book, t.classic_skill, u.id, u.team, origin, aim, target ? target->id : -1, bridge) > 0;
+	if (classic.cast(classic_book, t.classic_skill, u.id, u.team, origin, aim, target ? target->id : -1, bridge) <= 0) return false;
+	// slide（#1690）：入口の部品に slide があれば撃ち手を滑らせる（正＝目標の側）。
+	const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
+	if (entry.slide != 0.0f && entry.slide_speed > 0.0f) {
+		Vec2 dir = (target ? target->pos : point) - u.pos;
+		dir = dir.length_sq() > 1e-6f ? dir.normalized() : u.facing;
+		ClassicSlide &s = u.classic_slide;
+		s.dir = entry.slide > 0.0f ? dir : dir * -1.0f;
+		s.out = std::fabs(entry.slide);
+		s.back = 0;
+		s.speed = entry.slide_speed;
+		s.delay = (float)std::max(0, entry.slide_delay);
+		s.stamp = entry.slide_stamp;
+		has_classic_slides = true;
+	}
+	return true;
+}
+
+bool Battle::classic_forward(const UnitType &t) const {
+	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return false;
+	const int entry = classic_book.skills[t.classic_skill].entry;
+	return entry >= 0 && entry < (int)classic_book.parts.size() && classic_book.parts[entry].forward;
+}
+
+// slide を1刻み進める（原作は1コマずつ。1刻みは 100 ÷ 刻みの数 コマ）。行けない所に当たったら、
+// 留まる型でも元の所へ戻る（原作の説明どおり。仮）。留まらない型は滑った分だけ戻る。
+void Battle::advance_classic_slides() {
+	const float frames = 100.0f / std::max(1, rules.tick_rate);
+	bool any = false;
+	for (Unit &u : units) {
+		ClassicSlide &s = u.classic_slide;
+		if (!s.active()) continue;
+		if (!u.alive) {
+			s = ClassicSlide{};
+			continue;
+		}
+		any = true;
+		float budget = frames;
+		if (s.delay > 0.0f) {
+			const float used = std::min(s.delay, budget);
+			s.delay -= used;
+			budget -= used;
+			if (budget <= 0.0f) continue;
+		}
+		float step = s.speed * budget;
+		const bool going = s.out > 0.0f;
+		const float want = std::min(step, going ? s.out : s.back);
+		const Vec2 goal = u.pos + (going ? s.dir : s.dir * -1.0f) * (want / CLASSIC_PX);
+		if (lunge_path_open(u, goal)) {
+			u.pos = goal;
+			if (going) {
+				s.out -= want;
+				if (!s.stamp) s.back += want;
+			} else {
+				s.back -= want;
+			}
+		} else if (going) {
+			// 行けない：ここまで滑った分を戻る（留まる型も、原作の説明では戻っていく）。
+			const float gone = s.stamp ? 0.0f : s.back;
+			s.out = 0;
+			s.back = s.stamp ? 0.0f : gone;
+		} else {
+			s.back = 0;
+		}
+		if (s.out <= 1e-4f) s.out = 0;
+		if (s.back <= 1e-4f) s.back = 0;
+	}
+	has_classic_slides = any;
 }
 
 int Battle::add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<ClassicPart> parts) {
@@ -4507,7 +4590,11 @@ int Battle::add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<C
 	const int first = (int)classic_book.parts.size();
 	const int count = (int)parts.size();
 	for (ClassicPart &p : parts) {
-		for (std::vector<int> &list : p.next) {
+		std::array<std::vector<int> *, CLASSIC_NEXT_LISTS + 1> lists{};
+		for (int i = 0; i < CLASSIC_NEXT_LISTS; i++) lists[i] = &p.next[i];
+		lists[CLASSIC_NEXT_LISTS] = &p.collision;
+		for (std::vector<int> *list_ptr : lists) {
+			std::vector<int> &list = *list_ptr;
 			for (int &n : list) {
 				if (n >= 0) {
 					if (n >= count) return -1;

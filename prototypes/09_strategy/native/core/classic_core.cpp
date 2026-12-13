@@ -103,6 +103,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 	base = base.length_sq() > 1e-6f ? base.normalized() : Vec2(1, 0);
 	const int rush = std::max(1, part.rush);
 	int made = 0;
+	int lead = -1;
 	for (int i = 0; i < rush; i++) {
 		if (cast_full(cast_id) || (int)(shots.size() + pending.size()) >= SHOTS_MAX) break;
 		// 角度：start_degree（＋乱数）に、rush の何発目かで rush_degree ずつずらす（真ん中を 0 にそろえる。仮）。
@@ -123,6 +124,12 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		s.wait = extra_wait + std::max(0, part.wait_time) + std::max(0, part.rush_interval) * i;
 		s.speed = part.speed;
 		s.alpha = part.alpha;
+		// follow：2発目からは先頭の弾について行く（rush の何発目かで間をあける）。
+		if (part.follow && rush > 1) {
+			if (i == 0) lead = s.id;
+			s.lead = i == 0 ? -1 : lead;
+			s.rank = i;
+		}
 		s.start = origin;
 		s.goal = aim;
 		switch (part.movetype) {
@@ -314,6 +321,64 @@ bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, Clas
 	return false;
 }
 
+// follow（§2.3）：先頭の弾が残っていれば、その後ろ（rank × 間）に並んで同じ向きへ進む。先頭が消えたら自分で動く。
+bool ClassicRunner::follow_lead(const ClassicPart &part, ClassicShot &shot) {
+	if (shot.lead < 0) return false;
+	const ClassicShot *lead = nullptr;
+	for (const ClassicShot &s : shots) {
+		if (s.id == shot.lead) {
+			lead = &s;
+			break;
+		}
+	}
+	if (lead == nullptr || lead->done) {
+		shot.lead = -1;
+		return false;
+	}
+	const float gap = part.follow_gap > 0.0f ? part.follow_gap : std::max(part.w, part.h);
+	const Vec2 before = shot.pos;
+	shot.dir = lead->dir;
+	shot.pos = lead->pos - lead->dir * (gap * (float)shot.rank);
+	shot.z = lead->z;
+	shot.travel += shot.pos.distance_to(before);
+	return true;
+}
+
+// 相殺（§2.4）：違う陣営の弾どうしの四角が重なり、片方がもう片方を相殺できるなら打ち消す。
+// 相殺された弾は collision の部品を出して終わる。両方が消え、hard2 が相手より強い弾だけは消えずに進む（魔法貫通）。仮。
+void ClassicRunner::resolve_cancels(const ClassicBook &book, ClassicWorld &world) {
+	std::vector<ClassicShot *> live;
+	for (ClassicShot &s : shots) {
+		if (!s.done && s.wait <= 0 && book.parts[s.part].offset_mode != 0) live.push_back(&s);
+	}
+	for (size_t i = 0; i < live.size(); i++) {
+		for (size_t j = i + 1; j < live.size(); j++) {
+			ClassicShot &a = *live[i];
+			ClassicShot &b = *live[j];
+			if (a.done || b.done || a.team == b.team) continue;
+			if (std::fabs(a.pos.x - b.pos.x) * 2.0f > a.w + b.w || std::fabs(a.pos.y - b.pos.y) * 2.0f > a.h + b.h) continue;
+			const ClassicPart &pa = book.parts[a.part];
+			const ClassicPart &pb = book.parts[b.part];
+			const bool a_wins = pa.cancels(pb), b_wins = pb.cancels(pa);
+			if (!a_wins && !b_wins) continue;
+			// 相殺は両方が消える。hard2 が相手より強い弾だけは消えずに進む（魔法貫通）。
+			const bool a_lost_final = !(pa.hard2 > pb.hard2);
+			const bool b_lost_final = !(pb.hard2 > pa.hard2);
+			for (ClassicShot *lost : {a_lost_final ? &a : nullptr, b_lost_final ? &b : nullptr}) {
+				if (lost == nullptr) continue;
+				const ClassicPart &part = book.parts[lost->part];
+				lost->done = true;
+				cancels_this_run++;
+				const Vec2 aim = lost->pos + lost->dir;
+				for (int pick : part.collision) {
+					spawn_part(book, pick, lost->skill, lost->owner, lost->team, lost->cast, lost->pos, aim, lost->target,
+							0.0f, 0, world);
+				}
+			}
+		}
+	}
+}
+
 void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	frame_count++;
 	in_frame = true;
@@ -344,7 +409,7 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			shot.h = std::max(0.0f, shot.h);
 			shot.alpha = std::clamp(shot.alpha, 0.0f, 255.0f);
 		}
-		const bool swept = move(part, shot, f, world);
+		const bool swept = follow_lead(part, shot) ? false : move(part, shot, f, world);
 		shot.frame++;
 		const bool landing = lands(part);
 		if (landing && shot.landed < 0) continue;   // まだ空中：終わらず、当たらない
@@ -372,6 +437,7 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		}
 		if (check) resolve_hits(book, shot, world);
 	}
+	resolve_cancels(book, world);
 	// 終わった弾を消し、新しい弾を入れる（どちらも作られた順のまま）。
 	shots.erase(std::remove_if(shots.begin(), shots.end(), [](const ClassicShot &s) { return s.done; }), shots.end());
 	shots.insert(shots.end(), pending.begin(), pending.end());

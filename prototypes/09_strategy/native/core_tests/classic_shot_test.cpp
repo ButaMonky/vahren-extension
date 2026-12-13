@@ -340,6 +340,67 @@ int main() {
 		run(b, w, r, 3);
 		CHECK(std::fabs(r.shots[0].travel - 12) < 0.01f, "resize_s：速さ 3・4・5 で 12 進む");
 	}
+	// ---- 段階4c（#1690）：follow と相殺 ----
+	{   // follow：rush の後の弾は先頭の後ろに間をあけて並び、先頭と同じ向きへ進む。
+		ClassicPart p = missile(5, 0); p.rush = 3; p.follow = true; p.follow_gap = 20; p.time = 50; p.damage = -2;
+		p.start_random_degree = 0;
+		ClassicBook b = one(p);
+		FakeWorld w;
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), -1, w);
+		run(b, w, r, 4);
+		CHECK(r.shots.size() == 3 && std::fabs(r.shots[1].pos.x - (r.shots[0].pos.x - 20)) < 0.01f &&
+				std::fabs(r.shots[2].pos.x - (r.shots[0].pos.x - 40)) < 0.01f, "follow：先頭の 20px・40px 後ろに並ぶ");
+	}
+	ClassicPart shield = missile(0, 0); shield.time = 100; shield.w = 32; shield.h = 32; shield.damage = -2;
+	shield.offset_mode = 2; shield.offset_tags = {7};
+	ClassicPart bolt = missile(-4, 0); bolt.time = 100; bolt.vt.attr = 7; bolt.offset_mode = 1; bolt.damage = -2;
+	{   // 相殺：盾（属性7を相殺できる）と属性7の弾が重なると両方消え、弾は collision の部品を出す。
+		ClassicBook b;
+		b.parts = {shield, bolt, missile(0, 0)};
+		b.parts[2].time = 3; b.parts[2].damage = -2;
+		b.parts[1].collision = {2};
+		b.skills = {{0}, {1}};
+		FakeWorld w;
+		ClassicRunner r;
+		r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		r.cast(b, 1, -1, 1, Vec2(60, 0), Vec2(61, 0), -1, w);
+		run(b, w, r, 12);
+		bool shield_left = false, bolt_left = false, spark = false;
+		for (const ClassicShot &s : r.shots) {
+			shield_left |= s.part == 0;
+			bolt_left |= s.part == 1;
+			spark |= s.part == 2;
+		}
+		CHECK(r.cancels_this_run == 2 && !shield_left && !bolt_left, "相殺：重なると両方消える");
+		CHECK(spark, "相殺された弾は collision の部品を出す");
+	}
+	{   // hard2：盾の方が強ければ、弾だけ消えて盾は残る。
+		ClassicBook b;
+		b.parts = {shield, bolt};
+		b.parts[0].hard2 = 2;
+		b.skills = {{0}, {1}};
+		FakeWorld w;
+		ClassicRunner r;
+		r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		r.cast(b, 1, -1, 1, Vec2(60, 0), Vec2(61, 0), -1, w);
+		run(b, w, r, 12);
+		CHECK(r.shots.size() == 1 && r.shots[0].part == 0, "hard2：強い方は消えずに残る");
+	}
+	{   // 相殺できない組（属性が違う、相手が offset 無し、同じ陣営）は消えない。
+		ClassicBook b;
+		b.parts = {shield, bolt, bolt, bolt};
+		b.parts[1].vt.attr = 8;
+		b.parts[2].offset_mode = 0;
+		b.skills = {{0}, {1}, {2}, {3}};
+		FakeWorld w;
+		ClassicRunner r;
+		r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		r.cast(b, 1, -1, 1, Vec2(60, 0), Vec2(61, 0), -1, w);
+		r.cast(b, 2, -1, 1, Vec2(60, 10), Vec2(61, 10), -1, w);
+		r.cast(b, 3, -1, 0, Vec2(60, -10), Vec2(61, -10), -1, w);
+		run(b, w, r, 12);
+		CHECK(r.cancels_this_run == 0 && r.shots.size() == 4, "属性が違う・offset 無し・同じ陣営は相殺しない");
+	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;
 }
