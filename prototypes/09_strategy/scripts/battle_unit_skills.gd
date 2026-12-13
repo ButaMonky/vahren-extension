@@ -2,20 +2,26 @@
 #   攻撃の技の付け替え・Lua の変身は「型の付け替え」：兵種ID＋攻撃の技ID＋本人の補正の型を後から足して（§8 の form_type）、
 #   C++ の transform_unit で替える。型は C++ の保存・巻き戻しの写しに入るので、戦闘中だけ（battle）の変更は巻き戻しで戻る。
 #   今の姿（兵種・攻撃の技）は型から読む（forms）。表を別に持たないので、途中保存・巻き戻しに新しい値は要らない。
-#   常に効く技の付け外し（passives）は段階 S5b、ずっと残る技の変更（permanent の skill_grant など）は段階 S6。
+#   常に効く技の付け外し（段階 S5b）：型は替えず、ユニットごとの一覧 carried に「技ID と、その技の合図・状態を持つ型（運び手の型）」を
+#   付けた順に持つ。合図の係は人の型と運び手の型の hooks を読む。状態（statuses）は付けたときにかけ、外したときに外す。
+#   常に効く技の型（隊長の技が passive）の人の攻撃の技を替えるときは、前の型を運び手として一覧の先頭に移す（合図・状態を保つ）。
+#   ずっと残る技の変更（permanent の skill_grant など）は段階 S6。
 extends RefCounted
 
 const SCOPES := {"battle": "battle", "permanent": "permanent", "戦闘中": "battle", "ずっと": "permanent"}
 const REQUEST_LIMIT := 16
+const PASSIVE_LIMIT := 8
 
 var forms := {}      # 型番号 → [兵種ID, 技ID]（技ID "" は兵種の普通の攻撃）。人材・覚醒・後から足した型だけ
 var lasting := {}    # 人材ID → {"unit", "skill"}：Lua の permanent の変身（隊長が生き残ったときだけ戦略へ。§4）
+var carried := {}    # ユニット番号 → [[常に効く技ID, 運び手の型番号], ...]（付けた順）。戦闘中だけ。巻き戻し・途中保存に入る
 var _warned := {}
 
 
 func clear() -> void:
 	forms.clear()
 	lasting.clear()
+	carried.clear()
 	_warned.clear()
 
 
@@ -37,9 +43,27 @@ func form_of_type(sim, kind: int) -> Array:
 func skills_of(sim, unit: int) -> Dictionary:
 	var form := form_of_type(sim, sim.utype[unit])
 	var skill := String(form[1])
+	var passives: Array = []
 	if _skill_kind(sim, skill) == "passive":
-		return {"base": String(form[0]), "attack": "", "passives": [skill]}
-	return {"base": String(form[0]), "attack": skill, "passives": []}
+		passives.append(skill)
+		skill = ""
+	for row: Array in carried.get(unit, []):
+		passives.append(String(row[0]))
+	return {"base": String(form[0]), "attack": skill, "passives": passives}
+
+
+# 運び手の型の番号（付けた順）。合図の係が人の型の後に読む。
+func carriers(unit: int) -> Array[int]:
+	var out: Array[int] = []
+	for row: Array in carried.get(unit, []):
+		out.append(int(row[1]))
+	return out
+
+
+# 人の型そのものが常に効く技の型ならその技ID（隊長の技が passive）。違えば ""。
+func _type_passive(sim, unit: int) -> String:
+	var skill := String(form_of_type(sim, sim.utype[unit])[1])
+	return skill if _skill_kind(sim, skill) == "passive" else ""
 
 
 # Lua の unit_skills(u) の材料 [攻撃の技ID（"" は無し）, [常に効く技ID...]]（Lua へは配列で渡す）。
@@ -61,14 +85,19 @@ func _person_leader(sim, unit: int) -> String:
 	return sim._unit_person_id(unit)
 
 
-# 攻撃の技を替えられる人か：生きている・建物でない・召喚物（写しを含む）でない（C++ の transform_unit の決まり）。
-func _changeable(sim, unit: int) -> bool:
+# 技を付け外しできる人か：生きている・建物でない。常に効く技は召喚物にも付けられる。
+func _alive_target(sim, unit: int) -> bool:
 	if unit < 0 or unit >= sim.n or unit >= sim.alive.size() or sim.alive[unit] == 0:
-		return false
-	if unit < sim.summon_sources.size() and sim.summon_sources[unit] >= 0:
 		return false
 	var fixed: PackedByteArray = sim.native.get_fixed_units()
 	return not (unit < fixed.size() and fixed[unit] != 0)
+
+
+# 攻撃の技を替えられる人か：上に加えて召喚物（写しを含む）でない（C++ の transform_unit の決まり）。
+func _changeable(sim, unit: int) -> bool:
+	if not _alive_target(sim, unit):
+		return false
+	return not (unit < sim.summon_sources.size() and sim.summon_sources[unit] >= 0)
 
 
 # Lua の要求を受け付けるか（戻り値。適用は Lua の後）。spec は {op, skill, scope} か変身の {op = "transform", ...}。
@@ -77,11 +106,11 @@ func accept(sim, unit: int, spec: Variant) -> bool:
 		return false
 	var op := String(spec.get("op", ""))
 	var scope := scope_of(spec.get("scope", "battle"))
-	if scope.is_empty() or not _changeable(sim, unit):
+	if scope.is_empty() or not _alive_target(sim, unit):
 		return false
 	var held := skills_of(sim, unit)
 	if op == "transform":
-		return _transform_target(sim, unit, spec, scope, held).size() == 2
+		return _changeable(sim, unit) and _transform_target(sim, unit, spec, scope, held).size() == 2
 	var skill := String(spec.get("skill", ""))
 	var kind := _skill_kind(sim, skill)
 	if kind.is_empty():
@@ -89,8 +118,12 @@ func accept(sim, unit: int, spec: Variant) -> bool:
 	if scope == "permanent":
 		warn_once("permanent", "ずっと残る技の変更（skill_grant などの \"permanent\"）はまだ使えません。")
 		return false
-	if kind == "passive" or not (held.passives as Array).is_empty():
-		warn_once("passive", "常に効く技の付け外しと、常に効く技を持つ人の攻撃の技の付け替えはまだ使えません。")
+	if kind == "passive":
+		if op == "grant":
+			return not (held.passives as Array).has(skill) and (held.passives as Array).size() < PASSIVE_LIMIT \
+				and sim._late_source.get("type_index", {}).has(held.base)
+		return op == "remove" and (held.passives as Array).has(skill)
+	if not _changeable(sim, unit):
 		return false
 	if op == "grant":
 		return held.attack != skill
@@ -109,8 +142,7 @@ func _transform_target(sim, unit: int, spec: Dictionary, scope: String, held: Di
 	var attack := String(held.attack) if spec.get("keep", true) == true else String(spec.get("skill", ""))
 	if not attack.is_empty() and _skill_kind(sim, attack).is_empty():
 		return []
-	if not (held.passives as Array).is_empty() or _skill_kind(sim, attack) == "passive":
-		warn_once("passive", "常に効く技の付け外しと、常に効く技を持つ人の攻撃の技の付け替えはまだ使えません。")
+	if _skill_kind(sim, attack) == "passive":
 		return []
 	if scope == "permanent" and _person_leader(sim, unit).is_empty():
 		return []
@@ -141,20 +173,63 @@ func apply(sim, rows: Variant) -> void:
 			if not accept(sim, unit, {"op": row[0], "skill": row[2], "scope": row[3]}):
 				continue
 			var held := skills_of(sim, unit)
-			_change(sim, unit, held.base, String(row[2]) if row[0] == "grant" else "")
+			if _skill_kind(sim, String(row[2])) == "passive":
+				if row[0] == "grant":
+					_grant_passive(sim, unit, held.base, String(row[2]))
+				else:
+					_remove_passive(sim, unit, held.base, String(row[2]))
+			else:
+				_change(sim, unit, held.base, String(row[2]) if row[0] == "grant" else "")
+
+
+# 常に効く技を付ける：運び手の型（兵種＋その技。§8 の form_type）を用意し、一覧の末に足して状態をかける。
+func _grant_passive(sim, unit: int, base: String, skill: String) -> bool:
+	var carrier: int = sim.form_type(base, skill, "")
+	if carrier < 0:
+		warn_once("type:" + base + "/" + skill, "兵種「%s」と技「%s」の型を作れないため、技を付けられません。" % [base, skill])
+		return false
+	if not carried.has(unit):
+		carried[unit] = []
+	carried[unit].append([skill, carrier])
+	sim.passive_attached(unit, carrier)
+	return true
+
+
+# 常に効く技を外す：一覧から外すか、人の型そのものの技なら兵種の普通の型へ替える。その技の状態を外す。
+func _remove_passive(sim, unit: int, base: String, skill: String) -> void:
+	var rows: Array = carried.get(unit, [])
+	for i in rows.size():
+		if String(rows[i][0]) == skill:
+			var carrier := int(rows[i][1])
+			rows.remove_at(i)
+			if rows.is_empty():
+				carried.erase(unit)
+			sim.passive_detached(unit, carrier)
+			return
+	if _type_passive(sim, unit) == skill:
+		var own: int = sim.utype[unit]
+		if _change(sim, unit, base, "", false):
+			sim.passive_detached(unit, own)
 
 
 # 兵種 base・攻撃の技 attack の型へ替える。本人の隊長は本人の補正つきの型。失敗は技ごとに1回警告。
-func _change(sim, unit: int, base: String, attack: String) -> bool:
+#   keep_passive：今の型が常に効く技の型なら、その型を運び手として一覧の先頭に移す（合図・状態を保つ）。
+func _change(sim, unit: int, base: String, attack: String, keep_passive := true) -> bool:
 	var kind: int = sim.form_type(base, attack, _person_leader(sim, unit))
 	if kind < 0:
 		warn_once("type:" + base + "/" + attack, "兵種「%s」と技「%s」の型を作れないため、技を替えられません。" % [base, attack])
 		return false
 	if kind == sim.utype[unit]:
 		return true
+	var old: int = sim.utype[unit]
+	var born := _type_passive(sim, unit)
 	if not sim.native.transform_unit(unit, kind):
 		warn_once("move:" + base + "/" + attack, "その場所では兵種「%s」に替えられません（歩けない場所など）。" % base)
 		return false
+	if keep_passive and not born.is_empty():
+		if not carried.has(unit):
+			carried[unit] = []
+		carried[unit].push_front([born, old])
 	sim._sync_unit_info(unit, sim.n)
 	sim._pull()
 	sim.unit_form_changed.emit(unit)
@@ -186,4 +261,39 @@ func read_lasting(sim, value: Variant) -> Variant:
 		if not String(row[2]).is_empty() and _skill_kind(sim, String(row[2])).is_empty():
 			return null
 		out[row[0]] = {"unit": row[1], "skill": row[2]}
+	return out
+
+
+# 途中保存の unit_passives：[[番号, [[技ID, 運び手の型番号], ...]], ...]（番号の順）。
+func checkpoint_carried() -> Array:
+	var units := carried.keys()
+	units.sort()
+	var rows: Array = []
+	for unit: int in units:
+		rows.append([unit, (carried[unit] as Array).duplicate(true)])
+	return rows
+
+
+# 読み込み：番号が範囲内・運び手の型がその常に効く技の型・1人 PASSIVE_LIMIT 件まで・重なりなし。誤りは null。
+func read_carried(sim, value: Variant, unit_count: int) -> Variant:
+	if not value is Array:
+		return null
+	var out := {}
+	for row: Variant in value:
+		if not row is Array or row.size() != 2 or not row[0] is int or not row[1] is Array:
+			return null
+		var unit: int = row[0]
+		if unit < 0 or unit >= unit_count or out.has(unit) or (row[1] as Array).is_empty() \
+				or (row[1] as Array).size() > PASSIVE_LIMIT:
+			return null
+		var seen := {}
+		for item: Variant in row[1]:
+			if not item is Array or item.size() != 2 or not item[0] is String or not item[1] is int:
+				return null
+			var carrier: int = item[1]
+			if seen.has(item[0]) or carrier < 0 or carrier >= sim.types.size() or _skill_kind(sim, item[0]) != "passive" \
+					or String(form_of_type(sim, carrier)[1]) != item[0]:
+				return null
+			seen[item[0]] = true
+		out[unit] = (row[1] as Array).duplicate(true)
 	return out

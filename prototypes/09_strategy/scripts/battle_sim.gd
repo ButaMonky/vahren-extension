@@ -2989,9 +2989,9 @@ func _hook_watched_units() -> Dictionary:
 		result[int(row.unit)] = true
 	if not _hook_own_ons.is_empty():
 		for unit in mini(n, utype.size()):
-			var type_number := utype[unit]
-			if type_number >= 0 and type_number < types.size() and types[type_number].get("hooks") is Array:
-				result[unit] = true
+			for type_number: int in _hook_own_types(unit):
+				if types[type_number].get("hooks") is Array:
+					result[unit] = true
 	return result
 
 
@@ -3227,14 +3227,14 @@ func _hooks_enqueue(event: Dictionary) -> void:
 		return
 	var unit := int(event.unit)
 	var regs: Array[Dictionary] = []
-	if unit >= 0 and unit < utype.size() and utype[unit] >= 0 and utype[unit] < types.size():
-		var entries: Variant = types[utype[unit]].get("hooks")
+	for own: int in _hook_own_types(unit):
+		var entries: Variant = types[own].get("hooks")
 		if entries is Array:
 			for i in mini((entries as Array).size(), BattleHooks.ENTRY_LIMIT):
 				var entry: Variant = entries[i]
 				if entry is Dictionary and entry.has("on") and BattleHooks.resolve(entry.on) == String(event.on) \
 						and _hook_event_name_ok(String(event.on), event.detail, BattleHooks.entry_params(entry)):
-					regs.append({"t": "own", "skill": type_ids[utype[unit]], "index": i})
+					regs.append(_hook_own_reg(unit, own, i))
 	for row: Dictionary in _hooks.list:
 		if int(row.unit) == unit and String(row.on) == String(event.on) \
 				and _hook_event_name_ok(String(event.on), event.detail, row.params):
@@ -3336,6 +3336,76 @@ func _apply_passive_statuses(units: Array) -> void:
 				native.apply_effect(unit, index, int(row.get("stacks", 1)), true)
 
 
+# 型 type_number の常に効く技の状態の番号（effect_ids の位置）の一覧。
+func _passive_status_indexes(type_number: int) -> Array[int]:
+	var out: Array[int] = []
+	var rows: Variant = types[type_number].get("passive_statuses") if type_number >= 0 and type_number < types.size() else null
+	if rows is Array:
+		for row: Variant in rows:
+			var index := effect_ids.find(String(row.get("id", ""))) if row is Dictionary else -1
+			if index >= 0 and not out.has(index):
+				out.append(index)
+	return out
+
+
+# 常に効く技を戦闘の中で付けた（段階 S5b）：運び手の型 carrier の状態をかけ、合図「技を使った」が要るなら出させる。
+func passive_attached(unit: int, carrier: int) -> void:
+	if not effect_ids.is_empty() and native.has_method("set_unit_type_notify_cast"):
+		var rows: Variant = types[carrier].get("passive_statuses")
+		if rows is Array:
+			for row: Variant in rows:
+				var index := effect_ids.find(String(row.get("id", ""))) if row is Dictionary else -1
+				if index >= 0:
+					native.apply_effect(unit, index, int(row.get("stacks", 1)), true)
+	if _hook_own_ons.has("cast"):
+		_hook_enable_cast()
+
+
+# 常に効く技を外した：その型 type_number の状態を外す。残る常に効く技（人の型・運び手）が同じ状態を持てば、かけ直す。
+func passive_detached(unit: int, type_number: int) -> void:
+	var removed := _passive_status_indexes(type_number)
+	if removed.is_empty():
+		return
+	for index: int in removed:
+		native.remove_effect(unit, index)
+	for owner: int in _hook_own_types(unit):
+		var rows: Variant = types[owner].get("passive_statuses")
+		if not rows is Array:
+			continue
+		for row: Variant in rows:
+			var index := effect_ids.find(String(row.get("id", ""))) if row is Dictionary else -1
+			if removed.has(index):
+				native.apply_effect(unit, index, int(row.get("stacks", 1)), true)
+
+
+# 人の合図・常に効く状態を持つ型：人の型 → 付けた常に効く技の運び手の型（段階 S5b）。
+func _hook_own_types(unit: int) -> Array[int]:
+	var out: Array[int] = []
+	if unit >= 0 and unit < utype.size() and utype[unit] >= 0 and utype[unit] < types.size():
+		out.append(utype[unit])
+	for carrier: int in unit_skills.carriers(unit):
+		if carrier >= 0 and carrier < types.size():
+			out.append(carrier)
+	return out
+
+
+# 人の型の合図の行の登録。運び手の型（段階 S5b）は型ID が人の型と重なりうるので、型番号 type も入れる。
+func _hook_own_reg(unit: int, type_number: int, index: int) -> Dictionary:
+	var reg := {"t": "own", "skill": type_ids[type_number], "index": index}
+	if unit < 0 or unit >= utype.size() or type_number != utype[unit]:
+		reg["type"] = type_number
+	return reg
+
+
+# 合図の行 reg（own）の型：type があればその運び手の型（今も持っていれば）、無ければ人の型。合わなければ -1。
+func _hook_own_type_for(unit: int, reg: Dictionary) -> int:
+	if reg.has("type"):
+		var carrier := int(reg.type)
+		return carrier if unit_skills.carriers(unit).has(carrier) and type_ids[carrier] == String(reg.skill) else -1
+	var own := utype[unit]
+	return own if own >= 0 and own < types.size() and type_ids[own] == String(reg.skill) else -1
+
+
 # ---- 戦闘のイベントの入口（#1603 段階 H4、仕様 §4・§6） ----
 
 # 待っている先頭の要求（無ければ {}）。
@@ -3433,11 +3503,16 @@ func _hook_watch_rows_by_unit() -> Dictionary:
 #   fresh：この刻みに付いたばかりの watch（その刻みの変化は出さない。§2.2 の効き始め）。
 func _hook_state_regs(unit: int, by_unit: Dictionary) -> Array[Dictionary]:
 	var regs: Array[Dictionary] = []
-	var type_number := utype[unit] if unit < utype.size() else -1
-	if type_number >= 0 and type_number < type_ids.size() and _hook_own_state.has(type_number):
+	var owners := _hook_own_types(unit)
+	for at in owners.size():
+		var type_number := owners[at]
+		if type_number >= type_ids.size() or not _hook_own_state.has(type_number):
+			continue
+		# 鍵：人の型は今まで通り "o行"。運び手の型（段階 S5b）は "c型番号:行"。
 		for item: Array in _hook_own_state[type_number]:
-			regs.append({"on": String(item[1]), "params": item[2], "key": "o%d" % int(item[0]), "fresh": false,
-				"reg": {"t": "own", "skill": type_ids[type_number], "index": int(item[0])}})
+			var key := "o%d" % int(item[0]) if at == 0 and type_number == utype[unit] else "c%d:%d" % [type_number, int(item[0])]
+			regs.append({"on": String(item[1]), "params": item[2], "key": key, "fresh": false,
+				"reg": _hook_own_reg(unit, type_number, int(item[0]))})
 	for row: Dictionary in by_unit.get(unit, []):
 		regs.append({"on": String(row.on), "params": row.params, "key": "w%d" % int(row.seq),
 			"fresh": int(row.seq) >= _hook_state_seq, "reg": {"t": "watch", "seq": int(row.seq)}})
@@ -3727,9 +3802,9 @@ func _run_hook_queue(raised: Array) -> int:
 		if reg.t == "own":
 			if unit < 0 or unit >= utype.size():
 				continue
-			type_number = utype[unit]
+			type_number = _hook_own_type_for(unit, reg)
 			slot = int(reg.index)
-			if type_number < 0 or type_number >= types.size() or type_ids[type_number] != String(reg.skill):
+			if type_number < 0:
 				continue
 			var entries: Variant = types[type_number].get("hooks")
 			if not entries is Array or slot >= (entries as Array).size() or not entries[slot] is Dictionary:
@@ -3743,7 +3818,8 @@ func _run_hook_queue(raised: Array) -> int:
 				continue
 			var times := int(entry.get("times", 0))
 			if times > 0:
-				var key := [unit, String(reg.skill), slot]
+				# 運び手の型の回数は型番号つきの名前で数える（人の型の行と分ける。段階 S5b）。
+				var key := [unit, String(reg.skill) if not reg.has("type") else "%s#%d" % [reg.skill, int(reg.type)], slot]
 				var count := int(_hooks.used.get(key, 0))
 				if count >= times:
 					continue
@@ -5028,7 +5104,7 @@ func _rewind_capture() -> void:
 		"growth": growth.checkpoint_state() if growth != null else {},
 		"siege_plans": siege.plans.duplicate(true), "structures": structures.rewind_states(),
 		"units": native.unit_count(), "squads": native.squad_count(), "bytes": core.size(),
-		"objective_progress": _objective_progress.duplicate()})
+		"objective_progress": _objective_progress.duplicate(), "unit_passives": unit_skills.carried.duplicate(true)})
 
 
 # 持ち主が倒れた使い手 caster の保存の時へ戻す（刻みの最後に1回だけ）。戻した秒数（切り捨て、最低1）を返す。0 は戻れなかった。
@@ -5047,6 +5123,8 @@ func _rewind_restore(caster: int) -> int:
 	# 封印は巻き戻しで戻らない（#1468 §2.3）。C++ の封印は復元で消えるので、表を全部入れ直す。
 	_push_skill_seals()
 	summons.reapply(self)
+	# 戦闘中だけ付けた常に効く技（段階 S5b）は戻る。状態は C++ の保存で戻る。
+	unit_skills.carried = (snapshot.get("unit_passives", {}) as Dictionary).duplicate(true)
 	# 合図の見張りと使った回数は巻き戻しで戻らない。持ち越した出来事は戻る前の時間のものなので捨てる（#1539 §3.3）。
 	_hooks.clear_carry()
 	_hook_damage.clear()
@@ -5354,6 +5432,9 @@ func capture_checkpoint() -> PackedByteArray:
 	# Lua の permanent の変身（段階 S5 §9.1）：あるときだけ。人材の順に並べる。
 	if not unit_skills.lasting.is_empty():
 		payload.lua_lasting_forms = unit_skills.checkpoint_lasting()
+	# 戦闘中だけ付けた常に効く技（段階 S5b §9.1）：あるときだけ。版は上げない。
+	if not unit_skills.carried.is_empty():
+		payload.unit_passives = unit_skills.checkpoint_carried()
 	# 合図の見張り・使った回数・持ち越しがあるときだけ版9にして残す（#1539 §6。版9は版6〜8の欄も持てる）。
 	if not _hooks.is_idle():
 		payload.version = 9
@@ -5540,6 +5621,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var summon_counts: Variant = {}
 	var summon_adds: Variant = []
 	var summon_origins: Variant = {}
+	var unit_passives: Variant = {}
 	if has_seals and (int(state.version) < 8 or not state.skill_seals is PackedInt32Array):
 		return _checkpoint_error("保存された技の封印を読めません。")
 	# 合図（#1539 §6）：版9だけが持てる。4つの欄がそろっていること。中身は保存の C++ の状態のユニット数と照らして確かめる。
@@ -5575,7 +5657,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var restored_locks := {}
 	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
 	if not structures.list.is_empty() or relink or not _reserves.is_empty() or not held.is_empty() or not locked.is_empty() \
-			or has_timers or has_seals or has_hooks or has_summons:
+			or has_timers or has_seals or has_hooks or has_summons or state.has("unit_passives"):
 		# 保存された部隊と物の対応も、実行中の戦闘へ入れる前に確かめる。
 		var probe = ClassDB.instantiate("BattleNative")
 		if not probe.restore_checkpoint(state.native):
@@ -5612,6 +5694,10 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			summon_origins = BattleSummons.read_origins(state.origins, probe.unit_count())
 			if summon_origins == null:
 				return _checkpoint_error("保存された写しの元の人材を読めません。")
+		if state.has("unit_passives"):
+			unit_passives = unit_skills.read_carried(self, state.unit_passives, probe.unit_count())
+			if unit_passives == null:
+				return _checkpoint_error("保存された常に効く技の付与を読めません。")
 		if has_hooks and not BattleHooks.checkpoint_valid(state.hooks, state.hook_seq, state.hook_used, state.hook_queue,
 				probe.unit_count(), type_ids, types):
 			return _checkpoint_error("保存された合図の見張りを読めません。")
@@ -5662,6 +5748,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	player_locked_squads = restored_locks
 	_lasting_awakenings = awakenings.duplicate(true)
 	unit_skills.lasting = lua_lasting
+	unit_skills.carried = unit_passives
 	_battle_signals = restored_signals
 	_restore_reserve_arrivals(arrivals)
 	map.heights = state.height
