@@ -45,7 +45,7 @@ func _exercise_lock() -> void:
 	var before := _shot.duplicate(true)
 	var count := _history()
 	_check(_work._timeline.lock_preview_with_layer and _item(OTHER).is_empty(), "既定では段の鍵で操作枠が消える")
-	_drag(at, at + _delta(distance), false, true)
+	_move_drag(at, at + _delta(distance))
 	_check(_shot == before and _history() == count, "既定ではドラッグしても動かない")
 	if not await _switch_option(true):
 		return
@@ -60,7 +60,7 @@ func _exercise_lock() -> void:
 	_check(_guide.get("selected") == PackedStringArray([OTHER]) and _work.selected == -1
 		and _work._band_selection.is_empty(), "プレビューだけで選択できる")
 	var origin := _position(OTHER)
-	_drag(at, at + _delta(distance), false, true)
+	_move_drag(at, at + _delta(distance))
 	_check(_position(OTHER).distance_to(origin + distance) < 2.0 and _history() == count + 1
 		and _work.selected == -1 and _work._layer_is_locked(1), "鍵を保って一回のドラッグで移動する")
 	_check(_work.undo_edit() and _shot == before and _history() == count, "一回の取消で鍵付きの元の作品に戻る")
