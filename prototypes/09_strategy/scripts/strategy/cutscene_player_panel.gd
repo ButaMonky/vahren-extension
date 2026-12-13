@@ -74,7 +74,9 @@ func sync_frame(timing := {}) -> void:
 			surface.hide()
 			_document = {}
 		return
-	title.text = " ▣  " + board._scene_title()
+	var caption: String = board._scene_title()
+	title.text = " ▣  " + caption
+	board._panel_layout.set_window_title("player", caption)
 	var changed := not is_same(_document, board.shot)
 	if changed:
 		_document = board.shot

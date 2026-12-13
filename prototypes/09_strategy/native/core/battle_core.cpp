@@ -622,6 +622,7 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 		if (u.alive) {
 			const Vec2 before=u.pos;
 			update_unit(u, casts);
+			if (types[u.type].classic_charge >= 0) classic_charge_walked(u, before);
 			if (u.fly && in_map(u.pos) && walk[cidx(u.pos)]==2 && (u.pos-before).length_sq()<1e-12f) u.pos=landing(u.pos,u.mt);
 		} else if (u.defeat_anchor && (u.volley.active() || !scripted_casts.empty())) {
 			update_defeated_skill(u, casts);
@@ -1388,6 +1389,8 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 			u.target = tgt;
 		}
 	}
+	// 突撃（#1929、原作 0x545A57）：溜めがあれば、ほかの技より先に突撃を試す。撃てたらこの刻みはそれで終わり。
+	if (t.classic_charge >= 0 && tgt >= 0 && u.classic_charge > 0 && try_classic_charge(u, units[tgt])) return;
 	// 新方式：移動の命令で歩いている間は行動しない（原作どおり。技を始めず、敵へ寄りもしない）。
 	if (vt_walking(u)) {
 		move_in_formation(u, sq, 1.0f);
@@ -4888,6 +4891,69 @@ bool Battle::set_unit_type_classic_alternates(int type, const std::vector<int> &
 	}
 	types[type].classic_alternates = profiles;
 	return true;
+}
+
+// 突撃（#1929）：profile は突撃の技（func charge）を持つ技の型。consti は地形の番号ごとの地形の値（0〜100）。
+bool Battle::set_unit_type_classic_charge(int type, int profile, const std::vector<int> &consti) {
+	if (type < 0 || type >= (int)types.size() || profile < -1 || profile >= (int)types.size() || profile == type) return false;
+	if (profile >= 0 && types[profile].classic_skill < 0) return false;
+	for (int v : consti) {
+		if (v < 0 || v > 100) return false;
+	}
+	types[type].classic_charge = profile;
+	types[type].classic_consti = profile >= 0 ? consti : std::vector<int>();
+	return true;
+}
+
+// 突撃の溜め（原作 0x57C600・0x544E10）：原作は 32px の1歩を踏み出すたびに溜めを 1 増やし、
+// 今いる地形の値（移動の型の consti、無ければ 5）が 8 以上ならさらに 1 増やし、3 以下なら 0 に戻す。
+// 原作は歩けなかった回に 1 減らすが、Ex には「1歩」の決まりが無いので減らさない（仮）。吹き飛ばし・slide の間は数えない。
+void Battle::classic_charge_walked(Unit &u, Vec2 before) {
+	const UnitType &t = types[u.type];
+	if (t.classic_charge < 0 || u.classic_knock.active() || u.classic_slide.active()) return;
+	u.classic_charge_walk += (u.pos - before).length() * CLASSIC_PX;
+	while (u.classic_charge_walk >= 32.0f) {
+		u.classic_charge_walk -= 32.0f;
+		u.classic_charge++;
+		int consti = 5;
+		if (in_map(u.pos) && !terrain_cells.empty()) {
+			const int kind = terrain_cells[cidx(u.pos)].ground;
+			if (kind >= 0 && kind < (int)t.classic_consti.size()) consti = t.classic_consti[kind];
+		}
+		if (consti >= 8) {
+			u.classic_charge++;
+		} else if (consti <= 3) {
+			u.classic_charge = 0;
+		}
+	}
+}
+
+// 突撃を撃つ（原作 0x546A30）：溜めが技の height 以上で、目標が前（8方向で左右 2 つ以内）にいれば、
+// 突撃の技を rush 回（0 なら 1 回）使い、溜めを減らす（rush が 0 なら 0、そうでなければ min(溜め, rush×height)−height）。
+// 届く距離は見ない（原作どおり）。撃てたら true。
+bool Battle::try_classic_charge(Unit &u, Unit &target) {
+	const UnitType &t = types[u.type];
+	if (t.classic_charge < 0 || u.classic_charge <= 0) return false;
+	const UnitType &charge = types[t.classic_charge];
+	const ClassicPart &entry = classic_book.parts[classic_book.skills[charge.classic_skill].entry];
+	if (u.classic_charge < entry.height) return false;
+	const Vec2 d = target.pos - u.pos;
+	if (d.length_sq() < 1e-8f) return false;
+	const auto octant = [](Vec2 v) { return ((int)std::lround(std::atan2(v.y, v.x) / 0.78539816f) + 8) % 8; };
+	const int diff = std::abs(octant(u.facing) - octant(d));
+	if (4 - std::abs(diff - 4) > 2) return false;
+	const int height = std::max(0, (int)entry.height);
+	if (entry.rush < 1) {
+		u.classic_charge = 0;
+	} else {
+		u.classic_charge = std::min(u.classic_charge, entry.rush * height) - height;
+	}
+	bool fired = false;
+	for (int i = 0; i < std::max(1, entry.rush); i++) {
+		fired = cast_classic(u, &target, target.pos, charge) || fired;
+	}
+	if (fired) u.facing = d.normalized();
+	return fired;
 }
 
 bool Battle::classic_heals(const UnitType &t) const {

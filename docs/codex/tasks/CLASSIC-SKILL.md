@@ -295,11 +295,27 @@ next_interval があり 経過 % next_interval == 0 → 次の部品を出す
 - Ex の仮：留まる wake_time コマの後に alpha÷trans コマで薄くなって消える順、1コマ＝1/60 秒、phantom（残像）は描かない。
 - 計算側は部品の cutin（番号）だけを持ち、出た刻みに EV_CLASSIC_CUTIN（12）を出す。途中保存に残る（版35）。
 
+### 2.29 突撃（func charge、#1929）
+- 原作（0x571B70・0x57C600・0x544E10・0x546A30）：技の一覧で最初の func charge の技が、その人の突撃の技になる。ふだんの技選び（0x57C180）は func 1〜4 だけを見るので、突撃の技はふだんは使わない。
+  - 溜め：32px の1歩を踏み出すたびに 1 増える。今いる地形の値（移動の型の consti。書いていない地形は 5）が 8 以上ならさらに 1 増え、3 以下なら 0 に戻る。
+  - 撃つ：溜めが技の height 以上で、狙う敵が前（8方向で左右 2 つ以内）にいれば、届く距離を見ずに突撃の技を rush 回（0 なら 1 回）使う。
+  - 溜めの残り：rush が 0 なら 0、そうでなければ min(溜め, rush×height)−height。
+- Ex：部隊の欄 `leader_classic_charge`＝{"skill": 突撃の技, "classic": 解決した部品の組, "consti": {地形の id: 値}}。1つ目の技が原作式のときだけ読む。技の型を作り `set_unit_type_classic_charge` で C++ へ渡す。
+  - 溜めは毎刻み、歩いた距離（px）を足して 32px ごとに数える。吹き飛ばし・slide で動いた分は数えない。
+  - 突撃はほかの技より先に試し、撃てたらその刻みはそれで終わり。待ち（ゲージ）は使わない（仮）。
+- Ex の仮：原作は歩けなかった回に溜めを 1 減らすが、Ex には「1歩」の決まりが無いので減らさない。
+- 溜め（classic_charge・classic_charge_walk）は途中保存に残る（版35）。型の突撃の登録は準備で登録し直す。
+### 2.30 当たった時の光（flash・flash_image・flash_anime、#1942）
+- 原作（0x551177・0x551C90 → 0x576F10 → 0x4DFBB0、読み込み 0x59EF13）：flash が 0 より大きいときだけ光る（flash_image だけでは光らない）。
+  - 大きさは (flash+1)×16 px の四角、濃さは min(255, (flash+2)×32)。on は 1。
+  - flash_image は「名前0、名前1…」のコマ送りの絵。コマの数は flash_anime（省略は anime、32 まで）。
+- Ex の仮：出す所は弾が消えた所（原作は当たった相手）。1コマ 0.04 秒（原作の 4 コマ）。絵の無い光は今までどおり丸く描き、0.25 秒で消える。
+
 ## 3. 欄の一覧と段階
 
 | 段階 | まとまり | 欄 |
 |---|---|---|
-| 2 | 基本 | func（sword・missile）、attr、str、str_ratio、damage、range、range_min、check、speed、w、h、time、homing、bom、mp、image、icon、sound、msg |
+| 2 | 基本 | func（sword・missile・charge）、attr、str、str_ratio、damage、range、range_min、check、speed、w、h、time、homing、bom、mp、image、icon、sound、msg |
 | 2 | 当たり方 | hard、onehit、knock、knock_power、knock_speed、slow_per、slow_time、attack_us、send_target、add、add_per |
 | 2 | つなぎ | 部品を指す：next、next2、next3、next4、pair_next、just_next。真偽：next_first、next_last、next_order、joint_skill。数：next_interval、delay。gun_delay（名前*回数） |
 | 2 | 弾の出し方 | rush、rush_interval、rush_degree、rush_random_degree、d360、start_degree、start_random_degree、start_degree_type、random_space、random_space_min、wait_time、offset、origin |

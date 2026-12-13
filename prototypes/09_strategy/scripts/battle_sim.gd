@@ -746,6 +746,23 @@ func update_cell_kinds(cells: PackedInt32Array) -> void:
 
 # ---------- 動き方（D-01 の 3 章） ----------
 # 追加した動き方（foot・fly 以外）を C++ に登録し、兵種に動き方を設定する
+# 追加できる動き方の数（#1940 で 6 → 40。C++ の途中保存の検査 battle_checkpoint.cpp と同じ数）。
+const MAX_MOVE_TYPES := 40
+
+
+# 作品の動き方に、戦場（stage）の move_types を足す（同じ名前は戦場の物を使う。#1940）。
+static func stage_move_types(p_move_types: Dictionary, stage: Dictionary) -> Dictionary:
+	var extra: Variant = stage.get("move_types")
+	if not extra is Dictionary or (extra as Dictionary).is_empty():
+		return p_move_types
+	var base: Dictionary = p_move_types.get("move_types", p_move_types) if p_move_types.get("move_types") is Dictionary else p_move_types
+	var out := base.duplicate()
+	var add: Dictionary = extra.get("move_types", extra) if extra.get("move_types") is Dictionary else extra
+	for id in add:
+		out[id] = add[id]
+	return out
+
+
 func _setup_moves(p_move_types: Dictionary) -> void:
 	move_defs = EffectData.move_types(p_move_types)
 	move_ids.clear()
@@ -757,8 +774,8 @@ func _setup_moves(p_move_types: Dictionary) -> void:
 		if bool(move_defs[id]["fly"]):
 			push_warning("飛ぶ動き方は fly だけです（%s は歩きとして扱います）" % id)
 			continue
-		if move_ids.size() >= 6:
-			push_warning("追加できる動き方は 6 個までです（%s は使われません）" % id)
+		if move_ids.size() >= MAX_MOVE_TYPES:
+			push_warning("追加できる動き方は %d 個までです（%s は使われません）" % [MAX_MOVE_TYPES, id])
 			continue
 		move_ids.append(String(id))
 	_send_layers()
@@ -811,8 +828,13 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 	var enter = null
 	var cmul := 1.0
 	var smul := 1.0
+	var rows: Array = []
 	for tg in td.get("tags", []):
-		var r = d["tags"].get(String(tg))
+		rows.append(d["tags"].get(String(tg)))
+	# terrains（#1940）：地形の id ごとの指定。印（tags）の後に掛ける。
+	if d.get("terrains") is Dictionary:
+		rows.append(d["terrains"].get(terrain_id if terrain_id != "" else String(td.get("id", ""))))
+	for r in rows:
 		if r == null:
 			continue
 		if r["enter"] == false:
@@ -826,7 +848,8 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 		w = 0
 	elif enter == true and map.blocked[i] == 0:
 		w = 1
-	return [w, maxi(1, roundi(float(pr[1]) * cmul)), smul]
+	var base := 10.0 if bool(d.get("even", false)) else float(pr[1])
+	return [w, maxi(1, roundi(base * cmul)), smul]
 
 
 func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
@@ -920,7 +943,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_target_person_numbers = _target_persons_of(stage)
 	_register_target_select()
 	_setup_target_pick_lua()
-	_setup_moves(p_move_types)
+	_setup_moves(stage_move_types(p_move_types, stage))
 	_add_zones()
 	structures = Structures.new()
 	structures.sim = self
@@ -2052,7 +2075,7 @@ func _setup_copy_sources(stage: Dictionary, owners: Array) -> void:
 		origin_number(String(row.id))
 
 
-const COPY_SQUAD_KEYS := ["leader", "leader_skill", "leader_skill_id", "leader_classic", "leader_classic_more", "leader_impact_followup",
+const COPY_SQUAD_KEYS := ["leader", "leader_skill", "leader_skill_id", "leader_classic", "leader_classic_more", "leader_classic_charge", "leader_impact_followup",
 	"leader_battle_bonuses", "leader_equipment", "leader_motion", "leader_growth", "leader_level", "leader_passives"]
 
 
@@ -4317,6 +4340,28 @@ func _type_classic_list(def: Dictionary) -> Array:
 	return out
 
 
+# 部隊の欄 leader_classic_charge（突撃、#1929）：{"skill": 原作式の技（func charge）, "classic": 解決した部品の組,
+#   "consti": {地形の id: 地形の値（原作 movetype の consti、0〜100）}}。1つ目の技が原作式のときだけ読む。読めなければ {}。
+func _classic_charge(squad: Dictionary, main_classic: bool, type_index: Dictionary, catalog: Dictionary) -> Dictionary:
+	var entry: Variant = squad.get("leader_classic_charge")
+	if not main_classic or not entry is Dictionary or not entry.get("classic") is Dictionary or (entry.classic as Dictionary).is_empty():
+		return {}
+	var skill: Variant = entry.get("skill")
+	if not _supported_personal_skill(skill, type_index, catalog) or skill.kind != CombatSkill.Classic.KIND:
+		return {}
+	var consti: Variant = entry.get("consti", {})
+	return {"skill": skill, "classic": entry.classic, "consti": consti if consti is Dictionary else {}}
+
+
+# 突撃の地形の値を、C++ に渡す地形の番号の順に並べる（書いていない地形は原作の既定 5）。
+func _classic_consti(values: Dictionary) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for id: String in _terrain_ids:
+		var v: Variant = values.get(id, 5)
+		out.append(clampi(int(v), 0, 100) if v is int or v is float else 5)
+	return out
+
+
 # 部隊の欄 leader_classic_more（#1797）：[{"skill": 原作式の技, "classic": 解決した部品の組}, ...]（8 個まで）。
 # 1つ目の技（leader_skill）が原作式のときだけ読む。読めない物は飛ばす。
 func _classic_more(squad: Dictionary, main_classic: bool, type_index: Dictionary, catalog: Dictionary) -> Array:
@@ -4429,7 +4474,8 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var adjusted := not is_same(definition, unit_defs[id])
 		if not path.is_empty() or custom or adjusted:
 			var more: Array = _classic_more(squad, custom and skill.kind == CombatSkill.Classic.KIND, type_index, catalog)
-			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", ""), squad.get("leader_skill_id", ""), statuses, more]
+			var charge: Dictionary = _classic_charge(squad, custom and skill.kind == CombatSkill.Classic.KIND, type_index, catalog)
+			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", ""), squad.get("leader_skill_id", ""), statuses, more, charge]
 			if not overrides.has(key):
 				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
 				var source := path
@@ -4449,6 +4495,11 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 							profiles.append(_add_motion_type(id, definition, source, rig, entry.skill, type_index, {"classic": entry.classic}))
 						if not native.set_unit_type_classic_alternates(overrides[key], profiles):
 							_target_warn("ほかの技（leader_classic_more）を登録できませんでした。1つ目の技だけで戦います。")
+					# 突撃（#1929）：突撃の技の型を作り、地形の値と一緒に C++ へ渡す。
+					if not charge.is_empty() and native.has_method(&"set_unit_type_classic_charge"):
+						var profile := _add_motion_type(id, definition, source, rig, charge.skill, type_index, {"classic": charge.classic})
+						if not native.set_unit_type_classic_charge(overrides[key], profile, _classic_consti(charge.consti)):
+							_target_warn("突撃の技（leader_classic_charge）を登録できませんでした。突撃しません。")
 				else:
 					overrides[key] = index
 			index = overrides[key]

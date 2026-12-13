@@ -277,6 +277,7 @@ struct BattleCheckpoint {
 		if (io.version >= 35) io(v.classic_slow_time, v.classic_slow_per);   // 技中移動力（#1877）
 		if (io.version >= 35) io(v.classic_knock);   // 吹き飛ばし（#1892）
 		if (io.version >= 35) io(v.classic_suck_used);   // 吸血で戻した量（#1894）
+		if (io.version >= 35) io(v.classic_charge, v.classic_charge_walk);   // 突撃の溜め（#1929）
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -450,7 +451,7 @@ struct BattleCheckpoint {
 				|| b.winner < -1 || b.winner > 2 || b.rules.tick_rate < 1
 				|| b.rules.tick_rate > 1000 || b.rules.retarget_interval_ticks < 1
 				|| b.deadline_override < -1 || b.deadline_override > std::max(b.rules.time_limit_ticks, 3600 * b.rules.tick_rate)
-				|| (b.rng.inc & 1) == 0 || b.extra.size() > 6) return false;
+				|| (b.rng.inc & 1) == 0 || b.extra.size() > 40) return false;   // 追加の動き方は 40 まで（#1940、battle_sim.gd の MAX_MOVE_TYPES）
 		const size_t cells = static_cast<size_t>(b.W) * b.H;
 		auto grid = [cells](const auto &values) { return values.size() == cells; };
 		auto optional_grid = [&](const auto &values) { return values.empty() || grid(values); };
@@ -927,6 +928,9 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].classic_alternates = types[i].classic_alternates;
 			candidate.types[i].classic_gun_key = types[i].classic_gun_key;
 			candidate.types[i].classic_gun_delay = types[i].classic_gun_delay;
+			// 突撃（#1929）も型の記録に入らないので、登録した今の値を残す。
+			candidate.types[i].classic_charge = types[i].classic_charge;
+			candidate.types[i].classic_consti = types[i].classic_consti;
 			// 技を使った（合図 HA）も型の記録に入らないので、登録した今の値を残す。
 			candidate.types[i].notify_cast = types[i].notify_cast;
 			// 召喚の溜めの後に知らせだけ出す（召喚 SA の deferred）も型の記録に入らないので、登録した今の値を残す

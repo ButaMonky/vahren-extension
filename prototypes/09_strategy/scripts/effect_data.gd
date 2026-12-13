@@ -208,11 +208,18 @@ static func move_types(raw) -> Dictionary:
 			continue
 		var s: Dictionary = src[id]
 		var d := {"name": String(s.get("name", id)), "fly": bool(s.get("fly", false)), "max_step": int(s.get("max_step", -1)), "max_drop": int(s.get("max_drop",-1)), "tags": {}}
-		if s.get("tags") is Dictionary:
-			for tg in s["tags"]:
-				var r = s["tags"][tg]
+		# even（#1940）：地形の重さ（move_cost）で遅くしない。どの地形も重さ 10・速さ 1 から始め、tags・terrains だけを掛ける。
+		if bool(s.get("even", false)):
+			d["even"] = true
+		for key in ["tags", "terrains"]:
+			if not s.get(key) is Dictionary:
+				continue
+			if key == "terrains":
+				d["terrains"] = {}
+			for tg in s[key]:
+				var r = s[key][tg]
 				if not r is Dictionary:
 					continue
-				d["tags"][String(tg)] = {"enter": r.get("enter", null), "cost_mul": float(r.get("cost_mul", 1.0)), "speed_mul": float(r.get("speed_mul", 1.0))}
+				d[key][String(tg)] = {"enter": r.get("enter", null), "cost_mul": float(r.get("cost_mul", 1.0)), "speed_mul": float(r.get("speed_mul", 1.0))}
 		out[String(id)] = d
 	return out

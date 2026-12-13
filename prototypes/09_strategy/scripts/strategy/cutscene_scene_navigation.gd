@@ -2,6 +2,39 @@
 extends RefCounted
 
 var parents: Array[Dictionary] = []
+# 同じIDが別の親にも存在するため、直下の子だけをIDで引く。
+var child_ranges := {}
+
+
+func _capture(line: Control) -> Dictionary:
+	var frames: RefCounted = line.frame_range
+	return {"ends": Vector2i(frames.anchor, frames.current), "children": child_ranges}
+
+
+func _restore(line: Control, state: Dictionary) -> void:
+	child_ranges = state.get("children", {})
+	line.reset_view()
+	var ends: Vector2i = state.get("ends", Vector2i(-1, -1))
+	if ends.x >= 0:
+		var frames: RefCounted = line.frame_range
+		var last: int = frames._frame(line, line.workbench.shot.duration)
+		frames.anchor = mini(ends.x, last)
+		frames.current = mini(ends.y, last)
+		line.queue_redraw()
+
+
+# 再生位置は再入場で空になる。範囲の破棄は作品内に残る帯だけを基準にする。
+func prune_ranges(model: Dictionary, ranges: Dictionary = child_ranges) -> void:
+	if ranges.is_empty():
+		return
+	var present := {}
+	for track: Dictionary in model.get("tracks", []):
+		if track.get("shot") is Dictionary and ranges.has(track.id):
+			present[track.id] = true
+			prune_ranges(track.shot, ranges[track.id].children)
+	for id in ranges.keys():
+		if not present.has(id):
+			ranges.erase(id)
 
 
 func document(current: Dictionary) -> Dictionary:
@@ -28,7 +61,7 @@ func enter(board: Control, track: Dictionary) -> void:
 		"hidden":board._preview_hidden_ids, "muted":board._preview_muted_ids, "solo":board._preview_solo_id,
 		"locks":board._anchor_locks, "flags":board._heading_flags, "groups":board._movement_groups,
 		"scale":line._scale_level, "zoom":line._zoom, "start":line._view_start,
-		"scroll":line.get_parent().scroll_vertical,
+		"scroll":line.get_parent().scroll_vertical, "ranges":_capture(line),
 	})
 	var at: float = board._child_positions.get(track.id, 0.0)
 	board._default_scene_title = board.track_title(track)
@@ -50,7 +83,7 @@ func enter(board: Control, track: Dictionary) -> void:
 	board._key_selection.clear()
 	board._band_selection.clear()
 	board._key_status.hide()
-	line.reset_view()
+	_restore(line, child_ranges.get(track.id, {}))
 	line.get_parent().scroll_vertical = 0
 	board._canvas.present(board._resolved_preview())
 	board._update_kind_choice()
@@ -82,7 +115,8 @@ func back_to(board: Control, depth: int) -> void:
 		board._preview_hidden_ids = parent.hidden
 		board._preview_muted_ids = parent.muted
 		board._preview_solo_id = parent.solo
-		line.reset_view()
+		parent.ranges.children[parent.id] = _capture(line)
+		_restore(line, parent.ranges)
 		line._scale_level = parent.scale
 		line._zoom = parent.zoom
 		line._view_start = parent.start

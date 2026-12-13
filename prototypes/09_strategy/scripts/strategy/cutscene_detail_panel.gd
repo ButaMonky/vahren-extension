@@ -245,9 +245,11 @@ func bind_source(control: Variant, caption := "") -> void:
 		title.text = "      " + (label + " [" + caption + "]" if caption else "色設定")
 		targets.accessibility_name = title.text.strip_edges()
 		title.queue_redraw()
+		_sync_color_window()
 	title.modulate = Color.WHITE if source else Color.GRAY
 	match panel_id:
 		"text":
+			board._panel_layout.set_window_title(panel_id, "テキスト編集 [テキスト]" if source else "テキスト編集")
 			text_box.editable = source != null
 			_read_text()
 			if source:
@@ -374,9 +376,18 @@ func _read_color(value: Color) -> void:
 		picker.color = value
 
 
+# テキストの色は実機の別窓で使われる短い表記にする。
+func _sync_color_window() -> void:
+	var caption := title.text.strip_edges() if source else "色設定"
+	if board._current().get("kind", "") == "text":
+		caption = caption.replace("[文字の色]", "[文字色]")
+	board._panel_layout.set_window_title(panel_id, caption)
+
+
 func set_color_group(targets_by_id: Dictionary) -> void:
 	_color_group = targets_by_id.duplicate()
 	title.text += " ×%d" % _color_group.size()
+	_sync_color_window()
 	targets.accessibility_name = title.text.strip_edges()
 
 
@@ -449,13 +460,15 @@ func _update_curve_title() -> void:
 	menu.hide()
 	menu.clear()
 	var choices := _curve_choices()
-	title.text = " ◷  時間制御編集"
+	var caption := "時間制御"
 	targets.disabled = choices.is_empty()
 	for item in choices:
 		if _active_curve(item):
 			var kind: String = board._current().kind
-			title.text = " ◷  %s %s" % [board.Cuts.KINDS[kind], item.label]
+			caption = "%s %s" % [board.Cuts.KINDS[kind], item.label]
 			break
+	board._panel_layout.set_window_title(panel_id, caption)
+	title.text = " ◷  " + ("時間制御編集" if caption == "時間制御" else caption)
 	title.modulate = Color.GRAY if targets.disabled else Color.WHITE
 	targets.accessibility_name = title.text.strip_edges()
 	targets.tooltip_text = title.text.strip_edges() + "　設定対象を選択" if not choices.is_empty() else "時間制御の設定対象なし"
