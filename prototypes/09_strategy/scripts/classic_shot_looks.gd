@@ -40,6 +40,8 @@ static func style(part: Dictionary) -> Dictionary:
 		"color": color_of(part.get("color")),
 		"spin": 0.0,                 # 1コマ（原作）に回す角度（度）
 		"face": _on(part.get("d360")),   # 飛ぶ向きに絵を回す
+		# d360_adj（度）：d360 で回すとき足す角度（原作 +0x3B8、0x54D5C1）。原作は反時計回りが＋なので Ex では引く。
+		"face_adj": float(part.get("d360_adj")) if _on(part.get("d360")) and _number(part.get("d360_adj")) else 0.0,
 		"wave_face": _on(part.get("wave_rotate")),
 		"alpha_butt": -1.0,
 		"alpha_tip": -1.0,
@@ -136,6 +138,8 @@ static func angle(look: Dictionary, screen_heading: Vector2, age_seconds: float)
 	var a := 0.0
 	if (look.face or look.wave_face) and screen_heading.length_squared() > 1e-8:
 		a = screen_heading.angle()
+		if look.face:
+			a -= deg_to_rad(float(look.get("face_adj", 0.0)))
 	if look.spin != 0.0:
 		a += deg_to_rad(float(look.spin) * original_frames(age_seconds))
 	return a
