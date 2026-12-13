@@ -5,6 +5,7 @@ const RangeCut := preload("cutscene_range_cut.gd")
 const Selection := preload("cutscene_object_selection.gd")
 const MENU := "res://scripts/strategy/cutscene_blank_menu.json"
 const MEDIA := "メディアオブジェクトを追加"
+const FILTER := "フィルタオブジェクトを追加"
 const OPTIONS := "オプション"
 const SWITCHES := {
 	"中間点追加・分割を現在のフレームで行う": "point_at_playhead",
@@ -33,6 +34,26 @@ static func build(board: Control, layer: int, at: float, can_place: bool) -> Pop
 	_fill(menu, entries, "", board, layer, at, can_place)
 	board._panel_layout.append_menu(menu, "timeline")
 	return menu
+
+
+# 編集メニューからは余白メニューの該当する階層だけを開く。
+static func open_current(board: Control, branch: String, layer: int) -> void:
+	if board.shot.is_empty():
+		return
+	var line: Control = board._timeline
+	var at: float = line.frame_range._frame(line, board.time) / float(line.FPS)
+	var span: PackedFloat64Array = board.Layers.free_span(board.shot, layer, at, 3.0)
+	var can_place: bool = not span.is_empty() and span[1] - span[0] >= board.TRACK_MIN_LENGTH
+	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
+	for entry: Variant in entries:
+		if entry is Array and entry[0] == branch:
+			var menu := PopupMenu.new()
+			menu.name = &"StoryCurrentAddMenu"
+			_fill(menu, entry[1], branch, board, layer, at, can_place)
+			preload("cutscene_popup_style.gd").apply(menu)
+			menu.popup_hide.connect(menu.queue_free)
+			board._panel_layout.popup_at_panel(menu, "timeline")
+			return
 
 
 # 空白・時間目盛・横倍率の末尾は同じ実機記録を持つ。
