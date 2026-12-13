@@ -388,6 +388,7 @@ class Timeline extends Control:
 	var _expanded := {}
 	var _hover_point := Vector2.INF
 	var _hover_index := -1
+	var frame_range := preload("cutscene_frame_range.gd").new()
 	var _view_drag := preload("cutscene_layer_view_drag.gd").new()
 	var row_height := ROW
 	var band_height: float:
@@ -410,6 +411,8 @@ class Timeline extends Control:
 			scroll.get_v_scroll_bar().value_changed.connect(queue_redraw.unbind(1))
 			scroll.resized.connect(queue_redraw)
 		resized.connect(clamp_view)
+		focus_exited.connect(frame_range.cancel_drag.bind(self))
+		visibility_changed.connect(frame_range.cancel_drag.bind(self))
 		focus_exited.connect(_view_drag.cancel)
 		visibility_changed.connect(_view_drag.cancel)
 		mouse_exited.connect(_hover_changed.bind(Vector2.INF))
@@ -523,6 +526,8 @@ class Timeline extends Control:
 
 
 	func reset_view() -> void:
+		frame_range.clear()
+		dragging = false
 		_view_drag.cancel()
 		_box_from = Vector2.INF
 		_expanded.clear()
@@ -992,6 +997,9 @@ class Timeline extends Control:
 		if _view_drag.handle(self, event):
 			accept_event()
 			return
+		if workbench._display == 0 and _band_id.is_empty() and marker_drag < 0 and _box_from == Vector2.INF and frame_range.handle(self, event):
+			accept_event()
+			return
 		if workbench._display == 0 and _band_box_input(event):
 			accept_event()
 			return
@@ -1337,6 +1345,8 @@ class Timeline extends Control:
 		_draw_header_box(Rect2(0, 2, LABELS - 2, HEADER - 7), Color("606060"))
 		draw_string(font, Vector2(0, 20), "Root", HORIZONTAL_ALIGNMENT_CENTER, LABELS - 2, 13)
 		draw_rect(Rect2(0, HEADER - 1, size.x, 1), Color("909090"))
+		if workbench._display == 0:
+			frame_range.draw(self)
 		var pixels := _timeline_width() / _visible_duration()
 		var step := RulerScale.interval(pixels, FPS)
 		if step <= 0:
@@ -1968,6 +1978,7 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	if Layers.layered(value):
 		Layers.normalize(value)
 	shot = value
+	_timeline.frame_range.cancel_drag(_timeline)
 	_timeline.dragging = false
 	_project = project_data
 	_origin = origin
@@ -9244,6 +9255,14 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 			return true
 		return false
 	if event.shift_pressed:
+		if _display == 0 and event.keycode in [KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END]:
+			pause()
+			_timeline.frame_range.begin(_timeline)
+			var at := time + (-1.0 if event.keycode == KEY_LEFT else 1.0) / MARKER_FPS
+			if event.keycode in [KEY_HOME, KEY_END]:
+				at = 0.0 if event.keycode == KEY_HOME else float(shot.duration)
+			_timeline.frame_range.move(_timeline, at)
+			return true
 		if event.keycode != KEY_P:
 			return false
 		var track := _current()
