@@ -3,6 +3,7 @@ extends PopupMenu
 
 const Motion := preload("cutscene_motion.gd")
 const Cuts := preload("cutscene_sample.gd")
+const MenuOrder := preload("cutscene_menu_order.gd")
 const AXES := ["x", "y", "z"]
 const ITEMS := [
 	["移動無し", "fixed"], ["直線移動", "linear"], ["直線移動(時間制御)", "curve"],
@@ -74,12 +75,13 @@ func setup(editor: Control, property: String) -> void:
 			add_item(ITEMS[i][0], i)
 		var single := action == "group" and not can_group
 		set_item_disabled(item_count - 1, locked or action.is_empty() or single)
+	MenuOrder.arrange(self, "movement")
 	id_pressed.connect(_choose)
 
 
 func _choose(id: int) -> void:
-	var index := get_item_index(id)
-	if index < 0 or is_item_disabled(index) or board.shot.is_empty():
+	var found := MenuOrder.find(self, id)
+	if found.is_empty() or found[0].is_item_disabled(found[1]) or board.shot.is_empty():
 		return
 	if not is_same(board._current(), source) or source.get("locked", false):
 		return

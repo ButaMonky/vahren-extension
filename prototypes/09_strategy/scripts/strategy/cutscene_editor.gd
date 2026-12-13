@@ -194,6 +194,9 @@ var _preview_reset: Button
 var _empty_hidden := {}
 var _preview_hidden_ids := {}
 var _anchor_locks := {}
+# 段の編集対象に入れず、プレビューの枠だけを選べる帯。
+var _preview_only_ids := {}
+var _preview_only_primary := ""
 var _heading_flags := {}
 var _movement_groups := {}
 var _preview_muted_ids := {}
@@ -349,7 +352,7 @@ class Timeline extends Control:
 	const MarkerSnap := preload("cutscene_marker_snap.gd")
 	const MARKER_SNAP_PX := 8.0
 	const LABELS := 96.0
-	const ROW_BUTTONS := ["layer.expand", "layer.show", "layer.audio", "layer.lock", "layer.solo"]
+	const ROW_BUTTONS := {1:"layer.show", 2:"layer.audio", 4:"layer.solo"}
 	const ROW_ACTION_BASE := 10
 	const MARKER_TOP := 15.0
 	const ScaleBar := preload("res://scripts/strategy/cutscene_timeline_scale.gd")
@@ -380,6 +383,7 @@ class Timeline extends Control:
 	var select_group_on_click := true
 	var focus_on_click := true
 	var follow_selection := true
+	var lock_preview_with_layer := true
 	var select_layer_on_click := true
 	var _double_band_press := false
 	var show_waveform := true
@@ -440,7 +444,7 @@ class Timeline extends Control:
 	var rows := LayerRows.new()
 	var _base_rows := 0
 	var _band_slots: Array[int] = []
-	var _expanded := {}
+	var _bands_end := 0.0
 	var _hover_point := Vector2.INF
 	var _hover_index := -1
 	var frame_range := preload("cutscene_frame_range.gd").new()
@@ -455,11 +459,8 @@ class Timeline extends Control:
 	var _order_drag := false
 	var _heading_key_used := false
 	var _order_target := -1
-	var _drag_key_x := -1.0
 	var _hit_track := -1
 	var _band_layer := -1
-	var _range_track := ""
-	var _range_prop := ""
 
 	func _ready() -> void:
 		var scroll := get_parent() as ScrollContainer
@@ -604,11 +605,9 @@ class Timeline extends Control:
 		_view_drag.cancel()
 		_points.cancel()
 		_box_from = Vector2.INF
-		_expanded.clear()
 		_order_drag = false
 		_heading_key_used = false
 		_order_target = -1
-		_drag_key_x = -1.0
 		_view_start = 0.0
 		_zoom = 1.0
 		_scale_level = -1
@@ -685,13 +684,17 @@ class Timeline extends Control:
 			if _order_drag:
 				named = workbench._reordered_layer(named, _order_source, _order_target)
 			last_layer = maxi(last_layer, named)
+		# 手動尺や目印は背景を延ばさない。透明な帯も含め、行更新時に一度だけ集計する。
+		var last_end := 0.0
 		for index in track_layers.size():
+			last_end = maxf(last_end, tracks[index].end)
 			var layer := track_layers[index]
 			if _order_drag:
 				layer = workbench._reordered_layer(layer, _order_source, _order_target)
 			var members: Array[int] = members_by_layer.get_or_add(layer, [] as Array[int])
 			members.append(index)
 			last_layer = maxi(last_layer, layer)
+		_bands_end = ceili(last_end * FPS - 0.000001) / float(FPS)
 		var used := members_by_layer.keys()
 		used.sort()
 		for layer: int in used:
@@ -699,10 +702,7 @@ class Timeline extends Control:
 			var slot := rows.add_layer(layer, members, workbench.selected)
 			for index in members:
 				_band_slots[index] = slot
-				if _expanded.has(tracks[index].id):
-					for prop: String in Cuts.channels_for(tracks[index]):
-						rows.add_property(layer, index, prop)
-		_base_rows = Layers.rows_for_last_layer(last_layer) + rows.property_count()
+		_base_rows = Layers.rows_for_last_layer(last_layer)
 		rows.resize(_base_rows)
 
 
@@ -721,7 +721,7 @@ class Timeline extends Control:
 	func _band_hit(point: Vector2) -> BandHit:
 		var row := _row_at(point)
 		var row_data := _row_data(point)
-		if workbench._display != 0 or row_data.is_empty() or not String(row_data.prop).is_empty() \
+		if workbench._display != 0 or row_data.is_empty() \
 			or point.x < LABELS or point.y - HEADER - row * row_height < BAND_TOP \
 			or point.y - HEADER - row * row_height >= BAND_TOP + band_height:
 			return BandHit.OUTSIDE
@@ -798,7 +798,7 @@ class Timeline extends Control:
 			return "ドラッグで再生位置か目印の時刻を移動します。"
 		if point.x < LABELS and workbench._display == 0:
 			var row := _row_data(point)
-			if not row.is_empty() and String(row.prop).is_empty():
+			if not row.is_empty():
 				if int(row.track) < 0:
 					return "%s（空き）\n右の空いた所を右クリックすると、物を追加できます。" % _layer_label(row.layer)
 				var track: Dictionary = workbench.shot.tracks[row.track]
@@ -1026,7 +1026,7 @@ class Timeline extends Control:
 				or not event.is_command_or_control_pressed() or event.alt_pressed:
 			return false
 		var row := _row_data(event.position)
-		if row.is_empty() or not String(row.prop).is_empty():
+		if row.is_empty():
 			return false
 		if event.shift_pressed and _band_hit(event.position) == BandHit.OUTSIDE:
 			return false
@@ -1189,7 +1189,7 @@ class Timeline extends Control:
 				preload("cutscene_ruler_menu.gd").open(self, point.x, _marker_at(point.x) if bottom else -1, tempo.hit(self, point.x) if bottom else -1)
 			return true
 		var row := _row_data(point)
-		if row.is_empty() or not String(row.prop).is_empty():
+		if row.is_empty():
 			return false
 		var member: int = _points.hit_track(self, point)
 		if member >= 0:
@@ -1329,11 +1329,6 @@ class Timeline extends Control:
 			_cancel_marker_drag_by_escape()
 			accept_event()
 			return
-		# キーはボタンを離すまで台本に反映しない。Escでその確定を取り消す。
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and _drag_key_x >= 0.0:
-			_drag_key_x = -1.0
-			accept_event()
-			return
 		if event is InputEventKey and event.pressed and not event.echo and event.is_command_or_control_pressed() \
 				and not event.shift_pressed and not event.alt_pressed and event.keycode in [KEY_UP, KEY_DOWN]:
 			workbench._move_selected_track(-1 if event.keycode == KEY_UP else 1)
@@ -1341,7 +1336,7 @@ class Timeline extends Control:
 			return
 		if event is InputEventKey and event.pressed and has_focus() and (not event.echo or event.keycode == KEY_TAB) \
 				and _band_id.is_empty() and not dragging and marker_drag < 0 and _key_range_start < 0.0 \
-				and _drag_key_x < 0.0 and not _order_drag:
+				and not _order_drag:
 			if workbench._timeline_shortcut(event):
 				accept_event()
 				return
@@ -1402,10 +1397,8 @@ class Timeline extends Control:
 				accept_event()
 				return
 			if not event.pressed and _key_range_start >= 0.0:
-				workbench._select_key_range(_key_range_start, time_at(event.position.x), event.is_command_or_control_pressed(), _range_track, _range_prop)
+				workbench._select_key_range(_key_range_start, time_at(event.position.x), event.is_command_or_control_pressed())
 				_key_range_start = -1.0
-				_range_track = ""
-				_range_prop = ""
 				queue_redraw()
 				accept_event()
 				return
@@ -1424,7 +1417,7 @@ class Timeline extends Control:
 				var hit := _band_hit(event.position)
 				if workbench._display == 0 and hit == BandHit.OUTSIDE and event.position.x >= LABELS and not event.shift_pressed:
 					var cursor_row := _row_data(event.position)
-					if not cursor_row.is_empty() and String(cursor_row.prop).is_empty():
+					if not cursor_row.is_empty():
 						_focus_layer(int(cursor_row.layer))
 				var edge := hit in [BandHit.LEFT_EDGE, BandHit.RIGHT_EDGE]
 				if hit != BandHit.OUTSIDE and not event.is_command_or_control_pressed() and (edge or not event.shift_pressed):
@@ -1449,7 +1442,7 @@ class Timeline extends Control:
 							return
 				else:
 					var row := _row_data(event.position)
-					if not row.is_empty() and String(row.prop).is_empty() and event.position.x < LABELS and int(row.track) >= 0:
+					if not row.is_empty() and event.position.x < LABELS and int(row.track) >= 0:
 						workbench.select_track(row.track)
 				dragging = event.position.x >= LABELS
 			if dragging:
@@ -1478,47 +1471,13 @@ class Timeline extends Control:
 
 	# 左端の操作と段の移動を、帯の時間方向のドラッグより先に扱う。
 	func _layer_input(event: InputEvent) -> bool:
-		if event is InputEventMouseMotion:
-			return _drag_key_x >= 0.0
 		if not event is InputEventMouseButton:
-			return false
-		if event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
-			if _drag_key_x >= 0.0:
-				var from := _drag_key_x
-				_drag_key_x = -1.0
-				if absf(event.position.x - from) >= 3.0:
-					workbench._drag_layer_keys(time_at(event.position.x) - time_at(from))
-				return true
 			return false
 		if not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
 			return false
 		var row := _row_data(event.position)
 		if row.is_empty():
 			return false
-		var index: int = row.track
-		var prop: String = row.prop
-		if not prop.is_empty():
-			var track: Dictionary = workbench.shot.tracks[index]
-			if track.get("locked", false):
-				return true
-			grab_focus()
-			workbench._layer_cursor = -1
-			queue_redraw()
-			if event.shift_pressed and event.position.x >= LABELS:
-				_range_track = track.id
-				_range_prop = prop
-				_key_range_start = time_at(event.position.x)
-				_key_range_end = _key_range_start
-				return true
-			if index != workbench.selected:
-				workbench.select_track(index)
-			var at := time_at(event.position.x)
-			if workbench._pick_timeline_key(prop, at, event.position.x >= LABELS, event.is_command_or_control_pressed()):
-				if not event.is_command_or_control_pressed():
-					_drag_key_x = event.position.x
-			elif event.position.x >= LABELS:
-				workbench.seek(at)
-			return true
 		if event.position.x >= LABELS:
 			return false
 		grab_focus()
@@ -1667,8 +1626,7 @@ class Timeline extends Control:
 		var slots := {}
 		var visible := _visible_rows(rows.size())
 		for slot in range(visible.x, visible.y):
-			if String(rows.at(slot).prop).is_empty():
-				slots[rows.at(slot).layer] = slot
+			slots[rows.at(slot).layer] = slot
 		var beyond := {}
 		for track: Dictionary in workbench.shot.tracks:
 			var layer: int = _group_plan.layers.get(track.id, -1)
@@ -1911,7 +1869,7 @@ class Timeline extends Control:
 		if point == Vector2.INF or point.x < LABELS or point.x >= size.x or workbench._display != 0:
 			return -1
 		var row := _row_data(point)
-		if row.is_empty() or not String(row.prop).is_empty():
+		if row.is_empty():
 			return -1
 		var top := HEADER + _row_at(point) * row_height
 		# 縮小時の最小幅が重なる場合、後から描いた手前の帯を優先する。
@@ -1961,12 +1919,11 @@ class Timeline extends Control:
 	func _draw_bands(font: Font) -> void:
 		_hover_index = _hover_at(_hover_point + Vector2(0, _scroll_y()))
 		var tracks_by_id := {}
+		var boundary := maxf(LABELS, roundf(pixel(_bands_end)))
 		var tracks: Array = workbench.shot.tracks
 		var visible := _visible_rows(rows.size())
 		for slot in range(visible.x, visible.y):
 			var item := rows.at(slot)
-			if not String(item.prop).is_empty():
-				continue
 			var top: float = HEADER + slot * row_height
 			var members: Array = item.members
 			var active: bool = item.layer == workbench._layer_cursor if workbench._layer_cursor > 0 else workbench.selected in members
@@ -1974,7 +1931,6 @@ class Timeline extends Control:
 			var source: int = workbench._reordered_layer(item.layer, _order_target, _order_source) if _order_drag else item.layer
 			var hidden: bool = not members.is_empty() or workbench._empty_hidden.has(source)
 			draw_rect(Rect2(0, top, size.x, row_height - 1), shade)
-			var boundary := maxf(LABELS, roundf(pixel(workbench.shot.duration)))
 			if not active and boundary < size.x:
 				draw_rect(Rect2(boundary, top, size.x - boundary, row_height - 1), Color("#343434"))
 			if Layers.reserved(workbench.shot, source):
@@ -2030,12 +1986,6 @@ class Timeline extends Control:
 			while font_size > 10 and font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > LABELS - 10:
 				font_size -= 1
 			draw_string(font, Vector2(5, top + row_height * 0.5 + 6), label, 0, LABELS - 10, font_size, label_color)
-		for row in range(visible.x, visible.y):
-			var item := rows.at(row)
-			if not String(item.prop).is_empty():
-				var shown_track: Dictionary = tracks[item.track] if _band_id.is_empty() else _edge_preview.get(item.track, tracks[item.track])
-				_draw_channel_row(font, _points.shown(shown_track), item.prop, HEADER + row * row_height,
-					item.track == workbench.selected and item.prop == workbench.channel)
 		for ref: Array in workbench._key_selection:
 			var slot: Array = tracks_by_id.get(ref[0], [])
 			if not slot.is_empty():
@@ -2438,6 +2388,7 @@ func _ready() -> void:
 func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "", node_id := "") -> void:
 	_layer_cursor = -1
 	_lock_origin = ""
+	_clear_preview_only()
 	var origin := {"event": event_id, "node": node_id} if not event_id.is_empty() and not node_id.is_empty() else {}
 	var same_shot := is_same(shot, value) and _origin == origin
 	if not same_shot:
@@ -2525,6 +2476,7 @@ func end_edit_session() -> void:
 	_reset_track_preview()
 	_release_detail_panels()
 	shot = {}
+	_preview_row.sync_sections(time)
 	_inspector.clear_selection()
 	_status.sync_time()
 	_histogram.timing = {}
@@ -2576,6 +2528,7 @@ func is_edit_dirty() -> bool:
 # 編集に伴って動く選択と時刻を、操作の前後で独立して記録する。
 func _edit_view() -> Dictionary:
 	return {"selected":selected, "layer_cursor":_layer_cursor, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
+		"preview_only":_preview_only_ids.duplicate(), "preview_primary":_preview_only_primary,
 		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
 		"empty_hidden":_empty_hidden.duplicate(), "hidden_ids":_preview_hidden_ids.keys(), "muted_ids":_preview_muted_ids.keys(),
 		"duplicate_selection":_duplicate_selection, "ctrl_bands":_ctrl_bands, "individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
@@ -2741,6 +2694,8 @@ func _restore_scene_view(view: Dictionary) -> void:
 	selected = view.selected
 	_layer_cursor = view.get("layer_cursor", -1)
 	_lock_origin = view.get("lock_origin", "")
+	_preview_only_ids = {} if _timeline.lock_preview_with_layer else view.get("preview_only", {}).duplicate()
+	_preview_only_primary = "" if _preview_only_ids.is_empty() else view.get("preview_primary", "")
 	channel = view.channel
 	selected_key = view.key
 	_key_selection = view.get("key_selection", {}).duplicate()
@@ -2960,8 +2915,6 @@ func _refresh_markers() -> void:
 func _sync_marker_navigation() -> void:
 	_action_state(_marker_previous, "再生位置より前に目印がありません。" if _adjacent_marker(-1) < 0 else "", "前の目印へ移ります。")
 	_action_state(_marker_next, "再生位置より後ろに目印がありません。" if _adjacent_marker(1) < 0 else "", "次の目印へ移ります。")
-	_preview_row.back.disabled = _marker_previous.disabled
-	_preview_row.forward.disabled = _marker_next.disabled
 
 
 func _outside_memo(marker: Dictionary) -> bool:
@@ -3167,7 +3120,7 @@ func _sync_timeline_transport() -> void:
 		reason = "鍵をかけた帯にキーを追加できません。"
 	elif not _time_in_track(track, time):
 		reason = "再生位置を選んだ帯の中に移してください。"
-	_action_state(_toolbar_add_key, reason, "選んだ項目のキーを再生位置に追加します（P）。")
+	_action_state(_toolbar_add_key, reason, "選んだ項目のキーを再生位置に追加します。")
 
 
 func _show_aux_bars(show_bars: bool) -> void:
@@ -3945,6 +3898,7 @@ func select_track(i: int, individual := false, explicit_bands := false) -> void:
 	_ctrl_bands = explicit_bands
 	_individual_bands = individual and i >= 0
 	_lock_origin = ""
+	_clear_preview_only()
 	if not _repair_track_path.is_empty() and (i < 0 or i >= shot.tracks.size() or shot.tracks[i].id != _repair_track_path[0]):
 		_repair_track_path.clear()
 	_show_track_status("")
@@ -4243,12 +4197,9 @@ func _layer_action(index: int, button: int, layer := -1) -> void:
 		return
 	var track: Dictionary = shot.tracks[index]
 	var audio: bool = track.kind == "audio"
-	if button == 0:
-		if not _timeline._expanded.erase(track.id):
-			_timeline._expanded[track.id] = true
-		_sync_timeline()
-	elif button == 3:
+	if button == 3:
 		var before := _edit_view()
+		_clear_preview_only()
 		var lock: bool = not track.get("locked", false)
 		for i: int in members:
 			var member: Dictionary = shot.tracks[i]
@@ -4402,14 +4353,6 @@ func _apply_layer_name(title: String, owner_shot: Dictionary, layer: int) -> voi
 	_changed("レイヤー名を変更", before)
 
 
-# 開いた項目行から選んだ中間点を、既存のキー編集と同じ境界検査に通す。
-func _drag_layer_keys(delta: float) -> void:
-	var entries := KeyTools.capture(shot, _key_selection.keys())
-	if entries.is_empty():
-		return
-	_apply_key_edit(KeyTools.transform(shot, entries, KeyTools.first_time(entries) + delta, 1.0, true), "キーを移動")
-
-
 func _remove_track_at(index: int) -> void:
 	if index < 0 or index >= shot.tracks.size():
 		return
@@ -4534,6 +4477,7 @@ func _select_display(value: int) -> void:
 
 
 func _sync_timeline() -> void:
+	_preview_row.sync_sections(time)
 	_timeline.clamp_view()
 	var no_track := "先に移動する物を選んでください。"
 	var layer := Layers.of(shot, _current()) if selected >= 0 else 0
@@ -4785,12 +4729,15 @@ func _build_key_controls(quick: Control, parent: Control) -> void:
 	_key_count = Label.new()
 	bar.add_child(_key_count)
 	var clear := _button(bar, "選択を解除", func():
+		_clear_preview_only()
 		_key_selection.clear()
 		_band_selection.clear()
 		_duplicate_selection = false
 		_ctrl_bands = false
 		_key_status.hide()
-		_sync_timeline())
+		_sync_timeline()
+		_sync_object_guide(_current()))
+	clear.name = &"StoryClearMultiSelection"
 	clear.tooltip_text = "キーと帯の複数選択を解除します。"
 	bar = HBoxContainer.new()
 	content.add_child(bar)
@@ -4898,6 +4845,7 @@ func _show_primary_key(ref: Array) -> void:
 	var index := KeyTools.track_index(shot, ref[0])
 	if index < 0:
 		return
+	_clear_preview_only()
 	_layer_cursor = -1
 	selected = index
 	channel = ref[1]
@@ -4906,19 +4854,17 @@ func _show_primary_key(ref: Array) -> void:
 	seek(Cuts.key_origin(_current()) + float(ref[2]))
 
 
-func _select_key_range(a: float, b: float, add: bool, only_track := "", only_prop := "") -> void:
+func _select_key_range(a: float, b: float, add: bool) -> void:
 	_key_status.hide()
 	if not add:
 		_key_selection.clear()
 	var from := minf(a, b) - KeyTools.TIME_EPSILON
 	var to := maxf(a, b) + KeyTools.TIME_EPSILON
 	for track: Dictionary in shot.tracks:
-		if track.get("locked", false) or (not only_track.is_empty() and track.id != only_track):
+		if track.get("locked", false):
 			continue
 		var origin := Cuts.key_origin(track)
 		for prop: String in Cuts.channels_for(track):
-			if not only_prop.is_empty() and prop != only_prop:
-				continue
 			for key: Array in track.get("keys", {}).get(prop, []):
 				var at := origin + float(key[0])
 				if at >= from and at <= to and _time_in_track(track, at):
@@ -5477,7 +5423,7 @@ func _rebuild_fields() -> void:
 		if not Cuts.is_discrete_channel(channel, base):
 			_motion_fields(key, selected_key == keys.size() - 1, Cuts.is_color_channel(channel))
 		var remove_key := _button(_fields, "このキーを消す", _remove_channel_key.bind(selected_key))
-		remove_key.tooltip_text = "選んだキーを消します（Shift+P）。"
+		remove_key.tooltip_text = "選んだキーを消します。"
 	var remove_track := _button(_fields, "このトラックを外す", _remove_track_at.bind(selected))
 	remove_track.name = "StoryTrackRemove"
 	var clip_problem := _clip_edit_problem({}, [track.id]) if _clip_participant(track) else ""
@@ -5570,7 +5516,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			var color_row := ColorRow.new()
 			var menu := color_row.presets.get_popup()
 			color_row.presets.about_to_popup.connect(_prepare_color_presets.bind(menu, prop))
-			menu.index_pressed.connect(_use_color_preset.bind(menu, prop))
+			menu.id_pressed.connect(_use_color_preset.bind(menu, prop))
 			color_row.code_button.pressed.connect(_open_row_color.bind(prop, false, true))
 			color_row.dropper.pressed.connect(_open_row_color.bind(prop, true))
 			input = color_row
@@ -5849,9 +5795,9 @@ func _prepare_color_presets(menu: PopupMenu, prop: String) -> void:
 
 # 名前から選んだ色も、色見本と同じ時刻の編集先にだけ反映する。
 func _use_color_preset(index: int, menu: PopupMenu, prop: String) -> void:
-	if menu.get_meta("target", []) != _preset_target(prop):
+	var value: Variant = _color_panel.palettes.preset_color(menu, index)
+	if menu.get_meta("target", []) != _preset_target(prop) or not value is Color:
 		return
-	var value: Color = menu.get_item_metadata(index)
 	_open_row_color(prop)
 	if is_instance_valid(_color_panel.source):
 		_color_panel.picker._apply(Color(value, _color_panel.source.color.a), false, "rgb", true)
@@ -9536,6 +9482,19 @@ func _toggle_anchor_lock() -> void:
 	_sync_object_guide(track)
 
 
+func _clear_preview_only() -> void:
+	_preview_only_ids.clear()
+	_preview_only_primary = ""
+
+
+func _toggle_layer_preview_lock() -> void:
+	_object_guide.finish_gesture()
+	_timeline.lock_preview_with_layer = not _timeline.lock_preview_with_layer
+	_clear_preview_only()
+	if not shot.is_empty():
+		_sync_object_guide(_current())
+
+
 func _sync_object_guide(track: Dictionary) -> void:
 	if _object_guide == null:
 		return
@@ -9545,17 +9504,19 @@ func _sync_object_guide(track: Dictionary) -> void:
 		_object_guide.hide()
 		return
 	var view: Transform2D = _canvas._stage_view()
-	var items := ObjectGeometry.items(_canvas, shot)
+	var items := ObjectGeometry.items(_canvas, shot, _timeline.lock_preview_with_layer)
 	if not _anchor_locks.is_empty():
 		items = items.filter(func(item: Dictionary) -> bool: return not _anchor_locks.has(item.id))
 	var ids := PackedStringArray()
 	var primary := String(track.get("id", ""))
-	if _anchor_locks.has(primary) or items.any(func(item: Dictionary) -> bool: return item.id == primary):
+	if not _preview_only_ids.is_empty() or _anchor_locks.has(primary) or items.any(func(item: Dictionary) -> bool: return item.id == primary):
 		for item in items:
-			if item.id == primary or _band_selection.has(item.id):
+			if item.id == primary or _band_selection.has(item.id) or _preview_only_ids.has(item.id):
 				ids.append(item.id)
 	# 右欄の主選択は維持し、操作枠だけ未ロックの帯へ移す。
-	if _anchor_locks.has(primary):
+	if primary.is_empty() and ids.has(_preview_only_primary):
+		primary = _preview_only_primary
+	elif _anchor_locks.has(primary) or (primary.is_empty() and not _preview_only_ids.is_empty()):
 		primary = ids[-1] if not ids.is_empty() else ""
 	_object_guide.present(items, ids, primary, Rect2(view.origin, Canvas.FRAME * view.x.x))
 	_object_guide.show()
@@ -9567,8 +9528,21 @@ func _select_preview_objects(ids: PackedStringArray, primary: String) -> void:
 	_key_selection.clear()
 	for id in ids:
 		_band_selection[id] = true
-	var index: int = shot.tracks.find_custom(func(track: Dictionary) -> bool: return track.id == primary)
-	select_track(index, false, not ids.is_empty() and not _band_selection.has(primary))
+	var preview_only := {}
+	var index := -1
+	for i in shot.tracks.size():
+		var track: Dictionary = shot.tracks[i]
+		if track.get("locked", false):
+			if _band_selection.erase(track.id) and not _timeline.lock_preview_with_layer:
+				preview_only[track.id] = true
+		elif track.id == primary:
+			index = i
+	select_track(index, false, not _band_selection.is_empty() and not _band_selection.has(primary))
+	if not preview_only.is_empty():
+		_preview_only_ids = preview_only
+		if preview_only.has(primary):
+			_preview_only_primary = primary
+		_sync_object_guide(_current())
 
 
 # 変形に必要な項目を先に調べ、自動キーがオフなら一部分だけ書き換えない。
@@ -9580,7 +9554,7 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 		if index < 0 or shown < 0:
 			continue
 		var track: Dictionary = shot.tracks[index]
-		if track.get("locked", false) or _preview_hidden_ids.has(track.id) or _anchor_locks.has(track.id):
+		if (_timeline.lock_preview_with_layer and track.get("locked", false)) or _preview_hidden_ids.has(track.id) or _anchor_locks.has(track.id):
 			continue
 		var item: Dictionary = _object_guide.items[shown]
 		var at := _key_time(track)
@@ -10185,6 +10159,11 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 		if event.echo:
 			return ObjectSelection.available(self, ObjectSelection.Mode.HERE)
 		return ObjectSelection.apply(self, ObjectSelection.Mode.PREVIOUS if event.shift_pressed else ObjectSelection.Mode.NEXT)
+	if event.keycode == KEY_P and _display == 0:
+		var command := "オブジェクトの中間点を削除" if event.shift_pressed else "オブジェクトの中間点を追加"
+		if BandPoints.available(self, command):
+			BandPoints.activate(self, command)
+		return true
 	if event.shift_pressed:
 		if _display == 0 and event.keycode in [KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END]:
 			pause()
@@ -10194,7 +10173,7 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 				at = 0.0 if event.keycode == KEY_HOME else float(shot.duration)
 			_timeline.frame_range.move(_timeline, at)
 			return true
-		if event.keycode != KEY_P:
+		if _display != 1 or event.keycode != KEY_P:
 			return false
 		var track := _current()
 		var index := selected_key
@@ -10222,6 +10201,8 @@ func _timeline_shortcut(event: InputEventKey) -> bool:
 		KEY_S:
 			_split_current_track()
 		KEY_P:
+			if _display != 1:
+				return false
 			_add_toolbar_key()
 		_:
 			return false
