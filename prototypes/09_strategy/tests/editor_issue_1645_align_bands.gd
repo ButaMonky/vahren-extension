@@ -54,7 +54,7 @@ func _run() -> void:
 			if i % 2 == 0:
 				_choose(menu, labels[i])
 			else:
-				board._open_band_menu(0)
+				board._open_band_menu(3)
 				await _settle()
 				var popup := board.find_child("StoryBandMenu", true, false) as PopupMenu
 				_check(not _disabled(popup,"整列"), "右クリックで整列")

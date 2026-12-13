@@ -17,8 +17,8 @@ const COMMANDS := {
 }
 
 
-static func apply(board: Control, command: String) -> void:
-	var ids: Dictionary = board._command_band_ids()
+static func apply(board: Control, command: String, clicked_id := "", menu_ids := {}) -> void:
+	var ids: Dictionary = board._command_band_ids() if clicked_id.is_empty() else menu_ids
 	if ids.size() < 2 or Groups.protected_group(board.shot, ids):
 		return
 	var model: Dictionary = board.shot.duplicate()
@@ -26,14 +26,21 @@ static func apply(board: Control, command: String) -> void:
 	model.tracks = tracks
 	var numbers := Layers.layers_in_track_order(model)
 	var rows := {}
+	# 右クリック位置を優先し、編集メニューでは選択を追加した順を使う。
+	var anchor: String = clicked_id if ids.has(clicked_id) else ids.keys().back()
 	var reference := 0
 	for i in tracks.size():
 		if ids.has(tracks[i].id):
-			reference = maxi(reference, numbers[i])
+			if tracks[i].get("locked", false):
+				return
+			if tracks[i].id == anchor:
+				reference = numbers[i]
 			rows[numbers[i]] = []
-			tracks[i] = tracks[i].duplicate()
+	if reference == 0:
+		return
 	for i in tracks.size():
 		if rows.has(numbers[i]):
+			tracks[i] = tracks[i].duplicate()
 			rows[numbers[i]].append(tracks[i])
 	var selected := {}
 	for layer in rows:
@@ -48,6 +55,7 @@ static func apply(board: Control, command: String) -> void:
 	var first: float = base[selected[reference].front()].start
 	var last: float = base[selected[reference].back()].end
 	var mode: Mode = COMMANDS[command]
+	var affected := {}
 	for layer in rows:
 		var row: Array = rows[layer]
 		var slots: Array = selected[layer]
@@ -55,18 +63,21 @@ static func apply(board: Control, command: String) -> void:
 			if layer != reference:
 				_edges(board, row, slots.back() if mode == Mode.END else slots.front(), first, last, mode)
 		else:
-			# 未選択の帯をまたがず、連続して選んだ帯ごとに処理する。
+			# 詰める・均等配置は両端に挟まれた未選択の帯も動かす。選択は増やさない。
 			var begin: int = slots.front()
-			for j in slots.size():
-				var end: int = slots[j]
-				if j + 1 < slots.size() and slots[j+1] == end + 1:
-					continue
-				if mode == Mode.EVEN:
-					_even(board, row, begin, end)
-				else:
-					_pack(row, begin, end, first, last, mode)
-				if j + 1 < slots.size():
-					begin = slots[j+1]
+			var end: int = slots.back()
+			for i in range(begin, end + 1):
+				if row[i].get("locked", false):
+					board._show_track_status("間に鍵のかかった帯があります。")
+					return
+				affected[row[i].id] = true
+			if mode == Mode.EVEN:
+				_even(board, row, begin, end)
+			else:
+				_pack(row, begin, end, first, last, mode)
+	if not affected.is_empty() and Groups.protected_group(board.shot, affected):
+		board._show_track_status("間にある組に鍵のかかった帯があります。")
+		return
 	for track: Dictionary in tracks:
 		model.duration = maxf(model.duration, track.end)
 	if tracks == board.shot.tracks:
