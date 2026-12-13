@@ -153,7 +153,7 @@ func _available(command: String) -> bool:
 		SHOW_LAYER, SHOW_OTHERS, INSERT_LAYER:
 			return not board._current().is_empty()
 		DELETE_LAYER, "現在のレイヤー名を変更":
-			return not board._current().is_empty() and not board._current().get("locked", false)
+			return not board._current().is_empty() and not board._layer_is_locked(_current_layer())
 		"元に戻す": return board.can_undo_edit()
 		"やり直し": return board.can_redo_edit()
 		"オブジェクトを貼り付け": return not board._band_clipboard.is_empty()

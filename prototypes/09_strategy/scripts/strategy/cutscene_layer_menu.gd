@@ -12,15 +12,13 @@ static func build(board: Control, index: int, layer: int) -> PopupMenu:
 	var menu := PopupMenu.new()
 	menu.name = &"StoryLayerMenu"
 	var tracks: Array = board.shot.tracks
-	var lock_index := index
+	var lock_index: int = board._layer_member(layer)
 	var shown := index < 0
 	var visual := -1
 	var numbers := Layers.layers_in_track_order(board.shot)
 	for i in tracks.size():
 		if numbers[i] != layer:
 			continue
-		if tracks[i].get("locked", false):
-			lock_index = i
 		var audio: bool = tracks[i].kind == "audio"
 		if not audio:
 			visual = i
