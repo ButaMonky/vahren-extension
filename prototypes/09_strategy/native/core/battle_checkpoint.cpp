@@ -253,6 +253,8 @@ struct BattleCheckpoint {
 		if (io.version >= 35) io(v.classic_summon_level, v.classic_summons, v.classic_specials);
 		// 版35：動き方の状態（#1813）。
 		if (io.version >= 35) io(v.mv);
+		// 版35：gun_delay の残り（#1824）。
+		if (io.version >= 35) io(v.classic_gun_wait);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -883,6 +885,12 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].classic_skill = types[i].classic_skill;
 			candidate.types[i].classic_range_min = types[i].classic_range_min;
 			candidate.types[i].classic_check = types[i].classic_check;
+			candidate.types[i].classic_summon_max = types[i].classic_summon_max;
+			// 1人に複数の技（#1797）と gun_delay（#1824）も型の記録に入らないので、登録した今の値を残す
+			//   （以前は復元でほかの技が消えていた。#1824 の試験で見つけた）。
+			candidate.types[i].classic_alternates = types[i].classic_alternates;
+			candidate.types[i].classic_gun_key = types[i].classic_gun_key;
+			candidate.types[i].classic_gun_delay = types[i].classic_gun_delay;
 			// 技を使った（合図 HA）も型の記録に入らないので、登録した今の値を残す。
 			candidate.types[i].notify_cast = types[i].notify_cast;
 			// 召喚の溜めの後に知らせだけ出す（召喚 SA の deferred）も型の記録に入らないので、登録した今の値を残す

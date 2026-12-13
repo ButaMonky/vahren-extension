@@ -451,6 +451,9 @@ struct UnitType {
 	// 1人に複数の技（#1797）：ほかの原作式の技を持つ型（技の型）の番号を、原作の技の一覧の順に並べる（8 個まで）。
 	// 攻撃するときは自分の技 → この順に見て、使える最初の技を使う（原作 0x57C180）。途中保存には入れない（準備で作り直す）。
 	std::vector<int> classic_alternates;
+	// gun_delay（#1824、原作 §5.1）：使った後、同じ名前（番号）の技を「回数＋1」回の行動のあいだ使わない。−1＝無し。
+	int classic_gun_key = -1;
+	int classic_gun_delay = 0;
 	TargetSpec target;                    // 対象選び（補助の技、#1792 からは範囲の当たりと回復も）。途中保存には入れない
 	// #1792：技に対象の指定（target の欄）がある。範囲の当たり（resolve_area_impact）と回復（resolve_ally_heals）は
 	// これが真のときだけ共通の対象選びを使い、偽なら今までの決め方のまま（照合値を変えない）。途中保存には入れない。
@@ -647,6 +650,7 @@ struct Unit {
 	float classic_summon_level = -1;
 	int classic_summons = 0;
 	int classic_specials = 0;          // 必殺技（special、#1586）を使った回数
+	std::vector<int> classic_gun_wait; // gun_delay の名前（番号）ごとの残りの回数（#1824）
 	AreaBurstState area_burst;
 	int summon_source = -1, summon_alive = 0;
 	int summon_start = -1, summon_due = -1;
@@ -796,6 +800,20 @@ public:
 	bool set_classic_part_next(int part, int list, const std::vector<int> &next);
 	bool set_unit_type_classic_skill(int type, int skill, float range_min_px, float check_px);
 	bool set_unit_type_classic_alternates(int type, const std::vector<int> &profiles);
+	// gun_delay（#1824）：key＝名前の番号（0〜255）、delay＝回数（1〜10000）。key −1 で外す。
+	bool set_unit_type_classic_gun_delay(int type, int key, int delay);
+	bool classic_gun_waiting(const Unit &u, const UnitType &t) const {
+		return t.classic_gun_key >= 0 && t.classic_gun_key < (int)u.classic_gun_wait.size() && u.classic_gun_wait[t.classic_gun_key] > 0;
+	}
+	void classic_gun_start(Unit &u, const UnitType &t) {
+		if (t.classic_gun_key < 0 || t.classic_gun_delay <= 0) return;
+		if ((int)u.classic_gun_wait.size() <= t.classic_gun_key) u.classic_gun_wait.resize(t.classic_gun_key + 1, 0);
+		u.classic_gun_wait[t.classic_gun_key] = t.classic_gun_delay + 1;
+	}
+	// 行動の回ごとに 1 減らす（原作は技を選ぶ前に減らす）。
+	static void classic_gun_tick(Unit &u) {
+		for (int &w : u.classic_gun_wait) if (w > 0) w--;
+	}
 	const std::vector<ClassicShot> &classic_shots() const { return classic.shots; }
 	const ClassicBook &classic_parts() const { return classic_book; }
 	// Lua で作った部品（#1496）。parts の next の番号は、0 以上＝この組の中の番号、負＝登録した部品 (−n−1)。
