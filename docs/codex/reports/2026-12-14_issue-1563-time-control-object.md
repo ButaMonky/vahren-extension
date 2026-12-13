@@ -94,3 +94,10 @@
 | 関連する既存の試験（`editor_cutscene_*`・`editor_issue_1563_*`・`editor_issue_164*`・`check_cutscene_*`）265 本 | 成功 237、失敗 28。失敗 28 本はすべて基点（`b1870091`）でも同じ内容で失敗（`editor_issue_1645_playhead_snap`・`editor_cutscene_cape_mesh_loop` を含む）。新しい失敗なし |
 | 照合値 `check_strategy.gd` | hash=9d4e0516a15f36f1（変わらず） |
 | 出力の「SCRIPT ERROR」 | 新しく出たものなし（出ている3本は基点でも同じ） |
+
+## カメラ制御（PR #1962）との取り込み
+- 本線に入ったカメラ制御と合わせた（種類の一覧・項目の範囲・値の検査はどちらも残した。物の時刻を決めるときに、グループ制御・カメラ制御・時間制御・画像合成の物そのものは描かない）。
+- まだ合わせていないこと：
+  - 画像合成でまとめた絵を、上のカメラ制御の対象にすること（AviUtl2 の説明書ではまとめた絵が対象になる）。今はまとめた絵にカメラ制御は掛からない。
+  - 時間制御の範囲にあるカメラ制御の物自身の時刻（カメラ制御の値は親の時刻で読む）。
+- 試験（取り込み後）：time_control_object 60/0、camera_control 65/0、object_switches 53/0、standard_draw 90/0、time_curve 44/0、preview_anchors 39/0、property_panel 29/0。照合値は変わらない。

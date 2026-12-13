@@ -14,6 +14,7 @@ var panel_id: String
 var source: Variant
 var title := Label.new()
 var text_box: TextEdit
+var _text_track: Dictionary = {}
 var picker: CutscenePicker
 var palettes: Palettes
 var hint: Label
@@ -250,6 +251,11 @@ func bind_source(control: Variant, caption := "") -> void:
 	match panel_id:
 		"text":
 			board._panel_layout.set_window_title(panel_id, "テキスト編集 [テキスト]" if source else "テキスト編集")
+			# 欄は同じ帯でも再生成される。親子でIDが重なるため帯の実体で判定する。
+			var track: Dictionary = board._current() if source else {}
+			if not is_same(_text_track, track):
+				text_box.clear_undo_history()
+			_text_track = track
 			text_box.editable = source != null
 			_read_text()
 			if source:
