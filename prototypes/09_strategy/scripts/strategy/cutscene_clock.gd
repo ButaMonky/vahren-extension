@@ -5,6 +5,7 @@ const Message := preload("cutscene_message.gd")
 const Choice := preload("cutscene_choice.gd")
 
 const KIND_LABEL := "label"
+const KIND_MEMO := "memo"
 const KIND_STOP := "stop"
 const DEFAULT_WAIT := 1.0
 const SAME_STOP := 1.0 / 120.0

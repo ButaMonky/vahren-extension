@@ -9,7 +9,7 @@ static func open(line: Control, x := -1.0, index := -1) -> void:
 	var menu := PopupMenu.new()
 	menu.name = &"StoryRulerMenu" if x >= 0 else &"StoryScaleMenu"
 	if x >= 0:
-		var frame: int = line.frame_range._frame(line, line.time_at(x))
+		var frame: int = floori(line.ruler_time(x) * line.FPS + 0.00001)
 		var dialog := preload("cutscene_mark_dialog.gd")
 		if index >= 0:
 			menu.add_item("マークのメモを変更")

@@ -535,7 +535,8 @@ class Timeline extends Control:
 
 	# 縮小時に見えた範囲は、再拡大してもスクロールで戻れる。
 	func scroll_length() -> float:
-		return maxf(_visible_duration(), maxf(_extent, float(workbench.shot.get("duration", 0.0))))
+		var end := maxf(workbench._memo_extent, workbench.shot.get("duration", 0.0))
+		return maxf(_visible_duration(), maxf(_extent, end))
 
 
 	func set_scale_level(level: int, anchor := -1.0) -> void:
@@ -569,9 +570,12 @@ class Timeline extends Control:
 		return maxf(1.0, size.x - LABELS - 12.0)
 
 
+	func ruler_time(x: float) -> float:
+		return maxf(0.0, _view_start + (x - LABELS) * _visible_duration() / _timeline_width())
+
+
 	func time_at(x: float) -> float:
-		return clampf(_view_start + (x - LABELS) * _visible_duration() / _timeline_width(),
-			0.0, float(workbench.shot.get("duration", 0.0)))
+		return minf(ruler_time(x), float(workbench.shot.get("duration", 0.0)))
 
 
 	func pixel(at: float) -> float:
@@ -1209,6 +1213,8 @@ class Timeline extends Control:
 
 	func _cursor_time(event: InputEventMouse, prepare: bool) -> float:
 		var at := time_at(event.position.x)
+		if workbench._display == 0 and at >= workbench.shot.duration:
+			return frame_range._frame(self, at) / FPS
 		if workbench._display != 0 or not snap_cursor:
 			return at
 		if prepare:
@@ -1360,8 +1366,9 @@ class Timeline extends Control:
 				return
 			if not event.pressed and marker_drag >= 0:
 				var index := marker_drag
+				var drop_time := _marker_drag_time(event.position.x)
 				marker_drag = -1
-				workbench._move_marker(index, _marker_drag_time(event.position.x), _marker_drag_view)
+				workbench._move_marker(index, drop_time, _marker_drag_view)
 				_marker_drag_view = {}
 				queue_redraw()
 				accept_event()
@@ -1610,7 +1617,10 @@ class Timeline extends Control:
 	func _marker_drag_time(x: float) -> float:
 		if absf(x - _marker_drag_x) < 0.01:
 			return _marker_drag_start
-		return time_at(pixel(_marker_drag_start) + x - _marker_drag_x)
+		var target := pixel(_marker_drag_start) + x - _marker_drag_x
+		if workbench._markers()[marker_drag].get("kind") == Clock.KIND_MEMO:
+			return ruler_time(target)
+		return time_at(target)
 
 	# 展開した項目行を含む表示位置で、各帯の移動先を示す。
 	func _draw_band_guide(slot: int, first: float, last: float) -> void:
@@ -1933,6 +1943,9 @@ class Timeline extends Control:
 			var source: int = workbench._reordered_layer(item.layer, _order_target, _order_source) if _order_drag else item.layer
 			var hidden: bool = not members.is_empty() or workbench._empty_hidden.has(source)
 			draw_rect(Rect2(0, top, size.x, row_height - 1), shade)
+			var boundary := maxf(LABELS, roundf(pixel(workbench.shot.duration)))
+			if not active and boundary < size.x:
+				draw_rect(Rect2(boundary, top, size.x - boundary, row_height - 1), Color("#343434"))
 			if Layers.reserved(workbench.shot, source):
 				for x in range(LABELS, int(size.x) - 6, 8):
 					draw_line(Vector2(x, top + row_height - 1), Vector2(x + 6, top), Color("#a7a0b285"))
@@ -2846,8 +2859,15 @@ func _markers() -> Array:
 	return shot.get("markers", [])
 
 
+var _memo_extent := 0.0
+
+
 func _refresh_markers() -> void:
 	var markers := _markers()
+	_memo_extent = 0.0
+	for marker: Dictionary in markers:
+		if marker.get("kind") == Clock.KIND_MEMO:
+			_memo_extent = maxf(_memo_extent, marker.time + 1.0 / MARKER_FPS)
 	if _marker_index >= markers.size():
 		_marker_index = -1
 	var order := range(markers.size())
@@ -2879,11 +2899,11 @@ func _refresh_markers() -> void:
 	# 入力範囲の更新で値が丸められても、別の編集として扱わない。
 	_marker_seconds.set_block_signals(true)
 	_marker_frames.set_block_signals(true)
-	_marker_seconds.max_value = float(shot.get("duration", 0.0))
-	_marker_frames.max_value = floorf(_marker_seconds.max_value * MARKER_FPS + MARKER_TIME_EPSILON)
 	var current: Dictionary = markers[_marker_index] if enabled else {}
+	_marker_seconds.max_value = maxf(shot.get("duration", 0.0), current.get("time", 0.0))
+	_marker_frames.max_value = floorf(_marker_seconds.max_value * MARKER_FPS + MARKER_TIME_EPSILON)
 	var is_stop: bool = current.get("kind") == Clock.KIND_STOP
-	_marker_kind.disabled = not enabled
+	_marker_kind.disabled = not enabled or _outside_memo(current)
 	_marker_kind.select(1 if is_stop else 0)
 	_set_time_pair_editable(_marker_wait, is_stop)
 	_marker_wait.set_value_no_signal(current.get("preview_wait", Clock.DEFAULT_WAIT))
@@ -2904,11 +2924,17 @@ func _sync_marker_navigation() -> void:
 	_preview_row.forward.disabled = _marker_next.disabled
 
 
+func _outside_memo(marker: Dictionary) -> bool:
+	return marker.get("kind") == Clock.KIND_MEMO and marker.time >= shot.duration
+
+
 func _adjacent_marker(direction: int) -> int:
 	var result := -1
 	var nearest := INF
 	var markers := _markers()
 	for i in markers.size():
+		if _outside_memo(markers[i]):
+			continue
 		var distance := (float(markers[i].time) - time) * direction
 		if distance > MARKER_TIME_EPSILON and distance < nearest:
 			result = i
@@ -2927,7 +2953,8 @@ func _select_marker(index: int) -> void:
 	_marker_index = index
 	pause()
 	_refresh_markers()
-	seek(float(markers[index].time))
+	if not _outside_memo(markers[index]):
+		seek(float(markers[index].time))
 
 
 func _mark_current_frame() -> void:
@@ -2945,6 +2972,8 @@ func _add_marker_at(at: float, memo: String) -> void:
 	pause()
 	var markers := _markers()
 	var marker := {"name": memo, "time": at}
+	if at >= shot.duration:
+		marker.kind = Clock.KIND_MEMO
 	if memo.is_empty():
 		marker.name = "目印 %d" % (markers.size() + 1)
 		marker.no_memo = true
@@ -3007,6 +3036,8 @@ func _change_marker_kind(index: int) -> void:
 		return
 	var marker: Dictionary = _markers()[_marker_index]
 	var is_stop := index == 1
+	if _outside_memo(marker):
+		return
 	if is_stop and _stop_position_used(float(marker.time), _marker_index):
 		_refresh_markers()
 		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
@@ -3038,14 +3069,15 @@ func _move_marker(index: int, at: float, before: Dictionary = {}) -> void:
 	var from_ruler := not before.is_empty()
 	if not from_ruler:
 		before = _edit_view()
-	at = clampf(at, 0.0, float(shot.duration))
+	var memo: bool = markers[index].get("kind") == Clock.KIND_MEMO
+	at = maxf(0.0, at) if memo else clampf(at, 0.0, float(shot.duration))
 	if markers[index].get("kind") == Clock.KIND_STOP and _stop_position_used(at, index):
 		_refresh_markers()
 		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
 		return
 	_marker_kind.tooltip_text = ""
 	pause()
-	if not from_ruler or markers[index].get("kind") == Clock.KIND_STOP:
+	if (not from_ruler and not memo) or markers[index].get("kind") == Clock.KIND_STOP:
 		seek(at)
 	if absf(float(markers[index].time) - at) > MARKER_TIME_EPSILON:
 		markers[index].time = at
@@ -6047,7 +6079,8 @@ func _set_shot_duration(value: float, field: SpinBox) -> void:
 	for track: Dictionary in shot.tracks:
 		required = maxf(required, float(track.end))
 	for marker: Dictionary in _markers():
-		required = maxf(required, float(marker.time))
+		if marker.get("kind") != Clock.KIND_MEMO:
+			required = maxf(required, float(marker.time))
 	shot.duration = maxf(required, value)
 	field.set_value_no_signal(shot.duration)
 	_sync_frames(field)
