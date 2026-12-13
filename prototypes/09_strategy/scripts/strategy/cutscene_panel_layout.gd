@@ -601,11 +601,25 @@ class PanelWindow extends Window:
 	func remember() -> void:
 		if not visible:
 			return
+		if borderless and maximized:
+			return
 		if mode == MODE_WINDOWED:
 			normal_rect = Rect2i(position, size)
 			maximized = false
 		elif mode == MODE_MAXIMIZED:
 			maximized = true
+
+	# Windowsの枠なし窓は、OSの最大化後もMODE_WINDOWEDを返す。
+	func set_frame_zoom(value: bool) -> void:
+		if not borderless:
+			mode = MODE_MAXIMIZED if value else MODE_WINDOWED
+			return
+		if value and not maximized:
+			remember()
+		maximized = value
+		var rect := DisplayServer.screen_get_usable_rect(current_screen) if value else normal_rect
+		position = rect.position
+		size = rect.size
 
 	func display(opened: bool) -> void:
 		if visible == opened:
@@ -619,7 +633,7 @@ class PanelWindow extends Window:
 		size = normal_rect.size
 		show()
 		if maximized:
-			mode = MODE_MAXIMIZED
+			set_frame_zoom(true)
 
 
 # 編集画面から離れたときに、分離したパネルだけが残るのを防ぐ。
@@ -648,7 +662,7 @@ func _window_rect(id: String, panel: Control) -> Rect2i:
 
 
 # 分離先のビューポートで親と同じ入力段階に右クリックを受け取る。
-class PanelHost extends MarginContainer:
+class PanelHost extends "res://scripts/strategy/cutscene_window_frame.gd":
 	var receive: Callable
 	var key_handler: Callable
 
@@ -659,7 +673,9 @@ class PanelHost extends MarginContainer:
 
 	# 操作を受けた窓を渡し、背景の親画面へ誤ってメニューを出さない。
 	func _input(event: InputEvent) -> void:
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		if frame_input(event):
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 			receive.call(event, get_window())
 
 
@@ -686,6 +702,7 @@ func _detach(id: String) -> void:
 	window.title = _window_titles.get(id, TITLES[id])
 	window.visible = false
 	window.force_native = true
+	window.borderless = id in PanelHost.PANELS
 	window.transient = true
 	window.exclusive = false
 	window.wrap_controls = true
@@ -702,6 +719,7 @@ func _detach(id: String) -> void:
 	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_windows[id] = window
 	panel.reparent(host, false)
+	host.setup_frame(id)
 	panel.show()
 	_arrange()
 	_sync_windows()
