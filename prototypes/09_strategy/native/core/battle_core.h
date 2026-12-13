@@ -67,6 +67,8 @@ struct EffectDef {
 	int resist = -1;                      // 耐性の番号（-1 = 耐性で弱まらない）
 	// 踏みとどまる（合図 HA、BATTLE-HOOKS.md §5）：この状態の人は倒れる代わりに体力1で残り、この状態が1重減る。
 	bool endure = false;
+	// 狙われない（召喚 SA、BATTLE-SUMMON-SKILLS.md §3）：かかっている間、相手の陣営が狙いに選ばない。範囲の技は当たる。
+	bool untargetable = false;
 };
 
 // 効果を何重かける、という1件
@@ -310,6 +312,8 @@ struct AreaImpact {
 struct SummonWave {
 	int unit_type = -1, count = 0, alive_cap = 0;
 	double windup = 0;
+	// 召喚 SA：true なら溜めの後に出さず EV_SUMMON_DUE を出す（出すのは GDScript が summon_units で行う）
+	bool deferred = false;
 };
 
 // ---- 対象選び（#1383 成長⑤）：基準 × 形 × 絞り込み × 選び方 ----
@@ -331,6 +335,9 @@ struct TargetSpec {
 	int side = SIDE_ALLY, roles = ROLE_LEADER | ROLE_TROOP;
 	bool include_self = true, skip_affected = false;
 	std::vector<int> persons, types;            // 小さい順に並べて渡す
+	// 召喚 SA：元の人材の番号（Unit::origin）で絞る。origins は小さい順。same_origin_of は「この人と同じ人物（本人以外）」
+	std::vector<int> origins;
+	int same_origin_of = -1;
 	int in_area = -1, with_status = -1, without_status = -1;
 	float hp_below = -1;                        // 負 = 使わない。0〜100
 	int pick = PICK_ALL, count = 1;
@@ -595,6 +602,8 @@ struct Unit {
 	// 新方式の状態異常の値（§5、段階④。VtStatusKind の 0〜6）。満タンは rules.vt.status_hp、負の間は掛かっている。
 	// 途中保存は新方式の戦闘だけ版32で書く。
 	std::array<float, VT_STATUS_COUNT> vt_status{};
+	// 元の人材の番号（召喚 SA。人材の写しと本人に同じ番号）。途中保存に書かない（GDScript が復元のたびに入れ直す）
+	int origin = -1;
 };
 
 // 設定された兵種だけ、発動直前の術者と対象の情報で作者の条件を調べる。
@@ -629,6 +638,12 @@ struct Squad {
 	// 保存（チェックポイント）には入れない。復元すると向きの指定だけが消え、移動は続く。
 	bool has_arrive_facing = false;
 	Vec2 arrive_facing{1, 0};
+	// 召喚 SA：つなぐ先（ユニット番号）と半径。外にいる間は敵を追わずに戻る。
+	// cpu_always：陣営の auto_team に関係なく CPU が動かす。どちらも途中保存に書かない（GDScript が入れ直す）
+	int leash_unit = -1;
+	float leash_radius = 0;
+	bool cpu_always = false;
+	bool leash_returning = false;      // 今の刻みで戻っている途中か（update_squad が毎回求める。保存しない）
 };
 
 // 表示側へ渡す「この刻みに起きたこと」
@@ -637,8 +652,9 @@ struct Squad {
 // EV_CAST（合図 HA）：a=使った人 b=狙った相手（無ければ -1）cast_profile=技の型（本人の型でも番号を入れる）。
 //   notify_cast の型だけ。技を始めた所で1回（連射は始めの1回）。
 // EV_ENDURE（合図 HA）：a=踏みとどまった人 b=使った状態の番号。
+// EV_SUMMON_DUE（召喚 SA）：a=使い手 cast_profile=技の型。deferred の召喚の溜めが終わった刻みに1回。
 enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5, EV_BUFF = 6,
-	EV_CAST = 7, EV_ENDURE = 8 };
+	EV_CAST = 7, EV_ENDURE = 8, EV_SUMMON_DUE = 9 };
 // 時間で切れない状態の expire_tick（合図 HA）。remove_effect では外れる。
 constexpr int EXPIRE_NEVER = 2147483647;
 constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾から出た設置技の命中。
@@ -669,7 +685,7 @@ public:
 	int tick_rate() const { return rules.tick_rate; }
 	// ---- 効果（begin より前に定義を足す。番号は足した順） ----
 	// 効果を登録し、地形や技から指定する番号を返す。
-	int add_effect_def(const EffectDef &d) { effect_defs.push_back(d); return (int)effect_defs.size() - 1; }
+	int add_effect_def(const EffectDef &d) { effect_defs.push_back(d); has_untargetable_defs |= d.untargetable; return (int)effect_defs.size() - 1; }
 	// 地形の効果と分類の印を組にして登録する。
 	int add_terrain_kind(const TerrainKind &k) { terrain_kinds.push_back(k); return (int)terrain_kinds.size() - 1; }
 	// マスの番号順に地形の種類を設定する。
@@ -735,6 +751,20 @@ public:
 	bool set_unit_type_notify_cast(int type, bool on);
 	// 状態 def を「踏みとどまる」にする（合図 HA）。途中保存に入らないので、空の戦闘に読み込んだ後は登録し直す。範囲外は false
 	bool set_effect_def_endure(int def, bool on);
+	// 状態 def を「狙われない」にする（召喚 SA）。endure と同じく途中保存に入らない。範囲外は false
+	bool set_effect_def_untargetable(int def, bool on);
+	// ---- 召喚 SA（BATTLE-SUMMON-SKILLS.md §7）。どれも刻みの外で呼ぶ ----
+	// center のまわりに types の順に出す。join が偽なら新しい部隊（先頭が隊長、陣営 team）、真なら使い手の部隊の兵。
+	// 出た番号は out。部隊番号を返す。失敗 -1（勝敗の後・使い手が範囲外・team が 0〜2 の外・join で陣営違い・置き場所なし）
+	int summon_units(int source, const std::vector<int> &unit_types, Vec2 center, bool join, int team, std::vector<int> &out);
+	// 死亡の通知なしに外す（隊長なら部隊の次の人を隊長に）。
+	bool dismiss_unit(int unit);
+	bool set_unit_origin(int unit, int origin);
+	// unit -1 で外す
+	bool set_squad_leash(int squad, int unit, float radius);
+	bool set_squad_cpu_always(int squad, bool on);
+	// 戦闘の乱数で 0〜count-1。count <= 0 なら -1（乱数を引かない）
+	int rng_index(int count);
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
 	void set_traversal(const std::vector<uint8_t> &borders, const std::vector<int> &up, const std::vector<int> &down);
 	void set_move_layer(int mt, int max_step, const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
@@ -1023,6 +1053,16 @@ private:
 	bool target_role_ok(const Unit &u, int roles) const;
 	void resolve_summon_waves();
 	std::vector<Vec2> summon_positions(const Unit &source, const UnitType &child, int count) const;
+	// center のまわりの置き場所を spots に足す（spots の半径も見て重ならないようにする）。足した数を返す
+	int summon_spots(Vec2 center, int team, const UnitType &child, int count, std::vector<std::pair<Vec2, float>> &spots) const;
+	// 召喚 SA：狙われない状態がかかっているか（状態の定義に untargetable が無ければすぐ偽）
+	bool untargetable(const Unit &u) const;
+	bool has_untargetable_defs = false;   // 状態の定義から求める（保存しない）
+	// つなぐ（召喚 SA）：つないだ先から遠ければ戻る。戻っていれば true
+	bool update_leash(Squad &sq, const Unit &leader);
+	// つないだ部隊が新しく狙ってよい相手か
+	bool leash_allows(const Unit &u, const Unit &o) const;
+	bool cpu_drives(const Squad &sq) const { return auto_team[sq.team] || sq.cpu_always; }
 	void move_in_formation(Unit &u, Squad &sq, float mult);
 	void move_to(Unit &u, Vec2 goal, float mult);
 	void separate();
