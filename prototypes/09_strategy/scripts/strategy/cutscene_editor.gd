@@ -1083,8 +1083,29 @@ class Timeline extends Control:
 		elif _band_hit(point) != BandHit.OUTSIDE:
 			workbench._open_band_menu(_hit_track, time_at(point.x))
 		else:
+			# 鍵付きの帯はドラッグ判定に含まれないが、そこは余白ではない。
+			var top := HEADER + _row_at(point) * row_height
+			var blank := true
+			for index: int in row.members:
+				var track: Dictionary = workbench.shot.tracks[index]
+				if not track.get("locked", false):
+					continue
+				var on_point := point.y < top + BAND_TOP and track.has("midpoints") \
+						and preload("cutscene_band_points.gd").nearest(self, track, time_at(point.x)) >= 0
+				if on_point or _band_rect(track, top).has_point(point):
+					blank = false
+					break
+			if blank:
+				_focus_layer(int(row.layer))
 			workbench._open_add_menu(int(row.layer), time_at(point.x))
 		return true
+
+
+	# 選択中の帯と再生位置は維持する。右ドラッグの途中では呼ばない。
+	func _focus_layer(layer: int) -> void:
+		workbench._layer_cursor = layer
+		workbench._layer_panel.sync_target()
+		queue_redraw()
 
 
 	func _cursor_time(event: InputEventMouse, prepare: bool) -> float:
@@ -1232,9 +1253,7 @@ class Timeline extends Control:
 				if workbench._display == 0 and hit == BandHit.OUTSIDE and event.position.x >= LABELS and not event.shift_pressed:
 					var cursor_row := _row_data(event.position)
 					if not cursor_row.is_empty() and String(cursor_row.prop).is_empty():
-						workbench._layer_cursor = int(cursor_row.layer)
-						workbench._layer_panel.sync_target()
-						queue_redraw()
+						_focus_layer(int(cursor_row.layer))
 				var edge := hit in [BandHit.LEFT_EDGE, BandHit.RIGHT_EDGE]
 				if hit != BandHit.OUTSIDE and not event.is_command_or_control_pressed() and (edge or not event.shift_pressed):
 					_start_band_drag(event.position, hit)
