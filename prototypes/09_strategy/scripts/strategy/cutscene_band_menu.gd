@@ -1,6 +1,8 @@
 # AviUtl2 2.1.21a の「レイヤー円」から取得した帯メニュー。
 extends RefCounted
 
+const LengthDialog := preload("cutscene_length_dialog.gd")
+
 const Points := preload("cutscene_band_points.gd")
 const Groups := preload("cutscene_band_groups.gd")
 const Keys := preload("cutscene_key_tools.gd")
@@ -21,6 +23,7 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var cursor: float = board.time if clicked < 0.0 else clicked
 	var at: float = board.time if clicked < 0.0 or line.point_at_playhead else roundf(cursor * line.FPS) / line.FPS
 	var enabled := {
+		"長さを変更": editable,
 		"中間点を追加": editable and Points.can_add(track, at),
 		"中間点を削除": editable and Points.nearest(line, track, cursor) >= 0,
 		"切り取り": editable, "コピー": editable, "削除": editable, "複製": editable,
@@ -74,6 +77,7 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 		"削除": board._remove_bands(false)
 		"複製": board._duplicate_bands()
 		"分割": board._split_current_track(at)
+		"長さを変更": LengthDialog.show_for(board, board._timeline)
 		"中間点を追加": Points.edit(board, board.shot.tracks[index], at, false)
 		"中間点を削除": Points.edit(board, board.shot.tracks[index], cursor, true)
 		"オブジェクト名を変更": board._rename_object(board.shot.tracks[index])

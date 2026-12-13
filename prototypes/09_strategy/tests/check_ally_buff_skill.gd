@@ -128,10 +128,11 @@ func _validity() -> void:
 	_check(all_good, "全部の欄を範囲内で書いた補助の技は正しい")
 	var attack := {"name": "矢", "kind": "homing_shot", "reach": 6, "speed": 10, "distance": 10}
 	var heal := {"name": "手当て", "kind": "ally_heal", "reach": 6, "amount": 10}
+	# #1792 から回復の技（と範囲の技）は target を書ける。ほかの攻撃の技は今までどおり偽。
 	_check(Skill.valid(attack, effects) and Skill.valid(heal, effects)
 		and not Skill.valid(_with(attack, {"target": {"shape": "circle"}}), effects)
-		and not Skill.valid(_with(heal, {"target": {"shape": "circle"}}), effects),
-		"攻撃・回復の技に target を付けると偽（付けなければ今と同じ真）")
+		and Skill.valid(_with(heal, {"target": {"shape": "circle"}}), effects),
+		"弾の技に target を付けると偽、回復の技は真（付けなければ今と同じ真）")
 	_check(Skill.target_problem({"base": "target"}, base, effects).contains("予約")
 		and Skill.target_problem({"shape": "all"}, base, effects).is_empty(), "target_problem が理由の文を返す")
 	# 既存の見本の技はすべて今と同じく正しい（補助の技は見本にも足した）。

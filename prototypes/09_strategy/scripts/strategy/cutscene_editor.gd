@@ -1592,6 +1592,8 @@ class Timeline extends Control:
 			_draw_marker_snap(font)
 		if show_edge_time and band_row >= 0 and _band_action != BandHit.BODY and absf(_band_point.x - _band_pointer) >= 2.0:
 			_draw_edge_time(font)
+		if show_edge_time:
+			_points.draw_time(self, font)
 		draw_set_transform(Vector2.ZERO)
 
 
@@ -1741,6 +1743,7 @@ class Timeline extends Control:
 					ink = Color("#ffd283") if state == "単独" else Color("#77838a")
 				if not _band_id.is_empty() and _edge_preview.has(i):
 					track = _edge_preview[i]
+				track = _points.shown(track)
 				var band := _band_rect(track, top)
 				if band.end.x > LABELS and band.position.x < size.x:
 					if track.kind == "audio":
@@ -1783,7 +1786,7 @@ class Timeline extends Control:
 			var item := rows.at(row)
 			if not String(item.prop).is_empty():
 				var shown_track: Dictionary = tracks[item.track] if _band_id.is_empty() else _edge_preview.get(item.track, tracks[item.track])
-				_draw_channel_row(font, shown_track, item.prop, HEADER + row * row_height,
+				_draw_channel_row(font, _points.shown(shown_track), item.prop, HEADER + row * row_height,
 					item.track == workbench.selected and item.prop == workbench.channel)
 		for ref: Array in workbench._key_selection:
 			var slot: Array = tracks_by_id.get(ref[0], [])
@@ -2317,6 +2320,7 @@ func is_edit_dirty() -> bool:
 func _edit_view() -> Dictionary:
 	return {"selected":selected, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
 		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
+		"hidden_ids":_preview_hidden_ids.keys(), "muted_ids":_preview_muted_ids.keys(),
 		"individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
 
 
@@ -2444,6 +2448,7 @@ func restore_edit_history_position(position: int) -> bool:
 	var entry := _history[position] if backward else _history[position - 1]
 	var view: Dictionary = entry.before_view if backward else entry.after_view
 	pause()
+	_restore_returning_preview(view, position)
 	_last_model = entry.before if backward else entry.after
 	shot.clear()
 	shot.merge(_last_model.duplicate(true))
@@ -3618,6 +3623,45 @@ func _move_selected_track(direction: int) -> void:
 
 
 
+# 下見だけの設定。新しいIDに移し、元と複製先を別々に切り替えられるようにする。
+func _inherit_layer_preview(copied_ids: Dictionary) -> void:
+	for id: String in copied_ids:
+		if _preview_hidden_ids.has(id):
+			_preview_hidden_ids[copied_ids[id]] = true
+		if _preview_muted_ids.has(id):
+			_preview_muted_ids[copied_ids[id]] = true
+	_canvas.set_preview_tracks(_preview_hidden_ids, _preview_muted_ids, _preview_solo_id)
+
+
+# 履歴の移動前から存在する帯には、編集中に切り替えた現在の表示状態を優先する。
+func _restore_returning_preview(view: Dictionary, position: int) -> void:
+	var hidden: Array = view.get("hidden_ids", [])
+	var muted: Array = view.get("muted_ids", [])
+	if hidden.is_empty() and muted.is_empty() and _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty():
+		return
+	var existing := {}
+	for track: Dictionary in shot.tracks:
+		existing[track.id] = true
+	# 途中で削除した帯と、新しく同じIDを割り当てた帯は別物として扱う。
+	for step in range(mini(_history_position, position), maxi(_history_position, position) - 1):
+		var continuous := {}
+		for track: Dictionary in _history[step].after.tracks:
+			if existing.has(track.id):
+				continuous[track.id] = true
+		existing = continuous
+	for states: Dictionary in [_preview_hidden_ids, _preview_muted_ids]:
+		for id: String in states.keys():
+			if not existing.has(id):
+				states.erase(id)
+	for id: String in hidden:
+		if not existing.has(id):
+			_preview_hidden_ids[id] = true
+	for id: String in muted:
+		if not existing.has(id):
+			_preview_muted_ids[id] = true
+	_canvas.set_preview_tracks(_preview_hidden_ids, _preview_muted_ids, _preview_solo_id)
+
+
 # 表示だけを切り替える。音声は消音、映像は非表示にし、作品や履歴には書き込まない。
 func _toggle_layer_preview(layer: int, others: bool) -> void:
 	var layers := Layers.layers_in_track_order(shot)
@@ -3943,7 +3987,7 @@ func _remove_track_at(index: int) -> void:
 
 
 # 元の場面辞書は開いている作品と共有したまま、分割した帯だけを保存する。
-func _split_current_track(at := -1.0, point := -1) -> void:
+func _split_current_track(at := -1.0, point_preview := {}) -> void:
 	var track := _current()
 	if at < 0.0:
 		if _track_split.disabled:
@@ -3951,11 +3995,12 @@ func _split_current_track(at := -1.0, point := -1) -> void:
 		at = time
 	if track.is_empty() or track.get("locked", false):
 		return
-	var result := Cuts.split_track(shot, selected, at, _id(String(track.kind)))
-	# 押下中に調整した点を分割位置へ移す。元データを変えず分割と一緒に履歴へ入れる。
-	if point >= 0 and result.problem.is_empty():
-		for side in [selected, selected + 1]:
-			result.shot.tracks[side].midpoints[point] = at - Cuts.key_origin(track)
+	var source := shot
+	if not point_preview.is_empty():
+		source = shot.duplicate()
+		source.tracks = shot.tracks.duplicate()
+		source.tracks[selected] = point_preview
+	var result := Cuts.split_track(source, selected, at, _id(String(track.kind)))
 	var problem: String = result.problem
 	if problem.is_empty():
 		problem = Composition.replacement_problem(result.shot, _project, _origin)

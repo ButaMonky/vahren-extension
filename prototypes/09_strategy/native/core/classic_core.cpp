@@ -46,6 +46,29 @@ void resize_value(float &value, const ClassicResize &r, const ClassicPart &part,
 	if (r.max >= 0.0f) value = std::min(value, r.max);
 }
 
+// 地図の外へこれより遠く（px、弾の大きさの半分を足す）出た弾は消す（#1800）。曲がって戻る追う弾のために余裕を取る。
+constexpr float FIELD_MARGIN = 256.0f;
+
+// 地図の外へ遠く出たか（#1800）。もう誰にも当たらないのに残ると、弾の数の上限（SHOTS_MAX）に届いて技が使えなくなる。
+bool outside_field(const ClassicShot &shot, const ClassicWorld &world) {
+	const Vec2 field = world.field_px();
+	if (field.x <= 0.0f || field.y <= 0.0f) return false;
+	const float m = FIELD_MARGIN + std::max(shot.w, shot.h) * 0.5f;
+	return shot.pos.x < -m || shot.pos.y < -m || shot.pos.x > field.x + m || shot.pos.y > field.y + m;
+}
+
+// 終わる手立ての無くなった弾か（#1800）：time を書かず、もう動かず、もう当たりを調べず、間隔で次の部品も出さない。
+// 投げた弾（throw・arc・drop）が落ちて外れた、止まった弾（speed 0）が1回の当たりを調べ終えた、など。
+// 残すと画面に止まったまま消えず、増え続けて弾の数の上限に届くと、誰も原作式の技を使えなくなる（撃てずに立ち止まる）。
+// 当たり直す弾（hard）・相殺する弾（offset）・先頭について行く弾は、まだ役目があるので残す。
+bool spent(const ClassicPart &part, const ClassicShot &shot) {
+	if (part.time >= 0 || part.next_interval > 0 || part.offset_mode != 0 || shot.lead >= 0) return false;
+	if (part.hard != 0 && part.damage >= -1) return false;
+	if (lands(part)) return shot.landed >= 0;   // 落ちたコマの1回の当たりは調べ終えた
+	if (part.movetype != CLASSIC_MOVE_STRAIGHT || shot.speed != 0.0f || part.resize_s.step != 0.0f) return false;
+	return part.damage < -1 || shot.frame >= part.damage + 1;   // 止まった弾の当たりは経過 == damage+1 の1回だけ
+}
+
 // 持ち主の中心（倒れていれば最後に見た所）。circle・swing の回る中心。
 Vec2 owner_center(ClassicShot &shot, ClassicWorld &world) {
 	if (shot.owner >= 0 && world.unit_alive(shot.owner)) shot.start = world.unit_center_px(shot.owner);
@@ -472,6 +495,11 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		}
 		const bool swept = follow_lead(part, shot) ? false : move(part, shot, f, world);
 		shot.frame++;
+		// 地図の外へ遠く出た弾は消す（#1800）。地図の外で次の部品を出しても意味が無いので next_last は出さない。
+		if (outside_field(shot, world)) {
+			shot.done = true;
+			continue;
+		}
 		const bool landing = lands(part);
 		if (landing && shot.landed < 0) continue;   // まだ空中：終わらず、当たらない
 		// 終わり：経過が time を超えた（落ちる型は落ちてからの経過）、または進んだ距離が range 以上
@@ -485,18 +513,21 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			continue;
 		}
 		if (part.next_interval > 0 && f % part.next_interval == 0) spawn_next(book, shot, shot.pos, world);
-		// 当たりを調べるコマか。
-		if (part.damage < -1) continue;
-		bool check;
-		if (landing) {
-			// 落ちる型：落ちたコマに1回（hard≠0 なら落ちてから hard コマごと）。仮
-			check = part.hard != 0 ? elapsed % part.hard == 0 : elapsed == 0;
-		} else if (shot.speed != 0.0f) {
-			check = f >= part.damage && (part.hard == 0 || f % part.hard == 0);
-		} else {
-			check = part.hard != 0 ? f % part.hard == 0 : shot.frame == part.damage + 1;
+		// 当たりを調べるコマか（damage < −1 なら調べない）。
+		if (part.damage >= -1) {
+			bool check;
+			if (landing) {
+				// 落ちる型：落ちたコマに1回（hard≠0 なら落ちてから hard コマごと）。仮
+				check = part.hard != 0 ? elapsed % part.hard == 0 : elapsed == 0;
+			} else if (shot.speed != 0.0f) {
+				check = f >= part.damage && (part.hard == 0 || f % part.hard == 0);
+			} else {
+				check = part.hard != 0 ? f % part.hard == 0 : shot.frame == part.damage + 1;
+			}
+			if (check) resolve_hits(book, shot, world);
 		}
-		if (check) resolve_hits(book, shot, world);
+		// 終わる手立ての無くなった弾は、ここで終わる（next_last は「終わるとき」なので出す。#1800）。
+		if (!shot.done && spent(part, shot)) finish(book, shot, world);
 	}
 	resolve_cancels(book, world);
 	// 終わった弾を消し、新しい弾を入れる（どちらも作られた順のまま）。

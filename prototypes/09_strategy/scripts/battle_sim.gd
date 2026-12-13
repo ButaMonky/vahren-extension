@@ -234,6 +234,7 @@ var _target_person_numbers := {}
 var _target_points := {}
 var _target_areas := {}
 var _ally_buff_types: Array[int] = []
+var _target_skill_types: Array[int] = []  # target の欄を書いた範囲の技・回復の技の型（#1792）
 var _target_by_script := false            # 命中時・かけたときの Lua に select_units がある（人材の番号と目印を登録する）
 var _target_pick_runner: TargetPickLua = null   # 「Luaで選ぶ」（#1383 ⑤d）
 var _target_pick_mask := PackedByteArray()      # 型の番号 → 1 なら「Luaで選ぶ」を呼ぶ
@@ -875,7 +876,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		native.set_vt_rules(_vt_native_rules())
 	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
-	_target_by_script = _hit_lua_selects()
+	_target_by_script = _hit_lua_selects() or _gimmick_trigger_selects(programs)
 	_target_person_numbers = _target_persons_of(stage)
 	_register_target_select()
 	_setup_target_pick_lua()
@@ -1258,15 +1259,22 @@ func _pull() -> void:
 
 # ギミックの開始条件の読み取り（#1762 段階Q5、LUA-QUERY-FUNCTIONS §7）。読むだけで、乱数は渡さない。
 #   人材（find_persons・person_get・person_units）・残り秒・ユニットの体力・生死・陣営・距離。知らない名前は nil。
+#   #1792：技の Lua と同じ unit_*（隊長か・建物か・人材・元の人材・写しか・兵種・位置・状態・能力）と select_units。
 func battle_query_read(what: Variant, unit_value: Variant, extra: Variant) -> Variant:
 	var name := String(what)
 	match name:
 		"person_filter", "person_sort", "person_get", "person_warn", "person_units", "battle_time_left":
 			return _person_query_read(name, extra)
-		"unit_hp", "unit_max_hp", "unit_alive", "unit_side", "unit_distance", "unit_distance_to":
+		"unit_hp", "unit_max_hp", "unit_alive", "unit_side", "unit_distance", "unit_distance_to",\
+				"unit_is_leader", "unit_is_building", "unit_person", "unit_origin", "unit_is_copy", "unit_type",\
+				"unit_pos", "unit_has_status", "unit_stat", "unit_stat_consti", "unit_stat_custom":
+			# #1792：技の Lua と同じ unit_* を読む（_unit_read。読むだけ）。
 			if not Growth.is_number(unit_value) or int(unit_value) < 0 or int(unit_value) >= n:
 				return false if name == "unit_alive" else null
 			return _unit_read(name, int(unit_value), extra)
+		# 対象選び（#1792）。乱数を引かない形だけ。誤りは文で返す。
+		"select_units":
+			return _gimmick_select_units(extra)
 		# 天気（#1558）：いまの種類の id と、強さ 0〜1。表示の雨粒ではなく計算側の状態を読む。
 		"battle_weather":
 			return weather.kind
@@ -2190,10 +2198,15 @@ func _setup_late_type(index: int) -> void:
 		var entry: Array = _skill_hit_sources[i]
 		selects = selects or (entry[1] is String and String(entry[1]).contains("select_units"))
 	var buff := definition.get("ally_buff") is Dictionary
-	if (buff or selects) and _late_target_registry() and buff:
-		_ally_buff_types.append(index)
-		_register_ally_buff_type(index)
-		_setup_target_pick_type(index)
+	var targeted := _has_skill_target(definition)
+	if (buff or selects or targeted) and _late_target_registry():
+		if buff:
+			_ally_buff_types.append(index)
+			_register_ally_buff_type(index)
+			_setup_target_pick_type(index)
+		elif targeted:
+			_target_skill_types.append(index)
+			_register_target_skill_type(index)
 	_hook_native_flags()
 	if native.has_method("get_homing_impact_splashes") and definition.has("homing_shot") and definition.has("impact_splash"):
 		homing_splash_enabled = true
@@ -2208,7 +2221,7 @@ func _setup_late_type(index: int) -> void:
 # 補助の技や select_units を開始時に使っていなかった戦闘で、目印と人材の番号を後から登録する。
 #   人材の番号は今のユニットにだけ付くので、これより前へは巻き戻さない。使えないライブラリなら false。
 func _late_target_registry() -> bool:
-	if not _ally_buff_types.is_empty() or _target_by_script:
+	if not _ally_buff_types.is_empty() or not _target_skill_types.is_empty() or _target_by_script:
 		return true
 	if not native.has_method(&"set_unit_type_ally_buff"):
 		_target_warn("この戦闘ライブラリは補助の技と select_units に対応していません。")
@@ -4601,7 +4614,7 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 
 # ---------- 補助の技と対象選び（#1383 成長⑤） ----------
 const EV_BUFF := 6
-const TARGET_BASE_NUMBERS := {"self": 0, "person": 3, "mark": 4}
+const TARGET_BASE_NUMBERS := {"self": 0, "impact": 2, "person": 3, "mark": 4}
 const TARGET_SHAPE_NUMBERS := {"circle": 0, "fan": 1, "line": 2, "area": 3, "all": 4}
 const TARGET_SIDE_NUMBERS := {"ally": 0, "enemy": 1, "both": 2}
 const TARGET_ROLE_BITS := {"leader": 1, "troop": 2, "building": 4}
@@ -4628,24 +4641,48 @@ func _target_persons_of(stage: Dictionary) -> Dictionary:
 #   目印と人材の番号は、補助の技か select_units を使う Lua がある戦闘だけ登録する（無い戦闘の途中保存は版28以下のまま）。
 func _register_target_select() -> void:
 	_ally_buff_types.clear()
+	_target_skill_types.clear()
 	_target_points.clear()
 	_target_areas.clear()
 	for index in types.size():
 		if types[index].get("ally_buff") is Dictionary:
 			_ally_buff_types.append(index)
-	if _ally_buff_types.is_empty() and not _target_by_script:
+		elif _has_skill_target(types[index]):
+			_target_skill_types.append(index)
+	if _ally_buff_types.is_empty() and _target_skill_types.is_empty() and not _target_by_script:
 		return
 	if not native.has_method(&"set_unit_type_ally_buff"):
 		_target_warn("この戦闘ライブラリは補助の技と select_units に対応していません。")
 		_ally_buff_types.clear()
+		_target_skill_types.clear()
 		_target_by_script = false
 		return
 	_register_target_marks()
 	for index: int in _ally_buff_types:
 		_register_ally_buff_type(index)
+	for index: int in _target_skill_types:
+		_register_target_skill_type(index)
+
+
+# 型 definition が target の欄を書いた範囲の技・回復の技か（#1792。補助の技は別に数える）。
+static func _has_skill_target(definition: Dictionary) -> bool:
+	return definition.get("target") is Dictionary and not definition.get("ally_buff") is Dictionary \
+		and (definition.has("area_burst") or definition.has("ally_heal"))
+
+
+# target の欄を書いた範囲の技・回復の技の型 index に、対象選びを登録する（#1792）。
+#   C++ はこの登録があるときだけ、当てる相手・回復する相手を共通の対象選びで決める（無い型は今までの決め方）。
+func _register_target_skill_type(index: int) -> void:
+	var definition: Dictionary = types[index]
+	var label := "%s（%s）" % ["範囲の技" if definition.has("area_burst") else "回復の技", type_ids[index]]
+	if not native.set_unit_type_target(index, _native_target(definition.target, label)):
+		_target_warn("%sの対象の指定を戦闘に登録できません。" % label)
 
 
 # 地図の地点・区域を、名前の文字の順に目印として C++ へ登録する。
+#   続けて、名前（event_name）の付いた地図の物（城門など）を、名前の文字の順に点の目印として足す（#1792）。
+#   物の点は、物が占めるマスの真ん中の平均。地点・区域と同じ名前の物は足さない（地点・区域が先）。
+#   目印は途中保存に入らないが、読み直すときも始めの地図からこの関数で同じ順に登録し直すので、番号は同じになる。
 func _register_target_marks() -> void:
 	var names := {}
 	for point_name: Variant in map.points:
@@ -4661,6 +4698,25 @@ func _register_target_marks() -> void:
 		if map.areas.has(mark_name):
 			var rect: Rect2i = map.areas[mark_name]
 			_target_areas[mark_name] = native.add_target_mark(1, Vector2(rect.position), Vector2(rect.end - Vector2i.ONE))
+	var objects := {}
+	for ob: Variant in map.objects:
+		var object_name := String(ob.get("event_name", "")).strip_edges() if ob is Dictionary else ""
+		if not object_name.is_empty() and not names.has(object_name):
+			objects[object_name] = true
+	var object_order := PackedStringArray(objects.keys())
+	object_order.sort()
+	for object_name: String in object_order:
+		var ob := map.object_by_event_name(object_name)   # 同じ名前の物が2つ以上なら空（どれか決まらないので足さない）
+		if ob.is_empty():
+			continue
+		var cells: Array[Vector2i] = map.object_cells(ob)
+		if cells.is_empty():
+			continue
+		var sum := Vector2.ZERO
+		for cell: Vector2i in cells:
+			sum += Vector2(cell) + Vector2(0.5, 0.5)
+		var point := sum / float(cells.size())
+		_target_points[object_name] = native.add_target_mark(0, point, point)
 
 
 # 補助の技の型 index に、対象選びとかける状態を登録する（後から足した型にも使う）。
@@ -4750,7 +4806,8 @@ func _target_warn(message: String) -> void:
 
 # 出撃枠の本人（部隊の先頭）に人材の番号を付ける。補助の技も select_units も無い戦闘では付けない（途中保存の版を変えない）。
 func _mark_person_unit(person: String, squad: int) -> void:
-	if (_ally_buff_types.is_empty() and not _target_by_script) or not _target_person_numbers.has(person):
+	if (_ally_buff_types.is_empty() and _target_skill_types.is_empty() and not _target_by_script) \
+			or not _target_person_numbers.has(person):
 		return
 	var members: PackedInt32Array = native.get_squad_members(squad)
 	if not members.is_empty():
@@ -4761,6 +4818,17 @@ func _mark_person_unit(person: String, squad: int) -> void:
 func _hit_lua_selects() -> bool:
 	for entry: Array in _skill_hit_sources:
 		if entry.size() > 1 and entry[1] is String and String(entry[1]).contains("select_units"):
+			return true
+	return false
+
+
+# ギミックの開始条件（trigger.lua）の本文に select_units があるか（#1792）。あれば人材の番号と目印を登録する。
+#   地図の切り替え先の台本も含める（開始時に登録しておかないと、途中から番号を付けられないため）。
+static func _gimmick_trigger_selects(programs: Array) -> bool:
+	for program: Variant in programs:
+		var trigger: Variant = program.get("trigger") if program is Dictionary else null
+		var source: Variant = trigger.get("lua") if trigger is Dictionary else null
+		if source is String and String(source).contains("select_units"):
 			return true
 	return false
 
@@ -4885,6 +4953,81 @@ func _script_select_units(caster: int, raw: Variant) -> Variant:
 	if same != null:
 		spec["same_origin_of"] = int(same)
 	return Array(native.select_units(from, spec))
+
+
+# ギミックの開始条件の select_units{...}（#1792）。誤りは文で返し、Lua の側で error にする。
+#   ギミックには技を使う人（自分）がいないので、基準は unit（base_unit）・mark・person だけ。
+#   味方・敵は、base = "unit" なら base_unit の人から（技の Lua と同じ）、mark・person なら team（0/1）の陣営から見る。
+#   開始条件は何度も評価されるので、戦闘の乱数を引く pick = "random" は誤り（引くと戦闘の結果が変わる）。
+#   mark・person のときは、その陣営の兵を1人「見る人」にして C++ の対象選びを使う。見る人は計算には何も残さない。
+func _gimmick_select_units(raw: Variant) -> Variant:
+	if not raw is Dictionary:
+		return "select_units には表 {...} を渡してください。"
+	var target: Dictionary = (raw as Dictionary).duplicate()
+	var base: Variant = target.get("base")
+	if base in ["self", "target", "impact"]:
+		return "開始条件には技を使う人がいないので、select_units の base = \"%s\" は使えません（unit・mark・person を使えます）。" % base
+	if not base in ["unit", "mark", "person"]:
+		return "開始条件の select_units には base（\"unit\"・\"mark\"・\"person\" のどれか）を書いてください。"
+	if target.has("skip_affected"):
+		return "開始条件の select_units では skip_affected（技の状態がまだ無い人）は使えません。"
+	match target.get("pick"):
+		"random":
+			return "ここでは乱数を使えません（select_units の pick = \"random\"）。"
+		"lua":
+			return "select_units では pick = \"lua\" は使えません。"
+	var shape: Variant = target.get("shape", "circle")
+	if shape in ["circle", "fan"] and not target.has("radius"):
+		return "開始条件の select_units で shape = \"%s\" には radius（半径）が要ります。" % shape
+	var has_team := target.has("team")
+	var view: Variant = target.get("team")
+	target.erase("team")
+	if base == "unit":
+		if has_team:
+			return "開始条件の select_units で base = \"unit\" のときは team を書けません（味方・敵は base_unit の人から見ます）。"
+		return _script_select_units(-1, target)
+	if has_team and not _whole_in(view, 0, 1):
+		return "select_units の team は 0 か 1 で指定してください。"
+	if shape in ["fan", "line"]:
+		return "開始条件の select_units で base = \"%s\" のときは向きが決まらないので、shape = \"%s\" は使えません（base = \"unit\" なら使えます）。" % [base, shape]
+	if target.has("include_self"):
+		return "開始条件の select_units の include_self は base = \"unit\" のときだけ書けます。"
+	var side: Variant = target.get("side", "ally")
+	if side in ["ally", "enemy"] and not has_team:
+		return "開始条件の select_units で side = \"%s\" のときは、どちらの陣営から見た味方・敵かを team = 0 か 1 で書いてください。" % side
+	var view_team := int(view) if has_team else 0
+	var viewer := _gimmick_select_viewer(view_team, side == "enemy")
+	if viewer < 0:
+		return []
+	if side == "ally" and team[viewer] != view_team:
+		return []   # その陣営の兵が1人もいない
+	if side == "enemy" and team[viewer] != view_team:
+		target["side"] = "both"   # その陣営の兵が1人もいない：全員から、下でその陣営を除く
+	var chosen: Variant = _script_select_units(viewer, target)
+	if side == "enemy" and chosen is Array:
+		# 見る人の技が味方にも当たる（friendly_fire）ときの巻き込みを除く。ふつうは何も変わらない。
+		chosen = (chosen as Array).filter(func(unit: int) -> bool: return team[unit] != view_team)
+	return chosen
+
+
+# ギミックの select_units の「見る人」：陣営 view_team の一番小さい番号のユニット（倒れていてもよい）。
+#   敵を選ぶときは、技が味方に当たらない（friendly_fire 0）兵を先に選ぶ。陣営に誰もいなければ一番小さい番号。
+func _gimmick_select_viewer(view_team: int, enemy: bool) -> int:
+	var first := -1
+	var count := mini(n, team.size())
+	for unit in count:
+		if team[unit] != view_team:
+			continue
+		if first < 0:
+			first = unit
+		if not enemy:
+			return unit
+		var kind: int = utype[unit] if unit < utype.size() else -1
+		if kind >= 0 and kind < types.size() and int(types[kind].get("friendly_fire", 0)) == 0:
+			return unit
+	if first < 0 and count > 0:
+		first = 0
+	return first
 
 
 # 技の Lua の人材の写しを用意する（#1721 段階Q4）。写しが無い・壊れているときは、この戦闘の出撃枠の人材だけで作る。
@@ -6379,6 +6522,7 @@ func _install_late_types(candidate) -> void:
 	_read_area_impacts = _read_area_impacts or candidate._read_area_impacts
 	_read_summon_sources = _read_summon_sources or candidate._read_summon_sources
 	_ally_buff_types = candidate._ally_buff_types
+	_target_skill_types = candidate._target_skill_types
 	_target_by_script = candidate._target_by_script
 	_target_points = candidate._target_points
 	_target_areas = candidate._target_areas

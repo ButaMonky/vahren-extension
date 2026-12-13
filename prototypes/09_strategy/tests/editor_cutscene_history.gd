@@ -309,8 +309,8 @@ func _marker_history(png: String, path: String) -> void:
 	root.add_child(map)
 	map._inspect_project()
 	await process_frame
-	var panel := map.get_child(-1) as Editor.ProjectInspector
-	if not _check(panel != null, "作品検査の一覧を開く"):
+	var panel := map._project_issues
+	if not _check(panel != null and panel.is_visible_in_tree(), "作品検査の一覧を開く"):
 		map.queue_free()
 		await process_frame
 		return
@@ -380,7 +380,8 @@ func _drag_marker_and_fix_camera(work, map, path: String) -> void:
 	work.seek(0.75)
 	var timeline: Control = work._timeline
 	var prior := _position(work)
-	_drag(timeline, Vector2(timeline.pixel(2.25), 36.0), Vector2(timeline.pixel(2.75), 36.0))
+	var marker_y: float = timeline._scroll_y() + (timeline.MARKER_TOP + timeline.MARKER_BOTTOM) * 0.5
+	_drag(timeline, Vector2(timeline.pixel(2.25), marker_y), Vector2(timeline.pixel(2.75), marker_y))
 	_check(_position(work) == prior + 1 and is_equal_approx(float(work.shot.markers[0].time), 2.75),
 		"目印を何度かドラッグして離しても、一操作として履歴に入る")
 	work.undo_edit()

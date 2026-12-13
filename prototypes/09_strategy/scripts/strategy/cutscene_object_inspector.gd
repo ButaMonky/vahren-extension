@@ -1,6 +1,8 @@
 # 選択中の帯の時間と設定をまとめる。スクロールしても時間表示は固定する。
 extends HBoxContainer
 
+const LengthDialog := preload("cutscene_length_dialog.gd")
+
 const Points := preload("cutscene_band_points.gd")
 const TrackBar := preload("cutscene_track_bar.gd")
 const MENU_PATH := "res://scripts/strategy/cutscene_inspector_menus.json"
@@ -355,22 +357,31 @@ func _draw_time() -> void:
 	var stroke := maxf(1.0, 1.0 / strip.get_viewport().get_stretch_transform().get_scale().x)
 	strip.draw_rect(Rect2(6, 11, width, 19), Color("202020"))
 	var playhead := -1.0
+	var first := start
+	var span := duration
+	var local_time := elapsed
+	if duration > 0 and board._timeline._points.dragging():
+		var preview: Dictionary = board._timeline._points.shown(board._current())
+		if not preview.is_empty():
+			first = preview.start
+			span = float(preview.end) - first
+			local_time = clampf(board.time - first, 0.0, span)
 	var left := "---- / ----"
 	var right := "--:--.-- / --:--.--"
-	if duration > 0.0:
+	if span > 0.0:
 		var start_color := Color("3040e0")
 		var end_color := Color("2030c0")
 		strip.draw_polygon(PackedVector2Array([Vector2(6, 19), Vector2(6 + width, 19),
 			Vector2(6 + width, 30), Vector2(6, 30)]),
 			PackedColorArray([start_color, end_color, end_color, start_color]))
-		var total := maxi(1, roundi(duration * board.MARKER_FPS))
-		var current := mini(total, 1 + floori(elapsed * board.MARKER_FPS + 0.00001))
-		playhead = 6.0 + roundf(width * elapsed / duration)
+		var total := maxi(1, roundi(span * board.MARKER_FPS))
+		var current := mini(total, 1 + floori(local_time * board.MARKER_FPS + 0.00001))
+		playhead = 6.0 + roundf(width * local_time / span)
 		left = "%d / %d" % [current, total]
-		right = _stamp(elapsed) + " / " + _stamp(duration)
+		right = _stamp(local_time) + " / " + _stamp(span)
 		if frames:
-			right = "%d / %d" % [roundi((start + elapsed) * board.MARKER_FPS), roundi((start + duration) * board.MARKER_FPS)]
-	_draw_intervals(width, stroke)
+			right = "%d / %d" % [roundi((first + local_time) * board.MARKER_FPS), roundi((first + span) * board.MARKER_FPS)]
+	_draw_intervals(width, stroke, first, span, local_time)
 	if playhead >= 0:
 		strip.draw_rect(Rect2(playhead, 11, stroke, 19), Color("b53245"))
 	var font := preload("cutscene_ui_font.gd").regular()
@@ -397,15 +408,15 @@ func point_at(pos: Vector2) -> int:
 	return result
 
 
-func _draw_intervals(width: float, stroke: float) -> void:
+func _draw_intervals(width: float, stroke: float, first: float, span: float, local_time: float) -> void:
 	var times: Array[float] = []
-	if duration > 0.0:
+	if span > 0.0:
 		times = board._timeline._points.visible_times(board._current())
-	var segment := times.bsearch(start + elapsed, false)
-	times.push_front(start)
-	times.append(start + duration)
+	var segment := times.bsearch(first + local_time, false)
+	times.push_front(first)
+	times.append(first + span)
 	for i in times.size():
-		var x := 6.0 + (roundf(width * (times[i] - start) / duration) if duration > 0 else width * i)
+		var x := 6.0 + (roundf(width * (times[i] - first) / span) if span > 0 else width * i)
 		strip.draw_rect(Rect2(x, 19, stroke, 11), Color("909090"))
 		if i == segment or i == segment + 1:
 			strip.draw_colored_polygon(PackedVector2Array([Vector2(x - 6, 12), Vector2(x + 7, 12), Vector2(x + 0.5, 19)]), Color("a0a0a0"))
@@ -425,6 +436,7 @@ func _point_menu(menu: PopupMenu, pos: Vector2) -> void:
 	menu.set_item_disabled(0, not Points.can_add(track, at))
 	menu.set_item_disabled(1, hit < 0 and not times.any(func(t: float) -> bool: return absf(t - at) < Points.EPS))
 	menu.set_item_disabled(3, times.is_empty() or count <= times.size())
+	menu.set_item_disabled(4, false)
 	menu.index_pressed.connect(_point_command.bind(menu, track, at, target))
 
 
@@ -435,6 +447,7 @@ func _point_command(i: int, menu: PopupMenu, track: Dictionary, at: float, targe
 		"カーソル位置に中間点を追加": Points.edit(board, track, at, false)
 		"中間点を削除": Points.edit(board, track, target, true)
 		"中間点を均等配置": Points.evenly(board, track)
+		"選択区間の長さを変更": LengthDialog.show_for(board, self, true)
 
 
 # 時間帯内で位置を指定し、ドラッグは端で止める。

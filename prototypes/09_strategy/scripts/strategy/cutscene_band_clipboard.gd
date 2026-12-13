@@ -49,14 +49,8 @@ static func paste(shot: Dictionary, bands: Array[Dictionary], at: float, same_sc
 					return {"problem": "別の場面へは参照先の帯「%s」も一緒にコピーしてください。" % ref}
 	var ids := {}
 	var first := INF
+	_remap_references(copies, names)
 	for track: Dictionary in copies:
-		for field: String in ["id", "split_group", "clip_base"]:
-			if track.has(field) and names.has(track[field]):
-				track[field] = names[track[field]]
-		if track.has("followup") and names.has(track.followup.parent):
-			track.followup.parent = names[track.followup.parent]
-		if track.has("bone_emitter") and names.has(track.bone_emitter.portrait):
-			track.bone_emitter.portrait = names[track.bone_emitter.portrait]
 		first = minf(first, track.start)
 		ids[track.id] = true
 	# クリッピングの土台と子は描画順でも連続させる。既存の列には割り込ませない。
@@ -77,3 +71,42 @@ static func paste(shot: Dictionary, bands: Array[Dictionary], at: float, same_sc
 		Tools.shift_source_origins(track, plan.shift)
 	Layers.sort(model)
 	return {"problem": Cuts.validate(model), "shot": model, "ids": ids, "at": first + plan.shift}
+
+
+static func _remap_references(copies: Array[Dictionary], names: Dictionary) -> void:
+	for track: Dictionary in copies:
+		for field: String in ["id", "split_group", "clip_base"]:
+			if track.has(field) and names.has(track[field]):
+				track[field] = names[track[field]]
+		if track.has("followup") and names.has(track.followup.parent):
+			track.followup.parent = names[track.followup.parent]
+		if track.has("bone_emitter") and names.has(track.bone_emitter.portrait):
+			track.bone_emitter.portrait = names[track.bone_emitter.portrait]
+
+
+# 元の段の直下に同じ時刻で挿入する。鍵付きも含め、クリップボードは変更しない。
+static func duplicate_layer(shot: Dictionary, layer: int) -> Dictionary:
+	var model := shot.duplicate(true)
+	Layers.normalize(model)
+	if maxi(Layers.max_layer(model), Layers.last_named(model)) >= Layers.LAYER_HARD_MAX:
+		return {"problem": "一番下のレイヤーを空けてから複製してください。"}
+	var copies: Array[Dictionary] = []
+	for track: Dictionary in model.tracks:
+		if track.layer > layer:
+			track.layer += 1
+		elif track.layer == layer:
+			var copy := track.duplicate(true)
+			copy.layer = layer + 1
+			copies.append(copy)
+	Layers.remap_names(model, func(n: int) -> int: return n + 1 if n > layer else n)
+	if model.get("layer_names", {}).has(str(layer)):
+		model.layer_names[str(layer + 1)] = model.layer_names[str(layer)]
+	preload("cutscene_band_groups.gd").remap(model, copies)
+	var names := _new_ids(model, copies)
+	var copied_ids := {}
+	for copy: Dictionary in copies:
+		copied_ids[copy.id] = names[copy.id]
+	_remap_references(copies, names)
+	model.tracks.append_array(copies)
+	Layers.sort(model)
+	return {"problem": Cuts.validate(model), "shot": model, "copied_ids": copied_ids}

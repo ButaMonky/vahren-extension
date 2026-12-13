@@ -3,6 +3,10 @@
 #   unit_hp・unit_max_hp・unit_alive・unit_side・unit_distance・unit_distance_to・battle_time_left も読める。
 #   #1558：battle_weather()（天気の id。晴れは "clear"）・weather_strength()（強さ 0〜1）も読める。
 #   開始条件は何度も評価されるので、乱数（pick_random の選ぶ呼び方・random_int）は誤り「ここでは乱数を使えません」。
+#   #1792：技の Lua と同じ unit_is_leader・unit_is_building・unit_person・unit_origin・unit_is_copy・unit_type・
+#   unit_pos・unit_has_status・unit_stat と、select_units{...}（対象選び）も読める。select_units の基準は
+#   unit（base_unit）・mark・person だけ（技を使う人がいないため）。mark・person で味方・敵を選ぶときは
+#   team = 0/1（どちらの陣営から見るか）が要る。pick = "random" は乱数なので誤り。
 extends RefCounted
 
 const ListLib := preload("res://scripts/lua_list_lib.gd")
@@ -93,6 +97,101 @@ function api.unit_distance_to(u, x, y)
     x, y = finite(x, "x"), finite(y, "y")
     if read_query == nil then return nil end
     return read_query("unit_distance_to", u, {x, y})
+end
+-- 技の Lua と同じ unit_*（#1792）。範囲外の番号・倒れた人は nil（真偽の関数は false）。
+local function unit_value(what, empty)
+    return function(u)
+        u = unit_number(u)
+        if read_query == nil then return empty end
+        local value = read_query(what, u, "")
+        if value == nil then return empty end
+        return value
+    end
+end
+for _, what in ipairs({"unit_person", "unit_type", "unit_origin"}) do
+    api[what] = unit_value(what, nil)
+end
+for _, what in ipairs({"unit_is_leader", "unit_is_building", "unit_is_copy"}) do
+    api[what] = unit_value(what, false)
+end
+function api.unit_pos(u)
+    u = unit_number(u)
+    if read_query == nil then return nil end
+    local p = read_query("unit_pos", u, "")
+    if type(p) ~= "table" then return nil end
+    return p[1], p[2]
+end
+function api.unit_has_status(u, id)
+    u = unit_number(u)
+    if type(id) ~= "string" or #id == 0 then error("状態のIDを文字で指定してください", 2) end
+    if read_query == nil then return false end
+    return read_query("unit_has_status", u, id) == true
+end
+-- 能力を読む（技の Lua と同じ名前。consti と custom は key も要る）。知らない名前・倒れた人は nil。
+function api.unit_stat(u, name, key)
+    u = unit_number(u)
+    if type(name) ~= "string" or #name == 0 then error("能力の名前を文字で指定してください", 2) end
+    if name == "consti" or name == "custom" then
+        if type(key) ~= "string" or #key == 0 then
+            error(name .. " は2つ目に名前（" .. (name == "consti" and "属性" or "自作の能力") .. "）を文字で指定してください", 2)
+        end
+        if read_query == nil then return nil end
+        return read_query("unit_stat_" .. name, u, key)
+    end
+    if read_query == nil then return nil end
+    return read_query("unit_stat", u, name)
+end
+-- 対象を選ぶ（#1792）。欄は技の select_units と同じで、ギミック用に team（0/1）がある。
+-- 基準・欄の決まりは戦闘側（battle_sim.gd の _gimmick_select_units）が確かめ、誤りは文で返る。
+local SELECT_KEYS = {base = "string", base_person = "string", base_mark = "string", shape = "string",
+    area = "string", side = "string", in_area = "string", with_status = "string", without_status = "string",
+    pick = "string", radius = "number", angle = "number", length = "number", width = "number",
+    hp_below = "number", count = "number", include_self = "boolean", skip_affected = "boolean",
+    roles = "list", persons = "list", unit_types = "list", base_unit = "number",
+    origins = "list", same_origin = "number", team = "number"}
+local function select_spec(spec)
+    if type(spec) ~= "table" then error("select_units には表 {...} を渡してください", 3) end
+    if spec.pick == "random" then error("ここでは乱数を使えません（select_units の pick = \"random\"）", 3) end
+    if spec.pick == "lua" then error("select_units では pick = \"lua\" は使えません", 3) end
+    local out = {}
+    for key, value in pairs(spec) do
+        local kind = SELECT_KEYS[key]
+        if kind == nil then error("select_units に知らない欄 " .. tostring(key) .. " があります", 3) end
+        if kind == "list" then
+            if type(value) ~= "table" or #value > 256 then
+                error(key .. " は名前の配列 {\"...\"} で書いてください", 3)
+            end
+            local list = {}
+            for i = 1, #value do
+                if type(value[i]) ~= "string" then error(key .. " は名前の配列です", 3) end
+                list[i] = value[i]
+            end
+            out[key] = list
+        elseif type(value) ~= kind then
+            error("select_units の " .. key .. " の値の種類が違います", 3)
+        else
+            out[key] = value
+        end
+    end
+    if out.base == "unit" then
+        if out.base_unit == nil then
+            error("select_units の base = \"unit\" には base_unit（ユニット番号）が要ります", 3)
+        end
+        if out.base_unit ~= out.base_unit or out.base_unit % 1 ~= 0 or out.base_unit < 0 then
+            error("ユニット番号は0以上の整数で指定してください", 3)
+        end
+    elseif out.base_unit ~= nil then
+        error("select_units の base_unit は base = \"unit\" のときだけ書けます", 3)
+    end
+    return out
+end
+function api.select_units(spec)
+    spec = select_spec(spec)
+    if read_query == nil then return {} end
+    local result = read_query("select_units", 0, spec)
+    if type(result) == "string" then error(result, 2) end
+    if type(result) ~= "table" then return {} end
+    return result
 end
 -- 残り秒。制限が無ければ nil。
 function api.battle_time_left()

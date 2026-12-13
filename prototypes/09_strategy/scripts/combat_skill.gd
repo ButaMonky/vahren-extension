@@ -71,7 +71,10 @@ const TARGET_KEYS := ["base", "base_person", "base_mark", "shape", "radius", "an
 	"side", "roles", "include_self", "persons", "unit_types", "in_area", "with_status", "without_status",
 	"skip_affected", "hp_below", "pick", "count", "pick_lua"]
 const TARGET_BASES := ["self", "person", "mark"]
-const TARGET_BASES_RESERVED := ["target", "impact"]
+# 基準 target（狙っている相手）は今の攻撃の相手探しそのもの（#1792 で「base: target ＝ 今の相手探し」と読み替えた）。書けない。
+const TARGET_BASES_RESERVED := ["target"]
+# #1792：対象の指定 target を書ける技の種類。範囲（area_burst）は当てる相手、回復（ally_heal）は回復する相手を選ぶ。
+const TARGET_SKILL_KINDS := ["ally_buff", "ally_heal", "area_burst"]
 const TARGET_SHAPES := ["circle", "fan", "line", "area", "all"]
 const TARGET_SIDES := ["ally", "enemy", "both"]
 const TARGET_ROLES := ["leader", "troop", "building"]
@@ -423,8 +426,9 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
 		return false
-	# 対象選び target は今は補助の技だけで有効（攻撃・回復の読み替えは⑥）。
-	if value.has("target") and value.get("kind") != "ally_buff":
+	# 対象選び target は補助の技と、範囲の技・回復の技（#1792）だけで有効。補助の技は _valid_ally_buff が確かめる。
+	if value.has("target") and value.get("kind") != "ally_buff" and (not value.get("kind") in TARGET_SKILL_KINDS
+			or not target_problem(value.target, value, effect_defs).is_empty()):
 		return false
 	if value.get("kind") == "ally_buff" and not _valid_ally_buff(value, effect_defs):
 		return false
@@ -677,18 +681,41 @@ static func buff_status_known(status: String, effect_defs: Variant) -> bool:
 	return not status.is_empty() and effect_defs is Dictionary and _timed_effect(effect_defs.get(status))
 
 
+# 技の種類ごとの target の既定（#1792）。範囲の技は「着弾した地点の周りの敵（建物も）」＝今までの範囲の当たりと同じ意味。
+#   補助・回復の技（と Lua の select_units）は「自分の周りの味方」。書いた欄はこの既定より優先する。
+static func target_defaults(kind: String) -> Dictionary:
+	if kind == "area_burst":
+		return {"base": "impact", "side": "enemy", "roles": ["leader", "troop", "building"]}
+	return {"base": "self", "side": "ally"}
+
+
+# 戦闘へ渡す target：既定を埋めた写し（範囲の技・回復の技、#1792）。
+static func filled_target(skill: Dictionary) -> Dictionary:
+	var made := target_defaults(String(skill.get("kind", "")))
+	var target: Variant = skill.get("target", {})
+	if target is Dictionary:
+		made.merge((target as Dictionary).duplicate(true), true)
+	return made
+
+
 # 対象選びのブロック（§1.2）の誤りを1つ返す。空なら正しい。エディターの表示にも使う。
+#   skill.kind で書ける欄が変わる（#1792）：範囲の技は基準 impact が使え、陣営は enemy だけ。回復の技は ally だけ。
 static func target_problem(target: Variant, skill: Dictionary, effect_defs: Variant) -> String:
 	if not target is Dictionary:
 		return "対象の指定は表で書いてください。"
 	for key: Variant in target:
 		if not key is String or not TARGET_KEYS.has(key):
 			return "対象の指定に知らない欄 %s があります。" % str(key)
-	var base: Variant = target.get("base", "self")
+	var kind := String(skill.get("kind", ""))
+	var defaults := target_defaults(kind)
+	var base: Variant = target.get("base", defaults.base)
 	if base in TARGET_BASES_RESERVED:
-		return "基準 %s は攻撃の読み替え用に予約されています。" % base
-	if not base in TARGET_BASES:
-		return "基準は self・person・mark のどれかです。"
+		return "基準 %s は攻撃の読み替え用に予約されています（今の攻撃の相手探しが base: target に当たります）。" % base
+	if base == "impact":
+		if kind != "area_burst":
+			return "基準 impact（着弾した地点）は範囲（area_burst）の技だけで使えます。"
+	elif not base in TARGET_BASES:
+		return "基準は impact・self・person・mark のどれかです。" if kind == "area_burst" else "基準は self・person・mark のどれかです。"
 	if (base == "person") != target.has("base_person") or (base == "mark") != target.has("base_mark"):
 		return "基準 person には base_person、mark には base_mark を書きます（他の基準には書きません）。"
 	for key: String in ["base_person", "base_mark", "area", "in_area"]:
@@ -711,6 +738,20 @@ static func target_problem(target: Variant, skill: Dictionary, effect_defs: Vari
 		return "幅は 0.05〜16 です。"
 	if not target.get("side", "ally") in TARGET_SIDES:
 		return "陣営は ally・enemy・both のどれかです。"
+	var side: Variant = target.get("side", defaults.side)
+	if kind == "area_burst":
+		if side != "enemy":
+			return "範囲の技の対象の陣営は enemy だけです（味方への当たり方は friendly_fire で決めます）。"
+		for key: String in ["include_self", "skip_affected"]:
+			if target.has(key):
+				return "範囲の技の対象の指定には %s を書けません。" % key
+	elif kind == "ally_heal":
+		if side != "ally":
+			return "回復の技の対象の陣営は ally だけです。"
+		if target.has("skip_affected"):
+			return "回復の技の対象の指定には skip_affected を書けません（補助の技だけの欄です）。"
+		if target.get("roles") is Array and "building" in target.roles:
+			return "回復の技は建物を回復できません（roles に building は書けません）。"
 	if target.has("roles"):
 		var roles: Variant = target.roles
 		if not roles is Array or roles.is_empty() or roles.any(func(role: Variant) -> bool: return not role in TARGET_ROLES):
@@ -729,6 +770,8 @@ static func target_problem(target: Variant, skill: Dictionary, effect_defs: Vari
 	var pick: Variant = target.get("pick", "all")
 	if not pick in TARGET_PICKS:
 		return "選び方は all・nearest・hp_low・hurt・random・lua のどれかです。"
+	if pick == "lua" and kind in ["area_burst", "ally_heal"]:
+		return "範囲・回復の技の対象の指定では pick = \"lua\" は使えません（補助の技だけ）。"
 	if target.has("count") and not _whole_within(target.count, 1, TARGET_COUNT_MAX):
 		return "人数は 1〜%d です。" % TARGET_COUNT_MAX
 	if (pick == "lua") != target.has("pick_lua"):
@@ -1572,6 +1615,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				circle["pulse_count"] = pulse_count
 				circle["pulse_interval"] = float(skill.get("pulse_interval", PULSE_INTERVAL_DEFAULT))
 			copy["area_burst"] = circle
+			if skill.has("target"):
+				copy["target"] = filled_target(skill)
 			if not skill.get("area_burst_particles", {}).is_empty():
 				copy["area_burst_particles"] = skill.area_burst_particles.duplicate(true)
 		"ground_field":
@@ -1584,6 +1629,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				copy.ground_field["orbit_period"] = skill.orbit_period
 		"ally_heal":
 			copy["ally_heal"] = {"amount": float(skill.amount)}
+			if skill.has("target"):
+				copy["target"] = filled_target(skill)
 		"ally_buff":
 			var status := String(skill.get("status", ""))
 			copy["ally_buff"] = {"skill": String(skill.name), "status": status, "stacks": int(skill.get("stacks", 1)),

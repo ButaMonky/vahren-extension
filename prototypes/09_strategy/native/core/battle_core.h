@@ -317,7 +317,7 @@ struct SummonWave {
 };
 
 // ---- 対象選び（#1383 成長⑤）：基準 × 形 × 絞り込み × 選び方 ----
-// 計算はこの形1か所だけで行う。今は補助の技（ally_buff）だけが使う。
+// 計算はこの形1か所だけで行う。補助の技（ally_buff）と、target の欄を書いた範囲の技・回復の技（#1792）が使う。
 enum TargetBase  { TB_SELF = 0, TB_TARGET = 1, TB_IMPACT = 2, TB_PERSON = 3, TB_MARK = 4 };
 enum TargetShape { TS_CIRCLE = 0, TS_FAN = 1, TS_LINE = 2, TS_AREA = 3, TS_ALL = 4 };
 enum TargetSide  { SIDE_ALLY = 0, SIDE_ENEMY = 1, SIDE_BOTH = 2 };
@@ -400,7 +400,10 @@ struct UnitType {
 	// 1人に複数の技（#1797）：ほかの原作式の技を持つ型（技の型）の番号を、原作の技の一覧の順に並べる（8 個まで）。
 	// 攻撃するときは自分の技 → この順に見て、使える最初の技を使う（原作 0x57C180）。途中保存には入れない（準備で作り直す）。
 	std::vector<int> classic_alternates;
-	TargetSpec target;                    // 対象選び（今は ally_buff だけが使う）。途中保存には入れない
+	TargetSpec target;                    // 対象選び（補助の技、#1792 からは範囲の当たりと回復も）。途中保存には入れない
+	// #1792：技に対象の指定（target の欄）がある。範囲の当たり（resolve_area_impact）と回復（resolve_ally_heals）は
+	// これが真のときだけ共通の対象選びを使い、偽なら今までの決め方のまま（照合値を変えない）。途中保存には入れない。
+	bool target_enabled = false;
 	AllyBuffDef ally_buff;                // 補助の技。途中保存には入れない（復元時は今の型の値を残す）
 	int friendly_fire = 0;                // 味方への当たり方：0=当たらない 1=味方の建物だけ 2=味方の兵と建物
 	FixedStrike fixed_strike;
@@ -752,10 +755,12 @@ public:
 	int classic_fixed_parts() const { return (int)classic_book.parts.size() - (int)classic_lua_parts.size(); }
 	bool set_unit_person(int unit, int person);
 	// 結果は out に入る（毎回 clear）。乱数は random のときだけ使う。
+	// default_radius：spec.radius が 0（書いていない）ときの半径。負なら技の射程（reach + 射程の補正）。
 	void select_targets(const Unit &caster, int profile, const TargetSpec &spec,
-			Vec2 base_point, Vec2 direction, std::vector<int> &out, const TargetPickHandler *lua);
-	// 人材が倒れた・いない、目印が無い → 偽
-	bool target_base_point(const Unit &caster, const TargetSpec &spec, Vec2 &point) const;
+			Vec2 base_point, Vec2 direction, std::vector<int> &out, const TargetPickHandler *lua,
+			float default_radius = -1.0f);
+	// 人材が倒れた・いない、目印が無い → 偽。impact は着弾した地点（範囲の当たりの中心、#1792）。無ければ TB_IMPACT は偽。
+	bool target_base_point(const Unit &caster, const TargetSpec &spec, Vec2 &point, const Vec2 *impact = nullptr) const;
 	// 刻みの外（命中時の Lua など）だけで呼ぶ。pick が lua なら空。
 	std::vector<int> select_for_script(int caster, const TargetSpec &spec);
 	bool set_unit_type_field_option_effect(int type, int channel, int slot, int def);
@@ -1083,6 +1088,9 @@ private:
 	void resolve_area_impact(Unit &source, int profile, Vec2 center, float radius);
 	void advance_ground_fields();
 	void resolve_ally_heals(const SkillCastGate &casts);
+	// #1792：target の欄を書いた回復の技。選んだ人のうち傷のある人を回復する。回復できたら真。
+	bool resolve_target_heal(Unit &caster, int profile, const UnitType &type, const ScriptedCast *order,
+			const SkillCastGate &casts);
 	void resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHandler *picks);
 	// この技の状態をまだかけられる（かかっていない・重ねの上限未満・耐性で防がれない）か。
 	bool buff_missing(const Unit &u, const AllyBuffDef &buff) const;
