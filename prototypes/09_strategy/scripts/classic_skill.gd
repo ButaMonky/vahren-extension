@@ -447,6 +447,10 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	# flash（#1983）：数が正、または on なら、当たった相手の所に光を出す（見た目だけ。原作 0x551177）。
+	var flash: Variant = part.get("flash")
+	if ((flash is int or flash is float) and float(flash) > 0.0) or ((flash is String or flash is bool) and _on(flash)):
+		out["flash_hit"] = true
 	# rotate（#1956）：数なら絵の角度に1コマごとに足す度（send_image_degree の向きに使う）。
 	var rotate: Variant = part.get("rotate")
 	if (rotate is int or rotate is float) and is_finite(float(rotate)) and float(rotate) != 0.0:

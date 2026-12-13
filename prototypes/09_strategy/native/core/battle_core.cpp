@@ -4777,6 +4777,14 @@ struct Battle::ClassicBridge : ClassicWorld {
 		e.value = dmg;
 		e.cast_profile = -1;
 		b.events.push_back(e);
+		if (part.flash_hit) {   // 当たった相手の所の光（#1983、原作 0x551177 → 0x576F10）
+			Event f;
+			f.type = EV_CLASSIC_FLASH;
+			f.a = o.id;
+			f.b = -1;
+			f.value = (float)shot.part;
+			b.events.push_back(f);
+		}
 		if (o.hp <= 0.0f && o.alive) {
 			b.kill(o);
 			return !o.alive;
