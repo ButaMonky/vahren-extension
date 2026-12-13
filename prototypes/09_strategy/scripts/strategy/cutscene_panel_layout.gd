@@ -235,6 +235,7 @@ func append_menu(menu: PopupMenu, id: String) -> void:
 	if menu.item_count > 0:
 		menu.add_separator()
 	menu.add_submenu_node_item("ウィンドウ配置", placement)
+	preload("cutscene_popup_style.gd").apply(menu)
 
 
 # タブとパネルで同じ配置操作を使う。
@@ -389,6 +390,7 @@ func _tab_input(event: InputEvent, id: String) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
 		var menu := PopupMenu.new()
 		_fill_placement(menu, id)
+		preload("cutscene_popup_style.gd").apply(menu)
 		_show_popup(menu)
 
 

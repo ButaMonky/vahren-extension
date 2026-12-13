@@ -29,7 +29,6 @@ static func build(board: Control, index: int) -> PopupMenu:
 	_fill(popup, entries, enabled)
 	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id)))
 	board._panel_layout.append_menu(popup, "timeline")
-	preload("cutscene_blank_menu.gd").style_popup(popup)
 	return popup
 
 

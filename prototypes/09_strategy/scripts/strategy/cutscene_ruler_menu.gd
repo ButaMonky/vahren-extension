@@ -15,7 +15,7 @@ static func open(line: Control, x := -1.0) -> void:
 		menu.add_item("グリッド(BPM)区間を追加")
 		menu.set_item_disabled(1, true)
 		menu.add_item("指定時間に移動")
-		menu.set_item_metadata(2, _seek.bind(board))
+		menu.set_item_metadata(2, board._focus_seek)
 		menu.add_item("フレーム範囲選択を解除")
 		menu.set_item_disabled(3, line.frame_range.anchor < 0)
 		menu.set_item_metadata(3, _clear.bind(line))
@@ -39,8 +39,3 @@ static func _unit(index: int, line: Control) -> void:
 static func _clear(line: Control) -> void:
 	line.frame_range.clear()
 	line.queue_redraw()
-
-
-static func _seek(board: Control) -> void:
-	var field := board.find_child("StorySeekField", true, false) as LineEdit
-	field.grab_focus.call_deferred()
