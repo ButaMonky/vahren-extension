@@ -13,6 +13,7 @@ const SHOW_OTHERS := "現在以外のレイヤーを表示/非表示"
 const INSERT_LAYER := "現在のレイヤーの上に挿入"
 const DUPLICATE_LAYER := "現在のレイヤーを複製"
 const DELETE_LAYER := "現在のレイヤーを削除"
+const BlankMenu := preload("cutscene_blank_menu.gd")
 const AUX_BARS := "補助操作バーを表示"
 const MENU := "res://scripts/strategy/cutscene_main_menu.json"
 const ANCHOR_LOCK := "オブジェクトのアンカー操作をロック"
@@ -40,6 +41,8 @@ func setup(editor: Control) -> void:
 	add_theme_constant_override("separation", 0)
 	actions = {
 		AUX_BARS: _toggle_aux_bars,
+		"現在のフレームに" + BlankMenu.MEDIA: _add_current.bind(BlankMenu.MEDIA),
+		"現在のフレームに" + BlankMenu.FILTER: _add_current.bind(BlankMenu.FILTER),
 		SET_START: _range_command.bind(SET_START), SET_END: _range_command.bind(SET_END),
 		JUMP_START: _range_command.bind(JUMP_START), JUMP_END: _range_command.bind(JUMP_END),
 		CLEAR_RANGE: _range_command.bind(CLEAR_RANGE),
@@ -273,6 +276,10 @@ func _rename_current_layer() -> void:
 
 func _visibility() -> void:
 	board._set_track_preview_mute(not board._preview_mute.button_pressed)
+
+
+func _add_current(branch: String) -> void:
+	BlankMenu.open_current.call_deferred(board, branch, maxi(1, _current_layer()))
 
 
 func _effects() -> void:
