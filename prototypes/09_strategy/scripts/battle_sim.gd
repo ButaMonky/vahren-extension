@@ -748,6 +748,7 @@ func update_cell_kinds(cells: PackedInt32Array) -> void:
 # 追加した動き方（foot・fly 以外）を C++ に登録し、兵種に動き方を設定する
 # 追加できる動き方の数（#1940 で 6 → 40。C++ の途中保存の検査 battle_checkpoint.cpp と同じ数）。
 const MAX_MOVE_TYPES := 40
+const GUN_KEYS := 4096   # gun_delay の名前の種類の上限（#1980。C++ の CLASSIC_GUN_KEYS と同じ）
 
 
 # 作品の動き方に、戦場（stage）の move_types を足す（同じ名前は戦場の物を使う。#1940）。
@@ -4806,7 +4807,7 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		if not gun.is_empty():
 			if not _gun_keys.has(gun[0]):
 				_gun_keys[gun[0]] = _gun_keys.size()
-			if int(_gun_keys[gun[0]]) > 255 or not native.set_unit_type_classic_gun_delay(type_number, int(_gun_keys[gun[0]]), gun[1]):
+			if int(_gun_keys[gun[0]]) >= GUN_KEYS or not native.set_unit_type_classic_gun_delay(type_number, int(_gun_keys[gun[0]]), gun[1]):
 				_target_warn("原作式の技（%s）の gun_delay を登録できませんでした。待ち無しで使います。" % label)
 
 
