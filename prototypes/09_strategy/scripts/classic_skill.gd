@@ -53,8 +53,8 @@ const FIELDS := [
 	["slow_time", "遅くなる時間（コマ）", "num", 2, ""],
 	["attack_us", "味方にも当たる", "num", 2, ""],
 	["send_target", "目標を次へ渡す", "bool", 2, "次の部品も同じ目標を狙う"],
-	["add", "付ける状態", "text", 2, "毒・麻痺などの名前（並べてもよい）"],
-	["add2", "付ける状態その2", "text", 2, ""],
+	["add", "付ける状態・呼ぶ兵種", "text", 2, "毒・麻痺などの名前（並べてもよい）。func summon では呼ぶ兵種の ID"],
+	["add2", "付ける状態その2・呼ぶ兵種の候補", "text", 2, "func summon では呼ぶ兵種の候補（カンマ区切り。next_order なら順に、でなければ1体ごとにランダム）"],
 	["add_per", "状態の確率（%）", "num", 2, ""],
 	# 段階2 つなぎ
 	["next", "次の部品", "refs", 2, "当たったとき（または下の時に）出す部品"],
@@ -136,7 +136,7 @@ const FIELDS := [
 	["flash_image", "光の絵", "text", 4, ""],
 	["shake", "画面を揺らす", "mixed", 4, ""],
 	# 段階6 大きな機能（保存だけ。動きは後の段階）
-	["summon_level", "召喚の強さ（%）", "num", 6, ""],
+	["summon_level", "召喚の強さ（%）", "num", 4, "呼んだユニットのレベル＝使い手のレベル × これ %（0 は 100%）。数は rush、上限は兵種の summon_max（既定 12）"],
 	["type", "変化の種類", "mixed", 6, ""],
 	["value", "変化の量", "mixed", 6, ""],
 	["yorozu", "万能指定", "text", 6, ""],
@@ -313,7 +313,7 @@ const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", 
 	"circle_radius", "circle_spin", "throw_max", "resize_interval", "resize_start", "resize_reverse",
 	"resize_w", "resize_w_start", "resize_w_min", "resize_w_max", "resize_h", "resize_h_start", "resize_h_min",
 	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
-	"resize_s_min", "resize_s_max", "slide", "slide_speed", "slide_delay", "afterdeath_kind"]
+	"resize_s_min", "resize_s_max", "slide", "slide_speed", "slide_delay", "afterdeath_kind", "summon_level"]
 const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
 const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward"]
 # 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
@@ -370,8 +370,10 @@ static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary, sta
 
 
 # 部品1つを C++ の add_classic_part の辞書にする。attr は属性の名前 → 番号の表で直す（無い名前は属性なし）。
-static func native_part(part: Dictionary, attr_index: Dictionary) -> Dictionary:
+static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := {}) -> Dictionary:
 	var out := {"func": FUNCS.find(String(part.get("func", "missile"))) + 1}
+	if String(part.get("func", "")) == "summon":
+		_native_summon(part, unit_index, out)
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
@@ -389,6 +391,32 @@ static func native_part(part: Dictionary, attr_index: Dictionary) -> Dictionary:
 		out["str_ratio"] = part.str_ratio
 	if part.has("attr"):
 		out["attr"] = int(attr_index.get(String(part.attr), -1))
+	return out
+
+
+# 段階6（#1583）：召喚の兵種（add は1つ、add2 は候補）を型の番号にする。unit_index は兵種 ID → 型の番号。
+# 無い兵種は飛ばす。special は召喚の上限を見ないかどうかにだけ使う（on・数）。
+static func _native_summon(part: Dictionary, unit_index: Dictionary, out: Dictionary) -> void:
+	var single := _names(part.get("add"))
+	if not single.is_empty() and unit_index.has(single[0]):
+		out["summon_type"] = int(unit_index[single[0]])
+	var list := PackedInt32Array()
+	for name: String in _names(part.get("add2")):
+		if unit_index.has(name) and list.size() < 64:
+			list.append(int(unit_index[name]))
+	if not list.is_empty():
+		out["summon_list"] = list
+	var special: Variant = part.get("special", 0)
+	out["special"] = int(special) if special is int or special is float else (1 if _on(special) else 0)
+
+
+static func _names(value: Variant) -> Array[String]:
+	var out: Array[String] = []
+	var items: Array = value if value is Array else (Array(String(value).split(",", false)) if value is String else [])
+	for item: Variant in items:
+		var name := String(item).strip_edges()
+		if not name.is_empty():
+			out.append(name)
 	return out
 
 

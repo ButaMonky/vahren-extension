@@ -93,6 +93,9 @@ var _vt_attr_index := {}
 var _classic_ref_index := {}
 var _classic_skills := {}
 var _classic_fire_warned := false
+var _classic_summons := false           # 原作式の召喚を持つ型がある（#1583。呼んだユニットの強さを入れる）
+var _classic_growth_rules := {}
+var _classic_leader_levels: Array = []  # 出撃した部隊ごとの leader_level（呼び手のレベル、成長の無い戦闘）
 var native                            # BattleNative（C++）
 var dt := 1.0 / 30.0
 var tick := 0                         # 物語の時計（巻き戻しても戻らない）。イベント・ギミック・会話・表示・経験値の倍率が使う
@@ -743,6 +746,7 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
 	target_warnings.clear()
 	_classic_ref_index.clear()
+	_classic_summons = false
 	_classic_skills = stage.get("_battle_transform_skills", {})
 	# 保存した戦略を読み直しても、記録の並び順で初期照合が変わらないようにする。
 	_battle_chapter_values.clear()
@@ -808,7 +812,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		func(def: Dictionary) -> bool: return def.has("homing_shot") and def.has("impact_splash"))
 	_read_area_impacts = native.has_method("get_area_impacts") and (homing_splash_enabled or types.any(
 		func(def: Dictionary) -> bool: return def.has("area_burst") or def.has("ground_field")))
-	_read_summon_sources = native.has_method("get_summon_sources") and types.any(func(def: Dictionary) -> bool: return def.has("summon_wave"))
+	_read_summon_sources = native.has_method("get_summon_sources") and (_classic_summons or types.any(
+		func(def: Dictionary) -> bool: return def.has("summon_wave")))
 	# 部隊
 	native.begin(p_seed)
 	_enable_defeated_skills(programs)
@@ -832,6 +837,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	# 成長の決まり（戦略から来たときは作品の決まり、それ以外は rules.json の既定）。
 	var saved_growth: Variant = stage.get("_growth_rules")
 	var growth_rules: Dictionary = Growth.rules_with(saved_growth) if saved_growth is Dictionary else Growth.default_rules()
+	_classic_growth_rules = growth_rules
+	_classic_leader_levels = stage["squads"].map(func(row: Dictionary) -> Variant: return row.get("leader_level", 1))
 	growth = null
 	if stage.get("_growth_on", false) == true:
 		growth = BattleGrowth.new()
@@ -934,6 +941,31 @@ func _apply_squad_growth(sid: int, row: Dictionary) -> void:
 	var troops: Array = row.troops
 	for i in mini(troops.size(), members.size() - 1):
 		_set_unit_growth(members[i + 1], troops[i][0], int(troops[i][1]), {}, rules, troops[i][2])
+
+
+# 原作式の技で呼ばれたユニット（#1583）に強さを入れる：レベル＝呼び手のレベル × summon_level %（四捨五入、1 以上）。
+func _grow_classic_summons(first: int) -> void:
+	if not native.has_method("get_classic_summon_levels"):
+		return
+	var levels: PackedFloat32Array = native.get_classic_summon_levels()
+	for unit in range(first, mini(n, levels.size())):
+		var caller := summon_sources[unit] if unit < summon_sources.size() else -1
+		if levels[unit] < 0.0 or caller < 0:
+			continue
+		var level := maxi(1, floori(float(_unit_level(caller)) * levels[unit] / 100.0 + 0.5))
+		_set_unit_growth(unit, types[utype[unit]], level, {}, _classic_growth_rules, {})
+
+
+# ユニットのレベル（成長のある戦闘はその値、無ければ部隊の leader_level、兵や不明は 1）。
+func _unit_level(unit: int) -> int:
+	if growth != null and growth.has(unit):
+		return growth.level_of(unit)
+	for i in stage_squad_ids.size():
+		var sid: int = stage_squad_ids[i]
+		if sid >= 0 and sid < squad_leader.size() and squad_leader[sid] == unit:
+			var level: Variant = _classic_leader_levels[i] if i < _classic_leader_levels.size() else 1
+			return int(level) if Growth.is_number(level) else 1
+	return 1
 
 
 # 1体ぶんの加算（レベル分＋伸ばした分）を求めて渡す。全部 0 なら何もしない。
@@ -1778,6 +1810,8 @@ func _step_battle() -> void:
 			push_warning("この戦闘ライブラリでは台本から勝敗を決められません。")
 		_scripted_winner = -1
 	_pull()
+	if _classic_summons and n > units_before:
+		_grow_classic_summons(units_before)
 	if running: siege.step()
 	var broken_cells: Array[Vector2i] = []
 	if running:
@@ -3468,8 +3502,13 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		_target_warn("原作式の技（%s）の部品を読めませんでした。普通の兵として出します。" % label)
 		return
 	var numbers := PackedInt32Array()
+	var unit_index := {}   # 兵種 ID → 素の型の番号（召喚の兵種、#1583）
+	for i in range(type_ids.size() - 1, -1, -1):
+		unit_index[type_ids[i]] = i
 	for part: Dictionary in parts:
-		numbers.append(native.add_classic_part(CombatSkill.Classic.native_part(part, _vt_attr_index)))
+		if String(part.get("func", "")) == "summon":
+			_classic_summons = true
+		numbers.append(native.add_classic_part(CombatSkill.Classic.native_part(part, _vt_attr_index, unit_index)))
 	for link: Array in classic.get("next", []):
 		var targets := PackedInt32Array()
 		for to: int in link[2]:
