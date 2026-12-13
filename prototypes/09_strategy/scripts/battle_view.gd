@@ -1221,7 +1221,7 @@ func _build_atlas() -> void:
 		for tm in 2:
 			if chip.has("image"):
 				unit_slot.append(images.size())
-				images.append([TilesetRes.load_png(String(chip["image"]) % tm), Vector2(float(chip["foot_x"]), float(chip["foot_y"]))])
+				images.append([TilesetRes.load_png(String(chip["image"]).replace("%d", str(tm))), Vector2(float(chip["foot_x"]), float(chip["foot_y"]))])
 			else:
 				unit_slot.append(-1)
 	var rig_slots := _rig_view.append_atlas_images(sim, images)
