@@ -154,6 +154,7 @@ struct BattleCheckpoint {
 			io(v.msg);                      // 台詞の番号（#1805）
 			io(v.slow_per, v.slow_time);    // 技中移動力（#1877）
 			io(v.knock, v.knock_speed, v.knock_power, v.attack_us);   // 吹き飛ばし・当たる相手（#1892）
+			io(v.add_kind, v.add_attr, v.add_pick, v.add_per);         // 当たったときの状態（#1894）
 		}
 	}
 	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }
@@ -268,6 +269,7 @@ struct BattleCheckpoint {
 		if (io.version >= 35) io(v.classic_wait);
 		if (io.version >= 35) io(v.classic_slow_time, v.classic_slow_per);   // 技中移動力（#1877）
 		if (io.version >= 35) io(v.classic_knock);   // 吹き飛ばし（#1892）
+		if (io.version >= 35) io(v.classic_suck_used);   // 吸血で戻した量（#1894）
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
