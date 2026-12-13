@@ -81,6 +81,7 @@ public:
 	bool set_classic_part_next(int part, int list, const PackedInt32Array &next);
 	int add_classic_skill(int entry_part);
 	bool set_unit_type_classic_skill(int type, int skill, double range_min_px, double check_px);
+	bool set_unit_type_classic_alternates(int type, PackedInt32Array profiles);
 	PackedFloat32Array get_classic_shots() const;
 	PackedFloat32Array get_classic_shot_looks() const;
 	PackedFloat32Array get_classic_shot_rays() const;

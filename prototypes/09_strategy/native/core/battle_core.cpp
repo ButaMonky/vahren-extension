@@ -147,7 +147,7 @@ void Battle::begin(uint64_t seed) {
 int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed) {
 	const UnitType &t = types[type];
 	has_fixed_strikes |= t.fixed_strike.duration > 0 && !t.ranged;
-	has_ally_healers |= t.ally_heal_amount > 0 || classic_heal_part(t) != nullptr;
+	has_ally_healers |= t.ally_heal_amount > 0 || classic_heals(t);
 	has_projectile_volleys |= t.projectile_volley.count > 0;
 	Unit u;
 	u.id = (int)units.size();
@@ -272,7 +272,7 @@ bool Battle::transform_unit(int id, int type) {
 		squad.path_tick = -1000;
 	}
 	has_fixed_strikes |= t.fixed_strike.duration > 0 && !t.ranged;
-	has_ally_healers |= t.ally_heal_amount > 0 || classic_heal_part(t) != nullptr;
+	has_ally_healers |= t.ally_heal_amount > 0 || classic_heals(t);
 	has_projectile_volleys |= t.projectile_volley.count > 0;
 	return true;
 }
@@ -1323,7 +1323,8 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		u.vt_action_gauge = rng.range(rules.vt.action_reset_min, rules.vt.action_reset_max);
 		vt_regen(u);   // 自然回復（§3.2・§4）
 	}
-	const bool classic_healer = classic_heal_part(t) != nullptr;
+	// 複数の技（#1797）を持つ人は、回復の技があっても敵を探す（回復は回復の処理のほうで選ぶ）。
+	const bool classic_healer = classic_heal_part(t) != nullptr && t.classic_alternates.empty();
 	int tgt = t.ally_heal_amount > 0 || t.ally_buff.enabled || classic_healer ? -1 : u.target;
 	if (tgt >= 0 && !units[tgt].alive) {
 		tgt = -1;
@@ -1334,6 +1335,10 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 			(rules.vt.enabled ? action_round : tick >= u.next_search)) {
 		u.next_search = tick + rules.retarget_interval_ticks;
 		float r = rules.engage_radius + (t.ranged ? t.reach : lunge);
+		// 複数の技（#1797）：ほかの技のうち一番遠くまで届く技の距離で敵を探す。
+		for (int alt : t.classic_alternates) {
+			if (types[alt].ranged) r = std::max(r, rules.engage_radius + types[alt].reach);
+		}
 		if (t.instant_beam.width > 0) {
 			const InstantBeamDef &beam = t.instant_beam;
 			r += std::max(0.0f, beam.forward) + std::abs(beam.side) + beam.width * 0.5f;
@@ -1348,7 +1353,11 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	}
 	if (tgt >= 0) {
 		Unit &o = units[tgt];
-		if (can_attack(u, o, lunge)) {
+		bool reachable = can_attack(u, o, lunge);
+		for (size_t i = 0; !reachable && i < t.classic_alternates.size(); i++) {
+			reachable = can_attack(u, o, lunge, false, t.classic_alternates[i]);
+		}
+		if (reachable) {
 			if (skill_ready(u) && !casts.permits(u, &o, tick)) {
 				return;
 			}
@@ -1356,7 +1365,22 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 			if (d.length_sq() > 0.0f) {
 				u.facing = d.normalized();
 			}
-			if (skill_ready(u)) {
+			if (!t.classic_alternates.empty()) {
+				// 1人に複数の技（#1797）：使える最初の技を使う。どれも使えなければ今は撃たない。
+				const int chosen = pick_classic_profile(u, o, lunge);
+				const UnitType &chosen_type = types[chosen < 0 ? u.type : chosen];
+				if (chosen == -2) {
+				} else if (const ClassicPart *heal = classic_heal_part(chosen_type)) {
+					// 一覧で先にある回復の技が使える（傷ついた味方が届く所にいる）ので、回復する。
+					std::vector<Unit *> wounded;
+					for (Unit &ally : units) {
+						if (ally.alive && !ally.fixed && ally.team == u.team && ally.hp < ally.max_hp) wounded.push_back(&ally);
+					}
+					resolve_classic_heal(u, chosen_type, *heal, wounded, casts);
+				} else {
+					start_attack(u, &o, o.pos, lunge, chosen);
+				}
+			} else if (skill_ready(u)) {
 				start_attack(u, &o, o.pos, lunge);
 			}
 			// forward（#1690）：原作式の技の「前進型」は、技を使いながら目標へ近づく（触れるまで。仮）。
@@ -4455,6 +4479,62 @@ bool Battle::set_unit_type_classic_skill(int type, int skill, float range_min_px
 	t.classic_range_min = std::max(0.0f, range_min_px);
 	t.classic_check = std::max(0.0f, check_px);
 	return true;
+}
+
+bool Battle::set_unit_type_classic_alternates(int type, const std::vector<int> &profiles) {
+	if (type < 0 || type >= (int)types.size() || profiles.size() > 8) return false;
+	for (int p : profiles) {
+		if (p < 0 || p >= (int)types.size() || p == type || types[p].classic_skill < 0) return false;
+	}
+	types[type].classic_alternates = profiles;
+	return true;
+}
+
+bool Battle::classic_heals(const UnitType &t) const {
+	if (classic_heal_part(t) != nullptr) return true;
+	for (int alt : t.classic_alternates) {
+		if (classic_heal_part(types[alt]) != nullptr) return true;
+	}
+	return false;
+}
+
+// 複数の技（#1797）：この技の型（profile、−1 なら自分の型）で、今 o へ使えるか。
+// 原作は技の種類ごとに調べる（0x57C180 から 0x57EB40・0x57F190 など）。ここでは Ex にある決まり
+// （魔力・届く距離・range_min・special・召喚の上限、回復なら届く所に傷ついた味方がいるか）で見る（仮）。
+bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge) const {
+	const UnitType &t = types[profile < 0 ? u.type : profile];
+	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return profile < 0 && skill_ready(u);
+	const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
+	if (!skill_ready(u, profile)) return false;
+	if (entry.func == CLASSIC_HEAL) {
+		// 回復：届く所（range、0 なら制限なし）に傷ついた味方がいれば使える。
+		const Vec2 origin = u.pos * CLASSIC_PX;
+		for (const Unit &ally : units) {
+			if (!ally.alive || ally.fixed || ally.team != u.team || ally.hp >= ally.max_hp) continue;
+			if (entry.range <= 0.0f || origin.distance_to(ally.pos * CLASSIC_PX) <= entry.range) return true;
+		}
+		return false;
+	}
+	if (profile >= 0 && !can_attack(u, o, lunge, false, profile)) return false;
+	const float distance = (u.pos * CLASSIC_PX).distance_to(o.pos * CLASSIC_PX);
+	if (t.classic_range_min > 0.0f && distance < t.classic_range_min) return false;
+	if (entry.special > 0) {
+		if (entry.special < 100 && u.classic_specials >= entry.special) return false;
+		if (entry.func != CLASSIC_SUMMON && u.hp >= u.max_hp * 0.5f) return false;
+	}
+	if (entry.func == CLASSIC_SUMMON) {
+		if (entry.special == 0 && u.classic_summons >= t.classic_summon_max) return false;
+		if (t.classic_check > 0.0f && distance > t.classic_check) return false;
+	}
+	return true;
+}
+
+int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) const {
+	if (classic_choice_usable(u, o, -1, lunge)) return -1;
+	for (int alt : types[u.type].classic_alternates) {
+		if (classic_choice_usable(u, o, alt, lunge)) return alt;
+	}
+	return -2;
 }
 
 const ClassicPart *Battle::classic_heal_part(const UnitType &t) const {
