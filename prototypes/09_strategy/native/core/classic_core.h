@@ -55,6 +55,13 @@ struct ClassicPart {
 	float random_space_min = 0;    // 回復の allfunc：これより近い味方には効かない（px）
 	int hard = 0;                  // 0＝貫かない、n＝n コマごとに当たり直す
 	int wait_time = 0;
+	// 待ちの下限（#1902、原作 +0x240）。0 でなければ、待ちは wait_time2〜wait_time の乱数（原作 0x548E90）。
+	int wait_time2 = 0;
+	// 角度の基準（#1902、原作 +0x2D0、0x548A3C）。0＝乱数で左右、1＝そのまま、2＝逆、3＝奇数発目は逆、
+	// 4＝目標と関係ない画面の向き、5＝±start_degree の乱数、6＝撃ち手が左向きなら逆、7＝撃ち手の向き（8方向）。
+	int start_degree_type = 0;   // 書いていなければ 0（原作の既定）
+	// 狙う点のばらつき（#1902、原作 +0x84・+0x88、0x5483A5）：半径 random_space_min〜random_space の輪の中へずらす。
+	float random_space = 0;
 	bool next_first = false, next_last = false, next_order = false;
 	int next_interval = 0;
 	int rush = 1, rush_interval = 0;
@@ -226,6 +233,8 @@ public:
 	virtual float rand01() = 0;
 	// 戦場の広さ（px、幅と高さ）。0 なら決めない。地図の外へ遠く出た弾を消すのに使う（#1800）。
 	virtual Vec2 field_px() const { return Vec2(0, 0); }
+	// 撃ち手の向き（#1902、start_degree_type 6・7）。既定は右。
+	virtual Vec2 unit_facing(int) const { return Vec2(1, 0); }
 };
 
 // 弾の係。1コマずつ進める。

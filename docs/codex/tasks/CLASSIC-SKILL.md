@@ -248,6 +248,15 @@ next_interval があり 経過 % next_interval == 0 → 次の部品を出す
 - 毒（原作 0x57BAD8。行動の回ごとに呼ばれる 0x57AFC2）：rules.vt.poison_per が正なら、毒の間は行動の回ごとに 最大体力 × poison_per% を減らす（0 で倒れる）。0（既定）なら減らさない。原作の値を使う舞台は Ex の毒の効果を外す（status_effects の poison を ""）。
 - まだ：混乱した兵が味方を狙う（原作 0x4E53B0）。
 
+### 2.23 弾の出し方の残り（start_degree_type・start_random_degree・random_space・wait_time2、#1902）
+- 原作の角度は画面の**反時計回りが＋**（弾は y から sin を引いて進む、0x54BF7E）。Ex の向きは時計回りが＋なので、原作の度（start_degree・start_random_degree）は符号を変えて使う。swing の振る向きも合わせた。
+- start_degree_type（原作 +0x2D0、0x548A3C）：0＝乱数で start_degree か −start_degree（**書いていないときの既定**）、1＝そのまま、2＝逆、3＝何発目かが奇数なら逆、4＝目標と関係なく画面の向き start_degree、5＝−start_degree〜+start_degree の乱数、6＝撃ち手が左を向いていれば逆（仮：向きの x が負）、7＝撃ち手の向き（8方向。start_degree は使わない）。
+- start_random_degree（原作 0x548BA0）：乱数 × R − R/2（幅は ±R/2）。負なら逆向き（+180 度）にしてから ±|R|/2。
+- random_space・random_space_min（原作 +0x84・+0x88、0x5483A5）：1発ごとに、狙う点が range より遠ければ range の所へ寄せてから（range 0 は寄せない、仮）、半径 random_space_min〜random_space（整数に切り捨て）・向きは乱数の所へずらす。弾の向き・落ちる所はずらした点で決める。
+- far（原作 0x59D02F）：range_min が 0 で far が on なら、使う距離の下限を 1px にする。
+- wait_time2（原作 +0x240、0x548E90）：0 でなければ、待ちを wait_time − 乱数 ×（wait_time − wait_time2）にする（0 未満は 0）。
+- 途中保存に残る（版35：部品の欄）。
+
 ## 3. 欄の一覧と段階
 
 | 段階 | まとまり | 欄 |

@@ -4747,6 +4747,9 @@ struct Battle::ClassicBridge : ClassicWorld {
 			}
 		}
 	}
+	Vec2 unit_facing(int unit) const override {
+		return unit >= 0 && unit < (int)b.units.size() ? b.units[unit].facing : Vec2(1, 0);
+	}
 	int unit_kind(int unit) const override {
 		const Unit &o = b.units[unit];
 		return o.fixed ? CLASSIC_DEATH_OBJECT : o.summon_source >= 0 ? CLASSIC_DEATH_SUMMON : 0;

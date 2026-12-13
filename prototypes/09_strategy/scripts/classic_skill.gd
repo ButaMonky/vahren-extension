@@ -40,7 +40,7 @@ const FIELDS := [
 	["sound", "音", "text", 2, "出すときに鳴らす効果音（音の設定の sounds の ID。連射でも1回）"],
 	["msg", "せりふ", "text", 2, "使うときの言葉。「台詞@声の ID」で声も鳴らす（$ は改行）"],
 	["center", "中心から出す", "mixed", 2, "撃ち手の中心から出す（end＝終わりの位置）"],
-	["far", "近いと使わない", "bool", 2, "原作の far（近接時使用不可）。まだ戦闘では効かない"],
+	["far", "近いと使わない", "bool", 2, "原作の far。range_min が 0 なら 1px にする（中心が重なるほど近いと使わない。原作 0x59D02F）"],
 	["force_fire", "必ず撃つ", "bool", 2, "射線に味方がいても撃つ"],
 	# 段階2 当たり方
 	["hard", "貫通の間隔（コマ）", "mixed", 2, "0なら当たると消える。1以上ならこのコマごとに当たり直す"],
@@ -78,10 +78,11 @@ const FIELDS := [
 	["d360", "向きに合わせて回す", "bool", 2, "飛ぶ向きに合わせて絵を回す"],
 	["start_degree", "撃つ角度（度）", "num", 2, ""],
 	["start_random_degree", "撃つ角度のばらつき（度）", "num", 2, ""],
-	["start_degree_type", "角度の基準", "num", 2, ""],
-	["random_space", "出る位置のばらつき（px）", "num", 2, ""],
+	["start_degree_type", "角度の基準", "num", 2, "0＝乱数で左右（既定）、1＝そのまま、2＝逆、3＝奇数発目は逆、4＝画面の向き、5＝±の乱数、6＝左向きなら逆、7＝撃ち手の向き"],
+	["random_space", "狙う点のばらつき（px）", "num", 2, "狙う点を、半径 random_space_min〜この数の輪の中の乱数の所へずらす（1発ごと）"],
 	["random_space_min", "ばらつきの最小（px）", "num", 2, ""],
 	["wait_time", "出るまでの待ち（コマ）", "num", 2, ""],
+	["wait_time2", "待ちの下限（コマ）", "num", 2, "0 でなければ、弾の待ちを wait_time2〜wait_time の乱数にする"],
 	["offset", "相殺", "mixed", 2, "相殺できる相手の属性・武器の名前の一覧。on＝相殺されるだけ。書かなければ相殺しない・されない"],
 	["offset_attr", "武器の名前（相殺用）", "text", 2, "相手の offset に書く名前。ふつうは技の名前"],
 	["origin", "元の位置から出す", "mixed", 2, ""],
@@ -312,7 +313,7 @@ const NEXT_LISTS := ["next", "next2", "next3", "next4", "pair_next", "just_next"
 # C++ の add_classic_part にそのまま渡す数・真偽の欄（段階2で効くもの）。
 const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", "h", "time", "homing", "hard",
 	"wait_time", "next_interval", "rush", "rush_interval", "rush_degree", "rush_random_degree", "start_degree",
-	"start_random_degree", "mp", "delay", "gun_delay", "random_space_min", "a", "height", "drop_degree", "homing2",
+	"start_random_degree", "mp", "delay", "gun_delay", "random_space_min", "random_space", "wait_time2", "start_degree_type", "a", "height", "drop_degree", "homing2",
 	"circle_radius", "circle_spin", "throw_max", "resize_interval", "resize_start", "resize_reverse",
 	"resize_w", "resize_w_start", "resize_w_min", "resize_w_max", "resize_h", "resize_h_start", "resize_h_min",
 	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
@@ -372,7 +373,7 @@ static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary, sta
 		parts.append(owner_skill.parts[pieces[1]])
 	var entry: Dictionary = parts[0]
 	return {"entry": 0, "parts": parts, "next": links, "check": float(entry.get("check", entry.get("range", 0.0))),
-		"range_min": float(entry.get("range_min", 0.0)), "mp": float(entry.get("mp", 0.0)), "names": order}
+		"range_min": _range_min(entry), "mp": float(entry.get("mp", 0.0)), "names": order}
 
 
 # 部品1つを C++ の add_classic_part の辞書にする。attr は属性の名前 → 番号の表で直す（無い名前は属性なし）。
@@ -524,6 +525,13 @@ static func _names(value: Variant) -> Array[String]:
 		if not name.is_empty():
 			out.append(name)
 	return out
+
+
+# 使う距離の下限（#1902、原作 0x59D02F）：range_min が 0 で far が on なら 1px（中心が重なるほど近いと使わない）。
+static func _range_min(entry: Dictionary) -> float:
+	var raw: Variant = entry.get("range_min", 0.0)
+	var value := float(raw) if (raw is int or raw is float) else 0.0
+	return 1.0 if value == 0.0 and _on(entry.get("far", false)) else value
 
 
 # 当たったときの状態（#1894、原作 0x55119B〜）：add に何か書いてあれば add だけ。無ければ add2 の全部（add_all が on）か、
