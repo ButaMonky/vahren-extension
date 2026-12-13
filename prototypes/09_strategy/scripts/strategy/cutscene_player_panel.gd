@@ -2,6 +2,7 @@
 # 音声は編集画面の再生だけに任せ、二重に鳴らさない。
 extends VBoxContainer
 
+const SIZES := preload("cutscene_main_menu.gd").PREVIEW_SIZES
 const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 var board: Variant
 var title := Label.new()
@@ -42,7 +43,7 @@ func setup(editor: Control) -> void:
 	_button(controls, "◀Ⅰ", _step.bind(-1))
 	_button(controls, "Ⅰ▶", _step.bind(1))
 	_button(controls, "♪", Callable())
-	_button(controls, "⊕", Callable())
+	_button(controls, "⊕", _open_zoom)
 	_button(controls, "☷", _scene_list)
 	visibility_changed.connect(sync_frame)
 
@@ -152,7 +153,10 @@ func _scene_list() -> void:
 # 操作列と映像面で異なる右クリックメニューを表示する。
 func open_context() -> void:
 	var menu := PopupMenu.new()
-	if controls.get_rect().has_point(get_local_mouse_position()):
+	menu.name = &"StoryPanelMenu"
+	var hovered := get_window().gui_get_hovered_control()
+	var transport := hovered == controls or (hovered != null and controls.is_ancestor_of(hovered))
+	if transport:
 		menu.add_item("再生", 0)
 		menu.add_item("一時停止", 1)
 		menu.add_item("停止", 2)
@@ -161,18 +165,51 @@ func open_context() -> void:
 		menu.set_item_disabled(2, not board._playing and scrub.value == 0)
 		_disabled(menu, ["繰り返し", "再生バッファの最大まで取得して再生"])
 		_speeds(menu)
-		_disabled(menu, ["指定時間に移動"])
+		menu.add_item("指定時間に移動", 6)
+		menu.set_item_disabled(6, board.shot.is_empty())
+		preload("cutscene_popup_style.gd").apply(menu)
 	else:
 		menu.add_check_item("同じシーンのフレーム移動に連動", 10)
 		menu.set_item_checked(0, follow)
 		_disabled(menu, ["参照シーンのフレーム移動に連動", "音量レベルメーターの表示(シーン再生)", "フレーム移動時に音声を再生(シーン再生)"])
 		_speeds(menu)
-		var zoom := PopupMenu.new()
-		_disabled(zoom, ["WindowSize", "25%", "50%", "100%", "200%", "300%", "400%", "800%"])
-		menu.add_submenu_node_item("拡大表示", zoom)
+		menu.add_submenu_node_item("拡大表示", _zoom_menu())
+		board._panel_layout.append_menu(menu, "player")
 	menu.id_pressed.connect(_action)
-	board._panel_layout.append_menu(menu, "player")
 	board._panel_layout._show_popup(menu, "player")
+
+
+# 編集プレビューとは独立した表示倍率を選ぶ。
+func _zoom_menu() -> PopupMenu:
+	var menu := PopupMenu.new()
+	menu.name = &"StoryPlayerZoom"
+	for label: String in SIZES:
+		menu.add_radio_check_item(label, SIZES[label])
+		menu.set_item_checked(menu.item_count - 1, surface.editor_percent == SIZES[label])
+	menu.id_pressed.connect(_set_zoom)
+	return menu
+
+
+func _open_zoom() -> void:
+	var menu := _zoom_menu()
+	preload("cutscene_popup_style.gd").apply(menu)
+	board._panel_layout._show_popup(menu, "player")
+
+
+func _set_zoom(percent: int) -> void:
+	surface.editor_percent = percent
+	surface._on_resize()
+
+
+# 再生位置の連動を切っているときは下見だけを移動する。
+func seek_frame(at: float) -> void:
+	if follow:
+		board.seek_display(at, true)
+		board._timeline.reveal_time(board.time)
+		board._timeline.queue_redraw()
+	else:
+		scrub.set_value_no_signal(at)
+		_update_frame(scrub.value)
 
 
 # 倍速の候補を実機の順番にする。
@@ -195,5 +232,6 @@ func _action(id: int) -> void:
 		0: _play()
 		1: board.pause()
 		2: _stop()
+		6: preload("cutscene_seek_dialog.gd").open(board, self)
 		10: follow = not follow
 	sync_frame()
