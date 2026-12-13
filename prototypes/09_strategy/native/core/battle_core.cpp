@@ -690,9 +690,11 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	check_end();
 	if (winner != -1) {
 		clear_pending_actions();
-	} else if (pending_summons > 0) {
-		resolve_summon_waves();
+	} else {
+		if (pending_summons > 0) resolve_summon_waves();
+		if (!classic_summon_orders.empty()) resolve_classic_summons();
 	}
+	classic_summon_orders.clear();
 }
 
 // 台本の結果も、全滅・時間切れと同じように未完了の攻撃を取り消す。
@@ -2802,8 +2804,13 @@ void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHand
 
 // 呼び出す場所は近い四角い輪から行・列の順に見て、地面のないマスと体が重なる場所を避ける。
 std::vector<Vec2> Battle::summon_positions(const Unit &source, const UnitType &child, int count) const {
+	return summon_positions_at(source.pos, source.team, child, count);
+}
+
+// center のまわり（1〜3マスの輪）の、空いていて歩ける所を count 個まで。team の敵の門の上には置かない。
+std::vector<Vec2> Battle::summon_positions_at(Vec2 center, int team, const UnitType &child, int count) const {
 	std::vector<Vec2> spots;
-	const int cx = (int)std::floor(source.pos.x), cy = (int)std::floor(source.pos.y);
+	const int cx = (int)std::floor(center.x), cy = (int)std::floor(center.y);
 	const int mt = child.fly ? 1 : (layer(child.mt) != nullptr ? child.mt : 0);
 	for (int ring = 1; ring <= 3; ring++) {
 		for (int y = std::max(0, cy - ring); y <= std::min(H - 1, cy + ring); y++) {
@@ -2813,7 +2820,7 @@ std::vector<Vec2> Battle::summon_positions(const Unit &source, const UnitType &c
 				}
 				const int cell = y * W + x;
 				if (walk[cell] == 2 || !walkable(cell, mt) ||
-						(!child.fly && cell < (int)gate_team.size() && gate_team[cell] >= 0 && gate_team[cell] != source.team)) {
+						(!child.fly && cell < (int)gate_team.size() && gate_team[cell] >= 0 && gate_team[cell] != team)) {
 					continue;
 				}
 				const Vec2 p(x + 0.5f, y + 0.5f);
@@ -3480,6 +3487,12 @@ void Battle::kill(Unit &o) {
 	d.type = EV_DEATH;
 	d.a = o.id;
 	events.push_back(d);
+	// 原作式の召喚（#1583）：呼び手が倒れたら、その人が原作式の技で呼んだ生きているユニットも倒れる（原作 0x575A60）。
+	if (o.classic_summons > 0) {
+		for (Unit &child : units) {
+			if (child.alive && child.summon_source == o.id && child.classic_summon_level >= 0.0f) kill(child);
+		}
+	}
 }
 
 // 配置番号と生存者の体力は維持し、死亡通知を発生させず戦場から外す。
@@ -4273,6 +4286,10 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 	const Vec2 aim = (target ? target->pos : point) * CLASSIC_PX;
 	const Vec2 origin = u.pos * CLASSIC_PX;
 	if (t.classic_range_min > 0.0f && origin.distance_to(aim) < t.classic_range_min) return false;
+	{   // 召喚（#1583）：弾を出さず、刻みの終わりにユニットを出す。
+		const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
+		if (entry.func == CLASSIC_SUMMON) return order_classic_summon(u, target, t, entry);
+	}
 	// 弾が無かったあいだのコマは数えない（前の刻みまでに追いついた所から動き始める）。
 	if (classic.shots.empty()) classic.frame_count = (int64_t)(tick - 1) * 100 / std::max(1, rules.tick_rate);
 	ClassicBridge bridge(*this);
@@ -4292,6 +4309,96 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 		has_classic_slides = true;
 	}
 	return true;
+}
+
+// 原作式の召喚の注文（CLASSIC-SKILL.md §2.6、解析 §16.1）。使えない条件に当たれば false。
+// 出す所：向き d は目標への8方向（無ければ向いている方）。check があれば目標の中心 + 方向[d] × 32px、
+// 無ければ自分の中心 + 方向[d] × range（0 なら 32px、仮）。方向[d] は斜めも成分 ±1（仮）。
+bool Battle::order_classic_summon(Unit &u, Unit *target, const UnitType &t, const ClassicPart &part) {
+	if (u.summon_source >= 0 && u.classic_summon_level < 0.0f) return false;   // 今の召喚物は原作式でも呼ばない（Ex の決まり）
+	int alive_units = 0;
+	for (const Unit &o : units) alive_units += o.alive ? 1 : 0;
+	if (alive_units >= 500) return false;   // 原作 btl_unitmax の既定
+	const int count = std::max(1, part.rush);
+	if (part.special == 0 && u.classic_summons >= t.classic_summon_max) return false;
+	const float check = t.classic_check;
+	if (check > 0.0f && (target == nullptr || u.pos.distance_to(target->pos) * CLASSIC_PX > check)) return false;
+	if (part.summon_type < 0 && part.summon_list.empty()) return false;
+	Vec2 toward = target ? target->pos - u.pos : u.facing;
+	if (toward.length_sq() < 1e-8f) toward = u.facing;
+	const float angle = std::round(std::atan2(toward.y, toward.x) / 0.78539816f);
+	const Vec2 step(std::round(std::cos(angle * 0.78539816f)), std::round(std::sin(angle * 0.78539816f)));
+	const float reach = check > 0.0f ? 32.0f : (part.range > 0.0f ? part.range : 32.0f);
+	const Vec2 base = check > 0.0f ? target->pos : u.pos;
+	ClassicSummonOrder order;
+	order.caster = u.id;
+	order.part = (int)(&part - classic_book.parts.data());
+	order.count = count;
+	order.anchor = base + step * (reach / CLASSIC_PX);
+	classic_summon_orders.push_back(order);
+	u.classic_summons += count;
+	return true;
+}
+
+// 刻みの終わりに注文どおり出す。1回の注文で1つの部隊になる（先頭が隊長）。
+// 兵種は summon_type、無ければ summon_list から next_order なら順に、でなければ1体ごとに乱数で選ぶ。
+void Battle::resolve_classic_summons() {
+	const std::vector<ClassicSummonOrder> orders = std::move(classic_summon_orders);
+	classic_summon_orders.clear();
+	const size_t before = units.size();
+	for (const ClassicSummonOrder &order : orders) {
+		if (order.caster < 0 || order.caster >= (int)units.size() || !units[order.caster].alive) continue;
+		const ClassicPart &part = classic_book.parts[order.part];
+		std::vector<int> picks;
+		for (int i = 0; i < order.count; i++) {
+			int type = part.summon_type;
+			if (type < 0) {
+				const int n = (int)part.summon_list.size();
+				type = part.summon_list[part.next_order ? i % n : std::min(n - 1, (int)(rng.randf() * (float)n))];
+			}
+			if (type >= 0 && type < (int)types.size()) picks.push_back(type);
+		}
+		if (picks.empty()) continue;
+		const int caster = order.caster;
+		const int team = units[caster].team;
+		Squad summoned;
+		summoned.id = (int)squads.size();
+		summoned.team = team;
+		summoned.facing = units[caster].facing;
+		squads.push_back(summoned);
+		const std::vector<Vec2> slots = formation((int)picks.size() - 1);
+		int placed = 0;
+		for (int type : picks) {
+			Vec2 at = order.anchor;
+			const std::vector<Vec2> spots = summon_positions_at(order.anchor, team, types[type], 1);
+			const int cell = in_map(at) ? cidx(at) : -1;
+			const bool free_here = cell >= 0 && walk[cell] != 2 &&
+					walkable(cell, types[type].fly ? 1 : (layer(types[type].mt) != nullptr ? types[type].mt : 0)) &&
+					!std::any_of(units.begin(), units.end(), [&](const Unit &o) {
+						const float r = o.radius + types[type].radius;
+						return o.alive && (o.pos - at).length_sq() < r * r;
+					});
+			if (!free_here) {
+				if (spots.empty()) continue;
+				at = spots[0];
+			}
+			Squad &squad = squads.back();
+			const int unit = add_unit(squad, type, at, caster);
+			Unit &child = units[unit];
+			child.classic_summon_level = part.summon_level > 0.0f ? part.summon_level : 100.0f;
+			child.h = hts[cidx(child.pos)];
+			child.effects = effects_at(child.pos, child.fly);
+			if (placed == 0) {
+				squad.leader = unit;
+			} else {
+				child.slot = slots[placed - 1];
+			}
+			units[caster].summon_alive++;
+			placed++;
+		}
+		if (placed == 0) squads.pop_back();
+	}
+	if (units.size() != before) next.resize(units.size(), -1);
 }
 
 bool Battle::classic_forward(const UnitType &t) const {

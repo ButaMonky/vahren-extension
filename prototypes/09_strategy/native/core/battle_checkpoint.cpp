@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 37;
+constexpr uint32_t VERSION = 38;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -142,6 +142,7 @@ struct BattleCheckpoint {
 					v.offset_tags, v.weapon_tag, v.hard2, v.collision);
 		}
 		if (io.version >= 37) io(v.afterdeath, v.afterdeath_kind);   // 版37：倒したときに出す部品（#1587）
+		if (io.version >= 38) io(v.summon_type, v.summon_list, v.summon_level, v.special);   // 版38：召喚（#1583）
 	}
 	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }
 	template <class A> static void record(A &io, ClassicPart &v) { record_classic_part(io, v); }
@@ -236,6 +237,8 @@ struct BattleCheckpoint {
 		if (io.version >= 33) io(v.vt_status);
 		// 版36：原作式の技の slide（#1690）。
 		if (io.version >= 36) io(v.classic_slide);
+		// 版38：原作式の召喚（#1583）。
+		if (io.version >= 38) io(v.classic_summon_level, v.classic_summons);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -793,8 +796,8 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	if (rules.vt.enabled) writer.version = 33;
 	// Lua で作った部品（#1496）がある戦闘だけ版34で保存し、その部品を書く。
 	if (!classic_lua_graphs.empty()) writer.version = 34;
-	// 原作式の技の戦闘は版37で保存し、動きの型と変化（#1495、版35）・撃ち手の動きと相殺（#1690、版36）・倒したときの部品（#1587、版37）の欄も書く。
-	if (!classic_book.parts.empty()) writer.version = 37;
+	// 原作式の技の戦闘は版37で保存し、動きの型と変化（#1495、版35）・撃ち手の動きと相殺（#1690、版36）・倒したときの部品（#1587、版37）・召喚（#1583、版38）の欄も書く。
+	if (!classic_book.parts.empty()) writer.version = 38;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};

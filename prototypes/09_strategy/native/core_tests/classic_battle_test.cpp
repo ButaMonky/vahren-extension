@@ -96,7 +96,7 @@ int main() {
 		for (int i = 0; i < 40 && s.b.classic.shots.empty(); i++) s.b.step();
 		CHECK(!s.b.classic.shots.empty(), "途中保存の前に弾が飛んでいる");
 		const std::vector<uint8_t> saved = s.b.capture_checkpoint();
-		CHECK(saved.size() > 8 && saved[4] == 37, "原作式の技のある新方式の戦闘は版37で保存する（#1495・#1690・#1587 で欄を足した）");
+		CHECK(saved.size() > 8 && saved[4] == 38, "原作式の技のある新方式の戦闘は版38で保存する（#1495・#1690・#1587・#1583 で欄を足した）");
 		const float travel = s.b.classic.shots[0].travel;
 		const int count = (int)s.b.classic.shots.size();
 		for (int i = 0; i < 20; i++) s.b.step();
@@ -130,7 +130,7 @@ int main() {
 		CHECK(b.fire_classic_part(first, s.archer, s.foe, -1) == 1, "Lua の部品を撃てる");
 		CHECK(b.fire_classic_part(first, s.foe + 100, -1, -1) == 0, "持ち主がいなければ撃たない");
 		const std::vector<uint8_t> saved = b.capture_checkpoint();
-		CHECK(saved.size() > 8 && saved[4] == 37, "Lua の部品のある戦闘は版37で保存する（#1495・#1690・#1587）");
+		CHECK(saved.size() > 8 && saved[4] == 38, "Lua の部品のある戦闘は版38で保存する（#1495・#1690・#1587・#1583）");
 		const int shots = (int)b.classic.shots.size();
 		b.add_classic_lua_graph(key2, {arrow()});
 		for (int i = 0; i < 5; i++) b.step();
@@ -244,7 +244,7 @@ int main() {
 				far_x = std::max(far_x, b.units[shooter].pos.x);
 				if (i == 3 && stamp == 0) {
 					auto saved = b.capture_checkpoint();
-					CHECK(saved.size() > 8 && saved[4] == 37, "原作式の技のある戦闘は版37で保存する（#1690・#1587）");
+					CHECK(saved.size() > 8 && saved[4] == 38, "原作式の技のある戦闘は版38で保存する（#1690・#1587・#1583）");
 					const bool sliding = b.units[shooter].classic_slide.active();
 					const Vec2 at = b.units[shooter].pos;
 					for (int k = 0; k < 3; k++) b.step();
@@ -276,6 +276,66 @@ int main() {
 			moved[fw] = b.units[shooter].pos.x - 5.5f;
 		}
 		CHECK(moved[0] < 0.05f && moved[1] > 0.5f, "forward：使いながら目標へ近づく（無ければ止まる）");
+	}
+	{   // 召喚（#1583）：rush 体を目標の向こう側（check あり）に出す。上限（summon_max）で止まり、呼び手が倒れたら消える。
+		Battle b; map(b);
+		UnitType a = idle_type(1000); a.reach = 8; a.ranged = true; a.vt.action_speed = 4000; a.classic_summon_max = 3;
+		const int ta = b.add_unit_type(a);
+		const int tf = b.add_unit_type(idle_type(100000));
+		const int tc = b.add_unit_type(idle_type(50));
+		const int tc2 = b.add_unit_type(idle_type(60));
+		ClassicPart p; p.func = CLASSIC_SUMMON; p.rush = 2; p.summon_list = {tc, tc2}; p.next_order = true; p.summon_level = 50;
+		CHECK(b.set_unit_type_classic_skill(ta, b.add_classic_skill(b.add_classic_part(p)), 0, 320), "召喚の技を持たせる");
+		b.begin(9);
+		const int caller = leader(b, 0, ta, Vec2(5.5f, 5.5f));
+		const int foe = leader(b, 1, tf, Vec2(12.5f, 5.5f));
+		b.finish_setup();
+		b.units[caller].target = foe;
+		b.step();
+		int made = 0, first = -1;
+		for (const Unit &u : b.units) {
+			if (u.summon_source == caller && u.alive) {
+				made++;
+				if (first < 0) first = u.id;
+			}
+		}
+		CHECK(made == 2, "召喚：rush の数だけ出る");
+		CHECK(first >= 0 && b.units[first].type == tc && b.units[first + 1].type == tc2, "召喚：next_order なら候補を順に選ぶ");
+		CHECK(first >= 0 && b.units[first].pos.distance_to(Vec2(13.5f, 5.5f)) < 1.5f && b.units[first].team == 0,
+				"召喚：check があれば目標の中心から同じ向きへ 32px の所（目標の向こう側）に、味方として出る");
+		CHECK(first >= 0 && std::fabs(b.units[first].classic_summon_level - 50.0f) < 1e-4f, "召喚：強さの % を持つ");
+		const std::vector<uint8_t> saved = b.capture_checkpoint();
+		CHECK(saved.size() > 8 && saved[4] == 38, "召喚のある戦闘は版38で保存する（#1583）");
+		for (int i = 0; i < 10; i++) b.step();
+		made = 0;
+		for (const Unit &u : b.units) made += u.summon_source == caller ? 1 : 0;
+		// 上限 3・1回 2 体：2 体のときはまだ呼べ、4 体になったら止まる（原作は呼ぶ前に数を比べる）。
+		CHECK(made == 4 && b.units[caller].classic_summons == 4, "召喚：呼んだ数が summon_max に届いたら呼ばない");
+		CHECK(b.restore_checkpoint(saved.data(), saved.size()) && b.units[caller].classic_summons == 2, "召喚の途中保存を読み戻せる");
+		b.kill(b.units[caller]);
+		int alive = 0;
+		for (const Unit &u : b.units) alive += u.summon_source == caller && u.alive ? 1 : 0;
+		CHECK(alive == 0, "召喚：呼び手が倒れたら呼んだユニットも倒れる");
+	}
+	{   // 召喚の上限：special が 0 以外なら summon_max を見ない。
+		int counts[2] = {0, 0};
+		for (int sp = 0; sp < 2; sp++) {
+			Battle b; map(b);
+			UnitType a = idle_type(1000); a.reach = 8; a.ranged = true; a.vt.action_speed = 4000; a.classic_summon_max = 1;
+			const int ta = b.add_unit_type(a);
+			const int tf = b.add_unit_type(idle_type(100000));
+			const int tc = b.add_unit_type(idle_type(50));
+			ClassicPart p; p.func = CLASSIC_SUMMON; p.summon_type = tc; p.special = sp;
+			b.set_unit_type_classic_skill(ta, b.add_classic_skill(b.add_classic_part(p)), 0, 0);
+			b.begin(9);
+			const int caller = leader(b, 0, ta, Vec2(5.5f, 5.5f));
+			const int foe = leader(b, 1, tf, Vec2(12.5f, 5.5f));
+			b.finish_setup();
+			b.units[caller].target = foe;
+			for (int i = 0; i < 4; i++) b.step();
+			for (const Unit &u : b.units) counts[sp] += u.summon_source == caller ? 1 : 0;
+		}
+		CHECK(counts[0] == 1 && counts[1] > 1, "召喚：special なら上限を見ない");
 	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;

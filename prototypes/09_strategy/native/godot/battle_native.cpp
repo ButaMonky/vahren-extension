@@ -144,6 +144,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_ground_fields"), &BattleNative::get_ground_fields);
 	ClassDB::bind_method(D_METHOD("supports_orbiting_field"), &BattleNative::supports_orbiting_field);
 	ClassDB::bind_method(D_METHOD("get_summon_sources"), &BattleNative::get_summon_sources);
+	ClassDB::bind_method(D_METHOD("get_classic_summon_levels"), &BattleNative::get_classic_summon_levels);
 	ClassDB::bind_method(D_METHOD("get_summon_casts"), &BattleNative::get_summon_casts);
 	ClassDB::bind_method(D_METHOD("get_facings"), &BattleNative::get_facings);
 	ClassDB::bind_method(D_METHOD("get_hp"), &BattleNative::get_hp);
@@ -382,6 +383,7 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.ranged = (bool)t.get("ranged", false);
 	u.friendly_fire = std::clamp((int)t.get("friendly_fire", 0), 0, 2);   // 0=味方に当たらない 1=味方の建物だけ 2=兵も建物も
 	u.fly = String(t.get("move", "foot")) == "fly";
+	u.classic_summon_max = std::clamp((int)t.get("summon_max", 12), 0, 1000);
 	const Variant strike_value = t.get("fixed_strike", Variant());
 	if (strike_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary strike = strike_value;
@@ -1392,6 +1394,15 @@ PackedFloat32Array BattleNative::get_ground_fields() const {
 }
 
 // 番号ごとの呼び出し元。始めからいた兵は -1。
+// 原作式の技で呼ばれたユニットの強さ（%、#1583）。ユニットの番号の順。原作式の召喚でないユニットは −1。
+PackedFloat32Array BattleNative::get_classic_summon_levels() const {
+	PackedFloat32Array result;
+	result.resize(battle.units.size());
+	float *out = result.ptrw();
+	for (const vx::Unit &u : battle.units) *out++ = u.classic_summon_level;
+	return result;
+}
+
 PackedInt32Array BattleNative::get_summon_sources() const {
 	PackedInt32Array result;
 	result.resize(battle.units.size());
@@ -1863,6 +1874,15 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.weapon_tag = whole("weapon_tag", -1, -1, 2147483000);
 	p.hard2 = whole("hard2", 0, 0, 1000);
 	p.afterdeath_kind = whole("afterdeath_kind", 0, 0, 3);
+	p.summon_type = whole("summon_type", -1, -1, 1 << 20);
+	p.special = whole("special", 0, -1000000, 1000000);
+	p.summon_level = (float)std::clamp((double)d.get("summon_level", 0.0), 0.0, 100000.0);
+	if (d.has("summon_list")) {
+		const PackedInt32Array list = d["summon_list"];
+		for (int i = 0; i < list.size() && i < 64; i++) {
+			if (list[i] >= 0) p.summon_list.push_back(list[i]);
+		}
+	}
 	return p;
 }
 
