@@ -82,6 +82,8 @@ const REGION_EFFECTS := {
 var shot := {}
 var time := 0.0
 var selected := -1
+# 空白を押した段は、設定欄で選択中の帯とは独立している。
+var _layer_cursor := -1
 var _lock_origin := ""
 var channel := ""
 var selected_key := -1
@@ -1102,6 +1104,9 @@ class Timeline extends Control:
 		if event is InputEventMouseMotion or event is InputEventMouseButton:
 			_hover_changed(event.position)
 		if workbench._display == 0 and _points.handle(self, event):
+			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+				workbench._layer_cursor = -1
+				queue_redraw()
 			accept_event()
 			return
 		# 操作を拒否した場合も、離すまでは別の帯に次のキーを送らない。
@@ -1223,6 +1228,11 @@ class Timeline extends Control:
 					accept_event()
 					return
 				var hit := _band_hit(event.position)
+				if workbench._display == 0 and hit == BandHit.OUTSIDE and event.position.x >= LABELS and not event.shift_pressed:
+					var cursor_row := _row_data(event.position)
+					if not cursor_row.is_empty() and String(cursor_row.prop).is_empty():
+						workbench._layer_cursor = int(cursor_row.layer)
+						queue_redraw()
 				var edge := hit in [BandHit.LEFT_EDGE, BandHit.RIGHT_EDGE]
 				if hit != BandHit.OUTSIDE and not event.is_command_or_control_pressed() and (edge or not event.shift_pressed):
 					_start_band_drag(event.position, hit)
@@ -1295,6 +1305,8 @@ class Timeline extends Control:
 			if track.get("locked", false):
 				return true
 			grab_focus()
+			workbench._layer_cursor = -1
+			queue_redraw()
 			if event.shift_pressed and event.position.x >= LABELS:
 				_range_track = track.id
 				_range_prop = prop
@@ -1728,7 +1740,7 @@ class Timeline extends Control:
 				continue
 			var top: float = HEADER + slot * row_height
 			var members: Array = item.members
-			var active: bool = workbench.selected in members
+			var active: bool = item.layer == workbench._layer_cursor if workbench._layer_cursor > 0 else workbench.selected in members
 			var shade := Color("#3c4054") if active else Color("#404040")
 			var hidden := not members.is_empty()
 			draw_rect(Rect2(0, top, size.x, row_height - 1), shade)
@@ -2187,6 +2199,7 @@ func _ready() -> void:
 
 
 func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "", node_id := "") -> void:
+	_layer_cursor = -1
 	_lock_origin = ""
 	var origin := {"event": event_id, "node": node_id} if not event_id.is_empty() and not node_id.is_empty() else {}
 	var same_shot := is_same(shot, value) and _origin == origin
@@ -2318,7 +2331,7 @@ func is_edit_dirty() -> bool:
 
 # 編集に伴って動く選択と時刻を、操作の前後で独立して記録する。
 func _edit_view() -> Dictionary:
-	return {"selected":selected, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
+	return {"selected":selected, "layer_cursor":_layer_cursor, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
 		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
 		"hidden_ids":_preview_hidden_ids.keys(), "muted_ids":_preview_muted_ids.keys(),
 		"individual_bands":_individual_bands, "key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
@@ -2454,6 +2467,7 @@ func restore_edit_history_position(position: int) -> bool:
 	shot.merge(_last_model.duplicate(true))
 	_history_position = position
 	selected = view.selected
+	_layer_cursor = view.get("layer_cursor", -1)
 	_lock_origin = view.get("lock_origin", "")
 	channel = view.channel
 	selected_key = view.key
@@ -3564,6 +3578,7 @@ func focus_repair_track(path: Array) -> void:
 func select_track(i: int, individual := false) -> void:
 	if i >= 0 and i < shot.tracks.size() and shot.tracks[i].get("locked", false):
 		return
+	_layer_cursor = -1
 	_individual_bands = individual and i >= 0
 	_lock_origin = ""
 	if not _repair_track_path.is_empty() and (i < 0 or i >= shot.tracks.size() or shot.tracks[i].id != _repair_track_path[0]):
@@ -3803,6 +3818,8 @@ func _layer_is_locked(layer: int) -> bool:
 
 
 func _layer_lock_target() -> int:
+	if _layer_cursor > 0:
+		return _layer_member(_layer_cursor)
 	if not _current().is_empty():
 		return _layer_member(Layers.of(shot, _current()))
 	if _lock_origin.is_empty():
@@ -3912,7 +3929,8 @@ func _layer_menu_action(id: int, layer: int) -> void:
 			Layers.shift_from(shot, layer + 1, -1)
 			Layers.sort(shot)
 			_update_kind_choice()
-			select_track(-1)
+			if not members.is_empty() or _layer_cursor != layer:
+				select_track(-1)
 			_changed("段を削除", before)
 
 
@@ -4437,6 +4455,7 @@ func _show_primary_key(ref: Array) -> void:
 	var index := KeyTools.track_index(shot, ref[0])
 	if index < 0:
 		return
+	_layer_cursor = -1
 	selected = index
 	channel = ref[1]
 	selected_key = KeyTools.key_index(_current(), channel, ref[2])
