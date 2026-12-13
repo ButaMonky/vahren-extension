@@ -33,6 +33,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_classic_skill", "entry_part"), &BattleNative::add_classic_skill);
 	ClassDB::bind_method(D_METHOD("set_unit_type_classic_skill", "type", "skill", "range_min_px", "check_px"),
 			&BattleNative::set_unit_type_classic_skill);
+	ClassDB::bind_method(D_METHOD("set_unit_type_classic_alternates", "type", "profiles"),
+			&BattleNative::set_unit_type_classic_alternates);
 	ClassDB::bind_method(D_METHOD("get_classic_shots"), &BattleNative::get_classic_shots);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_looks"), &BattleNative::get_classic_shot_looks);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_rays"), &BattleNative::get_classic_shot_rays);
@@ -1968,6 +1970,13 @@ int BattleNative::add_classic_skill(int entry_part) { return battle.add_classic_
 
 bool BattleNative::set_unit_type_classic_skill(int type, int skill, double range_min_px, double check_px) {
 	return battle.set_unit_type_classic_skill(type, skill, (float)range_min_px, (float)check_px);
+}
+
+// 1人に複数の技（#1797）：ほかの原作式の技の型の番号を、使う順に並べて渡す（8 個まで）。
+bool BattleNative::set_unit_type_classic_alternates(int type, PackedInt32Array profiles) {
+	std::vector<int> list;
+	for (int64_t i = 0; i < profiles.size(); i++) list.push_back(profiles[i]);
+	return battle.set_unit_type_classic_alternates(type, list);
 }
 
 // 動いている原作式の弾を、部品の番号・位置（マス）・向き・幅・高さ（px）・撃った人の番号の 8 つ組で返す。

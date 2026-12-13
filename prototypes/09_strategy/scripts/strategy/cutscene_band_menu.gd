@@ -1,13 +1,14 @@
 # AviUtl2 2.1.21a の「レイヤー円」から取得した帯メニュー。
 extends RefCounted
 
+const Points := preload("cutscene_band_points.gd")
 const Groups := preload("cutscene_band_groups.gd")
 const Keys := preload("cutscene_key_tools.gd")
 const MENU := "res://scripts/strategy/cutscene_band_menu.json"
 const FILTER := "オブジェクトにフィルタ効果を追加"
 
 
-static func build(board: Control, index: int) -> PopupMenu:
+static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var popup := PopupMenu.new()
 	popup.name = &"StoryBandMenu"
 	var track: Dictionary = board.shot.tracks[index]
@@ -16,18 +17,23 @@ static func build(board: Control, index: int) -> PopupMenu:
 	var editable := not members.any(func(t: Dictionary) -> bool: return t.get("locked", false))
 	var group := Groups.group_of(track)
 	var together := not group.is_empty() and members.all(func(t: Dictionary) -> bool: return Groups.group_of(t) == group)
+	var line: Control = board._timeline
+	var cursor: float = board.time if clicked < 0.0 else clicked
+	var at: float = board.time if clicked < 0.0 or line.point_at_playhead else roundf(cursor * line.FPS) / line.FPS
 	var enabled := {
+		"中間点を追加": editable and Points.can_add(track, at),
+		"中間点を削除": editable and Points.nearest(line, track, cursor) >= 0,
 		"切り取り": editable, "コピー": editable, "削除": editable, "複製": editable,
 		"貼り付け": board._last_copy_was_bands and not board._band_clipboard.is_empty(),
-		"分割": ids.size() == 1 and board.time >= track.start + board.TRACK_MIN_LENGTH - 0.000001
-				and board.time <= track.end - board.TRACK_MIN_LENGTH + 0.000001,
+		"分割": ids.size() == 1 and at >= track.start + board.TRACK_MIN_LENGTH - 0.000001
+				and at <= track.end - board.TRACK_MIN_LENGTH + 0.000001,
 		"オブジェクト名を変更": true,
 		"グループ化": editable and ids.size() > 1 and not together,
 		"グループ解除": editable and members.any(func(t: Dictionary) -> bool: return t.has("band_group")),
 	}
 	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
 	_fill(popup, entries, enabled)
-	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id)))
+	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id), at, cursor))
 	board._panel_layout.append_menu(popup, "timeline")
 	return popup
 
@@ -48,7 +54,7 @@ static func _fill(menu: PopupMenu, entries: Array, enabled := {}) -> void:
 			menu.set_item_disabled(i, not enabled.get(label, false))
 
 
-static func _activate(i: int, menu: PopupMenu, board: Control, id: String) -> void:
+static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: float, cursor: float) -> void:
 	if menu.is_item_disabled(i) or menu.is_item_separator(i) or not menu.get_item_submenu(i).is_empty():
 		return
 	var index := Keys.track_index(board.shot, id)
@@ -67,6 +73,8 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String) -> vo
 		"コピー": board._copy_bands()
 		"削除": board._remove_bands(false)
 		"複製": board._duplicate_bands()
-		"分割": board._split_current_track()
+		"分割": board._split_current_track(at)
+		"中間点を追加": Points.edit(board, board.shot.tracks[index], at, false)
+		"中間点を削除": Points.edit(board, board.shot.tracks[index], cursor, true)
 		"オブジェクト名を変更": board._rename_object(board.shot.tracks[index])
 		"グループ化", "グループ解除": board._group_bands(action == "グループ解除")

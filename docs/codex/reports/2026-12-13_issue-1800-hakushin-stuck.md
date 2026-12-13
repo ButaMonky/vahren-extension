@@ -25,7 +25,7 @@ Claude Duet 担当。作者が Windows で `res://scenes/main.tscn -- stage=haku
   - 地図の外へ 256px（8マス、弾の大きさの半分を足す）より遠く出た弾は消す（地図の外で次の部品を出しても意味が無いので `next_last` は出さない）。余裕は曲がって戻る追う弾のため。
   - 弾の係から戦場の広さを読む `ClassicWorld::field_px()` を足した（0 なら決めない。C++ の単体試験の世界はこれまでどおり）。
 - `battle_core.cpp`：`field_px()` を地図の広さで返す。決着（`clear_pending_actions`）で原作式の弾も消す。
-- `bin/libbattle.linux.x86_64.so` と `bin/libbattle.windows.x86_64.dll` を作り直した（godot-cpp 4.5、`target=template_release`、`build_profile=tools/godot_cpp_build_profile.json`、Windows は MinGW）。SConstruct・third_party は変えていない。
+- `bin/libbattle.linux.x86_64.so` と `bin/libbattle.windows.x86_64.dll` を作り直した（godot-cpp 4.5、`target=template_release`、`build_profile=tools/godot_cpp_build_profile.json`、Windows は この作業環境の MinGW。msvcrt を使う版で、PC で作った前の DLL（UCRT を使う版）とは使う実行時ライブラリが違うが、以前にも同じ作り方の DLL を入れている）。本線の #1804（1人に複数の技）を取り込んだ後のソースから作り直した。SConstruct・third_party は変えていない。
 - 画面（`battle_view.gd`）は変えていない。原作式の弾の層は毎フレーム C++ の弾の一覧を写すだけなので、C++ で消えれば画面からも消える。
 
 ## 残したこと（作者の判断が要る）：隊長が遠くで止まると、部下が立ち尽くす
@@ -44,7 +44,7 @@ Claude Duet 担当。作者が Windows で `res://scenes/main.tscn -- stage=haku
 ## 試験
 - 新規 `tests/check_issue_1800_hakushin_stuck.gd`（画面なし、約2秒）：成功 10、失敗 0。time を書かない3種の技（投げる・射程の終わりで弾ける・どこまでも飛ぶ）を、走り回る的へ45秒撃たせ、止まったままの弾・地図の外の弾が残らない、弾が増え続けない、狙える敵がいる撃ち手は技を使い続ける、決着で弾が消える、を確かめる。対照：狙える敵がいない待機の撃ち手は動かないが、固まりとは数えない。直す前の .so では失敗 3（止まった弾 2776、地図の外 24029、同時に最大 234 発）。
 - C++ の単体試験：`core_tests/classic_shot_test.cpp` に #1800 の6件（投げる弾が外れても消える・next_last は出る・止まった弾は1回の当たりの後に消える・hard の弾は残る・地図の外の弾は消える・広さを決めない世界は今まで通り）、`core_tests/classic_battle_test.cpp` に「決着で原作式の弾が消える」。直す前のコードでは新しい件が失敗（5件・1件）、直した後は全部合格。ほかの C++ 単体試験（summon_skills_native・target_select・battle_hooks_native・friendly_fire・skill_seal_hp・unit_growth・arrive_facing）も合格。
-- 関係する回帰試験（名前に classic・hakushin・shot・projectile・move・path・battle を含む check と照合値・新方式の試験）87 本：成功 85、失敗 2。失敗は前からのもの（check_battle_timeout の読み込み誤り、check_projectile_pattern_author_battle の保存枠）。
+- 関係する回帰試験（名前に classic・hakushin・shot・projectile・move・path・battle を含む check と照合値・新方式の試験、#1804 の check_classic_multi_skill）88 本：成功 86、失敗 2（本線を取り込んだ後）。失敗は前からのもの（check_battle_timeout の読み込み誤り、check_projectile_pattern_author_battle の保存枠）。
 - 照合値は変わらない：check_strategy hash=9d4e0516a15f36f1、check_determinism CHECKSUM tick=2942 winner=1 hash=cb28a9fe94cc8b20。
 
 ## 作者に確かめてほしいこと

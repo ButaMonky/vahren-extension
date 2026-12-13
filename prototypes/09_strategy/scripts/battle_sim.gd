@@ -1982,7 +1982,7 @@ func _setup_copy_sources(stage: Dictionary, owners: Array) -> void:
 		origin_number(String(row.id))
 
 
-const COPY_SQUAD_KEYS := ["leader", "leader_skill", "leader_skill_id", "leader_classic", "leader_impact_followup",
+const COPY_SQUAD_KEYS := ["leader", "leader_skill", "leader_skill_id", "leader_classic", "leader_classic_more", "leader_impact_followup",
 	"leader_battle_bonuses", "leader_equipment", "leader_motion", "leader_growth", "leader_level", "leader_passives"]
 
 
@@ -4199,6 +4199,25 @@ func battle_person_growth(id: String, what: String) -> float:
 	return float(growth.level_of(unit)) if what == "level" else growth.earned(unit)
 
 
+# 部隊の欄 leader_classic_more（#1797）：[{"skill": 原作式の技, "classic": 解決した部品の組}, ...]（8 個まで）。
+# 1つ目の技（leader_skill）が原作式のときだけ読む。読めない物は飛ばす。
+func _classic_more(squad: Dictionary, main_classic: bool, type_index: Dictionary, catalog: Dictionary) -> Array:
+	var out := []
+	var list: Variant = squad.get("leader_classic_more", [])
+	if not main_classic or not list is Array:
+		return out
+	for entry: Variant in list:
+		if out.size() >= 8:
+			break
+		if not entry is Dictionary or not entry.get("classic") is Dictionary or (entry.classic as Dictionary).is_empty():
+			continue
+		var skill: Variant = entry.get("skill")
+		if not _supported_personal_skill(skill, type_index, catalog) or skill.kind != CombatSkill.Classic.KIND:
+			continue
+		out.append({"skill": skill, "classic": entry.classic})
+	return out
+
+
 func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Dictionary) -> bool:
 	if not CombatSkill.valid(skill, catalog):
 		return false
@@ -4291,7 +4310,8 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		definition = ClassicStatus.apply(definition, statuses, vt_combat)
 		var adjusted := not is_same(definition, unit_defs[id])
 		if not path.is_empty() or custom or adjusted:
-			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", ""), squad.get("leader_skill_id", ""), statuses]
+			var more: Array = _classic_more(squad, custom and skill.kind == CombatSkill.Classic.KIND, type_index, catalog)
+			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", ""), squad.get("leader_skill_id", ""), statuses, more]
 			if not overrides.has(key):
 				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
 				var source := path
@@ -4304,6 +4324,13 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					# 型の姿（段階 S5）：技の付け替え・unit_skills が今の兵種と攻撃の技を型から読む。
 					unit_skills.forms[overrides[key]] = [id, String(squad.get("leader_skill_id", "")) if custom else ""]
 					_name_summon_skill(overrides[key], String(squad.get("leader_skill_id", "")))
+					# 1人に複数の技（#1797）：ほかの技ごとに技の型を作り、使う順に C++ へ渡す。
+					if not more.is_empty() and native.has_method(&"set_unit_type_classic_alternates"):
+						var profiles := PackedInt32Array()
+						for entry: Dictionary in more:
+							profiles.append(_add_motion_type(id, definition, source, rig, entry.skill, type_index, {"classic": entry.classic}))
+						if not native.set_unit_type_classic_alternates(overrides[key], profiles):
+							_target_warn("ほかの技（leader_classic_more）を登録できませんでした。1つ目の技だけで戦います。")
 				else:
 					overrides[key] = index
 			index = overrides[key]
