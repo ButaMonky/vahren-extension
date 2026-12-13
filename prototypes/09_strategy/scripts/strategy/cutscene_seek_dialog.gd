@@ -2,9 +2,10 @@
 extends "cutscene_time_dialog.gd"
 
 var _frame := 0
+var _player: Control
 
 
-static func open(editor: Control) -> void:
+static func open(editor: Control, player: Control = null) -> void:
 	if editor.shot.is_empty():
 		return
 	editor.pause()
@@ -12,8 +13,10 @@ static func open(editor: Control) -> void:
 	dialog.name = &"StorySeekDialog"
 	dialog.title = "指定時間に移動"
 	dialog.board = editor
-	editor._timeline.get_window().add_child(dialog)
-	dialog._frame = editor._timeline.frame_range._frame(editor._timeline, editor.time)
+	dialog._player = player
+	var owner_panel: Control = player if player else editor._timeline
+	owner_panel.get_window().add_child(dialog)
+	dialog._frame = editor._timeline.frame_range._frame(editor._timeline, player.scrub.value if player else editor.time)
 	dialog._show_time(dialog._frame / editor.MARKER_FPS, dialog._update_target, dialog._submit, Vector2i(407, 105))
 
 
@@ -39,6 +42,10 @@ func _submit() -> void:
 		return
 	var line: Control = board._timeline
 	var target: int = line.frame_range._frame(line, _frame / board.MARKER_FPS)
+	if _player:
+		_player.seek_frame(target / board.MARKER_FPS)
+		_dismiss()
+		return
 	board.seek_display(target / board.MARKER_FPS, true)
 	line.reveal_time(board.time)
 	line.queue_redraw()
