@@ -408,6 +408,7 @@ class Timeline extends Control:
 	var snap_cursor := false
 	var _layer_snap := preload("cutscene_layer_snap.gd").new()
 	var _band_point := Vector2.ZERO
+	var _band_arrow := false
 	var _group_ids: Array = []
 	var _group_plan := {}
 	var _band_guide := PackedFloat64Array([0.0, 0.0])
@@ -787,6 +788,7 @@ class Timeline extends Control:
 		_band_action = hit
 		_band_press = point
 		_band_moved = false
+		_band_arrow = false
 		_band_point = point
 		_group_ids = []
 		_group_plan = {}
@@ -835,6 +837,7 @@ class Timeline extends Control:
 
 
 	func _update_band_guide(point: Vector2, shift: bool, alt: bool) -> int:
+		_band_arrow = false
 		if not _band_drag_started(point):
 			point = _band_press
 		_band_point = point
@@ -863,6 +866,39 @@ class Timeline extends Control:
 				_band_layer = Layers.LAYER_MIN
 		else:
 			_band_layer = Layers.of(workbench.shot, track)
+		return _plan_band_delta(row, track, delta)
+
+
+	# 押している帯を現在のガイドから一刻みずつ送る。次のマウス移動では押下点基準に戻す。
+	func _nudge_band(key: Key) -> void:
+		var row := _band_row
+		if row < 0:
+			return
+		var track: Dictionary = workbench.shot.tracks[row]
+		var horizontal := key in [KEY_LEFT, KEY_RIGHT]
+		if not horizontal and _band_action != BandHit.BODY:
+			# 上下では端を動かさない。解放で再生位置を飛ばさない。
+			_band_arrow = true
+			return
+		var direction := -1 if key in [KEY_LEFT, KEY_UP] else 1
+		var delta := float(_group_plan.get("shift", _band_shift))
+		if _band_action != BandHit.BODY:
+			delta = _band_guide[0] - float(track.start) if _band_action == BandHit.LEFT_EDGE else _band_guide[1] - float(track.end)
+		if horizontal:
+			delta += float(direction) / FPS
+			var anchor := float(track.end if _band_action == BandHit.RIGHT_EDGE else track.start)
+			delta = KeyTools.frame_boundary(anchor + delta, FPS) - anchor
+		elif _band_action == BandHit.BODY:
+			var layers: Dictionary = _group_plan.get("layers", {})
+			_band_layer = clampi(int(layers.get(track.id, _band_layer)) + direction, Layers.LAYER_MIN, Layers.LAYER_HARD_MAX)
+		_band_arrow = true
+		_band_moved = true
+		_band_snap = {}
+		_plan_band_delta(row, track, delta)
+
+
+	# マウスとキーの両方に同じ衝突・隣接端・グループ制約を適用する。
+	func _plan_band_delta(row: int, track: Dictionary, delta: float) -> int:
 		if not _group_ids.is_empty():
 			var step := _band_layer - Layers.of(workbench.shot, track)
 			_group_plan = KeyTools.group_drag_plan(workbench.shot, _group_ids, delta, step)
@@ -1171,8 +1207,13 @@ class Timeline extends Control:
 		if workbench._display == 0 and _band_box_input(event):
 			accept_event()
 			return
+		if event is InputEventKey and not _band_id.is_empty() and event.keycode in [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]:
+			if event.pressed and event.get_modifiers_mask() == 0:
+				_nudge_band(event.keycode)
+			accept_event()
+			return
 		# ポインターを止めたままでも、修飾キーを切り替えた時点の確定位置を示す。
-		if event is InputEventKey and not event.echo and not _band_id.is_empty() and event.keycode in [KEY_SHIFT, KEY_ALT]:
+		if event is InputEventKey and not event.echo and not _band_id.is_empty() and not _band_arrow and event.keycode in [KEY_SHIFT, KEY_ALT]:
 			_update_band_guide(_band_point, event.pressed if event.keycode == KEY_SHIFT else event.shift_pressed,
 				event.pressed if event.keycode == KEY_ALT else event.alt_pressed)
 			accept_event()
@@ -1220,17 +1261,17 @@ class Timeline extends Control:
 			return
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if not event.pressed and not _band_id.is_empty():
-				var row := _update_band_guide(_edge_scroll.release(self, event.position), event.shift_pressed, event.alt_pressed)
+				var row := _band_row if _band_arrow else _update_band_guide(_edge_scroll.release(self, event.position), event.shift_pressed, event.alt_pressed)
 				_band_id = ""
 				_edge_preview.clear()
 				_edge_scroll.finish(self)
-				var at := time_at(event.position.x)
-				if snap_cursor and not _band_moved:
+				var at: float = workbench.time if _band_arrow else time_at(event.position.x)
+				if snap_cursor and not _band_moved and not _band_arrow:
 					at = _cursor_time(event, true)
 				if row >= 0 and not _group_ids.is_empty():
-					workbench._commit_group_drag(row, _group_ids, _group_plan, at)
+					workbench._commit_group_drag(row, _group_ids, _group_plan, at, FPS if _band_arrow else 0.0)
 				elif row >= 0:
-					workbench._commit_band_drag(row, _band_action, _band_guide, at, _band_layer, _band_shift)
+					workbench._commit_band_drag(row, _band_action, _band_guide, at, _band_layer, _band_shift, FPS if _band_arrow else 0.0)
 				accept_event()
 				return
 			if not event.pressed and marker_drag >= 0:
@@ -7095,7 +7136,7 @@ func _commit_aligned_edge(row: int, left: bool, position: float, at: float, link
 
 # ドラッグを一回の履歴にし、元の位置で離したクリックは再生位置だけを変える。
 func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64Array, at: float,
-		layer := -1, shift := NAN) -> void:
+		layer := -1, shift := NAN, fps := 0.0) -> void:
 	var track: Dictionary = shot.tracks[row]
 	if action != Timeline.BandHit.BODY:
 		var left := action == Timeline.BandHit.LEFT_EDGE
@@ -7121,7 +7162,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		if is_nan(movement):
 			movement = float(guide[1]) - float(track.end) if guide[0] > float(track.start) \
 				else float(guide[0]) - float(track.start)
-		var move := KeyTools.translate_bands(shot, [track.id], movement, target_layers)
+		var move := KeyTools.translate_bands(shot, [track.id], movement, target_layers, fps)
 		if not String(move.problem).is_empty():
 			_show_track_status(move.problem)
 			return
@@ -7153,7 +7194,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 
 
 # 選択全体を検査してから、場面の延長と段の変更を一回の履歴にまとめる。
-func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float) -> void:
+func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps := 0.0) -> void:
 	if not String(plan.problem).is_empty():
 		if not BandGroups.group_of(shot.tracks[row]).is_empty():
 			_select_band(row, false, not _timeline.select_group_on_click)
@@ -7172,7 +7213,7 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float) -> vo
 		return
 	var source := shot.duplicate()
 	source.duration = plan.duration
-	var move := KeyTools.translate_bands(source, ids, plan.shift, plan.layers if change_layer else {})
+	var move := KeyTools.translate_bands(source, ids, plan.shift, plan.layers if change_layer else {}, fps)
 	if not String(move.problem).is_empty():
 		_show_track_status(move.problem)
 		return
