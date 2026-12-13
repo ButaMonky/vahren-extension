@@ -3,14 +3,13 @@ extends RefCounted
 
 enum Mode { SCROLL, SCALE, HEIGHT }
 const HEIGHTS := [24.0, 32.0, 48.0]
-const STEP := 16.0
+const SCALE_UNITS := 10000.0
 var origin := Vector2.INF
 var _mode := Mode.SCROLL
 var _moved := false
 var _scroll := 0.0
-var _height := 0
-var _level := 0
-var _anchor := 0.0
+var _height := 0.0
+var _original_scale := 0.0
 var _start := 0.0
 var _panel_origin := Vector2.ZERO
 var _panned := false
@@ -40,11 +39,10 @@ func handle(line: Control, event: InputEvent) -> bool:
 		_mode = Mode.SCROLL
 		if event.ctrl_pressed and origin.y >= _scroll + line.HEADER and line.workbench._display == 0:
 			_mode = Mode.HEIGHT if origin.x < line.LABELS else Mode.SCALE
-			_height = HEIGHTS.find(line.row_height)
-			_level = line.scale_level()
+			_height = line.row_height
+			_original_scale = line._drag_scale
 			_original_level = line._scale_level
 			_extent = line._extent
-			_anchor = _start + clampf((origin.x - line.LABELS) / line._timeline_width(), 0, 1) * line._visible_duration()
 		return true
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		cancel()
@@ -80,40 +78,60 @@ func _drag(line: Control, delta: Vector2) -> void:
 			if scroll:
 				scroll.scroll_vertical = roundi(_scroll - int(delta.y / line.row_height) * line.row_height)
 		Mode.HEIGHT:
-			var index := clampi(_height + int(delta.y / STEP), 0, HEIGHTS.size() - 1)
-			_set_height(line, index, _scroll / HEIGHTS[_height])
+			var distance: float = origin.y - _scroll - line.HEADER
+			var height := roundf(_height * _ratio(distance, delta.y))
+			_set_height(line, clampf(height, HEIGHTS.front(), HEIGHTS.back()), _scroll / _height)
 		Mode.SCALE:
-			var steps := int(delta.x / STEP)
-			# 折り返した場合にも、最初に押した時刻と全体表示を正確に復元する。
-			line._view_start = _start
-			line._scale_level = _original_level
-			line._extent = _extent
-			if steps:
-				var duration: float = line._visible_duration()
-				line.set_scale_level(_level + steps, _anchor)
-				# 全体表示が倍率表の範囲外でも、操作方向を逆転させない。
-				if _original_level < 0 and (line._visible_duration() - duration) * steps >= 0:
-					line._view_start = _start
-					line._scale_level = _original_level
-					line._extent = _extent
-			line.queue_redraw()
+			_scale(line, delta.x)
+
+
+# 目盛り左端・段の上端を基準に、端を越えても距離を1px以上にする。
+func _ratio(distance: float, delta: float) -> float:
+	return maxf(1.0, distance + delta) / maxf(1.0, distance)
+
+
+func _scale(line: Control, delta: float) -> void:
+	var ratio := _ratio(origin.x - line.LABELS, delta)
+	var units := roundf(_pixels_per_frame * SCALE_UNITS * ratio)
+	var scale := clampf(units, 20.0, 200000.0) / SCALE_UNITS
+	line._view_start = _start
+	line._extent = _extent
+	# 全体表示が倍率の範囲外でも、押下位置への折り返しと拡縮方向を守る。
+	if (scale - _pixels_per_frame) * delta <= 0.0:
+		line._scale_level = _original_level
+		line._drag_scale = _original_scale
+	else:
+		line._drag_scale = scale
+		line._scale_level = line.ScaleBar.nearest(scale)
+		line._extent = maxf(_extent, line._visible_duration())
+	line.clamp_view()
+	line.queue_redraw()
+
+
+# メニューはドラッグで得た中間値からも次の段階に移る。
+func _next_height(height: float, step: int) -> float:
+	for value: float in HEIGHTS:
+		if step > 0 and value > height:
+			return value
+	for index in range(HEIGHTS.size() - 1, -1, -1):
+		if step < 0 and HEIGHTS[index] < height:
+			return HEIGHTS[index]
+	return height
 
 
 func can_step_height(line: Control, step: int) -> bool:
-	var index := HEIGHTS.find(line.row_height)
-	return origin == Vector2.INF and index >= 0 and index + step >= 0 and index + step < HEIGHTS.size()
+	return origin == Vector2.INF and _next_height(line.row_height, step) != line.row_height
 
 
 func step_height(line: Control, step: int) -> void:
 	if can_step_height(line, step):
-		_set_height(line, HEIGHTS.find(line.row_height) + step, line._scroll_y() / line.row_height)
+		_set_height(line, _next_height(line.row_height, step), line._scroll_y() / line.row_height)
 
 
-# メニュー、ドラッグともに先頭のレイヤーとその中の位置を保つ。
-func _set_height(line: Control, index: int, first: float) -> void:
-	if line.row_height == HEIGHTS[index]:
+func _set_height(line: Control, height: float, first: float) -> void:
+	if line.row_height == height:
 		return
-	line.row_height = HEIGHTS[index]
+	line.row_height = height
 	line.refresh_height()
 	var scroll := line.get_parent() as ScrollContainer
 	if scroll:
