@@ -245,7 +245,8 @@ void BattleNative::add_zone_rect(int x0, int y0, int x1, int y1, int effect_bit)
 
 void BattleNative::add_hazard(const Dictionary &h) {
 	vx::Hazard z;
-	z.shape = String(h.get("shape", "rect")) == "circle" ? 0 : 1;
+	const String shape = h.get("shape", "rect");
+	z.shape = shape == "circle" ? vx::HAZARD_CIRCLE : (shape == "flow" ? vx::HAZARD_FLOW : vx::HAZARD_RECT);
 	Vector2 c = h.get("center", Vector2());
 	z.cx = c.x;
 	z.cy = c.y;
@@ -266,6 +267,18 @@ void BattleNative::add_hazard(const Dictionary &h) {
 	z.sweep = sweep == "carry" ? vx::SWEEP_CARRY : (sweep == "weaken" ? vx::SWEEP_WEAKEN : vx::SWEEP_NONE);
 	const float walk_scale = (float)(double)h.get("walk_scale", 0.3);
 	z.walk_scale = std::isfinite(walk_scale) ? std::clamp(walk_scale, 0.0f, 1.0f) : 0.3f;
+	// 流れ（#817）：道筋（マス単位の点）・前線の速さ（マス/秒）・幅（マス）・押す強さ（マス/秒）・前線が通った後に当たる秒数。
+	if (z.shape == vx::HAZARD_FLOW) {
+		const PackedVector2Array path = h.get("path", PackedVector2Array());
+		for (int i = 0; i < path.size(); i++) {
+			if (std::isfinite(path[i].x) && std::isfinite(path[i].y)) z.path.push_back(vx::Vec2(path[i].x, path[i].y));
+		}
+		const auto finite = [](float v) { return std::isfinite(v) ? v : 0.0f; };
+		z.front_speed = finite((float)(double)h.get("front_speed", 0.0));
+		z.width = std::max(0.0f, finite((float)(double)h.get("width", 1.0)));
+		z.strength = finite((float)(double)h.get("strength", 0.0));
+		z.tail = std::max(0.0f, finite((float)(double)h.get("tail", 0.0)));
+	}
 	battle.add_hazard(z);
 }
 

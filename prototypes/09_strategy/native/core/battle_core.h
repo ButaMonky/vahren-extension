@@ -556,8 +556,12 @@ struct Zone {
 
 // 時間つきの当たり判定（災害ギミックなど）。t0 刻み目から t1 刻み目の手前まで有効。
 // 中にいるユニットは、毎秒 dps のダメージを受け、push（マス/秒）の向きに押し流される
+// 流れ（shape 2、#817）：path（マス単位の点の並び）をなぞって前線が t0 から front_speed（マス/秒）で進み、
+// 前線が通った所の、道筋から width/2 マス以内に当たる。押す向きはいちばん近い区間の向き×strength（マス/秒）。
+// tail（秒）が 0 より大きいと、前線が通ってからその秒数だけ当たる（0 = t1 まで当たり続ける）。
+// front_speed が 0 以下なら道筋全体が最初から当たる。
 struct Hazard {
-	int shape = 0;                        // 0 = 円、1 = 四角
+	int shape = 0;                        // 0 = 円、1 = 四角、2 = 流れ
 	float cx = 0, cy = 0, r = 0;
 	int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 	int t0 = 0, t1 = 0;
@@ -568,8 +572,11 @@ struct Hazard {
 	// 2 = 運ばれる（中にいる間は自分で歩けない。押す力だけで動く）。押す向きが 0 でも中では効く。
 	int sweep = 0;
 	float walk_scale = 0.3f;
+	std::vector<Vec2> path;               // 流れの道筋（マス単位）
+	float front_speed = 0, width = 0, strength = 0, tail = 0;
 };
 enum HazardSweep { SWEEP_NONE = 0, SWEEP_WEAKEN = 1, SWEEP_CARRY = 2 };
+enum HazardShape { HAZARD_CIRCLE = 0, HAZARD_RECT = 1, HAZARD_FLOW = 2 };
 
 struct Rules {
 	int tick_rate = 30;
@@ -1210,7 +1217,7 @@ private:
 	void push_pair(Unit &a, Unit &b);
 	void try_move(Unit &u, Vec2 p);
 	void apply_hazards();
-	bool hazard_hits(const Hazard &hz, const Unit &u) const;
+	bool hazard_hits(const Hazard &hz, const Unit &u, Vec2 *flow_dir = nullptr) const;
 	float swept_walk_scale(const Unit &u) const;   // 当たり判定の中で自分の歩きに掛ける倍率（#818。1 = そのまま）
 	void kill(Unit &o);
 	void check_end();

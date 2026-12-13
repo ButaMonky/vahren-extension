@@ -4005,11 +4005,58 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
 	}
 }
 
-// 時間つきの当たり判定。ユニットは番号の順、当たり判定は登録の順に処理する（同じ種なら同じ結果）
-// 今の刻みで、当たり判定がユニットに当たっているか（時刻・飛んでいるか・形）。
-bool Battle::hazard_hits(const Hazard &hz, const Unit &u) const {
+// 流れ（#817）：前線が通った所（道筋の長さの範囲）だけを見て、いちばん近い点までの距離で当たりを決める。
+// 区間は道筋の順に調べ、同じ距離なら後の区間を使う（曲がり角の外側では、次の区間の向きへ流れる）。
+// dir にはその区間の向きを入れる。
+static bool flow_contains(const Hazard &hz, Vec2 p, int tick, int tick_rate, Vec2 *dir) {
+	if (hz.path.size() < 2 || hz.width <= 0.0f) {
+		return false;
+	}
+	constexpr float far_away = std::numeric_limits<float>::max();
+	float lo = -far_away, hi = far_away;   // 当たっている道筋の長さの範囲（始点からのマス数）
+	if (hz.front_speed > 0.0f) {
+		hi = hz.front_speed * ((float)(tick - hz.t0) / (float)tick_rate);
+		if (hz.tail > 0.0f) {
+			lo = hi - hz.front_speed * hz.tail;
+		}
+	}
+	const float reach = hz.width * 0.5f;
+	float best = reach * reach;
+	bool found = false;
+	float s0 = 0.0f;
+	for (size_t i = 0; i + 1 < hz.path.size() && s0 <= hi; i++) {
+		const Vec2 a = hz.path[i], d = hz.path[i + 1] - a;
+		const float len = d.length();
+		if (len <= 1e-6f) {
+			continue;
+		}
+		const float t_lo = std::max(0.0f, lo - s0), t_hi = std::min(len, hi - s0);
+		s0 += len;
+		if (t_lo > t_hi) {
+			continue;
+		}
+		const Vec2 along = d / len;
+		const Vec2 rel = p - a;
+		const float t = std::clamp(rel.x * along.x + rel.y * along.y, t_lo, t_hi);
+		const float dist = (p - (a + along * t)).length_sq();
+		if (dist <= best) {
+			best = dist;
+			found = true;
+			if (dir != nullptr) {
+				*dir = along;
+			}
+		}
+	}
+	return found;
+}
+
+// 今の刻みで、当たり判定がユニットに当たっているか（時刻・飛んでいるか・形）。流れなら押す向きも返す。
+bool Battle::hazard_hits(const Hazard &hz, const Unit &u, Vec2 *flow_dir) const {
 	if (tick < hz.t0 || tick >= hz.t1 || !u.alive || (u.fly && !hz.hit_fly)) {
 		return false;
+	}
+	if (hz.shape == HAZARD_FLOW) {
+		return flow_contains(hz, u.pos, tick, rules.tick_rate, flow_dir);
 	}
 	if (hz.shape == 0) {
 		return (u.pos - Vec2(hz.cx, hz.cy)).length_sq() <= hz.r * hz.r;
@@ -4033,16 +4080,22 @@ float Battle::swept_walk_scale(const Unit &u) const {
 	return scale;
 }
 
+// 時間つきの当たり判定。ユニットは番号の順、当たり判定は登録の順に処理する（同じ種なら同じ結果）
 void Battle::apply_hazards() {
 	for (const Hazard &hz : hazards) {
 		if (tick < hz.t0 || tick >= hz.t1) {
 			continue;
 		}
 		for (Unit &u : units) {
-			if (!hazard_hits(hz, u)) {
+			Vec2 along;
+			if (!hazard_hits(hz, u, &along)) {
 				continue;
 			}
-			if (hz.push.x != 0.0f || hz.push.y != 0.0f) {
+			if (hz.shape == HAZARD_FLOW) {   // 流れ：その場所の道筋の向きに押す（#817）
+				if (hz.strength != 0.0f) {
+					try_move(u, u.pos + along * (hz.strength * dt));
+				}
+			} else if (hz.push.x != 0.0f || hz.push.y != 0.0f) {
 				try_move(u, u.pos + hz.push * dt);
 			}
 			if (hz.dps > 0.0f) {
