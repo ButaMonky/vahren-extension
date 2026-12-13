@@ -618,6 +618,11 @@ func _add_hazard(tr: Dictionary, start: int) -> void:
 		"dps": float(tr.get("dps", 0)), "hit_fly": bool(tr.get("hit_fly", false))}
 	if tr.has("push"):
 		h["push"] = Vector2(float(tr["push"][0]), float(tr["push"][1]))
+	# 流されている間の歩き（#818）。無い欄は今まで通り（"none"）。
+	if tr.has("sweep"):
+		h["sweep"] = String(tr["sweep"])
+	if tr.has("walk_scale"):
+		h["walk_scale"] = float(tr["walk_scale"])
 	if h["shape"] == "circle":
 		h["center"] = Vector2(float(tr["center"][0]), float(tr["center"][1]))
 		h["radius"] = float(tr["radius"])

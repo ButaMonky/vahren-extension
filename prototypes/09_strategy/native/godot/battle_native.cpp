@@ -261,6 +261,11 @@ void BattleNative::add_hazard(const Dictionary &h) {
 	Vector2 p = h.get("push", Vector2());
 	z.push = vx::Vec2(p.x, p.y);
 	z.hit_fly = (bool)h.get("hit_fly", false);
+	// 流されている間の歩き（#818）："none"（既定）・"weaken"（walk_scale 倍に弱まる）・"carry"（自分で歩けない）。
+	const String sweep = h.get("sweep", "none");
+	z.sweep = sweep == "carry" ? vx::SWEEP_CARRY : (sweep == "weaken" ? vx::SWEEP_WEAKEN : vx::SWEEP_NONE);
+	const float walk_scale = (float)(double)h.get("walk_scale", 0.3);
+	z.walk_scale = std::isfinite(walk_scale) ? std::clamp(walk_scale, 0.0f, 1.0f) : 0.3f;
 	battle.add_hazard(z);
 }
 
