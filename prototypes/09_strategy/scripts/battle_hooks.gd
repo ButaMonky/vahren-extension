@@ -26,9 +26,10 @@ const PARAM_KEYS := {
 	"status_added": ["status"], "status_removed": ["status"],
 	"area_enter": ["area"], "area_exit": ["area"],
 	"touch": ["distance", "to", "origin", "same_origin", "side"],
+	"cast": ["skill"],
 	"event_done": ["event"],
 }
-const ALL_PARAM_KEYS := ["percent", "status", "area", "distance", "to", "origin", "same_origin", "side", "event"]
+const ALL_PARAM_KEYS := ["percent", "status", "area", "distance", "to", "origin", "same_origin", "side", "skill", "event"]
 const STATE_IDS := {"hp_below": true, "status_added": true, "status_removed": true, "area_enter": true,
 	"area_exit": true, "touch": true}
 const TOUCH_PAIR_LIMIT := 4096       # 1刻みに比べる「触れた」の組の数
@@ -39,12 +40,13 @@ const QUEUE_KEYS := ["on", "unit", "other", "amount", "detail", "reg"]
 # 戦闘のイベントの要求（段階 H4、§4・§6）。待っている要求は最大 EVENT_LIMIT 件。
 const EVENT_LIMIT := 16
 const EVENT_KEYS := ["seq", "name", "unit", "watcher", "skill", "origin", "tick"]
-# 英字の ID → 日本語の名前（H1 の6つ・H2 の6つ・H4 の1つ）。Lua・データはどちらでも書ける。保存・内部は ID にそろえる。
+# 英字の ID → 日本語の名前（H1 の6つ・H2 の6つ・H3 の2つ・H4 の1つ）。Lua・データはどちらでも書ける。保存・内部は ID にそろえる。
 const NAMES := {
 	"fallen": "倒れた", "kill": "敵を倒した", "attacked": "攻撃を受けた", "hit": "攻撃を当てた",
 	"summoned": "召喚した", "level_up": "レベルが上がった",
 	"hp_below": "体力が○％を切った", "status_added": "状態が付いた", "status_removed": "状態が外れた",
 	"area_enter": "区域に入った", "area_exit": "区域を出た", "touch": "触れた",
+	"cast": "技を使った", "endured": "踏みとどまった",
 	"event_done": "イベントが終わった",
 }
 
@@ -122,7 +124,7 @@ static func _label(value: Variant) -> bool:
 
 
 # 合図 on の条件の欄 raw を整える（保存・照合用の正しい形）。誤りなら null。
-#   hp_below：percent（1〜99、必須）。status_*：status（省略＝どれでも）。area_*：area（必須）。
+#   hp_below：percent（1〜99、必須）。status_*：status（省略＝どれでも）。cast：skill（技の ID、省略＝どれでも）。area_*：area（必須）。
 #   touch：distance（0〜20、既定 0.5）・相手の指定は to／origin／same_origin のどれか1つまで（side は to 以外と組める。
 #   指定が1つも無ければ side の既定は "enemy"）。ほかの合図は欄を持てない。
 static func normalize_params(on: String, raw: Variant) -> Variant:
@@ -135,6 +137,11 @@ static func normalize_params(on: String, raw: Variant) -> Variant:
 			return null
 	var out := {}
 	match on:
+		"cast":
+			if src.has("skill"):
+				if not _label(src.skill):
+					return null
+				out["skill"] = String(src.skill)
 		"event_done":
 			if src.has("event"):
 				if not _label(src.event):
@@ -364,7 +371,7 @@ static func checkpoint_valid(rows: Variant, next_seq: Variant, used_rows: Varian
 			return false
 		if row[0] < 0 or row[0] >= unit_count or row[2] < 0 or row[2] >= ENTRY_LIMIT or row[3] < 1 or row[3] > TIMES_MAX:
 			return false
-		if not _has_index(skills, types, row[1], row[2]):
+		if not _has_used_index(skills, types, row[1], row[2]):
 			return false
 		var key := [row[0], row[1], row[2]]
 		if seen_used.has(key):
@@ -395,6 +402,10 @@ static func _valid_queue_row(row: Variant, unit_count: int, next_seq: int, skill
 		"watch":
 			return reg.size() == 2 and reg.get("seq") is int and reg.seq >= 0 and reg.seq < next_seq
 		"own":
+			if reg.size() == 4 and reg.get("type") is int:
+				# 戦闘中に付けた常に効く技の運び手の型（段階 S5b）。
+				return reg.get("skill") is String and reg.get("index") is int \
+					and _type_has_index(skills, types, reg.type, reg.skill, reg.index)
 			return reg.size() == 3 and reg.get("skill") is String and reg.get("index") is int \
 				and _has_index(skills, types, reg.skill, reg.index)
 	return false
@@ -406,6 +417,22 @@ static func _has_entry(skills: Array, types: Array, skill: String, hook_name: St
 		if String(skills[t]) == skill and t < types.size() and entry_index(types[t].get("hooks"), hook_name) >= 0:
 			return true
 	return false
+
+
+# 型 type_number が型ID skill で、index 行目の hooks を持つか。
+static func _type_has_index(skills: Array, types: Array, type_number: int, skill: String, index: int) -> bool:
+	if type_number < 0 or type_number >= skills.size() or type_number >= types.size() or String(skills[type_number]) != skill:
+		return false
+	var entries: Variant = types[type_number].get("hooks")
+	return entries is Array and index >= 0 and index < (entries as Array).size()
+
+
+# 使った回数の行の型ID。運び手の型（段階 S5b）は "型ID#型番号"。
+static func _has_used_index(skills: Array, types: Array, skill: String, index: int) -> bool:
+	var mark := skill.rfind("#")
+	if mark > 0 and skill.substr(mark + 1).is_valid_int():
+		return _type_has_index(skills, types, int(skill.substr(mark + 1)), skill.substr(0, mark), index)
+	return _has_index(skills, types, skill, index)
 
 
 static func _has_index(skills: Array, types: Array, skill: String, index: int) -> bool:

@@ -725,6 +725,9 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		previous_summons = _summon_skill_particles
 	_break_plays.clear()
 	sim = p_sim
+	# 戦闘の途中で型が足されたら、絵を読み足す（BATTLE-SUMMON-SKILLS §8、段階 S1）。
+	if sim.has_signal(&"types_added") and not sim.types_added.is_connected(_on_types_added):
+		sim.types_added.connect(_on_types_added)
 	ts = p_ts
 	ambient_cells.setup(sim.map)
 	ts.apply_terrain_definitions(sim.map.terrain_defs)
@@ -2113,6 +2116,12 @@ func draw_patch(canvas: CanvasItem, rect: Rect2, depth: bool) -> void:
 
 func on_unit_awakening(unit: int) -> void:
 	_rig_view.unit_transformed(self, unit)
+
+
+# 足した型の絵（兵種の絵とモーションの部品）をアトラスへ入れ直す。開始時に無かった技の種類の弾・粒子の層は作らない。
+func _on_types_added(_first: int, _count: int) -> void:
+	if batcher != null and sim != null:
+		rebuild_batch()
 
 
 func on_step() -> void:

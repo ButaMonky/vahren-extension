@@ -32,8 +32,11 @@ func _run() -> void:
 func _exercise(board: Board) -> void:
 	var timeline: Control = board._timeline
 	var header := Vector2(10.0, timeline.HEADER + 0.5 * timeline.ROW)
-	_button(timeline, header, true)
-	_button(timeline, header, false)
+	_button(timeline, header, true, MOUSE_BUTTON_RIGHT)
+	_button(timeline, header, false, MOUSE_BUTTON_RIGHT)
+	var menu := root.find_child("StoryLayerMenu", true, false) as PopupMenu
+	if not _check_menu(menu):
+		return
 	await process_frame
 	var row: int = timeline.rows.find_custom(func(entry: Dictionary) -> bool:
 		return entry.track == 0 and entry.prop == "x")
@@ -73,9 +76,9 @@ func _exercise(board: Board) -> void:
 	_check(board.redo_edit() and board.shot == expected, "一回のRedoで確定したキー移動に戻る")
 
 
-func _button(timeline: Control, position: Vector2, pressed: bool) -> void:
+func _button(timeline: Control, position: Vector2, pressed: bool, which := MOUSE_BUTTON_LEFT) -> void:
 	var event := InputEventMouseButton.new()
-	event.button_index = MOUSE_BUTTON_LEFT
+	event.button_index = which
 	event.position = timeline.get_global_transform_with_canvas() * position
 	event.global_position = event.position
 	event.pressed = pressed
@@ -104,3 +107,16 @@ func _check(ok: bool, label: String) -> bool:
 		failed += 1
 		printerr("失敗　" + label)
 	return ok
+
+
+# 見出しのメニューから設定項目を開く。
+func _check_menu(menu: PopupMenu) -> bool:
+	if menu != null and menu.visible:
+		for i in menu.item_count:
+			if menu.get_item_text(i) == "設定項目を開く" and not menu.is_item_disabled(i):
+				menu.id_pressed.emit(menu.get_item_id(i))
+				menu.hide()
+				return true
+		menu.hide()
+	_check(false, "設定項目を開く操作が見つからない")
+	return false

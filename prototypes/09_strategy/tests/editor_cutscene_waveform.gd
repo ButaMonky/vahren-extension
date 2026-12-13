@@ -180,6 +180,13 @@ func _check_screen(work) -> void:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var scene := root.get_texture().get_image()
+	# 同じ画面の波形なしとの差分を取り、帯名の白文字を発音と誤認しない。
+	timeline.show_waveform = false
+	timeline.queue_redraw()
+	await RenderingServer.frame_post_draw
+	var plain := root.get_texture().get_image()
+	timeline.show_waveform = true
+	timeline.queue_redraw()
 	var loud := _pixel(scene, work, 3.5, 0, 5.0)
 	var silence := _pixel(scene, work, 4.5, 0, 5.0)
 	var long_band := _pixel(scene, work, 6.5, 0, 0.0)
@@ -189,9 +196,9 @@ func _check_screen(work) -> void:
 	_check(loud.g > silence.g + 0.1, "波形が鳴る所と無音を画面で見分けられる")
 	_check(active_band.g > long_band.g + 0.1 and within_trim.g > trimmed.g + 0.1,
 		"素材長と帯の終了のうち早い時刻まで波形を描く")
-	var mp3_silence := _wave_columns(scene, work, 0.25, 3)
-	var mp3_tone := _wave_columns(scene, work, 0.90, 3)
-	var mp3_trimmed_tone := _wave_columns(scene, work, 2.10, 4)
+	var mp3_silence := _wave_columns(scene, plain, work, 0.25, 3)
+	var mp3_tone := _wave_columns(scene, plain, work, 0.90, 3)
+	var mp3_trimmed_tone := _wave_columns(scene, plain, work, 2.10, 4)
 	_check(mp3_silence == 0 and mp3_tone >= 4 and mp3_trimmed_tone >= 4,
 		"MP3の発音を元の帯の後半と途中開始した帯の冒頭に描く")
 	var capture := OS.get_environment("VAHREN_CUTSCENE_WAVEFORM_CAPTURE")
@@ -200,12 +207,14 @@ func _check_screen(work) -> void:
 
 
 # 帯に重なる文字や正弦波の零点を避け、前後40msで波形の縦線を数える。
-func _wave_columns(image: Image, work, at: float, row: int) -> int:
+func _wave_columns(image: Image, plain: Image, work, at: float, row: int) -> int:
 	var count := 0
 	for i in range(-5, 6):
 		var time := at + 0.008 * i
 		for offset in [2.0, 3.0, -2.0, -3.0]:
-			if _pixel(image, work, time, row, offset).to_html(false) == "c5fff0":
+			var peak := _pixel(image, work, time, row, offset)
+			var base := _pixel(plain, work, time, row, offset)
+			if peak.g > base.g + 0.15 and peak.b > base.b + 0.15:
 				count += 1
 				break
 	return count
@@ -213,7 +222,7 @@ func _wave_columns(image: Image, work, at: float, row: int) -> int:
 
 # 音の帯の指定時刻を、画面上の画素へ変換して読む。
 func _pixel(image: Image, work, at: float, row: int, offset: float) -> Color:
-	var local := Vector2(work._timeline.pixel(at), Editor.Timeline.HEADER + Editor.Timeline.ROW * row + 11.0 - offset)
+	var local := Vector2(work._timeline.pixel(at), Editor.Timeline.HEADER + Editor.Timeline.ROW * row + 18.0 - offset)
 	return image.get_pixelv(Vector2i(work._timeline.get_global_transform() * local))
 
 

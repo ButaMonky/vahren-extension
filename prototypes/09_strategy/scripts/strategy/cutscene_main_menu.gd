@@ -1,0 +1,241 @@
+# AviUtl2 2.1.21a のメニュー順。履歴やPC固有の項目はコピーしない。
+extends HBoxContainer
+
+# 実機のメニュー領域。1920px基準での幅。代替書体で足りない場合は自然に広げる。
+const WIDTHS := {"ファイル": 73, "編集": 58, "表示": 58, "設定": 58, "その他": 68}
+const MENU := "res://scripts/strategy/cutscene_main_menu.json"
+const ANCHOR_LOCK := "オブジェクトのアンカー操作をロック"
+const ObjectSelection := preload("cutscene_object_selection.gd")
+const HEIGHT_STEP := {"レイヤーの縦幅を大きく": 1, "レイヤーの縦幅を小さく": -1}
+const SET_START := "現在のフレームを選択開始フレームにする"
+const SET_END := "現在のフレームを選択終了フレームにする"
+const JUMP_START := "選択開始フレームに移動"
+const JUMP_END := "選択終了フレームに移動"
+const CLEAR_RANGE := "フレーム範囲選択を解除"
+const SWITCHES := {
+	"カメラ制御の対象オブジェクトの有効・無効": "camera",
+	"クリッピングオブジェクトの有効・無効": "light",
+}
+var board: Variant
+var actions := {}
+const PREVIEW_SIZES := {"WindowSize": 0, "25%": 25, "50%": 50, "100%": 100, "200%": 200, "300%": 300, "400%": 400, "800%": 800}
+
+
+# 実機の項目番号は起動状態で異なるため表示名で操作を対応付ける。
+func setup(editor: Control) -> void:
+	board = editor
+	name = &"StoryMainMenu"
+	add_theme_constant_override("separation", 0)
+	actions = {
+		SET_START: _range_command.bind(SET_START), SET_END: _range_command.bind(SET_END),
+		JUMP_START: _range_command.bind(JUMP_START), JUMP_END: _range_command.bind(JUMP_END),
+		CLEAR_RANGE: _range_command.bind(CLEAR_RANGE),
+		"時間制御メニューの設定": _curve_settings,
+		ANCHOR_LOCK: board._toggle_anchor_lock,
+		"オブジェクトを切り取り": board._remove_bands.bind(true), "オブジェクトをコピー": board._copy_bands,
+		"オブジェクトを貼り付け": board._paste_bands, "オブジェクトを削除": board._remove_bands.bind(false),
+		"オブジェクトを複製": board._duplicate_bands, "オブジェクトを分割": board._split_current_track,
+		"オブジェクト名を変更": _rename, "オブジェクトの表示・非表示": _visibility,
+		"オブジェクトのグループ化": board._group_bands.bind(false), "オブジェクトのグループ解除": board._group_bands.bind(true),
+		"オブジェクトにフィルタ効果を追加": _effects, "元に戻す": board.undo_edit, "やり直し": board.redo_edit,
+		"次のフレームに移動": board._step_timeline_frame.bind(1), "前のフレームに移動": board._step_timeline_frame.bind(-1),
+		"先頭のフレームに移動": board.seek.bind(0.0), "最後のフレームに移動": _last_frame,
+		"次のマークに移動": board._jump_marker.bind(1), "前のマークに移動": board._jump_marker.bind(-1),
+		"現在のフレームをマーク": board._add_marker, "指定時間に移動": _focus_seek,
+		"ズームイン": _preview_step.bind(11), "ズームアウト": _preview_step.bind(9),
+		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
+		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
+	}
+	for label: String in ObjectSelection.COMMANDS:
+		actions[label] = ObjectSelection.apply.bind(board, ObjectSelection.COMMANDS[label])
+	for label: String in HEIGHT_STEP:
+		actions[label] = _height.bind(HEIGHT_STEP[label])
+	for label: String in SWITCHES:
+		actions[label] = board._inspector.toggle_heading.bind(SWITCHES[label])
+	for label: String in PREVIEW_SIZES:
+		actions[label] = board._set_preview_percent.bind(PREVIEW_SIZES[label])
+	var menus: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
+	for data: Array in menus:
+		var button := MenuButton.new()
+		button.text = data[0]
+		button.switch_on_hover = true
+		button.custom_minimum_size = Vector2(WIDTHS.get(button.text, 0), 29)
+		button.add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
+		button.add_theme_font_size_override("font_size", 18)
+		button.add_theme_color_override("font_color", Color.BLACK)
+		button.add_theme_color_override("font_hover_color", Color.BLACK)
+		button.add_theme_color_override("font_pressed_color", Color.BLACK)
+		button.add_theme_color_override("font_hover_pressed_color", Color.BLACK)
+		for state in ["normal", "hover", "pressed", "hover_pressed"]:
+			var box := StyleBoxFlat.new()
+			box.bg_color = Color.WHITE if state == "normal" else Color("cce8ff")
+			box.set_content_margin_all(0)
+			box.content_margin_left = 2
+			box.content_margin_right = 2
+			box.border_width_bottom = 1
+			box.border_color = Color("f2f2f2")
+			button.add_theme_stylebox_override(state, box)
+		add_child(button)
+		var menu := button.get_popup()
+		if data[0] == "表示":
+			button.name = &"StoryPanelView"
+			board._panel_layout.install_view_menu(menu, board._status.meter)
+		_fill(menu, data[2], data[0] == "表示")
+
+
+# メニューの背面は右端まで白くつなぐ。
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color.WHITE)
+	draw_rect(Rect2(0, size.y - 1, size.x, 1), Color("f2f2f2"))
+
+
+# 実機にある未接続項目も並べ、実行できないものは明示する。
+func _fill(menu: PopupMenu, entries: Array, view := false) -> void:
+	for entry: Array in entries:
+		var label: String = entry[0]
+		var command := int(entry[1])
+		var children: Array = entry[2]
+		if label.is_empty():
+			if menu.item_count and not menu.is_item_separator(menu.item_count - 1):
+				menu.add_separator()
+		elif view and board._panel_layout.append_view_item(menu, label):
+			continue
+		elif not children.is_empty():
+			var child := PopupMenu.new()
+			_fill(child, children)
+			menu.add_submenu_node_item(label, child)
+		elif PREVIEW_SIZES.has(label):
+			menu.add_radio_check_item(label, command)
+		elif label in ["音声波形の表示", ANCHOR_LOCK] or SWITCHES.has(label):
+			menu.add_check_item(label, command)
+		else:
+			menu.add_item(label, command)
+			menu.set_item_disabled(menu.item_count - 1, not actions.has(label))
+	menu.about_to_popup.connect(_refresh.bind(menu))
+	menu.index_pressed.connect(_activate.bind(menu))
+
+
+# 選択と履歴の状態を、開く直前と実行前に確認する。
+func _available(command: String) -> bool:
+	if board.shot.is_empty() or not actions.has(command):
+		return false
+	if command == ANCHOR_LOCK or SWITCHES.has(command):
+		return board._has_preview_anchor(board._current().get("kind", ""))
+	if ObjectSelection.COMMANDS.has(command):
+		return ObjectSelection.available(board, ObjectSelection.COMMANDS[command])
+	if HEIGHT_STEP.has(command):
+		return board._display == 0 and board._timeline._view_drag.can_step_height(board._timeline, HEIGHT_STEP[command])
+	match command:
+		SET_START, SET_END, JUMP_START, JUMP_END, CLEAR_RANGE:
+			var selection: RefCounted = board._timeline.frame_range
+			return board._display == 0 and not selection.extending and (command in [SET_START, SET_END] or selection.anchor >= 0)
+		"元に戻す": return board.can_undo_edit()
+		"やり直し": return board.can_redo_edit()
+		"オブジェクトを貼り付け": return not board._band_clipboard.is_empty()
+		"オブジェクトを分割": return not board._track_split.disabled
+		"オブジェクトを切り取り", "オブジェクトをコピー", "オブジェクトを削除", "オブジェクトを複製", "オブジェクト名を変更", "オブジェクトの表示・非表示", "オブジェクトのグループ化", "オブジェクトのグループ解除", "オブジェクトにフィルタ効果を追加":
+			return not board._current().is_empty()
+		"次のフレームに移動": return not board._frame_next.disabled
+		"前のフレームに移動": return not board._frame_previous.disabled
+		"次のマークに移動": return board._adjacent_marker(1) >= 0
+		"前のマークに移動": return board._adjacent_marker(-1) >= 0
+	return true
+
+
+# 編集している場面に合わせて各操作を有効化する。
+func _refresh(menu: PopupMenu) -> void:
+	for i in menu.item_count:
+		var command := menu.get_item_text(i)
+		if actions.has(command):
+			menu.set_item_disabled(i, not _available(command))
+		if PREVIEW_SIZES.has(command):
+			menu.set_item_checked(i, board._canvas.editor_percent == PREVIEW_SIZES[command])
+		if SWITCHES.has(command):
+			menu.set_item_checked(i, _available(command) and board._inspector.heading_active(SWITCHES[command]))
+		if command == ANCHOR_LOCK:
+			menu.set_item_checked(i, _available(command) and board._anchor_locks.has(board._current().id))
+		if command == "音声波形の表示":
+			menu.set_item_checked(i, board._timeline.show_waveform)
+
+
+# 既存のコマンドを呼び、二重にショートカットを登録しない。
+func _activate(index: int, menu: PopupMenu) -> void:
+	var command := menu.get_item_text(index)
+	if _available(command):
+		actions[command].call()
+
+
+func _rename() -> void:
+	board._rename_layer(board._current())
+
+
+func _visibility() -> void:
+	board._set_track_preview_mute(not board._preview_mute.button_pressed)
+
+
+func _effects() -> void:
+	board._panel_layout._set_open("inspector", true)
+	board._inspector._popup.call_deferred("effects")
+
+
+func _last_frame() -> void:
+	board.seek(maxf(0.0, (ceili(board.shot.duration * board.MARKER_FPS - 0.00001) - 1) / float(board.MARKER_FPS)))
+
+
+func _focus_seek() -> void:
+	var field := board.find_child("StorySeekField", true, false) as LineEdit
+	field.grab_focus.call_deferred()
+
+
+# 実機では毎回整数に丸め、固定倍率の候補の間でも止められる。
+func _preview_step(tenths: int) -> void:
+	var canvas: Variant = board._canvas
+	var percent: int = canvas.editor_percent
+	if percent == 0:
+		var visible_scale: float = canvas.get_viewport().get_stretch_transform().x.length()
+		percent = floori(canvas._stage_view().x.x * visible_scale * 100.0 + 0.00001)
+	board._set_preview_percent(clampi(roundi(percent * tenths / 10.0), 10, 4000))
+
+
+func _height(step: int) -> void:
+	board._timeline._view_drag.step_height(board._timeline, step)
+
+
+func _range_command(command: String) -> void:
+	var line: Control = board._timeline
+	match command:
+		SET_START, SET_END:
+			line.frame_range.set_endpoint(line, command == SET_START)
+		JUMP_START, JUMP_END:
+			line.frame_range.jump(line, command == JUMP_START)
+		CLEAR_RANGE:
+			line.frame_range.clear()
+			line.queue_redraw()
+
+
+func _zoom(factor: float) -> void:
+	var line: Variant = board._timeline
+	if line._scale_level >= 0:
+		line.set_scale_level(line.scale_level() + (1 if factor > 1 else -1))
+		return
+	var ratio := clampf((board.time - line._view_start) / line._visible_duration(), 0, 1)
+	line._zoom = clampf(line._zoom * factor, 1.0, 32.0)
+	line._view_start = board.time - ratio * line._visible_duration()
+	line.clamp_view()
+	line.queue_redraw()
+
+
+func _waveform() -> void:
+	board._timeline.show_waveform = not board._timeline.show_waveform
+	board._timeline.queue_redraw()
+
+
+func _play_stop() -> void:
+	if board._playing:
+		board._preview_row._stop()
+	else:
+		board._toggle()
+
+
+func _curve_settings() -> void:
+	board._curve_panel.curve_presets.open_settings()
