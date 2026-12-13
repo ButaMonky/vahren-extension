@@ -104,7 +104,13 @@ func _change(value: float, prop: String) -> void:
 
 
 # 別の場面の調整値を引き継がず、選択追従が有効な場合だけ段を切り替える。
-func sync_target() -> void:
+func show_layer(layer: int) -> void:
+	board._panel_layout._set_open("layer", true)
+	target = layer
+	sync_target(true)
+
+
+func sync_target(explicit := false) -> void:
 	if not is_same(_owner_shot, board.shot):
 		_owner_shot = board.shot
 		_values.clear()
@@ -112,14 +118,14 @@ func sync_target() -> void:
 	if not is_visible_in_tree():
 		return
 	var current: Dictionary = {} if board.shot.is_empty() else board._current()
-	if follow and not current.is_empty():
+	if not explicit and follow and not current.is_empty():
 		target = Layers.of(board.shot, current)
 	_member = -1
 	var tracks: Array = board.shot.get("tracks", [])
 	for i in tracks.size():
 		if Layers.of(board.shot, tracks[i]) == target:
-			_member = i
-			break
+			if _member < 0 or tracks[i].get("locked", false):
+				_member = i
 	_title.text = "  ▣  " + Layers.title(board.shot, target)
 	_lock.disabled = _member < 0
 	_lock.toggle_mode = true
