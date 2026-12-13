@@ -2,6 +2,7 @@
 extends Button
 
 var key := Button.new()
+var color_icon: Button
 var animated := false
 var at_key := false
 
@@ -30,6 +31,35 @@ func _init() -> void:
 		event.connect(_refresh_clock)
 
 
+# 色設定は項目の右端に固定し、キーの時計は反対側に分ける。
+func add_color_icon(action: Callable) -> void:
+	color_icon = Button.new()
+	color_icon.name = &"StoryColorSettings"
+	color_icon.tooltip_text = "色設定を開く（複数選択時は同じ種類の色をまとめて変更）"
+	color_icon.accessibility_name = "色設定"
+	color_icon.flat = true
+	color_icon.pressed.connect(action)
+	add_child(color_icon)
+	color_icon.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	color_icon.offset_left = -22
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+		color_icon.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	color_icon.draw.connect(_draw_color_icon)
+	color_icon.mouse_entered.connect(_refresh_clock)
+	color_icon.mouse_exited.connect(_refresh_clock)
+	key.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	key.offset_right = 22
+	_refresh_clock()
+
+
+func _draw_color_icon() -> void:
+	if color_icon.is_hovered() or color_icon.has_focus():
+		color_icon.draw_rect(Rect2(0, 1, 21, 20), Color("868686"))
+	for i in 24:
+		var angle := -TAU * i / 24
+		color_icon.draw_arc(Vector2(11, 11), 5, angle, angle - 0.3, 3, Color.from_hsv(i / 24.0, 1, 1), 4, true)
+
+
 # 実機の枠は外周144、内周120の二重線。
 func _draw() -> void:
 	draw_rect(Rect2(Vector2(1.5, 1.5), size - Vector2(3, 3)), Color("787878"), false, 1)
@@ -50,7 +80,10 @@ func _show_clock() -> bool:
 func _refresh_clock() -> void:
 	var margin := 22 if _show_clock() else 1
 	for state in ["normal", "hover", "pressed", "disabled"]:
-		get_theme_stylebox(state).content_margin_right = margin
+		var face := get_theme_stylebox(state)
+		face.content_margin_right = 22 if color_icon else margin
+		if color_icon:
+			face.content_margin_left = margin
 	key.queue_redraw()
 
 
