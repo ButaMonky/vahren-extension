@@ -8,6 +8,11 @@ const Points := preload("cutscene_band_points.gd")
 const Groups := preload("cutscene_band_groups.gd")
 const Keys := preload("cutscene_key_tools.gd")
 const MENU := "res://scripts/strategy/cutscene_band_menu.json"
+const SWITCHES := {
+	"上のオブジェクトでクリッピング": "upper",
+	"クリッピングオブジェクト": "light",
+	"カメラ制御の対象": "camera",
+}
 const FILTER := "オブジェクトにフィルタ効果を追加"
 
 
@@ -40,10 +45,15 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
 	_fill(popup, entries, enabled)
 	for i in popup.item_count:
-		if popup.get_item_text(i) == "整列":
+		var label := popup.get_item_text(i)
+		if SWITCHES.has(label):
+			var available: bool = not track.get("locked", false) and board._has_preview_anchor(track.kind)
+			popup.set_item_as_checkable(i, true)
+			popup.set_item_disabled(i, not available)
+			popup.set_item_checked(i, available and board._inspector.heading_active(SWITCHES[label], track))
+		if label == "整列":
 			var child := popup.get_node(popup.get_item_submenu(i)) as PopupMenu
 			child.index_pressed.connect(_activate.bind(child, board, String(track.id), at, cursor))
-			break
 	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id), at, cursor))
 	board._panel_layout.append_menu(popup, "timeline")
 	return popup
@@ -82,6 +92,9 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 		board._select_band(index, false, not board._timeline.select_group_on_click)
 	elif board.selected != index:
 		board.select_track(index, board._individual_bands)
+	if SWITCHES.has(action):
+		board._inspector.toggle_heading(SWITCHES[action])
+		return
 	if Alignment.COMMANDS.has(action):
 		Alignment.apply(board, action)
 		return

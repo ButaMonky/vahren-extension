@@ -15,7 +15,9 @@ var effects: Button
 var title: HBoxContainer
 var master: Button
 const HeadingIcon := preload("cutscene_heading_icon.gd")
-const HEADING_DEFAULTS := {"camera": true, "link": true, "light": false}
+const HEADING_DEFAULTS := {"camera": true, "link": true, "light": false, "upper": false}
+const CLIPPED_DEFAULTS := {"camera": false, "link": true, "light": false, "upper": true}
+const EXCLUSIVE := ["camera", "light", "upper"]
 const HEADING_HINTS := {"camera": "カメラ制御の対象", "link": "グループ制御の対象", "light": "クリッピングオブジェクト"}
 var switches := {}
 var anchor_lock: Button
@@ -200,7 +202,7 @@ func begin(track: Dictionary, kind: String) -> Button:
 	master = _fold_button(title, kind + (" [標準描画]" if track.kind != "audio" else ""), "all")
 	master.tooltip_text = board.track_title(track)
 	title.custom_minimum_size.y = 24
-	for key: String in HEADING_DEFAULTS:
+	for key: String in HEADING_HINTS:
 		var icon := HeadingIcon.new(key, HEADING_HINTS[key], toggle_heading.bind(key))
 		icon.disabled = not board._has_preview_anchor(track.kind)
 		title.add_child(icon)
@@ -311,16 +313,19 @@ func sync_time() -> void:
 	strip.queue_redraw()
 
 
-# 実機の見出しはカメラとクリッピングが排他。鎖は独立している。
-func heading_active(key: String) -> bool:
-	var track: Dictionary = board._current()
-	return board._heading_flags.get(track.id, HEADING_DEFAULTS)[key]
+# 41229 はメニュー専用。読み込んだ画像のクリッピングを初期表示に反映する。
+func _heading_defaults(track: Dictionary) -> Dictionary:
+	return CLIPPED_DEFAULTS if track.has("clip_base") else HEADING_DEFAULTS
+
+
+func heading_active(key: String, target: Dictionary = {}) -> bool:
+	var track: Dictionary = board._current() if target.is_empty() else target
+	return not track.is_empty() and board._heading_flags.get(track.id, _heading_defaults(track))[key]
 
 
 func _sync_heading(track: Dictionary) -> void:
-	var flags: Dictionary = board._heading_flags.get(track.id, HEADING_DEFAULTS)
 	for key: String in switches:
-		switches[key].set_pressed_no_signal(flags[key])
+		switches[key].set_pressed_no_signal(heading_active(key, track))
 
 
 func toggle_heading(key: String) -> void:
@@ -329,11 +334,13 @@ func toggle_heading(key: String) -> void:
 	var track: Dictionary = board._current()
 	if not board._has_preview_anchor(track.get("kind", "")) or track.id != source_id:
 		return
-	var flags: Dictionary = board._heading_flags.get(track.id, HEADING_DEFAULTS).duplicate()
+	var defaults := _heading_defaults(track)
+	var flags: Dictionary = board._heading_flags.get(track.id, defaults).duplicate()
 	flags[key] = not flags[key]
-	if flags[key] and key in ["camera", "light"]:
-		flags["camera" if key == "light" else "light"] = false
-	if flags == HEADING_DEFAULTS:
+	if flags[key] and key in EXCLUSIVE:
+		for other: String in EXCLUSIVE:
+			flags[other] = other == key
+	if flags == defaults:
 		board._heading_flags.erase(track.id)
 	else:
 		board._heading_flags[track.id] = flags
