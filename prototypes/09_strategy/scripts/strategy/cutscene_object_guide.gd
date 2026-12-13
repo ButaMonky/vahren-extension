@@ -1,5 +1,10 @@
 # 演出の下見で、描画された物の選択と変形の入力を受け持つ。
 # 編集の値だけを送るので、キー・保存・履歴は演出エディターが扱う。
+# つかみ方は AviUtl2 2.1.21a のプレビュー編集に合わせる（#1563 O3・O4・O9）。
+#   本体のドラッグ＝移動、頂点のアンカー＝拡大、本体の Alt＋ドラッグ＝拡大、
+#   頂点の Alt＋ドラッグ＝Z軸回転、本体の Ctrl＋Alt＋ドラッグ＝中心座標、
+#   中央の回転アンカー＝X/Y軸回転（Alt で Z軸回転）、Alt＋ダブルクリック＝正面に向ける、
+#   Shift＋ドラッグ＝吸着。囲んで選ぶ・重なりを奥へ選ぶ・端への吸着はこの作品で足した便利な所。
 extends Control
 
 signal selection_changed(ids: PackedStringArray, primary: String)
@@ -7,17 +12,38 @@ signal edit_started
 signal values_changed(changes: Array[Dictionary])
 signal edit_finished
 
-const HANDLE_RADIUS := 5.0
-const INK := Color("#74dbff")
-const GUIDE := Color("#ffc978")
+# 色と大きさは AviUtl2 の style.conf の既定値。どこにどの色を使うかは推定（報告書参照）。
+const ANCHOR := Color("c0c0c0")
+const ANCHOR_LINE := Color("ffffff80")
+const ANCHOR_IN := Color("a0ffa0")
+const ANCHOR_OUT := Color("ffa0a0")
+const ANCHOR_HOVER := Color("ffffff80")
+const ANCHOR_SELECT := Color("c8c8c8")
+const ANCHOR_EDGE := Color("00000080")
+const CENTER_GROUP := Color("60c060")
+const HANDLE_X := Color("f05050")
+const HANDLE_Y := Color("208020")
+const HANDLE_Z := Color("5050f0")
+const HANDLE_X_HOVER := Color("ffa0a0")
+const HANDLE_Y_HOVER := Color("70b070")
+const HANDLE_Z_HOVER := Color("a0a0ff")
+const ANCHOR_POINT_SIZE := 8.0
+# 回転アンカーを1px（画面）動かしたときの角度と、Shift で吸着する角度（どちらも推定）。
+const TILT_DEGREES_PER_PIXEL := 0.5
+const SNAP_DEGREES := 15.0
+
 var items: Array[Dictionary] = []
 var selected := PackedStringArray()
 var snap_enabled := true
-var show_rotation := true
-var show_center := true
+# 表示の入切。既定は AviUtl2 の system.conf の既定値。右クリックの項目は別の担当（O5）。
+var show_rotation := true # 回転アンカーの表示（既定 表示）
+var show_center := true # DisplayObjectCenterPoint＝1：オブジェクトの中心点を表示
+var show_move_points := true # DisplayObjectMovePoint＝1：オブジェクトの移動軌跡に点を表示
+var section_anchor_at_center := false # 区間のアンカー表示をオブジェクトの中心位置にする（既定は不明）
 var _stage := Rect2()
 var _primary := ""
 var _drag := {}
+var _hover := {}
 var _last_click := Vector2.INF
 var _snap_lines := Vector2.INF
 var _images := {}
@@ -83,65 +109,69 @@ func _bounds(points: PackedVector2Array) -> Rect2:
 	return bounds
 
 
-func _control_quad(group: Array[Dictionary]) -> PackedVector2Array:
-	if group.size() == 1:
-		return group[0].quad
-	var bounds := _bounds(group[0].quad)
-	for item in group:
-		bounds = bounds.merge(_bounds(item.quad))
-	return PackedVector2Array([bounds.position, Vector2(bounds.end.x, bounds.position.y),
-		bounds.end, Vector2(bounds.position.x, bounds.end.y)])
-
-
-func _rotation_handle(quad: PackedVector2Array) -> Vector2:
-	var edge := (quad[0] + quad[1]) * 0.5
-	return edge + (edge - _center(quad)).normalized() * 24.0 / _pixel_scale()
-
-
 func _center(quad: PackedVector2Array) -> Vector2:
 	return (quad[0] + quad[2]) * 0.5
+
+
+# 中心座標の点（拡大・回転の支点）。標準描画の無い物は枠の中央。
+func _pivot(item: Dictionary) -> Vector2:
+	return item.get("pivot", _center(item.quad))
 
 
 func _pixel_scale() -> float:
 	return maxf(0.01, get_viewport().get_final_transform().x.length())
 
 
-# マウスと試験は同じつまみを使う。
+func _item(id: String) -> Dictionary:
+	for item in items:
+		if item.id == id:
+			return item
+	return {}
+
+
+# マウスと試験は同じアンカーを使う。scale は右下の頂点、rotate は中央の回転アンカー。
 func handle_points(id: String) -> Dictionary:
-	var group := _group()
-	if group.is_empty() or not selected.has(id):
+	var item := _item(id)
+	if item.is_empty() or not selected.has(id):
 		return {}
-	var quad := _control_quad(group)
-	var points := {}
-	if group.all(func(item: Dictionary) -> bool: return item.has("scale")):
-		points["scale"] = quad[2]
-	if show_rotation and group.all(func(item: Dictionary) -> bool: return item.has("rotation")):
-		points["rotate"] = _rotation_handle(quad)
+	var points := {"center": _pivot(item)}
+	if item.has("scale"):
+		points["scale"] = item.quad[2]
+		points["vertices"] = item.quad
+	if show_rotation and item.has("rotation_x"):
+		points["rotate"] = _pivot(item)
 	return points
 
 
-func _handle(point: Vector2, group: Array[Dictionary]) -> Dictionary:
-	if group.is_empty():
-		return {}
-	var points := handle_points(group[0].id)
-	var quad := _control_quad(group)
-	var radius := (HANDLE_RADIUS + 3.0) / _pixel_scale()
-	if points.has("rotate") and point.distance_to(points.rotate) <= radius:
-		return {"mode": "rotate", "quad": quad}
-	if points.has("scale"):
-		for i in quad.size():
-			if point.distance_to(quad[i]) <= radius:
-				return {"mode": "scale", "quad": quad, "corner": i}
-	return {}
+# 選んだ物のアンカーのうち、押した所にいちばん近いもの。手前の物を先に見る。
+func _anchor_at(point: Vector2) -> Dictionary:
+	var best := {}
+	var limit := (ANCHOR_POINT_SIZE * 0.5 + 3.0) / _pixel_scale()
+	var group := _group()
+	for i in range(group.size() - 1, -1, -1):
+		var item := group[i]
+		var points := handle_points(item.id)
+		var quad: PackedVector2Array = points.get("vertices", PackedVector2Array())
+		for corner in quad.size():
+			var distance := point.distance_to(quad[corner])
+			if distance <= limit:
+				limit = distance
+				best = {"id": item.id, "part": "vertex", "index": corner}
+		if points.has("rotate"):
+			var distance := point.distance_to(points.rotate)
+			if distance <= minf(limit, ANCHOR_POINT_SIZE / _pixel_scale()):
+				limit = distance
+				best = {"id": item.id, "part": "rotate"}
+	return best
 
 
 func _get_cursor_shape(point: Vector2) -> CursorShape:
 	if _drag.get("editing", false):
 		return CURSOR_DRAG
-	var handle := _handle(point, _group())
-	if handle.get("mode") == "scale":
-		return CURSOR_FDIAGSIZE if int(handle.corner) % 2 == 0 else CURSOR_BDIAGSIZE
-	if handle.get("mode") == "rotate":
+	var anchor := _anchor_at(point)
+	if anchor.get("part") == "vertex":
+		return CURSOR_FDIAGSIZE if int(anchor.index) % 2 == 0 else CURSOR_BDIAGSIZE
+	if anchor.get("part") == "rotate":
 		return CURSOR_CROSS
 	return CURSOR_MOVE if not hit_test(point).is_empty() else CURSOR_ARROW
 
@@ -150,7 +180,9 @@ func _ready() -> void:
 	focus_mode = Control.FOCUS_CLICK
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
-	tooltip_text = "ドラッグで移動、角で拡大、丸で回転。Shiftで方向を固定、Altで吸着を外す。矢印で1px、Shift＋矢印で10px。"
+	tooltip_text = "ドラッグで移動、頂点で拡大。Alt＋ドラッグで拡大、頂点の Alt＋ドラッグでZ軸回転、" \
+		+ "Ctrl＋Alt＋ドラッグで中心座標。中央の回転アンカーで縦横の軸回転（Altで奥行きの軸）、" \
+		+ "Alt＋ダブルクリックで正面に向ける。Shift＋ドラッグで吸着。矢印で1px、Shift＋矢印で10px。"
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -165,22 +197,41 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and not _drag.is_empty():
 		_drag_to(event)
 		accept_event()
+	elif event is InputEventMouseMotion:
+		_set_hover(_anchor_at(event.position))
 	elif event is InputEventKey and event.pressed and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
 		_key(event)
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_MOUSE_EXIT:
+		_set_hover({})
+
+
+func _set_hover(anchor: Dictionary) -> void:
+	if anchor != _hover:
+		_hover = anchor
+		queue_redraw()
+
+
 func _press(event: InputEventMouseButton) -> void:
-	var group := _group()
-	var mode := _handle(event.position, group)
-	if not mode.is_empty():
-		_drag = mode
+	if event.double_click and event.alt_pressed and _face_front(event.position):
+		return
+	var anchor := _anchor_at(event.position)
+	var target := {}
+	if not anchor.is_empty():
+		target = _item(anchor.id)
+		if anchor.part == "vertex":
+			_drag = {"mode": "spin" if event.alt_pressed else "scale", "anchor": anchor}
+		else:
+			_drag = {"mode": "turn" if event.alt_pressed else "tilt", "anchor": anchor}
 	else:
 		var hits := hit_test(event.position)
 		if hits.is_empty():
 			_drag = {"mode": "marquee", "add": event.ctrl_pressed, "cursor": event.position}
 		else:
 			var closest := hits[0]
-			if event.ctrl_pressed:
+			if event.ctrl_pressed and not event.alt_pressed:
 				var ids := selected.duplicate()
 				var found := ids.find(closest)
 				if found >= 0:
@@ -189,19 +240,70 @@ func _press(event: InputEventMouseButton) -> void:
 					ids.append(closest)
 				selection_changed.emit(ids, ids[-1] if not ids.is_empty() else "")
 				return
-			var cycle := event.alt_pressed or _last_click.distance_to(event.position) <= 4.0 / _pixel_scale()
+			# 同じ所の短い再クリックで奥の物を選ぶ。Alt は AviUtl2 の拡大・中心の操作に使うので順送りしない。
+			var cycle := not event.alt_pressed and _last_click.distance_to(event.position) <= 4.0 / _pixel_scale()
 			var click_id := hits[(hits.find(_primary) + 1) % hits.size()] if cycle else closest
-			# 奥を選ぶのは短いクリックのときだけ。Altを押して動かすと選んだ物の吸着を外す。
-			if not Array(hits).any(func(id: String) -> bool: return selected.has(id)):
+			var grabbed := closest
+			for id in hits:
+				if selected.has(id):
+					grabbed = id
+					break
+			if not selected.has(grabbed):
 				selection_changed.emit(PackedStringArray([closest]), closest)
-			_drag = {"mode": "move", "click_id": click_id}
-			group = _group()
-			if group.is_empty():
-				_drag.clear()
-				return
+			var mode := "move"
+			if event.alt_pressed:
+				mode = "center" if event.ctrl_pressed else "scale"
+			_drag = {"mode": mode, "click_id": click_id}
+			target = _item(grabbed)
+	var group := _group()
+	if _drag.mode != "marquee":
+		if group.is_empty() or target.is_empty() or not selected.has(target.id):
+			_drag.clear()
+			return
 	_drag["start"] = event.position
 	_drag["group"] = group
+	_drag["target"] = target
 	_drag["editing"] = false
+	queue_redraw()
+
+
+# Alt＋ダブルクリック：選んだ物の X/Y/Z軸回転を 0 にして正面に向ける。一度の編集として履歴に積む。
+func _face_front(point: Vector2) -> bool:
+	var anchor := _anchor_at(point)
+	var on_selected := not anchor.is_empty()
+	if not on_selected:
+		for id in hit_test(point):
+			on_selected = on_selected or selected.has(id)
+	if not on_selected:
+		return false
+	var changes: Array[Dictionary] = []
+	for item in _group():
+		var values := {}
+		for prop: String in ["rotation_x", "rotation_y", "rotation"]:
+			if item.has(prop):
+				values[prop] = 0.0
+		if not values.is_empty():
+			changes.append({"id": item.id, "values": values})
+	_drag.clear()
+	if changes.is_empty():
+		return true
+	edit_started.emit()
+	values_changed.emit(changes)
+	edit_finished.emit()
+	return true
+
+
+# 画面の移動量を、物の作品の座標の移動量へ直す（Z で縮んだ分も戻す）。
+func _to_stage(item: Dictionary, delta: Vector2) -> Vector2:
+	var world: Transform2D = item.world
+	var basis := Transform2D(world.x, world.y, Vector2.ZERO)
+	if is_zero_approx(basis.determinant()):
+		return Vector2.ZERO
+	return basis.affine_inverse() * delta / float(item.get("depth", 1.0))
+
+
+func _snapped_degrees(original: float, change: float, snap: bool) -> float:
+	return snappedf(original + change, SNAP_DEGREES) - original if snap else change
 
 
 func _drag_to(event: InputEventMouse) -> void:
@@ -218,46 +320,67 @@ func _drag_to(event: InputEventMouse) -> void:
 		edit_started.emit()
 	var changes: Array[Dictionary] = []
 	var group: Array[Dictionary] = _drag.group
+	var target: Dictionary = _drag.target
+	var snap: bool = event.shift_pressed
+	var screen := delta * _pixel_scale()
 	_snap_lines = Vector2.INF
-	if _drag.mode == "move":
-		var fixed := -1
-		if event.shift_pressed:
-			fixed = 1 if absf(delta.x) >= absf(delta.y) else 0
-			delta[fixed] = 0.0
-		if snap_enabled and not event.alt_pressed:
-			delta = _snap_move(group, delta, fixed)
-		for item in group:
-			var inv: Transform2D = item.world.affine_inverse()
-			var position: Vector2 = inv * (item.anchor + delta)
-			changes.append({"id": item.id, "values": {"x": position.x, "y": position.y}})
-	else:
-		var quad: PackedVector2Array = _drag.quad
-		var pivot := _center(quad)
-		if _drag.mode == "scale" and event.ctrl_pressed:
-			pivot = quad[(int(_drag.corner) + 2) % 4]
-		var old := from - pivot
-		var next := event.position - pivot
-		var angle := old.angle_to(next)
-		if _drag.mode == "rotate" and event.shift_pressed:
-			var index := group.find_custom(func(item: Dictionary) -> bool: return item.id == _primary)
-			var original := deg_to_rad(float(group[maxi(0, index)].rotation))
-			angle = snappedf(original + angle, deg_to_rad(15.0)) - original
-		var ratio := clampf(next.dot(old) / maxf(old.length_squared(), 0.000001), 0.01, 100.0)
-		for item in group:
-			var offset: Vector2 = item.anchor - pivot
-			var values := {}
-			if _drag.mode == "scale":
-				var current_scale := float(item.scale)
-				var new_scale := minf(current_scale * ratio, maxf(10000.0, current_scale))
-				values["scale"] = new_scale
-				offset *= new_scale / current_scale
+	match String(_drag.mode):
+		"move":
+			if snap_enabled or snap:
+				delta = _snap_move(group, delta)
+			for item in group:
+				var position: Vector2 = item.position + _to_stage(item, delta)
+				changes.append({"id": item.id, "values": {"x": position.x, "y": position.y}})
+		"center":
+			# 物の見た目をマウスに付いて動かし、変わるのは中心X・中心Yだけ（位置の X・Y はそのまま）。
+			if snap_enabled or snap:
+				delta = _snap_move(group, delta)
+			for item in group:
+				var basis: Transform2D = item.get("local_basis", Transform2D())
+				if not item.has("center_x") or is_zero_approx(basis.determinant()):
+					continue
+				var center := Vector2(item.center_x, item.center_y) - basis.affine_inverse() * delta
+				changes.append({"id": item.id, "values": {"center_x": center.x, "center_y": center.y}})
+		"scale":
+			var pivot := _pivot(target)
+			var old := from - pivot
+			var next := event.position - pivot
+			var ratio := 1.0
+			if old.length() * _pixel_scale() < ANCHOR_POINT_SIZE:
+				# 支点のすぐそばをつかんだときは、右・上へ引くと大きくする。
+				ratio = maxf(0.01, 1.0 + (screen.x - screen.y) / 100.0)
 			else:
-				values["rotation"] = float(item.rotation) + rad_to_deg(angle)
-				offset = offset.rotated(angle)
-			var position: Vector2 = item.world.affine_inverse() * (pivot + offset)
-			values["x"] = position.x
-			values["y"] = position.y
-			changes.append({"id": item.id, "values": values})
+				ratio = clampf(next.dot(old) / old.length_squared(), 0.01, 100.0)
+			for item in group:
+				if not item.has("scale"):
+					continue
+				var current := float(item.scale)
+				var scale := minf(current * ratio, maxf(10000.0, current))
+				var values := {"scale": scale}
+				var shift: Vector2 = item.get("scale_shift", Vector2.ZERO)
+				if shift != Vector2.ZERO:
+					var position: Vector2 = item.position - shift * (scale - current)
+					values["x"] = position.x
+					values["y"] = position.y
+				changes.append({"id": item.id, "values": values})
+		"spin", "turn":
+			var angle := 0.0
+			if _drag.mode == "spin":
+				angle = rad_to_deg((from - _pivot(target)).angle_to(event.position - _pivot(target)))
+			else:
+				angle = screen.x * TILT_DEGREES_PER_PIXEL
+			angle = _snapped_degrees(float(target.get("rotation", 0.0)), angle, snap)
+			for item in group:
+				if item.has("rotation"):
+					changes.append({"id": item.id, "values": {"rotation": float(item.rotation) + angle}})
+		"tilt":
+			# 横へ引くと縦の軸（Y軸）、縦へ引くと横の軸（X軸）で回す。向きは実機で未確認。
+			var turn_y := _snapped_degrees(float(target.get("rotation_y", 0.0)), screen.x * TILT_DEGREES_PER_PIXEL, snap)
+			var turn_x := _snapped_degrees(float(target.get("rotation_x", 0.0)), screen.y * TILT_DEGREES_PER_PIXEL, snap)
+			for item in group:
+				if item.has("rotation_x"):
+					changes.append({"id": item.id, "values": {"rotation_x": float(item.rotation_x) + turn_x,
+						"rotation_y": float(item.rotation_y) + turn_y}})
 	values_changed.emit(changes)
 	queue_redraw()
 
@@ -267,16 +390,16 @@ func _axis_points(bounds: Rect2, axis: int) -> Array[float]:
 
 
 # 枠の端と中心を、画面や他の物の端・中心に吸着させる。
-func _snap_move(group: Array[Dictionary], delta: Vector2, fixed: int) -> Vector2:
-	var bounds := _bounds(_control_quad(group))
+func _snap_move(group: Array[Dictionary], delta: Vector2) -> Vector2:
+	var bounds := _bounds(group[0].quad)
+	for item in group:
+		bounds = bounds.merge(_bounds(item.quad))
 	bounds.position += delta
 	var targets: Array[Rect2] = [_stage]
 	for item in items:
 		if not selected.has(item.id):
 			targets.append(_bounds(item.quad))
 	for axis in 2:
-		if axis == fixed:
-			continue
 		var best := 8.0 / _pixel_scale()
 		var correction := 0.0
 		for target in targets:
@@ -342,28 +465,88 @@ func toggle_rotation() -> void:
 
 func _draw() -> void:
 	var group := _group()
+	var line := 1.0 / _pixel_scale()
+	var half := ANCHOR_POINT_SIZE * 0.5 / _pixel_scale()
+	for item in group:
+		_draw_move_path(item, line, half)
 	for item in group:
 		var outline: PackedVector2Array = item.quad.duplicate()
 		outline.append(outline[0])
-		draw_polyline(outline, INK, 1.0 / _pixel_scale())
-	if not group.is_empty():
-		var points := handle_points(group[0].id)
-		var quad := _control_quad(group)
-		var radius := HANDLE_RADIUS / _pixel_scale()
-		if show_center:
-			var center := _center(quad)
-			draw_arc(center, radius, 0, TAU, 20, INK, 1.0 / _pixel_scale(), true)
-			for axis in [Vector2.RIGHT, Vector2.DOWN]:
-				draw_line(center - axis * radius, center + axis * radius, INK, 1.0 / _pixel_scale())
-		if points.has("scale"):
-			for point in quad:
-				draw_rect(Rect2(point - Vector2.ONE * radius, Vector2.ONE * radius * 2.0), INK)
+		_edged_polyline(outline, ANCHOR_LINE, line)
+	var dragged: Dictionary = _drag.get("anchor", {})
+	for item in group:
+		var points := handle_points(item.id)
+		var quad: PackedVector2Array = points.get("vertices", PackedVector2Array())
+		for corner in quad.size():
+			var here := {"id": item.id, "part": "vertex", "index": corner}
+			var fill := ANCHOR_SELECT if dragged == here else ANCHOR
+			_anchor_box(quad[corner], half, fill, line)
+			if _hover == here and dragged.is_empty():
+				draw_rect(Rect2(quad[corner] - Vector2.ONE * half, Vector2.ONE * half * 2.0), ANCHOR_HOVER)
 		if points.has("rotate"):
-			draw_line((quad[0] + quad[1]) * 0.5, points.rotate, INK)
-			draw_circle(points.rotate, radius, INK)
+			_rotation_anchor(points.rotate, item.id, line)
+		if show_center:
+			var center := _pivot(item)
+			var color := CENTER_GROUP if group.size() > 1 else ANCHOR
+			draw_circle(center, half * 0.5 + line, ANCHOR_EDGE)
+			draw_circle(center, half * 0.5, color)
 	if _drag.get("mode") == "marquee":
-		draw_rect(Rect2(_drag.start, _drag.cursor - _drag.start).abs(), INK, false, 1.0)
+		draw_rect(Rect2(_drag.start, _drag.cursor - _drag.start).abs(), ANCHOR, false, line)
 	if is_finite(_snap_lines.x):
-		draw_line(Vector2(_snap_lines.x, _stage.position.y), Vector2(_snap_lines.x, _stage.end.y), GUIDE)
+		_edged_polyline(PackedVector2Array([Vector2(_snap_lines.x, _stage.position.y),
+			Vector2(_snap_lines.x, _stage.end.y)]), ANCHOR_LINE, line)
 	if is_finite(_snap_lines.y):
-		draw_line(Vector2(_stage.position.x, _snap_lines.y), Vector2(_stage.end.x, _snap_lines.y), GUIDE)
+		_edged_polyline(PackedVector2Array([Vector2(_stage.position.x, _snap_lines.y),
+			Vector2(_stage.end.x, _snap_lines.y)]), ANCHOR_LINE, line)
+
+
+# 線は AnchorEdge の縁を下に敷き、明るい絵の上でも見えるようにする。
+func _edged_polyline(points: PackedVector2Array, color: Color, line: float) -> void:
+	draw_polyline(points, ANCHOR_EDGE, line * 3.0)
+	draw_polyline(points, color, line)
+
+
+# アンカーの四角（AnchorPointSize 四方）。中を色で塗り、縁は AnchorEdge。
+func _anchor_box(point: Vector2, half: float, fill: Color, line: float) -> void:
+	draw_rect(Rect2(point - Vector2.ONE * (half + line), Vector2.ONE * (half + line) * 2.0), ANCHOR_EDGE)
+	draw_rect(Rect2(point - Vector2.ONE * half, Vector2.ONE * half * 2.0), fill)
+
+
+# 回転アンカー：Z軸の円、X軸（縦へ引く）とY軸（横へ引く）の楕円。Alt で奥行きの軸を強調する。
+func _rotation_anchor(point: Vector2, id: String, line: float) -> void:
+	var radius := ANCHOR_POINT_SIZE / _pixel_scale()
+	var hovered: bool = (_hover.get("id") == id and _hover.get("part") == "rotate") \
+		or (_drag.get("anchor", {}).get("id") == id and _drag.get("anchor", {}).get("part") == "rotate")
+	var depth: bool = Input.is_key_pressed(KEY_ALT) or _drag.get("mode") == "turn"
+	var rings := [[Vector2(radius, radius), HANDLE_Z, HANDLE_Z_HOVER, depth],
+		[Vector2(radius, radius * 0.4), HANDLE_X, HANDLE_X_HOVER, not depth],
+		[Vector2(radius * 0.4, radius), HANDLE_Y, HANDLE_Y_HOVER, not depth]]
+	for ring: Array in rings:
+		var shape := PackedVector2Array()
+		for i in 25:
+			var angle := TAU * i / 24.0
+			shape.append(point + Vector2(cos(angle), sin(angle)) * ring[0])
+		draw_polyline(shape, ANCHOR_EDGE, line * 3.0)
+		draw_polyline(shape, ring[2] if hovered and ring[3] else ring[1], line)
+
+
+# 移動軌跡：線は AnchorLine、1フレームごとの点は Anchor、開始は AnchorIn、終了は AnchorOut、
+# 途中の中間点は Anchor の四角（どこにどの色を使うかは推定）。
+func _draw_move_path(item: Dictionary, line: float, half: float) -> void:
+	var path: PackedVector2Array = item.get("path", PackedVector2Array())
+	if path.size() < 2:
+		return
+	var offset := Vector2.ZERO
+	if section_anchor_at_center:
+		offset = _center(item.quad) - _pivot(item)
+	var shown := path.duplicate()
+	for i in shown.size():
+		shown[i] += offset
+	_edged_polyline(shown, ANCHOR_LINE, line)
+	if show_move_points:
+		for point in shown:
+			draw_rect(Rect2(point - Vector2.ONE * line, Vector2.ONE * line * 2.0), ANCHOR)
+	for point: Vector2 in item.get("path_sections", PackedVector2Array()):
+		_anchor_box(point + offset, half * 0.75, ANCHOR, line)
+	_anchor_box(item.path_end + offset, half * 0.75, ANCHOR_OUT, line)
+	_anchor_box(item.path_start + offset, half * 0.75, ANCHOR_IN, line)

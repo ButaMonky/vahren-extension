@@ -746,6 +746,23 @@ func update_cell_kinds(cells: PackedInt32Array) -> void:
 
 # ---------- 動き方（D-01 の 3 章） ----------
 # 追加した動き方（foot・fly 以外）を C++ に登録し、兵種に動き方を設定する
+# 追加できる動き方の数（#1940 で 6 → 40。C++ の途中保存の検査 battle_checkpoint.cpp と同じ数）。
+const MAX_MOVE_TYPES := 40
+
+
+# 作品の動き方に、戦場（stage）の move_types を足す（同じ名前は戦場の物を使う。#1940）。
+static func stage_move_types(p_move_types: Dictionary, stage: Dictionary) -> Dictionary:
+	var extra: Variant = stage.get("move_types")
+	if not extra is Dictionary or (extra as Dictionary).is_empty():
+		return p_move_types
+	var base: Dictionary = p_move_types.get("move_types", p_move_types) if p_move_types.get("move_types") is Dictionary else p_move_types
+	var out := base.duplicate()
+	var add: Dictionary = extra.get("move_types", extra) if extra.get("move_types") is Dictionary else extra
+	for id in add:
+		out[id] = add[id]
+	return out
+
+
 func _setup_moves(p_move_types: Dictionary) -> void:
 	move_defs = EffectData.move_types(p_move_types)
 	move_ids.clear()
@@ -757,8 +774,8 @@ func _setup_moves(p_move_types: Dictionary) -> void:
 		if bool(move_defs[id]["fly"]):
 			push_warning("飛ぶ動き方は fly だけです（%s は歩きとして扱います）" % id)
 			continue
-		if move_ids.size() >= 6:
-			push_warning("追加できる動き方は 6 個までです（%s は使われません）" % id)
+		if move_ids.size() >= MAX_MOVE_TYPES:
+			push_warning("追加できる動き方は %d 個までです（%s は使われません）" % [MAX_MOVE_TYPES, id])
 			continue
 		move_ids.append(String(id))
 	_send_layers()
@@ -811,8 +828,13 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 	var enter = null
 	var cmul := 1.0
 	var smul := 1.0
+	var rows: Array = []
 	for tg in td.get("tags", []):
-		var r = d["tags"].get(String(tg))
+		rows.append(d["tags"].get(String(tg)))
+	# terrains（#1940）：地形の id ごとの指定。印（tags）の後に掛ける。
+	if d.get("terrains") is Dictionary:
+		rows.append(d["terrains"].get(terrain_id if terrain_id != "" else String(td.get("id", ""))))
+	for r in rows:
 		if r == null:
 			continue
 		if r["enter"] == false:
@@ -826,7 +848,8 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 		w = 0
 	elif enter == true and map.blocked[i] == 0:
 		w = 1
-	return [w, maxi(1, roundi(float(pr[1]) * cmul)), smul]
+	var base := 10.0 if bool(d.get("even", false)) else float(pr[1])
+	return [w, maxi(1, roundi(base * cmul)), smul]
 
 
 func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
@@ -920,7 +943,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_target_person_numbers = _target_persons_of(stage)
 	_register_target_select()
 	_setup_target_pick_lua()
-	_setup_moves(p_move_types)
+	_setup_moves(stage_move_types(p_move_types, stage))
 	_add_zones()
 	structures = Structures.new()
 	structures.sim = self

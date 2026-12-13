@@ -2,6 +2,7 @@
 extends MarginContainer
 
 signal files_received(paths: PackedStringArray)
+var drop_window: Window
 var preview_context: Callable
 signal panel_key(event: InputEvent, viewport: Viewport)
 
@@ -606,7 +607,7 @@ class PanelWindow extends Window:
 		if mode == MODE_WINDOWED:
 			normal_rect = Rect2i(position, size)
 			maximized = false
-		elif mode == MODE_MAXIMIZED:
+		elif not borderless and mode == MODE_MAXIMIZED:
 			maximized = true
 
 	# Windowsの枠なし窓は、OSの最大化後もMODE_WINDOWEDを返す。
@@ -720,6 +721,7 @@ func _detach(id: String) -> void:
 	_windows[id] = window
 	panel.reparent(host, false)
 	host.setup_frame(id)
+	host.integrate_requested.connect(_integrate.bind(id), CONNECT_DEFERRED)
 	panel.show()
 	_arrange()
 	_sync_windows()
@@ -732,7 +734,9 @@ func _receive_files(paths: PackedStringArray, id: String) -> void:
 	if exclusive != null and exclusive != parent_window:
 		return
 	if is_visible_in_tree() and _windows.has(id) and not _closed.has(id):
+		drop_window = _windows[id]
 		files_received.emit(paths)
+		drop_window = null
 
 
 # 元のエリアに単独枠として戻し、次の分離時に前回の窓位置を使う。

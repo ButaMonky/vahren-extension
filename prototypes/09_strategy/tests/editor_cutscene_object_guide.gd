@@ -67,8 +67,8 @@ func _run() -> void:
 	_check(_selected_id() == FRONT, "重なった立ち絵をクリックすると前の帯を選ぶ")
 	_click(_screen(hit))
 	_check(_selected_id() == REAR, "同じ場所の再クリックで奥の帯を選ぶ")
-	_click(_screen(hit), false, true)
-	_check(_selected_id() == FRONT, "Altクリックで重なる帯を順に選ぶ")
+	_click(_screen(hit))
+	_check(_selected_id() == FRONT, "さらに再クリックすると重なる帯を順に選んで手前へ戻る")
 	_move_with_key()
 	_snap_and_marquee()
 	_without_auto_key(auto_key)
@@ -107,9 +107,9 @@ func _move_with_key() -> void:
 	var changes := _history()
 	var start := _position(FRONT)
 	var at := _center(_item(FRONT))
-	_drag(at, at + _delta(Vector2(87, 31)), true, true)
+	_move_drag(at, at + _delta(Vector2(87, 31)))
 	var after := _position(FRONT)
-	_check(after.distance_to(start + Vector2(87, 0)) < 2.0, "Shiftで横だけ動き、Altで吸着せず舞台の距離を保つ")
+	_check(after.distance_to(start + Vector2(87, 31)) < 2.0, "本体のドラッグで舞台の距離だけ動く（吸着を切った状態）")
 	var keys: Array = _shot.tracks[_index(FRONT)].keys.x
 	_check(keys.size() == 3 and is_equal_approx(float(keys[1][0]), PLAYHEAD)
 		and absf(float(keys[1][1]) - after.x) < 0.02 and _work.selected_key == 1,
@@ -147,41 +147,38 @@ func _without_auto_key(toggle: BaseButton) -> void:
 	var before := _shot.duplicate(true)
 	var changes := _history()
 	var at := _center(_item(FRONT))
-	_drag(at, at + _delta(Vector2(67, 42)), false, true)
+	_move_drag(at, at + _delta(Vector2(67, 42)))
 	_check(_shot == before and _history() == changes, "必要なキーが無ければ自動キーを切ったまま一部の座標だけを書き換えない")
 	_click(toggle.get_global_transform_with_canvas() * (toggle.size * 0.5))
 
 
+# AviUtl2：頂点のアンカーで拡大、頂点の Alt＋ドラッグでZ軸回転。どちらも中心座標の点（立ち絵は足元）が支点。
 func _scale_and_rotate() -> void:
 	var at := _center(_item(FRONT))
 	_click(_screen(at))
 	var points: Dictionary = _guide.call("handle_points", FRONT)
-	if not _check(points.has("scale") and points.has("rotate"), "選んだ立ち絵に拡大と回転のつまみがある"):
+	if not _check(points.has("scale") and points.has("rotate"), "選んだ立ち絵に拡大の頂点と回転のアンカーがある"):
 		return
 	var scale_at: Vector2 = points.scale
+	var pivot: Vector2 = points.center
 	var initial := _pose(FRONT)
 	var changes := _history()
-	_drag(scale_at, at + (scale_at - at) * 1.35, false, true)
+	_drag(scale_at, at + (scale_at - at) * 1.35, false, false)
 	_check(absf(float(_pose(FRONT).scale) - float(initial.scale) * 1.35) < 0.12
-		and _center(_item(FRONT)).distance_to(at) < 2.0 and _history() == changes + 1,
-		"角を引くと中心を保ったまま拡大し、一度の編集になる")
+		and _position(FRONT).distance_to(Vector2(initial.x, initial.y)) < 0.05 and _history() == changes + 1,
+		"頂点を引くと中心座標の点を保ったまま拡大し、一度の編集になる")
 	points = _guide.call("handle_points", FRONT)
-	if not points.has("rotate"):
-		_check(false, "拡大後も回転のつまみがある")
-		return
-	var rotate_at: Vector2 = points.rotate
-	var center := _center(_item(FRONT))
+	var vertex: Vector2 = points.scale
 	initial = _pose(FRONT)
 	changes = _history()
-	_drag(rotate_at, center + (rotate_at - center).rotated(deg_to_rad(31.0)), false, true)
+	_drag(vertex, pivot + (vertex - pivot).rotated(deg_to_rad(31.0)), false, true)
 	var difference := angle_difference(deg_to_rad(float(initial.rotation)), deg_to_rad(float(_pose(FRONT).rotation)))
 	_check(absf(rad_to_deg(difference) - 31.0) < 2.0
-		and _center(_item(FRONT)).distance_to(center) < 2.0 and _history() == changes + 1,
-		"回転のつまみで中心を保って回り、一度の編集になる")
-	points = _guide.call("handle_points", FRONT)
-	rotate_at = points.rotate
-	_drag(rotate_at, center + (rotate_at - center).rotated(deg_to_rad(11.0)), true, true)
-	_check(absf(float(_pose(FRONT).rotation) - 45.0) < 0.02, "Shift回転は現在の角度を15度刻みに吸着する")
+		and _position(FRONT).distance_to(Vector2(initial.x, initial.y)) < 0.05 and _history() == changes + 1,
+		"頂点の Alt＋ドラッグで中心座標の点を保ってZ軸回転し、一度の編集になる")
+	vertex = _guide.call("handle_points", FRONT).scale
+	_drag(vertex, pivot + (vertex - pivot).rotated(deg_to_rad(11.0)), true, true)
+	_check(absf(float(_pose(FRONT).rotation) - 45.0) < 0.02, "Shift を足すと現在の角度を15度刻みに吸着する")
 
 
 func _move_many() -> void:
@@ -192,7 +189,7 @@ func _move_many() -> void:
 	var changes := _history()
 	var moved := Vector2(45, -28)
 	var at := _center(_item(FRONT))
-	_drag(at, at + _delta(moved), false, true)
+	_move_drag(at, at + _delta(moved))
 	_check(_position(FRONT).distance_to(first + moved) < 2.0
 		and _position(OTHER).distance_to(second + moved) < 2.0 and _history() == changes + 1,
 		"Ctrlで選んだ別の立ち絵も同じ距離を一度の操作で動く")
@@ -246,7 +243,7 @@ func _large_scale(folder: String) -> void:
 	_work.seek(PLAYHEAD)
 	var center := _center(_item(FRONT))
 	var handle: Vector2 = _guide.call("handle_points", FRONT).scale
-	_drag(handle, center + (handle - center) * 1.1, false, true)
+	_drag(handle, center + (handle - center) * 1.1, false, false)
 	_check(absf(float(_pose(FRONT).scale) - 33.0) < 0.3, "保存されていた30倍の絵も角を外へ引くと拡大する")
 
 
@@ -303,10 +300,18 @@ func _click(point: Vector2, ctrl := false, alt := false) -> void:
 	_mouse(point, false, false, alt, ctrl)
 
 
-func _drag(first: Vector2, last: Vector2, shift: bool, alt: bool) -> void:
+# 吸着を切って本体を動かす（AviUtl2 では Alt は拡大に使うので、吸着の入切は設定で行う）。
+func _move_drag(first: Vector2, last: Vector2) -> void:
+	var snapping: bool = _guide.get("snap_enabled")
+	_guide.set("snap_enabled", false)
+	_drag(first, last, false, false)
+	_guide.set("snap_enabled", snapping)
+
+
+func _drag(first: Vector2, last: Vector2, shift: bool, alt: bool, ctrl := false) -> void:
 	var start := _screen(first)
 	var finish := _screen(last)
-	_mouse(start, true, shift, alt, false)
+	_mouse(start, true, shift, alt, ctrl)
 	var previous := start
 	for fraction in [0.35, 0.65, 1.0]:
 		var motion := InputEventMouseMotion.new()
@@ -316,9 +321,10 @@ func _drag(first: Vector2, last: Vector2, shift: bool, alt: bool) -> void:
 		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
 		motion.shift_pressed = shift
 		motion.alt_pressed = alt
+		motion.ctrl_pressed = ctrl
 		root.push_input(motion, true)
 		previous = motion.position
-	_mouse(finish, false, shift, alt, false)
+	_mouse(finish, false, shift, alt, ctrl)
 
 
 func _mouse(point: Vector2, down: bool, shift: bool, alt: bool, ctrl: bool) -> void:

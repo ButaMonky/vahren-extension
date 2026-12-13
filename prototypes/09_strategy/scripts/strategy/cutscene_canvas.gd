@@ -46,6 +46,8 @@ var _textures := {}
 var _frame_timings: Dictionary = {}
 var _rigs := {}
 var _sounds := {}
+# 編集窓だけが変更する試聴用の倍率。作品のミックスと出力バスは共有しない。
+var monitor_gain := 1.0
 var _playing := {}
 var _audio_origins := {}
 var _camera_overview: Variant = null
@@ -535,7 +537,9 @@ func _layer_depths(pose: Dictionary) -> Dictionary:
 	var order: Array = pose.get("order", [])
 	# クリッピングする組は1つの描画単位にまとめるため、帯ごとに重なり順を持たせる。
 	# 背景・テキスト・窓に合成モードがあるときも、帯ごとの描き手に分けて材質を付ける。
-	if not pose.gpu_particles.is_empty() or not _upper_runs.is_empty() or _uses_painter_blend(pose):
+	# カメラ制御で奥行きの順に並べ直したときも、帯ごとの重なり順を使う。
+	if not pose.gpu_particles.is_empty() or not _upper_runs.is_empty() or _uses_painter_blend(pose) \
+			or pose.get("camera_sorted", false):
 		var depths := {}
 		for index in order.size():
 			depths[order[index].id] = index + 1
@@ -720,6 +724,7 @@ func _resolve_upper_clips(pose: Dictionary, psd_runs: Dictionary) -> void:
 		if not frame.has("trail_key"):
 			portraits[frame.id] = frame
 	var previous := {}
+	var entries := {}
 	for item: Dictionary in pose.get("order", []):
 		var kind: String = item.kind
 		var entry := {}
@@ -735,6 +740,7 @@ func _resolve_upper_clips(pose: Dictionary, psd_runs: Dictionary) -> void:
 			continue
 		var track: Dictionary = entry.frame.get("track", {})
 		entry.layer = Cuts.Layers.layer_of(track) if track.has("layer") else -1
+		entries[item.id] = entry
 		var adjacent: bool = not previous.is_empty() and (entry.layer < 0 or previous.layer < 0 or previous.layer == entry.layer - 1)
 		if adjacent and Cuts.heading_flags(track).upper:
 			var above: String = previous.frame.id
@@ -744,6 +750,30 @@ func _resolve_upper_clips(pose: Dictionary, psd_runs: Dictionary) -> void:
 			_upper_runs[base_id].clips.append(entry)
 			_upper_base_of[entry.frame.id] = base_id
 		previous = entry
+	_resolve_clip_masks(pose, entries)
+
+
+# クリッピングオブジェクト（見出しの切り替え light）。組は cutscene_sample.gd が clip_masks に入れる。
+# 切り抜く物ごとに1つの節を作り、形の物（複数なら全部）をその節に描いて、子の絵を形の不透明な所だけに切り抜く。
+# 形の物そのものは見せない（CLIP_CHILDREN_ONLY）。節の重なり順は切り抜く物の順。
+# 上のオブジェクトでクリッピングの組に入っている物、別の描画面を使う物（演出の参照・画像合成・粒子など）は組にしない。
+func _resolve_clip_masks(pose: Dictionary, entries: Dictionary) -> void:
+	for run: Dictionary in pose.get("clip_masks", []):
+		var masks: Array = []
+		for id: String in run.masks:
+			if entries.has(id) and not _upper_runs.has(id) and not _upper_base_of.has(id):
+				masks.append(entries[id])
+		if masks.size() != run.masks.size():
+			continue
+		var made := false
+		for id: String in run.targets:
+			if not entries.has(id) or _upper_runs.has(id) or _upper_base_of.has(id):
+				continue
+			_upper_runs[id] = {"masks": masks, "clips": [entries[id]]}
+			made = true
+		if made:
+			for mask: Dictionary in masks:
+				_upper_base_of[mask.frame.id] = ""
 
 
 # 1枚の描画命令でそのまま描ける物だけを組にする。
@@ -773,10 +803,11 @@ func _sync_upper_holders() -> void:
 		if holder == null:
 			holder = Control.new()
 			holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			holder.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 			holder.draw.connect(_draw_upper_base.bind(id, holder))
 			add_child(holder)
 			_upper_holders[id] = holder
+		# クリッピングオブジェクトの形は見せず、上のオブジェクトでクリッピングの土台は見せる。
+		holder.clip_children = CanvasItem.CLIP_CHILDREN_ONLY if active[id].has("masks") else CanvasItem.CLIP_CHILDREN_AND_DRAW
 		holder.z_index = _depth_for(id)
 		holder.size = size
 		var count: int = active[id].clips.size()
@@ -803,7 +834,10 @@ func _redraw_upper_holders() -> void:
 
 func _draw_upper_base(id: String, painter: Control) -> void:
 	var run: Dictionary = _upper_runs.get(id, {})
-	if not run.is_empty():
+	if run.has("masks"):
+		for mask: Dictionary in run.masks:
+			_draw_upper_entry(mask, painter)
+	elif not run.is_empty():
 		_draw_upper_entry(run.base, painter)
 
 
@@ -3127,7 +3161,7 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 		var gain := float(frame.pose.volume) * (float(mix.get(group, 100.0)) / 100.0)
 		if group == "music" and attenuate_music:
 			gain *= duck
-		player.volume_db = linear_to_db(maxf(0.0001, gain))
+		player.volume_linear = maxf(0.0001, gain) * monitor_gain
 		if rewind or source_jumped or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
 			player.play(offset)
 	for id in _playing.keys():

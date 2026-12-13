@@ -41,6 +41,13 @@ const OPTIONS := [
 
 
 static func open(hovered: Control, board: Variant) -> bool:
+	var row: Control = board._preview_row
+	if hovered == row.volume.key:
+		row.volume.open_menu()
+		return true
+	if hovered == row.scrub or hovered == row.play:
+		_open_transport(board)
+		return true
 	var stage: Control = board._preview_stage
 	if hovered != stage and not stage.is_ancestor_of(hovered):
 		return false
@@ -58,12 +65,7 @@ static func open(hovered: Control, board: Variant) -> bool:
 				_switch(menu, label, board._status.meter.visible, layout._toggle_view.bind(layout.LEVEL_METER))
 			_:
 				_disabled(menu, label)
-	var speed := PopupMenu.new()
-	for label: String in SPEEDS:
-		speed.add_radio_check_item(label)
-		speed.set_item_checked(speed.item_count - 1, label == "×1.0")
-		speed.set_item_disabled(speed.item_count - 1, true)
-	menu.add_submenu_node_item("再生速度", speed)
+	_speeds(menu)
 	var zoom := PopupMenu.new()
 	board._preview_row.lens.fill_sizes(zoom)
 	menu.add_submenu_node_item("拡大表示", zoom)
@@ -103,3 +105,42 @@ static func _switch(menu: PopupMenu, label: String, enabled: bool, action: Calla
 	menu.index_pressed.connect(func(i: int):
 		if i == index:
 			action.call())
+
+
+# シーク部分と再生ボタンにはパネル配置を追加しない。映像面と倍率の候補は共通。
+static func _open_transport(board: Control) -> void:
+	var menu := PopupMenu.new()
+	menu.name = &"StoryPanelMenu"
+	var line: Control = board._timeline
+	_action(menu, "再生", not board.shot.is_empty() and not board._playing, board._toggle)
+	_action(menu, "一時停止", board._playing, board.pause)
+	_action(menu, "停止", board._play_start >= 0.0, board._stop_preview)
+	_disabled(menu, "繰り返し")
+	_disabled(menu, "再生バッファの最大まで取得して再生")
+	_speeds(menu)
+	_action(menu, "指定時間に移動", not board.shot.is_empty(), board._focus_seek)
+	_action(menu, "フレーム範囲選択を解除", line.frame_range.anchor >= 0, preload("cutscene_ruler_menu.gd")._clear.bind(line))
+	menu.add_check_item("フレーム範囲選択を再生範囲にする")
+	menu.set_item_checked(menu.item_count - 1, true)
+	menu.set_item_disabled(menu.item_count - 1, true)
+	preload("cutscene_popup_style.gd").apply(menu)
+	board._panel_layout._show_popup(menu, "preview")
+
+
+static func _action(menu: PopupMenu, label: String, enabled: bool, action: Callable) -> void:
+	var index := menu.item_count
+	menu.add_item(label)
+	menu.set_item_disabled(index, not enabled)
+	if enabled:
+		menu.index_pressed.connect(func(i: int):
+			if i == index:
+				action.call())
+
+
+static func _speeds(menu: PopupMenu) -> void:
+	var speed := PopupMenu.new()
+	for label: String in SPEEDS:
+		speed.add_radio_check_item(label)
+		speed.set_item_checked(speed.item_count - 1, label == "×1.0")
+		speed.set_item_disabled(speed.item_count - 1, true)
+	menu.add_submenu_node_item("再生速度", speed)

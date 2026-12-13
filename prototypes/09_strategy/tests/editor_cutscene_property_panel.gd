@@ -211,7 +211,7 @@ func _edit_in_preview() -> void:
 	var changes := _history()
 	var original := _number_at("x")
 	var from := _center(_item(FRONT))
-	_drag(from, from + _delta(Vector2(73, 0)), false, true)
+	_move_drag(from, from + _delta(Vector2(73, 0)))
 	var key := _key_at("x", PLAYHEAD)
 	_check(not key.is_empty() and absf(float(key[1]) - original - 73.0) < 2.0
 		and absf(_number_at("x") - float(key[1])) < 0.02 and _state("x").contains("この時刻にキー"),
