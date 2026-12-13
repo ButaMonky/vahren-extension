@@ -16,8 +16,8 @@ const CLOSE_PANEL := 104
 const AREAS := ["左側エリア", "右側エリア", "上側エリア", "下側エリア", "中央エリア"]
 const ORDER := ["先頭に移動", "上に移動", "下に移動", "最後に移動"]
 const TITLES := {"preview": "プレビュー編集", "inspector": "オブジェクト設定", "timeline": "レイヤー編集", "scenes": "シーンリスト", "objects": "オブジェクトリスト", "markers": "マークリスト", "layer": "レイヤー設定", "text": "テキスト編集", "curve": "時間制御編集", "color": "色設定",
-	"player": "シーン再生", "media1": "メディアエクスプローラー1", "media2": "メディアエクスプローラー2",
-	"media3": "メディアエクスプローラー3", "media4": "メディアエクスプローラー4",
+	"player": "シーン再生", "media1": "メディアエクスプローラー:1", "media2": "メディアエクスプローラー:2",
+	"media3": "メディアエクスプローラー:3", "media4": "メディアエクスプローラー:4",
 	"histogram": "ヒストグラム", "log": "ログ表示", "system": "システム情報"}
 const CREATE_GROUP := 100
 const LEAVE_GROUP := 101
@@ -399,6 +399,24 @@ func _tab_input(event: InputEvent, id: String) -> void:
 		_show_popup(menu)
 
 
+# メディアはフォルダー名をタブ、パスをヒントと表示メニューに使う。
+func _caption(id: String, full := false) -> String:
+	if not id.begins_with("media"):
+		return TITLES[id]
+	var folder: String = _panels[id].folder_label()
+	if full:
+		return folder if folder.begins_with("user://") or OS.get_name() != "Windows" else folder.replace("/", "\\")
+	var leaf := folder.trim_suffix("/").get_file()
+	return folder if leaf.is_empty() or folder.ends_with(":/") else leaf
+
+
+# 分割の組み直しでタブが解放されると、古い接続も自動で外れる。
+class PanelTab extends Button:
+	func refresh(layout: Control, id: String) -> void:
+		text = layout._caption(id)
+		tooltip_text = layout._caption(id, true)
+
+
 # 幅を等分し、短い枠では省略した正式名をツールチップにも表示する。
 func _tab_frame(group: Dictionary) -> VBoxContainer:
 	var frame := VBoxContainer.new()
@@ -409,10 +427,11 @@ func _tab_frame(group: Dictionary) -> VBoxContainer:
 	bar.add_theme_constant_override("separation", 0)
 	frame.add_child(bar)
 	for id: String in group.tabs:
-		var tab := Button.new()
+		var tab := PanelTab.new()
 		tab.name = "StoryTab_" + id
-		tab.text = TITLES[id]
-		tab.tooltip_text = tab.text
+		tab.refresh(self, id)
+		if id.begins_with("media"):
+			_panels[id].folder_changed.connect(tab.refresh.bind(self, id))
 		tab.clip_text = true
 		tab.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tab.custom_minimum_size.y = 24
@@ -449,7 +468,7 @@ func _group_menu(menu: PopupMenu, id: String) -> void:
 		for i in local.size():
 			var labels: Array[String] = []
 			for member: String in local[i].tabs:
-				labels.append(TITLES[member])
+				labels.append(_caption(member))
 			choices.add_check_item("[" + ",".join(labels) + "]", i)
 			choices.set_item_checked(i, id in local[i].tabs)
 		choices.id_pressed.connect(func(i: int): _join.call_deferred(id, local[i]))
@@ -507,7 +526,10 @@ func _refresh_view(menu: PopupMenu) -> void:
 		if menu.get_item_id(i) == LEVEL_METER:
 			menu.set_item_checked(i, _meter.visible)
 		elif menu.is_item_checkable(i) and menu.get_item_id(i) >= 0 and menu.get_item_id(i) < VIEW_IDS.size():
-			menu.set_item_checked(i, not _closed.has(VIEW_IDS[menu.get_item_id(i)]))
+			var id: String = VIEW_IDS[menu.get_item_id(i)]
+			menu.set_item_checked(i, not _closed.has(id))
+			if id.begins_with("media"):
+				menu.set_item_text(i, _caption(id, true))
 
 
 # 表示とエクスプローラーの階層で共通の番号を使う。
