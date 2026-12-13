@@ -23,6 +23,7 @@ const BandClipboard := preload("cutscene_band_clipboard.gd")
 const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
 const Layers := preload("cutscene_layers.gd")
+const SharedEdge := preload("cutscene_shared_edge.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
 const ChoicePresets := preload("cutscene_choice_presets.gd")
@@ -393,7 +394,10 @@ class Timeline extends Control:
 	var _band_pointer := 0.0
 	var _band_shift := 0.0
 	var _edge_guides := {}
+	var _edge_preview := {}
 	var _band_snap := {}
+	var show_edge_time := true
+	var move_adjacent := true
 	var snap_objects := true
 	var snap_cursor := false
 	var _layer_snap := preload("cutscene_layer_snap.gd").new()
@@ -693,11 +697,11 @@ class Timeline extends Control:
 			var right := pixel(track.end)
 			var to_left := absf(point.x - left)
 			var to_right := absf(point.x - right)
-			if to_left <= best_edge:
+			if to_left < best_edge or (to_left == best_edge and point.x >= left):
 				best_edge = to_left
 				edge_hit = BandHit.LEFT_EDGE
 				_hit_track = index
-			if to_right < best_edge:
+			if to_right < best_edge or (to_right == best_edge and point.x < right):
 				best_edge = to_right
 				edge_hit = BandHit.RIGHT_EDGE
 				_hit_track = index
@@ -782,14 +786,14 @@ class Timeline extends Control:
 				_group_ids = ids.keys()
 		if snap_objects:
 			var moving := _group_ids if not _group_ids.is_empty() else [track.id]
-			if hit != BandHit.BODY and not BandGroups.group_of(track).is_empty():
-				var field := "start" if hit == BandHit.LEFT_EDGE else "end"
-				for other: Dictionary in workbench.shot.tracks:
-					if BandGroups.group_of(other) == track.band_group and absf(other[field] - track[field]) <= KeyTools.TIME_EPSILON:
-						moving.append(other.id)
+			if hit != BandHit.BODY:
+				var linked := SharedEdge.connected(workbench.shot, track, hit == BandHit.LEFT_EDGE, move_adjacent)
+				for index: int in linked:
+					moving.append(workbench.shot.tracks[index].id)
 			_layer_snap.prepare(workbench.shot.tracks, moving)
 		_band_shift = 0.0
 		_edge_guides.clear()
+		_edge_preview.clear()
 		_band_guide = PackedFloat64Array([track.start, track.end])
 		dragging = false
 
@@ -819,6 +823,7 @@ class Timeline extends Control:
 		var row := _band_row
 		if row < 0:
 			_band_id = ""
+			_edge_preview.clear()
 			_edge_scroll.finish(self)
 			queue_redraw()
 			return -1
@@ -849,7 +854,18 @@ class Timeline extends Control:
 		var plan: Dictionary = workbench._band_drag_plan(track, _band_action, delta, _band_layer,
 			_band_snap.get("time", NAN))
 		_edge_guides = plan.get("edges", {})
+		_edge_preview.clear()
+		for index: int in _edge_guides:
+			var preview: Dictionary = workbench.shot.tracks[index].duplicate()
+			var start: bool = plan.linked[index]
+			workbench._apply_track_edge(preview, "start" if start else "end", _edge_guides[index][0 if start else 1])
+			_edge_preview[index] = preview
 		_band_guide = plan.guide
+		if _edge_guides.is_empty() and _band_action != BandHit.BODY:
+			var preview := track.duplicate()
+			var start := _band_action == BandHit.LEFT_EDGE
+			workbench._apply_track_edge(preview, "start" if start else "end", _band_guide[0 if start else 1])
+			_edge_preview[row] = preview
 		_band_shift = plan.shift
 		# 隣の帯やキーの制約で届かなければ吸着表示を残さない。
 		if not _band_snap.is_empty():
@@ -1115,6 +1131,7 @@ class Timeline extends Control:
 		# #1222：帯を動かしている・伸ばしている途中の Esc は、仮のガイドを消すだけで台本も履歴も変えない。
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and not _band_id.is_empty():
 			_band_id = ""
+			_edge_preview.clear()
 			_edge_scroll.finish(self)
 			queue_redraw()
 			accept_event()
@@ -1156,6 +1173,7 @@ class Timeline extends Control:
 			if not event.pressed and not _band_id.is_empty():
 				var row := _update_band_guide(_edge_scroll.release(self, event.position), event.shift_pressed, event.alt_pressed)
 				_band_id = ""
+				_edge_preview.clear()
 				_edge_scroll.finish(self)
 				var at := time_at(event.position.x)
 				if snap_cursor and absf(event.position.x - _band_pointer) < 2.0:
@@ -1387,6 +1405,7 @@ class Timeline extends Control:
 		if not _band_id.is_empty():
 			queue_redraw()
 		_band_id = ""
+		_edge_preview.clear()
 		_edge_scroll.finish(self)
 		marker_drag = -1
 		_marker_drag_view = {}
@@ -1561,7 +1580,32 @@ class Timeline extends Control:
 			draw_line(Vector2(cursor, 0), Vector2(cursor, size.y), Color("#ad5252"), 1.0)
 		if band_row >= 0 and not _band_snap.is_empty():
 			_draw_marker_snap(font)
+		if show_edge_time and band_row >= 0 and _band_action != BandHit.BODY and absf(_band_point.x - _band_pointer) >= 2.0:
+			_draw_edge_time(font)
 		draw_set_transform(Vector2.ZERO)
+
+
+	func _draw_edge_time(font: Font) -> void:
+		var at := _band_guide[0 if _band_action == BandHit.LEFT_EDGE else 1]
+		var length := _band_guide[1] - _band_guide[0]
+		var note := "%s (%s)" % [_stamp(at), _stamp(length).trim_prefix("00:")]
+		var width := font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12
+		var x := clampf(_band_point.x + 12, LABELS, maxf(LABELS, size.x - width))
+		var y := _band_point.y - _scroll_y() + 16
+		# 連動する行の境界を隠さないよう、空いている側に時刻を出す。
+		var bottom := get_parent_control().size.y
+		var above := _band_point.y - _scroll_y() - 38
+		for index: int in _edge_guides:
+			if index >= _band_slots.size():
+				continue
+			var top := HEADER + _band_slots[index] * row_height - _scroll_y()
+			if top < bottom and top + row_height > HEADER:
+				y = maxf(y, top + row_height)
+				above = minf(above, top - 22)
+		if y + 22 > bottom:
+			y = maxf(HEADER, above)
+		draw_rect(Rect2(x, y, width, 22), Color("fafafa"))
+		draw_string(font, Vector2(x + 6, y + 16), note, HORIZONTAL_ALIGNMENT_LEFT, width - 10, 13, Color("202020"))
 
 
 	func _draw_marker_snap(font: Font) -> void:
@@ -1685,6 +1729,8 @@ class Timeline extends Control:
 					hidden = false
 				if not state.is_empty():
 					ink = Color("#ffd283") if state == "単独" else Color("#77838a")
+				if not _band_id.is_empty() and _edge_preview.has(i):
+					track = _edge_preview[i]
 				var band := _band_rect(track, top)
 				if band.end.x > LABELS and band.position.x < size.x:
 					if track.kind == "audio":
@@ -1724,7 +1770,8 @@ class Timeline extends Control:
 		for row in range(visible.x, visible.y):
 			var item := rows.at(row)
 			if not String(item.prop).is_empty():
-				_draw_channel_row(font, tracks[item.track], item.prop, HEADER + row * row_height,
+				var shown_track: Dictionary = tracks[item.track] if _band_id.is_empty() else _edge_preview.get(item.track, tracks[item.track])
+				_draw_channel_row(font, shown_track, item.prop, HEADER + row * row_height,
 					item.track == workbench.selected and item.prop == workbench.channel)
 		for ref: Array in workbench._key_selection:
 			var slot: Array = tracks_by_id.get(ref[0], [])
@@ -6699,32 +6746,27 @@ func _aligned_minimum(track: Dictionary) -> float:
 
 
 # 同じ組でつかんだ側が揃った帯の共通可動域を求める。別の段の隣接帯も一巡で調べる。
-func _aligned_edge_plan(track: Dictionary, left: bool, requested: float) -> Dictionary:
+func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked: Dictionary) -> Dictionary:
 	var edge := "start" if left else "end"
 	var anchor := float(track[edge])
-	var group := BandGroups.group_of(track)
 	var low := 0.0
 	var high := float(shot.duration)
 	var layers := {}
 	var splits := {}
 	var edges := {}
-	var locked := false
-	for index in shot.tracks.size():
+	var changing := {}
+	for index: int in linked:
 		var member: Dictionary = shot.tracks[index]
-		if BandGroups.group_of(member) != group:
-			continue
-		locked = locked or member.get("locked", false)
-		if absf(float(member[edge]) - anchor) > KeyTools.TIME_EPSILON:
-			continue
-		# 分割片ごとに全帯を探さず、後段の隣接判定で分割元もまとめて調べる。
+		changing[member.id] = true
+		var start: bool = linked[index]
 		if member.has("split_group"):
-			splits[member.split_group] = true
+			splits[[member.split_group, start]] = true
 		var minimum := _aligned_minimum(member)
 		# 例として1.2秒から1秒を引いた結果が0.2秒を下回る場合だけ内側へ補正する。
 		var first := float(member.start)
 		var last := float(member.end)
 		var rounding := maxf(1.0, last) * 2.220446049250313e-16
-		if left:
+		if start:
 			var latest := last - minimum
 			if last - latest < minimum:
 				latest = maxf(first, latest - rounding)
@@ -6735,24 +6777,26 @@ func _aligned_edge_plan(track: Dictionary, left: bool, requested: float) -> Dict
 				earliest = minf(last, earliest + rounding)
 			low = maxf(low, earliest)
 		if member.has("layer"):
-			layers[Layers.layer_of(member)] = true
+			layers[[Layers.layer_of(member), start]] = true
 		edges[index] = PackedFloat64Array([member.start, member.end])
+	var locked := BandGroups.protected_group(shot, changing)
 	for index in shot.tracks.size():
-		if edges.has(index):
-			continue
 		var other: Dictionary = shot.tracks[index]
-		if not layers.has(Layers.layer_of(other)) and not splits.has(other.get("split_group", other.id)):
+		if linked.has(index):
+			locked = locked or other.get("locked", false)
 			continue
-		if left and float(other.end) <= anchor + KeyTools.TIME_EPSILON:
+		var layer := Layers.layer_of(other)
+		var split: String = other.get("split_group", other.id)
+		if float(other.end) <= anchor + KeyTools.TIME_EPSILON and (layers.has([layer, true]) or splits.has([split, true])):
 			low = maxf(low, other.end)
-		elif not left and float(other.start) >= anchor - KeyTools.TIME_EPSILON:
+		if float(other.start) >= anchor - KeyTools.TIME_EPSILON and (layers.has([layer, false]) or splits.has([split, false])):
 			high = minf(high, other.start)
 	var position := anchor if locked or high < low or requested == anchor else clampf(requested, low, high)
 	for index: int in edges:
-		edges[index][0 if left else 1] = position
+		edges[index][0 if linked[index] else 1] = position
 	var guide := PackedFloat64Array([track.start, track.end])
 	guide[0 if left else 1] = position
-	return {"guide": guide, "shift": 0.0, "edges": edges, "locked": locked}
+	return {"guide": guide, "shift": 0.0, "edges": edges, "locked": locked, "linked": linked}
 
 
 # 物の重なりを避ける条件と、キーが収まる長さは数値欄と同じにする。
@@ -6760,9 +6804,11 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 		snap_time := NAN) -> Dictionary:
 	var first := float(track.start)
 	var last := float(track.end)
-	if action != Timeline.BandHit.BODY and not BandGroups.group_of(track).is_empty():
+	if action != Timeline.BandHit.BODY:
 		var left := action == Timeline.BandHit.LEFT_EDGE
-		return _aligned_edge_plan(track, left, (first if left else last) + delta if is_nan(snap_time) else snap_time)
+		var linked := SharedEdge.connected(shot, track, left, _timeline.move_adjacent)
+		if not linked.is_empty():
+			return _aligned_edge_plan(track, left, (first if left else last) + delta if is_nan(snap_time) else snap_time, linked)
 	var limits := _track_timing_limits(track)
 	# 同じ段のとなりの物にぶつかる所で止める。
 	var layer := Layers.of(shot, track)
@@ -6795,9 +6841,9 @@ func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float, 
 
 
 # 離す直前の組と境界で再検査し、複数段を一度の取り消しで戻せるようにする。
-func _commit_aligned_edge(row: int, left: bool, position: float, at: float) -> void:
+func _commit_aligned_edge(row: int, left: bool, position: float, at: float, linked: Dictionary) -> void:
 	var track: Dictionary = shot.tracks[row]
-	var plan := _aligned_edge_plan(track, left, position)
+	var plan := _aligned_edge_plan(track, left, position, linked)
 	var edge := "start" if left else "end"
 	var value := float(plan.guide[0 if left else 1])
 	if plan.locked or absf(value - float(track[edge])) <= KeyTools.TIME_EPSILON:
@@ -6812,7 +6858,7 @@ func _commit_aligned_edge(row: int, left: bool, position: float, at: float) -> v
 	draft.tracks = shot.tracks.duplicate()
 	for index: int in plan.edges:
 		var changed: Dictionary = shot.tracks[index].duplicate()
-		_apply_track_edge(changed, edge, value)
+		_apply_track_edge(changed, "start" if linked[index] else "end", value)
 		draft.tracks[index] = changed
 	var problem := Cuts.validate(draft)
 	if not problem.is_empty():
@@ -6821,17 +6867,19 @@ func _commit_aligned_edge(row: int, left: bool, position: float, at: float) -> v
 	pause()
 	shot.tracks = draft.tracks
 	_select_band(row, false, not _timeline.select_group_on_click)
-	_changed("組の開始を変更" if left else "組の終了を変更", before)
+	_changed("隣接する帯の境界を変更" if linked.values().has(not left) else ("組の開始を変更" if left else "組の終了を変更"), before)
 
 
 # ドラッグを一回の履歴にし、元の位置で離したクリックは再生位置だけを変える。
 func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64Array, at: float,
 		layer := -1, shift := NAN) -> void:
 	var track: Dictionary = shot.tracks[row]
-	if action != Timeline.BandHit.BODY and not BandGroups.group_of(track).is_empty():
+	if action != Timeline.BandHit.BODY:
 		var left := action == Timeline.BandHit.LEFT_EDGE
-		_commit_aligned_edge(row, left, guide[0 if left else 1], at)
-		return
+		var linked := SharedEdge.connected(shot, track, left, _timeline.move_adjacent)
+		if not linked.is_empty():
+			_commit_aligned_edge(row, left, guide[0 if left else 1], at, linked)
+			return
 	var before := _edit_view()
 	var to_layer := layer >= Layers.LAYER_MIN and layer != Layers.of(shot, track) and action == Timeline.BandHit.BODY
 	if not to_layer and is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
