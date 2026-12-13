@@ -638,6 +638,29 @@ int main() {
 		CHECK(ring, "#1902 random_space：狙う点が半径 50〜100 の輪の中にずれる");
 		CHECK(waits && lo < hi, "#1902 wait_time2：待ちは 2〜10 の乱数");
 	}
+	{   // #1905 目標を渡す：send_target・joint_skill・次の homing があれば、次の部品は目標を持ちその方へ向く。無ければ目標なしで今の向き。
+		const auto child_of = [](bool send, bool joint, float homing) {
+			ClassicPart a = missile(10, 0); a.time = 5; a.next_first = true; a.send_target = send; a.joint_skill = joint;
+			a.start_degree_type = 1;
+			a.next[CLASSIC_NEXT] = {1};
+			ClassicPart c = missile(10, 0); c.time = 5; c.start_degree_type = 1; c.homing = homing;
+			ClassicBook b; b.parts = {a, c}; b.skills.push_back({0});
+			FakeWorld w; w.units.push_back({Vec2(0, -300), 1});   // 目標は真上。親は右へ撃つ
+			ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), 0, w);
+			run(b, w, r, 1);
+			for (const ClassicShot &s : r.pending) if (s.part == 1) return s;
+			for (const ClassicShot &s : r.shots) if (s.part == 1) return s;
+			return ClassicShot();
+		};
+		const ClassicShot plain = child_of(false, false, 0);
+		CHECK(plain.part == 1 && plain.target == -1 && plain.dir.x > 0.99f, "#1905 渡さない：目標なし、今の向き（右）");
+		const ClassicShot send = child_of(true, false, 0);
+		CHECK(send.target == 0 && send.dir.y < -0.9f, "#1905 send_target：目標を持ち、目標（上）の方へ");
+		const ClassicShot joint = child_of(false, true, 0);
+		CHECK(joint.target == 0 && joint.dir.y < -0.9f, "#1905 joint_skill：目標を持ち、目標の方へ");
+		const ClassicShot homing = child_of(false, false, 5);
+		CHECK(homing.target == 0, "#1905 次の部品に homing があれば目標を渡す");
+	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;
 }

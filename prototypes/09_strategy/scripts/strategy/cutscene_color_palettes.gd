@@ -7,6 +7,7 @@ const NAMES := ["white", "red", "yellow", "green", "aqua", "blue", "magenta", "b
 const CREATE := 1
 const RENAME := 2
 const FIRST := 10
+const MenuOrder := preload("cutscene_menu_order.gd")
 
 var path := FILE
 var books: Array = []
@@ -201,6 +202,12 @@ func fill_presets(menu: PopupMenu) -> void:
 			swatch.gradient.colors = PackedColorArray([Color(cell[0]), Color(cell[0])])
 			menu.add_icon_item(swatch, label)
 			menu.set_item_metadata(menu.item_count - 1, Color(cell[0]))
+	MenuOrder.arrange(menu, "color")
 	if menu.item_count == 0:
 		menu.add_item("プリセット色なし")
 		menu.set_item_disabled(0, true)
+
+
+# プリセット色メニューの階層の中も含め、番号から色を返す。
+func preset_color(menu: PopupMenu, id: int) -> Variant:
+	return MenuOrder.metadata(menu, id)

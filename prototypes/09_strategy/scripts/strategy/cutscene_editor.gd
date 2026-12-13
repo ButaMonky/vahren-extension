@@ -158,6 +158,7 @@ var _audio_source_end_info: Label
 var _audio_source_end_jump: Button
 var _audio_source_end_at := -1.0
 var _canvas: Control
+var _preview_stage: Control
 var _timeline: Timeline
 var _fields: VBoxContainer
 var _property_rows := {}
@@ -2193,14 +2194,14 @@ func _ready() -> void:
 	_panel_layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(_panel_layout)
 	var bottom := VBoxContainer.new()
-	var stage := Control.new()
+	var stage := preload("cutscene_preview_stage.gd").new()
 	stage.custom_minimum_size = Vector2(240, 145)
 	_canvas = Canvas.new()
 	_canvas.editor_backdrop = true
 	_canvas.tree_entered.connect(_watch_preview_window.bind(true))
 	_canvas.tree_exiting.connect(_watch_preview_window.bind(false))
-	stage.add_child(_canvas)
-	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stage.mount(_canvas)
+	_preview_stage = stage
 	_object_guide = ObjectGuide.new()
 	_object_guide.name = &"StoryObjectGuide"
 	stage.add_child(_object_guide)
@@ -5516,7 +5517,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			var color_row := ColorRow.new()
 			var menu := color_row.presets.get_popup()
 			color_row.presets.about_to_popup.connect(_prepare_color_presets.bind(menu, prop))
-			menu.index_pressed.connect(_use_color_preset.bind(menu, prop))
+			menu.id_pressed.connect(_use_color_preset.bind(menu, prop))
 			color_row.code_button.pressed.connect(_open_row_color.bind(prop, false, true))
 			color_row.dropper.pressed.connect(_open_row_color.bind(prop, true))
 			input = color_row
@@ -5795,9 +5796,9 @@ func _prepare_color_presets(menu: PopupMenu, prop: String) -> void:
 
 # 名前から選んだ色も、色見本と同じ時刻の編集先にだけ反映する。
 func _use_color_preset(index: int, menu: PopupMenu, prop: String) -> void:
-	if menu.get_meta("target", []) != _preset_target(prop):
+	var value: Variant = _color_panel.palettes.preset_color(menu, index)
+	if menu.get_meta("target", []) != _preset_target(prop) or not value is Color:
 		return
-	var value: Color = menu.get_item_metadata(index)
 	_open_row_color(prop)
 	if is_instance_valid(_color_panel.source):
 		_color_panel.picker._apply(Color(value, _color_panel.source.color.a), false, "rgb", true)
@@ -9398,6 +9399,7 @@ func _mask_rect(track: Dictionary) -> Rect2:
 # 編集中の見え方だけを更新し、選択枠と各ガイドも同じ倍率に合わせる。
 func _set_preview_percent(percent: int) -> void:
 	_canvas.editor_percent = percent
+	_preview_stage.sync_clip()
 	_canvas._on_resize()
 	_sync_preview_bounds()
 
