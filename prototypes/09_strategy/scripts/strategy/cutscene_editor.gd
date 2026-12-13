@@ -377,6 +377,9 @@ class Timeline extends Control:
 	var _marker_drag_x := 0.0
 	var _marker_drag_view := {}
 	var select_group_on_click := true
+	var focus_on_click := true
+	var select_layer_on_click := true
+	var _double_band_press := false
 	var show_waveform := true
 	var absolute_waveform := false
 	var hide_waveform_name := false
@@ -1183,7 +1186,6 @@ class Timeline extends Control:
 		else:
 			# 鍵付きの帯はドラッグ判定に含まれないが、そこは余白ではない。
 			var top := HEADER + _row_at(point) * row_height
-			var blank := true
 			for index: int in row.members:
 				var track: Dictionary = workbench.shot.tracks[index]
 				if not track.get("locked", false):
@@ -1191,10 +1193,9 @@ class Timeline extends Control:
 				var on_point := point.y < top + BAND_TOP and track.has("midpoints") \
 						and preload("cutscene_band_points.gd").nearest(self, track, time_at(point.x)) >= 0
 				if on_point or _band_rect(track, top).has_point(point):
-					blank = false
-					break
-			if blank:
-				_focus_layer(int(row.layer))
+					workbench._open_band_menu(index, time_at(point.x))
+					return true
+			_focus_layer(int(row.layer))
 			workbench._open_add_menu(int(row.layer), time_at(point.x))
 		return true
 
@@ -1333,8 +1334,18 @@ class Timeline extends Control:
 					queue_redraw()
 					accept_event()
 					return
-				var at: float = workbench.time if _band_arrow else time_at(event.position.x)
-				if snap_cursor and not _band_moved and not _band_arrow:
+				var click := not _band_moved and not _band_arrow
+				if click and not focus_on_click and not _double_band_press:
+					queue_redraw()
+					accept_event()
+					return
+				var keep_layer := -1
+				if click and not select_layer_on_click:
+					keep_layer = workbench._layer_cursor
+					if keep_layer < 1 and workbench.selected >= 0:
+						keep_layer = Layers.of(workbench.shot, workbench._current())
+				var at: float = workbench.time if _band_arrow or click else time_at(event.position.x)
+				if snap_cursor and click:
 					at = _cursor_time(event, true)
 				if row >= 0 and not _edge_move.is_empty():
 					workbench._commit_group_drag(row, _edge_move.layers.keys(), _edge_move, at, FPS)
@@ -1343,6 +1354,8 @@ class Timeline extends Control:
 					workbench._commit_group_drag(row, _group_ids, _group_plan, at, FPS if _band_arrow or _scale_level >= 0 else 0.0)
 				elif row >= 0:
 					workbench._commit_band_drag(row, _band_action, _band_guide, at, _band_layer, _band_shift, FPS if _band_arrow or _scale_level >= 0 else 0.0)
+				if keep_layer > 0:
+					_focus_layer(keep_layer)
 				accept_event()
 				return
 			if not event.pressed and marker_drag >= 0:
@@ -1380,6 +1393,7 @@ class Timeline extends Control:
 						_focus_layer(int(cursor_row.layer))
 				var edge := hit in [BandHit.LEFT_EDGE, BandHit.RIGHT_EDGE]
 				if hit != BandHit.OUTSIDE and not event.is_command_or_control_pressed() and (edge or not event.shift_pressed):
+					_double_band_press = event.double_click
 					_start_band_drag(event.position, hit)
 					accept_event()
 					return
@@ -3423,9 +3437,6 @@ func _add_at_layer(kind: String, layer: int, at: float) -> void:
 
 # 配置だけを開いたときは編集対象を変えない。
 func _open_band_menu(index: int, clicked := -1.0) -> void:
-	if shot.tracks[index].get("locked", false):
-		_panel_layout.open_menu("timeline")
-		return
 	var popup := preload("cutscene_band_menu.gd").build(self, index, clicked)
 	popup.popup_hide.connect(popup.queue_free)
 	_panel_layout.popup_at_panel(popup, "timeline")

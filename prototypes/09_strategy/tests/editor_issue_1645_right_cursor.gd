@@ -50,10 +50,13 @@ func _run() -> void:
 		await _close_popup(board, "StoryLayerMenu")
 		await _right(line, _row(line, 4, 5.0))
 		_check(bar._current_layer() == 2, "鍵付きの帯の上")
-		await _close_popup(board, "StoryAddObjectMenu")
+		var locked := board.find_child("StoryBandMenu", true, false) as PopupMenu
+		for label in ["長さを変更", "オブジェクト名を変更", "削除", "分割"]:
+			_check(_disabled(locked, label), "ロックを維持 "+label)
+		await _close_popup(board, "StoryBandMenu")
 		await _right(line, Vector2(line.pixel(5.0), line.HEADER + 3 * line.row_height + 2))
 		_check(bar._current_layer() == 2, "鍵付きの中間点でも段を変えない")
-		await _close_popup(board, "StoryAddObjectMenu")
+		await _close_popup(board, "StoryBandMenu")
 		await _right(line, _row(line, 4, 2.0))
 		_check(bar._current_layer() == 4 and board._layer_panel.target == 4, "鍵付きの帯の前は追従")
 		await _close_popup(board, "StoryAddObjectMenu")
