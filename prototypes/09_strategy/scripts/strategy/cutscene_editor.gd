@@ -4758,6 +4758,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			input = slider
 		elif Cuts.is_color_channel(prop) and value is String:
 			input = ColorRow.new()
+			_color_panel.add_color_target(title, prop)
 			input.pressed.connect(_open_row_color.bind(prop))
 		else:
 			var display := Button.new()
@@ -5326,6 +5327,7 @@ func _track_settings(track: Dictionary) -> void:
 # テキストの物の設定（本文・話し手・声・表情・揃え・名前の板）。キーは打てない。
 # 選択を変える前に、別窓の古い入力対象と履歴を手放す。
 func _release_detail_panels() -> void:
+	_color_panel.clear_color_targets()
 	for panel: Control in [_text_panel, _color_panel, _curve_panel]:
 		panel.bind_source(null)
 
