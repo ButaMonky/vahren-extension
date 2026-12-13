@@ -1,5 +1,5 @@
 # #1563 演出エディターのショートカットキー表（キーマップ）。
-# 既定のキーは #1502 までの決め打ちの動作と同じ。利用者が変えたキーだけを user:// に保存する。
+# 利用者が変えたキーだけを user:// に保存する。
 # 既存の処理は「既定のキー」を見て動くので、押されたキーを既定のキーへ読み替えて渡す（translate）。
 extends RefCounted
 
@@ -10,8 +10,10 @@ const COMMANDS := [
 	["オブジェクトを分割", "S", ""],
 	["オブジェクトの中間点を追加", "P", ""],
 	["オブジェクトの中間点を削除", "Shift+P", ""],
-	["前のフレームに移動", "Left", "PageUp"],
-	["次のフレームに移動", "Right", "PageDown"],
+	["前のフレームに移動", "Left", ""],
+	["次のフレームに移動", "Right", ""],
+	["カスタムフレーム前移動A", "PageUp", ""],
+	["カスタムフレーム次移動A", "PageDown", ""],
 	["先頭のフレームに移動", "Home", ""],
 	["最後のフレームに移動", "End", ""],
 	["プレビュー再生・一時停止", "Ctrl+Space", "Space"],
@@ -44,12 +46,12 @@ static func defaults() -> Dictionary:
 # 今の割り当て。{操作名: [キー1, キー2]}。空文字は「割り当てなし」。
 static func bindings() -> Dictionary:
 	if not _loaded:
-		reload()
+		load_settings()
 	return _bindings.duplicate(true)
 
 
 # ファイルから読み直す。読めない値は既定のまま残す。
-static func reload() -> void:
+static func load_settings() -> void:
 	_bindings = defaults()
 	_loaded = true
 	var config := ConfigFile.new()
@@ -65,6 +67,20 @@ static func reload() -> void:
 		for key: Variant in value:
 			keys.append(normalize(key) if key is String else "")
 		_bindings[command] = keys
+	# 移動量Aに独自設定がないとき、1コマ移動に残っている旧予備キーを外す。
+	for direction in ["前", "次"]:
+		var jump: String = "カスタムフレーム" + direction + "移動A"
+		var single: String = direction + "のフレームに移動"
+		if config.has_section_key("keys", jump):
+			continue
+		var page: String = _bindings[jump][0]
+		if _bindings[single][1] == page:
+			_bindings[single][1] = ""
+		# ほかの操作に明示的に割り当てたキーは奪わない。
+		for command: String in _bindings:
+			if command != jump and _bindings[command].has(page):
+				_bindings[jump][0] = ""
+				break
 
 
 # 既定と違う操作だけを保存する。保存できたら true。

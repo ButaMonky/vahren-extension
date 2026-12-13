@@ -62,10 +62,10 @@ func _exercise(work, previous: Button, next: Button, add: Button, key_toggle: Bu
 	work._timeline.grab_focus()
 	_key(KEY_PAGEDOWN)
 	await _settle()
-	_check(is_equal_approx(work.time, 1.0 / 60.0), "タイムラインのPage Downで1コマ進む")
+	_check(is_equal_approx(work.time, 5.0 / 60.0), "タイムラインのPage Downで5コマ進む")
 	_key(KEY_PAGEUP)
 	await _settle()
-	_check(is_zero_approx(work.time), "タイムラインのPage Upで1コマ戻る")
+	_check(is_zero_approx(work.time), "タイムラインのPage Upで5コマ戻る")
 	# タイムラインを選んだまま Space で再生・停止。
 	_key(KEY_SPACE)
 	await _settle()

@@ -74,9 +74,9 @@ func _defaults() -> void:
 	_key("Left")
 	_check(is_equal_approx(board.time, 1.0), "←で1コマ戻る")
 	_key("PageDown")
-	_check(is_equal_approx(board.time, 1.0 + FRAME), "Page Downで1コマ進む")
+	_check(is_equal_approx(board.time, 1.0 + FRAME * 5), "Page Downで5コマ進む")
 	_key("PageUp")
-	_check(is_equal_approx(board.time, 1.0), "Page Upで1コマ戻る")
+	_check(is_equal_approx(board.time, 1.0), "Page Upで5コマ戻る")
 	_key("End")
 	_check(is_equal_approx(board.time, 8.0), "Endで末尾")
 	_key("Home")
@@ -119,7 +119,7 @@ func _defaults() -> void:
 func _reassigned() -> void:
 	var map := Shortcuts.bindings()
 	map["オブジェクトを分割"] = ["Q", ""]
-	map["次のフレームに移動"] = ["J", "PageDown"]
+	map["次のフレームに移動"] = ["J", "F8"]
 	map["オブジェクトを上のレイヤーに移動"] = ["U", ""]
 	map["元に戻す"] = ["", ""]
 	map["プレビュー再生・一時停止"] = ["Ctrl+Space", "K"]
@@ -139,14 +139,14 @@ func _reassigned() -> void:
 	_check(is_equal_approx(board.time, 1.0), "元の→では進まない")
 	_key("J")
 	_check(is_equal_approx(board.time, 1.0 + FRAME), "新しいJで進む")
-	_key("PageDown")
-	_check(is_equal_approx(board.time, 1.0 + FRAME * 2), "変えていない予備のPage Downはそのまま")
+	_key("F8")
+	_check(is_equal_approx(board.time, 1.0 + FRAME * 2), "予備のF8で1コマ進む")
 	_key("Left")
 	_check(is_equal_approx(board.time, 1.0 + FRAME), "ほかの操作の←はそのまま")
 	_key("Space")
 	_check(not board._playing, "消したSpaceでは再生しない")
 	_key("K")
-	_check(board._playing, "予備のKで再生")
+	_check(board._playing, "予備のF8で再生")
 	_key("Ctrl+Space")
 	_check(not board._playing, "Ctrl+Spaceはそのまま")
 	_key("Ctrl+Up")
@@ -169,13 +169,13 @@ func _file_round_trip() -> void:
 	_check(config.load(Shortcuts.path) == OK, "設定ファイルを読める")
 	_check(config.get_section_keys("keys").size() == 5, "既定と違う操作だけを保存")
 	var saved := Shortcuts.bindings()
-	Shortcuts.reload()
+	Shortcuts.load_settings()
 	_check(Shortcuts.bindings() == saved, "読み直しても同じ割り当て")
 	config.set_value("keys", "オブジェクトを分割", ["Shift+Ctrl+Q", ""])
 	config.set_value("keys", "存在しない操作", ["X", ""])
 	config.set_value("keys", "先頭のフレームに移動", "壊れた値")
 	config.save(Shortcuts.path)
-	Shortcuts.reload()
+	Shortcuts.load_settings()
 	var map := Shortcuts.bindings()
 	_check(map["オブジェクトを分割"] == ["Ctrl+Shift+Q", ""] and not map.has("存在しない操作") and map["先頭のフレームに移動"] == ["Home", ""],
 		"書き方をそろえ、知らない操作と壊れた値は無視")
@@ -243,7 +243,7 @@ func _dialog() -> void:
 
 func _run() -> void:
 	Shortcuts.path = "user://test_issue_1563_shortcuts_%d.cfg" % Time.get_ticks_usec()
-	Shortcuts.reload()
+	Shortcuts.load_settings()
 	root.gui_embed_subwindows = true
 	root.mode = Window.MODE_WINDOWED
 	root.size = Vector2i(1920, 1080)
