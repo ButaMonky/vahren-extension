@@ -199,6 +199,7 @@ var _preview_muted_ids := {}
 var _preview_solo_id := ""
 var _timeline_scroll: ScrollContainer
 var _default_scene_title := "Root"
+var _child_positions := {}
 var _timeline_area := HBoxContainer.new()
 var _transport_bar := HFlowContainer.new()
 var _timeline_actions := HFlowContainer.new()
@@ -399,6 +400,7 @@ class Timeline extends Control:
 			return row if row >= 0 and not workbench.shot.tracks[row].get("locked", false) else -1
 	var _band_action := BandHit.OUTSIDE
 	var _band_press := Vector2.ZERO
+	var _alt_scene_press := false
 	var _band_moved := false
 	var _band_shift := 0.0
 	var _edge_guides := {}
@@ -1213,6 +1215,18 @@ class Timeline extends Control:
 			return
 		if event is InputEventMouseMotion or event is InputEventMouseButton:
 			_hover_changed(event.position)
+		# 帯の中間点上でも子を開ける。固定見出しの下に隠れた段は除く。
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			_alt_scene_press = false
+			if event.alt_pressed and not event.is_command_or_control_pressed() and not event.shift_pressed \
+					and event.position.y - _scroll_y() >= HEADER and _band_hit(event.position) != BandHit.OUTSIDE:
+				var target: Dictionary = workbench.shot.tracks[_hit_track]
+				_alt_scene_press = target.kind == Cuts.COMPOSITION and target.get("shot") is Dictionary \
+						and event.position.x >= pixel(target.start) and event.position.x < pixel(target.end)
+				if _alt_scene_press and event.double_click:
+					accept_event()
+					workbench._open_embedded_scene(target)
+					return
 		if workbench._display == 0 and _points.handle(self, event):
 			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 				workbench._layer_cursor = -1
@@ -1306,6 +1320,11 @@ class Timeline extends Control:
 				_band_id = ""
 				_edge_preview.clear()
 				_edge_scroll.finish(self)
+				# Altの1回目では親をシークしない。実際に動かしたときは通常のドラッグを確定。
+				if _alt_scene_press and not _band_moved and not _band_arrow:
+					queue_redraw()
+					accept_event()
+					return
 				var at: float = workbench.time if _band_arrow else time_at(event.position.x)
 				if snap_cursor and not _band_moved and not _band_arrow:
 					at = _cursor_time(event, true)
@@ -2373,6 +2392,7 @@ func _mark_numbered_embedded_layers(parent: Dictionary, depth := 0) -> void:
 
 # 別の場面から前の場面を取り消せないよう、操作の列を閉じる。
 func end_edit_session() -> void:
+	_child_positions = {}
 	_cancel_media_import()
 	if shot.is_empty():
 		return
@@ -2517,6 +2537,7 @@ func _record_edit(label: String, before: Dictionary) -> void:
 		_history.pop_front()
 	_history_position = _history.size()
 	_last_model = after
+	_prune_child_positions(after)
 	_edit_log.append_message(label)
 	history_changed.emit()
 	edited.emit()
@@ -2567,6 +2588,7 @@ func restore_edit_history_position(position: int) -> bool:
 	# 下見の切替自体は履歴に入れず、段の構成が変わった差分だけを往復する。
 	for step in range(_history_position, position, -1 if backward else 1):
 		var change := _history[step - 1 if backward else step]
+		_prune_child_positions(change.before if backward else change.after)
 		var old: Dictionary = (change.after_view if backward else change.before_view).get("empty_hidden", {})
 		var next: Dictionary = (change.before_view if backward else change.after_view).get("empty_hidden", {})
 		for layer in old:
@@ -8744,6 +8766,17 @@ func _composition_settings(track: Dictionary) -> void:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
+# 削除後に同じIDが再利用されても、別の子を途中から開かない。
+func _prune_child_positions(model: Dictionary) -> void:
+	if _child_positions.is_empty():
+		return
+	var remaining := {}
+	for track: Dictionary in model.tracks:
+		if track.has("shot") and _child_positions.has(track.id):
+			remaining[track.id] = _child_positions[track.id]
+	_child_positions = remaining
+
+
 # 子の帯を同じ編集面で操作できるよう、親に反映するまで別の辞書で編集する。
 func _open_embedded_scene(track: Dictionary) -> void:
 	if not track.get("shot") is Dictionary or track.get("locked", false):
@@ -8775,6 +8808,13 @@ func _open_embedded_scene(track: Dictionary) -> void:
 	add_child(dialog)
 	workbench.history_changed.connect(func(): dialog.title = workbench._scene_title())
 	workbench.edit_shot(opened.original.duplicate(true), _project)
+	# 親子の再生位置は独立。閉じたときの位置だけをこの編集セッションに残す。
+	if _child_positions.has(opened.id):
+		workbench.seek(_child_positions[opened.id])
+		workbench._timeline.reveal_time(workbench.time)
+	dialog.tree_exiting.connect(func():
+		if is_same(shot, opened.parent) and is_same(Composition.track_at_path(shot, [opened.id]), opened.track):
+			_child_positions[opened.id] = workbench.time)
 	opened.baseline = workbench.shot.duplicate(true)
 	dialog.confirmed.connect(_apply_embedded_scene.bind(opened, workbench, dialog, notice))
 	dialog.canceled.connect(dialog.queue_free)
