@@ -551,6 +551,53 @@ int main() {
 		CHECK(!r.shots.empty() && r.shots[0].wave_angle > 40.0f && r.shots[0].pos.y < -5.0f,
 				"wave：free は同じ向きへ曲がり続ける（hold 100 なら向きを変えない）。正は画面で左回り（上へ）");
 	}
+	// ---- #1800：終わる手立ての無い弾を残さない ----
+	{   // throw で time を書かない：落ちた所に誰もいなければ、落ちたコマで消える（next_last は出す）。
+		ClassicPart p = missile(10, 0); p.movetype = CLASSIC_MOVE_THROW; p.next_last = true; p.next[CLASSIC_NEXT] = {1};
+		ClassicPart spark = missile(0, 0); spark.time = 3; spark.damage = -2;
+		ClassicBook b = one(p); b.parts.push_back(spark);
+		FakeWorld w; w.units = {{Vec2(200, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(100, 0), 0, w);
+		run(b, w, r, 10);
+		const bool landed_left = !r.shots.empty() && r.shots[0].part == 0;
+		CHECK(!landed_left && w.units[0].hits == 0, "#1800 throw：外れても落ちた後に止まったまま残らない");
+		CHECK(r.shots.size() == 1 && r.shots[0].part == 1, "#1800 throw：終わるので next_last の部品は出る");
+		run(b, w, r, 10);
+		CHECK(r.shots.empty(), "#1800 next_last の部品も time で消える");
+	}
+	{   // 止まった弾（speed 0）で time を書かない：経過 == damage+1 の1回の当たりを調べたら消える。
+		ClassicPart p = missile(0, 0); p.damage = 2; p.bom = true;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(500, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), 0, w);
+		run(b, w, r, 2);
+		const bool kept = r.shots.size() == 1;
+		run(b, w, r, 1);
+		CHECK(kept && r.shots.empty(), "#1800 止まった弾：当たりを調べるコマまでは残り、その後は消える");
+	}
+	{   // time を書かなくても、当たり直す弾（hard）は残す（これまでどおり）。
+		ClassicPart p = missile(0, 0); p.hard = 5; p.bom = true;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(500, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), 0, w);
+		run(b, w, r, 50);
+		CHECK(r.shots.size() == 1, "#1800 hard の止まった弾は残る");
+	}
+	{   // range も time も書かないまっすぐの弾：地図の外へ遠く出たら消える（次の部品は出さない）。
+		struct FieldWorld : FakeWorld { Vec2 field_px() const override { return Vec2(320, 320); } };
+		ClassicPart p = missile(16, 0); p.next_last = true; p.next[CLASSIC_NEXT] = {0};
+		ClassicBook b = one(p);
+		FieldWorld w;
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(160, 160), Vec2(400, 160), -1, w);
+		run(b, w, r, 20);
+		const bool inside = r.shots.size() == 1;
+		run(b, w, r, 30);
+		CHECK(inside && r.shots.empty() && r.pending.empty(), "#1800 地図の外へ遠く出た弾は消える");
+		FakeWorld open;
+		ClassicRunner r2; r2.cast(b, 0, -1, 0, Vec2(160, 160), Vec2(400, 160), -1, open);
+		run(b, open, r2, 50);
+		CHECK(r2.shots.size() == 1, "#1800 広さを決めない世界ではこれまでどおり進み続ける");
+	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;
 }

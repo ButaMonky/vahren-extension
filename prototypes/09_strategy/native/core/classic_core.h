@@ -196,6 +196,8 @@ public:
 	// 部品が出た（効果音 #1776）。sound は部品の音の番号、owner は撃った人。
 	virtual void sound(int, int) {}
 	virtual float rand01() = 0;
+	// 戦場の広さ（px、幅と高さ）。0 なら決めない。地図の外へ遠く出た弾を消すのに使う（#1800）。
+	virtual Vec2 field_px() const { return Vec2(0, 0); }
 };
 
 // 弾の係。1コマずつ進める。
