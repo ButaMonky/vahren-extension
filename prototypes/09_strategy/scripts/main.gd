@@ -122,6 +122,7 @@ var _step_ms := 0.0
 const HitLog := preload("res://scripts/battle_hit_log.gd")
 const RewindEffect := preload("res://scripts/battle_rewind_effect.gd")
 const BattleCutin := preload("res://scripts/battle_cutin.gd")
+const BattleUnitInfo := preload("res://scripts/battle_unit_info.gd")
 var _hit_log: HitLog
 var _save_status: Label
 var _save_prepare_ms := 0.0
@@ -196,6 +197,8 @@ func _ready() -> void:
 	layer.add_child(rewind_effect)
 	layer.add_child(cutin_view)
 	layer.add_child(hud)
+	unit_info.set_font(font)
+	layer.add_child(unit_info)
 	layer.add_child(minimap)
 	end_label.add_theme_font_override("font", font)
 	end_label.add_theme_font_size_override("font_size", 40)
@@ -398,6 +401,7 @@ class LevelUpOverlay extends Control:
 
 var level_up_overlay := LevelUpOverlay.new()
 var rewind_effect := RewindEffect.new()   # 巻き戻しの青い膜と「◀◀ n秒もどった」（#1427 ③）
+var unit_info := BattleUnitInfo.new()     # 一時停止中にマウスを重ねたユニットの情報（簡易）
 var cutin_view := BattleCutin.new()       # 原作式の技のカットイン（#1923）。stop の間は戦闘を止める
 var _tab_fade := false   # Tab を押している間、木などを薄くしている
 
@@ -563,6 +567,13 @@ func _process(delta: float) -> void:
 		if sim.squad_alive[sid] == 0:
 			view.selected.erase(sid)
 	view.advance(battle_delta)
+	# 一時停止中は、マウスを重ねたユニットの情報を出す（簡易）。
+	if paused and show_battle and not in_dialogue:
+		var to_screen: Transform2D = view.get_global_transform_with_canvas()
+		unit_info.update_hover(sim, get_viewport().get_mouse_position(),
+			func(i: int) -> Vector2: return to_screen * view.body_center(i))
+	elif unit_info.visible:
+		unit_info.hide_info()
 	_fps_t += delta
 	_fps_frames += 1
 	if _fps_t >= 0.5:

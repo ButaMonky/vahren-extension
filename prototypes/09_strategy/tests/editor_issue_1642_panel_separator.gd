@@ -45,3 +45,26 @@ func _exercise(board: Board) -> void:
 		await _drag(columns, Vector2(35 if expanded else -35, 0))
 		await _drag(rows, Vector2(0, -35))
 		_check(absi(columns.split_offset - left) > 20 and rows.split_offset < top - 20, "縦横の境界を移動")
+
+		if not expanded:
+			board.offset_right = -320
+			await _settle()
+			var right_edge := columns.get_drag_area_controls()[0].global_position.x
+			board._panel_layout._set_open("objects", true)
+			await _settle()
+			columns = board.find_child("StoryColumnSplit", true, false) as SplitContainer
+			_check(absf(columns.get_drag_area_controls()[0].global_position.x - right_edge) <= 1, "二列でも設定幅を維持")
+			board._panel_layout._set_open("objects", false)
+			board.offset_right = 0
+			await _settle()
+		else:
+			var before := rows.get_global_rect()
+			var edge := rows.get_drag_area_controls()[0].get_global_rect().position.y
+			board._panel_layout._set_open("objects", true)
+			await _settle()
+			rows = board.find_child("StoryTimelineSplit", true, false) as SplitContainer
+			_check(absf(rows.global_position.x - before.position.x) <= 1, "右列を分割しても左列幅を維持")
+			_check(absf(rows.get_drag_area_controls()[0].global_position.y - edge) <= 1, "右列を分割しても時間軸の高さを維持")
+			var capture := OS.get_environment("VAHREN_BAND_CAPTURE")
+			if not capture.is_empty():
+				root.get_texture().get_image().save_png(capture.get_basename() + "-objects%d.png" % root.size.x)

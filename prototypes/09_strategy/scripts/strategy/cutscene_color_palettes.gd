@@ -1,12 +1,25 @@
 # 色設定の見出し。パレットは作品から独立した編集者の設定。
+# AviUtl2 と同じく、1つのパレットを1つのファイル（「名前.palette」）にして、
+# エディタのデータフォルダ（user:// の下のパレット用フォルダ）に置く。
+# 今選んでいるパレットは、色設定の設定（SelectPalette）として別のファイルに名前で残す。
 extends MenuButton
 
 signal palette_changed
-const FILE := "user://cutscene_color_palettes.cfg"
+# FILE はパレットのファイルを置くフォルダ（1パレット1ファイル）。
+const FILE := "user://cutscene_palettes"
+# 今選んでいるパレットの記録（色設定ウィンドウの設定）。
+const SETTINGS := "user://cutscene_color_settings.cfg"
+# 前の形（全部のパレットを1つにまとめた保存）。パレットのフォルダがまだ無いときに一度だけ写す。
+const OLD_FILE := "user://cutscene_color_palettes.cfg"
+const EXTENSION := ".palette"
 const NAMES := ["white", "red", "yellow", "green", "aqua", "blue", "magenta", "black"]
+# 既定のパレットの各行の基本色。各行は、この色を明るさ 8/8, 7/8, …, 1/8 に落とした8マス。
+const BASES := [Color(1, 1, 1), Color(1, 0, 0), Color(1, 1, 0), Color(0, 1, 0), Color(0, 1, 1), Color(0, 0, 1), Color(1, 0, 1), Color(0, 0, 0)]
 const CREATE := 1
 const RENAME := 2
 const FIRST := 10
+# 切り替えメニューの階層（子メニュー）の項目番号。パレットの番号と重ならない大きな値から振る。
+const FOLDER_ID := 1 << 30
 const ColorNames := preload("cutscene_color_names.gd")
 # パレットのマスの右クリックの項目。
 const CELL_STORE := 1
@@ -18,14 +31,21 @@ const MenuOrder := preload("cutscene_menu_order.gd")
 
 # コピーしたマスの色（6桁）。パレットを切り替えても残す。
 static var copied := ""
+# 試験で一時的な場所へ切り替えられるよう、置き場所は変数にする。
+static var folder := FILE
+static var settings := SETTINGS
+static var old_file := OLD_FILE
+# 今読んでいるパレットのフォルダ。
 var path := FILE
+# パレットは名前順に並べて持つ。1つは {"name", "label", "cells"}、マスは [色, プリセット名, ラベル]。
 # プリセット名を書き写すゲームの色の名前の表。編集者の本来のパレット以外（試験など）では書かない。
 var names_path := ""
 var books: Array = []
 var active := 0
 var dialog: ConfirmationDialog
 var label_field: LineEdit
-# 「ラベル」の欄。名前とは別に短い説明を書いておける（パレットの作成とプリセット名の設定）。
+# 「ラベル」の欄。パレットの作成では切り替えメニューでの置き場所（\ で区切ると階層）、
+# プリセット名の設定では名前とは別の短い説明。
 var note_field: LineEdit
 var warning: Label
 var cell_menu: PopupMenu
@@ -39,37 +59,176 @@ func _init() -> void:
 	flat = true
 	about_to_popup.connect(_list)
 	get_popup().id_pressed.connect(_select)
-	load_palettes(FILE)
+	load_palettes(folder)
 
 
+# フォルダの *.palette を全部読む。1つも無いときは「default」を作って保存する。
 func load_palettes(file: String) -> void:
 	path = file
 	names_path = ColorNames.FILE if file == FILE else ""
 	books = []
 	active = 0
-	var config := ConfigFile.new()
-	if FileAccess.file_exists(path) and config.load(path) == OK:
-		var saved: Variant = config.get_value("colors", "palettes", [])
-		var index: Variant = config.get_value("colors", "selected", 0)
-		if saved is Array:
-			for i in saved.size():
-				if _valid_book(saved[i]):
-					if index is int and i == index:
-						active = books.size()
-					books.append(saved[i])
+	var dir := ProjectSettings.globalize_path(path)
+	if file == folder and not DirAccess.dir_exists_absolute(dir):
+		_migrate()
+	if DirAccess.dir_exists_absolute(dir):
+		for entry in DirAccess.get_files_at(dir):
+			if entry.ends_with(EXTENSION) and entry.length() > EXTENSION.length():
+				var book := _read_book(path.path_join(entry))
+				if not book.is_empty():
+					books.append(book)
 	if books.is_empty():
-		var cells := []
-		for i in 64:
-			var y := floori(i / 8.0)
-			var level := (8 - i % 8) / 8.0
-			var shade := Color.BLACK if y == 7 else Color.from_hsv((y - 1) / 6.0 if y else 0.0, 1.0 if y else 0.0, level)
-			cells.append([shade.to_html(false), NAMES[y] if i % 8 == 0 else ""])
-		books.append({"name": "default", "cells": cells})
-	active = clampi(active, 0, books.size() - 1)
+		books.append(default_book())
+		if _write_book(books[0]) != OK:
+			push_warning("色設定のパレットを保存できませんでした。")
+		_write_selection()
+	books.sort_custom(_by_name)
+	var config := ConfigFile.new()
+	if FileAccess.file_exists(settings) and config.load(settings) == OK:
+		var chosen: Variant = config.get_value("color", "SelectPalette", "")
+		for i in books.size():
+			if chosen is String and books[i].name == chosen:
+				active = i
 	_update_title()
 
 
-# マスは [色, プリセット名] か [色, プリセット名, ラベル]。ラベルの無い前の保存も読む。
+# 試験用：パレットのフォルダと選択の記録、前の形のファイルを、まとめて一時的な場所に切り替える。
+# 空文字を渡すと元の場所に戻す。切り替えた後に作るパレット切り替えから効く。
+static func use_folder(dir: String) -> void:
+	folder = dir if not dir.is_empty() else FILE
+	settings = dir + ".cfg" if not dir.is_empty() else SETTINGS
+	old_file = dir + "_old.cfg" if not dir.is_empty() else OLD_FILE
+
+
+# 既定のパレット「default」。8行の基本色を明るさ8段に落とし、各行の先頭マスにだけ名前を付ける。
+static func default_book() -> Dictionary:
+	var cells := []
+	for i in 64:
+		var y := floori(i / 8.0)
+		var level := (8 - i % 8) / 8.0
+		var base: Color = BASES[y]
+		var shade := Color8(roundi(base.r * level * 255), roundi(base.g * level * 255), roundi(base.b * level * 255))
+		cells.append([shade.to_html(false), NAMES[y] if i % 8 == 0 else "", ""])
+	return {"name": "default", "label": "", "cells": cells}
+
+
+# 名前順（大文字と小文字は区別せずに並べ、同じなら区別して並べる）。
+static func _by_name(a: Dictionary, b: Dictionary) -> bool:
+	var order: int = a.name.nocasecmp_to(b.name)
+	return order < 0 if order != 0 else a.name < b.name
+
+
+# 1つのファイルを読む。1行が1マスで「番号=色」か「番号=色|プリセット名」（ラベルがあれば「|ラベル」を足す）。
+# 番号は 0〜63。足りないマスは黒の名前なしにする。読めないときは空を返す。
+func _read_book(file: String) -> Dictionary:
+	if not FileAccess.file_exists(file):
+		return {}
+	var text := FileAccess.get_file_as_string(file)
+	var cells := []
+	for i in 64:
+		cells.append(["000000", "", ""])
+	var book := {"name": file.get_file().trim_suffix(EXTENSION), "label": "", "cells": cells}
+	for line in text.split("\n"):
+		var row := line.strip_edges(false, true)
+		var at := row.find("=")
+		if at <= 0:
+			continue
+		var key := row.substr(0, at)
+		var value := row.substr(at + 1)
+		if key == "label":
+			book.label = value
+			continue
+		if not key.is_valid_int() or key.to_int() < 0 or key.to_int() >= 64:
+			continue
+		var parts := value.split("|")
+		var code := parts[0].to_lower()
+		if code.length() != 6 or not ("#" + code).is_valid_html_color():
+			continue
+		cells[key.to_int()] = [code, parts[1] if parts.size() > 1 else "", parts[2] if parts.size() > 2 else ""]
+	return book
+
+
+# 1つのパレットをファイルに書く。改行は CRLF、文字は UTF-8。
+# 途中で止まっても前のファイルが残るよう、別名に書いてから置き換える。
+func _write_book(book: Dictionary) -> Error:
+	var dir := ProjectSettings.globalize_path(path)
+	if not DirAccess.dir_exists_absolute(dir) and DirAccess.make_dir_recursive_absolute(dir) != OK:
+		return ERR_CANT_CREATE
+	var lines := PackedStringArray()
+	if book.get("label", "") != "":
+		lines.append("label=" + book.label)
+	for i in 64:
+		var cell: Array = book.cells[i]
+		var row := "%d=%s" % [i, cell[0]]
+		var note: String = cell[2] if cell.size() > 2 else ""
+		if cell[1] != "" or note != "":
+			row += "|" + cell[1]
+		if note != "":
+			row += "|" + note
+		lines.append(row)
+	var target := dir.path_join(book.name + EXTENSION)
+	var temp := target + ".tmp"
+	var out := FileAccess.open(temp, FileAccess.WRITE)
+	if out == null:
+		return FileAccess.get_open_error()
+	out.store_string("\r\n".join(lines) + "\r\n")
+	out.close()
+	return DirAccess.rename_absolute(temp, target)
+
+
+# 今選んでいるパレットの名前を残す。
+func _write_selection() -> Error:
+	var config := ConfigFile.new()
+	if FileAccess.file_exists(settings):
+		config.load(settings)
+	config.set_value("color", "SelectPalette", books[active].name if active < books.size() else "")
+	return config.save(settings)
+
+
+# 前の形（1つの設定ファイルに全部のパレット）を、パレットごとのファイルへ一度だけ写す。
+# パレットのフォルダがまだ無いときだけ動く。前のファイルは消さずに残す。
+func _migrate() -> void:
+	var config := ConfigFile.new()
+	if not FileAccess.file_exists(old_file) or config.load(old_file) != OK:
+		return
+	var saved: Variant = config.get_value("colors", "palettes", [])
+	var index: Variant = config.get_value("colors", "selected", 0)
+	if not saved is Array:
+		return
+	var chosen := ""
+	var taken := {}
+	for i in saved.size():
+		if not _valid_book(saved[i]):
+			continue
+		var book: Dictionary = saved[i].duplicate(true)
+		book.name = _file_name(book.name)
+		if book.name.is_empty() or taken.has(book.name.to_lower()):
+			continue
+		taken[book.name.to_lower()] = true
+		book.label = book.get("label", "")
+		for cell: Array in book.cells:
+			if cell.size() < 3:
+				cell.append("")
+		if _write_book(book) != OK:
+			push_warning("前のパレット「%s」を写せませんでした。" % book.name)
+			continue
+		if index is int and i == index:
+			chosen = book.name
+	if not chosen.is_empty():
+		books = [{"name": chosen}]
+		_write_selection()
+		books = []
+
+
+# ファイル名に使えない文字を「_」に置き換える（前の形から写すときだけ使う）。
+static func _file_name(text: String) -> String:
+	var result := text.strip_edges()
+	for mark in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|", "%"]:
+		result = result.replace(mark, "_")
+	return result
+
+
+# 前の形のマスは [色, プリセット名] か [色, プリセット名, ラベル]。
 func _valid_book(book: Variant) -> bool:
 	if not book is Dictionary or not book.get("name") is String or not book.get("label", "") is String or not book.get("cells") is Array or book.cells.size() != 64:
 		return false
@@ -93,19 +252,33 @@ func _update_title() -> void:
 	tooltip_text = "パレット切り替え　" + str(books[active].name)
 
 
+# パレットの一覧（名前順、今のものにチェック）。ラベルがあるパレットは、ラベルの名前の子メニューに入れる。
+# ラベルを「\」で区切ると、子メニューの中にさらに子メニューを作る（エイリアスのラベルと同じ仕組み）。
 func _list() -> void:
 	var menu := get_popup()
-	menu.clear()
+	menu.clear(true)
+	var folders := {}
 	for i in books.size():
-		menu.add_radio_check_item(books[i].name, FIRST + i)
-		menu.set_item_checked(i, i == active)
-		menu.set_item_tooltip(i, books[i].get("label", ""))
+		var parent := menu
+		var key := ""
+		for part: String in str(books[i].get("label", "")).split("\\", false):
+			key += "\\" + part
+			if not folders.has(key):
+				var child := PopupMenu.new()
+				child.id_pressed.connect(_select)
+				parent.add_submenu_node_item(part, child, FOLDER_ID + folders.size())
+				folders[key] = child
+			parent = folders[key]
+		parent.add_radio_check_item(books[i].name, FIRST + i)
+		parent.set_item_checked(parent.item_count - 1, i == active)
 	menu.add_separator()
 	menu.add_item("新しいパレットを作成", CREATE)
 	menu.add_item("パレット名を変更", RENAME)
 
 
 func _select(id: int) -> void:
+	if id >= FOLDER_ID:
+		return
 	if id >= FIRST:
 		_save(books, id - FIRST)
 	elif id == CREATE:
@@ -206,12 +379,21 @@ func _confirm(slot: int, overwrite := false) -> void:
 	if label.is_empty():
 		warning.text = "プリセット名を入力してください。" if slot >= 0 else "パレット名を入力してください。"
 		return
+	# パレット名はそのままファイル名になるので、ファイル名に使えない文字は断る。
+	if slot < 0 and not label.is_valid_filename():
+		warning.text = "パレット名に \\ / : * ? \" < > | % は使えません。"
+		return
+	# マスは「色|プリセット名|ラベル」の1行で保存するので、「|」は使えない。
+	if slot >= 0 and (label.contains("|") or note.contains("|")):
+		warning.text = "プリセット名とラベルに | は使えません。"
+		return
 	var next := books.duplicate(true)
 	var selected := active
 	var taken := -1
 	if slot < 0:
 		for i in next.size():
-			if next[i].name == label and (slot == -1 or i != active):
+			# 同じ名前かどうかは大文字と小文字を区別しない（Windows ではファイル名が同じになるため）。
+			if next[i].name.nocasecmp_to(label) == 0 and (slot == -1 or i != active):
 				taken = i
 	else:
 		for i in 64:
@@ -272,19 +454,38 @@ func _back_to_form() -> void:
 		label_field.select_all()
 
 
+# パレットを保存する。変わったパレットのファイルだけを書き直し、無くなったパレットのファイルは消す。
+# 並びは名前順に直し、選んでいるパレットの名前も残す。
 func _save(next: Array, selected: int) -> bool:
-	var config := ConfigFile.new()
-	config.set_value("colors", "palettes", next)
-	config.set_value("colors", "selected", selected)
-	var temp := path + ".tmp"
-	if config.save(temp) != OK or DirAccess.rename_absolute(ProjectSettings.globalize_path(temp), ProjectSettings.globalize_path(path)) != OK:
-		push_warning("色設定のパレットを保存できませんでした。")
-		return false
+	var chosen: Dictionary = next[selected]
+	next.sort_custom(_by_name)
+	selected = next.find(chosen)
+	var kept := {}
+	for book: Dictionary in next:
+		kept[book.name] = book
+	var ok := true
+	# 先に消してから書く（名前の大文字と小文字だけを変えたとき、Windows でも新しい名前のファイルになる）。
+	for book: Dictionary in books:
+		if not kept.has(book.name):
+			var file := ProjectSettings.globalize_path(path.path_join(book.name + EXTENSION))
+			if FileAccess.file_exists(file) and DirAccess.remove_absolute(file) != OK:
+				ok = false
+	var before := {}
+	for book: Dictionary in books:
+		before[book.name] = book
+	for book: Dictionary in next:
+		if before.get(book.name) != book or not FileAccess.file_exists(path.path_join(book.name + EXTENSION)):
+			if _write_book(book) != OK:
+				ok = false
 	books = next
 	active = selected
+	if _write_selection() != OK:
+		ok = false
 	_update_title()
 	palette_changed.emit()
-	return true
+	if not ok:
+		push_warning("色設定のパレットを保存できませんでした。")
+	return ok
 
 
 # 台詞の <#名前> を遊ぶ画面でも読めるよう、付けた名前と色をゲームの色の名前の表へ書き写す。

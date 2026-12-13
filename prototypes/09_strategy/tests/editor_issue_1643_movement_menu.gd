@@ -58,7 +58,8 @@ func _run() -> void:
 		if id in [7, 9, 10]:
 			_check(board.Motion.valid_settings(key[2], key[3]).is_empty(), "移動設定")
 	menu = await _open(board)
-	_check(menu.is_item_checked(1) and menu.is_item_disabled(13), "再表示と未接続")
+	# 参照式は #1563 でつながった。
+	_check(menu.is_item_checked(1) and not menu.is_item_disabled(13), "再表示と参照式")
 	await _choose(menu, 0)
 	_check(not board._current().keys.has("x") and board._property_rows.x.input.strip.visible, "移動無しで1欄")
 	menu = await _open(board)

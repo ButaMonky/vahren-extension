@@ -4,6 +4,7 @@
 extends RefCounted
 
 # 1つの操作に2つまでキーを登録できる。2つ目は「予備のキー」。
+const MediaKeys := preload("cutscene_media_keys.gd")
 const SLOTS := 2
 # [操作名, 既定のキー1, 既定のキー2]。操作名はメニュー(cutscene_main_menu.json)にあるものはその名前を使う。
 const COMMANDS := [
@@ -16,7 +17,8 @@ const COMMANDS := [
 	["カスタムフレーム次移動A", "PageDown", ""],
 	["先頭のフレームに移動", "Home", ""],
 	["最後のフレームに移動", "End", ""],
-	["プレビュー再生・一時停止", "Ctrl+Space", "Space"],
+	["プレビュー再生・停止", "Space", ""],
+	["プレビュー再生・一時停止", "Ctrl+Space", ""],
 	["オブジェクトを上のレイヤーに移動", "Ctrl+Up", ""],
 	["オブジェクトを下のレイヤーに移動", "Ctrl+Down", ""],
 	["元に戻す", "Ctrl+Z", ""],
@@ -33,6 +35,8 @@ static func names() -> Array[String]:
 	var result: Array[String] = []
 	for row: Array in COMMANDS:
 		result.append(row[0])
+	for action: Array in MediaKeys.ACTIONS.values():
+		result.append(action[2])
 	return result
 
 
@@ -40,6 +44,8 @@ static func defaults() -> Dictionary:
 	var result := {}
 	for row: Array in COMMANDS:
 		result[row[0]] = [row[1], row[2]]
+	for code: int in MediaKeys.ACTIONS:
+		result[MediaKeys.ACTIONS[code][2]] = [OS.get_keycode_string(code), ""]
 	return result
 
 
@@ -76,11 +82,18 @@ static func load_settings() -> void:
 		var page: String = _bindings[jump][0]
 		if _bindings[single][1] == page:
 			_bindings[single][1] = ""
-		# ほかの操作に明示的に割り当てたキーは奪わない。
-		for command: String in _bindings:
-			if command != jump and _bindings[command].has(page):
-				_bindings[jump][0] = ""
-				break
+	# 追加した既定キーより、既に明示された割り当てを優先する。
+	var assigned := {}
+	for command: String in _bindings:
+		if config.has_section_key("keys", command):
+			for key: String in _bindings[command]:
+				if not key.is_empty():
+					assigned[key] = true
+	for command: String in _bindings:
+		if not config.has_section_key("keys", command):
+			for slot in SLOTS:
+				if assigned.has(_bindings[command][slot]):
+					_bindings[command][slot] = ""
 
 
 # 既定と違う操作だけを保存する。保存できたら true。

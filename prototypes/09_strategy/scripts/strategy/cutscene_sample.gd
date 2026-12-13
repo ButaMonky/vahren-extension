@@ -156,6 +156,7 @@ const FRAME_CLIP := "frame_clip"
 const Message := preload("cutscene_message.gd")
 const Layers := preload("cutscene_layers.gd")
 const Choice := preload("cutscene_choice.gd")
+const Refs := preload("cutscene_reference.gd")  # 参照式（#1563）
 const KINDS := {
 	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "text": "テキスト", "message_window": "窓", "choice": "選択画面",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
@@ -453,6 +454,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			return "トラック「%s」の音の区分を確認してください。" % track.id
 		if not track.get("source", "") is String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
+		if not Refs.problem(track).is_empty():
+			return Refs.problem(track)
 		if track.has("font"):
 			var font: Variant = track.font
 			if kind != "text" or not font is String or font.is_empty() or not Gpu.font_path_valid(font):
@@ -1085,6 +1088,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
 			continue
 		var pose := _track_pose(track, key_time)
+		Refs.apply(shot, track, pose, position, clock)
 		if kind == "portrait" and expressions.has(track.id):
 			pose.expression = expressions[track.id]
 		# 標準描画で足りない変形（中心・X/Y軸回転・縦横比・Z など）は、元の位置と変形を残したまま行列で重ねる。
