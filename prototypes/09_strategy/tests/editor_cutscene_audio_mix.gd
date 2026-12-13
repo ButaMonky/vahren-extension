@@ -103,6 +103,17 @@ func _author_mix(source: Dictionary, folder: String, assets: String) -> String:
 	events.select_node(0)
 	await process_frame
 	var mix := editor.find_child("StoryAudioMix", true, false) as Button
+	# 補助バーは初期状態で非表示。再配置を待ち、設定欄の末尾へスクロールする。
+	editor._show_aux_bars(true)
+	await process_frame
+	await process_frame
+	var scroll: ScrollContainer = editor._inspector.contents
+	scroll.ensure_control_visible(mix)
+	await process_frame
+	if not _check(scroll.get_global_rect().has_point(mix.get_global_rect().get_center()), "全体音量ボタンが設定欄内にある"):
+		map.queue_free()
+		await process_frame
+		return ""
 	_click(mix)
 	await process_frame
 	for pair: Array in [["voice", 80.0], ["music", 50.0], ["sfx", 40.0], ["duck_music", 25.0]]:
@@ -127,7 +138,7 @@ func _author_mix(source: Dictionary, folder: String, assets: String) -> String:
 	_check_frame(editor, 4.25, 0.4, 0.3, "帯が残っていても台詞の音声が尽きたら戻る")
 	_check_frame(editor, 0.4, 0.4, 0.3, "台詞の前に巻き戻すと元の音量に戻る")
 	_check(canvas._playing.get("music") == parent_music, "音量の往復で音楽の再生部品を作り直さない")
-	_check_audition(editor)
+	await _check_audition(editor)
 	var voice_gain := editor.find_child("StoryAudioMix_voice", true, false) as SpinBox
 	if _check(voice_gain != null, "台詞の音量欄を開いたまま調整できる"):
 		voice_gain.value = 0.0
@@ -191,6 +202,10 @@ func _check_audition(editor) -> void:
 	editor.seek(1.5)
 	editor.select_track(1)
 	var mute := editor.find_child("StoryPreviewMute", true, false) as Button
+	# 「隠す」から「消音」に切り替わった後の位置を使う。
+	await process_frame
+	await process_frame
+	_check(mute.is_visible_in_tree(), "試聴操作を表示")
 	_click(mute)
 	_check(_gain(editor._canvas, "music", 0.4) and not editor._canvas._playing.has("voice"),
 		"台詞を消音すると音楽を下げずに聞ける")

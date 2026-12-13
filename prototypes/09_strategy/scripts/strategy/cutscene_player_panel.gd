@@ -2,14 +2,22 @@
 # 音声は編集画面の再生だけに任せ、二重に鳴らさない。
 extends VBoxContainer
 
+const Transport := preload("cutscene_transport_style.gd")
+const SIZES := preload("cutscene_main_menu.gd").PREVIEW_SIZES
 const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 var board: Variant
+var header := preload("cutscene_player_header.gd").new()
+var meter := Control.new()
 var title := Label.new()
+var stage := preload("cutscene_preview_stage.gd").new()
 var surface := Canvas.new()
 var clock := Label.new()
 var scrub := HSlider.new()
 var controls := HBoxContainer.new()
 var play: Button
+var previous: Button
+var next: Button
+var volume := preload("cutscene_preview_volume.gd").new()
 var follow := true
 var _document := {}
 
@@ -18,52 +26,61 @@ var _document := {}
 func setup(editor: Control) -> void:
 	board = editor
 	add_theme_constant_override("separation", 0)
-	var header := HBoxContainer.new()
-	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	title.clip_text = true
-	title.add_theme_font_size_override("font_size", 12)
-	title.size_flags_horizontal = SIZE_EXPAND_FILL
-	header.add_child(title)
-	_button(header, "×", _close)
+	header.setup(title, _close)
 	add_child(header)
-	surface.custom_minimum_size = Vector2(138, 54)
-	surface.size_flags_vertical = SIZE_EXPAND_FILL
-	add_child(surface)
+	var picture := HBoxContainer.new()
+	picture.add_theme_constant_override("separation", 0)
+	picture.size_flags_vertical = SIZE_EXPAND_FILL
+	add_child(picture)
+	surface.editor_backdrop = true
+	stage.custom_minimum_size = Vector2(138, 54)
+	stage.size_flags_horizontal = SIZE_EXPAND_FILL
+	stage.mount(surface)
+	stage.grid.hide()
+	picture.add_child(stage)
+	picture.add_child(meter)
+	board._status.attach_player_meter(meter)
 	add_child(controls)
-	controls.add_theme_constant_override("separation", 2)
-	clock.add_theme_font_size_override("font_size", 12)
-	controls.add_child(clock)
-	scrub.size_flags_horizontal = SIZE_EXPAND_FILL
+	controls.draw.connect(_draw_controls)
+	controls.add_theme_constant_override("separation", 6)
+	clock.add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
+	clock.add_theme_font_size_override("font_size", 16)
+	var clock_slot := MarginContainer.new()
+	clock_slot.custom_minimum_size = Vector2(90, 40)
+	clock_slot.add_theme_constant_override("margin_left", 4)
+	controls.add_child(clock_slot)
+	clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	clock.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	clock.clip_text = true
+	clock_slot.add_child(clock)
+	var slot := MarginContainer.new()
+	slot.add_theme_constant_override("margin_right", 6)
+	slot.size_flags_horizontal = SIZE_EXPAND_FILL
+	controls.add_child(slot)
+	scrub.size_flags_vertical = SIZE_SHRINK_CENTER
+	scrub.custom_minimum_size = Vector2(36, 38)
 	scrub.step = 0.0
+	Transport.setup_scrub(scrub)
 	scrub.value_changed.connect(_seek)
-	controls.add_child(scrub)
-	play = _button(controls, "▶", _play)
-	_button(controls, "■", _stop)
-	_button(controls, "◀Ⅰ", _step.bind(-1))
-	_button(controls, "Ⅰ▶", _step.bind(1))
-	_button(controls, "♪", Callable())
-	_button(controls, "⊕", Callable())
-	_button(controls, "☷", _scene_list)
+	slot.add_child(scrub)
+	play = Transport.key_for(controls, "▶", "再生", _play)
+	Transport.key_for(controls, "■", "停止", _stop)
+	previous = Transport.key_for(controls, "◀Ⅰ", "前のコマ", _step.bind(-1))
+	next = Transport.key_for(controls, "Ⅰ▶", "次のコマ", _step.bind(1))
+	volume.setup(board, Transport.key_for(controls, "♪", "音量", Callable()), "player")
+	Transport.key_for(controls, "⊕", "拡大表示", _open_zoom)
+	Transport.key_for(controls, "☷", "シーンリスト", _scene_list)
 	visibility_changed.connect(sync_frame)
 
 
 # 背景と再生バーを描く。
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("404040"))
-	draw_rect(controls.get_rect(), Color("202020"))
 
 
-# 未接続のボタンは無効にして区別する。
-func _button(row: Control, label: String, action: Callable) -> Button:
-	var button := Button.new()
-	button.text = label
-	button.add_theme_font_size_override("font_size", 12)
-	button.custom_minimum_size.x = 25
-	button.disabled = not action.is_valid()
-	if not button.disabled:
-		button.pressed.connect(action)
-	row.add_child(button)
-	return button
+# 親の描画後に配置が変わっても、操作列の現在の大きさを使う。
+func _draw_controls() -> void:
+	controls.draw_rect(Rect2(Vector2.ZERO, controls.size), Color("202020"))
 
 
 # 同じシーンの再生位置に連動する。閉じている間は描画しない。
@@ -75,7 +92,7 @@ func sync_frame(timing := {}) -> void:
 			_document = {}
 		return
 	var caption: String = board._scene_title()
-	title.text = " ▣  " + caption
+	title.text = caption
 	board._panel_layout.set_window_title("player", caption)
 	var changed := not is_same(_document, board.shot)
 	if changed:
@@ -96,6 +113,9 @@ func sync_frame(timing := {}) -> void:
 func _update_frame(at: float, timing := {}) -> void:
 	var ticks := roundi(at * 100)
 	clock.text = "%02d:%02d:%02d.%02d" % [floori(ticks / 360000.0), floori(ticks / 6000.0) % 60, floori(ticks / 100.0) % 60, ticks % 100]
+	previous.disabled = at <= 0.0
+	next.disabled = at >= scrub.max_value
+	play.tooltip_text = "一時停止" if board._playing else "再生"
 	play.text = "Ⅱ" if board._playing else "▶"
 	surface.seek(at, false, timing)
 
@@ -151,8 +171,14 @@ func _scene_list() -> void:
 
 # 操作列と映像面で異なる右クリックメニューを表示する。
 func open_context() -> void:
+	var hovered := get_window().gui_get_hovered_control()
+	if hovered == volume.key:
+		volume.open_menu()
+		return
 	var menu := PopupMenu.new()
-	if controls.get_rect().has_point(get_local_mouse_position()):
+	menu.name = &"StoryPanelMenu"
+	var transport := hovered == controls or (hovered != null and controls.is_ancestor_of(hovered))
+	if transport:
 		menu.add_item("再生", 0)
 		menu.add_item("一時停止", 1)
 		menu.add_item("停止", 2)
@@ -161,18 +187,55 @@ func open_context() -> void:
 		menu.set_item_disabled(2, not board._playing and scrub.value == 0)
 		_disabled(menu, ["繰り返し", "再生バッファの最大まで取得して再生"])
 		_speeds(menu)
-		_disabled(menu, ["指定時間に移動"])
+		menu.add_item("指定時間に移動", 6)
+		menu.set_item_disabled(6, board.shot.is_empty())
+		preload("cutscene_popup_style.gd").apply(menu)
 	else:
 		menu.add_check_item("同じシーンのフレーム移動に連動", 10)
 		menu.set_item_checked(0, follow)
-		_disabled(menu, ["参照シーンのフレーム移動に連動", "音量レベルメーターの表示(シーン再生)", "フレーム移動時に音声を再生(シーン再生)"])
+		_disabled(menu, ["参照シーンのフレーム移動に連動"])
+		menu.add_check_item("音量レベルメーターの表示(シーン再生)", 11)
+		menu.set_item_checked(2, meter.visible)
+		_disabled(menu, ["フレーム移動時に音声を再生(シーン再生)"])
 		_speeds(menu)
-		var zoom := PopupMenu.new()
-		_disabled(zoom, ["WindowSize", "25%", "50%", "100%", "200%", "300%", "400%", "800%"])
-		menu.add_submenu_node_item("拡大表示", zoom)
+		menu.add_submenu_node_item("拡大表示", _zoom_menu())
+		board._panel_layout.append_menu(menu, "player")
 	menu.id_pressed.connect(_action)
-	board._panel_layout.append_menu(menu, "player")
 	board._panel_layout._show_popup(menu, "player")
+
+
+# 編集プレビューとは独立した表示倍率を選ぶ。
+func _zoom_menu() -> PopupMenu:
+	var menu := PopupMenu.new()
+	menu.name = &"StoryPlayerZoom"
+	for label: String in SIZES:
+		menu.add_radio_check_item(label, SIZES[label])
+		menu.set_item_checked(menu.item_count - 1, surface.editor_percent == SIZES[label])
+	menu.id_pressed.connect(_set_zoom)
+	return menu
+
+
+func _open_zoom() -> void:
+	var menu := _zoom_menu()
+	preload("cutscene_popup_style.gd").apply(menu)
+	board._panel_layout._show_popup(menu, "player")
+
+
+func _set_zoom(percent: int) -> void:
+	surface.editor_percent = percent
+	stage.sync_clip()
+	surface._on_resize()
+
+
+# 再生位置の連動を切っているときは下見だけを移動する。
+func seek_frame(at: float) -> void:
+	if follow:
+		board.seek_display(at, true)
+		board._timeline.reveal_time(board.time)
+		board._timeline.queue_redraw()
+	else:
+		scrub.set_value_no_signal(at)
+		_update_frame(scrub.value)
 
 
 # 倍速の候補を実機の順番にする。
@@ -195,5 +258,7 @@ func _action(id: int) -> void:
 		0: _play()
 		1: board.pause()
 		2: _stop()
+		6: preload("cutscene_seek_dialog.gd").open(board, self)
 		10: follow = not follow
+		11: meter.visible = not meter.visible
 	sync_frame()

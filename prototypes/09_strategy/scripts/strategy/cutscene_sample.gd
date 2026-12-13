@@ -83,12 +83,15 @@ const GROUP_DEPTH_FOCUS := 1024.0
 const GROUP_MATRIX_KINDS := ["text", "message_window", PARTICLE]
 # グループ制御が効く種類。選択画面・音・範囲の効果は対象にしない。
 const GROUP_TARGET_KINDS := ["background", "portrait", FRAME_CLIP, "text", "message_window", PARTICLE, GPU_PARTICLE,
-	COMPOSITION, "effect"]
+	COMPOSITION, "effect", IMAGE_COMPOSITE]
 # 物の見出しの切り替え。camera＝カメラ制御の対象、link＝グループ制御の対象、
 # light＝クリッピングオブジェクト、upper＝上のオブジェクトでクリッピング。
 # 既定と違うときだけ、帯の "heading" に4つとも保存する。
 const HEADING_DEFAULTS := {"camera": true, "link": true, "light": false, "upper": false}
 const HEADING_CLIPPED_DEFAULTS := {"camera": false, "link": true, "light": false, "upper": true}
+# カメラ制御（AviUtl2 のオブジェクト制御）：下の段の「カメラ制御の対象」の物を、カメラの座標と目標点で描く（#1563 O2）。
+const CameraControl := preload("cutscene_camera_control.gd")
+const CAMERA_CONTROL := "camera_control"
 const COMPOSITION_MAX_DEPTH := 4
 const COMPOSITION_MAX_TRACKS := 512
 const COMPOSITION_FIELDS := {
@@ -119,7 +122,8 @@ const LAYER_BLENDS := {"normal": "通常", "add": "加算", "subtract": "減算"
 #  - rotation は Z軸回転、scale は拡大率（1＝等倍）、opacity は 1＝不透明。
 #  - 項目の欄では AviUtl2 に合わせ、拡大率を %、透明度を 0〜100（100＝見えない）で見せる。
 #  - 合成モードは項目ではなく帯の "blend"（キーを打てない）。
-const STANDARD_DRAW_KINDS := ["background", "portrait", FRAME_CLIP, "text", "message_window", COMPOSITION, PARTICLE]
+const STANDARD_DRAW_KINDS := ["background", "portrait", FRAME_CLIP, "text", "message_window", COMPOSITION, PARTICLE,
+	IMAGE_COMPOSITE]
 # AviUtl2 の標準描画の並び（縦横比の次が透明度、最後に合成モード）。
 const STANDARD_DRAW_ORDER := ["x", "y", "z", "center_x", "center_y", "center_z",
 	"rotation_x", "rotation_y", "rotation", "scale", "aspect", "opacity"]
@@ -162,6 +166,8 @@ const KINDS := {
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", GPU_PARTICLE: "GPU粒子", COMPOSITION: "演出の参照",
 	GROUP_CONTROL: "グループ制御",
+	TIME_CONTROL_OBJECT: "時間制御(オブジェクト)", IMAGE_COMPOSITE: "画像合成(オブジェクト)",
+	CAMERA_CONTROL: "カメラ制御",
 }
 const AUDIO_GROUPS := {"voice": "台詞", "music": "音楽", "sfx": "効果音"}
 const AUDIO_MIX_FIELDS := ["voice", "music", "sfx", "duck_music"]
@@ -198,6 +204,9 @@ const CHANNELS := {
 	GPU_PARTICLE: {"x": 960.0, "y": 540.0, "scale": 1.0, "opacity": 1.0},
 	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
 	GROUP_CONTROL: {"x": 0.0, "y": 0.0, "z": 0.0, "scale": 1.0, "opacity": 1.0, "rotation": 0.0, "layers": 0.0},
+	TIME_CONTROL_OBJECT: ObjectControl.TIME_DEFAULTS,
+	IMAGE_COMPOSITE: ObjectControl.COMPOSITE_DEFAULTS,
+	CAMERA_CONTROL: CameraControl.DEFAULTS,
 }
 const TEXT_FIELDS := {
 	"line_width": ["行幅", 0.0, 1920.0, 1.0, "px"],
@@ -236,6 +245,10 @@ const DISTORTION_DEFAULT_RECT := GRAYSCALE_DEFAULT_RECT
 const GLOW_DEFAULT_RECT := DISTORTION_DEFAULT_RECT
 const PORTRAIT_FRAME_MODES := {"none": "なし", "inside": "枠内", "open_top": "上にはみ出す"}
 const PORTRAIT_FRAME_DEFAULT := {"mode": "none", "x": 470.0, "y": 210.0, "width": 980.0, "height": 650.0}
+# 時間制御(オブジェクト)・画像合成(オブジェクト)（#1563 O2）。決まりは cutscene_object_control.gd。
+const ObjectControl := preload("cutscene_object_control.gd")
+const TIME_CONTROL_OBJECT := ObjectControl.TIME_CONTROL
+const IMAGE_COMPOSITE := ObjectControl.IMAGE_COMPOSITE
 
 
 # 曲線の0秒が演出全体のどこにあるか。帯からはみ出したキーもこの基準を保つ。
@@ -655,6 +668,12 @@ static func no_key_channels(kind: Variant) -> Array:
 		return WINDOW_NO_KEY
 	if kind == GROUP_CONTROL:
 		return GROUP_NO_KEY
+	if kind == TIME_CONTROL_OBJECT:
+		return ObjectControl.TIME_NO_KEY
+	if kind == IMAGE_COMPOSITE:
+		return ObjectControl.COMPOSITE_NO_KEY
+	if kind == CAMERA_CONTROL:
+		return CameraControl.NO_KEY
 	return []
 
 
@@ -664,6 +683,13 @@ static func settings_for(track: Dictionary) -> Dictionary:
 	var all := _track_channels(track)
 	for fixed: String in no_key_channels(track.get("kind")):
 		channels[fixed] = all[fixed]
+	if track.get("kind") == CAMERA_CONTROL:
+		# カメラ制御は AviUtl2 の並び（目標レイヤーが目標Zの次）のまま見せる。
+		var ordered := {}
+		for prop: String in all:
+			if channels.has(prop):
+				ordered[prop] = channels[prop]
+		return ordered
 	return channels
 
 
@@ -680,6 +706,9 @@ static func heading_flags(track: Dictionary) -> Dictionary:
 		for key: String in flags:
 			if saved.get(key) is bool:
 				flags[key] = saved[key]
+		# 画像合成の対象は、既定（対象にする）から変えたときだけ持つ。
+		if saved.get(ObjectControl.COMPOSITE_TARGET_FLAG) is bool:
+			flags[ObjectControl.COMPOSITE_TARGET_FLAG] = saved[ObjectControl.COMPOSITE_TARGET_FLAG]
 	return flags
 
 
@@ -687,7 +716,7 @@ static func _valid_heading(value: Variant) -> bool:
 	if not value is Dictionary:
 		return false
 	for key: Variant in value:
-		if not HEADING_DEFAULTS.has(key) or not value[key] is bool:
+		if (not HEADING_DEFAULTS.has(key) and key != ObjectControl.COMPOSITE_TARGET_FLAG) or not value[key] is bool:
 			return false
 	return true
 
@@ -971,6 +1000,13 @@ static func _value_matches(prop: String, value: Variant, example: Variant, kind:
 		var spec: Array = GROUP_FIELDS[prop]
 		var whole: bool = prop != "layers" or float(value) == roundf(float(value))
 		return _num(value) and whole and float(value) >= spec[1] and float(value) <= spec[2]
+	var control: Variant = ObjectControl.value_ok(kind, prop, value)
+	if control != null:
+		return control
+	if kind == CAMERA_CONTROL and CameraControl.FIELDS.has(prop):
+		var spec: Array = CameraControl.FIELDS[prop]
+		var whole: bool = prop not in CameraControl.WHOLE or float(value) == roundf(float(value))
+		return _num(value) and whole and float(value) >= spec[1] and float(value) <= spec[2]
 	if kind in [REGION_DISTORTION, REGION_GLOW]:
 		var fields: Dictionary = DISTORTION_FIELDS if kind == REGION_DISTORTION else GLOW_FIELDS
 		var limits: Array = fields[prop]
@@ -1054,8 +1090,19 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	var timeline := Clock.BirthTimeline.new(clock) if not clock.is_empty() else null
 	var expressions := {}
 	var wait_onsets := _message_onsets(clock, at)
+	# 時間制御(オブジェクト)は下の段の物の時刻を変える。段の番号順に集めておく。
+	var timing := ObjectControl.time_controls(shot)
 	# グループ制御は下の段にだけ効く。先に今の時刻で効いているものを集める。
-	var groups := _active_groups(shot, at, duration, clock)
+	var groups := _active_groups(shot, at, duration, clock, timing)
+	# 画像合成(オブジェクト)：範囲の対象の物は、まとめた絵の中で描く（ここでは描かない）。
+	var composites := _active_composites(shot, at, duration, timing)
+	var composited := {}
+	for entry: Dictionary in composites:
+		composited.merge(entry.members)
+	# カメラ制御も同じく、今の時刻で効いているものを先に集める。対象の奥行きは描く順の並べ替えに使う。
+	# 時間制御の範囲にあるカメラ制御は変えた時刻で読む。画像合成の範囲の中のカメラ制御は、まとめた絵の中だけで効く。
+	var cameras := _active_cameras(shot, at, duration, clock, timing, _composite_spans(composites))
+	var camera_depths := {}
 	# テキストの物は、出ている間だけ立ち絵の表情を替える（後の物が勝つ）。
 	for track: Dictionary in shot.get("tracks", []):
 		if track.kind == "text":
@@ -1068,7 +1115,12 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		var start := float(track.start)
 		var end := float(track.end)
 		var kind: String = track.kind
+		if kind in [GROUP_CONTROL, CAMERA_CONTROL, TIME_CONTROL_OBJECT, IMAGE_COMPOSITE] or composited.has(track.id):
+			continue
 		var position := at if at >= start else float(wait_onsets.get(track.id, at))
+		var timed := not timing.is_empty() and _time_controlled(track)
+		if timed:
+			position = ObjectControl.map_time(timing, Layers.of(shot, track), at, duration)
 		if position < start or position > end or (position == end and (end < duration or kind == COMPOSITION)):
 			continue
 		# 台詞は親の進行時計に合わせ、停止中に先の文字へ進まないようにする。
@@ -1077,8 +1129,6 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			travel = Motion.key_time(track, position, clock)
 		if kind == "camera":
 			result.camera = camera_at(track, travel)
-			continue
-		if kind == GROUP_CONTROL:
 			continue
 		var key_time := travel - key_origin(track)
 		if kind == CAMERA_SHAKE:
@@ -1092,7 +1142,10 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind == "portrait" and expressions.has(track.id):
 			pose.expression = expressions[track.id]
 		# 標準描画で足りない変形（中心・X/Y軸回転・縦横比・Z など）は、元の位置と変形を残したまま行列で重ねる。
-		var extra := standard_extra(kind, pose)
+		# カメラ制御の対象では、Z は 2D の拡大ではなくカメラから見た奥行きに使う。
+		var lens := {} if cameras.is_empty() else camera_effect(shot, track, cameras)
+		var depth_z := float(pose.get("z", 0.0))
+		var extra := standard_extra(kind, pose if lens.is_empty() else CameraControl.flat(pose))
 		var group := {} if groups.is_empty() else group_effect(shot, track, groups)
 		if not group.is_empty():
 			_apply_group(kind, pose, group)
@@ -1101,6 +1154,12 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			# 値で重ねたグループ制御の内側で効くよう、グループの行列で挟む。
 			pose.draw_transform = outer * extra * outer.affine_inverse() \
 				if outer != Transform2D.IDENTITY and absf(outer.determinant()) > 0.0 else extra
+		var matrix := outer * extra
+		if not lens.is_empty():
+			# カメラはグループ制御と標準描画の外側（最後）に掛ける。
+			var seen := CameraControl.apply(kind, pose, lens.state, matrix, depth_z)
+			matrix = seen.matrix
+			camera_depths[track.id] = [lens.id, float(seen.depth)]
 		if kind == COMPOSITION:
 			var previous_frames: int = result.compositions.size()
 			var branch: Dictionary = clock.get("scene", {}).get("branches", {}).get(track.id, {})
@@ -1108,12 +1167,12 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			if result.compositions.size() > previous_frames:
 				result.order.append({"kind": kind, "slot": previous_frames, "id": track.id})
 			if include_trails and result.compositions.size() > previous_frames and track.has("trail"):
-				_attach_trails(shot, track, at, result.compositions.back())
+				_attach_trails(shot, track, position if timed else at, result.compositions.back())
 		else:
 			var frame := {"id": track.id, "source": track.get("source", ""),
 				"offset": key_time, "pose": pose, "track": track}
-			if kind in GROUP_MATRIX_KINDS and (not group.is_empty() or extra != Transform2D.IDENTITY):
-				frame.group_transform = outer * extra
+			if kind in GROUP_MATRIX_KINDS and (not group.is_empty() or extra != Transform2D.IDENTITY or not lens.is_empty()):
+				frame.group_transform = matrix
 			if kind == FRAME_CLIP:
 				if not track.has("frame_clip"):
 					continue
@@ -1127,7 +1186,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				if track.has("frame"):
 					frame["portrait_frame"] = track.frame.duplicate()
 				if include_trails and track.has("trail"):
-					_attach_trails(shot, track, at, frame)
+					_attach_trails(shot, track, position if timed else at, frame)
 					if frame.has("trails"):
 						result["has_portrait_trails"] = true
 			elif kind == "text":
@@ -1158,24 +1217,32 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			if LEGACY_KIND_RANK.has(kind):
 				result.order.append({"kind": kind, "slot": items.size(), "id": track.id})
 			items.append(frame)
+	for entry: Dictionary in composites:
+		_add_composite(shot, entry, groups, clock, result, cameras, camera_depths)
 	if has_followup:
 		_sample_followups(shot, at, result, origins, clock, timeline)
 	if camera_shake != Vector2.ZERO:
 		result[CAMERA_SHAKE] = camera_shake
+	if not camera_depths.is_empty():
+		_sort_camera_targets(result, camera_depths, shot)
+	_find_clip_masks(shot, result, groups, cameras, camera_depths)
 	return result
 
 
 # グループ制御の帯を今の時刻で読む。段の番号と、重ねる変形をまとめて返す。
-static func _active_groups(shot: Dictionary, at: float, duration: float, clock: Dictionary) -> Array[Dictionary]:
+static func _active_groups(shot: Dictionary, at: float, duration: float, clock: Dictionary,
+		timing: Array[Dictionary] = []) -> Array[Dictionary]:
 	var groups: Array[Dictionary] = []
 	for track: Dictionary in shot.get("tracks", []):
 		if track.kind != GROUP_CONTROL:
 			continue
 		var start := float(track.start)
 		var end := float(track.end)
-		if at < start or at > end or (at == end and end < duration):
+		# 時間制御の範囲にあるグループ制御は、変えた時刻で読む。
+		var local := at if timing.is_empty() else ObjectControl.map_time(timing, Layers.of(shot, track), at, duration)
+		if local < start or local > end or (local == end and end < duration):
 			continue
-		var pose := _track_pose(track, Motion.key_time(track, at, clock) - key_origin(track))
+		var pose := _track_pose(track, Motion.key_time(track, local, clock) - key_origin(track))
 		var depth := GROUP_DEPTH_FOCUS / maxf(1.0, GROUP_DEPTH_FOCUS + float(pose.z))
 		var scale := float(pose.scale) * depth
 		var rotation := float(pose.rotation)
@@ -1187,6 +1254,95 @@ static func _active_groups(shot: Dictionary, at: float, duration: float, clock: 
 			"transform": transform, "scale": scale, "rotation": rotation,
 			"opacity": clampf(float(pose.opacity), 0.0, 1.0)})
 	return groups
+
+
+# 時間制御(オブジェクト)を掛ける物か。音・選択画面・台詞は親の時刻のまま（時刻が戻ると鳴り直すため）。
+static func _time_controlled(track: Dictionary) -> bool:
+	var kind: Variant = track.get("kind")
+	if kind in ObjectControl.TIME_EXEMPT_KINDS:
+		return false
+	return not (kind == "text" and Message.is_dialogue(track))
+
+
+# 今の時刻で効いている画像合成(オブジェクト)と、その範囲・対象の物・まとめた絵の中の演出。
+static func _active_composites(shot: Dictionary, at: float, duration: float, timing: Array[Dictionary]) -> Array[Dictionary]:
+	var found: Array[Dictionary] = []
+	for track: Dictionary in shot.get("tracks", []):
+		if track.get("kind") != IMAGE_COMPOSITE:
+			continue
+		var layer := Layers.of(shot, track)
+		var local := at if timing.is_empty() else ObjectControl.map_time(timing, layer, at, duration)
+		var start := float(track.start)
+		var end := float(track.end)
+		if local < start or local > end or (local == end and end < duration):
+			continue
+		found.append({"track": track, "layer": layer, "time": local})
+	var layers: Array[int] = []
+	for entry: Dictionary in found:
+		layers.append(int(entry.layer))
+	var result: Array[Dictionary] = []
+	for entry: Dictionary in found:
+		var span := ObjectControl.composite_span(shot, entry.layer, entry.track, layers)
+		var inner := ObjectControl.composite_shot(shot, span, GROUP_TARGET_KINDS)
+		entry.span = span
+		entry.shot = inner.shot
+		entry.members = inner.members
+		result.append(entry)
+	return result
+
+
+# 画像合成の範囲（段の始めと終わり）の一覧。
+static func _composite_spans(composites: Array[Dictionary]) -> Array[Vector2i]:
+	var spans: Array[Vector2i] = []
+	for entry: Dictionary in composites:
+		spans.append(entry.span)
+	return spans
+
+
+# まとめた絵を「演出の参照」と同じ形の子画面として足し、範囲の最下位の段の位置で描く。
+# まとめた絵には標準描画（位置・拡大率・回転・透明度・合成モード）と、上のグループ制御が掛かる。
+# 対象の物は子画面の中で描くので、上のグループ制御は掛からない。
+static func _add_composite(shot: Dictionary, entry: Dictionary, groups: Array[Dictionary], clock: Dictionary,
+		result: Dictionary, cameras: Array[Dictionary] = [], camera_depths := {}) -> void:
+	var track: Dictionary = entry.track
+	if entry.members.is_empty():
+		return
+	var time := float(entry.time)
+	var key_time := Motion.key_time(track, time, clock) - key_origin(track)
+	var pose := _track_pose(track, key_time)
+	Refs.apply(shot, track, pose, time, clock)
+	# 画像合成の X・Y は画面の中央が 0。子画面の中心の位置に直して、演出の参照と同じ計算に乗せる。
+	pose.x = STAGE_SIZE.x * 0.5 + float(pose.x)
+	pose.y = STAGE_SIZE.y * 0.5 + float(pose.y)
+	# 上のカメラ制御は、中の物ではなく、まとめた絵（画像合成の物）に掛ける（説明書どおり）。
+	# 中の物は子画面の中で描くので、ここで掛けるカメラは中の物には届かない。
+	var lens := {} if cameras.is_empty() else camera_effect(shot, track, cameras)
+	var depth_z := float(pose.get("z", 0.0))
+	var extra := standard_extra(COMPOSITION, pose if lens.is_empty() else CameraControl.flat(pose))
+	var group := {} if groups.is_empty() else group_effect(shot, track, groups)
+	if not group.is_empty():
+		_apply_group(COMPOSITION, pose, group)
+	var outer: Transform2D = group.get("transform", Transform2D.IDENTITY)
+	if extra != Transform2D.IDENTITY:
+		pose.draw_transform = outer * extra * outer.affine_inverse() \
+			if outer != Transform2D.IDENTITY and absf(outer.determinant()) > 0.0 else extra
+	if not lens.is_empty():
+		# カメラはグループ制御と標準描画の外側（最後）に掛ける。ほかの物と同じ順番。
+		var seen := CameraControl.apply(COMPOSITION, pose, lens.state, outer * extra, depth_z)
+		camera_depths[track.id] = [lens.id, float(seen.depth)]
+	var slot: int = result.compositions.size()
+	result.compositions.append({"id": track.id, "shot": entry.shot, "time": time,
+		"opacity": clampf(float(pose.opacity), 0.0, 1.0), "mask": {}, "blend": track.get("blend", "normal"),
+		"placement": composition_placement(pose), "outline": {}, "image_composite": true})
+	# 範囲の最下位の段の物の後ろ（＝その段の位置）に並べる。
+	var deepest: int = entry.span.y
+	var layer_of := {}
+	for member: Dictionary in shot.get("tracks", []):
+		layer_of[member.id] = Layers.of(shot, member)
+	var insert: int = result.order.size()
+	while insert > 0 and int(layer_of.get(result.order[insert - 1].id, 0)) > deepest:
+		insert -= 1
+	result.order.insert(insert, {"kind": COMPOSITION, "slot": slot, "id": track.id})
 
 
 # 物の段より上にあり、対象レイヤー数の範囲に入るグループ制御を、近い順に重ねる。
@@ -1235,6 +1391,198 @@ static func _apply_group(kind: String, pose: Dictionary, group: Dictionary) -> v
 		pose.x = corner.x
 		pose.y = corner.y
 		pose.rotation = float(pose.get("rotation", 0.0)) + rotation
+
+
+# カメラ制御の帯を今の時刻で読み、段の順に並べる。対象の範囲は、下にある次のカメラ制御の直前まで。
+# timing は時間制御(オブジェクト)の一覧。範囲にあるカメラ制御は、変えた時刻で値を読む（グループ制御と同じ）。
+# inside は画像合成の範囲（段の始めと終わり）。その中のカメラ制御は、まとめた絵の中だけで効くので外す。
+static func _active_cameras(shot: Dictionary, at: float, duration: float, clock: Dictionary,
+		timing: Array[Dictionary] = [], inside: Array[Vector2i] = []) -> Array[Dictionary]:
+	var cameras: Array[Dictionary] = []
+	for track: Dictionary in shot.get("tracks", []):
+		if track.kind != CAMERA_CONTROL:
+			continue
+		var layer := Layers.of(shot, track)
+		if inside.any(func(span: Vector2i) -> bool: return layer >= span.x and layer <= span.y):
+			continue
+		var local := at if timing.is_empty() else ObjectControl.map_time(timing, layer, at, duration)
+		if not _shown_at(track, local, duration):
+			continue
+		var pose := _track_pose(track, Motion.key_time(track, local, clock) - key_origin(track))
+		cameras.append({"id": track.id, "layer": layer, "count": maxi(0, int(pose.layers)), "pose": pose})
+	cameras.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.layer < b.layer)
+	for index in cameras.size():
+		var camera: Dictionary = cameras[index]
+		var next_layer: int = cameras[index + 1].layer if index + 1 < cameras.size() else -1
+		camera.last = CameraControl.range_end(camera.layer, camera.count, next_layer)
+		var pose: Dictionary = camera.pose
+		var target := Vector3(float(pose.target_x), float(pose.target_y), float(pose.target_z))
+		# 目標レイヤー：その段で今出ている物の基準点を目標にし、目標X/Y/Z はそこからのずれとして足す（推定）。
+		var aim: Variant = _layer_anchor(shot, int(pose.target_layer), at, duration, clock, timing)
+		if aim is Vector3:
+			target += aim
+		camera.state = CameraControl.state(pose, target)
+	return cameras
+
+
+static func _shown_at(track: Dictionary, at: float, duration: float) -> bool:
+	var start := float(track.start)
+	var end := float(track.end)
+	return not (at < start or at > end or (at == end and end < duration))
+
+
+# 段 layer で今出ている物の基準点（3D）。グループ制御などは重ねない元の値で読む。無ければ null。
+# 目標の段が時間制御の範囲にあれば、その物が描かれる時刻（変えた時刻）で読む。
+static func _layer_anchor(shot: Dictionary, layer: int, at: float, duration: float, clock: Dictionary,
+		timing: Array[Dictionary] = []) -> Variant:
+	if layer <= 0:
+		return null
+	var local := at if timing.is_empty() else ObjectControl.map_time(timing, layer, at, duration)
+	for track: Dictionary in shot.get("tracks", []):
+		if Layers.of(shot, track) != layer or track.kind not in CameraControl.TARGET_KINDS or not _shown_at(track, local, duration):
+			continue
+		var pose := _track_pose(track, Motion.key_time(track, local, clock) - key_origin(track))
+		return CameraControl.world_of(CameraControl.anchor_of(track.kind, pose), float(pose.get("z", 0.0)))
+	return null
+
+
+# 物の段が、カメラ制御の対象レイヤーの範囲に入っていれば、そのカメラを返す。範囲は重ならない。
+# 画像合成(オブジェクト)のまとめた絵も対象になる（中の物の代わりに）。
+static func camera_effect(shot: Dictionary, track: Dictionary, cameras: Array[Dictionary]) -> Dictionary:
+	if (track.kind not in CameraControl.TARGET_KINDS and track.kind != IMAGE_COMPOSITE) or not heading_flags(track).camera:
+		return {}
+	if track.kind == PARTICLE and track.get("space", "camera") != "camera":
+		return {}
+	var layer := Layers.of(shot, track)
+	for camera: Dictionary in cameras:
+		if camera.layer < layer and layer <= int(camera.last):
+			return camera
+	return {}
+
+
+# カメラ制御の対象は「対象レイヤーの最下位でまとめて描く」。遠い物から順に、範囲の一番下の物の位置へ並べ直す。
+# 奥行きが同じ物は段の順のまま。並びを変えたら camera_sorted を立て、描画は帯ごとの重なり順を使う。
+# 上のオブジェクトでクリッピングする物は、土台と同じ奥行きとして並べ、土台のすぐ後ろに残す
+# （並べ替えで土台と離れると、切り抜きの組が作れなくなるため）。
+static func _sort_camera_targets(result: Dictionary, depths: Dictionary, shot := {}) -> void:
+	var order: Array = result.order
+	var tracks := _tracks_by_id(shot)
+	var by_camera := {}
+	var depth_of := {}
+	for index in order.size():
+		var id: String = order[index].id
+		var entry: Variant = depths.get(id)
+		if entry == null:
+			continue
+		by_camera.get_or_add(entry[0], []).append(index)
+		depth_of[id] = float(entry[1])
+		if index == 0 or not tracks.has(id) or not heading_flags(tracks[id]).upper:
+			continue
+		var above: String = order[index - 1].id
+		var previous: Variant = depths.get(above)
+		if previous != null and previous[0] == entry[0] and tracks.has(above) \
+				and Layers.of(shot, tracks[above]) == Layers.of(shot, tracks[id]) - 1:
+			depth_of[id] = depth_of[above]
+	var changed := false
+	for camera: String in by_camera:
+		var positions: Array = by_camera[camera]
+		var members: Array = positions.map(func(i: int) -> Dictionary: return order[i])
+		var sorted := members.duplicate()
+		var rank := {}
+		for i in sorted.size():
+			rank[sorted[i].id] = i
+		sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var da: float = depth_of[a.id]
+			var db: float = depth_of[b.id]
+			return da > db if da != db else rank[a.id] < rank[b.id])
+		var last: int = positions.back()
+		for i in range(positions.size() - 1, -1, -1):
+			order.remove_at(positions[i])
+		var at := last - (positions.size() - 1)
+		for i in sorted.size():
+			order.insert(at + i, sorted[i])
+		changed = changed or sorted != members or positions.back() - positions.front() != positions.size() - 1
+	if changed:
+		result.camera_sorted = true
+
+
+static func _tracks_by_id(shot: Dictionary) -> Dictionary:
+	var tracks := {}
+	for track: Dictionary in shot.get("tracks", []):
+		tracks[track.id] = track
+	return tracks
+
+
+# クリッピングオブジェクト（見出しの切り替え light）：その物の形で、すぐ下の段の物を切り抜く（その物自身は見えない）。
+# - 続けた段に置いたクリッピングオブジェクトは、合わせて1つの形にする。
+# - すぐ下の段がグループ制御・カメラ制御なら、その対象の全てを切り抜く（説明書どおり）。
+# - すぐ下の段が画像合成なら、まとめた絵を切り抜く（中の物は子画面の中で描くので届かない）。
+# 結果は clip_masks に {"masks": [形の物の id…], "targets": [切り抜く物の id…]} で入れる。描くのは cutscene_canvas.gd。
+# 切り抜く相手が無いクリッピングオブジェクトは入れない（今まで通り普通に描く。未確認）。
+static func _find_clip_masks(shot: Dictionary, result: Dictionary, groups: Array[Dictionary],
+		cameras: Array[Dictionary], camera_depths: Dictionary) -> void:
+	# 切り替えは既定と違うときだけ保存されるので、保存に light が無ければ何もしない（毎フレームの手間を省く）。
+	if not shot.get("tracks", []).any(func(track: Dictionary) -> bool:
+			var saved: Variant = track.get("heading")
+			return saved is Dictionary and saved.get("light", false) == true):
+		return
+	var tracks := _tracks_by_id(shot)
+	var masks: Array = []
+	var drawn := {}
+	for item: Dictionary in result.order:
+		var track: Variant = tracks.get(item.id)
+		if track == null:
+			continue
+		var layer := Layers.of(shot, track)
+		if heading_flags(track).light:
+			masks.append([layer, item.id])
+		elif not drawn.has(layer):
+			drawn[layer] = item.id
+	if masks.is_empty():
+		return
+	masks.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	var runs: Array = []
+	var stack: Array = []
+	for index in masks.size():
+		stack.append(masks[index][1])
+		var layer: int = masks[index][0]
+		if index + 1 < masks.size() and int(masks[index + 1][0]) == layer + 1:
+			continue
+		var targets := _clip_mask_targets(shot, tracks, result.order, layer + 1, drawn, groups, cameras, camera_depths)
+		if not targets.is_empty():
+			runs.append({"masks": stack, "targets": targets})
+		stack = []
+	if not runs.is_empty():
+		result.clip_masks = runs
+
+
+static func _clip_mask_targets(shot: Dictionary, tracks: Dictionary, order: Array, below: int, drawn: Dictionary,
+		groups: Array[Dictionary], cameras: Array[Dictionary], camera_depths: Dictionary) -> Array:
+	if drawn.has(below):
+		return [drawn[below]]
+	var targets: Array = []
+	for group: Dictionary in groups:
+		if int(group.layer) != below:
+			continue
+		var last: int = below + int(group.range) if int(group.range) > 0 else 1 << 30
+		for item: Dictionary in order:
+			var track: Variant = tracks.get(item.id)
+			if track == null or targets.has(item.id):
+				continue
+			var layer := Layers.of(shot, track)
+			var flags := heading_flags(track)
+			if layer > below and layer <= last and track.kind in GROUP_TARGET_KINDS and flags.link and not flags.light:
+				targets.append(item.id)
+		return targets
+	for camera: Dictionary in cameras:
+		if int(camera.layer) != below:
+			continue
+		for item: Dictionary in order:
+			var entry: Variant = camera_depths.get(item.id)
+			if entry != null and entry[0] == camera.id and not targets.has(item.id):
+				targets.append(item.id)
+		return targets
+	return targets
 
 
 # ちょうど帯の開始で止まった台詞だけ、差し引きの丸めを元の台本時刻で補う。

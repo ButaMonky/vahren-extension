@@ -451,7 +451,7 @@ struct BattleCheckpoint {
 				|| b.winner < -1 || b.winner > 2 || b.rules.tick_rate < 1
 				|| b.rules.tick_rate > 1000 || b.rules.retarget_interval_ticks < 1
 				|| b.deadline_override < -1 || b.deadline_override > std::max(b.rules.time_limit_ticks, 3600 * b.rules.tick_rate)
-				|| (b.rng.inc & 1) == 0 || b.extra.size() > 6) return false;
+				|| (b.rng.inc & 1) == 0 || b.extra.size() > 40) return false;   // 追加の動き方は 40 まで（#1940、battle_sim.gd の MAX_MOVE_TYPES）
 		const size_t cells = static_cast<size_t>(b.W) * b.H;
 		auto grid = [cells](const auto &values) { return values.size() == cells; };
 		auto optional_grid = [&](const auto &values) { return values.empty() || grid(values); };
