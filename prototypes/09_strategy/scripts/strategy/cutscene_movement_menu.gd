@@ -6,9 +6,9 @@ const Cuts := preload("cutscene_sample.gd")
 const AXES := ["x", "y", "z"]
 const ITEMS := [
 	["移動無し", "fixed"], ["直線移動", "linear"], ["直線移動(時間制御)", "curve"],
-	["直線移動(回転)", ""], ["補間移動", "spline"], ["補間移動(時間制御)", ""],
-	["補間移動(回転)", ""], ["ランダム移動", "random"], ["瞬間移動", "step"],
-	["移動量指定", "rate"], ["反復移動", "repeat"], ["回転", ""],
+	["直線移動(回転)", "linear_rot"], ["補間移動", "spline"], ["補間移動(時間制御)", "spline_curve"],
+	["補間移動(回転)", "spline_rot"], ["ランダム移動", "random"], ["瞬間移動", "step"],
+	["移動量指定", "rate"], ["反復移動", "repeat"], ["回転", "rotate"],
 	["グループ化 [X,Y,Z]", "group"], ["参照式", ""], ["エイリアスを作成", ""],
 ]
 
@@ -30,10 +30,13 @@ static func interval(keys: Array, at: float) -> int:
 static func set_method(key: Array, method: String) -> void:
 	if key.size() >= 3 and key[2] == method:
 		return
-	key.resize(4 if method == "curve" or method in Motion.ENDLESS else 3)
+	# 時間制御が使える方法どうしでは、制御点を引き継ぐ。
+	var handles := Motion.timing(key)
+	key.resize(4 if method in Motion.WITH_SETTINGS else 3)
 	key[2] = method
 	match method:
-		"curve": key[3] = [0.25, 0.25, 0.75, 0.75]
+		"curve", "spline_curve": key[3] = Motion.DEFAULT_HANDLES.duplicate() if handles.is_empty() else handles
+		"rotate": key[3] = {"degrees": Motion.ROTATE_DEGREES} if handles.is_empty() else {"degrees": Motion.ROTATE_DEGREES, "handles": handles}
 		"rate": key[3] = {"rate": 90.0, "unit": "second"}
 		"random": key[3] = {"interval": 0.1, "seed": 7, "range": 0.0}
 		"repeat": key[3] = {"period": 1.0, "range": 0.0}
