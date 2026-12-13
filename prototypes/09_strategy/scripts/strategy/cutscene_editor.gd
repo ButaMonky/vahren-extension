@@ -4074,32 +4074,25 @@ func _apply_object_name(title: String, owner_shot: Dictionary, track: Dictionary
 	_changed("オブジェクト名を変更", before)
 
 
+# Layer2 などは見出し用の自動番号。入力欄には手動の段名だけを出す。
 func _rename_layer(layer: int) -> void:
-	var owner_shot := shot
-	var dialog := ConfirmationDialog.new()
-	dialog.title = "レイヤーの名前を変更"
-	var field := LineEdit.new()
-	field.name = &"StoryLayerName"
-	field.text = Layers.title(shot, layer)
-	field.custom_minimum_size.x = 300.0
-	dialog.add_child(field)
-	var submit := func():
-		if not is_same(owner_shot, shot):
-			dialog.queue_free()
-			return
-		var before := _edit_view()
-		var title := field.text.strip_edges()
-		Layers.rename(shot, layer, title)
-		_rebuild()
-		_changed("レイヤー名を変更", before)
-		dialog.queue_free()
-	dialog.confirmed.connect(submit)
-	dialog.canceled.connect(dialog.queue_free)
-	field.text_submitted.connect(func(_text: String): submit.call())
-	add_child(dialog)
-	dialog.popup_centered()
-	field.select_all()
-	field.grab_focus()
+	if layer < 1 or _layer_is_locked(layer):
+		return
+	var dialog := ObjectCaption.new()
+	var initial: String = shot.get("layer_names", {}).get(str(layer), "")
+	dialog.open(self, initial, _apply_layer_name.bind(shot, layer), "レイヤー名を変更")
+
+
+# 窓を開いた段を編集し、空欄で自動番号に戻す。
+func _apply_layer_name(title: String, owner_shot: Dictionary, layer: int) -> void:
+	if not is_same(owner_shot, shot) or _layer_is_locked(layer):
+		return
+	if title == shot.get("layer_names", {}).get(str(layer), ""):
+		return
+	var before := _edit_view()
+	Layers.rename(shot, layer, title)
+	_rebuild()
+	_changed("レイヤー名を変更", before)
 
 
 # 開いた項目行から選んだ中間点を、既存のキー編集と同じ境界検査に通す。
