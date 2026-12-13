@@ -35,7 +35,7 @@ static func _new_ids(model: Dictionary, bands: Array[Dictionary]) -> Dictionary:
 	return names
 
 
-static func paste(shot: Dictionary, bands: Array[Dictionary], at: float, same_scene := true) -> Dictionary:
+static func paste(shot: Dictionary, bands: Array[Dictionary], at: float, same_scene := true, target_layer := false) -> Dictionary:
 	var model := shot.duplicate(true)
 	Layers.normalize(model)
 	var copies := bands.duplicate(true)
@@ -59,7 +59,7 @@ static func paste(shot: Dictionary, bands: Array[Dictionary], at: float, same_sc
 	for copy: Dictionary in copies:
 		if copy.has("clip_base") and copied_names.has(copy.clip_base):
 			child_layers[copy.layer] = true
-	if not child_layers.is_empty() and not Cuts.clipping_problem({"tracks": arranged}).is_empty():
+	if not child_layers.is_empty() and not Cuts.clipping_problem({"tracks": arranged}, true).is_empty():
 		# 段内の描画順だけを変える。子の段の既存帯はコピーの後へ回し、
 		# 実際の時刻の衝突は通常の一括移動に任せる。
 		var earlier := []
@@ -70,19 +70,33 @@ static func paste(shot: Dictionary, bands: Array[Dictionary], at: float, same_sc
 			else:
 				earlier.append(track)
 		arranged = earlier + copies + later
-		if not Cuts.clipping_problem({"tracks": arranged}).is_empty():
+		if not Cuts.clipping_problem({"tracks": arranged}, true).is_empty():
+			# カーソル段が指定されたときは既存の組との時間差を移動後に判定する。
+			if target_layer:
+				var placed := _place(model, model.tracks + copies, ids, at, first)
+				if placed.problem.is_empty():
+					return placed
 			var offset := Layers.max_layer(model) + 1 - int(copies[0].layer)
 			for copy: Dictionary in copies:
 				copy.layer += offset
 				if not Layers.valid_value(copy.layer):
 					return {"problem": "クリッピングをまとめて貼れる空き段がありません。"}
 			arranged = model.tracks + copies
+	return _place(model, arranged, ids, at, first)
+
+
+static func _place(original: Dictionary, arranged: Array, ids: Dictionary, at: float, first: float) -> Dictionary:
+	var model := original.duplicate()
 	model.tracks = arranged
 	var plan := Tools.group_drag_plan(model, ids.keys(), at - first, 0)
 	if not plan.problem.is_empty():
 		return plan
 	model.duration = plan.duration
-	for track: Dictionary in copies:
+	for i in model.tracks.size():
+		if not ids.has(model.tracks[i].id):
+			continue
+		var track: Dictionary = model.tracks[i].duplicate()
+		model.tracks[i] = track
 		track.start += plan.shift
 		track.end += plan.shift
 		Tools.shift_source_origins(track, plan.shift)

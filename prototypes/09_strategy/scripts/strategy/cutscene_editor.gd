@@ -4718,7 +4718,7 @@ func _paste_bands_at(layer: int, at: float) -> void:
 			_show_track_status("ここには貼り付けられません。")
 			return
 	var same := is_same(shot, _band_source) if _origin.is_empty() else _origin == _band_origin
-	_insert_bands(BandClipboard.paste(shot, copies, at, same), "帯を貼り付け")
+	_insert_bands(BandClipboard.paste(shot, copies, at, same, layer > 0), "帯を貼り付け")
 
 
 func _paste_bands() -> void:
@@ -7096,9 +7096,12 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			selected = KeyTools.track_index(shot, track.id)
 			label = "物を別の段へ移動"
 	else:
-		select_track(row, not _timeline.select_group_on_click)
 		var edge := "start" if action == Timeline.BandHit.LEFT_EDGE else "end"
-		_apply_track_edge(track, edge, guide[0] if edge == "start" else guide[1])
+		var position := guide[0] if edge == "start" else guide[1]
+		if not _check_clip_edge(track, edge, position):
+			return
+		select_track(row, not _timeline.select_group_on_click)
+		_apply_track_edge(track, edge, position)
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
 	pause()
 	_rebuild()
@@ -7153,12 +7156,26 @@ func _apply_track_edge(track: Dictionary, edge: String, position: float) -> void
 		track.key_duration = maxf(float(track.key_duration), maxf(old_horizon, float(track.end) - Cuts.key_origin(track)))
 
 
+# 時刻を延ばすと別の段の帯が土台と子の間に入ることがある。
+func _check_clip_edge(track: Dictionary, edge: String, position: float) -> bool:
+	var problem := _clip_edit_problem({track.id: {edge: position}}, [])
+	if not problem.is_empty():
+		_show_track_status(problem)
+		return false
+	return true
+
+
 # もう一方の入力欄にも、端を変更したあとの範囲を反映する。
 func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dictionary) -> void:
 	var limits := _track_timing_limits(track)
 	var position := clampf(value, limits.start_min, limits.start_max) if edge == "start" \
 		else clampf(value, limits.end_min, limits.end_max)
 	if position == float(track[edge]):
+		return
+	if not _check_clip_edge(track, edge, position):
+		fields[edge].set_meta("exact_seconds", track[edge])
+		fields[edge].set_value_no_signal(track[edge])
+		_sync_frames(fields[edge])
 		return
 	_apply_track_edge(track, edge, position)
 	limits = _track_timing_limits(track)

@@ -67,6 +67,55 @@ func _run() -> void:
 			if path and overlap:
 				root.get_texture().get_image().save_png(path if extent.x == 1920 else path.get_basename()+"-small.png")
 			_check(board.undo_edit() and board.shot == before,"既存帯のある段で一括取消")
+		var old_base := base.duplicate(true)
+		old_base.merge({"id":"old","layer":3,"start":1.0/60,"end":11.0/60},true)
+		var old_child := child.duplicate(true)
+		old_child.merge({"id":"old_child","clip_base":"old","layer":4,"start":1.0/60,"end":11.0/60},true)
+		board.edit_shot({"duration":2.0,"layer_order":"free","tracks":[head,base,child,old_base,old_child,fixed]})
+		board._timeline._focus_layer(3)
+		board._timeline.frame_range.anchor = 22
+		board._timeline.frame_range.current = 27
+		RangeCut.apply(board,"選択範囲を切り取り")
+		var prior := board.shot.duplicate(true)
+		board.seek(41.0/60)
+		board._paste_bands()
+		await _settle()
+		var paired: Array = board.shot.tracks
+		_check(_frames(board) == [[0,10],[1,10],[41,46],[1,10],[41,46],[30,41]],"実機と同じ2組の配置 %s" % [_frames(board)])
+		if paired.size() == 6:
+			_check(paired[2].layer == 3 and paired[4].layer == 4 and paired[4].get("clip_base") == paired[2].id and paired[3] == old_child,"土台を組ごとに保持")
+			_check(board._canvas._clip_groups.has(paired[2].id),"後の組を描画")
+			if path:
+				root.get_texture().get_image().save_png(path if extent.x == 1920 else path.get_basename()+"-small.png")
+			board.seek(5.0/60)
+			await _settle()
+			_check(board._canvas._clip_groups.has("old") and not board._canvas._clip_groups.has(paired[2].id),"先の組に戻る")
+			var conflict := board.shot.duplicate(true)
+			conflict.tracks[2].start = 5.0/60
+			_check(not board.Cuts.clipping_problem(conflict).is_empty(),"同時に描画する別の土台は挟めない")
+			_check(board.undo_edit() and board.shot == prior,"2組目だけ取り消す")
+			_check(board.redo_edit() and board.Cuts.validate(board.shot).is_empty(),"2組目を復元")
+		var middle := {"kind":"text","id":"mid","layer":4,"start":1.0,"end":2.0,"properties":{"text":"間"}}
+		old_base.merge({"start":0.0,"end":2.0},true)
+		old_child.merge({"layer":5,"start":0.0,"end":1.0},true)
+		board.edit_shot({"duration":2.0,"layer_order":"free","tracks":[old_base,middle,old_child]})
+		board._settings_open = true
+		board.select_track(2)
+		await _settle()
+		var valid := board.shot.duplicate(true)
+		_check(board.Cuts.validate(valid).is_empty(),"境界だけが接する帯")
+		board._commit_band_drag(2,Board.Timeline.BandHit.RIGHT_EDGE,PackedFloat64Array([0.0,1.5]),1.5)
+		_check(board.shot == valid,"別の帯が間に入る端ドラッグを拒む")
+		var field := board.find_child("StoryTrackEnd",true,false) as SpinBox
+		if field:
+			field.value = 1.5
+		_check(field != null and field.value == 1.0 and board.shot == valid,"数値入力でも不正な延長を戻す")
+		if field:
+			var frames_field := field.get_meta("frames_field") as SpinBox
+			frames_field.value = 90
+			_check(frames_field.value == 60 and board._time_value(field) == 1.0,"フレーム入力の拒否後も正確な時刻を戻す")
+			field.value = 0.75
+		_check(board.shot.tracks[2].end == 0.75,"重ならない変更は受け付ける")
 		board.free()
 	print("クリップ貼付 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed > 0))
