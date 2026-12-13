@@ -4670,6 +4670,8 @@ func _property_title(prop: String, kind: String, track := {}) -> String:
 		return REGION_EFFECTS[kind].fields[prop][0]
 	if kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(prop):
 		return Cuts.COMPOSITION_FIELDS[prop][0]
+	if kind == Cuts.GROUP_CONTROL and Cuts.GROUP_FIELDS.has(prop):
+		return Cuts.GROUP_FIELDS[prop][0]
 	if kind == "text":
 		if Cuts.TEXT_FIELDS.has(prop):
 			return Cuts.TEXT_FIELDS[prop][0]
@@ -5562,6 +5564,9 @@ func _property_row_range(track: Dictionary, prop: String, value: float) -> Array
 		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
 	elif kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(prop):
 		var spec: Array = Cuts.COMPOSITION_FIELDS[prop]
+		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
+	elif kind == Cuts.GROUP_CONTROL and Cuts.GROUP_FIELDS.has(prop):
+		var spec: Array = Cuts.GROUP_FIELDS[prop]
 		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
 	elif kind == "camera" and prop == "zoom":
 		bounds = [Cuts.CAMERA_ZOOM_MIN, Cuts.CAMERA_ZOOM_MAX, 0.001]
