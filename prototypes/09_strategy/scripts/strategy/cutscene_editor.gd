@@ -381,6 +381,8 @@ class Timeline extends Control:
 	var select_layer_on_click := true
 	var _double_band_press := false
 	var show_waveform := true
+	var show_tempo := false
+	var tempo := preload("cutscene_tempo_grid.gd").new()
 	var absolute_waveform := false
 	var hide_waveform_name := false
 	var follow_band_name := false
@@ -536,6 +538,10 @@ class Timeline extends Control:
 	# 縮小時に見えた範囲は、再拡大してもスクロールで戻れる。
 	func scroll_length() -> float:
 		var end := maxf(workbench._memo_extent, workbench.shot.get("duration", 0.0))
+		if show_tempo and workbench.shot.has("tempo_grid"):
+			var items: Array = workbench.shot.tempo_grid
+			if not items.is_empty():
+				end = maxf(end, items.back().start + 1.0 / FPS)
 		return maxf(_visible_duration(), maxf(_extent, end))
 
 
@@ -761,7 +767,7 @@ class Timeline extends Control:
 		if point.x < LABELS or point.y >= MARKER_BOTTOM:
 			return false
 		return (point.y < HEADER and absf(pixel(workbench.time) - point.x) <= MARKER_HIT) \
-			or (point.y >= MARKER_TOP and _marker_at(point.x) >= 0)
+			or (point.y >= MARKER_TOP and (_marker_at(point.x) >= 0 or tempo.hit(self, point.x) >= 0))
 
 
 	func _layer_label(layer: int) -> String:
@@ -1175,7 +1181,8 @@ class Timeline extends Control:
 			if point.x < LABELS:
 				preload("cutscene_scene_heading.gd").open(workbench)
 			else:
-				preload("cutscene_ruler_menu.gd").open(self, point.x, _marker_at(point.x) if point.y - _scroll_y() >= MARKER_TOP else -1)
+				var bottom := point.y - _scroll_y() >= MARKER_TOP
+				preload("cutscene_ruler_menu.gd").open(self, point.x, _marker_at(point.x) if bottom else -1, tempo.hit(self, point.x) if bottom else -1)
 			return true
 		var row := _row_data(point)
 		if row.is_empty() or not String(row.prop).is_empty():
@@ -1242,6 +1249,9 @@ class Timeline extends Control:
 					accept_event()
 					workbench._navigation.enter(workbench, target)
 					return
+		if workbench._display == 0 and tempo.handle(self, event):
+			accept_event()
+			return
 		if workbench._display == 0 and _points.handle(self, event):
 			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 				workbench._layer_cursor = -1
@@ -1603,6 +1613,7 @@ class Timeline extends Control:
 
 
 	func cancel_marker_drag() -> void:
+		tempo.dragging = -1
 		_box_from = Vector2.INF
 		if not _band_id.is_empty():
 			queue_redraw()
@@ -1763,6 +1774,8 @@ class Timeline extends Control:
 		# 帯の上から目盛りを描き、縦スクロールしても目印と時刻を上端に保つ。
 		draw_set_transform(Vector2(0, _scroll_y()))
 		_draw_clock(font, last)
+		if workbench._display == 0:
+			tempo.draw(self, last)
 		_draw_markers(font)
 		_draw_frame_cursor()
 		if band_row >= 0 and not _band_snap.is_empty():
