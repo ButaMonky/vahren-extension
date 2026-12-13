@@ -37,6 +37,7 @@ const TRACKS := {
 	"画像ファイル": "background", "音声ファイル": "audio", "テキスト": "text",
 	"カメラ制御": "camera_control", "パーティクル出力": "particle", "シーン": "composition",
 	"グループ制御": "group_control",
+	"時間制御(オブジェクト)": "time_control_object", "画像合成(オブジェクト)": "image_composite",
 }
 
 
