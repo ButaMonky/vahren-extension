@@ -32,6 +32,7 @@ var radius := 0.0
 var square := Rect2()
 var palette := Rect2()
 var _drag := ""
+var edit_part := "rgb"
 
 
 func _ready() -> void:
@@ -51,7 +52,7 @@ func _ready() -> void:
 	hex.visible = hex_visible
 	hex.context_menu_enabled = true
 	hex.add_theme_font_size_override("font_size", 12)
-	hex.text_submitted.connect(_submit)
+	hex.text_submitted.connect(_submit.bind(true))
 	hex.focus_exited.connect(func(): _submit(hex.text))
 	hex.gui_input.connect(_hex_key)
 	add_child(hex)
@@ -108,10 +109,12 @@ static func parse_code(value: String, previous: Color) -> Color:
 	return next
 
 
-func _submit(value: String) -> void:
+# 同じコードもEnterなら選択全体に反映し、欄を離れただけなら変更しない。
+func _submit(value: String, explicit := false) -> void:
 	var next := parse_code(value, color)
-	if next.to_html() != color.to_html():
-		_apply(next)
+	var code := value.strip_edges().trim_prefix("#")
+	if code.length() in [6, 8] and ("#" + code).is_valid_html_color() and (explicit or value != "#" + color.to_html()):
+		_apply(next, false, "rgba" if code.length() == 8 else "rgb", true)
 	hex.text = "#" + color.to_html()
 	hex.release_focus()
 
@@ -127,10 +130,10 @@ func _change_channel(value: float, i: int) -> void:
 		6: next.a8 = roundi(value)
 	if i in [3, 4, 5]:
 		next = Color.from_hsv(hue, saturation, value / 100 if i == 5 else color.v, color.a)
-	_apply(next, i in [3, 4, 5, 6])
+	_apply(next, i in [3, 4, 5, 6], "alpha" if i == 6 else "rgb")
 
 
-func _apply(next: Color, keep_hsv := false) -> void:
+func _apply(next: Color, keep_hsv := false, part := "rgb", force_emit := false) -> void:
 	var previous := color
 	_value = next
 	if not keep_hsv:
@@ -138,8 +141,10 @@ func _apply(next: Color, keep_hsv := false) -> void:
 			hue = next.h
 		saturation = next.s
 	_sync()
-	if previous != color:
+	if force_emit or previous != color:
+		edit_part = part
 		color_changed.emit(color)
+		edit_part = "rgb"
 
 
 func _cell(column: int, row: int) -> Color:
@@ -157,7 +162,7 @@ func _gui_input(event: InputEvent) -> void:
 		var p: Vector2 = event.position
 		if palette.has_point(p):
 			var cell := Vector2i((p - palette.position) * 8 / palette.size)
-			_apply(Color(_cell(cell.x, cell.y), color.a))
+			_apply(Color(_cell(cell.x, cell.y), color.a), false, "rgb", true)
 			accept_event()
 			return
 		if square.has_point(p):

@@ -4757,6 +4757,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			_watch_spin_edit(slider)
 			input = slider
 		elif Cuts.is_color_channel(prop) and value is String:
+			label.add_color_icon(_open_selected_color.bind(prop))
 			var color_row := ColorRow.new()
 			color_row.code_button.pressed.connect(_open_row_color.bind(prop, false, true))
 			color_row.dropper.pressed.connect(_open_row_color.bind(prop, true))
@@ -4961,6 +4962,68 @@ func _sync_property_rows() -> void:
 				text = {"near": "手前", "far": "奥"}.get(text, text)
 			entry.input.text = "（未設定）" if text.is_empty() else text.get_slice("\n", 0)
 			entry.input.tooltip_text = text + "\nクリックして詳しい設定へ"
+
+
+# 同じ種類の選択物を先に照合し、時刻の違うキーへの部分的な書き込みを防ぐ。
+func _selected_color_keys(prop: String) -> Dictionary:
+	var current := _current()
+	var targets := {}
+	if current.is_empty() or not _band_selection.has(current.id):
+		return targets
+	for track: Dictionary in shot.tracks:
+		if not _band_selection.has(track.id) or track.kind != current.kind or track.get("locked", false):
+			continue
+		if not _without_clip_effects(track, Cuts.settings_for(track)).has(prop):
+			continue
+		var keys: Array = track.get("keys", {}).get(prop, [])
+		var index := _camera_key_at(keys, _key_time(track))
+		if not keys.is_empty() and (not _time_in_track(track, time) or index < 0):
+			return {}
+		targets[track.id] = index
+	return targets
+
+
+func _open_selected_color(prop: String) -> void:
+	if not _band_selection.has(_current().id) or _band_selection.size() < 2:
+		_open_row_color(prop)
+		return
+	var targets := _selected_color_keys(prop)
+	if targets.is_empty():
+		_color_panel.bind_source(null, "編集するキーを選択してください")
+		_show_track_status("色をまとめて変更するには、キーがある各帯のキー位置を揃えてください。")
+		return
+	_open_row_color(prop)
+	if targets.size() > 1 and is_instance_valid(_color_panel.source):
+		_color_panel.set_color_group(targets)
+
+
+# 色設定の一操作につき作品と下見の更新は一度だけ行う。
+func _change_selected_color(prop: String, targets: Dictionary, value: Color, part: String) -> bool:
+	if targets != _selected_color_keys(prop):
+		_show_track_status("選択かキー位置が変わりました。色設定のアイコンを押し直してください。")
+		return false
+	var changed := false
+	for track: Dictionary in shot.tracks:
+		if not targets.has(track.id):
+			continue
+		var index: int = targets[track.id]
+		var old: String = track.keys[prop][index][1] if index >= 0 else _base_value(track, prop, Cuts.settings_for(track)[prop])
+		var previous := Color(old)
+		var next := value
+		if part == "rgb":
+			next.a = previous.a
+		elif part == "alpha":
+			next = Color(previous, value.a)
+		if next.to_html() == previous.to_html():
+			continue
+		if index >= 0:
+			track.keys[prop][index][1] = "#" + next.to_html()
+		else:
+			track.get_or_add("properties", {})[prop] = "#" + next.to_html()
+		changed = true
+	if changed:
+		_changed("選択した色をまとめて変更")
+	return true
 
 
 # 補間中の見本に対して基準値や別のキーを書き換えない。

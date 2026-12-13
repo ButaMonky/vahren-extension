@@ -15,6 +15,7 @@ var text_box: TextEdit
 var picker: CutscenePicker
 var targets: MenuButton
 var _colors: Array[Dictionary] = []
+var _color_group := {}
 var graph: Ease
 var auto_open := false
 var _updating := false
@@ -135,7 +136,10 @@ func _choose_color(index: int) -> void:
 		return
 	var item := _colors[index]
 	if item.prop != "":
-		board._open_row_color(item.prop)
+		if _color_group.is_empty():
+			board._open_row_color(item.prop)
+		else:
+			board._open_selected_color(item.prop)
 	elif is_instance_valid(item.button) and board._fields.is_ancestor_of(item.button):
 		bind_source(item.button, item.caption)
 
@@ -162,6 +166,7 @@ func bind_source(control: Variant, caption := "") -> void:
 			"text": source.text_changed.disconnect(_read_text)
 			"color": source.color_changed.disconnect(_read_color)
 			"curve": source.changed.disconnect(_read_curve)
+	_color_group.clear()
 	source = control
 	var icon: String = {"text": "T", "color": "◉", "curve": "◷"}[panel_id]
 	title.text = " " + icon + "  " + board._panel_layout.TITLES[panel_id] + ("  [" + caption + "]" if caption else "")
@@ -240,7 +245,7 @@ func _sample_from_header() -> void:
 	if not is_instance_valid(source):
 		return
 	var prop: String = source.get_meta("color_channel", "")
-	if prop.is_empty():
+	if prop.is_empty() or not _color_group.is_empty():
 		start_sampling()
 	else:
 		board._open_row_color(prop, true)
@@ -293,8 +298,21 @@ func _read_color(value: Color) -> void:
 		picker.color = value
 
 
+func set_color_group(targets_by_id: Dictionary) -> void:
+	_color_group = targets_by_id.duplicate()
+	title.text += " ×%d" % _color_group.size()
+	targets.accessibility_name = title.text.strip_edges()
+
+
 # 色の通知を一度だけ送る。
 func _send_color(value: Color) -> void:
+	if not _color_group.is_empty() and is_instance_valid(source):
+		var prop: String = source.get_meta("color_channel", "")
+		if board._change_selected_color(prop, _color_group, value, picker.edit_part):
+			source.color = value
+		else:
+			bind_source(null, "色設定を開き直してください")
+		return
 	if is_instance_valid(source) and source.color != value:
 		_updating = true
 		source.color = value
