@@ -4286,14 +4286,25 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 	const Vec2 aim = (target ? target->pos : point) * CLASSIC_PX;
 	const Vec2 origin = u.pos * CLASSIC_PX;
 	if (t.classic_range_min > 0.0f && origin.distance_to(aim) < t.classic_range_min) return false;
-	{   // 召喚（#1583）：弾を出さず、刻みの終わりにユニットを出す。
+	{
 		const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
-		if (entry.func == CLASSIC_SUMMON) return order_classic_summon(u, target, t, entry);
+		// 必殺技（special、#1586。原作 0x57BC10）：100 未満なら使えるのはその回数まで。召喚でなければ体力が半分を切ってから（仮）。
+		if (entry.special > 0) {
+			if (entry.special < 100 && u.classic_specials >= entry.special) return false;
+			if (entry.func != CLASSIC_SUMMON && u.hp >= u.max_hp * 0.5f) return false;
+		}
+		// 召喚（#1583）：弾を出さず、刻みの終わりにユニットを出す。
+		if (entry.func == CLASSIC_SUMMON) {
+			if (!order_classic_summon(u, target, t, entry)) return false;
+			if (entry.special > 0) u.classic_specials++;
+			return true;
+		}
 	}
 	// 弾が無かったあいだのコマは数えない（前の刻みまでに追いついた所から動き始める）。
 	if (classic.shots.empty()) classic.frame_count = (int64_t)(tick - 1) * 100 / std::max(1, rules.tick_rate);
 	ClassicBridge bridge(*this);
 	if (classic.cast(classic_book, t.classic_skill, u.id, u.team, origin, aim, target ? target->id : -1, bridge) <= 0) return false;
+	if (classic_book.parts[classic_book.skills[t.classic_skill].entry].special > 0) u.classic_specials++;
 	// slide（#1690）：入口の部品に slide があれば撃ち手を滑らせる（正＝目標の側）。
 	const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
 	if (entry.slide != 0.0f && entry.slide_speed > 0.0f) {

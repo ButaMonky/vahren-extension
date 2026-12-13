@@ -317,7 +317,7 @@ int main() {
 		for (const Unit &u : b.units) alive += u.summon_source == caller && u.alive ? 1 : 0;
 		CHECK(alive == 0, "召喚：呼び手が倒れたら呼んだユニットも倒れる");
 	}
-	{   // 召喚の上限：special が 0 以外なら summon_max を見ない。
+	{   // 召喚の上限：special が 0 以外なら summon_max を見ない（100 以上なら何回でも、#1586）。
 		int counts[2] = {0, 0};
 		for (int sp = 0; sp < 2; sp++) {
 			Battle b; map(b);
@@ -325,7 +325,7 @@ int main() {
 			const int ta = b.add_unit_type(a);
 			const int tf = b.add_unit_type(idle_type(100000));
 			const int tc = b.add_unit_type(idle_type(50));
-			ClassicPart p; p.func = CLASSIC_SUMMON; p.summon_type = tc; p.special = sp;
+			ClassicPart p; p.func = CLASSIC_SUMMON; p.summon_type = tc; p.special = sp * 100;
 			b.set_unit_type_classic_skill(ta, b.add_classic_skill(b.add_classic_part(p)), 0, 0);
 			b.begin(9);
 			const int caller = leader(b, 0, ta, Vec2(5.5f, 5.5f));
@@ -336,6 +336,37 @@ int main() {
 			for (const Unit &u : b.units) counts[sp] += u.summon_source == caller ? 1 : 0;
 		}
 		CHECK(counts[0] == 1 && counts[1] > 1, "召喚：special なら上限を見ない");
+	}
+	{   // 必殺技（special、#1586）：使える回数まで、召喚でなければ体力が半分を切ってから。
+		int casts[3] = {0, 0, 0};
+		int left[3] = {0, 0, 0};
+		const int specials[3] = {2, 2, 100};
+		const float hps[3] = {1000.0f, 400.0f, 400.0f};
+		for (int k = 0; k < 3; k++) {
+			Battle b; map(b);
+			UnitType a = idle_type(1000); a.reach = 8; a.ranged = true; a.vt.action_speed = 4000;
+			const int ta = b.add_unit_type(a);
+			const int tf = b.add_unit_type(idle_type(100000));
+			ClassicPart p; p.func = CLASSIC_MISSILE; p.speed = 0; p.time = 1; p.w = 8; p.h = 8; p.special = specials[k];
+			b.set_unit_type_classic_skill(ta, b.add_classic_skill(b.add_classic_part(p)), 0, 0);
+			b.begin(9);
+			const int caster = leader(b, 0, ta, Vec2(5.5f, 5.5f));
+			const int foe = leader(b, 1, tf, Vec2(12.5f, 5.5f));
+			b.finish_setup();
+			b.units[caster].hp = hps[k];
+			b.units[caster].target = foe;
+			for (int i = 0; i < 20; i++) b.step();
+			casts[k] = b.units[caster].classic_specials;
+			if (k == 1) {
+				const std::vector<uint8_t> saved = b.capture_checkpoint();
+				left[0] = saved.size() > 8 ? saved[4] : 0;
+				left[1] = b.restore_checkpoint(saved.data(), saved.size()) ? b.units[caster].classic_specials : -1;
+			}
+		}
+		CHECK(casts[0] == 0, "必殺技：体力が半分以上なら使わない");
+		CHECK(casts[1] == 2, "必殺技：special の回数まで使う");
+		CHECK(casts[2] > 2, "必殺技：100 以上なら何回でも使う");
+		CHECK(left[0] == 35 && left[1] == 2, "必殺技：使った回数を版35の途中保存に残す");
 	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
 	return fails ? 1 : 0;
