@@ -121,6 +121,14 @@ next_interval があり 経過 % next_interval == 0 → 次の部品を出す
 - 呼んだユニットの稼いだ経験は、今の召喚と同じく呼び手の本人へ回る（`summon_sources`）。
 - まだ入れていないもの：召喚の部品の `time`（作者のデータで 190 回使われているが、意味が解析資料に無い）、召喚の部品の `next`、呼んだユニットが持つ原作式の技、Lua からの召喚。
 
+### 2.7 能力を上げる技（段階6 #1584）
+公開の説明（skill 構造体の func=status、リーダースキル・アシストスキル）を元にする。分からない所は「仮」。
+- **データの形（仮）**：原作では兵種の技の一覧に func=status の技を並べる。Ex では兵種（または部隊の隊長の `leader_classic_status`）の欄 `classic_status` に、その技の欄（`type`・`attr`・`add2`・`time`・`direct`・`yorozu`）を辞書で並べる。変換の道具が原作の技をここへ写す。弾を出す技（`classic` の部品）とは分ける。
+- `type`：0＝リーダー（部下に効く、既定）、1＝個人（自分だけ）、2＝部隊（隊長のときの自分と部下）、3＝アシスト（自分の隊長に効く）。
+- `attr` と `add2`：上げる能力。hp・mp・attack・defense・magic・magdef・speed（新方式では行動の速さ）・dext・move（移動の速さ）・hprec・mprec は `time` %（125 なら 125%）、`direct` が on なら `time` を足す。状態・属性の耐性（poi・para・ill・conf・sil・stone・fear・ユーザー属性）と summon_max は `time` を足す（耐性は 100 なら 10、−100 なら 0、0〜10 に収める）。`yorozu`（`能力*値` の並び）に書いた能力はその値を使う。
+- 効く時：戦闘の始めに、効く人の兵種の値を変えた写しの型を作る。戦闘中は変わらない（隊長が倒れても残る。仮）。部品が2つ以上なら、% は掛け合わせ、足す数は足し合わせる（仮）。
+- まだ入れていないもの：`training`・`movetype`（と `add`）、`value`（作者のデータで多く使われているが、意味が公開の説明に無い）、旧方式の作品の mp・magic などの欄、戦闘中の召喚で出たユニット。
+
 ## 3. 欄の一覧と段階
 
 | 段階 | まとまり | 欄 |
@@ -132,7 +140,7 @@ next_interval があり 経過 % next_interval == 0 → 次の部品を出す
 | 4 | 動きの型 | movetype（drop・swing・throw・arc・circle）、drop_degree、slide、slide_speed、follow、forward、height、ground、collision、homing2 |
 | 4 | 見た目 | resize_*（a・w・h・s・x・y と start・min・max・interval・reverse）、anime、anime_interval、bright、color、rotate、alpha_butt、alpha_tip、flash、flash_image、shake |
 | 3 | 回復 | func=heal、allfunc（回復の対象は解析 §16.2） |
-| 6 | 大きな機能 | func=summon（`summon` の欄へ）、func=status（`effect_defs` へ）、yorozu、special、add_all、afterdeath、wave、ray、force_ray、cutin、picture |
+| 6 | 大きな機能 | func=summon（`summon` の欄へ）、func=status（兵種の `classic_status` へ、§2.7）、yorozu、special、add_all、afterdeath、wave、ray、force_ray、cutin、picture |
 
 - 知らない欄は読み込みで警告し、保存のときは消さずに残す（後の段階で効くようにするため）。
 - 欄ごとの日本語の名前と一行の説明は、`combat_skill.gd` に表 `CLASSIC_FIELDS` として持つ（エディター・Lua 表示・検査が同じ表を使う）。
