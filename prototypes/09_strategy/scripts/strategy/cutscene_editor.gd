@@ -4827,6 +4827,75 @@ func _property_at(track: Dictionary, prop: String, fallback: Variant, at: float)
 	return "#" + value.to_html() if value is Color else value
 
 
+# 数値キーの区間を選ぶ。中間点ちょうどでは右側の区間、最後は最終区間。
+func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, keys: Array, at: float, within: bool) -> void:
+	var paired := keys.size() >= 2 and not Cuts.is_discrete_channel(prop, keys[0][1])
+	slider.show_pair(paired)
+	if not paired:
+		return
+	var left := 0
+	while left + 2 < keys.size() and float(keys[left + 1][0]) <= at:
+		left += 1
+	for side in 2:
+		var point: Array = keys[left + side]
+		var field: PropertySlider
+		if slider.pair.get_child_count() <= side:
+			field = PropertySlider.new()
+			field.inspector_row = true
+			field.endpoint = true
+			field.coordinate = prop in ["x", "y"]
+			field.name = ("StoryIntervalStart_" if side == 0 else "StoryIntervalEnd_") + prop
+			field.bar.gui_input.connect(_pointer_edit_input.bind(field))
+			_watch_spin_edit(field)
+			slider.pair.add_child(field)
+			field.released.connect(_sync_property_rows, CONNECT_DEFERRED)
+			field.get_line_edit().focus_exited.connect(_sync_property_rows, CONNECT_DEFERRED)
+			field.value_changed.connect(_edit_interval.bind(String(track.id), prop, field))
+		else:
+			field = slider.pair.get_child(side)
+		# 入力途中に再生位置が動いても別のキーに書かない。
+		if field.held or field.editing:
+			continue
+		var v := float(point[1])
+		if field.key_time == float(point[0]) and field.editable == within and absf(field.value - v) < 0.000001:
+			continue
+		if field.key_time != float(point[0]):
+			field.initial = v
+		field.key_time = float(point[0])
+		var limits := _property_row_range(track, prop, v)
+		field.set_block_signals(true)
+		field.min_value = limits[0]
+		field.max_value = limits[1]
+		field.step = limits[2]
+		field.set_value_no_signal(v)
+		field.set_block_signals(false)
+		field.editable = within
+		field.modulate.a = 1.0 if within else 0.55
+		field.bar.tooltip_text = ("%s　%.3f秒" % ["開始値" if side == 0 else "終了値", field.key_time])
+		field.bar.queue_redraw()
+
+
+# 再生位置や自動キーを動かさず、押した端点の数値だけを入れ替える。
+func _edit_interval(value: float, id: String, prop: String, field: PropertySlider) -> void:
+	var track := _current()
+	if track.get("id") != id or not _property_rows.has(prop) or field.get_parent() != _property_rows[prop].input.pair:
+		return
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	var index := _camera_key_at(keys, field.key_time)
+	if keys.size() < 2 or index < 0 or not _time_in_track(track, time):
+		_sync_property_rows()
+		return
+	if float(keys[index][1]) == value:
+		return
+	var before := _edit_view() if _group_view.is_empty() else _group_view
+	keys[index][1] = value
+	_changed("区間の値を調整", before)
+	if prop == channel:
+		_property_details_dirty = true
+		if _group_view.is_empty():
+			_refresh_property_details.call_deferred()
+
+
 # 再生位置や直接操作からの変化を、変更通知を出さずに右欄へ写す。
 func _sync_property_rows() -> void:
 	if _property_rows.is_empty():
@@ -4863,7 +4932,8 @@ func _sync_property_rows() -> void:
 				slider.set_block_signals(false)
 				slider.bar.queue_redraw()
 			slider.editable = keys.is_empty() or (within and (index >= 0 or _object_auto_key))
-			slider.modulate.a = 1.0 if slider.editable else 0.55
+			_sync_interval(slider, track, prop, keys, at, within)
+			slider.modulate.a = 1.0 if slider.editable or (slider.pair != null and slider.pair.visible) else 0.55
 			slider.bar.tooltip_text = ("ドラッグで調整、数値をクリックして入力。今の値を編集します。"
 				if slider.editable else "帯の中に移動して、キーを選ぶか自動キーを有効にしてください。")
 		else:
