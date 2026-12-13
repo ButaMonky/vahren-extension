@@ -945,6 +945,9 @@ func _command(wp: Vector2) -> void:
 	if ids.is_empty():
 		return
 	var enemy := _unit_at(wp, 1 - PLAYER_TEAM)
+	# 狙われない相手（段階 S4）の上では、攻撃の代わりに地面への移動にする。
+	if enemy >= 0 and sim.unit_untargetable(sim.squad_leader[sim.squad_of[enemy]], PLAYER_TEAM):
+		enemy = -1
 	if enemy >= 0:
 		for sid in ids:
 			sim.order_attack(sid, sim.squad_of[enemy])

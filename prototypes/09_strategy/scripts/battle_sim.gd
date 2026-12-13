@@ -148,6 +148,7 @@ var motion_rigs := {}   # 兵種番号 → モーションと素材の基準パ�
 var effect_names: Array[String] = []  # 効果のビットの番号 → 名前
 var effect_defs := {}                # 効果の名前 → 定義（v2）。空なら効果の計算はしない
 var effect_ids: Array[String] = []   # C++ の効果の番号 → 名前（名前の文字の順）
+var _untargetable_defs := {}   # 狙われない状態の C++ の効果の番号 → true（段階 S4。古いライブラリでは空）
 var resist_ids: Array[String] = []   # 耐性の番号 → 名前（名前の文字の順）
 var tag_ids: Array[String] = []      # 印の番号 → 名前（名前の文字の順、32 個まで）
 var _kind_index := {}                # 地形の名前 → C++ の地形の種類の番号（今の地図のもの）
@@ -478,6 +479,7 @@ func _setup_effects(catalog: Dictionary) -> void:
 	_period_lua_sources.clear()
 	_period_lua_issues.clear()
 	_period_lua_status_ids.clear()
+	_untargetable_defs.clear()
 	_period_lua_status_queue.clear()
 	if effect_defs.is_empty():
 		return
@@ -498,6 +500,7 @@ func _setup_effects(catalog: Dictionary) -> void:
 		var d: Dictionary = effect_defs[id].duplicate()
 		d["resist"] = resist_ids.find(String(d["resist"])) if String(d["resist"]) != "" else -1
 		native.add_effect_def(d)
+	_setup_untargetable()
 	_setup_effect_period_lua()
 	# 印の名前：地形の tags と兵種の on_tags に出てくる名前を、文字の順に（32 個まで）
 	var tset := {}
@@ -2341,6 +2344,17 @@ func _step_battle() -> void:
 
 
 # Luaを書く効果だけマスクに入れ、既存の周期と耐性の計算をそのまま利用する。
+# 狙われない（段階 S4 §3）：C++ は状態の定義の untargetable を add_effect_def で読む。ここでは画面の指示の判定用に番号を覚える。
+#   古い戦闘ライブラリ（summon_units が無い）は狙われないを知らないので、使わずに1回警告する。
+func _setup_untargetable() -> void:
+	for index in effect_ids.size():
+		if effect_defs[effect_ids[index]].get("untargetable", false) == true:
+			_untargetable_defs[index] = true
+	if not _untargetable_defs.is_empty() and not native.has_method(&"summon_units"):
+		_untargetable_defs.clear()
+		push_warning("この戦闘ライブラリは状態「狙われない」に対応していません。狙われない状態は効きません。")
+
+
 func _setup_effect_period_lua() -> void:
 	for index in effect_ids.size():
 		var source: Variant = effect_defs[effect_ids[index]].get("period_lua", "")
@@ -4752,9 +4766,27 @@ func order_move_facing(squad_id: int, p: Vector2, facing: Vector2) -> void:
 func order_attack(squad_id: int, target: int) -> void:
 	if player_locked_squads.has(squad_id):
 		return
+	# 狙われない（段階 S4 §3）：相手の陣営の隊長が狙われない部隊は、攻撃の指示を受け付けない。
+	if target >= 0 and target < squad_leader.size() and squad_id >= 0 and squad_id < squad_leader.size() \
+			and unit_untargetable(squad_leader[target], team[squad_leader[squad_id]]):
+		return
 	native.order_attack(squad_id, target)
 	order_log.append([tick, squad_id, "attack", target])
 	_pull()
+
+
+# 狙われない状態（状態の定義の untargetable、段階 S4 §3）が unit にかかっているか。
+#   viewer_team を渡すと、その陣営から見て狙えないか（同じ陣営なら偽）。古い戦闘ライブラリでは効かないので偽。
+func unit_untargetable(unit: int, viewer_team := -1) -> bool:
+	if _untargetable_defs.is_empty() or unit < 0 or unit >= n or unit >= alive.size() or alive[unit] == 0:
+		return false
+	if viewer_team >= 0 and viewer_team == team[unit]:
+		return false
+	var list: PackedInt32Array = native.get_unit_effects(unit)
+	for row in range(0, list.size(), 3):
+		if _untargetable_defs.has(list[row]) and list[row + 1] > 0:
+			return true
+	return false
 
 
 func set_auto(t: int, on: bool) -> void:
