@@ -15,7 +15,7 @@ const TEXT_PREVIEW_WAIT_HELP := "下見ではこの秒数で進みます。遊�
 const TEXT_SKIP_WAIT := "クリック待ちを飛ばして再生"
 const TEXT_RESUME_WAIT := "▶ 続ける（クリック待ち）"
 # #1214：タイムラインや表を選んでいる間は、Space でも再生・一時停止を切り替えられる。
-const TEXT_SPACE_HINT := "\nタイムラインを選んでいる間は Space または Ctrl+Space でも切り替えられます。"
+const TEXT_SPACE_HINT := "\nタイムラインでは Space で再生・停止、Ctrl+Space で再生・一時停止。"
 const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置けます。"
 const ObjectSelection := preload("cutscene_object_selection.gd")
 const BandGroups := preload("cutscene_band_groups.gd")
@@ -128,6 +128,7 @@ var _group_label := ""
 var _pointer_owner: Control
 var _pointer_gesture := 0
 var _playing := false
+var _play_start := -1.0
 const ListPanel := preload("res://scripts/strategy/cutscene_list_panel.gd")
 var _scenes := ListPanel.new()
 var _objects := ListPanel.new()
@@ -381,6 +382,8 @@ class Timeline extends Control:
 	var select_layer_on_click := true
 	var _double_band_press := false
 	var show_waveform := true
+	enum PreviewClick { STOP, PAUSE, SEEK }
+	var preview_click := PreviewClick.STOP
 	var show_tempo := false
 	var tempo := preload("cutscene_tempo_grid.gd").new()
 	var absolute_waveform := false
@@ -1249,6 +1252,19 @@ class Timeline extends Control:
 					accept_event()
 					workbench._navigation.enter(workbench, target)
 					return
+		if workbench._playing and workbench._display == 0 and event is InputEventMouseButton \
+				and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and event.position.x >= LABELS:
+			grab_focus()
+			match preview_click:
+				PreviewClick.STOP:
+					workbench._stop_preview()
+				PreviewClick.PAUSE:
+					workbench.pause()
+				PreviewClick.SEEK:
+					workbench.pause()
+					workbench.seek(frame_range._frame(self, time_at(event.position.x)) / FPS)
+			accept_event()
+			return
 		if workbench._display == 0 and tempo.handle(self, event):
 			accept_event()
 			return
@@ -2445,6 +2461,7 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	for candidate: Dictionary in _composition_choices:
 		_composition_labels[[candidate.event, candidate.node]] = candidate.label
 	_playing = false
+	_play_start = -1.0
 	set_process(false)
 	_play.text = "▶"
 	_canvas.present(_resolved_preview())
@@ -2744,6 +2761,8 @@ func _restore_scene_view(view: Dictionary) -> void:
 
 
 func seek(seconds: float) -> void:
+	if not _playing:
+		_play_start = -1.0
 	var duration := float(shot.get("duration", 0))
 	time = clampf(seconds, 0, duration)
 	_preview_stops.clear()
@@ -3262,6 +3281,21 @@ func _sync_preview_choice() -> void:
 		"selected": int(_preview_hold.get("pick", -1)) if not _preview_hold.is_empty() else -1})
 
 
+func _stop_preview() -> void:
+	if _play_start < 0.0 or shot.is_empty():
+		return
+	_set_playing(false)
+	seek(_play_start)
+	_timeline.reveal_time(time)
+
+
+func _play_stop() -> void:
+	if _playing:
+		_stop_preview()
+	else:
+		_toggle()
+
+
 func _toggle() -> void:
 	if _playing and _preview_clock.waiting:
 		_release_preview_wait()
@@ -3275,6 +3309,7 @@ func _toggle() -> void:
 
 func _set_playing(enabled: bool) -> void:
 	if enabled and not _playing:
+		_play_start = time
 		follow_suspended = false
 	_playing = enabled
 	_play.text = "Ⅱ" if _playing else "▶"
@@ -10197,7 +10232,10 @@ func _panel_key_input(event: InputEvent, viewport: Viewport) -> void:
 			viewport.set_input_as_handled()
 			return
 		if event.keycode == KEY_SPACE and not _play.disabled:
-			_toggle()
+			if _playing and _preview_clock.waiting:
+				_toggle()
+			else:
+				_play_stop()
 			viewport.set_input_as_handled()
 			return
 	if not event.is_command_or_control_pressed() or event.alt_pressed:

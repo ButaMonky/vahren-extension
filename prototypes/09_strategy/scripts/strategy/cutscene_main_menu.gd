@@ -71,7 +71,7 @@ func setup(editor: Control) -> void:
 		"現在のフレームをマーク": board._mark_current_frame, "指定時間に移動": board._focus_seek,
 		"ズームイン": _preview_step.bind(11), "ズームアウト": _preview_step.bind(9),
 		"ズームイン(レイヤー)": _zoom.bind(1.5), "ズームアウト(レイヤー)": _zoom.bind(1.0 / 1.5),
-		"音声波形の表示": _waveform, "プレビュー再生・停止": _play_stop, "プレビュー再生・一時停止": board._toggle
+		"音声波形の表示": _waveform, "プレビュー再生・停止": board._play_stop, "プレビュー再生・一時停止": board._toggle
 	}
 	for slot in ["A", "B", "C", "D"]:
 		actions["カスタムフレーム次移動" + slot] = _custom_jump.bind(slot, 1)
@@ -410,13 +410,6 @@ func _tempo_settings() -> void:
 func _waveform() -> void:
 	board._timeline.show_waveform = not board._timeline.show_waveform
 	board._timeline.queue_redraw()
-
-
-func _play_stop() -> void:
-	if board._playing:
-		board._preview_row._stop()
-	else:
-		board._toggle()
 
 
 func _curve_settings() -> void:
