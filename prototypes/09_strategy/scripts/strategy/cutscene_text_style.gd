@@ -58,6 +58,7 @@ static func add_row(board: Control, rows: Control, track: Dictionary) -> void:
 		if key in ["decoration", "anchor"]:
 			var picker := OptionButton.new()
 			var decoration := key == "decoration"
+			picker.tooltip_text = "文字の装飾方法を選択します" if decoration else "文字の揃え方や縦書きを選択します"
 			var items := DECORATIONS if decoration else ANCHORS
 			for item: String in items:
 				picker.add_item(item)
