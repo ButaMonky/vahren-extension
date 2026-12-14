@@ -1722,11 +1722,17 @@ class Timeline extends Control:
 	# ラベル間隔は読み取れる幅を確保し、小目盛は1コマ未満にしない。
 	func _draw_clock(font: Font, last: float) -> void:
 		draw_rect(Rect2(0, 0, size.x, HEADER), Color("202020"))
-		_draw_header_box(Rect2(0, 2, LABELS - 2, HEADER - 7), Color("606060"))
-		draw_string(font, Vector2(0, 20), workbench._scene_title(), HORIZONTAL_ALIGNMENT_CENTER, LABELS - 2, 13)
 		draw_rect(Rect2(0, HEADER - 1, size.x, 1), Color("909090"))
 		if workbench._display == 0:
 			frame_range.draw(self)
+		_draw_divisions(font, last)
+		# 左端の見切れは固定の見出しで覆う。右端はTimelineのclip_contentsで切る。
+		draw_rect(Rect2(0, 0, LABELS, HEADER - 1), Color("202020"))
+		_draw_header_box(Rect2(0, 2, LABELS - 2, HEADER - 7), Color("606060"))
+		draw_string(font, Vector2(0, 20), workbench._scene_title(), HORIZONTAL_ALIGNMENT_CENTER, LABELS - 2, 13)
+
+
+	func _draw_divisions(font: Font, last: float) -> void:
 		var pixels := _timeline_width() / _visible_duration()
 		var step := RulerScale.interval(pixels, FPS)
 		if step <= 0:
@@ -1739,11 +1745,14 @@ class Timeline extends Control:
 		# 代替書体でも時刻の末尾を切らず、幅が足りない時だけ表示の間隔を広げる。
 		var label_width := font.get_string_size(_ruler_label(last), HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 		var stride := maxi(1, ceili((label_width + 4.0) / (major * pixels)))
-		for i in range(floori(_view_start / major), floori(last / major) + 1):
+		# 直前のラベルの末尾と、再生位置用の右余白に入るラベルの先頭も見せる。
+		var first := floori(_view_start / major)
+		var stop := floori(ruler_time(size.x) / major) + 1
+		for i in range(first - posmod(first, stride), stop, stride):
 			var at := i * major
-			var x := pixel(at)
-			if i % stride == 0 and x >= LABELS - 0.01 and x + 1 + label_width <= size.x:
-				draw_string(font, Vector2(x + 1, 14), _ruler_label(at), HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
+			draw_string(font, Vector2(pixel(at) + 1, 14), _ruler_label(at), HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
+		for i in range(first, stop):
+			var at := i * major
 			for j in divisions:
 				var tick := pixel(at + major * j / float(divisions))
 				if tick >= LABELS and tick < size.x:
