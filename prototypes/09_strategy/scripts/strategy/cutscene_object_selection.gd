@@ -16,9 +16,14 @@ const COMMANDS := {
 
 
 # 時間は秒、帯の終了位置は次の帯と共有できる境界。表示上の最終コマはその直前。
+static func frame_span(track: Dictionary, fps: float) -> Vector2i:
+	return Vector2i(floori(float(track.start) * fps + 0.00001), ceili(float(track.end) * fps - 0.00001) - 1)
+
+
 static func _matches(track: Dictionary, frame: int, fps: float, mode: Mode) -> bool:
-	var first := floori(float(track.start) * fps + 0.00001)
-	var last := ceili(float(track.end) * fps - 0.00001) - 1
+	var span := frame_span(track, fps)
+	var first := span.x
+	var last := span.y
 	match mode:
 		Mode.ALL: return true
 		Mode.STARTING: return first >= frame
