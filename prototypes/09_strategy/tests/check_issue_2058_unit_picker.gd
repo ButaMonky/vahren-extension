@@ -149,6 +149,10 @@ func _process(_delta: float) -> bool:
 	# #2122：編成画面の戦闘時間と、味方・敵の欄の絵・右クリックで外す。
 	var picker: Node = _picker
 	picker._load_stage("stage.json", true)
+	# #2133：戦闘時間の既定は舞台の time_limit_sec（無ければ既定の秒数）。
+	_check(picker.stage_seconds({"time_limit_sec": 520}) == 520 and picker.stage_seconds({}) == 300,
+		"戦闘時間の既定は舞台の time_limit_sec（無ければ 300 秒）")
+	_check(int(picker._seconds.value) == picker.stage_seconds(picker.stage), "舞台を読むと戦闘時間がその舞台の既定になる（%d 秒）" % int(picker._seconds.value))
 	picker.teams = [[{"leader": "soldier", "troops": [{"type": "soldier", "count": 2}]}], [{"leader": "soldier", "troops": []}]]
 	picker._refresh_teams()
 	picker._seconds.value = 42

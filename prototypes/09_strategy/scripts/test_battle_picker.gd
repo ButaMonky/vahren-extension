@@ -51,6 +51,7 @@ var _profile := UnitProfilePanel.new()
 var _trees: Array[Tree] = []
 var _count := SpinBox.new()
 var _seconds := SpinBox.new()   # 戦闘時間（秒）
+var _saved_seconds := 0         # 前に自分で選んだ戦闘時間（同じ舞台で、舞台の既定と違うときだけ。#2133）
 var _status := Label.new()
 
 
@@ -75,6 +76,11 @@ func _ready() -> void:
 	_build()
 	if saved.get("teams") is Array and saved.get("stage_file") == stage_file:
 		_pending_teams = saved.teams
+	# 前の戦闘時間は、同じ舞台で、その時の舞台の既定から自分で変えていたときだけ使う（#2133）。
+	#   そうでなければ、舞台を読み終えた所で舞台の time_limit_sec（無ければ既定の秒数）にする。
+	var saved_seconds := BattleTime.authored_seconds(saved.get("seconds"))
+	if saved_seconds > 0 and saved.get("stage_file") == stage_file and saved_seconds != int(saved.get("seconds_default", saved_seconds)):
+		_saved_seconds = saved_seconds
 	if BattleTime.authored_seconds(saved.get("seconds")) > 0:
 		_seconds.value = BattleTime.authored_seconds(saved.get("seconds"))
 	_load_stage(stage_file)
@@ -240,6 +246,8 @@ func _apply_loaded(loaded: Dictionary) -> void:
 	attributes = loaded.get("attributes", {})
 	StageCache.remember({"file": loaded.file, "time": loaded.time, "stage": stage, "units": units, "attributes": attributes})
 	_profile.face_colorkey = stage.get("face_colorkey")
+	_seconds.value = _saved_seconds if _saved_seconds > 0 else stage_seconds(stage)
+	_saved_seconds = 0
 	_status.text = "　兵種 %d" % units.size() if not stage.is_empty() else "　読めませんでした：" + stage_file
 	_start_button.disabled = false
 	if _pending_teams is Array:
@@ -247,6 +255,12 @@ func _apply_loaded(loaded: Dictionary) -> void:
 		_pending_teams = null
 		_refresh_teams()
 	_refresh_list()
+
+
+# 舞台の戦闘時間の既定（秒）。舞台に time_limit_sec があればそれ（原作の作品は原作の上限に合わせる、#2133）。
+static func stage_seconds(st: Dictionary) -> int:
+	var authored := BattleTime.authored_seconds(st.get(BattleTime.RULE_FIELD))
+	return authored if authored > 0 else BattleTime.DEFAULT_SECONDS
 
 
 func _refresh_list() -> void:
@@ -377,7 +391,8 @@ func _start_battle() -> void:
 		return
 	var battle := SquadBuilder.battle_stage(stage, teams)
 	battle[BattleTime.RULE_FIELD] = int(_seconds.value)
-	var setup := {"stage_file": stage_file, "teams": teams.duplicate(true), "seconds": int(_seconds.value)}
+	var setup := {"stage_file": stage_file, "teams": teams.duplicate(true), "seconds": int(_seconds.value),
+		"seconds_default": stage_seconds(stage)}
 	var file := FileAccess.open(REMEMBER, FileAccess.WRITE)
 	if file != null:
 		file.store_string(JSON.stringify(setup))
