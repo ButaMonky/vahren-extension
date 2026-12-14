@@ -33,7 +33,17 @@ func _run() -> void:
 		var original: int = line.scale_level()
 		await _ctrl_drag(name_point, Vector2(0, 20))
 		_check(line.row_height == 38 and line.scale_level() == original, "段名で高さ大")
-		_check(line.custom_minimum_size.y == line.HEADER + 38 * line.rows.size(), "全体の高さ")
+		# 末尾の空き段が一部だけ見える場合も、先頭は行境界に置く。
+		var visible := ceili((scroll.size.y - 33) / 38.0)
+		var travel := (100 - visible) * 38
+		_check(line.rows.size() == 100 and line.custom_minimum_size.y == scroll.size.y + travel, "表示領域と全体の高さ")
+		scroll.scroll_vertical = 99999
+		await _settle()
+		_check(scroll.scroll_vertical == travel, "最下部まで整数行で送る")
+		var edge := Vector2(130, scroll.scroll_vertical + scroll.size.y - 1)
+		_check(line._row_data(edge).get("layer", 0) == 100, "下端の最終段を指せる")
+		scroll.scroll_vertical = 0
+		await _settle()
 		_check(line._row_at(Vector2(40, 33 + 38 * 3)) == 3, "段名の境界")
 		_check(line._hover_at(Vector2(line.pixel(1), 33 + 38 * 2 - 4)) == 1, "広げた帯の下端を取得")
 		var point := Vector2(line.pixel(2.0), 112)
