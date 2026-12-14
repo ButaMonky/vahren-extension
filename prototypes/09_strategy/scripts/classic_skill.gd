@@ -95,7 +95,7 @@ const FIELDS := [
 	["drop_degree", "落ちる角度（度）", "num", 4, "drop の落ちてくる向きを真上からずらす（見た目だけ）"],
 	["drop_degree2", "落ちる向きの乱数の端", "num", 4, "0 でなければ drop_degree〜これの乱数を1発ごとに使う（原作 0x549AF4）"],
 	["slide", "撃ち手が滑る距離（px）", "num", 4, "技を使ったとき撃ち手が滑る。正＝目標の側、負＝反対。slide_stamp が無ければ元の所へ戻る"],
-	["slide_speed", "滑る速さ（px/コマ）", "num", 4, "省略は4"],
+	["slide_speed", "滑る速さ", "num", 4, "原作の数（100 なら 1コマに 1px、#2049）。sword・status は既定の速さ（4px/コマ）に掛ける %。省略・0 は既定の 4px/コマ"],
 	["slide_delay", "滑り始めの遅れ（コマ）", "num", 4, ""],
 	["slide_stamp", "滑った先に留まる", "mixed", 4, "on なら戻らない（行けない所に当たったら戻る）"],
 	["follow", "先頭の弾について行く", "mixed", 4, "rush の2発目からが先頭の弾の後ろに並んで進む。数なら間（px）"],
@@ -371,9 +371,11 @@ const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", 
 	"circle_radius", "circle_spin", "throw_max", "resize_interval", "resize_start", "resize_reverse",
 	"resize_w", "resize_w_start", "resize_w_min", "resize_w_max", "resize_h", "resize_h_start", "resize_h_min",
 	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
-	"resize_s_min", "resize_s_max", "slide", "slide_speed", "slide_delay", "afterdeath_kind", "summon_level",
+	"resize_s_min", "resize_s_max", "slide", "slide_delay", "afterdeath_kind", "summon_level",
 	"knock", "knock_power", "attack_us"]
 const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
+# 滑る速さの既定（px/コマ）。C++ の既定（battle_native_classic.cpp の slide_speed）と同じ。
+const SLIDE_SPEED_DEFAULT := 4.0
 # 原作の yorozu の名前 → 同じ意味の欄（#1585。公開の説明：movetype circle の type・radius、throw の thm）。
 const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
 # 原作の homing の言葉 → 度（#1915）
@@ -509,6 +511,14 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	var knock_speed: Variant = part.get("knock_speed")
 	if (knock_speed is int or knock_speed is float) and is_finite(float(knock_speed)) and float(knock_speed) > 0.0:
 		out["knock_speed"] = float(knock_speed) * 0.01
+	# 滑る速さ（#2049、原作 0x59ABCE・0x545032）：原作は数 × 0.01 で持つ。sword・status は既定の速さに掛ける倍率、
+	# それ以外は 1コマに進む px。0・書いていないは C++ の既定（4px/コマ）。
+	var slide_speed: Variant = part.get("slide_speed")
+	if (slide_speed is int or slide_speed is float) and is_finite(float(slide_speed)) and float(slide_speed) > 0.0:
+		var per_frame := float(slide_speed) * 0.01
+		if String(part.get("func", "")) in ["sword", "status"]:
+			per_frame *= SLIDE_SPEED_DEFAULT
+		out["slide_speed"] = per_frame
 	# 段階6（#1585）：原作の yorozu の補足（type・radius・thm）は、同じ意味の欄が無いときだけ使う。
 	var extra := yorozu_values(part.get("yorozu"))
 	for key: String in YOROZU_FIELDS:
