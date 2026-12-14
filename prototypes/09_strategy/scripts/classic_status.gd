@@ -9,6 +9,8 @@
 #          direct が on なら足す数。耐性・summon_max は足す数（耐性は 100 で 10、−100 で 0）
 #   yorozu add2 で並べた能力ごとの値（"attack*120, magic*130" か辞書）。書いた能力は time の代わりにこれを使う
 # まだ扱わないもの：training・movetype（と add）・value（意味が分からない）。読み飛ばす。
+# 兵種の欄 classic_move_scale（#2061）：作品の移動力 1 が、Ex の移動の速さ（マス/秒）のいくつか。direct で移動力を
+#   足すときだけ、この数を掛けてから足す（作品の数の「+20」を Ex の速さの単位に直す）。書いていなければ 1。
 extends RefCounted
 
 const ClassicSkill := preload("res://scripts/classic_skill.gd")
@@ -72,6 +74,8 @@ static func apply(definition: Dictionary, parts: Array, vt := true) -> Dictionar
 			var value: float = float(each.get(attr, time))
 			if stats.has(attr):
 				var key: String = stats[attr]
+				if direct and attr == "move":
+					value *= move_scale(definition)
 				if not _number(out.get(key)):
 					if not direct:
 						continue
@@ -97,6 +101,12 @@ static func apply(definition: Dictionary, parts: Array, vt := true) -> Dictionar
 				consti[attr] = level
 				out["consti"] = consti
 	return out
+
+
+# 作品の移動力 1 → Ex の移動の速さ（兵種の欄 classic_move_scale、正の数でなければ 1）。
+static func move_scale(definition: Dictionary) -> float:
+	var v: Variant = definition.get("classic_move_scale")
+	return float(v) if (v is int or v is float) and is_finite(float(v)) and float(v) > 0.0 else 1.0
 
 
 static func attrs_of(part: Dictionary) -> Array[String]:
