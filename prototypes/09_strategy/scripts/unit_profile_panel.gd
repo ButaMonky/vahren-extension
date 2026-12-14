@@ -17,6 +17,7 @@ const ICON_COLUMNS := 8
 const FACE_SIZE := Vector2(96, 96)
 const SUB_COLOR := Color("#7fe0ff")
 const LABEL_COLOR := Color("#d8d8d8")
+const GIVEN_COLOR := Color(0.6, 1.0, 0.6)   # 部隊の中で付いた技（#2126）
 const CHANGED_COLOR := Color("#ffff00")
 const BOX_COLOR := Color(0.0, 0.0, 0.0, 0.35)
 
@@ -68,6 +69,12 @@ func show_unit(def: Dictionary, attributes: Dictionary, rules: Dictionary, live 
 	for pair: Array in [["リーダースキル：", m.leader_skills], ["アシストスキル：", m.assist_skills]]:
 		if not (pair[1] as Array).is_empty():
 			right.add_child(_label(String(pair[0]) + "、".join(PackedStringArray(pair[1])), 13, LABEL_COLOR, true))
+	# 部隊の中で付いた技（原作式のリーダー・アシストスキル、#2126）。live の "given"：[[見出し, [技の名前…]]…]。
+	var given: Variant = live.get("given")
+	if given is Array:
+		for pair: Variant in given:
+			if pair is Array and pair.size() == 2 and pair[1] is Array and not (pair[1] as Array).is_empty():
+				right.add_child(_label(String(pair[0]) + "、".join(PackedStringArray(pair[1])), 13, GIVEN_COLOR, true))
 	var resist := VBoxContainer.new()
 	resist.add_theme_constant_override("separation", 0)
 	right.add_child(resist)

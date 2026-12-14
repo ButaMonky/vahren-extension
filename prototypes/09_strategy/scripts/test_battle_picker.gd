@@ -18,6 +18,7 @@ const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 const UnitProfilePanel := preload("res://scripts/unit_profile_panel.gd")
 const SquadBuilder := preload("res://scripts/test_battle_squads.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
+const ClassicShare := preload("res://scripts/classic_share.gd")
 const SELF_SCENE := "res://scenes/test_battle_picker.tscn"
 const BATTLE_SCENE := "res://scenes/main.tscn"
 const REMEMBER := "user://test_battle_picker.json"
@@ -292,7 +293,13 @@ func _show_selected(_index: int) -> void:
 func _show_tree_unit(team: int) -> void:
 	var item := _trees[team].get_selected()
 	if item != null and units.has(String(item.get_metadata(0)[2])):
-		_profile.show_unit(units[String(item.get_metadata(0)[2])], attributes, rules)
+		var at: Array = item.get_metadata(0)
+		# 部隊の中で付く技（隊長から・部下から、#2126）も、戦闘と同じ計算で出す。
+		var given: Array = []
+		var squads: Array = teams[team]
+		if int(at[0]) >= 0 and int(at[0]) < squads.size():
+			given = ClassicShare.given_lines(squads[int(at[0])], units, stage.get("_battle_transform_skills", {}), int(at[1]))
+		_profile.show_unit(units[String(at[2])], attributes, rules, {"given": given, "team_index": team})
 
 
 func _add_squad(team: int) -> void:

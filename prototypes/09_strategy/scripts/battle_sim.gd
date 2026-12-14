@@ -11,6 +11,7 @@ extends RefCounted
 const BattleMap := preload("res://scripts/battle_map.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 const ClassicStatus := preload("res://scripts/classic_status.gd")
+const ClassicShare := preload("res://scripts/classic_share.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
@@ -319,6 +320,7 @@ var _objective_zone_count := 0            # take・hold で範囲を持つ条件
 var objective_warnings := PackedStringArray()  # 存在しない名前の警告（試験で数える。表示には使わない）
 var objective_result := {}                # 勝ち条件で決着したとき {"index", "kind"}。それ以外は空
 var stage_squad_ids := PackedInt32Array()  # 戦闘設定の並び → 実際の部隊番号。配置できなかった部隊は -1
+var _given_lines := {}   # 原作式のリーダー・アシストスキルで付いた技（#2126）：{戦闘設定の部隊の番号: {"leader", "leader_lines", "troops": {兵種 ID: 行}}}
 
 
 # マス i の [歩けるか(0/1), 進む重さ, 地形の効果のビット]
@@ -907,6 +909,23 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 				_battle_chapter_values[id] = value
 	# 位置が書かれていない部隊は、配置区域に自動で並べる
 	Deploy.place_stage(map, stage, unit_defs)
+	# 原作式のリーダー・アシストスキル（#2126）：部隊ごとに隊長と部下の技を分け合う（兵種を作る前）。作品のデータは変えない。
+	var shared := ClassicShare.share(stage.get("squads", []), unit_defs, _classic_skills)
+	_given_lines.clear()
+	if not is_same(shared.squads, stage.get("squads")):
+		for i in (stage.squads as Array).size():
+			var row: Variant = stage.squads[i]
+			if not row is Dictionary or is_same(shared.squads[i], row):
+				continue
+			var troop_lines := {}
+			for t in (shared.squads[i].get("troops", []) as Array).size():
+				troop_lines[String(shared.squads[i].troops[t].get("type", ""))] = ClassicShare.given_lines(row, unit_defs, _classic_skills, t)
+			_given_lines[i] = {"leader": String(row.get("leader", "")), "leader_lines": ClassicShare.given_lines(row, unit_defs, _classic_skills, -1),
+				"troops": troop_lines}
+	if not is_same(shared.squads, stage.get("squads")):
+		stage = stage.duplicate()
+		stage["squads"] = shared.squads
+		unit_defs = shared.unit_defs
 	# 兵種
 	types.clear()
 	type_ids.clear()
@@ -6999,3 +7018,20 @@ static func _checkpoint_index(value: Variant, size: int) -> bool:
 
 static func _checkpoint_tick(value: Variant) -> bool:
 	return value is int and value >= 0 and value <= 2000000000
+
+
+# 情報パネルに出す「部隊の中で付いた技」（#2126）：[[見出し, [技の名前…]]…]。無ければ []。
+func given_skill_lines(unit: int) -> Array:
+	if unit < 0 or unit >= squad_of.size() or unit >= utype.size():
+		return []
+	for stage_index: int in _given_lines:
+		if stage_index >= stage_squad_ids.size() or stage_squad_ids[stage_index] != squad_of[unit]:
+			continue
+		var row: Dictionary = _given_lines[stage_index]
+		var type_id := type_ids[utype[unit]] if utype[unit] < type_ids.size() else ""
+		if row.troops.has(type_id):
+			return row.troops[type_id]
+		if type_id == row.leader:
+			return row.leader_lines
+	return []
+
