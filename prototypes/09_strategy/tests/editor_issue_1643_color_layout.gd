@@ -77,5 +77,51 @@ func _run() -> void:
 		_check(width < 82 and font.get_string_size(row.code, HORIZONTAL_ALIGNMENT_LEFT, -1, row._code_size(width)).x <= width, "狭い欄で7文字を表示 %s" % width)
 		_check(row.dropper.get_rect().end.x <= row.size.x / 2, "行中央で採色に入らない")
 		board.free()
+	await _check_color_edit_tooltip()
 	print("色の行配置 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed > 0))
+
+
+# 色相環の案内だけを合わせ、色の入力・値表示・採色の案内は残す。
+func _check_color_edit_tooltip() -> void:
+	for extent: Vector2i in [Vector2i(1920,1080), Vector2i(1366,768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		await _settle()
+		var board := Board.new()
+		root.add_child(board)
+		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		board.edit_shot({"duration":8.0,"layer_order":"free","tracks":[
+			{"id":"a","kind":"text","layer":1,"start":0.0,"end":5.0,
+				"properties":{"text":"甲","color":"#efef00ff","outline_color":"#102030ff"}},
+			{"id":"b","kind":"text","layer":2,"start":0.0,"end":5.0,
+				"properties":{"text":"乙","color":"#405060ff","outline_color":"#708090ff"}}]})
+		var original: Dictionary = board.shot.duplicate(true)
+		var history: Dictionary = board.get_edit_history().duplicate(true)
+		board._select_band(0, false)
+		for selection_size: int in [1, 2]:
+			if selection_size == 2:
+				board._select_band(1, true)
+			await _settle()
+			_check(board._band_selection.size() == selection_size, "単独・同種の複数を選択 %s/%d" % [extent, selection_size])
+			for prop: String in ["color", "outline_color"]:
+				var where: String = "%s/%d/%s" % [extent, selection_size, prop]
+				var caption: Button = board._property_rows[prop].caption
+				var icon: Button = caption.color_icon
+				_check(icon.is_visible_in_tree() and icon.name == &"StoryColorSettings" and icon.accessibility_name == "色設定", "色相環と読み上げ名 " + where)
+				var tip: String = icon.get_tooltip(icon.size / 2)
+				_check(tip.split("\n")[0] == "色を編集", "色相環の1行目は色を編集 " + where)
+				_check(tip.contains("複数選択時は同じ種類の色をまとめて変更"), "一括編集の説明を維持 " + where)
+				var row: Button = board._property_rows[prop].input
+				var code_button: Button = row.code_button
+				_check(code_button.get_tooltip(code_button.size / 2) == "カラーコードを入力（RRGGBB）" and code_button.accessibility_name == "カラーコードを入力", "コード欄の案内と読み上げを維持 " + where)
+				var values: Dictionary = [{"color":"#efef00  RGB 239,239,0", "outline_color":"#102030  RGB 16,32,48"},
+					{"color":"#405060  RGB 64,80,96", "outline_color":"#708090  RGB 112,128,144"}][selection_size - 1]
+				_check(row.get_tooltip(row.size / 2) == values[prop], "見本のコードとRGB値を維持 " + where)
+				var dropper: Button = row.dropper
+				_check(dropper.get_tooltip(dropper.size / 2) == "スポイト　画面内の色を選択（Esc・右クリックで中止）" and dropper.accessibility_name == "スポイト", "スポイトの範囲・中止・読み上げを維持 " + where)
+			var targets: MenuButton = board._color_panel.targets
+			_check(targets.get_tooltip(targets.size / 2) == "編集する色を選択", "色設定見出しの別案内を維持")
+		_check(board.shot == original and board.get_edit_history() == history, "案内参照だけで作品や履歴を変更しない")
+		board.free()
+		await _settle()

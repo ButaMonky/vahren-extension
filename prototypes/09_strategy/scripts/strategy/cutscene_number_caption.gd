@@ -35,7 +35,7 @@ func _init() -> void:
 func add_color_icon(action: Callable) -> void:
 	color_icon = Button.new()
 	color_icon.name = &"StoryColorSettings"
-	color_icon.tooltip_text = "色設定を開く（複数選択時は同じ種類の色をまとめて変更）"
+	color_icon.tooltip_text = "色を編集\n複数選択時は同じ種類の色をまとめて変更"
 	color_icon.accessibility_name = "色設定"
 	color_icon.flat = true
 	color_icon.pressed.connect(action)
