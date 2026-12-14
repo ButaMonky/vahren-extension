@@ -1,0 +1,38 @@
+# 原作に合わせた決め事と、あとで変える場所
+
+原作の作品を Ex で動かすために足した決め事の一覧です。**どれも、あとで作者が変えてよいものです。**
+変えるときは、この表の「変える場所」を見てください。新しく決め事を足したら、ここにも1行足します。
+
+言葉の説明：
+- **決まりのデータ**：`prototypes/09_strategy/data/rules.json`。ゲーム全体の決め事を書くファイルです。
+- **舞台**：戦場ごとのデータ（`stage_*.json`）。決まりのデータと同じ名前の欄を書くと、その戦場だけ舞台の値が使われます（舞台で上書きできる欄は `scripts/battle_sim.gd` の `STAGE_LOOK_RULES`）。
+- **部品の欄**：原作式の技の部品（弾ひとつ）に書く欄です。一覧は `scripts/classic_skill.gd` の `FIELDS`。
+- **照合値**：同じ戦闘を流したとき、必ず同じ結果になるかを確かめる値です。戦闘の計算を変えると変わることがあります。
+
+## 見た目（照合値に関係しない）
+
+| 決め事 | 原作の動き | 変える場所 | Issue |
+|---|---|---|---|
+| 画面の揺れの幅 | shake の数＝揺れるコマ数、幅は 2 ドット固定 | 部品の欄 `shake_power`（ドット、既定 2、上限 64）。強い技ほど大きくすると激しく揺れる | #2103 |
+| 画面の揺れの全体の強さ | ― | 決まりのデータ・舞台の `classic_shake_scale`（1 で原作どおり、0 で揺らさない、2 で 2 倍） | #2103 |
+| 揺れの細かい作り（5 コマごとに向きを返す、画面の端 160 ドットより内側の弾だけ揺らす、shake = on は 30 コマ） | 原作どおり | `scripts/classic_shot_looks.gd` の `SHAKE_ON_FRAMES`・`SHAKE_FLIP_FRAMES`・`SHAKE_SCREEN_MARGIN` | #2096 |
+| 絵の無い弾の描き方 | 描かない | 決まりのデータ・舞台の `classic_shot_blank`（`line`＝光の線で描く・Ex の既定、`none`＝描かない） | #2099 |
+| 浮いた弾の地面の影 | 付けない | 決まりのデータ・舞台の `classic_shot_shadow`（true＝付ける・Ex の既定、false＝付けない） | #2099 |
+| image = @@ | 使った人のユニットの絵を弾にする | `scripts/battle_view.gd` の `_caster_texture` | #2099 |
+| 向きに合わせて回す絵（d360）の向き | 絵は上向きに描く決まり | `scripts/classic_shot_looks.gd` の `angle`（90 度足している所）。部品ごとには `d360_adj` で足せる | #2105 |
+
+## 戦闘の計算（変えると照合値が変わることがある）
+
+| 決め事 | 原作の動き | 変える場所 | Issue |
+|---|---|---|---|
+| 技の mp が負 | 使うと MP が増え、最大 MP を超えて貯まる | `native/core/battle_core.h` の `vt_mp_enough`・`vt_spend_mp`。C++ なので CI で組み直す | #2092 |
+| 回復（吸収など）で MP を足す | 最大で止めるが、もう超えている分は減らさない | `native/core/battle_core.h` の `vt_mp_add_capped` | #2092 |
+| HP回復・MP回復が負 | 行動の回ごとに減り、HP が 0 以下で倒れる（毒でも減る）。MP は 0 で止まる | `native/core/battle_damage.cpp` の `vt_regen`。C++ なので CI で組み直す | #2108 |
+| pair_next・just_next | 技を出すのと同時に、同じ所から同じ目標へ出す（pair_next は見た目用） | `native/core/classic_core.cpp` の `ClassicRunner::cast` | #2101 |
+| next_order と rush | rush の i 発目は一覧の i 番目を出す | `native/core/classic_core.cpp` の `spawn_part`（`order_cursor = i`） | #2101 |
+| 編成画面で作った隊長の技 | 兵種の技をそのまま使う | `scripts/battle_sim.gd` の `_leader_motion_types` | #2089 |
+
+## まだ切り替えの欄が無いもの
+
+「戦闘の計算」の表のものは、今は決まりのデータで切り替えられません。変えたくなったら、その行の「変える場所」を直すか、
+切り替えの欄（決まりのデータの名前）を足す Issue を立ててください。
