@@ -17,6 +17,7 @@ const DRAG_PER_PIXEL_MAX := 10.0
 const DRAG_PER_PIXEL_MIN_RATIO := 0.05
 
 var inspector_row := false
+var dash_at_zero := false
 var endpoint := false
 var coordinate := false
 var key_time := INF
@@ -78,6 +79,8 @@ func _draw_step(button: Button, plus: bool) -> void:
 
 # 小数部は最低2桁を確保する。
 func _display_number() -> String:
+	if dash_at_zero and value == 0.0:
+		return "---"
 	return "%.*f" % [digits if digits >= 0 else maxi(2, step_decimals(step)), value]
 
 

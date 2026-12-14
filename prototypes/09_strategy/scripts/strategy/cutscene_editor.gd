@@ -5810,6 +5810,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		if numeric:
 			var slider := PropertySlider.new()
 			slider.inspector_row = true
+			slider.dash_at_zero = track.kind == "text" and prop == "reveal_speed"
 			if prop in ["layers", "target_layer", "focus_layer"] or (track.kind == Cuts.TIME_CONTROL_OBJECT and prop in ["frame_drop", "repeat"]):
 				slider.digits = 0
 			var shown := Cuts.shown_value(track.kind, prop, float(value))
@@ -6565,6 +6566,7 @@ func _text_settings(track: Dictionary) -> void:
 	body.text_changed.connect(_edit_text_body.bind(body, track))
 	preload("cutscene_text_style.gd").add_body(self, body)
 	_text_panel.bind_source(body)
+	preload("cutscene_text_style.gd").add_options(self, track)
 	var extra := _fields.get_child_count()
 	_text("話し手", String(track.get("speaker", "")), _edit_track_string.bind(track, "speaker", "話し手")).name = &"TextSpeaker"
 	_text("声（音声ファイル）", String(track.get("voice", "")), _edit_track_string.bind(track, "voice", "声")).name = &"TextVoice"
