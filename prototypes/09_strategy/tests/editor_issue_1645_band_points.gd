@@ -51,10 +51,12 @@ func _run() -> void:
 		board.seek(6.0)
 		await _settle()
 		var line := board._timeline
+		var click := line.time_at(Vector2(line.pixel(2.0), 0).x)
+		print(extent, " 2秒の座標を再変換したコマ ", "%.10f" % (click * line.FPS))
 		await _press_point(await _band(board, 2.0), "中間点を追加")
 		_check(board.shot.tracks[0].midpoints == [2.0] and board.time == 6.0, "再生位置を動かさず追加")
 		var menu := await _band(board, 2.0)
-		_check(_disabled(menu, "中間点を追加") and not _disabled(menu, "中間点を削除"), "重複を防ぎ削除可")
+		_check(not _disabled(menu, "中間点を追加") and not _disabled(menu, "中間点を削除"), "次の空きへの追加と現在の点の削除が可能")
 		menu.hide()
 		await _settle()
 		await _press_point(await _band(board, 3.0), "中間点を追加")
