@@ -14,15 +14,17 @@ func _run() -> void:
 		root.add_child(board)
 		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		board.edit_shot({"duration":5.0,"tracks":[]})
+		await _settle()
+		var editor_hints := _edit_preview_hints(board)
 		var layout := board._panel_layout
 		layout._set_open("player",true)
 		await _settle()
-		await _strip(board,false)
+		await _strip(board,false,editor_hints)
 		layout._detach("player")
 		await _settle()
 		board._scene_player.get_window().size = Vector2i(1359,320)
 		await _settle()
-		await _strip(board,true)
+		await _strip(board,true,editor_hints)
 		layout._integrate("player")
 		await _settle()
 		board.free()
@@ -30,7 +32,7 @@ func _run() -> void:
 	quit(int(failed>0))
 
 
-func _strip(board: Board, separate: bool) -> void:
+func _strip(board: Board, separate: bool, editor_hints: Array[Array]) -> void:
 	var player := board._scene_player
 	var win := player.get_window()
 	board.seek(0.0)
@@ -68,6 +70,8 @@ func _strip(board: Board, separate: bool) -> void:
 	await _drag(win,player.scrub.get_global_rect().get_center(),Vector2.ZERO)
 	await _settle()
 	_check(absf(board.time-2.5)<0.05,"シークバーの中央へ")
+	_check(editor_hints.size() == 3 and editor_hints == _edit_preview_hints(board),
+		"シーン再生の操作前後で編集プレビューの各ボタンと案内は不変")
 
 
 
@@ -92,10 +96,23 @@ func _tooltips(board: Board) -> void:
 	_check(zoom != null and zoom.get_tooltip(zoom.size * 0.5) == "プレビュー表示の拡大率を変更", "シーン再生: 拡大のツールチップ")
 	_check(player.play.get_tooltip() == "再生" and player.previous.get_tooltip() == "前のコマ" \
 		and player.next.get_tooltip() == "次のコマ" and scenes != null and scenes.get_tooltip() == "シーンリスト", "残り4個の説明は不変")
-	var edit_row := board._preview_row
-	_check(edit_row.stop.get_tooltip() == "停止して再生開始位置へ" \
-		and edit_row.volume.key.get_tooltip() == "プレビュー再生の音量を変更" \
-		and edit_row.lens.key.get_tooltip() == "拡大表示", "編集プレビュー側の独立した説明は不変")
 	_check(board.shot == shot and board.get_edit_history() == history and board.time == previous_time \
 		and not board._playing and board._canvas.monitor_gain == monitor_gain \
 		and AudioServer.get_bus_volume_db(0) == master_gain, "作品・履歴・再生位置・音量は不変")
+
+
+# 編集プレビューの字面は各専用試験へ委ね、ここでは別ボタンへの波及を調べる。
+func _edit_preview_hints(board: Board) -> Array[Array]:
+	var row := board._preview_row
+	var hints: Array[Array] = []
+	var seen: Dictionary[int, bool] = {}
+	for key: Button in [row.stop, row.volume.key, row.lens.key]:
+		if not is_instance_valid(key) or key.get_parent() != row:
+			return hints
+		var id := key.get_instance_id()
+		var hint := key.get_tooltip(key.size * 0.5)
+		if seen.has(id) or hint.strip_edges().is_empty():
+			return hints
+		seen[id] = true
+		hints.append([id, hint])
+	return hints
