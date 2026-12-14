@@ -16,6 +16,21 @@ func _run() -> void:
 		await _settle()
 		var original := board.shot.duplicate(true)
 		var rows := board._property_rows
+		var heading := board.find_child("StoryInspectorFold_object", true, false) as Button
+		var master := board.find_child("StoryInspectorFold_all", true, false) as Button
+		var drawing := board.find_child("StoryInspectorFold_drawing", true, false) as Button
+		var hint := "テキストを表示します\nテキストには各種制御文字が利用出来ます"
+		_check(heading == board._inspector.groups.object.button and heading.text == "テキスト", "本文の設定グループ見出し")
+		_check(heading.tooltip_text == hint and heading.get_tooltip(heading.size / 2.0) == hint, "見出しだけに実機の二行案内")
+		_check(master.get_tooltip(master.size / 2.0) == board.track_title(board._current()) and drawing.tooltip_text == "描画", "全体の帯名と描画の案内を保つ")
+		var history_before: int = board._history.size()
+		heading.pressed.emit()
+		await _settle()
+		_check(not rows.reveal_speed.input.is_visible_in_tree() and rows.x.input.is_visible_in_tree(), "見出しは本文設定だけを閉じる")
+		_check(heading.is_visible_in_tree() and heading.get_tooltip(heading.size / 2.0) == hint, "閉じていても同じ案内")
+		heading.pressed.emit()
+		await _settle()
+		_check(rows.reveal_speed.input.is_visible_in_tree() and board.shot == original and board._history.size() == history_before, "再展開は作品と履歴に影響しない")
 		var names := []
 		for prop: String in rows:
 			if rows[prop].caption.is_visible_in_tree():
@@ -77,6 +92,23 @@ func _run() -> void:
 			_check(canvas._frame_layout(canvas._pose.texts[0]).family == family and board.Cuts.validate(board.shot).is_empty(), "書体を反映")
 			_check(board.undo_edit() and not board._current().has("font_family"), "書体を取り消し")
 			_check(board.redo_edit() and board._current().get("font_family") == family, "書体を再適用")
+		var text_index: int = board.selected
+		board.add_track("audio")
+		await _settle()
+		var audio_heading := board.find_child("StoryInspectorFold_object", true, false) as Button
+		_check(audio_heading != null and audio_heading.get_tooltip(audio_heading.size / 2.0) == audio_heading.text and audio_heading.text != "テキスト", "別の効果にテキストの案内を出さない")
+		board.add_track("portrait")
+		var base_id: String = board._current().id
+		board.add_track("portrait")
+		board._current().clip_base = base_id
+		board.select_track(board.selected)
+		await _settle()
+		var clip_heading := board.find_child("StoryInspectorFold_all", true, false) as Button
+		_check(clip_heading.tooltip_text == "クリッピングで使う帯は通常合成です。マスク・輪郭・残像は使えません。", "全体見出しのクリッピング注意を保つ")
+		board.select_track(text_index)
+		await _settle()
+		var text_again := board.find_child("StoryInspectorFold_object", true, false) as Button
+		_check(text_again != heading and text_again.get_tooltip(text_again.size / 2.0) == hint, "再選択したテキストの見出しも同じ案内")
 		board.free()
 	print("文字設定表示 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
