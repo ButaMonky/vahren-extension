@@ -404,7 +404,7 @@ static func upgrade_layer_order(shot: Dictionary, depth := 0) -> Dictionary:
 	return result
 
 
-static func _validate(shot: Variant, depth: int, count: Array[int], allow_damaged_particle_images: bool) -> String:
+static func _validate(shot: Variant, depth: int, count: Array[int], allow_damaged_particle_images: bool, list_depth := 0) -> String:
 	if depth > COMPOSITION_MAX_DEPTH:
 		return "演出の入れ子は%d段までです。" % COMPOSITION_MAX_DEPTH
 	if not shot is Dictionary or not _num(shot.get("duration")) or float(shot.duration) <= 0.0:
@@ -413,6 +413,23 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 		return "演出のトラックがありません。"
 	if shot.get("layer_order", "free") != "free":
 		return "演出のレイヤーの順番を確認してください。"
+	if shot.has("editor_scenes"):
+		var entries: Variant = shot.editor_scenes
+		if not entries is Array or list_depth >= COMPOSITION_MAX_DEPTH:
+			return "シーンリストを確認してください。"
+		var ids := {}
+		for entry: Variant in entries:
+			if not entry is Dictionary or not entry.get("id") is String or entry.id.is_empty() or ids.has(entry.id):
+				return "シーンのIDが空か重複しています。"
+			ids[entry.id] = true
+			var child: Variant = entry.get("shot")
+			if not child is Dictionary or not child.get("scene_name") is String or not child.get("scene_settings", {}) is Dictionary:
+				return "シーンの設定を確認してください。"
+			# 一覧の独立面は再生上の入れ子を1段消費しない。
+			var child_count: Array[int] = [0]
+			var issue := _validate(child, 0, child_count, allow_damaged_particle_images, list_depth + 1)
+			if not issue.is_empty():
+				return issue
 	var mix: Variant = shot.get("audio_mix", {})
 	if not mix is Dictionary:
 		return "演出の音量は区分ごとに指定してください。"
@@ -566,7 +583,7 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			if not ParticleCollision.valid(track.emitter.get("colliders", [])):
 				return "トラック「%s」の粒子の衝突形状・座標・反応を確認してください。" % track.id
 		if kind == COMPOSITION:
-			var problem := _composition_problem(track, depth, count, allow_damaged_particle_images)
+			var problem := _composition_problem(track, depth, count, allow_damaged_particle_images, list_depth)
 			if not problem.is_empty():
 				return "トラック「%s」：%s" % [track.id, problem]
 		var props: Variant = track.get("properties", {})
@@ -851,7 +868,7 @@ static func _media_time(track: Dictionary, at: float) -> float:
 
 # 参照の実在は作品側で確かめる。ここでは指定の形と埋め込んだ子を検査する。
 static func _composition_problem(track: Dictionary, depth: int, count: Array[int],
-		allow_damaged_particle_images: bool) -> String:
+		allow_damaged_particle_images: bool, list_depth := 0) -> String:
 	if not _valid_source_in(track):
 		return "入れ子の素材を読み始める時刻を確認してください。"
 	if not track.get("loop", false) is bool:
@@ -861,7 +878,7 @@ static func _composition_problem(track: Dictionary, depth: int, count: Array[int
 	if track.has("shot") == track.has("shot_ref"):
 		return "入れ子は参照する演出か、埋め込んだ演出の片方を指定してください。"
 	if track.has("shot"):
-		var problem := _validate(track.shot, depth + 1, count, allow_damaged_particle_images)
+		var problem := _validate(track.shot, depth + 1, count, allow_damaged_particle_images, list_depth)
 		if problem.is_empty() and track.get("loop", false):
 			var length := float(track.shot.duration)
 			if not _valid_composition_loop(track, length):

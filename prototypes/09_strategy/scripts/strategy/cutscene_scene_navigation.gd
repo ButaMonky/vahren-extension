@@ -28,7 +28,7 @@ func prune_ranges(model: Dictionary, ranges: Dictionary = child_ranges) -> void:
 	if ranges.is_empty():
 		return
 	var present := {}
-	for track: Dictionary in model.get("tracks", []):
+	for track: Dictionary in model.get("tracks", []) + model.get("editor_scenes", []):
 		if track.get("shot") is Dictionary and ranges.has(track.id):
 			present[track.id] = true
 			prune_ranges(track.shot, ranges[track.id].children)
@@ -64,7 +64,7 @@ func enter(board: Control, track: Dictionary) -> void:
 		"scroll":line.get_parent().scroll_vertical, "ranges":_capture(line),
 	})
 	var at: float = board._child_positions.get(track.id, 0.0)
-	board._default_scene_title = board.track_title(track)
+	board._default_scene_title = board.track_title(track) if track.has("kind") else track.shot.scene_name
 	board.shot = track.shot
 	board._last_model = board.shot.duplicate(true)
 	var history: Array[Dictionary] = []
@@ -125,3 +125,80 @@ func back_to(board: Control, depth: int) -> void:
 		board._refresh_track_preview()
 		board._record_edit("子シーンの変更を反映", parent.view)
 	board.history_changed.emit()
+
+# 一覧の独立シーンはRootの帯に含めず、作成順に並べる。
+func next_title(root: Dictionary) -> String:
+	var names := {}
+	for item: Dictionary in root.get("editor_scenes", []):
+		names[item.shot.scene_name] = true
+	var i := 1
+	while names.has("Scene%d" % i):
+		i += 1
+	return "Scene%d" % i
+
+
+# 親・子を問わず一覧から作るシーンの所有者はRoot。
+func create_scene(board: Control, caption: String, settings: Dictionary) -> void:
+	if board.shot.is_empty() or not _ready_to_switch(board):
+		return
+	if not parents.is_empty():
+		back_to(board, 0)
+		if not parents.is_empty():
+			return
+	var before: Dictionary = board._edit_view()
+	var entries: Array = board.shot.get("editor_scenes", [])
+	var id: String = board._id("editor_scene", {"tracks": board.shot.tracks + entries})
+	var model := {"scene_name": caption, "duration": board.shot.duration, "layer_order": "free",
+		"tracks": [], "scene_settings": settings}
+	var entry := {"id": id, "shot": model}
+	entries.append(entry)
+	board.shot.editor_scenes = entries
+	board._changed("シーンを新規作成", before)
+	enter(board, entry)
+
+
+# シーンの表示名が重複しても、同じ編集面だけを対象にする。
+func current_scene(board: Control) -> Dictionary:
+	if parents.size() == 1:
+		for entry: Dictionary in parents[0].model.get("editor_scenes", []):
+			if is_same(entry.shot, board.shot):
+				return entry
+	return {}
+
+
+# 独立面はRootの再生用の帯ではない。埋め込みの経路は独立面から辿る。
+func branch(current: Dictionary) -> Dictionary:
+	if parents.is_empty():
+		return current
+	var first: Dictionary = current if parents.size() == 1 else parents[1].model
+	for entry: Dictionary in parents[0].model.get("editor_scenes", []):
+		if is_same(first, entry.shot):
+			return first
+	return parents[0].model
+
+
+# 一覧から別のシーンを選んだ場合は、編集中の面を先にRootへ反映する。
+func switch_scene(board: Control, entry: Dictionary) -> void:
+	if not parents.is_empty():
+		back_to(board, 0)
+	if parents.is_empty() and board.shot.get("editor_scenes", []).any(func(item): return is_same(item, entry)):
+		enter(board, entry)
+
+
+# 取り消しはRootの履歴から行う。埋め込み帯とRootは削除対象にしない。
+func delete_scene(board: Control) -> void:
+	var entry := current_scene(board)
+	if entry.is_empty():
+		return
+	back_to(board, 0)
+	if not parents.is_empty():
+		return
+	var entries: Array = board.shot.get("editor_scenes", [])
+	for i in entries.size():
+		if is_same(entries[i], entry):
+			var before: Dictionary = board._edit_view()
+			entries.remove_at(i)
+			if entries.is_empty():
+				board.shot.erase("editor_scenes")
+			board._changed("シーンを削除", before)
+			return
