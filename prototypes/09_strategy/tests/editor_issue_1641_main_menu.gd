@@ -133,6 +133,10 @@ func _run() -> void:
 	_check(target.get_theme_color("font_hover_pressed_color") == Color.BLACK, "展開中のホバー文字色")
 	view.hide()
 	board.free()
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		await _settle()
+		await _check_first_frame()
 	print("上部メニュー 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -153,3 +157,52 @@ func _choose(menu: PopupMenu, label: String) -> void:
 		_check(false, "選択できない " + label)
 		return
 	menu.index_pressed.emit(i)
+
+
+# 先頭への移動は、再生中でも既定のHomeと同じ位置で止まる。通常の停止は元の位置へ戻る。
+func _check_first_frame() -> void:
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration":8.0, "layer_order":"free", "tracks":[{"id":"one", "kind":"text",
+		"layer":1, "start":0.0, "end":8.0, "properties":{"text":"字幕"}}]})
+	board.select_track(0)
+	await _settle()
+	var original := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var bar := board.find_child("StoryMainMenu", true, false) as HBoxContainer
+	var edit := (bar.get_child(1) as MenuButton).get_popup()
+	var move := edit.get_item_submenu_node(_index(edit, "移動"))
+	var view := (bar.get_child(2) as MenuButton).get_popup()
+	var preview := view.get_item_submenu_node(_index(view, "プレビュー再生"))
+	var row := board._preview_row
+	for route: String in ["通常停止", "停止中のメニュー", "再生中のHome", "再生中のメニュー"]:
+		board.seek(2.25)
+		board._timeline.grab_focus()
+		await _settle()
+		_check(board._timeline.has_focus() and not board._playing and board.time == 2.25, route + " 開始位置")
+		if route != "停止中のメニュー":
+			_choose(preview, "プレビュー再生・一時停止")
+			await _settle()
+			_check(board._playing and board.time > 2.25 and not row.stop.disabled, route + " 再生開始")
+		if route == "通常停止":
+			row.stop.pressed.emit()
+			_check(not board._playing and board.time == 2.25, "通常停止なら再生開始位置へ戻る")
+			continue
+		if route == "再生中のHome":
+			for down in [true, false]:
+				var key := InputEventKey.new()
+				key.keycode = KEY_HOME
+				key.pressed = down
+				root.push_input(key, true)
+		else:
+			_choose(move, "先頭のフレームに移動")
+		_check(board.time == 0.0 and board._status.left.ends_with("1 / 480"), route + " 先頭に移動")
+		await _settle()
+		_check(not board._playing and row.stop.disabled and board.time == 0.0
+			and row.clock.text == "00:00:00.00" and board._status.left.ends_with("1 / 480"), route + " 先頭を維持")
+		if not row.stop.disabled:
+			row.stop.pressed.emit()
+		_check(board.time == 0.0 and board.selected == 0 and board.shot == original
+			and board.get_edit_history() == history and not board.is_edit_dirty(), route + " 旧位置に戻らず作品・履歴を維持")
+	board.free()

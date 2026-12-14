@@ -76,7 +76,7 @@ func setup(editor: Control) -> void:
 		"オブジェクトのグループ化": board._group_bands.bind(false), "オブジェクトのグループ解除": board._group_bands.bind(true),
 		"オブジェクトにフィルタ効果を追加": _effects, "元に戻す": board.undo_edit, "やり直し": board.redo_edit,
 		"次のフレームに移動": board._step_timeline_frame.bind(1), "前のフレームに移動": board._step_timeline_frame.bind(-1),
-		"先頭のフレームに移動": board.seek_display.bind(0.0), "最後のフレームに移動": _last_frame,
+		"先頭のフレームに移動": _first_frame, "最後のフレームに移動": _last_frame,
 		"次のマークに移動": board._jump_marker.bind(1), "前のマークに移動": board._jump_marker.bind(-1),
 		"現在のフレームをマーク": board._mark_current_frame, "指定時間に移動": board._focus_seek,
 		"ズームイン": _preview_step.bind(11), "ズームアウト": _preview_step.bind(9),
@@ -364,6 +364,12 @@ func _add_current(branch: String) -> void:
 func _effects() -> void:
 	board._panel_layout._set_open("inspector", true)
 	board._inspector._popup.call_deferred("effects")
+
+
+# 既定のHomeと同じく一時停止してから先頭へ移動し、再生開始位置も残さない。
+func _first_frame() -> void:
+	board.pause()
+	board.seek_display(0.0)
 
 
 func _last_frame() -> void:
