@@ -62,6 +62,17 @@ func setup(editor: Control) -> void:
 	forward.disabled = true
 	range_start.disabled = true
 	range_end.disabled = true
+	sort_children.connect(_space_before_play)
+
+
+# 整列後、同じ行で右に再生が続くときだけ、シークの余った幅を右の余白へ回す。
+func _space_before_play() -> void:
+	if is_layout_rtl() or not scrub.is_visible_in_tree() or not play.is_visible_in_tree():
+		return
+	var bar := scrub.get_rect()
+	if play.position.x <= bar.end.x or play.get_rect().get_center().y != bar.get_center().y:
+		return
+	scrub.size.x = clampf(play.position.x - bar.position.x - 12, scrub.get_combined_minimum_size().x, bar.size.x)
 
 
 func _key(symbol: String, hint: String, action: Callable) -> Button:
