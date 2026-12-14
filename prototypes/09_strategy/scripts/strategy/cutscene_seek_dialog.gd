@@ -3,6 +3,7 @@ extends "cutscene_time_dialog.gd"
 
 var _frame := 0
 var _player: Control
+var _player_shot: Dictionary
 
 
 static func open(editor: Control, player: Control = null) -> void:
@@ -14,6 +15,8 @@ static func open(editor: Control, player: Control = null) -> void:
 	dialog.title = "指定時間に移動"
 	dialog.board = editor
 	dialog._player = player
+	if player:
+		dialog._player_shot = editor.shot
 	var owner_panel: Control = player if player else editor._timeline
 	owner_panel.get_window().add_child(dialog)
 	dialog._frame = editor._timeline.frame_range._frame(editor._timeline, player.scrub.value if player else editor.time)
@@ -37,7 +40,8 @@ func _update_target(text: String, by_frame: bool) -> void:
 func _submit() -> void:
 	if not visible or ok.disabled:
 		return
-	if _frame < 0:
+	# 親で同名・同内容の別シーンに切り替えても、再生側の古い指定を渡さない。
+	if _frame < 0 or (_player and not is_same(_player_shot, board.shot)):
 		_dismiss()
 		return
 	var line: Control = board._timeline
