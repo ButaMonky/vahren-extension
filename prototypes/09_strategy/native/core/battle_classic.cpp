@@ -1,0 +1,693 @@
+// 原作式の技（#1493 段階2、仕様 docs/codex/tasks/CLASSIC-SKILL.md §2）：戦闘の側のつなぎ。
+// 位置は Ex のマス（1マス＝原作の 32px）。弾の係（classic_core.cpp の ClassicRunner）には px で渡す。
+// ・ClassicBridge：弾の係から戦闘を見る窓（生きているか・位置・当たり・ダメージ）。
+// ・cast_classic：技を使う。pick_classic_profile：どの技を使うか選ぶ。advance_classic_shots：弾を進める。
+// ・突撃（try_classic_charge）・回復（resolve_classic_heal）・召喚（order_classic_summon）・押し出し（slides・knocks）。
+// 技の部品（欄）の読み込みは GDScript の scripts/classic_skill.gd、弾の動きそのものは classic_core.cpp。
+// 全体の地図（どのファイルに何があるか・1刻みの順番・部品の足し方）：docs/battle-code-map.md
+#include "battle_internal.h"
+
+namespace vx {
+
+struct Battle::ClassicBridge : ClassicWorld {
+	Battle &b;
+	explicit ClassicBridge(Battle &p_b) : b(p_b) {}
+	bool unit_alive(int unit) const override {
+		return unit >= 0 && unit < (int)b.units.size() && b.units[unit].alive;
+	}
+	Vec2 unit_center_px(int unit) const override { return b.units[unit].pos * CLASSIC_PX; }
+	void units_in_rect(int team, Vec2 c, float w, float h, bool first, std::vector<int> &out) const override {
+		// 番号の順に見る（辞書の並びに頼らない）。当たりは「ユニットの円」と「弾の四角」の重なり。
+		for (const Unit &o : b.units) {
+			if (!o.alive || o.team == team) continue;
+			const Vec2 p = o.pos * CLASSIC_PX;
+			const float rad = o.radius * CLASSIC_PX;
+			const float dx = std::max(0.0f, std::abs(p.x - c.x) - w * 0.5f);
+			const float dy = std::max(0.0f, std::abs(p.y - c.y) - h * 0.5f);
+			if (dx * dx + dy * dy <= rad * rad) {
+				out.push_back(o.id);
+				if (first) return;
+			}
+		}
+	}
+	// 当たる相手（#1892、原作 0x4E58A0〜0x4E5A72 の attack_us の分かれ道）。
+	//   1＝敵ではなく味方の側、2＝もう片方の側にも、4＝自分にも。7 は自分だけ（原作は 7 のとき側の判定を飛ばして自分だけ見る）。
+	void victims(const ClassicShot &shot, const ClassicPart &part, bool first, std::vector<int> &out) const override {
+		const int us = part.attack_us;
+		// 混乱（#1894、原作 0x4E58A0 の前段）：撃ち手の混乱の値が負なら、乱数 0〜99 が confusion_miss 未満のとき狙う側を入れかえる。
+		bool flip = false;
+		if (b.rules.vt.enabled && shot.owner >= 0 && shot.owner < (int)b.units.size() &&
+				b.units[shot.owner].vt_status[VT_ST_CONFUSION] < 0.0f) {
+			flip = b.vt_roll(100) < b.rules.vt.confusion_miss;
+		}
+		if (us == 0 && !flip) {
+			units_in_rect(shot.team, shot.pos, shot.w, shot.h, first, out);
+			return;
+		}
+		for (const Unit &o : b.units) {
+			if (!o.alive) continue;
+			bool take;
+			if (o.id == shot.owner) {
+				take = (us & 4) != 0;
+			} else if (us == 7) {
+				take = false;
+			} else {
+				const bool aimed = (((us & 1) != 0) != flip) == (o.team == shot.team);   // 狙う側（1 なら味方の側）
+				take = aimed || (us & 2) != 0;
+			}
+			if (!take) continue;
+			const Vec2 p = o.pos * CLASSIC_PX;
+			const float rad = o.radius * CLASSIC_PX;
+			const float dx = std::max(0.0f, std::abs(p.x - shot.pos.x) - shot.w * 0.5f);
+			const float dy = std::max(0.0f, std::abs(p.y - shot.pos.y) - shot.h * 0.5f);
+			if (dx * dx + dy * dy <= rad * rad) {
+				out.push_back(o.id);
+				if (first) return;
+			}
+		}
+	}
+	Vec2 unit_facing(int unit) const override {
+		return unit >= 0 && unit < (int)b.units.size() ? b.units[unit].facing : Vec2(1, 0);
+	}
+	void turn_unit(int unit, Vec2 dir) override {
+		if (unit >= 0 && unit < (int)b.units.size() && dir.length_sq() > 1e-6f) b.units[unit].facing = dir.normalized();
+	}
+	int unit_kind(int unit) const override {
+		const Unit &o = b.units[unit];
+		return o.fixed ? CLASSIC_DEATH_OBJECT : o.summon_source >= 0 ? CLASSIC_DEATH_SUMMON : 0;
+	}
+	bool hit(const ClassicShot &shot, const ClassicPart &part, int victim) override {
+		if (shot.owner < 0 || shot.owner >= (int)b.units.size()) return false;
+		Unit &u = b.units[shot.owner];
+		Unit &o = b.units[victim];
+		// 高い所の補正は今の攻撃と同じ（Ex で足した仕組み）。
+		const int dh = std::clamp(u.h - o.h, 0, b.rules.high_ground_damage_max_steps);
+		const float high = 1.0f + b.rules.high_ground_damage_per_step * (float)dh;
+		const float dmg = b.vt_damage_of(u, o, part.vt, part.range / CLASSIC_PX, 1.0f) * high;
+		o.hp -= dmg;
+		Event e;
+		e.type = EV_HIT;
+		e.a = u.id;
+		e.b = o.id;
+		e.flags = (part.func == CLASSIC_MISSILE ? 1 : 0) | (dh > 0 ? 2 : 0);
+		// exp_per（#1985）：倍率（%）＋1 を 256 倍して flags の上の桁に入れる（0 なら書いていない）。成長の数え方が読む。
+		if (part.exp_per >= 0) e.flags |= (part.exp_per + 1) << 8;
+		e.value = dmg;
+		e.cast_profile = -1;
+		b.events.push_back(e);
+		if (part.flash_hit) {   // 当たった相手の所の光（#1983、原作 0x551177 → 0x576F10）
+			Event f;
+			f.type = EV_CLASSIC_FLASH;
+			f.a = o.id;
+			f.b = -1;
+			f.value = (float)shot.part;
+			b.events.push_back(f);
+		}
+		if (o.hp <= 0.0f && o.alive) {
+			b.kill(o);
+			return !o.alive;
+		}
+		// 状態異常（#1894）：倒れなかった相手だけ。原作はダメージの処理の後段で掛けてから吹き飛ばす。
+		if (!part.add_kind.empty() && o.alive) {
+			b.classic_apply_status(u, o, part, dmg);
+			if (!o.alive) return true;
+		}
+		if (part.knock != 0) knock(shot, part, o);
+		return false;
+	}
+	// 吹き飛ばし（#1892、原作 0x578431〜0x578543）。倒れなかった相手だけ。
+	//   乱数 floor(rand × (knock_power + 1)) が相手の no_knock 以上なら吹き飛ぶ（乱数は knock のある部品だけ引く）。
+	//   向き（原作 0x54D9A0）：速さのあるまっすぐの弾なら弾の進む向き、そうでなければ弾から相手へ。負の knock は逆向き。
+	//   もう一度当たったら残りを上書きする（原作も +0x1E4E0 を書きかえる）。
+	void knock(const ClassicShot &shot, const ClassicPart &part, Unit &o) {
+		const int64_t sides = (int64_t)part.knock_power + 1;
+		const int64_t roll = (int64_t)std::floor((double)b.rng.randf() * (double)sides);
+		if (roll < (int64_t)b.types[o.type].vt.no_knock) return;
+		Vec2 dir = shot.dir;
+		if (part.speed == 0.0f || part.movetype != CLASSIC_MOVE_STRAIGHT) {
+			const Vec2 d = o.pos * CLASSIC_PX - shot.pos;
+			if (d.length_sq() > 1e-6f) dir = d.normalized();
+		}
+		if (dir.length_sq() < 1e-6f) dir = Vec2(1, 0);
+		ClassicKnock &k = o.classic_knock;
+		k.dir = part.knock < 0 ? dir * -1.0f : dir;
+		k.left = (float)std::abs((int64_t)part.knock);
+		k.speed = part.knock_speed > 0.0f ? part.knock_speed : CLASSIC_KNOCK_SPEED;
+		b.has_classic_knocks = true;
+	}
+	float rand01() override { return b.rng.randf(); }
+	void cutin(int number, int owner) override {
+		Event e;
+		e.type = EV_CLASSIC_CUTIN;
+		e.a = owner;
+		e.b = -1;
+		e.value = (float)number;
+		b.events.push_back(e);
+	}
+	void message(int number, int owner) override {
+		Event e;
+		e.type = EV_CLASSIC_MSG;
+		e.a = owner;
+		e.b = -1;
+		e.value = (float)number;
+		b.events.push_back(e);
+	}
+	Vec2 field_px() const override { return Vec2((float)b.W * CLASSIC_PX, (float)b.H * CLASSIC_PX); }
+	void sound(int number, int owner) override {
+		Event e;
+		e.type = EV_CLASSIC_SOUND;
+		e.a = owner;
+		e.b = -1;
+		e.value = (float)number;
+		b.events.push_back(e);
+	}
+};
+
+int Battle::add_classic_part(const ClassicPart &part) {
+	// Lua の部品の後ろに登録の部品を足すと、途中保存の番号がずれるので断る。
+	if (!classic_lua_parts.empty()) return -1;
+	classic_book.parts.push_back(part);
+	return (int)classic_book.parts.size() - 1;
+}
+
+// 部品の次の部品の一覧（next〜just_next）。輪や後で足す部品を指せるよう、部品を全部足した後に呼ぶ。
+bool Battle::set_classic_part_next(int part, int list, const std::vector<int> &next) {
+	if (part < 0 || part >= (int)classic_book.parts.size() || list < 0 || list >= CLASSIC_PART_LISTS) return false;
+	for (int n : next) {
+		if (n < 0 || n >= (int)classic_book.parts.size()) return false;
+	}
+	classic_book.parts[part].list(list) = next;
+	return true;
+}
+
+int Battle::add_classic_skill(int entry_part) {
+	if (entry_part < 0 || entry_part >= (int)classic_book.parts.size()) return -1;
+	classic_book.skills.push_back({entry_part});
+	return (int)classic_book.skills.size() - 1;
+}
+
+bool Battle::set_unit_type_classic_skill(int type, int skill, float range_min_px, float check_px) {
+	if (type < 0 || type >= (int)types.size() || skill < -1 || skill >= (int)classic_book.skills.size()) return false;
+	// 部品の next が範囲の外を指していたら登録しない（読み込む側の誤り）。
+	for (const ClassicPart &p : classic_book.parts) {
+		for (int i = 0; i < CLASSIC_PART_LISTS; i++) {
+			for (int n : p.list(i)) {
+				if (n < 0 || n >= (int)classic_book.parts.size()) return false;
+			}
+		}
+	}
+	UnitType &t = types[type];
+	t.classic_skill = skill;
+	t.classic_range_min = std::max(0.0f, range_min_px);
+	t.classic_check = std::max(0.0f, check_px);
+	return true;
+}
+
+bool Battle::set_unit_type_classic_gun_delay(int type, int key, int delay) {
+	if (type < 0 || type >= (int)types.size() || key < -1 || key > CLASSIC_GUN_KEYS - 1 || (key >= 0 && (delay < 1 || delay > 10000))) return false;
+	types[type].classic_gun_key = key;
+	types[type].classic_gun_delay = key >= 0 ? delay : 0;
+	return true;
+}
+
+bool Battle::set_unit_type_classic_alternates(int type, const std::vector<int> &profiles) {
+	if (type < 0 || type >= (int)types.size() || profiles.size() > 8) return false;
+	for (int p : profiles) {
+		if (p < 0 || p >= (int)types.size() || p == type || types[p].classic_skill < 0) return false;
+	}
+	types[type].classic_alternates = profiles;
+	return true;
+}
+
+// 突撃（#1929）：profile は突撃の技（func charge）を持つ技の型。consti は地形の番号ごとの地形の値（0〜100）。
+bool Battle::set_unit_type_classic_charge(int type, int profile, const std::vector<int> &consti) {
+	if (type < 0 || type >= (int)types.size() || profile < -1 || profile >= (int)types.size() || profile == type) return false;
+	if (profile >= 0 && types[profile].classic_skill < 0) return false;
+	for (int v : consti) {
+		if (v < 0 || v > 100) return false;
+	}
+	types[type].classic_charge = profile;
+	types[type].classic_consti = profile >= 0 ? consti : std::vector<int>();
+	return true;
+}
+
+// 突撃の溜め（原作 0x57C600・0x544E10）：原作は 32px の1歩を踏み出すたびに溜めを 1 増やし、
+// 今いる地形の値（移動の型の consti、無ければ 5）が 8 以上ならさらに 1 増やし、3 以下なら 0 に戻す。
+// 原作は歩けなかった回に 1 減らすが、Ex には「1歩」の決まりが無いので減らさない（仮）。吹き飛ばし・slide の間は数えない。
+void Battle::classic_charge_walked(Unit &u, Vec2 before) {
+	const UnitType &t = types[u.type];
+	if (t.classic_charge < 0 || u.classic_knock.active() || u.classic_slide.active()) return;
+	u.classic_charge_walk += (u.pos - before).length() * CLASSIC_PX;
+	while (u.classic_charge_walk >= 32.0f) {
+		u.classic_charge_walk -= 32.0f;
+		u.classic_charge++;
+		int consti = 5;
+		if (in_map(u.pos) && !terrain_cells.empty()) {
+			const int kind = terrain_cells[cidx(u.pos)].ground;
+			if (kind >= 0 && kind < (int)t.classic_consti.size()) consti = t.classic_consti[kind];
+		}
+		if (consti >= 8) {
+			u.classic_charge++;
+		} else if (consti <= 3) {
+			u.classic_charge = 0;
+		}
+	}
+}
+
+// 突撃を撃つ（原作 0x546A30）：溜めが技の height 以上で、目標が前（8方向で左右 2 つ以内）にいれば、
+// 突撃の技を rush 回（0 なら 1 回）使い、溜めを減らす（rush が 0 なら 0、そうでなければ min(溜め, rush×height)−height）。
+// 届く距離は見ない（原作どおり）。撃てたら true。
+bool Battle::try_classic_charge(Unit &u, Unit &target) {
+	const UnitType &t = types[u.type];
+	if (t.classic_charge < 0 || u.classic_charge <= 0) return false;
+	const UnitType &charge = types[t.classic_charge];
+	const ClassicPart &entry = classic_book.parts[classic_book.skills[charge.classic_skill].entry];
+	if (u.classic_charge < entry.height) return false;
+	const Vec2 d = target.pos - u.pos;
+	if (d.length_sq() < 1e-8f) return false;
+	const auto octant = [](Vec2 v) { return ((int)std::lround(std::atan2(v.y, v.x) / 0.78539816f) + 8) % 8; };
+	const int diff = std::abs(octant(u.facing) - octant(d));
+	if (4 - std::abs(diff - 4) > 2) return false;
+	const int height = std::max(0, (int)entry.height);
+	if (entry.rush < 1) {
+		u.classic_charge = 0;
+	} else {
+		u.classic_charge = std::min(u.classic_charge, entry.rush * height) - height;
+	}
+	bool fired = false;
+	for (int i = 0; i < std::max(1, entry.rush); i++) {
+		fired = cast_classic(u, &target, target.pos, charge) || fired;
+	}
+	if (fired) u.facing = d.normalized();
+	return fired;
+}
+
+bool Battle::classic_heals(const UnitType &t) const {
+	if (classic_heal_part(t) != nullptr) return true;
+	for (int alt : t.classic_alternates) {
+		if (classic_heal_part(types[alt]) != nullptr) return true;
+	}
+	return false;
+}
+
+// 複数の技（#1797）：この技の型（profile、−1 なら自分の型）で、今 o へ使えるか。
+// 原作は技の種類ごとに調べる（0x57C180 から 0x57EB40・0x57F190 など）。ここでは Ex にある決まり
+// （魔力・届く距離・range_min・special・召喚の上限、回復なら届く所に傷ついた味方がいるか）で見る（仮）。
+bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready) const {
+	const UnitType &t = types[profile < 0 ? u.type : profile];
+	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return profile < 0 && (!ready || skill_ready(u));
+	const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
+	if (ready && !skill_ready(u, profile)) return false;
+	// 魔力が足りない技は、待っても使えるとは限らない（原作は使えない技として飛ばして動く）。
+	if (!ready && rules.vt.enabled && !vt_mp_enough(u, profile)) return false;
+	if (ready && classic_gun_waiting(u, t)) return false;   // gun_delay・delay の待ち（#1824・#1862）
+	if (entry.func == CLASSIC_HEAL) {
+		// 回復：届く所（range、0 なら制限なし）に傷ついた味方がいれば使える。
+		const Vec2 origin = u.pos * CLASSIC_PX;
+		for (const Unit &ally : units) {
+			if (!ally.alive || ally.fixed || ally.team != u.team || ally.hp >= ally.max_hp) continue;
+			if (entry.range <= 0.0f || origin.distance_to(ally.pos * CLASSIC_PX) <= entry.range) return true;
+		}
+		return false;
+	}
+	// 自分の技（profile < 0）も届く距離を見る（#1815：ほかの技だけが届くときに、届かない自分の技を撃っていた）。
+	if (!can_attack(u, o, lunge, false, profile)) return false;
+	const float distance = (u.pos * CLASSIC_PX).distance_to(o.pos * CLASSIC_PX);
+	if (t.classic_range_min > 0.0f && distance < t.classic_range_min) return false;
+	if (entry.special > 0) {
+		if (entry.special < 100 && u.classic_specials >= entry.special) return false;
+		if (entry.func != CLASSIC_SUMMON && u.hp >= u.max_hp * 0.5f) return false;
+	}
+	if (entry.func == CLASSIC_SUMMON) {
+		if (entry.special == 0 && u.classic_summons >= t.classic_summon_max) return false;
+		if (t.classic_check > 0.0f && distance > t.classic_check) return false;
+	}
+	return true;
+}
+
+bool Battle::classic_any_usable_later(const Unit &u, const Unit &o, float lunge) const {
+	if (classic_choice_usable(u, o, -1, lunge, false)) return true;
+	for (int alt : types[u.type].classic_alternates) {
+		if (classic_choice_usable(u, o, alt, lunge, false)) return true;
+	}
+	return false;
+}
+
+int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) const {
+	if (classic_choice_usable(u, o, -1, lunge)) return -1;
+	for (int alt : types[u.type].classic_alternates) {
+		if (classic_choice_usable(u, o, alt, lunge)) return alt;
+	}
+	return -2;
+}
+
+const ClassicPart *Battle::classic_heal_part(const UnitType &t) const {
+	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return nullptr;
+	const int entry = classic_book.skills[t.classic_skill].entry;
+	if (entry < 0 || entry >= (int)classic_book.parts.size()) return nullptr;
+	const ClassicPart &p = classic_book.parts[entry];
+	return p.func == CLASSIC_HEAL ? &p : nullptr;
+}
+
+// 原作式の回復（#1494 段階3、CLASSIC-SKILL.md §3、解析 §5.1・§16.2）。
+// ・隣に敵がいて range_min ≠ 0 なら使わない。
+// ・距離（中心どうし、px）が range 以内の傷ついた味方に効く。allfunc なら全員（random_space_min より遠い人だけ）、
+//   そうでなければ一番多く体力を失った1人（同じなら近い人、さらに同じなら番号の小さい人。仮）。
+// ・量は威力の元 × pct（守りは引かない。乱数は使わない。仮）。最大体力で止まる。
+// ・効いた人ごとに、その人の所から次の部品を出す（光などの演出に使う）。
+void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
+		const SkillCastGate &casts) {
+	if (classic_gun_waiting(caster, type)) return;   // gun_delay の待ち（#1824）
+	if (heal.range_min > 0.0f && nearest_enemy(caster, rules.engage_radius) >= 0) {
+		const Unit &near = units[nearest_enemy(caster, rules.engage_radius)];
+		if (std::max(0.0f, caster.pos.distance_to(near.pos) - caster.radius - near.radius) <= 0.5f) return;
+	}
+	const Vec2 origin = caster.pos * CLASSIC_PX;
+	std::vector<Unit *> chosen;
+	Unit *best = nullptr;
+	float best_loss = 0, best_distance = 0;
+	for (Unit *target : wounded) {
+		if (!target->alive || target->hp >= target->max_hp) continue;
+		const float distance = origin.distance_to(target->pos * CLASSIC_PX);
+		if (heal.range > 0.0f && distance > heal.range) continue;
+		if (heal.allfunc) {
+			if (distance > heal.random_space_min || target == &caster) chosen.push_back(target);
+			continue;
+		}
+		const float loss = target->max_hp - target->hp;
+		if (best && (loss < best_loss || (loss == best_loss && distance >= best_distance))) continue;
+		best = target;
+		best_loss = loss;
+		best_distance = distance;
+	}
+	if (best) chosen.push_back(best);
+	if (chosen.empty() || !casts.permits(caster, chosen.front(), tick)) return;
+	const float amount = std::max(0.0f, vt_strength_of(caster, heal.vt));
+	if (amount <= 0.0f) return;
+	ClassicBridge bridge(*this);
+	if (classic.shots.empty()) classic.frame_count = (int64_t)(tick - 1) * 100 / std::max(1, rules.tick_rate);
+	const int part_index = (int)(&heal - classic_book.parts.data());
+	bool any = false;
+	for (Unit *target : chosen) {
+		const float before = target->hp;
+		target->hp = std::min(target->max_hp, before + amount);
+		const float recovered = target->hp - before;
+		if (recovered <= 0.0f) continue;
+		any = true;
+		events.push_back({EV_HEAL, caster.id, target->id, 0, recovered, -1});
+		const Vec2 at = target->pos * CLASSIC_PX;
+		classic.follow(classic_book, part_index, type.classic_skill, caster.id, caster.team, at, at - origin, target->id,
+				bridge);
+	}
+	if (!any) return;
+	const Vec2 direction = chosen.front()->pos - caster.pos;
+	if (!heal.allfunc && direction.length_sq() > 0) caster.facing = direction.normalized();
+	spend_skill(caster, type.cooldown * caster.m_cooldown);
+	vt_spend_mp(caster, type);
+	classic_gun_start(caster, type);
+}
+
+// 発動（§2.1）。目標との距離（中心どうし、px）が range_min 以上でなければ使わない。
+// check（届く距離）は今の射程 reach（マス）で can_attack が確かめている。
+bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) {
+	const Vec2 aim = (target ? target->pos : point) * CLASSIC_PX;
+	const Vec2 origin = u.pos * CLASSIC_PX;
+	if (t.classic_range_min > 0.0f && origin.distance_to(aim) < t.classic_range_min) return false;
+	if (classic_gun_waiting(u, t)) {
+		// gun_delay の待ち（#1824）。原作は技を使えなくても行動の回を使うので、待ち（ゲージ）だけ使う。
+		spend_skill(u, t.cooldown * u.m_cooldown);
+		return false;
+	}
+	{
+		const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
+		// 必殺技（special、#1586。原作 0x57BC10）：100 未満なら使えるのはその回数まで。召喚でなければ体力が半分を切ってから（仮）。
+		if (entry.special > 0) {
+			if (entry.special < 100 && u.classic_specials >= entry.special) return false;
+			if (entry.func != CLASSIC_SUMMON && u.hp >= u.max_hp * 0.5f) return false;
+		}
+		// 幻覚（#1894、原作 0x546D58・0x57E788）：幻覚の値が負なら、乱数 0〜99 が illusion_miss 未満のとき技の中身を出さない。
+		// 待ちと魔力は使ったことにする（true を返す）。
+		if (vt_has_status(u, VT_ST_ILLUSION) && vt_roll(100) < rules.vt.illusion_miss) return true;
+		// 召喚（#1583）：弾を出さず、刻みの終わりにユニットを出す。
+		if (entry.func == CLASSIC_SUMMON) {
+			if (!order_classic_summon(u, target, t, entry)) return false;
+			if (entry.special > 0) u.classic_specials++;
+			return true;
+		}
+	}
+	// 弾が無かったあいだのコマは数えない（前の刻みまでに追いついた所から動き始める）。
+	if (classic.shots.empty()) classic.frame_count = (int64_t)(tick - 1) * 100 / std::max(1, rules.tick_rate);
+	ClassicBridge bridge(*this);
+	if (classic.cast(classic_book, t.classic_skill, u.id, u.team, origin, aim, target ? target->id : -1, bridge) <= 0) return false;
+	if (classic_book.parts[classic_book.skills[t.classic_skill].entry].special > 0) u.classic_specials++;
+	// slide（#1690）：入口の部品に slide があれば撃ち手を滑らせる（正＝目標の側）。
+	const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
+	if (entry.slide != 0.0f && entry.slide_speed > 0.0f) {
+		Vec2 dir = (target ? target->pos : point) - u.pos;
+		dir = dir.length_sq() > 1e-6f ? dir.normalized() : u.facing;
+		ClassicSlide &s = u.classic_slide;
+		s.dir = entry.slide > 0.0f ? dir : dir * -1.0f;
+		s.out = std::fabs(entry.slide);
+		s.back = 0;
+		s.speed = entry.slide_speed;
+		s.delay = (float)std::max(0, entry.slide_delay);
+		s.stamp = entry.slide_stamp;
+		has_classic_slides = true;
+	}
+	return true;
+}
+
+// 原作式の召喚の注文（CLASSIC-SKILL.md §2.6、解析 §16.1）。使えない条件に当たれば false。
+// 出す所：向き d は目標への8方向（無ければ向いている方）。check があれば目標の中心 + 方向[d] × 32px、
+// 無ければ自分の中心 + 方向[d] × range（0 なら 32px、仮）。方向[d] は斜めも成分 ±1（仮）。
+bool Battle::order_classic_summon(Unit &u, Unit *target, const UnitType &t, const ClassicPart &part) {
+	if (u.summon_source >= 0 && u.classic_summon_level < 0.0f) return false;   // 今の召喚物は原作式でも呼ばない（Ex の決まり）
+	int alive_units = 0;
+	for (const Unit &o : units) alive_units += o.alive ? 1 : 0;
+	if (alive_units >= 500) return false;   // 原作 btl_unitmax の既定
+	const int count = std::max(1, part.rush);
+	if (part.special == 0 && u.classic_summons >= t.classic_summon_max) return false;
+	const float check = t.classic_check;
+	if (check > 0.0f && (target == nullptr || u.pos.distance_to(target->pos) * CLASSIC_PX > check)) return false;
+	if (part.summon_type < 0 && part.summon_list.empty()) return false;
+	Vec2 toward = target ? target->pos - u.pos : u.facing;
+	if (toward.length_sq() < 1e-8f) toward = u.facing;
+	const float angle = std::round(std::atan2(toward.y, toward.x) / 0.78539816f);
+	const Vec2 step(std::round(std::cos(angle * 0.78539816f)), std::round(std::sin(angle * 0.78539816f)));
+	const float reach = check > 0.0f ? 32.0f : (part.range > 0.0f ? part.range : 32.0f);
+	const Vec2 base = check > 0.0f ? target->pos : u.pos;
+	ClassicSummonOrder order;
+	order.caster = u.id;
+	order.part = (int)(&part - classic_book.parts.data());
+	order.count = count;
+	order.anchor = base + step * (reach / CLASSIC_PX);
+	classic_summon_orders.push_back(order);
+	u.classic_summons += count;
+	return true;
+}
+
+// 刻みの終わりに注文どおり出す。1回の注文で1つの部隊になる（先頭が隊長）。
+// 兵種は summon_type、無ければ summon_list から next_order なら順に、でなければ1体ごとに乱数で選ぶ。
+void Battle::resolve_classic_summons() {
+	const std::vector<ClassicSummonOrder> orders = std::move(classic_summon_orders);
+	classic_summon_orders.clear();
+	const size_t before = units.size();
+	for (const ClassicSummonOrder &order : orders) {
+		if (order.caster < 0 || order.caster >= (int)units.size() || !units[order.caster].alive) continue;
+		const ClassicPart &part = classic_book.parts[order.part];
+		std::vector<int> picks;
+		for (int i = 0; i < order.count; i++) {
+			int type = part.summon_type;
+			if (type < 0) {
+				const int n = (int)part.summon_list.size();
+				type = part.summon_list[part.next_order ? i % n : std::min(n - 1, (int)(rng.randf() * (float)n))];
+			}
+			if (type >= 0 && type < (int)types.size()) picks.push_back(type);
+		}
+		if (picks.empty()) continue;
+		const int caster = order.caster;
+		const int team = units[caster].team;
+		Squad summoned;
+		summoned.id = (int)squads.size();
+		summoned.team = team;
+		summoned.facing = units[caster].facing;
+		summoned.mv.style = squads[units[caster].squad].mv.style;   // 呼んだ人の部隊の動き方を受け継ぐ（#1813）
+		summoned.mv.keep_form = squads[units[caster].squad].mv.keep_form;
+		squads.push_back(summoned);
+		const std::vector<Vec2> slots = formation((int)picks.size() - 1);
+		int placed = 0;
+		for (int type : picks) {
+			Vec2 at = order.anchor;
+			const std::vector<Vec2> spots = summon_positions_at(order.anchor, team, types[type], 1);
+			const int cell = in_map(at) ? cidx(at) : -1;
+			const bool free_here = cell >= 0 && walk[cell] != 2 &&
+					walkable(cell, types[type].fly ? 1 : (layer(types[type].mt) != nullptr ? types[type].mt : 0)) &&
+					!std::any_of(units.begin(), units.end(), [&](const Unit &o) {
+						const float r = o.radius + types[type].radius;
+						return o.alive && (o.pos - at).length_sq() < r * r;
+					});
+			if (!free_here) {
+				if (spots.empty()) continue;
+				at = spots[0];
+			}
+			Squad &squad = squads.back();
+			const int unit = add_unit(squad, type, at, caster);
+			Unit &child = units[unit];
+			child.classic_summon_level = part.summon_level > 0.0f ? part.summon_level : 100.0f;
+			child.h = hts[cidx(child.pos)];
+			child.effects = effects_at(child.pos, child.fly);
+			if (placed == 0) {
+				squad.leader = unit;
+			} else {
+				child.slot = slots[placed - 1];
+			}
+			units[caster].summon_alive++;
+			placed++;
+		}
+		if (placed == 0) squads.pop_back();
+	}
+	if (units.size() != before) next.resize(units.size(), -1);
+}
+
+bool Battle::classic_forward(const UnitType &t) const {
+	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return false;
+	const int entry = classic_book.skills[t.classic_skill].entry;
+	return entry >= 0 && entry < (int)classic_book.parts.size() && classic_book.parts[entry].forward;
+}
+
+// slide を1刻み進める（原作は1コマずつ。1刻みは 100 ÷ 刻みの数 コマ）。行けない所に当たったら、
+// 留まる型でも元の所へ戻る（原作の説明どおり。仮）。留まらない型は滑った分だけ戻る。
+void Battle::advance_classic_slides() {
+	const float frames = 100.0f / std::max(1, rules.tick_rate);
+	bool any = false;
+	for (Unit &u : units) {
+		ClassicSlide &s = u.classic_slide;
+		if (!s.active()) continue;
+		if (!u.alive) {
+			s = ClassicSlide{};
+			continue;
+		}
+		any = true;
+		float budget = frames;
+		if (s.delay > 0.0f) {
+			const float used = std::min(s.delay, budget);
+			s.delay -= used;
+			budget -= used;
+			if (budget <= 0.0f) continue;
+		}
+		float step = s.speed * budget;
+		const bool going = s.out > 0.0f;
+		const float want = std::min(step, going ? s.out : s.back);
+		const Vec2 goal = u.pos + (going ? s.dir : s.dir * -1.0f) * (want / CLASSIC_PX);
+		if (lunge_path_open(u, goal)) {
+			u.pos = goal;
+			if (going) {
+				s.out -= want;
+				if (!s.stamp) s.back += want;
+			} else {
+				s.back -= want;
+			}
+		} else if (going) {
+			// 行けない：ここまで滑った分を戻る（留まる型も、原作の説明では戻っていく）。
+			const float gone = s.stamp ? 0.0f : s.back;
+			s.out = 0;
+			s.back = s.stamp ? 0.0f : gone;
+		} else {
+			s.back = 0;
+		}
+		if (s.out <= 1e-4f) s.out = 0;
+		if (s.back <= 1e-4f) s.back = 0;
+	}
+	has_classic_slides = any;
+}
+
+// 吹き飛ばされている兵を動かす（#1892、原作 0x57ABB2〜0x57AD36）。1コマに speed px、進めない所では動かずに残りを減らす。
+// 原作は一度に動く長さ（4 px 以上）を決めて道を調べ、塞がっていたらその長さを半分にして残りから引く。ここでは刻みの分を引く（仮）。
+void Battle::advance_classic_knocks() {
+	const float frames = 100.0f / std::max(1, rules.tick_rate);
+	bool any = false;
+	for (Unit &u : units) {
+		ClassicKnock &k = u.classic_knock;
+		if (!k.active()) continue;
+		if (!u.alive) {
+			k = ClassicKnock{};
+			continue;
+		}
+		const float want = std::min(k.left, k.speed * frames);
+		const Vec2 goal = u.pos + k.dir * (want / CLASSIC_PX);
+		if (lunge_path_open(u, goal)) u.pos = goal;
+		k.left -= want;
+		if (k.left <= 1e-4f) k = ClassicKnock{};
+		else any = true;
+	}
+	has_classic_knocks = any;
+}
+
+int Battle::add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<ClassicPart> parts) {
+	for (const ClassicLuaGraph &g : classic_lua_graphs) {
+		if (g.key == key) return g.first;
+	}
+	if (parts.empty() || key.empty() || key.size() > 65536 ||
+			classic_lua_parts.size() + parts.size() > (size_t)CLASSIC_LUA_PARTS_MAX) {
+		return -1;
+	}
+	const int fixed = classic_fixed_parts();
+	const int first = (int)classic_book.parts.size();
+	const int count = (int)parts.size();
+	for (ClassicPart &p : parts) {
+		std::array<std::vector<int> *, CLASSIC_PART_LISTS> lists{};
+		for (int i = 0; i < CLASSIC_PART_LISTS; i++) lists[i] = &p.list(i);
+		for (std::vector<int> *list_ptr : lists) {
+			std::vector<int> &list = *list_ptr;
+			for (int &n : list) {
+				if (n >= 0) {
+					if (n >= count) return -1;
+					n += first;
+				} else {
+					n = -n - 1;
+					if (n >= fixed) return -1;
+				}
+			}
+		}
+	}
+	for (const ClassicPart &p : parts) {
+		classic_book.parts.push_back(p);
+		classic_lua_parts.push_back(p);
+	}
+	classic_lua_graphs.push_back({key, first, count});
+	return first;
+}
+
+int Battle::fire_classic_part(int part, int owner, int target, int at_unit) {
+	if (part < 0 || part >= (int)classic_book.parts.size()) return 0;
+	if (owner < 0 || owner >= (int)units.size() || !units[owner].alive) return 0;
+	const Unit &u = units[owner];
+	Vec2 origin = u.pos;
+	if (at_unit >= 0) {
+		if (at_unit >= (int)units.size() || !units[at_unit].alive) return 0;
+		origin = units[at_unit].pos;
+	}
+	int aim_unit = target;
+	if (aim_unit < 0 || aim_unit >= (int)units.size() || !units[aim_unit].alive) aim_unit = -1;
+	if (aim_unit < 0 && u.target >= 0 && u.target < (int)units.size() && units[u.target].alive) aim_unit = u.target;
+	Vec2 aim = aim_unit >= 0 ? units[aim_unit].pos : origin + u.facing;
+	// 自分の所から自分へ（相手の所から出して相手を狙うなど）は、持ち主から相手への向きにする。
+	if ((aim - origin).length_sq() < 1e-6f) aim = origin + (aim_unit >= 0 ? units[aim_unit].pos - u.pos : u.facing);
+	if ((aim - origin).length_sq() < 1e-6f) aim = origin + u.facing;
+	if (classic.shots.empty()) classic.frame_count = (int64_t)tick * 100 / std::max(1, rules.tick_rate);
+	ClassicBridge bridge(*this);
+	return classic.cast_part(classic_book, part, -1, u.id, u.team, origin * CLASSIC_PX, aim * CLASSIC_PX, aim_unit, bridge);
+}
+
+// 原作の 1 秒 100 コマ。Ex の刻みの終わりまでに「刻み × 100 ÷ tick_rate」の切り捨てまでコマを進める。
+void Battle::advance_classic_shots() {
+	ClassicBridge bridge(*this);
+	const int64_t goal = (int64_t)tick * 100 / std::max(1, rules.tick_rate);
+	while (classic.frame_count < goal && !classic.shots.empty()) {
+		classic.step_frame(classic_book, bridge);
+	}
+	// 弾が無いあいだはコマを数えずに追いつく（次の弾は今の刻みから数える）。
+	if (classic.shots.empty()) classic.frame_count = goal;
+}
+
+} // namespace vx

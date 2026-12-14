@@ -1,5 +1,6 @@
 // 召喚 SA（BATTLE-SUMMON-SKILLS.md §7・§12 SA、#1717）の C++ 単体試験。
-// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/summon_skills_native_test.cpp battle_core.cpp classic_core.cpp battle_checkpoint.cpp -o /tmp/ss && /tmp/ss
+// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/summon_skills_native_test.cpp battle_*.cpp classic_core.cpp -o /tmp/ss && /tmp/ss
+// 全部まとめて回すときは native で：bash core_tests/run_all.sh
 // 1. summon_units：中心の近くに出る。join で使い手の部隊の兵になり隊列が並び直る。summon_source・summon_alive。勝敗の後は -1。
 //    今の召喚の出る場所は前と同じ探し方（試験の中に前の関数の写しを置いて比べる）。
 // 2. deferred：溜めの後に EV_SUMMON_DUE が1つ出てユニットは増えない。

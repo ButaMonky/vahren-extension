@@ -1,6 +1,7 @@
 // #1792 ①：範囲の当たり（resolve_area_impact）と回復（resolve_ally_heals）が、技に対象の指定（target）が
 // あるときだけ共通の対象選び（select_targets）を使うことの C++ 単体試験。基準 impact（着弾した地点）も確かめる。
-// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/area_heal_target_test.cpp battle_core.cpp classic_core.cpp battle_checkpoint.cpp -o /tmp/aht && /tmp/aht
+// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/area_heal_target_test.cpp battle_*.cpp classic_core.cpp -o /tmp/aht && /tmp/aht
+// 全部まとめて回すときは native で：bash core_tests/run_all.sh
 #define private public
 #include "battle_core.h"
 #undef private

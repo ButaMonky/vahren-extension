@@ -1,0 +1,452 @@
+// 地図の下調べと、戦闘中の地形の変化。
+// ・どのマスを歩けるか（walkable・can_step・build_edges）、歩いて行ける範囲のまとまり（build_regions：同じまとまりなら歩いて行ける）。
+// ・マスの効果（effects_at）、危ない場所＝流れ・溶岩など（apply_hazards）。
+// ・戦闘中の地形の書き換え（set_cells・set_move_layer・switch_map・set_gate_cells＝門の開け閉め）。
+// 地形の種類を足すとき：データ側（data/terrains）で足せる。ここを変えるのは「歩ける・歩けない」の決まり自体を変えるときだけ。
+// 全体の地図（どのファイルに何があるか・1刻みの順番・部品の足し方）：docs/battle-code-map.md
+#include "battle_internal.h"
+
+namespace vx {
+
+int Battle::cidx(Vec2 p) const {
+	int x = std::clamp((int)p.x, 0, W - 1);
+	int y = std::clamp((int)p.y, 0, H - 1);
+	return y * W + x;
+}
+
+void Battle::set_traversal(const std::vector<uint8_t> &flags, const std::vector<int> &up, const std::vector<int> &down) {
+	borders = flags.size() == size_t(W * H) ? flags : std::vector<uint8_t>{};
+	step_limit = up;
+	drop_limit = down;
+	if (!in_nb[0].empty()) {
+		build_edges(0);
+		build_edges(1);
+		build_regions_mt(0);
+	}
+}
+
+bool Battle::ok(int a, int b, int mt) const {
+	const MoveLayer *L = layer(mt);
+	int up = mt == 1 ? -1 : (L ? L->max_step : rules.max_step);
+	if (mt >= 0 && mt < int(step_limit.size())) up = step_limit[mt];
+	int down = mt >= 0 && mt < int(drop_limit.size()) ? drop_limit[mt] : up;
+	if (mt != 1) {
+		if (walk[a] == 2 || walk[b] == 2 || !walkable(b, mt)) return false;
+		if (!borders.empty() && a != b) {
+			const int dx = b % W - a % W, dy = b / W - a / W;
+			if (dx && dy) {
+				const int c = a + dx, d = a + dy * W;
+				return ok(a,c,mt) && ok(c,b,mt) && ok(a,d,mt) && ok(d,b,mt);
+			}
+			const int value = (borders[std::min(a,b)] >> (dy ? 2 : 0)) & 3;
+			if (value) return value == 1;
+		}
+	}
+	const int diff = hts[b] - hts[a];
+	return (up < 0 || diff <= up) && (down < 0 || -diff <= down);
+}
+
+// マス c にその動き方で入れるか
+bool Battle::walkable(int c, int mt) const {
+	if (mt == 1) {
+		return true;
+	}
+	if (const MoveLayer *L = layer(mt)) {
+		return L->walk[c] == 1;
+	}
+	return walk[c] == 1;
+}
+
+bool Battle::can_step(int ax, int ay, int bx, int by, int mt) const {
+	if (bx < 0 || by < 0 || bx >= W || by >= H) {
+		return false;
+	}
+	return ok(ay * W + ax, by * W + bx, mt);
+}
+
+static const int DIRS[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } };
+
+void Battle::build_edges(int mt) {
+	MoveLayer *L = mt >= 2 && mt - 2 < (int)extra.size() ? &extra[mt - 2] : nullptr;
+	std::vector<int> &nb = L ? L->in_nb : in_nb[mt];
+	std::vector<int> &cost = L ? L->in_cost : in_cost[mt];
+	bool fly = mt == 1;
+	nb.assign(W * H * 8, -1);
+	cost.assign(W * H * 8, 0);
+	for (int i = 0; i < W * H; i++) {
+		int cx = i % W, cy = i / W;
+		for (int k = 0; k < 8; k++) {
+			int dx = DIRS[k][0], dy = DIRS[k][1];
+			int fx = cx - dx, fy = cy - dy;   // from から c へ進む
+			if (fx < 0 || fy < 0 || fx >= W || fy >= H || !can_step(fx, fy, cx, cy, mt)) {
+				continue;
+			}
+			bool diag = dx != 0 && dy != 0;
+			if (diag && (!can_step(fx, fy, fx + dx, fy, mt) || !can_step(fx, fy, fx, fy + dy, mt))) {
+				continue;
+			}
+			int base = fly ? 10 : (L ? L->cost[i] : move_cost[i]);
+			int c = base * (diag ? 14 : 10) / 10;
+			if (!fly) {
+				int up = hts[i] - hts[fy * W + fx];
+				if (up > 0) {
+					c += rules.uphill_cost * up;
+				}
+			}
+			nb[i * 8 + k] = fy * W + fx;
+			cost[i * 8 + k] = c;
+		}
+	}
+}
+
+uint32_t Battle::effects_at(Vec2 p, bool fly) const {
+	uint32_t out = 0;
+	if (!fly && in_map(p)) {
+		out |= terrain_fx[cidx(p)];
+	}
+	for (const Zone &z : zones) {
+		bool in = false;
+		if (z.shape == 0) {
+			in = p.distance_to(Vec2(z.cx, z.cy)) <= z.r;
+		} else {
+			in = p.x >= z.x0 && p.y >= z.y0 && p.x < z.x1 + 1 && p.y < z.y1 + 1;
+		}
+		if (in) {
+			out |= z.effect_bit;
+		}
+	}
+	return out;
+}
+
+// 歩行用の隣接表をたどり、つながったマスに走査順で同じ番号を付ける。
+void Battle::build_regions() {
+	build_regions_mt(0);
+	for (int k = 0; k < (int)extra.size(); k++) {
+		build_regions_mt(k + 2);
+	}
+}
+
+// 動き方 mt の区域番号を作る（0 = 歩き、2 以降 = 追加した動き方。番号の付け方は歩きと同じ）
+void Battle::build_regions_mt(int mt) {
+	MoveLayer *L = mt >= 2 && mt - 2 < (int)extra.size() ? &extra[mt - 2] : nullptr;
+	if (mt == 1 || (mt >= 2 && !L)) {
+		return;
+	}
+	std::vector<int> &region = L ? L->region : this->region;
+	const std::vector<uint8_t> &walk = L ? L->walk : this->walk;
+	const std::vector<int> &in_nb0 = L ? L->in_nb : in_nb[0];
+	region.assign(W * H, -1);
+	std::vector<int> q;
+	int next_id = 0;
+	for (int i = 0; i < W * H; i++) {
+		if (walk[i] != 1 || region[i] >= 0 || is_gate(i)) continue;
+		region[i] = next_id;
+		q.clear();
+		q.push_back(i);
+		for (size_t qi = 0; qi < q.size(); qi++) {
+			int c = q[qi];
+			for (int k = 0; k < 8; k++) {
+				int f = in_nb0[c * 8 + k];
+				// 下りだけ可能な道も区域には含める。実際の進行方向は経路表で判定する。
+				if (f < 0 && mt < int(step_limit.size()) && step_limit[mt] != drop_limit[mt]) {
+					int x = c%W + DIRS[k][0], y = c/W + DIRS[k][1];
+					if (x >= 0 && x < W && y >= 0 && y < H && in_nb0[(y*W+x)*8+k] == c) f = y*W+x;
+				}
+				if (f >= 0 && walk[f] == 1 && region[f] < 0 && !is_gate(f)) { region[f] = next_id; q.push_back(f); }
+			}
+		}
+		next_id++;
+	}
+}
+
+// 区域を比較する。歩けないマスにいる場合は従来の狙い方を使う。
+// 動き方 mt でのマス c の区域番号（飛行・分からないときは -1）
+int Battle::region_in(int mt, int c) const {
+	if (mt == 0) {
+		return c < (int)region.size() ? region[c] : -1;
+	}
+	if (const MoveLayer *L = layer(mt)) {
+		return c < (int)L->region.size() ? L->region[c] : -1;
+	}
+	return -1;
+}
+
+// a が自分の動き方で b のいるマスまで歩いて行けるか（分からないときは真）
+bool Battle::same_region(const Unit &a, const Unit &b) const {
+	int ra = region_in(a.mt, cidx(a.pos)), rb = region_in(a.mt, cidx(b.pos));
+	return ra < 0 || rb < 0 || ra == rb;
+}
+
+void Battle::set_cell_kinds_at(const std::vector<int> &cells, const std::vector<int> &kinds) {
+	for (size_t k = 0; k < cells.size() && k < kinds.size(); k++) {
+		if (cells[k] >= 0 && cells[k] < (int)cell_kind.size()) {
+			cell_kind[cells[k]] = kinds[k];
+		}
+	}
+}
+
+void Battle::set_move_layer(int mt, int max_step, const std::vector<uint8_t> &p_walk, const std::vector<int> &p_cost, const std::vector<float> &p_speed) {
+	if (mt < 2 || (int)p_walk.size() != W * H || (int)p_cost.size() != W * H || (int)p_speed.size() != W * H) {
+		return;
+	}
+	if ((int)extra.size() < mt - 1) {
+		extra.resize(mt - 1);
+	}
+	MoveLayer &L = extra[mt - 2];
+	L.max_step = max_step;
+	L.walk = p_walk;
+	L.cost = p_cost;
+	L.speed = p_speed;
+	build_edges(mt);
+	build_regions_mt(mt);
+}
+
+void Battle::set_layer_cells(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &p_walk, const std::vector<int> &p_cost, const std::vector<float> &p_speed) {
+	if (mt < 2 || mt - 2 >= (int)extra.size()) {
+		return;
+	}
+	MoveLayer &L = extra[mt - 2];
+	for (size_t k = 0; k < cells.size() && k < p_walk.size() && k < p_cost.size() && k < p_speed.size(); k++) {
+		int i = cells[k];
+		if (i >= 0 && i < W * H) {
+			L.walk[i] = p_walk[k];
+			L.cost[i] = p_cost[k];
+			L.speed[i] = p_speed[k];
+		}
+	}
+	build_edges(mt);
+	build_regions_mt(mt);
+	for (Squad &sq : squads) {
+		if (sq.alive && sq.order != ORDER_NONE) {
+			sq.path_tick = -1000;
+		}
+	}
+}
+
+std::vector<int> Battle::regions_of(int mt) const {
+	if (mt == 0) {
+		return region;
+	}
+	if (const MoveLayer *L = layer(mt)) {
+		return L->region;
+	}
+	return std::vector<int>(W * H, -1);
+}
+
+void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std::vector<uint8_t> &p_walk,
+		const std::vector<int> &p_cost, const std::vector<uint32_t> &p_fx, const std::vector<Vec2> &positions) {
+	gate_team.clear();
+	borders.clear();
+	W = w;
+	H = h;
+	hts = heights;
+	walk = p_walk;
+	move_cost = p_cost;
+	terrain_fx = p_fx;
+	zones.clear();
+	hazards.clear();
+	shots.clear();
+	piercings.clear();
+	ricochets.clear();
+	chains.clear();
+	arcs.clear();
+	classic.clear();
+	fields.clear();
+	projectile_grid_tick = -1;
+	pending_area_bursts = 0;
+	pending_summons = 0;
+	impacts.clear();
+	launches.clear();
+	beams.clear();
+	scripted_casts.clear();
+	for (Unit &u : units) {
+		u.defeat_anchor = false;
+		if (u.id < (int)positions.size()) {
+			u.pos = landing(positions[u.id],u.mt);
+		}
+		u.target = -1;
+		u.volley = {};
+		u.strike = {};
+		u.area_burst = {};
+		u.summon_start = u.summon_due = u.summon_profile = -1;
+	}
+	head.assign(W * H, -1);
+	build_edges(0);
+	build_edges(1);
+	for (int k = 0; k < (int)extra.size(); k++) {   // 追加した動き方は、新しいデータが来るまで歩きと同じにしておく
+		extra[k].walk = walk;
+		extra[k].cost = move_cost;
+		extra[k].speed.assign(W * H, 1.0f);
+		build_edges(k + 2);
+	}
+	build_regions();
+	a_g.assign(W * H, 0);
+	a_next.assign(W * H, -1);
+	a_seen.assign(W * H, 0);
+	for (Squad &sq : squads) {
+		sq.path.clear();
+		sq.path_i = 0;
+		sq.path_tick = -1000;
+		if (sq.order == ORDER_MOVE) {
+			sq.order = ORDER_NONE;   // 前の地図での行き先は意味がないので取り消す
+			sq.has_arrive_facing = false;
+		}
+	}
+	for (Unit &u : units) {
+		if (u.alive) {
+			u.effects = effects_at(u.pos, u.fly);
+		}
+	}
+}
+
+void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &heights, const std::vector<uint8_t> &p_walk,
+		const std::vector<int> &p_cost, const std::vector<uint32_t> &p_fx) {
+	if (cells.empty()) {
+		return;
+	}
+	for (size_t k = 0; k < cells.size(); k++) {
+		int i = cells[k];
+		if (i < 0 || i >= W * H) {
+			continue;
+		}
+		hts[i] = heights[k];
+		walk[i] = p_walk[k];
+		move_cost[i] = p_cost[k];
+		terrain_fx[i] = p_fx[k];
+	}
+	build_edges(0);   // 飛ぶユニットの道は地形で変わらない
+	for (int k = 0; k < (int)extra.size(); k++) {   // 追加した動き方も、高さが変わったので作り直す
+		build_edges(k + 2);
+	}
+	build_regions();
+	for (Squad &sq : squads) {
+		if (sq.alive && sq.order != ORDER_NONE) {
+			sq.path_tick = -1000;   // 次の刻みで道を引き直す
+		}
+	}
+}
+
+// 流れ（#817）：前線が通った所（道筋の長さの範囲）だけを見て、いちばん近い点までの距離で当たりを決める。
+// 区間は道筋の順に調べ、同じ距離なら後の区間を使う（曲がり角の外側では、次の区間の向きへ流れる）。
+// dir にはその区間の向きを入れる。
+static bool flow_contains(const Hazard &hz, Vec2 p, int tick, int tick_rate, Vec2 *dir) {
+	if (hz.path.size() < 2 || hz.width <= 0.0f) {
+		return false;
+	}
+	constexpr float far_away = std::numeric_limits<float>::max();
+	float lo = -far_away, hi = far_away;   // 当たっている道筋の長さの範囲（始点からのマス数）
+	if (hz.front_speed > 0.0f) {
+		hi = hz.front_speed * ((float)(tick - hz.t0) / (float)tick_rate);
+		if (hz.tail > 0.0f) {
+			lo = hi - hz.front_speed * hz.tail;
+		}
+	}
+	const float reach = hz.width * 0.5f;
+	float best = reach * reach;
+	bool found = false;
+	float s0 = 0.0f;
+	for (size_t i = 0; i + 1 < hz.path.size() && s0 <= hi; i++) {
+		const Vec2 a = hz.path[i], d = hz.path[i + 1] - a;
+		const float len = d.length();
+		if (len <= 1e-6f) {
+			continue;
+		}
+		const float t_lo = std::max(0.0f, lo - s0), t_hi = std::min(len, hi - s0);
+		s0 += len;
+		if (t_lo > t_hi) {
+			continue;
+		}
+		const Vec2 along = d / len;
+		const Vec2 rel = p - a;
+		const float t = std::clamp(rel.x * along.x + rel.y * along.y, t_lo, t_hi);
+		const float dist = (p - (a + along * t)).length_sq();
+		if (dist <= best) {
+			best = dist;
+			found = true;
+			if (dir != nullptr) {
+				*dir = along;
+			}
+		}
+	}
+	return found;
+}
+
+// 今の刻みで、当たり判定がユニットに当たっているか（時刻・飛んでいるか・形）。流れなら押す向きも返す。
+bool Battle::hazard_hits(const Hazard &hz, const Unit &u, Vec2 *flow_dir) const {
+	if (tick < hz.t0 || tick >= hz.t1 || !u.alive || (u.fly && !hz.hit_fly)) {
+		return false;
+	}
+	if (hz.shape == HAZARD_FLOW) {
+		return flow_contains(hz, u.pos, tick, rules.tick_rate, flow_dir);
+	}
+	if (hz.shape == 0) {
+		return (u.pos - Vec2(hz.cx, hz.cy)).length_sq() <= hz.r * hz.r;
+	}
+	int x = (int)std::floor(u.pos.x), y = (int)std::floor(u.pos.y);
+	return x >= hz.x0 && x <= hz.x1 && y >= hz.y0 && y <= hz.y1;
+}
+
+// 流されている間の歩きの倍率（#818）。重なっていれば一番弱い値を使う（並び順に左右されない）。
+float Battle::swept_walk_scale(const Unit &u) const {
+	float scale = 1.0f;
+	for (const Hazard &hz : hazards) {
+		if (hz.sweep == SWEEP_NONE || !hazard_hits(hz, u)) {
+			continue;
+		}
+		if (hz.sweep == SWEEP_CARRY) {
+			return 0.0f;
+		}
+		scale = std::min(scale, std::clamp(hz.walk_scale, 0.0f, 1.0f));
+	}
+	return scale;
+}
+
+// 時間つきの当たり判定。ユニットは番号の順、当たり判定は登録の順に処理する（同じ種なら同じ結果）
+void Battle::apply_hazards() {
+	for (const Hazard &hz : hazards) {
+		if (tick < hz.t0 || tick >= hz.t1) {
+			continue;
+		}
+		for (Unit &u : units) {
+			Vec2 along;
+			if (!hazard_hits(hz, u, &along)) {
+				continue;
+			}
+			if (hz.shape == HAZARD_FLOW) {   // 流れ：その場所の道筋の向きに押す（#817）
+				if (hz.strength != 0.0f) {
+					try_move(u, u.pos + along * (hz.strength * dt));
+				}
+			} else if (hz.push.x != 0.0f || hz.push.y != 0.0f) {
+				try_move(u, u.pos + hz.push * dt);
+			}
+			if (hz.dps > 0.0f) {
+				float dmg = hz.dps * dt;
+				u.hp -= dmg;
+				if (tick % 6 == 0) {   // 光る演出用。毎刻みだと多すぎるので間引く
+					Event e;
+					e.type = EV_HAZARD;
+					e.a = -1;
+					e.b = u.id;
+					e.value = dmg * 6.0f;
+					events.push_back(e);
+				}
+				if (u.hp <= 0.0f) {
+					kill(u);
+				}
+			}
+		}
+	}
+}
+
+void Battle::set_gate_cells(const std::vector<int> &cells, const std::vector<int> &teams) {
+	gate_team.assign(W * H, -1);
+	for (size_t k = 0; k < cells.size() && k < teams.size(); k++) {
+		if (cells[k] >= 0 && cells[k] < W * H) gate_team[cells[k]] = teams[k];
+	}
+	build_regions();
+	for (Squad &sq : squads) {
+		if (sq.alive && sq.order != ORDER_NONE) sq.path_tick = -1000;
+	}
+}
+
+} // namespace vx

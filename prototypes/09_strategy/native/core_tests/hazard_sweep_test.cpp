@@ -1,7 +1,8 @@
 // 当たり判定の「流され方」（sweep、#818）の試験。none（今まで通り）は押されながら自分の場所へ歩いて戻り、
 // carry は中にいる間は自分で歩かず押す力だけで動き、weaken は戻る歩きが弱まることを確かめる。
 // 途中保存（F5）の写しと戻しで流され方が残ることも確かめる。
-// 組み立て：cd native/core && g++ -std=c++17 -O2 -fno-fast-math -ffp-contract=off -I. ../core_tests/hazard_sweep_test.cpp battle_core.cpp classic_core.cpp battle_checkpoint.cpp -o /tmp/hs && /tmp/hs
+// 組み立て：cd native/core && g++ -std=c++17 -O2 -fno-fast-math -ffp-contract=off -I. ../core_tests/hazard_sweep_test.cpp battle_*.cpp classic_core.cpp -o /tmp/hs && /tmp/hs
+// 全部まとめて回すときは native で：bash core_tests/run_all.sh
 #define private public
 #include "battle_core.h"
 #undef private

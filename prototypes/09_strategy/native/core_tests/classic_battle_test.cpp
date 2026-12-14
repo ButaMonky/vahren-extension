@@ -1,5 +1,6 @@
 // #1493 段階2b：原作式の技を戦闘（Battle）につないだときの C++ 単体試験。自作の数値だけを使う。
-// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/classic_battle_test.cpp classic_core.cpp battle_core.cpp battle_checkpoint.cpp -o /tmp/cbt && /tmp/cbt
+// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/classic_battle_test.cpp classic_core.cpp battle_*.cpp -o /tmp/cbt && /tmp/cbt
+// 全部まとめて回すときは native で：bash core_tests/run_all.sh
 // 弾が飛んで当たる・新方式の式でダメージ・range_min より近いと撃たない・1秒100コマの換算・弾の無い時は数えない。
 #define private public
 #include "battle_core.h"

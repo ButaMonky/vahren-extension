@@ -1,5 +1,6 @@
 // #1314 味方への当たり方（friendly_fire 0/1/2）の C++ 単体試験。
-// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/friendly_fire_test.cpp battle_core.cpp classic_core.cpp battle_checkpoint.cpp -o /tmp/ff && /tmp/ff
+// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/friendly_fire_test.cpp battle_*.cpp classic_core.cpp -o /tmp/ff && /tmp/ff
+// 全部まとめて回すときは native で：bash core_tests/run_all.sh
 // 円範囲の技で、敵の兵・敵の城壁には必ず当たり、味方・自分への当たり方が 0/1/2 のとおりになることを確かめる。
 #define private public
 #include "battle_core.h"

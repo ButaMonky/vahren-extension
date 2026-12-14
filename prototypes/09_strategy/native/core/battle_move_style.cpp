@@ -1,0 +1,256 @@
+// 動き方の型（move_style、#1813）：CPU の部隊の動かし方の種類。
+// classic は原作の動き（解析資料 REF_SIMPLE_BATTLE_ENGINE.md §22。静的解析だけで実機の照合はまだ）を、この戦闘の考え方に写したもの。
+//   原作の「部隊（Troop）」＝ここの部隊、原作の「部隊の中心（最初の生きているユニット）」＝ここの隊長（倒れたら次の人が隊長になる）。
+//   原作の px はこの戦闘のマス×32（原作式の技と同じ換算 CLASSIC_PX）。原作のコマ（1秒＝100コマ）は刻みに直す（classic_ticks）。
+// 入口：update_squad_classic（battle_squad_ai.cpp の update_squad から呼ばれる）。判断は classic_decide、命令は classic_issue。
+// 新しい型を足すときは、このファイルを手本に別のファイル（例：battle_move_style_xxx.cpp）を作るとよい。
+// 全体の地図（どのファイルに何があるか・1刻みの順番・部品の足し方）：docs/battle-code-map.md
+#include "battle_internal.h"
+
+namespace vx {
+
+bool Battle::set_squad_move_style(int squad, int style, bool keep_form) {
+	if (squad < 0 || squad >= (int)squads.size() || style < 0 || style >= MOVE_STYLE_COUNT) return false;
+	Squad &sq = squads[squad];
+	if (sq.mv.style != style) {
+		// 型を変えたら、前の型の状態を消す（兵の追う・下がるも）。
+		sq.mv = SquadMoveState{};
+		sq.mv.style = style;
+		for (int id : sq.members) {
+			units[id].mv.chase = false;
+			units[id].mv.escape = false;
+		}
+	}
+	sq.mv.keep_form = keep_form;
+	if (!keep_form) sq.mv.regroup = false;
+	return true;
+}
+
+// 戦場全体でいちばん近い敵（§22.6「敵を探す距離に上限は無い」）。決まりは nearest_enemy と同じ（同じ距離なら番号の小さい方）。
+int Battle::nearest_enemy_field(const Unit &u) const {
+	const bool needs_live = needs_live_target(u);
+	int best = -1;
+	float best_d = 0.0f;
+	for (const Unit &o : units) {
+		if (!o.alive || o.id == u.id || !enemy_candidate(u, o, needs_live)) continue;
+		const float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
+		if (best < 0 || d < best_d) {
+			best_d = d;
+			best = o.id;
+		}
+	}
+	return best;
+}
+
+// 兵が1人で追い始める距離（原作の attack_range、px）。兵種の欄 > 型の既定 > rules.engage_radius（今の「近くの敵」の広さ）。
+float Battle::classic_attack_range_px(const UnitType &t) const {
+	if (t.move_tuning.attack_range >= 0.0f) return t.move_tuning.attack_range;
+	if (move_params.classic.attack_range_px >= 0.0f) return move_params.classic.attack_range_px;
+	return rules.engage_radius * CLASSIC_PX;
+}
+
+// 隊列の移動の残りの道（原作 0x576BE0、px）。隊長は道の残り、兵はそれに自分の隊列の位置までの距離を足す。
+float Battle::formation_left_px(const Unit &u, const Squad &sq) const {
+	const Unit &leader = units[sq.leader];
+	float left = 0.0f;
+	if (sq.order != ORDER_NONE && !sq.mv.regroup) {
+		Vec2 at = leader.pos;
+		for (size_t i = (size_t)std::max(0, sq.path_i); i < sq.path.size(); i++) {
+			left += at.distance_to(sq.path[i]);
+			at = sq.path[i];
+		}
+		left += at.distance_to(sq.goal);
+	}
+	if (u.id != sq.leader) left += u.pos.distance_to(slot_world(sq, leader.pos, u.slot));
+	return left * CLASSIC_PX;
+}
+
+// 隣に敵がいる（§22.3 の latch）：届いている近接の兵、または届いていて隙間が hand_px 以内の射撃の兵。行動するまで歩かない。
+bool Battle::classic_latched(const Unit &u, const Unit &o) const {
+	const UnitType &t = types[u.type];
+	if (!t.ranged || classic_forward(t)) return true;
+	const float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
+	return gap * CLASSIC_PX <= move_params.classic.hand_px;
+}
+
+// 敵を探した刻みに、追う・下がるを決め直す（原作では行動の回ごと。§22.4 の 0x57D1D0・0x57D680）。
+void Battle::classic_decide(Unit &u, Squad &sq, int tgt) {
+	const MoveStyleParams::Classic &p = move_params.classic;
+	UnitMoveState &m = u.mv;
+	const bool was_chasing = m.chase;
+	m.chase = false;
+	m.escape = false;
+	if (tgt < 0 || u.fixed || sq.mv.regroup || sq.follow_target >= 0 || sq.leash_returning) return;
+	const Unit &o = units[tgt];
+	const UnitType &t = types[u.type];
+	const float distance = u.pos.distance_to(o.pos) * CLASSIC_PX;
+	const bool ai = cpu_drives(sq);
+	if (!t.ranged || classic_forward(t)) {
+		// 近接：attack_range 以内で、隊列の残りの道が 64px（CPU）／32px（人）以下なら、隊列を離れて目標を追う。
+		// 追い始めたら隊列の道は捨てたことになる（原作）ので、続けて追う間は残りの道を見ない。
+		const float limit = ai ? p.chase_path_ai_px : p.chase_path_player_px;
+		m.chase = distance <= classic_attack_range_px(t) && (was_chasing || formation_left_px(u, sq) <= limit);
+		return;
+	}
+	// 射撃：追わない。escape_range 以内に近づかれたら、目標から離れる向きへ escape_run 下がる。
+	const float range = t.move_tuning.escape_range >= 0.0f ? t.move_tuning.escape_range : p.escape_range_px;
+	if (range <= 0.0f || distance > range) return;
+	if (formation_left_px(u, sq) > (ai ? range : p.chase_path_player_px)) return;
+	const float run = t.move_tuning.escape_run >= 0.0f ? t.move_tuning.escape_run : p.escape_run_px;
+	Vec2 away = u.pos - o.pos;
+	away = away.length_sq() > 1e-8f ? away.normalized() : u.facing * -1.0f;
+	Vec2 to = u.pos + away * (run / CLASSIC_PX);
+	to.x = std::clamp(to.x, 0.01f, (float)W - 0.01f);
+	to.y = std::clamp(to.y, 0.01f, (float)H - 0.01f);
+	m.escape = true;
+	m.escape_to = to;
+}
+
+// 動き方 classic の兵の歩き方（§22.4 の IdleMove 0x57C600）：追う先 → 下がる先 → 隊列の位置。
+void Battle::move_classic(Unit &u, Squad &sq, int tgt) {
+	const MoveStyleParams::Classic &p = move_params.classic;
+	UnitMoveState &m = u.mv;
+	const UnitType &t = types[u.type];
+	// wake_range：目標がこれより遠い間は動かない。一度近づいたら以後は使わない。
+	if (!m.woke && t.move_tuning.wake_range > 0.0f) {
+		if (tgt < 0 || u.pos.distance_to(units[tgt].pos) * CLASSIC_PX > t.move_tuning.wake_range) {
+			m.chase = false;
+			m.escape = false;
+			return;
+		}
+		m.woke = true;
+	}
+	if (tgt < 0) m.chase = false;
+	if (m.chase) {
+		const Unit &o = units[tgt];
+		// 高低差で届かない相手へは歩いて寄らない（今の決まりと同じ）。原作は追う先の 32px 手前で止まるが、ここでは
+		// 兵の大きさと技の届く距離が原作と違うので、技が届いた所で止まる（届けば update_unit の攻撃の側に入る）。
+		if (u.fly || std::abs(u.h - o.h) <= rules.melee_max_height_diff) {
+			move_to(u, o.pos, 1.0f);
+			return;
+		}
+		m.chase = false;
+	}
+	if (m.escape) {
+		if (u.pos.distance_to(m.escape_to) * CLASSIC_PX >= p.escape_stop_px) move_to(u, m.escape_to, 1.0f);
+		return;   // 下がる先に着いたら、次に決め直すまで待つ
+	}
+	if (sq.leader == u.id && sq.mv.regroup) return;   // 組み直しの間、中心は待つ（兵は隊列の位置へ戻る）
+	move_in_formation(u, sq, 1.0f);
+}
+
+// 部隊のまとまり（§22.5 の 0x569360）：中心から「隊列の横幅＋中心の直径」以内にいる兵の割合が keep_form_ratio 以上。
+bool Battle::classic_cohesive(const Squad &sq) const {
+	const Unit &centre = units[sq.leader];
+	int alive = 0;
+	float diameter = 0.0f;
+	for (int id : sq.members) {
+		const Unit &x = units[id];
+		if (!x.alive || x.fixed) continue;
+		alive++;
+		diameter += x.radius * 2.0f;
+	}
+	if (alive <= 1) return true;
+	const float columns = std::max(1.0f, std::ceil(std::sqrt((float)alive)));
+	const float reach = diameter / (float)alive * columns + centre.radius * 2.0f;
+	int others = 0, near = 0;
+	for (int id : sq.members) {
+		const Unit &x = units[id];
+		if (!x.alive || x.fixed || id == sq.leader) continue;
+		others++;
+		if (x.pos.distance_to(centre.pos) <= reach) near++;
+	}
+	return others == 0 || (float)near >= (float)others * move_params.classic.keep_form_ratio;
+}
+
+// CPU の部隊に、狙った敵の今の位置へ隊列の移動を出す（§22.5 の 0x5690C0 → 0x569730）。force でなければ、
+// 狙いがあまり動いていないときは道を引き直さない。
+void Battle::classic_issue(Squad &sq, const Unit &leader, bool force) {
+	if (sq.mv.target < 0 || !units[sq.mv.target].alive) return;
+	const Unit &o = units[sq.mv.target];
+	if (!force && sq.order == ORDER_ATTACK && sq.goal.distance_to(o.pos) < 1.0f) return;
+	sq.order = ORDER_ATTACK;
+	sq.has_arrive_facing = false;
+	sq.target_squad = o.squad;
+	sq.goal = o.pos;
+	make_path(sq, leader);
+}
+
+// 動き方 classic の部隊（§22.5）。keep_form の組み直しと、CPU の部隊の命令（中心の狙いの位置へ隊列ごと進む）。
+// CPU が動かす部隊なら命令を出して true（update_squad の今の命令の処理を通らない）。人が動かす部隊は false。
+bool Battle::update_squad_classic(Squad &sq, const Unit &leader) {
+	const MoveStyleParams::Classic &p = move_params.classic;
+	SquadMoveState &m = sq.mv;
+	if (m.keep_form) {
+		const int interval = classic_ticks(p.keep_form_frames);
+		if (m.form_timer < 0) m.form_timer = sq.id % interval;   // 部隊ごとに調べる刻みをずらす（原作は R(0, 100)）
+		if (m.form_timer-- <= 0) {
+			m.form_timer = interval - 1;
+			const bool together = classic_cohesive(sq);
+			if (!together && !m.regroup) {
+				m.regroup = true;
+				for (int id : sq.members) {
+					units[id].mv.chase = false;
+					units[id].mv.escape = false;
+				}
+			} else if (together && m.regroup) {
+				m.regroup = false;
+				classic_issue(sq, leader, true);
+			}
+		}
+	}
+	if (!cpu_drives(sq) || sq.manual || sq.hold) {
+		m.target = -1;
+		m.delay = -1;
+		return false;
+	}
+	// 予約した命令の待ちが終わったら出す。
+	if (m.delay >= 0) {
+		if (m.delay == 0) {
+			m.delay = -1;
+			classic_issue(sq, leader, true);
+		} else {
+			m.delay--;
+		}
+	}
+	const int interval = classic_ticks(p.order_frames);
+	if (m.target >= 0 && !units[m.target].alive) {
+		m.target = -1;
+		m.delay = -1;
+		m.timer = 0;   // 狙いが倒れたら、この刻みに見直す
+	}
+	if (m.timer < 0) m.timer = sq.id % interval;   // 部隊ごとに見直す刻みをずらす
+	if (m.timer-- > 0) return true;
+	m.timer = interval - 1;
+	// 中心（隊長）の狙い。中心が敵を探さない型（回復など）なら、中心からいちばん近い敵。
+	int target = leader.target;
+	if (target < 0 || !units[target].alive || units[target].team == sq.team) target = nearest_enemy_field(leader);
+	if (target < 0) {
+		// 狙う敵がいない命令：全員の行き先を消して止まる。
+		m.target = -1;
+		m.delay = -1;
+		if (sq.order != ORDER_NONE) {
+			sq.order = ORDER_NONE;
+			sq.target_squad = -1;
+			sq.has_arrive_facing = false;
+			sq.path.clear();
+			sq.path_i = 0;
+		}
+	} else if (target != m.target) {
+		// 新しい狙い：R(0, 100) コマ待ってから出す。中心に道が無い（止まっている）ときは待たない。
+		m.target = target;
+		const bool idle = sq.order == ORDER_NONE || sq.path_i >= (int)sq.path.size();
+		if (idle) {
+			m.delay = -1;
+			classic_issue(sq, leader, true);
+		} else {
+			const int frames = std::max(0, rng_index(p.order_delay_frames));
+			m.delay = (int)((float)frames * (float)rules.tick_rate / 100.0f);
+		}
+	} else if (m.delay < 0 && !m.regroup) {
+		classic_issue(sq, leader, false);   // 同じ狙い：動いていれば今の位置へ出し直す
+	}
+	return true;
+}
+
+} // namespace vx

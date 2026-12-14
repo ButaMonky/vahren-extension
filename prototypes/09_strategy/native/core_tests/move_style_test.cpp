@@ -1,6 +1,7 @@
 // 動き方の型（move_style、#1813）の試験。ex（今の動き）は何も変えず、classic（原作の動き、解析資料 §22）は
 // 隊長が遠くから撃っていても部隊ごと進み、近接の兵は自分で敵を追い、射撃の兵は近づかれると下がることを確かめる。
-// 組み立て：cd native/core && g++ -std=c++17 -O2 -fno-fast-math -ffp-contract=off -I. ../core_tests/move_style_test.cpp battle_core.cpp classic_core.cpp battle_checkpoint.cpp -o /tmp/ms && /tmp/ms
+// 組み立て：cd native/core && g++ -std=c++17 -O2 -fno-fast-math -ffp-contract=off -I. ../core_tests/move_style_test.cpp battle_*.cpp classic_core.cpp -o /tmp/ms && /tmp/ms
+// 全部まとめて回すときは native で：bash core_tests/run_all.sh
 #define private public
 #include "battle_core.h"
 #undef private

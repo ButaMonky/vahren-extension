@@ -1,6 +1,7 @@
 // 合図 HA（BATTLE-HOOKS.md §5・§9 HA、#1668）：技を使った（EV_CAST）・踏みとどまる（endure・EV_ENDURE）・
 // 時間で切れない状態（apply_effect の permanent）の C++ 単体試験。
-// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/battle_hooks_native_test.cpp battle_core.cpp classic_core.cpp battle_checkpoint.cpp -o /tmp/bh && /tmp/bh
+// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/battle_hooks_native_test.cpp battle_*.cpp classic_core.cpp -o /tmp/bh && /tmp/bh
+// 全部まとめて回すときは native で：bash core_tests/run_all.sh
 // 1. notify_cast の型だけ、攻撃・連射（始めの1回）・回復・補助・台本の予約で EV_CAST が1回ずつ出る。普通の兵では出ない。
 //    召喚の数の上限で止まったときは出ない。
 // 2. endure の状態の人：倒れる攻撃で体力1で残り、EV_ENDURE が1つ、EV_DEATH は無い。状態が1重減り、0 で外れる。
