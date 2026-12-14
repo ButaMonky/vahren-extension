@@ -101,6 +101,85 @@ func _run() -> void:
 		_check(board._markers().is_empty() and board.undo_edit() and board._markers()[0].name == "渡し舟", "削除と取り消し")
 		var bar := board.find_child("StoryTimelineScale", true, false) as Control
 		_check(bar.size.y == 20 and bar._thumb().position.y == 4, "倍率列とつまみの上下余白")
+		await _mark_scene_guard(board)
 		board.free()
 	print("マークの操作 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# レイヤー編集とは別のシーン一覧窓に、行を選ぶ操作を送る。
+func _select_scene(panel: Control, row: int) -> void:
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = panel.get_global_transform_with_canvas() * Vector2(43, panel.SCENE_TOP + (row + 0.5) * panel.LIST_ROW)
+		event.global_position = event.position
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		event.pressed = down
+		panel.get_window().push_input(event, true)
+	await _settle()
+
+
+# 同名・同じ内容の別シーンには追加しない。元のシーンへ戻った場合は通常どおり確定する。
+func _mark_scene_guard(board: Board) -> void:
+	var layout := board._panel_layout
+	layout._set_open("scenes", true)
+	layout._detach("timeline")
+	layout._detach("scenes")
+	await _settle()
+	var line := board._timeline
+	var host := line.get_window()
+	if host != root:
+		host.size = Vector2i(930, 350)
+		await _settle()
+	var scenes := board._scenes
+	_check(host != root and scenes.get_window() != root and host != scenes.get_window(), "目盛りと一覧を別々の窓に分離")
+	for mode in ["追加", "変更", "往復"]:
+		var scene := {"scene_name":"同名", "duration":8.0, "tracks":[],
+			"markers":[{"name":"鍵", "time":1.0, "locked":true}, {"name":"目印 2", "time":3.0, "no_memo":true}]}
+		var a := {"id":"a", "shot":scene}
+		var b := {"id":"b", "shot":scene.duplicate(true)}
+		var model := {"duration":8.0, "tracks":[], "editor_scenes":[a,b]}
+		board.edit_shot(model)
+		var original := model.duplicate(true)
+		var nav := board._navigation
+		nav.switch_scene(board, b)
+		board.seek(0.75)
+		nav.switch_scene(board, a)
+		board.seek(1.25)
+		line.set_scale_level(20, 0.0)
+		await _settle()
+		await _right(line, Vector2(line.pixel(1.0 if mode == "変更" else 2.0), line._scroll_y() + 22))
+		var menu := host.find_child("StoryRulerMenu", true, false) as PopupMenu
+		_choose(menu, "マークのメモを変更" if mode == "変更" else "フレームをマーク")
+		menu.hide()
+		await _settle()
+		var dialog := host.find_child("StoryMarkDialog", true, false) as Window
+		_check(dialog.visible and dialog.exclusive and is_same(board.shot, a.shot), mode + "：元の窓で開く")
+		dialog.memo.text = "" if mode == "往復" else "元のシーン用"
+		await _select_scene(scenes, 2)
+		_check(is_same(board.shot, b.shot) and board.time == 0.75 and model == original, mode + "：同名の別シーンへ")
+		if mode == "往復":
+			await _select_scene(scenes, 1)
+			_check(is_same(board.shot, a.shot) and board.time == 1.25, "元のシーンへ戻る")
+		var history := board.get_edit_history()
+		var at := board.time
+		dialog.memo.text_submitted.emit(dialog.memo.text)
+		await _settle()
+		_check(not is_instance_valid(dialog) and board.time == at, mode + "：時刻を変えず閉じる")
+		if mode == "往復":
+			var expected := original.duplicate(true)
+			expected.editor_scenes[0].shot.markers.append({"name":"目印 3", "no_memo":true, "time":2.0})
+			_check(model == expected and board.get_edit_history().position == 1, "元のシーンだけに空メモを連番で追加")
+			_check(board.undo_edit() and model == original and board.redo_edit() and model == expected, "追加を一度で取消・再実行")
+		else:
+			_check(model == original and not board.is_edit_dirty(), mode + "：別シーンには書き込まない")
+			_check(board.get_edit_history() == history, mode + "：切替先の履歴を維持")
+		nav.back_to(board, 0)
+		if mode == "往復":
+			_check(board.get_edit_history().position == 1 and board.undo_edit() and model == original, "親で取り消す")
+		else:
+			_check(model == original and not board.is_edit_dirty() and board.get_edit_history().position == 0, mode + "：親の履歴も維持")
+	layout._integrate("timeline")
+	layout._integrate("scenes")
+	await _settle()
