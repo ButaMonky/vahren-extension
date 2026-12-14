@@ -14,7 +14,7 @@ static func fill(menu: PopupMenu, board: Control, track: Dictionary, heading: bo
 		if not blank and i in [3, 5, 7, 9]:
 			menu.add_separator()
 		menu.add_item(ITEMS[i], i)
-		var enabled: bool = i == 0 or (i in [5, 6] and not track.get("locked", false))
+		var enabled: bool = i == 0 or (i in [2, 5, 6] and not track.get("locked", false))
 		if i == 1 and track.is_empty():
 			enabled = not board._navigation.current_scene(board).is_empty()
 		menu.set_item_disabled(menu.item_count - 1, not enabled or board.shot.is_empty())
@@ -36,27 +36,35 @@ static func _current(board: Control, owner: Dictionary, track: Dictionary) -> bo
 		func(t: Dictionary) -> bool: return is_same(t, track)))
 
 
-static func _command(id: int, board: Control, owner: Dictionary, track: Dictionary, heading: bool) -> void:
+static func from_main(board: Control, id: int) -> void:
+	_command(id,board,board.shot,{},true,board.get_window())
+
+
+static func _command(id: int, board: Control, owner: Dictionary, track: Dictionary, heading: bool, host_override: Window = null) -> void:
+	var parent_window := host_override
+	if not parent_window:
+		parent_window = board._timeline.get_window() if heading else board._scenes.get_window()
 	if id == 0 and is_same(board.shot, owner):
-		var host: Window = board._timeline.get_window() if heading else board._scenes.get_window()
-		preload("cutscene_scene_dialog.gd").open(board, host)
+		preload("cutscene_scene_dialog.gd").open(board, parent_window)
 		return
 	if id == 1 and track.is_empty() and is_same(board.shot, owner):
 		board._navigation.delete_scene(board)
 		return
 	if id == 6 and _current(board, owner, track):
-		var host: Window = board._timeline.get_window() if heading else board._scenes.get_window()
-		preload("cutscene_scene_dialog.gd").open(board, host, true, track)
+		preload("cutscene_scene_dialog.gd").open(board, parent_window, true, track)
 		return
-	if id != 5 or not _current(board, owner, track):
+	if id not in [2,5] or not _current(board, owner, track):
 		return
 	var target: Dictionary = track.get("shot", owner)
 	var dialog := preload("cutscene_scene_rename.gd").new()
-	var parent_window: Window = board._timeline.get_window() if heading else board._scenes.get_window()
 	var parent: Node = board if parent_window == board.get_window() else parent_window
 	dialog.force_native = parent_window != board.get_window()
 	parent.add_child(dialog)
 	board.tree_exiting.connect(dialog.queue_free, CONNECT_ONE_SHOT)
+	if id == 2:
+		dialog.confirmed.connect(_duplicate.bind(board,owner,track,target,dialog))
+		dialog.open_duplicate()
+		return
 	dialog.confirmed.connect(_rename.bind(board,owner,track,target,dialog))
 	dialog.open(board._scene_title(track),target,board._navigation.document(owner))
 
@@ -80,3 +88,13 @@ static func _rename(board: Control, owner: Dictionary, track: Dictionary, target
 		settings.label = tag
 		target.scene_settings = settings
 	board._changed(ITEMS[5],before)
+
+
+static func _duplicate(board: Control, owner: Dictionary, track: Dictionary, target: Dictionary, dialog: ConfirmationDialog) -> void:
+	dialog.queue_free()
+	if not is_instance_valid(board) or not _current(board,owner,track) or not is_same(target,track.get("shot",owner)):
+		return
+	var value: String = dialog.caption.text.strip_edges()
+	if not value.is_empty():
+		var at: float = board.time if track.is_empty() else board._child_positions.get(track.id,0.0)
+		board._navigation.duplicate_scene(board,target,value,at)

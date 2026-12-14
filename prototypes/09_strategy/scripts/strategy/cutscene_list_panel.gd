@@ -21,6 +21,7 @@ var _scene_first := 0
 var filters := [true, true, true, true, true]
 var _scroll := VScrollBar.new()
 var _hover := -1
+var _scene_root := false
 var _scene_origin := Vector2.INF
 var _scene_row := -1
 var _scene_entry := {}
@@ -41,6 +42,7 @@ var _frame_last := -1
 func setup(editor: Control, id: String) -> void:
 	board = editor
 	panel_id = id
+	set_process_input(false)
 	custom_minimum_size = Vector2(124, HEAD + LIST_ROW)
 	clip_contents = true
 	add_child(_scroll)
@@ -411,7 +413,36 @@ func _list_pointer(event: InputEvent) -> bool:
 	return false
 
 
+func reveal_scene() -> void:
+	if is_visible_in_tree():
+		_reveal_row(rows.find(-1))
+
+
+# 一覧行を押している間だけ、複製キーをタイムラインより先に受け取る。
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo or _scene_origin == Vector2.INF:
+		return
+	if event.keycode != KEY_D or not event.is_command_or_control_pressed() or event.shift_pressed or event.alt_pressed:
+		return
+	get_viewport().set_input_as_handled()
+	var entry := _scene_entry
+	var valid := not _scene_drag and is_same(_scene_owner,board.shot)
+	_cancel_scene()
+	if not valid:
+		return
+	if _scene_root:
+		board._navigation.back_to(board,0)
+		if not board._navigation.parents.is_empty():
+			return
+	elif not entry.is_empty() and not is_same(entry.shot,board.shot):
+		board._navigation.switch_scene(board,entry)
+		if not is_same(entry.shot,board.shot):
+			return
+	preload("cutscene_scene_heading.gd")._command(2,board,board.shot,{},false)
+
+
 func _cancel_scene() -> void:
+	set_process_input(false)
 	_scene_origin = Vector2.INF
 	_scene_entry = {}
 	_scene_owner = {}
@@ -433,8 +464,10 @@ func _scene_pointer(event: InputEvent) -> bool:
 		_scene_entry = _standalone.get(key, {})
 		if key == -1:
 			_scene_entry = board._navigation.current_scene(board)
-		if _scene_entry.is_empty() and (_scene_row != 0 or key != -2):
+		_scene_root = key == -2 and _scene_entry.is_empty()
+		if _scene_entry.is_empty() and not _scene_root and key != -1:
 			return false
+		set_process_input(true)
 		_scene_origin = event.position
 		_scene_owner = board.shot
 		return true
@@ -467,9 +500,9 @@ func _scene_pointer(event: InputEvent) -> bool:
 		if slot >= 0:
 			var destination := slot - _scene_first - int(slot > _scene_row)
 			board._navigation.reorder_scene(board, entry, destination, _scene_indices)
-		elif click and entry.is_empty():
+		elif click and _scene_root:
 			board._navigation.back_to(board, 0)
-		elif click and not is_same(entry.shot, board.shot):
+		elif click and not entry.is_empty() and not is_same(entry.shot, board.shot):
 			board._navigation.switch_scene(board, entry)
 	return true
 

@@ -157,6 +157,36 @@ func create_scene(board: Control, caption: String, settings: Dictionary) -> void
 	enter(board, entry)
 
 
+# Rootの一覧そのものは複製に含めない。元の直後に挿入して同じ再生位置を開く。
+func duplicate_scene(board: Control, target: Dictionary, caption: String, at: float) -> void:
+	if not _ready_to_switch(board):
+		return
+	var model := target.duplicate()
+	model.erase("editor_scenes")
+	model = model.duplicate(true)
+	model.scene_name = caption
+	var root := document(board.shot)
+	var entries: Array = root.get("editor_scenes", [])
+	var slot := 0 if is_same(target,root) else entries.size()
+	for i in entries.size():
+		if is_same(entries[i].shot,target):
+			slot = i + 1
+			break
+	if not parents.is_empty():
+		back_to(board,0)
+		if not parents.is_empty():
+			return
+	var before: Dictionary = board._edit_view()
+	var id: String = board._id("editor_scene", {"tracks":root.tracks + entries})
+	var entry := {"id":id,"shot":model}
+	entries.insert(slot,entry)
+	root.editor_scenes = entries
+	board._changed("シーンを複製",before)
+	board._child_positions[id] = at
+	enter(board,entry)
+	board._scenes.reveal_scene()
+
+
 # シーンの表示名が重複しても、同じ編集面だけを対象にする。
 func current_scene(board: Control) -> Dictionary:
 	if parents.size() == 1:
