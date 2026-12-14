@@ -362,6 +362,12 @@ enum VtStatusKind { VT_ST_POISON = 0, VT_ST_PARALYSIS = 1, VT_ST_SILENCE = 2, VT
 		VT_ST_ILLUSION = 4, VT_ST_STONE = 5, VT_ST_FEAR = 6, VT_ST_SUCK = 7, VT_ST_MAGSUCK = 8, VT_ST_DEATH = 9 };
 constexpr int VT_STATUS_COUNT = 7, VT_ADD_KIND_MAX = VT_ST_DEATH;
 // 途中保存には入れない（復元時は登録し直した今の値を残す。restore_checkpoint）。
+// 能力の番号（#2037）。原作の能力の表（0x68D420）と同じ並び。能力を読む所は CombatModel::stat（battle_combat.cpp）の1か所。
+enum UnitStat {
+	STAT_HP = 0, STAT_MP, STAT_ATTACK, STAT_DEFENSE, STAT_MAGIC, STAT_MAGDEF, STAT_SPEED, STAT_DEXT, STAT_MOVE,
+	STAT_HPREC, STAT_MPREC, STAT_COUNT
+};
+
 struct VtStats {
 	float magic = 0, magdef = 0, dext = 0;
 	std::vector<int8_t> consti;           // 属性の番号ごとの耐性の段階 0〜10（無い番号は 5）
@@ -384,6 +390,9 @@ struct VtStats {
 	int no_knock = 0;
 	// 吸血で戻せる体力の上限（#1894、原作 heal_max、Unit +0xD8）：最大体力 × heal_max%。0 は最大体力、負は戻らない。
 	float heal_max = 0;
+	// 戦闘中に上げ下げできる幅（#2037、原作の attack_max など、%。UnitStat の番号ごと）。上限＝始めの値×% ÷ 100、
+	// 下限＝始めの値×2 − 上限（0 以上）。0 以下は上げ下げしない（原作は書いていなければ 0）。兵種の欄。
+	std::array<int16_t, STAT_COUNT> stat_max_pct{};
 	int consti_of(int a) const {
 		return a >= 0 && a < (int)consti.size() ? consti[a] : VT_CONSTI_DEFAULT;
 	}
@@ -720,6 +729,8 @@ struct Unit {
 	float m_speed = 1, m_atk = 1, m_cooldown = 1, m_def = 0, m_range = 0;   // 効果で変わった数値
 	// 個別の能力の加算（レベルの成長など。兵種の値に足す。既定 0）。set_unit_growth で置き換える
 	float add_hp = 0, add_atk = 0, add_def = 0, add_speed = 0;
+	// 戦闘中の能力の足し分（#2037、原作式の回復の部品の attr。原作 0x551490）。UnitStat の番号ごと。途中保存は版35の欄
+	std::array<float, STAT_COUNT> stat_bonus{};
 	int person = -1;                      // 隊長ユニットだけに付く人材の番号（-1 = なし）。版29で保存
 	// 技を封じられている（GDScript が持つ封印の写し）。途中保存には書かない（復元で false に戻る。版29のまま）
 	bool skill_sealed = false;
@@ -842,6 +853,8 @@ public:
 		const int type = units[unit].type;
 		return type >= 0 && type < (int)types.size() ? std::max(0.0f, types[type].vt.mp) : 0.0f;
 	}
+	// 能力の今の値（#2037、CombatModel::stat）。番号が範囲外なら 0。
+	float unit_stat_at(int unit, int stat) const;
 	bool set_unit_type_vt(int type, const VtStats &v) { if (type < 0 || type >= (int)types.size()) return false; types[type].vt = v; return true; }
 	// 指定の印がある地形で兵種にかかる効果を追加する。
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
@@ -1189,6 +1202,10 @@ private:
 	float vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, float skill_reach, float atk_factor);
 	// 行動の速さ（§2）：技を使えるか・使った後の待ち（旧方式は cooldown、新方式はゲージ2）。
 	float vt_action_speed(const UnitType &t) const;
+	// 能力の今の値（#2037）：今の能力の型（CombatModel::stat）に聞く。t は能力を借りる兵種（ふつうは units の型）。
+	float unit_stat(const Unit &u, const UnitType &t, int stat) const;
+	// 戦闘中の足し分を変える（原作 0x551490 の上限・下限で止める）。変わった量を返す。
+	float add_stat_bonus(Unit &u, int stat, float amount);
 	// 境目に届いたか。speed×(100÷tick_rate) の足し算の丸めで 4000 にわずかに届かないことがあるので、0.01 の余裕を見る。
 	bool vt_border_reached(float gauge) const { return gauge + 0.01f >= rules.vt.action_border; }
 	// 新方式は魔力も見る（足りなければ技を始めず待つ。§4）。profile = 使う技の型（-1 = 本人の型）。

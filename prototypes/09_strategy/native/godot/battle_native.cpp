@@ -83,6 +83,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_vt_gauges"), &BattleNative::get_vt_gauges);
 	ClassDB::bind_method(D_METHOD("get_vt_mp"), &BattleNative::get_vt_mp);
 	ClassDB::bind_method(D_METHOD("get_vt_status"), &BattleNative::get_vt_status);
+	ClassDB::bind_method(D_METHOD("get_unit_stats"), &BattleNative::get_unit_stats);
 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
 	ClassDB::bind_method(D_METHOD("set_area_burst_repeat", "type", "count", "interval"), &BattleNative::set_area_burst_repeat);
 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);

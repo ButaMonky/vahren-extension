@@ -707,6 +707,17 @@ PackedFloat32Array BattleNative::get_vt_mp() const {
 	return a;
 }
 
+// 能力の今の値（#2037）：ユニットの番号の順に UnitStat の 11 個ずつ（hp・mp・attack・defense・magic・magdef・speed・
+// dext・move・hprec・mprec。戦闘中の足し分を含む。CombatModel::stat の答え）。
+PackedFloat32Array BattleNative::get_unit_stats() const {
+	PackedFloat32Array a;
+	a.resize((int64_t)battle.units.size() * vx::STAT_COUNT);
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		for (int k = 0; k < vx::STAT_COUNT; k++) a.set((int64_t)i * vx::STAT_COUNT + k, battle.unit_stat_at((int)i, k));
+	}
+	return a;
+}
+
 // 新方式の状態異常の値（§5、段階④）：ユニットの番号の順に7つずつ（負 = 掛かっている）。旧方式では 0。
 PackedFloat32Array BattleNative::get_vt_status() const {
 	PackedFloat32Array a;

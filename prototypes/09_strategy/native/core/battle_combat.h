@@ -15,6 +15,7 @@
 // 守ること：乱数は b.rng だけを使い、引く回数と順番は型の中で決まった形にする。ユニットは番号の順に処理する。
 //   既存の型の答えを変えると照合値が変わる（今の作品の戦闘結果が変わる）ので、変えるときは Issue に書いてから。
 //
+// 能力（攻撃・防御・魔力・技術など）を読む所は stat()（battle_combat.cpp）の1か所にまとめてある（#2037）。
 // まだ型に移していない所（今後の候補）：技を使えるか（skill_ready）・麻痺などで動けないか（vt_stunned）・
 //   魔力（vt_mp）・原作式の技の中の状態異常と混乱（battle_classic.cpp）。今は rules.vt.enabled で直接分けている。
 #pragma once
@@ -34,6 +35,13 @@ struct CombatModel {
 	virtual void on_unit_added(Battle &b, Unit &u, const UnitType &t, bool rolls) const {}
 	// 変身（兵種の付け替え）の直後に呼ぶ。
 	virtual void on_unit_transformed(Battle &b, Unit &u, const UnitType &t) const {}
+
+	// ---- 能力（#2037） ----
+	// 能力の今の値＝ base_stat ＋ 戦闘中の足し分（Unit::stat_bonus）。能力を読む所はすべてここを通す。
+	// 能力の作り直しのときは、この2つを上書きすればよい（既定の答えは battle_combat.cpp）。
+	virtual float stat(const Battle &b, const Unit &u, const UnitType &t, int stat) const;
+	// 戦闘の始めの値（兵種の値＋成長の加算）。上げ下げの上限・下限の元にもなる。
+	virtual float base_stat(const Battle &b, const Unit &u, const UnitType &t, int stat) const;
 
 	// ---- 攻撃と回復 ----
 	// 1回の攻撃のダメージ。high は高い所からの補正（1 以上）。atk_factor は技の倍率。乱数を引いてよい。

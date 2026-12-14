@@ -173,7 +173,7 @@ void Battle::advance_homing_shots() {
 					if (def.impact_radius > 0) {
 						area_victims(source, landing, def.impact_radius, target.id, victims, shot.cast_profile);
 						const float factor = child_power * def.impact_factor;
-						const float power = std::max(1.0f, (type.atk + source.add_atk) * source.m_atk * factor);
+						const float power = std::max(1.0f, unit_stat(source, type, STAT_ATTACK) * source.m_atk * factor);
 						impacts.push_back({landing, def.impact_radius, power, -1, true});
 						for (int id : victims) {
 							attack(source, units[id], true, factor, HIT_SECONDARY | flags, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
@@ -280,7 +280,7 @@ void Battle::advance_homing_shots() {
 			}
 			if (result == Flight::hit && def.impact_radius > 0) {
 				area_victims(source, landing, def.impact_radius, target.id, victims, shot.cast_profile);
-				const float power = std::max(1.0f, (type.atk + source.add_atk) * source.m_atk * def.impact_factor);
+				const float power = std::max(1.0f, unit_stat(source, type, STAT_ATTACK) * source.m_atk * def.impact_factor);
 				impacts.push_back({landing, def.impact_radius, power, -1, true});
 				for (int id : victims) {
 					attack(source, units[id], true, def.impact_factor, HIT_SECONDARY, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
@@ -978,7 +978,7 @@ bool Battle::splash_hits(const Unit &source, const Unit &target, int profile) co
 // 景観物にはダメージの基準値を渡し、敵への判定は番号順に行う。
 void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float radius) {
 	const UnitType &type = types[profile < 0 ? source.type : profile];
-	const float damage = std::max(1.0f, (type.atk + source.add_atk) * source.m_atk);
+	const float damage = std::max(1.0f, unit_stat(source, type, STAT_ATTACK) * source.m_atk);
 	impacts.push_back({center, radius, damage, source.id, false, profile});
 	if (type.target_enabled) {
 		// #1792：技に対象の指定（target）があれば、当てる相手を共通の対象選びで決める。
@@ -1061,7 +1061,7 @@ void Battle::advance_ground_fields() {
 		if (pulse && in_bounds) {
 			const float radius = field.def.radius;
 			area_victims(source, field.center, radius, -1, victims, field.cast_profile);
-			const float power = std::max(1.0f, (types[field.cast_profile < 0 ? source.type : field.cast_profile].atk + source.add_atk) * source.m_atk * field.def.atk_factor);
+			const float power = std::max(1.0f, unit_stat(source, types[field.cast_profile < 0 ? source.type : field.cast_profile], STAT_ATTACK) * source.m_atk * field.def.atk_factor);
 			impacts.push_back({field.center, radius, power});
 			for (int id : victims) {
 				const int flags = field.effect_override == GROUND_FIELD_SOURCE_EFFECT ? 0 :
