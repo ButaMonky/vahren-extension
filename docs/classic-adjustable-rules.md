@@ -31,6 +31,7 @@
 | HP回復・MP回復が負 | 行動の回ごとに減り、HP が 0 以下で倒れる（毒でも減る）。MP は 0 で止まる | `native/core/battle_damage.cpp` の `vt_regen`。C++ なので CI で組み直す | #2108 |
 | pair_next・just_next | 技を出すのと同時に、同じ所から同じ目標へ出す（pair_next は見た目用） | `native/core/classic_core.cpp` の `ClassicRunner::cast` | #2101 |
 | next_order と rush | rush の i 発目は一覧の i 番目を出す | `native/core/classic_core.cpp` の `spawn_part`（`order_cursor = i`） | #2101 |
+| 召喚の出る所 | 呼び手から目標の向きへ range（省略 96px）。簡易戦闘の処理だけは check があると目標の向こう側 32px | `native/core/battle_classic.cpp` の `order_classic_summon`（`reach`・`base`）。C++ なので CI で組み直す | #2114 |
 | 編成画面で作った隊長の技 | 兵種の技をそのまま使う | `scripts/battle_sim.gd` の `_leader_motion_types` | #2089 |
 
 ## まだ切り替えの欄が無いもの

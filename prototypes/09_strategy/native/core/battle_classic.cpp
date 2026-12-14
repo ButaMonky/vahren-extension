@@ -495,8 +495,11 @@ bool Battle::order_classic_summon(Unit &u, Unit *target, const UnitType &t, cons
 	if (toward.length_sq() < 1e-8f) toward = u.facing;
 	const float angle = std::round(std::atan2(toward.y, toward.x) / 0.78539816f);
 	const Vec2 step(std::round(std::cos(angle * 0.78539816f)), std::round(std::sin(angle * 0.78539816f)));
-	const float reach = check > 0.0f ? 32.0f : (part.range > 0.0f ? part.range : 32.0f);
-	const Vec2 base = check > 0.0f ? target->pos : u.pos;
+	// 出す所（#2114）：呼び手から目標の向き（8 方向）へ range（0 なら原作の既定 96px）。召喚の始まりの光が range だけ飛んで、
+	// 着いた所に出る（まとめ wiki の skill 構造体「range：術者から放たれた召喚エフェクトが飛ぶ距離」、作者の確認）。
+	// 簡易戦闘の処理（0x547490）は check があると「目標の向こう側 32px」に置くが、目に見える戦闘は呼び手の周りに出る。
+	const float reach = part.range > 0.0f ? part.range : 96.0f;
+	const Vec2 base = u.pos;
 	ClassicSummonOrder order;
 	order.caster = u.id;
 	order.part = (int)(&part - classic_book.parts.data());
