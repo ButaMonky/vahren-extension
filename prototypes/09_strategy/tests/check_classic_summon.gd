@@ -98,6 +98,9 @@ func _battle() -> void:
 		_check(sim.type_ids[sim.utype[kids[0]]] == "cs_wisp" and sim.type_ids[sim.utype[kids[1]]] == "cs_imp",
 			"next_order なら候補を順に呼ぶ")
 		_check(sim.team[kids[0]] == 0, "呼んだユニットは呼び手の味方")
+		var near := (sim.pos[kids[0]] as Vector2).distance_to(sim.pos[caller])
+		var far := (sim.pos[kids[0]] as Vector2).distance_to(sim.pos[sim.squad_leader[sim.stage_squad_ids[1]]])
+		_check(near <= 3.5 and far >= 2.5, "呼んだユニットは呼び手の周り（range 既定 96px＝3 マス先）に出て、的のそばには出ない（呼び手から %.1f、的から %.1f、#2114）" % [near, far])
 		var expect: float = Growth.stats_at(sim.types[sim.utype[kids[0]]], 5, {}, sim._classic_growth_rules).hp
 		_check(expect > float(sim.types[sim.utype[kids[0]]].hp), "（試験の前提）レベル 5 の体力は素の体力より多い")
 		_check(is_equal_approx(sim.max_hp[kids[0]], expect), "強さはレベル 5（呼び手のレベル 10 × 50%%。最大体力 %.1f、期待 %.1f）" %
