@@ -63,6 +63,9 @@ func _run() -> void:
 	board.select_track(-1)
 	await _settle()
 	_check(panel.targets.disabled and not panel.targets.get_popup().visible and panel.source == null, "解除時に候補を破棄")
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		await _check_key_seek(board, shot)
 	board.free()
 	print("色対象 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
@@ -88,3 +91,39 @@ func _pick_color(menu: PopupMenu, index: int) -> void:
 		await process_frame
 	await _settle()
 	_check(not menu.visible, "候補をクリックすると閉じる")
+
+
+# 色設定を開いたまま移動したときは、選択が残った古いキーへの入力を断る。
+func _check_key_seek(board: Board, shot: Dictionary) -> void:
+	var panel := board._color_panel
+	var sample := shot.duplicate(true)
+	sample.tracks[0].end = 1.0
+	sample.tracks[0].properties.color = "#335577aa"
+	for at: float in [59.0 / 60.0, 0.0, 2.5]:
+		board.edit_shot(sample.duplicate(true))
+		board.select_track(0)
+		board.seek(1.0)
+		panel._choose_color(0)
+		await _settle()
+		_check(panel.source != null and panel.picker.color == Color.WHITE, "白のキーを開く")
+		board.seek(at)
+		var history := board.get_edit_history()
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = true
+		board._pointer_edit_input(click, panel.picker)
+		panel.picker.fields[0].value = 64
+		click.pressed = false
+		board._pointer_edit_input(click, panel.picker)
+		await _settle()
+		_check(board.shot == sample and board.get_edit_history() == history, "時刻変更後にキーと履歴を保つ %s" % at)
+		_check(panel.source == null and not panel.picker.visible, "古い色の入力先を解除 %s" % at)
+		_check(board._group_view.is_empty() and board._pointer_owner == null, "入力の終了 %s" % at)
+		_check(board.time == at and board.selected == 0, "時刻と選択帯を保つ %s" % at)
+	board.seek(0.0)
+	panel._choose_color(0)
+	await _settle()
+	panel.picker.fields[0].value = 64
+	var keys: Array = board._current().keys.color
+	_check(keys[0][1] == "#400000ff" and keys[1][1] == "#ffffffff", "開き直したキーだけを変更")
+	_check(board.get_edit_history().position == 1 and board.undo_edit() and board.shot == sample, "一度の取り消しで復元")
