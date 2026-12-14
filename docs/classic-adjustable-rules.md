@@ -36,6 +36,8 @@
 | 近接の技（func sword）が届く隙間 | 原作の hand_range（作品の context の unit_hand_range）。この作品は 16px | `scripts/classic_skill.gd` の `SWORD_HAND_PX`（check も range も無い sword だけ） | #2124 |
 | 近接型の「隣に敵がいる」 | 最初の技が届く所まで寄ったら、行動するまで歩かない。ほかの技が届くだけでは止まらない | `native/core/battle_move_style.cpp` の `classic_latched`。C++ なので CI で組み直す | #2124 |
 | 原作の 1 秒のコマの数 | 1 コマに 1 回計算を進める。普段は 1 秒 25 コマ、高速（Z キー）で 100 | 決まりのデータ・舞台の `vt.frames_per_sec`（既定 100）。行動のゲージ・原作式の弾・滑り・吹き飛び・命令の遅れ・弾の絵のコマ送りがこの速さになる。計算は `native/core/battle_core.h` の `classic_frames_per_tick`、画面は `scripts/classic_shot_looks.gd` の `original_fps` | #2129 |
+| 原作のコマで書いた数と、Ex の秒で書いた数 | ― | 原作式の技（部品の time・delay・speed など）とユニットの speed は原作のコマで数え、`vt.frames_per_sec` に合わせて速さが変わる。Ex の技（秒で書く欄）は変わらない。後からユニットや技を足すときは、どちらの単位かをそろえる | #2129 |
+| 戦闘時間の上限 | context の btl_limit × 10 コマ（1 秒のコマの数で割ると秒） | 舞台の `time_limit_sec`（秒）。試しの戦闘の編成画面はこれを既定にする（`scripts/test_battle_picker.gd` の `stage_seconds`） | #2133 |
 | リーダー・アシストスキルが付く時 | 戦闘の始めに1回だけ決める（戦闘中にレベルが上がっても変えない。原作の確認はまだ） | `scripts/classic_share.gd` の `share`（`scripts/battle_sim.gd` の setup が呼ぶ） | #2126 |
 | 編成画面で作った隊長の技 | 兵種の技をそのまま使う | `scripts/battle_sim.gd` の `_leader_motion_types` | #2089 |
 
