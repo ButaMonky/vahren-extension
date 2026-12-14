@@ -15,9 +15,15 @@ const ORIGINAL_FPS := 100.0   # 原作のコマ（1秒100コマ。§2.2）。ani
 const MOVETYPE_DROP := 1
 const PX_PER_TILE := 32.0     # 原作の 32px＝1マス
 const ANIME_MAX := 64
-const SHAKE_ON_PX := 4.0      # shake = on のときの揺れの幅（px、仮）
-const SHAKE_MAX_PX := 32.0
-const SHAKE_SECONDS := 0.3    # 揺れが収まるまで（仮）
+# 画面の揺れ（原作 0x4E1643 → 0x4C3140、毎コマ 0x4C3F19）。shake の数は揺れる「コマの数」（原作の 1秒100コマ）。
+#   幅はいつも 2px。揺れの向きは始めに 45〜135 度から乱数で決め、5 コマごとに逆へ返す。
+#   揺れている間にまた揺れると、残り＝（残り÷5 の余り）＋新しいコマの数。
+#   弾の出た所が、画面を内側へ 160px 縮めた枠の中のときだけ揺れる。
+const SHAKE_ON_FRAMES := 30   # shake = on のコマの数（原作 0x59ADB5）
+const SHAKE_MAX_FRAMES := 6000
+const SHAKE_POWER_PX := 2.0   # 揺れの幅（原作 0x4E16B9 の push 2）
+const SHAKE_FLIP_FRAMES := 5  # 向きを返す間（原作 0x4C3F35）
+const SHAKE_SCREEN_MARGIN := 160.0   # 画面の端からこれより内側に出た弾だけ揺らす（原作 0x4E1674）
 const FLASH_SECONDS := 0.25   # 絵の無い光が消えるまで（仮）
 const FLASH_FRAME_SECONDS := 0.04   # flash_image の1枚を出す長さ（原作の 4 コマ、仮）
 const FLASH_ANIME_MAX := 32   # flash_anime の上限（原作 0x59EF9B）
@@ -111,12 +117,12 @@ static func style(part: Dictionary) -> Dictionary:
 	if _number(butt) or _number(tip):
 		out.alpha_butt = clampf(float(butt) if _number(butt) else 255.0, 0.0, 255.0) / 255.0
 		out.alpha_tip = clampf(float(tip) if _number(tip) else 255.0, 0.0, 255.0) / 255.0
-	# shake：数なら揺れの幅（px）、on なら SHAKE_ON_PX。
+	# shake：数なら揺れるコマの数、on なら SHAKE_ON_FRAMES。
 	var shake: Variant = part.get("shake")
 	if _number(shake):
-		out.shake = clampf(absf(float(shake)), 0.0, SHAKE_MAX_PX)
+		out.shake = float(clampi(int(absf(float(shake))), 0, SHAKE_MAX_FRAMES))
 	elif _on(shake):
-		out.shake = SHAKE_ON_PX
+		out.shake = float(SHAKE_ON_FRAMES)
 	return out
 
 
@@ -239,14 +245,47 @@ static func additive_material() -> CanvasItemMaterial:
 	return material
 
 
-# 揺れの幅（px）。shakes は [出た時刻（秒）, 幅] の並び。now の時点で、収まりかけを足さずに最大を取る。
+# 揺れの幅（px）。shakes は [出た時刻（秒）, コマの数] の並び（時刻の順）。now の時点で揺れていれば SHAKE_POWER_PX。
 static func shake_amount(shakes: Array, now: float) -> float:
-	var amount := 0.0
+	var state := Shake.new()
+	var last := 0
 	for row: Array in shakes:
-		var t := now - float(row[0])
-		if t >= 0.0 and t < SHAKE_SECONDS:
-			amount = maxf(amount, float(row[1]) * (1.0 - t / SHAKE_SECONDS))
-	return amount
+		var at := roundi(float(row[0]) * ORIGINAL_FPS)
+		if at > roundi(now * ORIGINAL_FPS):
+			break
+		state.advance(at - last)
+		last = at
+		state.start(int(row[1]), 0.5)
+	state.advance(roundi(now * ORIGINAL_FPS) - last)
+	return SHAKE_POWER_PX if state.remaining > 0 else 0.0
+
+
+# 画面の揺れの今の様子（原作 0x4C3140・0x4C3F19）。
+class Shake:
+	var remaining := 0     # 残りのコマ
+	var angle := 0.0       # 揺れの向き（ラジアン）
+
+	# 揺れを始める。rand01 は 0〜1 の乱数（向きを決める。揺れている間は向きを変えない）。
+	func start(frames: int, rand01: float) -> void:
+		if frames <= 0:
+			return
+		if remaining <= 0:
+			angle = PI / 4.0 + clampf(rand01, 0.0, 1.0) * PI / 2.0
+		remaining = maxi(remaining, 0) % SHAKE_FLIP_FRAMES + frames
+
+	# コマを進める。5 コマごとに向きを逆へ。
+	func advance(frames: int) -> void:
+		for i in clampi(frames, 0, remaining):
+			remaining -= 1
+			if remaining % SHAKE_FLIP_FRAMES == 0:
+				angle = -angle
+
+	# 今のずれ（px）。原作は四捨五入でなく 0.5 を足して 0 の側へ切る。
+	func offset() -> Vector2:
+		if remaining <= 0:
+			return Vector2.ZERO
+		var a := angle + PI / 2.0
+		return Vector2(int(cos(a) * SHAKE_POWER_PX + 0.5), -int(sin(a) * SHAKE_POWER_PX + 0.5))
 
 
 static func _path(value: Variant) -> String:
