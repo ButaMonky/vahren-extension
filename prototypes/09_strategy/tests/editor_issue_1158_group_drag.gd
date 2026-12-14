@@ -85,7 +85,7 @@ func _exercise(board: Board) -> void:
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
 	_check(_guide_visible(timeline, image, 1, 0.75) and _guide_visible(timeline, image, 2, 1.75),
-		"水平移動中は二本とも移動先の上辺にガイドが描かれる")
+		"水平移動中は二本とも移動先に選択色の帯が描かれる")
 	_button(timeline, horizontal, false)
 	_check(_at(board, "first", 1, 0.5, 2.5) and _at(board, "second", 2, 1.5, 3.5)
 		and is_equal_approx(float(board.shot.duration), 7.0)
@@ -131,13 +131,13 @@ func _right_note(image: Image, timeline: Control, layer: int) -> bool:
 	return background > 200 and ink > 10
 
 
-# 帯の上辺の位置にガイド色があるか実画素で確かめる。
+# 帯の上辺の位置に選択色があるか実画素で確かめる。
 func _guide_visible(timeline: Control, image: Image, layer: int, at: float) -> bool:
 	var point := _point(timeline, layer, timeline.pixel(at))
 	point.y += 3.0 - timeline.ROW * 0.5
 	var pos := Vector2i(timeline.get_global_transform_with_canvas() * point)
 	for y in range(pos.y - 2, pos.y + 3):
-		if image.get_pixel(pos.x, y).to_html(false) == "fee095":
+		if image.get_pixel(pos.x, y).to_html(false) == "5868ff":
 			return true
 	return false
 

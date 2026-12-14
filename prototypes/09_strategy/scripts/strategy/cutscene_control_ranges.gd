@@ -8,13 +8,15 @@ const EDGE := Color("707070c8")
 
 
 # 画面の上に隠れた帯も含める。空段の数に比例する表は作らない。
-static func collect(line: Control, tracks: Array, visible: Vector2i) -> Array[Rect2]:
+static func collect(line: Control, tracks: Array, visible: Vector2i, slots: Array[int] = []) -> Array[Rect2]:
 	var spans: Array[Rect2] = []
-	for i in line._band_slots.size():
+	if slots.is_empty():
+		slots = line._band_slots
+	for i in slots.size():
 		var track: Dictionary = tracks[i]
-		if track.kind not in KINDS or line.workbench._preview_hidden_ids.has(track.id):
+		if slots[i] < 0 or track.kind not in KINDS or line.workbench._preview_hidden_ids.has(track.id):
 			continue
-		var first: int = line._band_slots[i] + 1
+		var first: int = slots[i] + 1
 		var count := Cuts.ObjectControl.layer_count(track)
 		var last := mini(visible.y, first + count) if count > 0 else visible.y
 		if first >= last or last <= visible.x:

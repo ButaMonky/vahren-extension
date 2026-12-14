@@ -1660,7 +1660,8 @@ class Timeline extends Control:
 			var slot: int = slots[layer]
 			var first := float(track.start) + float(_group_plan.shift)
 			var last := float(track.end) + float(_group_plan.shift)
-			_draw_band_guide(slot, first, last)
+			if not _show_ctrl_move():
+				_draw_band_guide(slot, first, last)
 			if last > visible_end + 0.000001:
 				if not beyond.has(slot):
 					beyond[slot] = [first, last]
@@ -1981,6 +1982,37 @@ class Timeline extends Control:
 		return _points.shown(track)
 
 
+	# Ctrlで選んだ帯と設定対象の破線は別々に表示する。
+	func _selection_color(kind: String) -> Color:
+		match object_category(kind):
+			2: return Color("50c0d0")
+			1: return Color("50c050")
+		return Color("e06050") if kind == "audio" else Color("5868ff")
+
+
+	func _show_ctrl_move() -> bool:
+		return workbench._ctrl_bands and not _band_id.is_empty() and _band_moved and _group_plan.has("layers")
+
+
+	# 変更する帯だけを浅く複製し、描画用の段別索引を組み立てる。元の台本と当たり判定は維持。
+	func _move_rows(tracks: Array, slots: Array[int]) -> Dictionary:
+		var by_slot := {}
+		for i in tracks.size():
+			var track: Dictionary = tracks[i]
+			if _group_plan.layers.has(track.id):
+				track = track.duplicate()
+				track.layer = _group_plan.layers[track.id]
+				track.start += _group_plan.shift
+				track.end += _group_plan.shift
+				KeyTools.shift_source_origins(track, _group_plan.shift)
+				tracks[i] = track
+				slots[i] = layer_slot(track.layer)
+			if not by_slot.has(slots[i]):
+				by_slot[slots[i]] = []
+			by_slot[slots[i]].append(i)
+		return by_slot
+
+
 	func _draw_bands(font: Font) -> void:
 		var pointer := _hover_point + Vector2(0, _scroll_y())
 		_hover_index = _hover_at(pointer)
@@ -1990,12 +2022,26 @@ class Timeline extends Control:
 		var boundary := maxf(LABELS, roundf(pixel(_bands_end)))
 		var tracks: Array = workbench.shot.tracks
 		var visible := _visible_rows(rows.size())
-		var spans := ControlRanges.collect(self, tracks, visible)
+		var moving := _show_ctrl_move()
+		var slots := _band_slots
+		var by_slot := {}
+		if moving:
+			tracks = tracks.duplicate()
+			slots = slots.duplicate()
+			by_slot = _move_rows(tracks, slots)
+			var last_end := 0.0
+			for track: Dictionary in tracks:
+				last_end = maxf(last_end, track.end)
+			boundary = maxf(LABELS, roundf(pixel(ceili(last_end * FPS - 0.000001) / float(FPS))))
+			_hover_index = -1
+		var spans := ControlRanges.collect(self, tracks, visible, slots)
 		for slot in range(visible.x, visible.y):
 			var item := rows.at(slot)
 			var top: float = HEADER + slot * row_height
-			var members: Array = item.members
+			var members: Array = by_slot.get(slot, []) if moving else item.members
 			var active: bool = item.layer == workbench._layer_cursor if workbench._layer_cursor > 0 else workbench.selected in members
+			if moving:
+				active = item.layer == _group_plan.layers.get(_band_id)
 			var hovered: bool = item.layer == highlighted
 			var shade := Color("#3c4054") if active else Color("#404040")
 			if hovered:
@@ -2012,7 +2058,8 @@ class Timeline extends Control:
 			for i: int in members:
 				var track: Dictionary = tracks[i]
 				var selected: bool = i == workbench.selected
-				var ink := _band_color(track.kind)
+				var marked: bool = _group_plan.layers.has(track.id) if moving else workbench._ctrl_bands and workbench._band_selection.has(track.id)
+				var ink := _selection_color(track.kind) if marked else _band_color(track.kind)
 				var state: String = workbench._preview_state(track)
 				if state.is_empty() or state == "単独":
 					hidden = false
@@ -2032,7 +2079,7 @@ class Timeline extends Control:
 						_draw_band_name(font, track, band, shown)
 					if i == _hover_index:
 						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
-					if workbench._band_selection.has(track.id) or (selected and (not workbench._ctrl_bands or workbench._band_selection.is_empty())):
+					if not moving and (selected or (not workbench._ctrl_bands and workbench._band_selection.has(track.id))):
 						_outline.draw(self, band, int(LABELS))
 					if track.has("midpoints"):
 						_points.draw(self, track, top)
