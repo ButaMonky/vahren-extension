@@ -446,6 +446,7 @@ class Timeline extends Control:
 	var _band_arrow := false
 	var _edge_move := {}
 	var _group_ids: Array = []
+	var _held_group := {}
 	var _group_plan := {}
 	var _band_guide := PackedFloat64Array([0.0, 0.0])
 	const LayerRows := preload("cutscene_layer_rows.gd")
@@ -834,16 +835,30 @@ class Timeline extends Control:
 		_band_point = point
 		_group_ids = []
 		_group_plan = {}
+		var ids := {}
 		if hit == BandHit.BODY:
-			var ids: Dictionary = workbench._band_targets(track, true)
+			ids = workbench._band_targets(track, true)
 			if ids.size() > 1:
 				_group_ids = ids.keys()
+		var group := BandGroups.group_of(track)
+		var moving := _group_ids if not _group_ids.is_empty() else [track.id]
+		_held_group.clear()
+		if hit != BandHit.BODY and (snap_objects or not group.is_empty()):
+			var linked := SharedEdge.connected(workbench.shot, track, hit == BandHit.LEFT_EDGE, move_adjacent)
+			for index: int in linked:
+				var member: Dictionary = workbench.shot.tracks[index]
+				moving.append(member.id)
+				if not group.is_empty() and BandGroups.group_of(member) == group:
+					_held_group[member.id] = rows.at(_band_slots[index]).layer
+			# 別の組と共有する境界の操作は従来の連動ガイドを残す。
+			if _held_group.size() != linked.size():
+				_held_group.clear()
+		elif not group.is_empty() and not _group_ids.is_empty():
+			for i in _band_slots.size():
+				var member: Dictionary = workbench.shot.tracks[i]
+				if ids.has(member.id):
+					_held_group[member.id] = rows.at(_band_slots[i]).layer
 		if snap_objects:
-			var moving := _group_ids if not _group_ids.is_empty() else [track.id]
-			if hit != BandHit.BODY:
-				var linked := SharedEdge.connected(workbench.shot, track, hit == BandHit.LEFT_EDGE, move_adjacent)
-				for index: int in linked:
-					moving.append(workbench.shot.tracks[index].id)
 			_layer_snap.prepare(workbench.shot.tracks, moving, workbench.time)
 		_band_shift = 0.0
 		_edge_guides.clear()
@@ -1662,8 +1677,6 @@ class Timeline extends Control:
 			var slot: int = slots[layer]
 			var first := float(track.start) + float(_group_plan.shift)
 			var last := float(track.end) + float(_group_plan.shift)
-			if not _show_ctrl_move():
-				_draw_band_guide(slot, first, last)
 			if last > visible_end + 0.000001:
 				if not beyond.has(slot):
 					beyond[slot] = [first, last]
@@ -1765,7 +1778,7 @@ class Timeline extends Control:
 			draw_rect(Rect2(left, HEADER, maxf(1, right - left), size.y - HEADER), Color(0.91, 0.67, 0.28, 0.22))
 		var band_row := _band_row
 		if band_row >= 0:
-			if not _edge_guides.is_empty():
+			if not _edge_guides.is_empty() and not _show_held_group():
 				for index: int in _edge_guides:
 					if index < _band_slots.size():
 						var span: PackedFloat64Array = _edge_guides[index]
@@ -1989,8 +2002,10 @@ class Timeline extends Control:
 		return Color("e06050") if kind == "audio" else Color("5868ff")
 
 
-	func _show_ctrl_move() -> bool:
-		return workbench._ctrl_bands and not _band_id.is_empty() and _band_moved and _group_plan.has("layers")
+	# 押した直後と、同じ組の揃った端を伸縮する間は元段のまま選択色で描く。
+	func _show_held_group() -> bool:
+		return not _band_id.is_empty() and not _held_group.is_empty() and (not _band_moved or (
+			_edge_move.is_empty() and not _edge_guides.is_empty() and _held_group.size() == _edge_guides.size()))
 
 
 	# 伸縮中はつかんだ側だけ強調する。両脇の半透明部分は段名・隣の段に出さない。
@@ -2036,9 +2051,12 @@ class Timeline extends Control:
 		var visible := _visible_rows(rows.size())
 		var targets := {}
 		var shift := _band_shift
-		if _show_ctrl_move():
+		if not _band_id.is_empty() and _band_moved and _group_plan.has("layers"):
 			targets = _group_plan.layers
 			shift = _group_plan.shift
+		elif _show_held_group():
+			targets = _held_group
+			shift = 0.0
 		elif not _band_id.is_empty() and _group_ids.is_empty() and _edge_guides.is_empty():
 			# 矢印で最下段を越えてもスクロール位置は変えず、元の段で横位置を示す。
 			if layer_slot(_band_layer) < 0 and _band_row >= 0:

@@ -166,13 +166,13 @@ func _guides(timeline: Control, image: Image, peer: int, inside: float, outside:
 			return false
 	return true
 
-# 帯の上辺の位置にガイド色があるか実画素で確かめる。
+# 帯の上辺の位置に実機の選択色があるか実画素で確かめる。
 func _guide_visible(timeline: Control, image: Image, layer: int, at: float) -> bool:
 	var point := _point(timeline, layer, timeline.pixel(at))
 	point.y += 3.0 - timeline.ROW * 0.5
 	var pos := Vector2i(timeline.get_global_transform_with_canvas() * point)
 	for y in range(pos.y - 2, pos.y + 3):
-		if image.get_pixel(pos.x, y).to_html(false) == "fee095":
+		if image.get_pixel(pos.x, y).to_html(false) == "5868ff":
 			return true
 	return false
 
