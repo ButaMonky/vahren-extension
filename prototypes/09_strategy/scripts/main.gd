@@ -203,6 +203,7 @@ func _ready() -> void:
 	unit_info.set_font(font)
 	layer.add_child(unit_info)
 	profile_panel.set_font(font)
+	profile_panel.face_colorkey = data.stage.get("face_colorkey")
 	profile_panel.position = Vector2(12, 120)
 	layer.add_child(profile_panel)
 	layer.add_child(minimap)
@@ -938,13 +939,38 @@ func _open_profile_of_hovered() -> void:
 	if not paused or unit_info.unit < 0 or unit_info.unit >= sim.pos.size():
 		return
 	var i := unit_info.unit
-	var live := {"hp": [sim.hp[i], sim.max_hp[i]], "team": BattleUnitInfo.TEAM_NAMES[sim.team[i]] if sim.team[i] >= 0 and sim.team[i] < BattleUnitInfo.TEAM_NAMES.size() else str(sim.team[i])}
-	if sim.native.has_method(&"get_vt_mp"):
-		var mp: PackedFloat32Array = sim.native.get_vt_mp()
-		if mp.size() >= (i + 1) * 2 and mp[i * 2 + 1] > 0.0:
-			live["mp"] = [mp[i * 2], mp[i * 2 + 1]]
+	var team: int = sim.team[i]
+	var live := {"stats": profile_live_stats(sim, data.units, i),
+		"team": BattleUnitInfo.TEAM_NAMES[team] if team >= 0 and team < BattleUnitInfo.TEAM_NAMES.size() else str(team)}
 	var attributes: Variant = data.stage.get("_attributes")
 	profile_panel.show_unit(sim.types[sim.utype[i]], attributes if attributes is Dictionary else DataLoader.UnitStats.load_attributes(), data.rules, live)
+
+
+# 情報パネルの「今」の数（#2064）。HP・MP は [今, 最大]。ほかの能力は、作品の元の数（profile.stats）に
+#   「戦闘中の型の数 ÷ 元の兵種の数」を掛ける（技で上下した分。Ex の単位に直した欄も比で戻せる）。
+const PROFILE_LIVE_KEYS := {"attack": "atk", "defense": "def", "magic": "magic", "magdef": "magdef",
+	"speed": "action_speed", "dext": "dext", "hprec": "hprec", "mprec": "mprec", "move": "speed"}
+
+
+static func profile_live_stats(battle: Object, units: Dictionary, i: int) -> Dictionary:
+	var out := {"hp": [battle.hp[i], battle.max_hp[i]]}
+	if battle.native.has_method(&"get_vt_mp"):
+		var mp: PackedFloat32Array = battle.native.get_vt_mp()
+		if mp.size() >= (i + 1) * 2 and mp[i * 2 + 1] > 0.0:
+			out["mp"] = [mp[i * 2], mp[i * 2 + 1]]
+	var now: Dictionary = battle.types[battle.utype[i]]
+	var base: Variant = units.get(battle.type_ids[battle.utype[i]]) if battle.utype[i] < battle.type_ids.size() else null
+	var raw: Variant = (now.get("profile", {}) as Dictionary).get("stats") if now.get("profile") is Dictionary else null
+	if not base is Dictionary or not raw is Dictionary:
+		return out
+	for key: String in PROFILE_LIVE_KEYS:
+		var k: String = PROFILE_LIVE_KEYS[key]
+		var a: Variant = now.get(k)
+		var b: Variant = base.get(k)
+		var r: Variant = raw.get(key)
+		if (a is int or a is float) and (b is int or b is float) and (r is int or r is float) and float(b) != 0.0:
+			out[key] = float(r) * float(a) / float(b)
+	return out
 
 
 func _click_select(wp: Vector2, add: bool) -> void:
