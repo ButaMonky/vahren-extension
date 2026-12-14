@@ -29,7 +29,8 @@ var lines: Array[String] = []
 var line_kinds: Array[String] = []
 # ログの設定（LogSettings.DEFAULTS と同じ項目）。初めて使うときに読み込む。
 var log_settings := {}
-# 再生中に届いた行は記録だけして、止まってから表示する。
+# 再生中に届いた行は末尾に保留し、停止後に表示する。
+var _pending_log_lines := 0
 var _log_dirty := false
 var channels: Array[PackedInt32Array] = []
 var _elapsed := 0.0
@@ -101,14 +102,20 @@ func setup(editor: Control, id: String) -> void:
 
 # 表示中だけ更新し、別窓に移したときにも読み直す。
 func _sync_visibility() -> void:
-	set_process(is_visible_in_tree() and (panel_id != "log" or _log_dirty))
-	if not is_visible_in_tree() and plot:
-		release_frame()
-	if is_visible_in_tree():
-		if panel_id == "log":
-			_show_messages()
+	var shown := is_visible_in_tree()
+	if panel_id == "log":
+		if not _board_playing():
+			_finish_log_update()
 		else:
-			_elapsed = 1.0
+			if shown:
+				_show_messages(lines.size() - _pending_log_lines)
+			set_process(_pending_log_lines > 0 or (shown and _log_dirty))
+		return
+	set_process(shown)
+	if not shown and plot:
+		release_frame()
+	if shown:
+		_elapsed = 1.0
 
 
 # 見出しと本文の地色を分ける。
@@ -120,10 +127,9 @@ func _draw() -> void:
 # 高頻度の画面転送を避けて間引く。
 func _process(delta: float) -> void:
 	if panel_id == "log":
-		# 再生が止まるのを待ってから、ためた行を出す。
+		# 閉じたまま停止しても、次の再生に保留を持ち越さない。
 		if not _board_playing():
-			_show_messages()
-			set_process(false)
+			_finish_log_update()
 		return
 	_elapsed += delta
 	if _elapsed < (0.25 if plot else 1.0):
@@ -240,6 +246,10 @@ func append_message(message: String, kind := "info", source := DEFAULT_SOURCE) -
 		return
 	lines.append(line)
 	line_kinds.append(kind)
+	if _board_playing():
+		_pending_log_lines += 1
+		# 非表示でも保留中だけ停止を見届け、画面は描き直さない。
+		set_process(true)
 	_trim_lines()
 	_refresh_messages()
 
@@ -272,6 +282,7 @@ func _trim_lines() -> void:
 		var extra := lines.size() - limit
 		lines = lines.slice(extra)
 		line_kinds = line_kinds.slice(extra)
+		_pending_log_lines = mini(_pending_log_lines, lines.size())
 
 
 func _board_playing() -> bool:
@@ -280,24 +291,30 @@ func _board_playing() -> bool:
 
 # 見えていて再生中でないときだけ表示を作り直す。再生中は止まってから出す。
 func _refresh_messages() -> void:
-	if not is_visible_in_tree() or scroll == null:
-		return
-	if _board_playing():
+	if not _board_playing():
+		_finish_log_update()
+	elif is_visible_in_tree() and scroll != null:
 		_log_dirty = true
 		set_process(true)
-		return
-	_show_messages()
 
 
-# 末尾に追従していたときだけ最新の行まで送る。
-func _show_messages() -> void:
+# 保留を確定する。非表示なら次回表示まで画面を描き直さない。
+func _finish_log_update() -> void:
+	_pending_log_lines = 0
 	_log_dirty = false
+	set_process(false)
+	if is_visible_in_tree():
+		_show_messages()
+
+
+# 末尾に追従していたときだけ表示済みの最終行へ送る。
+func _show_messages(count: int = -1) -> void:
 	if scroll == null:
 		return
 	var bar := scroll.get_v_scroll_bar()
 	var follow := bar.value >= bar.max_value - bar.page - 1
 	var parts := PackedStringArray()
-	for i in lines.size():
+	for i in range(lines.size() if count < 0 else count):
 		var text := lines[i].replace("[", "[lb]")
 		parts.append("[color=#%s]%s[/color]" % [LOG_COLORS[line_kinds[i]].to_html(false), text])
 	(output as RichTextLabel).text = "\n".join(parts)
@@ -335,8 +352,10 @@ func _action(id: int) -> void:
 	elif id == 1:
 		lines.clear()
 		line_kinds.clear()
-		if scroll != null:
-			_show_messages()
+		_pending_log_lines = 0
+		_log_dirty = false
+		set_process(false)
+		_show_messages()
 	elif id == 2:
 		open_settings()
 
