@@ -10,6 +10,9 @@ var _moved := false
 var _scroll := 0.0
 var _height := 0.0
 var _first_pending := -1.0
+var _pending_shot := {}
+var _pending_line: Control
+var _pending_scroll: ScrollContainer
 var _original_scale := 0.0
 var _start := 0.0
 var _panel_origin := Vector2.ZERO
@@ -19,8 +22,10 @@ var _extent := 0.0
 var _original_level := -1
 
 
+# 焦点が外れただけなら縦幅の復元を残し、シーン退出時は再入場より先に外す。
 func cancel() -> void:
 	origin = Vector2.INF
+	_discard_stale_height()
 
 
 func handle(line: Control, event: InputEvent) -> bool:
@@ -126,6 +131,7 @@ func can_step_height(line: Control, step: int) -> bool:
 
 func step_height(line: Control, step: int) -> void:
 	if can_step_height(line, step):
+		_discard_stale_height()
 		var first: float = _first_pending if _first_pending >= 0 else line._scroll_y() / line.row_height
 		_set_height(line, _next_height(line.row_height, step), first)
 
@@ -136,21 +142,49 @@ func _set_height(line: Control, height: float, first: float) -> void:
 	line.row_height = height
 	line.refresh_height()
 	var scroll := line.get_parent() as ScrollContainer
+	if scroll != _pending_scroll:
+		_clear_height()
 	if scroll:
 		# 同じフレームの入力をまとめ、新しい高さで再配置されたときに戻す。
 		_first_pending = first
-		var apply := _apply_height.bind(line, scroll)
-		if not scroll.sort_children.is_connected(apply):
-			scroll.sort_children.connect(apply)
+		_pending_shot = line.workbench.shot
+		_pending_line = line
+		_pending_scroll = scroll
+		if not scroll.sort_children.is_connected(_apply_height):
+			scroll.sort_children.connect(_apply_height)
 		scroll.queue_sort()
 
 
-func _apply_height(line: Control, scroll: ScrollContainer) -> void:
-	# 最小高さの更新より先に古い範囲で再配置が走ることがある。
-	if is_instance_valid(line) and line.get_parent() == scroll:
-		var bar := scroll.get_v_scroll_bar()
-		if bar.max_value < line.custom_minimum_size.y and bar.max_value - bar.page < _first_pending * line.row_height:
-			return
-		scroll.scroll_vertical = roundi(_first_pending * line.row_height)
-	scroll.sort_children.disconnect(_apply_height.bind(line, scroll))
+# タイムラインを使い回しても、予約は変更元のシーンだけに適用する。
+func _discard_stale_height() -> void:
+	if _first_pending < 0:
+		return
+	if not is_instance_valid(_pending_line) or not is_instance_valid(_pending_scroll) or _pending_line.get_parent() != _pending_scroll:
+		_clear_height()
+	elif not is_instance_valid(_pending_line.workbench) or not is_same(_pending_shot, _pending_line.workbench.shot):
+		_clear_height()
+
+
+# 作品の辞書自体は変更せず、予約が持つ参照だけを手放す。
+func _clear_height() -> void:
+	if is_instance_valid(_pending_scroll) and _pending_scroll.sort_children.is_connected(_apply_height):
+		_pending_scroll.sort_children.disconnect(_apply_height)
 	_first_pending = -1.0
+	_pending_shot = {}
+	_pending_line = null
+	_pending_scroll = null
+
+
+# 予約先を確認してから、再配置された高さで先頭段を復元する。
+func _apply_height() -> void:
+	_discard_stale_height()
+	if _first_pending < 0:
+		return
+	var scroll := _pending_scroll
+	var target: float = _first_pending * _pending_line.row_height
+	# 最小高さの更新より先に古い範囲で再配置が走ることがある。
+	var bar := scroll.get_v_scroll_bar()
+	if bar.max_value < _pending_line.custom_minimum_size.y and bar.max_value - bar.page < target:
+		return
+	_clear_height()
+	scroll.scroll_vertical = roundi(target)
