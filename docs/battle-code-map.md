@@ -101,6 +101,24 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | `battle_objectives.gd` | 勝ち条件 |
 | `battle_rewind.gd` | 巻き戻し |
 
+### `battle_sim.gd` の中の節
+
+`battle_sim.gd` は大きい（約7000行）ですが、GDScript は1つの部品（クラス）を複数のファイルに分けられないので、節（`# ----` の見出し）で区切っています。
+すでに独り立ちできる係は別ファイルにしてあります（召喚 `battle_summons.gd`・合図 `battle_hooks.gd`・巻き戻し `battle_rewind.gd`・時限の印 `battle_timers.gd`・技の付け替え `battle_unit_skills.gd`・勝ち条件 `battle_objectives.gd`）。
+新しい係を足すときも、`battle_sim.gd` に直接書き足さず、同じように別ファイルの係を作って `battle_sim.gd` から呼ぶ形にします。
+
+| 節の見出し | 中身 |
+|---|---|
+| （頭〜）`setup`・`_setup_rest` | データを読んで C++ へ渡す（兵種・部隊・地図・効果） |
+| 効果（D-01） | 効果・地形の効果の登録 |
+| 動き方（D-01 の 3 章） | 動き方の種類（歩く・飛ぶ・泳ぐ）と兵種の登録 |
+| 戦闘の途中で型を足す・人材を呼ぶ | 召喚・変身で戦闘中に兵種を足す |
+| `step`・`_step_battle` | 1刻みの GDScript 側（イベント待ち・攻城・召喚・勝ち条件・命中の Lua・合図・成長） |
+| 合図・戦闘のイベントの入口・様子の合図 | 起きた時に Lua を動かす（BATTLE-HOOKS.md） |
+| 補助の技と対象選び | 回復・補助の技、Lua からの対象選び |
+| マップの切り替え | 戦闘中の地図の差し替え |
+| 戦闘の巻き戻し・完了した刻みの保存と復元 | 途中保存と巻き戻し |
+
 ## 4. 作り変える・付け足すときの入口（差し替え口の一覧）
 
 | したいこと | まず見る所 | 足し方の要点 |
@@ -117,6 +135,35 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | 召喚の決まりを変える | `battle_summons.gd`（GDScript）・`battle_summon.cpp` | 仕様 `BATTLE-SUMMON-SKILLS.md` |
 | Lua から読める情報を足す | `skill_hit_lua.gd` ほか | 足したら `docs/codex/tasks/LUA-INFO-CATALOG.md` に書く |
 | 道の探し方を変える | `battle_pathfind.cpp` の `find_path_mt` | 引数：動き方の種類・出発・行き先 |
+
+## 4.5 技の欄を1つ足す手順（原作式の技）
+
+原作式の技は「部品（弾1つぶん）の木」で、部品の欄（`image`・`speed`・`damage` など）を読みます。欄を1つ足すときは、次の順に通します。
+
+1. **欄の表**：`scripts/classic_skill.gd` の `FIELDS` に1行（名前・種類・既定値・説明・まとまり）。これだけで、技のエディター・検査・「Lua で書くと」に出ます。
+2. **C++ へ渡す形**：同じファイルの `native_part`（部品の辞書 → C++ へ渡す辞書）で値を入れる。
+3. **つなぎ役**：`native/godot/battle_native_classic.cpp` の `classic_part_from` で辞書から読む。
+4. **部品の型**：`native/core/classic_core.h` の `ClassicPart` に欄を足す（既定値は「今までと同じ動き」になる値にする）。
+5. **動き**：弾の動きなら `classic_core.cpp`（弾の係 ClassicRunner）、戦闘とのやりとり（当たり・回復・召喚・突撃）なら `battle_classic.cpp`。
+6. **見た目**だけの欄なら 3〜5 は要らず、`scripts/classic_shot_looks.gd` で描き方を足す。
+7. **試験**：`native/core_tests/classic_shot_test.cpp`（弾の動き）や `tests/check_classic_*.gd` に1件足す。既定値のままの作品は照合値が変わらないこと。
+
+Ex 式の技（制作画面で作る技）は `scripts/combat_skill.gd` が形を持ち、C++ へは `battle_native_types.cpp` の `add_unit_type` で渡ります。
+
+## 4.6 演出（技や戦闘の見た目）を足す場所
+
+見た目は計算と分けてあります。**表示の側は計算の結果（出来事・弾の位置）を読むだけ**で、戦闘の状態や乱数に触れません。だから見た目を足しても照合値は変わりません。
+
+| 見た目 | ファイル | 何を読んで描くか |
+|---|---|---|
+| 戦場全体（地形・ユニット・弾・数字） | `scripts/battle_view.gd` | `battle_sim` の配列（位置・HP・弾） |
+| 原作式の技の弾の絵・光・揺れ | `scripts/classic_shot_looks.gd` | 部品の欄（image・anime・bright・color・flash・shake など） |
+| 技の粒子（発射・命中・詠唱・出現） | `scripts/battle_skill_particles.gd` | 計算が出した出来事（events） |
+| カットイン | `scripts/battle_cutin.gd` | 計算の知らせ `{"type": "cutin", ...}` |
+| 巻き戻しの膜 | `scripts/battle_rewind_effect.gd` | 計算の知らせ `{"type": "rewind", ...}` |
+| 骨組みで動く絵（モーション） | `scripts/motion_rig.gd`・`scripts/rig_battle_view.gd` | ユニットの向き・状態 |
+
+新しい演出を足すとき：計算側が出来事（`Event`、`battle_core.h` の `EV_*`）や知らせを1つ出す → 表示側でそれを読んで描く、の2段にします。表示の側から計算の値を書き換えないでください。
 
 ## 5. 変えるときの決まり
 
