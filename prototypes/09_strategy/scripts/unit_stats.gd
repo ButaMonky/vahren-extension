@@ -247,7 +247,7 @@ static func vt_native(definition: Dictionary, attr_index: Dictionary) -> Diction
 		"action_speed": maxf(0.0, float(definition[ACTION_SPEED])) if _number(definition.get(ACTION_SPEED)) else -1.0,
 		# 魔力と回復（§4、段階③）。mp = 魔力の最大、skill_mp = 技の消費（負は使うと MP が増える、#2092）。
 		"mp": maxf(0.0, _stat(definition, "mp")), "hprec": _stat(definition, "hprec"),
-		"mprec": _stat(definition, "mprec"),   # 負も残す（行動の回ごとに減る、#2108） SKILL_MP: _stat(definition, SKILL_MP),
+		"mprec": _stat(definition, "mprec"), SKILL_MP: _stat(definition, SKILL_MP),   # hprec・mprec は負も残す（行動の回ごとに減る、#2108）
 		"no_knock": no_knock(definition.get("no_knock")),
 		"heal_max": float(definition.get("heal_max")) if _number(definition.get("heal_max")) else 0.0,
 		"stat_max": stat_max(definition),
