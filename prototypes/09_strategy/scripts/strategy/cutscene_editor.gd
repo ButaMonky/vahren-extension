@@ -1404,8 +1404,8 @@ class Timeline extends Control:
 				if row >= 0 and not _edge_move.is_empty():
 					workbench._commit_group_drag(row, _edge_move.layers.keys(), _edge_move, at, FPS)
 					_edge_move = {}
-				elif row >= 0 and not _group_ids.is_empty():
-					workbench._commit_group_drag(row, _group_ids, _group_plan, at, FPS if _band_arrow or _scale_level >= 0 else 0.0)
+				elif row >= 0 and not _group_ids.is_empty() and not (click and workbench._ctrl_bands):
+					workbench._commit_group_drag(row, _group_ids, _group_plan, at, FPS if _band_arrow or _scale_level >= 0 else 0.0, true)
 				elif row >= 0:
 					workbench._commit_band_drag(row, _band_action, _band_guide, at, _band_layer, _band_shift, FPS if _band_arrow or _scale_level >= 0 else 0.0)
 				if keep_layer > 0:
@@ -5000,6 +5000,10 @@ func _band_targets(track: Dictionary, clicking: bool) -> Dictionary:
 	var individual := not _timeline.select_group_on_click if clicking else _band_selection.has(track.id)
 	var keep := _band_selection.has(track.id) and (not clicking or not individual or _individual_bands)
 	var ids: Dictionary = _band_selection if keep else {track.id: true}
+	# Ctrlで選んだ帯は、選択外の帯をつかんだときも一緒に動く。
+	# 押しただけ、またはEscで中止した段階では選択状態を変更しない。
+	if clicking and _ctrl_bands and not _band_selection.has(track.id):
+		ids.merge(_band_selection)
 	if individual and not BandGroups.protected_group(shot, ids):
 		return ids
 	return BandGroups.expand(shot, ids)
@@ -7660,9 +7664,9 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 
 
 # 選択全体を検査してから、場面の延長と段の変更を一回の履歴にまとめる。
-func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps := 0.0) -> void:
+func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps := 0.0, body := false) -> void:
 	if not String(plan.problem).is_empty():
-		if not BandGroups.group_of(shot.tracks[row]).is_empty():
+		if not (body and _ctrl_bands) and not BandGroups.group_of(shot.tracks[row]).is_empty():
 			_select_band(row, false, not _timeline.select_group_on_click)
 		_show_track_status(plan.problem)
 		return
@@ -7686,12 +7690,19 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps :
 		_show_track_status(move.problem)
 		return
 	var before := _edit_view()
+	var focus_grabbed := body and _ctrl_bands
+	if focus_grabbed:
+		# 移動の後も、取り消した後も、次の削除はつかんだ帯（またはその組）だけ。
+		picked = BandGroups.selectable(shot, {track.id: true}, _timeline.select_group_on_click)
 	pause()
 	_band_selection = picked
 	_key_selection.clear()
 	shot.duration = move.shot.duration
 	shot.tracks = move.shot.tracks
 	select_track(KeyTools.track_index(shot, track.id), not _timeline.select_group_on_click)
+	if focus_grabbed:
+		before = _edit_view()
+		before.selected = row
 	_changed("選択した帯をまとめて移動", before)
 
 
