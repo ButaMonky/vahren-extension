@@ -207,7 +207,7 @@ func begin(track: Dictionary, kind: String) -> Button:
 	title.add_theme_constant_override("separation", 0)
 	body.add_child(title)
 	body.move_child(title, 0)
-	master = _fold_button(title, kind + (" [標準描画]" if track.kind != "audio" else ""), "all")
+	master = _fold_button(title, kind + (" [標準描画]" if track.kind not in ["audio", "camera_control"] else ""), "all")
 	master.tooltip_text = board.track_title(track)
 	title.custom_minimum_size.y = 24
 	for key: String in HEADING_HINTS:
