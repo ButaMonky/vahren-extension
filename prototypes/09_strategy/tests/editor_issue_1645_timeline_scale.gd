@@ -132,6 +132,7 @@ func _run() -> void:
 	_check(board.shot == original and board.time == 8.0 and board.get_edit_history().position == initial, "表示変更で作品や再生位置や履歴は変わらない")
 	board.free()
 	await _arrow_follow_regression()
+	await _scale_tooltip_regression()
 	print("時間軸下端 成功%d 失敗%d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -221,3 +222,97 @@ func _follow_wheel(up: bool) -> void:
 		event.position = line.get_global_transform_with_canvas() * Vector2(line.LABELS + 160.0, line.HEADER + 10.0)
 		event.global_position = event.position
 		root.push_input(event, true)
+
+
+# 青い倍率部品の説明と、同じバーの横移動部品の境界を確認する。
+func _scale_tooltip_regression() -> void:
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		await _settle()
+		board = Board.new()
+		root.add_child(board)
+		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		board.edit_shot({"duration": 45.0, "layer_order": "free", "tracks": [
+			{"id": "tooltip", "kind": "text", "layer": 1, "start": 0.0, "end": 45.0}]})
+		line = board._timeline
+		bar = board.find_child("StoryTimelineScale", true, false)
+		await _settle()
+		for separate: bool in [false, true]:
+			if separate:
+				board._panel_layout._detach("timeline")
+				await _settle()
+				bar.get_window().size = Vector2i(1000, 420)
+				await _settle()
+			var label := "%dx%d / %s " % [extent.x, extent.y, "分離" if separate else "統合"]
+			_scale_tooltip_case(label, separate)
+		board._panel_layout._integrate("timeline")
+		await _settle()
+		board.free()
+		await _settle()
+
+
+# 説明を取得しても作品や横位置は変えず、操作そのものはこれまで通り。
+func _scale_tooltip_case(label: String, separate: bool) -> void:
+	const EXPECTED := "レイヤー表示の拡大率を変更"
+	var win := bar.get_window()
+	var blue := Vector2(66.5, 9)
+	var boundary := Vector2(line.LABELS - 0.25, 9)
+	var original := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var at := board.time
+	line.set_scale_level(27)
+	line.scroll_to_time(6.0)
+	var before: float = line._view_start
+	var thumb: Rect2 = bar._thumb()
+	_check((win != root) == separate and bar.is_visible_in_tree(), label + " 倍率部品の窓")
+	_check(bar.get_tooltip(blue) == EXPECTED, label + " 青い倍率部品の中央の案内")
+	_check(bar.get_tooltip(Vector2(7, 9)) == EXPECTED and bar.get_tooltip(boundary) == EXPECTED,
+		label + " 同じ倍率操作の左右端の案内")
+	_check(bar.get_tooltip(Vector2(line.LABELS, 9)).is_empty() and bar.get_tooltip(Vector2(104, 9)).is_empty()
+		and bar.get_tooltip(Vector2(bar.size.x - 10, 9)).is_empty(), label + " 横移動の左右矢印は対象外")
+	_check(bar.get_tooltip(thumb.get_center()).is_empty() and bar.get_tooltip(Vector2(bar.size.x - 31, 9)).is_empty(),
+		label + " つまみとトラックは対象外")
+	_check(bar.get_tooltip(Vector2(-1, 9)).is_empty() and bar.get_tooltip(Vector2(bar.size.x, 9)).is_empty()
+		and bar.get_tooltip(Vector2(66, -1)).is_empty() and bar.get_tooltip(Vector2(66, bar.size.y)).is_empty(),
+		label + " 部品外は対象外")
+	_check(line.get_tooltip(Vector2(line.LABELS + 10, 4)) != EXPECTED, label + " 目盛りの案内は対象外")
+	_check(absf(line._view_start - before) < 0.000001, label + " 説明だけでは横位置を変えない")
+	_tooltip_press(win, blue.x, true)
+	_check(bar._drag != 0 and line.scale_level() == 20 and bar.get_tooltip(blue).is_empty(),
+		label + " 青い部品で倍率を選べるが押下中は案内しない")
+	_tooltip_press(win, 69.5, false)
+	_check(bar._drag == 0 and line.scale_level() == 21 and bar.get_tooltip(blue) == EXPECTED,
+		label + " 同じ拡縮操作を解除すると案内が戻る")
+	line.set_scale_level(27)
+	line.scroll_to_time(6.0)
+	before = line._view_start
+	_tooltip_press(win, 104, true)
+	_check(bar._arrow == -1 and absf(line._view_start - (before - 100.0 / line.FPS)) < 0.000001
+		and bar.get_tooltip(blue).is_empty(), label + " 横矢印は100コマ送り、押下中は案内しない")
+	_tooltip_press(win, 104, false)
+	thumb = bar._thumb()
+	_tooltip_press(win, thumb.get_center().x, true)
+	_check(bar._drag != 0 and bar.get_tooltip(blue).is_empty(), label + " つまみのドラッグ中は案内しない")
+	_tooltip_press(win, thumb.get_center().x, false)
+	# 右ボタンは窓による外側の配信差を切り分け、倍率部品に届いた場合だけを確認。
+	var right := InputEventMouseButton.new()
+	right.button_index = MOUSE_BUTTON_RIGHT
+	right.pressed = true
+	right.position = blue
+	bar._gui_input(right)
+	_check(bar._context and bar.get_tooltip(blue).is_empty(), label + " 右メニュー待ち中は案内しない")
+	right.pressed = false
+	right.position.x = 104
+	bar._gui_input(right)
+	_check(not bar._context and board.shot == original and board.get_edit_history() == history and board.time == at,
+		label + " 操作を終えても作品・再生位置・履歴は不変")
+
+
+# 窓の切り離し後も倍率部品が実際に所属する窓に送る。
+func _tooltip_press(win: Window, x: float, down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = down
+	event.position = bar.get_global_transform_with_canvas() * Vector2(x, 9)
+	event.global_position = event.position
+	win.push_input(event, true)
