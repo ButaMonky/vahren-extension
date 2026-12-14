@@ -3,6 +3,7 @@
 # 欄の表 FIELDS はエディター・「Lua で書くと」・検査が同じものを使う。
 extends RefCounted
 
+const UnitStats := preload("res://scripts/unit_stats.gd")
 const KIND := "classic"
 const PARTS_MAX := 256
 const NOTE_MAX := 200
@@ -529,6 +530,10 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		out["str_ratio"] = part.str_ratio
 	if part.has("attr"):
 		out["attr"] = int(attr_index.get(String(part.attr), -1))
+		# 回復の部品の attr が能力の名前なら、当たった人のその能力を足し引きする（#2037、原作 0x551490）。
+		var stat := UnitStats.STAT_NAMES.find(String(part.attr))
+		if stat >= 0 and String(part.get("func", "")) == "heal":
+			out["stat"] = stat
 	return out
 
 

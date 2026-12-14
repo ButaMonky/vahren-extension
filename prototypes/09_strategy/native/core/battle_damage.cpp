@@ -79,7 +79,7 @@ void Battle::vt_apply_status(Unit &u, Unit &o, const UnitType &t) {
 	const VtStats &s = t.vt;
 	if (s.add_per < 100.0f && (float)vt_roll(100) >= s.add_per) return;
 	const UnitType &ot = types[o.type];
-	const float attacker_dext = types[u.type].vt.dext, target_dext = ot.vt.dext;
+	const float attacker_dext = unit_stat(u, types[u.type], STAT_DEXT), target_dext = unit_stat(o, ot, STAT_DEXT);
 	for (size_t k = 0; k < s.add_kind.size(); k++) {
 		const int kind = s.add_kind[k];
 		const int alpha = std::clamp(ot.vt.consti_of(k < s.add_attr.size() ? s.add_attr[k] : -1), 0, VT_CONSTI_MAX);
@@ -137,7 +137,7 @@ void Battle::classic_apply_status(Unit &u, Unit &o, const ClassicPart &p, float 
 		last = first + 1;
 	}
 	const UnitType &ot = types[o.type];
-	const float attacker_dext = types[u.type].vt.dext, target_dext = ot.vt.dext;
+	const float attacker_dext = unit_stat(u, types[u.type], STAT_DEXT), target_dext = unit_stat(o, ot, STAT_DEXT);
 	for (size_t k = first; k < last; k++) {
 		const int kind = p.add_kind[k];
 		const int r = std::clamp(ot.vt.consti_of(k < p.add_attr.size() ? p.add_attr[k] : -1), 0, VT_CONSTI_MAX);
@@ -212,7 +212,7 @@ float Battle::vt_strength(const Unit &u, const UnitType &t) const { return vt_st
 
 float Battle::vt_strength_of(const Unit &u, const VtStats &sv) const {
 	const UnitType &ct = types[u.type];
-	const float attack = ct.atk + u.add_atk, magic = ct.vt.magic, dext = ct.vt.dext;
+	const float attack = unit_stat(u, ct, STAT_ATTACK), magic = unit_stat(u, ct, STAT_MAGIC), dext = unit_stat(u, ct, STAT_DEXT);
 	const float pct = sv.str_pct / 100.0f;
 	switch (sv.str_type) {
 		case VT_STR_MAGIC: return magic * pct;
@@ -254,9 +254,10 @@ void Battle::vt_regen(Unit &u) {
 			}
 		}
 	}
-	if (v.hprec > 0.0f && u.hp < u.max_hp && !vt_regen_hp_blocked(u)) u.hp = std::min(u.max_hp, u.hp + v.hprec);
+	const float hprec = unit_stat(u, types[u.type], STAT_HPREC), mprec = unit_stat(u, types[u.type], STAT_MPREC);
+	if (hprec > 0.0f && u.hp < u.max_hp && !vt_regen_hp_blocked(u)) u.hp = std::min(u.max_hp, u.hp + hprec);
 	const float mp_max = std::max(0.0f, v.mp);
-	if (v.mprec > 0.0f && u.vt_mp < mp_max && !vt_regen_mp_blocked(u)) u.vt_mp = std::min(mp_max, u.vt_mp + v.mprec);
+	if (mprec > 0.0f && u.vt_mp < mp_max && !vt_regen_mp_blocked(u)) u.vt_mp = std::min(mp_max, u.vt_mp + mprec);
 	// 原作式：行動の回ごとに状態の値を戻す（#1894、原作 0x57DF90 の unit_status_rec。満タンで止める）。
 	if (rules.vt.status_recover_action > 0.0f) {
 		for (int k = 0; k < VT_STATUS_COUNT; k++) {
@@ -298,7 +299,7 @@ float Battle::vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, floa
 		return (float)std::round((double)(sv.str_pct / 100.0f * rate * atk_factor * 100.0f)) * far;
 	}
 	const float strength = vt_strength_of(u, sv) * u.m_atk * atk_factor;
-	const float defense = ot.def + o.add_def, magdef = ot.vt.magdef;
+	const float defense = unit_stat(o, ot, STAT_DEFENSE), magdef = unit_stat(o, ot, STAT_MAGDEF);
 	float guard;
 	switch (sv.str_type) {
 		case VT_STR_MAGIC: case VT_STR_MAGIC_DEXT: guard = magdef; break;

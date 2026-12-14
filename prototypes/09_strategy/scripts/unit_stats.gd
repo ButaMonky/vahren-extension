@@ -250,7 +250,22 @@ static func vt_native(definition: Dictionary, attr_index: Dictionary) -> Diction
 		"mprec": maxf(0.0, _stat(definition, "mprec")), SKILL_MP: maxf(0.0, _stat(definition, SKILL_MP)),
 		"no_knock": no_knock(definition.get("no_knock")),
 		"heal_max": float(definition.get("heal_max")) if _number(definition.get("heal_max")) else 0.0,
+		"stat_max": stat_max(definition),
 	}.merged(status_native(definition, attr_index))
+
+
+# 戦闘中に上げ下げできる幅（#2037、原作の attack_max など、%）。C++ の UnitStat の順（STAT_NAMES）。書いていなければ 0（上げ下げしない）。
+const STAT_NAMES := ["hp", "mp", "attack", "defense", "magic", "magdef", "speed", "dext", "move", "hprec", "mprec"]
+
+
+static func stat_max(definition: Dictionary) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(STAT_NAMES.size())
+	for i in STAT_NAMES.size():
+		var value: Variant = definition.get(STAT_NAMES[i] + "_max")
+		if _number(value):
+			out[i] = clampi(roundi(float(value)), -1000, 10000)
+	return out
 
 
 # 吹き飛ばしの耐性（#1892、原作 no_knock）。数はそのまま、on は 1000000（原作 0x57255E）、無い・読めないは 0。

@@ -51,7 +51,7 @@ struct CombatModelVt final : CombatModel {
 	void charge_action(Battle &b, Unit &u, const UnitType &t) const override {
 		if (u.fixed) return;
 		// 行動のゲージ2本に speed×(100÷tick_rate) を足す。効果の cooldown_mul は足す量を割る。
-		const float add = b.vt_action_speed(t) * (100.0f / (float)b.rules.tick_rate) / std::max(0.01f, u.m_cooldown);
+		const float add = b.unit_stat(u, t, STAT_SPEED) * (100.0f / (float)b.rules.tick_rate) / std::max(0.01f, u.m_cooldown);
 		u.vt_action_gauge = std::min(b.rules.vt.action_border, u.vt_action_gauge + add);
 		u.vt_skill_gauge = std::min(b.rules.vt.action_border, u.vt_skill_gauge + add);
 	}

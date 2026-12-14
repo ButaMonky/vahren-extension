@@ -139,6 +139,8 @@ struct ClassicPart {
 	int cutin = -1;
 	bool flash_hit = false;
 	// exp_per（#1985、原作 +0x2A8、0x551E50）：当てたときの経験値の倍率（%）。−1＝書いていない（倍率 1）、0＝off（入らない）。
+	// 回復の部品の attr が能力のとき、その UnitStat の番号（#2037、原作 0x551490）。−1＝体力を戻す（ふつうの回復）。
+	int stat = -1;
 	int exp_per = -1;        // 当たった相手の所に光を出す（flash が正、見た目だけ。原作 0x551177、#1983）
 	// ---- 段階6：召喚（#1583、func summon） ----
 	int summon_type = -1;          // 呼ぶ兵種の型の番号（原作の add。−1＝summon_list から選ぶ）

@@ -161,6 +161,41 @@ int main() {
 		Battle other; map(other); other.add_unit_type(idle_type(1)); other.add_unit_type(idle_type(1));
 		CHECK(!other.restore_checkpoint(broken.data(), broken.size()), "登録の部品が無い戦闘には読まない");
 	}
+	{   // #2037 戦闘中の能力の足し分：上限＝始めの値×attack_max%、下限＝始めの値×2−上限。回復の弾は能力を足し引きする。
+		Battle b; map(b);
+		UnitType t = idle_type(1000); t.atk = 100; t.vt.dext = 20; t.vt.stat_max_pct[STAT_ATTACK] = 130;
+		t.vt.stat_max_pct[STAT_DEXT] = 150;
+		const int tt = b.add_unit_type(t);
+		const int tn = b.add_unit_type(idle_type(1000));
+		b.begin(3);
+		const int me = leader(b, 0, tt, Vec2(5.5f, 5.5f));
+		const int foe = leader(b, 1, tn, Vec2(9.5f, 5.5f));
+		b.finish_setup();
+		Unit &u = b.units[me];
+		CHECK(b.unit_stat(u, b.types[tt], STAT_ATTACK) == 100.0f, "足し分が無ければ兵種の値");
+		CHECK(b.add_stat_bonus(u, STAT_ATTACK, 100) == 30.0f && b.unit_stat(u, b.types[tt], STAT_ATTACK) == 130.0f,
+				"上がるのは上限（100×130% = 130）まで");
+		CHECK(b.add_stat_bonus(u, STAT_ATTACK, -100) == -60.0f && b.unit_stat(u, b.types[tt], STAT_ATTACK) == 70.0f,
+				"下がるのは下限（100×2 − 130 = 70）まで");
+		u.add_atk = 50;
+		CHECK(b.unit_stat(u, b.types[tt], STAT_ATTACK) == 120.0f, "成長の加算と足し分を足す");
+		CHECK(b.add_stat_bonus(b.units[foe], STAT_ATTACK, -50) == 0.0f, "幅（attack_max）が無い兵種は変わらない");
+		CHECK(b.add_stat_bonus(u, STAT_HP, 10) == 0.0f, "体力は足し分にしない（回復で戻す）");
+		// 回復の部品の弾（attr = dext）が当たると、ダメージではなく技術を足し引きする。
+		ClassicPart down; down.func = CLASSIC_HEAL; down.has_str = true; down.vt.str_type = VT_STR_FIXED; down.vt.str_pct = -5;
+		down.stat = STAT_DEXT; down.attack_us = 0; down.speed = 0; down.w = 64; down.h = 64; down.time = 3; down.onehit = true;
+		const int dp = b.add_classic_part(down);
+		const float hp_before = u.hp;
+		CHECK(b.fire_classic_part(dp, foe, -1, me) == 1, "回復の弾を撃てる");
+		for (int i = 0; i < 3; i++) b.step();
+		CHECK(b.unit_stat(u, b.types[tt], STAT_DEXT) == 0.0f + 15.0f && u.hp == hp_before,
+				"回復の弾は技術を 5 下げ、体力は減らさない");
+		const std::vector<uint8_t> saved = b.capture_checkpoint();
+		const float bonus = u.stat_bonus[STAT_DEXT];
+		u.stat_bonus[STAT_DEXT] = 0;
+		CHECK(b.restore_checkpoint(saved.data(), saved.size()) && b.units[me].stat_bonus[STAT_DEXT] == bonus,
+				"足し分は途中保存に入る");
+	}
 	{   // 回復（#1494 段階3）：一番体力を失った味方1人を、威力の元 × pct だけ回復し、次の部品を出す。
 		Battle b; map(b);
 		UnitType h = idle_type(1000); h.atk = 10; h.vt.magic = 40; h.reach = 6; h.vt.action_speed = 4000;

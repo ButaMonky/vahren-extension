@@ -163,6 +163,7 @@ struct BattleCheckpoint {
 			io(v.center_end, v.d360, v.start_degree_fix, v.start_degree_turnunit);   // 先の端から出す（#1915）
 			io(v.drop_degree2);                                       // 落ちる向きの乱数（#1919）
 			io(v.cutin);                                              // カットインの番号（#1923）
+			io(v.stat);                                               // 回復の弾で足し引きする能力（#2037）
 		}
 	}
 	template <class A> static void record(A &io, const ClassicPart &v) { record_classic_part(io, v); }
@@ -280,6 +281,7 @@ struct BattleCheckpoint {
 		if (io.version >= 35) io(v.classic_suck_used);   // 吸血で戻した量（#1894）
 		if (io.version >= 35) io(v.classic_charge, v.classic_charge_walk);   // 突撃の溜め（#1929）
 		if (io.version >= 35) io(v.retreating, v.home);   // 逃げる（#1992）
+		if (io.version >= 35) io(v.stat_bonus);   // 戦闘中の能力の足し分（#2037）
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -590,6 +592,7 @@ struct BattleCheckpoint {
 					|| (u.alive && !b.in_map(u.pos)) || u.max_hp <= 0 || u.radius < 0
 					|| !std::isfinite(u.add_hp) || !std::isfinite(u.add_atk) || !std::isfinite(u.add_def) || !std::isfinite(u.add_speed)
 					|| u.person < -1
+					|| !std::all_of(u.stat_bonus.begin(), u.stat_bonus.end(), [](float x) { return std::isfinite(x); })
 					|| (u.defeat_anchor && (!b.defeated_skills_enabled || u.alive || u.fixed || !b.in_map(u.pos)))
 					|| !optional_index(u.target, nu) || !optional_index(u.volley.target, nu)
 					|| !optional_index(u.strike.target, nu) || !optional_index(u.summon_source, nu)) return false;

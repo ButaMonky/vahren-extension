@@ -130,6 +130,7 @@ public:
 	PackedFloat32Array get_vt_mp() const;
 	// 新方式の状態異常の値（§5、段階④）：ユニットの番号の順に、毒・麻痺・沈黙・混乱・幻覚・石化・恐怖の7つ。
 	PackedFloat32Array get_vt_status() const;
+	PackedFloat32Array get_unit_stats() const;
 	// 動き方（2 以降を追加。set_rules の後、add_squad の前に）
 	void set_traversal(const PackedByteArray &borders, const PackedInt32Array &up, const PackedInt32Array &down);
 	void set_move_layer(int mt, int max_step, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed);

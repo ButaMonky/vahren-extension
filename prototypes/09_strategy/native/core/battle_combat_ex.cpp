@@ -14,7 +14,7 @@ struct CombatModelEx final : CombatModel {
 
 	float hit_damage(Battle &b, const Unit &u, const Unit &o, const UnitType &t, float atk_factor, float high) const override {
 		const UnitType &ot = b.types[o.type];
-		float base = std::max(1.0f, (t.atk + u.add_atk) * u.m_atk * atk_factor - (ot.def + o.add_def + o.m_def));
+		float base = std::max(1.0f, b.unit_stat(u, t, STAT_ATTACK) * u.m_atk * atk_factor - (b.unit_stat(o, ot, STAT_DEFENSE) + o.m_def));
 		float r = b.rules.damage_random;
 		return base * high * (1.0f + b.rng.range(-r, r));
 	}

@@ -662,6 +662,9 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 	// 吸血で戻せる体力の上限 %（#1894、原作 heal_max）。0 は最大体力、負は戻らない。
 	const float heal_max = (float)d.get("heal_max", 0);
 	v.heal_max = std::isfinite(heal_max) ? std::clamp(heal_max, -1000000.0f, 1000000.0f) : 0.0f;
+	// 戦闘中に上げ下げできる幅 %（#2037、原作の attack_max など）。UnitStat の番号の順の配列。
+	const PackedInt32Array stat_max = d.get("stat_max", PackedInt32Array());
+	for (int i = 0; i < stat_max.size() && i < vx::STAT_COUNT; i++) v.stat_max_pct[i] = (int16_t)std::clamp((int)stat_max[i], -1000, 10000);
 	return battle.set_unit_type_vt(type, v);
 }
 

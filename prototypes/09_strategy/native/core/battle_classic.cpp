@@ -80,6 +80,10 @@ struct Battle::ClassicBridge : ClassicWorld {
 		if (shot.owner < 0 || shot.owner >= (int)b.units.size()) return false;
 		Unit &u = b.units[shot.owner];
 		Unit &o = b.units[victim];
+		if (part.func == CLASSIC_HEAL) {
+			heal_hit(shot, part, u, o);
+			return false;
+		}
 		// 高い所の補正は今の攻撃と同じ（Ex で足した仕組み）。
 		const int dh = std::clamp(u.h - o.h, 0, b.rules.high_ground_damage_max_steps);
 		const float high = 1.0f + b.rules.high_ground_damage_per_step * (float)dh;
@@ -114,6 +118,23 @@ struct Battle::ClassicBridge : ClassicWorld {
 		}
 		if (part.knock != 0) knock(shot, part, o);
 		return false;
+	}
+	// 回復の部品の弾が当たった（#2037、原作 0x551490）。ダメージではなく、量（技の強さ）を足す。
+	//   attr が能力（stat ≥ attack）なら戦闘中の足し分に（上限・下限は Battle::add_stat_bonus）、mp なら魔力に、
+	//   それ以外は体力に（最大まで）。負の量は減らす（倒れはしない）。乱数は引かない。
+	void heal_hit(const ClassicShot &shot, const ClassicPart &part, Unit &u, Unit &o) {
+		const float amount = b.vt_strength_of(u, part.vt);
+		if (!std::isfinite(amount) || amount == 0.0f) return;
+		if (part.stat >= STAT_ATTACK) {
+			b.add_stat_bonus(o, part.stat, amount);
+		} else if (part.stat == STAT_MP) {
+			o.vt_mp = std::clamp(o.vt_mp + amount, 0.0f, std::max(0.0f, b.types[o.type].vt.mp));
+		} else {
+			const float before = o.hp;
+			o.hp = std::clamp(o.hp + amount, std::min(o.hp, 1.0f), o.max_hp);
+			if (o.hp > before) b.events.push_back({EV_HEAL, u.id, o.id, 0, o.hp - before, -1});
+		}
+		if (part.flash_hit) b.events.push_back({EV_CLASSIC_FLASH, o.id, -1, 0, (float)shot.part, -1});
 	}
 	// 吹き飛ばし（#1892、原作 0x578431〜0x578543）。倒れなかった相手だけ。
 	//   乱数 floor(rand × (knock_power + 1)) が相手の no_knock 以上なら吹き飛ぶ（乱数は knock のある部品だけ引く）。
