@@ -31,6 +31,43 @@ const MATCH_LOOKAHEAD := 64
 
 static var _textures := {}    # 絵のパス → Texture2D（読めなかったら null）
 
+# 大きく広げた弾の絵の拡大のしかた（#2053）。決まりのデータ（rules.json）の
+#   classic_shot_scale_filter：拡大のしかたの名前（SCALE_FILTERS のキー）。既定 "smooth"。
+#   classic_shot_smooth_from：絵の何倍以上に広げたらそのしかたで描くか。既定 2.0。それ未満はいつもドットのまま。
+# しかたを足すときは SCALE_FILTERS に名前と Godot の拡大の種類を足すだけでよい。
+const SCALE_FILTERS := {
+	"smooth": CanvasItem.TEXTURE_FILTER_LINEAR,    # 滑らかに（なめらかに補う。原作の大きく広がる演出に近い）
+	"pixel": CanvasItem.TEXTURE_FILTER_NEAREST,    # 補わずにドットのまま
+}
+const SCALE_FILTER_DEFAULT := "smooth"
+const SMOOTH_FROM_DEFAULT := 2.0
+static var scale_filter := SCALE_FILTER_DEFAULT
+static var smooth_from := SMOOTH_FROM_DEFAULT
+static var _filtered := {}    # [絵, しかた] → CanvasTexture（拡大のしかたを付けた包み）
+
+
+# 決まりのデータから拡大のしかたを読む。知らない名前・読めない数は既定に戻す。
+static func configure(rules: Dictionary) -> void:
+	var name := str(rules.get("classic_shot_scale_filter", SCALE_FILTER_DEFAULT))
+	scale_filter = name if SCALE_FILTERS.has(name) else SCALE_FILTER_DEFAULT
+	var from: Variant = rules.get("classic_shot_smooth_from", SMOOTH_FROM_DEFAULT)
+	smooth_from = float(from) if (from is int or from is float) and is_finite(float(from)) and float(from) >= 1.0 else SMOOTH_FROM_DEFAULT
+
+
+# 描く絵を選ぶ。絵の scale 倍以上に広げるときは、決めたしかたで拡大する包み（CanvasTexture）を返す。
+static func scaled_texture(tex: Texture2D, scale: float) -> Texture2D:
+	if scale < smooth_from:
+		return tex
+	var key := [tex, scale_filter]
+	var wrap: Variant = _filtered.get(key)
+	if wrap == null:
+		var canvas_tex := CanvasTexture.new()
+		canvas_tex.diffuse_texture = tex
+		canvas_tex.texture_filter = SCALE_FILTERS[scale_filter]
+		_filtered[key] = canvas_tex
+		wrap = canvas_tex
+	return wrap
+
 
 # 部品の欄を描く形にする。part が空なら「絵の無い弾」（今までどおりの光の線）になる。
 # 飛ぶ向きに絵を回すか：d360＝on、または direct＝roll（原作 0x59D51A、#1976。classic_skill.gd の d360_on と同じ）。
@@ -191,7 +228,8 @@ static func draw_image(canvas: CanvasItem, tex: Texture2D, region: Rect2, center
 		colors = PackedColorArray([butt, tip, tip, butt])
 	else:
 		colors = PackedColorArray([color, color, color, color])
-	canvas.draw_polygon(points, colors, uvs, tex)
+	var scale := maxf(absf(size.x) / maxf(region.size.x, 1.0), absf(size.y) / maxf(region.size.y, 1.0))
+	canvas.draw_polygon(points, colors, uvs, scaled_texture(tex, scale))
 
 
 # 加算で描く絵（bright）の材質。

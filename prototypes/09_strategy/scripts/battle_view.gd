@@ -1153,6 +1153,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	renderer.windowed_chunks = _terrain_windowed
 	renderer.surface_height_ceiling = maxh
 	renderer.setup(sim.map, ts, int(sim.rules["max_step"]))
+	ClassicLooks.configure(sim.rules)   # 大きく広げた弾の絵の拡大のしかた（#2053）
 	renderer.collect_waterfalls(off)
 	# 背景は地形や表示範囲が変わったときだけ描き、カメラからは画像として参照する。
 	if _terrain_windowed:
