@@ -767,6 +767,16 @@ static func weapon_tag(name: String) -> int:
 	return WEAPON_TAG_BASE + (name.hash() & 0x3FFFFFFF)
 
 
+# 近接型の技か（原作のユニット +0x1A4 = 0。解析資料 REF_SIMPLE_BATTLE_ENGINE.md §22.2、#2124）：
+#   入口の部品が func sword、または forward が on。
+static func melee_entry(skill: Dictionary) -> bool:
+	var parts: Variant = skill.get("parts")
+	if not parts is Dictionary or not parts.get(skill.get("entry", "")) is Dictionary:
+		return false
+	var entry: Dictionary = parts[skill.entry]
+	return String(entry.get("func", "")) == "sword" or _on(entry.get("forward", false))
+
+
 # 兵種の射程（マス）。入口の部品の check（無ければ range）を 32px で割る。
 static func reach_tiles(skill: Dictionary) -> float:
 	var parts: Variant = skill.get("parts")
