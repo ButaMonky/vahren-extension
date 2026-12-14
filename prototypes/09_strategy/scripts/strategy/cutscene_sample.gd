@@ -69,13 +69,15 @@ const COMPOSITION := "composition"
 const GROUP_CONTROL := "group_control"
 # 数値の範囲（名前、最小、最大、きざみ、単位）。対象レイヤー数の 0 は「下のレイヤー全て」。
 const GROUP_FIELDS := {
-	"x": ["X", -10000.0, 10000.0, 0.1, " px"],
-	"y": ["Y", -10000.0, 10000.0, 0.1, " px"],
-	"z": ["Z", -1000.0, 10000.0, 0.1, " px"],
-	"scale": ["拡大率", 0.0, 100.0, 0.01, " 倍"],
+	"x": ["X", -100000.0, 100000.0, 0.01, " px"],
+	"y": ["Y", -100000.0, 100000.0, 0.01, " px"],
+	"z": ["Z", -100000.0, 100000.0, 0.01, " px"],
+	"rotation_x": ["X軸回転", -3600.0, 3600.0, 0.01, "°"],
+	"rotation_y": ["Y軸回転", -3600.0, 3600.0, 0.01, "°"],
+	"rotation": ["Z軸回転", -36000.0, 36000.0, 0.01, "°"],
+	"scale": ["拡大率", 0.0, 100.0, 0.00001, " 倍"],
+	"layers": ["対象レイヤー数", 0.0, 1000.0, 1.0, ""],
 	"opacity": ["不透明度", 0.0, 1.0, 0.01, ""],
-	"rotation": ["回転", -36000.0, 36000.0, 0.01, "°"],
-	"layers": ["対象レイヤー数", 0.0, 100.0, 1.0, ""],
 }
 # Z の奥行きで見かけの大きさを変えるときの、画面までの距離（px）。
 const GROUP_DEPTH_FOCUS := 1024.0
@@ -203,7 +205,7 @@ const CHANNELS := {
 	REGION_GLOW: {"strength": 100.0, "radius": 24.0, "threshold": 65.0, "feather": 16.0},
 	GPU_PARTICLE: {"x": 960.0, "y": 540.0, "scale": 1.0, "opacity": 1.0},
 	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
-	GROUP_CONTROL: {"x": 0.0, "y": 0.0, "z": 0.0, "scale": 1.0, "opacity": 1.0, "rotation": 0.0, "layers": 0.0},
+	GROUP_CONTROL: {"x": 0.0, "y": 0.0, "z": 0.0, "rotation_x": 0.0, "rotation_y": 0.0, "scale": 1.0, "opacity": 1.0, "rotation": 0.0, "layers": 0.0},
 	TIME_CONTROL_OBJECT: ObjectControl.TIME_DEFAULTS,
 	IMAGE_COMPOSITE: ObjectControl.COMPOSITE_DEFAULTS,
 	CAMERA_CONTROL: CameraControl.DEFAULTS,
@@ -1921,7 +1923,7 @@ static func shown_limits(kind: Variant, prop: String, limits: Array[float]) -> A
 		return limits
 	var a := shown_value(kind, prop, limits[0])
 	var b := shown_value(kind, prop, limits[1])
-	return [minf(a, b), maxf(a, b), 0.01]
+	return [minf(a, b), maxf(a, b), 0.001 if kind == GROUP_CONTROL and prop == "scale" else 0.01]
 
 
 # 標準描画で足した項目の保存の範囲 [最小, 最大, きざみ]。足した項目でなければ空。

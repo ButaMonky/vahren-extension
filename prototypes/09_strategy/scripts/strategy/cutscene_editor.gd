@@ -5549,7 +5549,7 @@ func _rebuild() -> void:
 	if not shot.is_empty():
 		var first_mix := _fields.get_child_count()
 		_build_audio_mix()
-		if _current().get("kind") == Cuts.CAMERA_CONTROL:
+		if _current().get("kind") in [Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
 			for field: Control in _fields.get_children().slice(first_mix):
 				_inspector.aux_fields.append(field)
 	_inspector.refresh()
@@ -5624,7 +5624,7 @@ func _rebuild_fields() -> void:
 		for child: Control in _fields.get_children().slice(first_input):
 			if child.visible:
 				_inspector.register_item("object", child)
-	if track.kind in ["text", Cuts.CAMERA_CONTROL]:
+	if track.kind in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
 		_inspector.aux_start = _fields.get_child_count()
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
 		_settings_open = not _settings_open
@@ -5765,14 +5765,18 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 	for prop: String in schema:
 		if not ordered.has(prop):
 			ordered.append(prop)
+	if track.kind == Cuts.GROUP_CONTROL:
+		ordered = Cuts.GROUP_FIELDS.keys()
 	for prop: String in ordered:
 		if prop in dedicated:
 			continue
-		var group := "drawing" if prop in Cuts.STANDARD_DRAW_ORDER and track.kind != Cuts.CAMERA_CONTROL else "object"
+		var group := "drawing" if prop in Cuts.STANDARD_DRAW_ORDER and track.kind not in [Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL] else "object"
 		if not _inspector.groups.has(group):
 			_inspector.section(rows, "描画" if group == "drawing" else Cuts.KINDS[track.kind], group)
 		var title := Cuts.row_caption(track.kind, prop, _row_title(prop, track))
 		var row := HBoxContainer.new()
+		if track.kind == Cuts.GROUP_CONTROL and prop == "opacity":
+			row.set_meta(&"story_aux", true)
 		if track.kind == "text" and group == "object":
 			if _inspector.TEXT_ROWS.has(prop):
 				title = _inspector.TEXT_ROWS[prop]
@@ -5798,6 +5802,8 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		if numeric:
 			var slider := PropertySlider.new()
 			slider.inspector_row = true
+			if prop in ["layers", "target_layer", "focus_layer"] or (track.kind == Cuts.TIME_CONTROL_OBJECT and prop in ["frame_drop", "repeat"]):
+				slider.digits = 0
 			var shown := Cuts.shown_value(track.kind, prop, float(value))
 			var limits := Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, float(value)))
 			var range_px := _property_slider_range(prop, limits, shown)
@@ -5871,6 +5877,8 @@ func _property_row_range(track: Dictionary, prop: String, value: float) -> Array
 	elif kind == Cuts.GROUP_CONTROL and Cuts.GROUP_FIELDS.has(prop):
 		var spec: Array = Cuts.GROUP_FIELDS[prop]
 		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
+		if prop == "rotation":
+			bounds = [-3600.0, 3600.0, 0.01]
 	elif not Cuts.ObjectControl.field(kind, prop).is_empty():
 		var spec: Array = Cuts.ObjectControl.field(kind, prop)
 		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
@@ -5934,6 +5942,7 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 			field = PropertySlider.new()
 			field.inspector_row = true
 			field.endpoint = true
+			field.digits = slider.digits
 			field.coordinate = prop in ["x", "y"]
 			field.name = ("StoryIntervalStart_" if side == 0 else "StoryIntervalEnd_") + prop
 			field.bar.gui_input.connect(_pointer_edit_input.bind(field))
@@ -5969,6 +5978,8 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 # 表示時に既存値まで広げた範囲を、新たな入力の上限には使わない。
 func _panel_input(track: Dictionary, prop: String, value: float) -> float:
 	var stored := Cuts.stored_value(track.kind, prop, value)
+	if track.kind == Cuts.GROUP_CONTROL and prop == "rotation":
+		return clampf(stored, -3600.0, 3600.0)
 	if track.kind == Cuts.CAMERA_CONTROL and Cuts.CameraControl.PANEL_MAX.has(prop):
 		return minf(stored, Cuts.CameraControl.PANEL_MAX[prop])
 	return stored

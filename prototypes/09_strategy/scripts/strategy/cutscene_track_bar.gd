@@ -78,7 +78,7 @@ func _draw_step(button: Button, plus: bool) -> void:
 
 # 小数部は最低2桁を確保する。
 func _display_number() -> String:
-	return "%.*f" % [maxi(2, step_decimals(step)), value]
+	return "%.*f" % [digits if digits >= 0 else maxi(2, step_decimals(step)), value]
 
 
 # 数字に重ねてクリックしたときだけ直接入力に入る。
