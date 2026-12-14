@@ -51,27 +51,32 @@ static func _command(id: int, board: Control, owner: Dictionary, track: Dictiona
 	if id != 5 or not _current(board, owner, track):
 		return
 	var target: Dictionary = track.get("shot", owner)
-	var dialog := ConfirmationDialog.new()
-	dialog.name = &"StorySceneRename"
-	dialog.title = ITEMS[id]
-	var field := LineEdit.new()
-	field.name = &"StorySceneName"
-	field.custom_minimum_size.x = 320
-	field.text = board._scene_title(track)
-	dialog.add_child(field)
-	board.add_child(dialog)
-	var submit := func():
-		var value := field.text.strip_edges()
-		if _current(board, owner, track) and is_same(target, track.get("shot", owner)) and not value.is_empty() and value != board._scene_title(track):
-			var before: Dictionary = board._edit_view()
-			target.scene_name = value
-			board._changed(ITEMS[id], before)
-		dialog.queue_free()
-	dialog.confirmed.connect(submit)
-	dialog.canceled.connect(dialog.queue_free)
-	field.text_submitted.connect(func(_text: String):
-		dialog.hide()
-		submit.call())
-	dialog.popup_centered()
-	field.grab_focus()
-	field.select_all()
+	var dialog := preload("cutscene_scene_rename.gd").new()
+	var parent_window: Window = board._timeline.get_window() if heading else board._scenes.get_window()
+	var parent: Node = board if parent_window == board.get_window() else parent_window
+	dialog.force_native = parent_window != board.get_window()
+	parent.add_child(dialog)
+	board.tree_exiting.connect(dialog.queue_free, CONNECT_ONE_SHOT)
+	dialog.confirmed.connect(_rename.bind(board,owner,track,target,dialog))
+	dialog.open(board._scene_title(track),target,board._navigation.document(owner))
+
+
+# 名前とラベルは同じ履歴で戻す。表示名しかない場合はラベルだけで改名しない。
+static func _rename(board: Control, owner: Dictionary, track: Dictionary, target: Dictionary, dialog: ConfirmationDialog) -> void:
+	dialog.queue_free()
+	if not is_instance_valid(board) or not _current(board,owner,track) or not is_same(target,track.get("shot",owner)):
+		return
+	var value: String = dialog.caption.text.strip_edges()
+	var tag: String = dialog.tag.text.strip_edges()
+	var settings := preload("cutscene_scene_dialog.gd")._settings(target)
+	var rename: bool = value != board._scene_title(track)
+	var relabel := tag != str(settings.get("label",""))
+	if value.is_empty() or not (rename or relabel):
+		return
+	var before: Dictionary = board._edit_view()
+	if rename:
+		target.scene_name = value
+	if relabel:
+		settings.label = tag
+		target.scene_settings = settings
+	board._changed(ITEMS[5],before)
