@@ -84,6 +84,42 @@ func _run() -> void:
 		_check(not restored.is_visible_in_tree(), "本文と一緒に畳む")
 		board._inspector._toggle("object")
 		_check(restored.is_visible_in_tree(), "展開")
+		await _check_scroll_hint(board, restored)
 		board.free()
 	print("本文下の設定 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed > 0))
+
+
+# 自動スクロール欄だけが再生未反映を案内し、カーソルを重ねても設定を変えないことを確かめる。
+func _check_scroll_hint(board: Board, rows: Control) -> void:
+	var first := rows.get_child(0) as CheckBox
+	var option := rows.get_child(1) as CheckBox
+	var last := rows.get_child(2) as CheckBox
+	var hint := "EXでは設定を保存できますが、再生にはまだ反映されません。"
+	first.grab_focus()
+	board._inspector.contents.scroll_vertical = 9999
+	await _settle()
+	var original := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var view := board._edit_view()
+	_check(first.tooltip_text.is_empty() and last.tooltip_text.is_empty(), "隣の2項目には案内を追加しない")
+	for x: int in [10, 65]:
+		var point := Vector2(x, option.size.y / 2)
+		var move := InputEventMouseMotion.new()
+		move.position = option.global_position + point
+		move.global_position = move.position
+		root.push_input(move, true)
+		await _settle()
+		_check(option.is_hovered() and first.has_focus(), "ホバーでフォーカスを奪わない x=%d" % x)
+		_check(option.get_tooltip(point) == hint, "自動スクロールの枠とラベルに案内 x=%d" % x)
+	_check(board.shot == original and board.get_edit_history() == history and board._edit_view() == view, "ホバーで作品・履歴・選択を変えない")
+	option.grab_focus()
+	for down in [true, false]:
+		var key := InputEventKey.new()
+		key.keycode = KEY_SPACE
+		key.pressed = down
+		root.push_input(key, true)
+	await _settle()
+	_check(not board._current().text_style.auto_scroll and board._history_position == history.position + 1, "中央の項目を空白キーで解除")
+	_check(option.tooltip_text == hint, "解除後も再生未反映を案内")
+	_check(board.undo_edit() and board.shot == original, "1回の取消で自動スクロールの設定を復元")

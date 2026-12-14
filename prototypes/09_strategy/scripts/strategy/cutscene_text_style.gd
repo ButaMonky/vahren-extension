@@ -227,6 +227,8 @@ static func add_options(board: Control, track: Dictionary) -> void:
 		var option := TextOption.new()
 		option.name = "StoryText_" + key
 		option.text = OPTIONS[key]
+		if key == "auto_scroll":
+			option.tooltip_text = "EXでは設定を保存できますが、再生にはまだ反映されません。"
 		option.button_pressed = track.get("text_style", {}).get(key, false)
 		option.toggled.connect(_choose_style.bind(key, board, track))
 		rows.add_child(option)
