@@ -34,6 +34,7 @@ func _run() -> void:
 		layout._integrate("player")
 		await _settle()
 		board.free()
+		await _seek_scene_guard()
 	print("シーン再生操作 成功 ",passed," 失敗 ",failed)
 	quit(int(failed>0))
 
@@ -114,3 +115,90 @@ func _player_controls(board: Board, separate: bool) -> void:
 	var path := OS.get_environment("VAHREN_BAND_CAPTURE")
 	if separate and root.size.x==1920 and not path.is_empty():
 		win.get_texture().get_image().save_png(path)
+
+
+# 別窓で時刻を入力中に親のシーン一覧から切り替える。表示名も内容も同じ別の面を区別する。
+func _seek_scene_guard() -> void:
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var scene := {"scene_name":"同名", "duration":8.0, "tracks":[]}
+	var a := {"id":"a", "shot":scene}
+	var b := {"id":"b", "shot":scene.duplicate(true)}
+	var c := {"id":"c", "shot":{"scene_name":"別名", "duration":5.0, "tracks":[]}}
+	var model := {"duration":8.0, "tracks":[], "editor_scenes":[a,b,c]}
+	board.edit_shot(model)
+	board._panel_layout._set_open("player", true)
+	board._panel_layout._detach("player")
+	await _settle()
+	var player := board._scene_player
+	var win := player.get_window()
+	if win != root:
+		win.size = Vector2i(850, 480)
+		await _settle()
+	var nav := board._navigation
+	var original := model.duplicate(true)
+	var parent_history := board.get_edit_history()
+	_check(win != root and win.visible and Board.Cuts.validate(model).is_empty(), "分離したシーン再生と検査用の作品")
+	for linked in [false,true]:
+		if player.follow != linked:
+			player._action(10)
+		nav.switch_scene(board, b)
+		board.seek(0.75)
+		nav.switch_scene(board, a)
+		board.seek(2.25)
+		await _settle()
+		for route in ["切替","再入場","往復"]:
+			var label: String = route + (" 連動" if linked else " 独立")
+			if route == "再入場":
+				nav.switch_scene(board, a)
+				_check(board.time == 2.25, "元の面の編集位置を維持")
+			elif route == "往復":
+				board.seek(2.25)
+			if not linked:
+				player.scrub.value = 1.5
+			player._action(6)
+			await _settle()
+			var dialog := win.get_node_or_null("StorySeekDialog") as Window
+			_check(dialog != null and dialog.visible and is_same(board.shot, a.shot), label + " 元の面で開く")
+			if not dialog:
+				continue
+			dialog.frames.text = "210"
+			dialog.frames.text_changed.emit("210")
+			_check(dialog.seconds.text == "3.5" and not dialog.ok.disabled, label + " 有効な時刻")
+			if route == "切替":
+				nav.switch_scene(board, b)
+				_check(is_same(board.shot, b.shot) and board.time == 0.75 and player.scrub.value == 0.75,
+					label + " 同名の別の面")
+			elif route == "往復":
+				nav.switch_scene(board, c)
+				_check(is_same(board.shot, c.shot), label + " 別名の面を経由")
+				nav.switch_scene(board, a)
+			var history := board.get_edit_history()
+			dialog.ok.pressed.emit()
+			await _settle()
+			_check(not is_instance_valid(dialog), label + " 入力窓を閉じる")
+			if route == "切替":
+				_check(is_same(board.shot, b.shot) and board.time == 0.75 and player.scrub.value == 0.75
+					and player.surface.seconds == 0.75 and player.clock.text == "00:00:00.75", label + " 移動しない")
+			else:
+				_check(is_same(board.shot, a.shot) and board.time == (3.5 if linked else 2.25)
+					and player.scrub.value == 3.5 and player.surface.seconds == 3.5
+					and player.clock.text == "00:00:03.50", label + " 元の面で指定どおり移動")
+			_check(board.get_edit_history() == history and not board.is_edit_dirty() and not board._playing
+				and model == original, label + " 作品・履歴・再生状態を維持")
+	nav.back_to(board, 0)
+	board._focus_seek()
+	await _settle()
+	var normal := root.get_node_or_null("StorySeekDialog") as Window
+	_check(normal != null and normal.visible, "通常の時刻指定は親側")
+	if normal:
+		normal.seconds.text = "1.25"
+		normal.seconds.text_changed.emit("1.25")
+		normal.seconds.text_submitted.emit("1.25")
+		await _settle()
+		_check(board.time == 1.25 and not is_instance_valid(normal), "通常の時刻指定も確定できる")
+	_check(model == original and board.get_edit_history() == parent_history and not board.is_edit_dirty(), "親の履歴も維持")
+	board._panel_layout._integrate("player")
+	await _settle()
+	board.free()
