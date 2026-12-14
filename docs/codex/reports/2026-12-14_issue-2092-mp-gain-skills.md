@@ -12,3 +12,5 @@
 
 ## 確かめたこと
 - CI が組み直した DLL で、check_vt_mp ほかを回す（PR に書く）。照合値は変わらない見込み（試験用のデータは負の mp を使わない）。
+- DLL は CI（Native build、run 49306608383）が組み直した物を入れた。この PC には godot-cpp が無く、手元で組み立てられないため。
+- その DLL で check_vt_mp 28 件・check_classic_status 25 件・check_issue_1894 24 件・check_issue_2037 7 件 通過。check_determinism の照合値は変わらない（cb28a9fe94cc8b20）。CI の Golden checks（linux・windows）と Windows の DLL の試しも通過。
