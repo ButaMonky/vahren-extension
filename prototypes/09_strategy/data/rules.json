@@ -17,6 +17,9 @@
  "time_limit_sec": 300,
  "engage_radius": 5.0,
  "comment_classic_shot_scale_filter": "原作式の弾の絵を大きく広げたときの拡大のしかた。smooth＝滑らかに、pixel＝補わずにドットのまま。classic_shot_smooth_from 倍以上に広げた弾だけに使う。",
+ "comment_unit_resist_levels": "情報パネルの耐性の段階の名前（兵種の consti の値 0〜10 の順）と、出さない「普通」の段階（原作の情報パネルと同じ 11 段階）。",
+ "unit_resist_levels": ["致死", "凄く弱い", "弱い", "少し弱い", "微弱", "普通", "微強", "少し強い", "強い", "凄く強い", "無敵"],
+ "unit_resist_normal": 5,
  "classic_shot_scale_filter": "smooth",
  "classic_shot_smooth_from": 2.0
 }
