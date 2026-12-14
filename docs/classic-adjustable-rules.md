@@ -15,6 +15,7 @@
 |---|---|---|---|
 | 画面の揺れの幅 | shake の数＝揺れるコマ数、幅は 2 ドット固定 | 部品の欄 `shake_power`（ドット、既定 2、上限 64）。強い技ほど大きくすると激しく揺れる | #2103 |
 | 画面の揺れの全体の強さ | ― | 決まりのデータ・舞台の `classic_shake_scale`（1 で原作どおり、0 で揺らさない、2 で 2 倍） | #2103 |
+| 技の強さで揺れを強める（Ex の仕組み） | ― | 決まりのデータ・舞台の `classic_shake_by_str`（0 で切る・既定。1 なら str 300% の技は 2 + 3×2 = 8 ドット）。計算は `scripts/classic_shot_looks.gd` の `shake_power_of` | #2112 |
 | 揺れの細かい作り（5 コマごとに向きを返す、画面の端 160 ドットより内側の弾だけ揺らす、shake = on は 30 コマ） | 原作どおり | `scripts/classic_shot_looks.gd` の `SHAKE_ON_FRAMES`・`SHAKE_FLIP_FRAMES`・`SHAKE_SCREEN_MARGIN` | #2096 |
 | 絵の無い弾の描き方 | 描かない | 決まりのデータ・舞台の `classic_shot_blank`（`line`＝光の線で描く・Ex の既定、`none`＝描かない） | #2099 |
 | 浮いた弾の地面の影 | 付けない | 決まりのデータ・舞台の `classic_shot_shadow`（true＝付ける・Ex の既定、false＝付けない） | #2099 |
