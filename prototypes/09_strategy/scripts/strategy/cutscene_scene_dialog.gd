@@ -1,4 +1,4 @@
-# シーンリストの作成窓。数値は編集面の設定として保持し、ゲーム側の描画条件は変更しない。
+# シーンリストの作成・設定窓。数値は編集面の設定として保持し、ゲーム側の描画条件は変更しない。
 extends Window
 
 const Ui := preload("cutscene_ui_font.gd")
@@ -8,12 +8,16 @@ const AUDIO := ["96000","88200","48000","44100","32000","24000","16000","8000"]
 
 var _board: Control
 var _source: Dictionary
+var _editing := false
+var _track := {}
+var _target := {}
+var _initial := {}
 var fields := {}
 var _ok := Button.new()
 
 
 # 一覧を分離した場合はその窓の上に開く。
-static func open(board: Control, host: Window) -> void:
+static func open(board: Control, host: Window, editing := false, track: Dictionary = {}) -> void:
 	if board.shot.is_empty() or board._media_import_thread != null:
 		return
 	board._finish_current_gesture()
@@ -21,9 +25,12 @@ static func open(board: Control, host: Window) -> void:
 	var dialog := new()
 	dialog._board = board
 	dialog._source = board.shot
+	dialog._editing = editing
+	dialog._track = track
+	dialog._target = track.get("shot",board.shot) if editing else board._navigation.document(board.shot)
 	board.tree_exiting.connect(dialog._cancel, CONNECT_ONE_SHOT)
-	dialog.name = &"StorySceneCreate"
-	dialog.title = "シーンを作成"
+	dialog.name = &"StorySceneSettings" if editing else &"StorySceneCreate"
+	dialog.title = "シーンの設定" if editing else "シーンを作成"
 	host.add_child(dialog)
 	dialog._build()
 
@@ -135,6 +142,17 @@ func _inactive(text: String, x: int, y: int, w: int) -> void:
 		control.draw.connect(func(): control.draw_polyline(PackedVector2Array([Vector2(w-17,10),Vector2(w-12,15),Vector2(w-7,10)]),Color("777777"),1,true))
 
 
+func _settings(model: Dictionary) -> Dictionary:
+	var data: Variant = model.get("scene_settings")
+	if not data is Dictionary:
+		return {}
+	var result: Dictionary = data.duplicate()
+	for key in ["label", "background"]:
+		if not result.get(key, "") is String:
+			result.erase(key)
+	return result
+
+
 # 作成時の既定値はRootから引き継ぐ。
 func _build() -> void:
 	transient = true
@@ -145,25 +163,28 @@ func _build() -> void:
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 	var root: Dictionary = _board._navigation.document(_source)
-	var settings: Dictionary = root.get("scene_settings",{})
+	var settings: Dictionary = _settings(_target)
 	var labels: Array = []
+	var root_label: String = _settings(root).get("label","")
+	if not root_label.is_empty():
+		labels.append(root_label)
 	for entry: Dictionary in root.get("editor_scenes",[]):
-		var label: String = entry.shot.get("scene_settings",{}).get("label","")
+		var label: String = _settings(entry.shot).get("label","")
 		if not label.is_empty() and label not in labels:
 			labels.append(label)
 	var captions := ["名前","ラベル","解像度","フレームレート","サンプリングレート","背景色"]
 	for i in captions.size():
 		_caption(captions[i],12+27*i)
-	_field("title",_board._navigation.next_title(root),12,[],134,300,false)
-	_field("label","",39,labels)
+	_field("title",_board._scene_title(_track) if _editing else _board._navigation.next_title(root),12,[],134,300,false)
+	_field("label",settings.get("label","") if _editing else "",39,labels)
 	_field("width",str(settings.get("width",1920)),66,SIZES,134,148)
 	_field("height",str(settings.get("height",1080)),66,SIZES,286,148)
-	_field("rate",str(settings.get("rate",30)),93,RATES)
-	_field("audio",str(settings.get("audio",44100)),120,AUDIO)
-	_field("background","",147,[],134,275,false)
+	_field("rate",str(settings.get("rate",int(_board.MARKER_FPS) if _editing else 30)),93,RATES)
+	_field("audio",str(settings.get("audio",int(AudioServer.get_mix_rate()) if _editing else 44100)),120,AUDIO)
+	_field("background",settings.get("background","") if _editing else "",147,[],134,275,false)
 	fields.background.placeholder_text = "透明"
 	var sample := ColorPickerButton.new()
-	sample.color = Color.TRANSPARENT
+	sample.color = Color.from_string(fields.background.text, Color.TRANSPARENT)
 	sample.add_theme_stylebox_override("normal",_face("ffffff","666666"))
 	sample.color_changed.connect(func(color: Color): fields.background.text = "#" + color.to_html(true))
 	fields.background.text_changed.connect(func(value: String): sample.color = Color.from_string(value,Color.TRANSPARENT))
@@ -172,6 +193,7 @@ func _build() -> void:
 	slash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	slash.draw.connect(_draw_transparent.bind(slash))
 	sample.add_child(slash)
+	slash.visible = sample.color.a == 0.0
 	slash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sample.color_changed.connect(func(color: Color): slash.visible = color.a == 0.0)
 	fields.background.text_changed.connect(func(_value: String): slash.visible = sample.color.a == 0.0)
@@ -199,6 +221,8 @@ func _build() -> void:
 	_place(_ok,350,334,84,21)
 	close_requested.connect(_cancel)
 	popup_centered(Vector2i(446,367))
+	for key: String in fields:
+		_initial[key] = fields[key].text
 	fields.title.grab_focus()
 	fields.title.select_all()
 
@@ -230,11 +254,34 @@ func _submit() -> void:
 			field.select_all()
 			return
 		values[key] = text
+	if _editing:
+		if values != _initial and _still_editable():
+			var before: Dictionary = _board._edit_view()
+			if values.title != _initial.title:
+				_target.scene_name = values.title
+			values.erase("title")
+			var settings: Dictionary = _settings(_target)
+			for key: String in values:
+				if values[key] != _initial[key]:
+					settings[key] = values[key]
+			if not settings.is_empty():
+				_target.scene_settings = settings
+			_board._changed("シーンの設定",before)
+		_cancel()
+		return
 	var caption: String = values.title
 	values.erase("title")
 	hide()
 	_board._navigation.create_scene(_board,caption,values)
 	queue_free()
+
+
+# 解放した帯や、履歴で別の子に置き換わった帯には書き込まない。
+func _still_editable() -> bool:
+	if _track.is_empty():
+		return is_same(_source,_target)
+	return not _track.get("locked",false) and is_same(_track.get("shot"),_target) and _source.tracks.any(
+		func(item: Dictionary) -> bool: return is_same(item,_track))
 
 
 # 閉じる操作では作品に触れない。
