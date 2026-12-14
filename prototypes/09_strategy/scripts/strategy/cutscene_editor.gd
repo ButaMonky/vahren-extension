@@ -817,7 +817,7 @@ class Timeline extends Control:
 		return tooltip_text
 
 
-	# 帯の仮の位置はガイドだけで示し、マウスを離したときに一度だけ編集する。
+	# 押下中は表示だけを更新し、マウスを離したときに一度だけ編集する。
 	func _start_band_drag(point: Vector2, hit: BandHit) -> void:
 		_band_hit(point)
 		var track: Dictionary = workbench.shot.tracks[_hit_track]
@@ -849,6 +849,7 @@ class Timeline extends Control:
 		_edge_preview.clear()
 		_band_guide = PackedFloat64Array([track.start, track.end])
 		dragging = false
+		queue_redraw()
 
 
 	# 複数選択でもつかんだ帯の両端を基準にし、すべてを同じ量だけ動かす。
@@ -1768,9 +1769,6 @@ class Timeline extends Control:
 					if index < _band_slots.size():
 						var span: PackedFloat64Array = _edge_guides[index]
 						_draw_band_guide(_band_slots[index], span[0], span[1])
-			elif _group_ids.is_empty():
-				var slot := layer_slot(_band_layer) if _band_action == BandHit.BODY else _band_slots[band_row]
-				_draw_band_guide(slot if slot >= 0 else _band_slots[band_row], _band_guide[0], _band_guide[1])
 			elif _group_plan.has("layers"):
 				_draw_group_guides(font, last)
 		# 帯の上から目盛りを描き、縦スクロールしても目印と時刻を上端に保つ。
@@ -1994,19 +1992,32 @@ class Timeline extends Control:
 		return workbench._ctrl_bands and not _band_id.is_empty() and _band_moved and _group_plan.has("layers")
 
 
+	# 伸縮中はつかんだ側だけ強調する。両脇の半透明部分は段名・隣の段に出さない。
+	func _draw_trim_handle(band: Rect2) -> void:
+		var x := roundf(band.position.x) if _band_action == BandHit.LEFT_EDGE else roundf(band.end.x) - 1
+		if x < LABELS or x >= size.x:
+			return
+		var left := maxf(LABELS, x - 1)
+		draw_rect(Rect2(left, band.position.y, minf(size.x, x + 2) - left, band.size.y), Color("e0e0e080"))
+		draw_rect(Rect2(x, band.position.y + 1, 1, band.size.y - 1), Color("e0e0e0"))
+
+
 	# 変更する帯だけを浅く複製し、描画用の段別索引を組み立てる。元の台本と当たり判定は維持。
-	func _move_rows(tracks: Array, slots: Array[int]) -> Dictionary:
+	func _move_rows(tracks: Array, slots: Array[int], targets: Dictionary, shift: float) -> Dictionary:
 		var by_slot := {}
 		for i in tracks.size():
 			var track: Dictionary = tracks[i]
-			if _group_plan.layers.has(track.id):
-				track = track.duplicate()
-				track.layer = _group_plan.layers[track.id]
-				track.start += _group_plan.shift
-				track.end += _group_plan.shift
-				KeyTools.shift_source_origins(track, _group_plan.shift)
+			if targets.has(track.id):
+				if _edge_preview.has(i):
+					track = _edge_preview[i]
+				else:
+					track = track.duplicate()
+					track.layer = targets[track.id]
+					track.start += shift
+					track.end += shift
+					KeyTools.shift_source_origins(track, shift)
 				tracks[i] = track
-				slots[i] = layer_slot(track.layer)
+				slots[i] = layer_slot(targets[track.id])
 			if not by_slot.has(slots[i]):
 				by_slot[slots[i]] = []
 			by_slot[slots[i]].append(i)
@@ -2022,13 +2033,26 @@ class Timeline extends Control:
 		var shown_end := _bands_end
 		var tracks: Array = workbench.shot.tracks
 		var visible := _visible_rows(rows.size())
-		var moving := _show_ctrl_move()
+		var targets := {}
+		var shift := _band_shift
+		if _show_ctrl_move():
+			targets = _group_plan.layers
+			shift = _group_plan.shift
+		elif not _band_id.is_empty() and _group_ids.is_empty() and _edge_guides.is_empty():
+			# 矢印で最下段を越えてもスクロール位置は変えず、元の段で横位置を示す。
+			if layer_slot(_band_layer) < 0 and _band_row >= 0:
+				targets[_band_id] = Layers.of(workbench.shot, workbench.shot.tracks[_band_row])
+			else:
+				targets[_band_id] = _band_layer
+		var moving := not targets.is_empty()
+		# 移動中はつかんだ元の段を選択色に保つ。帯だけが別の段へ移る。
+		var pressed_row := _band_row if moving else -1
 		var slots := _band_slots
 		var by_slot := {}
 		if moving:
 			tracks = tracks.duplicate()
 			slots = slots.duplicate()
-			by_slot = _move_rows(tracks, slots)
+			by_slot = _move_rows(tracks, slots, targets, shift)
 			var last_end := 0.0
 			for track: Dictionary in tracks:
 				last_end = maxf(last_end, track.end)
@@ -2042,8 +2066,8 @@ class Timeline extends Control:
 			var top: float = HEADER + slot * row_height
 			var members: Array = by_slot.get(slot, []) if moving else item.members
 			var active: bool = item.layer == workbench._layer_cursor if workbench._layer_cursor > 0 else workbench.selected in members
-			if moving:
-				active = item.layer == _group_plan.layers.get(_band_id)
+			if pressed_row >= 0:
+				active = slot == _band_slots[pressed_row]
 			var hovered: bool = item.layer == highlighted
 			var shade := Color("#3c4054") if active else Color("#404040")
 			if hovered:
@@ -2065,7 +2089,7 @@ class Timeline extends Control:
 			for i: int in members:
 				var track: Dictionary = tracks[i]
 				var selected: bool = i == workbench.selected
-				var marked: bool = _group_plan.layers.has(track.id) if moving else workbench._ctrl_bands and workbench._band_selection.has(track.id)
+				var marked: bool = targets.has(track.id) if moving else workbench._ctrl_bands and workbench._band_selection.has(track.id)
 				var ink := _selection_color(track.kind) if marked else _band_color(track.kind)
 				var state: String = workbench._preview_state(track)
 				if state.is_empty() or state == "単独":
@@ -2084,6 +2108,8 @@ class Timeline extends Control:
 					var shown := band.intersection(Rect2(LABELS, top, size.x - LABELS, row_height))
 					if shown.size.x > 18.0:
 						_draw_band_name(font, track, band, shown)
+					if moving and track.id == _band_id and _band_action != BandHit.BODY:
+						_draw_trim_handle(band)
 					if i == _hover_index:
 						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
 					if not moving and (selected or (not workbench._ctrl_bands and workbench._band_selection.has(track.id))):
