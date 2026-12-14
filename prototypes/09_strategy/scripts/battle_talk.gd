@@ -14,6 +14,8 @@ extends RefCounted
 ##
 ## 兵種の欄 talk：{"hold": [組, 組…], "advance": […], "even": […], "push": […], "back": […]}。組は台詞の配列。
 ##   台詞をそのまま並べた形（["台詞", …]）も、1つの組として読む。
+## 兵種の欄 talk_chance：戦況の台詞を話す兵の候補になる % （原作の force_voice。on は 100）。書かなければ 100。
+##   候補は兵ごとに初めて見たとき1回だけ決める（原作 0x447810 の候補の配列。毎回の抽選ではない）。
 ## 兵種の欄 strength：方針の計算に使う戦力（原作 0x587CC0 の値）。無ければ最大体力を使う。
 ## 数は決まりのデータ（rules）の talk_mood で変えられる（DEFAULTS）。
 ## 台詞は表示だけの物なので、戦闘の結果（照合値）を変えない。乱数は戦闘の乱数と別の物を使う。
@@ -52,6 +54,7 @@ var _wait := {}            # 兵 → 話すまでの残り秒
 var _say_mood := {}        # 兵 → 話す札
 var _hold_until := {}      # 兵 → この秒までは戦況の台詞を話さない
 var _heard := {}           # 兵 → {声: 残りの回数}
+var _candidate := {}       # 兵 → 戦況の台詞の候補か（初めて見たときに決める）
 var _opened := false
 var _clock := 0.0
 
@@ -85,6 +88,7 @@ func setup(types: Array, rules: Dictionary, seed_value: int) -> void:
 	_say_mood.clear()
 	_hold_until.clear()
 	_heard.clear()
+	_candidate.clear()
 	_opened = false
 	_clock = 0.0
 	_next_check = 0.0
@@ -197,12 +201,25 @@ func _reserve(sim, side: int, mood: String, fps: float) -> void:
 	var scale := float((options.wait_scale as Dictionary).get(mood, 0.8))
 	var most := maxi(1, int(0.5 + float(options.period_frames) * scale))
 	for u in sim.n:
-		if not sim.alive[u] or sim.team[u] != side or _sets(sim, u, mood).is_empty():
+		if not sim.alive[u] or sim.team[u] != side or not _is_candidate(sim, u) or _sets(sim, u, mood).is_empty():
 			continue
 		var wait: float = _seconds(float(1 + _rng.randi_range(0, most - 2) if most > 1 else 1), fps)
 		wait = maxf(wait, float(_hold_until.get(u, -1.0)) - _clock)
 		_wait[u] = wait
 		_say_mood[u] = mood
+
+
+# 戦況の台詞の候補か（兵種の talk_chance %。原作 0x44808B〜0x4480AF：floor(乱数 × 100) < 値）。
+func _is_candidate(sim, unit: int) -> bool:
+	if not _candidate.has(unit):
+		var chance := 100.0
+		var type_number: int = sim.utype[unit]
+		if type_number >= 0 and type_number < sim.types.size():
+			var value: Variant = sim.types[type_number].get("talk_chance")
+			if value is float or value is int:
+				chance = float(value)
+		_candidate[unit] = float(_rng.randi_range(0, 99)) < chance
+	return bool(_candidate[unit])
 
 
 # その札の台詞の組（古い形の「台詞の配列」は1つの組にする）。
@@ -217,9 +234,10 @@ func _sets(sim, unit: int, mood: String) -> Array:
 	return sets if sets[0] is Array else [sets]
 
 
+# 声の ID（@ の後ろ）。声の無い台詞は ""（原作は声の無い台詞を履歴に入れない）。
 static func voice_of(text: String) -> String:
 	var at := text.rfind("@")
-	return text.substr(at + 1).strip_edges() if at >= 0 else text
+	return text.substr(at + 1).strip_edges() if at >= 0 else ""
 
 
 # 台詞を選ぶ（原作 0x57B380）：組を1つ選び、その中から選ぶ。声の履歴を見て、話したら履歴を進める。
@@ -233,18 +251,24 @@ func _pick(sim, unit: int, mood: String) -> String:
 	var heard: Dictionary = _heard.get(unit, {})
 	var text := ""
 	if heard.is_empty():
+		# 履歴が空：1回選び、声があれば入れるだけ（減らす・間隔の印は無し）。
 		text = String(lines[_rng.randi_range(0, lines.size() - 1)])
-	elif not heard.has(GAP):
+		if not voice_of(text).is_empty():
+			heard[voice_of(text)] = int(options.voice_ttl)
+			_heard[unit] = heard
+		return text
+	if not heard.has(GAP):
 		for attempt in maxi(1, int(options.draws)):
 			var tried := String(lines[_rng.randi_range(0, lines.size() - 1)])
-			if not heard.has(voice_of(tried)):
+			if voice_of(tried).is_empty() or not heard.has(voice_of(tried)):
 				text = tried
 				break
 	if not text.is_empty():
 		for key in heard:
 			if int(heard[key]) >= int(options.voice_ttl) / 2:
 				heard[key] = mini(int(heard[key]), int(options.no_repeat))
-		heard[voice_of(text)] = int(options.voice_ttl)
+		if not voice_of(text).is_empty():
+			heard[voice_of(text)] = int(options.voice_ttl)
 		var gap_max := maxi(int(options.gap_min) + 1, int(options.gap_max))
 		heard[GAP] = _rng.randi_range(int(options.gap_min), gap_max - 1)
 	for key in heard.keys():

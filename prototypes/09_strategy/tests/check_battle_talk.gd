@@ -112,23 +112,39 @@ func _unit_rules() -> void:
 	held.step(sim, 25.0)
 	held.on_skill_line(0, 25.0)
 	_check(_run(held, sim, 20.0).is_empty(), "技の台詞の後は待ちの間、戦況の台詞を話さない")
-	# 声の履歴：話した声は続けて選ばない。間隔の印があれば話さない。
+	# 声の履歴：話した声は続けて選ばない。間隔の印があれば話さない。声の無い台詞は履歴に入れない。
+	var voiced := {"talk": {"push": [["押せ@v1", "まだだ@v2"]]}, "strength": 100}
+	var keep_types: Array = sim.types
+	sim.types = [voiced, {"strength": 100}]
 	var picker := Talk.new()
 	picker.setup(sim.types, {"talk_mood": {"gap_min": 0, "gap_max": 1, "draws": 50}}, 3)
 	var last := ""
 	var repeats := 0
 	for i in 20:
-		var text := picker._pick(sim, 0, "advance")
+		var text := picker._pick(sim, 0, "push")
 		if not text.is_empty() and text == last:
 			repeats += 1
 		if not text.is_empty():
 			last = text
 	_check(repeats == 0, "話した声は続けて選ばない")
 	var gap := Talk.new()
-	gap.setup(sim.types, {"talk_mood": {"gap_min": 3, "gap_max": 4}}, 3)
+	gap.setup(sim.types, {"talk_mood": {"gap_min": 3, "gap_max": 4, "draws": 50}}, 3)
 	var first_text := gap._pick(sim, 0, "push")
-	_check(not first_text.is_empty() and gap._pick(sim, 0, "push").is_empty(), "話した後の間隔の印の間は話さない")
-	_check(Talk.voice_of("台詞 @v1") == "v1" and Talk.voice_of("声なし") == "声なし", "履歴は @ の後ろの声で覚える")
+	_check(not first_text.is_empty() and gap._heard[0].size() == 1 and not gap._heard[0].has(Talk.GAP),
+		"履歴が空のときは選んで声を入れるだけ（間隔の印は付けない）")
+	var second := gap._pick(sim, 0, "push")
+	_check(not second.is_empty() and second != first_text and gap._pick(sim, 0, "push").is_empty(), "2回目からは話した後に間隔の印が付き、その間は話さない")
+	_check(Talk.voice_of("台詞 @v1") == "v1" and Talk.voice_of("声なし") == "", "履歴は @ の後ろの声で覚える（声が無ければ覚えない）")
+	sim.types = keep_types
+	# 候補：talk_chance が 0 の兵種は戦況の台詞を話さない。書かなければ候補。
+	var chance := Talk.new()
+	chance.setup(sim.types, {}, 8)
+	_check(chance._is_candidate(sim, 0), "talk_chance を書かなければ候補")
+	sim.types[0]["talk_chance"] = 0
+	var none := Talk.new()
+	none.setup(sim.types, {"talk_mood": {"opening": false}}, 8)
+	_check(_run(none, sim, 30.0).is_empty(), "talk_chance が 0 なら戦況の台詞を話さない")
+	sim.types[0].erase("talk_chance")
 	# 台詞の組：組のどれかから選ぶ。古い形（台詞の配列）も読める。
 	sim.types[0]["talk"] = {"push": [["組1の台詞"], ["組2の台詞"]]}
 	var sets := Talk.new()
