@@ -34,6 +34,19 @@ bool lands(const ClassicPart &part) {
 			(part.movetype == CLASSIC_MOVE_DROP && part.speed > 0.0f);
 }
 
+// 上がる drop（speed が 0 以下）。地面から高さ height まで上がる。
+bool rises(const ClassicPart &part) {
+	return part.movetype == CLASSIC_MOVE_DROP && part.speed <= 0.0f;
+}
+
+// 弾の続く時間（コマ）。−1 は決まりなし。原作は time を書かないと 0 で（0x4647D0 の既定）、
+// 落ちる型・drop の弾は落ちた（上がりきった）後、経過が time を超えたら終わる（0x54C1D2・0x54C26C・0x54C53A、#2013）。
+// よって time の無い落ちる型・drop は、落ちた次のコマで終わる。ほかの型の time の無い弾は今までどおり決まりなし。
+int life_time(const ClassicPart &part) {
+	if (part.time >= 0) return part.time;
+	return lands(part) || rises(part) ? 0 : -1;
+}
+
 // 1つの値の変化（resize_*）。f はこのコマの前の経過。
 void resize_value(float &value, const ClassicResize &r, const ClassicPart &part, int f) {
 	if (r.step == 0.0f) return;
@@ -220,7 +233,8 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			case CLASSIC_MOVE_DROP:   // 目標の所に出る。下へ落ちる型は高さ height から、上がる型は地面から
 				s.pos = aim;
 				s.z = part.speed > 0.0f ? std::max(0.0f, part.height) : 0.0f;
-				if (part.speed <= 0.0f || s.z <= 0.0f) s.landed = 0;
+				// 上がる型は上がりきったコマで landed を立てる（#2013、move の中）。
+				if (part.speed > 0.0f && s.z <= 0.0f) s.landed = 0;
 				break;
 			case CLASSIC_MOVE_THROW:
 			case CLASSIC_MOVE_ARC:
@@ -379,6 +393,8 @@ bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, Clas
 				}
 			} else {
 				shot.z = std::min(std::max(0.0f, part.height), shot.z - speed);
+				// 上がりきったコマを覚える（#2013）。time を書かない上がる drop はここから数えて終わる。
+				if (shot.landed < 0 && shot.z >= std::max(0.0f, part.height)) shot.landed = f;
 			}
 			return false;
 		case CLASSIC_MOVE_THROW:
@@ -589,11 +605,14 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		if (landing && shot.landed < 0) continue;   // まだ空中：終わらず、当たらない
 		// 終わり：経過が time を超えた（落ちる型は落ちてからの経過）、または進んだ距離が range 以上
 		// （swing は回った角度が range 以上。落ちる型と drop は距離で終わらない）。
-		const int elapsed = landing ? shot.frame - 1 - shot.landed : shot.frame;
+		// time の無い上がる drop は、上がりきってからの経過で数える（#2013）。まだ上がっている間は終わらない。
+		const bool rising_untimed = rises(part) && part.time < 0;
+		const int elapsed = landing || rising_untimed ? (shot.landed >= 0 ? shot.frame - 1 - shot.landed : -1) : shot.frame;
+		const int limit = life_time(part);
 		const bool by_range = part.movetype == CLASSIC_MOVE_SWING ? swept :
 				(part.movetype == CLASSIC_MOVE_STRAIGHT || part.movetype == CLASSIC_MOVE_CIRCLE) &&
 						part.range > 0.0f && std::floor(shot.travel) >= part.range;
-		if ((part.time >= 0 && elapsed > part.time) || by_range) {
+		if ((limit >= 0 && elapsed > limit) || by_range) {
 			finish(book, shot, world);
 			continue;
 		}

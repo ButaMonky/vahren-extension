@@ -245,6 +245,26 @@ int main() {
 		run(b, w, r, 5);
 		CHECK(w.units[0].hits == 1 && r.shots[0].z == 30, "drop 上がる型：最初のコマに当たり、height まで上がって止まる");
 	}
+	{   // #2013 time を書かない上がる drop：原作は time の既定が 0 で、上がりきった後に終わる（next_last を出す）。
+		ClassicPart p = missile(-10, 0); p.movetype = CLASSIC_MOVE_DROP; p.height = 30; p.damage = -3; p.next_last = true;
+		ClassicPart after = missile(0, 0); after.time = 5; after.damage = -3;
+		p.next[CLASSIC_NEXT] = {1};
+		ClassicBook b; b.parts = {p, after}; b.skills = {{0}};
+		FakeWorld w; w.units = {{Vec2(60, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(60, 0), 0, w);
+		run(b, w, r, 2);
+		CHECK(r.shots.size() == 1 && r.shots[0].part == 0 && r.shots[0].z == 20, "#2013 上がる drop（time なし）：上がっている間は残る");
+		run(b, w, r, 3);
+		CHECK(r.shots.size() == 1 && r.shots[0].part == 1, "#2013 上がる drop（time なし）：上がりきった次のコマで終わり、next_last を出す");
+	}
+	{   // #2013 time を書かない落ちる drop で hard≠0：落ちた次のコマで終わる（残り続けない）。
+		ClassicPart p = missile(20, 0); p.movetype = CLASSIC_MOVE_DROP; p.height = 40; p.hard = 4;
+		ClassicBook b = one(p);
+		FakeWorld w; w.units = {{Vec2(60, 60), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(60, 60), 0, w);
+		run(b, w, r, 20);
+		CHECK(w.units[0].hits == 1 && r.shots.empty(), "#2013 落ちる drop hard=4（time なし）：落ちたコマに1回当たって消える");
+	}
 	{   // arc：半円で飛ぶ。90度で真ん中・高さ＝半径。
 		ClassicPart p = missile(30, 0); p.movetype = CLASSIC_MOVE_ARC; p.time = 0;
 		ClassicBook b = one(p);
