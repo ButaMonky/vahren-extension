@@ -428,7 +428,7 @@ class ClassicShotLayer extends Node2D:
 			for row: int in change.spawned:
 				var frames := int(style_of(int(next[row * ClassicLooks.SHOT_STRIDE])).shake)
 				if frames > 0 and _shake_visible(next, row):
-					shake.start(frames, randf())
+					shake.start(frames, randf(), float(style_of(int(next[row * ClassicLooks.SHOT_STRIDE])).shake_power))
 			# 当たった相手の所の光（#1983、原作 0x551177 → 0x576F10）。当たらずに消えた弾は光らない。
 			for hit: Array in sim.classic_hit_flashes:
 				var unit := int(hit[0])
@@ -454,7 +454,7 @@ class ClassicShotLayer extends Node2D:
 	# 画面の揺れ：カメラの offset に足す。ほかの揺れ（天気の雷など）が今の刻みに書いた値は残し、その上に足す。
 	func _apply_shake(moved: bool) -> void:
 		if moved or shake.remaining <= 0:
-			shake_offset = shake.offset()
+			shake_offset = shake.offset(ClassicLooks.shake_scale)
 		var cam: Camera2D = get_viewport().get_camera_2d() if is_inside_tree() else null
 		if cam == null or (shake_offset == Vector2.ZERO and _cam_shake == Vector2.ZERO):
 			return
