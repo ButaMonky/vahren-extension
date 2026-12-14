@@ -29,6 +29,7 @@ func _run() -> void:
 	picker._apply(Color("2f86e080"), false, "rgba")
 	await _settle()
 	var before := board.shot.duplicate(true)
+	_check_palette_switch_tip(switch, "default", "初期読込")
 	await _click(switch.get_global_rect().get_center())
 	var menu := switch.get_popup()
 	_check(menu.visible and menu.is_item_checked(0), "見出しでパレットを選択")
@@ -44,6 +45,7 @@ func _run() -> void:
 	switch.dialog.confirmed.emit()
 	await _settle()
 	_check(switch.books[1].name == "海辺", "名前変更")
+	_check_palette_switch_tip(switch, "海辺", "改名")
 	var point := picker.global_position + picker.palette.position + picker.palette.size * Vector2(2.5, 2.5) / 8
 	var motion := InputEventMouseMotion.new()
 	motion.position = point
@@ -76,6 +78,8 @@ func _run() -> void:
 	switch.load_palettes(file)
 	_check(switch.active == 1 and switch.books[1].cells[18][1] == "朝の海", "再読込")
 	_check(board.shot == before, "パレット編集で作品を変更しない")
+	_check_palette_switch_tip(switch, "海辺", "再読込")
+	await _check_palette_switch_windows(board, panel)
 	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
 		root.size = extent
 		await _settle()
@@ -143,3 +147,56 @@ func _pick_color(menu: PopupMenu, index: int) -> void:
 		await process_frame
 	await _settle()
 	_check(not is_instance_valid(menu) or not menu.visible, "候補をクリックすると閉じる")
+
+
+
+# 案内の先頭だけを照合し、選択名と読み上げ属性を別に守る。
+func _check_palette_switch_tip(button: Button, expected: String, place: String) -> void:
+	var tip := button.get_tooltip(button.size / 2)
+	var lines := tip.split("\n")
+	_check(lines.size() == 2 and lines[0] == "パレットを切替", place + " 切替案内の先頭")
+	# 旧版でも選択名の値を独立して比較し、文言変更だけのREDであることを区別する。
+	var selected := lines[1] if lines.size() == 2 else tip.trim_prefix("パレット切り替え　")
+	_check(selected == expected, place + " 選択名")
+	_check(button.name == &"StoryPaletteSwitch" and button.accessibility_name == "パレット切り替え", place + " 読み上げ名")
+
+
+# 二つの窓の持ち方でも、切替案内を読んだだけでは値や作品を変えない。
+func _check_palette_switch_windows(board: Control, panel: Control) -> void:
+	var switch: Palettes = panel.palettes
+	var picker: Control = panel.picker
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		await _settle()
+		for detached in [false, true]:
+			if detached:
+				root.gui_embed_subwindows = false
+				board._panel_layout._detach("color")
+				await _settle()
+			var place := "%s %s" % [extent, "別窓" if detached else "統合"]
+			var probe_window := switch.get_window()
+			_check((probe_window != root) == detached, place + " パレット切替の所属")
+			for index in [0, 1]:
+				switch._select(switch.FIRST + index)
+				await _settle()
+				var names: Array = switch.books.map(func(book: Dictionary): return str(book.name))
+				_check(switch.active == index and names == ["default", "海辺"], place + " 従来の切替値と順番")
+				var before: Dictionary = board.shot.duplicate(true)
+				var history: Dictionary = board.get_edit_history()
+				var value: Color = picker.color
+				var point: Vector2 = picker.palette.position + picker.palette.size * Vector2(2.5, 2.5) / 8
+				var cell_tip := picker.get_tooltip(point)
+				var code: String = picker.hex.text
+				var motion := InputEventMouseMotion.new()
+				motion.position = switch.get_global_transform_with_canvas() * (switch.size / 2)
+				motion.global_position = motion.position
+				probe_window.push_input(motion, true)
+				await _settle()
+				_check_palette_switch_tip(switch, names[index], place)
+				_check(board.shot == before and board.get_edit_history() == history and picker.color == value
+						and picker.get_tooltip(point) == cell_tip and picker.hex.text == code,
+						place + " 案内を読んでも作品・履歴・スウォッチ・コードは不変")
+			if detached:
+				board._panel_layout._integrate("color")
+				await _settle()
+				root.gui_embed_subwindows = true

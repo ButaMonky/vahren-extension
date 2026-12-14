@@ -249,7 +249,7 @@ func _draw() -> void:
 
 
 func _update_title() -> void:
-	tooltip_text = "パレット切り替え　" + str(books[active].name)
+	tooltip_text = "パレットを切替\n" + str(books[active].name)
 
 
 # パレットの一覧（名前順、今のものにチェック）。ラベルがあるパレットは、ラベルの名前の子メニューに入れる。
