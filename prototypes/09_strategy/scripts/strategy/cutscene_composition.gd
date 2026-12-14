@@ -174,12 +174,14 @@ static func ancestor_limit_notice(project: Dictionary, origin: Dictionary) -> St
 static func issues(project: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var indexed := _index(project)
-	for key: Array in indexed:
-		var entry: Dictionary = indexed[key]
+	for entry: Dictionary in _reference_sources(indexed):
 		if not _has_compositions(entry.shot):
 			continue
 		var path: Array[String] = []
 		_missing_references(result, entry.shot, indexed, entry, path, entry.label)
+		if entry.get("independent", false):
+			continue
+		var key := [entry.event, entry.node]
 		var resolved := _resolve(entry.shot, indexed, key, true, false, true)
 		if not resolved.problem.is_empty():
 			# #1178：上限の行は、同じ表示名の場面があれば場面IDを添えて、どの親か見分けられるようにする。
@@ -272,10 +274,13 @@ static func _missing_references(out: Array[Dictionary], shot: Dictionary, indexe
 		elif ref is Dictionary and ref.get("event") is String and ref.get("node") is String:
 			var target := [ref.event, ref.node]
 			if not indexed.has(target):
-				out.append({"event": entry.event, "node": entry.node, "label": use_label,
-					"track_path": path, "track_identity": UseIdentity.new(track), "field": "shot_ref",
-					"shot_ref": {"event": ref.event, "node": ref.node},
-					"problem": _missing_reference_problem(target)})
+				var row := {"event": entry.event, "node": entry.node, "label": use_label,
+					"problem": _missing_reference_problem(target)}
+				# 独立面の帯IDを Root からたどると同じIDの別の帯を開いてしまう。
+				if not entry.get("independent", false):
+					row.merge({"track_path": path, "track_identity": UseIdentity.new(track),
+						"field": "shot_ref", "shot_ref": {"event": ref.event, "node": ref.node}})
+				out.append(row)
 
 
 # 確認を押したときにも、参照元の場面が作品に残っていることを確かめる。
@@ -328,10 +333,45 @@ static func referrer(project: Dictionary, event: String, node: String) -> String
 
 # イベントをまとめて消す場合は、同じイベントにある演出からの参照を除く。
 static func event_referrer(project: Dictionary, event: String) -> String:
-	for entry: Dictionary in _index(project).values():
+	for entry: Dictionary in _reference_sources(_index(project)):
 		if entry.event != event and _uses(entry.shot, event, "", 0):
 			return entry.label
 	return ""
+
+
+# #2045：イベント削除と欠損検査だけに独立面を加え、参照先の索引や再生には含めない。
+static func _reference_sources(indexed: Dictionary) -> Array:
+	var sources := indexed.values()
+	for entry: Dictionary in indexed.values():
+		_collect_scenes(sources, entry, entry.shot, entry.label, 0, 0)
+	return sources
+
+
+# 入力検査と同じく、一覧の内側では埋め込みの深さを数え直す。共有参照の先には進まない。
+static func _collect_scenes(out: Array, owner: Dictionary, shot: Dictionary,
+		label: String, depth: int, list_depth: int) -> void:
+	if list_depth >= Cuts.COMPOSITION_MAX_DEPTH:
+		return
+	var scenes: Variant = shot.get("editor_scenes")
+	if scenes is Array:
+		for scene: Variant in scenes:
+			if not scene is Dictionary or not scene.get("shot") is Dictionary:
+				continue
+			# 同じ名前の兄弟があっても、所有する一覧内の面IDで参照元を区別する。
+			var title := "%s／シーン「%s」（ID：%s）" % [label,
+				scene.shot.get("scene_name", ""), scene.get("id", "")]
+			out.append({"event": owner.event, "node": owner.node, "shot": scene.shot,
+				"label": title, "independent": true})
+			_collect_scenes(out, owner, scene.shot, title, 0, list_depth + 1)
+	var tracks: Variant = shot.get("tracks")
+	if depth >= Cuts.COMPOSITION_MAX_DEPTH or not tracks is Array:
+		return
+	for track: Variant in tracks:
+		if not track is Dictionary or track.get("kind") != Cuts.COMPOSITION \
+				or track.has("shot_ref") or not track.get("shot") is Dictionary:
+			continue
+		var child := "%s／帯「%s」" % [label, track.get("title", track.get("id", ""))]
+		_collect_scenes(out, owner, track.shot, child, depth + 1, list_depth)
 
 
 static func _index(project: Dictionary) -> Dictionary:
