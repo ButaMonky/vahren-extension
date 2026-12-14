@@ -205,7 +205,7 @@ static func _portrait(canvas: Canvas, frame: Dictionary) -> Dictionary:
 # テキストはカメラ固定。組版済みの改行・発言者名・表示済みの文字だけを囲む。
 static func _text_bounds(canvas: Canvas, frame: Dictionary) -> Rect2:
 	var p: Dictionary = frame.pose
-	var outline := int(roundf(p.outline_size)) if p.outline_color.a > 0.0 else 0
+	var outline := maxi(Canvas.TextStyle.outline(p), Canvas.TextStyle.shadow(p)) if p.outline_color.a > 0.0 else 0
 	if p.color.a <= 0.0 and outline == 0:
 		return Rect2()
 	var layout := canvas._frame_layout(frame)
@@ -234,7 +234,8 @@ static func _text_bounds(canvas: Canvas, frame: Dictionary) -> Rect2:
 		var visible := String(p.text).substr(line.start, mini(line.end, end) - int(line.start))
 		if visible.strip_edges().is_empty():
 			continue
-		var at := Vector2(p.x if left else p.x - float(line.width) / 2.0, p.y + i * Canvas.text_step(p))
+		var at := Canvas.TextStyle.baseline(p, line, i, layout.lines.size(), Canvas.text_step(p),
+			font.get_ascent(layout.size_px) * layout.ratio, font.get_height(layout.size_px) * layout.ratio)
 		var width: float = Canvas.TextFace.advance(visible, font, layout.size_px, layout.extra) * layout.ratio
 		var box := Rect2(at - Vector2(0, font.get_ascent(layout.size_px) * layout.ratio), Vector2(width, font.get_height(layout.size_px) * layout.ratio))
 		bounds = bounds.merge(box) if bounds.has_area() else box

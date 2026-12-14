@@ -54,17 +54,21 @@ static func add_row(board: Control, rows: Control, track: Dictionary) -> void:
 
 
 # 共有の書体自体は変更しない。選択枠・折り返し・描画に同じ書体を渡す。
-static func styled(base: Font, family: String, spacing: int) -> Font:
+static func styled(base: Font, family: String, spacing: int, bold := false, italic := false) -> Font:
 	if family:
 		var system := SystemFont.new()
 		system.font_names = PackedStringArray([family])
 		system.fallbacks = [base]
 		base = system
-	if spacing == 0:
+	if spacing == 0 and not bold and not italic:
 		return base
 	var variant := FontVariation.new()
 	variant.base_font = base
 	variant.spacing_glyph = spacing
+	if bold:
+		variant.variation_embolden = 0.7
+	if italic:
+		variant.variation_transform = Transform2D(Vector2.RIGHT, Vector2(-0.22, 1), Vector2.ZERO)
 	return variant
 
 
@@ -74,7 +78,8 @@ static func metrics(pose: Dictionary) -> Dictionary:
 	var pixels := roundi(size)
 	var ratio := size / pixels
 	var spacing := float(pose.get("letter_spacing", 0.0)) / ratio
-	return {"size":pixels, "ratio":ratio, "spacing":roundi(spacing), "extra":spacing - roundi(spacing)}
+	return {"bold":pose.get("bold", false), "italic":pose.get("italic", false), "vertical":pose.get("anchor", -1) >= 9,
+		"size":pixels, "ratio":ratio, "spacing":roundi(spacing), "extra":spacing - roundi(spacing)}
 
 
 static func advance(text: String, font: Font, pixels: int, extra: float) -> float:

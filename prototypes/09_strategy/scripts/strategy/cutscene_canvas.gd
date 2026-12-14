@@ -29,6 +29,7 @@ const FrameTiming := preload("res://scripts/map_anim_clip.gd")
 const SOURCE_BASE := "res://data/strategy/scenario.json"
 const GPU_HIDDEN_PARTICLE_LIMIT := 400000
 
+const TextStyle := preload("cutscene_text_style.gd")
 const TextFace := preload("cutscene_text_face.gd")
 const TEXT_FONT_SIZE := 44
 const TEXT_LINE_SPACING := 50.0
@@ -413,7 +414,7 @@ func _dialogue_has_ink(frame: Dictionary) -> bool:
 		return true
 	var ink: Color = style.color
 	var edge: Color = style.outline_color
-	if ink.a <= 0.0 and (edge.a <= 0.0 or roundi(style.outline_size) <= 0):
+	if ink.a <= 0.0 and (edge.a <= 0.0 or (TextStyle.outline(style) <= 0 and TextStyle.shadow(style) <= 0)):
 		return false
 	if not speaker.strip_edges().is_empty():
 		return true
@@ -2435,7 +2436,7 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 		var alpha := clampf(p.opacity, 0.0, 1.0)
 		ink.a *= alpha
 		edge.a *= alpha
-		var thickness := roundi(p.outline_size)
+		var thickness := TextStyle.outline(p)
 		var left: bool = p.get("align", "center") == "left"
 		var speaker: String = frame.get("speaker", "")
 		if not speaker.is_empty():
@@ -2462,10 +2463,16 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 			if end <= int(line.start):
 				break
 			var visible := String(p.text).substr(int(line.start), mini(int(line.end), end) - int(line.start))
-			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * text_step(p))
-			if left:
-				pos.x = p.x
-			pos /= ratio
+			var pos := TextStyle.baseline(p, line, i, layout.lines.size(), text_step(p),
+				font.get_ascent(size_px) * ratio, font.get_height(size_px) * ratio) / ratio
+			var shadow := TextStyle.shadow(p)
+			if shadow or p.get("decoration") == 6:
+				var shade := edge
+				if p.get("decoration") == 2:
+					shade.a *= 0.5
+				var corners := [Vector2(shadow, shadow)] if shadow else [Vector2(-1,-1),Vector2(-1,1),Vector2(1,-1),Vector2(1,1)]
+				for offset: Vector2 in corners:
+					_draw_colored_line(visible, int(line.start), [], pos + offset, 0, shade, shade, painter, font, size_px, layout.extra)
 			if frame.has("color_runs") or not is_zero_approx(layout.extra):
 				_draw_colored_line(visible, int(line.start), frame.get("color_runs", []), pos, thickness, ink, edge, painter, font, size_px, layout.extra)
 			else:
@@ -2739,10 +2746,11 @@ func _text_layout(id: String, body: String, width: int, font_path := "", family 
 	var size_px: int = metrics.size
 	var spacing: int = metrics.spacing
 	var cached: Dictionary = _text_layouts.get(id, {})
-	var same_face: bool = cached.get("font_path") == font_path and cached.get("family") == family and cached.get("spacing") == spacing
+	var same_face: bool = cached.get("font_path") == font_path and cached.get("family") == family and cached.get("spacing") == spacing \
+		and cached.metrics.bold == metrics.bold and cached.metrics.italic == metrics.italic
 	if same_face and cached.get("body") == body and cached.get("width") == width and cached.get("metrics") == metrics:
 		return cached
-	var font: Font = cached.font if same_face else TextFace.styled(_dialogue_font(font_path), family, spacing)
+	var font: Font = cached.font if same_face else TextFace.styled(_dialogue_font(font_path), family, spacing, metrics.bold, metrics.italic)
 	var lines := wrap_text_lines(body, width, font, metrics)
 	var boundaries: Variant = cached.get("boundaries") if cached.get("body") == body else null
 	var result := {"body": body, "width": width, "font_path": font_path, "font": font,
@@ -2775,7 +2783,7 @@ static func wrap_text_lines(body: String, width: int, font: Font, metrics := Tex
 		if not is_zero_approx(metrics.extra):
 			line.width = TextFace.advance(body.substr(line.start, line.end - line.start), font, size_px, metrics.extra)
 		line.width *= metrics.ratio
-	return lines
+	return TextStyle.vertical(lines, body, font, metrics) if metrics.vertical else lines
 
 
 func _text_line_width(line: String, size_px: int, font: Font = null) -> float:
