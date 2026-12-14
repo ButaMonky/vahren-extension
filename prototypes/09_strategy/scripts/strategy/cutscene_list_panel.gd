@@ -4,6 +4,7 @@ extends Control
 
 const HEAD := 23
 const ROW := 27
+const MARK_ROW := 28
 const FILTERS := ["メディアオブジェクトを表示する", "フィルタオブジェクトを表示する", "制御オブジェクトを表示する",
 	"映像(画像)系のオブジェクトを表示する", "音声系のオブジェクトを表示する"]
 const COMMANDS := ["切り取り", "コピー", "貼り付け", "削除", "複製", "グループ化", "グループ解除"]
@@ -28,7 +29,10 @@ func setup(editor: Control, id: String) -> void:
 	add_child(_scroll)
 	_scroll.set_anchors_and_offsets_preset(PRESET_RIGHT_WIDE)
 	_scroll.offset_top = HEAD
-	_scroll.step = 1
+	_scroll.step = 0 if id == "markers" else 1
+	if id == "markers":
+		# ドラッグは1px単位で、矢印のあるテーマの送りは1行単位。
+		_scroll.custom_step = 1
 	_scroll.value_changed.connect(func(_value: float): queue_redraw())
 	visibility_changed.connect(sync_rows)
 	visibility_changed.connect(func(): _right_origin = Vector2.INF)
@@ -80,7 +84,7 @@ func _reveal_row(row: int) -> void:
 # 行単位でスクロールする。
 func _resize_bar() -> void:
 	_scroll.max_value = rows.size()
-	_scroll.page = maxf(1, floorf((size.y - HEAD) / ROW))
+	_scroll.page = maxf(1, (size.y - HEAD) / MARK_ROW if panel_id == "markers" else floorf((size.y - HEAD) / ROW))
 	_scroll.visible = rows.size() > _scroll.page
 	queue_redraw()
 
@@ -93,6 +97,8 @@ func _width() -> float:
 # 余白と見出しを除いた行を返す。
 func _row_at(point: Vector2) -> int:
 	var row := int(_scroll.value) + floori((point.y - HEAD) / ROW)
+	if panel_id == "markers":
+		row = floori((point.y - HEAD + roundi(_scroll.value * MARK_ROW)) / MARK_ROW)
 	return row if point.y >= HEAD and row < rows.size() else -1
 
 
@@ -100,22 +106,42 @@ func _row_at(point: Vector2) -> int:
 func _draw() -> void:
 	var font := get_theme_default_font()
 	draw_rect(Rect2(Vector2.ZERO, size), Color("202020"))
+	if panel_id == "markers":
+		var shift := roundi(_scroll.value * MARK_ROW)
+		var title_font := preload("cutscene_ui_font.gd").regular()
+		for row in range(floori(float(shift) / MARK_ROW), rows.size()):
+			var y := HEAD + row * MARK_ROW - shift
+			if y >= size.y:
+				break
+			_draw_marker(title_font, row, rows[row], y)
+		# 半端に送った先頭行を見出しで覆う。
+		draw_rect(Rect2(0, 0, size.x, HEAD), Color("202020"))
+		draw_rect(Rect2(1, 1, size.x - 2, 20), Color("404040"))
+		draw_rect(Rect2(0, 0, size.x, size.y), Color("585858"), false)
+		for i in 4:
+			draw_rect(Rect2(6 + i % 2 * 7, 6 + floori(i / 2.0) * 7, 5, 5), Color.WHITE)
+		var title: String = board._panel_layout.TITLES[panel_id]
+		var points := 13
+		while points > 9 and title_font.get_string_size(title, 0, -1, points).x > size.x - 102:
+			points -= 1
+		draw_string(title_font, Vector2(24, 12 + roundi(points * 0.35)), title, 0, size.x - 72, points)
+		var plus := Vector2(size.x - 36, 12)
+		draw_rect(Rect2(plus - Vector2(5, 1), Vector2(10, 2)), Color.WHITE)
+		draw_rect(Rect2(plus - Vector2(1, 5), Vector2(2, 10)), Color.WHITE)
+		for dy in [-4, 4]:
+			draw_line(Vector2(size.x - 18, 12 - dy), Vector2(size.x - 10, 12 + dy), Color.WHITE, 2.5, true)
+		return
 	draw_rect(Rect2(0, 0, size.x, HEAD), Color("393939"))
 	for i in 4:
 		draw_rect(Rect2(4 + i % 2 * 7, 5 + floori(i / 2.0) * 7, 5, 5), Color.WHITE)
 	draw_string(font, Vector2(22, 16), board._panel_layout.TITLES[panel_id], HORIZONTAL_ALIGNMENT_LEFT, size.x - 82, 12)
 	draw_string(font, Vector2(size.x - 18, 17), "×", HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
-	if panel_id == "markers":
-		draw_string(font, Vector2(size.x - 42, 17), "＋", HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
 	if panel_id == "scenes":
 		draw_string(font, Vector2(size.x - 60, 17), "＋ −", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.GRAY)
 	var selected_ids := _selected_ids()
 	for row in range(int(_scroll.value), mini(rows.size(), int(_scroll.value + _scroll.page) + 1)):
 		var index := rows[row]
 		var y := HEAD + (row - int(_scroll.value)) * ROW
-		if panel_id == "markers":
-			_draw_marker(font, row, index, y)
-			continue
 		var active: bool = index == -1 or (panel_id == "objects" and selected_ids.has(board.shot.tracks[index].id))
 		if active or row == _hover:
 			draw_rect(Rect2(1, y, _width() - 2, ROW - 1), Color("7070bc") if active else Color("494949"))
@@ -153,14 +179,38 @@ func _draw_marker(font: Font, row: int, index: int, y: int) -> void:
 	var marker: Dictionary = board._markers()[index]
 	var active: bool = board._marker_index == index
 	if active or row == _hover:
-		draw_rect(Rect2(1, y, _width() - 2, ROW - 1), Color("7070bc") if active else Color("494949"))
+		draw_rect(Rect2(1, y, _width() - 2, MARK_ROW - 1), Color("7070bc") if active else Color("494949"))
 	var at := roundi(float(marker.time) * 100)
 	var stamp := "%02d:%02d.%02d" % [floori(at / 6000.0), floori(at / 100.0) % 60, at % 100]
 	draw_string(font, Vector2(6, y + 18), stamp + "  " + str(marker.name), HORIZONTAL_ALIGNMENT_LEFT, _width() - 10, 13)
 
 
+# 時刻順の行番号でなく、押したマーク自体を保持する。
+func _marker_context(point: Vector2) -> void:
+	var row := _row_at(point)
+	if row < 0:
+		board._panel_layout.open_menu(panel_id)
+		return
+	var index := rows[row]
+	var target: Dictionary = board._markers()[index]
+	var menu := PopupMenu.new()
+	menu.name = &"StoryMarkerMenu"
+	menu.add_item("マークのメモを変更", 0)
+	menu.add_item("マークを削除", 1)
+	menu.id_pressed.connect(func(id: int):
+		var markers: Array = board._markers()
+		if index >= markers.size() or not is_same(markers[index], target):
+			return
+		if id == 0:
+			preload("cutscene_mark_dialog.gd").open(board, 0.0, index, get_window())
+		elif id == 1:
+			board._delete_marker(index))
+	board._panel_layout.append_menu(menu, panel_id)
+	board._panel_layout._show_popup(menu, panel_id)
+
+
 # 右ボタンは解放時にメニューを開く。ドラッグを始めたら元の行に戻っても開かない。
-func _scene_pointer(event: InputEvent) -> bool:
+func _list_pointer(event: InputEvent) -> bool:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		if event.pressed:
 			_right_origin = event.position
@@ -170,7 +220,10 @@ func _scene_pointer(event: InputEvent) -> bool:
 			var start := _right_origin
 			_right_origin = Vector2.INF
 			if not _right_moved and start.distance_to(event.position) < 4.0:
-				open_context(start)
+				if panel_id == "markers":
+					_marker_context(start)
+				else:
+					open_context(start)
 		return true
 	if event is InputEventMouseMotion and _right_origin != Vector2.INF:
 		if not event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
@@ -179,7 +232,7 @@ func _scene_pointer(event: InputEvent) -> bool:
 		var delta: Vector2 = event.position - _right_origin
 		_right_moved = _right_moved or delta.length() >= 4.0
 		if _right_moved:
-			_scroll.value = _right_scroll - roundf(delta.y / ROW)
+			_scroll.value = _right_scroll - (delta.y / MARK_ROW if panel_id == "markers" else roundf(delta.y / ROW))
 			_hover = _row_at(event.position)
 			queue_redraw()
 		return true
@@ -188,7 +241,7 @@ func _scene_pointer(event: InputEvent) -> bool:
 
 # 行の選択、表示、鍵は既存の編集操作を使う。
 func _gui_input(event: InputEvent) -> void:
-	if panel_id == "scenes" and _scene_pointer(event):
+	if panel_id in ["scenes", "markers"] and _list_pointer(event):
 		accept_event()
 		return
 	if event is InputEventMouseMotion:
