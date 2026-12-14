@@ -977,7 +977,7 @@ class Timeline extends Control:
 		_edge_move = {}
 		if not _group_ids.is_empty():
 			var step := _band_layer - Layers.of(workbench.shot, track)
-			_group_plan = KeyTools.group_drag_plan(workbench.shot, _group_ids, delta, step)
+			_group_plan = KeyTools.group_drag_plan(workbench.shot, _group_ids, delta, step, workbench._ctrl_bands)
 			if not _group_plan.has("layers") or _group_plan.shift != delta:
 				_band_snap = {}
 			queue_redraw()
