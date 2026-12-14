@@ -21,7 +21,8 @@ const ANIME_MAX := 64
 #   弾の出た所が、画面を内側へ 160px 縮めた枠の中のときだけ揺れる。
 const SHAKE_ON_FRAMES := 30   # shake = on のコマの数（原作 0x59ADB5）
 const SHAKE_MAX_FRAMES := 6000
-const SHAKE_POWER_PX := 2.0   # 揺れの幅（原作 0x4E16B9 の push 2）
+const SHAKE_POWER_PX := 2.0   # 揺れの幅（原作 0x4E16B9 の push 2）。部品の shake_power（Ex の欄、#2103）で変えられる
+const SHAKE_POWER_MAX := 64.0
 const SHAKE_FLIP_FRAMES := 5  # 向きを返す間（原作 0x4C3F35）
 const SHAKE_SCREEN_MARGIN := 160.0   # 画面の端からこれより内側に出た弾だけ揺らす（原作 0x4E1674）
 const FLASH_SECONDS := 0.25   # 絵の無い光が消えるまで（仮）
@@ -55,6 +56,7 @@ static var smooth_from := SMOOTH_FROM_DEFAULT
 const BLANK_STYLES := ["line", "none"]
 static var blank_style := "line"
 static var shadow := true
+static var shake_scale := 1.0   # 画面の揺れの全体の倍率（決まり classic_shake_scale、#2103）
 static var _filtered := {}    # [絵, しかた] → CanvasTexture（拡大のしかたを付けた包み）
 
 
@@ -68,6 +70,9 @@ static func configure(rules: Dictionary) -> void:
 	blank_style = blank if blank in BLANK_STYLES else "line"
 	var with_shadow: Variant = rules.get("classic_shot_shadow", true)
 	shadow = with_shadow if with_shadow is bool else true
+	# 画面の揺れの全体の倍率（#2103）。0 なら揺らさない。読めない値は 1。
+	var scale_value: Variant = rules.get("classic_shake_scale", 1.0)
+	shake_scale = clampf(float(scale_value), 0.0, 8.0) if (scale_value is int or scale_value is float) and is_finite(float(scale_value)) else 1.0
 
 
 # 描く絵を選ぶ。絵の scale 倍以上に広げるときは、決めたしかたで拡大する包み（CanvasTexture）を返す。
@@ -115,6 +120,7 @@ static func style(part: Dictionary) -> Dictionary:
 		# flash_anime：flash_image のコマの数（名前0、名前1…を横に並べた絵）。省略は anime（原作 0x59EF84）。
 		"flash_anime": clampi(absi(_int(part.get("flash_anime"), _int(part.get("anime"), 1))), 1, FLASH_ANIME_MAX),
 		"shake": 0.0,
+		"shake_power": SHAKE_POWER_PX,
 		"ground": _on(part.get("ground")),
 	}
 	# rotate：数なら1コマに回す角度（度、仮）。on なら飛ぶ向きに回す（d360 と同じ、仮）。
@@ -135,6 +141,10 @@ static func style(part: Dictionary) -> Dictionary:
 		out.shake = float(clampi(int(absf(float(shake))), 0, SHAKE_MAX_FRAMES))
 	elif _on(shake):
 		out.shake = float(SHAKE_ON_FRAMES)
+	# shake_power（Ex の欄、#2103）：揺れの幅（px）。書かなければ原作と同じ 2。
+	var power: Variant = part.get("shake_power")
+	if _number(power):
+		out.shake_power = clampf(absf(float(power)), 0.0, SHAKE_POWER_MAX)
 	return out
 
 
@@ -257,7 +267,8 @@ static func additive_material() -> CanvasItemMaterial:
 	return material
 
 
-# 揺れの幅（px）。shakes は [出た時刻（秒）, コマの数] の並び（時刻の順）。now の時点で揺れていれば SHAKE_POWER_PX。
+# 揺れの幅（px）。shakes は [出た時刻（秒）, コマの数, 幅（省略は SHAKE_POWER_PX）] の並び（時刻の順）。
+# now の時点で揺れていればその幅（全体の倍率 shake_scale を掛けたもの）。
 static func shake_amount(shakes: Array, now: float) -> float:
 	var state := Shake.new()
 	var last := 0
@@ -267,22 +278,26 @@ static func shake_amount(shakes: Array, now: float) -> float:
 			break
 		state.advance(at - last)
 		last = at
-		state.start(int(row[1]), 0.5)
+		state.start(int(row[1]), 0.5, float(row[2]) if row.size() > 2 else SHAKE_POWER_PX)
 	state.advance(roundi(now * ORIGINAL_FPS) - last)
-	return SHAKE_POWER_PX if state.remaining > 0 else 0.0
+	return state.power * shake_scale if state.remaining > 0 else 0.0
 
 
 # 画面の揺れの今の様子（原作 0x4C3140・0x4C3F19）。
 class Shake:
 	var remaining := 0     # 残りのコマ
 	var angle := 0.0       # 揺れの向き（ラジアン）
+	var power := SHAKE_POWER_PX   # 揺れの幅（px）。揺れている間に強い揺れが来たら強いほうにする（Ex の決まり、#2103）
 
 	# 揺れを始める。rand01 は 0〜1 の乱数（向きを決める。揺れている間は向きを変えない）。
-	func start(frames: int, rand01: float) -> void:
+	func start(frames: int, rand01: float, px: float = SHAKE_POWER_PX) -> void:
 		if frames <= 0:
 			return
 		if remaining <= 0:
 			angle = PI / 4.0 + clampf(rand01, 0.0, 1.0) * PI / 2.0
+			power = px
+		else:
+			power = maxf(power, px)
 		remaining = maxi(remaining, 0) % SHAKE_FLIP_FRAMES + frames
 
 	# コマを進める。5 コマごとに向きを逆へ。
@@ -293,11 +308,12 @@ class Shake:
 				angle = -angle
 
 	# 今のずれ（px）。原作は四捨五入でなく 0.5 を足して 0 の側へ切る。
-	func offset() -> Vector2:
+	func offset(scale: float = 1.0) -> Vector2:
 		if remaining <= 0:
 			return Vector2.ZERO
 		var a := angle + PI / 2.0
-		return Vector2(int(cos(a) * SHAKE_POWER_PX + 0.5), -int(sin(a) * SHAKE_POWER_PX + 0.5))
+		var px := power * scale   # scale は全体の倍率（shake_scale）
+		return Vector2(int(cos(a) * px + 0.5), -int(sin(a) * px + 0.5))
 
 
 static func _caster_image(value: Variant) -> bool:

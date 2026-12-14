@@ -26,5 +26,7 @@
  "classic_shot_blank": "line",
  "comment_classic_shot_shadow": "原作式の浮いた弾の影を地面に描くか（原作は描かない）。舞台にも書ける。",
  "classic_shot_shadow": true,
+ "comment_classic_shake_scale": "原作式の技の画面の揺れの全体の倍率（#2103）。1 で原作どおり、0 で揺らさない、2 で 2 倍。技ごとの幅は部品の shake_power",
+ "classic_shake_scale": 1.0,
  "classic_shot_smooth_from": 2.0
 }

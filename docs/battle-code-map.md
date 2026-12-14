@@ -131,6 +131,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | 隊長の型を作り直すときも兵種の技（classic_skills）を持たせる | `scripts/battle_sim.gd` の `_leader_motion_types` | 兵種の欄 classic_skills（#2089） |
 | 技の mp が負なら MP が増え、最大を超えて貯まる | `native/core/battle_core.h` の `vt_mp_enough`・`vt_spend_mp`・`vt_mp_add_capped` | 技の mp・兵種の skill_mp（#2092） |
 | 原作式の技の画面の揺れ（shake＝揺れるコマ数・幅 2px） | `scripts/classic_shot_looks.gd` の `Shake`、`scripts/battle_view.gd` の `ClassicShotLayer` | 技の欄 shake（#2096） |
+| 原作式の技の画面の揺れの強さ（技ごとの幅・全体の倍率） | `scripts/classic_shot_looks.gd` の `Shake.power`・`configure`、`scripts/battle_view.gd` の `ClassicShotLayer` | 部品の shake_power、決まり・舞台の classic_shake_scale（#2103） |
 | 原作式の弾の絵の無い部品・影（舞台で切り替え）と image = @@ | `scripts/classic_shot_looks.gd` の `configure`・`style`、`scripts/battle_view.gd` の `_caster_texture` | 決まり・舞台の classic_shot_blank・classic_shot_shadow（#2099） |
 | Ex 式の技の種類（弾の種類）を足す | `battle_shots.cpp` | 弾の入れ物と `advance_xxx` を足し、`step` の⑤に「あれば動かす」を1行 |
 | **ステータス・ダメージの式を変える／新しい能力の型を足す** | `battle_combat.h`（差し込み口の一覧と手順） | 新しいファイルに型を書く → `battle_core.h` の friend に1行 → `battle_combat.cpp` の `Battle::combat()` で選ぶ。今の Ex 式・原作式は残る |
