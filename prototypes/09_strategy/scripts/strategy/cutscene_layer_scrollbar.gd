@@ -44,7 +44,8 @@ func _release() -> void:
 
 func _limit() -> float:
 	var source := scroll.get_v_scroll_bar()
-	return maxf(0, source.max_value - source.page)
+	var limit := maxf(0, source.max_value - source.page)
+	return minf(limit, line._vertical_end) if line._vertical_end >= 0 else limit
 
 
 func _thumb() -> Rect2:
@@ -71,7 +72,7 @@ func _step(first := false) -> void:
 		_repeat.start(0.52 if first else 0.033)
 
 
-# 行の境界にそろえ、下端では端数も送って最終行を全部見せる。
+# つまみの移動を行の境界にそろえる。
 func _slide(y: float) -> void:
 	if is_equal_approx(y, _press_y):
 		scroll.scroll_vertical = _press_scroll
