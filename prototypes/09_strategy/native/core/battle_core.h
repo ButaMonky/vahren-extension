@@ -807,6 +807,8 @@ struct Event {
 	int cast_profile = -1;
 };
 
+struct CombatModel;   // 能力の計算の型（battle_combat.h）
+
 class Battle {
 public:
 	// ---- 準備 ----
@@ -1032,8 +1034,15 @@ public:
 	// 測定用（マイクロ秒の合計）：グリッド・部隊・ユニット・押し合い
 	double prof[4] = {0, 0, 0, 0};
 
+	// 能力の計算の型（ステータスとダメージの式、battle_combat.h）。今は rules.vt.enabled（作品の rules.combat = "vt"）で決まる。
+	const CombatModel &combat() const;
+
 private:
 	friend struct BattleCheckpoint;
+	// 能力の計算の型（battle_combat_*.cpp）。新しい型を足したら、ここに1行足す。
+	friend struct CombatModel;
+	friend struct CombatModelEx;
+	friend struct CombatModelVt;
 	int W = 0, H = 0;
 	std::vector<uint8_t> borders;
 	std::vector<int> step_limit, drop_limit;

@@ -225,12 +225,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
 	// 新方式：麻痺・石化の間は行動しない。ゲージも足さず、動かず、技も選ばない（§5、段階④）。
 	if (vt_stunned(u)) return;
-	if (rules.vt.enabled && !u.fixed) {
-		// 新方式（§2）：行動のゲージ2本に speed×(100÷tick_rate) を足す。効果の cooldown_mul は足す量を割る。
-		const float add = vt_action_speed(t) * (100.0f / (float)rules.tick_rate) / std::max(0.01f, u.m_cooldown);
-		u.vt_action_gauge = std::min(rules.vt.action_border, u.vt_action_gauge + add);
-		u.vt_skill_gauge = std::min(rules.vt.action_border, u.vt_skill_gauge + add);
-	}
+	combat().charge_action(*this, u, t);   // 能力の計算の型ごとの準備（原作式は行動のゲージを貯める）
 	// 原作式の技で吹き飛ばされている間は、ゲージだけ貯めて行動しない（#1892、原作 0x57ABB2：数えるのは止めず、行動を後回し）。
 	if (u.classic_knock.active()) return;
 	if (u.volley.active()) {
@@ -279,14 +274,8 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		}
 		return;
 	}
-	// 新方式（§2）：ゲージ1が境目に届いた刻みが「行動の回」。狙いと行き先を決め直し、ゲージ1を乱数へ戻す。
-	bool action_round = false;
-	if (rules.vt.enabled && vt_border_reached(u.vt_action_gauge)) {
-		action_round = true;
-		u.vt_action_gauge = rng.range(rules.vt.action_reset_min, rules.vt.action_reset_max);
-		classic_gun_tick(u);   // gun_delay の残りを減らす（#1824、原作 §2 の +0x1E540）
-		vt_regen(u);   // 自然回復（§3.2・§4）
-	}
+	// 「行動の回」（狙いと行き先を決め直す回）が来たか。能力の計算の型に聞く（原作式は行動のゲージ1が境目に届いた刻み）。
+	const bool action_round = combat().begin_action_round(*this, u);
 	// HP が減ると逃げる（#1992）。逃げている間は敵を探さず、攻撃しない（仮）。
 	if (t.retreat_at > 0 && update_retreat(u, t)) return;
 	// 複数の技（#1797）を持つ人は、回復の技があっても敵を探す（回復は回復の処理のほうで選ぶ）。
@@ -304,7 +293,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		u.target = -1;
 	}
 	if (!afraid && t.ally_heal_amount <= 0 && !t.ally_buff.enabled && !classic_healer &&
-			(rules.vt.enabled ? action_round : tick >= u.next_search)) {
+			combat().may_retarget(*this, u, action_round)) {
 		u.next_search = tick + rules.retarget_interval_ticks;
 		if (sq.mv.style == MOVE_STYLE_CLASSIC) {
 			// 動き方 classic（#1813、§22.3・§3.2）：戦場全体でいちばん近い敵（距離の上限なし）。追う・下がるも決め直す。

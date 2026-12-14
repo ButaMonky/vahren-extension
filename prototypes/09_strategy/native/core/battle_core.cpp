@@ -175,15 +175,8 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	u.cooldown = summon_source < 0 && !fixed ? rng.range(0.0f, t.cooldown) : t.cooldown;
 	// 補助の技は乱数を引いた後で最初の待ちだけ置き換える（他の兵の乱数の列を変えない）。
 	if (t.ally_buff.enabled) u.cooldown = t.ally_buff.first_delay;
-	// 新方式：行動のゲージの初め（§2）。召喚・建物は既存の乱数の列を進めない。旧方式は乱数を引かない。
-	if (rules.vt.enabled && summon_source < 0 && !fixed) {
-		u.vt_action_gauge = rng.range(rules.vt.action_reset_min, rules.vt.action_reset_max);
-		u.vt_skill_gauge = rng.range(0.0f, rules.vt.action_border);
-	}
-	// 新方式：戦闘開始時（召喚も）の魔力は最大（§4）。乱数は引かない。
-	if (rules.vt.enabled) u.vt_mp = std::max(0.0f, t.vt.mp);
-	// 新方式：状態異常の値は満タンから（§5、段階④）。乱数は引かない。
-	if (rules.vt.enabled) u.vt_status.fill(rules.vt.status_hp);
+	// 能力の計算の型ごとの最初の値（原作式なら行動のゲージ・魔力・状態異常。battle_combat_*.cpp）。召喚・建物は乱数を引かない。
+	combat().on_unit_added(*this, u, t, summon_source < 0 && !fixed);
 	u.facing = sq.facing;
 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
 	sq.members.push_back(u.id);
@@ -243,12 +236,7 @@ bool Battle::transform_unit(int id, int type) {
 	u.cooldown = 0.0f;
 	u.target = -1;
 	u.next_search = tick;
-	// 新方式：変身の直後もすぐ狙いを決め、技を使える（旧方式の cooldown 0・すぐ探すと同じ扱い）。
-	if (rules.vt.enabled) {
-		u.vt_action_gauge = rules.vt.action_border;
-		u.vt_skill_gauge = rules.vt.action_border;
-		u.vt_mp = std::min(u.vt_mp, std::max(0.0f, t.vt.mp));   // 魔力は今のまま、次の姿の最大で頭打ち
-	}
+	combat().on_unit_transformed(*this, u, t);   // 能力の計算の型ごとの変身直後の値（battle_combat_*.cpp）
 	u.strike = {};
 	u.volley = {};
 	if (u.area_burst.start_tick >= 0) {
@@ -529,7 +517,7 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	// ④ 押し合い（battle_movement.cpp）→ 危ない場所（battle_terrain.cpp）→ 状態異常・効果（battle_damage.cpp・battle_effects.cpp）
 	separate();
 	apply_hazards();
-	if (rules.vt.enabled) vt_update_status();   // 状態異常の値を戻し、掛かっている間の効果を保つ（§5、段階④）
+	combat().step_status(*this);   // 能力の計算の型ごとの1刻みの処理（原作式なら状態異常の値を戻す）
 	update_effects(scripted_effects, scripted_count, evaluate);
 	// ⑤ 飛び道具・技を進める（battle_shots.cpp・battle_classic.cpp・battle_support.cpp）
 	if (has_fixed_strikes) {

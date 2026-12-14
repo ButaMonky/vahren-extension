@@ -18,7 +18,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	// 加算が無いときは兵種の値をそのまま使う（従来と同じ計算にする）。
 	float spd = (u.add_speed != 0.0f ? std::max(0.0f, t.speed + u.add_speed) : t.speed) * mult * u.m_speed;
 	if (u.classic_slow_time > 0) spd *= std::max(0.0f, u.classic_slow_per);   // 技中移動力（#1877、原作 0x579053）
-	if (rules.vt.enabled) spd *= rules.vt.move_scale;   // 新方式：歩く速さ move の換算（§2。既定 1 = そのまま）
+	spd = combat().walk_speed(*this, spd);   // 能力の計算の型ごとの換算（原作式は move_scale を掛ける）
 	if (!hazards.empty()) {   // 流されている間は自分で歩けない・歩きが弱まる（#818）
 		const float swept = swept_walk_scale(u);
 		if (swept <= 0.0f) {

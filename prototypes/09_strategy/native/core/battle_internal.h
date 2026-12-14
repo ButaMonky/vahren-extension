@@ -4,6 +4,7 @@
 #pragma once
 
 #include "battle_core.h"
+#include "battle_combat.h"   // 能力の計算の型（ステータスとダメージの式）
 
 #include <algorithm>
 #include <chrono>

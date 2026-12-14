@@ -60,9 +60,8 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 			continue;
 		}
 		const float before = best->hp;
-		// 新方式で str を書いた回復の技は A × pct ÷ 100（守りは引かない）。それ以外は今の量。
-		const float amount = rules.vt.enabled && type.vt.str_type != VT_STR_NONE ?
-				vt_strength(caster, type) : type.ally_heal_amount;
+		// 回復の量は能力の計算の型に聞く（原作式で str を書いた技は A × pct ÷ 100、それ以外は今の量）。
+		const float amount = combat().heal_amount(*this, caster, type);
 		best->hp = std::min(best->max_hp, before + amount);
 		const float recovered = best->hp - before;
 		if (recovered <= 0) {
@@ -99,8 +98,7 @@ bool Battle::resolve_target_heal(Unit &caster, int profile, const UnitType &type
 		return !u.alive || u.fixed || !(u.hp < u.max_hp);
 	}), chosen.end());
 	if (chosen.empty() || !casts.permits(caster, &units[chosen[0]], tick, profile)) return false;
-	const float amount = rules.vt.enabled && type.vt.str_type != VT_STR_NONE ?
-			vt_strength(caster, type) : type.ally_heal_amount;
+	const float amount = combat().heal_amount(*this, caster, type);   // 能力の計算の型に聞く
 	int first = -1;
 	for (int id : chosen) {
 		Unit &target = units[id];
