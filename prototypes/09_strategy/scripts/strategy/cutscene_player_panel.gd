@@ -21,6 +21,7 @@ var volume := preload("cutscene_preview_volume.gd").new()
 var follow := true
 var _document := {}
 var _clip_sources := {}
+var _menu_paused_clock: RefCounted
 
 
 # 実機の見出しと下部の再生操作列を組み立てる。
@@ -87,6 +88,7 @@ func _draw_controls() -> void:
 # 同じシーンの再生位置に連動する。閉じている間は描画しない。
 func sync_frame(timing := {}) -> void:
 	if not is_visible_in_tree() or board.shot.is_empty():
+		_menu_paused_clock = null
 		if not _document.is_empty():
 			surface.present({"duration": 0.0, "tracks": []})
 			surface.hide()
@@ -97,6 +99,8 @@ func sync_frame(timing := {}) -> void:
 	title.text = caption
 	board._panel_layout.set_window_title("player", caption)
 	var changed := not is_same(_document, board.shot)
+	if changed or board._playing:
+		_menu_paused_clock = null
 	# 選び直すと同じパス・同じ設定でも新しい辞書になる。通常のコマ送りは選択帯だけを見る。
 	var track: Dictionary = board._current()
 	var replaced := track.has("frame_clip") and not is_same(_clip_sources.get(track.id), track.frame_clip)
@@ -131,6 +135,7 @@ func _update_frame(at: float, timing := {}) -> void:
 
 # 連動を外した状態では手元の下見だけを送る。
 func _seek(at: float) -> void:
+	_menu_paused_clock = null
 	if board.shot.is_empty():
 		return
 	if follow:
@@ -142,6 +147,7 @@ func _seek(at: float) -> void:
 
 # 編集側と同じ再生ボタンを使う。
 func _play() -> void:
+	_menu_paused_clock = null
 	if not board.shot.is_empty():
 		if not follow and not board._playing:
 			board.seek(scrub.value)
@@ -151,6 +157,7 @@ func _play() -> void:
 
 # 停止後は先頭に戻す。
 func _stop() -> void:
+	_menu_paused_clock = null
 	if not board.shot.is_empty():
 		board.pause()
 		scrub.value = 0
@@ -159,6 +166,7 @@ func _stop() -> void:
 
 # 一コマ単位で送る。
 func _step(direction: int) -> void:
+	_menu_paused_clock = null
 	if not board.shot.is_empty():
 		board.pause()
 		scrub.value = (roundf(scrub.value * board.MARKER_FPS) + direction) / board.MARKER_FPS
@@ -238,6 +246,7 @@ func _set_zoom(percent: int) -> void:
 
 # 再生位置の連動を切っているときは下見だけを移動する。
 func seek_frame(at: float) -> void:
+	_menu_paused_clock = null
 	if follow:
 		board.seek_display(at, true)
 		board._timeline.reveal_time(board.time)
@@ -261,13 +270,38 @@ func _disabled(menu: PopupMenu, labels: Array) -> void:
 		menu.set_item_disabled(menu.item_count - 1, true)
 
 
+# 連動しない再生面でも、実際に同じシーンの待ち位置を表示しているかを確かめる。
+func _menu_wait_at_playhead() -> bool:
+	return not follow and not board.shot.is_empty() and is_same(_document, board.shot) \
+		and scrub.value == board.time and board.time < float(board.shot.duration) and board._preview_clock.waiting
+
+
+# 右メニューの一時停止から時刻を変えずに再開するときだけ、待ち時計を作り直さない。
+func _resume_menu_wait() -> bool:
+	var paused_clock := _menu_paused_clock
+	_menu_paused_clock = null
+	if paused_clock == null or board._playing or not _menu_wait_at_playhead() \
+		or not is_same(paused_clock, board._preview_clock):
+		return false
+	board._toggle()
+	return true
+
+
 # 表示面と時間軸の位置連動を切り替える。
 func _action(id: int) -> void:
 	match id:
-		0: _play()
-		1: board.pause()
+		0:
+			# 再開時に編集面から届いた時計で描いた後、引数なしで描き直さない。
+			if _resume_menu_wait():
+				return
+			_play()
+		1:
+			_menu_paused_clock = board._preview_clock if board._playing and _menu_wait_at_playhead() else null
+			board.pause()
 		2: _stop()
 		6: preload("cutscene_seek_dialog.gd").open(board, self)
-		10: follow = not follow
+		10:
+			_menu_paused_clock = null
+			follow = not follow
 		11: meter.visible = not meter.visible
 	sync_frame()
