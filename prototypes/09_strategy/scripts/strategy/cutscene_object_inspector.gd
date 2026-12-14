@@ -281,7 +281,10 @@ func _draw_fold(button: Button, id: String) -> void:
 
 # 既存の入力欄を同じ親に保つ。数値欄を作り直さず開閉する。
 func section(parent: Control, label: String, id: String) -> void:
-	groups[id] = {"button": _fold_button(parent, label, id), "items": []}
+	var button := _fold_button(parent, label, id)
+	if id == "object" and board._current().get("kind") == "text":
+		button.tooltip_text = "テキストを表示します\nテキストには各種制御文字が利用出来ます"
+	groups[id] = {"button": button, "items": []}
 
 
 # グループの子だけを対象にして、個別の有効状態は保つ。
