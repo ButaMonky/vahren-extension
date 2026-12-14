@@ -96,5 +96,70 @@ func _run() -> void:
 		await _press(panel._lock.get_parent().get_child(-1))
 		_check(not panel.visible, "閉じる")
 		board.free()
+		await _lock_tooltips(extent)
 	print("レイヤー設定 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed > 0))
+
+
+# 実際の見出しの鍵へポインターを送り、施錠時も同じ案内を返す。
+func _lock_tooltips(extent: Vector2i) -> void:
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": [
+		{"id":"a","kind":"text","layer":1,"start":0.0,"end":4.0,"properties":{"text":"対象"}},
+		{"id":"b","kind":"text","layer":2,"start":0.0,"end":4.0,"properties":{"text":"別の段"}}]})
+	board.seek(3.0)
+	var panel: Control = board._layer_panel
+	panel.show_layer(1)
+	var x: Control = panel._fields.X
+	x.value = 27
+	var row_tip: String = x.bar.get_tooltip()
+	var properties: Dictionary = board.shot.tracks[0].properties.duplicate(true)
+	for detached in [false, true]:
+		if detached:
+			board._panel_layout._detach("layer")
+		await _settle()
+		var lock: Button = panel._lock
+		var close := lock.get_parent().get_child(-1) as Button
+		var label := "%s %s" % [extent, "別窓" if detached else "統合"]
+		_check(lock.is_visible_in_tree() and not lock.disabled and (lock.get_window() != root) == detached,
+			"鍵の表示先 " + label)
+		for locked in [false, true, false]:
+			if lock.button_pressed != locked:
+				await _tip_lock_input(lock, true)
+			await _tip_lock_hover(lock, label)
+			_check(lock.get_tooltip(lock.size * 0.5) == "レイヤーのロック", "鍵の案内 %s %s" % [label, locked])
+			_check(lock.button_pressed == locked and board.shot.tracks[0].get("locked", false) == locked
+				and not board.shot.tracks[1].get("locked", false), "対象の施錠状態だけを変更 " + label)
+		_check(close.get_tooltip(close.size * 0.5) == "閉じる" and not row_tip.is_empty()
+			and x.bar.get_tooltip() == row_tip, "閉じると数値欄の案内を維持 " + label)
+		_check(x.value == 27 and panel._fields["音量"].value == 100.0 and board.time == 3.0
+			and board.shot.tracks[0].properties == properties, "補正値と再生位置・作品を維持 " + label)
+	board._panel_layout._integrate("layer")
+	await _settle()
+	board.free()
+	await _settle()
+
+
+func _tip_lock_input(lock: Button, click: bool) -> void:
+	var win := lock.get_window()
+	var point: Vector2 = lock.get_global_transform_with_canvas() * (lock.size * 0.5)
+	if click:
+		for down in [true, false]:
+			var button := InputEventMouseButton.new()
+			button.position = point
+			button.global_position = point
+			button.pressed = down
+			button.button_index = MOUSE_BUTTON_LEFT
+			win.push_input(button, true)
+	else:
+		var motion := InputEventMouseMotion.new()
+		motion.position = point
+		motion.global_position = point
+		win.push_input(motion, true)
+	await _settle()
+
+func _tip_lock_hover(lock: Button, label: String) -> void:
+	await _tip_lock_input(lock, false)
+	_check(lock.get_window().gui_get_hovered_control() == lock, "鍵のホバー対象 " + label)

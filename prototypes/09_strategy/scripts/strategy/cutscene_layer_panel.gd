@@ -63,6 +63,7 @@ func setup(editor: Control) -> void:
 	header.add_child(_title)
 	_lock.flat = true
 	_lock.custom_minimum_size.x = 22
+	_lock.tooltip_text = "レイヤーのロック"
 	_lock.pressed.connect(_toggle_lock)
 	_lock.draw.connect(_draw_lock)
 	header.add_child(_lock)
