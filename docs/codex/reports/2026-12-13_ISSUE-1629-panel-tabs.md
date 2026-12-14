@@ -32,3 +32,25 @@ Godot 4.7.2、無音、隔離画面で1920×1080と1366×768。タブ119件、�
 
 ## 10. コミットの一覧
 42238b00 仕様、e25cefd0 実装と試験、本報告。
+
+## 追試　#1647 単独の設定枠を往復した後の解除（2026-12-14）
+
+起点 `e9cafc92`、独立枝 `dot/1629-restore-tab-order`。[再現条件](https://github.com/ButaMonky/vahren-extension/issues/1647#issuecomment-7697275171)と[担当範囲](https://github.com/ButaMonky/vahren-extension/issues/228#issuecomment-7697278506)。変更は `cutscene_panel_layout.gd`、`editor_issue_1629_panel_tabs.gd` と本追記のみ。公開関数の追加なし。
+
+- 上側に下見・設定・時間軸を並べ、時間軸に下見を追加。設定だけを「下に移動」「上に移動」の順に動かし、下見タブを右クリックしてグループから外す。修正前は設定・下見・時間軸、修正後は元の下見・設定・時間軸に戻る。
+- 単独枠の移動で、別の組のタブまで連続に並べ直し、元の位置を失っていた。二枚以上の組がある同じエリアで単独枠（一枚だけのタブを含む）を動かす間だけ元順を保持し、表示枠の並びが元に戻ったら適用する。片道と組自体の移動は従来どおり。タブの追加・解除など配置の組み直しで退避を破棄し、作品にもレイアウトファイルにも保存しない。
+
+| Windows Godot 4.7.2／隔離画面・無音OpenGL | 成功 | 失敗 |
+|---|---:|---:|
+| タブ専用・試験追加後、製品変更前 | 209 | 2 |
+| 同一試験・修正後（既存119を含む） | 211 | 0 |
+| 製品と試験の構文確認 | 2 | 0 |
+
+1920×1080・1366×768とも「設定の往復後に外した下見が元の先頭に戻る」のみ修正前に失敗。隣接した二枚をまたぐ片道、組自体の移動、単独タブ、字幕・選択・履歴も確認。タブは画面座標への入力、配置の項目選択はメニュー信号も使用。初回取込時のみLua既定値警告、修正後の試験は標準エラーなし。AviUtl2実機の同じ三枚の往復、別窓、名前付き保存は比較対象外。
+
+範囲検査（tools/check_scope.py、起点 e9cafc92）：
+
+    OK  docs/codex/reports/2026-12-13_ISSUE-1629-panel-tabs.md（いつでも可：docs/codex/reports/**）
+    OK  prototypes/09_strategy/scripts/strategy/cutscene_panel_layout.gd（許可：prototypes/09_strategy/scripts/strategy/cutscene_panel_layout.gd）
+    OK  prototypes/09_strategy/tests/editor_issue_1629_panel_tabs.gd（許可：prototypes/09_strategy/tests/editor_issue_1629_panel_tabs.gd）
+    結果：OK 3 件、NG 0 件
