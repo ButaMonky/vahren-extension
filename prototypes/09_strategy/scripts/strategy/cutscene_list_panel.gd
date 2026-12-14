@@ -13,6 +13,7 @@ const COMMANDS := ["切り取り", "コピー", "貼り付け", "削除", "複�
 var board: Variant
 var panel_id: String
 var rows: Array[int] = []
+var _standalone := {}
 var filters := [true, true, true, true, true]
 var _scroll := VScrollBar.new()
 var _hover := -1
@@ -60,10 +61,22 @@ func sync_rows() -> void:
 	if panel_id == "objects":
 		_sync_objects(true)
 		return
-	# -1は現在、-2から順にRootとその下の親を表す。
-	for depth in board._navigation.parents.size():
+	# -1は現在、-2から順に親。独立面の行番号は親と重ならないようその先に割り振る。
+	_standalone.clear()
+	var parents: Array = board._navigation.parents
+	var current: Dictionary = board._navigation.current_scene(board)
+	for depth in parents.size():
 		rows.append(-2-depth)
-	rows.append(-1)
+	if current.is_empty():
+		rows.append(-1)
+	var root: Dictionary = board._navigation.document(board.shot)
+	for entry: Dictionary in root.get("editor_scenes", []):
+		if is_same(current, entry):
+			rows.append(-1)
+		elif parents.size() < 2 or not is_same(parents[1].model, entry.shot):
+			var key := -2 - parents.size() - _standalone.size()
+			_standalone[key] = entry
+			rows.append(key)
 	var tracks: Array = board.shot.get("tracks", [])
 	for i in tracks.size():
 		if tracks[i].get("shot") is Dictionary:
@@ -176,13 +189,17 @@ func _draw() -> void:
 		for dy in [-4, 4]:
 			draw_line(Vector2(size.x - 18, 12 - dy), Vector2(size.x - 10, 12 + dy), Color.WHITE, 2.5, true)
 		return
-	draw_rect(Rect2(0, 0, size.x, HEAD), Color("393939"))
+	draw_rect(Rect2(0, 0, size.x, HEAD), Color("404040"))
 	for i in 4:
-		draw_rect(Rect2(4 + i % 2 * 7, 5 + floori(i / 2.0) * 7, 5, 5), Color.WHITE)
-	draw_string(font, Vector2(22, 16), board._panel_layout.TITLES[panel_id], HORIZONTAL_ALIGNMENT_LEFT, size.x - 82, 12)
-	draw_string(font, Vector2(size.x - 18, 17), "×", HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
-	if panel_id == "scenes":
-		draw_string(font, Vector2(size.x - 60, 17), "＋ −", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.GRAY)
+		draw_rect(Rect2(6 + i % 2 * 7, 6 + floori(i / 2.0) * 7, 5, 5), Color.WHITE)
+	font = preload("cutscene_ui_font.gd").regular()
+	draw_string(font, Vector2(24, 17), "シーンリスト", HORIZONTAL_ALIGNMENT_LEFT, size.x - 92, 13)
+	var add_at := Vector2(size.x - 58, 12)
+	draw_rect(Rect2(add_at - Vector2(5, 1), Vector2(10, 2)), Color.WHITE)
+	draw_rect(Rect2(add_at - Vector2(1, 5), Vector2(2, 10)), Color.WHITE)
+	draw_rect(Rect2(size.x - 41, 11, 10, 2), Color.WHITE)
+	for dy in [-4, 4]:
+		draw_line(Vector2(size.x - 18, 12 - dy), Vector2(size.x - 10, 12 + dy), Color.WHITE, 2.5, true)
 	for row in range(int(_scroll.value), mini(rows.size(), int(_scroll.value + _scroll.page) + 1)):
 		var index := rows[row]
 		var y := HEAD + (row - int(_scroll.value)) * ROW
@@ -190,7 +207,9 @@ func _draw() -> void:
 		if active or row == _hover:
 			draw_rect(Rect2(1, y, _width() - 2, ROW - 1), Color("7070bc") if active else Color("494949"))
 		var title: String = board._scene_title() if index < 0 else ""
-		if index < -1:
+		if _standalone.has(index):
+			title = board._scene_title(_standalone[index])
+		elif index < -1:
 			title = board._navigation.parents[-2-index].title
 		if index >= 0:
 			var track: Dictionary = board.shot.tracks[index]
@@ -328,10 +347,18 @@ func _gui_input(event: InputEvent) -> void:
 	if event.position.y < HEAD:
 		if event.position.x >= size.x - 22:
 			board._panel_layout._set_open.call_deferred(panel_id, false)
+		elif panel_id == "scenes" and event.position.x >= size.x - 69:
+			if event.position.x < size.x - 47:
+				preload("cutscene_scene_dialog.gd").open(board, get_window())
+			else:
+				board._navigation.delete_scene(board)
 		elif panel_id == "markers" and event.position.x >= size.x - 46 and not board.shot.is_empty():
 			board._add_marker()
 		return
 	var row := _row_at(event.position)
+	if row >= 0 and panel_id == "scenes" and _standalone.has(rows[row]):
+		board._navigation.switch_scene(board, _standalone[rows[row]])
+		return
 	if row >= 0 and panel_id == "scenes" and rows[row] < -1:
 		board._navigation.back_to(board, -2-rows[row])
 		return
@@ -364,11 +391,19 @@ func open_context(point := Vector2.INF) -> void:
 	var menu := PopupMenu.new()
 	menu.name = &"StoryListMenu"
 	if panel_id == "scenes":
-		if row >= 0 and rows[row] < -1:
+		if row >= 0 and _standalone.has(rows[row]):
+			var entry: Dictionary = _standalone[rows[row]]
+			board._navigation.switch_scene(board, entry)
+			if not is_same(board.shot, entry.shot):
+				menu.free()
+				return
+			row = rows.find(-1)
+		elif row >= 0 and rows[row] < -1:
 			board._navigation.back_to(board, -2-rows[row])
 			if board._navigation.parents.size() != row:
 				menu.free()
 				return
+			row = rows.find(-1)
 		var track: Dictionary = board.shot.tracks[rows[row]] if row >= 0 and rows[row] >= 0 else {}
 		preload("cutscene_scene_heading.gd").fill(menu, board, track, false, row < 0)
 	else:

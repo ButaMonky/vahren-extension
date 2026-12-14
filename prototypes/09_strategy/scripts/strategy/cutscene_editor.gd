@@ -2809,7 +2809,8 @@ func _record_edit(label: String, before: Dictionary) -> void:
 	if shot == _last_model:
 		return
 	if not _navigation.parents.is_empty():
-		var problem := Composition.replacement_problem(_navigation.document(shot), _project, _origin)
+		var branch := _navigation.branch(shot)
+		var problem := Composition.replacement_problem(branch, _project, _origin if is_same(branch, _navigation.document(shot)) else {})
 		if not problem.is_empty():
 			shot.clear()
 			shot.merge(_last_model.duplicate(true))
@@ -9324,7 +9325,7 @@ func _stage_rect_inputs(region: Dictionary, prefix: String) -> GridContainer:
 func _scene_title(track: Dictionary = {}) -> String:
 	if track.is_empty():
 		return shot.get("scene_name", _default_scene_title)
-	return track.shot.get("scene_name", track_title(track))
+	return track.shot.scene_name if track.shot.has("scene_name") else track_title(track)
 
 
 func track_title(track: Dictionary) -> String:
@@ -9404,7 +9405,7 @@ func _prune_child_positions(model: Dictionary) -> void:
 	if _child_positions.is_empty():
 		return
 	var remaining := {}
-	for track: Dictionary in model.tracks:
+	for track: Dictionary in model.tracks + model.get("editor_scenes", []):
 		if track.has("shot") and _child_positions.has(track.id):
 			remaining[track.id] = _child_positions[track.id]
 	_child_positions = remaining
@@ -9475,8 +9476,10 @@ func _apply_embedded_scene(opened: Dictionary, workbench: Control, dialog: Confi
 			dialog.queue_free()
 			return
 		# 子を編集中でも、反映して窓を閉じる前にRootからの深さと総数を検査する。
-		var candidate := _navigation.document(shot).duplicate(true)
-		var full_path := _navigation.parents.map(func(parent: Dictionary): return parent.id)
+		var branch := _navigation.branch(shot)
+		var independent := not is_same(branch, _navigation.document(shot))
+		var candidate := branch.duplicate(true)
+		var full_path := _navigation.parents.slice(1 if independent else 0).map(func(parent: Dictionary): return parent.id)
 		full_path.append(opened.id)
 		var updated := Composition.track_at_path(candidate, full_path)
 		if updated.is_empty():
@@ -9484,7 +9487,7 @@ func _apply_embedded_scene(opened: Dictionary, workbench: Control, dialog: Confi
 			notice.show()
 			return
 		updated.shot = edited_child.duplicate(true)
-		problem = Composition.replacement_problem(candidate, _project, _origin)
+		problem = Composition.replacement_problem(candidate, _project, {} if independent else _origin)
 		if problem.is_empty():
 			var before := _edit_view()
 			current.shot = updated.shot
