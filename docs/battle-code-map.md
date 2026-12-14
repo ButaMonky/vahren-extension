@@ -160,6 +160,7 @@ Ex 式の技（制作画面で作る技）は `scripts/combat_skill.gd` が形�
 | 戦場全体（地形・ユニット・弾・数字） | `scripts/battle_view.gd` | `battle_sim` の配列（位置・HP・弾） |
 | 原作式の技の弾の絵・光・揺れ | `scripts/classic_shot_looks.gd` | 部品の欄（image・anime・bright・color・flash・shake など） |
 | 大きく広げた弾の絵の拡大のしかた（滑らか・ドットのまま） | `scripts/classic_shot_looks.gd` の `SCALE_FILTERS`・`configure`・`scaled_texture` | `data/rules.json` の classic_shot_scale_filter・classic_shot_smooth_from（#2053） |
+| 能力を上げる技（func status）の移動力を足すときの単位 | `scripts/classic_status.gd` の `move_scale` | 兵種の欄 classic_move_scale（#2061） |
 | ユニットの情報パネルの中身（見出しごとの段・能力・技・耐性の段階） | `scripts/unit_profile.gd` の `SECTIONS`・`_section_〇〇` | 兵種の欄 profile・consti、属性の一覧の name・order、`data/rules.json` の unit_resist_levels・unit_resist_normal（#2058） |
 | ユニットの情報パネルの窓（編成画面・戦闘中の一時停止でクリック） | `scripts/unit_profile_panel.gd`、`scripts/main.gd` の `_open_profile_of_hovered` | — |
 | テスト戦闘の編成画面（味方・敵を自由に組む） | `scripts/test_battle_picker.gd`・`scenes/test_battle_picker.tscn`、部隊を作る計算は `scripts/test_battle_squads.gd` | 戦場のファイル（data/stage_*.json）の部隊を隊長ごとのひな形に使う。`Bridge.test_battle` で戦闘へ渡す（#2058） |
