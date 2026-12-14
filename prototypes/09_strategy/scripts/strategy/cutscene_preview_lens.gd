@@ -17,6 +17,7 @@ func setup(editor: Control, button: Button) -> void:
 	board = editor
 	key = button
 	key.name = &"StoryPreviewLens"
+	key.tooltip_text = "プレビュー表示の拡大率を変更"
 	key.disabled = false
 	key.add_child(self)
 	key.gui_input.connect(_lens_input)

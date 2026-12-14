@@ -43,6 +43,7 @@ func _run() -> void:
 				canvas.get_window().size = Vector2i(1100,700)
 				await _settle()
 			var win := canvas.get_window()
+			_check_lens_tooltip(board, win, "%dx%d / %s" % [extent.x, extent.y, "別窓" if separate else "統合"])
 			var key := lens.key.get_global_rect().get_center()
 			board._set_preview_percent(0)
 			_mouse(win,key,MOUSE_BUTTON_LEFT)
@@ -149,3 +150,17 @@ func _check_pan_zoom(win: Window, board: Control) -> void:
 		_check(canvas.current_pan().distance_to(edge - direction) < 0.01, "縮小で端に達した位置から内側に1px")
 		_mouse(win, cursor - direction, MOUSE_BUTTON_MIDDLE, false)
 	_check(board.shot == model and board.get_edit_history() == history and board.time == time, "中ドラッグと拡縮で作品・履歴・時刻は不変")
+
+
+# 統合・別窓ともに虫眼鏡だけが実機と同じ説明を返すことを確認する。
+func _check_lens_tooltip(board: Control, win: Window, case_label: String) -> void:
+	const EXPECTED := "プレビュー表示の拡大率を変更"
+	var row: Control = board._preview_row
+	var button: Button = row.get_node("StoryPreviewLens")
+	_check(button.get_window() == win and button.is_visible_in_tree() and not button.disabled
+		and button.get_tooltip(button.size * 0.5) == EXPECTED, "虫眼鏡のツールチップ " + case_label)
+	var neighbors_match := false
+	for child in row.get_children():
+		if child is Button and child != button and child.get_tooltip(child.size * 0.5) == EXPECTED:
+			neighbors_match = true
+	_check(not neighbors_match, "隣接ボタンには虫眼鏡の案内を付けない " + case_label)
