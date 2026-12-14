@@ -28,5 +28,7 @@
  "classic_shot_shadow": true,
  "comment_classic_shake_scale": "原作式の技の画面の揺れの全体の倍率（#2103）。1 で原作どおり、0 で揺らさない、2 で 2 倍。技ごとの幅は部品の shake_power",
  "classic_shake_scale": 1.0,
+ "comment_classic_shake_by_str": "技の強さ（str の %）で画面の揺れを強める度合い（#2112、Ex の仕組みで原作には無い）。0 で切る（原作どおり）。1 なら str 300% の技は 2 + 3×2 = 8 ドット。shake のある部品だけに効く",
+ "classic_shake_by_str": 0.0,
  "classic_shot_smooth_from": 2.0
 }

@@ -428,7 +428,7 @@ class ClassicShotLayer extends Node2D:
 			for row: int in change.spawned:
 				var frames := int(style_of(int(next[row * ClassicLooks.SHOT_STRIDE])).shake)
 				if frames > 0 and _shake_visible(next, row):
-					shake.start(frames, randf(), float(style_of(int(next[row * ClassicLooks.SHOT_STRIDE])).shake_power))
+					shake.start(frames, randf(), ClassicLooks.shake_power_of(style_of(int(next[row * ClassicLooks.SHOT_STRIDE]))))
 			# 当たった相手の所の光（#1983、原作 0x551177 → 0x576F10）。当たらずに消えた弾は光らない。
 			for hit: Array in sim.classic_hit_flashes:
 				var unit := int(hit[0])

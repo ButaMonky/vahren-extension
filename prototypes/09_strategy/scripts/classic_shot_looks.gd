@@ -57,6 +57,7 @@ const BLANK_STYLES := ["line", "none"]
 static var blank_style := "line"
 static var shadow := true
 static var shake_scale := 1.0   # 画面の揺れの全体の倍率（決まり classic_shake_scale、#2103）
+static var shake_by_str := 0.0  # 技の強さ（str の %）で揺れを強める度合い（決まり classic_shake_by_str、#2112。0 で切る）
 static var _filtered := {}    # [絵, しかた] → CanvasTexture（拡大のしかたを付けた包み）
 
 
@@ -73,6 +74,9 @@ static func configure(rules: Dictionary) -> void:
 	# 画面の揺れの全体の倍率（#2103）。0 なら揺らさない。読めない値は 1。
 	var scale_value: Variant = rules.get("classic_shake_scale", 1.0)
 	shake_scale = clampf(float(scale_value), 0.0, 8.0) if (scale_value is int or scale_value is float) and is_finite(float(scale_value)) else 1.0
+	# 技の強さで揺れを強める（#2112、Ex の仕組み・原作には無い）。0 なら原作どおり。読めない値は 0。
+	var by_str: Variant = rules.get("classic_shake_by_str", 0.0)
+	shake_by_str = clampf(float(by_str), 0.0, 10.0) if (by_str is int or by_str is float) and is_finite(float(by_str)) else 0.0
 
 
 # 描く絵を選ぶ。絵の scale 倍以上に広げるときは、決めたしかたで拡大する包み（CanvasTexture）を返す。
@@ -121,6 +125,7 @@ static func style(part: Dictionary) -> Dictionary:
 		"flash_anime": clampi(absi(_int(part.get("flash_anime"), _int(part.get("anime"), 1))), 1, FLASH_ANIME_MAX),
 		"shake": 0.0,
 		"shake_power": SHAKE_POWER_PX,
+		"shake_str": 0.0,   # 技の強さ（str の % ÷ 100）。classic_shake_by_str で揺れを強めるのに使う（#2112）
 		"ground": _on(part.get("ground")),
 	}
 	# rotate：数なら1コマに回す角度（度、仮）。on なら飛ぶ向きに回す（d360 と同じ、仮）。
@@ -145,6 +150,9 @@ static func style(part: Dictionary) -> Dictionary:
 	var power: Variant = part.get("shake_power")
 	if _number(power):
 		out.shake_power = clampf(absf(float(power)), 0.0, SHAKE_POWER_MAX)
+	var strength: Variant = part.get("str")
+	if strength is Dictionary and _number(strength.get("pct")):
+		out.shake_str = clampf(absf(float(strength.pct)) / 100.0, 0.0, 100.0)
 	return out
 
 
@@ -267,6 +275,13 @@ static func additive_material() -> CanvasItemMaterial:
 	var material := CanvasItemMaterial.new()
 	material.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	return material
+
+
+# 部品の揺れの幅（px、全体の倍率を掛ける前）。shake_power に、技の強さ × shake_by_str × 原作の幅を足す（#2112）。
+# 例：shake_by_str 1 なら str 300% の技は 2 + 3 × 2 = 8 px。shake_by_str 0 なら shake_power のまま。
+static func shake_power_of(look: Dictionary) -> float:
+	var base := float(look.get("shake_power", SHAKE_POWER_PX))
+	return clampf(base + shake_by_str * float(look.get("shake_str", 0.0)) * SHAKE_POWER_PX, 0.0, SHAKE_POWER_MAX)
 
 
 # 揺れの幅（px）。shakes は [出た時刻（秒）, コマの数, 幅（省略は SHAKE_POWER_PX）] の並び（時刻の順）。

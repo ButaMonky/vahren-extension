@@ -85,6 +85,15 @@ func _style() -> void:
 	Looks.configure({"classic_shake_scale": "x"})
 	_check(off and is_equal_approx(Looks.shake_scale, 1.0), "全体の倍率 0 で揺れない、読めない値は 1")
 	Looks.configure({})
+	# 技の強さで揺れを強める（#2112）。既定は切ってあり、原作どおり。
+	var strong_look := Looks.style({"shake": 30, "str": {"type": "attack", "pct": 300}})
+	var plain_power := Looks.shake_power_of(strong_look)
+	Looks.configure({"classic_shake_by_str": 1})
+	var auto_power := Looks.shake_power_of(strong_look)
+	Looks.configure({"classic_shake_by_str": "x"})
+	_check(is_equal_approx(plain_power, 2.0) and is_equal_approx(auto_power, 8.0) and Looks.shake_by_str == 0.0,
+		"classic_shake_by_str 1 で str 300% は 8 ドット、既定と読めない値は 0（%s・%s）" % [plain_power, auto_power])
+	Looks.configure({})
 	var lit := Looks.style({"flash": 3, "flash_image": "user://f.png", "flash_anime": 8})
 	_check(lit.flash and lit.flash_size == 64.0 and is_equal_approx(lit.flash_alpha, 160.0 / 255.0), "大きさ (flash+1)×16、濃さ (flash+2)×32")
 	_check(lit.flash_anime == 8 and is_equal_approx(Looks.flash_life(lit), 8 * Looks.FLASH_FRAME_SECONDS), "flash_anime 枚のコマを順に出す")
