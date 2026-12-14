@@ -122,6 +122,52 @@ static func nearest(line: Control, track: Dictionary, seconds: float) -> int:
 	return found
 
 
+# 帯の右クリックだけは指定区間から先に空きを探す。最終表示コマも境界。
+static func menu_add_time(track: Dictionary, seconds: float, fps: float) -> float:
+	var frame := _frame(seconds, fps)
+	var sections := _sections(track, fps)
+	for i in range(1, sections.size()):
+		var left := sections[i - 1]
+		var right := sections[i]
+		if (right <= frame and i < sections.size() - 1) or right - left < 2:
+			continue
+		var candidate := clampi(frame, left + 1, right - 1)
+		while candidate < right:
+			var at := candidate / fps
+			if can_add(track, at):
+				return at
+			candidate += 1
+	return -1.0
+
+
+# Vector2 の単精度に丸めた境界を逆変換すると、直前のコマになることがある。
+static func menu_cursor_time(line: Control, seconds: float) -> float:
+	var boundary := roundf(seconds * line.FPS) / float(line.FPS)
+	if Vector2(line.pixel(seconds), 0).x == Vector2(line.pixel(boundary), 0).x:
+		return boundary
+	return seconds
+
+
+# 右クリックの削除候補は左右8pxをコマに換算。等距離なら手前を選ぶ。
+static func menu_remove_time(line: Control, track: Dictionary, seconds: float) -> float:
+	var x: float = line.pixel(seconds)
+	var fps: float = line.FPS
+	var first := _frame(menu_cursor_time(line, line.time_at(x - 8.0)), fps)
+	var last := _frame(menu_cursor_time(line, line.time_at(x + 8.0)), fps)
+	var frame := _frame(menu_cursor_time(line, seconds), fps)
+	var distance := last - first + 1
+	var target := -1.0
+	for offset: float in track.get("midpoints", []):
+		var at := Cuts.key_origin(track) + offset
+		var point := _frame(at, fps)
+		if point > last:
+			break
+		if point >= first and inside(track, at) and absi(point - frame) < distance:
+			target = at
+			distance = absi(point - frame)
+	return target
+
+
 static func can_add(track: Dictionary, at: float) -> bool:
 	if not inside(track, at):
 		return false

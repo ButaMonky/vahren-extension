@@ -33,13 +33,15 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var line: Control = board._timeline
 	var cursor: float = board.time if clicked < 0.0 else clicked
 	var at: float = board.time if clicked < 0.0 or line.point_at_playhead else roundf(cursor * line.FPS) / line.FPS
+	var add_at := Points.menu_add_time(track, board.time if clicked < 0.0 or line.point_at_playhead else Points.menu_cursor_time(line, cursor), line.FPS)
+	var remove_at := Points.menu_remove_time(line, track, cursor)
 	var enabled := {
 		"整列": editable and ids.size() > 1,
 		"左側に詰める": editable, "切り取りして詰める": editable,
 		"切り出し": editable and RangeCut.available(board),
 		"長さを変更": editable,
-		"中間点を追加": editable and Points.can_add(track, at),
-		"中間点を削除": editable and Points.nearest(line, track, cursor) >= 0,
+		"中間点を追加": editable and add_at >= 0.0,
+		"中間点を削除": editable and remove_at >= 0.0,
 		"切り取り": editable, "コピー": editable, "削除": editable, "複製": editable,
 		"貼り付け": board._last_copy_was_bands and not board._band_clipboard.is_empty(),
 		"分割": not members.any(func(t: Dictionary) -> bool: return split_ids.has(t.id) and t.get("locked", false)) \
@@ -63,8 +65,8 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 			popup.set_item_checked(i, available and board._inspector.heading_active(SWITCHES[label], track))
 		if label == "整列":
 			var child := popup.get_node(popup.get_item_submenu(i)) as PopupMenu
-			child.index_pressed.connect(_activate.bind(child, board, String(track.id), at, cursor, ids.duplicate()))
-	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id), at, cursor, split_ids.duplicate()))
+			child.index_pressed.connect(_activate.bind(child, board, String(track.id), at, ids.duplicate()))
+	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id), at, split_ids.duplicate(), add_at, remove_at))
 	board._panel_layout.append_menu(popup, "timeline")
 	return popup
 
@@ -88,7 +90,7 @@ static func _fill(menu: PopupMenu, entries: Array, enabled := {}) -> void:
 			menu.set_item_disabled(i, not enabled.get(label, false))
 
 
-static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: float, cursor: float, menu_ids := {}) -> void:
+static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: float, menu_ids := {}, add_at := -1.0, remove_at := -1.0) -> void:
 	if menu.is_item_disabled(i) or menu.is_item_separator(i) or not menu.get_item_submenu(i).is_empty():
 		return
 	var index := Keys.track_index(board.shot, id)
@@ -123,8 +125,8 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 		"分割": board._split_current_track(at)
 		"切り出し": RangeCut.extract(board)
 		"長さを変更": LengthDialog.show_for(board, board._timeline)
-		"中間点を追加": Points.edit(board, board.shot.tracks[index], at, false)
-		"中間点を削除": Points.edit(board, board.shot.tracks[index], cursor, true)
+		"中間点を追加": Points.edit(board, board.shot.tracks[index], add_at, false)
+		"中間点を削除": Points.edit(board, board.shot.tracks[index], remove_at, true)
 		"オブジェクト名を変更": board._rename_object(board.shot.tracks[index])
 		"グループ化", "グループ解除": board._group_bands(action == "グループ解除")
 		"エイリアスを作成": preload("cutscene_alias.gd").open_create(board, board._command_band_ids())
