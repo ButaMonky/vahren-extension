@@ -2,8 +2,8 @@
 // classic は原作の動き（解析資料 REF_SIMPLE_BATTLE_ENGINE.md §22。静的解析だけで実機の照合はまだ）を、この戦闘の考え方に写したもの。
 //   原作の「部隊（Troop）」＝ここの部隊、原作の「部隊の中心（最初の生きているユニット）」＝ここの隊長（倒れたら次の人が隊長になる）。
 //   原作の px はこの戦闘のマス×32（原作式の技と同じ換算 CLASSIC_PX）。原作のコマ（1秒＝100コマ）は刻みに直す（classic_ticks）。
-// 入口：update_squad_classic（battle_squad_ai.cpp の update_squad から呼ばれる）。判断は classic_decide、命令は classic_issue。
-// 新しい型を足すときは、このファイルを手本に別のファイル（例：battle_move_style_xxx.cpp）を作るとよい。
+// 入口：CPU の思考の型 SquadTacticsClassic（battle_tactics_classic.cpp）から呼ばれる。判断は classic_decide、命令は classic_issue。
+// 新しい CPU の考え方を足すときは battle_tactics.h の手順を見る。
 // 全体の地図（どのファイルに何があるか・1刻みの順番・部品の足し方）：docs/battle-code-map.md
 #include "battle_internal.h"
 

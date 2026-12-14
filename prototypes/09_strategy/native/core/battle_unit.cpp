@@ -295,25 +295,8 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	if (!afraid && t.ally_heal_amount <= 0 && !t.ally_buff.enabled && !classic_healer &&
 			combat().may_retarget(*this, u, action_round)) {
 		u.next_search = tick + rules.retarget_interval_ticks;
-		if (sq.mv.style == MOVE_STYLE_CLASSIC) {
-			// 動き方 classic（#1813、§22.3・§3.2）：戦場全体でいちばん近い敵（距離の上限なし）。追う・下がるも決め直す。
-			if (move_params.classic.search_ticks > 0) u.next_search = tick + move_params.classic.search_ticks;
-			tgt = nearest_enemy_field(u);
-			u.target = tgt;
-			classic_decide(u, sq, tgt);
-		} else {
-			float r = rules.engage_radius + (t.ranged ? t.reach : lunge);
-			// 複数の技（#1797）：ほかの技のうち一番遠くまで届く技の距離で敵を探す。
-			for (int alt : t.classic_alternates) {
-				if (types[alt].ranged) r = std::max(r, rules.engage_radius + types[alt].reach);
-			}
-			if (t.instant_beam.width > 0) {
-				const InstantBeamDef &beam = t.instant_beam;
-				r += std::max(0.0f, beam.forward) + std::abs(beam.side) + beam.width * 0.5f;
-			}
-			tgt = nearest_enemy(u, r);
-			u.target = tgt;
-		}
+		// 狙いは CPU の思考の型に聞く（Ex は近くの敵、原作の動きは戦場全体でいちばん近い敵）。
+		tgt = tactics(sq).choose_target(*this, u, sq, t, lunge);
 	}
 	// 突撃（#1929、原作 0x545A57）：溜めがあれば、ほかの技より先に突撃を試す。撃てたらこの刻みはそれで終わり。
 	if (t.classic_charge >= 0 && tgt >= 0 && u.classic_charge > 0 && try_classic_charge(u, units[tgt])) return;
@@ -371,11 +354,10 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 				move_to(u, o.pos, 1.0f);
 				forward_moved = true;
 			}
-			// 動き方 classic（§22.3）：技を使わなかった刻みは、隣に敵がいなければ歩き続ける（隊列・追う・下がる）。
-			// ex は今までどおり、届く敵がいる間は立ち止まる。
-			if (sq.mv.style == MOVE_STYLE_CLASSIC && !forward_moved && u.cooldown == cooldown_before
-					&& u.vt_skill_gauge == gauge_before && u.strike.start_tick < 0 && !u.volley.active()
-					&& u.area_burst.start_tick < 0 && u.summon_start < 0 && !classic_latched(u, o)) {
+			// 技を使わなかった刻みも歩き続けるかは CPU の思考の型に聞く（原作の動きは隣に敵がいなければ歩く。Ex は立ち止まる）。
+			const bool acted = forward_moved || u.cooldown != cooldown_before || u.vt_skill_gauge != gauge_before
+					|| u.strike.start_tick >= 0 || u.volley.active() || u.area_burst.start_tick >= 0 || u.summon_start >= 0;
+			if (tactics(sq).walks_while_engaged(*this, u, o, acted)) {
 				move_by_style(u, sq, tgt);
 			}
 			return;
@@ -384,36 +366,9 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	move_by_style(u, sq, tgt);
 }
 
-// 兵の動き（攻撃しなかった刻み）を、部隊の動き方の型で分ける1か所（#1813）。型を足すときはここに1つ足す。
+// 兵の動き（攻撃しなかった刻み）は、CPU の思考の型に聞く（Ex は battle_tactics_ex.cpp、原作の動きは battle_tactics_classic.cpp）。
 void Battle::move_by_style(Unit &u, Squad &sq, int tgt) {
-	switch (sq.mv.style) {
-	case MOVE_STYLE_CLASSIC:
-		move_classic(u, sq, tgt);
-		return;
-	default:
-		break;
-	}
-	// ex（今の動き）：近接の兵は狙った敵へ寄る。届かなければ隊形の位置へ。
-	if (tgt >= 0) {
-		Unit &o = units[tgt];
-		const UnitType &t = types[u.type];
-		// 追従中は射程外の別の敵へ部隊を引っぱらない。
-		if (!t.ranged && sq.follow_target < 0 && !sq.leash_returning) {
-			if (u.fly || std::abs(u.h - o.h) <= rules.melee_max_height_diff) {
-				move_to(u, o.pos, 1.0f);
-				return;
-			}
-			// 高低差が大きいときは部隊の道探しに任せ、階段へ回り込む。
-			if (cpu_drives(sq) && !sq.manual && !sq.hold && o.squad >= 0 && squads[o.squad].alive
-					&& (sq.order != ORDER_ATTACK || sq.target_squad != o.squad)) {
-				sq.order = ORDER_ATTACK;
-				sq.has_arrive_facing = false;
-				sq.target_squad = o.squad;
-				sq.path_tick = -1000;
-			}
-		}
-	}
-	move_in_formation(u, sq, 1.0f);
+	tactics(sq).move(*this, u, sq, tgt);
 }
 
 // 連射中も、部隊の道順・隊形・地面の通行判定を通常の移動と共用する。

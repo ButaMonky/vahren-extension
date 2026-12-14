@@ -34,8 +34,9 @@
 |---|---|---|
 | `battle_core.h` | 型の定義（ユニット・部隊・兵種・弾・効果・規則）。すべてのファイルが読む | — |
 | `battle_core.cpp` | 全体の流れ：乱数・準備・命令・**1刻みの順番**・勝ち負け・照合値 | `Battle::step` |
-| `battle_squad_ai.cpp` | **部隊の作戦＝CPU の判断**（どこへ行くか・誰を狙うか）、付いて行く、隊長の交代、道を引く、退く | `update_squad` |
-| `battle_move_style.cpp` | **動き方の型**（原作式 classic の CPU の動き） | `update_squad_classic` |
+| `battle_squad_ai.cpp` | 部隊の作戦の流れ（付いて行く・つないだ範囲 → CPU の思考の型に聞く → 命令に沿って道を引く）、隊長の交代、退く | `update_squad` |
+| `battle_tactics.h`・`battle_tactics*.cpp` | **CPU の思考の型**（部隊の作戦・兵の狙い・兵の歩き方）。`_ex`＝今の Ex の動き、`_classic`＝原作の動き。部隊の move_style で選ぶ | `Battle::tactics` |
+| `battle_move_style.cpp` | 原作の動き（classic）の細かい計算 | `update_squad_classic` |
 | `battle_unit.cpp` | 1体の行動（近くの敵を探す・攻撃を始める・技の予約・歩き方の選び分け） | `update_unit` |
 | `battle_movement.cpp` | 歩く・押し合い | `move_to`・`separate` |
 | `battle_shots.cpp` | 飛び道具（弾・ビーム・貫通・跳ね返り・連鎖・範囲・地面の効果） | `launch_projectile`・`advance_*` |
@@ -56,7 +57,7 @@
 ### 1刻みの順番（`Battle::step`）
 
 1. 近くの敵を探す升目を作り直す（`build_grid`）
-2. **部隊ごとに作戦を決める**（`update_squad` → 動き方の型で分かれる）
+2. **部隊ごとに作戦を決める**（`update_squad` → CPU の思考の型に聞く）
 3. **1体ずつ行動**（番号の順。狙う・攻撃を始める・歩く）
 4. 押し合い → 危ない場所 → 状態異常（vt）→ 効果の時間を進める（効果の Lua はここ）
 5. 飛び道具・技を進める（決まった一撃 → 追いかける弾 → 貫通 → ビーム → 跳ね返り → 連鎖 → 原作式の弾 → 押し出し → 範囲 → 放物線 → 地面 → 回復 → 補助）
@@ -104,8 +105,8 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 
 | したいこと | まず見る所 | 足し方の要点 |
 |---|---|---|
-| **CPU の部隊の考え方を足す** | `battle_squad_ai.cpp` の `update_squad`、手本は `battle_move_style.cpp` | `battle_core.h` の `MOVE_STYLE_*` に1つ足す → `update_squad` の `switch` に1行 → 新しいファイル（例：`battle_move_style_xxx.cpp`）に関数を書く → `move_styles.gd` の表に名前を足す。既存の型は変えない |
-| CPU の狙いの選び方（Ex 式）を変える | `update_squad` の「ときどき一番近い敵の部隊を選び直す」 | 今は60刻みごとに一番近い敵の部隊。新しい型として足すと元の動きを残せる |
+| **CPU の思考パターンを足す** | `battle_tactics.h`（差し込み口の一覧と手順）、手本は `battle_tactics_ex.cpp` | `MOVE_STYLE_*` に番号を1つ → 新しいファイルに型（部隊の作戦・兵の狙い・歩き方）を書く → friend と `Battle::tactics()` に1行ずつ → `move_styles.gd` の表に名前。既存の型は変えない |
+| 今の Ex の狙い方を変える | `battle_tactics_ex.cpp` | 今は60刻みごとに一番近い敵の部隊。新しい型として足すと元の動きを残せる |
 | 攻城の判断を変える | `siege_ai.gd` | 選択肢と点数の重みはデータ。選択肢を足すなら `_choose`（点数付け）と `_apply`（命令にする）に足す |
 | 戦略マップの CPU を変える | `strategy/core.gd` の `cpu_next` | 行動の候補を順に調べて1つ返す形 |
 | **原作式の技の欄を足す** | `classic_skill.gd` の `FIELDS` → `battle_sim.gd` で C++ へ渡す所 → `classic_core.cpp`／`battle_classic.cpp` | 欄の表に1行足すと、エディター・検査・Lua 書き出しに出る。動きは C++ 側に足す |

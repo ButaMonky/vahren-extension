@@ -5,6 +5,7 @@
 
 #include "battle_core.h"
 #include "battle_combat.h"   // 能力の計算の型（ステータスとダメージの式）
+#include "battle_tactics.h"  // CPU の思考の型（狙い・動き方）
 
 #include <algorithm>
 #include <chrono>
