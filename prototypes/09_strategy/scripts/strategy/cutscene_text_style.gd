@@ -75,7 +75,7 @@ static func add_row(board: Control, rows: Control, track: Dictionary) -> void:
 		else:
 			button = Button.new()
 			button.text = "B" if key == "bold" else "I"
-			button.tooltip_text = "太字" if key == "bold" else "斜体"
+			button.tooltip_text = "太文字にするかを切り替えます" if key == "bold" else "斜体にするかを切り替えます"
 			button.custom_minimum_size.x = 29
 			button.toggle_mode = true
 			button.button_pressed = style.get(key, false)

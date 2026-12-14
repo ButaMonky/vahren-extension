@@ -1,6 +1,9 @@
 extends "res://tests/editor_issue_1644_text_rows.gd"
 
 const Geometry := preload("res://scripts/strategy/cutscene_object_geometry.gd")
+# AviUtl2 2.1.21a の Default.aul2、[Tips.テキスト] の既定文言。
+const B_TIP := "太文字にするかを切り替えます"
+const I_TIP := "斜体にするかを切り替えます"
 
 
 func _run() -> void:
@@ -21,6 +24,16 @@ func _run() -> void:
 		var bold := board.find_child("StoryText_bold", true, false) as Button
 		var italic := board.find_child("StoryText_italic", true, false) as Button
 		var body := board.find_child("TextBody", true, false) as TextEdit
+		var before_tips := board.shot.duplicate(true)
+		var tip_history := board.get_edit_history()
+		var tip_time: float = board.time
+		_check_bi_tooltips(bold, italic, false)
+		_check(board.shot == before_tips and board.get_edit_history() == tip_history and board.time == tip_time,
+			"ヒントを取得しても作品・履歴・再生位置は変えない")
+		var auto_scroll := board.find_child("StoryText_auto_scroll", true, false) as CheckBox
+		_check(picker.tooltip_text.is_empty() and align.tooltip_text.is_empty()
+			and auto_scroll != null and auto_scroll.tooltip_text == "EXでは設定を保存できますが、再生にはまだ反映されません。",
+			"装飾・揃えとEX独自の案内は従来どおり")
 		_check(picker.item_count == 7 and picker.text == "標準文字" and align.item_count == 18 and align.text == "左寄せ[上]", "選択肢と初期値")
 		_check(picker.size.y == 22 and align.global_position.y == bold.global_position.y and italic.global_position.y == picker.global_position.y and body.global_position.y > picker.global_position.y, "本文の上に横一列 %s" % picker.size)
 		_check(not board.find_child("TextAlign",true,false).is_visible_in_tree(), "独立の揃え欄なし")
@@ -72,6 +85,7 @@ func _run() -> void:
 		bold.button_pressed = true
 		italic.button_pressed = true
 		await _settle()
+		_check_bi_tooltips(bold, italic, true)
 		var font: Font = canvas._frame_layout(canvas._pose.texts[0]).font
 		_check(font is FontVariation and font.variation_embolden > 0 and font.variation_transform.y.x != 0, "太字と斜体を併用")
 		_check(board.undo_edit() and board._current().text_style.bold and not board._current().text_style.get("italic", false), "斜体だけを取消")
@@ -79,3 +93,11 @@ func _run() -> void:
 		board.free()
 	print("装飾と揃え 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed > 0))
+
+
+# ホバーに使う文言だけを調べる。表示の待ち時間や位置は画面比較で別に扱う。
+func _check_bi_tooltips(bold: Button, italic: Button, pressed: bool) -> void:
+	_check(bold.text == "B" and bold.button_pressed == pressed and bold.get_tooltip(bold.size * 0.5) == B_TIP,
+		"Bのツールチップ原文（押下=%s）" % pressed)
+	_check(italic.text == "I" and italic.button_pressed == pressed and italic.get_tooltip(italic.size * 0.5) == I_TIP,
+		"Iのツールチップ原文（押下=%s）" % pressed)
