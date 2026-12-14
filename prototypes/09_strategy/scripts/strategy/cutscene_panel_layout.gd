@@ -462,9 +462,47 @@ func _caption(id: String, full := false) -> String:
 
 # 分割の組み直しでタブが解放されると、古い接続も自動で外れる。
 class PanelTab extends Button:
+	var _media_path := false
+
 	func refresh(layout: Control, id: String) -> void:
+		_media_path = id.begins_with("media")
 		text = layout._caption(id)
 		tooltip_text = layout._caption(id, true)
+
+	# 省略した名前と素材の完全パスは引き続き案内する。
+	func _get_tooltip(_at: Vector2) -> String:
+		return "" if not _media_path and _full_name_fits() else tooltip_text
+
+	# 実際のボタンの字形と余白を使い、境界や計測できない構成では案内を残す。
+	func _full_name_fits() -> bool:
+		if text.is_empty() or text != tooltip_text or not clip_text \
+				or autowrap_mode != TextServer.AUTOWRAP_OFF or icon != null or has_theme_icon("icon") \
+				or get_theme_constant("outline_size") > 0:
+			return false
+		var translated := atr(text)
+		var font := get_theme_font("font")
+		var font_size := get_theme_font_size("font_size")
+		if translated.is_empty() or translated.contains("\n") or font == null or font_size <= 0:
+			return false
+		var paragraph := TextParagraph.new()
+		paragraph.break_flags = TextServer.BREAK_MANDATORY | autowrap_trim_flags
+		if text_direction == Control.TEXT_DIRECTION_INHERITED:
+			paragraph.direction = TextServer.DIRECTION_RTL if is_layout_rtl() else TextServer.DIRECTION_LTR
+		else:
+			paragraph.direction = text_direction as TextServer.Direction
+		var locale := language
+		if locale.is_empty():
+			var domain := get_translation_domain()
+			if TranslationServer.has_domain(domain):
+				locale = TranslationServer.get_or_add_domain(domain).get_locale_override()
+			if locale.is_empty():
+				locale = TranslationServer.get_locale()
+		if not paragraph.add_string(translated, font, font_size, locale):
+			return false
+		var width := paragraph.get_non_wrapped_size().x
+		# clip_text が有効な素の Button では最小幅に本文の幅が入らない。
+		var available := size.x - get_minimum_size().x
+		return is_finite(width) and width > 0.0 and available > ceilf(width)
 
 
 # 幅を等分し、短い枠では省略した正式名をツールチップにも表示する。
