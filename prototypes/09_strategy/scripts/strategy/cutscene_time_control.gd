@@ -248,12 +248,13 @@ class TimeGraph extends CurveGraph:
 		return result
 
 	func _finish_points() -> void:
+		# 空所を押しただけでも複製がある。次の対象を古い点で描かないよう、つかんだかにかかわらず破棄する。
+		_work = []
+		_base = []
 		if _grab.is_empty():
 			return
 		_grab = ""
 		_grab_index = -1
-		_work = []
-		_base = []
 		ease.finish_drag()
 
 	func _gui_input(event: InputEvent) -> void:
