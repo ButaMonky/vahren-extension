@@ -96,6 +96,11 @@ func _run() -> void:
 		root.get_texture().get_image().save_png(path.get_basename() + "-small.png")
 	await _click_linear(menu)
 	_check(board._current().keys.x.size() == 2 and board._current().keys.x[0][2] == "linear", "小画面で直線移動")
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		await _settle()
+		await _check_linear_reselect(board)
+		await _check_group_linear(board)
 	board.free()
 	print("移動方法 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
@@ -137,3 +142,58 @@ func _click_linear(menu: PopupMenu) -> void:
 		root.push_input(click, true)
 		await process_frame
 	await _settle()
+
+
+# 直線の省略表記と明示表記のどちらでも、再選択でやり直しを失わないこと。
+func _check_linear_reselect(board: Board) -> void:
+	var edits: Array[int] = []
+	var on_edit := func() -> void: edits.append(1)
+	board.edited.connect(on_edit)
+	for compact: bool in [true, false]:
+		var key := [1.0, 320.0]
+		if not compact:
+			key.append("linear")
+		var track := {"id": "caption", "kind": "text", "start": 0.0, "end": 4.0,
+			"properties": {"text": "字幕"}, "keys": {"x": [[0.0, 60.0, "step"], key, [4.0, 800.0]]}}
+		board.edit_shot({"duration": 4.0, "tracks": [track]})
+		board.select_track(0)
+		board.seek(1.5)
+		await _settle()
+		var original := board.shot.duplicate(true)
+		var menu := await _open(board)
+		_check(menu != null and menu.is_item_checked(1), "途中区間は直線移動")
+		if menu == null:
+			break
+		await _choose(menu, 8)
+		var changed := board.shot.duplicate(true)
+		_check(changed.tracks[0].keys.x[1][2] == "step" and board.undo_edit() and board.shot == original, "途中区間だけ瞬間移動にして取り消す")
+		await _settle()
+		var history := board.get_edit_history().duplicate(true)
+		menu = await _open(board)
+		_check(menu != null and menu.is_item_checked(1) and board.can_redo_edit(), "直線移動に戻り、やり直せる")
+		if menu == null:
+			break
+		edits.clear()
+		await _choose(menu, 1)
+		_check(board.shot == original and edits.is_empty(), "同じ直線の再選択は編集しない")
+		_check(board.get_edit_history() == history and board.redo_edit() and board.shot == changed, "履歴を増やさず瞬間移動をやり直す")
+	board.edited.disconnect(on_edit)
+
+
+# 連動中の別の軸で変更が必要な場合は、その軸だけ実際に変更する。
+func _check_group_linear(board: Board) -> void:
+	var track := {"id": "axes", "kind": "text", "start": 0.0, "end": 2.0,
+		"properties": {"text": "字幕"}, "keys": {
+			"x": [[0.0, 200.0], [2.0, 400.0]], "y": [[0.0, 100.0, "step"], [2.0, 200.0]]}}
+	board.edit_shot({"duration": 2.0, "tracks": [track]})
+	board.select_track(0)
+	board.seek(0.4)
+	await _settle()
+	var original := board.shot.duplicate(true)
+	await _choose(await _open(board), 12)
+	var menu := await _open(board)
+	_check(menu.is_item_checked(1) and menu.is_item_checked(12), "Xの直線移動とグループ化を確認")
+	await _choose(menu, 1)
+	_check(board._current().keys.x == original.tracks[0].keys.x, "グループでもXは省略表記を維持")
+	_check(board._current().keys.y[0][2] == "linear", "連動したYは直線移動に変更")
+	_check(board.get_edit_history().position == 1 and board.undo_edit() and board.shot == original, "グループの変更を1回で戻す")

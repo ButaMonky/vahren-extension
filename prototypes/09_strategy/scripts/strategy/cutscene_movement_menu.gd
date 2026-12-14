@@ -253,6 +253,9 @@ func _apply(target: String, method: String, fallback: Variant, at: float) -> voi
 			keys.push_front([first, keys[0][1], "linear"])
 		source.get_or_add("keys", {})[target] = keys
 	var key: Array = keys[interval(keys, at)]
+	# メニューで既定の直線を選び直しても、方法の書き足しだけでやり直しを失わない。
+	if key.size() == 2 and method == "linear":
+		return
 	var was_timed := Motion._method(key) in Motion.TIMED
 	set_method(key, method)
 	# オプション「時間制御へ変更した時に中間点と制御点のリンクを有効にする」。
