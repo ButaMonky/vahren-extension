@@ -45,10 +45,16 @@ static func _box(color: String, border := 0) -> StyleBoxFlat:
 	return box
 
 
+# アイコンの描画名と読み上げ名は変えず、2.1.21a のホバー文だけを使う。
 static func navigation(bar: Control, label: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.custom_minimum_size = Vector2(28,28)
-	button.tooltip_text = label
+	button.tooltip_text = {
+		"戻る": "前に戻る",
+		"進む": "次に移動",
+		"上へ": "親のフォルダに移動",
+		"ブックマーク": "ブックマークを表示",
+	}.get(label, label)
 	button.accessibility_name = label
 	for state in ["normal", "hover", "pressed", "disabled"]:
 		var color: String = {"hover":"808080","pressed":"a0a0a0"}.get(state,"606060")
