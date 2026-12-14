@@ -3,9 +3,12 @@ extends Control
 
 var board: Variant
 var meter := Control.new()
+var message := Label.new()
+var _font := preload("cutscene_ui_font.gd").regular()
 var _player_meter: Control
 var left := ""
 var right := ""
+var _draw_right := false
 var peaks := Vector2.ZERO
 var _meter_clock := 0.0
 
@@ -15,6 +18,20 @@ func setup(editor: Control, preview: Control) -> void:
 	board = editor
 	name = &"StoryStatus"
 	custom_minimum_size.y = 23
+	# 時間軸の上に案内行を挿入すると、マウス直下の段が変わる。
+	message.name = &"StoryTrackStatus"
+	message.add_theme_font_override("font", _font)
+	message.add_theme_font_size_override("font_size", 14)
+	message.add_theme_color_override("font_color", Color.WHITE)
+	message.clip_text = true
+	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	message.max_lines_visible = 1
+	message.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	message.mouse_filter = MOUSE_FILTER_PASS
+	message.hide()
+	add_child(message)
+	resized.connect(_layout_message)
+	message.visibility_changed.connect(_layout_message)
 	meter.name = &"StoryAudioMeter"
 	meter.custom_minimum_size.x = 17
 	meter.draw.connect(_draw_meter)
@@ -66,17 +83,25 @@ func sync_time() -> void:
 		var track: Dictionary = board._current()
 		if not track.is_empty():
 			tooltip_text = board.track_title(track)
+	_layout_message()
+
+
+# 左右の数値の間に収まる幅だけ使う。狭い窓では時刻を優先する。
+func _layout_message() -> void:
+	var start := ceilf(_font.get_string_size(left, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x) + 16
+	var end := size.x - 16 - ceilf(_font.get_string_size(right, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x)
+	var show_right := end >= start and (not message.visible or end - start >= 80)
+	message.position = Vector2(start, 0)
+	message.size = Vector2(maxf(0, (end if show_right else size.x - 8) - start), size.y)
+	_draw_right = show_right
 	queue_redraw()
 
 
-# 時刻を優先し、狭い窓では右側が重ならないようにする。
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("304080"))
-	var font := preload("cutscene_ui_font.gd").regular()
-	var left_width := font.get_string_size(left, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
-	draw_string(font, Vector2(8, 16), left, HORIZONTAL_ALIGNMENT_LEFT, maxf(0, size.x - 16), 14)
-	if size.x > left_width + font.get_string_size(right, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 32:
-		draw_string(font, Vector2(8, 16), right, HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16, 14)
+	draw_string(_font, Vector2(8, 16), left, HORIZONTAL_ALIGNMENT_LEFT, maxf(0, size.x - 16), 14)
+	if _draw_right:
+		draw_string(_font, Vector2(8, 16), right, HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16, 14)
 
 
 # 下見の音が出ている間にGodotの最終出力の左右ピークを読み取る。

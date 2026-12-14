@@ -2534,11 +2534,7 @@ func _ready() -> void:
 	_follow_play.button_pressed = true
 	_follow_play.tooltip_text = "再生中に再生線が表示の外へ出たら、拡大率はそのままで横に送ります。\n再生中にホイールで横に動かすと、その再生のあいだは追いません（次に再生を始めると戻ります）。一時停止中・クリック待ちでは動きません。"
 	views.add_child(_follow_play)
-	_track_status = Label.new()
-	_track_status.name = &"StoryTrackStatus"
-	_track_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_track_status.hide()
-	bottom.add_child(_track_status)
+	_track_status = _status.message
 
 	_timeline_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_timeline_area.add_theme_constant_override("separation", 0)
@@ -4746,6 +4742,7 @@ func _sync_split_button() -> void:
 func _show_track_status(reason: String) -> void:
 	if not reason.is_empty() and reason != _track_status.text:
 		_edit_log.append_message(reason)
+	_track_status.tooltip_text = reason
 	_track_status.text = reason
 	_track_status.visible = not reason.is_empty()
 
