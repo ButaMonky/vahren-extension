@@ -102,6 +102,7 @@ var _classic_skills := {}
 #   同じ技を2つ目の兵種が持ったときや、Lua の shot{...}・skill_part で足した部品も引けるよう、足すたびに書く。
 #   見た目だけに使い、計算・途中保存には入れない（途中保存から読んだ後は、技を登録し直す・Lua が撃ち直すと埋まる）。
 var classic_part_looks: Array = []
+const STAGE_LOOK_RULES := ["classic_shot_blank", "classic_shot_shadow"]   # 舞台に書けば決まりより先に使う（見た目だけ）
 var _classic_fire_warned := false
 var _classic_summons := false           # 原作式の召喚を持つ型がある（#1583。呼んだユニットの強さを入れる）
 # 原作式の技の効果音（#1776）：部品の sound（音の設定の ID）→ 番号。番号は戦闘ごとに出てきた順。
@@ -434,6 +435,11 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 	if stage.has("face_colorkey"):
 		rules = rules.duplicate()
 		rules["face_colorkey"] = stage.face_colorkey
+	# 舞台の弾の見た目の決まり（#2099）：絵の無い弾の描き方・浮いた弾の影。見た目だけ。
+	for key: String in STAGE_LOOK_RULES:
+		if stage.has(key):
+			rules = rules.duplicate()
+			rules[key] = stage[key]
 	_setup_rest(stage, UnitStats.units(unit_defs, vt), p_seed, p_gimmicks, p_effects, p_move_types)
 	map.cover_changed.connect(_on_cover_changed)
 
