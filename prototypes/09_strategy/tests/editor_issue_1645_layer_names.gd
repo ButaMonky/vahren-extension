@@ -78,7 +78,7 @@ func _run() -> void:
 		await _rename_empty(board, 57, "")
 		_check(board._timeline.rows.size() < 60 and Board.Layers.title(board.shot, 57) == "Layer57", "段名を消すと通常の表示範囲")
 		_check(not Board.Layers.problem({"tracks": [], "layer_names": {"1": 42}}).is_empty(), "段名の型を確認")
-		_check(not Board.Layers.problem({"tracks": [], "layer_names": {"131073": "上限外"}}).is_empty(), "段番号の範囲を確認")
+		_check(not Board.Layers.problem({"tracks": [], "layer_names": {str(Board.Layers.LAYER_HARD_MAX + 1): "上限外"}}).is_empty(), "段番号の範囲を確認")
 		board.free()
 	print("段名 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))

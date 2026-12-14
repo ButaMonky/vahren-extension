@@ -1,4 +1,4 @@
-# 段の端と不正な値：段100の端で重ならない、不正な段は開くときに直す、保存して開き直しても段が残る。
+# 段の端と不正な値：最終段で重ならない、不正な段は開くときに直す、保存して開き直しても段が残る。
 extends SceneTree
 
 const Board := preload("res://scripts/strategy/cutscene_editor.gd")
@@ -29,7 +29,7 @@ func run() -> void:
 	await process_frame
 	var layers: Array = board.shot.tracks.map(func(t: Dictionary) -> int: return int(t.layer))
 	check(Cuts.validate(board.shot).is_empty(), "不正な段は開くと直り、検査を通る：%s" % Cuts.validate(board.shot))
-	check(layers.min() >= 1 and layers.max() <= Layers.LAYER_MAX and layers.size() == 5 and layers[0] == 2,
+	check(layers.min() >= 1 and layers.max() <= 100 and layers.size() == 5 and layers[0] == 2,
 		"帯は消えず、正しい段は変わらない：%s" % str(layers))
 	check(board.shot.tracks.all(func(t: Dictionary) -> bool: return Layers.valid_value(t.layer)), "全ての帯が正しい段を持つ")
 	# 2) 小数で書かれた整数の段（2.0）は正しい値として受け入れる
@@ -37,15 +37,16 @@ func run() -> void:
 	board.edit_shot({"duration": 10.0, "tracks": [band("a", 2.0), band("b", 3.0)]})
 	await process_frame
 	check(Cuts.validate(board.shot).is_empty() and board.shot.tracks[0].id == "a", "2.0 の段は受け入れる")
-	# 3) 段99と段100に帯があるとき、段の挿入は拒む（段が潰れて重ならない）
-	board.edit_shot({"duration": 10.0, "tracks": [band("n99", 99), band("n100", 100)]})
+	# 3) 実際の最終段に帯があるとき、挿入して帯を重ねない。
+	var last := Layers.LAYER_HARD_MAX
+	board.edit_shot({"duration": 10.0, "tracks": [band("prev", last-1), band("last", last)]})
 	await process_frame
-	check(not Layers.can_shift_down(board.shot, 99) and not Layers.can_shift_down(board.shot, 100) and Layers.can_shift_down(board.shot, 101) == true,
-		"最後の段が使われていれば、そこから後ろへはずらせない")
+	check(not Layers.can_shift_down(board.shot, last-1) and not Layers.can_shift_down(board.shot, last)
+		and Layers.can_shift_down(board.shot, last+1), "最後の段が使われていれば、そこから後ろへはずらせない")
 	var before: Array = board.shot.tracks.duplicate(true)
-	board._layer_menu_action(4, 99)
+	board._layer_menu_action(4, last-1)
 	await process_frame
-	check(board.shot.tracks == before and Cuts.validate(board.shot).is_empty(), "段100まで使っていると挿入を拒み、何も変えない")
+	check(board.shot.tracks == before and Cuts.validate(board.shot).is_empty(), "最終段まで使っていると挿入を拒み、何も変えない")
 	# 4) 段100まで使っているとき、新しい帯は重ならない段へ置く
 	board.edit_shot({"duration": 10.0, "tracks": [band("n100", 100, 0.0, 10.0)]})
 	await process_frame
@@ -81,7 +82,7 @@ func run() -> void:
 	board.add_track("text")
 	await process_frame
 	check(board.shot.tracks.size() == 102 and Cuts.validate(board.shot).is_empty(), "101本の演出に1本足しても検査を通る：%s" % Cuts.validate(board.shot))
-	# 8) 段1〜100が全部使われていても、足すと重ならない段へ置き、段の挿入は何も変えずに断る
+	# 8) 段1〜100が全部使われていても、足すと重ならない段へ置き、挿入も101段へ広がる
 	var full: Array = []
 	for i in 100:
 		full.append(band("f%d" % i, i + 1, 0.0, 2.0))
@@ -90,7 +91,9 @@ func run() -> void:
 	var full_before: Array = board.shot.tracks.duplicate(true)
 	board._layer_menu_action(4, 2)
 	await process_frame
-	check(board.shot.tracks == full_before, "満杯の段の挿入は、段も帯も変えない")
+	check(board.shot.tracks[0].layer == 1 and board.shot.tracks[1].layer == 3
+		and board.shot.tracks.back().layer == 101 and Cuts.validate(board.shot).is_empty(), "段100まで埋まっていても挿入できる")
+	check(board.undo_edit() and board.shot.tracks == full_before,"挿入を一度で戻す")
 	board.add_track("text")
 	await process_frame
 	check(board.shot.tracks.size() == 101 and Cuts.validate(board.shot).is_empty(), "満杯でも足せて、検査を通る：%s" % Cuts.validate(board.shot))
