@@ -13,6 +13,7 @@ const UnitStats := preload("res://scripts/unit_stats.gd")
 const ClassicStatus := preload("res://scripts/classic_status.gd")
 const ClassicShare := preload("res://scripts/classic_share.gd")
 const ClassicLooks := preload("res://scripts/classic_shot_looks.gd")
+const BattleTalk := preload("res://scripts/battle_talk.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
@@ -122,6 +123,7 @@ var _death_lines := false
 #   skillTroop(…, dead_ok)。指揮官が倒れたときの士気の技など）。部品の番号は途中復元で変わりうるので毎回引く。
 var _death_skill_types := {}
 var _death_skill_bad := {}   # 撃てなかった技の ID（警告は1回だけ）
+var _talk := BattleTalk.new()   # 戦況の台詞（兵種の talk、原作式。scripts/battle_talk.gd）
 var _retreat_lines := false   # 逃げ始めたときの台詞（兵種の retreat_line、#1992）を持つ型があるか
 # 当たった相手の所の光（#1983）：[相手の番号, 部品の番号] を表示側が読んで空にする。読まれなければ古いものから捨てる。
 var classic_hit_flashes: Array = []
@@ -1010,6 +1012,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_summon_due = types.any(func(def: Dictionary) -> bool: return def.has("summon_options"))
 	# 部隊
 	native.begin(p_seed)
+	_talk.setup(types, rules, p_seed)
 	_enable_defeated_skills(programs)
 	stage_squad_ids.resize(stage["squads"].size())
 	stage_squad_ids.fill(-1)
@@ -2621,7 +2624,7 @@ func _step_battle() -> void:
 	var has_summons := running and _summon_due
 	var has_death_skills := running and not _death_skill_types.is_empty()
 	var has_sounds := play_classic_sounds and (not _classic_sound_names.is_empty() or not _classic_line_texts.is_empty() or _death_lines
-		or _retreat_lines or not _classic_cutins.is_empty() or _classic_flash_parts)
+		or _retreat_lines or _talk.active or not _classic_cutins.is_empty() or _classic_flash_parts)
 	if not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons \
 			and not has_sounds and not has_death_skills:
 		return
@@ -4794,6 +4797,7 @@ func _queue_classic_sounds(ev: PackedFloat32Array) -> void:
 		elif kind == EV_CLASSIC_MSG:
 			if number >= 0 and number < _classic_line_texts.size():
 				view_events.append(_line_for(_classic_line_texts[number], unit))
+				_talk.on_skill_line(unit, ClassicLooks.original_fps)
 		elif kind == EV_CLASSIC_FLASH:
 			classic_hit_flashes.append([unit, number])
 			if classic_hit_flashes.size() > 512:
@@ -4817,6 +4821,10 @@ func _queue_classic_sounds(ev: PackedFloat32Array) -> void:
 				var text := String(types[type_number].death_line).strip_edges()
 				if not text.is_empty() and text != "@":
 					view_events.append(_line_for(text, unit))
+	# 戦況の台詞（兵種の talk）：技の台詞を読んだ後に回す（技の台詞の後の待ちを先に入れるため）。
+	if _talk.active:
+		for said in _talk.step(self, ClassicLooks.original_fps):
+			view_events.append(_line_for(String(said[1]), int(said[0])))
 
 
 # 台詞の知らせに、話す人の顔の絵（兵種の face）と出ている長さ（決まりの btl_msgtime、コマ）を足す（#1818）。
