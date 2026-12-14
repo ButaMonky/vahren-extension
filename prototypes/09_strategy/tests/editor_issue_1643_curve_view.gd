@@ -74,6 +74,7 @@ func _run() -> void:
 		_check(board.undo_edit() and board.shot == before, "制御点の移動を戻す")
 		await _settle()
 		view.zoom(2, view.size / 2, true)
+	await _check_empty_release(board)
 	board.free()
 	print("時間制御表示 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
@@ -102,3 +103,54 @@ func _gesture(start: Vector2, end: Vector2, button: MouseButton, ctrl := false) 
 		root.push_input(click, true)
 		await process_frame
 	await _settle()
+
+
+# 同じ帯の時間制御を、見出しの設定対象メニューから選ぶ。
+func _choose_axis(panel: Variant, prop: String) -> void:
+	panel.targets.about_to_popup.emit()
+	var menu: PopupMenu = panel.targets.get_popup()
+	for i in menu.item_count:
+		var item: Dictionary = menu.get_item_metadata(i)
+		if item.prop == prop:
+			menu.index_pressed.emit(i)
+			break
+	await _settle()
+	_check(panel.curve_channel == prop and panel.title.text.contains("[" + prop.to_upper() + "]"), "設定対象を切り替える：" + prop)
+
+
+# Xの空所を押して離した後、Yの見出しだけでなく曲線と当たり判定も切り替わること。
+func _check_empty_release(board: Board) -> void:
+	var track: Dictionary = board.shot.tracks[0]
+	var length := float(track.end) - float(track.start)
+	track.keys = {}
+	track.time_curves = {}
+	for prop: String in ["x", "y"]:
+		track.keys[prop] = [[0.0, 200.0, "linear_curve"], [length, 400.0, "linear"]]
+		var value := 0.2 if prop == "x" else 0.8
+		track.time_curves[prop] = {"link": false, "points": [
+			[0.0, 0.0, 0.1, 0.1], [0.5, value, 0.1, 0.06], [1.0, 1.0, 0.1, 0.1]]}
+	board.edit_shot(board.shot.duplicate(true))
+	board.select_track(0)
+	board.seek(0.4)
+	var panel := board._curve_panel
+	var view: Variant = panel.graph._graph
+	var before := board.shot.duplicate(true)
+	var history := board.get_edit_history().duplicate(true)
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		await _settle()
+		await _choose_axis(panel, "x")
+		var blank: Vector2 = view.plot_position(Vector2(0.7, 0.5))
+		var point: Vector2 = view.global_position + blank
+		_check(view.is_visible_in_tree() and view.point_at(blank, view.data().points) < 0 and view._handle_at(blank, view.data().points).is_empty(), "点と取っ手のない空所")
+		await _gesture(point, point, MOUSE_BUTTON_LEFT)
+		_check(view._grab.is_empty() and view._work.is_empty() and view._base.is_empty(), "空所で離したら作業用の点を残さない")
+		await _choose_axis(panel, "y")
+		var points: Array = view.data().points
+		var drawn: Array = points if view._work.is_empty() else view._work
+		var y: Vector2 = view.plot_position(Vector2(0.5, 0.8))
+		_check(drawn == points and view.point_at(y, drawn) == 1 and view.point_at(y, points) == 1, "Yの描画対象と当たり判定が一致")
+		_check(board.shot == before and board.get_edit_history() == history and is_equal_approx(board.time, 0.4), "空所と切替で作品・履歴・再生位置を変えない")
+		var path := OS.get_environment("VAHREN_BAND_CAPTURE")
+		if not path.is_empty():
+			root.get_texture().get_image().save_png(path.get_basename() + "-Y-%d.png" % extent.x)
