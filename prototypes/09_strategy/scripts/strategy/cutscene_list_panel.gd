@@ -417,6 +417,9 @@ func _gui_input(event: InputEvent) -> void:
 	if not event is InputEventMouseButton or not event.pressed:
 		return
 	if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		# 上下端で動かなくても、ホイール後の右解放をマークのクリックにしない。
+		if panel_id == "markers":
+			_right_origin = Vector2.INF
 		_scroll.value += -3 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 3
 		accept_event()
 		return
