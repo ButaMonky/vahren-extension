@@ -19,6 +19,9 @@ static func open(board: Control, at: float, index := -1, host: Window = null) ->
 	if index >= 0:
 		dialog._target = board._markers()[index]
 		dialog.memo.text = "" if dialog._target.get("no_memo", false) else dialog._target.name
+	else:
+		# 新規追加では、入力中にシーンを切り替えても別のシーンへ書き込まない。
+		dialog._target = board.shot
 	dialog.name = &"StoryMarkDialog"
 	dialog.title = "マーク"
 	var parent: Window = host if host else board._timeline.get_window()
@@ -65,7 +68,8 @@ func _submit() -> void:
 	if not visible:
 		return
 	if _index < 0:
-		_board._add_marker_at(_at, memo.text.strip_edges())
+		if is_same(_board.shot, _target):
+			_board._add_marker_at(_at, memo.text.strip_edges())
 	elif _index < _board._markers().size() and is_same(_board._markers()[_index], _target):
 		_board._edit_mark_memo(_index, memo.text.strip_edges())
 	_dismiss()
