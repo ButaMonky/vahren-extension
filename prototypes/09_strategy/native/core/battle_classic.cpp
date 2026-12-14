@@ -322,7 +322,10 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 	// 魔力が足りない技は、待っても使えるとは限らない（原作は使えない技として飛ばして動く）。
 	if (!ready && rules.vt.enabled && !vt_mp_enough(u, profile)) return false;
 	if (ready && classic_gun_waiting(u, t)) return false;   // gun_delay・delay の待ち（#1824・#1862）
+	// 必殺技の回数（#2140）。回復の技も見る（原作 0x57BC10 は func に関係なく先に回数を比べる）。
+	if (classic_special_spent(u, t.classic_skill, entry.special)) return false;
 	if (entry.func == CLASSIC_HEAL) {
+		if (entry.special > 0 && u.hp >= u.max_hp * 0.5f) return false;   // 回復の必殺技も体力が半分を切ってから（仮）
 		// 回復：届く所（range、0 なら制限なし）に傷ついた味方がいれば使える。
 		const Vec2 origin = u.pos * CLASSIC_PX;
 		for (const Unit &ally : units) {
@@ -335,10 +338,7 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 	if (!can_attack(u, o, lunge, false, profile)) return false;
 	const float distance = (u.pos * CLASSIC_PX).distance_to(o.pos * CLASSIC_PX);
 	if (t.classic_range_min > 0.0f && distance < t.classic_range_min) return false;
-	if (entry.special > 0) {
-		if (entry.special < 100 && u.classic_specials >= entry.special) return false;
-		if (entry.func != CLASSIC_SUMMON && u.hp >= u.max_hp * 0.5f) return false;
-	}
+	if (entry.special > 0 && entry.func != CLASSIC_SUMMON && u.hp >= u.max_hp * 0.5f) return false;
 	if (entry.func == CLASSIC_SUMMON) {
 		if (entry.special == 0 && u.classic_summons >= t.classic_summon_max) return false;
 		if (t.classic_check > 0.0f && distance > t.classic_check) return false;
@@ -379,6 +379,9 @@ const ClassicPart *Battle::classic_heal_part(const UnitType &t) const {
 void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
 		const SkillCastGate &casts) {
 	if (classic_gun_waiting(caster, type)) return;   // gun_delay の待ち（#1824）
+	// 必殺技（special）の回復（#2140）：回数と、体力が半分を切ってから（攻める技と同じ、仮）。
+	if (classic_special_spent(caster, type.classic_skill, heal.special)) return;
+	if (heal.special > 0 && caster.hp >= caster.max_hp * 0.5f) return;
 	if (heal.range_min > 0.0f && nearest_enemy(caster, rules.engage_radius) >= 0) {
 		const Unit &near = units[nearest_enemy(caster, rules.engage_radius)];
 		if (std::max(0.0f, caster.pos.distance_to(near.pos) - caster.radius - near.radius) <= 0.5f) return;
@@ -421,6 +424,7 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 				bridge);
 	}
 	if (!any) return;
+	classic_special_count(caster, type.classic_skill, heal.special);
 	const Vec2 direction = chosen.front()->pos - caster.pos;
 	if (!heal.allfunc && direction.length_sq() > 0) caster.facing = direction.normalized();
 	spend_skill(caster, type.cooldown * caster.m_cooldown);
@@ -442,17 +446,15 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 	{
 		const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
 		// 必殺技（special、#1586。原作 0x57BC10）：100 未満なら使えるのはその回数まで。召喚でなければ体力が半分を切ってから（仮）。
-		if (entry.special > 0) {
-			if (entry.special < 100 && u.classic_specials >= entry.special) return false;
-			if (entry.func != CLASSIC_SUMMON && u.hp >= u.max_hp * 0.5f) return false;
-		}
+		if (classic_special_spent(u, t.classic_skill, entry.special)) return false;   // 技ごとの回数（#2140）
+		if (entry.special > 0 && entry.func != CLASSIC_SUMMON && u.hp >= u.max_hp * 0.5f) return false;
 		// 幻覚（#1894、原作 0x546D58・0x57E788）：幻覚の値が負なら、乱数 0〜99 が illusion_miss 未満のとき技の中身を出さない。
 		// 待ちと魔力は使ったことにする（true を返す）。
 		if (vt_has_status(u, VT_ST_ILLUSION) && vt_roll(100) < rules.vt.illusion_miss) return true;
 		// 召喚（#1583）：弾を出さず、刻みの終わりにユニットを出す。
 		if (entry.func == CLASSIC_SUMMON) {
 			if (!order_classic_summon(u, target, t, entry)) return false;
-			if (entry.special > 0) u.classic_specials++;
+			classic_special_count(u, t.classic_skill, entry.special);
 			return true;
 		}
 	}
@@ -460,7 +462,7 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick - 1);
 	ClassicBridge bridge(*this);
 	if (classic.cast(classic_book, t.classic_skill, u.id, u.team, origin, aim, target ? target->id : -1, bridge) <= 0) return false;
-	if (classic_book.parts[classic_book.skills[t.classic_skill].entry].special > 0) u.classic_specials++;
+	classic_special_count(u, t.classic_skill, classic_book.parts[classic_book.skills[t.classic_skill].entry].special);
 	// slide（#1690）：入口の部品に slide があれば撃ち手を滑らせる（正＝目標の側）。
 	const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
 	if (entry.slide != 0.0f && entry.slide_speed > 0.0f) {
