@@ -69,6 +69,7 @@ func _run() -> void:
 		menu.hide()
 		_check(board.shot == before, "別の帯へ誤適用しない")
 	board.free()
+	await _mixed_clipboard_cases()
 	print("時間制御コピー 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -95,3 +96,140 @@ func _pick(menu: PopupMenu, index: int) -> void:
 	var point := Vector2(menu.position) + Vector2(70, (index + 0.5) * menu.size.y / 9)
 	await _gesture(point, point, MOUSE_BUTTON_LEFT)
 	_check(not menu.visible if is_instance_valid(menu) else true, "クリックで閉じる")
+
+
+# 帯全体を見出しに残しながら、区間コピーの対象だけを分ける。
+func _mixed_clipboard_cases() -> void:
+	var fit := root.get_node("ScreenFit")
+	if root.size_changed.is_connected(fit.fit):
+		root.size_changed.disconnect(fit.fit)
+	for extent: Vector2i in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		await _settle()
+		var board := Board.new()
+		root.add_child(board)
+		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": []})
+		for i in 4:
+			board.add_short_text()
+		board.shot.tracks[0].keys = {"x": [[0.0, 20.0, "in"], [0.4, 50.0, "out"], [1.2, 90.0, "linear"]]}
+		board.shot.tracks[1].keys = {"x": [[0.0, 30.0, "inout"], [0.4, 55.0, "linear_curve"],
+			[0.8, 61.0, "linear_curve"], [1.2, 100.0, "linear"]]}
+		board.shot.tracks[1].time_curves = {"x": {"points": [[0.0, 0.0, 0.25, 0.25], [1.0, 1.0, 0.25, 0.25]], "link": true}}
+		board.shot.tracks[2].keys = {"x": [[0.0, 40.0, "inout"], [0.4, 60.0, "linear_curve"],
+			[0.8, 65.0, "inout"], [1.2, 95.0, "linear_curve"], [1.5, 110.0, "linear"]]}
+		board.shot.tracks[2].time_curves = {"x": {"points": [[0.0, 0.0, 0.25, 0.25], [1.0, 1.0, 0.25, 0.25]], "link": false}}
+		board.shot.tracks[3].keys = {"x": [[0.0, 10.0, "out"], [0.4, 20.0, "spline_curve"],
+			[0.8, 70.0, "in"], [1.2, 80.0, "linear"]]}
+		board.shot.tracks[3].time_curves = {"x": {"points": [[0.0, 0.0, 0.2, 0.2], [0.4, 0.7, 0.1, 0.05], [1.0, 1.0, 0.25, 0.25]], "link": false}}
+		board.edit_shot(board.shot.duplicate(true))
+		board._panel_layout._set_open("curve", true)
+		var panel := board._curve_panel
+		var original := board.shot.duplicate(true)
+		await _target(board, 0, "x", 0)
+		var menu := await _menu(board)
+		if menu == null:
+			board.free()
+			continue
+		_curve_menu_select(menu, 2)
+		await _target(board, 1, "x", 0)
+		var history: int = board.get_edit_history().position
+		var clock := board.time
+		menu = await _menu(board)
+		if menu == null:
+			board.free()
+			continue
+		_check(menu.is_item_disabled(3) and menu.get_item_tooltip(3).contains("コピー元2、貼り付け先1"),
+			"帯全体を1区間として数えず、2→1を理由付きで拒否")
+		# 無効項目へ誤って通知が届いても、編集経路が区間数を再確認する。
+		_curve_menu_select(menu, 3)
+		_check(board.shot == original and board.get_edit_history().position == history
+			and board.time == clock and board.selected == 1 and board.selected_key == 0 and not board.is_edit_dirty(),
+			"2→1では作品・選択・再生位置・履歴に変化なし")
+		if board.get_edit_history().position != history:
+			board.undo_edit()
+			await _settle()
+
+		await _target(board, 3, "x", 0)
+		menu = await _menu(board)
+		if menu == null:
+			board.free()
+			continue
+		_curve_menu_select(menu, 2)
+		_check(panel._curve_clipboard == [["out"], ["in"]], "混在するコピー元から実区間2つだけを時刻順に記憶")
+		await _target(board, 2, "x", 2)
+		clock = board.time
+		history = board.get_edit_history().position
+		menu = await _menu(board)
+		if menu == null:
+			board.free()
+			continue
+		_check(not menu.is_item_disabled(3), "帯全体の行があっても実区間2→2は有効")
+		_curve_menu_select(menu, 3)
+		await _settle()
+		var expected := original.duplicate(true)
+		expected.tracks[2].keys.x[0][2] = "out"
+		expected.tracks[2].keys.x[2][2] = "in"
+		_check(board.shot == expected and board.time == clock and board.selected == 2 and board.selected_key == 2,
+			"実区間だけ更新し、方式・時刻・値・他の帯と選択を保持")
+		_check(board.get_edit_history().position == history + 1 and board.undo_edit() and board.shot == original,
+			"2→2は履歴1件で復元")
+		await _settle()
+
+		# 本物の帯全体は見出しの一覧から選び、別のコピー欄を使う。
+		var segment: Array = panel._curve_clipboard.duplicate(true)
+		await _choose_whole_for_test(board, 3)
+		menu = await _menu(board)
+		if menu == null:
+			board.free()
+			continue
+		var whole_points: Array = panel.TimeCurve.resolve(board._current(), "x")
+		_check(not menu.is_item_disabled(2) and whole_points.size() == 3, "帯全体のコピーは有効")
+		_curve_menu_select(menu, 2)
+		_check(panel._whole_clipboard == whole_points and panel._curve_clipboard == segment,
+			"帯全体の写しと区間の写しを混ぜない")
+		await _choose_whole_for_test(board, 2)
+		menu = await _menu(board)
+		if menu == null:
+			board.free()
+			continue
+		history = board.get_edit_history().position
+		var link_before: bool = panel.TimeCurve.linked(board._current(), "x")
+		_check(not menu.is_item_disabled(3), "帯全体の貼り付けは区間数に依存しない")
+		_curve_menu_select(menu, 3)
+		await _settle()
+		_check(panel.TimeCurve.resolve(board._current(), "x") == whole_points
+			and panel.TimeCurve.linked(board._current(), "x") == link_before
+			and board.shot.tracks[2].keys == original.tracks[2].keys
+			and board.shot.tracks[1] == original.tracks[1] and board.shot.tracks[3] == original.tracks[3],
+			"帯全体の制御点のみ変更し、キーとリンクを保持")
+		_check(board.get_edit_history().position == history + 1 and board.undo_edit() and board.shot == original,
+			"帯全体の変更も履歴1件で復元")
+		board.free()
+		await _settle()
+
+
+# グラフの右クリックで開いた同じメニューの項目を選ぶ。
+func _curve_menu_select(menu: PopupMenu, index: int) -> void:
+	menu.index_pressed.emit(index)
+	menu.hide()
+
+
+# 見出しのメニューの選択肢を使い、同じ項目の帯全体と実区間を区別する。
+func _choose_whole_for_test(board: Board, track: int) -> void:
+	await _target(board, track, "x", 0)
+	var panel := board._curve_panel
+	panel.targets.about_to_popup.emit()
+	var list := panel.targets.get_popup()
+	var found := -1
+	for i in list.item_count:
+		var item: Dictionary = list.get_item_metadata(i)
+		if item.prop == "x" and item.get("whole", false):
+			found = i
+	_check(found >= 0 and list.item_count == 3, "見出しに帯全体1つと実区間2つを表示")
+	if found >= 0:
+		list.index_pressed.emit(found)
+		await _settle()
+	_check(panel.curve_channel == "x" and panel._curve_track == board._current().id,
+		"見出しから帯全体を選択")

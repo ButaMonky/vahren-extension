@@ -571,7 +571,8 @@ func _curve_target() -> Dictionary:
 	var indices: Array[int] = []
 	var times: Array[Vector2] = []
 	for choice in _curve_choices():
-		if choice.prop == board.channel:
+		# 見出しの帯全体は別のコピー操作で扱い、貼り付け区間には数えない。
+		if choice.prop == board.channel and not choice.get("whole", false):
 			var i: int = choice.index
 			indices.append(i)
 			times.append(Vector2(keys[i][0], keys[i + 1][0]))
