@@ -1,0 +1,82 @@
+# #2058 テスト戦闘の編成画面と、ユニットの情報パネル。自作の数値だけを使う。
+# 使い方：godot --headless --path . --script res://tests/check_issue_2058_unit_picker.gd
+extends SceneTree
+
+const Profile := preload("res://scripts/unit_profile.gd")
+const ProfilePanel := preload("res://scripts/unit_profile_panel.gd")
+const Squads := preload("res://scripts/test_battle_squads.gd")
+const Loader := preload("res://scripts/data_loader.gd")
+const Map := preload("res://scripts/battle_map.gd")
+const Sim := preload("res://scripts/battle_sim.gd")
+const EffectData := preload("res://scripts/effect_data.gd")
+
+var passed := 0
+var failed := 0
+
+
+func _initialize() -> void:
+	var rules: Dictionary = Loader.load_json("res://data/rules.json")
+	var attributes := {"a1": {"name": "　テスト属性　", "order": 5}, "a2": {"name": "二番", "order": 1}, "a3": {"name": "三番", "order": 9}}
+	var def := {"name": "試しの人", "hp": 100, "mp": 20, "attack": 12, "defense": 8, "move": 3,
+		"consti": {"a1": 1, "a2": 1, "a3": 10, "poison": 0, "zz": 5},
+		"profile": {"race": "人", "sex": "男性", "class": "剣士", "level": 3, "movetype": "歩き",
+			"skills": ["斬る", "突く", "守る"], "leader_skills": ["号令"], "assist_skills": ["応援"]}}
+	var text := Profile.text(def, attributes, rules)
+	_check(text.contains("試しの人") and text.contains("人・男性") and text.contains("剣士　Lv 3") and text.contains("移動型：歩き"), "名前・種族・性別・クラス・Lv・移動型を出す")
+	_check(text.contains("HP 100") and text.contains("攻撃 12") and text.contains("移動力 3"), "能力を出す")
+	_check(text.contains("・斬る") and text.contains("・突く") and text.contains("・守る"), "技を全部出す")
+	_check(text.contains("リーダースキル：号令") and text.contains("アシストスキル：応援"), "リーダースキルとアシストスキルを出す")
+	_check(text.contains("凄く弱い：二番、テスト属性"), "同じ段階は1行にまとめ、属性の並び順で並べ、名前の前後の空白を外す")
+	_check(text.contains("無敵：三番") and text.contains("致死：毒"), "11 段階の名前と、状態異常の名前を出す")
+	_check(not text.contains("zz") and not text.contains("普通"), "普通の段階は出さない")
+	var live_text := Profile.text(def, attributes, rules, {"hp": [40, 100], "team": "敵"})
+	_check(live_text.contains("HP 40 / 100") and live_text.contains("（敵）"), "戦闘中は今の体力と陣営を出す")
+	var raw := Profile.text({"name": "元", "speed": 3.1, "profile": {"stats": {"speed": 60, "move": 170}}}, {}, {})
+	_check(raw.contains("素早さ 60") and raw.contains("移動力 170") and not raw.contains("3.1"), "profile.stats があれば作品の元の数を出す")
+	var bare := Profile.text({"name": "名だけ", "atk": 5}, {}, {})
+	_check(bare.contains("名だけ") and bare.contains("攻撃 5") and not bare.contains("耐性"), "profile が無い兵種でも出せる（atk の名前も読む）")
+	_check(Profile.resist_levels({"unit_resist_levels": ["弱", "並", "強"]}).size() == 3 and Profile.resist_normal({"unit_resist_levels": ["弱", "並", "強"], "unit_resist_normal": 1}, 3) == 1, "段階の名前と普通の段階は rules で変えられる")
+	# 情報パネルの窓
+	var panel := ProfilePanel.new()
+	root.add_child(panel)
+	panel.show_unit(def, attributes, rules)
+	_check(panel.visible, "情報パネルを開く")
+	# 編成から戦闘の設定を作る
+	var base := {"map": "maps/valley.json", "squads": [
+		{"team": 0, "leader": "lead", "leader_skill_id": "sk", "troops": [], "x": 10, "y": 4},
+		{"team": 1, "leader": "other", "troops": [], "x": 30, "y": 20}]}
+	var teams := [[{"leader": "lead", "troops": [{"type": "other", "count": 3}]}, {"leader": "nobody", "troops": []}],
+		[{"leader": "other", "troops": [{"type": "lead", "count": 500}]}]]
+	var stage := Squads.battle_stage(base, teams)
+	var squads: Array = stage.squads
+	_check(squads.size() == 3 and (base.squads as Array).size() == 2, "部隊を入れ替え、元の戦場は変えない")
+	_check(squads[0].get("leader_skill_id") == "sk" and squads[0].team == 0, "同じ隊長のひな形から技を写す")
+	_check(squads[2].troops[0].count == 500 and squads[2].troops[0].type == "lead", "人数に上限を付けず、隊長を部下にもできる")
+	_check(float(squads[0].x) == 10.0 and float(squads[2].x) == 30.0 and float(squads[1].y) > float(squads[0].y), "戦場のファイルの部隊の範囲に陣営ごとに並べる")
+	var one := {"leader": "a", "troops": []}
+	Squads.add_troop(one, "b", 2)
+	Squads.add_troop(one, "b", 3)
+	_check(one.troops.size() == 1 and one.troops[0].count == 5, "同じ兵種の部下は人数を足す")
+	var cleaned := Squads.clean_teams([[{"leader": "a", "troops": [{"type": "gone", "count": 1}]}, {"leader": "gone"}], []], {"a": {}})
+	_check(cleaned[0].size() == 1 and cleaned[0][0].troops.is_empty(), "覚えていた編成から無い兵種を外す")
+	# 作った設定で実際に戦闘を組める（ふつうの兵種で）
+	var data := Loader.load_all()
+	var real := Squads.battle_stage({"squads": []}, [[{"leader": "soldier", "troops": [{"type": "soldier", "count": 2}]}],
+		[{"leader": "soldier", "troops": []}]])
+	real["_owners"] = ["a", "b"]
+	real["_attack_team"] = 0
+	var map := Map.new()
+	map.setup(Map.blank_dict(100, 60), data.terrains, data.rules, data.objects)
+	var sim := Sim.new()
+	sim.setup(map, real, data.units, data.rules.duplicate(true), 3, [], EffectData.effects_v2(data.effects), data.move_types)
+	_check(sim.alive_count(0) == 3 and sim.alive_count(1) == 1, "編成どおりの人数で戦闘が始まる")
+	print("check_issue_2058_unit_picker: %d passed, %d failed" % [passed, failed])
+	quit(1 if failed > 0 else 0)
+
+
+func _check(ok: bool, what: String) -> void:
+	if ok:
+		passed += 1
+	else:
+		failed += 1
+		print("  失敗：", what)

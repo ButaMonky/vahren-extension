@@ -123,6 +123,7 @@ const HitLog := preload("res://scripts/battle_hit_log.gd")
 const RewindEffect := preload("res://scripts/battle_rewind_effect.gd")
 const BattleCutin := preload("res://scripts/battle_cutin.gd")
 const BattleUnitInfo := preload("res://scripts/battle_unit_info.gd")
+const UnitProfilePanel := preload("res://scripts/unit_profile_panel.gd")
 var _hit_log: HitLog
 var _save_status: Label
 var _save_prepare_ms := 0.0
@@ -142,7 +143,9 @@ func _ready() -> void:
 	var req: Dictionary = Bridge.battle_request
 	var resumed: Dictionary = Bridge.restored_battle
 	Bridge.restored_battle = {}
-	data = DataLoader.load_all(req.get("stage", {})) if resumed.is_empty() else resumed.data
+	# 編成画面（Bridge.test_battle）から来たときは、その編成で始める。
+	var picked: Dictionary = Bridge.test_battle.get("stage", {}) if req.is_empty() else {}
+	data = DataLoader.load_all(req.get("stage", picked)) if resumed.is_empty() else resumed.data
 	if data.is_empty():
 		push_error("試験戦闘の地図を読み込めませんでした")
 		get_tree().quit(1)
@@ -199,6 +202,9 @@ func _ready() -> void:
 	layer.add_child(hud)
 	unit_info.set_font(font)
 	layer.add_child(unit_info)
+	profile_panel.set_font(font)
+	profile_panel.position = Vector2(12, 120)
+	layer.add_child(profile_panel)
 	layer.add_child(minimap)
 	end_label.add_theme_font_override("font", font)
 	end_label.add_theme_font_size_override("font_size", 40)
@@ -402,6 +408,7 @@ class LevelUpOverlay extends Control:
 var level_up_overlay := LevelUpOverlay.new()
 var rewind_effect := RewindEffect.new()   # 巻き戻しの青い膜と「◀◀ n秒もどった」（#1427 ③）
 var unit_info := BattleUnitInfo.new()     # 一時停止中にマウスを重ねたユニットの情報（簡易）
+var profile_panel := UnitProfilePanel.new()   # 一時停止中にクリックしたユニットの情報パネル（詳しい）
 var cutin_view := BattleCutin.new()       # 原作式の技のカットイン（#1923）。stop の間は戦闘を止める
 var _tab_fade := false   # Tab を押している間、木などを薄くしている
 
@@ -574,6 +581,8 @@ func _process(delta: float) -> void:
 			func(i: int) -> Vector2: return to_screen * _info_point(i))
 	elif unit_info.visible:
 		unit_info.hide_info()
+	if not paused and profile_panel.visible:
+		profile_panel.hide()
 	_fps_t += delta
 	_fps_frames += 1
 	if _fps_t >= 0.5:
@@ -686,6 +695,8 @@ func _update_hud() -> void:
 			back = "味方全体の退却は指示できません　"
 		else:
 			back = "退却不可（退却先なし）　"
+	elif not Bridge.test_battle.is_empty():
+		back = "[Backspace] 編成に戻る　"
 	hud.text = ("試作09 %s　｜　%s　｜　残り %d:%02d　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms・地形の描き直し %.1f ms（%d 回）\n" +
 		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s　｜　[F8] 命中ログ\n" +
 		"[左クリック/ドラッグ] 部隊を選ぶ　[右クリック] 移動・攻撃　[Ctrl+A] 全部選ぶ　[Esc] やめる　[C] 青の CPU 切替\n" +
@@ -787,6 +798,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not Bridge.battle_request.is_empty() and (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER):
 			_back_to_strategy()
 			return
+		if Bridge.battle_request.is_empty() and not Bridge.test_battle.is_empty() and event.keycode == KEY_BACKSPACE:
+			get_tree().change_scene_to_file(String(Bridge.test_battle.get("picker", "res://scenes/test_battle_picker.tscn")))
+			return
 		match event.keycode:
 			KEY_SPACE:
 				paused = not paused
@@ -845,6 +859,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				#   （マウスの今の位置には頼らない。拡大・スクロール中でもずれない）。
 				if mb.position.distance_to(_left_start) < 6.0:
 					_click_select(_world_of(mb.position), mb.shift_pressed)
+					_open_profile_of_hovered()
 				else:
 					_box_select(_left_start_world, _world_of(mb.position), mb.shift_pressed)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
@@ -916,6 +931,20 @@ static func _personal_squad_is_owned(stage: Dictionary, squad_ids: PackedInt32Ar
 		return true
 	var slot: int = stage.get("_owners", []).find(person)
 	return squad >= 0 and slot >= 0 and slot < squad_ids.size() and squad_ids[slot] == squad
+
+
+# 一時停止中にクリックしたら、マウスを重ねて出ていたユニットの情報パネルを開く（敵も見られる）。
+func _open_profile_of_hovered() -> void:
+	if not paused or unit_info.unit < 0 or unit_info.unit >= sim.pos.size():
+		return
+	var i := unit_info.unit
+	var live := {"hp": [sim.hp[i], sim.max_hp[i]], "team": BattleUnitInfo.TEAM_NAMES[sim.team[i]] if sim.team[i] >= 0 and sim.team[i] < BattleUnitInfo.TEAM_NAMES.size() else str(sim.team[i])}
+	if sim.native.has_method(&"get_vt_mp"):
+		var mp: PackedFloat32Array = sim.native.get_vt_mp()
+		if mp.size() >= (i + 1) * 2 and mp[i * 2 + 1] > 0.0:
+			live["mp"] = [mp[i * 2], mp[i * 2 + 1]]
+	var attributes: Variant = data.stage.get("_attributes")
+	profile_panel.show_unit(sim.types[sim.utype[i]], attributes if attributes is Dictionary else DataLoader.UnitStats.load_attributes(), data.rules, live)
 
 
 func _click_select(wp: Vector2, add: bool) -> void:

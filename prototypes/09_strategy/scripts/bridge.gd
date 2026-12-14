@@ -12,6 +12,9 @@ const GameCatalog := preload("res://scripts/strategy/game_catalog.gd")
 
 var core = null
 var battle_request := {}      # {"attack": 出撃の中身, "stage": 戦闘の設定}
+# テスト戦闘の編成画面（test_battle_picker.gd）から始めた戦闘：{"stage": 戦闘の設定, "picker": 戻る場面, "setup": 編成}。
+#   戦略画面の戦闘（battle_request）とは別。空なら使わない。
+var test_battle := {}
 var battle_result := {}
 var restored_battle := {}    # 検証を終えた新しい戦場と、その画面の位置
 var battle_save_id := ""
