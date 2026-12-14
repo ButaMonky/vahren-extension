@@ -8,7 +8,8 @@ const Points := preload("cutscene_band_points.gd")
 const TrackBar := preload("cutscene_track_bar.gd")
 # 通常のテキスト欄は実機で確認できた行を順番に指定する。
 # 内部のチャンネルや台詞用の設定を追加しても通常欄には混ぜない。
-const TEXT_ROWS := {"reveal_speed": "表示速度", "color": "文字色", "outline_color": "影・縁色"}
+const TEXT_ROWS := {"text_size": "サイズ", "letter_spacing": "字間", "line_spacing": "行間",
+	"reveal_speed": "表示速度", "color": "文字色", "outline_color": "影・縁色"}
 const MENU_PATH := "res://scripts/strategy/cutscene_inspector_menus.json"
 var aux_start := -1
 var aux_fields: Array[Control] = []

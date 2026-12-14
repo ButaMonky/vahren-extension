@@ -29,6 +29,7 @@ const FrameTiming := preload("res://scripts/map_anim_clip.gd")
 const SOURCE_BASE := "res://data/strategy/scenario.json"
 const GPU_HIDDEN_PARTICLE_LIMIT := 400000
 
+const TextFace := preload("cutscene_text_face.gd")
 const TEXT_FONT_SIZE := 44
 const TEXT_LINE_SPACING := 50.0
 const TEXT_SPEAKER_SIZE := 30
@@ -2416,8 +2417,9 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 	for frame: Dictionary in frames:
 		painter.draw_set_transform_matrix(_stage_view() * _group_matrix(frame))
 		var p: Dictionary = frame.pose
-		var layout := _text_layout(frame.id, p.text, roundi(p.line_width), String(frame.get("font", "")))
+		var layout := _frame_layout(frame)
 		var font: Font = layout.font
+		var size_px: int = layout.size_px
 		var limit: int = frame.visible_characters
 		var end := String(p.text).length()
 		if limit >= 0:
@@ -2452,33 +2454,40 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 					painter.draw_rect(name_box, plate_color)
 					name_pos = name_box.position + Vector2(18.0, 33.0)
 			_draw_text_line(speaker, name_pos, TEXT_SPEAKER_SIZE, thickness, ink, edge, painter, font)
+		var ratio: float = layout.ratio
+		if ratio != 1.0:
+			painter.draw_set_transform_matrix((_stage_view() * _group_matrix(frame)).scaled_local(Vector2.ONE * ratio))
 		for i in layout.lines.size():
 			var line: Dictionary = layout.lines[i]
 			if end <= int(line.start):
 				break
 			var visible := String(p.text).substr(int(line.start), mini(int(line.end), end) - int(line.start))
-			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * TEXT_LINE_SPACING)
+			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * text_step(p))
 			if left:
 				pos.x = p.x
-			if frame.has("color_runs"):
-				_draw_colored_line(visible, int(line.start), frame.color_runs, pos, thickness, ink, edge, painter, font)
+			pos /= ratio
+			if frame.has("color_runs") or not is_zero_approx(layout.extra):
+				_draw_colored_line(visible, int(line.start), frame.get("color_runs", []), pos, thickness, ink, edge, painter, font, size_px, layout.extra)
 			else:
-				_draw_text_line(visible, pos, TEXT_FONT_SIZE, thickness, ink, edge, painter, font)
+				_draw_text_line(visible, pos, size_px, thickness, ink, edge, painter, font)
 
 
 # 本文の色の印（<#…>）で分けた区間ごとに色を変えて描く。縁取りを先に全部描いてから文字を重ねる。
 func _draw_colored_line(line: String, first: int, runs: Array, pos: Vector2, thickness: int, ink: Color, edge: Color,
-		painter: CanvasItem, font: Font) -> void:
+		painter: CanvasItem, font: Font, size_px: int, extra: float) -> void:
 	var pieces := Cuts.Message.color_segments(line, first, runs, ink, edge)
 	for outline in [true, false]:
 		for piece: Dictionary in pieces:
-			var at := pos + Vector2(_text_line_width(line.left(piece.from), TEXT_FONT_SIZE, font), 0.0)
+			var at := pos + Vector2(TextFace.advance(line.left(piece.from), font, size_px, extra), 0.0)
 			var words := line.substr(piece.from, piece.to - piece.from)
 			var paint: Color = piece.edge if outline else piece.ink
-			if outline and thickness > 0 and paint.a > 0.0:
-				painter.draw_string_outline(font, at, words, HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_FONT_SIZE, thickness, paint)
+			if not is_zero_approx(extra):
+				if not outline or (thickness > 0 and paint.a > 0.0):
+					TextFace.draw_spaced(painter, font, size_px, words, at, extra, thickness if outline else 0, paint)
+			elif outline and thickness > 0 and paint.a > 0.0:
+				painter.draw_string_outline(font, at, words, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, thickness, paint)
 			elif not outline:
-				painter.draw_string(font, at, words, HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_FONT_SIZE, paint)
+				painter.draw_string(font, at, words, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, paint)
 
 
 # 選択画面の帯：見出しと項目（ふつうの見た目）を描く。止まって選ぶ動きは段階B。
@@ -2716,35 +2725,56 @@ static func load_dialogue_font(resolved: String) -> Font:
 
 
 # 本文が出そろったときの行位置を先に決め、途中まで表示しても文字が動かないようにする。
-func _text_layout(id: String, body: String, width: int, font_path := "") -> Dictionary:
+func _frame_layout(frame: Dictionary) -> Dictionary:
+	var p: Dictionary = frame.pose
+	return _text_layout(frame.id, p.text, roundi(p.line_width), frame.get("font", ""),
+		frame.get("font_family", ""), TextFace.metrics(p))
+
+
+static func text_step(p: Dictionary) -> float:
+	return TEXT_LINE_SPACING + float(p.get("text_size", TEXT_FONT_SIZE)) - TEXT_FONT_SIZE + float(p.get("line_spacing", 0.0))
+
+
+func _text_layout(id: String, body: String, width: int, font_path := "", family := "", metrics := TextFace.metrics({})) -> Dictionary:
+	var size_px: int = metrics.size
+	var spacing: int = metrics.spacing
 	var cached: Dictionary = _text_layouts.get(id, {})
-	if cached.get("body") == body and cached.get("width") == width and cached.get("font_path") == font_path:
+	var same_face: bool = cached.get("font_path") == font_path and cached.get("family") == family and cached.get("spacing") == spacing
+	if same_face and cached.get("body") == body and cached.get("width") == width and cached.get("metrics") == metrics:
 		return cached
-	var font := _dialogue_font(font_path)
-	var lines := wrap_text_lines(body, width, font)
+	var font: Font = cached.font if same_face else TextFace.styled(_dialogue_font(font_path), family, spacing)
+	var lines := wrap_text_lines(body, width, font, metrics)
 	var boundaries: Variant = cached.get("boundaries") if cached.get("body") == body else null
 	var result := {"body": body, "width": width, "font_path": font_path, "font": font,
+		"metrics":metrics, "ratio":metrics.ratio, "extra":metrics.extra, "family": family, "spacing": spacing, "size_px": size_px,
 		"lines": lines, "boundaries": boundaries, "speaker": "", "speaker_width": 0.0}
 	_text_layouts[id] = result
 	return result
 
 
 # 本文を改行と行幅で行に分ける。描画と作品の検査（枠に収まるか、#1198）で同じ分け方を使う。
-static func wrap_text_lines(body: String, width: int, font: Font) -> Array[Dictionary]:
+static func wrap_text_lines(body: String, width: int, font: Font, metrics := TextFace.metrics({})) -> Array[Dictionary]:
+	var size_px: int = metrics.size
 	var lines: Array[Dictionary] = []
 	var start := 0
 	for paragraph: String in body.split("\n"):
 		if width == 0 or paragraph.is_empty():
-			lines.append({"start": start, "end": start + paragraph.length(), "width": font.get_string_size(paragraph, HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_FONT_SIZE).x})
+			lines.append({"start": start, "end": start + paragraph.length(), "width": font.get_string_size(paragraph, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x})
+		elif not is_zero_approx(metrics.extra):
+			TextFace.wrap_spaced(lines, paragraph, start, width / float(metrics.ratio), font, metrics)
 		else:
 			var shaped := TextParagraph.new()
-			shaped.width = maxf(width, TEXT_FONT_SIZE)
+			shaped.width = maxf(width / float(metrics.ratio), size_px)
 			shaped.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
-			shaped.add_string(paragraph, font, TEXT_FONT_SIZE, "ja")
+			shaped.add_string(paragraph, font, size_px, "ja")
 			for i in shaped.get_line_count():
 				var range_at := shaped.get_line_range(i)
 				lines.append({"start": start + range_at.x, "end": start + range_at.y, "width": shaped.get_line_width(i)})
 		start += paragraph.length() + 1
+	for line in lines:
+		if not is_zero_approx(metrics.extra):
+			line.width = TextFace.advance(body.substr(line.start, line.end - line.start), font, size_px, metrics.extra)
+		line.width *= metrics.ratio
 	return lines
 
 

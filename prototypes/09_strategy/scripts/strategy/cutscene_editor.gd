@@ -3615,7 +3615,7 @@ func add_short_text() -> void:
 func _new_track(kind: String, source := "", model := {}) -> Dictionary:
 	var document := shot if model.is_empty() else model
 	return {"id": _id(kind, document), "kind": kind, "start": 0.0, "end": document.duration,
-		"source": source, "properties": {}, "keys": {}}
+		"source": source, "properties": {"text_size": 40.0} if kind == "text" else {}, "keys": {}}
 
 
 var _last_placed := -1
@@ -5553,7 +5553,7 @@ func _rebuild() -> void:
 	if not shot.is_empty():
 		var first_mix := _fields.get_child_count()
 		_build_audio_mix()
-		if _current().get("kind") in [Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
+		if _current().get("kind") in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
 			for field: Control in _fields.get_children().slice(first_mix):
 				_inspector.aux_fields.append(field)
 	_inspector.refresh()
@@ -5849,6 +5849,8 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		key.pressed.connect(_add_property_row_key.bind(prop))
 		key.visible = prop not in no_key
 		_property_rows[prop] = {"input": input, "key": key, "caption": label}
+		if track.kind == "text" and prop == "reveal_speed":
+			preload("cutscene_text_face.gd").add_row(self, rows, track)
 		# 標準描画の最後（透明度の次）に合成モード。
 		if prop == "opacity" and Cuts.STANDARD_DRAW_KINDS.has(track.kind):
 			_layer_blend_setting(track, Cuts.PARTICLE_BLENDS if track.kind == Cuts.PARTICLE else Cuts.LAYER_BLENDS, rows)
@@ -5910,6 +5912,8 @@ func _property_slider_range(prop: String, limits: Array[float], value: float) ->
 	match prop:
 		"x": usual = Vector2(-960, 2880)
 		"y": usual = Vector2(-540, 1620)
+		"text_size": usual = Vector2(1, 256)
+		"letter_spacing", "line_spacing": usual = Vector2(-100, 100)
 		"scale": usual = Vector2(0, 1000)
 		"rotation", "rotation_x", "rotation_y": usual = Vector2(-180, 180)
 	return [maxf(limits[0], minf(usual.x, value)), minf(limits[1], maxf(usual.y, value))]

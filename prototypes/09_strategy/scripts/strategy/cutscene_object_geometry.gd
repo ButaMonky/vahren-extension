@@ -208,7 +208,7 @@ static func _text_bounds(canvas: Canvas, frame: Dictionary) -> Rect2:
 	var outline := int(roundf(p.outline_size)) if p.outline_color.a > 0.0 else 0
 	if p.color.a <= 0.0 and outline == 0:
 		return Rect2()
-	var layout := canvas._text_layout(frame.id, p.text, roundi(p.line_width), String(frame.get("font", "")))
+	var layout := canvas._frame_layout(frame)
 	var font: Font = layout.font
 	var end := String(p.text).length()
 	if int(frame.visible_characters) >= 0:
@@ -234,9 +234,9 @@ static func _text_bounds(canvas: Canvas, frame: Dictionary) -> Rect2:
 		var visible := String(p.text).substr(line.start, mini(line.end, end) - int(line.start))
 		if visible.strip_edges().is_empty():
 			continue
-		var at := Vector2(p.x if left else p.x - float(line.width) / 2.0, p.y + i * Canvas.TEXT_LINE_SPACING)
-		var width := canvas._text_line_width(visible, Canvas.TEXT_FONT_SIZE, font)
-		var box := _line_box(at, width, Canvas.TEXT_FONT_SIZE, font)
+		var at := Vector2(p.x if left else p.x - float(line.width) / 2.0, p.y + i * Canvas.text_step(p))
+		var width: float = Canvas.TextFace.advance(visible, font, layout.size_px, layout.extra) * layout.ratio
+		var box := Rect2(at - Vector2(0, font.get_ascent(layout.size_px) * layout.ratio), Vector2(width, font.get_height(layout.size_px) * layout.ratio))
 		bounds = bounds.merge(box) if bounds.has_area() else box
 	return bounds.grow(outline) if bounds.has_area() else bounds
 

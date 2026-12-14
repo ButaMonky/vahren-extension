@@ -191,6 +191,7 @@ const CHANNELS := {
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
 	CAMERA_SHAKE: {},
 	"text": {"text": "", "x": 960.0, "y": 930.0, "opacity": 1.0, "align": "center",
+		"text_size": 44.0, "letter_spacing": 0.0, "line_spacing": 0.0,
 		"line_width": 0.0, "color": "#ffffffff", "outline_color": "#000000ff", "outline_size": 7.0,
 		"reveal_speed": 0.0, "name_dy": -55.0, "name_plate_color": "#00000000"},
 	"message_window": {"x": 160.0, "y": 768.0, "width": 1600.0, "height": 240.0, "radius": 12.0,
@@ -211,6 +212,9 @@ const CHANNELS := {
 	CAMERA_CONTROL: CameraControl.DEFAULTS,
 }
 const TEXT_FIELDS := {
+	"text_size": ["サイズ", 1.0, 2048.0, 0.01, "px"],
+	"letter_spacing": ["字間", -500.0, 500.0, 0.01, "px"],
+	"line_spacing": ["行間", -500.0, 500.0, 0.01, "px"],
 	"line_width": ["行幅", 0.0, 1920.0, 1.0, "px"],
 	"outline_size": ["縁取りの太さ", 0.0, 24.0, 1.0, "px"],
 	"reveal_speed": ["文字送りの速さ", 0.0, 120.0, 1.0, "文字/秒"],
@@ -471,6 +475,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			return "トラック「%s」の素材名を確認してください。" % track.id
 		if not Refs.problem(track).is_empty():
 			return Refs.problem(track)
+		if track.has("font_family") and (kind != "text" or not track.font_family is String):
+			return "書体名を確認してください。"
 		if track.has("font"):
 			var font: Variant = track.font
 			if kind != "text" or not font is String or font.is_empty() or not Gpu.font_path_valid(font):
@@ -1639,6 +1645,7 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 		frame.visible_characters = -1 if chars >= int(words.count) else chars
 	frame["speaker"] = track.get("speaker", "")
 	frame["font"] = track.get("font", "")
+	frame["font_family"] = track.get("font_family", "")
 	# 遊ぶ画面が履歴・既読・オートに使う台詞の印（台詞の物だけ）。
 	frame["dialogue"] = Message.is_dialogue(track)
 	frame["line_id"] = Message.LINE_ID
