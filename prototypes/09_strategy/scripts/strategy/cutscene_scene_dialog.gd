@@ -31,6 +31,8 @@ static func open(board: Control, host: Window, editing := false, track: Dictiona
 	board.tree_exiting.connect(dialog._cancel, CONNECT_ONE_SHOT)
 	dialog.name = &"StorySceneSettings" if editing else &"StorySceneCreate"
 	dialog.title = "シーンの設定" if editing else "シーンを作成"
+	dialog.hide()
+	dialog.force_native = host != board.get_window()
 	host.add_child(dialog)
 	dialog._build()
 
@@ -47,7 +49,7 @@ func _place(control: Control, x: int, y: int, w: int, h: int) -> void:
 
 
 # Windowsの入力欄の枠線と背景。
-func _face(color: String, border: String, inset := 0) -> StyleBoxFlat:
+static func _face(color: String, border: String, inset := 0) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()
 	box.bg_color = Color(color)
 	box.border_color = Color(border)
@@ -99,6 +101,7 @@ func _field(key: String, text: String, y: int, choices: Array = [], x := 134, w 
 		arrow.add_theme_stylebox_override(state,_face("e5f3ff","2279bb"))
 	arrow.draw.connect(func(): arrow.draw_polyline(PackedVector2Array([Vector2(6,10),Vector2(11,15),Vector2(16,10)]),Color("444444"),1,true))
 	_place(arrow,x+w-22,y,22,25)
+	arrow.get_popup().force_native = force_native
 	for item: String in choices:
 		arrow.get_popup().add_item(item)
 	arrow.get_popup().index_pressed.connect(_choose.bind(key,choices))
@@ -142,7 +145,7 @@ func _inactive(text: String, x: int, y: int, w: int) -> void:
 		control.draw.connect(func(): control.draw_polyline(PackedVector2Array([Vector2(w-17,10),Vector2(w-12,15),Vector2(w-7,10)]),Color("777777"),1,true))
 
 
-func _settings(model: Dictionary) -> Dictionary:
+static func _settings(model: Dictionary) -> Dictionary:
 	var data: Variant = model.get("scene_settings")
 	if not data is Dictionary:
 		return {}
@@ -153,8 +156,23 @@ func _settings(model: Dictionary) -> Dictionary:
 	return result
 
 
+# 名前変更と設定の両方で同じ候補を同じ順に出す。
+static func scene_labels(root: Dictionary) -> Array:
+	var labels: Array = []
+	var root_label: String = _settings(root).get("label","")
+	if not root_label.is_empty():
+		labels.append(root_label)
+	for entry: Dictionary in root.get("editor_scenes",[]):
+		var label: String = _settings(entry.shot).get("label","")
+		if not label.is_empty() and label not in labels:
+			labels.append(label)
+	return labels
+
+
 # 作成時の既定値はRootから引き継ぐ。
 func _build() -> void:
+	if force_native:
+		gui_embed_subwindows = false
 	transient = true
 	exclusive = true
 	unresizable = true
@@ -164,14 +182,7 @@ func _build() -> void:
 	add_child(bg)
 	var root: Dictionary = _board._navigation.document(_source)
 	var settings: Dictionary = _settings(_target)
-	var labels: Array = []
-	var root_label: String = _settings(root).get("label","")
-	if not root_label.is_empty():
-		labels.append(root_label)
-	for entry: Dictionary in root.get("editor_scenes",[]):
-		var label: String = _settings(entry.shot).get("label","")
-		if not label.is_empty() and label not in labels:
-			labels.append(label)
+	var labels := scene_labels(root)
 	var captions := ["名前","ラベル","解像度","フレームレート","サンプリングレート","背景色"]
 	for i in captions.size():
 		_caption(captions[i],12+27*i)
