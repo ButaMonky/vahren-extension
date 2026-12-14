@@ -11,6 +11,7 @@ const FactionEditor := preload("scenario_faction_editor.gd")
 const ProjectInspector := preload("scenario_project_inspector.gd")
 const AssetRepairEditor := preload("scenario_asset_repair_editor.gd")
 const Composition := preload("cutscene_composition.gd")
+const CutsceneTrackBar := preload("cutscene_track_bar.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
@@ -1268,18 +1269,20 @@ func _options(title: String, items: Dictionary, value: String, change: Callable)
 	return field
 
 
-# 上書き保存。保存先がない・同梱の見本（res://）・修復中は、名前を付けて保存にする。
 # 入力中（Enter前）の数値欄を確定してから保存する。画面に見えている値と保存内容を合わせる（#1271）。
-# 数式として読めない文字は SpinBox が値を変えないので、不正値は確定されない。
-func _commit_focused_number() -> void:
+func _commit_focused_number(use_cutscene_formula := false) -> void:
 	var owner := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
 	var field := owner.get_parent() as SpinBox if owner is LineEdit else null
 	if field != null and field.get_line_edit() == owner:
+		# 通常・別名保存では Enter と同じく、SpinBox が ^ を排他的論理和と解釈する前に計算する（#1644）。
+		if use_cutscene_formula and field is CutsceneTrackBar:
+			(field as CutsceneTrackBar)._apply_formula()
 		field.apply()
 
 
+# 上書き保存。保存先がない・同梱の見本（res://）・修復中は、名前を付けて保存にする。
 func _quick_save() -> void:
-	_commit_focused_number()
+	_commit_focused_number(true)
 	_save_in_place()
 
 
@@ -1484,7 +1487,7 @@ func _change_base_owner(owner: String, base: Dictionary) -> void:
 
 func _choose_file(save: bool) -> void:
 	if save:
-		_commit_focused_number()
+		_commit_focused_number(true)
 	if not save and not _repair_previous.is_empty():
 		_status.text = "修復を完了するか、修復を取り消してから別の作品を開いてください。"
 		return
