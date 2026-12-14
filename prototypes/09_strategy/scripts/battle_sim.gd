@@ -426,6 +426,10 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 	var vt := UnitStats.vt_combat(stage) or UnitStats.vt_combat(rules)
 	_setup_vt_combat(vt, stage)
 	native.set_rules(rules)
+	# 舞台の face_colorkey（#2020）：台詞の窓の顔の絵で透明にする色（原作の context の face_colorkey）。見た目だけ。
+	if stage.has("face_colorkey"):
+		rules = rules.duplicate()
+		rules["face_colorkey"] = stage.face_colorkey
 	_setup_rest(stage, UnitStats.units(unit_defs, vt), p_seed, p_gimmicks, p_effects, p_move_types)
 	map.cover_changed.connect(_on_cover_changed)
 
@@ -4736,6 +4740,8 @@ func _line_for(text: String, unit: int) -> Dictionary:
 			face = String(types[type_number].face)
 	ev["face"] = face
 	ev["frames"] = clampi(int(rules.get("btl_msgtime", LINE_FRAMES)), 1, 6000)
+	if rules.has("face_colorkey"):
+		ev["face_key"] = rules.face_colorkey
 	return ev
 
 

@@ -511,7 +511,7 @@ func _process(delta: float) -> void:
 				cutin_view.show_cutin(ev, caster_left)
 			"line":
 				# 台詞（#1805・#1818）：画面の下に顔の絵つきの窓を出し、声があれば鳴らす。
-				view.show_line(int(ev["unit"]), String(ev["text"]), String(ev.get("face", "")), int(ev.get("frames", 50)))
+				view.show_line(int(ev["unit"]), String(ev["text"]), String(ev.get("face", "")), int(ev.get("frames", 50)), ev.get("face_key"))
 				if not String(ev["voice"]).is_empty():
 					Audio.se(String(ev["voice"]), {"priority": true})   # 台詞の声は効果音より先に鳴らす（#1852）。重ねて鳴らす（作者の判断、#1866）
 	sim.view_events.clear()

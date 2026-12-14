@@ -15,6 +15,7 @@ extends Node2D
 const SlopeRenderer := preload("res://scripts/slope_renderer.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
 const BlockArt := preload("res://scripts/block_art.gd")
+const ChromaKey := preload("res://scripts/chroma_key.gd")
 const RigBattleView := preload("res://scripts/rig_battle_view.gd")
 const DecalArt := preload("res://scripts/decal_art.gd")
 const SkillParticles := preload("res://scripts/battle_skill_particles.gd")
@@ -855,10 +856,10 @@ class LineLayer extends Node2D:
 	var windows: Array = []   # [{unit, text, face: Texture2D, frames, age}]  古い順
 	var _faces := {}
 
-	func add(unit: int, text: String, face_path: String, frames: int) -> void:
+	func add(unit: int, text: String, face_path: String, frames: int, face_key: Variant = null) -> void:
 		if text.is_empty():
 			return
-		var face := _face(face_path)
+		var face := _face(face_path, face_key)
 		for w: Dictionary in windows:
 			if int(w.unit) == unit:
 				windows.erase(w)
@@ -887,15 +888,20 @@ class LineLayer extends Node2D:
 		queue_redraw()
 
 	# 顔の絵（res:// か、作者の PC の絵のパス）。丸く端をぼかした 96×96 にする（原作 0x403290）。読めなければ null。
-	func _face(path: String) -> Texture2D:
+	# key（face_colorkey、#2020）があれば、縮める前にその色を透明にする（chroma_key.gd）。
+	func _face(path: String, key: Variant = null) -> Texture2D:
 		if path.is_empty():
 			return null
-		if _faces.has(path):
-			return _faces[path]
+		var color: Variant = ChromaKey.parse(key)
+		var cache_key := path if color == null else "%s|%s" % [path, (color as Color).to_html(false)]
+		if _faces.has(cache_key):
+			return _faces[cache_key]
 		var image := Image.load_from_file(ProjectSettings.globalize_path(path)) if FileAccess.file_exists(path) else null
 		var texture: Texture2D = null
 		if image != null and not image.is_empty():
 			image.convert(Image.FORMAT_RGBA8)
+			if color != null:
+				ChromaKey.apply(image, color)
 			image.resize(FACE, FACE, Image.INTERPOLATE_BILINEAR)
 			var r := FACE * 0.5
 			for y in FACE:
@@ -906,7 +912,7 @@ class LineLayer extends Node2D:
 					c.a *= clampf((1.0 - d / r) / 0.2, 0.0, 1.0)
 					image.set_pixel(x, y, c)
 			texture = ImageTexture.create_from_image(image)
-		_faces[path] = texture
+		_faces[cache_key] = texture
 		return texture
 
 	func _draw() -> void:
@@ -942,7 +948,7 @@ class LineLayer extends Node2D:
 
 
 # 台詞を出す（main.gd が {"type": "line"} の知らせで呼ぶ。#1805・#1818）。
-func show_line(unit: int, text: String, face := "", frames := 50) -> void:
+func show_line(unit: int, text: String, face := "", frames := 50, face_key: Variant = null) -> void:
 	if _line_layer == null:
 		var screen_layer := CanvasLayer.new()
 		screen_layer.layer = 5
@@ -950,7 +956,7 @@ func show_line(unit: int, text: String, face := "", frames := 50) -> void:
 		_line_layer = LineLayer.new()
 		_line_layer.view = self
 		screen_layer.add_child(_line_layer)
-	_line_layer.add(unit, text, face, frames)
+	_line_layer.add(unit, text, face, frames, face_key)
 
 
 # 戦闘中の判定円を実際の地表へ投影する。
