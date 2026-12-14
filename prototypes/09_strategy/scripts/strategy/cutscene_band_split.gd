@@ -1,4 +1,4 @@
-# 編集メニュー・Sで、選択帯のうち再生位置をまたぐものだけを一度に分ける。
+# 編集メニュー・S・帯の右クリックで、選択帯のうち再生位置をまたぐものだけを一度に分ける。
 extends RefCounted
 
 const Cuts := preload("cutscene_sample.gd")
@@ -9,25 +9,31 @@ static func active(board: Control) -> bool:
 	return board._ctrl_bands or board._band_selection.size() > 1
 
 
-static func targets(board: Control) -> Dictionary:
-	var ids: Dictionary = board._command_band_ids(false)
+static func crosses(track: Dictionary, at: float, minimum: float) -> bool:
+	return at >= track.start + minimum - 0.000001 and at <= track.end - minimum + 0.000001
+
+
+static func targets(board: Control, at: float, ids: Dictionary) -> Dictionary:
 	var result := {}
 	for track: Dictionary in board.shot.tracks:
-		if ids.has(track.id) and board.time >= track.start + board.TRACK_MIN_LENGTH - 0.000001 \
-				and board.time <= track.end - board.TRACK_MIN_LENGTH + 0.000001:
+		if ids.has(track.id) and crosses(track, at, board.TRACK_MIN_LENGTH):
 			result[track.id] = true
 	return result
 
 
 # 参照元と参照先を一緒に選んでも、片方だけ分割した状態を作らない。
-static func plan(board: Control) -> Dictionary:
-	var ids := targets(board)
+static func plan(board: Control, at: float, selection: Dictionary, focus: int) -> Dictionary:
+	if Groups.protected_group(board.shot, selection):
+		return {"problem": "組に鍵のかかった帯があります。"}
+	var ids := targets(board, at, selection)
 	if ids.is_empty():
 		return {"problem": "再生位置を選んだ帯の中に置いてください。"}
 	var shot: Dictionary = board.shot
 	var reserved := {}
 	var pairs := {}
 	for track: Dictionary in shot.tracks:
+		if selection.has(track.id) and track.get("locked", false):
+			return {"problem": "鍵をかけた帯は分割できません。"}
 		reserved[track.id] = true
 		reserved[track.get("split_group", track.id)] = true
 		if ids.has(track.get("bone_emitter", {}).get("portrait", "")):
@@ -52,7 +58,7 @@ static func plan(board: Control) -> Dictionary:
 			serial += 1
 			while reserved.has("split_%d" % serial):
 				serial += 1
-			var halves := Cuts.split_parts(track, board.time, "split_%d" % serial)
+			var halves := Cuts.split_parts(track, at, "split_%d" % serial)
 			var group := Groups.group_of(track)
 			if pairs.has(group):
 				# 元の組のうち分割しなかった帯は、左右のどちらにも混ぜない。
@@ -61,7 +67,7 @@ static func plan(board: Control) -> Dictionary:
 			arranged.append_array(halves)
 		else:
 			arranged.append(track)
-		if index == board.selected:
+		if index == focus:
 			primary = arranged.size() - 1
 	draft.tracks = arranged
 	return {"problem": Cuts.validate(draft), "shot": draft, "primary": primary}

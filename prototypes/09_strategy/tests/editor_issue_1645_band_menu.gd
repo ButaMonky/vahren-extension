@@ -49,7 +49,7 @@ func _run() -> void:
 		await _press(await _open(board, 1), "グループ化")
 		_check(board.shot.tracks[0].has("band_group") and board.shot.tracks[0].band_group == board.shot.tracks[1].band_group, "組にする")
 		menu = await _open(board, 0)
-		_check(_disabled(menu, "グループ化") and _disabled(menu, "分割"), "組の状態を反映")
+		_check(_disabled(menu, "グループ化") and not _disabled(menu, "分割"), "組の再グループ化は無効、途中で分割できる")
 		await _press(menu, "グループ解除")
 		_check(not board.shot.tracks[1].has("band_group"), "組を解除")
 		board._select_band(0, false)
