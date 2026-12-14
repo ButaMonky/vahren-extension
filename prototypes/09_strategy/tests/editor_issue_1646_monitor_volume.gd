@@ -50,6 +50,7 @@ func _exercise_volume(board: Board, separate: bool) -> void:
 	var row := board._preview_row
 	var win := row.get_window()
 	var control := row.volume
+	_check_volume_hint(control.key)
 	var point := control.key.get_global_rect().get_center()
 	var path := OS.get_environment("VAHREN_BAND_CAPTURE")
 	if not path.is_empty() and root.size.x==1920 and separate:
@@ -128,3 +129,9 @@ func _drag(win: Window, point: Vector2, delta: Vector2, shift := false) -> void:
 			motion.shift_pressed = shift
 			motion.button_mask = MOUSE_BUTTON_MASK_LEFT
 			win.push_input(motion,true)
+
+
+# 音量操作と分けて、各窓でボタン自身の案内文を確認する。
+func _check_volume_hint(key: Button) -> void:
+	_check(key.get_tooltip(key.size / 2.0) == "プレビュー再生の音量を変更",
+		"音量ボタンの案内: " + key.tooltip_text)
