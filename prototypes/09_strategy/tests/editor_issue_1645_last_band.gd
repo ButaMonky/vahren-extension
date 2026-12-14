@@ -7,7 +7,8 @@ func _boundary(board: Control, seconds: float, label: String) -> Image:
 	var picture := root.get_texture().get_image()
 	var edge := Vector2i(line.global_position + Vector2(roundf(line.pixel(seconds)), line.HEADER + line.row_height * 0.5))
 	_check(picture.get_pixelv(edge - Vector2i.RIGHT).to_html(false) == "404040", label + " 直前は通常")
-	_check(picture.get_pixelv(edge).to_html(false) == "343434", label + " 境界で暗転")
+	_check(picture.get_pixelv(edge).to_html(false) == "555555", label + " 末尾の縦線")
+	_check(picture.get_pixelv(edge + Vector2i.RIGHT).to_html(false) == "343434", label + " 縦線の直後は暗転")
 	return picture
 
 
@@ -54,6 +55,23 @@ func _run() -> void:
 		_check(board.shot.duration == 6.0 and board._markers()[0].time == 5.0,"手動尺と目印を維持")
 		_check(board.undo_edit(),"削除の取り消し")
 		await _boundary(board,3.2,"取り消しで復元")
+		line.set_scale_level(26, 0.0)
+		line.scroll_to_time(4.0)
+		await _settle()
+		var left := Vector2i(line.global_position + Vector2(line.LABELS, line.HEADER + 12))
+		_check(line.pixel(3.2) < line.LABELS and root.get_texture().get_image().get_pixelv(left).to_html(false) == "343434",
+			"末尾が左に隠れているときは見出し横に線を残さない")
+		# 最小倍率では1コマの帯も2pxで表示する。実時刻の終端線で帯の色を消さない。
+		board.edit_shot({"duration":6.0, "layer_order":"free", "tracks":[
+			{"id":"tiny", "kind":"text", "layer":2, "start":3.0, "end":3.0+1.0/60, "properties":{"text":"灯"}}]})
+		board.select_track(-1)
+		board.seek(0.0)
+		line.set_scale_level(0, 0.0)
+		line.scroll_to_time(0.0)
+		await _settle()
+		var tiny := Vector2i(line.global_position + Vector2(roundf(line.pixel(3.0)), line.HEADER + line.row_height + 14))
+		var small := root.get_texture().get_image()
+		_check(small.get_pixelv(tiny).b8 >= 190 and small.get_pixelv(tiny + Vector2i.RIGHT).b8 >= 190, "1コマの帯を2px残す")
 		board.free()
 	print("末尾の暗転 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed > 0))

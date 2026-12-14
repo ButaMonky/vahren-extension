@@ -2019,7 +2019,7 @@ class Timeline extends Control:
 		_hover_heading = _heading_at(pointer)
 		var highlighted := _order_target if _order_drag else _hover_heading
 		var tracks_by_id := {}
-		var boundary := maxf(LABELS, roundf(pixel(_bands_end)))
+		var shown_end := _bands_end
 		var tracks: Array = workbench.shot.tracks
 		var visible := _visible_rows(rows.size())
 		var moving := _show_ctrl_move()
@@ -2032,8 +2032,10 @@ class Timeline extends Control:
 			var last_end := 0.0
 			for track: Dictionary in tracks:
 				last_end = maxf(last_end, track.end)
-			boundary = maxf(LABELS, roundf(pixel(ceili(last_end * FPS - 0.000001) / float(FPS))))
+			shown_end = ceili(last_end * FPS - 0.000001) / float(FPS)
 			_hover_index = -1
+		var boundary := roundf(pixel(shown_end))
+		var draw_end := shown_end > 0.0 and boundary >= LABELS and boundary < size.x
 		var spans := ControlRanges.collect(self, tracks, visible, slots)
 		for slot in range(visible.x, visible.y):
 			var item := rows.at(slot)
@@ -2050,11 +2052,16 @@ class Timeline extends Control:
 			var hidden: bool = not members.is_empty() or workbench._empty_hidden.has(source)
 			draw_rect(Rect2(0, top, size.x, row_height - 1), shade)
 			if not active and not hovered and boundary < size.x:
-				draw_rect(Rect2(boundary, top, size.x - boundary, row_height - 1), Color("#343434"))
+				var dark := maxf(LABELS, boundary)
+				draw_rect(Rect2(dark, top, size.x - dark, row_height - 1), Color("#343434"))
 			ControlRanges.draw_row(self, spans, slot, top)
 			if Layers.reserved(workbench.shot, source):
 				for x in range(LABELS, int(size.x) - 6, 8):
 					draw_line(Vector2(x, top + row_height - 1), Vector2(x + 6, top), Color("#a7a0b285"))
+			# 実機の末尾線は段ごとに描き直し、横罫線をまたがない。最短2pxの帯は線の上に描く。
+			if draw_end:
+				draw_rect(Rect2(boundary, top, 1, 1), Color("60606060"))
+				draw_rect(Rect2(boundary, top + 1, 1, row_height - 2), Color("606060c0"))
 			for i: int in members:
 				var track: Dictionary = tracks[i]
 				var selected: bool = i == workbench.selected
