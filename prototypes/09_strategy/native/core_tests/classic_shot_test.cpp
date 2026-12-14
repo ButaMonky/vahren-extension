@@ -1,5 +1,6 @@
 // #1493 段階2：原作式の技の弾（ClassicRunner）の C++ 単体試験。自作の数値だけを使う。
-// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/classic_shot_test.cpp classic_core.cpp battle_core.cpp battle_checkpoint.cpp -o classic_shot_test && ./classic_shot_test
+// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/classic_shot_test.cpp classic_core.cpp battle_*.cpp -o classic_shot_test && ./classic_shot_test
+// 全部まとめて回すときは native で：bash core_tests/run_all.sh
 // 解析資料 §11 の当たりの規則ごとに1件ずつ：動く弾の hard、止まった弾の hard=0 で1回、damage −1、−2 以下、
 // onehit、bom、next_first・next_interval・next_last・当たったとき、rush、部品の輪の上限。
 #include "battle_core.h"

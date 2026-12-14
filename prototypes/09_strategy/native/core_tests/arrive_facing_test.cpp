@@ -1,5 +1,6 @@
 // 移動命令に「着いたときの向き」を付けると、着いたあとにその向きを向くことを確かめる試験。
-// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/arrive_facing_test.cpp battle_core.cpp classic_core.cpp battle_checkpoint.cpp -o /tmp/af && /tmp/af
+// 組み立て：cd native/core && g++ -std=c++17 -I. ../core_tests/arrive_facing_test.cpp battle_*.cpp classic_core.cpp -o /tmp/af && /tmp/af
+// 全部まとめて回すときは native で：bash core_tests/run_all.sh
 #define private public
 #include "battle_core.h"
 #undef private

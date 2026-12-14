@@ -1,7 +1,8 @@
 // 当たり判定の「流れ」（shape 2、#817）の試験。曲がった道筋に沿って前線が進み、前線が通った所だけが当たり、
 // 押す向きはその場所の道筋の向きになること、tail（通った後に当たる秒数）、流され方（#818）との組み合わせ、
 // 途中保存（F5）の写しと戻しを確かめる。
-// 組み立て：cd native/core && g++ -std=c++17 -O2 -fno-fast-math -ffp-contract=off -I. ../core_tests/hazard_flow_test.cpp battle_core.cpp classic_core.cpp battle_checkpoint.cpp -o /tmp/hf && /tmp/hf
+// 組み立て：cd native/core && g++ -std=c++17 -O2 -fno-fast-math -ffp-contract=off -I. ../core_tests/hazard_flow_test.cpp battle_*.cpp classic_core.cpp -o /tmp/hf && /tmp/hf
+// 全部まとめて回すときは native で：bash core_tests/run_all.sh
 #define private public
 #include "battle_core.h"
 #undef private
