@@ -1,6 +1,14 @@
 extends "res://tests/editor_issue_1645_align_bands.gd"
 
 
+# 表示用に丸めたコマ番号だけでなく、開始を含み終了を含まない実際の字幕を調べる。
+func _text_at(board: Control, id: String, frame: int) -> bool:
+	for text: Dictionary in board.Cuts.sample(board.shot, frame / 60.0, false).texts:
+		if text.id == id:
+			return true
+	return false
+
+
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.gui_embed_subwindows = true
@@ -33,6 +41,14 @@ func _run() -> void:
 				menu.hide()
 				await _settle()
 				_check(_frames(board) == expected, "%s %s" % [label,_frames(board)])
+				var checks := [
+					["t2",43,false], ["t2",44,true], ["t2",45,true], ["t2",74,true], ["t2",75,false]
+				] if cut else [
+					["t3",10,true], ["t3",11,false], ["t3",12,false],
+					["t4",34,true], ["t4",64,true], ["t4",65,false], ["t4",66,false]
+				]
+				for c: Array in checks:
+					_check(_text_at(board,c[0],c[1]) == c[2], "%s %s %dコマ目の字幕" % [label,c[0],c[1]])
 				if cut:
 					_check(board._band_clipboard.size() == 2, "選択帯だけを切り取り")
 				elif path and context:
@@ -61,6 +77,31 @@ func _run() -> void:
 		_load_rows(board,[[1,3,7],[1,10,17],[1,30,40],[1,52,59]],["t1","t3"])
 		Align.ripple(board,true)
 		_check(_frames(board) == [[5,12],[36,43]], "選択帯の間に未選択帯がある場合")
+		_load_rows(board, [[1,3,11],[1,20,35,{"x":[[0.0,10.0],[0.2,20.0]]}],[1,60.25,82.5]], ["t0","t2"])
+		board.shot.tracks[0].end += 5e-13
+		board.shot.tracks[1].key_start = 15.0 / 60.0
+		Align.ripple(board,false)
+		var tracks: Array = board.shot.tracks
+		_check(tracks[1].start == tracks[0].end, "先行帯の終端より手前へ戻さない")
+		_check(absf(tracks[1].start - tracks[1].key_start - 5.0/60.0) < 1e-11, "曲線の読み始めとの差を維持")
+		_check(absf(tracks[2].start - 52.25/60.0) < 1e-11 and absf(tracks[2].end - 75.5/60.0) < 1e-11, "後続の端数を維持")
+		var sound := {"id":"s","kind":"audio","source":"","layer":1,"start":31.0/60.0,"end":1.0,
+			"source_clock":[31.0/60.0,0.25],"properties":{}}
+		var head := {"id":"a","kind":"text","layer":1,"start":0.0,"end":1.0/60.0,"properties":{"text":"先行"}}
+		board.edit_shot({"duration":3.0,"layer_order":"free","tracks":[head,sound]})
+		board._select_band(1,false)
+		Align.ripple(board,false)
+		var shifted: Dictionary = board.shot.tracks[1]
+		_check(shifted.start == 1.0/60.0 and shifted.source_clock == [shifted.start,0.25], "元から一致する音声時計も開始と同じ値")
+		_check(board.undo_edit() and board.shot.tracks[1].source_clock == [31.0/60.0,0.25], "元の素材時計は変更しない")
+		var original := {"id":"b","kind":"text","layer":1,"start":0.0,"end":1.0,"properties":{"text":"字幕"},
+			"keys":{"x":[[0.0,10.0,"step"],[33.0/60.0,20.0,"step"]]}}
+		var right: Dictionary = board.Cuts.split_parts(original,32.0/60.0,"c")[1]
+		board.edit_shot({"duration":3.0,"layer_order":"free","tracks":[head,right]})
+		board._select_band(0,false)
+		Align.ripple(board,true)
+		var text: Array = board.Cuts.sample(board.shot,32.0/60.0,false).texts
+		_check(board.shot.tracks.size() == 1 and text.size() == 1 and text[0].pose.x == 20.0, "分割右片の段階キーは33から32コマ目に移る")
 		board.free()
 	print("左詰め 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed > 0))
