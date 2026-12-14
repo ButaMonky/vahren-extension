@@ -340,9 +340,11 @@ func _drag(line: Control, event: InputEvent, seconds_per_pixel: float) -> bool:
 				_requested = roundf(line.time_at(line.pixel(_at) + distance.x) * line.FPS) / line.FPS
 		_plan(line, event.shift_pressed)
 		if event is InputEventMouseButton:
-			if absf(_preview - _at) > EPS:
+			var resized: bool = _draft.start != _track.start or _draft.end != _track.end
+			var edge := "start" if _left else "end"
+			# Shiftで端も動かした時だけ、通常の端操作と同じクリッピング検査を通す。
+			if absf(_preview - _at) > EPS and (not resized or board._check_clip_edge(_track, edge, _draft[edge])):
 				var before: Dictionary = board._edit_view()
-				var resized: bool = _draft.start != _track.start or _draft.end != _track.end
 				if resized:
 					board.shot.tracks[board.selected] = _draft
 				else:

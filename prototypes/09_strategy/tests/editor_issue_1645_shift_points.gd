@@ -111,6 +111,50 @@ func _run() -> void:
 		_button(line, target, false)
 		_check(board.shot.tracks.size() == 3 and board.shot.tracks[0].start == 3.0 and board.shot.tracks[0].end == 6.0 and points.visible_times(board.shot.tracks[1]) == [7.0], "予告位置で分割")
 		_check(board.undo_edit() and board.shot == before, "分割も一括取消")
+		await _clip_extension(board, false)
+		await _clip_extension(board, true)
 		board.free()
 	print("中間点連動 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# 土台と子の間にある字幕に接するまでは延ばせる。重なるときは直前のやり直しを残す。
+func _clip_extension(board: Control, left_side: bool) -> void:
+	var base := {"id":"base","kind":"portrait","source":"res://library/共通/motions/temae_yarare_sample/face_ouch.png",
+		"layer":1,"start":0.0,"end":4.0,"properties":{"x":960.0,"y":860.0,"scale":0.9}}
+	var child := base.duplicate(true)
+	child.merge({"id":"child","clip_base":"base","layer":3,"start":1.0,"end":3.0,
+		"midpoints":[1.0],"keys":{"x":[[0.0,960.0,"step"],[0.5,800.0,"step"]]}}, true)
+	var middle := {"kind":"text","id":"mid","layer":2,"start":0.0 if left_side else 3.25,
+		"end":0.75 if left_side else 4.0,"properties":{"text":"間"}}
+	board.edit_shot({"duration":4.0,"layer_order":"free","tracks":[base,middle,child]})
+	board.select_track(2)
+	board.seek(1.25)
+	board.mark_edit_saved()
+	var line: Control = board._timeline
+	line.fit_view()
+	await _settle()
+	var before: Dictionary = board.shot.duplicate(true)
+	var direction := -1.0 if left_side else 1.0
+	var edge := "start" if left_side else "end"
+	var press := Vector2(line.pixel(2.0) + direction * 3, line.HEADER + 2.5 * line.row_height)
+	var contact := Vector2(line.pixel(2.0 + direction * 0.25) + direction * 3, press.y)
+	_button(line, press, true)
+	_move(line, contact)
+	_button(line, contact, false)
+	var after: Dictionary = board.shot.duplicate(true)
+	_check(after.tracks[2][edge] == before.tracks[2][edge] + direction * 0.25 and after.tracks[2].keys == before.tracks[2].keys
+		and Board.Cuts.validate(after).is_empty() and board.is_edit_dirty(), "接するまで連動 " + edge)
+	_check(board.undo_edit() and board.shot == before and not board.is_edit_dirty(), "接する連動の取消 " + edge)
+	await _settle()
+	var history: Dictionary = board.get_edit_history()
+	var overlap := Vector2(line.pixel(2.0 + direction * 0.5) + direction * 3, press.y)
+	_button(line, press, true)
+	_move(line, overlap)
+	_check(line._points.dragging() and line._points.shown(board._current())[edge] == before.tracks[2][edge] + direction * 0.5
+		and board.shot == before, "重なる予告では未変更 " + edge)
+	_button(line, overlap, false)
+	_check(not line._points.dragging() and board.shot == before and board.selected == 2 and not board.is_edit_dirty(),
+		"土台と子の間に字幕が重なる連動は無効 " + edge)
+	_check(board.get_edit_history() == history and board.redo_edit() and board.shot == after, "やり直しを維持 " + edge)
+	await _settle()
