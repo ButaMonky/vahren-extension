@@ -3,8 +3,9 @@
 extends Control
 
 const HEAD := 23
-const ROW := 27
-const LIST_ROW := 28
+const SCENE_TOP := 25
+const ROW := 28
+const LIST_ROW := ROW
 const Selection := preload("cutscene_object_selection.gd")
 const FILTERS := ["メディアオブジェクトを表示する", "フィルタオブジェクトを表示する", "制御オブジェクトを表示する",
 	"映像(画像)系のオブジェクトを表示する", "音声系のオブジェクトを表示する"]
@@ -17,6 +18,12 @@ var _standalone := {}
 var filters := [true, true, true, true, true]
 var _scroll := VScrollBar.new()
 var _hover := -1
+var _scene_origin := Vector2.INF
+var _scene_row := -1
+var _scene_entry := {}
+var _scene_owner := {}
+var _scene_slot := -1
+var _scene_drag := false
 var _right_origin := Vector2.INF
 var _right_scroll := 0.0
 var _right_moved := false
@@ -29,17 +36,16 @@ var _frame_last := -1
 func setup(editor: Control, id: String) -> void:
 	board = editor
 	panel_id = id
-	custom_minimum_size = Vector2(124, HEAD + ROW)
+	custom_minimum_size = Vector2(124, HEAD + LIST_ROW)
 	clip_contents = true
 	add_child(_scroll)
 	_scroll.set_anchors_and_offsets_preset(PRESET_RIGHT_WIDE)
 	_scroll.offset_top = HEAD
-	_scroll.step = 0 if id != "scenes" else 1
-	if id != "scenes":
-		# ドラッグは1px単位で、矢印のあるテーマの送りは1行単位。
-		_scroll.custom_step = 1
+	_scroll.step = 0
+	_scroll.custom_step = 1
 	_scroll.value_changed.connect(func(_value: float): queue_redraw())
 	visibility_changed.connect(sync_rows)
+	visibility_changed.connect(_cancel_scene)
 	visibility_changed.connect(func(): _right_origin = Vector2.INF)
 	resized.connect(_resize_bar)
 	mouse_exited.connect(func(): _hover = -1; queue_redraw())
@@ -137,7 +143,7 @@ func _reveal_row(row: int) -> void:
 # 行単位でスクロールする。
 func _resize_bar() -> void:
 	_scroll.max_value = rows.size()
-	_scroll.page = maxf(1, (size.y - HEAD) / LIST_ROW if panel_id != "scenes" else floorf((size.y - HEAD) / ROW))
+	_scroll.page = maxf(1, (size.y - _row_top()) / LIST_ROW)
 	_scroll.visible = rows.size() > _scroll.page
 	queue_redraw()
 
@@ -148,29 +154,32 @@ func _width() -> float:
 
 
 # 余白と見出しを除いた行を返す。
+func _row_top() -> int:
+	return SCENE_TOP if panel_id == "scenes" else HEAD
+
+
 func _row_at(point: Vector2) -> int:
-	var row := int(_scroll.value) + floori((point.y - HEAD) / ROW)
-	if panel_id != "scenes":
-		row = floori((point.y - HEAD + roundi(_scroll.value * LIST_ROW)) / LIST_ROW)
-	return row if point.y >= HEAD and row < rows.size() else -1
+	var row := floori((point.y - _row_top() + roundi(_scroll.value * LIST_ROW)) / LIST_ROW)
+	return row if point.y >= _row_top() and row < rows.size() else -1
 
 
 # 見出し、選択色、鍵と表示チェックを描く。
 func _draw() -> void:
-	var font := get_theme_default_font()
 	draw_rect(Rect2(Vector2.ZERO, size), Color("202020"))
+	var selected := _selected_ids()
+	var shift := roundi(_scroll.value * LIST_ROW)
+	var title_font := preload("cutscene_ui_font.gd").regular()
+	for row in range(floori(float(shift) / LIST_ROW), rows.size()):
+		var y := _row_top() + row * LIST_ROW - shift
+		if y >= size.y:
+			break
+		if panel_id == "objects":
+			_draw_object(title_font, row, rows[row], y, selected)
+		elif panel_id == "scenes":
+			_draw_scene(title_font, row, rows[row], y)
+		else:
+			_draw_marker(title_font, row, rows[row], y)
 	if panel_id != "scenes":
-		var selected := _selected_ids()
-		var shift := roundi(_scroll.value * LIST_ROW)
-		var title_font := preload("cutscene_ui_font.gd").regular()
-		for row in range(floori(float(shift) / LIST_ROW), rows.size()):
-			var y := HEAD + row * LIST_ROW - shift
-			if y >= size.y:
-				break
-			if panel_id == "objects":
-				_draw_object(title_font, row, rows[row], y, selected)
-			else:
-				_draw_marker(title_font, row, rows[row], y)
 		# 半端に送った先頭行を見出しで覆う。
 		draw_rect(Rect2(0, 0, size.x, HEAD), Color("202020"))
 		draw_rect(Rect2(1, 1, size.x - 2, 20), Color("404040"))
@@ -189,38 +198,46 @@ func _draw() -> void:
 		for dy in [-4, 4]:
 			draw_line(Vector2(size.x - 18, 12 - dy), Vector2(size.x - 10, 12 + dy), Color.WHITE, 2.5, true)
 		return
-	draw_rect(Rect2(0, 0, size.x, HEAD), Color("404040"))
+	if _scene_slot >= 0:
+		draw_rect(Rect2(1, SCENE_TOP + _scene_slot * LIST_ROW - shift - 2, _width() - 2, 2), Color.WHITE)
+	draw_rect(Rect2(0, 0, size.x, SCENE_TOP), Color("202020"))
+	draw_rect(Rect2(1, 1, size.x - 2, 22), Color("404040"))
+	draw_rect(Rect2(0, 0, size.x, size.y), Color("585858"), false, 1)
 	for i in 4:
 		draw_rect(Rect2(6 + i % 2 * 7, 6 + floori(i / 2.0) * 7, 5, 5), Color.WHITE)
-	font = preload("cutscene_ui_font.gd").regular()
-	draw_string(font, Vector2(24, 17), "シーンリスト", HORIZONTAL_ALIGNMENT_LEFT, size.x - 92, 13)
+	var caption_width := title_font.get_string_size("シーンリスト", 0, -1, 13).x
+	draw_set_transform(Vector2(24, 17), 0, Vector2(minf(1, (size.x - 91) / caption_width), 1))
+	draw_string(title_font, Vector2.ZERO, "シーンリスト", HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
+	draw_set_transform(Vector2.ZERO)
 	var add_at := Vector2(size.x - 58, 12)
 	draw_rect(Rect2(add_at - Vector2(5, 1), Vector2(10, 2)), Color.WHITE)
 	draw_rect(Rect2(add_at - Vector2(1, 5), Vector2(2, 10)), Color.WHITE)
 	draw_rect(Rect2(size.x - 41, 11, 10, 2), Color.WHITE)
 	for dy in [-4, 4]:
 		draw_line(Vector2(size.x - 18, 12 - dy), Vector2(size.x - 10, 12 + dy), Color.WHITE, 2.5, true)
-	for row in range(int(_scroll.value), mini(rows.size(), int(_scroll.value + _scroll.page) + 1)):
-		var index := rows[row]
-		var y := HEAD + (row - int(_scroll.value)) * ROW
-		var active := index == -1
-		if active or row == _hover:
-			draw_rect(Rect2(1, y, _width() - 2, ROW - 1), Color("7070bc") if active else Color("494949"))
-		var title: String = board._scene_title() if index < 0 else ""
-		if _standalone.has(index):
-			title = board._scene_title(_standalone[index])
-		elif index < -1:
-			title = board._navigation.parents[-2-index].title
-		if index >= 0:
-			var track: Dictionary = board.shot.tracks[index]
-			title = board._scene_title(track)
-		var icon := Rect2(5, y + 5, 16, 16)
-		draw_rect(icon, Color.BLACK)
-		draw_rect(icon, Color.LIGHT_GRAY, false)
-		for j in 4:
-			for dx in [1, 13]:
-				draw_rect(Rect2(5 + dx, y + 6 + j * 4, 2, 2), Color.WHITE)
-		draw_string(font, Vector2(26, y + 19), title, HORIZONTAL_ALIGNMENT_LEFT, _width() - 28, 14)
+
+
+func _draw_scene(font: Font, row: int, index: int, y: int) -> void:
+	var active := index == -1
+	if active or row == _hover:
+		draw_rect(Rect2(1, y, _width() - 2, LIST_ROW - 2), Color("7070bc") if active else Color("494949"))
+	var title: String = board._scene_title() if index < 0 else ""
+	if _standalone.has(index):
+		title = board._scene_title(_standalone[index])
+	elif index < -1:
+		title = board._navigation.parents[-2-index].title
+	if index >= 0:
+		var track: Dictionary = board.shot.tracks[index]
+		title = board._scene_title(track)
+	var icon := Rect2(5, y + 4, 18, 18)
+	draw_rect(icon, Color.WHITE)
+	draw_rect(icon.grow(-1), Color.BLACK)
+	for j in 6:
+		for dx in [1, 15]:
+			draw_rect(Rect2(5 + dx, y + 5 + j * 3, 2, 1), Color.LIGHT_GRAY)
+	for dy in [8, 18]:
+		draw_rect(Rect2(9, y + dy, 10, 1), Color("888888"))
+	draw_string(font, Vector2(26, y + 18), title, HORIZONTAL_ALIGNMENT_LEFT, _width() - 28, 14)
 
 
 func _draw_object(font: Font, row: int, index: int, y: int, selected: Dictionary) -> void:
@@ -320,16 +337,78 @@ func _list_pointer(event: InputEvent) -> bool:
 		var delta: Vector2 = event.position - _right_origin
 		_right_moved = _right_moved or delta.length() >= 4.0
 		if _right_moved:
-			_scroll.value = _right_scroll - (delta.y / LIST_ROW if panel_id != "scenes" else roundf(delta.y / ROW))
+			var steps := delta.y / LIST_ROW
+			_scroll.value = _right_scroll - (roundf(steps) if panel_id == "scenes" else steps)
 			_hover = _row_at(event.position)
 			queue_redraw()
 		return true
 	return false
 
 
+func _cancel_scene() -> void:
+	_scene_origin = Vector2.INF
+	_scene_entry = {}
+	_scene_owner = {}
+	_scene_drag = false
+	_scene_slot = -1
+	queue_redraw()
+
+
+# 名前を押した時点では開かず、ドラッグとクリックを解放時に区別する。
+func _scene_pointer(event: InputEvent) -> bool:
+	if event is InputEventMouseButton and event.pressed:
+		_cancel_scene()
+		if event.button_index != MOUSE_BUTTON_LEFT or _right_origin != Vector2.INF:
+			return false
+		_scene_row = _row_at(event.position)
+		if _scene_row < 0:
+			return false
+		var key := rows[_scene_row]
+		_scene_entry = _standalone.get(key, {})
+		if key == -1:
+			_scene_entry = board._navigation.current_scene(board)
+		if _scene_entry.is_empty() and (_scene_row != 0 or key != -2):
+			return false
+		_scene_origin = event.position
+		_scene_owner = board.shot
+		return true
+	if _scene_origin == Vector2.INF:
+		return false
+	var release: bool = event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT
+	if not release and not event is InputEventMouseMotion:
+		return false
+	if not is_same(_scene_owner, board.shot) or (not release and not event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+		_cancel_scene()
+		return true
+	_scene_drag = _scene_drag or _scene_origin.distance_to(event.position) >= 4
+	_scene_slot = -1
+	if _scene_drag and Rect2(0, SCENE_TOP, _width(), size.y - SCENE_TOP).has_point(event.position):
+		var entries: Array = board._navigation.document(board.shot).get("editor_scenes", [])
+		if _scene_row > 0 and _scene_row <= entries.size() and is_same(entries[_scene_row - 1], _scene_entry):
+			var y: float = event.position.y + roundi(_scroll.value * LIST_ROW) - SCENE_TOP
+			# 下へは次の行に5px入ってから、上へは前の行の末端から5pxで移動。
+			var offset := 4 if y < _scene_row * LIST_ROW else LIST_ROW - 5
+			_scene_slot = clampi(floori((y + offset) / LIST_ROW), 1, entries.size() + 1)
+			if _scene_slot in [_scene_row, _scene_row + 1]:
+				_scene_slot = -1
+	queue_redraw()
+	if release:
+		var entry := _scene_entry
+		var slot := _scene_slot
+		var click := not _scene_drag and _row_at(event.position) == _scene_row
+		_cancel_scene()
+		if slot >= 0:
+			board._navigation.reorder_scene(board, entry, slot - (2 if slot > _scene_row else 1))
+		elif click and _scene_row == 0:
+			board._navigation.back_to(board, 0)
+		elif click and not is_same(entry.shot, board.shot):
+			board._navigation.switch_scene(board, entry)
+	return true
+
+
 # 行の選択、表示、鍵は既存の編集操作を使う。
 func _gui_input(event: InputEvent) -> void:
-	if _list_pointer(event):
+	if (panel_id == "scenes" and _scene_pointer(event)) or _list_pointer(event):
 		accept_event()
 		return
 	if event is InputEventMouseMotion:
@@ -356,9 +435,6 @@ func _gui_input(event: InputEvent) -> void:
 			board._add_marker()
 		return
 	var row := _row_at(event.position)
-	if row >= 0 and panel_id == "scenes" and _standalone.has(rows[row]):
-		board._navigation.switch_scene(board, _standalone[rows[row]])
-		return
 	if row >= 0 and panel_id == "scenes" and rows[row] < -1:
 		board._navigation.back_to(board, -2-rows[row])
 		return

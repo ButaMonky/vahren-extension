@@ -126,7 +126,7 @@ func back_to(board: Control, depth: int) -> void:
 		board._record_edit("子シーンの変更を反映", parent.view)
 	board.history_changed.emit()
 
-# 一覧の独立シーンはRootの帯に含めず、作成順に並べる。
+# 一覧の独立シーンはRootの帯に含めず、一覧の順に並べる。
 func next_title(root: Dictionary) -> String:
 	var names := {}
 	for item: Dictionary in root.get("editor_scenes", []):
@@ -202,3 +202,25 @@ func delete_scene(board: Control) -> void:
 				board.shot.erase("editor_scenes")
 			board._changed("シーンを削除", before)
 			return
+
+
+# 一覧の順序だけを変更する。独立面を開いている間の変更は親に戻るときに記録する。
+func reorder_scene(board: Control, entry: Dictionary, destination: int) -> void:
+	if not parents.is_empty() and current_scene(board).is_empty():
+		return
+	var entries: Array = document(board.shot).get("editor_scenes", [])
+	if destination < 0 or destination >= entries.size() or board._media_import_thread != null:
+		return
+	for i in entries.size():
+		if not is_same(entries[i], entry) or i == destination:
+			continue
+		board._finish_current_gesture()
+		var before: Dictionary = board._edit_view()
+		entries.remove_at(i)
+		entries.insert(destination, entry)
+		if parents.is_empty():
+			board._changed("シーンの順序を変更", before)
+		else:
+			board._scenes.sync_rows()
+			board.edited.emit()
+		return
