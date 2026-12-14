@@ -58,8 +58,14 @@ func draw(canvas: Control, band: Rect2, labels: int) -> void:
 	var reverse := 18 - 2*w - h
 	# 下辺のすぐ下は段の罫線。細い帯は反対側の線を覆わない。
 	var depth := 3 if h > 2 else 2
-	canvas.draw_texture_rect_region(_horizontal, Rect2(left,y-1,length,depth),
-			Rect2(posmod(offset,PERIOD),0,length,depth))
+	# 右上で縦方向に曲がる破線は、角より先の上側の縁を塗らない。
+	var turn := int(right == x+w and ABOVE[w % PERIOD] == "1" and BEFORE[w % PERIOD] == "0")
+	if length > turn:
+		canvas.draw_texture_rect_region(_horizontal, Rect2(left,y-1,length-turn,depth),
+				Rect2(posmod(offset,PERIOD),0,length-turn,depth))
+	if turn:
+		canvas.draw_texture_rect_region(_horizontal, Rect2(right,y,1,depth-1),
+				Rect2(w % PERIOD,1,1,depth-1))
 	var bottom := 2 if h > 2 else 1
 	canvas.draw_texture_rect_region(_horizontal, Rect2(left,y+h+1-bottom,length,bottom),
 			Rect2(posmod(reverse+offset,PERIOD),2-bottom,length,bottom))
@@ -71,6 +77,7 @@ func draw(canvas: Control, band: Rect2, labels: int) -> void:
 		return
 	if right == x+w:
 		canvas.draw_rect(Rect2(right+1,y,1,1), Color(INK, int(AFTER[w % PERIOD])/16.0))
+		canvas.draw_rect(Rect2(right+1,y+h,1,1), Color(INK, int(AFTER[(w+h) % PERIOD])/16.0))
 		var inset := int(w > 1)
 		canvas.draw_texture_rect_region(_vertical, Rect2(right-inset,y+1,2+inset,h-1),
 				Rect2(1-inset,posmod(w+1,PERIOD),2+inset,h-1))
@@ -78,6 +85,8 @@ func draw(canvas: Control, band: Rect2, labels: int) -> void:
 		var outside := int(x > labels)
 		if outside and phase > 0 and phase <= PERIOD/2:
 			canvas.draw_rect(Rect2(x-1,y,1,1), Color(INK, 1.0/16.0))
+		if outside and BEFORE[posmod(reverse,PERIOD)] == "1":
+			canvas.draw_rect(Rect2(x-1,y+h,1,1), Color(INK, 1.0/16.0))
 		var width := 1 + outside + int(w > 1)
 		# 角は上辺の縁と重なるので、最初の1画素だけ内側を半分にする。
 		var corner := int(width > 1 + outside and h > 2)
@@ -87,3 +96,47 @@ func draw(canvas: Control, band: Rect2, labels: int) -> void:
 		if corner:
 			canvas.draw_texture_rect_region(_vertical, Rect2(x+1,y+2,1,h-2), Rect2(2,source+1,1,h-2))
 			canvas.draw_rect(Rect2(x+1,y+1,1,1),Color(INK, int(AFTER[source])/32.0))
+
+
+# ObjectHover の中心は不透明度160/255。両脇は半分、外角は1/4、内角は3/4。
+# 見切れた帯の左端に新しい枠を作らないよう、各辺を描く直前に切る。
+func draw_hover(canvas: Control, band: Rect2, labels: int) -> void:
+	var x := roundi(band.position.x)
+	var y := roundi(band.position.y)
+	var w := roundi(band.end.x) - x
+	var h := roundi(band.end.y) - y
+	if w < 1 or h < 1:
+		return
+	var clip := Rect2i(labels, y-1, maxi(0, floori(canvas.size.x)-labels), h+1)
+	_hover_strip(canvas, clip, Rect2i(x,y-1,w,1), 80)
+	for side in [x-1,x+w]:
+		_hover_strip(canvas, clip, Rect2i(side,y-1,1,1), 40)
+		_hover_strip(canvas, clip, Rect2i(side,y,1,h), 80)
+	_hover_ring(canvas, clip, Rect2i(x,y,w,h), 160, 160)
+	if w > 2 and h > 2:
+		_hover_ring(canvas, clip, Rect2i(x+1,y+1,w-2,h-2), 80, 120)
+
+
+func _hover_ring(canvas: Control, clip: Rect2i, box: Rect2i, alpha: int, corner: int) -> void:
+	var x := box.position.x
+	var y := box.position.y
+	var w := box.size.x
+	var h := box.size.y
+	for row in range(y, y+h, maxi(1,h-1)):
+		if alpha == corner:
+			_hover_strip(canvas, clip, Rect2i(x,row,w,1), alpha)
+		else:
+			_hover_strip(canvas, clip, Rect2i(x,row,1,1), corner)
+			if w > 1:
+				_hover_strip(canvas, clip, Rect2i(x+w-1,row,1,1), corner)
+			if w > 2:
+				_hover_strip(canvas, clip, Rect2i(x+1,row,w-2,1), alpha)
+	if h > 2:
+		for col in range(x, x+w, maxi(1,w-1)):
+			_hover_strip(canvas, clip, Rect2i(col,y+1,1,h-2), alpha)
+
+
+func _hover_strip(canvas: Control, clip: Rect2i, strip: Rect2i, alpha: int) -> void:
+	var visible := strip.intersection(clip)
+	if visible.has_area():
+		canvas.draw_rect(Rect2(visible), Color(1,1,1,alpha/255.0))

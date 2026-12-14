@@ -2094,6 +2094,7 @@ class Timeline extends Control:
 			if draw_end:
 				draw_rect(Rect2(boundary, top, 1, 1), Color("60606060"))
 				draw_rect(Rect2(boundary, top + 1, 1, row_height - 2), Color("606060c0"))
+			var hover_band := Rect2()
 			var outlines: Array[Rect2] = []
 			for i: int in members:
 				var track: Dictionary = tracks[i]
@@ -2118,7 +2119,7 @@ class Timeline extends Control:
 					if shown.has_area():
 						_draw_band_name(font, track, band, shown)
 					if i == _hover_index:
-						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
+						hover_band = band
 					if not moving and (selected or (not workbench._ctrl_bands and workbench._band_selection.has(track.id))):
 						outlines.append(band)
 					if track.has("midpoints"):
@@ -2136,6 +2137,8 @@ class Timeline extends Control:
 				if not workbench._key_selection.is_empty():
 					tracks_by_id[track.id] = [Cuts.key_origin(track), top + row_height * 0.5]
 			# 隣の帯が外縁を覆わないように段内の帯を先に描く。
+			if hover_band.has_area():
+				_outline.draw_hover(self, hover_band, int(LABELS))
 			for outline in outlines:
 				_outline.draw(self, outline, int(LABELS))
 			# 両側の帯を先に描き、境界の半透明部分が隣の帯に隠れないようにする。
