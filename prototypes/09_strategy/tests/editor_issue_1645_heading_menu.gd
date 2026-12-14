@@ -64,5 +64,68 @@ func _run() -> void:
 		await _settle()
 		_check(board._layer_panel.is_visible_in_tree() and board._layer_panel.target == 2, "指定段の設定を開く")
 		board.free()
+		await _check_layer_tab()
 	print("段名メニュー 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# 選択中の帯とは異なる第2段を見出しから指定する。
+func _open_second_layer(board: Control) -> void:
+	var line: Control = board._timeline
+	await _right(line, Vector2(36, line.HEADER + line.row_height * 1.5))
+	var menu := board.find_child("StoryLayerMenu", true, false) as PopupMenu
+	menu.index_pressed.emit(2)
+	menu.hide()
+	await _settle()
+
+
+# 設定タブが裏にある場合だけ切り替え、追従の設定と選択中の帯を保つ。
+func _check_layer_tab() -> void:
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration":8.0, "layer_order":"free", "layer_names":{"1":"甲段", "2":"乙段"}, "tracks":[
+		{"id":"a", "kind":"text", "layer":1, "start":0.0, "end":4.0, "properties":{"text":"甲"}},
+		{"id":"b", "kind":"text", "layer":2, "start":0.0, "end":4.0, "properties":{"text":"乙"}}]})
+	board.select_track(0)
+	board.seek(1.25)
+	var layout := board._panel_layout
+	var panel := board._layer_panel
+	var original := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	await _settle()
+	_check(not panel.is_visible_in_tree(), "設定欄は閉じている")
+	await _open_second_layer(board)
+	_check(panel.is_visible_in_tree() and panel._title.text == "乙段", "閉じた設定を指定段で開く")
+	layout._set_open("text", true)
+	layout._join("text", {})
+	layout._join("layer", layout._group_of("text"))
+	var group := layout._group_of("layer")
+	await _settle()
+	for follow in [true, false]:
+		panel._toggle_follow(0)
+		board.select_track(0)
+		var text_tab := board.find_child("StoryTab_text", true, false) as Button
+		text_tab.pressed.emit()
+		await _settle()
+		_check(group.active == "text" and not panel.is_visible_in_tree() and panel.follow == follow, "通常のタブ切替")
+		board._timeline.grab_focus()
+		await _open_second_layer(board)
+		_check(board._timeline.has_focus() and is_instance_valid(text_tab), "時間軸のフォーカスと既存のタブを維持")
+		var layer_tab := board.find_child("StoryTab_layer", true, false) as Button
+		_check(group.active == "layer" and layer_tab.button_pressed and panel.is_visible_in_tree(), "設定タブを表へ")
+		_check(panel.target == 2 and panel._title.text == "乙段" and panel._member == 1, "選択した帯ではなく指定段")
+		_check(group.tabs == ["text", "layer"] and panel.follow == follow, "タブ順と追従を維持")
+		_check(board.selected == 0 and board.time == 1.25 and board.shot == original and board.get_edit_history() == history, "作品・履歴・選択・時刻を維持")
+		await _open_second_layer(board)
+		_check(panel.is_visible_in_tree() and panel.target == 2 and panel._title.text == "乙段", "再指定しても設定タブを維持")
+	layout._detach("layer")
+	await _settle()
+	var detached := panel.get_window()
+	await _open_second_layer(board)
+	_check(detached != root and panel.get_window() == detached and detached.title == "乙段" and panel.is_visible_in_tree(), "別窓のまま指定段")
+	_check(board.shot == original and board.get_edit_history() == history and board.selected == 0 and board.time == 1.25, "別窓でも編集状態を維持")
+	layout._integrate("layer")
+	await _settle()
+	board.free()
+	await _settle()
