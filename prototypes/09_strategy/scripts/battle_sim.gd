@@ -4549,7 +4549,15 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					rig = base.get("data", {})
 					source = base.get("path", "")
 				if custom or not rig.is_empty() or adjusted:
-					overrides[key] = _add_motion_type(id, definition, source, rig, skill if custom else {}, type_index, followup)
+					# 部隊の技（leader_skill）が無いときは、兵種の欄 classic_skills の技を持たせる（#2089）。今までは、
+					# 能力を上げる技などで型を作り直すと兵種の技が外れ、隊長だけ技を使わなくなっていた（部下は兵種の型のまま）。
+					var own := _type_classic_list(definition) if not custom else []
+					if not own.is_empty():
+						followup = {"classic": own[0].classic}
+						more = []
+						for entry: Dictionary in own.slice(1):
+							more.append(entry)
+					overrides[key] = _add_motion_type(id, definition, source, rig, skill if custom else (own[0].skill if not own.is_empty() else {}), type_index, followup)
 					# 型の姿（段階 S5）：技の付け替え・unit_skills が今の兵種と攻撃の技を型から読む。
 					unit_skills.forms[overrides[key]] = [id, String(squad.get("leader_skill_id", "")) if custom else ""]
 					_name_summon_skill(overrides[key], String(squad.get("leader_skill_id", "")))
