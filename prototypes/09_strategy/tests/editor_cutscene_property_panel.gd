@@ -63,6 +63,7 @@ func _run() -> void:
 	_edit_in_preview()
 	await _check_property_detail_sync()
 	_check_caption_speed()
+	await _wheel_during_drag()
 	await _finish()
 
 
@@ -136,6 +137,68 @@ func _drag_slider() -> void:
 	await process_frame
 	_check(_shot != before and _history() == count + 1 and _work.undo_edit() and _shot == before,
 		"一回のドラッグで何回か値が変わってもUndo一回で戻る")
+
+
+# 左ボタン保持中にホイールで加えた量は、横に動かしていない次の入力で失わない。
+func _wheel_during_drag() -> void:
+	for button in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		await _check_drag_wheel("x", button, false)
+		await _check_drag_wheel("x", button, true)
+		await _check_drag_wheel("opacity", button, false)
+
+
+func _check_drag_wheel(prop: String, button: MouseButton, fine: bool) -> void:
+	var up := button == MOUSE_BUTTON_WHEEL_UP
+	# 透明度は2%から下限へ、または98%から上限へ、端を十分に越えてドラッグする。
+	_shot = {"duration": 4.0, "tracks": [{"id": "wheel", "kind": "text", "start": 0.0, "end": 4.0,
+		"properties": {"text": "設定", "x": 960.0, "y": 540.0, "opacity": 0.98 if up else 0.02}}]}
+	_work.edit_shot(_shot)
+	_work.select_track(0)
+	_work.seek(PLAYHEAD)
+	await process_frame
+	await process_frame
+	var before := _shot.duplicate(true)
+	var bar: Control = _field(prop).get("bar")
+	var start := bar.global_position + Vector2(30, 10)
+	var dx := 4 if prop == "x" else (-20 if up else 20)
+	var point := start + Vector2(dx, 0)
+	_mouse(start, true, false, false, false)
+	_slider_motion(point)
+	var dragged := _number_at(prop)
+	var amount := 0.01 if fine else 1.0
+	var expected := dragged + (amount if up else -amount)
+	var label := "%s Ctrl%s＋ホイール%s" % [prop, "＋Shift" if fine else "", "上" if up else "下"]
+	for down in [true, false]:
+		var wheel := InputEventMouseButton.new()
+		wheel.position = point
+		wheel.global_position = point
+		wheel.button_index = button
+		wheel.button_mask = MOUSE_BUTTON_MASK_LEFT
+		wheel.ctrl_pressed = true
+		wheel.shift_pressed = fine
+		wheel.pressed = down
+		root.push_input(wheel, true)
+	var reached := dragged > 960.0 if prop == "x" else dragged == (0.0 if up else 100.0)
+	_check(reached and absf(_number_at(prop) - expected) < 0.00001, label + "で調整")
+	_slider_motion(point + Vector2.DOWN)
+	_check(absf(_number_at(prop) - expected) < 0.00001, label + "の後、縦1pxだけなら値を保つ")
+	_mouse(point + Vector2.DOWN, false, false, false, false)
+	await process_frame
+	var edited := _shot.duplicate(true)
+	var stored := expected if prop == "x" else 1.0 - expected / 100.0
+	_check(absf(edited.tracks[0].properties[prop] - stored) < 0.00001
+		and _field(prop)._display_number() == "%.2f" % expected, label + "で確定した値と表示")
+	_check(_history() == 1 and _work.undo_edit() and _shot == before, label + "を含むドラッグを一度で戻す")
+	_check(_work.redo_edit() and _shot == edited, label + "をまとめてやり直す")
+
+
+# 数値欄の横移動と縦移動を同じ押下中に送る。
+func _slider_motion(point: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(motion, true)
 
 
 func _outside_band() -> void:

@@ -184,7 +184,16 @@ func _input_bar(event: InputEvent) -> void:
 		if event.pressed and editable:
 			# Ctrl＋Shift＋ホイールは最小単位ずつ。
 			var amount := _unit() if event.shift_pressed else _increment(false)
+			var before := value
 			value += amount * (1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
+			# 相対ドラッグの基準には、上下限で止まった分を除く実際の増減だけを反映する。
+			if held and not _jump_drag and value != before:
+				if (before == max_value and not allow_greater) or (before == min_value and not allow_lesser):
+					# 端から内側へ戻したときは、ドラッグで端を越えた距離を持ち越さない。
+					origin.x = event.position.x
+					start_value = value
+				else:
+					start_value += value - before
 		bar.accept_event()
 		return
 	bar.accept_event()
