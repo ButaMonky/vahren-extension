@@ -214,7 +214,9 @@ static func frame_rect(look: Dictionary, tex_size: Vector2, age_seconds: float) 
 static func angle(look: Dictionary, screen_heading: Vector2, age_seconds: float) -> float:
 	var a := 0.0
 	if (look.face or look.wave_face) and screen_heading.length_squared() > 1e-8:
-		a = screen_heading.angle()
+		# 原作の d360 の絵は「上（北）向き」に描く決まり（矢の名前の N、鞭や弾の縦長の絵。h が進む向きの長さ）。
+		# 上向きの絵を進む向きへ向けるので 90 度足す（#2105）。
+		a = screen_heading.angle() + PI / 2.0
 		if look.face:
 			a -= deg_to_rad(float(look.get("face_adj", 0.0)))
 	if look.spin != 0.0:
