@@ -80,7 +80,12 @@ func _advance(first := false) -> void:
 	if _arrow == 0:
 		return
 	var before: float = line._view_start
-	line.scroll_to_time(before + _arrow * 100.0 / line.FPS)
+	# 端に当たって表示が動かないときは、再生追従を止めない。
+	var last := maxf(0.0, line.scroll_length() - line._visible_duration())
+	var target := clampf(before + _arrow * 100.0 / line.FPS, 0.0, last)
+	if target == before:
+		return
+	line.scroll_to_time(target)
 	if not is_equal_approx(before, line._view_start):
 		_repeat.start(0.52 if first else 0.033)
 
