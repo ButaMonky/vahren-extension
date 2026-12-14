@@ -4,6 +4,8 @@
 #   ・一覧で選んだ兵種は、右の情報パネル（unit_profile_panel.gd）に出す。
 #   ・戦闘は Bridge.test_battle に渡して main.tscn を開く。戦闘中の [Backspace] でこの画面に戻る。
 #   ・最後の編成は user://test_battle_picker.json に覚えておく（作品のデータには入れない）。
+#   ・戦闘時間（秒）を上の帯で変えられる（戦闘の stage の time_limit_sec に書く。1〜3600、#2122）。
+#   ・味方・敵の欄にも小さいユニット絵を出し、右クリックで「外す」（#2122）。
 #   ・data/test_units.json の兵種（かかしなど）は、どの戦場でも一覧に足す。
 #   ・速さ（#2116）：戦場のファイルは裏の処理で読み（test_battle_stage_cache.gd）、読み終わるまで画面は先に出す。
 #     一覧の小さいユニット絵は、見えている行から少しずつ読む。戦闘の画面（main.tscn）も選んでいる間に裏で読んでおく。
@@ -15,6 +17,7 @@ const StageCache := preload("res://scripts/test_battle_stage_cache.gd")
 const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 const UnitProfilePanel := preload("res://scripts/unit_profile_panel.gd")
 const SquadBuilder := preload("res://scripts/test_battle_squads.gd")
+const BattleTime := preload("res://scripts/battle_time.gd")
 const SELF_SCENE := "res://scenes/test_battle_picker.tscn"
 const BATTLE_SCENE := "res://scenes/main.tscn"
 const REMEMBER := "user://test_battle_picker.json"
@@ -46,6 +49,7 @@ var _ids: Array[String] = []
 var _profile := UnitProfilePanel.new()
 var _trees: Array[Tree] = []
 var _count := SpinBox.new()
+var _seconds := SpinBox.new()   # 戦闘時間（秒）
 var _status := Label.new()
 
 
@@ -70,6 +74,8 @@ func _ready() -> void:
 	_build()
 	if saved.get("teams") is Array and saved.get("stage_file") == stage_file:
 		_pending_teams = saved.teams
+	if BattleTime.authored_seconds(saved.get("seconds")) > 0:
+		_seconds.value = BattleTime.authored_seconds(saved.get("seconds"))
 	_load_stage(stage_file)
 	_refresh_teams()
 
@@ -127,6 +133,11 @@ func _build() -> void:
 	_count.max_value = 9999
 	_count.value = 1
 	top.add_child(_count)
+	top.add_child(_text("　戦闘時間（秒）："))
+	_seconds.min_value = 1
+	_seconds.max_value = BattleTime.MAX_AUTHORED_SECONDS
+	_seconds.value = BattleTime.DEFAULT_SECONDS
+	top.add_child(_seconds)
 	_start_button.text = "戦闘開始"
 	_start_button.pressed.connect(_start_battle)
 	top.add_child(_start_button)
@@ -168,6 +179,11 @@ func _team_column(team: int) -> Control:
 	tree.hide_root = true
 	tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tree.item_selected.connect(func() -> void: _show_tree_unit(team))
+	# 右クリックでその行を外す（隊長の行なら部隊ごと）。
+	tree.allow_rmb_select = true
+	tree.item_mouse_selected.connect(func(_at: Vector2, button: int) -> void:
+		if button == MOUSE_BUTTON_RIGHT:
+			_remove_row(team))
 	box.add_child(tree)
 	_trees.append(tree)
 	return box
@@ -326,12 +342,22 @@ func _refresh_teams() -> void:
 			var squad: Dictionary = squads[s]
 			var row := tree.create_item(root)
 			row.set_text(0, "隊長：" + _name_of(String(squad.leader)))
+			_set_tree_icon(row, String(squad.leader), team)
 			row.set_metadata(0, [s, -1, String(squad.leader)])
 			var troops: Array = squad.troops
 			for t in troops.size():
 				var sub := tree.create_item(row)
 				sub.set_text(0, "%s ×%d" % [_name_of(String(troops[t].type)), int(troops[t].count)])
+				_set_tree_icon(sub, String(troops[t].type), team)
 				sub.set_metadata(0, [s, t, String(troops[t].type)])
+
+
+# 味方・敵の欄の行に小さいユニット絵（その陣営の色）を付ける。
+func _set_tree_icon(row: TreeItem, id: String, team: int) -> void:
+	var icon := _icons.texture(units, id, team) if _icons != null else null
+	if icon != null:
+		row.set_icon(0, icon)
+		row.set_icon_max_width(0, UnitChip.CHIP_SIZE)
 
 
 func _name_of(id: String) -> String:
@@ -343,7 +369,8 @@ func _start_battle() -> void:
 		_status.text = "　味方と敵に1部隊ずつ以上足してください"
 		return
 	var battle := SquadBuilder.battle_stage(stage, teams)
-	var setup := {"stage_file": stage_file, "teams": teams.duplicate(true)}
+	battle[BattleTime.RULE_FIELD] = int(_seconds.value)
+	var setup := {"stage_file": stage_file, "teams": teams.duplicate(true), "seconds": int(_seconds.value)}
 	var file := FileAccess.open(REMEMBER, FileAccess.WRITE)
 	if file != null:
 		file.store_string(JSON.stringify(setup))

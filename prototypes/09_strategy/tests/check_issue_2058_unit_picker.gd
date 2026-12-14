@@ -128,8 +128,46 @@ func _initialize() -> void:
 	Cache.remember(second)
 	_check(not Cache.remembered("stage.json", first.time).is_empty() and Cache.remembered("stage.json", first.time + 1).is_empty(),
 		"読んだ戦場を覚えておき、時刻が違えば使わない")
+	_map = map
+	_data = data
+	_picker = load("res://scenes/test_battle_picker.tscn").instantiate()
+	root.add_child(_picker)
+
+
+var _map: Variant
+var _data: Dictionary
+var _picker: Node
+var _frames := 0
+
+
+func _process(_delta: float) -> bool:
+	_frames += 1
+	if _frames < 2:
+		return false
+	var map: Variant = _map
+	var data := _data
+	# #2122：編成画面の戦闘時間と、味方・敵の欄の絵・右クリックで外す。
+	var picker: Node = _picker
+	picker._load_stage("stage.json", true)
+	picker.teams = [[{"leader": "soldier", "troops": [{"type": "soldier", "count": 2}]}], [{"leader": "soldier", "troops": []}]]
+	picker._refresh_teams()
+	picker._seconds.value = 42
+	var row: TreeItem = picker._trees[0].get_root().get_first_child()
+	_check(row.get_icon(0) != null or picker.units.soldier.get("chip") == null, "味方の欄の行に小さいユニット絵を付ける")
+	row.get_first_child().select(0)
+	picker._trees[0].item_mouse_selected.emit(Vector2.ZERO, MOUSE_BUTTON_RIGHT)
+	_check((picker.teams[0][0].troops as Array).is_empty(), "右クリックで部下の行を外す")
+	var made: Dictionary = Squads.battle_stage(picker.stage, picker.teams)
+	made["time_limit_sec"] = int(picker._seconds.value)
+	var timed := Sim.new()
+	made["_owners"] = ["a", "b"]
+	made["_attack_team"] = 0
+	timed.setup(map, made, Loader.units_for(made), data.rules.duplicate(true), 3, [], EffectData.effects_v2(data.effects), data.move_types)
+	_check(timed.time_limit_ticks() == 42 * int(timed.rate()), "編成画面の戦闘時間が戦闘に効く（%d）" % timed.time_limit_ticks())
+	picker.queue_free()
 	print("check_issue_2058_unit_picker: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+	return true
 
 
 func _check(ok: bool, what: String) -> void:
