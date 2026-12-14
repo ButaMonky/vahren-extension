@@ -66,6 +66,14 @@ func _draw() -> void:
 	draw_rect(_thumb(), INK)
 
 
+# 青い倍率を操作できる部分にだけ実機と同じ案内を出す。
+func _get_tooltip(point: Vector2) -> String:
+	if line == null or _drag != Drag.NONE or _arrow != 0 or _context:
+		return ""
+	var scale_area := Rect2(0, 0, minf(size.x, line.LABELS), size.y)
+	return "レイヤー表示の拡大率を変更" if scale_area.has_point(point) else ""
+
+
 func _slide(x: float) -> void:
 	if _drag == Drag.SCALE_BARS:
 		line.set_scale_level(clampi(floori((x - 6) / 3), 0, SCALE.size() - 1))
