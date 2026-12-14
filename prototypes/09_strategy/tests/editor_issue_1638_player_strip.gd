@@ -47,6 +47,7 @@ func _strip(board: Board, separate: bool) -> void:
 	_check(strip.get_pixel(96,4).r8==96 and strip.get_pixel(107,35).r8==96,"つまみの両端")
 	_check(strip.get_pixel(120,17).r8==72 and strip.get_pixel(120,22).r8==72,"6pxの溝")
 	_check(strip.get_pixel(120,16).r8==32 and strip.get_pixel(120,23).r8==32,"溝の上下")
+	_tooltips(board)
 	var point := player.volume.key.get_global_rect().get_center()
 	var master := AudioServer.get_bus_volume_db(0)
 	var start := player.volume.percent
@@ -67,3 +68,34 @@ func _strip(board: Board, separate: bool) -> void:
 	await _drag(win,player.scrub.get_global_rect().get_center(),Vector2.ZERO)
 	await _settle()
 	_check(absf(board.time-2.5)<0.05,"シークバーの中央へ")
+
+
+
+# 統合／別窓の同じ操作列で、実コントロールが返す説明を確かめる。
+func _tooltips(board: Board) -> void:
+	var player := board._scene_player
+	var shot := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var previous_time: float = board.time
+	var monitor_gain: float = board._canvas.monitor_gain
+	var master_gain := AudioServer.get_bus_volume_db(0)
+	var buttons: Dictionary[String, Button] = {}
+	for child in player.controls.get_children():
+		if child is Button:
+			buttons[child.text] = child
+	var stop: Button = buttons.get("■")
+	var zoom: Button = buttons.get("⊕")
+	var scenes: Button = buttons.get("☷")
+	_check(stop != null and stop.get_tooltip(stop.size * 0.5) == "プレビュー停止", "シーン再生: 停止のツールチップ")
+	var volume := player.volume.key
+	_check(volume.get_tooltip(volume.size * 0.5) == "プレビュー再生の音量を変更", "シーン再生: 音量のツールチップ")
+	_check(zoom != null and zoom.get_tooltip(zoom.size * 0.5) == "プレビュー表示の拡大率を変更", "シーン再生: 拡大のツールチップ")
+	_check(player.play.get_tooltip() == "再生" and player.previous.get_tooltip() == "前のコマ" \
+		and player.next.get_tooltip() == "次のコマ" and scenes != null and scenes.get_tooltip() == "シーンリスト", "残り4個の説明は不変")
+	var edit_row := board._preview_row
+	_check(edit_row.stop.get_tooltip() == "停止して再生開始位置へ" \
+		and edit_row.volume.key.get_tooltip() == "プレビュー再生の音量を変更" \
+		and edit_row.lens.key.get_tooltip() == "拡大表示", "編集プレビュー側の独立した説明は不変")
+	_check(board.shot == shot and board.get_edit_history() == history and board.time == previous_time \
+		and not board._playing and board._canvas.monitor_gain == monitor_gain \
+		and AudioServer.get_bus_volume_db(0) == master_gain, "作品・履歴・再生位置・音量は不変")
