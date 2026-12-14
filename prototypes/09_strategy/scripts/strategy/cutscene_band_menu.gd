@@ -5,6 +5,7 @@ const RangeCut := preload("cutscene_range_cut.gd")
 const Alignment := preload("cutscene_band_alignment.gd")
 const LengthDialog := preload("cutscene_length_dialog.gd")
 
+const Split := preload("cutscene_band_split.gd")
 const Points := preload("cutscene_band_points.gd")
 const Groups := preload("cutscene_band_groups.gd")
 const Keys := preload("cutscene_key_tools.gd")
@@ -21,7 +22,10 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var popup := PopupMenu.new()
 	popup.name = &"StoryBandMenu"
 	var track: Dictionary = board.shot.tracks[index]
-	var ids: Dictionary = board._band_targets(track, not board._band_selection.has(track.id))
+	var clicked_outside: bool = not board._band_selection.has(track.id)
+	var ids: Dictionary = board._band_targets(track, clicked_outside)
+	# 選択外の帯を右クリックした場合は、ドラッグで連れていく帯を分割しない。
+	var split_ids: Dictionary = board._band_targets(track, true, false) if clicked_outside and board._ctrl_bands else ids
 	var members: Array = board.shot.tracks.filter(func(t: Dictionary) -> bool: return ids.has(t.id))
 	var editable := not members.any(func(t: Dictionary) -> bool: return t.get("locked", false))
 	var group := Groups.group_of(track)
@@ -38,8 +42,8 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 		"中間点を削除": editable and Points.nearest(line, track, cursor) >= 0,
 		"切り取り": editable, "コピー": editable, "削除": editable, "複製": editable,
 		"貼り付け": board._last_copy_was_bands and not board._band_clipboard.is_empty(),
-		"分割": ids.size() == 1 and at >= track.start + board.TRACK_MIN_LENGTH - 0.000001
-				and at <= track.end - board.TRACK_MIN_LENGTH + 0.000001,
+		"分割": not members.any(func(t: Dictionary) -> bool: return split_ids.has(t.id) and t.get("locked", false)) \
+			and members.any(func(t: Dictionary) -> bool: return split_ids.has(t.id) and Split.crosses(t, at, board.TRACK_MIN_LENGTH)),
 		"オブジェクト名を変更": true,
 		"グループ化": editable and ids.size() > 1 and not together,
 		"グループ解除": editable and members.any(func(t: Dictionary) -> bool: return t.has("band_group")),
@@ -60,7 +64,7 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 		if label == "整列":
 			var child := popup.get_node(popup.get_item_submenu(i)) as PopupMenu
 			child.index_pressed.connect(_activate.bind(child, board, String(track.id), at, cursor, ids.duplicate()))
-	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id), at, cursor))
+	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id), at, cursor, split_ids.duplicate()))
 	board._panel_layout.append_menu(popup, "timeline")
 	return popup
 
@@ -91,6 +95,11 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 	if index < 0 or board.shot.tracks[index].get("locked", false):
 		return
 	var action := menu.get_item_text(i)
+	# 右クリックで主選択を切り替える前に、メニューを開いた位置と選択を使う。
+	if action == "分割" and (menu_ids.size() > 1 or board._ctrl_bands):
+		var focus: int = board.selected if board._band_selection.has(id) else index
+		board._split_selected_bands(at, menu_ids, focus)
+		return
 	if action == "貼り付け":
 		board._paste_bands()
 		return

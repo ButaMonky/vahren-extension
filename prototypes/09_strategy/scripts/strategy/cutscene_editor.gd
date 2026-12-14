@@ -4627,7 +4627,7 @@ func _split_current_track(at := -1.0, point_preview := {}) -> void:
 		if _track_split.disabled:
 			return
 		if BandSplit.active(self):
-			_split_selected_bands()
+			_split_selected_bands(time, _command_band_ids(false), selected)
 			return
 		at = time
 	if track.is_empty() or track.get("locked", false):
@@ -4656,8 +4656,8 @@ func _split_current_track(at := -1.0, point_preview := {}) -> void:
 
 
 # 分割後は元の焦点だけを残す。分割した場合はその右片に移る。
-func _split_selected_bands() -> void:
-	var result := BandSplit.plan(self)
+func _split_selected_bands(at: float, ids: Dictionary, focus: int) -> void:
+	var result := BandSplit.plan(self, at, ids, focus)
 	var problem: String = result.problem
 	if problem.is_empty():
 		problem = Composition.replacement_problem(result.shot, _project, _origin)
@@ -4721,7 +4721,7 @@ func _sync_split_button() -> void:
 		reason = "再生位置を帯の中に置き、左右に0.01秒以上残してください。"
 	var split_reason := reason
 	if BandSplit.active(self):
-		split_reason = "再生位置を選んだ帯の中に置いてください。" if BandSplit.targets(self).is_empty() else ""
+		split_reason = "再生位置を選んだ帯の中に置いてください。" if BandSplit.targets(self, time, _command_band_ids(false)).is_empty() else ""
 	_action_state(_track_split, split_reason, "選んだ帯を再生位置で前後に分けます。")
 	if _reveal_band != null:
 		_reveal_band.disabled = track.is_empty() or _display != 0
@@ -5157,13 +5157,13 @@ func _select_key_range(a: float, b: float, add: bool) -> void:
 
 # 設定を変えただけでは、直前に個別選択した帯の操作対象を広げない。
 # 鍵のある組は全員を検査対象に戻し、従来の移動・編集禁止を維持する。
-func _band_targets(track: Dictionary, clicking: bool) -> Dictionary:
+func _band_targets(track: Dictionary, clicking: bool, include_ctrl_drag := true) -> Dictionary:
 	var individual := not _timeline.select_group_on_click if clicking else _band_selection.has(track.id)
 	var keep := _band_selection.has(track.id) and (not clicking or not individual or _individual_bands)
 	var ids: Dictionary = _band_selection if keep else {track.id: true}
 	# Ctrlで選んだ帯は、選択外の帯をつかんだときも一緒に動く。
 	# 押しただけ、またはEscで中止した段階では選択状態を変更しない。
-	if clicking and _ctrl_bands and not _band_selection.has(track.id):
+	if include_ctrl_drag and clicking and _ctrl_bands and not _band_selection.has(track.id):
 		ids.merge(_band_selection)
 	if individual and not BandGroups.protected_group(shot, ids):
 		return ids
