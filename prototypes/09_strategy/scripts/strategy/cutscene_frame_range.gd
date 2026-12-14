@@ -63,7 +63,12 @@ func begin(line: Control) -> void:
 
 
 func move(line: Control, at: float) -> void:
+	var previous := current
 	current = _frame(line, at)
+	# 通常Endは最終コマの直後を指す。Shift＋左で同じコマに丸まる場合だけ1コマ戻す。
+	if not extending and current > 0 and current == previous and at < line.workbench.time \
+			and line.workbench.time == float(line.workbench.shot.duration):
+		current -= 1
 	line.workbench.seek_display(current / line.FPS)
 
 
