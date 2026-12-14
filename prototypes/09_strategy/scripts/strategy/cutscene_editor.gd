@@ -843,16 +843,12 @@ class Timeline extends Control:
 		var group := BandGroups.group_of(track)
 		var moving := _group_ids if not _group_ids.is_empty() else [track.id]
 		_held_group.clear()
-		if hit != BandHit.BODY and (snap_objects or not group.is_empty()):
+		if hit != BandHit.BODY:
 			var linked := SharedEdge.connected(workbench.shot, track, hit == BandHit.LEFT_EDGE, move_adjacent)
 			for index: int in linked:
 				var member: Dictionary = workbench.shot.tracks[index]
 				moving.append(member.id)
-				if not group.is_empty() and BandGroups.group_of(member) == group:
-					_held_group[member.id] = rows.at(_band_slots[index]).layer
-			# 別の組と共有する境界の操作は従来の連動ガイドを残す。
-			if _held_group.size() != linked.size():
-				_held_group.clear()
+				_held_group[member.id] = rows.at(_band_slots[index]).layer
 		elif not group.is_empty() and not _group_ids.is_empty():
 			for i in _band_slots.size():
 				var member: Dictionary = workbench.shot.tracks[i]
@@ -944,16 +940,29 @@ class Timeline extends Control:
 		else:
 			_band_layer = Layers.of(workbench.shot, track)
 		if shift and _band_moved and _band_action != BandHit.BODY:
-			_edge_move = preload("cutscene_edge_motion.gd").plan(workbench.shot, row, _band_action == BandHit.LEFT_EDGE, delta, FPS)
+			var left := _band_action == BandHit.LEFT_EDGE
+			var linked := SharedEdge.connected(workbench.shot, track, left, move_adjacent)
+			var amount := delta
+			if linked.values().has(not left):
+				# 隣接帯の最小長、鍵、中間点の制約は通常の境界ドラッグと共通。
+				var anchor := float(track.start if left else track.end)
+				var limit: Dictionary = workbench._aligned_edge_plan(track, left, anchor + delta, linked, true, true)
+				amount = float(limit.guide[0 if left else 1]) - anchor
+			_edge_move = preload("cutscene_edge_motion.gd").plan(workbench.shot, row, left, amount, FPS, linked)
 			_edge_preview.clear()
 			_edge_guides = _edge_move.edges
 			_band_guide = _edge_guides[row]
 			for index: int in _edge_guides:
 				var preview: Dictionary = workbench.shot.tracks[index].duplicate()
-				preview.start = _edge_guides[index][0]
-				preview.end = _edge_guides[index][1]
-				KeyTools.shift_source_origins(preview, _edge_move.shift)
+				if _edge_move.neighbors.has(index):
+					workbench._apply_timeline_edge(preview, "end" if left else "start", _edge_guides[index][1 if left else 0])
+				else:
+					preview.start = _edge_guides[index][0]
+					preview.end = _edge_guides[index][1]
+					KeyTools.shift_source_origins(preview, _edge_move.shift)
 				_edge_preview[index] = preview
+			if not _edge_move.neighbors.is_empty():
+				_edge_move.preview = _edge_preview.duplicate()
 			if not is_equal_approx(_edge_move.shift, delta):
 				_band_snap = {}
 			queue_redraw()
@@ -1419,7 +1428,10 @@ class Timeline extends Control:
 				if snap_cursor and click:
 					at = _cursor_time(event, true)
 				if row >= 0 and not _edge_move.is_empty():
-					workbench._commit_group_drag(row, _edge_move.layers.keys(), _edge_move, at, FPS)
+					if _edge_move.has("preview"):
+						workbench._commit_shared_shift(row, _edge_move, at)
+					else:
+						workbench._commit_group_drag(row, _edge_move.layers.keys(), _edge_move, at, FPS)
 					_edge_move = {}
 				elif row >= 0 and not _group_ids.is_empty() and not (click and workbench._ctrl_bands):
 					workbench._commit_group_drag(row, _group_ids, _group_plan, at, FPS if _band_arrow or _scale_level >= 0 else 0.0, true)
@@ -1652,17 +1664,6 @@ class Timeline extends Control:
 			return ruler_time(target)
 		return time_at(target)
 
-	# 展開した項目行を含む表示位置で、各帯の移動先を示す。
-	func _draw_band_guide(slot: int, first: float, last: float) -> void:
-		if slot < 0:
-			return
-		var guide := Rect2(pixel(first), HEADER + slot * row_height + BAND_TOP,
-			maxf(1.0, pixel(last) - pixel(first)), band_height)
-		guide = guide.intersection(Rect2(LABELS, HEADER, _timeline_width(), size.y - HEADER))
-		if guide.has_area():
-			draw_rect(guide, Color("#fee095"), false, 2.0)
-
-
 	# 今の目盛りを保ち、右端を越える帯は段ごとの時間範囲を添える。
 	func _draw_group_guides(font: Font, visible_end: float) -> void:
 		var slots := {}
@@ -1777,14 +1778,8 @@ class Timeline extends Control:
 			var right := pixel(maxf(_key_range_start, _key_range_end))
 			draw_rect(Rect2(left, HEADER, maxf(1, right - left), size.y - HEADER), Color(0.91, 0.67, 0.28, 0.22))
 		var band_row := _band_row
-		if band_row >= 0:
-			if not _edge_guides.is_empty() and not _show_held_group():
-				for index: int in _edge_guides:
-					if index < _band_slots.size():
-						var span: PackedFloat64Array = _edge_guides[index]
-						_draw_band_guide(_band_slots[index], span[0], span[1])
-			elif _group_plan.has("layers"):
-				_draw_group_guides(font, last)
+		if band_row >= 0 and _group_plan.has("layers"):
+			_draw_group_guides(font, last)
 		# 帯の上から目盛りを描き、縦スクロールしても目印と時刻を上端に保つ。
 		draw_set_transform(Vector2(0, _scroll_y()))
 		_draw_clock(font, last)
@@ -2002,12 +1997,6 @@ class Timeline extends Control:
 		return Color("e06050") if kind == "audio" else Color("5868ff")
 
 
-	# 押した直後と、同じ組の揃った端を伸縮する間は元段のまま選択色で描く。
-	func _show_held_group() -> bool:
-		return not _band_id.is_empty() and not _held_group.is_empty() and (not _band_moved or (
-			_edge_move.is_empty() and not _edge_guides.is_empty() and _held_group.size() == _edge_guides.size()))
-
-
 	# 伸縮中はつかんだ側だけ強調する。両脇の半透明部分は段名・隣の段に出さない。
 	func _draw_trim_handle(band: Rect2) -> void:
 		var x := roundf(band.position.x) if _band_action == BandHit.LEFT_EDGE else roundf(band.end.x) - 1
@@ -2054,10 +2043,10 @@ class Timeline extends Control:
 		if not _band_id.is_empty() and _band_moved and _group_plan.has("layers"):
 			targets = _group_plan.layers
 			shift = _group_plan.shift
-		elif _show_held_group():
+		elif not _band_id.is_empty() and not _held_group.is_empty() and (not _band_moved or not _edge_guides.is_empty()):
 			targets = _held_group
 			shift = 0.0
-		elif not _band_id.is_empty() and _group_ids.is_empty() and _edge_guides.is_empty():
+		elif not _band_id.is_empty() and _group_ids.is_empty():
 			# 矢印で最下段を越えてもスクロール位置は変えず、元の段で横位置を示す。
 			if layer_slot(_band_layer) < 0 and _band_row >= 0:
 				targets[_band_id] = Layers.of(workbench.shot, workbench.shot.tracks[_band_row])
@@ -2127,8 +2116,6 @@ class Timeline extends Control:
 					var shown := band.intersection(Rect2(LABELS, top, size.x - LABELS, row_height))
 					if shown.has_area():
 						_draw_band_name(font, track, band, shown)
-					if moving and track.id == _band_id and _band_action != BandHit.BODY:
-						_draw_trim_handle(band)
 					if i == _hover_index:
 						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
 					if not moving and (selected or (not workbench._ctrl_bands and workbench._band_selection.has(track.id))):
@@ -2147,6 +2134,9 @@ class Timeline extends Control:
 							draw_circle(Vector2(pixel(at), top + row_height * 0.5), 3, Color("#ffdf9d"))
 				if not workbench._key_selection.is_empty():
 					tracks_by_id[track.id] = [Cuts.key_origin(track), top + row_height * 0.5]
+			# 両側の帯を先に描き、境界の半透明部分が隣の帯に隠れないようにする。
+			if moving and active and _band_action != BandHit.BODY:
+				_draw_trim_handle(_band_rect(tracks[pressed_row], top))
 			# 段名を左に寄せ、表示・鍵などは段名の右クリックにまとめる。
 			var face := shade if active or hovered else Color("4a4a4a")
 			_draw_header_box(Rect2(0, top - 1, LABELS, row_height + 1), face)
@@ -7540,7 +7530,7 @@ func _aligned_minimum(track: Dictionary) -> float:
 
 
 # 同じ組でつかんだ側が揃った帯の共通可動域を求める。別の段の隣接帯も一巡で調べる。
-func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked: Dictionary, pin_points := false) -> Dictionary:
+func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked: Dictionary, pin_points := false, translate_side := false) -> Dictionary:
 	var edge := "start" if left else "end"
 	var anchor := float(track[edge])
 	var low := 0.0
@@ -7555,6 +7545,9 @@ func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked:
 		var start: bool = linked[index]
 		if member.has("split_group"):
 			splits[[member.split_group, start]] = true
+		# 平行移動する側の可動域はEdgeMotionで計算する。短い組員も同量動く。
+		if translate_side and start == left:
+			continue
 		if pin_points and member.has("midpoints"):
 			if start:
 				high = minf(high, BandPoints.limit(member, true, Timeline.FPS))
@@ -7666,6 +7659,29 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 # 通常の帯の編集でも、先に求めたガイドの区間を返す。
 func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1) -> PackedFloat64Array:
 	return _band_drag_plan(track, action, delta, target_layer).guide
+
+
+# 隣接帯の伸縮とつかんだ帯の移動を一度に検証し、予告と同じ区間を履歴に一件だけ残す。
+func _commit_shared_shift(row: int, plan: Dictionary, at: float) -> void:
+	if is_zero_approx(plan.shift):
+		_select_band(row, false, not _timeline.select_group_on_click)
+		seek(at)
+		return
+	var draft := shot.duplicate()
+	draft.duration = plan.duration
+	draft.tracks = shot.tracks.duplicate()
+	for index: int in plan.preview:
+		draft.tracks[index] = plan.preview[index]
+	var problem := Cuts.validate(draft)
+	if not problem.is_empty():
+		_show_track_status(problem)
+		return
+	var before := _edit_view()
+	pause()
+	shot.duration = draft.duration
+	shot.tracks = draft.tracks
+	_select_band(row, false, not _timeline.select_group_on_click)
+	_changed("帯を移動して隣の端を調整", before)
 
 
 # 離す直前の組と境界で再検査し、複数段を一度の取り消しで戻せるようにする。
