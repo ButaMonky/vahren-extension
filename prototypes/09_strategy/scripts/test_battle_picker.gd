@@ -4,6 +4,7 @@
 #   ・一覧で選んだ兵種は、右の情報パネル（unit_profile_panel.gd）に出す。
 #   ・戦闘は Bridge.test_battle に渡して main.tscn を開く。戦闘中の [Backspace] でこの画面に戻る。
 #   ・最後の編成は user://test_battle_picker.json に覚えておく（作品のデータには入れない）。
+#   ・data/test_units.json の兵種（かかしなど）は、どの戦場でも一覧に足す。
 #   起動：--path prototypes/09_strategy res://scenes/test_battle_picker.tscn -- stage=small（省略時は stage.json）
 extends Control
 
@@ -13,6 +14,7 @@ const SquadBuilder := preload("res://scripts/test_battle_squads.gd")
 const SELF_SCENE := "res://scenes/test_battle_picker.tscn"
 const BATTLE_SCENE := "res://scenes/main.tscn"
 const REMEMBER := "user://test_battle_picker.json"
+const TEST_UNITS := "res://data/test_units.json"   # どの戦場でも一覧に足すテスト用の兵種（かかしなど）
 const TEAM_TITLES := ["味方（青）", "敵（赤）"]
 
 var stage_file := "stage.json"
@@ -151,6 +153,9 @@ func _load_stage(file: String) -> void:
 			_stage_pick.select(i)
 	var loaded: Variant = Loader.load_json("res://data/" + file)
 	stage = loaded if loaded is Dictionary else {}
+	if not stage.is_empty():
+		var extra: Variant = Loader.load_json(TEST_UNITS)
+		stage = SquadBuilder.with_test_units(stage, extra.get("units", {}) if extra is Dictionary and extra.get("units") is Dictionary else {})
 	units = Loader.units_for(stage) if not stage.is_empty() else {}
 	var attrs: Variant = stage.get("_attributes")
 	attributes = attrs if attrs is Dictionary else Loader.UnitStats.load_attributes()
