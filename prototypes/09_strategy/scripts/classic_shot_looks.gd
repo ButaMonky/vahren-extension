@@ -424,7 +424,8 @@ class Tracker:
 		_by_id = false
 		var spawned: Array[int] = []
 		var vanished: Array[Dictionary] = []
-		var limit := MATCH_TILES + maxf(0.0, elapsed) * original_fps * MATCH_PX_PER_FRAME / 32.0
+		# 突き合わせの距離は既定の速さ（1 秒 100 コマ）で見積もる。遅い速さでは少し広く見るだけ（#2129）。
+		var limit := MATCH_TILES + maxf(0.0, elapsed) * ORIGINAL_FPS * MATCH_PX_PER_FRAME / 32.0
 		var old_by_key := {}
 		for i in shots.size():
 			var key: Vector2i = shots[i].key
