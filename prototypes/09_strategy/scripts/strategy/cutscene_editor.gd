@@ -1752,7 +1752,7 @@ class Timeline extends Control:
 		# 左端の見切れは固定の見出しで覆う。右端はTimelineのclip_contentsで切る。
 		draw_rect(Rect2(0, 0, LABELS, HEADER - 1), Color("202020"))
 		_draw_header_box(Rect2(0, 2, LABELS - 2, HEADER - 7), Color("606060"))
-		draw_string(font, Vector2(0, 20), workbench._scene_title(), HORIZONTAL_ALIGNMENT_CENTER, LABELS - 2, 13)
+		draw_string(font, Vector2(-1, 20), workbench._scene_title(), HORIZONTAL_ALIGNMENT_CENTER, LABELS - 2, 13)
 
 
 	func _draw_divisions(font: Font, last: float) -> void:
@@ -1773,7 +1773,7 @@ class Timeline extends Control:
 		var stop := floori(ruler_time(size.x) / major) + 1
 		for i in range(first - posmod(first, stride), stop, stride):
 			var at := i * major
-			draw_string(font, Vector2(pixel(at) + 1, 14), _ruler_label(at), HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
+			draw_string(font, Vector2(roundf(pixel(at)), 14), _ruler_label(at), HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
 		for i in range(first, stop):
 			var at := i * major
 			for j in divisions:
@@ -1817,7 +1817,7 @@ class Timeline extends Control:
 			_draw_group_guides(font, last)
 		# 帯の上から目盛りを描き、縦スクロールしても目印と時刻を上端に保つ。
 		draw_set_transform(Vector2(0, _scroll_y()))
-		_draw_clock(font, last)
+		_draw_clock(preload("cutscene_ui_font.gd").time_gauge(), last)
 		if workbench._display == 0:
 			tempo.draw(self, last)
 		_draw_markers(font)
