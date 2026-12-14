@@ -88,6 +88,7 @@ next_interval があり 経過 % next_interval == 0 → 次の部品を出す
 - `arc`：出た所と落ちる所を直径にした半円を `speed` 度/コマで進む。高さは半円の高さ ×（1 + `height`/100）。
 - `drop`：`speed` が正なら目標の所の高さ `height` px から `speed` px/コマで落ちる。負なら地面から `height` まで上がる。`drop_degree` は落ちてくる向き（見た目だけ）。
 - 落ちる型（throw・arc・下へ落ちる drop）は空中では当たらず、終わりもしない。落ちたコマに1回当たり（`hard`≠0 なら落ちてから `hard` コマごと）、`time` は落ちてからのコマ数。`range` では終わらない。
+- `time` を書かない落ちる型・drop（#2013）：原作は `time` の既定が 0 で（0x4647D0）、落ちる型・drop の弾は落ちた（上がりきった）後、経過が `time` を超えたら終わる（0x54C1D2・0x54C26C・0x54C53A）。よって落ちた次のコマで終わり、`next_last` の部品を出す。相殺（offset）や当たり直し（`hard`）の弾も残り続けない。上がる drop は高さ `height` に着いたコマを「落ちた」と同じに数える（`time` を書いた上がる drop は今までどおり出てからのコマ数）。
 - `circle`：持ち主の中心のまわりを、円の上を `speed` px/コマで回る。始めの半径 `circle_radius`（省略 32）、向き `circle_spin`（1 左・2 右・省略ランダム）、`height` は1周ごとに伸びる半径。持ち主が動けばついて行く。
 - `swing`：持ち主の中心を軸に、`start_degree` でずらした向きから目標の側へ `speed` 度/コマで振り、回った角度が `range` 度で終わる。弾は持ち主から `h` の半分の所。当たりの四角は回さない（仮）。
 - 変化（resize_*）：`resize_start`（値ごとに `resize_*_start` で上書き）から `resize_interval` コマごとに `resize_w`・`resize_h`（px）・`resize_a`（不透明度）・`resize_s`（速さ px/コマ）を足し、`resize_*_min`・`resize_*_max` で止める。`resize_reverse` コマごとに足す向きを入れ替える。
