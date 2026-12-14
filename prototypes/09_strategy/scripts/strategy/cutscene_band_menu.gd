@@ -28,6 +28,8 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var menu_ids: Dictionary = board._band_targets(track, true, false) if clicked_outside and board._ctrl_bands else ids
 	var members: Array = board.shot.tracks.filter(func(t: Dictionary) -> bool: return ids.has(t.id))
 	var editable := not members.any(func(t: Dictionary) -> bool: return t.get("locked", false))
+	# 中間点は右クリックした帯だけを編集するので、その帯と同じ組の鍵だけを見る。
+	var points_editable: bool = board._can_edit_target(track)
 	var group := Groups.group_of(track)
 	var together := not group.is_empty() and members.all(func(t: Dictionary) -> bool: return Groups.group_of(t) == group)
 	var line: Control = board._timeline
@@ -40,8 +42,8 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 		"左側に詰める": editable, "切り取りして詰める": editable,
 		"切り出し": editable and RangeCut.available(board),
 		"長さを変更": editable,
-		"中間点を追加": editable and add_at >= 0.0,
-		"中間点を削除": editable and remove_at >= 0.0,
+		"中間点を追加": points_editable and add_at >= 0.0,
+		"中間点を削除": points_editable and remove_at >= 0.0,
 		"切り取り": editable, "コピー": editable, "削除": editable, "複製": editable,
 		"貼り付け": board._last_copy_was_bands and not board._band_clipboard.is_empty(),
 		"分割": not members.any(func(t: Dictionary) -> bool: return menu_ids.has(t.id) and t.get("locked", false)) \
