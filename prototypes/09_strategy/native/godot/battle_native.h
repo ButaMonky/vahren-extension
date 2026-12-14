@@ -90,7 +90,7 @@ public:
 	PackedFloat32Array get_classic_shot_rays() const;
 	PackedFloat32Array get_classic_summon_levels() const;
 	int add_classic_lua_graph(const String &key, const Array &parts, const Array &links);
-	int fire_classic_part(int part, int owner, int target, int at_unit);
+	int fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok = false);
 	int get_classic_part_count() const;
 	bool set_unit_type_range_end_field_effect(int type, int def);
 	PackedByteArray get_ground_field_range_ends() const;

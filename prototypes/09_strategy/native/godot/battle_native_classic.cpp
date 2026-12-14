@@ -205,8 +205,8 @@ int BattleNative::add_classic_lua_graph(const String &key, const Array &parts, c
 	return battle.add_classic_lua_graph(bytes, std::move(list));
 }
 
-int BattleNative::fire_classic_part(int part, int owner, int target, int at_unit) {
-	return battle.fire_classic_part(part, owner, target, at_unit);
+int BattleNative::fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok) {
+	return battle.fire_classic_part(part, owner, target, at_unit, dead_ok);
 }
 
 int BattleNative::get_classic_part_count() const {
