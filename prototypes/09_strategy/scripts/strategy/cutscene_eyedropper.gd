@@ -21,8 +21,11 @@ class Icon extends Button:
 
 
 	func _draw() -> void:
-		if not disabled and (is_hovered() or has_focus()):
-			draw_rect(Rect2(Vector2.ZERO, size), Color("747474"))
+		var face := Rect2(Vector2.ZERO, size)
+		var fill := Color("484848") if disabled else Color("a0a0a0") if is_pressed() else Color("808080") if is_hovered() else Color("606060")
+		draw_rect(face, fill)
+		draw_rect(face.grow(-0.5), Color("8080e0") if has_focus() else Color("909090"), false, 1)
+		draw_rect(face.grow(-1.5), Color("787878"), false, 1)
 		var ink := Color("909090") if disabled else Color.WHITE
 		var c := size / 2
 		draw_line(c + Vector2(-3, -3), c + Vector2(3, 3), ink, 1.5, true)

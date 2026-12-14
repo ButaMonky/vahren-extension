@@ -2465,6 +2465,7 @@ func _ready() -> void:
 	_status.setup(self, picture)
 	preview.add_child(_preview_row)
 	_inspector.setup(self, inspector)
+	_inspector.contents.resized.connect(_reveal_color_rows, CONNECT_DEFERRED)
 	var panels := {"preview": preview, "inspector": _inspector, "timeline": bottom,
 		"objects": _objects, "scenes": _scenes, "layer": _layer_panel, "markers": _mark_panel,
 		"text": _text_panel, "curve": _curve_panel, "color": _color_panel, "player": _scene_player}
@@ -4141,6 +4142,10 @@ func select_track(i: int, individual := false, explicit_bands := false) -> void:
 	_rebuild()
 	if previous != selected:
 		_inspector.contents.scroll_vertical = 0
+	if _color_panel.is_visible_in_tree() and _current().get("kind") == "text":
+		# 再選択直後は行の位置とスクロール上限がまだ更新されていない。
+		if not get_tree().process_frame.is_connected(_reveal_color_rows):
+			get_tree().process_frame.connect(_reveal_color_rows, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
 	_sync_timeline()
 
 
@@ -5561,6 +5566,8 @@ func _rebuild() -> void:
 			for field: Control in _fields.get_children().slice(first_mix):
 				_inspector.aux_fields.append(field)
 	_inspector.refresh()
+	if _color_panel.is_visible_in_tree() and channel in ["color", "outline_color"]:
+		_reveal_color_rows.call_deferred()
 
 
 # 選択帯の種類に応じた入力欄を組み立てる。
@@ -6155,6 +6162,19 @@ func _use_color_preset(index: int, menu: PopupMenu, prop: String) -> void:
 		_color_panel.picker._apply(Color(value, _color_panel.source.color.a), false, "rgb", true)
 
 
+# 色設定が下に開いても、文字色と影・縁色を切り替えられる位置に保つ。
+func _reveal_color_rows() -> void:
+	if not _color_panel.is_visible_in_tree() or _current().get("kind") != "text":
+		return
+	var scroll := _inspector.contents
+	for prop: String in ["outline_color", "color"]:
+		if not _property_rows.has(prop):
+			continue
+		var row: Control = _property_rows[prop].input
+		if row.is_visible_in_tree() and scroll.is_ancestor_of(row):
+			scroll.ensure_control_visible(row)
+
+
 # 補間中の見本に対して基準値や別のキーを書き換えない。
 func _open_row_color(prop: String, sample := false, edit_code := false) -> void:
 	var track := _current()
@@ -6176,6 +6196,7 @@ func _open_row_color(prop: String, sample := false, edit_code := false) -> void:
 		group.active = "color"
 	if not _color_panel.is_visible_in_tree():
 		_panel_layout._set_open("color", true)
+	_reveal_color_rows.call_deferred()
 
 
 # 入力開始時の行とキーが現在も編集対象のときだけ適用する。

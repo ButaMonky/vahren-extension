@@ -53,11 +53,12 @@ func add_color_icon(action: Callable) -> void:
 
 
 func _draw_color_icon() -> void:
-	if color_icon.is_hovered() or color_icon.has_focus():
-		color_icon.draw_rect(Rect2(0, 1, 21, 20), Color("868686"))
+	var area := Rect2(0, 1, 21, 20)
+	color_icon.draw_rect(area, Color("808080") if color_icon.is_hovered() else Color("606060"))
+	color_icon.draw_rect(area.grow(-0.5), Color("8080e0") if color_icon.has_focus() else Color("a0a0a0"), false, 1)
 	for i in 24:
 		var angle := -TAU * i / 24
-		color_icon.draw_arc(Vector2(11, 11), 5, angle, angle - 0.3, 3, Color.from_hsv(i / 24.0, 1, 1), 4, true)
+		color_icon.draw_arc(Vector2(11, 11), 4.5, angle, angle - 0.3, 2.5, Color.from_hsv(i / 24.0, 1, 1), 4, true)
 
 
 # 実機の枠は外周144、内周120の二重線。
