@@ -245,9 +245,9 @@ static func vt_native(definition: Dictionary, attr_index: Dictionary) -> Diction
 		"range_adjust": maxf(0.0, float(adjust)) if _number(adjust) else 0.0,
 		# 行動の速さ（§2、段階②b）。書いていなければ -1（C++ が今の cooldown と同じ間隔の値を使う）。
 		"action_speed": maxf(0.0, float(definition[ACTION_SPEED])) if _number(definition.get(ACTION_SPEED)) else -1.0,
-		# 魔力と回復（§4、段階③）。mp = 魔力の最大、skill_mp = 技の消費（負は C++ で 0 = 消費なし）。
+		# 魔力と回復（§4、段階③）。mp = 魔力の最大、skill_mp = 技の消費（負は使うと MP が増える、#2092）。
 		"mp": maxf(0.0, _stat(definition, "mp")), "hprec": maxf(0.0, _stat(definition, "hprec")),
-		"mprec": maxf(0.0, _stat(definition, "mprec")), SKILL_MP: maxf(0.0, _stat(definition, SKILL_MP)),
+		"mprec": maxf(0.0, _stat(definition, "mprec")), SKILL_MP: _stat(definition, SKILL_MP),
 		"no_knock": no_knock(definition.get("no_knock")),
 		"heal_max": float(definition.get("heal_max")) if _number(definition.get("heal_max")) else 0.0,
 		"stat_max": stat_max(definition),
