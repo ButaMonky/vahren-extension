@@ -418,17 +418,25 @@ func reveal_scene() -> void:
 		_reveal_row(rows.find(-1))
 
 
-# 一覧行を押している間だけ、複製キーをタイムラインより先に受け取る。
+# 一覧行を押している間だけ、シーン操作キーをタイムラインより先に受け取る。
 func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo or _scene_origin == Vector2.INF:
 		return
-	if event.keycode != KEY_D or not event.is_command_or_control_pressed() or event.shift_pressed or event.alt_pressed:
+	if event.keycode not in [KEY_C,KEY_V,KEY_D] or not event.is_command_or_control_pressed() or event.shift_pressed or event.alt_pressed:
 		return
 	get_viewport().set_input_as_handled()
 	var entry := _scene_entry
 	var valid := not _scene_drag and is_same(_scene_owner,board.shot)
 	_cancel_scene()
 	if not valid:
+		return
+	var nav: RefCounted = board._navigation
+	var target: Dictionary = nav.document(board.shot) if _scene_root else entry.get("shot",board.shot)
+	if event.keycode == KEY_C:
+		nav.copy_scene(entry,_scene_root)
+		return
+	if event.keycode == KEY_V:
+		nav.paste_scene(board,target)
 		return
 	if _scene_root:
 		board._navigation.back_to(board,0)

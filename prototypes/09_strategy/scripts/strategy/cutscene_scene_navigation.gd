@@ -4,6 +4,7 @@ extends RefCounted
 var parents: Array[Dictionary] = []
 # 同じIDが別の親にも存在するため、直下の子だけをIDで引く。
 var child_ranges := {}
+var scene_clipboard := {}
 
 
 func _capture(line: Control) -> Dictionary:
@@ -157,8 +158,88 @@ func create_scene(board: Control, caption: String, settings: Dictionary) -> void
 	enter(board, entry)
 
 
+# 一覧は参照コピー。名前や帯は貼り付け時に元の面から取得する。
+func copy_scene(entry: Dictionary, root_row := false) -> void:
+	var path: Array = parents.map(func(parent): return parent.id)
+	if root_row or (not entry.is_empty() and not entry.has("kind")):
+		path.clear()
+	if not entry.is_empty():
+		path.append(entry.id)
+	scene_clipboard = {"path":path}
+
+
+func _resolve_path(model: Dictionary, path: Array) -> Dictionary:
+	var item := {}
+	for id in path:
+		item = {}
+		for candidate: Dictionary in model.get("editor_scenes",[]) + model.get("tracks",[]):
+			if candidate.id == id and candidate.get("shot") is Dictionary:
+				item = candidate
+				break
+		if item.is_empty():
+			return {}
+		model = item.shot
+	return {"shot":model,"item":item}
+
+
+# 履歴移動では辞書が再生成される。経路が消えた時点で解除し、ID再利用と区別する。
+func prune_clipboard(model: Dictionary) -> void:
+	if scene_clipboard.is_empty() or scene_clipboard.path.size() <= parents.size():
+		return
+	var path: Array = scene_clipboard.path
+	for i in parents.size():
+		if parents[i].id != path[i]:
+			return
+	if _resolve_path(model,path.slice(parents.size())).is_empty():
+		scene_clipboard = {}
+
+
+func copied_scene(board: Control) -> Dictionary:
+	if scene_clipboard.is_empty():
+		return {}
+	var found := _resolve_path(document(board.shot),scene_clipboard.path)
+	if found.is_empty():
+		return {}
+	var source: Dictionary = found.shot
+	var item: Dictionary = found.item
+	var fallback: String = board._default_scene_title if parents.is_empty() else parents.front().fallback
+	var caption: String = source.get("scene_name",fallback) if item.is_empty() else board._scene_title(item)
+	return {"shot":source,"caption":caption}
+
+
+func paste_scene(board: Control, destination: Dictionary) -> void:
+	var source := copied_scene(board)
+	if source.is_empty():
+		return
+	var root := document(board.shot)
+	var entries: Array = root.get("editor_scenes",[])
+	var slot := 0 if is_same(destination,root) else entries.size()
+	for i in entries.size():
+		if is_same(entries[i].shot,destination):
+			slot = i
+			break
+	var at: float = board.time if is_same(board.shot,source.shot) else 0.0
+	if is_same(source.shot,root) and not parents.is_empty():
+		at = parents.front().view.time
+	elif scene_clipboard.path.size() == 1 and not is_same(board.shot,source.shot):
+		var positions: Dictionary = board._child_positions if parents.is_empty() else parents.front().positions
+		at = positions.get(scene_clipboard.path[0],0.0)
+	_insert_scene(board,source.shot,source.caption,at,slot,"シーンを貼り付け")
+
+
 # Rootの一覧そのものは複製に含めない。元の直後に挿入して同じ再生位置を開く。
 func duplicate_scene(board: Control, target: Dictionary, caption: String, at: float) -> void:
+	var root := document(board.shot)
+	var entries: Array = root.get("editor_scenes", [])
+	var slot := 0 if is_same(target,root) else entries.size()
+	for i in entries.size():
+		if is_same(entries[i].shot,target):
+			slot = i + 1
+			break
+	_insert_scene(board,target,caption,at,slot,"シーンを複製")
+
+
+func _insert_scene(board: Control, target: Dictionary, caption: String, at: float, slot: int, action: String) -> void:
 	if not _ready_to_switch(board):
 		return
 	var model := target.duplicate()
@@ -167,11 +248,6 @@ func duplicate_scene(board: Control, target: Dictionary, caption: String, at: fl
 	model.scene_name = caption
 	var root := document(board.shot)
 	var entries: Array = root.get("editor_scenes", [])
-	var slot := 0 if is_same(target,root) else entries.size()
-	for i in entries.size():
-		if is_same(entries[i].shot,target):
-			slot = i + 1
-			break
 	if not parents.is_empty():
 		back_to(board,0)
 		if not parents.is_empty():
@@ -181,7 +257,7 @@ func duplicate_scene(board: Control, target: Dictionary, caption: String, at: fl
 	var entry := {"id":id,"shot":model}
 	entries.insert(slot,entry)
 	root.editor_scenes = entries
-	board._changed("シーンを複製",before)
+	board._changed(action,before)
 	board._child_positions[id] = at
 	enter(board,entry)
 	board._scenes.reveal_scene()
