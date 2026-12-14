@@ -11,7 +11,10 @@ extends RefCounted
 const SHOT_STRIDE := 8        # get_classic_shots：部品・x・y（マス）・向きx・向きy・幅・高さ（px）・撃った人
 const LOOK_STRIDE := 4        # get_classic_shot_looks：地面からの高さ px・不透明度 0〜255・動きの型・drop の傾き（度）
 const RAY_STRIDE := 8         # get_classic_shot_rays：射線があるか・出た所 x・y・α・R・G・B・force_ray
-const ORIGINAL_FPS := 100.0   # 原作のコマ（1秒100コマ。§2.2）。anime_interval・rotate はこのコマで数える
+const ORIGINAL_FPS := 100.0   # 原作の 1 秒のコマの数の既定（#2129。決まりの vt.frames_per_sec が無いとき）
+# 今の戦闘の原作の 1 秒のコマの数（#2129）。anime_interval・rotate・揺れ・光のコマはこの速さで数える。
+# 原作の普段の戦闘は 25、高速は 100。戦闘を始めるとき set_original_fps で決まりから入れる。
+static var original_fps := ORIGINAL_FPS
 const MOVETYPE_DROP := 1
 const PX_PER_TILE := 32.0     # 原作の 32px＝1マス
 const ANIME_MAX := 64
@@ -26,7 +29,8 @@ const SHAKE_POWER_MAX := 64.0
 const SHAKE_FLIP_FRAMES := 5  # 向きを返す間（原作 0x4C3F35）
 const SHAKE_SCREEN_MARGIN := 160.0   # 画面の端からこれより内側に出た弾だけ揺らす（原作 0x4E1674）
 const FLASH_SECONDS := 0.25   # 絵の無い光が消えるまで（仮）
-const FLASH_FRAME_SECONDS := 0.04   # flash_image の1枚を出す長さ（原作の 4 コマ、仮）
+const FLASH_FRAME_SECONDS := 0.04   # flash_image の1枚を出す長さ（既定の速さで 4 コマ。今の速さは flash_frame_seconds()）
+const FLASH_FRAMES := 4.0          # flash_image の1枚を出すコマの数（原作の 4 コマ、仮）
 const FLASH_ANIME_MAX := 32   # flash_anime の上限（原作 0x59EF9B）
 const MATCH_TILES := 1.5      # 前の刻みの弾と同じ弾とみなす距離（マス）の基本
 const MATCH_PX_PER_FRAME := 24.0   # 1コマにこれだけ進んでも同じ弾とみなす（px、仮）
@@ -198,9 +202,21 @@ static func forget_textures() -> void:
 	_textures.clear()
 
 
+# 原作の 1 秒のコマの数を、戦闘の決まり（rules.vt.frames_per_sec）から入れる（#2129）。無ければ既定の 100。
+static func set_original_fps(rules: Dictionary) -> void:
+	var vt: Variant = rules.get("vt")
+	var fps: Variant = (vt as Dictionary).get("frames_per_sec") if vt is Dictionary else null
+	original_fps = clampf(float(fps), 1.0, 1000.0) if (fps is int or fps is float) else ORIGINAL_FPS
+
+
+# flash_image の1枚を出す長さ（秒）。今の速さで FLASH_FRAMES コマ。
+static func flash_frame_seconds() -> float:
+	return FLASH_FRAMES / original_fps
+
+
 # 経過（秒）を原作のコマにする。
 static func original_frames(seconds: float) -> int:
-	return floori(seconds * ORIGINAL_FPS + 1e-4)
+	return floori(seconds * original_fps + 1e-4)
 
 
 # コマ送りの何枚目か（anime 枚を anime_interval コマずつ。最後まで行ったら最初に戻る）。
@@ -290,13 +306,13 @@ static func shake_amount(shakes: Array, now: float) -> float:
 	var state := Shake.new()
 	var last := 0
 	for row: Array in shakes:
-		var at := roundi(float(row[0]) * ORIGINAL_FPS)
-		if at > roundi(now * ORIGINAL_FPS):
+		var at := roundi(float(row[0]) * original_fps)
+		if at > roundi(now * original_fps):
 			break
 		state.advance(at - last)
 		last = at
 		state.start(int(row[1]), 0.5, float(row[2]) if row.size() > 2 else SHAKE_POWER_PX)
-	state.advance(roundi(now * ORIGINAL_FPS) - last)
+	state.advance(roundi(now * original_fps) - last)
 	return state.power * shake_scale if state.remaining > 0 else 0.0
 
 
@@ -355,7 +371,7 @@ static func flash_amount(value: Variant) -> int:
 static func flash_life(look: Dictionary) -> float:
 	if String(look.get("flash_image", "")).is_empty():
 		return FLASH_SECONDS
-	return maxf(FLASH_FRAME_SECONDS, float(look.get("flash_anime", 1)) * FLASH_FRAME_SECONDS)
+	return maxf(flash_frame_seconds(), float(look.get("flash_anime", 1)) * flash_frame_seconds())
 
 
 static func _int(value: Variant, fallback: int) -> int:
@@ -408,7 +424,7 @@ class Tracker:
 		_by_id = false
 		var spawned: Array[int] = []
 		var vanished: Array[Dictionary] = []
-		var limit := MATCH_TILES + maxf(0.0, elapsed) * ORIGINAL_FPS * MATCH_PX_PER_FRAME / 32.0
+		var limit := MATCH_TILES + maxf(0.0, elapsed) * original_fps * MATCH_PX_PER_FRAME / 32.0
 		var old_by_key := {}
 		for i in shots.size():
 			var key: Vector2i = shots[i].key

@@ -1,6 +1,7 @@
 // 能力の計算の型「原作式」（rules.combat = "vt"）：原作の能力の名前・ダメージの式・行動のゲージ。説明は battle_combat.h。
 //   仕様：docs/codex/tasks/BATTLE-VT-COMBAT.md。式の細部（vt_damage・vt_strength・vt_apply_status など）は今は battle_damage.cpp。
-//   行動：行動のゲージ2本（1本目＝行動の回、2本目＝技）に毎刻み speed×(100÷tick_rate) を足し、境目に届いたら行動する（§2）。
+//   行動：行動のゲージ2本（1本目＝行動の回、2本目＝技）に毎刻み speed×(1秒のコマ数÷tick_rate) を足し、境目に届いたら行動する（§2）。
+//   1秒のコマ数は rules.vt.frames_per_sec（#2129。原作の普段は 25、既定 100）。
 //   乱数：ユニットが入るとき（召喚・建物は除く）にゲージの初めを2回、行動の回ごとにゲージ1の戻り先を1回引く。
 // 全体の地図：docs/battle-code-map.md
 #include "battle_combat.h"
@@ -50,8 +51,8 @@ struct CombatModelVt final : CombatModel {
 
 	void charge_action(Battle &b, Unit &u, const UnitType &t) const override {
 		if (u.fixed) return;
-		// 行動のゲージ2本に speed×(100÷tick_rate) を足す。効果の cooldown_mul は足す量を割る。
-		const float add = b.unit_stat(u, t, STAT_SPEED) * (100.0f / (float)b.rules.tick_rate) / std::max(0.01f, u.m_cooldown);
+		// 行動のゲージ2本に speed×(1秒のコマ数÷tick_rate) を足す。効果の cooldown_mul は足す量を割る。
+		const float add = b.unit_stat(u, t, STAT_SPEED) * b.classic_frames_per_tick() / std::max(0.01f, u.m_cooldown);
 		u.vt_action_gauge = std::min(b.rules.vt.action_border, u.vt_action_gauge + add);
 		u.vt_skill_gauge = std::min(b.rules.vt.action_border, u.vt_skill_gauge + add);
 	}

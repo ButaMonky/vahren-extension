@@ -629,6 +629,9 @@ struct Rules {
 		float action_border = 4000.0f;
 		// 行動の回の後に戻すゲージ1の値の範囲（原作は −400〜0）。
 		float action_reset_min = -400.0f, action_reset_max = 0.0f;
+		// 原作の 1 秒のコマの数（#2129）。原作の戦闘は 1 コマに 1 回計算を進め、普段は 1 秒 25 コマ、高速（Z キー）で 100。
+		// 行動のゲージ・原作式の弾・滑り・吹き飛び・命令の遅れのコマをこの値で秒に直す。既定 100 は今までの作品の動きのまま。
+		float frames_per_sec = 100.0f;
 		// 歩く速さの換算（原作の move → マス/秒）。1 = 今の速さの値そのまま。
 		float move_scale = 1.0f;
 		// 状態異常（§5、段階④）。状態の値の満タン・下限、1秒あたりの戻り、量の乱数の範囲（攻め側 = 原作の
@@ -1208,6 +1211,9 @@ private:
 	float add_stat_bonus(Unit &u, int stat, float amount);
 	// 境目に届いたか。speed×(100÷tick_rate) の足し算の丸めで 4000 にわずかに届かないことがあるので、0.01 の余裕を見る。
 	bool vt_border_reached(float gauge) const { return gauge + 0.01f >= rules.vt.action_border; }
+	// 原作の 1 秒のコマの数（#2129、rules.vt.frames_per_sec）。1 刻みに進む原作のコマの数と、刻み t の終わりまでのコマの数。
+	float classic_frames_per_tick() const { return rules.vt.frames_per_sec / (float)std::max(1, rules.tick_rate); }
+	int64_t classic_frame_goal(int64_t t) const { return (int64_t)((double)t * rules.vt.frames_per_sec / (double)std::max(1, rules.tick_rate) + 1e-6); }
 	// 新方式は魔力も見る（足りなければ技を始めず待つ。§4）。profile = 使う技の型（-1 = 本人の型）。
 	bool skill_ready(const Unit &u, int profile = -1) const {
 		return rules.vt.enabled ? vt_border_reached(u.vt_skill_gauge) && vt_mp_enough(u, profile) : u.cooldown <= 0.0f;
