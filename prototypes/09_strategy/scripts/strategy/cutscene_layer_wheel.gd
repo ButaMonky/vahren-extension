@@ -18,7 +18,11 @@ static func apply(line: Control, event: InputEventMouseButton) -> void:
 		_zoom(line, pixels, direction, event.position.x)
 	else:
 		var frames := floori(100.0 / pixels + 0.000001)
-		line.scroll_to_time(line._view_start - direction * frames / line.FPS)
+		# 端で動かない入力では再生追従を止めない。1px未満でも実際に動けば手動送り。
+		var last := maxf(0.0, line.scroll_length() - line._visible_duration())
+		var target := clampf(line._view_start - direction * frames / line.FPS, 0.0, last)
+		if target != line._view_start:
+			line.scroll_to_time(target)
 
 
 # 中間倍率なら、操作方向にある最初の目盛りを選ぶ。
