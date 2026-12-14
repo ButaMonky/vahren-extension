@@ -3,8 +3,8 @@
 extends RefCounted
 
 const LAYER_MIN := 1
-const LAYER_MAX := 100
-const LAYER_HARD_MAX := 131072  # 手書き JSON などで書ける段の番号の上限（これを超える値は不正）
+# 32ビット浮動小数点で1px単位を保てる範囲。目盛り33pxと最大行高48pxを含める。
+const LAYER_HARD_MAX := 349524  # floor((2^24 - 33) / 48)
 const SPARE_ROWS := 3  # タイムラインで、使っている段の下に空けて見せる段の数
 const MIN_ROWS := SPARE_ROWS  # 表示面を埋める空き行はパネル側で補う。
 
@@ -16,18 +16,6 @@ static func layer_of(track: Dictionary) -> int:
 # 段を持たない古い演出は、開いただけでは書き換えない。そのあいだは「1本ずつ別の段」とみなす。
 static func layered(shot: Dictionary) -> bool:
 	return shot.get("tracks", []).any(func(t: Variant) -> bool: return t is Dictionary and t.has("layer"))
-
-
-# 追加・挿入のときの「最後の段」。基本は LAYER_MAX だが、段を持たない古い演出は帯の本数ぶんの段が要る
-# （古い形式に本数の制限は無い）ので、帯の本数や、今使っている一番下の段が LAYER_MAX を超えるときはそこまで広げる。
-# 帯を消して本数が減っても、使っている段は不正にならない（正しい段の範囲は LAYER_HARD_MAX まで）。
-# extra は「これから足す帯」の数。
-static func limit(shot: Dictionary, extra := 0) -> int:
-	var used := last_named(shot)
-	for track: Variant in shot.get("tracks", []):
-		if track is Dictionary and valid_value(track.get("layer")):
-			used = maxi(used, int(track.layer))
-	return mini(maxi(maxi(LAYER_MAX, used), shot.get("tracks", []).size() + extra), LAYER_HARD_MAX)
 
 
 # 段の値が 1〜LAYER_HARD_MAX の整数か（JSON は数値を小数で返すので 2.0 も許す）。
@@ -230,10 +218,10 @@ static func problem(shot: Dictionary) -> String:
 	return ""
 
 
-# 段 from 以降を1段ずつ後ろへずらしても、最後の段（limit）を超えないか。
+# 段 from 以降を1段ずつ後ろへずらしても、最後の段を超えないか。
 static func can_shift_down(shot: Dictionary, from: int) -> bool:
 	var last := last_named(shot)
-	var upper := limit(shot)
+	var upper := LAYER_HARD_MAX
 	if last >= from and last >= upper:
 		return false
 	for track: Dictionary in shot.get("tracks", []):
@@ -244,7 +232,12 @@ static func can_shift_down(shot: Dictionary, from: int) -> bool:
 
 # 重ならずに置ける、一番手前（番号の大きい）の空き段。無ければ 0。
 static func free_layer(shot: Dictionary, start: float, end: float) -> int:
-	for layer in range(limit(shot, 1), LAYER_MIN - 1, -1):
+	# 次の段が予約済みなら直下の空きまで進み、実際の上限でのみ上へ探す。
+	var last := max_layer(shot)
+	for layer in range(last + 1, LAYER_HARD_MAX + 1):
+		if not reserved(shot, layer):
+			return layer
+	for layer in range(last, LAYER_MIN - 1, -1):
 		if not reserved(shot, layer) and not overlaps(shot, layer, start, end):
 			return layer
 	return 0
@@ -256,7 +249,7 @@ static func shift_from(shot: Dictionary, from: int, amount: int) -> void:
 		if layer >= from:
 			return layer + amount
 		return 0 if layer >= from + amount else layer)
-	var upper := limit(shot)
+	var upper := LAYER_HARD_MAX
 	for track: Dictionary in shot.get("tracks", []):
 		if of(shot, track) >= from:
 			track.layer = clampi(of(shot, track) + amount, LAYER_MIN, upper)
