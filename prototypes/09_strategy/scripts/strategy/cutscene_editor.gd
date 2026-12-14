@@ -2094,6 +2094,7 @@ class Timeline extends Control:
 			if draw_end:
 				draw_rect(Rect2(boundary, top, 1, 1), Color("60606060"))
 				draw_rect(Rect2(boundary, top + 1, 1, row_height - 2), Color("606060c0"))
+			var outlines: Array[Rect2] = []
 			for i: int in members:
 				var track: Dictionary = tracks[i]
 				var selected: bool = i == workbench.selected
@@ -2119,7 +2120,7 @@ class Timeline extends Control:
 					if i == _hover_index:
 						draw_rect(band.grow(-0.5), Color("ffffffa0"), false, 1.0)
 					if not moving and (selected or (not workbench._ctrl_bands and workbench._band_selection.has(track.id))):
-						_outline.draw(self, band, int(LABELS))
+						outlines.append(band)
 					if track.has("midpoints"):
 						_points.draw(self, track, top)
 				if track.get("locked", false):
@@ -2134,6 +2135,9 @@ class Timeline extends Control:
 							draw_circle(Vector2(pixel(at), top + row_height * 0.5), 3, Color("#ffdf9d"))
 				if not workbench._key_selection.is_empty():
 					tracks_by_id[track.id] = [Cuts.key_origin(track), top + row_height * 0.5]
+			# 隣の帯が外縁を覆わないように段内の帯を先に描く。
+			for outline in outlines:
+				_outline.draw(self, outline, int(LABELS))
 			# 両側の帯を先に描き、境界の半透明部分が隣の帯に隠れないようにする。
 			if moving and active and _band_action != BandHit.BODY:
 				_draw_trim_handle(_band_rect(tracks[pressed_row], top))
