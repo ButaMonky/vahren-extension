@@ -113,7 +113,18 @@ void ClassicRunner::count_cast(int cast_id) {
 int ClassicRunner::cast(const ClassicBook &book, int skill, int owner, int team, Vec2 origin, Vec2 aim, int target,
 		ClassicWorld &world) {
 	if (skill < 0 || skill >= (int)book.skills.size()) return 0;
-	return cast_part(book, book.skills[skill].entry, skill, owner, team, origin, aim, target, world);
+	const int entry = book.skills[skill].entry;
+	const int made = cast_part(book, entry, skill, owner, team, origin, aim, target, world);
+	// pair_next・just_next（#2101）：術者が最初に出す部品にだけ効き、発射と同時に同じ所から同じ目標へ出す
+	// （まとめ wiki の skill 構造体 missile。pair_next は見た目用で、原作は攻撃力の無い部品を書く決まり）。
+	if (made > 0 && entry >= 0 && entry < (int)book.parts.size()) {
+		const ClassicPart &part = book.parts[entry];
+		const int cast_id = next_cast - 1;
+		for (int list : {CLASSIC_PAIR_NEXT, CLASSIC_JUST_NEXT}) {
+			for (int pick : part.next[list]) spawn_part(book, pick, skill, owner, team, cast_id, origin, aim, target, 0.0f, 0, world);
+		}
+	}
+	return made;
 }
 
 int ClassicRunner::cast_part(const ClassicBook &book, int entry, int skill, int owner, int team, Vec2 origin, Vec2 aim,
@@ -194,6 +205,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		s.team = team;
 		s.target = target;
 		s.cast = cast_id;
+		s.order_cursor = i;   // next_order：rush の i 発目は一覧の i 番目を出す（まとめ wiki「rush 設定して next_order = on で列挙した順」、#2101）
 		s.pos = origin;
 		s.dir = rotate(base, degree);
 		s.w = part.w;
@@ -269,7 +281,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 }
 
 // 次の部品を出す（next〜next4。next_order なら一覧から1つずつ順に、そうでなければ全部。仮：§2.2）。
-// pair_next・just_next は段階2ではまだ出さない（読み込みと参照の確認だけ）。
+// pair_next・just_next は cast で最初の部品と一緒に出す（#2101）。
 int ClassicRunner::follow(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 at, Vec2 dir,
 		int target, ClassicWorld &world) {
 	if (part < 0 || part >= (int)book.parts.size()) return 0;

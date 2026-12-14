@@ -130,6 +130,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | **原作式の技の欄を足す** | `classic_skill.gd` の `FIELDS` → `battle_sim.gd` で C++ へ渡す所 → `classic_core.cpp`／`battle_classic.cpp` | 欄の表に1行足すと、エディター・検査・Lua 書き出しに出る。動きは C++ 側に足す |
 | 隊長の型を作り直すときも兵種の技（classic_skills）を持たせる | `scripts/battle_sim.gd` の `_leader_motion_types` | 兵種の欄 classic_skills（#2089） |
 | 技の mp が負なら MP が増え、最大を超えて貯まる | `native/core/battle_core.h` の `vt_mp_enough`・`vt_spend_mp`・`vt_mp_add_capped` | 技の mp・兵種の skill_mp（#2092） |
+| 原作式の技の pair_next・just_next（発射と同時に出す部品）と next_order の rush 順 | `native/core/classic_core.cpp` の `ClassicRunner::cast`・`spawn_part` | 部品の pair_next・just_next・next_order・rush（#2101） |
 | 原作式の技の画面の揺れ（shake＝揺れるコマ数・幅 2px） | `scripts/classic_shot_looks.gd` の `Shake`、`scripts/battle_view.gd` の `ClassicShotLayer` | 技の欄 shake（#2096） |
 | 原作式の技の画面の揺れの強さ（技ごとの幅・全体の倍率） | `scripts/classic_shot_looks.gd` の `Shake.power`・`configure`、`scripts/battle_view.gd` の `ClassicShotLayer` | 部品の shake_power、決まり・舞台の classic_shake_scale（#2103） |
 | 原作式の弾の絵の無い部品・影（舞台で切り替え）と image = @@ | `scripts/classic_shot_looks.gd` の `configure`・`style`、`scripts/battle_view.gd` の `_caster_texture` | 決まり・舞台の classic_shot_blank・classic_shot_shadow（#2099） |
