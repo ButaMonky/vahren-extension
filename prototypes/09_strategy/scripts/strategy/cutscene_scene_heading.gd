@@ -50,7 +50,7 @@ static func _command(id: int, board: Control, owner: Dictionary, track: Dictiona
 		preload("cutscene_scene_dialog.gd").open(board, parent_window)
 		return
 	if id == 1 and track.is_empty() and is_same(board.shot, owner):
-		board._navigation.delete_scene(board)
+		preload("cutscene_scene_delete.gd").open(board,parent_window,board._navigation.current_scene(board))
 		return
 	if id in [3,4] and _current(board,owner,track):
 		if id == 3:
