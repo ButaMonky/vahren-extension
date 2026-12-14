@@ -5,16 +5,21 @@
 #   ・戦闘は Bridge.test_battle に渡して main.tscn を開く。戦闘中の [Backspace] でこの画面に戻る。
 #   ・最後の編成は user://test_battle_picker.json に覚えておく（作品のデータには入れない）。
 #   ・data/test_units.json の兵種（かかしなど）は、どの戦場でも一覧に足す。
+#   ・速さ（#2116）：戦場のファイルは裏の処理で読み（test_battle_stage_cache.gd）、読み終わるまで画面は先に出す。
+#     一覧の小さいユニット絵は、見えている行から少しずつ読む。戦闘の画面（main.tscn）も選んでいる間に裏で読んでおく。
 #   起動：--path prototypes/09_strategy res://scenes/test_battle_picker.tscn -- stage=small（省略時は stage.json）
 extends Control
 
 const Loader := preload("res://scripts/data_loader.gd")
+const StageCache := preload("res://scripts/test_battle_stage_cache.gd")
+const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 const UnitProfilePanel := preload("res://scripts/unit_profile_panel.gd")
 const SquadBuilder := preload("res://scripts/test_battle_squads.gd")
 const SELF_SCENE := "res://scenes/test_battle_picker.tscn"
 const BATTLE_SCENE := "res://scenes/main.tscn"
 const REMEMBER := "user://test_battle_picker.json"
-const TEST_UNITS := "res://data/test_units.json"   # どの戦場でも一覧に足すテスト用の兵種（かかしなど）
+const ICON_KEY := "test_battle_picker_icons"   # 一覧の小さいユニット絵（Engine の meta に覚え、戻ったとき読み直さない）
+const ICON_BUDGET_MSEC := 6                     # 1コマで絵を読む時間の目安（画面が止まらないように）
 const TEAM_TITLES := ["味方（青）", "敵（赤）"]
 
 var stage_file := "stage.json"
@@ -25,9 +30,13 @@ var rules := {}
 # 編成：teams[陣営] = [{"leader": 兵種, "troops": [{"type": 兵種, "count": 人数}]}]
 var teams: Array = [[], []]
 
-# 読んだ戦場を覚えておく（#2084）。戦闘から [Backspace] で戻ったとき、大きな戦場のファイルを読み直さない。
-#   ファイルの更新時刻が変わっていたら読み直す。static なので場面を替えても残る。
-static var _cache := {}   # {"file", "time", "stage", "units", "attributes"}
+# 戦場を裏で読む処理（#2116）。_reading は読み終わりを待つ物、_writing は写しを書く物。
+var _reading: Thread
+var _writing: Thread
+var _pending_teams: Variant = null   # 読み終わったら使う覚えていた編成
+var _icons: UnitChip
+var _icon_cursor := 0
+var _start_button := Button.new()
 
 var _font: Font
 var _stage_pick := OptionButton.new()
@@ -54,11 +63,40 @@ func _ready() -> void:
 		saved = Bridge.test_battle.setup
 	if saved.get("stage_file") is String and FileAccess.file_exists("res://data/" + String(saved.stage_file)):
 		stage_file = saved.stage_file
+	_icons = Engine.get_meta(ICON_KEY) if Engine.has_meta(ICON_KEY) else UnitChip.new()
+	Engine.set_meta(ICON_KEY, _icons)
+	if ResourceLoader.load_threaded_get_status(BATTLE_SCENE) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		ResourceLoader.load_threaded_request(BATTLE_SCENE)
 	_build()
-	_load_stage(stage_file)
 	if saved.get("teams") is Array and saved.get("stage_file") == stage_file:
-		teams = SquadBuilder.clean_teams(saved.teams, units)
+		_pending_teams = saved.teams
+	_load_stage(stage_file)
 	_refresh_teams()
+
+
+func _process(_delta: float) -> void:
+	if _reading != null and not _reading.is_alive():
+		var loaded: Dictionary = _reading.wait_to_finish()
+		_reading = null
+		_apply_loaded(loaded)
+		if loaded.get("raw") is Dictionary:
+			_join_writer()
+			_writing = Thread.new()
+			_writing.start(StageCache.write_copy.bind(String(loaded.file), int(loaded.time), int(loaded.size), loaded.raw))
+	_load_icons()
+
+
+func _exit_tree() -> void:
+	if _reading != null:
+		_reading.wait_to_finish()
+		_reading = null
+	_join_writer()
+
+
+func _join_writer() -> void:
+	if _writing != null:
+		_writing.wait_to_finish()
+		_writing = null
 
 
 func _build() -> void:
@@ -89,10 +127,9 @@ func _build() -> void:
 	_count.max_value = 9999
 	_count.value = 1
 	top.add_child(_count)
-	var start := Button.new()
-	start.text = "戦闘開始"
-	start.pressed.connect(_start_battle)
-	top.add_child(start)
+	_start_button.text = "戦闘開始"
+	_start_button.pressed.connect(_start_battle)
+	top.add_child(_start_button)
 	top.add_child(_status)
 	# 下：兵種の一覧 | 情報パネル | 味方 | 敵
 	var cols := HBoxContainer.new()
@@ -105,6 +142,7 @@ func _build() -> void:
 	_search.text_changed.connect(func(_t: String) -> void: _refresh_list())
 	left.add_child(_search)
 	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_list.fixed_icon_size = Vector2i(UnitChip.CHIP_SIZE, UnitChip.CHIP_SIZE)
 	_list.item_selected.connect(_show_selected)
 	left.add_child(_list)
 	_profile.set_font(_font)
@@ -150,31 +188,47 @@ func _stage_files() -> PackedStringArray:
 	return out
 
 
-func _load_stage(file: String) -> void:
+# 戦場のファイルを読む。覚えていればすぐ使い、無ければ裏で読む（wait なら読み終わるまで待つ。試験・道具用）。
+func _load_stage(file: String, wait := false) -> void:
 	stage_file = file
 	for i in _stage_pick.item_count:
 		if _stage_pick.get_item_text(i) == file:
 			_stage_pick.select(i)
-	var path := "res://data/" + file
-	var time := FileAccess.get_modified_time(path)
-	if _cache.get("file") == file and _cache.get("time") == time:
-		stage = _cache.stage
-		units = _cache.units
-		attributes = _cache.attributes
-	else:
-		var loaded: Variant = Loader.load_json(path)
-		stage = loaded if loaded is Dictionary else {}
-		if not stage.is_empty():
-			var extra: Variant = Loader.load_json(TEST_UNITS)
-			stage = SquadBuilder.with_test_units(stage, extra.get("units", {}) if extra is Dictionary and extra.get("units") is Dictionary else {})
-		units = Loader.units_for(stage) if not stage.is_empty() else {}
-		var attrs: Variant = stage.get("_attributes")
-		attributes = attrs if attrs is Dictionary else Loader.UnitStats.load_attributes()
-		_cache = {"file": file, "time": time, "stage": stage, "units": units, "attributes": attributes} if not stage.is_empty() else {}
 	var r: Variant = Loader.load_json("res://data/rules.json")
 	rules = r if r is Dictionary else {}
+	if _reading != null:
+		_reading.wait_to_finish()   # 前の読み込みは捨てる
+		_reading = null
+	var memo := StageCache.remembered(file, FileAccess.get_modified_time("res://data/" + file))
+	if not memo.is_empty():
+		_apply_loaded(memo)
+		return
+	stage = {}
+	units = {}
+	_refresh_list()
+	_start_button.disabled = true
+	_status.text = "　読み込み中…：" + file
+	if wait:
+		_apply_loaded(StageCache.read(file))
+		return
+	_reading = Thread.new()
+	_reading.start(StageCache.read.bind(file))
+
+
+func _apply_loaded(loaded: Dictionary) -> void:
+	if String(loaded.get("file", "")) != stage_file:
+		return
+	stage = loaded.get("stage", {})
+	units = loaded.get("units", {})
+	attributes = loaded.get("attributes", {})
+	StageCache.remember({"file": loaded.file, "time": loaded.time, "stage": stage, "units": units, "attributes": attributes})
 	_profile.face_colorkey = stage.get("face_colorkey")
-	_status.text = "　兵種 %d" % units.size() if not stage.is_empty() else "　読めませんでした：" + file
+	_status.text = "　兵種 %d" % units.size() if not stage.is_empty() else "　読めませんでした：" + stage_file
+	_start_button.disabled = false
+	if _pending_teams is Array:
+		teams = SquadBuilder.clean_teams(_pending_teams, units)
+		_pending_teams = null
+		_refresh_teams()
 	_refresh_list()
 
 
@@ -190,6 +244,22 @@ func _refresh_list() -> void:
 			continue
 		_list.add_item("%s　（%s）" % [name, id])
 		_ids.append(id)
+	_icon_cursor = 0
+
+
+# 一覧の小さいユニット絵（味方の色）を、見えている行から先に、1コマ ICON_BUDGET_MSEC ほどずつ付ける。
+func _load_icons() -> void:
+	if _icon_cursor >= _ids.size():
+		return
+	var start := Time.get_ticks_msec()
+	var top := maxi(0, _list.get_item_at_position(Vector2(4, 4), true))
+	for i in range(top, mini(top + 30, _ids.size())):
+		if _list.get_item_icon(i) == null:
+			_list.set_item_icon(i, _icons.texture(units, _ids[i], 0))
+	while _icon_cursor < _ids.size() and Time.get_ticks_msec() - start < ICON_BUDGET_MSEC:
+		if _list.get_item_icon(_icon_cursor) == null:
+			_list.set_item_icon(_icon_cursor, _icons.texture(units, _ids[_icon_cursor], 0))
+		_icon_cursor += 1
 
 
 func _selected_unit() -> String:
@@ -279,7 +349,13 @@ func _start_battle() -> void:
 		file.store_string(JSON.stringify(setup))
 		file.close()
 	Bridge.test_battle = {"stage": battle, "picker": SELF_SCENE, "setup": setup}
-	get_tree().change_scene_to_file(BATTLE_SCENE)
+	# 裏で読んでおいた戦闘の画面を使う（読み終わっていなければここで待つ）。読めていなければふつうに開く。
+	var packed: Variant = ResourceLoader.load_threaded_get(BATTLE_SCENE) \
+		if ResourceLoader.load_threaded_get_status(BATTLE_SCENE) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE else null
+	if packed is PackedScene:
+		get_tree().change_scene_to_packed(packed)
+	else:
+		get_tree().change_scene_to_file(BATTLE_SCENE)
 
 
 func _load_remembered() -> Dictionary:

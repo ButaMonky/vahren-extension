@@ -105,6 +105,29 @@ func _initialize() -> void:
 	# #2084：panel_hidden の属性は情報パネルに出さない。
 	var hidden_rows := Profile.resist_rows({"consti": {"h1": 10, "a2": 10}}, {"h1": {"name": "隠す", "panel_hidden": true}, "a2": {"name": "二番"}}, {})
 	_check(hidden_rows.size() == 1 and hidden_rows[0].id == "a2", "panel_hidden の属性は出さない")
+	# #2116：情報パネルは左上に小さいユニット絵、右下に顔。
+	var art := {"name": "絵の人", "face": "res://art/codex_v1/preview/grassland/grassland_01.png", "chip": {"image": "res://art/codex_v1/preview/grassland/grassland_01.png", "w": 32, "h": 32}}
+	panel.show_unit(art, {}, rules)
+	var body: Node = panel.get_child(0).get_child(0)
+	var head: Node = body.get_child(0)
+	var last: Node = body.get_child(body.get_child_count() - 1)
+	_check(head.get_child(0).name == "Chip" and last.name == "Face" and (last as Control).size_flags_horizontal == Control.SIZE_SHRINK_END,
+		"情報パネルの左上に小さいユニット絵、いちばん下の右に顔を置く")
+	# #2116：戦場の写し（Godot の保存形式）を書き、次は写しから同じ物を読む。
+	var Cache := load("res://scripts/test_battle_stage_cache.gd")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Cache.cache_path("stage.json")))
+	var first: Dictionary = Cache.read("stage.json")
+	_check(first.from_json and first.raw is Dictionary and not first.units.is_empty(), "写しが無ければ JSON を読む")
+	_check(Cache.write_copy("stage.json", first.time, first.size, first.raw), "写しを書ける")
+	var second: Dictionary = Cache.read("stage.json")
+	_check(not second.from_json and second.raw == null and second.units.keys() == first.units.keys() and second.stage.hash() == first.stage.hash(),
+		"写しから同じ戦場を読む")
+	_check(Cache.read("stage.json").from_json == false and Cache._read_copy("stage.json", first.time + 1, first.size) == null,
+		"元のファイルの時刻が変わったら写しは使わない")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Cache.cache_path("stage.json")))
+	Cache.remember(second)
+	_check(not Cache.remembered("stage.json", first.time).is_empty() and Cache.remembered("stage.json", first.time + 1).is_empty(),
+		"読んだ戦場を覚えておき、時刻が違えば使わない")
 	print("check_issue_2058_unit_picker: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 

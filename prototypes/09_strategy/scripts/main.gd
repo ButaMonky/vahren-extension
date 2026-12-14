@@ -941,7 +941,8 @@ func _open_profile_of_hovered() -> void:
 	var i := unit_info.unit
 	var team: int = sim.team[i]
 	var live := {"stats": profile_live_stats(sim, data.units, i),
-		"team": BattleUnitInfo.TEAM_NAMES[team] if team >= 0 and team < BattleUnitInfo.TEAM_NAMES.size() else str(team)}
+		"team": BattleUnitInfo.TEAM_NAMES[team] if team >= 0 and team < BattleUnitInfo.TEAM_NAMES.size() else str(team),
+		"team_index": team}   # 情報パネルの小さいユニット絵の色（#2116）
 	var attributes: Variant = data.stage.get("_attributes")
 	profile_panel.show_unit(sim.types[sim.utype[i]], attributes if attributes is Dictionary else DataLoader.UnitStats.load_attributes(), data.rules, live)
 
