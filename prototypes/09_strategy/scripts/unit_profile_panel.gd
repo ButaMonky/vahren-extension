@@ -2,7 +2,7 @@
 #   編成画面（test_battle_picker.gd）と戦闘画面（main.gd、一時停止中にユニットをクリック）の両方で使う。
 #   show_unit(兵種の定義, 属性の一覧, rules, 戦闘中の今の値) で開く。閉じるボタンか hide() で閉じる。
 #   並び（原作の詳細パネルにならう、#2064）：
-#     上：名前（種族）／Lv クラス（性別）。右上に小さいユニット絵（味方の色。戦闘中はその陣営の色、#2118）
+#     上：左上に小さいユニット絵（味方の色。戦闘中はその陣営の色）、名前（種族）／Lv クラス（性別）
 #     左：能力の表（移動型、HP〜財政力。戦闘中は「今/元」、変わった数は黄色）
 #     右：技のアイコン（マウスを重ねると名前）、リーダー・アシストスキル、耐性（段階ごとの色）
 #     右下：顔（作者の希望、#2116）
@@ -99,12 +99,6 @@ static func _chip_of(def: Dictionary, team: int) -> Texture2D:
 
 func _header(m: Dictionary, chip: Texture2D = null) -> Control:
 	var top := HBoxContainer.new()
-	var names := VBoxContainer.new()
-	names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	names.add_child(_label(String(m.title), 18, Color.WHITE))
-	if not String(m.subtitle).is_empty():
-		names.add_child(_label(String(m.subtitle), 15, SUB_COLOR))
-	top.add_child(names)
 	if chip != null:
 		var small := TextureRect.new()
 		small.texture = chip
@@ -113,6 +107,12 @@ func _header(m: Dictionary, chip: Texture2D = null) -> Control:
 		small.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		small.name = "Chip"
 		top.add_child(small)
+	var names := VBoxContainer.new()
+	names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	names.add_child(_label(String(m.title), 18, Color.WHITE))
+	if not String(m.subtitle).is_empty():
+		names.add_child(_label(String(m.subtitle), 15, SUB_COLOR))
+	top.add_child(names)
 	var close := Button.new()
 	close.text = "×"
 	close.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
