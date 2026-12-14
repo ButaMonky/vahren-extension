@@ -808,6 +808,7 @@ struct Event {
 };
 
 struct CombatModel;   // 能力の計算の型（battle_combat.h）
+struct SquadTactics;  // CPU の思考の型（battle_tactics.h）
 
 class Battle {
 public:
@@ -1036,6 +1037,8 @@ public:
 
 	// 能力の計算の型（ステータスとダメージの式、battle_combat.h）。今は rules.vt.enabled（作品の rules.combat = "vt"）で決まる。
 	const CombatModel &combat() const;
+	// CPU の思考の型（部隊と兵の狙い・動き方、battle_tactics.h）。部隊の動き方の型（mv.style）で決まる。
+	const SquadTactics &tactics(const Squad &sq) const;
 
 private:
 	friend struct BattleCheckpoint;
@@ -1043,6 +1046,9 @@ private:
 	friend struct CombatModel;
 	friend struct CombatModelEx;
 	friend struct CombatModelVt;
+	// CPU の思考の型（battle_tactics_*.cpp）。新しい型を足したら、ここに1行足す。
+	friend struct SquadTacticsEx;
+	friend struct SquadTacticsClassic;
 	int W = 0, H = 0;
 	std::vector<uint8_t> borders;
 	std::vector<int> step_limit, drop_limit;

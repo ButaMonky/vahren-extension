@@ -1,9 +1,8 @@
 // 部隊の作戦（CPU の判断）：部隊ごとに「どこへ行くか・誰を狙うか」を決める。
 // 入口：Battle::update_squad（1刻みに1回、部隊ごとに呼ばれる）。
-// ・動き方の型（Squad::mv.style）で分かれる：原作式（classic）は battle_move_style.cpp の update_squad_classic、
-//   それ以外（Ex 式）は下の「ときどき一番近い敵の部隊を選び直す」。
-// ・新しい CPU の考え方を足すとき：動き方の型を1つ足し（battle_core.h の MOVE_STYLE_*）、update_squad の switch に
-//   1行足して、自分の関数（例：update_squad_xxx）を呼ぶ。既存の型の中身は変えなくてよい。
+// ・どこへ行くか・誰を狙うかの考え方は「CPU の思考の型」（battle_tactics.h）に聞く。部隊の動き方の型（Squad::mv.style）で選ばれ、
+//   今の Ex の動きは battle_tactics_ex.cpp、原作の動きは battle_tactics_classic.cpp。
+// ・新しい CPU の考え方を足すとき：battle_tactics.h の頭の手順どおり、新しいファイルに型を書く。既存の型の中身は変えなくてよい。
 // ・ほかに：付いて行く（update_follow）・隊長の交代（promote）・道を引く（make_path）・つないだ範囲（leash）・退く（retreat）。
 // 攻城の判断（城門を壊すか等）は GDScript の scripts/siege_ai.gd、戦略マップの CPU は scripts/strategy/core.gd の cpu_next。
 // 全体の地図（どのファイルに何があるか・1刻みの順番・部品の足し方）：docs/battle-code-map.md
@@ -26,45 +25,9 @@ void Battle::update_squad(Squad &sq) {
 	sq.leash_returning = false;
 	if (sq.leash_unit >= 0 && update_leash(sq, leader)) return;
 	if (sq.follow_target >= 0 && update_follow(sq, leader)) return;
-	// 動き方の型（#1813）で、CPU の部隊の命令の出し方を分ける。classic が命令を出したら、ここで終わる。
-	switch (sq.mv.style) {
-	case MOVE_STYLE_CLASSIC:
-		if (update_squad_classic(sq, leader)) return;
-		break;
-	default:
-		break;
-	}
-	// CPU の部隊は、ときどき一番近い敵の部隊を選び直す
-	if (sq.mv.style == MOVE_STYLE_EX && cpu_drives(sq) && !sq.manual && !sq.hold && (tick + sq.id * 7) % 60 == 1) {
-		int best = -1;
-		float best_d = 1e30f;
-		for (const Squad &o : squads) {
-			if (!o.alive || o.team == sq.team) {
-				continue;
-			}
-			const Unit &ol = units[o.leader];
-			if (ol.fixed && !ol.auto_target) {
-				continue;   // 狙わない建物
-			}
-			if (untargetable(ol) || (sq.leash_unit >= 0 && !leash_allows(leader, ol))) {
-				continue;   // 狙われない隊長・つないだ範囲の外（召喚 SA）
-			}
-			if (melee_walker(leader) && !ol.fixed && !ol.fly && !same_region(leader, ol)) {
-				continue;   // 歩いて行けない所にいる部隊は選ばない
-			}
-			float d = (leader.pos - units[o.leader].pos).length_sq();
-			if (d < best_d) {
-				best_d = d;
-				best = o.id;
-			}
-		}
-		if (best >= 0 && (sq.order != ORDER_ATTACK || sq.target_squad != best)) {
-			sq.order = ORDER_ATTACK;
-			sq.has_arrive_facing = false;
-			sq.target_squad = best;
-			sq.path_tick = -1000;
-		}
-	}
+	// 部隊の作戦は CPU の思考の型に聞く（Ex は battle_tactics_ex.cpp、原作の動きは battle_tactics_classic.cpp）。
+	// 型が命令を出し終えたら（true）、ここで終わる。
+	if (tactics(sq).plan_squad(*this, sq, leader)) return;
 	if (sq.order == ORDER_ATTACK) {
 		if (sq.target_squad < 0 || !squads[sq.target_squad].alive) {
 			sq.order = ORDER_NONE;
