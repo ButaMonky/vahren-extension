@@ -320,7 +320,7 @@ func _panel_input(event: InputEvent, window: Window) -> void:
 		var panel: Control = _panels[id]
 		if hovered != panel and not panel.is_ancestor_of(hovered):
 			continue
-		if id in ["scenes", "markers"] and hovered == panel:
+		if id in ["scenes", "markers", "objects"] and hovered == panel:
 			return # 一覧で右ドラッグとクリックを区別する。
 		if id == "curve" and hovered == panel.graph._graph:
 			return # グラフ側で右ドラッグとクリックを判別する。

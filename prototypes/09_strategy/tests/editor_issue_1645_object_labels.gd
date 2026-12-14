@@ -22,6 +22,8 @@ func _run() -> void:
 	var line := board._timeline
 	board._panel_layout._set_open("objects",true)
 	board.select_track(1)
+	_check(objects.rows == [0,2,3,4,5], "開始前のグループ制御を除く")
+	board.seek(1.0) # 6本が重なるコマで全分類と表示名を確認。
 	var before := board.shot.duplicate(true)
 	var names := ["時間制御(オブジェクト)","グループ制御","カメラ制御","画像合成(オブジェクト)","シーン","舟が来たぞ。"]
 	for extent in [Vector2i(1920,1080),Vector2i(1366,768)]:

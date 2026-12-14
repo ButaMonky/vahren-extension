@@ -2947,6 +2947,7 @@ func seek(seconds: float) -> void:
 
 
 func _render_time() -> void:
+	_objects.sync_frame()
 	_inspector.sync_time()
 	_status.sync_time()
 	_preview_row.sync_time(time, shot.get("duration", 0))
