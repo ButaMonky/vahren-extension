@@ -63,6 +63,8 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	v.illusion_miss = (int)std::clamp(number("illusion_miss", (float)v.illusion_miss), 0.0f, 100.0f);
 	v.confusion_miss = (int)std::clamp(number("confusion_miss", (float)v.confusion_miss), 0.0f, 100.0f);
 	v.poison_per = std::clamp(number("poison_per", v.poison_per), 0.0f, 100.0f);
+	// 原作の 1 秒のコマの数（#2129）。1〜1000 に収める。
+	v.frames_per_sec = std::clamp(number("frames_per_sec", v.frames_per_sec), 1.0f, 1000.0f);
 	const Variant status_rate_value = vt.get("status_rate", Variant());
 	if (status_rate_value.get_type() == Variant::ARRAY) {
 		const Array rate = status_rate_value;

@@ -406,7 +406,7 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	const float amount = std::max(0.0f, vt_strength_of(caster, heal.vt));
 	if (amount <= 0.0f) return;
 	ClassicBridge bridge(*this);
-	if (classic.shots.empty()) classic.frame_count = (int64_t)(tick - 1) * 100 / std::max(1, rules.tick_rate);
+	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick - 1);
 	const int part_index = (int)(&heal - classic_book.parts.data());
 	bool any = false;
 	for (Unit *target : chosen) {
@@ -457,7 +457,7 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 		}
 	}
 	// 弾が無かったあいだのコマは数えない（前の刻みまでに追いついた所から動き始める）。
-	if (classic.shots.empty()) classic.frame_count = (int64_t)(tick - 1) * 100 / std::max(1, rules.tick_rate);
+	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick - 1);
 	ClassicBridge bridge(*this);
 	if (classic.cast(classic_book, t.classic_skill, u.id, u.team, origin, aim, target ? target->id : -1, bridge) <= 0) return false;
 	if (classic_book.parts[classic_book.skills[t.classic_skill].entry].special > 0) u.classic_specials++;
@@ -579,10 +579,10 @@ bool Battle::classic_forward(const UnitType &t) const {
 	return entry >= 0 && entry < (int)classic_book.parts.size() && classic_book.parts[entry].forward;
 }
 
-// slide を1刻み進める（原作は1コマずつ。1刻みは 100 ÷ 刻みの数 コマ）。行けない所に当たったら、
+// slide を1刻み進める（原作は1コマずつ。1刻みは 1 秒のコマ数 ÷ 刻みの数 コマ）。行けない所に当たったら、
 // 留まる型でも元の所へ戻る（原作の説明どおり。仮）。留まらない型は滑った分だけ戻る。
 void Battle::advance_classic_slides() {
-	const float frames = 100.0f / std::max(1, rules.tick_rate);
+	const float frames = classic_frames_per_tick();   // 1 刻みに進む原作のコマ（#2129）
 	bool any = false;
 	for (Unit &u : units) {
 		ClassicSlide &s = u.classic_slide;
@@ -628,7 +628,7 @@ void Battle::advance_classic_slides() {
 // 吹き飛ばされている兵を動かす（#1892、原作 0x57ABB2〜0x57AD36）。1コマに speed px、進めない所では動かずに残りを減らす。
 // 原作は一度に動く長さ（4 px 以上）を決めて道を調べ、塞がっていたらその長さを半分にして残りから引く。ここでは刻みの分を引く（仮）。
 void Battle::advance_classic_knocks() {
-	const float frames = 100.0f / std::max(1, rules.tick_rate);
+	const float frames = classic_frames_per_tick();   // 1 刻みに進む原作のコマ（#2129）
 	bool any = false;
 	for (Unit &u : units) {
 		ClassicKnock &k = u.classic_knock;
@@ -699,15 +699,15 @@ int Battle::fire_classic_part(int part, int owner, int target, int at_unit, bool
 	// 自分の所から自分へ（相手の所から出して相手を狙うなど）は、持ち主から相手への向きにする。
 	if ((aim - origin).length_sq() < 1e-6f) aim = origin + (aim_unit >= 0 ? units[aim_unit].pos - u.pos : u.facing);
 	if ((aim - origin).length_sq() < 1e-6f) aim = origin + u.facing;
-	if (classic.shots.empty()) classic.frame_count = (int64_t)tick * 100 / std::max(1, rules.tick_rate);
+	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick);
 	ClassicBridge bridge(*this);
 	return classic.cast_part(classic_book, part, -1, u.id, u.team, origin * CLASSIC_PX, aim * CLASSIC_PX, aim_unit, bridge);
 }
 
-// 原作の 1 秒 100 コマ。Ex の刻みの終わりまでに「刻み × 100 ÷ tick_rate」の切り捨てまでコマを進める。
+// 原作の 1 秒のコマ（rules.vt.frames_per_sec、#2129）。Ex の刻みの終わりまでに「刻み × コマ数 ÷ tick_rate」の切り捨てまでコマを進める。
 void Battle::advance_classic_shots() {
 	ClassicBridge bridge(*this);
-	const int64_t goal = (int64_t)tick * 100 / std::max(1, rules.tick_rate);
+	const int64_t goal = classic_frame_goal(tick);
 	while (classic.frame_count < goal && !classic.shots.empty()) {
 		classic.step_frame(classic_book, bridge);
 	}

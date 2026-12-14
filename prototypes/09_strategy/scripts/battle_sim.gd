@@ -12,6 +12,7 @@ const BattleMap := preload("res://scripts/battle_map.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 const ClassicStatus := preload("res://scripts/classic_status.gd")
 const ClassicShare := preload("res://scripts/classic_share.gd")
+const ClassicLooks := preload("res://scripts/classic_shot_looks.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
 const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
@@ -432,6 +433,8 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 	# 原作と同じ能力の名前（attack・defense・move）も、計算で使う名前にそろえてから渡す（unit_stats.gd）。
 	var vt := UnitStats.vt_combat(stage) or UnitStats.vt_combat(rules)
 	_setup_vt_combat(vt, stage)
+	# 原作の 1 秒のコマの数（#2129）を、弾の絵のコマ送り・揺れ・光にも使う。
+	ClassicLooks.set_original_fps(rules)
 	native.set_rules(rules)
 	# 舞台の face_colorkey（#2020）：台詞の窓の顔の絵で透明にする色（原作の context の face_colorkey）。見た目だけ。
 	if stage.has("face_colorkey"):

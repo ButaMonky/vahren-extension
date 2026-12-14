@@ -438,7 +438,7 @@ class ClassicShotLayer extends Node2D:
 					flashes.append({"pos": sim.pos[unit], "size": Vector2(side, side), "style": look, "born": now})
 		sim.classic_hit_flashes.clear()
 		flashes = flashes.filter(func(f: Dictionary) -> bool: return now - float(f.born) < ClassicLooks.flash_life(f.style))
-		var frame := int(now * ClassicLooks.ORIGINAL_FPS)
+		var frame := int(now * ClassicLooks.original_fps)
 		if _shake_frame >= 0 and frame > _shake_frame:
 			shake.advance(frame - _shake_frame)
 		_shake_frame = frame
@@ -598,7 +598,7 @@ class ClassicShotLayer extends Node2D:
 				# 原作（0x4DFBB0）：(flash+1)×16 px の四角に、flash_anime 枚のコマを順に出す（#1942）。
 				var count: int = look.get("flash_anime", 1)
 				var width := tex.get_width() / float(count)
-				var frame := mini(floori(age / ClassicLooks.FLASH_FRAME_SECONDS), count - 1)
+				var frame := mini(floori(age / ClassicLooks.flash_frame_seconds()), count - 1)
 				var side: float = look.get("flash_size", 32.0)
 				tint.a = float(look.get("flash_alpha", 1.0))
 				canvas.draw_texture_rect_region(tex, Rect2(point - Vector2(side, side) * 0.5, Vector2(side, side)),

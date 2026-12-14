@@ -249,7 +249,7 @@ bool Battle::update_squad_classic(Squad &sq, const Unit &leader) {
 			classic_issue(sq, leader, true);
 		} else {
 			const int frames = std::max(0, rng_index(p.order_delay_frames));
-			m.delay = (int)((float)frames * (float)rules.tick_rate / 100.0f);
+			m.delay = (int)((float)frames * (float)rules.tick_rate / rules.vt.frames_per_sec);   // 原作のコマ → 刻み（#2129）
 		}
 	} else if (m.delay < 0 && !m.regroup) {
 		classic_issue(sq, leader, false);   // 同じ狙い：動いていれば今の位置へ出し直す
