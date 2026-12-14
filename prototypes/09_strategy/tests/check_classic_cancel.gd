@@ -54,7 +54,7 @@ func _shape() -> void:
 static func dash() -> Dictionary:
 	return {"name": "試しの踏み込み", "kind": "classic", "entry": "cut",
 		"parts": {"cut": {"func": "missile", "str": {"type": "attack", "pct": 100}, "check": 256, "range": 320, "speed": 10,
-			"w": 8, "h": 8, "slide": 32, "slide_speed": 4, "slide_stamp": "on", "offset": "on", "collision": ["puff"]},
+			"w": 8, "h": 8, "slide": 32, "slide_speed": 400, "slide_stamp": "on", "offset": "on", "collision": ["puff"]},
 			"puff": {"func": "missile", "speed": 0, "time": 5, "damage": -2}}}
 
 
