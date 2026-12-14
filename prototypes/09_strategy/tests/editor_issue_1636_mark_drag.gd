@@ -8,6 +8,8 @@ func _pointer(panel: Control, y: int, button: int, pressed := false, dragging :=
 		var click := InputEventMouseButton.new()
 		click.pressed = pressed
 		click.button_index = button
+		if dragging:
+			click.button_mask = MOUSE_BUTTON_MASK_RIGHT
 		event = click
 	else:
 		event = InputEventMouseMotion.new()
@@ -25,6 +27,25 @@ func _right(panel: Control, y: int, shift: int) -> void:
 	_pointer(panel, y + shift, 0, false, true)
 	_pointer(panel, y + shift, MOUSE_BUTTON_RIGHT)
 	await _settle()
+
+
+# ホイール後に右を離しても、押した行・送り先の行や配置のメニューは開かない。
+func _wheel_held(panel: Control, wheel: int, expected: float, nudge := false) -> void:
+	_pointer(panel, 65, 0)
+	_pointer(panel, 65, MOUSE_BUTTON_RIGHT, true, true)
+	_pointer(panel, 65, wheel, true, true)
+	_pointer(panel, 65, wheel, false, true)
+	if nudge:
+		_pointer(panel, 66, 0, false, true)
+	_pointer(panel, 65, MOUSE_BUTTON_RIGHT)
+	await _settle()
+	_check(is_equal_approx(panel._scroll.value, expected), "右保持中のホイール送りを維持 %s" % expected)
+	for popup in ["StoryMarkerMenu", "StoryPanelMenu"]:
+		var menu := panel.get_window().find_child(popup, true, false) as PopupMenu
+		_check(menu == null or not menu.visible, "右保持中のホイール後は表示しない %s 位置 %s" % [popup, expected])
+		if menu:
+			menu.hide()
+			await _settle()
 
 
 func _run() -> void:
@@ -73,6 +94,16 @@ func _run() -> void:
 		var before := board.shot.duplicate(true)
 		var at := board.time
 		_check(panel._row_at(Vector2(36,50)) == 0 and panel._row_at(Vector2(36,51)) == 1, "実機の行境界")
+		var selected := board._marker_index
+		var history := board.get_edit_history().duplicate(true)
+		await _wheel_held(panel, MOUSE_BUTTON_WHEEL_UP, 0.0)
+		var bottom := scroll.max_value - scroll.page
+		scroll.value = bottom
+		await _wheel_held(panel, MOUSE_BUTTON_WHEEL_DOWN, bottom)
+		scroll.value = 0
+		await _wheel_held(panel, MOUSE_BUTTON_WHEEL_DOWN, 3.0, true)
+		_check(board.shot == before and board.time == at and board._marker_index == selected and board.get_edit_history() == history, "右保持中も作品・時刻・選択・履歴を保持")
+		scroll.value = 0
 		await _right(panel,100,-14)
 		_check(is_equal_approx(panel._scroll.value,0.5), "14px送る")
 		_check(panel._row_at(Vector2(36,36)) == 0 and panel._row_at(Vector2(36,37)) == 1, "半行の境界")
@@ -86,6 +117,8 @@ func _run() -> void:
 		var capture := OS.get_environment("VAHREN_BAND_CAPTURE")
 		if not capture.is_empty():
 			root.get_texture().get_image().get_region(Rect2i(panel.get_global_rect())).save_png(capture.replace(".png","-%d.png" % extent.y))
+		scroll.value = 0
+		await _wheel_held(panel, MOUSE_BUTTON_WHEEL_DOWN, 3.0)
 		await _right(panel,65,0)
 		var menu := root.find_child("StoryMarkerMenu",true,false) as PopupMenu
 		_check(menu != null and menu.visible and menu.get_item_text(0) == "マークのメモを変更" and menu.get_item_text(1) == "マークを削除","マーク行のメニュー")
@@ -107,6 +140,8 @@ func _run() -> void:
 		await _settle()
 		await _right(panel,90,-56)
 		_check(win != root and panel._scroll.value == 2,"別窓で2行送る %s %s" % [panel._scroll.value,panel.size])
+		await _wheel_held(panel, MOUSE_BUTTON_WHEEL_DOWN, 5.0)
+		panel._scroll.value = 2
 		await _right(panel,36,0)
 		menu = win.find_child("StoryMarkerMenu",true,false) as PopupMenu
 		if menu:
