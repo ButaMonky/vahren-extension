@@ -67,7 +67,7 @@ const FIELDS := [
 	["next_interval", "出す間隔（コマ）", "num", 2, "このコマごとに次の部品を出す"],
 	["next_order", "順番に出す", "bool", 2, "次の部品を並べた順に1つずつ出す"],
 	["pair_next", "一緒に出す部品", "refs", 2, ""],
-	["joint_skill", "つなぎ専用", "bool", 2, "次の部品へ今の目標を渡す（向きは目標の方へ）。人材の技の一覧には出さず、ほかの部品から呼ばれるだけ"],
+	["joint_skill", "つなぎ専用", "bool", 2, "つなぎの部品。当たりを調べず（damage −3）、消えるときに次の部品を全部出し（next_last）、次の部品へ今の目標を渡す（原作 0x59F73B、#2051）。人材の技の一覧には出さず、ほかの部品から呼ばれるだけ"],
 	["just_next", "すぐ次の部品", "refs", 2, ""],
 	["gun_delay", "使い直しの待ち", "mixed", 2, "名前*回数。同じ名前の技は、技を使う回がこの回数たつまで使えない"],
 	["delay", "使った後の待ち（コマ）", "num", 2, ""],
@@ -525,10 +525,11 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		if extra.has(key) and not out.has(YOROZU_FIELDS[key]):
 			out[YOROZU_FIELDS[key]] = extra[key]
 	for key: String in NATIVE_BOOLS:
-		if part.get(key, false) == true:
+		if _on(part.get(key, false)):   # true・on・0 でない数（#2051：文字の on で止まらないように）
 			out[key] = true
 	if d360_on(part):
 		out["d360"] = true   # direct＝roll は d360＝on と同じ（原作 0x59D51A、#1976）
+	_native_joint(part, out)
 	_native_motion(part, attr_index, out)
 	if part.has("movetype"):
 		out["movetype"] = maxi(0, MOVETYPES.find(String(part.movetype)))
@@ -701,6 +702,17 @@ static func _native_motion(part: Dictionary, attr_index: Dictionary, out: Dictio
 # 飛ぶ向きに絵を回すか：d360＝on、または direct＝roll（原作 0x59D51A〜0x59D5A4、#1976）。
 static func d360_on(part: Dictionary) -> bool:
 	return _on(part.get("d360")) or str(part.get("direct", "")) == "roll"
+
+
+# joint_skill（#2051、原作の読み込み 0x59F73B〜0x59F767）：on なら原作は同じ所で
+#   next_last を on、damage を −3（当たりを調べない）にする（center を書いていなければ on にもするが、Ex の弾はもともと中心から出す）。
+# つまり「当たらず、消えるときに次の部品を全部出す」つなぎの部品になる。ほかの欄より後で決めるので、書いた damage より勝つ。
+static func _native_joint(part: Dictionary, out: Dictionary) -> void:
+	if not _on(part.get("joint_skill")):
+		return
+	out["joint_skill"] = true
+	out["next_last"] = true
+	out["damage"] = -3
 
 
 # 見た目だけの部品か（#2017、仮）。native_part の説明を見る。
