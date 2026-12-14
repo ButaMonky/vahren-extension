@@ -129,6 +129,12 @@ const FIELDS := [
 	["resize_h_start", "高さの変化の始まり（コマ）", "num", 4, ""],
 	["resize_h_min", "高さの下限", "num", 4, ""],
 	["resize_h_max", "高さの上限", "num", 4, ""],
+	["resize_x_start", "幅の変化の始まり（別名）", "num", 4, "resize_w_start と同じ（0 でなければこちらが勝つ。原作 0x59E007）"],
+	["resize_x_min", "幅の下限（別名）", "num", 4, "resize_w_min と同じ（0 でなければこちらが勝つ。原作 0x59E571）"],
+	["resize_x_max", "幅の上限（別名）", "num", 4, "resize_w_max と同じ（0 でなければこちらが勝つ。原作 0x59E2AD）"],
+	["resize_y_start", "高さの変化の始まり（別名）", "num", 4, "resize_h_start と同じ"],
+	["resize_y_min", "高さの下限（別名）", "num", 4, "resize_h_min と同じ"],
+	["resize_y_max", "高さの上限（別名）", "num", 4, "resize_h_max と同じ"],
 	["resize_a_start", "不透明度の変化の始まり（コマ）", "num", 4, ""],
 	["resize_a_min", "不透明度の下限", "num", 4, ""],
 	["resize_a_max", "不透明度の上限", "num", 4, ""],
@@ -448,6 +454,12 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	# 見た目だけの部品（#2017、仮）：str も効果（add・add2・knock）も当たる相手（attack_us）も相殺（offset）も無く、
+	# 当たったときに次の部品を出すことも無い弾は、当たりを調べない（damage −2 と同じ）。原作のデータでは、
+	# 効果のある部品のほとんどに str があり（当たって 0 ダメージにしたい部品は str を fix*0 と書く）、
+	# str の無い部品は大きな光などの演出に使われる。当たって消えると、演出が出た直後に消えてしまう。
+	if not part.has("damage") and visual_only(part):
+		out["damage"] = -2
 	# flash（#1983）：数が正、または on なら、当たった相手の所に光を出す（見た目だけ。原作 0x551177）。
 	var flash: Variant = part.get("flash")
 	if ((flash is int or flash is float) and float(flash) > 0.0) or ((flash is String or flash is bool) and _on(flash)):
@@ -674,6 +686,40 @@ static func _native_motion(part: Dictionary, attr_index: Dictionary, out: Dictio
 # 飛ぶ向きに絵を回すか：d360＝on、または direct＝roll（原作 0x59D51A〜0x59D5A4、#1976）。
 static func d360_on(part: Dictionary) -> bool:
 	return _on(part.get("d360")) or str(part.get("direct", "")) == "roll"
+
+
+# 見た目だけの部品か（#2017、仮）。native_part の説明を見る。
+static func visual_only(part: Dictionary) -> bool:
+	if String(part.get("func", "missile")) != "missile":
+		return false
+	for key: String in ["str", "add", "add2", "attack_us", "offset"]:
+		if _filled(part.get(key)):
+			return false
+	var knock: Variant = part.get("knock")
+	if (knock is int or knock is float) and float(knock) != 0.0:
+		return false
+	var hits_next := not (_on(part.get("next_last")) or _on(part.get("next_first")) or _on(part.get("joint_skill")) or
+			float(part.get("next_interval", 0)) > 0.0)
+	if hits_next:
+		for key: String in ["next", "next2", "next3", "next4", "pair_next", "just_next"]:
+			if _filled(part.get(key)):
+				return false
+	return true
+
+
+# 欄に値があるか（空の文字・空の並び・空の辞書・null・false・0 は無い）。
+static func _filled(value: Variant) -> bool:
+	if value == null:
+		return false
+	if value is String:
+		return not String(value).strip_edges().is_empty() and String(value) != "@"
+	if value is Array or value is Dictionary:
+		return not value.is_empty()
+	if value is bool:
+		return value
+	if value is int or value is float:
+		return float(value) != 0.0
+	return true
 
 
 static func _on(value: Variant) -> bool:
