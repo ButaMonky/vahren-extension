@@ -1,6 +1,7 @@
 # AviUtl2 2.1.21a のメニュー順。履歴やPC固有の項目はコピーしない。
 extends HBoxContainer
 
+const SceneHeading := preload("cutscene_scene_heading.gd")
 const RangeCut := preload("cutscene_range_cut.gd")
 const Alignment := preload("cutscene_band_alignment.gd")
 const LengthDialog := preload("cutscene_length_dialog.gd")
@@ -57,6 +58,10 @@ func setup(editor: Control) -> void:
 		JUMP_START: _range_command.bind(JUMP_START), JUMP_END: _range_command.bind(JUMP_END),
 		CLEAR_RANGE: _range_command.bind(CLEAR_RANGE),
 		"時間制御メニューの設定": _curve_settings,
+		"シーンを新規作成": SceneHeading.from_main.bind(board,0),
+		"現在のシーンを複製": SceneHeading.from_main.bind(board,2),
+		"現在のシーン名を変更": SceneHeading.from_main.bind(board,5),
+		"現在のシーンを設定": SceneHeading.from_main.bind(board,6),
 		LOG_SETTINGS: func(): board._edit_log.open_settings(),
 		"ショートカットキーの設定": preload("cutscene_shortcuts.gd").open_dialog.bind(board),
 		"共通操作の設定": preload("cutscene_common_ops.gd").open_dialog.bind(board),

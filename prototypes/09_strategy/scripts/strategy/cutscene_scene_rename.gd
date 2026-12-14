@@ -5,16 +5,17 @@ extends ConfirmationDialog
 const SceneDialog := preload("cutscene_scene_dialog.gd")
 const Ui := preload("cutscene_ui_font.gd")
 var caption := LineEdit.new()
-var tag := LineEdit.new()
+var tag: LineEdit
 var _body := Control.new()
-var _choices := MenuButton.new()
+var _choices: MenuButton
+var _duplicating := false
 
 
-func open(initial: String, target: Dictionary, root_model: Dictionary) -> void:
+func _prepare() -> void:
 	if force_native:
 		gui_embed_subwindows = false
-	name = &"StorySceneRename"
-	title = "シーン名を変更"
+	name = &"StorySceneDuplicate" if _duplicating else &"StorySceneRename"
+	title = "シーンを複製" if _duplicating else "シーン名を変更"
 	transient = true
 	exclusive = true
 	unresizable = true
@@ -22,28 +23,31 @@ func open(initial: String, target: Dictionary, root_model: Dictionary) -> void:
 	get_cancel_button().hide()
 	add_theme_stylebox_override("panel",SceneDialog._face("efefef","efefef"))
 	add_child(_body)
-	_body.custom_minimum_size = Vector2(350,56)
+	_body.custom_minimum_size = Vector2(345,28) if _duplicating else Vector2(350,56)
+	canceled.connect(queue_free)
 	caption.name = &"StorySceneName"
+
+
+# 複製は空の名前欄だけを出し、ラベルは元の面から引き継ぐ。
+func open_duplicate() -> void:
+	_duplicating = true
+	_prepare()
+	_field(caption,46,12)
+	wrap_controls = false
+	min_size = Vector2i(358,45)
+	popup_centered(Vector2i(358,45))
+	caption.grab_focus()
+
+
+func open(initial: String, target: Dictionary, root_model: Dictionary) -> void:
+	_prepare()
+	tag = LineEdit.new()
+	_choices = MenuButton.new()
 	tag.name = &"StorySceneLabel"
 	caption.text = initial
 	tag.text = SceneDialog._settings(target).get("label","")
-	for field: LineEdit in [caption,tag]:
-		var y := 12 if field == caption else 39
-		var label := Label.new()
-		label.text = "名前" if field == caption else "ラベル"
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		_place(label,12,y,39,21)
-		field.caret_blink = true
-		var normal := SceneDialog._face("ffffff","888888",3)
-		if field == tag:
-			normal.border_width_right = 0
-		field.add_theme_stylebox_override("normal",normal)
-		field.add_theme_stylebox_override("read_only",SceneDialog._face("ffffff","888888",3))
-		field.add_theme_stylebox_override("focus",StyleBoxEmpty.new())
-		field.add_theme_color_override("selection_color",Color("0078d7"))
-		field.add_theme_color_override("caret_color",Color.BLACK)
-		field.text_submitted.connect(_submit)
-		_place(field,51,y,300 if field == caption else 278,21 if field == caption else 25)
+	_field(caption,51,12)
+	_field(tag,51,39)
 	_choices.flat = false
 	_choices.focus_mode = Control.FOCUS_NONE
 	for state in ["normal","focus","hover","pressed"]:
@@ -59,10 +63,27 @@ func open(initial: String, target: Dictionary, root_model: Dictionary) -> void:
 	menu.min_size.x = 300
 	menu.about_to_popup.connect(_align)
 	menu.index_pressed.connect(_choose)
-	canceled.connect(queue_free)
 	popup_centered(Vector2i(363,72))
 	caption.grab_focus()
 	caption.select_all()
+
+
+func _field(field: LineEdit, x: int, y: int) -> void:
+	var label := Label.new()
+	label.text = "名前" if field == caption else "ラベル"
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_place(label,12,y,x-12,21)
+	field.caret_blink = true
+	var normal := SceneDialog._face("ffffff","888888",3)
+	if field == tag:
+		normal.border_width_right = 0
+	field.add_theme_stylebox_override("normal",normal)
+	field.add_theme_stylebox_override("read_only",SceneDialog._face("ffffff","888888",3))
+	field.add_theme_stylebox_override("focus",StyleBoxEmpty.new())
+	field.add_theme_color_override("selection_color",Color("0078d7"))
+	field.add_theme_color_override("caret_color",Color.BLACK)
+	field.text_submitted.connect(_submit)
+	_place(field,x,y,300 if field == caption else 278,21 if field == caption else 25)
 
 
 func _place(control: Control, x: int, y: int, w: int, h: int) -> void:
@@ -97,6 +118,9 @@ func _choose(index: int) -> void:
 
 
 func _submit(_value: String) -> void:
+	if _duplicating and caption.text.strip_edges().is_empty():
+		caption.grab_focus()
+		return
 	hide()
 	confirmed.emit()
 
