@@ -157,7 +157,15 @@ func _change(value: float, prop: String) -> void:
 
 # 別の場面の調整値を引き継がず、選択追従が有効な場合だけ段を切り替える。
 func show_layer(layer: int) -> void:
-	board._panel_layout._set_open("layer", true)
+	# 裏タブなら通常のタブ切替を使い、時間軸のフォーカスを配置の作り直しで失わない。
+	var group: Dictionary = board._panel_layout._group_of("layer")
+	var tab: Button
+	if not group.is_empty() and group.active != "layer":
+		tab = get_parent().find_child("StoryTab_layer", true, false) as Button
+	if tab:
+		tab.pressed.emit()
+	else:
+		board._panel_layout._set_open("layer", true)
 	target = layer
 	sync_target(true)
 
