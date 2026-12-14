@@ -71,6 +71,51 @@ func _run() -> void:
 		for x in range(2, 8):
 			visible = visible or waiting.get_pixelv(left + Vector2i(x, y)).r > 0.6
 	_check(visible and row.play.size.x == 28, "三角形の左にも待機文字が出る")
+	await _check_gap(board)
+	await _check_wrap(board)
 	board.free()
 	print("再生列の実寸 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# 既存の画面拡縮での比較とは別に、等倍で溝と再生の間の実画素を数える。
+func _check_gap(board: Board) -> void:
+	var fit := root.get_node("ScreenFit")
+	if root.size_changed.is_connected(fit.fit):
+		root.size_changed.disconnect(fit.fit)
+	var row := board._preview_row
+	row.play.text = "▶"
+	board.seek(1.25)
+	for extent in [Vector2i(1366, 768), Vector2i(1920, 1080)]:
+		root.size = extent
+		root.content_scale_size = extent
+		await _settle()
+		var pixels := root.get_texture().get_image()
+		var edge := Vector2i(row.play.get_global_rect().position.x, row.play.get_global_rect().get_center().y)
+		var gap := 0
+		while gap < 24 and pixels.get_pixel(edge.x - gap - 1, edge.y) == Color("202020"):
+			gap += 1
+		print(extent, " 等倍 再生左端 ", edge, " 余白 ", gap, "px")
+		_check(pixels.get_size() == extent and root.get_visible_rect().size == Vector2(extent), "等倍の映像")
+		_check(gap == 12 and pixels.get_pixel(edge.x - 13, edge.y) == Color("484848")
+			and pixels.get_pixelv(edge) == Color("909090"), "溝の右から再生の枠まで12px")
+		_check(row.play.position.x - row.scrub.get_rect().end.x == 12, "シークの入力も12px手前まで")
+		_check(row.scrub.position.x - row.clock.get_rect().end.x == 6, "時計側は6px")
+		_check(row.stop.position.x - row.play.get_rect().end.x == 6 and row.play.size.x == 28, "再生幅28と次の余白6px")
+
+
+# 拡張分のない最小幅、折り返し、広げ直しで入力域を確認する。
+func _check_wrap(board: Board) -> void:
+	var row := preload("res://scripts/strategy/cutscene_preview_row.gd").new()
+	row.setup(board)
+	root.add_child(row)
+	for width in [526, 520, 523, 519, 220, 526]:
+		row.size = Vector2(width, 100)
+		await _settle()
+		_check(row.scrub.size.x >= 90 and (row.get_line_count() == 1) == (width >= 520), "最小幅と折り返し %d" % width)
+		if width == 220:
+			_check(row.play.position.y > row.scrub.get_rect().end.y and row.scrub.get_rect().end.x == width, "次段に再生があれば空けない")
+		elif width >= 520:
+			var gap := row.play.position.x - row.scrub.get_rect().end.x
+			_check(gap == mini(12, 6 + width - 520), "余った分だけ空ける %d" % width)
+	row.free()
