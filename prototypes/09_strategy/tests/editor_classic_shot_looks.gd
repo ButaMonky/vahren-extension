@@ -106,7 +106,7 @@ func _battle(game: Node, layer: Node2D) -> void:
 	_check(saw_flash, "光る部品が消えた所が光る")
 	_check(saw_ground, "当たった所から出た地面の部品も描く")
 	# 揺れが収まったら、カメラに足した分を戻す（ほかの揺れが無ければ 0 に戻る）
-	layer.now += Looks.SHAKE_SECONDS
+	layer.shake.advance(layer.shake.remaining)
 	layer._apply_shake(true)
 	_check(layer.shake_offset == Vector2.ZERO and camera.offset.is_zero_approx(), "揺れが収まると揺れの分を戻す")
 	await process_frame

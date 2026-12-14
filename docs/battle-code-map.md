@@ -129,6 +129,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | 戦略マップの CPU を変える | `strategy/core.gd` の `cpu_next` | 行動の候補を順に調べて1つ返す形 |
 | **原作式の技の欄を足す** | `classic_skill.gd` の `FIELDS` → `battle_sim.gd` で C++ へ渡す所 → `classic_core.cpp`／`battle_classic.cpp` | 欄の表に1行足すと、エディター・検査・Lua 書き出しに出る。動きは C++ 側に足す |
 | 隊長の型を作り直すときも兵種の技（classic_skills）を持たせる | `scripts/battle_sim.gd` の `_leader_motion_types` | 兵種の欄 classic_skills（#2089） |
+| 原作式の技の画面の揺れ（shake＝揺れるコマ数・幅 2px） | `scripts/classic_shot_looks.gd` の `Shake`、`scripts/battle_view.gd` の `ClassicShotLayer` | 技の欄 shake（#2096） |
 | Ex 式の技の種類（弾の種類）を足す | `battle_shots.cpp` | 弾の入れ物と `advance_xxx` を足し、`step` の⑤に「あれば動かす」を1行 |
 | **ステータス・ダメージの式を変える／新しい能力の型を足す** | `battle_combat.h`（差し込み口の一覧と手順） | 新しいファイルに型を書く → `battle_core.h` の friend に1行 → `battle_combat.cpp` の `Battle::combat()` で選ぶ。今の Ex 式・原作式は残る |
 | **能力（攻撃・防御・魔力・技術など）の読み方を変える／作り直す** | `battle_combat.cpp` の `CombatModel::base_stat`・`CombatModel::stat` | 能力を読む所はすべて `Battle::unit_stat`（→ `CombatModel::stat`）を通る（#2037）。今の値＝兵種の値＋成長の加算（base_stat）＋戦闘中の足し分（`Unit::stat_bonus`）。番号は `UnitStat`（原作の能力の表と同じ並び）。作り直すときはこの2つを上書きすればよい。戦闘中の上げ下げは `Battle::add_stat_bonus`（上限・下限は兵種の `stat_max_pct`） |

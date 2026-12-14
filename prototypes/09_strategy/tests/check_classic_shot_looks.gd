@@ -57,10 +57,11 @@ func _style() -> void:
 	_check(look.color.is_equal_approx(Color(1.0, 128.0 / 255.0, 0.0)), "色は「赤,緑,青」（0〜255）")
 	_check(look.spin == 12.0 and not look.face, "rotate の数は1コマに回す角度")
 	_check(is_zero_approx(look.alpha_butt) and is_equal_approx(look.alpha_tip, 128.0 / 255.0), "根元と先の透明度（0〜255）")
-	_check(look.flash and look.shake == Looks.SHAKE_ON_PX, "flash で光り、shake = on は決まった幅で揺れる")
+	_check(look.flash and look.shake == float(Looks.SHAKE_ON_FRAMES), "flash で光り、shake = on は 30 コマ揺れる")
 	_check(Looks.style({"rotate": "on"}).face and Looks.style({"d360": true}).face, "rotate = on と d360 は飛ぶ向きに回す")
 	_check(Looks.style({"alpha_tip": 0}).alpha_butt == 1.0, "片方だけの透明度は、もう片方を 255 にする")
-	_check(Looks.style({"shake": 500}).shake == Looks.SHAKE_MAX_PX and Looks.style({"shake": 0}).shake == 0.0, "揺れの幅は上限で止める")
+	_check(Looks.style({"shake": 60}).shake == 60.0 and Looks.style({"shake": 99999}).shake == float(Looks.SHAKE_MAX_FRAMES)
+		and Looks.style({"shake": 0}).shake == 0.0, "shake の数は揺れるコマの数（上限で止める）")
 	# #1942：原作（0x551177）は flash が 0 より大きいときだけ光る。flash_image だけでは光らない。
 	_check(not Looks.style({"flash_image": "user://f.png"}).flash and Looks.style({"image": "@"}).image == "", "flash_image だけでは光らない（原作どおり）、@ は絵なし")
 	var lit := Looks.style({"flash": 3, "flash_image": "user://f.png", "flash_anime": 8})
@@ -92,8 +93,19 @@ func _frames_and_angles() -> void:
 	_check(Looks.lift(40.0, 0, 0.0) == Vector2(0, -40) and Looks.lift(40.0, Looks.MOVETYPE_DROP, 90.0).is_equal_approx(Vector2(40, 0)),
 		"高さは上へずらす。drop は drop_degree だけ真上から傾ける")
 	_check(Looks.fall_heading(0.0).is_equal_approx(Vector2.DOWN), "まっすぐ落ちる弾は下向き")
-	_check(is_equal_approx(Looks.shake_amount([[1.0, 8.0]], 1.0 + Looks.SHAKE_SECONDS * 0.5), 4.0)
-		and Looks.shake_amount([[1.0, 8.0]], 1.0 + Looks.SHAKE_SECONDS) == 0.0, "揺れは時間とともに収まる")
+	# 原作の揺れ：幅 2px、決めたコマ数で止む。5 コマごとに向きを返す。揺れの間の次の揺れは（残り÷5 の余り）＋コマ数。
+	_check(Looks.shake_amount([[1.0, 8.0]], 1.07) == Looks.SHAKE_POWER_PX and Looks.shake_amount([[1.0, 8.0]], 1.08) == 0.0,
+		"揺れは幅 2px で、コマの数（8 コマ＝0.08 秒）だけ続く")
+	var shake := Looks.Shake.new()
+	shake.start(30, 0.0)
+	var first := shake.offset()
+	shake.advance(4)
+	var same := shake.offset()
+	shake.advance(1)
+	_check(first.length() > 0.0 and same == first and shake.offset() != first and shake.offset().length() > 0.0, "5 コマごとに向きを逆へ返す")
+	shake.advance(2)
+	shake.start(10, 1.0)
+	_check(shake.remaining == 23 % Looks.SHAKE_FLIP_FRAMES + 10, "揺れの間の次の揺れは（残り÷5 の余り）＋コマ数（%d）" % shake.remaining)
 
 
 # 弾の並び（8つ組）を作る。

@@ -352,7 +352,8 @@ class ClassicShotLayer extends Node2D:
 	var rays := PackedFloat32Array()    # get_classic_shot_rays（8つ組）
 	var tracker := ClassicLooks.Tracker.new()
 	var flashes: Array[Dictionary] = []   # {"pos": マス, "size": px, "style", "born": 秒}
-	var shakes: Array = []                # [出た時刻（秒）, 幅 px]
+	var shake := ClassicLooks.Shake.new() # 画面の揺れ（原作のコマで進める）
+	var _shake_frame := -1                # 揺れを進めた所（原作のコマ）
 	var shake_offset := Vector2.ZERO      # 今の揺れ（カメラに足した分）
 	var now := 0.0                        # 戦闘の時刻（秒）
 	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算
@@ -416,7 +417,8 @@ class ClassicShotLayer extends Node2D:
 		if tick < _last_tick:
 			tracker.reset()
 			flashes.clear()
-			shakes.clear()
+			shake = ClassicLooks.Shake.new()
+			_shake_frame = -1
 		var elapsed := 0.0 if quiet else float(tick - _last_tick) / rate
 		var ids: PackedInt32Array = sim.native.get_classic_shot_ids() if sim.native.has_method(&"get_classic_shot_ids") else PackedInt32Array()
 		var change := tracker.update(next, elapsed, ids)
@@ -424,9 +426,9 @@ class ClassicShotLayer extends Node2D:
 		now = float(tick) / rate
 		if not quiet:
 			for row: int in change.spawned:
-				var amount: float = style_of(int(next[row * ClassicLooks.SHOT_STRIDE])).shake
-				if amount > 0.0:
-					shakes.append([now, amount])
+				var frames := int(style_of(int(next[row * ClassicLooks.SHOT_STRIDE])).shake)
+				if frames > 0 and _shake_visible(next, row):
+					shake.start(frames, randf())
 			# 当たった相手の所の光（#1983、原作 0x551177 → 0x576F10）。当たらずに消えた弾は光らない。
 			for hit: Array in sim.classic_hit_flashes:
 				var unit := int(hit[0])
@@ -436,7 +438,10 @@ class ClassicShotLayer extends Node2D:
 					flashes.append({"pos": sim.pos[unit], "size": Vector2(side, side), "style": look, "born": now})
 		sim.classic_hit_flashes.clear()
 		flashes = flashes.filter(func(f: Dictionary) -> bool: return now - float(f.born) < ClassicLooks.flash_life(f.style))
-		shakes = shakes.filter(func(row: Array) -> bool: return now - float(row[0]) < ClassicLooks.SHAKE_SECONDS)
+		var frame := int(now * ClassicLooks.ORIGINAL_FPS)
+		if _shake_frame >= 0 and frame > _shake_frame:
+			shake.advance(frame - _shake_frame)
+		_shake_frame = frame
 		var had := not shots.is_empty()
 		shots = next
 		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
@@ -448,11 +453,8 @@ class ClassicShotLayer extends Node2D:
 
 	# 画面の揺れ：カメラの offset に足す。ほかの揺れ（天気の雷など）が今の刻みに書いた値は残し、その上に足す。
 	func _apply_shake(moved: bool) -> void:
-		var amount := ClassicLooks.shake_amount(shakes, now)
-		if amount <= 0.05:
-			shake_offset = Vector2.ZERO
-		elif moved:
-			shake_offset = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * amount
+		if moved or shake.remaining <= 0:
+			shake_offset = shake.offset()
 		var cam: Camera2D = get_viewport().get_camera_2d() if is_inside_tree() else null
 		if cam == null or (shake_offset == Vector2.ZERO and _cam_shake == Vector2.ZERO):
 			return
@@ -462,6 +464,16 @@ class ClassicShotLayer extends Node2D:
 		cam.offset = base + shake_offset
 		_cam_written = cam.offset
 		_cam_shake = shake_offset
+
+	# 弾の出た所が、画面を内側へ SHAKE_SCREEN_MARGIN 縮めた枠の中か（原作は外の弾では揺らさない）。
+	func _shake_visible(rows: PackedFloat32Array, row: int) -> bool:
+		var k := row * ClassicLooks.SHOT_STRIDE
+		var at: Vector2 = view.world(rows[k + 1], rows[k + 2], view.renderer.ground_at(rows[k + 1], rows[k + 2]))
+		var inner: Rect2 = view.cull_rect.grow(-ClassicLooks.SHAKE_SCREEN_MARGIN)
+		# 画面がとても小さい（縮めると無くなる）ときは、画面の中なら揺らす。
+		if inner.size.x <= 0.0 or inner.size.y <= 0.0:
+			return view.cull_rect.has_point(at)
+		return inner.has_point(at)
 
 	func _exit_tree() -> void:
 		var cam: Camera2D = get_viewport().get_camera_2d() if get_viewport() != null else null
