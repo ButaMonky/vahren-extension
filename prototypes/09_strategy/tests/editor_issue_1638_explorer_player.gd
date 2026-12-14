@@ -111,6 +111,7 @@ func _run() -> void:
 	await _clip_refresh(board, false)
 	await _clip_refresh(board, true)
 	board.free()
+	await _wait_resume_cases()
 	print("素材と再生 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -209,4 +210,145 @@ func _clip_refresh(board: Control, detached: bool) -> void:
 		_check(board.shot == original and not board.is_edit_dirty(), "画像のみの更新では作品を変更しない")
 	board.select_track(-1)
 	board.end_edit_session()
+	await _settle()
+
+
+
+# 合成の右クリックで再生バーのメニューを開き、有効な項目を選ぶ。
+func _wait_menu_action(board: Board, id: int, caption: String) -> bool:
+	var player := board._scene_player
+	var point := player.scrub.get_global_rect().get_center()
+	var hover := InputEventMouseMotion.new()
+	hover.position = point
+	hover.global_position = point
+	root.push_input(hover, true)
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_RIGHT
+		click.button_mask = MOUSE_BUTTON_MASK_RIGHT if down else 0
+		click.pressed = down
+		click.position = point
+		click.global_position = point
+		root.push_input(click, true)
+	await _settle()
+	var menu := root.find_child("StoryPanelMenu", true, false) as PopupMenu
+	var index := menu.get_item_index(id) if is_instance_valid(menu) else -1
+	var correct := index >= 0 and menu.visible and menu.get_item_text(index) == caption and not menu.is_item_disabled(index)
+	_check(correct, "再生バーの項目：%s" % caption)
+	if correct:
+		menu.hide()
+		menu.id_pressed.emit(id)
+		board.set_process(false)
+		await _settle()
+	return correct
+
+
+# 画素ではなく、再生面の実際の描画に渡る座標を読む。
+func _wait_moving_x(canvas: Control) -> float:
+	for item: Dictionary in canvas._pose.texts:
+		if item.pose.text == "待ちの間":
+			return float(item.pose.x)
+	return -1.0
+
+
+# 元の受け渡し・素材再読込判定とは別に、二つの論理解像度で検査する。
+func _wait_resume_cases() -> void:
+	root.gui_embed_subwindows = true
+	var fit := root.get_node("ScreenFit")
+	if root.size_changed.is_connected(fit.fit):
+		root.size_changed.disconnect(fit.fit)
+	for extent: Vector2i in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		await _settle()
+		for route: String in ["右メニュー", "連動ON", "編集の再生", "通常の再生",
+				"編集の一時停止", "同値の指定移動", "別位置", "編集側で再開後に停止", "編集側の同値シーク", "別シーン"]:
+			await _wait_resume_case(route)
+
+
+# 進行は固定刻み。実時間に依存させず、待った分と残りを別々に確かめる。
+func _wait_resume_case(route: String) -> void:
+	var model := {"duration": 6.0, "markers": [{"name": "止", "kind": "stop", "time": 1.0, "preview_wait": 1.5}],
+		"tracks": [{"id": "moving", "kind": "text", "layer": 1, "start": 0.0, "end": 6.0, "run_during_wait": true,
+			"properties": {"text": "待ちの間"}, "keys": {"x": [[0.0, 0.0], [6.0, 600.0]]}}]}
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot(model)
+	board._panel_layout._set_open("player", true)
+	await _settle()
+	var player := board._scene_player
+	if route != "連動ON":
+		player._action(10)
+	var label := "%d幅・%s：" % [root.size.x, route]
+	_check(player.follow == (route == "連動ON") and player.is_visible_in_tree(), label + "連動設定")
+	if not await _wait_menu_action(board, 0, "再生"):
+		board.free()
+		return
+	board._process(1.0)
+	board._process(0.75)
+	var live := board._preview_clock
+	_check(live.waiting and live.waits[0] == 0.75 and live.t == 1.0 and live.e == 1.75, label + "一時停止前")
+	_check(_wait_moving_x(board._canvas) == 175.0 and _wait_moving_x(player.surface) == 175.0, label + "停止前の両面座標")
+	if route == "編集の一時停止":
+		board.pause()
+	else:
+		if not await _wait_menu_action(board, 1, "一時停止"):
+			board.free()
+			return
+	_check(not board._playing and is_same(live, board._preview_clock) and board.time == 1.0
+		and player.scrub.value == 1.0 and live.e == 1.75, label + "時計を止めて時刻は維持")
+	var expected := 1.0
+	if route == "同値の指定移動":
+		player.seek_frame(1.0)
+	elif route == "別位置":
+		player.scrub.value = 1.5
+		expected = 1.5
+	elif route == "編集側で再開後に停止":
+		board._play.pressed.emit()
+		board.set_process(false)
+		board.pause()
+		_check(is_same(live, board._preview_clock) and live.e == 1.75, label + "編集側の操作では同じ時計")
+	elif route == "編集側の同値シーク":
+		board.seek(1.0)
+		_check(not is_same(live, board._preview_clock) and board._preview_clock.e == 1.0, label + "同時刻への移動でも時計は新しい")
+	elif route == "別シーン":
+		var next_model := model.duplicate(true)
+		board.edit_shot(next_model)
+		_check(is_same(board.shot, next_model) and not is_same(model, next_model), label + "同じ内容の別辞書を開く")
+		player.seek_frame(1.0)
+	var before := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	if route == "通常の再生":
+		player.play.pressed.emit()
+		board.set_process(false)
+	elif route == "編集の再生":
+		board._play.pressed.emit()
+		board.set_process(false)
+	else:
+		if not await _wait_menu_action(board, 0, "再生"):
+			board.free()
+			return
+	_check(board._playing and board.time == expected and player.scrub.value == expected, label + "従来どおりの再生位置")
+	var state := board._preview_clock
+	if route in ["右メニュー", "連動ON", "編集の再生"]:
+		_check(is_same(live, state) and state.waiting and state.waits[0] == 0.75 and state.e == 1.75, label + "待ち経過を維持")
+		# 連動ONの再生直後だけ下見が再同期される既存挙動は変更しない。次の刻みで両面を検査。
+		var preview_x := _wait_moving_x(player.surface)
+		_check(_wait_moving_x(board._canvas) == 175.0 and (route == "連動ON" or preview_x == 175.0), label + "再開時の座標")
+		board._process(0.75)
+		_check(not state.waiting and state.next_stop == 1 and state.waits[0] == 1.5 and state.e == 2.5,
+			label + "残り0.75秒で待ち解除")
+		board._process(0.125)
+		_check(board.time == 1.125 and player.surface.seconds == 1.125 and state.e == 2.625
+			and _wait_moving_x(board._canvas) == 262.5 and _wait_moving_x(player.surface) == 262.5, label + "解除後の両面と時計")
+	elif route == "別位置":
+		_check(not is_same(live, state) and not state.waiting and state.next_stop == 1 and state.e == 3.0,
+			label + "待ちを過ぎた指定時刻へシーク")
+	else:
+		_check(not is_same(live, state) and not state.waiting and state.waits[0] == 0.0 and state.e == 1.0,
+			label + "従来のシークと待ち初期化")
+	_check(board.shot == before and history == board.get_edit_history() and not board.is_edit_dirty(), label + "作品と履歴を変更しない")
+	board.pause()
+	board.free()
 	await _settle()
