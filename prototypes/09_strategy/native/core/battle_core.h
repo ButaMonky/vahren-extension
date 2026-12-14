@@ -467,6 +467,9 @@ struct UnitType {
 	// 押し合いの半径（マス、#1990、原作 radius_press・Unit +0x22C）。0 ＝ radius を使う（今までどおり）。
 	// 当たり・目標選びは radius のまま。途中保存には入れない（準備で登録し直す）。
 	float press_radius = 0;
+	// HP が減ると逃げる（#1992、原作 brave・0x57DBB0）。retreat_at は逃げ始める HP の割合（0 ＝ 逃げない）、
+	// retreat_speed は逃げている間の歩く速さの倍。途中保存には入れない（準備で登録し直す）。
+	float retreat_at = 0, retreat_speed = 2;
 	TargetSpec target;                    // 対象選び（補助の技、#1792 からは範囲の当たりと回復も）。途中保存には入れない
 	// #1792：技に対象の指定（target の欄）がある。範囲の当たり（resolve_area_impact）と回復（resolve_ally_heals）は
 	// これが真のときだけ共通の対象選びを使い、偽なら今までの決め方のまま（照合値を変えない）。途中保存には入れない。
@@ -696,6 +699,8 @@ struct Unit {
 	float classic_slow_per = 1.0f;     // 技中移動力の倍率（原作 +0x1E550）
 	int classic_charge = 0;            // 突撃の溜め（#1929、原作 +0x1868C）。32px 歩くごとに増える
 	float classic_charge_walk = 0;     // 突撃の溜め：次の1歩までに歩いた px
+	bool retreating = false;           // 逃げている（#1992、原作 +0x1867E）
+	Vec2 home;                         // 出た位置（#1992。逃げる先の陣営の真ん中を出すのに使う）
 	AreaBurstState area_burst;
 	int summon_source = -1, summon_alive = 0;
 	int summon_start = -1, summon_due = -1;
@@ -787,7 +792,7 @@ struct Squad {
 // EV_CLASSIC_FLASH（#1983）：a=当たった相手 value=部品の番号。flash のある部品が当たったとき（見た目だけ）。
 enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5, EV_BUFF = 6,
 	EV_CAST = 7, EV_ENDURE = 8, EV_SUMMON_DUE = 9, EV_CLASSIC_SOUND = 10, EV_CLASSIC_MSG = 11,
-	EV_CLASSIC_CUTIN = 12, EV_CLASSIC_FLASH = 13 };
+	EV_CLASSIC_CUTIN = 12, EV_CLASSIC_FLASH = 13, EV_RETREAT = 14 };
 // 時間で切れない状態の expire_tick（合図 HA）。remove_effect では外れる。
 constexpr int EXPIRE_NEVER = 2147483647;
 constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾から出た設置技の命中。
@@ -1073,6 +1078,8 @@ private:
 	struct ClassicBridge;                 // 弾の係から見た戦場（battle_core.cpp）
 	bool cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t);
 	void classic_charge_walked(Unit &u, Vec2 before);
+	bool update_retreat(Unit &u, const UnitType &t);
+	Vec2 retreat_goal(const Unit &u) const;
 	bool try_classic_charge(Unit &u, Unit &target);
 	// 原作式の回復（段階3）。入口の部品が func heal の型ならその部品、そうでなければ nullptr。
 	const ClassicPart *classic_heal_part(const UnitType &t) const;

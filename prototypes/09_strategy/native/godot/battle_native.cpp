@@ -431,6 +431,17 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		const double press = press_value;
 		if (std::isfinite(press) && press >= 0.05 && press <= 4.0) u.press_radius = (float)press;
 	}
+	// HP が減ると逃げる（#1992、原作 brave）。retreat_hp_pct は 1〜90（%）、retreat_speed は 0.1〜10 倍（既定 2）。
+	const Variant retreat_value = t.get("retreat_hp_pct", Variant());
+	if (retreat_value.get_type() == Variant::FLOAT || retreat_value.get_type() == Variant::INT) {
+		const double pct = retreat_value;
+		if (std::isfinite(pct) && pct >= 1.0 && pct <= 90.0) u.retreat_at = (float)(pct / 100.0);
+	}
+	const Variant retreat_speed_value = t.get("retreat_speed", Variant());
+	if (retreat_speed_value.get_type() == Variant::FLOAT || retreat_speed_value.get_type() == Variant::INT) {
+		const double speed = retreat_speed_value;
+		if (std::isfinite(speed) && speed >= 0.1 && speed <= 10.0) u.retreat_speed = (float)speed;
+	}
 	u.ranged = (bool)t.get("ranged", false);
 	u.friendly_fire = std::clamp((int)t.get("friendly_fire", 0), 0, 2);   // 0=味方に当たらない 1=味方の建物だけ 2=兵も建物も
 	u.fly = String(t.get("move", "foot")) == "fly";
