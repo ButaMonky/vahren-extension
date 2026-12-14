@@ -28,6 +28,8 @@ var _right_origin := Vector2.INF
 var _right_scroll := 0.0
 var _right_moved := false
 var _right_object := ""
+var _right_marker: Variant = null
+var _right_marker_shot: Dictionary = {}
 var _frame_first := 0
 var _frame_last := -1
 
@@ -46,7 +48,10 @@ func setup(editor: Control, id: String) -> void:
 	_scroll.value_changed.connect(func(_value: float): queue_redraw())
 	visibility_changed.connect(sync_rows)
 	visibility_changed.connect(_cancel_scene)
-	visibility_changed.connect(func(): _right_origin = Vector2.INF)
+	visibility_changed.connect(func():
+		_right_origin = Vector2.INF
+		if panel_id == "markers":
+			_clear_right_marker())
 	resized.connect(_resize_bar)
 	mouse_exited.connect(func(): _hover = -1; queue_redraw())
 
@@ -310,6 +315,21 @@ func _object_at(point: Vector2) -> String:
 	return board.shot.tracks[rows[row]].id if row >= 0 else ""
 
 
+# 目印の行番号ではなく、右押下時の目印と編集面そのものを照合する。
+func _marker_at(point: Vector2) -> Variant:
+	var row := _row_at(point)
+	if row < 0:
+		return null
+	var markers: Array = board._markers()
+	var index := rows[row]
+	return markers[index] if index >= 0 and index < markers.size() else null
+
+
+func _clear_right_marker() -> void:
+	_right_marker = null
+	_right_marker_shot = {}
+
+
 # 右ボタンは解放時にメニューを開く。ドラッグを始めたら元の行に戻っても開かない。
 func _list_pointer(event: InputEvent) -> bool:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
@@ -317,22 +337,33 @@ func _list_pointer(event: InputEvent) -> bool:
 			_right_origin = event.position
 			if panel_id == "objects":
 				_right_object = _object_at(event.position)
+			elif panel_id == "markers":
+				_right_marker = _marker_at(event.position)
+				_right_marker_shot = board.shot
 			_right_scroll = _scroll.value
 			_right_moved = false
 		elif _right_origin != Vector2.INF:
 			var start := _right_origin
 			_right_origin = Vector2.INF
+			var marker: Variant = _right_marker
+			var marker_shot := _right_marker_shot
+			_clear_right_marker()
 			if not _right_moved and start.distance_to(event.position) < 4.0:
 				if panel_id == "objects" and _object_at(start) != _right_object:
 					return true
 				if panel_id == "markers":
-					_marker_context(start)
+					var current: Variant = _marker_at(start)
+					# 履歴や編集面の切替で別の実体に替わっていれば、同じ座標でも取り消す。
+					if is_same(board.shot, marker_shot) and is_same(current, marker):
+						if current != null or _row_at(start) < 0:
+							_marker_context(start)
 				else:
 					open_context(start)
 		return true
 	if event is InputEventMouseMotion and _right_origin != Vector2.INF:
 		if not event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 			_right_origin = Vector2.INF
+			_clear_right_marker()
 			return false
 		var delta: Vector2 = event.position - _right_origin
 		_right_moved = _right_moved or delta.length() >= 4.0
@@ -420,6 +451,7 @@ func _gui_input(event: InputEvent) -> void:
 		# 上下端で動かなくても、ホイール後の右解放をマークのクリックにしない。
 		if panel_id == "markers":
 			_right_origin = Vector2.INF
+			_clear_right_marker()
 		_scroll.value += -3 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 3
 		accept_event()
 		return

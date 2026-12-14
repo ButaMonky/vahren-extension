@@ -157,6 +157,98 @@ func _run() -> void:
 		_check(board._markers()[60].name == "朝の門","別窓の行だけ変更")
 		board._panel_layout._integrate("markers")
 		await _settle()
+		await _mark_release_identity(board, panel)
 		board.free()
 	print("マーク送り 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed > 0))
+
+# 履歴操作は時間軸の入力経路へ送り、右ボタンの押下は保持したままにする。
+func _mark_history(forward: bool) -> void:
+	for pressed in [true, false]:
+		var key := InputEventKey.new()
+		key.keycode = KEY_Z
+		key.physical_keycode = KEY_Z
+		key.ctrl_pressed = true
+		key.shift_pressed = forward
+		key.pressed = pressed
+		root.push_input(key, true)
+	await _settle()
+
+
+func _marker_at_first(board: Control, panel: Control) -> Dictionary:
+	var index: int = panel.rows[0]
+	return board._markers()[index]
+
+
+func _release_marker_menu(panel: Control, y: int) -> bool:
+	_pointer(panel, y, MOUSE_BUTTON_RIGHT)
+	await _settle()
+	var visible_popup := false
+	for name: String in ["StoryMarkerMenu", "StoryPanelMenu"]:
+		var popup := panel.get_window().find_child(name, true, false) as PopupMenu
+		if popup and popup.visible:
+			visible_popup = true
+			popup.hide()
+	await _settle()
+	return visible_popup
+
+
+func _mark_release_identity(board: Control, panel: Control) -> void:
+	const FIRST := 34
+	for forward in [false, true]:
+		board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": [],
+			"markers": [{"time": 2.0, "name": "A"}, {"time": 4.0, "name": "B"}]})
+		board.seek(1.0)
+		board._add_marker()
+		board._timeline.grab_focus()
+		await _settle()
+		if forward:
+			await _mark_history(false)
+		var original := _marker_at_first(board, panel)
+		_pointer(panel, FIRST, MOUSE_BUTTON_RIGHT, true, true)
+		await _settle()
+		await _mark_history(forward)
+		var active := _marker_at_first(board, panel)
+		_check(not is_same(active, original) and active.name != original.name, "履歴操作で同じ座標の目印が替わる %s" % forward)
+		var before: Dictionary = board.shot.duplicate(true)
+		var history: Dictionary = board.get_edit_history().duplicate(true)
+		var time: float = board.time
+		var selected: int = board._marker_index
+		_check(not await _release_marker_menu(panel, FIRST), "履歴操作後に別の目印のメニューを開かない %s" % forward)
+		_check(board.shot == before and board.get_edit_history() == history and board.time == time
+			and board._marker_index == selected, "右解放で内容・履歴・時刻・選択を変えない %s" % forward)
+		_pointer(panel, FIRST, MOUSE_BUTTON_RIGHT, true, true)
+		await _settle()
+		_check(await _release_marker_menu(panel, FIRST), "次の通常右クリックは戻る %s" % forward)
+
+	board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": [],
+		"markers": [{"time": 2.0, "name": "同じ"}, {"time": 2.0, "name": "同じ"}]})
+	await _settle()
+	var index: int = panel.rows[0]
+	var markers: Array = board._markers()
+	var original: Dictionary = markers[index]
+	_pointer(panel, FIRST, MOUSE_BUTTON_RIGHT, true, true)
+	await _settle()
+	markers[index] = original.duplicate(true)
+	_check(markers[index] == original and not is_same(markers[index], original), "同じ名前・時刻・内容の別目印を用意")
+	_check(not await _release_marker_menu(panel, FIRST), "内容が同じ別目印のメニューを開かない")
+
+	# 配列とマークの参照を共有した別の面でも、右押下を引き継がない。
+	var original_shot: Dictionary = board.shot
+	_pointer(panel, FIRST, MOUSE_BUTTON_RIGHT, true, true)
+	await _settle()
+	board.shot = original_shot.duplicate(false)
+	_check(not is_same(board.shot, original_shot) and is_same(_marker_at_first(board, panel), markers[index]),
+		"別の面に同じ目印の参照がある対照")
+	_check(not await _release_marker_menu(panel, FIRST), "別の面に右押下を持ち越さない")
+	board.shot = original_shot
+
+	_pointer(panel, 120, MOUSE_BUTTON_RIGHT, true, true)
+	await _settle()
+	_pointer(panel, 120, MOUSE_BUTTON_RIGHT)
+	await _settle()
+	var empty := panel.get_window().find_child("StoryPanelMenu", true, false) as PopupMenu
+	_check(empty != null and empty.visible and empty.item_count == 1, "通常の余白右クリックは配置だけ開く")
+	if empty:
+		empty.hide()
+		await _settle()
