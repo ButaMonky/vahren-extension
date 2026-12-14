@@ -33,6 +33,7 @@ func _run() -> void:
 		board.add_short_text()
 		await _settle()
 		await _exercise(board)
+		await _tab_tooltips(board)
 		board.free()
 		await process_frame
 	print("ウィンドウのタブ化　成功 %d、失敗 %d" % [_passed, _failed])
@@ -309,3 +310,52 @@ func _move_past_adjacent_tabs(board: Board) -> void:
 		and _inspector.get_global_rect().end.x <= _preview.get_global_rect().position.x
 		and _preview.get_global_rect().end.x <= _timeline.get_global_rect().position.x,
 		"設定を先頭に移した後も、下見、時間軸の順で外せる")
+
+
+# 実際の2種類のタブで、名前が読める幅と省略する幅の案内を比べる。
+func _tab_tooltips(board: Board) -> void:
+	var layout := board._panel_layout
+	var original := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	layout.move_panel("inspector", 2)
+	layout._join("preview", {})
+	layout._join("inspector", layout._group_of("preview"))
+	await _settle()
+	var left := _tab(board, "preview")
+	var right := _tab(board, "inspector")
+	if _check(left != null and right != null and not left.button_pressed and right.button_pressed,
+			"未選択と選択済みの通常タブを使う"):
+		_tab_tooltip_widths(left, "プレビュー編集", false)
+		_tab_tooltip_widths(right, "オブジェクト設定", false)
+	var path := "user://タブ案内試験/素材/背景"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path))
+	layout._set_open("media1", true)
+	layout._panels.media1.navigate(path)
+	layout._join("media1", {})
+	await _settle()
+	var media := _tab(board, "media1")
+	if _check(media != null and media.text == "背景", "フォルダー名が表示される素材タブ"):
+		_tab_tooltip_widths(media, path, true)
+	_check(board.shot == original and board.get_edit_history() == history, "タブ幅と案内で作品と履歴を変えない")
+
+
+# 同じ実タブの幅を短くしてすぐ戻す。タブの親やテーマは交換しない。
+func _tab_tooltip_widths(tab: Button, caption: String, media: bool) -> void:
+	var original := tab.size
+	var name_text := tab.text
+	var access_name := tab.accessibility_name
+	var font := tab.get_theme_font("font")
+	var font_size := tab.get_theme_font_size("font_size")
+	var text_width := font.get_string_size(tab.atr(name_text), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var inner_padding := tab.get_minimum_size().x
+	var label := "%s %s" % [tab.name, root.size]
+	_check(text_width > 0.0 and original.x - inner_padding > text_width and tab.clip_text,
+		"全文を表示できる初期幅 " + label)
+	_check(tab.get_tooltip(tab.size * 0.5) == (caption if media else ""), "広いタブの案内 " + label)
+	tab.size.x = inner_padding + floorf(text_width * 0.5)
+	_check(tab.size.x > inner_padding and tab.size.x - inner_padding < text_width, "文字が省略される幅 " + label)
+	_check(tab.get_tooltip(tab.size * 0.5) == caption, "狭いタブの案内 " + label)
+	tab.size = original
+	_check(tab.get_tooltip(tab.size * 0.5) == (caption if media else ""), "再び広いタブの案内 " + label)
+	_check(tab.text == name_text and tab.tooltip_text == caption and tab.accessibility_name == access_name,
+		"タブ名と元の案内・読み上げの属性を維持 " + label)
