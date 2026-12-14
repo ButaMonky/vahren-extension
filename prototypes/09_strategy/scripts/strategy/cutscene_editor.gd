@@ -3614,8 +3614,12 @@ func add_short_text() -> void:
 # 選んだ場面に、手動の追加と同じ長さ・初期値の帯を作る。
 func _new_track(kind: String, source := "", model := {}) -> Dictionary:
 	var document := shot if model.is_empty() else model
-	return {"id": _id(kind, document), "kind": kind, "start": 0.0, "end": document.duration,
-		"source": source, "properties": {"text_size": 40.0} if kind == "text" else {}, "keys": {}}
+	var track := {"id": _id(kind, document), "kind": kind, "start": 0.0, "end": document.duration,
+		"source": source, "properties": {}, "keys": {}}
+	if kind == "text":
+		track.properties.text_size = 40.0
+		track.text_style = {"anchor":0, "plain_default":true}
+	return track
 
 
 var _last_placed := -1
@@ -5851,6 +5855,8 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		_property_rows[prop] = {"input": input, "key": key, "caption": label}
 		if track.kind == "text" and prop == "reveal_speed":
 			preload("cutscene_text_face.gd").add_row(self, rows, track)
+		if track.kind == "text" and prop == "outline_color":
+			preload("cutscene_text_style.gd").add_row(self, rows, track)
 		# 標準描画の最後（透明度の次）に合成モード。
 		if prop == "opacity" and Cuts.STANDARD_DRAW_KINDS.has(track.kind):
 			_layer_blend_setting(track, Cuts.PARTICLE_BLENDS if track.kind == Cuts.PARTICLE else Cuts.LAYER_BLENDS, rows)
@@ -6557,7 +6563,7 @@ func _text_settings(track: Dictionary) -> void:
 	body.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	body.text = String(properties.get("text", ""))
 	body.text_changed.connect(_edit_text_body.bind(body, track))
-	_fields.add_child(body)
+	preload("cutscene_text_style.gd").add_body(self, body)
 	_text_panel.bind_source(body)
 	var extra := _fields.get_child_count()
 	_text("話し手", String(track.get("speaker", "")), _edit_track_string.bind(track, "speaker", "話し手")).name = &"TextSpeaker"
@@ -6571,10 +6577,10 @@ func _text_settings(track: Dictionary) -> void:
 		var row := _text("表情：" + track_title(other), String(faces.get(other.id, "")), _edit_text_expression.bind(track, String(other.id)))
 		row.name = "TextExpression_" + String(other.id)
 		row.placeholder_text = "空なら変えない"
+	var align := _pick("台詞の揃え", Cuts.TEXT_ALIGNS, String(properties.get("align", "center")), _edit_text_align.bind(track))
+	align.name = &"TextAlign"
 	for child: Control in _fields.get_children().slice(extra):
 		child.set_meta(&"story_aux", true)
-	var align := _pick("揃え", Cuts.TEXT_ALIGNS, String(properties.get("align", "center")), _edit_text_align.bind(track))
-	align.name = &"TextAlign"
 
 
 func _edit_text_body(body: TextEdit, track: Dictionary) -> void:
@@ -6595,6 +6601,8 @@ func _edit_text_align(id: String, track: Dictionary) -> void:
 	var before := _edit_view()
 	var properties: Dictionary = track.get_or_add("properties", {})
 	properties.align = id
+	if track.has("text_style"):
+		track.text_style.erase("anchor")
 	_changed("テキストの揃えを変更", before)
 
 
@@ -10490,6 +10498,13 @@ func _choose_asset(track: Dictionary) -> void:
 
 
 func _changed(label: String, before: Dictionary = {}, reload_assets := false) -> void:
+	var active := _current()
+	if active.get("kind") == "text":
+		var style_row := _fields.get_node_or_null("StoryPropertyRows/StoryTextStyle")
+		if style_row:
+			style_row.get_node("StoryText_decoration").select(preload("cutscene_text_style.gd").decoration_index(active))
+			var fallback := 0 if active.get("properties", {}).get("align") == "left" else 4
+			style_row.get_node("StoryText_anchor").select(int(active.get("text_style", {}).get("anchor", fallback)))
 	if before.is_empty():
 		before = _edit_view()
 	var preview := _resolved_preview()

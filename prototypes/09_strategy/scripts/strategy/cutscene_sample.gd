@@ -475,6 +475,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			return "トラック「%s」の素材名を確認してください。" % track.id
 		if not Refs.problem(track).is_empty():
 			return Refs.problem(track)
+		if track.has("text_style") and (kind != "text" or not preload("cutscene_text_style.gd").valid(track.text_style)):
+			return "文字装飾と揃えを確認してください。"
 		if track.has("font_family") and (kind != "text" or not track.font_family is String):
 			return "書体名を確認してください。"
 		if track.has("font"):
@@ -1621,6 +1623,11 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 	var rate := _text_rate(track, body, authored, float(clock.get("text_speed", 1.0)))
 	var words := Message.reveal_text(body, rate, maxf(key_time, 0.0))
 	pose.text = words.text
+	if preload("cutscene_text_style.gd").default_plain(track):
+		pose.decoration = 0
+	for key: String in ["anchor", "decoration", "bold", "italic"]:
+		if track.get("text_style", {}).has(key):
+			pose[key] = track.text_style[key]
 	# 本文の色の印（<#…>）は文字から外し、色の区間として描く側へ渡す。
 	if not words.colors.is_empty():
 		frame["color_runs"] = words.colors
