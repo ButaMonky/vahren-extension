@@ -27,7 +27,7 @@ func _check(ok: bool, label: String) -> void:
 		print("失敗 ", label)
 
 
-var board := Board.new()
+var board: Board
 var line: Control
 
 
@@ -58,6 +58,7 @@ func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.size = Vector2i(1920, 1080)
 	await _settle()
+	board = Board.new()
 	root.add_child(board)
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	board.edit_shot({"duration": 45.0, "layer_order": "free", "tracks": [
@@ -129,5 +130,94 @@ func _run() -> void:
 	line.fit_view()
 	_check(bar.is_visible_in_tree() and is_equal_approx(line._visible_duration(), 45.0), "帯の全体表示に戻す")
 	_check(board.shot == original and board.time == 8.0 and board.get_edit_history().position == initial, "表示変更で作品や再生位置や履歴は変わらない")
+	board.free()
+	await _arrow_follow_regression()
 	print("時間軸下端 成功%d 失敗%d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# ホイール対照と同じ窓に矢印を入力し、追従は横位置を実際に変えた操作だけで止まるか確認。
+func _arrow_follow_regression() -> void:
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		await _settle()
+		board = Board.new()
+		root.add_child(board)
+		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		board.edit_shot({"duration": 20.0, "layer_order": "free", "tracks": [
+			{"id": "caption", "kind": "text", "layer": 1, "start": 0.0, "end": 20.0, "properties": {"text": "再生追従"}}]})
+		line = board._timeline
+		bar = board.find_child("StoryTimelineScale", true, false)
+		await _settle()
+		for kind: String in ["無入力", "左端の左矢印", "右端の右矢印", "右矢印で100コマ",
+				"左矢印で100コマ", "右端直前の右矢印", "左端のホイール", "右端のホイール", "移動するホイール"]:
+			_arrow_follow_case(kind, str(extent))
+		board.free()
+		await _settle()
+
+
+# 実移動あり・なしと、右端直前の1px未満の実移動を区別。
+func _arrow_follow_case(kind: String, extent: String) -> void:
+	board.pause()
+	line.set_scale_level(27)
+	var span: float = line._visible_duration()
+	var last: float = line.scroll_length() - span
+	var start := 0.0
+	var delta := 0.0
+	match kind:
+		"右端の右矢印", "右端のホイール":
+			start = last
+		"右端直前の右矢印":
+			delta = 0.000025
+			start = last - delta
+		"左矢印で100コマ":
+			start = 5.0
+			delta = -100.0 / line.FPS
+		"右矢印で100コマ":
+			delta = 100.0 / line.FPS
+		"移動するホイール":
+			delta = 5.0 / line.FPS
+	var before := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var follow := board.find_child("StoryFollowPlayhead", true, false) as CheckBox
+	follow.button_pressed = true
+	board.seek(start + span * 0.25)
+	line.scroll_to_time(start)
+	board._toggle()
+	# 入力後の時刻はタイマーを待たず、下の一定ステップだけで進める。
+	board.set_process(false)
+	var label := extent + " " + kind
+	_check(board._playing and not board.follow_suspended and span < 3.0, label + " 再生追従を有効にして開始")
+	if kind.contains("矢印"):
+		var x := 104.0 if kind.begins_with("左") else bar.size.x - 10.0
+		_button(x, true)
+		if delta == 0.0:
+			_check(bar._repeat.is_stopped(), label + " 無移動では連続送りを始めない")
+		_button(x, false)
+	elif kind.contains("ホイール"):
+		_follow_wheel(kind == "左端のホイール")
+	var after: float = line._view_start
+	_check(absf(after - (start + delta)) < 0.000001 and (delta == 0.0 or after != start),
+		label + " 表示位置は想定の移動量")
+	_check(board.follow_suspended == (delta != 0.0), label + " 実移動した場合だけ追従を止める")
+	if start == 0.0:
+		for i in 300:
+			board._process(1.0 / 60.0)
+		var seen: bool = board.time >= line._view_start and board.time <= line._view_start + span
+		_check(board._playing and seen == (delta == 0.0), label + " 5秒後の再生線")
+		if delta != 0.0:
+			_check(is_equal_approx(line._view_start, after), label + " 手動で送った表示を維持")
+	_check(board.shot == before and board.get_edit_history() == history, label + " 作品と履歴は変わらない")
+	board.pause()
+
+
+# 横移動のホイールが既存の #2079 の動作を保つことも同じ入口で確認する。
+func _follow_wheel(up: bool) -> void:
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_WHEEL_UP if up else MOUSE_BUTTON_WHEEL_DOWN
+		event.pressed = down
+		event.factor = 1.0
+		event.position = line.get_global_transform_with_canvas() * Vector2(line.LABELS + 160.0, line.HEADER + 10.0)
+		event.global_position = event.position
+		root.push_input(event, true)
