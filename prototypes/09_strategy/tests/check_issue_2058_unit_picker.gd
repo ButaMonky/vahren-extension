@@ -81,6 +81,27 @@ func _initialize() -> void:
 	var small := Squads.trim_to_used(big)
 	_check(small.unit_defs.keys() == ["甲", "乙", "召"] and small._battle_transform_skills.keys() == ["技1"] and big.unit_defs.size() == 5,
 		"使う兵種・技だけ残し、元の戦場は変えない")
+	# #2074：かかし（テスト用の兵種）。どの戦場でも一覧に足し、動かず攻撃しない。
+	var test_units: Dictionary = Loader.load_json("res://data/test_units.json").units
+	var with_test := Squads.with_test_units({"unit_defs": {"x": {}}}, test_units)
+	_check(with_test.unit_defs.has("test_scarecrow") and with_test.unit_defs.has("x"), "テスト用の兵種を一覧に足す")
+	for vt in [false, true]:
+		var scare: Dictionary = Loader.UnitStats.unit_def(test_units.test_scarecrow, vt)
+		_check(float(scare.speed) == 0.0 and float(scare.atk) == 0.0 and float(scare.hp) >= 1000000.0 and not scare.has("consti"),
+			"かかしは移動の速さ 0・攻撃 0・耐性を書かない（新方式 %s）" % vt)
+	var duel := Squads.battle_stage(with_test, [[{"leader": "test_scarecrow", "troops": []}], [{"leader": "soldier", "troops": []}]])
+	duel["_owners"] = ["a", "b"]
+	duel["_attack_team"] = 0
+	var duel_units := Loader.units_for(duel)
+	var duel_sim := Sim.new()
+	duel_sim.setup(map, duel, duel_units, data.rules.duplicate(true), 3, [], EffectData.effects_v2(data.effects), data.move_types)
+	var start_pos: Vector2 = duel_sim.pos[0]
+	for i in 1800:
+		if i % 60 == 0:
+			duel_sim.order_attack(duel_sim.squad_of[1], duel_sim.squad_of[0])
+		duel_sim.step()
+	_check(duel_sim.hp[1] == duel_sim.max_hp[1] and duel_sim.hp[0] < duel_sim.max_hp[0] and duel_sim.pos[0].distance_to(start_pos) < 1.0,
+		"かかしは殴られても攻撃し返さず、歩かない")
 	print("check_issue_2058_unit_picker: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 

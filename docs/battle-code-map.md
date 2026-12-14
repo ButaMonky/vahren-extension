@@ -165,6 +165,7 @@ Ex 式の技（制作画面で作る技）は `scripts/combat_skill.gd` が形�
 | ユニットの情報パネルの窓（編成画面・戦闘中の一時停止でクリック） | `scripts/unit_profile_panel.gd`、`scripts/main.gd` の `_open_profile_of_hovered`・`profile_live_stats`（今の能力） | 戦場の face_colorkey（顔の抜き色） |
 | テスト戦闘の編成画面（味方・敵を自由に組む） | `scripts/test_battle_picker.gd`・`scenes/test_battle_picker.tscn`、部隊を作る計算は `scripts/test_battle_squads.gd` | 戦場のファイル（data/stage_*.json）の部隊を隊長ごとのひな形に使う。`Bridge.test_battle` で戦闘へ渡す（#2058） |
 | テスト戦闘の兵種・技の一覧を使う物だけに減らす | `scripts/test_battle_squads.gd` の `trim_to_used`・`TRIM_TABLES` | 戦場の unit_defs・_battle_transform_skills（#2071） |
+| テスト用の兵種（かかしなど。編成画面の一覧にだけ足す） | `scripts/test_battle_squads.gd` の `with_test_units`、`scripts/test_battle_picker.gd` の `TEST_UNITS` | `data/test_units.json`、絵は `assets/chips/scarecrow_%d.png`（#2074） |
 | 技の粒子（発射・命中・詠唱・出現） | `scripts/battle_skill_particles.gd` | 計算が出した出来事（events） |
 | カットイン | `scripts/battle_cutin.gd` | 計算の知らせ `{"type": "cutin", ...}` |
 | 巻き戻しの膜 | `scripts/battle_rewind_effect.gd` | 計算の知らせ `{"type": "rewind", ...}` |

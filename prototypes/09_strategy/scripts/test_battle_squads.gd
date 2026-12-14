@@ -33,6 +33,19 @@ static func battle_stage(base: Dictionary, teams: Array) -> Dictionary:
 	return trim_to_used(out)
 
 
+# テスト用の兵種（かかしなど、#2074）を戦場の兵種の一覧に足した写しを返す。戦場に同じ名前の兵種があれば戦場の物を使う。
+static func with_test_units(stage: Dictionary, test_units: Dictionary) -> Dictionary:
+	if test_units.is_empty():
+		return stage
+	var out := stage.duplicate()
+	var defs: Dictionary = (stage.get("unit_defs") as Dictionary).duplicate() if stage.get("unit_defs") is Dictionary else {}
+	for id: String in test_units:
+		if not defs.has(id) and test_units[id] is Dictionary:
+			defs[id] = test_units[id]
+	out["unit_defs"] = defs
+	return out
+
+
 # 減らす一覧（戦場の欄の名前）。兵種の一覧と、作品の技の一覧。
 const TRIM_TABLES := ["unit_defs", "_battle_transform_skills"]
 
