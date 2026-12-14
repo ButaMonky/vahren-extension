@@ -1,26 +1,30 @@
-# ユニットの情報パネルの中身（文）を作る部品。画面には触らない（unit_profile_panel.gd が出す）。
-#   兵種の定義（unit_defs の1つ）と、戦闘中なら今の体力・魔力を受け取り、見出しごとの段（section）に分けて返す。
-#   段は SECTIONS の順に並ぶ。段を足す・外すときは SECTIONS と sections() の match、_section_〇〇 関数を足し引きする。
+# ユニットの情報パネルの中身を作る部品。画面には触らない（unit_profile_panel.gd が並べる）。
+#   兵種の定義（unit_defs の1つ）と、戦闘中なら今の値を受け取り、パネルに出す物を辞書（model）で返す。
+#   並べ方は原作の詳細パネルにならう（#2064）：見出し（名前・種族・Lv・クラス・性別）、能力の表（今 / 元）、
+#   技のアイコン、耐性（1つずつ「〇〇に段階」、段階ごとの色）、顔。
+#   出す物を足すときは model() に欄を足し、unit_profile_panel.gd で並べる。
 #
 #   兵種の定義の欄 profile（任意。作品の書き出しが付ける表示だけの文。戦闘の計算には使わない）：
 #     {"race": 種族, "sex": 性別, "class": クラス, "level": Lv, "movetype": 移動型の名前,
-#      "skills": [技の名前...], "leader_skills": [...], "assist_skills": [...],
-#      "stats": {"hp", "mp", "attack", "defense", "magic", "magdef", "speed", "dext", "hprec", "mprec", "move": 作品の元の数}}
-#   能力は profile.stats があればその数（作品の元の数）を出す。無ければ兵種の欄の数（Ex の単位）を出す。
+#      "skills": [技の名前...], "skill_icons": [[アイコンの絵のパス（重ねる順）]...], "leader_skills": [...], "assist_skills": [...],
+#      "stats": {"hp", "mp", "attack", "defense", "magic", "magdef", "speed", "dext", "hprec", "mprec", "move",
+#                "summon_max", "finance": 作品の元の数}}
+#   能力は profile.stats があればその数（作品の元の数）。無ければ兵種の欄の数（Ex の単位）。
 #   耐性は兵種の consti（{属性の id: 段階}）を、属性の一覧（attributes.json か stage の _attributes）の
-#   name と order（並び順）で文にする。段階の名前と「普通」の段階は rules.json の unit_resist_levels・unit_resist_normal。
+#   name と order（並び順）で文にする。段階の名前・色・「普通」の段階は rules.json の
+#   unit_resist_levels・unit_resist_colors・unit_resist_normal。
 extends RefCounted
 
-const SECTIONS := ["header", "stats", "skills", "resist"]
-
-# 能力の行：[欄の名前（1つ目が profile.stats の名前。兵種の欄はどれか1つあれば使う）, 表に出す名前]。原作の情報パネルの順。
+# 能力の行：[欄の名前（1つ目が profile.stats の名前。兵種の欄はどれか1つあれば使う）, 表に出す名前]。原作の詳細パネルの順。
 const STAT_ROWS := [
 	[["hp"], "HP"], [["mp"], "MP"], [["attack", "atk"], "攻撃"], [["defense", "def"], "防御"],
 	[["magic"], "魔力"], [["magdef"], "魔抵抗"], [["speed"], "素早さ"], [["dext"], "技術"],
-	[["hprec"], "HP回復"], [["mprec"], "MP回復"], [["move"], "移動力"]]
+	[["hprec"], "HP回復"], [["mprec"], "MP回復"], [["move"], "移動力"], [["summon_max"], "召喚"], [["finance"], "財政力"]]
 
-# rules.json に無いときの段階の名前（原作の情報パネルの 11 段階、0 が一番弱い）。
+# rules.json に無いときの段階の名前と色（原作の詳細パネル：0 が一番弱い 11 段階。色は 0〜3 緑・4〜6 白・7〜10 黄）。
 const DEFAULT_RESIST_LEVELS := ["致死", "凄く弱い", "弱い", "少し弱い", "微弱", "普通", "微強", "少し強い", "強い", "凄く強い", "無敵"]
+const DEFAULT_RESIST_COLORS := ["#40ff40", "#40ff40", "#40ff40", "#40ff40", "#ffffff", "#ffffff", "#ffffff",
+	"#ffff00", "#ffff00", "#ffff00", "#ffff00"]
 const DEFAULT_RESIST_NORMAL := 5
 
 # 状態異常の耐性の id（Ex の状態の名前）→ 出す名前。属性の一覧に無い id だけ、ここで引く。
@@ -28,105 +32,72 @@ const STATUS_NAMES := {"poison": "毒", "paralysis": "麻痺", "silence": "沈�
 	"illusion": "幻覚", "stone": "石化", "fear": "恐怖"}
 
 
-# 段の一覧 [{"title": 見出し, "lines": [文...]}]。中身が無い段は入れない。
-#   live：戦闘中の今の値 {"hp": [今, 最大], "mp": [今, 最大], "team": "味方" など}。編成画面では {}。
-static func sections(def: Dictionary, attributes: Dictionary, rules: Dictionary, live := {}) -> Array:
+# パネルに出す物。live：戦闘中の今の値 {"stats": {能力の名前（profile.stats と同じ）: 今の数か [今, 最大]}, "team": "味方" など}。
+static func model(def: Dictionary, attributes: Dictionary, rules: Dictionary, live := {}) -> Dictionary:
+	var profile := _profile(def)
+	var title := String(def.get("name", "?"))
+	if not String(profile.get("race", "")).is_empty():
+		title += "（%s）" % String(profile.race)
+	if live.has("team"):
+		title += "　[%s]" % String(live.team)
+	var sub := PackedStringArray()
+	if profile.get("level") != null:
+		sub.append("Lv%d" % int(profile.level))
+	if not String(profile.get("class", "")).is_empty():
+		sub.append(String(profile["class"]))
+	var subtitle := " ".join(sub)
+	if not String(profile.get("sex", "")).is_empty():
+		subtitle += "（%s）" % String(profile.sex)
+	return {"title": title, "subtitle": subtitle, "movetype": String(profile.get("movetype", "")),
+		"stats": stat_rows(def, live), "skills": skill_list(def),
+		"leader_skills": profile.get("leader_skills", []), "assist_skills": profile.get("assist_skills", []),
+		"resist": resist_rows(def, attributes, rules), "face": String(def.get("face", ""))}
+
+
+# 能力の行 [{"label", "now", "base"}]（数は文字）。戦闘中でなければ now は base と同じ。
+static func stat_rows(def: Dictionary, live := {}) -> Array:
+	var stats: Variant = _profile(def).get("stats")
+	var source: Dictionary = stats if stats is Dictionary and not (stats as Dictionary).is_empty() else def
+	var now: Dictionary = live.get("stats", {}) if live.get("stats") is Dictionary else {}
 	var out := []
-	for key: String in SECTIONS:
-		var section := {}
-		match key:
-			"header": section = _section_header(def, attributes, rules, live)
-			"stats": section = _section_stats(def, attributes, rules, live)
-			"skills": section = _section_skills(def, attributes, rules, live)
-			"resist": section = _section_resist(def, attributes, rules, live)
-		if not (section.get("lines", []) as Array).is_empty():
-			out.append(section)
+	for entry: Array in STAT_ROWS:
+		var base: Variant = null
+		for key: String in entry[0]:
+			if source.get(key) is int or source.get(key) is float:
+				base = source[key]
+				break
+		if base == null:
+			continue
+		var current: Variant = now.get(entry[0][0], base)
+		if current is Array and (current as Array).size() == 2:   # [今, 最大]（HP・MP）
+			base = current[1]
+			current = current[0]
+		# 原作の詳細パネルは整数で出す（技で % 上げた端数は丸める）。
+		out.append({"label": String(entry[1]), "now": str(roundi(float(current))), "base": str(roundi(float(base)))})
 	return out
 
 
-# 見出しと行を1つの文にする（試験と、文だけで見たいとき用）。
-static func text(def: Dictionary, attributes: Dictionary, rules: Dictionary, live := {}) -> String:
-	var parts := PackedStringArray()
-	for section: Dictionary in sections(def, attributes, rules, live):
-		if not String(section.title).is_empty():
-			parts.append("【%s】" % section.title)
-		parts.append("\n".join(PackedStringArray(section.lines)))
-	return "\n".join(parts)
+# 技 [{"name", "icon": [絵のパス（重ねる順）]}]。
+static func skill_list(def: Dictionary) -> Array:
+	var profile := _profile(def)
+	var names: Array = profile.get("skills", []) if profile.get("skills") is Array else []
+	var icons: Array = profile.get("skill_icons", []) if profile.get("skill_icons") is Array else []
+	var out := []
+	for i in names.size():
+		var icon: Array = icons[i] if i < icons.size() and icons[i] is Array else []
+		out.append({"name": String(names[i]), "icon": icon})
+	return out
 
 
-static func _section_header(def: Dictionary, _attributes: Dictionary, _rules: Dictionary, live: Dictionary) -> Dictionary:
-	var profile: Dictionary = _profile(def)
-	var lines := PackedStringArray()
-	var name := String(def.get("name", "?"))
-	if live.has("team"):
-		name += "　（%s）" % String(live.team)
-	lines.append(name)
-	var who := PackedStringArray()
-	for key: String in ["race", "sex"]:
-		if not String(profile.get(key, "")).is_empty():
-			who.append(String(profile[key]))
-	if not who.is_empty():
-		lines.append("・".join(who))
-	var klass := String(profile.get("class", ""))
-	var level: Variant = profile.get("level")
-	if not klass.is_empty() or level != null:
-		lines.append(("%s　" % klass if not klass.is_empty() else "") + ("Lv %d" % int(level) if level != null else ""))
-	if not String(profile.get("movetype", "")).is_empty():
-		lines.append("移動型：" + String(profile.movetype))
-	return {"title": "", "lines": lines}
-
-
-static func _section_stats(def: Dictionary, _attributes: Dictionary, _rules: Dictionary, live: Dictionary) -> Dictionary:
-	var lines := PackedStringArray()
-	var row := PackedStringArray()
-	var stats: Variant = _profile(def).get("stats")
-	var source: Dictionary = stats if stats is Dictionary and not (stats as Dictionary).is_empty() else def
-	for entry: Array in STAT_ROWS:
-		var label := String(entry[1])
-		var shown := ""
-		if label in ["HP", "MP"] and live.get(label.to_lower()) is Array:
-			var pair: Array = live[label.to_lower()]
-			shown = "%s / %s" % [_number(float(pair[0])), _number(float(pair[1]))]
-		else:
-			for key: String in entry[0]:
-				var v: Variant = source.get(key)
-				if v is int or v is float:
-					shown = _number(float(v))
-					break
-		if shown.is_empty():
-			continue
-		row.append("%s %s" % [label, shown])
-		if row.size() == 3:
-			lines.append("　".join(row))
-			row.clear()
-	if not row.is_empty():
-		lines.append("　".join(row))
-	return {"title": "能力", "lines": lines}
-
-
-static func _section_skills(def: Dictionary, _attributes: Dictionary, _rules: Dictionary, _live: Dictionary) -> Dictionary:
-	var profile: Dictionary = _profile(def)
-	var lines := PackedStringArray()
-	for name: Variant in profile.get("skills", []):
-		lines.append("・" + String(name))
-	var leader: Array = profile.get("leader_skills", [])
-	if not leader.is_empty():
-		lines.append("リーダースキル：" + "、".join(PackedStringArray(leader)))
-	var assist: Array = profile.get("assist_skills", [])
-	if not assist.is_empty():
-		lines.append("アシストスキル：" + "、".join(PackedStringArray(assist)))
-	return {"title": "技", "lines": lines}
-
-
-# 耐性：普通でない物だけ、段階ごとに1行（例「凄く弱い：雷、光」）。段階は弱い順、名前は属性の並び順。
-static func _section_resist(def: Dictionary, attributes: Dictionary, rules: Dictionary, _live: Dictionary) -> Dictionary:
+# 耐性の行 [{"id", "name", "level", "text": 「〇〇に段階」, "color"}]。普通は入れない。属性の並び順（同じなら id 順）。
+static func resist_rows(def: Dictionary, attributes: Dictionary, rules: Dictionary) -> Array:
 	var consti: Variant = def.get("consti")
-	var lines := PackedStringArray()
+	var out := []
 	if not consti is Dictionary:
-		return {"title": "耐性", "lines": lines}
+		return out
 	var levels: Array = resist_levels(rules)
+	var colors: Array = resist_colors(rules, levels.size())
 	var normal := resist_normal(rules, levels.size())
-	var groups := {}
 	for id: Variant in consti:
 		var v: Variant = consti[id]
 		if not (v is int or v is float):
@@ -134,22 +105,33 @@ static func _section_resist(def: Dictionary, attributes: Dictionary, rules: Dict
 		var level := clampi(int(v), 0, levels.size() - 1)
 		if level == normal:
 			continue
-		if not groups.has(level):
-			groups[level] = []
-		(groups[level] as Array).append(String(id))
-	var keys := groups.keys()
-	keys.sort()
-	for level: int in keys:
-		var ids: Array = groups[level]
-		ids.sort_custom(func(a: String, b: String) -> bool:
-			var oa := _attribute_order(attributes, a)
-			var ob := _attribute_order(attributes, b)
-			return oa < ob if oa != ob else a < b)
-		var names := PackedStringArray()
-		for id: String in ids:
-			names.append(attribute_name(attributes, id))
-		lines.append("%s：%s" % [String(levels[level]), "、".join(names)])
-	return {"title": "耐性", "lines": lines}
+		var name := attribute_name(attributes, String(id))
+		out.append({"id": String(id), "name": name, "level": level, "order": _attribute_order(attributes, String(id)),
+			"text": "%sに%s" % [name, String(levels[level])], "color": String(colors[level])})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a.order < b.order if a.order != b.order else a.id < b.id)
+	return out
+
+
+# 文だけで見たいとき・試験用。
+static func text(def: Dictionary, attributes: Dictionary, rules: Dictionary, live := {}) -> String:
+	var m := model(def, attributes, rules, live)
+	var lines := PackedStringArray([m.title])
+	if not String(m.subtitle).is_empty():
+		lines.append(m.subtitle)
+	if not String(m.movetype).is_empty():
+		lines.append("移動型：" + String(m.movetype))
+	for row: Dictionary in m.stats:
+		lines.append("%s %s" % [row.label, row.now if row.now == row.base else "%s/%s" % [row.now, row.base]])
+	for skill: Dictionary in m.skills:
+		lines.append("・" + String(skill.name))
+	if not (m.leader_skills as Array).is_empty():
+		lines.append("リーダースキル：" + "、".join(PackedStringArray(m.leader_skills)))
+	if not (m.assist_skills as Array).is_empty():
+		lines.append("アシストスキル：" + "、".join(PackedStringArray(m.assist_skills)))
+	for row: Dictionary in m.resist:
+		lines.append(String(row.text))
+	return "\n".join(lines)
 
 
 static func resist_levels(rules: Dictionary) -> Array:
@@ -157,6 +139,18 @@ static func resist_levels(rules: Dictionary) -> Array:
 	if levels is Array and (levels as Array).size() >= 2 and (levels as Array).all(func(x: Variant) -> bool: return x is String):
 		return levels
 	return DEFAULT_RESIST_LEVELS
+
+
+static func resist_colors(rules: Dictionary, count: int) -> Array:
+	var colors: Variant = rules.get("unit_resist_colors")
+	if colors is Array and (colors as Array).size() == count and (colors as Array).all(func(x: Variant) -> bool: return x is String and Color.html_is_valid(x)):
+		return colors
+	if count == DEFAULT_RESIST_COLORS.size():
+		return DEFAULT_RESIST_COLORS
+	var white := []
+	white.resize(count)
+	white.fill("#ffffff")
+	return white
 
 
 static func resist_normal(rules: Dictionary, count: int) -> int:

@@ -156,6 +156,7 @@ func _load_stage(file: String) -> void:
 	attributes = attrs if attrs is Dictionary else Loader.UnitStats.load_attributes()
 	var r: Variant = Loader.load_json("res://data/rules.json")
 	rules = r if r is Dictionary else {}
+	_profile.face_colorkey = stage.get("face_colorkey")
 	_status.text = "　兵種 %d" % units.size() if not stage.is_empty() else "　読めませんでした：" + file
 	_refresh_list()
 

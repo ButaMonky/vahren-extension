@@ -1,39 +1,46 @@
-# ユニットの情報パネル（見るだけ）。中身の文は unit_profile.gd が作り、ここは窓に並べるだけ。
+# ユニットの情報パネル（見るだけ）。中身は unit_profile.gd の model() が作り、ここは窓に並べるだけ。
 #   編成画面（test_battle_picker.gd）と戦闘画面（main.gd、一時停止中にユニットをクリック）の両方で使う。
 #   show_unit(兵種の定義, 属性の一覧, rules, 戦闘中の今の値) で開く。閉じるボタンか hide() で閉じる。
+#   並び（原作の詳細パネルにならう、#2064）：
+#     上：名前（種族）／Lv クラス（性別）
+#     左：能力の表（移動型、HP〜財政力。戦闘中は「今/元」、変わった数は黄色）
+#     右上：顔。右：技のアイコン（マウスを重ねると名前）、リーダー・アシストスキル、耐性（段階ごとの色）
 extends PanelContainer
 
 const UnitProfile := preload("res://scripts/unit_profile.gd")
 
-const TITLE_COLOR := Color("#efd189")
-const PANEL_SIZE := Vector2(460, 560)
+const PANEL_SIZE := Vector2(640, 640)
+const ICON_SIZE := Vector2(32, 32)
+const ICON_COLUMNS := 8
+const FACE_SIZE := Vector2(96, 96)
+const SUB_COLOR := Color("#7fe0ff")
+const LABEL_COLOR := Color("#d8d8d8")
+const CHANGED_COLOR := Color("#ffff00")
+const BOX_COLOR := Color(0.0, 0.0, 0.0, 0.35)
+
+static var _textures := {}   # 絵のパス → 読んだ絵（同じ絵を何度も読まない）
 
 var _body := VBoxContainer.new()
 var _font: Font
+# 顔の絵の抜き色（[R, G, B] 0〜255。戦場の face_colorkey）。この色の点を透明にする。null なら抜かない。
+var face_colorkey: Variant = null
 
 
 func _init() -> void:
 	visible = false
 	custom_minimum_size = PANEL_SIZE
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.05, 0.06, 0.1, 0.94)
-	style.border_color = Color(0.7, 0.75, 0.9, 0.9)
-	style.set_border_width_all(1)
+	style.bg_color = Color(0.08, 0.07, 0.06, 0.95)
+	style.border_color = Color(0.55, 0.45, 0.35, 0.95)
+	style.set_border_width_all(2)
 	style.set_corner_radius_all(6)
-	style.set_content_margin_all(12)
+	style.set_content_margin_all(10)
 	add_theme_stylebox_override("panel", style)
-	var outer := VBoxContainer.new()
-	add_child(outer)
-	var close := Button.new()
-	close.text = "閉じる"
-	close.size_flags_horizontal = Control.SIZE_SHRINK_END
-	close.pressed.connect(hide)
-	outer.add_child(close)
 	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	outer.add_child(scroll)
+	add_child(scroll)
 	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_body)
 
 
@@ -43,21 +50,154 @@ func set_font(font: Font) -> void:
 
 func show_unit(def: Dictionary, attributes: Dictionary, rules: Dictionary, live := {}) -> void:
 	for child in _body.get_children():
+		_body.remove_child(child)
 		child.queue_free()
-	for section: Dictionary in UnitProfile.sections(def, attributes, rules, live):
-		if not String(section.title).is_empty():
-			_body.add_child(_label(String(section.title), 16, TITLE_COLOR))
-		_body.add_child(_label("\n".join(PackedStringArray(section.lines)), 15, Color.WHITE))
+	var m := UnitProfile.model(def, attributes, rules, live)
+	_body.add_child(_header(m))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	_body.add_child(row)
+	row.add_child(_stats_box(m))
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(right)
+	right.add_child(_skill_icons(m.skills))
+	for pair: Array in [["リーダースキル：", m.leader_skills], ["アシストスキル：", m.assist_skills]]:
+		if not (pair[1] as Array).is_empty():
+			right.add_child(_label(String(pair[0]) + "、".join(PackedStringArray(pair[1])), 13, LABEL_COLOR, true))
+	var resist := VBoxContainer.new()
+	resist.add_theme_constant_override("separation", 0)
+	right.add_child(resist)
+	for r: Dictionary in m.resist:
+		resist.add_child(_label(String(r.text), 13, Color(String(r.color)), true))
 	visible = true
 
 
-func _label(text: String, font_size: int, color: Color) -> Label:
+func _header(m: Dictionary) -> Control:
+	var top := HBoxContainer.new()
+	var names := VBoxContainer.new()
+	names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	names.add_child(_label(String(m.title), 18, Color.WHITE))
+	if not String(m.subtitle).is_empty():
+		names.add_child(_label(String(m.subtitle), 15, SUB_COLOR))
+	top.add_child(names)
+	var face := _texture(String(m.face), face_colorkey)
+	if face != null:
+		var pic := TextureRect.new()
+		pic.texture = face
+		pic.custom_minimum_size = FACE_SIZE
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		top.add_child(pic)
+	var close := Button.new()
+	close.text = "×"
+	close.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	close.pressed.connect(hide)
+	top.add_child(close)
+	return top
+
+
+# 能力の表：名前（右寄せ）と数（今/元）。
+func _stats_box(m: Dictionary) -> Control:
+	var box := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = BOX_COLOR
+	style.border_color = Color(0.8, 0.8, 0.8, 0.6)
+	style.set_border_width_all(1)
+	style.set_content_margin_all(8)
+	box.add_theme_stylebox_override("panel", style)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 0)
+	box.add_child(grid)
+	if not String(m.movetype).is_empty():
+		grid.add_child(_label("移動型", 15, LABEL_COLOR))
+		grid.add_child(_label(String(m.movetype), 15, Color.WHITE, false, HORIZONTAL_ALIGNMENT_RIGHT))
+	for row: Dictionary in m.stats:
+		var changed: bool = row.now != row.base
+		grid.add_child(_label(String(row.label), 15, LABEL_COLOR))
+		grid.add_child(_label("%s/%s" % [row.now, row.base], 15, CHANGED_COLOR if changed else Color.WHITE, false, HORIZONTAL_ALIGNMENT_RIGHT))
+	return box
+
+
+# 技のアイコンを並べる。アイコンの無い技は名前の札。マウスを重ねると技の名前。
+func _skill_icons(skills: Array) -> Control:
+	var grid := GridContainer.new()
+	grid.columns = ICON_COLUMNS
+	for skill: Dictionary in skills:
+		var layers: Array[Texture2D] = []
+		for path: Variant in skill.icon:
+			var tex := _texture(String(path))
+			if tex != null:
+				layers.append(tex)
+		var cell: Control
+		if layers.is_empty():
+			var tag := _label(String(skill.name).left(3), 11, Color.WHITE)
+			tag.custom_minimum_size = ICON_SIZE
+			tag.clip_text = true
+			cell = tag
+		else:
+			cell = Control.new()
+			cell.custom_minimum_size = ICON_SIZE
+			for tex in layers:
+				var r := TextureRect.new()
+				r.texture = tex
+				r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				r.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				cell.add_child(r)
+		cell.tooltip_text = String(skill.name)
+		cell.mouse_filter = Control.MOUSE_FILTER_STOP
+		grid.add_child(cell)
+	return grid
+
+
+func _label(text: String, font_size: int, color: Color, wrap := false, align := HORIZONTAL_ALIGNMENT_LEFT) -> Label:
 	var label := Label.new()
 	label.text = text
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.horizontal_alignment = align
+	if wrap:
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 3)
 	if _font != null:
 		label.add_theme_font_override("font", _font)
 	return label
+
+
+# 絵のパス（res:// か、作者の PC の中の絶対パス）から絵を読む。読めなければ null。
+static func _texture(path: String, colorkey: Variant = null) -> Texture2D:
+	if path.is_empty():
+		return null
+	var cache_key := path + str(colorkey)
+	if _textures.has(cache_key):
+		return _textures[cache_key]
+	var tex: Texture2D = null
+	if path.begins_with("res://"):
+		if ResourceLoader.exists(path):
+			tex = load(path) as Texture2D
+	elif FileAccess.file_exists(path):
+		var image := Image.load_from_file(path)
+		if image != null and not image.is_empty():
+			_cut_colorkey(image, colorkey)
+			tex = ImageTexture.create_from_image(image)
+	_textures[cache_key] = tex
+	return tex
+
+
+# 抜き色（[R, G, B]）の点を透明にする。
+static func _cut_colorkey(image: Image, colorkey: Variant) -> void:
+	if not colorkey is Array or (colorkey as Array).size() < 3:
+		return
+	var key := Color8(int(colorkey[0]), int(colorkey[1]), int(colorkey[2]))
+	image.convert(Image.FORMAT_RGBA8)
+	for y in image.get_height():
+		for x in image.get_width():
+			var c := image.get_pixel(x, y)
+			if is_equal_approx(c.r, key.r) and is_equal_approx(c.g, key.g) and is_equal_approx(c.b, key.b):
+				image.set_pixel(x, y, Color(0, 0, 0, 0))
