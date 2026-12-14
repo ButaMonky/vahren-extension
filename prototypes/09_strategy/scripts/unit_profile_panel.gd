@@ -2,12 +2,14 @@
 #   編成画面（test_battle_picker.gd）と戦闘画面（main.gd、一時停止中にユニットをクリック）の両方で使う。
 #   show_unit(兵種の定義, 属性の一覧, rules, 戦闘中の今の値) で開く。閉じるボタンか hide() で閉じる。
 #   並び（原作の詳細パネルにならう、#2064）：
-#     上：名前（種族）／Lv クラス（性別）
+#     上：左上に小さいユニット絵（味方の色。戦闘中はその陣営の色）、名前（種族）／Lv クラス（性別）
 #     左：能力の表（移動型、HP〜財政力。戦闘中は「今/元」、変わった数は黄色）
-#     右上：顔。右：技のアイコン（マウスを重ねると名前）、リーダー・アシストスキル、耐性（段階ごとの色）
+#     右：技のアイコン（マウスを重ねると名前）、リーダー・アシストスキル、耐性（段階ごとの色）
+#     右下：顔（作者の希望、#2116）
 extends PanelContainer
 
 const UnitProfile := preload("res://scripts/unit_profile.gd")
+const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 
 const PANEL_SIZE := Vector2(640, 640)
 const ICON_SIZE := Vector2(32, 32)
@@ -19,6 +21,7 @@ const CHANGED_COLOR := Color("#ffff00")
 const BOX_COLOR := Color(0.0, 0.0, 0.0, 0.35)
 
 static var _textures := {}   # 絵のパス → 読んだ絵（同じ絵を何度も読まない）
+static var _chips: UnitChip   # 小さいユニット絵（同じ絵を何度も読まない）
 
 var _body := VBoxContainer.new()
 var _font: Font
@@ -53,7 +56,7 @@ func show_unit(def: Dictionary, attributes: Dictionary, rules: Dictionary, live 
 		_body.remove_child(child)
 		child.queue_free()
 	var m := UnitProfile.model(def, attributes, rules, live)
-	_body.add_child(_header(m))
+	_body.add_child(_header(m, _chip_of(def, int(live.get("team_index", 0)))))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	_body.add_child(row)
@@ -70,25 +73,46 @@ func show_unit(def: Dictionary, attributes: Dictionary, rules: Dictionary, live 
 	right.add_child(resist)
 	for r: Dictionary in m.resist:
 		resist.add_child(_label(String(r.text), 13, Color(String(r.color)), true))
+	# 顔は右下に置く。上の中身が少なくても下に寄せる。
+	var face := _texture(String(m.face), face_colorkey)
+	if face != null:
+		var gap := Control.new()
+		gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_body.add_child(gap)
+		var pic := TextureRect.new()
+		pic.texture = face
+		pic.custom_minimum_size = FACE_SIZE
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pic.size_flags_horizontal = Control.SIZE_SHRINK_END
+		pic.name = "Face"
+		_body.add_child(pic)
 	visible = true
 
 
-func _header(m: Dictionary) -> Control:
+# 兵種の小さいユニット絵（chip.image）。無ければ null。
+static func _chip_of(def: Dictionary, team: int) -> Texture2D:
+	if _chips == null:
+		_chips = UnitChip.new()
+	return _chips.texture({"u": def}, "u", clampi(team, 0, 1))
+
+
+func _header(m: Dictionary, chip: Texture2D = null) -> Control:
 	var top := HBoxContainer.new()
+	if chip != null:
+		var small := TextureRect.new()
+		small.texture = chip
+		small.custom_minimum_size = Vector2(UnitChip.CHIP_SIZE, UnitChip.CHIP_SIZE)
+		small.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+		small.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		small.name = "Chip"
+		top.add_child(small)
 	var names := VBoxContainer.new()
 	names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	names.add_child(_label(String(m.title), 18, Color.WHITE))
 	if not String(m.subtitle).is_empty():
 		names.add_child(_label(String(m.subtitle), 15, SUB_COLOR))
 	top.add_child(names)
-	var face := _texture(String(m.face), face_colorkey)
-	if face != null:
-		var pic := TextureRect.new()
-		pic.texture = face
-		pic.custom_minimum_size = FACE_SIZE
-		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		top.add_child(pic)
 	var close := Button.new()
 	close.text = "×"
 	close.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
