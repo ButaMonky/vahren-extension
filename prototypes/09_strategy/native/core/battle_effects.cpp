@@ -2,7 +2,7 @@
 // ・apply_effect・add_stacks：効果を付ける（重ね掛けの決まり）。resist_of：耐性。
 // ・update_effects：1刻みに1回、効果の時間を進め、効果の Lua（定期の合図）を呼ぶ。
 // ・try_endure（踏みとどまる）・untargetable（狙われない）・set_unit_skill_sealed（技を封じる）。
-// 効果の種類はデータ（data/effects）で足せる。仕組み自体を変えるときにここを触る。
+// 効果の種類はデータ（data/effects.json）で足せる。仕組み自体を変えるときにここを触る。
 // 全体の地図（どのファイルに何があるか・1刻みの順番・部品の足し方）：docs/battle-code-map.md
 #include "battle_internal.h"
 
