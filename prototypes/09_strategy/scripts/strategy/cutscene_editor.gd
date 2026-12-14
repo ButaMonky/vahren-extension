@@ -475,7 +475,7 @@ class Timeline extends Control:
 	func _ready() -> void:
 		var scroll := get_parent() as ScrollContainer
 		if scroll != null:
-			scroll.get_v_scroll_bar().value_changed.connect(queue_redraw.unbind(1))
+			scroll.get_v_scroll_bar().value_changed.connect(_vertical_changed.bind(scroll))
 			scroll.resized.connect(refresh_height)
 		resized.connect(clamp_view)
 		focus_exited.connect(frame_range.cancel_drag.bind(self))
@@ -1212,7 +1212,16 @@ class Timeline extends Control:
 		rows.resize(rows.size() + count)
 
 
+	var _vertical_end := -1
+
+	func _vertical_changed(value: float, scroll: ScrollContainer) -> void:
+		if _vertical_end >= 0 and value > _vertical_end:
+			scroll.scroll_vertical = _vertical_end
+		queue_redraw()
+
+
 	func refresh_height() -> void:
+		_vertical_end = -1
 		if workbench._display == 1:
 			custom_minimum_size.y = maxf(175, HEADER + row_height * workbench._current_channels().size())
 		else:
@@ -1224,8 +1233,22 @@ class Timeline extends Control:
 				elif rows.size() < target:
 					append_blank_layers(target - rows.size())
 			var height := HEADER + row_height * rows.size()
-			if rows.size() <= capacity and get_parent() is ScrollContainer:
-				height = minf(height, get_parent().size.y)
+			var scroll := get_parent() as ScrollContainer
+			if scroll and scroll.size.y > HEADER:
+				# 端数は下の空き段に残し、送り幅を行高の整数倍にする。
+				# 上限では最終段にも帯が置けるため、全体が見えるまで送る。
+				if rows.last_layer() == Layers.LAYER_HARD_MAX:
+					capacity = maxi(1, floori((scroll.size.y - HEADER) / row_height))
+				_vertical_end = maxi(0, rows.size() - capacity) * roundi(row_height)
+				height = scroll.size.y + _vertical_end
+				# Vector2 が 2^24 を越えると奇数の高さを表せない。余白のみ切り上げる。
+				if height > 16777216:
+					height = ceilf(height / 2.0) * 2.0
+				if scroll.scroll_vertical > _vertical_end:
+					scroll.scroll_vertical = _vertical_end
+				# リサイズ中に更新した高さをスクロール範囲にも反映する。
+				if custom_minimum_size.y != height:
+					scroll.queue_sort()
 			custom_minimum_size.y = maxf(175, height)
 		queue_redraw()
 
@@ -1774,6 +1797,9 @@ class Timeline extends Control:
 			if not track.is_empty():
 				_draw_channels(font, track)
 		else:
+			var end_y := HEADER + rows.size() * row_height
+			if end_y < size.y:
+				draw_rect(Rect2(0, end_y, size.x, size.y - end_y), Color("#303030"))
 			_draw_bands(preload("cutscene_ui_font.gd").layer_object())
 		if _box_from != Vector2.INF and _box_from.distance_to(_box_to) >= 4.0:
 			var box := _band_box()
@@ -3559,7 +3585,7 @@ func _reveal_track(index: int) -> bool:
 	if top < view + _timeline.HEADER:
 		_timeline_scroll.scroll_vertical = int(maxf(0.0, top - _timeline.HEADER))
 	elif bottom > view + height:
-		_timeline_scroll.scroll_vertical = int(ceilf(bottom - height))
+		_timeline_scroll.scroll_vertical = ceili((bottom - height) / _timeline.row_height) * roundi(_timeline.row_height)
 	return true
 
 
