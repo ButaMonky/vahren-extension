@@ -132,6 +132,67 @@ func _run() -> void:
 		(dialog as ConfirmationDialog).confirmed.emit()
 		await _settle()
 	_check(not parent.tracks.is_empty() and board._current().layer == 2 and board._current().start == 1.0, "参照先の決定まで位置を保持")
+	await _check_preview_route(board)
 	board.free()
 	print("空白メニュー 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# 追加メニューのラベルを再生の設定名にしても、効果の有効状態と本物の操作を混同しない。
+func _check_preview_route(board: Board) -> void:
+	const Order := preload("res://scripts/strategy/cutscene_menu_order.gd")
+	const CLICK := "プレビュー再生をクリックで停止"
+	var previous := Order.prefix
+	Order.prefix = "user://blank_route_%d_" % Time.get_ticks_usec()
+	board.edit_shot({"duration": 6.0, "layer_order": "free", "tracks": [
+		{"id": "caption", "kind": "text", "layer": 1, "start": 0.0, "end": 5.0, "properties": {"text": "灯り"}}]})
+	board.select_track(0)
+	board.seek(0.75)
+	await _settle()
+	var original := board.shot.duplicate(true)
+	var history := board.get_edit_history().duplicate(true)
+	var line := board._timeline
+	var dialog := Order.open(board, "object")
+	await _settle()
+	for row in dialog.rows.get_children():
+		match row.get_child(1).text:
+			"色調補正": row.get_child(2).text = CLICK
+			"単色化": row.get_child(2).text = "オプション\\" + CLICK
+	dialog.confirmed.emit()
+	await _settle()
+	_check(not dialog.visible and FileAccess.file_exists(Order.file("object")), "表示設定を保存")
+	var config := FileAccess.get_sha256(Order.file("object"))
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		await _settle()
+		var menu := await _open(board)
+		var effects := _sub(menu, "フィルタ効果を追加")
+		for nested in [false, true]:
+			var branch := _sub(effects, "オプション") if nested else effects
+			var folder := _sub(branch, CLICK)
+			var label := "単色化" if nested else "色調補正"
+			var i := _index(folder, label)
+			_check(not branch.is_item_checkable(_index(branch, CLICK)), label + " の分類に再生チェックなし")
+			_check(i == 0 and folder.is_item_disabled(i) and not folder.is_item_radio_checkable(i), label + " は未接続の効果")
+			var before_mode: int = line.preview_click
+			if i >= 0 and not folder.is_item_disabled(i):
+				_choose(folder, label)
+			_check(line.preview_click == before_mode, label + " で再生設定を変えない")
+		for step in [[1, 1], [2, 2], [2, -1], [0, 0]]:
+			var options := _sub(menu, "オプション")
+			var modes := _sub(options, CLICK)
+			_choose(modes, ["停止", "一時停止", "クリックした位置へ移動"][step[0]])
+			menu.hide()
+			await _settle()
+			menu = await _open(board)
+			options = _sub(menu, "オプション")
+			modes = _sub(options, CLICK)
+			_check(line.preview_click == step[1] and options.is_item_checked(_index(options, CLICK)) == (step[1] != -1), "本物の親チェック")
+			for i in 3:
+				_check(modes.is_item_radio_checkable(i) and modes.is_item_checked(i) == (i == step[1]), "再生の3設定と解除")
+		menu.hide()
+		await _settle()
+		_check(board.shot == original and board.get_edit_history() == history and not board.is_edit_dirty()
+			and board.selected == 0 and board.time == 0.75, "作品・履歴・選択・時刻を維持")
+		_check(FileAccess.get_sha256(Order.file("object")) == config, "表示設定を維持")
+	Order.prefix = previous

@@ -77,7 +77,7 @@ static func append_view(menu: PopupMenu, board: Control) -> void:
 	board._panel_layout.append_menu(menu, "timeline")
 
 
-static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Control, layer: int, at: float, can_place: bool) -> void:
+static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Control, layer: int, at: float, can_place: bool, in_options := false) -> void:
 	for entry: Variant in entries:
 		var label: String = entry[0] if entry is Array else entry
 		if menu.item_count > 0 and parent.is_empty() and label in ["貼り付け", "選択範囲を切り取り", "オブジェクト選択", "グリッド(BPM)の表示", OPTIONS]:
@@ -86,15 +86,18 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 		if entry is Array:
 			var child := PopupMenu.new()
 			var branch := label if parent.is_empty() else parent
-			if label == CLICK:
+			# 追加メニューで同じ階層名を使っても、本来のオプション直下だけで再生設定を扱う。
+			var preview_option := in_options and label == CLICK
+			if preview_option:
 				for mode in entry[1].size():
 					child.add_radio_check_item(entry[1][mode])
 					child.set_item_checked(mode, mode == board._timeline.preview_click)
 				child.index_pressed.connect(_preview_click.bind(board._timeline))
 			else:
-				_fill(child, MenuOrder.object_tree(label, Alias.extend_tree(label, entry[1])) if parent.is_empty() else entry[1], branch, board, layer, at, can_place)
+				var items: Array = MenuOrder.object_tree(label, Alias.extend_tree(label, entry[1])) if parent.is_empty() else entry[1]
+				_fill(child, items, branch, board, layer, at, can_place, parent.is_empty() and label == OPTIONS)
 			menu.add_submenu_node_item(label, child)
-			if label == CLICK:
+			if preview_option:
 				menu.set_item_as_checkable(index, true)
 				menu.set_item_checked(index, board._timeline.preview_click != board._timeline.PreviewClick.OFF)
 			if label == "オブジェクト選択":
