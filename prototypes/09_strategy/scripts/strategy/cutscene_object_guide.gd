@@ -143,10 +143,16 @@ func handle_points(id: String) -> Dictionary:
 	return points
 
 
+# 回転の輪は、描画もつかめる範囲も同じ半径にする。
+func _rotation_radius() -> float:
+	return ANCHOR_POINT_SIZE / _pixel_scale()
+
+
 # 選んだ物のアンカーのうち、押した所にいちばん近いもの。手前の物を先に見る。
 func _anchor_at(point: Vector2) -> Dictionary:
 	var best := {}
-	var limit := (ANCHOR_POINT_SIZE * 0.5 + 3.0) / _pixel_scale()
+	var vertex_limit := (ANCHOR_POINT_SIZE * 0.5 + 3.0) / _pixel_scale()
+	var limit := INF
 	var group := _group()
 	for i in range(group.size() - 1, -1, -1):
 		var item := group[i]
@@ -154,12 +160,12 @@ func _anchor_at(point: Vector2) -> Dictionary:
 		var quad: PackedVector2Array = points.get("vertices", PackedVector2Array())
 		for corner in quad.size():
 			var distance := point.distance_to(quad[corner])
-			if distance <= limit:
+			if distance <= minf(limit, vertex_limit):
 				limit = distance
 				best = {"id": item.id, "part": "vertex", "index": corner}
 		if points.has("rotate"):
 			var distance := point.distance_to(points.rotate)
-			if distance <= minf(limit, ANCHOR_POINT_SIZE / _pixel_scale()):
+			if distance <= minf(limit, _rotation_radius()):
 				limit = distance
 				best = {"id": item.id, "part": "rotate"}
 	return best
@@ -514,7 +520,7 @@ func _anchor_box(point: Vector2, half: float, fill: Color, line: float) -> void:
 
 # 回転アンカー：Z軸の円、X軸（縦へ引く）とY軸（横へ引く）の楕円。Alt で奥行きの軸を強調する。
 func _rotation_anchor(point: Vector2, id: String, line: float) -> void:
-	var radius := ANCHOR_POINT_SIZE / _pixel_scale()
+	var radius := _rotation_radius()
 	var hovered: bool = (_hover.get("id") == id and _hover.get("part") == "rotate") \
 		or (_drag.get("anchor", {}).get("id") == id and _drag.get("anchor", {}).get("part") == "rotate")
 	var depth: bool = Input.is_key_pressed(KEY_ALT) or _drag.get("mode") == "turn"

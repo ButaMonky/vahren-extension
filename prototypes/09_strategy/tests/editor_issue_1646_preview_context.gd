@@ -61,6 +61,65 @@ func _pick_zoom(menu: PopupMenu, zoom: PopupMenu) -> void:
 	await _settle()
 
 
+# 表示した輪の中心・輪郭・すぐ外と、四隅の既存のつかみ幅を区別する。
+func _check_ring(board: Board) -> void:
+	var guide := board._object_guide
+	var points := guide.handle_points("circle")
+	var pivot: Vector2 = points.center
+	var pixel := 1.0 / guide._pixel_scale()
+	for distance in [0, 7, 8, 9]:
+		var at: Vector2 = pivot + Vector2.UP * distance * pixel
+		var on_ring: bool = guide.show_rotation and distance <= 8
+		_check((guide._anchor_at(at).get("part") == "rotate") == on_ring,
+			"回転アンカー表示%s、中心から上に%dpx" % [guide.show_rotation, distance])
+	if not guide.show_rotation:
+		return
+	for i in 4:
+		var corner: Vector2 = points.vertices[i]
+		var hit := guide._anchor_at(corner + Vector2.RIGHT * 7.0 * pixel)
+		_check(hit.get("part") == "vertex" and hit.get("index") == i
+			and guide._anchor_at(corner + Vector2.RIGHT * 8.0 * pixel).is_empty(),
+			"頂点%dは7pxまで" % i)
+
+
+# 輪の上端を右へ引く。位置や倍率を変えずに回転し、一度で元に戻せる。
+func _drag_ring(board: Board, alt: bool) -> void:
+	var guide := board._object_guide
+	var win := guide.get_window()
+	var pivot: Vector2 = guide.handle_points("circle").center
+	var start := guide.get_global_transform_with_canvas() * (pivot + Vector2.UP * 8.0 / guide._pixel_scale())
+	var delta := Vector2(20, -8 if alt else 0) / guide._pixel_scale()
+	var before := board.shot.duplicate(true)
+	var history: int = board.get_edit_history().position
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.position = start if down else start + delta
+		click.global_position = click.position
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		click.pressed = down
+		click.alt_pressed = alt
+		win.push_input(click, true)
+		if down:
+			var move := InputEventMouseMotion.new()
+			move.position = start + delta
+			move.global_position = move.position
+			move.relative = delta
+			move.button_mask = MOUSE_BUTTON_MASK_LEFT
+			move.alt_pressed = alt
+			win.push_input(move, true)
+	await _settle()
+	var values: Dictionary = board.shot.tracks[0].properties
+	var axis := "rotation" if alt else "rotation_y"
+	_check(is_equal_approx(float(values.get(axis, 0.0)), 10.0) and values.x == 960.0
+		and values.y == 690.0 and values.scale == 3.0
+		and is_zero_approx(float(values.get("rotation_x", 0.0)))
+		and is_zero_approx(float(values.get("rotation_y" if alt else "rotation", 0.0))), "輪の上端で" + axis + "だけを回す")
+	_check(board.get_edit_history().position == history + 1 and board.undo_edit()
+		and board.shot == before, "一度で取り消せる " + axis)
+	await _settle()
+
+
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	var fit := root.get_node("ScreenFit")
@@ -130,6 +189,7 @@ func _run() -> void:
 			_choose(menu,"回転アンカーの表示")
 			view.about_to_popup.emit()
 			_check(not view.is_item_checked(_index(view,"回転アンカーの表示")) and not guide.show_rotation,"上部の回転表示を解除")
+			_check_ring(board)
 			_choose(view,"回転アンカーの表示")
 			_check(guide.show_rotation,"上部から再表示")
 			var meter := board._status.meter.visible
@@ -139,6 +199,9 @@ func _run() -> void:
 			await _settle()
 			board._set_preview_percent(50)
 			await _settle()
+			_check_ring(board)
+			await _drag_ring(board, false)
+			await _drag_ring(board, true)
 			var bg := guide.size*0.5 + Vector2(-200,0)
 			_check(guide.hit_test(bg).is_empty(),"背景の位置")
 			var blank := await _open(win,guide.global_position + bg)
