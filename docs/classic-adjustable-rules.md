@@ -24,6 +24,7 @@
 | 戦況の台詞：軍の方針（hold・advance・even・push・back）が変わると、兵が少し待ってから方針に合う台詞を話す | 方針ごとに待ちを乱数で決める（200 コマ × hold 0.6・advance 0.3・ほか 0.8）。技の台詞の後 75 コマは話さない。最近の台詞は選び直す | 兵種の欄 `talk`、決まりのデータの `talk_mood`（`wait_frames`・`wait_scale`・`skill_hold_frames`・`retry`・`remember`）、`scripts/battle_talk.gd` | #2144 |
 | 戦況の台詞の方針の決め方（仮） | 原作は軍の考え（戦力の比と乱数）で決める。Ex は原作の軍の考えを移すまで、始めは advance、後は体力の合計の比で push・even・back | 決まりのデータの `talk_mood`（`check_frames`・`advance_frames`・`push_ratio`・`back_ratio`）、`scripts/battle_talk.gd` の `_mood_for` | #2144 |
 | 戦闘の始まりの台詞：声の付いた台詞を1つだけ話す | 兵を混ぜて1人ずつ方針を1つ選び、台詞の先頭2つから声付きを探す。全身の絵の演出は後回し | 決まりのデータの `talk_mood.opening`、`scripts/battle_talk.gd` の `_opening` | #2144 |
+| コマ送りの間隔 `anime_interval` を書かない・0 のときは 4 コマ | 原作も 4（0x59EBB4） | `scripts/classic_shot_looks.gd` の `ANIME_INTERVAL_DEFAULT` | #2148 |
 
 ## 戦闘の計算（変えると照合値が変わることがある）
 

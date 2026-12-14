@@ -31,6 +31,7 @@ const SHAKE_SCREEN_MARGIN := 160.0   # 画面の端からこれより内側に�
 const FLASH_SECONDS := 0.25   # 絵の無い光が消えるまで（仮）
 const FLASH_FRAME_SECONDS := 0.04   # flash_image の1枚を出す長さ（既定の速さで 4 コマ。今の速さは flash_frame_seconds()）
 const FLASH_FRAMES := 4.0          # flash_image の1枚を出すコマの数（原作の 4 コマ、仮）
+const ANIME_INTERVAL_DEFAULT := 4   # anime_interval を書いていないときのコマ送りの間隔（原作 0x59EBB4）
 const FLASH_ANIME_MAX := 32   # flash_anime の上限（原作 0x59EF9B）
 const MATCH_TILES := 1.5      # 前の刻みの弾と同じ弾とみなす距離（マス）の基本
 const MATCH_PX_PER_FRAME := 24.0   # 1コマにこれだけ進んでも同じ弾とみなす（px、仮）
@@ -110,7 +111,8 @@ static func style(part: Dictionary) -> Dictionary:
 		# image = @@：使った人のユニットの絵（チップ）を弾の絵にする（まとめ wiki の skill 構造体）。
 		"caster_image": _caster_image(part.get("image")),
 		"anime": clampi(_int(part.get("anime"), 1), 1, ANIME_MAX),
-		"anime_interval": maxi(1, _int(part.get("anime_interval"), 1)),
+		# 書いていない・0 なら 4 コマ（原作 0x59EBAA〜0x59EBB4）。
+		"anime_interval": maxi(1, ANIME_INTERVAL_DEFAULT if _int(part.get("anime_interval"), 0) == 0 else _int(part.get("anime_interval"), 0)),
 		"bright": _on(part.get("bright")),
 		"color": color_of(part.get("color")),
 		"spin": 0.0,                 # 1コマ（原作）に回す角度（度）
