@@ -354,6 +354,7 @@ class BoundsOverlay extends Control:
 class Timeline extends Control:
 	const RulerScale := preload("res://scripts/editor/timeline_ruler.gd")
 	var _outline := preload("cutscene_band_outline.gd").new()
+	var _band_text := preload("cutscene_band_text.gd").new()
 	const MarkerSnap := preload("cutscene_marker_snap.gd")
 	const MARKER_SNAP_PX := 8.0
 	const LABELS := 96.0
@@ -2106,7 +2107,7 @@ class Timeline extends Control:
 						if track.kind == Cuts.COMPOSITION and ink == VIDEO:
 							_scene_audio_color(band)
 					var shown := band.intersection(Rect2(LABELS, top, size.x - LABELS, row_height))
-					if shown.size.x > 18.0:
+					if shown.has_area():
 						_draw_band_name(font, track, band, shown)
 					if moving and track.id == _band_id and _band_action != BandHit.BODY:
 						_draw_trim_handle(band)
@@ -2162,8 +2163,8 @@ class Timeline extends Control:
 			caption += wave.message
 		if not caption.is_empty():
 			# 段の上の余白を含めず、帯の中心から文字のベースラインを決める。
-			draw_string(font, Vector2(label_x + 4, floorf(band.get_center().y) + 6),
-				caption, HORIZONTAL_ALIGNMENT_LEFT, shown.end.x - label_x - 6, 16, Color.WHITE)
+			var origin := Vector2(label_x + 4, floorf(band.get_center().y) + 6)
+			_band_text.draw(self, font, caption, origin, shown)
 
 
 	# 濃い帯は音声が届く範囲。素材が先に終わった場合は残りを薄くする。
