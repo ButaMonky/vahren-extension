@@ -107,7 +107,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 すでに独り立ちできる係は別ファイルにしてあります（召喚 `battle_summons.gd`・合図 `battle_hooks.gd`・巻き戻し `battle_rewind.gd`・時限の印 `battle_timers.gd`・技の付け替え `battle_unit_skills.gd`・勝ち条件 `battle_objectives.gd`）。
 新しい係を足すときも、`battle_sim.gd` に直接書き足さず、同じように別ファイルの係を作って `battle_sim.gd` から呼ぶ形にします。
 
-| 節の見出し | 中身 |
+| 節（見出しまたは関数） | 中身 |
 |---|---|
 | （頭〜）`setup`・`_setup_rest` | データを読んで C++ へ渡す（兵種・部隊・地図・効果） |
 | 効果（D-01） | 効果・地形の効果の登録 |
@@ -130,7 +130,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | **原作式の技の欄を足す** | `classic_skill.gd` の `FIELDS` → `battle_sim.gd` で C++ へ渡す所 → `classic_core.cpp`／`battle_classic.cpp` | 欄の表に1行足すと、エディター・検査・Lua 書き出しに出る。動きは C++ 側に足す |
 | Ex 式の技の種類（弾の種類）を足す | `battle_shots.cpp` | 弾の入れ物と `advance_xxx` を足し、`step` の⑤に「あれば動かす」を1行 |
 | **ステータス・ダメージの式を変える／新しい能力の型を足す** | `battle_combat.h`（差し込み口の一覧と手順） | 新しいファイルに型を書く → `battle_core.h` の friend に1行 → `battle_combat.cpp` の `Battle::combat()` で選ぶ。今の Ex 式・原作式は残る |
-| 効果（状態）の種類を足す | データ（`data/effects`）。仕組みは `battle_effects.cpp` | ほとんどはデータだけで足せる |
+| 効果（状態）の種類を足す | データ（`data/effects.json`）。仕組みは `battle_effects.cpp` | ほとんどはデータだけで足せる |
 | 対象選びの形・絞り込みを足す | `battle_support.cpp` の `select_targets` | 仕様 `docs/codex/tasks/BATTLE-TARGET-SELECT.md` |
 | 召喚の決まりを変える | `battle_summons.gd`（GDScript）・`battle_summon.cpp` | 仕様 `BATTLE-SUMMON-SKILLS.md` |
 | Lua から読める情報を足す | `skill_hit_lua.gd` ほか | 足したら `docs/codex/tasks/LUA-INFO-CATALOG.md` に書く |
