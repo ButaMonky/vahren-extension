@@ -77,6 +77,32 @@ func _run() -> void:
 			dialog.stretch.button_pressed = stretch
 			await _apply(dialog)
 			_check(board.shot.duration == 0.3 and board.Cuts.validate(board.shot).is_empty(), "最終キーとコマ境界を両立")
+		# 分割するとキー未設定の字幕にも元の開始が曲線の起点として記録される。
+		for first: int in [9, 18]:
+			board.edit_shot({"duration":3.0, "layer_order":"free", "tracks":[
+				{"id":"a","kind":"text","layer":1,"start":first / 60.0,"end":3.0,"properties":{"text":"橋"}}]})
+			board.select_track(0)
+			board.seek(1.0)
+			await _settle()
+			board._split_current_track()
+			await _settle()
+			before = board.shot.duplicate(true)
+			_check(before.tracks.size() == 2 and board.Cuts.validate(before).is_empty(), "挿入前の分割が有効")
+			dialog = await _insert(board, 0.0)
+			_set_count(dialog, str(first * 2))
+			await _apply(dialog)
+			var moved := board.shot.duplicate(true)
+			var expected := first * 3 / 60.0
+			var rejected := is_instance_valid(dialog) and dialog.visible
+			_check(not rejected and moved.tracks[0].start == expected and moved.tracks[0].key_start == expected,
+				"分割後の左片は開始と起点が同じコマに移動")
+			_check(moved.tracks[1].start == 1.0 + first * 2 / 60.0 and is_equal_approx(moved.tracks[1].key_start, expected)
+				and board.Cuts.validate(moved).is_empty(), "右片の起点は右片の開始より前を保つ")
+			if rejected:
+				dialog.close_requested.emit()
+				await _settle()
+			_check(not rejected and board.undo_edit() and board.shot == before and board.redo_edit() and board.shot == moved,
+				"分割後の挿入を一度で取消・再実行")
 		board.free()
 	print("空のフレームを挿入 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
