@@ -115,6 +115,10 @@ var _classic_cutins: Array[Dictionary] = []
 var _classic_cutin_numbers := {}
 var _gun_keys := {}   # gun_delay の名前 → 番号（#1824）
 var _death_lines := false
+# 倒れたときの技（兵種の death_skill、#2034）：型の番号 → 原作式の技の ID。倒れた所から撃つ（原作の dead_event の
+#   skillTroop(…, dead_ok)。指揮官が倒れたときの士気の技など）。部品の番号は途中復元で変わりうるので毎回引く。
+var _death_skill_types := {}
+var _death_skill_bad := {}   # 撃てなかった技の ID（警告は1回だけ）
 var _retreat_lines := false   # 逃げ始めたときの台詞（兵種の retreat_line、#1992）を持つ型があるか
 # 当たった相手の所の光（#1983）：[相手の番号, 部品の番号] を表示側が読んで空にする。読まれなければ古いものから捨てる。
 var classic_hit_flashes: Array = []
@@ -878,6 +882,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	classic_hit_flashes.clear()
 	_gun_keys.clear()
 	_death_lines = false
+	_death_skill_types.clear()
+	_death_skill_bad.clear()
 	_retreat_lines = false
 	_classic_skills = stage.get("_battle_transform_skills", {})
 	# 保存した戦略を読み直しても、記録の並び順で初期照合が変わらないようにする。
@@ -2585,10 +2591,11 @@ func _step_battle() -> void:
 	var has_hooks := running and _hooks_active()
 	# 欄 summon の召喚の技（段階 S2）：溜めが終わった知らせ（EV_SUMMON_DUE）を読んで出す。
 	var has_summons := running and _summon_due
+	var has_death_skills := running and not _death_skill_types.is_empty()
 	var has_sounds := play_classic_sounds and (not _classic_sound_names.is_empty() or not _classic_line_texts.is_empty() or _death_lines
 		or _retreat_lines or not _classic_cutins.is_empty() or _classic_flash_parts)
 	if not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons \
-			and not has_sounds:
+			and not has_sounds and not has_death_skills:
 		return
 	# get_events は読んでも消えない（次の刻みの始めに C++ が空にする）ので、表示側も同じ刻みに読める。
 	var ev: PackedFloat32Array = native.get_events()
@@ -2606,6 +2613,9 @@ func _step_battle() -> void:
 	# 召喚は印の後・レベル上げの前（§1.2 の 2。合図より前なので「召喚した」はこの刻みに出る）。
 	if has_summons and winner == -1:
 		_spawn_due_summons(ev)
+	# 倒れたときの技（#2034）は召喚の後・レベル上げの前。撃った弾はこの後のコマから動く。
+	if has_death_skills and winner == -1:
+		_fire_death_skills(ev)
 	if counts_growth:
 		if not _exp_steal_types.is_empty():
 			_apply_exp_steal(ev, script_raised)
@@ -3035,6 +3045,47 @@ func _apply_lua_result(result: Dictionary, source: int, target: int, type_number
 	_apply_fire_requests(result.get("fires", []), source, type_number)
 	summons.apply_limit_adds(self, result.get("summon_limits", []))
 	unit_skills.apply(self, result.get("skill_changes", []))
+
+
+# 倒れた人（EV_DEATH）の型に death_skill があれば、その技を倒れた所から撃つ（#2034）。倒れた順に撃つ。
+#   技が無い・登録できないときは1回だけ警告して、その技は以後撃たない。
+func _fire_death_skills(ev: PackedFloat32Array) -> void:
+	for k in range(0, ev.size(), 5):
+		if int(ev[k]) != 1:
+			continue
+		var unit := int(ev[k + 1])
+		if unit < 0 or unit >= utype.size() or not _death_skill_types.has(utype[unit]):
+			continue
+		var id: String = _death_skill_types[utype[unit]]
+		if _death_skill_bad.has(id):
+			continue
+		var part := _death_skill_part(id)
+		if part >= 0:
+			native.fire_classic_part(part, unit, -1, -1, true)
+			classic_enabled = true
+
+
+# death_skill の技の始めの部品の番号（使えなければ −1）。
+func _death_skill_part(id: String) -> int:
+	if not native.has_method(&"fire_classic_part"):
+		return -1
+	# 技の ID なら始めの部品（「技#部品」）を撃つ。「技#部品」と書いてあればその部品。
+	var ref := id
+	if not "#" in id and _classic_skills.get(id) is Dictionary:
+		ref = "%s#%s" % [id, String(_classic_skills[id].get("entry", ""))]
+	var made := CombatSkill.Classic.fire_graph(ref, _classic_skills, _classic_ref_index, _vt_attr_index)
+	if made.has("fixed"):
+		return int(made.fixed)
+	if made.has("key"):
+		var part: int = native.add_classic_lua_graph(made.key, made.parts, made.links)
+		if part >= 0:
+			var looks: Array = made.get("looks", [])
+			for k in looks.size():
+				_note_classic_look(part + k, looks[k])
+			return part
+	_death_skill_bad[id] = true
+	push_warning("倒れたときの技 %s を撃てません。%s" % [id, String(made.get("problem", ""))])
+	return -1
 
 
 # 原作式の技の fire の要求（#1496）を書いた順に出す。部品は C++ の部品の表に足し（同じ組は1回だけ）、
@@ -4625,6 +4676,8 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 		_death_lines = true
 	if def.get("retreat_line") is String and not String(def.retreat_line).strip_edges().is_empty():
 		_retreat_lines = true
+	if def.get("death_skill") is String and not String(def.death_skill).strip_edges().is_empty():
+		_death_skill_types[index] = String(def.death_skill).strip_edges()
 	native.add_unit_type(def)
 	set_native_vt_type(index, def)
 	if not skill.is_empty() and skill.kind == CombatSkill.Classic.KIND:

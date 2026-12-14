@@ -897,7 +897,7 @@ public:
 	int add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<ClassicPart> parts);
 	// 部品を持ち主から撃つ。at_unit ≥ 0 ならその人の所から出す。狙いは target（いなければ持ち主の狙い、それも無ければ向き）。
 	// 魔力・待ちは使わない（技を使う条件ではなく、Lua から出す弾なので）。出した弾の数を返す。
-	int fire_classic_part(int part, int owner, int target, int at_unit);
+	int fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok = false);
 	int classic_fixed_parts() const { return (int)classic_book.parts.size() - (int)classic_lua_parts.size(); }
 	bool set_unit_person(int unit, int person);
 	// 結果は out に入る（毎回 clear）。乱数は random のときだけ使う。

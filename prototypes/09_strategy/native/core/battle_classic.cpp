@@ -658,9 +658,10 @@ int Battle::add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<C
 	return first;
 }
 
-int Battle::fire_classic_part(int part, int owner, int target, int at_unit) {
+// dead_ok（#2034）：持ち主が倒れていても、倒れた所から撃つ（原作 skillTroop の dead_ok。倒れたときの士気の技など）。
+int Battle::fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok) {
 	if (part < 0 || part >= (int)classic_book.parts.size()) return 0;
-	if (owner < 0 || owner >= (int)units.size() || !units[owner].alive) return 0;
+	if (owner < 0 || owner >= (int)units.size() || (!units[owner].alive && !dead_ok)) return 0;
 	const Unit &u = units[owner];
 	Vec2 origin = u.pos;
 	if (at_unit >= 0) {

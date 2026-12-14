@@ -130,6 +130,15 @@ int main() {
 		CHECK(b.add_classic_part(arrow()) == -1, "Lua の部品の後には登録の部品を足さない");
 		CHECK(b.fire_classic_part(first, s.archer, s.foe, -1) == 1, "Lua の部品を撃てる");
 		CHECK(b.fire_classic_part(first, s.foe + 100, -1, -1) == 0, "持ち主がいなければ撃たない");
+		{
+			// #2034 dead_ok：倒れた持ち主からは、dead_ok のときだけ撃つ（確かめた後に、出た弾と生死を戻す）。
+			const size_t before = b.classic.shots.size();
+			b.units[s.archer].alive = false;
+			CHECK(b.fire_classic_part(first, s.archer, s.foe, -1) == 0, "倒れた持ち主からは撃たない");
+			CHECK(b.fire_classic_part(first, s.archer, s.foe, -1, true) == 1, "dead_ok なら倒れた持ち主から撃つ");
+			b.units[s.archer].alive = true;
+			b.classic.shots.resize(before);
+		}
 		const std::vector<uint8_t> saved = b.capture_checkpoint();
 		CHECK(saved.size() > 8 && saved[4] == 35, "Lua の部品のある戦闘は版35で保存する（#1495 以降の原作式の技の欄）");
 		const int shots = (int)b.classic.shots.size();
