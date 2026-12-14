@@ -33,6 +33,7 @@ func _initialize() -> void:
 		_check_data()
 		_check_shortage()
 		_check_mp_regen()
+		_check_mp_gain()
 		_check_hp_regen()
 		_check_checkpoint()
 		_check_old_mode()
@@ -51,7 +52,7 @@ func _check_data() -> void:
 	_check(skilled.mp == 40 and UnitStats.vt_native(skilled, attr).skill_mp == 15.0,
 		"技の mp 15 は消費（skill_mp）として型へ写り、兵種の mp（最大 40）は変わらない")
 	var free := UnitStats.with_skill_damage(skilled, {"kind": "homing_shot", "mp": -1})
-	_check(UnitStats.vt_native(free, attr).skill_mp == 0.0, "技の mp -1（魔力なしでも撃てる）は消費 0")
+	_check(UnitStats.vt_native(free, attr).skill_mp == -1.0, "技の mp -1 はそのまま渡る（C++ で使うと MP が 1 増える、#2092）")
 	_check(not UnitStats.with_skill_damage(skilled, {"kind": "homing_shot"}).has(UnitStats.SKILL_MP),
 		"mp を書かない技を当てると、前の技の消費は残らない")
 
@@ -77,6 +78,16 @@ func _check_mp_regen() -> void:
 		"魔力は最大（30）を超えない（mprec 50 で %s / %s）" % [full.mp, full.max])
 	var start := _shooter(25.0, 0.0, 0.0, 0)
 	_check(is_equal_approx(start.mp, 25.0), "戦闘開始時の魔力は最大（%s）" % start.mp)
+
+
+# 技の mp が負（#2092）：使うと MP が増え、最大を超えて貯まる（原作 MP −= mp）。最大 0 でも撃てる。
+func _check_mp_gain() -> void:
+	var gain := _shooter(0.0, -100.0, 0.0, 300)
+	_check(gain.hits >= 22, "mp -100 の技は MP 0 でもいつでも撃てる（%d 回）" % gain.hits)
+	_check(is_equal_approx(gain.mp, 100.0 * gain.hits) and is_zero_approx(gain.max),
+		"撃つたびに MP が 100 増え、最大 0 を超えて貯まる（%d 回で %s / %s）" % [gain.hits, gain.mp, gain.max])
+	var regen := _shooter(30.0, -100.0, 50.0, 90)
+	_check(regen.mp > 30.0, "自然回復は最大を超えた MP を最大まで減らさない（%s / %s）" % [regen.mp, regen.max])
 
 
 # hprec：行動の回ごとに体力を足す（最大まで）。倒れた兵・建物は回復しない。

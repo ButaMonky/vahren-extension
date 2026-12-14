@@ -111,7 +111,7 @@ void Battle::vt_apply_status(Unit &u, Unit &o, const UnitType &t) {
 			// 魔吸：量だけ受け側の魔力を奪い、攻め側の魔力に足す（最大まで）。
 			const float taken = std::min(amount, std::max(0.0f, o.vt_mp));
 			o.vt_mp -= taken;
-			if (u.alive) u.vt_mp = std::min(std::max(0.0f, types[u.type].vt.mp), u.vt_mp + taken);
+			if (u.alive) u.vt_mp = vt_mp_add_capped(u.vt_mp, taken, types[u.type].vt.mp);
 		} else if (kind == VT_ST_DEATH) {
 			// 即死：量が境目を超え、0〜10 の乱数が耐性の段階以上なら倒す。
 			if (amount > v.death_threshold && vt_roll(VT_CONSTI_MAX + 1) >= alpha) {
@@ -165,7 +165,7 @@ void Battle::classic_apply_status(Unit &u, Unit &o, const ClassicPart &p, float 
 			// 魔力吸収（原作）：差の分だけ相手の魔力を減らし、撃ち手に足す。ここは 0 と最大で止める（仮）。
 			const float taken = std::min(score, std::max(0.0f, o.vt_mp));
 			o.vt_mp -= taken;
-			if (u.alive) u.vt_mp = std::min(std::max(0.0f, types[u.type].vt.mp), u.vt_mp + taken);
+			if (u.alive) u.vt_mp = vt_mp_add_capped(u.vt_mp, taken, types[u.type].vt.mp);
 		} else if (kind == VT_ST_DEATH) {
 			// 即死（原作）：差が境目（unit_status_death）を超え、0〜9 の乱数が耐性 r 以上なら倒す。
 			if (score > v.death_threshold && vt_roll(10) >= r) {

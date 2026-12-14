@@ -1214,12 +1214,18 @@ private:
 	}
 	bool vt_mp_enough(const Unit &u, int profile) const {
 		const float cost = types[profile < 0 ? u.type : profile].vt.skill_mp;
-		// 沈黙の間は魔力を使う技を撃てない（§5、段階④）。
-		return cost <= 0.0f || (u.vt_mp + 0.001f >= cost && !vt_has_status(u, VT_ST_SILENCE));
+		// 沈黙の間は mp が 0 でない技を撃てない（§5、段階④。原作は負の mp も止める）。負の mp は MP を得る技なので足りる（#2092）。
+		if (cost == 0.0f) return true;
+		return !vt_has_status(u, VT_ST_SILENCE) && (cost < 0.0f || u.vt_mp + 0.001f >= cost);
 	}
 	// 技を始めたときに魔力を減らす（新方式だけ。連射は撃ち始めの1回だけ）。
+	//   技の mp が負なら MP が増える。原作（MP −= mp）と同じく最大で止めない（#2092）。
 	void vt_spend_mp(Unit &u, const UnitType &t) {
-		if (rules.vt.enabled && t.vt.skill_mp > 0.0f) u.vt_mp = std::max(0.0f, u.vt_mp - t.vt.skill_mp);
+		if (rules.vt.enabled && t.vt.skill_mp != 0.0f) u.vt_mp = std::max(0.0f, u.vt_mp - t.vt.skill_mp);
+	}
+	// MP を最大まで足す。もう最大を超えている MP（負の mp の技で貯めた分）は減らさない（#2092）。
+	static float vt_mp_add_capped(float now, float amount, float max_mp) {
+		return std::max(now, std::min(std::max(0.0f, max_mp), now + amount));
 	}
 	// 行動の回の自然回復（§3.2・§4）。毒・沈黙の判定の入口（状態異常は段階④で入れる。今は常に偽）。
 	void vt_regen(Unit &u);

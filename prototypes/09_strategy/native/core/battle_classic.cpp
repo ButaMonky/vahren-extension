@@ -128,7 +128,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 		if (part.stat >= STAT_ATTACK) {
 			b.add_stat_bonus(o, part.stat, amount);
 		} else if (part.stat == STAT_MP) {
-			o.vt_mp = std::clamp(o.vt_mp + amount, 0.0f, std::max(0.0f, b.types[o.type].vt.mp));
+			o.vt_mp = amount > 0.0f ? Battle::vt_mp_add_capped(o.vt_mp, amount, b.types[o.type].vt.mp) : std::max(0.0f, o.vt_mp + amount);
 		} else {
 			const float before = o.hp;
 			o.hp = std::clamp(o.hp + amount, std::min(o.hp, 1.0f), o.max_hp);

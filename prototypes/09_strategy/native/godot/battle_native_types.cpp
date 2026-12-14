@@ -646,7 +646,9 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 	v.mp = non_negative("mp");
 	v.hprec = non_negative("hprec");
 	v.mprec = non_negative("mprec");
-	v.skill_mp = non_negative("skill_mp");
+	// 技の mp（#2092）：負は「使うと MP が増える」（原作 MP −= mp）。数でなければ 0。
+	const float skill_mp = (float)d.get("skill_mp", 0);
+	v.skill_mp = std::isfinite(skill_mp) ? std::clamp(skill_mp, -1.0e9f, 1.0e9f) : 0.0f;
 	// 状態異常の掛け方（§5、段階④）。add_kind と add_attr は同じ長さ。種類の範囲外は捨てる。
 	const PackedInt32Array add_kind = d.get("add_kind", PackedInt32Array());
 	const PackedInt32Array add_attr = d.get("add_attr", PackedInt32Array());
