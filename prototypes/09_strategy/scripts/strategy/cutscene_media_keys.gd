@@ -44,7 +44,12 @@ static func apply(board: Control, event: InputEventKey) -> bool:
 		var bounds: Array = board._property_row_range(track, prop, value)
 		var low := maxf(0.0, bounds[0]) if prop == "scale" else float(bounds[0])
 		amount = clampf(amount, low - value, float(bounds[1]) - value)
-	if is_zero_approx(amount):
+	if prop == "scale":
+		# % から倍に直した微小な拡大量も積み重ねる。丸めで動かない点があれば全点を保つ。
+		for value: float in values:
+			if value + amount == value:
+				return true
+	elif is_zero_approx(amount):
 		return true
 	var before: Dictionary = board._edit_view()
 	if keys.is_empty():
