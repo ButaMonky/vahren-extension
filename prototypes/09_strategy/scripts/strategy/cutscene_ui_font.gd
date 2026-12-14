@@ -2,6 +2,7 @@
 extends RefCounted
 
 static var _regular: Font
+static var _layer: Font
 
 
 static func regular() -> Font:
@@ -29,3 +30,21 @@ static func _load_regular() -> Font:
 	var fallback := SystemFont.new()
 	fallback.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
 	return fallback
+
+
+# レイヤー編集の段名・帯名専用。通常のUIや作品の字幕の字幅は変えない。
+static func layer_object() -> Font:
+	if _layer == null:
+		var base := regular()
+		if base is FontFile:
+			# TTCの面番号を引き継ぐ。FontVariationに任せると別の面に切り替わる。
+			var face := FontFile.new()
+			face.set_face_index(0, base.get_face_index(0))
+			face.data = base.data
+			face.hinting = TextServer.HINTING_NORMAL
+			face.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
+			face.set_embolden(0, 0.2)
+			_layer = face
+		else:
+			_layer = base
+	return _layer

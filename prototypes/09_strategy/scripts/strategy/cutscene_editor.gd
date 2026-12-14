@@ -1765,7 +1765,7 @@ class Timeline extends Control:
 			if not track.is_empty():
 				_draw_channels(font, track)
 		else:
-			_draw_bands(font)
+			_draw_bands(preload("cutscene_ui_font.gd").layer_object())
 		if _box_from != Vector2.INF and _box_from.distance_to(_box_to) >= 4.0:
 			var box := _band_box()
 			if _box_range:
@@ -2152,7 +2152,7 @@ class Timeline extends Control:
 			var font_size := 16
 			while font_size > 10 and font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > LABELS - 10:
 				font_size -= 1
-			draw_string(font, Vector2(5, top + floorf(row_height * 0.5) + roundf(font_size / 3.0)), label, 0, LABELS - 10, font_size, label_color)
+			draw_string(font, Vector2(4, top + floorf(row_height * 0.5) + roundf(font_size / 3.0)), label, 0, LABELS - 10, font_size, label_color)
 		for ref: Array in workbench._key_selection:
 			var slot: Array = tracks_by_id.get(ref[0], [])
 			if not slot.is_empty():
