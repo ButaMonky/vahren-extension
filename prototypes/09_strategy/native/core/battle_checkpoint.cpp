@@ -282,6 +282,7 @@ struct BattleCheckpoint {
 		if (io.version >= 35) io(v.classic_charge, v.classic_charge_walk);   // 突撃の溜め（#1929）
 		if (io.version >= 35) io(v.retreating, v.home);   // 逃げる（#1992）
 		if (io.version >= 35) io(v.stat_bonus);   // 戦闘中の能力の足し分（#2037）
+		if (io.version >= 35) io(v.classic_special_uses);   // 必殺技の技ごとの回数（#2140）
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }

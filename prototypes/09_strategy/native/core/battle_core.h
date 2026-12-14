@@ -706,6 +706,7 @@ struct Unit {
 	int classic_summons = 0;
 	int classic_specials = 0;          // 必殺技（special、#1586）を使った回数
 	std::vector<int> classic_gun_wait; // gun_delay の名前（番号）ごとの残りの回数（#1824）
+	std::vector<int> classic_special_uses; // 必殺技を技（技の番号）ごとに使った回数（#2140、原作 +0x1E4C4）
 	int classic_wait = 0;              // delay の待ちの残りの回数（#1862）。残っている間はどの技も使わない
 	int classic_slow_time = 0;         // 技中移動力の残りの回数（#1877、原作 +0x1E54C）。残っている間は歩く速さに classic_slow_per を掛ける
 	float classic_slow_per = 1.0f;     // 技中移動力の倍率（原作 +0x1E550）
@@ -898,6 +899,21 @@ public:
 		if (t.classic_gun_key < 0 || t.classic_gun_delay <= 0) return;
 		if ((int)u.classic_gun_wait.size() <= t.classic_gun_key) u.classic_gun_wait.resize(t.classic_gun_key + 1, 0);
 		u.classic_gun_wait[t.classic_gun_key] = t.classic_gun_delay + 1;
+	}
+	// 必殺技（special、#1586・#2140、原作 0x57BC10）：入口の部品の special が 1〜99 なら、その技は special 回まで。
+	// 回数は技ごとに数える（原作はユニット +0x1E4C4 の集まりに技を足し、その技の数を比べる）。100 以上は回数を見ない。
+	bool classic_special_spent(const Unit &u, int skill, int special) const {
+		if (special <= 0 || special >= 100) return false;
+		const int used = skill >= 0 && skill < (int)u.classic_special_uses.size() ? u.classic_special_uses[skill] : 0;
+		return used >= special;
+	}
+	// 必殺技を使えたとき：その技の回数と、全部の合計（classic_specials）を 1 足す。
+	static void classic_special_count(Unit &u, int skill, int special) {
+		if (special <= 0) return;
+		u.classic_specials++;
+		if (special >= 100 || skill < 0) return;
+		if ((int)u.classic_special_uses.size() <= skill) u.classic_special_uses.resize(skill + 1, 0);
+		u.classic_special_uses[skill]++;
 	}
 	// 行動の回ごとに 1 減らす（原作は技を選ぶ前に減らす）。
 	static void classic_gun_tick(Unit &u) {
