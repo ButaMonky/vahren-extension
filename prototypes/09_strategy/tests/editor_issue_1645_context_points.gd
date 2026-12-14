@@ -60,6 +60,8 @@ func _run() -> void:
 		for lock_at in ["別組", "別組と同時選択", "同組", "自身"]:
 			for label in ["中間点を追加", "中間点を削除"]:
 				await _point_lock(board, lock_at, label)
+		await _point_remove_radius(board)
+		await _point_remove_order(board)
 	var short := {"start": 0.0, "end": 5.0/60, "midpoints": [3.0/60]}
 	_check(Points.menu_add_time(short, 3.0/60, 60) < 0, "空きが前だけなら戻らない")
 	_check(Points.menu_add_time(short, 0.0, 60) == 1.0/60, "開始位置は1コマ進む")
@@ -123,4 +125,100 @@ func _point_lock(board: Control, lock_at: String, label: String) -> void:
 	_check(board.get_edit_history().position == history + 1, "中間点の履歴は1件")
 	_check(board.undo_edit() and board.shot == before, "別組を維持して取り消す")
 	_check(board.redo_edit() and board.shot == expected, "別組を維持してやり直す")
+	await _settle()
+
+
+# 削除候補の座標境界を実際の帯メニューで確認する。
+func _point_remove_radius(board: Control) -> void:
+	# 3つ目は投影した中間点の近くで単精度座標の刻み幅が変わる視点。
+	for view: Array in [[27, 0.0, 0.6], [27, 0.75, 1.0], [27, 0.6533333066666667, 1.0],
+			[18, 0.75, 1.0], [-1, 0.0, 2.0]]:
+		var level: int = view[0]
+		var scroll: float = view[1]
+		var at: float = view[2]
+		board.edit_shot({"duration": 75.0, "layer_order": "free", "tracks": [
+			{"id":"a","kind":"text","layer":1,"start":0.0,"end":4.0,"midpoints":[at],"properties":{"text":"中間点"}},
+			{"id":"b","kind":"text","layer":2,"start":0.0,"end":4.0,"properties":{"text":"中間点なし"}}]})
+		board.select_track(0)
+		board.seek(3.5)
+		var line: Control = board._timeline
+		line.point_at_playhead = level == 27
+		if level < 0:
+			line.fit_view()
+		else:
+			line.set_scale_level(level, 0.0)
+			line.scroll_to_time(scroll)
+		await _settle()
+		var x: float = line.pixel(at)
+		var width: float = (line.pixel(at + 1.0) - x) / 60.0
+		var label := "解像度%s・倍率%s・表示始点%s" % [root.content_scale_size, level, scroll]
+		var fixture: bool = line._view_start == scroll and x - 9.0 > line.LABELS and x + 20.0 < line.size.x
+		fixture = fixture and (is_equal_approx(width, 20.0 if level == 27 else 1.0) if level >= 0 else x != roundf(x))
+		_check(fixture, "表示位置の前提 %s (x=%s, width=%s, px/frame=%s)" % [label, x, line.size.x, width])
+		if not fixture:
+			continue
+		for test: Array in [[-9.0,false], [-8.01,false], [-8.0,true], [8.0,true], [8.01,false], [9.0,false], [20.0,false]]:
+			var dx: float = test[0]
+			var expected: bool = test[1]
+			var point := Vector2(x + dx, line.HEADER + 15.0)
+			await _check_radius_menu(board, point, expected, [], "%s・差%spx" % [label, dx])
+		await _check_radius_menu(board, Vector2(x + 7.0, line.HEADER + line.row_height + 15.0),
+			false, [], "中間点のない別帯 " + label)
+
+
+# 個々の端点は対象。複数が対象なら従来のフレーム距離と早い点を優先する。
+func _point_remove_order(board: Control) -> void:
+	for test: Array in [[[2080.0/60], 0.0, []], [[2120.0/60], 0.0, []],
+			[[2080.0/60,2120.0/60], 0.0, [2120.0/60]], [[2085.0/60,2115.0/60], 0.2, [2115.0/60]]]:
+		var points: Array = test[0]
+		var dx: float = test[1]
+		var remaining: Array = test[2]
+		board.edit_shot({"duration": 150.0, "layer_order": "free", "tracks": [
+			{"id":"a","kind":"text","layer":1,"start":0.0,"end":48.0,"midpoints":points,"properties":{"text":"比較"}},
+			{"id":"b","kind":"text","layer":2,"start":0.0,"end":49.0,"midpoints":[35.0],"properties":{"text":"別帯"}}]})
+		board.select_track(0)
+		board.seek(3.5)
+		var line: Control = board._timeline
+		line.set_scale_level(15, 0.0)
+		line.scroll_to_time(21.0)
+		await _settle()
+		var x: float = line.pixel(35.0)
+		_check(line._view_start == 21.0 and is_equal_approx((line.pixel(36.0) - x) / 60.0, 0.4),
+			"縮小して横送りした位置")
+		await _check_radius_menu(board, Vector2(x + dx, line.HEADER + 15.0), true, remaining,
+			"端点・フレーム順位 %s %s" % [str(points), root.content_scale_size])
+
+
+# 右クリック時に表示される削除項目と、実行・取消後の作品データと履歴を見る。
+func _check_radius_menu(board: Control, point: Vector2, expected: bool, remaining: Array, label: String) -> void:
+	var before: Dictionary = board.shot.duplicate(true)
+	var history: Dictionary = board.get_edit_history()
+	await _right(board._timeline, point)
+	var menu := board.find_child("StoryBandMenu", true, false) as PopupMenu
+	var shown := is_instance_valid(menu) and menu.visible and _index(menu, "中間点を削除") >= 0
+	_check(shown, "帯のメニュー " + label)
+	if not shown:
+		return
+	var enabled := not _disabled(menu, "中間点を削除")
+	_check(enabled == expected, "クリック位置の左右8px " + label)
+	_check(board.shot == before and board.time == 3.5 and board.get_edit_history() == history,
+		"右クリックだけでは変更なし " + label)
+	if enabled:
+		_choose(menu, "中間点を削除")
+	menu.hide()
+	await _settle()
+	if enabled and expected:
+		var after := before.duplicate(true)
+		if remaining.is_empty():
+			after.tracks[0].erase("midpoints")
+		else:
+			after.tracks[0].midpoints = remaining
+		_check(board.shot == after and board.time == 3.5 and board.get_edit_history().position == history.position + 1,
+			"クリック帯の対象の点だけを削除 " + label)
+		_check(board.undo_edit() and board.shot == before and board.time == 3.5, "履歴1件で元に戻す " + label)
+	elif not expected:
+		_check(board.shot == before and board.get_edit_history() == history, "範囲外では削除しない " + label)
+		# REDの対照で誤って有効だった場合も、次の入力を初期状態に戻す。
+		if enabled:
+			board.undo_edit()
 	await _settle()
