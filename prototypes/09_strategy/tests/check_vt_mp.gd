@@ -35,6 +35,7 @@ func _initialize() -> void:
 		_check_mp_regen()
 		_check_mp_gain()
 		_check_hp_regen()
+		_check_negative_regen()
 		_check_checkpoint()
 		_check_old_mode()
 		_check_battle_sim()
@@ -125,6 +126,33 @@ func _check_hp_regen() -> void:
 	for i in 60:
 		old.step()
 	_check(is_equal_approx(old.get_hp()[0], 100.0), "旧方式は hprec を書いても回復しない（%s）" % old.get_hp()[0])
+
+
+# 負の hprec・mprec（#2108、原作 0x57DF90）：行動の回ごとに減り、体力が 0 以下で倒れる。魔力は 0 で止まる。
+func _check_negative_regen() -> void:
+	var native := UnitStats.vt_native(UnitStats.unit_def({"hp": 60, "attack": 0, "hprec": -5, "mprec": -2}, true), attr)
+	_check(native.hprec == -5.0 and native.mprec == -2.0, "負の hprec・mprec は 0 にせず C++ へ渡る（%s）" % native)
+	var battle := _battle(VT_RULES)
+	var body := {"hp": 30, "atk": 0, "range": 0.0, "radius": 0.25, "speed": 0.0, UnitStats.ACTION_SPEED: 100.0,
+		"mp": 10, "hprec": -7, "mprec": -3}
+	var still := body.merged({"hp": 200, "hprec": 0, "mprec": 0}, true)
+	var a: int = battle.add_unit_type(body)
+	var b: int = battle.add_unit_type(still)
+	battle.set_unit_type_vt(a, UnitStats.vt_native(body, attr))
+	battle.set_unit_type_vt(b, UnitStats.vt_native(still, attr))
+	battle.begin(7171)
+	battle.add_squad(0, a, ATTACKER, Vector2.RIGHT)
+	battle.add_squad(1, b, ATTACKER + Vector2(9.0, 0), Vector2.LEFT)
+	battle.finish_setup()
+	var lowest := 30.0
+	var died := -1
+	for i in 240:
+		battle.step()
+		lowest = minf(lowest, battle.get_hp()[0])
+		if died < 0 and battle.get_alive()[0] == 0:
+			died = i
+	_check(lowest < 30.0 and died > 0, "hprec −7 で体力が減り続け、やがて倒れる（最低 %s、%d 刻みで倒れた）" % [lowest, died])
+	_check(battle.get_alive()[1] == 1 and is_equal_approx(battle.get_hp()[1], 200.0), "hprec 0 の兵は変わらない")
 
 
 # 新方式の途中保存：版31で魔力が保存され、別の戦闘へ読み戻すと同じ値に戻り、同じ戦闘が続く。

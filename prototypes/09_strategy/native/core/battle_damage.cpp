@@ -256,8 +256,20 @@ void Battle::vt_regen(Unit &u) {
 	}
 	const float hprec = unit_stat(u, types[u.type], STAT_HPREC), mprec = unit_stat(u, types[u.type], STAT_MPREC);
 	if (hprec > 0.0f && u.hp < u.max_hp && !vt_regen_hp_blocked(u)) u.hp = std::min(u.max_hp, u.hp + hprec);
+	// 負の hprec（#2108、原作 0x57DF90）：毒でも行動の回ごとに減らす。HP が 0 以下で倒れる（原作は負で倒れる。Ex は 0 を残さない）。
+	if (hprec < 0.0f) {
+		u.hp += hprec;
+		events.push_back({EV_EFFECT, -1, u.id, 0, hprec, -1});
+		if (u.hp <= 0.0f) {
+			u.hp = 0.0f;
+			kill(u);
+			return;
+		}
+	}
 	const float mp_max = std::max(0.0f, v.mp);
 	if (mprec > 0.0f && u.vt_mp < mp_max && !vt_regen_mp_blocked(u)) u.vt_mp = std::min(mp_max, u.vt_mp + mprec);
+	// 負の mprec（#2108）：沈黙でも減らし、0 で止める（原作は 0〜最大MP）。
+	if (mprec < 0.0f) u.vt_mp = std::max(0.0f, u.vt_mp + mprec);
 	// 原作式：行動の回ごとに状態の値を戻す（#1894、原作 0x57DF90 の unit_status_rec。満タンで止める）。
 	if (rules.vt.status_recover_action > 0.0f) {
 		for (int k = 0; k < VT_STATUS_COUNT; k++) {
