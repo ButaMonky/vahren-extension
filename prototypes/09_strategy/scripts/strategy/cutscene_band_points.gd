@@ -50,25 +50,34 @@ static func limit(track: Dictionary, left: bool, fps: float) -> float:
 	return minf(track.end, (sections[-2] + 2) / fps)
 
 
-static func _point_time(track: Dictionary, frame: int, fps: float) -> float:
-	for offset: float in track.get("midpoints", []):
-		var at := Cuts.key_origin(track) + offset
+static func _point_index(track: Dictionary, frame: int, fps: float) -> int:
+	var offsets: Array = track.get("midpoints", [])
+	for i in offsets.size():
+		var at := Cuts.key_origin(track) + float(offsets[i])
 		if inside(track, at) and _frame(at, fps) == frame:
-			return at
-	return -1.0
+			return i
+	return -1
+
+
+static func _targets(board: Control, frame: int, fps: float, remove: bool) -> Array[Dictionary]:
+	var targets: Array[Dictionary] = []
+	var ids: Dictionary = board._command_band_ids(false)
+	if ids.is_empty():
+		return targets
+	for track: Dictionary in board.shot.tracks:
+		if not ids.has(track.id) or frame <= _frame(track.start, fps) or frame >= ceili(float(track.end) * fps - EPS) - 1:
+			continue
+		var index := _point_index(track, frame, fps)
+		if (index >= 0) == remove and (remove or can_add(track, frame / fps)):
+			targets.append({"track": track, "index": index})
+	return targets
 
 
 static func available(board: Control, command: String) -> bool:
-	var track: Dictionary = board._current()
-	if track.is_empty():
-		return false
 	if absi(COMMANDS[command]) == 1:
-		return true
+		return not board._current().is_empty()
 	var fps: float = board._timeline.FPS
-	var frame := _frame(board.time, fps)
-	if track.get("locked", false) or frame <= _frame(track.start, fps) or frame >= ceili(float(track.end) * fps - EPS) - 1:
-		return false
-	return (_point_time(track, frame, fps) >= 0.0) == (COMMANDS[command] == 2)
+	return not _targets(board, _frame(board.time, fps), fps, COMMANDS[command] == 2).is_empty()
 
 
 static func activate(board: Control, command: String) -> void:
@@ -87,7 +96,13 @@ static func activate(board: Control, command: String) -> void:
 				return
 		return
 	var remove := direction == 2
-	edit(board, track, _point_time(track, frame, fps) if remove else frame / fps, remove)
+	var targets := _targets(board, frame, fps, remove)
+	if targets.is_empty():
+		return
+	var before: Dictionary = board._edit_view()
+	for target in targets:
+		_apply_point(target.track, frame / fps, target.index)
+	board._changed("中間点を削除" if remove else "中間点を追加", before)
 
 
 static func inside(track: Dictionary, at: float) -> bool:
@@ -117,19 +132,24 @@ static func can_add(track: Dictionary, at: float) -> bool:
 
 
 static func edit(board: Control, track: Dictionary, at: float, remove: bool) -> void:
-	var offsets: Array = track.get("midpoints", [])
 	var index := nearest(board._timeline, track, at) if remove else -1
 	if (remove and index < 0) or (not remove and not can_add(track, at)):
 		return
 	var before: Dictionary = board._edit_view()
-	if remove:
-		offsets.remove_at(index)
+	_apply_point(track, at, index)
+	board._changed("中間点を削除" if remove else "中間点を追加", before)
+
+
+static func _apply_point(track: Dictionary, at: float, remove_index: int) -> void:
+	var offsets: Array = track.get("midpoints", [])
+	if remove_index >= 0:
+		offsets.remove_at(remove_index)
 		if offsets.is_empty():
 			track.erase("midpoints")
 	else:
-		offsets.insert(offsets.bsearch(at - Cuts.key_origin(track)), at - Cuts.key_origin(track))
+		var offset := at - Cuts.key_origin(track)
+		offsets.insert(offsets.bsearch(offset), offset)
 		track.midpoints = offsets
-	board._changed("中間点を削除" if remove else "中間点を追加", before)
 
 
 func draw(line: Control, track: Dictionary, top: float) -> void:
