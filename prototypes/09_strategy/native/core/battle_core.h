@@ -1034,7 +1034,7 @@ public:
 	// 測定用（マイクロ秒の合計）：グリッド・部隊・ユニット・押し合い
 	double prof[4] = {0, 0, 0, 0};
 
-	// 能力の計算の型（ステータスとダメージの式、battle_combat.h）。作品の rules.combat で決まる。
+	// 能力の計算の型（ステータスとダメージの式、battle_combat.h）。今は rules.vt.enabled（作品の rules.combat = "vt"）で決まる。
 	const CombatModel &combat() const;
 
 private:

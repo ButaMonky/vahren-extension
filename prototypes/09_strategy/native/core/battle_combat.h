@@ -5,7 +5,7 @@
 //   ・CombatModelEx（battle_combat_ex.cpp）：今の Ex の式（攻撃−守り、待ち時間 cooldown で行動）。既定。
 //   ・CombatModelVt（battle_combat_vt.cpp）：原作の式（rules.combat = "vt"、仕様 docs/codex/tasks/BATTLE-VT-COMBAT.md）。
 //     中の細かい計算（vt_damage など）は今は battle_damage.cpp にあり、型はそれを呼ぶ。
-// どの型を使うかは Battle::combat()（battle_combat.cpp）の1か所で決める。
+// どの型を使うかは Battle::combat()（battle_combat.cpp）の1か所で決める（今は rules.vt.enabled。作品の rules.combat が "vt" のとき真になる）。
 //
 // 新しいステータスの型を足す手順：
 //   1. CombatModel を受け継ぐ型を新しいファイル（例：battle_combat_xxx.cpp）に書く。答えたい関数だけ上書きすればよい

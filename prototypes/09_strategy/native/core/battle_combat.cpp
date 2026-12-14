@@ -7,7 +7,7 @@ namespace vx {
 const CombatModel &combat_model_ex();
 const CombatModel &combat_model_vt();
 
-// どの型を使うか（作品の rules.combat から決まる）。新しい型を足したら、ここで選ぶ条件を書く。
+// どの型を使うか（今は rules.vt.enabled＝作品の rules.combat が "vt" のとき原作式）。新しい型を足したら、ここで選ぶ条件を書く。
 const CombatModel &Battle::combat() const {
 	return rules.vt.enabled ? combat_model_vt() : combat_model_ex();
 }
