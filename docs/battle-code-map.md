@@ -39,7 +39,8 @@
 | `battle_unit.cpp` | 1体の行動（近くの敵を探す・攻撃を始める・技の予約・歩き方の選び分け） | `update_unit` |
 | `battle_movement.cpp` | 歩く・押し合い | `move_to`・`separate` |
 | `battle_shots.cpp` | 飛び道具（弾・ビーム・貫通・跳ね返り・連鎖・範囲・地面の効果） | `launch_projectile`・`advance_*` |
-| `battle_damage.cpp` | **ダメージの式**、原作式の能力（vt）、倒れる | `attack`・`vt_damage_of` |
+| `battle_combat.h`・`battle_combat*.cpp` | **能力の計算の型**（ステータスとダメージの式）。`_ex`＝今の Ex 式、`_vt`＝原作式。本体は型に「ダメージは？」「行動の回か？」と聞く | `Battle::combat` |
+| `battle_damage.cpp` | 攻撃の当たり（`attack`）、原作式の能力の細かい計算（vt_*）、倒れる | `attack`・`vt_damage_of` |
 | `battle_effects.cpp` | 効果（毒・速さ上げなど時間で消える状態） | `apply_effect`・`update_effects` |
 | `battle_support.cpp` | 回復・補助の技、**対象選び** | `select_targets` |
 | `battle_summon.cpp` | 召喚 | `summon_units`・`resolve_summon_waves` |
@@ -109,7 +110,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | 戦略マップの CPU を変える | `strategy/core.gd` の `cpu_next` | 行動の候補を順に調べて1つ返す形 |
 | **原作式の技の欄を足す** | `classic_skill.gd` の `FIELDS` → `battle_sim.gd` で C++ へ渡す所 → `classic_core.cpp`／`battle_classic.cpp` | 欄の表に1行足すと、エディター・検査・Lua 書き出しに出る。動きは C++ 側に足す |
 | Ex 式の技の種類（弾の種類）を足す | `battle_shots.cpp` | 弾の入れ物と `advance_xxx` を足し、`step` の⑤に「あれば動かす」を1行 |
-| **ダメージの式を変える** | `battle_damage.cpp` の `attack`・`vt_damage_of` | 当たりの処理はこの2つを通る。式だけ差し替えれば全部に効く |
+| **ステータス・ダメージの式を変える／新しい能力の型を足す** | `battle_combat.h`（差し込み口の一覧と手順） | 新しいファイルに型を書く → `battle_core.h` の friend に1行 → `battle_combat.cpp` の `Battle::combat()` で選ぶ。今の Ex 式・原作式は残る |
 | 効果（状態）の種類を足す | データ（`data/effects`）。仕組みは `battle_effects.cpp` | ほとんどはデータだけで足せる |
 | 対象選びの形・絞り込みを足す | `battle_support.cpp` の `select_targets` | 仕様 `docs/codex/tasks/BATTLE-TARGET-SELECT.md` |
 | 召喚の決まりを変える | `battle_summons.gd`（GDScript）・`battle_summon.cpp` | 仕様 `BATTLE-SUMMON-SKILLS.md` |

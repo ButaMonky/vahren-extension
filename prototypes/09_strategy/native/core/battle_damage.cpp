@@ -1,8 +1,8 @@
 // 攻撃と被害：当たるか・ダメージの式・倒れる。
-// ・attack：1回の攻撃のダメージ（今の Ex の式：max(1, 攻撃×倍率−守り)×高さの補正×±10%）。
+// ・attack：1回の攻撃を当てる（ダメージの式そのものは能力の計算の型 battle_combat_*.cpp に聞く）。
 // ・vt_*：原作式の能力（rules.combat="vt"、仕様 docs/codex/tasks/BATTLE-VT-COMBAT.md）の強さ・行動の速さ・回復・状態異常。
 // ・adjust_hp・kill・deactivate_unit：HP を変える・倒す・場から外す。
-// ダメージの式を差し替えたいときは attack と vt_damage_of を見る（ほかの場所は「ダメージを与える」をこの2つに頼る）。
+// ダメージの式・ステータスを差し替えたいときは battle_combat.h（能力の計算の型）を見る。原作式の技の弾は vt_damage_of を直接使う。
 // 全体の地図（どのファイルに何があるか・1刻みの順番・部品の足し方）：docs/battle-code-map.md
 #include "battle_internal.h"
 
@@ -46,19 +46,10 @@ bool Battle::can_attack(const Unit &u, const Unit &o, float reach_bonus, bool cu
 
 void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int extra_flags, int effect_override, int profile) {
 	const UnitType &t = types[profile < 0 ? u.type : profile];
-	const UnitType &ot = types[o.type];
 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
 	float high = 1.0f + rules.high_ground_damage_per_step * (float)dh;
-	float dmg;
-	if (rules.vt.enabled) {
-		// 新方式（BATTLE-VT-COMBAT.md §3・§3.2）：原作の式の後に、Ex の高い所の補正を掛ける。
-		dmg = vt_damage(u, o, t, atk_factor) * high;
-	} else {
-		// 旧方式：式も乱数を引く回数も変えない。
-		float base = std::max(1.0f, (t.atk + u.add_atk) * u.m_atk * atk_factor - (ot.def + o.add_def + o.m_def));
-		float r = rules.damage_random;
-		dmg = base * high * (1.0f + rng.range(-r, r));
-	}
+	// ダメージの式は能力の計算の型に聞く（Ex 式は battle_combat_ex.cpp、原作式は battle_combat_vt.cpp）。
+	const float dmg = combat().hit_damage(*this, u, o, t, atk_factor, high);
 	o.hp -= dmg;
 	Event e;
 	e.type = EV_HIT;
@@ -75,11 +66,8 @@ void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int ex
 		// 確実に命中した直接攻撃なので、地面の効果の飛行免除や追加の乱数は使わない。
 		add_stacks(o, effect, 1, false);
 	}
-	// 新方式：技の add（状態異常・吸血・魔吸・即死）を掛ける（§5、段階④）。旧方式は何もしない（乱数も引かない）。
-	if (rules.vt.enabled && !t.vt.add_kind.empty() && (extra_flags & HIT_SECONDARY) == 0 && o.alive && !o.fixed
-			&& o.team != u.team) {
-		vt_apply_status(u, o, t);
-	}
+	// 当たった後の型ごとの処理（原作式なら技の add＝状態異常・吸血・魔吸・即死）。Ex 式は何もしない（乱数も引かない）。
+	combat().after_hit(*this, u, o, t, extra_flags);
 }
 
 // 状態異常の掛かり方（§5、段階④。解析の要約が正、細部は §5 の式）。乱数の順：
