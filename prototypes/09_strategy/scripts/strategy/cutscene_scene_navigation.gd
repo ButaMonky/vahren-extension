@@ -222,5 +222,7 @@ func reorder_scene(board: Control, entry: Dictionary, destination: int) -> void:
 			board._changed("シーンの順序を変更", before)
 		else:
 			board._scenes.sync_rows()
+			# 履歴に積むのは親に戻る時だが、未保存の印は今の並びに合わせる。
+			board._sync_history_controls()
 			board.edited.emit()
 		return
