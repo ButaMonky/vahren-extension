@@ -112,6 +112,8 @@ func _frames_and_angles() -> void:
 		and Looks.anime_frame(look, 0.2) == 0, "コマ送りは anime_interval コマずつ進み、最後の後は最初に戻る")
 	_check(Looks.frame_rect(look, Vector2(32, 8), 0.1) == Rect2(16, 0, 8, 8), "絵を横に anime 枚に分けた1枚を使う")
 	_check(Looks.frame_rect(Looks.style({}), Vector2(32, 8), 1.0) == Rect2(0, 0, 32, 8), "コマ送りの無い絵は全体")
+	_check(Looks.style({"anime": 4}).anime_interval == 4 and Looks.style({"anime": 4, "anime_interval": 0}).anime_interval == 4
+		and Looks.style({"anime": 4, "anime_interval": 2}).anime_interval == 2, "anime_interval を書かない・0 なら 4 コマ（原作）")
 	var spin := Looks.style({"rotate": 10})
 	_check(is_equal_approx(Looks.angle(spin, Vector2.RIGHT, 0.09), deg_to_rad(90.0)), "rotate は経過で回る（9コマで90度）")
 	_check(is_equal_approx(Looks.angle(Looks.style({"d360": true}), Vector2.DOWN, 0.0), PI), "d360 は上向きの絵を飛ぶ向きへ向ける（下へ飛ぶなら 180 度、#2105）")

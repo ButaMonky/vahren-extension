@@ -143,7 +143,7 @@ const FIELDS := [
 	["resize_s_min", "速さの下限", "num", 4, ""],
 	["resize_s_max", "速さの上限", "num", 4, ""],
 	["anime", "コマ送りの枚数", "mixed", 4, ""],
-	["anime_interval", "コマ送りの間隔（コマ）", "num", 4, ""],
+	["anime_interval", "コマ送りの間隔（コマ）", "num", 4, "書かなければ 4"],
 	["bright", "光らせる", "mixed", 4, "加算で描く"],
 	["color", "色", "text", 4, "赤,緑,青"],
 	["rotate", "回す速さ", "mixed", 4, ""],
