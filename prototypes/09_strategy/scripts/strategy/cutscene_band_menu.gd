@@ -9,13 +9,13 @@ const Split := preload("cutscene_band_split.gd")
 const Points := preload("cutscene_band_points.gd")
 const Groups := preload("cutscene_band_groups.gd")
 const Keys := preload("cutscene_key_tools.gd")
-const MENU := "res://scripts/strategy/cutscene_band_menu.json"
+const Effects := preload("cutscene_effect_menu.gd")
 const SWITCHES := {
 	"上のオブジェクトでクリッピング": "upper",
 	"クリッピングオブジェクト": "light",
 	"カメラ制御の対象": "camera",
 }
-const FILTER := "オブジェクトにフィルタ効果を追加"
+const FILTER := Effects.FILTER
 
 
 static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
@@ -51,8 +51,8 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 		"グループ解除": editable and members.any(func(t: Dictionary) -> bool: return t.has("band_group")),
 		"エイリアスを作成": editable,
 	}
-	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
-	_fill(popup, entries, enabled)
+	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(Effects.BAND_MENU))
+	_fill(popup, entries, enabled, track)
 	for i in popup.item_count:
 		var label := popup.get_item_text(i)
 		if track.get("locked", false):
@@ -71,13 +71,17 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	return popup
 
 
-static func _fill(menu: PopupMenu, entries: Array, enabled := {}) -> void:
+static func _fill(menu: PopupMenu, entries: Array, enabled := {}, track := {}) -> void:
 	for item: Variant in entries:
 		var label: String = item[0] if item is Array else item
 		if not enabled.is_empty() and label in ["左側に詰める", "長さを変更", FILTER, "中間点を追加", "グループ化", "上のオブジェクトでクリッピング", "エイリアスをファイルに保存"]:
 			menu.add_separator()
 		var i := menu.item_count
-		if item is Array:
+		if item is Array and label == FILTER:
+			var effects := Effects.build(track, item[1])
+			menu.add_submenu_node_item(label, effects)
+			menu.set_item_disabled(i, effects.item_count == 0)
+		elif item is Array:
 			var child := PopupMenu.new()
 			_fill(child, item[1])
 			menu.add_submenu_node_item(label, child)

@@ -3,6 +3,7 @@ extends HBoxContainer
 
 const LengthDialog := preload("cutscene_length_dialog.gd")
 
+const Effects := preload("cutscene_effect_menu.gd")
 const Points := preload("cutscene_band_points.gd")
 const TrackBar := preload("cutscene_track_bar.gd")
 # 通常のテキスト欄は実機で確認できた行を順番に指定する。
@@ -41,6 +42,7 @@ var elapsed := 0.0
 # 上端の時間表示とリスト、追加ボタンは選択なしでも位置を保つ。
 func setup(editor: Control, scroll: ScrollContainer) -> void:
 	board = editor
+	board.child_entered_tree.connect(_watch_menu_settings)
 	menus = JSON.parse_string(FileAccess.get_file_as_string(MENU_PATH))
 	add_theme_constant_override("separation", 0)
 	var column := VBoxContainer.new()
@@ -199,7 +201,7 @@ func begin(track: Dictionary, kind: String) -> Button:
 		folded.clear()
 		source_id = track.id
 	presets.disabled = false
-	effects.disabled = false
+	effects.disabled = not Effects.available(track)
 	title = HBoxContainer.new()
 	title.name = &"StoryInspectorHeading"
 	title.add_theme_constant_override("separation", 0)
@@ -503,6 +505,21 @@ func _scrub(event: InputEvent) -> void:
 	strip.accept_event()
 
 
+# 設定の保存直後、選び直さなくても＋の有効状態を切り替える。
+func _watch_menu_settings(child: Node) -> void:
+	if child is ConfirmationDialog and child.name == &"StoryMenuSettings_object":
+		if not child.confirmed.is_connected(_update_effects_button):
+			child.confirmed.connect(_update_effects_button, CONNECT_DEFERRED)
+
+
+func _update_effects_button() -> void:
+	effects.disabled = not Effects.available(board._current())
+
+
+func _effects_menu() -> PopupMenu:
+	return Effects.build(board._current())
+
+
 # 実機で取得した項目順と階層を保ち、未接続の末端は無効表示する。
 func _menu(items: Dictionary) -> PopupMenu:
 	var menu := PopupMenu.new()
@@ -510,6 +527,11 @@ func _menu(items: Dictionary) -> PopupMenu:
 		if label == "中間点を均等配置" or (label == "オプション" and items.has("中間点を均等配置")):
 			menu.add_separator()
 		var child: Variant = items[label]
+		if child is String and child == "effects":
+			var popup := _effects_menu()
+			menu.add_submenu_node_item(label, popup)
+			menu.set_item_disabled(menu.item_count - 1, popup.item_count == 0)
+			continue
 		if child is String:
 			child = menus[child]
 		if child is Dictionary:
@@ -563,7 +585,10 @@ func _over_number(node: Node) -> bool:
 
 # 分離中もメニューを操作元に所属させる。
 func _popup(key: String, anchor: Control = null, pos := Vector2.INF) -> void:
-	var menu := _menu(menus[key])
+	var menu := _effects_menu() if key == "effects" else _menu(menus[key])
+	if menu.item_count == 0:
+		menu.free()
+		return
 	menu.name = &"StoryInspectorMenu"
 	if key == "time":
 		_point_menu(menu, pos)

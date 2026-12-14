@@ -71,16 +71,22 @@ func _run() -> void:
 	_check(board._preview_hidden_ids.has(board._current().id), "対象の下見を解除")
 	panel.enabled.pressed.emit()
 	_check(board.shot == original and board._preview_hidden_ids.is_empty(), "下見だけ復元")
-	var menu := panel._menu(panel.menus.effects)
+	var menu := panel._effects_menu()
 	_check(menu.item_count == 15 and menu.get_item_text(1) == "クリッピング", "実機の追加メニュー")
 	menu.free()
 	var scroll := board._inspector.contents
-	var top := panel.strip.global_position
+	# 本文が画面に収まる配置でもスクロールを発生させる。
+	var original_min := body.custom_minimum_size
+	body.custom_minimum_size.y = scroll.size.y + 100
 	await _settle()
+	var top := panel.strip.global_position
 	scroll.scroll_vertical = 500
 	await _settle()
+	print("スクロール ", scroll.scroll_vertical, " 上端 ", top, " → ", panel.strip.global_position)
 	_check(scroll.scroll_vertical > 0 and panel.strip.global_position == top, "上端を固定")
 	scroll.scroll_vertical = 0
+	body.custom_minimum_size = original_min
+	await _settle()
 	await _settle()
 	var capture := OS.get_environment("VAHREN_BAND_CAPTURE")
 	if not capture.is_empty():
