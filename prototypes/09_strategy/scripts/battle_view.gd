@@ -465,6 +465,21 @@ class ClassicShotLayer extends Node2D:
 		_cam_written = cam.offset
 		_cam_shake = shake_offset
 
+	# image = @@ の弾の絵：撃った人の兵種の絵（チップ。陣営の色の絵）。読めなければ null。
+	var _caster_textures := {}
+	func _caster_texture(unit: int) -> Texture2D:
+		var sim = view.sim
+		if unit < 0 or unit >= sim.utype.size():
+			return null
+		var chip: Dictionary = sim.types[sim.utype[unit]].get("chip", {})
+		if not chip.has("image"):
+			return null
+		var path := String(chip.image).replace("%d", str(clampi(int(sim.team[unit]), 0, 1)))
+		if not _caster_textures.has(path):
+			var image: Image = TilesetRes.load_png(path)
+			_caster_textures[path] = ImageTexture.create_from_image(image) if image != null and not image.is_empty() else null
+		return _caster_textures[path]
+
 	# 弾の出た所が、画面を内側へ SHAKE_SCREEN_MARGIN 縮めた枠の中か（原作は外の弾では揺らさない）。
 	func _shake_visible(rows: PackedFloat32Array, row: int) -> bool:
 		var k := row * ClassicLooks.SHOT_STRIDE
@@ -511,7 +526,7 @@ class ClassicShotLayer extends Node2D:
 			if not view.cull_rect.grow(48.0 + z + reach).has_point(foot):
 				continue
 			# 浮いた弾の影は地面の層に描く（ユニットの下）
-			if ground and not bright and not look.ground and z > SHADOW_FROM:
+			if ground and not bright and not look.ground and z > SHADOW_FROM and ClassicLooks.shadow:
 				canvas.draw_set_transform(foot, 0.0, Vector2(1.0, 0.5))
 				canvas.draw_circle(Vector2.ZERO, clampf(maxf(shots[k + 5], shots[k + 6]) * 0.4, 3.0, 24.0), Color(0, 0, 0, 0.28 * alpha))
 				canvas.draw_set_transform(Vector2.ZERO)
@@ -527,14 +542,14 @@ class ClassicShotLayer extends Node2D:
 				screen_heading = ClassicLooks.fall_heading(drop_degree)
 			var age: float = tracker.age_of(i)
 			var color := Color(look.color, alpha)
-			var tex := ClassicLooks.texture(look.image)
+			var tex := _caster_texture(int(shots[k + 7])) if look.caster_image else ClassicLooks.texture(look.image)
 			if tex != null:
 				var region := ClassicLooks.frame_rect(look, tex.get_size(), age)
 				var size := Vector2(shots[k + 5], shots[k + 6])
 				if size.x <= 0.0 or size.y <= 0.0:
 					size = region.size
 				ClassicLooks.draw_image(canvas, tex, region, center, size, ClassicLooks.angle(look, screen_heading, age), color, look)
-			else:
+			elif ClassicLooks.blank_style == "line":
 				var tail := center - screen_heading * 10.0
 				canvas.draw_line(tail, center, LINE_COLORS[0] * color, 7.0, true)
 				canvas.draw_line(tail, center, LINE_COLORS[1] * color, 2.5, true)

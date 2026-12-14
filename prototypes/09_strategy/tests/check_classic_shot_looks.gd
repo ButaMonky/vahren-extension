@@ -64,6 +64,14 @@ func _style() -> void:
 		and Looks.style({"shake": 0}).shake == 0.0, "shake の数は揺れるコマの数（上限で止める）")
 	# #1942：原作（0x551177）は flash が 0 より大きいときだけ光る。flash_image だけでは光らない。
 	_check(not Looks.style({"flash_image": "user://f.png"}).flash and Looks.style({"image": "@"}).image == "", "flash_image だけでは光らない（原作どおり）、@ は絵なし")
+	_check(Looks.style({"image": "@@"}).caster_image and Looks.style({"image": "@@"}).image == "" and not plain.caster_image,
+		"image = @@ は使った人のユニットの絵")
+	# 絵の無い弾と影（#2099）：決まりで変えられる。知らない値は既定。
+	Looks.configure({"classic_shot_blank": "none", "classic_shot_shadow": false})
+	var hidden := Looks.blank_style == "none" and not Looks.shadow
+	Looks.configure({"classic_shot_blank": "fog", "classic_shot_shadow": "x"})
+	_check(hidden and Looks.blank_style == "line" and Looks.shadow, "絵の無い弾の描き方と影は決まりで変えられ、読めない値は既定")
+	Looks.configure({})
 	var lit := Looks.style({"flash": 3, "flash_image": "user://f.png", "flash_anime": 8})
 	_check(lit.flash and lit.flash_size == 64.0 and is_equal_approx(lit.flash_alpha, 160.0 / 255.0), "大きさ (flash+1)×16、濃さ (flash+2)×32")
 	_check(lit.flash_anime == 8 and is_equal_approx(Looks.flash_life(lit), 8 * Looks.FLASH_FRAME_SECONDS), "flash_anime 枚のコマを順に出す")

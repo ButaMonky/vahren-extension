@@ -22,5 +22,9 @@
  "unit_resist_normal": 5,
  "unit_resist_colors": ["#40ff40", "#40ff40", "#40ff40", "#40ff40", "#ffffff", "#ffffff", "#ffffff", "#ffff00", "#ffff00", "#ffff00", "#ffff00"],
  "classic_shot_scale_filter": "smooth",
+ "comment_classic_shot_blank": "原作式の弾で絵の無い部品の描き方。line＝光の線、none＝描かない（原作と同じ）。舞台にも書ける。",
+ "classic_shot_blank": "line",
+ "comment_classic_shot_shadow": "原作式の浮いた弾の影を地面に描くか（原作は描かない）。舞台にも書ける。",
+ "classic_shot_shadow": true,
  "classic_shot_smooth_from": 2.0
 }

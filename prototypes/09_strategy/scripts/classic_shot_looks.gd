@@ -49,6 +49,12 @@ const SCALE_FILTER_DEFAULT := "smooth"
 const SMOOTH_FROM_DEFAULT := 2.0
 static var scale_filter := SCALE_FILTER_DEFAULT
 static var smooth_from := SMOOTH_FROM_DEFAULT
+# 絵の無い弾と影（決まりのデータ。舞台に書けば舞台の値）：
+#   classic_shot_blank："line"＝光の線で描く（既定）、"none"＝描かない（原作は絵の無い部品を描かない）。
+#   classic_shot_shadow：浮いた弾の影を地面に描くか。既定 true（原作は描かない）。
+const BLANK_STYLES := ["line", "none"]
+static var blank_style := "line"
+static var shadow := true
 static var _filtered := {}    # [絵, しかた] → CanvasTexture（拡大のしかたを付けた包み）
 
 
@@ -58,6 +64,10 @@ static func configure(rules: Dictionary) -> void:
 	scale_filter = name if SCALE_FILTERS.has(name) else SCALE_FILTER_DEFAULT
 	var from: Variant = rules.get("classic_shot_smooth_from", SMOOTH_FROM_DEFAULT)
 	smooth_from = float(from) if (from is int or from is float) and is_finite(float(from)) and float(from) >= 1.0 else SMOOTH_FROM_DEFAULT
+	var blank := str(rules.get("classic_shot_blank", "line"))
+	blank_style = blank if blank in BLANK_STYLES else "line"
+	var with_shadow: Variant = rules.get("classic_shot_shadow", true)
+	shadow = with_shadow if with_shadow is bool else true
 
 
 # 描く絵を選ぶ。絵の scale 倍以上に広げるときは、決めたしかたで拡大する包み（CanvasTexture）を返す。
@@ -83,7 +93,9 @@ static func _d360(part: Dictionary) -> bool:
 
 static func style(part: Dictionary) -> Dictionary:
 	var out := {
-		"image": _path(part.get("image")),
+		"image": "" if _caster_image(part.get("image")) else _path(part.get("image")),
+		# image = @@：使った人のユニットの絵（チップ）を弾の絵にする（まとめ wiki の skill 構造体）。
+		"caster_image": _caster_image(part.get("image")),
 		"anime": clampi(_int(part.get("anime"), 1), 1, ANIME_MAX),
 		"anime_interval": maxi(1, _int(part.get("anime_interval"), 1)),
 		"bright": _on(part.get("bright")),
@@ -286,6 +298,10 @@ class Shake:
 			return Vector2.ZERO
 		var a := angle + PI / 2.0
 		return Vector2(int(cos(a) * SHAKE_POWER_PX + 0.5), -int(sin(a) * SHAKE_POWER_PX + 0.5))
+
+
+static func _caster_image(value: Variant) -> bool:
+	return value is String and String(value).strip_edges() == "@@"
 
 
 static func _path(value: Variant) -> String:
