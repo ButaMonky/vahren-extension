@@ -11,26 +11,28 @@ extends RefCounted
 const KIND := "camera_control"
 const STAGE := Vector2(1920, 1080)
 const MID := STAGE * 0.5
-# 項目（名前・最小・最大・きざみ・単位）。名前は AviUtl2 の項目名。並びと範囲は推定（未確認）。
+# 項目（名前・最小・最大・きざみ・単位）。名前は AviUtl2 の項目名。2.1.21a の並び。既存の深度ぼけと視野角の読込範囲は維持。
 const FIELDS := {
-	"x": ["X", -10000.0, 10000.0, 0.1, " px"],
-	"y": ["Y", -10000.0, 10000.0, 0.1, " px"],
-	"z": ["Z", -10000.0, 10000.0, 0.1, " px"],
-	"target_x": ["目標X", -10000.0, 10000.0, 0.1, " px"],
-	"target_y": ["目標Y", -10000.0, 10000.0, 0.1, " px"],
-	"target_z": ["目標Z", -10000.0, 10000.0, 0.1, " px"],
-	"target_layer": ["目標レイヤー", 0.0, 100.0, 1.0, ""],
+	"x": ["X", -100000.0, 100000.0, 0.01, " px"],
+	"y": ["Y", -100000.0, 100000.0, 0.01, " px"],
+	"z": ["Z", -100000.0, 100000.0, 0.01, " px"],
+	"target_x": ["目標X", -100000.0, 100000.0, 0.01, " px"],
+	"target_y": ["目標Y", -100000.0, 100000.0, 0.01, " px"],
+	"target_z": ["目標Z", -100000.0, 100000.0, 0.01, " px"],
+	"target_layer": ["目標レイヤー", 0.0, 1000.0, 1.0, ""],
+	"focus_layer": ["焦点レイヤー", 0.0, 1000.0, 1.0, ""],
 	"tilt": ["傾き", -3600.0, 3600.0, 0.01, "°"],
-	"depth_blur": ["深度ぼけ", 0.0, 100.0, 0.1, ""],
+	"depth_blur": ["深度ぼけ", 0.0, 100.0, 0.01, ""],
 	"fov": ["視野角", 0.0, 179.0, 0.01, "°"],
-	"layers": ["対象レイヤー数", 0.0, 100.0, 1.0, ""],
+	"layers": ["対象レイヤー数", 0.0, 1000.0, 1.0, ""],
 }
-# 既定値（未確認）。カメラは目標点の 1024px 手前にあり、Z=0 の物が今までと同じ位置・大きさに見える。
+# 実機保存例の既定値。カメラは目標点の 1024px 手前にあり、Z=0 の物が今までと同じ位置・大きさに見える。
 const DEFAULTS := {"x": 0.0, "y": 0.0, "z": -1024.0, "target_x": 0.0, "target_y": 0.0, "target_z": 0.0,
-	"target_layer": 0.0, "tilt": 0.0, "depth_blur": 0.0, "fov": 0.0, "layers": 0.0}
+	"target_layer": 0.0, "focus_layer": 0.0, "tilt": 0.0, "depth_blur": 0.0, "fov": 0.0, "layers": 0.0}
 # 整数で持つ項目と、キーを打てない項目。
-const WHOLE := ["target_layer", "layers"]
-const NO_KEY := ["target_layer", "layers"]
+const WHOLE := ["target_layer", "focus_layer", "layers"]
+const NO_KEY := WHOLE
+const PANEL_MAX := {"depth_blur": 20.0, "fov": 120.0}
 # カメラ制御が効く種類（画面の色・範囲の効果・選択画面・音は対象にしない）。
 const TARGET_KINDS := ["background", "portrait", "frame_clip", "text", "message_window", "particle", "gpu_particle",
 	"composition"]

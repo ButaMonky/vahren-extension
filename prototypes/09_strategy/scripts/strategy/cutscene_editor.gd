@@ -5546,9 +5546,13 @@ func _rebuild() -> void:
 	_inspector.clear_selection()
 	_rebuild_fields()
 	_inspector.collect_aux_fields()
-	_inspector.refresh()
 	if not shot.is_empty():
+		var first_mix := _fields.get_child_count()
 		_build_audio_mix()
+		if _current().get("kind") == Cuts.CAMERA_CONTROL:
+			for field: Control in _fields.get_children().slice(first_mix):
+				_inspector.aux_fields.append(field)
+	_inspector.refresh()
 
 
 # 選択帯の種類に応じた入力欄を組み立てる。
@@ -5620,7 +5624,7 @@ func _rebuild_fields() -> void:
 		for child: Control in _fields.get_children().slice(first_input):
 			if child.visible:
 				_inspector.register_item("object", child)
-	if track.kind == "text":
+	if track.kind in ["text", Cuts.CAMERA_CONTROL]:
 		_inspector.aux_start = _fields.get_child_count()
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
 		_settings_open = not _settings_open
@@ -5764,7 +5768,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 	for prop: String in ordered:
 		if prop in dedicated:
 			continue
-		var group := "drawing" if prop in Cuts.STANDARD_DRAW_ORDER else "object"
+		var group := "drawing" if prop in Cuts.STANDARD_DRAW_ORDER and track.kind != Cuts.CAMERA_CONTROL else "object"
 		if not _inspector.groups.has(group):
 			_inspector.section(rows, "描画" if group == "drawing" else Cuts.KINDS[track.kind], group)
 		var title := Cuts.row_caption(track.kind, prop, _row_title(prop, track))
@@ -5872,7 +5876,7 @@ func _property_row_range(track: Dictionary, prop: String, value: float) -> Array
 		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
 	elif kind == Cuts.CAMERA_CONTROL and Cuts.CameraControl.FIELDS.has(prop):
 		var spec: Array = Cuts.CameraControl.FIELDS[prop]
-		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
+		bounds = [float(spec[1]), float(Cuts.CameraControl.PANEL_MAX.get(prop, spec[2])), float(spec[3])]
 	elif kind == "camera" and prop == "zoom":
 		bounds = [Cuts.CAMERA_ZOOM_MIN, Cuts.CAMERA_ZOOM_MAX, 0.001]
 	elif kind == "audio" and prop == "pan":
@@ -5962,6 +5966,14 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 		field.bar.queue_redraw()
 
 
+# 表示時に既存値まで広げた範囲を、新たな入力の上限には使わない。
+func _panel_input(track: Dictionary, prop: String, value: float) -> float:
+	var stored := Cuts.stored_value(track.kind, prop, value)
+	if track.kind == Cuts.CAMERA_CONTROL and Cuts.CameraControl.PANEL_MAX.has(prop):
+		return minf(stored, Cuts.CameraControl.PANEL_MAX[prop])
+	return stored
+
+
 # 再生位置や自動キーを動かさず、押した端点の数値だけを入れ替える。
 func _edit_interval(value: float, id: String, prop: String, field: PropertySlider) -> void:
 	var track := _current()
@@ -5972,7 +5984,7 @@ func _edit_interval(value: float, id: String, prop: String, field: PropertySlide
 	if keys.size() < 2 or index < 0 or not _time_in_track(track, time):
 		_sync_property_rows()
 		return
-	value = Cuts.stored_value(track.kind, prop, value)
+	value = _panel_input(track, prop, value)
 	if float(keys[index][1]) == value:
 		return
 	var before := _edit_view() if _group_view.is_empty() else _group_view
@@ -6225,7 +6237,7 @@ func _edit_property_row(value: float, id: String, prop: String) -> void:
 	var sampled: float = _property_at(track, prop, schema[prop], _property_sample_time(track))
 	var limits := _property_row_range(track, prop, sampled)
 	var before := _edit_view() if _group_view.is_empty() else _group_view
-	value = Cuts.stored_value(track.kind, prop, value)
+	value = _panel_input(track, prop, value)
 	_write_playhead_number(track, prop, clampf(value, limits[0], limits[1]), at, keys, index)
 	_changed("項目の値を調整", before)
 	if prop == channel:

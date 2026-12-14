@@ -9,6 +9,10 @@ const BRANCH := "フィルタ効果を追加"
 
 static func _branch(path: String, name: String) -> Array:
 	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return _category(entries, name)
+
+
+static func _category(entries: Array, name: String) -> Array:
 	for entry: Variant in entries:
 		if entry is Array and entry[0] == name:
 			return entry[1]
@@ -27,6 +31,17 @@ static func _items(track: Dictionary, visual: Array) -> Array:
 	var tree: Array = visual
 	if track.get("kind") == "audio":
 		tree = _branch(Order.BLANK_MENU, BRANCH).filter(func(item): return item is Array and item[0] == "音声効果")
+	elif track.get("kind") == "camera_control":
+		tree = []
+		# 画像側にも「カメラ制御」があるが、材質設定とオプションは制御帯には出さない。
+		var image_items := _branch(BAND_MENU, FILTER) if visual.is_empty() else visual
+		var image_only := _category(image_items, "カメラ制御")
+		for entry: Variant in _branch(Order.BLANK_MENU, BRANCH):
+			if entry is Array and entry[0] == "カメラ制御":
+				var lights: Array = entry[1].filter(func(label): return label not in image_only)
+				tree.append([entry[0], lights])
+			elif entry is Array and entry[0] == "カメラ効果":
+				tree.append(entry)
 	elif tree.is_empty():
 		tree = _branch(BAND_MENU, FILTER)
 	return Order.object_tree(BRANCH, tree)

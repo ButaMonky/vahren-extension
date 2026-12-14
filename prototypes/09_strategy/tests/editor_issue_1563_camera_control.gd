@@ -108,11 +108,11 @@ func _fields() -> void:
 	var names := []
 	for prop: String in Lens.FIELDS:
 		names.append(Lens.FIELDS[prop][0])
-	_check(names == ["X", "Y", "Z", "目標X", "目標Y", "目標Z", "目標レイヤー", "傾き", "深度ぼけ", "視野角", "対象レイヤー数"],
+	_check(names == ["X", "Y", "Z", "目標X", "目標Y", "目標Z", "目標レイヤー", "焦点レイヤー", "傾き", "深度ぼけ", "視野角", "対象レイヤー数"],
 		"項目の名前と並び")
 	_check(Cuts.CHANNELS[Cuts.CAMERA_CONTROL].keys() == Lens.FIELDS.keys(), "既定値の並びが項目と同じ")
 	_check(Cuts.KINDS.get(Cuts.CAMERA_CONTROL) == "カメラ制御", "種類の名前")
-	_check(Cuts.no_key_channels(Cuts.CAMERA_CONTROL) == ["target_layer", "layers"], "キーを打てない項目")
+	_check(Cuts.no_key_channels(Cuts.CAMERA_CONTROL) == ["target_layer", "focus_layer", "layers"], "キーを打てない項目")
 	var settings := Cuts.settings_for({"kind": Cuts.CAMERA_CONTROL})
 	_check(settings.keys() == Lens.FIELDS.keys() and is_equal_approx(settings.z, -1024.0), "設定の欄に全部の項目")
 	_check(is_equal_approx(Lens.focal(0.0), 1024.0) and absf(Lens.focal(55.6) - 1024.0) < 1.0, "視野角0は標準の焦点距離")
@@ -132,7 +132,7 @@ func _round_trip() -> void:
 	var sparse := {"duration": 2.0, "tracks": [_camera(1, {"z": -2048.0})]}
 	var pose := Cuts._track_pose(sparse.tracks[0], 0.0)
 	_check(Cuts.validate(sparse).is_empty() and pose.layers == 0.0 and pose.target_z == 0.0 and pose.fov == 0.0, "足りない項目は既定値")
-	for broken: Array in [["layers", 1.5], ["target_layer", 2.5], ["fov", 200.0], ["x", "a"], ["depth_blur", -1.0]]:
+	for broken: Array in [["layers", 1.5], ["target_layer", 2.5], ["focus_layer", 1.5], ["fov", 200.0], ["x", "a"], ["depth_blur", -1.0]]:
 		var copy := loaded.duplicate(true)
 		copy.tracks[0].properties[broken[0]] = broken[1]
 		_check(not Cuts.validate(copy).is_empty(), "壊れた値を知らせる（%s）" % broken[0])
