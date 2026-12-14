@@ -78,9 +78,42 @@ func _run() -> void:
 	board.edit_shot(board.shot)
 	_check(not line.frame_range.extending and not line.dragging, "再表示後にドラッグを残さない")
 	_press(0.501, false)
+	await _check_end_steps()
 	board.free()
 	print("フレーム範囲 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# Endは尺の時刻、範囲終了は最終コマの開始時刻。どちらからも最初の1回で1コマ戻す。
+func _check_end_steps() -> void:
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		for sample in [[8.0, 479], [4.15, 248], [4.155, 249], [1.0 / 60.0, 0]]:
+			var duration: float = sample[0]
+			var last: int = sample[1]
+			var prior := maxi(0, last - 1)
+			board.edit_shot({"duration": duration, "tracks": []})
+			await _settle()
+			line.grab_focus()
+			var before := board.shot.duplicate(true)
+			var history: int = board.get_edit_history().position
+			var r = line.frame_range
+			var end_key := InputEventKey.new()
+			end_key.keycode = KEY_END
+			end_key.pressed = true
+			root.push_input(end_key, true)
+			_check(board.time == duration and r.anchor < 0, "通常Endで手動尺、選択なし")
+			_key(KEY_LEFT)
+			_check(r.anchor == last and r.current == prior and is_equal_approx(board.time, prior / 60.0),
+				"End直後のShift＋左で1コマ戻る %s秒" % duration)
+			_key(KEY_RIGHT)
+			_check(r.anchor == last and r.current == last, "Shift＋右で最終コマに戻る")
+			r.clear()
+			board.seek(0.0)
+			r.jump(line, false)
+			_key(KEY_LEFT)
+			_check(r.anchor == last and r.current == prior, "範囲終了からも同じ1コマ")
+			_check(board.shot == before and board.get_edit_history().position == history, "作品と履歴を維持")
 
 
 func _point(at: float, y := 8) -> Vector2:
