@@ -67,19 +67,36 @@ func _refresh_meters() -> void:
 		_player_meter.queue_redraw()
 
 
+func _setting(settings: Dictionary, key: String, fallback: float) -> float:
+	var value: Variant = settings.get(key)
+	if value is String and value.is_valid_float():
+		value = value.to_float()
+	if (value is float or value is int) and is_finite(value) and value > 0:
+		return value
+	return fallback
+
+
 # 左から再生位置・全長・コマ、右から場面・大きさ・時計・サンプルレート。
 func sync_time() -> void:
 	left = ""
 	right = ""
 	tooltip_text = ""
 	if not board.shot.is_empty():
+		# コマ番号はタイムラインの時計、右側は編集中のシーンの設定値。
+		var settings: Variant = board.shot.get("scene_settings",{})
+		if not settings is Dictionary:
+			settings = {}
 		var fps: float = board.MARKER_FPS
 		var duration: float = board.shot.duration
 		var total := maxi(1, ceili(duration * fps - 0.00001))
 		var at := mini(total, 1 + floori(board.time * fps + 0.00001))
 		left = "%s / %s  |  %d / %d" % [board.Timeline._stamp(board.time), board.Timeline._stamp(duration), at, total]
 		var stage: Vector2 = board._canvas.FRAME
-		right = "%s   |   %d×%d   |   %dfps   |   %skHz" % [board._scene_title(), int(stage.x), int(stage.y), roundi(fps), String.num(AudioServer.get_mix_rate() / 1000.0, 2)]
+		var audio := _setting(settings, "audio", AudioServer.get_mix_rate())
+		var rate := _setting(settings, "rate", fps)
+		right = "%s   |   %d×%d   |   %sfps   |   %skHz" % [board._scene_title(),
+			int(_setting(settings, "width", stage.x)), int(_setting(settings, "height", stage.y)),
+			String.num(rate, 3).trim_suffix(".0"), String.num(audio / 1000.0, 3).trim_suffix(".0")]
 		var track: Dictionary = board._current()
 		if not track.is_empty():
 			tooltip_text = board.track_title(track)

@@ -14,7 +14,7 @@ static func fill(menu: PopupMenu, board: Control, track: Dictionary, heading: bo
 		if not blank and i in [3, 5, 7, 9]:
 			menu.add_separator()
 		menu.add_item(ITEMS[i], i)
-		var enabled: bool = i == 0 or (i == 5 and not track.get("locked", false))
+		var enabled: bool = i == 0 or (i in [5, 6] and not track.get("locked", false))
 		if i == 1 and track.is_empty():
 			enabled = not board._navigation.current_scene(board).is_empty()
 		menu.set_item_disabled(menu.item_count - 1, not enabled or board.shot.is_empty())
@@ -43,6 +43,10 @@ static func _command(id: int, board: Control, owner: Dictionary, track: Dictiona
 		return
 	if id == 1 and track.is_empty() and is_same(board.shot, owner):
 		board._navigation.delete_scene(board)
+		return
+	if id == 6 and _current(board, owner, track):
+		var host: Window = board._timeline.get_window() if heading else board._scenes.get_window()
+		preload("cutscene_scene_dialog.gd").open(board, host, true, track)
 		return
 	if id != 5 or not _current(board, owner, track):
 		return
