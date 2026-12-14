@@ -121,6 +121,7 @@ static func ripple(board: Control, cut: bool) -> void:
 				var at := maxf(boundary, item.start - removed)
 				tracks[i] = item.duplicate()
 				_move(tracks[i], at, INF)
+				_ripple_edges(item, tracks[i], boundary, board.MARKER_FPS)
 				moved[item.id] = true
 			boundary = tracks[i].end
 	if Groups.protected_group(board.shot, moved):
@@ -131,6 +132,26 @@ static func ripple(board: Control, cut: bool) -> void:
 	elif not moved.is_empty():
 		model.tracks = tracks
 		_commit(board, model, "オブジェクトを左側に詰める")
+
+
+# 詰めた帯の表示境界だけを補正し、分割などで開始から離れた時計は従来の移動値を保つ。
+static func _ripple_edges(original: Dictionary, moved: Dictionary, low: float, fps: float) -> void:
+	var a := maxf(low, Keys.frame_boundary(moved.start, fps))
+	var b := Keys.frame_boundary(moved.end, fps)
+	if b <= a:
+		return
+	# ごく近くても別の起点があるときは、帯の開始をそこまで戻さない。
+	if original.has("key_start") and original.key_start != original.start and moved.key_start >= a:
+		return
+	if original.has("source_clock") and original.source_clock[0] != original.start and moved.source_clock[0] >= a:
+		return
+	if original.has("key_start") and original.key_start == original.start:
+		moved.key_start = a
+	if original.has("source_clock") and original.source_clock[0] == original.start:
+		moved.source_clock = [a, original.source_clock[1]]
+	moved.start = a
+	moved.end = b
+	_keep_curve(moved, original.end - Cuts.key_origin(original))
 
 
 static func _commit(board: Control, model: Dictionary, command: String) -> void:
