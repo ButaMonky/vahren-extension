@@ -256,9 +256,17 @@ static func _problem(message: String) -> Dictionary:
 	return {"problem": message}
 
 
+# 指定した区間が固定帯に重なる移動量だけを追加する。
+static func _block_overlaps(blocked: Array[PackedFloat64Array], fixed: Array, first: float, last: float, shift: float) -> void:
+	for other: Dictionary in fixed:
+		var until := float(other.end) - first
+		if until > shift:
+			blocked.append(PackedFloat64Array([float(other.start) - last, until]))
+
+
 # 同じ段に入る固定帯ごとに、重なりを生む時間差の範囲を求める。
 # 先頭から一度走査し、選択の一部だけをずらさず全員が収まる位置を探す。
-static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_delta: int) -> Dictionary:
+static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_delta: int, keep_gaps := false) -> Dictionary:
 	if ids.is_empty() or not is_finite(delta):
 		return _problem("移す帯と時刻を確認してください。")
 	var wanted := {}
@@ -291,15 +299,25 @@ static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_de
 	var step := clampi(layer_delta, Layers.LAYER_MIN - low, Layers.LAYER_HARD_MAX - high)
 	var shift := maxf(delta, -first)
 	var blocked: Array[PackedFloat64Array] = []
+	# Ctrl移動では各段の先頭から末尾までを一続きとする。吸着して移動量がゼロなら位置を保つ。
+	var spans := {}
+	var merge_rows := keep_gaps and (step != 0 or absf(shift) > TIME_EPSILON)
 	for track: Dictionary in shot.tracks:
 		if not moving.has(track.id):
 			continue
 		var target := int(moving[track.id]) + step
 		moving[track.id] = target
-		for other: Dictionary in fixed.get(target, []):
-			var until := float(other.end) - float(track.start)
-			if until > shift:
-				blocked.append(PackedFloat64Array([float(other.start) - float(track.end), until]))
+		if not fixed.has(target):
+			continue
+		if merge_rows:
+			var span: PackedFloat64Array = spans.get(target, PackedFloat64Array([INF, -INF]))
+			span[0] = minf(span[0], track.start)
+			span[1] = maxf(span[1], track.end)
+			spans[target] = span
+		else:
+			_block_overlaps(blocked, fixed[target], track.start, track.end, shift)
+	for target: int in spans:
+		_block_overlaps(blocked, fixed[target], spans[target][0], spans[target][1], shift)
 	blocked.sort_custom(func(a, b): return a[0] < b[0])
 	for interval in blocked:
 		if interval[0] >= shift - TIME_EPSILON:
