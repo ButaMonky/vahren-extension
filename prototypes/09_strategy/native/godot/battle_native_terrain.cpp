@@ -1,0 +1,211 @@
+// つなぎ役：地図・地形（歩けるマス・地形の種類・効果範囲・危ない場所・戦闘中の地形の変化）を C++ へ渡す。
+// 全体の地図：docs/battle-code-map.md
+#include "battle_native.h"
+
+#include <godot_cpp/core/class_db.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+using namespace godot;
+
+void BattleNative::set_map(int w, int h, const PackedInt32Array &heights, const PackedByteArray &walk,
+		const PackedInt32Array &move_cost, const PackedInt32Array &terrain_effects) {
+	int n = w * h;
+	std::vector<int> hs(n), mc(n);
+	std::vector<uint8_t> wk(n);
+	std::vector<uint32_t> fx(n);
+	for (int i = 0; i < n; i++) {
+		hs[i] = heights[i];
+		mc[i] = move_cost[i];
+		wk[i] = walk[i];
+		fx[i] = (uint32_t)terrain_effects[i];
+	}
+	battle.set_map(w, h, hs, wk, mc, fx);
+}
+
+PackedInt32Array BattleNative::set_terrain_layers(const PackedInt32Array &ground, const PackedInt32Array &cover, const PackedInt32Array &cells) {
+	auto numbers = [](const PackedInt32Array &a) {
+		return a.is_empty() ? std::vector<int>() : std::vector<int>(a.ptr(), a.ptr() + a.size());
+	};
+	const auto selected = battle.set_terrain_layers(numbers(ground), numbers(cover), numbers(cells));
+	PackedInt32Array result;
+	result.resize(selected.size());
+	if (!selected.empty()) std::copy(selected.begin(), selected.end(), result.ptrw());
+	return result;
+}
+
+void BattleNative::add_zone_circle(float cx, float cy, float r, int effect_bit) {
+	vx::Zone z;
+	z.shape = 0;
+	z.cx = cx;
+	z.cy = cy;
+	z.r = r;
+	z.effect_bit = (uint32_t)effect_bit;
+	battle.add_zone(z);
+}
+
+void BattleNative::add_zone_rect(int x0, int y0, int x1, int y1, int effect_bit) {
+	vx::Zone z;
+	z.shape = 1;
+	z.x0 = x0;
+	z.y0 = y0;
+	z.x1 = x1;
+	z.y1 = y1;
+	z.effect_bit = (uint32_t)effect_bit;
+	battle.add_zone(z);
+}
+
+void BattleNative::add_hazard(const Dictionary &h) {
+	vx::Hazard z;
+	const String shape = h.get("shape", "rect");
+	z.shape = shape == "circle" ? vx::HAZARD_CIRCLE : (shape == "flow" ? vx::HAZARD_FLOW : vx::HAZARD_RECT);
+	Vector2 c = h.get("center", Vector2());
+	z.cx = c.x;
+	z.cy = c.y;
+	z.r = (float)(double)h.get("radius", 0.0);
+	Rect2i r = h.get("rect", Rect2i());
+	z.x0 = r.position.x;
+	z.y0 = r.position.y;
+	z.x1 = r.position.x + r.size.x - 1;
+	z.y1 = r.position.y + r.size.y - 1;
+	z.t0 = (int)h.get("t0", 0);
+	z.t1 = (int)h.get("t1", 0);
+	z.dps = (float)(double)h.get("dps", 0.0);
+	Vector2 p = h.get("push", Vector2());
+	z.push = vx::Vec2(p.x, p.y);
+	z.hit_fly = (bool)h.get("hit_fly", false);
+	// 流されている間の歩き（#818）："none"（既定）・"weaken"（walk_scale 倍に弱まる）・"carry"（自分で歩けない）。
+	const String sweep = h.get("sweep", "none");
+	z.sweep = sweep == "carry" ? vx::SWEEP_CARRY : (sweep == "weaken" ? vx::SWEEP_WEAKEN : vx::SWEEP_NONE);
+	const float walk_scale = (float)(double)h.get("walk_scale", 0.3);
+	z.walk_scale = std::isfinite(walk_scale) ? std::clamp(walk_scale, 0.0f, 1.0f) : 0.3f;
+	// 流れ（#817）：道筋（マス単位の点）・前線の速さ（マス/秒）・幅（マス）・押す強さ（マス/秒）・前線が通った後に当たる秒数。
+	if (z.shape == vx::HAZARD_FLOW) {
+		const PackedVector2Array path = h.get("path", PackedVector2Array());
+		for (int i = 0; i < path.size(); i++) {
+			if (std::isfinite(path[i].x) && std::isfinite(path[i].y)) z.path.push_back(vx::Vec2(path[i].x, path[i].y));
+		}
+		const auto finite = [](float v) { return std::isfinite(v) ? v : 0.0f; };
+		z.front_speed = finite((float)(double)h.get("front_speed", 0.0));
+		z.width = std::max(0.0f, finite((float)(double)h.get("width", 1.0)));
+		z.strength = finite((float)(double)h.get("strength", 0.0));
+		z.tail = std::max(0.0f, finite((float)(double)h.get("tail", 0.0)));
+	}
+	battle.add_hazard(z);
+}
+
+void BattleNative::switch_map(int w, int h, const PackedInt32Array &heights, const PackedByteArray &walk,
+		const PackedInt32Array &move_cost, const PackedInt32Array &terrain_effects, const PackedVector2Array &positions) {
+	int n = w * h;
+	std::vector<int> hs(n), mc(n);
+	std::vector<uint8_t> wk(n);
+	std::vector<uint32_t> fx(n);
+	for (int i = 0; i < n; i++) {
+		hs[i] = heights[i];
+		mc[i] = move_cost[i];
+		wk[i] = walk[i];
+		fx[i] = (uint32_t)terrain_effects[i];
+	}
+	std::vector<vx::Vec2> ps(positions.size());
+	for (int i = 0; i < positions.size(); i++) {
+		ps[i] = vx::Vec2(positions[i].x, positions[i].y);
+	}
+	battle.switch_map(w, h, hs, wk, mc, fx, ps);
+}
+
+void BattleNative::set_cells(const PackedInt32Array &cells, const PackedInt32Array &heights, const PackedByteArray &walk,
+		const PackedInt32Array &move_cost, const PackedInt32Array &terrain_effects) {
+	int n = cells.size();
+	std::vector<int> cs(n), hs(n), mc(n);
+	std::vector<uint8_t> wk(n);
+	std::vector<uint32_t> fx(n);
+	for (int i = 0; i < n; i++) {
+		cs[i] = cells[i];
+		hs[i] = heights[i];
+		mc[i] = move_cost[i];
+		wk[i] = walk[i];
+		fx[i] = (uint32_t)terrain_effects[i];
+	}
+	battle.set_cells(cs, hs, wk, mc, fx);
+}
+
+int BattleNative::add_terrain_kind(const Array &applies, int tags) {
+	vx::TerrainKind k;
+	for (int i = 0; i < applies.size(); i++) {
+		Dictionary a = applies[i];
+		vx::EffectApply ap;
+		ap.def = (int)a.get("def", -1);
+		ap.stacks = (int)a.get("stacks", 1);
+		k.applies.push_back(ap);
+	}
+	k.tags = (uint32_t)tags;
+	return battle.add_terrain_kind(k);
+}
+
+void BattleNative::set_cell_kinds(const PackedInt32Array &kinds) {
+	std::vector<int> v(kinds.size());
+	for (int i = 0; i < kinds.size(); i++) v[i] = kinds[i];
+	battle.set_cell_kinds(v);
+}
+
+void BattleNative::set_cell_kinds_at(const PackedInt32Array &cells, const PackedInt32Array &kinds) {
+	std::vector<int> c(cells.size()), k(kinds.size());
+	for (int i = 0; i < cells.size(); i++) c[i] = cells[i];
+	for (int i = 0; i < kinds.size(); i++) k[i] = kinds[i];
+	battle.set_cell_kinds_at(c, k);
+}
+
+void BattleNative::add_zone_effect_circle(float cx, float cy, float r, int def, int stacks) {
+	vx::Zone z;
+	z.shape = 0;
+	z.cx = cx;
+	z.cy = cy;
+	z.r = r;
+	z.effect_def = def;
+	z.stacks = stacks;
+	battle.add_zone(z);
+}
+
+void BattleNative::add_zone_effect_rect(int x0, int y0, int x1, int y1, int def, int stacks) {
+	vx::Zone z;
+	z.shape = 1;
+	z.x0 = x0;
+	z.y0 = y0;
+	z.x1 = x1;
+	z.y1 = y1;
+	z.effect_def = def;
+	z.stacks = stacks;
+	battle.add_zone(z);
+}
+
+void BattleNative::set_traversal(const PackedByteArray &flags, const PackedInt32Array &up, const PackedInt32Array &down) {
+	if (up.size() != down.size()) return;
+	std::vector<uint8_t> bytes(flags.size());
+	for (int i=0; i<flags.size(); ++i) bytes[i]=flags[i];
+	std::vector<int> rise(up.size()), drop(up.size());
+	for (int i=0; i<up.size(); ++i) { rise[i]=up[i]; drop[i]=down[i]; }
+	battle.set_traversal(bytes,rise,drop);
+}
+
+void BattleNative::set_move_layer(int mt, int max_step, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed) {
+	std::vector<uint8_t> w(walk.size());
+	std::vector<int> c(cost.size());
+	std::vector<float> sp(speed.size());
+	for (int i = 0; i < walk.size(); i++) w[i] = walk[i];
+	for (int i = 0; i < cost.size(); i++) c[i] = cost[i];
+	for (int i = 0; i < speed.size(); i++) sp[i] = speed[i];
+	battle.set_move_layer(mt, max_step, w, c, sp);
+}
+
+void BattleNative::set_layer_cells(int mt, const PackedInt32Array &cells, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed) {
+	std::vector<int> cl(cells.size()), c(cost.size());
+	std::vector<uint8_t> w(walk.size());
+	std::vector<float> sp(speed.size());
+	for (int i = 0; i < cells.size(); i++) cl[i] = cells[i];
+	for (int i = 0; i < walk.size(); i++) w[i] = walk[i];
+	for (int i = 0; i < cost.size(); i++) c[i] = cost[i];
+	for (int i = 0; i < speed.size(); i++) sp[i] = speed[i];
+	battle.set_layer_cells(mt, cl, w, c, sp);
+}
