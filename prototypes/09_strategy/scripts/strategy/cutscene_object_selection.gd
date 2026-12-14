@@ -130,7 +130,8 @@ static func apply(board: Control, mode: Mode) -> bool:
 			primary = matches[posmod(pos + step, matches.size())]
 		ids[board.shot.tracks[primary].id] = true
 	else:
-		if primary not in matches:
+		# 全選択は焦点を新設しない。分割後に残すのは操作前からの焦点だけ。
+		if primary not in matches and not (mode == Mode.ALL and primary < 0):
 			primary = matches.front()
 		for index in matches:
 			ids[board.shot.tracks[index].id] = true
@@ -145,4 +146,5 @@ static func apply(board: Control, mode: Mode) -> bool:
 
 static func _select(board: Control, ids: Dictionary, primary: int) -> void:
 	var selected := Groups.selectable(board.shot, ids)
-	board._select_preview_objects(PackedStringArray(selected.keys()), board.shot.tracks[primary].id)
+	var primary_id: String = "" if primary < 0 else board.shot.tracks[primary].id
+	board._select_preview_objects(PackedStringArray(selected.keys()), primary_id)

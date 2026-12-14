@@ -95,6 +95,63 @@ func _run() -> void:
 	edit.about_to_popup.emit()
 	_check(not multi.is_item_disabled(0) and multi.is_item_disabled(3), "現在フレームだけ候補なし")
 	_check(edit.is_item_disabled(_index(edit, "現在のフレームのオブジェクトを選択")), "空白で順送りを無効化")
+	await _check_all_split(board, edit, multi)
 	board.free()
 	print("オブジェクト選択 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# 全選択は設定中の帯を増やさない。実機の保存値と同じ0始まりの22コマで分割する。
+func _check_all_split(board: Board, edit: PopupMenu, multi: PopupMenu) -> void:
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		for focus in [-1, 0]:
+			board.edit_shot({"duration": 3.0, "layer_order": "free", "tracks": [
+				_track("a", 1, 0, 30.0 / 60), _track("later", 1, 35.0 / 60, 50.0 / 60),
+				_track("b", 2, 10.0 / 60, 70.0 / 60), _track("c", 4, 20.0 / 60, 35.0 / 60)]})
+			board.seek(22.0 / 60)
+			board.select_track(focus)
+			await _settle()
+			var original := board.shot.duplicate(true)
+			var history := board.get_edit_history()
+			_choose(multi, "全てのオブジェクトを選択")
+			await _settle()
+			_check(board._band_selection == {"a": true, "later": true, "b": true, "c": true}, "4本とも選択")
+			_check(board.selected == focus, "全選択で元の焦点を維持")
+			_check(board.shot == original and board.get_edit_history() == history, "全選択だけでは編集しない")
+			_choose(edit, "オブジェクトを分割")
+			await _settle()
+			var split := board.shot.duplicate(true)
+			var focused: bool = focus == 0
+			_check(split.tracks.size() == 7 and board.get_edit_history().position == 1, "3本をまとめて分割")
+			_check(board.selected == (1 if focused else -1), "元の焦点があるときだけ右片へ")
+			edit.about_to_popup.emit()
+			_check(edit.is_item_disabled(_index(edit, "オブジェクトを削除")) != focused, "分割後の削除可否")
+			board._timeline.grab_focus()
+			for down in [true, false]:
+				var key := InputEventKey.new()
+				key.keycode = KEY_DELETE
+				key.pressed = down
+				root.push_input(key, true)
+			await _settle()
+			if focused:
+				var expected := split.duplicate(true)
+				expected.tracks.remove_at(1)
+				_check(board.shot == expected and board.get_edit_history().position == 2, "Deleteで右片だけ削除")
+				_check(board.undo_edit() and board.shot == split, "削除を取り消す")
+			else:
+				_check(board.shot == split and board.get_edit_history().position == 1, "焦点なしならDeleteで変化なし")
+			_check(board.undo_edit() and board.shot == original, "分割を取り消す")
+			_check(board.redo_edit() and board.shot == split, "分割をやり直す")
+		var lock := _track("locked", 1, 0, 1)
+		lock.locked = true
+		board.edit_shot({"duration": 2.0, "layer_order": "free", "tracks": [
+			lock, _track("next", 2, 0, 1), _track("last", 3, 0, 1)]})
+		board.select_track(-1)
+		await _settle()
+		_choose(multi, "全てのオブジェクトを選択")
+		_check(board.selected == -1 and board._band_selection == {"next": true, "last": true}, "先頭の鍵を除外し焦点なし")
+		board._timeline.grab_focus()
+		_tab()
+		_check(board._current().get("id") == "next", "全選択後にTabで最初の未施錠帯へ")
