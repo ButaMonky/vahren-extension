@@ -44,6 +44,7 @@ var elapsed := 0.0
 func setup(editor: Control, scroll: ScrollContainer) -> void:
 	board = editor
 	board.child_entered_tree.connect(_watch_menu_settings)
+	board.history_changed.connect(_sync_camera_access)
 	menus = JSON.parse_string(FileAccess.get_file_as_string(MENU_PATH))
 	add_theme_constant_override("separation", 0)
 	var column := VBoxContainer.new()
@@ -212,11 +213,13 @@ func begin(track: Dictionary, kind: String) -> Button:
 	master.tooltip_text = board.track_title(track)
 	title.custom_minimum_size.y = 24
 	for key: String in HEADING_HINTS:
-		var icon := HeadingIcon.new(key, HEADING_HINTS[key], toggle_heading.bind(key))
+		var action := _toggle_camera.bind(track) if key == "camera" else toggle_heading.bind(key)
+		var icon := HeadingIcon.new(key, HEADING_HINTS[key], action)
 		icon.disabled = not board._has_preview_anchor(track.kind)
 		title.add_child(icon)
 		switches[key] = icon
 	_sync_heading(track)
+	_sync_camera_access()
 	title.add_child(HeadingIcon.new("list", "プリセット", _popup.bind("preset")))
 	title.add_child(HeadingIcon.new("cycle", ""))
 	anchor_lock = HeadingIcon.new("lock", "オブジェクトのアンカー操作をロック", board._toggle_anchor_lock)
@@ -347,6 +350,24 @@ func heading_active(key: String, target: Dictionary = {}) -> bool:
 func _sync_heading(track: Dictionary) -> void:
 	for key: String in switches:
 		switches[key].set_pressed_no_signal(heading_active(key, track))
+
+
+# 同じ編集グループの施解錠は、選択を変えずに行える。毎コマではなく履歴の変更時に調べる。
+func _sync_camera_access() -> void:
+	if not switches.has("camera"):
+		return
+	var track: Dictionary = board._current()
+	switches.camera.disabled = (track.get("id") != source_id
+		or not board._has_preview_anchor(track.kind) or not board._can_edit_target(track))
+
+
+# 編集メニューのCtrl選択ではなく、この見出しの帯だけを操作する。
+func _toggle_camera(target: Dictionary) -> void:
+	if not switches.has("camera") or not is_same(target, board._current()):
+		return
+	_sync_camera_access()
+	if not switches.camera.disabled:
+		toggle_heading("camera")
 
 
 func toggle_heading(key: String) -> void:
