@@ -65,6 +65,9 @@ func _apply() -> void:
 		if move:
 			track.start = Keys.frame_boundary(track.start + delta, board.MARKER_FPS)
 			Keys.shift_source_origins(track, track.start - source.start)
+			# 分割前からのずれがない起点は、差を足し戻すと丸め誤差で開始を越えることがある。
+			if source.has("key_start") and float(source.key_start) == float(source.start):
+				track.key_start = track.start
 		else:
 			_extend_points(track, delta)
 		board._apply_track_edge(track, "end", Keys.frame_boundary(source.end + delta, board.MARKER_FPS))
