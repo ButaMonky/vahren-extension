@@ -148,23 +148,25 @@ static func menu_cursor_time(line: Control, seconds: float) -> float:
 	return seconds
 
 
-# 右クリックの削除候補は左右8pxをコマに換算。等距離なら手前を選ぶ。
+# 右クリックの削除候補は左右8px。候補が複数なら従来のフレーム距離、同距離なら手前。
 static func menu_remove_time(line: Control, track: Dictionary, seconds: float) -> float:
-	var x: float = line.pixel(seconds)
+	var x := Vector2(line.pixel(seconds), 0).x
 	var fps: float = line.FPS
-	var first := _frame(menu_cursor_time(line, line.time_at(x - 8.0)), fps)
-	var last := _frame(menu_cursor_time(line, line.time_at(x + 8.0)), fps)
 	var frame := _frame(menu_cursor_time(line, seconds), fps)
-	var distance := last - first + 1
+	var distance := -1
 	var target := -1.0
 	for offset: float in track.get("midpoints", []):
 		var at := Cuts.key_origin(track) + offset
-		var point := _frame(at, fps)
-		if point > last:
+		var point_x: float = line.pixel(at)
+		# 入力と左右の境界を同じ単精度座標で比較し、ちょうど8pxは含める。
+		if x < Vector2(point_x - 8.0, 0).x:
 			break
-		if point >= first and inside(track, at) and absi(point - frame) < distance:
+		if x > Vector2(point_x + 8.0, 0).x or not inside(track, at):
+			continue
+		var steps := absi(_frame(at, fps) - frame)
+		if distance < 0 or steps < distance:
 			target = at
-			distance = absi(point - frame)
+			distance = steps
 	return target
 
 
