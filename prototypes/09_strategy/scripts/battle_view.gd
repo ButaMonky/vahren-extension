@@ -492,7 +492,10 @@ class ClassicShotLayer extends Node2D:
 			var alpha := clampf(looks[i * 4 + 1] / 255.0, 0.0, 1.0) if looks.size() >= (i + 1) * 4 else 1.0
 			var movetype := int(looks[i * 4 + 2]) if looks.size() >= (i + 1) * 4 else 0
 			var drop_degree := looks[i * 4 + 3] if looks.size() >= (i + 1) * 4 else 0.0
-			if not view.cull_rect.grow(48.0 + z).has_point(foot):
+			# 画面の外の弾は省く。戦場全体を覆うほど大きな弾は、中心が画面の外でも絵が画面に掛かるので、
+			# 弾の大きさの半分だけ広げて調べる。
+			var reach := maxf(absf(shots[k + 5]), absf(shots[k + 6])) * 0.5
+			if not view.cull_rect.grow(48.0 + z + reach).has_point(foot):
 				continue
 			# 浮いた弾の影は地面の層に描く（ユニットの下）
 			if ground and not bright and not look.ground and z > SHADOW_FROM:
