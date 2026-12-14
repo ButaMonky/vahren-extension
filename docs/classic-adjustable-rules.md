@@ -33,7 +33,8 @@
 | next_order と rush | rush の i 発目は一覧の i 番目を出す | `native/core/classic_core.cpp` の `spawn_part`（`order_cursor = i`） | #2101 |
 | 召喚の出る所 | 呼び手から目標の向きへ range（省略 96px）。簡易戦闘の処理だけは check があると目標の向こう側 32px | `native/core/battle_classic.cpp` の `order_classic_summon`（`reach`・`base`）。C++ なので CI で組み直す | #2114 |
 | 近接型と射撃型 | 最初の技の入口が func sword か forward なら近接型（敵へ寄る）。ほかは射撃型（近づかれると下がる） | `scripts/classic_skill.gd` の `melee_entry`（`scripts/combat_skill.gd` の `apply` が使う） | #2124 |
-| 近接型の「隣に敵がいる」 | 最初の技が届く所 + hand_px まで寄ったら、行動するまで歩かない。ほかの技が届くだけでは止まらない | `native/core/battle_move_style.cpp` の `classic_latched`。C++ なので CI で組み直す | #2124 |
+| 近接の技（func sword）が届く隙間 | 原作の hand_range（作品の context の unit_hand_range）。この作品は 16px | `scripts/classic_skill.gd` の `SWORD_HAND_PX`（check も range も無い sword だけ） | #2124 |
+| 近接型の「隣に敵がいる」 | 最初の技が届く所まで寄ったら、行動するまで歩かない。ほかの技が届くだけでは止まらない | `native/core/battle_move_style.cpp` の `classic_latched`。C++ なので CI で組み直す | #2124 |
 | 編成画面で作った隊長の技 | 兵種の技をそのまま使う | `scripts/battle_sim.gd` の `_leader_motion_types` | #2089 |
 
 ## まだ切り替えの欄が無いもの

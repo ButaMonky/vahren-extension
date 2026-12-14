@@ -66,14 +66,14 @@ float Battle::formation_left_px(const Unit &u, const Squad &sq) const {
 }
 
 // 隣に敵がいる（§22.3 の latch）：行動するまで歩かない。
-//   近接型：自分の最初の技（兵種の技）が届く所まで寄っている（届く距離 + hand_px 以内）。
+//   近接型：自分の最初の技（兵種の技）が届く所まで寄っている。
 //   射撃型：隙間が hand_px 以内。
 //   ほかの技が届くだけでは隣とみなさない（#2124。遠くまで届く一度きりの技を使った後、近接の兵が
 //   その場で止まり続けていた）。
 bool Battle::classic_latched(const Unit &u, const Unit &o) const {
 	const UnitType &t = types[u.type];
 	const float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
-	if (!t.ranged || classic_forward(t)) return gap <= t.reach + u.m_range + move_params.classic.hand_px / CLASSIC_PX;
+	if (!t.ranged || classic_forward(t)) return gap <= t.reach + u.m_range;
 	return gap * CLASSIC_PX <= move_params.classic.hand_px;
 }
 

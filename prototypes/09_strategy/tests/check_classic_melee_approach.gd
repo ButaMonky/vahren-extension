@@ -37,7 +37,7 @@ func _initialize() -> void:
 	var foe_hp: float = sim.hp[1]
 	var seq := _uses(sim, 1500)
 	var gap: float = sim.pos[0].distance_to(sim.pos[1])
-	_check(gap < 2.0, "近接の兵が敵のそばまで寄る（距離 %.1f マス）" % gap)
+	_check(gap < 2.0, "近接の兵が敵のそばまで寄る（距離 %.2f マス、半径 %s）" % [gap, sim.types[0].get("radius")])
 	_check(seq.count("sw") >= 1 and sim.hp[1] < foe_hp, "寄って近接の技を使う（%s、体力 %.0f → %.0f）" % [seq.slice(0, 6), foe_hp, sim.hp[1]])
 	print("check_classic_melee_approach: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
