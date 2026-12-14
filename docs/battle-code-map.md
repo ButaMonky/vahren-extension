@@ -19,7 +19,7 @@
  scripts/battle_sim.gd ── 戦闘の窓口。データを C++ へ渡し、命令を伝え、結果を配列で受け取る。
         │                Lua（命中・合図・対象選び・効果の周期）・召喚・勝ち条件・成長・巻き戻しもここから呼ぶ。
         ▼
- native/godot/battle_native.cpp ── C++ と Godot のつなぎ役（値の変換だけ。計算はしない）
+ native/godot/battle_native*.cpp ── C++ と Godot のつなぎ役（値の変換だけ。計算はしない）
         ▼
  native/core/battle_*.cpp ── 戦闘の計算そのもの（Godot に頼らない普通の C++）
         ▼
@@ -62,6 +62,22 @@
 6. 勝ち負けの判定 → 決まっていなければ召喚
 
 GDScript 側（`battle_sim.gd` の `step`）は、この C++ の1刻みの前後で、戦闘のイベント待ち・攻城の作戦（`siege.step`）・召喚物の時間切れ・勝ち条件・命中の Lua・合図・成長の数え上げを行います。
+
+## 2.5 つなぎ役（`native/godot/`）
+
+GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変えて渡すだけで、計算はしません。
+
+| ファイル | 中身 |
+|---|---|
+| `battle_native.h` | GDScript から呼べる関数の宣言 |
+| `battle_native.cpp` | 呼べる関数の一覧（`_bind_methods`）・準備・1刻み（Lua の呼び出しつき）・命令・照合値・途中保存 |
+| `battle_native_terrain.cpp` | 地図・地形・効果範囲・危ない場所・戦闘中の地形の変化 |
+| `battle_native_types.cpp` | 兵種のデータ（能力・攻撃の技・当たったときの効果・原作式の能力 vt）と規則を渡す。**兵種の欄を足すときは `add_unit_type`** |
+| `battle_native_skills.cpp` | 効果の定義・対象選び・召喚・HP の増減 |
+| `battle_native_classic.cpp` | 原作式の技（技の欄 → C++ の部品は `classic_part_from`） |
+| `battle_native_read.cpp` | 表示のために状態を読み出す（`get_*`） |
+
+新しい関数を GDScript から呼べるようにする手順：`battle_native.h` に宣言 → 役割の合うファイルに本体 → `battle_native.cpp` の `_bind_methods` に1行。
 
 ## 3. GDScript の部品（`scripts/`）
 
