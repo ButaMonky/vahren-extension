@@ -80,6 +80,7 @@ func _run() -> void:
 	var capture := OS.get_environment("VAHREN_BAND_CAPTURE")
 	if not capture.is_empty():
 		root.get_texture().get_image().save_png(capture)
+	_check_histogram_guides(graph)
 	layout._detach("histogram")
 	await create_timer(0.35).timeout
 	await _settle()
@@ -94,3 +95,32 @@ func _run() -> void:
 	board.free()
 	print("情報パネル 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# 線は描画環境により境界の左右（上下）1pxのどちらかに載る。
+func _line_matches(image: Image, point: Vector2i, step: Vector2i, expected: String) -> bool:
+	for offset: int in [-1, 0, 1]:
+		var pixel: Vector2i = point + step * offset
+		if Rect2i(Vector2i.ZERO, image.get_size()).has_point(pixel) and image.get_pixelv(pixel).to_html(false) == expected:
+			return true
+	return false
+
+
+# 4段とも実画面で左・中央・右の補助線、地色、横枠を独立に照合する。
+func _check_histogram_guides(graph: Control) -> void:
+	var image := root.get_texture().get_image()
+	var area: Rect2 = graph.plot.get_global_rect()
+	print("ヒストグラム描画範囲 ", area)
+	var step_y := area.size.y / 4.0
+	var background_x := roundi(area.position.x + area.size.x / 8.0)
+	for row in 4:
+		var y := roundi(area.position.y + (row + 0.5) * step_y)
+		for quarter: int in [1, 2, 3]:
+			var x := roundi(area.position.x + (area.size.x - 1.0) * quarter / 4.0)
+			var expected := "505050" if quarter == 2 else "404040"
+			_check(_line_matches(image, Vector2i(x, y), Vector2i.RIGHT, expected),
+				"段%d 補助線%d #%s" % [row + 1, quarter, expected])
+		var edge := roundi(area.position.y + (row + 1) * step_y)
+		_check(_line_matches(image, Vector2i(background_x, edge), Vector2i.DOWN, "909090"),
+			"段%d 枠 #909090" % [row + 1])
+		_check(image.get_pixel(background_x, y).to_html(false) == "303030", "段%d 地色" % [row + 1])

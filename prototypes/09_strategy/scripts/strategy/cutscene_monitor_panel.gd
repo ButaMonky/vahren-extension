@@ -198,14 +198,16 @@ func _sample() -> void:
 # 明るさとRGBの4段を画面幅に合わせる。
 func _draw_distribution() -> void:
 	var colors := [Color.WHITE, Color("e96969"), Color("63bf7e"), Color("77a8ff")]
+	# 内側の3本だけ実測色に合わせ、両端の線は従来色を保つ。
+	var guides := [Color("484848"), Color("404040"), Color("505050"), Color("404040"), Color("484848")]
 	var height := plot.size.y / 4.0
 	for c in 4:
 		var y := c * height
 		plot.draw_rect(Rect2(0, y, plot.size.x, height), Color("303030"))
 		for i in 5:
 			var x := (plot.size.x - 1) * i / 4.0
-			plot.draw_line(Vector2(x, y), Vector2(x, y + height), Color("484848"))
-		plot.draw_rect(Rect2(0, y, plot.size.x, height), Color("888888"), false)
+			plot.draw_line(Vector2(x, y), Vector2(x, y + height), guides[i])
+		plot.draw_rect(Rect2(0, y, plot.size.x, height), Color("909090"), false)
 		if channels.is_empty():
 			continue
 		var peak := 1
