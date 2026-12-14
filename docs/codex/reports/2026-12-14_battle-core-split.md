@@ -31,5 +31,6 @@
 - 組み立て：`scons platform=linux target=template_release`・`scons platform=windows use_mingw=yes target=template_release`（godot-cpp 4.5、MinGW-w64 13.2、作業用の環境）。SConstruct は変えていない（core/*.cpp を自動で拾う）。
 
 ## 残り
-- 段階2 地図の文書、段階3 classic_skill.gd・battle_sim.gd、段階4 battle_native.cpp、段階5 CPU の判断の差し替え口（#2023）。
+- 段階2 の地図の文書 `docs/battle-code-map.md` はこの PR に入れた（各ファイルの頭から参照するため）。段階3 classic_skill.gd・battle_sim.gd、段階4 battle_native.cpp、段階5 CPU の判断の差し替え口（#2023）。
 - 仕様書（docs/codex/tasks）の中の「battle_core.cpp の○○」という書き方は保護対象なので直していない。地図の文書で新しい場所を引けるようにする。
+- Windows 用 .dll は作業用の環境の MinGW-w64 13.2（posix）で組んだ。前の .dll（作者 PC か別の環境で組んだもの）より約12%小さいが、設定（SConstruct）は同じ。Windows 実機での起動は未確認（クラウドでは確かめられない）。
