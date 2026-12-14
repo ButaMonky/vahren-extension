@@ -17,3 +17,35 @@ Windows、Godot 4.7.2、隔離・無音。1920×1080と1366×768。editor_issue_
 ## 未完
 
 設定を切り替えて保存・復元できるところまで。文字ごとの個別演出、自動スクロール再生、長さの自動計算には未接続。同梱説明書の更新履歴にある改行なしの左向きスクロールも再生側の対象。実機のチェック後の画素・操作、色欄の差、同解像度の全面比較、作者確認が残る。
+
+## 追記：自動スクロールの再生未反映を案内（Dot）
+
+[担当確認 #228](https://github.com/ButaMonky/vahren-extension/issues/228#issuecomment-7692279314)。起点 `prototypes-02-09` の `0ba89baca6ca0857381e16acfbb92393318811c1`、独立コピー `<作業領域>/tipfix-iso-0ba89bac-1ded2f`、作業枝 `dot/1644-auto-scroll-tip`。製品と専用試験の独立レビューで停止指摘なし。
+
+`cutscene_text_style.gd` の自動スクロール欄だけに「EXでは設定を保存できますが、再生にはまだ反映されません。」を設定。隣の2項目、配置、入力処理、保存形式、再生処理、公開関数は変更なし。`editor_issue_1644_text_options.gd` は既存の合格条件を残し、枠と項目名、隣の項目、フォーカス、作品・選択・履歴の保持、中央欄の空白キーと取消を追加。
+
+Windows、Godot 4.7.2、headless・Dummy。専用・関連は 1920×1080 と 1366×768 の仮想画面で、外部の派生試験から `_settle()` だけを `process_frame` 2回に置き換えた。専用試験ではオン時の枠と項目名を `get_tooltip()`、空白キーでオフにした後は `tooltip_text` で判定。取消にはキー操作ではなく `undo_edit()` を使用。OSの吹き出し、実画面の画素、表示までの時間、AviUtl2とのホバー比較は未確認。上の画像は前回の比較であり、今回の案内を撮影したものではない。
+
+| 試験 | 変更前 成功／失敗 | 変更後 成功／失敗 |
+|---|---:|---:|
+| 本文下の設定（既存32＋追加18） | 44／6 | 50／0 |
+| 外部対照（1920×1080、枠・項目名のクリックと取消） | 20／3 | 23／0 |
+| 装飾・揃え | 対象外 | 82／0 |
+| 文字設定表示 | 対象外 | 38／0 |
+
+変更前の不一致はすべて中央欄の案内が空のため（各試験の終了1）。変更後は専用・関連170件と外部対照23件が成功。外部対照ではオフ時の枠と項目名、オン時の枠で同じ案内を取得し、クリックで 000 → 010 → 000、取消2回で元の作品に戻った。変更後の4試験と変更2本の `--check-only` は各終了0、標準エラーはいずれも0バイト。
+
+手操作での確認：
+
+1. テキスト帯を選び、本文下の自動スクロールの枠と項目名で案内を確認。
+2. 両隣の項目に同じ案内が出ないことを確認。
+3. 自動スクロールをクリック、空白キーで切り替え、1回ずつ取り消して元の状態を確認。
+
+範囲検査（`ISSUE-1644-text-options.md`、上記起点との差分）：
+
+```text
+OK  docs/codex/reports/2026-12-14_ISSUE-1644-text-options.md（いつでも可：docs/codex/reports/**）
+OK  prototypes/09_strategy/scripts/strategy/cutscene_text_style.gd（許可：prototypes/09_strategy/scripts/strategy/cutscene_text_style.gd）
+OK  prototypes/09_strategy/tests/editor_issue_1644_text_options.gd（許可：prototypes/09_strategy/tests/editor_issue_1644_text_options.gd）
+結果：OK 3 件、NG 0 件
+```
