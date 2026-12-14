@@ -1583,6 +1583,11 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("ground_field")
 	copy.erase("summon_wave")
 	copy["ranged"] = skill.kind != "fixed_strike"
+	# 原作式の技（#2124）：最初の技の入口が func sword か forward なら近接型（原作のユニット +0x1A4 = 0）。
+	#   近接型は敵へ寄って追い、射撃型は escape_range で下がる（動き方 classic）。今までは全部が射撃型になり、
+	#   近接の兵が敵の手前で下がり続けて戦わなかった。
+	if skill.kind == Classic.KIND and Classic.melee_entry(skill):
+		copy["ranged"] = false
 	match skill.kind:
 		"homing_shot":
 			copy["homing_shot"] = {"speed": skill.speed, "distance": skill.distance}

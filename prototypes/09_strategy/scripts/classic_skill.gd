@@ -767,12 +767,30 @@ static func weapon_tag(name: String) -> int:
 	return WEAPON_TAG_BASE + (name.hash() & 0x3FFFFFFF)
 
 
+# 近接型の技か（原作のユニット +0x1A4 = 0。解析資料 REF_SIMPLE_BATTLE_ENGINE.md §22.2、#2124）：
+#   入口の部品が func sword、または forward が on。
+static func melee_entry(skill: Dictionary) -> bool:
+	var parts: Variant = skill.get("parts")
+	if not parts is Dictionary or not parts.get(skill.get("entry", "")) is Dictionary:
+		return false
+	var entry: Dictionary = parts[skill.entry]
+	return String(entry.get("func", "")) == "sword" or _on(entry.get("forward", false))
+
+
+# 近接の技（func sword）が届く隙間（px）。原作は「隣の敵」＝ 距離 < hand_range + 両方の半径（解析資料 §3.1）。
+#   hand_range の既定は作品の context の unit_hand_range（このゲームは 16）。変えたいときはここ（#2124）。
+const SWORD_HAND_PX := 16.0
+
+
 # 兵種の射程（マス）。入口の部品の check（無ければ range）を 32px で割る。
+#   check も range も無い func sword は、隣の敵に届く SWORD_HAND_PX（#2124。今までは 0 で、触れるまで寄っても届かなかった）。
 static func reach_tiles(skill: Dictionary) -> float:
 	var parts: Variant = skill.get("parts")
 	if not parts is Dictionary or not parts.get(skill.get("entry", "")) is Dictionary:
 		return 0.0
 	var entry: Dictionary = parts[skill.entry]
+	if not entry.has("check") and not entry.has("range") and String(entry.get("func", "")) == "sword":
+		return SWORD_HAND_PX / PX_PER_TILE
 	return float(entry.get("check", entry.get("range", 0.0))) / PX_PER_TILE
 
 
