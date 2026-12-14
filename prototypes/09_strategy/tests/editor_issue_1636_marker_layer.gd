@@ -114,6 +114,7 @@ func _run() -> void:
 	board.end_edit_session()
 	_check(layer.target == 1 and layer._member == -1 and layer._fields.X.value == 0, "場面終了後に対象と補正を消す")
 	board.free()
+	await _check_mark_add_tooltip()
 	print("マークとレイヤー 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -132,3 +133,71 @@ func _right_click(win: Window, panel: Control) -> void:
 		event.global_position = point
 		event.pressed = pressed
 		win.push_input(event, true)
+
+
+
+# 検査用のポインターを同じ窓の座標に変換する。
+func _mark_tip_motion(panel: Control, at: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = panel.get_global_transform_with_canvas() * at
+	motion.global_position = motion.position
+	panel.get_window().push_input(motion, true)
+	await _settle()
+
+
+# ＋の既存当たり判定の縁と、隣接する見出し・行・閉じるを対照にする。
+func _mark_tip_region(board: Control, marks: Control, label: String) -> void:
+	var width := marks.size.x
+	var plus := Vector2(width - 35, 9)
+	var original: Dictionary = board.shot.duplicate(true)
+	var history: Dictionary = board.get_edit_history()
+	var ordered: Array = marks.rows.duplicate()
+	var selected: int = board._marker_index
+	var before: float = board.time
+	await _mark_tip_motion(marks, plus)
+	_check(marks.get_tooltip(plus) == "現在のフレームをマーク", label + " ＋中心の案内")
+	_check(marks.get_tooltip(Vector2(width - 46, 0)) == "現在のフレームをマーク", label + " ＋左上端の案内")
+	for at: Vector2 in [
+		Vector2(width - 46.25, 9), Vector2(width - 22, 9),
+		Vector2(width - 10, 9), Vector2(width - 35, 23), Vector2(width - 35, 36),
+	]:
+		_check(marks.get_tooltip(at).is_empty(), "%s 隣接点%sは案内なし" % [label, at])
+	await _mark_tip_motion(marks, Vector2(width - 46.25, 9))
+	_check(board.shot == original and board.get_edit_history() == history and marks.rows == ordered
+			and board._marker_index == selected and board.time == before, label + " ポインター移動だけでは作品・履歴・選択・順序を変えない")
+	await _click(marks, plus.x, -1)
+	var added: Array = board._markers()
+	_check(added.size() == ordered.size() + 1 and is_equal_approx(float(added.back().time), before)
+			and board._marker_index == added.size() - 1, label + " 左クリックでだけ現在位置を追加・選択")
+	_check(board.undo_edit() and board.shot == original, label + " 追加をUndoで戻せる")
+
+
+# 画面幅と所属窓ごとに、既存の押下と案内が同じ領域にあることを調べる。
+func _check_mark_add_tooltip() -> void:
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		await _settle()
+		var board := Board.new()
+		root.add_child(board)
+		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": [], "markers": [
+			{"name": "後", "time": 5.0}, {"name": "先", "time": 2.0},
+		]})
+		var marks := board._mark_panel
+		board._panel_layout._set_open("markers", true)
+		board.seek(3.25)
+		await _settle()
+		_check(marks.get_window() == root and marks.rows == [1, 0], str(extent) + " 統合一覧の時刻順")
+		await _mark_tip_region(board, marks, str(extent) + " 統合")
+		for other: Control in [board._scenes, board._objects]:
+			_check(other.get_tooltip(Vector2(other.size.x - 35, 9)).is_empty(), str(extent) + " 他の一覧は案内なし")
+		board._panel_layout._detach("markers")
+		await _settle()
+		_check(marks.get_window() != root, str(extent) + " 分離先は別Window")
+		await _mark_tip_region(board, marks, str(extent) + " 分離")
+		board._panel_layout._integrate("markers")
+		await _settle()
+		board.end_edit_session()
+		_check(marks.get_tooltip(Vector2(marks.size.x - 35, 9)).is_empty(), str(extent) + " 編集対象がない場合は案内なし")
+		board.free()

@@ -437,6 +437,15 @@ func _scene_pointer(event: InputEvent) -> bool:
 	return true
 
 
+# 既存の＋のクリック範囲だけに案内を出す。クリック処理は変えない。
+func _get_tooltip(at: Vector2) -> String:
+	if panel_id == "markers" and board != null and not board.shot.is_empty():
+		var plus := Rect2(size.x - 46.0, 0.0, 24.0, HEAD)
+		if plus.has_point(at):
+			return "現在のフレームをマーク"
+	return tooltip_text
+
+
 # 行の選択、表示、鍵は既存の編集操作を使う。
 func _gui_input(event: InputEvent) -> void:
 	if (panel_id == "scenes" and _scene_pointer(event)) or _list_pointer(event):
