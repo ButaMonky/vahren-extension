@@ -109,8 +109,43 @@ func _run() -> void:
 				await _settle()
 				win.get_texture().get_image().save_png(OS.get_environment("VAHREN_BAND_CAPTURE"))
 				_mouse(win,key,MOUSE_BUTTON_LEFT,false)
+			_check_pan_zoom(win, board)
 		board._panel_layout._integrate("preview")
 		await _settle()
 		board.free()
 	print("虫眼鏡 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed>0))
+
+
+# 中ボタンを離さずに拡縮し、次の移動が拡縮後の表示位置から始まることを確認する。
+func _check_pan_zoom(win: Window, board: Control) -> void:
+	var canvas: Control = board._canvas
+	var model: Dictionary = board.shot.duplicate(true)
+	var history: Dictionary = board.get_edit_history()
+	var time: float = board.time
+	var start := canvas.global_position + canvas.size * 0.5 + Vector2(108, 76)
+	var cursor := start + Vector2(26, 12)
+	for wheel in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		board._set_preview_percent(200)
+		_mouse(win, start, MOUSE_BUTTON_MIDDLE)
+		_move(win, cursor, MOUSE_BUTTON_MASK_MIDDLE)
+		var before: Vector2 = canvas._stage_view().affine_inverse() * (cursor - canvas.global_position)
+		_mouse(win, cursor, wheel, true, true)
+		_mouse(win, cursor, wheel, false, true)
+		var after: Vector2 = canvas._stage_view().affine_inverse() * (cursor - canvas.global_position)
+		var pan: Vector2 = canvas.current_pan()
+		var level := 220 if wheel == MOUSE_BUTTON_WHEEL_UP else 180
+		_check(canvas.editor_percent == level and before.distance_to(after) < 0.01, "中ドラッグ中の拡縮で指す点を維持")
+		_move(win, cursor + Vector2.RIGHT, MOUSE_BUTTON_MASK_MIDDLE)
+		_check(canvas.current_pan().distance_to(pan + Vector2.RIGHT) < 0.01, "拡縮後も右へ1pxだけ移動")
+		_mouse(win, cursor + Vector2.RIGHT, MOUSE_BUTTON_MIDDLE, false)
+	for direction in [Vector2.ONE, -Vector2.ONE]:
+		board._set_preview_percent(200, direction * 9000)
+		_mouse(win, cursor, MOUSE_BUTTON_MIDDLE)
+		_mouse(win, cursor, MOUSE_BUTTON_WHEEL_DOWN, true, true)
+		_mouse(win, cursor, MOUSE_BUTTON_WHEEL_DOWN, false, true)
+		var edge: Vector2 = canvas.current_pan()
+		_move(win, cursor - direction, MOUSE_BUTTON_MASK_MIDDLE)
+		_check(canvas.current_pan().distance_to(edge - direction) < 0.01, "縮小で端に達した位置から内側に1px")
+		_mouse(win, cursor - direction, MOUSE_BUTTON_MIDDLE, false)
+	_check(board.shot == model and board.get_edit_history() == history and board.time == time, "中ドラッグと拡縮で作品・履歴・時刻は不変")

@@ -127,6 +127,10 @@ func _surface_input(event: InputEvent, surface: Control) -> void:
 			var target := clampi(roundi(current * (1.1 if up else 0.9)), 10, 4000)
 			var anchor: Vector2 = event.position - canvas.size * 0.5
 			board._set_preview_percent(target, anchor + (canvas.current_pan() - anchor) * target / current)
+			# 中ドラッグ中は、端の制限を反映した拡縮後の位置から移動を続ける。
+			if _panning:
+				_start = event.position
+				_offset = canvas.current_pan()
 		else:
 			board._step_timeline_frame(-1 if up else 1)
 	else:
