@@ -11,7 +11,7 @@
 #                "summon_max", "finance": 作品の元の数}}
 #   能力は profile.stats があればその数（作品の元の数）。無ければ兵種の欄の数（Ex の単位）。
 #   耐性は兵種の consti（{属性の id: 段階}）を、属性の一覧（attributes.json か stage の _attributes）の
-#   name と order（並び順）で文にする。段階の名前・色・「普通」の段階は rules.json の
+#   name と order（並び順）で文にする。panel_hidden の属性は出さない。段階の名前・色・「普通」の段階は rules.json の
 #   unit_resist_levels・unit_resist_colors・unit_resist_normal。
 extends RefCounted
 
@@ -103,7 +103,7 @@ static func resist_rows(def: Dictionary, attributes: Dictionary, rules: Dictiona
 		if not (v is int or v is float):
 			continue
 		var level := clampi(int(v), 0, levels.size() - 1)
-		if level == normal:
+		if level == normal or _attribute_hidden(attributes, String(id)):
 			continue
 		var name := attribute_name(attributes, String(id))
 		out.append({"id": String(id), "name": name, "level": level, "order": _attribute_order(attributes, String(id)),
@@ -173,6 +173,12 @@ static func _trim(s: String) -> String:
 	while out.begins_with("　") or out.ends_with("　"):
 		out = out.trim_prefix("　").trim_suffix("　").strip_edges()
 	return out
+
+
+# 属性の一覧で panel_hidden の属性は情報パネルに出さない（#2084。原作で表示名を空白で枠の外へ押し出して隠している属性など）。
+static func _attribute_hidden(attributes: Dictionary, id: String) -> bool:
+	var entry: Variant = attributes.get(id)
+	return entry is Dictionary and bool(entry.get("panel_hidden", false))
 
 
 static func _attribute_order(attributes: Dictionary, id: String) -> float:

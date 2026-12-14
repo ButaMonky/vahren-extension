@@ -25,6 +25,10 @@ var rules := {}
 # 編成：teams[陣営] = [{"leader": 兵種, "troops": [{"type": 兵種, "count": 人数}]}]
 var teams: Array = [[], []]
 
+# 読んだ戦場を覚えておく（#2084）。戦闘から [Backspace] で戻ったとき、大きな戦場のファイルを読み直さない。
+#   ファイルの更新時刻が変わっていたら読み直す。static なので場面を替えても残る。
+static var _cache := {}   # {"file", "time", "stage", "units", "attributes"}
+
 var _font: Font
 var _stage_pick := OptionButton.new()
 var _search := LineEdit.new()
@@ -151,14 +155,22 @@ func _load_stage(file: String) -> void:
 	for i in _stage_pick.item_count:
 		if _stage_pick.get_item_text(i) == file:
 			_stage_pick.select(i)
-	var loaded: Variant = Loader.load_json("res://data/" + file)
-	stage = loaded if loaded is Dictionary else {}
-	if not stage.is_empty():
-		var extra: Variant = Loader.load_json(TEST_UNITS)
-		stage = SquadBuilder.with_test_units(stage, extra.get("units", {}) if extra is Dictionary and extra.get("units") is Dictionary else {})
-	units = Loader.units_for(stage) if not stage.is_empty() else {}
-	var attrs: Variant = stage.get("_attributes")
-	attributes = attrs if attrs is Dictionary else Loader.UnitStats.load_attributes()
+	var path := "res://data/" + file
+	var time := FileAccess.get_modified_time(path)
+	if _cache.get("file") == file and _cache.get("time") == time:
+		stage = _cache.stage
+		units = _cache.units
+		attributes = _cache.attributes
+	else:
+		var loaded: Variant = Loader.load_json(path)
+		stage = loaded if loaded is Dictionary else {}
+		if not stage.is_empty():
+			var extra: Variant = Loader.load_json(TEST_UNITS)
+			stage = SquadBuilder.with_test_units(stage, extra.get("units", {}) if extra is Dictionary and extra.get("units") is Dictionary else {})
+		units = Loader.units_for(stage) if not stage.is_empty() else {}
+		var attrs: Variant = stage.get("_attributes")
+		attributes = attrs if attrs is Dictionary else Loader.UnitStats.load_attributes()
+		_cache = {"file": file, "time": time, "stage": stage, "units": units, "attributes": attributes} if not stage.is_empty() else {}
 	var r: Variant = Loader.load_json("res://data/rules.json")
 	rules = r if r is Dictionary else {}
 	_profile.face_colorkey = stage.get("face_colorkey")

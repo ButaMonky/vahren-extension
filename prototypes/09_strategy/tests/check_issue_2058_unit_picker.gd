@@ -102,6 +102,9 @@ func _initialize() -> void:
 		duel_sim.step()
 	_check(duel_sim.hp[1] == duel_sim.max_hp[1] and duel_sim.hp[0] < duel_sim.max_hp[0] and duel_sim.pos[0].distance_to(start_pos) < 1.0,
 		"かかしは殴られても攻撃し返さず、歩かない")
+	# #2084：panel_hidden の属性は情報パネルに出さない。
+	var hidden_rows := Profile.resist_rows({"consti": {"h1": 10, "a2": 10}}, {"h1": {"name": "隠す", "panel_hidden": true}, "a2": {"name": "二番"}}, {})
+	_check(hidden_rows.size() == 1 and hidden_rows[0].id == "a2", "panel_hidden の属性は出さない")
 	print("check_issue_2058_unit_picker: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
