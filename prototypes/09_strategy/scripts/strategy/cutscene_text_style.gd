@@ -1,6 +1,11 @@
 # テキスト設定。2.1.21a の文字装飾・揃えメニューの順序。
 extends RefCounted
 
+const OPTIONS := {
+	"individual": "文字毎に個別オブジェクト",
+	"auto_scroll": "自動スクロール",
+	"auto_length": "オブジェクトの長さを自動調節",
+}
 const DECORATIONS := ["標準文字", "影付き文字", "影付き文字(薄)", "縁取り文字", "縁取り文字(細)", "縁取り文字(太)", "縁取り文字(角)"]
 const ANCHORS := [
 	"左寄せ[上]", "中央揃え[上]", "右寄せ[上]",
@@ -14,7 +19,7 @@ const ANCHORS := [
 static func valid(style: Variant) -> bool:
 	if not style is Dictionary:
 		return false
-	for key: String in ["bold", "italic", "plain_default"]:
+	for key: String in ["bold", "italic", "plain_default"] + OPTIONS.keys():
 		if not style.get(key, false) is bool:
 			return false
 	for key: String in ["decoration", "anchor"]:
@@ -180,3 +185,48 @@ static func add_body(board: Control, body: TextEdit) -> void:
 	for style: String in ["scroll", "scroll_focus", "grabber", "grabber_highlight", "grabber_pressed"]:
 		inner.add_theme_stylebox_override(style, StyleBoxEmpty.new())
 	inner.share(rail)
+
+
+# 入力とフォーカスは標準のチェックボックスを使い、実機の枠・文字間隔を揃える。
+class TextOption extends CheckBox:
+	func _init() -> void:
+		custom_minimum_size.y = 22
+		clip_text = true
+		text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
+		add_theme_font_size_override("font_size", 13)
+		add_theme_constant_override("h_separation", 6)
+		var space := ImageTexture.create_from_image(Image.create(24, 22, false, Image.FORMAT_RGBA8))
+		for icon: String in ["checked", "unchecked", "checked_disabled", "unchecked_disabled"]:
+			add_theme_icon_override(icon, space)
+		for state: String in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
+			add_theme_stylebox_override(state, StyleBoxEmpty.new())
+			add_theme_color_override("font_color" if state == "normal" else "font_" + state + "_color", Color.WHITE)
+
+	func _draw() -> void:
+		var box := Rect2(0, (size.y - 22) * 0.5, 24, 22)
+		if is_hovered():
+			draw_rect(box, Color("606060"))
+		draw_rect(box.grow(-0.5), Color.WHITE if has_focus() else Color("909090"), false, 1)
+		draw_rect(box.grow(-1.5), Color("646464"), false, 1)
+		if button_pressed:
+			draw_polyline(PackedVector2Array([Vector2(5,11), Vector2(10,16), Vector2(19,5)]), Color.WHITE, 2, true)
+
+
+static func add_options(board: Control, track: Dictionary) -> void:
+	var rows := VBoxContainer.new()
+	rows.name = &"StoryTextOptions"
+	rows.add_theme_constant_override("separation", 2)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 6)
+	margin.add_theme_constant_override("margin_right", 6)
+	margin.add_theme_constant_override("margin_top", 2)
+	board._fields.add_child(margin)
+	margin.add_child(rows)
+	for key: String in OPTIONS:
+		var option := TextOption.new()
+		option.name = "StoryText_" + key
+		option.text = OPTIONS[key]
+		option.button_pressed = track.get("text_style", {}).get(key, false)
+		option.toggled.connect(_choose_style.bind(key, board, track))
+		rows.add_child(option)
