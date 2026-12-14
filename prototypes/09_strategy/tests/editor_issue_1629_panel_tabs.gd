@@ -238,3 +238,74 @@ func _reverse_order(board: Board) -> void:
 		and _preview.get_global_rect().end.x <= _timeline.get_global_rect().position.x
 		and _timeline.get_global_rect().end.x <= _inspector.get_global_rect().position.x,
 		"グループを先頭に移し解除したときは元の下見、時間軸の順に並ぶ")
+	await _restore_after_roundtrip(board)
+
+
+# 「ウィンドウの移動」の接続を使い、タブを選択しないまま単独の設定枠を動かす。
+func _move_inspector(board: Board, label: String) -> void:
+	var placement := _open(board, "inspector")
+	if not placement:
+		return
+	var item := _index(placement, "ウィンドウの移動")
+	var order := placement.get_item_submenu_node(item) if item >= 0 else null
+	var action := _index(order, label) if order else -1
+	if _check(action >= 0 and not order.is_item_disabled(action), "設定だけを" + label):
+		order.id_pressed.emit(order.get_item_id(action))
+	placement.get_parent().hide()
+	await _settle()
+
+
+# 下見と時間軸をまとめ、間の設定だけを往復しても下見が先頭に戻ることを確認する。
+func _restore_after_roundtrip(board: Board) -> void:
+	var original := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	_choose(_open(board, "timeline"), "ウィンドウのグループから外す")
+	await _settle()
+	await _move_inspector(board, "上に移動")
+	_check(_preview.get_global_rect().end.x <= _inspector.get_global_rect().position.x
+		and _inspector.get_global_rect().end.x <= _timeline.get_global_rect().position.x,
+		"往復前は下見、設定、時間軸の順に並ぶ")
+	_choose(_open(board, "timeline"), "ウィンドウのグループを作成")
+	await _settle()
+	await _join(board, "preview", false)
+	await _move_inspector(board, "下に移動")
+	_check(_shown(_preview) and _shown(_inspector) and not _timeline.is_visible_in_tree()
+		and _preview.get_global_rect().end.x <= _inspector.get_global_rect().position.x,
+		"単独の設定をタブの後へ移す")
+	await _move_inspector(board, "上に移動")
+	_check(_shown(_preview) and _shown(_inspector) and not _timeline.is_visible_in_tree()
+		and _inspector.get_global_rect().end.x <= _preview.get_global_rect().position.x,
+		"設定だけを戻しても下見のタブが選択されたまま")
+	await _click(board, "preview", MOUSE_BUTTON_RIGHT)
+	_choose(board.find_child("StoryWindowPlacement", true, false) as PopupMenu, "ウィンドウのグループから外す")
+	await _settle()
+	_check(_shown(_preview) and _shown(_inspector) and _shown(_timeline)
+		and _preview.get_global_rect().end.x <= _inspector.get_global_rect().position.x
+		and _inspector.get_global_rect().end.x <= _timeline.get_global_rect().position.x,
+		"設定の往復後に外した下見が元の先頭に戻る")
+	_check(_tab(board, "preview") == null and _tab(board, "timeline") != null,
+		"往復後も時間軸の単独タブを残す")
+	_check(board.selected == 0 and board.shot == original and board.get_edit_history() == history,
+		"設定の往復と解除で字幕の選択、台本、履歴が変わらない")
+	await _move_past_adjacent_tabs(board)
+
+
+# 単独の設定が隣り合う二枚をまたぐ時に、二枚の復帰順を逆にしない。
+func _move_past_adjacent_tabs(board: Board) -> void:
+	_choose(_open(board, "timeline"), "ウィンドウのグループから外す")
+	await _settle()
+	board._panel_layout.reorder_panel("inspector", 2)
+	await _settle()
+	_check(_preview.get_global_rect().end.x <= _timeline.get_global_rect().position.x
+		and _timeline.get_global_rect().end.x <= _inspector.get_global_rect().position.x,
+		"下見と時間軸を隣り合わせに置く")
+	_choose(_open(board, "preview"), "ウィンドウのグループを作成")
+	await _settle()
+	await _join(board, "timeline", true)
+	await _move_inspector(board, "上に移動")
+	_choose(_open(board, "timeline"), "ウィンドウのグループから外す")
+	await _settle()
+	_check(_shown(_preview) and _shown(_inspector) and _shown(_timeline)
+		and _inspector.get_global_rect().end.x <= _preview.get_global_rect().position.x
+		and _preview.get_global_rect().end.x <= _timeline.get_global_rect().position.x,
+		"設定を先頭に移した後も、下見、時間軸の順で外せる")

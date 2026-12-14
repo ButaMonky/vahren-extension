@@ -23,6 +23,7 @@ const TITLES := {"preview": "プレビュー編集", "inspector": "オブジェ�
 const CREATE_GROUP := 100
 const LEAVE_GROUP := 101
 var _groups: Array[Dictionary] = []
+var _tab_origin := {}
 var _areas: Array = [["media1", "media2", "media3", "media4", "markers", "scenes"], ["objects", "inspector", "color"], ["preview"], ["text", "timeline", "curve", "layer"], ["player", "histogram", "log", "system"]]
 var _panels: Dictionary
 var _frame: Control
@@ -91,6 +92,8 @@ func _remember(node: Control) -> void:
 
 # 左右の列が全高を使い、中央の行は空のエリアを詰めて配置する。
 func _arrange() -> void:
+	# タブの追加・解除や窓の開閉を越えて、古い配置を使い回さない。
+	_tab_origin.clear()
 	_outline.queue_redraw()
 	if _frame:
 		_remember(_frame)
@@ -239,8 +242,18 @@ func reorder_panel(id: String, index: int) -> void:
 	var slot: String = id if group.is_empty() else group.tabs[0]
 	if index < 0 or index >= slots.size() or slots[index] == slot:
 		return
+	# 単独枠の移動では、他のタブの解除位置も含めた元の並びを記憶する。
+	# 一枚だけのタブも単独枠として扱う。複数枚の組を動かすときは従来どおり。
+	var origin := {}
+	if group.get("tabs", []).size() <= 1 and slots.any(
+			func(key: String) -> bool: return _group_of(key).get("tabs", []).size() > 1):
+		origin = _tab_origin.get(area, {"slots": slots.duplicate(), "panels": _areas[area].duplicate()})
 	slots.erase(slot)
 	slots.insert(index, slot)
+	if not origin.is_empty() and slots == origin.slots:
+		_areas[area] = origin.panels
+		_arrange()
+		return
 	# 加入順はタブの順番にのみ使い、分離時の並びは移動前の相対順を保つ。
 	var previous: Array = _areas[area]
 	_areas[area] = []
@@ -253,6 +266,8 @@ func reorder_panel(id: String, index: int) -> void:
 		if _closed.has(previous[i]) or _windows.has(previous[i]):
 			_areas[area].insert(i, previous[i])
 	_arrange()
+	if not origin.is_empty():
+		_tab_origin[area] = origin
 
 
 # 各パネルのメニューに配置を追加する。
