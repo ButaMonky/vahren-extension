@@ -20,15 +20,20 @@ func _run() -> void:
 		for prop: String in rows:
 			if rows[prop].caption.is_visible_in_tree():
 				names.append(rows[prop].caption.text)
-		_check(names == ["X", "Y", "不透明度", "表示速度", "文字色", "影・縁色"], str(names))
+		_check(names == ["X", "Y", "Z", "中心X", "中心Y", "中心Z", "X軸回転", "Y軸回転", "Z軸回転", "拡大率", "縦横比", "透明度", "サイズ", "字間", "行間", "表示速度", "文字色", "影・縁色"], str(names))
 		var speaker := board.find_child("TextSpeaker", true, false)
 		_check(not speaker.is_visible_in_tree() and board.find_child("TextBody", true, false).is_visible_in_tree(), "通常は本文だけ")
 		_check(not board._property_details.visible and not board.find_child("StoryTrackRemove", true, false).visible, "通常表示に内部の詳細を混ぜない")
-		_check(board.find_child("StoryAudioMix", true, false).visible, "場面共通の音量はテキスト固有欄から独立")
+		_check(not board.find_child("StoryAudioMix", true, false).visible, "音量は補助欄へ")
+		var picker := board.find_child("StoryTextFont", true, false) as OptionButton
+		_check(picker.is_visible_in_tree() and picker.text == "Yu Gothic UI" and picker.item_count > 1, "書体一覧")
+		_check(picker.size.y == 22 and rows.text_size.input.value == 40.0, "書体欄22px、サイズ40 %s" % picker.size)
+		_check(picker.global_position.y > rows.reveal_speed.input.global_position.y and picker.global_position.y < rows.color.input.global_position.y, "表示速度と文字色の間")
 		if path:
 			root.get_texture().get_image().save_png(path if extent.x == 1920 else path.get_basename() + "-small.png")
 		board._show_aux_bars(true)
 		await _settle()
+		_check(board.find_child("StoryAudioMix", true, false).visible, "補助表示で音量に戻れる")
 		_check(board._property_details.visible, "補助表示でキー設定に戻れる")
 		_check(speaker.is_visible_in_tree() and rows.outline_size.input.is_visible_in_tree(), "従来欄に戻せる")
 		board._inspector._toggle("object")
@@ -37,6 +42,41 @@ func _run() -> void:
 		await _settle()
 		_check(not rows.outline_size.input.is_visible_in_tree() and rows.outline_color.input.is_visible_in_tree(), "開閉でも混在しない")
 		_check(board.shot == original, "切替前後で値を保つ")
+		var body := board.find_child("TextBody", true, false) as TextEdit
+		body.text = "テスト\nABC"
+		body.text_changed.emit()
+		await _settle()
+		var geometry := preload("res://scripts/strategy/cutscene_object_geometry.gd")
+		var canvas := board._canvas
+		var first: Rect2 = geometry._text_bounds(canvas, canvas._pose.texts[0])
+		rows.text_size.input.value = 68.0
+		await _settle()
+		var big: Rect2 = geometry._text_bounds(canvas, canvas._pose.texts[0])
+		_check(big.size.x > first.size.x and big.size.y > first.size.y, "サイズ変更と選択枠")
+		rows.letter_spacing.input.value = 12.0
+		rows.line_spacing.input.value = 21.0
+		await _settle()
+		var spaced: Rect2 = geometry._text_bounds(canvas, canvas._pose.texts[0])
+		_check(spaced.size.x > big.size.x and is_equal_approx(spaced.size.y - big.size.y, 21.0), "字間・行間 %s %s" % [big,spaced])
+		rows.text_size.input.value = 68.25
+		rows.letter_spacing.input.value = 12.4
+		await _settle()
+		var fractional: Rect2 = geometry._text_bounds(canvas, canvas._pose.texts[0])
+		_check(fractional.size.x > spaced.size.x + 1.0 and fractional.size.y > spaced.size.y, "字間とサイズの小数を反映")
+		var font: Font = board._canvas._default_text_font()
+		var sample := "あいうえお"
+		var exact := roundi(font.get_string_size(sample, HORIZONTAL_ALIGNMENT_LEFT, -1, 40).x)
+		var metrics: Dictionary = board._canvas.TextFace.metrics({"text_size":40.0, "letter_spacing":0.4})
+		var wrapped: Array = board._canvas.wrap_text_lines(sample, exact, font, metrics)
+		_check(wrapped.size() == 2 and wrapped[0].width <= exact and wrapped[1].end == sample.length(), "端数で収まらない末尾を折り返す")
+		if picker.item_count > 1:
+			var family := picker.get_item_text(1)
+			picker.select(1)
+			picker.item_selected.emit(1)
+			await _settle()
+			_check(canvas._frame_layout(canvas._pose.texts[0]).family == family and board.Cuts.validate(board.shot).is_empty(), "書体を反映")
+			_check(board.undo_edit() and not board._current().has("font_family"), "書体を取り消し")
+			_check(board.redo_edit() and board._current().get("font_family") == family, "書体を再適用")
 		board.free()
 	print("文字設定表示 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))

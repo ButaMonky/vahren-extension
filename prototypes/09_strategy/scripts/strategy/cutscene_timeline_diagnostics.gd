@@ -118,8 +118,11 @@ static func _overflow_message(shot: Dictionary, track: Dictionary, at: float, ca
 			windows.append(window)
 	var p: Dictionary = frame.pose
 	var font := _font_for_check(String(frame.get("font", "")), cache)
+	var metrics := Canvas.TextFace.metrics(p)
+	font = Canvas.TextFace.styled(font, frame.get("font_family", ""), metrics.spacing)
+	var size_px: int = metrics.size
 	var text := String(p.text)
-	var lines := Canvas.wrap_text_lines(text, roundi(float(p.line_width)), font)
+	var lines := Canvas.wrap_text_lines(text, roundi(float(p.line_width)), font, metrics)
 	var left: bool = p.get("align", "center") == "left"
 	var outline := float(p.get("outline_size", 0.0))
 	var boxes: Array[Rect2] = []
@@ -129,9 +132,9 @@ static func _overflow_message(shot: Dictionary, track: Dictionary, at: float, ca
 		if text.substr(int(line.start), int(line.end) - int(line.start)).strip_edges().is_empty():
 			continue
 		var width := float(line.width)
-		var baseline := Vector2(float(p.x) if left else float(p.x) - width / 2.0, float(p.y) + i * Canvas.TEXT_LINE_SPACING)
-		var box := Rect2(baseline - Vector2(0.0, font.get_ascent(Canvas.TEXT_FONT_SIZE)),
-			Vector2(width, font.get_height(Canvas.TEXT_FONT_SIZE))).grow(outline)
+		var baseline := Vector2(float(p.x) if left else float(p.x) - width / 2.0, float(p.y) + i * Canvas.text_step(p))
+		var box := Rect2(baseline - Vector2(0.0, font.get_ascent(size_px) * metrics.ratio),
+			Vector2(width, font.get_height(size_px) * metrics.ratio)).grow(outline)
 		boxes.append(box)
 		numbers.append(i + 1)
 	if boxes.is_empty():
