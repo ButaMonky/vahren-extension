@@ -9,6 +9,7 @@ var _mode := Mode.SCROLL
 var _moved := false
 var _scroll := 0.0
 var _height := 0.0
+var _first_pending := -1.0
 var _original_scale := 0.0
 var _start := 0.0
 var _panel_origin := Vector2.ZERO
@@ -125,7 +126,8 @@ func can_step_height(line: Control, step: int) -> bool:
 
 func step_height(line: Control, step: int) -> void:
 	if can_step_height(line, step):
-		_set_height(line, _next_height(line.row_height, step), line._scroll_y() / line.row_height)
+		var first: float = _first_pending if _first_pending >= 0 else line._scroll_y() / line.row_height
+		_set_height(line, _next_height(line.row_height, step), first)
 
 
 func _set_height(line: Control, height: float, first: float) -> void:
@@ -135,4 +137,20 @@ func _set_height(line: Control, height: float, first: float) -> void:
 	line.refresh_height()
 	var scroll := line.get_parent() as ScrollContainer
 	if scroll:
-		scroll.set_deferred("scroll_vertical", roundi(first * line.row_height))
+		# 同じフレームの入力をまとめ、新しい高さで再配置されたときに戻す。
+		_first_pending = first
+		var apply := _apply_height.bind(line, scroll)
+		if not scroll.sort_children.is_connected(apply):
+			scroll.sort_children.connect(apply)
+		scroll.queue_sort()
+
+
+func _apply_height(line: Control, scroll: ScrollContainer) -> void:
+	# 最小高さの更新より先に古い範囲で再配置が走ることがある。
+	if is_instance_valid(line) and line.get_parent() == scroll:
+		var bar := scroll.get_v_scroll_bar()
+		if bar.max_value < line.custom_minimum_size.y and bar.max_value - bar.page < _first_pending * line.row_height:
+			return
+		scroll.scroll_vertical = roundi(_first_pending * line.row_height)
+	scroll.sort_children.disconnect(_apply_height.bind(line, scroll))
+	_first_pending = -1.0
