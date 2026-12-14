@@ -29,6 +29,7 @@ const MediaPosition := preload("cutscene_media_position.gd")
 const SharedEdge := preload("cutscene_shared_edge.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
+const BandSplit := preload("cutscene_band_split.gd")
 const ChoicePresets := preload("cutscene_choice_presets.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const GpuPresets := preload("cutscene_gpu_presets.gd")
@@ -1151,6 +1152,7 @@ class Timeline extends Control:
 		workbench._duplicate_selection = false
 		workbench._ctrl_bands = not selected.is_empty()
 		workbench._individual_bands = not select_group_on_click
+		workbench._sync_split_button()
 		workbench._sync_key_controls()
 		queue_redraw()
 
@@ -4624,6 +4626,9 @@ func _split_current_track(at := -1.0, point_preview := {}) -> void:
 	if at < 0.0:
 		if _track_split.disabled:
 			return
+		if BandSplit.active(self):
+			_split_selected_bands()
+			return
 		at = time
 	if track.is_empty() or track.get("locked", false):
 		return
@@ -4647,6 +4652,28 @@ func _split_current_track(at := -1.0, point_preview := {}) -> void:
 	_show_track_status("")
 	_update_kind_choice()
 	_rebuild()
+	_changed("トラックを分割", before)
+
+
+# 分割後は元の焦点だけを残す。分割した場合はその右片に移る。
+func _split_selected_bands() -> void:
+	var result := BandSplit.plan(self)
+	var problem: String = result.problem
+	if problem.is_empty():
+		problem = Composition.replacement_problem(result.shot, _project, _origin)
+	if not problem.is_empty():
+		_show_track_status(problem)
+		return
+	var before := _edit_view()
+	pause()
+	shot.tracks = result.shot.tracks
+	_band_selection.clear()
+	_key_selection.clear()
+	if result.primary >= 0:
+		_band_selection[shot.tracks[result.primary].id] = true
+	select_track(result.primary, true)
+	_layer_cursor = before.layer_cursor
+	_update_kind_choice()
 	_changed("トラックを分割", before)
 
 
@@ -4692,7 +4719,10 @@ func _sync_split_button() -> void:
 		reason = "先に分割する帯を選んでください。"
 	elif time < float(track.start) + TRACK_MIN_LENGTH - 0.000001 or time > float(track.end) - TRACK_MIN_LENGTH + 0.000001:
 		reason = "再生位置を帯の中に置き、左右に0.01秒以上残してください。"
-	_action_state(_track_split, reason, "選んだ帯を再生位置で前後に分けます。")
+	var split_reason := reason
+	if BandSplit.active(self):
+		split_reason = "再生位置を選んだ帯の中に置いてください。" if BandSplit.targets(self).is_empty() else ""
+	_action_state(_track_split, split_reason, "選んだ帯を再生位置で前後に分けます。")
 	if _reveal_band != null:
 		_reveal_band.disabled = track.is_empty() or _display != 0
 	var trim_reason := reason

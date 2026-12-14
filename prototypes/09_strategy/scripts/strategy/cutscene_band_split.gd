@@ -1,0 +1,67 @@
+# 編集メニュー・Sで、選択帯のうち再生位置をまたぐものだけを一度に分ける。
+extends RefCounted
+
+const Cuts := preload("cutscene_sample.gd")
+const Groups := preload("cutscene_band_groups.gd")
+
+
+static func active(board: Control) -> bool:
+	return board._ctrl_bands or board._band_selection.size() > 1
+
+
+static func targets(board: Control) -> Dictionary:
+	var ids: Dictionary = board._command_band_ids(false)
+	var result := {}
+	for track: Dictionary in board.shot.tracks:
+		if ids.has(track.id) and board.time >= track.start + board.TRACK_MIN_LENGTH - 0.000001 \
+				and board.time <= track.end - board.TRACK_MIN_LENGTH + 0.000001:
+			result[track.id] = true
+	return result
+
+
+# 参照元と参照先を一緒に選んでも、片方だけ分割した状態を作らない。
+static func plan(board: Control) -> Dictionary:
+	var ids := targets(board)
+	if ids.is_empty():
+		return {"problem": "再生位置を選んだ帯の中に置いてください。"}
+	var shot: Dictionary = board.shot
+	var reserved := {}
+	var pairs := {}
+	for track: Dictionary in shot.tracks:
+		reserved[track.id] = true
+		reserved[track.get("split_group", track.id)] = true
+		if ids.has(track.get("bone_emitter", {}).get("portrait", "")):
+			return {"problem": "粒子の発生に使う立ち絵は、粒子帯で骨の指定を外してから分割してください。"}
+		if ids.has(track.get("followup", {}).get("parent", "")) or (ids.has(track.id) and track.has("followup")):
+			return {"problem": "粒子連鎖で使う帯は、連鎖の設定を外してから分割してください。"}
+		var group := Groups.group_of(track)
+		if ids.has(track.id) and not group.is_empty():
+			pairs[group] = 0
+	var names := Groups.fresh(shot, pairs.size() * 2)
+	var offset := 0
+	for group: String in pairs:
+		pairs[group] = offset
+		offset += 2
+	var draft := shot.duplicate()
+	var arranged := []
+	var primary := -1
+	var serial := 0
+	for index in shot.tracks.size():
+		var track: Dictionary = shot.tracks[index]
+		if ids.has(track.id):
+			serial += 1
+			while reserved.has("split_%d" % serial):
+				serial += 1
+			var halves := Cuts.split_parts(track, board.time, "split_%d" % serial)
+			var group := Groups.group_of(track)
+			if pairs.has(group):
+				# 元の組のうち分割しなかった帯は、左右のどちらにも混ぜない。
+				halves[0].band_group = names[pairs[group]]
+				halves[1].band_group = names[pairs[group] + 1]
+			arranged.append_array(halves)
+		else:
+			arranged.append(track)
+		if index == board.selected:
+			primary = arranged.size() - 1
+	draft.tracks = arranged
+	return {"problem": Cuts.validate(draft), "shot": draft, "primary": primary}
