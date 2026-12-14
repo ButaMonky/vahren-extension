@@ -21,8 +21,8 @@
 | 浮いた弾の地面の影 | 付けない | 決まりのデータ・舞台の `classic_shot_shadow`（true＝付ける・Ex の既定、false＝付けない） | #2099 |
 | image = @@ | 使った人のユニットの絵を弾にする | `scripts/battle_view.gd` の `_caster_texture` | #2099 |
 | 向きに合わせて回す絵（d360）の向き | 絵は上向きに描く決まり | `scripts/classic_shot_looks.gd` の `angle`（90 度足している所）。部品ごとには `d360_adj` で足せる | #2105 |
-| 戦況の台詞：軍の方針（hold・advance・even・push・back）が変わると、兵が少し待ってから方針に合う台詞を話す | 方針ごとに待ちを乱数で決める（200 コマ × hold 0.6・advance 0.3・ほか 0.8）。技の台詞の後 75 コマは話さない。最近の台詞は選び直す | 兵種の欄 `talk`、決まりのデータの `talk_mood`（`wait_frames`・`wait_scale`・`skill_hold_frames`・`retry`・`remember`）、`scripts/battle_talk.gd` | #2144 |
-| 戦況の台詞の方針の決め方（仮） | 原作は軍の考え（戦力の比と乱数）で決める。Ex は原作の軍の考えを移すまで、始めは advance、後は体力の合計の比で push・even・back | 決まりのデータの `talk_mood`（`check_frames`・`advance_frames`・`push_ratio`・`back_ratio`）、`scripts/battle_talk.gd` の `_mood_for` | #2144 |
+| 戦況の台詞：軍の方針（hold・advance・even・push・back）が変わると、兵が少し待ってから方針に合う台詞を話す | 待ちは 1〜（200 コマ × hold 0.6・advance 0.3・ほか 0.8 − 1）の乱数。技の台詞の後 75 コマは話さない。台詞の組を1つ選んで、その中から選ぶ。話した声は兵ごとに覚え（20000 回、新しく話すと 20 に縮める）、2 回まで選び直す。話した後は 1〜9 回話さない | 兵種の欄 `talk`、決まりのデータ（舞台でも可）の `talk_mood`（`period_frames`・`wait_scale`・`skill_hold_frames`・`voice_ttl`・`no_repeat`・`draws`・`gap_min`・`gap_max`）、`scripts/battle_talk.gd` | #2144・#2151 |
+| 戦況の台詞の方針の決め方 | 兵種の戦力 `strength` の合計で R＝敵÷自軍。B＝btl_mode_coe×好戦の値、L＝btl_chargemode＋B、U＝btl_attackmode＋B。モード1：R<L で push、R<U で even、R>L+1 で back、ほか even。見直し 10 回までと、五分で残り時間 2 割未満は advance。好戦の値は勢力ごとでなく 1 つ（仮） | `talk_mood`（`mode_coe`・`kosen`・`charge_mode`・`attack_mode`・`think`・`early_checks`・`late_pct`）、`scripts/battle_talk.gd` の `_raw_mode`・`_recode` | #2144・#2151 |
 | 戦闘の始まりの台詞：声の付いた台詞を1つだけ話す | 兵を混ぜて1人ずつ方針を1つ選び、台詞の先頭2つから声付きを探す。全身の絵の演出は後回し | 決まりのデータの `talk_mood.opening`、`scripts/battle_talk.gd` の `_opening` | #2144 |
 | コマ送りの間隔 `anime_interval` を書かない・0 のときは 4 コマ | 原作も 4（0x59EBB4） | `scripts/classic_shot_looks.gd` の `ANIME_INTERVAL_DEFAULT` | #2148 |
 
