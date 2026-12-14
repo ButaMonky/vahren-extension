@@ -2,6 +2,7 @@
 extends SceneTree
 
 const Board := preload("res://scripts/strategy/cutscene_editor.gd")
+const STOP_TIP := "プレビュー停止\n停止して再生開始位置へ"
 var failed := 0
 var passed := 0
 
@@ -56,12 +57,7 @@ func _run() -> void:
 		_check(row.get_global_rect().position.y >= board._canvas.get_global_rect().end.y, "映像の下")
 		_check(panel.get_global_rect().encloses(row.get_global_rect()), "枠内に収まる")
 		_check(row.scrub.size.x > 100, "シーク領域")
-	row.scrub.value = 1.25
-	_check(is_equal_approx(board.time, 1.25) and row.clock.text.strip_edges() == "00:00:01.25", "時刻を同期")
-	row.play.pressed.emit()
-	_check(board._playing, "再生")
-	row.find_child("StoryPreviewStop", true, false).pressed.emit()
-	_check(not board._playing and is_equal_approx(board.time, 1.25) and is_equal_approx(row.scrub.value, 1.25), "停止は再生開始位置へ")
+		_check_stop(board, row, extent)
 	var width: float = row.play.size.x
 	row.play.text = "続ける"
 	await _settle()
@@ -113,3 +109,29 @@ func _run() -> void:
 	board.free()
 	print("プレビュー操作列 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# 無効と再生中の両方で停止の案内を取得し、操作は従来の開始位置へ戻る。
+func _check_stop(board: Board, row: Control, extent: Vector2i) -> void:
+	var stop := row.find_child("StoryPreviewStop", true, false) as Button
+	var before := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var selected: int = board.selected
+	row.scrub.value = 1.25
+	_check(is_equal_approx(board.time, 1.25) and row.clock.text.strip_edges() == "00:00:01.25", "時刻を同期 %s" % extent)
+	_check(stop.disabled and stop.text == "■", "再生前の停止は無効 %s" % extent)
+	_check(stop.tooltip_text == STOP_TIP and stop.get_tooltip(stop.size * 0.5) == STOP_TIP,
+		"無効時の停止ツールチップ文言 %s" % extent)
+	row.play.pressed.emit()
+	_check(board._playing and not stop.disabled, "再生で停止が有効 %s" % extent)
+	board._process(0.375)
+	_check(is_equal_approx(board.time, 1.625) and is_equal_approx(row.scrub.value, 1.625), "再生は開始位置から進む %s" % extent)
+	_check(stop.tooltip_text == STOP_TIP and stop.get_tooltip(stop.size * 0.5) == STOP_TIP,
+		"再生中の停止ツールチップ文言 %s" % extent)
+	board.pause()
+	_check(not board._playing and not stop.disabled and is_equal_approx(board.time, 1.625), "一時停止後も停止可能 %s" % extent)
+	stop.pressed.emit()
+	_check(not board._playing and stop.disabled and is_equal_approx(board.time, 1.25)
+		and is_equal_approx(row.scrub.value, 1.25), "停止は再生開始位置へ %s" % extent)
+	_check(board.shot == before and board.get_edit_history() == history and board.selected == selected,
+		"停止操作で作品・履歴・選択は不変 %s" % extent)

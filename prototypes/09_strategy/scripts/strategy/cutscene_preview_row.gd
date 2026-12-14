@@ -43,7 +43,7 @@ func setup(editor: Control) -> void:
 	scrub.value_changed.connect(_seek)
 	add_child(scrub)
 	play = _key("▶", "再生", board._toggle)
-	stop = _key("■", "停止して再生開始位置へ", _stop)
+	stop = _key("■", "プレビュー停止\n停止して再生開始位置へ", _stop)
 	stop.name = &"StoryPreviewStop"
 	stop.disabled = true
 	previous = _key("◀Ⅰ", "前のコマ", board._step_timeline_frame.bind(-1))
