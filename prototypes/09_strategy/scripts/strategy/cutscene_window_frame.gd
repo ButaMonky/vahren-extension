@@ -20,7 +20,7 @@ func setup_frame(id: String) -> void:
 	if id not in PANELS:
 		return
 	panel_id = id
-	if id in ["color", "curve"]:
+	if id in ["color", "curve", "scenes"]:
 		_pending = Timer.new()
 		_pending.one_shot = true
 		_pending.timeout.connect(_open_targets)
@@ -54,6 +54,9 @@ func _draw() -> void:
 
 func _open_targets() -> void:
 	if is_visible_in_tree() and get_child_count() > 0:
+		if panel_id == "scenes":
+			get_child(0)._open_labels()
+			return
 		var button: MenuButton = get_child(0).targets
 		if not button.disabled:
 			button.show_popup()
@@ -89,7 +92,7 @@ func _caption_at(point: Vector2) -> bool:
 	if local.y < 0 or local.y >= 23 or local.x < 0:
 		return false
 	if panel_id == "scenes":
-		return local.x < size.x - 2 * edge - 64
+		return local.x < size.x - 2 * edge - 69
 	var panel := get_child(0)
 	var label: Label = panel._title if panel_id == "layer" else panel.title
 	return label.get_global_rect().has_point(point)
@@ -141,7 +144,7 @@ func frame_input(event: InputEvent) -> bool:
 		if event.double_click:
 			win.set_frame_zoom(not win.maximized)
 			return true
-	if win.maximized and panel_id not in ["color", "curve"]:
+	if win.maximized and panel_id not in ["color", "curve", "scenes"]:
 		return false
 	_before = Rect2i(win.position, win.size)
 	_origin = win.position + Vector2i(event.position)

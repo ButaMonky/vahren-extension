@@ -205,19 +205,22 @@ func delete_scene(board: Control) -> void:
 
 
 # 一覧の順序だけを変更する。独立面を開いている間の変更は親に戻るときに記録する。
-func reorder_scene(board: Control, entry: Dictionary, destination: int) -> void:
+func reorder_scene(board: Control, entry: Dictionary, destination: int, indices: Array[int]) -> void:
 	if not parents.is_empty() and current_scene(board).is_empty():
 		return
 	var entries: Array = document(board.shot).get("editor_scenes", [])
-	if destination < 0 or destination >= entries.size() or board._media_import_thread != null:
+	if destination < 0 or destination >= indices.size() or indices[-1] >= entries.size() or board._media_import_thread != null:
 		return
-	for i in entries.size():
-		if not is_same(entries[i], entry) or i == destination:
+	for i in indices.size():
+		if not is_same(entries[indices[i]], entry) or i == destination:
 			continue
 		board._finish_current_gesture()
 		var before: Dictionary = board._edit_view()
-		entries.remove_at(i)
-		entries.insert(destination, entry)
+		# 絞り込みで見えない行の位置は保ち、見えている枠だけを詰める。
+		var step := 1 if destination > i else -1
+		for j in range(i,destination,step):
+			entries[indices[j]] = entries[indices[j + step]]
+		entries[indices[destination]] = entry
 		if parents.is_empty():
 			board._changed("シーンの順序を変更", before)
 		else:

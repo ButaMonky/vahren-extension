@@ -15,6 +15,9 @@ var board: Variant
 var panel_id: String
 var rows: Array[int] = []
 var _standalone := {}
+var _labels := preload("cutscene_scene_labels.gd").new()
+var _scene_indices: Array[int] = []
+var _scene_first := 0
 var filters := [true, true, true, true, true]
 var _scroll := VScrollBar.new()
 var _hover := -1
@@ -76,24 +79,55 @@ func sync_rows() -> void:
 	_standalone.clear()
 	var parents: Array = board._navigation.parents
 	var current: Dictionary = board._navigation.current_scene(board)
-	for depth in parents.size():
-		rows.append(-2-depth)
-	if current.is_empty():
-		rows.append(-1)
 	var root: Dictionary = board._navigation.document(board.shot)
-	for entry: Dictionary in root.get("editor_scenes", []):
+	_labels.begin(root)
+	_collect_scenes(parents,current,root)
+	# 対象がなくなったときはすべて表示し、一覧を空にしない。
+	if rows.is_empty() and _labels.selected != null:
+		_labels.selected = null
+		_collect_scenes(parents,current,root)
+	_resize_bar()
+	queue_redraw()
+
+
+func _collect_scenes(parents: Array, current: Dictionary, root: Dictionary) -> void:
+	_scene_indices.clear()
+	for depth in parents.size():
+		if _labels.include(parents[depth].model):
+			rows.append(-2-depth)
+	if current.is_empty() and _labels.include(board.shot):
+		rows.append(-1)
+	_scene_first = rows.size()
+	var entries: Array = root.get("editor_scenes", [])
+	for i in entries.size():
+		var entry: Dictionary = entries[i]
+		if not _labels.include(entry.shot):
+			continue
 		if is_same(current, entry):
 			rows.append(-1)
 		elif parents.size() < 2 or not is_same(parents[1].model, entry.shot):
 			var key := -2 - parents.size() - _standalone.size()
 			_standalone[key] = entry
 			rows.append(key)
+		else:
+			continue
+		_scene_indices.append(i)
 	var tracks: Array = board.shot.get("tracks", [])
 	for i in tracks.size():
-		if tracks[i].get("shot") is Dictionary:
+		if tracks[i].get("shot") is Dictionary and _labels.include(tracks[i].shot):
 			rows.append(i)
-	_resize_bar()
-	queue_redraw()
+
+
+func _choose_label(value: Variant) -> void:
+	_labels.selected = value
+	_hover = -1
+	_scroll.value = 0
+	sync_rows()
+
+
+func _open_labels() -> void:
+	var menu := _labels.popup(_choose_label)
+	board._panel_layout._show_popup(menu, panel_id)
 
 
 # 帯の出入りがない区間では一覧を作り直さず、手動のスクロール位置も維持する。
@@ -210,9 +244,10 @@ func _draw() -> void:
 	draw_rect(Rect2(0, 0, size.x, size.y), Color("585858"), false, 1)
 	for i in 4:
 		draw_rect(Rect2(6 + i % 2 * 7, 6 + floori(i / 2.0) * 7, 5, 5), Color.WHITE)
+	var caption := _labels.caption()
 	var caption_width := title_font.get_string_size("シーンリスト", 0, -1, 13).x
 	draw_set_transform(Vector2(24, 17), 0, Vector2(minf(1, (size.x - 91) / caption_width), 1))
-	draw_string(title_font, Vector2.ZERO, "シーンリスト", HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
+	draw_string(title_font, Vector2.ZERO, caption, HORIZONTAL_ALIGNMENT_LEFT, maxf(caption_width, size.x - 91), 13)
 	draw_set_transform(Vector2.ZERO)
 	var add_at := Vector2(size.x - 58, 12)
 	draw_rect(Rect2(add_at - Vector2(5, 1), Vector2(10, 2)), Color.WHITE)
@@ -415,11 +450,12 @@ func _scene_pointer(event: InputEvent) -> bool:
 	_scene_slot = -1
 	if _scene_drag and Rect2(0, SCENE_TOP, _width(), size.y - SCENE_TOP).has_point(event.position):
 		var entries: Array = board._navigation.document(board.shot).get("editor_scenes", [])
-		if _scene_row > 0 and _scene_row <= entries.size() and is_same(entries[_scene_row - 1], _scene_entry):
+		var source := _scene_row - _scene_first
+		if source >= 0 and source < _scene_indices.size() and _scene_indices[source] < entries.size() and is_same(entries[_scene_indices[source]], _scene_entry):
 			var y: float = event.position.y + roundi(_scroll.value * LIST_ROW) - SCENE_TOP
 			# 下へは次の行に5px入ってから、上へは前の行の末端から5pxで移動。
 			var offset := 4 if y < _scene_row * LIST_ROW else LIST_ROW - 5
-			_scene_slot = clampi(floori((y + offset) / LIST_ROW), 1, entries.size() + 1)
+			_scene_slot = clampi(floori((y + offset) / LIST_ROW), _scene_first, _scene_first + _scene_indices.size())
 			if _scene_slot in [_scene_row, _scene_row + 1]:
 				_scene_slot = -1
 	queue_redraw()
@@ -429,8 +465,9 @@ func _scene_pointer(event: InputEvent) -> bool:
 		var click := not _scene_drag and _row_at(event.position) == _scene_row
 		_cancel_scene()
 		if slot >= 0:
-			board._navigation.reorder_scene(board, entry, slot - (2 if slot > _scene_row else 1))
-		elif click and _scene_row == 0:
+			var destination := slot - _scene_first - int(slot > _scene_row)
+			board._navigation.reorder_scene(board, entry, destination, _scene_indices)
+		elif click and entry.is_empty():
 			board._navigation.back_to(board, 0)
 		elif click and not is_same(entry.shot, board.shot):
 			board._navigation.switch_scene(board, entry)
@@ -473,8 +510,10 @@ func _gui_input(event: InputEvent) -> void:
 		elif panel_id == "scenes" and event.position.x >= size.x - 69:
 			if event.position.x < size.x - 47:
 				preload("cutscene_scene_dialog.gd").open(board, get_window())
-			else:
+			elif rows.has(-1):
 				board._navigation.delete_scene(board)
+		elif panel_id == "scenes" and event.position.x >= 22 and not board.shot.is_empty():
+			_open_labels()
 		elif panel_id == "markers" and event.position.x >= size.x - 46 and not board.shot.is_empty():
 			board._add_marker()
 		return
@@ -519,8 +558,9 @@ func open_context(point := Vector2.INF) -> void:
 				return
 			row = rows.find(-1)
 		elif row >= 0 and rows[row] < -1:
-			board._navigation.back_to(board, -2-rows[row])
-			if board._navigation.parents.size() != row:
+			var depth := -2-rows[row]
+			board._navigation.back_to(board, depth)
+			if board._navigation.parents.size() != depth:
 				menu.free()
 				return
 			row = rows.find(-1)
