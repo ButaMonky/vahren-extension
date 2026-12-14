@@ -11,7 +11,8 @@ const DEFAULT_AREA := Rect2(8, 4, 80, 50)
 const OWN_KEYS := ["team", "x", "y", "facing", "troops", "leader"]
 
 
-# 戦闘の設定を作る。base は読み込んだ戦場（中身は変えない）。部隊だけ編成の物に入れ替える。
+# 戦闘の設定を作る。base は読み込んだ戦場（中身は変えない）。部隊だけ編成の物に入れ替え、
+#   兵種と技の一覧は、その戦闘で使う物だけに減らす（trim_to_used。全部の兵種を入れると戦闘の準備がとても重い）。
 static func battle_stage(base: Dictionary, teams: Array) -> Dictionary:
 	var out := base.duplicate()
 	var templates := leader_templates(base.get("squads", []))
@@ -29,7 +30,63 @@ static func battle_stage(base: Dictionary, teams: Array) -> Dictionary:
 			squad["facing"] = [1, 0] if team == 0 else [-1, 0]
 			squads.append(squad)
 	out["squads"] = squads
+	return trim_to_used(out)
+
+
+# 減らす一覧（戦場の欄の名前）。兵種の一覧と、作品の技の一覧。
+const TRIM_TABLES := ["unit_defs", "_battle_transform_skills"]
+
+
+# 戦場の兵種・技の一覧を、使う物だけにする（#2071）。使う物：一覧の外（部隊・ほかの欄）に名前が出てくる物と、
+#   使う物の中に名前が出てくる物（技の部品の add で出す兵種、兵種の classic_skills の技など）をたどった全部。
+#   名前は文字の値がそのまま一覧の名前と同じ物（「,」で区切った文字は区切って見る）。
+static func trim_to_used(stage: Dictionary) -> Dictionary:
+	var tables := {}
+	for name: String in TRIM_TABLES:
+		if stage.get(name) is Dictionary:
+			tables[name] = stage[name]
+	if tables.is_empty():
+		return stage
+	var used := {}   # 一覧の名前 → {使う名前: true}
+	var todo := []
+	for name: String in tables:
+		used[name] = {}
+	var mark := func(text: String) -> void:
+		for piece in text.split(",", false):
+			var id := piece.strip_edges()
+			for name: String in tables:
+				if (tables[name] as Dictionary).has(id) and not (used[name] as Dictionary).has(id):
+					used[name][id] = true
+					todo.append(tables[name][id])
+	for key: String in stage:
+		if not tables.has(key):
+			_each_text(stage[key], mark)
+	while not todo.is_empty():
+		_each_text(todo.pop_back(), mark)
+	var out := stage.duplicate()
+	for name: String in tables:
+		var kept := {}
+		for id: String in tables[name]:
+			if (used[name] as Dictionary).has(id):
+				kept[id] = tables[name][id]
+		out[name] = kept
 	return out
+
+
+# 値の中の文字を全部 f に渡す（辞書は値だけでなく名前も）。
+static func _each_text(value: Variant, f: Callable) -> void:
+	var stack := [value]
+	while not stack.is_empty():
+		var v: Variant = stack.pop_back()
+		if v is String or v is StringName:
+			f.call(String(v))
+		elif v is Dictionary:
+			for k: Variant in v:
+				if k is String:
+					f.call(k)
+				stack.append(v[k])
+		elif v is Array:
+			stack.append_array(v)
 
 
 # 1部隊。隊長の技などは、同じ隊長のひな形があれば写す。

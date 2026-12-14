@@ -74,6 +74,13 @@ func _initialize() -> void:
 	var sim := Sim.new()
 	sim.setup(map, real, data.units, data.rules.duplicate(true), 3, [], EffectData.effects_v2(data.effects), data.move_types)
 	_check(sim.alive_count(0) == 3 and sim.alive_count(1) == 1, "編成どおりの人数で戦闘が始まる")
+	# #2071：戦場の兵種・技の一覧を、使う物だけに減らす（技の部品の add で出す兵種・classic_skills の技もたどる）。
+	var big := {"squads": [{"leader": "甲", "troops": [{"type": "乙", "count": 1}]}],
+		"unit_defs": {"甲": {"classic_skills": ["技1"]}, "乙": {}, "丙": {}, "召": {}, "使わない": {"classic_skills": ["技2"]}},
+		"_battle_transform_skills": {"技1": {"parts": {"p": {"add": "召"}}}, "技2": {}}}
+	var small := Squads.trim_to_used(big)
+	_check(small.unit_defs.keys() == ["甲", "乙", "召"] and small._battle_transform_skills.keys() == ["技1"] and big.unit_defs.size() == 5,
+		"使う兵種・技だけ残し、元の戦場は変えない")
 	print("check_issue_2058_unit_picker: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
