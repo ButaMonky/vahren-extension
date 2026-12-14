@@ -8,7 +8,7 @@ var _at := 0.0
 var _target: Dictionary
 
 
-static func open(board: Control, at: float, index := -1) -> void:
+static func open(board: Control, at: float, index := -1, host: Window = null) -> void:
 	if board.shot.is_empty():
 		return
 	board.pause()
@@ -21,7 +21,8 @@ static func open(board: Control, at: float, index := -1) -> void:
 		dialog.memo.text = "" if dialog._target.get("no_memo", false) else dialog._target.name
 	dialog.name = &"StoryMarkDialog"
 	dialog.title = "マーク"
-	board._timeline.get_window().add_child(dialog)
+	var parent: Window = host if host else board._timeline.get_window()
+	parent.add_child(dialog)
 	dialog._show_memo()
 
 
