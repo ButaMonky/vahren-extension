@@ -6,6 +6,7 @@
 # ラベル（追加メニューでの階層。\ で区切ると多階層）はファイルに書かず、別の設定ファイルに名前ごとに残す。
 extends RefCounted
 
+const Cuts := preload("cutscene_sample.gd")
 const Clipboard := preload("cutscene_band_clipboard.gd")
 const Layers := preload("cutscene_layers.gd")
 const FieldDialog := preload("cutscene_field_dialog.gd")
@@ -125,13 +126,9 @@ static func _store(name: String, extension: String, label: String, content: Dict
 	if not problem.is_empty():
 		return problem
 	DirAccess.make_dir_recursive_absolute(directory)
-	var data := {"format": FORMAT, "version": VERSION, "kind": extension}
-	data.merge(content)
-	var file := FileAccess.open(path_for(name, extension), FileAccess.WRITE)
-	if file == null:
-		return "エイリアスの保存に失敗しました。"
-	file.store_string(JSON.stringify(data, "\t"))
-	file.close()
+	var error := _write_file(path_for(name, extension), extension, content)
+	if not error.is_empty():
+		return error
 	var config := _labels()
 	var key := name + "." + extension
 	if label.is_empty():
@@ -143,10 +140,57 @@ static func _store(name: String, extension: String, label: String, content: Dict
 	return ""
 
 
+static func _write_file(path: String, extension: String, content: Dictionary) -> String:
+	var data := {"format": FORMAT, "version": VERSION, "kind": extension}
+	data.merge(content)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return "エイリアスの保存に失敗しました。"
+	var written := file.store_string(JSON.stringify(data, "\t"))
+	file.flush()
+	var ok := written and file.get_error() == OK
+	file.close()
+	return "" if ok else "エイリアスの保存に失敗しました。"
+
+
+# 追加メニューへの登録とは別に、選択した帯を任意の場所に持ち出す。
+static func export_selection(board: Control, ids: Dictionary) -> void:
+	var bands := Clipboard.capture(board.shot, ids)
+	if bands.is_empty() or bands.size() != ids.size():
+		return
+	var problem := Cuts.validate({"duration":board.shot.duration, "tracks":bands})
+	if not problem.is_empty():
+		board._show_track_status("参照先の帯も一緒に選択してください。" + problem)
+		return
+	var dialog := FileDialog.new()
+	dialog.name = &"StoryAliasFile"
+	dialog.title = "エイリアスをファイルに保存"
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	dialog.add_filter("*.object", "ObjectFile")
+	dialog.use_native_dialog = true
+	dialog.current_file = board.track_title(bands.front()).validate_filename().left(100) + ".object"
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.file_selected.connect(func(path: String) -> void:
+		dialog.queue_free()
+		if not is_instance_valid(board):
+			return
+		if path.get_extension().to_lower() != OBJECT:
+			board._show_track_status("拡張子を .object にしてください。")
+			return
+		var error := _write_file(path, OBJECT, {"tracks": bands})
+		board._show_track_status(error if error else "エイリアス「%s」を保存しました。" % path.get_file()))
+	board._timeline.get_window().add_child(dialog)
+	dialog.popup_centered_ratio(0.7)
+
+
 static func _read(path: String, extension: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var parser := JSON.new()
+	if parser.parse(FileAccess.get_file_as_string(path)) != OK:
+		return {}
+	var data: Variant = parser.data
 	if not data is Dictionary or data.get("format") != FORMAT or data.get("kind") != extension:
 		return {}
 	return data
@@ -264,14 +308,41 @@ static func _write(board: Control, writer: Callable, name: String, label: String
 
 # 追加メニューから選んだエイリアスを、右クリックした段・時刻に足す。
 static func add(board: Control, path: String, layer: int, at: float) -> void:
-	var bands := load_bands(path)
-	if bands.is_empty():
-		board._show_track_status("エイリアスの読み込みに失敗しました。")
-		return
-	var offset := layer - int(bands[0].layer) if layer > 0 else 0
-	for band: Dictionary in bands:
-		band.layer += offset
-		if not Layers.valid_value(band.layer):
-			board._show_track_status("ここにはエイリアスを置けません。")
+	add_files(board, PackedStringArray([path]), layer, at)
+
+
+# 複数ファイルは組ごとに下の段に並べ、最後に一度だけ履歴に記録する。
+static func add_files(board: Control, paths: PackedStringArray, layer: int, at: float) -> void:
+	var model: Dictionary = board.shot
+	var selected := {}
+	var result := {}
+	for path in paths:
+		var bands := load_bands(path)
+		var duration := 0.0
+		for band in bands:
+			if band.get("end") is float or band.get("end") is int:
+				duration = maxf(duration, band.end)
+		if bands.is_empty() or not Cuts.validate({"duration":duration, "tracks":bands}).is_empty():
+			board._show_track_status("このエディターで作成したエイリアスを読み込めませんでした。「%s」" % path.get_file())
 			return
-	board._insert_bands(Clipboard.paste(board.shot, bands, at, false, layer > 0), "エイリアスを追加")
+		var first := Layers.LAYER_HARD_MAX
+		for band in bands:
+			first = mini(first, band.layer)
+		var offset := layer - first if layer > 0 else 0
+		for band in bands:
+			band.layer += offset
+			if not Layers.valid_value(band.layer):
+				board._show_track_status("ここにはエイリアスを置けません。")
+				return
+		result = Clipboard.paste(model, bands, at, false, layer > 0)
+		if not result.problem.is_empty():
+			board._show_track_status(result.problem)
+			return
+		selected.merge(result.ids)
+		model = result.shot
+		for placed: Dictionary in model.tracks:
+			if result.ids.has(placed.id):
+				layer = maxi(layer, int(placed.layer) + 1)
+	if not result.is_empty():
+		result.ids = selected
+		board._insert_bands(result, "エイリアスを追加")

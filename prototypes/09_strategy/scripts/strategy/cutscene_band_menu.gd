@@ -24,8 +24,8 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var track: Dictionary = board.shot.tracks[index]
 	var clicked_outside: bool = not board._band_selection.has(track.id)
 	var ids: Dictionary = board._band_targets(track, clicked_outside)
-	# 選択外の帯を右クリックした場合は、ドラッグで連れていく帯を分割しない。
-	var split_ids: Dictionary = board._band_targets(track, true, false) if clicked_outside and board._ctrl_bands else ids
+	# 選択外の帯を右クリックした場合は、ドラッグ用の選択を分割や保存に含めない。
+	var menu_ids: Dictionary = board._band_targets(track, true, false) if clicked_outside and board._ctrl_bands else ids
 	var members: Array = board.shot.tracks.filter(func(t: Dictionary) -> bool: return ids.has(t.id))
 	var editable := not members.any(func(t: Dictionary) -> bool: return t.get("locked", false))
 	var group := Groups.group_of(track)
@@ -44,11 +44,12 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 		"中間点を削除": editable and remove_at >= 0.0,
 		"切り取り": editable, "コピー": editable, "削除": editable, "複製": editable,
 		"貼り付け": board._last_copy_was_bands and not board._band_clipboard.is_empty(),
-		"分割": not members.any(func(t: Dictionary) -> bool: return split_ids.has(t.id) and t.get("locked", false)) \
-			and members.any(func(t: Dictionary) -> bool: return split_ids.has(t.id) and Split.crosses(t, at, board.TRACK_MIN_LENGTH)),
+		"分割": not members.any(func(t: Dictionary) -> bool: return menu_ids.has(t.id) and t.get("locked", false)) \
+			and members.any(func(t: Dictionary) -> bool: return menu_ids.has(t.id) and Split.crosses(t, at, board.TRACK_MIN_LENGTH)),
 		"オブジェクト名を変更": true,
 		"グループ化": editable and ids.size() > 1 and not together,
 		"グループ解除": editable and members.any(func(t: Dictionary) -> bool: return t.has("band_group")),
+		"エイリアスをファイルに保存": not members.any(func(t: Dictionary) -> bool: return menu_ids.has(t.id) and t.get("locked", false)),
 		"エイリアスを作成": editable,
 	}
 	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(Effects.BAND_MENU))
@@ -66,7 +67,7 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 		if label == "整列":
 			var child := popup.get_node(popup.get_item_submenu(i)) as PopupMenu
 			child.index_pressed.connect(_activate.bind(child, board, String(track.id), at, ids.duplicate()))
-	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id), at, split_ids.duplicate(), add_at, remove_at))
+	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id), at, menu_ids.duplicate(), add_at, remove_at))
 	board._panel_layout.append_menu(popup, "timeline")
 	return popup
 
@@ -102,6 +103,9 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 		return
 	var action := menu.get_item_text(i)
 	# 右クリックで主選択を切り替える前に、メニューを開いた位置と選択を使う。
+	if action == "エイリアスをファイルに保存":
+		preload("cutscene_alias.gd").export_selection(board, menu_ids)
+		return
 	if action == "分割" and (menu_ids.size() > 1 or board._ctrl_bands):
 		var focus: int = board.selected if board._band_selection.has(id) else index
 		board._split_selected_bands(at, menu_ids, focus)

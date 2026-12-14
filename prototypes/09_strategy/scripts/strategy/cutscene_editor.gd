@@ -3722,11 +3722,18 @@ func _import_dropped_media(paths: PackedStringArray, target := {}) -> void:
 	if shot.is_empty():
 		return
 	var extensions := Canvas.IMAGE_EXTENSIONS + Canvas.AUDIO_EXTENSIONS + MediaImport.INPUT_FORMATS.keys() + PsdImport.EXTENSIONS
-	var files := DropPaths.collect(paths, extensions)
+	var files := DropPaths.collect(paths, extensions + ["object"])
 	if files.is_empty():
 		return
 	if _media_import_thread != null:
 		_show_track_status("素材を取り込み中です。")
+		return
+	var aliases := Array(files).filter(func(path: String) -> bool: return path.get_extension().to_lower() == "object")
+	if not aliases.is_empty():
+		if aliases.size() != files.size():
+			_show_track_status("エイリアスと素材は別々にドロップしてください。")
+			return
+		preload("cutscene_alias.gd").add_files(self, PackedStringArray(aliases), target.get("layer", _paste_layer()), target.get("at", time))
 		return
 	var job := MediaDropJob.new()
 	var needs_worker := Array(files).any(func(path: String) -> bool:
