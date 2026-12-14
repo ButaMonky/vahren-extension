@@ -15,5 +15,8 @@
  "retarget_interval_ticks": 10,
  "field_interval_ticks": 15,
  "time_limit_sec": 300,
- "engage_radius": 5.0
+ "engage_radius": 5.0,
+ "comment_classic_shot_scale_filter": "原作式の弾の絵を大きく広げたときの拡大のしかた。smooth＝滑らかに、pixel＝補わずにドットのまま。classic_shot_smooth_from 倍以上に広げた弾だけに使う。",
+ "classic_shot_scale_filter": "smooth",
+ "classic_shot_smooth_from": 2.0
 }

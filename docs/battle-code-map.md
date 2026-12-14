@@ -159,6 +159,7 @@ Ex 式の技（制作画面で作る技）は `scripts/combat_skill.gd` が形�
 |---|---|---|
 | 戦場全体（地形・ユニット・弾・数字） | `scripts/battle_view.gd` | `battle_sim` の配列（位置・HP・弾） |
 | 原作式の技の弾の絵・光・揺れ | `scripts/classic_shot_looks.gd` | 部品の欄（image・anime・bright・color・flash・shake など） |
+| 大きく広げた弾の絵の拡大のしかた（滑らか・ドットのまま） | `scripts/classic_shot_looks.gd` の `SCALE_FILTERS`・`configure`・`scaled_texture` | `data/rules.json` の classic_shot_scale_filter・classic_shot_smooth_from（#2053） |
 | 技の粒子（発射・命中・詠唱・出現） | `scripts/battle_skill_particles.gd` | 計算が出した出来事（events） |
 | カットイン | `scripts/battle_cutin.gd` | 計算の知らせ `{"type": "cutin", ...}` |
 | 巻き戻しの膜 | `scripts/battle_rewind_effect.gd` | 計算の知らせ `{"type": "rewind", ...}` |
