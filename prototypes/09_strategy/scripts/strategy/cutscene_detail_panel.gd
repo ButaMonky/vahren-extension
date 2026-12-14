@@ -213,6 +213,11 @@ func _choose_color(index: int) -> void:
 func offer_color(button: ColorPickerButton, caption: String, active: bool) -> void:
 	if active:
 		button.set_meta("color_channel", board.channel)
+		# 基準値と区別し、入力欄の通知先になっている帯とキーそのものを覚える。
+		if caption == "キーの値":
+			var track: Dictionary = board._current()
+			button.set_meta("color_track", track)
+			button.set_meta("color_key", track.keys[board.channel][board.selected_key])
 		if board._property_rows.has(board.channel):
 			caption = board._row_title(board.channel, board._current())
 	else:
@@ -397,6 +402,19 @@ func set_color_group(targets_by_id: Dictionary) -> void:
 	targets.accessibility_name = title.text.strip_edges()
 
 
+# 時刻移動では入力欄が残る。別のコマや作り直されたキーには書き込まない。
+func _current_color_key() -> bool:
+	var prop: String = source.get_meta("color_channel")
+	var track: Dictionary = board._current()
+	if board.channel != prop or not is_same(track, source.get_meta("color_track")) or track.get("locked", false):
+		return false
+	if not board._time_in_track(track, board.time):
+		return false
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	var index: int = board._camera_key_at(keys, board._key_time(track))
+	return index >= 0 and index == board.selected_key and is_same(keys[index], source.get_meta("color_key"))
+
+
 # 色の通知を一度だけ送る。
 func _send_color(value: Color) -> void:
 	if not _color_group.is_empty() and is_instance_valid(source):
@@ -405,6 +423,18 @@ func _send_color(value: Color) -> void:
 			source.color = value
 		else:
 			bind_source(null, "色設定を開き直してください")
+		return
+	if is_instance_valid(source) and source.has_meta("color_key") and not _current_color_key():
+		# 非表示になった欄にはボタンの解放が届かず、次の操作にドラッグが残る。
+		picker._drag = ""
+		for field in picker.fields:
+			if field.held:
+				field.held = false
+				field.set_process_input(false)
+		if board._pointer_owner == picker:
+			board._finish_pointer_edit(board._pointer_gesture)
+		picker.color = source.color
+		bind_source(null, "編集するキーを選択してください")
 		return
 	if is_instance_valid(source) and source.color != value:
 		_updating = true
