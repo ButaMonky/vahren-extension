@@ -20,6 +20,7 @@ var next: Button
 var volume := preload("cutscene_preview_volume.gd").new()
 var follow := true
 var _document := {}
+var _clip_sources := {}
 
 
 # 実機の見出しと下部の再生操作列を組み立てる。
@@ -90,13 +91,21 @@ func sync_frame(timing := {}) -> void:
 			surface.present({"duration": 0.0, "tracks": []})
 			surface.hide()
 			_document = {}
+			_clip_sources.clear()
 		return
 	var caption: String = board._scene_title()
 	title.text = caption
 	board._panel_layout.set_window_title("player", caption)
 	var changed := not is_same(_document, board.shot)
-	if changed:
+	# 選び直すと同じパス・同じ設定でも新しい辞書になる。通常のコマ送りは選択帯だけを見る。
+	var track: Dictionary = board._current()
+	var replaced := track.has("frame_clip") and not is_same(_clip_sources.get(track.id), track.frame_clip)
+	if changed or replaced:
 		_document = board.shot
+		_clip_sources.clear()
+		for member: Dictionary in board.shot.tracks:
+			if member.has("frame_clip"):
+				_clip_sources[member.id] = member.frame_clip
 		surface.show()
 		surface.present(board._canvas.shot)
 	else:

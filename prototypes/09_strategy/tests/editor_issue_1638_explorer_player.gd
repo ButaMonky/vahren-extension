@@ -108,6 +108,8 @@ func _run() -> void:
 	await _settle()
 	board.end_edit_session()
 	_check(player.surface.shot.get("tracks", []).is_empty() and player.surface._textures.is_empty(), "終了した場面の素材を解放")
+	await _clip_refresh(board, false)
+	await _clip_refresh(board, true)
 	board.free()
 	print("素材と再生 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
@@ -134,4 +136,77 @@ func _drag(start: Vector2, end: Vector2) -> void:
 		event.global_position = previous
 		root.push_input(event, true)
 		await process_frame
+	await _settle()
+
+
+# 登録済みのシートを同じ場所で作り直す。実際の素材台帳は開かない。
+func _store_sheet(folder: String, size: Vector2i, count: int) -> bool:
+	var image := Image.create(size.x, size.y, false, Image.FORMAT_RGBA8)
+	image.fill(Color.CORAL)
+	if image.save_png(folder.path_join("sample.png")) != OK:
+		return false
+	var library := FileAccess.open(folder.path_join("library.json"), FileAccess.WRITE)
+	if library == null:
+		return false
+	library.store_string(JSON.stringify({"anims": {"sample": {"image": "sample.png", "frames": count, "fps": 8}}}))
+	library.close()
+	return true
+
+
+# 同値の素材も選び直せる。非連動時は編集と違う時刻で同じコマを下見する。
+func _clip_refresh(board: Control, detached: bool) -> void:
+	var panel: Control = board._scene_player
+	var layout: Control = board._panel_layout
+	if detached:
+		layout._detach("player")
+		await _settle()
+	var base := "user://player-clip-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var folder := base.path_join("test")
+	if DirAccess.make_dir_recursive_absolute(folder) != OK or not _store_sheet(folder, Vector2i(32, 8), 2):
+		_check(false, "試験用シートを作成")
+		return
+	board.frame_library_root = base
+	var clip := {"id":"sample", "world":"test", "name":"sample", "fps":8.0, "frames":2.0,
+		"durations_ms":[], "tags":{}, "images":[{"source":folder.path_join("sample.png")}]}
+	board.edit_shot({"duration": 2.0, "layer_order": "free", "tracks": [
+		{"id":"clip", "kind":"frame_clip", "start":0.0, "end":2.0, "layer":1, "frame_clip":clip, "properties":{"scale":1.0}}]})
+	board.seek(0.9 if detached else 0.4)
+	if detached:
+		panel._action(10)
+		panel.scrub.value = 0.4
+	await _settle()
+	var original: Dictionary = board.shot.duplicate(true)
+	var surface: Control = panel.surface
+	var first: Dictionary = surface._frame_clip_art(surface._pose.portraits[0])
+	_check((panel.get_window() != root) == detached and first.region == Rect2(16, 0, 16, 8), "変更前のシートの2コマ目")
+	board.select_track(-1)
+	board.seek(0.25)
+	board._settings_open = true
+	board.select_track(0)
+	board.seek(0.9 if detached else 0.4)
+	var again: Dictionary = surface._frame_clip_art(surface._pose.portraits[0])
+	_check(again.texture == first.texture, "通常の時刻移動・再選択では読み直さない")
+	var count := 4 if detached else 2
+	_check(_store_sheet(folder, Vector2i(96, 14), count), "同じパスのシートを更新")
+	board.select_track(0)
+	var pick := board.find_child("StoryFrameClipAsset", true, false) as OptionButton
+	pick.select(1)
+	pick.item_selected.emit(1)
+	await _settle()
+	var edit: Dictionary = board._canvas._frame_clip_art(board._canvas._pose.portraits[0])
+	var shown: Dictionary = surface._frame_clip_art(surface._pose.portraits[0])
+	var region := Rect2(72, 0, 24, 14) if detached else Rect2(48, 0, 48, 14)
+	_check(edit.region == region and edit.index == count - 1, "編集面は新しいシート")
+	_check(shown.index == edit.index and shown.region == region and shown.foot == edit.foot, "再生面のコマと足元を更新")
+	_check(panel.follow != detached and is_equal_approx(surface.seconds, 0.4)
+		and is_equal_approx(board.time, 0.9 if detached else 0.4), "連動設定と各面の表示時刻を維持")
+	_check(board.selected == 0 and board.get_edit_history().position == int(detached), "選択は維持し変更分だけを記録")
+	if detached:
+		_check(board.undo_edit() and board.shot == original and board.redo_edit(), "コマ数の変更を一回で往復")
+		panel._action(10)
+		layout._integrate("player")
+	else:
+		_check(board.shot == original and not board.is_edit_dirty(), "画像のみの更新では作品を変更しない")
+	board.select_track(-1)
+	board.end_edit_session()
 	await _settle()
