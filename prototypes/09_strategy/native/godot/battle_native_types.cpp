@@ -644,8 +644,13 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 		return std::isfinite(value) ? std::max(0.0f, value) : 0.0f;
 	};
 	v.mp = non_negative("mp");
-	v.hprec = non_negative("hprec");
-	v.mprec = non_negative("mprec");
+	// hprec・mprec は負も残す（#2108、原作 0x57DF90：負なら行動の回ごとに減り、HP が負で倒れる）。数でなければ 0。
+	const auto finite_or_zero = [&d](const char *key) {
+		const float value = (float)d.get(key, 0);
+		return std::isfinite(value) ? std::max(-1e9f, std::min(1e9f, value)) : 0.0f;
+	};
+	v.hprec = finite_or_zero("hprec");
+	v.mprec = finite_or_zero("mprec");
 	// 技の mp（#2092）：負は「使うと MP が増える」（原作 MP −= mp）。数でなければ 0。
 	const float skill_mp = (float)d.get("skill_mp", 0);
 	v.skill_mp = std::isfinite(skill_mp) ? std::clamp(skill_mp, -1.0e9f, 1.0e9f) : 0.0f;
