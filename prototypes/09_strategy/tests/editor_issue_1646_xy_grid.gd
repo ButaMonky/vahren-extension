@@ -120,6 +120,49 @@ func _run() -> void:
 		await _settle()
 		_check(board.is_edit_dirty() and board.get_edit_history().position==history.position+1 and board.shot.xy_grid.x[1]==-32,"任意線の実変更は1件")
 		_check(board.undo_edit() and board.shot==clean and not board.is_edit_dirty(),"1回の取消で読込直後に戻る")
+		await _check_detached_undo(board, stage, clean)
 		board.free()
 	print("XY格子 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed>0))
+
+
+# 分離したプレビューの設定を開いたまま、本体で取り消した格子と帯を保護する。
+func _check_detached_undo(board: Control, stage: Control, clean: Dictionary) -> void:
+	board._panel_layout._detach("preview")
+	await _settle()
+	for action: String in ["キャンセル", "帯だけ取消", "変更して戻す", "無編集"]:
+		board.edit_shot(clean.duplicate(true))
+		stage.grid.settings(board)
+		var first := stage.find_child("StoryXYGridSettings", true, false) as ConfirmationDialog
+		first.find_child("GridWidth", true, false).text = "180"
+		first.confirmed.emit()
+		await _settle()
+		var changed: Dictionary = board.shot.duplicate(true)
+		board.add_short_text()
+		var with_text: Dictionary = board.shot.duplicate(true)
+		_check(changed.xy_grid.width == 180 and with_text.tracks.size() == 1 and board.get_edit_history().position == 2,
+			action + "：格子と帯の変更が各1件")
+		stage.grid.settings(board)
+		await _settle()
+		var dialog := stage.find_child("StoryXYGridSettings", true, false) as ConfirmationDialog
+		var width := dialog.find_child("GridWidth", true, false) as LineEdit
+		_check(stage.get_window() != root and dialog.visible and width.text == "180", action + "：分離窓の初期値")
+		_check(board.undo_edit() and board.shot == changed, action + "：帯を取り消す")
+		if action != "帯だけ取消":
+			_check(board.undo_edit() and board.shot == clean and not board.is_edit_dirty(), action + "：格子を取り消す")
+		var before: Dictionary = board.shot.duplicate(true)
+		var history: Dictionary = board.get_edit_history()
+		var dirty: bool = board.is_edit_dirty()
+		if action == "変更して戻す":
+			width.text = "240"
+			width.text = "180"
+		if action == "キャンセル":
+			dialog.get_cancel_button().pressed.emit()
+		else:
+			dialog.get_ok_button().pressed.emit()
+		await _settle()
+		_check(board.shot == before and board.is_edit_dirty() == dirty, action + "：作品と未保存表示を維持")
+		_check(board.get_edit_history() == history and board.can_redo_edit(), action + "：履歴の先を維持")
+		if action != "帯だけ取消":
+			_check(board.redo_edit() and board.shot == changed, action + "：格子をやり直す")
+		_check(board.redo_edit() and board.shot == with_text, action + "：帯をやり直す")

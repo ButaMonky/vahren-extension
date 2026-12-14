@@ -65,6 +65,7 @@ func settings(board: Control) -> void:
 	box.add_theme_constant_override("h_separation", 14)
 	dialog.add_child(box)
 	var fields := {}
+	var initial := {}
 	var current: Dictionary = board.shot.get("xy_grid", DEFAULT)
 	for key: String in LABELS:
 		var caption := Label.new()
@@ -75,14 +76,16 @@ func settings(board: Control) -> void:
 		field.custom_minimum_size.x = 240
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if key in ["width","height"]:
-			field.text = str(int(current[key]))
+			initial[key] = int(current[key])
+			field.text = str(initial[key])
 			field.alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		else:
-			field.text = ",".join(current[key].map(func(n): return str(int(n))))
+			initial[key] = current[key].map(func(n): return int(n))
+			field.text = ",".join(initial[key].map(func(n): return str(n)))
 		fields[key] = field
 		box.add_child(field)
 	add_child(dialog)
-	dialog.confirmed.connect(_apply.bind(board, dialog, fields, board.shot))
+	dialog.confirmed.connect(_apply.bind(board, dialog, fields, board.shot, initial))
 	dialog.visibility_changed.connect(func():
 		if not dialog.visible:
 			dialog.queue_free())
@@ -91,7 +94,7 @@ func settings(board: Control) -> void:
 	fields.width.select_all()
 
 
-func _apply(board: Control, dialog: ConfirmationDialog, fields: Dictionary, opened: Dictionary) -> void:
+func _apply(board: Control, dialog: ConfirmationDialog, fields: Dictionary, opened: Dictionary, initial: Dictionary) -> void:
 	if not is_same(board.shot, opened):
 		dialog.hide()
 		return
@@ -114,6 +117,9 @@ func _apply(board: Control, dialog: ConfirmationDialog, fields: Dictionary, open
 					return
 				next[key].append(entry.to_int())
 	dialog.hide()
+	# 分離窓を開いたまま本体で取り消しても、表示した値のままなら書き戻さない。
+	if _same_grid(next, initial):
+		return
 	if not _same_grid(next, board.shot.get("xy_grid", DEFAULT)):
 		var before: Dictionary = board._edit_view()
 		board.shot.xy_grid = next
