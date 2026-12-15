@@ -356,6 +356,7 @@ class Timeline extends Control:
 	const RulerScale := preload("res://scripts/editor/timeline_ruler.gd")
 	var _outline := preload("cutscene_band_outline.gd").new()
 	var _band_text := preload("cutscene_band_text.gd").new()
+	const Hint := preload("cutscene_timeline_hint.gd")
 	const MarkerSnap := preload("cutscene_marker_snap.gd")
 	const MARKER_SNAP_PX := 8.0
 	const LABELS := 96.0
@@ -802,7 +803,7 @@ class Timeline extends Control:
 					return "%s：%s（%.1f秒）" % [Terms.text("marker.stop"), marker.name, marker.get("preview_wait", Clock.DEFAULT_WAIT)]
 		var hit := _band_hit(point)
 		if hit == BandHit.BODY:
-			return "ドラッグで帯とキーを移動。途中でShiftを押すと近くの目印・クリック待ち、なければ目盛りに吸着。Altで吸着なし。"
+			return Hint.band(workbench, workbench.shot.tracks[_hit_track]) + "\nドラッグで帯とキーを移動。\n途中でShiftを押すと近くの目印・クリック待ち、なければ目盛りに吸着。Altで吸着なし。"
 		if hit != BandHit.OUTSIDE:
 			return "ドラッグで帯の端を調整。Shiftで長さを保って帯全体を移動し、近くの目印・クリック待ちに吸着。Altで吸着なし。"
 		if _at_seek_handle(point):
@@ -810,13 +811,15 @@ class Timeline extends Control:
 		if point.x < LABELS and workbench._display == 0:
 			var row := _row_data(point)
 			if not row.is_empty():
+				var source: int = workbench._reordered_layer(row.layer, _order_target, _order_source) if _order_drag else row.layer
+				var corrections: String = workbench._layer_panel.correction_hint(source)
 				if int(row.track) < 0:
-					return "%s（空き）\n右の空いた所を右クリックすると、物を追加できます。" % _layer_label(row.layer)
+					return "%s（空き）\n%s\n右の空いた所を右クリックすると、物を追加できます。" % [_layer_label(row.layer), corrections]
 				var track: Dictionary = workbench.shot.tracks[row.track]
 				var label: String = workbench._preview_track_label(track)
 				if track.kind == Cuts.REGION_GLOW:
 					label += "\n発光の帯は、今は段の位置に関係なくテキスト以外の全部にかかります。"
-				return "%s：%s\nクリックで表示切替、ドラッグで並べ替え。Ctrlで段内選択、Altで他の段の表示切替。" % [_layer_label(row.layer), label]
+				return "%s：%s\n%s\nクリックで表示切替、ドラッグで並べ替え。Ctrlで段内選択、Altで他の段の表示切替。" % [_layer_label(row.layer), label, corrections]
 		return tooltip_text
 
 

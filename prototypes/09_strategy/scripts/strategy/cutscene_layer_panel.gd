@@ -219,3 +219,9 @@ func open_context() -> void:
 func _toggle_follow(_id: int) -> void:
 	follow = not follow
 	sync_target()
+
+
+# 選択段を切り替えず、空き段も設定欄と同じ精度で表示する。
+func correction_hint(layer: int) -> String:
+	var values: Dictionary = _values.get(layer, DEFAULTS) if is_same(_owner_shot, board.shot) else DEFAULTS
+	return "X: %d　Y: %d　音量: %.1f　左右: %.1f" % [values.X, values.Y, values["音量"], values["左右"]]
