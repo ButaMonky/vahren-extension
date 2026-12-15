@@ -1,4 +1,4 @@
-// 通常戦闘の必殺技の判断。技の順番・残り回数・MP・待機は battle_classic.cpp が担当。
+// 通常戦闘の必殺技の判断。残り回数・MP・待機は battle_classic.cpp が担当。
 // 原作 0x57BC10、REF_BATTLE_AI_MORALE §U。軍の作戦番号と画面の「自動」は同義と断定できない。
 // Ex の自動は作戦が非0の経路を近似し、慎重は従来の HP 制限を残す。
 #include "battle_internal.h"
@@ -35,6 +35,36 @@ bool Battle::special_allowed(const Unit &caster, const Unit *target, const UnitT
 		if (std::fabs(offset.x) <= 200.0f && std::fabs(offset.y) <= 200.0f) nearby++;
 	}
 	return total > 0 && 100 * nearby / std::min(total, 500) >= rules.vt.special_use_percent;
+}
+
+// 先頭から使える技を探す（原作 0x57C180）。自動モードの例外は Ex の移植用判断。
+// MP吸収などで通常の上限を超えても、先頭の無消費攻撃が常に届くと、
+// 上限以上に貯める必要のある召喚を一度も使えない。表示順や手動指示は変更しない。
+int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) const {
+	const auto &base = types[u.type];
+	int chosen = classic_choice_usable(u, o, -1, lunge) ? -1 : -2;
+	for (int alt : base.classic_alternates) {
+		if (chosen != -2) break;
+		if (classic_choice_usable(u, o, alt, lunge)) chosen = alt;
+	}
+	if (chosen == -2 || !rules.vt.enabled || u.team < 0 || u.team >= 2 ||
+			rules.vt.attack_ai[u.team] != AttackAI::Auto || u.vt_mp <= base.vt.mp ||
+			u.classic_summons >= base.classic_summon_max ||
+			(u.summon_source >= 0 && u.classic_summon_level < 0.0f)) return chosen;
+	const auto &first = types[chosen < 0 ? u.type : chosen];
+	if (first.vt.skill_mp != 0 || first.classic_skill < 0 || first.classic_skill >= (int)classic_book.skills.size())
+		return chosen;
+	const auto &entry = classic_book.parts[classic_book.skills[first.classic_skill].entry];
+	if (entry.func != CLASSIC_MISSILE || entry.special != 0) return chosen;
+
+	// #2243 対象は攻撃を兼ねない有限回の連鎖召喚のみ。距離・残り回数・沈黙・待機・MPを再検査。
+	for (int alt : base.classic_alternates) {
+		const auto &candidate = types[alt];
+		const int id = candidate.classic_skill;
+		if (candidate.vt.skill_mp <= base.vt.mp || id < 0 || id >= (int)classic_book.skills.size()) continue;
+		if (classic_book.skills[id].summon_chain && classic_choice_usable(u, o, alt, lunge)) return alt;
+	}
+	return chosen;
 }
 
 } // namespace vx

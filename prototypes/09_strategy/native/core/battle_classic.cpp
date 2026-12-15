@@ -1,7 +1,7 @@
 // 原作式の技（#1493 段階2、仕様 docs/codex/tasks/CLASSIC-SKILL.md §2）：戦闘の側のつなぎ。
 // 位置は Ex のマス（1マス＝原作の 32px）。弾の係（classic_core.cpp の ClassicRunner）には px で渡す。
 // ・ClassicBridge：弾の係から戦闘を見る窓（生きているか・位置・当たり・ダメージ）。
-// ・cast_classic：技を使う。pick_classic_profile：どの技を使うか選ぶ。advance_classic_shots：弾を進める。
+// ・cast_classic：技を使う。技の選択は battle_attack_ai.cpp。advance_classic_shots：弾を進める。
 // ・突撃（try_classic_charge）・回復（resolve_classic_heal）・召喚（order_classic_summon）・押し出し（slides・knocks）。
 // 技の部品（欄）の読み込みは GDScript の scripts/classic_skill.gd、弾の動きそのものは classic_core.cpp。
 // 全体の地図（どのファイルに何があるか・1刻みの順番・部品の足し方）：docs/battle-code-map.md
@@ -238,7 +238,8 @@ static bool starts_summon_chain(const ClassicBook &book, int entry) {
 	while (!todo.empty()) {
 		const auto &part = book.parts[todo.back()];
 		todo.pop_back();
-		if (part.func == CLASSIC_SUMMON) return true;
+		// 参照先のない部品を優先すると、通常攻撃を中断し消費だけが起きる。
+		if (part.func == CLASSIC_SUMMON && (part.summon_type >= 0 || !part.summon_list.empty())) return true;
 		for (int list = CLASSIC_NEXT; list <= CLASSIC_NEXT4; list++) {
 			for (int id : part.next[list]) {
 				if (id < 0 || id >= (int)seen.size() || seen[id]) continue;
@@ -401,14 +402,6 @@ bool Battle::classic_any_usable_later(const Unit &u, const Unit &o, float lunge)
 		if (classic_choice_usable(u, o, alt, lunge, false)) return true;
 	}
 	return false;
-}
-
-int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) const {
-	if (classic_choice_usable(u, o, -1, lunge)) return -1;
-	for (int alt : types[u.type].classic_alternates) {
-		if (classic_choice_usable(u, o, alt, lunge)) return alt;
-	}
-	return -2;
 }
 
 // 回復の部品の量を1つの名前に足す（原作 0x551490 の 0x5516D0〜0x551C79）。

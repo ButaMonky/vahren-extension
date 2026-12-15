@@ -952,20 +952,33 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		if rig.is_empty() and not path.is_empty():
 			rig = MotionRig.load_file(path)
 		type_index[id] = _add_motion_type(String(id), def, path, rig)
+	# #2243 技のある兵種同士が互いを呼ぶ場合もある。先に全員の型番号を決めてから
+	# add / add2 を解決する。技と型は従来の順に登録し、候補から後ろの兵種を落とさない。
+	var pending_skills: Array[Dictionary] = []
+	var pending_profiles := {}
 	for id in skilled:
 		var def: Dictionary = unit_defs[id]
 		var path := String(def.get("motion", ""))
 		var rig: Dictionary = def.get("_motion_preview", {})
 		if rig.is_empty() and not path.is_empty():
 			rig = MotionRig.load_file(path)
-		var list := _type_classic_list(def)
-		type_index[id] = _add_motion_type(String(id), def, path, rig, list[0].skill, type_index, {"classic": list[0].classic})
-		if list.size() > 1 and native.has_method(&"set_unit_type_classic_alternates"):
-			var profiles := PackedInt32Array()
-			for entry: Dictionary in list.slice(1):
-				profiles.append(_add_motion_type(String(id), def, path, rig, entry.skill, type_index, {"classic": entry.classic}))
-			if not native.set_unit_type_classic_alternates(type_index[id], profiles):
-				_target_warn("兵種 %s のほかの技（classic_skills）を登録できませんでした。1つ目の技だけで戦います。" % id)
+		var profiles := PackedInt32Array()
+		for entry: Dictionary in _type_classic_list(def):
+			if not profiles.is_empty() and not native.has_method(&"set_unit_type_classic_alternates"):
+				break
+			var number := _add_motion_type(String(id), def, path, rig, entry.skill, type_index,
+					{"classic": entry.classic, "defer_classic": true})
+			if profiles.is_empty():
+				type_index[id] = number
+			profiles.append(number)
+			pending_skills.append({"number": number, "label": String(entry.skill.name), "classic": entry.classic})
+		if profiles.size() > 1:
+			pending_profiles[id] = profiles.slice(1)
+	for row: Dictionary in pending_skills:
+		_register_classic_skill(row.number, row.label, row.classic, type_index)
+	for id in pending_profiles:
+		if not native.set_unit_type_classic_alternates(type_index[id], pending_profiles[id]):
+			_target_warn("兵種 %s のほかの技（classic_skills）を登録できませんでした。1つ目の技だけで戦います。" % id)
 	var catalog := EffectData.effects_v2(p_effects)
 	_late_types.clear()
 	_late_keys.clear()
@@ -4690,6 +4703,7 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			def = def.duplicate()
 			def["fixed_strike"] = {"duration": strike.duration, "hit_start": config.hit_start,
 				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
+	var defer_classic := bool(followup.get("defer_classic", false))
 	var classic: Dictionary = followup.get("classic", {})
 	if followup.has("classic"):
 		followup = {}
@@ -4730,7 +4744,7 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 		_death_skill_types[index] = String(def.death_skill).strip_edges()
 	native.add_unit_type(def)
 	set_native_vt_type(index, def)
-	if not skill.is_empty() and skill.kind == CombatSkill.Classic.KIND:
+	if not defer_classic and not skill.is_empty() and skill.kind == CombatSkill.Classic.KIND:
 		_register_classic_skill(index, String(skill.name), classic)
 	var circle: Dictionary = def.get("area_burst", {})
 	if circle.has("arc_height") and native.has_method(&"get_arc_shots"):
@@ -4895,15 +4909,17 @@ static func line_event(text: String, unit: int) -> Dictionary:
 
 # 原作式の技（#1493 段階2）：部品を C++ に足し、つなぎ（next など）を番号で入れ、兵種に持たせる。
 # 解決できなかった技（resolve が空）は登録せず知らせる（兵種は普通の兵として動く）。
-func _register_classic_skill(type_number: int, label: String, classic: Dictionary) -> void:
+func _register_classic_skill(type_number: int, label: String, classic: Dictionary, known_types := {}) -> void:
 	var parts: Variant = classic.get("parts")
 	if not parts is Array or parts.is_empty():
 		_target_warn("原作式の技（%s）の部品を読めませんでした。普通の兵として出します。" % label)
 		return
 	var numbers := PackedInt32Array()
-	var unit_index := {}   # 兵種 ID → 素の型の番号（召喚の兵種、#1583）
-	for i in range(type_ids.size() - 1, -1, -1):
-		unit_index[type_ids[i]] = i
+	var unit_index: Dictionary = known_types   # 兵種 ID → 素の型の番号（召喚の兵種、#1583）
+	if unit_index.is_empty():
+		unit_index = {}
+		for i in range(type_ids.size() - 1, -1, -1):
+			unit_index[type_ids[i]] = i
 	for part: Dictionary in parts:
 		if String(part.get("func", "")) == "summon":
 			_classic_summons = true
