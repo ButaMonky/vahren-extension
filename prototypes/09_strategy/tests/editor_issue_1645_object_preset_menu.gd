@@ -3,6 +3,17 @@ extends "res://tests/editor_issue_1645_band_menu.gd"
 const Cmd := preload("res://scripts/strategy/cutscene_object_preset_menu.gd")
 
 
+func _presets(parent: PopupMenu) -> PopupMenu:
+	parent.set_focused_item(_index(parent, Cmd.COMMAND))
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.keycode = KEY_RIGHT
+	root.push_input(event, true)
+	await create_timer(0.35).timeout
+	await _settle()
+	return _sub(parent, Cmd.COMMAND)
+
+
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.gui_embed_subwindows = true
@@ -35,8 +46,8 @@ func _run() -> void:
 		_check(_disabled(menu, Cmd.COMMAND), "字幕への誤適用を防ぐ")
 		menu.hide()
 		await _settle()
-		await _press(await _open(board, 1), Cmd.COMMAND)
-		var popup := board.find_child("StoryObjectPresets", true, false) as PopupMenu
+		menu = await _open(board, 1)
+		var popup := await _presets(menu)
 		if not is_instance_valid(popup):
 			_check(false, "右クリックから候補を開く")
 			break
@@ -48,11 +59,11 @@ func _run() -> void:
 		await _settle()
 		if not path.is_empty():
 			root.get_texture().get_image().get_region(Rect2i(400, 300, popup.size.x+40, popup.size.y+40)).save_png(path.replace(".png", "-%d.png" % extent.y))
-		popup.hide()
+		menu.hide()
 		await _settle()
 		_check(board.shot == original and board.selected == 0, "閉じても元の選択を維持")
-		await _press(await _open(board, 1), Cmd.COMMAND)
-		popup = board.find_child("StoryObjectPresets", true, false)
+		menu = await _open(board, 1)
+		popup = await _presets(menu)
 		popup.set_focused_item(0)
 		var key := InputEventKey.new()
 		key.pressed = true

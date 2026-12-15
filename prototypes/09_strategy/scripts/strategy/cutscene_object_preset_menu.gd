@@ -28,6 +28,13 @@ static func open(board: Control, ids: Dictionary, panel: String) -> void:
 static func _show(board: Control, shot: Dictionary, ids: Dictionary, panel: String) -> void:
 	if not is_instance_valid(board) or not board.is_inside_tree() or not is_same(board.shot, shot) or not available(board, ids):
 		return
+	var menu := build(board, shot, ids)
+	preload("cutscene_popup_style.gd").apply(menu)
+	board._panel_layout._show_popup(menu, panel)
+
+
+# 帯では子メニュー、上部の編集メニューでは独立したポップアップとして使う。
+static func build(board: Control, shot: Dictionary, ids: Dictionary) -> PopupMenu:
 	var menu := PopupMenu.new()
 	menu.name = &"StoryObjectPresets"
 	var entries := Presets.examples()
@@ -40,14 +47,16 @@ static func _show(board: Control, shot: Dictionary, ids: Dictionary, panel: Stri
 		for preset: Dictionary in own:
 			menu.add_item(preset.name)
 			menu.set_item_metadata(menu.item_count - 1, preset)
-	preload("cutscene_popup_style.gd").apply(menu)
 	menu.index_pressed.connect(_choose.bind(menu, board, shot, ids))
-	board._panel_layout._show_popup(menu, panel)
+	return menu
 
 
 # 全対象を組み立ててから一度だけ確定。途中の一件で失敗しても元の帯は変更しない。
 static func _choose(index: int, menu: PopupMenu, board: Control, shot: Dictionary, ids: Dictionary) -> void:
 	if menu.is_item_separator(index) or not is_same(board.shot, shot) or not available(board, ids):
+		return
+	board._finish_current_gesture()
+	if not is_same(board.shot, shot) or not available(board, ids):
 		return
 	var preset: Dictionary = menu.get_item_metadata(index)
 	var draft := shot.duplicate()

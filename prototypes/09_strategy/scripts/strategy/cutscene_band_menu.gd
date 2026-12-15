@@ -1,6 +1,7 @@
 # AviUtl2 2.1.21a の「レイヤー円」から取得した帯メニュー。
 extends RefCounted
 
+const Style := preload("cutscene_popup_style.gd")
 const RangeCut := preload("cutscene_range_cut.gd")
 const Alignment := preload("cutscene_band_alignment.gd")
 const PresetMenu := preload("cutscene_object_preset_menu.gd")
@@ -57,7 +58,7 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 		"エイリアスを作成": editable,
 	}
 	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(Effects.BAND_MENU))
-	_fill(popup, entries, enabled, track, board)
+	_fill(popup, entries, enabled, track, board, menu_ids.duplicate())
 	for i in popup.item_count:
 		var label := popup.get_item_text(i)
 		if track.get("locked", false):
@@ -72,17 +73,39 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 			var child := popup.get_node(popup.get_item_submenu(i)) as PopupMenu
 			child.index_pressed.connect(_activate.bind(child, board, String(track.id), at, ids.duplicate()))
 	popup.index_pressed.connect(_activate.bind(popup, board, String(track.id), at, menu_ids.duplicate(), add_at, remove_at))
-	board._panel_layout.append_menu(popup, "timeline")
+	# 帯の末尾はエイリアス作成。ウィンドウ配置はパネル側から開く。
+	Style.apply(popup)
+	var audio: bool = track.kind == "audio"
+	Style._space_column(popup, 22 if audio else 38, audio)
+	for i in popup.item_count:
+		var child := popup.get_item_submenu_node(i)
+		if child == null:
+			continue
+		child.visibility_changed.connect(Style._overlap_right.bind(popup, child, 6))
+		if popup.get_item_text(i) == FILTER:
+			Effects._space(child)
+			if audio and child.item_count == 1 and child.get_item_text(0) == "音声効果":
+				child.add_theme_constant_override("item_end_padding", child.get_theme_constant("item_end_padding") - 1)
+		elif popup.get_item_text(i) == "整列":
+			Style._space_column(child, 36, true)
 	return popup
 
 
-static func _fill(menu: PopupMenu, entries: Array, enabled := {}, track := {}, board: Control = null) -> void:
+static func _fill(menu: PopupMenu, entries: Array, enabled := {}, track := {}, board: Control = null, ids := {}) -> void:
 	for item: Variant in entries:
 		var label: String = item[0] if item is Array else item
-		if not enabled.is_empty() and label in ["左側に詰める", "長さを変更", FILTER, "中間点を追加", "グループ化", "上のオブジェクトでクリッピング", "エイリアスをファイルに保存"]:
+		if track.get("kind") == "audio" and SWITCHES.has(label):
+			continue
+		if not enabled.is_empty() and label in ["左側に詰める", "整列", "オブジェクト名を変更", "中間点を追加", "グループ化", "上のオブジェクトでクリッピング", "エイリアスをファイルに保存"]:
+			menu.add_separator()
+		if enabled.is_empty() and label in ["オブジェクトを詰めて開始位置を揃える", "オブジェクトを均等配置"]:
 			menu.add_separator()
 		var i := menu.item_count
-		if item is Array and label == FILTER:
+		if label == PresetMenu.COMMAND:
+			var presets := PresetMenu.build(board, board.shot, ids) if enabled[label] else PopupMenu.new()
+			menu.add_submenu_node_item(label, presets)
+			menu.set_item_disabled(i, presets.item_count == 0)
+		elif item is Array and label == FILTER:
 			var effects := Effects.build(board, track, item[1])
 			menu.add_submenu_node_item(label, effects)
 			menu.set_item_disabled(i, effects.item_count == 0 or not board._can_edit_target(track))
@@ -107,9 +130,6 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 		return
 	var action := menu.get_item_text(i)
 	# 右クリックで主選択を切り替える前に、メニューを開いた位置と選択を使う。
-	if action == PresetMenu.COMMAND:
-		PresetMenu.open(board, menu_ids, "timeline")
-		return
 	if action == "エイリアスをファイルに保存":
 		preload("cutscene_alias.gd").export_selection(board, menu_ids)
 		return

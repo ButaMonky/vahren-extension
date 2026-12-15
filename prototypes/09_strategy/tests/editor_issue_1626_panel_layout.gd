@@ -72,25 +72,34 @@ func _exercise(board: Board) -> void:
 	board.channel = "opacity"
 	board._open_band_menu(0)
 	var band := board.find_child("StoryBandMenu", true, false) as PopupMenu
-	_check(board.channel == "opacity" and band != null and band.find_child("StoryWindowPlacement", true, false) != null,
-		"帯メニューから配置を開いても選択中の項目を変えない")
+	_check(board.channel == "opacity" and band != null and band.find_child("StoryWindowPlacement", true, false) == null,
+		"帯のメニューは配置を含まず、選択中の項目を変えない")
 	if band:
 		band.hide()
 	await _settle()
 	board.shot.tracks[0].locked = true
 	board._open_band_menu(0)
 	var locked_menu := board.find_child("StoryBandMenu", true, false) as PopupMenu
-	var placement_enabled := false
+	var placement_present := false
 	var delete_disabled := false
 	if locked_menu:
 		for i in locked_menu.item_count:
 			if locked_menu.get_item_text(i) == "ウィンドウ配置":
-				placement_enabled = not locked_menu.is_item_disabled(i) and locked_menu.get_item_submenu_node(i) != null
+				placement_present = true
 			if locked_menu.get_item_text(i) == "削除":
 				delete_disabled = locked_menu.is_item_disabled(i)
-	_check(placement_enabled and delete_disabled, "鍵付き帯でも配置を開け、削除は無効")
+	_check(not placement_present and delete_disabled, "鍵付き帯では配置なし、削除は無効")
 	if locked_menu:
 		locked_menu.hide()
+	await _settle()
+	board._panel_layout.open_menu("timeline")
+	await _settle()
+	var timeline_menu := board.find_child("StoryPanelMenu", true, false) as PopupMenu
+	_check(timeline_menu != null and timeline_menu.visible and not timeline_menu.is_item_disabled(0)
+		and timeline_menu.get_item_submenu_node(0) != null and timeline_menu.get_item_text(0) == "ウィンドウ配置"
+		and board.shot.tracks[0].locked and board.channel == "opacity", "施錠と選択を維持してパネルから配置を開ける")
+	if timeline_menu:
+		timeline_menu.hide()
 	board.shot.tracks[0].erase("locked")
 	await _settle()
 	board._panel_layout.open_menu("inspector")
