@@ -37,6 +37,7 @@ var rules := {}
 var teams: Array = [[], []]
 
 # 戦場を裏で読む処理（#2116）。_reading は読み終わりを待つ物、_writing は写しを書く物。
+var _preloading_battle := false
 var _reading: Thread
 var _writing: Thread
 var _pending_teams: Variant = null   # 読み終わったら使う覚えていた編成
@@ -82,7 +83,7 @@ func _ready() -> void:
 	_icons = window.get_meta(ICON_KEY) if window.has_meta(ICON_KEY) else UnitChip.new()
 	window.set_meta(ICON_KEY, _icons)
 	if ResourceLoader.load_threaded_get_status(BATTLE_SCENE) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-		ResourceLoader.load_threaded_request(BATTLE_SCENE)
+		_preloading_battle = ResourceLoader.load_threaded_request(BATTLE_SCENE) == OK
 	_build()
 	if saved.get("teams") is Array and saved.get("stage_file") == stage_file:
 		_pending_teams = saved.teams
@@ -116,6 +117,17 @@ func _exit_tree() -> void:
 		_reading.wait_to_finish()
 		_reading = null
 	_join_writer()
+	# 戦闘開始前に窓を閉じると、シェーダーの読込と描画機能の終了が競合し得る。
+	# 自分が開始した先読みだけ、戦闘で受け取らなかった場合もここで回収する。
+	if _preloading_battle:
+		_take_battle_scene()
+
+
+func _take_battle_scene() -> Resource:
+	_preloading_battle = false
+	if ResourceLoader.load_threaded_get_status(BATTLE_SCENE) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		return null
+	return ResourceLoader.load_threaded_get(BATTLE_SCENE)
 
 
 func _join_writer() -> void:
@@ -478,8 +490,7 @@ func _start_battle() -> void:
 		file.close()
 	Bridge.test_battle = {"stage": battle, "picker": SELF_SCENE, "setup": setup}
 	# 裏で読んでおいた戦闘の画面を使う（読み終わっていなければここで待つ）。読めていなければふつうに開く。
-	var packed: Variant = ResourceLoader.load_threaded_get(BATTLE_SCENE) \
-		if ResourceLoader.load_threaded_get_status(BATTLE_SCENE) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE else null
+	var packed := _take_battle_scene()
 	if packed is PackedScene:
 		get_tree().change_scene_to_packed(packed)
 	else:
