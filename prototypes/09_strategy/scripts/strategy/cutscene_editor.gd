@@ -1334,7 +1334,7 @@ class Timeline extends Control:
 
 
 	# 空白、帯、段名を押した位置で区別する。
-	func _open_row_menu(point: Vector2) -> bool:
+	func _open_row_menu(point: Vector2, ctrl_pressed := false) -> bool:
 		if point.y >= _scroll_y() and point.y < _scroll_y() + HEADER:
 			if point.x < LABELS:
 				preload("cutscene_scene_heading.gd").open(workbench)
@@ -1365,7 +1365,7 @@ class Timeline extends Control:
 					workbench._open_band_menu(index, time_at(point.x))
 					return true
 			_focus_layer(int(row.layer))
-			workbench._open_add_menu(int(row.layer), time_at(point.x))
+			workbench._open_add_menu(int(row.layer), time_at(point.x), ctrl_pressed)
 		return true
 
 
@@ -3774,10 +3774,10 @@ static func _append_track_layer(model: Dictionary, track: Dictionary) -> int:
 
 
 # 空き時間が短い場合も、表示や選択の操作は使える。
-func _open_add_menu(layer: int, at: float) -> void:
+func _open_add_menu(layer: int, at: float, ctrl_pressed := false) -> void:
 	var span := Layers.free_span(shot, layer, at, 3.0)
 	var can_place := not span.is_empty() and span[1] - span[0] >= TRACK_MIN_LENGTH
-	var popup := preload("cutscene_blank_menu.gd").build(self, layer, at, can_place)
+	var popup := preload("cutscene_blank_menu.gd").build(self, layer, at, can_place, ctrl_pressed)
 	popup.popup_hide.connect(popup.queue_free)
 	_panel_layout.popup_at_panel(popup, "timeline")
 

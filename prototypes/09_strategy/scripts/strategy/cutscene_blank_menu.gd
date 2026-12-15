@@ -41,11 +41,11 @@ const TRACKS := {
 }
 
 
-static func build(board: Control, layer: int, at: float, can_place: bool) -> PopupMenu:
+static func build(board: Control, layer: int, at: float, can_place: bool, ctrl_pressed := false) -> PopupMenu:
 	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(MENU))
 	var menu := PopupMenu.new()
 	menu.name = &"StoryAddObjectMenu"
-	_fill(menu, entries, "", board, layer, at, can_place)
+	_fill(menu, entries, "", board, layer, at, can_place, false, ctrl_pressed)
 	board._panel_layout.append_menu(menu, "timeline")
 	# 空白では「オプション」と「ウィンドウ配置」が同じ区画に並ぶ。
 	if menu.item_count >= 2 and menu.is_item_separator(menu.item_count-2):
@@ -81,7 +81,7 @@ static func append_view(menu: PopupMenu, board: Control) -> void:
 	board._panel_layout.append_menu(menu, "timeline")
 
 
-static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Control, layer: int, at: float, can_place: bool, in_options := false) -> void:
+static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Control, layer: int, at: float, can_place: bool, in_options := false, ctrl_pressed := false) -> void:
 	for entry: Variant in entries:
 		var label: String = entry[0] if entry is Array else entry
 		if menu.item_count > 0 and parent.is_empty() and label in ["フィルタ効果を追加", "貼り付け", "選択範囲を切り取り", "オブジェクト選択", "グリッド(BPM)の表示", OPTIONS]:
@@ -104,8 +104,9 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 			if preview_option:
 				menu.set_item_as_checkable(index, true)
 				menu.set_item_checked(index, board._timeline.preview_click != board._timeline.PreviewClick.OFF)
-			if label == "オブジェクト選択":
-				menu.set_item_disabled(index, not Selection.available(board, Selection.Mode.ALL))
+			# 空白を右クリックしてメニューを開いた瞬間のCtrlだけで親の状態を決める。
+			if parent.is_empty() and label == "オブジェクト選択":
+				menu.set_item_disabled(index, not ctrl_pressed)
 			continue
 		var action := Callable()
 		if SWITCHES.has(label):
@@ -123,8 +124,7 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 				action = Alias.add.bind(board, Alias.menu_path(label), layer, at)
 			elif parent == "オブジェクト選択" and Selection.COMMANDS.has(label):
 				var mode: int = Selection.COMMANDS[label]
-				if Selection.available(board, mode):
-					action = Selection.apply.bind(board, mode)
+				action = Selection.apply.bind(board, mode)
 			elif parent.is_empty() and label == Insert.COMMAND and board._display == 0:
 				action = Insert.open.bind(board, at)
 			elif parent.is_empty() and RangeCut.COMMANDS.has(label) and RangeCut.available(board):
