@@ -9,6 +9,7 @@ const Alias := preload("cutscene_alias.gd")
 const MENU := "res://scripts/strategy/cutscene_blank_menu.json"
 const MEDIA := "メディアオブジェクトを追加"
 const FILTER := "フィルタオブジェクトを追加"
+const EFFECT := "フィルタ効果を追加"
 const OPTIONS := "オプション"
 const CLICK := "プレビュー再生をクリックで停止"
 const SWITCHES := {
@@ -124,8 +125,10 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 			menu.add_item(label)
 			if label == "グリッド(BPM)の設定":
 				action = board._timeline.tempo.settings.bind(board)
-			elif parent == FILTER and can_place and board.Cuts.FilterObjects.Fields.ROWS.has(label):
-				action = board._add_at_layer.bind(label, layer, at)
+			elif parent in [FILTER, EFFECT] and can_place:
+				var as_effect := parent == EFFECT
+				if not board.Cuts.FilterObjects.kind_for(label, as_effect).is_empty():
+					action = board._add_at_layer.bind(label, layer, at, as_effect)
 			elif parent == MEDIA and TRACKS.has(label) and can_place:
 				if label != "シーン" or not board._available_compositions().is_empty():
 					action = board._add_at_layer.bind(TRACKS[label], layer, at)

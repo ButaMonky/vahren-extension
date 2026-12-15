@@ -2088,8 +2088,10 @@ class Timeline extends Control:
 		draw_rect(Rect2(left, bottom, right - left, band.end.y - bottom), ink)
 
 
-	# 一覧の表示フィルターと帯の配色は同じ種類を参照する。
+	# 効果帯は一覧ではフィルタ。レイヤー上の配色だけ制御帯と同じ。
 	func object_category(kind: String) -> int:
+		if kind in Cuts.FilterObjects.EFFECT_KINDS:
+			return 1
 		if kind in ControlRanges.KINDS or kind in ["camera", Cuts.CAMERA_SHAKE, Cuts.FilterObjects.TRANSITION]:
 			return 2
 		if kind in [Cuts.FilterObjects.IMAGE, Cuts.FilterObjects.AUDIO, "effect", Cuts.REGION_GRAYSCALE, Cuts.REGION_GLOW, Cuts.REGION_DISTORTION]:
@@ -2099,6 +2101,8 @@ class Timeline extends Control:
 
 	# 制御・フィルタ以外のメディアは映像と音声を色で分ける。
 	func _band_color(kind: String) -> Color:
+		if kind in Cuts.FilterObjects.EFFECT_KINDS:
+			return CONTROL
 		match object_category(kind):
 			2: return CONTROL
 			1: return AUDIO_FILTER if kind == Cuts.FilterObjects.AUDIO else FILTER
@@ -2184,6 +2188,8 @@ class Timeline extends Control:
 
 	# Ctrlで選んだ帯と設定対象の破線は別々に表示する。
 	func _selection_color(kind: String) -> Color:
+		if kind in Cuts.FilterObjects.EFFECT_KINDS:
+			return Color("50c0d0")
 		match object_category(kind):
 			2: return Color("50c0d0")
 			1: return Color("c8c050") if kind == Cuts.FilterObjects.AUDIO else Color("50c050")
@@ -3684,12 +3690,12 @@ func _follow_playhead() -> void:
 		_timeline.queue_redraw()
 
 
-func add_track(kind: String, insert_at := -1) -> void:
+func add_track(kind: String, insert_at := -1, as_effect := false) -> void:
 	if kind in Cuts.FilterObjects.KINDS:
 		return
 	var filter_name := kind if Cuts.FilterObjects.Fields.ROWS.has(kind) else ""
 	if not filter_name.is_empty():
-		kind = Cuts.FilterObjects.kind_for(filter_name)
+		kind = Cuts.FilterObjects.kind_for(filter_name, as_effect)
 	var output := kind in ["particle_output", "camera_particle_output"]
 	var camera_output := kind == "camera_particle_output"
 	if output:
@@ -3886,7 +3892,7 @@ func _open_add_menu(layer: int, at: float, ctrl_pressed := false) -> void:
 	_panel_layout.popup_at_panel(popup, "timeline")
 
 
-func _add_at_layer(kind: String, layer: int, at: float) -> void:
+func _add_at_layer(kind: String, layer: int, at: float, as_effect := false) -> void:
 	var span := Layers.free_span(shot, layer, at, 3.0)
 	if span.is_empty() or span[1] - span[0] < TRACK_MIN_LENGTH:
 		return
@@ -3894,7 +3900,7 @@ func _add_at_layer(kind: String, layer: int, at: float) -> void:
 		_choose_composition({}, -1, [], {"layer": layer, "at": at})
 		return
 	_pending_place = {"layer": layer, "start": span[0], "end": span[1]}
-	add_track(kind)
+	add_track(kind, -1, as_effect)
 	_pending_place = {}
 
 
@@ -4497,7 +4503,7 @@ func _toggle_layer_preview(layer: int, others: bool) -> void:
 		if (others and own) or (not others and not own):
 			continue
 		var track: Dictionary = shot.tracks[i]
-		var states := _preview_muted_ids if track.kind in ["audio", Cuts.FilterObjects.AUDIO] else _preview_hidden_ids
+		var states := _preview_muted_ids if track.kind in Cuts.FilterObjects.AUDIO_KINDS else _preview_hidden_ids
 		if not states.has(track.id):
 			hide = true
 			break
@@ -4506,7 +4512,7 @@ func _toggle_layer_preview(layer: int, others: bool) -> void:
 		var own := layers[i] == layer
 		if not own and not others:
 			continue
-		var states := _preview_muted_ids if track.kind in ["audio", Cuts.FilterObjects.AUDIO] else _preview_hidden_ids
+		var states := _preview_muted_ids if track.kind in Cuts.FilterObjects.AUDIO_KINDS else _preview_hidden_ids
 		if hide and (not others or not own):
 			states[track.id] = true
 		else:
@@ -4662,7 +4668,7 @@ func _layer_action(index: int, button: int, layer := -1) -> void:
 	if members.is_empty() or index < 0:
 		return
 	var track: Dictionary = shot.tracks[index]
-	var audio: bool = track.kind in ["audio", Cuts.FilterObjects.AUDIO]
+	var audio: bool = track.kind in Cuts.FilterObjects.AUDIO_KINDS
 	if button == 3:
 		var before := _edit_view()
 		_clear_preview_only()
@@ -4687,7 +4693,7 @@ func _layer_action(index: int, button: int, layer := -1) -> void:
 		var hide: bool = not _preview_hidden_ids.has(track.id)
 		for i: int in members:
 			var member: Dictionary = shot.tracks[i]
-			if member.kind in ["audio", Cuts.FilterObjects.AUDIO]:
+			if member.kind in Cuts.FilterObjects.AUDIO_KINDS:
 				continue
 			if hide:
 				_preview_hidden_ids[member.id] = true
@@ -5089,7 +5095,7 @@ func _set_track_preview_mute(on: bool) -> void:
 	var track := _current()
 	if track.is_empty():
 		return
-	var entries := _preview_muted_ids if track.kind in ["audio", Cuts.FilterObjects.AUDIO] else _preview_hidden_ids
+	var entries := _preview_muted_ids if track.kind in Cuts.FilterObjects.AUDIO_KINDS else _preview_hidden_ids
 	if on:
 		entries[track.id] = true
 	else:
@@ -5113,7 +5119,7 @@ func _prune_preview_tracks() -> void:
 		for track: Dictionary in shot.get("tracks", []):
 			var layer := Layers.of(shot, track)
 			if _empty_hidden.has(layer):
-				var states := _preview_muted_ids if track.kind in ["audio", Cuts.FilterObjects.AUDIO] else _preview_hidden_ids
+				var states := _preview_muted_ids if track.kind in Cuts.FilterObjects.AUDIO_KINDS else _preview_hidden_ids
 				states[track.id] = true
 				occupied[layer] = true
 		for layer in occupied:
@@ -5136,10 +5142,10 @@ func _prune_preview_tracks() -> void:
 			_anchor_locks.erase(id)
 	var changed := false
 	for id: String in _preview_hidden_ids.keys():
-		if not kinds.has(id) or kinds[id] in ["audio", Cuts.FilterObjects.AUDIO]:
+		if not kinds.has(id) or kinds[id] in Cuts.FilterObjects.AUDIO_KINDS:
 			changed = _preview_hidden_ids.erase(id) or changed
 	for id: String in _preview_muted_ids.keys():
-		if kinds.get(id) not in ["audio", Cuts.FilterObjects.AUDIO]:
+		if kinds.get(id) not in Cuts.FilterObjects.AUDIO_KINDS:
 			changed = _preview_muted_ids.erase(id) or changed
 	if not _preview_solo_id.is_empty() and kinds.get(_preview_solo_id) != "audio":
 		_preview_solo_id = ""
@@ -5170,7 +5176,7 @@ func _reset_track_preview() -> void:
 
 
 func _preview_state(track: Dictionary) -> String:
-	if track.kind not in ["audio", Cuts.FilterObjects.AUDIO]:
+	if track.kind not in Cuts.FilterObjects.AUDIO_KINDS:
 		return "非表示" if _preview_hidden_ids.has(track.id) else ""
 	if _preview_solo_id == track.id:
 		return "単独"
@@ -5882,6 +5888,10 @@ func _rebuild_fields() -> void:
 		return
 	var kind_name: String = _object_kind_name(track)
 	var heading := _inspector.begin(track, kind_name)
+	# 単独の効果帯は効果名の行にプリセット・更新・ロック・表示だけが並ぶ。
+	if track.kind in Cuts.FilterObjects.EFFECT_KINDS:
+		for icon: Control in _inspector.switches.values():
+			icon.hide()
 	if track.kind in Cuts.FilterObjects.KINDS or track.kind == Cuts.AUDIO_GROUP_CONTROL or track.get("frame_source", {}).get("type") == Cuts.ScreenEffects.PARTIAL:
 		heading.text = kind_name
 	if _clip_participant(track):
@@ -6148,6 +6158,8 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		if not _inspector.groups.has(group):
 			var heading := "描画" if group == "drawing" else _object_kind_name(track)
 			_inspector.section(rows, "音声再生" if group == "playback" else heading, group)
+			if track.kind in Cuts.FilterObjects.EFFECT_KINDS:
+				_inspector.groups[group].button.hide()
 			if group == "object" and track.has("figure"):
 				_figure_type_row(rows, track)
 		if track.get("filter_options", {}).has(prop):

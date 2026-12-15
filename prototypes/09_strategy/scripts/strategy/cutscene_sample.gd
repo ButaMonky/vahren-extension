@@ -179,6 +179,7 @@ const FilterObjects := preload("cutscene_filter_objects.gd")
 const KINDS := {
 	FilterObjects.IMAGE: "フィルタオブジェクト", FilterObjects.AUDIO: "音声フィルタオブジェクト",
 	FilterObjects.TRANSITION: "シーンチェンジ",
+	FilterObjects.EFFECT: "フィルタ効果", FilterObjects.AUDIO_EFFECT: "音声フィルタ効果",
 	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "text": "テキスト", "message_window": "窓", "choice": "選択画面",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", GPU_PARTICLE: "GPU粒子", COMPOSITION: "演出の参照",
@@ -482,7 +483,7 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 		if not KINDS.has(kind) or not _num(start) or not _num(end) or start < 0 or end <= start or end > shot.duration:
 			return "トラック「%s」の種類、開始・終了時刻を確認してください。" % track.id
 		if kind in FilterObjects.KINDS and not FilterObjects.valid(track):
-			return "フィルタオブジェクトの種類と設定を確認してください。"
+			return "フィルタの種類と設定を確認してください。"
 		var key_start: Variant = track.get("key_start", start)
 		var key_duration: Variant = track.get("key_duration", 0.0)
 		if not _num(key_start) or float(key_start) > float(start) or not _num(key_duration) or float(key_duration) < 0.0:

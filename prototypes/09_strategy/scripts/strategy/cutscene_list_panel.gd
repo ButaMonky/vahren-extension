@@ -2,6 +2,7 @@
 # シーンは現在の編集面と、そこから開ける埋め込みを表示する。
 extends Control
 
+const FilterObjects := preload("cutscene_filter_objects.gd")
 const HEAD := 23
 const SCENE_TOP := 25
 const ROW := 28
@@ -163,7 +164,7 @@ func _sync_objects(reveal: bool) -> void:
 				_frame_first = maxi(_frame_first, span.x)
 				_frame_last = mini(_frame_last, span.y)
 				var kind: String = track.kind
-				if filters[line.object_category(kind)] and filters[4 if kind in ["audio", "audio_filter_object"] else 3]:
+				if filters[line.object_category(kind)] and filters[4 if kind in FilterObjects.AUDIO_KINDS else 3]:
 					rows.append(i)
 		rows.sort_custom(func(a: int, b: int) -> bool:
 			var x := int(tracks[a].get("layer", a + 1))
@@ -283,17 +284,37 @@ func _draw_scene(font: Font, row: int, index: int, y: int) -> void:
 	draw_string(font, Vector2(26, y + 18), title, HORIZONTAL_ALIGNMENT_LEFT, _width() - 28, 14)
 
 
+# 実機の一覧では効果帯が三つの光、フィルタオブジェクトが歯車。
+func _draw_kind(kind: String, y: int) -> void:
+	if kind in FilterObjects.EFFECT_KINDS:
+		for point in [Vector3(10, 11, 4), Vector3(19, 8, 2), Vector3(17, 17, 3)]:
+			var shape := PackedVector2Array()
+			for i in 8:
+				var radius: float = point.z * (1.0 if i % 2 == 0 else 0.42)
+				shape.append(Vector2(point.x, y + point.y) + Vector2.from_angle(i * PI / 4) * Vector2(radius, radius * 1.4))
+			draw_colored_polygon(shape, Color.WHITE)
+		return
+	if kind in [FilterObjects.IMAGE, FilterObjects.AUDIO]:
+		var center := Vector2(14, y + 13)
+		draw_arc(center, 5.25, 0, TAU, 32, Color.WHITE, 2.5, true)
+		for i in 8:
+			var axis := Vector2.from_angle(i * PI / 4)
+			draw_line(center + axis * 5.5, center + axis * 8, Color.WHITE, 4, true)
+		return
+	draw_rect(Rect2(6, y + 5, 16, 16), Color.WHITE)
+	draw_rect(Rect2(7, y + 6, 14, 14), Color.BLACK)
+	draw_circle(Vector2(17, y + 10), 2, Color.WHITE)
+	draw_colored_polygon(PackedVector2Array([Vector2(7,y+16),Vector2(10,y+13),Vector2(15,y+18),
+		Vector2(18,y+15),Vector2(21,y+18),Vector2(21,y+20),Vector2(7,y+20)]),Color.WHITE)
+
+
 func _draw_object(font: Font, row: int, index: int, y: int, selected: Dictionary) -> void:
 	var track: Dictionary = board.shot.tracks[index]
 	var active := selected.has(track.id)
 	var width := _width()
 	if active or row == _hover:
 		draw_rect(Rect2(1, y, width - 2, LIST_ROW - 2), Color("7070bc") if active else Color("606060"))
-	draw_rect(Rect2(6, y + 5, 16, 16), Color.WHITE)
-	draw_rect(Rect2(7, y + 6, 14, 14), Color.BLACK)
-	draw_circle(Vector2(17, y + 10), 2, Color.WHITE)
-	draw_colored_polygon(PackedVector2Array([Vector2(7,y+16),Vector2(10,y+13),Vector2(15,y+18),
-		Vector2(18,y+15),Vector2(21,y+18),Vector2(21,y+20),Vector2(7,y+20)]),Color.WHITE)
+	_draw_kind(track.kind, y)
 	draw_string(font, Vector2(26, y + 18), board._object_label(track), HORIZONTAL_ALIGNMENT_LEFT, width - 74, 14)
 	var x := width - 42
 	var locked: bool = track.get("locked", false)
@@ -580,7 +601,7 @@ func _gui_input(event: InputEvent) -> void:
 	elif panel_id == "scenes":
 		board._navigation.enter(board, board.shot.tracks[index])
 	elif event.position.x >= _width() - 25:
-		board._layer_action(index, 2 if board.shot.tracks[index].kind in ["audio", "audio_filter_object"] else 1)
+		board._layer_action(index, 2 if board.shot.tracks[index].kind in FilterObjects.AUDIO_KINDS else 1)
 	elif event.position.x >= _width() - 48:
 		board._layer_action(index, 3)
 	elif not board.shot.tracks[index].get("locked", false):

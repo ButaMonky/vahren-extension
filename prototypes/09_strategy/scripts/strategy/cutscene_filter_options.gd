@@ -1,11 +1,11 @@
-# フィルタオブジェクトの選択・チェック・色・画像指定を設定欄に並べる。
+# フィルタオブジェクトと効果帯の選択・チェック・色・画像指定・文字入力を設定欄に並べる。
 # 選択肢は AviUtl2 2.1.21a のプロジェクト再保存で受理された候補。
 extends RefCounted
 
 const Caption := preload("cutscene_number_caption.gd")
 const Toggle := preload("cutscene_text_style.gd").TextOption
 const ColorRow := preload("cutscene_color_row.gd")
-const COLORS := ["色", "光色", "開始色", "終了色", "暗部色", "明部色", "変換前の色", "変換後の色"]
+const COLORS := ["色", "光色", "開始色", "終了色", "暗部色", "明部色", "変換前の色", "変換後の色", "縁色", "枠色", "影色", "基準色"]
 const CHOICES := {
 	"色調補正/色空間": ["YUV", "OKLAB"],
 	"グラデーション/色補間": ["RGB", "OKLAB", "OKLCH", "OKLCH(+)", "OKLCH(-)"],
@@ -22,6 +22,12 @@ const CHOICES := {
 	"ノイズ/ノイズの種類": ["Type1", "Type2", "Type3", "Type4", "Type5", "Type6", "Type7", "Type8"],
 	"インターレース解除/解除方法": ["奇数", "偶数", "二重化"],
 	"シーンチェンジ/種類": ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト", "スライス", "放射ブラー", "キューブ回転", "ぼかし"],
+	"ルミナンスキー/モード": ["暗い部分を透過", "明るい部分を透過", "基準部分を透過", "基準部分を透過(補間無し)", "明暗部分を透過", "明暗部分を透過(補間無し)"],
+	"ミラー/ミラーの方向": ["上側", "下側", "左側", "右側"],
+	"ワイプ/ワイプの種類": ["ワイプ(円)", "ワイプ(四角)", "ワイプ(星型)", "ワイプ(ハート)", "ワイプ(縦)", "ワイプ(横)", "ワイプ(時計)"],
+	"ノイズ(仮想バッファ)/合成モード": ["RGB毎に乗算", "アルファ値と乗算", "明るさと乗算"],
+	"ノイズ(仮想バッファ)/ノイズの種類": ["Type1", "Type2", "Type3", "Type4", "Type5", "Type6", "Type7", "Type8"],
+	"カメラ制御オプション/オブジェクトの向き": ["標準", "カメラの方を向く", "カメラの方を向く(横方向のみ)", "カメラの方を向く(縦横方向のみ)"],
 }
 
 
@@ -146,6 +152,20 @@ static func _input(board: Control, track: Dictionary, key: String, label: Button
 static func add_option(board: Control, rows: Control, track: Dictionary, key: String) -> void:
 	var value: Variant = track.filter_options[key]
 	var id := "StoryFilter_" + key
+	if key == "スクリプト":
+		# 複数行を文字列としてだけ保存する。読み込み・編集中とも実行しない。
+		var body := TextEdit.new()
+		body.name = id
+		body.accessibility_name = key
+		body.custom_minimum_size.y = 94
+		body.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+		body.add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
+		body.add_theme_font_size_override("font_size", 13)
+		body.text = value
+		body.text_changed.connect(func(): _change(body.text, board, track, key))
+		rows.add_child(body)
+		board._inspector.register_item("object", body)
+		return
 	if value is bool:
 		var toggle := Toggle.new()
 		toggle.name = id
