@@ -29,6 +29,8 @@ func _initialize() -> void:
 			{"id": "b", "func": "missile", "mp": "10", "help": "二番", "hide_help": "ON"},
 			{}, null, {"help": "未指定の説明"}]}
 	var model := Profile.skill_list({"profile": profile})
+	_check(Profile.skill_list({"profile": {"skills": [""], "skill_details": [{"id":"internal"}]}}).is_empty(),
+		"無名で画像も説明もない内部の技は空のマスを作らない")
 	var panel := ProfilePanel.new()
 	var grid := panel._skill_icons(model)
 	_check(grid.get_child_count() == 5, "同名でも行を残す")

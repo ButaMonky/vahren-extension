@@ -24,7 +24,7 @@ const ClassicShare := preload("res://scripts/classic_share.gd")
 const SELF_SCENE := "res://scenes/test_battle_picker.tscn"
 const BATTLE_SCENE := "res://scenes/main.tscn"
 const REMEMBER := "user://test_battle_picker.json"
-const ICON_KEY := "test_battle_picker_icons"   # 一覧の小さいユニット絵（Engine の meta に覚え、戻ったとき読み直さない）
+const ICON_KEY := "test_battle_picker_icons"   # 一覧の小さいユニット絵（場面を替えても同じウィンドウ内では共有）
 const ICON_BUDGET_MSEC := 6                     # 1コマで絵を読む時間の目安（画面が止まらないように）
 const TEAM_TITLES := ["味方（青）", "敵（赤）"]
 
@@ -76,8 +76,11 @@ func _ready() -> void:
 		saved = Bridge.test_battle.setup
 	if saved.get("stage_file") is String and FileAccess.file_exists("res://data/" + String(saved.stage_file)):
 		stage_file = saved.stage_file
-	_icons = Engine.get_meta(ICON_KEY) if Engine.has_meta(ICON_KEY) else UnitChip.new()
-	Engine.set_meta(ICON_KEY, _icons)
+	# 画像を Engine に保持すると、描画の終了後まで残って終了時に落ちることがある。
+	# root は戦闘への往復では残り、終了時は描画機能が有効なうちに解放される。
+	var window := get_tree().root
+	_icons = window.get_meta(ICON_KEY) if window.has_meta(ICON_KEY) else UnitChip.new()
+	window.set_meta(ICON_KEY, _icons)
 	if ResourceLoader.load_threaded_get_status(BATTLE_SCENE) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 		ResourceLoader.load_threaded_request(BATTLE_SCENE)
 	_build()
