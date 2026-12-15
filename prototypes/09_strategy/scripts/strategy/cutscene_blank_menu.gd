@@ -127,6 +127,8 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 			elif parent == MEDIA and TRACKS.has(label) and can_place:
 				if label != "シーン" or not board._available_compositions().is_empty():
 					action = board._add_at_layer.bind(TRACKS[label], layer, at)
+			elif parent == MEDIA and can_place and board.Cuts.Custom.Fields.NAMES.values().has(label):
+				action = board._add_at_layer.bind(board.Cuts.Custom.Fields.NAMES.find_key(label), layer, at)
 			elif parent == MEDIA and not Alias.menu_path(label).is_empty():
 				action = Alias.add.bind(board, Alias.menu_path(label), layer, at)
 			elif parent == "オブジェクト選択" and Selection.COMMANDS.has(label):
