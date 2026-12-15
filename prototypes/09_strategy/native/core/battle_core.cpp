@@ -685,6 +685,10 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(u.pos.x * 100000.0));
 		mix((int64_t)std::llround(u.pos.y * 100000.0));
 		mix((int64_t)std::llround(u.hp * 1000.0));
+		if (rules.vt.has_retreat_destinations && !u.alive && u.retreating && u.hp > 0) {
+			mix(-3);
+			mix(u.id);
+		}
 	}
 	for (const HomingShot &shot : shots) {
 		mix(shot.source);

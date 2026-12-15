@@ -22,7 +22,7 @@ func _initialize() -> void:
 	if _check(ClassDB.class_has_method("BattleNative", "get_classic_shot_looks"), "戦闘ライブラリが見た目の値を返す"):
 		_playback()
 		_playback_throw()
-	print("check_classic_shot_looks: %d passed, %d failed" % [passed, failed])
+	print("check_classic_shot_looks: 成功 %d、失敗 %d" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
 
@@ -92,7 +92,7 @@ func _style() -> void:
 	var auto_power := Looks.shake_power_of(strong_look)
 	Looks.configure({"classic_shake_by_str": "x"})
 	_check(is_equal_approx(plain_power, 2.0) and is_equal_approx(auto_power, 8.0) and Looks.shake_by_str == 0.0,
-		"classic_shake_by_str 1 で str 300% は 8 ドット、既定と読めない値は 0（%s・%s）" % [plain_power, auto_power])
+		"classic_shake_by_str 1 で str 300%% は 8 ドット、既定と読めない値は 0（%s・%s）" % [plain_power, auto_power])
 	Looks.configure({})
 	var lit := Looks.style({"flash": 3, "flash_image": "user://f.png", "flash_anime": 8})
 	_check(lit.flash and lit.flash_size == 64.0 and is_equal_approx(lit.flash_alpha, 160.0 / 255.0), "大きさ (flash+1)×16、濃さ (flash+2)×32")

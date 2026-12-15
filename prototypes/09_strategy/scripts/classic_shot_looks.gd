@@ -136,6 +136,12 @@ static func style(part: Dictionary) -> Dictionary:
 		"shake_str": 0.0,   # 技の強さ（str の % ÷ 100）。classic_shake_by_str で揺れを強めるのに使う（#2112）
 		"ground": _on(part.get("ground")),
 	}
+	# bright は原作では画像の RGB に色を足してから通常のα合成（0x4C4295、#2251）。
+	# 黒を足す場合は画像そのもの。黒を乗算して背景へ加算すると飛行中ずっと見えない。
+	# 画像なしの線や色付きの加算は別の描画経路なのでここでは変えない。
+	if out.bright and out.color == Color.BLACK and not String(out.image).is_empty():
+		out.bright = false
+		out.color = Color.WHITE
 	# rotate：数なら1コマに回す角度（度、仮）。on なら飛ぶ向きに回す（d360 と同じ、仮）。
 	var rotate: Variant = part.get("rotate")
 	if _number(rotate):

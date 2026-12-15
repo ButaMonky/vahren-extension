@@ -66,7 +66,9 @@ func _battle(maximum: int, cost: int, with_gain := false, gain_first := false, o
 	if not options.is_empty():
 		var actor: int = sim.squad_leader[sim.stage_squad_ids[0]]
 		var kind: Dictionary = sim.types[sim.utype[actor]]
-		_check(sim.rules.vt.army_retreat == (not options.disable_army_retreat), "戦力による撤退 " + str(options))
+		var flags: Array = options.retreat_destinations
+		_check(sim.rules.vt.army_retreat == (flags[0] or flags[1]), "戦力による撤退 " + str(options))
+		_check(sim.rules.vt.retreat_destinations == flags, "味方と敵の退却先 " + str(options))
 		_check(kind.has("retreat_hp_pct") == (not options.disable_unit_retreat), "HP による逃走 " + str(options))
 		_check(vt.army_retreat and units.mp_caster.retreat_hp_pct == 40, "ひな形を保持")
 	sim.set_auto(0, true)
@@ -137,13 +139,14 @@ func _run() -> void:
 	_trace(_battle(0, 800, true), [0, 100, 200, 300, 400, 500, 600, 700, 800, 0], 0, "追加技で加算して主技で消費")
 	# 準備が先頭でも、同じ組の待ち時間中に追加技を選んで消費する。
 	_trace(_battle(0, 800, true, true), [0, 100, 200, 300, 400, 500, 600, 700, 800, 0], 0, "先頭で貯め追加技で消費")
-	for army in [false, true]:
+	# 退却先は陣営別。個人の逃走停止とは独立して戦場の設定へ渡る。
+	for flags in [[false, false], [true, false], [false, true], [true, true]]:
 		for unit in [false, true]:
-			_battle(0, -100, false, false, {"disable_army_retreat": army, "disable_unit_retreat": unit})
+			_battle(0, -100, false, false, {"retreat_destinations": flags, "disable_unit_retreat": unit})
 	for times in [99, 100, 999]:
 		var shot := Classic.native_part({"func": "missile", "special": times}, {})
-		_check(shot.get("special", 0) == (99 if times == 99 else 0), "飛び道具の回数 %d" % times)
+		_check(shot.get("special", 0) == times, "飛び道具の回数 %d" % times)
 	_check(Classic.native_part({"func": "summon", "special": 999}, {}).get("special") == 999, "召喚の上限は維持")
 	_trace(_battle(50, 50), [50, 0], 50, "通常の消費")
-	print("check_classic_negative_mp: %d passed, %d failed" % [passed, failed])
+	print("check_classic_negative_mp: 成功 %d、失敗 %d" % [passed, failed])
 	quit(1 if failed > 0 else 0)

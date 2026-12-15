@@ -66,8 +66,28 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	// 原作の 1 秒のコマの数（#2129）。1〜1000 に収める。
 	v.frames_per_sec = std::clamp(number("frames_per_sec", v.frames_per_sec), 1.0f, 1000.0f);
 	// 全軍の撤退（rules.vt.army_retreat。既定は切る）。coe は原作 btl_retreat_coe の3つ、kosen は 0〜100。
+	// 自動指揮の on/off とは別に各陣営の攻撃判断を指定できる。不明な指定は既存動作。
+	const Variant ai_value = vt.get("attack_ai", Variant());
+	if (ai_value.get_type() == Variant::ARRAY) {
+		const Array modes = ai_value;
+		for (int team = 0; team < 2 && team < modes.size(); team++) {
+			if (modes[team].get_type() != Variant::STRING) continue;
+			const String mode = modes[team];
+			if (mode == "auto") v.attack_ai[team] = vx::AttackAI::Auto;
+			if (mode == "cautious") v.attack_ai[team] = vx::AttackAI::Cautious;
+		}
+	}
+	v.special_use_percent = (int)std::clamp(number("unit_specialuse_per", 80), 0.0f, 100.0f);
 	const Variant army_value = vt.get("army_retreat", Variant());
 	if (army_value.get_type() == Variant::BOOL) v.army_retreat = (bool)army_value;
+	const Variant destinations = vt.get("retreat_destinations", Variant());
+	if (destinations.get_type() == Variant::ARRAY) {
+		const Array flags = destinations;
+		if (flags.size() == 2 && flags[0].get_type() == Variant::BOOL && flags[1].get_type() == Variant::BOOL) {
+			v.has_retreat_destinations = true;
+			v.retreat_destinations = {(bool)flags[0], (bool)flags[1], false, false};
+		}
+	}
 	const Variant coe_value = vt.get("army_retreat_coe", Variant());
 	if (coe_value.get_type() == Variant::ARRAY) {
 		const Array coe = coe_value;

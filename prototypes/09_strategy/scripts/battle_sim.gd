@@ -1182,6 +1182,10 @@ func _grow_classic_summons(first: int) -> void:
 			continue
 		var level := maxi(1, floori(float(_unit_level(caller)) * levels[unit] / 100.0 + 0.5))
 		_set_unit_growth(unit, types[utype[unit]], level, {}, _classic_growth_rules, {})
+	# _pull は召喚直後、成長前の最大体力を記録する。続く召喚がない場合も
+	# その刻みから現在値と上限が一致するよう、全員への加算後に一度だけ同期する。
+	hp = native.get_hp()
+	max_hp = native.get_max_hp()
 
 
 # ユニットのレベル（成長のある戦闘はその値、無ければ部隊の leader_level、兵や不明は 1）。

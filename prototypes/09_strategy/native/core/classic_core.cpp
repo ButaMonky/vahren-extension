@@ -115,13 +115,23 @@ int ClassicRunner::cast(const ClassicBook &book, int skill, int owner, int team,
 	if (skill < 0 || skill >= (int)book.skills.size()) return 0;
 	const int entry = book.skills[skill].entry;
 	const int made = cast_part(book, entry, skill, owner, team, origin, aim, target, world);
-	// pair_next・just_next（#2101）：術者が最初に出す部品にだけ効き、発射と同時に同じ所から同じ目標へ出す
-	// （まとめ wiki の skill 構造体 missile。pair_next は見た目用で、原作は攻撃力の無い部品を書く決まり）。
+	// 通常射撃では just_next 一覧の後に pair_next を要求する（原作 0x57EFA9、#2319）。
 	if (made > 0 && entry >= 0 && entry < (int)book.parts.size()) {
 		const ClassicPart &part = book.parts[entry];
 		const int cast_id = next_cast - 1;
-		for (int list : {CLASSIC_PAIR_NEXT, CLASSIC_JUST_NEXT}) {
-			for (int pick : part.next[list]) spawn_part(book, pick, skill, owner, team, cast_id, origin, aim, target, 0.0f, 0, world);
+		for (int list : {CLASSIC_JUST_NEXT, CLASSIC_PAIR_NEXT}) {
+			for (int pick : part.next[list]) {
+				if (pick < 0 || pick >= (int)book.parts.size()) continue;
+				const auto &child = book.parts[pick];
+				// 投擲の照準は指定した地点に残す。術者に追従する部品、移動する弾、
+				// 射程のない足元の演出は従来通り。対象作の表示に基づく暫定条件。
+				const bool marker = list == CLASSIC_PAIR_NEXT && part.movetype == CLASSIC_MOVE_THROW
+						&& child.func == CLASSIC_MISSILE && child.knock == 0 && child.add_kind.empty()
+						&& child.attack_us == 0 && child.offset_mode == 0
+						&& child.movetype == CLASSIC_MOVE_STRAIGHT && child.speed == 0.0f
+						&& child.range > 0.0f && child.homing == 0.0f && !child.has_str;
+				spawn_part(book, pick, skill, owner, team, cast_id, marker ? aim : origin, aim, target, 0.0f, 0, world);
+			}
 		}
 	}
 	return made;
@@ -595,6 +605,9 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			shot.done = true;
 			continue;
 		}
+		// 入口の召喚は cast_classic で注文済み。連鎖の召喚はここまで来た弾から出す。
+		// wait_time・連射間隔を消化した最初の活動コマだけ。絵の寿命中は再注文しない。
+		if (part.func == CLASSIC_SUMMON && f == 0) world.summon_child(shot, part);
 		if (part.next_first && f == 0) spawn_next(book, shot, shot.pos, world);
 		if (part.resizes()) {
 			resize_value(shot.w, part.resize_w, part, f);

@@ -858,7 +858,8 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	// 原作式の技の戦闘は版35で保存し、#1495 以降に足した原作式の技の欄（動きの型・撃ち手の動き・相殺・倒したときの部品・召喚）も書く。
 	// 作者の方針（2026-12-13）：完成前は版を上げず、古い途中保存は読めなくてよい。原作式の技の欄を足すときは、
 	// 版35の分岐の中に足すだけにする（版を上げない。互換は公開前に一度だけ固める）。
-	if (!classic_book.parts.empty()) writer.version = 35;
+	// 陣営別の退却では離脱済みの印と出撃位置を保持する。
+	if (!classic_book.parts.empty() || rules.vt.has_retreat_destinations) writer.version = 35;
 	// 動き方の型（#1813）を ex 以外にした部隊・keep_form の部隊がある戦闘も版35で保存し、型と状態を書く
 	// （ex だけの戦闘は従来の版のまま）。
 	if (std::any_of(squads.begin(), squads.end(),

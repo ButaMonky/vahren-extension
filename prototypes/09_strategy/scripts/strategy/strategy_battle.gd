@@ -235,20 +235,26 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 			var change: Dictionary = sim.returning_skill_change(owners[slot])
 			if not change.is_empty():
 				res.get_or_add("skill_changes", {})[owners[slot]] = change
-		if sim.squad_alive[s] == 0:
-			var withdrawal: PackedInt32Array = sim.squad_withdrawal(s)
-			if not withdrawal.is_empty():
-				res.survivors[owners[slot]] = {"leader": withdrawal[0] != 0, "troops": withdrawal[1], "withdrawn": true}
-				_collect_growth(sim, res, owners[slot], s, true, withdrawal[1])
-				continue
+		# 離脱した兵とまだ戦場にいる兵の両方を帰還させる。全員が離脱する前に決着する場合もある。
+		var withdrawal := PackedInt32Array()
+		if sim.squad_alive[s] == 0 or sim.has_method("squad_withdrawal"):
+			withdrawal = sim.squad_withdrawal(s)
+		if sim.squad_alive[s] == 0 and not withdrawal.is_empty():
+			res.survivors[owners[slot]] = {"leader": withdrawal[0] != 0, "troops": withdrawal[1], "withdrawn": true}
+			_collect_growth(sim, res, owners[slot], s, true, withdrawal[1])
+			continue
 		# 元の隊長は部隊の先頭に登録され、戦闘中に後任が立っても変わらない。
 		var leader: int = sim.squad_members[s][0]
 		var left := 0
 		for u in sim.squad_members[s]:
 			if u != leader and sim.alive[u] == 1:
 				left += 1
-		res["survivors"][owners[slot]] = {"leader": sim.alive[leader] == 1, "troops": left}
-		_collect_growth(sim, res, owners[slot], s, false, left)
+		var leader_safe: bool = sim.alive[leader] == 1
+		if not withdrawal.is_empty():
+			left += withdrawal[1]
+			leader_safe = leader_safe or withdrawal[0] != 0
+		res["survivors"][owners[slot]] = {"leader": leader_safe, "troops": left}
+		_collect_growth(sim, res, owners[slot], s, not withdrawal.is_empty(), left)
 	if not pending.is_empty():
 		res["undeployed_reserves"] = pending
 	return res

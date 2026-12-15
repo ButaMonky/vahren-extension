@@ -487,12 +487,19 @@ PackedInt32Array BattleNative::get_squad_withdrawal(int squad) const {
 	PackedInt32Array result;
 	if (squad < 0 || squad >= (int)battle.squads.size()) return result;
 	const auto &sq = battle.squads[squad];
-	if (!sq.withdrawn || sq.members.empty()) return result;
+	if (sq.members.empty()) return result;
+	// 部隊がまだ戦闘中でも、先に端へ着いた兵は帰還済み。戦死・通常の消去は含めない。
+	const auto returned = [&](int id) {
+		const auto &u = battle.units[id];
+		return !u.alive && u.hp > 0 && (sq.withdrawn || u.retreating);
+	};
 	int troops = 0;
 	for (size_t i = 1; i < sq.members.size(); i++) {
-		if (battle.units[sq.members[i]].hp > 0) troops++;
+		if (returned(sq.members[i])) troops++;
 	}
-	result.append(battle.units[sq.members.front()].hp > 0 ? 1 : 0);
+	const bool leader = returned(sq.members.front());
+	if (!leader && troops == 0) return result;
+	result.append(leader ? 1 : 0);
 	result.append(troops);
 	return result;
 }

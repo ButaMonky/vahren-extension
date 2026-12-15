@@ -612,6 +612,9 @@ struct Hazard {
 enum HazardSweep { SWEEP_NONE = 0, SWEEP_WEAKEN = 1, SWEEP_CARRY = 2 };
 enum HazardShape { HAZARD_CIRCLE = 0, HAZARD_RECT = 1, HAZARD_FLOW = 2 };
 
+// 部隊の自動指揮や移動の型とは独立した、個人の技選択。未指定の戦場は既存条件。
+enum class AttackAI { Existing, Auto, Cautious };
+
 struct Rules {
 	int tick_rate = 30;
 	int max_step = 6;
@@ -659,7 +662,12 @@ struct Rules {
 		// 全軍の撤退（原作 0x447810・0x44CF80、研究 REF_BATTLE_AI_MORALE §B）。既定は切る（Ex の戦場は今までどおり）。
 		//   閾値 T＝max(coe[2]/100, B − W + 2W×r)、B＝kosen×coe[1]/100、W＝B×coe[0]/100、r は 0〜1 未満（陣営ごと、戦闘の始めに決める）。
 		//   army_review_frames（原作のコマ）ごとに、敵の部隊の兵の戦力 ÷ 自軍の戦力 > T なら、その陣営の兵が全員逃げ始める。
+		std::array<AttackAI, 2> attack_ai{};
+		int special_use_percent = 80;   // 移植対象の unit_specialuse_per。乱数でなく対象周辺の割合。
 		bool army_retreat = false;
+		// 未指定の戦場は従来通り出撃地点へ戻る。指定時だけ陣営別に場外離脱を許す。
+		bool has_retreat_destinations = false;
+		std::array<bool, 4> retreat_destinations{};
 		std::array<float, 3> army_retreat_coe{20.0f, 5.0f, 200.0f};
 		float army_kosen = 50.0f;
 		float army_review_frames = 320.0f;
@@ -1154,6 +1162,7 @@ private:
 	const ClassicPart *classic_heal_part(const UnitType &t) const;
 	bool classic_heals(const UnitType &t) const;   // 自分か、ほかの技（#1797）に原作式の回復がある
 	// ready が false なら、待ち（技の待ち時間・ゲージ・gun_delay・delay）を見ずに、魔力・届く距離などの条件だけを見る（#1866）。
+	bool special_allowed(const Unit &caster, const Unit *target, const UnitType &type, const ClassicPart &entry) const;
 	bool classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready = true) const;
 	// 待ちが明ければ o へ使える技が1つでもあるか（#1866）。無ければ立ち止まらずに歩く。
 	bool classic_any_usable_later(const Unit &u, const Unit &o, float lunge) const;
@@ -1167,7 +1176,11 @@ private:
 	bool has_classic_slides = false;
 	bool has_classic_knocks = false;
 	// 原作式の召喚の注文（技を使った刻みの終わりに出す。刻みの外には残らないので保存しない）。
-	struct ClassicSummonOrder { int caster = -1, part = -1, count = 1; Vec2 anchor; };
+	struct ClassicSummonOrder {
+		int caster = -1, part = -1, count = 1;
+		Vec2 anchor;
+		int first_pick = 0;   // 連鎖で1発ずつ注文するときの next_order の開始番号
+	};
 	std::vector<ClassicSummonOrder> classic_summon_orders;
 	bool order_classic_summon(Unit &u, Unit *target, const UnitType &t, const ClassicPart &part);
 	void resolve_classic_summons();
