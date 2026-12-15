@@ -158,6 +158,12 @@ const STANDARD_DEPTH_FOCUS := 1024.0
 const PARTICLE_BLENDS := {"normal": "通常", "add": "加算"}
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FrameClip := preload("cutscene_frame_clip.gd")
+const FIGURE_TYPES := ["背景", "円", "四角形", "三角形", "五角形", "六角形", "星型", "ハート"]
+const FIGURE_FIELDS := {
+	"figure_size": ["サイズ", 0.0, 4000.0, 1.0, 100.0],
+	"figure_ratio": ["縦横比", -100.0, 100.0, 0.01, 0.0],
+	"figure_line": ["ライン幅", 0.0, 4000.0, 1.0, 4000.0],
+}
 const FRAME_CLIP := "frame_clip"
 const Message := preload("cutscene_message.gd")
 const Layers := preload("cutscene_layers.gd")
@@ -511,6 +517,11 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			var follow: Variant = track.pan_follow
 			if kind != "background" or not _num(follow) or follow < 0.0 or follow > BACKGROUND_PAN_FOLLOW_MAX:
 				return "帯「%s」のカメラ追従は背景に 0〜200%% で指定してください。" % track.id
+		if track.has("figure"):
+			var figure: Variant = track.figure
+			if kind != FRAME_CLIP or track.has("video") or track.has("frame_clip") \
+					or not figure is Dictionary or figure.get("type") not in FIGURE_TYPES or not figure.get("rounded") is bool:
+				return "図形の種類と角の設定を確認してください。"
 		if track.has("video"):
 			var video: Variant = track.video
 			if kind != FRAME_CLIP or not video is Dictionary or not video.get("file") is String \
@@ -768,6 +779,12 @@ static func _track_channels(track: Dictionary) -> Dictionary:
 		for parameter: Dictionary in track.get("expression_parameters", []):
 			channels[expression_motion_channel(parameter.id)] = ""
 			channels[expression_progress_channel(parameter.id)] = 0.0
+	if track.has("figure"):
+		channels.erase("figure_outline_size")
+		channels.erase("figure_outline_color")
+		for field: String in FIGURE_FIELDS:
+			channels[field] = FIGURE_FIELDS[field][4]
+		channels.color = "#ffffffff"
 	return channels
 
 
@@ -1022,6 +1039,9 @@ static func _value_matches(prop: String, value: Variant, example: Variant, kind:
 		return _valid_mask_number(prop, value)
 	if is_expression_progress_channel(prop):
 		return _num(value) and value >= 0.0 and value <= 100.0
+	if FIGURE_FIELDS.has(prop):
+		var field: Array = FIGURE_FIELDS[prop]
+		return _num(value) and value >= field[1] and value <= field[2]
 	if prop == "figure_outline_size":
 		return _num(value) and value >= 0.0 and value <= FIGURE_OUTLINE_MAX
 	if prop == "figure_outline_color":
@@ -1208,7 +1228,10 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				"offset": key_time, "pose": pose, "track": track}
 			if kind in GROUP_MATRIX_KINDS and (not group.is_empty() or extra != Transform2D.IDENTITY or not lens.is_empty()):
 				frame.group_transform = matrix
-			if kind == FRAME_CLIP:
+			if kind == FRAME_CLIP and track.has("figure"):
+				frame["figure"] = track.figure.duplicate()
+				frame["blend"] = track.get("blend", "normal")
+			elif kind == FRAME_CLIP:
 				if not track.has("frame_clip"):
 					continue
 				if track.has("video"):

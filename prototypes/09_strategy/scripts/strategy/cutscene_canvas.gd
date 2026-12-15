@@ -966,7 +966,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
-					or a.get("frame_clip") != b.get("frame_clip") or a.get("frame_tag") != b.get("frame_tag")
+					or a.get("figure") != b.get("figure") or a.get("frame_clip") != b.get("frame_clip") or a.get("frame_tag") != b.get("frame_tag")
 					or (a.offset != b.offset and _portrait_uses_clock(a))):
 				return true
 			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
@@ -1056,7 +1056,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				art_pose = art_pose.duplicate()
 				art_pose.erase("figure_outline_size")
 				art_pose.erase("figure_outline_color")
-			var signature := [frame.source, art_pose, frame.get("portrait_frame"), frame.get("frame_clip"),
+			var signature := [frame.source, art_pose, frame.get("figure"), frame.get("portrait_frame"), frame.get("frame_clip"),
 				frame.get("frame_tag"), local_time,
 				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE), drawing.get("trail_fade")]
 			entry.frame = drawing
@@ -2831,7 +2831,7 @@ func _portrait_pose_transform(pose: Dictionary, camera: Transform2D) -> Transfor
 func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
 	var p: Dictionary = frame.pose
 	var pose_transform := _portrait_pose_transform(p, camera)
-	if frame.has("frame_clip"):
+	if frame.has("frame_clip") or frame.has("figure"):
 		var art := _frame_clip_art(frame)
 		if not art.is_empty():
 			var region: Rect2 = art.region
@@ -2889,7 +2889,12 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 
 
 # 画像を切り出さず、現在のコマの矩形だけを共通のテクスチャから描く。
+var _figure_renderer := preload("cutscene_figure.gd").new()
+
+
 func _frame_clip_art(frame: Dictionary) -> Dictionary:
+	if frame.has("figure"):
+		return _figure_renderer.art(frame)
 	var clip: Dictionary = frame.frame_clip
 	var timing_key := [clip.frames, clip.fps, clip.get("durations_ms", []), clip.get("tags", {})]
 	if not _frame_timings.has(timing_key):

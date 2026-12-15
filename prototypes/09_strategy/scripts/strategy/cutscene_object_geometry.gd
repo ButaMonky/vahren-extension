@@ -167,7 +167,7 @@ static func _image(texture: Texture2D, source: Rect2, dest: Rect2) -> Dictionary
 static func _portrait(canvas: Canvas, frame: Dictionary) -> Dictionary:
 	if not canvas._mask_available(frame.get("mask", {})):
 		return {}
-	if frame.has("frame_clip"):
+	if frame.has("frame_clip") or frame.has("figure"):
 		var tile := canvas._frame_clip_art(frame)
 		if tile.is_empty():
 			return {}
