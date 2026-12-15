@@ -40,7 +40,11 @@ static func _draw_part(server: TextServer, canvas: RID, face: RID, id: int, box:
 	var uv := server.font_get_glyph_uv_rect(face, key, id)
 	var scale := uv.size / box.size
 	var source := Rect2(uv.position + (visible.position - box.position) * scale, visible.size * scale)
-	RenderingServer.canvas_item_add_texture_rect_region(canvas, visible, texture, source, Color.WHITE, false, true)
+	# 通常字形と同じ方式で合成する。代替フォントは字形ごとに判定する。
+	if server.font_get_antialiasing(face) == TextServer.FONT_ANTIALIASING_LCD:
+		RenderingServer.canvas_item_add_lcd_texture_rect_region(canvas,visible,texture,source,Color.WHITE)
+	else:
+		RenderingServer.canvas_item_add_texture_rect_region(canvas,visible,texture,source,Color.WHITE,false,true)
 
 
 # 帯内に収まる通常の名前は標準描画。端で欠ける文字や低い段だけ字形ごとに切り抜く。
