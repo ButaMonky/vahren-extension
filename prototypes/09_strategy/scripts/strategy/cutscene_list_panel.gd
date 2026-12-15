@@ -163,7 +163,7 @@ func _sync_objects(reveal: bool) -> void:
 				_frame_first = maxi(_frame_first, span.x)
 				_frame_last = mini(_frame_last, span.y)
 				var kind: String = track.kind
-				if filters[line.object_category(kind)] and filters[4 if kind == "audio" else 3]:
+				if filters[line.object_category(kind)] and filters[4 if kind in ["audio", "audio_filter_object"] else 3]:
 					rows.append(i)
 		rows.sort_custom(func(a: int, b: int) -> bool:
 			var x := int(tracks[a].get("layer", a + 1))
@@ -580,7 +580,7 @@ func _gui_input(event: InputEvent) -> void:
 	elif panel_id == "scenes":
 		board._navigation.enter(board, board.shot.tracks[index])
 	elif event.position.x >= _width() - 25:
-		board._layer_action(index, 2 if board.shot.tracks[index].kind == "audio" else 1)
+		board._layer_action(index, 2 if board.shot.tracks[index].kind in ["audio", "audio_filter_object"] else 1)
 	elif event.position.x >= _width() - 48:
 		board._layer_action(index, 3)
 	elif not board.shot.tracks[index].get("locked", false):

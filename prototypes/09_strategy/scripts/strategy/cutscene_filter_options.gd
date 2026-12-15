@@ -1,0 +1,173 @@
+# フィルタオブジェクトの選択・チェック・色・画像指定を設定欄に並べる。
+# 選択肢は AviUtl2 2.1.21a のプロジェクト再保存で受理された候補。
+extends RefCounted
+
+const Caption := preload("cutscene_number_caption.gd")
+const Toggle := preload("cutscene_text_style.gd").TextOption
+const ColorRow := preload("cutscene_color_row.gd")
+const COLORS := ["色", "光色", "開始色", "終了色", "暗部色", "明部色", "変換前の色", "変換後の色"]
+const CHOICES := {
+	"色調補正/色空間": ["YUV", "OKLAB"],
+	"グラデーション/色補間": ["RGB", "OKLAB", "OKLCH", "OKLCH(+)", "OKLCH(-)"],
+	"グラデーション/形状": ["線形", "円形", "円錐形", "矩形", "凸形"],
+	"グラデーション/合成モード": ["通常", "加算", "減算", "乗算", "スクリーン", "オーバーレイ", "比較(明)", "比較(暗)", "陰影", "明暗", "差分", "輝度"],
+	"グロー/形状": ["クロス(4本)", "クロス(6本)", "クロス(8本)", "クロス(10本)", "クロス(12本)", "ライン"],
+	"レンズブラー/形状": ["円", "四角形", "三角形", "五角形", "六角形", "星型", "ハート", "背景"],
+	"閃光/合成モード": ["前方に合成", "後方に合成"],
+	"色ずれ/色ずれの種類": ["赤緑A", "赤青A", "緑青A", "赤緑B", "赤青B", "緑青B", "スペクトル"],
+	"ディスプレイスメントマップ/変形方法": ["移動変形", "拡大変形", "回転変形"],
+	"画像合成/配置": ["左寄せ[上]", "中央揃え[上]", "右寄せ[上]", "左寄せ[中]", "中央揃え[中]", "右寄せ[中]", "左寄せ[下]", "中央揃え[下]", "右寄せ[下]"],
+	"画像合成/合成モード": ["色情報を上書き", "輝度をアルファ値として乗算", "輝度をアルファ値として上書き", "後方から合成", "前方から合成"],
+	"ノイズ/合成モード": ["アルファ値と乗算", "明るさと乗算", "RGB毎に乗算"],
+	"ノイズ/ノイズの種類": ["Type1", "Type2", "Type3", "Type4", "Type5", "Type6", "Type7", "Type8"],
+	"インターレース解除/解除方法": ["奇数", "偶数", "二重化"],
+	"シーンチェンジ/種類": ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト", "スライス", "放射ブラー", "キューブ回転", "ぼかし"],
+}
+
+
+# 別の帯に移動した後にダイアログを閉じても以前の帯を書き換えない。
+static func _change(value: Variant, board: Control, track: Dictionary, key: String) -> void:
+	if not is_same(board._current(), track) or not board._can_edit_target(track):
+		return
+	if track.filter_options[key] == value:
+		return
+	var before: Dictionary = board._edit_view()
+	track.filter_options[key] = value
+	board._changed(key + "を変更", before)
+
+
+# 同名の「形状」や「合成モード」はフィルタごとに候補が異なる。
+static func _choices(board: Control, track: Dictionary, key: String) -> Array:
+	match key:
+		"色空間": return CHOICES["色調補正/色空間"]
+		"色補間": return CHOICES["グラデーション/色補間"]
+		"マップの種類", "図形名", "マスクの種類": return board.Cuts.FIGURE_TYPES
+	return CHOICES.get(track.filter_name + "/" + key, [])
+
+
+# 画像選択と解除を同じボタンにまとめる。
+static func _file(board: Control, track: Dictionary, key: String, button: Button) -> void:
+	board.pause()
+	var chooser := FileDialog.new()
+	chooser.title = key
+	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	chooser.access = FileDialog.ACCESS_FILESYSTEM
+	chooser.filters = PackedStringArray(["*.png,*.jpg,*.jpeg,*.bmp,*.webp ; 画像ファイル", "*.* ; すべてのファイル"])
+	chooser.file_selected.connect(func(path: String):
+		_change(path, board, track, key)
+		if is_instance_valid(button):
+			button.text = path.get_file()
+			button.tooltip_text = path
+		chooser.queue_free())
+	if not button.text.is_empty():
+		chooser.add_button("解除", true, "clear")
+		chooser.custom_action.connect(func(_action: StringName): chooser.file_selected.emit(""))
+	chooser.canceled.connect(chooser.queue_free)
+	board.add_child(chooser)
+	chooser.popup_centered_ratio(0.7)
+
+
+# 色設定パネルは標準の色入力と同じ接続先を使用する。
+static func _open_color(board: Control, source: ColorPickerButton, key: String, sample: bool) -> void:
+	board._color_panel.bind_source(source, key)
+	if sample:
+		board._color_panel.start_sampling()
+		return
+	var group: Dictionary = board._panel_layout._group_of("color")
+	if not group.is_empty():
+		group.active = "color"
+	if not board._color_panel.is_visible_in_tree():
+		board._panel_layout._set_open("color", true)
+
+
+# 色が未指定の場合は空欄を保持し、無条件に黒へ変換しない。
+static func _color(board: Control, track: Dictionary, key: String) -> ColorRow:
+	var input := ColorRow.new()
+	var source := ColorPickerButton.new()
+	source.visible = false
+	input.add_child(source)
+	var value: String = track.filter_options[key]
+	if not value.is_empty():
+		source.color = Color(value)
+		input.show_value(value)
+	var apply := func(color: Color):
+		source.color = color
+		input.show_value(color.to_html(false))
+		_change(color.to_html(false), board, track, key)
+	source.color_changed.connect(apply)
+	input.pressed.connect(_open_color.bind(board, source, key, false))
+	input.dropper.pressed.connect(_open_color.bind(board, source, key, true))
+	input.code_button.pressed.connect(input.edit_code.bind(apply))
+	var menu := input.presets.get_popup()
+	input.presets.about_to_popup.connect(func():
+		board._color_panel.palettes.fill_presets(menu))
+	menu.id_pressed.connect(func(id: int):
+		var color: Variant = board._color_panel.palettes.preset_color(menu, id)
+		if color is Color:
+			apply.call(color))
+	return input
+
+
+# 選択欄と画像・座標の入力欄を数値行と同じ幅に揃える。
+static func _input(board: Control, track: Dictionary, key: String, label: Button) -> Control:
+	var value: String = track.filter_options[key]
+	if key in COLORS:
+		var color := _color(board, track, key)
+		label.pressed.connect(color.pressed.emit)
+		return color
+	if key in ["パターン画像", "画像"]:
+		var button := Button.new()
+		button.clip_text = true
+		button.text = value.get_file()
+		button.tooltip_text = value
+		button.pressed.connect(_file.bind(board, track, key, button))
+		label.pressed.connect(button.pressed.emit)
+		return button
+	var names := _choices(board, track, key)
+	if names.is_empty():
+		var edit := LineEdit.new()
+		edit.text = value
+		edit.text_submitted.connect(func(_text: String): edit.release_focus())
+		edit.focus_exited.connect(func(): _change(edit.text, board, track, key))
+		label.pressed.connect(edit.grab_focus)
+		return edit
+	var picker := OptionButton.new()
+	for name: String in names:
+		picker.add_item(name)
+	picker.select(names.find(value))
+	picker.fit_to_longest_item = false
+	picker.clip_text = true
+	label.pressed.connect(picker.show_popup)
+	picker.item_selected.connect(func(index: int): _change(names[index], board, track, key))
+	return picker
+
+
+# 見出しの開閉とスクロールに追従するよう、行ごとに登録する。
+static func add_option(board: Control, rows: Control, track: Dictionary, key: String) -> void:
+	var value: Variant = track.filter_options[key]
+	var id := "StoryFilter_" + key
+	if value is bool:
+		var toggle := Toggle.new()
+		toggle.name = id
+		toggle.text = key
+		toggle.button_pressed = value
+		toggle.toggled.connect(_change.bind(board, track, key))
+		rows.add_child(toggle)
+		board._inspector.register_item("object", toggle)
+		return
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.add_child(Control.new())
+	var label := Caption.new()
+	label.text = key
+	label.key.hide()
+	label.tooltip_text = key
+	row.add_child(label)
+	var input := _input(board, track, key, label)
+	input.name = id
+	input.add_theme_font_size_override("font_size", 13)
+	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(input)
+	row.add_child(Control.new())
+	rows.add_child(row)
+	board._inspector.register_item("object", row)

@@ -175,7 +175,10 @@ const Message := preload("cutscene_message.gd")
 const Layers := preload("cutscene_layers.gd")
 const Choice := preload("cutscene_choice.gd")
 const Refs := preload("cutscene_reference.gd")  # 参照式（#1563）
+const FilterObjects := preload("cutscene_filter_objects.gd")
 const KINDS := {
+	FilterObjects.IMAGE: "フィルタオブジェクト", FilterObjects.AUDIO: "音声フィルタオブジェクト",
+	FilterObjects.TRANSITION: "シーンチェンジ",
 	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "text": "テキスト", "message_window": "窓", "choice": "選択画面",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", GPU_PARTICLE: "GPU粒子", COMPOSITION: "演出の参照",
@@ -478,6 +481,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 		var end: Variant = track.get("end")
 		if not KINDS.has(kind) or not _num(start) or not _num(end) or start < 0 or end <= start or end > shot.duration:
 			return "トラック「%s」の種類、開始・終了時刻を確認してください。" % track.id
+		if kind in FilterObjects.KINDS and not FilterObjects.valid(track):
+			return "フィルタオブジェクトの種類と設定を確認してください。"
 		var key_start: Variant = track.get("key_start", start)
 		var key_duration: Variant = track.get("key_duration", 0.0)
 		if not _num(key_start) or float(key_start) > float(start) or not _num(key_duration) or float(key_duration) < 0.0:
@@ -801,6 +806,8 @@ static func _valid_heading(value: Variant) -> bool:
 
 # 宣言した表情だけをタイムライン・下見・実行の共通の項目に足す。
 static func _track_channels(track: Dictionary) -> Dictionary:
+	if track.get("kind") in FilterObjects.KINDS:
+		return FilterObjects.defaults(track.get("filter_name", ""))
 	var channels: Dictionary = CHANNELS.get(track.get("kind"), {}).duplicate()
 	# 標準描画の項目は、映像を描く種類すべてに同じものを足す（既にある項目の既定値は種類ごとのまま）。
 	if track.get("kind") in STANDARD_DRAW_KINDS:
@@ -1069,6 +1076,9 @@ static func is_discrete_channel(prop: String, value: Variant) -> bool:
 
 
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
+	if FilterObjects.Fields.NUMBERS.has(prop):
+		var spec: Array = FilterObjects.Fields.NUMBERS[prop]
+		return _num(value) and value >= spec[1] and value <= spec[2] and (spec[3] != 1.0 or value == roundf(value))
 	if ScreenEffects.FIELDS.has(prop) or Custom.Fields.NUMBERS.has(prop):
 		var field: Array = ScreenEffects.FIELDS.get(prop, Custom.Fields.NUMBERS.get(prop))
 		return _num(value) and value >= field[1] and value <= field[2] and (field[3] != 1.0 or value == roundf(value))
@@ -1213,6 +1223,9 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		var kind: String = track.kind
 		# バッファは音声ファイルとして再生しない。合成は後続。
 		if track.has("clear_audio_buffer"):
+			continue
+		# 第1段階ではフィルタ帯の編集UIだけを扱う。
+		if kind in FilterObjects.KINDS:
 			continue
 		if kind in [GROUP_CONTROL, AUDIO_GROUP_CONTROL, CAMERA_CONTROL, TIME_CONTROL_OBJECT, IMAGE_COMPOSITE] or composited.has(track.id):
 			continue

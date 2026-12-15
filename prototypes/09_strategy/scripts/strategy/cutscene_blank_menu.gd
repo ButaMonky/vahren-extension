@@ -124,6 +124,8 @@ static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Contro
 			menu.add_item(label)
 			if label == "グリッド(BPM)の設定":
 				action = board._timeline.tempo.settings.bind(board)
+			elif parent == FILTER and can_place and board.Cuts.FilterObjects.Fields.ROWS.has(label):
+				action = board._add_at_layer.bind(label, layer, at)
 			elif parent == MEDIA and TRACKS.has(label) and can_place:
 				if label != "シーン" or not board._available_compositions().is_empty():
 					action = board._add_at_layer.bind(TRACKS[label], layer, at)
