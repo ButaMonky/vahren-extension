@@ -962,7 +962,7 @@ class Timeline extends Control:
 			if linked.values().has(not left):
 				# 隣接帯の最小長、鍵、中間点の制約は通常の境界ドラッグと共通。
 				var anchor := float(track.start if left else track.end)
-				var limit: Dictionary = workbench._aligned_edge_plan(track, left, anchor + delta, linked, true, true)
+				var limit: Dictionary = workbench._aligned_edge_plan(track, left, anchor + delta, linked, true, true, true)
 				amount = float(limit.guide[0 if left else 1]) - anchor
 			_edge_move = preload("cutscene_edge_motion.gd").plan(workbench.shot, row, left, amount, FPS, linked)
 			_edge_preview.clear()
@@ -7855,8 +7855,13 @@ func _commit_shared_shift(row: int, plan: Dictionary, at: float) -> void:
 	var draft := shot.duplicate()
 	draft.duration = plan.duration
 	draft.tracks = shot.tracks.duplicate()
+	var resized := []
 	for index: int in plan.preview:
 		draft.tracks[index] = plan.preview[index]
+		if draft.tracks[index].has("split_group"):
+			resized.append(draft.tracks[index].id)
+	if not resized.is_empty():
+		draft = SplitDrag.prepare(draft, resized, 0.0)
 	var problem := Cuts.validate(draft)
 	if not problem.is_empty():
 		_show_track_status(problem)
@@ -7937,9 +7942,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		# 横送りで尺を越える場合も、検証が通ったときだけ移動とまとめて延長する。
 		var source := shot.duplicate()
 		source.duration = maxf(shot.duration, guide[1])
-		if track.has("split_group"):
-			source = SplitDrag.prepare(source, [track.id], movement)
-		var move := KeyTools.translate_bands(source, [track.id], movement, target_layers, fps)
+		var move := KeyTools.translate_bands(source, [track.id], movement, target_layers, fps, true)
 		if not String(move.problem).is_empty():
 			_show_track_status(move.problem)
 			return
@@ -8010,9 +8013,8 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps :
 		return
 	var source := shot.duplicate()
 	source.duration = plan.duration
-	if body:
-		source = SplitDrag.prepare(source, ids, plan.shift)
-	var move := KeyTools.translate_bands(source, ids, plan.shift, plan.layers if change_layer else {}, fps)
+	# 本体とShiftでつかんだ端のどちらも、別段で重なる片だけ再生IDを分ける。
+	var move := KeyTools.translate_bands(source, ids, plan.shift, plan.layers if change_layer else {}, fps, true)
 	if not String(move.problem).is_empty():
 		_show_track_status(move.problem)
 		return
