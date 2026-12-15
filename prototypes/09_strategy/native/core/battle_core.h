@@ -486,6 +486,8 @@ struct UnitType {
 	// HP が減ると逃げる（#1992、原作 brave・0x57DBB0）。retreat_at は逃げ始める HP の割合（0 ＝ 逃げない）、
 	// retreat_speed は逃げている間の歩く速さの倍。途中保存には入れない（準備で登録し直す）。
 	float retreat_at = 0, retreat_speed = 2;
+	// 全軍の撤退で比べる1人の戦力（原作 UnitDef +0x1C4、0x587CC0。def の strength）。0 なら最大体力 ÷ 10（仮）。途中保存には入れない。
+	float army_strength = 0;
 	TargetSpec target;                    // 対象選び（補助の技、#1792 からは範囲の当たりと回復も）。途中保存には入れない
 	// #1792：技に対象の指定（target の欄）がある。範囲の当たり（resolve_area_impact）と回復（resolve_ally_heals）は
 	// これが真のときだけ共通の対象選びを使い、偽なら今までの決め方のまま（照合値を変えない）。途中保存には入れない。
@@ -654,6 +656,13 @@ struct Rules {
 		// 毒の間、行動の回ごとに最大体力の poison_per% を減らす（原作 0x57BAD8 の unit_poison_per。0 なら減らさない）。
 		float poison_per = 0.0f;
 		std::array<int, VT_STATUS_COUNT> status_effect{-1, -1, -1, -1, -1, -1, -1};
+		// 全軍の撤退（原作 0x447810・0x44CF80、研究 REF_BATTLE_AI_MORALE §B）。既定は切る（Ex の戦場は今までどおり）。
+		//   閾値 T＝max(coe[2]/100, B − W + 2W×r)、B＝kosen×coe[1]/100、W＝B×coe[0]/100、r は 0〜1 未満（陣営ごと、戦闘の始めに決める）。
+		//   army_review_frames（原作のコマ）ごとに、敵の部隊の兵の戦力 ÷ 自軍の戦力 > T なら、その陣営の兵が全員逃げ始める。
+		bool army_retreat = false;
+		std::array<float, 3> army_retreat_coe{20.0f, 5.0f, 200.0f};
+		float army_kosen = 50.0f;
+		float army_review_frames = 320.0f;
 	} vt;
 };
 
@@ -1133,6 +1142,12 @@ private:
 	bool cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t);
 	void classic_charge_walked(Unit &u, Vec2 before);
 	bool update_retreat(Unit &u, const UnitType &t);
+	// 全軍の撤退（rules.vt.army_retreat）。陣営ごとの閾値と、撤退中か。途中保存には入れない（閾値は種から作り直し、撤退中かは次の見直しで決め直す。仮）。
+	std::array<float, 4> army_retreat_at{1e6f, 1e6f, 1e6f, 1e6f};
+	std::array<bool, 4> army_retreating{};
+	void setup_army_retreat(uint64_t seed);
+	void update_army_retreat();
+	float army_strength_of(const Unit &u) const;
 	Vec2 retreat_goal(const Unit &u) const;
 	bool try_classic_charge(Unit &u, Unit &target);
 	// 原作式の回復（段階3）。入口の部品が func heal の型ならその部品、そうでなければ nullptr。

@@ -49,6 +49,7 @@
 | 体力の回復は戻した量を吸血の残り（heal_max）から引く。回復そのものは残りで止めない | 原作 0x551C79 | `classic_heal_one`（`classic_suck_used`） | #2172 |
 | 魔力の回復は 0〜最大で止める（最大を超えた分も戻す）。魔力吸収は止めない（相手は負にもなる） | 原作 0x551490・0x578B70 | `classic_heal_one`、`native/core/battle_damage.cpp` の `classic_apply_status` | #2172 |
 | 新方式（原作式の技でない道）の吸収で MP を足す | 最大で止めるが、もう超えている分は減らさない（原作式の技は上の行） | `native/core/battle_core.h` の `vt_mp_add_capped` | #2092 |
+| 全軍の撤退：敵の部隊の戦力 ÷ 自軍の戦力 > T で、その陣営が全員逃げる | 原作 0x447DFE〜0x447E56・0x44CF80（T は kosen と btl_retreat_coe） | 決まり `rules.vt.army_retreat`・`army_retreat_coe`・`army_kosen`・`army_review_frames`、兵種の欄 `strength`、`native/core/battle_squad_ai.cpp` の `update_army_retreat` | #2181 |
 
 ## まだ切り替えの欄が無いもの
 

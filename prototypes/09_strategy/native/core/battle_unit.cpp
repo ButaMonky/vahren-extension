@@ -277,7 +277,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	// 「行動の回」（狙いと行き先を決め直す回）が来たか。能力の計算の型に聞く（原作式は行動のゲージ1が境目に届いた刻み）。
 	const bool action_round = combat().begin_action_round(*this, u);
 	// HP が減ると逃げる（#1992）。逃げている間は敵を探さず、攻撃しない（仮）。
-	if (t.retreat_at > 0 && update_retreat(u, t)) return;
+	if ((t.retreat_at > 0 || (u.team >= 0 && u.team < 4 && army_retreating[u.team])) && update_retreat(u, t)) return;
 	// 複数の技（#1797）を持つ人は、回復の技があっても敵を探す（回復は回復の処理のほうで選ぶ）。
 	const bool classic_healer = classic_heal_part(t) != nullptr && t.classic_alternates.empty();
 	int tgt = t.ally_heal_amount > 0 || t.ally_buff.enabled || classic_healer ? -1 : u.target;
