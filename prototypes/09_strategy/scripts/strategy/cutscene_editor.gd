@@ -434,6 +434,7 @@ class Timeline extends Control:
 	var _edge_preview := {}
 	var _band_snap := {}
 	var show_edge_time := true
+	var show_control_ranges := true
 	var frame_cursor_wide := true
 	var scale_control: Control
 	var scrollbar_above := false:
@@ -2252,7 +2253,9 @@ class Timeline extends Control:
 			_hover_index = -1
 		var boundary := roundf(pixel(shown_end))
 		var draw_end := shown_end > 0.0 and boundary >= LABELS and boundary < size.x
-		var spans := ControlRanges.collect(self, tracks, visible, slots)
+		var spans: Array[Rect2] = []
+		if show_control_ranges:
+			spans = ControlRanges.collect(self, tracks, visible, slots)
 		for slot in range(visible.x, visible.y):
 			var item := rows.at(slot)
 			var top: float = HEADER + slot * row_height
