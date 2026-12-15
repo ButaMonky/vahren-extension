@@ -19,6 +19,14 @@ func _run() -> void:
 			_check(board._inspector.enabled.button_pressed == shown, "見出しのチェック " + str(entry))
 			_check(board._preview_state(board._current()) == ("" if shown else label), "一覧と帯 " + str(entry))
 			_check(board.shot == initial, "作品データの維持 " + str(entry))
+		if entry[0] == "audio":
+			board._set_track_preview_solo(true)
+			for step in 2:
+				board._inspector._toggle_visibility()
+				await _settle()
+				_check(board._inspector.enabled.button_pressed == (step == 1), "単独中の消音切替")
+			board._set_track_preview_solo(false)
+			_check(board._preview_state(board._current()).is_empty(), "単独解除後に消音が残らない")
 	board.free()
 	print("音声見出し 成功 ", passed, " 失敗 ", failed)
 	quit(int(failed > 0))
