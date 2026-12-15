@@ -284,6 +284,8 @@ func section(parent: Control, label: String, id: String) -> void:
 	var button := _fold_button(parent, label, id)
 	if id == "object" and board._current().get("kind") == "text":
 		button.tooltip_text = "テキストを表示します\nテキストには各種制御文字が利用出来ます"
+	elif id == "object" and board._current().get("kind") == "camera_control":
+		button.tooltip_text = "下位のレイヤーにあるオブジェクトをカメラの座標と目標点の方向にあわせて描画します"
 	groups[id] = {"button": button, "items": []}
 
 
