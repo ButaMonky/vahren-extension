@@ -1,6 +1,7 @@
 # 実機では時間軸左上、一覧の行、余白で項目が異なる。
 extends RefCounted
 
+const Presets := preload("cutscene_scene_preset.gd")
 const ITEMS := ["シーンを新規作成", "シーンを削除", "シーンを複製", "コピー", "貼り付け", "シーン名を変更",
 	"シーンの設定", "シーンをプリセットから追加", "シーンのプリセットを作成", "シーンをファイルから作成", "シーンをファイルに保存"]
 
@@ -13,8 +14,11 @@ static func fill(menu: PopupMenu, board: Control, track: Dictionary, heading: bo
 			continue
 		if not blank and i in [3, 5, 7, 9]:
 			menu.add_separator()
+		if i == 7:
+			Presets.add_menu(menu,ITEMS[i],i,board)
+			continue
 		menu.add_item(ITEMS[i], i)
-		var enabled: bool = i == 0 or (i in [2, 3, 5, 6] and not track.get("locked", false))
+		var enabled: bool = i == 0 or (i in [2, 3, 5, 6, 8] and not track.get("locked", false))
 		if i == 4:
 			enabled = not board._navigation.copied_scene(board).is_empty() and not track.get("locked",false)
 		if i == 1 and track.is_empty():
@@ -61,7 +65,7 @@ static func _command(id: int, board: Control, owner: Dictionary, track: Dictiona
 	if id == 6 and _current(board, owner, track):
 		preload("cutscene_scene_dialog.gd").open(board, parent_window, true, track)
 		return
-	if id not in [2,5] or not _current(board, owner, track):
+	if id not in [2,5,8] or not _current(board, owner, track):
 		return
 	var target: Dictionary = track.get("shot", owner)
 	var dialog := preload("cutscene_scene_rename.gd").new()
@@ -69,6 +73,10 @@ static func _command(id: int, board: Control, owner: Dictionary, track: Dictiona
 	dialog.force_native = parent_window != board.get_window()
 	parent.add_child(dialog)
 	board.tree_exiting.connect(dialog.queue_free, CONNECT_ONE_SHOT)
+	if id == 8:
+		dialog.confirmed.connect(_register.bind(board,owner,track,target,dialog,parent_window))
+		dialog.open(board._scene_title(track),target,board._navigation.document(owner),true)
+		return
 	if id == 2:
 		dialog.confirmed.connect(_duplicate.bind(board,owner,track,target,dialog))
 		dialog.open_duplicate()
@@ -106,3 +114,10 @@ static func _duplicate(board: Control, owner: Dictionary, track: Dictionary, tar
 	if not value.is_empty():
 		var at: float = board.time if track.is_empty() else board._child_positions.get(track.id,0.0)
 		board._navigation.duplicate_scene(board,target,value,at)
+
+
+static func _register(board: Control, owner: Dictionary, track: Dictionary, target: Dictionary, dialog: ConfirmationDialog, host: Window) -> void:
+	dialog.queue_free()
+	if not is_instance_valid(board) or not _current(board,owner,track) or not is_same(target,track.get("shot",owner)):
+		return
+	Presets.register(board,host,target,dialog.caption.text.strip_edges(),dialog.tag.text.strip_edges())
