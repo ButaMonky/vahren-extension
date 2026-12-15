@@ -39,6 +39,8 @@ func _timeline_drop(extent: Vector2i, video: String) -> void:
 	await process_frame
 	await process_frame
 	var line := board._timeline
+	# 2帯の配置を検証するため分離を明示する。
+	line.separate_video_audio = true
 	line.set_scale_level(18, 0.0)
 	line.scroll_to_time(0.0)
 	await process_frame

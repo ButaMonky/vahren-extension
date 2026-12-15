@@ -37,8 +37,13 @@ static func arrange(model: Dictionary, additions: Array[Dictionary], target: Dic
 	for track: Dictionary in model.tracks:
 		if track.get("locked", false):
 			occupied[Layers.layer_of(track)] = true
+	var sounds: Dictionary = {}
 	for i in additions.size():
 		var layer := int(target.layer) + i
+		# 分離する音声は、先に映像の配置時刻が決まってから下の空き段を探す。
+		if target.get("separate_audio", false) and i > 0 and additions[i].kind == "audio" and additions[i - 1].has("video"):
+			sounds[additions[i].id] = layer
+			continue
 		if not Layers.valid_value(layer):
 			return "素材を置ける段がありません。"
 		if occupied.has(layer) or Layers.reserved(model, layer):
@@ -48,13 +53,28 @@ static func arrange(model: Dictionary, additions: Array[Dictionary], target: Dic
 	if stills_only:
 		_place_stills(model, additions, target)
 		return ""
-	var plan := Tools.group_drag_plan(model, ids, target.at, 0)
+	var placement := model
+	if not sounds.is_empty():
+		placement = model.duplicate()
+		placement.tracks = model.tracks.filter(func(item: Dictionary) -> bool: return not sounds.has(item.id))
+	var plan := Tools.group_drag_plan(placement, ids, target.at, 0)
 	if not plan.problem.is_empty():
 		return plan.problem
 	for track: Dictionary in additions:
 		track.start += plan.shift
 		track.end += plan.shift
 		Tools.shift_source_origins(track, plan.shift)
+	for track: Dictionary in additions:
+		if not sounds.has(track.id):
+			continue
+		var layer: int = sounds[track.id]
+		while Layers.valid_value(layer) and (occupied.has(layer) or Layers.reserved(placement, layer) \
+				or Layers.overlaps(placement, layer, track.start, track.end)):
+			layer += 1
+		if not Layers.valid_value(layer):
+			return "音声を置ける段がありません。"
+		track.layer = layer
+		placement.tracks.append(track)
 	model.duration = plan.duration
 	Layers.sort(model)
 	return ""
