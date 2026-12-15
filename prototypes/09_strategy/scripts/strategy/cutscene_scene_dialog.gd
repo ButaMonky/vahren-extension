@@ -2,6 +2,7 @@
 extends Window
 
 const Ui := preload("cutscene_ui_font.gd")
+const Profile := preload("cutscene_scene_profile.gd")
 const SIZES := ["3840×2160","2560×1440","1920×1080","1280×720","1024×768","640×480","320×240"]
 const RATES := ["120","119.88","60","59.94","30","29.97","24","23.976","15","12","10"]
 const AUDIO := ["96000","88200","48000","44100","32000","24000","16000","8000"]
@@ -14,6 +15,10 @@ var _target := {}
 var _initial := {}
 var fields := {}
 var _ok := Button.new()
+var _profiles := {}
+var _profile_name: LineEdit
+var _notice := Label.new()
+var _timeout := Timer.new()
 
 
 # 一覧を分離した場合はその窓の上に開く。
@@ -70,7 +75,10 @@ func _caption(text: String, y: int, w := 122) -> void:
 # 数値の手入力と候補からの選択に同じ欄を使う。
 func _field(key: String, text: String, y: int, choices: Array = [], x := 134, w := 300, combo := true) -> void:
 	var field := LineEdit.new()
-	fields[key] = field
+	if key == "profile":
+		_profile_name = field
+	else:
+		fields[key] = field
 	field.name = "Scene_" + key
 	field.text = text
 	field.caret_blink = true
@@ -85,7 +93,11 @@ func _field(key: String, text: String, y: int, choices: Array = [], x := 134, w 
 	field.add_theme_stylebox_override("focus",focus)
 	field.add_theme_color_override("font_placeholder_color",Color("444444"))
 	field.add_theme_color_override("selection_color",Color("0078d7"))
-	field.text_submitted.connect(func(_text: String): _submit())
+	if key == "profile":
+		field.placeholder_text = "設定のプリセットから読込"
+		field.text_submitted.connect(func(_text: String): _load_profile(field.text))
+	else:
+		field.text_submitted.connect(func(_text: String): _submit())
 	_place(field,x,y,w - 22 if combo else w,25 if combo else 21)
 	if not combo:
 		return
@@ -100,11 +112,21 @@ func _field(key: String, text: String, y: int, choices: Array = [], x := 134, w 
 	for state in ["hover","pressed"]:
 		arrow.add_theme_stylebox_override(state,_face("e5f3ff","2279bb"))
 	arrow.draw.connect(func(): arrow.draw_polyline(PackedVector2Array([Vector2(6,10),Vector2(11,15),Vector2(16,10)]),Color("444444"),1,true))
+	if key == "profile":
+		var edge_profile := arrow.get_theme_stylebox("normal")
+		focus.border_width_right = 0
+		var selected := _face("ffffff","1874cb")
+		selected.border_width_left = 0
+		field.focus_entered.connect(func(): arrow.add_theme_stylebox_override("normal",selected))
+		field.focus_exited.connect(func(): arrow.add_theme_stylebox_override("normal",edge_profile))
 	_place(arrow,x+w-22,y,22,25)
 	arrow.get_popup().force_native = force_native
 	for item: String in choices:
 		arrow.get_popup().add_item(item)
-	arrow.get_popup().index_pressed.connect(_choose.bind(key,choices))
+	if key == "profile":
+		arrow.get_popup().index_pressed.connect(_select_profile)
+	else:
+		arrow.get_popup().index_pressed.connect(_choose.bind(key,choices))
 	arrow.get_popup().min_size.x = w
 	arrow.get_popup().about_to_popup.connect(_align_menu.bind(arrow,field))
 
@@ -131,7 +153,81 @@ func _choose(index: int, key: String, choices: Array) -> void:
 	fields[key].grab_focus()
 
 
-# 動画書き出し用の行とプリセットは配置だけを示す。
+func _profile_controls() -> void:
+	_field("profile","",332,[],12,211)
+	_refresh_profiles()
+	var save := Button.new()
+	save.name = &"SaveProfile"
+	save.tooltip_text = "設定のプリセットを保存"
+	var face := _face("fbfbfb","b8b8b8")
+	face.set_corner_radius_all(3)
+	save.add_theme_stylebox_override("normal",face)
+	for state in ["hover","pressed","focus"]:
+		save.add_theme_stylebox_override(state,_face("e5f3ff","2279bb"))
+	save.draw.connect(Profile.draw_icon.bind(save))
+	save.pressed.connect(_save_profile)
+	_place(save,227,332,25,25)
+	_notice.add_theme_stylebox_override("normal",_face("ffffe1","777777",5))
+	_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(_notice,12,303,0,24)
+	_notice.hide()
+	_timeout.one_shot = true
+	_timeout.timeout.connect(_notice.hide)
+	add_child(_timeout)
+
+
+func _refresh_profiles() -> void:
+	_profiles = Profile.read_all()
+	var names := _profiles.keys()
+	names.sort()
+	var menu: PopupMenu = $Choices_profile.get_popup()
+	menu.clear()
+	for caption: String in names:
+		menu.add_item(caption)
+
+
+func _select_profile(index: int) -> void:
+	_load_profile($Choices_profile.get_popup().get_item_text(index))
+
+
+func _load_profile(caption: String) -> void:
+	caption = caption.strip_edges()
+	if not _profiles.has(caption):
+		return
+	_notice.hide()
+	_profile_name.text = caption
+	for key in Profile.KEYS:
+		fields[key].text = _profiles[caption][key]
+	fields.background.text_changed.emit(fields.background.text)
+	_profile_name.grab_focus()
+	_profile_name.select_all()
+
+
+func _notify_profile(message: String) -> void:
+	_notice.text = message
+	_notice.size.x = 0
+	_notice.show()
+	_timeout.start(2.5)
+
+
+func _save_profile() -> void:
+	var caption := _profile_name.text.strip_edges()
+	if caption.is_empty():
+		_profile_name.grab_focus()
+		_notify_profile("保存するプリセット名を設定してください")
+		return
+	if _values(Profile.KEYS).is_empty():
+		_notify_profile("値が不正です")
+		return
+	if Profile.save(caption,fields) != OK:
+		_notify_profile("設定のプリセットを保存できませんでした")
+		return
+	_profile_name.text = caption
+	_refresh_profiles()
+	_notify_profile("設定のプリセットを保存しました")
+
+
+# 動画書き出し用の行は配置だけを示す。
 func _inactive(text: String, x: int, y: int, w: int) -> void:
 	var control := Button.new()
 	control.disabled = true
@@ -220,8 +316,7 @@ func _build() -> void:
 	_inactive("なし",134,228,300)
 	_inactive("する",134,255,300)
 	_caption("出力設定はファイル出力時に適用されます",288,422)
-	_inactive("設定のプリセットから読込",12,332,211)
-	_inactive("▤",227,332,25)
+	_profile_controls()
 	_ok.text = "OK"
 	var normal := _face("fbfbfb","b8b8b8")
 	normal.set_corner_radius_all(4)
@@ -246,12 +341,9 @@ func _draw_transparent(slash: Control) -> void:
 
 
 # 不完全な入力は該当する欄に戻し、編集面は作らない。
-func _submit() -> void:
-	if not visible or not is_instance_valid(_board) or not is_same(_source,_board.shot):
-		_cancel()
-		return
+func _values(keys: Array) -> Dictionary:
 	var values := {}
-	for key: String in fields:
+	for key: String in keys:
 		var field: LineEdit = fields[key]
 		var text := field.text.strip_edges()
 		var valid := true
@@ -263,8 +355,18 @@ func _submit() -> void:
 		if not valid:
 			field.grab_focus()
 			field.select_all()
-			return
+			return {}
 		values[key] = text
+	return values
+
+
+func _submit() -> void:
+	if not visible or not is_instance_valid(_board) or not is_same(_source,_board.shot):
+		_cancel()
+		return
+	var values := _values(fields.keys())
+	if values.is_empty():
+		return
 	if _editing:
 		if values != _initial and _still_editable():
 			var before: Dictionary = _board._edit_view()
