@@ -132,8 +132,12 @@ func _run() -> void:
 					_check(false, "中ドラッグでメニューを開かない "+str(popup.name))
 					popup.hide()
 			ops.save({})
+			if DisplayServer.get_name() == "Windows":
+				await _check_tip_motion(board, win)
 		board._panel_layout._integrate("preview")
 		await _settle()
+		if DisplayServer.get_name() == "Windows":
+			await _check_tip_rejoined(board)
 		board.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(ops.path))
 	print("虫眼鏡 成功 %d 失敗 %d" % [passed,failed])
@@ -186,3 +190,138 @@ func _check_lens_tooltip(board: Control, win: Window, case_label: String) -> voi
 		if child is Button and child != button and child.get_tooltip(child.size * 0.5) == EXPECTED:
 			neighbors_match = true
 	_check(not neighbors_match, "隣接ボタンには虫眼鏡の案内を付けない " + case_label)
+
+
+# 入力は実際に所有する窓だけに送り、相対値と位置を別々に指定する。
+func _tip_move(win: Window, at: Vector2, delta: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = at
+	event.global_position = at
+	event.relative = delta
+	win.push_input(event, true)
+
+
+# 文言だけの照会と区別し、指定した親で表示中の案内個体を返す。
+func _tip_id(owner: Control) -> int:
+	for panel in owner.get_children(true):
+		if panel is PopupPanel and panel.visible and panel.theme_type_variation == &"TooltipPanel":
+			for label in panel.get_children(true):
+				if label is Label and label.is_visible_in_tree() and label.theme_type_variation == &"TooltipLabel" \
+						and label.text == "プレビュー表示の拡大率を変更":
+					return panel.get_instance_id()
+	return 0
+
+
+# 追加の入力をせず、通常の表示待ちに任せる。
+func _wait_lens_tip(key: Button) -> int:
+	var limit := Time.get_ticks_msec() + 2500
+	while Time.get_ticks_msec() < limit:
+		var tip := _tip_id(key)
+		if tip != 0:
+			return tip
+		await process_frame
+	return 0
+
+
+# 入場後の最初の移動、静止、続けて動かしたときの実表示を比べる。
+func _check_tip_motion(board: Board, win: Window) -> void:
+	var row := board._preview_row
+	var key: Button = row.lens.key
+	var at := key.get_global_rect().get_center()
+	var away := row.next.get_global_rect().get_center()
+	var screen := win.get_screen_transform()
+	var one := screen.affine_inverse().basis_xform(Vector2.RIGHT)
+	var pixel := Vector2i((screen * at).round())
+	var keep := is_accessibility_enabled() or not DisplayServer.has_feature(DisplayServer.FEATURE_ACCESSIBILITY_SCREEN_READER) \
+			or DisplayServer.accessibility_screen_reader_active() != 0
+	var expected := OS.get_environment("VAHREN_TOOLTIP_EXPECT_AT")
+	if not expected.is_empty():
+		_check(is_accessibility_enabled() == (expected == "on") and keep == (expected == "on"), "支援機能の実効状態")
+	board._set_preview_percent(200)
+	await _settle()
+	var before := [board.shot.duplicate(true), board.get_edit_history(), board.time, board.selected,
+		board._playing, row.volume.percent, key.accessibility_name, key.get_instance_id(), key.focus_mode]
+	_tip_move(win, away, away - at)
+	await process_frame
+	_tip_move(win, at, at - away)
+	var first := await _wait_lens_tip(key)
+	_check(first != 0 and key.get_window() == win and win.gui_get_hovered_control() == key, "虫眼鏡に初回表示")
+	# 同座標の補助入力を挟まず、初回の1画面px相当を送る。
+	_tip_move(win, at + one, Vector2.ZERO)
+	await process_frame
+	await process_frame
+	var moved := _tip_id(key)
+	_check(win.gui_get_hovered_control() == key and screen == win.get_screen_transform()
+		and Vector2i((screen * (at + one)).round()) == pixel + Vector2i.RIGHT, "同じボタンで1画面px相当の変化")
+	_check(moved == (first if keep else 0) and _tip_id(row) == 0, "最初の移動で案内を閉じる（支援時は維持）")
+	var renewed := await _wait_lens_tip(key)
+	_check(renewed != 0 and (renewed == first if keep else renewed != first), "静止後の案内の個体")
+	_tip_move(win, at + one, one)
+	await process_frame
+	_check(_tip_id(key) == renewed, "同じ画面座標なら相対値が変わっても維持")
+	_tip_move(win, at + one * 2, one)
+	_tip_move(win, at + one * 3, one)
+	await process_frame
+	await process_frame
+	_check(_tip_id(key) == (renewed if keep else 0) and win.gui_get_hovered_control() == key, "連続入力中の案内")
+	var final_tip := await _wait_lens_tip(key)
+	_check(final_tip != 0 and (final_tip == renewed if keep else final_tip != renewed), "連続入力後も静止だけで表示")
+	print("案内 ", root.content_scale_size, " 窓=", win.get_window_id(), " 支援=", is_accessibility_enabled(),
+		" 読上=", DisplayServer.accessibility_screen_reader_active(), " 個体=", [first, moved, renewed, final_tip])
+	_tip_move(win, away, away - at - one * 3)
+	await process_frame
+	await process_frame
+	_check(win.gui_get_hovered_control() == row.next and _tip_id(key) == 0, "別ボタンへ移ると閉じる")
+	_tip_move(win, at, at - away)
+	var returned := await _wait_lens_tip(key)
+	_check(returned != 0 and returned != final_tip and key.tooltip_text == "プレビュー表示の拡大率を変更"
+		and key.get_tooltip(key.size * 0.5) == key.tooltip_text, "再入場で正しい案内を新しく表示")
+	_check(board._canvas.editor_percent == 200 and board._canvas.current_pan().is_zero_approx(), "案内で倍率とパンは変わらない")
+	await _check_tip_right_drag(board, win, at)
+	_check(before == [board.shot, board.get_edit_history(), board.time, board.selected, board._playing,
+		row.volume.percent, key.accessibility_name, key.get_instance_id(), key.focus_mode], "作品・履歴・選択・再生・音量・読み上げ名・個体・フォーカス設定を維持")
+
+
+# ボタンの局所座標で、右クリックとパンを分ける既存の境界を確かめる。
+func _check_tip_right_drag(board: Board, win: Window, at: Vector2) -> void:
+	var lens := board._preview_row.lens
+	var canvas: Control = board._canvas
+	for distance in [2, 3]:
+		var delta := Vector2(distance, 0)
+		if distance == 3:
+			_move(win, at, 0)
+		_mouse(win, at, MOUSE_BUTTON_RIGHT)
+		_move(win, at + delta, MOUSE_BUTTON_MASK_RIGHT)
+		_mouse(win, at + delta, MOUSE_BUTTON_RIGHT, false)
+		await _settle()
+		var menu: PopupMenu = lens.menu
+		if distance == 2:
+			var checked: Array[int] = []
+			var radio := true
+			for i in menu.item_count:
+				radio = radio and menu.is_item_radio_checkable(i)
+				if menu.is_item_checked(i):
+					checked.append(menu.get_item_id(i))
+			_check(menu.visible and menu.item_count == 8 and radio and checked == [200] and canvas.current_pan().is_zero_approx(),
+				"右押下中の局所移動2はメニューだけ、チェックは200%のみ")
+		else:
+			_check(not menu.visible and canvas.current_pan().distance_to(delta) < 0.01, "右押下中の局所移動3はパンだけ")
+		_check(_tip_id(lens.key) == 0 and not lens.readout.visible and canvas.editor_percent == 200, "案内と倍率表示は閉じ倍率は維持")
+		if menu.visible:
+			menu.hide()
+			await _settle()
+
+
+# 再統合後は元の窓で案内が出る。
+func _check_tip_rejoined(board: Board) -> void:
+	var row := board._preview_row
+	var key: Button = row.lens.key
+	var point := key.get_global_rect().get_center()
+	var away := row.next.get_global_rect().get_center()
+	_tip_move(root, away, away - point)
+	await process_frame
+	_tip_move(root, point, point - away)
+	var tip := await _wait_lens_tip(key)
+	_check(key.get_window() == root and root.gui_get_hovered_control() == key and tip != 0, "再統合した虫眼鏡の案内")
+	_tip_move(root, away, away - point)
+	await process_frame

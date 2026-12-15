@@ -19,6 +19,12 @@ func setup(editor: Control, button: Button) -> void:
 	key.name = &"StoryPreviewLens"
 	key.tooltip_text = "プレビュー表示の拡大率を変更"
 	key.disabled = false
+	# 音量と同じ表示制御をこのボタンにも付ける。移動の記録は個体ごとに独立する。
+	if OS.get_name() == "Windows" and key.get_script() == null:
+		const TipButton = preload("cutscene_preview_volume.gd").PreviewTooltipButton
+		key.set_script(TipButton)
+		if key.get_script() == TipButton:
+			key.call(&"_enable_hover_tracking")
 	key.add_child(self)
 	key.gui_input.connect(_lens_input)
 	key.tree_exiting.connect(_cancel)
