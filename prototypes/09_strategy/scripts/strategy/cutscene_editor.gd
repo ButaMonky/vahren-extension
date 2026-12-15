@@ -5795,7 +5795,7 @@ func _rebuild() -> void:
 	if not shot.is_empty():
 		var first_mix := _fields.get_child_count()
 		_build_audio_mix()
-		if _has_media_settings(_current()) or _current().get("kind") in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
+		if _has_media_settings(_current()) or _current().get("kind") in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.AUDIO_GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
 			for field: Control in _fields.get_children().slice(first_mix):
 				_inspector.aux_fields.append(field)
 	_inspector.refresh()
@@ -5840,6 +5840,8 @@ func _rebuild_fields() -> void:
 		return
 	var kind_name: String = _object_kind_name(track)
 	var heading := _inspector.begin(track, kind_name)
+	if track.kind == Cuts.AUDIO_GROUP_CONTROL:
+		heading.text = kind_name
 	if _clip_participant(track):
 		heading.tooltip_text = "クリッピングで使う帯は通常合成です。マスク・輪郭・残像は使えません。"
 		heading.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -5902,7 +5904,7 @@ func _rebuild_fields() -> void:
 		for child: Control in _fields.get_children().slice(first_input):
 			if child.visible:
 				_inspector.register_item("object", child)
-	if _has_media_settings(track) or track.kind in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
+	if _has_media_settings(track) or track.kind in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.AUDIO_GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
 		_inspector.aux_start = _fields.get_child_count()
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
 		_settings_open = not _settings_open
@@ -6253,7 +6255,7 @@ func _property_slider_range(prop: String, limits: Array[float], value: float) ->
 		"y": usual = Vector2(-540, 1620)
 		"text_size": usual = Vector2(1, 256)
 		"letter_spacing", "line_spacing": usual = Vector2(-100, 100)
-		"scale": usual = Vector2(0, 1000)
+		"scale", "layers": usual = Vector2(0, 1000)
 		"rotation", "rotation_x", "rotation_y": usual = Vector2(-180, 180)
 	return [maxf(limits[0], minf(usual.x, value)), minf(limits[1], maxf(usual.y, value))]
 

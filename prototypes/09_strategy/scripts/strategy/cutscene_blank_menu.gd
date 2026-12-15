@@ -41,7 +41,7 @@ const TRACKS := {
 	"図形": "figure", "モデルファイル": "model_object",
 	"動画ファイル": "video", "画像ファイル": "background", "音声ファイル": "audio", "テキスト": "text",
 	"カメラ制御": "camera_control", "パーティクル出力": "particle", "シーン": "composition",
-	"グループ制御": "group_control",
+	"グループ制御": "group_control", "グループ制御(音声)": "audio_group_control",
 	"時間制御(オブジェクト)": "time_control_object", "画像合成(オブジェクト)": "image_composite",
 }
 
