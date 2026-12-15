@@ -413,6 +413,7 @@ class Timeline extends Control:
 	var _scale_level := -1
 	var _drag_scale := 0.0
 	var _extent := 0.0
+	var _extend_on_pan := false
 	var _edge_scroll := preload("cutscene_layer_edge_scroll.gd").new()
 	var _band_id := ""
 	var _band_row: int:
@@ -828,6 +829,7 @@ class Timeline extends Control:
 		_band_hit(point)
 		var track: Dictionary = workbench.shot.tracks[_hit_track]
 		_band_snap = {}
+		_extend_on_pan = false
 		_edge_scroll.begin(self, point)
 		_band_id = track.id
 		_band_layer = Layers.of(workbench.shot, track)
@@ -913,7 +915,11 @@ class Timeline extends Control:
 		return exact if absf(exact * pixels - distance) <= tolerance else distance / pixels
 
 
-	func _update_band_guide(point: Vector2, shift: bool, alt: bool) -> int:
+	func _update_band_guide(point: Vector2, shift: bool, alt: bool, reuse_guide := false) -> int:
+		# 単独帯の矢印による衝突回避だけを解除し、押下時の複数選択は維持する。
+		if _band_arrow and _group_ids.size() == 1:
+			_group_ids.clear()
+			_group_plan = {}
 		_band_arrow = false
 		if not _band_drag_started(point):
 			point = _band_press
@@ -928,6 +934,10 @@ class Timeline extends Control:
 			return -1
 		var track: Dictionary = workbench.shot.tracks[row]
 		var delta := _pointer_shift(point.x)
+		if _band_action == BandHit.BODY:
+			delta += _edge_scroll.time_shift(self, point.x, reuse_guide)
+			if _band_moved and point.x > LABELS + _timeline_width():
+				_extend_on_pan = true
 		if not _band_moved:
 			delta = 0.0
 		elif not alt and (shift or snap_objects):
@@ -996,6 +1006,10 @@ class Timeline extends Control:
 		elif _band_action == BandHit.BODY:
 			var layers: Dictionary = _group_plan.get("layers", {})
 			_band_layer = clampi(int(layers.get(track.id, _band_layer)) + direction, Layers.LAYER_MIN, Layers.LAYER_HARD_MAX)
+			# 移動先の帯を避ける位置は複数選択と同じ計算で求める。
+			if _group_ids.is_empty() and _band_layer != Layers.of(workbench.shot, track) and Layers.overlaps(
+					workbench.shot, _band_layer, track.start + delta, track.end + delta, [track.id]):
+				_group_ids = [track.id]
 		_band_arrow = true
 		_band_moved = true
 		_band_snap = {}
@@ -1013,7 +1027,7 @@ class Timeline extends Control:
 			queue_redraw()
 			return row
 		var plan: Dictionary = workbench._band_drag_plan(track, _band_action, delta, _band_layer,
-			_band_snap.get("time", NAN))
+			_band_snap.get("time", NAN), _extend_on_pan)
 		_edge_guides = plan.get("edges", {})
 		_edge_preview.clear()
 		for index: int in _edge_guides:
@@ -1385,14 +1399,15 @@ class Timeline extends Control:
 			accept_event()
 			return
 		if event is InputEventKey and not _band_id.is_empty() and event.keycode in [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]:
-			if event.pressed and event.get_modifiers_mask() == 0:
+			var vertical_ctrl: bool = event.get_modifiers_mask() == KEY_MASK_CTRL and event.keycode in [KEY_UP, KEY_DOWN] and _band_action == BandHit.BODY
+			if event.pressed and (event.get_modifiers_mask() == 0 or vertical_ctrl):
 				_nudge_band(event.keycode)
 			accept_event()
 			return
 		# ポインターを止めたままでも、修飾キーを切り替えた時点の確定位置を示す。
 		if event is InputEventKey and not event.echo and not _band_id.is_empty() and not _band_arrow and event.keycode in [KEY_SHIFT, KEY_ALT]:
 			_update_band_guide(_band_point, event.pressed if event.keycode == KEY_SHIFT else event.shift_pressed,
-				event.pressed if event.keycode == KEY_ALT else event.alt_pressed)
+				event.pressed if event.keycode == KEY_ALT else event.alt_pressed, true)
 			accept_event()
 			return
 		# #1222：帯を動かしている・伸ばしている途中の Esc は、仮のガイドを消すだけで台本も履歴も変えない。
@@ -1433,7 +1448,7 @@ class Timeline extends Control:
 			return
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if not event.pressed and not _band_id.is_empty():
-				var row := _band_row if _band_arrow else _update_band_guide(_edge_scroll.release(self, event.position), event.shift_pressed, event.alt_pressed)
+				var row := _band_row if _band_arrow else _update_band_guide(_edge_scroll.release(self, event.position), event.shift_pressed, event.alt_pressed, true)
 				_band_id = ""
 				_edge_preview.clear()
 				_edge_scroll.finish(self)
@@ -1535,6 +1550,8 @@ class Timeline extends Control:
 		elif event is InputEventMouseMotion and not _band_id.is_empty():
 			var point: Vector2 = _edge_scroll.motion(self, event.position) if _band_action == BandHit.BODY and _band_drag_started(event.position) else event.position
 			_update_band_guide(point, event.shift_pressed, event.alt_pressed)
+			if _band_action == BandHit.BODY and _band_moved and not _band_id.is_empty():
+				_edge_scroll.pan_after_motion(self, point.x)
 			accept_event()
 		elif event is InputEventMouseMotion and _key_range_start >= 0.0:
 			_key_range_end = time_at(event.position.x)
@@ -7756,7 +7773,7 @@ func _apply_single_edge(track: Dictionary, left: bool, guide: PackedFloat64Array
 
 # 物の重なりを避ける条件と、キーが収まる長さは数値欄と同じにする。
 func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1,
-		snap_time := NAN) -> Dictionary:
+		snap_time := NAN, extend_on_pan := false) -> Dictionary:
 	var first := float(track.start)
 	var last := float(track.end)
 	if action != Timeline.BandHit.BODY:
@@ -7766,6 +7783,8 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 			var requested := KeyTools.frame_boundary((first if left else last) + delta, Timeline.FPS)
 			return _aligned_edge_plan(track, left, requested if is_nan(snap_time) else snap_time, linked, true)
 	var limits := _track_timing_limits(track)
+	if extend_on_pan and action == Timeline.BandHit.BODY:
+		limits.end_max = maxf(limits.end_max, last + delta)
 	if action != Timeline.BandHit.BODY and track.has("midpoints"):
 		limits.start_max = minf(limits.start_max, BandPoints.limit(track, true, Timeline.FPS))
 		limits.end_min = maxf(limits.end_min, BandPoints.limit(track, false, Timeline.FPS))
@@ -7887,7 +7906,10 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		if is_nan(movement):
 			movement = float(guide[1]) - float(track.end) if guide[0] > float(track.start) \
 				else float(guide[0]) - float(track.start)
-		var move := KeyTools.translate_bands(shot, [track.id], movement, target_layers, fps)
+		# 横送りで尺を越える場合も、検証が通ったときだけ移動とまとめて延長する。
+		var source := shot.duplicate()
+		source.duration = maxf(shot.duration, guide[1])
+		var move := KeyTools.translate_bands(source, [track.id], movement, target_layers, fps)
 		if not String(move.problem).is_empty():
 			_show_track_status(move.problem)
 			return
@@ -7895,6 +7917,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			_band_selection = {track.id: true}
 			_key_selection.clear()
 		select_track(row, not _timeline.select_group_on_click)
+		shot.duration = move.shot.duration
 		var replacement: Dictionary = move.shot.tracks[KeyTools.track_index(move.shot, track.id)]
 		for field: String in ["start", "end", "key_start", "source_clock"]:
 			if replacement.has(field):

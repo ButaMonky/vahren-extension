@@ -2,6 +2,10 @@
 extends RefCounted
 
 const Layers := preload("cutscene_layers.gd")
+var _start_time := 0.0
+var _last_x := INF
+var _guide_time := 0.0
+var _previous_end := 0.0
 var _start_y := 0.0
 var _last_y := INF
 var _extra := false
@@ -15,9 +19,39 @@ func has_extra() -> bool:
 
 
 func begin(line: Control, point: Vector2) -> void:
+	_start_time = line._view_start
+	_previous_end = 0.0
+	_last_x = INF
 	_start_y = point.y - line._scroll_y()
 	_last_y = INF
 	_frame = -1
+
+
+# 帯の位置を計算した後に表示を送る。静止中は繰り返さない。
+func pan_after_motion(line: Control, x: float) -> void:
+	_last_x = x
+	_guide_time = line._view_start
+	var limit := _previous_end
+	var track: Dictionary = line.workbench.shot.tracks[line._band_row]
+	_previous_end = float(track.end) + float(line._group_plan.get("shift", line._band_shift))
+	var over := x - clampf(x, line.LABELS, line.LABELS + line._timeline_width())
+	if is_zero_approx(over):
+		return
+	var scale: float = line._timeline_width() / (line._visible_duration() * line.FPS)
+	var frames := int(over / (2.0 * scale))
+	# 最後の帯を右へ運ぶときは、ひとつ前のガイドまで表示範囲を広げる。
+	if frames > 0 and limit > line.scroll_length():
+		var requested: float = _guide_time + line._visible_duration() + frames / float(line.FPS)
+		line._extent = maxf(line._extent, minf(limit, requested))
+	if frames != 0:
+		line.scroll_to_time(_guide_time + frames / float(line.FPS))
+
+
+# 同じ位置で修飾キーを切り替えたときや離したときは、最後の送りを帯の移動量に加えない。
+func time_shift(line: Control, x: float, reuse_guide: bool) -> float:
+	if reuse_guide and is_equal_approx(x, _last_x):
+		return _guide_time - _start_time
+	return line._view_start - _start_time
 
 
 func motion(line: Control, point: Vector2) -> Vector2:

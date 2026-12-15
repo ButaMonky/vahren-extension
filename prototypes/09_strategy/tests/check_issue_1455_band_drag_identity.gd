@@ -97,7 +97,7 @@ func _check_unavailable_band() -> void:
 		"途中で削除した帯の配列位置に入った別の帯を変更しない")
 
 
-# 互いに重なる二つの帯で、Ctrl＋下が実際に配列順を入れ替えるようにする。
+# 互いに重なる二つの帯で、段移動が実際に配列順を入れ替えるようにする。
 func _fixture() -> void:
 	_work.edit_shot({"duration": 8.0, "tracks": [
 		{"id":"held", "kind":"audio", "layer":1, "start":1.0, "end":4.0,
@@ -108,17 +108,10 @@ func _fixture() -> void:
 	await process_frame
 
 
-# 本番と同じ行選択・押下・ショートカットの順で入力する。
+# 押下中の帯の識別を、矢印キーの割り当てと切り離して調べる。
 func _start_then_swap(at: float) -> void:
-	var label := Vector2(160.0, _row(1))
-	_mouse(label, true)
-	_mouse(label, false)
 	_mouse(Vector2(_timeline.pixel(at), _row(1)), true)
-	var reorder := InputEventKey.new()
-	reorder.keycode = KEY_DOWN
-	reorder.ctrl_pressed = true
-	reorder.pressed = true
-	_timeline._gui_input(reorder)
+	_work._move_layer(1, 2)
 	_check(_work.shot.tracks[0].id == "other" and _work.shot.tracks[1].id == "held"
 		and int(_work.get_edit_history().position) == 1, "ドラッグの途中で選んだ帯の段を入れ替える")
 
