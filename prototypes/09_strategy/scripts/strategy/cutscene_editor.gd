@@ -3672,7 +3672,9 @@ func add_track(kind: String, insert_at := -1) -> void:
 	var video := kind == "video"
 	var figure := kind == "figure"
 	var is_model := kind == "model_object"
-	if video or figure or is_model:
+	var source_type := kind if Cuts.FRAME_SOURCE_NAMES.has(kind) else ""
+	var media := video or figure or is_model or not source_type.is_empty()
+	if media:
 		kind = Cuts.FRAME_CLIP
 	if not Cuts.KINDS.has(kind):
 		return
@@ -3685,9 +3687,13 @@ func add_track(kind: String, insert_at := -1) -> void:
 		return
 	var before := _edit_view()
 	var track := _new_track(kind)
-	if is_model or figure:
+	if is_model or figure or not source_type.is_empty():
 		track.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
-	if is_model:
+	if not source_type.is_empty():
+		track.frame_source = {"type": source_type}
+		if source_type == "frame_buffer":
+			track.frame_source.merge({"keep_alpha": true, "clear_buffer": false})
+	elif is_model:
 		track.model_object = {"file": "", "adjust": false}
 	elif figure:
 		track.figure = {"type": "円", "rounded": false}
@@ -3724,7 +3730,7 @@ func add_track(kind: String, insert_at := -1) -> void:
 	_update_kind_choice()
 	_settings_open = true
 	select_track(index)
-	_changed(_object_kind_name(track) + "を追加" if video or figure or is_model else "トラックを追加（%s）" % Cuts.KINDS[kind], before)
+	_changed(_object_kind_name(track) + "を追加" if media else "トラックを追加（%s）" % Cuts.KINDS[kind], before)
 
 
 # #1220：選んでいる帯（主選択）の行を、タイムラインの縦の表示範囲に入れる。見えていれば動かさない。
@@ -5123,10 +5129,12 @@ func _preview_track_label(track: Dictionary) -> String:
 
 
 func _has_media_settings(track: Dictionary) -> bool:
-	return track.has("figure") or track.has("video") or track.has("model_object")
+	return track.has("figure") or track.has("video") or track.has("model_object") or track.has("frame_source")
 
 
 func _object_kind_name(track: Dictionary) -> String:
+	if track.has("frame_source"):
+		return Cuts.FRAME_SOURCE_NAMES[track.frame_source.type]
 	if track.has("model_object"):
 		return "モデルファイル"
 	if track.has("figure"):
@@ -5826,6 +5834,8 @@ func _rebuild_fields() -> void:
 			track.figure.rounded = enabled
 			_changed("図形の角を変更", before))
 		_fields.add_child(rounded)
+	elif track.has("frame_source"):
+		preload("cutscene_frame_source.gd").build(self, track)
 	elif track.has("model_object"):
 		preload("cutscene_model_object.gd").build(self, track)
 	elif track.has("video"):
@@ -9645,7 +9655,7 @@ func track_title(track: Dictionary) -> String:
 	if track.kind == Cuts.COMPOSITION:
 		return _composition_label(track)
 	if track.kind == Cuts.FRAME_CLIP:
-		if track.has("model_object"):
+		if track.has("model_object") or track.has("frame_source"):
 			return _object_label(track)
 		return track.get("frame_clip", {}).get("name", track.id)
 	return track.id
