@@ -95,7 +95,9 @@ func motion(line: Control, point: Vector2) -> Vector2:
 
 func _after_resize(scroll: ScrollContainer, top: int, revision: int) -> void:
 	# ScrollContainer の再配置が済んでから増えた分まで送る。
-	await scroll.get_tree().process_frame
+	var bar := scroll.get_v_scroll_bar()
+	if bar.max_value - bar.page < _pending:
+		await bar.changed
 	if revision != _revision:
 		return
 	if _pending >= 0 and is_instance_valid(scroll) and scroll.scroll_vertical == top:
