@@ -196,6 +196,35 @@ int main() {
 		CHECK(b.restore_checkpoint(saved.data(), saved.size()) && b.units[me].stat_bonus[STAT_DEXT] == bonus,
 				"足し分は途中保存に入る");
 	}
+	{   // 全軍の撤退（rules.vt.army_retreat、原作 0x447DFE・0x44CF80）：敵の戦力 ÷ 自軍の戦力 > T で、その陣営が全員逃げる。
+		Battle b; map(b);
+		b.rules.vt.enabled = true;
+		b.rules.vt.army_retreat = true;
+		b.rules.vt.army_kosen = 100.0f;
+		b.rules.vt.army_review_frames = 1.0f;
+		UnitType weak = idle_type(1000); weak.army_strength = 10;
+		UnitType strong = idle_type(1000); strong.army_strength = 100;
+		const int tw = b.add_unit_type(weak);
+		const int ts = b.add_unit_type(strong);
+		b.begin(5);
+		CHECK(b.army_retreat_at[0] >= 4.0f && b.army_retreat_at[0] < 6.0f, "kosen 100・既定の coe なら T は 4〜6");
+		const int me = leader(b, 0, tw, Vec2(5.5f, 5.5f));
+		leader(b, 1, ts, Vec2(20.5f, 5.5f));
+		b.finish_setup();
+		b.step();
+		CHECK(b.army_retreating[0] && !b.army_retreating[1], "敵 100 ÷ 自軍 10 > T の陣営だけが撤退を始める");
+		CHECK(b.units[me].retreating, "撤退中の陣営の兵は体力に関係なく逃げる");
+		Battle off; map(off);
+		off.rules.vt.enabled = true;
+		const int ow = off.add_unit_type(weak);
+		const int os = off.add_unit_type(strong);
+		off.begin(5);
+		leader(off, 0, ow, Vec2(5.5f, 5.5f));
+		leader(off, 1, os, Vec2(20.5f, 5.5f));
+		off.finish_setup();
+		off.step();
+		CHECK(!off.army_retreating[0], "決まりを切っていれば撤退しない");
+	}
 	{   // 回復の部品が足し引きするもの（原作 0x551490）：状態異常・all・add2 の並び・魔力の上限・吸血の残り。
 		Battle b; map(b);
 		b.rules.vt.enabled = true;

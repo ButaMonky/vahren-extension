@@ -219,10 +219,12 @@ bool Battle::withdraw_squad(int squad) {
 //   逃げる先は同じ陣営の召喚でない人の出た位置の平均（原作は陣営の出撃の四角の真ん中）。道は探さず、まっすぐ歩く（仮）。
 bool Battle::update_retreat(Unit &u, const UnitType &t) {
 	const float ratio = u.max_hp > 0 ? u.hp / u.max_hp : 1.0f;
+	// 全軍の撤退中は、体力に関係なく逃げ始め、止めない（原作の止める条件に「軍の作戦が 4 でない」がある）。
+	const bool army = u.team >= 0 && u.team < 4 && army_retreating[u.team] && !u.fixed;
 	if (!u.retreating) {
-		if (ratio >= t.retreat_at) return false;
+		if (!army && ratio >= t.retreat_at) return false;
 		u.retreating = true;
-	} else if (ratio > t.retreat_at * 1.2f) {
+	} else if (!army && ratio > t.retreat_at * 1.2f) {
 		u.retreating = false;
 		Event e;
 		e.type = EV_RETREAT;
@@ -256,6 +258,53 @@ Vec2 Battle::retreat_goal(const Unit &u) const {
 		count++;
 	}
 	return count > 0 ? sum / (float)count : u.home;
+}
+
+// ---- 全軍の撤退（rules.vt.army_retreat、原作 0x447DFE〜0x447E56・0x44CF80、研究 REF_BATTLE_AI_MORALE §B） ----
+// 陣営ごとの閾値 T を戦闘の始めに決める。乱数 r は種と陣営の番号から作る（戦闘の乱数は引かない）。
+void Battle::setup_army_retreat(uint64_t seed) {
+	army_retreating.fill(false);
+	const auto &v = rules.vt;
+	for (int team = 0; team < 4; team++) {
+		uint64_t z = seed + 0x9E3779B97F4A7C15ULL * (uint64_t)(team + 1);
+		z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+		z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+		z ^= z >> 31;
+		const float r = (float)(z & 32767) / 32768.0f;
+		const float b = v.army_kosen * v.army_retreat_coe[1] / 100.0f;
+		const float w = b * v.army_retreat_coe[0] / 100.0f;
+		army_retreat_at[team] = std::max(v.army_retreat_coe[2] / 100.0f, b - w + 2.0f * w * r);
+	}
+}
+
+// 1人の戦力（原作 0x515000 が足す UnitDef +0x1C4）。書いていなければ最大体力 ÷ 10（仮）。
+float Battle::army_strength_of(const Unit &u) const {
+	const float s = types[u.type].army_strength;
+	return s > 0.0f ? s : u.max_hp * 0.1f;
+}
+
+// army_review_frames ごとに見直す（原作は軍の作戦の見直しのたび。0x44AEBF・0x44B700・0x44C705・0x44CF3E）。
+//   自軍の戦力＝倒れていない兵の全部、敵の戦力＝倒れていない部隊の兵（召喚と置物を除く）。自軍が 0 なら分母は 1。
+//   一度撤退を始めた陣営は止めない（原作の 0x44CF80 は作戦を 4 にする）。
+void Battle::update_army_retreat() {
+	const float per_tick = classic_frames_per_tick();
+	const int period = std::max(1, (int)std::lround(rules.vt.army_review_frames / std::max(0.001f, per_tick)));
+	if (tick % period != 0) return;
+	std::array<float, 4> own{}, enemy{};
+	for (const Unit &u : units) {
+		if (!u.alive || u.fixed || u.team < 0 || u.team >= 4) continue;
+		const float s = army_strength_of(u);
+		own[u.team] += s;
+		if (u.summon_source < 0) enemy[u.team] += s;
+	}
+	for (int team = 0; team < 4; team++) {
+		if (army_retreating[team] || own[team] <= 0.0f) continue;
+		float foes = 0.0f;
+		for (int other = 0; other < 4; other++) {
+			if (other != team) foes += enemy[other];
+		}
+		if (foes / std::max(1.0f, own[team]) > army_retreat_at[team]) army_retreating[team] = true;
+	}
 }
 
 } // namespace vx

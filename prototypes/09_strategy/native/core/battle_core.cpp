@@ -114,6 +114,7 @@ void Battle::change_deadline(int seconds) {
 void Battle::begin(uint64_t seed) {
 	rng.seed(seed);
 	dt = 1.0f / (float)rules.tick_rate;
+	setup_army_retreat(seed);
 	units.clear();
 	has_fixed_strikes = false;
 	has_ally_healers = false;
@@ -502,6 +503,8 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 		}
 	}
 	double t2 = now_us();
+	// 全軍の撤退の見直し（rules.vt.army_retreat、battle_squad_ai.cpp）
+	if (rules.vt.army_retreat) update_army_retreat();
 	// ③ 1体ずつの行動（番号の順。battle_unit.cpp）
 	for (Unit &u : units) {
 		if (u.alive) {

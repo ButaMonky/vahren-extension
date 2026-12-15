@@ -65,6 +65,19 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	v.poison_per = std::clamp(number("poison_per", v.poison_per), 0.0f, 100.0f);
 	// 原作の 1 秒のコマの数（#2129）。1〜1000 に収める。
 	v.frames_per_sec = std::clamp(number("frames_per_sec", v.frames_per_sec), 1.0f, 1000.0f);
+	// 全軍の撤退（rules.vt.army_retreat。既定は切る）。coe は原作 btl_retreat_coe の3つ、kosen は 0〜100。
+	const Variant army_value = vt.get("army_retreat", Variant());
+	if (army_value.get_type() == Variant::BOOL) v.army_retreat = (bool)army_value;
+	const Variant coe_value = vt.get("army_retreat_coe", Variant());
+	if (coe_value.get_type() == Variant::ARRAY) {
+		const Array coe = coe_value;
+		for (int i = 0; i < 3 && i < coe.size(); i++) {
+			const double c = coe[i];
+			if (std::isfinite(c)) v.army_retreat_coe[i] = (float)std::clamp(c, 0.0, 100000.0);
+		}
+	}
+	v.army_kosen = std::clamp(number("army_kosen", v.army_kosen), 0.0f, 100.0f);
+	v.army_review_frames = std::clamp(number("army_review_frames", v.army_review_frames), 1.0f, 100000.0f);
 	const Variant status_rate_value = vt.get("status_rate", Variant());
 	if (status_rate_value.get_type() == Variant::ARRAY) {
 		const Array rate = status_rate_value;
@@ -129,6 +142,11 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	if (retreat_value.get_type() == Variant::FLOAT || retreat_value.get_type() == Variant::INT) {
 		const double pct = retreat_value;
 		if (std::isfinite(pct) && pct >= 1.0 && pct <= 90.0) u.retreat_at = (float)(pct / 100.0);
+	}
+	const Variant strength_value = t.get("strength", Variant());   // 全軍の撤退で比べる戦力（原作 0x587CC0）
+	if (strength_value.get_type() == Variant::FLOAT || strength_value.get_type() == Variant::INT) {
+		const double strength = strength_value;
+		if (std::isfinite(strength) && strength > 0.0) u.army_strength = (float)std::min(strength, 1.0e9);
 	}
 	const Variant retreat_speed_value = t.get("retreat_speed", Variant());
 	if (retreat_speed_value.get_type() == Variant::FLOAT || retreat_speed_value.get_type() == Variant::INT) {
