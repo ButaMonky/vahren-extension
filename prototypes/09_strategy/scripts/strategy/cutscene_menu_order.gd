@@ -84,6 +84,11 @@ static func object_tree(branch: String, tree: Array, effects := {}) -> Array:
 		if effects.has(name):
 			labels[i] = EFFECT_PREFIX + name
 			defaults[labels[i]] = defaults[name]
+	return ordered_objects(labels, defaults, EFFECT_PREFIX if not effects.is_empty() else "")
+
+
+# 見出しの入出力候補も、候補を絞った後で共通の順序・階層・表示を適用する。
+static func ordered_objects(labels: Array, defaults: Dictionary, prefix_to_hide: String) -> Array:
 	var result := []
 	var folders := {}
 	for item in entries("object", labels, defaults):
@@ -98,7 +103,7 @@ static func object_tree(branch: String, tree: Array, effects := {}) -> Array:
 				list.append([part, children])
 				folders[path] = children
 			list = folders[path]
-		list.append(item.name.trim_prefix(EFFECT_PREFIX) if not effects.is_empty() else item.name)
+		list.append(item.name.trim_prefix(prefix_to_hide) if not prefix_to_hide.is_empty() else item.name)
 	return result
 
 
