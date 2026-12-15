@@ -76,6 +76,13 @@ bool outside_field(const ClassicShot &shot, const ClassicWorld &world) {
 // §39.4の縦長直進弾は time 省略でも、射程があれば移動前の位置で接触を調べる。
 // 移動後だけを調べると、1コマで長さの分だけ進む鞭が根元の相手を飛び越す。
 bool uses_chain_clock(const ClassicPart &p) {
+	// §37.2・§41.2。加速する誘導弾も射程→接触→移動の順。初期位置で既に
+	// 重なっている対象を取りこぼさない。接触無効の追尾時計・煙は従来どおり。
+	if (p.vt_chain && p.func == CLASSIC_MISSILE && p.movetype == CLASSIC_MOVE_STRAIGHT &&
+			p.time < 0 && p.speed > 0 && p.range > 0 && p.homing > 0 && p.homing2 == 0 &&
+			p.next_last && !p.next_first && !p.next_interval && !p.hard && !p.onehit &&
+			p.damage >= -1 && p.w > 0 && p.h > 0 && !p.wave_mode && !p.follow && !p.offset_mode &&
+			p.resize_s.step >= 0) return true;
 	const bool long_shot = p.vt_chain && p.d360 && !p.rotate && p.speed > 0 && p.range > 0 &&
 			std::fabs(p.h) >= 2.0f * std::max(32.0f, std::fabs(p.w));
 	if (p.func != CLASSIC_MISSILE || p.movetype != CLASSIC_MOVE_STRAIGHT || (p.time < 0 && !long_shot) || p.onehit ||
@@ -211,7 +218,7 @@ int ClassicRunner::cast_part(const ClassicBook &book, int entry, int skill, int 
 // 部品を rush 回出す。新しい弾は pending に積み、今のコマの更新が終わってから動く一覧に入れる
 // （原作の「新しい飛び道具の一覧」と同じ。更新の途中で一覧を変えない）。
 int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill, int owner, int team, int cast_id,
-		Vec2 origin, Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain) {
+		Vec2 origin, Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain, bool contact_heal) {
 	if (part_index < 0 || part_index >= (int)book.parts.size()) return 0;
 	const ClassicPart &part = book.parts[part_index];
 	if (part.vt_blank) return 0;
@@ -228,8 +235,15 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		// 投げる弾はばらつきがなくても着地点までの距離を range で制限する
 		// （通常 0x548718〜7C8、0x54917A、0x549588）。発動距離 check とは別。
 		// 近い目標と射程省略は従来通り。next_last もこの着地点を起点に使う。
+		// 原作0x580412、0x5809B4。停止してすぐ後続を出す入口の基準点は射程内の目標。
+		// 同時発生の pair_next は術者基準なので cast 自体の origin は移さない。
+		const bool marker = skill >= 0 && skill < (int)book.skills.size() &&
+				part_index == book.skills[skill].entry && part.func == CLASSIC_MISSILE &&
+				part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed == 0 && part.range > 0 &&
+				!part.origin && part.time == 0 && part.next_last && !part.has_str && !part.joint_skill &&
+				!part.next[CLASSIC_PAIR_NEXT].empty() && part.homing == 0 && target >= 0;
 		const bool thrown = part.movetype == CLASSIC_MOVE_THROW || part.movetype == CLASSIC_MOVE_ARC;
-		if ((thrown || part.random_space > 0.0f) && part.range > 0.0f) {
+		if ((thrown || marker || part.random_space > 0.0f) && part.range > 0.0f) {
 			const Vec2 d = aim - origin;
 			const float dist = d.length();
 			if (dist > part.range) aim = origin + d * (part.range / dist);
@@ -272,7 +286,18 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		else if (sr < 0.0f) wobble = 180.0f + world.rand01() * -sr + sr * 0.5f;
 		float degree = extra_degree - (start + wobble);
 		// rush の何発目かで rush_degree ずつずらす（真ん中を 0 にそろえる。仮）。
-		degree += part.rush_degree * ((float)i - (float)(rush - 1) * 0.5f) + spread(world, part.rush_random_degree);
+		// 0x5808B5〜927。動かず攻撃もしない放射状の中継は単独nextでも
+		// 各自の向きで射程端に置く。散布・術者基準・着弾点指定と区別する。
+		const bool radial_relay = !plain && part.func == CLASSIC_MISSILE &&
+				part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed == 0 && part.range > 0 &&
+				!part.origin && !part.random_space && !part.has_str && part.damage == -3 &&
+				part.next_last && part.next[CLASSIC_NEXT].size() == 1 && rush > 1 && part.rush_degree != 0;
+		if ((part.vt_chain || radial_relay) && part.rush_degree != 0) {
+			// 0x550223–288。中央補正は整数、固定角を使うときは乱数角を足さない。
+			degree += std::trunc(part.rush_degree * (rush - 1) / 2.0f) - i * part.rush_degree;
+		} else {
+			degree += part.rush_degree * ((float)i - (float)(rush - 1) * 0.5f) + spread(world, part.rush_random_degree);
+		}
 		ClassicShot s;
 		s.id = next_id++;
 		s.part = part_index;
@@ -291,7 +316,15 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		const bool scatter_here = part.func == CLASSIC_MISSILE && part.movetype == CLASSIC_MOVE_STRAIGHT && part.range == 0;
 		s.pos = (part.joint_skill || scatter_here) && part.speed == 0 && part.random_space > 0 ?
 				origin + (aim - aim0) : origin;
+		// 0x58053A。対象を渡された静止中継は対象の中心で次を選ぶ。
+		// 検出後の再照準に限定し、術者に付く部品や散布位置は動かさない。
+		if (part.func == CLASSIC_MISSILE && part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed == 0 &&
+				part.send_target && part.vt_chain && part.range > 0 && !part.origin && !part.homing &&
+				!part.random_space && target >= 0 && world.unit_alive(target))
+			s.pos = world.unit_center_px(target);
+		if (marker) s.pos = aim;
 		s.dir = rotate(base, degree);
+		if (radial_relay) s.pos = origin + s.dir * part.range;
 		s.w = part.w;
 		s.h = part.h;
 		s.wait = extra_wait + std::max(0, part.wait_time) + std::max(0, part.rush_interval) * i;
@@ -356,7 +389,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			default:
 				break;
 		}
-		if (!plain && support_arc(part) && skill >= 0 && book.skills[skill].entry == s.part)
+		if (contact_heal || (!plain && support_arc(part) && skill >= 0 && book.skills[skill].entry == s.part))
 			s.radius = support_amplitude(part.height, world.unit_facing(owner), world.rand01());
 		s.image_angle = std::atan2(s.dir.y, s.dir.x) / DEG;   // 絵の角度は進む向きから始める（原作 0x548D1E、#1956）
 		(in_frame ? pending : shots).push_back(s);
@@ -402,23 +435,32 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 	// 今の目標を渡し、その目標の方へ向ける（いなければ今の進む向き）。そうでなければ目標は当たった相手（無ければ無し）で、向きは今の進む向き。
 	const bool original = from.id > 0 && part.vt_chain && part.func == CLASSIC_MISSILE;
 	const bool branch_on_target = original ||
-			(from.id > 0 && !part.next[CLASSIC_NEXT4].empty() && uses_chain_clock(part));
+			(from.id > 0 && !part.next[CLASSIC_NEXT4].empty() && (uses_chain_clock(part) || part.onehit));
 	// 接触相手は各部品の send_target で変わる引継ぎ先とは別に保存する。
 	const int contact = victim;
 	auto launch = [&](int pick) {
 		const ClassicPart &child = book.parts[pick];
-		// 0x54DF61〜8C、0x54E29C〜317：接触から即時型の heal へ渡るときは
-		// 相手本人へ1回適用する。範囲を引き直すと味方への強化が落ち、別の敵に掛かる。
-		// 原作式の連鎖だけに限る。通常回復、飛翔演出、接触のない終了時連鎖は従来通り。
-		if (original && contact >= 0 && child.func == CLASSIC_HEAL &&
-				(child.speed == 0 || (child.movetype == CLASSIC_MOVE_DROP && child.height == 0))) {
-			if (world.unit_alive(contact) && world.unit_kind(contact) != CLASSIC_DEATH_OBJECT && child.has_str) {
+		// 0x54DF61〜8C、0x54E29C〜317。連鎖先の回復は発生時に接触本人へ一度だけ
+		// 適用。飛翔表示は術者から開始し、威力0でも省略しない。通常弾として敵を探さない。
+		const bool flying_heal = child.func == CLASSIC_HEAL && child.movetype == CLASSIC_MOVE_STRAIGHT && child.speed >= 1;
+		// 単独nextはnext2/3の移植印がない。接触した本人に掛ける移動補正も同じ経路。
+		const bool single_move = from.id > 0 && part.func == CLASSIC_MISSILE && child.stat == STAT_MOVE &&
+				part.next[CLASSIC_NEXT].size() == 1 && part.next[CLASSIC_NEXT].front() == pick;
+		if ((original || single_move) && contact >= 0 && child.func == CLASSIC_HEAL &&
+				(flying_heal || child.speed == 0 || (child.movetype == CLASSIC_MOVE_DROP && child.height == 0))) {
+			if (!world.unit_alive(contact) || world.unit_kind(contact) == CLASSIC_DEATH_OBJECT) return;
+			if (child.has_str) {
 				ClassicShot effect;
 				effect.owner = from.owner;
 				effect.team = from.team;
 				effect.part = pick;
 				effect.target = contact;
 				world.hit(effect, child, contact);
+			}
+			if (flying_heal) {
+				const Vec2 source = world.unit_alive(from.owner) ? world.unit_center_px(from.owner) : at;
+				spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, source,
+						world.unit_center_px(contact), contact, 0.0f, 0, world, false, true);
 			}
 			return;
 		}
@@ -515,13 +557,16 @@ void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, Cla
 		struck = true;
 		// 1回の当たり（原作 0x54DAE0）。bom は範囲の全員にこれを行う。
 		if (part.damage >= 0 && part.has_str) strike(book, shot, part, victim, world);
-		if (part.next_interval == 0 && !part.next_first && (!part.next_last || uses_chain_clock(part))) {
+		if (part.next_interval == 0 && !part.next_first && (!part.next_last || uses_chain_clock(part) ||
+				(part.onehit && !part.next[CLASSIC_NEXT4].empty()))) {
 			spawn_next(book, shot, world.unit_alive(victim) ? world.unit_center_px(victim) : shot.pos, world, victim);
 		}
 	}
 	if (struck && (part.onehit || part.hard == 0)) {
 		// 接触は射程判定より後。停止後の経過は次の更新から数え、接触時の後続を重ねて出さない。
 		if (uses_chain_clock(part)) shot.landed = shot.frame;
+		// §41.3。接触済みなら対象なしの終了処理で next4（外れ側）を重ねない。
+		else if (part.onehit && !part.next[CLASSIC_NEXT4].empty()) shot.done = true;
 		else finish(book, shot, world);
 	}
 }
@@ -538,7 +583,9 @@ void ClassicRunner::strike(const ClassicBook &book, ClassicShot &shot, const Cla
 	if (killed && kind != 0 && (part.afterdeath_kind & kind) == 0) return;
 	const Vec2 origin = world.unit_alive(shot.owner) ? world.unit_center_px(shot.owner) : shot.pos;
 	for (int pick : picks) {
-		spawn_part(book, pick, shot.skill, shot.owner, shot.team, shot.cast, origin, at, -1, 0.0f, 0, world, true);
+		// 0x578370。生存側の afterhit は実際に当たった相手を後続に渡す。
+		spawn_part(book, pick, shot.skill, shot.owner, shot.team, shot.cast, origin, at, killed ? -1 : victim,
+				0.0f, 0, world, true);
 	}
 }
 
@@ -639,9 +686,12 @@ bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, Clas
 	// まっすぐ：homing は1コマに向きを変えられる角度。homing2 は向きが合うまでだけ直す。
 	// homing が負（origin）なら撃ち手の方へ向く（#1915、原作 0x54CE75）。180 以上は1コマで向き直る。
 	const float homing = std::fabs(part.homing);
+	float advance = speed;
 	const int chase = part.homing < 0.0f ? shot.owner : shot.target;
 	if (chase >= 0 && world.unit_alive(chase) && (homing > 0.0f || (part.homing2 > 0.0f && !shot.aligned && f >= part.start_degree_fix))) {
 		const Vec2 to = world.unit_center_px(chase) - shot.pos;
+		// 0x54CFD2〜54CFE7。追尾中は対象を追い越さない。射程時計は元の速さを加算する。
+		if (homing > 0 && speed > 0 && part.wave_mode == 0) advance = std::min(speed, to.length());
 		if (to.length_sq() > 1e-6f) {
 			const float angle = signed_angle(shot.dir, to);
 			const float limit = homing > 0.0f ? homing : part.homing2;
@@ -650,7 +700,7 @@ bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, Clas
 		}
 	}
 	if (part.wave_mode == 0) {
-		shot.pos = shot.pos + shot.dir * speed;
+		shot.pos = shot.pos + shot.dir * advance;
 	} else {
 		// 原作は y を引く向きで角度を足すので、画面（y が下向き）では左回り＝ rotate の負。
 		shot.pos = shot.pos + rotate(shot.dir, -shot.wave_angle) * speed;
@@ -764,7 +814,8 @@ void ClassicRunner::step_chain(const ClassicBook &book, ClassicShot &shot, Class
 		shot.landed = f;
 		if (part.next_last) spawn_next(book, shot, shot.pos, world);
 	}
-	if (moving && shot.landed >= 0 && shot.frame - shot.landed >= part.time) {
+	// time 省略時は射程端で即終了、接触で停止した場合も次の更新で再発火せず終える。
+	if (moving && shot.landed >= 0 && (part.time < 0 || shot.frame - shot.landed >= part.time)) {
 		shot.done = true;
 		return;
 	}
@@ -814,12 +865,14 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		}
 		const ClassicPart &part = book.parts[shot.part];
 		const int f = shot.frame;   // このコマの前の経過（原作 +0x180）
-		// 入口の単一能力強化。数値は既に発射時に適用済み。対象が消えても巻き戻さない。
-		if (!shot.plain && support_arc(part) && shot.skill >= 0 && book.skills[shot.skill].entry == shot.part) {
+		// 直進healで弧の振幅を与えた弾は効果を発射時に適用済み。入口の単一能力強化と
+		// 接触から飛ばした回復表示だけが該当する。到着時に数値を二重適用しない。
+		if (!shot.plain && part.func == CLASSIC_HEAL && part.movetype == CLASSIC_MOVE_STRAIGHT && shot.radius != 0.0f) {
 			if (!world.unit_alive(shot.target)) {
 				shot.done = true;
 			} else if (shot.turn >= 180) {
-				world.support_arrived(shot.target, part.stat);
+				if (part.stat >= STAT_ATTACK && part.stat < STAT_COUNT && part.vt.str_pct > 0)
+					world.support_arrived(shot.target, part.stat);
 				shot.done = true;
 				spawn_next(book, shot, world.unit_center_px(shot.target), world);
 			} else {
@@ -856,10 +909,32 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			shot.h = std::max(0.0f, shot.h);
 			shot.alpha = std::clamp(shot.alpha, 0.0f, 255.0f);
 		}
+		// 研究§49.2。待ち0の連射dropは高さ移動と停止を別のコマで処理する。
+		// 0x54C3C5：負速は最初の停止でnext_last、上昇完了時は登録解除だけ。
+		// 0x54C53A：正速は下降し終えた次が停止1回目、その次にnext_last。
+		// 速度変化・周期連鎖ありや既存作品の上昇、離脱専用画像はこの経路に入れない。
+		if (part.vt_chain && part.movetype == CLASSIC_MOVE_DROP && !shot.plain && part.time == 0 &&
+				part.height > 0 && part.speed != 0 && part.resize_s.step == 0 && part.damage == -3 &&
+				!part.has_str && part.next_order && part.next_last && !part.next_first &&
+				part.next_interval == 0 && !part.next[CLASSIC_NEXT2].empty()) {
+			if (part.speed < 0) {
+				if (f == 0) spawn_next(book, shot, shot.pos, world);
+				else if (shot.z >= part.height) shot.done = true;
+				else shot.z = std::min(part.height, shot.z - part.speed);
+			} else if (shot.z > 0) {
+				shot.z = std::max(0.0f, shot.z - part.speed);
+			} else if (shot.landed < 0) {
+				shot.landed = f;
+			} else {
+				finish(book, shot, world);
+			}
+			++shot.frame;
+			continue;
+		}
 		// 研究§49.2。負速度で減速しながら離脱するdropは元の速度の符号で決める。
 		// 仮の既定timeを付けず、停止期間が過ぎてから現在の速さの絶対値だけ上げる。
 		if (part.movetype == CLASSIC_MOVE_DROP && part.speed < 0 && part.resize_s.step > 0 &&
-				part.resize_s.max < 0 && part.resize_s.max != -1 && part.damage < -1 && !part.has_str &&
+				part.resize_a.step < 0 && part.damage < -1 && !part.has_str &&
 				!part.next_last && !part.next_first && part.next_interval == 0 && part.time == 0) {
 			// 透明になった後に再表示も後続もない離脱専用画像を残さない。
 			if (shot.alpha <= 0 && part.resize_a.step < 0 && !part.resize_reverse && !part.offset_mode) {

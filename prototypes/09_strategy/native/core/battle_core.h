@@ -400,6 +400,7 @@ struct VtStats {
 	// 戦闘中に上げ下げできる幅（#2037、原作の attack_max など、%。UnitStat の番号ごと）。上限＝始めの値×% ÷ 100、
 	// 下限＝始めの値×2 − 上限（0 以上）。0 以下は上げ下げしない（原作は書いていなければ 0）。兵種の欄。
 	std::array<int16_t, STAT_COUNT> stat_max_pct{};
+	float classic_move_scale = 1.0f;    // 移動力1に対応する速さ。能力加算と上限の丸めを原作単位で行う。
 	int consti_of(int a) const {
 		return a >= 0 && a < (int)consti.size() ? consti[a] : VT_CONSTI_DEFAULT;
 	}

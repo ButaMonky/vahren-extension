@@ -556,6 +556,14 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		out["d360"] = true   # direct＝roll は d360＝on と同じ（原作 0x59D51A、#1976）
 	_native_joint(part, out)
 	_native_motion(part, attr_index, out)
+	# 0x54C728–49 は古い停止経過が time を超えた時に消す。通常の演出は加算後に
+	# 消すため、周期・接触・後続のない地面の残像だけ最後の減光コマを補う。
+	if is_same(part.get("vt_draw"), true) and str(part.get("ground","")).get_slice("*",0) == "on" and \
+			out.get("time",0) > 0 and out.get("time",0) < 1000000 and out.get("speed",0) == 0 and \
+			out.get("resize_a",0) < 0 and not part.has("str") and not part.has("movetype") and \
+			not part.has("next_interval") and not part.has("next") and not part.has("next2") and \
+			not part.has("next3") and not part.has("next4") and not _on(part.get("joint_skill")):
+		out.time += 1
 	if part.has("movetype"):
 		out["movetype"] = maxi(0, MOVETYPES.find(String(part.movetype)))
 	var power: Variant = part.get("str")
@@ -781,7 +789,13 @@ static func visual_only(part: Dictionary) -> bool:
 	var knock: Variant = part.get("knock")
 	if (knock is int or knock is float) and float(knock) != 0.0:
 		return false
-	var hits_next := not (_on(part.get("next_last")) or _on(part.get("next_first")) or _on(part.get("joint_skill")) or
+	# 通常戦闘 §41.3（0x54DB09）。威力を後続に任せる誘導弾でも接触で連鎖する。
+	# next_last は射程端でも起動する指定。移植済みの直進誘導弾に限って接触を残す。
+	# 追尾だけの時計弾などが明記した damage=-3 は呼出側でそのまま通す。
+	var tracking := is_same(part.get("vt_chain"), true) and str(part.get("movetype", "straight")) == "straight" and \
+			_filled(part.get("homing")) and float(part.get("speed", 0)) > 0 and \
+			float(part.get("w", 0)) > 0 and float(part.get("h", 0)) > 0
+	var hits_next := not ((_on(part.get("next_last")) and not tracking) or _on(part.get("next_first")) or _on(part.get("joint_skill")) or
 			float(part.get("next_interval", 0)) > 0.0)
 	if hits_next:
 		for key: String in ["next", "next2", "next3", "next4", "pair_next", "just_next"]:

@@ -7,7 +7,7 @@
 namespace vx {
 inline bool support_arc(const ClassicPart &part) {
 	return part.func == CLASSIC_HEAL && part.stat >= STAT_ATTACK && part.stat < STAT_COUNT &&
-			part.stat != STAT_MOVE && part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed >= 1;
+			part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed >= 1;
 }
 
 // 0x54E1CC。術者の向きに応じて振幅を反転。上下を向く場合は振幅の偶奇。

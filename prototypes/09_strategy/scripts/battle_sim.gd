@@ -921,6 +921,18 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 				_battle_chapter_values[id] = value
 	# 位置が書かれていない部隊は、配置区域に自動で並べる
 	Deploy.place_stage(map, stage, unit_defs)
+	# 原作 0x5729C6。個人上限の初期値を決めてから、隊長・個人補正で増減する。
+	# 設定を持たない既存作品には、従来の既定値と連鎖時の制限を残す。
+	var minimum: Variant = rules.get("vt", {}).get("unit_summon_min") if vt_combat and rules.get("vt") is Dictionary else null
+	if Growth.is_number(minimum):
+		unit_defs = unit_defs.duplicate()
+		for id in unit_defs:
+			if not unit_defs[id] is Dictionary:
+				continue
+			var source: Dictionary = unit_defs[id]
+			var limit := int(source.summon_max) if Growth.is_number(source.get("summon_max")) else 0
+			unit_defs[id] = source.merged({"_classic_direct_limit": true,
+				"summon_max": maxi(0, int(minimum) if limit == 0 else limit)}, true)
 	# 原作式のリーダー・アシストスキル（#2126）：部隊ごとに隊長と部下の技を分け合う（兵種を作る前）。作品のデータは変えない。
 	var shared := ClassicShare.share(stage.get("squads", []), unit_defs, _classic_skills)
 	_given_lines.clear()

@@ -180,7 +180,7 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.ranged = (bool)t.get("ranged", false);
 	u.friendly_fire = std::clamp((int)t.get("friendly_fire", 0), 0, 2);   // 0=味方に当たらない 1=味方の建物だけ 2=兵も建物も
 	u.fly = String(t.get("move", "foot")) == "fly";
-	const int summon_max = (int)t.get("summon_max", 0);   // 0・書いていない＝既定の 12（兵種の欄の決まり）
+	const int summon_max = (int)t.get("summon_max", 0);
 	// 動き方の欄（#1813、原作の def と同じ名前、px）。数でなければ書いていない扱い（型の既定）。classic の部隊だけが使う。
 	const auto move_px = [&t](const char *key, float fallback) {
 		const Variant value = t.get(key, Variant());
@@ -192,8 +192,11 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.move_tuning.escape_range = move_px("escape_range", -1.0f);
 	u.move_tuning.escape_run = move_px("escape_run", -1.0f);
 	u.move_tuning.wake_range = move_px("wake_range", 0.0f);
-	u.classic_summon_max_set = summon_max > 0;
-	u.classic_summon_max = summon_max > 0 ? summon_max : 12;
+	// 原作 0x57F20B の個人上限は直接召喚に適用。弾起点 0x54DF15 では
+	// 所属数だけを見る。旧作品は指定済みの上限を連鎖でも使い、未指定なら12。
+	const bool direct_limit = (bool)t.get("_classic_direct_limit", false);
+	u.classic_summon_max_set = !direct_limit && summon_max > 0;
+	u.classic_summon_max = direct_limit ? std::max(0, summon_max) : (summon_max > 0 ? summon_max : 12);
 	u.classic_opening_summon = (bool)t.get("_classic_opening_summon", false);
 	const Variant strike_value = t.get("fixed_strike", Variant());
 	if (strike_value.get_type() == Variant::DICTIONARY) {
@@ -682,6 +685,8 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 	v.attr = (int)d.get("attr", -1);
 	v.range_adjust = std::max(0.0f, (float)d.get("range_adjust", 0));
 	// 行動の速さ（§2）。負・書いていない = 今の cooldown と同じ間隔。
+	const float unit_scale = (float)d.get("classic_move_scale", 1);
+	v.classic_move_scale = std::isfinite(unit_scale) && unit_scale > 0 ? unit_scale : 1.0f;
 	const float action_speed = (float)d.get("action_speed", -1);
 	v.action_speed = std::isfinite(action_speed) && action_speed >= 0.0f ? action_speed : -1.0f;
 	// 魔力と回復（§4、段階③）。数でない・負は 0（技の消費の -1 も 0 = 消費なし）。

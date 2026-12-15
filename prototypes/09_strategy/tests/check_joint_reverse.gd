@@ -61,4 +61,3 @@ func _initialize() -> void:
 			inward += 1
 	print("check_joint_reverse: sizes=", sizes, " aligned=", aligned, " inward=", inward)
 	quit(0 if sizes == [17,23,17,23,17,23,17,23] and aligned == 8 and inward == 8 else 1)
-

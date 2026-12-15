@@ -14,6 +14,10 @@ func _initialize() -> void:
 	var data := Loader.load_all()
 	_run(data, false)
 	_run(data, true)
+	_run(data, true, 0, 0)
+	_run(data, true, 0, 2)
+	_run(data, true, 0, 2, -2)
+	_run(data, true, 2, 0, -2)
 	print("check_opening_summon: 失敗 ", failures)
 	quit(1 if failures else 0)
 
@@ -24,7 +28,7 @@ func _check(ok: bool, label: String) -> void:
 		print("失敗 ", label)
 
 
-func _run(data: Dictionary, opening: bool) -> void:
+func _run(data: Dictionary, opening: bool, limit := 2, minimum := -1, modifier := 0) -> void:
 	var first := {"func": "summon", "add": "other", "check": 500, "range": 32}
 	var entry := {"func": "missile", "check": 500, "speed": 0, "time": 0, "damage": -3,
 		"opening_summon": opening, "next_last": true, "next3": ["call"], "gun_delay": "start*10000"}
@@ -35,7 +39,9 @@ func _run(data: Dictionary, opening: bool) -> void:
 	}
 	var units: Dictionary = data.units.duplicate(true)
 	var base: Dictionary = data.units.soldier.merged({"hp": 10000, "atk": 0, "magic": 200, "mprec": 4, "speed": 100, "move": 0.0}, true)
-	units.caller = base.merged({"summon_max": 2, "classic_skills": ["one", "two"]})
+	units.caller = base.merged({"summon_max": limit, "classic_skills": ["one", "two"]}, true)
+	if modifier != 0:
+		units.caller.classic_status = [{"type":1,"attr":"summon_max","time":modifier}]
 	units.other = base
 	units.helper = base.merged({"classic_personal_base": true, "classic_status": [
 		{"type": 1, "add2": "hp,magic", "time": -10},
@@ -49,6 +55,8 @@ func _run(data: Dictionary, opening: bool) -> void:
 		"_owners": ["a", "b"], "_attack_team": 0, "squads": [
 			{"team": 0, "leader": "caller", "x": 6, "y": 8, "facing": [1, 0], "hold": true, "troops": []},
 			{"team": 1, "leader": "soldier", "x": 14, "y": 8, "facing": [-1, 0], "hold": true, "troops": []}]}
+	if minimum >= 0:
+		stage.vt.unit_summon_min = minimum
 	var board := Map.new()
 	board.setup(Map.blank_dict(28, 24), data.terrains, data.rules, data.objects)
 	var sim := Sim.new()
@@ -57,8 +65,12 @@ func _run(data: Dictionary, opening: bool) -> void:
 		sim.set_auto(side, false)
 	for tick in 900:
 		sim.step()
-		if sim.n >= 4:
-			break
+	# 初期値の置換は補正より先。上限0でも弾発の動員1人を残し、直接召喚だけ止める。
+	var adjusted := (minimum if limit == 0 else limit) + modifier
+	if adjusted == 0:
+		_check(sim.n == 3 and sim.type_ids[sim.utype[2]] == "helper",
+			"個人上限0で動員だけ通る（初期%d 代替%d 補正%d、実測%d体）" % [limit, minimum, modifier, sim.n - 2])
+		return
 	_check(sim.n == 4, "開幕動員 %s で召喚枠は合計2体（実測%d体）" % [opening, sim.n - 2])
 	if sim.n < 4:
 		return

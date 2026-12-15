@@ -138,6 +138,9 @@ static func style(part: Dictionary) -> Dictionary:
 		"face": _d360(part),   # 飛ぶ向きに絵を回す（direct＝roll も、#1976）
 		# d360_adj（度）：d360 で回すとき足す角度（原作 +0x3B8、0x54D5C1）。原作は反時計回りが＋なので Ex では引く。
 		"face_adj": float(part.get("d360_adj")) if _d360(part) and _number(part.get("d360_adj")) else 0.0,
+		# 絶対角指定の静止画像は地面の投影で傾けない。対になる上下の絵が同じ軸に並ぶ。
+		"fixed_face": is_same(part.get("vt_draw"), true) and _int(part.get("start_degree_type"),0) == 4 and not _on(part.get("speed")) and not _on(part.get("start_random_degree")),
+		"fixed_angle": -deg_to_rad(float(part.get("start_degree",0))) if _number(part.get("start_degree")) else 0.0,
 		"wave_face": _on(part.get("wave_rotate")),
 		"alpha_butt": -1.0,
 		"alpha_tip": -1.0,
@@ -284,6 +287,8 @@ static func angle(look: Dictionary, screen_heading: Vector2, age_seconds: float)
 		# 上向きの絵を進む向きへ向けるので 90 度足す（#2105）。
 		a = screen_heading.angle() + PI / 2.0
 		if look.face:
+			if look.get("fixed_face", false):
+				a = look.fixed_angle
 			a -= deg_to_rad(float(look.get("face_adj", 0.0)))
 	if look.spin != 0.0:
 		a += deg_to_rad(float(look.spin) * original_frames(age_seconds))

@@ -10,8 +10,8 @@
 
 namespace vx {
 
-// 研究 §39.4（0x4E5ADE、0x4E6509）。縦長で自転しない直進弾は、
-// 静止光線も移動する鞭も絵の向きに沿う小さな四角の列として調べる。
+// 研究 §39.4（0x4E5ADE、0x4E6509）。縦長の直進弾は、
+// 静止光線も鞭も回転して拡大する検出器も、絵の向きに沿う四角の列として調べる。
 // 単体・範囲とも候補1人につき1回だけ判定し、隣接する四角をまたいでも重ねて当てない。
 struct LongShotBounds {
 	int count = 0;
@@ -20,7 +20,7 @@ struct LongShotBounds {
 
 	LongShotBounds(const ClassicShot &shot, const ClassicPart &part) {
 		if (!part.d360 || part.func != CLASSIC_MISSILE || part.movetype != CLASSIC_MOVE_STRAIGHT ||
-				part.rotate != 0 || shot.dir.length_sq() < 1e-6f) return;
+				shot.dir.length_sq() < 1e-6f) return;
 		const int width = std::max(32, (int)std::fabs(shot.w));
 		const int height = std::max(32, (int)std::fabs(shot.h));
 		const int divisions = height / width;
@@ -28,7 +28,8 @@ struct LongShotBounds {
 		const int side = height / divisions;
 		count = std::min(100, divisions);
 		half_side = (float)(side / 2);
-		const Vec2 dir = shot.dir.normalized();
+		const float angle = shot.image_angle * (3.14159265f / 180.0f);
+		const Vec2 dir = part.rotate == 0 ? shot.dir.normalized() : Vec2{std::cos(angle), std::sin(angle)};
 		first = shot.pos + dir * (height / 2 - half_side);
 		step = dir * (float)-side;
 	}
@@ -407,6 +408,14 @@ bool Battle::classic_heals(const UnitType &t) const {
 }
 
 // 複数の技（#1797）：この技の型（profile、−1 なら自分の型）で、今 o へ使えるか。
+// 通常の治療候補（原作 0x599310 と 0x5994A0〜580）。HPや軍全体の需要と別に、
+// 状態ゲージが0ちょうどの者も選ぶ。all はいずれか1つが条件を満たせばよい。
+static bool needs_cure(const Unit &ally, int stat) {
+	if (stat == HEAL_STAT_ALL)
+		return std::any_of(ally.vt_status.begin(), ally.vt_status.end(), [](float value) { return value <= 0.0f; });
+	return stat >= HEAL_STAT_STATUS && stat < HEAL_STAT_ALL && ally.vt_status[stat - HEAL_STAT_STATUS] <= 0.0f;
+}
+
 // 原作は技の種類ごとに調べる（0x57C180 から 0x57EB40・0x57F190 など）。ここでは Ex にある決まり
 // （魔力・届く距離・range_min・special・召喚の上限、回復なら届く所に傷ついた味方がいるか）で見る（仮）。
 bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready) const {
@@ -427,6 +436,9 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 			if (!ally.alive || ally.fixed || ally.team != u.team) continue;
 			if (entry.stat >= STAT_ATTACK && entry.stat < STAT_COUNT) {
 				if (!classic_buff_target(ally, entry.stat) || origin.distance_to(ally.pos * CLASSIC_PX) < entry.random_space_min) continue;
+				if (entry.stat == STAT_MOVE && entry.range == 0 && ally.id != u.id) continue;
+			} else if (entry.stat >= HEAL_STAT_STATUS && entry.stat <= HEAL_STAT_ALL) {
+				if (!needs_cure(ally, entry.stat) || origin.distance_to(ally.pos * CLASSIC_PX) < entry.random_space_min) continue;
 			} else if (ally.hp >= ally.max_hp) continue;
 			if (entry.range <= 0.0f || origin.distance_to(ally.pos * CLASSIC_PX) <= entry.range) return true;
 		}
@@ -506,14 +518,16 @@ const ClassicPart *Battle::classic_heal_part(const UnitType &t) const {
 }
 
 // 通常支援（研究 REF_BATTLE_AI_MORALE §O/P）。能力ごとの上限は
-// add_stat_bonus と同じ丸め。満HPも強化できる。移動は能力加算側が未対応。
+// add_stat_bonus と同じ丸め。満HPも強化できる。移動力も同じ単位に戻して判定。
 bool Battle::classic_buff_target(const Unit &ally, int stat) const {
-	if (stat < STAT_ATTACK || stat >= STAT_COUNT || stat == STAT_MOVE) return false;
+	if (stat < STAT_ATTACK || stat >= STAT_COUNT) return false;
 	const auto &type = types[ally.type];
 	const int pct = type.vt.stat_max_pct[stat];
 	if (pct <= 0) return false;
 	const float base = combat().base_stat(*this, ally, type, stat);
-	return unit_stat(ally, type, stat) < std::floor((double)base * pct * 0.01 + 0.5);
+	const float scale = stat == STAT_MOVE ? type.vt.classic_move_scale : 1.0f;
+	const double points = stat == STAT_MOVE ? std::round((double)base / scale) : (double)base;
+	return unit_stat(ally, type, stat) < (float)std::floor(points * pct * 0.01 + 0.5) * scale;
 }
 
 // HP回復は従来の損失量順。単一能力の強化は現在値順で、距離は混ぜた後に判定。
@@ -536,6 +550,8 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 		std::vector<Candidate> candidates;
 		for (Unit &ally : units) {
 			if (!ally.alive || ally.fixed || ally.team != caster.team || !classic_buff_target(ally, heal.stat)) continue;
+			// 移動力の自己強化は射程0（原作 0x57F8C0〜901）。遠い高移動力の味方には渡さない。
+			if (heal.stat == STAT_MOVE && heal.range == 0 && ally.id != caster.id) continue;
 			candidates.push_back({&ally, unit_stat(ally, types[ally.type], heal.stat), origin.distance_to(ally.pos * CLASSIC_PX)});
 		}
 		if (!heal.allfunc) {
@@ -551,6 +567,18 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 			if (c.distance < heal.random_space_min || (heal.range > 0 && c.distance > heal.range)) continue;
 			chosen.push_back(c.unit);
 			if (!heal.allfunc) break;
+		}
+	} else if (heal.stat >= HEAL_STAT_STATUS && heal.stat <= HEAL_STAT_ALL) {
+		// 状態治療は距離の近い順。負傷リストにいない満HPの味方も対象。
+		for (Unit &ally : units) {
+			if (!ally.alive || ally.fixed || ally.team != caster.team || !needs_cure(ally, heal.stat)) continue;
+			const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
+			if (distance < heal.random_space_min || (heal.range > 0 && distance > heal.range)) continue;
+			if (heal.allfunc) chosen.push_back(&ally);
+			else if (!best || distance < best_distance) {
+				best = &ally;
+				best_distance = distance;
+			}
 		}
 	} else for (Unit *target : wounded) {
 		if (!target->alive || target->hp >= target->max_hp) continue;

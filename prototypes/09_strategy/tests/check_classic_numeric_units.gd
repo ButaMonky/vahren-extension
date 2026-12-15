@@ -32,6 +32,11 @@ func _initialize() -> void:
 	_check(Looks.gradient_colors(Color8(255,255,255,225), high)[2].a8 == 194, "上位バイト")
 	_check(Looks.color_of("100,200,255") == Color8(100,200,255), "色成分")
 	_check(Classic.ray_color("100,200,255,0") == 0x64c8ff00, "射線の色")
+	var ground := {"vt_draw":true, "ground":"on*0", "time":90, "resize_a":-3}
+	_check(Classic.native_part(ground, {}).time == 91, "地面の最後の減光コマ")
+	_check(Classic.native_part(ground.merged({"next":["end"]}), {}).time == 90, "後続ありの時計は保持")
+	var fixed := Looks.style({"vt_draw":true, "d360":true, "start_degree_type":4, "start_degree":0, "d360_adj":180})
+	_check(is_equal_approx(absf(Looks.angle(fixed,Vector2(1,1),0)),PI), "静止画像の絶対角")
 	for power: int in [1000000, 2000000, 100000000, 100000001]:
 		var ok := power <= 100000000
 		_check(Classic.part_problem({"knock_power": power}).is_empty() == ok, "部品 %d" % power)
