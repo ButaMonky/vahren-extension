@@ -42,6 +42,21 @@ func _run() -> void:
 	_check(_disabled(next, "整列") and not board._ctrl_bands, "コピー後の通常右クリックでは選択解除")
 	next.hide()
 	await _settle()
+	for index in [0, 2]:
+		for label in ["カメラ制御の対象", "上のオブジェクトでクリッピング", "クリッピングオブジェクト"]:
+			await _prepare(board)
+			var before := board.shot.duplicate(true)
+			var menu := await _right(board, index, true, true)
+			var key := String(preload("res://scripts/strategy/cutscene_band_menu.gd").SWITCHES[label])
+			var checked: bool = board._inspector.heading_active(key, board.shot.tracks[index])
+			_check(menu.is_item_checked(_index(menu, label)) == checked, "押した帯のチェックを表示 " + label)
+			await _press(menu, label)
+			for j in 3:
+				if j == index:
+					_check(board._inspector.heading_active(key, board.shot.tracks[j]) != checked, "押した帯だけ変更 " + label)
+				else:
+					_check(board.shot.tracks[j] == before.tracks[j], "他の帯を保護 " + label)
+			_check(board.undo_edit() and board.shot == before, "切替の取消 " + label)
 	board.free()
 	print("帯のCtrl右クリック 成功 ", passed, " 失敗 ", failed)
 	quit(int(failed > 0))

@@ -1415,12 +1415,12 @@ class Timeline extends Control:
 			if workbench._ctrl_bands and not ids.is_empty():
 				if member < 0 and _band_hit(point) != BandHit.OUTSIDE:
 					member = _hit_track
-				var blank := member < 0
+				var pointed: Dictionary = {} if member < 0 else workbench.shot.tracks[member]
 				# 選択外や余白なら最後に選んだ帯を整列の基準にする。
 				if member < 0 or not ids.has(workbench.shot.tracks[member].id):
 					member = KeyTools.track_index(workbench.shot, ids.keys().back())
 				if member >= 0:
-					workbench._open_band_menu(member, time_at(point.x), true, blank)
+					workbench._open_band_menu(member, time_at(point.x), true, pointed)
 					return true
 			_focus_layer(int(row.layer))
 			workbench._open_add_menu(int(row.layer), time_at(point.x), true)
@@ -3938,8 +3938,8 @@ func _add_at_layer(kind: String, layer: int, at: float, as_effect := false) -> v
 
 
 # 配置だけを開いたときは編集対象を変えない。
-func _open_band_menu(index: int, clicked := -1.0, explicit_selection := false, blank := false) -> void:
-	var popup := preload("cutscene_band_menu.gd").build(self, index, clicked, explicit_selection, blank)
+func _open_band_menu(index: int, clicked := -1.0, explicit_selection := false, pointed := {}) -> void:
+	var popup := preload("cutscene_band_menu.gd").build(self, index, clicked, explicit_selection, pointed)
 	popup.popup_hide.connect(popup.queue_free)
 	_panel_layout.popup_at_panel(popup, "timeline")
 

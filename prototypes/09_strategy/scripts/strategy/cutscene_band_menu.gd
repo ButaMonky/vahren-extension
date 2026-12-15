@@ -20,7 +20,7 @@ const SWITCHES := {
 const FILTER := Effects.FILTER
 
 
-static func build(board: Control, index: int, clicked := -1.0, explicit_selection := false, blank := false) -> PopupMenu:
+static func build(board: Control, index: int, clicked := -1.0, explicit_selection := false, pointed := {}) -> PopupMenu:
 	var popup := PopupMenu.new()
 	popup.name = &"StoryBandMenu"
 	var track: Dictionary = board.shot.tracks[index]
@@ -58,17 +58,22 @@ static func build(board: Control, index: int, clicked := -1.0, explicit_selectio
 		"エイリアスを作成": editable,
 	}
 	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(Effects.BAND_MENU))
-	_fill(popup, entries, enabled, track, board, ids.duplicate(), blank)
+	# Ctrl選択での複製・整列と違い、チェック項目はマウス直下の帯にだけ作用する。
+	var switch_track: Dictionary = pointed if explicit_selection else track
+	var show_switches: bool = not switch_track.is_empty() and switch_track.kind != "audio"
+	_fill(popup, entries, enabled, track, board, ids.duplicate(), show_switches)
 	for i in popup.item_count:
 		var label := popup.get_item_text(i)
-		if track.get("locked", false):
+		if track.get("locked", false) and not SWITCHES.has(label):
 			popup.set_item_disabled(i, true)
 			continue
 		if SWITCHES.has(label):
-			var available: bool = board._has_preview_anchor(track.kind)
+			var available: bool = board._has_preview_anchor(switch_track.kind)
+			if explicit_selection:
+				popup.set_item_metadata(i, switch_track.id)
 			popup.set_item_as_checkable(i, true)
-			popup.set_item_disabled(i, not target_editable or not available)
-			popup.set_item_checked(i, available and board._inspector.heading_active(SWITCHES[label], track))
+			popup.set_item_disabled(i, not board._can_edit_target(switch_track) or not available)
+			popup.set_item_checked(i, available and board._inspector.heading_active(SWITCHES[label], switch_track))
 		if label == "整列":
 			var child := popup.get_node(popup.get_item_submenu(i)) as PopupMenu
 			child.index_pressed.connect(_activate.bind(child, board, String(track.id), at, ids.duplicate()))
@@ -91,10 +96,10 @@ static func build(board: Control, index: int, clicked := -1.0, explicit_selectio
 	return popup
 
 
-static func _fill(menu: PopupMenu, entries: Array, enabled := {}, track := {}, board: Control = null, ids := {}, blank := false) -> void:
+static func _fill(menu: PopupMenu, entries: Array, enabled := {}, track := {}, board: Control = null, ids := {}, show_switches := true) -> void:
 	for item: Variant in entries:
 		var label: String = item[0] if item is Array else item
-		if (blank or track.get("kind") == "audio") and SWITCHES.has(label):
+		if not show_switches and SWITCHES.has(label):
 			continue
 		if not enabled.is_empty() and label in ["左側に詰める", "整列", "オブジェクト名を変更", "中間点を追加", "グループ化", "上のオブジェクトでクリッピング", "エイリアスをファイルに保存"]:
 			menu.add_separator()
@@ -125,10 +130,15 @@ static func _fill(menu: PopupMenu, entries: Array, enabled := {}, track := {}, b
 static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: float, menu_ids := {}, add_at := -1.0, remove_at := -1.0) -> void:
 	if menu.is_item_disabled(i) or menu.is_item_separator(i) or not menu.get_item_submenu(i).is_empty():
 		return
+	var action := menu.get_item_text(i)
+	if SWITCHES.has(action) and menu.get_item_metadata(i) != null:
+		var pointed := Keys.track_index(board.shot, String(menu.get_item_metadata(i)))
+		if pointed >= 0 and board._can_edit_target(board.shot.tracks[pointed]):
+			board._inspector.toggle_target(SWITCHES[action], board.shot.tracks[pointed])
+		return
 	var index := Keys.track_index(board.shot, id)
 	if index < 0 or board.shot.tracks[index].get("locked", false):
 		return
-	var action := menu.get_item_text(i)
 	if action == "貼り付け":
 		board._paste_bands()
 		return
