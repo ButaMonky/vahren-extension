@@ -376,7 +376,7 @@ class Timeline extends Control:
 	const MARKER_HIT := 7.0
 	# 目印は最初の帯の上余白までつかめる。
 	const MARKER_BOTTOM := HEADER + 3.0
-	const EDGE_HIT := 6.0
+	const EDGE_HIT := 8.0
 	enum BandHit { OUTSIDE, BODY, LEFT_EDGE, RIGHT_EDGE }
 	const WAVE_BUDGET_USEC := 1600
 	const FPS := 60.0
@@ -734,7 +734,7 @@ class Timeline extends Control:
 
 
 	# 帯を描く高さと同じ位置だけを操作対象にする。
-	func _band_hit(point: Vector2, range_hit := false) -> BandHit:
+	func _band_hit(point: Vector2, _range_hit := false) -> BandHit:
 		var row := _row_at(point)
 		var row_data := _row_data(point)
 		if workbench._display != 0 or row_data.is_empty() \
@@ -743,8 +743,8 @@ class Timeline extends Control:
 			return BandHit.OUTSIDE
 		_hit_track = -1
 		var body := -1
-		# Ctrl＋Shiftの移動対象は[開始−8px, 終了＋8px) で拾う。
-		var best_edge := 8.0 if range_hit else EDGE_HIT
+		# 通常の伸縮とCtrl＋Shiftの範囲移動は、ともに[開始−8px, 終了＋8px)。
+		var best_edge := EDGE_HIT
 		var edge_hit := BandHit.OUTSIDE
 		for index: int in row_data.members:
 			var track: Dictionary = workbench.shot.tracks[index]
@@ -754,7 +754,7 @@ class Timeline extends Control:
 			var right := pixel(track.end)
 			var to_left := absf(point.x - left)
 			var to_right := absf(point.x - right)
-			if to_left < best_edge or (to_left == best_edge and (point.x >= left or (range_hit and edge_hit == BandHit.OUTSIDE))):
+			if to_left < best_edge or (to_left == best_edge and (point.x >= left or edge_hit == BandHit.OUTSIDE)):
 				best_edge = to_left
 				edge_hit = BandHit.LEFT_EDGE
 				_hit_track = index
