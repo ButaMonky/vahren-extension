@@ -517,6 +517,12 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			var follow: Variant = track.pan_follow
 			if kind != "background" or not _num(follow) or follow < 0.0 or follow > BACKGROUND_PAN_FOLLOW_MAX:
 				return "帯「%s」のカメラ追従は背景に 0〜200%% で指定してください。" % track.id
+		if track.has("model_object"):
+			var model: Variant = track.model_object
+			if kind != FRAME_CLIP or track.has("video") or track.has("frame_clip") or track.has("figure") \
+					or not model is Dictionary or not model.get("file") is String or not model.get("adjust") is bool \
+					or (not model.file.is_empty() and model.file.get_extension().to_lower() != "obj"):
+				return "モデルファイルと座標系の設定を確認してください。"
 		if track.has("figure"):
 			var figure: Variant = track.figure
 			if kind != FRAME_CLIP or track.has("video") or track.has("frame_clip") \
@@ -779,9 +785,10 @@ static func _track_channels(track: Dictionary) -> Dictionary:
 		for parameter: Dictionary in track.get("expression_parameters", []):
 			channels[expression_motion_channel(parameter.id)] = ""
 			channels[expression_progress_channel(parameter.id)] = 0.0
-	if track.has("figure"):
+	if track.has("figure") or track.has("model_object"):
 		channels.erase("figure_outline_size")
 		channels.erase("figure_outline_color")
+	if track.has("figure"):
 		for field: String in FIGURE_FIELDS:
 			channels[field] = FIGURE_FIELDS[field][4]
 		channels.color = "#ffffffff"

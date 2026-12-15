@@ -3671,7 +3671,8 @@ func _follow_playhead() -> void:
 func add_track(kind: String, insert_at := -1) -> void:
 	var video := kind == "video"
 	var figure := kind == "figure"
-	if video or figure:
+	var is_model := kind == "model_object"
+	if video or figure or is_model:
 		kind = Cuts.FRAME_CLIP
 	if not Cuts.KINDS.has(kind):
 		return
@@ -3684,9 +3685,12 @@ func add_track(kind: String, insert_at := -1) -> void:
 		return
 	var before := _edit_view()
 	var track := _new_track(kind)
-	if figure:
-		track.figure = {"type": "円", "rounded": false}
+	if is_model or figure:
 		track.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
+	if is_model:
+		track.model_object = {"file": "", "adjust": false}
+	elif figure:
+		track.figure = {"type": "円", "rounded": false}
 		for prop: String in Cuts.FIGURE_FIELDS:
 			track.properties[prop] = Cuts.FIGURE_FIELDS[prop][4]
 	elif video:
@@ -3720,7 +3724,7 @@ func add_track(kind: String, insert_at := -1) -> void:
 	_update_kind_choice()
 	_settings_open = true
 	select_track(index)
-	_changed("動画ファイルを追加" if video else "トラックを追加（%s）" % Cuts.KINDS[kind], before)
+	_changed(_object_kind_name(track) + "を追加" if video or figure or is_model else "トラックを追加（%s）" % Cuts.KINDS[kind], before)
 
 
 # #1220：選んでいる帯（主選択）の行を、タイムラインの縦の表示範囲に入れる。見えていれば動かさない。
@@ -4718,6 +4722,9 @@ func _object_label(track: Dictionary) -> String:
 			var scene := String(track.get("shot", {}).get("scene_name", "")).strip_edges()
 			return scene if not scene.is_empty() else "シーン"
 		Cuts.FRAME_CLIP:
+			if track.has("model_object"):
+				var file := String(track.model_object.file).get_file()
+				return file if not file.is_empty() else "モデルファイル"
 			if track.has("figure"):
 				return track.figure.type
 			return track.get("frame_clip", {}).get("name", _object_kind_name(track))
@@ -5115,7 +5122,13 @@ func _preview_track_label(track: Dictionary) -> String:
 	return kind + " · " + track_title(track)
 
 
+func _has_media_settings(track: Dictionary) -> bool:
+	return track.has("figure") or track.has("video") or track.has("model_object")
+
+
 func _object_kind_name(track: Dictionary) -> String:
+	if track.has("model_object"):
+		return "モデルファイル"
 	if track.has("figure"):
 		return "図形"
 	return "動画ファイル" if track.has("video") else Cuts.KINDS[track.kind]
@@ -5739,7 +5752,7 @@ func _rebuild() -> void:
 	if not shot.is_empty():
 		var first_mix := _fields.get_child_count()
 		_build_audio_mix()
-		if _current().has("figure") or _current().has("video") or _current().get("kind") in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
+		if _has_media_settings(_current()) or _current().get("kind") in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
 			for field: Control in _fields.get_children().slice(first_mix):
 				_inspector.aux_fields.append(field)
 	_inspector.refresh()
@@ -5813,6 +5826,8 @@ func _rebuild_fields() -> void:
 			track.figure.rounded = enabled
 			_changed("図形の角を変更", before))
 		_fields.add_child(rounded)
+	elif track.has("model_object"):
+		preload("cutscene_model_object.gd").build(self, track)
 	elif track.has("video"):
 		VideoObject.build(self,track)
 	elif track.kind == "text":
@@ -5829,7 +5844,7 @@ func _rebuild_fields() -> void:
 		for child: Control in _fields.get_children().slice(first_input):
 			if child.visible:
 				_inspector.register_item("object", child)
-	if track.has("figure") or track.has("video") or track.kind in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
+	if _has_media_settings(track) or track.kind in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
 		_inspector.aux_start = _fields.get_child_count()
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
 		_settings_open = not _settings_open
@@ -6765,7 +6780,7 @@ func _track_settings(track: Dictionary) -> void:
 		_motion_edit_button = _button(_fields, "現在の姿勢をボーン編集…", _open_scene_motion)
 		_motion_edit_button.name = &"StoryEditMotion"
 		_portrait_frame_settings(track)
-	elif track.kind == Cuts.FRAME_CLIP and not track.has("video") and not track.has("figure"):
+	elif track.kind == Cuts.FRAME_CLIP and not _has_media_settings(track):
 		_frame_clip_settings(track)
 	elif track.kind == Cuts.REGION_GRAYSCALE:
 		_grayscale_settings(track)
@@ -9630,6 +9645,8 @@ func track_title(track: Dictionary) -> String:
 	if track.kind == Cuts.COMPOSITION:
 		return _composition_label(track)
 	if track.kind == Cuts.FRAME_CLIP:
+		if track.has("model_object"):
+			return _object_label(track)
 		return track.get("frame_clip", {}).get("name", track.id)
 	return track.id
 
