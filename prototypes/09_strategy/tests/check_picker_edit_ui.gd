@@ -31,7 +31,10 @@ func _input_value(key: String, text: String, reset := false) -> void:
 	var dialog := picker._profile.get_child(-1) as ConfirmationDialog
 	var input := dialog.find_children("*", "LineEdit", true, false)[0] as LineEdit
 	input.text = text
+	input.caret_column = 1
 	input.text_changed.emit(text)
+	if text == "４5０":
+		_check(input.text == "450" and input.caret_column == 1, "半角に変換して入力位置を保つ")
 	if reset:
 		dialog.custom_action.emit(&"reset")
 	elif not dialog.get_ok_button().disabled:
@@ -59,16 +62,19 @@ func _run() -> void:
 	_check(not picker._profile.find_child("Edit_hp", true, false), "追加前の候補は閲覧のみ")
 	var row: TreeItem = picker._trees[0].get_root().get_first_child()
 	row.select(0)
-	await _input_value("level", "100")
+	_check(picker._ascii_digits("０１２３４５６７８９") == "0123456789", "全角数字10種")
+	await _input_value("level", "１〇")
+	_check(not squad.has("test_edit"), "数字以外は消さず不正値とする")
+	await _input_value("level", "１００")
 	_check(not squad.has("test_edit"), "上限超過は反映しない")
-	await _input_value("level", "15")
-	await _input_value("hp", "450")
+	await _input_value("level", "１５")
+	await _input_value("hp", "４5０")
 	_check(squad.get("test_edit") == {"level": 15, "stats": {"hp": 450}}, "味方の隊長に個別の値を保存")
 	_check(row.get_text(0).contains("Lv15") and not other.has("test_edit"), "敵に影響しない")
 	await _input_value("hp", "450", true)
 	_check(squad.get("test_edit") == {"level": 15}, "HPだけを元に戻す")
 	row.get_first_child().select(0)
-	await _input_value("attack", "123")
+	await _input_value("attack", "１２３")
 	_check(squad.troops[0].get("test_edit") == {"stats": {"attack": 123}}, "部下の行だけ変更")
 	picker._trees[1].get_root().get_first_child().select(0)
 	await _input_value("hp", "777")

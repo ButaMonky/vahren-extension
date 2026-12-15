@@ -442,6 +442,15 @@ func _given_for_preview(squad: Dictionary, troop: int, selected: Dictionary) -> 
 	return ClassicShare.given_lines(local, defs, skills, troop)
 
 
+# 日本語入力確定後と貼り付けに共通。混在した半角数字や数字以外はそのまま検査へ渡す。
+static func _ascii_digits(text: String) -> String:
+	var result := ""
+	for i in text.length():
+		var code := text.unicode_at(i)
+		result += String.chr(code - 0xff10 + 48) if code >= 0xff10 and code <= 0xff19 else text[i]
+	return result
+
+
 # 変更は編成した一行にだけ保存する。同じ兵種が別の部隊や敵軍にいても値を共有しない。
 func _edit_number(key: String, label: String, value: int, team: int, slot: Dictionary) -> void:
 	if key.is_empty():
@@ -466,6 +475,12 @@ func _edit_number(key: String, label: String, value: int, team: int, slot: Dicti
 		body.add_child(_text("同じ行の部下 %d 人に適用" % int(slot.count)))
 	dialog.add_child(body)
 	var validate := func(text: String) -> void:
+		var normalized := _ascii_digits(text)
+		if normalized != text:
+			var caret := input.caret_column
+			input.text = normalized
+			input.caret_column = caret
+			text = normalized
 		dialog.get_ok_button().disabled = not text.is_valid_int() or int(text) < minimum or int(text) > maximum
 	input.text_changed.connect(validate)
 	validate.call(input.text)
