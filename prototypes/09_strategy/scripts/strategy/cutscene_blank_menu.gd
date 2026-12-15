@@ -47,6 +47,10 @@ static func build(board: Control, layer: int, at: float, can_place: bool) -> Pop
 	menu.name = &"StoryAddObjectMenu"
 	_fill(menu, entries, "", board, layer, at, can_place)
 	board._panel_layout.append_menu(menu, "timeline")
+	# 空白では「オプション」と「ウィンドウ配置」が同じ区画に並ぶ。
+	if menu.item_count >= 2 and menu.is_item_separator(menu.item_count-2):
+		menu.remove_item(menu.item_count-2)
+	preload("cutscene_popup_style.gd").space_blank(menu)
 	return menu
 
 
@@ -80,7 +84,7 @@ static func append_view(menu: PopupMenu, board: Control) -> void:
 static func _fill(menu: PopupMenu, entries: Array, parent: String, board: Control, layer: int, at: float, can_place: bool, in_options := false) -> void:
 	for entry: Variant in entries:
 		var label: String = entry[0] if entry is Array else entry
-		if menu.item_count > 0 and parent.is_empty() and label in ["貼り付け", "選択範囲を切り取り", "オブジェクト選択", "グリッド(BPM)の表示", OPTIONS]:
+		if menu.item_count > 0 and parent.is_empty() and label in ["フィルタ効果を追加", "貼り付け", "選択範囲を切り取り", "オブジェクト選択", "グリッド(BPM)の表示", OPTIONS]:
 			menu.add_separator()
 		var index := menu.item_count
 		if entry is Array:
