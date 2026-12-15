@@ -33,7 +33,13 @@ const CHOICES := {
 
 # 別の帯に移動した後にダイアログを閉じても以前の帯を書き換えない。
 static func _change(value: Variant, board: Control, track: Dictionary, key: String) -> void:
-	if not is_same(board._current(), track) or not board._can_edit_target(track):
+	var parent: Dictionary = board._current()
+	# 同じ設定の効果が複数あっても、取り外した効果への遅延入力は受け付けない。
+	if not is_same(parent, track):
+		var effects: Array = parent.get("attached_effects", [])
+		if not effects.any(func(effect: Dictionary): return is_same(effect, track)):
+			return
+	if not board._can_edit_target(parent):
 		return
 	if track.filter_options[key] == value:
 		return
@@ -149,9 +155,9 @@ static func _input(board: Control, track: Dictionary, key: String, label: Button
 
 
 # 見出しの開閉とスクロールに追従するよう、行ごとに登録する。
-static func add_option(board: Control, rows: Control, track: Dictionary, key: String) -> void:
+static func add_option(board: Control, rows: Control, track: Dictionary, key: String, group := "object") -> void:
 	var value: Variant = track.filter_options[key]
-	var id := "StoryFilter_" + key
+	var id := "StoryFilter_" + ("" if group == "object" else group + "_") + key
 	if key == "スクリプト":
 		# 複数行を文字列としてだけ保存する。読み込み・編集中とも実行しない。
 		var body := TextEdit.new()
@@ -164,7 +170,7 @@ static func add_option(board: Control, rows: Control, track: Dictionary, key: St
 		body.text = value
 		body.text_changed.connect(func(): _change(body.text, board, track, key))
 		rows.add_child(body)
-		board._inspector.register_item("object", body)
+		board._inspector.register_item(group, body)
 		return
 	if value is bool:
 		var toggle := Toggle.new()
@@ -173,7 +179,7 @@ static func add_option(board: Control, rows: Control, track: Dictionary, key: St
 		toggle.button_pressed = value
 		toggle.toggled.connect(_change.bind(board, track, key))
 		rows.add_child(toggle)
-		board._inspector.register_item("object", toggle)
+		board._inspector.register_item(group, toggle)
 		return
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
@@ -190,4 +196,26 @@ static func add_option(board: Control, rows: Control, track: Dictionary, key: St
 	row.add_child(input)
 	row.add_child(Control.new())
 	rows.add_child(row)
-	board._inspector.register_item("object", row)
+	board._inspector.register_item(group, row)
+
+# 色調補正では「飽和する」の右に色空間が並び、独立した色空間のラベルはない。
+static func add_saturation(board: Control, rows: Control, item: Dictionary, group: String) -> void:
+	var row := HBoxContainer.new()
+	rows.add_child(row)
+	var toggle := Toggle.new()
+	toggle.name = "StoryFilter_" + group + "_飽和する"
+	toggle.text = "飽和する"
+	toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	toggle.button_pressed = item.filter_options["飽和する"]
+	toggle.toggled.connect(_change.bind(board, item, "飽和する"))
+	row.add_child(toggle)
+	var picker := OptionButton.new()
+	picker.name = "StoryFilter_" + group + "_色空間"
+	picker.tooltip_text = "色空間"
+	var names := _choices(board, item, "色空間")
+	for label: String in names:
+		picker.add_item(label)
+	picker.select(names.find(item.filter_options["色空間"]))
+	picker.item_selected.connect(func(index: int): _change(names[index], board, item, "色空間"))
+	row.add_child(picker)
+	board._inspector.register_item(group, row)

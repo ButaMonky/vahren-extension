@@ -2899,7 +2899,12 @@ func is_edit_dirty() -> bool:
 
 # 編集に伴って動く選択と時刻を、操作の前後で独立して記録する。
 func _edit_view() -> Dictionary:
-	return {"selected":selected, "layer_cursor":_layer_cursor, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
+	var closed: Array = []
+	if _inspector != null:
+		for id: String in _inspector.folded:
+			if id.begins_with("attached_") and _inspector.folded[id]:
+				closed.append(id)
+	return {"attached_closed":closed, "selected":selected, "layer_cursor":_layer_cursor, "lock_origin":_lock_origin, "channel":channel, "key":selected_key, "time":time,
 		"preview_only":_preview_only_ids.duplicate(), "preview_primary":_preview_only_primary,
 		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
 		"empty_hidden":_empty_hidden.duplicate(), "hidden_ids":_preview_hidden_ids.keys(), "muted_ids":_preview_muted_ids.keys(),
@@ -3084,6 +3089,12 @@ func _restore_scene_view(view: Dictionary) -> void:
 	_show_track_status("")
 	_update_kind_choice()
 	_rebuild()
+	# 効果の並べ替えや削除を取り消したとき、元の見出しの開閉に戻す。
+	if view.has("attached_closed"):
+		for id: String in _inspector.groups:
+			if id.begins_with("attached_"):
+				_inspector.folded[id] = id in view.attached_closed
+		_inspector.refresh()
 	_canvas.present(_resolved_preview())
 	_sync_timeline()
 	seek(time)
@@ -5964,6 +5975,8 @@ func _rebuild_fields() -> void:
 		for child: Control in _fields.get_children().slice(first_input):
 			if child.visible:
 				_inspector.register_item("object", child)
+	if track.has("attached_effects"):
+		preload("cutscene_attached_effect_rows.gd").build(self, track)
 	if _inspector.aux_start < 0 and (_has_media_settings(track) or track.kind in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.AUDIO_GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]):
 		_inspector.aux_start = _fields.get_child_count()
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():

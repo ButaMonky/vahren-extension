@@ -482,6 +482,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 		var end: Variant = track.get("end")
 		if not KINDS.has(kind) or not _num(start) or not _num(end) or start < 0 or end <= start or end > shot.duration:
 			return "トラック「%s」の種類、開始・終了時刻を確認してください。" % track.id
+		if track.has("attached_effects") and not preload("cutscene_attached_effects.gd").valid(track.attached_effects):
+			return "帯のフィルタ効果の設定を確認してください。"
 		if kind in FilterObjects.KINDS and not FilterObjects.valid(track):
 			return "フィルタの種類と設定を確認してください。"
 		var key_start: Variant = track.get("key_start", start)

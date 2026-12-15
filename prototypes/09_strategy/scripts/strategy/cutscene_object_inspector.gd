@@ -203,7 +203,7 @@ func begin(track: Dictionary, kind: String) -> Button:
 		folded.clear()
 		source_id = track.id
 	presets.disabled = false
-	effects.disabled = not Effects.available(track)
+	effects.disabled = not Effects.available(track) or not board._can_edit_target(track)
 	title = HBoxContainer.new()
 	title.name = &"StoryInspectorHeading"
 	title.add_theme_constant_override("separation", 0)
@@ -541,11 +541,11 @@ func _watch_menu_settings(child: Node) -> void:
 
 
 func _update_effects_button() -> void:
-	effects.disabled = not Effects.available(board._current())
+	effects.disabled = not Effects.available(board._current()) or not board._can_edit_target(board._current())
 
 
 func _effects_menu() -> PopupMenu:
-	return Effects.build(board._current())
+	return Effects.build(board, board._current())
 
 
 # 実機で取得した項目順と階層を保ち、未接続の末端は無効表示する。
@@ -594,10 +594,23 @@ func open_context(position_in_window := Vector2.INF) -> void:
 	if hover and (hover == time_area or time_area.is_ancestor_of(hover)):
 		var local := strip.get_global_transform_with_canvas().affine_inverse() * position_in_window if position_in_window.is_finite() else Vector2.INF
 		_popup("time", strip, local)
+	elif hover and _attached_at(hover) != null:
+		_popup("title", hover)
 	elif hover and title and (hover == title or title.is_ancestor_of(hover) or _over_number(hover)):
 		_popup("title", hover)
 	else:
 		board._panel_layout.open_menu("inspector")
+
+
+# 見出しと入力行は同じ効果を指す。文字入力は自身の編集メニューを使う。
+func _attached_at(node: Node) -> Variant:
+	while node and node != self:
+		if node is LineEdit or node is TextEdit or (node is TrackBar and node.editing):
+			return null
+		if node.has_meta(&"attached_effect"):
+			return node.get_meta(&"attached_effect")
+		node = node.get_parent()
+	return null
 
 
 # 入力中の文字欄は自身の編集メニューを使う。
@@ -618,6 +631,16 @@ func _popup(key: String, anchor: Control = null, pos := Vector2.INF) -> void:
 		menu.free()
 		return
 	menu.name = &"StoryInspectorMenu"
+	if key == "title":
+		var item: Variant = _attached_at(anchor)
+		if item != null and Effects.Attached.index_of(board, item) >= 0:
+			for i in menu.item_count:
+				if menu.get_item_text(i) == "フィルタ効果を削除":
+					menu.set_item_disabled(i, false)
+					menu.index_pressed.connect(func(index: int):
+						if index == i:
+							Effects.Attached.place(board, item, -1))
+					break
 	if key == "time":
 		_point_menu(menu, pos)
 	if key in ["time", "title"]:
