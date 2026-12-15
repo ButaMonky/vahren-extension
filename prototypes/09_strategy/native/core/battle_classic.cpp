@@ -40,6 +40,17 @@ struct Battle::ClassicBridge : ClassicWorld {
 				b.units[shot.owner].vt_status[VT_ST_CONFUSION] < 0.0f) {
 			flip = b.vt_roll(100) < b.rules.vt.confusion_miss;
 		}
+		// 飛んでいく回復の弾（#2198）：選んだ味方（目標）にだけ当たる。目標が倒れていれば何もしない。
+		if (part.func == CLASSIC_HEAL && part.speed != 0.0f && us == 0) {
+			if (shot.target < 0 || shot.target >= (int)b.units.size() || !b.units[shot.target].alive) return;
+			const Unit &o = b.units[shot.target];
+			const Vec2 p = o.pos * CLASSIC_PX;
+			const float rad = o.radius * CLASSIC_PX;
+			const float dx = std::max(0.0f, std::abs(p.x - shot.pos.x) - shot.w * 0.5f);
+			const float dy = std::max(0.0f, std::abs(p.y - shot.pos.y) - shot.h * 0.5f);
+			if (dx * dx + dy * dy <= rad * rad) out.push_back(o.id);
+			return;
+		}
 		if (us == 0 && !flip) {
 			units_in_rect(shot.team, shot.pos, shot.w, shot.h, first, out);
 			return;
@@ -450,6 +461,15 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	const int part_index = (int)(&heal - classic_book.parts.data());
 	bool any = false;
 	for (Unit *target : chosen) {
+		// 速さのある回復（#2198、原作は回復の弾が味方へ飛び、当たって回復する）：選んだ味方へ弾として出す。
+		//   回復・光は当たったとき（heal_hit）。足りているかは撃つ時に見る（体力の回復で満タンなら撃たない）。
+		if (heal.speed != 0.0f) {
+			if ((heal.stat == -1 || heal.stat == STAT_HP) && target->hp >= target->max_hp) continue;
+			const Vec2 aim = target->pos * CLASSIC_PX;
+			if (classic.cast_part(classic_book, part_index, type.classic_skill, caster.id, caster.team, origin, aim, target->id,
+					bridge) > 0) any = true;
+			continue;
+		}
 		// 何に足すかは部品の stat（体力でない回復も同じ所で足す。相手の選び方は体力のまま、仮）。
 		const float recovered = classic_heal_apply(*target, heal.stat, amount);
 		if (recovered <= 0.0f && (heal.stat == -1 || heal.stat == STAT_HP)) continue;

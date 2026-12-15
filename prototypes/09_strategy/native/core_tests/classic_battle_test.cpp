@@ -310,6 +310,26 @@ int main() {
 		CHECK(b.units[a1].hp == 510 && b.units[a2].hp == 510, "届く傷ついた味方全員に 10 ずつ");
 		CHECK(b.units[nearby].hp == 500, "random_space_min（40px）より近い味方には効かない");
 	}
+	{   // 速さのある回復（原作は回復の弾が味方へ飛ぶ）：撃った時ではなく、弾が選んだ味方に当たった時に回復する。
+		Battle b; map(b);
+		UnitType h = idle_type(1000); h.vt.magic = 40; h.reach = 6; h.vt.action_speed = 4000;
+		const int th = b.add_unit_type(h);
+		const int ta = b.add_unit_type(idle_type(1000));
+		ClassicPart heal; heal.func = CLASSIC_HEAL; heal.has_str = true; heal.vt.str_type = VT_STR_MAGIC; heal.vt.str_pct = 50;
+		heal.range = 300; heal.speed = 5; heal.w = 16; heal.h = 16;
+		CHECK(b.set_unit_type_classic_skill(th, b.add_classic_skill(b.add_classic_part(heal)), 0, 300), "飛ぶ回復を持たせる");
+		b.begin(3);
+		leader(b, 0, th, Vec2(5.5f, 5.5f));
+		const int hurt = leader(b, 0, ta, Vec2(10.5f, 5.5f));
+		const int foe = leader(b, 1, ta, Vec2(25.5f, 25.5f));
+		b.finish_setup();
+		b.units[hurt].hp = 500; b.units[foe].hp = 500;
+		b.step();
+		CHECK(b.units[hurt].hp == 500, "撃った刻みではまだ回復しない");
+		for (int i = 0; i < 40 && b.units[hurt].hp == 500; i++) b.step();
+		CHECK(b.units[hurt].hp == 520, "弾が当たると回復する（魔力 40 × 50%）");
+		CHECK(b.units[foe].hp == 500, "敵は回復しない");
+	}
 	{   // range_min があると、隣に敵がいる間は回復しない。
 		Battle b; map(b);
 		UnitType h = idle_type(1000); h.vt.magic = 40; h.reach = 6; h.vt.action_speed = 4000;
