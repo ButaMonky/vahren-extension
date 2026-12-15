@@ -184,6 +184,18 @@ func _texture() -> void:
 	var tex := Looks.texture(STRIP)
 	_check(tex != null and tex.get_size() == Vector2(32, 8), "PNG の絵を読む")
 	_check(Looks.texture(STRIP) == tex, "同じ絵は1回だけ読む")
+	# 灰色の煙の隣が透明な緑のとき、拡大しても縁に緑を混ぜない。
+	var smoke := Image.create_empty(5, 5, false, Image.FORMAT_RGBA8)
+	smoke.fill(Color(0, 1, 0, 0))
+	smoke.set_pixel(2, 2, Color8(115, 115, 115))
+	var edge := smoke.duplicate() as Image
+	Looks._prepare_alpha_edges(edge)
+	_check(edge.get_pixel(2, 1) == Color8(115, 115, 115, 0), "透明な縁は隣の煙の色で透明度を維持")
+	_check(edge.get_pixel(2, 2) == smoke.get_pixel(2, 2), "煙の不透明な色は維持")
+	smoke.set_pixel(1, 2, Color8(70, 80, 90, 128))
+	var original := smoke.get_data()
+	Looks._prepare_alpha_edges(smoke)
+	_check(smoke.get_data() == original, "半透明の階調を含む画像には補正しない")
 	_check(Looks.texture(DIR + "/missing.png") == null and Looks.texture("bolt") == null and Looks.texture("") == null,
 		"読めない絵・名前だけの絵は光の線で描く")
 
