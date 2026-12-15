@@ -8,4 +8,6 @@ allow: docs/codex/reports/2026-12-15_ISSUE-1645-same-lane-drop.md
 allow: docs/codex/reports/images/issue-1645-same-lane-drop.png
 allow: prototypes/09_strategy/scripts/strategy/cutscene_lane_drop.gd
 allow: prototypes/09_strategy/tests/editor_issue_1645_horizontal_edge_scroll.gd
+allow: prototypes/09_strategy/tests/editor_cutscene_timeline_pointer.gd
 ```
+本線でも失敗の旧マウス試験を作者指定のShift端移動に合わせ、本体の目盛り吸着、Alt解除、端伸縮も個別に検査する。
