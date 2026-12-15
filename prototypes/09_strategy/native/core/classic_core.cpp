@@ -70,6 +70,16 @@ bool outside_field(const ClassicShot &shot, const ClassicWorld &world) {
 	return shot.pos.x < -m || shot.pos.y < -m || shot.pos.x > field.x + m || shot.pos.y > field.y + m;
 }
 
+// 原作 0x54BA00 のうち、時刻と位置を追試した停止型・定速直進型（#2237、#2293）。
+// time 未設定の Ex 独自の寿命、追尾・追従・相殺と onehit は別の分岐なので従来の処理に残す。
+bool uses_chain_clock(const ClassicPart &p) {
+	if (p.func != CLASSIC_MISSILE || p.movetype != CLASSIC_MOVE_STRAIGHT || p.time < 0 || p.onehit ||
+			p.follow || p.speed < 0 || p.resize_s.step != 0 || p.wave_mode || p.homing != 0 || p.homing2 != 0 ||
+			p.offset_mode != 0) return false;
+	return p.next_last || p.next_first || p.next_interval > 0 || !p.next[CLASSIC_NEXT].empty() ||
+			!p.next[CLASSIC_NEXT2].empty() || !p.next[CLASSIC_NEXT3].empty() || !p.next[CLASSIC_NEXT4].empty();
+}
+
 // 終わる手立ての無くなった弾か（#1800）：time を書かず、もう動かず、もう当たりを調べず、間隔で次の部品も出さない。
 // 投げた弾（throw・arc・drop）が落ちて外れた、止まった弾（speed 0）が1回の当たりを調べ終えた、など。
 // 残すと画面に止まったまま消えず、増え続けて弾の数の上限に届くと、誰も原作式の技を使えなくなる（撃てずに立ち止まる）。
@@ -318,9 +328,11 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 	const ClassicPart &part = book.parts[from.part];
 	// 目標を渡すか（#1905、原作 0x54DF96）：次の部品の homing が 0 でない、または今の部品の send_target・joint_skill が on なら
 	// 今の目標を渡し、その目標の方へ向ける（いなければ今の進む向き）。そうでなければ目標は当たった相手（無ければ無し）で、向きは今の進む向き。
+	const bool branch_on_target = from.id > 0 && !part.next[CLASSIC_NEXT4].empty() && uses_chain_clock(part);
 	auto launch = [&](int pick) {
 		const bool pass = book.parts[pick].homing != 0.0f || part.send_target || part.joint_skill;
 		const int target = pass ? from.target : victim;
+		if (pass && branch_on_target) victim = target;
 		// send_image_degree なら絵の角度の向き（回る絵なら回った向き）。回さない絵は進む向き（仮、#1956）。
 		const Vec2 heading = part.send_image_degree && part.rotate != 0.0f ? unit_at(from.image_angle) : from.dir;
 		Vec2 aim = at + heading;
@@ -330,6 +342,24 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 		}
 		spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, at, aim, target, 0.0f, 0, world);
 	};
+	// 通常直進連鎖の next4 は接触相手がないときの分岐。Lua の follow は実弾を経由しない。
+	// 0x54DCF0 は next3 の各要素ごとに対象を再検査し、先に渡された目標を引き継ぐ。
+	if (branch_on_target) {
+		const auto &group = part.next[CLASSIC_NEXT3];
+		const size_t count = std::max<size_t>(1, group.size());
+		for (size_t i = 0; i < count; ++i) {
+			if (victim < 0) launch(part.next[CLASSIC_NEXT4].front());
+			else if (!group.empty()) launch(group[i]);
+			else if (!part.next[CLASSIC_NEXT].empty()) launch(part.next[CLASSIC_NEXT].front());
+			else if (!part.next[CLASSIC_NEXT2].empty()) {
+				const auto &choices = part.next[CLASSIC_NEXT2];
+				const int n = (int)choices.size();
+				const int index = part.next_order ? from.order_cursor++ % n : std::min(n - 1, (int)(world.rand01() * n));
+				launch(choices[index]);
+			} else break;
+		}
+		return;
+	}
 	for (int list = CLASSIC_NEXT; list <= CLASSIC_NEXT4; list++) {
 		const std::vector<int> &names = part.next[list];
 		if (names.empty()) continue;
@@ -359,12 +389,15 @@ void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, Cla
 		struck = true;
 		// 1回の当たり（原作 0x54DAE0）。bom は範囲の全員にこれを行う。
 		if (part.damage >= 0 && part.has_str) strike(book, shot, part, victim, world);
-		if (part.next_interval == 0 && !part.next_first && !part.next_last) {
+		if (part.next_interval == 0 && !part.next_first && (!part.next_last || uses_chain_clock(part))) {
 			spawn_next(book, shot, world.unit_alive(victim) ? world.unit_center_px(victim) : shot.pos, world, victim);
 		}
 	}
-	// onehit、または hard 0（貫かない）なら終わり。next_last は「終わるとき」なので、当たって消えるときも出す。
-	if (struck && (part.onehit || part.hard == 0)) finish(book, shot, world);
+	if (struck && (part.onehit || part.hard == 0)) {
+		// 接触は射程判定より後。停止後の経過は次の更新から数え、接触時の後続を重ねて出さない。
+		if (uses_chain_clock(part)) shot.landed = shot.frame;
+		else finish(book, shot, world);
+	}
 }
 
 // 1回当てる。倒したら afterdeath の部品を、撃ち手（居なければ弾の所）から倒した所へ向けて出す（§2.5、仮）。
@@ -585,6 +618,41 @@ void ClassicRunner::resolve_cancels(const ClassicBook &book, ClassicWorld &world
 	}
 }
 
+// 時間指定のある通常直進連鎖（研究 PR130）。f は更新前、shot.frame は更新後の番号。
+// 終了時の後続、接触禁止、弾の登録解除は別々。停止印が立っても周期と位置の更新は続く。
+void ClassicRunner::step_chain(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world) {
+	const ClassicPart &part = book.parts[shot.part];
+	const int f = shot.frame++;
+	const bool moving = part.speed > 0.0f;
+	shot.image_angle += part.rotate;
+
+	if (!moving && f > part.time) {
+		// 静止型は time=0 でも最初の更新で接触を調べる。既に接触停止したら再発火しない。
+		if (shot.landed < 0) finish(book, shot, world);
+		else shot.done = true;
+		return;
+	}
+	if (moving && shot.landed < 0 && shot.travel >= part.range) {
+		// 既に進んだ距離で射程を判定。到達した更新は停止後の1回目に数える。
+		shot.landed = f;
+		if (part.next_last) spawn_next(book, shot, shot.pos, world);
+	}
+	if (moving && shot.landed >= 0 && shot.frame - shot.landed >= part.time) {
+		shot.done = true;
+		return;
+	}
+	if (part.next_interval > 0 && shot.frame % part.next_interval == 0)
+		spawn_next(book, shot, shot.pos, world);
+	if (shot.landed < 0 && part.damage >= -1) {
+		const bool repeat = part.hard > 0 && f % part.hard == 0;
+		const bool check = moving ? (f >= part.damage && (!part.hard || repeat)) : (f == part.damage || repeat);
+		if (check) resolve_hits(book, shot, world);
+	}
+	// 周期と接触は移動前の位置を使う。到達後も絵は動き、再び接触することはない。
+	if (moving) move(part, shot, f, world);
+	if (outside_field(shot, world)) shot.done = true;
+}
+
 void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	frame_count++;
 	in_frame = true;
@@ -617,6 +685,10 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			shot.w = std::max(0.0f, shot.w);
 			shot.h = std::max(0.0f, shot.h);
 			shot.alpha = std::clamp(shot.alpha, 0.0f, 255.0f);
+		}
+		if (uses_chain_clock(part)) {
+			step_chain(book, shot, world);
+			continue;
 		}
 		const bool swept = follow_lead(part, shot) ? false : move(part, shot, f, world);
 		shot.frame++;

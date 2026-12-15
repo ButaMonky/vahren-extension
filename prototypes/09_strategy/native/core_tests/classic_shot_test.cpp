@@ -148,17 +148,72 @@ int main() {
 		ClassicRunner rf; rf.cast(bf, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, wf);
 		run(bf, wf, rf, 2);
 		CHECK(rf.shots.size() == 2 && rf.shots[1].part == 1 && std::fabs(rf.shots[1].pos.x) < 0.01f, "next_first は最初のコマ");
-		ClassicPart iv = missile(1, 0); iv.time = 30; iv.next_interval = 10; iv.next[CLASSIC_NEXT] = {1}; iv.damage = -2;
-		ClassicBook bi; bi.parts = {iv, c}; bi.skills = {{0}};
-		FakeWorld wi;
-		ClassicRunner ri; ri.cast(bi, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, wi);
-		int children = 0;
-		wi.parts_base = bi.parts.data();
-		for (int i = 0; i < 31; i++) {
-			ri.step_frame(bi, wi);
-			for (auto &s : ri.shots) if (s.part == 1 && s.frame == 0 && s.wait == 0) children++;
-		}
-		CHECK(children == 3, "next_interval 10 で time 30 なら f=0,10,20 の3回");
+		// #2293 原作0.67の追試。活動更新を1から数え、周期と解除が重なると解除を優先。
+		auto periods = [](float speed, float range) {
+			ClassicPart iv = missile(speed, range);
+			iv.time = 30; iv.next_interval = 10; iv.next[CLASSIC_NEXT] = {1}; iv.damage = -2;
+			ClassicPart kid = missile(0, 0); kid.time = 1; kid.damage = -2;
+			ClassicBook bi; bi.parts = {iv, kid}; bi.skills = {{0}};
+			FakeWorld wi;
+			ClassicRunner ri; ri.cast(bi, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, wi);
+			std::vector<int> ticks;
+			for (int i = 1; i <= 61; i++) {
+				ri.step_frame(bi, wi);
+				for (const auto &s : ri.shots) if (s.part == 1 && s.frame == 0) ticks.push_back(i);
+			}
+			return ticks;
+		};
+		CHECK(periods(1, 0) == std::vector<int>({10, 20}), "直進・射程0は30回目の周期より先に消える");
+		CHECK(periods(0, 0) == std::vector<int>({10, 20, 30}), "静止は30回目の周期が残る");
+		CHECK(periods(1, 5) == std::vector<int>({10, 20, 30}), "射程5の直進は35回目に消える");
+		CHECK(periods(1, 30) == std::vector<int>({10, 20, 30, 40, 50}), "直進の寿命は射程端から数える");
+	}
+	{   // PR130 の静止・移動・接触。子の時刻だけでなく、元の弾が消える更新も比較。
+		auto trace = [](float speed, int hard, bool overlap, bool first, int interval) {
+			ClassicPart p = missile(speed, 5);
+			p.time = 4; p.next_last = true; p.next_first = first; p.next_interval = interval;
+			p.hard = hard; p.next[CLASSIC_NEXT] = {1};
+			ClassicPart kid = missile(0, 0); kid.time = 1; kid.damage = -2;
+			ClassicBook b; b.parts = {p, kid}; b.skills = {{0}};
+			FakeWorld w;
+			if (overlap) w.units = {{Vec2(0, 0), 1}};
+			w.parts_base = b.parts.data();
+			ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+			std::vector<int> events;
+			for (int i = 1; i <= 10; i++) {
+				r.step_frame(b, w);
+				bool parent = false;
+				for (const auto &s : r.shots) {
+					if (s.part == 0) parent = true;
+					if (s.part == 1 && s.frame == 0) events.push_back(i);
+				}
+				if (!parent) { events.push_back(-i); break; }
+			}
+			return events;
+		};
+		CHECK(trace(0, 0, false, true, 2) == std::vector<int>({1, 2, 4, 6, -6}), "静止の初回・周期・終了");
+		CHECK(trace(2, 0, false, true, 2) == std::vector<int>({1, 2, 4, 4, 6, -7}), "射程端と周期を同じ更新で出す");
+		CHECK(trace(0, 0, true, false, 0) == std::vector<int>({1, -6}), "接触時に出し、期限に再発火しない");
+		CHECK(trace(0, 2, true, false, 0) == std::vector<int>({1, 3, 5, 6, -6}), "再接触と期限が両立");
+		CHECK(trace(0, 0, true, false, 2) == std::vector<int>({2, 4, -6}), "接触後も周期は残る");
+	}
+	{   // 接触経路と期限経路を別の子で見分ける。範囲内の2体は移動前の位置でのみ重なる。
+		ClassicPart p = missile(40, 40);
+		p.time = 4; p.next_last = true; p.bom = true;
+		p.next[CLASSIC_NEXT3] = {1}; p.next[CLASSIC_NEXT4] = {2};
+		ClassicPart kid = missile(0, 0); kid.time = 5; kid.damage = -2;
+		ClassicBook b; b.parts = {p, kid, kid}; b.skills = {{0}};
+		FakeWorld w; w.units = {{Vec2(0, 0), 1}, {Vec2(2, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		run(b, w, r, 1);
+		CHECK(r.shots.size() == 3 && r.shots[1].part == 1 && r.shots[2].part == 1, "移動前の2体の接触ではnext3だけ");
+		run(b, w, r, 4);
+		CHECK(r.shots.size() == 2 && r.shots[0].part == 1 && r.shots[1].part == 1, "接触停止後にnext4を出さない");
+		FakeWorld empty;
+		ClassicRunner miss; miss.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, empty);
+		run(b, empty, miss, 2);
+		CHECK(miss.shots.size() == 2 && miss.shots[1].part == 2 && miss.shots[1].pos.x == 40 &&
+				miss.shots[0].pos.x == 80, "未接触では射程端のnext4だけ、親はその後も移動");
 	}
 	{   // onehit：hard があっても1回で終わる。
 		ClassicPart p = missile(2, 400); p.hard = 2; p.onehit = true;
