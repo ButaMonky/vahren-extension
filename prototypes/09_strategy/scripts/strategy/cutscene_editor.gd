@@ -7668,20 +7668,23 @@ func _audio_group_picker(track: Dictionary) -> void:
 
 
 # 分割した帯は同じグループの前後だけで制限し、残している範囲外のキーは長さに含めない。
-func _track_timing_limits(track: Dictionary) -> Dictionary:
+func _track_timing_limits(track: Dictionary, resize_drag := false) -> Dictionary:
 	var earliest := 0.0
 	var latest := float(shot.duration)
 	var required := TRACK_MIN_LENGTH
 	var group: String = track.get("split_group", "")
 	if not group.is_empty():
 		required = minf(required, float(track.end) - float(track.start))
-		for sibling: Dictionary in shot.tracks:
-			if sibling.id == track.id or sibling.get("split_group", "") != group:
-				continue
-			if float(sibling.end) <= float(track.start):
-				earliest = maxf(earliest, float(sibling.end))
-			elif float(sibling.start) >= float(track.end):
-				latest = minf(latest, float(sibling.start))
+		# 通常の端ドラッグは別段で重ねられる。同段の制限は _band_drag_plan で確認。
+		var independent := resize_drag and not SplitDrag.clip_bases(shot.tracks).has(group)
+		if not independent:
+			for sibling: Dictionary in shot.tracks:
+				if sibling.id == track.id or sibling.get("split_group", "") != group:
+					continue
+				if float(sibling.end) <= float(track.start):
+					earliest = maxf(earliest, float(sibling.end))
+				elif float(sibling.start) >= float(track.end):
+					latest = minf(latest, float(sibling.start))
 	else:
 		for keys: Array in track.get("keys", {}).values():
 			if not keys.is_empty():
@@ -7707,20 +7710,22 @@ func _aligned_minimum(track: Dictionary) -> float:
 
 
 # 同じ組でつかんだ側が揃った帯の共通可動域を求める。別の段の隣接帯も一巡で調べる。
-func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked: Dictionary, pin_points := false, translate_side := false) -> Dictionary:
+func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked: Dictionary,
+		pin_points := false, translate_side := false, resize_drag := false) -> Dictionary:
 	var edge := "start" if left else "end"
 	var anchor := float(track[edge])
 	var low := 0.0
 	var high := float(shot.duration)
 	var layers := {}
 	var splits := {}
+	var bases := SplitDrag.clip_bases(shot.tracks) if resize_drag else {}
 	var edges := {}
 	var changing := {}
 	for index: int in linked:
 		var member: Dictionary = shot.tracks[index]
 		changing[member.id] = true
 		var start: bool = linked[index]
-		if member.has("split_group"):
+		if member.has("split_group") and (not resize_drag or bases.has(member.split_group)):
 			splits[[member.split_group, start]] = true
 		# 平行移動する側の可動域はEdgeMotionで計算する。短い組員も同量動く。
 		if translate_side and start == left:
@@ -7769,6 +7774,7 @@ func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked:
 
 
 const MediaCorrection := preload("cutscene_media_correction.gd")
+const SplitDrag := preload("cutscene_split_drag.gd")
 
 
 # ガイドと確定で同じ素材位置を使う。両端の補正は一度に反映する。
@@ -7798,8 +7804,8 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 		var linked := SharedEdge.connected(shot, track, left, _timeline.move_adjacent)
 		if not linked.is_empty():
 			var requested := KeyTools.frame_boundary((first if left else last) + delta, Timeline.FPS)
-			return _aligned_edge_plan(track, left, requested if is_nan(snap_time) else snap_time, linked, true)
-	var limits := _track_timing_limits(track)
+			return _aligned_edge_plan(track, left, requested if is_nan(snap_time) else snap_time, linked, true, false, true)
+	var limits := _track_timing_limits(track, action != Timeline.BandHit.BODY)
 	if allow_extension and action == Timeline.BandHit.BODY:
 		limits.end_max = maxf(limits.end_max, last + delta)
 	if action != Timeline.BandHit.BODY and track.has("midpoints"):
@@ -7866,7 +7872,7 @@ func _commit_shared_shift(row: int, plan: Dictionary, at: float) -> void:
 # 離す直前の組と境界で再検査し、複数段を一度の取り消しで戻せるようにする。
 func _commit_aligned_edge(row: int, left: bool, position: float, at: float, linked: Dictionary) -> void:
 	var track: Dictionary = shot.tracks[row]
-	var plan := _aligned_edge_plan(track, left, position, linked, true)
+	var plan := _aligned_edge_plan(track, left, position, linked, true, false, true)
 	var edge := "start" if left else "end"
 	var value := float(plan.guide[0 if left else 1])
 	if plan.locked or absf(value - float(track[edge])) <= KeyTools.TIME_EPSILON:
@@ -7879,10 +7885,15 @@ func _commit_aligned_edge(row: int, left: bool, position: float, at: float, link
 	var before := _edit_view()
 	var draft := shot.duplicate()
 	draft.tracks = shot.tracks.duplicate()
+	var resized := []
 	for index: int in plan.edges:
 		var changed: Dictionary = shot.tracks[index].duplicate()
+		if changed.has("split_group"):
+			resized.append(changed.id)
 		_apply_timeline_edge(changed, "start" if linked[index] else "end", value)
 		draft.tracks[index] = changed
+	if not resized.is_empty():
+		draft = SplitDrag.prepare(draft, resized, 0.0)
 	var problem := Cuts.validate(draft)
 	if not problem.is_empty():
 		_show_track_status(problem)
@@ -7927,7 +7938,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		var source := shot.duplicate()
 		source.duration = maxf(shot.duration, guide[1])
 		if track.has("split_group"):
-			source = preload("cutscene_split_drag.gd").prepare(source, [track.id], movement)
+			source = SplitDrag.prepare(source, [track.id], movement)
 		var move := KeyTools.translate_bands(source, [track.id], movement, target_layers, fps)
 		if not String(move.problem).is_empty():
 			_show_track_status(move.problem)
@@ -7953,10 +7964,24 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		if not problem.is_empty():
 			_show_track_status(problem)
 			return
+		var draft := {}
+		if track.has("split_group"):
+			draft = shot.duplicate()
+			draft.tracks = shot.tracks.duplicate()
+			draft.tracks[row] = track.duplicate()
+			_apply_single_edge(draft.tracks[row], edge == "start", guide)
+			draft = SplitDrag.prepare(draft, [track.id], 0.0)
+			problem = Cuts.validate(draft)
+			if not problem.is_empty():
+				_show_track_status(problem)
+				return
 		if _ctrl_bands and not _band_selection.has(track.id):
 			_band_selection = {track.id: true}
 		select_track(row, not _timeline.select_group_on_click)
-		_apply_single_edge(track, edge == "start", guide)
+		if not draft.is_empty():
+			shot.tracks = draft.tracks
+		else:
+			_apply_single_edge(track, edge == "start", guide)
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
 	pause()
 	_rebuild()
@@ -7986,7 +8011,7 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps :
 	var source := shot.duplicate()
 	source.duration = plan.duration
 	if body:
-		source = preload("cutscene_split_drag.gd").prepare(source, ids, plan.shift)
+		source = SplitDrag.prepare(source, ids, plan.shift)
 	var move := KeyTools.translate_bands(source, ids, plan.shift, plan.layers if change_layer else {}, fps)
 	if not String(move.problem).is_empty():
 		_show_track_status(move.problem)
