@@ -166,6 +166,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		Vec2 origin, Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain) {
 	if (part_index < 0 || part_index >= (int)book.parts.size()) return 0;
 	const ClassicPart &part = book.parts[part_index];
+	if (part.vt_blank) return 0;
 	const Vec2 aim0 = aim;
 	// collision・afterdeath で出す部品は rush を見ない（1発だけ。原作の決まり）。
 	const int rush = plain ? 1 : std::max(1, part.rush);
@@ -300,7 +301,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 	return made;
 }
 
-// 次の部品を出す（next〜next4。next_order なら一覧から1つずつ順に、そうでなければ全部。仮：§2.2）。
+// Lua からの後続要求は従来の一覧展開を維持。通常弾は spawn_next で選択する。
 // pair_next・just_next は cast で最初の部品と一緒に出す（#2101）。
 int ClassicRunner::follow(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 at, Vec2 dir,
 		int target, ClassicWorld &world) {
@@ -328,7 +329,9 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 	const ClassicPart &part = book.parts[from.part];
 	// 目標を渡すか（#1905、原作 0x54DF96）：次の部品の homing が 0 でない、または今の部品の send_target・joint_skill が on なら
 	// 今の目標を渡し、その目標の方へ向ける（いなければ今の進む向き）。そうでなければ目標は当たった相手（無ければ無し）で、向きは今の進む向き。
-	const bool branch_on_target = from.id > 0 && !part.next[CLASSIC_NEXT4].empty() && uses_chain_clock(part);
+	const bool original = from.id > 0 && part.vt_chain && part.func == CLASSIC_MISSILE;
+	const bool branch_on_target = original ||
+			(from.id > 0 && !part.next[CLASSIC_NEXT4].empty() && uses_chain_clock(part));
 	auto launch = [&](int pick) {
 		const bool pass = book.parts[pick].homing != 0.0f || part.send_target || part.joint_skill;
 		const int target = pass ? from.target : victim;
@@ -348,12 +351,22 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 		const auto &group = part.next[CLASSIC_NEXT3];
 		const size_t count = std::max<size_t>(1, group.size());
 		for (size_t i = 0; i < count; ++i) {
-			if (victim < 0) launch(part.next[CLASSIC_NEXT4].front());
-			else if (!group.empty()) launch(group[i]);
-			else if (!part.next[CLASSIC_NEXT].empty()) launch(part.next[CLASSIC_NEXT].front());
+			if (victim < 0 && !part.next[CLASSIC_NEXT4].empty()) {
+				const int pick = part.next[CLASSIC_NEXT4].front();
+				if (book.parts[pick].vt_blank) break;
+				launch(pick);
+			} else if (!group.empty()) {
+				// 0x54DF07：名前検索の失敗で残りも終了。後続の空き枠を飛ばさない。
+				if (book.parts[group[i]].vt_blank) break;
+				launch(group[i]);
+			} else if (!part.next[CLASSIC_NEXT].empty()) launch(part.next[CLASSIC_NEXT].front());
 			else if (!part.next[CLASSIC_NEXT2].empty()) {
 				const auto &choices = part.next[CLASSIC_NEXT2];
 				const int n = (int)choices.size();
+				// 0x54DE7E～0x54DF07：順次位置は弾ごと。選択前に範囲外なら先頭へ戻し、
+				// 空き枠でも位置を進める。重複した名前も別の抽選枠として数える。
+				if (original && part.next_order && (from.order_cursor < 0 || from.order_cursor >= n))
+					from.order_cursor = 0;
 				const int index = part.next_order ? from.order_cursor++ % n : std::min(n - 1, (int)(world.rand01() * n));
 				launch(choices[index]);
 			} else break;

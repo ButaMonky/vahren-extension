@@ -197,6 +197,44 @@ int main() {
 		CHECK(trace(0, 2, true, false, 0) == std::vector<int>({1, 3, 5, 6, -6}), "再接触と期限が両立");
 		CHECK(trace(0, 0, true, false, 2) == std::vector<int>({2, 4, -6}), "接触後も周期は残る");
 	}
+	{   // #2231 通常弾の選択。生成した子の番号だけを比較し、乱数列には依存しない。
+		ClassicPart p = missile(0, 0);
+		p.time = 10; p.damage = -2; p.next_first = true;
+		p.next[CLASSIC_NEXT2] = {1, 1, 2};
+		auto children = [](ClassicPart parent, int cursor = 0, int *after = nullptr) {
+			ClassicPart kid = missile(0, 0); kid.time = 5; kid.damage = -2;
+			ClassicPart blank; blank.vt_blank = true;
+			ClassicBook b; b.parts = {parent, kid, kid, blank}; b.skills = {{0}};
+			FakeWorld w; ClassicRunner r;
+			r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+			r.shots[0].order_cursor = cursor;
+			run(b, w, r, 1);
+			if (after) *after = r.shots[0].order_cursor;
+			std::vector<int> ids;
+			for (const auto &s : r.shots) if (s.part != 0) ids.push_back(s.part);
+			return ids;
+		};
+		using Ids = std::vector<int>;
+		CHECK(children(p) == Ids({1,1,2}), "従来の作品では全件");
+		p.vt_chain = true;
+		const auto choice = children(p);
+		CHECK(choice == Ids({1}) || choice == Ids({2}), "重複のある抽選も1件だけ");
+		p.next_order = true; int after = 0;
+		CHECK(children(p, 2, &after) == Ids({2}) && after == 3, "順次の末尾");
+		CHECK(children(p, 5, &after) == Ids({1}) && after == 1, "範囲外は先頭に戻す");
+		p.next[CLASSIC_NEXT2] = {1,3,2};
+		CHECK(children(p, 1, &after).empty() && after == 2, "空き枠も位置を進める");
+		p.next[CLASSIC_NEXT] = {2};
+		CHECK(children(p, 0, &after) == Ids({2}) && after == 0, "nextはnext2より優先");
+		p.next[CLASSIC_NEXT3] = {1,2};
+		CHECK(children(p, 1, &after) == Ids({1,2}) && after == 1, "next3は順次指定でも全件を優先");
+		p.next[CLASSIC_NEXT3] = {1,3,2};
+		CHECK(children(p) == Ids({1}), "next3の空き枠で残りを打ち切る");
+		p.next[CLASSIC_NEXT4] = {2};
+		CHECK(children(p) == Ids({2,2,2}), "未接触のnext4はnext3の件数だけ再選択");
+		p.next[CLASSIC_NEXT4] = {3};
+		CHECK(children(p).empty(), "未接触のnext4が空き枠なら発生しない");
+	}
 	{   // 接触経路と期限経路を別の子で見分ける。範囲内の2体は移動前の位置でのみ重なる。
 		ClassicPart p = missile(40, 40);
 		p.time = 4; p.next_last = true; p.bom = true;

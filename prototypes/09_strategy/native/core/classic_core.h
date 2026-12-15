@@ -65,6 +65,8 @@ struct ClassicPart {
 	// 狙う点のばらつき（#1902、原作 +0x84・+0x88、0x5483A5）：半径 random_space_min〜random_space の輪の中へずらす。
 	float random_space = 0;
 	bool next_first = false, next_last = false, next_order = false;
+	bool vt_chain = false;  // #2231 通常弾の後続を原作の優先順で選ぶ。既存作品の全件発生は維持。
+	bool vt_blank = false;  // 移植時の空き枠。抽選位置を保ち、弾は生成しない。
 	bool send_target = false, joint_skill = false;
 	bool center_end = false, d360 = false;   // center=end：絵の向きへ h の半分前へ出す（#1915、原作 0x5490A8・0x54C5DA）   // 次の部品へ目標を渡す（#1905、原作 +0x1CD・+0x244）
 	int next_interval = 0;
