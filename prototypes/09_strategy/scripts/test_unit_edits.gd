@@ -1,0 +1,181 @@
+# 編成テスト専用。元の戦場、候補一覧、同じ兵種の別の行には書き戻さない。
+# 任意の test_levels_<戦場ファイル> は、作品別の成長・転職・習得技をまとめた表。
+extends RefCounted
+
+const Builder := preload("res://scripts/test_battle_squads.gd")
+const Classic := preload("res://scripts/classic_skill.gd")
+const STATS := ["attack","defense","hp","mp","magic","magdef","speed","dext","move","hprec","mprec","summon_max","finance"]
+var forms := {}
+var graphs := {}
+var catalog := {}
+var support_images := {}
+
+
+func load_for(file: String) -> void:
+	forms = {}
+	graphs = {}
+	catalog = {}
+	support_images = {}
+	var path := "res://data/test_levels_" + file.get_file()
+	if FileAccess.file_exists(path):
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if data is Dictionary:
+			forms = data.get("units", {})
+			graphs = data.get("graphs", {})
+			catalog = data.get("catalog", {})
+			support_images = data.get("support_images", {})
+
+
+# 表示用のLv付き兵も元の系統から再計算する。分岐表の循環で固まらないようにする。
+func _form(id: String, lv: int, units: Dictionary) -> String:
+	var current := String(forms.get(id, {}).get("root", id))
+	var seen := {}
+	while not seen.has(current):
+		seen[current] = true
+		var change: Array = forms.get(current, {}).get("change", [])
+		if change.size() != 2 or lv < int(change[0]) or not units.has(change[1]):
+			break
+		current = change[1]
+	return current if units.has(current) else id
+
+
+func _base(id: String) -> String:
+	var stem := id.get_slice("_lv", 0)
+	return stem if forms.has(stem) and id.trim_prefix(stem + "_lv").is_valid_int() else id
+
+
+func _write(def: Dictionary, key: String, value: int) -> void:
+	if not key in STATS:
+		return
+	def.profile.stats[key] = value
+	if key == "move":
+		def.move = value * float(def.get("classic_move_scale", 1.0))
+	elif key == "attack" and not def.has(key) and def.has("atk"):
+		def.atk = value
+	elif key == "defense" and not def.has(key) and def.has("def"):
+		def["def"] = value
+	else:
+		def[key] = value
+
+
+func preview(units: Dictionary, slot: Dictionary) -> Dictionary:
+	var id := String(slot.get("leader", slot.get("type", "")))
+	var original: Dictionary = units.get(id, {})
+	var edit: Dictionary = slot.get("test_edit", {})
+	var lv := clampi(int(edit.get("level", original.get("profile", {}).get("level", original.get("classic_level", 1)))), 1, 99)
+	var form := _form(_base(id), lv, units) if edit.has("level") else _base(id)
+	var row: Dictionary = forms.get(form, {})
+	var def: Dictionary = units.get(form, original).duplicate(true) if edit.has("level") else original.duplicate(true)
+	if not def.has("profile"):
+		def["profile"] = {}
+	if not def.profile.has("stats"):
+		def.profile["stats"] = {}
+	# 表示専用の能力欄が空の作品でも、一つ上書きしたときに他の欄を消さない。
+	for key: String in STATS:
+		if def.profile.stats.has(key): continue
+		var source := key
+		if key == "attack" and not def.has(key): source = "atk"
+		if key == "defense" and not def.has(key): source = "def"
+		if def.get(source) is int or def.get(source) is float:
+			var scale := float(def.get("classic_move_scale", 1.0)) if key == "move" else 1.0
+			def.profile.stats[key] = roundi(float(def[source]) / scale) if scale > 0 else 0
+	# 全段から該当する一段だけを選ぶ。人材固有の兵種変更にも対応する。
+	var tier := {}
+	for variant: Dictionary in row.get("variants", []):
+		if int(variant.level) > lv:
+			break
+		tier = variant
+	if not tier.is_empty():
+		def.classic_skills = tier.classic_skills.duplicate()
+		def.classic_status = tier.classic_status.duplicate(true)
+		def.merge(tier.get("override", {}), true)
+		def.profile.merge(tier.get("profile", {}), true)
+		if tier.has("skill_rows"):
+			def.profile.skills = []
+			def.profile.skill_icons = []
+			def.profile.skill_details = []
+			for sid: String in tier.skill_rows:
+				if not catalog.has(sid): continue
+				def.profile.skills.append(catalog[sid][0])
+				def.profile.skill_icons.append(catalog[sid][1])
+				def.profile.skill_details.append(catalog[sid][2])
+		if tier.get("override", {}).has("summon_max"):
+			def.profile.stats.summon_max = def.summon_max
+	if edit.has("level"):
+		def.classic_level = lv
+		def.profile.level = lv
+		def.name = String(def.get("name", id)) + " Lv%d" % lv
+		var growth: Dictionary = tier.get("growth", row.get("growth", {}))
+		for key: String in growth:
+			var g: Array = growth[key]
+			var value := int(g[0]) + (lv - 1) * int(g[1])
+			_write(def, key, mini(value, int(g[2])) if g[2] != null else value)
+	for key: String in edit.get("stats", {}):
+		_write(def, key, int(edit.stats[key]))
+	return def
+
+
+# 個人技の入力は共有用のsortkeyを含まない。共有時の照合用IDは別に保持。
+func _equip(squad: Dictionary, ids: Array, skills: Dictionary) -> void:
+	for key in ["leader_skill", "leader_skill_id", "leader_classic", "leader_classic_more"]:
+		squad.erase(key)
+	var more := []
+	for id: String in ids:
+		if not skills.has(id):
+			continue
+		var resolved := Classic.resolve(skills[id], id, skills)
+		if resolved.is_empty():
+			continue
+		var skill: Dictionary = skills[id].duplicate()
+		skill.erase("sortkey")
+		if not squad.has("leader_skill"):
+			squad.leader_skill = skill
+			squad.leader_skill_id = id
+			squad.leader_classic = resolved
+		else:
+			more.append({"id":id,"skill":skill,"classic":resolved})
+	if not more.is_empty():
+		squad.leader_classic_more = more
+
+
+func battle_stage(stage: Dictionary, teams: Array) -> Dictionary:
+	var base := stage.duplicate()
+	if not support_images.is_empty():
+		base["_support_images"] = support_images
+	var defs: Dictionary = stage.get("unit_defs", {}).duplicate()
+	var skills: Dictionary = stage.get("_battle_transform_skills", {}).duplicate()
+	var templates := Builder.leader_templates(stage.get("squads", []))
+	var selection := teams.duplicate(true)
+	var extra := []
+	var serial := 0
+	skills.merge(graphs)
+	for team: Array in selection:
+		for squad: Dictionary in team:
+			for slot: Dictionary in [squad] + squad.get("troops", []):
+				var key := "leader" if slot.has("leader") else "type"
+				var id := String(slot[key])
+				var edit: Dictionary = slot.get("test_edit", {})
+				if edit.is_empty() and not forms.get(_base(id), {}).has("variants"):
+					continue
+				if not defs.has(id):
+					continue
+				var def := preview(defs, slot)
+				var alias := "test_slot_%d_" % serial + id
+				serial += 1
+				while defs.has(alias):
+					alias += "_"
+				defs[alias] = def
+				slot[key] = alias
+				if key == "leader":
+					var source := _form(_base(id), int(edit.level), defs) if edit.has("level") else id
+					var template: Dictionary = templates.get(source, templates.get(id, {})).duplicate()
+					template.leader = alias
+					if def.has("classic_skills"):
+						_equip(template, def.classic_skills, skills)
+					extra.append(template)
+	if serial == 0:
+		return Builder.battle_stage(base, teams)
+	base.unit_defs = defs
+	base._battle_transform_skills = skills
+	base.squads = stage.get("squads", []) + extra
+	return Builder.battle_stage(base, selection)

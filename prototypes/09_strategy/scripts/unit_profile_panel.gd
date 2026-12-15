@@ -1,4 +1,4 @@
-# ユニットの情報パネル（見るだけ）。中身は unit_profile.gd の model() が作り、ここは窓に並べるだけ。
+# ユニットの情報パネル。編成済みの行だけ数値編集を許し、候補一覧と戦闘中は閲覧専用。
 #   編成画面（test_battle_picker.gd）と戦闘画面（main.gd、一時停止中にユニットをクリック）の両方で使う。
 #   show_unit(兵種の定義, 属性の一覧, rules, 戦闘中の今の値) で開く。閉じるボタンか hide() で閉じる。
 #   並び（原作の詳細パネルにならう、#2064）：
@@ -62,7 +62,7 @@ func show_unit(def: Dictionary, attributes: Dictionary, rules: Dictionary, live 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	_body.add_child(row)
-	row.add_child(_stats_box(m))
+	row.add_child(_stats_box(m, live.get("edit_number", Callable()), live.get("edited", {})))
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(right)
@@ -131,8 +131,8 @@ func _header(m: Dictionary, chip: Texture2D = null) -> Control:
 	return top
 
 
-# 能力の表：名前（右寄せ）と数（今/元）。
-func _stats_box(m: Dictionary) -> Control:
+# 能力の表。編集先が指定されたときだけ、数値を押して変更できるようにする。
+func _stats_box(m: Dictionary, edit := Callable(), edited := {}) -> Control:
 	var box := PanelContainer.new()
 	var style := StyleBoxFlat.new()
 	style.bg_color = BOX_COLOR
@@ -145,14 +145,52 @@ func _stats_box(m: Dictionary) -> Control:
 	grid.add_theme_constant_override("h_separation", 16)
 	grid.add_theme_constant_override("v_separation", 0)
 	box.add_child(grid)
+	if edit.is_valid():
+		grid.add_child(_label("レベル", 15, LABEL_COLOR))
+		grid.add_child(_edit_button("level", "Lv", int(edited.get("current_level", 1)), edited.has("level"), edit))
 	if not String(m.movetype).is_empty():
 		grid.add_child(_label("移動型", 15, LABEL_COLOR))
 		grid.add_child(_label(String(m.movetype), 15, Color.WHITE, false, HORIZONTAL_ALIGNMENT_RIGHT))
 	for row: Dictionary in m.stats:
 		var changed: bool = row.now != row.base
 		grid.add_child(_label(String(row.label), 15, LABEL_COLOR))
+		if edit.is_valid():
+			var key := _stat_key(row.label)
+			if not key.is_empty():
+				grid.add_child(_edit_button(key, row.label, int(row.now), edited.get("stats", {}).has(key), edit))
+				continue
 		grid.add_child(_label("%s/%s" % [row.now, row.base], 15, CHANGED_COLOR if changed else Color.WHITE, false, HORIZONTAL_ALIGNMENT_RIGHT))
+	if edit.is_valid():
+		grid.add_child(_label("この行", 13, LABEL_COLOR))
+		var reset := Button.new()
+		reset.text = "初期化"
+		reset.tooltip_text = "この行のレベルと能力値をすべて元に戻す"
+		reset.disabled = not edited.has("level") and edited.get("stats", {}).is_empty()
+		reset.pressed.connect(edit.bind("", "", 0))
+		grid.add_child(reset)
 	return box
+
+
+# 詳細パネルの項目名から、試験用の上書きで使う能力名を得る。
+func _stat_key(label: String) -> String:
+	for entry: Array in UnitProfile.STAT_ROWS:
+		if entry[1] == label:
+			return entry[0][0]
+	return ""
+
+
+# 編集した項目だけを黄色にする。数値の保存先は編成画面が決める。
+func _edit_button(key: String, label: String, value: int, changed: bool, edit: Callable) -> Button:
+	var button := Button.new()
+	button.name = "Edit_" + key
+	button.text = str(value)
+	button.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	button.custom_minimum_size.x = 86
+	button.tooltip_text = label + " を変更"
+	if changed:
+		button.add_theme_color_override("font_color", CHANGED_COLOR)
+	button.pressed.connect(edit.bind(key, label, value))
+	return button
 
 
 # 技のアイコンを並べる。アイコンの無い技は名前の札。マウスを重ねると技の名前、クリックでその技の詳細。

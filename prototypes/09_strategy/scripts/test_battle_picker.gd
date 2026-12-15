@@ -15,6 +15,7 @@ extends Control
 const Loader := preload("res://scripts/data_loader.gd")
 const StageCache := preload("res://scripts/test_battle_stage_cache.gd")
 const ListOrder := preload("res://scripts/test_battle_list_order.gd")
+const Edits := preload("res://scripts/test_unit_edits.gd")
 const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 const UnitProfilePanel := preload("res://scripts/unit_profile_panel.gd")
 const SquadBuilder := preload("res://scripts/test_battle_squads.gd")
@@ -65,6 +66,7 @@ var _pending_options: Dictionary = {}   # 同じ舞台の読込完了まで、�
 var _attack_ai: Array[OptionButton] = [OptionButton.new(), OptionButton.new()]
 var _disable_unit_retreat := CheckBox.new()
 var _status := Label.new()
+var _edits := Edits.new()
 
 
 func _ready() -> void:
@@ -248,6 +250,7 @@ func _team_column(team: int) -> Control:
 		buttons.add_child(b)
 	var tree := Tree.new()
 	tree.hide_root = true
+	tree.tooltip_text = "選んだ行のレベルと能力値は、詳細パネルの数字を押すと変更できます。"
 	tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tree.item_selected.connect(func() -> void: _show_tree_unit(team))
 	tree.gui_input.connect(_team_input.bind(team))
@@ -287,6 +290,7 @@ func _load_stage(file: String, wait := false) -> void:
 	_disable_unit_retreat.disabled = true
 	_disable_unit_retreat.button_pressed = false
 	stage_file = file
+	_edits.load_for(stage_file)
 	for i in _stage_pick.item_count:
 		if _stage_pick.get_item_text(i) == file:
 			_stage_pick.select(i)
@@ -407,11 +411,106 @@ func _show_tree_unit(team: int) -> void:
 	if item != null and units.has(String(item.get_metadata(0)[2])):
 		var at: Array = item.get_metadata(0)
 		# 部隊の中で付く技（隊長から・部下から、#2126）も、戦闘と同じ計算で出す。
-		var given: Array = []
 		var squads: Array = teams[team]
-		if int(at[0]) >= 0 and int(at[0]) < squads.size():
-			given = ClassicShare.given_lines(squads[int(at[0])], units, stage.get("_battle_transform_skills", {}), int(at[1]))
-		_profile.show_unit(units[String(at[2])], attributes, rules, {"given": given, "team_index": team})
+		if int(at[0]) < 0 or int(at[0]) >= squads.size():
+			return
+		var squad: Dictionary = squads[int(at[0])]
+		if int(at[1]) >= squad.troops.size():
+			return
+		var given := ClassicShare.given_lines(squad, units, stage.get("_battle_transform_skills", {}), int(at[1]))
+		var slot: Dictionary = squad if int(at[1]) < 0 else squad.troops[int(at[1])]
+		var preview := _edits.preview(units, slot)
+		var edited: Dictionary = slot.get("test_edit", {}).duplicate(true)
+		edited["current_level"] = edited.get("level", preview.get("profile", {}).get("level", preview.get("level", 1)))
+		_profile.show_unit(preview, attributes, rules, {"given": given, "team_index": team,
+			"edited": edited, "edit_number": _edit_number.bind(team, slot)})
+
+
+# 変更は編成した一行にだけ保存する。同じ兵種が別の部隊や敵軍にいても値を共有しない。
+func _edit_number(key: String, label: String, value: int, team: int, slot: Dictionary) -> void:
+	if key.is_empty():
+		slot.erase("test_edit")
+		_update_edit(team)
+		return
+	var minimum := 1 if key in ["level", "hp", "summon_max"] else 0
+	var maximum := 99 if key == "level" else (999 if key == "summon_max" else 999999)
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "%s　%s を変更" % [TEAM_TITLES[team], label]
+	dialog.ok_button_text = "適用"
+	dialog.cancel_button_text = "取消"
+	dialog.exclusive = true
+	var body := VBoxContainer.new()
+	body.add_child(_text("%s  （%d ～ %d）" % [_name_of(slot.get("leader", slot.get("type", ""))), minimum, maximum]))
+	var input := LineEdit.new()
+	input.text = str(value)
+	input.select_all_on_focus = true
+	input.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
+	body.add_child(input)
+	if slot.has("type"):
+		body.add_child(_text("同じ行の部下 %d 人に適用" % int(slot.count)))
+	dialog.add_child(body)
+	var validate := func(text: String) -> void:
+		dialog.get_ok_button().disabled = not text.is_valid_int() or int(text) < minimum or int(text) > maximum
+	input.text_changed.connect(validate)
+	validate.call(input.text)
+	dialog.register_text_enter(input)
+	dialog.confirmed.connect(func() -> void:
+		if not dialog.get_ok_button().disabled:
+			_set_edit(slot, key, int(input.text), team))
+	dialog.add_button("この値を戻す", true, "reset")
+	dialog.custom_action.connect(func(_action: StringName) -> void:
+		dialog.hide()
+		_set_edit(slot, key, null, team))
+	dialog.visibility_changed.connect(func() -> void:
+		if not dialog.visible:
+			dialog.queue_free())
+	_profile.add_child(dialog)
+	dialog.popup_centered(Vector2i(360, 130))
+	input.grab_focus()
+	input.select_all()
+
+
+# null は個別の初期化。最後の項目を戻したら元の編成と同じ空の状態に戻す。
+func _set_edit(slot: Dictionary, key: String, value: Variant, team: int) -> void:
+	var edit: Dictionary = slot.get("test_edit", {}).duplicate(true)
+	var stats: Dictionary = edit.get("stats", {})
+	var target := edit if key == "level" else stats
+	if value == null:
+		target.erase(key)
+	else:
+		target[key] = value
+	if stats.is_empty():
+		edit.erase("stats")
+	else:
+		edit["stats"] = stats
+	if edit.is_empty():
+		slot.erase("test_edit")
+	else:
+		slot["test_edit"] = edit
+	_update_edit(team)
+
+
+# 選択やスクロール位置を保ち、選んだ行と詳細だけ更新する。
+func _update_edit(team: int) -> void:
+	var item := _trees[team].get_selected()
+	if item != null:
+		var at: Array = item.get_metadata(0)
+		var squad: Dictionary = teams[team][int(at[0])]
+		var slot: Dictionary = squad if int(at[1]) < 0 else squad.troops[int(at[1])]
+		item.set_text(0, _slot_text(slot))
+		_show_tree_unit(team)
+
+
+# 編集した行に印を付け、編成に戻った後も見分けられるようにする。
+func _slot_text(slot: Dictionary) -> String:
+	var edit: Dictionary = slot.get("test_edit", {})
+	var mark := "＊" if not edit.is_empty() else ""
+	var label := _name_of(String(slot.get("leader", slot.get("type", ""))))
+	if edit.has("level"):
+		label = String(_edits.preview(units, slot).get("name", label))
+	if slot.has("leader"):
+		return mark + "隊長：" + label
+	return mark + "%s ×%d" % [label, int(slot.count)]
 
 
 func _add_squad(team: int) -> void:
@@ -468,6 +567,8 @@ func _remove_item(team: int, item: TreeItem) -> void:
 
 
 func _refresh_teams() -> void:
+	# 削除された行を詳細パネルから変更できないようにする。
+	_profile.hide()
 	for team in 2:
 		var tree := _trees[team]
 		tree.clear()
@@ -476,13 +577,13 @@ func _refresh_teams() -> void:
 		for s in squads.size():
 			var squad: Dictionary = squads[s]
 			var row := tree.create_item(root)
-			row.set_text(0, "隊長：" + _name_of(String(squad.leader)))
+			row.set_text(0, _slot_text(squad))
 			_set_tree_icon(row, String(squad.leader), team)
 			row.set_metadata(0, [s, -1, String(squad.leader)])
 			var troops: Array = squad.troops
 			for t in troops.size():
 				var sub := tree.create_item(row)
-				sub.set_text(0, "%s ×%d" % [_name_of(String(troops[t].type)), int(troops[t].count)])
+				sub.set_text(0, _slot_text(troops[t]))
 				_set_tree_icon(sub, String(troops[t].type), team)
 				sub.set_metadata(0, [s, t, String(troops[t].type)])
 
@@ -503,7 +604,7 @@ func _start_battle() -> void:
 	if (teams[0] as Array).is_empty() or (teams[1] as Array).is_empty():
 		_status.text = "　味方と敵に1部隊ずつ以上足してください"
 		return
-	var battle := SquadBuilder.battle_stage(stage, teams)
+	var battle := _edits.battle_stage(stage, teams)
 	battle[BattleTime.RULE_FIELD] = int(_seconds.value)
 	var setup := {"stage_file": stage_file, "teams": teams.duplicate(true), "seconds": int(_seconds.value),
 		"seconds_default": stage_seconds(stage),

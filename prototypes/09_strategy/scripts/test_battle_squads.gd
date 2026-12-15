@@ -155,7 +155,7 @@ static func add_troop(squad: Dictionary, type: String, count: int) -> void:
 	if not squad.get("troops") is Array:
 		squad["troops"] = []
 	for t: Dictionary in squad.troops:
-		if String(t.type) == type:
+		if String(t.type) == type and not t.has("test_edit"):
 			t["count"] = int(t.count) + count
 			return
 	(squad.troops as Array).append({"type": type, "count": count})
@@ -171,8 +171,13 @@ static func clean_teams(saved: Array, units: Dictionary) -> Array:
 			if not row is Dictionary or not units.has(String(row.get("leader", ""))):
 				continue
 			var squad := {"leader": String(row.leader), "troops": []}
+			if row.get("test_edit") is Dictionary:
+				squad["test_edit"] = row.test_edit.duplicate(true)
 			for t: Variant in row.get("troops", []):
 				if t is Dictionary and units.has(String(t.get("type", ""))) and int(t.get("count", 0)) > 0:
-					squad.troops.append({"type": String(t.type), "count": int(t.count)})
+					var troop := {"type": String(t.type), "count": int(t.count)}
+					if t.get("test_edit") is Dictionary:
+						troop["test_edit"] = t.test_edit.duplicate(true)
+					squad.troops.append(troop)
 			(out[team] as Array).append(squad)
 	return out
