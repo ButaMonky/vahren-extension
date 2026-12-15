@@ -73,9 +73,12 @@ bool outside_field(const ClassicShot &shot, const ClassicWorld &world) {
 }
 
 // 原作 0x54BA00 のうち、時刻と位置を追試した停止型・定速直進型（#2237、#2293）。
-// time 未設定の Ex 独自の寿命、追尾・追従・相殺と onehit は別の分岐なので従来の処理に残す。
+// §39.4の縦長直進弾は time 省略でも、射程があれば移動前の位置で接触を調べる。
+// 移動後だけを調べると、1コマで長さの分だけ進む鞭が根元の相手を飛び越す。
 bool uses_chain_clock(const ClassicPart &p) {
-	if (p.func != CLASSIC_MISSILE || p.movetype != CLASSIC_MOVE_STRAIGHT || p.time < 0 || p.onehit ||
+	const bool long_shot = p.vt_chain && p.d360 && !p.rotate && p.speed > 0 && p.range > 0 &&
+			std::fabs(p.h) >= 2.0f * std::max(32.0f, std::fabs(p.w));
+	if (p.func != CLASSIC_MISSILE || p.movetype != CLASSIC_MOVE_STRAIGHT || (p.time < 0 && !long_shot) || p.onehit ||
 			p.follow || p.speed < 0 || p.resize_s.step != 0 || p.wave_mode || p.homing != 0 || p.homing2 != 0 ||
 			p.offset_mode != 0) return false;
 	return p.next_last || p.next_first || p.next_interval > 0 || !p.next[CLASSIC_NEXT].empty() ||
@@ -98,6 +101,27 @@ bool spent(const ClassicPart &part, const ClassicShot &shot) {
 Vec2 owner_center(ClassicShot &shot, ClassicWorld &world) {
 	if (shot.owner >= 0 && world.unit_alive(shot.owner)) shot.start = world.unit_center_px(shot.owner);
 	return shot.start;
+}
+
+// 通常戦闘 §49.3。射程のある拡縮円は半径が終了時計。
+// 射程を省いた既存の周回演出は従来の時間指定を保つ。
+bool radial_clock(const ClassicPart &part) {
+	return part.movetype == CLASSIC_MOVE_CIRCLE && part.height != 0 && part.range > 0;
+}
+
+bool advance_radius(const ClassicPart &part, ClassicShot &shot, ClassicWorld &world) {
+	const Vec2 center = part.homing != 0 ? owner_center(shot, world) : shot.start;
+	const double delta = part.height * 0.01;
+	const double radius = shot.radius + delta;
+	if (radius <= 0.0) return true;  // 中心でのゼロ除算を避ける
+	// 0x54CB3A–AC。原作は上を0度として反時計回り。折返し前の角度でもう一度半径を補正。
+	const double phase = shot.turn - shot.spin * shot.speed / (radius * DEG);
+	shot.radius = float(radius + delta * std::fabs(phase / 360.0));
+	shot.turn = float(std::fmod(phase + 3600.0, 360.0));
+	const Vec2 offset = unit_at(-90.0f - shot.turn) * shot.radius;
+	shot.pos = center + Vec2(std::trunc(offset.x), std::trunc(offset.y));
+	// 0x54C7CB。負のheightでは差を取ってから整数化する。
+	return std::trunc(delta < 0 ? part.range - shot.radius : shot.radius) >= part.range;
 }
 
 }  // namespace
@@ -319,7 +343,11 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 				s.radius = std::max(0.0f, part.circle_radius);
 				s.turn = std::atan2(s.dir.y, s.dir.x) / DEG;
 				s.spin = part.circle_spin == 1 ? -1 : part.circle_spin == 2 ? 1 : (world.rand01() < 0.5f ? -1 : 1);
-				s.pos = origin + unit_at(s.turn) * s.radius;
+				if (radial_clock(part)) {
+					s.turn = std::fmod(std::trunc(-90.0f - s.turn) + 3600.0f, 360.0f);
+				} else {
+					s.pos = origin + unit_at(s.turn) * s.radius;
+				}
 				break;
 			case CLASSIC_MOVE_SWING:   // 持ち主を軸に、start_degree でずらした向きから目標の側へ振る
 				s.spin = start > 0.0f ? 1 : -1;   // ずらした側から目標の側へ（原作の度は符号を変えて使う、#1902）
@@ -418,7 +446,13 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 		// 方向用に仮置きした1pxを落下点に足さない。
 		Vec2 aim = target < 0 && child.movetype == CLASSIC_MOVE_DROP && part.joint_skill ?
 				origin : origin + heading;
-		if (pass && target >= 0 && world.unit_alive(target)) {
+		// 0x54DFB7–DFFB、0x580837。追尾子と連結子は目標と親角を同時に受け取る。
+		// send_target だけの場合は親角を消して再照準する。散布・投下は目標座標が必要。
+		const bool keep_angle = child.random_space == 0 &&
+				(child.movetype == CLASSIC_MOVE_CIRCLE ||
+				(child.movetype == CLASSIC_MOVE_STRAIGHT && child.speed != 0)) &&
+				(child.homing != 0 || (part.joint_skill && !part.send_target));
+		if (pass && !keep_angle && target >= 0 && world.unit_alive(target)) {
 			const Vec2 to = world.unit_center_px(target);
 			if ((to - at).length_sq() > 1e-6f) aim = to;
 		}
@@ -581,6 +615,7 @@ bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, Clas
 			return false;
 		}
 		case CLASSIC_MOVE_CIRCLE: {
+			if (radial_clock(part)) return advance_radius(part, shot, world);
 			const Vec2 center = owner_center(shot, world);
 			const float r = std::max(1.0f, shot.radius);
 			const float step = std::fabs(speed) / r / DEG;   // 円の上を |speed| px 進む角度
@@ -859,7 +894,7 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		const bool rising_untimed = rises(part) && part.time < 0;
 		const int elapsed = landing || rising_untimed ? (shot.landed >= 0 ? shot.frame - 1 - shot.landed : -1) : shot.frame;
 		const int limit = life_time(part);
-		const bool by_range = part.movetype == CLASSIC_MOVE_SWING ? swept :
+		const bool by_range = (part.movetype == CLASSIC_MOVE_SWING || radial_clock(part)) ? swept :
 				(part.movetype == CLASSIC_MOVE_STRAIGHT || part.movetype == CLASSIC_MOVE_CIRCLE) &&
 						part.range > 0.0f && std::floor(shot.travel) >= part.range;
 		if ((limit >= 0 && elapsed > limit) || by_range) {

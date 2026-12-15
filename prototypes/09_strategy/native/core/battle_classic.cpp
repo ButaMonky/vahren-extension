@@ -10,17 +10,17 @@
 
 namespace vx {
 
-// 研究 §39.4（0x4E5ADE、0x4E6509）。回転し続けない縦長の静止光線を、
-// 絵の向きに沿う小さな四角の列として調べる。通常の移動弾・swing は従来どおり。
+// 研究 §39.4（0x4E5ADE、0x4E6509）。縦長で自転しない直進弾は、
+// 静止光線も移動する鞭も絵の向きに沿う小さな四角の列として調べる。
 // 単体・範囲とも候補1人につき1回だけ判定し、隣接する四角をまたいでも重ねて当てない。
-struct StationaryBeam {
+struct LongShotBounds {
 	int count = 0;
 	float half_side = 0;
 	Vec2 first, step;
 
-	StationaryBeam(const ClassicShot &shot, const ClassicPart &part) {
+	LongShotBounds(const ClassicShot &shot, const ClassicPart &part) {
 		if (!part.d360 || part.func != CLASSIC_MISSILE || part.movetype != CLASSIC_MOVE_STRAIGHT ||
-				part.speed != 0 || part.rotate != 0 || shot.dir.length_sq() < 1e-6f) return;
+				part.rotate != 0 || shot.dir.length_sq() < 1e-6f) return;
 		const int width = std::max(32, (int)std::fabs(shot.w));
 		const int height = std::max(32, (int)std::fabs(shot.h));
 		const int divisions = height / width;
@@ -109,7 +109,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 			if (dx * dx + dy * dy <= rad * rad) out.push_back(o.id);
 			return;
 		}
-		const StationaryBeam beam(shot, part);
+		const LongShotBounds beam(shot, part);
 		if (us == 0 && !flip && !beam.count) {
 			units_in_rect(shot.team, shot.pos, shot.w, shot.h, first, out);
 			return;
@@ -598,6 +598,13 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 				bridge);
 	}
 	if (!any) return;
+	// 通常戦闘 0x57FBAC（単体）・0x57FE2C→0x57FEFF（全体）。
+	// 回復先ごとの処理に成功したあと、術者の位置に一度だけ付随演出を出す。
+	// 対象人数分の重複や、ほかの技能の消費・待機の追加を避ける。
+	for (int child : heal.next[CLASSIC_PAIR_NEXT]) {
+		classic.cast_part(classic_book, child, type.classic_skill, caster.id, caster.team, origin,
+				origin + caster.facing, -1, bridge);
+	}
 	classic_special_count(caster, type.classic_skill, heal.special);
 	const Vec2 direction = chosen.front()->pos - caster.pos;
 	if (!heal.allfunc && direction.length_sq() > 0) caster.facing = direction.normalized();
