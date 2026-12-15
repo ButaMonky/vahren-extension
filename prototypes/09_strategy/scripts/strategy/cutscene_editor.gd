@@ -1141,13 +1141,15 @@ class Timeline extends Control:
 		var row := _row_data(event.position)
 		if row.is_empty():
 			return false
-		if event.shift_pressed and _band_hit(event.position) == BandHit.OUTSIDE:
+		# Ctrl＋Shiftでも空白・段名からは矩形選択。既存キーへの追加は時間軸内だけで扱う。
+		var range_on_band: bool = event.shift_pressed and _band_hit(event.position) != BandHit.OUTSIDE
+		if event.shift_pressed and not range_on_band and event.position.x >= LABELS and not workbench._key_selection.is_empty():
 			return false
 		grab_focus()
 		_box_from = event.position
 		_box_to = event.position
 		_box_double = event.double_click
-		_box_range = event.shift_pressed
+		_box_range = range_on_band
 		return true
 
 

@@ -75,7 +75,13 @@ func _run() -> void:
 	_check(_board._key_selection.size() == 2, "Ctrl+Shiftドラッグで既存のキー選択に追加")
 	_check(_board.shot == original and _board.get_edit_history() == history,
 		"Ctrlで選択・取消・複写しても台本と履歴が変わらない")
-	_single_layer_move(original)
+	_single_layer_move(original, true)
+	var unlocked := original.duplicate(true)
+	unlocked.tracks[1].erase("locked")
+	_board.edit_shot(unlocked.duplicate(true))
+	await process_frame
+	await process_frame
+	_single_layer_move(unlocked, false)
 	_board.free()
 	print("帯の複数選択　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed > 0))
@@ -154,7 +160,7 @@ func _layers() -> void:
 
 
 # キーのある帯を囲み、直下の段を巻き込まずに移せることを確かめる。
-func _single_layer_move(original: Dictionary) -> void:
+func _single_layer_move(original: Dictionary, locked: bool) -> void:
 	_click(_point(1, 1.5), false)
 	_board.seek(0.25)
 	_board._show_aux_bars(true)
@@ -164,15 +170,23 @@ func _single_layer_move(original: Dictionary) -> void:
 	_button(start, true)
 	_motion(finish)
 	_button(finish, false)
-	_expect(["first", "middle"], "一段目の下端まで囲んでも二段目の帯を含めない")
+	var ids := ["first", "middle"] if locked else ["first", "fixed", "middle"]
+	_expect(ids, "一段目の下端まで囲んでも二段目の帯を含めない")
 	var grab := _point(1, 1.5)
 	var target := _point(1, 1.75)
 	_button(grab, true, false)
 	_motion(target, false)
 	_button(target, false, false)
 	var tracks: Array = _board.shot.tracks
-	_check(is_equal_approx(tracks[0].start, 1.25) and is_equal_approx(tracks[2].start, 4.25)
-		and tracks[1] == original.tracks[1], "選択した帯だけが同じ量だけ動く")
+	# 実機で15コマ動かした場合、間に未選択帯があれば3本目までの幅が入る次の空きに移る。
+	var delta := 8.0 if locked else 0.25
+	for i in original.tracks.size():
+		var before: Dictionary = original.tracks[i]
+		var expected := before.duplicate(true)
+		if before.id in ids:
+			expected.start += delta
+			expected.end += delta
+		_check(tracks[i] == expected, "選択した帯だけが同じ量だけ動く "+before.id+" 固定あり="+str(locked))
 	_check(_board.undo_edit() and _board.shot == original, "一度で移動前に戻せる")
 
 
