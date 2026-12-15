@@ -3711,7 +3711,9 @@ func add_track(kind: String, insert_at := -1) -> void:
 		track.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
 	if not source_type.is_empty():
 		track.frame_source = {"type": source_type}
-		if source_type == "frame_buffer":
+		if Cuts.ScreenEffects.PROPS.has(source_type):
+			Cuts.ScreenEffects.initialize(track)
+		elif source_type == "frame_buffer":
 			track.frame_source.merge({"keep_alpha": true, "clear_buffer": false})
 	elif is_model:
 		track.model_object = {"file": "", "adjust": false}
@@ -5190,6 +5192,8 @@ func _object_kind_name(track: Dictionary) -> String:
 
 
 func _property_title(prop: String, kind: String, track := {}) -> String:
+	if Cuts.ScreenEffects.FIELDS.has(prop):
+		return Cuts.ScreenEffects.FIELDS[prop][0]
 	if Cuts.FIGURE_FIELDS.has(prop):
 		return Cuts.FIGURE_FIELDS[prop][0]
 	if track.has("figure") and prop == "color":
@@ -5852,7 +5856,7 @@ func _rebuild_fields() -> void:
 		return
 	var kind_name: String = _object_kind_name(track)
 	var heading := _inspector.begin(track, kind_name)
-	if track.kind == Cuts.AUDIO_GROUP_CONTROL:
+	if track.kind == Cuts.AUDIO_GROUP_CONTROL or track.get("frame_source", {}).get("type") == Cuts.ScreenEffects.PARTIAL:
 		heading.text = kind_name
 	if _clip_participant(track):
 		heading.tooltip_text = "クリッピングで使う帯は通常合成です。マスク・輪郭・残像は使えません。"
@@ -5902,7 +5906,10 @@ func _rebuild_fields() -> void:
 			_changed("図形の角を変更", before))
 		_fields.add_child(rounded)
 	elif track.has("frame_source"):
-		preload("cutscene_frame_source.gd").build(self, track)
+		if Cuts.ScreenEffects.PROPS.has(track.frame_source.type):
+			Cuts.ScreenEffects.build(self, track)
+		else:
+			preload("cutscene_frame_source.gd").build(self, track)
 	elif track.has("model_object"):
 		preload("cutscene_model_object.gd").build(self, track)
 	elif track.has("video"):
@@ -6143,6 +6150,10 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			var slider := PropertySlider.new()
 			slider.inspector_row = true
 			slider.dash_at_zero = track.kind == "text" and prop == "reveal_speed"
+			if Cuts.ScreenEffects.FIELDS.has(prop):
+				slider.digits = step_decimals(Cuts.ScreenEffects.FIELDS[prop][3])
+				if prop == "partial_blur":
+					label.tooltip_text = "マスクをぼかして境界を滑らかにします"
 			if prop in ["figure_size", "figure_line", "layers", "target_layer", "focus_layer"] or (track.kind == Cuts.TIME_CONTROL_OBJECT and prop in ["frame_drop", "repeat"]):
 				slider.digits = 0
 			var shown := _panel_value(track, prop, float(value))
@@ -6198,6 +6209,9 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 
 # 数値欄は既存の入力範囲を使い、読み込んだ値を表示の都合で丸めない。
 func _property_row_range(track: Dictionary, prop: String, value: float) -> Array[float]:
+	if Cuts.ScreenEffects.FIELDS.has(prop):
+		var spec: Array = Cuts.ScreenEffects.FIELDS[prop]
+		return [spec[1], spec[2], spec[3]]
 	if Cuts.FIGURE_FIELDS.has(prop):
 		var field: Array = Cuts.FIGURE_FIELDS[prop]
 		return [field[1], field[2], field[3]]
@@ -6261,7 +6275,11 @@ func _panel_limits(track: Dictionary, prop: String, stored: float) -> Array[floa
 		return [0.0, 1000.0, 0.01]
 	if track.has("clear_audio_buffer") and prop == "pan":
 		return [-Cuts.AUDIO_PAN_LIMIT, Cuts.AUDIO_PAN_LIMIT, 0.01]
-	return Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, stored))
+	var limits := Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, stored))
+	# 走査線と周辺ボケ光量の標準描画では、この2項目を小数3桁で保存する。
+	if prop in ["scale", "aspect"] and track.get("frame_source", {}).get("type") in [Cuts.ScreenEffects.SCAN, Cuts.ScreenEffects.EDGE]:
+		limits[2] = 0.001
+	return limits
 
 
 # よく使う範囲を横棒に収め、範囲外の値は従来どおり文字から指定できる。
