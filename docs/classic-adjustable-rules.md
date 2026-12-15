@@ -52,6 +52,7 @@
 | 全軍の撤退：敵の部隊の戦力 ÷ 自軍の戦力 > T で、その陣営が全員逃げる | 原作 0x447DFE〜0x447E56・0x44CF80（T は kosen と btl_retreat_coe） | 決まり `rules.vt.army_retreat`・`army_retreat_coe`・`army_kosen`・`army_review_frames`、兵種の欄 `strength`、`native/core/battle_squad_ai.cpp` の `update_army_retreat` | #2181 |
 | 投げる弾（throw・arc）の絵を、画面の上の進む向き（高さを含む）へ毎コマ向ける | 原作 0x54C0B0〜0x54C12C（rotate が 0 のとき） | `native/core/classic_core.cpp` の `classic_shot_climb`、`scripts/classic_shot_looks.gd` の `throw_heading` | #2187 |
 | homing を真偽で書いた部品は true＝on（180 度）・false＝off（0）として読む | 原作の on/off（0x59B2FB） | `scripts/classic_skill.gd` の `native_part`（HOMING_WORDS） | #2194 |
+| 速さのある回復は弾として選んだ味方へ飛ばし、その味方に当たった時に回復する（speed 0 はすぐ回復） | 原作の回復の弾（0x551490） | `native/core/battle_classic.cpp` の `resolve_classic_heal`・`victims` | #2198 |
 
 ## まだ切り替えの欄が無いもの
 
