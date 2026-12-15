@@ -11,11 +11,14 @@ static func nearest_shift(shot: Dictionary, track: Dictionary, layer: int, reque
 	var wanted := maxf(-first, requested)
 	var fixed: Array[Dictionary] = []
 	var explicit := Layers.layered(shot)
+	var group: String = track.get("split_group", track.id)
+	var linked := preload("cutscene_split_drag.gd").clip_bases(shot.tracks).has(group) if track.has("split_group") else false
 	var blocked := false
 	for i in shot.tracks.size():
 		var other: Dictionary = shot.tracks[i]
 		var at: int = Layers.layer_of(other) if explicit else i + 1
-		if at != layer or other.id == track.id:
+		# 土台の参照を共有する分割片だけは別段でも重ねない。
+		if other.id == track.id or (at != layer and not (linked and other.get("split_group", other.id) == group)):
 			continue
 		fixed.append(other)
 		if other.start < last + wanted - EPS and other.end > first + wanted + EPS:

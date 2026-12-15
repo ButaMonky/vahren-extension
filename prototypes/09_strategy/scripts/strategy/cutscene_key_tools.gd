@@ -157,9 +157,10 @@ static func translate_bands(shot: Dictionary, ids: Array, shift: float, target_l
 		for sibling: Dictionary in fixed_split_parts.get(track.get("split_group", ""), []):
 			var previous_end := float(sibling.end)
 			var next_start := float(sibling.start)
-			if shift <= 0.0 and previous_end <= first and shift == previous_end - first:
+			# 別の片を追い越すと接する側が逆になる。移動前の前後関係には依存しない。
+			if shift == previous_end - first:
 				start = previous_end
-			if shift >= 0.0 and next_start >= last and shift == next_start - last:
+			if shift == next_start - last:
 				end = next_start
 		if not is_finite(start) or not is_finite(end) or start < 0.0 or end <= start or end > duration:
 			return _problem("帯「%s」を指定した時刻へ移すと演出の範囲を超えるか幅がなくなります。" % track.id)
@@ -294,6 +295,7 @@ static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_de
 	var moving := {}
 	var fixed := {}
 	var selected_groups := {}
+	var bases := preload("cutscene_split_drag.gd").clip_bases(shot.tracks) if dragging else {}
 	var low := Layers.LAYER_HARD_MAX
 	var high := Layers.LAYER_MIN
 	var first := INF
@@ -310,7 +312,7 @@ static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_de
 		if track.get("locked", false):
 			return _problem("鍵のかかった帯は移動できません。")
 		moving[track.id] = layer
-		if dragging:
+		if bases.has(track.get("split_group", track.id)):
 			var group: String = track.get("split_group", track.id)
 			if not selected_groups.has(group):
 				selected_groups[group] = []
@@ -331,7 +333,7 @@ static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_de
 	var merge_rows := keep_gaps and (step != 0 or absf(shift) > TIME_EPSILON)
 	for track: Dictionary in shot.tracks:
 		if not moving.has(track.id):
-			# 分割片は別の段でも同じグループ内で時間を重ねられない。
+			# 土台を共有する分割片は別段でも重なりを避ける。
 			var group: String = track.get("split_group", track.id)
 			if selected_groups.has(group):
 				for member: Dictionary in selected_groups[group]:

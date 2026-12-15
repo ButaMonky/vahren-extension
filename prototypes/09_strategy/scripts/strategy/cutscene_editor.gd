@@ -1024,7 +1024,6 @@ class Timeline extends Control:
 		var lane_drop := false
 		# 押下後に段そのものを入れ替えた場合は、元の対象の識別と確定時の検査を優先する。
 		if _band_action == BandHit.BODY and _group_ids.size() <= 1 \
-				and (_band_layer != _pressed_layer or not track.has("split_group")) \
 				and _pressed_layer == Layers.of(workbench.shot, track):
 			lane_drop = true
 			var nearest := preload("cutscene_lane_drop.gd").nearest_shift(workbench.shot, track, _band_layer, delta)
@@ -1038,14 +1037,14 @@ class Timeline extends Control:
 				_band_snap = {}
 			queue_redraw()
 			return row
-		if lane_drop and not track.has("split_group"):
+		if lane_drop:
 			# 空き位置は解決済み。伸縮用の隣接制限で移動前の隙間に戻さない。
 			_band_guide = PackedFloat64Array([track.start + delta, track.end + delta])
 			_band_shift = delta
 			queue_redraw()
 			return row
 		var plan: Dictionary = workbench._band_drag_plan(track, _band_action, delta, _band_layer,
-			_band_snap.get("time", NAN), _extend_on_pan or lane_drop)
+			_band_snap.get("time", NAN), _extend_on_pan)
 		_edge_guides = plan.get("edges", {})
 		_edge_preview.clear()
 		for index: int in _edge_guides:
@@ -7927,6 +7926,8 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		# 横送りで尺を越える場合も、検証が通ったときだけ移動とまとめて延長する。
 		var source := shot.duplicate()
 		source.duration = maxf(shot.duration, guide[1])
+		if track.has("split_group"):
+			source = preload("cutscene_split_drag.gd").prepare(source, [track.id], movement)
 		var move := KeyTools.translate_bands(source, [track.id], movement, target_layers, fps)
 		if not String(move.problem).is_empty():
 			_show_track_status(move.problem)
@@ -7937,7 +7938,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		select_track(row, not _timeline.select_group_on_click)
 		shot.duration = move.shot.duration
 		var replacement: Dictionary = move.shot.tracks[KeyTools.track_index(move.shot, track.id)]
-		for field: String in ["start", "end", "key_start", "source_clock"]:
+		for field: String in ["start", "end", "key_start", "source_clock", "split_group", "motion_origin_id"]:
 			if replacement.has(field):
 				track[field] = replacement[field]
 		if to_layer:
@@ -7984,6 +7985,8 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps :
 		return
 	var source := shot.duplicate()
 	source.duration = plan.duration
+	if body:
+		source = preload("cutscene_split_drag.gd").prepare(source, ids, plan.shift)
 	var move := KeyTools.translate_bands(source, ids, plan.shift, plan.layers if change_layer else {}, fps)
 	if not String(move.problem).is_empty():
 		_show_track_status(move.problem)
