@@ -2024,13 +2024,14 @@ class Timeline extends Control:
 
 
 	func _draw_marker_snap(font: Font) -> void:
+		# 帯や再生線への吸着は位置だけを合わせ、目印用の線で覆わない。
+		if _band_snap.get("object", false):
+			return
 		var x := pixel(_band_snap.time)
 		if x < LABELS or x > size.x:
 			return
 		var ink := Color("#7fe0ff")
 		draw_line(Vector2(x, MARKER_TOP), Vector2(x, size.y), ink, 2.0)
-		if _band_snap.get("object", false):
-			return
 		var note := MarkerSnap.label(_band_snap)
 		var width := minf(_timeline_width(), font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0)
 		var left := clampf(x + 4.0, LABELS, size.x - width)
