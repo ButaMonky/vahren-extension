@@ -44,7 +44,9 @@ func _init(object_menu := false) -> void:
 		label.text = caption
 		label.custom_minimum_size.x = 54 if caption == "表示" else 212
 		if object_menu:
-			label.custom_minimum_size = Vector2(340 if caption != "ラベル" else 100, 22)
+			header.add_theme_constant_override("separation", 0)
+			label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			label.custom_minimum_size = Vector2(342 if caption != "ラベル" else 205, 23)
 		header.add_child(label)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(scroll)
@@ -80,6 +82,8 @@ func _object_layout(box: VBoxContainer) -> void:
 	bar.add_theme_constant_override("separation", 0)
 	box.add_child(bar)
 	search = LineEdit.new()
+	search.placeholder_text = "検索"
+	search.add_theme_color_override("font_placeholder_color", Color("646464"))
 	search.accessibility_name = "項目・ラベルを検索"
 	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(search)
@@ -88,6 +92,7 @@ func _object_layout(box: VBoxContainer) -> void:
 		var arrow := Button.new()
 		arrow.text = "▲" if direction < 0 else "▼"
 		arrow.custom_minimum_size = Vector2(23, 23)
+		arrow.disabled = true
 		arrow.pressed.connect(_jump.bind(direction))
 		bar.add_child(arrow)
 	var white := StyleBoxFlat.new()
@@ -95,13 +100,46 @@ func _object_layout(box: VBoxContainer) -> void:
 	white.border_color = Color("efefef")
 	white.border_width_bottom = 1
 	white.content_margin_left = 4
-	scroll.add_theme_stylebox_override("panel", white)
+	var table := white.duplicate() as StyleBoxFlat
+	table.border_color = Color("666666")
+	table.border_width_left = 1
+	table.border_width_right = 1
+	table.content_margin_left = 5
+	table.content_margin_bottom = 3
+	scroll.add_theme_stylebox_override("panel", table)
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color("f0f0f0")
+	track.content_margin_top = 10
+	track.content_margin_bottom = 10
+	track.content_margin_left = 13
+	track.content_margin_right = 13
+	var thumb := StyleBoxFlat.new()
+	thumb.bg_color = Color("888888")
+	thumb.set_corner_radius_all(3)
+	thumb.expand_margin_left = -10
+	thumb.expand_margin_right = -10
+	var bar_style := scroll.get_v_scroll_bar()
+	bar_style.add_theme_stylebox_override("scroll", track)
+	for state in ["grabber", "grabber_highlight", "grabber_pressed"]:
+		bar_style.add_theme_stylebox_override(state, thumb)
+	white.border_width_right = 1
+	white.content_margin_left = 6
+	var heading := white.duplicate() as StyleBoxFlat
+	heading.content_margin_left = 7
+	heading.border_width_top = 1
+	heading.border_color = Color("dddddd")
+	white.content_margin_top = 1
+	white.content_margin_bottom = 0
+	var item_style := white.duplicate() as StyleBoxFlat
+	item_style.content_margin_left = 5
 	for kind in ["Button", "Label", "LineEdit", "MenuButton"]:
 		for key in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "caret_color"]:
 			theme.set_color(key, kind, Color.BLACK)
 		for state in ["normal", "hover", "pressed"]:
-			theme.set_stylebox(state, kind, white)
+			theme.set_stylebox(state, kind, item_style if kind == "Button" else white)
+	theme.set_stylebox("normal", "Label", heading)
 	var border := white.duplicate() as StyleBoxFlat
+	border.content_margin_left = 3
 	border.set_border_width_all(1)
 	border.border_color = Color("777777")
 	var ok_style := border.duplicate() as StyleBoxFlat
@@ -116,6 +154,8 @@ func _object_layout(box: VBoxContainer) -> void:
 	search.add_theme_stylebox_override("normal", border)
 	for arrow in bar.get_children().slice(1):
 		arrow.add_theme_stylebox_override("normal", border)
+		arrow.add_theme_stylebox_override("disabled", border)
+		arrow.add_theme_color_override("font_disabled_color", Color("888888"))
 	var outline := border.duplicate() as StyleBoxFlat
 	outline.draw_center = false
 	theme.set_stylebox("focus", "LineEdit", outline)
@@ -135,9 +175,11 @@ func _object_layout(box: VBoxContainer) -> void:
 	highlight = theme.duplicate() as Theme
 	var blue := white.duplicate() as StyleBoxFlat
 	blue.bg_color = Color("0078d7")
+	var blue_item := blue.duplicate() as StyleBoxFlat
+	blue_item.content_margin_left = item_style.content_margin_left
 	for kind in ["Button", "LineEdit"]:
 		for state in ["normal", "hover", "pressed"]:
-			highlight.set_stylebox(state, kind, blue)
+			highlight.set_stylebox(state, kind, blue_item if kind == "Button" else blue)
 		for key in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 			highlight.set_color(key, kind, Color.WHITE)
 
@@ -166,9 +208,15 @@ func _find_rows(value: String, jump := true) -> void:
 			row.theme = highlight if found else null
 		if found:
 			hits.append(row)
+	_update_arrows()
 	current = -1 if jump else hits.find(active)
 	if jump:
 		_jump(1)
+
+
+func _update_arrows() -> void:
+	for arrow in search.get_parent().get_children().slice(1):
+		arrow.disabled = hits.is_empty()
 
 
 func _jump(direction: int) -> void:
@@ -185,6 +233,7 @@ func edit(file: String, labels: Array) -> void:
 	if search:
 		search.clear()
 		hits.clear()
+		_update_arrows()
 		current = -1
 		warning.hide()
 		scroll.scroll_vertical = 0
@@ -222,13 +271,23 @@ func edit(file: String, labels: Array) -> void:
 		row.add_child(select)
 		if search:
 			row.add_theme_constant_override("separation", 0)
-			shown.custom_minimum_size = Vector2(24, 21)
-			name_button.custom_minimum_size.x = 314
+			shown.custom_minimum_size = Vector2(20, 21)
+			name_button.custom_minimum_size.x = 317
 			folder.placeholder_text = ""
+			select.hide()
+			select.focus_mode = Control.FOCUS_NONE
+			folder.focus_entered.connect(select.show)
+			folder.focus_exited.connect(_end_label.bind(folder, select), CONNECT_DEFERRED)
+			select.get_popup().popup_hide.connect(_end_label.bind(folder, select), CONNECT_DEFERRED)
 			folder.text_changed.connect(func(_text: String): _refresh_hits())
 	popup_centered(Vector2i(600, 697) if search else Vector2i(590, 388))
 	if search:
 		search.grab_focus()
+
+
+func _end_label(field: LineEdit, select: MenuButton) -> void:
+	if is_instance_valid(field) and is_instance_valid(select) and not field.has_focus() and not select.get_popup().visible:
+		select.hide()
 
 
 func _move(event: InputEvent, row: Control) -> void:

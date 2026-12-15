@@ -5,6 +5,8 @@ extends RefCounted
 
 # ファイル名に使えない区切りで、同名の帯とは別に順序・表示を保存する。
 const EFFECT_PREFIX := "effect:"
+const OUTPUT_PREFIX := "output:"
+const OBJECT_CATALOG := "res://scripts/strategy/cutscene_object_catalog.json"
 const Settings := preload("cutscene_curve_menu_settings.gd")
 # 保存名 → 設定画面の題名（AviUtl2 の設定メニューの項目名）。
 const MENUS := {
@@ -60,11 +62,11 @@ static func open(board: Control, key: String) -> ConfirmationDialog:
 		var row: Node = dialog.rows.get_child(i)
 		row.get_child(2).text = items[i].folder
 		var id: String = items[i].name
-		if key == "object" and id.begins_with(EFFECT_PREFIX):
-			var label := id.trim_prefix(EFFECT_PREFIX)
+		if key == "object" and (id.begins_with(EFFECT_PREFIX) or id.begins_with(OUTPUT_PREFIX)):
+			var label := id.get_slice(":", 1)
 			row.set_meta(&"menu_key", id)
 			row.get_child(1).text = label
-			row.get_child(1).tooltip_text = label + "（フィルタ効果）"
+			row.get_child(1).tooltip_text = label + ("（出力）" if id.begins_with(OUTPUT_PREFIX) else "（フィルタ効果）")
 			row.get_child(0).accessibility_name = label + "を表示"
 			row.get_child(2).accessibility_name = label + "のラベル"
 	return dialog
@@ -203,6 +205,13 @@ static func _labels(board: Control, key: String) -> Dictionary:
 				for entry: Variant in tree:
 					if entry is Array and entry[0] == branch:
 						_leaves(preload("cutscene_alias.gd").extend_tree(branch, entry[1]), "", labels, defaults)
+			# 実機の設定一覧はメニューの枝を展開した順とは異なる。
+			# 出力専用の設定はここだけに追加し、空白側の候補には入れない。
+			var catalog: Array = JSON.parse_string(FileAccess.get_file_as_string(OBJECT_CATALOG))
+			for label in labels:
+				if not catalog.has(label):
+					catalog.append(label)
+			labels = catalog
 			# 実機の新規効果は既定項目の後ろ。空白から追加する独立帯には混ぜない。
 			for alias: Dictionary in preload("cutscene_effect_alias.gd").registered():
 				var id: String = EFFECT_PREFIX + alias.name

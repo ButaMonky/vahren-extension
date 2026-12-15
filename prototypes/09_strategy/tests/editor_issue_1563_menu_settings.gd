@@ -32,7 +32,7 @@ func _run() -> void:
 	var bar := board.find_child("StoryMainMenu", true, false)
 	var settings: PopupMenu = bar.get_child(3).get_popup()
 	settings.about_to_popup.emit()
-	var expected_rows := {"object": 144, "movement": 15, "color": 8, "font": OS.get_system_fonts().size()}
+	var expected_rows := {"object": 149, "movement": 15, "color": 8, "font": OS.get_system_fonts().size()}
 	for key: String in MenuOrder.MENUS:
 		var title: String = MenuOrder.MENUS[key]
 		var index := -1
