@@ -1392,7 +1392,7 @@ class Timeline extends Control:
 
 
 	# 空白、帯、段名を押した位置で区別する。
-	func _open_row_menu(point: Vector2, ctrl_pressed := false) -> bool:
+	func _open_row_menu(point: Vector2, ctrl_pressed := false, ctrl_started := false) -> bool:
 		if point.y >= _scroll_y() and point.y < _scroll_y() + HEADER:
 			if point.x < LABELS:
 				preload("cutscene_scene_heading.gd").open(workbench)
@@ -1403,11 +1403,30 @@ class Timeline extends Control:
 		var row := _row_data(point)
 		if row.is_empty():
 			return false
+		if point.x < LABELS:
+			workbench._open_layer_menu(row.track, int(row.layer))
+			return true
+		# ドラッグが成立しなかった場合だけ、押下・解放時のCtrlから対象を決める。
+		if workbench._ctrl_bands and not (ctrl_started and ctrl_pressed):
+			_set_box_selection({})
 		var member: int = _points.hit_track(self, point)
+		if ctrl_pressed:
+			var ids: Dictionary = workbench._band_selection
+			if workbench._ctrl_bands and not ids.is_empty():
+				if member < 0 and _band_hit(point) != BandHit.OUTSIDE:
+					member = _hit_track
+				var blank := member < 0
+				# 選択外や余白なら最後に選んだ帯を整列の基準にする。
+				if member < 0 or not ids.has(workbench.shot.tracks[member].id):
+					member = KeyTools.track_index(workbench.shot, ids.keys().back())
+				if member >= 0:
+					workbench._open_band_menu(member, time_at(point.x), true, blank)
+					return true
+			_focus_layer(int(row.layer))
+			workbench._open_add_menu(int(row.layer), time_at(point.x), true)
+			return true
 		if member >= 0:
 			workbench._open_band_menu(member, time_at(point.x))
-		elif point.x < LABELS:
-			workbench._open_layer_menu(row.track, int(row.layer))
 		elif _band_hit(point) != BandHit.OUTSIDE:
 			workbench._open_band_menu(_hit_track, time_at(point.x))
 		else:
@@ -3919,8 +3938,8 @@ func _add_at_layer(kind: String, layer: int, at: float, as_effect := false) -> v
 
 
 # 配置だけを開いたときは編集対象を変えない。
-func _open_band_menu(index: int, clicked := -1.0) -> void:
-	var popup := preload("cutscene_band_menu.gd").build(self, index, clicked)
+func _open_band_menu(index: int, clicked := -1.0, explicit_selection := false, blank := false) -> void:
+	var popup := preload("cutscene_band_menu.gd").build(self, index, clicked, explicit_selection, blank)
 	popup.popup_hide.connect(popup.queue_free)
 	_panel_layout.popup_at_panel(popup, "timeline")
 

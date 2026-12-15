@@ -104,12 +104,13 @@ func _point_lock(board: Control, lock_at: String, label: String) -> void:
 			event.ctrl_pressed = true
 			event.pressed = down
 			line._gui_input(event)
+	_check(board._ctrl_bands and board._band_selection == selection, "右クリック前のCtrl選択")
 	await _right(line, Vector2(line.pixel(2.0), line.HEADER + 2 * line.row_height + 15))
 	var menu := board.find_child("StoryBandMenu", true, false) as PopupMenu
-	_check(board._ctrl_bands and board._band_selection == selection, "Ctrl選択を維持")
+	_check(not board._ctrl_bands and board._band_selection.is_empty(), "通常右クリックで明示選択を解除")
 	var blocked := lock_at in ["同組", "自身"]
 	_check(_disabled(menu, label) == blocked, lock_at + "の鍵と" + label)
-	_check(_disabled(menu, "分割") == (blocked or selected_c), "選択全体を見る分割の判定は維持")
+	_check(_disabled(menu, "分割") == blocked, "通常右クリックの分割は押した帯の組だけを見る")
 	if blocked or _disabled(menu, label):
 		menu.hide()
 		await _settle()

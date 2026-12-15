@@ -20,7 +20,7 @@ const SWITCHES := {
 const FILTER := Effects.FILTER
 
 
-static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
+static func build(board: Control, index: int, clicked := -1.0, explicit_selection := false, blank := false) -> PopupMenu:
 	var popup := PopupMenu.new()
 	popup.name = &"StoryBandMenu"
 	var track: Dictionary = board.shot.tracks[index]
@@ -31,6 +31,7 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var editable := not members.any(func(t: Dictionary) -> bool: return t.get("locked", false))
 	# 中間点・名前・チェック項目は右クリックした帯だけを編集するので、その帯と同じ組の鍵だけを見る。
 	var target_editable: bool = board._can_edit_target(track)
+	var single_editable := target_editable and not explicit_selection
 	var group := Groups.group_of(track)
 	var together := not group.is_empty() and members.all(func(t: Dictionary) -> bool: return Groups.group_of(t) == group)
 	var line: Control = board._timeline
@@ -44,20 +45,20 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 		"左側に詰める": editable, "切り取りして詰める": editable,
 		"切り出し": editable and RangeCut.available(board),
 		"長さを変更": editable,
-		"中間点を追加": target_editable and add_at >= 0.0,
-		"中間点を削除": target_editable and remove_at >= 0.0,
+		"中間点を追加": single_editable and add_at >= 0.0,
+		"中間点を削除": single_editable and remove_at >= 0.0,
 		"切り取り": editable, "コピー": editable, "削除": editable, "複製": editable,
 		"貼り付け": board._last_copy_was_bands and not board._band_clipboard.is_empty(),
 		"分割": editable \
 			and members.any(func(t: Dictionary) -> bool: return Split.crosses(t, at, board.TRACK_MIN_LENGTH)),
-		"オブジェクト名を変更": target_editable,
+		"オブジェクト名を変更": single_editable,
 		"グループ化": editable and ids.size() > 1 and not together,
 		"グループ解除": editable and members.any(func(t: Dictionary) -> bool: return t.has("band_group")),
 		"エイリアスをファイルに保存": editable,
 		"エイリアスを作成": editable,
 	}
 	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(Effects.BAND_MENU))
-	_fill(popup, entries, enabled, track, board, ids.duplicate())
+	_fill(popup, entries, enabled, track, board, ids.duplicate(), blank)
 	for i in popup.item_count:
 		var label := popup.get_item_text(i)
 		if track.get("locked", false):
@@ -90,10 +91,10 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	return popup
 
 
-static func _fill(menu: PopupMenu, entries: Array, enabled := {}, track := {}, board: Control = null, ids := {}) -> void:
+static func _fill(menu: PopupMenu, entries: Array, enabled := {}, track := {}, board: Control = null, ids := {}, blank := false) -> void:
 	for item: Variant in entries:
 		var label: String = item[0] if item is Array else item
-		if track.get("kind") == "audio" and SWITCHES.has(label):
+		if (blank or track.get("kind") == "audio") and SWITCHES.has(label):
 			continue
 		if not enabled.is_empty() and label in ["左側に詰める", "整列", "オブジェクト名を変更", "中間点を追加", "グループ化", "上のオブジェクトでクリッピング", "エイリアスをファイルに保存"]:
 			menu.add_separator()
@@ -146,8 +147,8 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 	if Alignment.COMMANDS.has(action):
 		Alignment.apply(board, action, id, menu_ids)
 		return
-	if board.selected != index:
-		board.select_track(index, board._individual_bands)
+	if board.selected != index and not (board._ctrl_bands and action == "コピー"):
+		board.select_track(index, board._individual_bands, board._ctrl_bands)
 	if SWITCHES.has(action):
 		board._inspector.toggle_heading(SWITCHES[action])
 		return
