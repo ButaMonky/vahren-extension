@@ -1,6 +1,7 @@
 # 帯の既存設定に続けて、実機の順に効果ごとの見出しと設定を置く。
 extends RefCounted
 
+const Selection := preload("cutscene_effect_selection.gd")
 const Attached := preload("cutscene_attached_effects.gd")
 const Fields := Attached.Filters.Fields
 const Options := preload("cutscene_filter_options.gd")
@@ -29,6 +30,7 @@ static func build(board: Control, track: Dictionary) -> void:
 		stack.add_child(header)
 		panel.section(header, item.filter_name, group)
 		var button: Button = panel.groups[group].button
+		Selection.attach(board, button, item)
 		button.set_drag_forwarding(_drag.bind(board, item, button), _accept.bind(board, item), _drop.bind(board, item))
 		header.add_child(Icon.new("list", "プリセット"))
 		header.add_child(Icon.new("cycle", ""))

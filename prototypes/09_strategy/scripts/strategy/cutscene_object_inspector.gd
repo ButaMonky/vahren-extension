@@ -3,6 +3,7 @@ extends HBoxContainer
 
 const LengthDialog := preload("cutscene_length_dialog.gd")
 
+const EffectSelection := preload("cutscene_effect_selection.gd")
 const Effects := preload("cutscene_effect_menu.gd")
 const Points := preload("cutscene_band_points.gd")
 const TrackBar := preload("cutscene_track_bar.gd")
@@ -634,13 +635,7 @@ func _popup(key: String, anchor: Control = null, pos := Vector2.INF) -> void:
 	if key == "title":
 		var item: Variant = _attached_at(anchor)
 		if item != null and Effects.Attached.index_of(board, item) >= 0:
-			for i in menu.item_count:
-				if menu.get_item_text(i) == "フィルタ効果を削除":
-					menu.set_item_disabled(i, false)
-					menu.index_pressed.connect(func(index: int):
-						if index == i:
-							Effects.Attached.place(board, item, -1))
-					break
+			EffectSelection.setup_menu(board, menu, item)
 	if key == "time":
 		_point_menu(menu, pos)
 	if key in ["time", "title"]:

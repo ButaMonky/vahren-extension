@@ -99,6 +99,8 @@ var _band_clipboard: Array[Dictionary] = []
 var _band_source := {}
 var _band_origin := {}
 var _last_copy_was_bands := false
+var _effect_clipboard: Array = []
+var _effect_from_camera := false
 var _key_clipboard: Array[Dictionary] = []
 # コピーした場面。別の場面へ貼るときに、同じIDの別の帯へ入れないために使う（#1228）。
 var _key_clipboard_shot := {}
@@ -5566,6 +5568,7 @@ func _store_bands(bands: Array[Dictionary]) -> void:
 	_band_source = shot
 	_band_origin = _clipboard_scene()
 	_band_clipboard = bands
+	_effect_clipboard.clear()
 	_last_copy_was_bands = true
 
 
@@ -5673,6 +5676,7 @@ func _insert_bands(result: Dictionary, label: String) -> void:
 
 
 func _copy_keys() -> void:
+	_effect_clipboard.clear()
 	_last_copy_was_bands = false
 	_key_clipboard = KeyTools.capture(shot, _key_selection.keys())
 	# 帯のIDは場面の中でしか重ならないので、どの場面からコピーしたかも覚える（#1228）。
