@@ -7,3 +7,4 @@ allow: prototypes/09_strategy/tests/editor_issue_1645_horizontal_edge_scroll.gd
 allow: docs/codex/reports/2026-12-15_ISSUE-1645-horizontal-edge-scroll.md
 allow: docs/codex/reports/images/issue-1645-horizontal-edge-scroll.png
 ```
+実機で短尺の場合も右端送りに続き単独帯が旧終端を越えた。横送り中の単独帯は従来の複数帯と同様に確定時に場面を延長し、移動と一緒に取り消せるようにする。
