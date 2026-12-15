@@ -1,6 +1,7 @@
 # 作成窓の設定プリセットとは別に、一つの編集面を保存する。
 extends RefCounted
 
+const SceneFile := preload("cutscene_scene_file.gd")
 const Cuts := preload("cutscene_sample.gd")
 const DIRECTORY := "user://cutscene_scene_presets"
 
@@ -55,26 +56,18 @@ static func _choose(index: int, menu: PopupMenu, board: Control, owner: Dictiona
 	var path: Variant = menu.get_item_metadata(index)
 	if not path is String:
 		return
-	var input := FileAccess.open(path,FileAccess.READ)
-	if input:
-		input.get_line()
-		var model: Variant = input.get_var(false)
-		if model is Dictionary and model.get("scene_name") is String and model.get("scene_settings") is Dictionary and Cuts.validate(model).is_empty():
-			board._navigation.add_preset(board,model)
-			return
+	var model := SceneFile.read_scene(path)
+	if not model.is_empty():
+		board._navigation.add_preset(board,model)
+		return
 	board._show_track_status("シーンのプリセットを読み込めませんでした。")
 
 
 static func register(board: Control, host: Window, source: Dictionary, caption: String, tag: String) -> void:
 	if caption.is_empty():
 		return
-	var model := source.duplicate()
-	model.erase("editor_scenes")
-	model = model.duplicate(true)
-	model.scene_name = caption
-	var settings := preload("cutscene_scene_dialog.gd")._settings(model)
-	settings.label = tag
-	model.scene_settings = settings
+	var model := SceneFile.snapshot(source,caption)
+	model.scene_settings.label = tag
 	var problem := Cuts.validate(model)
 	if not problem.is_empty():
 		board._show_track_status(problem)
@@ -98,12 +91,6 @@ static func register(board: Control, host: Window, source: Dictionary, caption: 
 
 
 static func _save(board: Control, path: String, model: Dictionary) -> void:
-	if DirAccess.make_dir_recursive_absolute(DIRECTORY)==OK:
-		var output := FileAccess.open(path+".tmp",FileAccess.WRITE)
-		if output:
-			var header := JSON.stringify([model.scene_settings.label,model.scene_name])
-			var stored := output.store_line(header) and output.store_var(model,false)
-			output.close()
-			if stored and DirAccess.rename_absolute(path+".tmp",path)==OK:
-				return
+	if DirAccess.make_dir_recursive_absolute(DIRECTORY)==OK and SceneFile.write_scene(path,model):
+		return
 	board._show_track_status("シーンのプリセットを保存できませんでした。")

@@ -18,7 +18,7 @@ static func fill(menu: PopupMenu, board: Control, track: Dictionary, heading: bo
 			Presets.add_menu(menu,ITEMS[i],i,board)
 			continue
 		menu.add_item(ITEMS[i], i)
-		var enabled: bool = i == 0 or (i in [2, 3, 5, 6, 8] and not track.get("locked", false))
+		var enabled: bool = i in [0,9] or (i in [2, 3, 5, 6, 8, 10] and not track.get("locked", false))
 		if i == 4:
 			enabled = not board._navigation.copied_scene(board).is_empty() and not track.get("locked",false)
 		if i == 1 and track.is_empty():
@@ -50,6 +50,9 @@ static func _command(id: int, board: Control, owner: Dictionary, track: Dictiona
 	var parent_window := host_override
 	if not parent_window:
 		parent_window = board._timeline.get_window() if heading else board._scenes.get_window()
+	if (id == 9 and is_same(board.shot,owner)) or (id == 10 and _current(board,owner,track)):
+		preload("cutscene_scene_file.gd").choose(board,parent_window,track,id==10,ITEMS[id])
+		return
 	if id == 0 and is_same(board.shot, owner):
 		preload("cutscene_scene_dialog.gd").open(board, parent_window)
 		return
