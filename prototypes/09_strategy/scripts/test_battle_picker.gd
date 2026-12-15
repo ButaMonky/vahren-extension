@@ -14,6 +14,7 @@ extends Control
 
 const Loader := preload("res://scripts/data_loader.gd")
 const StageCache := preload("res://scripts/test_battle_stage_cache.gd")
+const ListOrder := preload("res://scripts/test_battle_list_order.gd")
 const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 const UnitProfilePanel := preload("res://scripts/unit_profile_panel.gd")
 const SquadBuilder := preload("res://scripts/test_battle_squads.gd")
@@ -48,6 +49,9 @@ var _start_button := Button.new()
 var _font: Font
 var _stage_pick := OptionButton.new()
 var _search := LineEdit.new()
+var _sort_field := OptionButton.new()
+var _sort_direction := OptionButton.new()
+var _list_choice := ""   # 絞り込みで一時的に隠れても行番号ではなく兵種 ID を覚える。
 var _list := ItemList.new()
 var _ids: Array[String] = []
 var _profile := UnitProfilePanel.new()
@@ -207,6 +211,18 @@ func _build() -> void:
 	_search.placeholder_text = "名前・ID で絞り込む"
 	_search.text_changed.connect(func(_t: String) -> void: _refresh_list())
 	left.add_child(_search)
+	var sort_bar := HBoxContainer.new()
+	sort_bar.add_child(_text("並べ替え"))
+	for label: String in ListOrder.labels():
+		_sort_field.add_item(label)
+	_sort_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sort_field.item_selected.connect(_change_list_order)
+	sort_bar.add_child(_sort_field)
+	_sort_direction.add_item("昇順")
+	_sort_direction.add_item("降順")
+	_sort_direction.item_selected.connect(func(_index: int) -> void: _refresh_list())
+	sort_bar.add_child(_sort_direction)
+	left.add_child(sort_bar)
 	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_list.fixed_icon_size = Vector2i(UnitChip.CHIP_SIZE, UnitChip.CHIP_SIZE)
 	_list.item_selected.connect(_show_selected)
@@ -332,18 +348,31 @@ static func stage_seconds(st: Dictionary) -> int:
 	return authored if authored > 0 else BattleTime.DEFAULT_SECONDS
 
 
+# 初期順を選んだら元の ID 昇順に戻す。
+func _change_list_order(index: int) -> void:
+	if index == 0:
+		_sort_direction.select(0)
+	_refresh_list()
+
+
+# 絞り込んだ候補だけを並べ直す。表示されていない兵種は追加対象にしない。
 func _refresh_list() -> void:
+	var selected := _selected_unit()
+	if not selected.is_empty():
+		_list_choice = selected
+	if not units.has(_list_choice):
+		_list_choice = ""
 	_list.clear()
 	_ids.clear()
-	var needle := _search.text.strip_edges().to_lower()
-	var ids: Array = units.keys()
-	ids.sort()
-	for id: String in ids:
-		var name := String((units[id] as Dictionary).get("name", id))
-		if not needle.is_empty() and not (needle in name.to_lower() or needle in id.to_lower()):
-			continue
-		_list.add_item("%s　（%s）" % [name, id])
-		_ids.append(id)
+	for row: Dictionary in ListOrder.rows(units, _search.text, _sort_field.selected, _sort_direction.selected == 1):
+		_list.add_item(row.text)
+		_ids.append(row.id)
+	var at := _ids.find(_list_choice)
+	if at >= 0:
+		_list.select(at)
+		_list.ensure_current_is_visible()
+	else:
+		_list.get_v_scroll_bar().value = 0
 	_icon_cursor = 0
 
 
