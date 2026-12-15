@@ -94,6 +94,35 @@ func _initialize() -> void:
 				fired = true
 		if fired: break
 	_check(fired, "補正のある部下も共有された技を戦闘で使える")
+	# テスト編成で不要な技の一覧を削った時など、台詞なしの写しが残らない場合。
+	# 入口と後続で別の声を持つ技を隊長・補正ありの部下の両方に使わせる。
+	var shared := _skill("合図", 1)
+	shared.parts.p.merge({"sound": "ui_decide", "msg": "合図@leader", "pair_next": ["child"],
+		"range": 999, "check": 999}, true)
+	shared.parts["child"] = {"func": "missile", "time": 2, "damage": -3, "msg": "応援@later", "sound": "ui_back"}
+	units.cap.classic_skills = ["signal"]
+	units.cap.classic_leader_marks = {"signal": 1}
+	units.man.classic_skills = []
+	stage._battle_transform_skills = {"signal": shared}
+	var audio := Sim.new()
+	audio.play_classic_sounds = true
+	audio.setup(map, stage, units, rules, 5, [], EffectData.effects_v2(data.effects), data.move_types)
+	audio.set_auto(0, true)
+	audio.set_auto(1, false)
+	var leader: int = audio.squad_leader[audio.stage_squad_ids[0]]
+	var voices := {}
+	var sounds := {}
+	for frame in 600:
+		audio.step()
+		for e: Dictionary in audio.view_events:
+			if e.get("type") == "sound":
+				sounds[[e.unit, e.name]] = true
+			if e.get("type") == "line" and not e.get("voice", "").is_empty():
+				voices[[e.unit, e.voice]] = true
+		audio.view_events.clear()
+	_check(voices.size() == 2 and voices.has([leader, "leader"]) and voices.has([leader, "later"]), "入口と後続の声は隊長だけ（%s）" % [voices])
+	_check(sounds.has([leader, "ui_decide"]) and sounds.has([troop_unit, "ui_decide"]) and sounds.has([troop_unit, "ui_back"]), "隊長・部下の効果音は維持（%s）" % [sounds])
+	_check(shared.parts.p.msg == "合図@leader" and shared.parts.child.msg == "応援@later", "元の技の発話を書き換えない")
 	print("check_classic_share: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 

@@ -4469,6 +4469,10 @@ func _type_classic_list(def: Dictionary) -> Array:
 			continue
 		var classic := CombatSkill.Classic.resolve(skill, id, _classic_skills)
 		if not classic.is_empty():
+			# 隊長から追加された技だけに適用する。resolve の部品は隊長と共有しているので
+			# 書き換えず、個人補正を反映した型も含めて登録するときに発話を分ける。
+			if id in def.get("_leader_grants", []):
+				classic["leader_grant"] = true
 			out.append({"skill": skill, "classic": classic})
 	return out
 
@@ -4965,7 +4969,12 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		var sound_number := _classic_sound_number(part.get("sound"))
 		if sound_number >= 0:
 			native_fields["sound"] = sound_number
-		var line_number := _classic_line_number(part.get("msg"))
+		# 入口・連鎖先を問わず、部下に付いた技には隊長の「台詞@声」を登録しない。
+		# 効果音は上で別に登録する。声を含まないテキスト告知はそのまま残す。
+		var message: Variant = part.get("msg")
+		if classic.get("leader_grant", false) and message is String and "@" in message:
+			message = null
+		var line_number := _classic_line_number(message)
 		if line_number >= 0:
 			native_fields["msg"] = line_number
 		var cutin_number := _classic_cutin_number(part)
@@ -4981,6 +4990,9 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		native.set_classic_part_next(numbers[link[0]], link[1], targets)
 	var names: Array = classic.get("names", [])
 	for i in mini(names.size(), numbers.size()):
+		# 外部から元の技を指定したときに、部下用の音声を除いた部品で置き換えない。
+		if classic.get("leader_grant", false) and "@" in str(parts[i].get("msg", "")):
+			continue
 		if numbers[i] >= 0 and not _classic_ref_index.has(names[i]):
 			_classic_ref_index[names[i]] = numbers[i]
 	var skill_number: int = native.add_classic_skill(numbers[int(classic.get("entry", 0))])

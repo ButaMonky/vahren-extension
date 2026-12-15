@@ -155,6 +155,9 @@ static func _share_squad(squad: Dictionary, leader_def: Dictionary, unit_defs: D
 		if not defs.has(new_id):
 			var copy := troop_def.duplicate()
 			copy["classic_skills"] = merged
+			# 編成時の絞り込みで __mute が消えても、追加された技だけ識別できるようにする。
+			# 同名の本人の技は _merge で置き換えない。隊長や他の部隊の定義にも書き戻さない。
+			copy["_leader_grants"] = merged.filter(func(id: String) -> bool: return id not in own)
 			copy.erase("classic_assist_marks")
 			defs[new_id] = copy
 		var row: Dictionary = troop.duplicate()

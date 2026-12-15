@@ -949,7 +949,7 @@ func _open_profile_of_hovered() -> void:
 
 
 # 情報パネルの「今」の数（#2064）。HP・MP は [今, 最大]。ほかの能力は、作品の元の数（profile.stats）に
-#   「戦闘中の型の数 ÷ 元の兵種の数」を掛ける（技で上下した分。Ex の単位に直した欄も比で戻せる）。
+#   対する倍率で戻すのは旧データだけ。原作単位を持つ兵種は現在の戦闘値から直接戻す。
 const PROFILE_LIVE_KEYS := {"attack": "atk", "defense": "def", "magic": "magic", "magdef": "magdef",
 	"speed": "action_speed", "dext": "dext", "hprec": "hprec", "mprec": "mprec", "move": "speed"}
 
@@ -962,6 +962,18 @@ static func profile_live_stats(battle: Object, units: Dictionary, i: int) -> Dic
 	var now: Dictionary = battle.types[battle.utype[i]]
 	var base: Variant = units.get(battle.type_ids[battle.utype[i]]) if battle.utype[i] < battle.type_ids.size() else null
 	var raw: Variant = (now.get("profile", {}) as Dictionary).get("stats") if now.get("profile") is Dictionary else null
+	# 部隊共有用の型は元の兵種表に無い。元値0に隊長の固定値を足した場合も、
+	# 比では表せない。戦闘中の一時強化を含む値を使い、歩行だけマス/秒から戻す。
+	if raw is Dictionary and now.has("classic_move_scale") and battle.native.has_method("get_unit_stats"):
+		var names: Array = DataLoader.UnitStats.STAT_NAMES
+		var values: PackedFloat32Array = battle.native.get_unit_stats()
+		var offset := i * names.size()
+		if offset + names.size() <= values.size():
+			for key: String in PROFILE_LIVE_KEYS:
+				var scale := float(now.classic_move_scale) if key == "move" else 1.0
+				if scale > 0.0 and raw.has(key):
+					out[key] = values[offset + names.find(key)] / scale
+			return out
 	if not base is Dictionary or not raw is Dictionary:
 		return out
 	for key: String in PROFILE_LIVE_KEYS:
