@@ -3,7 +3,9 @@
 ```scope
 allow: prototypes/09_strategy/scripts/strategy/cutscene_editor.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_lane_drop.gd
+allow: prototypes/09_strategy/scripts/strategy/cutscene_key_tools.gd
 allow: prototypes/09_strategy/tests/editor_issue_1645_split_drop.gd
 allow: docs/codex/reports/2026-12-15_ISSUE-1645-split-drop.md
 allow: docs/codex/reports/images/issue-1645-split-drop.png
 ```
+分割片を追い越した接点でも、移動差が境界から計算されたときは丸めで重ならないようにする。
