@@ -8,6 +8,7 @@
 #     右下：顔（作者の希望、#2116）
 extends PanelContainer
 
+const SkillDetail := preload("res://scripts/unit_skill_detail.gd")
 const UnitProfile := preload("res://scripts/unit_profile.gd")
 const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 
@@ -65,7 +66,9 @@ func show_unit(def: Dictionary, attributes: Dictionary, rules: Dictionary, live 
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(right)
-	right.add_child(_skill_icons(m.skills))
+	var detail := SkillDetail.new(_font)
+	right.add_child(_skill_icons(m.skills, detail))
+	right.add_child(detail)
 	for pair: Array in [["リーダースキル：", m.leader_skills], ["アシストスキル：", m.assist_skills]]:
 		if not (pair[1] as Array).is_empty():
 			right.add_child(_label(String(pair[0]) + "、".join(PackedStringArray(pair[1])), 13, LABEL_COLOR, true))
@@ -152,8 +155,8 @@ func _stats_box(m: Dictionary) -> Control:
 	return box
 
 
-# 技のアイコンを並べる。アイコンの無い技は名前の札。マウスを重ねると技の名前。
-func _skill_icons(skills: Array) -> Control:
+# 技のアイコンを並べる。アイコンの無い技は名前の札。マウスを重ねると技の名前、クリックでその技の詳細。
+func _skill_icons(skills: Array, detail: SkillDetail = null) -> Control:
 	var grid := GridContainer.new()
 	grid.columns = ICON_COLUMNS
 	for skill: Dictionary in skills:
@@ -184,6 +187,9 @@ func _skill_icons(skills: Array) -> Control:
 			tag.clip_text = true
 			cell = tag
 		cell.tooltip_text = String(skill.get("tooltip", skill.name))
+		if detail != null:
+			cell.tooltip_text = String(skill.name) + "\nクリックで詳細"
+			detail.bind_cell(cell, skill)
 		cell.mouse_filter = Control.MOUSE_FILTER_STOP
 		grid.add_child(cell)
 	return grid

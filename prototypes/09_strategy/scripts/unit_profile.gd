@@ -90,6 +90,7 @@ static func skill_list(def: Dictionary) -> Array:
 		var icon: Array = icons[i] if i < icons.size() and icons[i] is Array else []
 		var row := {"name": String(names[i]), "icon": icon}
 		if i < details.size() and details[i] is Dictionary:
+			row["detail"] = details[i]
 			row["tooltip"] = _skill_tooltip(row.name, details[i])
 			# 内部処理用の無名の技が空のマスにならないよう、表示する情報がない場合だけ省く。
 			if icon.is_empty() and row.tooltip.is_empty():
