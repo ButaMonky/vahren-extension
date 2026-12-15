@@ -4,6 +4,8 @@ extends RefCounted
 
 const Builder := preload("res://scripts/test_battle_squads.gd")
 const Classic := preload("res://scripts/classic_skill.gd")
+const Party := preload("res://scripts/battle_party_skills.gd")
+var party := {}
 const STATS := ["attack","defense","hp","mp","magic","magdef","speed","dext","move","hprec","mprec","summon_max","finance"]
 var forms := {}
 var graphs := {}
@@ -16,6 +18,7 @@ func load_for(file: String) -> void:
 	graphs = {}
 	catalog = {}
 	support_images = {}
+	party = {}
 	var path := "res://data/test_levels_" + file.get_file()
 	if FileAccess.file_exists(path):
 		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -24,6 +27,12 @@ func load_for(file: String) -> void:
 			graphs = data.get("graphs", {})
 			catalog = data.get("catalog", {})
 			support_images = data.get("support_images", {})
+	var extra := "res://data/test_party_skills.json"
+	if FileAccess.file_exists(extra):
+		var table: Variant = JSON.parse_string(FileAccess.get_file_as_string(extra))
+		if table is Dictionary and file.get_file() in table.get("stages", []):
+			party = table
+			graphs.merge(party.get("graphs", {}))
 
 
 # 表示用のLv付き兵も元の系統から再計算する。分岐表の循環で固まらないようにする。
@@ -58,7 +67,27 @@ func _write(def: Dictionary, key: String, value: int) -> void:
 		def[key] = value
 
 
-func preview(units: Dictionary, slot: Dictionary) -> Dictionary:
+func _party_id(units: Dictionary, slot: Dictionary) -> String:
+	var id := _base(String(slot.get("leader", slot.get("type", ""))))
+	var edit: Dictionary = slot.get("test_edit", {})
+	return _form(id, int(edit.level), units) if edit.has("level") else id
+
+
+# 別名に置換する前に、両軍の出撃者を確定する。表示と戦闘の判定は共通。
+func party_grants(units: Dictionary, teams: Array) -> Array:
+	var rosters := []
+	for team: Array in teams:
+		var roster := {}
+		if not party.is_empty():
+			for squad: Dictionary in team:
+				for slot: Dictionary in [squad] + squad.get("troops", []):
+					if int(slot.get("count", 1)) > 0 and units.has(slot.get("leader", slot.get("type", ""))):
+						roster[_party_id(units, slot)] = true
+		rosters.append(roster)
+	return Party.grants(party, rosters)
+
+
+func preview(units: Dictionary, slot: Dictionary, active: Dictionary = {}) -> Dictionary:
 	var id := String(slot.get("leader", slot.get("type", "")))
 	var original: Dictionary = units.get(id, {})
 	var edit: Dictionary = slot.get("test_edit", {})
@@ -112,6 +141,7 @@ func preview(units: Dictionary, slot: Dictionary) -> Dictionary:
 			_write(def, key, mini(value, int(g[2])) if g[2] != null else value)
 	for key: String in edit.get("stats", {}):
 		_write(def, key, int(edit.stats[key]))
+	Party.apply_to(def, active.get(form, []), party)
 	return def
 
 
@@ -149,17 +179,21 @@ func battle_stage(stage: Dictionary, teams: Array) -> Dictionary:
 	var extra := []
 	var serial := 0
 	skills.merge(graphs)
-	for team: Array in selection:
+	var grants := party_grants(defs, selection)
+	defs.merge(party.get("summons", {}))
+	for index in selection.size():
+		var team: Array = selection[index]
+		var active: Dictionary = grants[index]
 		for squad: Dictionary in team:
 			for slot: Dictionary in [squad] + squad.get("troops", []):
 				var key := "leader" if slot.has("leader") else "type"
 				var id := String(slot[key])
 				var edit: Dictionary = slot.get("test_edit", {})
-				if edit.is_empty() and not forms.get(_base(id), {}).has("variants"):
+				if edit.is_empty() and not forms.get(_base(id), {}).has("variants") and not active.has(_base(id)):
 					continue
 				if not defs.has(id):
 					continue
-				var def := preview(defs, slot)
+				var def := preview(defs, slot, active)
 				var alias := "test_slot_%d_" % serial + id
 				serial += 1
 				while defs.has(alias):

@@ -85,6 +85,17 @@ func _run() -> void:
 			break
 	_check(not other.has("test_edit") and squad.get("test_edit") == {"level": 15}, "敵の行のみ初期化")
 	_check(picker.units == source, "元の定義は不変")
+	await process_frame
+	var before: Vector2 = picker._trees[0].global_position
+	picker._refresh_teams()
+	_check(picker._profile.visible and is_same(picker._profile_slot, other), "再構築後も敵の行を表示")
+	picker._remove_row(1)
+	await process_frame
+	_check(picker._profile.visible and not picker._profile.find_child("Edit_hp",true,false), "削除後は閲覧のみ")
+	picker._profile.hide()
+	await process_frame
+	await process_frame
+	_check(before == picker._trees[0].global_position, "詳細を閉じても配置を維持")
 	panel.free()
 	picker.free()
 	print("check_picker_edit_ui: 成功 %d、失敗 %d" % [passed, failed])

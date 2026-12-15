@@ -56,6 +56,9 @@ var _list_choice := ""   # 絞り込みで一時的に隠れても行番号で�
 var _list := ItemList.new()
 var _ids: Array[String] = []
 var _profile := UnitProfilePanel.new()
+# 同名の兵も別々に編集するため、表示中の行を辞書の同一性で追跡する。
+var _profile_slot: Dictionary = {}
+var _profile_id := ""
 var _trees: Array[Tree] = []
 var _count := SpinBox.new()
 var _seconds := SpinBox.new()   # 戦闘時間（秒）
@@ -161,6 +164,8 @@ func _build() -> void:
 	for file in _stage_files():
 		_stage_pick.add_item(file)
 	_stage_pick.item_selected.connect(func(i: int) -> void:
+		_profile.hide()
+		_profile_slot = {}
 		_load_stage(_stage_pick.get_item_text(i))
 		teams = [[], []]
 		_refresh_teams())
@@ -231,7 +236,12 @@ func _build() -> void:
 	left.add_child(_list)
 	_profile.set_font(_font)
 	_profile.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	cols.add_child(_profile)
+	# 初回選択や手動で閉じた時も、追加ボタンと部隊欄を横移動させない。
+	var space := Control.new()
+	space.custom_minimum_size = UnitProfilePanel.PANEL_SIZE
+	cols.add_child(space)
+	space.add_child(_profile)
+	_profile.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for team in 2:
 		cols.add_child(_team_column(team))
 
@@ -403,6 +413,8 @@ func _selected_unit() -> String:
 func _show_selected(_index: int) -> void:
 	var id := _selected_unit()
 	if units.has(id):
+		_profile_slot = {}
+		_profile_id = id
 		_profile.show_unit(units[id], attributes, rules)
 
 
@@ -418,22 +430,25 @@ func _show_tree_unit(team: int) -> void:
 		if int(at[1]) >= squad.troops.size():
 			return
 		var slot: Dictionary = squad if int(at[1]) < 0 else squad.troops[int(at[1])]
-		var preview := _edits.preview(units, slot)
-		var given := _given_for_preview(squad, int(at[1]), preview)
+		var active: Dictionary = _edits.party_grants(units, teams)[team]
+		var preview := _edits.preview(units, slot, active)
+		var given := _given_for_preview(squad, int(at[1]), preview, active)
 		var edited: Dictionary = slot.get("test_edit", {}).duplicate(true)
 		edited["current_level"] = edited.get("level", preview.get("profile", {}).get("level", preview.get("level", 1)))
+		_profile_slot = slot
+		_profile_id = String(at[2])
 		_profile.show_unit(preview, attributes, rules, {"given": given, "team_index": team,
 			"edited": edited, "edit_number": _edit_number.bind(team, slot)})
 
 
 # 編集済みのレベル・習得技・印で判定する。同じ兵種が異なるレベルで複数行に
 # 入るので、表示対象の部隊だけを行番号で分ける。戦闘用の兵種表は書き換えない。
-func _given_for_preview(squad: Dictionary, troop: int, selected: Dictionary) -> Array:
+func _given_for_preview(squad: Dictionary, troop: int, selected: Dictionary, active: Dictionary = {}) -> Array:
 	var local := {"leader": "-1", "troops": []}
 	var defs := {}
 	for index in range(-1, squad.troops.size()):
 		var slot: Dictionary = squad if index == -1 else squad.troops[index]
-		defs[str(index)] = selected if index == troop else _edits.preview(units, slot)
+		defs[str(index)] = selected if index == troop else _edits.preview(units, slot, active)
 		if index >= 0:
 			local.troops.append({"type": str(index)})
 	var skills: Dictionary = stage.get("_battle_transform_skills", {})
@@ -598,8 +613,8 @@ func _remove_item(team: int, item: TreeItem) -> void:
 
 
 func _refresh_teams() -> void:
-	# 削除された行を詳細パネルから変更できないようにする。
-	_profile.hide()
+	var keep := _profile.visible and not _profile_slot.is_empty()
+	var restored := false
 	for team in 2:
 		var tree := _trees[team]
 		tree.clear()
@@ -611,12 +626,25 @@ func _refresh_teams() -> void:
 			row.set_text(0, _slot_text(squad))
 			_set_tree_icon(row, String(squad.leader), team)
 			row.set_metadata(0, [s, -1, String(squad.leader)])
+			if keep and is_same(squad, _profile_slot):
+				row.select(0)
+				restored = true
 			var troops: Array = squad.troops
 			for t in troops.size():
 				var sub := tree.create_item(row)
 				sub.set_text(0, _slot_text(troops[t]))
 				_set_tree_icon(sub, String(troops[t].type), team)
 				sub.set_metadata(0, [s, t, String(troops[t].type)])
+				if keep and is_same(troops[t], _profile_slot):
+					sub.select(0)
+					restored = true
+	# 削除した行の編集コールバックは破棄し、兵種の閲覧表示に戻す。
+	if keep and not restored:
+		_profile_slot = {}
+		if units.has(_profile_id):
+			_profile.show_unit(units[_profile_id], attributes, rules)
+		else:
+			_profile.hide()
 
 
 # 味方・敵の欄の行に小さいユニット絵（その陣営の色）を付ける。
