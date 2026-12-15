@@ -474,6 +474,7 @@ class Timeline extends Control:
 	var _order_target := -1
 	var _hit_track := -1
 	var _band_layer := -1
+	var _pressed_layer := -1
 
 	func _ready() -> void:
 		var scroll := get_parent() as ScrollContainer
@@ -833,6 +834,7 @@ class Timeline extends Control:
 		_edge_scroll.begin(self, point)
 		_band_id = track.id
 		_band_layer = Layers.of(workbench.shot, track)
+		_pressed_layer = _band_layer
 		_band_action = hit
 		_band_press = point
 		_band_moved = false
@@ -1019,6 +1021,15 @@ class Timeline extends Control:
 	# マウスとキーの両方に同じ衝突・隣接端・グループ制約を適用する。
 	func _plan_band_delta(row: int, track: Dictionary, delta: float) -> int:
 		_edge_move = {}
+		var lane_drop := false
+		# 押下後に段そのものを入れ替えた場合は、元の対象の識別と確定時の検査を優先する。
+		if _band_action == BandHit.BODY and _group_ids.size() <= 1 and _band_layer != _pressed_layer \
+				and _pressed_layer == Layers.of(workbench.shot, track):
+			lane_drop = true
+			var nearest := preload("cutscene_lane_drop.gd").nearest_shift(workbench.shot, track, _band_layer, delta)
+			if nearest != delta:
+				_band_snap = {}
+				delta = nearest
 		if not _group_ids.is_empty():
 			var step := _band_layer - Layers.of(workbench.shot, track)
 			_group_plan = KeyTools.group_drag_plan(workbench.shot, _group_ids, delta, step, workbench._ctrl_bands)
@@ -1027,7 +1038,7 @@ class Timeline extends Control:
 			queue_redraw()
 			return row
 		var plan: Dictionary = workbench._band_drag_plan(track, _band_action, delta, _band_layer,
-			_band_snap.get("time", NAN), _extend_on_pan)
+			_band_snap.get("time", NAN), _extend_on_pan or lane_drop)
 		_edge_guides = plan.get("edges", {})
 		_edge_preview.clear()
 		for index: int in _edge_guides:
@@ -1048,7 +1059,7 @@ class Timeline extends Control:
 			if _band_action != BandHit.BODY:
 				if _band_guide[edge] != _band_snap.time:
 					_band_snap = {}
-			elif _band_shift != delta or Layers.overlaps(workbench.shot, _band_layer, _band_guide[0], _band_guide[1], [track.id]):
+			elif absf(_band_shift - delta) > KeyTools.TIME_EPSILON or Layers.overlaps(workbench.shot, _band_layer, _band_guide[0], _band_guide[1], [track.id]):
 				_band_snap = {}
 		queue_redraw()
 		return row
@@ -7773,7 +7784,7 @@ func _apply_single_edge(track: Dictionary, left: bool, guide: PackedFloat64Array
 
 # 物の重なりを避ける条件と、キーが収まる長さは数値欄と同じにする。
 func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, target_layer := -1,
-		snap_time := NAN, extend_on_pan := false) -> Dictionary:
+		snap_time := NAN, allow_extension := false) -> Dictionary:
 	var first := float(track.start)
 	var last := float(track.end)
 	if action != Timeline.BandHit.BODY:
@@ -7783,7 +7794,7 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 			var requested := KeyTools.frame_boundary((first if left else last) + delta, Timeline.FPS)
 			return _aligned_edge_plan(track, left, requested if is_nan(snap_time) else snap_time, linked, true)
 	var limits := _track_timing_limits(track)
-	if extend_on_pan and action == Timeline.BandHit.BODY:
+	if allow_extension and action == Timeline.BandHit.BODY:
 		limits.end_max = maxf(limits.end_max, last + delta)
 	if action != Timeline.BandHit.BODY and track.has("midpoints"):
 		limits.start_max = minf(limits.start_max, BandPoints.limit(track, true, Timeline.FPS))
