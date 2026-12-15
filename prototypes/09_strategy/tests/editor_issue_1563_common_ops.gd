@@ -72,6 +72,37 @@ func _gesture(start: Vector2, end: Vector2, button: MouseButton, alt := false) -
 	await _settle()
 
 
+func _check_ctrl_click(board: Control, stage: String) -> void:
+	var line: Control = board._timeline
+	var win := line.get_window()
+	var at := line.get_global_rect().position + Vector2(line.LABELS + 50, line.HEADER + line.row_height * 1.5)
+	var motion := InputEventMouseMotion.new()
+	motion.position = at
+	motion.alt_pressed = true
+	motion.ctrl_pressed = true
+	win.push_input(motion, true)
+	await process_frame
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = at
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		event.pressed = down
+		event.alt_pressed = true
+		event.ctrl_pressed = true
+		win.push_input(event, true)
+	await _settle()
+	var menus := _popups(board)
+	var selectable := false
+	if menus.size() == 1 and menus[0].name == &"StoryAddObjectMenu" and menus[0].get_parent().get_window() == win:
+		var popup: PopupMenu = menus[0]
+		for i in popup.item_count:
+			if popup.get_item_text(i) == "オブジェクト選択":
+				selectable = not popup.is_item_disabled(i)
+	_check(selectable, stage + "のCtrl＋Alt＋左で空白のオブジェクト選択を使える")
+	await _close_popups(board)
+
+
 func _run() -> void:
 	CommonOps.path = "user://test_issue_1563_common_ops_%d.cfg" % Time.get_ticks_usec()
 	CommonOps.load_settings()
@@ -116,19 +147,33 @@ func _run() -> void:
 	dialog.get_ok_button().pressed.emit()
 	await _settle()
 	_check(not dialog.visible and CommonOps.enabled(CommonOps.WHEEL) and CommonOps.enabled(CommonOps.ALT), "決定で両方を保存")
-	var preview: Control = board._panel_layout._panels["preview"]
-	var spot := preview.get_global_rect().position + Vector2(preview.size.x * 0.5, 40)
+	var spot := board._preview_row.clock.get_global_rect().get_center()
 	var line: Control = board._timeline
 	var blank := line.get_global_rect().position + Vector2(line.size.x * 0.8, line.HEADER + line.row_height * 2.5)
 	# 有効：中ボタンと Alt+左が、右クリックと同じメニューを開く。
 	for button: MouseButton in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_LEFT]:
 		await _gesture(spot, spot, button, button == MOUSE_BUTTON_LEFT)
 		var menus := _popups(board)
-		_check(menus.size() == 1 and menus[0].name == &"StoryPanelMenu", "下見の上で%sがパネルのメニューを開く" % NAMES[button])
+		_check(menus.size() == 1 and menus[0].name == &"StoryPanelMenu", "下見の時計で%sがパネルのメニューを開く" % NAMES[button])
+		await _close_popups(board)
+	var surface := board._preview_stage.get_global_rect().get_center()
+	for button: MouseButton in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_LEFT]:
+		await _gesture(surface, surface, button, button == MOUSE_BUTTON_LEFT)
+		_check(_popups(board).size() == 1, "映像面の%sはメニューを開く" % NAMES[button])
 		await _close_popups(board)
 	await _gesture(blank, blank, MOUSE_BUTTON_LEFT, true)
 	_check(_popups(board).size() == 1, "タイムラインの空き段で Alt+左クリックが追加メニューを開く")
 	await _close_popups(board)
+	await _check_ctrl_click(board, "統合")
+	board._panel_layout._detach("timeline")
+	await _settle()
+	_check(line.get_window() != root, "タイムラインを別窓へ")
+	await _check_ctrl_click(board, "別窓")
+	board._panel_layout._integrate("timeline")
+	await _settle()
+	_check(line.get_window() == root, "タイムラインを元の窓へ戻す")
+	await _check_ctrl_click(board, "再統合")
+	blank = line.get_global_rect().position + Vector2(line.size.x * 0.8, line.HEADER + line.row_height * 2.5)
 	# 例外：レイヤー編集（タイムライン）では中ボタンは右ボタンにならない。右ドラッグのような横移動もしない。
 	line._view_start = 0.0
 	var scroll_before: float = line._view_start
