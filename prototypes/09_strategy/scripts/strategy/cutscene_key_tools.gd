@@ -157,9 +157,10 @@ static func translate_bands(shot: Dictionary, ids: Array, shift: float, target_l
 		for sibling: Dictionary in fixed_split_parts.get(track.get("split_group", ""), []):
 			var previous_end := float(sibling.end)
 			var next_start := float(sibling.start)
-			if shift <= 0.0 and previous_end <= first and shift == previous_end - first:
+			# 別の片を追い越すと接する側が逆になる。移動前の前後関係には依存しない。
+			if shift == previous_end - first:
 				start = previous_end
-			if shift >= 0.0 and next_start >= last and shift == next_start - last:
+			if shift == next_start - last:
 				end = next_start
 		if not is_finite(start) or not is_finite(end) or start < 0.0 or end <= start or end > duration:
 			return _problem("帯「%s」を指定した時刻へ移すと演出の範囲を超えるか幅がなくなります。" % track.id)
