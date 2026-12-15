@@ -67,16 +67,22 @@ func show_unit(def: Dictionary, attributes: Dictionary, rules: Dictionary, live 
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(right)
 	var detail := SkillDetail.new(_font)
+	# 固有の技と同じ入力処理に通し、隊長・部下から受け取った技もクリックで開く。
+	# skill_list が作った表示専用配列だけに足し、編成を変えたら毎回作り直す。
+	var given: Variant = live.get("given")
+	if given is Array:
+		for pair: Variant in given:
+			if pair is Array and pair.size() >= 3 and pair[2] is Array:
+				m.skills.append_array(pair[2])
 	right.add_child(_skill_icons(m.skills, detail))
 	right.add_child(detail)
 	for pair: Array in [["リーダースキル：", m.leader_skills], ["アシストスキル：", m.assist_skills]]:
 		if not (pair[1] as Array).is_empty():
 			right.add_child(_label(String(pair[0]) + "、".join(PackedStringArray(pair[1])), 13, LABEL_COLOR, true))
 	# 部隊の中で付いた技（原作式のリーダー・アシストスキル、#2126）。live の "given"：[[見出し, [技の名前…]]…]。
-	var given: Variant = live.get("given")
 	if given is Array:
 		for pair: Variant in given:
-			if pair is Array and pair.size() == 2 and pair[1] is Array and not (pair[1] as Array).is_empty():
+			if pair is Array and pair.size() >= 2 and pair[1] is Array and not (pair[1] as Array).is_empty():
 				right.add_child(_label(String(pair[0]) + "、".join(PackedStringArray(pair[1])), 13, GIVEN_COLOR, true))
 	var resist := VBoxContainer.new()
 	resist.add_theme_constant_override("separation", 0)

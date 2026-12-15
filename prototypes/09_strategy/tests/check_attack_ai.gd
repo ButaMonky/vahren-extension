@@ -24,6 +24,8 @@ func _initialize() -> void:
 	_check(_shots([], 0.4) == [1, 1], "未指定でも HP 40% なら両軍発動")
 	_check(_shots(["cautious", "cautious"], 0.4) == [1, 1], "両軍とも慎重でも HP 40% なら発動")
 	_check(_shots(LEFT, 1.0, true)[0] == 0, "自動でも移動力 0 の標的には撃たない")
+	_check(_shots(LEFT, 1.0, true, false, true)[0] == 1, "明示指定の練習標的だけは移動力 0 でも撃つ")
+	_check(_shots(LEFT, 1.0, true, true, true)[0] == 0, "練習標的でも密集度の条件を保つ")
 	_check(_shots(LEFT, 1.0, false, true)[0] == 0, "標的の近くに 2 人中 1 人だけなら 80% 未満")
 	_check(_summons(LEFT) == 1, "自動なら満 HP でも静止した標的に対し連鎖召喚")
 	_check(_summons(RIGHT) == 0, "慎重なら満 HP では連鎖召喚を温存")
@@ -55,12 +57,14 @@ func _skill(summon: bool) -> Dictionary:
 
 
 # 新方式の move を変え、行動の速さ speed は変えない。隊形を止めて距離を保つ。
-func _battle(modes: Array, health: float, stationary: bool, sparse: bool, summon: bool) -> Sim:
+func _battle(modes: Array, health: float, stationary: bool, sparse: bool, summon: bool, practice := false) -> Sim:
 	var units: Dictionary = data.units.duplicate(true)
 	var base: Dictionary = data.units.soldier.merged({"hp": 10000, "move": 1.0, "speed": 100.0,
 		"atk": 1, "summon_max": 1, "hprec": 0}, true)
 	units["left_unit"] = base
 	units["right_unit"] = base.merged({"move": 0.0 if stationary else 1.0}, true)
+	if practice:
+		units.right_unit.test_special_target = true
 	units["child_unit"] = base.duplicate()
 	var board := Map.new()
 	board.setup(Map.blank_dict(60, 24), data.terrains, data.rules, data.objects)
@@ -92,8 +96,8 @@ func _battle(modes: Array, health: float, stationary: bool, sparse: bool, summon
 
 
 # 弾が何刻みも残っていても同じ番号なら一発と数える。
-func _shots(modes: Array, health := 1.0, stationary := false, sparse := false) -> Array:
-	var sim := _battle(modes, health, stationary, sparse, false)
+func _shots(modes: Array, health := 1.0, stationary := false, sparse := false, practice := false) -> Array:
+	var sim := _battle(modes, health, stationary, sparse, false, practice)
 	var seen := [{}, {}]
 	for tick in 600:
 		sim.step()

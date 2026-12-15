@@ -257,7 +257,10 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		s.team = team;
 		s.target = target;
 		s.cast = cast_id;
-		s.order_cursor = i;   // next_order：rush の i 発目は一覧の i 番目を出す（まとめ wiki「rush 設定して next_order = on で列挙した順」、#2101）
+		// 生成時（0x581189〜1B4、0x54901E〜045）は連射番号を next2 の候補数で割った余り。
+		// 選択時の範囲外リセットとは別。ここで折り返さないと、2周目以降はどの弾も先頭色になる。
+		const int choices = (int)part.next[CLASSIC_NEXT2].size();
+		s.order_cursor = part.vt_chain && part.next_order && choices > 0 ? i % choices : i;
 		s.pos = part.joint_skill && part.speed == 0 && part.random_space > 0 ? origin + (aim - aim0) : origin;
 		s.dir = rotate(base, degree);
 		s.w = part.w;

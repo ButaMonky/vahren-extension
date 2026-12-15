@@ -417,13 +417,29 @@ func _show_tree_unit(team: int) -> void:
 		var squad: Dictionary = squads[int(at[0])]
 		if int(at[1]) >= squad.troops.size():
 			return
-		var given := ClassicShare.given_lines(squad, units, stage.get("_battle_transform_skills", {}), int(at[1]))
 		var slot: Dictionary = squad if int(at[1]) < 0 else squad.troops[int(at[1])]
 		var preview := _edits.preview(units, slot)
+		var given := _given_for_preview(squad, int(at[1]), preview)
 		var edited: Dictionary = slot.get("test_edit", {}).duplicate(true)
 		edited["current_level"] = edited.get("level", preview.get("profile", {}).get("level", preview.get("level", 1)))
 		_profile.show_unit(preview, attributes, rules, {"given": given, "team_index": team,
 			"edited": edited, "edit_number": _edit_number.bind(team, slot)})
+
+
+# 編集済みのレベル・習得技・印で判定する。同じ兵種が異なるレベルで複数行に
+# 入るので、表示対象の部隊だけを行番号で分ける。戦闘用の兵種表は書き換えない。
+func _given_for_preview(squad: Dictionary, troop: int, selected: Dictionary) -> Array:
+	var local := {"leader": "-1", "troops": []}
+	var defs := {}
+	for index in range(-1, squad.troops.size()):
+		var slot: Dictionary = squad if index == -1 else squad.troops[index]
+		defs[str(index)] = selected if index == troop else _edits.preview(units, slot)
+		if index >= 0:
+			local.troops.append({"type": str(index)})
+	var skills: Dictionary = stage.get("_battle_transform_skills", {})
+	if not _edits.graphs.is_empty():
+		skills = skills.merged(_edits.graphs)
+	return ClassicShare.given_lines(local, defs, skills, troop)
 
 
 # 変更は編成した一行にだけ保存する。同じ兵種が別の部隊や敵軍にいても値を共有しない。

@@ -152,6 +152,8 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.reach = (float)t.get("range", 0.3);
 	u.cooldown = (float)t.get("cooldown", 1);
 	u.speed = (float)t.get("speed", 1);
+	const Variant test_target = t.get("test_special_target", false);
+	u.test_special_target = test_target.get_type() == Variant::BOOL && (bool)test_target;
 	u.radius = (float)t.get("radius", 0.5);
 	// 押し合いの半径（#1990、原作 radius_press）。0.05〜4 マスの数だけ使う。無ければ 0（radius を使う）。
 	const Variant press_value = t.get("radius_press", Variant());

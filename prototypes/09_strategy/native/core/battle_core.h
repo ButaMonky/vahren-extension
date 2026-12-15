@@ -468,6 +468,7 @@ struct UnitType {
 	int classic_skill = -1;
 	// 入口で直接召喚する技には従来の既定を残す。後続の召喚には明示した上限のみ使う。
 	bool classic_summon_max_set = false;
+	bool test_special_target = false;      // 編成テストの標的だけは移動0でも自動の必殺技を試せる。
 	int classic_summon_max = 12;   // 原作式の召喚：1人が戦闘中に呼べる数（原作の summon_max。既定は実機で見た 12、仮）
 	// 合図 HA（BATTLE-HOOKS.md §5）：この型で技を始めたら EV_CAST を出す。途中保存には入れない（復元時に登録し直す）。
 	bool notify_cast = false;

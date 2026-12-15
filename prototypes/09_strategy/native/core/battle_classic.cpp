@@ -10,6 +10,40 @@
 
 namespace vx {
 
+// 研究 §39.4（0x4E5ADE、0x4E6509）。回転し続けない縦長の静止光線を、
+// 絵の向きに沿う小さな四角の列として調べる。通常の移動弾・swing は従来どおり。
+// 単体・範囲とも候補1人につき1回だけ判定し、隣接する四角をまたいでも重ねて当てない。
+struct StationaryBeam {
+	int count = 0;
+	float half_side = 0;
+	Vec2 first, step;
+
+	StationaryBeam(const ClassicShot &shot, const ClassicPart &part) {
+		if (!part.d360 || part.func != CLASSIC_MISSILE || part.movetype != CLASSIC_MOVE_STRAIGHT ||
+				part.speed != 0 || part.rotate != 0 || shot.dir.length_sq() < 1e-6f) return;
+		const int width = std::max(32, (int)std::fabs(shot.w));
+		const int height = std::max(32, (int)std::fabs(shot.h));
+		const int divisions = height / width;
+		if (divisions < 2) return;
+		const int side = height / divisions;
+		count = std::min(100, divisions);
+		half_side = (float)(side / 2);
+		const Vec2 dir = shot.dir.normalized();
+		first = shot.pos + dir * (height / 2 - half_side);
+		step = dir * (float)-side;
+	}
+
+	bool overlaps(Vec2 center, float radius) const {
+		// Ex のユニット中心と半径から当たりの四角を作る。辺だけの接触は含めない。
+		const float reach = radius + half_side;
+		Vec2 at = first;
+		for (int i = 0; i < count; ++i, at = at + step) {
+			if (std::fabs(at.x - center.x) < reach && std::fabs(at.y - center.y) < reach) return true;
+		}
+		return false;
+	}
+};
+
 struct Battle::ClassicBridge : ClassicWorld {
 	Battle &b;
 	explicit ClassicBridge(Battle &p_b) : b(p_b) {}
@@ -75,7 +109,8 @@ struct Battle::ClassicBridge : ClassicWorld {
 			if (dx * dx + dy * dy <= rad * rad) out.push_back(o.id);
 			return;
 		}
-		if (us == 0 && !flip) {
+		const StationaryBeam beam(shot, part);
+		if (us == 0 && !flip && !beam.count) {
 			units_in_rect(shot.team, shot.pos, shot.w, shot.h, first, out);
 			return;
 		}
@@ -93,6 +128,12 @@ struct Battle::ClassicBridge : ClassicWorld {
 			if (!take) continue;
 			const Vec2 p = o.pos * CLASSIC_PX;
 			const float rad = o.radius * CLASSIC_PX;
+			if (beam.count) {
+				if (!beam.overlaps(p, rad)) continue;
+				out.push_back(o.id);
+				if (first) return;
+				continue;
+			}
 			const float dx = std::max(0.0f, std::abs(p.x - shot.pos.x) - shot.w * 0.5f);
 			const float dy = std::max(0.0f, std::abs(p.y - shot.pos.y) - shot.h * 0.5f);
 			if (dx * dx + dy * dy <= rad * rad) {

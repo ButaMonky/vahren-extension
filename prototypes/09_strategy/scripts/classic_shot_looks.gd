@@ -117,7 +117,9 @@ static func _stretch_from_owner(part: Dictionary) -> bool:
 	if not ((homing is bool and homing) or str(homing) == "on" or (_number(homing) and float(homing) == 180.0)):
 		return false
 	var speed: Variant = part.get("speed", 0)
-	return _number(speed) and float(speed) == 0.0 and (_on(part.get("resize_h")) or _on(part.get("resize_y"))) \
+	# 伸縮部と固定長の光線を重ねる場合も、両方に同じ投影を使う。細長さは §39.4 に合わせる。
+	var fixed_beam := _int(part.get("h"), 0) >= 2 * maxi(32, _int(part.get("w"), 32))
+	return _number(speed) and float(speed) == 0.0 and (fixed_beam or _on(part.get("resize_h")) or _on(part.get("resize_y"))) \
 			and not _on(part.get("rotate")) and _int(part.get("d360_adj"), 0) == 0
 
 
@@ -167,12 +169,13 @@ static func style(part: Dictionary) -> Dictionary:
 		out.spin = float(rotate)
 	elif _on(rotate):
 		out.face = true
-	# alpha_butt・alpha_tip：根元（絵の左端）と先（右端）の不透明度 0〜255。片方だけなら、もう片方は 255（仮）。
+	# §38.1。回転矩形だけ、元画像の上辺と下辺に現在の不透明度の百分率を掛ける。
+	# 未指定側は100%。範囲外の指定は Ex では安全のため 0〜100 に収める。
 	var butt: Variant = part.get("alpha_butt")
 	var tip: Variant = part.get("alpha_tip")
-	if _number(butt) or _number(tip):
-		out.alpha_butt = clampf(float(butt) if _number(butt) else 255.0, 0.0, 255.0) / 255.0
-		out.alpha_tip = clampf(float(tip) if _number(tip) else 255.0, 0.0, 255.0) / 255.0
+	if _d360(part) and (_number(butt) or _number(tip)):
+		out.alpha_butt = clampi(_int(butt, 100), 0, 100) / 100.0
+		out.alpha_tip = clampi(_int(tip, 100), 0, 100) / 100.0
 	# shake：数なら揺れるコマの数、on なら SHAKE_ON_FRAMES。
 	var shake: Variant = part.get("shake")
 	if _number(shake):
@@ -313,11 +316,31 @@ static func fall_heading(drop_degree: float) -> Vector2:
 	return Vector2(-sin(d), cos(d))
 
 
+# 0x54D829。回転前の左上、右上、右下、左下の順。弾の現在の不透明度に掛け、8ビットに丸める。
+static func gradient_colors(color: Color, look: Dictionary) -> PackedColorArray:
+	var alpha := roundi(color.a * 255.0)
+	var tip := Color(color, roundi(alpha * float(look.alpha_tip)) / 255.0)
+	var butt := Color(color, roundi(alpha * float(look.alpha_butt)) / 255.0)
+	return PackedColorArray([tip, tip, butt, butt])
+
+
 # 絵を1枚描く（canvas の _draw の中で呼ぶ）。center は画面の位置、size は px（原作の幅・高さ）。
-# alpha_butt・alpha_tip があれば、左端（根元）から右端（先）へ不透明度を変える。
 static func draw_image(canvas: CanvasItem, tex: Texture2D, region: Rect2, center: Vector2, size: Vector2, rot: float,
 		color: Color, look: Dictionary) -> void:
 	var half := size * 0.5
+	var scale := maxf(absf(size.x) / maxf(region.size.x, 1.0), absf(size.y) / maxf(region.size.y, 1.0))
+	# 均一色の画像は矩形のまま送る。多数の連射で各弾の頂点配列と三角形分割を毎回作らない。
+	if float(look.alpha_butt) == float(look.alpha_tip):
+		if float(look.alpha_butt) >= 0.0:
+			color.a = roundi(roundi(color.a * 255.0) * float(look.alpha_butt)) / 255.0
+		var rect := Rect2(center - half, size)
+		if rot != 0.0:
+			canvas.draw_set_transform(center, rot)
+			rect.position = -half
+		canvas.draw_texture_rect_region(scaled_texture(tex, scale), rect, region, color, false, false)
+		if rot != 0.0:
+			canvas.draw_set_transform(Vector2.ZERO)
+		return
 	var corners := [Vector2(-half.x, -half.y), Vector2(half.x, -half.y), Vector2(half.x, half.y), Vector2(-half.x, half.y)]
 	var tex_size := tex.get_size()
 	var uv0 := region.position / tex_size
@@ -326,15 +349,7 @@ static func draw_image(canvas: CanvasItem, tex: Texture2D, region: Rect2, center
 	var points := PackedVector2Array()
 	for corner: Vector2 in corners:
 		points.append(center + corner.rotated(rot))
-	var colors := PackedColorArray()
-	if float(look.alpha_butt) >= 0.0:
-		var butt := Color(color, color.a * float(look.alpha_butt))
-		var tip := Color(color, color.a * float(look.alpha_tip))
-		colors = PackedColorArray([butt, tip, tip, butt])
-	else:
-		colors = PackedColorArray([color, color, color, color])
-	var scale := maxf(absf(size.x) / maxf(region.size.x, 1.0), absf(size.y) / maxf(region.size.y, 1.0))
-	canvas.draw_polygon(points, colors, uvs, scaled_texture(tex, scale))
+	canvas.draw_polygon(points, gradient_colors(color, look), uvs, scaled_texture(tex, scale))
 
 
 # 加算で描く絵（bright）の材質。

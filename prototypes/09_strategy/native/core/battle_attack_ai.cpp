@@ -17,7 +17,9 @@ bool Battle::special_allowed(const Unit &caster, const Unit *target, const UnitT
 	// 未指定の戦場でも、後続召喚は直接召喚に合わせる。他の技は以前の判断を維持。
 	if (mode == AttackAI::Existing) return hurt;
 	if (entry.func == CLASSIC_HEAL || !target) return true;
-	if (target->fixed || types[target->type].speed <= 0.0f) return false;
+	// 編成テストで明示した標的だけ移動力の条件を免除。建物・密集度・距離は従来どおり。
+	const auto &target_type = types[target->type];
+	if (target->fixed || (target_type.speed <= 0.0f && !target_type.test_special_target)) return false;
 
 	const float distance = caster.pos.distance_to(target->pos) * CLASSIC_PX;
 	// 原作の +188h には現在の兵種の攻撃距離を代用。check 未指定時は登録済みの射程。

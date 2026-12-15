@@ -364,6 +364,7 @@ class ClassicShotLayer extends Node2D:
 	var _cam_shake := Vector2.ZERO        # そのうちの揺れの分
 
 	func _ready() -> void:
+		_group_shots()   # 生成時点で弾を持つ下見にも対応
 		for k in 5:
 			var pass_node := ClassicShotPass.new()
 			pass_node.layer = self
@@ -458,6 +459,7 @@ class ClassicShotLayer extends Node2D:
 		shots = next
 		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
 		rays = sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
+		_group_shots()
 		if had or not support_icons.is_empty() or not shots.is_empty() or not flashes.is_empty() or quiet:
 			for pass_node in passes:
 				pass_node.queue_redraw()
@@ -521,19 +523,37 @@ class ClassicShotLayer extends Node2D:
 		var d := heading.normalized() * 0.25
 		return (view.world(x + d.x, y + d.y, height) - view.world(x, y, height)).normalized()
 
-	# 鞭などの長さは戦場の距離。中心だけを投影して元の長さのまま描くと、
+	# 鞭や固定長の光線の長さは戦場の距離。中心だけを投影して元の長さのまま描くと、
 	# 伸びた分だけ根元が撃ち手の背後に出る。毎コマ現在の支点と先端を同じ縮尺で結ぶ。
 	func _stretch_vector(heading: Vector2, length_px: float) -> Vector2:
 		var d := heading.normalized() * (length_px / ClassicLooks.PX_PER_TILE)
 		return view.world(d.x, d.y, 0.0) - view.world(0.0, 0.0, 0.0)
 
+	# 通常・加算・地面・地面加算・画像加算。連射時にも全弾の分類は更新ごとに一度だけ。
+	# 順序を保ち、影だけは本体とは別に地面に登録。完全透明でも射線・判定・命中光は残す。
+	var _rows := [[], [], [], [], []]
+
+	func _group_shots() -> void:
+		for rows: Array in _rows:
+			rows.clear()
+		for i in shots.size() / ClassicLooks.SHOT_STRIDE:
+			if looks.size() >= (i + 1) * 4 and looks[i * 4 + 1] <= 0.0:
+				continue
+			var look := style_of(int(shots[i * ClassicLooks.SHOT_STRIDE]))
+			var layer := 2 if look.ground_layer else 0
+			if look.texture_add:
+				layer = 4 if ClassicLooks.texture(look.image) != null else 1
+			elif look.bright:
+				layer += 1
+			_rows[layer].append(i)
+			if layer != 2 and not look.ground and ClassicLooks.shadow and looks.size() >= (i + 1) * 4 and looks[i * 4] > SHADOW_FROM:
+				_rows[2].append(i)
+
 	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool, texture_add := false) -> void:
-		var count := shots.size() / ClassicLooks.SHOT_STRIDE
-		for i in count:
+		var layer := 4 if texture_add else (2 if ground else 0) + int(bright)
+		for i: int in _rows[layer]:
 			var k := i * ClassicLooks.SHOT_STRIDE
 			var look := style_of(int(shots[k]))
-			if texture_add and not look.texture_add:
-				continue
 			var foot_height := _foot(i)
 			var foot: Vector2 = foot_height[0]
 			var z := looks[i * 4] if looks.size() >= (i + 1) * 4 else 0.0
@@ -550,14 +570,8 @@ class ClassicShotLayer extends Node2D:
 				canvas.draw_set_transform(foot, 0.0, Vector2(1.0, 0.5))
 				canvas.draw_circle(Vector2.ZERO, clampf(maxf(shots[k + 5], shots[k + 6]) * 0.4, 3.0, 24.0), Color(0, 0, 0, 0.28 * alpha))
 				canvas.draw_set_transform(Vector2.ZERO)
-			if look.ground_layer != ground:
-				continue
-			if look.texture_add:
-				# ファイルの読込失敗時は代替線を従来の加算層で描く。
-				if not (bright or texture_add) or (ClassicLooks.texture(look.image) != null) != texture_add:
-					continue
-			elif texture_add or look.bright != bright:
-				continue
+			if layer == 2 and (not look.ground_layer or look.bright):
+				continue  # この層では影だけ
 			var base := foot - Vector2(0.0, 0.0 if look.ground else BASE_LIFT)
 			var center := base + ClassicLooks.lift(z, movetype, drop_degree)
 			var heading := Vector2(shots[k + 3], shots[k + 4])

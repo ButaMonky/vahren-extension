@@ -16,12 +16,14 @@ func _initialize() -> void:
 	var layer := View.ClassicShotLayer.new()
 	layer.view = Board.new()
 	var failures := 0
-	for edit: Dictionary in [{}, {"resize_h": -40}, {"resize_h": 0, "resize_y": 30, "homing": "on"}]:
+	for edit: Dictionary in [{}, {"resize_h": -40}, {"resize_h": 0, "resize_y": 30, "homing": "on"},
+			{"resize_h": 0, "w": 2, "h": 400}]:
 		if not Looks.style(part.merged(edit, true)).stretch_from_owner:
 			push_error("伸縮する演出の選択に失敗 %s" % edit)
 			failures += 1
 	for edit: Dictionary in [{"damage": 0}, {"homing": "fix"}, {"homing": "hold"}, {"homing": false},
-			{"speed": 0.25}, {"resize_h": 0}, {"d360": false}, {"rotate": 1}, {"center": true}]:
+			{"speed": 0.25}, {"resize_h": 0}, {"d360": false}, {"rotate": 1}, {"center": true},
+			{"resize_h": 0, "w": 64, "h": 64}]:
 		if Looks.style(part.merged(edit, true)).stretch_from_owner:
 			push_error("通常の画像まで支点を変更 %s" % edit)
 			failures += 1
@@ -35,5 +37,5 @@ func _initialize() -> void:
 				push_error("伸縮の画面上の長さが不一致 %s / %s" % [span, expected])
 				failures += 1
 	layer.free()
-	print("check_classic_stretch: 52件中、失敗 %d" % failures)
+	print("check_classic_stretch: 54件中、失敗 %d" % failures)
 	quit(1 if failures else 0)

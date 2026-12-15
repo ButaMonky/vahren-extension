@@ -13,6 +13,7 @@
 extends RefCounted
 
 const MAX_SKILLS := 32   # 兵種の欄 classic_skills と同じ上限
+const UnitProfile := preload("res://scripts/unit_profile.gd")
 
 
 # 部隊の並びと兵種の表を受け取り、技を足した写しを返す：{"squads": 部隊の並び, "unit_defs": 兵種の表}。
@@ -39,7 +40,7 @@ static func share(squads: Array, unit_defs: Dictionary, skills: Dictionary) -> D
 	return {"squads": out_squads, "unit_defs": out_defs}
 
 
-# 情報パネルに出す「付いた技」：[[見出し, [技の名前…]]…]。troop が −1 なら隊長（部下から付く技）、
+# 情報パネルに出す「付いた技」：[[見出し, [技の名前…], 任意の表示行]…]。troop が −1 なら隊長（部下から付く技）、
 #   0 以上なら部隊の troop 番目の部下（隊長から付く技）。付く技が無ければ []。
 static func given_lines(squad: Dictionary, unit_defs: Dictionary, skills: Dictionary, troop: int) -> Array:
 	var out := share([squad], unit_defs, skills)
@@ -69,6 +70,8 @@ static func given_lines(squad: Dictionary, unit_defs: Dictionary, skills: Dictio
 	for id: String in before_ids:
 		had[base_id(id)] = true
 	var names: Array = []
+	var rows := []
+	var sources: Variant = null
 	for id: String in after_ids:
 		if id.is_empty() or had.has(base_id(id)):
 			continue
@@ -76,7 +79,34 @@ static func given_lines(squad: Dictionary, unit_defs: Dictionary, skills: Dictio
 		var name := String(skill.get("name", id)) if skill is Dictionary else id
 		if not name in names:
 			names.append(name)
-	return [[label, names]] if not names.is_empty() else []
+		# 同名の別技と台詞なしの写しがある。表示名ではなく、実際に渡された技の
+		# 入口IDで付与元のアイコンと詳細を拾う。古いデータでは名前の行だけ残す。
+		if sources == null:
+			sources = _given_sources(squad, unit_defs, troop)
+		var entry := String(skill.get("entry", "")) if skill is Dictionary else ""
+		for key: String in [entry, base_id(id)]:
+			if not key.is_empty() and sources.has(key):
+				rows.append(sources[key])
+				break
+	if names.is_empty():
+		return []
+	return [[label, names]] if rows.is_empty() else [[label, names, rows]]
+
+
+static func _given_sources(squad: Dictionary, defs: Dictionary, troop: int) -> Dictionary:
+	var rows := {}
+	var donors: Array = squad.get("troops", []) if troop < 0 else [{"type": squad.get("leader", "")}]
+	for donor: Variant in donors:
+		if not donor is Dictionary:
+			continue
+		var source: Variant = defs.get(String(donor.get("type", "")))
+		if not source is Dictionary:
+			continue
+		for row: Dictionary in UnitProfile.skill_list(source):
+			var key := String(row.get("detail", {}).get("id", ""))
+			if not key.is_empty() and not rows.has(key):
+				rows[key] = row
+	return rows
 
 
 # 技 ID の「同じ技」の名前（"__" より前）。
