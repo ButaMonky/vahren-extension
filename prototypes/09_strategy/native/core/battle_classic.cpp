@@ -41,7 +41,9 @@ struct Battle::ClassicBridge : ClassicWorld {
 			flip = b.vt_roll(100) < b.rules.vt.confusion_miss;
 		}
 		// 飛んでいく回復の弾（#2198）：選んだ味方（目標）にだけ当たる。目標が倒れていれば何もしない。
-		if (part.func == CLASSIC_HEAL && part.speed != 0.0f && us == 0) {
+		//   技の入口の回復（resolve_classic_heal が出した弾）だけ。次の部品としての回復は今までどおり範囲で当たる。
+		if (part.func == CLASSIC_HEAL && part.speed != 0.0f && us == 0 && shot.skill >= 0
+				&& shot.skill < (int)b.classic_book.skills.size() && b.classic_book.skills[shot.skill].entry == shot.part) {
 			if (shot.target < 0 || shot.target >= (int)b.units.size() || !b.units[shot.target].alive) return;
 			const Unit &o = b.units[shot.target];
 			const Vec2 p = o.pos * CLASSIC_PX;
