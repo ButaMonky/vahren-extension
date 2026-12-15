@@ -8,6 +8,110 @@ func _insert(board: Control, at := 1.25) -> Window:
 	return root.find_child("StoryInsertFrames", true, false)
 
 
+# OK の直属の吹き出しを、取得用の文字列とは別に調べる。
+func _visible_reason(button: Button) -> String:
+	for panel in button.get_children(true):
+		if panel is PopupPanel and panel.visible and panel.theme_type_variation == &"TooltipPanel":
+			for label in panel.get_children(true):
+				if label is Label:
+					return label.text
+	return ""
+
+
+# 埋め込み窓の OK を指してからは、入力欄やチェック欄をキーだけで操作する。
+func _point_at(dialog: Window, control: Control) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = Vector2(dialog.position) + control.get_global_rect().get_center()
+	motion.global_position = motion.position
+	motion.relative = Vector2.RIGHT
+	root.push_input(motion, true)
+	await _settle()
+
+
+# 文字の入力とスペースによる伸長切替を、同じ窓で試す。
+func _type_in(dialog: Window, value: String) -> void:
+	for letter in value:
+		for down in [true, false]:
+			var event := InputEventKey.new()
+			event.keycode = letter.unicode_at(0)
+			event.unicode = event.keycode
+			event.pressed = down
+			dialog.push_input(event, true)
+	await _settle()
+	await _settle()
+
+
+# 施錠した右片と重なる伸長を拒否した後、訂正時の表示と再確定の結果を照合する。
+func _correct_insert(board: Control, mode: String, path: String) -> void:
+	board.edit_shot({"duration":3.0, "layer_order":"free", "tracks":[
+		{"id":"a","kind":"text","layer":1,"split_group":"a","start":0.0,"end":1.0,"properties":{"text":"左"}},
+		{"id":"b","kind":"text","layer":3,"split_group":"a","start":1.5,"end":2.5,"locked":true,"properties":{"text":"右"}}]})
+	board.seek(0.0)
+	await _settle()
+	var before: Dictionary = board.shot.duplicate(true)
+	var dialog := await _insert(board, 0.5)
+	_set_count(dialog, "60")
+	dialog.stretch.button_pressed = true
+	await _apply(dialog)
+	_check(is_instance_valid(dialog) and dialog.visible, "伸長の重複は窓を閉じず拒否")
+	if not is_instance_valid(dialog) or not dialog.visible:
+		return
+	var reason: String = dialog.ok.get_tooltip()
+	_check(reason.contains("分割グループ") and reason.contains("重な"), "重複の理由")
+	if mode == "コマ":
+		_set_count(dialog, "060")
+		_check(dialog.ok.get_tooltip() == reason, "同じコマ数なら案内を保持")
+		_set_count(dialog, "-1")
+		_check(dialog.ok.disabled and dialog.ok.get_tooltip().is_empty(), "無効入力で旧案内だけ消す")
+		_set_count(dialog, "60")
+		await _apply(dialog)
+		_check(dialog.ok.get_tooltip() == reason, "再拒否で案内を戻す")
+	var focus: Control = {"コマ":dialog.frames, "秒":dialog.seconds, "伸長":dialog.stretch}[mode]
+	focus.grab_focus()
+	if focus is LineEdit:
+		focus.edit()
+		focus.select_all()
+	await _point_at(dialog, focus)
+	await _point_at(dialog, dialog.ok)
+	await create_timer(0.95).timeout
+	await _settle()
+	_check(_visible_reason(dialog.ok) == reason and not reason.is_empty(), mode + "：拒否理由の実表示")
+	if path and mode == "コマ":
+		root.get_texture().get_image().save_png(path.get_basename() + "-refused-%d.png" % root.size.y)
+	await _type_in(dialog, {"コマ":"30", "秒":"0.5", "伸長":" "}[mode])
+	_check(focus.has_focus() and not dialog.ok.disabled and dialog.gui_get_hovered_control() == dialog.ok,
+		mode + "：入力先とOK上のマウス位置を保持")
+	_check(dialog.ok.get_tooltip().is_empty(), mode + "：訂正した条件に古い案内を返さない")
+	_check(_visible_reason(dialog.ok).is_empty(), mode + "：マウスを動かさず古い吹き出しが消える")
+	if path and mode == "コマ":
+		root.get_texture().get_image().save_png(path.get_basename() + "-corrected-%d.png" % root.size.y)
+	_check(board.shot == before and board.time == 0.0 and board._history.is_empty(), "拒否・訂正では作品と履歴不変")
+	if mode == "コマ":
+		_check(dialog.frames.text == "30" and dialog.seconds.text == "0.5", "キーで30コマへ訂正")
+		_set_count(dialog, "45")
+		await _apply(dialog)
+		_check(dialog.ok.get_tooltip() == reason and board.shot == before, "別の重複も拒否して理由を再設定")
+		await _point_at(dialog, focus)
+		await _point_at(dialog, dialog.ok)
+		await create_timer(0.95).timeout
+		await _settle()
+		_check(_visible_reason(dialog.ok) == reason, "再拒否して戻ると再表示")
+		_set_count(dialog, "30")
+	if mode == "伸長":
+		_check(not dialog.stretch.button_pressed, "伸長だけを解除")
+	else:
+		_check(dialog.frames.text == "30" and dialog.seconds.text == "0.5", "訂正した秒とコマの連動")
+	await _apply(dialog)
+	_check(not is_instance_valid(dialog) or not dialog.visible, mode + "：訂正後の確定")
+	if mode == "伸長":
+		_check(board.shot == before and not board.undo_edit(), "伸長解除では変更も履歴もなし")
+	else:
+		var after: Dictionary = board.shot.duplicate(true)
+		_check(after.tracks[0].end == 1.5 and after.tracks[1] == before.tracks[1], "左だけ伸長して右は施錠を維持")
+		_check(board.undo_edit() and board.shot == before and not board.undo_edit()
+			and board.redo_edit() and board.shot == after, "訂正後の確定だけを一度で取消・再実行")
+
+
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.gui_embed_subwindows = true
@@ -103,6 +207,8 @@ func _run() -> void:
 				await _settle()
 			_check(not rejected and board.undo_edit() and board.shot == before and board.redo_edit() and board.shot == moved,
 				"分割後の挿入を一度で取消・再実行")
+		for mode in ["コマ","秒","伸長"]:
+			await _correct_insert(board, mode, path)
 		board.free()
 	print("空のフレームを挿入 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))

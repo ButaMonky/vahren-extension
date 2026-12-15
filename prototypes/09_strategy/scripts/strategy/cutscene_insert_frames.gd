@@ -29,7 +29,23 @@ func _open() -> void:
 	stretch.text = "基準フレーム上のオブジェクトを伸長する"
 	stretch.position = Vector2(9, 65)
 	_style(stretch)
+	stretch.toggled.connect(func(_on: bool): _clear_refusal())
 	add_child(stretch)
+
+
+# 条件が変わったら、OK の旧理由だけを消す。マウスが静止中は文字列を消しても表示済みの吹き出しが残る。
+func _clear_refusal() -> void:
+	var reason := ok.tooltip_text
+	if reason.is_empty():
+		return
+	ok.tooltip_text = ""
+	for panel in ok.get_children(true):
+		if not panel is PopupPanel or panel.theme_type_variation != &"TooltipPanel":
+			continue
+		for label in panel.get_children(true):
+			if label is Label and label.theme_type_variation == &"TooltipLabel" and label.text == reason.strip_edges():
+				panel.queue_free()
+				return
 
 
 func _change(text: String, by_frame: bool) -> void:
@@ -37,7 +53,10 @@ func _change(text: String, by_frame: bool) -> void:
 	var valid := value.is_valid_int() if by_frame else value.is_valid_float()
 	var count: float = value.to_float() * (1.0 if by_frame else board.MARKER_FPS)
 	ok.disabled = not valid or not is_finite(count) or count < 0 or count > 2147483647.0
+	var previous := _count
 	_count = 0 if ok.disabled else floori(count + EPS)
+	if ok.disabled or _count != previous:
+		_clear_refusal()
 	if by_frame:
 		seconds.text = "" if ok.disabled else String.num(_count / float(board.MARKER_FPS), 6).trim_suffix(".0")
 	else:

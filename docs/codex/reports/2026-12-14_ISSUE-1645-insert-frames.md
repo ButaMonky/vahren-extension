@@ -36,3 +36,34 @@ Windows / Godot 4.7.2、ヘッドレス・無音、画面寸法は論理値。�
 1. 60 fps、レイヤー1に0.15〜3秒の字幕を置き、1秒で分割する。
 2. レイヤー2の先頭の空白から「空のフレームを挿入」で18コマ、伸長なしで確定する。
 3. 開始が0.45秒、分割位置が1.30秒になり、一度の取消・やり直しで両片が戻ること、通常保存後も開けることを確認する。
+
+## 2026-12-15 追補：挿入条件を訂正した後に残る拒否理由
+
+- [担当登録](https://github.com/ButaMonky/vahren-extension/issues/228#issuecomment-7720424020)・[修正前の再現](https://github.com/ButaMonky/vahren-extension/issues/1645#issuecomment-7720155742)。起点 `954446f1625dc8c186338876bd427ad0637150cc`、Windows 独立 clone `%TEMP%\dot-1645-insert-954446f1-4cd3\repo`、`dot/1645-clear-insert-refusal`。本追補と同じ変更単位。
+- `cutscene_insert_frames.gd` で実効コマ数が変わったとき、入力が無効になったとき、伸長を切り替えたときだけ、OK の古い説明を消す。Godot 4.7.2 では文字列の設定と表示済みの吹き出しが別管理のため、OK 直下の標準の吹き出しで、表示内容が旧理由と一致するものだけを閉じる。入力連動・拒否判定・確定・履歴・保存・公開関数・共通窓は変更なし。ほかの変更は `editor_issue_1645_insert_frames.gd` と本追補。
+
+### 手順と確認
+
+1. 60 fps。同じ分割グループで左片を段1の0〜1秒、施錠した右片を段3の1.5〜2.5秒に置く。段2の0.5秒で「空のフレームを挿入」。伸長ありの60コマで重複を拒否する。
+2. 入力先を選んで OK の拒否理由を表示。マウスを動かさず、30コマ、0.5秒、またはスペースで伸長なしに直す。次の確定を待たず旧理由が消え、入力先・作品・履歴は変わらない。
+3. 60→060の同値なら理由を保持し、−1は OK が無効。45コマで再拒否し、OK から離れて戻ると理由を再表示。30コマの確定では左片だけが1.5秒まで伸び、一度で取消・再実行できる。伸長なしの例は作品・履歴とも不変。
+
+2026-12-15 10:55〜10:59 JST、Windows / Godot 4.7.2、隔離デスクトップ・OpenGL・Dummy 音声、論理寸法1920×1080と1366×768。空白メニューと OK の信号、Godot のマウス移動・キー入力、案内の取得値と実際の吹き出しを別々に確認。
+
+|試験|成功|失敗|
+|---|---:|---:|
+|製品変更前・追加試験込み|124|14（各寸法で旧案内の取得3・実表示3・無効入力1）|
+|製品変更後・同じ専用試験|138|0|
+|1645_blank_menu|79|0|
+|1645_interval_length|38|0|
+
+修正後の実描画は計255成功、各終了0、標準エラー0。製品と専用試験の構文検査も終了0。デスクトップ切替・試験の前面化なし。描画待ちを置き換えた修正前のヘッドレス予備試験は、マウス位置や表示を判定できず集計外。再拒否後にマウスを動かさない場合の自動再表示、物理入力、別DPI、AviUtl2での同じ拒否条件は未確認。独立コード査読で阻害指摘なし。CI と統合後の確認は提出後。
+
+### 追補の範囲検査
+
+~~~text
+OK  docs/codex/reports/2026-12-14_ISSUE-1645-insert-frames.md（いつでも可：docs/codex/reports/**）
+OK  prototypes/09_strategy/scripts/strategy/cutscene_insert_frames.gd（許可：prototypes/09_strategy/scripts/strategy/cutscene_insert_frames.gd）
+OK  prototypes/09_strategy/tests/editor_issue_1645_insert_frames.gd（許可：prototypes/09_strategy/tests/editor_issue_1645_insert_frames.gd）
+結果：OK 3 件、NG 0 件
+~~~
