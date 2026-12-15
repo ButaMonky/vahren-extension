@@ -67,9 +67,17 @@ static func space_blank(menu: PopupMenu) -> void:
 	var media := _named_child(menu,"メディアオブジェクトを追加")
 	if media:
 		_space_column(media,22,true)
+		media.visibility_changed.connect(_overlap_right.bind(menu, media, 1))
 		var control := _named_child(media,"オブジェクト制御")
 		if control:
 			_space_column(control,36,true)
+			control.visibility_changed.connect(_overlap_right.bind(media, control, 6))
+
+
+# 実機の右開きで重なる外枠分。左開きや画面端で補正済みの座標には触れない。
+static func _overlap_right(parent: PopupMenu, child: PopupMenu, pixels: int) -> void:
+	if child.visible and child.position.x == parent.position.x + parent.size.x:
+		child.position -= Vector2i(pixels, 0)
 
 
 static func _named_child(menu: PopupMenu, label: String) -> PopupMenu:
@@ -81,9 +89,19 @@ static func _named_child(menu: PopupMenu, label: String) -> PopupMenu:
 
 static func _space_column(menu: PopupMenu, extra: int, indent: bool) -> void:
 	var panel := _shared.get_stylebox("panel","PopupMenu").duplicate() as StyleBoxFlat
-	panel.content_margin_left = 16
-	panel.content_margin_right = 13
+	panel.border_color = Color("e5e5e5")
+	panel.set_border_width_all(2)
+	panel.content_margin_left = 8
+	panel.content_margin_right = 8
 	menu.add_theme_stylebox_override("panel",panel)
+	menu.add_theme_color_override("font_disabled_color", Color("9f9f9f"))
+	# 背景を左右8pxまで広げ、文字と矢印は項目の内側の余白で元の位置を保つ。
+	menu.add_theme_constant_override("item_start_padding", menu.get_theme_constant("item_start_padding") + 8)
+	menu.add_theme_constant_override("item_end_padding", menu.get_theme_constant("item_end_padding") + 5)
+	var rule := _shared.get_stylebox("separator", "PopupMenu").duplicate() as StyleBoxLine
+	rule.grow_begin = -5
+	rule.grow_end = 0
+	menu.add_theme_stylebox_override("separator", rule)
 	# 最長項目の後ろに余白を置き、追加した項目が長ければ自然に広げる。
 	var has_branch := false
 	for i in menu.item_count:
@@ -98,7 +116,7 @@ static func _space_column(menu: PopupMenu, extra: int, indent: bool) -> void:
 			_spaced_arrows[extra] = ImageTexture.create_from_image(padded)
 		menu.add_theme_icon_override("submenu",_spaced_arrows[extra])
 	else:
-		menu.add_theme_constant_override("item_end_padding",2+extra)
+		menu.add_theme_constant_override("item_end_padding",7+extra)
 	if indent:
 		menu.add_theme_constant_override("indent",16)
 		for i in menu.item_count:
