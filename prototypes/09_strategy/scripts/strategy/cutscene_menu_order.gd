@@ -3,6 +3,8 @@
 # メニューごとに別の user:// ファイルへ保存する。ファイルが無い間は元の並びのまま。
 extends RefCounted
 
+# ファイル名に使えない区切りで、同名の帯とは別に順序・表示を保存する。
+const EFFECT_PREFIX := "effect:"
 const Settings := preload("cutscene_curve_menu_settings.gd")
 # 保存名 → 設定画面の題名（AviUtl2 の設定メニューの項目名）。
 const MENUS := {
@@ -47,7 +49,7 @@ static func open(board: Control, key: String) -> ConfirmationDialog:
 	var node_name := "StoryMenuSettings_" + key
 	var dialog := board.get_node_or_null(NodePath(node_name)) as ConfirmationDialog
 	if dialog == null:
-		dialog = Settings.new()
+		dialog = Settings.new(key == "object")
 		dialog.name = node_name
 		dialog.title = MENUS[key]
 		board.add_child(dialog)
@@ -55,17 +57,31 @@ static func open(board: Control, key: String) -> ConfirmationDialog:
 	# 未保存の項目には、元のメニューでの階層をラベル欄に入れておく。
 	var items := entries(key, found.labels, found.defaults)
 	for i in mini(items.size(), dialog.rows.get_child_count()):
-		dialog.rows.get_child(i).get_child(2).text = items[i].folder
+		var row: Node = dialog.rows.get_child(i)
+		row.get_child(2).text = items[i].folder
+		var id: String = items[i].name
+		if key == "object" and id.begins_with(EFFECT_PREFIX):
+			var label := id.trim_prefix(EFFECT_PREFIX)
+			row.set_meta(&"menu_key", id)
+			row.get_child(1).text = label
+			row.get_child(1).tooltip_text = label + "（フィルタ効果）"
+			row.get_child(0).accessibility_name = label + "を表示"
+			row.get_child(2).accessibility_name = label + "のラベル"
 	return dialog
 
 
 # 余白メニューの JSON の枝（["名前", [子...]] か "名前" の並び）を設定どおりに組み直す。
-static func object_tree(branch: String, tree: Array) -> Array:
+static func object_tree(branch: String, tree: Array, effects := {}) -> Array:
 	if branch not in OBJECT_BRANCHES or not FileAccess.file_exists(file("object")):
 		return tree
 	var labels := []
 	var defaults := {}
 	_leaves(tree, "", labels, defaults)
+	for i in labels.size():
+		var name: String = labels[i]
+		if effects.has(name):
+			labels[i] = EFFECT_PREFIX + name
+			defaults[labels[i]] = defaults[name]
 	var result := []
 	var folders := {}
 	for item in entries("object", labels, defaults):
@@ -80,7 +96,7 @@ static func object_tree(branch: String, tree: Array) -> Array:
 				list.append([part, children])
 				folders[path] = children
 			list = folders[path]
-		list.append(item.name)
+		list.append(item.name.trim_prefix(EFFECT_PREFIX) if not effects.is_empty() else item.name)
 	return result
 
 
@@ -187,6 +203,11 @@ static func _labels(board: Control, key: String) -> Dictionary:
 				for entry: Variant in tree:
 					if entry is Array and entry[0] == branch:
 						_leaves(preload("cutscene_alias.gd").extend_tree(branch, entry[1]), "", labels, defaults)
+			# 実機の新規効果は既定項目の後ろ。空白から追加する独立帯には混ぜない。
+			for alias: Dictionary in preload("cutscene_effect_alias.gd").registered():
+				var id: String = EFFECT_PREFIX + alias.name
+				labels.append(id)
+				defaults[id] = alias.label
 		"movement":
 			for item: Array in load(MOVEMENT_MENU).ITEMS:
 				labels.append(item[0])

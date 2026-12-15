@@ -48,7 +48,8 @@ static func _items(track: Dictionary, visual: Array, snapshots := {}) -> Array:
 				tree.append(entry)
 	elif tree.is_empty():
 		tree = _branch(BAND_MENU, FILTER)
-	return Order.object_tree(BRANCH, Alias.extend(tree, snapshots))
+	var extended := Alias.extend(tree, snapshots)
+	return Order.object_tree(BRANCH, extended, snapshots)
 
 
 # ユーザーが指定した階層名を「整列」などの編集コマンドとして解釈しない。
