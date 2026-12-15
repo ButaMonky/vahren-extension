@@ -3,6 +3,7 @@
 ```scope
 allow: prototypes/09_strategy/scripts/strategy/cutscene_band_menu.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_object_preset_menu.gd
+allow: prototypes/09_strategy/tests/editor_issue_1626_panel_layout.gd
 allow: prototypes/09_strategy/tests/editor_issue_1645_band_menu.gd
 allow: prototypes/09_strategy/tests/editor_issue_1645_object_preset_menu.gd
 allow: prototypes/09_strategy/tests/editor_issue_1645_band_layout.gd
