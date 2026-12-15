@@ -164,6 +164,7 @@ const FIGURE_FIELDS := {
 	"figure_ratio": ["縦横比", -100.0, 100.0, 0.01, 0.0],
 	"figure_line": ["ライン幅", 0.0, 4000.0, 1.0, 4000.0],
 }
+const Custom := preload("cutscene_custom_objects.gd")
 const ScreenEffects := preload("cutscene_screen_effects.gd")
 const FRAME_SOURCE_NAMES := {
 	"frame_buffer": "フレームバッファ", "previous_object": "直前オブジェクト",
@@ -529,8 +530,10 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 		if track.has("frame_source"):
 			var frame_source: Variant = track.frame_source
 			if kind != FRAME_CLIP or track.has("frame_clip") or track.has("video") or track.has("figure") \
-					or track.has("model_object") or not frame_source is Dictionary or not FRAME_SOURCE_NAMES.has(frame_source.get("type")):
+					or track.has("model_object") or not frame_source is Dictionary or not (FRAME_SOURCE_NAMES.has(frame_source.get("type")) or Custom.Fields.NAMES.has(frame_source.get("type"))):
 				return "描画元の種類を確認してください。"
+			if Custom.Fields.NAMES.has(frame_source.type) and not Custom.valid(frame_source):
+				return "カスタムオブジェクトの設定を確認してください。"
 			if frame_source.type == ScreenEffects.PARTIAL and (not FIGURE_TYPES.has(frame_source.get("mask")) or not frame_source.get("fit") is bool or not frame_source.get("invert") is bool):
 				return "部分フィルタのマスク設定を確認してください。"
 			if frame_source.type == ScreenEffects.EDGE and not frame_source.get("adjust") is bool:
@@ -814,6 +817,8 @@ static func _track_channels(track: Dictionary) -> Dictionary:
 	var source: String = track.get("frame_source", {}).get("type", "")
 	if ScreenEffects.PROPS.has(source):
 		channels.merge(ScreenEffects.defaults(source))
+	elif Custom.Fields.NAMES.has(source):
+		channels.merge(Custom.defaults(source))
 	if track.has("figure"):
 		for field: String in FIGURE_FIELDS:
 			channels[field] = FIGURE_FIELDS[field][4]
@@ -1064,8 +1069,8 @@ static func is_discrete_channel(prop: String, value: Variant) -> bool:
 
 
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
-	if ScreenEffects.FIELDS.has(prop):
-		var field: Array = ScreenEffects.FIELDS[prop]
+	if ScreenEffects.FIELDS.has(prop) or Custom.Fields.NUMBERS.has(prop):
+		var field: Array = ScreenEffects.FIELDS.get(prop, Custom.Fields.NUMBERS.get(prop))
 		return _num(value) and value >= field[1] and value <= field[2] and (field[3] != 1.0 or value == roundf(value))
 	# 標準描画で足した項目は共通の範囲で調べる（合成の参照の位置・拡大率などは下の従来の範囲）。
 	if kind in STANDARD_DRAW_KINDS and STANDARD_DRAW_LIMITS.has(prop) and not CHANNELS.get(kind, {}).has(prop):

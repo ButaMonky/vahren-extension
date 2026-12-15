@@ -42,6 +42,7 @@ const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
 const ObjectGuide := preload("cutscene_object_guide.gd")
 const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const ColorRow := preload("res://scripts/strategy/cutscene_color_row.gd")
+const Custom := preload("cutscene_custom_objects.gd")
 const ParticleOutput := preload("cutscene_particle_output.gd")
 const PropertySlider := preload("res://scripts/strategy/cutscene_track_bar.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
@@ -3690,7 +3691,7 @@ func add_track(kind: String, insert_at := -1) -> void:
 	var video := kind == "video"
 	var figure := kind == "figure"
 	var is_model := kind == "model_object"
-	var source_type := kind if Cuts.FRAME_SOURCE_NAMES.has(kind) else ""
+	var source_type := kind if Cuts.FRAME_SOURCE_NAMES.has(kind) or Custom.Fields.NAMES.has(kind) else ""
 	var media := video or figure or is_model or not source_type.is_empty()
 	if media:
 		kind = Cuts.FRAME_CLIP
@@ -3711,7 +3712,9 @@ func add_track(kind: String, insert_at := -1) -> void:
 		track.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
 	if not source_type.is_empty():
 		track.frame_source = {"type": source_type}
-		if Cuts.ScreenEffects.PROPS.has(source_type):
+		if Custom.Fields.NAMES.has(source_type):
+			Custom.initialize(track)
+		elif Cuts.ScreenEffects.PROPS.has(source_type):
 			Cuts.ScreenEffects.initialize(track)
 		elif source_type == "frame_buffer":
 			track.frame_source.merge({"keep_alpha": true, "clear_buffer": false})
@@ -5183,7 +5186,7 @@ func _object_kind_name(track: Dictionary) -> String:
 	if track.has("clear_audio_buffer"):
 		return "オーディオバッファ"
 	if track.has("frame_source"):
-		return Cuts.FRAME_SOURCE_NAMES[track.frame_source.type]
+		return Cuts.FRAME_SOURCE_NAMES.get(track.frame_source.type, Custom.Fields.NAMES.get(track.frame_source.type, ""))
 	if track.has("model_object"):
 		return "モデルファイル"
 	if track.has("figure"):
@@ -5192,6 +5195,10 @@ func _object_kind_name(track: Dictionary) -> String:
 
 
 func _property_title(prop: String, kind: String, track := {}) -> String:
+	if Custom.Fields.NUMBERS.has(prop):
+		return Custom.Fields.NUMBERS[prop][0]
+	if track.has("frame_source") and Custom.Fields.COLORS.get(track.frame_source.type, {}).has(prop):
+		return Custom.Fields.COLORS[track.frame_source.type][prop][0]
 	if Cuts.ScreenEffects.FIELDS.has(prop):
 		return Cuts.ScreenEffects.FIELDS[prop][0]
 	if Cuts.FIGURE_FIELDS.has(prop):
@@ -6103,6 +6110,11 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 	for prop: String in schema:
 		if not ordered.has(prop):
 			ordered.append(prop)
+	var source: String = track.get("frame_source", {}).get("type", "")
+	if Custom.Fields.NAMES.has(source):
+		# 先に標準描画、その後は色、選択肢、数値を実機の保存順で並べる。
+		ordered = ordered.filter(func(key: String) -> bool: return Cuts.STANDARD_DRAW_ORDER.has(key))
+		ordered.append_array(Custom.Fields.ORDER[source])
 	if track.kind == Cuts.GROUP_CONTROL:
 		ordered = Cuts.GROUP_FIELDS.keys()
 	for prop: String in ordered:
@@ -6116,6 +6128,9 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			_inspector.section(rows, "音声再生" if group == "playback" else heading, group)
 			if group == "object" and track.has("figure"):
 				_figure_type_row(rows, track)
+		if Custom.Fields.OPTIONS.get(source, {}).has(prop):
+			Custom.add_option(self, rows, track, prop)
+			continue
 		var title := Cuts.row_caption(track.kind, prop, _row_title(prop, track))
 		if track.has("clear_audio_buffer") and prop == "pan":
 			title = "左右"
@@ -6150,6 +6165,10 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			var slider := PropertySlider.new()
 			slider.inspector_row = true
 			slider.dash_at_zero = track.kind == "text" and prop == "reveal_speed"
+			if Custom.Fields.NUMBERS.has(prop):
+				slider.digits = step_decimals(Custom.Fields.NUMBERS[prop][3])
+				if source == "custom_wave" and Custom.WAVE_HINTS.has(title):
+					label.tooltip_text = Custom.WAVE_HINTS[title]
 			if Cuts.ScreenEffects.FIELDS.has(prop):
 				slider.digits = step_decimals(Cuts.ScreenEffects.FIELDS[prop][3])
 				if prop == "partial_blur":
@@ -6209,8 +6228,8 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 
 # 数値欄は既存の入力範囲を使い、読み込んだ値を表示の都合で丸めない。
 func _property_row_range(track: Dictionary, prop: String, value: float) -> Array[float]:
-	if Cuts.ScreenEffects.FIELDS.has(prop):
-		var spec: Array = Cuts.ScreenEffects.FIELDS[prop]
+	if Cuts.ScreenEffects.FIELDS.has(prop) or Custom.Fields.NUMBERS.has(prop):
+		var spec: Array = Cuts.ScreenEffects.FIELDS.get(prop, Custom.Fields.NUMBERS.get(prop))
 		return [spec[1], spec[2], spec[3]]
 	if Cuts.FIGURE_FIELDS.has(prop):
 		var field: Array = Cuts.FIGURE_FIELDS[prop]
@@ -6276,8 +6295,9 @@ func _panel_limits(track: Dictionary, prop: String, stored: float) -> Array[floa
 	if track.has("clear_audio_buffer") and prop == "pan":
 		return [-Cuts.AUDIO_PAN_LIMIT, Cuts.AUDIO_PAN_LIMIT, 0.01]
 	var limits := Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, stored))
-	# 走査線と周辺ボケ光量の標準描画では、この2項目を小数3桁で保存する。
-	if prop in ["scale", "aspect"] and track.get("frame_source", {}).get("type") in [Cuts.ScreenEffects.SCAN, Cuts.ScreenEffects.EDGE]:
+	# 画面効果とカスタムオブジェクトの標準描画では、この2項目を小数3桁で保存する。
+	var source: String = track.get("frame_source", {}).get("type", "")
+	if prop in ["scale", "aspect"] and (source in [Cuts.ScreenEffects.SCAN, Cuts.ScreenEffects.EDGE] or Custom.Fields.NAMES.has(source)):
 		limits[2] = 0.001
 	return limits
 
@@ -6291,6 +6311,8 @@ func _property_slider_range(prop: String, limits: Array[float], value: float) ->
 		"text_size": usual = Vector2(1, 256)
 		"letter_spacing", "line_spacing": usual = Vector2(-100, 100)
 		"scale", "layers": usual = Vector2(0, 1000)
+		"custom_wave_res_x", "custom_wave_res_y", "custom_wave_gap_x", "custom_wave_gap_y":
+			usual = Vector2(0, 256)
 		"rotation", "rotation_x", "rotation_y": usual = Vector2(-180, 180)
 	return [maxf(limits[0], minf(usual.x, value)), minf(limits[1], maxf(usual.y, value))]
 
@@ -6634,6 +6656,10 @@ func _add_property_row_key(prop: String) -> void:
 
 
 # 基本の値、現在のキー、自動キーを下見の直接操作と同じ決まりで調整する。
+func _can_write_number(track: Dictionary, keys: Array, index: int) -> bool:
+	return keys.is_empty() or (_time_in_track(track, time) and (index >= 0 or _object_auto_key))
+
+
 func _edit_property_row(value: float, id: String, prop: String) -> void:
 	var track := _current()
 	if track.get("id") != id or not _property_rows.has(prop):
@@ -6641,7 +6667,7 @@ func _edit_property_row(value: float, id: String, prop: String) -> void:
 	var keys: Array = track.get("keys", {}).get(prop, [])
 	var at := _key_time(track)
 	var index := _camera_key_at(keys, at)
-	if not keys.is_empty() and (not _time_in_track(track, time) or (index < 0 and not _object_auto_key)):
+	if not _can_write_number(track, keys, index):
 		_sync_property_rows()
 		return
 	var schema: Dictionary = Cuts.settings_for(track)
