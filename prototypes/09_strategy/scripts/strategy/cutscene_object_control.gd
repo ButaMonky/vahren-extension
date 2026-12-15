@@ -1,6 +1,6 @@
 # AviUtl2 の「メディアオブジェクトを追加 > オブジェクト制御」のうち、
-# 時間制御(オブジェクト) と 画像合成(オブジェクト) の決まり（#1563 O2）。
-# 時刻の決め方と、まとめる範囲の計算だけを持つ。描くのは cutscene_sample.gd → cutscene_canvas.gd。
+# グループ制御(音声)、時間制御(オブジェクト)、画像合成(オブジェクト) の決まり（#1563 O2）。
+# 項目の定義、時刻の決め方と、まとめる範囲の計算を持つ。描くのは cutscene_sample.gd → cutscene_canvas.gd。
 # このファイルは cutscene_sample.gd を読み込まない（読み込みが輪にならないように）。
 extends RefCounted
 
@@ -12,6 +12,15 @@ const IMAGE_COMPOSITE := "image_composite"
 # 「位置」「コマ落ち」を数えるフレームの速さ（演出の時間目盛と同じ 60 フレーム/秒）。
 const FPS := 60.0
 # 項目（名前、最小、最大、きざみ、単位）。名前は本体の文字列にある名前。
+# 音声グループは出力を持たない制御帯。実機の設定欄と同じ百分率で扱う。
+const AUDIO_GROUP := "audio_group_control"
+const AUDIO_GROUP_FIELDS := {
+	"volume": ["音量", 0.0, 1000.0, 0.01, ""],
+	"pan": ["左右", -100.0, 100.0, 0.01, ""],
+	# 実機で負数と999999の保存を確認。整数の上下限は暫定。
+	"layers": ["対象レイヤー数", -2147483648.0, 2147483647.0, 1.0, ""],
+}
+const AUDIO_GROUP_DEFAULTS := {"volume": 100.0, "pan": 0.0, "layers": 0.0}
 # 並び・単位・範囲・既定は推定（未確認）。実機で確かめたらここだけ直す。
 const TIME_FIELDS := {
 	"position": ["位置", 0.0, 360000.0, 0.001, " フレーム"],
@@ -48,6 +57,8 @@ const CAMERA_KINDS := ["camera", "camera_shake"]
 
 # 種類ごとの項目の表。無い種類は空。
 static func fields(kind: Variant) -> Dictionary:
+	if kind == AUDIO_GROUP:
+		return AUDIO_GROUP_FIELDS
 	if kind == TIME_CONTROL:
 		return TIME_FIELDS
 	if kind == IMAGE_COMPOSITE:

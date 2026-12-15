@@ -174,7 +174,7 @@ const KINDS := {
 	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "text": "テキスト", "message_window": "窓", "choice": "選択画面",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", GPU_PARTICLE: "GPU粒子", COMPOSITION: "演出の参照",
-	GROUP_CONTROL: "グループ制御",
+	GROUP_CONTROL: "グループ制御", AUDIO_GROUP_CONTROL: "グループ制御(音声)",
 	TIME_CONTROL_OBJECT: "時間制御(オブジェクト)", IMAGE_COMPOSITE: "画像合成(オブジェクト)",
 	CAMERA_CONTROL: "カメラ制御",
 }
@@ -214,6 +214,7 @@ const CHANNELS := {
 	GPU_PARTICLE: {"x": 960.0, "y": 540.0, "scale": 1.0, "opacity": 1.0},
 	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
 	GROUP_CONTROL: {"x": 0.0, "y": 0.0, "z": 0.0, "rotation_x": 0.0, "rotation_y": 0.0, "scale": 1.0, "opacity": 1.0, "rotation": 0.0, "layers": 0.0},
+	AUDIO_GROUP_CONTROL: ObjectControl.AUDIO_GROUP_DEFAULTS,
 	TIME_CONTROL_OBJECT: ObjectControl.TIME_DEFAULTS,
 	IMAGE_COMPOSITE: ObjectControl.COMPOSITE_DEFAULTS,
 	CAMERA_CONTROL: CameraControl.DEFAULTS,
@@ -260,6 +261,7 @@ const PORTRAIT_FRAME_MODES := {"none": "なし", "inside": "枠内", "open_top":
 const PORTRAIT_FRAME_DEFAULT := {"mode": "none", "x": 470.0, "y": 210.0, "width": 980.0, "height": 650.0}
 # 時間制御(オブジェクト)・画像合成(オブジェクト)（#1563 O2）。決まりは cutscene_object_control.gd。
 const ObjectControl := preload("cutscene_object_control.gd")
+const AUDIO_GROUP_CONTROL := ObjectControl.AUDIO_GROUP
 const TIME_CONTROL_OBJECT := ObjectControl.TIME_CONTROL
 const IMAGE_COMPOSITE := ObjectControl.IMAGE_COMPOSITE
 
@@ -728,7 +730,7 @@ static func no_key_channels(kind: Variant) -> Array:
 		return TEXT_NO_KEY
 	if kind == "message_window":
 		return WINDOW_NO_KEY
-	if kind == GROUP_CONTROL:
+	if kind in [GROUP_CONTROL, AUDIO_GROUP_CONTROL]:
 		return GROUP_NO_KEY
 	if kind == TIME_CONTROL_OBJECT:
 		return ObjectControl.TIME_NO_KEY
@@ -1190,7 +1192,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		# バッファは音声ファイルとして再生しない。合成は後続。
 		if track.has("clear_audio_buffer"):
 			continue
-		if kind in [GROUP_CONTROL, CAMERA_CONTROL, TIME_CONTROL_OBJECT, IMAGE_COMPOSITE] or composited.has(track.id):
+		if kind in [GROUP_CONTROL, AUDIO_GROUP_CONTROL, CAMERA_CONTROL, TIME_CONTROL_OBJECT, IMAGE_COMPOSITE] or composited.has(track.id):
 			continue
 		var position := at if at >= start else float(wait_onsets.get(track.id, at))
 		var timed := not timing.is_empty() and _time_controlled(track)

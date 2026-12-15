@@ -2,7 +2,7 @@
 extends RefCounted
 
 const Cuts := preload("cutscene_sample.gd")
-const KINDS := [Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.CAMERA_CONTROL, Cuts.IMAGE_COMPOSITE]
+const KINDS := [Cuts.GROUP_CONTROL, Cuts.AUDIO_GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.CAMERA_CONTROL, Cuts.IMAGE_COMPOSITE]
 const FILL := Color("70707038")
 const EDGE := Color("707070c8")
 
