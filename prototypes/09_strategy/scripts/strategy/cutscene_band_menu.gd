@@ -23,6 +23,8 @@ const FILTER := Effects.FILTER
 static func build(board: Control, index: int, clicked := -1.0, explicit_selection := false, pointed := {}) -> PopupMenu:
 	var popup := PopupMenu.new()
 	popup.name = &"StoryBandMenu"
+	if explicit_selection:
+		popup.window_input.connect(_cancel_selection.bind(popup, board))
 	var track: Dictionary = board.shot.tracks[index]
 	var clicked_outside: bool = not board._band_selection.has(track.id)
 	# 選択外をつかむときに合流する Ctrl 選択は、右クリックの対象には含めない。
@@ -94,6 +96,21 @@ static func build(board: Control, index: int, clicked := -1.0, explicit_selectio
 		elif popup.get_item_text(i) == "整列":
 			Style._space_column(child, 36, true)
 	return popup
+
+
+# 親をEscで閉じるときだけ、Ctrlを離していれば元の設定対象に戻る。
+# 子メニューの取消・項目の実行・フォーカス移動による非表示とは区別する。
+static func _cancel_selection(event: InputEvent, popup: PopupMenu, board: Control) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo or event.keycode != KEY_ESCAPE:
+		return
+	for child in popup.get_children():
+		if child is PopupMenu and child.visible:
+			return
+	if event.ctrl_pressed:
+		popup.set_input_as_handled()
+		popup.hide()
+	elif event.is_action_pressed(&"ui_cancel", false, true) and board._ctrl_bands:
+		board._timeline._set_box_selection({})
 
 
 static func _fill(menu: PopupMenu, entries: Array, enabled := {}, track := {}, board: Control = null, ids := {}, show_switches := true) -> void:
