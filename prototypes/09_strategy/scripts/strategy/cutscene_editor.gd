@@ -42,6 +42,7 @@ const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
 const ObjectGuide := preload("cutscene_object_guide.gd")
 const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const ColorRow := preload("res://scripts/strategy/cutscene_color_row.gd")
+const ParticleOutput := preload("cutscene_particle_output.gd")
 const PropertySlider := preload("res://scripts/strategy/cutscene_track_bar.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
 const VideoObject := preload("cutscene_video_object.gd")
@@ -3679,6 +3680,10 @@ func _follow_playhead() -> void:
 
 
 func add_track(kind: String, insert_at := -1) -> void:
+	var output := kind in ["particle_output", "camera_particle_output"]
+	var camera_output := kind == "camera_particle_output"
+	if output:
+		kind = Cuts.PARTICLE
 	var audio_buffer := kind == "audio_buffer"
 	if audio_buffer:
 		kind = "audio"
@@ -3724,6 +3729,9 @@ func add_track(kind: String, insert_at := -1) -> void:
 		track.enabled = true
 	elif kind == Cuts.PARTICLE:
 		track.emitter = Cuts.EMITTER_DEFAULT.duplicate()
+		if output:
+			track.particle_output = ParticleOutput.create(camera_output)
+			track.properties.color = "#ffffffff"
 	elif kind == "text":
 		track.properties.text = "テキスト"
 	elif kind == Choice.KIND:
@@ -3745,7 +3753,7 @@ func add_track(kind: String, insert_at := -1) -> void:
 	_update_kind_choice()
 	_settings_open = true
 	select_track(index)
-	_changed(_object_kind_name(track) + "を追加" if media or audio_buffer else "トラックを追加（%s）" % Cuts.KINDS[kind], before)
+	_changed(_object_kind_name(track) + "を追加" if media or audio_buffer or output else "トラックを追加（%s）" % Cuts.KINDS[kind], before)
 
 
 # #1220：選んでいる帯（主選択）の行を、タイムラインの縦の表示範囲に入れる。見えていれば動かさない。
@@ -4752,6 +4760,8 @@ func _object_label(track: Dictionary) -> String:
 	title = String(track.get("title", "")).get_slice("\n", 0).strip_edges()
 	if not title.is_empty():
 		return title
+	if track.has("particle_output") and track.particle_output.camera:
+		return ParticleOutput.CAMERA
 	match track.kind:
 		Cuts.COMPOSITION:
 			if track.get("shot_ref") is Dictionary:
@@ -5162,10 +5172,12 @@ func _preview_track_label(track: Dictionary) -> String:
 
 
 func _has_media_settings(track: Dictionary) -> bool:
-	return track.has("clear_audio_buffer") or track.has("figure") or track.has("video") or track.has("model_object") or track.has("frame_source")
+	return track.has("particle_output") or track.has("clear_audio_buffer") or track.has("figure") or track.has("video") or track.has("model_object") or track.has("frame_source")
 
 
 func _object_kind_name(track: Dictionary) -> String:
+	if track.has("particle_output"):
+		return ParticleOutput.title(track)
 	if track.has("clear_audio_buffer"):
 		return "オーディオバッファ"
 	if track.has("frame_source"):
@@ -5846,7 +5858,12 @@ func _rebuild_fields() -> void:
 		heading.tooltip_text = "クリッピングで使う帯は通常合成です。マスク・輪郭・残像は使えません。"
 		heading.mouse_filter = Control.MOUSE_FILTER_PASS
 	var schema := _without_clip_effects(track, Cuts.settings_for(track))
-	_build_property_rows(track, schema)
+	if track.has("particle_output"):
+		heading.text = "図形 [" + kind_name + "]"
+		ParticleOutput.build(self, track)
+		_inspector.aux_start = _fields.get_child_count()
+	else:
+		_build_property_rows(track, schema)
 	schema = _without_clip_effects(track, Cuts.channels_for(track))
 	if track.kind == "camera":
 		_build_camera_path_controls()
@@ -5904,7 +5921,7 @@ func _rebuild_fields() -> void:
 		for child: Control in _fields.get_children().slice(first_input):
 			if child.visible:
 				_inspector.register_item("object", child)
-	if _has_media_settings(track) or track.kind in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.AUDIO_GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
+	if _inspector.aux_start < 0 and (_has_media_settings(track) or track.kind in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.AUDIO_GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]):
 		_inspector.aux_start = _fields.get_child_count()
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
 		_settings_open = not _settings_open

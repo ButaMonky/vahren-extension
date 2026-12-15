@@ -15,6 +15,8 @@ static func _time(seconds: float, hours: bool) -> String:
 
 static func band(board: Control, track: Dictionary) -> String:
 	var kind: String = MEDIA.get(track.kind, Cuts.KINDS.get(track.kind, track.kind))
+	if track.has("particle_output"):
+		kind = preload("cutscene_particle_output.gd").title(track)
 	if track.has("clear_audio_buffer"):
 		kind = "オーディオバッファ"
 	var title: String
