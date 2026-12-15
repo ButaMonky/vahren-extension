@@ -27,6 +27,75 @@ func _use(menu: PopupMenu, label: String) -> void:
 	await _settle()
 
 
+# OK 直属の標準吹き出しを取得文字列とは別に識別する。
+func _interval_popup(button: Button, warning: String) -> int:
+	for panel in button.get_children(true):
+		if panel is PopupPanel and panel.visible and panel.theme_type_variation == &"TooltipPanel":
+			for label in panel.get_children(true):
+				if label is Label and label.visible and label.text == warning:
+					return panel.get_instance_id()
+	return 0
+
+
+# 入力先はそのままにして、マウスを動かさず選択した数値を置き換える。
+func _type_interval(dialog: Window, value: String) -> void:
+	dialog.frames.select_all()
+	for c in value:
+		for down in [true, false]:
+			var event := InputEventKey.new()
+			event.keycode = c.unicode_at(0)
+			event.unicode = event.keycode
+			event.pressed = down
+			dialog.push_input(event, true)
+	await _settle()
+	await _settle()
+
+
+# 確定前に0コマの案内を出し、無効のままの場合と180コマに直す場合を分けて確認する。
+func _interval_warning(board: Control, before: Dictionary, path: String) -> void:
+	board.edit_shot(before.duplicate(true))
+	board.select_track(0)
+	board.seek(5.0)
+	await _settle()
+	await _use(await _context(board, 1.0), "選択区間の長さを変更")
+	var dialog := root.find_child("StoryLengthDialog", true, false) as Window
+	_check(dialog != null and dialog.visible and dialog.interval and dialog.frames.text == "300", "選択区間で開始")
+	if not dialog:
+		return
+	dialog.frames.grab_focus()
+	dialog.frames.edit()
+	await _type_interval(dialog, "0")
+	var warning: String = dialog.ok.get_tooltip()
+	_check(dialog.ok.disabled and warning == "指定した長さでは範囲に収まりません。", "0コマは無効")
+	var motion := InputEventMouseMotion.new()
+	motion.position = Vector2(dialog.position) + dialog.ok.get_global_rect().get_center()
+	motion.global_position = motion.position
+	motion.relative = Vector2.RIGHT
+	root.push_input(motion, true)
+	await create_timer(1.05).timeout
+	await _settle()
+	var popup := _interval_popup(dialog.ok, warning)
+	_check(popup != 0, "無効なOKに警告を実表示")
+	if path:
+		root.get_texture().get_image().save_png(path.get_basename() + "-warning-%d.png" % root.size.y)
+	await _type_interval(dialog, "00")
+	_check(dialog.frames.text == "00" and dialog.ok.disabled and dialog.ok.get_tooltip() == warning
+		and _interval_popup(dialog.ok, warning) == popup, "無効のままなら同じ警告を残す")
+	await _type_interval(dialog, "180")
+	_check(dialog.frames.has_focus() and dialog.gui_get_hovered_control() == dialog.ok, "入力先とOK上のマウスを保持")
+	_check(dialog.seconds.text == "3" and not dialog.ok.disabled and dialog.ok.get_tooltip().is_empty(), "訂正後のOKは有効で案内なし")
+	_check(_interval_popup(dialog.ok, warning) == 0, "訂正後はマウスを動かさなくても表示中の警告が消える")
+	if path:
+		root.get_texture().get_image().save_png(path.get_basename() + "-valid-%d.png" % root.size.y)
+	_check(board.shot == before and board.time == 5.0 and board._history.is_empty(), "入力では作品と履歴を変更しない")
+	dialog.ok.pressed.emit()
+	await _settle()
+	var after: Dictionary = board.shot.duplicate(true)
+	_check(after.tracks[0].end == 6.0 and after.tracks[0].midpoints == [1.0,3.0,7.0], "訂正後に終点と後続点を移動")
+	_check(board.undo_edit() and board.shot == before and not board.undo_edit()
+		and board.redo_edit() and board.shot == after, "区間の訂正後も一括で取消・再実行")
+
+
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.gui_embed_subwindows = true
@@ -119,6 +188,7 @@ func _run() -> void:
 		dialog.ok.pressed.emit()
 		await _settle()
 		_check(board._current().end == board.shot.duration and board.Cuts.validate(board.shot).is_empty(), "端数があっても尺ぴったり")
+		await _interval_warning(board, before, path)
 		board.free()
 	print("区間長 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
