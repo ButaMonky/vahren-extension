@@ -142,10 +142,11 @@ var _frames := 0
 
 func _process(_delta: float) -> bool:
 	_frames += 1
-	if _frames < 2:
+	if _frames > 2:
 		return false
-	var map: Variant = _map
-	var data := _data
+	if _frames < 2:
+		root.size = Vector2i(1800, 900)
+		return false
 	# #2122：編成画面の戦闘時間と、味方・敵の欄の絵・右クリックで外す。
 	var picker: Node = _picker
 	picker._load_stage("stage.json", true)
@@ -156,10 +157,31 @@ func _process(_delta: float) -> bool:
 	picker.teams = [[{"leader": "soldier", "troops": [{"type": "soldier", "count": 2}]}], [{"leader": "soldier", "troops": []}]]
 	picker._refresh_teams()
 	picker._seconds.value = 42
+	_check_row.call_deferred()
+	return false
+
+
+func _check_row() -> void:
+	await process_frame
+	await process_frame
+	var picker: Node = _picker
+	var map: Variant = _map
+	var data := _data
 	var row: TreeItem = picker._trees[0].get_root().get_first_child()
 	_check(row.get_icon(0) != null or picker.units.soldier.get("chip") == null, "味方の欄の行に小さいユニット絵を付ける")
 	row.get_first_child().select(0)
-	picker._trees[0].item_mouse_selected.emit(Vector2.ZERO, MOUSE_BUTTON_RIGHT)
+	# #2329 で入力後に除外するようになったので、選択信号の代わりに実際の行を押す。
+	var tree: Tree = picker._trees[0]
+	var point := tree.get_global_transform_with_canvas() * tree.get_item_area_rect(row.get_first_child()).get_center()
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_RIGHT
+		event.pressed = down
+		event.position = point
+		event.global_position = point
+		root.push_input(event, true)
+	await process_frame
+	await process_frame
 	_check((picker.teams[0][0].troops as Array).is_empty(), "右クリックで部下の行を外す")
 	var made: Dictionary = Squads.battle_stage(picker.stage, picker.teams)
 	made["time_limit_sec"] = int(picker._seconds.value)
@@ -171,7 +193,6 @@ func _process(_delta: float) -> bool:
 	picker.queue_free()
 	print("check_issue_2058_unit_picker: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
-	return true
 
 
 func _check(ok: bool, what: String) -> void:

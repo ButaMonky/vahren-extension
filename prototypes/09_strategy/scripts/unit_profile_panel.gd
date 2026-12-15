@@ -157,29 +157,33 @@ func _skill_icons(skills: Array) -> Control:
 	var grid := GridContainer.new()
 	grid.columns = ICON_COLUMNS
 	for skill: Dictionary in skills:
-		var layers: Array[Texture2D] = []
-		for path: Variant in skill.icon:
-			var tex := _texture(String(path))
-			if tex != null:
-				layers.append(tex)
-		var cell: Control
-		if layers.is_empty():
+		var cell := Control.new()
+		cell.custom_minimum_size = ICON_SIZE
+		for layer: Variant in skill.icon:
+			var path: Variant = layer.get("path") if layer is Dictionary else layer
+			if not path is String:
+				continue
+			var tex := _texture(path)
+			if tex == null:
+				continue
+			var r := TextureRect.new()
+			r.texture = tex
+			# 同じ画像を別の濃さで使えるよう、キャッシュされた画像には触れない。
+			var alpha: Variant = layer.get("alpha", 0) if layer is Dictionary else 0
+			if (alpha is int or alpha is float) and is_finite(alpha) and int(alpha) != 0:
+				r.self_modulate.a = float(int(alpha) & 255) / 255.0
+			r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			r.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			cell.add_child(r)
+		if cell.get_child_count() == 0:
+			cell.free()
 			var tag := _label(String(skill.name).left(3), 11, Color.WHITE)
 			tag.custom_minimum_size = ICON_SIZE
 			tag.clip_text = true
 			cell = tag
-		else:
-			cell = Control.new()
-			cell.custom_minimum_size = ICON_SIZE
-			for tex in layers:
-				var r := TextureRect.new()
-				r.texture = tex
-				r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-				r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-				r.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-				r.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				cell.add_child(r)
-		cell.tooltip_text = String(skill.name)
+		cell.tooltip_text = String(skill.get("tooltip", skill.name))
 		cell.mouse_filter = Control.MOUSE_FILTER_STOP
 		grid.add_child(cell)
 	return grid
