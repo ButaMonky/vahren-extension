@@ -12,6 +12,7 @@ const FILTER := "フィルタオブジェクトを追加"
 const OPTIONS := "オプション"
 const CLICK := "プレビュー再生をクリックで停止"
 const SWITCHES := {
+	"空のシーンへのドラッグ＆ドロップ時にシーン設定を合わせる": "adjust_scene_by_drop",
 	"動画ファイルのドラッグ＆ドロップ時に音声を分離": "separate_video_audio",
 	"対象レイヤー範囲を表示": "show_control_ranges",
 	"レイヤーのロック時にオブジェクトのプレビュー編集もロック": "lock_preview_with_layer",
