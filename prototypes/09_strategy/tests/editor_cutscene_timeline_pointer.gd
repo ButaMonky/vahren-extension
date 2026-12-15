@@ -59,12 +59,24 @@ func _run() -> void:
 	_check(int(work.get_edit_history().position) == 1 and work.undo_edit(), "ドラッグは一度で取り消せる")
 	_check(is_equal_approx(float(work.shot.tracks[first].start), 1.0) and work.redo_edit(),
 		"元の開始時刻に戻り、やり直せる")
+	# 端のShiftドラッグは長さを保つ。本体のShiftドラッグだけ目盛りに吸着する。
 	edge.x = line.pixel(5.0)
 	_drag(line, edge, Vector2(line.pixel(6.13), row), true)
-	_check(is_equal_approx(float(work.shot.tracks[first].end), 6.25), "Shiftで切りのよい目盛りに吸着する")
-	edge.x = line.pixel(6.25)
-	_drag(line, edge, Vector2(line.pixel(6.37), row), true, true)
-	_check(absf(float(work.shot.tracks[first].end) - 6.37) < 0.004, "Altを押すと吸着しない")
+	_check(absf(float(work.shot.tracks[first].start) - 3.13) < 0.004
+		and absf(float(work.shot.tracks[first].end) - 6.13) < 0.004, "Shiftで端を動かすと帯全体が移動する")
+	_check(work.undo_edit(), "端からの移動を取り消す")
+	center.x = line.pixel(3.5)
+	_drag(line, center, Vector2(line.pixel(4.63), row), true, false, false, true)
+	_check(is_equal_approx(float(work.shot.tracks[first].start), 3.25)
+		and is_equal_approx(float(work.shot.tracks[first].end), 6.25), "本体のShiftで目盛りに吸着する")
+	_check(work.undo_edit(), "目盛りへの移動を取り消す")
+	_drag(line, center, Vector2(line.pixel(4.63), row), true, true, false, true)
+	_check(absf(float(work.shot.tracks[first].start) - 3.13) < 0.004
+		and absf(float(work.shot.tracks[first].end) - 6.13) < 0.004, "同じ位置でもAltを押すと吸着しない")
+	_check(work.undo_edit(), "吸着なしの移動を取り消す")
+	_drag(line, edge, Vector2(line.pixel(6.37), row))
+	_check(is_equal_approx(float(work.shot.tracks[first].start), 2.0)
+		and absf(float(work.shot.tracks[first].end) - 6.37) < 0.004, "通常の右端操作では終端だけが伸びる")
 	var left := Vector2(line.pixel(2.0), row)
 	_drag(line, left, Vector2(line.pixel(1.5), row))
 	_check(absf(float(work.shot.tracks[first].start) - 1.5) < 0.004, "帯の左端でも長さを変えられる")
@@ -151,14 +163,16 @@ func _check_optional_properties_history(work: CutEditor, line: CutEditor.Timelin
 			and not work.shot.tracks[0].has("properties") and line.layer_slot(104) >= 0,
 			"%s のやり直しで帯と予備行が戻る" % kind)
 
-func _drag(line: Control, from: Vector2, to: Vector2, shift := false, alt := false, grabber := false) -> void:
+func _drag(line: Control, from: Vector2, to: Vector2, shift := false, alt := false, grabber := false,
+		after_press := false) -> void:
 	var transform := line.get_global_transform_with_canvas()
 	if graphical or grabber:
 		var hover := InputEventMouseMotion.new()
 		hover.position = transform * from
 		hover.global_position = hover.position
 		root.push_input(hover, true)
-	_button(line, from, MOUSE_BUTTON_LEFT, true, shift, alt, false, grabber)
+	# 本体で押下前からShiftを押すと範囲選択。帯をつかんだ後で修飾キーを押す。
+	_button(line, from, MOUSE_BUTTON_LEFT, true, shift and not after_press, alt and not after_press, false, grabber)
 	var motion := InputEventMouseMotion.new()
 	motion.position = to
 	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
