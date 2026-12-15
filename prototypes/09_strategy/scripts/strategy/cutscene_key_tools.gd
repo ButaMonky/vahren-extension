@@ -112,7 +112,8 @@ static func transform(shot: Dictionary, entries: Array[Dictionary], target: floa
 
 
 # 選んだ帯の時計をまとめて進め、移動後の段と重なりを検査する。
-static func translate_bands(shot: Dictionary, ids: Array, shift: float, target_layers := {}, fps := 0.0) -> Dictionary:
+static func translate_bands(shot: Dictionary, ids: Array, shift: float, target_layers := {}, fps := 0.0,
+		timeline_drag := false) -> Dictionary:
 	if ids.is_empty() or not is_finite(shift):
 		return _problem("移す帯と時刻の差を指定してください。")
 	var failure := Cuts.validate(shot)
@@ -178,6 +179,9 @@ static func translate_bands(shot: Dictionary, ids: Array, shift: float, target_l
 			if target_layers.has(track.id):
 				track.layer = int(target_layers[track.id])
 		Layers.sort(draft)
+	# コマ境界を確定してから分離する。足し戻し誤差だけで接点が重なって見える場合がある。
+	if timeline_drag:
+		draft = preload("cutscene_split_drag.gd").prepare(draft, ids, 0.0)
 	failure = Cuts.validate(draft)
 	return {"shot": draft, "problem": ""} if failure.is_empty() else _problem(failure)
 
