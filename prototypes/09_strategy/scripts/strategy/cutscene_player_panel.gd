@@ -169,7 +169,15 @@ func _step(direction: int) -> void:
 	_menu_paused_clock = null
 	if not board.shot.is_empty():
 		board.pause()
-		scrub.value = (roundf(scrub.value * board.MARKER_FPS) + direction) / board.MARKER_FPS
+		# シーク直後は秒の端数を丸めず、今表示しているコマから隣へ移る。
+		var line: Control = board._timeline
+		var target: int = line.frame_range._frame(line, scrub.value) + direction
+		if scrub.value > 0.0 and scrub.value < scrub.max_value and target >= 0 \
+				and target <= line.frame_range._frame(line, scrub.max_value):
+			scrub.value = target / float(board.MARKER_FPS)
+		else:
+			# 先頭・尺そのものと、隣のコマがない側は従来の端の扱いを保つ。
+			scrub.value = (roundf(scrub.value * board.MARKER_FPS) + direction) / board.MARKER_FPS
 
 
 # 表示メニューから再度開けるように閉じる。
