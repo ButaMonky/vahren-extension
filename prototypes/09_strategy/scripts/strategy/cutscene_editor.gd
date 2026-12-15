@@ -1024,7 +1024,6 @@ class Timeline extends Control:
 		var lane_drop := false
 		# 押下後に段そのものを入れ替えた場合は、元の対象の識別と確定時の検査を優先する。
 		if _band_action == BandHit.BODY and _group_ids.size() <= 1 \
-				and (_band_layer != _pressed_layer or not track.has("split_group")) \
 				and _pressed_layer == Layers.of(workbench.shot, track):
 			lane_drop = true
 			var nearest := preload("cutscene_lane_drop.gd").nearest_shift(workbench.shot, track, _band_layer, delta)
@@ -1038,14 +1037,14 @@ class Timeline extends Control:
 				_band_snap = {}
 			queue_redraw()
 			return row
-		if lane_drop and not track.has("split_group"):
+		if lane_drop:
 			# 空き位置は解決済み。伸縮用の隣接制限で移動前の隙間に戻さない。
 			_band_guide = PackedFloat64Array([track.start + delta, track.end + delta])
 			_band_shift = delta
 			queue_redraw()
 			return row
 		var plan: Dictionary = workbench._band_drag_plan(track, _band_action, delta, _band_layer,
-			_band_snap.get("time", NAN), _extend_on_pan or lane_drop)
+			_band_snap.get("time", NAN), _extend_on_pan)
 		_edge_guides = plan.get("edges", {})
 		_edge_preview.clear()
 		for index: int in _edge_guides:
