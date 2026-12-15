@@ -110,6 +110,20 @@ Vec2 owner_center(ClassicShot &shot, ClassicWorld &world) {
 	return shot.start;
 }
 
+// 通常戦闘 §49.3。一定半径で術者を追う円は移動量の累計で消えない。
+// 時間を明示した既存の効果はその指定を維持する。
+bool attached_ring(const ClassicPart &p) {
+	return p.movetype == CLASSIC_MOVE_CIRCLE && p.height == 0 && p.homing != 0 &&
+			p.time < 0 && p.circle_radius > 0 && p.circle_radius < p.range;
+}
+
+// 静止した連射の中継点は各弾の方向が決まった後で一度だけずらす。
+bool fan_relay(const ClassicPart &p) {
+	return p.vt_chain && p.joint_skill && p.next_order && p.rush > 1 && p.rush_degree != 0 &&
+			p.movetype == CLASSIC_MOVE_STRAIGHT && p.speed == 0 && p.range > 0 && !p.origin &&
+			!p.random_space && !p.homing && !p.has_str && !p.next[CLASSIC_NEXT2].empty();
+}
+
 // 通常戦闘 §49.3。射程のある拡縮円は半径が終了時計。
 // 射程を省いた既存の周回演出は従来の時間指定を保つ。
 bool radial_clock(const ClassicPart &part) {
@@ -151,6 +165,8 @@ static bool bounded_links(const ClassicBook &book, int part, std::vector<unsigne
 	seen[part] = 1;
 	const auto &p = book.parts[part];
 	for (int list = 0; list < CLASSIC_PART_LISTS; ++list) {
+		// cast() だけが出す同時発生リストは子から再実行しない。継承した自己参照も同じ。
+		if (depth > 0 && (list == CLASSIC_PAIR_NEXT || list == CLASSIC_JUST_NEXT)) continue;
 		for (int next : p.list(list)) if (!bounded_links(book, next, seen, depth + 1)) return false;
 	}
 	seen[part] = 2;
@@ -165,7 +181,15 @@ bool ClassicRunner::cast_full(int cast_id, const ClassicBook &book, int skill) c
 	if (!def.linked_limit) {
 		std::vector<unsigned char> seen(book.parts.size());
 		const bool finite = bounded_links(book, def.entry, seen, 0);
-		def.linked_limit = finite && book.parts[def.entry].vt_chain ? 16384 : SHOTS_PER_CAST_MAX;
+		// 入口が同時発生だけでも、その先で通常の連射を繰り返す技がある。
+		// この発動から到達でき、循環しない場合だけ既存の拡張枠を使う。
+		bool imported = false;
+		if (finite) {
+			for (size_t j = 0; j < seen.size(); ++j) {
+				if (seen[j] == 2 && book.parts[j].vt_chain) { imported = true; break; }
+			}
+		}
+		def.linked_limit = imported ? 16384 : SHOTS_PER_CAST_MAX;
 	}
 	return cast_counts[i] >= def.linked_limit;
 }
@@ -324,7 +348,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			s.pos = world.unit_center_px(target);
 		if (marker) s.pos = aim;
 		s.dir = rotate(base, degree);
-		if (radial_relay) s.pos = origin + s.dir * part.range;
+		if (radial_relay || fan_relay(part)) s.pos = origin + s.dir * part.range;
 		s.w = part.w;
 		s.h = part.h;
 		s.wait = extra_wait + std::max(0, part.wait_time) + std::max(0, part.rush_interval) * i;
@@ -481,7 +505,7 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 			origin = at + heading * child.range;
 		// 0x580573。目標のない静止連結は親の向きと子のrangeで中心を決める。
 		// 多方向の連射は個々の親の向きで展開する。移動中の術者には追従しない。
-		if (from.id > 0 && target < 0 && child.joint_skill && child.vt_chain &&
+		if (from.id > 0 && target < 0 && child.joint_skill && child.vt_chain && !fan_relay(child) &&
 				child.speed == 0 && child.range > 0 && child.movetype == CLASSIC_MOVE_STRAIGHT &&
 				child.homing == 0 && !child.origin && victim < 0)
 			origin = at + heading * child.range;
@@ -882,6 +906,10 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		}
 		// 常時演出は生成されたコマも表示時間の1コマ。次の画像と同時に描かない。
 		// 撃ち手が消えたら、親子は終了連鎖なしで一緒に消す。
+		if (attached_ring(part) && (shot.owner < 0 || !world.unit_alive(shot.owner))) {
+			shot.done = true;
+			continue;
+		}
 		if (part.homing != 0 && book.is_passive_light(shot.skill) &&
 				(!world.unit_alive(shot.owner) || (shot.part != book.skills[shot.skill].entry && f >= part.time - 1))) {
 			shot.done = true;
@@ -971,7 +999,7 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		const int limit = life_time(part);
 		const bool by_range = (part.movetype == CLASSIC_MOVE_SWING || radial_clock(part)) ? swept :
 				(part.movetype == CLASSIC_MOVE_STRAIGHT || part.movetype == CLASSIC_MOVE_CIRCLE) &&
-						part.range > 0.0f && std::floor(shot.travel) >= part.range;
+						!attached_ring(part) && part.range > 0.0f && std::floor(shot.travel) >= part.range;
 		if ((limit >= 0 && elapsed > limit) || by_range) {
 			finish(book, shot, world);
 			continue;

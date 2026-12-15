@@ -191,14 +191,22 @@ static func _add_to_leader(squad: Dictionary, leader_list: Array, adds: Array, s
 	if merged == current or merged.is_empty():
 		return false
 	var main: Dictionary = skills[merged[0]]
-	squad["leader_skill"] = main
+	squad["leader_skill"] = _personal(main)
 	squad["leader_skill_id"] = merged[0]
 	squad["leader_classic"] = Classic.resolve(main, merged[0], skills)
 	var more: Array = []
 	for id: String in merged.slice(1):
-		more.append({"skill": skills[id], "classic": Classic.resolve(skills[id], id, skills), "id": id})
+		more.append({"skill": _personal(skills[id]), "classic": Classic.resolve(skills[id], id, skills), "id": id})
 	squad["leader_classic_more"] = more
 	return true
+
+
+# #2323。sortkey は共有表の並べ替え用。個人技の検証で未知の欄として弾かれないよう、
+# 並べ替えと参照解決には元の表を使い、隊長に装備する写しだけから除く。
+static func _personal(skill: Dictionary) -> Dictionary:
+	var result := skill.duplicate()
+	result.erase("sortkey")
+	return result
 
 
 # 持っていない技を足し（N ≥ 0 は後ろ、N < 0 は前から順に差し込む）、sortkey の順（同じなら今の順）に並べ直す。
@@ -274,7 +282,10 @@ static func _id_of(entry: Variant, skills: Dictionary) -> String:
 	var skill: Variant = entry.get("skill")
 	if skill is Dictionary:
 		for id: String in skills:
-			if skills[id] == skill:
+			# ID のない旧編成では個人技に sortkey が残っていないことがある。
+			if skills[id] == skill or (skills[id] is Dictionary and skills[id].has("sortkey") and
+					not skill.has("sortkey") and skills[id].get("entry") == skill.get("entry") and
+					_personal(skills[id]) == skill):
 				return id
 	return ""
 

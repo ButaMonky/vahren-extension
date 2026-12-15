@@ -4,6 +4,7 @@
 extends SceneTree
 
 const Share := preload("res://scripts/classic_share.gd")
+const Combat := preload("res://scripts/combat_skill.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Map := preload("res://scripts/battle_map.gd")
 const Sim := preload("res://scripts/battle_sim.gd")
@@ -39,6 +40,12 @@ func _initialize() -> void:
 	var more: Array = cap.get("leader_classic_more", [])
 	var ids: Array = [cap.get("leader_skill_id")] + more.map(func(e: Dictionary) -> String: return e.id)
 	_check(ids == ["as_t", "main_l", "ls_a", "ls_hi", "ls_front"], "隊長の技：部下のアシストスキルを足して並べ直す（%s）" % [ids])
+	_check(Combat.valid(cap.leader_skill) and more.all(func(e: Dictionary) -> bool: return Combat.valid(e.skill)),
+			"共有後の先頭と後続は全て個人技として登録できる")
+	_check(skills.as_t.sortkey == 0 and skills.main_l.sortkey == 3 and skills.ls_front.sortkey == 9,
+			"再共有に使う元の技表には並べ替えの値を残す")
+	_check(Share._id_of({"skill": more[0].skill}, skills) == "main_l",
+			"ID のない旧編成も並べ替え専用の欄を除いて照合する")
 	# 部隊の leader_level が兵種のレベルより強い（1 なら as_t の 5 に届かない）。
 	var low := Share.share([{"leader": "cap", "leader_level": 1, "troops": [{"type": "man", "count": 1}]}], defs, skills)
 	_check(not low.squads[0].has("leader_classic_more"), "部隊の leader_level が低いとアシストスキルは付かない")
@@ -94,6 +101,23 @@ func _initialize() -> void:
 				fired = true
 		if fired: break
 	_check(fired, "補正のある部下も共有された技を戦闘で使える")
+	# 隊長の持つ技は届かない。部下から借りた長射程の技が登録された場合だけ撃てる。
+	skills.as_t.parts.p.check = 999
+	skills.as_t.parts.p.range = 999
+	skills.as_t.parts.p.w = 19
+	var assisted := Sim.new()
+	assisted.setup(map, stage, units, rules, 5, [], EffectData.effects_v2(data.effects), data.move_types)
+	assisted.set_auto(0, true)
+	var captain: int = assisted.squad_leader[assisted.stage_squad_ids[0]]
+	var borrowed := false
+	for frame in 300:
+		assisted.step()
+		var shots: PackedFloat32Array = assisted.native.get_classic_shots()
+		for i in range(0, shots.size(), 8):
+			if int(shots[i + 7]) == captain and shots[i + 5] == 19:
+				borrowed = true
+		if borrowed: break
+	_check(borrowed, "隊長が sortkey 付きの共有表から受けたアシスト技を使える")
 	# テスト編成で不要な技の一覧を削った時など、台詞なしの写しが残らない場合。
 	# 入口と後続で別の声を持つ技を隊長・補正ありの部下の両方に使わせる。
 	var shared := _skill("合図", 1)

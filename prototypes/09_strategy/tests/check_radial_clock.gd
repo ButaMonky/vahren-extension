@@ -6,6 +6,13 @@ const Sim := preload("res://scripts/battle_sim.gd")
 
 func _initialize() -> void:
 	var data := Loader.load_all()
+	var expanding := _trial(data,false)
+	var fixed := _trial(data,true)
+	quit(0 if expanding and fixed else 1)
+
+
+# 固定半径で周回し続ける場合と、拡大して次へ渡す場合を分ける。
+func _trial(data: Dictionary, fixed: bool) -> bool:
 	var parts := {
 		"root":{"func":"missile","special":true,"check":400,"time":0,"next_last":true,
 			"rush":4,"rush_degree":90,"rush_interval":-1,"damage":-3,"next":["orbit"]},
@@ -13,6 +20,9 @@ func _initialize() -> void:
 			"range":96,"height":200,"speed":12,"w":17,"h":17,"damage":-3,
 			"next_last":true,"next":["line"],"send_target":true},
 		"line":{"func":"missile","range":180,"speed":4,"w":23,"h":23,"damage":-3}}
+	if fixed:
+		parts.orbit.height = 0
+		parts.orbit.homing = "on"
 	var skill := {"entry":"root","name":"周回","kind":"classic","parts":parts}
 	var defs := {
 		"actor":data.units.archer.merged({"hp":1000, "atk":0, "move":0, "speed":85, "classic_skills":["ring"]}, true),
@@ -47,6 +57,20 @@ func _initialize() -> void:
 				var heading := Vector2(shots[j*8+3],shots[j*8+4])
 				if heading.dot((Vector2(22,16)-pos).normalized()) > 0.999:
 					aligned += 1
+	if fixed:
+		var orbiting := 0
+		var final: PackedFloat32Array = sim.native.get_classic_shots()
+		for i in int(final.size()/8):
+			if int(final[i*8+5]) != 17:
+				continue
+			var p := Vector2(final[i*8+1],final[i*8+2])
+			if absf(p.distance_to(center)*32.0 - 20.0) < 0.01:
+				orbiting += 1
+		sim.native.adjust_unit_hp(0,-99999)
+		sim.step()
+		var removed: bool = sim.native.get_classic_shots().is_empty()
+		print("周回維持 ",orbiting," 退場後消滅 ",removed)
+		return orbiting == 4 and exits.is_empty() and removed
 	var quadrants := {}
 	for v: Vector2 in first.values():
 		quadrants[v.sign()] = true
@@ -54,4 +78,4 @@ func _initialize() -> void:
 	for distance: float in exits.values():
 		ok = ok and distance >= 94 and distance <= 101
 	print("check_radial_clock ",first," ",exits," aligned=",aligned)
-	quit(0 if ok else 1)
+	return ok
