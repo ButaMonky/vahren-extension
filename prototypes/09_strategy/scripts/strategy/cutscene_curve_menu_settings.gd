@@ -44,7 +44,7 @@ func _init(object_menu := false) -> void:
 		label.text = caption
 		label.custom_minimum_size.x = 54 if caption == "表示" else 212
 		if object_menu:
-			label.custom_minimum_size.x = 342 if caption != "ラベル" else 100
+			label.custom_minimum_size = Vector2(340 if caption != "ラベル" else 100, 22)
 		header.add_child(label)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(scroll)
@@ -71,12 +71,9 @@ func _object_layout(box: VBoxContainer) -> void:
 	add_theme_stylebox_override("panel", panel)
 	get_cancel_button().hide()
 	ok_button_text = "OK"
-	get_ok_button().size_flags_horizontal = Control.SIZE_SHRINK_END
+	# 既存の余白がすべて左側に来るよう、確定ボタンを末尾へ送る。
 	var buttons := get_ok_button().get_parent() as HBoxContainer
-	buttons.alignment = BoxContainer.ALIGNMENT_END
-	for spacer in buttons.get_children():
-		if spacer is Control and not spacer is Button:
-			spacer.visible = spacer.get_index() < get_ok_button().get_index()
+	buttons.move_child(get_ok_button(), -1)
 	box.add_theme_constant_override("separation", 2)
 	rows.add_theme_constant_override("separation", 0)
 	var bar := HBoxContainer.new()
@@ -108,6 +105,8 @@ func _object_layout(box: VBoxContainer) -> void:
 	border.set_border_width_all(1)
 	border.border_color = Color("777777")
 	var ok_style := border.duplicate() as StyleBoxFlat
+	ok_style.content_margin_top = 0
+	ok_style.content_margin_bottom = 0
 	ok_style.content_margin_left = 32
 	ok_style.content_margin_right = 32
 	ok_style.border_color = Color("cccccc")
@@ -115,6 +114,8 @@ func _object_layout(box: VBoxContainer) -> void:
 	get_ok_button().add_theme_stylebox_override("normal", ok_style)
 	get_ok_button().add_theme_stylebox_override("hover", ok_style)
 	search.add_theme_stylebox_override("normal", border)
+	for arrow in bar.get_children().slice(1):
+		arrow.add_theme_stylebox_override("normal", border)
 	var outline := border.duplicate() as StyleBoxFlat
 	outline.draw_center = false
 	theme.set_stylebox("focus", "LineEdit", outline)

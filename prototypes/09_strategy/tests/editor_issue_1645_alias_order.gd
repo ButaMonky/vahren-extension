@@ -36,6 +36,14 @@ func _settings_cycle() -> void:
 		_check(band.get_child(2).text == BAND_FOLDER and band.get_child(0).button_pressed, "帯の階層と表示を維持")
 		if step == 0:
 			_check(effect.get_child(2).text == LABEL, "登録した効果の階層を表示")
+			var names_path := OS.get_environment("ALIAS_ORDER_ROWS")
+			if not names_path.is_empty():
+				var output := FileAccess.open(names_path, FileAccess.WRITE)
+				if output != null:
+					for entry in dialog.rows.get_children():
+						output.store_line(entry.get_child(1).text)
+					output.close()
+				_check(output != null, "実機比較用の一覧を記録")
 			dialog.search.text = "２３０４色調"
 			dialog.search.text_changed.emit(dialog.search.text)
 			_check(dialog.hits == [band, effect], "全角数字でも同名の二行が一致")
@@ -70,6 +78,14 @@ func _settings_cycle() -> void:
 			var capture := OS.get_environment("ALIAS_ORDER_PNG")
 			if not capture.is_empty():
 				_check(root.get_texture().get_image().save_png(capture) == OK, "先頭へ移動した効果を撮影")
+			dialog.search.text = "グループ制御"
+			dialog.search.text_changed.emit(dialog.search.text)
+			await _settle()
+			_check(dialog.hits.size() >= 2 and dialog.scroll.scroll_vertical == int(dialog.hits[0].position.y), "グループ制御の先頭行に移動")
+			var ok := dialog.get_ok_button()
+			print("OK ", ok.get_global_rect(), " 一覧 ", dialog.scroll.get_global_rect())
+			if not capture.is_empty():
+				_check(root.get_texture().get_image().save_png(capture.get_basename() + "-group.png") == OK, "実機と同じ検索語で撮影")
 		else:
 			_check(effect.get_index() == 0 and effect.get_child(2).text == UPDATED, "順序と新しい二階層を復元")
 			_check(effect.get_child(0).button_pressed == (step != 2), "効果の表示状態を復元")
