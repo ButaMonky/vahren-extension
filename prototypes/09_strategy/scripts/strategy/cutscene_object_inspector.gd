@@ -571,7 +571,7 @@ func _menu(items: Dictionary, effect: Variant = null) -> PopupMenu:
 			child = menus[child]
 		if child is Dictionary:
 			menu.add_submenu_node_item(label, _menu(child, effect))
-		elif effect != null and label in [Context.RESET, Context.SAVE, Context.STANDARD]:
+		elif effect != null and label in [Context.RESET, Context.SAVE, Context.STANDARD, Effects.Alias.COMMAND]:
 			menu.add_item(label)
 			Context.connect_action(board, menu, effect, label)
 		elif label == "全ての項目を折りたたみ/展開":

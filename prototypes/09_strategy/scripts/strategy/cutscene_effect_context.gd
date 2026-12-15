@@ -40,7 +40,9 @@ static func connect_action(board: Control, menu: PopupMenu, item: Dictionary, la
 static func _apply(board: Control, item: Dictionary, label: String) -> void:
 	if board.EffectMenu.Attached.index_of(board, item) < 0:
 		return
-	if label == RESET:
+	if label == board.EffectMenu.Alias.COMMAND:
+		board.EffectMenu.Alias.open.call_deferred(board, item)
+	elif label == RESET:
 		var next := item.duplicate(true)
 		initialize(next, item.filter_name, board.EffectMenu.Attached.valid)
 		if next == item:
