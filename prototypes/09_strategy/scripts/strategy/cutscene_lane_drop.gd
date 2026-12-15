@@ -1,4 +1,4 @@
-# 別段へ運ぶ単独の帯。全体が収まる空きのうち最も近い位置を使う。
+# 単独の帯の移動。全体が収まる空きのうち最も近い位置を使う。
 extends RefCounted
 
 const Layers := preload("cutscene_layers.gd")
@@ -31,7 +31,7 @@ static func nearest_shift(shot: Dictionary, track: Dictionary, layer: int, reque
 		if right >= left - EPS:
 			if wanted < left:
 				break
-			previous = right
+			previous = maxf(left, right)
 		left = maxf(left, float(other.end) - first)
 	# 同距離では後ろへ。先頭に収まらない場合も後ろを選ぶ。
 	return previous if wanted - previous < left - wanted - EPS else left

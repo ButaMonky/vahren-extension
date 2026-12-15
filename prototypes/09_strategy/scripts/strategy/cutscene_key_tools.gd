@@ -285,7 +285,7 @@ static func _open_shift(blocked: Array[PackedFloat64Array], wanted: float, minim
 
 # 同じ段に入る固定帯ごとに、重なりを生む時間差の範囲を求める。
 # 先頭から一度走査し、選択の一部だけをずらさず全員が収まる位置を探す。
-static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_delta: int, keep_gaps := false) -> Dictionary:
+static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_delta: int, keep_gaps := false, dragging := false) -> Dictionary:
 	if ids.is_empty() or not is_finite(delta):
 		return _problem("移す帯と時刻を確認してください。")
 	var wanted := {}
@@ -293,6 +293,7 @@ static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_de
 		wanted[id] = true
 	var moving := {}
 	var fixed := {}
+	var selected_groups := {}
 	var low := Layers.LAYER_HARD_MAX
 	var high := Layers.LAYER_MIN
 	var first := INF
@@ -309,6 +310,11 @@ static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_de
 		if track.get("locked", false):
 			return _problem("鍵のかかった帯は移動できません。")
 		moving[track.id] = layer
+		if dragging:
+			var group: String = track.get("split_group", track.id)
+			if not selected_groups.has(group):
+				selected_groups[group] = []
+			selected_groups[group].append(track)
 		low = mini(low, layer)
 		high = maxi(high, layer)
 		first = minf(first, track.start)
@@ -317,14 +323,19 @@ static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_de
 		return _problem("選択した帯を確認してください。")
 	var step := clampi(layer_delta, Layers.LAYER_MIN - low, Layers.LAYER_HARD_MAX - high)
 	var shift := maxf(delta, -first)
-	# 別段へ移すときだけ手前も探す。同段の移動・素材追加・複写は従来どおり後ろへ送る。
-	var minimum := -first if step != 0 else shift
+	# 帯のドラッグや段移動では手前も探す。素材追加と複写は指定位置から後ろへ送る。
+	var minimum := -first if dragging or step != 0 else shift
 	var blocked: Array[PackedFloat64Array] = []
 	# Ctrl移動では各段の先頭から末尾までを一続きとする。吸着して移動量がゼロなら位置を保つ。
 	var spans := {}
 	var merge_rows := keep_gaps and (step != 0 or absf(shift) > TIME_EPSILON)
 	for track: Dictionary in shot.tracks:
 		if not moving.has(track.id):
+			# 分割片は別の段でも同じグループ内で時間を重ねられない。
+			var group: String = track.get("split_group", track.id)
+			if selected_groups.has(group):
+				for member: Dictionary in selected_groups[group]:
+					_block_overlaps(blocked, [track], member.start, member.end, minimum)
 			continue
 		var target := int(moving[track.id]) + step
 		moving[track.id] = target
