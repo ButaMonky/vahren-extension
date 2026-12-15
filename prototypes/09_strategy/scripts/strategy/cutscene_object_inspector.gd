@@ -3,6 +3,7 @@ extends HBoxContainer
 
 const LengthDialog := preload("cutscene_length_dialog.gd")
 
+const Context := preload("cutscene_effect_context.gd")
 const EffectSelection := preload("cutscene_effect_selection.gd")
 const Effects := preload("cutscene_effect_menu.gd")
 const Points := preload("cutscene_band_points.gd")
@@ -550,21 +551,29 @@ func _effects_menu() -> PopupMenu:
 
 
 # 実機で取得した項目順と階層を保ち、未接続の末端は無効表示する。
-func _menu(items: Dictionary) -> PopupMenu:
+func _menu(items: Dictionary, effect: Variant = null) -> PopupMenu:
 	var menu := PopupMenu.new()
 	for label: String in items:
+		if effect != null:
+			if label in ["オブジェクトの入力切替", "オブジェクトの出力切替"]:
+				continue
+			if label in Context.BREAKS:
+				menu.add_separator()
 		if label == "中間点を均等配置" or (label == "オプション" and items.has("中間点を均等配置")):
 			menu.add_separator()
 		var child: Variant = items[label]
 		if child is String and child == "effects":
-			var popup := _effects_menu()
+			var popup := Effects.build(board, board._current(), [], effect)
 			menu.add_submenu_node_item(label, popup)
 			menu.set_item_disabled(menu.item_count - 1, popup.item_count == 0)
 			continue
 		if child is String:
 			child = menus[child]
 		if child is Dictionary:
-			menu.add_submenu_node_item(label, _menu(child))
+			menu.add_submenu_node_item(label, _menu(child, effect))
+		elif effect != null and label in [Context.RESET, Context.SAVE, Context.STANDARD]:
+			menu.add_item(label)
+			Context.connect_action(board, menu, effect, label)
 		elif label == "全ての項目を折りたたみ/展開":
 			menu.add_item(label, 9001)
 		elif label == "再生位置をフレーム番号で表示":
@@ -596,7 +605,7 @@ func open_context(position_in_window := Vector2.INF) -> void:
 		var local := strip.get_global_transform_with_canvas().affine_inverse() * position_in_window if position_in_window.is_finite() else Vector2.INF
 		_popup("time", strip, local)
 	elif hover and _attached_at(hover) != null:
-		_popup("title", hover)
+		_popup("title", hover, position_in_window)
 	elif hover and title and (hover == title or title.is_ancestor_of(hover) or _over_number(hover)):
 		_popup("title", hover)
 	else:
@@ -627,22 +636,31 @@ func _over_number(node: Node) -> bool:
 
 # 分離中もメニューを操作元に所属させる。
 func _popup(key: String, anchor: Control = null, pos := Vector2.INF) -> void:
-	var menu := _effects_menu() if key == "effects" else _menu(menus[key])
+	var item: Variant = _attached_at(anchor) if key == "title" else null
+	var menu := _effects_menu() if key == "effects" else _menu(menus[key], item)
 	if menu.item_count == 0:
 		menu.free()
 		return
 	menu.name = &"StoryInspectorMenu"
-	if key == "title":
-		var item: Variant = _attached_at(anchor)
-		if item != null and Effects.Attached.index_of(board, item) >= 0:
-			EffectSelection.setup_menu(board, menu, item)
+	if item != null and Effects.Attached.index_of(board, item) >= 0:
+		EffectSelection.setup_menu(board, menu, item)
 	if key == "time":
 		_point_menu(menu, pos)
 	if key in ["time", "title"]:
 		board._panel_layout.append_menu(menu, "inspector")
-		if key == "time" and menu.is_item_separator(menu.item_count - 2):
+		if (key == "time" or item != null) and menu.is_item_separator(menu.item_count - 2):
 			menu.remove_item(menu.item_count - 2)
+		if item != null:
+			Context.style(menu, Effects)
 	var window := get_window()
+	if item != null:
+		menu.popup_hide.connect(menu.queue_free)
+		menu.force_native = not window.gui_embed_subwindows
+		var parent: Node = board._panel_layout if window == board.get_window() else window
+		parent.add_child(menu)
+		Effects.show_at(menu, window, pos)
+		window.set_input_as_handled()
+		return
 	if anchor == null and key == "preset":
 		anchor = window.gui_get_hovered_control()
 	if anchor and is_ancestor_of(anchor) and (key == "time" or not anchor.get_global_rect().has_point(window.get_mouse_position())):

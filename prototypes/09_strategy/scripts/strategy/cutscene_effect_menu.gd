@@ -21,8 +21,8 @@ static func _category(entries: Array, name: String) -> Array:
 	return []
 
 
-static func build(board: Control, track: Dictionary, visual := []) -> PopupMenu:
-	return _menu(_items(track, visual), board, track, visual.is_empty())
+static func build(board: Control, track: Dictionary, visual := [], anchor: Variant = null) -> PopupMenu:
+	return _menu(_items(track, visual), board, track, visual.is_empty(), anchor)
 
 
 static func available(track: Dictionary) -> bool:
@@ -50,24 +50,24 @@ static func _items(track: Dictionary, visual: Array) -> Array:
 
 
 # ユーザーが指定した階層名を「整列」などの編集コマンドとして解釈しない。
-static func _menu(tree: Array, board: Control, track: Dictionary, from_settings: bool) -> PopupMenu:
+static func _menu(tree: Array, board: Control, track: Dictionary, from_settings: bool, anchor: Variant = null) -> PopupMenu:
 	var menu := PopupMenu.new()
 	for entry: Variant in tree:
 		if entry is Array:
-			menu.add_submenu_node_item(entry[0], _menu(entry[1], board, track, from_settings))
+			menu.add_submenu_node_item(entry[0], _menu(entry[1], board, track, from_settings, anchor))
 		else:
 			menu.add_item(entry)
 			if not board._can_edit_target(track) or Attached.Filters.kind_for(entry, true).is_empty():
 				menu.set_item_disabled(menu.item_count - 1, true)
-	menu.index_pressed.connect(_choose.bind(menu, board, track, from_settings))
+	menu.index_pressed.connect(_choose.bind(menu, board, track, from_settings, anchor))
 	return menu
 
 
-static func _choose(index: int, menu: PopupMenu, board: Control, track: Dictionary, from_settings: bool) -> void:
+static func _choose(index: int, menu: PopupMenu, board: Control, track: Dictionary, from_settings: bool, anchor: Variant = null) -> void:
 	if from_settings and not is_same(board._current(), track):
 		return
 	if not menu.is_item_disabled(index) and menu.get_item_submenu(index).is_empty():
-		Attached.append(board, track, menu.get_item_text(index))
+		Attached.append(board, track, menu.get_item_text(index), anchor)
 
 
 # 設定欄を閉じたままでも、操作元のウィンドウで既存帯に追加できる。
@@ -93,11 +93,17 @@ static func open(board: Control, window: Window) -> bool:
 	window.add_child(menu)
 	menu.popup_hide.connect(menu.queue_free)
 	board.tree_exiting.connect(menu.queue_free, CONNECT_ONE_SHOT)
+	show_at(menu, window)
+	return true
+
+
+# キーと右クリックの双方で、分離先の表示領域と画面座標を使い分ける。
+static func show_at(menu: PopupMenu, window: Window, local := Vector2.INF) -> void:
 	menu.reset_size()
-	var point := Vector2i(window.get_mouse_position())
+	var point := Vector2i(local if local.is_finite() else window.get_mouse_position())
 	var area := Rect2i(window.get_visible_rect())
 	if not window.gui_embed_subwindows:
-		point = DisplayServer.mouse_get_position()
+		point = Vector2i(window.get_screen_transform() * local) if local.is_finite() else DisplayServer.mouse_get_position()
 		area = DisplayServer.screen_get_usable_rect(window.current_screen)
 		for i in DisplayServer.get_screen_count():
 			var screen := DisplayServer.screen_get_usable_rect(i)
@@ -105,7 +111,6 @@ static func open(board: Control, window: Window) -> bool:
 				area = screen
 				break
 	menu.popup(Rect2i(_position(point, menu.size, area), menu.size))
-	return true
 
 
 # 実機では下に入り切らないとき、ポインターがメニューの下端になる。
