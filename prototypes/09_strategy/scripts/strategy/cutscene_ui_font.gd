@@ -36,7 +36,8 @@ static func _load_regular() -> Font:
 # レイヤー編集の段名・帯名専用。通常のUIや作品の字幕の字幅は変えない。
 static func layer_object() -> Font:
 	if _layer == null:
-		_layer = _pixel_face(regular(), 0.2)
+		var base := regular()
+		_layer = _pixel_face(base, 0.15 if _use_lcd(base) else 0.2)
 	return _layer
 
 
@@ -50,6 +51,12 @@ static func time_gauge() -> Font:
 	return _gauge
 
 
+static func _use_lcd(base: Font) -> bool:
+	# レイヤー編集の専用書体だけを対象とし、LCD配列を無効にした環境では通常描画を保つ。
+	return OS.get_name() == "Windows" and base.get_font_name() == "Yu Gothic UI" \
+			and ProjectSettings.get_setting("gui/theme/lcd_subpixel_layout",0) != 0
+
+
 static func _pixel_face(base: Font, weight: float) -> Font:
 	if not base is FontFile:
 		return base
@@ -57,6 +64,8 @@ static func _pixel_face(base: Font, weight: float) -> Font:
 	var face := FontFile.new()
 	face.set_face_index(0, base.get_face_index(0))
 	face.data = base.data
+	if _use_lcd(base):
+		face.antialiasing = TextServer.FONT_ANTIALIASING_LCD
 	face.hinting = TextServer.HINTING_NORMAL
 	face.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
 	face.set_embolden(0, weight)
