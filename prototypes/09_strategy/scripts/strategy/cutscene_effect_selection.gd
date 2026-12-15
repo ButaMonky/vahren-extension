@@ -56,7 +56,9 @@ func _press(event: InputEvent) -> void:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color("8080e0"), false, 1.0)
+	# はみ出した左辺が切られないよう1px内側へ。右端・高さと極小枠は従来どおり。
+	var inset := Vector2(1.0, 0.0) if size.x > 2.0 and size.y > 1.0 else Vector2.ZERO
+	draw_rect(Rect2(inset, size - inset), Color("8080e0"), false, 1.0)
 
 
 func _notification(what: int) -> void:
