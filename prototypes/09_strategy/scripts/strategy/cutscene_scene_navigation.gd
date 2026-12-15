@@ -240,9 +240,9 @@ func duplicate_scene(board: Control, target: Dictionary, caption: String, at: fl
 
 
 # 登録時の編集面を独立した面として一覧末尾で開く。
-func add_preset(board: Control, model: Dictionary) -> void:
+func add_preset(board: Control, model: Dictionary, action := "シーンをプリセットから追加") -> void:
 	var entries: Array = document(board.shot).get("editor_scenes",[])
-	_insert_scene(board,model,model.scene_name,0.0,entries.size(),"シーンをプリセットから追加")
+	_insert_scene(board,model,model.scene_name,0.0,entries.size(),action)
 
 
 func _insert_scene(board: Control, target: Dictionary, caption: String, at: float, slot: int, action: String) -> void:

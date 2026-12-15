@@ -3710,15 +3710,18 @@ func _drop_portraits(paths: PackedStringArray) -> void:
 	if exclusive != null and exclusive != owner_window:
 		return
 	var hovered := get_viewport().gui_get_hovered_control()
-	if not get_global_rect().has_point(get_global_mouse_position()):
-		return
 	if hovered != null and hovered != self and not is_ancestor_of(hovered):
+		return
+	if preload("cutscene_scene_file.gd").drop_on_list(self,owner_window,paths):
+		return
+	if not get_global_rect().has_point(get_global_mouse_position()):
 		return
 	_import_dropped_media(paths, MediaPosition.from_window(_timeline, owner_window))
 
 
 func _drop_panel_media(paths: PackedStringArray) -> void:
-	_import_dropped_media(paths, MediaPosition.from_window(_timeline, _panel_layout.drop_window))
+	if not preload("cutscene_scene_file.gd").drop_on_list(self,_panel_layout.drop_window,paths):
+		_import_dropped_media(paths, MediaPosition.from_window(_timeline, _panel_layout.drop_window))
 
 
 # 静止画だけならその場で読み込み、音声や動画がある場合は別スレッドで確認する。
