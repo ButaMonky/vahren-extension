@@ -48,7 +48,7 @@ func _run() -> void:
 		_board.seek(140.0/60)
 		await process_frame
 		var before := _board.shot.duplicate(true)
-		for pair in [[71,1,180],[72,1,260],[130,1,270],[-32,1,140],[-49,1,60],[-90,1,50],[-90,2,50],[-32,2,140]]:
+		for pair in [[71,1,180],[72,1,260],[130,1,270],[-32,1,140],[-49,1,60],[-90,1,50],[-90,2,50],[-32,2,100],[-40,2,100],[-56,2,84]]:
 			var grab := _point(1,160.0/60)
 			var dest := _point(pair[1],160.0/60) + Vector2(pair[0],0)
 			var tag := str([size,pair])
@@ -67,7 +67,7 @@ func _run() -> void:
 			_check(_position("B",pair[1],pair[2]) and _position("A",1,100) and _position("C",1,220), "確定 "+tag)
 			var b: Dictionary = _board.shot.tracks[Board.KeyTools.track_index(_board.shot,"B")]
 			_check(roundi(b.end*60)==pair[2]+40 and roundi((b.start-b.key_start)*60)==40
-				and b.keys==before.tracks[1].keys and b.split_group=="A", "長さとキー "+tag)
+				and b.keys==before.tracks[1].keys and (b.split_group!="A" and b.get("motion_origin_id")=="A" if pair[1]==2 and pair[2] in [84,100] else b.split_group=="A"), "長さとキー "+tag)
 			_check(Board.Cuts.validate(_board.shot).is_empty(), "分割制約 "+tag)
 			if pair[2]!=140 or pair[1]!=1:
 				_check(_board.undo_edit() and _board.shot==before, "取り消し "+tag)

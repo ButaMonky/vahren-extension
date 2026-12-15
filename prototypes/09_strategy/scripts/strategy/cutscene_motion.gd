@@ -37,6 +37,9 @@ const FRAMES_PER_SECOND := 60.0
 static func sample(keys: Array, time: float, track_id: String = "", lanes: Dictionary = {}, channel: String = "", track: Dictionary = {}) -> Variant:
 	if keys.is_empty() or time <= float(keys[0][0]):
 		return Keys.sample(keys, time)
+	# 別段で重ねた分割片でも、移動前と同じ素材時刻のランダム補間は変えない。
+	if track.get("motion_origin_id") is String:
+		track_id = track.motion_origin_id
 	for index in keys.size() - 1:
 		if time < float(keys[index + 1][0]):
 			return _segment(keys, index, time, track_id, lanes, channel, track)

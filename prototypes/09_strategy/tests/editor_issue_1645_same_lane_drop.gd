@@ -69,7 +69,12 @@ func _run() -> void:
 	sibling.split_group = "pair"
 	var scene := {"duration":3.0,"layer_order":"free","tracks":[a,_item("B",2,100),_item("C",2,60),sibling]}
 	var plan := Board.KeyTools.group_drag_plan(scene,["A","B"],-50.0/60,0,true,true)
-	_check(is_zero_approx(plan.shift), "他段の分割片に重なる候補は除く")
+	_check(roundi(plan.shift*60)==-80, "他段の分割片と同時に置ける")
+	var clip := _item("clip",4,20)
+	clip.clip_base = "pair"
+	scene.tracks.append(clip)
+	plan = Board.KeyTools.group_drag_plan(scene,["A","B"],-50.0/60,0,true,true)
+	_check(is_zero_approx(plan.shift), "土台の参照を共有する分割片に重なる候補は除く")
 	sibling.split_group = "other"
 	plan = Board.KeyTools.group_drag_plan(scene,["A","B"],-50.0/60,0,true,true)
 	_check(roundi(plan.shift*60)==-80, "他グループなら手前へ置ける")

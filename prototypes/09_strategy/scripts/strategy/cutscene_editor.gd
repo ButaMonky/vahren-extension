@@ -7926,6 +7926,8 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		# 横送りで尺を越える場合も、検証が通ったときだけ移動とまとめて延長する。
 		var source := shot.duplicate()
 		source.duration = maxf(shot.duration, guide[1])
+		if track.has("split_group"):
+			source = preload("cutscene_split_drag.gd").prepare(source, [track.id], movement)
 		var move := KeyTools.translate_bands(source, [track.id], movement, target_layers, fps)
 		if not String(move.problem).is_empty():
 			_show_track_status(move.problem)
@@ -7936,7 +7938,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		select_track(row, not _timeline.select_group_on_click)
 		shot.duration = move.shot.duration
 		var replacement: Dictionary = move.shot.tracks[KeyTools.track_index(move.shot, track.id)]
-		for field: String in ["start", "end", "key_start", "source_clock"]:
+		for field: String in ["start", "end", "key_start", "source_clock", "split_group", "motion_origin_id"]:
 			if replacement.has(field):
 				track[field] = replacement[field]
 		if to_layer:
@@ -7983,6 +7985,8 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps :
 		return
 	var source := shot.duplicate()
 	source.duration = plan.duration
+	if body:
+		source = preload("cutscene_split_drag.gd").prepare(source, ids, plan.shift)
 	var move := KeyTools.translate_bands(source, ids, plan.shift, plan.layers if change_layer else {}, fps)
 	if not String(move.problem).is_empty():
 		_show_track_status(move.problem)
