@@ -44,6 +44,7 @@ const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const ColorRow := preload("res://scripts/strategy/cutscene_color_row.gd")
 const PropertySlider := preload("res://scripts/strategy/cutscene_track_bar.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
+const VideoObject := preload("cutscene_video_object.gd")
 const FrameClip := preload("cutscene_frame_clip.gd")
 const MediaImport := preload("cutscene_media_import.gd")
 const PsdImport := preload("cutscene_psd_import.gd")
@@ -3668,6 +3669,9 @@ func _follow_playhead() -> void:
 
 
 func add_track(kind: String, insert_at := -1) -> void:
+	var video := kind == "video"
+	if video:
+		kind = Cuts.FRAME_CLIP
 	if not Cuts.KINDS.has(kind):
 		return
 	if kind == Cuts.COMPOSITION:
@@ -3679,7 +3683,9 @@ func add_track(kind: String, insert_at := -1) -> void:
 		return
 	var before := _edit_view()
 	var track := _new_track(kind)
-	if kind == Cuts.REGION_GRAYSCALE:
+	if video:
+		VideoObject.initialize(track,Cuts.STAGE_SIZE * 0.5)
+	elif kind == Cuts.REGION_GRAYSCALE:
 		track.region = Cuts.GRAYSCALE_DEFAULT_RECT.duplicate()
 		track.enabled = true
 	elif REGION_EFFECTS.has(kind):
@@ -3708,7 +3714,7 @@ func add_track(kind: String, insert_at := -1) -> void:
 	_update_kind_choice()
 	_settings_open = true
 	select_track(index)
-	_changed("トラックを追加（%s）" % Cuts.KINDS[kind], before)
+	_changed("動画ファイルを追加" if video else "トラックを追加（%s）" % Cuts.KINDS[kind], before)
 
 
 # #1220：選んでいる帯（主選択）の行を、タイムラインの縦の表示範囲に入れる。見えていれば動かさない。
@@ -3896,6 +3902,8 @@ func _import_dropped_media(paths: PackedStringArray, target := {}) -> void:
 			_apply_dropped_media(result.entries, false, target)
 		return
 	var capacity: int = Cuts.COMPOSITION_MAX_TRACKS - shot.tracks.size()
+	if target.has("video_id"):
+		capacity = 2  # 既存帯の映像と付属音声を差し替える。追加の段は使わない。
 	if files.size() > capacity:
 		_show_track_status(MediaDropJob.TRACK_LIMIT_MESSAGE)
 		return
@@ -3961,6 +3969,8 @@ func _exit_tree() -> void:
 
 # 複製に段と時間を割り当て、全部置けた場合だけ、場面と履歴に反映する。
 func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, target := {}) -> bool:
+	if target.has("video_id"):
+		return VideoObject.apply(self,entries,target.video_id)
 	var model := shot.duplicate(true)
 	Layers.normalize(model)
 	var has_psd := entries.any(func(entry: Dictionary) -> bool: return entry.has("psd"))
@@ -4702,7 +4712,7 @@ func _object_label(track: Dictionary) -> String:
 			var scene := String(track.get("shot", {}).get("scene_name", "")).strip_edges()
 			return scene if not scene.is_empty() else "シーン"
 		Cuts.FRAME_CLIP:
-			return track.get("frame_clip", {}).get("name", Cuts.KINDS[track.kind])
+			return track.get("frame_clip", {}).get("name", "動画ファイル" if track.has("video") else Cuts.KINDS[track.kind])
 		"audio", "background", "portrait":
 			var file := String(track.get("source", "")).get_file()
 			if not file.is_empty():
@@ -5711,7 +5721,7 @@ func _rebuild() -> void:
 	if not shot.is_empty():
 		var first_mix := _fields.get_child_count()
 		_build_audio_mix()
-		if _current().get("kind") in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
+		if _current().has("video") or _current().get("kind") in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
 			for field: Control in _fields.get_children().slice(first_mix):
 				_inspector.aux_fields.append(field)
 	_inspector.refresh()
@@ -5754,7 +5764,8 @@ func _rebuild_fields() -> void:
 		_length_field()
 		_sync_preview_bounds()
 		return
-	var heading := _inspector.begin(track, Cuts.KINDS[track.kind])
+	var kind_name: String = "動画ファイル" if track.has("video") else Cuts.KINDS[track.kind]
+	var heading := _inspector.begin(track, kind_name)
 	if _clip_participant(track):
 		heading.tooltip_text = "クリッピングで使う帯は通常合成です。マスク・輪郭・残像は使えません。"
 		heading.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -5774,7 +5785,9 @@ func _rebuild_fields() -> void:
 		follow.name = &"StoryBackgroundPanFollow"
 		follow.tooltip_text = "0％は移動しない、100％は通常の移動。遠景は小さく、手前は大きくします。拡大と揺れは共通です。"
 	var first_input := _fields.get_child_count()
-	if track.kind == "text":
+	if track.has("video"):
+		VideoObject.build(self,track)
+	elif track.kind == "text":
 		_text_settings(track)
 	elif track.kind == "message_window":
 		_window_settings(track)
@@ -5782,13 +5795,13 @@ func _rebuild_fields() -> void:
 		_choice_settings(track)
 	if first_input < _fields.get_child_count():
 		if not _inspector.groups.has("object"):
-			_inspector.section(_fields, Cuts.KINDS[track.kind], "object")
+			_inspector.section(_fields, kind_name, "object")
 			_fields.move_child(_inspector.groups.object.button, first_input)
 			first_input += 1
 		for child: Control in _fields.get_children().slice(first_input):
 			if child.visible:
 				_inspector.register_item("object", child)
-	if track.kind in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
+	if track.has("video") or track.kind in ["text", Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
 		_inspector.aux_start = _fields.get_child_count()
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
 		_settings_open = not _settings_open
@@ -5936,11 +5949,13 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			continue
 		var group := "drawing" if prop in Cuts.STANDARD_DRAW_ORDER and track.kind not in [Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL] else "object"
 		if not _inspector.groups.has(group):
-			_inspector.section(rows, "描画" if group == "drawing" else Cuts.KINDS[track.kind], group)
+			_inspector.section(rows, "描画" if group == "drawing" else ("動画ファイル" if track.has("video") else Cuts.KINDS[track.kind]), group)
 		var title := Cuts.row_caption(track.kind, prop, _row_title(prop, track))
 		var row := HBoxContainer.new()
 		if track.kind == Cuts.GROUP_CONTROL and prop == "opacity":
 			row.set_meta(&"story_aux", true)
+		if track.has("video") and group == "object":
+			row.set_meta(&"story_aux",true)
 		if track.kind == "text" and group == "object":
 			if _inspector.TEXT_ROWS.has(prop):
 				title = _inspector.TEXT_ROWS[prop]
@@ -6683,7 +6698,7 @@ func _track_settings(track: Dictionary) -> void:
 		_motion_edit_button = _button(_fields, "現在の姿勢をボーン編集…", _open_scene_motion)
 		_motion_edit_button.name = &"StoryEditMotion"
 		_portrait_frame_settings(track)
-	elif track.kind == Cuts.FRAME_CLIP:
+	elif track.kind == Cuts.FRAME_CLIP and not track.has("video"):
 		_frame_clip_settings(track)
 	elif track.kind == Cuts.REGION_GRAYSCALE:
 		_grayscale_settings(track)

@@ -511,6 +511,14 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			var follow: Variant = track.pan_follow
 			if kind != "background" or not _num(follow) or follow < 0.0 or follow > BACKGROUND_PAN_FOLLOW_MAX:
 				return "帯「%s」のカメラ追従は背景に 0〜200%% で指定してください。" % track.id
+		if track.has("video"):
+			var video: Variant = track.video
+			if kind != FRAME_CLIP or not video is Dictionary or not video.get("file") is String \
+					or not _num(video.get("position")) or video.position < 0.0 or not _num(video.get("speed")) \
+					or video.speed < 1.0 or video.speed > 400.0 or not video.get("loop") is bool \
+					or not video.get("audio") is bool or not video.get("sound","") is String \
+					or not _num(video.get("duration",0.0)) or video.get("duration",0.0) < 0.0:
+				return "動画ファイルの再生設定を確認してください。"
 		if track.has("frame_clip"):
 			var clip: Variant = track.frame_clip
 			var tag: Variant = track.get("frame_tag", "")
@@ -1203,6 +1211,17 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			if kind == FRAME_CLIP:
 				if not track.has("frame_clip"):
 					continue
+				if track.has("video"):
+					var video: Dictionary = track.video
+					var rate := float(video.speed) / 100.0
+					var offset := float(video.position) + key_time * rate
+					frame.offset = offset
+					frame.video_loop = video.loop
+					if video.audio and not String(video.get("sound","")).is_empty():
+						if video.loop and video.get("duration",0.0) > 0.0:
+							offset = fposmod(offset,video.duration)
+						result.audio.append({"id":track.id,"source":video.sound,"track":track,
+							"offset":offset,"video_rate":rate,"pose":{"volume":1.0,"pan":0.0}})
 				frame["frame_clip"] = track.frame_clip
 				frame["frame_tag"] = track.get("frame_tag", "")
 				frame["blend"] = track.get("blend", "normal")

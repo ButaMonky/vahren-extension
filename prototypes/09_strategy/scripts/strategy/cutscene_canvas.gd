@@ -2896,7 +2896,7 @@ func _frame_clip_art(frame: Dictionary) -> Dictionary:
 		_frame_timings[timing_key] = FrameTiming.timing(clip, int(clip.frames))
 	# 帯の開始時刻との差による丸め誤差で、コマの境目を一瞬遅らせない。
 	var offset := snappedf(float(frame.offset), 0.000000001)
-	var index := FrameTiming.frame_at(_frame_timings[timing_key], offset, true, frame.frame_tag)
+	var index := FrameTiming.frame_at(_frame_timings[timing_key], offset, frame.get("video_loop", true), frame.frame_tag)
 	var sheet: bool = clip.images.size() == 1
 	var path: String = clip.images[0 if sheet else index].source
 	var texture := _texture(path)
@@ -3182,7 +3182,8 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 		var offset: float = frame.offset
 		if frame.get("message_voice", false) and offset >= stream.get_length():
 			continue
-		var origin := offset - float(frame.get("audio_clock", at))
+		var rate := float(frame.get("video_rate",1.0))
+		var origin := offset - float(frame.get("audio_clock", at)) * rate
 		var source_jumped := absf(float(_audio_origins.get(frame.id, origin)) - origin) > 0.000001
 		active[frame.id] = origin
 		var player: AudioStreamPlayer
@@ -3193,6 +3194,7 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 			add_child(player)
 			_playing[frame.id] = player
 		_sync_audio_pan(frame, player)
+		player.pitch_scale = rate
 		if player.stream != stream:
 			player.stream = stream
 		var group: String = frame.get("track", {}).get("audio_group", "")
