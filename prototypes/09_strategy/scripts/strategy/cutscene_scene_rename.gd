@@ -9,6 +9,7 @@ var tag: LineEdit
 var _body := Control.new()
 var _choices: MenuButton
 var _duplicating := false
+var _preset := false
 
 
 func _prepare() -> void:
@@ -39,15 +40,20 @@ func open_duplicate() -> void:
 	caption.grab_focus()
 
 
-func open(initial: String, target: Dictionary, root_model: Dictionary) -> void:
+func open(initial: String, target: Dictionary, root_model: Dictionary, preset := false) -> void:
+	_preset = preset
 	_prepare()
+	if preset:
+		title = "プリセットを作成 - シーン"
+		name = &"StoryScenePreset"
 	tag = LineEdit.new()
 	_choices = MenuButton.new()
 	tag.name = &"StorySceneLabel"
 	caption.text = initial
 	tag.text = SceneDialog._settings(target).get("label","")
-	_field(caption,51,12)
-	_field(tag,51,39)
+	var x := 94 if preset else 51
+	_field(caption,x,12)
+	_field(tag,x,39)
 	_choices.flat = false
 	_choices.focus_mode = Control.FOCUS_NONE
 	for state in ["normal","focus","hover","pressed"]:
@@ -55,7 +61,7 @@ func open(initial: String, target: Dictionary, root_model: Dictionary) -> void:
 		face.border_width_left = 0
 		_choices.add_theme_stylebox_override(state,face)
 	_choices.draw.connect(_arrow)
-	_place(_choices,329,39,22,25)
+	_place(_choices,x+278,39,22,25)
 	var menu := _choices.get_popup()
 	menu.force_native = force_native
 	for item: String in SceneDialog.scene_labels(root_model):
@@ -63,14 +69,14 @@ func open(initial: String, target: Dictionary, root_model: Dictionary) -> void:
 	menu.min_size.x = 300
 	menu.about_to_popup.connect(_align)
 	menu.index_pressed.connect(_choose)
-	popup_centered(Vector2i(363,72))
+	popup_centered(Vector2i(x+312,72))
 	caption.grab_focus()
 	caption.select_all()
 
 
 func _field(field: LineEdit, x: int, y: int) -> void:
 	var label := Label.new()
-	label.text = "名前" if field == caption else "ラベル"
+	label.text = ("プリセット名" if _preset else "名前") if field == caption else "ラベル"
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_place(label,12,y,x-12,21)
 	field.caret_blink = true
@@ -118,7 +124,7 @@ func _choose(index: int) -> void:
 
 
 func _submit(_value: String) -> void:
-	if _duplicating and caption.text.strip_edges().is_empty():
+	if (_duplicating or _preset) and caption.text.strip_edges().is_empty():
 		caption.grab_focus()
 		return
 	hide()
