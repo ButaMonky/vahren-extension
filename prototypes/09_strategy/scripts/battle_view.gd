@@ -540,6 +540,11 @@ class ClassicShotLayer extends Node2D:
 			var screen_heading := _screen_heading(shots[k + 1], shots[k + 2], foot_height[1], heading)
 			if movetype == ClassicLooks.MOVETYPE_DROP and z > 0.0:
 				screen_heading = ClassicLooks.fall_heading(drop_degree)
+			elif ClassicLooks.thrown(movetype) and heading.length_squared() > 1e-10:
+				# 投げる弾は弧に沿って向きを変える（4つ目は上がり方）。地面の原作 1px ＝ 1/32 マス。
+				var d := heading.normalized() / 32.0
+				var ground_px: Vector2 = view.world(shots[k + 1] + d.x, shots[k + 2] + d.y, foot_height[1]) - view.world(shots[k + 1], shots[k + 2], foot_height[1])
+				screen_heading = ClassicLooks.throw_heading(ground_px, drop_degree)
 			var age: float = tracker.age_of(i)
 			var color := Color(look.color, alpha)
 			var tex := _caster_texture(int(shots[k + 7])) if look.caster_image else ClassicLooks.texture(look.image)

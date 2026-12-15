@@ -126,6 +126,11 @@ func _frames_and_angles() -> void:
 	_check(Looks.lift(40.0, 0, 0.0) == Vector2(0, -40) and Looks.lift(40.0, Looks.MOVETYPE_DROP, 90.0).is_equal_approx(Vector2(40, 0)),
 		"高さは上へずらす。drop は drop_degree だけ真上から傾ける")
 	_check(Looks.fall_heading(0.0).is_equal_approx(Vector2.DOWN), "まっすぐ落ちる弾は下向き")
+	# 投げる弾は弧に沿って向きを変える（原作 0x54C0B0〜）：上りは右上、山で右、下りは右下。
+	_check(Looks.throw_heading(Vector2.RIGHT, 1.0).is_equal_approx(Vector2(1, -1).normalized()), "投げる弾の上りは斜め上を向く")
+	_check(Looks.throw_heading(Vector2.RIGHT, 0.0).is_equal_approx(Vector2.RIGHT), "投げる弾の山では進む向き")
+	_check(Looks.throw_heading(Vector2.RIGHT, -1.0).is_equal_approx(Vector2(1, 1).normalized()), "投げる弾の下りは斜め下を向く")
+	_check(Looks.thrown(Looks.MOVETYPE_THROW) and Looks.thrown(Looks.MOVETYPE_ARC) and not Looks.thrown(Looks.MOVETYPE_DROP), "throw・arc だけが投げる弾")
 	# 原作の揺れ：幅 2px、決めたコマ数で止む。5 コマごとに向きを返す。揺れの間の次の揺れは（残り÷5 の余り）＋コマ数。
 	_check(Looks.shake_amount([[1.0, 8.0]], 1.07) == Looks.SHAKE_POWER_PX and Looks.shake_amount([[1.0, 8.0]], 1.08) == 0.0,
 		"揺れは幅 2px で、コマの数（8 コマ＝0.08 秒）だけ続く")

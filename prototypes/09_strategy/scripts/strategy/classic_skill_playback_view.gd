@@ -232,6 +232,8 @@ func draw_shots(canvas: CanvasItem, bright: bool, ground := false) -> void:
 			dir = headings[i]
 		if movetype == Looks.MOVETYPE_DROP and z > 0.0:
 			dir = Looks.fall_heading(drop_degree)
+		elif Looks.thrown(movetype) and dir.length_squared() > 0.0001:
+			dir = Looks.throw_heading(dir.normalized(), drop_degree)   # 投げる弾は弧に沿って向きを変える
 		var age := ages[i] if i < ages.size() else 0.0
 		if tex != null:
 			var region := Looks.frame_rect(look, tex.get_size(), age)

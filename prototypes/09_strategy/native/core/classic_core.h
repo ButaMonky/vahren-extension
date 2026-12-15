@@ -302,4 +302,9 @@ private:
 	void resolve_cancels(const ClassicBook &book, ClassicWorld &world);
 };
 
+// 投げる弾（throw・arc）の今の上がり方：地面を 1px 進むごとに高さが何 px 変わるか（上がるとき正）。
+// 原作は毎コマ、前の位置から画面の上の新しい位置への向きを絵の角度にする（rotate が 0 のとき、0x54C0B0〜0x54C12C）。
+// 描く側はこの値と地面の向きから絵の向きを作る。空中でない弾・ほかの型は 0。途中保存の値から毎回計算する。
+float classic_shot_climb(const ClassicPart &part, const ClassicShot &shot);
+
 }  // namespace vx

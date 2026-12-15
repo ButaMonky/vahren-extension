@@ -50,6 +50,7 @@
 | 魔力の回復は 0〜最大で止める（最大を超えた分も戻す）。魔力吸収は止めない（相手は負にもなる） | 原作 0x551490・0x578B70 | `classic_heal_one`、`native/core/battle_damage.cpp` の `classic_apply_status` | #2172 |
 | 新方式（原作式の技でない道）の吸収で MP を足す | 最大で止めるが、もう超えている分は減らさない（原作式の技は上の行） | `native/core/battle_core.h` の `vt_mp_add_capped` | #2092 |
 | 全軍の撤退：敵の部隊の戦力 ÷ 自軍の戦力 > T で、その陣営が全員逃げる | 原作 0x447DFE〜0x447E56・0x44CF80（T は kosen と btl_retreat_coe） | 決まり `rules.vt.army_retreat`・`army_retreat_coe`・`army_kosen`・`army_review_frames`、兵種の欄 `strength`、`native/core/battle_squad_ai.cpp` の `update_army_retreat` | #2181 |
+| 投げる弾（throw・arc）の絵を、画面の上の進む向き（高さを含む）へ毎コマ向ける | 原作 0x54C0B0〜0x54C12C（rotate が 0 のとき） | `native/core/classic_core.cpp` の `classic_shot_climb`、`scripts/classic_shot_looks.gd` の `throw_heading` | #2187 |
 
 ## まだ切り替えの欄が無いもの
 

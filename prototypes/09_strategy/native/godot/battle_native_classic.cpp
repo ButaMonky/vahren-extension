@@ -247,7 +247,8 @@ bool BattleNative::set_unit_type_classic_charge(int type, int profile, PackedInt
 // 動いている原作式の弾を、部品の番号・位置（マス）・向き・幅・高さ（px）・撃った人の番号の 8 つ組で返す。
 // 待ちの残っている弾（まだ出ていない rush の弾など）は返さない。
 // 原作式の弾の見た目の値（#1495）。get_classic_shots と同じ順で、1つの弾に4つ：
-// [地面からの高さ px, 不透明度 0〜255, 部品の動きの型, drop の傾き（度）]。
+// [地面からの高さ px, 不透明度 0〜255, 部品の動きの型, 傾き]。傾きは drop なら落ちてくる向きの傾き（度）、
+// throw・arc なら上がり方（地面 1px あたりの高さの変わり方、上がるとき正。classic_shot_climb、#2187）。
 PackedFloat32Array BattleNative::get_classic_shot_looks() const {
 	const auto &shots = battle.classic_shots();
 	const auto &parts = battle.classic_parts().parts;
@@ -255,7 +256,8 @@ PackedFloat32Array BattleNative::get_classic_shot_looks() const {
 	for (const vx::ClassicShot &s : shots) {
 		if (s.done || s.wait > 0) continue;
 		const vx::ClassicPart &p = parts[s.part];
-		const float row[4] = {s.z, s.alpha, (float)p.movetype, s.drop_degree};
+		const bool thrown = p.movetype == vx::CLASSIC_MOVE_THROW || p.movetype == vx::CLASSIC_MOVE_ARC;
+		const float row[4] = {s.z, s.alpha, (float)p.movetype, thrown ? vx::classic_shot_climb(p, s) : s.drop_degree};
 		for (float v : row) result.push_back(v);
 	}
 	return result;
