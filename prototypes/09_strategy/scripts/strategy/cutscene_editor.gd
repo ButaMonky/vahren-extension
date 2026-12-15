@@ -435,6 +435,7 @@ class Timeline extends Control:
 	var _band_snap := {}
 	var show_edge_time := true
 	var show_control_ranges := true
+	var separate_video_audio := false
 	var frame_cursor_wide := true
 	var scale_control: Control
 	var scrollbar_above := false:
@@ -3937,7 +3938,9 @@ func _import_dropped_media(paths: PackedStringArray, target := {}) -> void:
 		_show_track_status(MediaDropJob.TRACK_LIMIT_MESSAGE)
 		return
 	var worker := Thread.new()
-	if worker.start(job.read.bind(files, capacity)) != OK:
+	# ドロップ時の選択を保持する。位置指定なしの取り込みとファイル差し替えは従来どおり。
+	var separate: bool = not target.has("layer") or _timeline.separate_video_audio
+	if worker.start(job.read.bind(files, capacity, separate)) != OK:
 		_show_track_status("素材の取り込みを開始できませんでした。")
 		return
 	_media_import_job = job
@@ -3945,6 +3948,8 @@ func _import_dropped_media(paths: PackedStringArray, target := {}) -> void:
 	_media_import_shot = shot
 	_media_import_model = shot.duplicate(true)
 	_media_import_target = target.duplicate()
+	if target.has("layer"):
+		_media_import_target.separate_audio = separate
 	_media_import_timer.start()
 	_show_track_status("素材を取り込み中です。")
 
@@ -4019,12 +4024,18 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 		var source := String(entry.source)
 		var title := source.get_file().get_basename()
 		var audio := String(entry.get("audio", ""))
+		var layer_video := target.has("separate_audio") and entry.has("clip") and not audio.is_empty()
 		var tracks: Array[Dictionary] = []
 		if entry.has("clip"):
 			var picture := _new_track(Cuts.FRAME_CLIP, "", model)
-			picture.frame_clip = entry.clip
+			if layer_video:
+				VideoObject.initialize(picture, Cuts.STAGE_SIZE * 0.5)
+				VideoObject.attach(picture, entry)
+				picture.video.audio = not target.separate_audio
+			else:
+				picture.frame_clip = entry.clip
+				picture.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
 			picture.end = float(entry.duration)
-			picture.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
 			picture.name = title
 			model.duration = maxf(float(model.duration), picture.end)
 			tracks.append(picture)
@@ -4033,11 +4044,11 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 			picture.end = target.get("still_length", shot.duration)
 			picture.name = title
 			tracks.append(picture)
-		if not audio.is_empty():
+		if not audio.is_empty() and (not layer_video or target.separate_audio):
 			var sound := _new_track("audio", ProjectSettings.localize_path(audio), model)
 			if not tracks.is_empty():
 				sound.start = tracks[0].start
-			sound.end = float(sound.start) + float(entry.audio_duration)
+			sound.end = tracks[0].end if layer_video else float(sound.start) + float(entry.audio_duration)
 			sound.name = title + ("（音声）" if entry.has("clip") else "")
 			model.duration = maxf(float(model.duration), sound.end)
 			tracks.append(sound)
@@ -4149,7 +4160,7 @@ class MediaDropJob extends RefCounted:
 		return cancelled
 
 	# 途中で失敗しても、それ以前に作った素材の回収先を返す。
-	func read(paths: PackedStringArray, capacity: int) -> Dictionary:
+	func read(paths: PackedStringArray, capacity: int, separate_audio := true) -> Dictionary:
 		var entries: Array[Dictionary] = []
 		var problem := ""
 		var rgba_bytes := 0
@@ -4193,7 +4204,7 @@ class MediaDropJob extends RefCounted:
 			if rgba_bytes > MediaImport.MAX_RGBA_BYTES:
 				problem = FRAME_LIMIT_MESSAGE
 				break
-			capacity -= int(entry.get("track_count", 1)) + int(entry.has("clip") and not String(entry.get("audio", "")).is_empty())
+			capacity -= int(entry.get("track_count", 1)) + int(separate_audio and entry.has("clip") and not String(entry.get("audio", "")).is_empty())
 			if capacity < 0:
 				problem = TRACK_LIMIT_MESSAGE
 				break

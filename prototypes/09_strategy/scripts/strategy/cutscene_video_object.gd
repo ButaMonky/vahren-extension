@@ -88,6 +88,16 @@ static func _choose(board: Control, track: Dictionary) -> void:
 	dialog.popup_centered_ratio(0.65)
 
 
+# ファイル指定とドロップで同じ素材参照を使う。音声の有無は追加時だけ選び直す。
+static func attach(track: Dictionary, entry: Dictionary) -> void:
+	track.frame_clip = entry.clip
+	track.video.file = entry.source
+	track.video.sound = entry.get("audio", "")
+	track.video.duration = entry.duration
+	if track.video.sound.is_empty():
+		track.video.audio = false
+
+
 # 取り込み中の場面変更は呼び出し側で照合済み。元の帯の段、時刻、キーを保持する。
 static func apply(board: Control, entries: Array[Dictionary], id: String) -> bool:
 	if entries.size()!=1 or not entries[0].has("clip"):
@@ -97,12 +107,7 @@ static func apply(board: Control, entries: Array[Dictionary], id: String) -> boo
 		if track.id != id or not track.has("video") or track.get("locked",false):
 			continue
 		var before: Dictionary = board._edit_view()
-		track.frame_clip = entry.clip
-		track.video.file = entry.source
-		track.video.sound = entry.get("audio","")
-		track.video.duration = entry.duration
-		if track.video.sound.is_empty():
-			track.video.audio = false
+		attach(track, entry)
 		if is_same(board._current(),track):
 			board._rebuild()
 		board._changed("動画ファイルを指定",before,true)
