@@ -32,7 +32,6 @@
 | 決め事 | 原作の動き | 変える場所 | Issue |
 |---|---|---|---|
 | 技の mp が負 | 使うと MP が増え、最大 MP を超えて貯まる | `native/core/battle_core.h` の `vt_mp_enough`・`vt_spend_mp`。C++ なので CI で組み直す | #2092 |
-| 回復（吸収など）で MP を足す | 最大で止めるが、もう超えている分は減らさない | `native/core/battle_core.h` の `vt_mp_add_capped` | #2092 |
 | HP回復・MP回復が負 | 行動の回ごとに減り、HP が 0 以下で倒れる（毒でも減る）。MP は 0 で止まる | `native/core/battle_damage.cpp` の `vt_regen`。C++ なので CI で組み直す | #2108 |
 | pair_next・just_next | 技を出すのと同時に、同じ所から同じ目標へ出す（pair_next は見た目用） | `native/core/classic_core.cpp` の `ClassicRunner::cast` | #2101 |
 | next_order と rush | rush の i 発目は一覧の i 番目を出す | `native/core/classic_core.cpp` の `spawn_part`（`order_cursor = i`） | #2101 |
@@ -46,6 +45,10 @@
 | 戦闘時間の上限 | context の btl_limit × 10 コマ（1 秒のコマの数で割ると秒） | 舞台の `time_limit_sec`（秒）。試しの戦闘の編成画面はこれを既定にする（`scripts/test_battle_picker.gd` の `stage_seconds`） | #2133 |
 | リーダー・アシストスキルが付く時 | 戦闘の始めに1回だけ決める（戦闘中にレベルが上がっても変えない。原作の確認はまだ） | `scripts/classic_share.gd` の `share`（`scripts/battle_sim.gd` の setup が呼ぶ） | #2126 |
 | 編成画面で作った隊長の技 | 兵種の技をそのまま使う | `scripts/battle_sim.gd` の `_leader_motion_types` | #2089 |
+| 回復の部品が足すもの：add2 の並び（add_all で全部、無ければ1つ）か attr。状態異常の名前と all は状態異常の値、表に無い名前は何もしない | 原作 0x551490 の表 0x68D420 | `scripts/classic_skill.gd` の `heal_stat_of`、`native/core/battle_classic.cpp` の `classic_heal_one`・`classic_heal_apply` | #2172 |
+| 体力の回復は戻した量を吸血の残り（heal_max）から引く。回復そのものは残りで止めない | 原作 0x551C79 | `classic_heal_one`（`classic_suck_used`） | #2172 |
+| 魔力の回復は 0〜最大で止める（最大を超えた分も戻す）。魔力吸収は止めない（相手は負にもなる） | 原作 0x551490・0x578B70 | `classic_heal_one`、`native/core/battle_damage.cpp` の `classic_apply_status` | #2172 |
+| 新方式（原作式の技でない道）の吸収で MP を足す | 最大で止めるが、もう超えている分は減らさない（原作式の技は上の行） | `native/core/battle_core.h` の `vt_mp_add_capped` | #2092 |
 
 ## まだ切り替えの欄が無いもの
 

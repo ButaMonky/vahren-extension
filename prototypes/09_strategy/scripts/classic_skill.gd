@@ -542,11 +542,42 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		out["str_ratio"] = part.str_ratio
 	if part.has("attr"):
 		out["attr"] = int(attr_index.get(String(part.attr), -1))
-		# 回復の部品の attr が能力の名前なら、当たった人のその能力を足し引きする（#2037、原作 0x551490）。
-		var stat := UnitStats.STAT_NAMES.find(String(part.attr))
-		if stat >= 0 and String(part.get("func", "")) == "heal":
+	# 回復の部品が何を足し引きするか（#2037・回復の属性の Issue、原作 0x551490）。
+	if String(part.get("func", "")) == "heal":
+		var stat := heal_stat_of(part)
+		if stat != HEAL_STAT_HP:
 			out["stat"] = stat
 	return out
+
+
+# ---- 回復の部品が足し引きするもの（原作 0x551490、表 0x68D420） ----
+# 名前の番号：0〜10 は能力（UnitStats.STAT_NAMES）、11〜17 は状態異常の値、18 の all は状態異常の全部。
+const HEAL_NAMES := ["hp", "mp", "attack", "defense", "magic", "magdef", "speed", "dext", "move", "hprec", "mprec",
+		"poi", "para", "sil", "conf", "ill", "stone", "fear", "all"]
+const HEAL_STAT_HP := -1               # 何も書いていない：体力を戻す（今までの扱い）
+const HEAL_STAT_NOTHING := 19          # 表に無い名前：何もしない（原作と同じ）
+const HEAL_STAT_LIST := 1 << 24        # add2 の並び：下の 19 ビットが名前の番号の集まり
+const HEAL_STAT_PICK_ONE := 1 << 25    # add_all でなければ、当たるたびに並びから1つを乱数で選ぶ
+
+
+# add2 があればその並び（add_all なら全部、無ければ1つ）、無ければ attr を見る（原作 0x5514F0〜0x551574）。
+static func heal_stat_of(part: Dictionary) -> int:
+	var names := _names(part.get("add2", ""))
+	names.erase("@")
+	if names.is_empty():
+		var attr := String(part.get("attr", "")).strip_edges()
+		if attr.is_empty() or attr == "@":
+			return HEAL_STAT_HP
+		var index := HEAL_NAMES.find(attr)
+		return index if index >= 0 else HEAL_STAT_NOTHING
+	var mask := 0
+	for name: String in names:
+		var index := HEAL_NAMES.find(name)
+		if index >= 0:
+			mask |= 1 << index
+	if mask == 0:
+		return HEAL_STAT_NOTHING
+	return HEAL_STAT_LIST | mask | (0 if _on(part.get("add_all", false)) else HEAL_STAT_PICK_ONE)
 
 
 # 段階6（#1583）：召喚の兵種（add は1つ、add2 は候補）を型の番号にする。unit_index は兵種 ID → 型の番号。

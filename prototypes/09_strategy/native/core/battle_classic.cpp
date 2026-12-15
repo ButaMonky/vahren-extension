@@ -120,20 +120,12 @@ struct Battle::ClassicBridge : ClassicWorld {
 		return false;
 	}
 	// 回復の部品の弾が当たった（#2037、原作 0x551490）。ダメージではなく、量（技の強さ）を足す。
-	//   attr が能力（stat ≥ attack）なら戦闘中の足し分に（上限・下限は Battle::add_stat_bonus）、mp なら魔力に、
-	//   それ以外は体力に（最大まで）。負の量は減らす（倒れはしない）。乱数は引かない。
+	//   何に足すかは部品の stat（Battle::classic_heal_apply）。負の量は減らす（倒れはしない）。
 	void heal_hit(const ClassicShot &shot, const ClassicPart &part, Unit &u, Unit &o) {
 		const float amount = b.vt_strength_of(u, part.vt);
 		if (!std::isfinite(amount) || amount == 0.0f) return;
-		if (part.stat >= STAT_ATTACK) {
-			b.add_stat_bonus(o, part.stat, amount);
-		} else if (part.stat == STAT_MP) {
-			o.vt_mp = amount > 0.0f ? Battle::vt_mp_add_capped(o.vt_mp, amount, b.types[o.type].vt.mp) : std::max(0.0f, o.vt_mp + amount);
-		} else {
-			const float before = o.hp;
-			o.hp = std::clamp(o.hp + amount, std::min(o.hp, 1.0f), o.max_hp);
-			if (o.hp > before) b.events.push_back({EV_HEAL, u.id, o.id, 0, o.hp - before, -1});
-		}
+		const float recovered = b.classic_heal_apply(o, part.stat, amount);
+		if (recovered > 0.0f) b.events.push_back({EV_HEAL, u.id, o.id, 0, recovered, -1});
 		if (part.flash_hit) b.events.push_back({EV_CLASSIC_FLASH, o.id, -1, 0, (float)shot.part, -1});
 	}
 	// 吹き飛ばし（#1892、原作 0x578431〜0x578543）。倒れなかった相手だけ。
@@ -362,6 +354,51 @@ int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) cons
 	return -2;
 }
 
+// 回復の部品の量を1つの名前に足す（原作 0x551490 の 0x5516D0〜0x551C79）。
+//   体力：最大で止め、戻した量を吸血の残り（heal_max）から引く（原作 +0xD8。回復そのものは残りで止めない）。
+//   魔力：0〜最大で止める（最大を超えて貯めた魔力も最大に戻る。原作と同じ）。
+//   能力：戦闘中の足し分（上限・下限は add_stat_bonus）。状態異常の値：status_floor〜status_hp で止める。all は 7 つ全部。
+float Battle::classic_heal_one(Unit &o, int stat, float amount) {
+	if (stat == -1 || stat == STAT_HP) {
+		const float before = o.hp;
+		o.hp = std::clamp(o.hp + amount, std::min(o.hp, 1.0f), o.max_hp);
+		const float recovered = o.hp - before;
+		if (amount >= 0.0f) o.classic_suck_used += recovered;
+		return std::max(0.0f, recovered);
+	}
+	if (stat == STAT_MP) {
+		o.vt_mp = std::clamp(o.vt_mp + amount, 0.0f, std::max(0.0f, types[o.type].vt.mp));
+	} else if (stat >= STAT_ATTACK && stat < STAT_COUNT) {
+		add_stat_bonus(o, stat, amount);
+	} else if (stat >= HEAL_STAT_STATUS && stat <= HEAL_STAT_ALL) {
+		const int first = stat == HEAL_STAT_ALL ? 0 : stat - HEAL_STAT_STATUS;
+		const int last = stat == HEAL_STAT_ALL ? VT_STATUS_COUNT - 1 : first;
+		for (int k = first; k <= last; k++) {
+			o.vt_status[k] = std::clamp(o.vt_status[k] + amount, rules.vt.status_floor, rules.vt.status_hp);
+		}
+	}
+	return 0.0f;   // HEAL_STAT_NOTHING（表に無い名前）は何もしない
+}
+
+// 部品の stat どおりに足す。add2 の並びなら、add_all で全部、そうでなければ当たるたびに1つを乱数で選ぶ（原作 0x5514F0〜0x551574）。
+float Battle::classic_heal_apply(Unit &o, int stat, float amount) {
+	if (!(stat >= 0 && (stat & HEAL_STAT_LIST))) return classic_heal_one(o, stat, amount);
+	const int mask = stat & HEAL_STAT_MASK;
+	int names[HEAL_STAT_ALL + 1];
+	int count = 0;
+	for (int i = 0; i <= HEAL_STAT_ALL; i++) {
+		if (mask & (1 << i)) names[count++] = i;
+	}
+	if (count == 0) return 0.0f;
+	if (stat & HEAL_STAT_PICK_ONE) {
+		const int pick = std::min(count - 1, (int)std::floor(rng.randf() * (float)count));
+		return classic_heal_one(o, names[pick], amount);
+	}
+	float recovered = 0.0f;
+	for (int i = 0; i < count; i++) recovered += classic_heal_one(o, names[i], amount);
+	return recovered;
+}
+
 const ClassicPart *Battle::classic_heal_part(const UnitType &t) const {
 	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return nullptr;
 	const int entry = classic_book.skills[t.classic_skill].entry;
@@ -413,12 +450,11 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	const int part_index = (int)(&heal - classic_book.parts.data());
 	bool any = false;
 	for (Unit *target : chosen) {
-		const float before = target->hp;
-		target->hp = std::min(target->max_hp, before + amount);
-		const float recovered = target->hp - before;
-		if (recovered <= 0.0f) continue;
+		// 何に足すかは部品の stat（体力でない回復も同じ所で足す。相手の選び方は体力のまま、仮）。
+		const float recovered = classic_heal_apply(*target, heal.stat, amount);
+		if (recovered <= 0.0f && (heal.stat == -1 || heal.stat == STAT_HP)) continue;
 		any = true;
-		events.push_back({EV_HEAL, caster.id, target->id, 0, recovered, -1});
+		if (recovered > 0.0f) events.push_back({EV_HEAL, caster.id, target->id, 0, recovered, -1});
 		const Vec2 at = target->pos * CLASSIC_PX;
 		classic.follow(classic_book, part_index, type.classic_skill, caster.id, caster.team, at, at - origin, target->id,
 				bridge);

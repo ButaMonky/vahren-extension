@@ -162,10 +162,10 @@ void Battle::classic_apply_status(Unit &u, Unit &o, const ClassicPart &p, float 
 				events.push_back({EV_EFFECT, -1, u.id, 0, gained, -1});
 			}
 		} else if (kind == VT_ST_MAGSUCK) {
-			// 魔力吸収（原作）：差の分だけ相手の魔力を減らし、撃ち手に足す。ここは 0 と最大で止める（仮）。
-			const float taken = std::min(score, std::max(0.0f, o.vt_mp));
-			o.vt_mp -= taken;
-			if (u.alive) u.vt_mp = vt_mp_add_capped(u.vt_mp, taken, types[u.type].vt.mp);
+			// 魔力吸収（原作 0x578B70）：差の分だけ相手の魔力を減らし、撃ち手に足す。どちらも止めない
+			//   （相手は負にもなり、撃ち手は最大を超えて貯まる。負の魔力は自然回復で戻るまで技を撃てない）。
+			o.vt_mp -= score;
+			if (u.alive) u.vt_mp += score;
 		} else if (kind == VT_ST_DEATH) {
 			// 即死（原作）：差が境目（unit_status_death）を超え、0〜9 の乱数が耐性 r 以上なら倒す。
 			if (score > v.death_threshold && vt_roll(10) >= r) {

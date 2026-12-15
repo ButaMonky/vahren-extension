@@ -196,6 +196,40 @@ int main() {
 		CHECK(b.restore_checkpoint(saved.data(), saved.size()) && b.units[me].stat_bonus[STAT_DEXT] == bonus,
 				"足し分は途中保存に入る");
 	}
+	{   // 回復の部品が足し引きするもの（原作 0x551490）：状態異常・all・add2 の並び・魔力の上限・吸血の残り。
+		Battle b; map(b);
+		b.rules.vt.enabled = true;
+		UnitType t = idle_type(1000); t.vt.mp = 100; t.vt.heal_max = 0;
+		const int tt = b.add_unit_type(t);
+		b.begin(3);
+		const int me = leader(b, 0, tt, Vec2(5.5f, 5.5f));
+		b.finish_setup();
+		Unit &u = b.units[me];
+		u.vt_status.fill(-100.0f);
+		b.classic_heal_apply(u, HEAL_STAT_STATUS + VT_ST_PARALYSIS, 150.0f);
+		CHECK(u.vt_status[VT_ST_PARALYSIS] == 50.0f && u.vt_status[VT_ST_POISON] == -100.0f, "para は麻痺の値だけを足す");
+		b.classic_heal_apply(u, HEAL_STAT_ALL, 1000.0f);
+		CHECK(u.vt_status[VT_ST_POISON] == b.rules.vt.status_hp && u.vt_status[VT_ST_FEAR] == b.rules.vt.status_hp,
+				"all は状態異常の値を全部足し、満タンで止める");
+		u.hp = 500.0f;
+		u.vt_status.fill(-100.0f);
+		const float back = b.classic_heal_apply(u, HEAL_STAT_LIST | (1 << STAT_HP) | (1 << HEAL_STAT_ALL), 150.0f);
+		CHECK(back == 150.0f && u.hp == 650.0f && u.vt_status[VT_ST_STONE] == 50.0f, "add_all の並び（hp,all）は全部に足す");
+		CHECK(u.classic_suck_used == 150.0f, "戻した体力は吸血の残りから引く");
+		b.classic_heal_apply(u, HEAL_STAT_NOTHING, 300.0f);
+		CHECK(u.hp == 650.0f, "表に無い名前は何もしない");
+		u.vt_mp = 250.0f;
+		b.classic_heal_apply(u, STAT_MP, 10.0f);
+		CHECK(u.vt_mp == 100.0f, "魔力の回復は最大で止める（最大を超えていた分も最大に戻る）");
+		int both = 0;
+		for (int i = 0; i < 20; i++) {
+			u.hp = 100.0f;
+			u.vt_mp = 0.0f;
+			b.classic_heal_apply(u, HEAL_STAT_LIST | HEAL_STAT_PICK_ONE | (1 << STAT_HP) | (1 << STAT_MP), 10.0f);
+			both += (u.hp > 100.0f) + (u.vt_mp > 0.0f) * 2;
+			CHECK((u.hp > 100.0f) != (u.vt_mp > 0.0f), "add_all でない並びは1つだけに足す");
+		}
+	}
 	{   // 回復（#1494 段階3）：一番体力を失った味方1人を、威力の元 × pct だけ回復し、次の部品を出す。
 		Battle b; map(b);
 		UnitType h = idle_type(1000); h.atk = 10; h.vt.magic = 40; h.reach = 6; h.vt.action_speed = 4000;
