@@ -129,9 +129,19 @@ func _check_split_media(work: Control, line: Control) -> void:
 		and is_equal_approx(float(right.source_clock[1]), float(original[1]))
 		and is_equal_approx(Cuts.key_origin(right), 3.0) and Cuts.validate(work.shot).is_empty(),
 		"分割した音声の曲線と素材の読み始めを帯と一緒に運ぶ")
+	var before: Dictionary = work.shot.duplicate(true)
 	_drag(line, Vector2(line.pixel(5.25), y), Vector2(line.pixel(3.0), y))
-	_check(is_equal_approx(float(right.start), 3.5) and Cuts.validate(work.shot).is_empty(),
-		"分割した帯が元の片側に重なる位置では境目までで止まる")
+	var after: Dictionary = work.shot.duplicate(true)
+	var moved: Dictionary = after.tracks[1]
+	_check(after.tracks[0] == before.tracks[0] and is_equal_approx(float(moved.start), 2.25)
+		and is_equal_approx(float(moved.end), 3.75) and Cuts.validate(after).is_empty(),
+		"別段の分割音声を元の片に重ねても、元の片は動かない")
+	_check(moved.get("split_group", "bell") != "bell" and moved.get("motion_origin_id") == "bell"
+		and is_equal_approx(Cuts._media_time(moved, moved.start), 2.0)
+		and is_equal_approx(Cuts.key_origin(moved), 0.75) and moved.keys == before.tracks[1].keys,
+		"再生IDを分けても音声の読み始めと音量曲線を保つ")
+	_check(work.undo_edit() and work.shot == before, "重ねる前の再生IDと時刻に一度で戻る")
+	_check(work.redo_edit() and work.shot == after, "重ねた分割音声の再生IDと時刻が再現される")
 
 
 
