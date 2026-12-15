@@ -53,14 +53,17 @@ func _exercise(board: Board) -> void:
 	var original := board.shot.duplicate(true)
 	var history_size: int = board.get_edit_history().labels.size()
 	var grab := _point(timeline, 1, timeline.pixel(2.0))
-	var drop := _point(timeline, 2, timeline.pixel(3.5))
+	var near := _point(timeline, 2, timeline.pixel(3.5))
+	var drop := _point(timeline, 2, timeline.pixel(6.0))
 	_button(timeline, grab, true)
+	_motion(timeline, near)
+	_check(is_equal_approx(timeline._group_plan.shift, 1.0), "手前に近い場合は字幕の直前に収める")
 	_motion(timeline, drop)
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var extended := root.get_texture().get_image()
 	_check(_right_note(extended, timeline, 2) and _right_note(extended, timeline, 3)
-		and is_equal_approx(float(timeline.pixel(3.5)), drop.x),
+		and is_equal_approx(float(timeline.pixel(6.0)), drop.x),
 		"目盛りを動かさず、右端を越えた二本の時刻を各段に表示する")
 	_check(timeline._band_row >= 0
 		and is_equal_approx(float(timeline._group_plan.get("shift", 0.0)), 6.0)

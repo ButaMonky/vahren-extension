@@ -257,11 +257,30 @@ static func _problem(message: String) -> Dictionary:
 
 
 # 指定した区間が固定帯に重なる移動量だけを追加する。
-static func _block_overlaps(blocked: Array[PackedFloat64Array], fixed: Array, first: float, last: float, shift: float) -> void:
+static func _block_overlaps(blocked: Array[PackedFloat64Array], fixed: Array, first: float, last: float, minimum: float) -> void:
 	for other: Dictionary in fixed:
 		var until := float(other.end) - first
-		if until > shift:
+		if until > minimum:
 			blocked.append(PackedFloat64Array([float(other.start) - last, until]))
+
+
+# 全段の禁止区間をまとめて走査する。端同士が接する一点も置き場所になる。
+static func _open_shift(blocked: Array[PackedFloat64Array], wanted: float, minimum: float) -> float:
+	blocked.sort_custom(func(a, b): return a[0] < b[0])
+	var left := -INF
+	var right := minimum
+	for interval in blocked:
+		if interval[0] >= right - TIME_EPSILON:
+			if right > wanted:
+				break
+			if interval[0] >= wanted - TIME_EPSILON:
+				return wanted
+			left = maxf(right, interval[0])
+		right = maxf(right, interval[1])
+	if right <= wanted:
+		return wanted
+	# 前後が等距離なら後ろ。開始前には移動しない。
+	return left if left >= minimum and wanted - left < right - wanted - TIME_EPSILON else right
 
 
 # 同じ段に入る固定帯ごとに、重なりを生む時間差の範囲を求める。
@@ -298,6 +317,8 @@ static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_de
 		return _problem("選択した帯を確認してください。")
 	var step := clampi(layer_delta, Layers.LAYER_MIN - low, Layers.LAYER_HARD_MAX - high)
 	var shift := maxf(delta, -first)
+	# 別段へ移すときだけ手前も探す。同段の移動・素材追加・複写は従来どおり後ろへ送る。
+	var minimum := -first if step != 0 else shift
 	var blocked: Array[PackedFloat64Array] = []
 	# Ctrl移動では各段の先頭から末尾までを一続きとする。吸着して移動量がゼロなら位置を保つ。
 	var spans := {}
@@ -315,14 +336,10 @@ static func group_drag_plan(shot: Dictionary, ids: Array, delta: float, layer_de
 			span[1] = maxf(span[1], track.end)
 			spans[target] = span
 		else:
-			_block_overlaps(blocked, fixed[target], track.start, track.end, shift)
+			_block_overlaps(blocked, fixed[target], track.start, track.end, minimum)
 	for target: int in spans:
-		_block_overlaps(blocked, fixed[target], spans[target][0], spans[target][1], shift)
-	blocked.sort_custom(func(a, b): return a[0] < b[0])
-	for interval in blocked:
-		if interval[0] >= shift - TIME_EPSILON:
-			break
-		shift = maxf(shift, interval[1])
+		_block_overlaps(blocked, fixed[target], spans[target][0], spans[target][1], minimum)
+	shift = _open_shift(blocked, shift, minimum)
 	return {"shift": shift, "layers": moving, "duration": maxf(shot.duration, last + shift), "problem": ""}
 
 
