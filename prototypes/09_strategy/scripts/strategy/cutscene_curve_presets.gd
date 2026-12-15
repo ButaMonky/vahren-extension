@@ -49,7 +49,7 @@ func _init() -> void:
 	custom_minimum_size = Vector2(23, 23)
 	flat = true
 	accessibility_name = "時間制御のプリセット"
-	tooltip_text = accessibility_name
+	tooltip_text = "制御点のプリセットを読込"
 	about_to_popup.connect(_list)
 	get_popup().index_pressed.connect(_choose)
 
