@@ -4,6 +4,7 @@ extends HBoxContainer
 const SceneHeading := preload("cutscene_scene_heading.gd")
 const RangeCut := preload("cutscene_range_cut.gd")
 const Alignment := preload("cutscene_band_alignment.gd")
+const PresetMenu := preload("cutscene_object_preset_menu.gd")
 const LengthDialog := preload("cutscene_length_dialog.gd")
 
 # 実機のメニュー領域。1920px基準での幅。代替書体で足りない場合は自然に広げる。
@@ -80,6 +81,7 @@ func setup(editor: Control) -> void:
 		"現在のレイヤー名を変更": _rename_current_layer,
 		"オブジェクト名を変更": _rename, "オブジェクトの表示・非表示": _visibility,
 		"オブジェクトのグループ化": board._group_bands.bind(false), "オブジェクトのグループ解除": board._group_bands.bind(true),
+		PresetMenu.COMMAND: _presets,
 		"オブジェクトにフィルタ効果を追加": _effects, "元に戻す": board.undo_edit, "やり直し": board.redo_edit,
 		"次のフレームに移動": board._step_timeline_frame.bind(1), "前のフレームに移動": board._step_timeline_frame.bind(-1),
 		"先頭のフレームに移動": _first_frame, "最後のフレームに移動": _last_frame,
@@ -223,6 +225,8 @@ func _available(command: String) -> bool:
 			return not board._command_band_ids(false).is_empty()
 		"オブジェクト名を変更", "オブジェクトの表示・非表示":
 			return not board._command_track().is_empty()
+		PresetMenu.COMMAND:
+			return PresetMenu.available(board, board._command_band_ids(false))
 		"オブジェクトにフィルタ効果を追加":
 			return not board._current().is_empty()
 		"次のフレームに移動": return not board._frame_next.disabled
@@ -367,6 +371,10 @@ func _visibility() -> void:
 
 func _add_current(branch: String) -> void:
 	BlankMenu.open_current.call_deferred(board, branch, maxi(1, _current_layer()))
+
+
+func _presets() -> void:
+	PresetMenu.open(board, board._command_band_ids(false), "")
 
 
 func _effects() -> void:

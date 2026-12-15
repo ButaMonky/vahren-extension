@@ -3,6 +3,7 @@ extends RefCounted
 
 const RangeCut := preload("cutscene_range_cut.gd")
 const Alignment := preload("cutscene_band_alignment.gd")
+const PresetMenu := preload("cutscene_object_preset_menu.gd")
 const LengthDialog := preload("cutscene_length_dialog.gd")
 
 const Split := preload("cutscene_band_split.gd")
@@ -38,6 +39,7 @@ static func build(board: Control, index: int, clicked := -1.0) -> PopupMenu:
 	var add_at := Points.menu_add_time(track, board.time if clicked < 0.0 or line.point_at_playhead else Points.menu_cursor_time(line, cursor), line.FPS)
 	var remove_at := Points.menu_remove_time(line, track, cursor)
 	var enabled := {
+		PresetMenu.COMMAND: PresetMenu.available(board, menu_ids),
 		"整列": editable and ids.size() > 1,
 		"左側に詰める": editable, "切り取りして詰める": editable,
 		"切り出し": editable and RangeCut.available(board),
@@ -105,6 +107,9 @@ static func _activate(i: int, menu: PopupMenu, board: Control, id: String, at: f
 		return
 	var action := menu.get_item_text(i)
 	# 右クリックで主選択を切り替える前に、メニューを開いた位置と選択を使う。
+	if action == PresetMenu.COMMAND:
+		PresetMenu.open(board, menu_ids, "timeline")
+		return
 	if action == "エイリアスをファイルに保存":
 		preload("cutscene_alias.gd").export_selection(board, menu_ids)
 		return
