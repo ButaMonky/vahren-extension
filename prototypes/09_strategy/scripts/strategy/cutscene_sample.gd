@@ -164,6 +164,7 @@ const FIGURE_FIELDS := {
 	"figure_ratio": ["縦横比", -100.0, 100.0, 0.01, 0.0],
 	"figure_line": ["ライン幅", 0.0, 4000.0, 1.0, 4000.0],
 }
+const FRAME_SOURCE_NAMES := {"frame_buffer": "フレームバッファ", "previous_object": "直前オブジェクト"}
 const FRAME_CLIP := "frame_clip"
 const Message := preload("cutscene_message.gd")
 const Layers := preload("cutscene_layers.gd")
@@ -517,6 +518,13 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			var follow: Variant = track.pan_follow
 			if kind != "background" or not _num(follow) or follow < 0.0 or follow > BACKGROUND_PAN_FOLLOW_MAX:
 				return "帯「%s」のカメラ追従は背景に 0〜200%% で指定してください。" % track.id
+		if track.has("frame_source"):
+			var frame_source: Variant = track.frame_source
+			if kind != FRAME_CLIP or track.has("frame_clip") or track.has("video") or track.has("figure") \
+					or track.has("model_object") or not frame_source is Dictionary or not FRAME_SOURCE_NAMES.has(frame_source.get("type")):
+				return "描画元の種類を確認してください。"
+			if frame_source.type == "frame_buffer" and (not frame_source.get("keep_alpha") is bool or not frame_source.get("clear_buffer") is bool):
+				return "フレームバッファの設定を確認してください。"
 		if track.has("model_object"):
 			var model: Variant = track.model_object
 			if kind != FRAME_CLIP or track.has("video") or track.has("frame_clip") or track.has("figure") \
@@ -785,7 +793,7 @@ static func _track_channels(track: Dictionary) -> Dictionary:
 		for parameter: Dictionary in track.get("expression_parameters", []):
 			channels[expression_motion_channel(parameter.id)] = ""
 			channels[expression_progress_channel(parameter.id)] = 0.0
-	if track.has("figure") or track.has("model_object"):
+	if track.has("figure") or track.has("model_object") or track.has("frame_source"):
 		channels.erase("figure_outline_size")
 		channels.erase("figure_outline_color")
 	if track.has("figure"):
