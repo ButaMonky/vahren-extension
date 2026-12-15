@@ -3,6 +3,7 @@ extends HBoxContainer
 
 const LengthDialog := preload("cutscene_length_dialog.gd")
 
+const HeadingSwitch := preload("cutscene_heading_switch.gd")
 const Context := preload("cutscene_effect_context.gd")
 const EffectSelection := preload("cutscene_effect_selection.gd")
 const Effects := preload("cutscene_effect_menu.gd")
@@ -211,7 +212,9 @@ func begin(track: Dictionary, kind: String) -> Button:
 	title.add_theme_constant_override("separation", 0)
 	body.add_child(title)
 	body.move_child(title, 0)
-	master = _fold_button(title, kind + (" [標準描画]" if track.kind not in ["audio", "camera_control", "group_control", "time_control_object"] else ""), "all")
+	var output := HeadingSwitch.output_name(track, kind)
+	var suffix := " [" + output + "]" if output != "" and track.kind != "audio" else ""
+	master = _fold_button(title, kind + suffix, "all")
 	master.tooltip_text = board.track_title(track)
 	title.custom_minimum_size.y = 24
 	for key: String in HEADING_HINTS:
@@ -553,12 +556,12 @@ func _effects_menu() -> PopupMenu:
 # 実機で取得した項目順と階層を保ち、未接続の末端は無効表示する。
 func _menu(items: Dictionary, effect: Variant = null) -> PopupMenu:
 	var menu := PopupMenu.new()
+	var heading := items.has(HeadingSwitch.INPUT)
 	for label: String in items:
-		if effect != null:
-			if label in ["オブジェクトの入力切替", "オブジェクトの出力切替"]:
-				continue
-			if label in Context.BREAKS:
-				menu.add_separator()
+		if effect != null and label in [HeadingSwitch.INPUT, HeadingSwitch.OUTPUT]:
+			continue
+		if ((effect != null or heading) and label in Context.BREAKS) or label == HeadingSwitch.INPUT:
+			menu.add_separator()
 		if label == "中間点を均等配置" or (label == "オプション" and items.has("中間点を均等配置")):
 			menu.add_separator()
 		var child: Variant = items[label]
@@ -569,7 +572,11 @@ func _menu(items: Dictionary, effect: Variant = null) -> PopupMenu:
 			continue
 		if child is String:
 			child = menus[child]
-		if child is Dictionary:
+		if label in [HeadingSwitch.INPUT, HeadingSwitch.OUTPUT]:
+			var switches_menu := HeadingSwitch.for_track(board, board._current(), child, label)
+			menu.add_submenu_node_item(label, switches_menu)
+			menu.set_item_disabled(menu.item_count - 1, switches_menu.item_count == 0)
+		elif child is Dictionary:
 			menu.add_submenu_node_item(label, _menu(child, effect))
 		elif effect != null and label in [Context.RESET, Context.SAVE, Context.STANDARD, Effects.Alias.COMMAND]:
 			menu.add_item(label)
@@ -648,10 +655,12 @@ func _popup(key: String, anchor: Control = null, pos := Vector2.INF) -> void:
 		_point_menu(menu, pos)
 	if key in ["time", "title"]:
 		board._panel_layout.append_menu(menu, "inspector")
-		if (key == "time" or item != null) and menu.is_item_separator(menu.item_count - 2):
+		if menu.item_count >= 2 and menu.is_item_separator(menu.item_count - 2):
 			menu.remove_item(menu.item_count - 2)
 		if item != null:
 			Context.style(menu, Effects)
+		elif key == "title":
+			HeadingSwitch.style(menu)
 	var window := get_window()
 	if item != null:
 		menu.popup_hide.connect(menu.queue_free)
