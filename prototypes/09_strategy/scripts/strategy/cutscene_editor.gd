@@ -436,6 +436,7 @@ class Timeline extends Control:
 	var show_edge_time := true
 	var show_control_ranges := true
 	var separate_video_audio := false
+	var adjust_scene_by_drop := false
 	var frame_cursor_wide := true
 	var scale_control: Control
 	var scrollbar_above := false:
@@ -3950,6 +3951,7 @@ func _import_dropped_media(paths: PackedStringArray, target := {}) -> void:
 	_media_import_target = target.duplicate()
 	if target.has("layer"):
 		_media_import_target.separate_audio = separate
+		_media_import_target.adjust_scene = _timeline.adjust_scene_by_drop and shot.tracks.is_empty() and files.size() == 1
 	_media_import_timer.start()
 	_show_track_status("素材を取り込み中です。")
 
@@ -4084,6 +4086,11 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 	_finish_current_gesture()
 	pause()
 	var before := _edit_view()
+	# 取り込みと配置の両方が成功してから、帯と同じ履歴にシーン設定を含める。
+	if target.get("adjust_scene", false) and shot.tracks.is_empty() and entries.size() == 1 and entries[0].has("scene_format"):
+		var settings := preload("cutscene_scene_dialog.gd")._settings(shot)
+		settings.merge(entries[0].scene_format, true)
+		shot.scene_settings = settings
 	shot.duration = model.duration
 	if has_psd:
 		shot.layer_order = model.layer_order

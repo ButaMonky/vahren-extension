@@ -47,7 +47,7 @@ static func read(source: String, is_cancelled := Callable()) -> Dictionary:
 	var probe_args := PackedStringArray(["-v", "error"])
 	probe_args.append_array(options)
 	probe_args.append_array(PackedStringArray(["-threads", "1", "-max_pixels", str(MAX_SIDE * MAX_SIDE),
-		"-show_entries", "format=duration:stream=index,codec_type,codec_name,width,height,duration,nb_frames,avg_frame_rate:stream_disposition=attached_pic:stream_tags=alpha_mode",
+		"-show_entries", "format=duration:stream=index,codec_type,codec_name,width,height,duration,nb_frames,avg_frame_rate,sample_rate:stream_disposition=attached_pic:stream_tags=alpha_mode",
 		"-of", "json", "-i", path]))
 	var probe := _run("ffprobe", probe_args, false, is_cancelled)
 	if not probe.problem.is_empty():
@@ -82,6 +82,9 @@ static func read(source: String, is_cancelled := Callable()) -> Dictionary:
 		result = _failure(CANCEL_PROBLEM)
 	if not result.problem.is_empty():
 		discard(folder)
+	# 音声付きの1コマは実機で音声扱いのため、シーン設定を変更しない。
+	elif extension != "gif" and (audio.is_empty() or result.clip.frames > 1):
+		result.scene_format = _scene_format(video, audio)
 	return result
 
 
@@ -128,6 +131,20 @@ static func _input_options(extension: String, path: String) -> PackedStringArray
 	if extension == "gif":
 		options.append_array(PackedStringArray(["-ignore_loop", "1", "-min_delay", "1"]))
 	return options
+
+
+# シーンの設定欄は文字列。変換後の音声周波数ではなく元動画の値を渡す。
+static func _scene_format(video: Dictionary, audio: Dictionary) -> Dictionary:
+	var settings := {"width": str(int(video.width)), "height": str(int(video.height))}
+	var ratio := str(video.get("avg_frame_rate", "")).split("/")
+	if ratio.size() == 2 and _number(ratio[1]) > 0.0:
+		var rate := _number(ratio[0]) / _number(ratio[1])
+		if is_finite(rate) and rate >= 0.0005:
+			settings.rate = String.num(rate, 3).trim_suffix(".0")
+	var frequency := int(audio.get("sample_rate", 0))
+	if frequency > 0:
+		settings.audio = str(frequency)
+	return settings
 
 
 # 動画に付いたジャケット画像は映像帯に使わない。
