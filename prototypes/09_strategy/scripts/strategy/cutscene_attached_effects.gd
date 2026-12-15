@@ -27,7 +27,7 @@ static func valid(items: Variant) -> bool:
 
 
 # 右クリック対象が未選択のことがある。開いた後に作品や対象が替わったメニューは無効。
-static func append(board: Control, track: Dictionary, title: String, anchor: Variant = null) -> void:
+static func append(board: Control, track: Dictionary, title: String, anchor: Variant = null, saved := {}) -> void:
 	var index: int = board.shot.get("tracks", []).find_custom(func(t): return is_same(t, track))
 	var kind := Filters.kind_for(title, true)
 	if index < 0 or kind.is_empty() or not board._can_edit_target(track):
@@ -40,7 +40,10 @@ static func append(board: Control, track: Dictionary, title: String, anchor: Var
 			return
 	var before: Dictionary = board._edit_view()
 	var item := {"kind": kind, "enabled": true}
-	preload("cutscene_effect_context.gd").initialize(item, title, valid)
+	if saved.is_empty():
+		preload("cutscene_effect_context.gd").initialize(item, title, valid)
+	else:
+		item = saved.duplicate(true)
 	if not track.has(KEY):
 		track[KEY] = []
 	var items: Array = track[KEY]
