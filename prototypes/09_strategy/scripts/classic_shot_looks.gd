@@ -170,12 +170,13 @@ static func style(part: Dictionary) -> Dictionary:
 	elif _on(rotate):
 		out.face = true
 	# §38.1。回転矩形だけ、元画像の上辺と下辺に現在の不透明度の百分率を掛ける。
-	# 未指定側は100%。範囲外の指定は Ex では安全のため 0〜100 に収める。
+	# 未指定側は100%。原作式の連鎖では100超の指定も頂点色へ格納する時点まで残す。
 	var butt: Variant = part.get("alpha_butt")
 	var tip: Variant = part.get("alpha_tip")
 	if _d360(part) and (_number(butt) or _number(tip)):
-		out.alpha_butt = clampi(_int(butt, 100), 0, 100) / 100.0
-		out.alpha_tip = clampi(_int(tip, 100), 0, 100) / 100.0
+		var limit := 1000000 if is_same(part.get("vt_chain"), true) else 100
+		out.alpha_butt = clampi(_int(butt, 100), 0, limit) / 100.0
+		out.alpha_tip = clampi(_int(tip, 100), 0, limit) / 100.0
 	# shake：数なら揺れるコマの数、on なら SHAKE_ON_FRAMES。
 	var shake: Variant = part.get("shake")
 	if _number(shake):
@@ -316,11 +317,18 @@ static func fall_heading(drop_degree: float) -> Vector2:
 	return Vector2(-sin(d), cos(d))
 
 
+# 角の不透明度は現在の8ビット値×百分率。丸めてから色の上位1バイトへ詰める。
+# 例として225の200%は450の下位8ビット（194）。先に100%で切らない。
+static func _edge_alpha(alpha: int, rate: float) -> float:
+	var percent := roundi(rate * 100.0)
+	return (int((alpha * percent + 50) / 100) & 255) / 255.0
+
+
 # 0x54D829。回転前の左上、右上、右下、左下の順。弾の現在の不透明度に掛け、8ビットに丸める。
 static func gradient_colors(color: Color, look: Dictionary) -> PackedColorArray:
 	var alpha := roundi(color.a * 255.0)
-	var tip := Color(color, roundi(alpha * float(look.alpha_tip)) / 255.0)
-	var butt := Color(color, roundi(alpha * float(look.alpha_butt)) / 255.0)
+	var tip := Color(color, _edge_alpha(alpha, look.alpha_tip))
+	var butt := Color(color, _edge_alpha(alpha, look.alpha_butt))
 	return PackedColorArray([tip, tip, butt, butt])
 
 
@@ -332,7 +340,7 @@ static func draw_image(canvas: CanvasItem, tex: Texture2D, region: Rect2, center
 	# 均一色の画像は矩形のまま送る。多数の連射で各弾の頂点配列と三角形分割を毎回作らない。
 	if float(look.alpha_butt) == float(look.alpha_tip):
 		if float(look.alpha_butt) >= 0.0:
-			color.a = roundi(roundi(color.a * 255.0) * float(look.alpha_butt)) / 255.0
+			color.a = _edge_alpha(roundi(color.a * 255.0), look.alpha_butt)
 		var rect := Rect2(center - half, size)
 		if rot != 0.0:
 			canvas.draw_set_transform(center, rot)

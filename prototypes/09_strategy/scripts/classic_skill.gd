@@ -32,7 +32,7 @@ const FIELDS := [
 	["speed", "弾の速さ（px/コマ）", "num", 2, "0なら止まったまま"],
 	["w", "幅（px）", "num", 2, "絵と当たりの四角の幅"],
 	["h", "高さ（px）", "num", 2, "絵と当たりの四角の高さ"],
-	["a", "不透明度", "num", 2, "0〜255"],
+	["a", "不透明度", "num", 2, "0〜255。原作式の連鎖では初期値0以下は255"],
 	["time", "続く時間（コマ）", "num", 2, "このコマ数で消える"],
 	["homing", "追いかける", "mixed", 2, "目標へ向きを変えながら飛ぶ（1コマの度。on＝すぐ向き直る、origin＝撃ち手へ戻る。速さ 0 なら撃ち手にくっつく：fix＝ずれを保つ、hold＝撃ち手の向きへ）"],
 	["bom", "範囲に当たる", "bool", 2, "当たりの四角の中の全員に当たる"],
@@ -152,8 +152,8 @@ const FIELDS := [
 	["opening_summon", "開幕に動員する", "bool", 4, "未召喚時に無消費の動員を優先。gun_delay を持ち next_last で next3 の召喚1件に続く入口に指定する"],
 	["color", "色", "text", 4, "赤,緑,青"],
 	["rotate", "回す速さ", "mixed", 4, ""],
-	["alpha_butt", "根元の透明度", "num", 4, ""],
-	["alpha_tip", "先の透明度", "num", 4, ""],
+	["alpha_butt", "根元の不透明度（%）", "num", 4, "回転前の下辺。現在の不透明度に掛ける。省略100%"],
+	["alpha_tip", "先の不透明度（%）", "num", 4, "回転前の上辺。現在の不透明度に掛ける。省略100%"],
 	["flash", "光る", "num", 4, ""],
 	["flash_image", "光の絵", "text", 4, ""],
 	["shake", "画面を揺らす", "mixed", 4, ""],
@@ -243,7 +243,7 @@ static func part_problem(part: Dictionary) -> String:
 		var row := field(key)
 		if row.is_empty():
 			continue
-		if not _value_ok(part[key], String(row[2]), reference_limit(part, key)):
+		if not _value_ok(part[key], String(row[2]), reference_limit(part, key), key):
 			return "欄「%s」（%s）の値を確認してください。" % [row[1], key]
 	return ""
 
@@ -252,10 +252,10 @@ static func reference_limit(part: Dictionary, key: String) -> int:
 	return CHAIN_REF_MAX if key in ["next2", "next3"] and is_same(part.get("vt_chain"), true) else REF_MAX
 
 
-static func _value_ok(value: Variant, kind: String, limit := REF_MAX) -> bool:
+static func _value_ok(value: Variant, kind: String, limit := REF_MAX, key := "") -> bool:
 	match kind:
 		"num":
-			return _number(value)
+			return number_ok(value, key)
 		"bool":
 			return value is bool
 		"text":
@@ -274,6 +274,14 @@ static func _value_ok(value: Variant, kind: String, limit := REF_MAX) -> bool:
 		"str":
 			return str_problem(value).is_empty()
 	return false
+
+
+# 吹き飛ばしの強さは耐性との抽選値。共通上限で落とすと耐性100万に勝てなくなる。
+# 戦闘側の上限に合わせる。他の数値欄や参照数の上限は変えない。
+static func number_ok(value: Variant, key: String) -> bool:
+	if key == "knock_power":
+		return (value is int or value is float) and is_finite(float(value)) and float(value) >= -1 and float(value) <= 100000000
+	return _number(value)
 
 
 static func _number(value: Variant) -> bool:
@@ -468,6 +476,9 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	# 0x599D41。初期の a だけに適用する。resize_a によって後で透明になる場合は別。
+	if is_same(part.get("vt_chain"), true) and out.has("a") and (out.a <= 0 or out.a > 255):
+		out.a = 255
 	# 見た目だけの部品（#2017、仮）：str も効果（add・add2・knock）も当たる相手（attack_us）も相殺（offset）も無く、
 	# 当たったときに次の部品を出すことも無い弾は、当たりを調べない（damage −2 と同じ）。原作のデータでは、
 	# 効果のある部品のほとんどに str があり（当たって 0 ダメージにしたい部品は str を fix*0 と書く）、

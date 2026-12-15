@@ -261,7 +261,12 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		// 選択時の範囲外リセットとは別。ここで折り返さないと、2周目以降はどの弾も先頭色になる。
 		const int choices = (int)part.next[CLASSIC_NEXT2].size();
 		s.order_cursor = part.vt_chain && part.next_order && choices > 0 ? i % choices : i;
-		s.pos = part.joint_skill && part.speed == 0 && part.random_space > 0 ? origin + (aim - aim0) : origin;
+		// 射程0の静止弾は発生元の周囲へ1発ごとに散らす。joint_skill は条件ではない。
+		// 原作 0x580654〜7F1 は散布後の距離を再計算し、0x5809B4 で静止弾を置く。
+		// 遠くの敵は発動条件にだけ使い、next_last の召喚と見た目には同じ位置を渡す。
+		const bool scatter_here = part.func == CLASSIC_MISSILE && part.movetype == CLASSIC_MOVE_STRAIGHT && part.range == 0;
+		s.pos = (part.joint_skill || scatter_here) && part.speed == 0 && part.random_space > 0 ?
+				origin + (aim - aim0) : origin;
 		s.dir = rotate(base, degree);
 		s.w = part.w;
 		s.h = part.h;
