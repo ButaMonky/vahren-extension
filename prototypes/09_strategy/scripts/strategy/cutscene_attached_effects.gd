@@ -27,20 +27,32 @@ static func valid(items: Variant) -> bool:
 
 
 # 右クリック対象が未選択のことがある。開いた後に作品や対象が替わったメニューは無効。
-static func append(board: Control, track: Dictionary, title: String) -> void:
+static func append(board: Control, track: Dictionary, title: String, anchor: Variant = null) -> void:
 	var index: int = board.shot.get("tracks", []).find_custom(func(t): return is_same(t, track))
 	var kind := Filters.kind_for(title, true)
 	if index < 0 or kind.is_empty() or not board._can_edit_target(track):
 		return
+	# ＋とEは末尾、効果見出しからはその直前。削除済みの見出しには追加しない。
+	var at: int = track.get(KEY, []).size()
+	if anchor != null:
+		at = index_of(board, anchor)
+		if at < 0 or not is_same(board._current(), track):
+			return
 	var before: Dictionary = board._edit_view()
 	var item := {"kind": kind, "enabled": true}
-	Filters.initialize(item, title)
+	preload("cutscene_effect_context.gd").initialize(item, title, valid)
 	if not track.has(KEY):
 		track[KEY] = []
 	var items: Array = track[KEY]
-	items.append(item)
-	board._inspector.folded.erase("all")
-	board._inspector.folded.erase(group(items.size() - 1))
+	var folded: Dictionary = board._inspector.folded
+	for i in range(items.size() - 1, at - 1, -1):
+		if folded.get(group(i), false):
+			folded[group(i + 1)] = true
+		else:
+			folded.erase(group(i + 1))
+	items.insert(at, item)
+	folded.erase("all")
+	folded.erase(group(at))
 	board.select_track(index)
 	board._changed(title + "を追加", before)
 	# 再構築した直後はスクロール上限がまだ前の高さのため、配置確定後に表示する。
