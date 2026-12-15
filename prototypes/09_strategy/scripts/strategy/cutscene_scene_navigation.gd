@@ -292,22 +292,41 @@ func switch_scene(board: Control, entry: Dictionary) -> void:
 
 
 # 取り消しはRootの履歴から行う。埋め込み帯とRootは削除対象にしない。
-func delete_scene(board: Control) -> void:
-	var entry := current_scene(board)
-	if entry.is_empty():
+func delete_scene(board: Control, target: Dictionary = {}) -> void:
+	var current := current_scene(board)
+	var entry := current if target.is_empty() else target
+	if entry.is_empty() or board._media_import_thread != null:
 		return
-	back_to(board, 0)
-	if not parents.is_empty():
+	var root := document(board.shot)
+	var entries: Array = root.get("editor_scenes", [])
+	var slot := entries.find_custom(func(item): return is_same(item,entry))
+	if slot < 0:
 		return
-	var entries: Array = board.shot.get("editor_scenes", [])
-	for i in entries.size():
-		if is_same(entries[i], entry):
-			var before: Dictionary = board._edit_view()
-			entries.remove_at(i)
-			if entries.is_empty():
-				board.shot.erase("editor_scenes")
-			board._changed("シーンを削除", before)
+	var active := is_same(board.shot,entry.shot)
+	# 別の行のDeleteでは、開いている面の選択・再生位置・履歴を保つ。
+	if not active and not parents.is_empty():
+		entries.remove_at(slot)
+		if entries.is_empty():
+			root.erase("editor_scenes")
+		parents.front().positions.erase(entry.id)
+		if not scene_clipboard.is_empty() and not scene_clipboard.path.is_empty() and scene_clipboard.path[0]==entry.id:
+			scene_clipboard = {}
+		board._scenes.sync_rows()
+		board._sync_history_controls()
+		board.edited.emit()
+		return
+	if active:
+		back_to(board,0)
+		if not parents.is_empty():
 			return
+	var before: Dictionary = board._edit_view()
+	entries.remove_at(slot)
+	if entries.is_empty():
+		root.erase("editor_scenes")
+	board._changed("シーンを削除",before)
+	if active and not target.is_empty() and not entries.is_empty():
+		enter(board,entries[mini(slot,entries.size()-1)])
+	board._scenes.reveal_scene()
 
 
 # 一覧の順序だけを変更する。独立面を開いている間の変更は親に戻るときに記録する。

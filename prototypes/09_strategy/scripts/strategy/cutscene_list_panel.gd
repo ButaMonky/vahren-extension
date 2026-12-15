@@ -22,6 +22,7 @@ var filters := [true, true, true, true, true]
 var _scroll := VScrollBar.new()
 var _hover := -1
 var _scene_root := false
+var _scene_locked := false
 var _scene_origin := Vector2.INF
 var _scene_row := -1
 var _scene_entry := {}
@@ -420,17 +421,25 @@ func reveal_scene() -> void:
 
 # 一覧行を押している間だけ、シーン操作キーをタイムラインより先に受け取る。
 func _input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo or _scene_origin == Vector2.INF:
+	if not event is InputEventKey or not event.pressed or _scene_origin == Vector2.INF:
 		return
-	if event.keycode not in [KEY_C,KEY_V,KEY_D] or not event.is_command_or_control_pressed() or event.shift_pressed or event.alt_pressed:
+	var deleting: bool = event.keycode == KEY_DELETE and not event.is_command_or_control_pressed()
+	var shortcut: bool = event.keycode in [KEY_C,KEY_V,KEY_D] and event.is_command_or_control_pressed()
+	if not (deleting or shortcut) or event.shift_pressed or event.alt_pressed:
 		return
 	get_viewport().set_input_as_handled()
+	# 鍵の行はマウスを離すまで二度目のDeleteも帯に渡さない。
+	if _scene_locked or event.echo:
+		return
 	var entry := _scene_entry
 	var valid := not _scene_drag and is_same(_scene_owner,board.shot)
 	_cancel_scene()
 	if not valid:
 		return
 	var nav: RefCounted = board._navigation
+	if deleting:
+		preload("cutscene_scene_delete.gd").open(board,get_window(),entry)
+		return
 	var target: Dictionary = nav.document(board.shot) if _scene_root else entry.get("shot",board.shot)
 	if event.keycode == KEY_C:
 		nav.copy_scene(entry,_scene_root)
@@ -473,7 +482,8 @@ func _scene_pointer(event: InputEvent) -> bool:
 		if key == -1:
 			_scene_entry = board._navigation.current_scene(board)
 		_scene_root = key == -2 and _scene_entry.is_empty()
-		if _scene_entry.is_empty() and not _scene_root and key != -1:
+		_scene_locked = key >= 0 and board.shot.tracks[key].get("locked",false)
+		if _scene_entry.is_empty() and not _scene_root and key != -1 and not _scene_locked:
 			return false
 		set_process_input(true)
 		_scene_origin = event.position
@@ -552,7 +562,7 @@ func _gui_input(event: InputEvent) -> void:
 			if event.position.x < size.x - 47:
 				preload("cutscene_scene_dialog.gd").open(board, get_window())
 			elif rows.has(-1):
-				board._navigation.delete_scene(board)
+				preload("cutscene_scene_delete.gd").open(board,get_window(),board._navigation.current_scene(board))
 		elif panel_id == "scenes" and event.position.x >= 22 and not board.shot.is_empty():
 			_open_labels()
 		elif panel_id == "markers" and event.position.x >= size.x - 46 and not board.shot.is_empty():

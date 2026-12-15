@@ -59,6 +59,7 @@ func setup(editor: Control) -> void:
 		CLEAR_RANGE: _range_command.bind(CLEAR_RANGE),
 		"時間制御メニューの設定": _curve_settings,
 		"シーンを新規作成": SceneHeading.from_main.bind(board,0),
+		"現在のシーンを削除": SceneHeading.from_main.bind(board,1),
 		"現在のシーンを複製": SceneHeading.from_main.bind(board,2),
 		"現在のシーン名を変更": SceneHeading.from_main.bind(board,5),
 		"現在のシーンを設定": SceneHeading.from_main.bind(board,6),
@@ -180,6 +181,8 @@ func _available(command: String) -> bool:
 		return true
 	if board.shot.is_empty() or not actions.has(command):
 		return false
+	if command == "現在のシーンを削除":
+		return not board._navigation.current_scene(board).is_empty()
 	if command == ANCHOR_LOCK:
 		return not _anchor_target().is_empty()
 	if SWITCHES.has(command):
