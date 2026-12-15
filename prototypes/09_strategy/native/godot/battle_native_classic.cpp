@@ -164,7 +164,7 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.msg = whole("msg", -1, -1, 65535);       // 台詞の番号（#1805）
 	p.cutin = whole("cutin", -1, -1, 65535);   // カットインの番号（#1923）
 	p.flash_hit = flag("flash_hit");
-	p.stat = whole("stat", -1, -1, vx::STAT_COUNT - 1);   // 回復の弾で足し引きする能力（#2037）
+	p.stat = whole("stat", -1, -1, vx::HEAL_STAT_MAX);   // 回復の弾で足し引きするもの（#2037。番号か並び、battle_core.h）
 	p.exp_per = whole("exp_per", -1, -1, 10000);   // 当てたときの経験値の倍率 %（#1985）   // 当たった相手の所の光（#1983）
 	p.summon_level = (float)std::clamp((double)d.get("summon_level", 0.0), 0.0, 100000.0);
 	if (d.has("summon_list")) {

@@ -367,6 +367,13 @@ enum UnitStat {
 	STAT_HP = 0, STAT_MP, STAT_ATTACK, STAT_DEFENSE, STAT_MAGIC, STAT_MAGDEF, STAT_SPEED, STAT_DEXT, STAT_MOVE,
 	STAT_HPREC, STAT_MPREC, STAT_COUNT
 };
+// 回復の部品が足し引きするもの（ClassicPart::stat、原作 0x551490・表 0x68D420）。
+//   −1＝体力（何も書いていない）、0〜10＝能力（UnitStat）、11〜17＝状態異常の値（VtStatusKind の順）、18＝状態異常の全部（all）、
+//   19＝表に無い名前（何もしない）。HEAL_STAT_LIST が立っていれば下の 19 ビットが名前の番号の集まり（add2 の並び）で、
+//   HEAL_STAT_PICK_ONE も立っていれば当たるたびに1つを乱数で選ぶ（add_all でない）。
+constexpr int HEAL_STAT_STATUS = STAT_COUNT, HEAL_STAT_ALL = STAT_COUNT + VT_STATUS_COUNT, HEAL_STAT_NOTHING = HEAL_STAT_ALL + 1;
+constexpr int HEAL_STAT_LIST = 1 << 24, HEAL_STAT_PICK_ONE = 1 << 25, HEAL_STAT_MASK = (1 << (HEAL_STAT_ALL + 1)) - 1;
+constexpr int HEAL_STAT_MAX = HEAL_STAT_LIST | HEAL_STAT_PICK_ONE | HEAL_STAT_MASK;
 
 struct VtStats {
 	float magic = 0, magdef = 0, dext = 0;
@@ -1225,6 +1232,10 @@ private:
 	float unit_stat(const Unit &u, const UnitType &t, int stat) const;
 	// 戦闘中の足し分を変える（原作 0x551490 の上限・下限で止める）。変わった量を返す。
 	float add_stat_bonus(Unit &u, int stat, float amount);
+	// 回復の部品の量を1つの名前（HEAL_STAT_*、並びでないもの）に足す（原作 0x551490）。戻した体力を返す。
+	float classic_heal_one(Unit &o, int stat, float amount);
+	// 回復の部品の量を部品の stat どおりに足す（並びなら全部か1つ）。戻した体力を返す。
+	float classic_heal_apply(Unit &o, int stat, float amount);
 	// 境目に届いたか。speed×(100÷tick_rate) の足し算の丸めで 4000 にわずかに届かないことがあるので、0.01 の余裕を見る。
 	bool vt_border_reached(float gauge) const { return gauge + 0.01f >= rules.vt.action_border; }
 	// 原作の 1 秒のコマの数（#2129、rules.vt.frames_per_sec）。1 刻みに進む原作のコマの数と、刻み t の終わりまでのコマの数。

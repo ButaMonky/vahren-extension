@@ -51,3 +51,7 @@
 
 「戦闘の計算」の表のものは、今は決まりのデータで切り替えられません。変えたくなったら、その行の「変える場所」を直すか、
 切り替えの欄（決まりのデータの名前）を足す Issue を立ててください。
+
+| 回復の部品が足すもの：add2 の並び（add_all で全部、無ければ1つ）か attr。状態異常の名前と all は状態異常の値、表に無い名前は何もしない | 原作 0x551490 の表 0x68D420 | `scripts/classic_skill.gd` の `heal_stat_of`、`native/core/battle_classic.cpp` の `classic_heal_one`・`classic_heal_apply` | #2172 |
+| 体力の回復は戻した量を吸血の残り（heal_max）から引く。回復そのものは残りで止めない | 原作 0x551C79 | `classic_heal_one`（`classic_suck_used`） | #2172 |
+| 魔力の回復は 0〜最大で止める（最大を超えた分も戻す）。魔力吸収は止めない（相手は負にもなる） | 原作 0x551490・0x578B70 | `classic_heal_one`、`native/core/battle_damage.cpp` の `classic_apply_status` | #2172 |
