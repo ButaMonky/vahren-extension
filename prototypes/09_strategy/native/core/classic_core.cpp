@@ -784,38 +784,28 @@ bool ClassicRunner::follow_lead(const ClassicPart &part, ClassicShot &shot) {
 	return true;
 }
 
-// 相殺（§2.4）：違う陣営の弾どうしの四角が重なり、片方がもう片方を相殺できるなら打ち消す。
-// 相殺された弾は collision の部品を出して終わる。両方が消え、hard2 が相手より強い弾だけは消えずに進む（魔法貫通）。仮。
-void ClassicRunner::resolve_cancels(const ClassicBook &book, ClassicWorld &world) {
-	std::vector<ClassicShot *> live;
-	for (ClassicShot &s : shots) {
-		if (!s.done && s.wait <= 0 && book.parts[s.part].offset_mode != 0) live.push_back(&s);
-	}
-	for (size_t i = 0; i < live.size(); i++) {
-		for (size_t j = i + 1; j < live.size(); j++) {
-			ClassicShot &a = *live[i];
-			ClassicShot &b = *live[j];
-			if (a.done || b.done || a.team == b.team) continue;
-			if (std::fabs(a.pos.x - b.pos.x) * 2.0f > a.w + b.w || std::fabs(a.pos.y - b.pos.y) * 2.0f > a.h + b.h) continue;
-			const ClassicPart &pa = book.parts[a.part];
-			const ClassicPart &pb = book.parts[b.part];
-			const bool a_wins = pa.cancels(pb), b_wins = pb.cancels(pa);
-			if (!a_wins && !b_wins) continue;
-			// 相殺は両方が消える。hard2 が相手より強い弾だけは消えずに進む（魔法貫通）。
-			const bool a_lost_final = !(pa.hard2 > pb.hard2);
-			const bool b_lost_final = !(pb.hard2 > pa.hard2);
-			for (ClassicShot *lost : {a_lost_final ? &a : nullptr, b_lost_final ? &b : nullptr}) {
-				if (lost == nullptr) continue;
-				const ClassicPart &part = book.parts[lost->part];
-				lost->done = true;
-				cancels_this_run++;
-				const Vec2 aim = lost->pos + lost->dir;
-				for (int pick : part.collision) {
-					spawn_part(book, pick, lost->skill, lost->owner, lost->team, lost->cast, lost->pos, aim, lost->target,
-							0.0f, 0, world, true);
-				}
+// 通常戦闘 §41.4・54。ユニットに触れる前に、最初に重なる相手を1発だけ調べる。
+// 原作のポインタ順は再現せず、途中保存から戻しても同じ生成順で選ぶ。
+void ClassicRunner::resolve_cancel(const ClassicBook &book, ClassicWorld &world, ClassicShot &a,
+		const std::vector<ClassicShot *> &candidates) {
+	const ClassicPart &pa = book.parts[a.part];
+	for (ClassicShot *candidate : candidates) {
+		ClassicShot &b = *candidate;
+		if (b.done || a.team == b.team || !pa.cancels(book.parts[b.part])) continue;
+		if (std::fabs(a.pos.x - b.pos.x) * 2.0f >= a.w + b.w ||
+				std::fabs(a.pos.y - b.pos.y) * 2.0f >= a.h + b.h) continue;
+		const ClassicPart &pb = book.parts[b.part];
+		// 候補、探索元の順に停止。等しいときは双方から collision が出る。
+		for (ClassicShot *lost : {pb.hard2 <= pa.hard2 ? &b : nullptr, pa.hard2 <= pb.hard2 ? &a : nullptr}) {
+			if (!lost) continue;
+			lost->done = true;
+			cancels_this_run++;
+			for (int pick : book.parts[lost->part].collision) {
+				spawn_part(book, pick, lost->skill, lost->owner, lost->team, lost->cast, lost->pos,
+						lost->pos + lost->dir, lost->target, 0.0f, 0, world, true);
 			}
 		}
+		return;
 	}
 }
 
@@ -881,6 +871,11 @@ bool ClassicBook::is_passive_light(int skill) const {
 void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	frame_count++;
 	in_frame = true;
+	// コマ中の新規生成は pending に入るので、候補への参照はループ終了まで有効。
+	std::vector<ClassicShot *> candidates;
+	for (ClassicShot &s : shots) {
+		if (!s.done && s.wait <= 0 && book.parts[s.part].offset_mode != 0) candidates.push_back(&s);
+	}
 	for (ClassicShot &shot : shots) {
 		if (shot.done) continue;
 		if (shot.wait > 0) {
@@ -1005,6 +1000,10 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			continue;
 		}
 		if (part.next_interval > 0 && f % part.next_interval == 0) spawn_next(book, shot, shot.pos, world);
+		if (part.offset_mode == 2 && shot.w > 0 && shot.h > 0) {
+			resolve_cancel(book, world, shot, candidates);
+			if (shot.done) continue;
+		}
 		// 当たりを調べるコマか（damage < −1 なら調べない）。
 		if (part.damage >= -1) {
 			bool check;
@@ -1021,7 +1020,6 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		// 終わる手立ての無くなった弾は、ここで終わる（next_last は「終わるとき」なので出す。#1800）。
 		if (!shot.done && spent(part, shot)) finish(book, shot, world);
 	}
-	resolve_cancels(book, world);
 	// 終わった弾を消し、新しい弾を入れる（どちらも作られた順のまま）。
 	shots.erase(std::remove_if(shots.begin(), shots.end(), [](const ClassicShot &s) { return s.done; }), shots.end());
 	shots.insert(shots.end(), pending.begin(), pending.end());

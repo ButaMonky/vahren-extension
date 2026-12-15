@@ -308,7 +308,8 @@ private:
 	bool move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world);
 	bool follow_lead(const ClassicPart &part, ClassicShot &shot);
 	void step_wave(const ClassicPart &part, ClassicShot &shot, ClassicWorld &world);
-	void resolve_cancels(const ClassicBook &book, ClassicWorld &world);
+	void resolve_cancel(const ClassicBook &book, ClassicWorld &world, ClassicShot &shot,
+			const std::vector<ClassicShot *> &candidates);
 };
 
 // 投げる弾（throw・arc）の今の上がり方：地面を 1px 進むごとに高さが何 px 変わるか（上がるとき正）。
