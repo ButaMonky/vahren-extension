@@ -241,7 +241,7 @@ func _toggle_visibility() -> void:
 
 # 選択更新の順番に依存せず、対象のIDで状態を確認する。
 func _hidden(track: Dictionary) -> bool:
-	return board._preview_muted_ids.has(track.id) if track.kind == "audio" else board._preview_hidden_ids.has(track.id)
+	return board._preview_state(track) in ["消音", "非表示"]
 
 
 # 左寄せの見出しを作る。
