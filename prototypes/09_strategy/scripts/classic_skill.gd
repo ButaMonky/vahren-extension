@@ -481,7 +481,10 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	if (rotate is int or rotate is float) and is_finite(float(rotate)) and float(rotate) != 0.0:
 		out["rotate"] = rotate
 	# homing（#1915、原作 0x59B2FB）：on＝180、fix＝1810、hold＝3610、origin＝−180（度）。
-	var homing_word := str(part.get("homing", ""))
+	#   真偽で書いたとき（on/off を読み込みで true/false にした部品、#2194）は on＝180・off＝0。
+	#   今までは数でも言葉でもないので 0（追いかけない・撃ち手にくっつかない）になっていた。
+	var homing_value: Variant = part.get("homing")
+	var homing_word := str(homing_value) if not homing_value is bool else ("on" if homing_value else "off")
 	if HOMING_WORDS.has(homing_word):
 		out["homing"] = HOMING_WORDS[homing_word]
 	if str(part.get("center", "")) == "end":
