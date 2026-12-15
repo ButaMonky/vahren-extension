@@ -2,6 +2,8 @@
 extends RefCounted
 
 static var _shared: Theme
+static var _arrow_image: Image
+static var _spaced_arrows := {}
 
 
 static func apply(menu: PopupMenu) -> void:
@@ -41,6 +43,8 @@ static func _build() -> Theme:
 		var bitmap := Image.new()
 		var path := "M6 3L11 8L6 13" if icon == "submenu" else "M2 8L6 12L14 4" if icon in ["checked", "radio_checked"] else ""
 		bitmap.load_svg_from_string('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path fill="none" stroke="#222" stroke-width="1.6" d="%s"/></svg>' % path)
+		if icon == "submenu":
+			_arrow_image = bitmap
 		theme.set_icon(icon, "PopupMenu", ImageTexture.create_from_image(bitmap))
 	return theme
 
@@ -55,3 +59,47 @@ static func space_view(menu: PopupMenu) -> void:
 	panel.content_margin_left += 12
 	panel.content_margin_right += 36
 	layout.add_theme_stylebox_override("panel", panel)
+
+
+# 空白から開く追加メニュー。チェック欄がない階層でも項目名の左端をそろえる。
+static func space_blank(menu: PopupMenu) -> void:
+	_space_column(menu,72,false)
+	var media := _named_child(menu,"メディアオブジェクトを追加")
+	if media:
+		_space_column(media,22,true)
+		var control := _named_child(media,"オブジェクト制御")
+		if control:
+			_space_column(control,36,true)
+
+
+static func _named_child(menu: PopupMenu, label: String) -> PopupMenu:
+	for i in menu.item_count:
+		if menu.get_item_text(i) == label and not menu.get_item_submenu(i).is_empty():
+			return menu.get_item_submenu_node(i)
+	return null
+
+
+static func _space_column(menu: PopupMenu, extra: int, indent: bool) -> void:
+	var panel := _shared.get_stylebox("panel","PopupMenu").duplicate() as StyleBoxFlat
+	panel.content_margin_left = 16
+	panel.content_margin_right = 13
+	menu.add_theme_stylebox_override("panel",panel)
+	# 最長項目の後ろに余白を置き、追加した項目が長ければ自然に広げる。
+	var has_branch := false
+	for i in menu.item_count:
+		if not menu.get_item_submenu(i).is_empty():
+			has_branch = true
+			break
+	if has_branch:
+		if not _spaced_arrows.has(extra):
+			var size := _arrow_image.get_size()
+			var padded := Image.create(size.x+extra,size.y,false,_arrow_image.get_format())
+			padded.blit_rect(_arrow_image,Rect2i(Vector2i.ZERO,size),Vector2i(extra,0))
+			_spaced_arrows[extra] = ImageTexture.create_from_image(padded)
+		menu.add_theme_icon_override("submenu",_spaced_arrows[extra])
+	else:
+		menu.add_theme_constant_override("item_end_padding",2+extra)
+	if indent:
+		menu.add_theme_constant_override("indent",16)
+		for i in menu.item_count:
+			menu.set_item_indent(i,1)
