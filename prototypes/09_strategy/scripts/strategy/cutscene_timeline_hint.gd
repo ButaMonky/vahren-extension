@@ -15,6 +15,8 @@ static func _time(seconds: float, hours: bool) -> String:
 
 static func band(board: Control, track: Dictionary) -> String:
 	var kind: String = MEDIA.get(track.kind, Cuts.KINDS.get(track.kind, track.kind))
+	if track.has("clear_audio_buffer"):
+		kind = "オーディオバッファ"
 	var title: String
 	if track.kind == Cuts.PARTICLE:
 		# 帯の自動名「粒子」は足さず、作者が同じ「粒子」と名付けた場合だけ残す。

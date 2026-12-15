@@ -491,6 +491,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 			return "クリック待ちの間の動きはチェックで指定してください。"
 		if track.has("source_clock") and kind not in ["audio", COMPOSITION]:
 			return "トラック「%s」には素材の読み始めを指定できません。" % track.id
+		if track.has("clear_audio_buffer") and (kind != "audio" or not track.clear_audio_buffer is bool or track.get("source", "") != ""):
+			return "オーディオバッファの種類とクリア設定を確認してください。"
 		if kind == "audio" and not _valid_source_in(track):
 			return "トラック「%s」の音を読み始める時刻を確認してください。" % track.id
 		if track.has("audio_group") and (kind != "audio" or not AUDIO_GROUPS.has(track.audio_group)):
@@ -1185,6 +1187,9 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		var start := float(track.start)
 		var end := float(track.end)
 		var kind: String = track.kind
+		# バッファは音声ファイルとして再生しない。合成は後続。
+		if track.has("clear_audio_buffer"):
+			continue
 		if kind in [GROUP_CONTROL, CAMERA_CONTROL, TIME_CONTROL_OBJECT, IMAGE_COMPOSITE] or composited.has(track.id):
 			continue
 		var position := at if at >= start else float(wait_onsets.get(track.id, at))

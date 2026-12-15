@@ -510,7 +510,7 @@ class Timeline extends Control:
 		var next := {}
 		var pending := false
 		for track: Dictionary in tracks:
-			if track.kind != "audio":
+			if track.kind != "audio" or track.has("clear_audio_buffer"):
 				continue
 			var source := String(track.get("source", ""))
 			if not next.has(source):
@@ -526,6 +526,8 @@ class Timeline extends Control:
 
 	# 帯の素材から、現在共有している解析を取り出す。
 	func _audio_waveform(track: Dictionary) -> Waveform:
+		if track.has("clear_audio_buffer"):
+			return null
 		return _waveforms.get(String(track.get("source", "")))
 
 	# 1フレームの読み込み時間を抑え、長い音声でも編集操作を受け付ける。
@@ -2371,7 +2373,7 @@ class Timeline extends Control:
 
 	# 濃い帯は音声が届く範囲。素材が先に終わった場合は残りを薄くする。
 	func _draw_audio_band(font: Font, track: Dictionary, band: Rect2, ink: Color) -> void:
-		if not show_waveform:
+		if not show_waveform or track.has("clear_audio_buffer"):
 			_fill_band(band, ink)
 			return
 		_fill_band(band, ink, 0.20)
@@ -3675,6 +3677,9 @@ func _follow_playhead() -> void:
 
 
 func add_track(kind: String, insert_at := -1) -> void:
+	var audio_buffer := kind == "audio_buffer"
+	if audio_buffer:
+		kind = "audio"
 	var video := kind == "video"
 	var figure := kind == "figure"
 	var is_model := kind == "model_object"
@@ -3693,6 +3698,8 @@ func add_track(kind: String, insert_at := -1) -> void:
 		return
 	var before := _edit_view()
 	var track := _new_track(kind)
+	if audio_buffer:
+		track.clear_audio_buffer = true
 	if is_model or figure or not source_type.is_empty():
 		track.properties = {"x": Cuts.STAGE_SIZE.x * 0.5, "y": Cuts.STAGE_SIZE.y * 0.5, "scale": 1.0}
 	if not source_type.is_empty():
@@ -3736,7 +3743,7 @@ func add_track(kind: String, insert_at := -1) -> void:
 	_update_kind_choice()
 	_settings_open = true
 	select_track(index)
-	_changed(_object_kind_name(track) + "を追加" if media else "トラックを追加（%s）" % Cuts.KINDS[kind], before)
+	_changed(_object_kind_name(track) + "を追加" if media or audio_buffer else "トラックを追加（%s）" % Cuts.KINDS[kind], before)
 
 
 # #1220：選んでいる帯（主選択）の行を、タイムラインの縦の表示範囲に入れる。見えていれば動かさない。
@@ -4744,6 +4751,8 @@ func _object_label(track: Dictionary) -> String:
 			var file := String(track.get("source", "")).get_file()
 			if not file.is_empty():
 				return file
+			if track.has("clear_audio_buffer"):
+				return _object_kind_name(track)
 			return "音声ファイル" if track.kind == "audio" else "画像ファイル"
 	return Cuts.KINDS[track.kind]
 
@@ -5135,10 +5144,12 @@ func _preview_track_label(track: Dictionary) -> String:
 
 
 func _has_media_settings(track: Dictionary) -> bool:
-	return track.has("figure") or track.has("video") or track.has("model_object") or track.has("frame_source")
+	return track.has("clear_audio_buffer") or track.has("figure") or track.has("video") or track.has("model_object") or track.has("frame_source")
 
 
 func _object_kind_name(track: Dictionary) -> String:
+	if track.has("clear_audio_buffer"):
+		return "オーディオバッファ"
 	if track.has("frame_source"):
 		return Cuts.FRAME_SOURCE_NAMES[track.frame_source.type]
 	if track.has("model_object"):
@@ -5830,7 +5841,20 @@ func _rebuild_fields() -> void:
 		follow.name = &"StoryBackgroundPanFollow"
 		follow.tooltip_text = "0％は移動しない、100％は通常の移動。遠景は小さく、手前は大きくします。拡大と揺れは共通です。"
 	var first_input := _fields.get_child_count()
-	if track.has("figure"):
+	if track.has("clear_audio_buffer"):
+		var clear := preload("cutscene_text_style.gd").TextOption.new()
+		clear.name = &"StoryAudioBufferClear"
+		clear.text = "オーディオバッファをクリア"
+		clear.tooltip_text = "取り込んだ後に音声バッファをクリアします"
+		clear.button_pressed = track.clear_audio_buffer
+		clear.toggled.connect(func(enabled: bool):
+			if not is_same(_current(), track) or track.get("locked", false) or track.clear_audio_buffer == enabled:
+				return
+			var before := _edit_view()
+			track.clear_audio_buffer = enabled
+			_changed("オーディオバッファのクリア設定を変更", before))
+		_fields.add_child(clear)
+	elif track.has("figure"):
 		var rounded := preload("cutscene_text_style.gd").TextOption.new()
 		rounded.name = &"StoryFigureRounded"
 		rounded.text = "角を丸くする"
@@ -6041,11 +6065,16 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		if prop in dedicated:
 			continue
 		var group := "drawing" if prop in Cuts.STANDARD_DRAW_ORDER and track.kind not in [Cuts.CAMERA_CONTROL, Cuts.GROUP_CONTROL] else "object"
+		if track.has("clear_audio_buffer"):
+			group = "playback"
 		if not _inspector.groups.has(group):
-			_inspector.section(rows, "描画" if group == "drawing" else _object_kind_name(track), group)
+			var heading := "描画" if group == "drawing" else _object_kind_name(track)
+			_inspector.section(rows, "音声再生" if group == "playback" else heading, group)
 			if group == "object" and track.has("figure"):
 				_figure_type_row(rows, track)
 		var title := Cuts.row_caption(track.kind, prop, _row_title(prop, track))
+		if track.has("clear_audio_buffer") and prop == "pan":
+			title = "左右"
 		var row := HBoxContainer.new()
 		if track.kind == Cuts.GROUP_CONTROL and prop == "opacity":
 			row.set_meta(&"story_aux", true)
@@ -6079,8 +6108,8 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 			slider.dash_at_zero = track.kind == "text" and prop == "reveal_speed"
 			if prop in ["figure_size", "figure_line", "layers", "target_layer", "focus_layer"] or (track.kind == Cuts.TIME_CONTROL_OBJECT and prop in ["frame_drop", "repeat"]):
 				slider.digits = 0
-			var shown := Cuts.shown_value(track.kind, prop, float(value))
-			var limits := Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, float(value)))
+			var shown := _panel_value(track, prop, float(value))
+			var limits := _panel_limits(track, prop, float(value))
 			var range_px := _property_slider_range(prop, limits, shown)
 			slider.min_value = range_px[0]
 			slider.max_value = range_px[1]
@@ -6182,6 +6211,22 @@ func _property_row_range(track: Dictionary, prop: String, value: float) -> Array
 	return bounds
 
 
+# 音声バッファだけ音量を百分率で表示する。
+func _panel_value(track: Dictionary, prop: String, stored: float) -> float:
+	if track.has("clear_audio_buffer") and prop == "volume":
+		return stored * 100.0
+	return Cuts.shown_value(track.kind, prop, stored)
+
+
+# 音量の欄は百分率、既存の音声プロパティは倍率。
+func _panel_limits(track: Dictionary, prop: String, stored: float) -> Array[float]:
+	if track.has("clear_audio_buffer") and prop == "volume":
+		return [0.0, maxf(100.0, stored * 100.0), 0.01]
+	if track.has("clear_audio_buffer") and prop == "pan":
+		return [-Cuts.AUDIO_PAN_LIMIT, Cuts.AUDIO_PAN_LIMIT, 0.01]
+	return Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, stored))
+
+
 # よく使う範囲を横棒に収め、範囲外の値は従来どおり文字から指定できる。
 func _property_slider_range(prop: String, limits: Array[float], value: float) -> Array[float]:
 	var usual := Vector2(limits[0], limits[1])
@@ -6240,13 +6285,13 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 		# 入力途中に再生位置が動いても別のキーに書かない。
 		if field.held or field.editing:
 			continue
-		var v := Cuts.shown_value(track.kind, prop, float(point[1]))
+		var v := _panel_value(track, prop, float(point[1]))
 		if field.key_time == float(point[0]) and field.editable == within and absf(field.value - v) < 0.000001:
 			continue
 		if field.key_time != float(point[0]):
 			field.initial = v
 		field.key_time = float(point[0])
-		var limits := Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, float(point[1])))
+		var limits := _panel_limits(track, prop, float(point[1]))
 		field.set_block_signals(true)
 		field.min_value = limits[0]
 		field.max_value = limits[1]
@@ -6261,6 +6306,8 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 
 # 表示時に既存値まで広げた範囲を、新たな入力の上限には使わない。
 func _panel_input(track: Dictionary, prop: String, value: float) -> float:
+	if track.has("clear_audio_buffer") and prop == "volume":
+		return value / 100.0
 	var stored := Cuts.stored_value(track.kind, prop, value)
 	if track.kind == Cuts.GROUP_CONTROL and prop == "rotation":
 		return clampf(stored, -3600.0, 3600.0)
@@ -6315,9 +6362,9 @@ func _sync_property_rows() -> void:
 		if entry.input is PropertySlider:
 			var slider: PropertySlider = entry.input
 			var stored := float(value)
-			value = Cuts.shown_value(track.kind, prop, stored)
+			value = _panel_value(track, prop, stored)
 			if slider.value != float(value):
-				var limits := Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, stored))
+				var limits := _panel_limits(track, prop, stored)
 				slider.set_block_signals(true)
 				if not slider.held:
 					var range_px := _property_slider_range(prop, limits, float(value))
@@ -6782,12 +6829,12 @@ func _track_settings(track: Dictionary) -> void:
 		_set_track_edge(track, "end", v, fields), step, &"StoryTrackEnd")
 	if track.has("split_group"):
 		_label("分割した帯は、同じ元の帯から分けた区間と重ならない位置に置けます。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	if track.kind in ["background", "portrait", "audio"]:
+	if track.kind in ["background", "portrait", "audio"] and not track.has("clear_audio_buffer"):
 		_text("素材ファイル", String(track.get("source", "")), func(v: String):
 			track.source = v
 			_changed("素材ファイルを変更"))
 		_button(_fields, "素材を選ぶ…", _choose_asset.bind(track))
-	if track.kind == "audio":
+	if track.kind == "audio" and not track.has("clear_audio_buffer"):
 		_source_offset_field(track, "元の音の何秒から使うか", &"StoryAudioSourceIn")
 		_build_audio_source_end()
 		_audio_group_picker(track)
@@ -9658,6 +9705,8 @@ func track_title(track: Dictionary) -> String:
 	var title := String(track.get("name", track.get("title", "")))
 	if not title.is_empty():
 		return title
+	if track.has("clear_audio_buffer"):
+		return _object_label(track)
 	if track.kind == Cuts.COMPOSITION:
 		return _composition_label(track)
 	if track.kind == Cuts.FRAME_CLIP:
