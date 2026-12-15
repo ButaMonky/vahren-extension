@@ -28,8 +28,14 @@ func _run() -> void:
 		root.size = extent
 		root.content_scale_size = extent
 		# 事前のCtrl選択、移動量、確定時のaの開始フレームと段、Esc。
-		for case in [["",15,0,55,1,false], ["f",15,0,55,1,false], ["af",15,0,55,1,false],
-				["",4,0,44,1,false], ["",2,0,40,1,false], ["",3,3,40,1,false], ["",10,32,20,2,false], ["",-15,0,20,1,false], ["f",15,0,55,1,true]]:
+		var cases := [["",15,0,55,1,false], ["f",15,0,55,1,false], ["af",15,0,55,1,false],
+				["",4,0,44,1,false], ["",2,0,40,1,false], ["",3,3,40,1,false], ["",10,32,20,2,false], ["",-15,0,20,1,false], ["f",15,0,55,1,true]]
+		for edge in [41,99]:
+			for prior in ["","f","af"]:
+				cases.append([prior,15,0,55,1,false,edge])
+		for edge in [32,107,31,108]:
+			cases.append(["",15,0,55,1,false,edge])
+		for case in cases:
 			var tracks := []
 			for data in ROWS:
 				tracks.append({"id":data[0], "kind":"text", "layer":data[1], "start":data[2]/60.0, "end":(data[3]+1)/60.0, "properties":{"text":data[0]}})
@@ -47,16 +53,27 @@ func _run() -> void:
 				_click(a if id == "a" else f)
 			var start := _board.shot.duplicate(true)
 			var history := _board.get_edit_history()
-			var dest := a + Vector2(case[1], case[2])
+			var press := _point(1, case[6]/60.0) if case.size() > 6 else a
+			if case.size() > 6 and case[6] in [31,108]:
+				_button(press, true, true, false, true)
+				_move_range(press + Vector2(15,0))
+				_check(not _timeline._box_range and _timeline._box_from != Vector2.INF, "範囲の外は矩形 "+str(case))
+				_button(press + Vector2(15,0), false, true, false, true)
+				_check(_board.shot == start and _board.get_edit_history() == history, "外からは移動しない "+str(case))
+				continue
+			if case.size() > 6:
+				var edge_hit := Board.Timeline.BandHit.LEFT_EDGE if case[6] <= 41 else Board.Timeline.BandHit.RIGHT_EDGE
+				_check(_timeline._band_hit(press, true) == edge_hit, "押下位置は左右の端 "+str(case))
+			var dest := press + Vector2(case[1], case[2])
 			var ids := "a" if case[0] == "" else "abcdef"
 			var label := str(case)
-			_button(a, true, true, false, true)
+			_button(press, true, true, false, true)
 			_move_range(dest)
 			_check(_board.shot == start, "確定前は変更しない "+label)
 			if case[1] not in [2,3]:
 				var plan: Dictionary = _timeline._group_plan
 				_check(plan.has("layers") and plan.layers.size() == ids.length() and plan.layers.a == case[4] and roundi(plan.shift * 60) == case[3] - 40, "移動先ガイド "+label)
-			if case[0] == "af" and extent.x == 1920 and not path.is_empty():
+			if case.size() == 6 and case[0] == "af" and extent.x == 1920 and not path.is_empty():
 				await RenderingServer.frame_post_draw
 				var pos := Vector2i(_timeline.get_global_transform_with_canvas().origin.round())
 				root.get_texture().get_image().get_region(Rect2i(pos, Vector2i(620, 110))).save_png(path)
@@ -73,6 +90,10 @@ func _run() -> void:
 			for data in ROWS:
 				var offset: int = case[3] - 40 if ids.contains(data[0]) else 0
 				_check(_position(data[0], case[4] if data[0] == "a" else data[1], data[2] + offset), "確定 "+label+data[0])
+			if case.size() > 6:
+				for track in _board.shot.tracks:
+					var index := "abcdef".find(track.id)
+					_check(roundi((track.end-track.start)*60) == ROWS[index][3]-ROWS[index][2]+1, "帯の長さ "+label+track.id)
 			if case[1] in [2,3]:
 				_check(_board.get_edit_history() == history, "微動はクリック扱い")
 			else:
