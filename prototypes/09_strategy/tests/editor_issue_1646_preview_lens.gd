@@ -18,6 +18,9 @@ func _move(win: Window, point: Vector2, mask: int) -> void:
 
 
 func _run() -> void:
+	var ops := preload("res://scripts/strategy/cutscene_common_ops.gd")
+	ops.path = "user://lens_mouse_%d.cfg" % Time.get_ticks_usec()
+	ops.load_settings()
 	root.mode = Window.MODE_WINDOWED
 	var fit := root.get_node("ScreenFit")
 	if root.size_changed.is_connected(fit.fit):
@@ -111,9 +114,28 @@ func _run() -> void:
 				win.get_texture().get_image().save_png(OS.get_environment("VAHREN_BAND_CAPTURE"))
 				_mouse(win,key,MOUSE_BUTTON_LEFT,false)
 			_check_pan_zoom(win, board)
+			_check(ops.save({ops.WHEEL: true}), "中ボタンの読み替えを有効にする")
+			board._set_preview_percent(200)
+			_move(win, point, 0)
+			await _settle()
+			var hovered := win.gui_get_hovered_control()
+			_check(hovered != null and board._preview_stage.is_ancestor_of(hovered) or hovered == board._preview_stage, "映像面にカーソル")
+			_check(win.find_child("StoryCommonOps", true, false) != null or not separate, "別窓にも共通操作を接続")
+			var base: Vector2 = canvas.current_pan()
+			_mouse(win, point, MOUSE_BUTTON_MIDDLE)
+			_move(win, point + Vector2(34, 16), MOUSE_BUTTON_MASK_MIDDLE)
+			_mouse(win, point + Vector2(34, 16), MOUSE_BUTTON_MIDDLE, false)
+			await _settle()
+			_check(canvas.current_pan().distance_to(base + Vector2(34, 16)) < 0.01, "中ドラッグを優先 "+str(extent)+" 別窓 "+str(separate))
+			for popup: PopupMenu in win.find_children("*", "PopupMenu", true, false):
+				if popup.visible:
+					_check(false, "中ドラッグでメニューを開かない "+str(popup.name))
+					popup.hide()
+			ops.save({})
 		board._panel_layout._integrate("preview")
 		await _settle()
 		board.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(ops.path))
 	print("虫眼鏡 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed>0))
 

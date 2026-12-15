@@ -1,6 +1,6 @@
 # #1563 「設定」→「共通操作の設定」。演出エディター全体のマウス操作を切り替える。
 # ・ホイールクリックで右クリック操作：ホイール（中ボタン）の押下・ドラッグを右ボタンとして渡す。
-#   ただし、もともとホイールドラッグに自分の役目がある部品（レイヤー編集＝タイムライン、カメラの案内図）は元の動作のまま。
+#   ただし、もともとホイールドラッグに自分の役目がある部品（レイヤー編集＝タイムライン、プレビュー映像面、カメラの案内図）は元の動作のまま。
 # ・Altキー+左クリックで右クリック操作：Alt を押しながらの左クリック・ドラッグを右ボタンとして渡す。
 # どちらも既定は「切」。設定は user:// に保存し、この編集画面の中だけで効く。
 extends Node
@@ -139,9 +139,9 @@ func _exit_tree() -> void:
 		get_tree().node_added.disconnect(_window_added)
 
 
-# 別窓にしたタブ（ただの Window）にも読み替えを置く。メニューや確認画面の窓には置かない。
+# 別窓にした編集パネルにも読み替えを置く。メニューや確認画面の窓には置かない。
 func _window_added(node: Node) -> void:
-	if node.get_class() == "Window" and node.get_script() == null and board.is_ancestor_of(node):
+	if node is Window and node.get_parent() == board._panel_layout and node.name.begins_with("StoryWindow_"):
 		node.add_child(create(board))
 
 
@@ -210,7 +210,7 @@ func _inside(middle: bool) -> bool:
 		return true
 	var timeline: Variant = board.get("_timeline")
 	for node: Node in [control] + _ancestors(control):
-		if node == timeline or KEEP_MIDDLE.has(node.get_script()):
+		if node == timeline or node == board._preview_stage or KEEP_MIDDLE.has(node.get_script()):
 			return false
 	return true
 
