@@ -734,7 +734,7 @@ class Timeline extends Control:
 
 
 	# 帯を描く高さと同じ位置だけを操作対象にする。
-	func _band_hit(point: Vector2) -> BandHit:
+	func _band_hit(point: Vector2, range_hit := false) -> BandHit:
 		var row := _row_at(point)
 		var row_data := _row_data(point)
 		if workbench._display != 0 or row_data.is_empty() \
@@ -743,7 +743,8 @@ class Timeline extends Control:
 			return BandHit.OUTSIDE
 		_hit_track = -1
 		var body := -1
-		var best_edge := EDGE_HIT
+		# Ctrl＋Shiftの移動対象は[開始−8px, 終了＋8px) で拾う。
+		var best_edge := 8.0 if range_hit else EDGE_HIT
 		var edge_hit := BandHit.OUTSIDE
 		for index: int in row_data.members:
 			var track: Dictionary = workbench.shot.tracks[index]
@@ -753,7 +754,7 @@ class Timeline extends Control:
 			var right := pixel(track.end)
 			var to_left := absf(point.x - left)
 			var to_right := absf(point.x - right)
-			if to_left < best_edge or (to_left == best_edge and point.x >= left):
+			if to_left < best_edge or (to_left == best_edge and (point.x >= left or (range_hit and edge_hit == BandHit.OUTSIDE))):
 				best_edge = to_left
 				edge_hit = BandHit.LEFT_EDGE
 				_hit_track = index
@@ -830,7 +831,7 @@ class Timeline extends Control:
 	# 押下中は表示だけを更新し、マウスを離したときに一度だけ編集する。
 	func _start_band_drag(point: Vector2, hit: BandHit, range_ids := {}) -> void:
 		_range_drag = not range_ids.is_empty()
-		_band_hit(point)
+		_band_hit(point, _range_drag)
 		var track: Dictionary = workbench.shot.tracks[_hit_track]
 		_band_snap = {}
 		_extend_on_pan = false
@@ -1143,7 +1144,7 @@ class Timeline extends Control:
 	func _begin_range_drag(point: Vector2) -> bool:
 		if not _box_range or _box_double or not workbench._key_selection.is_empty():
 			return false
-		if not _past_drag_threshold(point - _box_from) or _band_hit(_box_from) != BandHit.BODY:
+		if not _past_drag_threshold(point - _box_from) or _band_hit(_box_from, true) == BandHit.OUTSIDE:
 			return false
 		var selected: Dictionary = workbench._band_selection.duplicate() if workbench._ctrl_bands else {}
 		var ids := _range_ids(workbench.shot.tracks[_hit_track], selected)
@@ -1152,6 +1153,7 @@ class Timeline extends Control:
 			# 鍵付きの組は移動計画で拒否し、キー範囲選択に切り替えない。
 			selected = BandGroups.expand(workbench.shot, selected)
 		_alt_scene_press = false
+		# Ctrl＋Shiftは左右端をつかんでも長さを保って範囲を移す。
 		_start_band_drag(_box_from, BandHit.BODY, selected)
 		_box_from = Vector2.INF
 		return true
@@ -1180,7 +1182,7 @@ class Timeline extends Control:
 		if row.is_empty():
 			return false
 		# Ctrl＋Shiftでも空白・段名からは矩形選択。既存キーへの追加は時間軸内だけで扱う。
-		var range_on_band: bool = event.shift_pressed and _band_hit(event.position) != BandHit.OUTSIDE
+		var range_on_band: bool = event.shift_pressed and _band_hit(event.position, workbench._key_selection.is_empty()) != BandHit.OUTSIDE
 		if event.shift_pressed and not range_on_band and event.position.x >= LABELS and not workbench._key_selection.is_empty():
 			return false
 		grab_focus()
@@ -1220,12 +1222,12 @@ class Timeline extends Control:
 	func _finish_band_box() -> void:
 		var labels := _box_from.x < LABELS
 		var click := _box_from.distance_to(_box_to) < 4.0
-		if _box_range and not _box_double and workbench._key_selection.is_empty() and _band_hit(_box_from) == BandHit.BODY:
+		if _box_range and not _box_double and workbench._key_selection.is_empty():
 			click = not _past_drag_threshold(_box_to - _box_from)
 		if _box_range and not click:
 			workbench._select_key_range(time_at(_box_from.x), time_at(_box_to.x), true)
 			return
-		var hit := _band_hit(_box_from)
+		var hit := _band_hit(_box_from, _box_range and workbench._key_selection.is_empty())
 		var selected: Dictionary = workbench._band_selection.duplicate() if workbench._ctrl_bands else {}
 		var ids := {}
 		var toggle := false
