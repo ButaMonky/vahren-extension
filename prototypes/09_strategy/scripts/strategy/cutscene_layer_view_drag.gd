@@ -66,7 +66,7 @@ func handle(line: Control, event: InputEvent) -> bool:
 		var start := origin
 		cancel()
 		if not _moved and start.distance_to(event.position) < 4.0:
-			if line.workbench._display != 0 or not line._open_row_menu(start, event.ctrl_pressed):
+			if line.workbench._display != 0 or not line._open_row_menu(start, event.ctrl_pressed, _mode == Mode.SCALE):
 				line.workbench._panel_layout.open_menu("timeline")
 	return true
 
