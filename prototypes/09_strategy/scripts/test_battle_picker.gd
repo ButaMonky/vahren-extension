@@ -17,6 +17,7 @@ const StageCache := preload("res://scripts/test_battle_stage_cache.gd")
 const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 const UnitProfilePanel := preload("res://scripts/unit_profile_panel.gd")
 const SquadBuilder := preload("res://scripts/test_battle_squads.gd")
+const RetreatOptions := preload("res://scripts/test_battle_retreat.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const ClassicShare := preload("res://scripts/classic_share.gd")
 const SELF_SCENE := "res://scenes/test_battle_picker.tscn"
@@ -52,6 +53,8 @@ var _trees: Array[Tree] = []
 var _count := SpinBox.new()
 var _seconds := SpinBox.new()   # 戦闘時間（秒）
 var _saved_seconds := 0         # 前に自分で選んだ戦闘時間（同じ舞台で、舞台の既定と違うときだけ。#2133）
+var _disable_army_retreat := CheckBox.new()
+var _disable_unit_retreat := CheckBox.new()
 var _status := Label.new()
 
 
@@ -76,6 +79,9 @@ func _ready() -> void:
 	_build()
 	if saved.get("teams") is Array and saved.get("stage_file") == stage_file:
 		_pending_teams = saved.teams
+		# 編成に戻ったときは両軍共通の条件も復元する。旧版の保存では両方とも未選択。
+		_disable_army_retreat.button_pressed = saved.get("disable_army_retreat", false) == true
+		_disable_unit_retreat.button_pressed = saved.get("disable_unit_retreat", false) == true
 	# 前の戦闘時間は、同じ舞台で、その時の舞台の既定から自分で変えていたときだけ使う（#2133）。
 	#   そうでなければ、舞台を読み終えた所で舞台の time_limit_sec（無ければ既定の秒数）にする。
 	var saved_seconds := BattleTime.authored_seconds(saved.get("seconds"))
@@ -149,6 +155,15 @@ func _build() -> void:
 	_start_button.pressed.connect(_start_battle)
 	top.add_child(_start_button)
 	top.add_child(_status)
+	# 戦場の設定と区別し、味方と敵の両方に効く試験用の選択肢を一行にまとめる。
+	var retreat_row := HBoxContainer.new()
+	retreat_row.add_theme_constant_override("separation", 16)
+	rows.add_child(retreat_row)
+	retreat_row.add_child(_text("撤退条件（両軍に適用）"))
+	_disable_army_retreat.text = "全軍撤退を無効化（戦力差）"
+	_disable_unit_retreat.text = "個人の逃走を無効化（HP低下）"
+	retreat_row.add_child(_disable_army_retreat)
+	retreat_row.add_child(_disable_unit_retreat)
 	# 下：兵種の一覧 | 情報パネル | 味方 | 敵
 	var cols := HBoxContainer.new()
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -392,7 +407,11 @@ func _start_battle() -> void:
 	var battle := SquadBuilder.battle_stage(stage, teams)
 	battle[BattleTime.RULE_FIELD] = int(_seconds.value)
 	var setup := {"stage_file": stage_file, "teams": teams.duplicate(true), "seconds": int(_seconds.value),
-		"seconds_default": stage_seconds(stage)}
+		"seconds_default": stage_seconds(stage),
+		"disable_army_retreat": _disable_army_retreat.button_pressed,
+		"disable_unit_retreat": _disable_unit_retreat.button_pressed}
+	# 再戦用の戦場と編成の保存に同じ選択を使い、読み込み済みのひな形は変更しない。
+	RetreatOptions.apply(battle, setup)
 	var file := FileAccess.open(REMEMBER, FileAccess.WRITE)
 	if file != null:
 		file.store_string(JSON.stringify(setup))

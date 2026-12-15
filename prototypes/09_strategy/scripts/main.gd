@@ -956,10 +956,9 @@ const PROFILE_LIVE_KEYS := {"attack": "atk", "defense": "def", "magic": "magic",
 
 static func profile_live_stats(battle: Object, units: Dictionary, i: int) -> Dictionary:
 	var out := {"hp": [battle.hp[i], battle.max_hp[i]]}
-	if battle.native.has_method(&"get_vt_mp"):
-		var mp: PackedFloat32Array = battle.native.get_vt_mp()
-		if mp.size() >= (i + 1) * 2 and mp[i * 2 + 1] > 0.0:
-			out["mp"] = [mp[i * 2], mp[i * 2 + 1]]
+	var mp := BattleUnitInfo.visible_mp(battle, i)
+	if not mp.is_empty():
+		out["mp"] = mp
 	var now: Dictionary = battle.types[battle.utype[i]]
 	var base: Variant = units.get(battle.type_ids[battle.utype[i]]) if battle.utype[i] < battle.type_ids.size() else null
 	var raw: Variant = (now.get("profile", {}) as Dictionary).get("stats") if now.get("profile") is Dictionary else null

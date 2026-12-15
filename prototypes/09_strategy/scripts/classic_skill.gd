@@ -160,7 +160,7 @@ const FIELDS := [
 	["afterdeath", "倒したときの部品", "refs", 4, "この部品で相手を倒したとき、撃ち手から倒した所へ向けて出す部品（1発だけ。飛び道具として動く）"],
 	["afterdeath_kind", "倒したときの部品の相手", "num", 4, "0＝普通のユニットだけ、1＝召喚物でも出す、2＝物でも出す、3＝両方"],
 	["afterhit", "当たったときの部品", "refs", 4, "この部品が当たって相手が倒れなかったとき、撃ち手から当たった相手へ向けて出す部品。倒れたときは「倒したときの部品」のほう"],
-	["special", "必殺技", "mixed", 4, "on＝1回の戦闘で1回、数＝その回数（100 以上は何回でも）。召喚でなければ体力が半分を切ってから使う（仮）。召喚では数の上限を見ない"],
+	["special", "必殺技", "mixed", 4, "on＝1回の戦闘で1回、数＝その回数（100 以上は何回でも）。召喚と回数無制限の飛び道具を除き、体力が半分を切ってから使う（仮）。召喚では数の上限を見ない"],
 	["cutin", "カットイン", "mixed", 4, "使った人の一枚絵（cutin_picture）を画面に出す。type・y・zoom・stop（出ている間は戦闘を止める）・wake_time・slide・trans・alpha・inflate を「名前*数」で並べる（#1923）"],
 	["cutin_picture", "カットインの一枚絵", "text", 4, "カットインに出す絵のファイル（原作の picture@人。書き出しが人ごとに入れる）"],
 	# 段階6 大きな機能（保存だけ。動きは後の段階）
@@ -453,7 +453,10 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	# 段階6（#1586）：special（必殺技）。on＝1回、数＝その回数（100 以上は何回でも）、off や読めない値＝0。
 	var special: Variant = part.get("special", 0)
 	var times := int(special) if (special is int or special is float) and is_finite(float(special)) else (1 if _on(special) else 0)
-	if times > 0:
+	# 原作 0x57BC20 では回数無制限の飛び道具は満タンでも選べる（#2328）。
+	# 戦闘側は正数を一律に HP 制限付きと扱うので、登録時だけ制限を外す。
+	# 召喚は special の有無で召喚上限も変わるため、数値をそのまま渡す。
+	if times > 0 and not (times >= 100 and part.get("func", "missile") == "missile"):
 		out["special"] = mini(times, 100000)
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
