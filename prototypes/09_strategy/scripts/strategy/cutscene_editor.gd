@@ -7773,11 +7773,22 @@ func _audio_group_picker(track: Dictionary) -> void:
 		picker.set_item_metadata(i, ids[i])
 
 
+# 端をドラッグしても表示できる1コマを残す。元から短い帯を引き延ばさない。
+func _drag_limit(track: Dictionary, left: bool) -> float:
+	var first := float(track.start)
+	var last := float(track.end)
+	if last - first <= 1.0 / Timeline.FPS:
+		return first if left else last
+	# 表示判定は終了時刻を含まない。1コマ足し引きした誤差を次のコマに持ち越さない。
+	var at := last - 1.0 / Timeline.FPS if left else first + 1.0 / Timeline.FPS
+	return KeyTools.frame_boundary(at, Timeline.FPS)
+
+
 # 分割した帯は同じグループの前後だけで制限し、残している範囲外のキーは長さに含めない。
 func _track_timing_limits(track: Dictionary, resize_drag := false) -> Dictionary:
 	var earliest := 0.0
 	var latest := float(shot.duration)
-	var required := TRACK_MIN_LENGTH
+	var required := minf(TRACK_MIN_LENGTH, float(track.end) - float(track.start)) if resize_drag else TRACK_MIN_LENGTH
 	var group: String = track.get("split_group", "")
 	if not group.is_empty():
 		required = minf(required, float(track.end) - float(track.start))
@@ -7795,8 +7806,12 @@ func _track_timing_limits(track: Dictionary, resize_drag := false) -> Dictionary
 		for keys: Array in track.get("keys", {}).values():
 			if not keys.is_empty():
 				required = maxf(required, float(keys.back()[0]))
-	return {"start_min": earliest, "start_max": float(track.end) - required,
-		"end_min": float(track.start) + required, "end_max": latest}
+	var start_max := float(track.end) - required
+	var end_min := float(track.start) + required
+	if resize_drag:
+		start_max = minf(start_max, _drag_limit(track, true))
+		end_min = maxf(end_min, _drag_limit(track, false))
+	return {"start_min": earliest, "start_max": start_max, "end_min": end_min, "end_max": latest}
 
 
 # 切り取り前のキーは残す。現在の範囲内で最も遅いキーだけを最小長に含める。
@@ -7842,6 +7857,11 @@ func _aligned_edge_plan(track: Dictionary, left: bool, requested: float, linked:
 			else:
 				low = maxf(low, BandPoints.limit(member, false, Timeline.FPS))
 		var minimum := _aligned_minimum(member)
+		if resize_drag:
+			if start:
+				high = minf(high, _drag_limit(member, true))
+			else:
+				low = maxf(low, _drag_limit(member, false))
 		# 例として1.2秒から1秒を引いた結果が0.2秒を下回る場合だけ内側へ補正する。
 		var first := float(member.start)
 		var last := float(member.end)
