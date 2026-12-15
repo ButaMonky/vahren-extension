@@ -448,6 +448,7 @@ class Timeline extends Control:
 	var _band_point := Vector2.ZERO
 	var _band_arrow := false
 	var _edge_move := {}
+	var _selected_edges := preload("cutscene_selected_edges.gd").new()
 	var _group_ids: Array = []
 	var _held_group := {}
 	var _group_plan := {}
@@ -851,7 +852,10 @@ class Timeline extends Control:
 		var group := BandGroups.group_of(track)
 		var moving := _group_ids if not _group_ids.is_empty() else [track.id]
 		_held_group.clear()
-		if hit != BandHit.BODY:
+		if hit != BandHit.BODY and workbench._ctrl_bands:
+			_selected_edges.begin(workbench,_held_group)
+			moving = _held_group.keys()
+		elif hit != BandHit.BODY:
 			var linked := SharedEdge.connected(workbench.shot, track, hit == BandHit.LEFT_EDGE, move_adjacent)
 			for index: int in linked:
 				var member: Dictionary = workbench.shot.tracks[index]
@@ -942,6 +946,8 @@ class Timeline extends Control:
 				_extend_on_pan = true
 		if not _band_moved:
 			delta = 0.0
+		elif _band_action != BandHit.BODY and workbench._ctrl_bands and not _selected_edges.rows.is_empty():
+			return _plan_selected_edges(row,delta,shift,alt)
 		elif not alt and (shift or snap_objects):
 			delta = _snap_delta(track, delta, shift)
 		if _band_action == BandHit.BODY:
@@ -986,6 +992,29 @@ class Timeline extends Control:
 		return _plan_band_delta(row, track, delta)
 
 
+	func _plan_selected_edges(row: int, delta: float, shift: bool, alt: bool) -> int:
+		_edge_move = {}
+		_edge_guides.clear()
+		_edge_preview.clear()
+		if not _selected_edges.valid(workbench.shot.tracks):
+			return -1
+		var first: Dictionary = workbench.shot.tracks[_selected_edges.rows[0]]
+		if not alt and (shift or snap_objects):
+			delta = _snap_delta(first,delta,shift)
+		var left := _band_action == BandHit.LEFT_EDGE
+		var result := _selected_edges.plan(workbench,left,delta,shift,FPS)
+		if result.is_empty():
+			return -1
+		_edge_move = {"selected":result}
+		_edge_guides = result.edges
+		_edge_preview = result.preview.duplicate()
+		_band_guide = _edge_guides[_selected_edges.rows[0]]
+		if not _band_snap.is_empty() and not is_equal_approx(_band_snap.time,result.target):
+			_band_snap = {}
+		queue_redraw()
+		return row
+
+
 	# 押している帯を現在のガイドから一刻みずつ送る。次のマウス移動では押下点基準に戻す。
 	func _nudge_band(key: Key) -> void:
 		var row := _band_row
@@ -997,6 +1026,12 @@ class Timeline extends Control:
 			# 上下では端を動かさない。解放で再生位置を飛ばさない。
 			_band_arrow = true
 			return
+		if _band_action != BandHit.BODY and workbench._ctrl_bands and not _selected_edges.rows.is_empty():
+			if not _selected_edges.valid(workbench.shot.tracks):
+				return
+			track = workbench.shot.tracks[_selected_edges.rows[0]]
+			if not _band_moved:
+				_band_guide = PackedFloat64Array([track.start,track.end])
 		var direction := -1 if key in [KEY_LEFT, KEY_UP] else 1
 		var delta := float(_group_plan.get("shift", _band_shift))
 		if _band_action != BandHit.BODY:
@@ -1015,7 +1050,10 @@ class Timeline extends Control:
 		_band_arrow = true
 		_band_moved = true
 		_band_snap = {}
-		_plan_band_delta(row, track, delta)
+		if _band_action != BandHit.BODY and workbench._ctrl_bands and not _selected_edges.rows.is_empty():
+			_plan_selected_edges(row,delta,false,true)
+		else:
+			_plan_band_delta(row, track, delta)
 
 
 	# マウスとキーの両方に同じ衝突・隣接端・グループ制約を適用する。
@@ -1488,7 +1526,9 @@ class Timeline extends Control:
 				if snap_cursor and click:
 					at = _cursor_time(event, true)
 				if row >= 0 and not _edge_move.is_empty():
-					if _edge_move.has("preview"):
+					if _edge_move.has("selected"):
+						_selected_edges.commit(workbench,row,_edge_move.selected,at)
+					elif _edge_move.has("preview"):
 						workbench._commit_shared_shift(row, _edge_move, at)
 					else:
 						workbench._commit_group_drag(row, _edge_move.layers.keys(), _edge_move, at, FPS)
