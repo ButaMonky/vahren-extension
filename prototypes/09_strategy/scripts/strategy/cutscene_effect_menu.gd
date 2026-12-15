@@ -1,6 +1,7 @@
 # 帯の右クリックと設定欄の＋・右クリックで同じ分類と表示設定を使う。
 extends RefCounted
 
+const PopupStyle := preload("cutscene_popup_style.gd")
 const Attached := preload("cutscene_attached_effects.gd")
 const Order := preload("cutscene_menu_order.gd")
 const BAND_MENU := "res://scripts/strategy/cutscene_band_menu.json"
@@ -67,3 +68,57 @@ static func _choose(index: int, menu: PopupMenu, board: Control, track: Dictiona
 		return
 	if not menu.is_item_disabled(index) and menu.get_item_submenu(index).is_empty():
 		Attached.append(board, track, menu.get_item_text(index))
+
+
+# 設定欄を閉じたままでも、操作元のウィンドウで既存帯に追加できる。
+static func can_open(board: Control) -> bool:
+	var track: Dictionary = board._current()
+	return board._can_edit_target(track) and available(track)
+
+
+static func shortcut(board: Control, event: InputEventKey, window: Window) -> bool:
+	if event.get_keycode_with_modifiers() != KEY_E or event.echo or not event.pressed:
+		return false
+	return open(board, window)
+
+
+static func open(board: Control, window: Window) -> bool:
+	if not can_open(board) or window.has_node("StoryEffectKeyMenu"):
+		return false
+	var menu := build(board, board._current())
+	menu.name = &"StoryEffectKeyMenu"
+	PopupStyle.apply(menu)
+	_space(menu)
+	menu.force_native = not window.gui_embed_subwindows
+	window.add_child(menu)
+	menu.popup_hide.connect(menu.queue_free)
+	board.tree_exiting.connect(menu.queue_free, CONNECT_ONE_SHOT)
+	menu.reset_size()
+	var point := Vector2i(window.get_mouse_position())
+	var area := Rect2i(window.get_visible_rect())
+	if not window.gui_embed_subwindows:
+		point = DisplayServer.mouse_get_position()
+		area = DisplayServer.screen_get_usable_rect(window.current_screen)
+		for i in DisplayServer.get_screen_count():
+			var screen := DisplayServer.screen_get_usable_rect(i)
+			if screen.has_point(point):
+				area = screen
+				break
+	menu.popup(Rect2i(_position(point, menu.size, area), menu.size))
+	return true
+
+
+# 実機では下に入り切らないとき、ポインターがメニューの下端になる。
+static func _position(point: Vector2i, extent: Vector2i, area: Rect2i) -> Vector2i:
+	if point.y + extent.y > area.end.y and point.y - extent.y >= area.position.y:
+		point.y -= extent.y
+	return point.clamp(area.position, (area.end - extent).max(area.position))
+
+
+# 144dpi実測。親の15分類と色調整の7項目は列の右余白が異なる。
+static func _space(menu: PopupMenu) -> void:
+	PopupStyle._space_column(menu, 22 if menu.get_children().any(func(n): return n is PopupMenu) else 36, true)
+	for child: Node in menu.get_children():
+		if child is PopupMenu:
+			_space(child)
+			child.visibility_changed.connect(PopupStyle._overlap_right.bind(menu, child, 6))

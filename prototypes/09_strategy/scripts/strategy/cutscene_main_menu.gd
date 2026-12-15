@@ -228,7 +228,7 @@ func _available(command: String) -> bool:
 		PresetMenu.COMMAND:
 			return PresetMenu.available(board, board._command_band_ids(false))
 		"オブジェクトにフィルタ効果を追加":
-			return not board._current().is_empty()
+			return board.EffectMenu.can_open(board)
 		"次のフレームに移動": return not board._frame_next.disabled
 		"前のフレームに移動": return not board._frame_previous.disabled
 		"次のマークに移動": return board._adjacent_marker(1) >= 0
@@ -378,8 +378,7 @@ func _presets() -> void:
 
 
 func _effects() -> void:
-	board._panel_layout._set_open("inspector", true)
-	board._inspector._popup.call_deferred("effects")
+	board.EffectMenu.open(board, get_window())
 
 
 # 既定のHomeと同じく一時停止してから先頭へ移動し、再生開始位置も残さない。
