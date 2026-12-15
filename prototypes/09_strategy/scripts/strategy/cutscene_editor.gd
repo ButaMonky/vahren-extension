@@ -720,6 +720,9 @@ class Timeline extends Control:
 			for index in members:
 				_band_slots[index] = slot
 		_base_rows = Layers.rows_for_last_layer(last_layer)
+		# 仮の並べ替えで末尾が縮むと、解放時に同じ画面位置が別の段を指す。
+		if _order_drag:
+			_base_rows = maxi(_base_rows, _order_layers.size())
 		rows.resize(_base_rows)
 
 
