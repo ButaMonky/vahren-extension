@@ -1827,6 +1827,11 @@ class Timeline extends Control:
 		draw_rect(box, edge)
 		draw_rect(box.grow(-1), fill.lerp(edge, 0.5))
 		draw_rect(box.grow(-2), fill)
+		# 内側の角だけ、上下と左右の半透明の縁が重なる。
+		var corner := fill.lerp(edge,0.75)
+		for x in [box.position.x+1,box.end.x-2]:
+			for y in [box.position.y+1,box.end.y-2]:
+				draw_rect(Rect2(x,y,1,1),corner)
 
 
 	# ラベル間隔は読み取れる幅を確保し、小目盛は1コマ未満にしない。
@@ -1838,7 +1843,7 @@ class Timeline extends Control:
 		_draw_divisions(font, last)
 		# 左端の見切れは固定の見出しで覆う。右端はTimelineのclip_contentsで切る。
 		draw_rect(Rect2(0, 0, LABELS, HEADER - 1), Color("202020"))
-		_draw_header_box(Rect2(0, 2, LABELS - 2, HEADER - 7), Color("606060"))
+		_draw_header_box(Rect2(0, 2, LABELS - 3, HEADER - 7), Color("606060"))
 		draw_string(font, Vector2(-1, 20), workbench._scene_title(), HORIZONTAL_ALIGNMENT_CENTER, LABELS - 2, 13)
 
 
@@ -2088,18 +2093,28 @@ class Timeline extends Control:
 			width = maxf(1.0, roundf(pixel((frame + 1) / FPS)) - x)
 		else:
 			x = roundf(x)
-		var ink := Color("#c8303080") if width > 1 else Color("#c83030e0")
+		var thin := width == 1.0
+		var ink := Color("#c83030e0") if thin else Color("#c8303080")
 		width = minf(size.x, x + width) - maxf(LABELS, x)
 		if width <= 0:
 			return
 		x = maxf(LABELS, x)
-		draw_rect(Rect2(x, 0, width, HEADER), ink)
+		# 1pxの再生線は罫線を覆わず、各区間の最初の画素が半分の濃さ。
+		var tip := Color(ink,ink.a*0.5)
+		if thin:
+			draw_rect(Rect2(x,0,width,1),tip)
+			draw_rect(Rect2(x,1,width,HEADER-2),ink)
+		else:
+			draw_rect(Rect2(x,0,width,HEADER),ink)
 		var visible := _visible_rows(rows.size())
 		var offset := _scroll_y()
 		for slot in range(visible.x, visible.y):
 			var top := HEADER + slot * row_height - offset
 			var start := maxf(HEADER, top)
 			var end := top + row_height - 1
+			if thin and start == top and end > start:
+				draw_rect(Rect2(x,start,width,1),tip)
+				start += 1
 			if end > start:
 				draw_rect(Rect2(x, start, width, end - start), ink)
 
