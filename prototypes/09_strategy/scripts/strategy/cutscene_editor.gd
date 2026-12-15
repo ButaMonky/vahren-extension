@@ -425,6 +425,7 @@ class Timeline extends Control:
 			return row if row >= 0 and not workbench.shot.tracks[row].get("locked", false) else -1
 	var _band_action := BandHit.OUTSIDE
 	var _band_press := Vector2.ZERO
+	var _range_drag := false
 	var _alt_scene_press := false
 	var _band_moved := false
 	var _band_shift := 0.0
@@ -827,7 +828,8 @@ class Timeline extends Control:
 
 
 	# 押下中は表示だけを更新し、マウスを離したときに一度だけ編集する。
-	func _start_band_drag(point: Vector2, hit: BandHit) -> void:
+	func _start_band_drag(point: Vector2, hit: BandHit, range_ids := {}) -> void:
+		_range_drag = not range_ids.is_empty()
 		_band_hit(point)
 		var track: Dictionary = workbench.shot.tracks[_hit_track]
 		_band_snap = {}
@@ -846,8 +848,8 @@ class Timeline extends Control:
 		_group_plan = {}
 		var ids := {}
 		if hit == BandHit.BODY:
-			ids = workbench._band_targets(track, true)
-			if ids.size() > 1:
+			ids = range_ids if _range_drag else workbench._band_targets(track, true)
+			if _range_drag or ids.size() > 1:
 				_group_ids = ids.keys()
 		var group := BandGroups.group_of(track)
 		var moving := _group_ids if not _group_ids.is_empty() else [track.id]
@@ -900,8 +902,7 @@ class Timeline extends Control:
 
 	# どちらかの軸で4px動いたら、押下点付近へ戻っても1px単位で追従する。
 	func _band_drag_started(point: Vector2) -> bool:
-		var distance := (point - _band_press).abs()
-		_band_moved = _band_moved or maxf(distance.x, distance.y) >= 4.0
+		_band_moved = _band_moved or _past_drag_threshold(point - _band_press)
 		return _band_moved
 
 
@@ -923,7 +924,7 @@ class Timeline extends Control:
 
 	func _update_band_guide(point: Vector2, shift: bool, alt: bool, reuse_guide := false) -> int:
 		# 単独帯の矢印による衝突回避だけを解除し、押下時の複数選択は維持する。
-		if _band_arrow and _group_ids.size() == 1:
+		if _band_arrow and not _range_drag and _group_ids.size() == 1:
 			_group_ids.clear()
 			_group_plan = {}
 		_band_arrow = false
@@ -939,6 +940,8 @@ class Timeline extends Control:
 			queue_redraw()
 			return -1
 		var track: Dictionary = workbench.shot.tracks[row]
+		if _range_drag:
+			shift = false  # Shiftは範囲選択に使用済み。通常の帯への吸着は残す。
 		var delta := _pointer_shift(point.x)
 		if _band_action == BandHit.BODY:
 			delta += _edge_scroll.time_shift(self, point.x, reuse_guide)
@@ -1076,7 +1079,7 @@ class Timeline extends Control:
 				delta = nearest
 		if not _group_ids.is_empty():
 			var step := _band_layer - Layers.of(workbench.shot, track)
-			_group_plan = KeyTools.group_drag_plan(workbench.shot, _group_ids, delta, step, workbench._ctrl_bands, true)
+			_group_plan = KeyTools.group_drag_plan(workbench.shot, _group_ids, delta, step, workbench._ctrl_bands or _range_drag, true)
 			if not _group_plan.has("layers") or _group_plan.shift != delta:
 				_band_snap = {}
 			queue_redraw()
@@ -1122,9 +1125,44 @@ class Timeline extends Control:
 	var _box_range := false
 
 
+	func _range_ids(track: Dictionary, selected: Dictionary) -> Dictionary:
+		if selected.is_empty():
+			return {track.id: true}
+		var bounds := _band_rect(track, HEADER + _row_at(_box_from) * row_height)
+		for index in _band_slots.size():
+			var member: Dictionary = workbench.shot.tracks[index]
+			if selected.has(member.id):
+				bounds = bounds.merge(_band_rect(member, HEADER + _band_slots[index] * row_height))
+		return _boxed_ids(bounds, false)
+
+
+	func _past_drag_threshold(distance: Vector2) -> bool:
+		return maxf(absf(distance.x), absf(distance.y)) >= 4.0
+
+
+	func _begin_range_drag(point: Vector2) -> bool:
+		if not _box_range or _box_double or not workbench._key_selection.is_empty():
+			return false
+		if not _past_drag_threshold(point - _box_from) or _band_hit(_box_from) != BandHit.BODY:
+			return false
+		var selected: Dictionary = workbench._band_selection.duplicate() if workbench._ctrl_bands else {}
+		var ids := _range_ids(workbench.shot.tracks[_hit_track], selected)
+		selected.merge(BandGroups.selectable(workbench.shot, ids, select_group_on_click))
+		if BandGroups.protected_group(workbench.shot, selected):
+			# 鍵付きの組は移動計画で拒否し、キー範囲選択に切り替えない。
+			selected = BandGroups.expand(workbench.shot, selected)
+		_alt_scene_press = false
+		_start_band_drag(_box_from, BandHit.BODY, selected)
+		_box_from = Vector2.INF
+		return true
+
+
 	# 帯の上で始めた選択を、Ctrlを先に離してもボタンを離すまで追う。
 	func _band_box_input(event: InputEvent) -> bool:
 		if _box_from != Vector2.INF:
+			if event is InputEventMouseMotion or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed):
+				if _begin_range_drag(event.position):
+					return false
 			if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 				_box_from = Vector2.INF
 			elif event is InputEventMouseMotion:
@@ -1182,6 +1220,8 @@ class Timeline extends Control:
 	func _finish_band_box() -> void:
 		var labels := _box_from.x < LABELS
 		var click := _box_from.distance_to(_box_to) < 4.0
+		if _box_range and not _box_double and workbench._key_selection.is_empty() and _band_hit(_box_from) == BandHit.BODY:
+			click = not _past_drag_threshold(_box_to - _box_from)
 		if _box_range and not click:
 			workbench._select_key_range(time_at(_box_from.x), time_at(_box_to.x), true)
 			return
@@ -1201,16 +1241,11 @@ class Timeline extends Control:
 					if hit == BandHit.RIGHT_EDGE and other.end < track.end:
 						continue
 					ids[other.id] = true
-			elif _box_range and not selected.is_empty():
-				var bounds := _band_rect(track, HEADER + _row_at(_box_from) * row_height)
-				for index in _band_slots.size():
-					var member: Dictionary = workbench.shot.tracks[index]
-					if selected.has(member.id):
-						bounds = bounds.merge(_band_rect(member, HEADER + _band_slots[index] * row_height))
-				ids = _boxed_ids(bounds, false)
+			elif _box_range:
+				ids = _range_ids(track, selected)
 			else:
 				ids[track.id] = true
-				toggle = not _box_range
+				toggle = true
 		elif click:
 			if not labels:
 				return
@@ -1226,6 +1261,10 @@ class Timeline extends Control:
 				selected.erase(id)
 		else:
 			selected.merge(ids)
+		_set_box_selection(selected)
+
+
+	func _set_box_selection(selected: Dictionary) -> void:
 		workbench._key_selection.clear()
 		workbench._band_selection = selected
 		# 設定欄のスクロールや入力中の値は、Ctrlで選択を増減しても維持する。
@@ -1544,7 +1583,7 @@ class Timeline extends Control:
 						workbench._commit_group_drag(row, _edge_move.layers.keys(), _edge_move, at, FPS)
 					_edge_move = {}
 				elif row >= 0 and not _group_ids.is_empty() and not (click and workbench._ctrl_bands):
-					workbench._commit_group_drag(row, _group_ids, _group_plan, at, FPS if _band_arrow or _scale_level >= 0 else 0.0, true)
+					workbench._commit_group_drag(row, _group_ids, _group_plan, at, FPS if _band_arrow or _scale_level >= 0 else 0.0, true, _range_drag)
 				elif row >= 0:
 					workbench._commit_band_drag(row, _band_action, _band_guide, at, _band_layer, _band_shift, FPS if _band_arrow or _scale_level >= 0 else 0.0)
 				if keep_layer > 0:
@@ -8057,9 +8096,9 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 
 
 # 選択全体を検査してから、場面の延長と段の変更を一回の履歴にまとめる。
-func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps := 0.0, body := false) -> void:
+func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps := 0.0, body := false, range_drag := false) -> void:
 	if not String(plan.problem).is_empty():
-		if not (body and _ctrl_bands) and not BandGroups.group_of(shot.tracks[row]).is_empty():
+		if not range_drag and not (body and _ctrl_bands) and not BandGroups.group_of(shot.tracks[row]).is_empty():
 			_select_band(row, false, not _timeline.select_group_on_click)
 		_show_track_status(plan.problem)
 		return
@@ -8069,6 +8108,9 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps :
 		picked[id] = true
 	var change_layer: bool = plan.layers[track.id] != Layers.of(shot, track)
 	if not change_layer and is_zero_approx(plan.shift):
+		if range_drag:
+			_timeline._set_box_selection(picked)
+			return
 		_key_selection.clear()
 		if _ctrl_bands:
 			picked = BandGroups.selectable(shot, {track.id: true}, _timeline.select_group_on_click)
@@ -8084,7 +8126,8 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps :
 		_show_track_status(move.problem)
 		return
 	var before := _edit_view()
-	var focus_grabbed := body and _ctrl_bands
+	var focus_id: String = _current().get("id", "")
+	var focus_grabbed := body and _ctrl_bands and not range_drag
 	if focus_grabbed:
 		# 移動の後も、取り消した後も、次の削除はつかんだ帯（またはその組）だけ。
 		picked = BandGroups.selectable(shot, {track.id: true}, _timeline.select_group_on_click)
@@ -8093,7 +8136,12 @@ func _commit_group_drag(row: int, ids: Array, plan: Dictionary, at: float, fps :
 	_key_selection.clear()
 	shot.duration = move.shot.duration
 	shot.tracks = move.shot.tracks
-	select_track(KeyTools.track_index(shot, track.id), not _timeline.select_group_on_click)
+	if range_drag:
+		selected = KeyTools.track_index(shot, focus_id) if not focus_id.is_empty() else -1
+		_timeline._set_box_selection(picked)
+		_rebuild()
+	else:
+		select_track(KeyTools.track_index(shot, track.id), not _timeline.select_group_on_click)
 	if focus_grabbed:
 		before = _edit_view()
 		before.selected = row
