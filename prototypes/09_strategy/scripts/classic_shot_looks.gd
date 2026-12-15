@@ -108,8 +108,22 @@ static func _d360(part: Dictionary) -> bool:
 	return _on(part.get("d360")) or str(part.get("direct", "")) == "roll"
 
 
+# 静止した演出専用の伸縮画像。原作 0x54C57C〜712 の homing=on は撃ち手が支点。
+# fix・hold は支点のずれを持つので除く。命中判定のある弾にも適用しない。
+static func _stretch_from_owner(part: Dictionary) -> bool:
+	if str(part.get("center", "")) != "end" or not _d360(part) or _int(part.get("damage"), 0) != -3:
+		return false
+	var homing: Variant = part.get("homing")
+	if not ((homing is bool and homing) or str(homing) == "on" or (_number(homing) and float(homing) == 180.0)):
+		return false
+	var speed: Variant = part.get("speed", 0)
+	return _number(speed) and float(speed) == 0.0 and (_on(part.get("resize_h")) or _on(part.get("resize_y"))) \
+			and not _on(part.get("rotate")) and _int(part.get("d360_adj"), 0) == 0
+
+
 static func style(part: Dictionary) -> Dictionary:
 	var out := {
+		"stretch_from_owner": _stretch_from_owner(part),
 		"image": "" if _caster_image(part.get("image")) else _path(part.get("image")),
 		# image = @@：使った人のユニットの絵（チップ）を弾の絵にする（まとめ wiki の skill 構造体）。
 		"caster_image": _caster_image(part.get("image")),

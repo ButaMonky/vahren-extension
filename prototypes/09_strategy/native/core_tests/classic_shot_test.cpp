@@ -73,6 +73,33 @@ static ClassicBook one(const ClassicPart &p) {
 }
 
 int main() {
+	// 入口の向きが斜めのときも、目標なしの出口は移動予定距離だけ離れる。
+	// 射程の違う静止子・目標を明示的に渡す子はずらさない。
+	for (int mode = 0; mode < 3; ++mode) {
+		FakeWorld w;
+		w.units.push_back({Vec2(40, 60), 1});
+		ClassicPart p = missile(0, 0);
+		p.has_str = false;
+		p.damage = -3;
+		p.time = 0;
+		p.slide_stamp = true;
+		p.slide = 100;
+		p.next_last = true;
+		p.send_target = mode == 2;
+		p.next[CLASSIC_NEXT].push_back(1);
+		ClassicBook b = one(p);
+		ClassicPart child = missile(0, mode == 1 ? 0 : 100);
+		child.has_str = false;
+		child.damage = -3;
+		child.time = 9;
+		b.parts.push_back(child);
+		ClassicRunner r;
+		r.cast(b, 0, -1, 0, Vec2(10, 20), Vec2(40, 60), 0, w);
+		run(b, w, r, 2);
+		const Vec2 expected = mode == 0 ? Vec2(70, 100) : Vec2(10, 20);
+		CHECK(r.shots.size() == 1 && r.shots[0].part == 1 &&
+				(r.shots[0].pos - expected).length_sq() < 0.001f, "留まる移動の出口だけをずらす");
+	}
 	{   // 動く弾 hard=0：最初の敵に1回当たって消える（貫かない）。
 		ClassicBook b = one(missile(10, 400));
 		FakeWorld w; w.units = {{Vec2(100, 0), 1}, {Vec2(140, 0), 1}};

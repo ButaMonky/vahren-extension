@@ -1259,8 +1259,8 @@ private:
 	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false, int profile = -1) const;
 	float vt_damage(const Unit &u, const Unit &o, const UnitType &t, float atk_factor);
 	float vt_strength(const Unit &u, const UnitType &t) const;
-	float vt_strength_of(const Unit &u, const VtStats &sv) const;
-	float vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, float skill_reach, float atk_factor);
+	float vt_strength_of(const Unit &u, const VtStats &sv, bool classic = false) const;
+	float vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, float skill_reach, float atk_factor, bool classic = false);
 	// 行動の速さ（§2）：技を使えるか・使った後の待ち（旧方式は cooldown、新方式はゲージ2）。
 	float vt_action_speed(const UnitType &t) const;
 	// 能力の今の値（#2037）：今の能力の型（CombatModel::stat）に聞く。t は能力を借りる兵種（ふつうは units の型）。

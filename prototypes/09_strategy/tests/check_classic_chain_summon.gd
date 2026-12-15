@@ -22,6 +22,8 @@ func _initialize() -> void:
 	_check(_count(0, 30) == 20, "上限省略の後続は20発とも召喚")
 	_check(_count(12, 30) == 12, "明示した12体は有効")
 	_check(_count(0, 13) == 13, "味方1人と予約12体で上限と同値なら、次の1体までは通る")
+	for motion in ["throw", "arc"]:
+		_check_landing(motion)
 	var delayed := _observe(false, 12)
 	var last := _observe(true, 0)
 	_check(first >= 0 and delayed > first, "子の wait_time だけ出現が遅くなる")
@@ -40,8 +42,11 @@ func _check(ok: bool, label: String) -> void:
 
 
 # 当たり判定のない静止弾を親にして、標的の体格や命中率の影響を受けないようにする。
-func _battle(last: bool, delay: int, rush: int = 2, personal: int = 2, army: int = 500) -> Sim:
+func _battle(last: bool, delay: int, rush: int = 2, personal: int = 2, army: int = 500, motion: String = "") -> Sim:
 	var parent := {"func": "missile", "special": true, "check": 320, "range": 320, "speed": 0, "time": 8, "damage": -2}
+	if not motion.is_empty():
+		# 発動可能な距離は10マスだが、着地点は3マス先。ばらつきは指定しない。
+		parent.merge({"movetype": motion, "range": 96, "speed": 12, "time": 0, "damage": -3}, true)
 	parent["next" if last else "next3"] = ["child"]
 	parent["next_last" if last else "next_first"] = true
 	var child := {"func": "summon", "add2": "chain_a, chain_b", "wait_time": delay, "summon_level": 50, "rush": rush}
@@ -100,3 +105,15 @@ func _count(personal: int, army: int) -> int:
 	for tick in 180:
 		sim.step()
 	return sim.n - start
+
+
+# 標的が6マス先でも、その足元ではなく親弾の射程で後続召喚する。
+func _check_landing(motion: String) -> void:
+	var sim := _battle(true, 0, 1, 1, 500, motion)
+	var start: int = sim.n
+	for tick in 180:
+		sim.step()
+		if sim.n > start:
+			_check(sim.pos[start].distance_to(Vector2(9, 8)) < 0.01, motion + " の着地点で召喚 " + str(sim.pos[start]))
+			return
+	_check(false, motion + " の発動距離は check を使う")

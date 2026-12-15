@@ -57,7 +57,8 @@ void resize_value(float &value, const ClassicResize &r, const ClassicPart &part,
 	const bool back = part.resize_reverse > 0 && ((f - start) / part.resize_reverse) % 2 == 1;
 	value += back ? -r.step : r.step;
 	if (r.min >= 0.0f) value = std::max(value, r.min);
-	if (r.max >= 0.0f) value = std::min(value, r.max);
+	// 負の速度上限（例 -0.02）も有効。-1だけは未指定の番兵。
+	if (r.max != -1.0f) value = std::min(value, r.max);
 }
 
 // 地図の外へこれより遠く（px、弾の大きさの半分を足す）出た弾は消す（#1800）。曲がって戻る追う弾のために余裕を取る。
@@ -111,9 +112,31 @@ void ClassicRunner::clear() {
 	frame_count = 0;
 }
 
-bool ClassicRunner::cast_full(int cast_id) const {
+// 連鎖の循環を止める512件の保護を、長い非循環の周期演出と区別する。
+// 下限を超えた技だけ一度調べる。循環・未解決・深すぎる構造では従来の制限を保つ。
+static bool bounded_links(const ClassicBook &book, int part, std::vector<unsigned char> &seen, int depth) {
+	if (part < 0 || part >= (int)seen.size() || depth > 128) return false;
+	if (seen[part]) return seen[part] == 2;
+	seen[part] = 1;
+	const auto &p = book.parts[part];
+	for (int list = 0; list < CLASSIC_PART_LISTS; ++list) {
+		for (int next : p.list(list)) if (!bounded_links(book, next, seen, depth + 1)) return false;
+	}
+	seen[part] = 2;
+	return true;
+}
+
+bool ClassicRunner::cast_full(int cast_id, const ClassicBook &book, int skill) const {
 	const int i = cast_id - first_cast;
-	return i >= 0 && i < (int)cast_counts.size() && cast_counts[i] >= SHOTS_PER_CAST_MAX;
+	if (i < 0 || i >= (int)cast_counts.size() || cast_counts[i] < SHOTS_PER_CAST_MAX) return false;
+	if (skill < 0 || skill >= (int)book.skills.size()) return true;
+	const auto &def = book.skills[skill];
+	if (!def.linked_limit) {
+		std::vector<unsigned char> seen(book.parts.size());
+		const bool finite = bounded_links(book, def.entry, seen, 0);
+		def.linked_limit = finite && book.parts[def.entry].vt_chain ? 16384 : SHOTS_PER_CAST_MAX;
+	}
+	return cast_counts[i] >= def.linked_limit;
 }
 
 void ClassicRunner::count_cast(int cast_id) {
@@ -174,14 +197,20 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 	int made = 0;
 	int lead = -1;
 	for (int i = 0; i < rush; i++) {
-		if (cast_full(cast_id) || (int)(shots.size() + pending.size()) >= SHOTS_MAX) break;
+		if (cast_full(cast_id, book, skill) || (int)(shots.size() + pending.size()) >= SHOTS_MAX) break;
 		// 狙う点のばらつき（#1902、原作 0x5483A5）：1発ごと。狙う点が range より遠ければ range の所へ寄せてから
 		// （range 0 は寄せない、仮）、半径 random_space_min〜random_space・向きは乱数の所へずらす。
 		aim = aim0;
-		if (part.random_space > 0.0f) {
+		// 投げる弾はばらつきがなくても着地点までの距離を range で制限する
+		// （通常 0x548718〜7C8、0x54917A、0x549588）。発動距離 check とは別。
+		// 近い目標と射程省略は従来通り。next_last もこの着地点を起点に使う。
+		const bool thrown = part.movetype == CLASSIC_MOVE_THROW || part.movetype == CLASSIC_MOVE_ARC;
+		if ((thrown || part.random_space > 0.0f) && part.range > 0.0f) {
 			const Vec2 d = aim - origin;
 			const float dist = d.length();
-			if (part.range > 0.0f && dist > part.range) aim = origin + d * (part.range / dist);
+			if (dist > part.range) aim = origin + d * (part.range / dist);
+		}
+		if (part.random_space > 0.0f) {
 			const float turn = world.rand01() * 360.0f;
 			const float lo = std::min(part.random_space_min, part.random_space);
 			const float radius = std::floor(world.rand01() * (part.random_space - lo) + lo);
@@ -199,7 +228,8 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			case 5: start = (world.rand01() * 2.0f - 1.0f) * start; break;
 			case 6: if (owner >= 0 && world.unit_facing(owner).x < 0.0f) start = -start; break;
 			case 4:   // 画面の向き：目標と関係なく start_degree の方へ
-				base = unit_at(-start);
+				// 原作連鎖の絶対角は0が上、90が左（0x420900）。Exの既存作品の0は右。
+				base = unit_at(-start - (part.vt_chain ? 90.0f : 0.0f));
 				start = 0.0f;
 				break;
 			case 7: {   // 撃ち手の向き（8方向）。start_degree は使わない
@@ -228,7 +258,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		s.target = target;
 		s.cast = cast_id;
 		s.order_cursor = i;   // next_order：rush の i 発目は一覧の i 番目を出す（まとめ wiki「rush 設定して next_order = on で列挙した順」、#2101）
-		s.pos = origin;
+		s.pos = part.joint_skill && part.speed == 0 && part.random_space > 0 ? origin + (aim - aim0) : origin;
 		s.dir = rotate(base, degree);
 		s.w = part.w;
 		s.h = part.h;
@@ -337,18 +367,54 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 	const bool original = from.id > 0 && part.vt_chain && part.func == CLASSIC_MISSILE;
 	const bool branch_on_target = original ||
 			(from.id > 0 && !part.next[CLASSIC_NEXT4].empty() && uses_chain_clock(part));
+	// 接触相手は各部品の send_target で変わる引継ぎ先とは別に保存する。
+	const int contact = victim;
 	auto launch = [&](int pick) {
+		const ClassicPart &child = book.parts[pick];
+		// 0x54DF61〜8C、0x54E29C〜317：接触から即時型の heal へ渡るときは
+		// 相手本人へ1回適用する。範囲を引き直すと味方への強化が落ち、別の敵に掛かる。
+		// 原作式の連鎖だけに限る。通常回復、飛翔演出、接触のない終了時連鎖は従来通り。
+		if (original && contact >= 0 && child.func == CLASSIC_HEAL &&
+				(child.speed == 0 || (child.movetype == CLASSIC_MOVE_DROP && child.height == 0))) {
+			if (world.unit_alive(contact) && world.unit_kind(contact) != CLASSIC_DEATH_OBJECT && child.has_str) {
+				ClassicShot effect;
+				effect.owner = from.owner;
+				effect.team = from.team;
+				effect.part = pick;
+				effect.target = contact;
+				world.hit(effect, child, contact);
+			}
+			return;
+		}
 		const bool pass = book.parts[pick].homing != 0.0f || part.send_target || part.joint_skill;
 		const int target = pass ? from.target : victim;
 		if (pass && branch_on_target) victim = target;
 		// send_image_degree なら絵の角度の向き（回る絵なら回った向き）。回さない絵は進む向き（仮、#1956）。
 		const Vec2 heading = part.send_image_degree && part.rotate != 0.0f ? unit_at(from.image_angle) : from.dir;
-		Vec2 aim = at + heading;
+		Vec2 origin = at;
+		// 原作 0x580573～0x5805AA。角度だけを渡した静止演出は、進行方向へ
+		// range 分ずらして置く。まず留まる移動と同距離の出口演出に限定し、
+		// 同時に出る入口・接触・攻撃判定・Lua の後続は従来の座標を使う。
+		if (from.id > 0 && !pass && target < 0 && part.func == CLASSIC_MISSILE &&
+				!child.origin && part.slide_stamp && part.slide > 0 && part.next_last && !part.next_first &&
+				!part.next_interval && !part.has_str && part.damage < -1 &&
+				child.func == CLASSIC_MISSILE && child.movetype == CLASSIC_MOVE_STRAIGHT &&
+				!child.has_str && child.damage < -1 && child.speed == 0 && child.range == part.slide)
+			origin = at + heading * child.range;
+		// 0x580573。目標のない静止連結は親の向きと子のrangeで中心を決める。
+		// 多方向の連射は個々の親の向きで展開する。移動中の術者には追従しない。
+		if (from.id > 0 && target < 0 && child.joint_skill && child.vt_chain &&
+				child.speed == 0 && child.range > 0 && child.movetype == CLASSIC_MOVE_STRAIGHT &&
+				child.homing == 0 && !child.origin && victim < 0)
+			origin = at + heading * child.range;
+		// 方向用に仮置きした1pxを落下点に足さない。
+		Vec2 aim = target < 0 && child.movetype == CLASSIC_MOVE_DROP && part.joint_skill ?
+				origin : origin + heading;
 		if (pass && target >= 0 && world.unit_alive(target)) {
 			const Vec2 to = world.unit_center_px(target);
 			if ((to - at).length_sq() > 1e-6f) aim = to;
 		}
-		spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, at, aim, target, 0.0f, 0, world);
+		spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, origin, aim, target, 0.0f, 0, world);
 	};
 	// 通常直進連鎖の next4 は接触相手がないときの分岐。Lua の follow は実弾を経由しない。
 	// 0x54DCF0 は next3 の各要素ごとに対象を再検査し、先に渡された目標を引き継ぐ。
@@ -746,6 +812,24 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			shot.w = std::max(0.0f, shot.w);
 			shot.h = std::max(0.0f, shot.h);
 			shot.alpha = std::clamp(shot.alpha, 0.0f, 255.0f);
+		}
+		// 研究§49.2。負速度で減速しながら離脱するdropは元の速度の符号で決める。
+		// 仮の既定timeを付けず、停止期間が過ぎてから現在の速さの絶対値だけ上げる。
+		if (part.movetype == CLASSIC_MOVE_DROP && part.speed < 0 && part.resize_s.step > 0 &&
+				part.resize_s.max < 0 && part.resize_s.max != -1 && part.damage < -1 && !part.has_str &&
+				!part.next_last && !part.next_first && part.next_interval == 0 && part.time == 0) {
+			// 透明になった後に再表示も後続もない離脱専用画像を残さない。
+			if (shot.alpha <= 0 && part.resize_a.step < 0 && !part.resize_reverse && !part.offset_mode) {
+				shot.done = true;
+				continue;
+			}
+			if (f > std::max(0, part.time)) {
+				if (shot.z >= part.height) { shot.done = true; continue; }
+				shot.z = std::min(part.height, shot.z + std::fabs(shot.speed));
+			}
+			shot.frame++;
+			shot.image_angle += part.rotate;
+			continue;
 		}
 		if (uses_chain_clock(part)) {
 			step_chain(book, shot, world);

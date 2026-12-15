@@ -125,7 +125,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 		// 高い所の補正は今の攻撃と同じ（Ex で足した仕組み）。
 		const int dh = std::clamp(u.h - o.h, 0, b.rules.high_ground_damage_max_steps);
 		const float high = 1.0f + b.rules.high_ground_damage_per_step * (float)dh;
-		const float dmg = b.vt_damage_of(u, o, part.vt, part.range / CLASSIC_PX, 1.0f) * high;
+		const float dmg = b.vt_damage_of(u, o, part.vt, part.range / CLASSIC_PX, 1.0f, true) * high;
 		o.hp -= dmg;
 		Event e;
 		e.type = EV_HIT;
@@ -160,7 +160,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 	// 回復の部品の弾が当たった（#2037、原作 0x551490）。ダメージではなく、量（技の強さ）を足す。
 	//   何に足すかは部品の stat（Battle::classic_heal_apply）。負の量は減らす（倒れはしない）。
 	void heal_hit(const ClassicShot &shot, const ClassicPart &part, Unit &u, Unit &o) {
-		const float amount = b.vt_strength_of(u, part.vt);
+		const float amount = b.vt_strength_of(u, part.vt, true);
 		if (!std::isfinite(amount) || amount == 0.0f) return;
 		const float recovered = b.classic_heal_apply(o, part.stat, amount);
 		if (recovered > 0.0f) b.events.push_back({EV_HEAL, u.id, o.id, 0, recovered, -1});
@@ -527,7 +527,7 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	}
 	if (best) chosen.push_back(best);
 	if (chosen.empty() || !casts.permits(caster, chosen.front(), tick)) return;
-	const float amount = std::max(0.0f, vt_strength_of(caster, heal.vt));
+	const float amount = std::max(0.0f, vt_strength_of(caster, heal.vt, true));
 	if (amount <= 0.0f) return;
 	ClassicBridge bridge(*this);
 	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick - 1);

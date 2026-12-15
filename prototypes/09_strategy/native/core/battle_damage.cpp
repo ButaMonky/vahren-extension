@@ -210,10 +210,19 @@ void Battle::vt_update_status() {
 // 新方式の「強さ」＝威力の元 × str%（攻撃側の能力は使い手の兵種＋成長の加算）。固定は pct そのもの。
 float Battle::vt_strength(const Unit &u, const UnitType &t) const { return vt_strength_of(u, t.vt); }
 
-float Battle::vt_strength_of(const Unit &u, const VtStats &sv) const {
+float Battle::vt_strength_of(const Unit &u, const VtStats &sv, bool classic) const {
 	const UnitType &ct = types[u.type];
 	const float attack = unit_stat(u, ct, STAT_ATTACK), magic = unit_stat(u, ct, STAT_MAGIC), dext = unit_stat(u, ct, STAT_DEXT);
 	const float pct = sv.str_pct / 100.0f;
+	// 原作 0x550D80（研究 §9.1）。混合威力の係数の和は2。省略で両方が1、
+	// 明示の0は第2能力だけを2倍にする。原作式以外の技は従来の配分を保つ。
+	if (classic && (sv.str_type == VT_STR_ATTACK_MAGIC || sv.str_type == VT_STR_ATTACK_DEXT ||
+			sv.str_type == VT_STR_MAGIC_DEXT)) {
+		const double first = sv.str_type == VT_STR_MAGIC_DEXT ? magic : attack;
+		const double second = sv.str_type == VT_STR_ATTACK_MAGIC ? magic : dext;
+		const double ratio = sv.str_ratio < 0 ? 1.0 : sv.str_ratio / 100.0;
+		return (float)std::trunc((first * ratio + second * (2.0 - ratio)) * (sv.str_pct / 100.0) + 0.5);
+	}
 	switch (sv.str_type) {
 		case VT_STR_MAGIC: return magic * pct;
 		case VT_STR_ATTACK_MAGIC: {
@@ -290,7 +299,7 @@ float Battle::vt_damage(const Unit &u, const Unit &o, const UnitType &t, float a
 }
 
 // 技の欄（VtStats）と射程を直接渡す形。原作式の技の部品（#1493）もこれを使う。
-float Battle::vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, float skill_reach, float atk_factor) {
+float Battle::vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, float skill_reach, float atk_factor, bool classic) {
 	const Rules::Vt &v = rules.vt;
 	const UnitType &ot = types[o.type];
 	const int stage = std::clamp(ot.vt.consti_of(sv.attr), 0, VT_CONSTI_MAX);
@@ -310,12 +319,14 @@ float Battle::vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, floa
 		// 固定：round(倍率 × 100)。守りを引かず、最低値もない。
 		return (float)std::round((double)(sv.str_pct / 100.0f * rate * atk_factor * 100.0f)) * far;
 	}
-	const float strength = vt_strength_of(u, sv) * u.m_atk * atk_factor;
+	const float strength = vt_strength_of(u, sv, classic) * u.m_atk * atk_factor;
 	const float defense = unit_stat(o, ot, STAT_DEFENSE), magdef = unit_stat(o, ot, STAT_MAGDEF);
 	float guard;
 	switch (sv.str_type) {
 		case VT_STR_MAGIC: case VT_STR_MAGIC_DEXT: guard = magdef; break;
 		case VT_STR_ATTACK_MAGIC: {
+			// 0x550F8B：攻撃側の比率とは独立して物防と魔抵抗の整数平均を取る。
+			if (classic) { guard = std::trunc((defense + magdef) / 2.0f); break; }
 			if (sv.str_ratio < 0) { guard = (defense + magdef) / 2.0f; break; }
 			const float ratio = std::clamp(sv.str_ratio, 0.0f, 100.0f) / 100.0f;
 			guard = defense * ratio + magdef * (1.0f - ratio);

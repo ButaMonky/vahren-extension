@@ -521,6 +521,12 @@ class ClassicShotLayer extends Node2D:
 		var d := heading.normalized() * 0.25
 		return (view.world(x + d.x, y + d.y, height) - view.world(x, y, height)).normalized()
 
+	# 鞭などの長さは戦場の距離。中心だけを投影して元の長さのまま描くと、
+	# 伸びた分だけ根元が撃ち手の背後に出る。毎コマ現在の支点と先端を同じ縮尺で結ぶ。
+	func _stretch_vector(heading: Vector2, length_px: float) -> Vector2:
+		var d := heading.normalized() * (length_px / ClassicLooks.PX_PER_TILE)
+		return view.world(d.x, d.y, 0.0) - view.world(0.0, 0.0, 0.0)
+
 	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool, texture_add := false) -> void:
 		var count := shots.size() / ClassicLooks.SHOT_STRIDE
 		for i in count:
@@ -571,6 +577,16 @@ class ClassicShotLayer extends Node2D:
 			if tex != null:
 				var region := ClassicLooks.frame_rect(look, tex.get_size(), age)
 				var size := Vector2(shots[k + 5], shots[k + 6])
+				if look.stretch_from_owner and movetype == 0:
+					# 高さ0は伸び始め・縮み切った状態。元画像の寸法で一瞬復活させない。
+					if size.y <= 0.0:
+						continue
+					var owner := int(shots[k + 7])
+					if owner >= 0 and owner < view.sim.pos.size() and heading.length_squared() > 1e-10:
+						var span := _stretch_vector(heading, size.y)
+						var origin: Vector2 = view.foot_of(owner) if look.ground else view.body_center(owner)
+						center = origin + span * 0.5
+						size.y = span.length()
 				if size.x <= 0.0 or size.y <= 0.0:
 					size = region.size
 				ClassicLooks.draw_image(canvas, tex, region, center, size, ClassicLooks.angle(look, screen_heading, age), color, look)

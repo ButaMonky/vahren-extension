@@ -24,7 +24,7 @@ const FIELDS := [
 	["func", "働き", "func", 2, "sword＝隣の敵へ、missile＝弾、heal＝回復、summon＝召喚、status＝能力の変化、charge＝突撃（歩いて溜め、前の敵へ使う。#1929）"],
 	["attr", "属性", "text", 2, "受け手の耐性を引く属性の名前（空なら属性なし）"],
 	["str", "威力の元", "str", 2, "どの能力の何%で攻撃するか（例：攻撃の100%）"],
-	["str_ratio", "混ぜる割合（%）", "num", 2, "二つの能力を混ぜる威力の元で、前の能力を使う割合"],
+	["str_ratio", "混ぜる割合（%）", "num", 2, "混合威力の第1能力の係数。第2能力は200から引いた値。省略・100なら両方の和、0なら第2能力だけを2倍、200なら第1能力だけを2倍"],
 	["damage", "当たり始め（コマ）", "mixed", 2, "このコマから当たる。−1＝当たるがダメージなし、−2以下＝当たらない（演出だけ）"],
 	["range", "射程（px）", "num", 2, "弾が進める距離。これを超えると消える"],
 	["range_min", "最短距離（px）", "num", 2, "目標がこれより近いと使わない"],
@@ -390,7 +390,7 @@ const SLIDE_SPEED_DEFAULT := 4.0
 const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
 # 原作の homing の言葉 → 度（#1915）
 const HOMING_WORDS := {"on": 180, "fix": 1810, "hold": 3610, "origin": -180, "off": 0}
-const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "vt_chain", "vt_blank", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit", "send_image_degree"]
+const NATIVE_BOOLS := ["origin", "bom", "onehit", "next_first", "next_last", "next_order", "vt_chain", "vt_blank", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit", "send_image_degree"]
 # 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
 const WEAPON_TAG_BASE := 1000
 const PX_PER_TILE := 32.0

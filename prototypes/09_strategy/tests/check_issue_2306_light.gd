@@ -60,4 +60,3 @@ func _run(data: Dictionary, change: Dictionary, active: bool) -> void:
 			failed += 1
 			print("演出の数が不一致 ", [change, tick, expected, parents, lights, sim.winner])
 			return
-

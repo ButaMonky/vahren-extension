@@ -57,11 +57,22 @@ func _initialize() -> void:
 	var units: Dictionary = data.units.duplicate(true)
 	for id: String in defs:
 		units[id] = data.units.soldier.merged(defs[id], true)
+	# 補正後の型に技の名前だけが残る退行を防ぐ。ほかの技は届かない距離に置く。
+	units.man.classic_status = [{"type": 1, "attr": "attack", "direct": true, "time": 3}]
+	for id: String in defs:
+		units[id].speed = 80
+		units[id].move = 0
+	units.plain.hp = 1000
+	units.plain.attack = 0
+	skills.ls_a__mute.parts.p.range = 999
+	skills.ls_a__mute.parts.p.check = 999
 	var map := Map.new()
 	map.setup(Map.blank_dict(30, 20), data.terrains, data.rules, data.objects)
 	var stage := {"_owners": ["a", "b"], "_attack_team": 0, "_battle_transform_skills": skills, "combat": "vt",
 		"squads": [{"team": 0, "leader": "cap", "x": 4, "y": 10, "facing": [1, 0], "troops": [{"type": "man", "count": 2}]},
 			{"team": 1, "leader": "plain", "x": 24, "y": 10, "facing": [-1, 0], "troops": []}]}
+	stage.vt = {"army_retreat": false}
+	stage._disable_unit_retreat = true
 	var rules: Dictionary = data.rules.duplicate(true)
 	rules["combat"] = "vt"
 	var sim := Sim.new()
@@ -73,6 +84,16 @@ func _initialize() -> void:
 			troop_unit = i
 	_check(troop_unit >= 0 and sim.given_skill_lines(troop_unit) == troop_lines, "戦闘中のパネルにも隊長から付く技を出せる")
 	_check(stage.squads[0].troops[0].type == "man", "戦闘の設定（作品のデータ）は変えない")
+	sim.set_auto(0, true)
+	var fired := false
+	for frame in 600:
+		sim.step()
+		var shots: PackedFloat32Array = sim.native.get_classic_shots()
+		for i in range(0, shots.size(), 8):
+			if int(shots[i + 7]) == troop_unit:
+				fired = true
+		if fired: break
+	_check(fired, "補正のある部下も共有された技を戦闘で使える")
 	print("check_classic_share: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 

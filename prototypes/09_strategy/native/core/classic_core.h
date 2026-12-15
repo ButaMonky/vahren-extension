@@ -67,7 +67,7 @@ struct ClassicPart {
 	bool next_first = false, next_last = false, next_order = false;
 	bool vt_chain = false;  // #2231 通常弾の後続を原作の優先順で選ぶ。既存作品の全件発生は維持。
 	bool vt_blank = false;  // 移植時の空き枠。抽選位置を保ち、弾は生成しない。
-	bool send_target = false, joint_skill = false;
+	bool send_target = false, joint_skill = false, origin = false;
 	bool center_end = false, d360 = false;   // center=end：絵の向きへ h の半分前へ出す（#1915、原作 0x5490A8・0x54C5DA）   // 次の部品へ目標を渡す（#1905、原作 +0x1CD・+0x244）
 	int next_interval = 0;
 	int rush = 1, rush_interval = 0;
@@ -183,6 +183,7 @@ struct ClassicPart {
 struct ClassicSkillDef {
 	int entry = -1;                // ClassicBook::parts の添字
 	bool summon_chain = false;     // 入口が演出で、後続から召喚する必殺技
+	mutable int linked_limit = 0;  // 登録済みの連鎖表だけから決まる上限のキャッシュ
 };
 
 // Lua の shot{...} で作った部品の組（#1496）。key は部品の組を並べた文字（同じ組は2回足さない）。
@@ -299,7 +300,7 @@ private:
 	void strike(const ClassicBook &book, ClassicShot &shot, const ClassicPart &part, int victim, ClassicWorld &world);
 	// victim：当たって出したときの当たった相手（無ければ −1）。目標を渡さない次の部品はこの相手を目標にする（#1905）。
 	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim = -1);
-	bool cast_full(int cast_id) const;
+	bool cast_full(int cast_id, const ClassicBook &book, int skill) const;
 	void count_cast(int cast_id);
 	void step_chain(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	void resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);

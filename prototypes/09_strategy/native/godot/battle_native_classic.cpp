@@ -39,7 +39,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.has_str = d.has("str_type");
 	p.vt.str_type = whole("str_type", vx::VT_STR_ATTACK, vx::VT_STR_ATTACK, vx::VT_STR_FIXED);
 	p.vt.str_pct = num("str_pct", 100, -BIG, BIG);
-	p.vt.str_ratio = num("str_ratio", -1, -1, 100);
+	// 混合係数は100で両能力の和、200で第1能力の2倍。負値は従来どおり省略。
+	p.vt.str_ratio = num("str_ratio", -1, -1, BIG);
 	p.vt.attr = whole("attr", -1, -1, 255);
 	p.damage = whole("damage", 0, -BIG, BIG);
 	p.range = num("range", 0, 0, BIG);
@@ -63,6 +64,7 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.vt_blank = flag("vt_blank");
 	p.send_target = flag("send_target");
 	p.joint_skill = flag("joint_skill");
+	p.origin = flag("origin");
 	p.center_end = flag("center_end");
 	p.d360 = flag("d360");
 	p.start_degree_turnunit = flag("start_degree_turnunit");

@@ -4813,8 +4813,20 @@ func _status_troop_types(squads: Array, unit_defs: Dictionary, type_index: Dicti
 			if not made.has(key):
 				var index: int = type_index[id]
 				var base: Dictionary = motion_rigs.get(index, {})
-				made[key] = _add_motion_type(id, ClassicStatus.apply(types[index], parts, vt_combat), String(base.get("path", "")),
-					base.get("data", {}))
+				# 個人・隊長補正用の型にも共有後の技をすべて登録する。辞書だけを複製すると
+				# 表示にはあってもネイティブ側に入口がなく、部下が通常攻撃しかしなくなる。
+				var adjusted := ClassicStatus.apply(types[index], parts, vt_combat)
+				var path := String(base.get("path", ""))
+				var rig: Dictionary = base.get("data", {})
+				var profiles := PackedInt32Array()
+				for entry: Dictionary in _type_classic_list(adjusted):
+					profiles.append(_add_motion_type(id, adjusted, path, rig, entry.skill, type_index, {"classic": entry.classic}))
+				if profiles.is_empty():
+					made[key] = _add_motion_type(id, adjusted, path, rig)
+				else:
+					made[key] = profiles[0]
+					if profiles.size() > 1 and not native.set_unit_type_classic_alternates(profiles[0], profiles.slice(1)):
+						_target_warn("部下の補正後の技を登録できませんでした。")
 			row[id] = made[key]
 		out.append(row)
 	return out
