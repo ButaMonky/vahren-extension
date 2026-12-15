@@ -11,10 +11,8 @@ static func clip_bases(tracks: Array) -> Dictionary:
 	return bases
 
 
-# ドラッグ確定時だけ呼ぶ。元データを触らず、移動と同じ履歴で戻せる候補を作る。
+# 本体移動は元の区間と移動量、端伸縮は変更後の区間と移動量ゼロを渡す。元データを触らず、移動と同じ履歴で戻せる候補を作る。
 static func prepare(shot: Dictionary, ids: Array, shift: float) -> Dictionary:
-	if shift == 0.0:
-		return shot
 	var moving := {}
 	for id: String in ids:
 		moving[id] = true
