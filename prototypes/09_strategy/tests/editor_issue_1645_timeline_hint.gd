@@ -85,6 +85,48 @@ func _run() -> void:
 		_check(board.shot == before and panel.target == 3, "作品と設定対象が不変")
 		board.edit_shot(before.duplicate(true))
 		_check(panel.correction_hint(1).begins_with("X: 0　Y: 0　音量: 100.0"), "別の場面")
+		await _particle_hover(board, path.replace(".png", "-particle-%d.png" % extent.y))
 		board.free()
 	print("段と帯 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# 実際の追加メニューから作る。帯に出る既定名と、作者が付けた同じ文字列を区別する。
+func _particle_hover(board: Control, path: String) -> void:
+	board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": []})
+	await _settle()
+	board._open_add_menu(2, 0.5)
+	await _settle()
+	var menu := board.find_child("StoryAddObjectMenu", true, false) as PopupMenu
+	var media := _sub(menu, "メディアオブジェクトを追加")
+	_choose(_sub(media, "パーティクル"), "パーティクル出力")
+	menu.hide()
+	await _settle()
+	_check(board.shot.tracks.size() == 1, "パーティクル出力の追加")
+	if board.shot.tracks.size() != 1:
+		return
+	var track: Dictionary = board.shot.tracks[0]
+	var line: Control = board._timeline
+	var point := Vector2(line.pixel(1.25), line.HEADER + line.row_height * 1.5)
+	var before: Dictionary = board.shot.duplicate(true)
+	_check(track.kind == "particle" and not track.has("name") and board._band_caption(track) == "粒子", "帯の自動名はそのまま")
+	_check(line._get_tooltip(point).begins_with("パーティクル出力\n00:00:00.50 (00:03.00)\n"), "粒子の自動名は重ねない")
+	await _hover(line, point, path)
+	_check(board.shot == before, "パーティクルのホバーでは作品を変更しない")
+	for pair in [
+		[{"name": "粒子"}, "パーティクル出力 : 粒子"],
+		[{"title": "粒子"}, "パーティクル出力 : 粒子"],
+		[{"name": "", "title": "煙"}, "パーティクル出力 : 煙"],
+		[{"name": "火花", "title": "煙"}, "パーティクル出力 : 火花"],
+		[{"title": "パーティクル出力"}, "パーティクル出力"],
+	]:
+		_check(Hint.band(board, track.merged(pair[0], true)).get_slice("\n", 0) == pair[1], pair[1])
+	board._apply_object_name("パーティクル出力", board.shot, track)
+	board.seek(2.0)
+	board._split_current_track()
+	await _settle()
+	_check(board.shot.tracks.size() == 2, "改名したパーティクルを分割")
+	_check(line._get_tooltip(point).begins_with("パーティクル出力\n00:00:00.50 (00:01.50)\n"), "同名の左片")
+	point.x = line.pixel(2.75)
+	_check(line._get_tooltip(point).begins_with("パーティクル出力\n00:00:02.00 (00:01.50)\n"), "同名の右片")
+	_check(board.undo_edit() and board.undo_edit() and board.shot == before, "分割と改名だけを取り消す")

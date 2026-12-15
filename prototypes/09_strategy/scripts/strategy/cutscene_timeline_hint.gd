@@ -1,7 +1,8 @@
 extends RefCounted
 
 const Cuts := preload("cutscene_sample.gd")
-const MEDIA := {"portrait": "画像ファイル", "background": "画像ファイル", "audio": "音声ファイル", Cuts.COMPOSITION: "シーン"}
+const MEDIA := {"portrait": "画像ファイル", "background": "画像ファイル", "audio": "音声ファイル",
+	Cuts.COMPOSITION: "シーン", Cuts.PARTICLE: "パーティクル出力"}
 
 
 # 開始は時分秒、長さは通算分秒。秒の端数は百分の一秒まで切り捨てる。
@@ -14,7 +15,14 @@ static func _time(seconds: float, hours: bool) -> String:
 
 static func band(board: Control, track: Dictionary) -> String:
 	var kind: String = MEDIA.get(track.kind, Cuts.KINDS.get(track.kind, track.kind))
-	var title: String = board._object_label(track).get_slice("\n", 0).strip_edges()
+	var title: String
+	if track.kind == Cuts.PARTICLE:
+		# 帯の自動名「粒子」は足さず、作者が同じ「粒子」と名付けた場合だけ残す。
+		title = String(track.get("name", "")).get_slice("\n", 0).strip_edges()
+		if title.is_empty():
+			title = String(track.get("title", "")).get_slice("\n", 0).strip_edges()
+	else:
+		title = board._object_label(track).get_slice("\n", 0).strip_edges()
 	if title.length() > 48:
 		title = title.left(47) + "…"
 	var caption := kind if title.is_empty() or title == kind else "%s : %s" % [kind, title]
