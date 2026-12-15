@@ -962,34 +962,38 @@ class Timeline extends Control:
 		else:
 			_band_layer = Layers.of(workbench.shot, track)
 		if shift and _band_moved and _band_action != BandHit.BODY:
-			var left := _band_action == BandHit.LEFT_EDGE
-			var linked := SharedEdge.connected(workbench.shot, track, left, move_adjacent)
-			var amount := delta
-			if linked.values().has(not left):
-				# 隣接帯の最小長、鍵、中間点の制約は通常の境界ドラッグと共通。
-				var anchor := float(track.start if left else track.end)
-				var limit: Dictionary = workbench._aligned_edge_plan(track, left, anchor + delta, linked, true, true, true)
-				amount = float(limit.guide[0 if left else 1]) - anchor
-			_edge_move = preload("cutscene_edge_motion.gd").plan(workbench.shot, row, left, amount, FPS, linked)
-			_edge_preview.clear()
-			_edge_guides = _edge_move.edges
-			_band_guide = _edge_guides[row]
-			for index: int in _edge_guides:
-				var preview: Dictionary = workbench.shot.tracks[index].duplicate()
-				if _edge_move.neighbors.has(index):
-					workbench._apply_timeline_edge(preview, "end" if left else "start", _edge_guides[index][1 if left else 0])
-				else:
-					preview.start = _edge_guides[index][0]
-					preview.end = _edge_guides[index][1]
-					KeyTools.shift_source_origins(preview, _edge_move.shift)
-				_edge_preview[index] = preview
-			if not _edge_move.neighbors.is_empty():
-				_edge_move.preview = _edge_preview.duplicate()
-			if not is_equal_approx(_edge_move.shift, delta):
-				_band_snap = {}
-			queue_redraw()
-			return row
+			return _plan_shift_edge(row,track,delta)
 		return _plan_band_delta(row, track, delta)
+
+
+	func _plan_shift_edge(row: int, track: Dictionary, delta: float) -> int:
+		var left := _band_action == BandHit.LEFT_EDGE
+		var linked := SharedEdge.connected(workbench.shot, track, left, move_adjacent)
+		var amount := delta
+		if linked.values().has(not left):
+			# 隣接帯の最小長、鍵、中間点の制約は通常の境界ドラッグと共通。
+			var anchor := float(track.start if left else track.end)
+			var limit: Dictionary = workbench._aligned_edge_plan(track, left, anchor + delta, linked, true, true, true)
+			amount = float(limit.guide[0 if left else 1]) - anchor
+		_edge_move = preload("cutscene_edge_motion.gd").plan(workbench.shot, row, left, amount, FPS, linked)
+		_edge_preview.clear()
+		_edge_guides = _edge_move.edges
+		_band_guide = _edge_guides[row]
+		for index: int in _edge_guides:
+			var preview: Dictionary = workbench.shot.tracks[index].duplicate()
+			if _edge_move.neighbors.has(index):
+				workbench._apply_timeline_edge(preview, "end" if left else "start", _edge_guides[index][1 if left else 0])
+			else:
+				preview.start = _edge_guides[index][0]
+				preview.end = _edge_guides[index][1]
+				KeyTools.shift_source_origins(preview, _edge_move.shift)
+			_edge_preview[index] = preview
+		if not _edge_move.neighbors.is_empty():
+			_edge_move.preview = _edge_preview.duplicate()
+		if not is_equal_approx(_edge_move.shift, delta):
+			_band_snap = {}
+		queue_redraw()
+		return row
 
 
 	func _plan_selected_edges(row: int, delta: float, shift: bool, alt: bool) -> int:
@@ -1016,7 +1020,7 @@ class Timeline extends Control:
 
 
 	# 押している帯を現在のガイドから一刻みずつ送る。次のマウス移動では押下点基準に戻す。
-	func _nudge_band(key: Key) -> void:
+	func _nudge_band(key: Key, shift: bool) -> void:
 		var row := _band_row
 		if row < 0:
 			return
@@ -1051,7 +1055,9 @@ class Timeline extends Control:
 		_band_moved = true
 		_band_snap = {}
 		if _band_action != BandHit.BODY and workbench._ctrl_bands and not _selected_edges.rows.is_empty():
-			_plan_selected_edges(row,delta,false,true)
+			_plan_selected_edges(row,delta,shift,true)
+		elif _band_action != BandHit.BODY and shift:
+			_plan_shift_edge(row,track,delta)
 		else:
 			_plan_band_delta(row, track, delta)
 
@@ -1455,8 +1461,10 @@ class Timeline extends Control:
 			return
 		if event is InputEventKey and not _band_id.is_empty() and event.keycode in [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]:
 			var vertical_ctrl: bool = event.get_modifiers_mask() == KEY_MASK_CTRL and event.keycode in [KEY_UP, KEY_DOWN] and _band_action == BandHit.BODY
-			if event.pressed and (event.get_modifiers_mask() == 0 or vertical_ctrl):
-				_nudge_band(event.keycode)
+			var edge_key: bool = _band_action != BandHit.BODY and event.keycode in [KEY_LEFT,KEY_RIGHT] \
+				and event.get_modifiers_mask() in [KEY_MASK_SHIFT,KEY_MASK_CTRL]
+			if event.pressed and (event.get_modifiers_mask() == 0 or vertical_ctrl or edge_key):
+				_nudge_band(event.keycode,event.shift_pressed)
 			accept_event()
 			return
 		# ポインターを止めたままでも、修飾キーを切り替えた時点の確定位置を示す。
