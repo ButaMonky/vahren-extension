@@ -12,6 +12,7 @@ const FILTER := "フィルタオブジェクトを追加"
 const OPTIONS := "オプション"
 const CLICK := "プレビュー再生をクリックで停止"
 const SWITCHES := {
+	"対象レイヤー範囲を表示": "show_control_ranges",
 	"レイヤーのロック時にオブジェクトのプレビュー編集もロック": "lock_preview_with_layer",
 	"選択オブジェクトの追従": "follow_selection",
 	"グリッド(BPM)の表示": "show_tempo",
