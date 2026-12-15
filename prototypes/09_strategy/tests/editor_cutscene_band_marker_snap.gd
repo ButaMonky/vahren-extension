@@ -112,7 +112,8 @@ func run() -> void:
 # つかんだ帯の右端を基準にしてほかの帯も動かし、衝突回避時には吸着を解除する。
 func _group_case(board: Board) -> void:
 	board.edit_shot({"duration": 12.0, "layer_order": "free", "markers": [
-		{"name": "合図", "time": 5.137, "kind": "stop"}], "tracks": [
+		{"name": "合図", "time": 5.137, "kind": "stop"},
+		{"name": "後半", "time": 6.137, "kind": "stop"}], "tracks": [
 		{"id": "first", "kind": "text", "layer": 1, "start": 1.0, "end": 3.0, "properties": {"text": "先"}},
 		{"id": "second", "kind": "text", "layer": 2, "start": 2.0, "end": 4.0, "properties": {"text": "後"}},
 		{"id": "block", "kind": "text", "layer": 3, "start": 4.0, "end": 7.0,
@@ -138,7 +139,10 @@ func _group_case(board: Board) -> void:
 		"複数選択でつかんだ帯の右端が待ちに合い、確定前の作品は変わらない")
 	var down := Vector2(drop.x, row_y(board, "second"))
 	move(timeline, down, true)
-	check(snap_of(timeline).is_empty() and timeline._group_plan.shift > 2.137,
+	check(snap_of(timeline).is_empty() and is_zero_approx(timeline._group_plan.shift),
+		"固定字幕の前にずれたら目印への吸着表示を消す")
+	move(timeline, Vector2(timeline.pixel(5.137)+2.0, down.y), true)
+	check(snap_of(timeline).is_empty() and is_equal_approx(timeline._group_plan.shift,5.0),
 		"固定字幕の後ろにずれたら目印への吸着表示を消す")
 	move(timeline, drop, true)
 	button(timeline, drop, false, true)

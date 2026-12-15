@@ -45,12 +45,19 @@ func _collisions(api: Variant) -> void:
 		_band("block_other", 5, 6.5, 8.0),
 	])
 	var before := shot.duplicate(true)
-	var plan: Dictionary = api.group_drag_plan(shot, ["first", "second"], 1.0, 1)
+	var leading := _shot([_band("a",1,1.0/60,12.0/60), _band("b",2,11.0/60,30.0/60), _band("c",3,2.0/60,12.0/60)])
+	var edge: Dictionary = api.group_drag_plan(leading, ["a","c"], 0.0, 1, true)
+	_check(edge.shift == -1.0/60, "先頭の空きに1コマ戻して収まる")
+	var result := KeyTools.translate_bands(leading, ["a","c"], edge.shift, edge.layers, 60.0)
+	_check(result.problem.is_empty() and result.shot.tracks[0].start == 0.0, "先頭と次の帯に接して確定")
+	var near: Dictionary = api.group_drag_plan(shot, ["first", "second"], 1.0, 1)
+	_check(near.problem.is_empty() and near.shift == 0.5 and near.duration == shot.duration, "近い手前に置けば延長不要")
+	var plan: Dictionary = api.group_drag_plan(shot, ["first", "second"], 4.5, 1)
 	if not _check(plan.problem.is_empty(), "複数の段に固定帯があっても空きを探せる"):
 		return
 	_check(is_equal_approx(float(plan.shift), 8.0) and plan.layers == {"first": 3, "second": 5}
 		and is_equal_approx(float(plan.duration), 12.0), "3本の固定帯を順に避け、最後の終了まで場面を延長する")
-	var reversed: Dictionary = api.group_drag_plan(shot, ["second", "first"], 1.0, 1)
+	var reversed: Dictionary = api.group_drag_plan(shot, ["second", "first"], 4.5, 1)
 	_check(reversed == plan, "選択の順番にかかわらず同じ移動先になる")
 	var extended := shot.duplicate(true)
 	extended.duration = plan.duration
