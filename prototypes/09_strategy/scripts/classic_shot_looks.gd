@@ -16,6 +16,8 @@ const ORIGINAL_FPS := 100.0   # 原作の 1 秒のコマの数の既定（#2129�
 # 原作の普段の戦闘は 25、高速は 100。戦闘を始めるとき set_original_fps で決まりから入れる。
 static var original_fps := ORIGINAL_FPS
 const MOVETYPE_DROP := 1
+const MOVETYPE_THROW := 3     # C++ の CLASSIC_MOVE_THROW
+const MOVETYPE_ARC := 4       # C++ の CLASSIC_MOVE_ARC
 const PX_PER_TILE := 32.0     # 原作の 32px＝1マス
 const ANIME_MAX := 64
 # 画面の揺れ（原作 0x4E1643 → 0x4C3140、毎コマ 0x4C3F19）。shake の数は揺れる「コマの数」（原作の 1秒100コマ）。
@@ -256,6 +258,19 @@ static func lift(z: float, movetype: int, drop_degree: float) -> Vector2:
 		var d := deg_to_rad(drop_degree)
 		return Vector2(sin(d), -cos(d)) * z
 	return Vector2(0.0, -z)
+
+
+# 投げる弾（throw・arc）の画面の向き（#2187、原作 0x54C0B0〜0x54C12C）。原作は毎コマ、前の位置から画面の上の
+# 新しい位置への向きを絵の角度にするので、矢は弧に沿って上を向いて飛び、下を向いて落ちる。
+# ground_per_px：地面を原作の 1px 進んだときの画面のずれ。climb：その間に上がる高さ px（get_classic_shot_looks の4つ目）。
+# 高さ 1px は画面の上へ 1px（lift と同じ）。
+static func throw_heading(ground_per_px: Vector2, climb: float) -> Vector2:
+	var v := ground_per_px + Vector2(0.0, -climb)
+	return v.normalized() if v.length_squared() > 1e-12 else ground_per_px
+
+
+static func thrown(movetype: int) -> bool:
+	return movetype == MOVETYPE_THROW or movetype == MOVETYPE_ARC
 
 
 # drop の落ちてくる向き（画面）。まっすぐ落ちるなら真下。

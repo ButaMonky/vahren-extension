@@ -653,4 +653,25 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	in_frame = false;
 }
 
+float classic_shot_climb(const ClassicPart &part, const ClassicShot &shot) {
+	if (shot.landed >= 0) return 0.0f;
+	const float distance = shot.start.distance_to(shot.goal);
+	if (distance < 1.0f) return 0.0f;
+	constexpr float LIMIT = 50.0f;   // 真上・真下に近いときの上限（絵の向きはほぼ縦になる）
+	if (part.movetype == CLASSIC_MOVE_THROW) {
+		// z ＝ 4 × peak × p × (1 − p)、p ＝ 進んだ距離 ÷ distance。
+		const float peak = std::min(distance * (part.height != 0.0f ? part.height : 50.0f) / 100.0f, part.throw_max);
+		const float p = std::clamp(shot.start.distance_to(shot.pos) / distance, 0.0f, 1.0f);
+		return std::clamp(4.0f * peak * (1.0f - 2.0f * p) / distance, -LIMIT, LIMIT);
+	}
+	if (part.movetype == CLASSIC_MOVE_ARC) {
+		// 地面 ＝ r(1 − cos θ)、z ＝ r sin θ × k なので、傾きは k cos θ ÷ sin θ。
+		const float k = 1.0f + part.height / 100.0f;
+		const float s = std::sin(shot.turn * DEG), c = std::cos(shot.turn * DEG);
+		if (std::fabs(s) < 1e-3f) return c >= 0.0f ? LIMIT : -LIMIT;
+		return std::clamp(k * c / s, -LIMIT, LIMIT);
+	}
+	return 0.0f;
+}
+
 }  // namespace vx

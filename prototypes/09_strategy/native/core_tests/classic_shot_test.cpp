@@ -782,5 +782,23 @@ int main() {
 		CHECK(wq.calls == 0, "#1923 cutin が −1 なら呼ばない");
 	}
 	std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
+	{   // 投げる弾の上がり方（classic_shot_climb、原作 0x54C0B0〜：絵は画面の上の進む向きを向く）
+		ClassicPart p = missile(10, 0); p.movetype = CLASSIC_MOVE_THROW; p.height = 50; p.throw_max = 1000;
+		ClassicShot s; s.start = Vec2(0, 0); s.goal = Vec2(100, 0);
+		s.pos = Vec2(25, 0);
+		const float up = classic_shot_climb(p, s);
+		s.pos = Vec2(50, 0);
+		const float top = classic_shot_climb(p, s);
+		s.pos = Vec2(75, 0);
+		const float down = classic_shot_climb(p, s);
+		CHECK(up > 0.5f && std::fabs(top) < 1e-3f && down < -0.5f && std::fabs(up + down) < 1e-3f, "throw：上りは正、山で 0、下りは負");
+		s.landed = 3;
+		CHECK(classic_shot_climb(p, s) == 0.0f, "落ちた弾は 0");
+		ClassicPart a = missile(10, 0); a.movetype = CLASSIC_MOVE_ARC;
+		ClassicShot t; t.start = Vec2(0, 0); t.goal = Vec2(100, 0); t.turn = 45;
+		const float a_up = classic_shot_climb(a, t);
+		t.turn = 135;
+		CHECK(std::fabs(a_up - 1.0f) < 1e-3f && std::fabs(classic_shot_climb(a, t) + 1.0f) < 1e-3f, "arc：45 度で 1、135 度で −1");
+	}
 	return fails ? 1 : 0;
 }
