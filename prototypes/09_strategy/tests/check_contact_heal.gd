@@ -108,4 +108,3 @@ func _initialize() -> void:
 	_cure()
 	print("check_contact_heal: ", failures, " failed")
 	quit(1 if failures else 0)
-
