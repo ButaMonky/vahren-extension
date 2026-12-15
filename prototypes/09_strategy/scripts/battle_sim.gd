@@ -49,6 +49,7 @@ const BattleRewind := preload("res://scripts/battle_rewind.gd")
 const BattleTimers := preload("res://scripts/battle_timers.gd")
 const BattleSummons := preload("res://scripts/battle_summons.gd")
 const BattleUnitSkills := preload("res://scripts/battle_unit_skills.gd")
+const TestDeathGrants := preload("res://scripts/test_death_grants.gd")
 const BattleHooks := preload("res://scripts/battle_hooks.gd")
 const PersonQuery := preload("res://scripts/person_query.gd")
 const BattleWeather := preload("res://scripts/battle_weather.gd")
@@ -121,6 +122,7 @@ var _gun_keys := {}   # gun_delay の名前 → 番号（#1824）
 var _death_lines := false
 # 倒れたときの技（兵種の death_skill、#2034）：型の番号 → 原作式の技の ID。倒れた所から撃つ（原作の dead_event の
 #   skillTroop(…, dead_ok)。指揮官が倒れたときの士気の技など）。部品の番号は途中復元で変わりうるので毎回引く。
+var _death_grants := {}  # 編成テスト。戦死時に本人のHPを調べる、切替前の型ごとの条件。
 var _death_skill_types := {}
 var _death_skill_bad := {}   # 撃てなかった技の ID（警告は1回だけ）
 var _talk := BattleTalk.new()   # 戦況の台詞（兵種の talk、原作式。scripts/battle_talk.gd）
@@ -1008,6 +1010,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_late_source = {"unit_defs": unit_defs, "type_index": type_index, "catalog": catalog,
 		"skills": stage.get("_battle_transform_skills", {})}
 	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index, catalog)
+	_death_grants = TestDeathGrants.prepare(self, stage, leader_types)
 	var status_troops := _status_troop_types(stage["squads"], unit_defs, type_index)
 	stage_events = EventRunner.new()
 	stage_events.setup(self, stage.get("events", []))
@@ -2665,10 +2668,12 @@ func _step_battle() -> void:
 		or _retreat_lines or _talk.active or not _classic_cutins.is_empty() or _classic_flash_parts)
 	var show_support := not support_images.is_empty()
 	if not show_support and not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons \
-			and not has_sounds and not has_death_skills:
+			and not has_sounds and not has_death_skills and _death_grants.is_empty():
 		return
 	# get_events は読んでも消えない（次の刻みの始めに C++ が空にする）ので、表示側も同じ刻みに読める。
 	var ev: PackedFloat32Array = native.get_events()
+	if running and winner == -1 and not _death_grants.is_empty():
+		TestDeathGrants.apply(self, _death_grants, ev)
 	if show_support:
 		for offset in range(0, ev.size(), 5):
 			if int(ev[offset]) != EV_SUPPORT_ICON: continue

@@ -6,6 +6,9 @@ const Builder := preload("res://scripts/test_battle_squads.gd")
 const Classic := preload("res://scripts/classic_skill.gd")
 const Party := preload("res://scripts/battle_party_skills.gd")
 var party := {}
+var event_modes: Array = []
+var event_mode := 0
+var _party_rules: Array = []
 const STATS := ["attack","defense","hp","mp","magic","magdef","speed","dext","move","hprec","mprec","summon_max","finance"]
 var forms := {}
 var graphs := {}
@@ -19,6 +22,9 @@ func load_for(file: String) -> void:
 	catalog = {}
 	support_images = {}
 	party = {}
+	event_modes = []
+	event_mode = 0
+	_party_rules = []
 	var path := "res://data/test_levels_" + file.get_file()
 	if FileAccess.file_exists(path):
 		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -33,6 +39,25 @@ func load_for(file: String) -> void:
 		if table is Dictionary and file.get_file() in table.get("stages", []):
 			party = table
 			graphs.merge(party.get("graphs", {}))
+	# 個別作品のイベントは、編成画面から始める戦場にだけ取り込む。
+	var path_events := "res://data/test_battle_events.json"
+	if FileAccess.file_exists(path_events):
+		var events: Variant = JSON.parse_string(FileAccess.get_file_as_string(path_events))
+		if events is Dictionary and file.get_file() in events.get("stages", []):
+			event_modes = events.get("modes", [])
+			_party_rules = party.get("rules", [])
+			graphs.merge(events.get("graphs", {}))
+			party["graphs"] = graphs
+			party["cards"] = party.get("cards", {}).merged(events.get("cards", {}))
+			select_events(0)
+
+
+# 選び直しても通常の連携条件と重複させない。追加なしでも元の連携は有効。
+func select_events(index: int) -> void:
+	if event_modes.is_empty():
+		return
+	event_mode = index if index >= 0 and index < event_modes.size() else 0
+	party.rules = _party_rules + event_modes[event_mode].get("rules", [])
 
 
 # 表示用のLv付き兵も元の系統から再計算する。分岐表の循環で固まらないようにする。
@@ -198,6 +223,17 @@ func battle_stage(stage: Dictionary, teams: Array) -> Dictionary:
 				serial += 1
 				while defs.has(alias):
 					alias += "_"
+				# 戦闘中の解禁は個体単位。未解禁の技も trim_to_used が除去しないよう
+				# 条件表に参照を残す。初期の技一覧には追加しない。
+				if key == "leader":
+					for rule: Dictionary in active.get(_party_id(defs, slot), []):
+						if rule.has("on_death"):
+							var spec: Dictionary = rule.on_death.duplicate()
+							spec.unit = alias
+							spec.card = party.get("cards", {}).get(spec.skill, [])
+							if not base.has("_test_death_grants"):
+								base["_test_death_grants"] = []
+							base._test_death_grants.append(spec)
 				defs[alias] = def
 				slot[key] = alias
 				if key == "leader":

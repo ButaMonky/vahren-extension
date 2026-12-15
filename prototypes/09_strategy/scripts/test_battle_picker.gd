@@ -70,6 +70,7 @@ var _attack_ai: Array[OptionButton] = [OptionButton.new(), OptionButton.new()]
 var _disable_unit_retreat := CheckBox.new()
 var _status := Label.new()
 var _edits := Edits.new()
+var _events := OptionButton.new()
 
 
 func _ready() -> void:
@@ -208,6 +209,12 @@ func _build() -> void:
 			choice.add_item(label)
 		choice.tooltip_text = "攻撃の必殺技を使う判断を選びます。慎重では使用者のHPが半分未満になるまで待ちます。\nCキーで切り替える青軍の部隊指揮や、撤退条件には影響しません。"
 		attack_row.add_child(choice)
+	_events.visible = false
+	_events.tooltip_text = "戦闘イベントを選択します。通常は条件を満たした時に技が追加されます。"
+	attack_row.add_child(_events)
+	_events.item_selected.connect(func(index: int) -> void:
+		_edits.select_events(index)
+		_refresh_teams())
 	# 下：兵種の一覧 | 情報パネル | 味方 | 敵
 	var cols := HBoxContainer.new()
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -301,6 +308,13 @@ func _load_stage(file: String, wait := false) -> void:
 	_disable_unit_retreat.button_pressed = false
 	stage_file = file
 	_edits.load_for(stage_file)
+	_events.clear()
+	for mode: Dictionary in _edits.event_modes:
+		_events.add_item("戦闘イベント　" + str(mode.label))
+	_events.visible = not _edits.event_modes.is_empty()
+	if _events.visible:
+		_edits.select_events(int(_pending_options.get("event_mode", 0)))
+		_events.select(_edits.event_mode)
 	for i in _stage_pick.item_count:
 		if _stage_pick.get_item_text(i) == file:
 			_stage_pick.select(i)
@@ -667,6 +681,7 @@ func _start_battle() -> void:
 	battle[BattleTime.RULE_FIELD] = int(_seconds.value)
 	var setup := {"stage_file": stage_file, "teams": teams.duplicate(true), "seconds": int(_seconds.value),
 		"seconds_default": stage_seconds(stage),
+		"event_mode": _edits.event_mode,
 		"attack_ai": [AttackOptions.MODES[_attack_ai[0].selected], AttackOptions.MODES[_attack_ai[1].selected]],
 		"retreat_destinations": [_retreat_destinations[0].button_pressed, _retreat_destinations[1].button_pressed],
 		"disable_unit_retreat": _disable_unit_retreat.button_pressed}

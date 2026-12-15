@@ -795,6 +795,27 @@ int main() {
 		CHECK(ring, "#1902 random_space：狙う点が半径 50〜100 の輪の中にずれる");
 		CHECK(waits && lo < hi, "#1902 wait_time2：待ちは 2〜10 の乱数");
 	}
+	{   // §57.2。近い目標でも damage=-3 の静止中継を射程まで延ばす。落下の連射も各方向へ。
+		for (bool drop : {false, true}) {
+			ClassicPart p = missile(0, 200);
+			p.damage = -3; p.next_last = true; p.time = 0;
+			if (drop) {
+				p.movetype = CLASSIC_MOVE_DROP; p.speed = 6; p.height = 400;
+				p.rush = 4; p.rush_degree = 90;
+				p.next[CLASSIC_NEXT] = {1};
+			} else {
+				p.vt_chain = true; p.next[CLASSIC_NEXT3] = {1};
+			}
+			ClassicBook b; b.parts = {p, missile(0, 0)}; b.skills = {{0}};
+			FakeWorld w;
+			ClassicRunner r;
+			r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(64, 0), -1, w);
+			bool ok = r.shots.size() == (drop ? 4u : 1u);
+			for (const auto &s : r.shots) ok &= std::fabs(s.pos.length() - 200) < 0.01f;
+			if (drop && ok) ok = (r.shots[0].pos - r.shots[2].pos).length() > 399.9f;
+			CHECK(ok, "静止中継・落下の各弾は近い照準でも射程端へ");
+		}
+	}
 	{   // #1905 目標を渡す：§27.6。send_target は再照準、joint_skill と次の homing は親角も渡す。無ければ目標なしで今の向き。
 		const auto child_of = [](bool send, bool joint, float homing) {
 			ClassicPart a = missile(10, 0); a.time = 5; a.next_first = true; a.send_target = send; a.joint_skill = joint;

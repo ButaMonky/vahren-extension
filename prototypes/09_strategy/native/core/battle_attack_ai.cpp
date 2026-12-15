@@ -69,13 +69,17 @@ int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) cons
 	}
 	if (chosen == -2 || !rules.vt.enabled || u.team < 0 || u.team >= 2 ||
 			rules.vt.attack_ai[u.team] != AttackAI::Auto || u.vt_mp <= base.vt.mp ||
-			u.classic_summons >= base.classic_summon_max ||
+			// 0x54DF15 の弾経由は直接召喚の枠を使わない。summon_child と同じ条件にする。
+			(base.classic_summon_max_set && u.classic_summons >= base.classic_summon_max) ||
+			classic_summon_room(u.team) <= 0 ||
 			(u.summon_source >= 0 && u.classic_summon_level < 0.0f)) return chosen;
 	const auto &first = types[chosen < 0 ? u.type : chosen];
 	if (first.vt.skill_mp != 0 || first.classic_skill < 0 || first.classic_skill >= (int)classic_book.skills.size())
 		return chosen;
 	const auto &entry = classic_book.parts[classic_book.skills[first.classic_skill].entry];
-	if (entry.func != CLASSIC_MISSILE || entry.special != 0) return chosen;
+	// 接敵中の無消費の近接技も、吸収で貯めたMPを使う機会を塞ぐ。
+	// 通常攻撃だけを譲らせる。回復や必殺技の優先順位は変えない。
+	if ((entry.func != CLASSIC_MISSILE && entry.func != CLASSIC_SWORD) || entry.special != 0) return chosen;
 
 	// #2243 対象は攻撃を兼ねない有限回の連鎖召喚のみ。距離・残り回数・沈黙・待機・MPを再検査。
 	for (int alt : base.classic_alternates) {

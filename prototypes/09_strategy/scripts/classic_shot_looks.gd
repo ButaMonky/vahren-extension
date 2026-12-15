@@ -123,9 +123,31 @@ static func _stretch_from_owner(part: Dictionary) -> bool:
 			and not _on(part.get("rotate")) and _int(part.get("d360_adj"), 0) == 0
 
 
+# 通常戦闘 §49.3。術者の画像中心を追う固定半径の演出だけを対象にする。
+# 接触する本体・地面指定・半径が変わる円は、引き続き判定位置を投影する。
+static func owner_ring_radius(part: Dictionary) -> float:
+	if part.get("movetype") != "circle" or not _on(part.get("homing")) or not _on(part.get("center")):
+		return 0.0
+	if _int(part.get("damage"), 0) != -3 or part.has("ground") or _on(part.get("height")) or part.has("time"):
+		return 0.0
+	const Skill := preload("res://scripts/classic_skill.gd")
+	var extra := Skill.yorozu_values(part.get("yorozu"))
+	var radius: Variant = part.get("circle_radius", extra.get("radius", 0))
+	if not _number(radius) or float(radius) <= 0.0 or float(radius) >= _int(part.get("range"), 0):
+		return 0.0
+	return float(radius)
+
+
+# 戦場の軸は画面に対して45度。地形の縦縮小は乗せず、方向だけを回す。
+static func ring_center(foot: Vector2, chip: Dictionary, offset: Vector2, radius: float) -> Vector2:
+	var mid := Vector2(float(chip.w), float(chip.h)) * 0.5 - Vector2(float(chip.foot_x), float(chip.foot_y))
+	return foot + mid + offset.rotated(PI * 0.25).normalized() * radius
+
+
 static func style(part: Dictionary) -> Dictionary:
 	var out := {
 		"stretch_from_owner": _stretch_from_owner(part),
+		"ring_radius": owner_ring_radius(part),
 		"image": "" if _caster_image(part.get("image")) else _path(part.get("image")),
 		# image = @@：使った人のユニットの絵（チップ）を弾の絵にする（まとめ wiki の skill 構造体）。
 		"caster_image": _caster_image(part.get("image")),
@@ -139,7 +161,7 @@ static func style(part: Dictionary) -> Dictionary:
 		# d360_adj（度）：d360 で回すとき足す角度（原作 +0x3B8、0x54D5C1）。原作は反時計回りが＋なので Ex では引く。
 		"face_adj": float(part.get("d360_adj")) if _d360(part) and _number(part.get("d360_adj")) else 0.0,
 		# 絶対角指定の静止画像は地面の投影で傾けない。対になる上下の絵が同じ軸に並ぶ。
-		"fixed_face": is_same(part.get("vt_draw"), true) and _int(part.get("start_degree_type"),0) == 4 and not _on(part.get("speed")) and not _on(part.get("start_random_degree")),
+		"fixed_face": _int(part.get("start_degree_type"),0) == 4 and not _on(part.get("speed")) and not _on(part.get("start_random_degree")),
 		"fixed_angle": -deg_to_rad(float(part.get("start_degree",0))) if _number(part.get("start_degree")) else 0.0,
 		"wave_face": _on(part.get("wave_rotate")),
 		"alpha_butt": -1.0,

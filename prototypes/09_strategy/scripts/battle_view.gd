@@ -563,7 +563,7 @@ class ClassicShotLayer extends Node2D:
 			# 画面の外の弾は省く。戦場全体を覆うほど大きな弾は、中心が画面の外でも絵が画面に掛かるので、
 			# 弾の大きさの半分だけ広げて調べる。
 			var reach := maxf(absf(shots[k + 5]), absf(shots[k + 6])) * 0.5
-			if not view.cull_rect.grow(48.0 + z + reach).has_point(foot):
+			if not view.cull_rect.grow(48.0 + z + reach + look.ring_radius).has_point(foot):
 				continue
 			# 浮いた弾の影は地面の層に描く（ユニットの下）
 			if ground and not bright and not look.ground and z > SHADOW_FROM and ClassicLooks.shadow:
@@ -591,7 +591,17 @@ class ClassicShotLayer extends Node2D:
 			if tex != null:
 				var region := ClassicLooks.frame_rect(look, tex.get_size(), age)
 				var size := Vector2(shots[k + 5], shots[k + 6])
-				if look.stretch_from_owner and movetype == 0:
+				if look.ring_radius > 0.0:
+					# 座標は術者チップの矩形中央から取る。飛行時も投影済みの足元が基準。
+					# 前後関係は通常弾のまま。戦場上で接触する部品の位置には触れない。
+					var owner := int(shots[k + 7])
+					if owner >= 0 and owner < view.sim.pos.size():
+						var offset: Vector2 = Vector2(shots[k + 1], shots[k + 2]) - view.sim.pos[owner]
+						var chip: Dictionary = view.sim.types[view.sim.utype[owner]].chip
+						if not offset.is_zero_approx():
+							center = ClassicLooks.ring_center(view.foot_of(owner), chip, offset, look.ring_radius)
+							screen_heading = heading.rotated(PI * 0.25)
+				elif look.stretch_from_owner and movetype == 0:
 					# 高さ0は伸び始め・縮み切った状態。元画像の寸法で一瞬復活させない。
 					if size.y <= 0.0:
 						continue

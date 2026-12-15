@@ -118,10 +118,13 @@ bool attached_ring(const ClassicPart &p) {
 }
 
 // 静止した連射の中継点は各弾の方向が決まった後で一度だけずらす。
-bool fan_relay(const ClassicPart &p) {
-	return p.vt_chain && p.joint_skill && p.next_order && p.rush > 1 && p.rush_degree != 0 &&
-			p.movetype == CLASSIC_MOVE_STRAIGHT && p.speed == 0 && p.range > 0 && !p.origin &&
-			!p.random_space && !p.homing && !p.has_str && !p.next[CLASSIC_NEXT2].empty();
+// §57.2、0x5808B5。位置を指定する静止弾・落下弾の damage=-3 は
+// 目標が近くても各弾の角度で射程端まで延ばす。散布時の局所射程は別計算。
+bool at_range_tip(const ClassicPart &p) {
+	const bool point = (p.movetype == CLASSIC_MOVE_STRAIGHT && p.speed == 0) ||
+			p.movetype == CLASSIC_MOVE_DROP;
+	return point && (p.vt_chain || (p.next_last && !p.next[CLASSIC_NEXT].empty())) && p.func == CLASSIC_MISSILE && p.damage == -3 &&
+			p.range > 0 && !p.origin && !p.random_space && !p.homing;
 }
 
 // 通常戦闘 §49.3。射程のある拡縮円は半径が終了時計。
@@ -316,7 +319,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 				part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed == 0 && part.range > 0 &&
 				!part.origin && !part.random_space && !part.has_str && part.damage == -3 &&
 				part.next_last && part.next[CLASSIC_NEXT].size() == 1 && rush > 1 && part.rush_degree != 0;
-		if ((part.vt_chain || radial_relay) && part.rush_degree != 0) {
+		if ((part.vt_chain || radial_relay || at_range_tip(part)) && part.rush_degree != 0) {
 			// 0x550223–288。中央補正は整数、固定角を使うときは乱数角を足さない。
 			degree += std::trunc(part.rush_degree * (rush - 1) / 2.0f) - i * part.rush_degree;
 		} else {
@@ -348,7 +351,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			s.pos = world.unit_center_px(target);
 		if (marker) s.pos = aim;
 		s.dir = rotate(base, degree);
-		if (radial_relay || fan_relay(part)) s.pos = origin + s.dir * part.range;
+		if (radial_relay || at_range_tip(part)) s.pos = origin + s.dir * part.range;
 		s.w = part.w;
 		s.h = part.h;
 		s.wait = extra_wait + std::max(0, part.wait_time) + std::max(0, part.rush_interval) * i;
@@ -384,7 +387,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		}
 		switch (part.movetype) {
 			case CLASSIC_MOVE_DROP:   // 目標の所に出る。下へ落ちる型は高さ height から、上がる型は地面から
-				s.pos = aim;
+				if (!at_range_tip(part)) s.pos = aim;
 				s.z = part.speed > 0.0f ? std::max(0.0f, part.height) : 0.0f;
 				// 上がる型は上がりきったコマで landed を立てる（#2013、move の中）。
 				if (part.speed > 0.0f && s.z <= 0.0f) s.landed = 0;
@@ -501,11 +504,11 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 				!child.origin && part.slide_stamp && part.slide > 0 && part.next_last && !part.next_first &&
 				!part.next_interval && !part.has_str && part.damage < -1 &&
 				child.func == CLASSIC_MISSILE && child.movetype == CLASSIC_MOVE_STRAIGHT &&
-				!child.has_str && child.damage < -1 && child.speed == 0 && child.range == part.slide)
+				!child.has_str && child.damage < -1 && child.speed == 0 && child.range == part.slide && !at_range_tip(child))
 			origin = at + heading * child.range;
 		// 0x580573。目標のない静止連結は親の向きと子のrangeで中心を決める。
 		// 多方向の連射は個々の親の向きで展開する。移動中の術者には追従しない。
-		if (from.id > 0 && target < 0 && child.joint_skill && child.vt_chain && !fan_relay(child) &&
+		if (from.id > 0 && target < 0 && child.joint_skill && child.vt_chain && !at_range_tip(child) &&
 				child.speed == 0 && child.range > 0 && child.movetype == CLASSIC_MOVE_STRAIGHT &&
 				child.homing == 0 && !child.origin && victim < 0)
 			origin = at + heading * child.range;
@@ -516,7 +519,9 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 		// send_target だけの場合は親角を消して再照準する。散布・投下は目標座標が必要。
 		const bool keep_angle = child.random_space == 0 &&
 				(child.movetype == CLASSIC_MOVE_CIRCLE ||
-				(child.movetype == CLASSIC_MOVE_STRAIGHT && child.speed != 0)) &&
+				// 静止した放射状の連結画像も親角で配置する。目標に向け直すと全方向が重なる。
+				(child.movetype == CLASSIC_MOVE_STRAIGHT && (child.speed != 0 ||
+					(part.joint_skill && !part.send_target && child.center_end && child.d360 && child.damage < -1)))) &&
 				(child.homing != 0 || (part.joint_skill && !part.send_target));
 		if (pass && !keep_angle && target >= 0 && world.unit_alive(target)) {
 			const Vec2 to = world.unit_center_px(target);
