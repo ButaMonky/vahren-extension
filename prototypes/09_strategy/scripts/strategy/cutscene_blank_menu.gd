@@ -34,6 +34,7 @@ const SWITCHES := {
 	"マウスホイールの拡大縮小を現在のフレーム基準にする": "wheel_playhead",
 }
 const TRACKS := {
+	"図形": "figure",
 	"動画ファイル": "video", "画像ファイル": "background", "音声ファイル": "audio", "テキスト": "text",
 	"カメラ制御": "camera_control", "パーティクル出力": "particle", "シーン": "composition",
 	"グループ制御": "group_control",
