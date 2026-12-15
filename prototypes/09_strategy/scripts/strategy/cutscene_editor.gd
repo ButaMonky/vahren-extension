@@ -6221,7 +6221,7 @@ func _panel_value(track: Dictionary, prop: String, stored: float) -> float:
 # 音量の欄は百分率、既存の音声プロパティは倍率。
 func _panel_limits(track: Dictionary, prop: String, stored: float) -> Array[float]:
 	if track.has("clear_audio_buffer") and prop == "volume":
-		return [0.0, maxf(100.0, stored * 100.0), 0.01]
+		return [0.0, 1000.0, 0.01]
 	if track.has("clear_audio_buffer") and prop == "pan":
 		return [-Cuts.AUDIO_PAN_LIMIT, Cuts.AUDIO_PAN_LIMIT, 0.01]
 	return Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, stored))
@@ -6307,7 +6307,7 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 # 表示時に既存値まで広げた範囲を、新たな入力の上限には使わない。
 func _panel_input(track: Dictionary, prop: String, value: float) -> float:
 	if track.has("clear_audio_buffer") and prop == "volume":
-		return value / 100.0
+		return clampf(value, 0.0, 1000.0) / 100.0
 	var stored := Cuts.stored_value(track.kind, prop, value)
 	if track.kind == Cuts.GROUP_CONTROL and prop == "rotation":
 		return clampf(stored, -3600.0, 3600.0)

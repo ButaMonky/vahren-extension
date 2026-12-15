@@ -80,3 +80,12 @@ func _exercise(extent: Vector2i) -> void:
 	_check(board.shot == added, "既定値に戻る")
 	_check(board.undo_edit() and board.shot == empty, "追加を取り消す")
 	_check(board.redo_edit() and board.shot == added, "追加をやり直す")
+	await _settle()
+	for pair in [[150.0, 1.5], [1001.0, 10.0], [-12.0, 0.0]]:
+		board._property_rows.volume.input.value = pair[0]
+		await _settle()
+		_check(is_equal_approx(board._current().properties.volume, pair[1]), "実機の音量補正 %s" % pair[0])
+	for limit in [-100.0, 100.0]:
+		board._property_rows.pan.input.value = limit * 1.5
+		await _settle()
+		_check(is_equal_approx(board._current().properties.pan, limit), "実機の左右補正 %s" % limit)
