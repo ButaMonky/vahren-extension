@@ -4,6 +4,7 @@ extends "cutscene_time_dialog.gd"
 const Points := preload("cutscene_band_points.gd")
 const Cuts := preload("cutscene_sample.gd")
 const EPS := 0.000001
+const _RANGE_WARNING := "指定した長さでは範囲に収まりません。"
 var track: Dictionary
 var _row := -1
 var _ids: Dictionary
@@ -72,8 +73,22 @@ func _input_length(text: String, by_frame: bool) -> void:
 		seconds.text = String.num(_length, 6).trim_suffix(".0") if valid else ""
 	else:
 		frames.text = str(roundi(count)) if valid else ""
+	var had_warning := interval and ok.disabled and ok.tooltip_text == _RANGE_WARNING
 	ok.disabled = not valid or (_ids.size() == 1 and not is_finite(_end_position()))
-	ok.tooltip_text = "指定した長さでは範囲に収まりません。" if ok.disabled else ""
+	ok.tooltip_text = _RANGE_WARNING if ok.disabled else ""
+	if had_warning and not ok.disabled:
+		_hide_interval_warning()
+
+
+# マウスが静止中は文字列の更新だけでは消えないため、このOK直下に表示中の旧警告だけを閉じる。
+func _hide_interval_warning() -> void:
+	for panel in ok.get_children(true):
+		if not panel is PopupPanel or not panel.visible or panel.theme_type_variation != &"TooltipPanel":
+			continue
+		for label in panel.get_children(true):
+			if label is Label and label.theme_type_variation == &"TooltipLabel" and label.text == _RANGE_WARNING:
+				panel.queue_free()
+				return
 
 
 # 0は入力欄では0のまま。OKで初めて1コマに補正する。

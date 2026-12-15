@@ -11,3 +11,34 @@
 導入版2.1.21aのメニュー記録、説明書、入力欄の名称、[区間指定の操作例](https://www.ay3s-room.com/entry/aviutl2-midpoint)と[帯全体の画面例](https://notore.blog/2026/02/20/aviutl2_02/)を参照。入力欄300×21、上下間隔6。タイトルは埋込ウィンドウで中央寄せ。区間変更後の点の移動規則は既存のShift連動に揃えた。導入版との直接照合、複数選択・隣接帯連動、分離ウィンドウの実測は残る。
 
 Godot 4.7.2 非表示・無音、1920×1080と1366×768。秒の末尾の小数と入力欄の接触を修正。独立レビューで終端の丸め誤差を解消し、0.3秒の尺に15フレームを収める例を追加。再レビューで阻害指摘なし。区間長38件、設定時間バー28件、帯メニュー30件、計96件成功。
+
+## 2026-12-15 追補：選択区間を有効な長さに訂正しても残る吹き出し
+
+- [担当登録](https://github.com/ButaMonky/vahren-extension/issues/228#issuecomment-7721027270)・[修正前の再現](https://github.com/ButaMonky/vahren-extension/issues/1645#issuecomment-7721024548)。起点 `87068ee8210c43b2a75691258781f637cf938262`、Windows 独立 clone `%TEMP%\dot-1645-interval-87068ee8-a9a4\repo`、枝 `dot/1645-clear-interval-warning`。本追補と同じ変更単位。
+- 訂正時の OK の有効化と案内文字列の更新は元から正しい。マウスが静止していると、無効時に開いた吹き出しだけが画面に残った。`cutscene_length_dialog.gd` で選択区間の無効→有効に限り、OK 直下の標準の吹き出し内に元の警告文がある場合だけ閉じる。単独帯・複数帯の挙動、入力の判定、確定処理、履歴、保存、共通入力窓、公開関数は変更なし。ほかの変更は `editor_issue_1645_interval_length.gd` と本追補。
+
+### 確認
+
+1. 10秒の場面、2〜8秒の字幕（起点0秒、中間点1・3・9秒）で再生位置を5秒にし、設定時間バーの右クリックから「選択区間の長さを変更」を開く。3〜8秒の区間が300コマと表示される。
+2. コマ欄に `0` を入れ、無効な OK を指す。「指定した長さでは範囲に収まりません。」を表示したまま、マウスを動かさず `00` にしても同じ吹き出しを維持。`180` に直すと3秒で OK が有効になり、入力先を保ったまま旧警告が消える。
+3. 確定前は作品も履歴も変わらない。確定時だけ終点が8→6秒、後続の点が9→7秒になり、一度で取消・再実行できる。
+
+2026-12-15 11:24〜11:27 JST、Windows / Godot 4.7.2、隔離デスクトップ・OpenGL・Dummy 音声、描画解像度 1920×1080 と 1366×768（実ウィンドウの物理寸法ではない）。Godot の右クリック・マウス移動・キー入力、メニューと OK の信号を使用。事前調査では0→180に直接訂正して1.05秒後まで同じ吹き出しを確認。下記の専用試験では間に00を挟んで取得案内と実表示を別々に検査した。
+
+|試験|成功|失敗|
+|---|---:|---:|
+|製品変更前・追加試験込み|58|2（両寸法で訂正後に吹き出しが残る）|
+|製品変更後・同じ専用試験|60|0|
+|1645_multi_length|64|0|
+|1645_object_length|50|0|
+
+修正後の描画は174件成功、各終了0、標準エラー0。製品と専用試験の構文検査も終了0。デスクトップ切替・前面化なし。物理入力、別DPI、分離窓、AviUtl2 実機での同じ警告は未確認。CI・統合後の照合は提出後。
+
+### 追補の範囲検査
+
+~~~text
+OK  docs/codex/reports/2026-12-13_ISSUE-1645-interval-length.md（いつでも可：docs/codex/reports/**）
+OK  prototypes/09_strategy/scripts/strategy/cutscene_length_dialog.gd（許可：prototypes/09_strategy/scripts/strategy/cutscene_length_dialog.gd）
+OK  prototypes/09_strategy/tests/editor_issue_1645_interval_length.gd（許可：prototypes/09_strategy/tests/editor_issue_1645_interval_length.gd）
+結果：OK 3 件、NG 0 件
+~~~
