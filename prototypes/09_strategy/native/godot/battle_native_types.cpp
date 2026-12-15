@@ -63,6 +63,8 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	v.illusion_miss = (int)std::clamp(number("illusion_miss", (float)v.illusion_miss), 0.0f, 100.0f);
 	v.confusion_miss = (int)std::clamp(number("confusion_miss", (float)v.confusion_miss), 0.0f, 100.0f);
 	v.poison_per = std::clamp(number("poison_per", v.poison_per), 0.0f, 100.0f);
+	// 原作 context の値。イベントで使われる 9999 までを含み、異常値の大量生成は抑える。
+	v.btl_unitmax = (int)std::clamp(number("btl_unitmax", (float)v.btl_unitmax), 0.0f, 10000.0f);
 	// 原作の 1 秒のコマの数（#2129）。1〜1000 に収める。
 	v.frames_per_sec = std::clamp(number("frames_per_sec", v.frames_per_sec), 1.0f, 1000.0f);
 	// 全軍の撤退（rules.vt.army_retreat。既定は切る）。coe は原作 btl_retreat_coe の3つ、kosen は 0〜100。
@@ -188,7 +190,9 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.move_tuning.escape_range = move_px("escape_range", -1.0f);
 	u.move_tuning.escape_run = move_px("escape_run", -1.0f);
 	u.move_tuning.wake_range = move_px("wake_range", 0.0f);
-	u.classic_summon_max = summon_max > 0 ? std::min(summon_max, 1000) : 12;
+	u.classic_summon_max_set = summon_max > 0;
+	u.classic_summon_max = summon_max > 0 ? summon_max : 12;
+	u.classic_opening_summon = (bool)t.get("_classic_opening_summon", false);
 	const Variant strike_value = t.get("fixed_strike", Variant());
 	if (strike_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary strike = strike_value;

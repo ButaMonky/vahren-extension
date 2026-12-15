@@ -1,6 +1,7 @@
 // 原作式の技の弾（#1493 段階2）。仕様：docs/codex/tasks/CLASSIC-SKILL.md §2.2、
 // 解析資料 REF_SIMPLE_BATTLE_ENGINE §11（飛び道具の1反復）。
 #include "battle_core.h"
+#include "classic_support_arc.h"
 
 #include <algorithm>
 #include <cmath>
@@ -289,9 +290,13 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			default:
 				break;
 		}
+		if (!plain && support_arc(part) && skill >= 0 && book.skills[skill].entry == s.part)
+			s.radius = support_amplitude(part.height, world.unit_facing(owner), world.rand01());
 		s.image_angle = std::atan2(s.dir.y, s.dir.x) / DEG;   // 絵の角度は進む向きから始める（原作 0x548D1E、#1956）
 		(in_frame ? pending : shots).push_back(s);
-		count_cast(cast_id);
+		// 常時演出の画像は子を生まない1枚の差し替え。長い戦闘でも512周期で消さない。
+		// 同時存在数の上限 SHOTS_MAX は通常の弾と同じ。
+		if (part.homing == 0 || !book.is_passive_light(skill)) count_cast(cast_id);
 		made++;
 	}
 	// 効果音（#1776）：部品が出たら1回だけ鳴らす（連射でも1回。仮）。
@@ -666,6 +671,29 @@ void ClassicRunner::step_chain(const ClassicBook &book, ClassicShot &shot, Class
 	if (outside_field(shot, world)) shot.done = true;
 }
 
+// #2306 移植時の常時演出。通常の必殺技・召喚の発動条件には手を加えない。
+// 上限まで続く無償の自分専用弾と、当たりも後続もない追従画像1種の組だけを扱う。
+bool ClassicBook::is_passive_light(int skill) const {
+	if (skill < 0 || skill >= (int)skills.size()) return false;
+	const int entry = skills[skill].entry;
+	if (entry < 0 || entry >= (int)parts.size()) return false;
+	const ClassicPart &p = parts[entry];
+	if (p.time != 1000000 || p.special != 1 || p.attack_us != 7 || p.hard <= 0 || p.mp != 0 ||
+			p.damage < -1 || p.next_first || p.next_last || p.next_interval != 0 || p.next[CLASSIC_NEXT].size() != 1) return false;
+	const int child = p.next[CLASSIC_NEXT].front();
+	if (child < 0 || child >= (int)parts.size()) return false;
+	const ClassicPart &image = parts[child];
+	if (image.damage >= -1 || image.time != p.hard) return false;
+	for (const ClassicPart *part : {&p, &image}) {
+		if (part->func != CLASSIC_MISSILE || part->movetype != CLASSIC_MOVE_STRAIGHT ||
+				part->speed != 0 || part->homing == 0 || part->has_str || !part->add_kind.empty() ||
+				part->rush > 1 || part->offset_mode != 0 || part->knock != 0 || part->wait_time || part->wait_time2) return false;
+		for (int list = part == &p ? 1 : 0; list < CLASSIC_PART_LISTS; list++)
+			if (!part->list(list).empty()) return false;
+	}
+	return true;
+}
+
 void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	frame_count++;
 	in_frame = true;
@@ -677,6 +705,26 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		}
 		const ClassicPart &part = book.parts[shot.part];
 		const int f = shot.frame;   // このコマの前の経過（原作 +0x180）
+		// 入口の単一能力強化。数値は既に発射時に適用済み。対象が消えても巻き戻さない。
+		if (!shot.plain && support_arc(part) && shot.skill >= 0 && book.skills[shot.skill].entry == shot.part) {
+			if (!world.unit_alive(shot.target)) {
+				shot.done = true;
+			} else if (shot.turn >= 180) {
+				world.support_arrived(shot.target, part.stat);
+				shot.done = true;
+				spawn_next(book, shot, world.unit_center_px(shot.target), world);
+			} else {
+				advance_support_arc(shot, part, world.unit_center_px(shot.target));
+			}
+			continue;
+		}
+		// 常時演出は生成されたコマも表示時間の1コマ。次の画像と同時に描かない。
+		// 撃ち手が消えたら、親子は終了連鎖なしで一緒に消す。
+		if (part.homing != 0 && book.is_passive_light(shot.skill) &&
+				(!world.unit_alive(shot.owner) || (shot.part != book.skills[shot.skill].entry && f >= part.time - 1))) {
+			shot.done = true;
+			continue;
+		}
 		// 近接（sword）：最初のコマに狙う相手へ1回当てて終わる（§2.1。隣にいるかは発動の側で確かめる）。
 		if (part.func == CLASSIC_SWORD && !shot.plain) {
 			if (shot.target >= 0 && world.unit_alive(shot.target)) {

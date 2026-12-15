@@ -42,6 +42,23 @@ bool Battle::special_allowed(const Unit &caster, const Unit *target, const UnitT
 // 上限以上に貯める必要のある召喚を一度も使えない。表示順や手動指示は変更しない。
 int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) const {
 	const auto &base = types[u.type];
+	// 開幕動員を明示した技だけを最初の行動時に試す（移植用）。先頭が別の召喚や
+	// 通常攻撃でも表示順は保つ。発動後は既存の gun_delay に戻し、手動指示は変えない。
+	if (rules.vt.enabled && u.classic_summons == 0 && base.classic_summon_max > 0 &&
+			(u.summon_source < 0 || u.classic_summon_level >= 0.0f)) {
+		for (int alt : base.classic_alternates) {
+			const auto &candidate = types[alt];
+			if (!candidate.classic_opening_summon || candidate.classic_gun_key < 0 ||
+					candidate.vt.skill_mp != 0 || candidate.classic_skill < 0 ||
+					candidate.classic_skill >= (int)classic_book.skills.size()) continue;
+			const auto &entry = classic_book.parts[classic_book.skills[candidate.classic_skill].entry];
+			if (entry.func != CLASSIC_MISSILE || entry.has_str || !entry.next_last ||
+					entry.next[CLASSIC_NEXT3].size() != 1) continue;
+			const auto &child = classic_book.parts[entry.next[CLASSIC_NEXT3].front()];
+			if (child.func == CLASSIC_SUMMON && (child.summon_type >= 0 || !child.summon_list.empty()) &&
+					classic_choice_usable(u, o, alt, lunge)) return alt;
+		}
+	}
 	int chosen = classic_choice_usable(u, o, -1, lunge) ? -1 : -2;
 	for (int alt : base.classic_alternates) {
 		if (chosen != -2) break;

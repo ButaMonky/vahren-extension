@@ -196,6 +196,7 @@ struct ClassicLuaGraph {
 struct ClassicBook {
 	std::vector<ClassicPart> parts;
 	std::vector<ClassicSkillDef> skills;
+	bool is_passive_light(int skill) const;  // #2306 自分に付く常時演出だけを識別
 };
 
 // 動いている弾1つ。
@@ -256,6 +257,7 @@ public:
 	virtual void message(int, int) {}
 	virtual void cutin(int, int) {}
 	// 連鎖の召喚を戦闘側へ渡す。弾だけの試験では兵を登録しない。
+	virtual void support_arrived(int, int) {}
 	virtual void summon_child(const ClassicShot &, const ClassicPart &) {}
 	virtual float rand01() = 0;
 	// 戦場の広さ（px、幅と高さ）。0 なら決めない。地図の外へ遠く出た弾を消すのに使う（#1800）。

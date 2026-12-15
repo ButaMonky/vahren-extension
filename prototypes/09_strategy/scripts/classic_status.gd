@@ -46,6 +46,25 @@ static func kind_of(part: Dictionary) -> int:
 	return clampi(int(value), LEADER, ASSIST) if value is int or value is float else LEADER
 
 
+# 召喚先には初期部隊の隊長・部下用の型作成が走らない。指定した兵種は登録前に
+# 個人分だけを全プロフィールに共通の能力へ移す。隊長として直接編成しても二重に足さない。
+# 元の作品データ、リーダー・部隊・アシストの適用対象と有効順は変えない。
+static func personal_bases(definitions: Dictionary) -> Dictionary:
+	var result := definitions.duplicate()
+	for id in definitions:
+		var def: Variant = definitions[id]
+		if not def is Dictionary or not is_same(def.get("classic_personal_base"), true):
+			continue
+		var parts := parts_of(def)
+		var own := parts.filter(func(part: Dictionary) -> bool: return kind_of(part) == SELF)
+		if own.is_empty():
+			continue
+		var adjusted := apply(def, own)
+		adjusted["classic_status"] = parts.filter(func(part: Dictionary) -> bool: return kind_of(part) != SELF)
+		result[id] = adjusted
+	return result
+
+
 # 隊長に効く部品：自分の個人・部隊の部品と、部下のアシストの部品。
 static func leader_parts(own: Array, troop_parts: Array) -> Array:
 	return own.filter(func(p: Dictionary) -> bool: return kind_of(p) in [SELF, SQUAD]) + \

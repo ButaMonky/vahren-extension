@@ -182,6 +182,7 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
 	sq.members.push_back(u.id);
 	units.push_back(u);
+	if (!fixed && t.classic_skill >= 0) start_classic_light(units.back());
 	return u.id;
 }
 

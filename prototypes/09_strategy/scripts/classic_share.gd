@@ -12,7 +12,7 @@
 # 使い方：battle_sim.gd の setup が、兵種を作る前に share を呼ぶ。戦闘の始めに1回だけ決める（戦闘中にレベルが上がっても変えない。仮）。
 extends RefCounted
 
-const MAX_SKILLS := 9   # 兵種の欄 classic_skills と同じ上限
+const MAX_SKILLS := 32   # 兵種の欄 classic_skills と同じ上限
 
 
 # 部隊の並びと兵種の表を受け取り、技を足した写しを返す：{"squads": 部隊の並び, "unit_defs": 兵種の表}。

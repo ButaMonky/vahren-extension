@@ -128,6 +128,8 @@ var _disable_unit_retreat := false  # テスト編成で個人の HP による�
 var _retreat_lines := false   # 逃げ始めたときの台詞（兵種の retreat_line、#1992）を持つ型があるか
 # 当たった相手の所の光（#1983）：[相手の番号, 部品の番号] を表示側が読んで空にする。読まれなければ古いものから捨てる。
 var classic_hit_flashes: Array = []
+var support_images := {}
+var support_icons: Array = []
 var _classic_flash_parts := false
 var play_classic_sounds := false        # 表示側（main.gd）が真にすると、効果音の知らせを view_events に積む
 var _classic_growth_rules := {}
@@ -163,6 +165,7 @@ const EV_ENDURE := 8
 const LINE_FRAMES := 50       # 台詞の窓が出ている長さの既定（原作の btl_msgtime の既定、#1818）
 const EV_CLASSIC_MSG := 11    # 原作式の技の部品が出た（a＝撃った人、value＝台詞の番号。#1805）
 const EV_RETREAT := 14  # 逃げ始めた（value＝1）・止めた（value＝0）（a＝人。#1992）
+const EV_SUPPORT_ICON := 15   # a=対象、value=上昇した能力。数値の適用は発射時。
 const EV_CLASSIC_FLASH := 13  # 光る部品が当たった（a＝当たった相手、value＝部品の番号。#1983）
 const EV_CLASSIC_CUTIN := 12  # 原作式の技の部品が出た（a＝撃った人、value＝カットインの番号。#1923）
 const EV_CLASSIC_SOUND := 10  # 原作式の技の部品が出た（a＝撃った人、value＝音の番号。#1776）
@@ -895,6 +898,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_classic_cutin_numbers.clear()
 	_classic_flash_parts = false
 	classic_hit_flashes.clear()
+	support_icons.clear()
+	support_images = stage.get("_support_images", {})
 	_gun_keys.clear()
 	_death_lines = false
 	_death_skill_types.clear()
@@ -933,6 +938,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		stage = stage.duplicate()
 		stage["squads"] = shared.squads
 		unit_defs = shared.unit_defs
+	if vt_combat:
+		unit_defs = ClassicStatus.personal_bases(unit_defs)
 	# 兵種
 	types.clear()
 	type_ids.clear()
@@ -2644,11 +2651,22 @@ func _step_battle() -> void:
 	var has_death_skills := running and not _death_skill_types.is_empty()
 	var has_sounds := play_classic_sounds and (not _classic_sound_names.is_empty() or not _classic_line_texts.is_empty() or _death_lines
 		or _retreat_lines or _talk.active or not _classic_cutins.is_empty() or _classic_flash_parts)
-	if not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons \
+	var show_support := not support_images.is_empty()
+	if not show_support and not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons \
 			and not has_sounds and not has_death_skills:
 		return
 	# get_events は読んでも消えない（次の刻みの始めに C++ が空にする）ので、表示側も同じ刻みに読める。
 	var ev: PackedFloat32Array = native.get_events()
+	if show_support:
+		for offset in range(0, ev.size(), 5):
+			if int(ev[offset]) != EV_SUPPORT_ICON: continue
+			var target := int(ev[offset + 1])
+			var stat := int(ev[offset + 4])
+			if target >= 0 and target < pos.size() and stat >= 0 and stat < CombatSkill.Classic.HEAL_NAMES.size():
+				var image: String = support_images.get(CombatSkill.Classic.HEAL_NAMES[stat], "")
+				if not image.is_empty():
+					support_icons.append({"pos": pos[target], "image": image, "tick": tick})
+					if support_icons.size() > 512: support_icons.pop_front()
 	if has_sounds:
 		_queue_classic_sounds(ev)
 	var script_raised: Array = []
@@ -4434,7 +4452,7 @@ func battle_person_growth(id: String, what: String) -> float:
 	return float(growth.level_of(unit)) if what == "level" else growth.earned(unit)
 
 
-# 兵種の欄 classic_skills（#1815）：作品の技の一覧（_battle_transform_skills）の技 ID の並び（9 個まで）。
+# 兵種の欄 classic_skills（#1815）：作品の技の一覧（_battle_transform_skills）の技 ID の並び（ClassicShare.MAX_SKILLS 個まで）。
 # 原作式の技で、部品を解決できた物だけを [{"skill", "classic"}, ...] にして返す。
 func _type_classic_list(def: Dictionary) -> Array:
 	var out := []
@@ -4442,7 +4460,7 @@ func _type_classic_list(def: Dictionary) -> Array:
 	if not ids is Array:
 		return out
 	for id: Variant in ids:
-		if out.size() >= 9:
+		if out.size() >= ClassicShare.MAX_SKILLS:
 			break
 		if not id is String or not _classic_skills.has(id):
 			continue
@@ -4477,7 +4495,7 @@ func _classic_consti(values: Dictionary) -> PackedInt32Array:
 	return out
 
 
-# 部隊の欄 leader_classic_more（#1797）：[{"skill": 原作式の技, "classic": 解決した部品の組}, ...]（8 個まで）。
+# 部隊の欄 leader_classic_more（#1797）：[{"skill": 原作式の技, "classic": 解決した部品の組}, ...]（先頭を除く）。
 # 1つ目の技（leader_skill）が原作式のときだけ読む。読めない物は飛ばす。
 func _classic_more(squad: Dictionary, main_classic: bool, type_index: Dictionary, catalog: Dictionary) -> Array:
 	var out := []
@@ -4485,7 +4503,7 @@ func _classic_more(squad: Dictionary, main_classic: bool, type_index: Dictionary
 	if not main_classic or not list is Array:
 		return out
 	for entry: Variant in list:
-		if out.size() >= 8:
+		if out.size() >= ClassicShare.MAX_SKILLS - 1:
 			break
 		if not entry is Dictionary or not entry.get("classic") is Dictionary or (entry.classic as Dictionary).is_empty():
 			continue
@@ -4723,6 +4741,12 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			# 魔力を貯める技が消費なしの技になり、次の大技を使えない（#2092、#2328）。
 			if skill.kind == CombatSkill.Classic.KIND and float(classic.get("mp", 0.0)) != 0.0:
 				def[UnitStats.SKILL_MP] = float(classic.mp)
+			# 移植作品の開幕動員。部品名や長い待機時間だけでは開幕技と判断しない。
+			if not classic.is_empty():
+				var start := int(classic.get("entry", -1))
+				var parts: Array = classic.get("parts", [])
+				if start >= 0 and start < parts.size() and is_same(parts[start].get("opening_summon"), true):
+					def["_classic_opening_summon"] = true
 	CombatSkill.apply_homing_followups(def, followup)
 	# 召喚の設定（段階 S2）を出せない古い戦闘ライブラリでは、今の召喚の道（C++ が出す）で動かす。
 	if def.has("summon_options") and not native.has_method(&"summon_units"):

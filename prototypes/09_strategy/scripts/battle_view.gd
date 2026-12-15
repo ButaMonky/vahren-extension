@@ -351,6 +351,7 @@ class ClassicShotLayer extends Node2D:
 	var looks := PackedFloat32Array()   # get_classic_shot_looks（4つ組）
 	var rays := PackedFloat32Array()    # get_classic_shot_rays（8つ組）
 	var tracker := ClassicLooks.Tracker.new()
+	var support_icons: Array = []
 	var flashes: Array[Dictionary] = []   # {"pos": マス, "size": px, "style", "born": 秒}
 	var shake := ClassicLooks.Shake.new() # 画面の揺れ（原作のコマで進める）
 	var _shake_frame := -1                # 揺れを進めた所（原作のコマ）
@@ -420,6 +421,7 @@ class ClassicShotLayer extends Node2D:
 		if tick < _last_tick:
 			tracker.reset()
 			flashes.clear()
+			support_icons.clear()
 			shake = ClassicLooks.Shake.new()
 			_shake_frame = -1
 		var elapsed := 0.0 if quiet else float(tick - _last_tick) / rate
@@ -445,11 +447,18 @@ class ClassicShotLayer extends Node2D:
 		if _shake_frame >= 0 and frame > _shake_frame:
 			shake.advance(frame - _shake_frame)
 		_shake_frame = frame
-		var had := not shots.is_empty()
+		var had := not shots.is_empty() or not support_icons.is_empty()
+		# 原作0x4E13F0。着弾時の位置を記録し、以後は兵が動いても追いかけない。
+		if not sim.support_icons.is_empty():
+			support_icons.append_array(sim.support_icons)
+			sim.support_icons.clear()
+		if not support_icons.is_empty():
+			support_icons = support_icons.filter(func(icon: Dictionary) -> bool:
+				return (tick - int(icon.tick)) * ClassicLooks.original_fps / rate < 65.0)
 		shots = next
 		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
 		rays = sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
-		if had or not shots.is_empty() or not flashes.is_empty() or quiet:
+		if had or not support_icons.is_empty() or not shots.is_empty() or not flashes.is_empty() or quiet:
 			for pass_node in passes:
 				pass_node.queue_redraw()
 		_apply_shake(true)
@@ -572,8 +581,20 @@ class ClassicShotLayer extends Node2D:
 				canvas.draw_circle(center, 2.5, LINE_COLORS[2] * color, true, -1, true)
 		if not ground and not bright and not texture_add:
 			_draw_rays(canvas)
+			_draw_support_icons(canvas)
 		if not ground and bright:
 			_draw_flashes(canvas)
+
+	# 64コマ、1コマにつき2px上昇して不透明度を3ずつ下げる（研究 §44.5）。
+	func _draw_support_icons(canvas: CanvasItem) -> void:
+		for icon: Dictionary in support_icons:
+			var tex := ClassicLooks.texture(icon.image)
+			if tex == null: continue
+			var p: Vector2 = icon.pos
+			var age := int((now - float(icon.tick) / float(view.sim.rate())) * ClassicLooks.original_fps)
+			var center: Vector2 = view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y))
+			center.y -= BASE_LIFT + 2 * age
+			canvas.draw_texture(tex, center - tex.get_size() * 0.5, Color(1, 1, 1, (255 - 3 * age) / 255.0))
 
 	# 射線（ray、§2.11）：色があり、force_ray か撃った人が人の操作する側のとき、出た所から弾まで線を引く。
 	func _draw_rays(canvas: CanvasItem) -> void:

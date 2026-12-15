@@ -149,6 +149,7 @@ const FIELDS := [
 	["anime_interval", "コマ送りの間隔（コマ）", "num", 4, "書かなければ 4"],
 	["bright", "光らせる", "mixed", 4, "加算で描く"],
 	["vt_draw", "原作の描画分類", "bool", 4, "接地と描画順を区別し、brightは画像に色を足してから背景と合成する"],
+	["opening_summon", "開幕に動員する", "bool", 4, "未召喚時に無消費の動員を優先。gun_delay を持ち next_last で next3 の召喚1件に続く入口に指定する"],
 	["color", "色", "text", 4, "赤,緑,青"],
 	["rotate", "回す速さ", "mixed", 4, ""],
 	["alpha_butt", "根元の透明度", "num", 4, ""],

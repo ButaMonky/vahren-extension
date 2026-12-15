@@ -18,6 +18,10 @@ var failed := 0
 func _initialize() -> void:
 	data = Loader.load_all()
 	var first := _observe(false, 0)
+	# 入口に個人上限がない後続召喚。仮の12体や、敵軍を含む人数で途中停止しない。
+	_check(_count(0, 30) == 20, "上限省略の後続は20発とも召喚")
+	_check(_count(12, 30) == 12, "明示した12体は有効")
+	_check(_count(0, 13) == 13, "味方1人と予約12体で上限と同値なら、次の1体までは通る")
 	var delayed := _observe(false, 12)
 	var last := _observe(true, 0)
 	_check(first >= 0 and delayed > first, "子の wait_time だけ出現が遅くなる")
@@ -36,14 +40,18 @@ func _check(ok: bool, label: String) -> void:
 
 
 # 当たり判定のない静止弾を親にして、標的の体格や命中率の影響を受けないようにする。
-func _battle(last: bool, delay: int) -> Sim:
+func _battle(last: bool, delay: int, rush: int = 2, personal: int = 2, army: int = 500) -> Sim:
 	var parent := {"func": "missile", "special": true, "check": 320, "range": 320, "speed": 0, "time": 8, "damage": -2}
 	parent["next" if last else "next3"] = ["child"]
 	parent["next_last" if last else "next_first"] = true
-	var child := {"func": "summon", "add2": "chain_a, chain_b", "wait_time": delay, "summon_level": 50, "rush": 2}
+	var child := {"func": "summon", "add2": "chain_a, chain_b", "wait_time": delay, "summon_level": 50, "rush": rush}
 	var skill := {"name": "連鎖召喚試験", "kind": "classic", "entry": "start", "parts": {"start": parent, "child": child}}
 	var units: Dictionary = data.units.duplicate(true)
-	units["caller"] = data.units.archer.merged({"hp": 1000, "atk": 0, "speed": 0.0, "summon_max": 2}, true)
+	units["caller"] = data.units.archer.merged({"hp": 1000, "atk": 0, "speed": 0.0}, true)
+	if personal > 0:
+		units.caller.summon_max = personal
+	else:
+		units.caller.erase("summon_max")
 	for id in ["chain_a", "chain_b"]:
 		units[id] = data.units.soldier.merged({"speed": 0.0, "growth": {"hp": 10}}, true)
 	units["target"] = data.units.soldier.merged({"hp": 100000, "atk": 0, "speed": 0.0}, true)
@@ -58,7 +66,7 @@ func _battle(last: bool, delay: int) -> Sim:
 		"_growth_rules": Growth.rules_with({"exp": 100000000, "exp_mul": 1.0, "level_max": 10})}
 	var sim := Sim.new()
 	var rules: Dictionary = data.rules.duplicate(true)
-	rules["vt"] = {"attack_ai": ["auto", "auto"]}
+	rules["vt"] = {"btl_unitmax": army, "attack_ai": ["auto", "auto"]}
 	sim.setup(board, stage, units, rules, 53, [], Effects.effects_v2(data.effects), data.move_types)
 	sim.set_auto(0, false)
 	sim.set_auto(1, false)
@@ -84,3 +92,11 @@ func _observe(last: bool, delay: int) -> int:
 		var hp: float = Growth.stats_at(sim.types[kind], 5, {}, sim._classic_growth_rules).hp
 		_check(hp > float(sim.types[kind].hp) and is_equal_approx(sim.max_hp[i], hp), label + "術者レベル10の50%でレベル5")
 	return first
+
+# 同じ刻みにまとまって出る後続でも個人・軍別の残り枠を超えないか調べる。
+func _count(personal: int, army: int) -> int:
+	var sim := _battle(true, 0, 20, personal, army)
+	var start: int = sim.n
+	for tick in 180:
+		sim.step()
+	return sim.n - start
