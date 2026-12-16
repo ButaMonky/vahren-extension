@@ -1,0 +1,167 @@
+# カットシーン向けにPCM16 WAVの表示窓だけを読み、列ごとの符号付き極値を作る。
+# タイムライン、描画、再生には依存せず、指定された1ファイルを読み取るだけ。
+extends RefCounted
+
+const MAX_COLUMNS := 2048
+const MAX_WINDOW_FRAMES := 262144
+const MAX_READ_FRAMES := 4096
+const MAX_CHUNKS := 128
+
+
+# 失敗時は波形を公開せず、確認に使った読み取り量はそのまま残す。
+class PeakResult extends RefCounted:
+	var error: Error = OK
+	var minima := PackedInt32Array()
+	var maxima := PackedInt32Array()
+	var sample_rate := 0
+	var channels := 0
+	var frame_count := 0
+	var first_frame := 0
+	var end_frame := 0
+	var header_bytes_read := 0
+	var pcm_bytes_read := 0
+	var largest_pcm_read := 0
+
+
+# 終端を含まないフレーム区間を実データに切り詰め、表示窓だけを集計する。
+func read_peaks(path: String, first_frame: int, end_frame: int, columns: int) -> PeakResult:
+	var result := PeakResult.new()
+	if columns < 1 or columns > MAX_COLUMNS:
+		result.error = ERR_INVALID_PARAMETER
+		return result
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		result.error = FileAccess.get_open_error()
+		return result
+
+	var payload_offset := _locate_pcm(file, result)
+	if result.error == OK:
+		result.first_frame = clampi(first_frame, 0, result.frame_count)
+		result.end_frame = clampi(end_frame, 0, result.frame_count)
+		var window_frames := result.end_frame - result.first_frame
+		if window_frames > MAX_WINDOW_FRAMES:
+			result.error = ERR_INVALID_PARAMETER
+		elif window_frames > 0:
+			file.seek(payload_offset + result.first_frame * result.channels * 2)
+			_accumulate(file, result, window_frames, mini(columns, window_frames))
+	file.close()
+	return result
+
+
+# 読み取り数は要求した値ではなく、FileAccessが返したバイトから数える。
+func _read_header(file: FileAccess, result: PeakResult, byte_count: int) -> PackedByteArray:
+	var data := file.get_buffer(byte_count)
+	result.header_bytes_read += data.size()
+	return data
+
+
+# ヘッダーだけを順に確認する。未知チャンクやPCMの本体はここでは読まない。
+@warning_ignore("integer_division")
+func _locate_pcm(file: FileAccess, result: PeakResult) -> int:
+	result.error = ERR_FILE_CORRUPT
+	var header := _read_header(file, result, 12)
+	if header.size() != 12:
+		return 0
+	if header.slice(0, 4).get_string_from_ascii() != "RIFF" or header.slice(8, 12).get_string_from_ascii() != "WAVE":
+		result.error = ERR_FILE_UNRECOGNIZED
+		return 0
+	var boundary := 8 + header.decode_u32(4)
+	if boundary < 12 or boundary > file.get_length():
+		return 0
+
+	var position := 12
+	var chunks := 0
+	var channels := 0
+	var rate := 0
+	var pcm_offset := 0
+	var pcm_size := 0
+	while position < boundary:
+		if chunks >= MAX_CHUNKS or boundary - position < 8:
+			return 0
+		chunks += 1
+		file.seek(position)
+		var chunk := _read_header(file, result, 8)
+		if chunk.size() != 8:
+			return 0
+		var tag := chunk.slice(0, 4).get_string_from_ascii()
+		var size := chunk.decode_u32(4)
+		var body := position + 8
+		var next_position := body + size + (size & 1)
+		if next_position > boundary:
+			return 0
+
+		if tag == "fmt ":
+			if channels != 0 or size < 16:
+				return 0
+			if size != 16 and size != 18:
+				result.error = ERR_FILE_UNRECOGNIZED
+				return 0
+			var format := _read_header(file, result, size)
+			if format.size() != size:
+				return 0
+			channels = format.decode_u16(2)
+			if format.decode_u16(0) != 1 or (channels != 1 and channels != 2) or format.decode_u16(14) != 16:
+				result.error = ERR_FILE_UNRECOGNIZED
+				return 0
+			if size == 18 and format.decode_u16(16) != 0:
+				result.error = ERR_FILE_UNRECOGNIZED
+				return 0
+			rate = format.decode_u32(4)
+			if rate <= 0 or format.decode_u16(12) != channels * 2 or format.decode_u32(8) != rate * channels * 2:
+				return 0
+		elif tag == "data":
+			if channels == 0 or pcm_offset != 0:
+				return 0
+			pcm_offset = body
+			pcm_size = size
+		position = next_position
+
+	if channels == 0 or pcm_offset == 0 or pcm_size % (channels * 2) != 0:
+		return 0
+	result.channels = channels
+	result.sample_rate = rate
+	result.frame_count = pcm_size / (channels * 2)
+	result.error = OK
+	return pcm_offset
+
+
+# 列境界を越えても1ブロックずつ処理し、メモリと1回の読み取りの上限を揃える。
+@warning_ignore("integer_division")
+func _accumulate(file: FileAccess, result: PeakResult, window_frames: int, columns: int) -> void:
+	var stride := result.channels * 2
+	result.minima.resize(columns)
+	result.maxima.resize(columns)
+	var scanned := 0
+	var column := 0
+	var column_end := window_frames / columns
+	var low := 32767
+	var high := -32768
+	while scanned < window_frames:
+		var block_frames := mini(window_frames - scanned, MAX_READ_FRAMES)
+		var wanted := block_frames * stride
+		var data := file.get_buffer(wanted)
+		result.pcm_bytes_read += data.size()
+		result.largest_pcm_read = maxi(result.largest_pcm_read, data.size())
+		if data.size() != wanted:
+			result.minima.clear()
+			result.maxima.clear()
+			result.error = ERR_FILE_CORRUPT
+			return
+
+		for f: int in range(block_frames):
+			var start := f * stride
+			var a := data.decode_s16(start)
+			low = mini(low, a)
+			high = maxi(high, a)
+			if result.channels == 2:
+				var b := data.decode_s16(start + 2)
+				low = mini(low, b)
+				high = maxi(high, b)
+			scanned += 1
+			if scanned == column_end:
+				result.minima[column] = low
+				result.maxima[column] = high
+				column += 1
+				column_end = (column + 1) * window_frames / columns
+				low = 32767
+				high = -32768
