@@ -108,8 +108,8 @@ static func _file(board: Control, track: Dictionary, button: Button) -> void:
 	board.pause()
 	var chooser := FileDialog.new()
 	chooser.name = "StoryWaveFile"
-	chooser.title = "音声ファイル"
 	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	chooser.title = "音声ファイル"
 	chooser.access = FileDialog.ACCESS_FILESYSTEM
 	chooser.filters = PackedStringArray(["*.wav,*.mp3,*.ogg,*.flac,*.m4a,*.aac ; 音声ファイル", "*.* ; すべてのファイル"])
 	chooser.file_selected.connect(func(path: String):

@@ -194,6 +194,7 @@ func _dialog(title: String) -> void:
 		if not dialog:
 			return
 		if file:
+			_check(dialog.title == "音声ファイル", "音声波形表示のファイル選択の表題")
 			if accept:
 				(dialog as FileDialog).file_selected.emit(expected)
 			else:
