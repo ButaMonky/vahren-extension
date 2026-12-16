@@ -119,6 +119,18 @@ func _run() -> void:
 	var user_dir := ProjectSettings.globalize_path("user://").replace("\\", "/").simplify_path().to_lower()
 	var source := OS.get_environment("EX2348_TEST_SOURCE")
 	var ffmpeg := OS.get_environment("EX2348_TEST_FFMPEG")
+
+	# 表紙の追加対照も、専用ユーザーデータと合成ファイルの指定が成立しているときだけ行う。
+	if "--cover-only" in OS.get_cmdline_user_args():
+		var folder := OS.get_environment("EX2348_TEST_COVER_DIR").replace("\\", "/").simplify_path()
+		if _check(not sandbox.is_empty() and user_dir.begins_with(sandbox + "/appdata/")
+				and folder.to_lower() == sandbox + "/cover-fixtures" and FileAccess.file_exists(ffmpeg),
+				"表紙試験用の隔離領域と既存FFmpeg"):
+			var candidate: Script = load(READER_PATH)
+			if _check(candidate != null and candidate.can_instantiate(), "独立リーダーを読み込める"):
+				await _cover_only(candidate, ffmpeg, folder)
+		_finish()
+		return
 	if not _check(not sandbox.is_empty() and user_dir.begins_with(sandbox + "/appdata/")
 			and source.replace("\\", "/").simplify_path().to_lower().begins_with(sandbox + "/")
 			and FileAccess.get_sha256(source) == INPUT_SHA and FileAccess.file_exists(ffmpeg),
@@ -245,3 +257,65 @@ func _run() -> void:
 			and fixtures == PackedStringArray(["broken.mp4"]) and DirAccess.get_directories_at(fixture_dir).is_empty(),
 			"入力SHAを維持し画素の連番・音声やその他の素材を生成しない")
 	_finish()
+
+# 試験片の読取は4コマだけ。表紙が映像に混ざらないことを実リーダーの画素で確かめる。
+func _cover_stream_frames(implementation: Script, path: String, ffmpeg: String) -> Dictionary:
+	var reader = implementation.new()
+	var size := Vector2i(32, 16)
+	var frames: Array[PackedByteArray] = []
+	var limit := Time.get_ticks_msec() + LIMIT_MS
+	var indices_ok := true
+	var bounded := true
+	var opened: Error = reader.open(path, 0.0, size, ffmpeg)
+	if opened != OK:
+		reader.cancel()
+		return {"state": &"rejected", "frames": frames}
+	while Time.get_ticks_msec() < limit:
+		reader.pump()
+		var info: Dictionary = reader.stats()
+		var retained := int(info.get("buffered_bytes", -1))
+		bounded = bounded and retained >= 0 and retained <= 3072
+		var frame: Dictionary = reader.take_frame()
+		while not frame.is_empty():
+			var pixels: PackedByteArray = frame.get("pixels", PackedByteArray())
+			indices_ok = indices_ok and int(frame.get("index", -1)) == frames.size() and pixels.size() == 768
+			indices_ok = indices_ok and frame.get("size") == size and frame.get("format") == &"yuv420p"
+			frames.append(pixels)
+			if frames.size() > 4:
+				reader.cancel()
+				return {"state": &"extra_frames", "frames": frames}
+			frame = reader.take_frame()
+		if info.state != &"reading":
+			return {"state": info.state, "failure": info.failure, "frames": frames, "indices_ok": indices_ok, "bounded": bounded}
+		await process_frame
+	reader.cancel()
+	return {"state": &"probe_timeout", "frames": frames}
+
+
+# 表紙と映像が別のストリームにある同一素材を、表紙なし版と比較する。
+func _cover_only(implementation: Script, ffmpeg: String, folder: String) -> void:
+	var names := PackedStringArray(["plain-h264.mp4", "cover-h264.mp4", "cover-only.mp4", "mpeg4-part2.mp4"])
+	var expected_files := DirAccess.get_files_at(folder)
+	var hashes: Array[String] = []
+	for name: String in names:
+		var fingerprint := FileAccess.get_sha256(folder.path_join(name))
+		if not _check(not fingerprint.is_empty(), "自作動画の対照が揃っている：" + name):
+			return
+		hashes.append(fingerprint)
+	if not _check(hashes[0] != hashes[1], "表紙の有無で元MP4の内容は異なる"):
+		return
+	var normal: Dictionary = await _cover_stream_frames(implementation, folder.path_join(names[0]), ffmpeg)
+	if not _check(normal.state == &"eof" and normal.frames.size() == 4 and normal.indices_ok and normal.bounded,
+			"表紙なしH.264は4枚・固定4枠・連番のまま"):
+		return
+	var covered: Dictionary = await _cover_stream_frames(implementation, folder.path_join(names[1]), ffmpeg)
+	_check(covered.state == &"eof" and covered.frames == normal.frames
+			and covered.get("indices_ok", false) and covered.get("bounded", false),
+			"先頭の表紙を飛ばし、表紙なしと同じ映像4枚：" + String(covered.state))
+	for index: int in [2, 3]:
+		var negative: Dictionary = await _cover_stream_frames(implementation, folder.path_join(names[index]), ffmpeg)
+		_check(negative.state in [&"error", &"rejected"] and negative.frames.is_empty(), "映像がない／非H.264は表示しない：" + names[index])
+	var unchanged := DirAccess.get_files_at(folder) == expected_files
+	for index: int in names.size():
+		unchanged = unchanged and FileAccess.get_sha256(folder.path_join(names[index])) == hashes[index]
+	_check(unchanged, "元MP4のSHAと素材フォルダーが不変")
