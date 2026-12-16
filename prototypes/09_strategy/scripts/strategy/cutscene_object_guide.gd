@@ -52,6 +52,8 @@ var _stage := Rect2()
 var _primary := ""
 var _drag := {}
 var _hover := {}
+var _hover_viewport_point := Vector2.ZERO
+var _hover_viewport_id := 0
 var _last_click := Vector2.INF
 var _snap_lines := Vector2.INF
 var _images := {}
@@ -229,13 +231,22 @@ func _gui_input(event: InputEvent) -> void:
 		_drag_to(event)
 		accept_event()
 	elif event is InputEventMouseMotion:
-		_set_hover(_anchor_at(event.position))
+		var anchor := _anchor_at(event.position)
+		# 同じ帯でもシークで消えた輪に戻った場合は、再び描画する。
+		var reentered: bool = anchor == _hover and anchor.get("part") == "rotate" \
+			and not _rotation_is_highlighted(anchor.id)
+		_hover_viewport_point = get_global_transform_with_canvas() * event.position
+		_hover_viewport_id = get_viewport().get_instance_id()
+		_set_hover(anchor)
+		if reentered:
+			queue_redraw()
 	elif event is InputEventKey and event.pressed and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
 		_key(event)
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_MOUSE_EXIT:
+		_hover_viewport_id = 0
 		_set_hover({})
 
 
@@ -588,8 +599,18 @@ func _draw_simple_rotation(center: Vector2, item: Dictionary, line: float) -> vo
 
 
 func _rotation_is_highlighted(id: String) -> bool:
-	return (_hover.get("id") == id and _hover.get("part") == "rotate") \
-		or (_drag.get("anchor", {}).get("id") == id and _drag.get("anchor", {}).get("part") == "rotate")
+	var active: Dictionary = _drag.get("anchor", {})
+	if active.get("id") == id and active.get("part") == "rotate":
+		return true
+	if _hover.get("id") != id or _hover.get("part") != "rotate":
+		return false
+	if _hover_viewport_id == 0 or not _uses_simple_rotation(_item(id), true):
+		return true
+	# 単独XYZ輪だけ、最後のマウス位置で現在の支点を取り直す。
+	if _hover_viewport_id != get_viewport().get_instance_id():
+		return false
+	var anchor := _anchor_at(make_canvas_position_local(_hover_viewport_point))
+	return anchor.get("id") == id and anchor.get("part") == "rotate"
 
 
 # 回転アンカー：Z軸の円、X軸（縦へ引く）とY軸（横へ引く）の楕円。Alt で奥行きの軸を強調する。

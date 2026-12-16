@@ -121,6 +121,11 @@ func _drag_ring(board: Board, alt: bool) -> void:
 
 
 func _run() -> void:
+	if OS.get_cmdline_user_args().has("--xyz-hover-seek-only"):
+		await _check_xyz_hover_seek()
+		print("XYZホバーとシーク 成功 %d 失敗 %d" % [passed, failed])
+		quit(int(failed > 0))
+		return
 	if OS.get_cmdline_user_args().has("--xyz-drawing-only"):
 		await _check_xyz_simple_drawing()
 		print("単独XYZの描画と判定 成功 %d 失敗 %d" % [passed, failed])
@@ -247,6 +252,7 @@ func _run() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(ops.path))
 	ops.path = saved_ops_path
 	ops.load_settings()
+	await _check_xyz_hover_seek()
 	print("プレビューの右クリック 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed>0))
 
@@ -468,3 +474,93 @@ func _check_xyz_simple_drawing() -> void:
 		var item: Dictionary = active_guide._item("guide_text")
 		_check(not item.is_empty() and not item.get("xyz_simple_rotation", false), "%s は既存経路" % kind)
 	board.free()
+
+
+# 時刻だけ変えた場合も、現在の位置にポインターが当たる輪だけを強調する。
+func _check_xyz_hover_seek() -> void:
+	root.gui_embed_subwindows = true
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(1920, 1080)
+	root.content_scale_size = root.size
+	await process_frame
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration": 4.0, "tracks": [
+		{"kind": "text", "id": "seek_text", "start": 0.0, "end": 4.0,
+			"properties": {"text": "回転の強調", "x": 780.0, "y": 470.0, "size": 80,
+				"rotation_x": 28.0, "rotation_y": 20.0, "rotation": 0.0},
+			"keys": {"x": [[0.0, 780.0, "linear"], [2.0, 1280.0, "linear"], [3.0, 1280.0, "linear"]]}}
+	]})
+	board.select_track(0)
+	board.seek(0.5)
+	await process_frame
+	await process_frame
+	var guide := board._object_guide
+	var id := "seek_text"
+	var points := guide.handle_points(id)
+	var state := [board.shot.duplicate(true), board.get_edit_history(), board.is_edit_dirty(), board.selected]
+	var actual_motion: Array[Vector2] = []
+	guide.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseMotion:
+			actual_motion.append(event.position))
+	_check(points.has("rotate") and guide._uses_simple_rotation(guide._item(id), true), "単独の通常テキストを表示")
+	if not points.has("rotate"):
+		board.free()
+		return
+	var stage := guide.get_global_transform_with_canvas()
+	var earlier: Vector2 = stage * points.rotate
+	var stationary: Vector2 = stage * (points.rotate + Vector2.UP * 12.0 / guide._pixel_scale())
+	await _move_xyz_pointer(stationary)
+	var ready: bool = root.gui_get_hovered_control() == guide and actual_motion.size() == 1 and guide._rotation_is_highlighted(id)
+	_check(ready, "実際のマウス移動で単独輪を強調")
+	if not ready:
+		board.free()
+		return
+	board.seek(2.5)
+	await process_frame
+	await process_frame
+	stage = guide.get_global_transform_with_canvas()
+	points = guide.handle_points(id)
+	if not points.has("rotate"):
+		_check(false, "移動後も同じ回転アンカーが存在")
+		board.free()
+		return
+	var shifted: Vector2 = stage * points.rotate
+	var same_target: bool = guide._uses_simple_rotation(guide._item(id), true) and guide.selected == PackedStringArray([id])
+	_check(same_target and shifted.distance_to(earlier) > 40.0 and actual_motion.size() == 1
+		and guide._anchor_at(stage.affine_inverse() * stationary).get("part") != "rotate",
+		"ポインターが止まったまま同じ支点だけが移動")
+	_check(not guide._rotation_is_highlighted(id), "シークで離れた単独輪の強調は追加のマウス移動なしで消える")
+	# 同じIDでも再点灯するときは輪を描き直す。画素ではなく描画通知を確認する。
+	var redraws: Array[int] = [0]
+	guide.draw.connect(func(): redraws[0] += 1)
+	await process_frame
+	await process_frame
+	var before_reentry := redraws[0]
+	await _move_xyz_pointer(stage * (points.rotate + Vector2.UP * 12.0 / guide._pixel_scale()))
+	_check(root.gui_get_hovered_control() == guide and actual_motion.size() == 2 and guide._rotation_is_highlighted(id),
+		"現在の輪にポインターを移すと再び強調")
+	_check(redraws[0] == before_reentry + 1, "同じ帯の輪への再入で描画通知が一度届く")
+	board.seek(2.75)
+	await process_frame
+	await process_frame
+	points = guide.handle_points(id)
+	_check(points.has("rotate") and (guide.get_global_transform_with_canvas() * points.rotate).distance_to(shifted) < 0.2
+		and actual_motion.size() == 2 and guide._rotation_is_highlighted(id),
+		"支点が変わらないシークは有効な強調を維持")
+	_check([board.shot, board.get_edit_history(), board.is_edit_dirty(), board.selected] == state and is_equal_approx(board.time, 2.75),
+		"強調の変化は作品・選択・編集履歴を変更しない")
+	board.free()
+
+
+# ポインター移動は通知の直呼びではなく、実際に表示を持つ窓のGUIへ送る。
+func _move_xyz_pointer(point: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.window_id = root.get_window_id()
+	event.position = point
+	event.global_position = point
+	event.relative = Vector2(1, 0)
+	root.push_input(event, true)
+	await process_frame
+	await process_frame
