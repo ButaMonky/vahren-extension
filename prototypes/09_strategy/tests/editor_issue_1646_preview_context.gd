@@ -121,6 +121,11 @@ func _drag_ring(board: Board, alt: bool) -> void:
 
 
 func _run() -> void:
+	await _check_single_pivot_drawing()
+	if OS.get_cmdline_user_args().has("--pivot-drawing-only"):
+		print("単独中心点の描画 成功 %d 失敗 %d" % [passed, failed])
+		quit(int(failed > 0))
+		return
 	var ops := preload("res://scripts/strategy/cutscene_common_ops.gd")
 	var saved_ops_path: String = ops.path
 	ops.path = "user://rotation_tooltip_%d.cfg" % Time.get_ticks_usec()
@@ -276,3 +281,49 @@ func _check_rotation_tooltip(board: Board, enabled: bool, alt_as_right := false)
 	_check(generic == guide.tooltip_text and win.gui_get_focus_owner() == focus
 		and before == [board.shot, board.get_edit_history(), board.selected, board.time, board._playing],
 		"固定案内・フォーカス・作品・履歴・選択を維持")
+
+# 架空の枠だけを持つ透明な下見に描き、画像は保存しない。
+func _check_single_pivot_drawing() -> void:
+	const CenterGuide := preload("res://scripts/strategy/cutscene_object_guide.gd")
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(128, 128)
+	viewport.transparent_bg = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var guide := CenterGuide.new()
+	viewport.add_child(guide)
+	guide.size = Vector2(viewport.size)
+	guide.show_rotation = false
+	var center := Vector2(40, 40)
+	var second := Vector2(92, 92)
+	var box := PackedVector2Array([Vector2(-16, -16), Vector2(16, -16), Vector2(16, 16), Vector2(-16, 16)])
+	var data: Array[Dictionary] = [
+		{"id": "a", "quad": Transform2D(0, center) * box, "pivot": center},
+		{"id": "b", "quad": Transform2D(0, second) * box, "pivot": second},
+	]
+	var stage := Rect2(Vector2.ZERO, Vector2(viewport.size))
+	guide.present(data, PackedStringArray(["a"]), "a", stage)
+	await _settle()
+	var image := viewport.get_texture().get_image()
+	_check(image != null and not image.is_empty(), "透明な下見の描画を取得")
+	if image == null or image.is_empty():
+		viewport.free()
+		return
+	_check(image.get_pixelv(Vector2i(center)).a > 0.7, "十字は既存の中心点を通る")
+	for offset: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		_check(image.get_pixelv(Vector2i(center + offset * 6)).a > 0.7, "十字の腕 %s" % offset)
+	_check(image.get_pixelv(Vector2i(center + Vector2(3, 3))).a > 0.7, "斜めの円周を描く")
+	_check(image.get_pixelv(Vector2i(center + Vector2(7, 7))).a < 0.05, "円外は透明")
+	guide.show_center = false
+	guide.queue_redraw()
+	await _settle()
+	image = viewport.get_texture().get_image()
+	_check(image.get_pixelv(Vector2i(center)).a < 0.05, "非表示なら中心点を描かない")
+	guide.show_center = true
+	guide.present(data, PackedStringArray(["a", "b"]), "a", stage)
+	await _settle()
+	image = viewport.get_texture().get_image()
+	var group_pixel := image.get_pixelv(Vector2i(center))
+	_check(group_pixel.is_equal_approx(CenterGuide.CENTER_GROUP)
+		and image.get_pixelv(Vector2i(center + Vector2(6, 0))).a < 0.05, "複数選択は既存の丸を維持")
+	viewport.free()
