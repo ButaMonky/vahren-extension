@@ -33,6 +33,15 @@ func _run() -> void:
 	var fit := root.get_node("ScreenFit")
 	if root.size_changed.is_connected(fit.fit):
 		root.size_changed.disconnect(fit.fit)
+	if "--case-history-only" in OS.get_cmdline_user_args():
+		root.gui_embed_subwindows = true
+		root.size = Vector2i(1920, 1080)
+		root.content_scale_size = root.size
+		await _case_history()
+		print("素材履歴 成功 ", passed, " 失敗 ", failed)
+		quit(int(failed > 0))
+		return
+
 	var base := ProjectSettings.globalize_path("user://素材-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
 	var folder := base.path_join("一覧")
 	for sub in ["Feedback","Lenovo","カメラ ロール","スクリーンショット"]:
@@ -111,5 +120,98 @@ func _run() -> void:
 				await _settle()
 			_check(layout._panels.media1.files.item_count==5,"履歴は枠別")
 		board.free()
+	await _case_history()
 	print("素材参照 成功 ",passed," 失敗 ",failed)
 	quit(int(failed>0))
+
+
+# 画素を読まない履歴試験なので、ヘッドレスでも入力が届くまで待つ。
+func _case_settle() -> void:
+	for i in 4:
+		await process_frame
+
+
+# 本物のパス欄に値を入れ、Enterの確定から移動を通す。
+func _submit_address(panel: Control, address: String) -> void:
+	panel.path.grab_focus()
+	panel.path.edit()
+	panel.path.text = address
+	await process_frame
+	for down in [true, false]:
+		var key := InputEventKey.new()
+		key.keycode = KEY_ENTER
+		key.physical_keycode = KEY_ENTER
+		key.pressed = down
+		panel.get_window().push_input(key, true)
+	await _case_settle()
+
+
+# 同じ実フォルダの別表記で、戻った先より後ろの履歴を消さない。
+func _case_history() -> void:
+	var folder := "user://素材履歴-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var middle := folder.path_join("CamelStage")
+	var alias := folder.path_join("CAMELSTAGE")
+	var tail := folder.path_join("Tail")
+	var other := folder.path_join("Next")
+	var ready := true
+	for entry: String in [middle, tail, other]:
+		var picture := Image.create(7, 4, false, Image.FORMAT_RGBA8)
+		picture.fill(Color.CORAL)
+		ready = DirAccess.make_dir_recursive_absolute(entry) == OK and picture.save_png(entry.path_join("fixture.png")) == OK and ready
+	_check(ready, "同一内容を持つ試験用素材フォルダだけを用意")
+	if not ready:
+		return
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration":8.0,"layer_order":"free","tracks":[]})
+	board._panel_layout._set_open("media1", true)
+	board._panel_layout._set_open("media3", true)
+	await _case_settle()
+	var reference_panel: Control = board._panel_layout._panels.media1
+	reference_panel.navigate(tail)
+	reference_panel.files.select(0)
+	var reference_history: Array[String] = reference_panel.history.duplicate()
+	var reference_cursor: int = reference_panel.cursor
+	var reference_path: String = reference_panel.files.get_item_metadata(0).path
+	var panel: Control = board._panel_layout._panels.media3
+	await _submit_address(panel, middle)
+	var visit: String = panel.history[panel.cursor]
+	var media_path: String = panel.files.get_item_metadata(0).path if panel.files.item_count == 1 else ""
+	await _submit_address(panel, tail)
+	var forward_dir: String = panel.history[panel.cursor]
+	panel.back.pressed.emit()
+	await _case_settle()
+	var before: Array[String] = panel.history.duplicate()
+	var cursor: int = panel.cursor
+	var ready_history: bool = panel.path.text == middle and not media_path.is_empty() and not panel.forward.disabled
+	_check(ready_history, "パス欄のEnterで移動し、戻る先と進む先を用意")
+	if not ready_history:
+		board.free()
+		return
+	var case_alias := OS.get_name() == "Windows" and DirAccess.dir_exists_absolute(alias)
+	if not case_alias:
+		print("同一フォルダへ開ける大小文字違いはこの環境では未確認。")
+		_check(OS.get_name() != "Windows" or not "--case-history-only" in OS.get_cmdline_user_args(),
+			"Windows専用の実パス試験には大小文字の別表記で開ける実フォルダが必要")
+	else:
+		await _submit_address(panel, alias)
+		_check(panel.history == before and panel.cursor == cursor and not panel.forward.disabled,
+			"同じフォルダの大小文字違いで進む履歴を消さない")
+		_check(panel.path.text == middle and panel.history[panel.cursor] == visit and panel.files.item_count == 1
+			and panel.files.get_item_metadata(0).path == media_path, "表示と素材参照の元の表記を保つ")
+		if not panel.forward.disabled:
+			panel.forward.pressed.emit()
+			await _case_settle()
+			_check(panel.history[panel.cursor] == forward_dir, "進むで元の行き先に戻れる")
+			panel.back.pressed.emit()
+			await _case_settle()
+	await _submit_address(panel, other)
+	_check(panel.path.text == other and panel.forward.disabled and not panel.history.has(forward_dir),
+		"同一内容の本当に別のフォルダへ移動した場合だけ履歴を分岐")
+	_check(reference_panel.history == reference_history and reference_panel.cursor == reference_cursor
+		and reference_panel.files.is_selected(0) and reference_panel.files.get_item_metadata(0).path == reference_path,
+		"他の素材枠の選択と履歴を保つ")
+	_check(board.shot.tracks.is_empty() and board.get_edit_history().position == 0 and not board.is_edit_dirty(),
+		"フォルダの履歴と編集中の作品を分離")
+	board.free()
