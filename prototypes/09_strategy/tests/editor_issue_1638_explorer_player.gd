@@ -112,6 +112,7 @@ func _run() -> void:
 	await _clip_refresh(board, true)
 	board.free()
 	await _wait_resume_cases()
+	await _step_fractional_cases()
 	print("素材と再生 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -352,3 +353,93 @@ func _wait_resume_case(route: String) -> void:
 	board.pause()
 	board.free()
 	await _settle()
+
+
+# シークバーと前後ボタンに同じ窓の整数座標で押下・解放を送る。
+func _step_click(control: Control, dx := 0) -> void:
+	var point := control.get_global_rect().get_center().round() + Vector2(dx, 0)
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	root.push_input(motion, true)
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = down
+		click.position = point
+		click.global_position = point
+		root.push_input(click, true)
+	_check(root.gui_get_hovered_control() == control, "再生列の入力先 %s" % point)
+
+
+# 1コマだけ出る字幕で、時刻だけでなく実際に描画に渡されるコマを確認する。
+func _step_caption(board: Board, frame: int) -> bool:
+	var player := board._scene_player
+	var line := board._timeline
+	var texts: Array = player.surface._pose.texts
+	return line.frame_range._frame(line, player.scrub.value) == frame \
+		and player.surface.seconds == player.scrub.value and texts.size() == 1 \
+		and texts[0].pose.text == "F%03d" % frame and texts[0].visible_characters == -1
+
+
+# 中央直前（59コマ目の後半）と直後（60コマ目の前半）から各方向へ1回だけ送る。
+func _step_fractional_cases() -> void:
+	var tracks := []
+	for frame in range(58, 62):
+		tracks.append({"kind":"text", "id":"label%d" % frame, "layer":1,
+			"start":frame / 60.0, "end":(frame + 1) / 60.0, "properties":{"text":"F%03d" % frame}})
+	for extent: Vector2i in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		var board := Board.new()
+		root.add_child(board)
+		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		board.edit_shot({"duration":2.0, "layer_order":"free", "tracks":tracks.duplicate(true)})
+		board._panel_layout._set_open("player", true)
+		await _settle()
+		var player := board._scene_player
+		var before := board.shot.duplicate(true)
+		var history := board.get_edit_history()
+		for linked in [true, false]:
+			if not linked:
+				board.seek(0.5)
+				player._action(10)
+			_check(player.follow == linked and player.is_visible_in_tree(), "シーン再生の連動切替")
+			for frame: int in [59, 60]:
+				for direction: int in [-1, 1]:
+					var label := "%d幅・連動%s・F%03dから%+d" % [extent.x, linked, frame, direction]
+					_step_click(player.scrub, -2 if frame == 59 else 1)
+					var t: float = player.scrub.value
+					_check(_step_caption(board, frame) and ((t * 60.0 > 59.5) if frame == 59 else (t * 60.0 < 60.5)), label + "：出発")
+					_step_click(player.previous if direction < 0 else player.next)
+					var target: float = (frame + direction) / 60.0
+					_check(_step_caption(board, frame + direction) and player.scrub.value == target \
+						and board.time == (target if linked else 0.5), label + "：隣のコマ")
+		_check(board.shot == before and history == board.get_edit_history() and not board.is_edit_dirty(), "送りで作品・履歴は不変")
+		_step_limits(board)
+		board.free()
+		await _settle()
+
+
+# 隣の実フレームがない側は従来の尺そのものへ。整数コマの乗算誤差も区別する。
+func _step_limits(board: Board) -> void:
+	var player := board._scene_player
+	for limits: Array in [[2.0, 119, 119], [2.005, 120, 119], [0.01, 0, 0], [3.0, 179, 179]]:
+		var duration: float = limits[0]
+		board.edit_shot({"duration":duration,"tracks":[]})
+		player.scrub.value = 0.0
+		_check(player.previous.disabled and not player.next.disabled, "先頭では前へ戻れない")
+		player.scrub.value = 0.004
+		player._step(-1)
+		_check(player.scrub.value == 0.0 and player.previous.disabled, "先頭コマから前へは0秒")
+		var last: int = limits[1]
+		player.scrub.value = last / 60.0
+		player._step(1)
+		_check(player.scrub.value == duration and player.next.disabled and not player.previous.disabled, "最終コマの次は尺そのもの")
+		player._step(-1)
+		var expected: int = limits[2]
+		_check(player.scrub.value == expected / 60.0 and not player.next.disabled, "尺そのものからの戻りは不変")
+	for direction: int in [-1, 1]:
+		player.scrub.value = 123.0 / 60.0
+		player._step(direction)
+		_check(player.scrub.value == (123 + direction) / 60.0, "123コマ目の丸め誤差でずれない")

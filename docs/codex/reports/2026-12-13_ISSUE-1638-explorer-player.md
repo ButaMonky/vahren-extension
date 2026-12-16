@@ -102,3 +102,40 @@ Windows／Godot 4.7.2／Dummy。起点製品 `086b3cafdc2b0a987a31455b442ef383d0
 ### 範囲
 
 `python tools/check_scope.py --spec docs/codex/tasks/ISSUE-1638-explorer-player.md --base 93125ae3550f250d5657f16e06c30db5c81584d7`：OK 3件、NG 0件。
+
+## 追記 2026-12-15　シーン再生：シーク直後に表示コマから一つだけ移動
+
+[再現 #1638](https://github.com/ButaMonky/vahren-extension/issues/1638#issuecomment-7719765511)／[担当 #228](https://github.com/ButaMonky/vahren-extension/issues/228#issuecomment-7719917829)。Dot、起点 `81a2405c916ea02a5c1da54c5816dbb6ba24f389`、独立枝 `dot/1638-player-step-fractional`（Windows 一時領域の独立コピー `dot-1638-steps-81a2405c-c7e45a/repo`）。正式範囲 `ISSUE-1638-explorer-player.md`。
+
+### 操作・変更
+
+1. 2秒・60fpsのシーンを開く。0起点で58〜61コマ目に、それぞれ1コマだけ「F058」〜「F061」を表示する。
+2. シーン再生のバーで1秒の少し前、F059が出ている後半をクリックする。「次」を1回押すと、以前はF061まで飛んだが、修正後はF060になる。同じ位置から「前」を押すと、F059のままだったのがF058になる。
+3. 1秒の直後、F060の前半からも両方向を試す。従来どおり次はF061、前はF059。連動OFFでは編集側の時刻を維持する。
+
+`cutscene_player_panel.gd` の `_step` のみ変更。秒から最寄りのコマを求めていたため、表示中のコマの後半では一つ先を起点にしていた。現在の表示コマを時間軸の既存関数で求め、実在する隣のコマの先頭に移す。先頭、尺そのもの、隣に実コマがない側は従来の計算を残す。編集プレビュー、連動・待ちの処理、時刻指定、ボタンの文言・有効条件、保存形式、公開関数に変更なし。
+
+### 検証
+
+`editor_issue_1638_explorer_player.gd` に試験を追加（元の253判定は維持）。シークバーとボタンへ整数座標で合成入力し、両論理解像度×連動ON/OFF×前後で、時刻・時間軸のフレーム・描画に渡る字幕・編集側時刻を確認。対照は60回で1秒、123/60秒から両方向、2秒・2.005秒・0.01秒・3秒の先頭／最終コマから次／尺から前、作品・履歴・未保存状態、既存の待ち途中の再開。新しい座標操作は統合表示のみ。
+
+Windows、Godot 4.7.2、音声Dummy。独立した試験用コピーの製品・試験をブロブで照合。試験 `47b936f1` は修正前後で同じ。両スクリプトの `--headless --check-only` は終了0、標準エラー0 B。
+
+| 隔離OpenGL実描画（JST） | 成功／不一致 | 終了 | 標準エラー | デスクトップ監視数 |
+|---|---:|---:|---:|---:|
+| 修正前 5fdb3081 10:33:35〜10:35:10 | 351／8 | 1 | 0 B | 1855 |
+| 修正後 56195249 10:35:55〜10:37:40 | 359／0 | 0 | 0 B | 1826 |
+| 関連操作列（統合・分離） 10:37:40〜10:38:15 | 76／0 | 0 | 0 B | 697 |
+
+修正前の不一致はF059からの前後だけ。描画時の試験窓は専用デスクトップで確認し、入力デスクトップ切替・自プロセス前面化は各0。1920×1080・1366×768は論理サイズ指定。DPI144でのクライアント観測に1280×720・910×512を含む。物理サイズ一致、字幕の画素比較、物理入力、AviUtl2実機の端数・終端の挙動、統合後の確認は含まない。
+
+### 範囲
+
+`python tools/check_scope.py --spec docs/codex/tasks/ISSUE-1638-explorer-player.md --base 81a2405c916ea02a5c1da54c5816dbb6ba24f389`
+
+```text
+OK  docs/codex/reports/2026-12-13_ISSUE-1638-explorer-player.md（いつでも可：docs/codex/reports/**）
+OK  prototypes/09_strategy/scripts/strategy/cutscene_player_panel.gd（許可：prototypes/09_strategy/scripts/strategy/cutscene_player_panel.gd）
+OK  prototypes/09_strategy/tests/editor_issue_1638_explorer_player.gd（許可：prototypes/09_strategy/tests/editor_issue_1638_explorer_player.gd）
+結果：OK 3 件、NG 0 件
+```
