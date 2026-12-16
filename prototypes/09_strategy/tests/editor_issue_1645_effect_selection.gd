@@ -79,6 +79,89 @@ func _visible_frames() -> int:
 	return count
 
 
+
+# ワイプ枠全体がスクロール領域に入る位置で見出しを指す。
+func _wipe_point() -> Vector2:
+	var panel := host._inspector
+	var button: Button = panel.groups.attached_1.button
+	panel.contents.ensure_control_visible(button)
+	await _settle()
+	var scroll: ScrollContainer = panel.contents
+	var header := button.get_parent() as Control
+	var bottom := header.get_global_rect().end.y
+	for row: Control in panel.groups.attached_1.items:
+		if row.visible:
+			bottom = maxf(bottom, row.get_global_rect().end.y)
+	var overflow := ceili(bottom + 4.0 - scroll.get_global_rect().end.y)
+	if overflow > 0:
+		scroll.scroll_vertical += overflow
+		await _settle()
+	return await _point(1)
+
+
+# 描画画像の四辺をそれぞれ測る。角とクリップ外の画素を判定に入れない。
+func _wipe_outline(frame: Control) -> Rect2i:
+	var canvas := frame.get_global_transform_with_canvas()
+	var begin := Vector2i((canvas * Vector2.ZERO).round())
+	var end := Vector2i((canvas * frame.size).round()) - Vector2i.ONE
+	return Rect2i(Vector2i(begin.x, begin.y - 1), Vector2i(end.x - begin.x + 1, end.y - begin.y + 2))
+
+
+# 点の色ではなく、角を除いた一辺の連続画素を確認する。
+func _check_wipe_pixels(outline: Rect2i, pressed: bool) -> void:
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	var image_rect := Rect2i(Vector2i.ZERO, image.get_size())
+	var scroll := host._inspector.contents as ScrollContainer
+	var rect := scroll.get_global_rect()
+	var clip := Rect2i(Vector2i(rect.position.round()), Vector2i(rect.size.round()))
+	var inside := outline.size.x > 2 and outline.size.y > 2 and image_rect.encloses(outline) and clip.encloses(outline)
+	_check(inside, "ワイプの枠全体が試験画面の内側")
+	if not inside:
+		return
+	var first := outline.position
+	var last := outline.end - Vector2i.ONE
+	var counts: Array[int] = [0, 0, 0, 0]
+	var ink := Color("8080e0").to_rgba32()
+	for y in range(first.y + 1, last.y):
+		counts[0] += int(image.get_pixel(first.x, y).to_rgba32() == ink)
+		counts[1] += int(image.get_pixel(last.x, y).to_rgba32() == ink)
+	for x in range(first.x + 1, last.x):
+		counts[2] += int(image.get_pixel(x, first.y).to_rgba32() == ink)
+		counts[3] += int(image.get_pixel(x, last.y).to_rgba32() == ink)
+	var expected: Array = [outline.size.y - 2, outline.size.y - 2, outline.size.x - 2, outline.size.x - 2] if pressed else [0, 0, 0, 0]
+	for side in counts.size():
+		_check(counts[side] == expected[side], "ワイプ枠 %dp %s %s %d/%d" % [image.get_width(), "押下" if pressed else "解放", ["左", "右", "上", "下"][side], counts[side], expected[side]])
+
+
+# 狭いウィンドウで下まで見える位置に送り、編集せずに押下・解放する。
+func _wipe_small_window() -> void:
+	var history := host.get_edit_history().duplicate(true)
+	var wide := root.size
+	root.size = Vector2i(1366, 768)
+	root.content_scale_size = root.size
+	await _settle()
+	var point := await _wipe_point()
+	_mouse_at(point, MOUSE_BUTTON_LEFT, true)
+	await _settle()
+	var button: Button = host._inspector.groups.attached_1.button
+	var frame := button.get_node_or_null("StoryEffectSelection") as Control
+	_check(frame != null and frame.is_visible_in_tree(), "狭い画面でも押下でワイプ枠")
+	var outline := Rect2i()
+	if frame != null and frame.is_visible_in_tree():
+		outline = _wipe_outline(frame)
+		await _check_wipe_pixels(outline, true)
+	_mouse_at(point, MOUSE_BUTTON_LEFT, false)
+	await _settle()
+	_check(_visible_frames() == 0, "狭い画面でも解放でワイプ枠なし")
+	if outline.has_area():
+		await _check_wipe_pixels(outline, false)
+	_check(host.shot == original and host.get_edit_history() == history, "枠の押下と解放は作品と履歴を変えない")
+	root.size = wide
+	root.content_scale_size = wide
+	await _settle()
+
+
 # 先にマウスを押し、キーの押下・解放を経てからマウスを離す。
 func _held(index: int, code: Key, capture := false) -> void:
 	var point := await _point(index)
@@ -88,8 +171,13 @@ func _held(index: int, code: Key, capture := false) -> void:
 	var button: Button = host._inspector.groups["attached_%d" % index].button
 	var frame := button.get_node_or_null("StoryEffectSelection") as Control
 	_check(frame != null and frame.is_visible_in_tree(), "押した見出しに選択枠")
+	if capture and frame != null and frame.is_visible_in_tree():
+		if DisplayServer.get_name() == "headless":
+			print("描画なし：ワイプ枠の画素検査のみ省略")
+		else:
+			await _check_wipe_pixels(_wipe_outline(frame), true)
 	var path := OS.get_environment("EFFECT_SELECTION_PNG")
-	if capture and not path.is_empty():
+	if capture and DisplayServer.get_name() != "headless" and not path.is_empty():
 		_check(root.get_texture().get_image().save_png(path) == OK, "押下中を撮影")
 	for down in [true, false]:
 		var key := InputEventKey.new()
@@ -154,6 +242,8 @@ func _copy_one() -> void:
 
 # 切り取りと貼り付けの履歴を分け、Deleteが元の帯を削除しないことも確認する。
 func _remove_one() -> void:
+	if DisplayServer.get_name() != "headless":
+		await _wipe_small_window()
 	await _held(1, KEY_X, true)
 	_check(_matches([0, 2]), "ワイプだけを切り取る")
 	if _matches([0, 2]):
