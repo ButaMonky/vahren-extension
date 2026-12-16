@@ -96,7 +96,7 @@ static func _open_color(board: Control, source: ColorPickerButton, key: String, 
 
 
 # 色が未指定の場合は空欄を保持し、無条件に黒へ変換しない。
-static func _color(board: Control, track: Dictionary, key: String) -> ColorRow:
+static func _color(board: Control, track: Dictionary, key: String, attached: bool) -> ColorRow:
 	var input := ColorRow.new()
 	var source := ColorPickerButton.new()
 	source.visible = false
@@ -105,10 +105,23 @@ static func _color(board: Control, track: Dictionary, key: String) -> ColorRow:
 	if not value.is_empty():
 		source.color = Color(value)
 		input.show_value(value)
+	# 選択パネルは通知前にボタンの色を変えるため、最後に受理した入力元の色を保持する。
+	var last_source_color: Array[Color] = [source.color]
 	var apply := func(color: Color):
+		var code := color.to_html(false)
+		# 付加効果は同じ組が施錠されると、色入力中でも変更を拒否する。
+		if attached:
+			_change(code, board, track, key)
+			if not is_instance_valid(input) or not is_instance_valid(source):
+				return
+			if track.filter_options.get(key) != code:
+				source.color = last_source_color[0]
+				return
+			last_source_color[0] = color
 		source.color = color
-		input.show_value(color.to_html(false))
-		_change(color.to_html(false), board, track, key)
+		input.show_value(code)
+		if not attached:
+			_change(code, board, track, key)
 	source.color_changed.connect(apply)
 	input.pressed.connect(_open_color.bind(board, source, key, false))
 	input.dropper.pressed.connect(_open_color.bind(board, source, key, true))
@@ -124,10 +137,10 @@ static func _color(board: Control, track: Dictionary, key: String) -> ColorRow:
 
 
 # 選択欄と画像・座標の入力欄を数値行と同じ幅に揃える。
-static func _input(board: Control, track: Dictionary, key: String, label: Button, use_field_title: bool) -> Control:
+static func _input(board: Control, track: Dictionary, key: String, label: Button, use_field_title: bool, attached: bool) -> Control:
 	var value: String = track.filter_options[key]
 	if key in COLORS:
-		var color := _color(board, track, key)
+		var color := _color(board, track, key, attached)
 		label.pressed.connect(color.pressed.emit)
 		return color
 	if key in ["パターン画像", "画像"]:
@@ -193,8 +206,9 @@ static func add_option(board: Control, rows: Control, track: Dictionary, key: St
 	label.tooltip_text = key
 	row.add_child(label)
 	# 既存の独立フィルタに加え、付加効果の窓も既存の項目名を示す。
-	var use_field_title: bool = group.begins_with("attached_") or (group == "object" and track.kind == board.Cuts.FilterObjects.IMAGE)
-	var input := _input(board, track, key, label, use_field_title)
+	var attached := group.begins_with("attached_")
+	var use_field_title: bool = attached or (group == "object" and track.kind == board.Cuts.FilterObjects.IMAGE)
+	var input := _input(board, track, key, label, use_field_title, attached)
 	input.name = id
 	input.add_theme_font_size_override("font_size", 13)
 	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
