@@ -875,6 +875,13 @@ func apply_whole_points(points: Array, label: String) -> void:
 
 # 制御点を足す。リンク中は中間点を足す（そこに結んだ制御点ができる）。
 func _add_curve_point(at: float) -> void:
+	var current := _whole_track()
+	if current.is_empty() or current.get("locked", false):
+		return
+	var channel_key := _curve_key(current)
+	# 古いメニューからの追加でも、上限なら別のドラッグや履歴を確定する前に止める。
+	if not TimeCurve.linked(current, channel_key) and TimeCurve.resolve(current, channel_key).size() >= TimeCurve.MAX_POINTS:
+		return
 	_edit_whole("制御点を追加", func(track: Dictionary):
 		var key := _curve_key(track)
 		var length := TimeCurve.span(track)
@@ -926,13 +933,15 @@ func _whole_curve_menu(menu: PopupMenu) -> void:
 	var points := TimeCurve.resolve(track, key)
 	var spot := view.to_curve(view._start)
 	var hit := view.point_at(view._start, points)
-	menu.set_item_disabled(0, hit >= 0 or spot.x <= 0.0 or spot.x >= 1.0)
+	var linked := TimeCurve.linked(track, key)
+	var full := not linked and points.size() >= TimeCurve.MAX_POINTS
+	menu.set_item_disabled(0, full or hit >= 0 or spot.x <= 0.0 or spot.x >= 1.0)
 	menu.set_item_disabled(1, hit < 0)
 	menu.set_item_disabled(2, false)
 	menu.set_item_disabled(3, _whole_clipboard.is_empty())
 	var link := menu.item_count - 1
 	menu.set_item_disabled(link, false)
-	menu.set_item_checked(link, TimeCurve.linked(track, key))
+	menu.set_item_checked(link, linked)
 	menu.index_pressed.connect(func(i: int):
 		if not is_same(track, _whole_track()):
 			return
