@@ -144,6 +144,13 @@ func _draw() -> void:
 func _draw_lock() -> void:
 	var center := _lock.size / 2
 	var ink := Color.WHITE if _lock.button_pressed else Color("999999")
+	if not _lock.disabled and not _lock.button_pressed:
+		# 解錠だけ輪を小さくし、右端を本体につながない。
+		_lock.draw_rect(Rect2(center + Vector2(-5, -3), Vector2(10, 8)), ink)
+		_lock.draw_arc(center + Vector2(-0.25, -4), 3.25, PI, deg_to_rad(338.0), 12, ink, 1.5, true)
+		_lock.draw_line(center + Vector2(-3.5, -4), center + Vector2(-3.5, -2.8), ink, 1.5, true)
+		_lock.draw_circle(center + Vector2(0, 1), 1.5, Color("393939"))
+		return
 	_lock.draw_rect(Rect2(center + Vector2(-5, -1), Vector2(10, 8)), ink)
 	_lock.draw_arc(center + Vector2(0 if _lock.button_pressed else 3, -1), 4, PI, TAU, 10, ink, 2)
 	_lock.draw_circle(center + Vector2(0, 3), 1.5, Color("393939"))
