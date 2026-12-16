@@ -32,6 +32,7 @@ func _run() -> void:
 		await _operations()
 		await _other_targets()
 		await _locked()
+		await _image_dialog_titles()
 	host.free()
 	print("既存帯のフィルタ効果 成功 ", passed, " 失敗 ", failed)
 	quit(int(failed > 0))
@@ -207,3 +208,99 @@ func _operations() -> void:
 	_choose(_sub(stale, "色調整"), "単色化")
 	stale.free()
 	_check(host.shot == original and host.selected == 1, "他の帯を選んだ後の設定メニューは無効")
+
+
+# ファイル選択の押し先は実際の設定ボタンを使う。
+func _filter_image_picker(track_index: int, control_name: String) -> FileDialog:
+	host.select_track(track_index)
+	await _settle()
+	var field := host._fields.find_child(control_name, true, false) as Button
+	var available := field != null and field.is_visible_in_tree() and not field.disabled
+	_check(available, "画像設定ボタン " + control_name)
+	if not available:
+		return null
+	host._inspector.contents.ensure_control_visible(field)
+	await _settle()
+	field.pressed.emit()
+	await _settle()
+	for child: Node in host.get_children():
+		if child is FileDialog and child.visible:
+			return child
+	_check(false, "画像選択窓が開く " + control_name)
+	return null
+
+
+# 選択していない帯にも同種の効果を置き、誤変更を作品全体で検出する。
+func _filter_image_track(track_id: String, kind: String, layer: int) -> Dictionary:
+	return {"id":track_id, "kind":kind, "layer":layer, "start":0.0, "end":4.0,
+		"figure":{"type":"円", "rounded":false}, "properties":{"x":960.0, "y":540.0,"figure_size":100.0}}
+
+
+# 画像とパターン画像、変更しない帯、選択・解除・取消とUndoを同じ素材で比べる。
+func _image_dialog_titles() -> void:
+	var filters := Board.Cuts.FilterObjects
+	var other_fx := {"kind":filters.EFFECT,"enabled":true}
+	filters.initialize(other_fx, "画像合成")
+	var target_fx := other_fx.duplicate(true)
+	var patterns: Array[Dictionary] = []
+	for title in ["グラデーションマップ", "グラデーション", "縁取り", "枠線"]:
+		var pattern := {"kind":filters.EFFECT,"enabled":false}
+		filters.initialize(pattern, title)
+		patterns.append(pattern)
+	var other := _filter_image_track("other", Board.Cuts.FRAME_CLIP, 1)
+	other.attached_effects = [other_fx]
+	var target := _filter_image_track("target", Board.Cuts.FRAME_CLIP, 2)
+	target.attached_effects = [target_fx] + patterns
+	var object := _filter_image_track("object", filters.IMAGE, 3)
+	object.erase("figure")
+	filters.initialize(object, "画像合成")
+	var effect := _filter_image_track("effect", filters.EFFECT, 4)
+	effect.erase("figure")
+	filters.initialize(effect, "画像合成")
+	host.edit_shot({"duration":8.0, "layer_order":"free", "tracks":[other, target, object, effect]})
+	host.seek(1.0)
+	var original := host.shot.duplicate(true)
+	var old_history := host.get_edit_history()
+	var legacy := FileDialog.new()
+	legacy.title = "画像"
+	legacy.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	var default_title := legacy.title
+	legacy.free()
+	var controls := [[1,"StoryFilter_attached_0_画像","画像"],[1,"StoryFilter_attached_1_パターン画像","パターン画像"],
+		[1,"StoryFilter_attached_2_パターン画像","パターン画像"],[1,"StoryFilter_attached_3_パターン画像","パターン画像"],
+		[1,"StoryFilter_attached_4_パターン画像","パターン画像"],[2,"StoryFilter_画像","画像"],[3,"StoryFilter_画像",default_title]]
+	for entry: Array in controls:
+		var picker := await _filter_image_picker(entry[0], entry[1])
+		if picker == null:
+			continue
+		_check(picker.title == entry[2], "選択窓の見出し " + str(entry[1]) + " / 実測: " + picker.title)
+		_check(picker.file_mode == FileDialog.FILE_MODE_OPEN_FILE and picker.access == FileDialog.ACCESS_FILESYSTEM
+			and picker.filters == PackedStringArray(["*.png,*.jpg,*.jpeg,*.bmp,*.webp ; 画像ファイル", "*.* ; すべてのファイル"]),
+			"単一選択と既存の画像絞り込み")
+		picker.canceled.emit()
+		await _settle()
+		_check(host.shot == original and host.get_edit_history() == old_history
+			and host.selected == entry[0] and is_equal_approx(host.time, 1.0), "取消で作品・選択・時刻・履歴を維持")
+
+	var path := "user://cutscene-attached-picker-%d-%d.png" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var image := Image.create_empty(1, 1, false, Image.FORMAT_RGBA8)
+	image.fill(Color.LIGHT_GREEN)
+	var created := image.save_png(path) == OK
+	_check(created, "隔離用の自作画像を作る")
+	if not created:
+		return
+	var choose := await _filter_image_picker(1, "StoryFilter_attached_0_画像")
+	if choose != null:
+		choose.file_selected.emit(ProjectSettings.globalize_path(path))
+		await _settle()
+		var selected := original.duplicate(true)
+		selected.tracks[1].attached_effects[0].filter_options["画像"] = ProjectSettings.globalize_path(path)
+		_check(host.shot == selected and host.get_edit_history().position == old_history.position + 1, "選んだ付加効果にだけ画像を保存")
+		var clear := await _filter_image_picker(1, "StoryFilter_attached_0_画像")
+		if clear != null:
+			clear.custom_action.emit(&"clear")
+			await _settle()
+			_check(host.shot == original and host.get_edit_history().position == old_history.position + 2, "解除は選んだ付加効果だけ")
+			_check(host.undo_edit() and host.shot == selected, "一度のUndoで画像を戻す")
+			_check(host.undo_edit() and host.shot == original, "次のUndoで元の作品に戻す")
+	_check(DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK, "隔離用画像を削除")

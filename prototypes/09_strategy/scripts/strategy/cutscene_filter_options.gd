@@ -58,14 +58,14 @@ static func _choices(board: Control, track: Dictionary, key: String) -> Array:
 
 
 # 画像選択と解除を同じボタンにまとめる。
-static func _file(board: Control, track: Dictionary, key: String, button: Button, standalone: bool) -> void:
+static func _file(board: Control, track: Dictionary, key: String, button: Button, use_field_title: bool) -> void:
 	board.pause()
 	var chooser := FileDialog.new()
-	if not standalone:
+	if not use_field_title:
 		chooser.title = key
 	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	chooser.access = FileDialog.ACCESS_FILESYSTEM
-	if standalone:
+	if use_field_title:
 		chooser.title = key
 	chooser.filters = PackedStringArray(["*.png,*.jpg,*.jpeg,*.bmp,*.webp ; 画像ファイル", "*.* ; すべてのファイル"])
 	chooser.file_selected.connect(func(path: String):
@@ -124,7 +124,7 @@ static func _color(board: Control, track: Dictionary, key: String) -> ColorRow:
 
 
 # 選択欄と画像・座標の入力欄を数値行と同じ幅に揃える。
-static func _input(board: Control, track: Dictionary, key: String, label: Button, standalone: bool) -> Control:
+static func _input(board: Control, track: Dictionary, key: String, label: Button, use_field_title: bool) -> Control:
 	var value: String = track.filter_options[key]
 	if key in COLORS:
 		var color := _color(board, track, key)
@@ -135,7 +135,7 @@ static func _input(board: Control, track: Dictionary, key: String, label: Button
 		button.clip_text = true
 		button.text = value.get_file()
 		button.tooltip_text = value
-		button.pressed.connect(_file.bind(board, track, key, button, standalone))
+		button.pressed.connect(_file.bind(board, track, key, button, use_field_title))
 		label.pressed.connect(button.pressed.emit)
 		return button
 	var names := _choices(board, track, key)
@@ -192,7 +192,9 @@ static func add_option(board: Control, rows: Control, track: Dictionary, key: St
 	label.key.hide()
 	label.tooltip_text = key
 	row.add_child(label)
-	var input := _input(board, track, key, label, group == "object" and track.kind == board.Cuts.FilterObjects.IMAGE)
+	# 既存の独立フィルタに加え、付加効果の窓も既存の項目名を示す。
+	var use_field_title: bool = group.begins_with("attached_") or (group == "object" and track.kind == board.Cuts.FilterObjects.IMAGE)
+	var input := _input(board, track, key, label, use_field_title)
 	input.name = id
 	input.add_theme_font_size_override("font_size", 13)
 	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
