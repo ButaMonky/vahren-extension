@@ -36,6 +36,8 @@ func setup_frame(id: String) -> void:
 
 func _update_edges() -> void:
 	var win := get_window()
+	if win == null:
+		return
 	var dpi := DisplayServer.screen_get_dpi(win.current_screen)
 	var width := 0 if win.maximized else maxi(1, roundi(dpi * 10.0 / 144.0))
 	if width == edge:
