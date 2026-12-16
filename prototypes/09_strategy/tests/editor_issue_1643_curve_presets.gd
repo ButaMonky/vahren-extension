@@ -1,6 +1,8 @@
 # 時間制御プリセットの登録、再読込、選択と取り消し。
 extends "res://tests/editor_issue_1642_inspector_time.gd"
 
+const PRESET_TIP := "制御点のプリセットを読込"
+
 
 func _run() -> void:
 	root.gui_embed_subwindows = true
@@ -47,6 +49,10 @@ func _run() -> void:
 		root.size = extent
 		await _settle()
 		var history: int = board.get_edit_history().position
+		_check(button.tooltip_text == PRESET_TIP and button.get_tooltip(button.size * 0.5) == PRESET_TIP,
+			"時間制御の一覧ボタンが制御点の読込を案内 " + str(extent))
+		_check(not button.disabled and not menu.visible and button.accessibility_name == "時間制御のプリセット",
+			"案内の取得後も読み上げ名と操作可能な状態を維持 " + str(extent))
 		await _click(button.get_global_rect().get_center())
 		_check(menu.item_count == 8 and menu.get_item_text(5) == "波止場", "登録した曲線を再読込")
 		print(extent, panel.global_position, panel.size, menu.position, menu.size)
@@ -75,6 +81,7 @@ func _run() -> void:
 	board.select_track(1)
 	await _settle()
 	_check(button.disabled and not menu.visible, "対象解除で閉じる")
+	_check(button.accessibility_name == "時間制御のプリセット", "対象解除後も読み上げ名は変えない")
 	menu.index_pressed.emit(1)
 	_check(board.shot == before, "古い選択を適用しない")
 	for entry in DirAccess.get_files_at(ProjectSettings.globalize_path(button.folder)):
