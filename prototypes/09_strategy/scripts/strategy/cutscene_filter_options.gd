@@ -58,12 +58,15 @@ static func _choices(board: Control, track: Dictionary, key: String) -> Array:
 
 
 # 画像選択と解除を同じボタンにまとめる。
-static func _file(board: Control, track: Dictionary, key: String, button: Button) -> void:
+static func _file(board: Control, track: Dictionary, key: String, button: Button, standalone: bool) -> void:
 	board.pause()
 	var chooser := FileDialog.new()
-	chooser.title = key
+	if not standalone:
+		chooser.title = key
 	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	chooser.access = FileDialog.ACCESS_FILESYSTEM
+	if standalone:
+		chooser.title = key
 	chooser.filters = PackedStringArray(["*.png,*.jpg,*.jpeg,*.bmp,*.webp ; 画像ファイル", "*.* ; すべてのファイル"])
 	chooser.file_selected.connect(func(path: String):
 		_change(path, board, track, key)
@@ -121,7 +124,7 @@ static func _color(board: Control, track: Dictionary, key: String) -> ColorRow:
 
 
 # 選択欄と画像・座標の入力欄を数値行と同じ幅に揃える。
-static func _input(board: Control, track: Dictionary, key: String, label: Button) -> Control:
+static func _input(board: Control, track: Dictionary, key: String, label: Button, standalone: bool) -> Control:
 	var value: String = track.filter_options[key]
 	if key in COLORS:
 		var color := _color(board, track, key)
@@ -132,7 +135,7 @@ static func _input(board: Control, track: Dictionary, key: String, label: Button
 		button.clip_text = true
 		button.text = value.get_file()
 		button.tooltip_text = value
-		button.pressed.connect(_file.bind(board, track, key, button))
+		button.pressed.connect(_file.bind(board, track, key, button, standalone))
 		label.pressed.connect(button.pressed.emit)
 		return button
 	var names := _choices(board, track, key)
@@ -189,7 +192,7 @@ static func add_option(board: Control, rows: Control, track: Dictionary, key: St
 	label.key.hide()
 	label.tooltip_text = key
 	row.add_child(label)
-	var input := _input(board, track, key, label)
+	var input := _input(board, track, key, label, group == "object" and track.kind == board.Cuts.FilterObjects.IMAGE)
 	input.name = id
 	input.add_theme_font_size_override("font_size", 13)
 	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL

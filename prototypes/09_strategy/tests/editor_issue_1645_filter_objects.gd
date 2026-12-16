@@ -134,6 +134,8 @@ func _exercise(group: String, title: String, index: int) -> void:
 	for key: String in track.filter_options:
 		var field := board._fields.find_child("StoryFilter_" + key, true, false)
 		_check(field != null and field.is_visible_in_tree(), title + " 設定 " + key)
+	if title in ["画像合成", "グラデーションマップ"]:
+		await _check_image_picker("画像" if title == "画像合成" else "パターン画像")
 	if title == "色調補正":
 		var toggle := board._fields.find_child("StoryFilter_飽和する", true, false) as BaseButton
 		toggle.button_pressed = false
@@ -152,3 +154,23 @@ func _exercise(group: String, title: String, index: int) -> void:
 	_numbers(board._current(), title, FIRST[group][title])
 	_check(board.undo_edit() and board.shot == empty, "追加取消 " + title)
 	_check(board.redo_edit() and board.shot == added, "再追加 " + title)
+
+
+# 独立したフィルタ帯から開く画像選択窓を確認する。
+func _check_image_picker(field_name: String) -> void:
+	var button := board._fields.find_child("StoryFilter_" + field_name, true, false) as Button
+	_check(button != null, field_name + " の画像選択ボタン")
+	if button == null:
+		return
+	button.pressed.emit()
+	await _settle()
+	var visible_files := board.find_children("*", "FileDialog", true, false).filter(func(node: Node) -> bool: return node.visible)
+	_check(visible_files.size() == 1, field_name + " のファイル選択窓")
+	if visible_files.size() != 1:
+		return
+	var dialog := visible_files[0] as FileDialog
+	_check(dialog.title == field_name, field_name + " の見出し")
+	_check(dialog.file_mode == FileDialog.FILE_MODE_OPEN_FILE and dialog.filters == PackedStringArray(["*.png,*.jpg,*.jpeg,*.bmp,*.webp ; 画像ファイル", "*.* ; すべてのファイル"]), field_name + " の単一選択とフィルター")
+	dialog.get_cancel_button().pressed.emit()
+	await _settle()
+	_check(not is_instance_valid(dialog), field_name + " の取消")
