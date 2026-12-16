@@ -32,9 +32,9 @@ static func _choose(board: Control, track: Dictionary, button: Button) -> void:
 		return
 	var dialog := FileDialog.new()
 	dialog.name = &"StoryModelDialog"
-	dialog.title = "モデルファイル"
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dialog.title = "モデルファイル"
 	dialog.add_filter("*.obj", "モデルファイル")
 	board.add_child(dialog)
 	if not track.model_object.file.is_empty():
