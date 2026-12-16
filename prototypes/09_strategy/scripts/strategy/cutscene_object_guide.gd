@@ -30,6 +30,12 @@ const HANDLE_X_HOVER := Color("ffa0a0")
 const HANDLE_Y_HOVER := Color("70b070")
 const HANDLE_Z_HOVER := Color("a0a0ff")
 const ANCHOR_POINT_SIZE := 8.0
+# 単独テキストの通常輪と円盤の当たりは、頂点や複数選択の寸法と共有しない。
+const SIMPLE_ROTATION_DRAW_RADIUS := 16.0
+const SIMPLE_ROTATION_HIT_RADIUS := 16.0
+const SIMPLE_ROTATION_AXIS_RADIUS := 60.0
+const SIMPLE_ROTATION_AXIS_SEGMENTS := 32
+const SIMPLE_ROTATION_AXIS_WIDTH := 6.0
 # 回転アンカーを1px（画面）動かしたときの角度と、Shift で吸着する角度（どちらも推定）。
 const TILT_DEGREES_PER_PIXEL := 0.5
 const SNAP_DEGREES := 15.0
@@ -150,6 +156,14 @@ func _rotation_radius() -> float:
 	return ANCHOR_POINT_SIZE / _pixel_scale()
 
 
+func _uses_simple_rotation(item: Dictionary, single: bool) -> bool:
+	return single and selected.size() == 1 and bool(item.get("xyz_simple_rotation", false))
+
+
+func _rotation_hit_radius(item: Dictionary, single: bool) -> float:
+	return SIMPLE_ROTATION_HIT_RADIUS / _pixel_scale() if _uses_simple_rotation(item, single) else _rotation_radius()
+
+
 # 選んだ物のアンカーのうち、押した所にいちばん近いもの。手前の物を先に見る。
 func _anchor_at(point: Vector2) -> Dictionary:
 	var best := {}
@@ -167,7 +181,7 @@ func _anchor_at(point: Vector2) -> Dictionary:
 				best = {"id": item.id, "part": "vertex", "index": corner}
 		if points.has("rotate"):
 			var distance := point.distance_to(points.rotate)
-			if distance <= minf(limit, _rotation_radius()):
+			if distance <= minf(limit, _rotation_hit_radius(item, group.size() == 1)):
 				limit = distance
 				best = {"id": item.id, "part": "rotate"}
 	return best
@@ -500,11 +514,17 @@ func _draw() -> void:
 			_anchor_box(quad[corner], half, fill, line)
 			if _hover == here and dragged.is_empty():
 				draw_rect(Rect2(quad[corner] - Vector2.ONE * half, Vector2.ONE * half * 2.0), ANCHOR_HOVER)
-		# 十字の先と輪が重なるときは、回転輪を手前に描く。
-		if show_center and group.size() == 1:
+		var simple_rotation := points.has("rotate") and _uses_simple_rotation(item, group.size() == 1)
+		# 従来輪は手前。新しい投影輪は中心を通るので、十字を後で描いて隠さない。
+		if show_center and group.size() == 1 and not simple_rotation:
 			_draw_single_center(_pivot(item), line)
 		if points.has("rotate"):
-			_rotation_anchor(points.rotate, item.id, line)
+			if simple_rotation:
+				_draw_simple_rotation(points.rotate, item, line)
+			else:
+				_rotation_anchor(points.rotate, item.id, line)
+		if show_center and simple_rotation:
+			_draw_single_center(_pivot(item), line)
 		if show_center and group.size() > 1:
 			var center := _pivot(item)
 			draw_circle(center, half * 0.5 + line, ANCHOR_EDGE)
@@ -543,11 +563,39 @@ func _draw_single_center(center: Vector2, line: float) -> void:
 		draw_arc(center, radius, 0.0, TAU, 33, stroke, width, true)
 
 
+# 単独テキストの通常輪は中空円。強調時だけ姿勢を画面に直交投影した軸輪を重ねる。
+func _draw_simple_rotation(center: Vector2, item: Dictionary, line: float) -> void:
+	var radius := SIMPLE_ROTATION_DRAW_RADIUS * line
+	var highlighted := _rotation_is_highlighted(item.id)
+	var front_width := 2.4 if highlighted else 1.2
+	draw_arc(center, radius, 0.0, TAU, 65, ANCHOR_EDGE, (front_width + 0.6) * line, true)
+	draw_arc(center, radius, 0.0, TAU, 65, ANCHOR, front_width * line, true)
+	if not highlighted:
+		return
+	var basis := Basis(Vector3.RIGHT, deg_to_rad(float(item.rotation_x))) \
+		* Basis(Vector3.UP, deg_to_rad(float(item.rotation_y)))
+	var axis_radius := SIMPLE_ROTATION_AXIS_RADIUS * line
+	for plane: Array in [[Vector3.RIGHT, Vector3.UP, HANDLE_Z], [Vector3.RIGHT, Vector3.BACK, HANDLE_Y],
+			[Vector3.UP, Vector3.BACK, HANDLE_X]]:
+		var points := PackedVector2Array()
+		for i in SIMPLE_ROTATION_AXIS_SEGMENTS:
+			var angle := TAU * i / SIMPLE_ROTATION_AXIS_SEGMENTS
+			var local: Vector3 = plane[0] * cos(angle) + plane[1] * sin(angle)
+			var projected := basis * local
+			points.append(center + Vector2(projected.x, projected.y) * axis_radius)
+		points.append(points[0])
+		draw_polyline(points, plane[2], SIMPLE_ROTATION_AXIS_WIDTH * line, true)
+
+
+func _rotation_is_highlighted(id: String) -> bool:
+	return (_hover.get("id") == id and _hover.get("part") == "rotate") \
+		or (_drag.get("anchor", {}).get("id") == id and _drag.get("anchor", {}).get("part") == "rotate")
+
+
 # 回転アンカー：Z軸の円、X軸（縦へ引く）とY軸（横へ引く）の楕円。Alt で奥行きの軸を強調する。
 func _rotation_anchor(point: Vector2, id: String, line: float) -> void:
 	var radius := _rotation_radius()
-	var hovered: bool = (_hover.get("id") == id and _hover.get("part") == "rotate") \
-		or (_drag.get("anchor", {}).get("id") == id and _drag.get("anchor", {}).get("part") == "rotate")
+	var hovered := _rotation_is_highlighted(id)
 	var depth: bool = Input.is_key_pressed(KEY_ALT) or _drag.get("mode") == "turn"
 	var rings := [[Vector2(radius, radius), HANDLE_Z, HANDLE_Z_HOVER, depth],
 		[Vector2(radius, radius * 0.4), HANDLE_X, HANDLE_X_HOVER, not depth],
