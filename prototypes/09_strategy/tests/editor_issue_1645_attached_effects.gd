@@ -33,6 +33,8 @@ func _run() -> void:
 		await _other_targets()
 		await _locked()
 		await _image_dialog_titles()
+		await _locked_attached_color()
+		await _locked_unset_attached_color()
 	host.free()
 	print("既存帯のフィルタ効果 成功 ", passed, " 失敗 ", failed)
 	quit(int(failed > 0))
@@ -304,3 +306,171 @@ func _image_dialog_titles() -> void:
 			_check(host.undo_edit() and host.shot == selected, "一度のUndoで画像を戻す")
 			_check(host.undo_edit() and host.shot == original, "次のUndoで元の作品に戻す")
 	_check(DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK, "隔離用画像を削除")
+
+
+# 組内の施錠で色変更が拒否された場合に、効果の色欄も元のままかを確かめる。
+func _locked_attached_color() -> void:
+	if not _color_lock_need(await _color_lock_open_case(true), "正規のメニューで単色化"):
+		return
+	var row := _color_lock_row()
+	var p0: int = host._history_position
+	if not _color_lock_need(await _color_lock_recolor(row, "#406080"), "未ロック実入力でテキスト欄が確定"):
+		return
+	if not _color_lock_need(_color_lock_saved() == "406080" and row.get("code") == "#406080" and host._history_position == p0 + 1, "未ロックの色と履歴1件"):
+		return
+	if not _color_lock_need(host.undo_edit(), "未ロック操作を取り消す"):
+		return
+	await _settle()
+	row = _color_lock_row()
+	if not _color_lock_need(row != null and _color_lock_saved() == "ffffff", "Undoで元の白"):
+		return
+	var pre_lock_display := _color_lock_display(row)
+	if not _color_lock_need(await _color_lock_peer(true) and is_same(row, _color_lock_row()) and not host._can_edit_target(host._current()), "一覧のBだけ施錠しAの元色欄と選択を保持"):
+		return
+	var old_shot := host.shot.duplicate(true)
+	var old_history := [host._history_position, host._history.size(), host.can_redo_edit()]
+	var old_time: float = host.time
+	if not _color_lock_need(await _color_lock_recolor(row, "#406080"), "施錠後も色コード入力が確定経路まで届く"):
+		return
+	if not _color_lock_need(host.shot == old_shot and [host._history_position, host._history.size(), host.can_redo_edit()] == old_history and host.time == old_time, "拒否後も保存値・履歴・時刻不変"):
+		return
+	var unchanged: bool = _color_lock_display(row) == pre_lock_display
+	print("LOCK_DISPLAY_BEFORE ", pre_lock_display, " LOCK_DISPLAY_AFTER ", _color_lock_display(row))
+	_check(unchanged, "拒否後の付加効果色欄の見本・コード・案内不変")
+	if not _color_lock_need(await _color_lock_peer(false) and host._can_edit_target(host._current()), "一覧でBを解錠"):
+		return
+	row = _color_lock_row()
+	# REDでも同値を再入力して誤って教示を止めないよう、解除後は別色で対照にする。
+	p0 = host._history_position
+	if not _color_lock_need(await _color_lock_recolor(row, "#927440") and _color_lock_saved() == "927440" and host._history_position == p0 + 1, "解錠後に別の色が保存される"):
+		return
+	if not _color_lock_need(host.undo_edit(), "解錠後の色変更もUndo"):
+		return
+	await _settle()
+	_check(_color_lock_row() != null and _color_lock_row().get("code") == "#ffffff", "解錠後のUndoで表示と保存を復元")
+	if not _color_lock_need(await _color_lock_open_case(false) and await _color_lock_peer(true) and host._can_edit_target(host._current()), "別組Bの施錠はAを妨げない"):
+		return
+	row = _color_lock_row()
+	p0 = host._history_position
+	_check(await _color_lock_recolor(row, "#406080") and _color_lock_saved() == "406080" and row.get("code") == "#406080" and host._history_position == p0 + 1, "別組の施錠対照で通常の色と履歴1件")
+
+
+# 合成したクリックとEnterをウィンドウに送り、通常のボタンと色欄で処理する。
+func _color_lock_click(point: Vector2) -> void:
+	for down: bool in [true, false]:
+		var input := InputEventMouseButton.new()
+		input.button_index = MOUSE_BUTTON_LEFT
+		input.position = point
+		input.global_position = point
+		input.pressed = down
+		root.push_input(input, true)
+		await process_frame
+
+
+func _color_lock_row(key := "色") -> Control:
+	return host._fields.find_child("StoryFilter_attached_0_" + key, true, false) as Control
+
+
+func _color_lock_recolor(row: Control, value: String) -> bool:
+	var code := row.get_node_or_null("StoryColorCode") as Button
+	if not is_instance_valid(code) or code.disabled or not code.is_visible_in_tree():
+		return false
+	host._inspector.contents.ensure_control_visible(row)
+	await _settle()
+	await _color_lock_click(code.get_global_rect().get_center())
+	await _settle()
+	var edit := row.get_node_or_null("StoryColorCodeInput") as LineEdit
+	if edit == null or not edit.has_focus():
+		return false
+	edit.text = value
+	for down: bool in [true, false]:
+		var input := InputEventKey.new()
+		input.keycode = KEY_ENTER
+		input.pressed = down
+		root.push_input(input, true)
+		await process_frame
+	await _settle()
+	return row.get_node_or_null("StoryColorCodeInput") == null
+
+
+func _color_lock_open_case(grouped: bool, title := "単色化", branch := "色調整", color_key := "色") -> bool:
+	var a := _filter_image_track("dot_color_a", Board.Cuts.FRAME_CLIP, 1)
+	var b := _filter_image_track("dot_color_b", Board.Cuts.FRAME_CLIP, 2)
+	a.band_group = "dot_color_group"
+	b.band_group = "dot_color_group" if grouped else "other_dot_group"
+	host.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": [a, b]})
+	host._panel_layout._set_open("objects", true)
+	host.select_track(0)
+	host.seek(1.0)
+	await _settle()
+	if host._current().get("id") != "dot_color_a" or not host._objects.is_visible_in_tree():
+		return false
+	var menu := host._inspector._effects_menu()
+	var category := _sub(menu, branch)
+	if category == null or _index(category, title) < 0:
+		menu.free()
+		return false
+	_choose(category, title)
+	menu.free()
+	await _settle()
+	return is_instance_valid(_color_lock_row(color_key)) and _stack_matches([title])
+
+
+func _color_lock_peer(expect: bool) -> bool:
+	var object_list := host._objects
+	var index: int = object_list.rows.find(1)
+	if index < 0:
+		return false
+	var point := Vector2(object_list._width() - 36.0, object_list._row_top()
+		+ (index + 0.5 - object_list._scroll.value) * object_list.LIST_ROW)
+	var absolute: Vector2 = object_list.get_global_transform_with_canvas() * point
+	await _color_lock_click(absolute)
+	await _settle()
+	return host.shot.tracks[1].get("locked", false) == expect and host._current().get("id") == "dot_color_a"
+
+
+func _color_lock_saved(key := "色") -> String:
+	return str(host._current().attached_effects[0].filter_options[key])
+
+
+func _color_lock_display(row: Control) -> Array:
+	return [row.get("sample"), row.get("code"), row.tooltip_text, row.accessibility_name]
+
+
+func _color_lock_need(ok: bool, where: String) -> bool:
+	_check(ok, where)
+	return ok
+
+
+# 未指定の光色は見本色と入力元の既定が違う。色設定を開き直しても入力元を保持する。
+func _locked_unset_attached_color() -> void:
+	if not _color_lock_need(await _color_lock_open_case(true, "グロー", "光効果", "光色"), "合成図形の付加グロー"):
+		return
+	var row := _color_lock_row("光色")
+	var source: ColorPickerButton
+	for child: Node in row.get_children():
+		if child is ColorPickerButton:
+			source = child
+	if not _color_lock_need(source != null and _color_lock_saved("光色").is_empty(), "光色未指定の既存欄と入力元"):
+		return
+	var old_color: Color = source.color
+	var old_row := _color_lock_display(row)
+	if not _color_lock_need(await _color_lock_peer(true) and is_same(row, _color_lock_row("光色")) and not host._can_edit_target(host._current()), "一覧で同組のみ施錠"):
+		return
+	var before := host.shot.duplicate(true)
+	var history: int = host._history_position
+	if not _color_lock_need(await _color_lock_recolor(row, "#406080") and host.shot == before and host._history_position == history and _color_lock_display(row) == old_row, "拒否後の記録・表示・履歴不変"):
+		return
+	_check(source.color == old_color, "拒否後に光色の隠し入力元を変更しない")
+	host._inspector.contents.ensure_control_visible(row)
+	await _settle()
+	var area := row.get_global_rect()
+	var point := Vector2(area.end.x - 6.0, area.get_center().y)
+	await _color_lock_click(point)
+	await _settle()
+	if not _color_lock_need(host._color_panel.is_visible_in_tree() and host._color_panel.source == source, "光色欄から色設定を開き直す"):
+		return
+	_check(host._color_panel.picker.color == old_color, "再表示したピッカーの初期色を変更しない")
+	host._color_panel.bind_source(null)
+	host._panel_layout._set_open("color", false)
+	await _settle()
