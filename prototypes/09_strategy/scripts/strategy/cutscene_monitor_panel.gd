@@ -4,6 +4,7 @@
 extends VBoxContainer
 
 const LogSettings := preload("cutscene_log_settings.gd")
+const PopupStyle := preload("cutscene_popup_style.gd")
 # 行の種類 → 行の色。AviUtl2 の既定の6色に合わせる。
 const LOG_COLORS := {
 	"verbose": Color("cccccc"), "info": Color("ffffff"), "script": Color("7fff7f"),
@@ -24,6 +25,8 @@ var panel_id: String
 var output: Control
 var scroll: ScrollContainer
 var plot: Control
+var _header_title: Label
+var _header_placement: PopupMenu
 var lines: Array[String] = []
 # lines と同じ並びで、各行の種類（verbose / info / script / plugin / warn / error）。
 var line_kinds: Array[String] = []
@@ -55,6 +58,9 @@ func setup(editor: Control, id: String) -> void:
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
 	title.clip_text = true
 	header.add_child(title)
+	if id in ["log", "system"]:
+		_header_title = title
+		tree_exiting.connect(_hide_header_placement)
 	var close := Button.new()
 	close.text = "×"
 	close.flat = true
@@ -100,9 +106,80 @@ func setup(editor: Control, id: String) -> void:
 	visibility_changed.connect(_sync_visibility)
 
 
+# 統合した対象パネルの、実際に描いている字形への左押下だけを受ける。
+func _input(event: InputEvent) -> void:
+	if _header_title == null or not is_visible_in_tree() or not event is InputEventMouseButton:
+		return
+	if event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
+		return
+	var layout: Variant = board._panel_layout
+	var host := get_window()
+	if layout._panels.get(panel_id) != self or layout._windows.has(panel_id) or host != layout.get_window():
+		return
+	var hit := _header_title.get_character_bounds(1).intersection(Rect2(Vector2.ZERO, _header_title.size))
+	var local: Vector2 = _header_title.get_global_transform_with_canvas().affine_inverse() * event.position
+	var hovered := host.gui_get_hovered_control()
+	if not hit.has_point(local) or hovered not in [self, _header_title, _header_title.get_parent()]:
+		return
+	_open_header_placement(layout, host, event.position)
+
+
+# 右クリックの位置履歴を使わず、既存の分離とタブグループだけを同じ窓へ出す。
+func _open_header_placement(layout: Control, host: Window, point: Vector2) -> void:
+	for child in layout.get_children():
+		if child is PopupMenu and child.visible:
+			return
+	var menu := PopupMenu.new()
+	menu.name = &"StoryMonitorHeaderPlacement"
+	menu.add_item("ウィンドウを分離", layout.DETACH)
+	layout._group_menu(menu, panel_id)
+	menu.id_pressed.connect(layout._placement_action.bind(panel_id), CONNECT_DEFERRED)
+	menu.popup_hide.connect(menu.queue_free)
+	PopupStyle.apply(menu)
+	layout.add_child(menu)
+	var embedded := host.gui_embed_subwindows
+	var at := point if embedded else host.get_screen_transform() * point
+	var area := host.get_visible_rect() if embedded else Rect2(DisplayServer.screen_get_usable_rect(host.current_screen))
+	var scale := (host.get_final_transform() if embedded else host.get_screen_transform()).get_scale().abs()
+	var origin := _header_popup_origin(at, area, menu.get_contents_minimum_size() * maxf(scale.x, scale.y))
+	if not origin.is_finite():
+		menu.queue_free()
+		return
+	menu.position = Vector2i(origin)
+	_header_placement = menu
+	menu.popup()
+	if Rect2i(menu.position, menu.size).has_point(Vector2i(at)):
+		_hide_header_placement() # 実寸の補正後も起動したクリックから項目を守る。
+	host.set_input_as_handled()
+
+
+# 開いた押下を離しただけでは項目に当たらない。表示端では反対側も試す。
+func _header_popup_origin(at: Vector2, area: Rect2, minimum: Vector2) -> Vector2:
+	const GAP := 6.0
+	var extent := minimum.ceil() + Vector2(2.0, 2.0)
+	var last := area.end - extent
+	if last.x < area.position.x or last.y < area.position.y:
+		return Vector2.INF
+	for hint: Vector2 in [at + Vector2(0, GAP), at - Vector2(0, extent.y + GAP),
+			at + Vector2(GAP, 0), at - Vector2(extent.x + GAP, 0)]:
+		var origin := hint.clamp(area.position, last)
+		if not Rect2(origin, extent).grow(1.0).has_point(at):
+			return origin
+	return Vector2.INF
+
+
+# 再配置で古いウィンドウ宛てのメニューを残さない。
+func _hide_header_placement() -> void:
+	if is_instance_valid(_header_placement):
+		_header_placement.hide()
+	_header_placement = null
+
+
 # 表示中だけ更新し、別窓に移したときにも読み直す。
 func _sync_visibility() -> void:
 	var shown := is_visible_in_tree()
+	if not shown:
+		_hide_header_placement()
 	if panel_id == "log":
 		if not _board_playing():
 			_finish_log_update()
