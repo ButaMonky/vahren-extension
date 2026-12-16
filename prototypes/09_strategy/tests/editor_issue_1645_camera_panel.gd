@@ -1,6 +1,9 @@
 extends "res://tests/editor_issue_1645_effect_menus.gd"
 
 
+const CAMERA_CONTROL_HEADING_TIP := "下位のレイヤーにあるオブジェクトをカメラの座標と目標点の方向にあわせて描画します"
+
+
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.gui_embed_subwindows = true
@@ -24,6 +27,7 @@ func _run() -> void:
 		await _settle()
 		var panel := board._inspector
 		_check(panel.master.text == "カメラ制御" and not panel.groups.has("drawing"), "標準描画を付けない")
+		_check_camera_control_heading(board)
 		_check(not board.find_child("StoryAudioMix", true, false).is_visible_in_tree(), "音量は補助欄へ")
 		var rows: Dictionary = board._property_rows
 		_check(rows.keys() == ["x","y","z","target_x","target_y","target_z","target_layer","focus_layer","tilt","depth_blur","fov","layers"], "カメラの12項目")
@@ -32,6 +36,8 @@ func _run() -> void:
 		panel.groups.object.button.pressed.emit()
 		await _settle()
 		_check(not rows.x.input.is_visible_in_tree() and not rows.focus_layer.input.is_visible_in_tree(), "まとめて折りたたむ")
+		var folded_heading: Button = panel.groups.object.button
+		_check(folded_heading.get_tooltip(folded_heading.size / 2.0) == CAMERA_CONTROL_HEADING_TIP, "閉じた見出しの案内")
 		panel.groups.object.button.pressed.emit()
 		await _settle()
 		rows.focus_layer.input.value = 105
@@ -55,6 +61,12 @@ func _run() -> void:
 		var ordinary := panel._effects_menu()
 		_check(_tree(_sub(ordinary, "カメラ制御")) == ["材質設定(カメラ制御)", "カメラ制御オプション"], "通常の帯に戻す")
 		ordinary.free()
+		var text_heading: Button = panel.groups.object.button
+		_check(text_heading.get_tooltip(text_heading.size / 2.0) == "テキストを表示します\nテキストには各種制御文字が利用出来ます", "テキストの案内は従来どおり")
+		board.add_track("camera")
+		await _settle()
+		var camera_heading: Button = panel.groups.object.button
+		_check(camera_heading.get_tooltip(camera_heading.size / 2.0) == "カメラ", "通常のカメラの案内は従来どおり")
 	board.edit_shot({"duration":6.0, "layer_order":"free", "tracks":[
 		{"id":"cam","kind":"camera_control","layer":1,"start":0.0,"end":4.0,
 		"properties":{"fov":150.0}, "keys":{"depth_blur":[[0.0,50.0,"linear"],[3.0,15.0,"linear"]]}}]})
@@ -71,3 +83,16 @@ func _run() -> void:
 	board.free()
 	print("カメラ制御パネル 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# 個別見出しの案内と、名前を表示する上の見出しを区別する。
+func _check_camera_control_heading(board: Control) -> void:
+	var panel: Control = board._inspector
+	var heading: Button = panel.groups.object.button
+	var master: Button = panel.master
+	var before: Dictionary = board.shot.duplicate(true)
+	var history: Dictionary = board.get_edit_history()
+	_check(heading.name == &"StoryInspectorFold_object" and heading.text == "カメラ制御" and heading != master, "カメラ制御の個別見出し")
+	_check(heading.get_tooltip(heading.size / 2.0) == CAMERA_CONTROL_HEADING_TIP, "カメラ制御の個別見出しの案内")
+	_check(master.get_tooltip(master.size / 2.0) == board.track_title(board._current()), "上の見出しは帯名を維持")
+	_check(board.shot == before and board.get_edit_history() == history, "案内を読んでも作品と履歴を変えない")
