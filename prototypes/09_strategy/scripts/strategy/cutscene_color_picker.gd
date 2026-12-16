@@ -162,9 +162,14 @@ func _get_tooltip(at_position: Vector2) -> String:
 	if not palette.has_point(at_position):
 		return ""
 	var cell := Vector2i((at_position - palette.position) * 8 / palette.size)
-	var item: Array = palettes.books[palettes.active].cells[cell.y * 8 + cell.x]
+	# 編集中の色ではなく、ポインターの下にあるマスの色と所属パレットを示す。
+	var book: Dictionary = palettes.books[palettes.active]
+	var item: Array = book.cells[cell.y * 8 + cell.x]
+	var shade := Color(item[0])
+	var preset: String = "プリセット名 : %s\n" % item[1] if item[1] != "" else ""
 	var note: String = "　" + item[2] if item.size() > 2 and item[2] != "" else ""
-	return "%s  #%s%s　右クリックでメニュー" % [item[1], item[0], note]
+	return "%sパレット : %s\nR : %d\nG : %d\nB : %d\n#%s%s　右クリックでメニュー" % [
+		preset, book.name, shade.r8, shade.g8, shade.b8, item[0], note]
 
 
 func _gui_input(event: InputEvent) -> void:
