@@ -7,6 +7,8 @@
 #   Shift＋ドラッグ＝吸着。囲んで選ぶ・重なりを奥へ選ぶ・端への吸着はこの作品で足した便利な所。
 extends Control
 
+const CommonOps := preload("cutscene_common_ops.gd")
+
 signal selection_changed(ids: PackedStringArray, primary: String)
 signal edit_started
 signal values_changed(changes: Array[Dictionary])
@@ -189,6 +191,15 @@ func _ready() -> void:
 	tooltip_text = "ドラッグで移動、頂点で拡大。Alt＋ドラッグで拡大、頂点の Alt＋ドラッグでZ軸回転、" \
 		+ "Ctrl＋Alt＋ドラッグで中心座標。中央の回転アンカーで縦横の軸回転（Altで奥行きの軸）、" \
 		+ "Alt＋ダブルクリックで正面に向ける。Shift＋ドラッグで吸着。矢印で1px、Shift＋矢印で10px。"
+
+
+# 回転輪を指したときだけ、そこで使える操作を案内する。
+func _get_tooltip(at: Vector2) -> String:
+	if is_visible_in_tree() and _anchor_at(at).get("part") == "rotate":
+		if CommonOps.enabled(CommonOps.ALT):
+			return "ドラッグ : 縦横軸回転\nAltを使う操作は『Altキー+左クリックで右クリック操作』がオフのときに使えます。"
+		return "ドラッグ : 縦横軸回転\nAlt+ドラッグ : 奥行き軸回転\nAlt+ダブルクリック : 正面に向ける"
+	return tooltip_text
 
 
 func _gui_input(event: InputEvent) -> void:

@@ -121,6 +121,10 @@ func _drag_ring(board: Board, alt: bool) -> void:
 
 
 func _run() -> void:
+	var ops := preload("res://scripts/strategy/cutscene_common_ops.gd")
+	var saved_ops_path: String = ops.path
+	ops.path = "user://rotation_tooltip_%d.cfg" % Time.get_ticks_usec()
+	ops.load_settings()
 	root.mode = Window.MODE_WINDOWED
 	var fit := root.get_node("ScreenFit")
 	if root.size_changed.is_connected(fit.fit):
@@ -155,6 +159,11 @@ func _run() -> void:
 			board._set_preview_percent(50)
 			await _settle()
 			var win := guide.get_window()
+			_check_rotation_tooltip(board, true)
+			_check(ops.save({ops.ALT: true}) and ops.enabled(ops.ALT), "試験内でAlt読み替えを有効化")
+			_check_rotation_tooltip(board, true, true)
+			_check(ops.save({}) and not ops.enabled(ops.ALT), "試験内でAlt読み替えを元に戻す")
+			_check_rotation_tooltip(board, true)
 			_check(guide.hit_test(guide.size*0.5).has("circle"),"白円上の位置")
 			var menu := await _open(win,guide.get_global_rect().get_center())
 			if not menu or not menu.visible or _index(menu,"拡大表示") < 0:
@@ -190,6 +199,7 @@ func _run() -> void:
 			view.about_to_popup.emit()
 			_check(not view.is_item_checked(_index(view,"回転アンカーの表示")) and not guide.show_rotation,"上部の回転表示を解除")
 			_check_ring(board)
+			_check_rotation_tooltip(board, false)
 			_choose(view,"回転アンカーの表示")
 			_check(guide.show_rotation,"上部から再表示")
 			var meter := board._status.meter.visible
@@ -222,5 +232,47 @@ func _run() -> void:
 		board._panel_layout._integrate("preview")
 		await _settle()
 		board.free()
+	if FileAccess.file_exists(ops.path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(ops.path))
+	ops.path = saved_ops_path
+	ops.load_settings()
 	print("プレビューの右クリック 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed>0))
+
+
+# 表示中の回転輪にだけ実機と同じ3行を返し、他の箇所の案内は維持する。
+func _check_rotation_tooltip(board: Board, enabled: bool, alt_as_right := false) -> void:
+	const EXPECTED := "ドラッグ : 縦横軸回転\nAlt+ドラッグ : 奥行き軸回転\nAlt+ダブルクリック : 正面に向ける"
+	const ALTERNATE := "ドラッグ : 縦横軸回転\nAltを使う操作は『Altキー+左クリックで右クリック操作』がオフのときに使えます。"
+	var guide := board._object_guide
+	var points := guide.handle_points("circle")
+	var pivot: Vector2 = points.center
+	var pixel := 1.0 / guide._pixel_scale()
+	var generic: String = guide.tooltip_text
+	var expected := (ALTERNATE if alt_as_right else EXPECTED) if enabled else generic
+	var win := guide.get_window()
+	var focus := win.gui_get_focus_owner()
+	var before := [board.shot.duplicate(true), board.get_edit_history(), board.selected, board.time, board._playing]
+	var ring: Vector2 = pivot + Vector2.UP * 8.0 * pixel
+	var corner: Vector2 = points.vertices[0]
+	var body: Vector2 = (points.vertices[0] + points.vertices[2]) * 0.5
+	var background: Vector2 = guide.size * 0.5 - Vector2(200, 0)
+	var next: Button = board._preview_row.next
+	var next_hint := next.get_tooltip(next.size * 0.5)
+	print("回転案内 ", root.content_scale_size, " 窓=", win.get_window_id(), " 表示=", enabled, " Alt右=", alt_as_right,
+		" 中心=", guide.get_tooltip(pivot).c_escape())
+	_check(guide.is_visible_in_tree() and guide.show_rotation == enabled
+		and (guide._anchor_at(pivot).get("part") == "rotate") == enabled, "回転案内の前提")
+	_check(guide.get_tooltip(pivot) == expected, "中心は回転案内（設定対応）")
+	_check(guide.get_tooltip(ring) == expected, "輪の外周も同じ案内")
+	_check(not generic.is_empty() and guide._anchor_at(corner).get("part") == "vertex"
+		and guide.get_tooltip(corner) == generic, "頂点の従来案内を維持")
+	_check(guide._anchor_at(body).is_empty() and guide.hit_test(body).has("circle")
+		and guide.get_tooltip(body) == generic, "物体本体の従来案内を維持")
+	_check(guide._anchor_at(background).is_empty() and guide.hit_test(background).is_empty()
+		and guide.get_tooltip(background) == generic, "空背景の従来案内を維持")
+	_check(next.get_window() == win and not next_hint.is_empty() and next_hint not in [EXPECTED, ALTERNATE]
+		and next.get_tooltip(next.size * 0.5) == next_hint, "操作列には回転案内なし")
+	_check(generic == guide.tooltip_text and win.gui_get_focus_owner() == focus
+		and before == [board.shot, board.get_edit_history(), board.selected, board.time, board._playing],
+		"固定案内・フォーカス・作品・履歴・選択を維持")
