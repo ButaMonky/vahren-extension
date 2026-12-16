@@ -72,7 +72,7 @@ func open(source_path: String, start_seconds: float, output_size: Vector2i, exec
 		"-probesize", "1048576", "-analyzeduration", "2000000", "-max_pixels", "2304000",
 		"-ss", String.num(start_seconds, 6), "-threads", "1", "-c:v", "h264", "-noautorotate",
 		"-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0",
-		"-protocol_whitelist", "file,pipe", "-i", source, "-map", "0:v:0", "-an", "-sn", "-dn",
+		"-protocol_whitelist", "file,pipe", "-i", source, "-map", "0:V:0", "-an", "-sn", "-dn",
 		"-vf", "scale=%d:%d:flags=fast_bilinear" % [output_size.x, output_size.y],
 		"-fps_mode", "passthrough", "-pix_fmt", "yuv420p", "-threads:v", "1", "-c:v", "rawvideo",
 		"-f", "rawvideo", "pipe:1"
