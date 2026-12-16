@@ -500,13 +500,15 @@ func _draw() -> void:
 			_anchor_box(quad[corner], half, fill, line)
 			if _hover == here and dragged.is_empty():
 				draw_rect(Rect2(quad[corner] - Vector2.ONE * half, Vector2.ONE * half * 2.0), ANCHOR_HOVER)
+		# 十字の先と輪が重なるときは、回転輪を手前に描く。
+		if show_center and group.size() == 1:
+			_draw_single_center(_pivot(item), line)
 		if points.has("rotate"):
 			_rotation_anchor(points.rotate, item.id, line)
-		if show_center:
+		if show_center and group.size() > 1:
 			var center := _pivot(item)
-			var color := CENTER_GROUP if group.size() > 1 else ANCHOR
 			draw_circle(center, half * 0.5 + line, ANCHOR_EDGE)
-			draw_circle(center, half * 0.5, color)
+			draw_circle(center, half * 0.5, CENTER_GROUP)
 	if _drag.get("mode") == "marquee":
 		draw_rect(Rect2(_drag.start, _drag.cursor - _drag.start).abs(), ANCHOR, false, line)
 	if is_finite(_snap_lines.x):
@@ -527,6 +529,18 @@ func _edged_polyline(points: PackedVector2Array, color: Color, line: float) -> v
 func _anchor_box(point: Vector2, half: float, fill: Color, line: float) -> void:
 	draw_rect(Rect2(point - Vector2.ONE * (half + line), Vector2.ONE * (half + line) * 2.0), ANCHOR_EDGE)
 	draw_rect(Rect2(point - Vector2.ONE * half, Vector2.ONE * half * 2.0), fill)
+
+
+# 通常の中心点は、従来の色で支点を通る十字と中空円を描く。
+func _draw_single_center(center: Vector2, line: float) -> void:
+	var arm := 8.0 * line
+	var radius := 4.0 * line
+	for edge in [true, false]:
+		var stroke: Color = ANCHOR_EDGE if edge else ANCHOR
+		var width: float = (3.0 if edge else 2.4) * line
+		draw_line(center + Vector2.LEFT * arm, center + Vector2.RIGHT * arm, stroke, width, true)
+		draw_line(center + Vector2.UP * arm, center + Vector2.DOWN * arm, stroke, width, true)
+		draw_arc(center, radius, 0.0, TAU, 33, stroke, width, true)
 
 
 # 回転アンカー：Z軸の円、X軸（縦へ引く）とY軸（横へ引く）の楕円。Alt で奥行きの軸を強調する。
