@@ -18,7 +18,7 @@ static func open(editor: Control, player: Control = null, origin_panel: Control 
 	dialog._player = player
 	if player:
 		dialog._player_shot = editor.shot
-		player.visibility_changed.connect(dialog._close_with_player)
+		editor._panel_layout.player_closed.connect(dialog._close_with_player)
 	var owner_panel: Control = player if player else (origin_panel if origin_panel else editor._timeline)
 	owner_panel.get_window().add_child(dialog)
 	dialog._frame = editor._timeline.frame_range._frame(editor._timeline, player.scrub.value if player else editor.time)
@@ -30,8 +30,8 @@ static func _player_source_closed(editor: Control, player: Control) -> bool:
 	return is_instance_valid(player) and editor._panel_layout._closed.has("player")
 
 
-func _close_with_player() -> void:
-	if visible and _player_source_closed(board, _player):
+func _close_with_player(source: Control) -> void:
+	if visible and is_same(source, _player):
 		_dismiss()
 
 

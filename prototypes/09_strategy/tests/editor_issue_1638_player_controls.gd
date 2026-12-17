@@ -52,7 +52,7 @@ func _run() -> void:
 		await _seek_scene_guard()
 		await _seek_negative_fraction_controls()
 		await _check_seek_source_close(extent)
-	print("シーン再生操作 成功 ",passed," 失敗 ",failed)
+	print("シーン再生操作 成功 %d 件、失敗 %d 件" % [passed, failed])
 	quit(int(failed>0))
 
 
@@ -348,6 +348,10 @@ func _check_seek_source_close(extent: Vector2i) -> void:
 			_check((player.get_window()!=root) == detached and player.is_visible_in_tree(), label + " 実際の再生パネル")
 			await _seek_source_close_cases(board, layout, player, linked, label)
 			await _seek_source_audio_sentinel(board, layout, player, linked, label)
+			if detached:
+				await _seek_source_hidden_editor(board, layout, player, linked, label)
+			else:
+				await _seek_source_hidden_tab(board, layout, player, linked, label)
 		board.free()
 		await _seek_source_frames()
 
@@ -467,3 +471,109 @@ func _seek_source_audio_sentinel(board: Board, layout: Control, player: Control,
 		await _seek_source_frames()
 		_check(not is_instance_valid(normal) and not board._playing and is_equal_approx(board.time,before), \
 			label + " 通常の取消でシークや再開を行わない")
+
+
+# タブで隠れているだけのときは入力を残すが、続けて明示的に閉じたら旧入力は取消。
+func _seek_source_hidden_tab(board: Board, layout: Control, player: Control, linked: bool, label: String) -> void:
+	await _seek_source_reset(board,layout,player,linked)
+	layout._set_open("system",true)
+	await _seek_source_frames()
+	var old := _seek_source_open(board, player)
+	await _seek_source_frames()
+	var initial: bool = is_instance_valid(old) and old.visible and old.get_parent()==player.get_window() \
+		and player.is_visible_in_tree() and not old.ok.disabled
+	_check(initial,label + " タブ対照の入力が表示中")
+	if not initial:
+		layout._set_open("system",false)
+		return
+	var shot := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	layout._join("player",{})
+	layout._join("system",layout._group_of("player"))
+	_check(not player.is_visible_in_tree() and not layout._closed.has("player") and is_instance_valid(old) \
+		and old.visible,label + " 別タブで隠すだけなら既存入力を取り消さない")
+	layout._set_open("player",false)
+	var pending: bool = is_instance_valid(old) and old.visible
+	layout._set_open("player",true)
+	var before: float = player.scrub.value
+	if is_instance_valid(old):
+		old.ok.pressed.emit()
+	await _seek_source_frames()
+	_check(not pending and not is_instance_valid(old) and is_equal_approx(board.time,2.5) \
+		and is_equal_approx(player.scrub.value,before), label + " 既に隠れているタブの明示閉鎖も古い確定を無効にする")
+	if is_instance_valid(old):
+		old.close_requested.emit()
+	layout._set_open("system",false)
+	await _seek_source_frames()
+	var fresh := _seek_source_open(board,player)
+	await _seek_source_frames()
+	var valid := is_instance_valid(fresh) and fresh.visible and fresh.get_parent()==player.get_window()
+	_check(valid,label + " タブ閉鎖後に開いた新規入力は現在の起動元に出る")
+	if valid:
+		fresh.ok.pressed.emit()
+		await _seek_source_frames()
+	_check(valid and not is_instance_valid(fresh) and is_equal_approx(board.time,4.5 if linked else 2.5) \
+		and is_equal_approx(player.scrub.value,4.5) and board.shot==shot \
+		and board.get_edit_history()==history and not board.is_edit_dirty(),label + " 新規入力だけを確定し履歴は不変")
+
+
+# 分離窓の親が隠れても、明示閉鎖されるまでは現在の入力を保持する。
+func _seek_source_hidden_editor(board: Board, layout: Control, player: Control, linked: bool, label: String) -> void:
+	await _seek_source_reset(board, layout, player, linked)
+	var shot := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var origin := player.get_window()
+	var old := _seek_source_open(board, player)
+	await _seek_source_frames()
+	var initial: bool = origin != root and is_instance_valid(old) and old.visible and old.get_parent() == origin and not old.ok.disabled
+	_check(initial, label + " 分離元に既存入力が表示中")
+	if not initial:
+		return
+	board.hide()
+	await _seek_source_frames()
+	_check(not origin.visible and not layout._closed.has("player") and is_instance_valid(old) and old.visible,
+		label + " エディターを隠すだけなら既存入力を取り消さない")
+	board.show()
+	await _seek_source_frames()
+	_check(origin.visible and is_instance_valid(old) and old.visible and old.get_parent() == origin,
+		label + " エディター再表示で同じ入力を保持")
+	board.hide()
+	await _seek_source_frames()
+	# 同一フレームの明示閉鎖・再表示と、遅れてきた旧ボタン通知を分離して確認する。
+	var hides := [0]
+	var sources: Array[Control] = []
+	var count_close := func(source: Control): sources.append(source)
+	var observes_close := layout.has_signal(&"player_closed")
+	if observes_close:
+		layout.connect(&"player_closed", count_close)
+	if is_instance_valid(old):
+		old.visibility_changed.connect(func():
+			if not old.visible:
+				hides[0] += 1)
+	layout._set_open("player", false)
+	layout._set_open("player", false)
+	if observes_close:
+		layout.disconnect(&"player_closed", count_close)
+	_check(not observes_close or sources == [player], label + " 明示閉鎖通知は起動元一つに一度だけ")
+	var pending: bool = is_instance_valid(old) and old.visible
+	layout._set_open("player", true)
+	board.show()
+	var local_before: float = player.scrub.value
+	if is_instance_valid(old):
+		old.ok.pressed.emit()
+	await _seek_source_frames()
+	_check(not pending and hides[0] == 1 and not is_instance_valid(old) and is_equal_approx(board.time, 2.5) \
+		and is_equal_approx(player.scrub.value, local_before), label + " 非表示の分離元の明示閉鎖で旧入力を一度だけ取り消す")
+	if is_instance_valid(old):
+		old.close_requested.emit()
+		await _seek_source_frames()
+	var fresh := _seek_source_open(board, player)
+	await _seek_source_frames()
+	var valid := is_instance_valid(fresh) and fresh.visible and fresh.get_parent() == origin and player.get_window() == origin
+	_check(valid, label + " 分離元を再表示した後の新規入力は元の窓")
+	if valid:
+		fresh.ok.pressed.emit()
+		await _seek_source_frames()
+	_check(valid and not is_instance_valid(fresh) and is_equal_approx(board.time, 4.5 if linked else 2.5) \
+		and is_equal_approx(player.scrub.value, 4.5) and board.shot == shot \
+		and board.get_edit_history() == history and not board.is_edit_dirty(), label + " 分離元の新規入力だけを確定し履歴は不変")
