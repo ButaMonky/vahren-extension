@@ -3,6 +3,7 @@
 extends SceneTree
 
 const Board := preload("res://scripts/strategy/cutscene_editor.gd")
+const HistogramChoice := preload("res://scripts/strategy/cutscene_choice.gd")
 var failed := 0
 var passed := 0
 
@@ -94,6 +95,9 @@ func _run() -> void:
 	_check(not graph.is_processing(), "描画の更新停止")
 	board.free()
 	await _check_log_reopen()
+	root.gui_embed_subwindows = true
+	await _choice_hist_scenario(Vector2i(1920, 1080))
+	await _choice_hist_scenario(Vector2i(1366, 768))
 	print("情報パネル 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -232,3 +236,179 @@ func _check_log_reopen() -> void:
 			_check(messages.output.text == final and not messages.is_processing(), "停止後に重複・再描画なし " + note)
 			_check(board.shot == before and board.get_edit_history() == history, "作品と取り消し履歴を維持 " + note)
 			board.free()
+
+
+# 選択待ち／決定補間の画素だけを既存の情報パネル試験に追加する。
+func _choice_hist_expect(ok: bool, desc: String, actual := "") -> bool:
+	_check(ok, desc + (" " + actual if not actual.is_empty() else ""))
+	return ok
+
+
+func _choice_hist_sample() -> void:
+	await create_timer(0.31).timeout
+	await _settle()
+
+
+# editor_cutscene_choice_play の2.5秒待機、決定後1000ms、4秒の目印を再利用。
+func _choice_hist_test_shot() -> Dictionary:
+	var entry := HistogramChoice.default_item(0, 1, "north", "A")
+	entry.goto = "branch"
+	entry.plate = {"width":360.0, "height":170.0, "radius":0.0, "color":"#ffffffff"}
+	var colors := {"normal":"#ff0000ff", "hover":"#00ff00ff", "selected":"#0000ffff"}
+	for mode: String in ["normal", "hover", "selected"]:
+		var look: Dictionary = entry.looks[mode]
+		look.x = 960.0
+		look.y = 540.0
+		look.rotation = 0.0
+		look.scale = 1.0
+		look.opacity = 1.0
+		look.color = colors[mode]
+		look.easing = "linear"
+		look.duration = 1.0 if mode == "selected" else 0.0
+	return {"duration":6.0, "layer_order":"free",
+		"tracks":[{"id":"choice-probe", "kind":"choice", "layer":1,
+			"start":2.0,"end":2.5,"properties":{"preview_pick":0,"default_index":0,"preview_wait":0.5},
+			"keys":{},"items":[entry]}],
+		"markers":[{"name":"branch","time":4.0,"kind":"label"}]}
+
+func _choice_hist_probe(owner: Control, stage: Vector2) -> Color:
+	var view := owner.get_viewport()
+	var viewport_size := view.get_visible_rect().size
+	var img := view.get_texture().get_image()
+	if img == null or img.is_empty() or viewport_size.x <= 0.0 or viewport_size.y <= 0.0:
+		return Color.TRANSPARENT
+	var local_to_surface: Transform2D = owner.get_global_transform_with_canvas() * owner._stage_view()
+	var p := Vector2i((local_to_surface * stage) * Vector2(img.get_size()) / viewport_size)
+	if not Rect2i(Vector2i.ZERO, img.get_size()).has_point(p):
+		return Color.TRANSPARENT
+	return img.get_pixelv(p)
+
+func _choice_hist_same_rgb(a: Color,b: Color) -> bool:
+	return a.a > 0.99 and maxi(absi(a.r8 - b.r8), maxi(absi(a.g8 - b.g8),absi(a.b8 - b.b8))) <= 2
+
+func _choice_hist_total_channels(graph: Control) -> bool:
+	if graph.channels.size() != 4:
+		return false
+	for bins: PackedInt32Array in graph.channels:
+		if bins.size() != 256:
+			return false
+		var total := 0
+		for count: int in bins:
+			total += count
+		if total != 14400:
+			return false
+	return true
+
+func _choice_hist_assert_graph(board: Board, graph: Control, desc: String, expected: Color, target := false) -> void:
+	await _choice_hist_sample()
+	if not _choice_hist_expect(graph.is_visible_in_tree() and graph._surface != null, desc + " 表示と描画面"):
+		return
+	var sample_at := Vector2(1060, 540)
+	var source: Color = _choice_hist_probe(board._canvas, sample_at)
+	var observed := _choice_hist_probe(graph._surface, sample_at)
+	if not _choice_hist_expect(_choice_hist_same_rgb(source, expected), desc + " 編集下見の画素", source.to_html()):
+		return
+	_choice_hist_expect(_choice_hist_total_channels(graph), desc + " 4段各14,400画素")
+	var in_bins := false
+	if graph.channels.size() == 4 and _choice_hist_same_rgb(observed, expected):
+		in_bins = graph.channels[1][observed.r8] > 0 and graph.channels[2][observed.g8] > 0 and graph.channels[3][observed.b8] > 0
+	_choice_hist_expect(_choice_hist_same_rgb(observed, source) and in_bins, ("選択状態 " if target else "対照 ") + desc,
+		"preview=" + source.to_html() + " histogram=" + observed.to_html())
+
+func _choice_hist_scenario(bounds: Vector2i) -> void:
+	root.size = bounds
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot(_choice_hist_test_shot())
+	board._set_playing(false)
+	board._panel_layout._set_open("histogram", true)
+	board._object_guide_mode.button_pressed = false
+	await _settle()
+	var graph: Control = board._panel_layout._panels.histogram
+	var state := [board.shot.duplicate(true),board.get_edit_history().duplicate(true),board.selected,board.is_edit_dirty()]
+	board.seek(2.10)
+	board._canvas.set_process(false)
+	await _choice_hist_assert_graph(board,graph,"通常 " + str(bounds),Color.RED)
+
+	board.seek(0.0)
+	board._process(2.60)
+	board._canvas.set_process(false)
+	if _choice_hist_expect(board._preview_clock.waiting and board._preview_hold.is_empty(), "編集下見が選択待機"):
+		var held_at: float = board.time
+		await _choice_hist_assert_graph(board,graph,"カーソル " + str(bounds),Color(0,1,0),true)
+		board._process(0.51)
+		board._canvas.set_process(false)
+		var frame: Dictionary = board._canvas.choice_frame("choice-probe")
+		if _choice_hist_expect(board._preview_clock.waiting and not board._preview_hold.is_empty()
+				and is_equal_approx(board.time, held_at) and not frame.is_empty(), "同じ時刻で決定補間に切り替え"):
+			board._canvas.advance_choice(0.5)
+			var expected := Color(String(board._canvas.choice_look(frame.track,0).color))
+			if _choice_hist_expect(expected.g8 >= 125 and expected.g8 <= 130 and expected.b8 >= 125 and expected.b8 <= 130,
+					"決定補間の中央", expected.to_html()):
+				await _choice_hist_assert_graph(board, graph, "決定補間 " + str(bounds), expected, true)
+				if graph._surface != null:
+					var primary: Dictionary = board._canvas.choice_look(frame.track, 0)
+					var sampled: Dictionary = graph._surface.choice_look(frame.track, 0)
+					_choice_hist_expect(graph._surface._choice_motion == null and sampled == primary
+						and not is_same(sampled, primary), "動きを共有せず同じ途中値をコピー")
+				_choice_hist_expect(is_equal_approx(board.time,held_at) and Color(String(board._canvas.choice_look(frame.track,0).color)) == expected,
+					"採取で下見時刻／途中色を二重に進めない")
+		board._process(1.1)
+		board._canvas.set_process(false)
+		await _choice_hist_sample()
+		_choice_hist_expect(not board._preview_clock.waiting and is_equal_approx(board.time,4.0)
+			and board._canvas._choice_state.is_empty() and _choice_hist_total_channels(graph), "待機解除と目印移動で初期化")
+	board.seek(2.10)
+	board._canvas.set_process(false)
+	await _choice_hist_assert_graph(board,graph,"解除後の通常 " + str(bounds),Color.RED)
+	if bounds.x == 1920:
+		await _choice_hist_independent_player(board, graph)
+	_choice_hist_expect([board.shot,board.get_edit_history(),board.selected,board.is_edit_dirty()] == state,
+		"作品、選択、状態、履歴が不変")
+	board.queue_free()
+	await _settle()
+
+
+# 編集下見の選択待ちと異なる時刻で、もう片方の下見を表示しておく。
+func _choice_hist_independent_player(board: Board, graph: Control) -> void:
+	var layout: Variant = board._panel_layout
+	layout._set_open("player", true)
+	await _settle()
+	layout._detach("player")
+	await _settle()
+	var player: Variant = board._scene_player
+	if not _choice_hist_expect(player.is_visible_in_tree() and player.get_window() != root,
+			"非連動のシーン再生を別窓に表示"):
+		return
+	player.follow = false
+	var edit_before := board.time
+	player.scrub.value = 2.20
+	var edit_unchanged := is_equal_approx(board.time, edit_before)
+	await _settle()
+	var player_window: Window = player.get_window()
+	var address := Vector2(1060, 540)
+	if not _choice_hist_expect(is_equal_approx(player.scrub.value, 2.20)
+			and is_equal_approx(player.surface.seconds, 2.20)
+			and edit_unchanged and is_equal_approx(board.time, edit_before)
+			and _choice_hist_same_rgb(_choice_hist_probe(player.surface, address), Color.RED),
+			"別窓の2.20秒は通常色で、シークは編集時刻を動かさない"):
+		return
+	var shown := String(player.clock.text)
+	var current_state := [board.shot.duplicate(true), board.get_edit_history().duplicate(true), board.selected, board.is_edit_dirty()]
+	board.seek(0.0)
+	board._process(2.60)
+	board._canvas.set_process(false)
+	if _choice_hist_expect(board._preview_clock.waiting and is_equal_approx(board.time, 2.50),
+			"編集下見だけが2.50秒で待機"):
+		await _choice_hist_assert_graph(board, graph, "編集2.50秒を集計、別再生は2.20秒", Color(0, 1, 0), true)
+		_choice_hist_expect(is_equal_approx(player.scrub.value, 2.20)
+			and is_equal_approx(player.surface.seconds, 2.20) and player.clock.text == shown
+			and player.get_window() == player_window and is_equal_approx(board.time, 2.50)
+			and _choice_hist_same_rgb(_choice_hist_probe(player.surface, address), Color.RED),
+			"別の下見の時刻・窓・画素を変えない")
+	_choice_hist_expect([board.shot, board.get_edit_history(), board.selected, board.is_edit_dirty()] == current_state,
+		"別の下見と集計の操作で作品・選択・履歴を変えない")
+	layout._integrate("player")
+	layout._set_open("player", false)
+	await _settle()

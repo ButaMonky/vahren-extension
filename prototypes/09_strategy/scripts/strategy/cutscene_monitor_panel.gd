@@ -5,6 +5,39 @@ extends VBoxContainer
 
 const LogSettings := preload("cutscene_log_settings.gd")
 const PopupStyle := preload("cutscene_popup_style.gd")
+
+# 集計側では選択肢の動きを再生せず、編集側が描こうとしている値だけを使う。
+class HistogramSurface extends "res://scripts/strategy/cutscene_canvas.gd":
+	var _sample_choice_track := ""
+	var _sample_choice_looks: Array[Dictionary] = []
+
+	func copy_choice_frame(source: Variant) -> void:
+		var id := String(source._choice_state.get("track", ""))
+		if id.is_empty() and _sample_choice_track.is_empty():
+			return
+		var looks: Array[Dictionary] = []
+		if not id.is_empty():
+			var frame: Dictionary = source.choice_frame(id)
+			if frame.is_empty():
+				id = ""
+			else:
+				var track: Dictionary = frame.track
+				for index in track.get("items", []).size():
+					var appearance: Dictionary = source.choice_look(track, index)
+					looks.append(appearance.duplicate(true))
+		if id == _sample_choice_track and looks == _sample_choice_looks:
+			return
+		_sample_choice_track = id
+		_sample_choice_looks = looks
+		_redraw_choice()
+
+	func choice_look(track: Dictionary, index: int) -> Dictionary:
+		if not _sample_choice_track.is_empty() and track.get("id") == _sample_choice_track \
+				and index >= 0 and index < _sample_choice_looks.size():
+			return _sample_choice_looks[index]
+		return super.choice_look(track, index)
+
+
 # 行の種類 → 行の色。AviUtl2 の既定の6色に合わせる。
 const LOG_COLORS := {
 	"verbose": Color("cccccc"), "info": Color("ffffff"), "script": Color("7fff7f"),
@@ -219,7 +252,7 @@ func _process(delta: float) -> void:
 				release_frame()
 				return
 			if _surface == null:
-				_surface = preload("res://scripts/strategy/cutscene_canvas.gd").new()
+				_surface = HistogramSurface.new()
 				_surface.editor_backdrop = canvas.editor_backdrop
 				_target.add_child(_surface)
 				_surface.size = Vector2(_target.size)
@@ -232,6 +265,7 @@ func _process(delta: float) -> void:
 			var clock := timing.duplicate()
 			clock["play_loops"] = false
 			_surface.seek(board.time, false, clock)
+			_surface.copy_choice_frame(canvas)
 			_target.render_target_update_mode = SubViewport.UPDATE_ONCE
 			_pending = true
 			RenderingServer.frame_post_draw.connect(_sample, CONNECT_ONE_SHOT)
