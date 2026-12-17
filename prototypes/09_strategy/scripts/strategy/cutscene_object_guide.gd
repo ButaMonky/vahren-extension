@@ -169,6 +169,8 @@ func _rotation_hit_radius(item: Dictionary, single: bool) -> float:
 
 # 選んだ物のアンカーのうち、押した所にいちばん近いもの。手前の物を先に見る。
 func _anchor_at(point: Vector2) -> Dictionary:
+	if selected.size() >= 100:
+		return _anchor_at_many(point)
 	var best := {}
 	var vertex_limit := (ANCHOR_POINT_SIZE * 0.5 + 3.0) / _pixel_scale()
 	var limit := INF
@@ -184,6 +186,43 @@ func _anchor_at(point: Vector2) -> Dictionary:
 				best = {"id": item.id, "part": "vertex", "index": corner}
 		if points.has("rotate"):
 			var distance := point.distance_to(points.rotate)
+			if distance <= minf(limit, _rotation_hit_radius(item, group.size() == 1)):
+				limit = distance
+				best = {"id": item.id, "part": "rotate"}
+	return best
+
+
+# たくさん選んだときだけ、現在の入力向けに順序付き候補と最初の形状を集める。
+func _anchor_at_many(point: Vector2) -> Dictionary:
+	var selected_ids := {}
+	for id in selected:
+		selected_ids[id] = true
+	var first_geometry := {}
+	var group: Array[Dictionary] = []
+	for item in items:
+		var id: String = item.id
+		if not selected_ids.has(id):
+			continue
+		group.append(item)
+		# 同じIDがあれば _item と同じ、最初に描画一覧に現れた形状。
+		if not first_geometry.has(id):
+			first_geometry[id] = item
+
+	var best := {}
+	var vertex_limit := (ANCHOR_POINT_SIZE * 0.5 + 3.0) / _pixel_scale()
+	var limit := INF
+	for i in range(group.size() - 1, -1, -1):
+		var item := group[i]
+		var geometry: Dictionary = first_geometry[item.id]
+		if geometry.has("scale"):
+			var quad: PackedVector2Array = geometry.quad
+			for corner in quad.size():
+				var distance := point.distance_to(quad[corner])
+				if distance <= minf(limit, vertex_limit):
+					limit = distance
+					best = {"id": item.id, "part": "vertex", "index": corner}
+		if show_rotation and geometry.has("rotation_x"):
+			var distance := point.distance_to(_pivot(geometry))
 			if distance <= minf(limit, _rotation_hit_radius(item, group.size() == 1)):
 				limit = distance
 				best = {"id": item.id, "part": "rotate"}
