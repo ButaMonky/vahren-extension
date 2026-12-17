@@ -1,6 +1,8 @@
 # プレビュー編集のスクロール量は作品や再生用カメラに含めない。
 extends "cutscene_canvas.gd"
 
+const RectClip := preload("cutscene_preview_rectangular_clip.gd")
+
 var pan := Vector2.ZERO
 
 
@@ -20,6 +22,7 @@ func current_pan() -> Vector2:
 # 作品や再生用の姿勢には書かず、対象があるときだけ下見の表示分を複製する。
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
 	preload("cutscene_preview_fade.gd").apply(frame, shot, _inside_composition)
+	RectClip.stamp(frame, shot, _inside_composition)
 	var grayscale: Array = frame.pose.grayscale_regions
 	if not _inside_composition and not grayscale.is_empty() and float(grayscale[0].pose.strength) > 0.0:
 		# 作品の辞書は同じまま変わるため、描く範囲を毎回の下見の姿勢に値で残す。
@@ -96,6 +99,9 @@ static func _uses_default_color_correction_options(effect: Dictionary) -> bool:
 
 # 色ごとの SVG 再生成を避ける。白い図形に元の α を残し、描画時に RGB と帯の不透明度を一度だけ掛ける。
 func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
+	if frame.pose.has(RectClip.MARK) and not _upper_member(frame):
+		_draw_rectangular_clip(frame, view, camera, painter)
+		return
 	if not frame.pose.has("_preview_tint") or _upper_member(frame):
 		super._draw_portrait(frame, view, camera, painter)
 		return
@@ -111,3 +117,32 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	var region: Rect2 = art.region
 	painter.draw_set_transform_matrix(view * _portrait_pose_transform(frame.pose, camera))
 	painter.draw_texture_rect_region(art.texture, Rect2(-art.foot, region.size), region, tint)
+
+
+# 元のテクスチャと支点はそのまま、見える矩形だけを従来と同じ1回の描画で出す。
+func _draw_rectangular_clip(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
+	var texture: Texture2D
+	var source: Rect2
+	var foot: Vector2
+	var light := 1.0
+	if frame.has("figure"):
+		var art := _frame_clip_art(frame)
+		if art.is_empty():
+			return
+		texture = art.texture
+		source = art.region
+		foot = art.foot
+	else:
+		texture = _texture(frame.source)
+		if texture == null:
+			return
+		var extent := texture.get_size()
+		source = Rect2(Vector2.ZERO, extent)
+		foot = extent * Vector2(0.5, 1.0)
+		light = 1.0 - clampf(float(frame.pose.silhouette) / 100.0, 0.0, 1.0)
+	var plan := RectClip.slice(source, Rect2(-foot, source.size), frame.pose[RectClip.MARK])
+	if plan.is_empty():
+		return
+	painter.draw_set_transform_matrix(view * _portrait_pose_transform(frame.pose, camera))
+	var ink := Color(light, light, light, clampf(frame.pose.opacity, 0.0, 1.0))
+	painter.draw_texture_rect_region(texture, plan.destination, plan.source, ink, false, true)
