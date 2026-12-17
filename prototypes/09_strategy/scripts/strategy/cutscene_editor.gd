@@ -4492,7 +4492,12 @@ class MediaDropJob extends RefCounted:
 			if extension in Canvas.IMAGE_EXTENSIONS:
 				problem = Canvas.asset_problem("portrait", path)
 			elif extension in Canvas.AUDIO_EXTENSIONS:
-				var seconds := Canvas.probe_audio_length(path, _is_cancelled)
+				var wave_once := {}
+				if extension == "wav" and paths.size() == 1 and capacity > 0 and not wav_view.is_empty():
+					wave_once = WavPrepared.new().prepare_single_read(path, wav_view, _is_cancelled)
+					if _is_cancelled():
+						break
+				var seconds := Canvas.probe_audio_length(path, _is_cancelled) if wave_once.is_empty() else float(wave_once.seconds)
 				if seconds <= 0.0:
 					problem = Canvas.ExternalAudio.MISSING_PROBLEM if Canvas.missing_audio_decoder(path) \
 						else "音声を開けませんでした　" + path.get_file()
@@ -4503,6 +4508,8 @@ class MediaDropJob extends RefCounted:
 					break
 				entry.audio = path
 				entry.audio_duration = seconds
+				if not wave_once.is_empty():
+					entry.wav_prepared = wave_once
 			elif extension in PsdImport.EXTENSIONS:
 				var layered := PsdImport.read(path, _is_cancelled)
 				problem = String(layered.problem)
@@ -4532,7 +4539,9 @@ class MediaDropJob extends RefCounted:
 			var direct: String = String(entry.get("source", ""))
 			# 既存分類・検査が済んだ、元ファイルのWAVだけ。変換物には追加しない。
 			if direct == entry.get("audio", "") and not entry.has("clip") and not entry.has("folder"):
-				var ready := WavPrepared.new().prepare(direct, wav_view, wav_previous, _is_cancelled)
+				var ready: Dictionary = entry.get("wav_prepared", {})
+				if ready.is_empty():
+					ready = WavPrepared.new().prepare(direct, wav_view, {}, _is_cancelled)
 				if not ready.is_empty() and absf(float(ready.seconds) - float(entry.audio_duration)) < 0.001:
 					entry.wav_prepared = ready
 					entry.wav_view = wav_view
