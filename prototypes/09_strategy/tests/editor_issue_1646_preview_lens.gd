@@ -25,9 +25,13 @@ func _run() -> void:
 	var fit := root.get_node("ScreenFit")
 	if root.size_changed.is_connected(fit.fit):
 		root.size_changed.disconnect(fit.fit)
+	var vertex_only := "--wheel-vertex-hover-only" in OS.get_cmdline_user_args()
 	for extent in [Vector2i(1920,1080),Vector2i(1366,768)]:
 		root.size = extent
 		root.content_scale_size = extent
+		await _check_wheel_vertex_hover(extent)
+		if vertex_only:
+			continue
 		await _settle()
 		var board := Board.new()
 		root.add_child(board)
@@ -142,6 +146,102 @@ func _run() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(ops.path))
 	print("虫眼鏡 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed>0))
+
+
+# ウィンドウ位置や実画素を読まない頂点確認だけは、隔離headlessでも同じGUI経路へ送れる。
+func _wait_vertex_layout() -> void:
+	if DisplayServer.get_name() == "headless":
+		for frame in 3:
+			await process_frame
+	else:
+		await _settle()
+
+
+# 軸が中央へ戻る縮小と、ポインター地点が保たれる拡大を同じ選択と入力経路で比べる。
+func _check_wheel_vertex_hover(extent: Vector2i) -> void:
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board._show_aux_bars(true)
+	var image := Image.create_empty(180,180,false,Image.FORMAT_RGBA8)
+	image.fill(Color.CORAL)
+	var texture := ImageTexture.create_from_image(image)
+	var guide := board._object_guide
+	const ID := "lens-wheel-vertex"
+	const SOURCE := "lens-wheel-vertex-memory.png"
+	for centered: bool in [true,false]:
+		var zoom := 25 if centered else 100
+		var wanted_zoom := 23 if centered else 110
+		var tag := "%s / %d→%d%%" % [str(extent), zoom, wanted_zoom]
+		var x := 1410.0 if centered else 960.0
+		var y := 670.0 if centered else 590.0
+		board.edit_shot({"duration": 4.0, "layer_order": "free", "tracks": [
+			{"id": ID, "kind": "portrait", "layer": 1, "source": SOURCE, "start": 0.0, "end": 4.0,
+				"properties": {"x": x, "y": y, "scale": 1.0}}]})
+		board.select_track(0)
+		board.seek(1.25)
+		board._set_preview_percent(zoom)
+		await _wait_vertex_layout()
+		board._canvas._textures[SOURCE] = texture
+		board._sync_object_guide(board._current())
+		await _wait_vertex_layout()
+		var handles: Dictionary = guide.handle_points(ID)
+		_check(handles.has("vertices"), tag + " 頂点を持つ選択枠")
+		if not handles.has("vertices"):
+			continue
+		var vertices: PackedVector2Array = handles.vertices
+		var local_to_window: Transform2D = guide.get_global_transform_with_canvas()
+		var center: Vector2 = local_to_window * ((vertices[0] + vertices[2]) * 0.5)
+		_move(root, center, 0)
+		_mouse(root, center, MOUSE_BUTTON_LEFT)
+		_mouse(root, center, MOUSE_BUTTON_LEFT, false)
+		await _wait_vertex_layout()
+		var old_corner: Vector2 = vertices[2]
+		var pointer: Vector2 = local_to_window * old_corner
+		_move(root, pointer, 0)
+		await _wait_vertex_layout()
+		var old_hover := {"id": ID, "part": "vertex", "index": 2}
+		var focused := root.gui_get_focus_owner()
+		_check(guide._hover == old_hover and focused == guide, tag + " 頂点ホバーと通常の編集フォーカス")
+		var original := board.shot.duplicate(true)
+		var history := board.get_edit_history()
+		var time := board.time
+		var dirty := board.is_edit_dirty()
+		var moved: Array[int] = []
+		var motion := func(event: InputEvent):
+			if event is InputEventMouseMotion:
+				moved.append(1)
+		guide.gui_input.connect(motion)
+		var wheel := MOUSE_BUTTON_WHEEL_DOWN if centered else MOUSE_BUTTON_WHEEL_UP
+		_mouse(root, pointer, wheel, true, true)
+		_mouse(root, pointer, wheel, false, true)
+		await _wait_vertex_layout()
+		guide.gui_input.disconnect(motion)
+		_check(board._canvas.editor_percent == wanted_zoom and moved.is_empty(), tag + " ポインター移動なしで拡縮")
+		var actual: Dictionary = guide._anchor_at(old_corner)
+		var new_corner: Vector2 = guide.handle_points(ID).vertices[2]
+		var distance: float = (new_corner-old_corner).length() * root.get_stretch_transform().x.length()
+		_check((actual.is_empty() and distance > 7.0) if centered else (actual == old_hover and distance < 0.05),
+			tag + " 拡縮後の頂点とポインターの位置は独立に一致または離脱")
+		_check(guide._hover == actual, tag + " 強調は止まっているポインターの現在の頂点に一致")
+		_check(board.shot == original and board.get_edit_history() == history and board.time == time
+			and board.is_edit_dirty() == dirty and guide.selected == PackedStringArray([ID])
+			and root.gui_get_focus_owner() == focused, tag + " 作品・履歴・時刻・変更印・選択とフォーカスを維持")
+		for down: bool in [true,false]:
+			var key := InputEventKey.new()
+			key.keycode = KEY_RIGHT
+			key.physical_keycode = KEY_RIGHT
+			key.pressed = down
+			root.push_input(key)
+		await _wait_vertex_layout()
+		var nudged := original.duplicate(true)
+		nudged.tracks[0].properties.x += 1
+		var one_edit: bool = board.shot == nudged and board.time == time and board.get_edit_history().position == history.position + 1
+		var restored := board.undo_edit()
+		_check(one_edit and restored and board.shot == original and board.is_edit_dirty() == dirty
+			and board.get_edit_history().position == history.position and board.can_redo_edit(),
+			tag + " 通常の右キーが1px動かしUndoは1回だけ")
+	board.free()
 
 
 # 中ボタンを離さずに拡縮し、次の移動が拡縮後の表示位置から始まることを確認する。

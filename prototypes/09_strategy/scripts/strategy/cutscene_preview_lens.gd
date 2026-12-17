@@ -134,6 +134,11 @@ func _surface_input(event: InputEvent, surface: Control) -> void:
 			var target := clampi(roundi(current * (1.1 if up else 0.9)), 10, 4000)
 			var anchor: Vector2 = event.position - canvas.size * 0.5
 			board._set_preview_percent(target, anchor + (canvas.current_pan() - anchor) * target / current)
+			# 収まった軸が中央に戻ると、マウスを動かさなくても選択枠の頂点が離れる。
+			var guide: Control = board._object_guide
+			if surface == guide and guide._hover.get("part") == "vertex":
+				var hovered: Dictionary = guide._anchor_at(event.position)
+				guide._set_hover(hovered if hovered.get("part") == "vertex" else {})
 			# 中ドラッグ中は、端の制限を反映した拡縮後の位置から移動を続ける。
 			if _panning:
 				_start = event.position
