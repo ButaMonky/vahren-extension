@@ -3,6 +3,7 @@ extends RefCounted
 
 const Canvas := preload("cutscene_canvas.gd")
 const Cuts := preload("cutscene_sample.gd")
+const Attached := preload("cutscene_attached_effects.gd")
 const IN := "effect_57_01"
 const OUT := "effect_57_02"
 const TARGETS := ["portraits", "texts", "backgrounds"]
@@ -27,17 +28,35 @@ static func apply(frame: Dictionary, shot: Dictionary, inside_composition := fal
 			if opacity <= 0.0:
 				continue
 			var effects: Array = track.attached_effects
-			if effects.size() != 1 or not effects[0].enabled or effects[0].filter_name != "フェード" \
-					or not _ordinary(entry, track):
+			var fade: Variant = effects[0] if effects.size() == 1 else null
+			# 複数付加を確認するのは通常図形の新しい経路だけ。単独や別素材は従来のまま。
+			if effects.size() > 1 and track.kind == Cuts.FRAME_CLIP and entry.has("figure") \
+					and entry.figure.get("type", "背景") != "背景":
+				fade = _only_enabled_fade(effects)
+			if fade == null or not fade.enabled or fade.filter_name != "フェード" or not _ordinary(entry, track):
 				continue
 			if not checked_path:
 				for band: Dictionary in shot.get("tracks", []):
 					if band.kind in CONTROLS:
 						return
 				checked_path = true
-			var factor := _opacity_at(track, effects[0].properties, at)
+			var factor := _opacity_at(track, fade.properties, at)
 			if factor < 1.0:
 				entry.pose.opacity = opacity * factor
+
+
+# 明示OFFの付加は数えない。有効2件目・別種・不正があれば従来の描画に戻す。
+static func _only_enabled_fade(effects: Array) -> Variant:
+	var picked: Variant = null
+	for item: Variant in effects:
+		if not item is Dictionary or not item.get("enabled") is bool:
+			return null
+		if not item.enabled:
+			continue
+		if picked != null or item.get("kind") != Attached.Filters.EFFECT or item.get("filter_name") != "フェード":
+			return null
+		picked = item
+	return picked if picked != null and Attached.valid(effects) else null
 
 
 # 別の絵・時計・合成面を作る経路は変更しない。
