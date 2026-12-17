@@ -1642,9 +1642,12 @@ class Timeline extends Control:
 		if workbench._display == 0 and tempo.handle(self, event):
 			accept_event()
 			return
+		var point_band_before: int = workbench.selected
 		if workbench._display == 0 and _points.handle(self, event):
 			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-				workbench._layer_cursor = -1
+				# 選択済み帯の中間点は、段選択が無効なら帯本体の単押しと同じ段を保つ。
+				if select_layer_on_click or not focus_on_click or workbench.selected != point_band_before:
+					workbench._layer_cursor = -1
 				queue_redraw()
 			accept_event()
 			return
