@@ -30,11 +30,12 @@ func _expect(ok: bool, label: String) -> bool:
 	return ok
 
 
-func _wait(id: int, states: Array[StringName], ready_count := 0) -> Dictionary:
+func _wait(id: int, states: Array[StringName], ready_count := 0, pixel_bytes := -1) -> Dictionary:
 	var deadline := Time.get_ticks_msec() + 7000
 	while Time.get_ticks_msec() < deadline:
 		var data: Dictionary = _queue.status()
-		if data.get("request_id", 0) == id and data.get("state", &"") in states and int(data.ready_frames) >= ready_count:
+		if data.get("request_id", 0) == id and data.get("state", &"") in states and int(data.ready_frames) >= ready_count \
+				and (pixel_bytes < 0 or int(data.pixel_bytes) == pixel_bytes):
 			return data
 		OS.delay_usec(350)
 	return {}
@@ -104,7 +105,7 @@ func _win_inputs() -> Dictionary:
 
 func _alpha_cases(meta: Dictionary) -> void:
 	var id: int = _queue.request_alpha(meta.alpha, meta.ffmpeg, SIZE, F, V0, 0, 0)
-	var full := _wait(id, [&"reading", &"draining"], 2)
+	var full := _wait(id, [&"reading", &"draining"], 2, 2 * ALPHA_BYTES)
 	_expect(not full.is_empty() and full.pixel_bytes == 2 * ALPHA_BYTES, "二枠とも同じ ready に到達")
 	var old := _frame(id)
 	var generation: int = old.get("generation", -1)
@@ -134,8 +135,29 @@ func _alpha_cases(meta: Dictionary) -> void:
 		"偽のアルファタグは画素として返さない")
 
 
+func _active_zero_case(meta: Dictionary) -> void:
+	var reader: RefCounted = load(READER_PATH).new()
+	if not _expect(reader.open(meta.opaque, 0.0, SIZE, meta.ffmpeg) == OK, "通常の実デコーダーで0枠試験を開始"):
+		return
+	for i in 12:
+		_expect(reader.pump_with_slot_limit(0) == OK, "読取中の0枠要求")
+	var status: Dictionary = reader.stats()
+	_expect(status.state == &"reading" and status.buffered_bytes == 0 and status.queued_frames == 0 \
+		and status.decoded_frames == 0 and status.diagnostic_bytes == 0, "0枠では子が稼働中でもpipeを消費しない")
+	var deadline := Time.get_ticks_msec() + 3500
+	while Time.get_ticks_msec() < deadline and reader.stats().queued_frames == 0:
+		reader.pump_with_slot_limit(1)
+		OS.delay_usec(350)
+	var frame: Dictionary = reader.take_frame()
+	_expect(frame.get("pixels", PackedByteArray()).size() == OPAQUE_BYTES and frame.get("index", -1) == 0,
+		"正対照の1枠で最初の実フレームが届く")
+	reader.cancel()
+
+
 func _mp4_cases(meta: Dictionary) -> void:
 	var id: int = _queue.request_mp4(meta.opaque, meta.ffmpeg, SIZE, 0.0)
+	var full := _wait(id, [&"reading", &"draining"], 4, 4 * OPAQUE_BYTES)
+	_expect(not full.is_empty() and full.pixel_bytes == 4 * OPAQUE_BYTES, "通常4枠満杯で過剰に組み立てない")
 	var frames := 0
 	while true:
 		var frame := _frame(id)
@@ -144,6 +166,7 @@ func _mp4_cases(meta: Dictionary) -> void:
 		_expect(frame.format == &"yuv420p" and frame.pixels.size() == OPAQUE_BYTES and frame.index == frames \
 			and not frame.has("pts") and not frame.has("generation"), "通常I420の順序と時刻非生成")
 		if frames == 0:
+			_expect(_queue.acquire().is_empty() and _queue.status().ready_frames == 3, "通常でも貸出中は同じ4枠を守る")
 			var h := HashingContext.new()
 			h.start(HashingContext.HASH_SHA256)
 			h.update(frame.pixels)
@@ -157,6 +180,9 @@ func _mp4_cases(meta: Dictionary) -> void:
 
 
 func _run() -> void:
+	_termination_gate_case(false)
+	_termination_gate_case(true)
+	_fraction_case()
 	var reader: RefCounted = load(READER_PATH).new()
 	if not _expect(reader.has_method("pump_with_slot_limit") and ResourceLoader.exists(QUEUE_PATH), "追加入口"):
 		quit(1)
@@ -172,6 +198,7 @@ func _run() -> void:
 	_expect(stop > 0 and not _wait(stop, [&"stopped"]).is_empty(), "停止を非同期で完了")
 	var meta := _win_inputs()
 	if not meta.is_empty():
+		_active_zero_case(meta)
 		_alpha_cases(meta)
 		_mp4_cases(meta)
 		_real_media = true
@@ -188,3 +215,182 @@ func _run() -> void:
 	_expect(joined and _queue.status().get("state", &"") == &"closed", "停止後だけスレッドを回収")
 	print("PREVIEW_QUEUE ", JSON.stringify({"checks": _checks, "errors": _errors, "windows_media": _real_media}))
 	quit(int(not _errors.is_empty()))
+
+# 管理下の実行ファイルをわざと止め損ねる代わりに、Reader境界の状態だけを制御する。
+class ScriptedReader extends RefCounted:
+	var lock := Mutex.new()
+	var openings: Array[StringName] = []
+	var phase := &"idle"
+	var reason := &""
+	var exit_code := -1
+	var alpha := false
+	var finish_allowed := false
+	var zero_stop_polls := 0
+	var fail_confirmation := false
+	var synthetic_pts := false
+	var rows: Array[Dictionary] = []
+	var index := 0
+
+	func open(_src: String, _time: float, _size: Vector2i, _executable: String) -> Error:
+		return _begin(&"mp4")
+
+	func open_alpha_webm(_src: String, _size: Vector2i, _executable: String, _f: int,
+			_v0: int, _t: int, _p: int) -> Error:
+		return _begin(&"alpha")
+
+	func _begin(kind: StringName) -> Error:
+		lock.lock()
+		openings.push_back(kind)
+		lock.unlock()
+		alpha = kind == &"alpha"
+		phase = &"reading" if alpha else &"error"
+		reason = &"" if alpha else &"decoder_exit"
+		exit_code = -1 if alpha else 7
+		index = 0
+		rows.clear()
+		return OK
+
+	func count() -> int:
+		lock.lock()
+		var result := openings.size()
+		lock.unlock()
+		return result
+
+	func stopping_polls() -> int:
+		lock.lock()
+		var count := zero_stop_polls
+		lock.unlock()
+		return count
+
+	func permit_exit() -> void:
+		lock.lock()
+		finish_allowed = true
+		lock.unlock()
+
+	func pump_with_slot_limit(limit: int) -> Error:
+		if phase == &"stopping":
+			lock.lock()
+			var allowed := finish_allowed
+			zero_stop_polls += int(limit == 0)
+			lock.unlock()
+			if allowed:
+				phase = &"error" if fail_confirmation else &"cancelled"
+				reason = &"stop_unconfirmed" if fail_confirmation else &""
+			return OK
+		if phase == &"reading" and synthetic_pts and rows.size() < limit:
+			if index < 3:
+				var ts := [[0, 1, 3000], [1, 1, 3000], [2, 1, 3000]][index] as Array
+				rows.push_back({"pts": ts[0], "time_base_num": ts[1], "time_base_den": ts[2],
+					"pixels": PackedByteArray([index + 1]), "generation": 1})
+				index += 1
+			else:
+				phase = &"eof"
+				exit_code = 0
+		return OK
+
+	func cancel() -> void:
+		rows.clear()
+		phase = &"stopping" if alpha else &"cancelled"
+		reason = &""
+		exit_code = -1
+
+	func stats() -> Dictionary:
+		return {"state": phase, "failure": reason, "exit_code": exit_code,
+			"queued_frames": rows.size(), "buffered_bytes": rows.size()}
+
+	func take_frame() -> Dictionary:
+		return {} if rows.is_empty() else rows.pop_front()
+
+
+class TestQueue extends "res://scripts/strategy/cutscene_video_preview_queue.gd":
+	var scripted := ScriptedReader.new()
+
+	func _new_reader() -> RefCounted:
+		return scripted
+
+
+func _reclaim_test_queue() -> bool:
+	_queue.request_close()
+	var deadline := Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < deadline:
+		if _queue.reclaim():
+			return true
+		OS.delay_msec(1)
+	return false
+
+
+func _termination_gate_case(expect_failure: bool) -> void:
+	var temporary := TestQueue.new()
+	var reader := temporary.scripted
+	reader.fail_confirmation = expect_failure
+	_queue = temporary
+	if not _expect(_queue.start() == OK, "専用Readerの障害対照を開始"):
+		return
+	var start: int = _queue.request_alpha("", "", SIZE, 0, 0, 0, 0)
+	_expect(not _wait(start, [&"reading"]).is_empty() and reader.count() == 1, "透過の旧子だけ起動")
+	var replacement: int = _queue.request_mp4("", "", SIZE, 0.0)
+	# 許可前の実際の0枠退出ポーリングを、時間でなく件数で観測する。
+	var deadline := Time.get_ticks_msec() + 3500
+	while reader.stopping_polls() < 2 and Time.get_ticks_msec() < deadline:
+		OS.delay_usec(350)
+	var during: Dictionary = _queue.status()
+	_expect(reader.stopping_polls() >= 2 and during.request_id == replacement and reader.count() == 1 \
+		and _queue.acquire().is_empty(),
+		"退出確認中は通常の子を起動しない")
+	reader.permit_exit()
+	var regular := _wait(replacement, [&"error", &"open_rejected"])
+	if expect_failure:
+		_expect(not regular.is_empty() and regular.failure == &"stop_unconfirmed" and reader.count() == 1,
+			"透過退出未確認で通常の新規起動を阻止")
+		var again: int = _queue.request_alpha("", "", SIZE, 0, 0, 0, 0)
+		var alpha := _wait(again, [&"reading", &"error", &"open_rejected"])
+		_expect(not alpha.is_empty() and alpha.failure == &"stop_unconfirmed" and reader.count() == 1,
+			"同じ未確認で透過の新規起動も阻止")
+		var stop: int = _queue.request_stop()
+		var still_unsafe := _wait(stop, [&"error", &"stopped"])
+		_expect(not still_unsafe.is_empty() and still_unsafe.failure == &"stop_unconfirmed" and reader.count() == 1,
+			"確認されないまま停止完了にしない")
+	else:
+		_expect(not regular.is_empty() and regular.failure == &"decoder_exit" and regular.exit_code == 7 \
+			and reader.count() == 2, "透過が既に退出した正対照は通常を1回起動して自身の失敗を伝える")
+		var stop: int = _queue.request_stop()
+		var clean := _wait(stop, [&"stopped"])
+		_expect(not clean.is_empty() and clean.failure == &"" and clean.exit_code == -1,
+			"通常デコーダーの旧失敗を新しい停止IDに移さない")
+	_expect(_reclaim_test_queue(), "障害対照スレッドの回収")
+	_expect(_queue.status().state == (&"stop_unconfirmed" if expect_failure else &"closed"),
+		"回収時の物理退出未確認を失わない")
+
+
+func _fraction_case() -> void:
+	var temporary := TestQueue.new()
+	temporary.scripted.synthetic_pts = true
+	temporary.scripted.permit_exit()
+	_queue = temporary
+	if not _expect(_queue.start() == OK, "有理PTSの対照を開始"):
+		return
+	var timeline: int = _queue.request_alpha("", "", SIZE, 0, 0, 0, 0)
+	var ready := _wait(timeline, [&"reading", &"draining"], 2)
+	_expect(not ready.is_empty(), "整数境界試験に2枚が到着")
+	var first: Dictionary = _queue.acquire(0)
+	_expect(not first.is_empty() and first.pts == 0 and first.source_us == 0, "厳密等値の初枚は表示")
+	_release(first)
+	var early: Dictionary = _queue.acquire(333)
+	_expect(early.is_empty(), "333⅓usは整数333usの時点でまだ表示しない")
+	_release(early)
+	var due: Dictionary = _queue.acquire(334)
+	_expect(not due.is_empty() and due.pts == 1 and due.time_base_den == 3000 and due.source_us == 334,
+		"334usから表示し元の分数PTSは変えない")
+	_release(due)
+	var reverse: int = _queue.request_alpha("", "", SIZE, 0, 0, 333, 0, true)
+	var still := _frame(reverse)
+	_expect(not still.is_empty() and still.pts == 0 and still.following_source_us == 334,
+		"停止位置333usにも先の333⅓usを選ばない")
+	_release(still)
+	_expect(_reclaim_test_queue(), "時刻対照スレッドの回収")
+	var edge := {"pts": 333, "time_base_num": 1, "time_base_den": 1000000}
+	_expect(temporary._frame_source_us(edge) == 333, "有理変換の整数等値はずらさない")
+	var high := {"pts": 9223372036854700000, "time_base_num": 1000000000, "time_base_den": 1}
+	_expect(temporary._frame_source_us(high) == 9223372036854775807, "大きな元PTSは負数に巻き戻さず飽和")
+	var fractional := {"pts": 999999999999999999, "time_base_num": 1, "time_base_den": 1000000000}
+	_expect(temporary._frame_source_us(fractional) == 1000000000000000, "上限近傍の整数マイクロ秒を厳密に判定")

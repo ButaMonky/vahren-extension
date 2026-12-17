@@ -280,6 +280,10 @@ func pump() -> void:
 func pump_with_slot_limit(slot_limit: int) -> Error:
 	if slot_limit < 0 or slot_limit > _queue_limit():
 		return ERR_INVALID_PARAMETER
+	if slot_limit == 0 and not _alpha_stop_pending:
+		if _state == &"reading":
+			_last_progress_msec = Time.get_ticks_msec()
+		return OK
 	_pump_with_limit(slot_limit)
 	return OK
 

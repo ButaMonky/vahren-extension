@@ -3,6 +3,8 @@ extends RefCounted
 
 const VideoReader := preload("cutscene_video_frame_reader.gd")
 const MAX_MEDIA_US := 1000000000000000
+const MAX_I64 := 0x7fffffffffffffff
+const US_PER_SECOND := 1000000
 const PIPE_IDLE_USEC := 350
 
 var _lock := Mutex.new()
@@ -153,8 +155,22 @@ func _open(reader: RefCounted, task: Dictionary) -> Error:
 	return OK
 
 
+@warning_ignore("integer_division")
 func _frame_source_us(row: Dictionary) -> int:
-	return roundi(float(row.pts) * float(row.time_base_num) / float(row.time_base_den) * 1000000.0)
+	# 元PTSの整数usで表示可能な最初の時刻。丸めで未来の画素を先に表示しない。
+	# ReaderのNUT検査で pts >= 0、1 <= num, den <= 10^9。巨大なPTS×numを先に作らない。
+	var pts: int = row.pts
+	var num: int = row.time_base_num
+	var den: int = row.time_base_den
+	var major := pts / den
+	var remainder := (pts % den) * num
+	var extra_seconds := remainder / den
+	if major > (MAX_I64 / US_PER_SECOND - extra_seconds) / num:
+		return MAX_I64
+	var total := (major * num + extra_seconds) * US_PER_SECOND
+	var fraction := (remainder % den) * US_PER_SECOND
+	var partial := fraction / den + int(fraction % den != 0)
+	return MAX_I64 if total > MAX_I64 - partial else total + partial
 
 
 func _publish_ready(reader: RefCounted, count: int, active_id: int, cap: int) -> bool:
@@ -215,6 +231,8 @@ func _record(active_id: int, reader_data: Dictionary, open_error: Error, selecti
 			phase = selection
 		elif idle_command and phase != &"stopping":
 			phase = &"stopped"
+			reason = &""
+			exit_code = -1
 		elif phase == &"eof" and bytes > 0:
 			phase = &"draining"
 		_view = {"request_id": active_id, "state": phase, "failure": reason, "open_error": open_error,
@@ -224,17 +242,33 @@ func _record(active_id: int, reader_data: Dictionary, open_error: Error, selecti
 	return peak
 
 
+func _report_unconfirmed(id: int) -> void:
+	_lock.lock()
+	if id == _serial and not _closing:
+		_view = _initial_view(id, &"error")
+		_view["failure"] = &"stop_unconfirmed"
+		_view["open_error"] = ERR_BUSY
+		_view["pixel_bytes"] = _lease_bytes
+		_view["peak_pixel_bytes"] = _lease_bytes
+	_lock.unlock()
+
+
+func _new_reader() -> RefCounted:
+	return VideoReader.new()
+
+
 func _work() -> void:
-	var reader := VideoReader.new()
+	var reader := _new_reader()
 	var active_id := 0
 	var active_task: Dictionary = {}
 	var open_error := OK
 	var selection := &""
 	var candidate: Dictionary = {}
 	var peak := 0
+	var unsafe_alpha_exit := false
 	while true:
 		var request := _snapshot()
-		var st := reader.stats()
+		var st: Dictionary = reader.stats()
 		var replace: bool = request.closing or request.id != active_id
 		if replace:
 			candidate.clear()
@@ -249,14 +283,20 @@ func _work() -> void:
 				peak = _record(active_id, st, open_error, selection, 0, peak, active_task.is_empty())
 				OS.delay_usec(PIPE_IDLE_USEC)
 				continue
+		unsafe_alpha_exit = unsafe_alpha_exit or st.failure == &"stop_unconfirmed"
 		if request.closing:
 			_lock.lock()
-			_view = _initial_view(_serial, &"closed" if st.failure != &"stop_unconfirmed" else &"stop_unconfirmed")
-			_view["failure"] = st.failure
-			_view["exit_code"] = st.exit_code
+			_view = _initial_view(_serial, &"stop_unconfirmed" if unsafe_alpha_exit else &"closed")
+			if unsafe_alpha_exit:
+				_view["failure"] = &"stop_unconfirmed"
 			_view["pixel_bytes"] = _lease_bytes
 			_lock.unlock()
 			return
+		if unsafe_alpha_exit:
+			# 旧透過子の終了を確認できない場合、新規MP4もWebMもこの所有者から開かない。
+			_report_unconfirmed(request.id)
+			_wait_for_change()
+			continue
 		if request.id != active_id:
 			if st.state == &"eof":
 				reader.cancel()
