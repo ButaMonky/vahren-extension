@@ -256,9 +256,16 @@ func _draw() -> void:
 	var add_at := Vector2(size.x - 58, 12)
 	draw_rect(Rect2(add_at - Vector2(5, 1), Vector2(10, 2)), Color.WHITE)
 	draw_rect(Rect2(add_at - Vector2(1, 5), Vector2(2, 10)), Color.WHITE)
-	draw_rect(Rect2(size.x - 41, 11, 10, 2), Color.WHITE)
+	draw_rect(Rect2(size.x - 41, 11, 10, 2), _scene_minus_ink())
 	for dy in [-4, 4]:
 		draw_line(Vector2(size.x - 18, 12 - dy), Vector2(size.x - 10, 12 + dy), Color.WHITE, 2.5, true)
+
+
+# 現在の独立面の行が見えるときだけ、既存の削除操作が使える。
+func _scene_minus_ink() -> Color:
+	if rows.has(-1) and not board._navigation.current_scene(board).is_empty():
+		return Color.WHITE
+	return Color("999999")
 
 
 func _draw_scene(font: Font, row: int, index: int, y: int) -> void:
