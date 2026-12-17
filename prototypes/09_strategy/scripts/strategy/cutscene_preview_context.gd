@@ -89,7 +89,7 @@ static func open(hovered: Control, board: Variant) -> bool:
 				_disabled(options, label)
 	menu.add_submenu_node_item("オプション", options)
 	layout.append_menu(menu, "preview")
-	layout._show_popup(menu, "preview")
+	_show_preview_menu(board, menu)
 	return true
 
 
@@ -127,6 +127,12 @@ static func _open_transport(board: Control) -> void:
 	menu.set_item_checked(menu.item_count - 1, true)
 	menu.set_item_disabled(menu.item_count - 1, true)
 	preload("cutscene_popup_style.gd").apply(menu)
+	_show_preview_menu(board, menu)
+
+
+static func _show_preview_menu(board: Control, menu: PopupMenu) -> void:
+	# ポップアップへ解放が届くと、元の音量ボタンには解放が戻らない。
+	board._preview_row.volume._cancel()
 	board._panel_layout._show_popup(menu, "preview")
 
 
