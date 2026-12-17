@@ -6760,12 +6760,15 @@ func _edit_interval(value: float, id: String, prop: String, field: PropertySlide
 	if prop == channel:
 		if prop == "x" and track.kind == Cuts.FRAME_CLIP and track.has("figure") \
 				and not track.has("frame_source") and not field.held:
-			var first: Array = keys[MovementMenu.interval(keys, _key_time(track))]
-			if first.size() <= 2 or String(first[2]) == "linear":
-				# 隣の数値をクリックしたときは、同じ行をそのまま入力に使う。
-				var paired: PropertySlider = _property_rows[prop].input
-				_refresh_x_interval_details.call_deferred(id, paired.get_instance_id())
-				return
+			var side := field.get_index()
+			var edited_first := index - side
+			if side in [0, 1] and edited_first == MovementMenu.interval(keys, _key_time(track)):
+				var first: Array = keys[edited_first]
+				if first.size() <= 2 or String(first[2]) == "linear":
+					# 同じ区間内で隣の数値を押したときだけ、入力中の行を残す。
+					var paired: PropertySlider = _property_rows[prop].input
+					_refresh_x_interval_details.call_deferred(id, paired.get_instance_id())
+					return
 		_property_details_dirty = true
 		if _group_view.is_empty():
 			_refresh_property_details.call_deferred()

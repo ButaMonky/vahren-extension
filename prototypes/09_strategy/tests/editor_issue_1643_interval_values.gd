@@ -3,8 +3,9 @@ extends "res://tests/editor_issue_1642_inspector_time.gd"
 
 
 func _run() -> void:
-	if OS.get_cmdline_user_args().has("--x-interval-handoff-only"):
-		await _handoff_run()
+	var args := OS.get_cmdline_user_args()
+	if args.has("--x-interval-handoff-only") or args.has("--x-interval-boundary-only"):
+		await _handoff_run(args.has("--x-interval-boundary-only"))
 		print("区間の左右入力 成功 %d 件、失敗 %d 件" % [passed, failed])
 		quit(int(failed > 0))
 		return
@@ -258,18 +259,29 @@ func _handoff_one(extent: Vector2i, side: int, mode: String) -> void:
 	_handoff_assert_model(initial, side, first_text, second_text, expected_first, 1, label + " second commit", defect)
 	# 旧版でも最初だけが記録された状態を正常に1回のUndoで戻せるかを分ける。
 	var actual_undos: int = _handoff_board.get_edit_history().position
+	var intermediate := initial.duplicate(true)
+	if actual_undos == 2:
+		intermediate.tracks[0].keys.x[side][1] = first_text.to_float()
 	for n in actual_undos:
 		_handoff_test(_handoff_board.undo_edit(), label + " Undo " + str(n+1))
+		if n == 0 and actual_undos == 2:
+			var after_undo := _handoff_board.get_edit_history()
+			_handoff_test(_handoff_board.shot == intermediate and after_undo.position == 1 and after_undo.labels.size() == 2,
+				label + " 1回目のUndoは第2入力だけを戻す")
 	_handoff_test(_handoff_board.shot == initial and _handoff_board.get_edit_history().position == 0, label + " exact original restored")
 	for n in actual_undos:
 		_handoff_test(_handoff_board.redo_edit(), label + " Redo " + str(n+1))
+		if n == 0 and actual_undos == 2:
+			var after_redo := _handoff_board.get_edit_history()
+			_handoff_test(_handoff_board.shot == intermediate and after_redo.position == 1 and after_redo.labels.size() == 2,
+				label + " 1回目のRedoは第1入力だけを復元")
 	if not has_focus and defect:
 		_handoff_assert_model(initial, side, first_text, second_text, expected_first, 0, label + " original one-edit redo")
 	else:
 		_handoff_assert_model(initial, side, first_text, second_text, expected_first, 1, label + " current two-edit redo")
 	_handoff_cases += 1
 
-func _handoff_run() -> void:
+func _handoff_run(boundary_only := false) -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.gui_embed_subwindows = true
 	root.size = Vector2i(1920,1080)
@@ -281,10 +293,14 @@ func _handoff_run() -> void:
 	for extent: Vector2i in [Vector2i(1920,1080), Vector2i(1366,768)]:
 		root.size = extent
 		await _handoff_settle()
-		for side in [0,1]:
-			for mode in ["switch","enter","escape","invalid","other_detail"]:
-				await _handoff_one(extent,side,mode)
-		await _handoff_outside(extent)
+		if not boundary_only:
+			for side in [0,1]:
+				for mode in ["switch","enter","escape","invalid","other_detail"]:
+					await _handoff_one(extent,side,mode)
+			await _handoff_outside(extent)
+		for first_side in [0, 1]:
+			await _handoff_cross_interval(extent, first_side, true)
+			await _handoff_cross_interval(extent, first_side, false)
 	_handoff_board.free()
 	print("左右連続入力: ケース=", _handoff_cases, " 対照=", _handoff_checked - _handoff_control_fail, "/", _handoff_checked,
 		" 修正対象=", _handoff_want - _handoff_gaps, "/", _handoff_want, " 合成入力")
@@ -341,3 +357,43 @@ func _handoff_outside(extent: Vector2i) -> void:
 	_handoff_test(_handoff_board.get_edit_history().position == 1
 		and is_equal_approx(float(_handoff_board.shot.tracks[0].keys.x[0][1]), 321.25),
 		label + " 旧行の確定は一件のみ")
+
+
+# 再生位置が別の補間区間へ移れば、旧欄の入力は旧キーにだけ書き、手渡しの保護は行わない。
+func _handoff_cross_interval(extent: Vector2i, first_side: int, nonlinear_first: bool) -> void:
+	var doc := _handoff_shot()
+	doc.tracks[0].keys.x[0][2] = "in" if nonlinear_first else "linear"
+	doc.tracks[0].keys.x[1][2] = "linear" if nonlinear_first else "in"
+	_handoff_board.edit_shot(doc)
+	_handoff_board.select_track(0)
+	_handoff_board.seek(0.4)
+	_handoff_board._open_property_details("x", false)
+	await _handoff_settle()
+	var label := "%s 跨ぐ %s→%s 側%d" % [extent, doc.tracks[0].keys.x[0][2], doc.tracks[0].keys.x[1][2], first_side]
+	var initial := _handoff_board.shot.duplicate(true)
+	var first := _handoff_endpoint(first_side)
+	var start_key_time: float = first.key_time
+	var first_bar: Control = first.bar
+	_handoff_press(first_bar.get_global_rect().get_center())
+	await _handoff_settle()
+	_handoff_test(first.get_line_edit().has_focus(), label + " 旧欄の入力開始")
+	var new_value := "321.25" if first_side == 0 else "377.25"
+	_handoff_type(new_value)
+	_handoff_test(first.get_line_edit().text == new_value, label + " 旧欄の未確定文字")
+	_handoff_board.seek(1.25)
+	await _handoff_settle()
+	_handoff_test(first.key_time == start_key_time and is_equal_approx(_handoff_board.time, 1.25),
+		label + " 旧入力のキー時刻は固定")
+	var other := _handoff_endpoint(1 - first_side)
+	var old_id := other.get_instance_id()
+	var other_bar: Control = other.bar
+	_handoff_press(other_bar.get_global_rect().get_center())
+	await _handoff_settle()
+	var rebuilt := _handoff_endpoint(1 - first_side)
+	_handoff_test(rebuilt.get_instance_id() != old_id and not rebuilt.get_line_edit().has_focus(),
+		label + " 別区間への移動では従来の詳細更新", true)
+	var expected := initial.duplicate(true)
+	expected.tracks[0].keys.x[first_side][1] = new_value.to_float()
+	_handoff_test(_handoff_board.shot == expected and _handoff_board.get_edit_history().position == 1
+		and is_equal_approx(_handoff_board.time, 1.25), label + " 凍結した旧キーだけを確定")
+	_handoff_test(_handoff_board.undo_edit() and _handoff_board.shot == initial, label + " 一度で取り消し")
