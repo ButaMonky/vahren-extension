@@ -133,7 +133,11 @@ func _update_frame(at: float, timing := {}) -> void:
 	var waiting := running and bool(board._preview_clock.waiting)
 	play.tooltip_text = board.TEXT_RESUME_WAIT if waiting else ("一時停止" if running else "再生")
 	play.text = "Ⅱ" if running and not waiting else "▶"
-	surface.seek(at, false, timing)
+	var visual_timing: Dictionary = timing
+	if bool(timing.get("play_loops", false)):
+		visual_timing = timing.duplicate(false)
+		visual_timing.erase("play_loops")
+	surface.seek(at, false, visual_timing)
 
 
 # 連動を外した状態では手元の下見だけを送る。
