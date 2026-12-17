@@ -19,6 +19,14 @@ func current_pan() -> Vector2:
 # 一時的な描画色で停止中の明るさ・コントラスト・彩度の変更を親の差分判定に渡す。
 # 作品や再生用の姿勢には書かず、対象があるときだけ下見の表示分を複製する。
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
+	var grayscale: Array = frame.pose.grayscale_regions
+	if not _inside_composition and not grayscale.is_empty() and float(grayscale[0].pose.strength) > 0.0:
+		# 作品の辞書は同じまま変わるため、描く範囲を毎回の下見の姿勢に値で残す。
+		# 発光の子画面にも親から同じ今回の姿勢を渡す。共有・個別の再生用Canvasは変更しない。
+		var region: Dictionary = grayscale[0].track.region
+		var rect := Rect2(region.x, region.y, region.width, region.height)
+		if rect.is_finite():
+			grayscale[0].pose["_preview_grayscale_rect"] = Rect2(Vector2.ZERO, FRAME).intersection(rect)
 	if _inside_composition or frame.pose.portraits.is_empty() or (not frame.pose.glow_regions.is_empty() and _has_glow(frame.pose.glow_regions)):
 		return super._apply_frame(frame, resolution, force)
 	var preview := frame
