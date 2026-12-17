@@ -12,6 +12,7 @@ func _run() -> void:
 		root.size = extent
 		root.content_scale_size = extent
 		await _settle()
+		await _scene_minus_states()
 		var board := Board.new()
 		root.add_child(board)
 		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -113,4 +114,72 @@ func _held(panel: Control,row: int,code: Key,count := 1) -> void:
 	press.pressed = false
 	press.button_mask = 0
 	win.push_input(press,true)
+	await _settle()
+
+
+# 既存の見た目の判定だけを照合し、実クリックで以前からの動作も確認する。
+func _scene_minus_states() -> void:
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var model := {"duration":8.0, "layer_order":"free", "tracks":[], "editor_scenes":[
+		{"id":"a","shot":{"scene_name":"門","duration":8.0,"tracks":[],"scene_settings":{"label":"Town"}}},
+		{"id":"b","shot":{"scene_name":"原","duration":8.0,"tracks":[],"scene_settings":{"label":"Meadow"}}}]}
+	board.edit_shot(model)
+	var panel: Control = board._scenes
+	board._panel_layout._set_open("scenes",true)
+	await _settle()
+	_check(panel.rows.has(-1) and board._navigation.current_scene(board).is_empty(), "Rootと子の行を表示")
+	_check(_minus_ink(panel) == Color("999999"), "Rootの削除は無効色")
+	await _click_minus(panel)
+	_check(root.find_child("StorySceneDelete",true,false) == null and model.editor_scenes.size() == 2, "Rootの減号で削除しない")
+	board._navigation.enter(board,model.editor_scenes[1])
+	board.add_short_text()
+	board.select_track(-1)
+	await _settle()
+	_check(panel.rows.has(-1) and board.selected == -1 and not board._navigation.current_scene(board).is_empty(), "別場面を編集中で帯は未選択")
+	_check(_minus_ink(panel) == Color.WHITE, "編集中の独立面では減号が白")
+	panel._choose_label("Town")
+	await _settle()
+	_check(not panel.rows.has(-1) and not panel.rows.is_empty(), "絞り込みで編集中のシーンだけ一覧から外れる")
+	_check(_minus_ink(panel) == Color("999999"), "現在行が一覧から外れたときの減号は無効色")
+	await _click_minus(panel)
+	_check(root.find_child("StorySceneDelete",true,false) == null and model.editor_scenes.size() == 2, "非表示の現在行を減号で削除しない")
+	panel._choose_label(null)
+	await _settle()
+	await _click_minus(panel)
+	var dialog := root.find_child("StorySceneDelete",true,false) as Window
+	_check(is_instance_valid(dialog) and dialog._cancel.has_focus(), "有効の減号から従来の確認を開く")
+	if dialog:
+		await _key_in_window(dialog,KEY_ESCAPE)
+	_check(model.editor_scenes.size() == 2 and board._scene_title() == "原", "確認の取消後も現在面を維持")
+	board._panel_layout._detach("scenes")
+	await _settle()
+	_check(panel.get_window() != root and panel.rows.has(-1) and _minus_ink(panel) == Color.WHITE, "分離後も選べる減号は白")
+	board._panel_layout._integrate("scenes")
+	board._navigation.back_to(board,0)
+	await _settle()
+	_check(panel.get_window() == root and _minus_ink(panel) == Color("999999"), "統合しRootへ戻ると再び無効色")
+	board.free()
+	await _settle()
+
+
+# 修正前の一覧描画は状態を見ず白を指定していた。
+func _minus_ink(panel: Control) -> Color:
+	if not panel.has_method("_scene_minus_ink"):
+		return Color.WHITE
+	return panel._scene_minus_ink()
+
+
+func _click_minus(panel: Control) -> void:
+	var at := panel.get_global_transform_with_canvas() * Vector2(panel.size.x - 36.0,12.0)
+	var host := panel.get_window()
+	for pressed in [true,false]:
+		var event := InputEventMouseButton.new()
+		event.position = at
+		event.global_position = at
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = pressed
+		event.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+		host.push_input(event,true)
 	await _settle()
