@@ -6827,7 +6827,33 @@ func _edit_interval(value: float, id: String, prop: String, field: PropertySlide
 					return
 		_property_details_dirty = true
 		if _group_view.is_empty():
+			if prop == "x" and track.kind == "text" and not field.held and not _playing \
+					and _band_selection.size() <= 1 and BandGroups.group_of(track).is_empty():
+				var text_side := field.get_index()
+				var text_first := index - text_side
+				if text_side in [0, 1] and text_first >= 0 and text_first == MovementMenu.interval(keys, _key_time(track)):
+					var start_key: Array = keys[text_first]
+					if start_key.size() <= 2 or String(start_key[2]) == "linear":
+						var text_row: PropertySlider = _property_rows[prop].input
+						_refresh_after_text_fold_press.call_deferred(id, time, text_row.get_instance_id())
+						return
 			_refresh_property_details.call_deferred()
+
+
+# 確定時に同じ見出しが押された場合、そのボタンの通常解放の後で作り直す。
+func _refresh_after_text_fold_press(id: String, at: float, row_id: int) -> void:
+	if not _property_details_dirty or not _group_view.is_empty():
+		return
+	var row := instance_from_id(row_id) as PropertySlider
+	if row != null and row.is_inside_tree() and not _playing and time == at and _current().get("id") == id \
+			and channel == "x" and _property_rows.get("x", {}).get("input") == row \
+			and _inspector.hold_text_fold_pointer(id):
+		var again := _refresh_after_text_fold_press.bind(id, at, row_id)
+		var tree := get_tree()
+		if tree != null and not tree.process_frame.is_connected(again):
+			tree.process_frame.connect(again, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+		return
+	_refresh_property_details()
 
 
 # 直線移動Xの入力でだけ、同じ行の端点から焦点が抜けるまで詳細欄の再構築を待つ。
