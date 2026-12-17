@@ -14,3 +14,57 @@ func _stage_view() -> Transform2D:
 func current_pan() -> Vector2:
 	var view := _stage_view()
 	return view.origin - (size - FRAME * view.x.x) * 0.5
+
+
+# 帯が同じ辞書のままでも、停止中の明るさ変更を親の差分判定に渡す。
+# 作品や再生用の姿勢には書かず、対象があるときだけ下見の表示分を複製する。
+func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
+	if _inside_composition or frame.pose.portraits.is_empty() or (not frame.pose.glow_regions.is_empty() and _has_glow(frame.pose.glow_regions)):
+		return super._apply_frame(frame, resolution, force)
+	var preview := frame
+	var portraits: Array = frame.pose.portraits
+	for i in portraits.size():
+		var item: Dictionary = portraits[i]
+		if not item.has("figure") or not item.get("track", {}).has("attached_effects"):
+			continue
+		var effects: Array = item.track.attached_effects
+		if effects.size() != 1 or not effects[0].enabled or effects[0].filter_name != "色調補正":
+			continue
+		var value := float(effects[0].properties.filter_00_01)
+		if value == 100.0 or _needs_portrait_surface(item) or item.track.has("trail") or item.has("trail_key") or item.has("trails"):
+			continue
+		var flags := Cuts.heading_flags(item.track)
+		if flags.upper or flags.light or item.track.has("mask") or frame.get("clip_runs", {}).has(item.id):
+			continue
+		if frame.pose.get("clip_masks", []).any(func(run: Dictionary) -> bool: return item.id in run.targets):
+			continue
+		if is_same(preview, frame):
+			preview = frame.duplicate()
+			preview.pose = frame.pose.duplicate()
+			preview.pose.portraits = portraits.duplicate()
+		var copy := item.duplicate()
+		copy.pose = item.pose.duplicate()
+		var c: Color = copy.pose.get("color", Color.WHITE)
+		var gain := value / 100.0
+		copy.pose["_preview_tint"] = Color(minf(c.r * gain, 1.0), minf(c.g * gain, 1.0), minf(c.b * gain, 1.0))
+		preview.pose.portraits[i] = copy
+	return super._apply_frame(preview, resolution, force)
+
+
+# 色ごとの SVG 再生成を避ける。白い図形に元の α を残し、描画時に RGB と帯の不透明度を一度だけ掛ける。
+func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
+	if not frame.pose.has("_preview_tint") or _upper_member(frame):
+		super._draw_portrait(frame, view, camera, painter)
+		return
+	var mask := frame.duplicate()
+	mask.pose = frame.pose.duplicate()
+	var color: Color = frame.pose.get("color", Color.WHITE)
+	mask.pose.color = Color(1, 1, 1, color.a)
+	var art := _frame_clip_art(mask)
+	if art.is_empty():
+		return
+	var tint: Color = frame.pose._preview_tint
+	tint.a = clampf(frame.pose.opacity, 0.0, 1.0)
+	var region: Rect2 = art.region
+	painter.draw_set_transform_matrix(view * _portrait_pose_transform(frame.pose, camera))
+	painter.draw_texture_rect_region(art.texture, Rect2(-art.foot, region.size), region, tint)
