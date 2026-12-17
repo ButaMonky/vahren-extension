@@ -34,6 +34,7 @@ var _right_origin := Vector2.INF
 var _right_scroll := 0.0
 var _right_moved := false
 var _right_object := ""
+var _right_object_shot: Dictionary = {}
 var _right_marker: Variant = null
 var _right_marker_shot: Dictionary = {}
 var _frame_first := 0
@@ -57,6 +58,7 @@ func setup(editor: Control, id: String) -> void:
 	visibility_changed.connect(_cancel_scene)
 	visibility_changed.connect(func():
 		_right_origin = Vector2.INF
+		_right_object_shot = {}
 		if panel_id == "markers":
 			_clear_right_marker())
 	resized.connect(_resize_bar)
@@ -403,6 +405,7 @@ func _list_pointer(event: InputEvent) -> bool:
 			_right_origin = event.position
 			if panel_id == "objects":
 				_right_object = _object_at(event.position)
+				_right_object_shot = board.shot
 			elif panel_id == "markers":
 				_right_marker = _marker_at(event.position)
 				_right_marker_shot = board.shot
@@ -411,11 +414,14 @@ func _list_pointer(event: InputEvent) -> bool:
 		elif _right_origin != Vector2.INF:
 			var start := _right_origin
 			_right_origin = Vector2.INF
+			var object_shot := _right_object_shot
+			_right_object_shot = {}
 			var marker: Variant = _right_marker
 			var marker_shot := _right_marker_shot
 			_clear_right_marker()
 			if not _right_moved and start.distance_to(event.position) < 4.0:
-				if panel_id == "objects" and _object_at(start) != _right_object:
+				# 別の編集面では、同じ帯IDでも元の右押下を使わない。
+				if panel_id == "objects" and (not is_same(board.shot, object_shot) or _object_at(start) != _right_object):
 					return true
 				if panel_id == "markers":
 					var current: Variant = _marker_at(start)
@@ -429,6 +435,7 @@ func _list_pointer(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion and _right_origin != Vector2.INF:
 		if not event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 			_right_origin = Vector2.INF
+			_right_object_shot = {}
 			_clear_right_marker()
 			return false
 		var delta: Vector2 = event.position - _right_origin
