@@ -90,6 +90,7 @@ func _run() -> void:
 			continue
 		_check(dialog.size == Vector2i(446,367) and dialog.title == "シーンの設定","設定窓の実寸")
 		_check(dialog.fields.title.text == "Root" and dialog.fields.title.has_selection(),"Rootを選択")
+		_check_dialog_focus_ink(dialog, "Root", true)
 		dialog.fields.title.text = "取消"
 		dialog.close_requested.emit()
 		await _settle()
@@ -107,6 +108,7 @@ func _run() -> void:
 		_check(board._status.left.ends_with("91 / 480") and board.time == 1.5 and model.tracks == before.tracks,"時刻と帯")
 		dialog = await _settings(board,false)
 		_check(dialog.fields.title.text == "Sample" and dialog.fields.label.text == "Test" and dialog.fields.width.text == "1280" and dialog.fields.height.text == "720","再表示")
+		_check_dialog_focus_ink(dialog, "再表示", true)
 		var capture := OS.get_environment("VAHREN_BAND_CAPTURE")
 		if not capture.is_empty():
 			dialog.get_texture().get_image().save_png(capture.replace(".png","-%d.png"%extent.y))
@@ -133,6 +135,7 @@ func _run() -> void:
 		await _settle()
 		dialog = await _settings(board,false)
 		_check(dialog.get_parent() == panel.get_window() and dialog.fields.rate.text == "23.976","独立窓と小数レート")
+		_check_dialog_focus_ink(dialog, "独立窓", true)
 		dialog.fields.label.text = "朝方"
 		dialog.fields.title.text_submitted.emit("朝")
 		await _settle()
@@ -142,3 +145,18 @@ func _run() -> void:
 		board.free()
 	print("シーン設定 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed > 0))
+
+# 名前枠と文字選択を別に確認し、他欄まで同じ色へ変えていないことも確かめる。
+func _check_dialog_focus_ink(dialog: Window, tag: String, editing: bool) -> void:
+	var title: LineEdit = dialog.fields.title
+	var label: LineEdit = dialog.fields.label
+	var title_focus := title.get_theme_stylebox("focus") as StyleBoxFlat
+	var label_focus := label.get_theme_stylebox("focus") as StyleBoxFlat
+	var title_normal := title.get_theme_stylebox("normal") as StyleBoxFlat
+	_check(title.has_focus() and title.has_selection(), tag + " 名前欄に既存の焦点と選択")
+	_check(title_focus.border_color == Color("646464" if editing else "1874cb")
+		and not title_focus.draw_center and title_focus.get_border_width(SIDE_TOP) == 1,
+		tag + " 名前欄のフォーカス枠色")
+	_check(title.get_theme_color("selection_color") == Color("0078d7"), tag + " 文字の青い選択色を維持")
+	_check(title_normal.border_color == Color("888888") and label_focus.border_color == Color("1874cb"),
+		tag + " 非焦点の名前枠とラベルの焦点枠を維持")
