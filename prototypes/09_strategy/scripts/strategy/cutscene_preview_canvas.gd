@@ -2,6 +2,7 @@
 extends "cutscene_canvas.gd"
 
 const RectClip := preload("cutscene_preview_rectangular_clip.gd")
+const Orientation := preload("cutscene_preview_orientation_flip.gd")
 
 var pan := Vector2.ZERO
 
@@ -23,6 +24,7 @@ func current_pan() -> Vector2:
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
 	preload("cutscene_preview_fade.gd").apply(frame, shot, _inside_composition)
 	RectClip.stamp(frame, shot, _inside_composition)
+	Orientation.stamp(frame, shot, _inside_composition)
 	var grayscale: Array = frame.pose.grayscale_regions
 	if not _inside_composition and not grayscale.is_empty() and float(grayscale[0].pose.strength) > 0.0:
 		# 作品の辞書は同じまま変わるため、描く範囲を毎回の下見の姿勢に値で残す。
@@ -102,6 +104,9 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	if frame.pose.has(RectClip.MARK) and not _upper_member(frame):
 		_draw_rectangular_clip(frame, view, camera, painter)
 		return
+	if frame.pose.has(Orientation.MARK) and not _upper_member(frame):
+		_draw_orientation_flip(frame, view, camera, painter)
+		return
 	if not frame.pose.has("_preview_tint") or _upper_member(frame):
 		super._draw_portrait(frame, view, camera, painter)
 		return
@@ -146,3 +151,27 @@ func _draw_rectangular_clip(frame: Dictionary, view: Transform2D, camera: Transf
 	painter.draw_set_transform_matrix(view * _portrait_pose_transform(frame.pose, camera))
 	var ink := Color(light, light, light, clampf(frame.pose.opacity, 0.0, 1.0))
 	painter.draw_texture_rect_region(texture, plan.destination, plan.source, ink, false, true)
+
+
+# 反転専用の画像や別の描画面を作らず、いつもの素材を一回だけ描く。
+func _draw_orientation_flip(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
+	var pose: Dictionary = frame.pose
+	var placement := view * _portrait_pose_transform(pose, camera)
+	var bits: int = pose[Orientation.MARK]
+	var alpha := clampf(float(pose.opacity), 0, 1)
+	if frame.has("figure"):
+		var art := _frame_clip_art(frame)
+		if art.is_empty():
+			return
+		var area := Rect2(-art.foot, art.region.size)
+		painter.draw_set_transform_matrix(placement * Orientation.reflection(area, bits))
+		painter.draw_texture_rect_region(art.texture, area, art.region, Color(1, 1, 1, alpha))
+		return
+	var texture := _texture(frame.source)
+	if texture == null:
+		return
+	var extent := texture.get_size()
+	var draw_area := Rect2(-extent * Vector2(0.5, 1.0), extent)
+	var light := 1.0 - clampf(float(pose.silhouette) / 100.0, 0.0, 1.0)
+	painter.draw_set_transform_matrix(placement * Orientation.reflection(draw_area, bits))
+	painter.draw_texture(texture, draw_area.position, Color(light, light, light, alpha))

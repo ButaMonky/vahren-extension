@@ -320,7 +320,7 @@ func _draw_object(font: Font, row: int, index: int, y: int, selected: Dictionary
 	var active := selected.has(track.id)
 	var width := _width()
 	if active or row == _hover:
-		draw_rect(Rect2(1, y, width - 2, LIST_ROW - 2), Color("7070bc") if active else Color("606060"))
+		draw_rect(Rect2(1, y, width - 2, LIST_ROW - 2), Color("7070c0") if active else Color("606060"))
 	_draw_kind(track.kind, y)
 	draw_string(font, Vector2(26, y + 18), board._object_label(track), HORIZONTAL_ALIGNMENT_LEFT, width - 74, 14)
 	var x := width - 42
