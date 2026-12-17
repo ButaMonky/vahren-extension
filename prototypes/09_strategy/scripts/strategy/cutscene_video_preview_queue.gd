@@ -84,7 +84,7 @@ func release(lease_id: int) -> bool:
 		_lease = 0
 		_lease_bytes = 0
 		_lease_serial = 0
-		if _closing and _view.get("state", &"") == &"closed":
+		if _closing and _view.get("state", &"") in [&"closed", &"stop_unconfirmed"]:
 			_view["pixel_bytes"] = 0
 		_signal_locked()
 	_lock.unlock()
@@ -103,11 +103,12 @@ func status() -> Dictionary:
 # 終了を伝えるだけ。実際に既に終了したスレッドだけ reclaim() で回収する。
 func request_close() -> void:
 	_lock.lock()
-	_closing = true
-	_request = {}
-	_ready.clear()
-	_view = _initial_view(_serial, &"closing")
-	_signal_locked()
+	if not _closing:
+		_closing = true
+		_request = {}
+		_ready.clear()
+		_view = _initial_view(_serial, &"closing")
+		_signal_locked()
 	_lock.unlock()
 
 

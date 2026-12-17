@@ -183,6 +183,8 @@ func _run() -> void:
 	_termination_gate_case(false)
 	_termination_gate_case(true)
 	_fraction_case()
+	_finalization_case(false)
+	_finalization_case(true)
 	var reader: RefCounted = load(READER_PATH).new()
 	if not _expect(reader.has_method("pump_with_slot_limit") and ResourceLoader.exists(QUEUE_PATH), "追加入口"):
 		quit(1)
@@ -394,3 +396,30 @@ func _fraction_case() -> void:
 	_expect(temporary._frame_source_us(high) == 9223372036854775807, "大きな元PTSは負数に巻き戻さず飽和")
 	var fractional := {"pts": 999999999999999999, "time_base_num": 1, "time_base_den": 1000000000}
 	_expect(temporary._frame_source_us(fractional) == 1000000000000000, "上限近傍の整数マイクロ秒を厳密に判定")
+
+func _finalization_case(fail_confirmation: bool) -> void:
+	var temporary := TestQueue.new()
+	temporary.scripted.synthetic_pts = true
+	temporary.scripted.fail_confirmation = fail_confirmation
+	_queue = temporary
+	if not _expect(_queue.start() == OK, "終了反復と残貸出の対照を開始"):
+		return
+	var id: int = _queue.request_alpha("", "", SIZE, 0, 0, 0, 0)
+	var ready := _wait(id, [&"reading", &"draining"], 2)
+	_expect(not ready.is_empty(), "終了要求前に貸出画素を準備")
+	var loan: Dictionary = _queue.acquire()
+	_expect(loan.has("lease_id"), "終了要求の間だけ1画素枠を貸出中にする")
+	temporary.scripted.permit_exit()
+	_expect(_reclaim_test_queue(), "貸出中でも専用スレッドは回収可能")
+	var expected := &"stop_unconfirmed" if fail_confirmation else &"closed"
+	var terminal: Dictionary = _queue.status()
+	_expect(terminal.state == expected and terminal.pixel_bytes == 1,
+		"回収後も実際の終端と未返却の画素1枠を表示")
+	_release(loan)
+	var after_release: Dictionary = _queue.status()
+	_expect(after_release.state == expected and after_release.lease_request_id == 0 and after_release.pixel_bytes == 0,
+		"終端後の返却でもどちらの終端も保持して画素計上を0にする")
+	_queue.request_close()
+	_queue.request_close()
+	_expect(_queue.reclaim() and _queue.status().state == expected,
+		"終了要求を繰り返しても終端からclosingへ戻らない")
