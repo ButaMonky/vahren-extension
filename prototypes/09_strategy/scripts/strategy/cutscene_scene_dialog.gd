@@ -88,7 +88,9 @@ func _field(key: String, text: String, y: int, choices: Array = [], x := 134, w 
 		normal.border_width_right = 0
 	field.add_theme_stylebox_override("normal",normal)
 	field.add_theme_stylebox_override("read_only",_face("ffffff","888888",3))
-	var focus := _face("ffffff","1874cb",3)
+	# 設定を開いたときの名前欄だけ、実機の選択枠に合わせる。
+	var focus_border := "646464" if key == "title" and _editing else "1874cb"
+	var focus := _face("ffffff",focus_border,3)
 	focus.draw_center = false
 	field.add_theme_stylebox_override("focus",focus)
 	field.add_theme_color_override("font_placeholder_color",Color("444444"))
