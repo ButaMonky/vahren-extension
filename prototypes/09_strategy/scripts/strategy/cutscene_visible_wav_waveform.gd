@@ -48,6 +48,47 @@ func read_peaks(path: String, first_frame: int, end_frame: int, columns: int) ->
 	return result
 
 
+# 受理には使わない。既に確認した秒数を含め、確実に上限を超えるときだけ拒否する。
+func clearly_exceeds_drop_limit(path: String, confirmed_seconds: float, limit_seconds: float,
+		cancelled := Callable()) -> bool:
+	if path.get_extension().to_lower() != "wav" or path.begins_with("res://") \
+			or ProjectSettings.localize_path(path).begins_with("res://") \
+			or not is_finite(confirmed_seconds) or not is_finite(limit_seconds) \
+			or confirmed_seconds < 0.0 or limit_seconds <= 0.0 \
+			or (cancelled.is_valid() and cancelled.call()):
+		return false
+	var first := _drop_length_snapshot(path)
+	if first.is_empty() or confirmed_seconds + float(first.seconds) <= limit_seconds \
+			or (cancelled.is_valid() and cancelled.call()):
+		return false
+	# 1回目のパスと同じ名前でも、別のヘッダーであれば従来の音声検査に戻る。
+	return first == _drop_length_snapshot(path) and not (cancelled.is_valid() and cancelled.call())
+
+
+func _drop_length_snapshot(path: String) -> Dictionary:
+	var stamp := FileAccess.get_modified_time(path)
+	var file := FileAccess.open(path, FileAccess.READ)
+	if stamp == 0 or file == null:
+		return {}
+	var physical_end := file.get_length()
+	var riff := file.get_buffer(12)
+	if riff.size() != 12 or 8 + riff.decode_u32(4) != physical_end:
+		return {}
+	file.seek(0)
+	var metadata := PeakResult.new()
+	var chunks: Array[String] = []
+	var pcm_offset := _locate_pcm(file, metadata, chunks)
+	var close_end := file.get_length()
+	file.close()
+	if metadata.error != OK or metadata.frame_count == 0 or metadata.sample_rate < 8000 \
+			or metadata.sample_rate > 96000 or close_end != physical_end \
+			or FileAccess.get_modified_time(path) != stamp:
+		return {}
+	return {"seconds": float(metadata.frame_count) / metadata.sample_rate, "frames": metadata.frame_count,
+		"rate": metadata.sample_rate, "channels": metadata.channels, "data_offset": pcm_offset,
+		"size": physical_end, "mtime": stamp, "chunks": chunks,
+		"header_read": metadata.header_bytes_read + riff.size(), "pcm_read": metadata.pcm_bytes_read}
+
 # 読み取り数は要求した値ではなく、FileAccessが返したバイトから数える。
 func _read_header(file: FileAccess, result: PeakResult, byte_count: int) -> PackedByteArray:
 	var data := file.get_buffer(byte_count)
@@ -57,7 +98,7 @@ func _read_header(file: FileAccess, result: PeakResult, byte_count: int) -> Pack
 
 # ヘッダーだけを順に確認する。未知チャンクやPCMの本体はここでは読まない。
 @warning_ignore("integer_division")
-func _locate_pcm(file: FileAccess, result: PeakResult) -> int:
+func _locate_pcm(file: FileAccess, result: PeakResult, limit_chunks: Variant = null) -> int:
 	result.error = ERR_FILE_CORRUPT
 	var header := _read_header(file, result, 12)
 	if header.size() != 12:
@@ -85,6 +126,12 @@ func _locate_pcm(file: FileAccess, result: PeakResult) -> int:
 			return 0
 		var tag := chunk.slice(0, 4).get_string_from_ascii()
 		var size := chunk.decode_u32(4)
+		# 早期拒否では、既存デコーダが別途解釈するチャンクを対象にしない。
+		if limit_chunks != null:
+			if tag not in ["fmt ", "data", "JUNK"]:
+				result.error = ERR_FILE_UNRECOGNIZED
+				return 0
+			limit_chunks.append("%s:%d" % [tag, size])
 		var body := position + 8
 		var next_position := body + size + (size & 1)
 		if next_position > boundary:
