@@ -273,18 +273,30 @@ func _record_diagnostic(amount: int) -> bool:
 
 # 一度に少量だけ読み、満杯ではパイプに自然に待ってもらう。
 func pump() -> void:
+	_pump_with_limit(_queue_limit())
+
+
+# 独立キューの所有者が、手元に残せる枠数だけを渡す。既存の pump() は従来どおり。
+func pump_with_slot_limit(slot_limit: int) -> Error:
+	if slot_limit < 0 or slot_limit > _queue_limit():
+		return ERR_INVALID_PARAMETER
+	_pump_with_limit(slot_limit)
+	return OK
+
+
+func _pump_with_limit(slot_limit: int) -> void:
 	if _alpha_stop_pending:
 		_poll_alpha_stop()
 		return
 	if _state != &"reading" or _pid <= 0 or not _drain_diagnostic():
 		return
-	if _frames.size() >= _queue_limit():
+	if _frames.size() >= slot_limit:
 		_last_progress_msec = Time.get_ticks_msec()
 		return
 	var deadline := Time.get_ticks_usec() + MAX_PUMP_USEC
 	var remaining := MAX_PUMP_BYTES
 	for attempt in MAX_PUMP_READS:
-		if remaining <= 0 or _frames.size() >= _queue_limit() or Time.get_ticks_usec() >= deadline:
+		if remaining <= 0 or _frames.size() >= slot_limit or Time.get_ticks_usec() >= deadline:
 			break
 		var requested := _frame_bytes - _partial.size()
 		if _alpha:
