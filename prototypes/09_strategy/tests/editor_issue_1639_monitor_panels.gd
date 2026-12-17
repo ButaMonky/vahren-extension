@@ -95,10 +95,11 @@ func _run() -> void:
 	_check(not graph.is_processing(), "描画の更新停止")
 	board.free()
 	await _check_log_reopen()
+	await _check_log_restart_same_frame()
 	root.gui_embed_subwindows = true
 	await _choice_hist_scenario(Vector2i(1920, 1080))
 	await _choice_hist_scenario(Vector2i(1366, 768))
-	print("情報パネル 成功 %d 失敗 %d" % [passed, failed])
+	print("情報パネル 成功 %d 件、失敗 %d 件" % [passed, failed])
 	quit(int(failed > 0))
 
 
@@ -236,6 +237,82 @@ func _check_log_reopen() -> void:
 			_check(messages.output.text == final and not messages.is_processing(), "停止後に重複・再描画なし " + note)
 			_check(board.shot == before and board.get_edit_history() == history, "作品と取り消し履歴を維持 " + note)
 			board.free()
+
+
+# 停止と再開の間に処理フレームがなくても、前回のログだけを確定する。
+func _check_log_restart_same_frame() -> void:
+	for extent: Vector2i in [Vector2i(1920,1080),Vector2i(1366,768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		await _settle()
+		var board := Board.new()
+		root.add_child(board)
+		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		board.edit_shot({"duration":90.0,"layer_order":"free","tracks":[]})
+		var layout: Control = board._panel_layout
+		var log_panel: Control = board._edit_log
+		var player: Control = board._scene_player
+		layout._set_open("histogram",false)
+		layout._set_open("system",false)
+		layout._set_open("player",true)
+		for spanning in [false,true]:
+			for visible_at_stop in [false,true]:
+				if board._playing:
+					board.pause()
+				layout._set_open("log",true)
+				log_panel._action(1)
+				await _settle()
+				var state := board.shot.duplicate(true)
+				var history := board.get_edit_history().duplicate(true)
+				var label := "%s フレーム待ち=%s ログ表示=%s" % [extent, spanning, visible_at_stop]
+				if player.follow != visible_at_stop:
+					player._action(10)
+				log_panel.append_message("DOT6_LOG_A")
+				board._play_stop()
+				await _settle()
+				log_panel.append_message("DOT6_LOG_B","warn")
+				_check(board._playing and log_panel.output.text.count("DOT6_LOG_A")==1
+					and not log_panel.output.text.contains("DOT6_LOG_B"),label+" 前回の再生中はBを保留")
+				if not visible_at_stop:
+					layout._set_open("log",false)
+				var last_visible: String = log_panel.output.text
+				if visible_at_stop:
+					board._play_stop()
+				else:
+					board.pause()
+				_check(not board._playing, label + " 既存の停止または一時停止")
+				if not visible_at_stop:
+					_check(log_panel.output.text == last_visible, label + " 閉じている間は本文を再描画しない")
+				if spanning:
+					await _settle()
+				board._play_stop()
+				log_panel.append_message("DOT6_LOG_C","error")
+				if not visible_at_stop:
+					layout._set_open("log",true)
+				await _settle()
+				var shown: String = log_panel.output.text
+				var all_lines: String = log_panel.log_text()
+				_check(board._playing and log_panel.is_visible_in_tree() and shown.count("DOT6_LOG_A")==1
+					and not shown.contains("DOT6_LOG_C"),label+" 再開後のCは保留されたまま")
+				_check(shown.count("DOT6_LOG_B")==1 and shown.find("DOT6_LOG_B") > shown.find("DOT6_LOG_A"),
+					label+" 再開前のBは次の停止を待たず表示")
+				_check(all_lines.count("DOT6_LOG_A")==1 and all_lines.count("DOT6_LOG_B")==1
+					and all_lines.count("DOT6_LOG_C")==1,label+" コピー用の全文は3行とも保持")
+				board.pause()
+				await _settle()
+				var final: String = log_panel.output.text
+				_check(final.count("DOT6_LOG_A")==1 and final.count("DOT6_LOG_B")==1 and final.count("DOT6_LOG_C")==1
+					and final.find("DOT6_LOG_A")<final.find("DOT6_LOG_B") and final.find("DOT6_LOG_B")<final.find("DOT6_LOG_C"),
+					label+" 終了で重複なく順番どおり表示")
+				var editor_at: float = board.time
+				player.seek_frame(12.0)
+				_check(player.is_visible_in_tree() and player.follow == visible_at_stop
+					and is_equal_approx(player.surface.seconds, 12.0)
+					and is_equal_approx(board.time, 12.0 if visible_at_stop else editor_at), label + " 連動／独立のシーン再生操作を維持")
+				_check(board.shot==state and board.get_edit_history()==history and not log_panel.is_processing(),
+					label+" 作品・編集履歴は不変")
+		board.free()
+		await process_frame
 
 
 # 選択待ち／決定補間の画素だけを既存の情報パネル試験に追加する。
