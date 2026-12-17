@@ -32,6 +32,11 @@ func _check(ok: bool, label: String) -> void:
 # 表示メニューからの開閉と一覧の行を確認する。
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
+	if "--log-context-owner-only" in OS.get_cmdline_user_args():
+		await _check_log_context_owner()
+		print("ログメニュー 成功 %d 件、失敗 %d 件" % [passed, failed])
+		quit(int(failed > 0))
+		return
 	root.size = Vector2i(1920, 1080)
 	await _settle()
 	var board := Board.new()
@@ -99,6 +104,7 @@ func _run() -> void:
 	root.gui_embed_subwindows = true
 	await _choice_hist_scenario(Vector2i(1920, 1080))
 	await _choice_hist_scenario(Vector2i(1366, 768))
+	await _check_log_context_owner()
 	print("情報パネル 成功 %d 件、失敗 %d 件" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -489,3 +495,121 @@ func _choice_hist_independent_player(board: Board, graph: Control) -> void:
 	layout._integrate("player")
 	layout._set_open("player", false)
 	await _settle()
+
+
+# These cases use a real layout and menu; only the final selection signal is synthesized.
+func _log_popup_for(layout: Control, messages: Control) -> PopupMenu:
+	var owner: Node = layout if messages.get_window() == root else messages.get_window()
+	for node: Node in owner.get_children():
+		if node is PopupMenu and node.visible and node.item_count >= 2 and node.get_item_text(1) == "ログをクリア":
+			return node
+	return null
+
+
+func _log_context_button(layout: Control, messages: Control) -> PopupMenu:
+	var host := messages.get_window()
+	if host != root and DisplayServer.get_name() == "headless":
+		# No derived desktop coordinate is claimed for the isolated headless Window.
+		messages.open_context()
+	else:
+		var point := messages.get_global_rect().get_center()
+		var motion := InputEventMouseMotion.new()
+		motion.position = point
+		motion.global_position = point
+		host.push_input(motion, true)
+		await process_frame
+		for held: bool in [true, false]:
+			var button := InputEventMouseButton.new()
+			button.button_index = MOUSE_BUTTON_RIGHT
+			button.button_mask = MOUSE_BUTTON_MASK_RIGHT if held else 0
+			button.pressed = held
+			button.position = point
+			button.global_position = point
+			host.push_input(button, true)
+	await process_frame
+	return _log_popup_for(layout, messages)
+
+
+func _check_log_context_owner() -> void:
+	var old_embed := root.gui_embed_subwindows
+	var old_size := root.size
+	var old_scale := root.content_scale_size
+	root.gui_embed_subwindows = true
+	# 処置前にそれぞれ実メニューを出し、同じハンドラの通る／通らないを両方採点。
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		await process_frame
+		for move: String in ["close", "detach", "close_detached", "integrate"]:
+			var board := Board.new()
+			root.add_child(board)
+			board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			board.edit_shot({"duration":8.0,"layer_order":"free","tracks":[]})
+			var layout: Control = board._panel_layout
+			var messages: Control = layout._panels.log
+			var info: Control = layout._panels.system
+			layout._set_open("log", true)
+			layout._set_open("system", true)
+			if move in ["close_detached", "integrate"]:
+				layout._detach("log")
+			for i in 4:
+				await process_frame
+			var label := "%d %s" % [extent.x,move]
+			_check(messages.is_visible_in_tree() and info.is_visible_in_tree()
+				and (messages.get_window() != root) == (move in ["close_detached", "integrate"]), label + " 元枠と別枠")
+			var shot := board.shot.duplicate(true)
+			var pos: int = board.get_edit_history().position
+			messages.append_message("DOT6_CONTEXT_%s" % move)
+			var original: String = messages.log_text()
+			var popup := await _log_context_button(layout,messages)
+			_check(is_instance_valid(popup) and popup.visible and not popup.is_item_disabled(1), label + " 開いたメニューの実クリア入口")
+			if not is_instance_valid(popup):
+				board.free()
+				await process_frame
+				continue
+			match move:
+				"close","close_detached":
+					layout._set_open("log",false)
+				"detach":
+					layout._detach("log")
+				"integrate":
+					layout._integrate("log")
+			_check(not popup.visible,label + " 元所属を離れた実メニューを即非表示")
+			# hideでqueue_freeされた直後にも、古いシグナルは操作を実行しない。
+			popup.id_pressed.emit(1)
+			_check(messages.log_text() == original,label + " 送り遅れた元クリアを拒否")
+			if popup.visible:
+				popup.hide()
+			if move in ["close","close_detached"]:
+				layout._set_open("log",true)
+			for i in 4:
+				await process_frame
+			var live := await _log_context_button(layout,messages)
+			_check(is_instance_valid(live) and live.visible,label + " 現在の所属で開き直せる")
+			if is_instance_valid(live):
+				if messages.log_text().is_empty():
+					# RED後も、今のメニューの肯定対照を独立に測る。
+					live.hide()
+					await process_frame
+					messages.append_message("DOT6_FRESH_%s" % move)
+					live = await _log_context_button(layout,messages)
+				if is_instance_valid(live):
+					live.id_pressed.emit(1)
+					_check(messages.log_text().is_empty(),label + " 元枠が現役のクリアは維持")
+					live.hide()
+			var system_parent := info.get_window()
+			info.open_context()
+			await process_frame
+			var other: PopupMenu
+			for node: Node in layout.get_children():
+				if node is PopupMenu and node.visible and node.item_count > 0 and node.get_item_text(0) != "ログをコピー":
+					other = node
+			_check(is_instance_valid(other) and info.get_window() == system_parent and info.is_visible_in_tree(),label + " システム情報の配置メニューは従来どおり")
+			if is_instance_valid(other):
+				other.hide()
+			_check(board.shot == shot and board.get_edit_history().position == pos,label + " 作品・Undo位置は無変更")
+			board.free()
+			await process_frame
+	root.size = old_size
+	root.content_scale_size = old_scale
+	root.gui_embed_subwindows = old_embed

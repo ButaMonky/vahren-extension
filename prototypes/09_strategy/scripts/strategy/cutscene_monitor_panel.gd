@@ -60,6 +60,7 @@ var scroll: ScrollContainer
 var plot: Control
 var _header_title: Label
 var _header_placement: PopupMenu
+var _log_context: PopupMenu
 var lines: Array[String] = []
 # lines と同じ並びで、各行の種類（verbose / info / script / plugin / warn / error）。
 var line_kinds: Array[String] = []
@@ -94,6 +95,8 @@ func setup(editor: Control, id: String) -> void:
 	if id in ["log", "system"]:
 		_header_title = title
 		tree_exiting.connect(_hide_header_placement)
+	if id == "log":
+		tree_exiting.connect(_close_log_context)
 	var close := Button.new()
 	close.text = "×"
 	close.flat = true
@@ -214,6 +217,8 @@ func _sync_visibility() -> void:
 	if not shown:
 		_hide_header_placement()
 	if panel_id == "log":
+		if not shown:
+			_close_log_context()
 		if not _board_playing():
 			_finish_log_update()
 		else:
@@ -442,18 +447,35 @@ func log_text() -> String:
 func open_context() -> void:
 	var menu := PopupMenu.new()
 	if panel_id == "log":
+		_close_log_context()
+		_log_context = menu
+		var host := get_window()
 		menu.add_item("ログをコピー", 0)
 		menu.add_item("ログをクリア", 1)
 		menu.set_item_disabled(0, lines.is_empty())
 		menu.set_item_disabled(1, lines.is_empty())
-		menu.id_pressed.connect(_action)
+		menu.id_pressed.connect(_log_context_action.bind(menu, host))
 		menu.add_separator()
 		var options := PopupMenu.new()
 		options.add_item("ログの設定", 2)
-		options.id_pressed.connect(_action)
+		options.id_pressed.connect(_log_context_action.bind(menu, host))
 		menu.add_submenu_node_item("オプション", options)
 	board._panel_layout.append_menu(menu, panel_id)
 	board._panel_layout._show_popup(menu, panel_id)
+
+
+# 元枠が閉じる／並べ直されると、古いメニューからの操作は先に無効にする。
+func _close_log_context() -> void:
+	var previous := _log_context
+	_log_context = null
+	if is_instance_valid(previous) and previous.visible:
+		previous.hide()
+
+
+# 生きているログ枠の同じ窓・同じメニューからだけ、ログ操作を実行する。
+func _log_context_action(id: int, menu: PopupMenu, host: Window) -> void:
+	if is_instance_valid(menu) and menu == _log_context and is_instance_valid(host) 			and is_visible_in_tree() and get_window() == host:
+		_action(id)
 
 
 # コピーは明示操作のときのみ。クリアしても作品と編集履歴は変えない。
