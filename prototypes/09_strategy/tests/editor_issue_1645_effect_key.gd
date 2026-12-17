@@ -48,6 +48,8 @@ func _run() -> void:
 		await _settle()
 	await _remap()
 	await _detached()
+	await _gestures()
+	await _unrelated_gesture_flags()
 	host.free()
 	Keys._bindings = bindings
 	Keys._loaded = loaded
@@ -209,3 +211,135 @@ func _detached() -> void:
 		await _settle()
 	host._panel_layout._integrate("timeline")
 	await _settle()
+
+
+# 通常入力と同じ位置、ボタン、保持状態を送る。
+func _gesture_mouse(at: Vector2, down: bool, motion: bool) -> void:
+	var event: InputEventMouse
+	if motion:
+		event = InputEventMouseMotion.new()
+	else:
+		var button := InputEventMouseButton.new()
+		button.button_index = MOUSE_BUTTON_LEFT
+		button.pressed = down
+		event = button
+	event.position = at
+	event.global_position = at
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	root.push_input(event, true)
+
+
+# 保持中のポインターは動かさず、キーの押下と解放だけを送る。
+func _gesture_key(code: Key, modifiers := 0) -> void:
+	for down: bool in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.physical_keycode = code
+		event.pressed = down
+		event.ctrl_pressed = (modifiers & KEY_MASK_CTRL) != 0
+		event.shift_pressed = (modifiers & KEY_MASK_SHIFT) != 0
+		event.alt_pressed = (modifiers & KEY_MASK_ALT) != 0
+		root.push_input(event, true)
+
+
+# 既定と再割当で、操作中の押下を止め、解放後に同じキーを使えることを確認する。
+func _gestures() -> void:
+	var origin := host.shot.duplicate(true)
+	for assigned: int in [KEY_E, KEY_F8, KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_F8, KEY_MASK_ALT | KEY_F8]:
+		var code := (assigned & KEY_CODE_MASK) as Key
+		var modifiers := assigned & (KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_MASK_ALT)
+		Keys._bindings[FILTER] = [OS.get_keycode_string(assigned), ""]
+		for on_line: bool in [true, false]:
+			host.edit_shot(origin.duplicate(true))
+			host.select_track(0)
+			host.seek(1.0)
+			await _settle()
+			var line: Control = host._timeline
+			var guide: Control = host._object_guide
+			var part := "帯" if on_line else "プレビュー"
+			var label := part + " " + OS.get_keycode_string(assigned)
+			var initial := host.shot.duplicate(true)
+			var initial_history: int = host.get_edit_history().position
+			var target: Control = line if on_line else guide
+			var local: Vector2 = line._band_rect(host._current(), line.HEADER).get_center()
+			if not on_line:
+				var item: Dictionary = guide._item("circle")
+				_check(item.has("quad"), label + "の図形")
+				if not item.has("quad"):
+					continue
+				var quad: PackedVector2Array = item.quad
+				local = quad[0].lerp(quad[2], 0.38)
+			var at := target.get_global_transform_with_canvas() * local
+			_gesture_mouse(at, false, true)
+			await _settle()
+			_gesture_mouse(at, true, false)
+			await _settle()
+			var held: bool = not line._band_id.is_empty() if on_line else not guide._drag.is_empty()
+			_check(held and root.gui_get_focus_owner() == target, label + "で実ドラッグ中")
+			if not held:
+				_gesture_mouse(at, false, false)
+				continue
+			var end := at + Vector2(20, 0)
+			_gesture_mouse(end, true, true)
+			await _settle()
+			var pose := host.shot.duplicate(true)
+			var history: Dictionary = host.get_edit_history().duplicate(true)
+			_gesture_key(code, modifiers)
+			await _settle()
+			var menu := root.get_node_or_null(POPUP) as PopupMenu
+			_check(menu == null or not menu.visible, label + "操作中にメニューを開かない")
+			_check(host.shot == pose and host.get_edit_history() == history, label + "のキーで作品と履歴を変えない")
+			if menu != null:
+				menu.hide()
+				await _settle()
+			_gesture_mouse(end, false, false)
+			await _settle()
+			_check(line._band_id.is_empty() if on_line else guide._drag.is_empty(), label + "の解放で操作終了")
+			_check(host.shot != initial and host.get_edit_history().position == initial_history + 1,
+				label + "のドラッグを1回だけ履歴に記録")
+			target.grab_focus()
+			_gesture_key(code, modifiers)
+			await _settle()
+			menu = root.get_node_or_null(POPUP) as PopupMenu
+			_check(menu != null and menu.visible, label + "解放後に開く")
+			if menu != null:
+				menu.hide()
+				await _settle()
+			_check(host.can_undo_edit() and host.undo_edit() and host.shot == initial, label + "を1回の取消で復元")
+			await _settle()
+	Keys._bindings = Keys.defaults()
+
+# ほかの操作の内部状態は1種類ずつ立て、従来のキー経路を狭めないことだけを確認する。
+# 合成した状態であり、各操作そのものを始動する試験ではない。
+func _unrelated_gesture_flags() -> void:
+	host.select_track(0)
+	var line: Control = host._timeline
+	line.grab_focus()
+	var before := host.shot.duplicate(true)
+	var history := host.get_edit_history().duplicate(true)
+	var flags := {&"dragging": true, &"marker_drag": 0, &"_order_drag": true, &"_key_range_start": 0.0}
+	for property: StringName in flags:
+		var initial: Variant = line.get(property)
+		line.set(property, flags[property])
+		_gesture_key(KEY_E)
+		await _settle()
+		var menu := root.get_node_or_null(POPUP) as PopupMenu
+		var opened := menu != null and menu.visible
+		# 行の並び替えだけは既存のレイヤー欄がキーを先に受け取る。
+		_check(opened == (property != &"_order_drag") and line.get(property) == flags[property],
+			"従来の入力経路を維持 " + property)
+		if menu != null:
+			menu.hide()
+			await _settle()
+		var key := InputEventKey.new()
+		key.keycode = KEY_E
+		key.pressed = true
+		var handled := Board.EffectMenu.shortcut(host, key, root)
+		await _settle()
+		menu = root.get_node_or_null(POPUP) as PopupMenu
+		_check(handled and menu != null and menu.visible, "対象外を効果キーで止めない " + property)
+		_check(host.shot == before and host.get_edit_history() == history, "作品と履歴を維持 " + property)
+		line.set(property, initial)
+		if menu != null:
+			menu.hide()
+			await _settle()
