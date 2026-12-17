@@ -104,6 +104,72 @@ func _item(index: int, start: float, end: float) -> Dictionary:
 	return {"kind":"text","id":"t%d" % index,"layer":index+1,"name":"円","properties":{"text":"円"},"start":start,"end":end}
 
 
+
+# 同じIDが別の編集面にあっても、古い右押下で新しい行を選ばない。
+func _context_owner_case(extent: Vector2i, mode: String) -> void:
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var target := _item(0,0,3)
+	target.name = "元の帯"
+	var sentinel := _item(1,0,3)
+	board.edit_shot({"duration":4.0,"layer_order":"free","tracks":[target,sentinel]})
+	board._panel_layout._set_open("objects",true)
+	board._select_band(1,false)
+	await _settle()
+	var panel: Control = board._objects
+	var original: Dictionary = board.shot
+	var label := "%s 右メニューの元編集面 %s" % [extent,mode]
+	var delivery := [0,0]
+	var watch := func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+			delivery[0 if event.pressed else 1] += 1
+	panel.gui_input.connect(watch)
+	_send(panel,36,0)
+	_send(panel,36,MOUSE_BUTTON_RIGHT,true)
+	await _settle()
+	_check(panel.rows == [0,1] and panel._right_origin != Vector2.INF
+		and delivery == [1,0] and root.find_child("StoryListMenu",true,false) == null,
+		label + " 本物の行へ未解放の押下1回")
+	if mode != "same":
+		var replacement := _item(0,0,3)
+		replacement.name = "新しい帯"
+		if mode == "other-id":
+			replacement.id = "separate"
+		board.edit_shot({"duration":4.0,"layer_order":"free","tracks":[replacement,_item(1,0,3)]})
+		board._select_band(1,false)
+		await _settle()
+	var history: Dictionary = board.get_edit_history().duplicate(true)
+	var snapshot: Dictionary = board.shot.duplicate(true)
+	var same: bool = mode == "same"
+	_check(panel == board._objects and panel.rows == [0,1] and board.selected == 1
+		and is_same(board.shot,original) == same, label + " 保存先を独立比較")
+	_send(panel,36,MOUSE_BUTTON_RIGHT)
+	await _settle()
+	var popup := root.find_child("StoryListMenu",true,false) as PopupMenu
+	_check(delivery == [1,1], label + " 本物の行へ通常の解放1回")
+	_check((popup != null and popup.visible) == same, label + " 有効な元編集面だけメニュー")
+	_check(board.selected == (0 if same else 1), label + " 元の帯だけ選択")
+	if popup != null and popup.visible:
+		popup.hide()
+		await _settle()
+	if not same:
+		_send(panel,36,0)
+		_send(panel,36,MOUSE_BUTTON_RIGHT,true)
+		await _settle()
+		_send(panel,36,MOUSE_BUTTON_RIGHT)
+		await _settle()
+		popup = root.find_child("StoryListMenu",true,false) as PopupMenu
+		_check(delivery == [2,2] and popup != null and popup.visible and board.selected == 0,
+			label + " 取り消した直後の新しい右クリックは有効")
+		if popup != null and popup.visible:
+			popup.hide()
+			await _settle()
+	_check(board.shot == snapshot and board.get_edit_history() == history, label + " 作品・履歴を変えない")
+	board.free()
+	await _settle()
+
+
 func _run() -> void:
 	root.gui_embed_subwindows = true
 	root.mode = Window.MODE_WINDOWED
@@ -203,7 +269,11 @@ func _run() -> void:
 			and not panel._selected_ids().has("t2"), "統合に戻した施錠行でホバーだけを確認")
 		_expect_fill(panel, 0, "606060", "未選択で施錠したホバー")
 		board.free()
+		await _settle()
+		for mode: String in ["same", "other-id", "same-id"]:
+			await _context_owner_case(extent,mode)
 	_check(_fill_samples == (0 if _logic_only else 18), "実描画条件の総数")
 	print("OBJECT_FILL_READBACK ", _fill_samples)
 	print("コマの一覧 成功 %d 失敗 %d" % [passed,failed])
+	print("コマの一覧 成功 %d 件、失敗 %d 件" % [passed,failed])
 	quit(int(failed > 0))
