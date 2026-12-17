@@ -1,6 +1,9 @@
 # 上部、レイヤー編集、配置のポップアップに共通の配色と書体を使う。
 extends RefCounted
 
+const ShortcutSettings := preload("cutscene_shortcuts.gd")
+
+
 static var _shared: Theme
 static var _arrow_image: Image
 static var _spaced_arrows := {}
@@ -12,6 +15,36 @@ static func apply(menu: PopupMenu) -> void:
 	menu.theme = _shared
 	for child: Node in menu.find_children("*", "PopupMenu", true, false):
 		(child as PopupMenu).theme = _shared
+
+
+# 現在の割り当てを右列に表示する。既存の入力処理にはキーを登録しない。
+static func shortcut_hint(menu: PopupMenu, index: int, command: String) -> void:
+	var existing := menu.get_item_shortcut(index)
+	if existing != null and not menu.is_item_shortcut_disabled(index):
+		return
+	var assigned: Array = ShortcutSettings.bindings().get(command, [])
+	var text := ""
+	for key: String in assigned:
+		if not key.is_empty():
+			text = key
+			break
+	if existing != null and existing.get_as_text() == text:
+		return
+	menu.set_item_shortcut_disabled(index, true)
+	var code := OS.find_keycode_from_string(text)
+	if code == KEY_NONE:
+		if existing != null:
+			menu.set_item_shortcut(index, null)
+		return
+	var hint := Shortcut.new()
+	var event := InputEventKey.new()
+	event.keycode = code & KEY_CODE_MASK
+	event.ctrl_pressed = (code & KEY_MASK_CTRL) != 0
+	event.shift_pressed = (code & KEY_MASK_SHIFT) != 0
+	event.alt_pressed = (code & KEY_MASK_ALT) != 0
+	event.meta_pressed = (code & KEY_MASK_META) != 0
+	hint.events = [event]
+	menu.set_item_shortcut(index, hint, false)
 
 
 static func _build() -> Theme:
