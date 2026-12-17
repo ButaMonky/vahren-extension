@@ -2,6 +2,7 @@
 extends RefCounted
 
 const VideoReader := preload("cutscene_video_frame_reader.gd")
+const AlphaTailGuard := preload("cutscene_video_alpha_tail_guard.gd")
 const MAX_MEDIA_US := 1000000000000000
 const MAX_I64 := 0x7fffffffffffffff
 const US_PER_SECOND := 1000000
@@ -33,6 +34,8 @@ var _retained_copy_thread := 0
 var _retained_copy_reserved := 0
 var _retained_accepted_us := -1 # 表示が確定した要求だけが進める。_lock配下。
 var _retained_worker_busy := false
+var _verified_tail_owner: RefCounted
+var _verified_tail_stamp: Dictionary = {}
 
 
 # UI相当の呼出し元はこのインスタンスを回収完了まで保持する。
@@ -42,6 +45,7 @@ func start() -> Error:
 	if _thread.is_started():
 		return ERR_ALREADY_IN_USE
 	_retained_owner = _new_retained_still_owner()
+	_verified_tail_owner = _new_verified_alpha_tail_owner()
 	return _thread.start(_work)
 
 
@@ -126,6 +130,127 @@ func request_retained_still(source: String, size: Vector2i, video_us: int, media
 	return id
 
 
+
+# 同じ開口の本物の供給者は未配線。既定Readerにも専用入口を追加しない。
+func _new_verified_alpha_tail_owner() -> RefCounted:
+	return null
+
+
+func supports_verified_alpha_tail() -> bool:
+	var owner := _verified_tail_owner if _thread.is_started() else _new_verified_alpha_tail_owner()
+	return is_instance_valid(owner) and owner.has_method("snapshot_alpha_tail") and owner.has_method("alpha_tail_current")
+
+
+# 停止用の別入口。既存の再生や貸出を止めて無理に同じ所有枠を奪わない。
+func request_verified_alpha_tail(source: String, executable: String, size: Vector2i, container_us: int,
+		video_us: int, media_us: int, preroll_us: int, epoch: int, band: int, intent: int, ticket: RefCounted) -> int:
+	if not supports_verified_alpha_tail() or not is_instance_valid(ticket) or source.is_empty() \
+			or executable.is_empty() or epoch <= 0 or band <= 0 or intent <= 0 or container_us < 0 \
+			or video_us < container_us or preroll_us < 0 or media_us < preroll_us or video_us > MAX_MEDIA_US - media_us \
+			or size.x < 2 or size.y < 2 or size.x > VideoReader.MAX_SIZE.x or size.y > VideoReader.MAX_SIZE.y \
+			or (size.x & 1) != 0 or (size.y & 1) != 0:
+		return 0
+	_lock.lock()
+	_expire_verified_tail_locked()
+	var id := 0
+	var phase: StringName = _view.get("state", &"")
+	var idle := _request.is_empty() and (_serial == 0 or phase == &"stopped")
+	var own_settled: bool = _request.get("kind") == &"verified_alpha_tail" and phase in [
+		&"still_ready", &"verified_tail_unavailable", &"open_rejected", &"no_frame_before_target", &"error"]
+	if _thread.is_started() and not _closing and _lease == 0 and _ready.is_empty() \
+			and (idle or own_settled) and _view.get("failure") != &"stop_unconfirmed":
+		_serial += 1
+		_request = {"kind": &"verified_alpha_tail", "source": source, "size": size, "executable": executable,
+			"container_start": container_us, "video_start": video_us, "target": media_us,
+			"preroll": preroll_us, "select_still": true, "epoch": epoch, "band": band,
+			"intent": intent, "ticket": ticket, "deadline": Time.get_ticks_usec() + RETAINED_WAIT_USEC}
+		_verified_tail_stamp = {}
+		_proof_stamp = {}
+		_view = _initial_view(_serial, &"pending")
+		id = _serial
+		_signal_locked()
+	_lock.unlock()
+	return id
+
+
+# 供給者の短い読取専用照合をロックの外で行う。I/OやUIへの呼出しは契約外。
+func _same_verified_tail(stamp: Dictionary) -> bool:
+	if stamp.is_empty() or not is_instance_valid(_verified_tail_owner) or not is_instance_valid(stamp.ticket) \
+			or not is_instance_valid(stamp.seal) or Time.get_ticks_usec() >= int(stamp.deadline):
+		return false
+	var same: Variant = _verified_tail_owner.call("alpha_tail_current", stamp.ticket, stamp.seal,
+		stamp.source, stamp.epoch, stamp.band, stamp.intent)
+	return same is bool and same
+
+
+# 返却前の画素は奪わない。候補を公開したまま期限切れになった場合だけ枠を落とす。
+func _expire_verified_tail_locked() -> void:
+	if _closing or _request.get("kind") != &"verified_alpha_tail" \
+			or Time.get_ticks_usec() < int(_request.deadline) or _view.get("failure") == &"stop_unconfirmed":
+		return
+	_verified_tail_stamp = {}
+	var removed := 0
+	for row: Dictionary in _ready:
+		removed += row.pixels.size()
+	_ready.clear()
+	_view["state"] = &"verified_tail_unavailable"
+	_view["failure"] = &"verified_tail_unavailable"
+	_view["pixel_bytes"] = maxi(_lease_bytes, int(_view.get("pixel_bytes", 0)) - removed)
+
+
+# 採用側の照合。別操作が同じ素材を要求しても古い貸出を有効にしない。
+func _verified_tail_current(id: int) -> bool:
+	_lock.lock()
+	_expire_verified_tail_locked()
+	var stamp := _verified_tail_stamp if id == _serial and not _closing else {}
+	_lock.unlock()
+	if not _same_verified_tail(stamp):
+		return false
+	_lock.lock()
+	_expire_verified_tail_locked()
+	var current := not _closing and id == _serial and is_same(stamp, _verified_tail_stamp)
+	_lock.unlock()
+	return current
+
+
+# 表示の採用は同じ証拠が残る時だけ。拒否した古い貸出票も一度だけ返す。
+func finish_verified_alpha_tail(lease_id: int, accepted: bool) -> bool:
+	_lock.lock()
+	_expire_verified_tail_locked()
+	var stamp := _verified_tail_stamp if _lease == lease_id and _lease_serial == _serial else {}
+	_lock.unlock()
+	var same := accepted and _same_verified_tail(stamp)
+	_lock.lock()
+	_expire_verified_tail_locked()
+	var adopted := same and not _closing and _lease == lease_id and _lease_serial == _serial \
+		and is_same(stamp, _verified_tail_stamp)
+	var returned := _release_locked(lease_id)
+	_lock.unlock()
+	return adopted and returned
+
+
+# 旧開口に逃がさない。専用Reader能力か同じ版の確認が一つでも欠ければ開かない。
+func _pin_verified_tail(reader: RefCounted, task: Dictionary) -> Dictionary:
+	if not is_instance_valid(_verified_tail_owner) or not reader.has_method("open_verified_alpha_tail") \
+			or not reader.has_method("verified_alpha_tail_exit_confirmed") or Time.get_ticks_usec() >= int(task.deadline):
+		return {}
+	var offered: Variant = _verified_tail_owner.call("snapshot_alpha_tail", task.ticket, task.source,
+		task.epoch, task.band, task.intent)
+	if not offered is Dictionary or not offered.get("seal") is RefCounted:
+		return {}
+	var stamp := {"ticket": task.ticket, "seal": offered.seal, "source": task.source,
+		"epoch": task.epoch, "band": task.band, "intent": task.intent, "deadline": task.deadline}
+	var check := AlphaTailGuard.new()
+	if not _same_verified_tail(stamp) or not check.pin(offered, task):
+		return {}
+	return {"guard": check, "stamp": stamp}
+
+# 形式上のEOFと分けて、専用開口と同じ子の物理退出を一度だけ照合する。
+func _has_verified_tail_exit(reader: RefCounted, seal: RefCounted) -> bool:
+	var confirmed: Variant = reader.call("verified_alpha_tail_exit_confirmed", seal)
+	return confirmed is bool and confirmed
+
+
 func request_stop() -> int:
 	return _submit({})
 
@@ -137,6 +262,7 @@ func _submit(intent: Dictionary) -> int:
 		_serial += 1
 		_request = intent
 		_proof_stamp = {}
+		_verified_tail_stamp = {}
 		_ready.clear()
 		_view = _initial_view(_serial, &"pending")
 		submitted = _serial
@@ -150,6 +276,7 @@ func _submit(intent: Dictionary) -> int:
 func acquire(max_source_us := MAX_MEDIA_US) -> Dictionary:
 	_lock.lock()
 	_expire_retained_locked()
+	_expire_verified_tail_locked()
 	var out: Dictionary = {}
 	if not _closing and _lease == 0 and not _ready.is_empty():
 		var front: Dictionary = _ready.front()
@@ -161,6 +288,9 @@ func acquire(max_source_us := MAX_MEDIA_US) -> Dictionary:
 			_lease_bytes = out.pixels.size()
 			out["lease_id"] = _lease
 	_lock.unlock()
+	if out.get("verified_alpha_still", false) and not _verified_tail_current(out.request_id):
+		release(out.lease_id)
+		return {}
 	if out.get("retained_still", false) and not retained_still_is_current(out.request_id):
 		release(out.lease_id)
 		return {}
@@ -199,6 +329,8 @@ func _release_locked(lease_id: int) -> bool:
 	if valid:
 		if _lease_serial == _serial and _request.get("kind") == &"retained_still":
 			_view["pixel_bytes"] = _retained_pixels
+		elif _lease_serial == _serial and _request.get("kind") == &"verified_alpha_tail":
+			_view["pixel_bytes"] = maxi(0, int(_view.get("pixel_bytes", 0)) - _lease_bytes)
 		_lease = 0
 		_lease_bytes = 0
 		_lease_serial = 0
@@ -211,6 +343,7 @@ func _release_locked(lease_id: int) -> bool:
 func status() -> Dictionary:
 	_lock.lock()
 	_expire_retained_locked()
+	_expire_verified_tail_locked()
 	var out := _view.duplicate()
 	out["ready_frames"] = _ready.size()
 	out["lease_request_id"] = _lease_serial
@@ -233,6 +366,7 @@ func request_close() -> void:
 		_closing = true
 		_request = {}
 		_proof_stamp = {}
+		_verified_tail_stamp = {}
 		_ready.clear()
 		_view = _initial_view(_serial, &"closing")
 		_signal_locked()
@@ -339,16 +473,25 @@ func _publish_ready(reader: RefCounted, count: int, active_id: int, cap: int, mi
 	return published
 
 
-func _publish_still(frame: Dictionary, next_source: int, reached_eof: bool, active_id: int) -> StringName:
+func _publish_still(frame: Dictionary, next_source: int, reached_eof: bool, active_id: int,
+		verified: Dictionary = {}, exclusive_end := -1) -> StringName:
 	_lock.lock()
 	var result := &""
 	if active_id == _serial and not _closing:
-		if frame.is_empty():
+		if not verified.is_empty() and Time.get_ticks_usec() >= int(verified.deadline):
+			result = &"verified_tail_unavailable"
+		elif frame.is_empty():
 			result = &"no_frame_before_target"
 		else:
 			frame["request_id"] = active_id
 			frame["following_source_us"] = next_source
 			frame["source_eof"] = reached_eof
+			if not verified.is_empty():
+				frame["verified_alpha_still"] = true
+				frame["verified_alpha_terminal"] = reached_eof
+				if reached_eof:
+					frame["hold_until_exclusive_us"] = exclusive_end
+				_verified_tail_stamp = verified
 			_ready.push_back(frame)
 			result = &"still_ready"
 	_lock.unlock()
@@ -485,6 +628,8 @@ func _record(active_id: int, reader_data: Dictionary, open_error: Error, selecti
 			if selection == &"seek_budget":
 				reason = &"seek_budget"
 				exit_code = -1
+			elif selection == &"verified_tail_unavailable":
+				reason = &"verified_tail_unavailable"
 		elif idle_command and phase != &"stopping":
 			phase = &"stopped"
 			reason = &""
@@ -495,6 +640,7 @@ func _record(active_id: int, reader_data: Dictionary, open_error: Error, selecti
 			"exit_code": exit_code, "reader_frames": reader_data.queued_frames, "pixel_bytes": bytes,
 			"peak_pixel_bytes": peak, "seek_frames": scan.frames, "seek_bytes": scan.bytes}
 		_expire_retained_locked()
+		_expire_verified_tail_locked()
 	_lock.unlock()
 	return peak
 
@@ -521,8 +667,10 @@ func _work() -> void:
 	var open_error := OK
 	var selection := &""
 	var candidate: Dictionary = {}
+	var terminal: Dictionary = {}
 	var peak := 0
 	var unsafe_alpha_exit := false
+	var verified_exit_seal: RefCounted # 物理退出の照合まで、次要求の帳票とは別に保持。
 	var scan := {"started": -1, "frames": 0, "bytes": 0, "sealed": false}
 	while true:
 		var request := _snapshot()
@@ -530,6 +678,7 @@ func _work() -> void:
 		var replace: bool = request.closing or request.id != active_id
 		if replace:
 			candidate.clear()
+			terminal = {}
 			selection = &""
 			if st.state == &"reading":
 				reader.cancel()
@@ -541,6 +690,9 @@ func _work() -> void:
 				peak = _record(active_id, st, open_error, selection, 0, peak, active_task.is_empty(), scan)
 				OS.delay_usec(PIPE_IDLE_USEC)
 				continue
+		if is_instance_valid(verified_exit_seal) and st.state == &"eof":
+			unsafe_alpha_exit = unsafe_alpha_exit or not _has_verified_tail_exit(reader, verified_exit_seal)
+			verified_exit_seal = null
 		unsafe_alpha_exit = unsafe_alpha_exit or st.failure == &"stop_unconfirmed"
 		if request.closing:
 			_discard_retained()
@@ -558,6 +710,7 @@ func _work() -> void:
 			_wait_for_change()
 			continue
 		if request.id != active_id:
+			verified_exit_seal = null
 			if st.state == &"eof":
 				reader.cancel()
 			active_id = request.id
@@ -573,17 +726,34 @@ func _work() -> void:
 				_retained_worker_busy = false
 				_expire_retained_locked()
 				_lock.unlock()
+			elif active_task.get("kind") == &"verified_alpha_tail":
+				_discard_retained()
+				terminal = _pin_verified_tail(reader, active_task)
+				open_error = ERR_UNAUTHORIZED if terminal.is_empty() else reader.call("open_verified_alpha_tail",
+					active_task.source, active_task.size, active_task.executable, active_task.container_start,
+					active_task.video_start, active_task.target, active_task.preroll, terminal.stamp.seal)
+				if open_error == OK:
+					verified_exit_seal = terminal.stamp.seal
+				st = reader.stats()
+				peak = 0
 			else:
 				_discard_retained()
 				open_error = _open(reader, active_task)
 			st = reader.stats()
 			peak = 0
 		var new_work := false
-		var alpha: bool = active_task.get("kind", &"") == &"alpha"
+		var verified: bool = active_task.get("kind", &"") == &"verified_alpha_tail"
+		var alpha: bool = verified or active_task.get("kind", &"") == &"alpha"
 		var cap := 2 if alpha else 4
 		var limit_hit := false
 		var selecting: bool = active_task.get("select_still", false)
 		var no_space: bool = request.outstanding + int(st.queued_frames) >= cap
+		if verified and open_error == OK and selection.is_empty() and not _same_verified_tail(terminal.get("stamp", {})):
+			selection = &"verified_tail_unavailable"
+			candidate.clear()
+			if st.state == &"reading":
+				reader.cancel()
+			new_work = true
 		if not active_task.is_empty() and open_error == OK and selection.is_empty():
 			if selecting and request.outstanding == 0:
 				# 読み込み中の1枠と、現時点での最新候補の1枠だけ。
@@ -592,20 +762,45 @@ func _work() -> void:
 					if not limit_hit:
 						reader.pump_with_slot_limit(1)
 						st = reader.stats()
+				if verified and is_instance_valid(verified_exit_seal) and st.state == &"eof":
+					unsafe_alpha_exit = not _has_verified_tail_exit(reader, verified_exit_seal)
+					verified_exit_seal = null
+					if unsafe_alpha_exit:
+						candidate.clear()
+						_report_unconfirmed(active_id)
+						continue
 				var next_source := -1
 				if int(st.queued_frames) > 0:
 					var frame: Dictionary = reader.take_frame()
-					_seek_received(scan, frame)
-					var timestamp_us := _frame_source_us(frame)
 					new_work = true
-					if timestamp_us <= int(active_task.video_start) + int(active_task.target):
-						frame["source_us"] = timestamp_us
-						candidate = frame
+					if verified and not terminal.guard.observe(frame):
+						selection = &"verified_tail_unavailable"
+						candidate.clear()
+						if st.state == &"reading":
+							reader.cancel()
 					else:
-						next_source = timestamp_us
-					frame = {}
-				if next_source >= 0 or (st.state == &"eof" and int(reader.stats().queued_frames) == 0):
-					selection = _publish_still(candidate, next_source, next_source < 0, active_id)
+						_seek_received(scan, frame)
+						var timestamp_us := _frame_source_us(frame)
+						if timestamp_us <= int(active_task.video_start) + int(active_task.target):
+							if not verified or timestamp_us >= int(active_task.video_start):
+								frame["source_us"] = timestamp_us
+								candidate = frame
+						else:
+							next_source = timestamp_us
+							frame = {}
+				if selection.is_empty() and (next_source >= 0 or (st.state == &"eof" and int(reader.stats().queued_frames) == 0)):
+					if verified:
+						var stamp: Dictionary = terminal.stamp
+						var stopped_end := next_source < 0
+						var until := -1
+						if stopped_end and int(st.exit_code) == 0 and st.failure == &"":
+							until = terminal.guard.terminal_end(candidate, int(active_task.video_start) + int(active_task.target))
+						if not _same_verified_tail(stamp) or (stopped_end and until < 0):
+							selection = &"verified_tail_unavailable"
+						else:
+							selection = _publish_still(candidate, next_source, stopped_end, active_id, stamp, until)
+					else:
+						selection = _publish_still(candidate, next_source, next_source < 0, active_id)
 					candidate = {}
 					if st.state == &"reading":
 						reader.cancel()
@@ -636,7 +831,7 @@ func _work() -> void:
 		if not new_work:
 			var at_rest: bool = st.state not in [&"reading", &"stopping"] or active_task.is_empty() or open_error != OK
 			var retained_wait := 0
-			if active_task.get("kind") == &"retained_still" and selection == &"still_ready":
+			if active_task.get("kind") in [&"retained_still", &"verified_alpha_tail"] and selection == &"still_ready":
 				retained_wait = int(active_task.deadline) - Time.get_ticks_usec()
 			if retained_wait > 0:
 				# 未消費readyでも補助threadを増やさず、このworkerが自分で期限を掃除する。
