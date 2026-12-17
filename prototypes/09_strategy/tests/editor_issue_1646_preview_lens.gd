@@ -21,8 +21,9 @@ func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var vertex_only := "--wheel-vertex-hover-only" in args
 	var pan_only := "--wheel-pan-release-only" in args
-	if vertex_only and pan_only:
-		printerr("虫眼鏡の試験：--wheel-vertex-hover-only と --wheel-pan-release-only は同時に指定できません。")
+	var toolbar_only := "--lens-toolbar-release-only" in args
+	if int(vertex_only) + int(pan_only) + int(toolbar_only) > 1:
+		printerr("虫眼鏡の試験：焦点モードは同時に指定できません。")
 		quit(2)
 		return
 	var ops := preload("res://scripts/strategy/cutscene_common_ops.gd")
@@ -35,13 +36,17 @@ func _run() -> void:
 	for extent in [Vector2i(1920,1080),Vector2i(1366,768)]:
 		root.size = extent
 		root.content_scale_size = extent
-		if not pan_only:
+		if not pan_only and not toolbar_only:
 			await _check_wheel_vertex_hover(extent)
-		if not vertex_only:
+		if not vertex_only and not toolbar_only:
 			await _check_orphan_middle_pan(extent, false)
 			if not pan_only:
 				await _check_orphan_middle_pan(extent, true)
-		if vertex_only or pan_only:
+		if not vertex_only and not pan_only:
+			await _check_toolbar_release(extent, false)
+			if not toolbar_only:
+				await _check_toolbar_release(extent, true)
+		if vertex_only or pan_only or toolbar_only:
 			continue
 		await _settle()
 		var board := Board.new()
@@ -263,7 +268,7 @@ class PanPopupInput extends Node:
 			releases.append(event.button_index)
 
 
-func _pan_button(win: Window, point: Vector2, code: MouseButton, down: bool, mask: int, ctrl := false) -> void:
+func _pan_button(win: Window, point: Vector2, code: MouseButton, down: bool, mask: int, ctrl := false, alt := false) -> void:
 	var event := InputEventMouseButton.new()
 	event.position = point
 	event.global_position = point
@@ -271,6 +276,7 @@ func _pan_button(win: Window, point: Vector2, code: MouseButton, down: bool, mas
 	event.pressed = down
 	event.button_mask = mask
 	event.ctrl_pressed = ctrl
+	event.alt_pressed = alt
 	win.push_input(event, true)
 
 
@@ -557,3 +563,225 @@ func _check_tip_rejoined(board: Board) -> void:
 	_check(key.get_window() == root and root.gui_get_hovered_control() == key and tip != 0, "再統合した虫眼鏡の案内")
 	_tip_move(root, away, away - point)
 	await process_frame
+
+
+# 代用設定も使い、虫眼鏡を保持中に実際の下見メニューへ解放を渡す。
+func _check_toolbar_release(extent: Vector2i, detached: bool) -> void:
+	const Ops := preload("res://scripts/strategy/cutscene_common_ops.gd")
+	var previous := Ops.values()
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration":8.0,"tracks":[]})
+	board.add_short_text()
+	board.seek(1.0)
+	if detached:
+		board._panel_layout._detach("preview")
+		await _wait_vertex_layout()
+		board._canvas.get_window().size = Vector2i(1100,700)
+	await _wait_vertex_layout()
+	var lens: Node = board._preview_row.lens
+	var key: Button = lens.key
+	var window := key.get_window()
+	var tag := "%s / %s" % [str(extent), "別窓" if detached else "統合"]
+	_check((window != root) == detached and window == board._object_guide.get_window(), tag + " 虫眼鏡と映像面は同じ下見窓")
+	var document: Dictionary = board.shot.duplicate(true)
+	var history: Dictionary = board.get_edit_history().duplicate(true)
+	var dirty: bool = board.is_edit_dirty()
+	var selected: int = board.selected
+	for mode in 3:
+		var title := "%s / %s" % [tag, ["左→右クリック","右→Alt＋左代用","右→中ボタン代用"][mode]]
+		_check(Ops.save({Ops.ALT:mode == 1, Ops.WHEEL:mode == 2}), title + " マウス設定")
+		board._set_preview_percent(200, Vector2.ZERO)
+		var start_button := MOUSE_BUTTON_LEFT if mode == 0 else MOUSE_BUTTON_RIGHT
+		var start_bit := MOUSE_BUTTON_MASK_LEFT if mode == 0 else MOUSE_BUTTON_MASK_RIGHT
+		var opener := MOUSE_BUTTON_RIGHT if mode == 0 else (MOUSE_BUTTON_LEFT if mode == 1 else MOUSE_BUTTON_MIDDLE)
+		var opener_bit := MOUSE_BUTTON_MASK_RIGHT if mode == 0 else (MOUSE_BUTTON_MASK_LEFT if mode == 1 else MOUSE_BUTTON_MASK_MIDDLE)
+		var start := key.get_global_rect().get_center()
+		var on_picture: Vector2 = board._object_guide.get_global_rect().get_center() + Vector2(-70,-40)
+		var target: Vector2 = board._preview_row.scrub.get_global_rect().get_center() if mode == 2 else on_picture
+		var moved := start + Vector2(7,-6)
+		var receives: Array[bool] = []
+		var listener := func(event: InputEvent) -> void:
+			if event is InputEventMouseButton and event.button_index == start_button:
+				receives.append(event.pressed)
+		key.gui_input.connect(listener)
+		_move(window, start, 0)
+		_pan_button(window, start, start_button, true, start_bit)
+		_check(lens._held == start_button and lens.readout.visible == (mode == 0), title + " 所有する押下と左倍率表示")
+		_move(window, moved, start_bit)
+		_check((board._canvas.editor_percent == 212 if mode == 0 else board._canvas.current_pan().is_equal_approx(Vector2(7,-6))),
+			title + " 印付きの左拡大・右パンは従来どおり")
+		_move(window, target, start_bit)
+		await _wait_vertex_layout()
+		var open := InputEventMouseButton.new()
+		open.position = target
+		open.global_position = target
+		open.button_index = opener
+		open.button_mask = start_bit | opener_bit
+		open.pressed = true
+		open.alt_pressed = mode == 1
+		window.push_input(open, true)
+		await _wait_vertex_layout()
+		var menus := board.find_children("*", "PopupMenu", true, false).filter(func(p: PopupMenu): return p.visible and p.name == &"StoryPanelMenu")
+		if detached:
+			menus = window.find_children("*", "PopupMenu", true, false).filter(func(p: PopupMenu): return p.visible and p.name == &"StoryPanelMenu")
+		var popup: PopupMenu = menus[0] if menus.size() == 1 else null
+		_check(popup != null and popup != window, title + " 正規入口が下見メニューを開く")
+		if popup == null:
+			_pan_button(window, start, start_button, false, 0)
+			key.gui_input.disconnect(listener)
+			continue
+		var observer := PanPopupInput.new()
+		popup.add_child(observer)
+		_pan_button(popup, Vector2(8,8), start_button, false, opener_bit)
+		_pan_button(popup, Vector2(8,8), opener, false, 0)
+		var got := observer.releases.duplicate()
+		popup.hide()
+		await _wait_vertex_layout()
+		_check(receives == [true] and got.has(start_button), title + " 虫眼鏡でなくポップアップが解放を受信")
+		var zoom: int = board._canvas.editor_percent
+		var pan: Vector2 = board._canvas.current_pan()
+		_move(window, moved, 0)
+		await _wait_vertex_layout()
+		_check(lens._held == 0 and not lens.readout.visible and not lens.menu.visible and board._canvas.editor_percent == zoom
+			and board._canvas.current_pan().is_equal_approx(pan), title + " 押下なし移動で倍率とパンを変えず表示を閉じる")
+		_pan_button(window, start, start_button, true, start_bit)
+		_check(lens._held == start_button and lens.readout.visible == (mode == 0), title + " 次の新しい押下を独立して受ける")
+		_pan_button(window, start, start_button, false, 0)
+		await _wait_vertex_layout()
+		_check(lens._held == 0 and not lens.readout.visible and lens.menu.visible == (mode != 0)
+			and (mode == 0 or lens.menu.item_count == 8), title + " 短い右クリックだけ既存の8項目")
+		if lens.menu.visible:
+			lens.menu.hide()
+		key.gui_input.disconnect(listener)
+		_check(board.shot == document and board.get_edit_history() == history and board.is_edit_dirty() == dirty
+			and board.selected == selected and board.time == 1.0, title + " 作品・時刻・選択・Undoを変えない")
+	for code: MouseButton in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
+		Ops.save({Ops.ALT:code == MOUSE_BUTTON_RIGHT, Ops.WHEEL:false})
+		await _check_toolbar_immediate_click(board, window, tag, code)
+	for via_wheel in [false,true]:
+		Ops.save({Ops.ALT:not via_wheel, Ops.WHEEL:via_wheel})
+		await _check_toolbar_immediate_click(board, window, tag, MOUSE_BUTTON_RIGHT,
+			MOUSE_BUTTON_MIDDLE if via_wheel else MOUSE_BUTTON_LEFT)
+		for original_alias in [false,true]:
+			await _check_toolbar_dual_right(board, window, tag, via_wheel, original_alias)
+	_check(board.shot == document and board.get_edit_history() == history and board.is_edit_dirty() == dirty
+		and board.selected == selected and board.time == 1.0, tag + " 即再押下と同じ論理右が交差しても編集しない")
+	Ops.save(previous)
+	board.free()
+
+
+# 隣の音量メニューが虫眼鏡にかかる点で解放し、移動なしで同じボタンを再度押す。
+func _check_toolbar_immediate_click(board: Control, window: Window, label: String, code: MouseButton, alias_source := MOUSE_BUTTON_NONE) -> void:
+	var physical: MouseButton = code if alias_source == MOUSE_BUTTON_NONE else alias_source
+	var wanted := MOUSE_BUTTON_MASK_MIDDLE if physical == MOUSE_BUTTON_MIDDLE else (MOUSE_BUTTON_MASK_LEFT if physical == MOUSE_BUTTON_LEFT else MOUSE_BUTTON_MASK_RIGHT)
+	var opener := MOUSE_BUTTON_LEFT if physical == MOUSE_BUTTON_RIGHT else MOUSE_BUTTON_RIGHT
+	var other := MOUSE_BUTTON_MASK_LEFT if physical == MOUSE_BUTTON_RIGHT else MOUSE_BUTTON_MASK_RIGHT
+	var tag := "%s / 即同点%s" % [label, "Alt左代用" if alias_source == MOUSE_BUTTON_LEFT else ("中代用" if alias_source == MOUSE_BUTTON_MIDDLE else ("左" if code == MOUSE_BUTTON_LEFT else "右"))]
+	var lens: Node = board._preview_row.lens
+	var key: Button = lens.key
+	var start := key.get_global_rect().get_center()
+	var vol: Vector2 = board._preview_row.volume.key.get_global_rect().get_center()
+	board._set_preview_percent(200, Vector2.ZERO)
+	_move(window, start, 0)
+	var received: Array[String] = []
+	var listener := func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == code:
+			received.append("press" if event.pressed else "release")
+		elif event is InputEventMouseMotion and event.button_mask == 0:
+			received.append("unpressed_motion")
+	key.gui_input.connect(listener)
+	_pan_button(window, start, physical, true, wanted, false, alias_source == MOUSE_BUTTON_LEFT)
+	_move(window, start + Vector2(7,-6), wanted)
+	_move(window, vol, wanted)
+	_check(lens._held == code and lens._moved, tag + " 元の左拡大・右パンが始まった")
+	_pan_button(window, vol, opener, true, wanted | other, false, physical == MOUSE_BUTTON_RIGHT)
+	await _wait_vertex_layout()
+	var menus := window.find_children("*", "PopupMenu", true, false).filter(func(p: PopupMenu): return p.visible and p.name == &"StoryPanelMenu")
+	var popup: PopupMenu = menus[0] if menus.size() == 1 else null
+	_check(popup != null and popup != window, tag + " 本物の隣接音量メニュー")
+	if popup == null:
+		_pan_button(window, start, physical, false, 0, false, alias_source == MOUSE_BUTTON_LEFT)
+		key.gui_input.disconnect(listener)
+		return
+	var common := (window.get_screen_transform() * key.get_global_rect()).intersection(
+		popup.get_screen_transform() * Rect2(Vector2.ZERO,Vector2(popup.size)))
+	_check(common.has_area(), tag + " 同じ画面点が虫眼鏡と音量メニュー内にある")
+	var screen := common.get_center()
+	var in_popup := popup.get_screen_transform().affine_inverse() * screen
+	var in_window := window.get_screen_transform().affine_inverse() * screen
+	var hook := PanPopupInput.new()
+	popup.add_child(hook)
+	_move(popup, in_popup, wanted | other)
+	_pan_button(popup, in_popup, physical, false, other)
+	_pan_button(popup, in_popup, opener, false, 0)
+	var release := hook.releases.duplicate()
+	if popup.visible:
+		popup.hide()
+	await _wait_vertex_layout()
+	_check(release.has(physical) and received == ["press"], tag + " ボタンなし移動と解放を虫眼鏡へ送らない")
+	var zoom: int = board._canvas.editor_percent
+	var pan: Vector2 = board._canvas.current_pan()
+	_pan_button(window, in_window, physical, true, wanted, false, alias_source == MOUSE_BUTTON_LEFT)
+	_check(lens._held == code and not lens._moved and received == ["press","press"], tag + " 同じ物理ボタンの新しい押下を開始")
+	_pan_button(window, in_window, physical, false, 0, false, alias_source == MOUSE_BUTTON_LEFT)
+	await _wait_vertex_layout()
+	_check(lens._held == 0 and not lens.readout.visible and lens.menu.visible == (code == MOUSE_BUTTON_RIGHT)
+		and board._canvas.editor_percent == zoom and board._canvas.current_pan().is_equal_approx(pan),
+		tag + " 短い右メニューだけ開き、割合とパンを変更しない")
+	if lens.menu.visible:
+		lens.menu.hide()
+	key.gui_input.disconnect(listener)
+
+
+# 普通の右と代用の右が同じ窓に重なっても、最初の物理入力で始めたパンを継続する。
+func _check_toolbar_dual_right(board: Control, window: Window, label: String, via_wheel: bool, original_alias: bool) -> void:
+	const RIGHT := MOUSE_BUTTON_RIGHT
+	const RIGHT_MASK := MOUSE_BUTTON_MASK_RIGHT
+	var alias_button := MOUSE_BUTTON_MIDDLE if via_wheel else MOUSE_BUTTON_LEFT
+	var alias_mask := MOUSE_BUTTON_MASK_MIDDLE if via_wheel else MOUSE_BUTTON_MASK_LEFT
+	var first := alias_button if original_alias else RIGHT
+	var first_mask := alias_mask if original_alias else RIGHT_MASK
+	var second := RIGHT if original_alias else alias_button
+	var second_mask := RIGHT_MASK if original_alias else alias_mask
+	var tag := "%s / %s / %s" % [label,"中代用" if via_wheel else "Alt左代用","代用が先" if original_alias else "実右が先"]
+	var lens: Node = board._preview_row.lens
+	var key: Button = lens.key
+	var start := key.get_global_rect().get_center()
+	var moved := start + Vector2(7,-6)
+	var finish := start + Vector2(9,4)
+	var received: Array[bool] = []
+	var unpressed: Array[bool] = []
+	var listener := func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == RIGHT:
+			received.append(event.pressed)
+		elif event is InputEventMouseMotion and event.button_mask == 0:
+			unpressed.append(true)
+	key.gui_input.connect(listener)
+	board._set_preview_percent(200, Vector2.ZERO)
+	_move(window, start, 0)
+	_pan_button(window, start, first, true, first_mask, false, not via_wheel and original_alias)
+	_move(window, moved, first_mask)
+	var anchor: Vector2 = lens._start
+	var before: Vector2 = board._canvas.current_pan()
+	_check(lens._held == RIGHT and lens._moved and before.is_equal_approx(Vector2(7,-6)), tag + " 元の物理入力で右パン")
+	_pan_button(window, moved, second, true, first_mask | second_mask, false, not via_wheel and not original_alias)
+	_check(lens._held == RIGHT and lens._moved and lens._start == anchor and received == [true,true],
+		tag + " 同じ論理右でも別の押下は元パンの開始を上書きしない")
+	_pan_button(window, moved, second, false, first_mask, false, not via_wheel and not original_alias)
+	_check(lens._held == RIGHT and lens._moved and not lens.menu.visible and received == [true,true,false],
+		tag + " 別ボタンの解放は元パンを止めずメニューも開かない")
+	_move(window, finish, first_mask)
+	_check(board._canvas.current_pan().is_equal_approx(Vector2(9,4)), tag + " 元押下からの差分で右パン継続")
+	_pan_button(window, finish, first, false, 0, false, not via_wheel and original_alias)
+	var final_pan: Vector2 = board._canvas.current_pan()
+	# ウィンドウが二つの物理入力を論理右一つとして扱い、後の解放をGUIへ渡さない場合もある。
+	unpressed.clear()
+	_move(window, start + Vector2(4,-2), 0)
+	_check(unpressed == [true] and lens._held == 0 and not lens.menu.visible and board._canvas.current_pan().is_equal_approx(final_pan)
+		and (received == [true,true,false] or received == [true,true,false,false]),
+		tag + " 元の物理入力を離し、押下の印が消えれば余分にパンしない")
+	if lens.menu.visible:
+		lens.menu.hide()
+	key.gui_input.disconnect(listener)
