@@ -4501,6 +4501,14 @@ class MediaDropJob extends RefCounted:
 					wave_once = WavPrepared.new().prepare_single_read(path, wav_view, _is_cancelled)
 					if _is_cancelled():
 						break
+				if extension == "wav" and wave_once.is_empty():
+					var exceeds := WavPrepared.Reader.new().clearly_exceeds_drop_limit(path, audio_seconds,
+						Canvas.NATIVE_AUDIO_MAX_SECONDS, _is_cancelled)
+					if _is_cancelled():
+						break
+					if exceeds:
+						problem = "一度に取り込める音声は合計10分までです。"
+						break
 				var seconds := Canvas.probe_audio_length(path, _is_cancelled) if wave_once.is_empty() else float(wave_once.seconds)
 				if seconds <= 0.0:
 					problem = Canvas.ExternalAudio.MISSING_PROBLEM if Canvas.missing_audio_decoder(path) \
