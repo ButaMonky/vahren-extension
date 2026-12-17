@@ -2,6 +2,7 @@
 extends "cutscene_time_dialog.gd"
 
 var _frame := 0
+var _target_before_zero := false
 var _player: Control
 var _player_shot: Dictionary
 
@@ -29,6 +30,8 @@ func _update_target(text: String, by_frame: bool) -> void:
 	var count: float = value.to_float() * (1.0 if by_frame else board.MARKER_FPS)
 	ok.disabled = not valid or not is_finite(count) or absf(count) > 2147483647
 	if not ok.disabled:
+		# 整数化で0になっても、負の入力は先頭の指定と区別する。
+		_target_before_zero = count < 0.0
 		# 実機は秒指定の端数を切り捨て、負の整数秒でも微小な補正後に整数化する。
 		_frame = int(count if by_frame else count + 0.000001)
 	if by_frame:
@@ -41,7 +44,7 @@ func _submit() -> void:
 	if not visible or ok.disabled:
 		return
 	# 親で同名・同内容の別シーンに切り替えても、再生側の古い指定を渡さない。
-	if _frame < 0 or (_player and not is_same(_player_shot, board.shot)):
+	if _target_before_zero or (_player and not is_same(_player_shot, board.shot)):
 		_dismiss()
 		return
 	var line: Control = board._timeline

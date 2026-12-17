@@ -2,6 +2,7 @@ extends "res://tests/editor_issue_1646_preview_context.gd"
 
 
 func _run() -> void:
+	var focus_seek := "--seek-negative-fraction-only" in OS.get_cmdline_user_args()
 	root.mode = Window.MODE_WINDOWED
 	var fit := root.get_node("ScreenFit")
 	if root.size_changed.is_connected(fit.fit):
@@ -9,6 +10,9 @@ func _run() -> void:
 	for extent in [Vector2i(1920,1080),Vector2i(1366,768)]:
 		root.size = extent
 		root.content_scale_size = extent
+		if focus_seek:
+			await _seek_negative_fraction_controls()
+			continue
 		await _settle()
 		var board := Board.new()
 		root.add_child(board)
@@ -35,6 +39,7 @@ func _run() -> void:
 		await _settle()
 		board.free()
 		await _seek_scene_guard()
+		await _seek_negative_fraction_controls()
 	print("シーン再生操作 成功 ",passed," 失敗 ",failed)
 	quit(int(failed>0))
 
@@ -202,3 +207,98 @@ func _seek_scene_guard() -> void:
 	board._panel_layout._integrate("player")
 	await _settle()
 	board.free()
+
+
+# 編集側と再生側の入力窓で、負小数と本当の0を区別する。
+func _seek_negative_fraction_controls() -> void:
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration": 5.0, "tracks": []})
+	board._panel_layout._set_open("player", true)
+	await process_frame
+	await process_frame
+	await _seek_negative_inputs(board, false, true)
+	for separated in [false, true]:
+		if separated:
+			board._panel_layout._detach("player")
+			await process_frame
+			await process_frame
+			var owner_window: Window = board._scene_player.get_window()
+			_check(owner_window != root and owner_window.visible, "負数対照の分離表示")
+			if owner_window != root:
+				owner_window.size = Vector2i(850, 480)
+		await _seek_negative_inputs(board, true, true)
+		await _seek_negative_inputs(board, true, false)
+	board._panel_layout._integrate("player")
+	await process_frame
+	board.free()
+
+
+# 負小数を先頭と誤認すると見逃せないよう、毎回途中の位置から確定する。
+func _seek_negative_inputs(board: Board, from_player: bool, linked: bool) -> void:
+	var player: Control = board._scene_player
+	if from_player and player.follow != linked:
+		player._action(10)
+	var cases := [
+		[true, ["-0.5"], -1, "0"],
+		[false, ["-0.001"], -1, "0"],
+		[false, ["-0.0166666666666667"], -1, "0"],
+		[true, ["-1"], -1, "-0.016667"],
+		[false, ["-1"], -1, "-59"],
+		[true, ["0"], 0, "0"],
+		[false, ["0"], 0, "0"],
+		[true, ["-0.0"], 0, "0"],
+		[false, ["0.001"], 0, "0"],
+		[true, ["85.9"], 85, "1.416667"],
+		[false, ["0.05"], 3, "3"],
+		[true, ["1200"], 299, "20"],
+		[false, ["20"], 299, "1200"],
+		[false, ["-0.001", "0.25"], 15, "15"],
+		[true, ["3", "-0.5"], -1, "0"],
+	]
+	var shot := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	for row in cases:
+		var as_frame: bool = row[0]
+		var input_values: Array = row[1]
+		var destination: int = row[2]
+		var paired_text: String = row[3]
+		board.seek(2.0)
+		if not linked:
+			player.seek_frame(1.5)
+		await process_frame
+		var win: Window = player.get_window() if from_player else board._timeline.get_window()
+		var initial: int = 120 if linked else 90
+		var mode := "再生・%s・%s" % ["統合" if win == root else "分離", "連動" if linked else "独立"] if from_player else "編集"
+		var detail := "%s %s %s %s" % [root.content_scale_size, mode, "コマ" if as_frame else "秒", str(input_values)]
+		_check(board.time == 2.0 and (not from_player or is_equal_approx(player.scrub.value, initial / float(board.MARKER_FPS))), detail + " 途中から開始")
+		if from_player:
+			player._action(6)
+		else:
+			board._focus_seek()
+		await process_frame
+		var dialog := win.get_node_or_null("StorySeekDialog") as Window
+		_check(dialog != null and dialog.visible and dialog.frames.text == str(initial), detail + " 操作した窓と入力初期値")
+		if not dialog:
+			continue
+		var field: LineEdit = dialog.frames if as_frame else dialog.seconds
+		var other: LineEdit = dialog.seconds if as_frame else dialog.frames
+		for value: String in input_values:
+			field.text = value
+			field.text_changed.emit(value)
+		_check(not dialog.ok.disabled and other.text == paired_text, detail + " 従来の変換表示")
+		if as_frame:
+			dialog.ok.pressed.emit()
+		else:
+			field.text_submitted.emit(field.text)
+		await process_frame
+		await process_frame
+		_check(not is_instance_valid(dialog), detail + " 確定後に閉じる")
+		var editor_frame: int = destination if destination >= 0 and linked else 120
+		var player_frame: int = destination if destination >= 0 else initial
+		_check(is_equal_approx(board.time, editor_frame / float(board.MARKER_FPS))
+			and (not from_player or (is_equal_approx(player.scrub.value, player_frame / float(board.MARKER_FPS))
+			and is_equal_approx(player.surface.seconds, player_frame / float(board.MARKER_FPS)))), detail + " 誤って先頭に移動しない")
+		_check(board.shot == shot and board.get_edit_history() == history and not board.is_edit_dirty()
+			and not board._playing, detail + " 作品・履歴・未保存状態・停止を保つ")
