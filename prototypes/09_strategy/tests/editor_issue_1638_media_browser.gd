@@ -33,6 +33,12 @@ func _run() -> void:
 	var fit := root.get_node("ScreenFit")
 	if root.size_changed.is_connected(fit.fit):
 		root.size_changed.disconnect(fit.fit)
+	if "--missing-history-only" in OS.get_cmdline_user_args():
+		root.gui_embed_subwindows = true
+		await _history_gap_cases()
+		print("素材履歴 成功 %d 件、失敗 %d 件" % [passed,failed])
+		quit(int(failed > 0))
+		return
 	if "--case-history-only" in OS.get_cmdline_user_args():
 		root.gui_embed_subwindows = true
 		root.size = Vector2i(1920, 1080)
@@ -121,7 +127,8 @@ func _run() -> void:
 			_check(layout._panels.media1.files.item_count==5,"履歴は枠別")
 		board.free()
 	await _case_history()
-	print("素材参照 成功 ",passed," 失敗 ",failed)
+	await _history_gap_cases()
+	print("素材参照 成功 %d 件、失敗 %d 件" % [passed,failed])
 	quit(int(failed>0))
 
 
@@ -215,3 +222,149 @@ func _case_history() -> void:
 	_check(board.shot.tracks.is_empty() and board.get_edit_history().position == 0 and not board.is_edit_dirty(),
 		"フォルダの履歴と編集中の作品を分離")
 	board.free()
+
+
+func _history_gap_click(control: Control, point: Vector2) -> void:
+	var window := control.get_window()
+	# ヘッドレスの実OS別窓には座標を届けられない。ボタンの実結線だけを別対照。
+	if window != root and DisplayServer.get_name() == "headless":
+		(control as Button).pressed.emit()
+		await _case_settle()
+		return
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	window.push_input(motion, true)
+	for held: bool in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.position = point
+		click.global_position = point
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.button_mask = MOUSE_BUTTON_MASK_LEFT if held else 0
+		click.pressed = held
+		window.push_input(click, true)
+		await process_frame
+
+
+func _history_gap_visible(panel: Control, expected: bool) -> bool:
+	var notice := panel.files.get_node_or_null("HistoryUnavailable") as Control
+	if not expected:
+		return notice == null or not notice.is_visible_in_tree()
+	if notice == null or not notice.is_visible_in_tree() or notice.get_window() != panel.get_window() \
+			or notice.mouse_filter != Control.MOUSE_FILTER_IGNORE or notice.focus_mode != Control.FOCUS_NONE:
+		return false
+	var message := notice.get_node_or_null("HistoryMessage") as Label
+	return message != null and message.text == "履歴先を開けません" and message.mouse_filter == Control.MOUSE_FILTER_IGNORE
+
+
+func _history_gap_cases() -> void:
+	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		for detached: bool in [false, true]:
+			await _history_gap_case(extent.x, detached)
+
+
+func _history_gap_case(width: int, detached: bool) -> void:
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration":8.0,"layer_order":"free","tracks":[]})
+	var layout := board._panel_layout
+	layout._set_open("media1", true)
+	layout._set_open("media3", true)
+	if detached:
+		layout._detach("media3")
+	await _case_settle()
+	var panel: Control = layout._panels.media3
+	var peer: Control = layout._panels.media1
+	var label := "%d %s" % [width,"分離" if detached else "統合"]
+	if detached and DisplayServer.get_name() == "headless":
+		print(label + "：別窓の押下信号のみ。OS座標は採点外。")
+	_check((panel.get_window() != root) == detached and peer.get_window() == root, label + " 入力先の窓")
+	var base := ProjectSettings.globalize_path("user://履歴欠落-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var dirs: Array[String] = []
+	var prepared := true
+	for part in ["A","B","C","D"]:
+		var directory := base.path_join(part)
+		dirs.append(directory)
+		prepared = DirAccess.make_dir_recursive_absolute(directory) == OK and prepared
+		var file := FileAccess.open(directory.path_join(part + ".txt"), FileAccess.WRITE)
+		if file == null:
+			prepared = false
+		else:
+			file.store_string(part)
+			file.close()
+	_check(prepared, label + " 私有フォルダー")
+	if not prepared:
+		board.free()
+		return
+	var moved := base.path_join("B-退避")
+	peer.navigate(dirs[3])
+	for i in 3:
+		panel.navigate(dirs[i])
+	await _case_settle()
+	var hist: Array[String] = panel.history.duplicate()
+	var peer_hist: Array[String] = peer.history.duplicate()
+	var shot: Dictionary = board.shot.duplicate(true)
+	var edit_pos: int = board.get_edit_history().position
+	var calls := [0, 0, 0]
+	panel.back.pressed.connect(func(): calls[0] += 1)
+	panel.forward.pressed.connect(func(): calls[1] += 1)
+	panel.folder_changed.connect(func(): calls[2] += 1)
+	_check(panel.history[panel.cursor] == dirs[2] and not panel.back.disabled and _history_gap_visible(panel,false), label + " C表示・案内なし")
+
+	var renamed := DirAccess.rename_absolute(dirs[1], moved) == OK
+	_check(renamed, label + " Bだけ退避")
+	if not renamed:
+		board.free()
+		return
+	var before: int = panel.cursor
+	var address: String = panel.path.text
+	await _history_gap_click(panel.back, panel.back.get_global_rect().get_center())
+	_check(calls == [1,0,0] and panel.history == hist and panel.cursor == before and panel.path.text == address \
+		and panel.files.get_item_text(0) == "C.txt" and not panel.back.disabled, label + " 戻る実押下で元の履歴と一覧を維持")
+	_check(_history_gap_visible(panel,true) and _history_gap_visible(peer,false), label + " 戻るを失敗した枠だけに案内")
+	var notice := panel.files.get_node_or_null("HistoryUnavailable") as Control
+	var timer := notice.get_node_or_null("HistoryTimer") as Timer if notice != null else null
+	_check(timer != null and is_equal_approx(timer.wait_time,2.5) and timer.one_shot and timer.time_left > 1.5,
+		label + " 非モーダルの案内を2.5秒")
+	await _history_gap_click(panel.back, panel.back.get_global_rect().get_center())
+	_check(panel.files.get_node_or_null("HistoryUnavailable") == notice and calls == [2,0,0], label + " 連打で案内を複製しない")
+	if width == 1920 and not detached:
+		await create_timer(2.6).timeout
+		_check(_history_gap_visible(panel,false), label + " 実際の待機で案内が自動で消える")
+		# 再失敗と通常の切替で消えることも同じ実ボタンで対照する。
+		await _history_gap_click(panel.back, panel.back.get_global_rect().get_center())
+		_check(_history_gap_visible(panel,true), label + " 次の失敗でまた案内")
+	var restored := DirAccess.rename_absolute(moved, dirs[1]) == OK
+	_check(restored, label + " Bを元パスへ復元")
+	if not restored:
+		board.free()
+		return
+	await _history_gap_click(panel.back, panel.back.get_global_rect().get_center())
+	_check(panel.history[panel.cursor] == dirs[1] and _history_gap_visible(panel,false), label + " 正常移動で案内を消し元のBへ")
+	await _history_gap_click(panel.back, panel.back.get_global_rect().get_center())
+	_check(panel.history[panel.cursor] == dirs[0] and not panel.forward.disabled, label + " 元のAへ")
+	renamed = DirAccess.rename_absolute(dirs[1], moved) == OK
+	_check(renamed, label + " 進む対照でBだけ退避")
+	if not renamed:
+		board.free()
+		return
+	before = panel.cursor
+	address = panel.path.text
+	var signal_start := calls.duplicate()
+	await _history_gap_click(panel.forward, panel.forward.get_global_rect().get_center())
+	_check(calls[1]-signal_start[1] == 1 and calls[2] == signal_start[2] and panel.history == hist \
+		and panel.cursor == before and panel.path.text == address and panel.files.get_item_text(0) == "A.txt",
+		label + " 進む実押下で元の履歴と一覧を維持")
+	_check(_history_gap_visible(panel,true) and _history_gap_visible(peer,false), label + " 進むを失敗した枠だけに案内")
+	if detached:
+		layout._set_open("media3", false)
+		await _case_settle()
+		_check(_history_gap_visible(panel,false), label + " 非表示で案内を消去")
+	_check(DirAccess.rename_absolute(moved, dirs[1]) == OK, label + " 私有Bだけ復元")
+	_check(peer.history == peer_hist and peer.history[peer.cursor] == dirs[3] and board.shot == shot \
+		and board.get_edit_history().position == edit_pos, label + " 別枠・作品・履歴は不変")
+	board.free()
+	await _case_settle()
