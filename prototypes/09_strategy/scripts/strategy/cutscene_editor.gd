@@ -3849,10 +3849,14 @@ func _toggle() -> void:
 
 
 func _set_playing(enabled: bool) -> void:
+	var flush_log := _playing and not enabled and is_instance_valid(_edit_log) and _edit_log.is_processing()
 	if enabled and not _playing:
 		_play_start = time
 		follow_suspended = false
 	_playing = enabled
+	if flush_log:
+		# 次の再生が同じ処理フレームに始まっても、停止した再生の保留はここで確定する。
+		_edit_log._refresh_messages()
 	_play.text = "Ⅱ" if _playing else "▶"
 	_play.tooltip_text = ("再生を一時停止します。" if _playing else "演出を再生します。") + TEXT_SPACE_HINT
 	set_process(_playing)
@@ -6561,6 +6565,8 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		key.pressed.connect(_add_property_row_key.bind(prop))
 		key.visible = prop not in no_key
 		_property_rows[prop] = {"input": input, "key": key, "caption": label}
+		if track.kind == "text" and prop in ["x", "y"] and input is PropertySlider:
+			input.get_line_edit().gui_input.connect(_fixed_xy_tab.bind(input, String(track.id), prop))
 		if track.kind == "text" and prop == "reveal_speed":
 			preload("cutscene_text_face.gd").add_row(self, rows, track)
 		if track.kind == "text" and prop == "outline_color":
@@ -6569,6 +6575,56 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		if prop == "opacity" and Cuts.STANDARD_DRAW_KINDS.has(track.kind):
 			_layer_blend_setting(track, Cuts.PARTICLE_BLENDS if track.kind == Cuts.PARTICLE else Cuts.LAYER_BLENDS, rows)
 	_sync_property_rows()
+
+
+# X/Y だけは固定値の直接入力から隣の直接入力に移れる。
+func _fixed_xy_tab(event: InputEvent, source: PropertySlider, id: String, prop: String) -> void:
+	if not event is InputEventKey or event.keycode != KEY_TAB or not event.pressed or event.echo \
+			or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+		return
+	var peer := ""
+	if prop == "x" and not event.shift_pressed:
+		peer = "y"
+	elif prop == "y" and event.shift_pressed:
+		peer = "x"
+	if peer.is_empty() or _fixed_xy_tab_field(id, prop) != source or _fixed_xy_tab_field(id, peer) == null:
+		return
+	var edit := source.get_line_edit()
+	if not source.editing or not edit.has_focus() or edit.get_menu().visible:
+		return
+	edit.accept_event()
+	var board_window := get_window()
+	var current_shot := shot
+	var at := time
+	# 既存の確定・履歴処理を通し、詳細欄の再構築が済んでから取得し直す。
+	edit.release_focus()
+	if board_window.gui_get_focus_owner() == null:
+		_focus_fixed_xy_tab.call_deferred(current_shot, id, prop, peer, at, board_window)
+
+
+func _focus_fixed_xy_tab(current_shot: Dictionary, id: String, prop: String, peer: String,
+		at: float, board_window: Window) -> void:
+	if not is_instance_valid(board_window) or get_window() != board_window \
+			or not is_same(current_shot, shot) or not is_equal_approx(time, at) \
+			or board_window.gui_get_focus_owner() != null or _fixed_xy_tab_field(id, prop) == null:
+		return
+	var field := _fixed_xy_tab_field(id, peer)
+	if field != null:
+		field.get_line_edit().grab_focus()
+
+
+func _fixed_xy_tab_field(id: String, prop: String) -> PropertySlider:
+	var track := _current()
+	if track.get("id") != id or track.get("kind") != "text" or _band_selection.size() > 1 \
+			or not _can_edit_target(track) or not BandGroups.group_of(track).is_empty() \
+			or _layer_is_locked(int(track.get("layer", 0))) \
+			or not track.get("keys", {}).get(prop, []).is_empty():
+		return null
+	var field := _property_rows.get(prop, {}).get("input") as PropertySlider
+	if not is_instance_valid(field) or field.is_queued_for_deletion() or field.endpoint or field.pair_active \
+			or not field.editable or not field.is_visible_in_tree() or field.get_window() != get_window():
+		return null
+	return field
 
 
 # 数値欄は既存の入力範囲を使い、読み込んだ値を表示の都合で丸めない。
