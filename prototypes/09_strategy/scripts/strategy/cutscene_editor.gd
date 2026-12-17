@@ -38,6 +38,7 @@ const GpuCurves := preload("cutscene_gpu_curve_editor.gd")
 const CameraGuide := preload("cutscene_camera_guide.gd")
 const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd")
 const Waveform := preload("cutscene_waveform.gd")
+const WavPrepared := preload("cutscene_wav_drop_prepared.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
 const ObjectGuide := preload("cutscene_object_guide.gd")
@@ -129,6 +130,11 @@ var _last_model := {}
 var _media_import_thread: Thread
 var _media_import_timer: Timer
 var _media_import_job: MediaDropJob
+var _wav_drop_seed := {}
+var _wav_inspector_waiting := false
+var _wav_inspector_generation := 0
+var _wav_inspector_mode := Node.PROCESS_MODE_INHERIT
+var _wav_inspector_alpha := 1.0
 var _media_import_shot := {}
 var _media_import_model := {}
 var _media_import_target := {}
@@ -416,6 +422,13 @@ class Timeline extends Control:
 	var wheel_playhead := true
 	var _waveforms := {}
 	var _wave_lines := {}
+	var _wav_view_worker: Thread
+	var _wav_view_retiring: WavPrepared.RetiredView
+	var _wav_reader := WavPrepared.new()
+	var _wav_view_request := {}
+	var _wav_view_running := {}
+	var _wav_view_rejected := {}
+	var _wav_view_generation := 0
 	var _view_start := 0.0
 	var _zoom := 1.0
 	var _scale_level := -1
@@ -531,7 +544,125 @@ class Timeline extends Control:
 				pending = pending or not wave.done
 		_waveforms = next
 		_wave_lines.clear()
-		set_process(pending)
+		set_process(pending or _wav_view_worker != null or not _wav_view_request.is_empty())
+
+
+	# 表示窓から、指定した帯の音源上の秒と画面列数を求める。
+	func _wav_window(track_start: float, source_in: float, track_end := INF) -> Dictionary:
+		var left := maxf(_view_start, track_start)
+		var right := minf(track_end, _view_start + _visible_duration())
+		var width := ceili(pixel(right) - pixel(left))
+		if right <= left or width < 1 or width > WavPrepared.Reader.MAX_COLUMNS:
+			return {}
+		return {"first": left - track_start + source_in, "end": right - track_start + source_in,
+			"columns": width}
+
+
+	# 窓と世代が一致した準備結果だけ使い、シーク時は最新の要求を一つだけ残す。
+	func _visible_wav_tile(track: Dictionary) -> Dictionary:
+		var seed: Dictionary = workbench._wav_drop_seed
+		if seed.is_empty() or track.get("kind") != "audio" or track.has("clear_audio_buffer") \
+				or WavPrepared.resolved(String(track.get("source", ""))) != seed.source:
+			return {}
+		var view := _wav_window(float(track.start), float(track.get("source_in", 0.0)), float(track.end))
+		if view.is_empty():
+			return {}
+		var rate: int = seed.stream.mix_rate
+		var cap: int = roundi(float(seed.seconds) * rate)
+		var start := clampi(floori(clampf(view.first, 0.0, seed.seconds) * rate), 0, cap)
+		var stop := clampi(ceili(clampf(view.end, 0.0, seed.seconds) * rate), 0, cap)
+		if stop <= start or stop - start > WavPrepared.Reader.MAX_WINDOW_FRAMES:
+			return {}
+		if seed.first == start and seed.end == stop and seed.columns == view.columns:
+			return seed
+		if not _wav_track_can_request(track, seed):
+			return {}
+		var token := {"source": seed.source, "mtime": seed.mtime, "size": seed.size,
+			"track": String(track.id), "generation": _wav_view_generation, "view": view}
+		if token != _wav_view_running and token != _wav_view_rejected and token != _wav_view_request:
+			_wav_view_request = token
+			set_process(true)
+		return {}
+
+
+	# 同じ窓の結果は共有できるが、新しい窓は選んだ帯か最初に追加した帯だけが要求する。
+	func _wav_track_can_request(track: Dictionary, seed: Dictionary) -> bool:
+		var selected_track: Dictionary = workbench._current()
+		var selected_source := WavPrepared.resolved(String(selected_track.get("source", "")))
+		var selected_id: String = String(selected_track.get("id", ""))
+		var selected_wav: bool = selected_track.get("kind") == "audio" and not selected_track.has("clear_audio_buffer") \
+			and selected_source == seed.source
+		return String(track.id) == (selected_id if selected_wav else String(seed.get("track_id", "")))
+
+
+	# 別窓へ移した直後も、終了待ちの読み取りを実行枠に数える。
+	func _wav_reading() -> bool:
+		return _wav_view_worker != null or (_wav_view_retiring != null and _wav_view_retiring.running())
+
+
+	# 描画中の波形拡大・移動は再生資源を読み直さず、表示区間だけを別スレッドで読む。
+	func _advance_wav_view() -> void:
+		if _wav_view_retiring != null:
+			if _wav_view_retiring.running():
+				return
+			_wav_view_retiring = null
+		if _wav_view_worker != null:
+			if _wav_view_worker.is_alive():
+				return
+			var raw: Variant = _wav_view_worker.wait_to_finish()
+			_wav_view_worker = null
+			var request := _wav_view_running
+			_wav_view_running = {}
+			var result: Dictionary = raw if raw is Dictionary else {}
+			var seed: Dictionary = workbench._wav_drop_seed
+			var track := KeyTools.track_index(workbench.shot, request.track)
+			if _wav_view_request.is_empty() and request.generation == _wav_view_generation and track >= 0 \
+					and not seed.is_empty() and seed.source == request.source and seed.mtime == request.mtime \
+					and seed.size == request.size:
+				var item: Dictionary = workbench.shot.tracks[track]
+				var same_view: bool = _wav_window(float(item.start), float(item.get("source_in", 0.0)), float(item.end)) == request.view
+				if same_view and _wav_track_can_request(item, seed) and not result.is_empty() \
+						and WavPrepared.new().matches_source(seed.source, result):
+					result.track_id = seed.track_id
+					workbench._wav_drop_seed = result
+					queue_redraw()
+				elif same_view:
+					_wav_view_rejected = request
+		if _wav_view_request.is_empty():
+			return
+		var import_job: RefCounted = workbench._media_import_job
+		if import_job != null and not import_job.wav_view.is_empty():
+			return
+		var data := _wav_view_request
+		_wav_view_request = {}
+		var current: Dictionary = workbench._wav_drop_seed
+		if current.is_empty() or current.source != data.source or current.mtime != data.mtime or current.size != data.size:
+			return
+		var worker := Thread.new()
+		if worker.start(_wav_reader.prepare.bind(current.source, data.view, current, Callable(), false)) == OK:
+			_wav_view_running = data
+			_wav_view_worker = worker
+		else:
+			_wav_view_rejected = data
+
+
+	# 場面切替後の古い窓を描かない。読み取り中の小さな窓は終了時に回収する。
+	func _reset_wav_view() -> void:
+		_wav_view_generation += 1
+		_wav_view_request = {}
+		_wav_view_rejected = {}
+
+
+	func _exit_tree() -> void:
+		var unfinished := _wav_view_worker
+		_wav_view_worker = null
+		_wav_view_running = {}
+		_reset_wav_view()
+		if unfinished != null:
+			_wav_view_retiring = WavPrepared.RetiredView.new()
+			_wav_view_retiring.reap(unfinished, _wav_reader, get_tree())
+			_wav_reader = WavPrepared.new()
+
 
 	# 帯の素材から、現在共有している解析を取り出す。
 	func _audio_waveform(track: Dictionary) -> Waveform:
@@ -541,6 +672,7 @@ class Timeline extends Control:
 
 	# 1フレームの読み込み時間を抑え、長い音声でも編集操作を受け付ける。
 	func _process(_delta: float) -> void:
+		_advance_wav_view()
 		var until := Time.get_ticks_usec() + WAVE_BUDGET_USEC
 		for wave: Waveform in _waveforms.values():
 			if wave.done:
@@ -552,7 +684,7 @@ class Timeline extends Control:
 				queue_redraw()
 			if not wave.done:
 				return
-		set_process(false)
+		set_process(_wav_view_worker != null or not _wav_view_request.is_empty())
 
 	# ラベルを固定し、右側の時間だけを拡大・横移動する。
 	func _fixed_scale() -> float:
@@ -2389,12 +2521,13 @@ class Timeline extends Control:
 		var label_x := shown.position.x if follow_band_name else band.position.x
 		var caption := ""
 		var wave := _audio_waveform(track) if track.kind == "audio" and show_waveform else null
-		if wave == null or not hide_waveform_name or not _wave_lines.has(track.id):
+		var visible_wav := not _visible_wav_tile(track).is_empty() if wave != null else false
+		if wave == null or not hide_waveform_name or (not visible_wav and not _wave_lines.has(track.id)):
 			caption = "%s%s%s" % [
 				"↻ " if track.get("loop", false) else "",
 				"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "",
 				workbench._band_caption(track)]
-		if wave != null and not wave.message.is_empty():
+		if wave != null and not visible_wav and not wave.message.is_empty():
 			if caption.is_empty():
 				label_x = shown.position.x
 			else:
@@ -2417,6 +2550,10 @@ class Timeline extends Control:
 			_wave_lines.erase(track.id)
 			return
 		var source_time := float(track.get("source_in", 0.0))
+		var tile := _visible_wav_tile(track)
+		if not tile.is_empty():
+			_draw_wav_tile(track, band, ink, tile)
+			return
 		var visible_time := minf(maxf(wave.seconds - source_time, 0.0), float(track.end) - float(track.start))
 		var analyzed_time := minf(visible_time, maxf(wave.analyzed - source_time, 0.0))
 		var right := pixel(float(track.start) + analyzed_time)
@@ -2439,6 +2576,29 @@ class Timeline extends Control:
 			# 拡大しても隣り合う解析区間の間に無音のような隙間を作らない。
 			var width := audio_rect.size.x / _wave_columns(audio_rect, wave.peaks.size() * fraction)
 			draw_multiline(saved.lines, Color("f0f0f080"), width)
+
+
+	# 既存と同じ色・高さで、読んだ窓のサンプルだけを実際の時間座標へ描く。
+	func _draw_wav_tile(track: Dictionary, band: Rect2, ink: Color, tile: Dictionary) -> void:
+		var rate: int = tile.stream.mix_rate
+		var from_source := float(track.start) - float(track.get("source_in", 0.0))
+		var left := maxf(band.position.x, pixel(from_source + float(tile.first) / rate))
+		var right := minf(band.end.x, pixel(from_source + float(tile.end) / rate))
+		if right - left < 1.0:
+			return
+		var rect := Rect2(left, band.position.y, right - left, band.size.y)
+		_fill_band(rect, ink)
+		var midpoint := _wave_baseline(rect)
+		draw_line(Vector2(left, midpoint), Vector2(right, midpoint), Color("e0e0e038"))
+		var extrema: RefCounted = tile.peaks
+		var data := PackedFloat32Array()
+		data.resize(extrema.maxima.size())
+		for i in data.size():
+			data[i] = float(maxi(absi(extrema.minima[i]), absi(extrema.maxima[i]))) / 32768.0
+		var lines := _audio_lines(data, rect, 1.0)
+		if not lines.is_empty():
+			var width := rect.size.x / _wave_columns(rect, data.size())
+			draw_multiline(lines, Color("f0f0f080"), width)
 
 
 	func _wave_columns(bounds: Rect2, bins: float) -> int:
@@ -2785,6 +2945,9 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	var origin := {"event": event_id, "node": node_id} if not event_id.is_empty() and not node_id.is_empty() else {}
 	var same_shot := is_same(shot, value) and _origin == origin
 	if not same_shot:
+		_clear_wav_inspector_wait()
+		_wav_drop_seed = {}
+		_timeline._reset_wav_view()
 		end_edit_session()
 		_timeline.reset_view()
 	else:
@@ -3060,10 +3223,14 @@ func redo_edit() -> bool:
 func restore_edit_history_position(position: int) -> bool:
 	_finish_current_gesture()
 	if shot != _last_model:
+		_clear_wav_inspector_wait()
+		_timeline._reset_wav_view()
 		edit_shot(shot, _project, _origin.get("event", ""), _origin.get("node", ""))
 		return false
 	if position < 0 or position > _history.size() or position == _history_position:
 		return false
+	_clear_wav_inspector_wait()
+	_timeline._reset_wav_view()
 	var backward := position < _history_position
 	var entry := _history[position] if backward else _history[position - 1]
 	var view: Dictionary = entry.before_view if backward else entry.after_view
@@ -3119,6 +3286,7 @@ func _restore_scene_view(view: Dictionary) -> void:
 				_inspector.folded[id] = id in view.attached_closed
 		_inspector.refresh()
 	_canvas.present(_resolved_preview())
+	_feed_wav_preview()
 	_sync_timeline()
 	seek(time)
 	_refresh_markers()
@@ -3987,6 +4155,11 @@ func _import_dropped_media(paths: PackedStringArray, target := {}) -> void:
 		preload("cutscene_alias.gd").add_files(self, PackedStringArray(aliases), target.get("layer", _paste_layer()), target.get("at", time))
 		return
 	var job := MediaDropJob.new()
+	if files.size() == 1 and paths.size() == 1 and WavPrepared.resolved(paths[0]) == files[0] \
+			and files[0].get_extension().to_lower() == "wav" and not target.has("video_id") \
+			and target.has("layer") and target.has("at") and not _timeline._wav_reading():
+		job.wav_view = _timeline._wav_window(float(target.at), 0.0)
+		job.wav_previous = _wav_drop_seed
 	var needs_worker := Array(files).any(func(path: String) -> bool:
 		return path.get_extension().to_lower() not in Canvas.IMAGE_EXTENSIONS)
 	if not needs_worker:
@@ -4163,10 +4336,83 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 	Layers.sort(shot)
 	_last_placed = shot.tracks.find(primary)
 	_settings_open = true
+	var first_wave := _adopt_wav_drop(entries, primary)
+	if first_wave:
+		_start_wav_inspector_wait()
 	select_track(_last_placed)
 	var label := "素材を帯として追加" if has_audio_or_video else "画像を立ち絵の帯として追加"
 	_changed("PSDを編集できる帯として追加" if has_psd else label, before, true)
+	if first_wave:
+		_rebuild_wav_inspector_after_draw(_wav_inspector_generation, String(primary.id))
 	return true
+
+
+# 場面の配置と検査を通った単体WAVだけ、確定した時間と窓で再確認して渡す。
+func _adopt_wav_drop(entries: Array[Dictionary], track: Dictionary) -> bool:
+	if entries.size() != 1 or track.get("kind") != "audio":
+		return false
+	var entry: Dictionary = entries[0]
+	var ready: Dictionary = entry.get("wav_prepared", {})
+	var final_view := _timeline._wav_window(float(track.start), 0.0, float(track.end))
+	if ready.is_empty() or entry.get("wav_view", {}) != final_view \
+			or not WavPrepared.new().matches_source(String(track.source), ready):
+		return false
+	ready.track_id = String(track.id)
+	_wav_drop_seed = ready
+	_timeline._reset_wav_view()
+	_feed_wav_preview()
+	return true
+
+
+# Canvasリセットの後にだけ同じ実音のリソースを戻し、設定欄・再生の再読を避ける。
+func _feed_wav_preview(track := {}) -> void:
+	if _wav_drop_seed.is_empty():
+		return
+	var src: String = _wav_drop_seed.source
+	if track.is_empty() or (track.get("kind") == "audio" and not track.has("clear_audio_buffer") \
+			and WavPrepared.resolved(String(track.get("source", ""))) == src):
+		_canvas._sounds[src] = _wav_drop_seed.stream
+
+
+# 最初の切替だけ元の入力状態を控え、2件目の描画待ちが重なっても保持する。
+func _start_wav_inspector_wait() -> void:
+	_wav_inspector_generation += 1
+	if _wav_inspector_waiting:
+		return
+	_wav_inspector_waiting = true
+	var contents: ScrollContainer = _inspector.contents
+	_wav_inspector_mode = contents.process_mode
+	_wav_inspector_alpha = contents.modulate.a
+	var focus := contents.get_viewport().gui_get_focus_owner()
+	if focus != null and contents.is_ancestor_of(focus):
+		focus.release_focus()
+	contents.process_mode = Node.PROCESS_MODE_DISABLED
+	contents.modulate.a = 0.0
+	_release_detail_panels()
+	_audio_source_end_info = null
+	_audio_source_end_jump = null
+
+# 旧選択の欄で編集させず、時間と帯の描画を先に済ませてから入力欄を取り替える。
+func _rebuild_wav_inspector_after_draw(generation: int, id: String) -> void:
+	if DisplayServer.get_name() == "headless" or not is_visible_in_tree():
+		await get_tree().process_frame
+	else:
+		await RenderingServer.frame_post_draw
+	if generation != _wav_inspector_generation or not _wav_inspector_waiting:
+		return
+	_clear_wav_inspector_wait()
+	if _current().get("id", "") != id:
+		_timeline._reset_wav_view()
+	_rebuild()
+
+
+func _clear_wav_inspector_wait() -> void:
+	if not _wav_inspector_waiting:
+		return
+	_wav_inspector_waiting = false
+	_wav_inspector_generation += 1
+	_inspector.contents.process_mode = _wav_inspector_mode
+	_inspector.contents.modulate.a = _wav_inspector_alpha
 
 
 # PSDの兄弟は奥から手前へ、空き段に戻らず同じ順番で並べる。
@@ -4216,6 +4462,8 @@ class MediaDropJob extends RefCounted:
 	var _mutex := Mutex.new()
 	var _cancelled := false
 	var _orphan_worker: Thread
+	var wav_view := {}
+	var wav_previous := {}
 
 	# 変換中の1ファイルが戻ったら、残りの読み込みを取りやめる。
 	func cancel() -> void:
@@ -4279,6 +4527,15 @@ class MediaDropJob extends RefCounted:
 			if capacity < 0:
 				problem = TRACK_LIMIT_MESSAGE
 				break
+		if problem.is_empty() and not wav_view.is_empty() and entries.size() == 1 and not _is_cancelled():
+			var entry: Dictionary = entries[0]
+			var direct: String = String(entry.get("source", ""))
+			# 既存分類・検査が済んだ、元ファイルのWAVだけ。変換物には追加しない。
+			if direct == entry.get("audio", "") and not entry.has("clip") and not entry.has("folder"):
+				var ready := WavPrepared.new().prepare(direct, wav_view, wav_previous, _is_cancelled)
+				if not ready.is_empty() and absf(float(ready.seconds) - float(entry.audio_duration)) < 0.001:
+					entry.wav_prepared = ready
+					entry.wav_view = wav_view
 		return {"entries": entries, "problem": problem}
 
 	# 帯になる前に中止した変換物だけを削除する。
@@ -5873,6 +6130,8 @@ func _current() -> Dictionary:
 
 
 func _rebuild() -> void:
+	if _wav_inspector_waiting:
+		return
 	_inspector.clear_selection()
 	_rebuild_fields()
 	_inspector.collect_aux_fields()
@@ -10069,6 +10328,7 @@ func _refresh_audio_source_end() -> void:
 	if _audio_source_end_info == null:
 		return
 	var track := _current()
+	_feed_wav_preview(track)
 	var length: float = _canvas.audio_source_length(String(track.get("source", "")))
 	_audio_source_end_at = -1.0
 	_audio_source_end_jump.disabled = true
@@ -11131,6 +11391,11 @@ func _choose_asset(track: Dictionary) -> void:
 
 func _changed(label: String, before: Dictionary = {}, reload_assets := false) -> void:
 	var active := _current()
+	if not _wav_drop_seed.is_empty() and active.get("kind") == "audio" \
+			and label in ["素材ファイルを変更", "音声素材を変更"]:
+		_canvas._sounds.erase(_wav_drop_seed.source)
+		_wav_drop_seed = {}
+		_timeline._reset_wav_view()
 	if active.get("kind") == "text":
 		var style_row := _fields.get_node_or_null("StoryPropertyRows/StoryTextStyle")
 		if style_row:
@@ -11143,6 +11408,7 @@ func _changed(label: String, before: Dictionary = {}, reload_assets := false) ->
 	if reload_assets:
 		# 同じ名前でPNGを差し替えた場合も、前の画像の写しを破棄する。
 		_canvas.present(preview)
+		_feed_wav_preview()
 	else:
 		_canvas.shot = preview
 	_sync_timeline()
