@@ -3849,10 +3849,14 @@ func _toggle() -> void:
 
 
 func _set_playing(enabled: bool) -> void:
+	var flush_log := _playing and not enabled and is_instance_valid(_edit_log) and _edit_log.is_processing()
 	if enabled and not _playing:
 		_play_start = time
 		follow_suspended = false
 	_playing = enabled
+	if flush_log:
+		# 次の再生が同じ処理フレームに始まっても、停止した再生の保留はここで確定する。
+		_edit_log._refresh_messages()
 	_play.text = "Ⅱ" if _playing else "▶"
 	_play.tooltip_text = ("再生を一時停止します。" if _playing else "演出を再生します。") + TEXT_SPACE_HINT
 	set_process(_playing)
