@@ -18,7 +18,10 @@ static func items(canvas: Canvas, shot: Dictionary, lock_with_layer := true) -> 
 			if not frame.has("trail_key"):
 				frames[frame.id] = frame
 	var editable := {}
+	var has_parent_controls := false
 	for track: Dictionary in shot.get("tracks", []):
+		if track.get("kind", "") in [Cuts.GROUP_CONTROL, Cuts.CAMERA_CONTROL]:
+			has_parent_controls = true
 		if not lock_with_layer or not track.get("locked", false):
 			editable[track.id] = true
 	var view := canvas._stage_view()
@@ -69,6 +72,10 @@ static func items(canvas: Canvas, shot: Dictionary, lock_with_layer := true) -> 
 		art.world = world
 		art.anchor = world * xy
 		_standard(art, band.kind, p)
+		# group_transform にはテキスト自身の変形も入るので、親制御の帯の有無で限定する。
+		art.xyz_simple_rotation = band.kind == "text" and not has_parent_controls \
+			and canvas._camera_overview == null and camera.is_equal_approx(Transform2D.IDENTITY) \
+			and is_zero_approx(float(art.get("rotation", 0.0)))
 		result.append(art)
 	return result
 
