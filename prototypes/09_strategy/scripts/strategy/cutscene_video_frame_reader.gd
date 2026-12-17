@@ -88,9 +88,22 @@ func open(source_path: String, start_seconds: float, output_size: Vector2i, exec
 
 
 # 圧縮素材の元PTSと実αを同じ標準NUTパケットから読む独立入口。
-@warning_ignore("integer_division")
 func open_alpha_webm(source_path: String, expected_size: Vector2i, executable: String, container_start_us: int,
 		video_start_us: int, target_media_us: int, preroll_media_us: int) -> Error:
+	return _open_alpha_webm(source_path, expected_size, executable, container_start_us,
+		video_start_us, target_media_us, preroll_media_us, false)
+
+
+# 新先読みキューではdemuxのキーフレームから読み、選択は元PTSを持つ所有者へ任せる。
+func open_alpha_webm_keyframe(source_path: String, expected_size: Vector2i, executable: String, container_start_us: int,
+		video_start_us: int, target_media_us: int, preroll_media_us: int) -> Error:
+	return _open_alpha_webm(source_path, expected_size, executable, container_start_us,
+		video_start_us, target_media_us, preroll_media_us, true)
+
+
+@warning_ignore("integer_division")
+func _open_alpha_webm(source_path: String, expected_size: Vector2i, executable: String, container_start_us: int,
+		video_start_us: int, target_media_us: int, preroll_media_us: int, scan_keyframe: bool) -> Error:
 	if OS.get_name() != "Windows":
 		return ERR_UNAVAILABLE
 	if _active_pid > 0 or _pid > 0 or _alpha_exit_unconfirmed:
@@ -130,6 +143,8 @@ func open_alpha_webm(source_path: String, expected_size: Vector2i, executable: S
 		"-noautoscale", "-pix_fmt", "+yuva420p", "-enc_time_base", "demux", "-fps_mode", "passthrough",
 		"-avoid_negative_ts", "disabled", "-flush_packets", "1", "-f", "nut", "-write_index", "0", "pipe:1"
 	])
+	if scan_keyframe:
+		args.insert(args.find("-ss"), "-noaccurate_seek")
 	_alpha = true
 	_nut = AlphaNut.new(expected_size)
 	_alpha_generation_counter += 1

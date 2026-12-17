@@ -16,6 +16,7 @@ var _errors: Array[String] = []
 var _checks := 0
 var _queue: RefCounted
 var _real_media := false
+var _multikey_media := false
 
 
 func _initialize() -> void:
@@ -180,6 +181,7 @@ func _mp4_cases(meta: Dictionary) -> void:
 
 
 func _run() -> void:
+	_bounded_scan_case()
 	_termination_gate_case(false)
 	_termination_gate_case(true)
 	_fraction_case()
@@ -204,6 +206,10 @@ func _run() -> void:
 		_alpha_cases(meta)
 		_mp4_cases(meta)
 		_real_media = true
+		var multi := OS.get_environment("VAHREN_2348_MULTIKEY_ALPHA")
+		if FileAccess.get_sha256(multi) == "bbdf9857dc35ce0df873103e74cf7589ccaed1b0f21b9e03fb22d845777b2671":
+			_multikey_cases(meta, multi)
+			_multikey_media = true
 	else:
 		print("MEDIA_SKIP: Windows と指定の自作素材・既設FFmpegの証拠がない")
 	_queue.request_close()
@@ -215,7 +221,7 @@ func _run() -> void:
 			break
 		OS.delay_msec(1)
 	_expect(joined and _queue.status().get("state", &"") == &"closed", "停止後だけスレッドを回収")
-	print("PREVIEW_QUEUE ", JSON.stringify({"checks": _checks, "errors": _errors, "windows_media": _real_media}))
+	print("PREVIEW_QUEUE ", JSON.stringify({"checks": _checks, "errors": _errors, "windows_media": _real_media, "windows_multikey": _multikey_media}))
 	quit(int(not _errors.is_empty()))
 
 # 管理下の実行ファイルをわざと止め損ねる代わりに、Reader境界の状態だけを制御する。
@@ -230,6 +236,7 @@ class ScriptedReader extends RefCounted:
 	var zero_stop_polls := 0
 	var fail_confirmation := false
 	var synthetic_pts := false
+	var bulk_pts := false
 	var rows: Array[Dictionary] = []
 	var index := 0
 
@@ -237,6 +244,10 @@ class ScriptedReader extends RefCounted:
 		return _begin(&"mp4")
 
 	func open_alpha_webm(_src: String, _size: Vector2i, _executable: String, _f: int,
+			_v0: int, _t: int, _p: int) -> Error:
+		return _begin(&"alpha")
+
+	func open_alpha_webm_keyframe(_src: String, _size: Vector2i, _executable: String, _f: int,
 			_v0: int, _t: int, _p: int) -> Error:
 		return _begin(&"alpha")
 
@@ -280,8 +291,8 @@ class ScriptedReader extends RefCounted:
 				reason = &"stop_unconfirmed" if fail_confirmation else &""
 			return OK
 		if phase == &"reading" and synthetic_pts and rows.size() < limit:
-			if index < 3:
-				var ts := [[0, 1, 3000], [1, 1, 3000], [2, 1, 3000]][index] as Array
+			if index < (121 if bulk_pts else 3):
+				var ts: Array = [index, 1, 1000] if bulk_pts else [index, 1, 3000]
 				rows.push_back({"pts": ts[0], "time_base_num": ts[1], "time_base_den": ts[2],
 					"pixels": PackedByteArray([index + 1]), "generation": 1})
 				index += 1
@@ -298,7 +309,7 @@ class ScriptedReader extends RefCounted:
 
 	func stats() -> Dictionary:
 		return {"state": phase, "failure": reason, "exit_code": exit_code,
-			"queued_frames": rows.size(), "buffered_bytes": rows.size()}
+			"queued_frames": rows.size(), "buffered_bytes": rows.size(), "frame_bytes": 1}
 
 	func take_frame() -> Dictionary:
 		return {} if rows.is_empty() else rows.pop_front()
@@ -389,6 +400,11 @@ func _fraction_case() -> void:
 	_expect(not still.is_empty() and still.pts == 0 and still.following_source_us == 334,
 		"停止位置333usにも先の333⅓usを選ばない")
 	_release(still)
+	var later: int = _queue.request_alpha("", "", SIZE, 0, 0, 400, 334)
+	var after_cut := _frame(later)
+	_expect(not after_cut.is_empty() and after_cut.pts == 2 and after_cut.source_us == 667,
+		"開始下限334usに333⅓usを出さず、次の666⅔usまで進める")
+	_release(after_cut)
 	_expect(_reclaim_test_queue(), "時刻対照スレッドの回収")
 	var edge := {"pts": 333, "time_base_num": 1, "time_base_den": 1000000}
 	_expect(temporary._frame_source_us(edge) == 333, "有理変換の整数等値はずらさない")
@@ -423,3 +439,53 @@ func _finalization_case(fail_confirmation: bool) -> void:
 	_queue.request_close()
 	_expect(_queue.reclaim() and _queue.status().state == expected,
 		"終了要求を繰り返しても終端からclosingへ戻らない")
+
+func _bounded_scan_case() -> void:
+	var temporary := TestQueue.new()
+	temporary.scripted.synthetic_pts = true
+	temporary.scripted.bulk_pts = true
+	temporary.scripted.permit_exit()
+	_queue = temporary
+	if not _expect(_queue.start() == OK, "上限対照の作業スレッド"):
+		return
+	var id: int = _queue.request_alpha("", "", SIZE, 0, 0, 500000, 0, true)
+	var state := _wait(id, [&"seek_budget", &"still_ready", &"no_frame_before_target", &"error"])
+	var row: Dictionary = _queue.acquire()
+	_expect(not state.is_empty() and state.state == &"seek_budget" and state.get("seek_frames", -1) == 120
+		and state.get("seek_bytes", -1) == 120 and temporary.scripted.index == 120 and row.is_empty(),
+		"探索121枚目はReaderに読ませず、途中の画素と誤ったEOFを返さない")
+	_release(row)
+	_expect(_reclaim_test_queue(), "上限後に作業を回収")
+	var insufficient := {"started": -1, "frames": 1, "bytes": 536870911}
+	_expect(not temporary._seek_read_allowed(insufficient, 2), "残り1Bに2B画素を予約しない")
+	var expired := {"started": Time.get_ticks_usec() - 3000001, "frames": 0, "bytes": 0}
+	_expect(not temporary._seek_read_allowed(expired, 1), "探索3秒経過後に1Bでも追加予約しない")
+
+func _multikey_cases(meta: Dictionary, path: String) -> void:
+	for sample in [[165000,155000,502000,545000], [166000,160000,545000,654000],
+			[420000,410000,730000,801000], [422000,415000,801000,887000], [700000,480000,887000,-1]]:
+		var id: int = _queue.request_alpha(path, meta.ffmpeg, SIZE, F, V0, sample[0], sample[1], true)
+		var frame := _frame(id)
+		_expect(not frame.is_empty() and frame.source_us == sample[2] and frame.following_source_us == sample[3]
+			and bool(frame.source_eof) == (sample[3] == -1) and frame.pixels.size() == ALPHA_BYTES,
+			"複数キーの中間/等値/末尾で直前と次を元のPTSから決める: %s" % sample[0])
+		_release(frame)
+	var id: int = _queue.request_alpha(path, meta.ffmpeg, SIZE, F, V0, 155000, 155000)
+	var frames: Array[int] = []
+	var first := _frame(id)
+	if not first.is_empty():
+		frames.push_back(first.source_us)
+		OS.delay_msec(30)
+		var held: Dictionary = _queue.status()
+		_expect(held.state != &"eof" and _queue.acquire().is_empty(), "貸出中は新しい画素を渡さずEOFを早めない")
+		_release(first)
+	while true:
+		var frame := _frame(id)
+		if frame.is_empty():
+			break
+		frames.push_back(frame.source_us)
+		_release(frame)
+	var ended := _wait(id, [&"eof"])
+	_expect(frames == [545000,654000,730000,801000,887000] and not ended.is_empty()
+		and ended.peak_pixel_bytes <= 2 * ALPHA_BYTES and ended.seek_frames == 4,
+		"再生開始前のフレームを破棄し、先頭以降だけ返し、EOFと二枠を守る")

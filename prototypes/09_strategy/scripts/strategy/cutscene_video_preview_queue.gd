@@ -5,6 +5,9 @@ const VideoReader := preload("cutscene_video_frame_reader.gd")
 const MAX_MEDIA_US := 1000000000000000
 const MAX_I64 := 0x7fffffffffffffff
 const US_PER_SECOND := 1000000
+const MAX_SEEK_FRAMES := 120
+const MAX_SEEK_BYTES := 536870912
+const MAX_SEEK_USEC := 3000000
 const PIPE_IDLE_USEC := 350
 
 var _lock := Mutex.new()
@@ -149,7 +152,7 @@ func _snapshot() -> Dictionary:
 func _open(reader: RefCounted, task: Dictionary) -> Error:
 	match task.get("kind", &""):
 		&"alpha":
-			return reader.open_alpha_webm(task.source, task.size, task.executable, task.container_start,
+			return reader.open_alpha_webm_keyframe(task.source, task.size, task.executable, task.container_start,
 				task.video_start, task.target, task.preroll)
 		&"mp4":
 			return reader.open(task.source, task.start_seconds, task.size, task.executable)
@@ -157,8 +160,8 @@ func _open(reader: RefCounted, task: Dictionary) -> Error:
 
 
 @warning_ignore("integer_division")
-func _frame_source_us(row: Dictionary) -> int:
-	# 元PTSの整数usで表示可能な最初の時刻。丸めで未来の画素を先に表示しない。
+func _frame_source_us(row: Dictionary, ceil := true) -> int:
+	# 整数usの表示上限には切り上げ、再生開始下限の比較には切り捨てを使う。
 	# ReaderのNUT検査で pts >= 0、1 <= num, den <= 10^9。巨大なPTS×numを先に作らない。
 	var pts: int = row.pts
 	var num: int = row.time_base_num
@@ -170,11 +173,25 @@ func _frame_source_us(row: Dictionary) -> int:
 		return MAX_I64
 	var total := (major * num + extra_seconds) * US_PER_SECOND
 	var fraction := (remainder % den) * US_PER_SECOND
-	var partial := fraction / den + int(fraction % den != 0)
+	var partial := fraction / den + int(ceil and fraction % den != 0)
 	return MAX_I64 if total > MAX_I64 - partial else total + partial
 
 
-func _publish_ready(reader: RefCounted, count: int, active_id: int, cap: int) -> bool:
+# 探索中は常に次の1枚分を確保してからReaderをpumpする。貸出待ちには呼ばない。
+func _seek_read_allowed(scan: Dictionary, frame_bytes: int) -> bool:
+	var now := Time.get_ticks_usec()
+	if scan.started == -1:
+		scan.started = now
+	return frame_bytes > 0 and scan.frames < MAX_SEEK_FRAMES \
+		and scan.bytes <= MAX_SEEK_BYTES - frame_bytes and now - int(scan.started) < MAX_SEEK_USEC
+
+
+func _seek_received(scan: Dictionary, frame: Dictionary) -> void:
+	scan.frames += 1
+	scan.bytes += frame.pixels.size()
+
+
+func _publish_ready(reader: RefCounted, count: int, active_id: int, cap: int, minimum_us: int, scan: Dictionary) -> bool:
 	_lock.lock()
 	var published := false
 	if active_id == _serial and not _closing:
@@ -184,11 +201,16 @@ func _publish_ready(reader: RefCounted, count: int, active_id: int, cap: int) ->
 			var frame: Dictionary = reader.take_frame()
 			if frame.is_empty():
 				break
+			published = true
+			if minimum_us >= 0 and not bool(scan.sealed):
+				_seek_received(scan, frame)
+				if _frame_source_us(frame, false) < minimum_us:
+					continue
+				scan.sealed = true
 			frame["request_id"] = active_id
 			if frame.has("pts"):
 				frame["source_us"] = _frame_source_us(frame)
 			_ready.push_back(frame)
-			published = true
 	_lock.unlock()
 	return published
 
@@ -211,7 +233,7 @@ func _publish_still(frame: Dictionary, next_source: int, reached_eof: bool, acti
 
 # 計上は画像データだけ。FFmpeg・OS・GPUのメモリをこの値で表さない。
 func _record(active_id: int, reader_data: Dictionary, open_error: Error, selection: StringName,
-		candidate_bytes: int, peak: int, idle_command: bool) -> int:
+		candidate_bytes: int, peak: int, idle_command: bool, scan: Dictionary) -> int:
 	_lock.lock()
 	var external_bytes := _lease_bytes
 	for frame: Dictionary in _ready:
@@ -230,6 +252,9 @@ func _record(active_id: int, reader_data: Dictionary, open_error: Error, selecti
 			pass
 		elif not selection.is_empty() and phase != &"stopping":
 			phase = selection
+			if selection == &"seek_budget":
+				reason = &"seek_budget"
+				exit_code = -1
 		elif idle_command and phase != &"stopping":
 			phase = &"stopped"
 			reason = &""
@@ -238,7 +263,7 @@ func _record(active_id: int, reader_data: Dictionary, open_error: Error, selecti
 			phase = &"draining"
 		_view = {"request_id": active_id, "state": phase, "failure": reason, "open_error": open_error,
 			"exit_code": exit_code, "reader_frames": reader_data.queued_frames, "pixel_bytes": bytes,
-			"peak_pixel_bytes": peak}
+			"peak_pixel_bytes": peak, "seek_frames": scan.frames, "seek_bytes": scan.bytes}
 	_lock.unlock()
 	return peak
 
@@ -267,6 +292,7 @@ func _work() -> void:
 	var candidate: Dictionary = {}
 	var peak := 0
 	var unsafe_alpha_exit := false
+	var scan := {"started": -1, "frames": 0, "bytes": 0, "sealed": false}
 	while true:
 		var request := _snapshot()
 		var st: Dictionary = reader.stats()
@@ -281,7 +307,7 @@ func _work() -> void:
 			reader.pump_with_slot_limit(0)
 			st = reader.stats()
 			if st.state == &"stopping":
-				peak = _record(active_id, st, open_error, selection, 0, peak, active_task.is_empty())
+				peak = _record(active_id, st, open_error, selection, 0, peak, active_task.is_empty(), scan)
 				OS.delay_usec(PIPE_IDLE_USEC)
 				continue
 		unsafe_alpha_exit = unsafe_alpha_exit or st.failure == &"stop_unconfirmed"
@@ -303,22 +329,28 @@ func _work() -> void:
 				reader.cancel()
 			active_id = request.id
 			active_task = request.request
+			scan = {"started": -1, "frames": 0, "bytes": 0, "sealed": false}
 			open_error = _open(reader, active_task)
 			st = reader.stats()
 			peak = 0
 		var new_work := false
-		var cap := 2 if active_task.get("kind", &"") == &"alpha" else 4
+		var alpha: bool = active_task.get("kind", &"") == &"alpha"
+		var cap := 2 if alpha else 4
+		var limit_hit := false
 		var selecting: bool = active_task.get("select_still", false)
 		var no_space: bool = request.outstanding + int(st.queued_frames) >= cap
 		if not active_task.is_empty() and open_error == OK and selection.is_empty():
 			if selecting and request.outstanding == 0:
 				# 読み込み中の1枠と、現時点での最新候補の1枠だけ。
 				if st.state == &"reading" and int(st.queued_frames) == 0:
-					reader.pump_with_slot_limit(1)
-					st = reader.stats()
+					limit_hit = not _seek_read_allowed(scan, int(st.frame_bytes))
+					if not limit_hit:
+						reader.pump_with_slot_limit(1)
+						st = reader.stats()
 				var next_source := -1
 				if int(st.queued_frames) > 0:
 					var frame: Dictionary = reader.take_frame()
+					_seek_received(scan, frame)
 					var timestamp_us := _frame_source_us(frame)
 					new_work = true
 					if timestamp_us <= int(active_task.video_start) + int(active_task.target):
@@ -335,10 +367,18 @@ func _work() -> void:
 					new_work = true
 			elif not selecting:
 				var available := maxi(0, cap - int(request.outstanding))
+				var seeking: bool = alpha and not bool(scan.sealed)
 				if st.state == &"reading" and int(st.queued_frames) < available:
-					reader.pump_with_slot_limit(available)
-					st = reader.stats()
-				new_work = _publish_ready(reader, int(st.queued_frames), active_id, cap)
+					limit_hit = seeking and not _seek_read_allowed(scan, int(st.frame_bytes))
+					if not limit_hit:
+						reader.pump_with_slot_limit(1 if seeking else available)
+						st = reader.stats()
+				var minimum_us: int = int(active_task.video_start) + int(active_task.preroll) if alpha else -1
+				new_work = _publish_ready(reader, int(st.queued_frames), active_id, cap, minimum_us, scan)
+		if limit_hit:
+			selection = &"seek_budget"
+			candidate.clear()
+			reader.cancel()
 		st = reader.stats()
 		if st.state == &"error" and open_error == OK:
 			candidate.clear()
@@ -347,7 +387,7 @@ func _work() -> void:
 				_ready.clear()
 			_lock.unlock()
 		var kept: int = 0 if candidate.is_empty() else candidate.pixels.size()
-		peak = _record(active_id, st, open_error, selection, kept, peak, active_task.is_empty())
+		peak = _record(active_id, st, open_error, selection, kept, peak, active_task.is_empty(), scan)
 		if not new_work:
 			var at_rest: bool = st.state not in [&"reading", &"stopping"] or active_task.is_empty() or open_error != OK
 			if at_rest or (st.state != &"stopping" and (no_space or (selecting and request.outstanding > 0))):
