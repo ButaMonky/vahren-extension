@@ -2,7 +2,15 @@ extends "res://tests/editor_issue_1646_preview_context.gd"
 
 
 func _run() -> void:
-	var focus_seek := "--seek-negative-fraction-only" in OS.get_cmdline_user_args()
+	var args := OS.get_cmdline_user_args()
+	var focus_seek := "--seek-negative-fraction-only" in args
+	var source_close_only := "--player-seek-source-close-only" in args
+	if focus_seek and source_close_only:
+		printerr("時刻指定試験の焦点モードは同時に指定できません。")
+		quit(2)
+		return
+	if source_close_only and DisplayServer.get_name() == "headless":
+		root.gui_embed_subwindows = true
 	root.mode = Window.MODE_WINDOWED
 	var fit := root.get_node("ScreenFit")
 	if root.size_changed.is_connected(fit.fit):
@@ -12,6 +20,9 @@ func _run() -> void:
 		root.content_scale_size = extent
 		if focus_seek:
 			await _seek_negative_fraction_controls()
+			continue
+		if source_close_only:
+			await _check_seek_source_close(extent)
 			continue
 		await _settle()
 		var board := Board.new()
@@ -40,6 +51,7 @@ func _run() -> void:
 		board.free()
 		await _seek_scene_guard()
 		await _seek_negative_fraction_controls()
+		await _check_seek_source_close(extent)
 	print("シーン再生操作 成功 ",passed," 失敗 ",failed)
 	quit(int(failed>0))
 
@@ -302,3 +314,156 @@ func _seek_negative_inputs(board: Board, from_player: bool, linked: bool) -> voi
 			and is_equal_approx(player.surface.seconds, player_frame / float(board.MARKER_FPS)))), detail + " 誤って先頭に移動しない")
 		_check(board.shot == shot and board.get_edit_history() == history and not board.is_edit_dirty()
 			and not board._playing, detail + " 作品・履歴・未保存状態・停止を保つ")
+
+
+# 再生側の表示を明示的に閉じた後、残った時刻指定を別の操作へ持ち越さない。
+func _check_seek_source_close(extent: Vector2i) -> void:
+	var wave := AudioStreamWAV.new()
+	wave.mix_rate = 22050
+	wave.format = AudioStreamWAV.FORMAT_16_BITS
+	var pcm := PackedByteArray()
+	pcm.resize(22050 * 9 * 2)
+	wave.data = pcm
+	var path := ProjectSettings.globalize_path("user://player-seek-source-close.wav")
+	if wave.save_to_wav(path) != OK:
+		_check(false, "閉鎖前後の無音素材")
+		return
+	for detached in [false, true]:
+		var board := Board.new()
+		root.add_child(board)
+		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		board.edit_shot({"duration":8.0,"layer_order":"free","tracks":[
+			{"id":"sound","kind":"audio","layer":1,"source":path,"start":0.0,"end":8.0,"properties":{"volume":0.73}}]})
+		var layout: Control = board._panel_layout
+		var player: Control = board._scene_player
+		layout._set_open("player", true)
+		await _seek_source_frames()
+		if detached:
+			layout._detach("player")
+			await _seek_source_frames()
+			player.get_window().size = Vector2i(850,480)
+			await _seek_source_frames()
+		for linked in [false, true]:
+			var label := "%s / 分離=%s / 連動=%s" % [extent, detached, linked]
+			_check((player.get_window()!=root) == detached and player.is_visible_in_tree(), label + " 実際の再生パネル")
+			await _seek_source_close_cases(board, layout, player, linked, label)
+			await _seek_source_audio_sentinel(board, layout, player, linked, label)
+		board.free()
+		await _seek_source_frames()
+
+
+func _seek_source_frames() -> void:
+	await process_frame
+	await process_frame
+
+
+func _seek_source_open(board: Board, player: Control) -> Window:
+	player._action(6)
+	var dialog := player.get_window().get_node_or_null(^"StorySeekDialog") as Window
+	if dialog != null:
+		dialog.seconds.text = "4.5"
+		dialog.seconds.text_changed.emit("4.5")
+	return dialog
+
+
+func _seek_source_reset(board: Board, layout: Control, player: Control, linked: bool) -> void:
+	board.pause()
+	layout._set_open("player", true)
+	await _seek_source_frames()
+	player.follow = linked
+	board.seek(2.5)
+	if not linked:
+		player.seek_frame(1.75)
+
+
+func _seek_source_close_cases(board: Board, layout: Control, player: Control, linked: bool, label: String) -> void:
+	var shot := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	for reopen in [false, true]:
+		await _seek_source_reset(board, layout, player, linked)
+		var old := _seek_source_open(board, player)
+		await _seek_source_frames()
+		var valid: bool = is_instance_valid(old) and old.visible and old.get_parent() == player.get_window() \
+			and not old.ok.disabled and old.frames.text == "270"
+		_check(valid, label + " 閉鎖前は起動元の有効な入力")
+		if not valid:
+			continue
+		layout._set_open("player", false)
+		_check(not player.is_visible_in_tree(), label + " 元のパネルを閉鎖")
+		if reopen:
+			layout._set_open("player", true)
+		var local_before: float = player.scrub.value
+		# 待機中の旧確定が到着しても、非表示の窓への物理クリックとは扱わない。
+		if is_instance_valid(old):
+			old.ok.pressed.emit()
+		await _seek_source_frames()
+		_check(not is_instance_valid(old) and is_equal_approx(board.time,2.5) \
+			and is_equal_approx(player.scrub.value,local_before), label + " 閉鎖で旧確定を取り消す 再表示=" + str(reopen))
+		if is_instance_valid(old):
+			old.close_requested.emit()
+			await _seek_source_frames()
+	await _seek_source_reset(board, layout, player, linked)
+	var origin := player.get_window()
+	var fresh := _seek_source_open(board, player)
+	layout._set_open("system", true)
+	await _seek_source_frames()
+	var fresh_valid := is_instance_valid(fresh) and fresh.visible and fresh.get_parent() == origin and player.get_window() == origin
+	_check(fresh_valid, label + " 再表示後の新規入力は別パネルの並べ直しで取り消さない")
+	if fresh_valid:
+		fresh.ok.pressed.emit()
+		await _seek_source_frames()
+		_check(not is_instance_valid(fresh) and is_equal_approx(board.time,4.5 if linked else 2.5) \
+			and is_equal_approx(player.scrub.value,4.5), label + " 新規入力だけ正しい時計を移動")
+	layout._set_open("system", false)
+	_check(board.shot==shot and board.get_edit_history()==history and not board.is_edit_dirty(), label + " 時刻指定で編集内容・履歴は不変")
+
+
+func _seek_source_audio_player(board: Board) -> AudioStreamPlayer:
+	var sound: AudioStreamPlayer = board._canvas._playing.get("sound")
+	return sound if is_instance_valid(sound) and sound.playing and sound.has_stream_playback() else null
+
+
+func _seek_source_audio_sentinel(board: Board, layout: Control, player: Control, linked: bool, label: String) -> void:
+	await _seek_source_reset(board, layout, player, linked)
+	layout._set_open("player", false)
+	board._toggle()
+	board.set_process(false) # 自動で時計を進めず、再生フラグとDummy音声は実際に動かす。
+	await create_timer(0.07).timeout
+	var sound := _seek_source_audio_player(board)
+	_check(board._playing and sound != null, label + " 編集側の無音プレーヤーが実際に稼働")
+	if sound == null:
+		board.pause()
+		return
+	var playback := sound.get_stream_playback()
+	var gain := sound.volume_linear
+	var before: float = board.time
+	var host := player.get_window()
+	var stale := _seek_source_open(board,player)
+	await _seek_source_frames()
+	var current := _seek_source_audio_player(board)
+	_check(not is_instance_valid(stale) and host.get_node_or_null(^"StorySeekDialog")==null \
+		and board._playing and is_equal_approx(board.time,before) and current==sound \
+		and current.get_stream_playback()==playback and is_equal_approx(current.volume_linear,gain), \
+		label + " 閉じた再生パネルでは遅れた起動が編集の再生と音を止めない")
+	if is_instance_valid(stale):
+		stale.close_requested.emit()
+		await _seek_source_frames()
+	layout._set_open("player", true)
+	if not board._playing:
+		board._toggle()
+		board.set_process(false)
+	else:
+		# 統合枠の付け直しで外れた音も、無効にした自動時計の代わりに次の描画で戻す。
+		board._render_time()
+	await create_timer(0.07).timeout
+	var active := board._playing and _seek_source_audio_player(board) != null
+	var normal := _seek_source_open(board, player)
+	await _seek_source_frames()
+	_check(active and is_instance_valid(normal) and normal.visible and not board._playing \
+		and _seek_source_audio_player(board)==null and is_equal_approx(board.time,before), \
+		label + " 表示中に開く場合は従来どおり編集再生と音を停止")
+	if is_instance_valid(normal):
+		normal.close_requested.emit()
+		await _seek_source_frames()
+		_check(not is_instance_valid(normal) and not board._playing and is_equal_approx(board.time,before), \
+			label + " 通常の取消でシークや再開を行わない")
