@@ -125,7 +125,7 @@ func _locate_pcm(file: FileAccess, result: PeakResult) -> int:
 	return pcm_offset
 
 
-# 列境界を越えても1ブロックずつ処理し、メモリと1回の読み取りの上限を揃える。
+# 列境界で区切り、同じ列に属する範囲はPCM16標本を連続して読む。
 @warning_ignore("integer_division")
 func _accumulate(file: FileAccess, result: PeakResult, window_frames: int, columns: int) -> void:
 	var stride := result.channels * 2
@@ -148,20 +148,22 @@ func _accumulate(file: FileAccess, result: PeakResult, window_frames: int, colum
 			result.error = ERR_FILE_CORRUPT
 			return
 
-		for f: int in range(block_frames):
-			var start := f * stride
-			var a := data.decode_s16(start)
-			low = mini(low, a)
-			high = maxi(high, a)
-			if result.channels == 2:
-				var b := data.decode_s16(start + 2)
-				low = mini(low, b)
-				high = maxi(high, b)
-			scanned += 1
-			if scanned == column_end:
+		var local := 0
+		while local < block_frames:
+			var limit := mini(column_end - scanned, block_frames)
+			# 左右どちらも同じ列の極値にするので、標本ごとのチャンネル判定は不要。
+			for byte: int in range(local * stride, limit * stride, 2):
+				var sample := data.decode_s16(byte)
+				if sample < low:
+					low = sample
+				if sample > high:
+					high = sample
+			local = limit
+			if scanned + local == column_end:
 				result.minima[column] = low
 				result.maxima[column] = high
 				column += 1
 				column_end = (column + 1) * window_frames / columns
 				low = 32767
 				high = -32768
+		scanned += block_frames
