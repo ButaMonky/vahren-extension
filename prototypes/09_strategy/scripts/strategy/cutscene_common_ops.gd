@@ -171,6 +171,9 @@ func _input(event: InputEvent) -> void:
 
 func _button(event: InputEventMouseButton) -> InputEventMouseButton:
 	var index := event.button_index
+	# 前回の離しが別窓に届いていても、新しい押下は現在の修飾キーと設定で判定する。
+	if event.pressed and index == _source:
+		_source = MOUSE_BUTTON_NONE
 	if event.pressed and _source == MOUSE_BUTTON_NONE:
 		if index == MOUSE_BUTTON_MIDDLE and enabled(WHEEL) and _inside(true):
 			_source = MOUSE_BUTTON_MIDDLE

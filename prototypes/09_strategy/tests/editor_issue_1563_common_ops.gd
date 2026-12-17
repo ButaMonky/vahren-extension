@@ -103,6 +103,39 @@ func _check_ctrl_click(board: Control, stage: String) -> void:
 	await _close_popups(board)
 
 
+# メニューが離す操作を受けた場合でも、新しい押下を前の代用として扱わない。
+func _check_new_source_after_popup(board: Control, spot: Vector2) -> void:
+	for source: MouseButton in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]:
+		CommonOps.save({CommonOps.WHEEL: true, CommonOps.ALT: true})
+		_move(spot)
+		await _settle()
+		_mouse(spot, source, true, source == MOUSE_BUTTON_LEFT, 1 << (source - 1))
+		await _settle()
+		var menus := _popups(board)
+		_check(menus.size() == 1 and menus[0].name == &"StoryPanelMenu", "%sで下見の時計メニューを開く" % NAMES[source])
+		if menus.size() != 1 or menus[0].name != &"StoryPanelMenu":
+			await _close_popups(board)
+			continue
+		var popup: PopupMenu = menus[0]
+		var release := InputEventMouseButton.new()
+		release.position = Vector2(7, 7)
+		release.global_position = release.position
+		release.button_index = source
+		release.alt_pressed = source == MOUSE_BUTTON_LEFT
+		popup.push_input(release, true)
+		await _close_popups(board)
+		# ポインターを動かさず、Altなし、またはホイール代用を切った設定で押す。
+		CommonOps.save({CommonOps.WHEEL: false, CommonOps.ALT: true})
+		_mouse(spot, source, true, false, 1 << (source - 1))
+		await _settle()
+		_check(_popups(board).is_empty(), "%sの新規押下で前回の右クリックを繰り返さない" % NAMES[source])
+		await _close_popups(board)
+		_mouse(spot, source, false)
+		_move(spot)
+		await _settle()
+	CommonOps.save({CommonOps.WHEEL: true})
+
+
 func _run() -> void:
 	CommonOps.path = "user://test_issue_1563_common_ops_%d.cfg" % Time.get_ticks_usec()
 	CommonOps.load_settings()
@@ -219,6 +252,7 @@ func _run() -> void:
 	await _gesture(spot, spot, MOUSE_BUTTON_MIDDLE)
 	_check(_popups(board).size() == 1, "ホイールだけ有効でも中ボタンは読み替える")
 	await _close_popups(board)
+	await _check_new_source_after_popup(board, spot)
 	board.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(CommonOps.path))
 	_check(not FileAccess.file_exists(CommonOps.path), "試験の設定ファイルを消す")
