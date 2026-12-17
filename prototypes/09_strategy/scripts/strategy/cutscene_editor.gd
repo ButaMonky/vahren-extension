@@ -6907,10 +6907,10 @@ func _sync_property_rows() -> void:
 func _selected_color_keys(prop: String) -> Dictionary:
 	var current := _current()
 	var targets := {}
-	if current.is_empty() or not _band_selection.has(current.id):
+	if not _can_edit_target(current) or not _band_selection.has(current.id):
 		return targets
 	for track: Dictionary in shot.tracks:
-		if not _band_selection.has(track.id) or track.kind != current.kind or track.get("locked", false):
+		if not _band_selection.has(track.id) or track.kind != current.kind or not _can_edit_target(track):
 			continue
 		if not _without_clip_effects(track, Cuts.settings_for(track)).has(prop):
 			continue
@@ -6923,8 +6923,12 @@ func _selected_color_keys(prop: String) -> Dictionary:
 
 
 func _open_selected_color(prop: String) -> void:
-	if not _band_selection.has(_current().id) or _band_selection.size() < 2:
+	var current := _current()
+	if not _band_selection.has(current.id) or _band_selection.size() < 2:
 		_open_row_color(prop)
+		return
+	if not _can_edit_target(current):
+		_color_panel.bind_source(null, "施錠された帯の色は変更できません")
 		return
 	var targets := _selected_color_keys(prop)
 	if targets.is_empty():
@@ -6932,7 +6936,11 @@ func _open_selected_color(prop: String) -> void:
 		_show_track_status("色をまとめて変更するには、キーがある各帯のキー位置を揃えてください。")
 		return
 	_open_row_color(prop)
-	if targets.size() > 1 and is_instance_valid(_color_panel.source):
+	# 施錠帯を除いて1件でも、開いた時の一括編集先として確定時に再照合する。
+	var narrowed: bool = targets.size() == 1 and shot.tracks.any(func(track: Dictionary) -> bool:
+		return _band_selection.has(track.id) and track.kind == current.kind and not track.get("locked", false) \
+			and not _can_edit_target(track) and _without_clip_effects(track, Cuts.settings_for(track)).has(prop))
+	if (targets.size() > 1 or narrowed) and is_instance_valid(_color_panel.source):
 		_color_panel.set_color_group(targets)
 
 
