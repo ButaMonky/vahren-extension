@@ -19,6 +19,7 @@ func current_pan() -> Vector2:
 # 一時的な描画色で停止中の明るさ・コントラスト・彩度の変更を親の差分判定に渡す。
 # 作品や再生用の姿勢には書かず、対象があるときだけ下見の表示分を複製する。
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
+	preload("cutscene_preview_fade.gd").apply(frame, shot, _inside_composition)
 	var grayscale: Array = frame.pose.grayscale_regions
 	if not _inside_composition and not grayscale.is_empty() and float(grayscale[0].pose.strength) > 0.0:
 		# 作品の辞書は同じまま変わるため、描く範囲を毎回の下見の姿勢に値で残す。
