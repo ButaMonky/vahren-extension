@@ -283,6 +283,11 @@ func _keep_formula_chars(text: String) -> void:
 func _end_edit() -> void:
 	if editing:
 		_apply_formula()
+		# 下見で先に対象が切り替わる前に、編集中だった固定欄の値を確定する。
+		# 欄を破棄しているときは、入力部より先に増減ボタン列がツリーから外れる。
+		if inspector_row and editable and not endpoint and not pair_active and strip.is_inside_tree():
+			if float(get_line_edit().text) != value:
+				apply()
 	super()
 	if pair != null:
 		show_pair(pair_active)
