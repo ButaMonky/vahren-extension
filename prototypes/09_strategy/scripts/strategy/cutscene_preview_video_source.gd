@@ -9,7 +9,7 @@ const MAX_PROOF_FRAMES := 8
 const MAX_TIME_PART := 1000000000
 const MAX_SAFE_JSON_INT := 9007199254740991
 const US := 1000000
-const NOTICES := [&"eof", &"error", &"open_rejected", &"seek_budget", &"no_frame_before_target", &"stopped"]
+const NOTICES := [&"eof", &"error", &"open_rejected", &"seek_budget", &"no_frame_before_target", &"stopped", &"retained_unavailable"]
 
 var _queue: RefCounted = Queue.new()
 var _active := false
@@ -184,6 +184,28 @@ func request(epoch: int, intent: int, media_us: int, preroll_us: int, still: boo
 		_accept_frames = true
 	return serial
 
+# 既定のSourceには実素材の同版を供給する所有者がない。通常requestと混ぜない。
+func request_retained_still(epoch: int, intent: int, media_us: int, band: int, proof: RefCounted) -> int:
+	_capture_unconfirmed()
+	if _closing or _unsafe_exit or _polling or epoch != _source_epoch or intent <= _intent or media_us < 0 \
+			or band <= 0 or not is_instance_valid(proof) or _descriptor.is_empty() \
+			or media_us > Reader.MAX_ALPHA_TIME_USEC - int(_descriptor.video_us) or not _queue.supports_retained_still():
+		return 0
+	if not _active:
+		if _queue.start() != OK:
+			return 0
+		_active = true
+	var serial: int = _queue.request_retained_still(_descriptor.path, _descriptor.size,
+		_descriptor.video_us, media_us, epoch, band, proof)
+	if serial > 0:
+		_intent = intent
+		_request = serial
+		_notice = ""
+		_still_limit = media_us
+		_accept_frames = true
+	return serial
+
+
 # 現在の操作までを無効化し、画面を待たせず終了処理へ進める。
 func stop(epoch: int, intent: int) -> int:
 	if _closing or not _active or epoch != _source_epoch or intent <= _intent:
@@ -250,6 +272,7 @@ func poll(media_us: int, consume := Callable()) -> Dictionary:
 			var lease_id: int = row.lease_id
 			var recorded := [_source_epoch, _intent, _request]
 			var result: Dictionary = {}
+			var retained := bool(row.get("retained_still", false))
 			_polling = true
 			if _valid_row(row, ceiling):
 				var confirmation := {"state": &"frame", "source_epoch": _source_epoch, "intent": _intent,
@@ -258,6 +281,13 @@ func poll(media_us: int, consume := Callable()) -> Dictionary:
 				if consume.call(row) == true:
 					result = confirmation
 			row.clear()
+			if retained:
+				_capture_unconfirmed()
+				var accepted := not result.is_empty() and not _closing and not _unsafe_exit \
+					and recorded == [_source_epoch, _intent, _request]
+				var confirmed: bool = _queue.finish_retained_still(lease_id, accepted)
+				_polling = false
+				return result if confirmed else {}
 			var returned: bool = _queue.release(lease_id)
 			_polling = false
 			_capture_unconfirmed()
