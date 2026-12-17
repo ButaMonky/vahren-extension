@@ -240,6 +240,8 @@ func _available(command: String) -> bool:
 func _refresh(menu: PopupMenu) -> void:
 	for i in menu.item_count:
 		var command := menu.get_item_text(i)
+		if command == "オブジェクトを分割":
+			preload("cutscene_popup_style.gd").shortcut_hint(menu, i, "オブジェクトを分割")
 		if actions.has(command):
 			menu.set_item_disabled(i, not _available(command))
 		if PREVIEW_SIZES.has(command):

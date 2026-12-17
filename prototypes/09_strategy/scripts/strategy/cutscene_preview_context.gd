@@ -113,6 +113,7 @@ static func _open_transport(board: Control) -> void:
 	menu.name = &"StoryPanelMenu"
 	var line: Control = board._timeline
 	_action(menu, "再生", not board.shot.is_empty() and not board._playing, board._toggle)
+	preload("cutscene_popup_style.gd").shortcut_hint(menu, menu.item_count - 1, "プレビュー再生・一時停止")
 	_action(menu, "一時停止", board._playing, board.pause)
 	_action(menu, "停止", board._play_start >= 0.0, board._stop_preview)
 	_disabled(menu, "繰り返し")
