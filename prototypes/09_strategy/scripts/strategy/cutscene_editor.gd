@@ -6805,6 +6805,9 @@ func _sync_property_rows() -> void:
 			slider.modulate.a = 1.0 if slider.editable or (slider.pair != null and slider.pair.visible) else 0.55
 			slider.bar.tooltip_text = ("ドラッグで調整、数値をクリックして入力。今の値を編集します。"
 				if slider.editable else "帯の中に移動して、キーを選ぶか自動キーを有効にしてください。")
+			if slider.editable and track.kind == "text" and prop == "reveal_speed":
+				slider.bar.tooltip_text = ("1秒間に表示する文字数です。\n"
+					+ "未指定（---）なら文字送りはありません。\n" + slider.bar.tooltip_text)
 		elif entry.input is ColorRow:
 			entry.input.show_value(str(value))
 		else:
