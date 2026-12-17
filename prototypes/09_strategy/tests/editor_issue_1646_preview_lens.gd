@@ -18,6 +18,13 @@ func _move(win: Window, point: Vector2, mask: int) -> void:
 
 
 func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	var vertex_only := "--wheel-vertex-hover-only" in args
+	var pan_only := "--wheel-pan-release-only" in args
+	if vertex_only and pan_only:
+		printerr("虫眼鏡の試験：--wheel-vertex-hover-only と --wheel-pan-release-only は同時に指定できません。")
+		quit(2)
+		return
 	var ops := preload("res://scripts/strategy/cutscene_common_ops.gd")
 	ops.path = "user://lens_mouse_%d.cfg" % Time.get_ticks_usec()
 	ops.load_settings()
@@ -25,12 +32,16 @@ func _run() -> void:
 	var fit := root.get_node("ScreenFit")
 	if root.size_changed.is_connected(fit.fit):
 		root.size_changed.disconnect(fit.fit)
-	var vertex_only := "--wheel-vertex-hover-only" in OS.get_cmdline_user_args()
 	for extent in [Vector2i(1920,1080),Vector2i(1366,768)]:
 		root.size = extent
 		root.content_scale_size = extent
-		await _check_wheel_vertex_hover(extent)
-		if vertex_only:
+		if not pan_only:
+			await _check_wheel_vertex_hover(extent)
+		if not vertex_only:
+			await _check_orphan_middle_pan(extent, false)
+			if not pan_only:
+				await _check_orphan_middle_pan(extent, true)
+		if vertex_only or pan_only:
 			continue
 		await _settle()
 		var board := Board.new()
@@ -241,6 +252,127 @@ func _check_wheel_vertex_hover(extent: Vector2i) -> void:
 		_check(one_edit and restored and board.shot == original and board.is_edit_dirty() == dirty
 			and board.get_edit_history().position == history.position and board.can_redo_edit(),
 			tag + " 通常の右キーが1px動かしUndoは1回だけ")
+	board.free()
+
+
+# Windowへの合成入力はwindow_inputを発行しない。実PopupMenuの子が受けた解放を記録する。
+class PanPopupInput extends Node:
+	var releases: Array[int] = []
+	func _input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and not event.pressed:
+			releases.append(event.button_index)
+
+
+func _pan_button(win: Window, point: Vector2, code: MouseButton, down: bool, mask: int, ctrl := false) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = point
+	event.global_position = point
+	event.button_index = code
+	event.pressed = down
+	event.button_mask = mask
+	event.ctrl_pressed = ctrl
+	win.push_input(event, true)
+
+
+# 通常の別窓・統合で、ポップアップへ離した後に押していない移動を渡す。
+func _check_orphan_middle_pan(extent: Vector2i, detached: bool) -> void:
+	const ID := "lens-middle-release"
+	var name := "%s %s" % [str(extent), "別窓" if detached else "統合"]
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration": 4.0, "tracks": [
+		{"id": ID, "kind": "text", "layer": 1, "start": 0.0, "end": 4.0,
+			"properties": {"text": "中ドラッグ", "x": 960.0, "y": 540.0}}]})
+	board.select_track(0)
+	board.seek(1.25)
+	if detached:
+		board._panel_layout._detach("preview")
+		await _wait_vertex_layout()
+		board._canvas.get_window().size = Vector2i(1100,700)
+	board._set_preview_percent(200)
+	await _wait_vertex_layout()
+	var canvas := board._canvas
+	var guide := board._object_guide
+	var lens := board._preview_row.lens
+	var win := guide.get_window()
+	var start: Vector2 = guide.get_global_rect().position + guide.size * Vector2(0.35,0.58)
+	var moved := start + Vector2(27,13)
+	var later := moved + Vector2(34,20)
+	var model := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var dirty := board.is_edit_dirty()
+	var time := board.time
+	var initial_pan: Vector2 = canvas.current_pan()
+	_move(win, start, 0)
+	await _wait_vertex_layout()
+	_check(win.gui_get_hovered_control() == guide and guide.selected == PackedStringArray([ID])
+		and (win != root) == detached, name + " 選択した下見ガイドと窓が入力を所有")
+	var input_middle: Array[bool] = []
+	var receive_guide := func(event: InputEvent):
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
+			input_middle.append(event.pressed)
+	guide.gui_input.connect(receive_guide)
+	_pan_button(win, start, MOUSE_BUTTON_MIDDLE, true, MOUSE_BUTTON_MASK_MIDDLE)
+	_move(win, moved, MOUSE_BUTTON_MASK_MIDDLE)
+	await _wait_vertex_layout()
+	_check(lens._panning and canvas.current_pan().is_equal_approx(initial_pan + Vector2(27,13)),
+		name + " 中ボタン保持中は普通にパン")
+	_pan_button(win, moved, MOUSE_BUTTON_RIGHT, true, MOUSE_BUTTON_MASK_MIDDLE | MOUSE_BUTTON_MASK_RIGHT)
+	await _wait_vertex_layout()
+	var popups := board.find_children("*", "PopupMenu", true, false).filter(func(menu: PopupMenu): return menu.visible)
+	var popup: PopupMenu = popups[0] if popups.size() == 1 else null
+	var menu_open := popup != null and popup.name == &"StoryPanelMenu" and popup != win
+	_check(menu_open, name + " 下見の既存ポップアップに受け渡す")
+	if not menu_open:
+		board.free()
+		return
+	var spy := PanPopupInput.new()
+	popup.add_child(spy)
+	_pan_button(popup, Vector2(8,8), MOUSE_BUTTON_MIDDLE, false, 0)
+	var releases := spy.releases.duplicate()
+	_pan_button(popup, Vector2(8,8), MOUSE_BUTTON_RIGHT, false, 0)
+	popup.hide()
+	await _wait_vertex_layout()
+	_check(input_middle == [true] and releases == [MOUSE_BUTTON_MIDDLE] and lens._panning,
+		name + " 既存ポップアップだけが中ボタンの解放を受信")
+	var last_pan: Vector2 = canvas.current_pan()
+	_move(win, later, 0)
+	await _wait_vertex_layout()
+	_check(canvas.current_pan().is_equal_approx(last_pan) and not lens._panning,
+		name + " 押していない移動では前のパンを続けない")
+	_check(board.time == time and board.shot == model and board.get_edit_history() == history
+		and board.is_edit_dirty() == dirty and guide.selected == PackedStringArray([ID]),
+		name + " 時刻、作品、Undo、選択を変えない")
+	var restarted: Vector2 = canvas.current_pan()
+	var next := later + Vector2(17,9)
+	_pan_button(win, later, MOUSE_BUTTON_MIDDLE, true, MOUSE_BUTTON_MASK_MIDDLE)
+	_move(win, next, MOUSE_BUTTON_MASK_MIDDLE)
+	_check(canvas.current_pan().is_equal_approx(restarted + Vector2(17,9)),
+		name + " 新しい中ドラッグを現在位置から開始")
+	_pan_button(win, next, MOUSE_BUTTON_MIDDLE, false, 0)
+	var stopped: Vector2 = canvas.current_pan()
+	_move(win, next + Vector2(15,8), 0)
+	_check(not lens._panning and canvas.current_pan().is_equal_approx(stopped),
+		name + " 同じ窓での正規解放を変えない")
+	_pan_button(win, next, MOUSE_BUTTON_MIDDLE, true, MOUSE_BUTTON_MASK_MIDDLE)
+	var anchor: Vector2 = guide.make_canvas_position_local(next)
+	var before_zoom: Vector2 = canvas._stage_view().affine_inverse() * anchor
+	_pan_button(win, next, MOUSE_BUTTON_WHEEL_UP, true, 0, true)
+	_pan_button(win, next, MOUSE_BUTTON_WHEEL_UP, false, 0, true)
+	var zoomed: Vector2 = canvas.current_pan()
+	var after_zoom: Vector2 = canvas._stage_view().affine_inverse() * anchor
+	_move(win, next + Vector2(9,4), MOUSE_BUTTON_MASK_MIDDLE)
+	_check(lens._panning and canvas.editor_percent == 220 and before_zoom.is_equal_approx(after_zoom)
+		and canvas.current_pan().is_equal_approx(zoomed + Vector2(9,4)),
+		name + " 中を保持したCtrl拡縮後は正しくパンを継続")
+	_pan_button(win, next + Vector2(9,4), MOUSE_BUTTON_MIDDLE, false, 0)
+	_pan_button(win, next, MOUSE_BUTTON_WHEEL_DOWN, true, 0)
+	_pan_button(win, next, MOUSE_BUTTON_WHEEL_DOWN, false, 0)
+	await _wait_vertex_layout()
+	_check(is_equal_approx(board.time, time + 1.0 / 60.0) and board.shot == model
+		and board.get_edit_history() == history and guide.selected == PackedStringArray([ID]),
+		name + " Ctrlなしホイールは通常どおり1コマ")
 	board.free()
 
 

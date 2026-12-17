@@ -126,6 +126,10 @@ func _surface_input(event: InputEvent, surface: Control) -> void:
 		_start = event.position
 		_offset = canvas.current_pan()
 	elif event is InputEventMouseMotion and _panning:
+		# ポップアップに離す操作が渡った場合は、次の通常移動で前回のパンを終える。
+		if not (event.button_mask & MOUSE_BUTTON_MASK_MIDDLE):
+			_panning = false
+			return
 		board._set_preview_percent(canvas.editor_percent, _offset + event.position - _start)
 	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		var up: bool = event.button_index == MOUSE_BUTTON_WHEEL_UP
