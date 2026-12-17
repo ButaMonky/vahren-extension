@@ -9,6 +9,9 @@ const SPEED := "effect_75_01"
 const DUTY := "effect_75_02"
 const RISE := "effect_75_03"
 const FALL := "effect_75_04"
+const ENTRY_TIME := "effect_67_01"
+const ENTRY_INTERVAL := "effect_67_02"
+const ENTRY_FIXED := "点滅間隔を一定にする"
 const CONTROLS := [Cuts.GROUP_CONTROL, Cuts.CAMERA_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE, Cuts.COMPOSITION]
 
 
@@ -22,6 +25,7 @@ static func stamp(frame: Dictionary, shot: Dictionary, inside_composition: bool)
 			or not pose.distortion_regions.is_empty() or not pose.grayscale_regions.is_empty() or not pose.effects.is_empty():
 		return
 	var checked_scene := false
+	var entry_camera := -1
 	var at := float(frame.time)
 	var portraits: Array = pose.portraits
 	for i in portraits.size():
@@ -31,19 +35,38 @@ static func stamp(frame: Dictionary, shot: Dictionary, inside_composition: bool)
 		if not effects is Array or effects.size() != 1 or not effects[0] is Dictionary:
 			continue
 		var effect: Dictionary = effects[0]
-		if effect.get("kind") != Attached.Filters.EFFECT or effect.get("filter_name") != "点滅" \
+		var title: Variant = effect.get("filter_name")
+		var entrance: bool = title == "点滅して登場"
+		if effect.get("kind") != Attached.Filters.EFFECT or (title != "点滅" and not entrance) \
 				or not effect.get("enabled", false) or float(art.pose.opacity) <= 0.0 or not _ordinary(art, track):
 			continue
 		if not Attached.valid(effects):
 			continue
 		var props: Dictionary = effect.properties
-		if float(props[SPEED]) == 0.0:
+		if entrance:
+			# 全画面の背景は「点滅して登場」だけ除外する。
+			if track.kind == Cuts.FRAME_CLIP and art.figure.type == "背景":
+				continue
+			if float(props[ENTRY_TIME]) < 0.1 or track.has("key_start") or track.has("split_group"):
+				continue
+		elif float(props[SPEED]) == 0.0:
 			continue
 		if not checked_scene:
 			if not _ordinary_scene(shot):
 				return
 			checked_scene = true
-		var gain := _gain(at - Cuts.key_origin(track), props)
+		var gain := 1.0
+		if entrance:
+			# この付加だけはカメラのある場面を除く。別帯の通常点滅には影響させない。
+			if entry_camera < 0:
+				entry_camera = int(shot.get("tracks", []).any(
+					func(row: Dictionary) -> bool: return row.kind in ["camera", Cuts.CAMERA_SHAKE]))
+			if entry_camera != 0:
+				continue
+			gain = float(_entry_visible(at - float(track.start), float(props[ENTRY_TIME]),
+				float(props[ENTRY_INTERVAL]), effect.filter_options[ENTRY_FIXED]))
+		else:
+			gain = _gain(at - Cuts.key_origin(track), props)
 		if gain >= 1.0:
 			continue
 		var draw_only := art.duplicate()
@@ -74,6 +97,22 @@ static func _ordinary(art: Dictionary, track: Dictionary) -> bool:
 	if track.kind == Cuts.FRAME_CLIP:
 		return art.has("figure") and Cuts.figure_outline(art.pose).is_empty()
 	return track.kind == "portrait" and String(art.source).get_extension().to_lower() == "png"
+
+
+# 時間をフレーム単位にし、時間の終端を含む以降は元の絵に戻す。
+static func _entry_visible(age: float, duration: float, interval: float, fixed: bool) -> bool:
+	if not is_finite(age) or age < 0.0 or age >= duration:
+		return true
+	var total := duration * FPS
+	var edge := total * 0.0001  # 採時の境界で隣の区間へ振れないよう、同じ側を取る。
+	if fixed:
+		var remaining := (duration - age) * FPS
+		return posmod(floori((remaining - edge) / interval), 2) == 0
+	# 変速は曲線の区間境界を越えたコマだけ点灯する。
+	var progress := (age * FPS + edge) / total
+	var next := progress + interval / total
+	var bands := total / interval * 0.5
+	return floorf(progress * progress * bands) != floorf(next * next * bands)
 
 
 # 60fpsの区間を先に割り振り、1コマ進めた地点で傾きを採る。両端の割合は明示的な恒等・全消灯。
