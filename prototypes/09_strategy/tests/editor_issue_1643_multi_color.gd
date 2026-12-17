@@ -96,12 +96,135 @@ func _run() -> void:
 	board.seek(0.0)
 	panel.picker.color_changed.emit(Color.GREEN)
 	_check(board.shot == snapshot, "時刻変更後の誤編集を防ぐ")
+	await _check_group_lock_color(board)
 	board.free()
-	print("複数色 成功 %d 失敗 %d" % [passed, failed])
+	print("複数色 成功 %d 件、失敗 %d 件" % [passed, failed])
 	quit(int(failed > 0))
 
 
 func _open_group(board: Board) -> void:
 	var icon: Button = board._property_rows.color.caption.color_icon
 	await _click(icon.get_global_rect().get_center())
+	await _settle()
+
+
+# 同じ組の別の帯に付いた鍵も、一括の色変更を止める。
+func _check_group_lock_color(board: Board) -> void:
+	for extent: Vector2i in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		for mode: String in ["prelocked", "late", "protected_current", "unlocked"]:
+			await _group_color_lock_case(board, "%s %s" % [extent, mode], mode)
+
+
+func _group_color_lock_case(board: Board, title: String, mode: String) -> void:
+	board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": [
+		{"id": "a", "kind": "text", "layer": 1, "start": 0.0, "end": 5.0, "band_group": "pair",
+			"properties": {"text": "A", "color": "#ff000080", "x": 540.0, "y": 450.0}},
+		{"id": "b", "kind": "text", "layer": 2, "start": 0.0, "end": 5.0,
+			"properties": {"text": "B", "color": "#00ff0040", "x": 720.0, "y": 450.0}},
+		{"id": "mate", "kind": "frame_clip", "layer": 3, "start": 0.0, "end": 5.0, "band_group": "pair",
+			"figure": {"type": "四角形", "rounded": false}}]})
+	board.seek(0.4)
+	board._panel_layout._set_open("objects", true)
+	board._panel_layout._set_open("inspector", true)
+	board._panel_layout._set_open("color", true)
+	await _settle()
+	if mode != "late":
+		if not await _color_lock_object_click(board, 2, false, true):
+			return
+		if mode == "unlocked" and not await _color_lock_object_click(board, 2, false, true):
+			return
+	var prior_lock := mode not in ["late", "unlocked"]
+	_check(board.shot.tracks[2].get("locked", false) == prior_lock
+		and not board.shot.tracks[0].get("locked", false)
+		and board._can_edit_target(board.shot.tracks[0]) != prior_lock, title + " 同組別帯の鍵で元帯の編集可否を設定")
+	var a_first := mode != "protected_current"
+	if not await _color_lock_object_click(board, 0 if a_first else 1, false, false):
+		return
+	if not await _color_lock_object_click(board, 1 if a_first else 0, true, false):
+		return
+	_check(board.selected == (1 if a_first else 0) and board._band_selection.has("a")
+		and board._band_selection.has("b"), title + " 実一覧で2帯を選択")
+	var caption: Control = board._property_rows.get("color", {}).get("caption") as Control
+	var icon: Button = caption.get("color_icon") as Button if is_instance_valid(caption) else null
+	_check(is_instance_valid(icon) and icon.is_visible_in_tree(), title + " 既存色アイコン")
+	if not is_instance_valid(icon) or not icon.is_visible_in_tree():
+		return
+	var scroll: ScrollContainer = board._inspector.contents
+	scroll.ensure_control_visible(icon)
+	await _settle()
+	var fired := [0]
+	icon.pressed.connect(func(): fired[0] += 1)
+	await _color_lock_click(icon.get_global_transform_with_canvas() * (icon.size * 0.5))
+	_check(fired[0] == 1, title + " 色アイコンの通常押下")
+	var panel: Control = board._color_panel
+	if mode == "protected_current":
+		_check(not is_instance_valid(panel.source) and panel._color_group.is_empty(),
+			title + " 施錠された現在帯から色を開かない")
+		return
+	_check(is_instance_valid(panel.source) and panel.is_visible_in_tree(), title + " 実色設定")
+	if not is_instance_valid(panel.source) or not panel.is_visible_in_tree():
+		return
+	if mode == "late":
+		_check(panel._color_group.has("a") and panel._color_group.has("b"), title + " 開始時の2帯")
+		if not await _color_lock_object_click(board, 2, false, true):
+			return
+		_check(board.shot.tracks[2].get("locked", false) and not board._can_edit_target(board.shot.tracks[0])
+			and is_instance_valid(panel.source) and not panel._color_group.is_empty(),
+			title + " 開いたまま同組相手だけが施錠")
+		if not is_instance_valid(panel.source):
+			return
+	var before := board.shot.duplicate(true)
+	var history: int = board.get_edit_history().position
+	var picker: Control = panel.picker
+	var area: Rect2 = picker.palette
+	var at := picker.get_global_transform_with_canvas() * (area.position + area.size * Vector2(0.5, 2.5) / 8.0)
+	_check(area.has_area() and root.get_visible_rect().has_point(at) and picker._cell(0, 2).to_html(false) == "ffff00",
+		title + " 既存の黄色マスと実座標")
+	if not area.has_area() or not root.get_visible_rect().has_point(at):
+		return
+	await _color_lock_click(at)
+	var expected := before.duplicate(true)
+	if mode != "late":
+		expected.tracks[1].properties.color = "#ffff0040"
+		if mode == "unlocked":
+			expected.tracks[0].properties.color = "#ffff0080"
+	_check(board.shot == expected and board.get_edit_history().position == history + int(mode != "late"),
+		title + " 施錠帯のデータ・各alpha・別帯・確定履歴を保持")
+	if mode == "late":
+		_check(not is_instance_valid(panel.source), title + " 古い一括編集状態を閉じる")
+	elif board.get_edit_history().position == history + 1:
+		_check(board.undo_edit() and board.shot == before and board.get_edit_history().position == history,
+			title + " 変更だけを1回で戻す")
+	await _settle()
+
+
+func _color_lock_object_click(board: Board, index: int, ctrl: bool, lock: bool) -> bool:
+	var list: Control = board._objects
+	var row := int(list.rows.find(index))
+	var local := Vector2(float(list._width()) - 38.0 if lock else 27.0,
+		float(list._row_top()) + (row + 0.5 - list._scroll.value) * list.LIST_ROW)
+	var supported: bool = list.is_visible_in_tree() and list.get_viewport() == root and row >= 0 \
+		and Rect2(Vector2.ZERO, list.size).has_point(local) and list._row_at(local) == row
+	_check(supported, "実一覧の対象行と座標")
+	if supported:
+		await _color_lock_click(list.get_global_transform_with_canvas() * local, ctrl)
+	return supported
+
+
+func _color_lock_click(point: Vector2, ctrl := false) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	root.push_input(motion, true)
+	for down: bool in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = point
+		event.global_position = point
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		event.pressed = down
+		event.ctrl_pressed = ctrl
+		root.push_input(event, true)
 	await _settle()
