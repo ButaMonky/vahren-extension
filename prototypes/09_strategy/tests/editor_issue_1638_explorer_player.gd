@@ -113,6 +113,7 @@ func _run() -> void:
 	board.free()
 	await _wait_resume_cases()
 	await _step_fractional_cases()
+	await _wait_button_display_cases()
 	print("素材と再生 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -443,3 +444,74 @@ func _step_limits(board: Board) -> void:
 		player.scrub.value = 123.0 / 60.0
 		player._step(direction)
 		_check(player.scrub.value == (123 + direction) / 60.0, "123コマ目の丸め誤差でずれない")
+
+
+# 同じクリック待ちを進めるボタンは待ちの案内を表示し、実際に一度で続く。
+func _wait_button_display_cases() -> void:
+	root.gui_embed_subwindows = true
+	for extent: Vector2i in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		await _settle()
+		for linked: bool in [true, false]:
+			await _wait_button_display_case(linked)
+
+
+# 正規の再生ボタンを通し、待ち中と通常・停止の案内を分けて調べる。
+func _wait_button_display_case(linked: bool) -> void:
+	var model := {"duration":6.0, "markers":[{"name":"止", "kind":"stop", "time":1.0, "preview_wait":1.5}],
+		"tracks":[{"id":"moving", "kind":"text", "layer":1, "start":0.0, "end":6.0,
+			"run_during_wait":true, "properties":{"text":"待ちの間"},
+			"keys":{"x":[[0.0,0.0],[6.0,600.0]]}}]}
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot(model)
+	board._panel_layout._set_open("player", true)
+	await _settle()
+	var player := board._scene_player
+	if not linked:
+		player._action(10)
+	var label := "待ち案内 %d幅・連動%s：" % [root.size.x, linked]
+	var start := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var pressed: Array[int] = []
+	player.play.pressed.connect(func(): pressed.append(1))
+	_check(player.follow == linked and player.is_visible_in_tree() and not player.play.disabled, label + "再生枠")
+	_check(not board._playing and player.play.text == "▶" and player.play.tooltip_text == "再生", label + "停止時")
+	_step_click(player.play)
+	board.set_process(false)
+	_check(board._playing and pressed.size() == 1 and player.play.text == "Ⅱ"
+		and player.play.tooltip_text == "一時停止", label + "通常再生時")
+	board._process(1.0)
+	board._process(0.25)
+	var live := board._preview_clock
+	_check(live.waiting and live.waits[0] == 0.25 and board.time == 1.0
+		and player.surface.seconds == 1.0, label + "実際の待ち到達")
+	print("WAIT_BUTTON_OBS ",label, " text=",player.play.text," tooltip=", player.play.tooltip_text)
+	_check(player.play.text == "▶", label + "WAIT_ICON")
+	_check(player.play.tooltip_text == Board.TEXT_RESUME_WAIT, label + "WAIT_HINT")
+	_step_click(player.play)
+	board.set_process(false)
+	_check(pressed.size() == 2 and board._playing and is_same(live, board._preview_clock) and not live.waiting,
+		label + "ボタン一回で同じ時計の待ちを解除")
+	board._process(0.125)
+	_check(board.time == 1.125 and player.surface.seconds == 1.125 and player.play.text == "Ⅱ"
+		and player.play.tooltip_text == "一時停止", label + "解除後の時刻と通常案内")
+	board.pause()
+	board.seek(0.0)
+	player.seek_frame(0.0)
+	if await _wait_menu_action(board, 0, "再生"):
+		board._process(1.0)
+		board._process(0.25)
+		var menu_clock := board._preview_clock
+		_check(menu_clock.waiting and menu_clock.waits[0] == 0.25, label + "右メニューの対照条件")
+		if await _wait_menu_action(board, 1, "一時停止"):
+			_check(not board._playing and is_same(menu_clock, board._preview_clock) and menu_clock.waiting
+				and menu_clock.waits[0] == 0.25 and player.play.text == "▶" and player.play.tooltip_text == "再生",
+				label + "右メニューは待ちを続けず一時停止")
+	_check(board.shot == start and history == board.get_edit_history() and not board.is_edit_dirty(),
+		label + "作品と履歴を変更しない")
+	board.pause()
+	board.free()
+	await _settle()

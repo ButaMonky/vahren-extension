@@ -128,8 +128,11 @@ func _update_frame(at: float, timing := {}) -> void:
 	clock.text = "%02d:%02d:%02d.%02d" % [floori(ticks / 360000.0), floori(ticks / 6000.0) % 60, floori(ticks / 100.0) % 60, ticks % 100]
 	previous.disabled = at <= 0.0
 	next.disabled = at >= scrub.max_value
-	play.tooltip_text = "一時停止" if board._playing else "再生"
-	play.text = "Ⅱ" if board._playing else "▶"
+	var running: bool = board._playing
+	# 押すと待ちを進める間は、一時停止ではなく既存の続行案内を出す。
+	var waiting := running and bool(board._preview_clock.waiting)
+	play.tooltip_text = board.TEXT_RESUME_WAIT if waiting else ("一時停止" if running else "再生")
+	play.text = "Ⅱ" if running and not waiting else "▶"
 	surface.seek(at, false, timing)
 
 
