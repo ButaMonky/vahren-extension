@@ -7,7 +7,7 @@ var _player: Control
 var _player_shot: Dictionary
 
 
-static func open(editor: Control, player: Control = null) -> void:
+static func open(editor: Control, player: Control = null, origin_panel: Control = null) -> void:
 	if editor.shot.is_empty():
 		return
 	editor.pause()
@@ -18,7 +18,7 @@ static func open(editor: Control, player: Control = null) -> void:
 	dialog._player = player
 	if player:
 		dialog._player_shot = editor.shot
-	var owner_panel: Control = player if player else editor._timeline
+	var owner_panel: Control = player if player else (origin_panel if origin_panel else editor._timeline)
 	owner_panel.get_window().add_child(dialog)
 	dialog._frame = editor._timeline.frame_range._frame(editor._timeline, player.scrub.value if player else editor.time)
 	dialog._show_time(dialog._frame / editor.MARKER_FPS, dialog._update_target, dialog._submit, Vector2i(407, 105))
