@@ -403,6 +403,8 @@ class Timeline extends Control:
 	var _marker_preview := 0.0
 	var _marker_drag_x := 0.0
 	var _marker_drag_view := {}
+	var _marker_stop_notice_at := -1.0
+	var _marker_stop_notice_serial := 0
 	var select_group_on_click := true
 	var focus_on_click := true
 	var follow_selection := true
@@ -511,8 +513,10 @@ class Timeline extends Control:
 		focus_exited.connect(frame_range.cancel_drag.bind(self))
 		visibility_changed.connect(frame_range.cancel_drag.bind(self))
 		focus_exited.connect(_view_drag.cancel)
+		focus_exited.connect(_clear_marker_stop_notice)
 		focus_exited.connect(func(): _heading_key_used = false)
 		visibility_changed.connect(_view_drag.cancel)
+		visibility_changed.connect(_clear_marker_stop_notice)
 		mouse_exited.connect(_hover_changed.bind(Vector2.INF))
 
 
@@ -761,6 +765,7 @@ class Timeline extends Control:
 
 
 	func reset_view() -> void:
+		_clear_marker_stop_notice()
 		frame_range.clear()
 		dragging = false
 		_view_drag.cancel()
@@ -1603,6 +1608,9 @@ class Timeline extends Control:
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
 			return
+		# 案内だけを消す。Escが元から届く先やドラッグの取消条件は変えない。
+		if _marker_stop_notice_at >= 0.0 and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			_clear_marker_stop_notice()
 		if event is InputEventMouseMotion or event is InputEventMouseButton:
 			_hover_changed(event.position)
 		# 帯の中間点上でも子を開ける。固定見出しの下に隠れた段は除く。
@@ -1933,6 +1941,7 @@ class Timeline extends Control:
 		var index := _marker_at(x)
 		if index < 0:
 			return false
+		_clear_marker_stop_notice()
 		if double_click:
 			preload("cutscene_mark_dialog.gd").open(workbench, 0.0, index)
 			return true
@@ -1964,6 +1973,7 @@ class Timeline extends Control:
 
 
 	func cancel_marker_drag() -> void:
+		_clear_marker_stop_notice()
 		tempo.dragging = -1
 		_box_from = Vector2.INF
 		if not _band_id.is_empty():
@@ -2130,7 +2140,61 @@ class Timeline extends Control:
 			_draw_edge_time(font)
 		if show_edge_time:
 			_points.draw_time(self, font)
+		_draw_marker_stop_notice(font)
 		draw_set_transform(Vector2.ZERO)
+
+
+	# その目印を離した場所に理由だけを残す。前の案内の期限で次の案内を消さない。
+	func _show_marker_stop_notice(at: float) -> void:
+		_marker_stop_notice_at = at
+		_marker_stop_notice_serial += 1
+		get_tree().create_timer(2.5).timeout.connect(_expire_marker_stop_notice.bind(_marker_stop_notice_serial))
+		queue_redraw()
+
+
+	# 同じ案内の期限だけを有効にする。
+	func _expire_marker_stop_notice(serial: int) -> void:
+		if serial == _marker_stop_notice_serial:
+			_clear_marker_stop_notice()
+
+
+	# 案内を消しても、時計・選択・元の入力状態には触れない。
+	func _clear_marker_stop_notice() -> void:
+		if _marker_stop_notice_at < 0.0:
+			return
+		_marker_stop_notice_at = -1.0
+		_marker_stop_notice_serial += 1
+		queue_redraw()
+
+
+	# 狭い枠で長文を切って理由を隠さず、短いが意味の残る案内に切り替える。
+	func _marker_stop_notice_text(font: Font) -> String:
+		if _marker_stop_notice_at < 0.0:
+			return ""
+		for note: String in [TEXT_DUPLICATE_STOP, "クリック待ちが重複"]:
+			if font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0 <= size.x - LABELS:
+				return note
+		return ""
+
+
+	# 目印帯からはみ出さない枠を、既存の吸着案内と同じ寸法で置く。
+	func _marker_stop_notice_bounds(font: Font) -> Rect2:
+		var note := _marker_stop_notice_text(font)
+		if note.is_empty():
+			return Rect2()
+		var width := font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0
+		var left := clampf(pixel(_marker_stop_notice_at) + 4.0, LABELS, size.x - width)
+		return Rect2(left, MARKER_TOP, width, HEADER - MARKER_TOP)
+
+
+	# 描画だけにし、ポップアップや入力を受ける部品を作らない。
+	func _draw_marker_stop_notice(font: Font) -> void:
+		var bounds := _marker_stop_notice_bounds(font)
+		if not bounds.has_area():
+			return
+		draw_rect(bounds, Color("#132333"))
+		draw_string(font, Vector2(bounds.position.x + 6.0, HEADER - 6.0), _marker_stop_notice_text(font),
+			HORIZONTAL_ALIGNMENT_LEFT, bounds.size.x - 10.0, 13, Color("#7fe0ff"))
 
 
 	func _draw_edge_time(font: Font) -> void:
@@ -3643,6 +3707,8 @@ func _move_marker(index: int, at: float, before: Dictionary = {}) -> void:
 	if markers[index].get("kind") == Clock.KIND_STOP and _stop_position_used(at, index):
 		_refresh_markers()
 		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
+		if from_ruler:
+			_timeline._show_marker_stop_notice(at)
 		return
 	_marker_kind.tooltip_text = ""
 	pause()
