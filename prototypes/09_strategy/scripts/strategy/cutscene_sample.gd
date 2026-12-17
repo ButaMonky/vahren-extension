@@ -171,6 +171,8 @@ const FRAME_SOURCE_NAMES := {
 	ScreenEffects.PARTIAL: "部分フィルタ", ScreenEffects.SCAN: "走査線", ScreenEffects.EDGE: "周辺ボケ光量",
 }
 const FRAME_CLIP := "frame_clip"
+# 作品の種類ではなく、描画順の中で前段を区切る内部の印。
+const FRAME_BUFFER_DRAW := "frame_buffer_draw"
 const Message := preload("cutscene_message.gd")
 const Layers := preload("cutscene_layers.gd")
 const Choice := preload("cutscene_choice.gd")
@@ -1253,6 +1255,14 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
 			continue
 		var pose := _track_pose(track, key_time)
+		var source: Variant = track.get("frame_source")
+		if kind == FRAME_CLIP and source is Dictionary and source.get("type") == "frame_buffer":
+			# 合成・制御中は従来と同じ順序にし、非表示の取込帯を深度やマスクの対象に加えない。
+			if groups.is_empty() and cameras.is_empty() and timing.is_empty() and composites.is_empty():
+				var captures: Array = result.get_or_add("frame_buffers", [])
+				result.order.append({"kind":FRAME_BUFFER_DRAW, "slot":captures.size(), "id":track.id})
+				captures.append({"id":track.id, "pose":pose, "source":source, "track":track})
+			continue
 		Refs.apply(shot, track, pose, position, clock)
 		if kind == "portrait" and expressions.has(track.id):
 			pose.expression = expressions[track.id]
@@ -1659,6 +1669,8 @@ static func _find_clip_masks(shot: Dictionary, result: Dictionary, groups: Array
 	var masks: Array = []
 	var drawn := {}
 	for item: Dictionary in result.order:
+		if item.kind == FRAME_BUFFER_DRAW:
+			continue
 		var track: Variant = tracks.get(item.id)
 		if track == null:
 			continue
