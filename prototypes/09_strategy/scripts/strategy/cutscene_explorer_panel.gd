@@ -18,6 +18,8 @@ var back: Button
 var forward: Button
 var up: Button
 var bookmarks: Array[String] = []
+var _history_notice: PanelContainer
+var _history_timer: Timer
 
 
 class FileRows extends ItemList:
@@ -84,6 +86,7 @@ func setup(editor: Control, id: String) -> void:
 	files.item_activated.connect(_activate)
 	add_child(files)
 	visibility_changed.connect(_first_show)
+	visibility_changed.connect(_hide_history_notice)
 
 
 # 初めて表示したときだけフォルダを読む。
@@ -189,6 +192,7 @@ func folder_label() -> String:
 
 # 名前と実パスを分けて保持し、同名でも開いている枠を基準にする。
 func _fill(directory: DirAccess) -> void:
+	_hide_history_notice()
 	var folder := history[cursor]
 	path.text = folder_label()
 	path.caret_column = 0
@@ -216,6 +220,47 @@ func _step(direction: int) -> void:
 	if directory:
 		cursor = next
 		_fill(directory)
+	else:
+		_show_history_unavailable()
+
+
+# 入力を遮らず、この素材枠にだけ表示する。履歴やパス欄の値は変えない。
+func _show_history_unavailable() -> void:
+	if _history_notice == null:
+		_history_notice = PanelContainer.new()
+		_history_notice.name = "HistoryUnavailable"
+		_history_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_history_notice.z_index = 1
+		_history_notice.custom_minimum_size.y = 22
+		var background := StyleBoxFlat.new()
+		background.bg_color = Color("303030")
+		background.border_color = Color("909090")
+		background.set_border_width_all(1)
+		_history_notice.add_theme_stylebox_override("panel", background)
+		var message := Label.new()
+		message.name = "HistoryMessage"
+		message.text = "履歴先を開けません"
+		message.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		message.add_theme_font_size_override("font_size", 12)
+		message.add_theme_color_override("font_color", Color.WHITE)
+		_history_notice.add_child(message)
+		_history_timer = Timer.new()
+		_history_timer.name = "HistoryTimer"
+		_history_timer.wait_time = 2.5
+		_history_timer.one_shot = true
+		_history_timer.timeout.connect(_hide_history_notice)
+		_history_notice.add_child(_history_timer)
+		files.add_child(_history_notice)
+		_history_notice.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_history_notice.show()
+	_history_timer.start()
+
+
+func _hide_history_notice() -> void:
+	if _history_notice != null:
+		_history_timer.stop()
+		_history_notice.hide()
 
 
 # 親フォルダを表示する。
