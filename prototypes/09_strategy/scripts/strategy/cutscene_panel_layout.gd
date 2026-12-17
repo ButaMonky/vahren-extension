@@ -5,6 +5,7 @@ signal files_received(paths: PackedStringArray)
 var drop_window: Window
 var preview_context: Callable
 signal panel_key(event: InputEvent, viewport: Viewport)
+signal player_closed(source: Control)
 
 const VIEW_ORDER := ["timeline", "inspector", "preview", "player", "color", "curve", "text", "layer", "scenes", "objects", "markers", "histogram", "log", "system"]
 # 既存メニューの操作番号は表示順の変更から独立させる。
@@ -634,7 +635,13 @@ func _set_open(id: String, opened: bool, preserve_integrated_focus := false) -> 
 	if opened:
 		_closed.erase(id)
 	else:
+		var closes_player := id == "player" and not _closed.has(id)
 		_closed[id] = true
+		if closes_player:
+			# 既に隠れた分離窓には可視性の通知が来ないため、状態遷移を起動元へ通知する。
+			var player: Control = _panels.get(id)
+			if player != null:
+				player_closed.emit(player)
 	if _windows.has(id):
 		_sync_windows()
 		return
