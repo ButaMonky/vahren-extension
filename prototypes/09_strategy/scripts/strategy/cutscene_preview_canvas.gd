@@ -16,7 +16,7 @@ func current_pan() -> Vector2:
 	return view.origin - (size - FRAME * view.x.x) * 0.5
 
 
-# 帯が同じ辞書のままでも、停止中の明るさ変更を親の差分判定に渡す。
+# 一時的な描画色で停止中の明るさ・コントラスト変更を親の差分判定に渡す。
 # 作品や再生用の姿勢には書かず、対象があるときだけ下見の表示分を複製する。
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
 	if _inside_composition or frame.pose.portraits.is_empty() or (not frame.pose.glow_regions.is_empty() and _has_glow(frame.pose.glow_regions)):
@@ -30,8 +30,13 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		var effects: Array = item.track.attached_effects
 		if effects.size() != 1 or not effects[0].enabled or effects[0].filter_name != "色調補正":
 			continue
-		var value := float(effects[0].properties.filter_00_01)
-		if value == 100.0 or _needs_portrait_surface(item) or item.track.has("trail") or item.has("trail_key") or item.has("trails"):
+		var properties: Dictionary = effects[0].properties
+		var value := float(properties.filter_00_01)
+		var contrast := float(properties.filter_00_02)
+		if contrast != 100.0 and not _uses_default_color_correction(effects[0]):
+			contrast = 100.0
+		if (value == 100.0 and contrast == 100.0) or _needs_portrait_surface(item) \
+				or item.track.has("trail") or item.has("trail_key") or item.has("trails"):
 			continue
 		var flags := Cuts.heading_flags(item.track)
 		if flags.upper or flags.light or item.track.has("mask") or frame.get("clip_runs", {}).has(item.id):
@@ -46,9 +51,26 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		copy.pose = item.pose.duplicate()
 		var c: Color = copy.pose.get("color", Color.WHITE)
 		var gain := value / 100.0
-		copy.pose["_preview_tint"] = Color(minf(c.r * gain, 1.0), minf(c.g * gain, 1.0), minf(c.b * gain, 1.0))
+		if contrast == 100.0:
+			copy.pose["_preview_tint"] = Color(minf(c.r * gain, 1.0), minf(c.g * gain, 1.0), minf(c.b * gain, 1.0))
+		else:
+			# 明るさを先に掛け、0.5を中心に強弱を変えてから各色を収める。
+			var strength := contrast / 100.0
+			var slope := strength * gain
+			var bias := 0.5 * (1.0 - strength)
+			copy.pose["_preview_tint"] = Color(clampf(c.r * slope + bias, 0.0, 1.0),
+				clampf(c.g * slope + bias, 0.0, 1.0), clampf(c.b * slope + bias, 0.0, 1.0))
 		preview.pose.portraits[i] = copy
 	return super._apply_frame(preview, resolution, force)
+
+
+# 承認外の色空間・補正を設定したときは、従来の明るさだけを使う。
+static func _uses_default_color_correction(effect: Dictionary) -> bool:
+	var properties: Dictionary = effect.properties
+	var options: Dictionary = effect.get("filter_options", {})
+	return options.get("色空間", "YUV") == "YUV" and options.get("飽和する", true) \
+		and properties.filter_00_03 == 0.0 and properties.filter_00_04 == 0.0 \
+		and properties.filter_00_05 == 100.0 and properties.filter_00_06 == 100.0
 
 
 # 色ごとの SVG 再生成を避ける。白い図形に元の α を残し、描画時に RGB と帯の不透明度を一度だけ掛ける。
