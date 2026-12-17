@@ -100,6 +100,13 @@ var _premultiplied: CanvasItemMaterial
 var _foreground: Control
 var _compositions := {}
 var _composition_count := 0
+const FrameBufferPreviewStage := preload("cutscene_preview_stage.gd")
+var _frame_buffer_surface: SubViewport
+var _frame_buffer_original: TextureRect
+var _frame_buffer_copy: TextureRect
+var _frame_buffer_id := ""
+var _frame_buffer_shift := Vector2.ZERO
+var _frame_buffer_draw_pose := {}
 var _inside_composition := false
 var _draw_depth := {}
 var _ordered_painters := {}
@@ -197,6 +204,7 @@ func _exit_tree() -> void:
 
 
 func present(document: Dictionary) -> void:
+	_drop_frame_buffer()
 	shot = Cuts.upgrade_layer_order(document)
 	_frame_timings.clear()
 	_textures.clear()
@@ -219,6 +227,7 @@ func present(document: Dictionary) -> void:
 	_gpu_fonts.clear()
 	_particle_map_views.clear()
 	_pose = {}
+	_frame_buffer_draw_pose = {}
 	seek(0.0)
 
 
@@ -461,6 +470,9 @@ func _composition_resolution(count: int) -> Vector2i:
 
 
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
+	frame = _prepare_frame_buffer(frame)
+	var capture: Dictionary = frame.get("frame_buffer", {})
+	var capture_changed := _sync_frame_buffer(capture, resolution, force)
 	var has_glow := _has_glow(frame.pose.glow_regions)
 	var births_changed := false
 	if has_glow:
@@ -470,7 +482,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 	var sprites_changed := _sync_particle_sprites([] if has_glow else frame.pose.particles)
 	var dirty := force or births_changed or sprites_changed or _visual_changed(frame.pose, frame.time)
 	_resolve_upper_clips(frame.pose, frame.get("clip_runs", {}))
-	var depth := _layer_depths(frame.pose)
+	var depth := _layer_depths(frame.pose, not capture.is_empty())
 	var order_changed := depth != _draw_depth
 	_draw_depth = depth
 	seconds = frame.time
@@ -528,19 +540,170 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		for item: Dictionary in _glows:
 			if item.display.visible:
 				item.filter.render_target_update_mode = SubViewport.UPDATE_ONCE
+	# 編集で選べるのは元の物だけ。前段の画素は引き続き子画面からだけ描く。
+	var guide: Dictionary = frame.get("frame_buffer_guide", {})
+	_frame_buffer_draw_pose = frame.pose if not guide.is_empty() else {}
+	if not guide.is_empty():
+		_pose = guide
 	# 描いた子画面が変われば、参照している親のビューポートも描き直す。
-	return dirty or gpu_changed or child_changed or portrait_changed or source_changed or layout_changed or order_changed
+	return dirty or gpu_changed or child_changed or portrait_changed or source_changed or layout_changed \
+		or order_changed or capture_changed
 
 
 # 順番が旧来と同じ区間は、描画命令をまとめていた経路を使える。
-func _layer_depths(pose: Dictionary) -> Dictionary:
+# 描画済みの画面を読み戻さず、取り込みより前の絵だけを同じ時刻の透明な子画面へ渡す。
+func _prepare_frame_buffer(frame: Dictionary) -> Dictionary:
+	var pose: Dictionary = frame.pose
+	var captures: Array = pose.get("frame_buffers", [])
+	if captures.is_empty():
+		return frame
+	var order: Array = pose.order
+	var filtered: Array = order.filter(func(item: Dictionary) -> bool: return item.kind != Cuts.FRAME_BUFFER_DRAW)
+	var output := frame.duplicate()
+	var output_pose := pose.duplicate()
+	output_pose.order = filtered
+	output_pose.erase("frame_buffers")
+	output.pose = output_pose
+	if not _frame_buffer_preview() or not pose.get("order_is_free", false) or captures.size() != 1 \
+			or not frame.children.is_empty() or not frame.clip_runs.is_empty() or not pose.get("clip_masks", []).is_empty() \
+			or pose.get("camera_sorted", false):
+		return output
+	var option: Dictionary = captures[0]
+	var value: Dictionary = option.pose
+	var flags: Dictionary = Cuts.heading_flags(option.track)
+	if not option.source.keep_alpha or flags.upper or flags.light \
+			or option.track.get("blend", "normal") != "normal" or option.track.has("mask") \
+			or not option.track.get("attached_effects", []).is_empty() \
+			or float(value.scale) != 1.0 or float(value.rotation) != 0.0 \
+			or Cuts.standard_extra(Cuts.FRAME_CLIP, value) != Transform2D.IDENTITY:
+		return output
+	for item: Dictionary in filtered:
+		if item.kind not in ["background", "portrait", Cuts.FRAME_CLIP]:
+			return output
+		var list: Array = pose[Cuts.ARRAY_KEYS[item.kind]]
+		var entry: Dictionary = list[item.slot]
+		var properties: Dictionary = entry.track
+		var heading: Dictionary = Cuts.heading_flags(properties)
+		if properties.get("blend", "normal") != "normal" or properties.has("mask") or properties.has("video") \
+				or properties.has("trail") or not properties.get("attached_effects", []).is_empty() \
+				or heading.upper or heading.light or (not entry.get("portrait_frame", {}).is_empty()):
+			return output
+	var before := pose.duplicate()
+	var guide := output_pose.duplicate() if not option.source.clear_buffer else {}
+	var earlier := true
+	for recipient: Dictionary in [before, output_pose]:
+		recipient.backgrounds = []
+		recipient.portraits = []
+		recipient.order = []
+		recipient.erase("frame_buffers")
+	for item: Dictionary in order:
+		if item.kind == Cuts.FRAME_BUFFER_DRAW:
+			earlier = false
+			continue
+		var recipient: Dictionary = before if earlier else output_pose
+		var key: String = Cuts.ARRAY_KEYS[item.kind]
+		var sequence: Array = recipient[key]
+		recipient.order.append({"kind":item.kind, "id":item.id, "slot":sequence.size()})
+		sequence.append(pose[key][item.slot])
+	if before.order.is_empty():
+		return _frame_without_buffer(frame, filtered)
+	if not guide.is_empty():
+		output.frame_buffer_guide = guide
+	var empty_children: Array[Dictionary] = []
+	output.frame_buffer = {"id":option.id, "shift":Vector2(value.x, value.y) - FRAME * 0.5,
+		"opacity":clampf(float(value.opacity), 0.0, 1.0), "clear":option.source.clear_buffer,
+		"frame":{"pose":before, "children":empty_children, "time":frame.time, "count":0, "clip_runs":{}}}
+	output.count = frame.count + 1
+	return output
+
+
+# 編集・再生の既存の枠に載る下見だけを使い、共有Canvasのゲームや集計を変えない。
+func _frame_buffer_preview() -> bool:
+	if not editor_backdrop or _inside_composition:
+		return false
+	var clip := get_parent()
+	var stage := clip.get_parent() as FrameBufferPreviewStage if clip != null else null
+	return stage != null and stage._canvas == self and stage._clip == clip
+
+# 非対応や空の取り込みでは、他の帯を従来の順序でそのまま表示する。
+func _frame_without_buffer(frame: Dictionary, order: Array) -> Dictionary:
+	var output := frame.duplicate()
+	var pose: Dictionary = frame.pose.duplicate()
+	pose.order = order
+	pose.erase("frame_buffers")
+	output.pose = pose
+	return output
+
+
+func _sync_frame_buffer(capture: Dictionary, resolution: Vector2i, force: bool) -> bool:
+	if capture.is_empty():
+		return _drop_frame_buffer()
+	var rebuilt: bool = _frame_buffer_surface == null or _frame_buffer_id != capture.id
+	if rebuilt:
+		_drop_frame_buffer()
+		_frame_buffer_surface = _new_composition(resolution)
+		_frame_buffer_original = _new_output(_frame_buffer_surface, self)
+		_frame_buffer_copy = _new_output(_frame_buffer_surface, self)
+		_frame_buffer_id = capture.id
+	var changed: bool = rebuilt
+	var resized := _frame_buffer_surface.size != resolution
+	if resized:
+		_resize_surface(_frame_buffer_surface, resolution)
+	var child: Control = _frame_buffer_surface.get_child(0)
+	if child._apply_frame(capture.frame, resolution, force or rebuilt or resized):
+		_frame_buffer_surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+		changed = true
+	var shift: Vector2 = capture.shift
+	var tint := Color(capture.opacity, capture.opacity, capture.opacity, capture.opacity)
+	if _frame_buffer_shift != shift:
+		_frame_buffer_shift = shift
+		changed = true
+	if _frame_buffer_original.visible == capture.clear:
+		_frame_buffer_original.visible = not capture.clear
+		changed = true
+	if _frame_buffer_copy.self_modulate != tint:
+		_frame_buffer_copy.self_modulate = tint
+		changed = true
+	_layout_frame_buffer()
+	return changed
+
+
+func _layout_frame_buffer() -> void:
+	if _frame_buffer_surface == null:
+		return
+	var view := _stage_view()
+	var extent := FRAME * view.x.x
+	var moved := view.origin + _frame_buffer_shift * view.x.x
+	if _frame_buffer_original.position != view.origin:
+		_frame_buffer_original.position = view.origin
+	if _frame_buffer_copy.position != moved:
+		_frame_buffer_copy.position = moved
+	for output: TextureRect in [_frame_buffer_original, _frame_buffer_copy]:
+		if output.size != extent:
+			output.size = extent
+
+
+func _drop_frame_buffer() -> bool:
+	if _frame_buffer_surface == null:
+		return false
+	_remove_output(_frame_buffer_original)
+	_remove_output(_frame_buffer_copy)
+	_remove_output(_frame_buffer_surface)
+	_frame_buffer_original = null
+	_frame_buffer_copy = null
+	_frame_buffer_surface = null
+	_frame_buffer_id = ""
+	return true
+
+
+func _layer_depths(pose: Dictionary, force_order := false) -> Dictionary:
 	if not pose.get("order_is_free", false):
 		return {}
 	var order: Array = pose.get("order", [])
 	# クリッピングする組は1つの描画単位にまとめるため、帯ごとに重なり順を持たせる。
 	# 背景・テキスト・窓に合成モードがあるときも、帯ごとの描き手に分けて材質を付ける。
 	# カメラ制御で奥行きの順に並べ直したときも、帯ごとの重なり順を使う。
-	if not pose.gpu_particles.is_empty() or not _upper_runs.is_empty() or _uses_painter_blend(pose) \
+	if force_order or not pose.gpu_particles.is_empty() or not _upper_runs.is_empty() or _uses_painter_blend(pose) \
 			or pose.get("camera_sorted", false):
 		var depths := {}
 		for index in order.size():
@@ -938,15 +1101,16 @@ func _sync_particle_births(frames: Array) -> bool:
 
 # 音だけが進む時や静止した絵では、GPUに子画面を描き直させない。
 func _visual_changed(pose: Dictionary, at: float) -> bool:
-	if _pose.is_empty() or pose.camera != _pose.camera:
+	var drawn := _pose if _frame_buffer_draw_pose.is_empty() else _frame_buffer_draw_pose
+	if drawn.is_empty() or pose.camera != drawn.camera:
 		return true
-	if pose.get(Cuts.CAMERA_SHAKE) != _pose.get(Cuts.CAMERA_SHAKE):
+	if pose.get(Cuts.CAMERA_SHAKE) != drawn.get(Cuts.CAMERA_SHAKE):
 		return true
 	if at != seconds and not pose.particles.is_empty():
 		return true
 	for key: String in ["backgrounds", "portraits", "particles", "gpu_particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "texts", "message_windows", "choices"]:
 		var next: Array = pose[key]
-		var previous: Array = _pose[key]
+		var previous: Array = drawn[key]
 		if next.size() != previous.size():
 			return true
 		for i in next.size():
@@ -972,7 +1136,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
 				return true
 	var next_children: Array = pose.get("compositions", [])
-	var previous_children: Array = _pose.get("compositions", [])
+	var previous_children: Array = drawn.get("compositions", [])
 	if next_children.size() != previous_children.size():
 		return true
 	for i in next_children.size():
@@ -1546,6 +1710,8 @@ func _resize_surface(surface: SubViewport, resolution: Vector2i) -> void:
 
 
 func _resize_composition_tree(resolution: Vector2i) -> void:
+	if _frame_buffer_surface != null:
+		_resize_surface(_frame_buffer_surface, resolution)
 	if _glow_scene != null:
 		_resize_surface(_glow_scene, resolution)
 		_glow_scene.get_child(0)._resize_composition_tree(resolution)
@@ -1582,6 +1748,7 @@ func _on_resize() -> void:
 # 場面を描く順に、画面を読む範囲とテキストも今の時刻にそろえる。
 func _refresh_frame() -> void:
 	queue_redraw()
+	_layout_frame_buffer()
 	if not _pose.is_empty():
 		for frame: Dictionary in _pose.gpu_particles:
 			var entry: Dictionary = _gpu_bands.get(frame.id, {})
@@ -1970,14 +2137,15 @@ func _draw() -> void:
 			draw_rect(Rect2(stage.origin, FRAME * stage.x.x), Color.BLACK)
 		else:
 			draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
-	if _pose.is_empty() or _glow_scene != null or not _draw_depth.is_empty():
+	var drawn := _pose if _frame_buffer_draw_pose.is_empty() else _frame_buffer_draw_pose
+	if drawn.is_empty() or _glow_scene != null or not _draw_depth.is_empty():
 		return
 	var view := _stage_view()
-	for frame: Dictionary in _pose.backgrounds:
+	for frame: Dictionary in drawn.backgrounds:
 		_draw_background(frame, view, _camera_for(frame), self)
 	# マスクが無い場面は、従来通り一つの描画命令列にまとめる。
 	if not _uses_portrait_outputs:
-		for frame: Dictionary in _pose.portraits:
+		for frame: Dictionary in drawn.portraits:
 			if frame.get("mask", {}).is_empty():
 				_draw_portrait(frame, view, _camera_for(frame), self)
 
