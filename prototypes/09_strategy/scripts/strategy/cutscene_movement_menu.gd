@@ -132,6 +132,8 @@ func _choose(id: int) -> void:
 		return
 	if method == "group":
 		board._movement_groups[source.id] = not grouped
+		if board._curve_panel.curve_channel in AXES:
+			board._curve_panel.refresh_curve_caption()
 		return
 	_set_method_all(method)
 
