@@ -6758,9 +6758,38 @@ func _edit_interval(value: float, id: String, prop: String, field: PropertySlide
 	keys[index][1] = value
 	_changed("区間の値を調整", before)
 	if prop == channel:
+		if prop == "x" and track.kind == Cuts.FRAME_CLIP and track.has("figure") \
+				and not track.has("frame_source") and not field.held:
+			var side := field.get_index()
+			var edited_first := index - side
+			if side in [0, 1] and edited_first == MovementMenu.interval(keys, _key_time(track)):
+				var first: Array = keys[edited_first]
+				if first.size() <= 2 or String(first[2]) == "linear":
+					# 同じ区間内で隣の数値を押したときだけ、入力中の行を残す。
+					var paired: PropertySlider = _property_rows[prop].input
+					_refresh_x_interval_details.call_deferred(id, paired.get_instance_id())
+					return
 		_property_details_dirty = true
 		if _group_view.is_empty():
 			_refresh_property_details.call_deferred()
+
+
+# 直線移動Xの入力でだけ、同じ行の端点から焦点が抜けるまで詳細欄の再構築を待つ。
+func _refresh_x_interval_details(id: String, row_id: int) -> void:
+	var row := instance_from_id(row_id) as PropertySlider
+	if row == null or not row.is_inside_tree() or row.pair == null or channel != "x" \
+			or _current().get("id") != id or _property_rows.get("x", {}).get("input") != row:
+		return
+	var focus := row.get_viewport().gui_get_focus_owner()
+	if focus != null:
+		for endpoint: Node in row.pair.get_children():
+			if endpoint is PropertySlider and endpoint.editable and endpoint.get_line_edit() == focus:
+				var again := _refresh_x_interval_details.bind(id, row_id)
+				if not focus.focus_exited.is_connected(again):
+					focus.focus_exited.connect(again, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+				return
+	_property_details_dirty = true
+	_refresh_property_details()
 
 
 # 再生位置や直接操作からの変化を、変更通知を出さずに右欄へ写す。
