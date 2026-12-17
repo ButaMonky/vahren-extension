@@ -41,6 +41,7 @@ const TILT_DEGREES_PER_PIXEL := 0.5
 const SNAP_DEGREES := 15.0
 
 var items: Array[Dictionary] = []
+var preview_time := -1.0
 var selected := PackedStringArray()
 var snap_enabled := true
 # 表示の入切。既定は AviUtl2 の system.conf の既定値。右クリックの項目は別の担当（O5）。
@@ -306,6 +307,8 @@ func _press(event: InputEventMouseButton) -> void:
 	_drag["group"] = group
 	_drag["target"] = target
 	_drag["editing"] = false
+	if _drag.mode == "move":
+		_drag["preview_time"] = preview_time
 	queue_redraw()
 
 
@@ -468,6 +471,25 @@ func _release(point: Vector2) -> void:
 		selection_changed.emit(PackedStringArray([id]), id)
 	_last_click = Vector2.INF if _drag.editing else point
 	finish_gesture()
+
+
+# 座標の通知は表示座標のまま。単独の立ち絵本体を動かす入力だけを編集側で区別する。
+func body_portrait_drag_id() -> String:
+	if not _drag.get("editing", false) or _drag.get("mode", "") != "move" \
+			or float(_drag.get("preview_time", -1.0)) != preview_time:
+		return ""
+	var group: Array = _drag.get("group", [])
+	if group.size() != 1:
+		return ""
+	var item: Dictionary = group[0]
+	if item.get("kind", "") != "portrait":
+		return ""
+	var current := _item(String(item.id))
+	# 押してから移動が始まるまでに表示が変わった場合は、旧位置を補正の基準にしない。
+	if current.is_empty() or not Vector2(item.position).is_equal_approx(current.position) \
+			or not Transform2D(item.world).is_equal_approx(current.world):
+		return ""
+	return String(item.id)
 
 
 func finish_gesture() -> void:

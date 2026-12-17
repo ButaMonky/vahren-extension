@@ -244,6 +244,7 @@ var _particle_collision := ParticleCollisionEditor.new()
 var _emission_guide: EmissionGuide
 var _camera_guide: CameraGuide
 var _object_guide: ObjectGuide
+var _preview_portrait_move := {}
 var _object_guide_mode: CheckButton
 var _object_auto_key := true
 var _camera_editing := false
@@ -2599,7 +2600,7 @@ func _ready() -> void:
 	stage.add_child(_object_guide)
 	_object_guide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_object_guide.selection_changed.connect(_select_preview_objects)
-	_object_guide.edit_started.connect(_begin_edit_group)
+	_object_guide.edit_started.connect(_begin_preview_object_edit)
 	_object_guide.values_changed.connect(_set_preview_object_values)
 	_object_guide.edit_finished.connect(_finish_preview_object_edit)
 	preload("cutscene_camera_drag.gd").attach(self, stage)  # #1563 O10：カメラ制御の右ドラッグ
@@ -10528,6 +10529,7 @@ func _sync_object_guide(track: Dictionary) -> void:
 	for item in items:
 		if ids.has(item.id):
 			item.merge(ObjectGeometry.move_path(shot, item, Units.FPS))
+	_object_guide.preview_time = time
 	_object_guide.present(items, ids, primary, Rect2(view.origin, Canvas.FRAME * view.x.x))
 	_object_guide.show()
 
@@ -10555,6 +10557,63 @@ func _select_preview_objects(ids: PackedStringArray, primary: String) -> void:
 		_sync_object_guide(_current())
 
 
+# 通常の本体ドラッグだけ、移動の開始時点で適用する親とオフセットを記憶する。
+func _begin_preview_object_edit() -> void:
+	_begin_edit_group()
+	_preview_portrait_move.clear()
+	var id := _object_guide.body_portrait_drag_id()
+	if id.is_empty() or _playing or _preview_clock.waiting or _object_guide.get_viewport() != get_viewport():
+		return
+	# 段なしの旧作品では、非表示帯を除くと既定の段番号が変わる。その経路は触らない。
+	if not _preview_hidden_ids.is_empty() and not Layers.layered(shot):
+		return
+	var track := _current()
+	var source := String(track.get("source", ""))
+	if track.get("id", "") != id or source.is_empty() or source.get_extension().to_lower() == "json" \
+			or track.has("ref_expr") or track.get("run_during_wait", false):
+		return
+	# 同じドラッグで自動キーが生えても、途中から既存キー編集には切り替えない。
+	var x_keys: Array = track.get("keys", {}).get("x", [])
+	if not x_keys.is_empty() and _camera_key_at(x_keys, _key_time(track)) < 0:
+		return
+	# 時間の写し替えや他の画面全体の変換は、この限定した座標補正には含めない。
+	for other: Dictionary in shot.tracks:
+		if other.kind in ["camera", Cuts.CAMERA_CONTROL, Cuts.CAMERA_SHAKE, Cuts.TIME_CONTROL_OBJECT,
+				Cuts.IMAGE_COMPOSITE, Cuts.COMPOSITION]:
+			return
+		if other.kind == Cuts.FRAME_CLIP and other.get("frame_source", {}).get("type", "") == "frame_buffer":
+			return
+	var effect := {}
+	var parent := {}
+	for group: Dictionary in Cuts._active_groups(shot, time, float(shot.duration), {}):
+		if _preview_hidden_ids.has(group.id):
+			continue
+		var single: Array[Dictionary] = [group]
+		var applied := Cuts.group_effect(shot, track, single)
+		if applied.is_empty():
+			continue
+		if not effect.is_empty():
+			return
+		effect = applied
+		parent = group
+	if effect.is_empty():
+		return
+	var controller_index: int = shot.tracks.find_custom(func(other: Dictionary) -> bool: return other.id == parent.id)
+	if controller_index < 0:
+		return
+	var controller: Dictionary = shot.tracks[controller_index]
+	if controller.get("run_during_wait", false):
+		return
+	var pose := Cuts._track_pose(controller, Motion.key_time(controller, time, {}) - Cuts.key_origin(controller))
+	if not is_zero_approx(float(pose.z)) or not is_zero_approx(float(pose.rotation_x)) \
+			or not is_zero_approx(float(pose.rotation_y)) or not is_zero_approx(float(pose.rotation)) \
+			or not is_equal_approx(float(pose.scale), 1.0) or not is_zero_approx(float(pose.y)):
+		return
+	var transform: Transform2D = effect.transform
+	if not is_zero_approx(transform.origin.x):
+		_preview_portrait_move = {"id": id, "time": time, "offset": transform.origin.x}
+
+
 # 変形に必要な項目を先に調べ、自動キーがオフなら一部分だけ書き換えない。
 func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 	var staged: Array[Dictionary] = []
@@ -10578,6 +10637,10 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 			if key < 0 and not keys.is_empty() and not _object_auto_key:
 				_show_track_status("この時刻にはキーがありません。自動キーをオンにするか、キーを追加してください。")
 				return
+			# 変更なしの判定は表示座標同士。作品に書くXだけ親の移動を除く。
+			if prop == "x" and (keys.is_empty() or key >= 0) and _preview_portrait_move.get("id", "") == track.id \
+					and float(_preview_portrait_move.time) == time:
+				value -= float(_preview_portrait_move.offset)
 			staged.append({"track": track, "prop": prop, "value": value, "at": at, "keys": keys, "key": key})
 	if staged.is_empty():
 		return
@@ -10588,6 +10651,7 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 
 
 func _finish_preview_object_edit() -> void:
+	_preview_portrait_move.clear()
 	_finish_edit_group()
 	_rebuild()
 	_sync_timeline()
