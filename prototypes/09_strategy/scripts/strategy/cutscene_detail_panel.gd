@@ -490,18 +490,39 @@ func _active_curve(item: Dictionary) -> bool:
 	return is_instance_valid(source) and board.channel == item.prop and board.selected_key == item.index
 
 
+# 実機記録のある「同じ直線の時間制御を使う位置3軸」だけ、見出しにまとまりを示す。
+# 回転の保存先、混在する方式、候補一覧で選ぶ軸の名前は変えない。
+func _curve_caption(item: Dictionary, track: Dictionary) -> String:
+	if not item.get("whole", false) or item.prop not in MovementMenu.AXES \
+			or not board._movement_groups.get(track.id, false):
+		return item.label
+	for axis: String in MovementMenu.AXES:
+		var keys: Array = track.get("keys", {}).get(axis, [])
+		if keys.size() < 2:
+			return item.label
+		for i in range(keys.size() - 1):
+			if Motion._method(keys[i]) != "linear_curve":
+				return item.label
+	return "[X,Y,Z] " + _method_name("linear_curve")
+
+
 func _update_curve_title() -> void:
 	curve_presets.bind_target()
 	var menu := targets.get_popup()
 	menu.hide()
 	menu.clear()
+	refresh_curve_caption()
+
+
+# グループ切替では、開いている対象メニューやプリセットの編集中状態を閉じない。
+func refresh_curve_caption() -> void:
 	var choices := _curve_choices()
 	var caption := "時間制御"
 	targets.disabled = choices.is_empty()
 	for item in choices:
 		if _active_curve(item):
-			var kind: String = board._current().kind
-			caption = "%s %s" % [board.Cuts.KINDS[kind], item.label]
+			var track: Dictionary = board._current()
+			caption = "%s %s" % [board.Cuts.KINDS[track.kind], _curve_caption(item, track)]
 			break
 	board._panel_layout.set_window_title(panel_id, caption)
 	title.text = " ◷  " + ("時間制御編集" if caption == "時間制御" else caption)
