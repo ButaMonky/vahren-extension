@@ -16,6 +16,8 @@ class FakeQueue extends RefCounted:
 	var finished := 0
 	var released := 0
 	var held := false
+	var worker_done := true
+	var closes_as := &"closed"
 	var visible: Dictionary = {}
 	var row: Dictionary = {}
 	func start() -> Error:
@@ -48,8 +50,10 @@ class FakeQueue extends RefCounted:
 		return true
 	func request_close() -> void:
 		finished += 1
+		visible = {"request_id": _serial, "state": closes_as,
+			"failure": &"stop_unconfirmed" if closes_as == &"stop_unconfirmed" else &""}
 	func reclaim() -> bool:
-		return not held
+		return not held and worker_done
 
 # 非同期の実媒体待ちをメインループの開始から動かす。
 func _initialize() -> void:
@@ -173,7 +177,7 @@ func _state_cases(src: Script) -> void:
 	_expect(not source.begin_source(6) and not source.adopt(6, absolute, exe, _evidence(6, _metadata())) and source.request(5, 6, 0, 0, false) == 0, "退出未確認の間は新世代も起動しない")
 	source.close()
 	source.close()
-	_expect(q.finished == 1 and source.reclaim(), "閉じる要求は一度、返却後回収")
+	_expect(q.finished == 1 and source.reclaim().worker_reclaimed and not source.reclaim().can_replace, "閉じる要求は一度、返却後回収")
 
 # 選択を先に宣言し、現在の候補が未着の間にも以前の結果を拒否する。
 func _overlapping_probes(src: Script) -> void:
@@ -192,7 +196,51 @@ func _overlapping_probes(src: Script) -> void:
 	_expect(not source.adopt(2, original, exe, _evidence(2, _metadata())) 		and source.request(2, 1, 0, 0, false) == 0, "最新だけが調査待ちなら旧完了も拒否")
 	_expect(source.adopt(3, latest, exe, _evidence(3, _metadata())) 		and source.request(3, 1, 0, 0, false) > 0, "最新の調査結果だけを採用")
 	source.close()
-	_expect(source.reclaim(), "世代競合試験の回収")
+	_expect(source.reclaim().can_replace, "世代競合試験の回収")
+
+
+# スレッドの回収と物理退出を分け、貸出の最後の異常でも画素を公開しない。
+func _shutdown_cases(src: Script) -> void:
+	var q := FakeQueue.new()
+	var source: RefCounted = src.new()
+	source._queue = q
+	var opened: bool = source.begin_source(1) and source.adopt(1, "C:/approved/a.webm", "C:/tools/ffmpeg.exe",
+		_evidence(1, _metadata()))
+	var id: int = source.request(1, 1, 0, 0, false)
+	_expect(opened and id > 0, "退出確認用の素材を開く")
+	q.row = _row(id, 379000, 379)
+	var report_during_loan := func(_frame: Dictionary) -> bool:
+		q.visible = {"request_id": id, "state": &"error", "failure": &"stop_unconfirmed"}
+		return true
+	_expect(source.poll(0, report_during_loan).is_empty() and q.released == 1, "貸した直後の退出未確認は確定通知を止める")
+	_expect(source.poll(0).get("failure") == &"stop_unconfirmed", "貸した後の退出未確認を通知")
+	q.closes_as = &"stop_unconfirmed"
+	q.worker_done = false
+	source.close()
+	var result: Variant = source.reclaim()
+	_expect(result is Dictionary and not result.worker_reclaimed and not result.can_replace,
+		"作業中のスレッドは再利用できない")
+	q.worker_done = true
+	result = source.reclaim()
+	_expect(result is Dictionary and result.worker_reclaimed and not result.can_replace and result.state == &"stop_unconfirmed",
+		"作業スレッドの回収後も旧子の退出未確認を区別")
+	var normal: RefCounted = src.new()
+	q = FakeQueue.new()
+	normal._queue = q
+	_expect(normal.begin_source(1) and normal.adopt(1, "C:/approved/a.webm", "C:/tools/ffmpeg.exe",
+		_evidence(1, _metadata())) and normal.request(1, 1, 0, 0, false) > 0, "安全終了の正対照を開く")
+	q.closes_as = &"closing"
+	normal.close()
+	result = normal.reclaim()
+	_expect(result is Dictionary and result.worker_reclaimed and not result.can_replace, "正常の終端状態がなければ再利用しない")
+	q.visible.state = &"closed"
+	result = normal.reclaim()
+	_expect(result is Dictionary and result.worker_reclaimed and result.can_replace and result.state == &"closed",
+		"実状態の正常終了確認でだけ再利用可能")
+	var unopened: RefCounted = src.new()
+	unopened.close()
+	result = unopened.reclaim()
+	_expect(result is Dictionary and result.worker_reclaimed and result.can_replace, "未起動は子がいない")
 
 
 # 既存の合成素材と同じ場合だけ、既存Windowsデコーダーを実測する。
@@ -242,9 +290,9 @@ func _windows_cases(src: Script, media: Dictionary) -> void:
 	_expect(rejected.get("state") == &"error" and not rejected.has("source_us"), "偽透過の画素を公開しない")
 	source.close()
 	var until := Time.get_ticks_msec() + 7000
-	while Time.get_ticks_msec() < until and not source.reclaim():
+	while Time.get_ticks_msec() < until and not source.reclaim().worker_reclaimed:
 		await process_frame
-	_expect(source.reclaim(), "実キューの回収完了")
+	_expect(source.reclaim().can_replace, "実キューの回収と子の停止確認")
 	_real_media = true
 
 # 失敗理由と、実媒体の有無を出力する。
@@ -256,6 +304,7 @@ func _run() -> void:
 			_metadata_cases(script_data)
 			_state_cases(script_data)
 			_overlapping_probes(script_data)
+			_shutdown_cases(script_data)
 			var media := _windows_assets()
 			if not media.is_empty():
 				await _windows_cases(script_data, media)

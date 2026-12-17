@@ -260,7 +260,8 @@ func poll(media_us: int, consume := Callable()) -> Dictionary:
 			row.clear()
 			var returned: bool = _queue.release(lease_id)
 			_polling = false
-			if returned and not _closing and recorded == [_source_epoch, _intent, _request]:
+			_capture_unconfirmed()
+			if returned and not _closing and not _unsafe_exit and recorded == [_source_epoch, _intent, _request]:
 				return result
 			return {}
 	return _terminal(view)
@@ -274,6 +275,17 @@ func close() -> void:
 	if _active:
 		_queue.request_close()
 
-# スレッド終了が取れたときだけ参照を解放できる。
-func reclaim() -> bool:
-	return _closing and not _polling and (not _active or _queue.reclaim())
+# スレッドの参照回収と、旧子が消えて次の所有者に切り替えられるかは別。
+# can_replace が false の間は、別インスタンスの生成による再起動もしない。
+func reclaim() -> Dictionary:
+	if not _closing or _polling:
+		return {"worker_reclaimed": false, "can_replace": false, "state": &"closing" if _closing else &"open"}
+	var worker_reclaimed: bool = not _active or _queue.reclaim()
+	_capture_unconfirmed()
+	if _unsafe_exit:
+		return {"worker_reclaimed": worker_reclaimed, "can_replace": false, "state": &"stop_unconfirmed"}
+	if not worker_reclaimed:
+		return {"worker_reclaimed": false, "can_replace": false, "state": &"closing"}
+	if _active and _queue.status().get("state") != &"closed":
+		return {"worker_reclaimed": true, "can_replace": false, "state": &"terminal_not_confirmed"}
+	return {"worker_reclaimed": true, "can_replace": true, "state": &"closed"}
