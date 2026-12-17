@@ -43,13 +43,14 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		if not item.has("figure") or not item.get("track", {}).has("attached_effects"):
 			continue
 		var effects: Array = item.track.attached_effects
-		if effects.size() != 1 or not effects[0].enabled or effects[0].filter_name != "色調補正":
+		var effect: Variant = effects[0] if effects.size() == 1 else _only_enabled_color_correction(effects)
+		if effect == null or not effect.enabled or effect.filter_name != "色調補正":
 			continue
-		var properties: Dictionary = effects[0].properties
+		var properties: Dictionary = effect.properties
 		var value := float(properties.filter_00_01)
 		var contrast := float(properties.filter_00_02)
 		var saturation := float(properties.filter_00_06)
-		if (contrast != 100.0 or saturation != 100.0) and not _uses_default_color_correction_options(effects[0]):
+		if (contrast != 100.0 or saturation != 100.0) and not _uses_default_color_correction_options(effect):
 			contrast = 100.0
 			saturation = 100.0
 		if (value == 100.0 and contrast == 100.0 and saturation == 100.0) or _needs_portrait_surface(item) \
@@ -89,6 +90,18 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 				clampf(green, 0.0, 1.0), clampf(blue, 0.0, 1.0))
 		preview.pose.portraits[i] = copy
 	return super._apply_frame(preview, resolution, force)
+
+
+# 無効な付加は描画対象に数えない。有効な他種や2件目で止め、一覧は作り直さない。
+static func _only_enabled_color_correction(effects: Array) -> Variant:
+	var picked: Variant = null
+	for effect: Dictionary in effects:
+		if not effect.enabled:
+			continue
+		if picked != null or effect.filter_name != "色調補正":
+			return null
+		picked = effect
+	return picked
 
 
 # 承認外の色空間・補正を設定したときは、従来の明るさだけを使う。
