@@ -9,13 +9,31 @@ const EDGES := ["filter_07_01", "filter_07_02", "filter_07_03", "filter_07_04"]
 const CHANGE_CENTER := "中心の位置を変更"
 
 
-# 単独の通常クリッピングだけを扱う。上・下・左・右の順。
+# 有効な通常クリッピングが1件で、他が明示OFFなら上・下・左・右を返す。
 static func enabled_edges(effects: Array) -> Vector4:
-	if effects.size() != 1 or not effects[0] is Dictionary:
+	var count := effects.size()
+	if count == 0:
 		return Vector4.ZERO
-	var effect: Dictionary = effects[0]
+	var selected := 0
+	if count > 1:
+		selected = -1
+		for i: int in range(count):
+			var item: Variant = effects[i]
+			if not item is Dictionary or not item.get("enabled") is bool:
+				return Vector4.ZERO
+			if item.enabled:
+				if selected >= 0:
+					return Vector4.ZERO
+				selected = i
+		if selected < 0:
+			return Vector4.ZERO
+	if not effects[selected] is Dictionary:
+		return Vector4.ZERO
+	var effect: Dictionary = effects[selected]
 	if effect.get("kind") != "effect_band" or effect.get("filter_name") != "クリッピング" \
 			or not effect.get("enabled") is bool or not effect.enabled:
+		return Vector4.ZERO
+	if count > 1 and not preload("cutscene_attached_effects.gd").valid(effects):
 		return Vector4.ZERO
 	var options: Variant = effect.get("filter_options")
 	if not options is Dictionary or not options.get(CHANGE_CENTER) is bool or options[CHANGE_CENTER]:
