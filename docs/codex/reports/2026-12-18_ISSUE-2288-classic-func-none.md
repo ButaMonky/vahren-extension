@@ -19,7 +19,7 @@
 - tests/check_issue_2288_classic_func_none.gd、docs/classic-skill-guide.md
 
 ## 確かめたこと
-- 新しい試験 14件成功。組み直す前の本線の .so では3件失敗（none を直接使う・次の技に移らない・子が剣として扱われる）。
+- 新しい試験 15件成功。組み直す前の本線の .so では3件失敗（none を直接使う・次の技に移らない・子が剣として扱われる）。
 - 照合値：check_determinism cb28a9fe94cc8b20、check_switch cff916ab0a8e1e91（本線と同じ）。
 - 原作式の技・#18xx〜#23xx の試験など約160本を本線と比べ、新しい試験のほかに差は無い。editor_classic_skill_tree 55件成功。
 - C++ 単体試験 12/13。classic_battle_test の「召喚：check があれば目標の向こう側 32px」1件は、本線（#2334 取り込み後）でも同じく失敗する既存のもの。

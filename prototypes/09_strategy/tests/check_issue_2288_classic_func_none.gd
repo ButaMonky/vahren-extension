@@ -96,6 +96,7 @@ func _run(sim: Sim, ticks: int) -> Dictionary:
 func _native_number() -> void:
 	_check(int(Classic.native_part(part("x", "none"), {}).func) == 0, "func none は C++ へ 0（働きなし）で渡す")
 	_check(int(Classic.native_part(part("x", ""), {}).func) == 2, "func を書いていなければ今までどおり missile（2）")
+	_check(Classic.visual_only({"func": "none"}) == Classic.visual_only({"func": "missile"}), "見た目だけの判定で none は missile と同じ")
 	var s := skill("x", "none")
 	_check(Classic.shape_problem(s).is_empty(), "func none は保存の形の検査を通る（%s）" % Classic.shape_problem(s))
 	var bad := skill("x", "nothing")
@@ -123,6 +124,7 @@ func _second_skill() -> void:
 func _chain_child() -> void:
 	# 入口の弾が当たったとき（next）に、func none の子を出す。子も弾として飛んで当たる。
 	var head := part("se_head", "missile")
+	head["damage"] = -1   # 入口は当たるがダメージなし（命中として数えない）。数える命中は子だけ
 	head["next"] = ["child"]
 	var child := part("se_child", "none")
 	child["str"] = {"type": "attack", "pct": 30}
@@ -131,6 +133,5 @@ func _chain_child() -> void:
 	var plain := _run(_make(skill("se_alone", "missile"), []), 600)
 	_check(result.sounds.count("se_head") >= 1, "入口の弾を使う（%d 回）" % result.sounds.count("se_head"))
 	_check(result.sounds.count("se_child") >= 1, "連鎖で出た none の子も出る（%d 回）" % result.sounds.count("se_child"))
-	_check(result.ranged > result.sounds.count("se_head"),
-		"none の子も弾として当たる（遠くからの命中 %d 回・入口 %d 回）" % [result.ranged, result.sounds.count("se_head")])
+	_check(result.ranged >= 1, "none の子も弾として当たる（子の遠くからの命中 %d 回）" % result.ranged)
 	_check(plain.ranged >= 1, "比べる弾だけの技も当たる（%d 回）" % plain.ranged)

@@ -864,7 +864,8 @@ bool ClassicBook::is_passive_light(int skill) const {
 	const ClassicPart &image = parts[child];
 	if (image.damage >= -1 || image.time != p.hard) return false;
 	for (const ClassicPart *part : {&p, &image}) {
-		if (!classic_moves_as_missile(part->func) || part->movetype != CLASSIC_MOVE_STRAIGHT ||
+		// 入口は missile だけ（none は直接使わない）。子は none も missile と同じ（#2288）。
+		if ((part == &p ? part->func != CLASSIC_MISSILE : !classic_moves_as_missile(part->func)) || part->movetype != CLASSIC_MOVE_STRAIGHT ||
 				part->speed != 0 || part->homing == 0 || part->has_str || !part->add_kind.empty() ||
 				part->rush > 1 || part->offset_mode != 0 || part->knock != 0 || part->wait_time || part->wait_time2) return false;
 		for (int list = part == &p ? 1 : 0; list < CLASSIC_PART_LISTS; list++)
