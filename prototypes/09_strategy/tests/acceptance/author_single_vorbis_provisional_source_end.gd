@@ -7,6 +7,7 @@ const VB_LEAVES := ["vorbis599.ogg", "vorbis601.ogg", "opus-short.ogg", "pcm-sho
 var _vb_rows: Array[Dictionary] = []
 var _vb_lane := ""
 var _vb_fences: Dictionary = {}
+var _vb_positionless_rows: Array[Dictionary] = []
 # Byte-exact synthetic tone from #1569; loaded as data, not as a script.
 const VB_OGG_FIXTURE_B64 := (
 	"T2dnUwACAAAAAAAAAABLvHweAAAAACApFdoBHgF2b3JiaXMAAAAAAkAfAAAAAAAAQGoAAAAAAACZAU9nZ1MAAAAAAAAAAAAAS7x8" +
@@ -115,6 +116,14 @@ func _run() -> void:
 			return
 	root.size = Vector2i(1366, 768)
 	root.gui_embed_subwindows = true
+	# No timeline coordinate is a supported import, not an invalid positioned drop.
+	for source: String in [VB_LEAVES[3], VB_LEAVES[0]]:
+		var row: Dictionary = await _vb_positionless_drop(dir.path_join(source), source == VB_LEAVES[0])
+		_vb_positionless_rows.append(row)
+	for row: Dictionary in _vb_positionless_rows:
+		if not bool(row.get("ok", false)):
+			_vb_finish(String(row["reason"]), int(row["os"]))
+			return
 	var arms := [
 		{"leaf":VB_LEAVES[0],"seconds":599.0,"start":300.0,"class":"AudioStreamOggVorbis","allowed":true},
 		{"leaf":VB_LEAVES[1],"seconds":601.0,"allowed":false},
@@ -172,6 +181,68 @@ func _run() -> void:
 		_vb_finish("FIX_VERIFIED" if count == 1 else "FAIL redundant endpoint persisted", 0 if count == 1 else 1)
 
 
+# Match the async route used when Window.files_dropped has no timeline location.
+func _vb_positionless_drop(path: String, preceded_by_text: bool) -> Dictionary:
+	var b := await _vb_open_board()
+	if preceded_by_text:
+		b.add_track("text")
+	var r := {"case":"positionless_after_text" if preceded_by_text else "positionless_empty_board",
+		"ok":false,"reason":"HOLD positionless preparation","os":2}
+	var before: Dictionary = b.shot.duplicate(true)
+	var before_history: Dictionary = b.get_edit_history()
+	var kept: Array = before.tracks
+	if kept.size() != (1 if preceded_by_text else 0) or not b._canvas._sounds.is_empty() \
+			or (preceded_by_text and (kept[0].get("kind") != "text" or kept[0].get("layer") != 1)):
+		await _vb_close_board(b)
+		return r
+	b.timing_armed = true
+	b._import_dropped_media(PackedStringArray([path]), {})
+	var captured: Dictionary = b._media_import_target.duplicate()
+	var deferred: bool = b._media_import_thread != null and b.shot == before and b.get_edit_history() == before_history
+	var until := Time.get_ticks_msec() + 18000
+	while b._media_import_thread != null and Time.get_ticks_msec() < until:
+		await process_frame
+	b.timing_armed = false
+	r["worker_deferred"] = deferred
+	r["captured_target_keys"] = captured.keys()
+	r["commits"] = b.commit_timing.size()
+	r["bands"] = b.shot.tracks.size()
+	if not deferred or b._media_import_thread != null or b.commit_timing.size() != 1:
+		await _vb_close_board(b)
+		return r
+	var added: Dictionary = b._current()
+	var kept_intact: bool = not preceded_by_text or (b.shot.tracks.size() == 2 and b.shot.tracks[0] == kept[0])
+	var end_seconds := 599.0 if preceded_by_text else 2.0
+	var type_name := "AudioStreamOggVorbis" if preceded_by_text else "AudioStreamWAV"
+	var stream: AudioStream = b._canvas._sounds.get(path)
+	var ids: Dictionary = {}
+	for event: Dictionary in b.inspector:
+		if event.get("source") == path and event.get("track") == added.get("id") and event.get("audio_class") == type_name \
+				and event.get("before_stream") == 0 and int(event.get("after_stream", 0)) != 0:
+			ids[int(event.after_stream)] = true
+	var placed: bool = b.shot.tracks.size() == kept.size()+1 and kept_intact \
+			and added.get("kind") == "audio" and added.get("source") == path and added.get("layer") == kept.size()+1 \
+			and added.get("start") == 0.0 and absf(float(added.get("end", -1))-end_seconds) < 0.025 \
+			and absf(float(b.shot.duration)-maxf(float(before.duration),end_seconds)) < 0.025 \
+			and b.get_edit_history().get("position", -1) == int(before_history.position)+1 \
+			and stream != null and stream.get_class() == type_name and not b._audio_source_end_jump.disabled \
+			and absf(b._audio_source_end_at-end_seconds) < 0.028 \
+			and (not preceded_by_text or (ids.size() == 2 and ids.has(stream.get_instance_id()))) \
+			and not b._playing and b._canvas._playing.is_empty()
+	r["placed"] = placed
+	r["kept_track_intact"] = kept_intact
+	r["stream_ids_at_commit"] = ids.keys()
+	var after: Dictionary = b.shot.duplicate(true)
+	var history_ok: bool = placed and b.undo_edit() and b.shot == before and b.can_redo_edit() \
+			and b.redo_edit() and b.shot == after and not b._playing and b._canvas._playing.is_empty()
+	r["history_ok"] = history_ok
+	r["ok"] = captured.is_empty() and placed and history_ok
+	r["os"] = 0 if r.ok else 1
+	r["reason"] = "PASS positionless drop" if r.ok else "FAIL positionless target, placement, or history"
+	await _vb_close_board(b)
+	return r
+
+
 # Reuse actual short #1569 generated PCM, never encode another asset or start a decoder.
 func _vb_negative_fences(dir: String) -> Dictionary:
 	# 旧版では未定義なので、候補の負対照だけで呼び出す。
@@ -221,10 +292,11 @@ func _vb_negative_fences(dir: String) -> Dictionary:
 	var unchanged: Dictionary = vboard.shot.duplicate(true)
 	var hist: Dictionary = vboard.get_edit_history()
 	vboard.timing_armed = true
-	vboard._import_dropped_media(PackedStringArray([raw]),{"layer":1,"at":0.0,"video_id":"no-video-in-test"})
+	var replacement := {"video_id":"no-video-in-test"}
+	vboard._import_dropped_media(PackedStringArray([raw]),replacement)
 	var seen := vboard._media_import_thread != null
 	var dest: Dictionary = vboard._media_import_target
-	var classified := String(dest.get("direct_vorbis_path","?")).is_empty()
+	var classified := dest == replacement
 	var until := Time.get_ticks_msec()+6000
 	while vboard._media_import_thread != null and Time.get_ticks_msec()<until:
 		await process_frame
@@ -265,7 +337,7 @@ func _vb_fence_drop(b: VorbisBoard, tag: String, paths: PackedStringArray, want:
 	if b._media_import_thread == null:
 		return r
 	var dest: Dictionary = b._media_import_target
-	r["raw_guard_empty"] = String(dest.get("direct_vorbis_path","?")).is_empty()
+	r["raw_guard_empty"] = not dest.has("direct_vorbis_path")
 	var until := Time.get_ticks_msec()+6500
 	while b._media_import_thread != null and Time.get_ticks_msec()<until:
 		await process_frame
@@ -531,7 +603,8 @@ func _vb_finish(verdict: String, code: int) -> void:
 	var win: Dictionary = {"job":155238081083,"windows_ci_prior_short":95,"fail":0,
 		"counts_in_this_run":false,"long_vorbis":false} if _vb_lane == "linux-vorbis-wav" else {}
 	print("VORBIS_BGM_RESULT " + JSON.stringify({"outcome":verdict,"arms":_vb_rows,
-		"lane":_vb_lane,"actual_arm_count":_vb_rows.size(),"negative_fences":_vb_fences,"short_opus_run_here":_vb_rows.any(
+		"lane":_vb_lane,"actual_arm_count":_vb_rows.size(),"negative_fences":_vb_fences,
+		"positionless_drop":_vb_positionless_rows,"short_opus_run_here":_vb_rows.any(
 			func(row: Dictionary) -> bool: return row.get("leaf") == VB_LEAVES[2]),"windows_reference_only":win,
 		"physical_audio":false,"pixels":false,"native_input":false,
 		"memory":"sampled RSS KiB; process-cumulative HWM KiB; no per-arm peak claim",

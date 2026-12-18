@@ -4338,10 +4338,11 @@ func _import_dropped_media(paths: PackedStringArray, target := {}) -> void:
 	_media_import_shot = shot
 	_media_import_model = shot.duplicate(true)
 	_media_import_target = target.duplicate()
-	# 受理件数ではなく、フォルダ展開・拡張子除外前の直接入力で区別する。
-	_media_import_target["direct_vorbis_path"] = files[0] if files.size() == 1 and paths.size() == 1 \
-		and WavPrepared.resolved(paths[0]) == files[0] and files[0].get_extension().to_lower() == "ogg" \
-		and target.has("layer") and target.has("at") and not target.has("video_id") else ""
+	# 位置指定なしの空辞書は維持し、受理前から単独だった座標付きOggだけ印を付ける。
+	if target.has("layer") and target.has("at") and not target.has("video_id") \
+			and files.size() == 1 and paths.size() == 1 and WavPrepared.resolved(paths[0]) == files[0] \
+			and files[0].get_extension().to_lower() == "ogg":
+		_media_import_target["direct_vorbis_path"] = files[0]
 	if target.has("layer"):
 		_media_import_target.separate_audio = separate
 		_media_import_target.adjust_scene = _timeline.adjust_scene_by_drop and shot.tracks.is_empty() and files.size() == 1
