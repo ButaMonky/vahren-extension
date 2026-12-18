@@ -23,6 +23,7 @@ const ClipGroup := preload("res://shaders/cutscene_clip_group.gdshader")
 const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
 const ObjectFilterChain := preload("cutscene_object_filter_chain.gd")
+const ObjectAlphaEffects := preload("cutscene_object_alpha_effects.gd")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
@@ -471,6 +472,8 @@ func _composition_resolution(count: int) -> Vector2i:
 
 
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
+	# フェード・点滅など、物の透明度だけを変える付加効果（AviUtl2 と同じ式）。
+	ObjectAlphaEffects.apply(frame)
 	frame = _prepare_frame_buffer(frame)
 	var capture: Dictionary = frame.get("frame_buffer", {})
 	var capture_changed := _sync_frame_buffer(capture, resolution, force)
@@ -1563,7 +1566,7 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 		outline = {"surface": surface.get_texture(), "alpha": horizontal.get_texture(), "radius": radius.y,
 			"color": stroke.get("color", Color.TRANSPARENT)}
 	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture, _object_rect(frame).size * 0.5,
-		float(frame.get("offset", 0.0)))
+		float(frame.get("offset", 0.0)), ObjectAlphaEffects.object_length(frame.track))
 	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE or top.render_target_update_mode == SubViewport.UPDATE_ONCE:
 		chain.arm()
 	if layer.texture != chain.output:

@@ -23,6 +23,8 @@ const SHARP := preload("res://shaders/cutscene_object_filter_sharp.gdshader")
 const STROKE_X := preload("res://shaders/cutscene_object_filter_stroke_x.gdshader")
 const STROKE := preload("res://shaders/cutscene_object_filter_stroke.gdshader")
 const WARP := preload("res://shaders/cutscene_object_filter_warp.gdshader")
+const MASK := preload("res://shaders/cutscene_object_filter_mask.gdshader")
+const Figure := preload("cutscene_figure.gd")
 # 1段で済む、形や画素の並びを変える効果。値は _shape で決める。
 const SHAPED := {
 	"反転": preload("res://shaders/cutscene_object_filter_flip.gdshader"),
@@ -42,6 +44,10 @@ const SHAPED := {
 	"波紋": WARP,
 	"極座標変換": WARP,
 	"枠線": preload("res://shaders/cutscene_object_filter_frame.gdshader"),
+	"領域拡張": WARP,
+	"インターレース解除": WARP,
+	"マスク": MASK,
+	"ワイプ": MASK,
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -61,7 +67,10 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"カラーキー", "ルミナンスキー", "グラデーションマップ", "グラデーション",
 	"ぼかし", "境界ぼかし", "方向ブラー", "放射ブラー", "レンズブラー", "拡散光", "発光", "グロー", "閃光", "ライト",
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
-	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線"]
+	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
+	"領域拡張", "インターレース解除", "マスク", "ワイプ"]
+const DEINTERLACE := ["奇数", "偶数", "二重化"]
+const WIPE_KINDS := ["ワイプ(円)", "ワイプ(四角)", "ワイプ(星型)", "ワイプ(ハート)", "ワイプ(縦)", "ワイプ(横)", "ワイプ(時計)"]
 const MIRROR_SIDES := ["上側", "下側", "左側", "右側"]
 const SHIFT_KINDS := ["赤緑A", "赤青A", "緑青A", "赤緑B", "赤青B", "緑青B", "スペクトル"]
 const COLOR_SPACES := ["YUV", "OKLAB"]
@@ -91,6 +100,13 @@ var _rect := Rect2()
 var _rect_now := Rect2()
 # 物が出てからの秒数（ラスター・波紋など、時間で動く効果に使う）。
 var _time := 0.0
+# 物の長さ（秒。ワイプのアウトに使う）。
+var _length := 0.0
+# マスクとワイプの図形の絵（全部の物で共有する）。
+static var _figures: RefCounted = null
+# ワイプの図形が物を覆いきる大きさ（図形と縦横比ごと）。
+static var _covers := {}
+static var _figure_images := {}
 
 
 # 物の帯に付いた、有効で描画できるフィルタ効果（上から順）。
@@ -110,12 +126,13 @@ static func active(frame: Dictionary) -> bool:
 	return not effects(frame).is_empty()
 
 
-# 項目の値。保存に無いときは AviUtl2 の既定値。
+# 項目の値。保存に無いときは AviUtl2 の既定値。範囲の外は AviUtl2 と同じく範囲の端に収める。
 static func number(item: Dictionary, key: String) -> float:
+	var spec: Array = Fields.NUMBERS[key]
 	var value: Variant = item.get("properties", {}).get(key)
-	if value is float or value is int:
-		return float(value)
-	return float(Fields.NUMBERS[key][4])
+	if (value is float or value is int) and is_finite(value):
+		return clampf(float(value), float(spec[1]), float(spec[2]))
+	return float(spec[4])
 
 
 static func option(item: Dictionary, key: String) -> Variant:
@@ -168,9 +185,10 @@ static func layout_of(items: Array) -> Array:
 # 作り直したときは真。parent は一番外の子画面を置く所、home は外すときに source を戻す所。
 # outline は縁取り {"surface", "alpha", "radius", "color"}。あれば先に縁取りを付けた絵へ効果をかける。
 func sync(parent: Node, source: SubViewport, home: Node, items: Array, basis: Transform2D, outline := {},
-		loader := Callable(), half_size := Vector2.ZERO, time := 0.0) -> bool:
+		loader := Callable(), half_size := Vector2.ZERO, time := 0.0, length := 0.0) -> bool:
 	_loader = loader
 	_time = time
+	_length = length
 	_rect = Rect2(-half_size, half_size * 2.0)
 	var layout := layout_of(items)
 	layout.append(not outline.is_empty())
@@ -575,7 +593,157 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			parameters.merge({"outer_min": frame.position, "outer_max": frame.end, "line_width": maxf(n.call("effect_24_03"), 0.0),
 				"corner": maxf(n.call("effect_24_04"), 0.0), "tint": Vector3(ink.r, ink.g, ink.b), "use_pattern": pattern != null,
 				"pattern": pattern, "pattern_size": pattern.get_size() if pattern != null else Vector2.ONE})
+		"領域拡張":
+			var edges := _expand_edges(item)
+			var grown := _expand_rect(item, _rect_now)
+			parameters.merge({"mode": 7, "kept_min": grown.position, "kept_max": grown.end,
+				"shift": Vector2(edges.z - edges.w, edges.x - edges.y) * 0.5, "fill": bool(option(item, "塗りつぶし"))})
+		"インターレース解除":
+			parameters.merge({"mode": 8, "field": _choice(item, "解除方法", DEINTERLACE)})
+		"マスク":
+			parameters.merge(_mask(item, _rect_now))
+		"ワイプ":
+			parameters.merge(_wipe(item, _rect_now, _time, _length))
 	return parameters
+
+
+# 領域拡張の上・下・左・右（物の画素、整数）。
+static func _expand_edges(item: Dictionary) -> Vector4:
+	return Vector4(roundf(number(item, "effect_90_01")), roundf(number(item, "effect_90_02")),
+		roundf(number(item, "effect_90_03")), roundf(number(item, "effect_90_04")))
+
+
+# 領域拡張した後の範囲。AviUtl2 は画像を上下左右へ広げても物の中心を動かさないので、
+# 広げた範囲は元の中心のまま大きくなり、中の絵は（左−右, 上−下）の半分だけずれる。
+static func _expand_rect(item: Dictionary, rect: Rect2) -> Rect2:
+	var edges := _expand_edges(item)
+	var size := rect.size + Vector2(edges.z + edges.w, edges.x + edges.y)
+	return Rect2(rect.get_center() - size * 0.5, size)
+
+
+# マスク：図形を X・Y・回転・サイズ・縦横比で置き、ぼかして透明度に掛ける。
+# サイズが 1 未満のとき（元のサイズに合わせないなら縦横比が ±100 のときも）は図形が無く、
+# 反転していなければ全部消え、反転していればそのまま。
+static func _mask(item: Dictionary, rect: Rect2) -> Dictionary:
+	var invert := bool(option(item, "マスクの反転"))
+	var fit := bool(option(item, "元のサイズに合わせる"))
+	var size := number(item, "filter_10_05")
+	var aspect := number(item, "filter_10_06") / 100.0
+	var blur := maxf(roundf(number(item, "filter_10_07")), 0.0)
+	var empty := {"mode": 3, "level": 0.0, "invert": invert}
+	var figure := size * Vector2(1.0 - maxf(aspect, 0.0), 1.0 + minf(aspect, 0.0))
+	if size < 1.0 or figure.x < 1.0 or figure.y < 1.0 or (fit and not rect.has_area()):
+		return empty
+	var spread := Vector2.ONE * blur
+	if fit:
+		# ぼかしで広がった図形の絵ごと、物の大きさへ伸ばす。
+		var scale := rect.size / (figure + spread * 2.0)
+		figure *= scale
+		spread *= scale
+	var kind := String(option(item, "マスクの種類"))
+	return {"mode": 0, "figure": _figure_texture(kind, figure), "invert": invert, "level": 1.0,
+		"center": rect.get_center() + Vector2(number(item, "filter_10_01"), number(item, "filter_10_02")),
+		"angle": deg_to_rad(number(item, "filter_10_04")), "figure_size": figure, "blur": spread}
+
+
+# ワイプの進み具合（0 で隠れ、1 でそのまま）と、そのときの反転。
+# 出てからイン秒は 0→1、終わりのアウト秒は 1→0。両方にかかるときは小さい方を使う。
+static func wipe_progress(item: Dictionary, age: float, length: float) -> Array:
+	var progress := 1.0
+	var reversed := false
+	var fade_in := number(item, "effect_58_01")
+	var fade_out := number(item, "effect_58_02")
+	if fade_in > 0.0 and age < fade_in:
+		progress = maxf(age / fade_in, 0.0)
+		reversed = bool(option(item, "反転(イン)"))
+	if fade_out > 0.0:
+		var left := maxf((length - age) / fade_out, 0.0)
+		if left < progress:
+			progress = left
+			reversed = bool(option(item, "反転(アウト)"))
+	return [minf(progress, 1.0), reversed]
+
+
+# ワイプ：図形が中心から広がって物が現れる（縦は上から、横は左から、時計は12時から右回り）。
+# 反転なら、進み具合を逆にして、図形の外側が現れる。
+static func _wipe(item: Dictionary, rect: Rect2, age: float, length: float) -> Dictionary:
+	var state := wipe_progress(item, age, length)
+	var progress: float = state[0]
+	if progress >= 1.0 or not rect.has_area():
+		return {"mode": 3, "level": 1.0, "invert": false}
+	var reversed: bool = state[1]
+	if reversed:
+		progress = 1.0 - progress
+	var blur := maxf(roundf(number(item, "effect_58_03")), 0.0)
+	var kind := _choice(item, "ワイプの種類", WIPE_KINDS)
+	var result := {"invert": reversed, "level": 1.0, "progress": progress, "blur": Vector2.ONE * blur}
+	if kind >= 4:
+		result.merge({"mode": 1 if kind < 6 else 2, "sweep_vertical": kind == 4})
+		return result
+	if progress <= 0.0:
+		result.merge({"mode": 3, "level": 0.0})
+		return result
+	var shape: String = ["円", "四角形", "星型", "ハート"][kind]
+	var covered := rect.grow(blur).size
+	var keep := bool(option(item, "縦横比固定"))
+	# 縦横比固定なら図形は正方形のまま広がり、外せば物の縦横比に伸びる。
+	var base := Vector2.ONE * covered.y if keep else covered
+	var full := _cover(shape, covered.x / covered.y if keep else 1.0)
+	result.merge({"mode": 0, "figure": _figure_texture(shape, Vector2.ONE), "center": rect.get_center(), "angle": 0.0,
+		"figure_size": base * full * progress})
+	return result
+
+
+# 図形の絵（白、縦横は dims の比）。毎コマ作り直さないよう、長い辺 1024 画素・縦横比 0.01 刻みにそろえる。
+static func _figure_texture(kind: String, dims: Vector2) -> Texture2D:
+	if _figures == null:
+		_figures = Figure.new()
+	var ratio := 0.0
+	if dims.x >= dims.y:
+		ratio = dims.y / maxf(dims.x, 1e-6) - 1.0
+	else:
+		ratio = 1.0 - dims.x / dims.y
+	var art: Dictionary = _figures.art({"figure": {"type": "四角形" if kind == "背景" or kind.is_empty() else kind, "rounded": false},
+		"pose": {"figure_size": 1024.0, "figure_ratio": snappedf(ratio, 0.01) * 100.0, "figure_line": 4000.0,
+			"color": Color.WHITE}})
+	return art.get("texture")
+
+
+# 正方形の図形の絵を何倍にすれば、横 wide・縦 1 の四角（中心をそろえる）を覆いきるか。
+static func _cover(kind: String, wide: float) -> float:
+	var key := [kind, snappedf(wide, 0.01)]
+	if _covers.has(key):
+		return _covers[key]
+	if not _figure_images.has(kind):
+		var texture := _figure_texture(kind, Vector2.ONE)
+		_figure_images[kind] = texture.get_image() if texture != null else null
+	var image: Image = _figure_images[kind]
+	var points := PackedVector2Array()
+	for i in 33:
+		var t := float(i) / 32.0 - 0.5
+		points.append_array([Vector2(t * wide, -0.5), Vector2(t * wide, 0.5), Vector2(-0.5 * wide, t), Vector2(0.5 * wide, t)])
+	var low := 0.0
+	var high := 64.0
+	for _step in 30:
+		var middle := (low + high) * 0.5
+		if image != null and _covers_all(image, points, middle):
+			high = middle
+		else:
+			low = middle
+	_covers[key] = high
+	return high
+
+
+static func _covers_all(image: Image, points: PackedVector2Array, scale: float) -> bool:
+	var size := image.get_size()
+	for point in points:
+		var uv := point / scale + Vector2(0.5, 0.5)
+		if uv.x < 0.0 or uv.y < 0.0 or uv.x > 1.0 or uv.y > 1.0:
+			return false
+		var pixel := Vector2i((uv * Vector2(size)).floor()).clamp(Vector2i.ZERO, size - Vector2i.ONE)
+		if image.get_pixelv(pixel).a < 0.5:
+			return false
+	return true
 
 
 # リサイズの横・縦の倍率。「ピクセル数でサイズ指定」なら X・Y は画素数。大きさは整数の画素にそろう。
@@ -727,6 +895,8 @@ func _rects(items: Array) -> Array:
 				var frame := _frame_rect(item, rect)
 				if frame.has_area():
 					rect = rect.merge(frame)
+			"領域拡張":
+				rect = _expand_rect(item, rect)
 		if not (fixed is bool and fixed):
 			rect = rect.grow_individual(grow.x, grow.y, grow.x, grow.y)
 	rects.append(rect)

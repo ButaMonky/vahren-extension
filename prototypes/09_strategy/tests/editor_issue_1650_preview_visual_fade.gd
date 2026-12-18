@@ -5,7 +5,7 @@ extends "res://tests/editor_issue_1650_preview_solid_contrast.gd"
 const Menu := preload("res://scripts/strategy/cutscene_band_menu.gd")
 const Clock := preload("res://scripts/strategy/cutscene_clock.gd")
 const Preview := preload("res://scripts/strategy/cutscene_preview_canvas.gd")
-const PATH := "res://scripts/strategy/cutscene_preview_fade.gd"
+const PATH := "res://scripts/strategy/cutscene_object_alpha_effects.gd"
 const FI := "effect_57_01"
 const FO := "effect_57_02"
 const FPS := Board.Timeline.FPS
@@ -22,7 +22,7 @@ class FixtureCanvas extends Playback:
 		return false
 	func _apply_frame(frame: Dictionary, extent: Vector2i, force := false) -> bool:
 		if evaluator != null:
-			evaluator.apply(frame, shot, _inside_composition)
+			evaluator.apply(frame)
 		return super._apply_frame(frame, extent, force)
 
 # 接続後は標準経路のまま、画素の透明度を読むための下地だけ外す。
@@ -92,7 +92,7 @@ func _frames(doc: Dictionary,at: float,id := "target",clock := {},child := false
 			scene.free()
 	else:
 		if transform != null:
-			transform.apply(staged,doc,child)
+			transform.apply(staged)
 		result = _frame_object(staged.pose,id)
 	return [_frame_object(shared,id),result]
 
@@ -141,8 +141,8 @@ func _outside(doc: Dictionary) -> void:
 	_point(disabled,.75,OLD_ALPHA,OLD_ALPHA,"付加効果OFF")
 	var extra:=doc.duplicate(true)
 	extra.tracks[0].attached_effects.append(extra.tracks[0].attached_effects[0].duplicate(true))
-	_point(extra,.75,OLD_ALPHA,OLD_ALPHA,"重ねた付加効果は対象外")
-	_point(doc,.75,OLD_ALPHA,OLD_ALPHA,"子画面は対象外","target",{},true)
+	_point(extra,.75,OLD_ALPHA,.125,"重ねたフェードは両方かかる")
+	_point(doc,.75,OLD_ALPHA,.25,"子画面の中でもかかる","target",{},true)
 	var alpha_zero:=doc.duplicate(true)
 	alpha_zero.tracks[0].properties.opacity=0.0
 	_point(alpha_zero,.75,0.0,0.0,"もとから透明")
@@ -154,27 +154,34 @@ func _outside(doc: Dictionary) -> void:
 	Clock.advance(state,stops,1.5,.4)
 	var clock: Dictionary={"e":state.e,"stops":stops,"waits":state.waits}
 	_check(clampf(state.e,.0,1.5)>1.0 and is_equal_approx(state.t,.75),"待ちの作品時計と経過時間は別")
-	_point(timing,state.t,OLD_ALPHA,OLD_ALPHA,"待ち時間だけ独立した帯は変更しない","target",clock)
+	_point(timing,state.t,OLD_ALPHA,_by_clock(timing,state.t,clock),"待ち時間だけ独立した帯はその帯の時計でかかる","target",clock)
 	var gray:=doc.duplicate(true)
 	gray.tracks.append({"id":"post","kind":Board.Cuts.REGION_GRAYSCALE,
 		"start":0.0,"end":1.5,"layer":2,"region":Board.Cuts.GRAYSCALE_DEFAULT_RECT.duplicate()})
-	_point(gray,.75,OLD_ALPHA,OLD_ALPHA,"別の領域合成は対象外")
+	_point(gray,.75,OLD_ALPHA,.25,"別の領域合成があってもかかる")
+
+# AviUtl2 では待ちの考え方が無いので、その帯が採時した時刻（物が出てからの秒）でフェードを求める。
+func _by_clock(doc: Dictionary, at: float, clock: Dictionary) -> float:
+	var entry := _frame_object(Board.Cuts.sample(doc,at,false,null,clock),"target")
+	if entry.is_empty():
+		return -1.0
+	return float(entry.pose.opacity) * transform.fade(.5,.5,float(entry.offset),.5)
 
 func _subtitle_boundary() -> void:
 	var doc:=host.shot.duplicate(true)
 	_point(doc,.75,OLD_ALPHA,.25,"標準字幕は文字を変えずフェード")
 	var shaded:=doc.duplicate(true)
 	shaded.tracks[0].text_style.decoration=1
-	_point(shaded,.75,OLD_ALPHA,OLD_ALPHA,"装飾付き字幕は対象外")
+	_point(shaded,.75,OLD_ALPHA,.25,"装飾付き字幕にもかかる")
 	var individual:=doc.duplicate(true)
 	individual.tracks[0].text_style.individual=true
-	_point(individual,.75,OLD_ALPHA,OLD_ALPHA,"文字毎のエフェクトは対象外")
+	_point(individual,.75,OLD_ALPHA,.25,"文字毎のエフェクトにもかかる")
 	var dialogue:=doc.duplicate(true)
 	dialogue.tracks[0].properties.text="一<p>続き"
 	dialogue.tracks[0].run_during_wait=true
 	var clock: Dictionary={"e":1.15,"stops":PackedFloat64Array([.75]),"waits":PackedFloat64Array([.4]),
 		"scene":{"source":"fixture"},"message_waits":[{"track":"target","path":[],"time":.75,"scene_times":[.75],"index":0}]}
-	_point(dialogue,.75,OLD_ALPHA,OLD_ALPHA,"台詞のクリック待ちは対象外","target",clock)
+	_point(dialogue,.75,OLD_ALPHA,_by_clock(dialogue,.75,clock),"台詞のクリック待ちでも帯の時計でかかる","target",clock)
 
 func _history_test() -> void:
 	host.seek(.9)
