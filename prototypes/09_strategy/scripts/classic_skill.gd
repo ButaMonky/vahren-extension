@@ -9,6 +9,7 @@ const PARTS_MAX := 256
 const NOTE_MAX := 200
 const NAME_MAX := 48
 const REF_MAX := 32
+const CHAIN_REF_MAX := 128  # #2327 反復指定を展開した原作順の候補数。部品自体の上限は変更しない。
 const NUMBER_LIMIT := 1000000.0
 
 # 欄の型：
@@ -65,6 +66,8 @@ const FIELDS := [
 	["next_first", "最初に出す", "bool", 2, "次の部品を当たったときでなく最初のコマに出す"],
 	["next_last", "終わりに出す", "bool", 2, "次の部品を消えるときに出す"],
 	["next_interval", "出す間隔（コマ）", "num", 2, "このコマごとに次の部品を出す"],
+	["vt_chain", "通常弾の後続を原作順に選ぶ", "bool", 2, "未接触のnext4を優先し、次にnext3全件、next先頭、next2の1枠。next_orderはnext2に適用"],
+	["vt_blank", "後続の空き枠", "bool", 2, "原作順で選択した時に発生せず、その回の残りを打ち切る移植用の部品"],
 	["next_order", "順番に出す", "bool", 2, "次の部品を並べた順に1つずつ出す"],
 	["pair_next", "一緒に出す部品", "refs", 2, ""],
 	["joint_skill", "つなぎ専用", "bool", 2, "つなぎの部品。当たりを調べず（damage −3）、消えるときに次の部品を全部出し（next_last）、次の部品へ今の目標を渡す（原作 0x59F73B、#2051）。人材の技の一覧には出さず、ほかの部品から呼ばれるだけ"],
@@ -238,12 +241,16 @@ static func part_problem(part: Dictionary) -> String:
 		var row := field(key)
 		if row.is_empty():
 			continue
-		if not _value_ok(part[key], String(row[2])):
+		if not _value_ok(part[key], String(row[2]), reference_limit(part, key)):
 			return "欄「%s」（%s）の値を確認してください。" % [row[1], key]
 	return ""
 
 
-static func _value_ok(value: Variant, kind: String) -> bool:
+static func reference_limit(part: Dictionary, key: String) -> int:
+	return CHAIN_REF_MAX if key in ["next2", "next3"] and is_same(part.get("vt_chain"), true) else REF_MAX
+
+
+static func _value_ok(value: Variant, kind: String, limit := REF_MAX) -> bool:
 	match kind:
 		"num":
 			return _number(value)
@@ -256,7 +263,7 @@ static func _value_ok(value: Variant, kind: String) -> bool:
 		"func":
 			return value is String and value in FUNCS
 		"refs":
-			if not value is Array or value.is_empty() or value.size() > REF_MAX:
+			if not value is Array or value.is_empty() or value.size() > limit:
 				return false
 			for ref: Variant in value:
 				if not ref is String or ref.is_empty():
@@ -381,7 +388,7 @@ const SLIDE_SPEED_DEFAULT := 4.0
 const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
 # 原作の homing の言葉 → 度（#1915）
 const HOMING_WORDS := {"on": 180, "fix": 1810, "hold": 3610, "origin": -180, "off": 0}
-const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit", "send_image_degree"]
+const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "vt_chain", "vt_blank", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit", "send_image_degree"]
 # 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
 const WEAPON_TAG_BASE := 1000
 const PX_PER_TILE := 32.0

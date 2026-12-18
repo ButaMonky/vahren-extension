@@ -59,6 +59,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.next_first = flag("next_first");
 	p.next_last = flag("next_last");
 	p.next_order = flag("next_order");
+	p.vt_chain = flag("vt_chain");
+	p.vt_blank = flag("vt_blank");
 	p.send_target = flag("send_target");
 	p.joint_skill = flag("joint_skill");
 	p.center_end = flag("center_end");

@@ -163,6 +163,7 @@ struct BattleCheckpoint {
 			io(v.center_end, v.d360, v.start_degree_fix, v.start_degree_turnunit);   // 先の端から出す（#1915）
 			io(v.drop_degree2);                                       // 落ちる向きの乱数（#1919）
 			io(v.cutin);                                              // カットインの番号（#1923）
+			io(v.vt_chain, v.vt_blank); // #2231 Luaで登録した後続選択と空き枠
 			io(v.stat);                                               // 回復の弾で足し引きする能力（#2037）
 		}
 	}
