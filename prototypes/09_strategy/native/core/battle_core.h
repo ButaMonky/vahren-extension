@@ -707,6 +707,11 @@ struct Rules {
 		//   兵種に cavalry_range（px）を書いた CPU の兵は、狙いがその距離より遠ければ立ち止まり、近づかれたり撃たれたりしたら
 		//   escape_run の 2 倍下がる。軍の様子によっては使わない（update_army_cavalry）。動き方 classic の部隊だけ。
 		bool cavalry_range = true;
+		// 回復役（治療・回復・能力強化の兵）の CPU の相手の選び方（#2425 ⑥、原作 0x57F570・0x599330 など、研究 REF_BATTLE_AI_MORALE §O・§P）：
+		//   体力は「体力の割合の低い順」（吸血の残り heal_max が尽きた人は外す）、魔力は「魔力の割合の低い順」、状態の治療は近い順に並べ、
+		//   候補が5人以上なら先頭4人を混ぜてから、届く（random_space_min 以上・range 以下）最初の1人を選ぶ。
+		//   切ると今までどおり（体力は失った量の多い順）。動き方 classic の CPU の部隊だけ（battle_classic.cpp の classic_support_applies）。
+		bool classic_support_ai = true;
 		float army_battlemode = 100.0f, army_mode_coe = 33.0f, army_chargemode = 25.0f, army_attackmode = 100.0f;
 		float army_raidback = 50.0f;
 	} vt;
@@ -1201,6 +1206,15 @@ private:
 	void setup_army_tactics(uint64_t seed);
 	void update_army_tactics();
 	int army_role(const Unit &u) const;
+	// 軍全体の治療役の割り当て（原作 0x44A800、研究 REF_BATTLE_AI_MORALE §Q、#2425 ⑥）。
+	//   need：需要の数（並びは CURE_ORDER と同じ。体力は「体力が半分未満の人数 × 2」、状態は「値が負の人数」）。
+	//   picks：割り当てた兵と、その種類（HEAL_STAT_* の番号。体力は STAT_HP）。割り当てた順。
+	//   割り当てた兵がどう動くか（原作 0x577A20 のモード3の使われ方）は未確認なので、今は動きに使わない（試験と今後のため）。
+	struct CurePlan {
+		std::array<int, 8> need{};
+		std::vector<std::pair<int, int>> picks;
+	};
+	CurePlan army_cure_plan(int team) const;
 	bool army_tactics_drive(const Squad &sq) const;
 	void army_order(Squad &sq, int target);
 	void army_mode_concentrate(int team);
@@ -1235,6 +1249,12 @@ private:
 	bool classic_buff_target(const Unit &ally, int stat) const;
 	const ClassicPart *classic_heal_part(const UnitType &t) const;
 	bool classic_heals(const UnitType &t) const;   // 自分か、ほかの技（#1797）に原作式の回復がある
+	// 回復役の原作の選び方（rules.vt.classic_support_ai、#2425 ⑥）をこの兵に使うか。人が操作する部隊には使わない。
+	bool classic_support_applies(const Unit &caster) const;
+	// 体力の回復で戻せる残り（原作 Unit +0xD8）。最大体力 × heal_max%（0 は最大体力）から、戻した分を引いた値。
+	float classic_heal_room(const Unit &u) const;
+	// 1人を選ぶ回復の、原作の候補の並べ方と選び方（0x57F84B〜0x57F901）。選べなければ nullptr。
+	Unit *classic_support_pick(const Unit &caster, const ClassicPart &heal);
 	// ready が false なら、待ち（技の待ち時間・ゲージ・gun_delay・delay）を見ずに、魔力・届く距離などの条件だけを見る（#1866）。
 	bool special_allowed(const Unit &caster, const Unit *target, const UnitType &type, const ClassicPart &entry) const;
 	bool classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready = true) const;
