@@ -419,6 +419,15 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		if (contact_heal || (!plain && support_arc(part) && skill >= 0 && book.skills[skill].entry == s.part))
 			s.radius = support_amplitude(part.height, world.unit_facing(owner), world.rand01());
 		s.image_angle = std::atan2(s.dir.y, s.dir.x) / DEG;   // 絵の角度は進む向きから始める（原作 0x548D1E、#1956）
+		// 弾から出た召喚（原作 0x54DF0D → 0x54E7B0）も召喚の光として飛ぶ。range が正ならその距離だけ先、
+		// 0 以下なら出た所が着く所（原作 0x54E8EA。range=−1 を 96 に置き換えない）。注文は最初の活動コマで出す。
+		if (part.func == CLASSIC_SUMMON && !plain) {
+			s.summon_phase = 3;
+			s.goal = part.range > 0.0f ? s.pos + s.dir * part.range : s.pos;
+			s.w = s.h = CLASSIC_SUMMON_FLASH_SIZE;
+			s.alpha = 255.0f;
+			s.speed = part.speed > 0.0f ? part.speed : CLASSIC_SUMMON_FLASH_SPEED;
+		}
 		(in_frame ? pending : shots).push_back(s);
 		// 常時演出の画像は子を生まない1枚の差し替え。長い戦闘でも512周期で消さない。
 		// 同時存在数の上限 SHOTS_MAX は通常の弾と同じ。
@@ -874,6 +883,73 @@ bool ClassicBook::is_passive_light(int skill) const {
 	return true;
 }
 
+// 召喚の光（原作 SummonFlash、研究 REF_UNIT_EXP_SUMMON §14.2、#2243）。
+// 飛ぶ間（段階 1）は 20×20・不透明で from から to へ speed px/コマ（0 なら 8）。着いたら（段階 2）部品の w・h・a に変え、
+// time のコマでユニットが出て（出すのは Battle の注文）、time + anime × anime_interval のコマで消える。
+int classic_summon_flash_delay(const ClassicPart &part, Vec2 from, Vec2 to) {
+	const float speed = part.speed > 0.0f ? part.speed : CLASSIC_SUMMON_FLASH_SPEED;
+	const int flight = (int)std::ceil(from.distance_to(to) / speed);
+	return flight + 1 + std::max(0, part.time);
+}
+
+void ClassicRunner::spawn_summon_flash(const ClassicBook &book, int part_index, int skill, int owner, int team, Vec2 from,
+		Vec2 to, ClassicWorld &world) {
+	if (part_index < 0 || part_index >= (int)book.parts.size() || (int)(shots.size() + pending.size()) >= SHOTS_MAX) return;
+	const ClassicPart &part = book.parts[part_index];
+	ClassicShot s;
+	s.id = next_id++;
+	s.part = part_index;
+	s.skill = skill;
+	s.owner = owner;
+	s.team = team;
+	s.cast = 0;
+	s.pos = s.start = from;
+	s.goal = to;
+	const Vec2 d = to - from;
+	s.dir = d.length_sq() > 1e-6f ? d.normalized() : Vec2(1, 0);
+	s.image_angle = std::atan2(s.dir.y, s.dir.x) / DEG;
+	s.w = s.h = CLASSIC_SUMMON_FLASH_SIZE;
+	s.alpha = 255.0f;
+	s.speed = part.speed > 0.0f ? part.speed : CLASSIC_SUMMON_FLASH_SPEED;
+	s.summon_phase = 1;
+	(in_frame ? pending : shots).push_back(s);
+	// 効果音・台詞・カットインは光が出たときに1回（弾の部品と同じ、#1776）。
+	if (part.sound >= 0) world.sound(part.sound, owner);
+	if (part.msg >= 0) world.message(part.msg, owner);
+	if (part.cutin >= 0) world.cutin(part.cutin, owner);
+}
+
+// 召喚の光を1コマ進める（原作 0x54F490）。当たり・後続は無い。
+static void step_summon_flash(const ClassicPart &part, ClassicShot &shot, ClassicWorld &world) {
+	if (shot.summon_phase == 3) {   // 弾から出た召喚：最初の活動コマに注文する（wait・連射の間隔の後）
+		world.summon_child(shot, part);
+		shot.summon_phase = 1;
+	}
+	if (shot.summon_phase == 1) {
+		const Vec2 d = shot.goal - shot.pos;
+		const float dist = d.length();
+		if (dist <= shot.speed) {
+			// 着いた（0x54F5DE）：部品の大きさ・不透明度へ切り替え、コマを数え直す（0x54F625）。
+			shot.pos = shot.goal;
+			shot.summon_phase = 2;
+			shot.frame = 0;
+			shot.w = part.w;
+			shot.h = part.h;
+			shot.alpha = part.alpha;
+		} else {
+			shot.pos = shot.pos + d * (shot.speed / dist);
+			shot.travel += shot.speed;
+		}
+		return;
+	}
+	// time + anime × anime_interval 以上で終わる（0x54F68A）。
+	if (shot.frame >= std::max(0, part.time) + std::max(0, part.summon_anime_frames)) {
+		shot.done = true;
+		return;
+	}
+	++shot.frame;
+}
+
 void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	frame_count++;
 	in_frame = true;
@@ -889,6 +965,10 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			continue;
 		}
 		const ClassicPart &part = book.parts[shot.part];
+		if (shot.summon_phase != 0) {   // 召喚の光（#2243）
+			step_summon_flash(part, shot, world);
+			continue;
+		}
 		const int f = shot.frame;   // このコマの前の経過（原作 +0x180）
 		// 直進healで弧の振幅を与えた弾は効果を発射時に適用済み。入口の単一能力強化と
 		// 接触から飛ばした回復表示だけが該当する。到着時に数値を二重適用しない。
@@ -925,8 +1005,8 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			shot.done = true;
 			continue;
 		}
-		// 入口の召喚は cast_classic で注文済み。連鎖の召喚はここまで来た弾から出す。
-		// wait_time・連射間隔を消化した最初の活動コマだけ。絵の寿命中は再注文しない。
+		// 入口の召喚は cast_classic で注文済み。連鎖の召喚は召喚の光（step_summon_flash）が注文する。
+		// ここへ来るのは collision・afterdeath で出た召喚の部品（plain）だけ。最初の活動コマに1回。
 		if (part.func == CLASSIC_SUMMON && f == 0) world.summon_child(shot, part);
 		if (part.next_first && f == 0) spawn_next(book, shot, shot.pos, world);
 		if (part.resizes()) {

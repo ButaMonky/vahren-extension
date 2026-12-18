@@ -157,6 +157,10 @@ func _ready() -> void:
 			var attack: Dictionary = req.attack
 			_personal_defense = not String(req.stage.get("_player_person", "")).is_empty() and attack.defenders.size() > 1
 			_can_retreat = not _personal_defense and not Bridge.core.retreat_destinations(attack.to, attack.defender).is_empty()
+	elif not picked.is_empty() and resumed.is_empty():
+		# 編成画面のテスト戦闘は始めるたびに乱数の種を変える（原作も戦闘ごとに乱数が違う。#2243）。
+		# 種を書いた編成はその種を使う。R のやり直しは同じ種のまま（不具合の再現用）。
+		seed_value = (int(picked["_seed"]) if picked.has("_seed") else randi()) & 0x7fffffff
 	tileset = TilesetRes.new()
 	tileset.setup(data["tileset"])
 	_tile_model = {"world": String(data.map.get("world", ""))}

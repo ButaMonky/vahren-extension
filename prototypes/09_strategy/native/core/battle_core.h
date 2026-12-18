@@ -756,6 +756,7 @@ struct Unit {
 	// classic_summons はこの人が戦闘中に呼んだ数（倒れても減らない。原作の summon_max と比べる）。
 	float classic_summon_level = -1;
 	int classic_summons = 0;
+	int classic_chain_summons = 0;   // 弾から出た召喚（正規兵など）で呼んだ数。上限には数えない（#2243）
 	int classic_specials = 0;          // 必殺技（special、#1586）を使った回数
 	std::vector<int> classic_gun_wait; // gun_delay の名前（番号）ごとの残りの回数（#1824）
 	std::vector<int> classic_special_uses; // 必殺技を技（技の番号）ごとに使った回数（#2140、原作 +0x1E4C4）
@@ -1235,6 +1236,9 @@ private:
 		int caster = -1, part = -1, count = 1;
 		Vec2 anchor;
 		int first_pick = 0;   // 連鎖で1発ずつ注文するときの next_order の開始番号
+		// 出す時（原作式の技のコマ、classic.frame_count）。召喚の光が飛んで着き、time のコマが経った時（#2243、原作 0x54F667）。
+		int64_t due = 0;
+		bool chain = false;   // 弾から出た召喚（原作 0x54DF0D）。個人の上限 summon_max に数えない
 	};
 	std::vector<ClassicSummonOrder> classic_summon_orders;
 	int classic_summon_room(int team) const;

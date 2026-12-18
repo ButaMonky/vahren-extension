@@ -47,7 +47,7 @@ int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) cons
 	// 開幕動員を明示した技だけを最初の行動時に試す（移植用）。先頭が別の召喚や
 	// 通常攻撃でも表示順は保つ。発動後は既存の gun_delay に戻し、手動指示は変えない。
 	// 開幕動員は弾からの連鎖。直接召喚だけが制限される作品では上限0でも対象。
-	if (rules.vt.enabled && u.classic_summons == 0 && (!base.classic_summon_max_set || base.classic_summon_max > 0) &&
+	if (rules.vt.enabled && u.classic_summons == 0 && u.classic_chain_summons == 0 && (!base.classic_summon_max_set || base.classic_summon_max > 0) &&
 			(u.summon_source < 0 || u.classic_summon_level >= 0.0f)) {
 		for (int alt : base.classic_alternates) {
 			const auto &candidate = types[alt];

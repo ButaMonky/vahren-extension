@@ -629,6 +629,12 @@ static func _native_summon(part: Dictionary, unit_index: Dictionary, out: Dictio
 			list.append(int(unit_index[name]))
 	if not list.is_empty():
 		out["summon_list"] = list
+	# 召喚の光（#2243、原作 0x54F68A）：着いてから time + anime × anime_interval のコマで消える。
+	# anime_interval を書かない・0 なら 4（原作 0x59EBB4）。anime が無い・0 以下なら1枚の絵で、足さない。
+	var anime := int(part.get("anime", 0)) if (part.get("anime") is int or part.get("anime") is float) else 0
+	var interval := int(part.get("anime_interval", 0)) if (part.get("anime_interval") is int or part.get("anime_interval") is float) else 0
+	if anime > 0:
+		out["summon_anime_frames"] = anime * (interval if interval > 0 else 4)
 
 
 # 原作の yorozu（"名前*数, 名前*数" の文字列か、名前 → 数の辞書）を辞書にする。数でない項目は捨てる。

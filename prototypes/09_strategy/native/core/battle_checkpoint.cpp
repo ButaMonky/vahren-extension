@@ -125,6 +125,7 @@ struct BattleCheckpoint {
 			io(v.wave_angle, v.wave_sign);   // wave（#1588）
 			io(v.image_angle);   // 絵の角度（#1956）
 		}
+		if (io.version >= 35) io(v.summon_phase);   // 召喚の光（#2243）
 	}
 	template <class A> static void record(A &io, const ClassicShot &v) { record_classic_shot(io, v); }
 	template <class A> static void record(A &io, ClassicShot &v) { record_classic_shot(io, v); }
@@ -148,6 +149,7 @@ struct BattleCheckpoint {
 		}
 		if (io.version >= 35) io(v.afterdeath, v.afterdeath_kind);   // 倒したときに出す部品（#1587）
 		if (io.version >= 35) io(v.summon_type, v.summon_list, v.summon_level, v.special);   // 召喚（#1583）
+		if (io.version >= 35) io(v.summon_anime_frames);   // 召喚の光（#2243）
 		if (io.version >= 35) {   // wave（#1588）
 			io(v.wave_mode, v.wave_rate, v.wave_hold, v.wave_interval, v.wave_oneside, v.wave_fix, v.wave_min, v.wave_max,
 					v.wave_rotate);
@@ -271,6 +273,7 @@ struct BattleCheckpoint {
 		if (io.version >= 35) io(v.classic_slide);
 		// 版35：原作式の召喚（#1583）。
 		if (io.version >= 35) io(v.classic_summon_level, v.classic_summons, v.classic_specials);
+		if (io.version >= 35) io(v.classic_chain_summons);   // 弾から出た召喚の数（#2243）
 		// 版35：動き方の状態（#1813）。
 		if (io.version >= 35) io(v.mv);
 		// 版35：gun_delay の残り（#1824）。
@@ -298,6 +301,7 @@ struct BattleCheckpoint {
 	template <class A> static void record(A &io, const Squad &v) { record_squad(io, v); }
 	template <class A> static void record(A &io, Squad &v) { record_squad(io, v); }
 	CHECKPOINT_RECORD(Battle::TerrainCell, v.ground, v.cover)
+	CHECKPOINT_RECORD(Battle::ClassicSummonOrder, v.caster, v.part, v.count, v.anchor, v.first_pick, v.due, v.chain)
 #undef CHECKPOINT_RECORD
 #undef CHECKPOINT_RECORD_V2
 #undef CHECKPOINT_CAST_RECORD
@@ -319,6 +323,7 @@ struct BattleCheckpoint {
 					b.classic.frame_count);
 		}
 		if (io.version >= 34) io(b.classic_lua_graphs, b.classic_lua_parts);
+		if (io.version >= 35) io(b.classic_summon_orders);   // 召喚の光が着くのを待つ注文（#2243）
 	}
 
 	struct Writer {
@@ -996,6 +1001,13 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	for (const ClassicShot &shot : candidate.classic.shots) {
 		if (shot.part < 0 || shot.part >= (int)candidate.classic_book.parts.size() || shot.skill < -1 ||
 				shot.skill >= (int)candidate.classic_book.skills.size()) {
+			return false;
+		}
+	}
+	// 召喚の光を待つ注文（#2243）も、呼び手・部品の番号が今の表の中か確かめる。
+	for (const ClassicSummonOrder &order : candidate.classic_summon_orders) {
+		if (order.caster < 0 || order.caster >= (int)candidate.units.size() || order.part < 0 ||
+				order.part >= (int)candidate.classic_book.parts.size() || order.count < 1) {
 			return false;
 		}
 	}
