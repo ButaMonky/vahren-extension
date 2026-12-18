@@ -78,14 +78,14 @@ bool outside_field(const ClassicShot &shot, const ClassicWorld &world) {
 bool uses_chain_clock(const ClassicPart &p) {
 	// §37.2・§41.2。加速する誘導弾も射程→接触→移動の順。初期位置で既に
 	// 重なっている対象を取りこぼさない。接触無効の追尾時計・煙は従来どおり。
-	if (p.vt_chain && p.func == CLASSIC_MISSILE && p.movetype == CLASSIC_MOVE_STRAIGHT &&
+	if (p.vt_chain && classic_moves_as_missile(p.func) && p.movetype == CLASSIC_MOVE_STRAIGHT &&
 			p.time < 0 && p.speed > 0 && p.range > 0 && p.homing > 0 && p.homing2 == 0 &&
 			p.next_last && !p.next_first && !p.next_interval && !p.hard && !p.onehit &&
 			p.damage >= -1 && p.w > 0 && p.h > 0 && !p.wave_mode && !p.follow && !p.offset_mode &&
 			p.resize_s.step >= 0) return true;
 	const bool long_shot = p.vt_chain && p.d360 && !p.rotate && p.speed > 0 && p.range > 0 &&
 			std::fabs(p.h) >= 2.0f * std::max(32.0f, std::fabs(p.w));
-	if (p.func != CLASSIC_MISSILE || p.movetype != CLASSIC_MOVE_STRAIGHT || (p.time < 0 && !long_shot) || p.onehit ||
+	if (!classic_moves_as_missile(p.func) || p.movetype != CLASSIC_MOVE_STRAIGHT || (p.time < 0 && !long_shot) || p.onehit ||
 			p.follow || p.speed < 0 || p.resize_s.step != 0 || p.wave_mode || p.homing != 0 || p.homing2 != 0 ||
 			p.offset_mode != 0) return false;
 	return p.next_last || p.next_first || p.next_interval > 0 || !p.next[CLASSIC_NEXT].empty() ||
@@ -123,7 +123,7 @@ bool attached_ring(const ClassicPart &p) {
 bool at_range_tip(const ClassicPart &p) {
 	const bool point = (p.movetype == CLASSIC_MOVE_STRAIGHT && p.speed == 0) ||
 			p.movetype == CLASSIC_MOVE_DROP;
-	return point && (p.vt_chain || (p.next_last && !p.next[CLASSIC_NEXT].empty())) && p.func == CLASSIC_MISSILE && p.damage == -3 &&
+	return point && (p.vt_chain || (p.next_last && !p.next[CLASSIC_NEXT].empty())) && classic_moves_as_missile(p.func) && p.damage == -3 &&
 			p.range > 0 && !p.origin && !p.random_space && !p.homing;
 }
 
@@ -218,7 +218,7 @@ int ClassicRunner::cast(const ClassicBook &book, int skill, int owner, int team,
 				// 投擲の照準は指定した地点に残す。術者に追従する部品、移動する弾、
 				// 射程のない足元の演出は従来通り。対象作の表示に基づく暫定条件。
 				const bool marker = list == CLASSIC_PAIR_NEXT && part.movetype == CLASSIC_MOVE_THROW
-						&& child.func == CLASSIC_MISSILE && child.knock == 0 && child.add_kind.empty()
+						&& classic_moves_as_missile(child.func) && child.knock == 0 && child.add_kind.empty()
 						&& child.attack_us == 0 && child.offset_mode == 0
 						&& child.movetype == CLASSIC_MOVE_STRAIGHT && child.speed == 0.0f
 						&& child.range > 0.0f && child.homing == 0.0f && !child.has_str;
@@ -315,7 +315,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		// rush の何発目かで rush_degree ずつずらす（真ん中を 0 にそろえる。仮）。
 		// 0x5808B5〜927。動かず攻撃もしない放射状の中継は単独nextでも
 		// 各自の向きで射程端に置く。散布・術者基準・着弾点指定と区別する。
-		const bool radial_relay = !plain && part.func == CLASSIC_MISSILE &&
+		const bool radial_relay = !plain && classic_moves_as_missile(part.func) &&
 				part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed == 0 && part.range > 0 &&
 				!part.origin && !part.random_space && !part.has_str && part.damage == -3 &&
 				part.next_last && part.next[CLASSIC_NEXT].size() == 1 && rush > 1 && part.rush_degree != 0;
@@ -340,12 +340,12 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		// 射程0の静止弾は発生元の周囲へ1発ごとに散らす。joint_skill は条件ではない。
 		// 原作 0x580654〜7F1 は散布後の距離を再計算し、0x5809B4 で静止弾を置く。
 		// 遠くの敵は発動条件にだけ使い、next_last の召喚と見た目には同じ位置を渡す。
-		const bool scatter_here = part.func == CLASSIC_MISSILE && part.movetype == CLASSIC_MOVE_STRAIGHT && part.range == 0;
+		const bool scatter_here = classic_moves_as_missile(part.func) && part.movetype == CLASSIC_MOVE_STRAIGHT && part.range == 0;
 		s.pos = (part.joint_skill || scatter_here) && part.speed == 0 && part.random_space > 0 ?
 				origin + (aim - aim0) : origin;
 		// 0x58053A。対象を渡された静止中継は対象の中心で次を選ぶ。
 		// 検出後の再照準に限定し、術者に付く部品や散布位置は動かさない。
-		if (part.func == CLASSIC_MISSILE && part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed == 0 &&
+		if (classic_moves_as_missile(part.func) && part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed == 0 &&
 				part.send_target && part.vt_chain && part.range > 0 && !part.origin && !part.homing &&
 				!part.random_space && target >= 0 && world.unit_alive(target))
 			s.pos = world.unit_center_px(target);
@@ -460,7 +460,7 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 	const ClassicPart &part = book.parts[from.part];
 	// 目標を渡すか（#1905、原作 0x54DF96）：次の部品の homing が 0 でない、または今の部品の send_target・joint_skill が on なら
 	// 今の目標を渡し、その目標の方へ向ける（いなければ今の進む向き）。そうでなければ目標は当たった相手（無ければ無し）で、向きは今の進む向き。
-	const bool original = from.id > 0 && part.vt_chain && part.func == CLASSIC_MISSILE;
+	const bool original = from.id > 0 && part.vt_chain && classic_moves_as_missile(part.func);
 	const bool branch_on_target = original ||
 			(from.id > 0 && !part.next[CLASSIC_NEXT4].empty() && (uses_chain_clock(part) || part.onehit));
 	// 接触相手は各部品の send_target で変わる引継ぎ先とは別に保存する。
@@ -471,7 +471,7 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 		// 適用。飛翔表示は術者から開始し、威力0でも省略しない。通常弾として敵を探さない。
 		const bool flying_heal = child.func == CLASSIC_HEAL && child.movetype == CLASSIC_MOVE_STRAIGHT && child.speed >= 1;
 		// 単独nextはnext2/3の移植印がない。接触した本人に掛ける移動補正も同じ経路。
-		const bool single_move = from.id > 0 && part.func == CLASSIC_MISSILE && child.stat == STAT_MOVE &&
+		const bool single_move = from.id > 0 && classic_moves_as_missile(part.func) && child.stat == STAT_MOVE &&
 				part.next[CLASSIC_NEXT].size() == 1 && part.next[CLASSIC_NEXT].front() == pick;
 		if ((original || single_move) && contact >= 0 && child.func == CLASSIC_HEAL &&
 				(flying_heal || child.speed == 0 || (child.movetype == CLASSIC_MOVE_DROP && child.height == 0))) {
@@ -500,10 +500,10 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 		// 原作 0x580573～0x5805AA。角度だけを渡した静止演出は、進行方向へ
 		// range 分ずらして置く。まず留まる移動と同距離の出口演出に限定し、
 		// 同時に出る入口・接触・攻撃判定・Lua の後続は従来の座標を使う。
-		if (from.id > 0 && !pass && target < 0 && part.func == CLASSIC_MISSILE &&
+		if (from.id > 0 && !pass && target < 0 && classic_moves_as_missile(part.func) &&
 				!child.origin && part.slide_stamp && part.slide > 0 && part.next_last && !part.next_first &&
 				!part.next_interval && !part.has_str && part.damage < -1 &&
-				child.func == CLASSIC_MISSILE && child.movetype == CLASSIC_MOVE_STRAIGHT &&
+				classic_moves_as_missile(child.func) && child.movetype == CLASSIC_MOVE_STRAIGHT &&
 				!child.has_str && child.damage < -1 && child.speed == 0 && child.range == part.slide && !at_range_tip(child))
 			origin = at + heading * child.range;
 		// 0x580573。目標のない静止連結は親の向きと子のrangeで中心を決める。
@@ -864,7 +864,8 @@ bool ClassicBook::is_passive_light(int skill) const {
 	const ClassicPart &image = parts[child];
 	if (image.damage >= -1 || image.time != p.hard) return false;
 	for (const ClassicPart *part : {&p, &image}) {
-		if (part->func != CLASSIC_MISSILE || part->movetype != CLASSIC_MOVE_STRAIGHT ||
+		// 入口は missile だけ（none は直接使わない）。子は none も missile と同じ（#2288）。
+		if ((part == &p ? part->func != CLASSIC_MISSILE : !classic_moves_as_missile(part->func)) || part->movetype != CLASSIC_MOVE_STRAIGHT ||
 				part->speed != 0 || part->homing == 0 || part->has_str || !part->add_kind.empty() ||
 				part->rush > 1 || part->offset_mode != 0 || part->knock != 0 || part->wait_time || part->wait_time2) return false;
 		for (int list = part == &p ? 1 : 0; list < CLASSIC_PART_LISTS; list++)

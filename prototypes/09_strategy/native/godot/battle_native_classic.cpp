@@ -35,7 +35,7 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	};
 	const auto flag = [&d](const char *key) { return (bool)d.get(key, false); };
 	constexpr float BIG = 1000000.0f;
-	p.func = whole("func", vx::CLASSIC_MISSILE, vx::CLASSIC_SWORD, vx::CLASSIC_CHARGE);
+	p.func = whole("func", vx::CLASSIC_MISSILE, vx::CLASSIC_NONE, vx::CLASSIC_CHARGE);   // 0＝働きなし（"none"、#2288）
 	p.has_str = d.has("str_type");
 	p.vt.str_type = whole("str_type", vx::VT_STR_ATTACK, vx::VT_STR_ATTACK, vx::VT_STR_FIXED);
 	p.vt.str_pct = num("str_pct", 100, -BIG, BIG);
