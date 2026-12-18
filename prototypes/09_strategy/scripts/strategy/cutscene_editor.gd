@@ -4181,6 +4181,8 @@ func add_short_text() -> void:
 	select_track(index)
 	_show_track_status("")
 	_changed("トラックを追加（%s・再生位置から）" % Cuts.KINDS["text"], before)
+	# #1259：見えていないときだけ、足した帯の段を縦に表示する。
+	_reveal_track(index)
 
 
 # 選んだ場面に、手動の追加と同じ長さ・初期値の帯を作る。
