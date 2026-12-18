@@ -123,7 +123,7 @@ func _samples() -> void:
 	var sound := {"id": "sound", "kind": "audio", "layer": 1, "start": 0.0, "end": 2.0, "source": "res://missing.ogg"}
 	var camera := {"id": "camera", "kind": "camera", "layer": 1, "start": 0.0, "end": 2.0, "properties": {}}
 	var split: Dictionary = Cuts._filter_object_split(_shot([_band("単色化", 3), sound, camera], [_picture("picture", 2)]), 0.5, 2.0, {})
-	_check(_ids(split.composition.shot) == ["camera", "picture"], "子画面の中：%s" % [_ids(split.composition.shot)])
+	_check(_ids(split.compositions[0].shot) == ["camera", "picture"], "子画面の中：%s" % [_ids(split.compositions[0].shot)])
 	_check(_ids(split.outer) == ["sound", "camera"], "外：%s" % [_ids(split.outer)])
 	# 2つあれば、下の段のものが上のもの（とその上の絵）全体に掛かる。上のものは子画面の中でさらに分ける。
 	result = _sample(_shot([_band("単色化", 2), _band("色調補正", 4)], [_picture("top", 1), _picture("middle", 3)]), 0.5)
