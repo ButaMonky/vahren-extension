@@ -8,6 +8,7 @@
 #   ・path（user://・作品フォルダーの相対パス）で台本を読める。
 #   ・すでに動いた戦闘に途中保存を2回重ねて読んでも、ai.every は二重にならず、ai.memo は保存した時の値。
 #   ・ai.move の持ち時間：通れない地点へ向かう部隊は、見積もりの時間を過ぎたら組み込みの作戦に戻り on_move_timeout。
+#   ・ai.is_attacker（攻め手 true・守り手 false・区別なし nil）、ai.battle_event（戦闘のイベントの要求が届き、止まる）、ai.say。
 #   ・台本から見えない部品（os・debug・require・load など）・every と部隊の命令の上限・ai.cancel・保存できない ai.memo。
 # 台本はこの試験のための自作の見本（作品の中身ではない）。
 # 使い方：godot --headless --path . --script res://tests/check_battle_ai_script.gd
@@ -44,6 +45,7 @@ func _initialize() -> void:
 	_check_sandbox()
 	_check_limits()
 	_check_memo_unsaveable()
+	_check_attacker_and_event()
 	print("戦闘の AI の台本　成功 %d、失敗 %d" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -248,6 +250,13 @@ end
 	var troop: int = sim.squad_members[sim.stage_squad_ids[0]][1]
 	_check(status.is_empty() or sim.native.get_unit_effects(troop).size() > 0, "status_apply の要求が戦闘にかかる")
 	_check(sim.ai_scripts.problems.is_empty(), "誤りが無い（%s）" % [sim.ai_scripts.problems])
+	# 1回の呼び出しで2件目の battle_event は誤り：その呼び出しの要求は捨てる。
+	var twice_source := "function on_start(ai) ai.battle_event('a') ai.battle_event('b') end"
+	var twice := _fixture({"scripts": {"0": {"source": twice_source}}})
+	twice.auto_finish_battle_events = false
+	_steps(twice, 3)
+	_check(twice.battle_event_waiting().is_empty() and not twice.ai_scripts.problems.is_empty(),
+		"2件目の battle_event は誤りで、要求は捨てる（%s）" % [twice.ai_scripts.problems])
 	# 人の操作の軍では部隊を動かせない（組み込みの作戦も台本も動かさない）。
 	var player_source := """
 function on_start(ai)
@@ -506,3 +515,61 @@ end
 		return
 	_steps(restored, 1)
 	_check(_logged(restored, "memo") == ["memo 1 nil table nil"], "保存できる値だけ戻り、関数と自分を含む所は入らない（%s）" % [_logged(restored, "memo")])
+
+
+# ai.is_attacker・ai.battle_event・ai.say。
+func _check_attacker_and_event() -> void:
+	var source := """
+function on_start(ai)
+    ai.log("role", tostring(ai.is_attacker()))
+    ai.battle_event("ai_talk")
+    ai.say(ai.leader(ai.squads()[1]), "行くぞ")
+end
+"""
+	var scripts := {"0": {"source": source}, "1": {"source": source}}
+	# 区別なし（ステージ制など）：nil。
+	var plain := _fixture({"scripts": scripts})
+	_steps(plain, 2)
+	_check(_logged(plain, "role").size() == 2 and _logged(plain, "role")[0] == "role nil",
+		"攻め手・守り手の区別が無い戦闘では ai.is_attacker は nil（%s）" % [_logged(plain, "role")])
+	# 攻め手は陣営 1 の戦闘：陣営 0 は守り手。
+	var siege := _fixture({"scripts": scripts, "extra": {"_attack_team": 1}})
+	_steps(siege, 2)
+	var roles := _logged(siege, "role")
+	_check(roles.size() == 2 and "role false" in roles and "role true" in roles, "攻め手 true・守り手 false（%s）" % [roles])
+	var offence := _fixture({"scripts": {"0": {"source": source}}, "extra": {"_attack_team": 0}})
+	_steps(offence, 2)
+	_check(_logged(offence, "role") == ["role true"], "攻め手の陣営 0 は true（%s）" % [_logged(offence, "role")])
+	# battle_event：要求が届き、終えるまで戦闘が止まる。1回の呼び出しで2件目は誤り。
+	var sim := _fixture({"scripts": {"0": {"source": source}}})
+	sim.auto_finish_battle_events = false
+	var seen: Array[String] = []
+	sim.battle_event_requested.connect(func(request: Dictionary) -> void: seen.append(String(request.name)))
+	_steps(sim, 3)
+	var waiting := sim.battle_event_waiting()
+	_check(seen == ["ai_talk"] and String(waiting.get("name", "")) == "ai_talk", "ai.battle_event の要求が届く（%s）" % [seen])
+	_check(int(waiting.get("unit", -1)) >= 0 and String(waiting.get("skill", "")) in sim.type_ids, "要求のユニット・技は途中保存で使える値")
+	var stopped := sim.tick
+	_steps(sim, 5)
+	_check(sim.tick == stopped, "イベントを待つ間は戦闘が進まない")
+	_check(sim.finish_battle_event(int(waiting.seq)), "イベントを終えられる")
+	_steps(sim, 3)
+	_check(sim.tick > stopped, "終えたら戦闘が進む")
+	# ai.say：表示側が台詞を読む設定のときだけ view_events に出る。
+	var talk := _fixture({"scripts": {"0": {"source": source}}})
+	talk.play_classic_sounds = true
+	talk.auto_finish_battle_events = true
+	_steps(talk, 2)
+	var lines := 0
+	for event: Dictionary in talk.view_events:
+		if event.get("type") == "line" and String(event.get("text")) == "行くぞ":
+			lines += 1
+	_check(lines == 1, "ai.say が台詞の知らせになる（%d）" % lines)
+	_check(sim.ai_scripts.problems.is_empty(), "誤りが無い（%s）" % [sim.ai_scripts.problems])
+	# 1回の呼び出しで2件目の battle_event は誤り：その呼び出しの要求は捨てる。
+	var twice_source := "function on_start(ai) ai.battle_event('a') ai.battle_event('b') end"
+	var twice := _fixture({"scripts": {"0": {"source": twice_source}}})
+	twice.auto_finish_battle_events = false
+	_steps(twice, 3)
+	_check(twice.battle_event_waiting().is_empty() and not twice.ai_scripts.problems.is_empty(),
+		"2件目の battle_event は誤りで、要求は捨てる（%s）" % [twice.ai_scripts.problems])
