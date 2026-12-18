@@ -7,7 +7,14 @@ extends RefCounted
 static func apply(part: Dictionary, look: Dictionary) -> void:
 	look.ground_layer = look.ground
 	look.texture_add = false
-	if not is_same(part.get("vt_draw"), true):
+	var bright: Variant = part.get("bright")
+	var is_bright: bool = is_same(bright, true) or (bright is String and bright == "on")
+	var has_mark: bool = is_same(part.get("vt_draw"), true)
+	if not has_mark:
+		# bright は変換ツールの印なしでも原作どおり（画像があれば頂点色加算＋通常α合成）。
+		# ground の分類は印があるときだけ。
+		look.texture_add = is_bright and not String(look.image).is_empty()
+		look.bright = is_bright and not look.texture_add
 		return
 	var value: Variant = part.get("ground")
 	var word := str(value).strip_edges()
@@ -17,8 +24,7 @@ static func apply(part: Dictionary, look: Dictionary) -> void:
 		if word.is_valid_int():
 			group = int(word)
 	look.ground = is_same(value, true) or word.get_slice("*", 0).strip_edges() == "on"
-	var bright: Variant = part.get("bright")
-	if is_same(bright, true) or (bright is String and bright == "on"):
+	if is_bright:
 		group = 2
 	if look.caster_image:
 		group = 0
