@@ -10,7 +10,10 @@
 
 namespace vx {
 
-enum ClassicFunc { CLASSIC_SWORD = 1, CLASSIC_MISSILE = 2, CLASSIC_HEAL = 3, CLASSIC_SUMMON = 4, CLASSIC_STATUS = 5, CLASSIC_CHARGE = 6 };
+// CLASSIC_NONE：func "none"＝働きなし（原作で func を書かない・読めない名前のときの 0、0x59CAE7、#2288）。
+// 技の一覧から直接は使えないが、連鎖（next など）で出たときは弾（missile）と同じ道で動く（原作 0x54DF0D）。
+// Ex で func を書かないときは今までどおり missile。原作の dat を移すときは変換ツールが "none" を書く。
+enum ClassicFunc { CLASSIC_NONE = 0, CLASSIC_SWORD = 1, CLASSIC_MISSILE = 2, CLASSIC_HEAL = 3, CLASSIC_SUMMON = 4, CLASSIC_STATUS = 5, CLASSIC_CHARGE = 6 };
 
 // 次の部品の一覧（部品を指す欄）。番号は ClassicBook::parts の添字。
 // 動きの型（movetype、段階4）。仕様：CLASSIC-SKILL.md §2.3。

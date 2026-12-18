@@ -106,7 +106,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 		e.type = EV_HIT;
 		e.a = u.id;
 		e.b = o.id;
-		e.flags = (part.func == CLASSIC_MISSILE ? 1 : 0) | (dh > 0 ? 2 : 0);
+		e.flags = (part.func == CLASSIC_MISSILE || part.func == CLASSIC_NONE ? 1 : 0) | (dh > 0 ? 2 : 0);
 		// exp_per（#1985）：倍率（%）＋1 を 256 倍して flags の上の桁に入れる（0 なら書いていない）。成長の数え方が読む。
 		if (part.exp_per >= 0) e.flags |= (part.exp_per + 1) << 8;
 		e.value = dmg;
@@ -323,6 +323,8 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 	const UnitType &t = types[profile < 0 ? u.type : profile];
 	if (t.classic_skill < 0 || t.classic_skill >= (int)classic_book.skills.size()) return profile < 0 && (!ready || skill_ready(u));
 	const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
+	// func を書いていない技（働きなし）は直接は使えない（原作 0x57C36D・0x545EC5 は func 1〜4 だけ選ぶ。#2288）。
+	if (entry.func == CLASSIC_NONE) return false;
 	if (ready && !skill_ready(u, profile)) return false;
 	// 魔力が足りない技は、待っても使えるとは限らない（原作は使えない技として飛ばして動く）。
 	if (!ready && rules.vt.enabled && !vt_mp_enough(u, profile)) return false;
@@ -503,6 +505,7 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 	}
 	{
 		const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
+		if (entry.func == CLASSIC_NONE) return false;   // 働きなしは直接使えない（#2288）
 		// 必殺技（special、#1586。原作 0x57BC10）：100 未満なら使えるのはその回数まで。召喚でなければ体力が半分を切ってから（仮）。
 		if (classic_special_spent(u, t.classic_skill, entry.special)) return false;   // 技ごとの回数（#2140）
 		if (entry.special > 0 && entry.func != CLASSIC_SUMMON && u.hp >= u.max_hp * 0.5f) return false;

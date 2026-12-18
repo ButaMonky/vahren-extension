@@ -15,12 +15,15 @@ const NUMBER_LIMIT := 1000000.0
 # num＝数、bool＝真偽、text＝文字、refs＝部品を指す名前の配列、str＝威力の元、
 # func＝技の働き、mixed＝数・真偽・文字のどれか（原作で書き方が複数ある欄）。
 const FUNCS := ["sword", "missile", "heal", "summon", "status", "charge"]
+# 働きなし（#2288）：原作で func を書かない・読めない名前のときの 0。原作の dat を移すとき変換ツールが書く。
+# FUNCS の並びは C++ の番号（1〜6）なので、別に持つ（C++ では 0）。
+const FUNC_NONE := "none"
 const STR_TYPES := ["attack", "magic", "attack_magic", "attack_dext", "magic_dext", "fix"]
 
 # [欄, 日本語の名前, 型, 段階, 一行の説明]
 const FIELDS := [
 	# 段階2 基本
-	["func", "働き", "func", 2, "sword＝隣の敵へ、missile＝弾、heal＝回復、summon＝召喚、status＝能力の変化、charge＝突撃（歩いて溜め、前の敵へ使う。#1929）"],
+	["func", "働き", "func", 2, "sword＝隣の敵へ、missile＝弾、heal＝回復、summon＝召喚、status＝能力の変化、charge＝突撃（歩いて溜め、前の敵へ使う。#1929）。none＝働きなし（原作で func を書かない技。直接は使えず、連鎖で出ると弾として動く。#2288）。書かなければ missile"],
 	["attr", "属性", "text", 2, "受け手の耐性を引く属性の名前（空なら属性なし）"],
 	["str", "威力の元", "str", 2, "どの能力の何%で攻撃するか（例：攻撃の100%）"],
 	["str_ratio", "混ぜる割合（%）", "num", 2, "二つの能力を混ぜる威力の元で、前の能力を使う割合"],
@@ -254,7 +257,7 @@ static func _value_ok(value: Variant, kind: String) -> bool:
 		"mixed":
 			return value is bool or value is String or _number(value)
 		"func":
-			return value is String and value in FUNCS
+			return value is String and (value in FUNCS or value == FUNC_NONE)
 		"refs":
 			if not value is Array or value.is_empty() or value.size() > REF_MAX:
 				return false
@@ -437,7 +440,9 @@ static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary, sta
 
 # 部品1つを C++ の add_classic_part の辞書にする。attr は属性の名前 → 番号の表で直す（無い名前は属性なし）。
 static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := {}) -> Dictionary:
-	var out := {"func": FUNCS.find(String(part.get("func", "missile"))) + 1}
+	# func の番号。書いていなければ missile。"none"（働きなし、#2288）は 0：直接は使えず、連鎖で出たときは弾として動く。
+	var func_name := String(part.get("func", "missile"))
+	var out := {"func": 0 if func_name == FUNC_NONE else FUNCS.find(func_name) + 1}
 	if String(part.get("func", "")) == "summon":
 		_native_summon(part, unit_index, out)
 	# 段階6（#1588）：wave（波のように進む）。原作の文字列を読んで C++ の欄にする。
@@ -752,7 +757,7 @@ static func _native_joint(part: Dictionary, out: Dictionary) -> void:
 
 # 見た目だけの部品か（#2017、仮）。native_part の説明を見る。
 static func visual_only(part: Dictionary) -> bool:
-	if String(part.get("func", "missile")) != "missile":
+	if not String(part.get("func", "missile")) in ["missile", FUNC_NONE]:   # none も連鎖では弾と同じ（#2288）
 		return false
 	for key: String in ["str", "add", "add2", "attack_us", "offset"]:
 		if _filled(part.get(key)):

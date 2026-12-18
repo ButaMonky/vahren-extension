@@ -12,7 +12,8 @@ const PlaybackView := preload("classic_skill_playback_view.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 
 const FUNC_LABELS := {"sword": "sword（隣の敵へ）", "missile": "missile（弾）", "heal": "heal（回復）",
-	"summon": "summon（召喚）", "status": "status（能力の変化）"}
+	"summon": "summon（召喚）", "status": "status（能力の変化）",
+	"none": "none（働きなし：直接は使わない。原作の func なし）"}
 const STR_LABELS := {"attack": "攻撃", "magic": "魔力", "attack_magic": "攻撃と魔力", "attack_dext": "攻撃と技量",
 	"magic_dext": "魔力と技量", "fix": "固定の量"}
 const OPEN_GROUPS := ["基本", "つなぎ"]
@@ -243,10 +244,11 @@ func _field_control(part: Dictionary, row: Array) -> Control:
 			choice.name = "ClassicField_" + key
 			choice.add_item("指定なし（missile）")
 			choice.set_item_metadata(0, "")
-			for func_name: String in Classic.FUNCS:
+			var names: Array = Classic.FUNCS + [Classic.FUNC_NONE]   # none は働きなし（#2288）。最後に並べる
+			for func_name: String in names:
 				choice.add_item(FUNC_LABELS.get(func_name, func_name))
 				choice.set_item_metadata(choice.item_count - 1, func_name)
-			choice.select(maxi(0, Classic.FUNCS.find(String(part.get(key, ""))) + 1))
+			choice.select(maxi(0, names.find(String(part.get(key, ""))) + 1))
 			choice.item_selected.connect(func(index: int):
 				var value: String = choice.get_item_metadata(index)
 				if value.is_empty():
