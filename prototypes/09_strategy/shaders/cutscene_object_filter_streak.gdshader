@@ -17,8 +17,8 @@ uniform float amount = 0.0;
 uniform bool bound = false;
 
 vec4 read(sampler2D image, vec2 uv, vec2 pixel_size) {
-	if (bound && half_size.x > 0.0) {
-		vec2 q = clamp(object_point(uv, pixel_size), -half_size + 0.5, half_size - 0.5);
+	if (bound && rect_known()) {
+		vec2 q = clamp(object_point(uv, pixel_size), rect_min + 0.5, rect_max - 0.5);
 		uv = surface_uv(q, pixel_size);
 	}
 	return texture(image, uv);
