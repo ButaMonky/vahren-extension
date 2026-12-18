@@ -152,10 +152,15 @@ static func baseline(p: Dictionary, line: Dictionary, i: int, count: int, step: 
 
 # 本文の右の矢印は設定パネルと同じ寸法。本文だけをスクロールする。
 static func add_body(board: Control, body: TextEdit) -> void:
+	# 通常は従来の本文行と同じ高さ。注意はこの設定行の中だけで開く。
+	var body_stack := VBoxContainer.new()
+	body_stack.add_theme_constant_override("separation", 0)
+	body_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	board._fields.add_child(body_stack)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 0)
 	row.name = &"StoryTextBodyRow"
-	board._fields.add_child(row)
+	body_stack.add_child(row)
 	var inset := Control.new()
 	inset.custom_minimum_size.x = 6
 	row.add_child(inset)
@@ -186,6 +191,80 @@ static func add_body(board: Control, body: TextEdit) -> void:
 	for style: String in ["scroll", "scroll_focus", "grabber", "grabber_highlight", "grabber_pressed"]:
 		inner.add_theme_stylebox_override(style, StyleBoxEmpty.new())
 	inner.share(rail)
+
+	var wait_hint := TextBodyWaitHint.new()
+	body_stack.add_child(wait_hint)
+	wait_hint.bind_body(board, body)
+
+
+# 本文欄の寿命だけで、現在の帯に対する既存のクリック待ちの注意を出す。
+class TextBodyWaitHint extends Label:
+	const Message := preload("cutscene_message.gd")
+
+	var _board: Control
+	var _band: Dictionary
+	var _last_key: Array = []
+	var _queued := false
+
+	func _init() -> void:
+		name = &"StoryTextBodyWaitProblem"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		add_theme_color_override("font_color", Color("#ffbdb1"))
+		hide()
+
+	func bind_body(board: Control, body: TextEdit) -> void:
+		_board = board
+		_band = board._current()
+		body.text_changed.connect(_request_refresh)
+		board.history_changed.connect(_request_refresh)
+		_request_refresh()
+
+	func _request_refresh() -> void:
+		if _queued or not is_inside_tree() or is_queued_for_deletion() or _key() == _last_key:
+			return
+		_queued = true
+		_refresh.call_deferred()
+
+	func _refresh() -> void:
+		_queued = false
+		if not is_inside_tree() or is_queued_for_deletion():
+			return
+		var key := _key()
+		if key == _last_key:
+			return
+		var previous := _last_key
+		_last_key = key
+		# 色名の表だけ変わっても、そのタグがなければ本文の読み方は変わらない。
+		if not key.is_empty() and not previous.is_empty() and key.slice(0, 4) == previous.slice(0, 4) \
+				and not String(key[0]).contains(Message.COLOR_TAG):
+			return
+		var problem := ""
+		if not key.is_empty() and String(key[0]).contains(Message.PAUSE_TAG):
+			problem = Message.text_problem(_band)
+		var message := "" if problem.is_empty() else "この帯の本文\n" + problem
+		if text != message:
+			text = message
+		visible = not message.is_empty()
+
+	func _key() -> Array:
+		if not is_instance_valid(_board) or not is_same(_board._current(), _band) or _band.get("kind") != "text":
+			return []
+		var properties: Variant = _band.get("properties", {})
+		if not properties is Dictionary:
+			return []
+		var body: Variant = properties.get("text", "")
+		var rate: Variant = properties.get("reveal_speed", 0.0)
+		var start: Variant = _band.get("start")
+		var end: Variant = _band.get("end")
+		if not body is String or not _number(rate) or not _number(start) or not _number(end):
+			return []
+		if float(rate) < 0.0 or float(start) < 0.0 or float(end) <= float(start):
+			return []
+		return [body, float(rate), float(start), float(end), Message.ColorNames.revision]
+
+	static func _number(value: Variant) -> bool:
+		return (value is float or value is int) and is_finite(float(value))
 
 
 # 入力とフォーカスは標準のチェックボックスを使い、実機の枠・文字間隔を揃える。
