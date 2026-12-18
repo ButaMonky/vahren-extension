@@ -676,7 +676,17 @@ struct Rules {
 		std::array<bool, 4> retreat_destinations{};
 		std::array<float, 3> army_retreat_coe{20.0f, 5.0f, 200.0f};
 		float army_kosen = 50.0f;
-		float army_review_frames = 320.0f;
+		// 軍の作戦を見直す間隔（原作のコマ）。原作 0x44790A〜0x44792B は context の unit_keep_form が on なら 400、off なら 200
+		//   （0x65C150。研究 2026-12-18）。全軍の撤退の見直しと、下の軍の作戦（army_tactics）の両方がこの間隔で動く。
+		float army_review_frames = 200.0f;
+		// 原作の軍の作戦（army_tactics、battle_army_tactics.cpp、研究 REF_BATTLE_AI_MORALE §Z・§AD〜§AF）。既定は切る。
+		//   入れると、原作の動き（move_style "classic"）で CPU が動かす部隊は、自分で狙いを決めず、陣営ごとの作戦で狙う敵の部隊を決める。
+		//   作戦 1＝敵の部隊の戦力の合計が最大（または最小）の部隊に全部隊を集める、2＝距離の近い順に散らして割り当てる、
+		//   3＝部隊の狙いを外し、兵が1人ずつ敵を追う。0 は開戦直後（最初の見直しで 1 か 2 になる）。
+		//   数は原作の context と同じ名前（btl_battlemode・btl_mode_coe・btl_chargemode・btl_attackmode・btl_raidback。既定は原作の既定）。
+		bool army_tactics = false;
+		float army_battlemode = 100.0f, army_mode_coe = 33.0f, army_chargemode = 25.0f, army_attackmode = 100.0f;
+		float army_raidback = 50.0f;
 	} vt;
 };
 
@@ -1160,6 +1170,18 @@ private:
 	// 全軍の撤退（rules.vt.army_retreat）。陣営ごとの閾値と、撤退中か。途中保存には入れない（閾値は種から作り直し、撤退中かは次の見直しで決め直す。仮）。
 	std::array<float, 4> army_retreat_at{1e6f, 1e6f, 1e6f, 1e6f};
 	std::array<bool, 4> army_retreating{};
+	// 軍の作戦（rules.vt.army_tactics、battle_army_tactics.cpp）。陣営ごとの作戦の番号（0〜3）と、魔法の兵を狙う印（btl_raidback）。
+	//   途中保存には入れない（仮。巻き戻しても今の作戦のまま続ける）。
+	std::array<int, 4> army_mode{};
+	std::array<bool, 4> army_raid{};
+	void setup_army_tactics(uint64_t seed);
+	void update_army_tactics();
+	int army_role(const Unit &u) const;
+	bool army_tactics_drive(const Squad &sq) const;
+	void army_order(Squad &sq, int target);
+	void army_mode_concentrate(int team);
+	void army_mode_spread(int team);
+	void army_mode_release(int team);
 	void setup_army_retreat(uint64_t seed);
 	void update_army_retreat();
 	float army_strength_of(const Unit &u) const;
@@ -1390,7 +1412,11 @@ private:
 	bool update_squad_classic(Squad &sq, const Unit &leader);   // CPU の命令を出したら true
 	void classic_issue(Squad &sq, const Unit &leader, bool force);
 	bool classic_cohesive(const Squad &sq) const;
-	int classic_ticks(float frames) const { return std::max(1, (int)(frames * (float)rules.tick_rate / 100.0f)); }
+	// 原作のコマ → 刻み。1 秒のコマの数は rules.vt.frames_per_sec（#2129。迫真戦記は 25、既定 100）。
+	//   以前は 1 秒＝100 コマで固定していたため、25 コマの作品では部隊の見直し・まとまりの確認が原作の 4 倍の速さだった（2026-12-18）。
+	int classic_ticks(float frames) const {
+		return std::max(1, (int)(frames * (float)rules.tick_rate / std::max(1.0f, rules.vt.frames_per_sec)));
+	}
 	void move_in_formation(Unit &u, Squad &sq, float mult);
 	void move_to(Unit &u, Vec2 goal, float mult);
 	void separate();

@@ -78,7 +78,7 @@ static func resolve(squad_row: Dictionary, leader_def: Dictionary, stage: Dictio
 
 
 # 隊列を保つ（keep_form、§22.5）：部隊の欄 > 隊長の兵種の欄 > 戦闘の欄。真偽か数（0 でなければ真）で書く。既定は切。
-#   入りの部隊は 100 コマ（1秒）ごとに、半分以上の兵が隊長の近くにいなければ、隊長が待って隊列を組み直す。classic だけが使う。
+#   入りの部隊は 100 コマ（原作の 1 秒のコマの数 vt.frames_per_sec で秒に直す。迫真戦記は 25 なので 4 秒）ごとに、半分以上の兵が隊長の近くにいなければ、隊長が待って隊列を組み直す。classic だけが使う。
 static func keep_form(squad_row: Dictionary, leader_def: Dictionary, stage: Dictionary) -> bool:
 	for value: Variant in [squad_row.get(KEEP_FORM), leader_def.get(KEEP_FORM), stage.get(KEEP_FORM)]:
 		if value is bool:

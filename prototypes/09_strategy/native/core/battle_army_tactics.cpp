@@ -1,0 +1,243 @@
+// 軍の作戦（rules.vt.army_tactics）：陣営ごとに「CPU の部隊がどの敵の部隊を狙うか」を決める部品。
+// 原作（迫真戦記 ver0.67）の軍の管理の作戦 0〜3 を写したもの。静的解析だけで、原作を動かしての照合はまだ。
+//   研究：REF_BATTLE_AI_MORALE.md §Z（作戦 0 からの移り方）・§AD（作戦 1）・§AE（作戦 2）・§AF（作戦の切り替え）、
+//         見直しの間隔は 0x44790A〜0x44792B（unit_keep_form が on なら 400 コマ、off なら 200 コマ。2026-12-18）。
+//
+// 考え方：
+//   ・原作の CPU の部隊は、自分で狙いを決めない。軍（陣営）が army_review_frames ごとに作戦を見直し、部隊ごとに
+//     「この敵の部隊の先頭の兵を狙え」と命令する（原作 0x5690C0）。部隊は命令の時の位置へ隊列ごと進み、着いた所で
+//     兵が近くの敵を自分で追う（battle_move_style.cpp）。次の見直しまで、部隊は狙いを追いかけ直さない。
+//   ・作戦 0：開戦直後。最初の見直しで、くじと好戦（kosen）で 1 か 2 を選ぶ（§Z。0.025 と「以上」）。
+//     原作は「回復中の兵がいて、準備の時間（btl_prepare）が過ぎておらず、敵が近くにいない」間は 0 のまま待つが、
+//     開戦の時点では回復中の兵がいないので、すぐに 1 か 2 になる。ここでは待つ部分を省いた（仮）。
+//   ・作戦 1：くじで「強い方」か「弱い方」を選び、敵の部隊の兵の戦力の合計が最大（最小）の部隊に全部隊を向かわせる（§AD）。
+//   ・作戦 2：自分の部隊をくじの順に並べ、それぞれ一番近い（まだ割り当てていない）敵の部隊を狙う。敵が尽きたら最初から（§AE）。
+//   ・作戦 3：部隊の狙いを外す。兵は1人ずつ、それぞれ一番近い敵を追う（battle_move_style.cpp の classic_decide）。
+//   ・作戦の切り替え（§AF）：R＝敵の戦力の合計 ÷ 自軍の戦力の合計。L・U1・U2 の境目で 1・2・3 を行き来する。
+//   ・btl_raidback（§AD・§AE）：戦闘の始めにくじで印を付けた陣営は、近接の部隊が魔法・回復・召喚の兵の多い部隊を優先して狙う。
+//
+// 変えたいとき：作戦を足すなら army_mode_* を1つ増やし、update_army_tactics の切り替えに1行足す。
+//   乱数は b.rng だけ（rng_index）、部隊・兵は番号の順に見る（照合値を安定させるため）。
+// 全体の地図：docs/battle-code-map.md
+#include "battle_internal.h"
+
+namespace vx {
+
+// 戦闘の始めに、陣営ごとの作戦を 0 に戻し、btl_raidback の印をくじで決める（原作 0x447C6E〜0x447CA9：P() < raidback）。
+//   戦闘の乱数（rng）を引くと、作戦を使わない戦場の結果まで変わるので、種と陣営の番号から作る（全軍の撤退と同じ方法）。
+void Battle::setup_army_tactics(uint64_t seed) {
+	army_mode.fill(0);
+	army_raid.fill(false);
+	for (int team = 0; team < 4; team++) {
+		uint64_t z = seed + 0xD1B54A32D192ED03ULL * (uint64_t)(team + 1);
+		z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+		z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+		z ^= z >> 31;
+		const int p = (int)((z & 32767) * 100 / 32768);
+		army_raid[team] = (float)p < rules.vt.army_raidback;
+	}
+}
+
+// 兵の区分（原作 Unit +0x1A4、0x573A6F〜0x573ABE）：0＝近接（最初の技が近接か forward）、2＝回復・補助・召喚、1＝それ以外（射撃）。
+//   原作は「魔力を使う射撃」も 2 に入れるが、ここではまだ見ていない（仮）。
+int Battle::army_role(const Unit &u) const {
+	const UnitType &t = types[u.type];
+	if (!t.ranged || classic_forward(t)) return 0;
+	if (t.ally_heal_amount > 0 || t.ally_buff.enabled || classic_heal_part(t) != nullptr || t.summon_wave.unit_type >= 0) return 2;
+	return 1;
+}
+
+// 軍の作戦が動かす部隊か：原作の動きで、CPU が動かし、人の命令・その場を守る・付いて行く・つないだ範囲のどれでもない部隊。
+bool Battle::army_tactics_drive(const Squad &sq) const {
+	if (!rules.vt.army_tactics || !sq.alive || sq.mv.style != MOVE_STYLE_CLASSIC) return false;
+	if (sq.team < 0 || sq.team >= 3) return false;   // auto_team は 3 つ（2 は建物など）
+	if (!cpu_drives(sq) || sq.manual || sq.hold || sq.follow_target >= 0 || sq.leash_unit >= 0) return false;
+	const Unit &leader = units[sq.leader];
+	return leader.alive && !leader.fixed && leader.summon_source < 0;
+}
+
+// 部隊に「この兵を狙え」と命令する（原作 0x5690C0）。target < 0 なら狙いを外して止まる。
+//   原作は毎回くじ R(0, 100) を引き、部隊の先頭に道が残っていればその分待ってから、命令の時の位置へ隊列の移動を出す。
+void Battle::army_order(Squad &sq, int target) {
+	SquadMoveState &m = sq.mv;
+	if (target < 0 || !units[target].alive) {
+		m.target = -1;
+		m.delay = -1;
+		if (sq.order != ORDER_NONE) {
+			sq.order = ORDER_NONE;
+			sq.target_squad = -1;
+			sq.has_arrive_facing = false;
+			sq.path.clear();
+			sq.path_i = 0;
+		}
+		return;
+	}
+	m.target = target;
+	const int frames = std::max(0, rng_index(move_params.classic.order_delay_frames));
+	const bool idle = sq.order == ORDER_NONE || sq.path_i >= (int)sq.path.size();
+	if (idle) {
+		m.delay = -1;
+		classic_issue(sq, units[sq.leader], true);
+	} else {
+		m.delay = (int)((float)frames * (float)rules.tick_rate / rules.vt.frames_per_sec);
+	}
+}
+
+namespace {
+// 敵の部隊として数える部隊（倒れていない、建物・召喚でない隊長がいる）。
+bool army_target_squad(const Battle &b, const Squad &sq, int team) {
+	if (!sq.alive || sq.team == team || sq.team < 0 || sq.team >= 4) return false;
+	const Unit &leader = b.units[sq.leader];
+	return leader.alive && !leader.fixed && leader.summon_source < 0;
+}
+} // namespace
+
+// 作戦 1（原作 0x44B240、§AD）：敵の部隊の兵の戦力の合計が最大（強い方）か最小（弱い方）の部隊へ、全部隊を向かわせる。
+//   強い方を選ぶのは P > B1、B1＝btl_battlemode − trunc(0.5 + 0.02 × btl_mode_coe × kosen)、P は 0〜99 のくじ。
+//   同じ値なら先に見た部隊。最大の初期値は 0 なので、戦力が全部 0 なら選べない（原作どおり）。
+void Battle::army_mode_concentrate(int team) {
+	const auto &v = rules.vt;
+	const int b1 = (int)v.army_battlemode - (int)(0.5f + 0.02f * v.army_mode_coe * v.army_kosen);
+	const bool strong = rng_index(100) > b1;
+	int pick = -1, raid = -1;
+	float best = strong ? 0.0f : 1e30f, raid_best = strong ? 0.0f : 1e30f;
+	for (const Squad &e : squads) {
+		if (!army_target_squad(*this, e, team)) continue;
+		float sum = 0.0f, magic = 0.0f;
+		for (int id : e.members) {
+			const Unit &x = units[id];
+			if (!x.alive || x.fixed) continue;
+			const float s = army_strength_of(x);
+			sum += s;
+			if (army_role(x) == 2) magic += s;
+		}
+		if (strong ? sum > best : sum < best) { best = sum; pick = e.id; }
+		if (army_raid[team] && (strong ? magic > raid_best : magic < raid_best)) { raid_best = magic; raid = e.id; }
+	}
+	for (Squad &sq : squads) {
+		if (sq.team != team || !army_tactics_drive(sq)) continue;
+		// 近接の部隊（先頭が近接）は、印があれば魔法の兵の部隊を狙う。
+		const int chosen = army_role(units[sq.leader]) == 0 && raid >= 0 ? raid : pick;
+		army_order(sq, chosen >= 0 ? squads[chosen].leader : -1);
+	}
+}
+
+// 作戦 2（原作 0x44BBB0、§AE）：自分の部隊をくじの順に並べ、それぞれ一番近い、まだ割り当てていない敵の部隊を狙う。
+//   敵の部隊が尽きたら全部を戻して続ける（敵が少なければ同じ敵を何部隊も狙う）。距離は部隊の先頭どうし。
+//   印（btl_raidback）があれば先に、魔法の兵が先頭の敵の部隊へ、640 px 以内で一番近い近接の部隊を向かわせる。
+void Battle::army_mode_spread(int team) {
+	std::vector<int> mine, foes;
+	for (const Squad &sq : squads) {
+		if (sq.team == team && army_tactics_drive(sq)) mine.push_back(sq.id);
+		else if (army_target_squad(*this, sq, team)) foes.push_back(sq.id);
+	}
+	if (mine.empty()) return;
+	if (foes.empty()) {
+		for (int id : mine) army_order(squads[id], -1);
+		return;
+	}
+	// 原作のくじの並べ替え（0x501CA0）：j＝2..n で、j−1 番目とくじ（0〜j−1）の番目を入れかえる。
+	auto shuffle = [this](std::vector<int> &v) {
+		for (int j = 2; j <= (int)v.size(); j++) std::swap(v[j - 1], v[rng_index(j)]);
+	};
+	auto gap = [this](int a, int b) { return units[squads[a].leader].pos.distance_to(units[squads[b].leader].pos); };
+	std::vector<char> done(squads.size(), 0);
+	if (army_raid[team]) {
+		std::vector<int> casters;
+		for (int e : foes) if (army_role(units[squads[e].leader]) == 2) casters.push_back(e);
+		shuffle(casters);
+		for (int e : casters) {
+			int near = -1;
+			float near_d = 0.0f;
+			for (int id : mine) {
+				if (army_role(units[squads[id].leader]) != 0) continue;
+				const float d = gap(id, e);
+				if (near < 0 || d < near_d) { near = id; near_d = d; }
+			}
+			if (near < 0 || done[near] || near_d * CLASSIC_PX > 640.0f) continue;
+			done[near] = 1;
+			army_order(squads[near], squads[e].leader);
+		}
+	}
+	std::vector<int> order;
+	for (int id : mine) if (!done[id]) order.push_back(id);
+	shuffle(order);
+	std::vector<char> open(squads.size(), 0);
+	int open_count = 0;
+	auto refill = [&]() { for (int e : foes) open[e] = 1; open_count = (int)foes.size(); };
+	refill();
+	for (int id : order) {
+		int pick = -1;
+		float pick_d = 0.0f;
+		for (int e : foes) {
+			if (!open[e]) continue;
+			const float d = gap(id, e);
+			if (pick < 0 || d < pick_d) { pick = e; pick_d = d; }
+		}
+		army_order(squads[id], pick >= 0 ? squads[pick].leader : -1);
+		if (pick >= 0) {
+			open[pick] = 0;
+			if (--open_count <= 0) refill();
+		}
+	}
+}
+
+// 作戦 3（原作 0x44CD70）：部隊の狙いを外す。兵は1人ずつ近くの敵を追う（classic_decide が army_mode を見る）。
+void Battle::army_mode_release(int team) {
+	for (Squad &sq : squads) {
+		if (sq.team == team && army_tactics_drive(sq)) army_order(sq, -1);
+	}
+}
+
+// army_review_frames ごとに、陣営ごとに作戦を見直す（原作 0x449730・0x4498E0 の周期の処理）。最初の刻みで1回目を行う。
+void Battle::update_army_tactics() {
+	const int period = std::max(1, (int)std::lround(rules.vt.army_review_frames / std::max(0.001f, classic_frames_per_tick())));
+	if ((tick - 1) % period != 0) return;
+	const auto &v = rules.vt;
+	std::array<float, 4> own{}, enemy{};
+	std::array<bool, 4> drives{};
+	for (const Unit &u : units) {
+		if (!u.alive || u.fixed || u.team < 0 || u.team >= 4) continue;
+		const float s = army_strength_of(u);
+		own[u.team] += s;
+		if (u.summon_source < 0) enemy[u.team] += s;
+	}
+	for (const Squad &sq : squads) {
+		if (army_tactics_drive(sq)) drives[sq.team] = true;
+	}
+	const float bias = v.army_mode_coe * v.army_kosen / 10000.0f;
+	const float low = v.army_chargemode / 100.0f + bias;          // L
+	const float up1 = v.army_attackmode / 100.0f + bias;          // U1
+	const float up2 = v.army_attackmode / 100.0f + 2.0f * bias;   // U2
+	for (int team = 0; team < 4; team++) {
+		if (!drives[team] || army_retreating[team]) continue;
+		int &mode = army_mode[team];
+		if (mode == 0) {
+			// §Z：B＝btl_battlemode − trunc(0.5 + 0.025 × btl_mode_coe × kosen)、P ≥ B なら 2、それ以外は 1。
+			const int b0 = (int)v.army_battlemode - (int)(0.5f + 0.025f * v.army_mode_coe * v.army_kosen);
+			mode = rng_index(100) >= b0 ? 2 : 1;
+		}
+		if (mode == 1) army_mode_concentrate(team);
+		else if (mode == 2) army_mode_spread(team);
+		else army_mode_release(team);
+		// §AF：作戦の切り替え。R＝敵の戦力 ÷ 自軍の戦力（自軍が 0 なら 1 で割る）。
+		float foes = 0.0f;
+		for (int other = 0; other < 4; other++) {
+			if (other != team) foes += enemy[other];
+		}
+		const float r = foes / std::max(1.0f, own[team]);
+		const int before = mode;
+		if (mode == 1) {
+			if (r < low) mode = 3;
+			else if (r < up1) mode = 2;
+		} else if (mode == 2) {
+			if (r < low) mode = 3;
+			else if (r > up2) mode = 1;
+		} else if (mode == 3) {
+			if (r > low) mode = 2;
+		}
+		if (mode == 3 && before != 3) army_mode_release(team);   // 3 に移るときは部隊の狙いを外す（0x44B74C・0x44C743）
+	}
+}
+
+} // namespace vx

@@ -1,0 +1,132 @@
+// 軍の作戦（rules.vt.army_tactics、battle_army_tactics.cpp、2026-12-18）の試験。
+//   作戦 1＝戦力が最小（最大）の敵の部隊に全部隊が集まる、作戦 2＝近い敵の部隊へ散らばる、作戦 3＝部隊の狙いを外し兵が1人で追う、
+//   切っていれば今までどおり、原作のコマの換算（frames_per_sec）を見直しの間隔に使うこと、を確かめる。
+// 組み立て：cd native/core && g++ -std=c++17 -O2 -fno-fast-math -ffp-contract=off -I. ../core_tests/army_tactics_test.cpp battle_*.cpp classic_core.cpp -o /tmp/at && /tmp/at
+// 全部まとめて回すときは native で：bash core_tests/run_all.sh
+#define private public
+#include "battle_core.h"
+#undef private
+#include <cstdio>
+#include <cmath>
+using namespace vx;
+static int fails = 0;
+#define CHECK(c, msg) do { if (!(c)) { std::printf("NG %s\n", msg); fails++; } else { std::printf("ok %s\n", msg); } } while (0)
+
+struct Field { std::vector<int> mine, foes; };
+
+// 自軍（陣営 0、CPU）の部隊 mine_n と、敵（陣営 1、その場を守る）の部隊 3 つ（戦力 10・50・100）。
+//   mode：1 か 2 に決まるように btl_battlemode を選び、作戦が切り替わらないよう L・U を極端にする。3 は L を大きくして作戦 3 へ。
+static Field setup(Battle &b, int mode, int mine_n = 3, bool tactics = true) {
+	const int W = 60, H = 40;
+	b.set_map(W, H, std::vector<int>(W * H, 0), std::vector<uint8_t>(W * H, 1), std::vector<int>(W * H, 10),
+			std::vector<uint32_t>(W * H, 0));
+	b.rules.vt.army_tactics = tactics;
+	b.rules.vt.army_kosen = 0.0f;   // くじの境目を btl_battlemode だけにする
+	b.rules.vt.army_raidback = 0.0f;
+	if (mode == 1) { b.rules.vt.army_battlemode = 1000.0f; b.rules.vt.army_chargemode = -1e6f; b.rules.vt.army_attackmode = -1e6f; }
+	if (mode == 2) { b.rules.vt.army_battlemode = -1.0f; b.rules.vt.army_chargemode = -1e6f; b.rules.vt.army_attackmode = 1e6f; }
+	if (mode == 3) { b.rules.vt.army_battlemode = 1000.0f; b.rules.vt.army_chargemode = 1e6f; b.rules.vt.army_attackmode = 1e6f; }
+	UnitType blade; blade.hp = 300; blade.atk = 1; blade.reach = 0.3f; blade.cooldown = 1; blade.speed = 1.4f; blade.radius = 0.35f;
+	blade.army_strength = 10;
+	UnitType f10 = blade, f50 = blade, f100 = blade;
+	f50.army_strength = 50; f100.army_strength = 100;
+	const int tb = b.add_unit_type(blade), t10 = b.add_unit_type(f10), t50 = b.add_unit_type(f50), t100 = b.add_unit_type(f100);
+	b.begin(1218);
+	Field f;
+	for (int i = 0; i < mine_n; i++) {
+		const int s = b.add_squad(0, tb, Vec2(4, 8 + i * 12), Vec2(1, 0));
+		b.set_squad_move_style(s, MOVE_STYLE_CLASSIC, false);
+		b.add_troops(s, {tb, tb});
+		f.mine.push_back(s);
+	}
+	const int types[3] = {t50, t10, t100};   // 真ん中の列が一番弱い
+	for (int i = 0; i < 3; i++) {
+		const int s = b.add_squad(1, types[i], Vec2(50, 8 + i * 12), Vec2(-1, 0));
+		b.set_squad_hold(s, true);
+		b.set_squad_move_style(s, MOVE_STYLE_CLASSIC, false);
+		b.add_troops(s, {types[i], types[i]});
+		f.foes.push_back(s);
+	}
+	b.finish_setup();
+	return f;
+}
+
+static int target_squad(const Battle &b, int squad) {
+	const int t = b.squads[squad].mv.target;
+	return t >= 0 ? b.units[t].squad : -1;
+}
+
+int main() {
+	{   // 切っていれば作戦は動かない（今までの原作の動き）
+		Battle b; setup(b, 1, 3, false);
+		b.step();
+		CHECK(b.army_mode[0] == 0, "army_tactics を切れば作戦は 0 のまま");
+	}
+	{   // 作戦 1・弱い方：kosen 0 なら B1＝battlemode なので「強い方」は選ばれず、戦力の合計が最小の部隊に全部隊が向かう
+		Battle b; const Field f = setup(b, 1);
+		b.step();
+		CHECK(b.army_mode[0] == 1, "battlemode が大きいと最初の見直しで作戦 1");
+		bool all = true;
+		for (int s : f.mine) all = all && target_squad(b, s) == f.foes[1];
+		CHECK(all, "作戦 1（弱い方）：全部隊が一番弱い敵の部隊を狙う");
+	}
+	{   // 作戦 1・強い方：battlemode を負にすると B1 < 0 なので必ず「強い方」
+		Battle b; const Field f = setup(b, 1);
+		b.rules.vt.army_battlemode = -1.0f;   // 作戦 0 → 2 になってしまうので、作戦 1 を直接回す
+		b.army_mode[0] = 1;
+		b.step();
+		bool all = true;
+		for (int s : f.mine) all = all && target_squad(b, s) == f.foes[2];
+		CHECK(all, "作戦 1（強い方）：全部隊が一番強い敵の部隊を狙う");
+	}
+	{   // 作戦 2：3 部隊がそれぞれ別の敵の部隊を狙う（敵も 3 つ）。敵が尽きるまで同じ敵を選ばない。
+		Battle b; const Field f = setup(b, 2);
+		b.step();
+		CHECK(b.army_mode[0] == 2, "battlemode が負なら最初の見直しで作戦 2");
+		bool seen[3] = {false, false, false};
+		bool spread = true;
+		for (int s : f.mine) {
+			const int t = target_squad(b, s);
+			int k = -1;
+			for (int i = 0; i < 3; i++) if (f.foes[i] == t) k = i;
+			if (k < 0 || seen[k]) spread = false;
+			else seen[k] = true;
+		}
+		CHECK(spread, "作戦 2：3 部隊が 3 つの敵の部隊に1つずつ散らばる");
+	}
+	{   // 作戦 2・敵より多い部隊：4 部隊なら、敵が尽きた後は最初から選び直す（全部隊が狙いを持つ）
+		Battle b; const Field f = setup(b, 2, 4);
+		b.step();
+		bool all = true;
+		for (int s : f.mine) all = all && target_squad(b, s) >= 0;
+		CHECK(all, "作戦 2：敵の部隊より多くても全部隊が狙いを持つ");
+	}
+	{   // 作戦 3：L が大きいと 1 → 3 に移り、部隊の狙いが外れ、兵が1人で敵を追う
+		Battle b; const Field f = setup(b, 3);
+		b.step();
+		CHECK(b.army_mode[0] == 3, "戦力の比が L より小さいと作戦 3 へ移る");
+		bool cleared = true;
+		for (int s : f.mine) cleared = cleared && b.squads[s].mv.target < 0 && b.squads[s].order == ORDER_NONE;
+		CHECK(cleared, "作戦 3：部隊の狙いと命令を外す");
+		const int blade = b.squads[f.mine[0]].members.back();
+		const Vec2 start = b.units[blade].pos;
+		for (int i = 0; i < 120; i++) b.step();
+		CHECK(b.units[blade].mv.chase && b.units[blade].pos.x > start.x + 2.0f, "作戦 3：兵は遠い敵でも1人で追う");
+	}
+	{   // 見直しの間隔：200 コマ・1 秒 25 コマ・30 刻み/秒なら 240 刻みごと。classic_ticks も 25 コマで換算する。
+		Battle b; setup(b, 2);
+		b.rules.vt.frames_per_sec = 25.0f;
+		b.rules.vt.army_review_frames = 200.0f;
+		CHECK(b.classic_ticks(100.0f) == b.rules.tick_rate * 4, "classic_ticks：25 コマの作品では 100 コマ＝4 秒");
+		b.army_mode[0] = 1;   // 作戦 1 で、2 回目の見直しまで作戦 2 の割り当てにならないことを見る
+		b.rules.vt.army_battlemode = 1000.0f;
+		b.step();
+		const int first = b.squads[0].mv.target;
+		b.army_mode[0] = 2;
+		bool same = true;
+		for (int i = 0; i < 238; i++) { b.step(); same = same && (b.squads[0].mv.target == first || b.squads[0].mv.target < 0); }
+		CHECK(same, "次の見直しまで部隊の狙いを変えない");
+	}
+	std::printf(fails ? "失敗 %d\n" : "全部成功\n", fails);
+	return fails ? 1 : 0;
+}

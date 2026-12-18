@@ -50,6 +50,9 @@
 | 魔力の回復は 0〜最大で止める（最大を超えた分も戻す）。魔力吸収は止めない（相手は負にもなる） | 原作 0x551490・0x578B70 | `classic_heal_one`、`native/core/battle_damage.cpp` の `classic_apply_status` | #2172 |
 | 新方式（原作式の技でない道）の吸収で MP を足す | 最大で止めるが、もう超えている分は減らさない（原作式の技は上の行） | `native/core/battle_core.h` の `vt_mp_add_capped` | #2092 |
 | 全軍の撤退：敵の部隊の戦力 ÷ 自軍の戦力 > T で、その陣営が全員逃げる | 原作 0x447DFE〜0x447E56・0x44CF80（T は kosen と btl_retreat_coe） | 決まり `rules.vt.army_retreat`・`army_retreat_coe`・`army_kosen`・`army_review_frames`、兵種の欄 `strength`、`native/core/battle_squad_ai.cpp` の `update_army_retreat` | #2181 |
+| 軍の作戦：CPU の部隊は陣営の作戦で狙う敵の部隊を決める（1＝戦力最大/最小に集中、2＝近い順に分散、3＝兵が1人で追う）。開戦時に原作が待つ条件（回復中の兵がいる間）は省いた | 原作 0x44AE70・0x44B240・0x44BBB0・0x44CD70（研究 REF_BATTLE_AI_MORALE §Z・§AD〜§AF） | 決まり `rules.vt.army_tactics`・`army_battlemode`・`army_mode_coe`・`army_chargemode`・`army_attackmode`・`army_raidback`・`army_kosen`、`native/core/battle_army_tactics.cpp` | #2425 |
+| 軍の作戦・全軍の撤退の見直しの間隔 | 原作 200 コマ、context の unit_keep_form が on なら 400（0x44790A〜0x44792B） | 決まり `rules.vt.army_review_frames`（既定 200。以前は仮の 320） | #2425 |
+| 原作の動きの部隊の見直し・まとまりの確認のコマ | 1 秒のコマの数 `rules.vt.frames_per_sec` で刻みに直す（以前は 100 で固定） | `native/core/battle_core.h` の `classic_ticks` | #2425 |
 | 投げる弾（throw・arc）の絵を、画面の上の進む向き（高さを含む）へ毎コマ向ける | 原作 0x54C0B0〜0x54C12C（rotate が 0 のとき） | `native/core/classic_core.cpp` の `classic_shot_climb`、`scripts/classic_shot_looks.gd` の `throw_heading` | #2187 |
 | homing を真偽で書いた部品は true＝on（180 度）・false＝off（0）として読む | 原作の on/off（0x59B2FB） | `scripts/classic_skill.gd` の `native_part`（HOMING_WORDS） | #2194 |
 | 速さのある回復は弾として選んだ味方へ飛ばし、その味方に当たった時に回復する（speed 0 はすぐ回復） | 原作の回復の弾（0x551490） | `native/core/battle_classic.cpp` の `resolve_classic_heal`・`victims` | #2198 |

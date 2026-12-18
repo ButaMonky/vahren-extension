@@ -100,6 +100,14 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	}
 	v.army_kosen = std::clamp(number("army_kosen", v.army_kosen), 0.0f, 100.0f);
 	v.army_review_frames = std::clamp(number("army_review_frames", v.army_review_frames), 1.0f, 100000.0f);
+	// 軍の作戦（battle_army_tactics.cpp）。名前は原作の context と同じ（btl_ を army_ に）。既定は切る。
+	const Variant tactics_value = vt.get("army_tactics", Variant());
+	if (tactics_value.get_type() == Variant::BOOL) v.army_tactics = (bool)tactics_value;
+	v.army_battlemode = std::clamp(number("army_battlemode", v.army_battlemode), -100000.0f, 100000.0f);
+	v.army_mode_coe = std::clamp(number("army_mode_coe", v.army_mode_coe), -100000.0f, 100000.0f);
+	v.army_chargemode = std::clamp(number("army_chargemode", v.army_chargemode), -100000.0f, 100000.0f);
+	v.army_attackmode = std::clamp(number("army_attackmode", v.army_attackmode), -100000.0f, 100000.0f);
+	v.army_raidback = std::clamp(number("army_raidback", v.army_raidback), 0.0f, 100.0f);
 	const Variant status_rate_value = vt.get("status_rate", Variant());
 	if (status_rate_value.get_type() == Variant::ARRAY) {
 		const Array rate = status_rate_value;
