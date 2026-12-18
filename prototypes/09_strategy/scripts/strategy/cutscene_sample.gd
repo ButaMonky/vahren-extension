@@ -13,6 +13,7 @@ const ParticleCollision := preload("cutscene_particle_collision.gd")
 const ParticleSprites := preload("cutscene_particle_sprites.gd")
 const Emission := preload("cutscene_emission_shapes.gd")
 const Shake := preload("cutscene_camera_shake.gd")
+const Moves := preload("cutscene_object_motion_effects.gd")
 const REGION_GRAYSCALE := "region_grayscale"
 const REGION_DISTORTION := "region_distortion"
 const REGION_GLOW := "region_glow"
@@ -1280,6 +1281,9 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				captures.append({"id":track.id, "pose":pose, "source":source, "track":track})
 			continue
 		Refs.apply(shot, track, pose, position, clock)
+		if kind in STANDARD_DRAW_KINDS:
+			# 物に付けた動きの効果（振動・〜して登場など）は、物の値を変えてから標準描画に渡す。
+			Moves.apply(kind, track, pose, key_time, _key_horizon(track))
 		if kind == "portrait":
 			var face: Variant = _dialogue_pose_expression(shot, track, expressions)
 			if face != null:
@@ -1468,6 +1472,7 @@ static func _add_composite(shot: Dictionary, entry: Dictionary, groups: Array[Di
 	var key_time := Motion.key_time(track, time, clock) - key_origin(track)
 	var pose := _track_pose(track, key_time)
 	Refs.apply(shot, track, pose, time, clock)
+	Moves.apply(IMAGE_COMPOSITE, track, pose, key_time, _key_horizon(track))
 	# 画像合成の X・Y は画面の中央が 0。子画面の中心の位置に直して、演出の参照と同じ計算に乗せる。
 	pose.x = STAGE_SIZE.x * 0.5 + float(pose.x)
 	pose.y = STAGE_SIZE.y * 0.5 + float(pose.y)
@@ -1947,6 +1952,7 @@ static func _attach_trails(shot: Dictionary, track: Dictionary, at: float, frame
 		var fade := float(options.opacity) * float(count - index + 1) / float(count)
 		var local := when - key_origin(source)
 		var pose := _track_pose(source, local)
+		Moves.apply(track.kind, source, pose, local, _key_horizon(source))
 		# 残像も同じ時刻の標準描画で描く（グループ制御は今まで通り残像には掛けない）。
 		var extra := standard_extra(track.kind, pose)
 		if extra != Transform2D.IDENTITY:

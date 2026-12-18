@@ -1,5 +1,5 @@
 # 物に付けた、絵の画素の並びを動かすフィルタ効果（AviUtl2）を、再生用と編集下見の Canvas の両方で実際の画素から確かめる。
-# ローテーション・リサイズ・画像ループ・ミラー・ラスター・波紋・極座標変換・枠線。時刻は 0.5 秒。
+# ローテーション・リサイズ・画像ループ・ミラー・ラスター・波紋・極座標変換・枠線・簡易変形。時刻は 0.5 秒。
 extends SceneTree
 
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
@@ -168,6 +168,21 @@ func _cases(label: String) -> void:
 	_check(_same(got[0], GREEN), "%s 画像ループの後の反転" % label)
 	got = await _look([_effect("ローテーション", {"filter_43_01": 1.0}), _effect("ミラー")], [Vector2(935, 650)])
 	_check(_same(got[0], WHITE), "%s ローテーションの後のミラー" % label)
+	# 簡易変形：座標（物の中心から、左上・右上・右下・左下）へ四隅を動かす。座標が無ければ形は変わらない。
+	got = await _look(_effect("簡易変形"), [TL, BR])
+	_check(_same(got[0], RED) and _same(got[1], WHITE), "%s 簡易変形（座標なし）" % label)
+	got = await _look(_effect("簡易変形", {}, {"座標": "50,-50,150,-50,150,50,50,50"}), [TL, TL + Vector2(100, 0), BR + Vector2(100, 0)])
+	_check(_empty(got[0]) and _same(got[1], RED) and _same(got[2], WHITE), "%s 簡易変形（右へ動かす）%s" % [label, got])
+	got = await _look(_effect("簡易変形", {}, {"座標": "{50,-50,-50,-50,-50,50,50,50}"}), [TL, BR])
+	_check(_same(got[0], GREEN) and _same(got[1], BLUE), "%s 簡易変形（左右を入れ替える）%s" % [label, got])
+	got = await _look(_effect("簡易変形", {}, {"座標": "-25,-50,25,-50,50,50,-50,50"}), [Vector2(930, 545), Vector2(950, 545), BR])
+	_check(_empty(got[0]) and _same(got[1], RED) and _same(got[2], WHITE), "%s 簡易変形（上を狭める）%s" % [label, got])
+	got = await _look(_effect("簡易変形", {"effect_38_01": 50.0},
+		{"座標": "50,-50,150,-50,150,50,50,50,-50,-50,50,-50,50,50,-50,50"}), [TL, TL + Vector2(50, 0)])
+	_check(_empty(got[0]) and _same(got[1], RED), "%s 簡易変形（時間経過で始めと終わりの間）%s" % [label, got])
+	got = await _look([_effect("簡易変形", {}, {"座標": "50,-50,150,-50,150,50,50,50"}), _effect("反転", {}, {"左右反転": true})],
+		[TL + Vector2(100, 0)])
+	_check(_same(got[0], GREEN), "%s 簡易変形の後の範囲で反転 %s" % [label, got])
 
 
 func _show(shot: Dictionary) -> void:
