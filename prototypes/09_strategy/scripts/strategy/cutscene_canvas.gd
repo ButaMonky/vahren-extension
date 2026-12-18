@@ -1553,21 +1553,36 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 	var horizontal := layer.get_meta(&"outline_horizontal") as SubViewport if layer.has_meta(&"outline_horizontal") else null
 	var top: SubViewport = horizontal if horizontal != null else surface
 	var home: Node = layer if horizontal != null else self
-	# 物の画素から描画面の画素へ（拡大・回転・反転・カメラ）。
-	var basis := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_for(frame))
+	# 物の画素（物の中心が原点）から描画面の画素へ（拡大・回転・反転・カメラ）。
+	var basis := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_for(frame)) \
+		* Transform2D(0.0, _object_center(frame))
 	var outline := {}
 	if horizontal != null:
 		var stroke := Cuts.figure_outline(frame.pose)
 		var radius: Vector2 = float(stroke.get("width", 0.0)) * Vector2(resolution) / FRAME
 		outline = {"surface": surface.get_texture(), "alpha": horizontal.get_texture(), "radius": radius.y,
 			"color": stroke.get("color", Color.TRANSPARENT)}
-	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline)
+	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture)
 	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE or top.render_target_update_mode == SubViewport.UPDATE_ONCE:
 		chain.arm()
 	if layer.texture != chain.output:
 		layer.texture = chain.output
 		rebuilt = true
 	return rebuilt
+
+
+# 物の絵の中心（描くときの原点からの位置）。AviUtl2 のフィルタ効果の中心X・Yはここから測る。
+# 骨組みの立ち絵は原点（足元）のまま。
+func _object_center(frame: Dictionary) -> Vector2:
+	if frame.has("frame_clip") or frame.has("figure"):
+		var art := _frame_clip_art(frame)
+		if not art.is_empty():
+			return -art.foot + (art.region as Rect2).size * 0.5
+		return Vector2.ZERO
+	if String(frame.get("source", "")).ends_with(".json"):
+		return Vector2.ZERO
+	var image := _texture(String(frame.get("source", "")))
+	return Vector2(0.0, -image.get_size().y * 0.5) if image != null else Vector2.ZERO
 
 
 func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2i, stroke: Dictionary) -> void:
