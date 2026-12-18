@@ -124,11 +124,15 @@ static var _figure_images := {}
 
 
 # 物の帯に付いた、有効で描画できるフィルタ効果（上から順）。
+# 動きの効果が中で別のフィルタ（画面外から登場の方向ブラーなど）を掛ける時刻は、
+# 採時で作った並び（pose.object_effects）を使う。
 static func effects(frame: Dictionary) -> Array:
 	var track: Variant = frame.get("track", {})
 	if not track is Dictionary:
 		return []
-	var items: Variant = track.get("attached_effects", [])
+	var pose: Variant = frame.get("pose", {})
+	var items: Variant = pose.get("object_effects", track.get("attached_effects", [])) if pose is Dictionary \
+		else track.get("attached_effects", [])
 	if not items is Array:
 		return []
 	return items.filter(func(item: Variant) -> bool:
