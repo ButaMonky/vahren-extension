@@ -2836,7 +2836,8 @@ func _ready() -> void:
 	bar.add_child(separator)
 	_build_history_controls(bar)
 	_object_guide_mode = _guide_toggle(bar, "StoryObjectGuideMode", "直接操作", true)
-	_object_guide_mode.tooltip_text = "下見で画像やテキストを選び、移動・拡大・回転します。使える操作は帯の種類で変わります。"
+	_object_guide_mode.tooltip_text = "下見で画像やテキストを選び、移動・拡大・回転します。使える操作は帯の種類で変わります。" \
+		+ "\n" + ObjectGuide.OVERLAP_PICK_HINT
 	_object_guide_mode.toggled.connect(func(_on: bool): _sync_preview_bounds())
 	var snap := _guide_toggle(bar, "StoryObjectGuideSnap", "吸着", true)
 	snap.tooltip_text = "画面や他の物の端・中央に吸着します。Altで一時的に外します。"
