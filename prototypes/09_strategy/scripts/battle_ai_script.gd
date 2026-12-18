@@ -21,6 +21,7 @@ const MEMORY_LIMIT := 4 * 1024 * 1024    # 軍ごとの Lua の使えるメモ�
 const EVERY_LIMIT := 32                  # 動いている ai.every の数の上限（軍ごと）
 const EVERY_SECONDS_MAX := 3600
 const MOVE_LIMIT := 64                   # 1回の呼び出しで出せる部隊の命令の数
+const SAY_LIMIT_NOTE := 8                # ai.say の1回の呼び出しの上限（Lua の SAY_LIMIT と同じ値）
 const LOG_LIMIT := 16                    # 1回の呼び出しで出せる ai.log の数
 # 途中保存に入れる ai.memo のテープ（下の memo_tape）の長さの上限。文字・数・真偽は1つで2（印と値）、
 #   表は1つで2（始めと終わり）と数える。たとえば数だけを入れた配列なら、おおよそ 10000 個まで入る。
@@ -41,6 +42,7 @@ const ORDER_MOVE := 1
 const LUA := r"""
 local parts, TEAM, DIFFICULTY, INSTRUCTION_LIMIT, EVERY_LIMIT, EVERY_SECONDS_MAX, MOVE_LIMIT, LOG_LIMIT, MEMO_TOKEN_LIMIT,
     MOVE_SECONDS_MAX = ...
+local SAY_LIMIT = 8
 local api, select_spec, begin_run, finish_run, query, stop_read, sethook =
     parts.api, parts.select_spec, parts.begin, parts.finish, parts.query, parts.stop, parts.sethook
 local type, pairs, ipairs, tostring, error, pcall, load, setmetatable, rawget =
@@ -83,6 +85,7 @@ local memo = {}                        -- ai.memo（戦闘の間ずっと残る�
 local timers, timer_seq = {}, 0        -- ai.every の登録 {id, interval（刻み）, next（刻み）, fn, active}（登録順）
 local now_tick, rate = 0, 30           -- 物語の時計の刻み・1秒の刻み数
 local move_requests, pending_moves, logs = {}, {}, {}
+local event_name_request, say_requests = nil, {}   -- ai.battle_event の名前（1回の呼び出しで1件）・ai.say の要求
 
 local function whole_number(value, low, high)
     return type(value) == "number" and value == value and value % 1 == 0 and value >= low and value <= high
@@ -225,6 +228,27 @@ function methods.log(...)
     logs[#logs + 1] = text
 end
 
+-- この軍が戦闘の攻め手なら true、守り手なら false。攻め手・守り手の区別が無い戦闘（ステージ制など）は nil。
+function methods.is_attacker() return query("ai_is_attacker", 0, "") end
+-- 戦闘のイベント（会話など）を要求する。名前は1〜64バイトの文字。1回の呼び出しで1件まで。
+--   イベントが終わるまで戦闘は止まる（技の Lua の battle_event と同じ）。台本の関数が誤りで終わったら要求は捨てる。
+function methods.battle_event(name)
+    if type(name) ~= "string" or #name == 0 or #name > 64 then
+        error("イベントの名前は1〜64バイトの文字で指定してください", 2)
+    end
+    if event_name_request ~= nil then error("battle_event は1回の呼び出しで1件までです", 2) end
+    event_name_request = name
+end
+-- ユニット u（話す人）の台詞を画面の下に出す。人の操作の戦闘の画面だけに出る（戦闘は止まらない）。1回の呼び出しで8件まで。
+function methods.say(u, text)
+    unit_number(u)
+    if type(text) ~= "string" or #text == 0 or #text > 200 then
+        error("ai.say の文は1〜200バイトの文字で指定してください", 2)
+    end
+    if #say_requests >= SAY_LIMIT then error("1回の呼び出しで出せる ai.say は" .. SAY_LIMIT .. "件までです", 2) end
+    say_requests[#say_requests + 1] = {u, text}
+end
+
 -- 台本へ渡す ai。欄は書き換えられない（覚えておく値は ai.memo へ）。ai:every(...) の書き方も受け付ける。
 local ai = {}
 local wrapped = {}
@@ -247,6 +271,7 @@ setmetatable(ai, {
 env = setmetatable({}, {
     __index = function(_, key)
         if key == "ai" then return ai end
+        if key == "battle_event" then return wrapped.battle_event end   -- 技の Lua と同じ書き方も使える
         return ai_api[key]
     end,
     __metatable = false,
@@ -274,6 +299,7 @@ local function run(lookup, context, fn, ...)
     now_tick, rate = context.tick or 0, context.rate or 30
     begin_run(0, now_tick, nil, nil, lookup, {place = "ai", now = context.now, rate = rate})
     move_requests, pending_moves, logs = {}, {}, {}
+    event_name_request, say_requests = nil, {}
     sethook(function()
         error("AI の台本の命令数が多すぎます（1回の呼び出しで " .. INSTRUCTION_LIMIT .. " まで）", 2)
     end, "", INSTRUCTION_LIMIT)
@@ -284,6 +310,8 @@ local function run(lookup, context, fn, ...)
     local result = finish_run()
     result.moves = move_requests
     result.logs = logs
+    result.battle_event = event_name_request
+    result.says = say_requests
     return result
 end
 
@@ -473,6 +501,7 @@ var moved_ever: Dictionary = {}          # 台本で一度でも動かした部�
 var problems: Array[String] = []         # 誤りの文（同じ文は1回だけ）。画面や試験が読む
 var logs: Array[String] = []             # ai.log の文（新しいものから LOG_KEEP 行まで）
 var difficulty := 0.0
+var attack_team := -1                    # 攻め手の陣営（0・1）。攻め手・守り手の区別が無い戦闘は -1（ai.is_attacker が nil）
 var started := false
 var _resume_pending := false
 var _replaying := false                  # 途中保存の読み込みで on_start をやり直している間（要求は捨て、乱数は 0）
@@ -484,6 +513,9 @@ var _last_native_tick := 0
 # 戦闘データ stage の ai_scripts を読み、陣営ごとに Lua を用意する（本文はまだ動かさない。構文の誤りはここで知らせる）。
 func setup(p_sim, stage: Dictionary) -> void:
 	_sim_ref = weakref(p_sim)
+	var attacker: Variant = stage.get("_attack_team")
+	if attacker is int and (attacker == 0 or attacker == 1):
+		attack_team = attacker
 	var raw: Variant = stage.get(FIELD)
 	var level: Variant = stage.get(DIFFICULTY_FIELD, 0)
 	if level is int or level is float:
@@ -691,7 +723,8 @@ func _run(team: int, kind: String, arg: Variant = null) -> void:
 	if _replaying:
 		return
 	var move_rows: Variant = result.get("moves")
-	for key: String in ["moves", "logs", "next_due", "skipped"]:
+	var says: Variant = result.get("says")
+	for key: String in ["moves", "logs", "next_due", "skipped", "says"]:
 		result.erase(key)
 	var tidy := SkillHitLua.tidy(result, _effects)
 	if not String(tidy.get("problem", "")).is_empty():
@@ -700,6 +733,44 @@ func _run(team: int, kind: String, arg: Variant = null) -> void:
 	# 技の Lua と同じ適用の順（状態 → 体力 → 封印 → 技の付け外し）。使い手はいないので -1。
 	sim._apply_lua_result(tidy, -1, -1, -1, [])
 	_apply_moves(team, move_rows)
+	_request_event(team, tidy.get("battle_event"))
+	_show_says(says)
+
+
+# ai.battle_event の要求を戦闘のイベントの列へ入れる（技の Lua と同じ。戦闘が止まり、外へ知らせる）。
+#   途中保存の形を変えないため、要求の「ユニット・技」はこの軍の最初の部隊の隊長とその兵種で代用する
+#   （イベントが終わった合図 event_done もこの隊長に届く）。隊長がいなければ要求は捨てる。
+func _request_event(team: int, name: Variant) -> void:
+	if not name is String or String(name).is_empty():
+		return
+	var speaker := -1
+	for squad: int in _squads(team, true):
+		var leader: int = sim.squad_leader[squad]
+		if leader >= 0 and leader < sim.n and sim.alive[leader] != 0:
+			speaker = leader
+			break
+	if speaker < 0 or sim.utype[speaker] < 0 or sim.utype[speaker] >= sim.type_ids.size():
+		_problem(team, "battle_event「%s」を出せる隊長がいません。" % String(name).left(64))
+		return
+	sim._battle_event_new.append({"name": name, "unit": speaker, "watcher": speaker, "skill": sim.type_ids[sim.utype[speaker]],
+		"origin": sim.origin_of(speaker), "tick": sim.tick})
+	sim._commit_battle_events()
+
+
+# ai.say の台詞を表示側への知らせ（view_events）に積む。表示側が台詞を読む設定（play_classic_sounds）のときだけ。
+func _show_says(rows: Variant) -> void:
+	if not sim.play_classic_sounds:
+		return
+	var count := 0
+	for raw: Variant in SkillHitLua._lua_list(rows):
+		var row := SkillHitLua._lua_list(raw)
+		if row.size() != 2 or not _is_number(row[0]) or count >= SAY_LIMIT_NOTE:
+			continue
+		var unit: int = int(row[0])
+		if unit < 0 or unit >= sim.n or sim.alive[unit] == 0:
+			continue
+		sim.view_events.append(sim.line_event(String(row[1]), unit))
+		count += 1
 
 
 # 部隊の命令の要求を書いた順に出す。受け付けた後に動かせなくなった部隊は黙って捨てる。
@@ -737,6 +808,8 @@ func _reader(what: Variant, unit_value: Variant, extra: Variant) -> Variant:
 	match name:
 		"ai_is_player":
 			return _team >= 0 and not bool(sim.auto_teams[_team])
+		"ai_is_attacker":
+			return null if attack_team < 0 or _team < 0 else _team == attack_team
 		"ai_squads":
 			return _squads(_team, String(extra) == "own")
 		"ai_leader":
