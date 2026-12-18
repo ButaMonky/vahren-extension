@@ -275,7 +275,8 @@ public:
 	virtual void cutin(int, int) {}
 	// 連鎖の召喚を戦闘側へ渡す。弾だけの試験では兵を登録しない。
 	virtual void support_arrived(int, int) {}
-	virtual void summon_child(const ClassicShot &, const ClassicPart &) {}
+	// 光の弾（段階 3）が呼ぶ。実際に出す場所が決まれば shot.goal を書き換える（光はそこへ飛ぶ）。
+	virtual void summon_child(ClassicShot &, const ClassicPart &) {}
 	virtual float rand01() = 0;
 	// 戦場の広さ（px、幅と高さ）。0 なら決めない。地図の外へ遠く出た弾を消すのに使う（#1800）。
 	virtual Vec2 field_px() const { return Vec2(0, 0); }

@@ -1239,7 +1239,14 @@ private:
 		// 出す時（原作式の技のコマ、classic.frame_count）。召喚の光が飛んで着き、time のコマが経った時（#2243、原作 0x54F667）。
 		int64_t due = 0;
 		bool chain = false;   // 弾から出た召喚（原作 0x54DF0D）。個人の上限 summon_max に数えない
+		// 発動の時に決めた兵種と場所（原作の配置の予約 0x54F07A〜0x54F239）。光はこの場所へ飛ぶ。同じ長さ。
+		std::vector<int> picks;
+		std::vector<Vec2> spots;
 	};
+	// 注文の兵種と場所を決める（picks・spots を埋める）。置ける数を返す。
+	int plan_classic_summon(ClassicSummonOrder &order, int team);
+	bool classic_spot_free(Vec2 at, int team, int type) const;
+	Vec2 classic_pick_spot(Vec2 anchor, int team, int type, std::vector<std::pair<Vec2, float>> &taken, bool &found) const;
 	std::vector<ClassicSummonOrder> classic_summon_orders;
 	int classic_summon_room(int team) const;
 	bool order_classic_summon(Unit &u, Unit *target, const UnitType &t, const ClassicPart &part);
