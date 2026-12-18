@@ -8,6 +8,7 @@
 extends Control
 
 const CommonOps := preload("cutscene_common_ops.gd")
+const OVERLAP_PICK_HINT := "重なった絵は、同じ場所をもう一度クリックすると、奥の絵を順に選べます。"
 
 signal selection_changed(ids: PackedStringArray, primary: String)
 signal edit_started
@@ -246,7 +247,8 @@ func _ready() -> void:
 	clip_contents = true
 	tooltip_text = "ドラッグで移動、頂点で拡大。Alt＋ドラッグで拡大、頂点の Alt＋ドラッグでZ軸回転、" \
 		+ "Ctrl＋Alt＋ドラッグで中心座標。中央の回転アンカーで縦横の軸回転（Altで奥行きの軸）、" \
-		+ "Alt＋ダブルクリックで正面に向ける。Shift＋ドラッグで吸着。矢印で1px、Shift＋矢印で10px。"
+		+ "Alt＋ダブルクリックで正面に向ける。Shift＋ドラッグで吸着。矢印で1px、Shift＋矢印で10px。" \
+		+ "\n" + OVERLAP_PICK_HINT
 
 
 # 回転輪を指したときだけ、そこで使える操作を案内する。
