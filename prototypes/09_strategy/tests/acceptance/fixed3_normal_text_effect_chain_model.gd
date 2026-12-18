@@ -5,6 +5,7 @@ const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 const Preview := preload("res://scripts/strategy/cutscene_preview_canvas.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
 const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
+const NativeChain := preload("res://scripts/strategy/cutscene_object_filter_chain.gd")
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -171,6 +172,18 @@ func _check_arm(script: Script, arm: String, ordered: bool) -> Dictionary:
 			result.errors.append("existing_shape_order_or_clock")
 		result.shape_order = _orders(shape)
 		result.shape_time = shape._time
+		# #2463 preserves the official portrait duration through the common entry.
+		# This uses the existing wipe progress resolver on CPU, not the wipe shader.
+		var duration: float = float(shape._length)
+		var wipe := _fx("ワイプ")
+		wipe.properties["effect_58_01"] = 0.5
+		wipe.properties["effect_58_02"] = 0.5
+		var tail := NativeChain.wipe_progress(wipe,1.9,duration)
+		var middle := NativeChain.wipe_progress(wipe,1.0,duration)
+		if not is_equal_approx(duration,2.0) or not is_equal_approx(float(tail[0]),0.2) or not is_equal_approx(float(middle[0]),1.0):
+			result.errors.append("existing_portrait_duration_or_wipe_out")
+		result.shape_duration = duration
+		result.official_wipe_progress = [middle[0],tail[0]]
 	var installed := _property_exists(canvas, &"_text_filter_outputs")
 	result.text_chain_implemented = installed
 	if installed:
