@@ -85,18 +85,61 @@ void Battle::army_order(Squad &sq, int target) {
 	}
 }
 
+// 隊列の枠の並べ方（#2425、原作 0x5699C0）。n 人を cols 列に並べ、1 人ずつの (前への距離, 横への距離) をマスで返す。
+//   1 列目（いちばん前）が行き先の点で、2 列目からは後ろへ下がる。列の中は真ん中から右・左・右…の順に詰める。
+//   残りの人数が列の数より少なく、空く数が奇数の列は、半分ずらして真ん中を空ける（原作 cram の 16px）。
+//   step[i] は i 番目の兵の横の間（原作 cram は 32px＝1マス、そうでなければ半径の 2.1 倍）。列の奥行きはその列の最大。
+std::vector<Vec2> Battle::army_form_offsets(const std::vector<float> &step, int cols) {
+	const int n = (int)step.size();
+	std::vector<Vec2> out(n);
+	cols = std::max(1, cols);
+	int placed = 0;
+	float depth = 0.0f;
+	while (placed < n) {
+		const int remaining = n - placed;
+		const bool half = remaining < cols && ((cols - remaining) & 1) != 0;
+		float x = half ? step[placed] * 0.5f : 0.0f;
+		bool flip = half;
+		float row = 0.0f;
+		for (int c = 0; c < cols && placed < n; c++, placed++) {
+			out[placed] = Vec2(-depth, x);
+			const float s = step[placed];
+			x = flip ? -x : -x + s;
+			flip = !flip;
+			row = std::max(row, s);
+		}
+		depth += row;
+	}
+	return out;
+}
+
+// 列の数（原作 0x5699C0）：隊列の種類（部隊 +0x30）が 1 なら min(人数, breast_width)、2 なら trunc(0.5 + 0.66 × ⌈√人数⌉)、
+//   それ以外は ⌈√人数⌉。Ex には隊列の種類の欄がまだ無いので、いつも ⌈√人数⌉（仮）。
+int Battle::army_form_columns(int n) const {
+	return std::max(1, (int)std::ceil(std::sqrt((double)std::max(1, n)) - 1e-9));
+}
+
 // 進み方（#2425 ②、原作 0x569730 → 0x5699C0 → 0x5769B0）：行き先 centre に、facing の向きで隊列の枠を作り、
-//   兵それぞれに自分の枠までの道を引く。隊長も枠の1つ（原作の部隊の中心は特別扱いされない）。兵は自分の速さで歩くので、
-//   速い兵が先に着き、列は伸びる。枠の形は今の隊列（隊長が前、兵が後ろ）をそのまま使う（原作の列の数 √人数 とは違う。仮）。
+//   兵それぞれに自分の枠までの道を引く。兵は自分の速さで歩くので、速い兵が先に着き、列は伸びる。
+//   枠の並べ方は原作の 0x5699C0（army_form_offsets）。並ぶ順は原作の troop_sort（+0x1BC）の昇順で、Ex には
+//   その欄が無いので部隊の兵の順（隊長が先頭＝いちばん前の真ん中）。
 void Battle::army_march(Squad &sq, Vec2 centre, Vec2 facing) {
 	if (facing.length_sq() < 1e-8f) facing = sq.facing;
 	facing = facing.normalized();
 	sq.facing = facing;
 	const Vec2 side(-facing.y, facing.x);
+	std::vector<int> order;
+	if (sq.leader >= 0 && units[sq.leader].alive && !units[sq.leader].fixed) order.push_back(sq.leader);
 	for (int id : sq.members) {
+		if (id != sq.leader && units[id].alive && !units[id].fixed) order.push_back(id);
+	}
+	std::vector<float> step;
+	for (int id : order) step.push_back(std::max(1.0f, 2.1f * units[id].radius));   // 1マス（原作 cram の 32px）か、半径の 2.1 倍
+	const std::vector<Vec2> offsets = army_form_offsets(step, army_form_columns((int)order.size()));
+	for (size_t k = 0; k < order.size(); k++) {
+		const int id = order[k];
 		Unit &u = units[id];
-		if (!u.alive || u.fixed) continue;
-		const Vec2 slot = id == sq.leader ? Vec2() : u.slot;
+		const Vec2 slot = offsets[k];
 		Vec2 goal = centre + facing * slot.x + side * slot.y;
 		goal.x = std::clamp(goal.x, 0.01f, (float)W - 0.01f);
 		goal.y = std::clamp(goal.y, 0.01f, (float)H - 0.01f);

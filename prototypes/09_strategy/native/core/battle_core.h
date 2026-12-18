@@ -1195,6 +1195,8 @@ private:
 	void army_mode_concentrate(int team);
 	void army_mode_spread(int team);
 	void army_mode_release(int team);
+	static std::vector<Vec2> army_form_offsets(const std::vector<float> &step, int cols);
+	int army_form_columns(int n) const;
 	void army_march(Squad &sq, Vec2 centre, Vec2 facing);
 	void army_march_stop(Squad &sq);
 	bool army_march_step(Unit &u);
