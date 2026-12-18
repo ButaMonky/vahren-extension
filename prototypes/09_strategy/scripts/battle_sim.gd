@@ -51,6 +51,7 @@ const BattleSummons := preload("res://scripts/battle_summons.gd")
 const BattleUnitSkills := preload("res://scripts/battle_unit_skills.gd")
 const TestDeathGrants := preload("res://scripts/test_death_grants.gd")
 const BattleHooks := preload("res://scripts/battle_hooks.gd")
+const BattleAiScript := preload("res://scripts/battle_ai_script.gd")
 const PersonQuery := preload("res://scripts/person_query.gd")
 const BattleWeather := preload("res://scripts/battle_weather.gd")
 const MoveStyles := preload("res://scripts/move_styles.gd")
@@ -315,6 +316,8 @@ var _late_base_keys := {}                    # その時の _late_keys（地図�
 # 召喚の係（BATTLE-SUMMON-SKILLS §1.2、段階 S2）：欄 summon の技と Lua の summon_unit が出した召喚物。
 var summons := BattleSummons.new()
 var unit_skills := BattleUnitSkills.new()     # 戦闘の中の技の持ち方（段階 S5。型の姿の記録と Lua のずっと残る変身）
+# 戦闘の AI の台本の係（#2438、BATTLE-AI-SCRIPT.md）。戦闘データの ai_scripts で軍ごとに Lua の台本を1つ持つ。
+var ai_scripts := BattleAiScript.new()
 var _summon_due := false                     # 欄 summon の技（溜めの後に知らせだけ出す型）がある戦闘
 var _growth_rules_all := {}                  # 成長の決まり（成長の無い戦闘でも召喚物の強さに使う）
 var _squad_leader_levels := {}               # 部隊の番号 → 出撃時の隊長のレベル（成長の無い戦闘の召喚物の強さ）
@@ -1184,6 +1187,9 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_setup_rewind()
 	_setup_objectives()
 	_hook_rebaseline()
+	# 戦闘の AI の台本（#2438）：部隊・人材・技の係がそろってから読む。本文を動かすのは最初の刻みの前。
+	ai_scripts = BattleAiScript.new()
+	ai_scripts.setup(self, stage)
 
 
 # 出撃した部隊の隊長と兵へ、レベルの能力（レベル L の能力 − 基本値）と兵ごとの伸ばした分を戦闘の計算に渡す。
@@ -2618,6 +2624,9 @@ func _step_battle() -> void:
 		weather.step(tick + 1)
 		stage_events.step(tick + 1)
 		gimmicks.step(tick + 1)
+		# 戦闘の AI の台本（#2438）：始めの1回の on_start・途中保存の後の on_resume は C++ の刻みの前。
+		if ai_scripts.active():
+			ai_scripts.before_step()
 	if not _target_pick_mask.is_empty():
 		native.step_author_lua(_period_lua_mask, _evaluate_effect_period_lua, _cast_lua_mask, _evaluate_skill_cast_lua,
 			_target_pick_mask, _evaluate_target_pick_lua)
@@ -2664,11 +2673,13 @@ func _step_battle() -> void:
 	# 欄 summon の召喚の技（段階 S2）：溜めが終わった知らせ（EV_SUMMON_DUE）を読んで出す。
 	var has_summons := running and _summon_due
 	var has_death_skills := running and not _death_skill_types.is_empty()
+	# 戦闘の AI の台本（#2438）：倒れた知らせ（on_unit_down）を読むので、台本があれば出来事を読む。
+	var has_ai := running and ai_scripts.active()
 	var has_sounds := play_classic_sounds and (not _classic_sound_names.is_empty() or not _classic_line_texts.is_empty() or _death_lines
 		or _retreat_lines or _talk.active or not _classic_cutins.is_empty() or _classic_flash_parts)
 	var show_support := not support_images.is_empty()
 	if not show_support and not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons \
-			and not has_sounds and not has_death_skills and _death_grants.is_empty():
+			and not has_sounds and not has_death_skills and _death_grants.is_empty() and not has_ai:
 		return
 	# get_events は読んでも消えない（次の刻みの始めに C++ が空にする）ので、表示側も同じ刻みに読める。
 	var ev: PackedFloat32Array = native.get_events()
@@ -2711,6 +2722,9 @@ func _step_battle() -> void:
 	# 合図は印・レベル上げの後（#1539 §3.1 の 5）。刻みの始めに決着が付いていない、かつ今も決着していないときだけ。
 	if has_hooks and winner == -1:
 		_fire_hooks(ev, units_before)
+	# 戦闘の AI の台本（#2438）は合図の後：着いた部隊を戻す → on_arrive → on_unit_down → ai.every。
+	if has_ai and winner == -1:
+		ai_scripts.after_step(ev)
 	if not want_events:
 		return
 	for k in range(0, ev.size(), 5):
@@ -5399,7 +5413,8 @@ func _script_select_units(caster: int, raw: Variant) -> Variant:
 #   味方・敵は、base = "unit" なら base_unit の人から（技の Lua と同じ）、mark・person なら team（0/1）の陣営から見る。
 #   開始条件は何度も評価されるので、戦闘の乱数を引く pick = "random" は誤り（引くと戦闘の結果が変わる）。
 #   mark・person のときは、その陣営の兵を1人「見る人」にして C++ の対象選びを使う。見る人は計算には何も残さない。
-func _gimmick_select_units(raw: Variant) -> Variant:
+#   allow_random：戦闘の AI の台本（battle_ai_script.gd）は決まった時にだけ動くので、pick = "random"（戦闘の乱数）を使ってよい。
+func _gimmick_select_units(raw: Variant, allow_random := false) -> Variant:
 	if not raw is Dictionary:
 		return "select_units には表 {...} を渡してください。"
 	var target: Dictionary = (raw as Dictionary).duplicate()
@@ -5412,7 +5427,8 @@ func _gimmick_select_units(raw: Variant) -> Variant:
 		return "開始条件の select_units では skip_affected（技の状態がまだ無い人）は使えません。"
 	match target.get("pick"):
 		"random":
-			return "ここでは乱数を使えません（select_units の pick = \"random\"）。"
+			if not allow_random:
+				return "ここでは乱数を使えません（select_units の pick = \"random\"）。"
 		"lua":
 			return "select_units では pick = \"lua\" は使えません。"
 	var shape: Variant = target.get("shape", "circle")
@@ -6319,6 +6335,10 @@ func capture_checkpoint() -> PackedByteArray:
 	# 天気（#1558）：晴れのまま一度も変えていない戦闘では書かない。版は上げない（#1482 の開発中の保存方針）。
 	if not _weather_plain_clear():
 		payload.weather = weather.to_dict()
+	# 戦闘の AI の台本（#2438）：台本があるときだけ。版は上げない（#1482 の開発中の保存方針）。
+	var ai_state := ai_scripts.checkpoint_state()
+	if not ai_state.is_empty():
+		payload.ai_scripts = ai_state
 	# 写しの元の人材（段階 S3 §9.1）。C++ の origin は保存に入らないので、読み込みで入れ直す。
 	if not summons.origins.is_empty():
 		payload.origins = summons.checkpoint_origins()
@@ -6399,6 +6419,7 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		_restore_growth(state)
 		_rewind_after_load()
 		_restore_objective_progress(progress)
+		ai_scripts.restore(state.get("ai_scripts"))
 		# 待っている戦闘のイベントを、この画面側の sim から知らせ直す（候補の sim の知らせは画面に届かない）。
 		if not auto_finish_battle_events:
 			_announce_battle_events()
@@ -6411,6 +6432,8 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 	_restore_growth(state)
 	_rewind_after_load()
 	_restore_objective_progress(progress)
+	# 戦闘の AI の台本（#2438）：欄が無ければ初期値（BATTLE-AI-SCRIPT.md の「途中保存」）。
+	ai_scripts.restore(state.get("ai_scripts"))
 	return true
 
 

@@ -441,6 +441,9 @@ void Battle::order_move(int squad, Vec2 p) {
 	Squad &sq = squads[squad];
 	sq.follow_person = sq.follow_target = -1;
 	sq.manual = true;
+	// 軍の作戦の進み方（#2425 ②、battle_army_tactics.cpp）で自分の枠へ歩いている兵は、その道を捨てる。
+	//   捨てないと、兵は前の枠へ歩き続けて、この命令の行き先へ付いて行かない（AI の台本の ai.move、#2438）。
+	army_march_stop(sq);
 	sq.order = ORDER_MOVE;
 	sq.goal = landing(p,units[sq.leader].mt);
 	sq.target_squad = -1;

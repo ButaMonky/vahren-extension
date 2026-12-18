@@ -1006,9 +1006,9 @@ end
 -- context（省略可）：{place = "hit"/"buff"/"timer"/"rewind", now = C++ の刻み, rate = 1秒の刻み数, floor = 印の下限,
 --   timer_unit, timer_source, timer_name, rewind_holder, rewind_caster, rewind_fallen_tick, rewind_to_tick}。
 --   省略したときは今までと同じ動き（印の要求は出ない）。
-function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_target, lookup, context)
-    local chunk = scripts[id]
-    if not chunk then return {effect = "", problem = "命中時のLuaが登録されていません"} end
+-- 1回の実行の始め：要求の入れ物を空にし、読み取りの係（lookup）と場所（context）を入れる。
+--   技の Lua（evaluate_skill_hit）と、拡張（戦闘の AI の台本、load_driver_extension）が共用する。
+local function begin_run(hit_damage, battle_tick, hit_attacker, hit_target, lookup, context)
     damage, tick, requested, removing, rewind_holder_req = hit_damage, battle_tick, nil, false, false
     event_request = nil
     shot_count, fire_requests = 0, {}
@@ -1028,12 +1028,10 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
         for _, hook_label_name in pairs(context.hook_names) do hook_name_set[hook_label_name] = true end
     end
     rewind_info = {context.rewind_holder, context.rewind_caster, context.rewind_fallen_tick, context.rewind_to_tick}
-    set_environment(chunk, 1, environment)
-    limit(function() error("命中時のLuaの命令数が多すぎます") end, "", 10000)
-    local ok, reason = pcall(chunk)
-    limit()
-    read = nil
-    if not ok then return {effect = "", problem = tostring(reason)} end
+end
+
+-- 1回の実行の終わり（正常に終わったときだけ）：集めた要求を戦闘側へ渡す表にする。
+local function finish_run()
     local rewind = nil
     if rewind_holder_req ~= false then
         rewind = {save = true}
@@ -1048,6 +1046,39 @@ function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_targe
         timers = timer_list(), seals = seal_list(), hp = hp_list(), watches = watch_list(), battle_event = event_request,
             fires = fire_list(), summon_limits = summon_limit_requests, skill_changes = skill_change_requests}
 end
+
+function evaluate_skill_hit(id, hit_damage, battle_tick, hit_attacker, hit_target, lookup, context)
+    local chunk = scripts[id]
+    if not chunk then return {effect = "", problem = "命中時のLuaが登録されていません"} end
+    begin_run(hit_damage, battle_tick, hit_attacker, hit_target, lookup, context)
+    set_environment(chunk, 1, environment)
+    limit(function() error("命中時のLuaの命令数が多すぎます") end, "", 10000)
+    local ok, reason = pcall(chunk)
+    limit()
+    read = nil
+    if not ok then return {effect = "", problem = tostring(reason)} end
+    return finish_run()
+end
+
+-- 拡張の入口（戦闘の AI の台本 battle_ai_script.gd、BATTLE-AI-SCRIPT.md）。拡張の本文 source を読み込み、
+--   技の Lua と同じ部品（api）・select_units の形の検査・1回の実行の始めと終わりを渡す。
+--   拡張は自分で台本の環境を作る（技の Lua の環境 environment とは別。部品は同じものを使い、作り直さない）。
+--   query(名前, 番号, 補足) は実行中の読み取りの係を呼ぶ（実行の外では nil）。stop() は実行の終わりに読み取りの係を外す。
+function load_driver_extension(source, name, ...)
+    local chunk, problem = load(source, "@" .. name, "t")
+    if not chunk then return tostring(problem) end
+    local parts = {
+        api = api, select_spec = select_spec, begin = begin_run, finish = finish_run, sethook = limit,
+        query = function(what, u, extra)
+            if read == nil then return nil end
+            return read(what, u, extra)
+        end,
+        stop = function() read = nil end,
+    }
+    local ok, reason = pcall(chunk, parts, ...)
+    if not ok then return tostring(reason) end
+    return ""
+end
 """
 
 var _vm
@@ -1058,20 +1089,52 @@ func compile(id: String, source: String, label := "命中時のLua") -> String:
 	if source.to_utf8_buffer().size() > SOURCE_LIMIT:
 		return "Lua 本文の上限は64 KiBです。"
 	if _vm == null:
-		if not ClassDB.class_exists("LuaAPI"):
-			return "Lua を起動できません。"
-		_vm = ClassDB.instantiate("LuaAPI")
-		_vm.memory_limit = 4 * 1024 * 1024
-		_vm.bind_libraries(["base", "debug"])
-		var loaded = _vm.do_string(DRIVER, [EXP_REQUEST_LIMIT, STATUS_REQUEST_LIMIT, TIMER_REQUEST_LIMIT, TIMER_MAX_SECONDS,
-			SEAL_REQUEST_LIMIT, HP_REQUEST_LIMIT, HP_AMOUNT_MAX, WATCH_REQUEST_LIMIT, WATCH_TARGET_LIMIT,
-			WATCH_TIMES_MAX, WATCH_SECONDS_MAX, SHOT_LIMIT, FIRE_REQUEST_LIMIT, FIRE_PART_LIMIT,
-			ListLib.SOURCE, Callable(ListLib, "sort_order"), PersonQuery.FIND_SOURCE])
-		if not _vm.function_exists("compile_skill_hit"):
-			_vm = null
-			return _problem(loaded)
+		var problem := _start_vm(["base", "debug"], 4 * 1024 * 1024)
+		if not problem.is_empty():
+			return problem
 	var result = _vm.call_function("compile_skill_hit", [id, source, label])
 	return result if result is String else _problem(result)
+
+
+# Lua の VM を作り、部品（DRIVER）を読み込む。libraries は Lua の標準の部品の名前（技の Lua は base と debug だけ）。
+#   debug は命令数の上限をかけるために部品の中だけで使い、作者の環境には出さない。
+func _start_vm(libraries: Array, memory: int) -> String:
+	if not ClassDB.class_exists("LuaAPI"):
+		return "Lua を起動できません。"
+	_vm = ClassDB.instantiate("LuaAPI")
+	_vm.memory_limit = memory
+	_vm.bind_libraries(libraries)
+	var loaded = _vm.do_string(DRIVER, [EXP_REQUEST_LIMIT, STATUS_REQUEST_LIMIT, TIMER_REQUEST_LIMIT, TIMER_MAX_SECONDS,
+		SEAL_REQUEST_LIMIT, HP_REQUEST_LIMIT, HP_AMOUNT_MAX, WATCH_REQUEST_LIMIT, WATCH_TARGET_LIMIT,
+		WATCH_TIMES_MAX, WATCH_SECONDS_MAX, SHOT_LIMIT, FIRE_REQUEST_LIMIT, FIRE_PART_LIMIT,
+		ListLib.SOURCE, Callable(ListLib, "sort_order"), PersonQuery.FIND_SOURCE])
+	if not _vm.function_exists("compile_skill_hit"):
+		_vm = null
+		return _problem(loaded)
+	return ""
+
+
+# 拡張（戦闘の AI の台本など）用の VM を作り、拡張の本文 source を部品の上に読み込む（技の Lua の VM とは別に作る）。
+#   args は拡張の本文へ渡す値（上限の数など）。拡張は技の Lua と同じ部品を使い、自分の関数を大域に置く。
+#   失敗したら誤りの文、うまく行けば ""。
+func start_extension(source: String, label: String, args: Array, libraries: Array, memory: int) -> String:
+	var problem := _start_vm(libraries, memory)
+	if not problem.is_empty():
+		return problem
+	var result = _vm.call_function("load_driver_extension", [source, label] + args)
+	if not result is String:
+		_vm = null
+		return _problem(result)
+	if not String(result).is_empty():
+		_vm = null
+	return result
+
+
+# 拡張が大域に置いた関数 name を呼ぶ（start_extension の後だけ）。戻り値は Lua の値を Godot の値に直したもの。
+func call_extension(name: String, args: Array) -> Variant:
+	if _vm == null or not _vm.function_exists(name):
+		return null
+	return _vm.call_function(name, args)
 
 
 # Luaを正常に終え、有効な効果を一つ要求したときだけ、戦闘側に渡す。
@@ -1103,6 +1166,13 @@ func evaluate(id: String, damage: float, tick: int, effects: Array, attacker := 
 		context if not context.is_empty() else null])
 	if not result is Dictionary:
 		return {"effect": "", "problem": _problem(result)}
+	return tidy(result, effects)
+
+
+# Lua から戻った要求の表（finish_run の形）を、戦闘側が適用できる形にそろえる（形の崩れた行は捨てる）。
+#   effects は状態として要求できる効果の ID の一覧。知らない効果を要求していれば problem にする。
+#   技の Lua（evaluate）と拡張（戦闘の AI の台本）が共用する。
+static func tidy(result: Dictionary, effects: Array) -> Dictionary:
 	# 経験値の要求が無いときは欄を付けない（従来の戻り値と同じ形）。
 	var requests := _requests(result.get("exp"))
 	result.erase("exp")
