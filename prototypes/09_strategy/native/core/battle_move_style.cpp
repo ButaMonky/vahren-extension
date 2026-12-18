@@ -51,6 +51,7 @@ float Battle::classic_attack_range_px(const UnitType &t) const {
 
 // 隊列の移動の残りの道（原作 0x576BE0、px）。隊長は道の残り、兵はそれに自分の隊列の位置までの距離を足す。
 float Battle::formation_left_px(const Unit &u, const Squad &sq) const {
+	if (u.mv.marching) return army_march_left(u) * CLASSIC_PX;   // 軍の作戦の進み方：自分の枠までの道（#2425 ②）
 	const Unit &leader = units[sq.leader];
 	float left = 0.0f;
 	if (sq.order != ORDER_NONE && !sq.mv.regroup) {
@@ -98,6 +99,10 @@ void Battle::classic_decide(Unit &u, Squad &sq, int tgt) {
 		// 追い始めたら隊列の道は捨てたことになる（原作）ので、続けて追う間は残りの道を見ない。
 		const float limit = ai ? p.chase_path_ai_px : p.chase_path_player_px;
 		m.chase = individual || (distance <= classic_attack_range_px(t) && (was_chasing || formation_left_px(u, sq) <= limit));
+		if (m.chase) {   // 追い始めたら隊列の道は捨てる（原作 0x57D1D0）
+			m.marching = false;
+			m.march_path.clear();
+		}
 		return;
 	}
 	// 射撃：追わない。escape_range 以内に近づかれたら、目標から離れる向きへ escape_run 下がる。
@@ -145,6 +150,13 @@ void Battle::move_classic(Unit &u, Squad &sq, int tgt) {
 		return;   // 下がる先に着いたら、次に決め直すまで待つ
 	}
 	if (sq.leader == u.id && sq.mv.regroup) return;   // 組み直しの間、中心は待つ（兵は隊列の位置へ戻る）
+	// 軍の作戦の進み方（#2425 ②）：自分の枠へ自分の速さで歩く。着いた後はその場で待つ（原作は次の命令まで動かない）。
+	if (u.mv.marching) {
+		army_march_step(u);
+		return;
+	}
+	// 着いた後・追い終わった後は、次の命令まで立って待つ（原作 0x57D1D0：部隊の兵は追う先を消すだけ）。組み直しの間は隊列へ戻る。
+	if (army_tactics_drive(sq) && !sq.mv.regroup) return;
 	move_in_formation(u, sq, 1.0f);
 }
 
@@ -183,6 +195,9 @@ void Battle::classic_issue(Squad &sq, const Unit &leader, bool force) {
 	sq.target_squad = o.squad;
 	sq.goal = o.pos;
 	make_path(sq, leader);
+	// 軍の作戦の部隊は、狙いの位置に隊列の枠を作り、兵それぞれが自分の枠へ歩く（#2425 ②）。
+	//   向きは中心から狙いへ（原作は角度 + π で隊列の後ろ向きを決める。ここの隊列は隊長が前なので、そのまま狙いの向き）。
+	if (army_tactics_drive(sq)) army_march(sq, o.pos, o.pos - leader.pos);
 }
 
 // 動き方 classic の部隊（§22.5）。keep_form の組み直しと、CPU の部隊の命令（中心の狙いの位置へ隊列ごと進む）。
@@ -198,6 +213,7 @@ bool Battle::update_squad_classic(Squad &sq, const Unit &leader) {
 			const bool together = classic_cohesive(sq);
 			if (!together && !m.regroup) {
 				m.regroup = true;
+				army_march_stop(sq);
 				for (int id : sq.members) {
 					units[id].mv.chase = false;
 					units[id].mv.escape = false;

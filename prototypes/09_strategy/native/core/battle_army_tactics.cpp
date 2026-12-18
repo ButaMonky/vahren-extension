@@ -63,6 +63,7 @@ void Battle::army_order(Squad &sq, int target) {
 	if (target < 0 || !units[target].alive) {
 		m.target = -1;
 		m.delay = -1;
+		army_march_stop(sq);
 		if (sq.order != ORDER_NONE) {
 			sq.order = ORDER_NONE;
 			sq.target_squad = -1;
@@ -74,13 +75,73 @@ void Battle::army_order(Squad &sq, int target) {
 	}
 	m.target = target;
 	const int frames = std::max(0, rng_index(move_params.classic.order_delay_frames));
-	const bool idle = sq.order == ORDER_NONE || sq.path_i >= (int)sq.path.size();
+	// 先頭が自分の枠へ歩いている途中なら待つ（原作：代表の経路 +0x186B4 が 0 なら待たない）。
+	const bool idle = sq.order == ORDER_NONE || !units[sq.leader].mv.marching;
 	if (idle) {
 		m.delay = -1;
 		classic_issue(sq, units[sq.leader], true);
 	} else {
 		m.delay = (int)((float)frames * (float)rules.tick_rate / rules.vt.frames_per_sec);
 	}
+}
+
+// 進み方（#2425 ②、原作 0x569730 → 0x5699C0 → 0x5769B0）：行き先 centre に、facing の向きで隊列の枠を作り、
+//   兵それぞれに自分の枠までの道を引く。隊長も枠の1つ（原作の部隊の中心は特別扱いされない）。兵は自分の速さで歩くので、
+//   速い兵が先に着き、列は伸びる。枠の形は今の隊列（隊長が前、兵が後ろ）をそのまま使う（原作の列の数 √人数 とは違う。仮）。
+void Battle::army_march(Squad &sq, Vec2 centre, Vec2 facing) {
+	if (facing.length_sq() < 1e-8f) facing = sq.facing;
+	facing = facing.normalized();
+	sq.facing = facing;
+	const Vec2 side(-facing.y, facing.x);
+	for (int id : sq.members) {
+		Unit &u = units[id];
+		if (!u.alive || u.fixed) continue;
+		const Vec2 slot = id == sq.leader ? Vec2() : u.slot;
+		Vec2 goal = centre + facing * slot.x + side * slot.y;
+		goal.x = std::clamp(goal.x, 0.01f, (float)W - 0.01f);
+		goal.y = std::clamp(goal.y, 0.01f, (float)H - 0.01f);
+		const int s = cidx(u.pos), g = cidx(goal);
+		UnitMoveState &m = u.mv;
+		m.march_path = u.fly ? std::vector<Vec2>{} : find_path_mt(s % W, s / W, g % W, g / W, u.mt, u.team);
+		m.march_i = 0;
+		m.march_goal = goal;
+		m.marching = true;
+	}
+}
+
+// 進み方をやめる（狙いを外した・組み直す）。
+void Battle::army_march_stop(Squad &sq) {
+	for (int id : sq.members) {
+		UnitMoveState &m = units[id].mv;
+		m.marching = false;
+		m.march_path.clear();
+		m.march_i = 0;
+	}
+}
+
+// 自分の枠へ1刻み歩く（原作 0x57C600 の経路をたどる所）。着いたら true（進み方を終える）。
+bool Battle::army_march_step(Unit &u) {
+	UnitMoveState &m = u.mv;
+	while (m.march_i < (int)m.march_path.size() && u.pos.distance_to(m.march_path[m.march_i]) < 0.6f) m.march_i++;
+	const bool last = m.march_i >= (int)m.march_path.size();
+	if (last && u.pos.distance_to(m.march_goal) < 0.25f) {
+		m.marching = false;
+		return true;
+	}
+	move_to(u, last ? m.march_goal : m.march_path[m.march_i], 1.0f);
+	return false;
+}
+
+// 自分の枠までの残りの道（マス）。
+float Battle::army_march_left(const Unit &u) const {
+	const UnitMoveState &m = u.mv;
+	float left = 0.0f;
+	Vec2 at = u.pos;
+	for (size_t i = (size_t)std::max(0, m.march_i); i < m.march_path.size(); i++) {
+		left += at.distance_to(m.march_path[i]);
+		at = m.march_path[i];
+	}
+	return left + at.distance_to(m.march_goal);
 }
 
 namespace {
