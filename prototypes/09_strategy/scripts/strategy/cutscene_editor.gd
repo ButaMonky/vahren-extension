@@ -9205,7 +9205,7 @@ func _sync_reused_trim_inspector_fields(track: Dictionary) -> void:
 	for control: SpinBox in controls:
 		blocked.append(control.is_blocking_signals())
 		control.set_block_signals(true)
-	_sync_track_edge_fields(track, _trim_inspector_fields)
+	_sync_track_edge_fields(track, _trim_inspector_fields, true)
 	for i: int in range(controls.size()):
 		controls[i].set_block_signals(blocked[i])
 
@@ -9229,7 +9229,7 @@ func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dict
 	_changed("トラックの開始を変更" if edge == "start" else "トラックの終了を変更")
 
 
-func _sync_track_edge_fields(track: Dictionary, fields: Dictionary) -> void:
+func _sync_track_edge_fields(track: Dictionary, fields: Dictionary, exact_frame_view := false) -> void:
 	var limits := _track_timing_limits(track)
 	fields.start.min_value = limits.start_min
 	fields.start.max_value = limits.start_max
@@ -9237,8 +9237,21 @@ func _sync_track_edge_fields(track: Dictionary, fields: Dictionary) -> void:
 	fields.end.min_value = limits.end_min
 	fields.end.max_value = limits.end_max
 	fields.end.set_value_no_signal(track.end)
-	_sync_frames(fields.start)
-	_sync_frames(fields.end)
+	if exact_frame_view:
+		# Reuse must display the same frame numbers as a fresh _add_time_pair.
+		# The seconds widgets are rounded to their display step, not the model.
+		_sync_trim_frame_field(fields.start, track.start, limits.start_min, limits.start_max)
+		_sync_trim_frame_field(fields.end, track.end, limits.end_min, limits.end_max)
+	else:
+		_sync_frames(fields.start)
+		_sync_frames(fields.end)
+
+
+func _sync_trim_frame_field(seconds: SpinBox, value: float, minimum: float, maximum: float) -> void:
+	var frames: SpinBox = seconds.get_meta("frames_field")
+	frames.min_value = float(Units.to_frames(minimum))
+	frames.max_value = maxf(frames.min_value, float(Units.to_frames(maximum)))
+	frames.set_value_no_signal(float(Units.to_frames(value)))
 
 
 # 粒子の設定を名前で探し、独立した設定として現在の帯に複製する。
