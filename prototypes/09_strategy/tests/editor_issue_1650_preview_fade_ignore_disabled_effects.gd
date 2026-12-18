@@ -4,7 +4,7 @@ extends SceneTree
 const Board := preload("res://scripts/strategy/cutscene_editor.gd")
 const Menu := preload("res://scripts/strategy/cutscene_effect_menu.gd")
 const Attached := preload("res://scripts/strategy/cutscene_attached_effects.gd")
-const Orientation := preload("res://scripts/strategy/cutscene_preview_orientation_flip.gd")
+const FLIP_MARK := "_preview_orientation_flip"
 const Cuts := Board.Cuts
 const Fade := preload("res://scripts/strategy/cutscene_preview_fade.gd")
 const IN := "effect_57_01"
@@ -60,7 +60,7 @@ func as_draw(b: Control) -> Dictionary:
 	var n := pose(b,"neighbor")
 	return {"alpha":a.get("opacity",-1.0),"neighbor_alpha":n.get("opacity",-1.0),
 		"rgb_a":a.get("color",Color.TRANSPARENT).to_html(),"pos":[a.get("x"),a.get("y")],
-		"flip":a.get(Orientation.MARK,0),"surfaces":b._canvas._composition_count,
+		"flip":a.get(FLIP_MARK,0),"surfaces":b._canvas._composition_count,
 		"time":b.time,"history":b.get_edit_history().position}
 
 func live_options(b: Control, index: int) -> BaseButton:
@@ -73,6 +73,12 @@ func effects(b: Control) -> Array:
 func stable(state: Dictionary) -> bool:
 	return state.neighbor_alpha == .8 and state.rgb_a=="d0603080" and state.pos==[640.0,480.0] \
 		and state.surfaces==0 and state.time==AT
+
+# 反転が有効なときは、再生と同じ描き方で物を描画面に描いてから反転するので、描画面を1枚使う。
+func stable_flipped(state: Dictionary) -> bool:
+	var copy := state.duplicate()
+	copy.surfaces = 0 if state.surfaces == 1 else -1
+	return stable(copy)
 
 func run() -> void:
 	root.gui_embed_subwindows = true
@@ -113,7 +119,7 @@ func run() -> void:
 	left.button_pressed = true
 	await settle()
 	var active := as_draw(b)
-	check(stable(active) and active.alpha==.5 and active.flip==0 and effects(b).size()==2
+	check(stable_flipped(active) and active.alpha==.5 and active.flip==0 and effects(b).size()==2
 		and effects(b)[1].enabled and effects(b)[1].filter_options["左右反転"],
 		"旧条件: 両方有効なら合成せず従来の描画に戻る")
 	var history: int = b.get_edit_history().position
@@ -155,7 +161,7 @@ func run() -> void:
 	flip_only.tracks[0].attached_effects[1].enabled = true
 	b.edit_shot(flip_only)
 	b.seek(AT)
-	check(stable(as_draw(b)) and as_draw(b).alpha==.5,"有効な異種効果だけではフェードを使わない")
+	check(stable_flipped(as_draw(b)) and as_draw(b).alpha==.5,"有効な異種効果だけではフェードを使わない")
 	var two_fades := saved.duplicate(true)
 	two_fades.tracks[0].attached_effects[1] = saved.tracks[0].attached_effects[0].duplicate(true)
 	b.edit_shot(two_fades)
