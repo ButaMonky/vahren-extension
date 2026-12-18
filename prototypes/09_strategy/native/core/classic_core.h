@@ -153,6 +153,8 @@ struct ClassicPart {
 	int summon_type = -1;          // 呼ぶ兵種の型の番号（原作の add。−1＝summon_list から選ぶ）
 	std::vector<int> summon_list;  // 呼ぶ兵種の候補（原作の add2。next_order なら順に、でなければ乱数で1体ごとに選ぶ）
 	float summon_level = 0;        // 呼んだユニットのレベル＝使い手のレベル × これ %（0＝100%、仮）
+	// 召喚の光（原作 SummonFlash、研究 REF_UNIT_EXP_SUMMON §14.2、#2243）：飛んで着いた後に絵を回すコマの数＝anime × anime_interval。
+	int summon_anime_frames = 0;
 	// special（必殺技、#1586）：1〜99＝1回の戦闘で使える回数、100 以上＝何回でも。0 以外なら召喚の数の上限（summon_max）を見ない。
 	int special = 0;
 	// ---- 段階6：wave（#1588、原作 Vahren.exe 0x548F05・0x54D1F7 で確かめた） ----
@@ -238,7 +240,16 @@ struct ClassicShot {
 	float drop_degree = 0;         // この弾の落ちる向きのずれ（#1919）
 	float image_angle = 0;         // 絵の角度（度。出たときの進む向きから始め、rotate を毎コマ足す。#1956）
 	Vec2 stick;                    // 撃ち手にくっつく弾の、出たときの撃ち手の中心からのずれ（#1915、原作 +0x168）
+	// 召喚の光（#2243、原作 SummonFlash 0x54F490）：0＝召喚の光でない、1＝着く所（goal）へ飛んでいる、2＝着いて絵を回している。
+	int summon_phase = 0;
 };
+
+// 召喚の光の飛ぶ速さ（px/コマ）。部品の speed が 0 のときの原作の既定（0x62A198 の 8.0）。
+constexpr float CLASSIC_SUMMON_FLASH_SPEED = 8.0f;
+// 召喚の光が飛んでいる間の大きさ（px、原作 0x54E9F4 の 20×20）。
+constexpr float CLASSIC_SUMMON_FLASH_SIZE = 20.0f;
+// 召喚の光が出てからユニットが出るまでのコマの数（飛ぶコマ＋着いた次のコマ＋time）。注文の待ちに使う。
+int classic_summon_flash_delay(const struct ClassicPart &part, Vec2 from, Vec2 to);
 
 // 世界とのつなぎ（Battle が実装する）。位置は px。
 class ClassicWorld {
@@ -294,6 +305,9 @@ public:
 	int cast_part(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 origin, Vec2 aim, int target,
 			ClassicWorld &world);
 	void step_frame(const ClassicBook &book, ClassicWorld &world);
+	// 召喚の光（#2243）を1つ出す。from から to（px）へ飛び、着いたら部品の絵・大きさに変わる。音・台詞も鳴らす。
+	void spawn_summon_flash(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 from, Vec2 to,
+			ClassicWorld &world);
 	int cancels_this_run = 0;      // 相殺の数（試験用。保存しない）
 	// 弾を出さずに効いた部品（回復など、段階3）の「次の部品」を、at（px）から出す。出した弾の数を返す。
 	int follow(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 at, Vec2 dir, int target,

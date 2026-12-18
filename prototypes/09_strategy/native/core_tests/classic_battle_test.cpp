@@ -419,7 +419,12 @@ int main() {
 		const int foe = leader(b, 1, tf, Vec2(12.5f, 5.5f));
 		b.finish_setup();
 		b.units[caller].target = foe;
-		b.step();
+		// 召喚の光（#2243）が飛んで着き、time のコマが経ってから出るので、出るまで進める。
+		auto summoned = [&]() {
+			for (const Unit &u : b.units) if (u.summon_source == caller) return true;
+			return false;
+		};
+		for (int i = 0; i < 60 && !summoned(); i++) b.step();
 		int made = 0, first = -1;
 		for (const Unit &u : b.units) {
 			if (u.summon_source == caller && u.alive) {
@@ -433,13 +438,14 @@ int main() {
 				"召喚：check があれば目標の中心から同じ向きへ 32px の所（目標の向こう側）に、味方として出る");
 		CHECK(first >= 0 && std::fabs(b.units[first].classic_summon_level - 50.0f) < 1e-4f, "召喚：強さの % を持つ");
 		const std::vector<uint8_t> saved = b.capture_checkpoint();
+		const int counted = b.units[caller].classic_summons;   // 数は発動の時に数える（光を待つ注文の分も入る、#2243）
 		CHECK(saved.size() > 8 && saved[4] == 35, "召喚のある戦闘は版35で保存する（#1495 以降の原作式の技の欄）");
-		for (int i = 0; i < 10; i++) b.step();
+		for (int i = 0; i < 80; i++) b.step();
 		made = 0;
 		for (const Unit &u : b.units) made += u.summon_source == caller ? 1 : 0;
 		// 上限 3・1回 2 体：2 体のときはまだ呼べ、4 体になったら止まる（原作は呼ぶ前に数を比べる）。
 		CHECK(made == 4 && b.units[caller].classic_summons == 4, "召喚：呼んだ数が summon_max に届いたら呼ばない");
-		CHECK(b.restore_checkpoint(saved.data(), saved.size()) && b.units[caller].classic_summons == 2, "召喚の途中保存を読み戻せる");
+		CHECK(b.restore_checkpoint(saved.data(), saved.size()) && b.units[caller].classic_summons == counted, "召喚の途中保存を読み戻せる");
 		b.kill(b.units[caller]);
 		int alive = 0;
 		for (const Unit &u : b.units) alive += u.summon_source == caller && u.alive ? 1 : 0;
@@ -460,7 +466,7 @@ int main() {
 			const int foe = leader(b, 1, tf, Vec2(12.5f, 5.5f));
 			b.finish_setup();
 			b.units[caller].target = foe;
-			for (int i = 0; i < 4; i++) b.step();
+			for (int i = 0; i < 80; i++) b.step();   // 召喚の光が着くまで待つ（#2243）
 			for (const Unit &u : b.units) counts[sp] += u.summon_source == caller ? 1 : 0;
 		}
 		CHECK(counts[0] == 1 && counts[1] > 1, "召喚：special なら上限を見ない");

@@ -58,20 +58,22 @@ struct Battle::ClassicBridge : ClassicWorld {
 		if (!unit_alive(shot.owner) || (part.summon_type < 0 && part.summon_list.empty())) return;
 		Unit &caster = b.units[shot.owner];
 		if (caster.summon_source >= 0 && caster.classic_summon_level < 0.0f) return;
-		// 後続の召喚（通常 0x54DF0D）では、入口の仮の既定値 12 を流用しない。
-		// 明示した個人上限は既存の戦場との互換のため維持する。
-		const UnitType &type = b.types[caster.type];
-		if (part.special == 0 && type.classic_summon_max_set && caster.classic_summons >= type.classic_summon_max) return;
+		// 弾から出た召喚（通常 0x54DF0D〜0x54DF2D）は軍の数（btl_unitmax）だけを見る。個人の上限 summon_max は
+		// 直接の召喚（0x57F20B）だけが見るので、ここでは見ず、数にも入れない（#2243。動かない大図書館の
+		// 正規兵で出た動員兵が、自分の賢者の石の枠を使わない）。
 		ClassicSummonOrder order;
-		order.anchor = shot.pos * (1.0f / CLASSIC_PX);
+		// 召喚の光が着く所に出す。弾が来た所から range だけ先（0 以下ならその場）。
+		order.anchor = shot.goal * (1.0f / CLASSIC_PX);
 		if (!b.in_map(order.anchor)) return;
 		// 連射は spawn_part で既に展開済み。各弾から1体だけ予約し、同じ刻みの注文も数える。
 		if (b.classic_summon_room(caster.team) <= 0) return;
 		order.caster = shot.owner;
 		order.part = shot.part;
 		order.first_pick = shot.order_cursor;
+		order.chain = true;
+		order.due = b.classic.frame_count + classic_summon_flash_delay(part, shot.pos, shot.goal);
 		b.classic_summon_orders.push_back(order);
-		caster.classic_summons++;
+		caster.classic_chain_summons++;
 	}
 	void units_in_rect(int team, Vec2 c, float w, float h, bool first, std::vector<int> &out) const override {
 		// 番号の順に見る（辞書の並びに頼らない）。当たりは「ユニットの円」と「弾の四角」の重なり。
@@ -732,6 +734,13 @@ bool Battle::order_classic_summon(Unit &u, Unit *target, const UnitType &t, cons
 	order.part = (int)(&part - classic_book.parts.data());
 	order.count = count;
 	order.anchor = base + step * (reach / CLASSIC_PX);
+	// 召喚の光（#2243、原作 0x54E7B0・0x54F490）：呼び手から着く所へ飛び、着いて time のコマでユニットが出る。
+	// 原作は確保と配置の予約を発動の時にする（0x54F07A〜0x54F239）ので、数は今数え、出すのは光の時に合わせる。
+	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick - 1);
+	const Vec2 from = u.pos * CLASSIC_PX, to = order.anchor * CLASSIC_PX;
+	order.due = classic.frame_count + classic_summon_flash_delay(part, from, to);
+	ClassicBridge bridge(*this);
+	classic.spawn_summon_flash(classic_book, order.part, t.classic_skill, u.id, u.team, from, to, bridge);
 	classic_summon_orders.push_back(order);
 	u.classic_summons += count;
 	return true;
@@ -740,8 +749,12 @@ bool Battle::order_classic_summon(Unit &u, Unit *target, const UnitType &t, cons
 // 刻みの終わりに注文どおり出す。1回の注文で1つの部隊になる（先頭が隊長）。
 // 兵種は summon_type、無ければ summon_list から next_order なら順に、でなければ1体ごとに乱数で選ぶ。
 void Battle::resolve_classic_summons() {
-	const std::vector<ClassicSummonOrder> orders = std::move(classic_summon_orders);
-	classic_summon_orders.clear();
+	// 出す時（due）が来た注文だけ出す。残りは次の刻みへ（召喚の光がまだ着いていない、#2243）。
+	std::vector<ClassicSummonOrder> orders;
+	std::vector<ClassicSummonOrder> later;
+	for (const ClassicSummonOrder &order : classic_summon_orders) (order.due <= classic.frame_count ? orders : later).push_back(order);
+	if (orders.empty()) return;
+	classic_summon_orders = std::move(later);
 	const size_t before = units.size();
 	for (const ClassicSummonOrder &order : orders) {
 		if (order.caster < 0 || order.caster >= (int)units.size() || !units[order.caster].alive) continue;
@@ -756,7 +769,7 @@ void Battle::resolve_classic_summons() {
 			if (type >= 0 && type < (int)types.size()) picks.push_back(type);
 		}
 		if (picks.empty()) {
-			units[order.caster].classic_summons -= order.count;
+			(order.chain ? units[order.caster].classic_chain_summons : units[order.caster].classic_summons) -= order.count;
 			continue;
 		}
 		const int caster = order.caster;
@@ -801,7 +814,7 @@ void Battle::resolve_classic_summons() {
 			placed++;
 		}
 		// 予約したうち、置けなかった分だけ枠を戻す。次の召喚が失敗し続けるのを防ぐ。
-		units[caster].classic_summons -= order.count - placed;
+		(order.chain ? units[caster].classic_chain_summons : units[caster].classic_summons) -= order.count - placed;
 		if (placed == 0) squads.pop_back();
 	}
 	if (units.size() != before) next.resize(units.size(), -1);

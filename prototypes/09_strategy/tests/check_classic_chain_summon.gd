@@ -20,7 +20,8 @@ func _initialize() -> void:
 	var first := _observe(false, 0)
 	# 入口に個人上限がない後続召喚。仮の12体や、敵軍を含む人数で途中停止しない。
 	_check(_count(0, 30) == 20, "上限省略の後続は20発とも召喚")
-	_check(_count(12, 30) == 12, "明示した12体は有効")
+	# 弾から出た召喚は個人の上限 summon_max を見ない（原作 0x54DF15 は軍の数だけ、#2243）。書いてあっても20発とも召喚。
+	_check(_count(12, 30) == 20, "明示した12体の個人上限も後続の召喚には効かない")
 	_check(_count(0, 13) == 13, "味方1人と予約12体で上限と同値なら、次の1体までは通る")
 	for motion in ["throw", "arc"]:
 		_check_landing(motion)
