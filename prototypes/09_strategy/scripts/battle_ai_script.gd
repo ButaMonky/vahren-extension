@@ -1,7 +1,7 @@
 # 戦闘の AI の台本の係（#2438 段階1、仕様 docs/codex/tasks/BATTLE-AI-SCRIPT.md）。
 #   軍（陣営 0・1）ごとに Lua の台本を1つ持ち、戦闘の間ずっと同じ Lua の状態（ai.memo・ai.every）を持ち続ける。
 #   台本は組み込みの作戦（軍の作戦 battle_army_tactics.cpp・部隊の作戦）への「上乗せ」。台本が何もしなければ今までと同じ戦い。
-#   台本の入口：on_start(ai)・ai.every(秒, 関数)・on_unit_down(ai, u)・on_arrive(ai, 部隊)・on_resume(ai)。
+#   台本の入口：on_start(ai)・ai.every(秒, 関数)・on_unit_down(ai, u)・on_arrive(ai, 部隊)・on_move_timeout(ai, 部隊)・on_resume(ai)。
 #   台本から使える部品は技の Lua（skill_hit_lua.gd）と同じもの（読み取り・技の付け外し・状態など）を白い一覧で選んで使い、
 #   AI だけの部品（部隊の一覧・部隊を動かす・乱数・難易度など）は下の LUA の ai の表に置く。
 #   部品を足すとき：技の Lua の部品を使えるようにするなら LUA の SHARED に名前を1つ、AI だけの部品なら methods に関数を1つ
@@ -22,7 +22,16 @@ const EVERY_LIMIT := 32                  # 動いている ai.every の数の上
 const EVERY_SECONDS_MAX := 3600
 const MOVE_LIMIT := 64                   # 1回の呼び出しで出せる部隊の命令の数
 const LOG_LIMIT := 16                    # 1回の呼び出しで出せる ai.log の数
-const MEMO_TOKEN_LIMIT := 20000          # 途中保存に入れる ai.memo の大きさ（値の数のおおよそ）
+# 途中保存に入れる ai.memo のテープ（下の memo_tape）の長さの上限。文字・数・真偽は1つで2（印と値）、
+#   表は1つで2（始めと終わり）と数える。たとえば数だけを入れた配列なら、おおよそ 10000 個まで入る。
+const MEMO_TOKEN_LIMIT := 20000
+const MOVE_SECONDS_MAX := 3600           # ai.move の持ち時間（秒）に書ける一番大きな値
+# ai.move の持ち時間を書かなかったときの見積もり：（隊長から行き先までの直線の距離 ÷ 部隊で一番遅い人の移動の速さ）
+#   の MOVE_TIME_FACTOR 倍 ＋ MOVE_TIME_EXTRA 秒。回り道（崖・川・味方をよける）や地形で遅くなる分を3倍で見込み、
+#   歩き出す前の隊列の組み直しと、近い行き先で見積もりが短すぎる分を5秒で見込む。超えたら組み込みの作戦に戻す。
+const MOVE_TIME_FACTOR := 3.0
+const MOVE_TIME_EXTRA := 5.0
+const MOVE_SPEED_MIN := 0.1              # 見積もりで使う速さの下限（速さ 0 の部隊でも持ち時間が決まるように）
 const PROBLEM_LIMIT := 64                # 覚えておく誤りの文の数
 const LOG_KEEP := 200                    # 覚えておく ai.log の行の数
 const ORDER_NONE := 0                    # battle_sim の squad_order：0 なし・1 移動・2 攻撃
@@ -30,7 +39,8 @@ const ORDER_MOVE := 1
 
 # Lua 側（技の Lua の部品 DRIVER の上に読み込む拡張。skill_hit_lua.gd の load_driver_extension）。
 const LUA := r"""
-local parts, TEAM, DIFFICULTY, INSTRUCTION_LIMIT, EVERY_LIMIT, EVERY_SECONDS_MAX, MOVE_LIMIT, LOG_LIMIT, MEMO_TOKEN_LIMIT = ...
+local parts, TEAM, DIFFICULTY, INSTRUCTION_LIMIT, EVERY_LIMIT, EVERY_SECONDS_MAX, MOVE_LIMIT, LOG_LIMIT, MEMO_TOKEN_LIMIT,
+    MOVE_SECONDS_MAX = ...
 local api, select_spec, begin_run, finish_run, query, stop_read, sethook =
     parts.api, parts.select_spec, parts.begin, parts.finish, parts.query, parts.stop, parts.sethook
 local type, pairs, ipairs, tostring, error, pcall, load, setmetatable, rawget =
@@ -157,28 +167,40 @@ function methods.moving(s)
     if pending_moves[s] ~= nil then return pending_moves[s] end
     return query("ai_moving", s, "") == true
 end
+-- 移動の持ち時間（秒）。書かなければ -1（戦闘側が距離と速さから見積もる）、0 は無制限。
+local function move_seconds(limit)
+    if limit == nil then return -1 end
+    if type(limit) ~= "number" or limit ~= limit or limit < 0 or limit > MOVE_SECONDS_MAX then
+        error("ai.move の持ち時間は0以上" .. MOVE_SECONDS_MAX .. "以下の秒で指定してください（0 は無制限）", 3)
+    end
+    return limit
+end
 -- move・move_to_unit から末尾で呼ぶ（呼んだ関数の段は消えるので、誤りの段 2 が作者の行になる）。
-local function request_move(s, x, y)
+local function request_move(s, x, y, limit)
     if #move_requests >= MOVE_LIMIT then
         error("1回の呼び出しで出せる部隊の命令は" .. MOVE_LIMIT .. "件までです", 2)
     end
     if query("ai_can_move", s, "") ~= true then return false end
-    move_requests[#move_requests + 1] = {"move", s, x, y}
+    move_requests[#move_requests + 1] = {"move", s, x, y, limit}
     pending_moves[s] = true
     return true
 end
 -- 部隊 s を地点 (x, y)（マス）へ動かす。着くまでは台本の命令に従い、着いたら組み込みの作戦に戻る。受け付けたら true。
-function methods.move(s, x, y)
+--   limit（省略可）は持ち時間の秒。過ぎても着かなければ組み込みの作戦に戻して on_move_timeout(ai, s) を呼ぶ。
+--   省略すると距離と速さから見積もった時間、0 なら無制限（着くまでずっと台本の命令に従う）。
+function methods.move(s, x, y, limit)
     s = squad_number(s)
     x, y = finite(x, "x"), finite(y, "y")
-    return request_move(s, x, y)
+    limit = move_seconds(limit)
+    return request_move(s, x, y, limit)
 end
--- 部隊 s をユニット u（味方の隊長など）の今いる所へ動かす。u が倒れていれば false。
-function methods.move_to_unit(s, u)
+-- 部隊 s をユニット u（味方の隊長など）の今いる所へ動かす。u が倒れていれば false。limit は ai.move と同じ。
+function methods.move_to_unit(s, u, limit)
     s, u = squad_number(s), unit_number(u)
+    limit = move_seconds(limit)
     local x, y = api.unit_pos(u)
     if x == nil then return false end
-    return request_move(s, x, y)
+    return request_move(s, x, y, limit)
 end
 -- 台本の移動をやめて、すぐ組み込みの作戦に戻す。動かしていなければ false。
 function methods.release(s)
@@ -274,9 +296,9 @@ function ai_load(source, label)
 end
 
 -- 台本を動かす。kind："main"（本文の一番外側）・"on_start"・"on_resume"・"on_unit_down"（arg＝倒れたユニット）・
---   "on_arrive"（arg＝着いた部隊）・"every"（arg＝every の番号。時刻が来ていれば次の時刻を決めてから呼ぶ）。
+--   "on_arrive"（arg＝着いた部隊）・"on_move_timeout"（arg＝持ち時間を過ぎた部隊）・"every"（arg＝every の番号。時刻が来ていれば次の時刻を決めてから呼ぶ）。
 --   呼ぶ関数が無いときは {skipped = true}。どれも next_due（次の every の刻み）を付けて返す。
-local CALLBACKS = {on_start = true, on_resume = true, on_unit_down = true, on_arrive = true}
+local CALLBACKS = {on_start = true, on_resume = true, on_unit_down = true, on_arrive = true, on_move_timeout = true}
 function ai_run(kind, arg, lookup, context)
     context = type(context) == "table" and context or {}
     local result = {skipped = true}
@@ -439,8 +461,9 @@ end
 """
 
 var sim                                  # battle_sim.gd（循環の参照を避けるため型を書かない）
-var teams: Dictionary = {}               # 陣営 → {"runner": SkillHitLua, "label": 文字, "next_due": 刻み}
+var teams: Dictionary = {}               # 陣営 → {"runner": SkillHitLua, "label": 文字, "next_due": 刻み, "text": 台本の本文}
 var moves: Dictionary = {}               # 台本の移動で動いている部隊 → 陣営（着いたら組み込みの作戦に戻す）
+var move_deadlines: Dictionary = {}      # 台本の移動の持ち時間：部隊 → この刻み（sim.tick）で時間切れ。−1 は無制限
 var moved_ever: Dictionary = {}          # 台本で一度でも動かした部隊 → 陣営（巻き戻しの後の見直しに使う）
 var problems: Array[String] = []         # 誤りの文（同じ文は1回だけ）。画面や試験が読む
 var logs: Array[String] = []             # ai.log の文（新しいものから LOG_KEEP 行まで）
@@ -483,24 +506,33 @@ func setup(p_sim, stage: Dictionary) -> void:
 		if text.is_empty():
 			continue
 		var label := _entry_label(team, entry)
-		var runner := SkillHitLua.new()
-		var problem := runner.start_extension(LUA, "AI の台本の部品", [team, difficulty, INSTRUCTION_LIMIT, EVERY_LIMIT,
-			EVERY_SECONDS_MAX, MOVE_LIMIT, LOG_LIMIT, MEMO_TOKEN_LIMIT], ["base", "debug", "math"], MEMORY_LIMIT)
-		if problem.is_empty():
-			var loaded: Variant = runner.call_extension("ai_load", [text, label])
-			problem = String(loaded) if loaded is String else "台本を読み込めません。"
-		if not problem.is_empty():
-			teams[team] = {"label": label}
-			_problem(team, problem)
-			teams.erase(team)
+		if not _start_runner(team, text, label):
 			continue
-		teams[team] = {"runner": runner, "label": label, "next_due": -1}
 		selects = selects or text.contains("select_units")
 	# select_units の base = "person" は、部隊の先頭に人材の番号が付いていないと誰も選べない。
 	#   番号は「技やギミックが select_units を使う戦闘」でだけ付くので、台本が使うならここで後から付ける
 	#   （途中保存の読み込みでも同じ setup を通るので、保存の前と後で同じになる）。
 	if selects and sim.has_method("_late_target_registry"):
 		sim._late_target_registry()
+
+
+# 陣営 team の Lua を新しく作って台本の本文を読み込み、teams に入れる（本文はまだ動かさない）。
+#   setup と、途中保存の読み込み（restore）で使う。新しい Lua なので ai.memo も ai.every の登録も空から始まる。
+#   読み込めなければ誤りを知らせて false（その陣営は teams から外れ、組み込みの作戦で戦う）。
+func _start_runner(team: int, text: String, label: String) -> bool:
+	var runner := SkillHitLua.new()
+	var problem := runner.start_extension(LUA, "AI の台本の部品", [team, difficulty, INSTRUCTION_LIMIT, EVERY_LIMIT,
+		EVERY_SECONDS_MAX, MOVE_LIMIT, LOG_LIMIT, MEMO_TOKEN_LIMIT, MOVE_SECONDS_MAX], ["base", "debug", "math"], MEMORY_LIMIT)
+	if problem.is_empty():
+		var loaded: Variant = runner.call_extension("ai_load", [text, label])
+		problem = String(loaded) if loaded is String else "台本を読み込めません。"
+	if not problem.is_empty():
+		teams[team] = {"label": label}
+		_problem(team, problem)
+		teams.erase(team)
+		return false
+	teams[team] = {"runner": runner, "label": label, "next_due": -1, "text": text}
+	return true
 
 
 # 台本のある陣営があるか（無ければ戦闘は今までと同じ道を通る）。
@@ -524,7 +556,8 @@ func before_step() -> void:
 			_run(team, "on_resume")
 
 
-# C++ の1刻みの後（命中の Lua・合図の後）：移動の着いた部隊を戻す → on_arrive → on_unit_down → 時刻の来た every。
+# C++ の1刻みの後（命中の Lua・合図の後）：移動の着いた部隊・持ち時間の過ぎた部隊を戻す → on_arrive・on_move_timeout
+#   → on_unit_down → 時刻の来た every。
 #   ev は C++ の出来事（5つ組。種類 1 が倒れた人）。
 func after_step(ev: PackedFloat32Array) -> void:
 	if teams.is_empty() or not started or sim.winner != -1:
@@ -549,26 +582,64 @@ func after_step(ev: PackedFloat32Array) -> void:
 			_run(team, "every", int(id))
 
 
-# 台本の移動で動いている部隊のうち、着いた（命令が「なし」になった）部隊を組み込みの作戦に戻す。
+# 台本の移動で動いている部隊のうち、着いた（命令が「なし」になった）部隊と、持ち時間を過ぎても着かない部隊
+#   （崖に囲まれた所など、通れない地点へ向かった部隊）を組み込みの作戦に戻す。着いた部隊は on_arrive、
+#   時間切れの部隊は on_move_timeout を呼ぶ（部隊の番号の小さい順）。台本の誤りで部隊が動かなくなるのを防ぐため。
 #   全滅した部隊・人の操作に変わった軍の部隊は戻さずに外す。台本の待機（scripted_squad_holds）は台本の方を優先する。
 func _check_moves() -> void:
-	var arrived: Array = []
+	var done: Array = []
 	var keys: Array = moves.keys()
 	keys.sort()
 	for squad: int in keys:
 		var team: int = moves[squad]
 		if squad >= sim.squad_n or sim.squad_alive[squad] == 0 or not bool(sim.auto_teams[team]):
-			moves.erase(squad)
+			_forget_move(squad)
 			continue
+		var entry := "on_arrive"
 		if sim.squad_order[squad] != ORDER_NONE:
-			continue
-		moves.erase(squad)
+			var deadline: int = move_deadlines.get(squad, -1)
+			if deadline < 0 or sim.tick < deadline:
+				continue
+			entry = "on_move_timeout"
+		_forget_move(squad)
 		if sim.scripted_squad_holds.has(squad):
 			continue
 		sim.native.release_squad(squad)
-		arrived.append([team, squad])
-	for row: Array in arrived:
-		_run(row[0], "on_arrive", row[1])
+		done.append([team, entry, squad])
+	for row: Array in done:
+		_run(row[0], row[1], row[2])
+
+
+# 台本の移動の見張りから部隊を外す（持ち時間も一緒に消す）。
+func _forget_move(squad: int) -> void:
+	moves.erase(squad)
+	move_deadlines.erase(squad)
+
+
+# 台本の移動の持ち時間の終わりの刻み（sim.tick）。seconds が 0 なら無制限（−1）、負なら見積もる（MOVE_TIME_FACTOR の説明）。
+func _move_deadline(squad: int, goal: Vector2, seconds: float) -> int:
+	if seconds == 0.0:
+		return -1
+	if seconds < 0.0:
+		var leader: int = sim.squad_leader[squad]
+		var distance := 0.0
+		if leader >= 0 and leader < sim.n:
+			distance = (sim.pos[leader] as Vector2).distance_to(goal)
+		seconds = distance / _slowest_speed(squad) * MOVE_TIME_FACTOR + MOVE_TIME_EXTRA
+	return sim.tick + int(ceil(minf(seconds, float(MOVE_SECONDS_MAX) * MOVE_TIME_FACTOR) * float(sim.rate())))
+
+
+# 部隊の生きている人のうち、一番遅い移動の速さ（マス/秒。Lua の unit_stat の move と同じ値）。下限は MOVE_SPEED_MIN。
+func _slowest_speed(squad: int) -> float:
+	var slowest := -1.0
+	if squad < sim.squad_members.size():
+		for unit: int in sim.squad_members[squad]:
+			if unit < 0 or unit >= sim.n or sim.alive[unit] == 0:
+				continue
+			var value: Variant = sim._unit_stat(unit, "move")
+			if _is_number(value) and (slowest < 0.0 or float(value) < slowest):
+				slowest = float(value)
+	return maxf(slowest, MOVE_SPEED_MIN)
 
 
 # 巻き戻し（C++ の刻みが戻った）の後：台本で動かしたことのある部隊が、また移動の途中に戻っていれば見張り直す
@@ -580,6 +651,8 @@ func _check_rewind() -> void:
 		for squad: int in keys:
 			if squad < sim.squad_n and sim.squad_alive[squad] != 0 and sim.squad_order[squad] == ORDER_MOVE:
 				moves[squad] = moved_ever[squad]
+				# 持ち時間は覚えていないので、今の場所から見積もり直す（巻き戻しでも戻らない時計 sim.tick で数える）。
+				move_deadlines[squad] = _move_deadline(squad, sim.squad_goal[squad], -1.0)
 	_last_native_tick = sim.native_tick
 
 
@@ -629,17 +702,20 @@ func _apply_moves(team: int, rows: Variant) -> void:
 		if cells.size() < 2 or not cells[1] is float and not cells[1] is int:
 			continue
 		var squad := int(cells[1])
-		if cells[0] == "move" and cells.size() == 4:
+		if cells[0] == "move" and cells.size() == 5:
 			if not _can_move(team, squad):
 				continue
+			var goal := Vector2(float(cells[2]), float(cells[3]))
 			# 軍の作戦・部隊の作戦は、人や台本の命令（manual）を受けた部隊を動かさない（army_tactics_drive）。
 			#   C++ の order_move は軍の作戦の進み方（自分の枠へ歩く道）も捨てる。攻城の作戦もこの部隊を考えない。
-			sim.native.order_move(squad, Vector2(float(cells[2]), float(cells[3])))
+			sim.native.order_move(squad, goal)
 			sim.siege.plans.erase(squad)
 			moves[squad] = team
 			moved_ever[squad] = team
+			# 持ち時間（cells[4]：秒、−1 は見積もり、0 は無制限）。
+			move_deadlines[squad] = _move_deadline(squad, goal, float(cells[4]) if _is_number(cells[4]) else -1.0)
 		elif cells[0] == "release" and moves.has(squad):
-			moves.erase(squad)
+			_forget_move(squad)
 			sim.native.release_squad(squad)
 
 
@@ -730,7 +806,8 @@ func _select(raw: Variant) -> Variant:
 
 
 # 途中保存に入れる表（台本が無ければ空）。版は上げない（#1482 の保存の方針：欄を足すだけ）。
-#   {"started": 真偽, "moves": [[部隊, 陣営], ...], "teams": {陣営: {"memo": テープ, "timers": [[番号, 間隔, 次, 動く], ...], "seq": 番号}}}
+#   {"started": 真偽, "moves": [[部隊, 陣営, 持ち時間の終わりの刻み（−1 は無制限）], ...],
+#    "teams": {陣営: {"memo": テープ, "timers": [[番号, 間隔, 次, 動く], ...], "seq": 番号}}}
 func checkpoint_state() -> Dictionary:
 	if teams.is_empty():
 		return {}
@@ -738,7 +815,7 @@ func checkpoint_state() -> Dictionary:
 	var keys: Array = moves.keys()
 	keys.sort()
 	for squad: int in keys:
-		(out.moves as Array).append([squad, int(moves[squad])])
+		(out.moves as Array).append([squad, int(moves[squad]), int(move_deadlines.get(squad, -1))])
 	for team: int in _team_order():
 		var raw: Variant = (teams[team].runner as SkillHitLua).call_extension("ai_state", [])
 		if not raw is Dictionary:
@@ -757,17 +834,24 @@ func checkpoint_state() -> Dictionary:
 	return out
 
 
-# 途中保存を読んだ後。台本の本文と on_start を「要求を出さずに」やり直して ai.every の登録と関数を作り直し、
+# 途中保存を読んだ後。陣営ごとの Lua を setup と同じ手順で新しく作り直し（ai.memo・ai.every の登録を空にする）、
+#   台本の本文と on_start を「要求を出さずに」やり直して ai.every の登録と関数を作り直し、
 #   保存した ai.memo・every の次の時刻・移動中の部隊を戻す。次の刻みの前に on_resume(ai) があれば呼ぶ。
-#   保存が開戦前（on_start の前）なら何もしない（次の刻みで普通に始まる）。
+#   作り直すのは、すでに動いた戦闘に重ねて読み込んだとき、前の ai.every が残って二重に呼ばれないようにするため。
+#   保存が開戦前（on_start の前）なら、作り直すだけで動かさない（次の刻みで普通に始まる）。
 func restore(state: Variant) -> void:
 	if teams.is_empty():
 		return
 	var saved: Dictionary = state if state is Dictionary else {}
+	for team: int in _team_order():
+		var info: Dictionary = teams[team]
+		_start_runner(team, String(info.get("text", "")), String(info.get("label", "")))
 	moves.clear()
+	move_deadlines.clear()
 	moved_ever.clear()
+	_resume_pending = false
 	_last_native_tick = sim.native_tick
-	if not bool(saved.get("started", sim.tick > 0)):
+	if teams.is_empty() or not bool(saved.get("started", sim.tick > 0)):
 		started = false
 		return
 	started = true
@@ -793,12 +877,17 @@ func restore(state: Variant) -> void:
 		if _is_number(back.get("next_due")):
 			teams[team].next_due = int(back.next_due)
 	for move: Variant in saved.get("moves", []):
-		if move is Array and move.size() == 2 and _is_number(move[0]) and _is_number(move[1]):
+		# 持ち時間の欄（3つ目）が無い古い保存は、今の場所から見積もり直す。
+		if move is Array and move.size() in [2, 3] and _is_number(move[0]) and _is_number(move[1]):
 			var squad := int(move[0])
 			var team := int(move[1])
 			if teams.has(team) and squad >= 0 and squad < sim.squad_n and sim.squad_alive[squad] != 0:
 				moves[squad] = team
 				moved_ever[squad] = team
+				if move.size() == 3 and _is_number(move[2]):
+					move_deadlines[squad] = int(move[2])
+				else:
+					move_deadlines[squad] = _move_deadline(squad, sim.squad_goal[squad], -1.0)
 
 
 # ---- 小さな部品 ----

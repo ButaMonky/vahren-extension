@@ -6,6 +6,9 @@
 #   ・誤り（構文・実行中の誤り・命令数の超え）でも戦闘は止まらず、文で知らせ、誤りの呼び出しの要求は使わない。
 #   ・途中保存の往復で ai.memo・ai.every の次の時刻が戻り、on_resume が呼ばれる。on_start はやり直さない。
 #   ・path（user://・作品フォルダーの相対パス）で台本を読める。
+#   ・すでに動いた戦闘に途中保存を2回重ねて読んでも、ai.every は二重にならず、ai.memo は保存した時の値。
+#   ・ai.move の持ち時間：通れない地点へ向かう部隊は、見積もりの時間を過ぎたら組み込みの作戦に戻り on_move_timeout。
+#   ・台本から見えない部品（os・debug・require・load など）・every と部隊の命令の上限・ai.cancel・保存できない ai.memo。
 # 台本はこの試験のための自作の見本（作品の中身ではない）。
 # 使い方：godot --headless --path . --script res://tests/check_battle_ai_script.gd
 extends SceneTree
@@ -36,6 +39,11 @@ func _initialize() -> void:
 	_check_errors()
 	_check_checkpoint()
 	_check_path()
+	_check_restore_twice()
+	_check_move_timeout()
+	_check_sandbox()
+	_check_limits()
+	_check_memo_unsaveable()
 	print("戦闘の AI の台本　成功 %d、失敗 %d" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -61,11 +69,19 @@ func _types() -> Dictionary:
 	}
 
 
-# options：scripts（戦闘データの ai_scripts）、squads（部隊の並び）、difficulty、extra（戦闘データに足す欄）。
+# options：scripts（戦闘データの ai_scripts）、squads（部隊の並び）、difficulty、extra（戦闘データに足す欄）、
+#   plateau（Rect2i。この四角のマスを高さ 0x60 の台地にする。周りは高さ 4 なので崖になり、歩いては登れない）。
 #   既定の部隊：0＝味方 A（4, 6）、1＝味方 B（4, 18）、2＝敵（34, 12）。原作の動き（classic）と軍の作戦を使う。
 func _fixture(options: Dictionary) -> Sim:
 	var map := Map.new()
-	map.setup(Map.blank_dict(40, 24), data.terrains, data.rules, data.objects)
+	var map_dict := Map.blank_dict(40, 24)
+	if options.has("plateau"):
+		var rect: Rect2i = options.plateau
+		var rows: Array = map_dict.height
+		for y in range(rect.position.y, rect.end.y):
+			var row: String = rows[y]
+			rows[y] = row.left(rect.position.x * 2) + "60".repeat(rect.size.x) + row.substr(rect.end.x * 2)
+	map.setup(map_dict, data.terrains, data.rules, data.objects)
 	var squads: Array = options.get("squads", [
 		{"team": 0, "leader": "ai_captain", "x": 4, "y": 6, "facing": [1, 0], "troops": [{"type": "ai_soldier", "count": 3}]},
 		{"team": 0, "leader": "ai_captain", "x": 4, "y": 18, "facing": [1, 0], "troops": [{"type": "ai_soldier", "count": 3}]},
@@ -341,3 +357,152 @@ func _check_path() -> void:
 	_check(bad.ai_scripts.problems.size() == 3 and not bad.ai_scripts.active(), "相対パスの ..・無いファイル・陣営 2 は誤り（%s）" % [bad.ai_scripts.problems])
 	DirAccess.remove_absolute(dir.path_join("side.lua"))
 	DirAccess.remove_absolute(dir)
+
+
+# 刻みを進めた同じ sim に、前の途中保存を2回重ねて読む：Lua を作り直すので ai.every は二重にならず、memo は保存時の値。
+func _check_restore_twice() -> void:
+	var source := """
+function on_start(ai)
+    ai.memo.n = 0
+    ai.every(1, function(ai)
+        ai.memo.n = ai.memo.n + 1
+        ai.log("n", ai.memo.n, battle_tick())
+    end)
+end
+function on_resume(ai) ai.log("resume", ai.memo.n) end
+"""
+	var sim := _fixture({"scripts": {"0": {"source": source}}})
+	if not _check(sim.prepare_checkpoint(), "途中保存を準備（重ねて読む）"):
+		return
+	_steps(sim, 45)
+	var saved := sim.capture_checkpoint()
+	_steps(sim, 60)
+	var ok := sim.restore_checkpoint(saved) and sim.restore_checkpoint(saved)
+	if not _check(ok and sim.tick == 45, "動いた戦闘に同じ途中保存を2回読める（%s）" % sim.checkpoint_problem):
+		return
+	sim.ai_scripts.logs.clear()
+	_steps(sim, 50)
+	_check(_logged(sim, "resume") == ["resume 1"], "on_resume は1回、memo は保存した時の値（%s）" % [_logged(sim, "resume")])
+	_check(_logged(sim, "n") == ["n 2 60", "n 3 90"], "ai.every は二重に呼ばれない（%s）" % [_logged(sim, "n")])
+	_check(sim.ai_scripts.problems.is_empty(), "重ねて読んでも誤りが無い（%s）" % [sim.ai_scripts.problems])
+
+
+# ai.move の持ち時間：崖に囲まれた台地（歩いて入れない）へ動かした部隊 A は、見積もりの時間
+#   （直線の距離 ÷ 一番遅い人の速さ 1.2 × 3 ＋ 5 秒）を過ぎたら組み込みの作戦に戻り on_move_timeout。
+#   部隊 B は持ち時間 1 秒を書いて遠くへ動かし、30 刻みで時間切れ。持ち時間の誤った値は誤り。
+func _check_move_timeout() -> void:
+	var source := """
+function on_start(ai)
+    local mine = ai.squads()
+    ai.log("move", tostring(ai.move(mine[1], 14.5, 5.5)), tostring(ai.move(mine[2], 36.5, 20.5, 1)))
+end
+function on_arrive(ai, s) ai.log("arrive", s) end
+function on_move_timeout(ai, s) ai.log("timeout", s, battle_tick(), tostring(ai.moving(s))) end
+"""
+	var sim := _fixture({"scripts": {"0": {"source": source}}, "plateau": Rect2i(12, 1, 6, 9)})
+	var a: int = sim.stage_squad_ids[0]
+	var b: int = sim.stage_squad_ids[1]
+	var distance: float = sim.pos[sim.squad_leader[a]].distance_to(Vector2(14.5, 5.5))
+	var expected := int(ceil((distance / 1.2 * 3.0 + 5.0) * RATE))
+	_steps(sim, RATE + 1)
+	_check(_logged(sim, "move") == ["move true true"], "持ち時間つきの ai.move を受け付ける（%s）" % [_logged(sim, "move")])
+	_check(_logged(sim, "timeout") == ["timeout %d 30 false" % b] and not sim.ai_scripts.moves.has(b),
+		"持ち時間 1 秒の部隊は 30 刻みで時間切れ、on_move_timeout の中では moving が false（%s）" % [_logged(sim, "timeout")])
+	_steps(sim, expected - RATE - 10)
+	_check(sim.ai_scripts.moves.has(a) and _logged(sim, "timeout").size() == 1, "見積もりの時間の前は、台地へ向かう部隊はまだ台本の命令")
+	var timeout_tick := -1
+	for i in 40:
+		sim.step()
+		if _logged(sim, "timeout").size() > 1:
+			timeout_tick = sim.tick
+			break
+	_check(absi(timeout_tick - expected) <= 1 and _logged(sim, "timeout")[-1].begins_with("timeout %d " % a),
+		"通れない地点への ai.move は見積もりの時間（%d 刻み）で時間切れ（%d 刻み、%s）" % [expected, timeout_tick, _logged(sim, "timeout")])
+	_check(_logged(sim, "arrive").is_empty() and not sim.ai_scripts.moves.has(a), "時間切れは on_arrive ではなく on_move_timeout だけ")
+	var back := false
+	for i in RATE * 10:
+		sim.step()
+		if sim.squad_order[a] == 2:
+			back = true
+			break
+	_check(back, "時間切れの後、軍の作戦の命令（敵を狙う）に戻る")
+	var bad := _fixture({"scripts": {"0": {"source": "function on_start(ai) ai.move(ai.squads()[1], 10, 10, -1) end"}}})
+	_steps(bad, 1)
+	_check("\n".join(bad.ai_scripts.problems).contains("持ち時間") and bad.ai_scripts.moves.is_empty(), "持ち時間が負の数なら誤り（%s）" % [bad.ai_scripts.problems])
+
+
+# 台本から見えない部品：一覧に無いものは nil に見える。
+func _check_sandbox() -> void:
+	var source := """
+function on_start(ai)
+    ai.log("hidden", type(os), type(debug), type(require), type(load), type(getmetatable), type(string),
+        type(math.random), type(io), type(setmetatable), type(rawget), type(dofile), type(_G))
+end
+"""
+	var sim := _fixture({"scripts": {"0": {"source": source}}})
+	_steps(sim, 1)
+	_check(_logged(sim, "hidden") == ["hidden" + " nil".repeat(12)], "os・debug・require・load・getmetatable・string・math.random などは nil（%s）" % [_logged(sim, "hidden")])
+
+
+# every の上限（動いているもの 32 件）・ai.cancel・部隊の命令の上限（1回の呼び出しで 64 件）。
+func _check_limits() -> void:
+	var every_source := """
+local ids = {}
+for i = 1, 32 do ids[i] = ai.every(1, function(ai) ai.memo.hits = (ai.memo.hits or 0) + 1 end) end
+ai.log("cancel", tostring(ai.cancel(ids[1])), tostring(ai.cancel(ids[1])), tostring(ai.cancel(9999)))
+ai.every(2, function(ai) ai.log("hits", ai.memo.hits) end)
+function on_start(ai) ai.every(5, function(ai) end) end
+"""
+	var sim := _fixture({"scripts": {"0": {"source": every_source}}})
+	_steps(sim, RATE * 2 + 1)
+	var problems := "\n".join(sim.ai_scripts.problems)
+	_check(_logged(sim, "cancel") == ["cancel true false false"], "ai.cancel は止めたら true、止めた後・知らない番号は false（%s）" % [_logged(sim, "cancel")])
+	_check(problems.contains("32件まで") and sim.ai_scripts.problems.size() == 1, "動いている ai.every が 32 件を超えると誤り（%s）" % problems)
+	_check(_logged(sim, "hits") == ["hits 62"], "止めた every は呼ばれず、残り 31 件は動く（%s）" % [_logged(sim, "hits")])
+	var move_source := """
+function on_start(ai)
+    local s = ai.squads()[1]
+    for i = 1, 65 do ai.move(s, 10, 10) end
+end
+ai.every(1, function(ai)
+    local s = ai.squads()[1]
+    for i = 1, 64 do ai.move(s, 10, 10) end
+    ai.log("moves", tostring(ai.moving(s)))
+end)
+"""
+	var mover := _fixture({"scripts": {"0": {"source": move_source}}})
+	_steps(mover, 1)
+	_check("\n".join(mover.ai_scripts.problems).contains("64件まで") and mover.ai_scripts.moves.is_empty(),
+		"部隊の命令が1回の呼び出しで 64 件を超えると誤り、命令は使わない（%s）" % [mover.ai_scripts.problems])
+	_steps(mover, RATE)
+	_check(_logged(mover, "moves") == ["moves true"] and mover.ai_scripts.moves.has(mover.stage_squad_ids[0]),
+		"64 件ちょうどなら受け付ける（%s）" % [_logged(mover, "moves")])
+
+
+# 保存できない ai.memo の値（関数・自分を含む表）：途中保存はでき、誤りを知らせ、その値だけ入れない。
+func _check_memo_unsaveable() -> void:
+	var source := """
+function on_start(ai)
+    ai.memo.ok = 1
+    ai.memo.f = function() end
+    local t = {}
+    t.self = t
+    ai.memo.loop = t
+end
+function on_resume(ai)
+    ai.log("memo", ai.memo.ok, type(ai.memo.f), type(ai.memo.loop), type(ai.memo.loop and ai.memo.loop.self))
+end
+"""
+	var options := {"scripts": {"0": {"source": source}}}
+	var sim := _fixture(options)
+	var restored := _fixture(options)
+	if not _check(sim.prepare_checkpoint() and restored.prepare_checkpoint(), "途中保存を準備（保存できない memo）"):
+		return
+	_steps(sim, 5)
+	var saved := sim.capture_checkpoint()
+	_check(not saved.is_empty() and "\n".join(sim.ai_scripts.problems).contains("保存されません"),
+		"保存できない値があっても途中保存はでき、誤りを知らせる（%s）" % [sim.ai_scripts.problems])
+	if not _check(restored.restore_checkpoint(saved), "保存できない memo の途中保存を読める"):
+		return
+	_steps(restored, 1)
+	_check(_logged(restored, "memo") == ["memo 1 nil table nil"], "保存できる値だけ戻り、関数と自分を含む所は入らない（%s）" % [_logged(restored, "memo")])
