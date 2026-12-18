@@ -1555,14 +1555,14 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 	var home: Node = layer if horizontal != null else self
 	# 物の画素（物の中心が原点）から描画面の画素へ（拡大・回転・反転・カメラ）。
 	var basis := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_for(frame)) \
-		* Transform2D(0.0, _object_center(frame))
+		* Transform2D(0.0, _object_rect(frame).get_center())
 	var outline := {}
 	if horizontal != null:
 		var stroke := Cuts.figure_outline(frame.pose)
 		var radius: Vector2 = float(stroke.get("width", 0.0)) * Vector2(resolution) / FRAME
 		outline = {"surface": surface.get_texture(), "alpha": horizontal.get_texture(), "radius": radius.y,
 			"color": stroke.get("color", Color.TRANSPARENT)}
-	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture)
+	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture, _object_rect(frame).size * 0.5)
 	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE or top.render_target_update_mode == SubViewport.UPDATE_ONCE:
 		chain.arm()
 	if layer.texture != chain.output:
@@ -1571,18 +1571,21 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 	return rebuilt
 
 
-# 物の絵の中心（描くときの原点からの位置）。AviUtl2 のフィルタ効果の中心X・Yはここから測る。
-# 骨組みの立ち絵は原点（足元）のまま。
-func _object_center(frame: Dictionary) -> Vector2:
+# 物の絵の範囲（描くときの原点から）。AviUtl2 のフィルタ効果の中心X・Yはこの中心から測り、
+# 「サイズ固定」と「境界ぼかし」はこの大きさを使う。骨組みの立ち絵は分からないので原点（足元）の大きさ0。
+func _object_rect(frame: Dictionary) -> Rect2:
 	if frame.has("frame_clip") or frame.has("figure"):
 		var art := _frame_clip_art(frame)
 		if not art.is_empty():
-			return -art.foot + (art.region as Rect2).size * 0.5
-		return Vector2.ZERO
+			return Rect2(-art.foot, (art.region as Rect2).size)
+		return Rect2()
 	if String(frame.get("source", "")).ends_with(".json"):
-		return Vector2.ZERO
+		return Rect2()
 	var image := _texture(String(frame.get("source", "")))
-	return Vector2(0.0, -image.get_size().y * 0.5) if image != null else Vector2.ZERO
+	if image == null:
+		return Rect2()
+	var size := image.get_size()
+	return Rect2(Vector2(-size.x * 0.5, -size.y), size)
 
 
 func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2i, stroke: Dictionary) -> void:
