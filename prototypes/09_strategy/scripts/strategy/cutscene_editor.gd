@@ -177,6 +177,7 @@ var _audio_source_end_jump: Button
 var _audio_source_end_at := -1.0
 # 2つの既知PCM16を配置する同期commitの仮欄だけで使う。素材キャッシュとは別。
 var _provisional_audio_end_owner := ""
+var _audio_end_committing_media := false
 var _canvas: Control
 var _preview_stage: Control
 var _timeline: Timeline
@@ -237,6 +238,7 @@ var _marker_wait: SpinBox
 var _marker_name: LineEdit
 var _marker_seconds: SpinBox
 var _marker_frames: SpinBox
+var _marker_conflict_notice: Label
 var _marker_delete: Button
 var _marker_previous: Button
 var _marker_next: Button
@@ -3497,6 +3499,19 @@ func _make_marker_controls(parent: Control) -> void:
 	fields.add_child(_marker_frames)
 	_marker_delete = _button(fields, "目印を削除", _delete_marker)
 	_marker_delete.name = &"TimelineMarkerDelete"
+	# Popupの大きさを開いた後に変えず、秒・フレーム欄のそばに理由を出す。
+	var notice_slot := MarginContainer.new()
+	content.add_child(notice_slot)
+	_marker_conflict_notice = Label.new()
+	_marker_conflict_notice.name = &"TimelineMarkerNotice"
+	_marker_conflict_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_marker_conflict_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_marker_conflict_notice.hide()
+	notice_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	notice_slot.add_child(_marker_conflict_notice)
+	var font := _marker_conflict_notice.get_theme_font("font")
+	var font_size := _marker_conflict_notice.get_theme_font_size("font_size")
+	notice_slot.custom_minimum_size.y = ceilf(font.get_height(font_size)) * 2.0
 	var waits := HBoxContainer.new()
 	content.add_child(waits)
 	var kind_label := Label.new()
@@ -3530,6 +3545,7 @@ var _memo_extent := 0.0
 
 
 func _refresh_markers() -> void:
+	_marker_conflict_notice.hide()
 	var markers := _markers()
 	_memo_extent = 0.0
 	for marker: Dictionary in markers:
@@ -3688,13 +3704,18 @@ func _rename_marker(value: String) -> void:
 		_markers_changed("目印の名前を変更", before)
 
 
-func _stop_position_used(at: float, excluded: int) -> bool:
+func _stop_position_conflict(at: float, excluded: int) -> Dictionary:
 	var markers := _markers()
 	for index in markers.size():
 		if index != excluded and markers[index].get("kind") == Clock.KIND_STOP and float(markers[index].time) == at:
-			return true
-	return false
+			return markers[index]
+	return {}
 
+
+
+func _show_marker_conflict(conflict: Dictionary) -> void:
+	_marker_conflict_notice.text = "%.3f秒には『%s』のクリック待ちがあります。" % [float(conflict.time), String(conflict.name)]
+	_marker_conflict_notice.show()
 
 func _change_marker_kind(index: int) -> void:
 	if _marker_index < 0:
@@ -3703,9 +3724,11 @@ func _change_marker_kind(index: int) -> void:
 	var is_stop := index == 1
 	if _outside_memo(marker):
 		return
-	if is_stop and _stop_position_used(float(marker.time), _marker_index):
+	var conflict := _stop_position_conflict(float(marker.time), _marker_index) if is_stop else {}
+	if not conflict.is_empty():
 		_refresh_markers()
 		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
+		_show_marker_conflict(conflict)
 		return
 	_marker_kind.tooltip_text = ""
 	var before := _edit_view()
@@ -3736,13 +3759,17 @@ func _move_marker(index: int, at: float, before: Dictionary = {}) -> void:
 		before = _edit_view()
 	var memo: bool = markers[index].get("kind") == Clock.KIND_MEMO
 	at = maxf(0.0, at) if memo else clampf(at, 0.0, float(shot.duration))
-	if markers[index].get("kind") == Clock.KIND_STOP and _stop_position_used(at, index):
+	var conflict := _stop_position_conflict(at, index) if markers[index].get("kind") == Clock.KIND_STOP else {}
+	if not conflict.is_empty():
 		_refresh_markers()
 		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
 		if from_ruler:
 			_timeline._show_marker_stop_notice(at)
+		else:
+			_show_marker_conflict(conflict)
 		return
 	_marker_kind.tooltip_text = ""
+	_marker_conflict_notice.hide()
 	pause()
 	if (not from_ruler and not memo) or markers[index].get("kind") == Clock.KIND_STOP:
 		seek(at)
@@ -4501,10 +4528,13 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 			and entries.all(func(item: Dictionary) -> bool: return item.get("direct_pcm16_for_batch_end") == true) \
 			and WavPrepared.resolved(String(entries[0].source)) != WavPrepared.resolved(String(entries[1].source)):
 		_provisional_audio_end_owner = String(primary.id)
+	var previous_audio_end_commit := _audio_end_committing_media
+	_audio_end_committing_media = true
 	select_track(_last_placed)
 	_provisional_audio_end_owner = previous_provisional_owner
 	var label := "素材を帯として追加" if has_audio_or_video else "画像を立ち絵の帯として追加"
 	_changed("PSDを編集できる帯として追加" if has_psd else label, before, true)
+	_audio_end_committing_media = previous_audio_end_commit
 	if first_wave:
 		_rebuild_wav_inspector_after_draw(_wav_inspector_generation, String(primary.id))
 	return true
@@ -10901,6 +10931,8 @@ func _refresh_audio_source_end() -> void:
 		_audio_source_end_info.text = ""
 		_audio_source_end_jump.disabled = true
 		return
+	if hint == null and not source.is_empty() and not _canvas._sounds.has(key):
+		hint = _settled_wav_source_end_metadata(track, key)
 	var length: float = _canvas.audio_source_length(source) if hint == null else float(hint)
 	_audio_source_end_at = -1.0
 	_audio_source_end_jump.disabled = true
@@ -10915,6 +10947,54 @@ func _refresh_audio_source_end() -> void:
 	_audio_source_end_at = minf(at, float(track.end))
 	_audio_source_end_info.text = "音源の終わり　%.3f 秒" % _audio_source_end_at
 	_audio_source_end_jump.disabled = false
+
+
+# 停止中に既存の長尺WAVの終点を見るだけなら、再生用のPCMを構築しない。
+func _settled_wav_source_end_metadata(track: Dictionary, key: String) -> Variant:
+	if _playing or _audio_end_committing_media or _media_import_thread != null or _wav_inspector_waiting \
+			or not _provisional_audio_end_owner.is_empty() or track.get("kind") != "audio" \
+			or track.has("split_group") or track.get("loop", false) or track.get("audio_effects", []) != []:
+		return null
+	var audio_count := 0
+	for item: Dictionary in shot.get("tracks", []):
+		var kind: String = item.get("kind", "")
+		if kind in [Cuts.COMPOSITION, Cuts.FRAME_CLIP, "video", "message_window", "audio_buffer"] \
+				or item.has("voice") or item.has("clear_audio_buffer"):
+			return null
+		if kind == "audio":
+			audio_count += 1
+	if audio_count != 1 or not key.is_absolute_path() or key.begins_with("res://") or key.begins_with("user://"):
+		return null
+	var path := WavPrepared.resolved(key)
+	var normalized := path.to_lower()
+	if key.replace("\\", "/").begins_with("//") or normalized.begins_with("//") \
+			or path.get_extension().to_lower() != "wav" or ResourceLoader.exists(key, "AudioStream"):
+		return null
+	for scheme in ["res://", "user://"]:
+		var base := WavPrepared.resolved(scheme).to_lower().trim_suffix("/")
+		if normalized == base or normalized.begins_with(base + "/"):
+			return null
+	var stamp := FileAccess.get_modified_time(path)
+	var input := FileAccess.open(path, FileAccess.READ)
+	if stamp == 0 or input == null:
+		return null
+	var size := input.get_length()
+	if size <= WavPrepared.WAV_HEADER + WavPrepared.PCM_LIMIT:
+		return null
+	var header := input.get_buffer(WavPrepared.WAV_HEADER)
+	input.close()
+	var info := WavPrepared.new()._single_pcm_info(header, size)
+	if info.is_empty() or FileAccess.get_modified_time(path) != stamp:
+		return null
+	# 開き直して同じサイズとヘッダーを確認し、差し替わった素材は従来の照会へ戻す。
+	var proof := FileAccess.open(path, FileAccess.READ)
+	if proof == null or proof.get_length() != size:
+		return null
+	var confirmed := proof.get_buffer(WavPrepared.WAV_HEADER)
+	proof.close()
+	if confirmed != header or FileAccess.get_modified_time(path) != stamp:
+		return null
+	return float(info.frames) / float(info.rate)
 
 
 # 音と参照演出は、帯の位置を保ったまま元の素材の再生位置を変えられる。
