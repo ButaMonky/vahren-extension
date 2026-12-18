@@ -4225,6 +4225,9 @@ func add_short_text() -> void:
 	select_track(index)
 	_show_track_status("")
 	_changed("トラックを追加（%s・再生位置から）" % Cuts.KINDS["text"], before)
+	# 入れ子の上限で取り消された追加は、同じ番号の元の帯を表示しない。
+	if index < shot.tracks.size() and is_same(shot.tracks[index], track):
+		_reveal_track(index)
 
 
 # 選んだ場面に、手動の追加と同じ長さ・初期値の帯を作る。
