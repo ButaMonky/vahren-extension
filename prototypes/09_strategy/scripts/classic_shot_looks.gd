@@ -136,6 +136,12 @@ static func style(part: Dictionary) -> Dictionary:
 		"shake_str": 0.0,   # 技の強さ（str の % ÷ 100）。classic_shake_by_str で揺れを強めるのに使う（#2112）
 		"ground": _on(part.get("ground")),
 	}
+	# bright は原作では画像の RGB に色を足してから通常のα合成（0x4C4295、#2251）。
+	# 黒を足す場合は画像そのもの。黒を乗算して背景へ加算すると飛行中ずっと見えない。
+	# 画像なしの線や色付きの加算は別の描画経路なのでここでは変えない。
+	if out.bright and out.color == Color.BLACK and not String(out.image).is_empty():
+		out.bright = false
+		out.color = Color.WHITE
 	# rotate：数なら1コマに回す角度（度、仮）。on なら飛ぶ向きに回す（d360 と同じ、仮）。
 	var rotate: Variant = part.get("rotate")
 	if _number(rotate):
@@ -185,6 +191,14 @@ static func color_of(value: Variant) -> Color:
 	return Color(rgb[0], rgb[1], rgb[2])
 
 
+# 色抜きした煙などは透明な画素に元の背景色が残る。拡大時の線形補間で
+# 縁に混ざらないよう、読込時に一度だけ周辺の色を延ばす。元のPNGには書き戻さない。
+# 半透明の階調を持つ演出は加工せず、透明・不透明の2値だけを対象にする。
+static func _prepare_alpha_edges(image: Image) -> void:
+	if image.detect_alpha() == Image.ALPHA_BIT:
+		image.fix_alpha_edges()
+
+
 # 絵を読む（PNG のパス。res://・user://・絶対パス）。読めない絵は null（光の線で描く）。1つのパスは1回だけ読む。
 static func texture(path: String) -> Texture2D:
 	if path.is_empty():
@@ -195,6 +209,7 @@ static func texture(path: String) -> Texture2D:
 	if path.get_extension().to_lower() == "png" and FileAccess.file_exists(path):
 		var image := Image.load_from_file(ProjectSettings.globalize_path(path))
 		if image != null and not image.is_empty():
+			_prepare_alpha_edges(image)
 			tex = ImageTexture.create_from_image(image)
 	if tex == null:
 		push_warning("原作式の技の弾の絵を読めません（光の線で描きます）：%s" % path)

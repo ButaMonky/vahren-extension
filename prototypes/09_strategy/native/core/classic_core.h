@@ -180,6 +180,7 @@ struct ClassicPart {
 // 技1つ（入口の部品と、発動の条件に使う値）。
 struct ClassicSkillDef {
 	int entry = -1;                // ClassicBook::parts の添字
+	bool summon_chain = false;     // 入口が演出で、後続から召喚する必殺技
 };
 
 // Lua の shot{...} で作った部品の組（#1496）。key は部品の組を並べた文字（同じ組は2回足さない）。
@@ -252,6 +253,8 @@ public:
 	// 部品が出た（台詞 #1805）。number は部品の台詞の番号、owner は撃った人。
 	virtual void message(int, int) {}
 	virtual void cutin(int, int) {}
+	// 連鎖の召喚を戦闘側へ渡す。弾だけの試験では兵を登録しない。
+	virtual void summon_child(const ClassicShot &, const ClassicPart &) {}
 	virtual float rand01() = 0;
 	// 戦場の広さ（px、幅と高さ）。0 なら決めない。地図の外へ遠く出た弾を消すのに使う（#1800）。
 	virtual Vec2 field_px() const { return Vec2(0, 0); }

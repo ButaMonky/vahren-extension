@@ -66,6 +66,17 @@ func update_hover(sim: Object, mouse: Vector2, to_screen: Callable) -> void:
 	position = at
 
 
+# 簡易表示と詳細表示で同じ現在値・最大値を使う。最大0でも技で貯めた分を隠さない（#2328）。
+static func visible_mp(sim: Object, i: int) -> Array:
+	if i < 0 or not sim.native.has_method(&"get_vt_mp"):
+		return []
+	var mp: PackedFloat32Array = sim.native.get_vt_mp()
+	var at := i * 2
+	if mp.size() < at + 2 or (mp[at] == 0.0 and mp[at + 1] == 0.0):
+		return []
+	return [mp[at], mp[at + 1]]
+
+
 # 出す文（試験でも使う）。
 static func info_text(sim: Object, i: int) -> String:
 	var def: Dictionary = sim.types[sim.utype[i]]
@@ -73,10 +84,9 @@ static func info_text(sim: Object, i: int) -> String:
 	var team: int = sim.team[i]
 	lines.append("%s　（%s）" % [String(def.get("name", "?")), TEAM_NAMES[team] if team >= 0 and team < TEAM_NAMES.size() else str(team)])
 	lines.append("体力 %d / %d" % [roundi(sim.hp[i]), roundi(sim.max_hp[i])])
-	if sim.native.has_method(&"get_vt_mp"):
-		var mp: PackedFloat32Array = sim.native.get_vt_mp()
-		if mp.size() >= (i + 1) * 2 and mp[i * 2 + 1] > 0.0:
-			lines.append("魔力 %d / %d" % [roundi(mp[i * 2]), roundi(mp[i * 2 + 1])])
+	var mp := visible_mp(sim, i)
+	if not mp.is_empty():
+		lines.append("魔力 %d / %d" % [roundi(mp[0]), roundi(mp[1])])
 	var stats := PackedStringArray()
 	for row: Array in STATS:
 		var v: Variant = def.get(row[0])

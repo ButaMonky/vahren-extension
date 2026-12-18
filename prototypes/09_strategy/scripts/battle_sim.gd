@@ -124,6 +124,7 @@ var _death_lines := false
 var _death_skill_types := {}
 var _death_skill_bad := {}   # 撃てなかった技の ID（警告は1回だけ）
 var _talk := BattleTalk.new()   # 戦況の台詞（兵種の talk、原作式。scripts/battle_talk.gd）
+var _disable_unit_retreat := false  # テスト編成で個人の HP による逃走を止める
 var _retreat_lines := false   # 逃げ始めたときの台詞（兵種の retreat_line、#1992）を持つ型があるか
 # 当たった相手の所の光（#1983）：[相手の番号, 部品の番号] を表示側が読んで空にする。読まれなければ古いものから捨てる。
 var classic_hit_flashes: Array = []
@@ -447,6 +448,7 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 		if stage.has(key):
 			rules = rules.duplicate()
 			rules[key] = stage[key]
+	_disable_unit_retreat = stage.get("_disable_unit_retreat", false) == true
 	_setup_rest(stage, UnitStats.units(unit_defs, vt), p_seed, p_gimmicks, p_effects, p_move_types)
 	map.cover_changed.connect(_on_cover_changed)
 
@@ -1180,6 +1182,10 @@ func _grow_classic_summons(first: int) -> void:
 			continue
 		var level := maxi(1, floori(float(_unit_level(caller)) * levels[unit] / 100.0 + 0.5))
 		_set_unit_growth(unit, types[utype[unit]], level, {}, _classic_growth_rules, {})
+	# _pull は召喚直後、成長前の最大体力を記録する。続く召喚がない場合も
+	# その刻みから現在値と上限が一致するよう、全員への加算後に一度だけ同期する。
+	hp = native.get_hp()
+	max_hp = native.get_max_hp()
 
 
 # ユニットのレベル（成長のある戦闘はその値、無ければ部隊の leader_level、兵や不明は 1）。
@@ -4699,8 +4705,9 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			def["_hook_cast"] = true
 		if vt_combat:
 			def = UnitStats.with_skill_damage(def, skill)
-			# 原作式の技の魔力は入口の部品の mp（発動のたびに減らす）。
-			if skill.kind == CombatSkill.Classic.KIND and float(classic.get("mp", 0.0)) > 0.0:
+			# 原作式は入口の mp を発動時に引く。負の値も渡さないと、最大を超えて
+			# 魔力を貯める技が消費なしの技になり、次の大技を使えない（#2092、#2328）。
+			if skill.kind == CombatSkill.Classic.KIND and float(classic.get("mp", 0.0)) != 0.0:
 				def[UnitStats.SKILL_MP] = float(classic.mp)
 	CombatSkill.apply_homing_followups(def, followup)
 	# 召喚の設定（段階 S2）を出せない古い戦闘ライブラリでは、今の召喚の道（C++ が出す）で動かす。
@@ -4709,6 +4716,10 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 		def.erase("summon_options")
 		def.summon_wave.erase("deferred")
 		summons.warn_once("old_native", "この戦闘ライブラリでは召喚の設定（summon）を使えません。今の召喚の動きで出します。")
+	# 追加で登録する型（召喚や変身など）にも適用。元の兵種や全軍の撤退条件は変更しない。
+	if _disable_unit_retreat and def.has("retreat_hp_pct"):
+		def = def.duplicate()
+		def.erase("retreat_hp_pct")
 	types.append(def)
 	type_ids.append(id)
 	if def.get("death_line") is String and not String(def.death_line).strip_edges().is_empty():

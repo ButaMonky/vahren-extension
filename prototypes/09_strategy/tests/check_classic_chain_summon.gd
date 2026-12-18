@@ -1,0 +1,86 @@
+# 飛び道具から呼ぶ召喚部品を合成し、通常戦闘で出現時刻と兵種・強さを見る。
+# 親の発動までの時間は固定せず、同じ種で待ちだけを変えて比較する。
+extends SceneTree
+
+const Classic := preload("res://scripts/classic_skill.gd")
+const Loader := preload("res://scripts/data_loader.gd")
+const Map := preload("res://scripts/battle_map.gd")
+const Sim := preload("res://scripts/battle_sim.gd")
+const Growth := preload("res://scripts/growth.gd")
+const Effects := preload("res://scripts/effect_data.gd")
+
+var data: Dictionary
+var passed := 0
+var failed := 0
+
+
+# next3 の初回、同じ経路の待ち付き、親が終わるときの召喚を比較する。
+func _initialize() -> void:
+	data = Loader.load_all()
+	var first := _observe(false, 0)
+	var delayed := _observe(false, 12)
+	var last := _observe(true, 0)
+	_check(first >= 0 and delayed > first, "子の wait_time だけ出現が遅くなる")
+	_check(first >= 0 and last > first, "next_last は親の最初のコマでは出ない")
+	print("check_classic_chain_summon: 成功 %d、失敗 %d" % [passed, failed])
+	quit(1 if failed else 0)
+
+
+# 個別の失敗を記録し、別経路も続けて調べる。
+func _check(ok: bool, label: String) -> void:
+	if ok:
+		passed += 1
+	else:
+		failed += 1
+		print("失敗：", label)
+
+
+# 当たり判定のない静止弾を親にして、標的の体格や命中率の影響を受けないようにする。
+func _battle(last: bool, delay: int) -> Sim:
+	var parent := {"func": "missile", "special": true, "check": 320, "range": 320, "speed": 0, "time": 8, "damage": -2}
+	parent["next" if last else "next3"] = ["child"]
+	parent["next_last" if last else "next_first"] = true
+	var child := {"func": "summon", "add2": "chain_a, chain_b", "wait_time": delay, "summon_level": 50, "rush": 2}
+	var skill := {"name": "連鎖召喚試験", "kind": "classic", "entry": "start", "parts": {"start": parent, "child": child}}
+	var units: Dictionary = data.units.duplicate(true)
+	units["caller"] = data.units.archer.merged({"hp": 1000, "atk": 0, "speed": 0.0, "summon_max": 2}, true)
+	for id in ["chain_a", "chain_b"]:
+		units[id] = data.units.soldier.merged({"speed": 0.0, "growth": {"hp": 10}}, true)
+	units["target"] = data.units.soldier.merged({"hp": 100000, "atk": 0, "speed": 0.0}, true)
+	var board := Map.new()
+	board.setup(Map.blank_dict(28, 24), data.terrains, data.rules, data.objects)
+	var squads := [
+		{"team": 0, "leader": "caller", "leader_level": 10, "x": 6, "y": 8, "facing": [1, 0], "hold": true,
+			"troops": [], "leader_skill": skill, "leader_classic": Classic.resolve(skill, "chain", {"chain": skill})},
+		{"team": 1, "leader": "target", "x": 12, "y": 8, "facing": [-1, 0], "hold": true, "troops": []},
+	]
+	var stage := {"_owners": ["side_a", "side_b"], "_attack_team": 0, "squads": squads,
+		"_growth_rules": Growth.rules_with({"exp": 100000000, "exp_mul": 1.0, "level_max": 10})}
+	var sim := Sim.new()
+	var rules: Dictionary = data.rules.duplicate(true)
+	rules["vt"] = {"attack_ai": ["auto", "auto"]}
+	sim.setup(board, stage, units, rules, 53, [], Effects.effects_v2(data.effects), data.move_types)
+	sim.set_auto(0, false)
+	sim.set_auto(1, false)
+	return sim
+
+
+# rush を二重に展開した場合も検出できるよう、最初の召喚後も戦闘を進める。
+func _observe(last: bool, delay: int) -> int:
+	var sim := _battle(last, delay)
+	var caster: int = sim.squad_leader[sim.stage_squad_ids[0]]
+	var start: int = sim.n
+	var first := -1
+	for tick in 180:
+		sim.step()
+		if first < 0 and sim.n > start:
+			first = tick
+	var label := "%s 待ち%d " % ["next_last" if last else "next3", delay]
+	_check(sim.n == start + 2, label + "子の rush と術者の召喚上限で2体")
+	for i in range(start, mini(sim.n, start + 2)):
+		var kind: int = sim.utype[i]
+		_check(i < sim.summon_sources.size() and sim.summon_sources[i] == caster and sim.team[i] == 0, label + "術者を継承")
+		_check(sim.type_ids[kind] in ["chain_a", "chain_b"], label + "子の add2 から選択")
+		var hp: float = Growth.stats_at(sim.types[kind], 5, {}, sim._classic_growth_rules).hp
+		_check(hp > float(sim.types[kind].hp) and is_equal_approx(sim.max_hp[i], hp), label + "術者レベル10の50%でレベル5")
+	return first

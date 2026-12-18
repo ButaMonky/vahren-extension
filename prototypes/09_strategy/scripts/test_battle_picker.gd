@@ -17,6 +17,8 @@ const StageCache := preload("res://scripts/test_battle_stage_cache.gd")
 const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 const UnitProfilePanel := preload("res://scripts/unit_profile_panel.gd")
 const SquadBuilder := preload("res://scripts/test_battle_squads.gd")
+const RetreatOptions := preload("res://scripts/test_battle_retreat.gd")
+const AttackOptions := preload("res://scripts/test_battle_attack_ai.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const ClassicShare := preload("res://scripts/classic_share.gd")
 const SELF_SCENE := "res://scenes/test_battle_picker.tscn"
@@ -52,6 +54,11 @@ var _trees: Array[Tree] = []
 var _count := SpinBox.new()
 var _seconds := SpinBox.new()   # 戦闘時間（秒）
 var _saved_seconds := 0         # 前に自分で選んだ戦闘時間（同じ舞台で、舞台の既定と違うときだけ。#2133）
+# 添字は部隊編成と同じく 0 が味方、1 が敵。舞台の既定値は読込後に確定する。
+var _retreat_destinations: Array[CheckBox] = [CheckBox.new(), CheckBox.new()]
+var _pending_options: Dictionary = {}   # 同じ舞台の読込完了まで、撤退条件と攻撃AIの選択を保留
+var _attack_ai: Array[OptionButton] = [OptionButton.new(), OptionButton.new()]
+var _disable_unit_retreat := CheckBox.new()
 var _status := Label.new()
 
 
@@ -76,6 +83,8 @@ func _ready() -> void:
 	_build()
 	if saved.get("teams") is Array and saved.get("stage_file") == stage_file:
 		_pending_teams = saved.teams
+	if saved.get("stage_file") == stage_file:
+		_pending_options = saved
 	# 前の戦闘時間は、同じ舞台で、その時の舞台の既定から自分で変えていたときだけ使う（#2133）。
 	#   そうでなければ、舞台を読み終えた所で舞台の time_limit_sec（無ければ既定の秒数）にする。
 	var saved_seconds := BattleTime.authored_seconds(saved.get("seconds"))
@@ -149,6 +158,30 @@ func _build() -> void:
 	_start_button.pressed.connect(_start_battle)
 	top.add_child(_start_button)
 	top.add_child(_status)
+	# 戦力差による全軍撤退は陣営ごと、HP低下による個人の逃走は両軍共通。
+	var retreat_row := HBoxContainer.new()
+	retreat_row.add_theme_constant_override("separation", 16)
+	rows.add_child(retreat_row)
+	retreat_row.add_child(_text("全軍撤退（戦力差）"))
+	_retreat_destinations[0].text = "味方の退却先あり"
+	_retreat_destinations[1].text = "敵の退却先あり"
+	for box: CheckBox in _retreat_destinations:
+		box.tooltip_text = "外すと、この陣営は戦力差で全軍撤退しません。"
+		retreat_row.add_child(box)
+	_disable_unit_retreat.text = "個人の逃走を無効化（HP低下・両軍共通）"
+	retreat_row.add_child(_disable_unit_retreat)
+	# 攻撃技の使用判断は隊列の移動や撤退の条件とは別に選ぶ。
+	var attack_row := HBoxContainer.new()
+	attack_row.add_theme_constant_override("separation", 12)
+	rows.add_child(attack_row)
+	attack_row.add_child(_text("攻撃AI"))
+	for team in _attack_ai.size():
+		attack_row.add_child(_text("味方" if team == 0 else "敵"))
+		var choice := _attack_ai[team]
+		for label: String in AttackOptions.LABELS:
+			choice.add_item(label)
+		choice.tooltip_text = "攻撃の必殺技を使う判断を選びます。慎重では使用者のHPが半分未満になるまで待ちます。\nCキーで切り替える青軍の部隊指揮や、撤退条件には影響しません。"
+		attack_row.add_child(choice)
 	# 下：兵種の一覧 | 情報パネル | 味方 | 敵
 	var cols := HBoxContainer.new()
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -186,11 +219,7 @@ func _team_column(team: int) -> Control:
 	tree.hide_root = true
 	tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tree.item_selected.connect(func() -> void: _show_tree_unit(team))
-	# 右クリックでその行を外す（隊長の行なら部隊ごと）。
-	tree.allow_rmb_select = true
-	tree.item_mouse_selected.connect(func(_at: Vector2, button: int) -> void:
-		if button == MOUSE_BUTTON_RIGHT:
-			_remove_row(team))
+	tree.gui_input.connect(_team_input.bind(team))
 	box.add_child(tree)
 	_trees.append(tree)
 	return box
@@ -213,6 +242,19 @@ func _stage_files() -> PackedStringArray:
 
 # 戦場のファイルを読む。覚えていればすぐ使い、無ければ裏で読む（wait なら読み終わるまで待つ。試験・道具用）。
 func _load_stage(file: String, wait := false) -> void:
+	# 前の舞台の読込が終わる前に切り替えた場合も、復元待ちの編成や条件を持ち越さない。
+	if file != stage_file:
+		_pending_teams = null
+		_pending_options = {}
+		_saved_seconds = 0
+	for choice: OptionButton in _attack_ai:
+		choice.disabled = true
+		choice.select(0)
+	for box: CheckBox in _retreat_destinations:
+		box.disabled = true
+		box.button_pressed = false
+	_disable_unit_retreat.disabled = true
+	_disable_unit_retreat.button_pressed = false
 	stage_file = file
 	for i in _stage_pick.item_count:
 		if _stage_pick.get_item_text(i) == file:
@@ -246,6 +288,18 @@ func _apply_loaded(loaded: Dictionary) -> void:
 	attributes = loaded.get("attributes", {})
 	StageCache.remember({"file": loaded.file, "time": loaded.time, "stage": stage, "units": units, "attributes": attributes})
 	_profile.face_colorkey = stage.get("face_colorkey")
+	# キャッシュから読んだ場合も、裏で読んだ場合もここで同じ舞台の選択を一度だけ戻す。
+	var destinations := RetreatOptions.destinations(stage, _pending_options)
+	var modes := AttackOptions.modes(_pending_options)
+	for team in _attack_ai.size():
+		_attack_ai[team].select(AttackOptions.MODES.find(modes[team]))
+		_attack_ai[team].disabled = false
+	for team in _retreat_destinations.size():
+		_retreat_destinations[team].button_pressed = destinations[team]
+		_retreat_destinations[team].disabled = false
+	_disable_unit_retreat.button_pressed = _pending_options.get("disable_unit_retreat", false) == true
+	_disable_unit_retreat.disabled = false
+	_pending_options = {}
 	_seconds.value = _saved_seconds if _saved_seconds > 0 else stage_seconds(stage)
 	_saved_seconds = 0
 	_status.text = "　兵種 %d" % units.size() if not stage.is_empty() else "　読めませんでした：" + stage_file
@@ -340,9 +394,25 @@ func _add_troop(team: int) -> void:
 	_refresh_teams()
 
 
+# 選択済みの行でも右クリックを拾い、空白では何もしない。
+# Tree の入力処理中に clear できないので、押した行を覚えて処理後に外す。
+func _team_input(event: InputEvent, team: int) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		var tree := _trees[team]
+		var item := tree.get_item_at_position(event.position)
+		if item != null:
+			tree.accept_event()
+			_remove_item.call_deferred(team, item)
+
+
+# 「外す」ボタンは選択中の行を対象にする。
 func _remove_row(team: int) -> void:
-	var item := _trees[team].get_selected()
-	if item == null:
+	_remove_item(team, _trees[team].get_selected())
+
+
+# 更新済みの古い行は無視し、隊長なら部隊ごと、部下ならその行だけ外す。
+func _remove_item(team: int, item: TreeItem) -> void:
+	if not is_instance_valid(item):
 		return
 	var meta: Array = item.get_metadata(0)
 	var squads: Array = teams[team]
@@ -392,7 +462,13 @@ func _start_battle() -> void:
 	var battle := SquadBuilder.battle_stage(stage, teams)
 	battle[BattleTime.RULE_FIELD] = int(_seconds.value)
 	var setup := {"stage_file": stage_file, "teams": teams.duplicate(true), "seconds": int(_seconds.value),
-		"seconds_default": stage_seconds(stage)}
+		"seconds_default": stage_seconds(stage),
+		"attack_ai": [AttackOptions.MODES[_attack_ai[0].selected], AttackOptions.MODES[_attack_ai[1].selected]],
+		"retreat_destinations": [_retreat_destinations[0].button_pressed, _retreat_destinations[1].button_pressed],
+		"disable_unit_retreat": _disable_unit_retreat.button_pressed}
+	# 再戦用の戦場と編成の保存に同じ選択を使い、読み込み済みのひな形は変更しない。
+	RetreatOptions.apply(battle, setup)
+	AttackOptions.apply(battle, setup)
 	var file := FileAccess.open(REMEMBER, FileAccess.WRITE)
 	if file != null:
 		file.store_string(JSON.stringify(setup))
