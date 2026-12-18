@@ -404,7 +404,8 @@ func _collect_dialogue_frames(frame: Dictionary, result: Array[Dictionary]) -> v
 	var pose: Dictionary = frame.pose
 	var children := {}
 	for child: Dictionary in frame.children:
-		if child.id is String:
+		# シーンチェンジの前の場面は見せない子画面なので、台詞の履歴に数えない。
+		if child.id is String and not child.get("hidden", false):
 			children[child.id] = child.frame
 	for layer: Dictionary in pose.order:
 		if layer.kind == "text":
@@ -450,7 +451,7 @@ func _dialogue_has_ink(frame: Dictionary) -> bool:
 func _composition_frame(fragment: Dictionary, child: Dictionary) -> Dictionary:
 	return {"id":fragment.get("trail_key", fragment.id), "shot":fragment.shot, "frame":child,
 		"mask":fragment.mask, "opacity":fragment.opacity, "placement":fragment.placement, "blend":fragment.blend,
-		"outline":fragment.get("outline", {}), "filters":fragment.get("filters", [])}
+		"outline":fragment.get("outline", {}), "filters":fragment.get("filters", []), "hidden":fragment.get("hidden", false)}
 
 
 func _visible_portrait_surface(frame: Dictionary) -> bool:
@@ -1739,10 +1740,23 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			dirty = true
 		_sync_outline(output, surface, resolution, stroke)
-		dirty = _sync_composition_filters(output, surface, item.get("filters", []), resolution) or dirty
+		output.visible = not item.get("hidden", false)
+		dirty = _sync_composition_filters(output, surface, _with_scene_before(item.get("filters", [])), resolution) or dirty
 	for id in retiring:
 		_drop_composition(id)
 	return dirty
+
+
+# シーンチェンジの項目に、前の場面の子画面の絵を渡す（前の場面は同じ並びの先に作ってある）。
+func _with_scene_before(items: Array) -> Array:
+	var result := []
+	for item: Dictionary in items:
+		if item.has("before_id"):
+			var surface: SubViewport = _compositions.get(item.before_id)
+			item = item.duplicate()
+			item.before = surface.get_texture() if surface != null else null
+		result.append(item)
+	return result
 
 
 # フィルタオブジェクトの効果を、上の段をまとめた子画面の絵全体に掛ける（物に付けた効果と同じ仕組み）。
@@ -1840,7 +1854,7 @@ func _resize_composition_tree(resolution: Vector2i) -> void:
 		_resize_surface(surface, resolution)
 		surface.get_child(0)._resize_composition_tree(resolution)
 		_sync_outline(output, surface, resolution, output.get_meta(&"outline", {}))
-		_sync_composition_filters(output, surface, output.get_meta(&"filter_items", []), resolution)
+		_sync_composition_filters(output, surface, _with_scene_before(output.get_meta(&"filter_items", [])), resolution)
 
 
 func _on_resize() -> void:
