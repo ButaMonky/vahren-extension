@@ -1213,7 +1213,7 @@ private:
 	bool army_march_step(Unit &u);
 	float army_march_left(const Unit &u) const;
 	// cavalry_range（#2425、battle_move_style.cpp）。陣営ごとの「距離を保つ動きを止める」印（原作 管理者 +0xAA）と、
-	//   最初の自軍の戦力（原作 +0xAC）。途中保存には入れない（次の見直しで決め直す。それまでは止める側＝ふつうに戦う）。
+	//   最初の自軍の戦力（原作 +0xAC）。army_cav_base は途中保存に入れる（版35の末尾）。army_cav_off は入れない（次の見直しで決め直す。それまでは止める側＝ふつうに戦う）。
 	std::array<bool, 4> army_cav_off{true, true, true, true};
 	std::array<float, 4> army_cav_base{};
 	void update_army_cavalry();

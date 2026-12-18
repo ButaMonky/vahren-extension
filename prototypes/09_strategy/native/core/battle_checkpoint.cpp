@@ -330,6 +330,9 @@ struct BattleCheckpoint {
 		}
 		if (io.version >= 34) io(b.classic_lua_graphs, b.classic_lua_parts);
 		if (io.version >= 35) io(b.classic_summon_orders);   // 召喚の光が着くのを待つ注文（#2243）
+		// 軍の印の元になる最初の自軍の戦力（cavalry_range、#2425）。版35の末尾に足しただけ（版は上げない）。
+		//   これが無い古い版35の保存は、読む量が足りず「読めない」で失敗する（残りバイトの検査）。
+		if (io.version >= 35) io(b.army_cav_base);
 	}
 
 	struct Writer {
@@ -468,7 +471,8 @@ struct BattleCheckpoint {
 				|| b.winner < -1 || b.winner > 2 || b.rules.tick_rate < 1
 				|| b.rules.tick_rate > 1000 || b.rules.retarget_interval_ticks < 1
 				|| b.deadline_override < -1 || b.deadline_override > std::max(b.rules.time_limit_ticks, 3600 * b.rules.tick_rate)
-				|| (b.rng.inc & 1) == 0 || b.extra.size() > 40) return false;   // 追加の動き方は 40 まで（#1940、battle_sim.gd の MAX_MOVE_TYPES）
+				|| (b.rng.inc & 1) == 0 || b.extra.size() > 40) return false;
+		for (float base : b.army_cav_base) if (!std::isfinite(base) || base < 0.0f) return false;   // 追加の動き方は 40 まで（#1940、battle_sim.gd の MAX_MOVE_TYPES）
 		const size_t cells = static_cast<size_t>(b.W) * b.H;
 		auto grid = [cells](const auto &values) { return values.size() == cells; };
 		auto optional_grid = [&](const auto &values) { return values.empty() || grid(values); };

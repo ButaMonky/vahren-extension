@@ -66,3 +66,9 @@
 - 未確認：戦場 +0x1EED40 と管理者 +0x18 の組み合わせ（攻城戦の守り側の印と見られる。Ex は野戦として 0 扱い）、追跡ポインタ +0x186BC の種類 2・種類 1 で定義 +0xE8 ＝ 0 の別の分岐、不成立時の「先頭の技が func 1 か +0x26D ≠ 0 なら下がる先を消す」分岐の細部、X の「区分 1 で UnitDef +0xE8 ≠ 0」（Ex は近接だけを X にした）、G +0x1EF244 の分岐（敵の平均体力 0.9 未満で使わない。入れていない）、+0x1A8 を探す回に「= 1」にするか（資料どおり = 1 にした）、全員が cavalry_range の兵の場合。
 - 書き出し（作者 PC の export_battle.py、別作業）：dat の `cavalry_range` は、兵種の定義の辞書に同じ名前 `cavalry_range`（数、px のまま）で入れれば使われる。class と unit の継承は書き出し側で解決する（研究 §AI の字句集計では unit の直接指定 1・同型の親から 13）。
 - 試験：新しい core_tests/cavalry_range_test 25件成功（遠ければ立ち止まる・近ければ escape_run×2 下がる・等号は下がる・被弾の残り 144〜151 と中の下がり・端では下がらない・命令の回の +100・1マス歩くまで止まらない・manual／人の陣営／決まり off で無効・軍の印・動かして敵の手前 7.4 マスで止まる（切れば 0.7 マスまで寄る）・途中保存の往復）。run_all 成功 15・失敗 1（召喚の既存の失敗のみ）。Godot：check_classic_* 全部・check_issue_1813_move_style・check_determinism・check_switch・check_strategy・check_move_types・check_climb・check_effects・check_terrain_effects を回し、照合値は全部変わらず、leaked・resources still in use・SCRIPT ERROR なし。check_classic_pair_next の「黒の加算」1件は変更前の .so でも同じく失敗（既存）。
+- 独立レビューの指摘を直した点（⑤）：
+  - 最初の自軍の戦力 `army_cav_base`（4陣営分）を途中保存に入れた（版35の末尾に足しただけ、版は上げない）。`army_cav_off` は入れない（次の見直しで決め直す。仮のまま）。
+  - 古い版35の保存（`UnitMoveState` の4欄・`army_cav_base` が無い形）は、読む量が足りず読み込みの「残りバイトの検査」で失敗する（落ちない）。試験で、末尾の確かめ値を付け直した短い保存が「読めない」になることを確認。
+  - 軍の印が「使わない」に変わったあと `cav_stop` が残る件：`move_classic` で `cavalry_applies` が偽なら `cav_stop` を消してふつうに動く。
+  - `cavalry_hurt` は `cavalry_range` の無い兵にも `hit_frames`・`engage` を足す（軍の印の「戦いが始まった」判定に全員分が要るため）。コメントに明記。
+  - 試験を追加（cavalry_range_test 45件成功）：`cav_walk` が歩けなくても 2 秒で消える、軍の印の境目（0.4・c＝0.6・比 0.5／3.5 の両端と外側）、被弾の余り（前の残りが非0）、下がった後に寄り直さない、途中保存の往復に `cav_walk`・`army_cav_base`。

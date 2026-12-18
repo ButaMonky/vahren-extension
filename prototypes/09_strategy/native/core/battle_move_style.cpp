@@ -162,7 +162,12 @@ void Battle::move_classic(Unit &u, Squad &sq, int tgt) {
 		if (u.pos.distance_to(m.escape_to) * CLASSIC_PX >= p.escape_stop_px) move_to(u, m.escape_to, 1.0f);
 		return;   // 下がる先に着いたら、次に決め直すまで待つ
 	}
-	if (m.cav_stop) return;   // cavalry_range：距離を保つため、次の部隊の命令まで立ち止まる
+	if (m.cav_stop) {
+		// cavalry_range：距離を保つため、次の部隊の命令まで立ち止まる。ただし軍の印が「使わない」に変わった等で
+		//   もう働かない（cavalry_applies が偽）なら、残っていた止まりを消してふつうに動く。
+		if (cavalry_applies(u, sq, u)) return;   // 狙いの生死は見ない条件だけ使うので、自分を渡す
+		m.cav_stop = false;
+	}
 	if (sq.leader == u.id && sq.mv.regroup) return;   // 組み直しの間、中心は待つ（兵は隊列の位置へ戻る）
 	// 軍の作戦の進み方（#2425 ②）：自分の枠へ自分の速さで歩く。着いた後はその場で待つ（原作は次の命令まで動かない）。
 	if (u.mv.marching) {
@@ -378,7 +383,9 @@ void Battle::cavalry_order(Squad &sq) {
 	}
 }
 
-// 撃たれて生き残ったとき（原作 0x57842B）：被弾の残りを 144 +（前の残り を 8 で割った余り）コマにし、戦いの数えを 1 足す。
+// 撃たれて生き残ったとき（原作 0x57842B）：cavalry_range の無い兵にも hit_frames と engage を足す。
+//   engage は軍の印の「戦いが始まった」判定（自軍の全員の平均）に全員分が要るため。hit_frames は cavalry_range の無い兵では使われないだけ。
+// 被弾の残りを 144 +（前の残り を 8 で割った余り）コマにし、戦いの数えを 1 足す。
 void Battle::cavalry_hurt(Unit &o) {
 	if (!rules.vt.cavalry_range || !o.alive || o.hp <= 0.0f) return;
 	const int before = (int)o.mv.hit_frames;
