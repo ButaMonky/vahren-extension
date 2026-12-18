@@ -514,8 +514,9 @@ var _last_native_tick := 0
 func setup(p_sim, stage: Dictionary) -> void:
 	_sim_ref = weakref(p_sim)
 	var attacker: Variant = stage.get("_attack_team")
-	if attacker is int and (attacker == 0 or attacker == 1):
-		attack_team = attacker
+	# JSON 経由だと 1.0 のような小数で来るので、battle_sim と同じく int() にそろえる。
+	if (attacker is int or attacker is float) and (int(attacker) == 0 or int(attacker) == 1):
+		attack_team = int(attacker)
 	var raw: Variant = stage.get(FIELD)
 	var level: Variant = stage.get(DIFFICULTY_FIELD, 0)
 	if level is int or level is float:
@@ -769,7 +770,8 @@ func _show_says(rows: Variant) -> void:
 		var unit: int = int(row[0])
 		if unit < 0 or unit >= sim.n or sim.alive[unit] == 0:
 			continue
-		sim.view_events.append(sim.line_event(String(row[1]), unit))
+		# 既存の台詞と同じ _line_for を通す（顔絵・表示の長さ btl_msgtime が付く）。
+		sim.view_events.append(sim._line_for(String(row[1]), unit))
 		count += 1
 
 
