@@ -24,6 +24,7 @@ const STROKE_X := preload("res://shaders/cutscene_object_filter_stroke_x.gdshade
 const STROKE := preload("res://shaders/cutscene_object_filter_stroke.gdshader")
 const WARP := preload("res://shaders/cutscene_object_filter_warp.gdshader")
 const MASK := preload("res://shaders/cutscene_object_filter_mask.gdshader")
+const NOISE := preload("res://shaders/cutscene_object_filter_noise.gdshader")
 const Figure := preload("cutscene_figure.gd")
 # 1段で済む、形や画素の並びを変える効果。値は _shape で決める。
 const SHAPED := {
@@ -48,6 +49,11 @@ const SHAPED := {
 	"インターレース解除": WARP,
 	"マスク": MASK,
 	"ワイプ": MASK,
+	"ノイズ": NOISE,
+	"揺らぎ": NOISE,
+	"ディスプレイスメントマップ": preload("res://shaders/cutscene_object_filter_displace.gdshader"),
+	"万華鏡": preload("res://shaders/cutscene_object_filter_kaleido.gdshader"),
+	"画像合成": preload("res://shaders/cutscene_object_filter_overlay.gdshader"),
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -68,9 +74,17 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"ぼかし", "境界ぼかし", "方向ブラー", "放射ブラー", "レンズブラー", "拡散光", "発光", "グロー", "閃光", "ライト",
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
-	"領域拡張", "インターレース解除", "マスク", "ワイプ"]
+	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成"]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const WIPE_KINDS := ["ワイプ(円)", "ワイプ(四角)", "ワイプ(星型)", "ワイプ(ハート)", "ワイプ(縦)", "ワイプ(横)", "ワイプ(時計)"]
+const NOISE_BLENDS := ["アルファ値と乗算", "明るさと乗算", "RGB毎に乗算"]
+const NOISE_TYPES := ["Type1", "Type2", "Type3", "Type4", "Type5", "Type6", "Type7", "Type8"]
+# ノイズの種類ごとの模様の重ね数（本体の式は分からないので、種類ごとに細かさを変えて似せる）。
+const NOISE_OCTAVES := [1, 2, 3, 4, 5, 6, 3, 4]
+const DISPLACE_MODES := ["移動変形", "拡大変形", "回転変形"]
+const PLACEMENTS := ["左寄せ[上]", "中央揃え[上]", "右寄せ[上]", "左寄せ[中]", "中央揃え[中]", "右寄せ[中]", "左寄せ[下]",
+	"中央揃え[下]", "右寄せ[下]"]
+const OVERLAY_BLENDS := ["色情報を上書き", "輝度をアルファ値として乗算", "輝度をアルファ値として上書き", "後方から合成", "前方から合成"]
 const MIRROR_SIDES := ["上側", "下側", "左側", "右側"]
 const SHIFT_KINDS := ["赤緑A", "赤青A", "緑青A", "赤緑B", "赤青B", "緑青B", "スペクトル"]
 const COLOR_SPACES := ["YUV", "OKLAB"]
@@ -604,7 +618,110 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			parameters.merge(_mask(item, _rect_now))
 		"ワイプ":
 			parameters.merge(_wipe(item, _rect_now, _time, _length))
+		"ノイズ":
+			parameters.merge(_noise(item, _time))
+		"揺らぎ":
+			parameters.merge(_sway(item, _time))
+		"ディスプレイスメントマップ":
+			parameters.merge(_displace(item, _rect_now))
+		"万華鏡":
+			parameters.merge(_kaleido(item, _rect_now))
+		"画像合成":
+			parameters.merge(_overlay(item))
 	return parameters
+
+
+# ノイズ：模様を透明度（または明るさ・赤緑青ごと）に掛ける。強さが 200 以上かしきい値が 100 なら全部 0 を掛ける。
+static func _noise(item: Dictionary, age: float) -> Dictionary:
+	var kind := _choice(item, "ノイズの種類", NOISE_TYPES)
+	# Type7 は模様の大きさと流れる速さが半分になる。
+	var slow := 0.5 if kind == 6 else 1.0
+	var strength := number(item, "filter_30_01") / 100.0
+	var threshold := number(item, "filter_30_08") / 100.0
+	return {"mode": 0, "blend": _choice(item, "合成モード", NOISE_BLENDS), "strength": strength, "threshold": threshold,
+		"cleared": strength >= 2.0 or threshold >= 1.0, "clock": age, "octaves": NOISE_OCTAVES[kind],
+		"period": Vector2(number(item, "filter_30_05"), number(item, "filter_30_06")) * slow,
+		"drift": Vector2(number(item, "filter_30_02"), number(item, "filter_30_03")) * slow,
+		"change": number(item, "filter_30_04"), "swirl": number(item, "filter_30_07"),
+		"seed_offset": _seed_offset(number(item, "filter_30_09"))}
+
+
+# 揺らぎ（AviUtl2 のスクリプトと同じく、幅の大きさの粒のノイズ（Type8）で、最大で強さの画素だけ絵をずらす）。
+static func _sway(item: Dictionary, age: float) -> Dictionary:
+	return {"mode": 1, "clock": age, "octaves": NOISE_OCTAVES[7], "period": Vector2.ONE * 50.0 / maxf(number(item, "effect_42_02"), 1.0),
+		"drift": Vector2(number(item, "effect_42_04"), number(item, "effect_42_05")), "change": number(item, "effect_42_03"),
+		"swirl": number(item, "effect_42_06"), "reach": Vector2.ONE * number(item, "effect_42_01"), "seed_offset": Vector2.ZERO}
+
+
+static func _seed_offset(seed: float) -> Vector2:
+	return Vector2(fposmod(seed * 12.9898, 997.0), fposmod(seed * 78.233, 991.0))
+
+
+# ディスプレイスメントマップ：図形の濃い所だけ、ずらす・広げる・回す。
+static func _displace(item: Dictionary, rect: Rect2) -> Dictionary:
+	var invert := bool(option(item, "マップの反転"))
+	var fit := bool(option(item, "元のサイズに合わせる"))
+	var aspect := number(item, "filter_24_06") / 100.0
+	var place := _figure_place(number(item, "filter_24_05"), aspect, number(item, "filter_24_07"), fit, rect)
+	var still := {"mode": 0, "move": Vector2.ZERO, "invert": false, "figure_size": Vector2.ZERO}
+	if (place.is_empty() and not invert) or (not fit and absf(aspect) >= 1.0):
+		return still
+	if place.is_empty():
+		place = [Vector2.ZERO, Vector2.ZERO]
+	var zoom := number(item, "filter_24_10") / 100.0
+	var zoom_aspect := number(item, "filter_24_11") / 100.0
+	return {"mode": _choice(item, "変形方法", DISPLACE_MODES), "invert": invert,
+		"figure": _figure_texture(String(option(item, "マップの種類")), place[0]) if place[0].x >= 1.0 else null,
+		"figure_size": place[0], "blur": place[1], "figure_clamp": bool(option(item, "マップの領域外を境界色とする")),
+		"center": rect.get_center() + Vector2(number(item, "filter_24_01"), number(item, "filter_24_02")),
+		"angle": deg_to_rad(number(item, "filter_24_04")),
+		"move": Vector2(number(item, "filter_24_08"), number(item, "filter_24_09")),
+		"zoom": zoom * Vector2(1.0 - maxf(zoom_aspect, 0.0), 1.0 + minf(zoom_aspect, 0.0)),
+		"turn": deg_to_rad(number(item, "filter_24_12")), "edge_clamp": bool(option(item, "画像の領域外を境界色とする"))}
+
+
+# 万華鏡の、元の絵から切り出す三角形・並べ方・新しい大きさ（AviUtl2 に付いているスクリプトと同じ）。
+static func _kaleido_layout(item: Dictionary, rect: Rect2) -> Dictionary:
+	var turn := deg_to_rad(number(item, "effect_40_04"))
+	var length := number(item, "effect_40_03")
+	var sides := int(floorf(number(item, "effect_40_05")))
+	sides = clampi(sides - (sides & 1), 4, 50)
+	var depth := clampi(int(floorf(number(item, "effect_40_06"))), 0, 50)
+	var fixed := minf(number(item, "effect_40_07"), 4000.0)
+	var apex := rect.get_center() + Vector2(number(item, "effect_40_01"), number(item, "effect_40_02"))
+	var corner := func(angle: float) -> Vector2: return apex + Vector2(sin(angle), -cos(angle)) * length
+	var leg := fixed / (depth + 1) / 2.0 if fixed > 0.0 else length
+	var size := Vector2.ZERO
+	if leg > 0.0:
+		var tall := ceilf((depth + 1) * leg * cos(PI / sides)) * 2.0
+		size = Vector2(tall if sides & 2 == 0 else ceilf((depth + 1) * leg) * 2.0, tall)
+	var spin := turn if bool(option(item, "回転同期")) else 0.0
+	var whole := size
+	if spin != 0.0:
+		# 回して置くので、回した後に収まる正方形にする。
+		whole = Vector2.ONE * size.length()
+	return {"corner0": apex, "corner1": corner.call(turn + PI * 5.0 / 6.0), "corner2": corner.call(turn + PI * 7.0 / 6.0),
+		"sides": sides, "depth": depth, "leg": leg, "base": leg * sin(PI / sides) * 2.0, "out_size": size, "spin": spin,
+		"rect": Rect2(rect.get_center() - whole * 0.5, whole)}
+
+
+static func _kaleido(item: Dictionary, rect: Rect2) -> Dictionary:
+	var layout := _kaleido_layout(item, rect)
+	layout.erase("rect")
+	layout.merge({"clip": bool(option(item, "領域外を透過")), "circle": bool(option(item, "円形マスク"))})
+	return layout
+
+
+# 画像合成：画像ファイルを物の範囲の中に重ねる。拡大率 0 か画像が無ければ何もしない。
+func _overlay(item: Dictionary) -> Dictionary:
+	var scale := number(item, "filter_26_04") / 100.0
+	var picture := _image(option(item, "画像"))
+	if scale <= 0.0 or picture == null:
+		return {"blend": 0, "looped": false, "image_size": Vector2.ONE, "offset": Vector2.ONE * 1e7}
+	var place := _choice(item, "配置", PLACEMENTS)
+	return {"image": picture, "image_size": picture.get_size(), "scale": scale, "looped": bool(option(item, "ループ画像")),
+		"anchor": Vector2(place % 3, place / 3) * 0.5, "offset": Vector2(number(item, "filter_26_01"), number(item, "filter_26_02")),
+		"blend": _choice(item, "合成モード", OVERLAY_BLENDS)}
 
 
 # 領域拡張の上・下・左・右（物の画素、整数）。
@@ -627,23 +744,29 @@ static func _expand_rect(item: Dictionary, rect: Rect2) -> Rect2:
 static func _mask(item: Dictionary, rect: Rect2) -> Dictionary:
 	var invert := bool(option(item, "マスクの反転"))
 	var fit := bool(option(item, "元のサイズに合わせる"))
-	var size := number(item, "filter_10_05")
-	var aspect := number(item, "filter_10_06") / 100.0
-	var blur := maxf(roundf(number(item, "filter_10_07")), 0.0)
-	var empty := {"mode": 3, "level": 0.0, "invert": invert}
+	var place := _figure_place(number(item, "filter_10_05"), number(item, "filter_10_06") / 100.0,
+		number(item, "filter_10_07"), fit, rect)
+	if place.is_empty():
+		return {"mode": 3, "level": 0.0, "invert": invert}
+	return {"mode": 0, "figure": _figure_texture(String(option(item, "マスクの種類")), place[0]), "invert": invert,
+		"level": 1.0, "figure_clamp": false,
+		"center": rect.get_center() + Vector2(number(item, "filter_10_01"), number(item, "filter_10_02")),
+		"angle": deg_to_rad(number(item, "filter_10_04")), "figure_size": place[0], "blur": place[1]}
+
+
+# マスクとディスプレイスメントマップの図形の大きさとぼかし（物の画素）。図形が無ければ空。
+# 図形はサイズ（縦横比が正なら横、負なら縦が縮む）で、ぼかしで外へ広がる。元のサイズに合わせるなら、
+# ぼかしで広がった図形の絵ごと物の大きさへ伸ばす。
+static func _figure_place(size: float, aspect: float, blur: float, fit: bool, rect: Rect2) -> Array:
 	var figure := size * Vector2(1.0 - maxf(aspect, 0.0), 1.0 + minf(aspect, 0.0))
 	if size < 1.0 or figure.x < 1.0 or figure.y < 1.0 or (fit and not rect.has_area()):
-		return empty
-	var spread := Vector2.ONE * blur
+		return []
+	var spread := Vector2.ONE * maxf(roundf(blur), 0.0)
 	if fit:
-		# ぼかしで広がった図形の絵ごと、物の大きさへ伸ばす。
 		var scale := rect.size / (figure + spread * 2.0)
 		figure *= scale
 		spread *= scale
-	var kind := String(option(item, "マスクの種類"))
-	return {"mode": 0, "figure": _figure_texture(kind, figure), "invert": invert, "level": 1.0,
-		"center": rect.get_center() + Vector2(number(item, "filter_10_01"), number(item, "filter_10_02")),
-		"angle": deg_to_rad(number(item, "filter_10_04")), "figure_size": figure, "blur": spread}
+	return [figure, spread]
 
 
 # ワイプの進み具合（0 で隠れ、1 でそのまま）と、そのときの反転。
@@ -897,6 +1020,8 @@ func _rects(items: Array) -> Array:
 					rect = rect.merge(frame)
 			"領域拡張":
 				rect = _expand_rect(item, rect)
+			"万華鏡":
+				rect = _kaleido_layout(item, rect).rect
 		if not (fixed is bool and fixed):
 			rect = rect.grow_individual(grow.x, grow.y, grow.x, grow.y)
 	rects.append(rect)
