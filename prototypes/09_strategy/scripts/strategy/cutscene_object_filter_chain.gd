@@ -146,6 +146,17 @@ static func active(frame: Dictionary) -> bool:
 	return not effects(frame).is_empty()
 
 
+# 効果の経過秒と長さ。レイヤーに置いたフィルタ効果は、掛ける物ではなく自分の帯の時刻（at・span）で動く。
+func _age(item: Dictionary) -> float:
+	var at: Variant = item.get("at")
+	return float(at) if at is float or at is int else _time
+
+
+func _span(item: Dictionary) -> float:
+	var span: Variant = item.get("span")
+	return float(span) if span is float or span is int else _length
+
+
 # 項目の値。保存に無いときは AviUtl2 の既定値。範囲の外は AviUtl2 と同じく範囲の端に収める。
 static func number(item: Dictionary, key: String) -> float:
 	var spec: Array = Fields.NUMBERS[key]
@@ -594,13 +605,13 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			var reach: float = n.call("filter_23_01")
 			var wave: float = n.call("filter_23_02")
 			parameters.merge({"mode": 4, "vertical": bool(option(item, "縦ラスター")), "amplitude": reach if wave > 0.0 else 0.0,
-				"wavelength": maxf(wave, 1.0), "phase": n.call("filter_23_04") * _time, "bias": n.call("filter_23_03") / 100.0,
+				"wavelength": maxf(wave, 1.0), "phase": n.call("filter_23_04") * _age(item), "bias": n.call("filter_23_03") / 100.0,
 				"random_amplitude": bool(option(item, "ランダム振幅"))})
 		"波紋":
 			var speed: float = n.call("filter_22_06")
 			parameters.merge({"mode": 5, "center": _rect_now.get_center() + Vector2(n.call("filter_22_01"), n.call("filter_22_02")),
 				"amplitude": n.call("filter_22_05") * 0.5, "wavelength": maxf(n.call("filter_22_04") * 2.0, 1.0),
-				"front": speed * _time, "spreading": speed > 0.0, "ripples": maxf(n.call("filter_22_07"), 0.0),
+				"front": speed * _age(item), "spreading": speed > 0.0, "ripples": maxf(n.call("filter_22_07"), 0.0),
 				"gap": maxf(n.call("filter_22_08"), 0.0), "swell": maxf(n.call("filter_22_09"), 0.0)})
 		"極座標変換":
 			var ring := _polar_radii(item, _rect_now)
@@ -623,11 +634,11 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 		"マスク":
 			parameters.merge(_mask(item, _rect_now))
 		"ワイプ":
-			parameters.merge(_wipe(item, _rect_now, _time, _length))
+			parameters.merge(_wipe(item, _rect_now, _age(item), _span(item)))
 		"ノイズ":
-			parameters.merge(_noise(item, _time))
+			parameters.merge(_noise(item, _age(item)))
 		"揺らぎ":
-			parameters.merge(_sway(item, _time))
+			parameters.merge(_sway(item, _age(item)))
 		"ディスプレイスメントマップ":
 			parameters.merge(_displace(item, _rect_now))
 		"万華鏡":
