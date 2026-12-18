@@ -460,7 +460,12 @@ function ai_restore(tape, rows, seq)
 end
 """
 
-var sim                                  # battle_sim.gd（循環の参照を避けるため型を書かない）
+# battle_sim.gd（循環の参照を避けるため型を書かない）。sim もこの係を持つので、強い参照だと互いに離さず
+#   後片付けされない（試験の終わりに「leaked」と出る）。弱い参照（WeakRef）で持ち、読むときに取り出す。
+var _sim_ref: WeakRef = null
+var sim:
+	get:
+		return _sim_ref.get_ref() if _sim_ref != null else null
 var teams: Dictionary = {}               # 陣営 → {"runner": SkillHitLua, "label": 文字, "next_due": 刻み, "text": 台本の本文}
 var moves: Dictionary = {}               # 台本の移動で動いている部隊 → 陣営（着いたら組み込みの作戦に戻す）
 var move_deadlines: Dictionary = {}      # 台本の移動の持ち時間：部隊 → この刻み（sim.tick）で時間切れ。−1 は無制限
@@ -478,7 +483,7 @@ var _last_native_tick := 0
 
 # 戦闘データ stage の ai_scripts を読み、陣営ごとに Lua を用意する（本文はまだ動かさない。構文の誤りはここで知らせる）。
 func setup(p_sim, stage: Dictionary) -> void:
-	sim = p_sim
+	_sim_ref = weakref(p_sim)
 	var raw: Variant = stage.get(FIELD)
 	var level: Variant = stage.get(DIFFICULTY_FIELD, 0)
 	if level is int or level is float:
