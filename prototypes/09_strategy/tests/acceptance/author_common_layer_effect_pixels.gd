@@ -403,4 +403,126 @@ func _common_menu(board: Control, entry: Dictionary) -> int:
 
 # The inherited _index intentionally skips disabled items. Here observing a
 # disabled ordinary menu leaf, and its rejected signal, is a required control.
-func _effect_label_including_disabled(menu: PopupMenu,
+func _effect_label_including_disabled(menu: PopupMenu, label: String) -> int:
+	var index := -1
+	for i: int in menu.item_count:
+		if menu.get_item_text(i) == label:
+			if index >= 0:
+				return -1
+			index = i
+	return index
+
+
+# Do not alter the five P0 comparisons above. Use that same Board, plus its
+# existing image colour row saved OFF by _common_case. Nothing is saved to a project.
+func _common_chain_case(board: Control) -> Dictionary:
+	board.call("select_track",2)
+	board.call("seek",0.3)
+	var canvas := board.get("_canvas") as Control
+	var original: Dictionary = await _common_capture(canvas)
+	if original.is_empty() or not await _common_eye(board,0,true):
+		return {}
+	var colour: Dictionary = await _common_capture(canvas)
+	if colour.is_empty() or _common_changed_pixels(original.target,colour.target,0)<12 \
+			or colour.peer.get_data() != original.peer.get_data() or await _common_menu(board,CASES[3]) != 1:
+		return {}
+	if not await _common_value(board,"effect_25_01",85.0,1):
+		return {}
+	var shadow: Dictionary = await _common_capture(canvas)
+	if shadow.is_empty() or shadow.ink.get_data()!=colour.ink.get_data() \
+			or shadow.peer.get_data()!=colour.peer.get_data() or shadow.opposite.get_data()!=colour.opposite.get_data():
+		return {}
+	var shadow_pixels := _common_changed_pixels(colour.cast,shadow.cast,-1)
+	if shadow_pixels < 12 or not await _common_eye(board,1,false):
+		return {}
+	var after_shadow_off: Dictionary = await _common_capture(canvas)
+	if after_shadow_off.is_empty() or after_shadow_off.target.get_data()!=colour.target.get_data() \
+			or after_shadow_off.peer.get_data()!=colour.peer.get_data():
+		return {}
+	# Existing OFF shadow is preserved while a third row is added. Its disabled
+	# state must not be silently copied into, or switched by, the new operation.
+	var before_outline: Dictionary = board.call("_current").duplicate(true)
+	if await _common_menu(board,CASES[4]) != 1 or not await _common_value(board,"effect_23_01",9.0,2):
+		return {}
+	var current: Dictionary = board.call("_current")
+	var rows: Array = current.get("attached_effects",[])
+	if rows.size()!=3 or rows[0]!=before_outline.attached_effects[0] or rows[1]!=before_outline.attached_effects[1] \
+			or rows[0].properties.filter_00_06!=0.0 or rows[1].enabled or rows[2].filter_name!=COMMON_OUTLINE:
+		return {}
+	var outline: Dictionary = await _common_capture(canvas)
+	if outline.is_empty() or outline.ink.get_data()!=colour.ink.get_data() or outline.peer.get_data()!=colour.peer.get_data():
+		return {}
+	var left := _common_changed_pixels(colour.outline_left,outline.outline_left,1)
+	var right := _common_changed_pixels(colour.outline_right,outline.outline_right,1)
+	if left<12 or right<12 or not await _common_eye(board,2,false):
+		return {}
+	var after_outline_off: Dictionary = await _common_capture(canvas)
+	if after_outline_off.is_empty() or after_outline_off.target.get_data()!=colour.target.get_data() \
+			or after_outline_off.peer.get_data()!=colour.peer.get_data():
+		return {}
+	return {"compatible_active_shape_with_colour":true,"shadow_pixels":shadow_pixels,
+		"outline_left_pixels":left,"outline_right_pixels":right,
+		"off_rows_preserved":true,"peer_unchanged":true}
+
+func _common_eye(board: Control, index: int, expected: bool) -> bool:
+	var heading := board.find_child("StoryEffectHeading_attached_%d" % index,true,false) as Control
+	var eye := heading.get_node_or_null("StoryHeadingVisible") as BaseButton if heading!=null else null
+	if eye==null or eye.disabled or not eye.is_visible_in_tree():
+		return false
+	eye.pressed.emit()
+	await process_frame
+	var selected: Dictionary = board.call("_current")
+	var rows: Array = selected.get("attached_effects",[])
+	return rows.size()>index and rows[index].enabled==expected
+
+func _common_existing_guard(board: Control) -> bool:
+	var seed: Dictionary = board.get("shot").duplicate(true)
+	# It is a valid historical row on an existing PNG, but not in the common three.
+	var older := {"kind":FadeAttached.Filters.EFFECT,"enabled":true}
+	FadeAttached.Filters.initialize(older,"グラデーション")
+	_by_id(seed.tracks,"cc_image")["attached_effects"] = [older]
+	board.call("edit_shot",seed)
+	board.call("select_track",2)
+	board.call("seek",0.3)
+	await process_frame
+	var before: Dictionary = board.get("shot").duplicate(true)
+	if await _common_menu(board,CASES[3])!=0 or board.get("shot")!=before:
+		return false
+	# A direct request cannot bypass the same guard.
+	var target: Dictionary = board.call("_current")
+	var history := int(board.call("get_edit_history").get("position",-1))
+	FadeAttached.append(board,target,COMMON_SHADOW)
+	if board.get("shot")!=before or int(board.call("get_edit_history").get("position",-2))!=history:
+		return false
+	if not await _common_eye(board,0,false):
+		return false
+	var inactive: Dictionary = board.call("_current").duplicate(true).attached_effects[0]
+	if await _common_menu(board,CASES[3])!=1:
+		return false
+	var current: Dictionary = board.call("_current")
+	var rows: Array = current.get("attached_effects",[])
+	if rows.size()!=2 or rows[0]!=inactive or rows[0].enabled or rows[1].filter_name!=COMMON_SHADOW:
+		return false
+	# Four enabled editing rows are the budget; OFF old rows are not consumed.
+	# Use the same ordinary [+] also here: the official OLD need not expose any candidate API.
+	var bounded: Dictionary = board.get("shot").duplicate(true)
+	var target_rows: Array = _by_id(bounded.tracks,"cc_image").attached_effects
+	for _n: int in 3:
+		target_rows.append(rows[1].duplicate(true))
+	board.call("edit_shot",bounded)
+	board.call("select_track",2)
+	board.call("seek",0.3)
+	await process_frame
+	var four_on: Dictionary = board.get("shot").duplicate(true)
+	if await _common_menu(board,CASES[4])!=0 or board.get("shot")!=four_on or not await _common_eye(board,1,false):
+		return false
+	var three_on: Dictionary = board.get("shot").duplicate(true)
+	var old_rows: Array = _by_id(three_on.tracks,"cc_image").attached_effects
+	if await _common_menu(board,CASES[4])!=1:
+		return false
+	var after: Dictionary = board.get("shot").duplicate(true)
+	var new_rows: Array = _by_id(after.tracks,"cc_image").attached_effects
+	if new_rows.size()!=old_rows.size()+1 or new_rows.back().filter_name!=COMMON_OUTLINE or not new_rows.back().enabled:
+		return false
+	new_rows.pop_back()
+	return after==three_on
