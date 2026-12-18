@@ -177,6 +177,7 @@ var _audio_source_end_jump: Button
 var _audio_source_end_at := -1.0
 # 2つの既知PCM16を配置する同期commitの仮欄だけで使う。素材キャッシュとは別。
 var _provisional_audio_end_owner := ""
+var _audio_end_committing_media := false
 var _canvas: Control
 var _preview_stage: Control
 var _timeline: Timeline
@@ -4528,10 +4529,13 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 			and entries.all(func(item: Dictionary) -> bool: return item.get("direct_pcm16_for_batch_end") == true) \
 			and WavPrepared.resolved(String(entries[0].source)) != WavPrepared.resolved(String(entries[1].source)):
 		_provisional_audio_end_owner = String(primary.id)
+	var previous_audio_end_commit := _audio_end_committing_media
+	_audio_end_committing_media = true
 	select_track(_last_placed)
 	_provisional_audio_end_owner = previous_provisional_owner
 	var label := "素材を帯として追加" if has_audio_or_video else "画像を立ち絵の帯として追加"
 	_changed("PSDを編集できる帯として追加" if has_psd else label, before, true)
+	_audio_end_committing_media = previous_audio_end_commit
 	if first_wave:
 		_rebuild_wav_inspector_after_draw(_wav_inspector_generation, String(primary.id))
 	return true
@@ -10928,6 +10932,8 @@ func _refresh_audio_source_end() -> void:
 		_audio_source_end_info.text = ""
 		_audio_source_end_jump.disabled = true
 		return
+	if hint == null and not source.is_empty() and not _canvas._sounds.has(key):
+		hint = _settled_wav_source_end_metadata(track, key)
 	var length: float = _canvas.audio_source_length(source) if hint == null else float(hint)
 	_audio_source_end_at = -1.0
 	_audio_source_end_jump.disabled = true
@@ -10942,6 +10948,54 @@ func _refresh_audio_source_end() -> void:
 	_audio_source_end_at = minf(at, float(track.end))
 	_audio_source_end_info.text = "音源の終わり　%.3f 秒" % _audio_source_end_at
 	_audio_source_end_jump.disabled = false
+
+
+# 停止中に既存の長尺WAVの終点を見るだけなら、再生用のPCMを構築しない。
+func _settled_wav_source_end_metadata(track: Dictionary, key: String) -> Variant:
+	if _playing or _audio_end_committing_media or _media_import_thread != null or _wav_inspector_waiting \
+			or not _provisional_audio_end_owner.is_empty() or track.get("kind") != "audio" \
+			or track.has("split_group") or track.get("loop", false) or track.get("audio_effects", []) != []:
+		return null
+	var audio_count := 0
+	for item: Dictionary in shot.get("tracks", []):
+		var kind: String = item.get("kind", "")
+		if kind in [Cuts.COMPOSITION, Cuts.FRAME_CLIP, "video", "message_window", "audio_buffer"] \
+				or item.has("voice") or item.has("clear_audio_buffer"):
+			return null
+		if kind == "audio":
+			audio_count += 1
+	if audio_count != 1 or not key.is_absolute_path() or key.begins_with("res://") or key.begins_with("user://"):
+		return null
+	var path := WavPrepared.resolved(key)
+	var normalized := path.to_lower()
+	if key.replace("\\", "/").begins_with("//") or normalized.begins_with("//") \
+			or path.get_extension().to_lower() != "wav" or ResourceLoader.exists(key, "AudioStream"):
+		return null
+	for scheme in ["res://", "user://"]:
+		var base := WavPrepared.resolved(scheme).to_lower().trim_suffix("/")
+		if normalized == base or normalized.begins_with(base + "/"):
+			return null
+	var stamp := FileAccess.get_modified_time(path)
+	var input := FileAccess.open(path, FileAccess.READ)
+	if stamp == 0 or input == null:
+		return null
+	var size := input.get_length()
+	if size <= WavPrepared.WAV_HEADER + WavPrepared.PCM_LIMIT:
+		return null
+	var header := input.get_buffer(WavPrepared.WAV_HEADER)
+	input.close()
+	var info := WavPrepared.new()._single_pcm_info(header, size)
+	if info.is_empty() or FileAccess.get_modified_time(path) != stamp:
+		return null
+	# 開き直して同じサイズとヘッダーを確認し、差し替わった素材は従来の照会へ戻す。
+	var proof := FileAccess.open(path, FileAccess.READ)
+	if proof == null or proof.get_length() != size:
+		return null
+	var confirmed := proof.get_buffer(WavPrepared.WAV_HEADER)
+	proof.close()
+	if confirmed != header or FileAccess.get_modified_time(path) != stamp:
+		return null
+	return float(info.frames) / float(info.rate)
 
 
 # 音と参照演出は、帯の位置を保ったまま元の素材の再生位置を変えられる。
