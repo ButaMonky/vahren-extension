@@ -1,0 +1,285 @@
+# Private #2443 logical comparison; no project saves, real screen or physical device.
+extends SceneTree
+
+const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
+const Preview := preload("res://scripts/strategy/cutscene_preview_canvas.gd")
+const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _fx(title: String) -> Dictionary:
+	var item := {"kind": Filters.EFFECT, "enabled": true}
+	Filters.initialize(item, title)
+	return item
+
+
+func _doc(enabled: bool, ordered: bool) -> Dictionary:
+	var color := _fx("色調補正")
+	color.properties["filter_00_06"] = 0.0
+	color.enabled = enabled
+	var solid := _fx("縁取り")
+	solid.properties["effect_23_01"] = 9.0
+	solid.properties["effect_23_02"] = 0.0
+	solid.filter_options["縁色"] = "55aa22"
+	solid.enabled = enabled
+	var group := {"id":"text_group", "kind":Cuts.GROUP_CONTROL, "start":0.0, "end":2.0, "layer":2,
+		"properties":{"x":24.0,"y":-16.0,"scale":1.25,"layers":3.0}}
+	var caption := {"id":"normal_text", "kind":"text", "start":0.0, "end":2.0, "layer":4,
+		"text_style":{"plain_default": true},
+		"properties":{"text":"RGB sample","text_size":72.0,"x":420.0,"y":430.0,
+			"color":"#cc663388","opacity":0.58},
+		"attached_effects":[color,_fx("グロー"),solid]}
+	var patterned := _fx("縁取り")
+	patterned.filter_options["パターン画像"] = "res://data/strategy/assets/harbor_lantern_keeper.png"
+	var before := {"id":"before_text", "kind":"text", "start":0.0, "end":2.0, "layer":3,
+		"text_style":{"plain_default":true}, "attached_effects":[patterned],
+		"properties":{"text":"Behind the target","text_size":48.0,"x":410.0,"y":425.0,"color":"#2465c0ff"}}
+	var after := {"id":"after_text", "kind":"text", "start":0.0, "end":2.0, "layer":5,
+		"text_style":{"plain_default":true},
+		"properties":{"text":"In front of target","text_size":48.0,"x":430.0,"y":435.0,"color":"#aa3322ff"}}
+	var control := {"id":"shape_guard","kind":"portrait","start":0.0,"end":2.0,"layer":6 if ordered else 1,
+		"source":"res://data/strategy/assets/harbor_lantern_keeper.png",
+		"properties":{"x":950.0,"y":630.0,"scale":0.3,"opacity":1.0},
+		"attached_effects":[_fx("モザイク"),_fx("反転")]}
+	var tracks := [group,before,caption,after,control] if ordered else [control,group,before,caption,after]
+	return {"duration":2.0,"layer_order":"free","tracks":tracks}
+
+
+func _orders(chain) -> Array:
+	var out := []
+	for row: Variant in chain._layout:
+		if row is Array and not row.is_empty():
+			out.append(row[0])
+	return out
+
+
+func _property_exists(object: Object, property: StringName) -> bool:
+	for info: Dictionary in object.get_property_list():
+		if StringName(info.name) == property:
+			return true
+	return false
+
+
+func _text_model(canvas: Control) -> Dictionary:
+	var pose: Dictionary = canvas.get("_pose")
+	var titles := []
+	var seen := {}
+	for frame: Dictionary in pose.get("texts", []):
+		titles.append(frame.id)
+		seen[frame.id] = {"color":frame.pose.color, "matrix":frame.get("group_transform",Transform2D.IDENTITY)}
+	return {"titles": titles,"data":seen}
+
+
+func _check_hosts(canvas: Control, ordered: bool, active: bool) -> bool:
+	if not ordered and not active:
+		return canvas.get("_shared_text_band_layer") == null
+	var mapping := "_ordered_painters" if ordered else "_shared_text_band_painters"
+	var hosts: Dictionary = canvas.get(mapping)
+	if not (hosts.has("before_text") and hosts.has("normal_text") and hosts.has("after_text")):
+		return false
+	var old: Control = hosts.before_text
+	var own: Control = hosts.normal_text
+	var next: Control = hosts.after_text
+	var ranks := [old.z_index,own.z_index,next.z_index] if ordered else [old.get_index(),own.get_index(),next.get_index()]
+	if not (ranks[0] < ranks[1] and ranks[1] < ranks[2]):
+		return false
+	if active:
+		var outputs: Dictionary = canvas.get("_text_filter_outputs")
+		return outputs.size() == 1 and outputs.has("normal_text") and outputs.normal_text.layer.get_parent() == own
+	return true
+
+
+func _check_chain(canvas: Control, result: Dictionary) -> Dictionary:
+	var outputs: Dictionary = canvas.get("_text_filter_outputs")
+	if outputs.size() != 1 or not outputs.has("normal_text"):
+		result.errors.append("only_target_normal_text_must_own_filtered_output")
+		return {}
+	var entry: Dictionary = outputs.normal_text
+	var chain = entry.filters
+	result.text_order = _orders(chain)
+	result.alpha = entry.layer.self_modulate.a
+	var roles := []
+	var saturation := -1.0
+	for pass_: Dictionary in chain._passes:
+		roles.append(pass_.role)
+		if pass_.role == "color":
+			saturation = float(pass_.material.get_shader_parameter("saturation"))
+	result.roles = roles
+	if result.text_order != ["色調補正", "縁取り"] or roles != ["color", "stroke_x", "stroke"] or saturation != 0.0:
+		result.errors.append("actual_existing_filter_order_or_parameters")
+	if not is_equal_approx(result.alpha, 0.58) or not is_equal_approx(float(entry.drawing.pose.opacity),1.0) \
+			or entry.drawing.pose.color != Color("#cc663388") or entry.layer.texture != chain.output \
+			or entry.drawing.get("group_transform", Transform2D.IDENTITY) != Transform2D(Vector2(1.25, 0), Vector2(0, 1.25), Vector2(-216, -151)):
+		result.errors.append("semi_transparent_ink_group_or_output_ownership")
+	return {"root": weakref(chain.root), "chain": weakref(chain),
+		"source":weakref(entry.surface), "layer":weakref(entry.layer)}
+
+
+func _lens_geometry(canvas: Control) -> bool:
+	var old: Transform2D = canvas.call("_stage_view")
+	var t: float = canvas.get("seconds")
+	canvas.set("editor_percent", 50)
+	canvas.call("_on_resize")
+	var now: Transform2D = canvas.call("_stage_view")
+	var outputs: Dictionary = canvas.get("_text_filter_outputs")
+	if not outputs.has("normal_text"):
+		return false
+	var layer: TextureRect = outputs.normal_text.layer
+	return now.x.length() < old.x.length() and canvas.get("seconds") == t \
+		and layer.position.is_equal_approx(now.origin) and layer.size.is_equal_approx(Vector2(1920,1080) * now.x.length())
+
+
+func _set_rows_off(canvas: Control) -> void:
+	# Keep the sampled time, author document and painter group; only the two supported rows turn OFF.
+	var document: Dictionary = canvas.get("shot")
+	for band: Dictionary in document.tracks:
+		if band.id == "normal_text":
+			for item: Dictionary in band.attached_effects:
+				if item.filter_name in ["色調補正","縁取り"]:
+					item.enabled = false
+
+
+func _check_arm(script: Script, arm: String, ordered: bool) -> Dictionary:
+	var canvas: Control = script.new()
+	root.add_child(canvas)
+	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var source := _doc(true, ordered)
+	var result := {"errors": [], "mode": arm, "ordered":ordered}
+	var admission := Cuts.validate(source)
+	if not admission.is_empty():
+		result.errors.append("fixture_validation: " + admission)
+		canvas.free()
+		return result
+	canvas.present(source)
+	canvas.seek(0.65)
+	await process_frame
+	var model := _text_model(canvas)
+	if model.titles != ["before_text","normal_text","after_text"]:
+		result.errors.append("base_text_band_order")
+	if canvas.call("_draw_shared_dialogue") == ordered:
+		result.errors.append("expected_shared_or_ordered_author_route")
+	var base_outputs: Dictionary = canvas.get("_portrait_outputs")
+	var control: Dictionary = base_outputs.get("shape_guard", {})
+	if control.is_empty() or not control.has("filters"):
+		result.errors.append("existing_shape_chain_absent")
+	else:
+		var shape = control.filters
+		if _orders(shape) != ["モザイク", "反転"] or not is_equal_approx(float(shape._time), 0.65):
+			result.errors.append("existing_shape_order_or_clock")
+		result.shape_order = _orders(shape)
+		result.shape_time = shape._time
+	var installed := _property_exists(canvas, &"_text_filter_outputs")
+	result.text_chain_implemented = installed
+	if installed:
+		if not _check_hosts(canvas, ordered, true):
+			result.errors.append("text_crossing_relative_paint_order")
+		var retired := _check_chain(canvas,result)
+		result.lens = _lens_geometry(canvas)
+		if not result.lens:
+			result.errors.append("paused_lens_origin_size_or_clock")
+		_set_rows_off(canvas)
+		canvas.seek(0.65)
+		for _i in 3:
+			await process_frame
+		var remaining: Dictionary = canvas.get("_text_filter_outputs")
+		if not remaining.is_empty() or not _check_hosts(canvas, ordered, false) or _text_model(canvas) != model:
+			result.errors.append("off_must_restore_shared_or_ordered_direct_paint")
+		result.off_retired = not retired.is_empty()
+		for w: WeakRef in retired.values():
+			result.off_retired = result.off_retired and w.get_ref() == null
+		if not result.off_retired:
+			result.errors.append("old_output_source_or_chain_still_alive")
+	canvas.present({"duration":2.0, "tracks":[]})
+	canvas.free()
+	await process_frame
+	return result
+
+
+# Only new text allocations are counted exactly. The optional existing PNG retains its #2460 estimate.
+func _budget(canvas: Control, mixed_image: bool) -> Dictionary:
+	var doc := _doc(true, false)
+	var rows: Array = doc.tracks
+	if not mixed_image:
+		rows.remove_at(0)
+	var first_text: Dictionary = rows.filter(func(track: Dictionary) -> bool: return track.id == "normal_text")[0]
+	var second := first_text.duplicate(true)
+	second.id = "another_loaded_text"
+	second.layer = 7
+	second.properties.y = 700.0
+	rows.append(second)
+	var err := Cuts.validate(doc)
+	if not err.is_empty():
+		return {"error":"budget_fixture_validation: " + err}
+	canvas.present(doc)
+	canvas.seek(0.65)
+	await process_frame
+	var plan := 9 if mixed_image else 8
+	var count: int = canvas.get("_composition_count")
+	var fx: Dictionary = canvas.get("_text_filter_outputs")
+	var actual_text_units := 0
+	var expected_size := Vector2i((Vector2(1920,1080) * sqrt(4.0 / float(plan))).floor())
+	var size_ok := fx.size() == 2
+	for e: Dictionary in fx.values():
+		var touches: Array = e.filters._viewports
+		actual_text_units += 1 + touches.size()
+		if e.surface.size != expected_size:
+			size_ok = false
+		for step: SubViewport in touches:
+			if step.size != expected_size:
+				size_ok = false
+	# Turn off the two supported rows on both text bands without destroying the scene or the PNG.
+	for row: Dictionary in canvas.get("shot").tracks:
+		if row.id in ["normal_text", "another_loaded_text"]:
+			for item: Dictionary in row.attached_effects:
+				if item.filter_name in ["色調補正","縁取り"]:
+					item.enabled = false
+	canvas.seek(0.65)
+	await process_frame
+	var returned: int = canvas.get("_composition_count")
+	var remaining: Dictionary = canvas.get("_text_filter_outputs")
+	var off_ok := returned == (1 if mixed_image else 0) and remaining.is_empty()
+	return {"mixed_image":mixed_image,"plan":plan,"count":count,"expected_text_units":8,
+		"actual_text_units":actual_text_units,"expected_size":[expected_size.x,expected_size.y],
+		"all_text_surfaces_sized_to_budget":size_ok,"after_off_count":returned,
+		"ok": count == plan and actual_text_units == 8 and size_ok and off_ok}
+
+
+func _check_budgets() -> Array:
+	var canvas: Control = Canvas.new()
+	root.add_child(canvas)
+	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var results := [await _budget(canvas, false), await _budget(canvas, true)]
+	canvas.present({"duration":2.0, "tracks":[]})
+	canvas.free()
+	await process_frame
+	return results
+
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	if DisplayServer.get_name() != "headless" or AudioServer.get_driver_name() != "Dummy" \
+			or args not in [PackedStringArray(["--expect-stock"]), PackedStringArray(["--expect-text-chain"])]:
+		print("A_TEXT_CHAIN_HOLD invalid headless model invocation")
+		quit(2)
+		return
+	root.size = Vector2i(1920, 1080)
+	await process_frame
+	var old := args[0] == "--expect-stock"
+	var arms := [await _check_arm(Canvas, "game", false), await _check_arm(Preview, "preview", false),
+		await _check_arm(Canvas, "game", true), await _check_arm(Preview, "preview", true)]
+	for r: Dictionary in arms:
+		if not r.errors.is_empty() or r.text_chain_implemented == old:
+			print("A_TEXT_CHAIN_HOLD ", JSON.stringify({"arms":arms,"model_only":true}))
+			quit(2)
+			return
+	var budgets := [] if old else await _check_budgets()
+	if not old and (budgets.size() != 2 or budgets.any(func(row: Dictionary) -> bool: return not row.get("ok", false))):
+		print("A_TEXT_CHAIN_HOLD ", JSON.stringify({"arms":arms,"budgets":budgets,"model_only":true}))
+		quit(2)
+		return
+	print("A_TEXT_CHAIN_MODEL ", JSON.stringify({"arms":arms,"budgets":budgets,"expected_missing_text_chain":old,
+		"model_only":true,"rendered_pixels":false,"physical_audio":false,"project_save":false}))
+	quit(1 if old else 0)
