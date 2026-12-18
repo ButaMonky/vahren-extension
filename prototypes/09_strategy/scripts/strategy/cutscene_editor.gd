@@ -6320,7 +6320,7 @@ func _rebuild_frame_table() -> void:
 		var key: Array = key_map[entry[1]][entry[2]]
 		item.set_text(0, "%.3f" % entry[0])
 		item.set_text(1, _property_title(entry[1], track.kind, track))
-		item.set_text(2, str(key[1]))
+		item.set_text(2, str(_position_value_for_listing(track, entry[1], key[1])))
 		item.set_text(3, Terms.text("motion." + String(key[2] if key.size() > 2 else "linear")))
 		item.set_metadata(0, entry)
 		if channel == entry[1] and selected_key == entry[2]:
@@ -6557,8 +6557,9 @@ func _rebuild_fields() -> void:
 	for i in keys.size():
 		var at := origin + float(keys[i][0])
 		if _time_in_track(track, at):
-			available[str(i)] = _text_key_label(at, prop, keys[i][1]) if track.kind == "text" \
-				else "%.2f 秒　%s" % [at, str(keys[i][1])]
+			var shown: Variant = _position_value_for_listing(track, prop, keys[i][1])
+			available[str(i)] = _text_key_label(at, prop, shown) if track.kind == "text" \
+				else "%.2f 秒　%s" % [at, str(shown)]
 	if selected_key >= 0 and not available.has(str(selected_key)):
 		selected_key = -1
 	if available.size() < keys.size():
@@ -6591,8 +6592,11 @@ func _rebuild_fields() -> void:
 				_changed("キーの時刻を変更", before), 0.01, &"StoryKeyTime")
 		_value("キーの値", key[1], func(v: Variant):
 			key[1] = v
+			var shown: Variant = _position_value_for_listing(track, prop, v)
 			if track.kind == "text":
-				key_picker.set_item_text(key_picker.selected, _text_key_label(Cuts.key_origin(track) + float(key[0]), prop, v))
+				key_picker.set_item_text(key_picker.selected, _text_key_label(Cuts.key_origin(track) + float(key[0]), prop, shown))
+			elif _position_panel_origin(track, prop) != 0.0:
+				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%s" % [Cuts.key_origin(track) + float(key[0]), str(shown)])
 			elif channel == "pan":
 				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%+.1f" % [Cuts.key_origin(track) + float(key[0]), v])
 			elif channel in ["strength", "silhouette"] or Cuts.is_expression_progress_channel(channel):
@@ -6755,7 +6759,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 				slider.digits = 0
 			var shown := _panel_value(track, prop, float(value))
 			var limits := _panel_limits(track, prop, float(value))
-			var range_px := _property_slider_range(prop, limits, shown)
+			var range_px := _property_slider_range(track, prop, limits, shown)
 			slider.min_value = range_px[0]
 			slider.max_value = range_px[1]
 			slider.allow_lesser = range_px[0] > limits[0]
@@ -6914,11 +6918,28 @@ func _property_row_range(track: Dictionary, prop: String, value: float) -> Array
 	return bounds
 
 
+# 保存と実際の下見を変えず、絶対位置の編集欄だけを舞台中央基準にする。
+func _position_panel_origin(track: Dictionary, prop: String) -> float:
+	if prop not in ["x", "y"]:
+		return 0.0
+	var kind: String = track.get("kind", "")
+	if kind not in ["portrait", "text"] and not (kind == Cuts.FRAME_CLIP and track.has("figure") \
+			and not track.has("frame_source")):
+		return 0.0
+	return (Cuts.STAGE_SIZE.x if prop == "x" else Cuts.STAGE_SIZE.y) * 0.5
+
+
+func _position_value_for_listing(track: Dictionary, prop: String, stored: Variant) -> Variant:
+	if _position_panel_origin(track, prop) != 0.0 and (stored is float or stored is int):
+		return _panel_value(track, prop, float(stored))
+	return stored
+
+
 # 音声バッファだけ音量を百分率で表示する。
 func _panel_value(track: Dictionary, prop: String, stored: float) -> float:
 	if track.has("clear_audio_buffer") and prop == "volume":
 		return stored * 100.0
-	return Cuts.shown_value(track.kind, prop, stored)
+	return Cuts.shown_value(track.kind, prop, stored) - _position_panel_origin(track, prop)
 
 
 # 音量の欄は百分率、既存の音声プロパティは倍率。
@@ -6928,6 +6949,9 @@ func _panel_limits(track: Dictionary, prop: String, stored: float) -> Array[floa
 	if track.has("clear_audio_buffer") and prop == "pan":
 		return [-Cuts.AUDIO_PAN_LIMIT, Cuts.AUDIO_PAN_LIMIT, 0.01]
 	var limits := Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, stored))
+	var origin := _position_panel_origin(track, prop)
+	limits[0] -= origin
+	limits[1] -= origin
 	# 画面効果とカスタムオブジェクトの標準描画では、この2項目を小数3桁で保存する。
 	var source: String = track.get("frame_source", {}).get("type", "")
 	if prop in ["scale", "aspect"] and (source in [Cuts.ScreenEffects.SCAN, Cuts.ScreenEffects.EDGE] or Custom.Fields.NAMES.has(source)):
@@ -6936,7 +6960,7 @@ func _panel_limits(track: Dictionary, prop: String, stored: float) -> Array[floa
 
 
 # よく使う範囲を横棒に収め、範囲外の値は従来どおり文字から指定できる。
-func _property_slider_range(prop: String, limits: Array[float], value: float) -> Array[float]:
+func _property_slider_range(track: Dictionary, prop: String, limits: Array[float], value: float) -> Array[float]:
 	var usual := Vector2(limits[0], limits[1])
 	match prop:
 		"x": usual = Vector2(-960, 2880)
@@ -6947,6 +6971,7 @@ func _property_slider_range(prop: String, limits: Array[float], value: float) ->
 		"custom_wave_res_x", "custom_wave_res_y", "custom_wave_gap_x", "custom_wave_gap_y":
 			usual = Vector2(0, 256)
 		"rotation", "rotation_x", "rotation_y": usual = Vector2(-180, 180)
+	usual -= Vector2.ONE * _position_panel_origin(track, prop)
 	return [maxf(limits[0], minf(usual.x, value)), minf(limits[1], maxf(usual.y, value))]
 
 
@@ -7018,7 +7043,7 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 func _panel_input(track: Dictionary, prop: String, value: float) -> float:
 	if track.has("clear_audio_buffer") and prop == "volume":
 		return clampf(value, 0.0, 1000.0) / 100.0
-	var stored := Cuts.stored_value(track.kind, prop, value)
+	var stored := Cuts.stored_value(track.kind, prop, value) + _position_panel_origin(track, prop)
 	if track.kind == Cuts.GROUP_CONTROL and prop == "rotation":
 		return clampf(stored, -3600.0, 3600.0)
 	if track.kind == Cuts.CAMERA_CONTROL and Cuts.CameraControl.PANEL_MAX.has(prop):
@@ -7132,7 +7157,7 @@ func _sync_property_rows() -> void:
 				var limits := _panel_limits(track, prop, stored)
 				slider.set_block_signals(true)
 				if not slider.held:
-					var range_px := _property_slider_range(prop, limits, float(value))
+					var range_px := _property_slider_range(track, prop, limits, float(value))
 					slider.min_value = range_px[0]
 					slider.max_value = range_px[1]
 					slider.allow_lesser = range_px[0] > limits[0]
@@ -12092,7 +12117,20 @@ func _pick(title: String, items: Dictionary, value: String, callback: Callable) 
 
 
 func _value(title: String, value: Variant, callback: Callable) -> void:
-	var track_kind: String = _current().get("kind", "")
+	var track := _current()
+	var prop := channel
+	var track_kind: String = track.get("kind", "")
+	if _position_panel_origin(track, prop) != 0.0 and (value is float or value is int):
+		var stored := float(value)
+		var limits := _panel_limits(track, prop, stored)
+		var field := _number(title, _panel_value(track, prop, stored), limits[0], limits[1], func(shown: float):
+			callback.call(_panel_input(track, prop, shown)), limits[2])
+		var prefix := "StoryText" if track_kind == "text" else "StoryPosition"
+		field.name = prefix + ("Key_" if title == "キーの値" else "Base_") + prop
+		field.suffix = " px"
+		field.tooltip_text = "画面の中央が 0 です。回転支点の中心X・中心Yは別の設定です。"
+		field.get_line_edit().tooltip_text = field.tooltip_text
+		return
 	if REGION_EFFECTS.has(track_kind):
 		var config: Dictionary = REGION_EFFECTS[track_kind]
 		var spec: Array = config.fields[channel]
