@@ -4,6 +4,10 @@ extends "cutscene_canvas.gd"
 const RectClip := preload("cutscene_preview_rectangular_clip.gd")
 const Orientation := preload("cutscene_preview_orientation_flip.gd")
 
+
+func _init() -> void:
+	_ordinary_layer_effects = true
+
 var pan := Vector2.ZERO
 var author_text_arrival: Callable
 
@@ -123,7 +127,7 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	if frame.pose.has(Orientation.MARK) and not _upper_member(frame):
 		_draw_orientation_flip(frame, view, camera, painter)
 		return
-	if not frame.pose.has("_preview_tint") or _upper_member(frame):
+	if frame.pose.has("_attached_plain_color") or not frame.pose.has("_preview_tint") or _upper_member(frame):
 		super._draw_portrait(frame, view, camera, painter)
 		return
 	var mask := frame.duplicate()

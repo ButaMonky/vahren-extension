@@ -2,6 +2,10 @@
 extends Control
 
 const Cuts := preload("cutscene_sample.gd")
+const LayerEffects := preload("cutscene_layer_effects.gd")
+const LayerEffectRecords := preload("cutscene_attached_effects.gd")
+const LayerShapeStack := preload("cutscene_layer_shape_stack.gd")
+const MAX_ORDINARY_LAYER_EFFECT_OWNERS := 4
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
 const IMAGE_EXTENSIONS := ["png", "jpg", "jpeg", "webp", "bmp", "tga", "svg"]
@@ -93,6 +97,12 @@ var _sprite_tracks := {}
 var _composition_layer: Control
 var _portrait_layer: Control
 var _portrait_outputs := {}
+var _ordinary_layer_effects := false
+var _layer_effect_stacks := {}
+var _layer_effect_outputs := {}
+var _layer_effect_shader_bank := {}
+var _layer_effect_pending := {}
+var _layer_effect_revision := 0
 var _clip_groups := {}
 var _uses_portrait_outputs := false
 var _composition_outputs := {}
@@ -198,12 +208,15 @@ func _notification(what: int) -> void:
 
 # 再生中の演出を閉じると音と一時バスを片付ける。
 func _exit_tree() -> void:
+	_clear_layer_effects()
 	for id in _playing.keys():
 		_stop_audio(id)
 	_audio_origins.clear()
 
 
 func present(document: Dictionary) -> void:
+	_clear_layer_effects()
+	_layer_effect_revision += 1
 	_drop_frame_buffer()
 	shot = Cuts.upgrade_layer_order(document)
 	_frame_timings.clear()
@@ -344,6 +357,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 	var children: Array[Dictionary] = []
 	var clip_runs := {}
 	var count := 0
+	var ordinary_old_outline_planes := 0
 	if draw_branch:
 		if _has_glow(pose.glow_regions):
 			count += 1
@@ -360,7 +374,10 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			if clip_runs.has(portrait.id) and not portrait.has("trail_key") and float(portrait.pose.opacity) > 0.0:
 				count += 2
 			elif (clip_runs.is_empty() or _portrait_clip_base(portrait).is_empty()) and _visible_portrait_surface(portrait):
-				count += 1 + int(not Cuts.figure_outline(portrait.pose).is_empty())
+				var outlined := not Cuts.figure_outline(portrait.pose).is_empty()
+				count += 1 + int(outlined)
+				if _ordinary_layer_effects and outlined and _ordinary_old_png_outline(portrait):
+					ordinary_old_outline_planes += 2
 	for fragment: Dictionary in pose.get("compositions", []):
 		var mask: Dictionary = fragment.get("mask", {})
 		var visible_branch := draw_branch and (not preview or not _preview_hidden.has(fragment.id))
@@ -393,7 +410,8 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		if show_child:
 			children.append(_composition_frame(fragment, child))
 			count += child.count + 1 + int(not fragment.get("outline", {}).is_empty())
-	return {"pose": pose, "children": children, "time": at, "count": count, "clip_runs": clip_runs}
+	return {"pose": pose, "children": children, "time": at, "count": count, "clip_runs": clip_runs,
+		"ordinary_old_outline_planes": ordinary_old_outline_planes}
 
 
 # 戦略の履歴は、実際に表示する子を描画の並びと同じ順でたどる。
@@ -470,6 +488,7 @@ func _composition_resolution(count: int) -> Vector2i:
 
 
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
+	var raw_buffer: bool = not frame.pose.get("frame_buffers", []).is_empty()
 	frame = _prepare_frame_buffer(frame)
 	var capture: Dictionary = frame.get("frame_buffer", {})
 	var capture_changed := _sync_frame_buffer(capture, resolution, force)
@@ -480,8 +499,10 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 	else:
 		births_changed = _sync_particle_births(frame.pose.particles)
 	var sprites_changed := _sync_particle_sprites([] if has_glow else frame.pose.particles)
-	var dirty := force or births_changed or sprites_changed or _visual_changed(frame.pose, frame.time)
 	_resolve_upper_clips(frame.pose, frame.get("clip_runs", {}))
+	var layer_fx := _layer_effects_before_composite(frame, raw_buffer)
+	frame = layer_fx.frame
+	var dirty: bool = force or births_changed or sprites_changed or bool(layer_fx.changed) or _visual_changed(frame.pose, frame.time)
 	var depth := _layer_depths(frame.pose, not capture.is_empty())
 	var order_changed := depth != _draw_depth
 	_draw_depth = depth
@@ -2599,7 +2620,7 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 				end = mini(limit, end)
 			elif limit < boundaries.size():
 				end = 0 if limit == 0 else boundaries[limit - 1]
-		var ink: Color = p.color
+		var ink: Color = p.get("_attached_plain_color", p.color)
 		var edge: Color = p.outline_color
 		var alpha := clampf(p.opacity, 0.0, 1.0)
 		ink.a *= alpha
@@ -2996,16 +3017,215 @@ func _portrait_pose_transform(pose: Dictionary, camera: Transform2D) -> Transfor
 		* Transform2D(deg_to_rad(pose.rotation), Vector2.ONE * pose.scale, 0, Vector2(pose.x, pose.y))
 
 
+func _ordinary_layer_effect_context(frame: Dictionary, raw_buffer: bool) -> bool:
+	var pose: Dictionary = frame.pose
+	var count := int(frame.count)
+	var legacy_outline_only: bool = count > 0 and count == int(frame.get("ordinary_old_outline_planes", 0))
+	if not _ordinary_layer_effects or _inside_composition or raw_buffer or (count != 0 and not legacy_outline_only) \
+			or _particle_map_projector.is_valid() or not frame.children.is_empty() or not frame.clip_runs.is_empty() \
+			or not frame.get("frame_buffer", {}).is_empty() or not frame.get("frame_buffer_guide", {}).is_empty() \
+			or not pose.get("clip_masks", []).is_empty() or not pose.get("glow_regions", []).is_empty() \
+			or not pose.get("distortion_regions", []).is_empty() or not pose.get("grayscale_regions", []).is_empty() \
+			or not pose.get("effects", []).is_empty() or not pose.get("gpu_particles", []).is_empty() \
+			or pose.get("camera_sorted", false):
+		return false
+	for row: Dictionary in shot.get("tracks", []):
+		if row.kind in [Cuts.GROUP_CONTROL, Cuts.CAMERA_CONTROL, Cuts.TIME_CONTROL_OBJECT, Cuts.IMAGE_COMPOSITE]:
+			return false
+	return true
+
+
+static func _ordinary_old_png_outline(art: Dictionary) -> bool:
+	var track: Dictionary = art.track
+	var flags: Dictionary = Cuts.heading_flags(track)
+	return LayerEffects.source_kind(track) == &"png" and art.get("blend", "normal") == "normal" \
+		and art.get("mask", {}).is_empty() and art.get("portrait_frame", {}).is_empty() \
+		and not flags.upper and not flags.light and not art.has("trail_key") and not art.has("frame_clip") \
+		and not art.has("figure") and track.get(LayerEffectRecords.KEY, []).is_empty()
+
+
+func _layer_effects_before_composite(frame: Dictionary, raw_buffer: bool) -> Dictionary:
+	var display := frame
+	var used := {}
+	var changed := false
+	var context_checked := false
+	var context_ok := false
+	if not _layer_effect_stacks.is_empty():
+		# The budget is for this frame. An inactive owner must not block the new paused-seek target.
+		var present_ids := {}
+		for art: Dictionary in frame.pose.portraits:
+			var rows: Variant = art.track.get(LayerEffectRecords.KEY, [])
+			if rows is Array and rows.any(func(row: Variant) -> bool: return row is Dictionary and row.get("enabled") == true):
+				present_ids[art.id] = true
+		for id: Variant in _layer_effect_stacks.keys():
+			if not present_ids.has(id):
+				changed = _layer_effect_outputs.has(id) or changed
+				_retire_layer_effect(id)
+	if _ordinary_layer_effects and not raw_buffer:
+		for band_group: String in ["portraits", "texts"]:
+			var members: Array = frame.pose[band_group]
+			var edits: Array = []
+			for i in members.size():
+				var item: Dictionary = members[i]
+				var track: Dictionary = item.track
+				var rows: Variant = track.get(LayerEffectRecords.KEY, [])
+				if not rows is Array or rows.is_empty():
+					continue
+				if not context_checked:
+					context_ok = _ordinary_layer_effect_context(frame, raw_buffer)
+					context_checked = true
+				if not context_ok:
+					break
+				var producer := LayerEffects.source_kind(track)
+				var flags: Dictionary = Cuts.heading_flags(track)
+				if producer.is_empty() or flags.upper or flags.light or _upper_member(item) \
+						or item.has("trail_key") or item.get("blend", "normal") != "normal" \
+						or not item.get("mask", {}).is_empty() or not item.get("portrait_frame", {}).is_empty() \
+						or float(item.pose.opacity) <= 0.0 or not LayerEffectRecords.valid(rows):
+					continue
+				var plan := LayerEffects.compile_ops(rows, LayerShapeStack.compile_attached)
+				if plan.status != &"ready":
+					continue
+				if producer == &"png" and band_group == "portraits":
+					if item.has("frame_clip") or item.has("figure") or not Cuts.figure_outline(item.pose).is_empty():
+						continue
+					var texture := _texture(item.source)
+					if texture == null:
+						continue
+					var origin := -texture.get_size() * Vector2(0.5, 1.0)
+					var source := LayerEffects.make_source(str(item.id), texture, _layer_effect_revision, origin)
+					var result := _submit_layer_effect_input(source, plan.ops)
+					if result.get("status") not in [&"same", &"dirty"]:
+						continue
+					used[item.id] = true
+					if result.pending:
+						# Do not draw an old generation, or the temporary blank texture before its first completed pass.
+						changed = _layer_effect_outputs.erase(item.id) or changed
+						_layer_effect_pending[item.id] = {"source": source, "ops": plan.ops}
+						_arm_layer_effect_reveal()
+					else:
+						var was: Dictionary = _layer_effect_outputs.get(item.id, {})
+						changed = (result.status == &"dirty" or was.get("texture") != result.texture \
+							or was.get("origin_px") != result.origin_px) or changed
+						_layer_effect_outputs[item.id] = result
+						_layer_effect_pending.erase(item.id)
+				elif plan.ops.size() == 1 and plan.ops[0].type == &"color_correct" \
+						and _ordinary_constant_fill(item, producer, band_group):
+					if edits.is_empty():
+						edits = members.duplicate()
+					var next := item.duplicate()
+					next.pose = item.pose.duplicate()
+					next.pose["_attached_plain_color"] = LayerEffects.correct_plain_color(item.pose.color, plan.ops[0].properties)
+					edits[i] = next
+			if not edits.is_empty():
+				if is_same(display, frame):
+					display = frame.duplicate()
+					display.pose = frame.pose.duplicate()
+				display.pose[band_group] = edits
+	for id: Variant in _layer_effect_stacks.keys():
+		if not used.has(id):
+			changed = _layer_effect_outputs.has(id) or changed
+			_retire_layer_effect(id)
+	return {"frame": display, "changed": changed}
+
+
+func _ordinary_constant_fill(item: Dictionary, producer: StringName, group: String) -> bool:
+	if not item.pose.get("color") is Color:
+		return false
+	if producer == &"figure" and group == "portraits":
+		return item.has("figure") and not _needs_portrait_surface(item)
+	if producer != &"text" or group != "texts":
+		return false
+	return int(item.pose.get("decoration", 0)) == 0 and TextStyle.outline(item.pose) == 0 \
+		and not item.has("color_runs") and str(item.get("speaker", "")).is_empty()
+
+
+# One renderer per band, not per asset type. The source holder never owns the audio/presentation clock.
+func _submit_layer_effect_input(source: Dictionary, ops: Array) -> Dictionary:
+	if source.is_empty() or ops.is_empty():
+		return {}
+	var id: String = source.layer_id
+	var renderer: Node = _layer_effect_stacks.get(id)
+	if renderer == null:
+		if _layer_effect_stacks.size() >= MAX_ORDINARY_LAYER_EFFECT_OWNERS:
+			return {"status": &"unsupported"}
+		var layer_stack := LayerShapeStack.new()
+		layer_stack.use_layer_shader_bank(_layer_effect_shader_bank)
+		renderer = layer_stack
+		add_child(renderer)
+		_layer_effect_stacks[id] = renderer
+	return renderer.call("submit_layer", source, ops)
+
+
+func _arm_layer_effect_reveal() -> void:
+	if not RenderingServer.frame_post_draw.is_connected(_reveal_layer_effects):
+		RenderingServer.frame_post_draw.connect(_reveal_layer_effects, CONNECT_DEFERRED | CONNECT_ONE_SHOT)
+
+
+func _reveal_layer_effects() -> void:
+	if not is_inside_tree() or _layer_effect_pending.is_empty():
+		return
+	var waiting := {}
+	var exposed := {}
+	for id: Variant in _layer_effect_pending:
+		if not _layer_effect_stacks.has(id):
+			continue
+		var request: Dictionary = _layer_effect_pending[id]
+		var completed := _submit_layer_effect_input(request.source, request.ops)
+		if completed.get("status") not in [&"same", &"dirty"]:
+			continue
+		if completed.pending:
+			waiting[id] = request
+		else:
+			_layer_effect_outputs[id] = completed
+			exposed[id] = true
+	_layer_effect_pending = waiting
+	if not waiting.is_empty():
+		_arm_layer_effect_reveal()
+	if exposed.is_empty():
+		return
+	_refresh_frame()
+	for entry: Dictionary in _portrait_outputs.values():
+		if entry.has("frame") and exposed.has(entry.frame.id):
+			entry.painter.queue_redraw()
+			if entry.surface != null:
+				entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func _retire_layer_effect(id: Variant) -> void:
+	_layer_effect_outputs.erase(id)
+	_layer_effect_pending.erase(id)
+	var renderer: Node = _layer_effect_stacks.get(id)
+	_layer_effect_stacks.erase(id)
+	if is_instance_valid(renderer) and renderer.get_parent() == self:
+		_remove_output(renderer)
+
+
+func _clear_layer_effects() -> void:
+	if RenderingServer.frame_post_draw.is_connected(_reveal_layer_effects):
+		RenderingServer.frame_post_draw.disconnect(_reveal_layer_effects)
+	for id: Variant in _layer_effect_stacks.keys():
+		_retire_layer_effect(id)
+	_layer_effect_shader_bank.clear()
+
+
 func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
 	var p: Dictionary = frame.pose
 	var pose_transform := _portrait_pose_transform(p, camera)
 	if frame.has("frame_clip") or frame.has("figure"):
-		var art := _frame_clip_art(frame)
+		var art_frame := frame
+		var tint := Color(1, 1, 1, clampf(p.opacity, 0, 1))
+		if frame.has("figure") and p.has("_attached_plain_color"):
+			art_frame = frame.duplicate()
+			art_frame.pose = p.duplicate()
+			art_frame.pose.color = Color(1, 1, 1, p.color.a)
+			tint = p._attached_plain_color
+			tint.a = clampf(p.opacity, 0, 1)
+		var art := _frame_clip_art(art_frame)
 		if not art.is_empty():
 			var region: Rect2 = art.region
 			painter.draw_set_transform_matrix(view * pose_transform)
-			painter.draw_texture_rect_region(art.texture, Rect2(-art.foot, region.size), region,
-				Color(1, 1, 1, clampf(p.opacity, 0, 1)))
+			painter.draw_texture_rect_region(art.texture, Rect2(-art.foot, region.size), region, tint)
 		return
 	var light := 1.0 - clampf(float(p.silhouette) / 100.0, 0.0, 1.0)
 	# RGBだけを暗くする。絵の透明さや穴は描画元のまま残す。
@@ -3029,7 +3249,11 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 			_draw_clipped_image(image, art, limits, ink, painter)
 		else:
 			painter.draw_set_transform_matrix(fitted_pose)
-			painter.draw_texture(image, -pivot, ink)
+			var filtered: Dictionary = _layer_effect_outputs.get(frame.id, {})
+			if not filtered.is_empty():
+				painter.draw_texture(filtered.texture, filtered.origin_px, ink)
+			else:
+				painter.draw_texture(image, -pivot, ink)
 		return
 	var rig := _rig(frame.source)
 	if rig.is_empty():

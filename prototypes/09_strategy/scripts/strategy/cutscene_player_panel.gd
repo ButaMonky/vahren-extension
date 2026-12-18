@@ -35,6 +35,7 @@ func setup(editor: Control) -> void:
 	picture.size_flags_vertical = SIZE_EXPAND_FILL
 	add_child(picture)
 	surface.editor_backdrop = true
+	surface._ordinary_layer_effects = true
 	stage.custom_minimum_size = Vector2(138, 54)
 	stage.size_flags_horizontal = SIZE_EXPAND_FILL
 	stage.mount(surface)

@@ -81,6 +81,8 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_canvas = Canvas.new() if preview else StoryFadeCanvas.new()
+	if preview:
+		_canvas._ordinary_layer_effects = true
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_canvas)
 	_dialogue_voice = AudioStreamPlayer.new()
