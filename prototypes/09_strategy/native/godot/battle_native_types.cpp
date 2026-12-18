@@ -106,6 +106,9 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	// 接敵したての先制（#2425、battle_classic.cpp）。既定は使う（新方式の原作式の技の兵だけ）。
 	const Variant first_value = vt.get("first_strike", Variant());
 	if (first_value.get_type() == Variant::BOOL) v.first_strike = (bool)first_value;
+	// 騎兵などの距離を保つ動き（#2425、battle_move_style.cpp）。既定は使う（兵種に cavalry_range を書いた CPU の兵だけ）。
+	const Variant cavalry_value = vt.get("cavalry_range", Variant());
+	if (cavalry_value.get_type() == Variant::BOOL) v.cavalry_range = (bool)cavalry_value;
 	v.army_battlemode = std::clamp(number("army_battlemode", v.army_battlemode), -100000.0f, 100000.0f);
 	v.army_mode_coe = std::clamp(number("army_mode_coe", v.army_mode_coe), -100000.0f, 100000.0f);
 	v.army_chargemode = std::clamp(number("army_chargemode", v.army_chargemode), -100000.0f, 100000.0f);
@@ -203,6 +206,7 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.move_tuning.escape_range = move_px("escape_range", -1.0f);
 	u.move_tuning.escape_run = move_px("escape_run", -1.0f);
 	u.move_tuning.wake_range = move_px("wake_range", 0.0f);
+	u.move_tuning.cavalry_range = move_px("cavalry_range", 0.0f);   // 距離を保つ（#2425）。0 = 使わない
 	// 原作 0x57F20B の個人上限は直接召喚に適用。弾起点 0x54DF15 では
 	// 所属数だけを見る。旧作品は指定済みの上限を連鎖でも使い、未指定なら12。
 	const bool direct_limit = (bool)t.get("_classic_direct_limit", false);
