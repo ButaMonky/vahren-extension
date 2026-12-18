@@ -54,6 +54,7 @@ const SHAPED := {
 	"ディスプレイスメントマップ": preload("res://shaders/cutscene_object_filter_displace.gdshader"),
 	"万華鏡": preload("res://shaders/cutscene_object_filter_kaleido.gdshader"),
 	"画像合成": preload("res://shaders/cutscene_object_filter_overlay.gdshader"),
+	"簡易変形": preload("res://shaders/cutscene_object_filter_quad.gdshader"),
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -74,7 +75,8 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"ぼかし", "境界ぼかし", "方向ブラー", "放射ブラー", "レンズブラー", "拡散光", "発光", "グロー", "閃光", "ライト",
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
-	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成"]
+	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
+	"簡易変形"]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const WIPE_KINDS := ["ワイプ(円)", "ワイプ(四角)", "ワイプ(星型)", "ワイプ(ハート)", "ワイプ(縦)", "ワイプ(横)", "ワイプ(時計)"]
 const NOISE_BLENDS := ["アルファ値と乗算", "明るさと乗算", "RGB毎に乗算"]
@@ -124,11 +126,15 @@ static var _figure_images := {}
 
 
 # 物の帯に付いた、有効で描画できるフィルタ効果（上から順）。
+# 動きの効果が中で別のフィルタ（画面外から登場の方向ブラーなど）を掛ける時刻は、
+# 採時で作った並び（pose.object_effects）を使う。
 static func effects(frame: Dictionary) -> Array:
 	var track: Variant = frame.get("track", {})
 	if not track is Dictionary:
 		return []
-	var items: Variant = track.get("attached_effects", [])
+	var pose: Variant = frame.get("pose", {})
+	var items: Variant = pose.get("object_effects", track.get("attached_effects", [])) if pose is Dictionary \
+		else track.get("attached_effects", [])
 	if not items is Array:
 		return []
 	return items.filter(func(item: Variant) -> bool:
@@ -323,7 +329,7 @@ func _apply(items: Array, basis: Transform2D, outline: Dictionary) -> Array:
 			material.set_shader_parameter("outline_color", outline.color)
 			values.append(row)
 			continue
-		var item: Dictionary = items[pass_info.index]
+		var item := _sized(items[pass_info.index], _rect_now)
 		if pass_info.role != "color" and pass_info.role != "shadow" and not String(pass_info.role).begins_with("spread"):
 			var parameters := {}
 			match String(pass_info.role):
@@ -628,7 +634,35 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			parameters.merge(_kaleido(item, _rect_now))
 		"画像合成":
 			parameters.merge(_overlay(item))
+		"簡易変形":
+			var corners := quad_corners(item, _rect_now)
+			parameters.merge({"corner_a": corners[0], "corner_b": corners[1], "corner_c": corners[2], "corner_d": corners[3]})
 	return parameters
+
+
+# 簡易変形の四隅（左上・右上・右下・左下、物の画素）。座標は物の中心からの 8 個の数。
+# 16 個なら、前の 8 個（始め）から後の 8 個（終わり）へ時間経過の割合で動かす。
+# 座標が無いか数が合わなければ、元の物の四隅（形は変わらない）。
+static func quad_corners(item: Dictionary, rect: Rect2) -> PackedVector2Array:
+	var middle := rect.get_center()
+	var half := rect.size * 0.5
+	var corners := PackedVector2Array([middle - half, middle + Vector2(half.x, -half.y), middle + half,
+		middle + Vector2(-half.x, half.y)])
+	var text: Variant = option(item, "座標")
+	if not text is String:
+		return corners
+	var found := []
+	var pattern := RegEx.create_from_string("-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?")
+	for hit: RegExMatch in pattern.search_all(text):
+		found.append(float(hit.get_string()))
+	if found.size() != 8 and found.size() != 16:
+		return corners
+	var share := number(item, "effect_38_01") / 100.0 if found.size() == 16 else 0.0
+	for i in 4:
+		var start := Vector2(found[i * 2], found[i * 2 + 1])
+		var finish := Vector2(found[i * 2 + 8], found[i * 2 + 9]) if found.size() == 16 else start
+		corners[i] = middle + start.lerp(finish, share)
+	return corners
 
 
 # ノイズ：模様を透明度（または明るさ・赤緑青ごと）に掛ける。強さが 200 以上かしきい値が 100 なら全部 0 を掛ける。
@@ -948,11 +982,31 @@ static func _clip_edges(item: Dictionary) -> Vector4:
 
 
 # 「中心の位置を変更」なら、残った部分の中心が元の中心へ来るように絵が動く。外していれば絵はその場に残る。
+# 動きの効果が作ったクリッピングは、物の大きさに合わせた分（move）だけ絵を動かす。
 static func _clip_shift(item: Dictionary) -> Vector2:
+	var move: Variant = item.get("move", Vector2.ZERO)
+	var shift: Vector2 = move if move is Vector2 else Vector2.ZERO
 	if not bool(option(item, "中心の位置を変更")):
-		return Vector2.ZERO
+		return shift
 	var cut := _clip_edges(item)
-	return Vector2(cut.w - cut.z, cut.y - cut.x) * 0.5
+	return shift + Vector2(cut.w - cut.z, cut.y - cut.x) * 0.5
+
+
+# 動きの効果（リール回転・何処からともなく登場など）が作った効果は、値の一部を物の大きさの割合で持つ（of_size）。
+# 項目ごとの (横幅の割合, 高さの割合) を、その効果をかける前の物の大きさで画素に直して足す。
+# 「move」は値の欄ではなく、クリッピングで絵を動かす量（横幅・高さの割合）。
+static func _sized(item: Dictionary, rect: Rect2) -> Dictionary:
+	var shares: Variant = item.get("of_size")
+	if not shares is Dictionary:
+		return item
+	var resolved := item.duplicate(true)
+	for key: String in shares:
+		var share: Variant = shares[key]
+		if key == "move" and share is Vector2:
+			resolved.move = share * rect.size
+		elif share is Vector2:
+			resolved.properties[key] = float(resolved.properties.get(key, 0.0)) + share.x * rect.size.x + share.y * rect.size.y
+	return resolved
 
 
 # 効果ごとに、その効果をかける前の物の範囲。最後にすべてをかけた後の範囲も足す。
@@ -960,10 +1014,11 @@ static func _clip_shift(item: Dictionary) -> Vector2:
 func _rects(items: Array) -> Array:
 	var rects := []
 	var rect := _rect
-	for item: Dictionary in items:
+	for raw: Dictionary in items:
 		rects.append(rect)
 		if not rect.has_area():
 			continue
+		var item := _sized(raw, rect)
 		var n := func(key: String) -> float: return number(item, key)
 		var fixed: Variant = option(item, "サイズ固定")
 		var grow := Vector2.ZERO
@@ -1022,6 +1077,12 @@ func _rects(items: Array) -> Array:
 				rect = _expand_rect(item, rect)
 			"万華鏡":
 				rect = _kaleido_layout(item, rect).rect
+			"簡易変形":
+				var corners := quad_corners(item, rect)
+				var bounds := Rect2(corners[0], Vector2.ZERO)
+				for corner: Vector2 in corners:
+					bounds = bounds.expand(corner)
+				rect = bounds
 		if not (fixed is bool and fixed):
 			rect = rect.grow_individual(grow.x, grow.y, grow.x, grow.y)
 	rects.append(rect)

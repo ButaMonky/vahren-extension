@@ -2703,7 +2703,8 @@ static func _ordinary_text_effects(frame: Dictionary) -> Array:
 			or frame.get("track", {}).get("blend", "normal") != "normal" \
 			or float(frame.pose.opacity) <= 0.0 or String(frame.pose.text).is_empty():
 		return []
-	return ObjectFilterChain.effects(frame).filter(func(item: Dictionary) -> bool:
+	# 動きで生成した色調は pose.object_effects に残すが、普通文字のチェーンには作者の直接添付だけを使う。
+	return ObjectFilterChain.effects({"track": frame.get("track", {})}).filter(func(item: Dictionary) -> bool:
 		return item.filter_name == "色調補正" or (item.filter_name == "縁取り" \
 			and ObjectFilterChain.number(item, "effect_23_01") > 0.0 \
 			and String(ObjectFilterChain.option(item, "パターン画像")).is_empty()))

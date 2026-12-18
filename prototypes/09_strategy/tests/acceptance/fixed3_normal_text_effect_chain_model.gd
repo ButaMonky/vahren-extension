@@ -211,6 +211,124 @@ func _check_arm(script: Script, arm: String, ordered: bool) -> Dictionary:
 	return result
 
 
+func _sample_band(frames: Array, id: String) -> Dictionary:
+	for band: Dictionary in frames:
+		if band.id == id:
+			return band
+	return {}
+
+
+func _motion_row() -> Dictionary:
+	var fx := _fx("ランダム方向から登場")
+	fx.properties["effect_60_01"] = 0.8
+	fx.properties["effect_60_02"] = 0.0
+	fx.properties["effect_60_03"] = 10.0
+	fx.filter_options["加減速"] = false
+	return fx
+
+
+# Match #2468's +45/-45 light axes. Zero spin keeps facing=1 at an active time,
+# so generated brightness is exactly 130 for either band and not a neutral control.
+func _aim_motion_light(band: Dictionary) -> void:
+	band.properties["rotation_x"] = 45.0
+	band.properties["rotation_y"] = -45.0
+
+
+func _brightnesses(items: Array) -> Array:
+	var values := []
+	for item: Dictionary in items:
+		if item.filter_name == "色調補正":
+			values.append(NativeChain.number(item, "filter_00_01"))
+	return values
+
+
+func _color_pass_brightnesses(chain) -> Array:
+	var values := []
+	for stage: Dictionary in chain._passes:
+		if stage.role == "color":
+			values.append(float(stage.material.get_shader_parameter("brightness")))
+	return values
+
+
+# Use the real #2468 sampler, not a hand-built pose.object_effects dictionary.
+# Its generated color must still reach the PNG chain, but not the new text chain.
+func _motion_boundary(expect_stock: bool) -> Dictionary:
+	var clock := 0.65
+	var shot := _doc(true, false)
+	var baseline: Dictionary = Cuts.sample(shot, clock, false)
+	var shift := _fx("座標")
+	shift.properties["effect_86_01"] = 37.0
+	shift.properties["effect_86_02"] = -18.0
+	var fade := _fx("透明度")
+	fade.properties["effect_88_01"] = 25.0
+	for band: Dictionary in shot.tracks:
+		match String(band.id):
+			"normal_text":
+				band.attached_effects[0].properties["filter_00_01"] = 76.0
+				_aim_motion_light(band)
+				band.attached_effects.insert(1, _motion_row())
+			"after_text":
+				band.attached_effects = [shift, fade]
+			"shape_guard":
+				_aim_motion_light(band)
+				band.attached_effects.append(_motion_row())
+	var err := Cuts.validate(shot)
+	if not err.is_empty():
+		return {"ok":false,"error":"motion_fixture_validation: " + err}
+	var canvas: Control = Canvas.new()
+	root.add_child(canvas)
+	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	canvas.present(shot)
+	canvas.seek(clock)
+	await process_frame
+	var pose: Dictionary = canvas.get("_pose")
+	var base_target: Dictionary = _sample_band(baseline.texts, "normal_text")
+	var base_peer: Dictionary = _sample_band(baseline.texts, "after_text")
+	var target: Dictionary = _sample_band(pose.texts, "normal_text")
+	var peer: Dictionary = _sample_band(pose.texts, "after_text")
+	var picture: Dictionary = _sample_band(pose.portraits, "shape_guard")
+	var report := {"ok":false,"motion_produced_text_color":false,"source_color_rows":[],
+		"text_chain_colors":[],"text_chain_order":[],"neighbor_motion_preserved":false,
+		"target_motion_preserved":false,"picture_motion_preserved":false}
+	if not [base_target.is_empty(),base_peer.is_empty(),target.is_empty(),peer.is_empty(),picture.is_empty()].has(true):
+		var target_brightnesses := _brightnesses(NativeChain.effects(target))
+		var picture_brightnesses := _brightnesses(NativeChain.effects(picture))
+		report.source_color_rows = target_brightnesses
+		report.motion_produced_text_color = target.pose.has("object_effects") and target_brightnesses.size() == 2 \
+			and is_equal_approx(float(target_brightnesses[0]),76.0) and is_equal_approx(float(target_brightnesses[1]),130.0)
+		report.target_motion_preserved = not is_equal_approx(float(target.pose.scale),float(base_target.pose.scale)) \
+			and not Vector2(target.pose.x,target.pose.y).is_equal_approx(Vector2(base_target.pose.x,base_target.pose.y))
+		report.neighbor_motion_preserved = is_equal_approx(float(peer.pose.x) - float(base_peer.pose.x),37.0) \
+			and is_equal_approx(float(peer.pose.y) - float(base_peer.pose.y),-18.0) \
+			and is_equal_approx(float(peer.pose.opacity),float(base_peer.pose.opacity) * 0.75) \
+			and not peer.pose.has("object_effects")
+		var picture_outputs: Dictionary = canvas.get("_portrait_outputs")
+		if picture_outputs.has("shape_guard") and picture_outputs.shape_guard.has("filters"):
+			var picture_chain = picture_outputs.shape_guard.filters
+			report.picture_motion_preserved = picture.pose.has("object_effects") and picture_brightnesses.size() == 1 \
+				and is_equal_approx(float(picture_brightnesses[0]),130.0) \
+				and _orders(picture_chain) == ["モザイク","反転","色調補正"] \
+				and _color_pass_brightnesses(picture_chain) == picture_brightnesses \
+				and is_equal_approx(float(picture_chain._length),2.0) and is_equal_approx(float(picture_chain._time),clock)
+		var selection_ok := not _property_exists(canvas, &"_text_filter_outputs") and expect_stock
+		if not expect_stock:
+			var outputs: Dictionary = canvas.get("_text_filter_outputs")
+			if outputs.size() == 1 and outputs.has("normal_text"):
+				var entry: Dictionary = outputs.normal_text
+				report.text_chain_colors = _color_pass_brightnesses(entry.filters)
+				report.text_chain_order = _orders(entry.filters)
+				selection_ok = report.text_chain_colors == [76.0] and report.text_chain_order == ["色調補正","縁取り"] \
+					and Vector2(entry.drawing.pose.x,entry.drawing.pose.y).is_equal_approx(Vector2(target.pose.x,target.pose.y)) \
+					and is_equal_approx(float(entry.drawing.pose.scale),float(target.pose.scale)) \
+					and is_equal_approx(entry.layer.self_modulate.a,float(target.pose.opacity))
+		report.ok = selection_ok and report.motion_produced_text_color and report.neighbor_motion_preserved \
+			and report.target_motion_preserved and report.picture_motion_preserved
+	canvas.present({"duration":2.0, "tracks":[]})
+	canvas.free()
+	await process_frame
+	return report
+
+
 # Only new text allocations are counted exactly. The optional existing PNG retains its #2460 estimate.
 func _budget(canvas: Control, mixed_image: bool) -> Dictionary:
 	var doc := _doc(true, false)
@@ -293,6 +411,11 @@ func _run() -> void:
 		print("A_TEXT_CHAIN_HOLD ", JSON.stringify({"arms":arms,"budgets":budgets,"model_only":true}))
 		quit(2)
 		return
-	print("A_TEXT_CHAIN_MODEL ", JSON.stringify({"arms":arms,"budgets":budgets,"expected_missing_text_chain":old,
+	var motion := await _motion_boundary(old)
+	if not motion.get("ok", false):
+		print("A_TEXT_CHAIN_HOLD ", JSON.stringify({"arms":arms,"budgets":budgets,"motion_boundary":motion,"model_only":true}))
+		quit(2)
+		return
+	print("A_TEXT_CHAIN_MODEL ", JSON.stringify({"arms":arms,"budgets":budgets,"motion_boundary":motion,"expected_missing_text_chain":old,
 		"model_only":true,"rendered_pixels":false,"physical_audio":false,"project_save":false}))
 	quit(1 if old else 0)
