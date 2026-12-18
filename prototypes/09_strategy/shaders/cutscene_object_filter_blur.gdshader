@@ -5,6 +5,16 @@ render_mode unshaded, blend_disabled;
 
 uniform vec2 direction = vec2(1.0, 0.0);
 uniform float radius = 0.0;
+// 「ぼかし」の光の強さ（0〜60）。明るい点ほど重く混ぜ、明るい所が広がって光って見える。
+uniform float light = 0.0;
+
+float bright_weight(vec4 c) {
+	if (light <= 0.0 || c.a <= 0.0) {
+		return 1.0;
+	}
+	float y = dot(c.rgb / c.a, vec3(0.299, 0.587, 0.114));
+	return 1.0 + light / 6.0 * y * y * y;
+}
 
 void fragment() {
 	if (radius < 0.5) {
@@ -14,13 +24,19 @@ void fragment() {
 		float step_px = radius / float(taps);
 		float sigma = max(radius / 2.5, 0.5);
 		vec2 step_uv = direction * TEXTURE_PIXEL_SIZE * step_px;
-		vec4 total = texture(TEXTURE, UV);
-		float weight_sum = 1.0;
+		vec4 center = texture(TEXTURE, UV);
+		float first = bright_weight(center);
+		vec4 total = center * first;
+		float weight_sum = first;
 		for (int i = 1; i <= taps; i++) {
 			float d = float(i) * step_px;
 			float w = exp(-0.5 * d * d / (sigma * sigma));
-			total += (texture(TEXTURE, UV + step_uv * float(i)) + texture(TEXTURE, UV - step_uv * float(i))) * w;
-			weight_sum += 2.0 * w;
+			vec4 a = texture(TEXTURE, UV + step_uv * float(i));
+			vec4 b = texture(TEXTURE, UV - step_uv * float(i));
+			float wa = w * bright_weight(a);
+			float wb = w * bright_weight(b);
+			total += a * wa + b * wb;
+			weight_sum += wa + wb;
 		}
 		COLOR = total / weight_sum;
 	}
