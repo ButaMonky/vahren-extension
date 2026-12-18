@@ -9176,6 +9176,9 @@ func _can_reuse_trim_inspector(row: int, track: Dictionary) -> bool:
 		or String(track.get("source", "")).get_extension().to_lower() == "png")
 	if kind != "text" and not plain_picture:
 		return false
+	# 台詞は既存の設定欄再構築を保つ。音声・待ち・話者の判定は本文と同じ。
+	if kind == "text" and Cuts.Message.is_dialogue(track):
+		return false
 	var channels := _current_channels()
 	if channel != (channels[0] if not channels.is_empty() else ""):
 		return false

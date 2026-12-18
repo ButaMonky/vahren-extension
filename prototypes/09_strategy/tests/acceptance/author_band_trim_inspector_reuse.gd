@@ -2,6 +2,9 @@
 # This one fixture measures stopped vs playing, pointer vs commit, single vs joined.
 extends "res://tests/editor_issue_1619_band_selection.gd"
 
+const TrimCuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const TRIM_DIALOGUE_VOICE := "res://assets/sounds/rumble.wav"
+
 class MeteredBoard:
 	extends "res://scripts/strategy/cutscene_editor.gd"
 	var meter: bool = false
@@ -123,7 +126,8 @@ func _run() -> void:
 		["large-playing-joined",152,true,false,true,false],
 		["native-edge-snap",8,false,false,false,false,true],
 		["no-change",8,false,false,false,true],
-		["small-fractional-right",8,false,false,false,false]]:
+		["small-fractional-right",8,false,false,false,false],
+		["small-dialogue-right",8,false,false,false,false]]:
 		var got: Dictionary=await _case(probe,spec)
 		if got.is_empty():
 			print("TRIM_HOLD_CASE ",spec[0])
@@ -168,7 +172,13 @@ func _case(probe: MeteredBoard,spec: Array) -> Dictionary:
 	var check_snap: bool=spec.size()>6 and bool(spec[6])
 	# A real non-frame snap, from another layer, cannot accidentally use the linked-edge path.
 	var fractional_snap: bool=name=="small-fractional-right"
+	var dialogue: bool=name=="small-dialogue-right"
 	var a:=_track("target",1,2.0,4.0)
+	if dialogue:
+		# A tracked audio reference is only a model witness; the board starts before the band.
+		a["voice"]=TRIM_DIALOGUE_VOICE
+		a.properties["text"]="待つ<p>"
+		a.properties["reveal_speed"]=30.0
 	var neighbor:=_track("neighbor",2 if fractional_snap else 1,4.306 if fractional_snap else (4.0 if joined else 6.0),8.0)
 	if check_snap or name=="large-still-right":
 		a.keys = {"x":[[0.25,100.0],[1.75,300.0]]}
@@ -178,7 +188,7 @@ func _case(probe: MeteredBoard,spec: Array) -> Dictionary:
 		a.properties = {"opacity":0.8}
 		if FileAccess.get_sha256(a.source) != "5a7316506728cb89d4e5d8b65c0c5836b48377d8cb25c7a8e557feb3f9f8bc36":
 			return {}
-	var show_timing: bool=check_snap or fractional_snap or name in ["small-still-right","large-still-right","large-playing-left"]
+	var show_timing: bool=check_snap or fractional_snap or dialogue or name in ["small-still-right","large-still-right","large-playing-left"]
 	var tracks: Array[Dictionary]=[a,neighbor]
 	# Many other rows occupy later time; they enlarge row rebuilding but are
 	# not coincident with the tested resize point or the playback witness.
@@ -223,6 +233,13 @@ func _case(probe: MeteredBoard,spec: Array) -> Dictionary:
 	var before: Dictionary=_board.shot.duplicate(true)
 	if before.tracks.size()!=large:
 		return {}
+	var dialogue_stops: Array=[]
+	if dialogue:
+		var active: Dictionary=before.tracks[0]
+		dialogue_stops=TrimCuts.Message.text_stops(active)
+		if not TrimCuts.Message.is_dialogue(active) or active.get("voice", "")!=TRIM_DIALOGUE_VOICE \
+				or not FileAccess.file_exists(TRIM_DIALOGUE_VOICE) or dialogue_stops.size()!=1:
+			return {}
 	var history_before: int=_board.get_edit_history().position
 	var original_marker: float=_board.time
 	if playing:
@@ -288,6 +305,11 @@ func _case(probe: MeteredBoard,spec: Array) -> Dictionary:
 		var bb: Dictionary=after.tracks[1]
 		if float(aa.start)!=g[0] or float(aa.end)!=g[1] or (joined and float(bb.start)!=float(aa.end)) \
 				or (not joined and bb!=before.tracks[1]):
+			return {}
+	if dialogue:
+		var expected_dialogue: Dictionary=before.tracks[0].duplicate(true)
+		expected_dialogue.end=g[1]
+		if after.tracks[0]!=expected_dialogue or TrimCuts.Message.text_stops(after.tracks[0])!=dialogue_stops:
 			return {}
 	var inspector_check: Dictionary = {}
 	var widgets_preserved: bool=false
