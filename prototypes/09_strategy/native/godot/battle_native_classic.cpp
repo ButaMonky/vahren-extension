@@ -171,6 +171,7 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.stat = whole("stat", -1, -1, vx::HEAL_STAT_MAX);   // 回復の弾で足し引きするもの（#2037。番号か並び、battle_core.h）
 	p.exp_per = whole("exp_per", -1, -1, 10000);   // 当てたときの経験値の倍率 %（#1985）   // 当たった相手の所の光（#1983）
 	p.summon_level = (float)std::clamp((double)d.get("summon_level", 0.0), 0.0, 100000.0);
+	p.summon_anime_frames = whole("summon_anime_frames", 0, 0, 1 << 20);   // 召喚の光が着いた後に絵を回すコマ（#2243）
 	if (d.has("summon_list")) {
 		const PackedInt32Array list = d["summon_list"];
 		for (int i = 0; i < list.size() && i < 64; i++) {

@@ -387,7 +387,7 @@ void Battle::kill(Unit &o) {
 	d.a = o.id;
 	events.push_back(d);
 	// 原作式の召喚（#1583）：呼び手が倒れたら、その人が原作式の技で呼んだ生きているユニットも倒れる（原作 0x575A60）。
-	if (o.classic_summons > 0) {
+	if (o.classic_summons > 0 || o.classic_chain_summons > 0) {
 		for (Unit &child : units) {
 			if (child.alive && child.summon_source == o.id && child.classic_summon_level >= 0.0f) kill(child);
 		}

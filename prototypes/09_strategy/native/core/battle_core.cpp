@@ -605,11 +605,12 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	check_end();
 	if (winner != -1) {
 		clear_pending_actions();
+		classic_summon_orders.clear();
 	} else {
 		if (pending_summons > 0) resolve_summon_waves();
+		// 召喚の光がまだ着いていない注文は次の刻みへ残す（#2243）。
 		if (!classic_summon_orders.empty()) resolve_classic_summons();
 	}
-	classic_summon_orders.clear();
 }
 
 // 台本の結果も、全滅・時間切れと同じように未完了の攻撃を取り消す。

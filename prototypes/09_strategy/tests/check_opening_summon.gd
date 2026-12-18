@@ -1,4 +1,5 @@
 # 通常戦闘。先にある召喚で枠を消費する前に、開幕動員を使えるかを試す。
+# 動員（弾から出た召喚）は個人の召喚の上限に数えない（#2243）。
 extends SceneTree
 
 const Loader := preload("res://scripts/data_loader.gd")
@@ -71,7 +72,9 @@ func _run(data: Dictionary, opening: bool, limit := 2, minimum := -1, modifier :
 		_check(sim.n == 3 and sim.type_ids[sim.utype[2]] == "helper",
 			"個人上限0で動員だけ通る（初期%d 代替%d 補正%d、実測%d体）" % [limit, minimum, modifier, sim.n - 2])
 		return
-	_check(sim.n == 4, "開幕動員 %s で召喚枠は合計2体（実測%d体）" % [opening, sim.n - 2])
+	# 弾から出た動員（原作 0x54DF0D）は個人の上限に数えない（#2243）。直接の召喚が上限まで＋動員1人。
+	# 作者の実機の確認：動かない大図書館（summon_max 2）1体で、自分の賢者の石2体＋動員兵の石1体＝計3体。
+	_check(sim.n == 3 + adjusted, "開幕動員 %s で直接の召喚%d体＋動員1人（実測%d体）" % [opening, adjusted, sim.n - 2])
 	if sim.n < 4:
 		return
 	_check(sim.type_ids[sim.utype[2]] == ("helper" if opening else "other"), "最初の召喚先")
