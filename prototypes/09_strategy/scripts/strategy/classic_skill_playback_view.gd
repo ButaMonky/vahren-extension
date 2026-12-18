@@ -21,6 +21,7 @@ var seek: HSlider
 var info: Label
 var _playback: RefCounted
 var _clock := 0.0
+var _texture_add: Control
 var _bright: Control   # 加算で描く子（bright の弾と光）
 
 
@@ -34,15 +35,24 @@ func _ready() -> void:
 	_bright.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bright.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_bright)
+	_texture_add = BrightPass.new()
+	_texture_add.name = "ClassicTextureAdd"
+	_texture_add.view = self
+	_texture_add.texture_add = true
+	_texture_add.material = Looks.Blend.material()
+	_texture_add.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_texture_add.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_texture_add)
 
 
 # 加算で描く子。中身は持ち主（この再生の絵）が描く。
 class BrightPass extends Control:
 	var view
+	var texture_add := false
 
 	func _draw() -> void:
 		if view != null:
-			view.draw_shots(self, true)
+			view.draw_shots(self, not texture_add, false, texture_add)
 
 
 # 再生のボタン・刻みの位置・説明を parent に足す。
@@ -89,6 +99,8 @@ func mark_stale() -> void:
 	queue_redraw()
 	if _bright != null:
 		_bright.queue_redraw()
+	if _texture_add != null:
+		_texture_add.queue_redraw()
 
 
 # 記録が無ければ作る。再生できないときは説明を出して false。
@@ -152,6 +164,8 @@ func show_frame(index: int) -> void:
 	queue_redraw()
 	if _bright != null:
 		_bright.queue_redraw()
+	if _texture_add != null:
+		_texture_add.queue_redraw()
 
 
 func current() -> RefCounted:
@@ -193,7 +207,7 @@ func _draw() -> void:
 
 
 # 弾を描く。bright は加算の子から呼ぶ。ground は撃ち手・的の下に描く弾（と浮いた弾の影）。
-func draw_shots(canvas: CanvasItem, bright: bool, ground := false) -> void:
+func draw_shots(canvas: CanvasItem, bright: bool, ground := false, texture_add := false) -> void:
 	if not _ready_to_draw() or _playback.frames.is_empty():
 		return
 	var layout := board_layout()
@@ -221,10 +235,12 @@ func draw_shots(canvas: CanvasItem, bright: bool, ground := false) -> void:
 			canvas.draw_circle(foot, maxf(2.0, maxf(shots[k + 5], shots[k + 6]) * 0.35 * px), Color(0, 0, 0, 0.3 * alpha))
 		var half := Vector2(maxf(2.0, shots[k + 5] * px), maxf(2.0, shots[k + 6] * px)) * 0.5
 		var color: Color = COLORS[part % COLORS.size()]
-		if not bright and not ground and font != null and k < 8 * 6:
+		if not bright and not ground and not texture_add and font != null and k < 8 * 6:
 			canvas.draw_string(font, center + Vector2(half.x + 2, -half.y), _playback.part_label(part),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 11, color)
-		var wants_ground: bool = look.ground
+		if (tex != null and bool(look.texture_add)) != texture_add:
+			continue
+		var wants_ground: bool = look.ground_layer
 		if wants_ground != ground or (tex != null and bool(look.bright) != bright) or (tex == null and bright):
 			continue
 		var dir := Vector2(shots[k + 3], shots[k + 4])
@@ -246,7 +262,7 @@ func draw_shots(canvas: CanvasItem, bright: bool, ground := false) -> void:
 			canvas.draw_set_transform(Vector2.ZERO)
 	if bright:
 		_draw_flashes(canvas, scale_px, offset)
-	elif not ground:
+	elif not ground and not texture_add:
 		_draw_rays(canvas, scale_px, offset)
 
 
@@ -270,7 +286,7 @@ func _draw_flashes(canvas: CanvasItem, scale_px: float, offset: Vector2) -> void
 	for flash: Dictionary in _playback.flashes_at(frame):
 		var look: Dictionary = _playback.style_of(int(flash.part))
 		var point: Vector2 = offset + flash.pos * scale_px
-		var tint := Color(look.color, clampf(float(flash.fade), 0.0, 1.0))
+		var tint := Color(look.get("flash_color", look.color), clampf(float(flash.fade), 0.0, 1.0))
 		var tex := Looks.texture(look.flash_image)
 		var px := scale_px / Looks.PX_PER_TILE
 		if tex != null:

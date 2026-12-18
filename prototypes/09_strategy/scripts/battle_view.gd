@@ -341,7 +341,7 @@ class StraightBoltLayer extends Node2D:
 # 回転（rotate・d360）・根元と先の透明度（alpha_butt・alpha_tip）付きで描く。絵の無い弾・読めない絵は今までの光の線。
 # 高さ（投げる・落ちる弾の浮き）・不透明度・向きは C++ の値（get_classic_shot_looks・get_classic_shots）をそのまま使う。
 # bright は加算（光を足す描き方）、ground はユニットの下に描く。消えた所の光（flash・flash_image）と画面の揺れ（shake）も出す。
-# 描く順の違うものは別々の子（ClassicShotPass）が描く：ふつう・加算・地面・地面の加算。
+# 描く順の違うものは別々の子（ClassicShotPass）が描く：ふつう・加算・地面・地面の加算・原作の画像加算。
 class ClassicShotLayer extends Node2D:
 	const BASE_LIFT := 9.0      # 地面から少し上（今までの光の線と同じ高さ）に描く。ground の弾は地面に置く
 	const SHADOW_FROM := 4.0    # これより高く浮いた弾には地面に影を描く（px）
@@ -356,17 +356,20 @@ class ClassicShotLayer extends Node2D:
 	var _shake_frame := -1                # 揺れを進めた所（原作のコマ）
 	var shake_offset := Vector2.ZERO      # 今の揺れ（カメラに足した分）
 	var now := 0.0                        # 戦闘の時刻（秒）
-	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算
+	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算 4 原作の画像加算
 	var _styles := {}
 	var _last_tick := -1
 	var _cam_written := Vector2.ZERO      # 前にカメラに書いた offset
 	var _cam_shake := Vector2.ZERO        # そのうちの揺れの分
 
 	func _ready() -> void:
-		for k in 4:
+		for k in 5:
 			var pass_node := ClassicShotPass.new()
 			pass_node.layer = self
-			pass_node.ground = k >= 2
+			pass_node.ground = k == 2 or k == 3
+			pass_node.texture_add = k == 4
+			if pass_node.texture_add:
+				pass_node.material = ClassicLooks.Blend.material()
 			pass_node.bright = k % 2 == 1
 			if pass_node.bright:
 				pass_node.material = ClassicLooks.additive_material()
@@ -509,11 +512,13 @@ class ClassicShotLayer extends Node2D:
 		var d := heading.normalized() * 0.25
 		return (view.world(x + d.x, y + d.y, height) - view.world(x, y, height)).normalized()
 
-	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool) -> void:
+	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool, texture_add := false) -> void:
 		var count := shots.size() / ClassicLooks.SHOT_STRIDE
 		for i in count:
 			var k := i * ClassicLooks.SHOT_STRIDE
 			var look := style_of(int(shots[k]))
+			if texture_add and not look.texture_add:
+				continue
 			var foot_height := _foot(i)
 			var foot: Vector2 = foot_height[0]
 			var z := looks[i * 4] if looks.size() >= (i + 1) * 4 else 0.0
@@ -530,7 +535,13 @@ class ClassicShotLayer extends Node2D:
 				canvas.draw_set_transform(foot, 0.0, Vector2(1.0, 0.5))
 				canvas.draw_circle(Vector2.ZERO, clampf(maxf(shots[k + 5], shots[k + 6]) * 0.4, 3.0, 24.0), Color(0, 0, 0, 0.28 * alpha))
 				canvas.draw_set_transform(Vector2.ZERO)
-			if bool(look.ground) != ground or bool(look.bright) != bright:
+			if look.ground_layer != ground:
+				continue
+			if look.texture_add:
+				# ファイルの読込失敗時は代替線を従来の加算層で描く。
+				if not (bright or texture_add) or (ClassicLooks.texture(look.image) != null) != texture_add:
+					continue
+			elif texture_add or look.bright != bright:
 				continue
 			var base := foot - Vector2(0.0, 0.0 if look.ground else BASE_LIFT)
 			var center := base + ClassicLooks.lift(z, movetype, drop_degree)
@@ -559,7 +570,7 @@ class ClassicShotLayer extends Node2D:
 				canvas.draw_line(tail, center, LINE_COLORS[0] * color, 7.0, true)
 				canvas.draw_line(tail, center, LINE_COLORS[1] * color, 2.5, true)
 				canvas.draw_circle(center, 2.5, LINE_COLORS[2] * color, true, -1, true)
-		if not ground and not bright:
+		if not ground and not bright and not texture_add:
 			_draw_rays(canvas)
 		if not ground and bright:
 			_draw_flashes(canvas)
@@ -597,7 +608,7 @@ class ClassicShotLayer extends Node2D:
 			var look: Dictionary = flash.style
 			var age := now - float(flash.born)
 			var fade := 1.0 - age / ClassicLooks.flash_life(look)
-			var tint := Color(look.color, clampf(fade, 0.0, 1.0) * float(look.get("flash_alpha", 1.0)))
+			var tint := Color(look.get("flash_color", look.color), clampf(fade, 0.0, 1.0) * float(look.get("flash_alpha", 1.0)))
 			var tex := ClassicLooks.texture(look.flash_image)
 			if tex != null:
 				# 原作（0x4DFBB0）：(flash+1)×16 px の四角に、flash_anime 枚のコマを順に出す（#1942）。
@@ -614,15 +625,16 @@ class ClassicShotLayer extends Node2D:
 				canvas.draw_circle(point, radius * 0.5, Color(tint, tint.a * 0.7), true, -1, true)
 
 
-# ClassicShotLayer の1つの描き方（ふつう・加算・地面・地面の加算）。描く中身は ClassicShotLayer が持つ。
+# ClassicShotLayer の1つの描き方（ふつう・加算・地面・地面の加算・原作の画像加算）。描く中身は ClassicShotLayer が持つ。
 class ClassicShotPass extends Node2D:
 	var layer
 	var ground := false
 	var bright := false
+	var texture_add := false
 
 	func _draw() -> void:
 		if layer != null:
-			layer.draw_pass(self, ground, bright)
+			layer.draw_pass(self, ground, bright, texture_add)
 
 
 # 同じ刻みで届いた発射点・終点・幅を地図へ投影して、短い残光を描く。

@@ -8,6 +8,7 @@
 # 「仮」と書いた所は、原作の描き方をまだ確かめていない決め事（変えやすいように定数にした）。
 extends RefCounted
 
+const Blend := preload("res://scripts/classic_shot_blend.gd")
 const SHOT_STRIDE := 8        # get_classic_shots：部品・x・y（マス）・向きx・向きy・幅・高さ（px）・撃った人
 const LOOK_STRIDE := 4        # get_classic_shot_looks：地面からの高さ px・不透明度 0〜255・動きの型・drop の傾き（度）
 const RAY_STRIDE := 8         # get_classic_shot_rays：射線があるか・出た所 x・y・α・R・G・B・force_ray
@@ -136,6 +137,10 @@ static func style(part: Dictionary) -> Dictionary:
 		"shake_str": 0.0,   # 技の強さ（str の % ÷ 100）。classic_shake_by_str で揺れを強めるのに使う（#2112）
 		"ground": _on(part.get("ground")),
 	}
+	# 命中光の描画先加算は通常弾のテクスチャ加算と独立。黒指定時の従来の白補正も維持。
+	if out.bright and out.color == Color.BLACK and not String(out.image).is_empty():
+		out.flash_color = Color.WHITE
+	Blend.apply(part, out)
 	# bright は原作では画像の RGB に色を足してから通常のα合成（0x4C4295、#2251）。
 	# 黒を足す場合は画像そのもの。黒を乗算して背景へ加算すると飛行中ずっと見えない。
 	# 画像なしの線や色付きの加算は別の描画経路なのでここでは変えない。
