@@ -197,6 +197,33 @@ func _poses() -> void:
 	pose = _pose(_effect("ランダム方向から登場"), 1.6)
 	_about(pose.x, 960.0, "ランダム方向から登場（終わった後）")
 	_check(not pose.has("object_effects"), "ランダム方向から登場（終わった後は明るさそのまま）")
+	# リール回転：物の長さ 2 秒で回転数 0 なら 4 回転。0.5 秒では絵が 0.343 周ぶん下へ送られ、縦にぼかす。
+	pose = _pose(_effect("リール回転"), 0.5)
+	var reel: Array = pose.get("object_effects", [])
+	_check(reel.map(func(item: Dictionary) -> String: return item.filter_name) == ["画像ループ", "ぼかし"], "リール回転のフィルタの並び")
+	if reel.size() == 2:
+		var sized := Chain._sized(reel[0], Rect2(-50, -50, 100, 100))
+		_about(Chain.number(sized, "effect_50_04"), 100.0 * fposmod(4.0 * (pow(1.0 - cos(PI / 4.0), 2.0) - 1.0), 1.0), "リール回転の送り", 0.01)
+		_about(Chain.number(sized, "effect_50_03"), 0.0, "リール回転は横に送らない")
+		var middle: Array = _pose(_effect("リール回転"), 1.0).object_effects
+		_about(Chain.number(Chain._sized(middle[1], Rect2(-50, -50, 100, 100)), "filter_11_01"), 2.0 / 120.0 * 4.0 * 100.0,
+			"リール回転のぼかし（真ん中で最大）", 0.01)
+		_about(Chain.number(middle[1], "filter_11_02"), -100.0, "リール回転は縦にぼかす")
+	var sideways: Array = _pose(_effect("リール回転", {}, {"横回転": true}), 0.5).object_effects
+	_about(Chain.number(Chain._sized(sideways[0], Rect2(-50, -50, 100, 100)), "effect_50_03"),
+		-100.0 * fposmod(4.0 * (pow(1.0 - cos(PI / 4.0), 2.0) - 1.0), 1.0), "リール回転（横回転）の送り", 0.01)
+	# 何処からともなく登場：出始めの間、毎コマばらばらの透明度・縦横比で、ぼかし・明るさ・位置ずらしを掛ける。
+	for frame in 4:
+		pose = _pose(_effect("何処からともなく登場"), frame / 60.0)
+		var listed: Array = pose.get("object_effects", []).map(func(item: Dictionary) -> String: return item.filter_name)
+		_check(listed == ["ぼかし", "色調補正", "クリッピング"], "何処からともなく登場のフィルタの並び %s" % [listed])
+		_check(float(pose.opacity) >= 0.0 and float(pose.opacity) <= 1.0, "何処からともなく登場の透明度 %s" % pose.opacity)
+		_check(absf(float(pose.aspect)) >= 50.0 and absf(float(pose.aspect)) <= 90.0, "何処からともなく登場の縦横比 %s" % pose.aspect)
+	_check(not _pose(_effect("何処からともなく登場"), 0.4).has("object_effects"), "何処からともなく登場（終わった後）")
+	# 物の大きさの割合の値は、その効果をかける前の物の大きさで画素に直す。
+	var share := {"kind": Filters.EFFECT, "enabled": true, "filter_name": "クリッピング", "properties": {}, "filter_options": {},
+		"of_size": {"move": Vector2(0.5, -0.25)}}
+	_check(Chain._clip_shift(Chain._sized(share, Rect2(0, 0, 200, 80))) == Vector2(100, -20), "大きさの割合で動かす量")
 	# 無効な効果はかけない。
 	var off := _effect("座標", {"effect_86_01": 100.0})
 	off.enabled = false
@@ -222,6 +249,14 @@ func _cases(label: String) -> void:
 	_check(_empty(got[0]) and _empty(got[1]), "%s 画面外から登場（途中は画面の外）%s" % [label, got])
 	got = await _look(_effect("画面外から登場", {"effect_59_02": 0.0}), [TL, BR], 0.6)
 	_check(_near(got[0], RED) and _near(got[1], WHITE), "%s 画面外から登場（終わった後）%s" % [label, got])
+	got = await _look(_effect("リール回転"), [TL, TL + Vector2(50, 0)], 0.5)
+	_check(_near(got[0], BLUE, 6) and _near(got[1], WHITE, 6), "%s リール回転（下へ送られる）%s" % [label, got])
+	got = await _look(_effect("リール回転", {}, {"横回転": true}), [TL, BR], 0.5)
+	_check(_near(got[0], GREEN, 6) and _near(got[1], BLUE, 6), "%s リール回転（横回転は左へ送られる）%s" % [label, got])
+	got = await _look(_effect("何処からともなく登場"), [FAR], 0.05)
+	_check(_empty(got[0]), "%s 何処からともなく登場（遠くには出ない）" % label)
+	got = await _look(_effect("何処からともなく登場"), [TL, BR], 0.5)
+	_check(_near(got[0], RED) and _near(got[1], WHITE), "%s 何処からともなく登場（終わった後）%s" % [label, got])
 	got = await _look(_effect("広がって登場"), [TL, Vector2(960, 590)], 0.05)
 	_check(_empty(got[0]) and not _empty(got[1]), "%s 広がって登場（途中は横が細い）%s" % [label, got])
 

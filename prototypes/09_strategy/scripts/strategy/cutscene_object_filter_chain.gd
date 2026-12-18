@@ -327,7 +327,7 @@ func _apply(items: Array, basis: Transform2D, outline: Dictionary) -> Array:
 			material.set_shader_parameter("outline_color", outline.color)
 			values.append(row)
 			continue
-		var item: Dictionary = items[pass_info.index]
+		var item := _sized(items[pass_info.index], _rect_now)
 		if pass_info.role != "color" and pass_info.role != "shadow" and not String(pass_info.role).begins_with("spread"):
 			var parameters := {}
 			match String(pass_info.role):
@@ -952,11 +952,31 @@ static func _clip_edges(item: Dictionary) -> Vector4:
 
 
 # 「中心の位置を変更」なら、残った部分の中心が元の中心へ来るように絵が動く。外していれば絵はその場に残る。
+# 動きの効果が作ったクリッピングは、物の大きさに合わせた分（move）だけ絵を動かす。
 static func _clip_shift(item: Dictionary) -> Vector2:
+	var move: Variant = item.get("move", Vector2.ZERO)
+	var shift: Vector2 = move if move is Vector2 else Vector2.ZERO
 	if not bool(option(item, "中心の位置を変更")):
-		return Vector2.ZERO
+		return shift
 	var cut := _clip_edges(item)
-	return Vector2(cut.w - cut.z, cut.y - cut.x) * 0.5
+	return shift + Vector2(cut.w - cut.z, cut.y - cut.x) * 0.5
+
+
+# 動きの効果（リール回転・何処からともなく登場など）が作った効果は、値の一部を物の大きさの割合で持つ（of_size）。
+# 項目ごとの (横幅の割合, 高さの割合) を、その効果をかける前の物の大きさで画素に直して足す。
+# 「move」は値の欄ではなく、クリッピングで絵を動かす量（横幅・高さの割合）。
+static func _sized(item: Dictionary, rect: Rect2) -> Dictionary:
+	var shares: Variant = item.get("of_size")
+	if not shares is Dictionary:
+		return item
+	var resolved := item.duplicate(true)
+	for key: String in shares:
+		var share: Variant = shares[key]
+		if key == "move" and share is Vector2:
+			resolved.move = share * rect.size
+		elif share is Vector2:
+			resolved.properties[key] = float(resolved.properties.get(key, 0.0)) + share.x * rect.size.x + share.y * rect.size.y
+	return resolved
 
 
 # 効果ごとに、その効果をかける前の物の範囲。最後にすべてをかけた後の範囲も足す。
@@ -964,10 +984,11 @@ static func _clip_shift(item: Dictionary) -> Vector2:
 func _rects(items: Array) -> Array:
 	var rects := []
 	var rect := _rect
-	for item: Dictionary in items:
+	for raw: Dictionary in items:
 		rects.append(rect)
 		if not rect.has_area():
 			continue
+		var item := _sized(raw, rect)
 		var n := func(key: String) -> float: return number(item, key)
 		var fixed: Variant = option(item, "サイズ固定")
 		var grow := Vector2.ZERO

@@ -16,7 +16,7 @@ const SCREEN := Vector2(1920.0, 1080.0)
 const FOOT_KINDS := ["portrait", "frame_clip"]
 const TITLES := ["振動", "震える", "振り子", "弾む", "反復移動", "座標", "拡大率", "透明度", "回転",
 	"画面外から登場", "ランダム方向から登場", "拡大縮小して登場", "ランダム間隔で落ちながら登場", "弾んで登場",
-	"広がって登場", "起き上がって登場"]
+	"広がって登場", "起き上がって登場", "何処からともなく登場", "リール回転"]
 # 複雑に振動の重ね方（本体の定数は資料に無いので、重ねた揺れが元の振幅に収まる値にした）。
 const QUAKE_LAYER_WEIGHT := 0.5
 
@@ -122,7 +122,67 @@ static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, l
 			var t := entrance(number(item, "effect_65_01"), age, length)
 			if t >= 0.0:
 				_add(pose, "rotation_x", -90.0 * rise(t, number(item, "effect_65_02")))
+		"何処からともなく登場":
+			return _from_nowhere(item, pose, age, length, frame, seed)
+		"リール回転":
+			return reel(item, age, length)
 	return []
+
+
+# 何処からともなく登場：出始めの間、毎コマ物の近くのばらばらな位置に、ばらばらな透明度・縦横比・明るさで、
+# 縦か横にぼかして描く。位置とぼかしの範囲は物の大きさの割合なので、描画面のフィルタの並びで画素に直す。
+static func _from_nowhere(item: Dictionary, pose: Dictionary, age: float, length: float, frame: int, seed: int) -> Array:
+	var t := entrance(number(item, "effect_66_01"), age, length)
+	if t <= 0.0:
+		return []
+	var place := number(item, "effect_66_03")
+	var blur := number(item, "effect_66_02")
+	var move := Vector2(rand(-1000, 1000, 100, frame, seed), rand(-1000, 1000, 200, frame, seed)) / 1000.0 * place / 2.0
+	pose.opacity = rand(0, 100, 300, frame, seed) / 100.0
+	var squeeze := 0.5 + rand(0, 40, 500, frame, seed) / 100.0
+	var spread := {"kind": Filters.EFFECT, "enabled": true}
+	Filters.initialize(spread, "ぼかし")
+	spread.properties.filter_11_01 = 0.0
+	if rand(0, 1, 400, frame, seed) == 0:
+		# 縦に縮めて、横にぼかす。
+		pose.aspect = -squeeze * 100.0
+		spread.properties.filter_11_02 = 90.0
+		spread.of_size = {"filter_11_01": Vector2(blur, 0.0)}
+		move.y /= 1.0 - squeeze
+	else:
+		pose.aspect = squeeze * 100.0
+		spread.properties.filter_11_02 = -90.0
+		spread.of_size = {"filter_11_01": Vector2(0.0, blur)}
+		move.x /= 1.0 - squeeze
+	var shift := _filter("クリッピング", {})
+	shift.of_size = {"move": move}
+	return [spread, _filter("色調補正", {"filter_00_01": float(rand(100, 200, 600, frame, seed))}), shift]
+
+
+# リール回転（AviUtl2 に付いているスクリプトと同じ考え方）。物の長さの間に、だんだん速く回ってだんだん止まる。
+# 絵を縦（横回転なら横）に送って繰り返し、回る向きにぼかす。送る量とぼかしの範囲は物の大きさの割合。
+static func reel(item: Dictionary, age: float, length: float) -> Array:
+	if length <= 0.0:
+		return []
+	var sideways := bool(option(item, "横回転"))
+	var t := -cos(PI * clampf(age / length, 0.0, 1.0))
+	var b := 1.0 - absf(t)
+	b = 2.0 * b * b * number(item, "filter_48_02") / 100.0 / maxf(length * FPS, 1.0)
+	t = (t + 1.0) * (t + 1.0) - 1.0 if t < 0.0 else 1.0 - (1.0 - t) * (1.0 - t)
+	var turns := number(item, "filter_48_01")
+	if turns == 0.0:
+		turns = -length * 2.0 if sideways else length * 2.0
+	var whole := floorf(absf(turns) + 0.5)
+	t *= whole
+	b *= whole
+	var sign := -1.0 if turns < 0.0 else 1.0
+	var x := fposmod(t, 1.0)
+	var loop := _filter("画像ループ", {})
+	loop.of_size = {"effect_50_03": Vector2(sign * x, 0.0)} if sideways else {"effect_50_04": Vector2(0.0, sign * x)}
+	var spread := _filter("ぼかし", {"filter_11_01": 0.0, "filter_11_02": 100.0 if sideways else -100.0})
+	spread.filter_options["サイズ固定"] = true
+	spread.of_size = {"filter_11_01": Vector2(b, 0.0) if sideways else Vector2(0.0, b)}
+	return [loop, spread]
 
 
 # 切り替え効果の進み具合 t（1 で始まり 0 で終わる）。時間が正なら出始め、負なら終わり際。時間 0 は -1（かけない）。
