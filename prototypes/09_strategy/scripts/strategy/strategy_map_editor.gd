@@ -642,6 +642,7 @@ func _refresh() -> void:
 		_battle_map_picker.name = "StrategyBaseMapPicker"
 		_chapter_battlefield_settings(base)
 		_battle_time_setting(base)
+		_battle_ai_script_settings(base)
 		_battle_objectives_setting(base)
 		_battle_switch_settings(base)
 		_button(_inspector, "この拠点を削除…", _confirm_remove)
@@ -997,6 +998,31 @@ func _battle_time_setting(base: Dictionary) -> void:
 	time.editable = _repair_previous.is_empty()
 	time.value_changed.connect(_set_battle_time.bind(base))
 	_inspector.add_child(time)
+
+
+# 戦闘の AI の Lua ファイル（攻め手・守り手）。空なら勢力の設定を使い、それも空なら組み込みの作戦だけで戦う。
+func _battle_ai_script_settings(base: Dictionary) -> void:
+	_label(_inspector, "この拠点の戦いで使う AI ファイル（Lua）。空なら勢力の設定を使います", 15)
+	for key: String in ["ai_script_attack", "ai_script_defend"]:
+		var is_attack := key == "ai_script_attack"
+		_label(_inspector, "攻め手" if is_attack else "守り手", 15)
+		var field := LineEdit.new()
+		field.name = "StrategyBattleAiScriptAttack" if is_attack else "StrategyBattleAiScriptDefend"
+		field.placeholder_text = "例：ai/hold_and_flank.lua"
+		field.text = String(base.get(key, ""))
+		field.editable = _repair_previous.is_empty()
+		field.text_changed.connect(_set_battle_ai_script.bind(base, key))
+		_inspector.add_child(field)
+
+
+# 空にしたら欄ごと消す（空欄は「勢力の設定を使う」）。
+func _set_battle_ai_script(value: String, base: Dictionary, key: String) -> void:
+	var path := value.strip_edges()
+	if path.is_empty():
+		base.erase(key)
+	else:
+		base[key] = path
+	mark_dirty()
 
 
 # 戦闘の勝ち条件。全滅・時間切れのほかに、どれか1つが成立した時点で決着する。
