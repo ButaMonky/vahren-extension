@@ -7575,21 +7575,125 @@ func _length_field() -> void:
 	var holder: Array[SpinBox] = []
 	holder.append(_number_with_frames("演出の長さ", shot.duration, 0.1, 600.0, func(value: float):
 		_set_shot_duration(value, holder[0]), 0.01, &"StoryShotLength"))
+	var field := holder[0]
+	var notice := _label("")
+	notice.name = &"StoryShotLengthNotice"
+	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	notice.hide()
+	var reveal := _button(_fields, "原因の位置へ移る", _reveal_shot_length_limit.bind(field))
+	reveal.name = &"StoryShotLengthReveal"
+	reveal.tooltip_text = "長さを決めている帯や目印の時刻へ移ります。帯の表示や鍵は変えません。"
+	reveal.hide()
+	field.set_meta(&"shot_length_advice", [notice, reveal])
+	field.visibility_changed.connect(_sync_shot_length_advice.bind(field))
 
 
-# 帯や目印の終端を残せる長さにそろえ、入力欄にもその長さを戻す。
-func _set_shot_duration(value: float, field: SpinBox) -> void:
+# メモ専用の目印は場面の外にあってよい。作品を保つ最短値は従来どおり。
+func _shortest_shot_duration() -> float:
 	var required := 0.1
 	for track: Dictionary in shot.tracks:
 		required = maxf(required, float(track.end))
 	for marker: Dictionary in _markers():
 		if marker.get("kind") != Clock.KIND_MEMO:
 			required = maxf(required, float(marker.time))
+	return required
+
+
+# 帯や目印を消さず、保たれた尺を秒とフレームの欄へ戻す。
+func _set_shot_duration(value: float, field: SpinBox) -> void:
+	var required := _shortest_shot_duration()
 	shot.duration = maxf(required, value)
+	field.set_meta(&"shot_length_request", value)
+	_update_shot_length_advice(field, value, required)
 	field.set_value_no_signal(shot.duration)
 	_sync_frames(field)
 	_refresh_markers()
 	_changed("演出の長さを変更")
+
+
+# 最終時刻に並ぶものだけを原因にする。鍵と下見の表示設定には依存しない。
+func _shot_length_blockers(at: float) -> Dictionary:
+	var bands: Array[int] = []
+	var markers: Array[int] = []
+	for index in shot.tracks.size():
+		if absf(float(shot.tracks[index].end) - at) < 0.000001:
+			bands.append(index)
+	var all_markers := _markers()
+	for index in all_markers.size():
+		var marker: Dictionary = all_markers[index]
+		if marker.get("kind") != Clock.KIND_MEMO and absf(float(marker.time) - at) < 0.000001:
+			markers.append(index)
+	return {"bands": bands, "markers": markers}
+
+
+func _update_shot_length_advice(field: SpinBox, requested: float, required: float) -> void:
+	var notice: Label = field.get_meta(&"shot_length_advice")[0]
+	notice.text = ""
+	if requested < required:
+		var blockers := _shot_length_blockers(required)
+		var at := "%.2f" % required if is_zero_approx(required - snappedf(required, 0.01)) else "%.3f" % required
+		var bands := PackedStringArray()
+		var stops := PackedStringArray()
+		var labels := PackedStringArray()
+		for index: int in blockers.bands:
+			bands.append("「%s」" % track_title(shot.tracks[index]))
+		for index: int in blockers.markers:
+			var marker: Dictionary = _markers()[index]
+			var title := "『%s』" % String(marker.get("name", ""))
+			if marker.get("kind") == Clock.KIND_STOP:
+				stops.append(title)
+			else:
+				labels.append(title)
+		var parts := PackedStringArray()
+		if not bands.is_empty():
+			parts.append("帯%sが%s秒まで" % [_shot_length_names(bands), at])
+		if not stops.is_empty():
+			parts.append("クリック待ち%sが%s秒に" % [_shot_length_names(stops), at])
+		if not labels.is_empty():
+			parts.append("再生を止めない目印%sが%s秒に" % [_shot_length_names(labels), at])
+		if not parts.is_empty():
+			notice.text = "%.2f秒にはできません。%sあるため、%s秒より短くできません。" % [
+				requested, "、".join(parts), at]
+	_sync_shot_length_advice(field)
+
+
+func _shot_length_names(names: PackedStringArray) -> String:
+	return "・".join(names) if names.size() <= 3 else "%s ほか%d件" % [
+		"・".join(names.slice(0, 3)), names.size() - 3]
+
+
+func _sync_shot_length_advice(field: SpinBox) -> void:
+	var controls: Array = field.get_meta(&"shot_length_advice")
+	var notice: Label = controls[0]
+	var reveal: Button = controls[1]
+	notice.visible = field.is_visible_in_tree() and not notice.text.is_empty()
+	reveal.visible = notice.visible
+
+
+# 既存の帯・目印の移動処理を呼ぶ。編集や履歴ではなく表示位置だけを変える。
+func _reveal_shot_length_limit(field: SpinBox) -> void:
+	var required := _shortest_shot_duration()
+	var requested := float(field.get_meta(&"shot_length_request", required))
+	_update_shot_length_advice(field, requested, required)
+	if requested >= required:
+		return
+	var blockers := _shot_length_blockers(required)
+	if blockers.bands.is_empty() and blockers.markers.is_empty():
+		return
+	if _display != 0:
+		var mode := find_child("StoryTimelineDisplay", true, false) as OptionButton
+		if mode != null:
+			mode.select(0)
+		_select_display(0)
+	if blockers.markers.is_empty():
+		pause()
+		seek(required)
+	else:
+		_select_marker(int(blockers.markers[0]))
+	if not blockers.bands.is_empty():
+		_reveal_track(int(blockers.bands[0]))
+	_timeline.reveal_time(required)
+	_timeline.queue_redraw()
 
 
 func _refresh_term_style() -> void:
