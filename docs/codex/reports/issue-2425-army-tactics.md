@@ -44,3 +44,9 @@
 - 試験：新しい first_strike_test 8件成功。core_tests 成功14・失敗1（召喚の既存の失敗のみ）。Godot の check_classic_* ・check_vt* ・check_issue_1813_move_style は全部成功。
 - レビューの指摘への対応：先制はゲージだけを飛ばし、魔力・必殺技の回数・delay/gun_delay の待ち・台本の許可はふだんどおり見る。前の刻みを見ていない兵（開き直した直後、classic_latch = −2）は先制しない。吹き飛ばされている間は歩数を1刻みに1減らす（原作は1コマに1）。止まっている間は原作も歩数を変えないので、歩いた後に立ち止まった兵は「歩いてきた」ままになる（原作どおり）。first_strike_test は13件成功。
 - 乱数：CPU の近接型でない兵が新しく隣の敵に出会うたびに R(0,100) を1回引く（原作どおり）。既定で入るので、新方式の戦闘の乱数の並びは変わる（決定性は目標にしない方針のため、そのまま）。
+
+## ④ 隊列の列の数と並べ方
+- 解析：原作 0x5699C0（研究 REF_SIMPLE_BATTLE_ENGINE §22.5・REF_BATTLE_AI_MORALE §AH に既出の式を疑似コードで確かめた）。列の数は隊列の種類 +0x30 で 1＝min(人数, breast_width)、2＝trunc(0.5 + 0.66 × ⌈√人数⌉)、それ以外＝⌈√人数⌉。1 列目が行き先の点、次の列は後ろへ。列の中は 0, +32, −32, +64… の順。残りが列の数より少なく空きが奇数なら 16 からずらす。cram でなければ間は半径から。
+- 組み込み：`army_form_offsets`・`army_form_columns`（battle_army_tactics.cpp）。軍の作戦の進み方の枠はこの並べ方になった（以前は今の隊列の形のまま）。隊列の種類と troop_sort は Ex に欄が無いので、いつも ⌈√人数⌉・部隊の兵の順（隊長が前の真ん中）。
+- 作戦0：0x449730 は最初のコマに見直すので、回復中の兵がいない開戦時は原作も最初のコマで作戦1か2へ移る。Ex の今の動きで合っているため変更なし（研究リポ PR 166）。
+- 試験：army_tactics_test に3件追加、core_tests 成功14・失敗1（召喚の既存の失敗のみ）。Godot の check_issue_1813_move_style 25/0、check_issue_1992_retreat 4/0、check_retreat_destinations 59/0、check_classic_frames_per_sec 5/0、check_classic_heal 7/0、check_classic_melee_approach 5/0。

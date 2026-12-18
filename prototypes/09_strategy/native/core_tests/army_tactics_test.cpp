@@ -213,6 +213,16 @@ int main() {
 		for (int id : sq.members) if (id != sq.leader) none = none && !b.units[id].mv.marching && !b.units[id].mv.march_waiting;
 		CHECK(none, "進み方：道が見つからない兵は枠へ歩かず、隊列に付いて行く");
 	}
+	{   // 隊列の枠の並べ方（原作 0x5699C0）
+		const std::vector<Vec2> o = Battle::army_form_offsets(std::vector<float>(5, 1.0f), 3);
+		const bool front = o[0].x == 0 && o[0].y == 0 && o[1].x == 0 && o[1].y == 1 && o[2].x == 0 && o[2].y == -1;
+		const bool back = o[3].x == -1 && o[3].y == 0.5f && o[4].x == -1 && o[4].y == -0.5f;
+		CHECK(front, "隊列：1 列目は真ん中・右・左の順");
+		CHECK(back, "隊列：残りが列の数より少なく空きが奇数なら半分ずらす");
+		Battle b;
+		CHECK(b.army_form_columns(5) == 3 && b.army_form_columns(9) == 3 && b.army_form_columns(10) == 4 && b.army_form_columns(1) == 1,
+				"隊列：列の数は人数の平方根の切り上げ");
+	}
 	std::printf(fails ? "失敗 %d\n" : "全部成功\n", fails);
 	return fails ? 1 : 0;
 }
