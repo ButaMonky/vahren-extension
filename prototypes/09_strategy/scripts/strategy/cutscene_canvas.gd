@@ -23,6 +23,7 @@ const ClipGroup := preload("res://shaders/cutscene_clip_group.gdshader")
 const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
 const ObjectFilterChain := preload("cutscene_object_filter_chain.gd")
+const ObjectAlphaEffects := preload("cutscene_object_alpha_effects.gd")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
@@ -471,6 +472,8 @@ func _composition_resolution(count: int) -> Vector2i:
 
 
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
+	# フェード・点滅など、物の透明度だけを変える付加効果（AviUtl2 と同じ式）。
+	ObjectAlphaEffects.apply(frame)
 	frame = _prepare_frame_buffer(frame)
 	var capture: Dictionary = frame.get("frame_buffer", {})
 	var capture_changed := _sync_frame_buffer(capture, resolution, force)

@@ -110,12 +110,13 @@ static func active(frame: Dictionary) -> bool:
 	return not effects(frame).is_empty()
 
 
-# 項目の値。保存に無いときは AviUtl2 の既定値。
+# 項目の値。保存に無いときは AviUtl2 の既定値。範囲の外は AviUtl2 と同じく範囲の端に収める。
 static func number(item: Dictionary, key: String) -> float:
+	var spec: Array = Fields.NUMBERS[key]
 	var value: Variant = item.get("properties", {}).get(key)
-	if value is float or value is int:
-		return float(value)
-	return float(Fields.NUMBERS[key][4])
+	if (value is float or value is int) and is_finite(value):
+		return clampf(float(value), float(spec[1]), float(spec[2]))
+	return float(spec[4])
 
 
 static func option(item: Dictionary, key: String) -> Variant:
