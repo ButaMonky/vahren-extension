@@ -1231,6 +1231,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	# 時間制御の範囲にあるカメラ制御は変えた時刻で読む。画像合成の範囲の中のカメラ制御は、まとめた絵の中だけで効く。
 	var cameras := _active_cameras(shot, at, duration, clock, timing, _composite_spans(composites))
 	var camera_depths := {}
+	# レイヤーに置いたフィルタ効果は、上の段で今出ている直前のメディアオブジェクトに掛ける（AviUtl2 の説明書どおり）。
+	var bands := _band_effects(shot, at, duration, clock, timing)
 	# テキストの物は、出ている間だけ立ち絵の表情を替える（後の物が勝つ）。
 	for track: Dictionary in shot.get("tracks", []):
 		if track.kind == "text":
@@ -1283,7 +1285,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		Refs.apply(shot, track, pose, position, clock)
 		if kind in STANDARD_DRAW_KINDS:
 			# 物に付けた動きの効果（振動・〜して登場など）は、物の値を変えてから標準描画に渡す。
-			Moves.apply(kind, track, pose, key_time, _key_horizon(track))
+			Moves.apply(kind, track, pose, key_time, _key_horizon(track), bands.get(track.id, []))
 		if kind == "portrait":
 			var face: Variant = _dialogue_pose_expression(shot, track, expressions)
 			if face != null:
@@ -1449,6 +1451,56 @@ static func _active_composites(shot: Dictionary, at: float, duration: float, tim
 		entry.shot = inner.shot
 		entry.members = inner.members
 		result.append(entry)
+	return result
+
+
+# 今の時刻で効いているレイヤーのフィルタ効果を、掛ける物の ID ごとに段の順に並べる。
+# 掛ける物は、効果の段より上で今出ている一番近いメディアオブジェクト（描く順で直前の物）。
+# 間にある別のフィルタ効果は飛ばし、同じ物に上の段から順に重ねる。効果の値は自分の帯の時刻で読む。
+static func _band_effects(shot: Dictionary, at: float, duration: float, clock: Dictionary,
+		timing: Array[Dictionary]) -> Dictionary:
+	var media := {}
+	var bands: Array[Dictionary] = []
+	for track: Dictionary in shot.get("tracks", []):
+		var kind: Variant = track.get("kind")
+		if kind != FilterObjects.EFFECT and kind not in STANDARD_DRAW_KINDS:
+			continue
+		if not track.get("enabled", true):
+			continue
+		var layer := Layers.of(shot, track)
+		var local := at if timing.is_empty() else ObjectControl.map_time(timing, layer, at, duration)
+		var start := float(track.start)
+		var end := float(track.end)
+		if local < start or local > end or (local == end and end < duration):
+			continue
+		if kind == FilterObjects.EFFECT:
+			if FilterObjects.valid(track):
+				bands.append({"track": track, "layer": layer, "time": local})
+		elif not media.has(layer):
+			media[layer] = track.id
+	var result := {}
+	if bands.is_empty():
+		return result
+	bands.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.layer) < int(b.layer))
+	var layers: Array = media.keys()
+	layers.sort()
+	for entry: Dictionary in bands:
+		var target: Variant = null
+		for layer: int in layers:
+			if layer >= int(entry.layer):
+				break
+			target = media[layer]
+		if target == null:
+			continue
+		var band: Dictionary = entry.track
+		var age := Motion.key_time(band, float(entry.time), clock) - key_origin(band)
+		var pose := _track_pose(band, age)
+		var properties := {}
+		for key: String in FilterObjects.defaults(band.filter_name):
+			properties[key] = pose.get(key, band.get("properties", {}).get(key))
+		result.get_or_add(target, []).append({"kind": FilterObjects.EFFECT, "enabled": true,
+			"filter_name": band.filter_name, "filter_options": band.filter_options, "properties": properties,
+			"at": age, "span": _key_horizon(band), "seed": hash(str(band.get("split_group", band.id))), "band": band.id})
 	return result
 
 
