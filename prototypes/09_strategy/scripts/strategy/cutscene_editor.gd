@@ -182,6 +182,8 @@ var _preview_stage: Control
 var _timeline: Timeline
 var _fields: VBoxContainer
 var _property_rows := {}
+var _trim_inspector_track: Dictionary = {}
+var _trim_inspector_fields: Dictionary = {}
 var _property_details: Control
 var _property_details_dirty := false
 var _inspector := preload("res://scripts/strategy/cutscene_object_inspector.gd").new()
@@ -3112,6 +3114,8 @@ func end_edit_session() -> void:
 	_movement_groups.clear()
 	_reset_track_preview()
 	_release_detail_panels()
+	_trim_inspector_track = {}
+	_trim_inspector_fields = {}
 	shot = {}
 	_preview_row.sync_sections(time)
 	_inspector.clear_selection()
@@ -4878,6 +4882,11 @@ func focus_repair_track(path: Array) -> void:
 
 
 func select_track(i: int, individual := false, explicit_bands := false) -> void:
+	_select_track_with_timeline_sync(i, individual, explicit_bands, true)
+
+
+func _select_track_with_timeline_sync(i: int, individual: bool, explicit_bands: bool,
+		sync_timeline_now: bool, rebuild_inspector_now := true) -> void:
 	if i >= 0 and i < shot.tracks.size() and shot.tracks[i].get("locked", false):
 		return
 	_layer_cursor = -1
@@ -4894,14 +4903,16 @@ func select_track(i: int, individual := false, explicit_bands := false) -> void:
 	selected_key = -1
 	var channels := _current_channels()
 	channel = channels[0] if not channels.is_empty() else ""
-	_rebuild()
+	if rebuild_inspector_now:
+		_rebuild()
 	if previous != selected:
 		_inspector.contents.scroll_vertical = 0
 	if _color_panel.is_visible_in_tree() and _current().get("kind") == "text":
 		# 再選択直後は行の位置とスクロール上限がまだ更新されていない。
 		if not get_tree().process_frame.is_connected(_reveal_color_rows):
 			get_tree().process_frame.connect(_reveal_color_rows, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
-	_sync_timeline()
+	if sync_timeline_now:
+		_sync_timeline()
 
 
 # 選んだレイヤーを、互いの順番と選択中のIDを保ったまま移動する。
@@ -5905,7 +5916,7 @@ func _add_toolbar_key() -> void:
 		_insert_keys([channel])
 
 
-func _select_band(index: int, add: bool, individual := false) -> void:
+func _select_band(index: int, add: bool, individual := false, sync_timeline_now := true) -> void:
 	_key_selection.clear()
 	if shot.tracks[index].get("locked", false):
 		return
@@ -5919,7 +5930,7 @@ func _select_band(index: int, add: bool, individual := false) -> void:
 		_band_selection[id] = true
 	_band_selection = BandGroups.selectable(shot, _band_selection, not individual)
 	_key_status.hide()
-	select_track(index, individual)
+	_select_track_with_timeline_sync(index, individual, false, sync_timeline_now)
 
 
 func _select_key_ref(ref: Array, add: bool) -> void:
@@ -6376,6 +6387,8 @@ func _rebuild() -> void:
 
 # 選択帯の種類に応じた入力欄を組み立てる。
 func _rebuild_fields() -> void:
+	_trim_inspector_track = {}
+	_trim_inspector_fields = {}
 	var track := _current()
 	_release_detail_panels(track.get("kind") == "text" and not track.get("locked", false))
 	_property_details_dirty = false
@@ -6409,6 +6422,7 @@ func _rebuild_fields() -> void:
 		_length_field()
 		_sync_preview_bounds()
 		return
+	_trim_inspector_track = track
 	var kind_name: String = _object_kind_name(track)
 	var heading := _inspector.begin(track, kind_name)
 	# 単独の効果帯は効果名の行にプリセット・更新・ロック・表示だけが並ぶ。
@@ -7596,6 +7610,7 @@ func _track_settings(track: Dictionary) -> void:
 		_set_track_edge(track, "start", v, fields), step, &"StoryTrackStart")
 	fields.end = _number_with_frames("終了", track.end, limits.end_min, limits.end_max, func(v: float):
 		_set_track_edge(track, "end", v, fields), step, &"StoryTrackEnd")
+	_trim_inspector_fields = fields
 	if track.has("split_group"):
 		_label("分割した帯は、同じ元の帯から分けた区間と重ならない位置に置けます。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if track.kind in ["background", "portrait", "audio"] and not track.has("clear_audio_buffer"):
@@ -8960,7 +8975,8 @@ func _commit_aligned_edge(row: int, left: bool, position: float, at: float, link
 		return
 	pause()
 	shot.tracks = draft.tracks
-	_select_band(row, false, not _timeline.select_group_on_click)
+	# _changed が確定した帯から一覧・波形・段をまとめて更新する。
+	_select_band(row, false, not _timeline.select_group_on_click, false)
 	_changed("隣接する帯の境界を変更" if linked.values().has(not left) else ("組の開始を変更" if left else "組の終了を変更"), before)
 
 
@@ -8988,6 +9004,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		seek(at)
 		return
 	var label := "トラックを時刻方向に移動"
+	var inspector_already_current := false
 	if action == Timeline.BandHit.BODY:
 		var target_layers := {track.id: layer} if to_layer else {}
 		var movement: float = shift
@@ -9035,14 +9052,22 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 				return
 		if _ctrl_bands and not _band_selection.has(track.id):
 			_band_selection = {track.id: true}
-		select_track(row, not _timeline.select_group_on_click)
 		if not draft.is_empty():
+			# 別の辞書に置き換わる分割片は、これまでの構築順を残す。
+			_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, false)
 			shot.tracks = draft.tracks
 		else:
+			var reuse_inspector := _can_reuse_trim_inspector(row, track)
 			_apply_single_edge(track, edge == "start", guide)
+			_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, false, not reuse_inspector)
+			if reuse_inspector:
+				_sync_reused_trim_inspector_fields(track)
+			# 施錠などで選択が返った場合は従来の確定後更新を残す。
+			inspector_already_current = not track.get("locked", false)
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
 	pause()
-	_rebuild()
+	if not inspector_already_current:
+		_rebuild()
 	_changed(label, before)
 
 
@@ -9136,6 +9161,58 @@ func _check_clip_edge(track: Dictionary, edge: String, position: float) -> bool:
 	return true
 
 
+# 同じ通常帯で設定欄の構造を変えない伸縮は、作成済みの時間欄だけを使う。
+func _can_reuse_trim_inspector(row: int, track: Dictionary) -> bool:
+	if row != selected or not is_same(track, _trim_inspector_track) or _inspector.master == null \
+			or _wav_inspector_waiting or selected_key != -1 or not _key_selection.is_empty() \
+			or _property_details_dirty or _color_panel.is_visible_in_tree() or not _can_edit_target(track):
+		return false
+	if not track.get("keys", {}).is_empty() or not track.get("attached_effects", []).is_empty() \
+			or track.has("source_clock") or track.has("source_in") or track.has("midpoints") \
+			or track.has("video") or track.has("split_group") or _clip_participant(track):
+		return false
+	var kind: String = track.kind
+	var plain_picture := kind == "portrait" and (track.has("figure") \
+		or String(track.get("source", "")).get_extension().to_lower() == "png")
+	if kind != "text" and not plain_picture:
+		return false
+	# 台詞は既存の設定欄再構築を保つ。音声・待ち・話者の判定は本文と同じ。
+	if kind == "text" and Cuts.Message.is_dialogue(track):
+		return false
+	var channels := _current_channels()
+	if channel != (channels[0] if not channels.is_empty() else ""):
+		return false
+	if _settings_open:
+		for key: String in ["start", "end"]:
+			var field: SpinBox = _trim_inspector_fields.get(key, null)
+			if not is_instance_valid(field) or not field.is_inside_tree():
+				return false
+			var frames: SpinBox = field.get_meta("frames_field", null)
+			if not is_instance_valid(frames) or not frames.is_inside_tree():
+				return false
+	return true
+
+
+# 秒とフレームを別々に更新しても、値変更の通知を再入させない。
+func _sync_reused_trim_inspector_fields(track: Dictionary) -> void:
+	if not _settings_open:
+		return
+	var controls: Array[SpinBox] = []
+	var blocked: Array[bool] = []
+	for key: String in ["start", "end"]:
+		var field: SpinBox = _trim_inspector_fields[key]
+		field.remove_meta("exact_seconds")
+		controls.append(field)
+		var frames: SpinBox = field.get_meta("frames_field")
+		controls.append(frames)
+	for control: SpinBox in controls:
+		blocked.append(control.is_blocking_signals())
+		control.set_block_signals(true)
+	_sync_track_edge_fields(track, _trim_inspector_fields, true)
+	for i: int in range(controls.size()):
+		controls[i].set_block_signals(blocked[i])
+
+
 # もう一方の入力欄にも、端を変更したあとの範囲を反映する。
 func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dictionary) -> void:
 	var limits := _track_timing_limits(track)
@@ -9149,18 +9226,35 @@ func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dict
 		_sync_frames(fields[edge])
 		return
 	_apply_track_edge(track, edge, position)
-	limits = _track_timing_limits(track)
+	_sync_track_edge_fields(track, fields)
+	if track.has("split_group"):
+		_rebuild()
+	_changed("トラックの開始を変更" if edge == "start" else "トラックの終了を変更")
+
+
+func _sync_track_edge_fields(track: Dictionary, fields: Dictionary, exact_frame_view := false) -> void:
+	var limits := _track_timing_limits(track)
 	fields.start.min_value = limits.start_min
 	fields.start.max_value = limits.start_max
 	fields.start.set_value_no_signal(track.start)
 	fields.end.min_value = limits.end_min
 	fields.end.max_value = limits.end_max
 	fields.end.set_value_no_signal(track.end)
-	_sync_frames(fields.start)
-	_sync_frames(fields.end)
-	if track.has("split_group"):
-		_rebuild()
-	_changed("トラックの開始を変更" if edge == "start" else "トラックの終了を変更")
+	if exact_frame_view:
+		# Reuse must display the same frame numbers as a fresh _add_time_pair.
+		# The seconds widgets are rounded to their display step, not the model.
+		_sync_trim_frame_field(fields.start, track.start, limits.start_min, limits.start_max)
+		_sync_trim_frame_field(fields.end, track.end, limits.end_min, limits.end_max)
+	else:
+		_sync_frames(fields.start)
+		_sync_frames(fields.end)
+
+
+func _sync_trim_frame_field(seconds: SpinBox, value: float, minimum: float, maximum: float) -> void:
+	var frames: SpinBox = seconds.get_meta("frames_field")
+	frames.min_value = float(Units.to_frames(minimum))
+	frames.max_value = maxf(frames.min_value, float(Units.to_frames(maximum)))
+	frames.set_value_no_signal(float(Units.to_frames(value)))
 
 
 # 粒子の設定を名前で探し、独立した設定として現在の帯に複製する。
