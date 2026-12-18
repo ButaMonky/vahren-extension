@@ -867,6 +867,12 @@ int Battle::plan_classic_summon(ClassicSummonOrder &order, int team) {
 	order.picks.clear();
 	order.spots.clear();
 	std::vector<std::pair<Vec2, float>> taken;
+	// まだ出ていない他の注文の場所も仮の占有にする（同じ刻みの連鎖召喚が同じ場所を選ばないように）。
+	for (const ClassicSummonOrder &other : classic_summon_orders) {
+		for (size_t k = 0; k < other.spots.size() && k < other.picks.size(); k++) {
+			taken.push_back({other.spots[k], types[other.picks[k]].radius});
+		}
+	}
 	for (int i = 0; i < order.count; i++) {
 		int type = part.summon_type;
 		if (type < 0) {

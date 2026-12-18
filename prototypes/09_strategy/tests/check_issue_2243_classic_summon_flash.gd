@@ -25,6 +25,7 @@ func _initialize() -> void:
 	_flash()
 	_resume()
 	_chain()
+	_chain_twice()
 	print("check_issue_2243_classic_summon_flash: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -118,6 +119,38 @@ func _chain() -> void:
 	_check(result.spawn > result.sound and result.sound >= 0, "弾から出た召喚も光の後に遅れて出る（音 %d、出現 %d）" % [result.sound, result.spawn])
 	_check(result.spawn_at.distance_to(result.flash_at) <= 0.5, "弾から出た召喚も光の着く所と子の出た所が同じ（光 %s、子 %s）" % [result.flash_at, result.spawn_at])
 	_check(result.children >= 2, "弾から出た召喚は summon_max 1 に数えない（%d 体）" % result.children)
+
+
+# 同じ刻みに弾から2体呼ぶ：2体の場所が重ならず、それぞれの光の着く所と子の出た所が一致する。
+func _chain_twice() -> void:
+	var parent := {"func": "missile", "check": 9999, "range": 0, "speed": 0, "time": 0, "damage": -3,
+		"next_last": true, "next3": ["child", "child"], "sound": "se_start"}
+	var child := {"func": "summon", "add": "sf_wisp", "w": 64, "h": 64, "a": 160,
+		"anime": 5, "anime_interval": 2, "time": 8, "range": 64}
+	var skill := {"name": "二重動員", "kind": "classic", "entry": "start", "parts": {"start": parent, "child": child}}
+	var sim := _make(skill)
+	var fires := {}
+	for i in 300:
+		sim.step()
+		var raw: PackedFloat32Array = sim.native.get_classic_shots()
+		var ids: PackedInt32Array = sim.native.get_classic_shot_ids()
+		for j in ids.size():
+			if raw[j * 8 + 5] == 64 and raw[j * 8 + 6] == 64 and not fires.has(ids[j]):
+				fires[ids[j]] = Vector2(raw[j * 8 + 1], raw[j * 8 + 2])
+	var kids: Array[Vector2] = []
+	for unit in sim.n:
+		if unit < sim.summon_sources.size() and sim.summon_sources[unit] == 0:
+			kids.append(sim.pos[unit])
+	if not _check(kids.size() >= 2 and fires.size() >= 2, "同じ刻みの2体の召喚が出る（子 %d、光 %d）" % [kids.size(), fires.size()]):
+		return
+	_check(kids[0].distance_to(kids[1]) > 0.3, "2体の出た所が重ならない（%s、%s）" % [kids[0], kids[1]])
+	var matched := true
+	for p: Vector2 in fires.values():
+		var best := 1e9
+		for q in kids:
+			best = minf(best, p.distance_to(q))
+		matched = matched and best <= 0.5
+	_check(matched, "それぞれの光の着く所と子の出た所が一致する（光 %s、子 %s）" % [fires.values(), kids])
 
 
 # 音・光の大きさ・出現・光の消えた刻みを見る。
