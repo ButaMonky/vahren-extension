@@ -1566,7 +1566,7 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 		outline = {"surface": surface.get_texture(), "alpha": horizontal.get_texture(), "radius": radius.y,
 			"color": stroke.get("color", Color.TRANSPARENT)}
 	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture, _object_rect(frame).size * 0.5,
-		float(frame.get("offset", 0.0)))
+		float(frame.get("offset", 0.0)), ObjectAlphaEffects.object_length(frame.track))
 	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE or top.render_target_update_mode == SubViewport.UPDATE_ONCE:
 		chain.arm()
 	if layer.texture != chain.output:
