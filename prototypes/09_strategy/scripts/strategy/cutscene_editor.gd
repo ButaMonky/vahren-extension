@@ -238,6 +238,7 @@ var _marker_wait: SpinBox
 var _marker_name: LineEdit
 var _marker_seconds: SpinBox
 var _marker_frames: SpinBox
+var _marker_conflict_notice: Label
 var _marker_delete: Button
 var _marker_previous: Button
 var _marker_next: Button
@@ -3498,6 +3499,19 @@ func _make_marker_controls(parent: Control) -> void:
 	fields.add_child(_marker_frames)
 	_marker_delete = _button(fields, "目印を削除", _delete_marker)
 	_marker_delete.name = &"TimelineMarkerDelete"
+	# Popupの大きさを開いた後に変えず、秒・フレーム欄のそばに理由を出す。
+	var notice_slot := MarginContainer.new()
+	content.add_child(notice_slot)
+	_marker_conflict_notice = Label.new()
+	_marker_conflict_notice.name = &"TimelineMarkerNotice"
+	_marker_conflict_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_marker_conflict_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_marker_conflict_notice.hide()
+	notice_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	notice_slot.add_child(_marker_conflict_notice)
+	var font := _marker_conflict_notice.get_theme_font("font")
+	var font_size := _marker_conflict_notice.get_theme_font_size("font_size")
+	notice_slot.custom_minimum_size.y = ceilf(font.get_height(font_size)) * 2.0
 	var waits := HBoxContainer.new()
 	content.add_child(waits)
 	var kind_label := Label.new()
@@ -3531,6 +3545,7 @@ var _memo_extent := 0.0
 
 
 func _refresh_markers() -> void:
+	_marker_conflict_notice.hide()
 	var markers := _markers()
 	_memo_extent = 0.0
 	for marker: Dictionary in markers:
@@ -3689,13 +3704,18 @@ func _rename_marker(value: String) -> void:
 		_markers_changed("目印の名前を変更", before)
 
 
-func _stop_position_used(at: float, excluded: int) -> bool:
+func _stop_position_conflict(at: float, excluded: int) -> Dictionary:
 	var markers := _markers()
 	for index in markers.size():
 		if index != excluded and markers[index].get("kind") == Clock.KIND_STOP and float(markers[index].time) == at:
-			return true
-	return false
+			return markers[index]
+	return {}
 
+
+
+func _show_marker_conflict(conflict: Dictionary) -> void:
+	_marker_conflict_notice.text = "%.3f秒には『%s』のクリック待ちがあります。" % [float(conflict.time), String(conflict.name)]
+	_marker_conflict_notice.show()
 
 func _change_marker_kind(index: int) -> void:
 	if _marker_index < 0:
@@ -3704,9 +3724,11 @@ func _change_marker_kind(index: int) -> void:
 	var is_stop := index == 1
 	if _outside_memo(marker):
 		return
-	if is_stop and _stop_position_used(float(marker.time), _marker_index):
+	var conflict := _stop_position_conflict(float(marker.time), _marker_index) if is_stop else {}
+	if not conflict.is_empty():
 		_refresh_markers()
 		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
+		_show_marker_conflict(conflict)
 		return
 	_marker_kind.tooltip_text = ""
 	var before := _edit_view()
@@ -3737,13 +3759,17 @@ func _move_marker(index: int, at: float, before: Dictionary = {}) -> void:
 		before = _edit_view()
 	var memo: bool = markers[index].get("kind") == Clock.KIND_MEMO
 	at = maxf(0.0, at) if memo else clampf(at, 0.0, float(shot.duration))
-	if markers[index].get("kind") == Clock.KIND_STOP and _stop_position_used(at, index):
+	var conflict := _stop_position_conflict(at, index) if markers[index].get("kind") == Clock.KIND_STOP else {}
+	if not conflict.is_empty():
 		_refresh_markers()
 		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
 		if from_ruler:
 			_timeline._show_marker_stop_notice(at)
+		else:
+			_show_marker_conflict(conflict)
 		return
 	_marker_kind.tooltip_text = ""
+	_marker_conflict_notice.hide()
 	pause()
 	if (not from_ruler and not memo) or markers[index].get("kind") == Clock.KIND_STOP:
 		seek(at)
