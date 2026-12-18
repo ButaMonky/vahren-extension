@@ -22,6 +22,7 @@ const LAMP := preload("res://shaders/cutscene_object_filter_lamp.gdshader")
 const SHARP := preload("res://shaders/cutscene_object_filter_sharp.gdshader")
 const STROKE_X := preload("res://shaders/cutscene_object_filter_stroke_x.gdshader")
 const STROKE := preload("res://shaders/cutscene_object_filter_stroke.gdshader")
+const WARP := preload("res://shaders/cutscene_object_filter_warp.gdshader")
 # 1段で済む、形や画素の並びを変える効果。値は _shape で決める。
 const SHAPED := {
 	"反転": preload("res://shaders/cutscene_object_filter_flip.gdshader"),
@@ -33,6 +34,14 @@ const SHAPED := {
 	"エッジ抽出": preload("res://shaders/cutscene_object_filter_edge.gdshader"),
 	"色ずれ": preload("res://shaders/cutscene_object_filter_shift.gdshader"),
 	"凸エッジ": preload("res://shaders/cutscene_object_filter_bevel.gdshader"),
+	"ローテーション": WARP,
+	"リサイズ": WARP,
+	"画像ループ": WARP,
+	"ミラー": WARP,
+	"ラスター": WARP,
+	"波紋": WARP,
+	"極座標変換": WARP,
+	"枠線": preload("res://shaders/cutscene_object_filter_frame.gdshader"),
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -52,7 +61,8 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"カラーキー", "ルミナンスキー", "グラデーションマップ", "グラデーション",
 	"ぼかし", "境界ぼかし", "方向ブラー", "放射ブラー", "レンズブラー", "拡散光", "発光", "グロー", "閃光", "ライト",
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
-	"凸エッジ", "縁取り"]
+	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線"]
+const MIRROR_SIDES := ["上側", "下側", "左側", "右側"]
 const SHIFT_KINDS := ["赤緑A", "赤青A", "緑青A", "赤緑B", "赤青B", "緑青B", "スペクトル"]
 const COLOR_SPACES := ["YUV", "OKLAB"]
 const INTERPOLATIONS := ["RGB", "OKLAB", "OKLCH", "OKLCH(+)", "OKLCH(-)"]
@@ -79,6 +89,8 @@ var _loader: Callable
 var _rect := Rect2()
 # 今の段の効果をかける前の物の範囲。_apply が段ごとに入れ替える。
 var _rect_now := Rect2()
+# 物が出てからの秒数（ラスター・波紋など、時間で動く効果に使う）。
+var _time := 0.0
 
 
 # 物の帯に付いた、有効で描画できるフィルタ効果（上から順）。
@@ -156,8 +168,9 @@ static func layout_of(items: Array) -> Array:
 # 作り直したときは真。parent は一番外の子画面を置く所、home は外すときに source を戻す所。
 # outline は縁取り {"surface", "alpha", "radius", "color"}。あれば先に縁取りを付けた絵へ効果をかける。
 func sync(parent: Node, source: SubViewport, home: Node, items: Array, basis: Transform2D, outline := {},
-		loader := Callable(), half_size := Vector2.ZERO) -> bool:
+		loader := Callable(), half_size := Vector2.ZERO, time := 0.0) -> bool:
 	_loader = loader
+	_time = time
 	_rect = Rect2(-half_size, half_size * 2.0)
 	var layout := layout_of(items)
 	layout.append(not outline.is_empty())
@@ -525,7 +538,116 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			var toward := flat * Vector2(sin(a), -cos(a))
 			return {"width": n.call("effect_26_01") * scale, "height": n.call("effect_26_02"),
 				"light": toward.normalized() if toward.length() > 0.0 else Vector2.UP}
+		"ローテーション":
+			parameters.merge({"mode": 0, "quarter": roundi(n.call("filter_43_01"))})
+		"リサイズ":
+			parameters.merge({"mode": 1, "scale": _resize_scale(item, _rect_now), "nearest": bool(option(item, "補間なし"))})
+		"画像ループ":
+			var tiled := _loop_rect(item, _rect_now)
+			parameters.merge({"mode": 2, "kept_min": tiled.position, "kept_max": tiled.end,
+				"offset": Vector2(n.call("effect_50_03"), n.call("effect_50_04"))})
+		"ミラー":
+			var mirror := _mirror(item, _rect_now)
+			parameters.merge({"mode": 3, "axis": mirror.axis, "kept_min": mirror.kept.position, "kept_max": mirror.kept.end,
+				"copy_min": mirror.copy.position, "copy_max": mirror.copy.end, "line": mirror.line,
+				"fade_edge": mirror.fade_edge, "fade_rate": mirror.fade_rate, "alpha": 1.0 - n.call("effect_56_01") / 100.0,
+				"shift": mirror.shift})
+		"ラスター":
+			var reach: float = n.call("filter_23_01")
+			var wave: float = n.call("filter_23_02")
+			parameters.merge({"mode": 4, "vertical": bool(option(item, "縦ラスター")), "amplitude": reach if wave > 0.0 else 0.0,
+				"wavelength": maxf(wave, 1.0), "phase": n.call("filter_23_04") * _time, "bias": n.call("filter_23_03") / 100.0,
+				"random_amplitude": bool(option(item, "ランダム振幅"))})
+		"波紋":
+			var speed: float = n.call("filter_22_06")
+			parameters.merge({"mode": 5, "center": _rect_now.get_center() + Vector2(n.call("filter_22_01"), n.call("filter_22_02")),
+				"amplitude": n.call("filter_22_05") * 0.5, "wavelength": maxf(n.call("filter_22_04") * 2.0, 1.0),
+				"front": speed * _time, "spreading": speed > 0.0, "ripples": maxf(n.call("filter_22_07"), 0.0),
+				"gap": maxf(n.call("filter_22_08"), 0.0), "swell": maxf(n.call("filter_22_09"), 0.0)})
+		"極座標変換":
+			var ring := _polar_radii(item, _rect_now)
+			parameters.merge({"mode": 6, "kept_min": _rect_now.position, "kept_max": _rect_now.end, "inner": ring.x,
+				"outer": ring.y, "turn": n.call("effect_33_03"), "swirl": n.call("effect_33_04")})
+		"枠線":
+			var frame := _frame_rect(item, _rect_now)
+			var ink := color_of(option(item, "枠色"), Color.WHITE)
+			var pattern := _image(option(item, "パターン画像"))
+			parameters.merge({"outer_min": frame.position, "outer_max": frame.end, "line_width": maxf(n.call("effect_24_03"), 0.0),
+				"corner": maxf(n.call("effect_24_04"), 0.0), "tint": Vector3(ink.r, ink.g, ink.b), "use_pattern": pattern != null,
+				"pattern": pattern, "pattern_size": pattern.get_size() if pattern != null else Vector2.ONE})
 	return parameters
+
+
+# リサイズの横・縦の倍率。「ピクセル数でサイズ指定」なら X・Y は画素数。大きさは整数の画素にそろう。
+static func _resize_scale(item: Dictionary, rect: Rect2) -> Vector2:
+	if not rect.has_area():
+		return Vector2.ONE
+	var whole := number(item, "effect_35_01") / 100.0
+	var each := Vector2(number(item, "effect_35_02"), number(item, "effect_35_03"))
+	if bool(option(item, "ピクセル数でサイズ指定")):
+		each = Vector2(roundf(each.x), roundf(each.y)) / rect.size
+	else:
+		each /= 100.0
+	var size := (rect.size * each * whole).round().max(Vector2.ZERO)
+	return size / rect.size
+
+
+# 画像ループで並べた後の範囲（中心はそのまま）。
+static func _loop_rect(item: Dictionary, rect: Rect2) -> Rect2:
+	var count := Vector2(maxf(roundf(number(item, "effect_50_01")), 1.0), maxf(roundf(number(item, "effect_50_02")), 1.0))
+	var size := rect.size * count
+	return Rect2(rect.get_center() - size * 0.5, size)
+
+
+# 極座標変換の内側と外側の半径（物の画素）。
+static func _polar_radii(item: Dictionary, rect: Rect2) -> Vector2:
+	var inner := maxf(number(item, "effect_33_01"), 0.0)
+	return Vector2(inner, inner + (rect.size.x + rect.size.y) / 4.0 * number(item, "effect_33_02") / 100.0)
+
+
+# 枠線の外側の四角（物の範囲を X・Y だけ広げたもの）。
+static func _frame_rect(item: Dictionary, rect: Rect2) -> Rect2:
+	var grow := Vector2(number(item, "effect_24_01"), number(item, "effect_24_02"))
+	var frame := rect.grow_individual(grow.x, grow.y, grow.x, grow.y)
+	return frame if frame.size.x > 0.0 and frame.size.y > 0.0 else Rect2()
+
+
+# ミラー（AviUtl2 のスクリプトと同じ配置）。境目調整が正なら元と写しの間を開け、負なら境目の側を削ってから折り返す。
+# 「中心の位置を変更」を外すと元の絵はその場に残り、付けると全体の中心が元の中心へ来る。
+static func _mirror(item: Dictionary, rect: Rect2) -> Dictionary:
+	var side := maxi(MIRROR_SIDES.find(String(option(item, "ミラーの方向"))), 0)
+	var axis := 0 if side < 2 else 1
+	# 上下なら y（添字 1）、左右なら x（添字 0）を動かす。
+	var i := 1 if axis == 0 else 0
+	var boundary := number(item, "effect_56_03")
+	var length: float = rect.size[i]
+	var cut := clampf(-boundary, 0.0, length)
+	var gap := maxf(boundary, 0.0)
+	var kept := rect
+	var copy := rect
+	var line := 0.0
+	var fade_edge := 0.0
+	if side % 2 == 1:
+		# 下側・右側：境目は終わりの側。
+		kept.size[i] = length - cut
+		line = kept.end[i] + gap
+		copy.position[i] = line + gap
+		copy.size[i] = kept.size[i]
+		fade_edge = rect.end[i]
+	else:
+		kept.position[i] += cut
+		kept.size[i] = length - cut
+		line = kept.position[i] - gap
+		copy.size[i] = kept.size[i]
+		copy.position[i] = line - gap - copy.size[i]
+		fade_edge = rect.position[i]
+	var whole := kept.merge(copy) if kept.size[i] >= 1.0 else Rect2()
+	var shift := Vector2.ZERO
+	if bool(option(item, "中心の位置を変更")) and whole.has_area():
+		shift = rect.get_center() - whole.get_center()
+	return {"axis": axis, "kept": kept, "copy": copy, "line": line, "fade_edge": fade_edge,
+		"fade_rate": number(item, "effect_56_02") / 100.0 / maxf(length, 1.0), "shift": shift,
+		"rect": Rect2(whole.position + shift, whole.size) if whole.has_area() else Rect2(rect.get_center(), Vector2.ZERO)}
 
 
 # クリッピングの上・下・左・右（物の画素）。
@@ -583,6 +705,28 @@ func _rects(items: Array) -> Array:
 				if rect.size.x <= 0.0 or rect.size.y <= 0.0:
 					rect = Rect2(rect.position, Vector2.ZERO)
 				rect.position += _clip_shift(item)
+			"ローテーション":
+				if absi(roundi(n.call("filter_43_01"))) % 2 == 1:
+					rect = Rect2(rect.get_center() - Vector2(rect.size.y, rect.size.x) * 0.5, Vector2(rect.size.y, rect.size.x))
+			"リサイズ":
+				var size := rect.size * _resize_scale(item, rect)
+				rect = Rect2(rect.get_center() - size * 0.5, size)
+			"画像ループ":
+				rect = _loop_rect(item, rect)
+			"ミラー":
+				rect = _mirror(item, rect).rect
+			"ラスター":
+				var reach: float = maxf(n.call("filter_23_01"), 0.0)
+				if n.call("filter_23_02") > 0.0:
+					rect = rect.grow_individual(0.0, reach, 0.0, reach) if bool(option(item, "縦ラスター")) \
+						else rect.grow_individual(reach, 0.0, reach, 0.0)
+			"極座標変換":
+				var outer := _polar_radii(item, rect).y
+				rect = Rect2(rect.get_center() - Vector2.ONE * outer, Vector2.ONE * outer * 2.0)
+			"枠線":
+				var frame := _frame_rect(item, rect)
+				if frame.has_area():
+					rect = rect.merge(frame)
 		if not (fixed is bool and fixed):
 			rect = rect.grow_individual(grow.x, grow.y, grow.x, grow.y)
 	rects.append(rect)
