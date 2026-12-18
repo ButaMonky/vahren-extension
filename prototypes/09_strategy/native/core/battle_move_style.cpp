@@ -89,17 +89,21 @@ void Battle::classic_decide(Unit &u, Squad &sq, int tgt) {
 	const UnitType &t = types[u.type];
 	const float distance = u.pos.distance_to(o.pos) * CLASSIC_PX;
 	const bool ai = cpu_drives(sq);
+	// 軍の作戦 3（battle_army_tactics.cpp）：CPU の兵は1人で目標を追う（§22.4 の individual：AI で作戦の値 3）。
+	//   近接は追い続ける。射撃も目標へ寄り、近づかれたら下の決まりで下がる（原作 0x57D1D0 の「追う」→ 0x57D680）。
+	const bool individual = ai && army_tactics_drive(sq) && army_mode[sq.team] == 3;
+	if (individual) m.chase = true;
 	if (!t.ranged || classic_forward(t)) {
 		// 近接：attack_range 以内で、隊列の残りの道が 64px（CPU）／32px（人）以下なら、隊列を離れて目標を追う。
 		// 追い始めたら隊列の道は捨てたことになる（原作）ので、続けて追う間は残りの道を見ない。
 		const float limit = ai ? p.chase_path_ai_px : p.chase_path_player_px;
-		m.chase = distance <= classic_attack_range_px(t) && (was_chasing || formation_left_px(u, sq) <= limit);
+		m.chase = individual || (distance <= classic_attack_range_px(t) && (was_chasing || formation_left_px(u, sq) <= limit));
 		return;
 	}
 	// 射撃：追わない。escape_range 以内に近づかれたら、目標から離れる向きへ escape_run 下がる。
 	const float range = t.move_tuning.escape_range >= 0.0f ? t.move_tuning.escape_range : p.escape_range_px;
 	if (range <= 0.0f || distance > range) return;
-	if (formation_left_px(u, sq) > (ai ? range : p.chase_path_player_px)) return;
+	if (!individual && formation_left_px(u, sq) > (ai ? range : p.chase_path_player_px)) return;
 	const float run = t.move_tuning.escape_run >= 0.0f ? t.move_tuning.escape_run : p.escape_run_px;
 	Vec2 away = u.pos - o.pos;
 	away = away.length_sq() > 1e-8f ? away.normalized() : u.facing * -1.0f;
@@ -108,6 +112,7 @@ void Battle::classic_decide(Unit &u, Squad &sq, int tgt) {
 	to.y = std::clamp(to.y, 0.01f, (float)H - 0.01f);
 	m.escape = true;
 	m.escape_to = to;
+	m.chase = false;   // 下がるときは追わない（作戦 3 で追っていた射撃の兵も）
 }
 
 // 動き方 classic の兵の歩き方（§22.4 の IdleMove 0x57C600）：追う先 → 下がる先 → 隊列の位置。
@@ -216,6 +221,13 @@ bool Battle::update_squad_classic(Squad &sq, const Unit &leader) {
 		} else {
 			m.delay--;
 		}
+	}
+	// 軍の作戦（rules.vt.army_tactics、battle_army_tactics.cpp）で動く部隊は、狙いを自分で見直さない。
+	//   原作の CPU の部隊は、軍の作戦の見直しのときだけ命令を受け、その間は命令の時の位置へ進むだけ（0x56AB20 の
+	//   100 反復ごとの出し直しは、明示の行き先がある部隊だけ。§22.5・§AH）。
+	if (army_tactics_drive(sq)) {
+		if (m.target >= 0 && !units[m.target].alive) m.target = -1;
+		return true;
 	}
 	const int interval = classic_ticks(p.order_frames);
 	if (m.target >= 0 && !units[m.target].alive) {

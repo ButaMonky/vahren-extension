@@ -38,6 +38,7 @@
 | `battle_squad_ai.cpp` | 部隊の作戦の流れ（付いて行く・つないだ範囲 → CPU の思考の型に聞く → 命令に沿って道を引く）、隊長の交代、退く | `update_squad` |
 | `battle_tactics.h`・`battle_tactics*.cpp` | **CPU の思考の型**（部隊の作戦・兵の狙い・兵の歩き方）。`_ex`＝今の Ex の動き、`_classic`＝原作の動き。部隊の move_style で選ぶ | `Battle::tactics` |
 | `battle_move_style.cpp` | 原作の動き（classic）の細かい計算 | `update_squad_classic` |
+| `battle_army_tactics.cpp` | 原作の**軍の作戦**（陣営ごとに CPU の部隊が狙う敵の部隊を決める。作戦 0〜3）。`rules.vt.army_tactics` で入れる | `update_army_tactics` |
 | `battle_unit.cpp` | 1体の行動（近くの敵を探す・攻撃を始める・技の予約・歩き方の選び分け） | `update_unit` |
 | `battle_movement.cpp` | 歩く・押し合い | `move_to`・`separate` |
 | `battle_shots.cpp` | 飛び道具（弾・ビーム・貫通・跳ね返り・連鎖・範囲・地面の効果） | `launch_projectile`・`advance_*` |
@@ -58,6 +59,7 @@
 ### 1刻みの順番（`Battle::step`）
 
 1. 近くの敵を探す升目を作り直す（`build_grid`）
+   - 軍の作戦（`rules.vt.army_tactics` のとき、`update_army_tactics`）：陣営ごとに CPU の部隊の狙いを決める
 2. **部隊ごとに作戦を決める**（`update_squad` → CPU の思考の型に聞く）
 3. **1体ずつ行動**（番号の順。狙う・攻撃を始める・歩く）
 4. 押し合い → 危ない場所 → 状態異常（vt）→ 効果の時間を進める（効果の Lua はここ）

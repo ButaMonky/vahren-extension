@@ -115,6 +115,7 @@ void Battle::begin(uint64_t seed) {
 	rng.seed(seed);
 	dt = 1.0f / (float)rules.tick_rate;
 	setup_army_retreat(seed);
+	setup_army_tactics(seed);
 	units.clear();
 	has_fixed_strikes = false;
 	has_ally_healers = false;
@@ -512,6 +513,8 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	// ① 近くの敵を探すための升目を作り直す（battle_unit.cpp）
 	build_grid();
 	double t1 = now_us();
+	// ②a 軍の作戦（rules.vt.army_tactics、battle_army_tactics.cpp）：陣営ごとに、CPU の部隊が狙う敵の部隊を決める
+	if (rules.vt.army_tactics) update_army_tactics();
 	// ② 部隊の作戦＝CPU の判断（battle_squad_ai.cpp・battle_move_style.cpp）
 	for (Squad &sq : squads) {
 		if (sq.alive) {
