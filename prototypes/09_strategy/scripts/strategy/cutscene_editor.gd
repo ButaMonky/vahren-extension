@@ -3331,6 +3331,19 @@ func restore_edit_history_position(position: int) -> bool:
 	shot.clear()
 	shot.merge(_last_model.duplicate(true))
 	_history_position = position
+	# 最後の音声帯を外した履歴では、同名で戻っても古いPCMを再投入しない。
+	if not _wav_drop_seed.is_empty():
+		var wav_source: String = _wav_drop_seed.source
+		var still_used := false
+		for item: Dictionary in shot.tracks:
+			if item.get("kind") == "audio" and not item.has("clear_audio_buffer") \
+					and WavPrepared.resolved(String(item.get("source", ""))) == wav_source:
+				still_used = true
+				break
+		if not still_used:
+			if is_same(_canvas._sounds.get(wav_source), _wav_drop_seed.stream):
+				_canvas._sounds.erase(wav_source)
+			_wav_drop_seed = {}
 	_restore_scene_view(view)
 	history_changed.emit()
 	edited.emit()
@@ -4500,14 +4513,26 @@ func _adopt_wav_drop(entries: Array[Dictionary], track: Dictionary) -> bool:
 	var entry: Dictionary = entries[0]
 	var ready: Dictionary = entry.get("wav_prepared", {})
 	var final_view := _timeline._wav_window(float(track.start), 0.0, float(track.end))
-	if ready.is_empty() or entry.get("wav_view", {}) != final_view \
-			or not WavPrepared.new().matches_source(String(track.source), ready):
+	if ready.is_empty():
 		return false
+	var same_view: bool = entry.get("wav_view", {}) == final_view
+	if not same_view and (final_view.is_empty() or not ready.get("verified_pcm_snapshot", false) \
+			or ready.get("snapshot_view_update", false) or not ready.get("stream") is AudioStreamWAV):
+		return false
+	if not WavPrepared.new().matches_source(String(track.source), ready):
+		return false
+	if not same_view:
+		# 表示窓が変わっても検査済みPCMは渡す。旧窓の極値は渡さない。
+		ready = ready.duplicate()
+		ready.erase("peaks")
+		ready.first = -1
+		ready.end = -1
+		ready.columns = 0
 	ready.track_id = String(track.id)
 	_wav_drop_seed = ready
 	_timeline._reset_wav_view()
 	_feed_wav_preview()
-	return true
+	return same_view
 
 
 # Canvasリセットの後にだけ同じ実音のリソースを戻し、設定欄・再生の再読を避ける。
