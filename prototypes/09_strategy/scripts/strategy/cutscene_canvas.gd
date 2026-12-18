@@ -22,6 +22,7 @@ const LayerMask := preload("res://shaders/cutscene_layer_mask.gdshader")
 const ClipGroup := preload("res://shaders/cutscene_clip_group.gdshader")
 const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
+const ObjectFilterChain := preload("cutscene_object_filter_chain.gd")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
@@ -1186,7 +1187,9 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			at += 1
 			var surface: SubViewport = entry.surface
 			var stroke := Cuts.figure_outline(frame.pose)
-			var combined_opacity: bool = frame.blend != "normal" or not stroke.is_empty()
+			# フィルタ効果は不透明度を掛ける前の絵にかける（影の濃さが帯の不透明度で二重に薄まらない）。
+			var filtered := surface != null and ObjectFilterChain.active(frame)
+			var combined_opacity: bool = frame.blend != "normal" or not stroke.is_empty() or filtered
 			if surface != null:
 				var filter := texture_filter if stroke.is_empty() else CanvasItem.TEXTURE_FILTER_NEAREST
 				if entry.painter.texture_filter != filter:
@@ -1194,7 +1197,8 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 					surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 				var opacity := clampf(float(frame.pose.opacity), 0.0, 1.0) if combined_opacity else 1.0
 				opacity *= float(frame.get("trail_fade", 1.0))
-				var appearance_changed := _apply_output(layer, mask, opacity, frame.blend, not stroke.is_empty())
+				# フィルタ効果があるときは、縁取りを効果の前段で付けるので表示では付けない。
+				var appearance_changed := _apply_output(layer, mask, opacity, frame.blend, not stroke.is_empty() and not filtered)
 				layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if not stroke.is_empty() else CanvasItem.TEXTURE_FILTER_LINEAR
 				if _sync_portrait_surface(entry, frame, resolution, appearance_changed):
 					entry.painter.queue_redraw()
@@ -1206,7 +1210,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				local_time = frame.pose.get("clip_offset", frame.offset)
 			var drawing := frame
 			# 合成する立ち絵は部品を描き終えてから、全体の不透明度を一回だけ掛ける。
-			if frame.blend != "normal" or (surface != null and (frame.has("trail_fade") or not stroke.is_empty())):
+			if frame.blend != "normal" or (surface != null and (frame.has("trail_fade") or not stroke.is_empty() or filtered)):
 				drawing = frame.duplicate()
 				drawing.erase("trail_fade")
 				if combined_opacity:
@@ -1232,6 +1236,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				dirty = true
 			if surface != null:
 				_sync_outline(layer, surface, resolution, stroke)
+				dirty = _sync_object_filters(entry, frame, resolution) or dirty
 	for id: Variant in _portrait_outputs.keys():
 		if not active.has(id):
 			_drop_portrait_output(id)
@@ -1339,7 +1344,8 @@ func _draw_clip_surface(id: String, base: bool, painter: Control) -> void:
 # マスクも合成も、骨で動く部品を先に一枚へ描いてから掛ける。
 func _needs_portrait_surface(frame: Dictionary) -> bool:
 	return (not frame.get("mask", {}).is_empty() or frame.blend != "normal"
-		or (frame.has("trail_key") and frame.source.ends_with(".json")) or not Cuts.figure_outline(frame.pose).is_empty())
+		or (frame.has("trail_key") and frame.source.ends_with(".json")) or not Cuts.figure_outline(frame.pose).is_empty()
+		or ObjectFilterChain.active(frame))
 
 
 # 枠や骨を使わない一枚絵は、回転後の外接矩形と線形補間の余白だけを描く。
@@ -1347,7 +1353,9 @@ func _portrait_surface_rect(frame: Dictionary, resolution: Vector2i) -> Rect2i:
 	var full := Rect2i(Vector2i.ZERO, resolution)
 	var mask: Dictionary = frame.get("mask", {})
 	var stroke := Cuts.figure_outline(frame.pose)
+	# フィルタ効果は影やぼかしで絵の外へ広がるため、切り出さずに舞台全体の面を使う。
 	if frame.blend != "normal" or (mask.is_empty() and stroke.is_empty()) or frame.has("frame_clip") \
+			or ObjectFilterChain.active(frame) \
 			or frame.has("trail_key") or frame.get("portrait_frame", {}).get("mode", "none") != "none" \
 			or String(frame.source).get_extension().nocasecmp_to("png") != 0 \
 			or not _portrait_pixels_align(resolution) or (not mask.is_empty() and not _portrait_mask_edge_is_stable(mask, resolution)):
@@ -1448,6 +1456,8 @@ func _new_portrait_output(id: Variant, isolated: bool, resolution: Vector2i) -> 
 func _drop_portrait_output(id: Variant) -> void:
 	var entry: Dictionary = _portrait_outputs[id]
 	_portrait_outputs.erase(id)
+	if entry.has("filters"):
+		entry.filters.release()
 	_remove_output(entry.layer)
 	if entry.surface != null:
 		_remove_output(entry.surface)
@@ -1524,20 +1534,59 @@ func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: 
 
 
 # 横方向に透過を広げ、表示時に縦方向へ広げる。元の絵は一枚へ合成済み。
+# 物に付けたフィルタ効果（AviUtl2）を、描画面（縁取りがあればその外側）に順にかけて表示に出す。
+func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vector2i) -> bool:
+	var layer := entry.layer as TextureRect
+	var surface: SubViewport = entry.surface
+	var items := ObjectFilterChain.effects(frame)
+	var chain = entry.get("filters")
+	if items.is_empty():
+		if chain == null:
+			return false
+		chain.release()
+		entry.erase("filters")
+		layer.texture = surface.get_texture()
+		return true
+	if chain == null:
+		chain = ObjectFilterChain.new()
+		entry.filters = chain
+	var horizontal := layer.get_meta(&"outline_horizontal") as SubViewport if layer.has_meta(&"outline_horizontal") else null
+	var top: SubViewport = horizontal if horizontal != null else surface
+	var home: Node = layer if horizontal != null else self
+	# 物の画素から描画面の画素へ（拡大・回転・反転・カメラ）。
+	var basis := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_for(frame))
+	var outline := {}
+	if horizontal != null:
+		var stroke := Cuts.figure_outline(frame.pose)
+		var radius: Vector2 = float(stroke.get("width", 0.0)) * Vector2(resolution) / FRAME
+		outline = {"surface": surface.get_texture(), "alpha": horizontal.get_texture(), "radius": radius.y,
+			"color": stroke.get("color", Color.TRANSPARENT)}
+	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline)
+	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE or top.render_target_update_mode == SubViewport.UPDATE_ONCE:
+		chain.arm()
+	if layer.texture != chain.output:
+		layer.texture = chain.output
+		rebuilt = true
+	return rebuilt
+
+
 func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2i, stroke: Dictionary) -> void:
-	var horizontal := output.get_node_or_null("OutlineHorizontal") as SubViewport
+	# フィルタ効果があると縁取りの子画面はその中へ入れ子にされるため、名前でなく覚えた物で引く。
+	var horizontal := output.get_meta(&"outline_horizontal") as SubViewport if output.has_meta(&"outline_horizontal") else null
 	if stroke.is_empty():
 		if horizontal != null:
 			source.reparent(self)
 			_remove_output(horizontal)
 			output.remove_meta(&"outline")
 			output.remove_meta(&"outline_parameters")
+			output.remove_meta(&"outline_horizontal")
 		return
 	output.set_meta(&"outline", stroke)
 	if horizontal == null:
 		horizontal = _new_surface(source.size)
 		horizontal.name = "OutlineHorizontal"
 		output.add_child(horizontal)
+		output.set_meta(&"outline_horizontal", horizontal)
 		var plate := TextureRect.new()
 		plate.texture = source.get_texture()
 		plate.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1561,6 +1610,10 @@ func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2
 	if source.render_target_update_mode == SubViewport.UPDATE_ONCE:
 		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var output_material := output.material as ShaderMaterial
+	if output_material == null:
+		# フィルタ効果の前段で縁取りを付けるので、表示の材質は縁取りを持たない。
+		output.remove_meta(&"outline_parameters")
+		return
 	var parameters := [stroke.color, radius.y, output.self_modulate.a, output_material.get_instance_id()]
 	if output.get_meta(&"outline_parameters", []) != parameters:
 		output.set_meta(&"outline_parameters", parameters)
@@ -2057,6 +2110,7 @@ func set_camera_overview(view: Variant) -> void:
 			entry.painter.queue_redraw()
 			entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			_sync_outline(entry.layer, entry.surface, entry.resolution, Cuts.figure_outline(entry.frame.pose))
+			_sync_object_filters(entry, entry.frame, entry.resolution)
 	for group: Dictionary in _clip_groups.values():
 		for surface: SubViewport in [group.base_surface, group.clip_surface]:
 			surface.get_child(0).queue_redraw()
