@@ -174,6 +174,8 @@ var _audio_mix_open := false
 var _audio_source_end_info: Label
 var _audio_source_end_jump: Button
 var _audio_source_end_at := -1.0
+# 2つの既知PCM16を配置する同期commitの仮欄だけで使う。素材キャッシュとは別。
+var _provisional_audio_end_owner := ""
 var _canvas: Control
 var _preview_stage: Control
 var _timeline: Timeline
@@ -4412,7 +4414,14 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 	var first_wave := _adopt_wav_drop(entries, primary)
 	if first_wave:
 		_start_wav_inspector_wait()
+	var previous_provisional_owner := _provisional_audio_end_owner
+	_provisional_audio_end_owner = ""
+	if not first_wave and additions.size() == 2 and entries.size() == 2 and primary.get("kind") == "audio" \
+			and entries.all(func(item: Dictionary) -> bool: return item.get("direct_pcm16_for_batch_end") == true) \
+			and WavPrepared.resolved(String(entries[0].source)) != WavPrepared.resolved(String(entries[1].source)):
+		_provisional_audio_end_owner = String(primary.id)
 	select_track(_last_placed)
+	_provisional_audio_end_owner = previous_provisional_owner
 	var label := "素材を帯として追加" if has_audio_or_video else "画像を立ち絵の帯として追加"
 	_changed("PSDを編集できる帯として追加" if has_psd else label, before, true)
 	if first_wave:
@@ -4589,6 +4598,15 @@ class MediaDropJob extends RefCounted:
 					break
 				entry.audio = path
 				entry.audio_duration = seconds
+				if paths.size() == 2 and extension == "wav" and not ProjectSettings.localize_path(path).begins_with("res://"):
+					# 受理は既存の全チェックのまま。この空窓は仮の長さ照会だけを区分し、PCMを保持しない。
+					var header := WavPrepared.Reader.new().read_peaks(path, 0, 0, 1)
+					if _is_cancelled():
+						break
+					entry.direct_pcm16_for_batch_end = header.error == OK and header.header_bytes_read == 44 \
+							and header.pcm_bytes_read == 0 and header.frame_count > 0 \
+							and FileAccess.get_size(path) == 44 + 2 * header.channels * header.frame_count \
+							and absf(float(header.frame_count) / header.sample_rate - seconds) < 0.001
 				if not wave_once.is_empty():
 					entry.wav_prepared = wave_once
 			elif extension in PsdImport.EXTENSIONS:
@@ -10529,6 +10547,11 @@ func _build_audio_source_end() -> void:
 		_timeline.reveal_time(_audio_source_end_at)
 		seek(_audio_source_end_at))
 	_audio_source_end_jump.name = &"StoryAudioSourceEnd"
+	if not _provisional_audio_end_owner.is_empty() and _current().get("id") == _provisional_audio_end_owner:
+		# _changed は同じcommitでCanvasを再ロードしてから、確定した長さを一度だけ照会する。
+		_audio_source_end_at = -1.0
+		_audio_source_end_jump.disabled = true
+		return
 	_refresh_audio_source_end()
 
 
