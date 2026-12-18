@@ -651,8 +651,10 @@ func _check_rewind() -> void:
 		for squad: int in keys:
 			if squad < sim.squad_n and sim.squad_alive[squad] != 0 and sim.squad_order[squad] == ORDER_MOVE:
 				moves[squad] = moved_ever[squad]
-				# 持ち時間は覚えていないので、今の場所から見積もり直す（巻き戻しでも戻らない時計 sim.tick で数える）。
-				move_deadlines[squad] = _move_deadline(squad, sim.squad_goal[squad], -1.0)
+				# まだ見張っている部隊は、台本が決めた持ち時間（無制限・秒指定）をそのまま使う。
+				#   見張りを外した後（着いた・時間切れ）なら、今の場所から見積もり直す（巻き戻しでも戻らない時計 sim.tick で数える）。
+				if not move_deadlines.has(squad):
+					move_deadlines[squad] = _move_deadline(squad, sim.squad_goal[squad], -1.0)
 	_last_native_tick = sim.native_tick
 
 
