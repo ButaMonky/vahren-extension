@@ -190,6 +190,58 @@ int main() {
 		c.units[g.allies[0]].hp = 500;
 		CHECK(heal_once(c, g, true) == -1 && c.units[g.allies[0]].vt_mp == 100, "off：今までどおり（体力の傷ついた人を選び、魔力は満タンで増えない）");
 	}
+	{   // 全体の体力：heal_max が尽きた人には当たらない（満タンの人も外す）
+		Battle b; map(b);
+		Field f = field(b, heal_part(STAT_HP, 0, 0.0f, true), 3);
+		for (int id : f.allies) b.units[id].hp = 500;
+		b.units[f.allies[1]].classic_suck_used = 1000.0f;
+		b.units[f.allies[2]].hp = b.units[f.allies[2]].max_hp;
+		heal_once(b, f);
+		CHECK(b.units[f.allies[0]].hp > 500 && b.units[f.allies[1]].hp == 500 && b.units[f.allies[2]].hp == b.units[f.allies[2]].max_hp,
+				"全体の体力：heal_max が尽きた人・満タンの人には当たらない");
+	}
+	{   // heal_max が負：戻せる残りが 0 以下なので選ばない
+		Battle b; map(b);
+		Field f = field(b, heal_part(STAT_HP, 0), 1);
+		b.types[b.units[f.allies[0]].type].vt.heal_max = -10.0f;
+		b.units[f.allies[0]].hp = 500;
+		CHECK(b.classic_heal_room(b.units[f.allies[0]]) <= 0.0f && b.classic_support_pick(b.units[f.healer], b.classic_book.parts[f.part]) == nullptr,
+				"heal_max が負：戻せる残りは 0 以下、選ばない");
+	}
+	{   // 状態の治療：候補5人以上なら先頭4人を混ぜる（5人目より後は選ばない）
+		std::set<int> seen;
+		bool outside = false;
+		for (uint64_t seed = 1; seed <= 60; seed++) {
+			Battle b; map(b);
+			Field f = field(b, heal_part(HEAL_STAT_STATUS + VT_ST_POISON, 0), 6);
+			for (int id : f.allies) b.units[id].vt_status[VT_ST_POISON] = 0.0f;
+			b.rng.seed(seed);
+			const Unit *p = b.classic_support_pick(b.units[f.healer], b.classic_book.parts[f.part]);
+			const int got = p ? p->id : -1;
+			seen.insert(got);
+			if (got != f.allies[0] && got != f.allies[1] && got != f.allies[2] && got != f.allies[3]) outside = true;
+		}
+		CHECK(!outside && seen.size() >= 3, "状態の治療：候補6人でも先頭4人だけが混ざる");
+	}
+	{   // 単体 all（HEAL_STAT_ALL）：7つのどれかが ≤ 0 の近い人に当たる（heal_once 経由）
+		Battle b; map(b);
+		Field f = field(b, heal_part(HEAL_STAT_ALL, 0), 2);
+		for (int i = 0; i < 7; i++) b.units[f.allies[0]].vt_status[i] = 5.0f;
+		b.units[f.allies[1]].vt_status[VT_ST_FEAR] = -1.0f;
+		CHECK(b.classic_support_pick(b.units[f.healer], b.classic_book.parts[f.part]) == &b.units[f.allies[1]], "単体 all：どれかが ≤ 0 の人");
+		std::vector<Unit *> none;
+		Unit &c = b.units[f.healer];
+		b.resolve_classic_heal(c, c.type >= 0 ? b.types[c.type] : b.types[0], b.classic_book.parts[f.part], none, SkillCastGate{});
+		CHECK(b.units[f.allies[0]].vt_status[VT_ST_FEAR] == 5.0f, "単体 all：選ばれなかった人の状態は変わらない");
+	}
+	{   // 全体の魔力回復：足りない全員（満タンの人は外す）
+		Battle b; map(b);
+		Field f = field(b, heal_part(STAT_MP, 0, 0.0f, true), 3);
+		b.units[f.allies[0]].vt_mp = 100; b.units[f.allies[1]].vt_mp = 50; b.units[f.allies[2]].vt_mp = 10;
+		heal_once(b, f, true);
+		CHECK(b.units[f.allies[0]].vt_mp == 100 && b.units[f.allies[1]].vt_mp > 50 && b.units[f.allies[2]].vt_mp > 10,
+				"全体の魔力回復：足りない人全員に当たり、満タンの人は外す");
+	}
 	{   // 能力強化：今の値の大きい順（不足の大きい順ではない）
 		Battle b; map(b);
 		Field f = field(b, heal_part(STAT_ATTACK, 0), 3);

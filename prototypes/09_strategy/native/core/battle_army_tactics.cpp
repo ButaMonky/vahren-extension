@@ -80,6 +80,7 @@ Battle::CurePlan Battle::army_cure_plan(int team) const {
 		auto match = [&](const UnitType &t) {
 			const ClassicPart *p = classic_heal_part(t);
 			if (!p) return false;
+			// 体力は p->stat <= STAT_HP で見る。魔力回復（STAT_MP）や能力強化の技は体力の治療には数えない（意図どおり）。
 			return stat == STAT_HP ? p->stat <= STAT_HP : p->stat == stat;
 		};
 		const UnitType &t = types[u.type];
