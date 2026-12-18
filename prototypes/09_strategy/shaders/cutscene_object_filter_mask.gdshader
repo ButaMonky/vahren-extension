@@ -10,50 +10,13 @@ render_mode unshaded, blend_disabled;
 
 #include "res://shaders/cutscene_object_filter_object_space.gdshaderinc"
 
+#include "res://shaders/cutscene_object_filter_figure.gdshaderinc"
+
 uniform int mode = 3;
-uniform sampler2D figure : filter_linear, repeat_disable;
-uniform vec2 center = vec2(0.0);
-uniform float angle = 0.0;
-uniform vec2 figure_size = vec2(1.0);
-uniform vec2 blur = vec2(0.0);
 uniform bool sweep_vertical = false;
 uniform float progress = 1.0;
 uniform float level = 1.0;
 uniform bool invert = false;
-
-float figure_at(vec2 local) {
-	vec2 uv = local / max(figure_size, vec2(1e-6)) + 0.5;
-	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
-		return 0.0;
-	}
-	return texture(figure, uv).a;
-}
-
-float figure_mask(vec2 q) {
-	if (figure_size.x < 1e-3 || figure_size.y < 1e-3) {
-		return 0.0;
-	}
-	vec2 v = q - center;
-	float c = cos(angle);
-	float s = sin(angle);
-	// 時計回りに angle 回した図形なので、点を逆に回して図形の向きで見る。
-	vec2 local = vec2(c * v.x + s * v.y, -s * v.x + c * v.y);
-	if (max(blur.x, blur.y) < 0.5) {
-		return figure_at(local);
-	}
-	// 円板の中に散らした点を、中心ほど重く混ぜる。
-	float total = 0.0;
-	float weight = 0.0;
-	const int TAPS = 48;
-	for (int i = 0; i < TAPS; i++) {
-		float r = sqrt((float(i) + 0.5) / float(TAPS));
-		float a = float(i) * 2.39996323;
-		float w = exp(-2.0 * r * r);
-		total += figure_at(local + vec2(cos(a), sin(a)) * r * blur) * w;
-		weight += w;
-	}
-	return total / weight;
-}
 
 void fragment() {
 	vec2 q = object_point(UV, TEXTURE_PIXEL_SIZE);
