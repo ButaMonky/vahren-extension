@@ -103,13 +103,22 @@ func _run() -> void:
 			and _button_text("▾ 素材と時間") != null
 	guards.motion_dialog = false
 	if guards.material_panel_ready:
+		var existing: Array[Node] = board.get_children()
 		asset_button.pressed.emit()
 		await process_frame
-		var chooser := _last_asset_dialog()
+		var chooser := _new_asset_dialog(existing)
 		guards.motion_dialog = chooser != null
+		if chooser == null:
+			await _done() # Do not open another exclusive window after ambiguous lookup.
+			return
 		if chooser != null:
 			chooser.file_selected.emit(ProjectSettings.globalize_path(MOTION))
 			await process_frame
+			await process_frame
+			if is_instance_valid(chooser):
+				guards.motion_dialog = false
+				await _done() # Failed disposal is HOLD, never reuse or hide it.
+				return
 			var expected_still := old_still.duplicate(true)
 			expected_still.source = MOTION
 			var current := _model()
@@ -188,17 +197,17 @@ func _assets_intact() -> bool:
 
 
 func _work(duplicate_name: bool) -> Dictionary:
-	var tracks := [_actor("still", "静止役", PNG, 0), _actor("rig", "動き手", MOTION, 1),
+	var tracks := [_actor("still", "静止役", PNG, 1), _actor("rig", "動き手", MOTION, 2),
 			{"id":"line","kind":"text","layer":4,"start":0.2,"end":0.8,"source":"",
 			"speaker":"静止役","properties":{"text":ROOT_TEXT},"expressions":{"still":STILL_EXPRESSION}}]
 	if duplicate_name:
-		tracks.append(_actor("still_other", "静止役", PNG, 2))
+		tracks.append(_actor("still_other", "静止役", PNG, 3))
 	return {"duration":3.0,"layer_order":"free","tracks":tracks}
 
 
 func _actor(id: String, label: String, source: String, layer: int) -> Dictionary:
 	return {"id":id,"kind":"portrait","name":label,"layer":layer,"source":source,
-			"start":0.0,"end":3.0,"properties":{"x":520.0 + 200.0*layer,"y":740.0}}
+			"start":0.0,"end":3.0,"properties":{"x":520.0 + 200.0*(layer - 1),"y":740.0}}
 
 
 func _open(scene: Dictionary, id: String) -> void:
@@ -293,9 +302,12 @@ func _help_text(dialog: AcceptDialog) -> String:
 	return ""
 
 
-func _last_asset_dialog() -> FileDialog:
-	for i: int in range(board.get_child_count() - 1, -1, -1):
-		var chooser := board.get_child(i) as FileDialog
-		if chooser != null and chooser.title == "演出に使う素材":
-			return chooser
-	return null
+func _new_asset_dialog(existing: Array[Node]) -> FileDialog:
+	var matches: Array[FileDialog] = []
+	for child: Node in board.get_children():
+		var chooser := child as FileDialog
+		if chooser != null and not existing.has(child) and chooser.visible \
+				and chooser.file_mode == FileDialog.FILE_MODE_OPEN_FILE and chooser.access == FileDialog.ACCESS_FILESYSTEM \
+				and Array(chooser.filters).any(func(filter: String) -> bool: return filter.begins_with("*.json")):
+			matches.append(chooser)
+	return matches[0] if matches.size() == 1 else null
