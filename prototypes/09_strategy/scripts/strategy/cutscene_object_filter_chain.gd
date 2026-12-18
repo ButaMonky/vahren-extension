@@ -19,6 +19,21 @@ const BRIGHT := preload("res://shaders/cutscene_object_filter_bright.gdshader")
 const LIGHT := preload("res://shaders/cutscene_object_filter_light.gdshader")
 const GLOW := preload("res://shaders/cutscene_object_filter_glow.gdshader")
 const LAMP := preload("res://shaders/cutscene_object_filter_lamp.gdshader")
+const SHARP := preload("res://shaders/cutscene_object_filter_sharp.gdshader")
+const STROKE_X := preload("res://shaders/cutscene_object_filter_stroke_x.gdshader")
+const STROKE := preload("res://shaders/cutscene_object_filter_stroke.gdshader")
+# 1段で済む、形や画素の並びを変える効果。値は _shape で決める。
+const SHAPED := {
+	"反転": preload("res://shaders/cutscene_object_filter_flip.gdshader"),
+	"クリッピング": preload("res://shaders/cutscene_object_filter_cut.gdshader"),
+	"斜めクリッピング": preload("res://shaders/cutscene_object_filter_cut.gdshader"),
+	"扇クリッピング": preload("res://shaders/cutscene_object_filter_cut.gdshader"),
+	"モザイク": preload("res://shaders/cutscene_object_filter_mosaic.gdshader"),
+	"ノイズ除去": preload("res://shaders/cutscene_object_filter_denoise.gdshader"),
+	"エッジ抽出": preload("res://shaders/cutscene_object_filter_edge.gdshader"),
+	"色ずれ": preload("res://shaders/cutscene_object_filter_shift.gdshader"),
+	"凸エッジ": preload("res://shaders/cutscene_object_filter_bevel.gdshader"),
+}
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
 	"単色化": preload("res://shaders/cutscene_object_filter_mono.gdshader"),
@@ -35,7 +50,10 @@ const SIMPLE := {
 # 描画できるフィルタ効果の名前。ここに無いものは今は絵を変えない（順番は保つ）。
 const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "拡張色設定", "拡張色調補正", "特定色域変換", "クロマキー",
 	"カラーキー", "ルミナンスキー", "グラデーションマップ", "グラデーション",
-	"ぼかし", "境界ぼかし", "方向ブラー", "放射ブラー", "レンズブラー", "拡散光", "発光", "グロー", "閃光", "ライト"]
+	"ぼかし", "境界ぼかし", "方向ブラー", "放射ブラー", "レンズブラー", "拡散光", "発光", "グロー", "閃光", "ライト",
+	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
+	"凸エッジ", "縁取り"]
+const SHIFT_KINDS := ["赤緑A", "赤青A", "緑青A", "赤緑B", "赤青B", "緑青B", "スペクトル"]
 const COLOR_SPACES := ["YUV", "OKLAB"]
 const INTERPOLATIONS := ["RGB", "OKLAB", "OKLCH", "OKLCH(+)", "OKLCH(-)"]
 const GRADIENT_SHAPES := ["線形", "円形", "円錐形", "矩形", "凸形"]
@@ -57,8 +75,10 @@ var _values: Array = []
 var _outer: SubViewport
 # パターン画像などの絵を読む（Callable(path) -> Texture2D）。
 var _loader: Callable
-# 物の絵の大きさの半分（物の画素）。分からなければ 0。
-var _half_size := Vector2.ZERO
+# 物の元の範囲（物の画素、元の絵の中心が原点）。分からなければ大きさ 0。
+var _rect := Rect2()
+# 今の段の効果をかける前の物の範囲。_apply が段ごとに入れ替える。
+var _rect_now := Rect2()
 
 
 # 物の帯に付いた、有効で描画できるフィルタ効果（上から順）。
@@ -138,7 +158,7 @@ static func layout_of(items: Array) -> Array:
 func sync(parent: Node, source: SubViewport, home: Node, items: Array, basis: Transform2D, outline := {},
 		loader := Callable(), half_size := Vector2.ZERO) -> bool:
 	_loader = loader
-	_half_size = half_size
+	_rect = Rect2(-half_size, half_size * 2.0)
 	var layout := layout_of(items)
 	layout.append(not outline.is_empty())
 	var rebuilt := false
@@ -205,7 +225,13 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 			_passes.append({"index": i, "role": "simple", "material": simple.material})
 			current = simple.viewport.get_texture()
 			continue
-		if title in ["ぼかし", "境界ぼかし", "方向ブラー", "放射ブラー", "レンズブラー", "拡散光", "発光", "グロー", "閃光", "ライト"]:
+		if SHAPED.has(title):
+			var shaped: Dictionary = _nest(SHAPED[title], current)
+			_passes.append({"index": i, "role": "shape", "material": shaped.material})
+			current = shaped.viewport.get_texture()
+			continue
+		if title in ["ぼかし", "境界ぼかし", "方向ブラー", "放射ブラー", "レンズブラー", "拡散光", "発光", "グロー", "閃光", "ライト",
+				"シャープ", "縁取り"]:
 			current = _build_spread(i, title, current, layout[i])
 			continue
 		match title:
@@ -241,8 +267,10 @@ func _apply(items: Array, basis: Transform2D, outline: Dictionary) -> Array:
 	var values := []
 	var scale := sqrt(absf(basis.determinant()))
 	var flat := Transform2D(basis.x, basis.y, Vector2.ZERO)
+	var rects := _rects(items)
 	for pass_info: Dictionary in _passes:
 		var material: ShaderMaterial = pass_info.material
+		_rect_now = rects[maxi(int(pass_info.index), 0)]
 		var row := []
 		if pass_info.role == "outline":
 			row = [outline.radius, outline.color]
@@ -252,7 +280,14 @@ func _apply(items: Array, basis: Transform2D, outline: Dictionary) -> Array:
 			continue
 		var item: Dictionary = items[pass_info.index]
 		if pass_info.role != "color" and pass_info.role != "shadow" and not String(pass_info.role).begins_with("spread"):
-			var parameters := _simple(item, basis) if pass_info.role == "simple" else _spread(pass_info.role, item, basis)
+			var parameters := {}
+			match String(pass_info.role):
+				"simple":
+					parameters = _simple(item, basis)
+				"shape":
+					parameters = _shape(item, basis)
+				_:
+					parameters = _spread(pass_info.role, item, basis)
 			for key: String in parameters:
 				material.set_shader_parameter(key, parameters[key])
 			values.append(parameters)
@@ -305,6 +340,13 @@ func _build_spread(i: int, title: String, current: Texture2D, shape: Array) -> T
 			current = add.call(STREAK, current, "streak").viewport.get_texture()
 		"レンズブラー":
 			current = add.call(LENS, current, "lens").viewport.get_texture()
+		"シャープ":
+			var smooth: Texture2D = add.call(BLUR, current, "blur_x").viewport.get_texture()
+			smooth = add.call(BLUR, smooth, "blur_y").viewport.get_texture()
+			current = add.call(SHARP, base, "sharp", {"blurred": smooth}).viewport.get_texture()
+		"縁取り":
+			var reach: Texture2D = add.call(STROKE_X, current, "stroke_x").viewport.get_texture()
+			current = add.call(STROKE, base, "stroke", {"distance": reach}).viewport.get_texture()
 		"拡散光", "ライト":
 			var soft: Texture2D = add.call(BLUR, current, "blur_x").viewport.get_texture()
 			soft = add.call(BLUR, soft, "blur_y").viewport.get_texture()
@@ -331,7 +373,8 @@ func _build_spread(i: int, title: String, current: Texture2D, shape: Array) -> T
 func _space(basis: Transform2D) -> Dictionary:
 	var inverse := basis.affine_inverse()
 	return {"to_object_x": inverse.x, "to_object_y": inverse.y, "to_object_origin": inverse.origin,
-		"from_object_x": basis.x, "from_object_y": basis.y, "from_object_origin": basis.origin, "half_size": _half_size}
+		"from_object_x": basis.x, "from_object_y": basis.y, "from_object_origin": basis.origin,
+		"rect_min": _rect_now.position, "rect_max": _rect_now.end}
 
 
 # ぼかしと光の効果の段ごとの値。
@@ -358,6 +401,8 @@ func _spread(role: String, item: Dictionary, basis: Transform2D) -> Dictionary:
 			spread = n.call("filter_16_06")
 		"ライト":
 			spread = n.call("effect_21_02")
+		"シャープ":
+			spread = n.call("filter_27_02")
 	if reach == Vector2.ZERO:
 		reach = Vector2(spread, spread)
 	var light_color := color_or_clear(option(item, "光色"))
@@ -420,7 +465,128 @@ func _spread(role: String, item: Dictionary, basis: Transform2D) -> Dictionary:
 				"backlight": bool(option(item, "逆光")), "lamp": Vector3(lamp.r, lamp.g, lamp.b)}
 		"clip":
 			return _space(basis)
+		"sharp":
+			return {"strength": n.call("filter_27_01") / 100.0}
+		"stroke_x":
+			return {"radius": n.call("effect_23_01") * scale}
+		"stroke":
+			var parameters := _space(basis)
+			var rim := color_of(option(item, "縁色"))
+			var pattern := _image(option(item, "パターン画像"))
+			parameters.merge({"radius": n.call("effect_23_01") * scale,
+				"soft": n.call("effect_23_01") * n.call("effect_23_02") / 100.0 * scale,
+				"tint": Vector3(rim.r, rim.g, rim.b), "use_pattern": pattern != null, "pattern": pattern,
+				"pattern_size": pattern.get_size() if pattern != null else Vector2.ONE})
+			return parameters
 	return {}
+
+
+# 形や画素の並びを変える1段の効果の値。
+func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
+	var n := func(key: String) -> float: return number(item, key)
+	var flat := Transform2D(basis.x, basis.y, Vector2.ZERO)
+	var scale := sqrt(absf(basis.determinant()))
+	var parameters := _space(basis)
+	match String(item.filter_name):
+		"反転":
+			parameters.merge({"flip_x": bool(option(item, "左右反転")), "flip_y": bool(option(item, "上下反転")),
+				"invert_luma": bool(option(item, "輝度反転")), "invert_hue": bool(option(item, "色相反転")),
+				"invert_alpha": bool(option(item, "透明度反転"))})
+		"クリッピング":
+			var cut := _clip_edges(item)
+			var kept := Rect2(_rect_now.position + Vector2(cut.z, cut.x), _rect_now.size - Vector2(cut.z + cut.w, cut.x + cut.y))
+			parameters.merge({"mode": 0, "keep_min": kept.position, "keep_max": kept.end, "shift": _clip_shift(item)})
+		"斜めクリッピング":
+			parameters.merge({"mode": 1, "center": Vector2(n.call("filter_08_01"), n.call("filter_08_02")) + _rect_now.get_center(),
+				"angle": n.call("filter_08_04"), "soft": n.call("filter_08_05"), "width": n.call("filter_08_06")})
+		"扇クリッピング":
+			var span: float = n.call("filter_09_05")
+			var start: float = n.call("filter_09_04")
+			if bool(option(item, "基準角を中央にする")):
+				start -= span / 2.0
+			parameters.merge({"mode": 2, "center": Vector2(n.call("filter_09_01"), n.call("filter_09_02")) + _rect_now.get_center(),
+				"start": start, "span": span, "soft": n.call("filter_09_06")})
+		"モザイク":
+			parameters.merge({"size": n.call("filter_31_01"), "tile": bool(option(item, "タイル風"))})
+		"ノイズ除去":
+			return {"strength": n.call("filter_28_01") / 100.0, "range": n.call("filter_28_02") * scale,
+				"threshold": n.call("filter_28_03") / 255.0 * 4.0}
+		"エッジ抽出":
+			var ink := color_of(option(item, "色"), Color.WHITE)
+			return {"strength": n.call("filter_21_01") / 100.0 * 4.0, "threshold": n.call("filter_21_02") / 100.0,
+				"tint": Vector3(ink.r, ink.g, ink.b), "luma_edge": bool(option(item, "輝度エッジを抽出")),
+				"alpha_edge": bool(option(item, "透明度エッジを抽出")), "stride": maxf(scale, 1.0)}
+		"色ずれ":
+			var a := deg_to_rad(n.call("filter_20_02"))
+			return {"offset": flat * (Vector2(sin(a), -cos(a)) * n.call("filter_20_01") * 0.5),
+				"kind": _choice(item, "色ずれの種類", SHIFT_KINDS), "strength": n.call("filter_20_03") / 100.0}
+		"凸エッジ":
+			var a := deg_to_rad(n.call("effect_26_03"))
+			var toward := flat * Vector2(sin(a), -cos(a))
+			return {"width": n.call("effect_26_01") * scale, "height": n.call("effect_26_02"),
+				"light": toward.normalized() if toward.length() > 0.0 else Vector2.UP}
+	return parameters
+
+
+# クリッピングの上・下・左・右（物の画素）。
+static func _clip_edges(item: Dictionary) -> Vector4:
+	return Vector4(maxf(number(item, "filter_07_01"), 0.0), maxf(number(item, "filter_07_02"), 0.0),
+		maxf(number(item, "filter_07_03"), 0.0), maxf(number(item, "filter_07_04"), 0.0))
+
+
+# 「中心の位置を変更」なら、残った部分の中心が元の中心へ来るように絵が動く。外していれば絵はその場に残る。
+static func _clip_shift(item: Dictionary) -> Vector2:
+	if not bool(option(item, "中心の位置を変更")):
+		return Vector2.ZERO
+	var cut := _clip_edges(item)
+	return Vector2(cut.w - cut.z, cut.y - cut.x) * 0.5
+
+
+# 効果ごとに、その効果をかける前の物の範囲。最後にすべてをかけた後の範囲も足す。
+# ぼかしや光は広がった分だけ範囲が大きくなり（サイズ固定なら元のまま）、クリッピングは小さくなる。
+func _rects(items: Array) -> Array:
+	var rects := []
+	var rect := _rect
+	for item: Dictionary in items:
+		rects.append(rect)
+		if not rect.has_area():
+			continue
+		var n := func(key: String) -> float: return number(item, key)
+		var fixed: Variant = option(item, "サイズ固定")
+		var grow := Vector2.ZERO
+		match String(item.filter_name):
+			"ぼかし":
+				var r: float = n.call("filter_11_01")
+				var aspect: float = n.call("filter_11_02")
+				grow = Vector2(r * (1.0 + minf(aspect, 0.0) / 100.0), r * (1.0 - maxf(aspect, 0.0) / 100.0))
+			"方向ブラー":
+				var a := deg_to_rad(n.call("filter_14_02"))
+				grow = (Vector2(sin(a), -cos(a)) * n.call("filter_14_01")).abs()
+			"レンズブラー":
+				grow = Vector2.ONE * n.call("filter_12_01")
+			"拡散光":
+				grow = Vector2.ONE * n.call("filter_19_02")
+			"発光":
+				grow = Vector2.ONE * n.call("filter_17_02")
+			"グロー":
+				grow = Vector2.ONE * maxf(n.call("filter_16_02"), n.call("filter_16_06"))
+			"縁取り":
+				grow = Vector2.ONE * n.call("effect_23_01")
+			"ドロップシャドウ":
+				if not bool(option(item, "影を別オブジェクトで描画")):
+					var shadow := rect.grow(n.call("effect_25_04"))
+					shadow.position += Vector2(n.call("effect_25_01"), n.call("effect_25_02"))
+					rect = rect.merge(shadow)
+			"クリッピング":
+				var cut := _clip_edges(item)
+				rect = Rect2(rect.position + Vector2(cut.z, cut.x), rect.size - Vector2(cut.z + cut.w, cut.x + cut.y))
+				if rect.size.x <= 0.0 or rect.size.y <= 0.0:
+					rect = Rect2(rect.position, Vector2.ZERO)
+				rect.position += _clip_shift(item)
+		if not (fixed is bool and fixed):
+			rect = rect.grow_individual(grow.x, grow.y, grow.x, grow.y)
+	rects.append(rect)
+	return rects
 
 
 # 1段の色の効果の値。
