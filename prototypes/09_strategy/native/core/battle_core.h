@@ -448,6 +448,13 @@ struct UnitMoveState {
 	bool escape = false;                   // 下がる先へ向かっている
 	bool woke = false;                     // wake_range を一度越えて近づいた（以後 wake_range を使わない）
 	Vec2 escape_to;                        // 下がる先（マスの座標）
+	// 軍の作戦の部隊の進み方（#2425 ②、原作 0x569730 → 0x5769B0）：命令の時に、行き先（狙いの位置）に隊列の枠を作り、
+	//   兵それぞれが自分の枠まで自分の道を自分の速さで歩く。途中保存には入れない（仮。巻き戻すと次の命令まで隊列に付いて行く）。
+	bool marching = false;
+	std::vector<Vec2> march_path;          // 自分の枠までの道（マスの座標）
+	int march_i = 0;
+	Vec2 march_goal;                       // 自分の枠
+	bool march_waiting = false;            // 枠に着いた・追い終わった：次の命令まで立って待つ（偽なら今までどおり隊列に付いて行く）
 };
 // 部隊ごとの動き方（型の番号と状態）。途中保存は版35の欄。
 struct SquadMoveState {
@@ -1182,6 +1189,10 @@ private:
 	void army_mode_concentrate(int team);
 	void army_mode_spread(int team);
 	void army_mode_release(int team);
+	void army_march(Squad &sq, Vec2 centre, Vec2 facing);
+	void army_march_stop(Squad &sq);
+	bool army_march_step(Unit &u);
+	float army_march_left(const Unit &u) const;
 	void setup_army_retreat(uint64_t seed);
 	void update_army_retreat();
 	float army_strength_of(const Unit &u) const;
