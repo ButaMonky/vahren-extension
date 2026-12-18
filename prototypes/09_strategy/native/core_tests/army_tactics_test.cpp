@@ -126,6 +126,23 @@ int main() {
 		bool same = true;
 		for (int i = 0; i < 238; i++) { b.step(); same = same && (b.squads[0].mv.target == first || b.squads[0].mv.target < 0); }
 		CHECK(same, "次の見直しまで部隊の狙いを変えない");
+		b.army_mode[0] = 1;
+		b.rules.vt.army_battlemode = -1.0f;   // 2 回目の見直し（241 刻み目）は作戦 1 の強い方：一番強い部隊へ
+		b.step(); b.step();
+		CHECK(b.tick == 241 && b.units[b.squads[0].mv.target].squad == 5, "240 刻み後の見直しで狙いが変わる");
+	}
+	{   // btl_raidback の印：近接の部隊は、戦力の合計でなく魔法の兵の戦力が最小（弱い方）の部隊を狙う
+		Battle b; Field f = setup(b, 1);
+		b.army_raid[0] = true;
+		b.army_mode[0] = 1;
+		b.step();
+		CHECK(target_squad(b, f.mine[0]) == f.foes[0], "印があると近接の部隊は魔法の兵の戦力で選ぶ（全部 0 なら先頭の部隊）");
+	}
+	{   // 撤退中の陣営は作戦を見直さない
+		Battle b; setup(b, 2);
+		b.army_retreating[0] = true;
+		b.step();
+		CHECK(b.army_mode[0] == 0, "全軍の撤退中は作戦を見直さない");
 	}
 	std::printf(fails ? "失敗 %d\n" : "全部成功\n", fails);
 	return fails ? 1 : 0;
