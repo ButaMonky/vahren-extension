@@ -101,6 +101,7 @@ func _flash() -> void:
 	_check(result.large, "着いた光は部品の w×h（64×96）になる")
 	_check(result.spawn > result.sound and result.sound >= 0, "ユニットは光が出た後に遅れて出る（音 %d 刻み、出現 %d 刻み）" % [result.sound, result.spawn])
 	_check(result.gone > result.spawn and result.spawn >= 0, "光はユニットが出た後に消える（time + anime × interval、消えた %d 刻み）" % result.gone)
+	_check(result.spawn_at.distance_to(result.flash_at) <= 0.5, "光の着く所と子の出た所が同じ（光 %s、子 %s）" % [result.flash_at, result.spawn_at])
 	_check(result.children == 1, "summon_max 1 なら直接の召喚は1回（%d 体）" % result.children)
 
 
@@ -115,6 +116,7 @@ func _chain() -> void:
 	_check(result.sound >= 0, "弾から出た召喚も部品の音を鳴らす")
 	_check(result.small and result.large, "弾から出た召喚も 20×20 の光が飛んで、着いたら 64×64 になる")
 	_check(result.spawn > result.sound and result.sound >= 0, "弾から出た召喚も光の後に遅れて出る（音 %d、出現 %d）" % [result.sound, result.spawn])
+	_check(result.spawn_at.distance_to(result.flash_at) <= 0.5, "弾から出た召喚も光の着く所と子の出た所が同じ（光 %s、子 %s）" % [result.flash_at, result.spawn_at])
 	_check(result.children >= 2, "弾から出た召喚は summon_max 1 に数えない（%d 体）" % result.children)
 
 
@@ -125,6 +127,8 @@ func _watch(sim: Sim, sound_name: String, size := Vector2(64, 96)) -> Dictionary
 	var small := false
 	var large := false
 	var gone_tick := -1
+	var flash_at := Vector2(-1, -1)
+	var spawn_at := Vector2(-1, -1)
 	for i in 600:
 		sim.view_events.clear()
 		sim.step()
@@ -135,11 +139,19 @@ func _watch(sim: Sim, sound_name: String, size := Vector2(64, 96)) -> Dictionary
 		if sound_tick >= 0 and spawn_tick < 0:
 			small = small or sizes.has(Vector2(20, 20))
 			large = large or sizes.has(size)
+			var raw: PackedFloat32Array = sim.native.get_classic_shots()
+			for k in range(0, raw.size(), 8):
+				if Vector2(raw[k + 5], raw[k + 6]) == size:
+					flash_at = Vector2(raw[k + 1], raw[k + 2])
 		if spawn_tick < 0 and _children(sim) > 0:
 			spawn_tick = sim.tick
+			for unit in sim.n:
+				if unit < sim.summon_sources.size() and sim.summon_sources[unit] == 0:
+					spawn_at = sim.pos[unit]
+					break
 		if spawn_tick >= 0 and gone_tick < 0 and sizes.is_empty():
 			gone_tick = sim.tick
-	return {"sound": sound_tick, "small": small, "large": large, "spawn": spawn_tick, "gone": gone_tick, "children": _children(sim)}
+	return {"sound": sound_tick, "small": small, "large": large, "spawn": spawn_tick, "gone": gone_tick, "children": _children(sim), "flash_at": flash_at, "spawn_at": spawn_at}
 
 
 func _resume() -> void:

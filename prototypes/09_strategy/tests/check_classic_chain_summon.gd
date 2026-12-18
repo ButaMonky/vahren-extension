@@ -144,7 +144,7 @@ func _check_scatter() -> void:
 				continue
 			var p := Vector2(rows[at+1], rows[at+2])
 			fires[ids[j]] = p
-			if absf(p.distance_to(origin) - 2.0) > 0.01:
+			if absf(p.distance_to(origin) - 2.0) > 1.0:   # 光は実際に出る場所へ着く（空きが無ければ近くの空き、#2243）
 				all_near = false
 	_check(sim.n == start + 5, "静止散布の召喚数は5体")
 	_check(fires.size() == 5 and all_near, "術者から64pxの位置に各召喚の演出を出す")
