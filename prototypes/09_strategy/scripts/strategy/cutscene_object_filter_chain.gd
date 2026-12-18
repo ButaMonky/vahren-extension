@@ -54,6 +54,7 @@ const SHAPED := {
 	"ディスプレイスメントマップ": preload("res://shaders/cutscene_object_filter_displace.gdshader"),
 	"万華鏡": preload("res://shaders/cutscene_object_filter_kaleido.gdshader"),
 	"画像合成": preload("res://shaders/cutscene_object_filter_overlay.gdshader"),
+	"簡易変形": preload("res://shaders/cutscene_object_filter_quad.gdshader"),
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -74,7 +75,8 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"ぼかし", "境界ぼかし", "方向ブラー", "放射ブラー", "レンズブラー", "拡散光", "発光", "グロー", "閃光", "ライト",
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
-	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成"]
+	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
+	"簡易変形"]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const WIPE_KINDS := ["ワイプ(円)", "ワイプ(四角)", "ワイプ(星型)", "ワイプ(ハート)", "ワイプ(縦)", "ワイプ(横)", "ワイプ(時計)"]
 const NOISE_BLENDS := ["アルファ値と乗算", "明るさと乗算", "RGB毎に乗算"]
@@ -632,7 +634,35 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			parameters.merge(_kaleido(item, _rect_now))
 		"画像合成":
 			parameters.merge(_overlay(item))
+		"簡易変形":
+			var corners := quad_corners(item, _rect_now)
+			parameters.merge({"corner_a": corners[0], "corner_b": corners[1], "corner_c": corners[2], "corner_d": corners[3]})
 	return parameters
+
+
+# 簡易変形の四隅（左上・右上・右下・左下、物の画素）。座標は物の中心からの 8 個の数。
+# 16 個なら、前の 8 個（始め）から後の 8 個（終わり）へ時間経過の割合で動かす。
+# 座標が無いか数が合わなければ、元の物の四隅（形は変わらない）。
+static func quad_corners(item: Dictionary, rect: Rect2) -> PackedVector2Array:
+	var middle := rect.get_center()
+	var half := rect.size * 0.5
+	var corners := PackedVector2Array([middle - half, middle + Vector2(half.x, -half.y), middle + half,
+		middle + Vector2(-half.x, half.y)])
+	var text: Variant = option(item, "座標")
+	if not text is String:
+		return corners
+	var found := []
+	var pattern := RegEx.create_from_string("-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?")
+	for hit: RegExMatch in pattern.search_all(text):
+		found.append(float(hit.get_string()))
+	if found.size() != 8 and found.size() != 16:
+		return corners
+	var share := number(item, "effect_38_01") / 100.0 if found.size() == 16 else 0.0
+	for i in 4:
+		var start := Vector2(found[i * 2], found[i * 2 + 1])
+		var finish := Vector2(found[i * 2 + 8], found[i * 2 + 9]) if found.size() == 16 else start
+		corners[i] = middle + start.lerp(finish, share)
+	return corners
 
 
 # ノイズ：模様を透明度（または明るさ・赤緑青ごと）に掛ける。強さが 200 以上かしきい値が 100 なら全部 0 を掛ける。
@@ -1047,6 +1077,12 @@ func _rects(items: Array) -> Array:
 				rect = _expand_rect(item, rect)
 			"万華鏡":
 				rect = _kaleido_layout(item, rect).rect
+			"簡易変形":
+				var corners := quad_corners(item, rect)
+				var bounds := Rect2(corners[0], Vector2.ZERO)
+				for corner: Vector2 in corners:
+					bounds = bounds.expand(corner)
+				rect = bounds
 		if not (fixed is bool and fixed):
 			rect = rect.grow_individual(grow.x, grow.y, grow.x, grow.y)
 	rects.append(rect)
