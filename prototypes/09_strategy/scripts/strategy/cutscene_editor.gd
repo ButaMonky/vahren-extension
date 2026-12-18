@@ -414,7 +414,13 @@ class Timeline extends Control:
 	var lock_preview_with_layer := true
 	var select_layer_on_click := true
 	var _double_band_press := false
-	var show_waveform := true
+	var show_waveform := true:
+		set(value):
+			if show_waveform == value:
+				return
+			show_waveform = value
+			if value and not is_processing() and _waveforms.values().any(func(wave: Waveform) -> bool: return not wave.done):
+				set_process(true)
 	enum PreviewClick { OFF = -1, STOP, PAUSE, SEEK }
 	var preview_click := PreviewClick.STOP
 	var show_tempo := false
@@ -681,8 +687,10 @@ class Timeline extends Control:
 	func _process(_delta: float) -> void:
 		_advance_wav_view()
 		var until := Time.get_ticks_usec() + WAVE_BUDGET_USEC
-		for wave: Waveform in _waveforms.values():
-			if wave.done:
+		for source: String in _waveforms:
+			var wave: Waveform = _waveforms[source]
+			# 表示を外したWAVは概要解析を止め、再表示時に読みかけのまま再開する。
+			if wave.done or (not show_waveform and source.get_extension().to_lower() == "wav"):
 				continue
 			var before := wave.analyzed
 			while not wave.done and Time.get_ticks_usec() < until:
