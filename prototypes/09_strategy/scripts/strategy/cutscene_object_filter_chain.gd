@@ -11,9 +11,10 @@ const SHADOW := preload("res://shaders/cutscene_object_filter_shadow.gdshader")
 const BLUR := preload("res://shaders/cutscene_object_filter_blur.gdshader")
 const UNDER := preload("res://shaders/cutscene_object_filter_under.gdshader")
 const OUTLINE := preload("res://shaders/cutscene_object_filter_outline.gdshader")
+const OUTLINE_MASK := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 
 # 描画できるフィルタ効果の名前。ここに無いものは今は絵を変えない（順番は保つ）。
-const SUPPORTED := ["色調補正", "ドロップシャドウ"]
+const SUPPORTED := ["色調補正", "ドロップシャドウ", "縁取り"]
 const COLOR_SPACES := ["YUV", "OKLAB"]
 
 var root: SubViewport
@@ -37,7 +38,12 @@ static func effects(frame: Dictionary) -> Array:
 		return []
 	return items.filter(func(item: Variant) -> bool:
 		return item is Dictionary and str(item.get("kind")) == Filters.EFFECT and typeof(item.get("enabled")) == TYPE_BOOL \
-			and item.enabled and str(item.get("filter_name")) in SUPPORTED)
+			and item.enabled and str(item.get("filter_name")) in SUPPORTED and _draws(item))
+
+
+# パターン画像で描く縁は未対応。無効・幅ゼロは元の帯と他の効果をそのまま残す。
+static func _draws(item: Dictionary) -> bool:
+	return item.filter_name != "縁取り" or (String(option(item, "パターン画像")).is_empty() and number(item, "effect_23_01") > 0.0)
 
 
 static func active(frame: Dictionary) -> bool:
@@ -68,20 +74,25 @@ static func color_of(text: Variant, fallback := Color.BLACK) -> Color:
 	return Color.html("#" + hex)
 
 
-# 段の並び（種類と「別オブジェクトで描画」だけ）。値だけが変わったときは作り直さない。
-static func layout_of(items: Array) -> Array:
+# 段の種類と分岐だけを記録。「半画素未満のぼかし」は既存BLURで素通しなので面を作らない。
+static func layout_of(items: Array, scale := 1.0) -> Array:
 	var layout := []
 	for item: Dictionary in items:
 		var title := String(item.filter_name)
-		layout.append([title, bool(option(item, "影を別オブジェクトで描画")) if title == "ドロップシャドウ" else false])
+		var branch := false
+		if title == "ドロップシャドウ":
+			branch = bool(option(item, "影を別オブジェクトで描画"))
+		elif title == "縁取り":
+			branch = number(item, "effect_23_01") * scale * number(item, "effect_23_02") / 100.0 >= 0.5
+		layout.append([title, branch])
 	return layout
 
 
 # source（描画面か、その外側の縁取りの子画面）を入れ子にし、効果をかけた絵を output に出す。
-# 作り直したときは真。parent は一番外の子画面を置く所、home は外すときに source を戻す所。
+# 段の作り直し・値の変更時は真。parent は一番外の子画面を置く所、home は source を戻す所。
 # outline は縁取り {"surface", "alpha", "radius", "color"}。あれば先に縁取りを付けた絵へ効果をかける。
 func sync(parent: Node, source: SubViewport, home: Node, items: Array, basis: Transform2D, outline := {}) -> bool:
-	var layout := layout_of(items)
+	var layout := layout_of(items, sqrt(absf(basis.determinant())))
 	layout.append(not outline.is_empty())
 	var rebuilt := false
 	if root == null or layout != _layout or not is_same(source, _source) or source.size != root.size:
@@ -92,10 +103,11 @@ func sync(parent: Node, source: SubViewport, home: Node, items: Array, basis: Tr
 		root.get_parent().remove_child(root)
 		parent.add_child(root)
 	var values := _apply(items, basis, outline)
-	if rebuilt or values != _values:
+	var changed := rebuilt or values != _values
+	if changed:
 		_values = values
 		arm()
-	return rebuilt
+	return changed
 
 
 # 外す。source を元の場所へ戻し、子画面を捨てる。
@@ -146,6 +158,23 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 				var step: Dictionary = _nest(COLOR, current)
 				_passes.append({"index": i, "role": "color", "material": step.material})
 				current = step.viewport.get_texture()
+			"縁取り":
+				var horizontal: Dictionary = _nest(OUTLINE_MASK, current)
+				_passes.append({"index": i, "role": "edge_x", "material": horizontal.material})
+				var vertical: Dictionary = _nest(OUTLINE_MASK, horizontal.viewport.get_texture())
+				_passes.append({"index": i, "role": "edge_y", "material": vertical.material})
+				var mask: Texture2D = vertical.viewport.get_texture()
+				if bool(layout[i][1]):
+					var soft_x: Dictionary = _nest(BLUR, mask)
+					_passes.append({"index": i, "role": "edge_soft_x", "material": soft_x.material})
+					var soft_y: Dictionary = _nest(BLUR, soft_x.viewport.get_texture())
+					_passes.append({"index": i, "role": "edge_soft_y", "material": soft_y.material})
+					mask = soft_y.viewport.get_texture()
+				var edge: Dictionary = _nest(OUTLINE, current)
+				edge.material.set_shader_parameter("outline_enabled", true)
+				edge.material.set_shader_parameter("outline_alpha", mask)
+				_passes.append({"index": i, "role": "edge_ink", "material": edge.material})
+				current = edge.viewport.get_texture()
 			"ドロップシャドウ":
 				var cast: Dictionary = _nest(SHADOW, current)
 				_passes.append({"index": i, "role": "shadow", "material": cast.material})
@@ -193,6 +222,17 @@ func _apply(items: Array, basis: Transform2D, outline: Dictionary) -> Array:
 					material.set_shader_parameter(["brightness", "contrast", "gamma", "hue", "luminance", "saturation"][k], row[k])
 				material.set_shader_parameter("clamp_steps", row[6])
 				material.set_shader_parameter("space", row[7])
+			"edge_x", "edge_y", "edge_soft_x", "edge_soft_y":
+				var radius := number(item, "effect_23_01") * scale
+				if String(pass_info.role).begins_with("edge_soft_"):
+					radius *= number(item, "effect_23_02") / 100.0
+				row = [radius]
+				material.set_shader_parameter("direction", Vector2.RIGHT if String(pass_info.role).ends_with("_x") else Vector2.DOWN)
+				material.set_shader_parameter("radius", radius)
+			"edge_ink":
+				var ink := color_of(option(item, "縁色"), Color.WHITE)
+				row = [ink]
+				material.set_shader_parameter("outline_color", ink)
 			"shadow":
 				var offset := flat * Vector2(number(item, "effect_25_01"), number(item, "effect_25_02"))
 				var shade := color_of(option(item, "影色"))
