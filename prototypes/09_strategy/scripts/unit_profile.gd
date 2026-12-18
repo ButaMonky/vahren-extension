@@ -43,7 +43,8 @@ static func model(def: Dictionary, attributes: Dictionary, rules: Dictionary, li
 	var sub := PackedStringArray()
 	if profile.get("level") != null:
 		sub.append("Lv%d" % int(profile.level))
-	if not String(profile.get("class", "")).is_empty():
+	# 兵種名を消す移植元の記号は、レベルを切り替えた後も表示しない。
+	if String(profile.get("class", "")) not in ["", "@"]:
 		sub.append(String(profile["class"]))
 	var subtitle := " ".join(sub)
 	if not String(profile.get("sex", "")).is_empty():

@@ -51,12 +51,17 @@ float Battle::unit_stat_at(int unit, int stat) const {
 // 下限＝max(0, 始めの値×2 − 上限)（原作 0x574780〜0x574CCE）。stat_max_pct が 0 以下なら変えない。
 // hp・mp は回復の量として別に扱うのでここでは変えない。変わった量を返す。乱数は引かない。
 float Battle::add_stat_bonus(Unit &u, int stat, float amount) {
-	if (stat < STAT_ATTACK || stat >= STAT_COUNT || stat == STAT_MOVE || amount == 0.0f || !std::isfinite(amount)) return 0.0f;
+	if (stat < STAT_ATTACK || stat >= STAT_COUNT || amount == 0.0f || !std::isfinite(amount)) return 0.0f;
 	const UnitType &t = types[u.type];
 	const int pct = t.vt.stat_max_pct[stat];
 	if (pct <= 0) return 0.0f;
 	const float base = combat().base_stat(*this, u, t, stat);
-	const float high = (float)std::floor((double)base * pct * 0.01 + 0.5);
+	// 移動は戦場全体の倍率とは別に、兵種ごとの移植時の換算を戻す。
+	// 例：1.5マス/秒を移動力100として上限150を丸め、固定値−30は−0.45マス/秒。
+	const float scale = stat == STAT_MOVE ? t.vt.classic_move_scale : 1.0f;
+	const double points = stat == STAT_MOVE ? std::round((double)base / scale) : (double)base;
+	const float high = (float)std::floor(points * pct * 0.01 + 0.5) * scale;
+	amount *= scale;
 	const float low = std::max(0.0f, base * 2.0f - high);
 	float &bonus = u.stat_bonus[stat];
 	const float before = bonus;

@@ -49,6 +49,7 @@ const BattleRewind := preload("res://scripts/battle_rewind.gd")
 const BattleTimers := preload("res://scripts/battle_timers.gd")
 const BattleSummons := preload("res://scripts/battle_summons.gd")
 const BattleUnitSkills := preload("res://scripts/battle_unit_skills.gd")
+const TestDeathGrants := preload("res://scripts/test_death_grants.gd")
 const BattleHooks := preload("res://scripts/battle_hooks.gd")
 const PersonQuery := preload("res://scripts/person_query.gd")
 const BattleWeather := preload("res://scripts/battle_weather.gd")
@@ -121,6 +122,7 @@ var _gun_keys := {}   # gun_delay の名前 → 番号（#1824）
 var _death_lines := false
 # 倒れたときの技（兵種の death_skill、#2034）：型の番号 → 原作式の技の ID。倒れた所から撃つ（原作の dead_event の
 #   skillTroop(…, dead_ok)。指揮官が倒れたときの士気の技など）。部品の番号は途中復元で変わりうるので毎回引く。
+var _death_grants := {}  # 編成テスト。戦死時に本人のHPを調べる、切替前の型ごとの条件。
 var _death_skill_types := {}
 var _death_skill_bad := {}   # 撃てなかった技の ID（警告は1回だけ）
 var _talk := BattleTalk.new()   # 戦況の台詞（兵種の talk、原作式。scripts/battle_talk.gd）
@@ -128,6 +130,8 @@ var _disable_unit_retreat := false  # テスト編成で個人の HP による�
 var _retreat_lines := false   # 逃げ始めたときの台詞（兵種の retreat_line、#1992）を持つ型があるか
 # 当たった相手の所の光（#1983）：[相手の番号, 部品の番号] を表示側が読んで空にする。読まれなければ古いものから捨てる。
 var classic_hit_flashes: Array = []
+var support_images := {}
+var support_icons: Array = []
 var _classic_flash_parts := false
 var play_classic_sounds := false        # 表示側（main.gd）が真にすると、効果音の知らせを view_events に積む
 var _classic_growth_rules := {}
@@ -163,6 +167,7 @@ const EV_ENDURE := 8
 const LINE_FRAMES := 50       # 台詞の窓が出ている長さの既定（原作の btl_msgtime の既定、#1818）
 const EV_CLASSIC_MSG := 11    # 原作式の技の部品が出た（a＝撃った人、value＝台詞の番号。#1805）
 const EV_RETREAT := 14  # 逃げ始めた（value＝1）・止めた（value＝0）（a＝人。#1992）
+const EV_SUPPORT_ICON := 15   # a=対象、value=上昇した能力。数値の適用は発射時。
 const EV_CLASSIC_FLASH := 13  # 光る部品が当たった（a＝当たった相手、value＝部品の番号。#1983）
 const EV_CLASSIC_CUTIN := 12  # 原作式の技の部品が出た（a＝撃った人、value＝カットインの番号。#1923）
 const EV_CLASSIC_SOUND := 10  # 原作式の技の部品が出た（a＝撃った人、value＝音の番号。#1776）
@@ -895,6 +900,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_classic_cutin_numbers.clear()
 	_classic_flash_parts = false
 	classic_hit_flashes.clear()
+	support_icons.clear()
+	support_images = stage.get("_support_images", {})
 	_gun_keys.clear()
 	_death_lines = false
 	_death_skill_types.clear()
@@ -916,6 +923,18 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 				_battle_chapter_values[id] = value
 	# 位置が書かれていない部隊は、配置区域に自動で並べる
 	Deploy.place_stage(map, stage, unit_defs)
+	# 原作 0x5729C6。個人上限の初期値を決めてから、隊長・個人補正で増減する。
+	# 設定を持たない既存作品には、従来の既定値と連鎖時の制限を残す。
+	var minimum: Variant = rules.get("vt", {}).get("unit_summon_min") if vt_combat and rules.get("vt") is Dictionary else null
+	if Growth.is_number(minimum):
+		unit_defs = unit_defs.duplicate()
+		for id in unit_defs:
+			if not unit_defs[id] is Dictionary:
+				continue
+			var source: Dictionary = unit_defs[id]
+			var limit := int(source.summon_max) if Growth.is_number(source.get("summon_max")) else 0
+			unit_defs[id] = source.merged({"_classic_direct_limit": true,
+				"summon_max": maxi(0, int(minimum) if limit == 0 else limit)}, true)
 	# 原作式のリーダー・アシストスキル（#2126）：部隊ごとに隊長と部下の技を分け合う（兵種を作る前）。作品のデータは変えない。
 	var shared := ClassicShare.share(stage.get("squads", []), unit_defs, _classic_skills)
 	_given_lines.clear()
@@ -933,6 +952,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		stage = stage.duplicate()
 		stage["squads"] = shared.squads
 		unit_defs = shared.unit_defs
+	if vt_combat:
+		unit_defs = ClassicStatus.personal_bases(unit_defs)
 	# 兵種
 	types.clear()
 	type_ids.clear()
@@ -952,20 +973,33 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		if rig.is_empty() and not path.is_empty():
 			rig = MotionRig.load_file(path)
 		type_index[id] = _add_motion_type(String(id), def, path, rig)
+	# #2243 技のある兵種同士が互いを呼ぶ場合もある。先に全員の型番号を決めてから
+	# add / add2 を解決する。技と型は従来の順に登録し、候補から後ろの兵種を落とさない。
+	var pending_skills: Array[Dictionary] = []
+	var pending_profiles := {}
 	for id in skilled:
 		var def: Dictionary = unit_defs[id]
 		var path := String(def.get("motion", ""))
 		var rig: Dictionary = def.get("_motion_preview", {})
 		if rig.is_empty() and not path.is_empty():
 			rig = MotionRig.load_file(path)
-		var list := _type_classic_list(def)
-		type_index[id] = _add_motion_type(String(id), def, path, rig, list[0].skill, type_index, {"classic": list[0].classic})
-		if list.size() > 1 and native.has_method(&"set_unit_type_classic_alternates"):
-			var profiles := PackedInt32Array()
-			for entry: Dictionary in list.slice(1):
-				profiles.append(_add_motion_type(String(id), def, path, rig, entry.skill, type_index, {"classic": entry.classic}))
-			if not native.set_unit_type_classic_alternates(type_index[id], profiles):
-				_target_warn("兵種 %s のほかの技（classic_skills）を登録できませんでした。1つ目の技だけで戦います。" % id)
+		var profiles := PackedInt32Array()
+		for entry: Dictionary in _type_classic_list(def):
+			if not profiles.is_empty() and not native.has_method(&"set_unit_type_classic_alternates"):
+				break
+			var number := _add_motion_type(String(id), def, path, rig, entry.skill, type_index,
+					{"classic": entry.classic, "defer_classic": true})
+			if profiles.is_empty():
+				type_index[id] = number
+			profiles.append(number)
+			pending_skills.append({"number": number, "label": String(entry.skill.name), "classic": entry.classic})
+		if profiles.size() > 1:
+			pending_profiles[id] = profiles.slice(1)
+	for row: Dictionary in pending_skills:
+		_register_classic_skill(row.number, row.label, row.classic, type_index)
+	for id in pending_profiles:
+		if not native.set_unit_type_classic_alternates(type_index[id], pending_profiles[id]):
+			_target_warn("兵種 %s のほかの技（classic_skills）を登録できませんでした。1つ目の技だけで戦います。" % id)
 	var catalog := EffectData.effects_v2(p_effects)
 	_late_types.clear()
 	_late_keys.clear()
@@ -976,6 +1010,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_late_source = {"unit_defs": unit_defs, "type_index": type_index, "catalog": catalog,
 		"skills": stage.get("_battle_transform_skills", {})}
 	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index, catalog)
+	_death_grants = TestDeathGrants.prepare(self, stage, leader_types)
 	var status_troops := _status_troop_types(stage["squads"], unit_defs, type_index)
 	stage_events = EventRunner.new()
 	stage_events.setup(self, stage.get("events", []))
@@ -2631,11 +2666,24 @@ func _step_battle() -> void:
 	var has_death_skills := running and not _death_skill_types.is_empty()
 	var has_sounds := play_classic_sounds and (not _classic_sound_names.is_empty() or not _classic_line_texts.is_empty() or _death_lines
 		or _retreat_lines or _talk.active or not _classic_cutins.is_empty() or _classic_flash_parts)
-	if not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons \
-			and not has_sounds and not has_death_skills:
+	var show_support := not support_images.is_empty()
+	if not show_support and not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons \
+			and not has_sounds and not has_death_skills and _death_grants.is_empty():
 		return
 	# get_events は読んでも消えない（次の刻みの始めに C++ が空にする）ので、表示側も同じ刻みに読める。
 	var ev: PackedFloat32Array = native.get_events()
+	if running and winner == -1 and not _death_grants.is_empty():
+		TestDeathGrants.apply(self, _death_grants, ev)
+	if show_support:
+		for offset in range(0, ev.size(), 5):
+			if int(ev[offset]) != EV_SUPPORT_ICON: continue
+			var target := int(ev[offset + 1])
+			var stat := int(ev[offset + 4])
+			if target >= 0 and target < pos.size() and stat >= 0 and stat < CombatSkill.Classic.HEAL_NAMES.size():
+				var image: String = support_images.get(CombatSkill.Classic.HEAL_NAMES[stat], "")
+				if not image.is_empty():
+					support_icons.append({"pos": pos[target], "image": image, "tick": tick})
+					if support_icons.size() > 512: support_icons.pop_front()
 	if has_sounds:
 		_queue_classic_sounds(ev)
 	var script_raised: Array = []
@@ -4421,7 +4469,7 @@ func battle_person_growth(id: String, what: String) -> float:
 	return float(growth.level_of(unit)) if what == "level" else growth.earned(unit)
 
 
-# 兵種の欄 classic_skills（#1815）：作品の技の一覧（_battle_transform_skills）の技 ID の並び（9 個まで）。
+# 兵種の欄 classic_skills（#1815）：作品の技の一覧（_battle_transform_skills）の技 ID の並び（ClassicShare.MAX_SKILLS 個まで）。
 # 原作式の技で、部品を解決できた物だけを [{"skill", "classic"}, ...] にして返す。
 func _type_classic_list(def: Dictionary) -> Array:
 	var out := []
@@ -4429,7 +4477,7 @@ func _type_classic_list(def: Dictionary) -> Array:
 	if not ids is Array:
 		return out
 	for id: Variant in ids:
-		if out.size() >= 9:
+		if out.size() >= ClassicShare.MAX_SKILLS:
 			break
 		if not id is String or not _classic_skills.has(id):
 			continue
@@ -4438,6 +4486,10 @@ func _type_classic_list(def: Dictionary) -> Array:
 			continue
 		var classic := CombatSkill.Classic.resolve(skill, id, _classic_skills)
 		if not classic.is_empty():
+			# 隊長から追加された技だけに適用する。resolve の部品は隊長と共有しているので
+			# 書き換えず、個人補正を反映した型も含めて登録するときに発話を分ける。
+			if id in def.get("_leader_grants", []):
+				classic["leader_grant"] = true
 			out.append({"skill": skill, "classic": classic})
 	return out
 
@@ -4464,7 +4516,7 @@ func _classic_consti(values: Dictionary) -> PackedInt32Array:
 	return out
 
 
-# 部隊の欄 leader_classic_more（#1797）：[{"skill": 原作式の技, "classic": 解決した部品の組}, ...]（8 個まで）。
+# 部隊の欄 leader_classic_more（#1797）：[{"skill": 原作式の技, "classic": 解決した部品の組}, ...]（先頭を除く）。
 # 1つ目の技（leader_skill）が原作式のときだけ読む。読めない物は飛ばす。
 func _classic_more(squad: Dictionary, main_classic: bool, type_index: Dictionary, catalog: Dictionary) -> Array:
 	var out := []
@@ -4472,7 +4524,7 @@ func _classic_more(squad: Dictionary, main_classic: bool, type_index: Dictionary
 	if not main_classic or not list is Array:
 		return out
 	for entry: Variant in list:
-		if out.size() >= 8:
+		if out.size() >= ClassicShare.MAX_SKILLS - 1:
 			break
 		if not entry is Dictionary or not entry.get("classic") is Dictionary or (entry.classic as Dictionary).is_empty():
 			continue
@@ -4690,6 +4742,7 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			def = def.duplicate()
 			def["fixed_strike"] = {"duration": strike.duration, "hit_start": config.hit_start,
 				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
+	var defer_classic := bool(followup.get("defer_classic", false))
 	var classic: Dictionary = followup.get("classic", {})
 	if followup.has("classic"):
 		followup = {}
@@ -4709,6 +4762,12 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			# 魔力を貯める技が消費なしの技になり、次の大技を使えない（#2092、#2328）。
 			if skill.kind == CombatSkill.Classic.KIND and float(classic.get("mp", 0.0)) != 0.0:
 				def[UnitStats.SKILL_MP] = float(classic.mp)
+			# 移植作品の開幕動員。部品名や長い待機時間だけでは開幕技と判断しない。
+			if not classic.is_empty():
+				var start := int(classic.get("entry", -1))
+				var parts: Array = classic.get("parts", [])
+				if start >= 0 and start < parts.size() and is_same(parts[start].get("opening_summon"), true):
+					def["_classic_opening_summon"] = true
 	CombatSkill.apply_homing_followups(def, followup)
 	# 召喚の設定（段階 S2）を出せない古い戦闘ライブラリでは、今の召喚の道（C++ が出す）で動かす。
 	if def.has("summon_options") and not native.has_method(&"summon_units"):
@@ -4730,7 +4789,7 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 		_death_skill_types[index] = String(def.death_skill).strip_edges()
 	native.add_unit_type(def)
 	set_native_vt_type(index, def)
-	if not skill.is_empty() and skill.kind == CombatSkill.Classic.KIND:
+	if not defer_classic and not skill.is_empty() and skill.kind == CombatSkill.Classic.KIND:
 		_register_classic_skill(index, String(skill.name), classic)
 	var circle: Dictionary = def.get("area_burst", {})
 	if circle.has("arc_height") and native.has_method(&"get_arc_shots"):
@@ -4775,8 +4834,20 @@ func _status_troop_types(squads: Array, unit_defs: Dictionary, type_index: Dicti
 			if not made.has(key):
 				var index: int = type_index[id]
 				var base: Dictionary = motion_rigs.get(index, {})
-				made[key] = _add_motion_type(id, ClassicStatus.apply(types[index], parts, vt_combat), String(base.get("path", "")),
-					base.get("data", {}))
+				# 個人・隊長補正用の型にも共有後の技をすべて登録する。辞書だけを複製すると
+				# 表示にはあってもネイティブ側に入口がなく、部下が通常攻撃しかしなくなる。
+				var adjusted := ClassicStatus.apply(types[index], parts, vt_combat)
+				var path := String(base.get("path", ""))
+				var rig: Dictionary = base.get("data", {})
+				var profiles := PackedInt32Array()
+				for entry: Dictionary in _type_classic_list(adjusted):
+					profiles.append(_add_motion_type(id, adjusted, path, rig, entry.skill, type_index, {"classic": entry.classic}))
+				if profiles.is_empty():
+					made[key] = _add_motion_type(id, adjusted, path, rig)
+				else:
+					made[key] = profiles[0]
+					if profiles.size() > 1 and not native.set_unit_type_classic_alternates(profiles[0], profiles.slice(1)):
+						_target_warn("部下の補正後の技を登録できませんでした。")
 			row[id] = made[key]
 		out.append(row)
 	return out
@@ -4895,15 +4966,17 @@ static func line_event(text: String, unit: int) -> Dictionary:
 
 # 原作式の技（#1493 段階2）：部品を C++ に足し、つなぎ（next など）を番号で入れ、兵種に持たせる。
 # 解決できなかった技（resolve が空）は登録せず知らせる（兵種は普通の兵として動く）。
-func _register_classic_skill(type_number: int, label: String, classic: Dictionary) -> void:
+func _register_classic_skill(type_number: int, label: String, classic: Dictionary, known_types := {}) -> void:
 	var parts: Variant = classic.get("parts")
 	if not parts is Array or parts.is_empty():
 		_target_warn("原作式の技（%s）の部品を読めませんでした。普通の兵として出します。" % label)
 		return
 	var numbers := PackedInt32Array()
-	var unit_index := {}   # 兵種 ID → 素の型の番号（召喚の兵種、#1583）
-	for i in range(type_ids.size() - 1, -1, -1):
-		unit_index[type_ids[i]] = i
+	var unit_index: Dictionary = known_types   # 兵種 ID → 素の型の番号（召喚の兵種、#1583）
+	if unit_index.is_empty():
+		unit_index = {}
+		for i in range(type_ids.size() - 1, -1, -1):
+			unit_index[type_ids[i]] = i
 	for part: Dictionary in parts:
 		if String(part.get("func", "")) == "summon":
 			_classic_summons = true
@@ -4913,7 +4986,12 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		var sound_number := _classic_sound_number(part.get("sound"))
 		if sound_number >= 0:
 			native_fields["sound"] = sound_number
-		var line_number := _classic_line_number(part.get("msg"))
+		# 入口・連鎖先を問わず、部下に付いた技には隊長の「台詞@声」を登録しない。
+		# 効果音は上で別に登録する。声を含まないテキスト告知はそのまま残す。
+		var message: Variant = part.get("msg")
+		if classic.get("leader_grant", false) and message is String and "@" in message:
+			message = null
+		var line_number := _classic_line_number(message)
 		if line_number >= 0:
 			native_fields["msg"] = line_number
 		var cutin_number := _classic_cutin_number(part)
@@ -4929,6 +5007,9 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		native.set_classic_part_next(numbers[link[0]], link[1], targets)
 	var names: Array = classic.get("names", [])
 	for i in mini(names.size(), numbers.size()):
+		# 外部から元の技を指定したときに、部下用の音声を除いた部品で置き換えない。
+		if classic.get("leader_grant", false) and "@" in str(parts[i].get("msg", "")):
+			continue
 		if numbers[i] >= 0 and not _classic_ref_index.has(names[i]):
 			_classic_ref_index[names[i]] = numbers[i]
 	var skill_number: int = native.add_classic_skill(numbers[int(classic.get("entry", 0))])

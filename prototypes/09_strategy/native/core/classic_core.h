@@ -67,7 +67,7 @@ struct ClassicPart {
 	bool next_first = false, next_last = false, next_order = false;
 	bool vt_chain = false;  // #2231 通常弾の後続を原作の優先順で選ぶ。既存作品の全件発生は維持。
 	bool vt_blank = false;  // 移植時の空き枠。抽選位置を保ち、弾は生成しない。
-	bool send_target = false, joint_skill = false;
+	bool send_target = false, joint_skill = false, origin = false;
 	bool center_end = false, d360 = false;   // center=end：絵の向きへ h の半分前へ出す（#1915、原作 0x5490A8・0x54C5DA）   // 次の部品へ目標を渡す（#1905、原作 +0x1CD・+0x244）
 	int next_interval = 0;
 	int rush = 1, rush_interval = 0;
@@ -183,6 +183,7 @@ struct ClassicPart {
 struct ClassicSkillDef {
 	int entry = -1;                // ClassicBook::parts の添字
 	bool summon_chain = false;     // 入口が演出で、後続から召喚する必殺技
+	mutable int linked_limit = 0;  // 登録済みの連鎖表だけから決まる上限のキャッシュ
 };
 
 // Lua の shot{...} で作った部品の組（#1496）。key は部品の組を並べた文字（同じ組は2回足さない）。
@@ -196,6 +197,7 @@ struct ClassicLuaGraph {
 struct ClassicBook {
 	std::vector<ClassicPart> parts;
 	std::vector<ClassicSkillDef> skills;
+	bool is_passive_light(int skill) const;  // #2306 自分に付く常時演出だけを識別
 };
 
 // 動いている弾1つ。
@@ -256,6 +258,7 @@ public:
 	virtual void message(int, int) {}
 	virtual void cutin(int, int) {}
 	// 連鎖の召喚を戦闘側へ渡す。弾だけの試験では兵を登録しない。
+	virtual void support_arrived(int, int) {}
 	virtual void summon_child(const ClassicShot &, const ClassicPart &) {}
 	virtual float rand01() = 0;
 	// 戦場の広さ（px、幅と高さ）。0 なら決めない。地図の外へ遠く出た弾を消すのに使う（#1800）。
@@ -293,11 +296,11 @@ public:
 
 private:
 	int spawn_part(const ClassicBook &book, int part, int skill, int owner, int team, int cast_id, Vec2 origin,
-			Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain = false);
+			Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain = false, bool contact_heal = false);
 	void strike(const ClassicBook &book, ClassicShot &shot, const ClassicPart &part, int victim, ClassicWorld &world);
 	// victim：当たって出したときの当たった相手（無ければ −1）。目標を渡さない次の部品はこの相手を目標にする（#1905）。
 	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim = -1);
-	bool cast_full(int cast_id) const;
+	bool cast_full(int cast_id, const ClassicBook &book, int skill) const;
 	void count_cast(int cast_id);
 	void step_chain(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	void resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
@@ -305,7 +308,8 @@ private:
 	bool move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world);
 	bool follow_lead(const ClassicPart &part, ClassicShot &shot);
 	void step_wave(const ClassicPart &part, ClassicShot &shot, ClassicWorld &world);
-	void resolve_cancels(const ClassicBook &book, ClassicWorld &world);
+	void resolve_cancel(const ClassicBook &book, ClassicWorld &world, ClassicShot &shot,
+			const std::vector<ClassicShot *> &candidates);
 };
 
 // 投げる弾（throw・arc）の今の上がり方：地面を 1px 進むごとに高さが何 px 変わるか（上がるとき正）。

@@ -51,15 +51,21 @@ func _style() -> void:
 		and not plain.face and plain.alpha_butt < 0.0 and not plain.flash and plain.shake == 0.0 and not plain.ground,
 		"欄が無い部品は絵の無い弾（今までの光の線）")
 	var look := Looks.style({"image": " user://a.png ", "anime": 4, "anime_interval": 3, "bright": "on",
-		"color": "255, 128, 0", "rotate": 12, "alpha_butt": 0, "alpha_tip": 128, "flash": 1, "shake": "on", "ground": true})
+		"color": "255, 128, 0", "rotate": 12, "alpha_butt": 0, "alpha_tip": 75, "flash": 1, "shake": "on", "ground": true})
 	_check(look.image == "user://a.png" and look.anime == 4 and look.anime_interval == 3 and look.bright and look.ground,
 		"絵・コマ送り・加算・地面の欄を読む")
 	_check(look.color.is_equal_approx(Color(1.0, 128.0 / 255.0, 0.0)), "色は「赤,緑,青」（0〜255）")
 	_check(look.spin == 12.0 and not look.face, "rotate の数は1コマに回す角度")
-	_check(is_zero_approx(look.alpha_butt) and is_equal_approx(look.alpha_tip, 128.0 / 255.0), "根元と先の透明度（0〜255）")
+	_check(look.alpha_butt < 0.0 and look.alpha_tip < 0.0, "d360 無効なら一様な不透明度")
+	var edges := Looks.style({"d360": true, "alpha_tip": 75, "alpha_butt": 100})
+	var colors := Looks.gradient_colors(Color.WHITE, edges)
+	_check(colors[0].a8 == 191 and colors[1].a8 == 191 and colors[2].a8 == 255 and colors[3].a8 == 255,
+			"回転前の上辺は75%、下辺は100%")
+	colors = Looks.gradient_colors(Color(Color.WHITE, 202.0 / 255.0), edges)
+	_check(colors[0].a8 == 152 and colors[2].a8 == 202, "変化後の不透明度に掛けて四捨五入")
 	_check(look.flash and look.shake == float(Looks.SHAKE_ON_FRAMES), "flash で光り、shake = on は 30 コマ揺れる")
 	_check(Looks.style({"rotate": "on"}).face and Looks.style({"d360": true}).face, "rotate = on と d360 は飛ぶ向きに回す")
-	_check(Looks.style({"alpha_tip": 0}).alpha_butt == 1.0, "片方だけの透明度は、もう片方を 255 にする")
+	_check(Looks.style({"d360": true, "alpha_tip": 0}).alpha_butt == 1.0, "片端だけの指定なら反対側は100%")
 	_check(Looks.style({"shake": 60}).shake == 60.0 and Looks.style({"shake": 99999}).shake == float(Looks.SHAKE_MAX_FRAMES)
 		and Looks.style({"shake": 0}).shake == 0.0, "shake の数は揺れるコマの数（上限で止める）")
 	# #1942：原作（0x551177）は flash が 0 より大きいときだけ光る。flash_image だけでは光らない。

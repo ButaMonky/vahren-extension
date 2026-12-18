@@ -24,7 +24,7 @@ const FIELDS := [
 	["func", "働き", "func", 2, "sword＝隣の敵へ、missile＝弾、heal＝回復、summon＝召喚、status＝能力の変化、charge＝突撃（歩いて溜め、前の敵へ使う。#1929）"],
 	["attr", "属性", "text", 2, "受け手の耐性を引く属性の名前（空なら属性なし）"],
 	["str", "威力の元", "str", 2, "どの能力の何%で攻撃するか（例：攻撃の100%）"],
-	["str_ratio", "混ぜる割合（%）", "num", 2, "二つの能力を混ぜる威力の元で、前の能力を使う割合"],
+	["str_ratio", "混ぜる割合（%）", "num", 2, "混合威力の第1能力の係数。第2能力は200から引いた値。省略・100なら両方の和、0なら第2能力だけを2倍、200なら第1能力だけを2倍"],
 	["damage", "当たり始め（コマ）", "mixed", 2, "このコマから当たる。−1＝当たるがダメージなし、−2以下＝当たらない（演出だけ）"],
 	["range", "射程（px）", "num", 2, "弾が進める距離。これを超えると消える"],
 	["range_min", "最短距離（px）", "num", 2, "目標がこれより近いと使わない"],
@@ -32,7 +32,7 @@ const FIELDS := [
 	["speed", "弾の速さ（px/コマ）", "num", 2, "0なら止まったまま"],
 	["w", "幅（px）", "num", 2, "絵と当たりの四角の幅"],
 	["h", "高さ（px）", "num", 2, "絵と当たりの四角の高さ"],
-	["a", "不透明度", "num", 2, "0〜255"],
+	["a", "不透明度", "num", 2, "0〜255。原作式の連鎖では初期値0以下は255"],
 	["time", "続く時間（コマ）", "num", 2, "このコマ数で消える"],
 	["homing", "追いかける", "mixed", 2, "目標へ向きを変えながら飛ぶ（1コマの度。on＝すぐ向き直る、origin＝撃ち手へ戻る。速さ 0 なら撃ち手にくっつく：fix＝ずれを保つ、hold＝撃ち手の向きへ）"],
 	["bom", "範囲に当たる", "bool", 2, "当たりの四角の中の全員に当たる"],
@@ -149,10 +149,11 @@ const FIELDS := [
 	["anime_interval", "コマ送りの間隔（コマ）", "num", 4, "書かなければ 4"],
 	["bright", "光らせる", "mixed", 4, "加算で描く"],
 	["vt_draw", "原作の描画分類", "bool", 4, "接地と描画順を区別し、brightは画像に色を足してから背景と合成する"],
+	["opening_summon", "開幕に動員する", "bool", 4, "未召喚時に無消費の動員を優先。gun_delay を持ち next_last で next3 の召喚1件に続く入口に指定する"],
 	["color", "色", "text", 4, "赤,緑,青"],
 	["rotate", "回す速さ", "mixed", 4, ""],
-	["alpha_butt", "根元の透明度", "num", 4, ""],
-	["alpha_tip", "先の透明度", "num", 4, ""],
+	["alpha_butt", "根元の不透明度（%）", "num", 4, "回転前の下辺。現在の不透明度に掛ける。省略100%"],
+	["alpha_tip", "先の不透明度（%）", "num", 4, "回転前の上辺。現在の不透明度に掛ける。省略100%"],
 	["flash", "光る", "num", 4, ""],
 	["flash_image", "光の絵", "text", 4, ""],
 	["shake", "画面を揺らす", "mixed", 4, ""],
@@ -242,7 +243,7 @@ static func part_problem(part: Dictionary) -> String:
 		var row := field(key)
 		if row.is_empty():
 			continue
-		if not _value_ok(part[key], String(row[2]), reference_limit(part, key)):
+		if not _value_ok(part[key], String(row[2]), reference_limit(part, key), key):
 			return "欄「%s」（%s）の値を確認してください。" % [row[1], key]
 	return ""
 
@@ -251,10 +252,10 @@ static func reference_limit(part: Dictionary, key: String) -> int:
 	return CHAIN_REF_MAX if key in ["next2", "next3"] and is_same(part.get("vt_chain"), true) else REF_MAX
 
 
-static func _value_ok(value: Variant, kind: String, limit := REF_MAX) -> bool:
+static func _value_ok(value: Variant, kind: String, limit := REF_MAX, key := "") -> bool:
 	match kind:
 		"num":
-			return _number(value)
+			return number_ok(value, key)
 		"bool":
 			return value is bool
 		"text":
@@ -273,6 +274,14 @@ static func _value_ok(value: Variant, kind: String, limit := REF_MAX) -> bool:
 		"str":
 			return str_problem(value).is_empty()
 	return false
+
+
+# 吹き飛ばしの強さは耐性との抽選値。共通上限で落とすと耐性100万に勝てなくなる。
+# 戦闘側の上限に合わせる。他の数値欄や参照数の上限は変えない。
+static func number_ok(value: Variant, key: String) -> bool:
+	if key == "knock_power":
+		return (value is int or value is float) and is_finite(float(value)) and float(value) >= -1 and float(value) <= 100000000
+	return _number(value)
 
 
 static func _number(value: Variant) -> bool:
@@ -389,7 +398,7 @@ const SLIDE_SPEED_DEFAULT := 4.0
 const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
 # 原作の homing の言葉 → 度（#1915）
 const HOMING_WORDS := {"on": 180, "fix": 1810, "hold": 3610, "origin": -180, "off": 0}
-const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "vt_chain", "vt_blank", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit", "send_image_degree"]
+const NATIVE_BOOLS := ["origin", "bom", "onehit", "next_first", "next_last", "next_order", "vt_chain", "vt_blank", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit", "send_image_degree"]
 # 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
 const WEAPON_TAG_BASE := 1000
 const PX_PER_TILE := 32.0
@@ -467,6 +476,9 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	# 0x599D41。初期の a だけに適用する。resize_a によって後で透明になる場合は別。
+	if is_same(part.get("vt_chain"), true) and out.has("a") and (out.a <= 0 or out.a > 255):
+		out.a = 255
 	# 見た目だけの部品（#2017、仮）：str も効果（add・add2・knock）も当たる相手（attack_us）も相殺（offset）も無く、
 	# 当たったときに次の部品を出すことも無い弾は、当たりを調べない（damage −2 と同じ）。原作のデータでは、
 	# 効果のある部品のほとんどに str があり（当たって 0 ダメージにしたい部品は str を fix*0 と書く）、
@@ -544,6 +556,14 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		out["d360"] = true   # direct＝roll は d360＝on と同じ（原作 0x59D51A、#1976）
 	_native_joint(part, out)
 	_native_motion(part, attr_index, out)
+	# 0x54C728–49 は古い停止経過が time を超えた時に消す。通常の演出は加算後に
+	# 消すため、周期・接触・後続のない地面の残像だけ最後の減光コマを補う。
+	if is_same(part.get("vt_draw"), true) and str(part.get("ground","")).get_slice("*",0) == "on" and \
+			out.get("time",0) > 0 and out.get("time",0) < 1000000 and out.get("speed",0) == 0 and \
+			out.get("resize_a",0) < 0 and not part.has("str") and not part.has("movetype") and \
+			not part.has("next_interval") and not part.has("next") and not part.has("next2") and \
+			not part.has("next3") and not part.has("next4") and not _on(part.get("joint_skill")):
+		out.time += 1
 	if part.has("movetype"):
 		out["movetype"] = maxi(0, MOVETYPES.find(String(part.movetype)))
 	var power: Variant = part.get("str")
@@ -769,7 +789,13 @@ static func visual_only(part: Dictionary) -> bool:
 	var knock: Variant = part.get("knock")
 	if (knock is int or knock is float) and float(knock) != 0.0:
 		return false
-	var hits_next := not (_on(part.get("next_last")) or _on(part.get("next_first")) or _on(part.get("joint_skill")) or
+	# 通常戦闘 §41.3（0x54DB09）。威力を後続に任せる誘導弾でも接触で連鎖する。
+	# next_last は射程端でも起動する指定。移植済みの直進誘導弾に限って接触を残す。
+	# 追尾だけの時計弾などが明記した damage=-3 は呼出側でそのまま通す。
+	var tracking := is_same(part.get("vt_chain"), true) and str(part.get("movetype", "straight")) == "straight" and \
+			_filled(part.get("homing")) and float(part.get("speed", 0)) > 0 and \
+			float(part.get("w", 0)) > 0 and float(part.get("h", 0)) > 0
+	var hits_next := not ((_on(part.get("next_last")) and not tracking) or _on(part.get("next_first")) or _on(part.get("joint_skill")) or
 			float(part.get("next_interval", 0)) > 0.0)
 	if hits_next:
 		for key: String in ["next", "next2", "next3", "next4", "pair_next", "just_next"]:

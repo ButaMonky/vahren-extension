@@ -931,11 +931,14 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].classic_range_min = types[i].classic_range_min;
 			candidate.types[i].classic_check = types[i].classic_check;
 			candidate.types[i].classic_summon_max = types[i].classic_summon_max;
+			candidate.types[i].classic_summon_max_set = types[i].classic_summon_max_set;
+			candidate.types[i].test_special_target = types[i].test_special_target;
 			// 1人に複数の技（#1797）と gun_delay（#1824）も型の記録に入らないので、登録した今の値を残す
 			//   （以前は復元でほかの技が消えていた。#1824 の試験で見つけた）。
 			candidate.types[i].classic_alternates = types[i].classic_alternates;
 			candidate.types[i].classic_gun_key = types[i].classic_gun_key;
 			candidate.types[i].classic_gun_delay = types[i].classic_gun_delay;
+			candidate.types[i].classic_opening_summon = types[i].classic_opening_summon;
 			// 突撃（#1929）も型の記録に入らないので、登録した今の値を残す。
 			candidate.types[i].classic_charge = types[i].classic_charge;
 			candidate.types[i].classic_consti = types[i].classic_consti;

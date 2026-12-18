@@ -4,6 +4,7 @@
 extends SceneTree
 
 const Share := preload("res://scripts/classic_share.gd")
+const Combat := preload("res://scripts/combat_skill.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Map := preload("res://scripts/battle_map.gd")
 const Sim := preload("res://scripts/battle_sim.gd")
@@ -39,6 +40,12 @@ func _initialize() -> void:
 	var more: Array = cap.get("leader_classic_more", [])
 	var ids: Array = [cap.get("leader_skill_id")] + more.map(func(e: Dictionary) -> String: return e.id)
 	_check(ids == ["as_t", "main_l", "ls_a", "ls_hi", "ls_front"], "隊長の技：部下のアシストスキルを足して並べ直す（%s）" % [ids])
+	_check(Combat.valid(cap.leader_skill) and more.all(func(e: Dictionary) -> bool: return Combat.valid(e.skill)),
+			"共有後の先頭と後続は全て個人技として登録できる")
+	_check(skills.as_t.sortkey == 0 and skills.main_l.sortkey == 3 and skills.ls_front.sortkey == 9,
+			"再共有に使う元の技表には並べ替えの値を残す")
+	_check(Share._id_of({"skill": more[0].skill}, skills) == "main_l",
+			"ID のない旧編成も並べ替え専用の欄を除いて照合する")
 	# 部隊の leader_level が兵種のレベルより強い（1 なら as_t の 5 に届かない）。
 	var low := Share.share([{"leader": "cap", "leader_level": 1, "troops": [{"type": "man", "count": 1}]}], defs, skills)
 	_check(not low.squads[0].has("leader_classic_more"), "部隊の leader_level が低いとアシストスキルは付かない")
@@ -57,11 +64,22 @@ func _initialize() -> void:
 	var units: Dictionary = data.units.duplicate(true)
 	for id: String in defs:
 		units[id] = data.units.soldier.merged(defs[id], true)
+	# 補正後の型に技の名前だけが残る退行を防ぐ。ほかの技は届かない距離に置く。
+	units.man.classic_status = [{"type": 1, "attr": "attack", "direct": true, "time": 3}]
+	for id: String in defs:
+		units[id].speed = 80
+		units[id].move = 0
+	units.plain.hp = 1000
+	units.plain.attack = 0
+	skills.ls_a__mute.parts.p.range = 999
+	skills.ls_a__mute.parts.p.check = 999
 	var map := Map.new()
 	map.setup(Map.blank_dict(30, 20), data.terrains, data.rules, data.objects)
 	var stage := {"_owners": ["a", "b"], "_attack_team": 0, "_battle_transform_skills": skills, "combat": "vt",
 		"squads": [{"team": 0, "leader": "cap", "x": 4, "y": 10, "facing": [1, 0], "troops": [{"type": "man", "count": 2}]},
 			{"team": 1, "leader": "plain", "x": 24, "y": 10, "facing": [-1, 0], "troops": []}]}
+	stage.vt = {"army_retreat": false}
+	stage._disable_unit_retreat = true
 	var rules: Dictionary = data.rules.duplicate(true)
 	rules["combat"] = "vt"
 	var sim := Sim.new()
@@ -73,6 +91,62 @@ func _initialize() -> void:
 			troop_unit = i
 	_check(troop_unit >= 0 and sim.given_skill_lines(troop_unit) == troop_lines, "戦闘中のパネルにも隊長から付く技を出せる")
 	_check(stage.squads[0].troops[0].type == "man", "戦闘の設定（作品のデータ）は変えない")
+	sim.set_auto(0, true)
+	var fired := false
+	for frame in 600:
+		sim.step()
+		var shots: PackedFloat32Array = sim.native.get_classic_shots()
+		for i in range(0, shots.size(), 8):
+			if int(shots[i + 7]) == troop_unit:
+				fired = true
+		if fired: break
+	_check(fired, "補正のある部下も共有された技を戦闘で使える")
+	# 隊長の持つ技は届かない。部下から借りた長射程の技が登録された場合だけ撃てる。
+	skills.as_t.parts.p.check = 999
+	skills.as_t.parts.p.range = 999
+	skills.as_t.parts.p.w = 19
+	var assisted := Sim.new()
+	assisted.setup(map, stage, units, rules, 5, [], EffectData.effects_v2(data.effects), data.move_types)
+	assisted.set_auto(0, true)
+	var captain: int = assisted.squad_leader[assisted.stage_squad_ids[0]]
+	var borrowed := false
+	for frame in 300:
+		assisted.step()
+		var shots: PackedFloat32Array = assisted.native.get_classic_shots()
+		for i in range(0, shots.size(), 8):
+			if int(shots[i + 7]) == captain and shots[i + 5] == 19:
+				borrowed = true
+		if borrowed: break
+	_check(borrowed, "隊長が sortkey 付きの共有表から受けたアシスト技を使える")
+	# テスト編成で不要な技の一覧を削った時など、台詞なしの写しが残らない場合。
+	# 入口と後続で別の声を持つ技を隊長・補正ありの部下の両方に使わせる。
+	var shared := _skill("合図", 1)
+	shared.parts.p.merge({"sound": "ui_decide", "msg": "合図@leader", "pair_next": ["child"],
+		"range": 999, "check": 999}, true)
+	shared.parts["child"] = {"func": "missile", "time": 2, "damage": -3, "msg": "応援@later", "sound": "ui_back"}
+	units.cap.classic_skills = ["signal"]
+	units.cap.classic_leader_marks = {"signal": 1}
+	units.man.classic_skills = []
+	stage._battle_transform_skills = {"signal": shared}
+	var audio := Sim.new()
+	audio.play_classic_sounds = true
+	audio.setup(map, stage, units, rules, 5, [], EffectData.effects_v2(data.effects), data.move_types)
+	audio.set_auto(0, true)
+	audio.set_auto(1, false)
+	var leader: int = audio.squad_leader[audio.stage_squad_ids[0]]
+	var voices := {}
+	var sounds := {}
+	for frame in 600:
+		audio.step()
+		for e: Dictionary in audio.view_events:
+			if e.get("type") == "sound":
+				sounds[[e.unit, e.name]] = true
+			if e.get("type") == "line" and not e.get("voice", "").is_empty():
+				voices[[e.unit, e.voice]] = true
+		audio.view_events.clear()
+	_check(voices.size() == 2 and voices.has([leader, "leader"]) and voices.has([leader, "later"]), "入口と後続の声は隊長だけ（%s）" % [voices])
+	_check(sounds.has([leader, "ui_decide"]) and sounds.has([troop_unit, "ui_decide"]) and sounds.has([troop_unit, "ui_back"]), "隊長・部下の効果音は維持（%s）" % [sounds])
+	_check(shared.parts.p.msg == "合図@leader" and shared.parts.child.msg == "応援@later", "元の技の発話を書き換えない")
 	print("check_classic_share: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 

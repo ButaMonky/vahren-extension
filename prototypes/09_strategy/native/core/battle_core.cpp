@@ -182,6 +182,7 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
 	sq.members.push_back(u.id);
 	units.push_back(u);
+	if (!fixed && t.classic_skill >= 0) start_classic_light(units.back());
 	return u.id;
 }
 
@@ -211,6 +212,21 @@ bool Battle::set_unit_growth(int id, float hp, float atk, float def, float speed
 }
 
 // 本人の番号と部隊を維持し、能力と攻撃だけを次の姿へ切り替える。
+// 戦闘中の技付与用。同じ兵種から事前登録した技違いの型だけに切り替える。
+// 変身時の再初期化を通すと、詠唱・超過MP・行動待ちが失われる。
+bool Battle::switch_skill_profile(int unit, int type) {
+	if (winner != -1 || unit < 0 || unit >= (int)units.size() ||
+			type < 0 || type >= (int)types.size()) return false;
+	auto &actor = units[unit];
+	if (!actor.alive || actor.fixed || actor.type == type) return false;
+	const auto &src = types[actor.type];
+	const auto &dst = types[type];
+	if (dst.classic_skill < 0 || src.hp != dst.hp || src.radius != dst.radius ||
+			src.mt != dst.mt || src.fly != dst.fly || src.vt.mp != dst.vt.mp) return false;
+	actor.type = type;
+	return true;
+}
+
 bool Battle::transform_unit(int id, int type) {
 	if (winner != -1 || id < 0 || id >= (int)units.size() || type < 0 || type >= (int)types.size()) {
 		return false;
