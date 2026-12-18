@@ -5,6 +5,10 @@ const Fade := preload("cutscene_preview_fade.gd")
 const StoryAttached := preload("cutscene_attached_effects.gd")
 
 
+func _init() -> void:
+	_ordinary_layer_effects = true
+
+
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
 	return super._apply_frame(_fade_story_png_frame(frame,shot),resolution,force)
 

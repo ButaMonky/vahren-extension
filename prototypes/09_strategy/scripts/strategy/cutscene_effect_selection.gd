@@ -4,6 +4,7 @@ extends Control
 const Attached := preload("cutscene_attached_effects.gd")
 const Shortcuts := preload("cutscene_shortcuts.gd")
 const DELETE := "フィルタ効果を削除"
+const CUT_ORIGIN := &"cutscene_effect_cut_origin"
 const ACTIONS := [DELETE, "コピー", "切り取り", "貼り付け", "以降をコピー", "以降を切り取り"]
 
 var board: Control
@@ -99,7 +100,24 @@ static func _compatible(host: Control, effect: Dictionary) -> bool:
 	var copies: Array = host._effect_clipboard
 	if host._effect_from_camera != (host._current().kind == "camera_control"):
 		return false
-	return not copies.is_empty() and copies.all(func(entry): return entry.kind == effect.kind)
+	if copies.is_empty() or not copies.all(func(entry): return entry.kind == effect.kind):
+		return false
+	var target: Dictionary = host._current()
+	if _restore_cut(host, target, copies):
+		return true
+	return copies.size() == 1 and Attached.can_add(host, target, copies[0].filter_name, copies[0])
+
+
+# 元帯へ戻す切り取りは新規追加ではない。同じ帯・同じ内容・未復元の場合だけ通す。
+static func _restore_cut(host: Control, track: Dictionary, copies: Array) -> bool:
+	var cut: Dictionary = host.get_meta(CUT_ORIGIN, {})
+	return not cut.is_empty() and is_same(track, cut.track) and copies == cut.items \
+		and track.get(Attached.KEY, []) == cut.remaining
+
+
+static func _remember_cut(host: Control, track: Dictionary) -> void:
+	host.set_meta(CUT_ORIGIN, {"track": track, "items": host._effect_clipboard.duplicate(true),
+		"remaining": track.get(Attached.KEY, []).duplicate(true)})
 
 
 # 以降の切り取り・貼り付けも一回で元に戻す。既存の折り畳みは項目に追従。
@@ -111,6 +129,7 @@ static func apply(host: Control, effect: Dictionary, label: String) -> void:
 	var items: Array = track.attached_effects
 	var count := items.size() - at if label.begins_with("以降") else 1
 	if label.ends_with("コピー") or label.ends_with("切り取り"):
+		host.remove_meta(CUT_ORIGIN)
 		host._effect_clipboard = items.slice(at, at + count, 1, true)
 		host._effect_from_camera = track.kind == "camera_control"
 		host._last_copy_was_bands = false
@@ -123,6 +142,8 @@ static func apply(host: Control, effect: Dictionary, label: String) -> void:
 		return
 	if not paste and count == 1:
 		Attached.place(host, effect, -1)
+		if label.ends_with("切り取り"):
+			_remember_cut(host, track)
 		return
 	var before: Dictionary = host._edit_view()
 	var folded: Dictionary = host._inspector.folded
@@ -132,6 +153,7 @@ static func apply(host: Control, effect: Dictionary, label: String) -> void:
 			folded[Attached.group(i + host._effect_clipboard.size())] = true
 		folded.erase(id)
 	if paste:
+		host.remove_meta(CUT_ORIGIN)
 		var copies: Array = host._effect_clipboard.duplicate(true)
 		for i in copies.size():
 			items.insert(at + i, copies[i])
@@ -139,5 +161,7 @@ static func apply(host: Control, effect: Dictionary, label: String) -> void:
 		items.resize(at)
 		if items.is_empty():
 			track.erase(Attached.KEY)
+		if label.ends_with("切り取り"):
+			_remember_cut(host, track)
 	host._rebuild()
 	host._changed("フィルタ効果を" + label, before)

@@ -60,8 +60,10 @@ static func _menu(tree: Array, board: Control, track: Dictionary, from_settings:
 			menu.add_submenu_node_item(entry[0], _menu(entry[1], board, track, from_settings, anchor, snapshots))
 		else:
 			menu.add_item(entry)
-			if not board._can_edit_target(track) or (not snapshots.has(entry) and Attached.Filters.kind_for(entry, true).is_empty()):
+			var saved: Dictionary = snapshots.get(entry, {})
+			if not Attached.can_add(board, track, saved.get("filter_name", entry), saved):
 				menu.set_item_disabled(menu.item_count - 1, true)
+				menu.set_item_tooltip(menu.item_count - 1, "この対象ではまだ追加できません。")
 	menu.index_pressed.connect(_choose.bind(menu, board, track, from_settings, anchor, snapshots))
 	return menu
 
