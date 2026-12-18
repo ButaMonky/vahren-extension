@@ -50,3 +50,19 @@
 - 組み込み：`army_form_offsets`・`army_form_columns`（battle_army_tactics.cpp）。軍の作戦の進み方の枠はこの並べ方になった（以前は今の隊列の形のまま）。隊列の種類と troop_sort は Ex に欄が無いので、いつも ⌈√人数⌉・部隊の兵の順（隊長が前の真ん中）。
 - 作戦0：0x449730 は最初のコマに見直すので、回復中の兵がいない開戦時は原作も最初のコマで作戦1か2へ移る。Ex の今の動きで合っているため変更なし（研究リポ PR 166）。
 - 試験：army_tactics_test に3件追加、core_tests 成功14・失敗1（召喚の既存の失敗のみ）。Godot の check_issue_1813_move_style 25/0、check_issue_1992_retreat 4/0、check_retreat_destinations 59/0、check_classic_frames_per_sec 5/0、check_classic_heal 7/0、check_classic_melee_approach 5/0。
+
+## ⑤ cavalry_range（騎兵などが敵との距離を保つ動き）
+- 解析：研究 REF_BATTLE_AI_MORALE §W・§AG、REF_SIMPLE_BATTLE_ENGINE §2・§5.7・§22.5。原作は行動の回（止まっていて1歩の途中でないとき）に 0x57DD10 を呼ぶ。入口は cavalry_range（Unit +0x198）≠ 0、保持目標 +0x1E580 あり、軍の印 +0xAA ＝ 0、近接ラッチ +0x1E570 なし。被弾の残り +0x1E55C ≤ 0 で距離 > cavalry_range なら道・追う先・下がる先を消す（立ち止まる）。距離 ≤ cavalry_range（等号も）か、残り > 0 なら、狙いから離れる向きへ escape_run × 2 の所（地図の端から 100px より内側のときだけ）を下がる先にし、道と追う先を消す。部隊の命令の回（0x5769B0 → 0x57DEE0）は距離 ≤ cavalry_range + 100 なら隊列の道を消す。被弾して生き残ると残りを 144 +（前の残り mod 8）コマにし、+0x1A8 に足す。残りは毎コマ 1 減る。
+- 軍の印（0x44A260 → +0xAA）：作戦 3、今の戦力 ÷ 最初の戦力 ≤ 0.4、c（cavalry_range の兵の割合）・h（それ以外の兵の体力の割合）・F（+0x1A8 の平均 > 2、倒れた部隊の兵は 10000）による表、敵の X（近接）・Y（それ以外）の両方がいること、F のときの X の戦力・人数と X/Y の比、のどれかで「使わない」。
+- 組み込み：兵種の欄 `cavalry_range`（px、原作の単位のまま。escape_range と同じく ÷32 でマス）、決まり `rules.vt.cavalry_range`（既定 on）。`battle_move_style.cpp` の `classic_cavalry`（行動の回＝Ex では敵を探した刻みの `classic_decide` から）、`cavalry_order`（`classic_issue` の始め）、`cavalry_hurt`（`attack` と原作式の技の当たり）、`update_army_cavalry`（army_review_frames ごと、軍の作戦の見直しの後）。立ち止まりは兵の印 `cav_stop`（次の部隊の命令まで。原作の「道を消す」）。CPU が動かし、manual・hold でない、動き方 classic の部隊だけ。
+- 決めたこと（仮）：
+  - 原作は1歩（32px）の途中では判断しないので、命令で歩き出した兵は1マス歩くまで（歩けないときも 2 秒まで）判断しない（`cav_walk`）。これが無いと、Ex では命令の刻みと敵を探す刻みが重なって一歩も進めなかった。
+  - 下がる先が地図の端に近く不成立のときは、ふつうの追う・下がるの決め方に戻す。
+  - 軍の作戦を使わない戦場（army_tactics が切）と作戦 0 は、軍の印の表を作戦 1 の行で見る。
+  - +0xA9（開始時の cavalry_range 保有者による初期化）は「生きている cavalry_range の兵がいない陣営は使わない」で代えた。
+  - 最初の戦力（+0xAC）は最初の見直しで記録。軍の印と最初の戦力は途中保存に入れない（軍の作戦と同じ。開き直した後は次の見直しまで「使わない」＝ふつうに戦う）。
+  - 兵の `cav_stop`・`hit_frames`（コマ）・`engage`・`cav_walk` は途中保存の版35の欄（`UnitMoveState`）に足した（版は上げない。版35の古い途中保存は読めない＝作者の方針 2026-12-13 どおり）。
+  - 軍の作戦を使わない戦場の Ex の隊列は「隊長が止まると兵も止まる」ので、隊長が cavalry_range の兵だと部隊ごと止まる（原作は兵ごと）。
+- 未確認：戦場 +0x1EED40 と管理者 +0x18 の組み合わせ（攻城戦の守り側の印と見られる。Ex は野戦として 0 扱い）、追跡ポインタ +0x186BC の種類 2・種類 1 で定義 +0xE8 ＝ 0 の別の分岐、不成立時の「先頭の技が func 1 か +0x26D ≠ 0 なら下がる先を消す」分岐の細部、X の「区分 1 で UnitDef +0xE8 ≠ 0」（Ex は近接だけを X にした）、G +0x1EF244 の分岐（敵の平均体力 0.9 未満で使わない。入れていない）、+0x1A8 を探す回に「= 1」にするか（資料どおり = 1 にした）、全員が cavalry_range の兵の場合。
+- 書き出し（作者 PC の export_battle.py、別作業）：dat の `cavalry_range` は、兵種の定義の辞書に同じ名前 `cavalry_range`（数、px のまま）で入れれば使われる。class と unit の継承は書き出し側で解決する（研究 §AI の字句集計では unit の直接指定 1・同型の親から 13）。
+- 試験：新しい core_tests/cavalry_range_test 25件成功（遠ければ立ち止まる・近ければ escape_run×2 下がる・等号は下がる・被弾の残り 144〜151 と中の下がり・端では下がらない・命令の回の +100・1マス歩くまで止まらない・manual／人の陣営／決まり off で無効・軍の印・動かして敵の手前 7.4 マスで止まる（切れば 0.7 マスまで寄る）・途中保存の往復）。run_all 成功 15・失敗 1（召喚の既存の失敗のみ）。Godot：check_classic_* 全部・check_issue_1813_move_style・check_determinism・check_switch・check_strategy・check_move_types・check_climb・check_effects・check_terrain_effects を回し、照合値は全部変わらず、leaked・resources still in use・SCRIPT ERROR なし。check_classic_pair_next の「黒の加算」1件は変更前の .so でも同じく失敗（既存）。

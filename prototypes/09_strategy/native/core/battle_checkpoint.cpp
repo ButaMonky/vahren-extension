@@ -246,7 +246,8 @@ struct BattleCheckpoint {
 	CHECKPOINT_CAST_RECORD(AreaBurstState, v.start_tick, v.impact_tick, v.center, v.radius, v.pulse_index)
 	CHECKPOINT_RECORD(CastProfileCursor, v.profile, v.fields, v.terminals, v.chains)
 	// 動き方の型（#1813）。版35の欄（版を上げない。作者の方針 2026-12-13）。
-	CHECKPOINT_RECORD(UnitMoveState, v.chase, v.escape, v.woke, v.escape_to)
+	// cav_stop・hit_frames・engage は cavalry_range（#2425）。版35の欄に足しただけ（版は上げない）。
+	CHECKPOINT_RECORD(UnitMoveState, v.chase, v.escape, v.woke, v.escape_to, v.cav_stop, v.hit_frames, v.engage, v.cav_walk)
 	CHECKPOINT_RECORD(SquadMoveState, v.style, v.keep_form, v.target, v.delay, v.timer, v.form_timer, v.regroup)
 	template <class A, class T> static void record_unit(A &io, T &v) {
 		io(v.volley, v.strike, v.area_burst, v.summon_source, v.summon_alive,

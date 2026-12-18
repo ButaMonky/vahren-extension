@@ -177,6 +177,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 		const float high = 1.0f + b.rules.high_ground_damage_per_step * (float)dh;
 		const float dmg = b.vt_damage_of(u, o, part.vt, part.range / CLASSIC_PX, 1.0f, true) * high;
 		o.hp -= dmg;
+		b.cavalry_hurt(o);   // 撃たれて生き残ったら、騎兵などが下がる時間を始める（cavalry_range）
 		Event e;
 		e.type = EV_HIT;
 		e.a = u.id;

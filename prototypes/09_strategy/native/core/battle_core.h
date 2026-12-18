@@ -443,6 +443,7 @@ struct MoveStyleParams {
 struct UnitMoveTuning {
 	float attack_range = -1.0f, escape_range = -1.0f, escape_run = -1.0f;
 	float wake_range = 0.0f;               // 目標がこれより遠い間は動かない。0 = 使わない（§22.4）
+	float cavalry_range = 0.0f;            // 狙いとの距離をこれより近づけない（騎兵など、#2425）。0 = 使わない
 };
 // 兵ごとの動き方の状態（classic で使う。ex では変えない）。途中保存は版35の欄。
 struct UnitMoveState {
@@ -450,6 +451,11 @@ struct UnitMoveState {
 	bool escape = false;                   // 下がる先へ向かっている
 	bool woke = false;                     // wake_range を一度越えて近づいた（以後 wake_range を使わない）
 	Vec2 escape_to;                        // 下がる先（マスの座標）
+	// cavalry_range（#2425、原作 0x57DD10）。途中保存は版35の欄（版は上げない）。
+	bool cav_stop = false;                 // 距離を保つため立ち止まっている（次の部隊の命令まで。原作の「経路を消す」）
+	float hit_frames = 0.0f;               // 撃たれてからの残り（原作のコマ。原作 +0x1E55C）。正の間は距離に関係なく下がる
+	int engage = 0;                        // 戦いに加わった数え（原作 +0x1A8）。軍が「戦いが始まった」かを見るのに使う
+	float cav_walk = 0.0f;                 // 命令で歩き出してから、立ち止まれるまでに歩く残り（マス。原作は1歩の途中で判断しない）
 	// 軍の作戦の部隊の進み方（#2425 ②、原作 0x569730 → 0x5769B0）：命令の時に、行き先（狙いの位置）に隊列の枠を作り、
 	//   兵それぞれが自分の枠まで自分の道を自分の速さで歩く。途中保存には入れない（仮。巻き戻すと次の命令まで隊列に付いて行く）。
 	bool marching = false;
@@ -697,6 +703,10 @@ struct Rules {
 		// 接敵したての先制（#2425、原作 0x57AD56〜0x57AEAD → 0x57BBA0）：歩いてきた兵が隣の敵に新しく出会ったら、
 		//   行動のゲージを待たずに近接の技で斬りかかる。原作式の技の兵だけ（battle_classic.cpp の classic_first_strike）。
 		bool first_strike = true;
+		// 騎兵などの距離を保つ動き（#2425、原作 0x57DD10・0x57DEE0、研究 REF_BATTLE_AI_MORALE §W・§AG）：
+		//   兵種に cavalry_range（px）を書いた CPU の兵は、狙いがその距離より遠ければ立ち止まり、近づかれたり撃たれたりしたら
+		//   escape_run の 2 倍下がる。軍の様子によっては使わない（update_army_cavalry）。動き方 classic の部隊だけ。
+		bool cavalry_range = true;
 		float army_battlemode = 100.0f, army_mode_coe = 33.0f, army_chargemode = 25.0f, army_attackmode = 100.0f;
 		float army_raidback = 50.0f;
 	} vt;
@@ -1202,6 +1212,15 @@ private:
 	void army_march_stop(Squad &sq);
 	bool army_march_step(Unit &u);
 	float army_march_left(const Unit &u) const;
+	// cavalry_range（#2425、battle_move_style.cpp）。陣営ごとの「距離を保つ動きを止める」印（原作 管理者 +0xAA）と、
+	//   最初の自軍の戦力（原作 +0xAC）。途中保存には入れない（次の見直しで決め直す。それまでは止める側＝ふつうに戦う）。
+	std::array<bool, 4> army_cav_off{true, true, true, true};
+	std::array<float, 4> army_cav_base{};
+	void update_army_cavalry();
+	bool cavalry_applies(const Unit &u, const Squad &sq, const Unit &o) const;
+	bool classic_cavalry(Unit &u, Squad &sq, int tgt);
+	void cavalry_order(Squad &sq);
+	void cavalry_hurt(Unit &o);
 	void setup_army_retreat(uint64_t seed);
 	void update_army_retreat();
 	float army_strength_of(const Unit &u) const;
