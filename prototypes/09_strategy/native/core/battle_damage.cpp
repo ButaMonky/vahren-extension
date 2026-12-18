@@ -51,6 +51,7 @@ void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int ex
 	// ダメージの式は能力の計算の型に聞く（Ex 式は battle_combat_ex.cpp、原作式は battle_combat_vt.cpp）。
 	const float dmg = combat().hit_damage(*this, u, o, t, atk_factor, high);
 	o.hp -= dmg;
+	cavalry_hurt(o);   // 撃たれて生き残ったら、騎兵などが下がる時間を始める（cavalry_range）
 	Event e;
 	e.type = EV_HIT;
 	e.a = u.id;

@@ -1551,7 +1551,9 @@ func _sync_portrait_filters(entry: Dictionary, frame: Dictionary, resolution: Ve
 	var layer := entry.layer as TextureRect
 	var surface: SubViewport = entry.surface
 	var horizontal := layer.get_meta(&"outline_horizontal") as SubViewport if layer.has_meta(&"outline_horizontal") else null
-	var basis := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_for(frame))
+	# 物の画素（物の中心が原点）から描画面の画素へ（拡大・回転・反転・カメラ）。
+	var basis := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_for(frame)) \
+		* Transform2D(0.0, _object_center(frame))
 	var outline := {}
 	if horizontal != null:
 		var stroke := Cuts.figure_outline(frame.pose)
@@ -1563,10 +1565,10 @@ func _sync_portrait_filters(entry: Dictionary, frame: Dictionary, resolution: Ve
 
 # 帯の premul 描画面と表示位置から、親へ重ねる直前に全素材同じ処理で効果を掛ける。
 func _sync_object_filters(entry: Dictionary, frame: Dictionary, basis: Transform2D,
-		horizontal: SubViewport = null, outline := {}) -> bool:
+		horizontal: SubViewport = null, outline := {}, allowed: Array = ObjectFilterChain.SUPPORTED) -> bool:
 	var layer := entry.layer as TextureRect
 	var surface: SubViewport = entry.surface
-	var items := ObjectFilterChain.effects(frame)
+	var items := ObjectFilterChain.effects(frame, allowed)
 	var chain = entry.get("filters")
 	if items.is_empty():
 		if chain == null:
@@ -1580,13 +1582,27 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, basis: Transform
 		entry.filters = chain
 	var top: SubViewport = horizontal if horizontal != null else surface
 	var home: Node = layer if horizontal != null else entry.get("home", self)
-	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline)
+	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture)
 	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE or top.render_target_update_mode == SubViewport.UPDATE_ONCE:
 		chain.arm()
 	if layer.texture != chain.output:
 		layer.texture = chain.output
 		rebuilt = true
 	return rebuilt
+
+
+# 物の絵の中心（描くときの原点からの位置）。AviUtl2 のフィルタ効果の中心X・Yはここから測る。
+# 骨組みの立ち絵は原点（足元）のまま。
+func _object_center(frame: Dictionary) -> Vector2:
+	if frame.has("frame_clip") or frame.has("figure"):
+		var art := _frame_clip_art(frame)
+		if not art.is_empty():
+			return -art.foot + (art.region as Rect2).size * 0.5
+		return Vector2.ZERO
+	if String(frame.get("source", "")).ends_with(".json"):
+		return Vector2.ZERO
+	var image := _texture(String(frame.get("source", "")))
+	return Vector2(0.0, -image.get_size().y * 0.5) if image != null else Vector2.ZERO
 
 
 func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2i, stroke: Dictionary) -> void:
@@ -2670,7 +2686,7 @@ static func _ordinary_filtered_text(frame: Dictionary) -> bool:
 	return not frame.get("dialogue", false) and String(frame.get("speaker", "")).is_empty() \
 		and frame.get("track", {}).get("blend", "normal") == "normal" \
 		and float(frame.pose.opacity) > 0.0 and not String(frame.pose.text).is_empty() \
-		and ObjectFilterChain.active(frame)
+		and not ObjectFilterChain.effects(frame, ObjectFilterChain.TEXT_SUPPORTED).is_empty()
 
 
 # 文字も素材ごとの描画を元に一枚にし、立ち絵・図形と同じ premul の効果入口へ渡す。
@@ -2726,7 +2742,7 @@ func _sync_text_filter_outputs(resolution: Vector2i, force: bool) -> bool:
 			_resize_surface(source, resolution)
 			entry.painter.queue_redraw()
 			source.render_target_update_mode = SubViewport.UPDATE_ONCE
-		var updated := _sync_object_filters(entry, frame, view * _group_matrix(frame))
+		var updated := _sync_object_filters(entry, frame, view * _group_matrix(frame), null, {}, ObjectFilterChain.TEXT_SUPPORTED)
 		changed = changed or composed or remake or updated
 	return changed
 

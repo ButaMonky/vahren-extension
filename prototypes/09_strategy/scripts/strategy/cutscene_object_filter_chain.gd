@@ -12,10 +12,31 @@ const BLUR := preload("res://shaders/cutscene_object_filter_blur.gdshader")
 const UNDER := preload("res://shaders/cutscene_object_filter_under.gdshader")
 const OUTLINE := preload("res://shaders/cutscene_object_filter_outline.gdshader")
 const OUTLINE_MASK := preload("res://shaders/cutscene_outline_horizontal.gdshader")
+# 1段で済む、画素ごとの色の効果。
+const SIMPLE := {
+	"単色化": preload("res://shaders/cutscene_object_filter_mono.gdshader"),
+	"拡張色設定": preload("res://shaders/cutscene_object_filter_fill.gdshader"),
+	"拡張色調補正": preload("res://shaders/cutscene_object_filter_grade.gdshader"),
+	"特定色域変換": preload("res://shaders/cutscene_object_filter_hue_key.gdshader"),
+	"クロマキー": preload("res://shaders/cutscene_object_filter_hue_key.gdshader"),
+	"カラーキー": preload("res://shaders/cutscene_object_filter_color_key.gdshader"),
+	"ルミナンスキー": preload("res://shaders/cutscene_object_filter_luma_key.gdshader"),
+	"グラデーションマップ": preload("res://shaders/cutscene_object_filter_gradient_map.gdshader"),
+	"グラデーション": preload("res://shaders/cutscene_object_filter_gradient.gdshader"),
+}
 
 # 描画できるフィルタ効果の名前。ここに無いものは今は絵を変えない（順番は保つ）。
-const SUPPORTED := ["色調補正", "ドロップシャドウ", "縁取り"]
+const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "拡張色設定", "拡張色調補正", "特定色域変換", "クロマキー",
+	"カラーキー", "ルミナンスキー", "グラデーションマップ", "グラデーション", "縁取り"]
+# 通常文字には今回確認する2種だけ。画像・図形の空間色効果とは分ける。
+const TEXT_SUPPORTED := ["色調補正", "縁取り"]
 const COLOR_SPACES := ["YUV", "OKLAB"]
+const INTERPOLATIONS := ["RGB", "OKLAB", "OKLCH", "OKLCH(+)", "OKLCH(-)"]
+const GRADIENT_SHAPES := ["線形", "円形", "円錐形", "矩形", "凸形"]
+const GRADIENT_BLENDS := ["通常", "加算", "減算", "乗算", "スクリーン", "オーバーレイ", "比較(明)", "比較(暗)", "陰影", "明暗",
+	"差分", "輝度"]
+const LUMA_KEY_MODES := ["暗い部分を透過", "明るい部分を透過", "基準部分を透過", "基準部分を透過(補間無し)", "明暗部分を透過",
+	"明暗部分を透過(補間無し)"]
 
 var root: SubViewport
 var output: Texture2D
@@ -26,10 +47,12 @@ var _passes: Array[Dictionary] = []
 var _viewports: Array[SubViewport] = []
 var _values: Array = []
 var _outer: SubViewport
+# パターン画像などの絵を読む（Callable(path) -> Texture2D）。
+var _loader: Callable
 
 
 # 物の帯に付いた、有効で描画できるフィルタ効果（上から順）。
-static func effects(frame: Dictionary) -> Array:
+static func effects(frame: Dictionary, allowed: Array = SUPPORTED) -> Array:
 	var track: Variant = frame.get("track", {})
 	if not track is Dictionary:
 		return []
@@ -38,7 +61,7 @@ static func effects(frame: Dictionary) -> Array:
 		return []
 	return items.filter(func(item: Variant) -> bool:
 		return item is Dictionary and str(item.get("kind")) == Filters.EFFECT and typeof(item.get("enabled")) == TYPE_BOOL \
-			and item.enabled and str(item.get("filter_name")) in SUPPORTED and _draws(item))
+			and item.enabled and str(item.get("filter_name")) in allowed and _draws(item))
 
 
 # パターン画像で描く縁は未対応。無効・幅ゼロは元の帯と他の効果をそのまま残す。
@@ -74,6 +97,18 @@ static func color_of(text: Variant, fallback := Color.BLACK) -> Color:
 	return Color.html("#" + hex)
 
 
+# 空なら透明（AviUtl2 で色を指定しない状態）。
+static func color_or_clear(text: Variant) -> Color:
+	var hex := String(text).trim_prefix("#")
+	if hex.is_empty():
+		return Color(1, 1, 1, 0)
+	return color_of(hex, Color(1, 1, 1, 0))
+
+
+static func _choice(item: Dictionary, key: String, choices: Array) -> int:
+	return maxi(choices.find(String(option(item, key))), 0)
+
+
 # 段の種類と分岐だけを記録。「半画素未満のぼかし」は既存BLURで素通しなので面を作らない。
 static func layout_of(items: Array, scale := 1.0) -> Array:
 	var layout := []
@@ -89,9 +124,11 @@ static func layout_of(items: Array, scale := 1.0) -> Array:
 
 
 # source（描画面か、その外側の縁取りの子画面）を入れ子にし、効果をかけた絵を output に出す。
-# 段の作り直し・値の変更時は真。parent は一番外の子画面を置く所、home は source を戻す所。
+# 作り直したときは真。parent は一番外の子画面を置く所、home は外すときに source を戻す所。
 # outline は縁取り {"surface", "alpha", "radius", "color"}。あれば先に縁取りを付けた絵へ効果をかける。
-func sync(parent: Node, source: SubViewport, home: Node, items: Array, basis: Transform2D, outline := {}) -> bool:
+func sync(parent: Node, source: SubViewport, home: Node, items: Array, basis: Transform2D, outline := {},
+		loader := Callable()) -> bool:
+	_loader = loader
 	var layout := layout_of(items, sqrt(absf(basis.determinant())))
 	layout.append(not outline.is_empty())
 	var rebuilt := false
@@ -103,11 +140,10 @@ func sync(parent: Node, source: SubViewport, home: Node, items: Array, basis: Tr
 		root.get_parent().remove_child(root)
 		parent.add_child(root)
 	var values := _apply(items, basis, outline)
-	var changed := rebuilt or values != _values
-	if changed:
+	if rebuilt or values != _values:
 		_values = values
 		arm()
-	return changed
+	return rebuilt
 
 
 # 外す。source を元の場所へ戻し、子画面を捨てる。
@@ -153,7 +189,13 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 	var deferred: Array[Texture2D] = []
 	for i in items.size():
 		var item: Dictionary = items[i]
-		match String(item.filter_name):
+		var title := String(item.filter_name)
+		if SIMPLE.has(title):
+			var simple: Dictionary = _nest(SIMPLE[title], current)
+			_passes.append({"index": i, "role": "simple", "material": simple.material})
+			current = simple.viewport.get_texture()
+			continue
+		match title:
 			"色調補正":
 				var step: Dictionary = _nest(COLOR, current)
 				_passes.append({"index": i, "role": "color", "material": step.material})
@@ -213,6 +255,12 @@ func _apply(items: Array, basis: Transform2D, outline: Dictionary) -> Array:
 			values.append(row)
 			continue
 		var item: Dictionary = items[pass_info.index]
+		if pass_info.role == "simple":
+			var parameters := _simple(item, basis)
+			for key: String in parameters:
+				material.set_shader_parameter(key, parameters[key])
+			values.append(parameters)
+			continue
 		match String(pass_info.role):
 			"color":
 				row = [number(item, "filter_00_01"), number(item, "filter_00_02"), number(item, "filter_00_03"),
@@ -247,6 +295,71 @@ func _apply(items: Array, basis: Transform2D, outline: Dictionary) -> Array:
 				material.set_shader_parameter("radius", radius)
 		values.append(row)
 	return values
+
+
+# 1段の色の効果の値。
+func _simple(item: Dictionary, basis: Transform2D) -> Dictionary:
+	var n := func(key: String) -> float: return number(item, key)
+	match String(item.filter_name):
+		"単色化":
+			var tint := color_of(option(item, "色"), Color.WHITE)
+			return {"strength": n.call("filter_03_01"), "tint": Vector3(tint.r, tint.g, tint.b),
+				"keep_luma": bool(option(item, "輝度を保持する"))}
+		"拡張色設定":
+			return {"fill": Vector3(n.call("filter_06_01"), n.call("filter_06_02"), n.call("filter_06_03")) / 255.0}
+		"拡張色調補正":
+			var four := func(first: int) -> Vector4:
+				return Vector4(n.call("filter_04_%02d" % first), n.call("filter_04_%02d" % (first + 1)),
+					n.call("filter_04_%02d" % (first + 2)), n.call("filter_04_%02d" % (first + 3)))
+			return {"luma_grade": four.call(1), "saturation_grade": four.call(5), "hue_offset": n.call("filter_04_09"),
+				"red_grade": four.call(10), "green_grade": four.call(14), "blue_grade": four.call(18),
+				"clamp_steps": bool(option(item, "飽和する")), "space": _choice(item, "色空間", COLOR_SPACES)}
+		"特定色域変換", "クロマキー":
+			var chroma: bool = String(item.filter_name) == "クロマキー"
+			var prefix := "effect_27_" if chroma else "filter_05_"
+			var key_text: Variant = option(item, "基準色" if chroma else "変換前の色")
+			var key := color_of(key_text, Color.BLACK)
+			var target := color_of(option(item, "変換後の色"), Color.WHITE) if not chroma else Color.WHITE
+			# 基準の色が空のときは何も選ばない。
+			var empty := String(key_text).strip_edges().is_empty()
+			return {"mode": 1 if chroma else 0, "key_color": Vector3(key.r, key.g, key.b),
+				"target_color": Vector3(target.r, target.g, target.b),
+				"hue_range": -1.0 if empty else n.call(prefix + "01"), "saturation_range": -1.0 if empty else n.call(prefix + "02"),
+				"edge": n.call(prefix + "03"), "color_fix": bool(option(item, "色彩補正")),
+				"alpha_fix": chroma and bool(option(item, "透過補正"))}
+		"カラーキー":
+			var key_text: Variant = option(item, "基準色")
+			var key := color_of(key_text, Color.BLACK)
+			var empty := String(key_text).strip_edges().is_empty()
+			return {"key_color": Vector3(key.r, key.g, key.b), "luma_range": -1.0 if empty else n.call("effect_29_01"),
+				"chroma_range": -1.0 if empty else n.call("effect_29_02"), "edge": 0.0 if empty else n.call("effect_29_03")}
+		"ルミナンスキー":
+			return {"mode": _choice(item, "モード", LUMA_KEY_MODES), "reference": n.call("effect_28_01"),
+				"range": n.call("effect_28_02")}
+		"グラデーションマップ":
+			var pattern := _image(option(item, "パターン画像"))
+			return {"strength": n.call("filter_02_01"), "phase": n.call("filter_02_02"), "period": n.call("filter_02_03"),
+				"interpolation": _choice(item, "色補間", INTERPOLATIONS),
+				"dark_color": color_or_clear(option(item, "暗部色")), "light_color": color_or_clear(option(item, "明部色")),
+				"use_pattern": pattern != null, "pattern": pattern, "loop": bool(option(item, "マップのループ"))}
+		"グラデーション":
+			var pattern := _image(option(item, "パターン画像"))
+			var inverse := basis.affine_inverse()
+			return {"strength": n.call("filter_01_01"), "center": Vector2(n.call("filter_01_02"), n.call("filter_01_03")),
+				"angle": n.call("filter_01_05"), "width": n.call("filter_01_06"),
+				"blend_mode": _choice(item, "合成モード", GRADIENT_BLENDS), "shape": _choice(item, "形状", GRADIENT_SHAPES),
+				"interpolation": _choice(item, "色補間", INTERPOLATIONS),
+				"start_color": color_or_clear(option(item, "開始色")), "end_color": color_or_clear(option(item, "終了色")),
+				"use_pattern": pattern != null, "pattern": pattern,
+				"to_object_x": inverse.x, "to_object_y": inverse.y, "to_object_origin": inverse.origin}
+	return {}
+
+
+func _image(path: Variant) -> Texture2D:
+	var text := String(path).strip_edges() if path is String else ""
+	if text.is_empty() or not _loader.is_valid():
+		return null
+	return _loader.call(text) as Texture2D
 
 
 # 新しい段を作り、いまの一番外（無ければ元の面）を中へ入れる。読む絵は read。

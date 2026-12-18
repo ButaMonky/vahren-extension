@@ -28,6 +28,8 @@ namespace vx {
 void Battle::setup_army_tactics(uint64_t seed) {
 	army_mode.fill(0);
 	army_raid.fill(false);
+	army_cav_off.fill(true);   // cavalry_range の軍の印（battle_move_style.cpp）。最初の見直しで決める
+	army_cav_base.fill(0.0f);
 	for (int team = 0; team < 4; team++) {
 		uint64_t z = seed + 0xD1B54A32D192ED03ULL * (uint64_t)(team + 1);
 		z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
