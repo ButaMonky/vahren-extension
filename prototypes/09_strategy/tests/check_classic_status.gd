@@ -30,6 +30,14 @@ func _check(ok: bool, label: String) -> bool:
 
 func _rules() -> void:
 	var base := {"hp": 100.0, "atk": 20.0, "def": 10.0, "magic": 8.0, "action_speed": 50.0, "speed": 2.0, "consti": {"poi": 3}}
+	var scaled := {"classic_move_scale": 0.015, "speed": 0.0, "action_speed": 0, "atk": 25, "def": 10}
+	var direct := Status.apply(scaled, [{"attr": "move", "time": 20, "direct": true}, {"attr": "speed", "time": 12, "direct": true}])
+	_check(is_equal_approx(direct.speed, 0.3) and direct.action_speed == 12, "元値0にも固定加算")
+	var ratio := Status.apply(scaled, [{"attr": "move", "time": 50}, {"attr": "speed", "time": 20}])
+	_check(ratio.speed == 0 and ratio.action_speed == 0, "元値0は割合では増えない")
+	var repeated := Status.apply(scaled, [{"attr": "defense", "add2": "attack,attack", "time": 10}])
+	_check(repeated.def == 10 and repeated.atk == 31, "対象を置換し25→28→31")
+	_check(Status.apply(scaled, [{"attr": "attack", "time": -10}]).atk == 23, "負補正も+0.5後に切り捨て")
 	var up := Status.apply(base, [{"attr": "attack", "time": 50}], true)
 	_check(is_equal_approx(up.atk, 30.0) and is_equal_approx(base.atk, 20.0), "time は上げる %（50 なら 1.5 倍）、元の辞書は変えない")
 	_check(is_equal_approx(Status.apply(base, [{"attr": "attack", "time": -100}], true).atk, 0.0) and

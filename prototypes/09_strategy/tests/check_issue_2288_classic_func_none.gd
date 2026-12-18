@@ -121,17 +121,16 @@ func _second_skill() -> void:
 
 
 func _chain_child() -> void:
-	# 入口の弾が消えるとき（next_last）に、func none の子を出す。子も弾として飛んで当たる。
+	# 入口の弾が当たったとき（next）に、func none の子を出す。子も弾として飛んで当たる。
 	var head := part("se_head", "missile")
-	head["str"] = {"type": "attack", "pct": 0}
-	head["damage"] = -3
-	head["speed"] = 0
-	head["time"] = 2
 	head["next"] = ["child"]
-	head["next_last"] = true
 	var child := part("se_child", "none")
+	child["str"] = {"type": "attack", "pct": 30}
 	var s := {"name": "chain", "kind": "classic", "entry": "p", "parts": {"p": head, "child": child}}
 	var result := _run(_make(s, []), 600)
+	var plain := _run(_make(skill("se_alone", "missile"), []), 600)
 	_check(result.sounds.count("se_head") >= 1, "入口の弾を使う（%d 回）" % result.sounds.count("se_head"))
-	_check(result.sounds.count("se_child") >= 1, "連鎖で出た働きなしの子も出る（%d 回）" % result.sounds.count("se_child"))
-	_check(result.ranged >= 1, "働きなしの子は弾として当たる（遠くからの命中 %d 回）" % result.ranged)
+	_check(result.sounds.count("se_child") >= 1, "連鎖で出た none の子も出る（%d 回）" % result.sounds.count("se_child"))
+	_check(result.ranged > result.sounds.count("se_head"),
+		"none の子も弾として当たる（遠くからの命中 %d 回・入口 %d 回）" % [result.ranged, result.sounds.count("se_head")])
+	_check(plain.ranged >= 1, "比べる弾だけの技も当たる（%d 回）" % plain.ranged)

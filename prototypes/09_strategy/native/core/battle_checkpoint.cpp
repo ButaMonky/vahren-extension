@@ -163,6 +163,7 @@ struct BattleCheckpoint {
 			io(v.center_end, v.d360, v.start_degree_fix, v.start_degree_turnunit);   // 先の端から出す（#1915）
 			io(v.drop_degree2);                                       // 落ちる向きの乱数（#1919）
 			io(v.cutin);                                              // カットインの番号（#1923）
+			io(v.vt_chain, v.vt_blank); // #2231 Luaで登録した後続選択と空き枠
 			io(v.stat);                                               // 回復の弾で足し引きする能力（#2037）
 		}
 	}
@@ -858,7 +859,8 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	// 原作式の技の戦闘は版35で保存し、#1495 以降に足した原作式の技の欄（動きの型・撃ち手の動き・相殺・倒したときの部品・召喚）も書く。
 	// 作者の方針（2026-12-13）：完成前は版を上げず、古い途中保存は読めなくてよい。原作式の技の欄を足すときは、
 	// 版35の分岐の中に足すだけにする（版を上げない。互換は公開前に一度だけ固める）。
-	if (!classic_book.parts.empty()) writer.version = 35;
+	// 陣営別の退却では離脱済みの印と出撃位置を保持する。
+	if (!classic_book.parts.empty() || rules.vt.has_retreat_destinations) writer.version = 35;
 	// 動き方の型（#1813）を ex 以外にした部隊・keep_form の部隊がある戦闘も版35で保存し、型と状態を書く
 	// （ex だけの戦闘は従来の版のまま）。
 	if (std::any_of(squads.begin(), squads.end(),
@@ -929,11 +931,14 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].classic_range_min = types[i].classic_range_min;
 			candidate.types[i].classic_check = types[i].classic_check;
 			candidate.types[i].classic_summon_max = types[i].classic_summon_max;
+			candidate.types[i].classic_summon_max_set = types[i].classic_summon_max_set;
+			candidate.types[i].test_special_target = types[i].test_special_target;
 			// 1人に複数の技（#1797）と gun_delay（#1824）も型の記録に入らないので、登録した今の値を残す
 			//   （以前は復元でほかの技が消えていた。#1824 の試験で見つけた）。
 			candidate.types[i].classic_alternates = types[i].classic_alternates;
 			candidate.types[i].classic_gun_key = types[i].classic_gun_key;
 			candidate.types[i].classic_gun_delay = types[i].classic_gun_delay;
+			candidate.types[i].classic_opening_summon = types[i].classic_opening_summon;
 			// 突撃（#1929）も型の記録に入らないので、登録した今の値を残す。
 			candidate.types[i].classic_charge = types[i].classic_charge;
 			candidate.types[i].classic_consti = types[i].classic_consti;

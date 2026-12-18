@@ -1,13 +1,49 @@
 // 原作式の技（#1493 段階2、仕様 docs/codex/tasks/CLASSIC-SKILL.md §2）：戦闘の側のつなぎ。
 // 位置は Ex のマス（1マス＝原作の 32px）。弾の係（classic_core.cpp の ClassicRunner）には px で渡す。
 // ・ClassicBridge：弾の係から戦闘を見る窓（生きているか・位置・当たり・ダメージ）。
-// ・cast_classic：技を使う。pick_classic_profile：どの技を使うか選ぶ。advance_classic_shots：弾を進める。
+// ・cast_classic：技を使う。技の選択は battle_attack_ai.cpp。advance_classic_shots：弾を進める。
 // ・突撃（try_classic_charge）・回復（resolve_classic_heal）・召喚（order_classic_summon）・押し出し（slides・knocks）。
 // 技の部品（欄）の読み込みは GDScript の scripts/classic_skill.gd、弾の動きそのものは classic_core.cpp。
 // 全体の地図（どのファイルに何があるか・1刻みの順番・部品の足し方）：docs/battle-code-map.md
 #include "battle_internal.h"
+#include "classic_support_arc.h"
 
 namespace vx {
+
+// 研究 §39.4（0x4E5ADE、0x4E6509）。縦長の直進弾は、
+// 静止光線も鞭も回転して拡大する検出器も、絵の向きに沿う四角の列として調べる。
+// 単体・範囲とも候補1人につき1回だけ判定し、隣接する四角をまたいでも重ねて当てない。
+struct LongShotBounds {
+	int count = 0;
+	float half_side = 0;
+	Vec2 first, step;
+
+	LongShotBounds(const ClassicShot &shot, const ClassicPart &part) {
+		if (!part.d360 || !classic_moves_as_missile(part.func) || part.movetype != CLASSIC_MOVE_STRAIGHT ||
+				shot.dir.length_sq() < 1e-6f) return;
+		const int width = std::max(32, (int)std::fabs(shot.w));
+		const int height = std::max(32, (int)std::fabs(shot.h));
+		const int divisions = height / width;
+		if (divisions < 2) return;
+		const int side = height / divisions;
+		count = std::min(100, divisions);
+		half_side = (float)(side / 2);
+		const float angle = shot.image_angle * (3.14159265f / 180.0f);
+		const Vec2 dir = part.rotate == 0 ? shot.dir.normalized() : Vec2{std::cos(angle), std::sin(angle)};
+		first = shot.pos + dir * (height / 2 - half_side);
+		step = dir * (float)-side;
+	}
+
+	bool overlaps(Vec2 center, float radius) const {
+		// Ex のユニット中心と半径から当たりの四角を作る。辺だけの接触は含めない。
+		const float reach = radius + half_side;
+		Vec2 at = first;
+		for (int i = 0; i < count; ++i, at = at + step) {
+			if (std::fabs(at.x - center.x) < reach && std::fabs(at.y - center.y) < reach) return true;
+		}
+		return false;
+	}
+};
 
 struct Battle::ClassicBridge : ClassicWorld {
 	Battle &b;
@@ -16,6 +52,27 @@ struct Battle::ClassicBridge : ClassicWorld {
 		return unit >= 0 && unit < (int)b.units.size() && b.units[unit].alive;
 	}
 	Vec2 unit_center_px(int unit) const override { return b.units[unit].pos * CLASSIC_PX; }
+	// 連鎖では親弾が決めた発生位置に出す。入口の射程判定・MP消費は繰り返さない。
+	// 弾更新中に units を拡張すると参照が無効になるので、配置は通常の召喚と同じ刻み末。
+	void summon_child(const ClassicShot &shot, const ClassicPart &part) override {
+		if (!unit_alive(shot.owner) || (part.summon_type < 0 && part.summon_list.empty())) return;
+		Unit &caster = b.units[shot.owner];
+		if (caster.summon_source >= 0 && caster.classic_summon_level < 0.0f) return;
+		// 後続の召喚（通常 0x54DF0D）では、入口の仮の既定値 12 を流用しない。
+		// 明示した個人上限は既存の戦場との互換のため維持する。
+		const UnitType &type = b.types[caster.type];
+		if (part.special == 0 && type.classic_summon_max_set && caster.classic_summons >= type.classic_summon_max) return;
+		ClassicSummonOrder order;
+		order.anchor = shot.pos * (1.0f / CLASSIC_PX);
+		if (!b.in_map(order.anchor)) return;
+		// 連射は spawn_part で既に展開済み。各弾から1体だけ予約し、同じ刻みの注文も数える。
+		if (b.classic_summon_room(caster.team) <= 0) return;
+		order.caster = shot.owner;
+		order.part = shot.part;
+		order.first_pick = shot.order_cursor;
+		b.classic_summon_orders.push_back(order);
+		caster.classic_summons++;
+	}
 	void units_in_rect(int team, Vec2 c, float w, float h, bool first, std::vector<int> &out) const override {
 		// 番号の順に見る（辞書の並びに頼らない）。当たりは「ユニットの円」と「弾の四角」の重なり。
 		for (const Unit &o : b.units) {
@@ -53,7 +110,8 @@ struct Battle::ClassicBridge : ClassicWorld {
 			if (dx * dx + dy * dy <= rad * rad) out.push_back(o.id);
 			return;
 		}
-		if (us == 0 && !flip) {
+		const LongShotBounds beam(shot, part);
+		if (us == 0 && !flip && !beam.count) {
 			units_in_rect(shot.team, shot.pos, shot.w, shot.h, first, out);
 			return;
 		}
@@ -71,6 +129,12 @@ struct Battle::ClassicBridge : ClassicWorld {
 			if (!take) continue;
 			const Vec2 p = o.pos * CLASSIC_PX;
 			const float rad = o.radius * CLASSIC_PX;
+			if (beam.count) {
+				if (!beam.overlaps(p, rad)) continue;
+				out.push_back(o.id);
+				if (first) return;
+				continue;
+			}
 			const float dx = std::max(0.0f, std::abs(p.x - shot.pos.x) - shot.w * 0.5f);
 			const float dy = std::max(0.0f, std::abs(p.y - shot.pos.y) - shot.h * 0.5f);
 			if (dx * dx + dy * dy <= rad * rad) {
@@ -81,6 +145,9 @@ struct Battle::ClassicBridge : ClassicWorld {
 	}
 	Vec2 unit_facing(int unit) const override {
 		return unit >= 0 && unit < (int)b.units.size() ? b.units[unit].facing : Vec2(1, 0);
+	}
+	void support_arrived(int target, int stat) override {
+		b.events.push_back({EV_SUPPORT_ICON, target, -1, 0, (float)stat, -1});
 	}
 	void turn_unit(int unit, Vec2 dir) override {
 		if (unit >= 0 && unit < (int)b.units.size() && dir.length_sq() > 1e-6f) b.units[unit].facing = dir.normalized();
@@ -100,13 +167,13 @@ struct Battle::ClassicBridge : ClassicWorld {
 		// 高い所の補正は今の攻撃と同じ（Ex で足した仕組み）。
 		const int dh = std::clamp(u.h - o.h, 0, b.rules.high_ground_damage_max_steps);
 		const float high = 1.0f + b.rules.high_ground_damage_per_step * (float)dh;
-		const float dmg = b.vt_damage_of(u, o, part.vt, part.range / CLASSIC_PX, 1.0f) * high;
+		const float dmg = b.vt_damage_of(u, o, part.vt, part.range / CLASSIC_PX, 1.0f, true) * high;
 		o.hp -= dmg;
 		Event e;
 		e.type = EV_HIT;
 		e.a = u.id;
 		e.b = o.id;
-		e.flags = (part.func == CLASSIC_MISSILE || part.func == CLASSIC_NONE ? 1 : 0) | (dh > 0 ? 2 : 0);
+		e.flags = (classic_moves_as_missile(part.func) ? 1 : 0) | (dh > 0 ? 2 : 0);
 		// exp_per（#1985）：倍率（%）＋1 を 256 倍して flags の上の桁に入れる（0 なら書いていない）。成長の数え方が読む。
 		if (part.exp_per >= 0) e.flags |= (part.exp_per + 1) << 8;
 		e.value = dmg;
@@ -135,7 +202,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 	// 回復の部品の弾が当たった（#2037、原作 0x551490）。ダメージではなく、量（技の強さ）を足す。
 	//   何に足すかは部品の stat（Battle::classic_heal_apply）。負の量は減らす（倒れはしない）。
 	void heal_hit(const ClassicShot &shot, const ClassicPart &part, Unit &u, Unit &o) {
-		const float amount = b.vt_strength_of(u, part.vt);
+		const float amount = b.vt_strength_of(u, part.vt, true);
 		if (!std::isfinite(amount) || amount == 0.0f) return;
 		const float recovered = b.classic_heal_apply(o, part.stat, amount);
 		if (recovered > 0.0f) b.events.push_back({EV_HEAL, u.id, o.id, 0, recovered, -1});
@@ -206,9 +273,33 @@ bool Battle::set_classic_part_next(int part, int list, const std::vector<int> &n
 	return true;
 }
 
+// 部品の結線後、技の登録時に一度だけ調べる。攻撃を兼ねる入口は通常の必殺技に残す。
+// ループを含む next でも各部品を一度だけ訪問する。命中・撃破時だけの派生は含めない。
+static bool starts_summon_chain(const ClassicBook &book, int entry) {
+	const auto &first = book.parts[entry];
+	if (first.func != CLASSIC_MISSILE || first.special <= 0 || first.special >= 100 || first.has_str) return false;
+	std::vector<int> todo{entry};
+	std::vector<bool> seen(book.parts.size());
+	seen[entry] = true;
+	while (!todo.empty()) {
+		const auto &part = book.parts[todo.back()];
+		todo.pop_back();
+		// 参照先のない部品を優先すると、通常攻撃を中断し消費だけが起きる。
+		if (part.func == CLASSIC_SUMMON && (part.summon_type >= 0 || !part.summon_list.empty())) return true;
+		for (int list = CLASSIC_NEXT; list <= CLASSIC_NEXT4; list++) {
+			for (int id : part.next[list]) {
+				if (id < 0 || id >= (int)seen.size() || seen[id]) continue;
+				seen[id] = true;
+				todo.push_back(id);
+			}
+		}
+	}
+	return false;
+}
+
 int Battle::add_classic_skill(int entry_part) {
 	if (entry_part < 0 || entry_part >= (int)classic_book.parts.size()) return -1;
-	classic_book.skills.push_back({entry_part});
+	classic_book.skills.push_back({entry_part, starts_summon_chain(classic_book, entry_part)});
 	return (int)classic_book.skills.size() - 1;
 }
 
@@ -237,7 +328,7 @@ bool Battle::set_unit_type_classic_gun_delay(int type, int key, int delay) {
 }
 
 bool Battle::set_unit_type_classic_alternates(int type, const std::vector<int> &profiles) {
-	if (type < 0 || type >= (int)types.size() || profiles.size() > 8) return false;
+	if (type < 0 || type >= (int)types.size() || profiles.size() > 31) return false;
 	for (int p : profiles) {
 		if (p < 0 || p >= (int)types.size() || p == type || types[p].classic_skill < 0) return false;
 	}
@@ -317,6 +408,14 @@ bool Battle::classic_heals(const UnitType &t) const {
 }
 
 // 複数の技（#1797）：この技の型（profile、−1 なら自分の型）で、今 o へ使えるか。
+// 通常の治療候補（原作 0x599310 と 0x5994A0〜580）。HPや軍全体の需要と別に、
+// 状態ゲージが0ちょうどの者も選ぶ。all はいずれか1つが条件を満たせばよい。
+static bool needs_cure(const Unit &ally, int stat) {
+	if (stat == HEAL_STAT_ALL)
+		return std::any_of(ally.vt_status.begin(), ally.vt_status.end(), [](float value) { return value <= 0.0f; });
+	return stat >= HEAL_STAT_STATUS && stat < HEAL_STAT_ALL && ally.vt_status[stat - HEAL_STAT_STATUS] <= 0.0f;
+}
+
 // 原作は技の種類ごとに調べる（0x57C180 から 0x57EB40・0x57F190 など）。ここでは Ex にある決まり
 // （魔力・届く距離・range_min・special・召喚の上限、回復なら届く所に傷ついた味方がいるか）で見る（仮）。
 bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready) const {
@@ -332,11 +431,17 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 	// 必殺技の回数（#2140）。回復の技も見る（原作 0x57BC10 は func に関係なく先に回数を比べる）。
 	if (classic_special_spent(u, t.classic_skill, entry.special)) return false;
 	if (entry.func == CLASSIC_HEAL) {
-		if (entry.special > 0 && u.hp >= u.max_hp * 0.5f) return false;   // 回復の必殺技も体力が半分を切ってから（仮）
-		// 回復：届く所（range、0 なら制限なし）に傷ついた味方がいれば使える。
+		if (!special_allowed(u, nullptr, t, entry)) return false;
+		// 単一能力の強化はHPの減少を必要としない。
 		const Vec2 origin = u.pos * CLASSIC_PX;
 		for (const Unit &ally : units) {
-			if (!ally.alive || ally.fixed || ally.team != u.team || ally.hp >= ally.max_hp) continue;
+			if (!ally.alive || ally.fixed || ally.team != u.team) continue;
+			if (entry.stat >= STAT_ATTACK && entry.stat < STAT_COUNT) {
+				if (!classic_buff_target(ally, entry.stat) || origin.distance_to(ally.pos * CLASSIC_PX) < entry.random_space_min) continue;
+				if (entry.stat == STAT_MOVE && entry.range == 0 && ally.id != u.id) continue;
+			} else if (entry.stat >= HEAL_STAT_STATUS && entry.stat <= HEAL_STAT_ALL) {
+				if (!needs_cure(ally, entry.stat) || origin.distance_to(ally.pos * CLASSIC_PX) < entry.random_space_min) continue;
+			} else if (ally.hp >= ally.max_hp) continue;
 			if (entry.range <= 0.0f || origin.distance_to(ally.pos * CLASSIC_PX) <= entry.range) return true;
 		}
 		return false;
@@ -345,7 +450,7 @@ bool Battle::classic_choice_usable(const Unit &u, const Unit &o, int profile, fl
 	if (!can_attack(u, o, lunge, false, profile)) return false;
 	const float distance = (u.pos * CLASSIC_PX).distance_to(o.pos * CLASSIC_PX);
 	if (t.classic_range_min > 0.0f && distance < t.classic_range_min) return false;
-	if (entry.special > 0 && entry.func != CLASSIC_SUMMON && u.hp >= u.max_hp * 0.5f) return false;
+	if (!special_allowed(u, &o, t, entry)) return false;
 	if (entry.func == CLASSIC_SUMMON) {
 		if (entry.special == 0 && u.classic_summons >= t.classic_summon_max) return false;
 		if (t.classic_check > 0.0f && distance > t.classic_check) return false;
@@ -359,14 +464,6 @@ bool Battle::classic_any_usable_later(const Unit &u, const Unit &o, float lunge)
 		if (classic_choice_usable(u, o, alt, lunge, false)) return true;
 	}
 	return false;
-}
-
-int Battle::pick_classic_profile(const Unit &u, const Unit &o, float lunge) const {
-	if (classic_choice_usable(u, o, -1, lunge)) return -1;
-	for (int alt : types[u.type].classic_alternates) {
-		if (classic_choice_usable(u, o, alt, lunge)) return alt;
-	}
-	return -2;
 }
 
 // 回復の部品の量を1つの名前に足す（原作 0x551490 の 0x5516D0〜0x551C79）。
@@ -422,18 +519,26 @@ const ClassicPart *Battle::classic_heal_part(const UnitType &t) const {
 	return p.func == CLASSIC_HEAL ? &p : nullptr;
 }
 
-// 原作式の回復（#1494 段階3、CLASSIC-SKILL.md §3、解析 §5.1・§16.2）。
-// ・隣に敵がいて range_min ≠ 0 なら使わない。
-// ・距離（中心どうし、px）が range 以内の傷ついた味方に効く。allfunc なら全員（random_space_min より遠い人だけ）、
-//   そうでなければ一番多く体力を失った1人（同じなら近い人、さらに同じなら番号の小さい人。仮）。
-// ・量は威力の元 × pct（守りは引かない。乱数は使わない。仮）。最大体力で止まる。
-// ・効いた人ごとに、その人の所から次の部品を出す（光などの演出に使う）。
+// 通常支援（研究 REF_BATTLE_AI_MORALE §O/P）。能力ごとの上限は
+// add_stat_bonus と同じ丸め。満HPも強化できる。移動力も同じ単位に戻して判定。
+bool Battle::classic_buff_target(const Unit &ally, int stat) const {
+	if (stat < STAT_ATTACK || stat >= STAT_COUNT) return false;
+	const auto &type = types[ally.type];
+	const int pct = type.vt.stat_max_pct[stat];
+	if (pct <= 0) return false;
+	const float base = combat().base_stat(*this, ally, type, stat);
+	const float scale = stat == STAT_MOVE ? type.vt.classic_move_scale : 1.0f;
+	const double points = stat == STAT_MOVE ? std::round((double)base / scale) : (double)base;
+	return unit_stat(ally, type, stat) < (float)std::floor(points * pct * 0.01 + 0.5) * scale;
+}
+
+// HP回復は従来の損失量順。単一能力の強化は現在値順で、距離は混ぜた後に判定。
 void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
 		const SkillCastGate &casts) {
 	if (classic_gun_waiting(caster, type)) return;   // gun_delay の待ち（#1824）
-	// 必殺技（special）の回復（#2140）：回数と、体力が半分を切ってから（攻める技と同じ、仮）。
+	// 必殺技（special）の回復（#2140）：回数と、攻撃AIの条件を別に見る。
 	if (classic_special_spent(caster, type.classic_skill, heal.special)) return;
-	if (heal.special > 0 && caster.hp >= caster.max_hp * 0.5f) return;
+	if (!special_allowed(caster, nullptr, type, heal)) return;
 	if (heal.range_min > 0.0f && nearest_enemy(caster, rules.engage_radius) >= 0) {
 		const Unit &near = units[nearest_enemy(caster, rules.engage_radius)];
 		if (std::max(0.0f, caster.pos.distance_to(near.pos) - caster.radius - near.radius) <= 0.5f) return;
@@ -442,7 +547,42 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	std::vector<Unit *> chosen;
 	Unit *best = nullptr;
 	float best_loss = 0, best_distance = 0;
-	for (Unit *target : wounded) {
+	if (heal.stat >= STAT_ATTACK && heal.stat < STAT_COUNT) {
+		struct Candidate { Unit *unit; float value; float distance; };
+		std::vector<Candidate> candidates;
+		for (Unit &ally : units) {
+			if (!ally.alive || ally.fixed || ally.team != caster.team || !classic_buff_target(ally, heal.stat)) continue;
+			// 移動力の自己強化は射程0（原作 0x57F8C0〜901）。遠い高移動力の味方には渡さない。
+			if (heal.stat == STAT_MOVE && heal.range == 0 && ally.id != caster.id) continue;
+			candidates.push_back({&ally, unit_stat(ally, types[ally.type], heal.stat), origin.distance_to(ally.pos * CLASSIC_PX)});
+		}
+		if (!heal.allfunc) {
+			std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) {
+				return a.value == b.value ? a.distance < b.distance : a.value > b.value;
+			});
+			// 0x57F84B。候補が5人以上の時だけ先頭4人を混ぜる。乱数はExの系列を使う。
+			if (candidates.size() > 4) {
+				for (int k = 2; k <= 4; ++k) std::swap(candidates[k-1], candidates[std::min(k-1, (int)(rng.randf()*k))]);
+			}
+		}
+		for (const auto &c : candidates) {
+			if (c.distance < heal.random_space_min || (heal.range > 0 && c.distance > heal.range)) continue;
+			chosen.push_back(c.unit);
+			if (!heal.allfunc) break;
+		}
+	} else if (heal.stat >= HEAL_STAT_STATUS && heal.stat <= HEAL_STAT_ALL) {
+		// 状態治療は距離の近い順。負傷リストにいない満HPの味方も対象。
+		for (Unit &ally : units) {
+			if (!ally.alive || ally.fixed || ally.team != caster.team || !needs_cure(ally, heal.stat)) continue;
+			const float distance = origin.distance_to(ally.pos * CLASSIC_PX);
+			if (distance < heal.random_space_min || (heal.range > 0 && distance > heal.range)) continue;
+			if (heal.allfunc) chosen.push_back(&ally);
+			else if (!best || distance < best_distance) {
+				best = &ally;
+				best_distance = distance;
+			}
+		}
+	} else for (Unit *target : wounded) {
 		if (!target->alive || target->hp >= target->max_hp) continue;
 		const float distance = origin.distance_to(target->pos * CLASSIC_PX);
 		if (heal.range > 0.0f && distance > heal.range) continue;
@@ -458,7 +598,7 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	}
 	if (best) chosen.push_back(best);
 	if (chosen.empty() || !casts.permits(caster, chosen.front(), tick)) return;
-	const float amount = std::max(0.0f, vt_strength_of(caster, heal.vt));
+	const float amount = std::max(0.0f, vt_strength_of(caster, heal.vt, true));
 	if (amount <= 0.0f) return;
 	ClassicBridge bridge(*this);
 	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick - 1);
@@ -466,15 +606,19 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	bool any = false;
 	for (Unit *target : chosen) {
 		// 速さのある回復（#2198、原作は回復の弾が味方へ飛び、当たって回復する）：選んだ味方へ弾として出す。
-		//   回復・光は当たったとき（heal_hit）。足りているかは撃つ時に見る（体力の回復で満タンなら撃たない）。
+		//   能力強化以外の回復・光は当たったとき（heal_hit）。足りているかは撃つ時に見る（体力の回復で満タンなら撃たない）。
 		if (heal.speed != 0.0f) {
 			if ((heal.stat == -1 || heal.stat == STAT_HP) && target->hp >= target->max_hp) continue;
 			const Vec2 aim = target->pos * CLASSIC_PX;
 			if (classic.cast_part(classic_book, part_index, type.classic_skill, caster.id, caster.team, origin, aim, target->id,
-					bridge) > 0) any = true;
+					bridge) > 0) {
+				// 原作0x54E304。能力を付与してから到達時に画像だけを出す。
+				if (support_arc(heal)) classic_heal_apply(*target, heal.stat, amount);
+				any = true;
+			}
 			continue;
 		}
-		// 何に足すかは部品の stat（体力でない回復も同じ所で足す。相手の選び方は体力のまま、仮）。
+		// 何に足すかは部品の stat（体力以外も同じ所で足す）。
 		const float recovered = classic_heal_apply(*target, heal.stat, amount);
 		if (recovered <= 0.0f && (heal.stat == -1 || heal.stat == STAT_HP)) continue;
 		any = true;
@@ -484,6 +628,13 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 				bridge);
 	}
 	if (!any) return;
+	// 通常戦闘 0x57FBAC（単体）・0x57FE2C→0x57FEFF（全体）。
+	// 回復先ごとの処理に成功したあと、術者の位置に一度だけ付随演出を出す。
+	// 対象人数分の重複や、ほかの技能の消費・待機の追加を避ける。
+	for (int child : heal.next[CLASSIC_PAIR_NEXT]) {
+		classic.cast_part(classic_book, child, type.classic_skill, caster.id, caster.team, origin,
+				origin + caster.facing, -1, bridge);
+	}
 	classic_special_count(caster, type.classic_skill, heal.special);
 	const Vec2 direction = chosen.front()->pos - caster.pos;
 	if (!heal.allfunc && direction.length_sq() > 0) caster.facing = direction.normalized();
@@ -506,9 +657,9 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 	{
 		const ClassicPart &entry = classic_book.parts[classic_book.skills[t.classic_skill].entry];
 		if (entry.func == CLASSIC_NONE) return false;   // 働きなしは直接使えない（#2288）
-		// 必殺技（special、#1586。原作 0x57BC10）：100 未満なら使えるのはその回数まで。召喚でなければ体力が半分を切ってから（仮）。
+		// 必殺技（special、#1586。原作 0x57BC10）：100 未満なら使えるのはその回数まで。体力条件は候補選択時と同じ。
 		if (classic_special_spent(u, t.classic_skill, entry.special)) return false;   // 技ごとの回数（#2140）
-		if (entry.special > 0 && entry.func != CLASSIC_SUMMON && u.hp >= u.max_hp * 0.5f) return false;
+		if (!special_allowed(u, target, t, entry)) return false;
 		// 幻覚（#1894、原作 0x546D58・0x57E788）：幻覚の値が負なら、乱数 0〜99 が illusion_miss 未満のとき技の中身を出さない。
 		// 待ちと魔力は使ったことにする（true を返す）。
 		if (vt_has_status(u, VT_ST_ILLUSION) && vt_roll(100) < rules.vt.illusion_miss) return true;
@@ -541,15 +692,28 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 	return true;
 }
 
+// 通常戦闘は所属する軍の管理値が btl_unitmax を超えると止まる（0x57F1F3・0x54DF27）。
+// Ex では同軍の生存者とこの刻みの予約で近似し、等しいときは最後の1体だけ許す。
+// 戦死して空きが戻る場合でも、生成は刻み末なのでその場で召喚が再帰することはない。
+int Battle::classic_summon_room(int team) const {
+	int room = rules.vt.btl_unitmax + 1;
+	for (const Unit &unit : units) {
+		if (unit.alive && unit.team == team && --room == 0) return 0;
+	}
+	for (const ClassicSummonOrder &order : classic_summon_orders) {
+		if (units[order.caster].team == team) room -= order.count;
+		if (room <= 0) return 0;
+	}
+	return room;
+}
+
 // 原作式の召喚の注文（CLASSIC-SKILL.md §2.6、解析 §16.1）。使えない条件に当たれば false。
 // 出す所：向き d は目標への8方向（無ければ向いている方）。check があれば目標の中心 + 方向[d] × 32px、
 // 無ければ自分の中心 + 方向[d] × range（0 なら 32px、仮）。方向[d] は斜めも成分 ±1（仮）。
 bool Battle::order_classic_summon(Unit &u, Unit *target, const UnitType &t, const ClassicPart &part) {
 	if (u.summon_source >= 0 && u.classic_summon_level < 0.0f) return false;   // 今の召喚物は原作式でも呼ばない（Ex の決まり）
-	int alive_units = 0;
-	for (const Unit &o : units) alive_units += o.alive ? 1 : 0;
-	if (alive_units >= 500) return false;   // 原作 btl_unitmax の既定
-	const int count = std::max(1, part.rush);
+	const int count = std::min(std::max(1, part.rush), classic_summon_room(u.team));
+	if (count <= 0) return false;
 	if (part.special == 0 && u.classic_summons >= t.classic_summon_max) return false;
 	const float check = t.classic_check;
 	if (check > 0.0f && (target == nullptr || u.pos.distance_to(target->pos) * CLASSIC_PX > check)) return false;
@@ -587,11 +751,14 @@ void Battle::resolve_classic_summons() {
 			int type = part.summon_type;
 			if (type < 0) {
 				const int n = (int)part.summon_list.size();
-				type = part.summon_list[part.next_order ? i % n : std::min(n - 1, (int)(rng.randf() * (float)n))];
+				type = part.summon_list[part.next_order ? (order.first_pick + i) % n : std::min(n - 1, (int)(rng.randf() * (float)n))];
 			}
 			if (type >= 0 && type < (int)types.size()) picks.push_back(type);
 		}
-		if (picks.empty()) continue;
+		if (picks.empty()) {
+			units[order.caster].classic_summons -= order.count;
+			continue;
+		}
 		const int caster = order.caster;
 		const int team = units[caster].team;
 		Squad summoned;
@@ -607,7 +774,9 @@ void Battle::resolve_classic_summons() {
 			Vec2 at = order.anchor;
 			const std::vector<Vec2> spots = summon_positions_at(order.anchor, team, types[type], 1);
 			const int cell = in_map(at) ? cidx(at) : -1;
+			// 中心候補にも周囲候補と同じ敵門の制限を掛ける。
 			const bool free_here = cell >= 0 && walk[cell] != 2 &&
+					(types[type].fly || cell >= (int)gate_team.size() || gate_team[cell] < 0 || gate_team[cell] == team) &&
 					walkable(cell, types[type].fly ? 1 : (layer(types[type].mt) != nullptr ? types[type].mt : 0)) &&
 					!std::any_of(units.begin(), units.end(), [&](const Unit &o) {
 						const float r = o.radius + types[type].radius;
@@ -631,6 +800,8 @@ void Battle::resolve_classic_summons() {
 			units[caster].summon_alive++;
 			placed++;
 		}
+		// 予約したうち、置けなかった分だけ枠を戻す。次の召喚が失敗し続けるのを防ぐ。
+		units[caster].classic_summons -= order.count - placed;
 		if (placed == 0) squads.pop_back();
 	}
 	if (units.size() != before) next.resize(units.size(), -1);
@@ -765,6 +936,19 @@ int Battle::fire_classic_part(int part, int owner, int target, int at_unit, bool
 	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick);
 	ClassicBridge bridge(*this);
 	return classic.cast_part(classic_book, part, -1, u.id, u.team, origin * CLASSIC_PX, aim * CLASSIC_PX, aim_unit, bridge);
+}
+
+// #2306 本体の絵を兼ねる先頭の常時演出は、編成時と召喚時に1回だけ起動。
+// 敵の有無・HP・攻撃AIに依存させず、通常攻撃の行動ゲージも使わない。
+// 既存の技別回数を記録するので、AIや途中保存からの再開で二重に出ない。
+void Battle::start_classic_light(Unit &unit) {
+	const int skill = types[unit.type].classic_skill;
+	if (!classic_book.is_passive_light(skill)) return;
+	ClassicBridge bridge(*this);
+	const Vec2 origin = unit.pos * CLASSIC_PX;
+	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick);
+	if (classic.cast(classic_book, skill, unit.id, unit.team, origin, origin, unit.id, bridge) > 0)
+		classic_special_count(unit, skill, 1);
 }
 
 // 原作の 1 秒のコマ（rules.vt.frames_per_sec、#2129）。Ex の刻みの終わりまでに「刻み × コマ数 ÷ tick_rate」の切り捨てまでコマを進める。

@@ -23,10 +23,21 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 				caster.area_burst.start_tick >= 0 || caster.summon_start >= 0)) continue;
 		// 原作式の回復（#1494）：命令で出す技ではないときだけ、別の決まりで選ぶ。
 		if (!order && caster.alive && !caster.fixed && caster.team >= 0 && caster.team < (int)wounded.size()) {
-			if (const ClassicPart *heal = classic_heal_part(type)) {
-				if (skill_ready(caster) && !vt_walking(caster)) resolve_classic_heal(caster, type, *heal, wounded[caster.team], casts);
-				continue;
+			// 敵が射程外でも先頭の回復を先に試し、未行動なら他の能力強化・状態治療を順に探す。
+			// 各技のMP・待ちに従い、既に行動した兵のゲージを二重に消費しない。
+			const auto *primary = classic_heal_part(type);
+			if (!vt_walking(caster)) {
+				if (primary && skill_ready(caster)) resolve_classic_heal(caster, type, *primary, wounded[caster.team], casts);
+				for (int alt : type.classic_alternates) {
+					const auto &candidate = types[alt];
+					const auto *buff = classic_heal_part(candidate);
+					if (!buff || buff->stat < STAT_ATTACK || buff->stat > HEAL_STAT_ALL) continue;
+					if (!classic_choice_usable(caster, caster, alt, 0)) continue;
+					resolve_classic_heal(caster, candidate, *buff, wounded[caster.team], casts);
+					break;
+				}
 			}
+			if (primary) continue;
 		}
 		if (type.ally_heal_amount <= 0 || !caster.alive || caster.fixed || !skill_ready(caster, profile) ||
 				caster.team < 0 || caster.team >= (int)wounded.size()) {

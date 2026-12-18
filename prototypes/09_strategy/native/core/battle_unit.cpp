@@ -328,7 +328,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 				u.facing = d.normalized();
 			}
 			if (!t.classic_alternates.empty()) {
-				// 1人に複数の技（#1797）：使える最初の技を使う。どれも使えなければ今は撃たない。
+				// 1人に複数の技（#1797）：自動での召喚優先を含む選択は battle_attack_ai.cpp。
 				const int chosen = pick_classic_profile(u, o, lunge);
 				const UnitType &chosen_type = types[chosen < 0 ? u.type : chosen];
 				if (chosen == -2) {

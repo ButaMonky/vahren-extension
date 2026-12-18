@@ -12,7 +12,8 @@
 # 使い方：battle_sim.gd の setup が、兵種を作る前に share を呼ぶ。戦闘の始めに1回だけ決める（戦闘中にレベルが上がっても変えない。仮）。
 extends RefCounted
 
-const MAX_SKILLS := 9   # 兵種の欄 classic_skills と同じ上限
+const MAX_SKILLS := 32   # 兵種の欄 classic_skills と同じ上限
+const UnitProfile := preload("res://scripts/unit_profile.gd")
 
 
 # 部隊の並びと兵種の表を受け取り、技を足した写しを返す：{"squads": 部隊の並び, "unit_defs": 兵種の表}。
@@ -39,7 +40,7 @@ static func share(squads: Array, unit_defs: Dictionary, skills: Dictionary) -> D
 	return {"squads": out_squads, "unit_defs": out_defs}
 
 
-# 情報パネルに出す「付いた技」：[[見出し, [技の名前…]]…]。troop が −1 なら隊長（部下から付く技）、
+# 情報パネルに出す「付いた技」：[[見出し, [技の名前…], 任意の表示行]…]。troop が −1 なら隊長（部下から付く技）、
 #   0 以上なら部隊の troop 番目の部下（隊長から付く技）。付く技が無ければ []。
 static func given_lines(squad: Dictionary, unit_defs: Dictionary, skills: Dictionary, troop: int) -> Array:
 	var out := share([squad], unit_defs, skills)
@@ -69,6 +70,8 @@ static func given_lines(squad: Dictionary, unit_defs: Dictionary, skills: Dictio
 	for id: String in before_ids:
 		had[base_id(id)] = true
 	var names: Array = []
+	var rows := []
+	var sources: Variant = null
 	for id: String in after_ids:
 		if id.is_empty() or had.has(base_id(id)):
 			continue
@@ -76,7 +79,34 @@ static func given_lines(squad: Dictionary, unit_defs: Dictionary, skills: Dictio
 		var name := String(skill.get("name", id)) if skill is Dictionary else id
 		if not name in names:
 			names.append(name)
-	return [[label, names]] if not names.is_empty() else []
+		# 同名の別技と台詞なしの写しがある。表示名ではなく、実際に渡された技の
+		# 入口IDで付与元のアイコンと詳細を拾う。古いデータでは名前の行だけ残す。
+		if sources == null:
+			sources = _given_sources(squad, unit_defs, troop)
+		var entry := String(skill.get("entry", "")) if skill is Dictionary else ""
+		for key: String in [entry, base_id(id)]:
+			if not key.is_empty() and sources.has(key):
+				rows.append(sources[key])
+				break
+	if names.is_empty():
+		return []
+	return [[label, names]] if rows.is_empty() else [[label, names, rows]]
+
+
+static func _given_sources(squad: Dictionary, defs: Dictionary, troop: int) -> Dictionary:
+	var rows := {}
+	var donors: Array = squad.get("troops", []) if troop < 0 else [{"type": squad.get("leader", "")}]
+	for donor: Variant in donors:
+		if not donor is Dictionary:
+			continue
+		var source: Variant = defs.get(String(donor.get("type", "")))
+		if not source is Dictionary:
+			continue
+		for row: Dictionary in UnitProfile.skill_list(source):
+			var key := String(row.get("detail", {}).get("id", ""))
+			if not key.is_empty() and not rows.has(key):
+				rows[key] = row
+	return rows
 
 
 # 技 ID の「同じ技」の名前（"__" より前）。
@@ -125,6 +155,9 @@ static func _share_squad(squad: Dictionary, leader_def: Dictionary, unit_defs: D
 		if not defs.has(new_id):
 			var copy := troop_def.duplicate()
 			copy["classic_skills"] = merged
+			# 編成時の絞り込みで __mute が消えても、追加された技だけ識別できるようにする。
+			# 同名の本人の技は _merge で置き換えない。隊長や他の部隊の定義にも書き戻さない。
+			copy["_leader_grants"] = merged.filter(func(id: String) -> bool: return id not in own)
 			copy.erase("classic_assist_marks")
 			defs[new_id] = copy
 		var row: Dictionary = troop.duplicate()
@@ -158,14 +191,22 @@ static func _add_to_leader(squad: Dictionary, leader_list: Array, adds: Array, s
 	if merged == current or merged.is_empty():
 		return false
 	var main: Dictionary = skills[merged[0]]
-	squad["leader_skill"] = main
+	squad["leader_skill"] = _personal(main)
 	squad["leader_skill_id"] = merged[0]
 	squad["leader_classic"] = Classic.resolve(main, merged[0], skills)
 	var more: Array = []
 	for id: String in merged.slice(1):
-		more.append({"skill": skills[id], "classic": Classic.resolve(skills[id], id, skills), "id": id})
+		more.append({"skill": _personal(skills[id]), "classic": Classic.resolve(skills[id], id, skills), "id": id})
 	squad["leader_classic_more"] = more
 	return true
+
+
+# #2323。sortkey は共有表の並べ替え用。個人技の検証で未知の欄として弾かれないよう、
+# 並べ替えと参照解決には元の表を使い、隊長に装備する写しだけから除く。
+static func _personal(skill: Dictionary) -> Dictionary:
+	var result := skill.duplicate()
+	result.erase("sortkey")
+	return result
 
 
 # 持っていない技を足し（N ≥ 0 は後ろ、N < 0 は前から順に差し込む）、sortkey の順（同じなら今の順）に並べ直す。
@@ -241,7 +282,10 @@ static func _id_of(entry: Variant, skills: Dictionary) -> String:
 	var skill: Variant = entry.get("skill")
 	if skill is Dictionary:
 		for id: String in skills:
-			if skills[id] == skill:
+			# ID のない旧編成では個人技に sortkey が残っていないことがある。
+			if skills[id] == skill or (skills[id] is Dictionary and skills[id].has("sortkey") and
+					not skill.has("sortkey") and skills[id].get("entry") == skill.get("entry") and
+					_personal(skills[id]) == skill):
 				return id
 	return ""
 

@@ -20,6 +20,7 @@ func _initialize() -> void:
 	if _check(ClassDB.class_has_method("BattleNative", "get_classic_shot_looks"), "戦闘ライブラリが原作式の技に対応している"):
 		data = Loader.load_all()
 		_battle()
+		_summon_on_kill()
 	print("check_classic_afterdeath: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -51,13 +52,19 @@ static func dash() -> Dictionary:
 			"ghost": {"func": "sword", "speed": 2, "time": 30, "damage": -2, "w": 20, "h": 20, "rush": 3}}}
 
 
-func _make_sim() -> Sim:
+func _make_sim(summon := false, hp := 5) -> Sim:
 	var units: Dictionary = data.units.duplicate(true)
 	units["cd_runner"] = data.units.archer.merged({"name": "原作式の倒し撃ち", "hp": 1000, "atk": 60, "speed": 0.0}, true)
-	units["cd_foe"] = data.units.soldier.merged({"name": "弱い的", "hp": 5, "atk": 0, "def": 0, "speed": 0.0}, true)
+	units["cd_foe"] = data.units.soldier.merged({"name": "弱い的", "hp": hp, "atk": 0, "def": 0, "speed": 0.0}, true)
+	units["cd_child_a"] = data.units.soldier.duplicate()
+	units["cd_child_b"] = data.units.soldier.duplicate()
 	var map := Map.new()
 	map.setup(Map.blank_dict(28, 24), data.terrains, data.rules, data.objects)
 	var skill := dash()
+	if summon:
+		# §20.3a。3 は対象のマスク。撃破1回につき中継部品を1回経て候補のうち1体だけ。
+		skill.parts.ghost = {"func": "missile", "joint_skill": true, "vt_chain": true, "next3": ["child"]}
+		skill.parts["child"] = {"func": "summon", "add2": "cd_child_a,cd_child_b", "summon_level": 100}
 	var squads := [
 		{"team": 0, "leader": "cd_runner", "x": 6, "y": 8, "facing": [1, 0], "hold": true, "troops": [],
 			"leader_skill": skill, "leader_classic": Classic.resolve(skill, "cd_shot", {"cd_shot": skill})},
@@ -72,6 +79,16 @@ func _make_sim() -> Sim:
 	sim.set_auto(0, false)
 	sim.set_auto(1, false)
 	return sim
+
+
+func _summon_on_kill() -> void:
+	for hp in [5, 100000]:
+		var sim := _make_sim(true, hp)
+		for tick in 120:
+			sim.step()
+		_check(sim.n == (4 if hp == 5 else 3), "撃破時だけ1体を連鎖召喚（的のHP %d、人数 %d）" % [hp, sim.n])
+		if sim.n == 4:
+			_check(sim.team[3] == 0, "倒した側の味方として出現")
 
 
 func _ghosts(sim: Sim) -> int:

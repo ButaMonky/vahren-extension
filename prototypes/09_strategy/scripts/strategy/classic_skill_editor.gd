@@ -268,7 +268,7 @@ func _field_control(part: Dictionary, row: Array) -> Control:
 		"refs": line.placeholder_text = "部品名（、で区切る。別の技は 技ID#部品名）"
 		"mixed": line.placeholder_text = "数・true/false・文字"
 	line.text_changed.connect(func(value: String):
-		var parsed := _parse(value, String(row[2]))
+		var parsed := _parse(value, String(row[2]), Classic.reference_limit(part, key), key)
 		line.modulate = Color.WHITE if parsed.ok else ERROR_COLOR
 		if not parsed.ok:
 			return
@@ -331,7 +331,7 @@ static func _shown(value: Variant, kind: String) -> String:
 
 
 # 編集の文字を欄の値に直す。{"ok": 読めたか, "empty": 空（欄を消す）, "value": 値}
-static func _parse(text: String, kind: String) -> Dictionary:
+static func _parse(text: String, kind: String, limit := Classic.REF_MAX, key := "") -> Dictionary:
 	var value := text.strip_edges()
 	if value.is_empty():
 		return {"ok": true, "empty": true}
@@ -340,7 +340,7 @@ static func _parse(text: String, kind: String) -> Dictionary:
 			if not value.is_valid_float():
 				return {"ok": false}
 			var number := float(value)
-			if not is_finite(number) or absf(number) > Classic.NUMBER_LIMIT:
+			if not Classic.number_ok(number, key):
 				return {"ok": false}
 			return {"ok": true, "empty": false, "value": _plain_number(number)}
 		"refs":
@@ -351,7 +351,7 @@ static func _parse(text: String, kind: String) -> Dictionary:
 					refs.append(ref)
 			if refs.is_empty():
 				return {"ok": true, "empty": true}
-			return {"ok": refs.size() <= Classic.REF_MAX, "empty": false, "value": refs}
+			return {"ok": refs.size() <= limit, "empty": false, "value": refs}
 		"mixed":
 			if value in ["true", "on"]:
 				return {"ok": true, "empty": false, "value": true}

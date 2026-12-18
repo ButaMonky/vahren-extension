@@ -251,6 +251,7 @@ static func vt_native(definition: Dictionary, attr_index: Dictionary) -> Diction
 		"no_knock": no_knock(definition.get("no_knock")),
 		"heal_max": float(definition.get("heal_max")) if _number(definition.get("heal_max")) else 0.0,
 		"stat_max": stat_max(definition),
+		"classic_move_scale": _stat(definition, "classic_move_scale"),
 	}.merged(status_native(definition, attr_index))
 
 

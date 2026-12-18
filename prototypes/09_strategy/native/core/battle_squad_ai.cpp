@@ -235,7 +235,23 @@ bool Battle::update_retreat(Unit &u, const UnitType &t) {
 		return false;
 	} else {
 		u.target = -1;
-		move_to(u, retreat_goal(u), t.retreat_speed);
+		// 原作 0x57D999 の「境界の外かつ近傍に敵なし」をマス単位で近似。
+		// 退却先のある側だけ、出撃位置に近い左右の端へ向かう。地図外座標を
+		// 保存せず、端の1マスに到達した本人だけを死亡通知なしで戦場から外す。
+		if (rules.vt.has_retreat_destinations && u.team >= 0 && u.team < 2 && rules.vt.retreat_destinations[u.team]) {
+			const bool left = u.home.x < W * 0.5f;
+			const bool edge = left ? u.pos.x < 1.0f : u.pos.x >= W - 1.0f;
+			if (edge && nearest_enemy(u, 2.0f) < 0) {
+				// 部隊ごとの一括撤退印は使わない。先に消去された別の兵まで帰還させないため。
+				if (dismiss_unit(u.id)) {
+					u.retreating = true;  // 生存して場外に出た印。死亡・通常の消去では立てない。
+				}
+			} else {
+				move_to(u, Vec2(left ? 0.5f : W - 0.5f, u.home.y), t.retreat_speed);
+			}
+		} else {
+			move_to(u, retreat_goal(u), t.retreat_speed);
+		}
 		return true;
 	}
 	Event e;
@@ -298,6 +314,8 @@ void Battle::update_army_retreat() {
 		if (u.summon_source < 0) enemy[u.team] += s;
 	}
 	for (int team = 0; team < 4; team++) {
+		// 原作の大きな閾値を模倣せず、退却先がない側には全軍撤退を命じない。
+		if (rules.vt.has_retreat_destinations && !rules.vt.retreat_destinations[team]) continue;
 		if (army_retreating[team] || own[team] <= 0.0f) continue;
 		float foes = 0.0f;
 		for (int other = 0; other < 4; other++) {

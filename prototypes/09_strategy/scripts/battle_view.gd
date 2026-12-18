@@ -341,7 +341,7 @@ class StraightBoltLayer extends Node2D:
 # 回転（rotate・d360）・根元と先の透明度（alpha_butt・alpha_tip）付きで描く。絵の無い弾・読めない絵は今までの光の線。
 # 高さ（投げる・落ちる弾の浮き）・不透明度・向きは C++ の値（get_classic_shot_looks・get_classic_shots）をそのまま使う。
 # bright は加算（光を足す描き方）、ground はユニットの下に描く。消えた所の光（flash・flash_image）と画面の揺れ（shake）も出す。
-# 描く順の違うものは別々の子（ClassicShotPass）が描く：ふつう・加算・地面・地面の加算。
+# 描く順の違うものは別々の子（ClassicShotPass）が描く：ふつう・加算・地面・地面の加算・原作の画像加算。
 class ClassicShotLayer extends Node2D:
 	const BASE_LIFT := 9.0      # 地面から少し上（今までの光の線と同じ高さ）に描く。ground の弾は地面に置く
 	const SHADOW_FROM := 4.0    # これより高く浮いた弾には地面に影を描く（px）
@@ -351,22 +351,27 @@ class ClassicShotLayer extends Node2D:
 	var looks := PackedFloat32Array()   # get_classic_shot_looks（4つ組）
 	var rays := PackedFloat32Array()    # get_classic_shot_rays（8つ組）
 	var tracker := ClassicLooks.Tracker.new()
+	var support_icons: Array = []
 	var flashes: Array[Dictionary] = []   # {"pos": マス, "size": px, "style", "born": 秒}
 	var shake := ClassicLooks.Shake.new() # 画面の揺れ（原作のコマで進める）
 	var _shake_frame := -1                # 揺れを進めた所（原作のコマ）
 	var shake_offset := Vector2.ZERO      # 今の揺れ（カメラに足した分）
 	var now := 0.0                        # 戦闘の時刻（秒）
-	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算
+	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算 4 原作の画像加算
 	var _styles := {}
 	var _last_tick := -1
 	var _cam_written := Vector2.ZERO      # 前にカメラに書いた offset
 	var _cam_shake := Vector2.ZERO        # そのうちの揺れの分
 
 	func _ready() -> void:
-		for k in 4:
+		_group_shots()   # 生成時点で弾を持つ下見にも対応
+		for k in 5:
 			var pass_node := ClassicShotPass.new()
 			pass_node.layer = self
-			pass_node.ground = k >= 2
+			pass_node.ground = k == 2 or k == 3
+			pass_node.texture_add = k == 4
+			if pass_node.texture_add:
+				pass_node.material = ClassicLooks.Blend.material()
 			pass_node.bright = k % 2 == 1
 			if pass_node.bright:
 				pass_node.material = ClassicLooks.additive_material()
@@ -417,6 +422,7 @@ class ClassicShotLayer extends Node2D:
 		if tick < _last_tick:
 			tracker.reset()
 			flashes.clear()
+			support_icons.clear()
 			shake = ClassicLooks.Shake.new()
 			_shake_frame = -1
 		var elapsed := 0.0 if quiet else float(tick - _last_tick) / rate
@@ -442,11 +448,19 @@ class ClassicShotLayer extends Node2D:
 		if _shake_frame >= 0 and frame > _shake_frame:
 			shake.advance(frame - _shake_frame)
 		_shake_frame = frame
-		var had := not shots.is_empty()
+		var had := not shots.is_empty() or not support_icons.is_empty()
+		# 原作0x4E13F0。着弾時の位置を記録し、以後は兵が動いても追いかけない。
+		if not sim.support_icons.is_empty():
+			support_icons.append_array(sim.support_icons)
+			sim.support_icons.clear()
+		if not support_icons.is_empty():
+			support_icons = support_icons.filter(func(icon: Dictionary) -> bool:
+				return (tick - int(icon.tick)) * ClassicLooks.original_fps / rate < 65.0)
 		shots = next
 		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
 		rays = sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
-		if had or not shots.is_empty() or not flashes.is_empty() or quiet:
+		_group_shots()
+		if had or not support_icons.is_empty() or not shots.is_empty() or not flashes.is_empty() or quiet:
 			for pass_node in passes:
 				pass_node.queue_redraw()
 		_apply_shake(true)
@@ -509,9 +523,35 @@ class ClassicShotLayer extends Node2D:
 		var d := heading.normalized() * 0.25
 		return (view.world(x + d.x, y + d.y, height) - view.world(x, y, height)).normalized()
 
-	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool) -> void:
-		var count := shots.size() / ClassicLooks.SHOT_STRIDE
-		for i in count:
+	# 鞭や固定長の光線の長さは戦場の距離。中心だけを投影して元の長さのまま描くと、
+	# 伸びた分だけ根元が撃ち手の背後に出る。毎コマ現在の支点と先端を同じ縮尺で結ぶ。
+	func _stretch_vector(heading: Vector2, length_px: float) -> Vector2:
+		var d := heading.normalized() * (length_px / ClassicLooks.PX_PER_TILE)
+		return view.world(d.x, d.y, 0.0) - view.world(0.0, 0.0, 0.0)
+
+	# 通常・加算・地面・地面加算・画像加算。連射時にも全弾の分類は更新ごとに一度だけ。
+	# 順序を保ち、影だけは本体とは別に地面に登録。完全透明でも射線・判定・命中光は残す。
+	var _rows := [[], [], [], [], []]
+
+	func _group_shots() -> void:
+		for rows: Array in _rows:
+			rows.clear()
+		for i in shots.size() / ClassicLooks.SHOT_STRIDE:
+			if looks.size() >= (i + 1) * 4 and looks[i * 4 + 1] <= 0.0:
+				continue
+			var look := style_of(int(shots[i * ClassicLooks.SHOT_STRIDE]))
+			var layer := 2 if look.ground_layer else 0
+			if look.texture_add:
+				layer = 4 if ClassicLooks.texture(look.image) != null else 1
+			elif look.bright:
+				layer += 1
+			_rows[layer].append(i)
+			if layer != 2 and not look.ground and ClassicLooks.shadow and looks.size() >= (i + 1) * 4 and looks[i * 4] > SHADOW_FROM:
+				_rows[2].append(i)
+
+	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool, texture_add := false) -> void:
+		var layer := 4 if texture_add else (2 if ground else 0) + int(bright)
+		for i: int in _rows[layer]:
 			var k := i * ClassicLooks.SHOT_STRIDE
 			var look := style_of(int(shots[k]))
 			var foot_height := _foot(i)
@@ -523,15 +563,15 @@ class ClassicShotLayer extends Node2D:
 			# 画面の外の弾は省く。戦場全体を覆うほど大きな弾は、中心が画面の外でも絵が画面に掛かるので、
 			# 弾の大きさの半分だけ広げて調べる。
 			var reach := maxf(absf(shots[k + 5]), absf(shots[k + 6])) * 0.5
-			if not view.cull_rect.grow(48.0 + z + reach).has_point(foot):
+			if not view.cull_rect.grow(48.0 + z + reach + look.ring_radius).has_point(foot):
 				continue
 			# 浮いた弾の影は地面の層に描く（ユニットの下）
 			if ground and not bright and not look.ground and z > SHADOW_FROM and ClassicLooks.shadow:
 				canvas.draw_set_transform(foot, 0.0, Vector2(1.0, 0.5))
 				canvas.draw_circle(Vector2.ZERO, clampf(maxf(shots[k + 5], shots[k + 6]) * 0.4, 3.0, 24.0), Color(0, 0, 0, 0.28 * alpha))
 				canvas.draw_set_transform(Vector2.ZERO)
-			if bool(look.ground) != ground or bool(look.bright) != bright:
-				continue
+			if layer == 2 and (not look.ground_layer or look.bright):
+				continue  # この層では影だけ
 			var base := foot - Vector2(0.0, 0.0 if look.ground else BASE_LIFT)
 			var center := base + ClassicLooks.lift(z, movetype, drop_degree)
 			var heading := Vector2(shots[k + 3], shots[k + 4])
@@ -551,6 +591,26 @@ class ClassicShotLayer extends Node2D:
 			if tex != null:
 				var region := ClassicLooks.frame_rect(look, tex.get_size(), age)
 				var size := Vector2(shots[k + 5], shots[k + 6])
+				if look.ring_radius > 0.0:
+					# 座標は術者チップの矩形中央から取る。飛行時も投影済みの足元が基準。
+					# 前後関係は通常弾のまま。戦場上で接触する部品の位置には触れない。
+					var owner := int(shots[k + 7])
+					if owner >= 0 and owner < view.sim.pos.size():
+						var offset: Vector2 = Vector2(shots[k + 1], shots[k + 2]) - view.sim.pos[owner]
+						var chip: Dictionary = view.sim.types[view.sim.utype[owner]].chip
+						if not offset.is_zero_approx():
+							center = ClassicLooks.ring_center(view.foot_of(owner), chip, offset, look.ring_radius)
+							screen_heading = heading.rotated(PI * 0.25)
+				elif look.stretch_from_owner and movetype == 0:
+					# 高さ0は伸び始め・縮み切った状態。元画像の寸法で一瞬復活させない。
+					if size.y <= 0.0:
+						continue
+					var owner := int(shots[k + 7])
+					if owner >= 0 and owner < view.sim.pos.size() and heading.length_squared() > 1e-10:
+						var span := _stretch_vector(heading, size.y)
+						var origin: Vector2 = view.foot_of(owner) if look.ground else view.body_center(owner)
+						center = origin + span * 0.5
+						size.y = span.length()
 				if size.x <= 0.0 or size.y <= 0.0:
 					size = region.size
 				ClassicLooks.draw_image(canvas, tex, region, center, size, ClassicLooks.angle(look, screen_heading, age), color, look)
@@ -559,10 +619,22 @@ class ClassicShotLayer extends Node2D:
 				canvas.draw_line(tail, center, LINE_COLORS[0] * color, 7.0, true)
 				canvas.draw_line(tail, center, LINE_COLORS[1] * color, 2.5, true)
 				canvas.draw_circle(center, 2.5, LINE_COLORS[2] * color, true, -1, true)
-		if not ground and not bright:
+		if not ground and not bright and not texture_add:
 			_draw_rays(canvas)
+			_draw_support_icons(canvas)
 		if not ground and bright:
 			_draw_flashes(canvas)
+
+	# 64コマ、1コマにつき2px上昇して不透明度を3ずつ下げる（研究 §44.5）。
+	func _draw_support_icons(canvas: CanvasItem) -> void:
+		for icon: Dictionary in support_icons:
+			var tex := ClassicLooks.texture(icon.image)
+			if tex == null: continue
+			var p: Vector2 = icon.pos
+			var age := int((now - float(icon.tick) / float(view.sim.rate())) * ClassicLooks.original_fps)
+			var center: Vector2 = view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y))
+			center.y -= BASE_LIFT + 2 * age
+			canvas.draw_texture(tex, center - tex.get_size() * 0.5, Color(1, 1, 1, (255 - 3 * age) / 255.0))
 
 	# 射線（ray、§2.11）：色があり、force_ray か撃った人が人の操作する側のとき、出た所から弾まで線を引く。
 	func _draw_rays(canvas: CanvasItem) -> void:
@@ -597,7 +669,7 @@ class ClassicShotLayer extends Node2D:
 			var look: Dictionary = flash.style
 			var age := now - float(flash.born)
 			var fade := 1.0 - age / ClassicLooks.flash_life(look)
-			var tint := Color(look.color, clampf(fade, 0.0, 1.0) * float(look.get("flash_alpha", 1.0)))
+			var tint := Color(look.get("flash_color", look.color), clampf(fade, 0.0, 1.0) * float(look.get("flash_alpha", 1.0)))
 			var tex := ClassicLooks.texture(look.flash_image)
 			if tex != null:
 				# 原作（0x4DFBB0）：(flash+1)×16 px の四角に、flash_anime 枚のコマを順に出す（#1942）。
@@ -614,15 +686,16 @@ class ClassicShotLayer extends Node2D:
 				canvas.draw_circle(point, radius * 0.5, Color(tint, tint.a * 0.7), true, -1, true)
 
 
-# ClassicShotLayer の1つの描き方（ふつう・加算・地面・地面の加算）。描く中身は ClassicShotLayer が持つ。
+# ClassicShotLayer の1つの描き方（ふつう・加算・地面・地面の加算・原作の画像加算）。描く中身は ClassicShotLayer が持つ。
 class ClassicShotPass extends Node2D:
 	var layer
 	var ground := false
 	var bright := false
+	var texture_add := false
 
 	func _draw() -> void:
 		if layer != null:
-			layer.draw_pass(self, ground, bright)
+			layer.draw_pass(self, ground, bright, texture_add)
 
 
 # 同じ刻みで届いた発射点・終点・幅を地図へ投影して、短い残光を描く。

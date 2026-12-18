@@ -400,6 +400,7 @@ struct VtStats {
 	// 戦闘中に上げ下げできる幅（#2037、原作の attack_max など、%。UnitStat の番号ごと）。上限＝始めの値×% ÷ 100、
 	// 下限＝始めの値×2 − 上限（0 以上）。0 以下は上げ下げしない（原作は書いていなければ 0）。兵種の欄。
 	std::array<int16_t, STAT_COUNT> stat_max_pct{};
+	float classic_move_scale = 1.0f;    // 移動力1に対応する速さ。能力加算と上限の丸めを原作単位で行う。
 	int consti_of(int a) const {
 		return a >= 0 && a < (int)consti.size() ? consti[a] : VT_CONSTI_DEFAULT;
 	}
@@ -466,6 +467,9 @@ struct UnitType {
 	UnitMoveTuning move_tuning;           // 動き方の欄（#1813）。途中保存には入れない（復元時は今の値を残す）
 	// 原作式の技（#1493）：Battle::classic_book の技の番号（−1 = 使わない）。距離は原作の px（当たりの中心どうし）。
 	int classic_skill = -1;
+	// 入口で直接召喚する技には従来の既定を残す。後続の召喚には明示した上限のみ使う。
+	bool classic_summon_max_set = false;
+	bool test_special_target = false;      // 編成テストの標的だけは移動0でも自動の必殺技を試せる。
 	int classic_summon_max = 12;   // 原作式の召喚：1人が戦闘中に呼べる数（原作の summon_max。既定は実機で見た 12、仮）
 	// 合図 HA（BATTLE-HOOKS.md §5）：この型で技を始めたら EV_CAST を出す。途中保存には入れない（復元時に登録し直す）。
 	bool notify_cast = false;
@@ -476,6 +480,7 @@ struct UnitType {
 	// gun_delay（#1824、原作 §5.1）：使った後、同じ名前（番号）の技を「回数＋1」回の行動のあいだ使わない。−1＝無し。
 	int classic_gun_key = -1;
 	int classic_gun_delay = 0;
+	bool classic_opening_summon = false;   // 自動選択で通常攻撃より先に試す、無消費の開幕召喚
 	// 突撃（func charge、#1929、原作 0x571B70・0x546A30）：突撃の技を持つ技の型の番号（−1＝無し）と、
 	// 地形の番号ごとの移動の型の地形の値（原作 movetype の consti。無い番号は 5）。途中保存には入れない（準備で登録し直す）。
 	int classic_charge = -1;
@@ -612,6 +617,9 @@ struct Hazard {
 enum HazardSweep { SWEEP_NONE = 0, SWEEP_WEAKEN = 1, SWEEP_CARRY = 2 };
 enum HazardShape { HAZARD_CIRCLE = 0, HAZARD_RECT = 1, HAZARD_FLOW = 2 };
 
+// 部隊の自動指揮や移動の型とは独立した、個人の技選択。未指定の戦場は既存条件。
+enum class AttackAI { Existing, Auto, Cautious };
+
 struct Rules {
 	int tick_rate = 30;
 	int max_step = 6;
@@ -659,7 +667,13 @@ struct Rules {
 		// 全軍の撤退（原作 0x447810・0x44CF80、研究 REF_BATTLE_AI_MORALE §B）。既定は切る（Ex の戦場は今までどおり）。
 		//   閾値 T＝max(coe[2]/100, B − W + 2W×r)、B＝kosen×coe[1]/100、W＝B×coe[0]/100、r は 0〜1 未満（陣営ごと、戦闘の始めに決める）。
 		//   army_review_frames（原作のコマ）ごとに、敵の部隊の兵の戦力 ÷ 自軍の戦力 > T なら、その陣営の兵が全員逃げ始める。
+		std::array<AttackAI, 2> attack_ai{};
+		int btl_unitmax = 500;   // 陣営ごとの召喚判定。原作の context で上書きできる。
+		int special_use_percent = 80;   // 移植対象の unit_specialuse_per。乱数でなく対象周辺の割合。
 		bool army_retreat = false;
+		// 未指定の戦場は従来通り出撃地点へ戻る。指定時だけ陣営別に場外離脱を許す。
+		bool has_retreat_destinations = false;
+		std::array<bool, 4> retreat_destinations{};
 		std::array<float, 3> army_retreat_coe{20.0f, 5.0f, 200.0f};
 		float army_kosen = 50.0f;
 		float army_review_frames = 320.0f;
@@ -823,7 +837,7 @@ struct Squad {
 // EV_CLASSIC_FLASH（#1983）：a=当たった相手 value=部品の番号。flash のある部品が当たったとき（見た目だけ）。
 enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5, EV_BUFF = 6,
 	EV_CAST = 7, EV_ENDURE = 8, EV_SUMMON_DUE = 9, EV_CLASSIC_SOUND = 10, EV_CLASSIC_MSG = 11,
-	EV_CLASSIC_CUTIN = 12, EV_CLASSIC_FLASH = 13, EV_RETREAT = 14 };
+	EV_CLASSIC_CUTIN = 12, EV_CLASSIC_FLASH = 13, EV_RETREAT = 14, EV_SUPPORT_ICON = 15 };  // a=対象、value=強化した能力番号
 // 時間で切れない状態の expire_tick（合図 HA）。remove_effect では外れる。
 constexpr int EXPIRE_NEVER = 2147483647;
 constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾から出た設置技の命中。
@@ -1006,6 +1020,7 @@ public:
 			const std::vector<int> &troops, int form, bool hold);
 	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
 	bool transform_unit(int unit, int type);
+	bool switch_skill_profile(int unit, int type);
 	// 個別の能力の加算を置き換える。最大体力が増えたら増えた分だけ体力も足し、減るなら体力を最大値で頭打ちにする
 	bool set_unit_growth(int unit, float hp, float atk, float def, float speed);
 	int add_fixed_structure(int team, int type, Vec2 pos, bool auto_target);
@@ -1151,15 +1166,18 @@ private:
 	Vec2 retreat_goal(const Unit &u) const;
 	bool try_classic_charge(Unit &u, Unit &target);
 	// 原作式の回復（段階3）。入口の部品が func heal の型ならその部品、そうでなければ nullptr。
+	bool classic_buff_target(const Unit &ally, int stat) const;
 	const ClassicPart *classic_heal_part(const UnitType &t) const;
 	bool classic_heals(const UnitType &t) const;   // 自分か、ほかの技（#1797）に原作式の回復がある
 	// ready が false なら、待ち（技の待ち時間・ゲージ・gun_delay・delay）を見ずに、魔力・届く距離などの条件だけを見る（#1866）。
+	bool special_allowed(const Unit &caster, const Unit *target, const UnitType &type, const ClassicPart &entry) const;
 	bool classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready = true) const;
 	// 待ちが明ければ o へ使える技が1つでもあるか（#1866）。無ければ立ち止まらずに歩く。
 	bool classic_any_usable_later(const Unit &u, const Unit &o, float lunge) const;
 	int pick_classic_profile(const Unit &u, const Unit &o, float lunge) const;   // −1=自分の技 −2=使える技が無い
 	void resolve_classic_heal(Unit &caster, const UnitType &type, const ClassicPart &heal, std::vector<Unit *> &wounded,
 			const SkillCastGate &casts);
+	void start_classic_light(Unit &unit);
 	void advance_classic_shots();
 	void advance_classic_slides();
 	void advance_classic_knocks();
@@ -1167,8 +1185,13 @@ private:
 	bool has_classic_slides = false;
 	bool has_classic_knocks = false;
 	// 原作式の召喚の注文（技を使った刻みの終わりに出す。刻みの外には残らないので保存しない）。
-	struct ClassicSummonOrder { int caster = -1, part = -1, count = 1; Vec2 anchor; };
+	struct ClassicSummonOrder {
+		int caster = -1, part = -1, count = 1;
+		Vec2 anchor;
+		int first_pick = 0;   // 連鎖で1発ずつ注文するときの next_order の開始番号
+	};
 	std::vector<ClassicSummonOrder> classic_summon_orders;
+	int classic_summon_room(int team) const;
 	bool order_classic_summon(Unit &u, Unit *target, const UnitType &t, const ClassicPart &part);
 	void resolve_classic_summons();
 	std::vector<Vec2> summon_positions_at(Vec2 center, int team, const UnitType &child, int count) const;
@@ -1239,8 +1262,8 @@ private:
 	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false, int profile = -1) const;
 	float vt_damage(const Unit &u, const Unit &o, const UnitType &t, float atk_factor);
 	float vt_strength(const Unit &u, const UnitType &t) const;
-	float vt_strength_of(const Unit &u, const VtStats &sv) const;
-	float vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, float skill_reach, float atk_factor);
+	float vt_strength_of(const Unit &u, const VtStats &sv, bool classic = false) const;
+	float vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, float skill_reach, float atk_factor, bool classic = false);
 	// 行動の速さ（§2）：技を使えるか・使った後の待ち（旧方式は cooldown、新方式はゲージ2）。
 	float vt_action_speed(const UnitType &t) const;
 	// 能力の今の値（#2037）：今の能力の型（CombatModel::stat）に聞く。t は能力を借りる兵種（ふつうは units の型）。

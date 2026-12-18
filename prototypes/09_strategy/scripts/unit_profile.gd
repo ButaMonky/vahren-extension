@@ -43,7 +43,8 @@ static func model(def: Dictionary, attributes: Dictionary, rules: Dictionary, li
 	var sub := PackedStringArray()
 	if profile.get("level") != null:
 		sub.append("Lv%d" % int(profile.level))
-	if not String(profile.get("class", "")).is_empty():
+	# 兵種名を消す移植元の記号は、レベルを切り替えた後も表示しない。
+	if String(profile.get("class", "")) not in ["", "@"]:
 		sub.append(String(profile["class"]))
 	var subtitle := " ".join(sub)
 	if not String(profile.get("sex", "")).is_empty():
@@ -77,16 +78,50 @@ static func stat_rows(def: Dictionary, live := {}) -> Array:
 	return out
 
 
-# 技 [{"name", "icon": [絵のパス（重ねる順）]}]。
+# profile.skills、skill_icons、任意の skill_details は同じ位置で対応する。
+# 同名でも別の技があるので表示名でまとめない。画像は下から上へパスまたは {path, alpha}。
+# alpha は原作の * 整数。0 は元画像のまま、非0 は下位8ビットを使う（#2302）。
 static func skill_list(def: Dictionary) -> Array:
 	var profile := _profile(def)
 	var names: Array = profile.get("skills", []) if profile.get("skills") is Array else []
 	var icons: Array = profile.get("skill_icons", []) if profile.get("skill_icons") is Array else []
+	var details: Array = profile.get("skill_details", []) if profile.get("skill_details") is Array else []
 	var out := []
 	for i in names.size():
 		var icon: Array = icons[i] if i < icons.size() and icons[i] is Array else []
-		out.append({"name": String(names[i]), "icon": icon})
+		var row := {"name": String(names[i]), "icon": icon}
+		if i < details.size() and details[i] is Dictionary:
+			row["detail"] = details[i]
+			row["tooltip"] = _skill_tooltip(row.name, details[i])
+			# 内部処理用の無名の技が空のマスにならないよう、表示する情報がない場合だけ省く。
+			if icon.is_empty() and row.tooltip.is_empty():
+				continue
+		out.append(row)
 	return out
+
+
+# 0.67 0x5A0450 の通常6種。hide_help=on は自動の数値説明を省くが、作者の本文は残す。
+# 未指定の技や旧形式は名前だけ。技の計算式や使用者ごとの補正値はここでは推定しない。
+static func _skill_tooltip(title: String, detail: Dictionary) -> String:
+	if detail.get("func") not in ["missile", "sword", "charge", "heal", "status", "summon"]:
+		return title
+	var lines := PackedStringArray()
+	if not title.is_empty():
+		lines.append(title)
+	if detail.get("hide_help") != "on":
+		var stats := PackedStringArray()
+		for key: String in ["range", "mp"]:
+			var value := str(detail.get(key, ""))
+			if value.is_valid_int() and int(value) != 0:
+				stats.append(("射程 " if key == "range" else "消費MP ") + value)
+		if not stats.is_empty():
+			lines.append("　".join(stats))
+	var body: Variant = detail.get("help")
+	if body is String:
+		var text := String(body).replace("$", "\n").strip_edges()
+		if not text.is_empty():
+			lines.append(text)
+	return "\n".join(lines)
 
 
 # 耐性の行 [{"id", "name", "level", "text": 「〇〇に段階」, "color"}]。普通は入れない。属性の並び順（同じなら id 順）。
