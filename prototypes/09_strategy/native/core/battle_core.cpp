@@ -529,7 +529,7 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 		if (u.alive) {
 			const Vec2 before=u.pos;
 			update_unit(u, casts);
-			if (types[u.type].classic_charge >= 0) classic_charge_walked(u, before);
+			if (classic_counts_steps(types[u.type])) classic_charge_walked(u, before);
 			if (u.fly && in_map(u.pos) && walk[cidx(u.pos)]==2 && (u.pos-before).length_sq()<1e-12f) u.pos=landing(u.pos,u.mt);
 		} else if (u.defeat_anchor && (u.volley.active() || !scripted_casts.empty())) {
 			update_defeated_skill(u, casts);

@@ -103,6 +103,9 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	// 軍の作戦（battle_army_tactics.cpp）。名前は原作の context と同じ（btl_ を army_ に）。既定は切る。
 	const Variant tactics_value = vt.get("army_tactics", Variant());
 	if (tactics_value.get_type() == Variant::BOOL) v.army_tactics = (bool)tactics_value;
+	// 接敵したての先制（#2425、battle_classic.cpp）。既定は使う（新方式の原作式の技の兵だけ）。
+	const Variant first_value = vt.get("first_strike", Variant());
+	if (first_value.get_type() == Variant::BOOL) v.first_strike = (bool)first_value;
 	v.army_battlemode = std::clamp(number("army_battlemode", v.army_battlemode), -100000.0f, 100000.0f);
 	v.army_mode_coe = std::clamp(number("army_mode_coe", v.army_mode_coe), -100000.0f, 100000.0f);
 	v.army_chargemode = std::clamp(number("army_chargemode", v.army_chargemode), -100000.0f, 100000.0f);
@@ -709,6 +712,9 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 		return std::isfinite(value) ? std::max(-1e9f, std::min(1e9f, value)) : 0.0f;
 	};
 	v.hprec = finite_or_zero("hprec");
+	// 勇敢さ（原作 brave、#2425 の先制の確率 %）。書いていなければ 50（原作 0x585430 の既定）。
+	const float brave = (float)d.get("brave", 50);
+	v.brave = std::isfinite(brave) ? (int)std::lround(std::clamp(brave, -1000.0f, 1000.0f)) : 50;
 	v.mprec = finite_or_zero("mprec");
 	// 技の mp（#2092）：負は「使うと MP が増える」（原作 MP −= mp）。数でなければ 0。
 	const float skill_mp = (float)d.get("skill_mp", 0);

@@ -355,9 +355,10 @@ bool Battle::set_unit_type_classic_charge(int type, int profile, const std::vect
 // 突撃の溜め（原作 0x57C600・0x544E10）：原作は 32px の1歩を踏み出すたびに溜めを 1 増やし、
 // 今いる地形の値（移動の型の consti、無ければ 5）が 8 以上ならさらに 1 増やし、3 以下なら 0 に戻す。
 // 原作は歩けなかった回に 1 減らすが、Ex には「1歩」の決まりが無いので減らさない（仮）。吹き飛ばし・slide の間は数えない。
+// 止まっている間は原作も増減しない（歩いた後に立ち止まっても「歩いてきた」ままで、先制の条件は真のまま）。
 void Battle::classic_charge_walked(Unit &u, Vec2 before) {
 	const UnitType &t = types[u.type];
-	if (t.classic_charge < 0 || u.classic_knock.active() || u.classic_slide.active()) return;
+	if (!classic_counts_steps(t) || u.classic_knock.active() || u.classic_slide.active()) return;
 	u.classic_charge_walk += (u.pos - before).length() * CLASSIC_PX;
 	while (u.classic_charge_walk >= 32.0f) {
 		u.classic_charge_walk -= 32.0f;
@@ -401,6 +402,76 @@ bool Battle::try_classic_charge(Unit &u, Unit &target) {
 	}
 	if (fired) u.facing = d.normalized();
 	return fired;
+}
+
+// 歩いた歩数（原作 +0x1868C）を数える兵か。原作はすべての兵が数える。Ex は突撃の技を持つ兵と、先制を使う原作式の技の兵だけ。
+bool Battle::classic_counts_steps(const UnitType &t) const {
+	if (t.classic_charge >= 0) return true;
+	return rules.vt.enabled && rules.vt.first_strike && (t.classic_skill >= 0 || !t.classic_alternates.empty());
+}
+
+// 隣の敵（原作 TargetLatch 0x4E53B0 の近い形）：自分のマスと隣の 8 マスにいる、いちばん近い敵。いなければ −1。
+int Battle::classic_adjacent_enemy(const Unit &u) const {
+	const int o = nearest_enemy(u, 1.5f);
+	if (o < 0) return -1;
+	const Unit &e = units[o];
+	if (std::abs((int)std::floor(e.pos.x) - (int)std::floor(u.pos.x)) > 1 ||
+			std::abs((int)std::floor(e.pos.y) - (int)std::floor(u.pos.y)) > 1) return -1;
+	return o;
+}
+
+// 先制に使う近接の技（原作 0x57BBA0）：技の一覧を先頭から見て、special が 0 以下の sword の技。
+//   自分の型の技なら −1、別の技の型なら その番号、無ければ −2。
+int Battle::classic_first_sword(const UnitType &t) const {
+	const auto sword = [this](const UnitType &x) {
+		if (x.classic_skill < 0) return false;
+		const ClassicPart &e = classic_book.parts[classic_book.skills[x.classic_skill].entry];
+		return e.func == CLASSIC_SWORD && e.special < 1;
+	};
+	if (sword(t)) return -1;
+	for (int alt : t.classic_alternates) {
+		if (sword(types[alt])) return alt;
+	}
+	return -2;
+}
+
+// 接敵したての先制（#2425、原作 Unit_UpdateBattleFrame 0x57AD56〜0x57AEAD → 0x57BBA0）。
+//   原作は毎コマ隣の敵（+0x1E570）を確かめ、歩いてきた（+0x1868C > 0）兵が「前のコマは隣に敵がいなかった」のに
+//   今いるなら「先制」の印を立てる。近接型（区分 +0x1A4 = 0）はいつも、ほかの区分は sword の技を持ち（+0x134）
+//   R(0,100) < brave（+0x18600）のときだけ。行動のゲージがまだ溜まっていない間にこの印が立つと、ゲージを待たずに
+//   近接の技を出す。人が動かす兵（原作 0x571A40 が真）は、選んでいる技が近接のときだけ（Ex は近接型の兵だけ、仮）。
+//   この関数は印を決めるだけ（隣の敵を毎刻み覚え直す）。印が立てば true。
+bool Battle::classic_first_check(Unit &u, const Squad &sq, const UnitType &t, bool afraid) {
+	if (!rules.vt.enabled || !rules.vt.first_strike) return false;
+	if (t.classic_skill < 0 && t.classic_alternates.empty()) return false;
+	const int prev = u.classic_latch;
+	const int latch = afraid ? -1 : classic_adjacent_enemy(u);   // 恐怖の間は隣の敵を見ない（原作 +0xD4 < 0）
+	u.classic_latch = latch;
+	// 前の刻みも隣に敵がいた、または前の刻みを見ていない（開き直した直後など）なら「新しく出会った」ではない。
+	if (latch < 0 || prev != -1 || u.classic_charge <= 0) return false;
+	if (classic_first_sword(t) == -2) return false;
+	if (army_role(u) != 0) {
+		if (!cpu_drives(sq)) return false;
+		if (rng_index(101) >= t.vt.brave) return false;   // 原作 R(0,100) < brave（乱数は1回）
+	}
+	return true;
+}
+
+// 先制の印が立った刻みに、ゲージを待たずに近接の技を出す（原作 0x57BBA0 → vf+0x7C）。打てたら true。
+//   原作が飛ばすのは行動のゲージ（技選びの順番待ち）だけ。Ex では、ゲージ以外の「技を使える」条件
+//   （魔力・必殺技の回数・delay と gun_delay の待ち・台本の許可）はふだんどおりに見る。
+bool Battle::classic_first_fire(Unit &u, const UnitType &t, const SkillCastGate &casts) {
+	if (u.classic_latch < 0) return false;
+	Unit &o = units[u.classic_latch];
+	const int sword = classic_first_sword(t);
+	if (sword == -2 || !o.alive || !can_attack(u, o, 0, false, sword)) return false;
+	if (!classic_choice_usable(u, o, sword, 0, false)) return false;
+	if (classic_gun_waiting(u, types[sword < 0 ? u.type : sword])) return false;
+	if (!casts.permits(u, &o, tick, sword)) return false;
+	const Vec2 d = o.pos - u.pos;
+	if (d.length_sq() > 0) u.facing = d.normalized();
+	start_attack(u, &o, o.pos, 0, sword);
+	return true;
 }
 
 bool Battle::classic_heals(const UnitType &t) const {
@@ -886,6 +957,8 @@ void Battle::advance_classic_knocks() {
 			k = ClassicKnock{};
 			continue;
 		}
+		// 吹き飛ばされている間は歩数（原作 +0x1868C）を減らす（原作は1コマに1、0x5458FE〜0x545963・0x57AA00。Ex は1刻みに1）。
+		if (u.classic_charge > 0 && classic_counts_steps(types[u.type])) u.classic_charge--;
 		const float want = std::min(k.left, k.speed * frames);
 		const Vec2 goal = u.pos + k.dir * (want / CLASSIC_PX);
 		if (lunge_path_open(u, goal)) u.pos = goal;

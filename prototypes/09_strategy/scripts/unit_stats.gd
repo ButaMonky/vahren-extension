@@ -252,6 +252,8 @@ static func vt_native(definition: Dictionary, attr_index: Dictionary) -> Diction
 		"heal_max": float(definition.get("heal_max")) if _number(definition.get("heal_max")) else 0.0,
 		"stat_max": stat_max(definition),
 		"classic_move_scale": _stat(definition, "classic_move_scale"),
+		# 勇敢さ（原作 brave、接敵したての先制の確率 %、#2425）。書いていなければ 50（原作の既定）。
+		"brave": float(definition["brave"]) if _number(definition.get("brave")) else 50.0,
 	}.merged(status_native(definition, attr_index))
 
 
