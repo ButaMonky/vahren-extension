@@ -260,7 +260,8 @@ func _step(input: SubViewport, shader: Shader, filter: Dictionary, apply: Callab
 	var info := _new_pass(input, shader)
 	info.rect.texture = input.get_texture()
 	info.filter = filter
-	info.apply = func(values: Dictionary) -> void: apply.call(info.material, values)
+	var material: ShaderMaterial = info.material
+	info.apply = func(values: Dictionary) -> void: apply.call(material, values)
 	_passes.append(info)
 	return info.viewport
 
