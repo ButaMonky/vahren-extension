@@ -672,6 +672,11 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 					shown.append(index)
 			# #1249：選べる選択肢が1つもない古い作品では、止まったままにせず理由と戻り先を示す（勝敗や選んだ値は記録しない）。
 			if shown.is_empty():
+				if preview:
+					_text("この場面には選べる選択肢がないため、先へ進めません。\n［編集に戻る］で下見を終了します。", 18, &"StoryNoChoiceReason")
+					var back := _button("編集に戻る", func(): finished.emit(), CONNECT_ONE_SHOT)
+					back.name = &"StoryNoChoiceAuthorReturn"
+					return
 				_text(TEXT_NO_CHOICE, 18, &"StoryNoChoiceReason")
 				if not preview:
 					var stop := _button("物語を中断して戦略地図へ", func(): abandoned.emit())
