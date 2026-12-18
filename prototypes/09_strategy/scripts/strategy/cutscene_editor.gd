@@ -4338,6 +4338,11 @@ func _import_dropped_media(paths: PackedStringArray, target := {}) -> void:
 	_media_import_shot = shot
 	_media_import_model = shot.duplicate(true)
 	_media_import_target = target.duplicate()
+	# 位置指定なしの空辞書は維持し、受理前から単独だった座標付きOggだけ印を付ける。
+	if target.has("layer") and target.has("at") and not target.has("video_id") \
+			and files.size() == 1 and paths.size() == 1 and WavPrepared.resolved(paths[0]) == files[0] \
+			and files[0].get_extension().to_lower() == "ogg":
+		_media_import_target["direct_vorbis_path"] = files[0]
 	if target.has("layer"):
 		_media_import_target.separate_audio = separate
 		_media_import_target.adjust_scene = _timeline.adjust_scene_by_drop and shot.tracks.is_empty() and files.size() == 1
@@ -4493,7 +4498,13 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 		_start_wav_inspector_wait()
 	var previous_provisional_owner := _provisional_audio_end_owner
 	_provisional_audio_end_owner = ""
-	if not first_wave and additions.size() == 2 and entries.size() == 2 and primary.get("kind") == "audio" \
+	var original_ogg := String(target.get("direct_vorbis_path", ""))
+	if not original_ogg.is_empty() and entries.size() == 1 and additions.size() == 1 \
+			and primary.get("kind") == "audio" and entries[0].get("source") == original_ogg \
+			and entries[0].get("audio") == original_ogg and _external_vorbis_identification(original_ogg):
+		# 配置確定時に捨てる仮の照会だけを省き、従来どおり確定Canvasで開く。
+		_provisional_audio_end_owner = String(primary.id)
+	elif not first_wave and additions.size() == 2 and entries.size() == 2 and primary.get("kind") == "audio" \
 			and entries.all(func(item: Dictionary) -> bool: return item.get("direct_pcm16_for_batch_end") == true) \
 			and WavPrepared.resolved(String(entries[0].source)) != WavPrepared.resolved(String(entries[1].source)):
 		_provisional_audio_end_owner = String(primary.id)
@@ -4504,6 +4515,26 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 	if first_wave:
 		_rebuild_wav_inspector_after_draw(_wav_inspector_generation, String(primary.id))
 	return true
+
+
+# 正の識別パケットだけを確認する。読みや再生の可否は変更しない。
+static func _external_vorbis_identification(path: String) -> bool:
+	if path.get_extension().to_lower() != "ogg" or ProjectSettings.localize_path(path).begins_with("res://") \
+			or ResourceLoader.exists(path, "AudioStream"):
+		return false
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return false
+	var page := file.get_buffer(27)
+	if page.size() != 27 or page.slice(0, 4).get_string_from_ascii() != "OggS" \
+			or page[4] != 0 or page[5] != 2 or page.decode_u32(18) != 0 or page[26] == 0:
+		return false
+	var lace := file.get_buffer(int(page[26]))
+	if lace.size() != page[26] or lace[0] != 30:
+		return false
+	var ident := file.get_buffer(30)
+	return ident.size() == 30 and ident[0] == 1 and ident.slice(1, 7).get_string_from_ascii() == "vorbis" \
+		and ident.decode_u32(7) == 0 and ident[11] > 0 and ident.decode_u32(12) > 0 and ident[29] == 1
 
 
 # 場面の配置と検査を通った単体WAVだけ、確定した時間と窓で再確認して渡す。
