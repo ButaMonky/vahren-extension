@@ -1,0 +1,226 @@
+name: "#2428 one-time author wait fit proof"
+on:
+  push:
+    branches: [verify/2428-author-wait-fit-once]
+    paths: [.github/workflows/verify-2428-author-wait-fit-once.yml]
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: >-
+      ${{ github.event_name == 'push' && github.repository == 'ButaMonky/vahren-extension' &&
+          github.ref == 'refs/heads/verify/2428-author-wait-fit-once' &&
+          github.event.before == 'd1aa4ccedab72ee76af77ff4aefb99071947d7f3' &&
+          github.event.after == github.sha &&
+          !github.event.created && !github.event.deleted && !github.event.forced &&
+          github.run_attempt == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          path: proof-infra
+          persist-credentials: false
+      - name: Admit the single forward workflow addition on the reviewed specification
+        shell: bash
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/verify/2428-author-wait-fit-once && "$GITHUB_REPOSITORY" == ButaMonky/vahren-extension ]]
+          [[ "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ && "$PUSH_AFTER" == "$GITHUB_SHA" && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]
+          [[ "$(git -C proof-infra rev-list --parents -n 1 HEAD)" == "$GITHUB_SHA $PUSH_BEFORE" ]]
+          workflow=.github/workflows/verify-2428-author-wait-fit-once.yml
+          changed="$(git -C proof-infra diff-tree --no-commit-id --name-status -r "$PUSH_BEFORE" "$GITHUB_SHA")"
+          [[ "$changed" == $'A\t'"$workflow" ]]
+          blob="$(git -C proof-infra rev-parse "HEAD:$workflow")"
+          [[ -f "proof-infra/$workflow" && ! -L "proof-infra/$workflow" &&
+             "$(git hash-object --no-filters -- "proof-infra/$workflow")" == "$blob" ]]
+          printf 'trigger_before=%s trigger_after=%s reviewed_workflow_blob=%s\n' "$PUSH_BEFORE" "$PUSH_AFTER" "$blob"
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: f6ecaf895a01b0593b5d8e0f91984131863ca1ad
+          path: old
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: 4423d8629534e137a3346c87875af0b6fba13849
+          path: new
+          persist-credentials: false
+      - name: Admit the two exact trees before the official setup
+        shell: bash
+        run: |
+          pin() {
+            [[ -f "$2" && ! -L "$2" && "$(git hash-object --no-filters -- "$2")" == "$1" ]]
+          }
+          [[ "$(git -C old rev-parse HEAD)" == f6ecaf895a01b0593b5d8e0f91984131863ca1ad ]]
+          [[ "$(git -C new rev-parse HEAD)" == 4423d8629534e137a3346c87875af0b6fba13849 ]]
+          p=prototypes/09_strategy
+          for stage in old new; do
+            [[ -z "$(git -C "$stage" status --porcelain --untracked-files=all)" ]]
+            pin ca33e38c5a223581ae24bd2a69a883e88fa5eefc "$stage/.github/actions/setup-godot/action.yml"
+            pin 067611cca85c5d46487ace88a11912f46bd4cb61 "$stage/$p/tests/acceptance/author_dialogue_wait_fit_indicator.gd"
+            pin 839d0d5059894ec1a0975514cec258ddc8580491 "$stage/$p/tests/check_cutscene_text_waits.gd"
+            pin 117aa78b0913b7fe84cb375839b3fb765c1df176 "$stage/$p/project.godot"
+            pin e60e9897b540066b74e718d9c8033e1f843761d2 "$stage/$p/battle.gdextension"
+            pin 2417128d7b20e6ea58fde5237f6aea05e36ec803 "$stage/$p/addons/luaAPI/luaAPI.gdextension"
+            pin d79ed25dd03a0280c9310aef486cdc8f3957af53 "$stage/$p/bin/libbattle.linux.x86_64.so"
+            pin bb236b738311287d042313a42624657440f1d93e "$stage/$p/addons/luaAPI/bin/libluaapi.linux.template_release.x86_64.so"
+          done
+          pin cd5eab5961864a035525e5900335497b38fdd2dc "old/$p/scripts/strategy/cutscene_text_style.gd"
+          pin a628d53dcf98e36e19c85ed66bf2964994c494b6 "new/$p/scripts/strategy/cutscene_text_style.gd"
+      - uses: ./new/.github/actions/setup-godot
+      - name: Observe the first old, new and protected processes once
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, selectors, subprocess, sys, tempfile, time
+          from pathlib import Path
+
+          GUARDS = set(["aux_menu","original_contract","layout_original","aux_display_unchanged","inside_edit","inside_model_only","edge_edit","edge_model_only","undo_edge","undo_edge_model","long_edit","long_model_only","layout_warning_uses_body_slot","section_fold_unchanged","repair_via_speed","repair_model_only","undo_speed","undo_speed_model","undo_long","undo_inside","original_restored","escaped_edit","escaped_no_wait","delay_edit","delay_is_raw_not_clamped","multi_edit","multi_late_second_only","same_id_rebind","length_case_edit","repair_via_end","repair_end_model","undo_end","undo_end_model","other_problem_first","other_problem_edit","other_problem_preserved","other_problem_repair_edit","other_problem_still_primary"])
+          NOTICES = set(["equal_end_visible","late_visible","undo_speed_restores_notice","delay_notice_one","multi_notice_two","undo_end_restores_notice","local_notice_coexists"])
+          RESULT = "AUTHOR_TEXT_WAIT_FIT_RESULT "
+          DIAG = re.compile(r"^\s*(?:SCRIPT |USER )?(?:ERROR|WARNING|FATAL)\b|(?:leaked|resources still in use|RID allocations?.*in use|Parse Error|Compile Error)", re.I)
+          CAP = 1 << 20
+
+          def children_of(pid):
+              try:
+                  threads = list(Path(f"/proc/{pid}/task").iterdir())
+              except FileNotFoundError:
+                  return False
+              for thread in threads:
+                  try:
+                      if (thread / "children").read_text().strip():
+                          return True
+                  except FileNotFoundError:
+                      continue
+              return False
+
+          def observe(name, directory, argv, env, seconds):
+              rec = {"phase": name, "source_os": None, "stdoutEOF": False, "stderrEOF": False, "observedOwnedGroupEmpty": False}
+              buffers = {"stdout": bytearray(), "stderr": bytearray()}
+              deadline = time.monotonic() + seconds
+              p = subprocess.Popen(argv, cwd=directory, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, shell=False)
+              rec["pid"] = p.pid
+              try:
+                  with selectors.DefaultSelector() as sel:
+                      sel.register(p.stdout, selectors.EVENT_READ, "stdout")
+                      sel.register(p.stderr, selectors.EVENT_READ, "stderr")
+                      while sel.get_map():
+                          if time.monotonic() >= deadline or children_of(p.pid):
+                              raise ValueError("timeout or unexplained child")
+                          for key, _ in sel.select(min(0.1, max(0, deadline - time.monotonic()))):
+                              name = key.data
+                              data = os.read(key.fd, min(32768, CAP + 1 - len(buffers[name])))
+                              if not data:
+                                  rec[name + "EOF"] = True
+                                  sel.unregister(key.fileobj)
+                              buffers[name].extend(data)
+                              if len(buffers[name]) > CAP:
+                                  raise ValueError("capture cap")
+                  if children_of(p.pid):
+                      raise ValueError("unexplained child before wait")
+                  rec["source_os"] = p.wait(timeout=max(0, deadline - time.monotonic()))
+                  try:
+                      os.killpg(p.pid, 0)
+                  except ProcessLookupError:
+                      rec["observedOwnedGroupEmpty"] = True
+                  if not rec["observedOwnedGroupEmpty"] or rec["source_os"] < 0:
+                      raise ValueError("group residual or signal")
+                  for stream, data in buffers.items():
+                      rec[stream] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                  result = buffers["stdout"].decode("utf-8", "strict")
+                  if buffers["stderr"] or any(DIAG.search(line) for line in result.splitlines()):
+                      raise ValueError("diagnostics not admitted")
+                  return rec, result
+              except BaseException:
+                  rec["result"] = "HOLD"
+                  print(json.dumps(rec, ensure_ascii=True), flush=True)
+                  if p.poll() is None:
+                      p.kill()  # Only the still-held direct child; never an unknown child or a process group.
+                      try:
+                          p.wait(timeout=3)
+                      except subprocess.TimeoutExpired:
+                          pass
+                  raise
+              finally:
+                  p.stdout.close()
+                  p.stderr.close()
+
+          def verdict(stage, status, output):
+              if stage == "protect":
+                  text = "テキストのクリック待ち　成功 27、失敗 0"
+                  return status == 0 and [s for s in output.splitlines() if s.startswith("テキストのクリック待ち")] == [text]
+              rows = [line.removeprefix(RESULT) for line in output.splitlines() if line.startswith(RESULT)]
+              if len(rows) != 1 or "AUTHOR_TEXT_WAIT_FIT_HOLD" in output:
+                  return False
+              data = json.loads(rows[0])
+              if (set(data) != {"guards", "notices", "hold", "notice_red", "physical_input", "pixels", "saved"}
+                      or data["hold"] != [] or not all(data[k] is False for k in ("physical_input", "pixels", "saved"))
+                      or set(data["guards"]) != GUARDS or not all(v is True for v in data["guards"].values())
+                      or set(data["notices"]) != NOTICES):
+                  return False
+              if stage == "old":
+                  return (status == 1 and set(data["notice_red"]) == NOTICES and len(data["notice_red"]) == 7
+                          and all(v is False for v in data["notices"].values()))
+              return status == 0 and data["notice_red"] == [] and all(v is True for v in data["notices"].values())
+
+          def isolated(parent, label):
+              root = parent / label
+              root.mkdir(mode=0o700)
+              env = {k: v for k, v in os.environ.items() if k == "PATH" or k == "LANG" or k.startswith("LC_")}
+              for k, name in (("HOME", "home"), ("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"),
+                              ("XDG_CONFIG_HOME", "config"), ("TMPDIR", "tmp")):
+                  target = root / name
+                  target.mkdir(mode=0o700)
+                  env[k] = str(target)
+              return env
+
+          def main():
+              godot = Path(os.environ["GODOT_EXE"]).resolve(strict=True)
+              with godot.open("rb") as exe:
+                  if hashlib.file_digest(exe, "sha256").hexdigest() != "8d106cbe6144c2dc7e881d61d2429c1a8a76e6b22ef48bd5e48dcf934953f71e":
+                      raise ValueError("Linux executable identity")
+              area = Path(tempfile.mkdtemp(prefix="proof-2428-", dir=os.environ["RUNNER_TEMP"]))
+              proof = {}
+              for label, checkout, expected in (("old", "old", 1), ("new", "new", 0), ("protect", "new", 0)):
+                  project = Path(checkout).resolve() / "prototypes/09_strategy"
+                  cmd = [str(godot), "--headless", "--path", str(project), "--audio-driver", "Dummy"]
+                  if label != "protect":
+                      cache = project / ".godot"
+                      cache.mkdir()
+                      # Exactly the stock run_tests.ps1 registration, on the isolated checkout only.
+                      (cache / "extension_list.cfg").write_text("res://battle.gdextension\nres://addons/luaAPI/luaAPI.gdextension\n", encoding="utf-8")
+                      prep, _ = observe("import-" + label, project, cmd + ["--import"], isolated(area, "import-" + label), 240)
+                      prep["result"] = "import-ok" if prep["source_os"] == 0 else "HOLD"
+                      print(json.dumps(prep, ensure_ascii=True), flush=True)
+                      if prep["source_os"] != 0:
+                          raise ValueError("import")
+                  env = isolated(area, label)
+                  if label == "protect":
+                      test = ["--script", "res://tests/check_cutscene_text_waits.gd"]
+                  else:
+                      env["DOT4_AUTHOR_TEXT_TIMING_PROFILE"] = env["XDG_DATA_HOME"] + "/godot/app_userdata/試作09 戦略画面の雛形"
+                      test = ["--script", "res://tests/acceptance/author_dialogue_wait_fit_indicator.gd", "--", "--author-text-wait-fit"]
+                  rec, out = observe(label, project, cmd + test, env, 75)
+                  valid = rec["source_os"] == expected and verdict(label, rec["source_os"], out)
+                  rec["result"] = ("expected-RED-38+7" if label == "old" else ("45/0" if label == "new" else "27/0")) if valid else "HOLD"
+                  print(json.dumps(rec, ensure_ascii=True), flush=True)
+                  if not valid:
+                      raise ValueError("fixture not admitted")
+                  proof[label] = rec["result"]
+              # Only report the old result as RED. The job succeeds only for the entire
+              # comparison with that old defect plus new and regression both passing.
+              if proof != {"old": "expected-RED-38+7", "new": "45/0", "protect": "27/0"}:
+                  raise ValueError("incomplete proof")
+
+          try:
+              main()
+          except (OSError, ValueError, subprocess.SubprocessError, RuntimeError, KeyError, TypeError):
+              print("::error::First proof stopped. No retry or fallback.")
+              sys.exit(1)
+          PY
