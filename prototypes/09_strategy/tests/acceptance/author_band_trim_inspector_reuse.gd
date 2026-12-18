@@ -122,7 +122,8 @@ func _run() -> void:
 		["small-joined-right",8,false,false,true,false],
 		["large-playing-joined",152,true,false,true,false],
 		["native-edge-snap",8,false,false,false,false,true],
-		["no-change",8,false,false,false,true]]:
+		["no-change",8,false,false,false,true],
+		["small-fractional-right",8,false,false,false,false]]:
 		var got: Dictionary=await _case(probe,spec)
 		if got.is_empty():
 			print("TRIM_HOLD_CASE ",spec[0])
@@ -131,7 +132,7 @@ func _run() -> void:
 			return
 		var is_no_change: bool=bool(spec[5])
 		var expected_sync: int=1 if is_no_change or arm=="candidate" else 2
-		var should_reuse: bool=arm=="candidate" and String(spec[0]) in ["small-still-right","large-playing-left"]
+		var should_reuse: bool=arm=="candidate" and String(spec[0]) in ["small-still-right","large-playing-left","small-fractional-right"]
 		var expected_rebuild: int=0 if should_reuse else (1 if is_no_change or bool(spec[4]) or arm=="candidate" else 2)
 		var expected_render: int=2 if bool(spec[2]) else 1
 		if int(got.release.sync)!=expected_sync or int(got.release.rebuild)!=expected_rebuild \
@@ -165,8 +166,10 @@ func _case(probe: MeteredBoard,spec: Array) -> Dictionary:
 	var joined: bool=spec[4]
 	var click: bool=spec[5]
 	var check_snap: bool=spec.size()>6 and bool(spec[6])
+	# A real non-frame snap, from another layer, cannot accidentally use the linked-edge path.
+	var fractional_snap: bool=name=="small-fractional-right"
 	var a:=_track("target",1,2.0,4.0)
-	var neighbor:=_track("neighbor",1,4.0 if joined else 6.0,8.0)
+	var neighbor:=_track("neighbor",2 if fractional_snap else 1,4.306 if fractional_snap else (4.0 if joined else 6.0),8.0)
 	if check_snap or name=="large-still-right":
 		a.keys = {"x":[[0.25,100.0],[1.75,300.0]]}
 	if name=="large-playing-left":
@@ -175,7 +178,7 @@ func _case(probe: MeteredBoard,spec: Array) -> Dictionary:
 		a.properties = {"opacity":0.8}
 		if FileAccess.get_sha256(a.source) != "5a7316506728cb89d4e5d8b65c0c5836b48377d8cb25c7a8e557feb3f9f8bc36":
 			return {}
-	var show_timing: bool=check_snap or name in ["small-still-right","large-still-right","large-playing-left"]
+	var show_timing: bool=check_snap or fractional_snap or name in ["small-still-right","large-still-right","large-playing-left"]
 	var tracks: Array[Dictionary]=[a,neighbor]
 	# Many other rows occupy later time; they enlarge row rebuilding but are
 	# not coincident with the tested resize point or the playback witness.
@@ -204,10 +207,19 @@ func _case(probe: MeteredBoard,spec: Array) -> Dictionary:
 	_board.seek(0.60)
 	await process_frame
 	var field_before: SpinBox = null
+	var right_before_id: int = 0
+	var right_frames_before_id: int = 0
 	if show_timing:
 		field_before=_board.find_child("StoryTrackStart",true,false) as SpinBox
 		if field_before==null:
 			return {}
+	if fractional_snap:
+		var right_before := _board.find_child("StoryTrackEnd",true,false) as SpinBox
+		var right_frames_before := right_before.get_meta("frames_field",null) as SpinBox if right_before != null else null
+		if right_frames_before==null:
+			return {}
+		right_before_id = right_before.get_instance_id()
+		right_frames_before_id = right_frames_before.get_instance_id()
 	var before: Dictionary=_board.shot.duplicate(true)
 	if before.tracks.size()!=large:
 		return {}
@@ -220,7 +232,7 @@ func _case(probe: MeteredBoard,spec: Array) -> Dictionary:
 			return {}
 	var begin_offset: float=1.0 if left else -1.0
 	var from: Vector2=_point(1,2.0 if left else 4.0)+Vector2(begin_offset,0.0)
-	var target_time: float=5.95 if check_snap else (1.7 if left else 4.3)
+	var target_time: float=5.95 if check_snap else (4.29 if fractional_snap else (1.7 if left else 4.3))
 	var to: Vector2=from if click else _point(1,target_time)+Vector2(begin_offset,0.0)
 	probe._begin_meter()
 	var press_at: int=Time.get_ticks_usec()
@@ -248,7 +260,7 @@ func _case(probe: MeteredBoard,spec: Array) -> Dictionary:
 	var at_release: float=_board.time
 	if g.size()!=2 or (playing and not _board._playing):
 		return {}
-	if check_snap:
+	if check_snap or fractional_snap:
 		if g[1]!=float(neighbor.start) or _timeline._band_snap.is_empty():
 			return {}
 	elif not click and absf(g[0 if left else 1]-target_time)>0.025:
@@ -287,12 +299,23 @@ func _case(probe: MeteredBoard,spec: Array) -> Dictionary:
 			return {}
 		var start_frames: SpinBox = start_field.get_meta("frames_field", null) as SpinBox
 		var end_frames: SpinBox = end_field.get_meta("frames_field", null) as SpinBox
-		if start_frames == null or end_frames == null or int(start_frames.value) != roundi(float(g[0])*60.0) \
-				or int(end_frames.value) != roundi(float(g[1])*60.0):
+		if start_frames == null or end_frames == null:
+			return {}
+		if fractional_snap and (not is_equal_approx(end_field.value,4.31) or not is_equal_approx(end_frames.value,258.0)):
+			print("TRIM_SUBFRAME_ROUNDING ",JSON.stringify({"exact_seconds":g[1],
+				"seconds_display":end_field.value,"expected_frames":258,"shown_frames":end_frames.value}))
+			return {}
+		if int(start_frames.value) != roundi(float(g[0])*60.0) or int(end_frames.value) != roundi(float(g[1])*60.0):
 			return {}
 		widgets_preserved = is_instance_valid(field_before) and start_field == field_before
 		inspector_check = {"selection_changed":check_snap,"first":start_field.value,"last":end_field.value,
 			"first_frames":start_frames.value,"last_frames":end_frames.value,"unchanged_keys":before.tracks[0].keys}
+		if fractional_snap:
+			var right_pair_preserved := end_field.get_instance_id()==right_before_id and end_frames.get_instance_id()==right_frames_before_id
+			if right_pair_preserved!=widgets_preserved:
+				return {}
+			inspector_check["right_pair_preserved"]=right_pair_preserved
+			inspector_check["raw_snap_seconds"]=g[1]
 	var time_after_release: float=_board.time
 	await process_frame
 	var released_to_frame_us: int=Time.get_ticks_usec()-stamp
