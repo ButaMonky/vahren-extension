@@ -44,7 +44,7 @@ struct ClassicPart {
 	VtStats vt;                    // str_type・str_pct・str_ratio・attr だけ使う（ダメージの式は Battle 側）
 	bool has_str = false;          // str を書いたか（書いていなければダメージなし）
 	int damage = 0;                // 当たりを調べ始めるコマ。−1＝当たるがダメージなし、−2 以下＝調べない
-	float range = 0;               // 進める距離 px（0 以下＝制限なし）
+	float range = 0;               // 進める距離 px（時間指定のある通常直進連鎖は 0 で即到達、その他は 0 で制限なし）
 	float range_min = 0, check = 0;
 	float speed = 0;               // 1コマに進む px（負は後ろ向き）
 	float w = 32, h = 32;          // 当たりの四角 px
@@ -216,7 +216,7 @@ struct ClassicShot {
 	float turn = 0;                // swing：回った角度。circle：今の角度（度）。arc：進んだ角度
 	float radius = 0;              // circle の今の半径
 	int spin = 1;                  // circle・swing の回る向き（+1／−1）
-	int landed = -1;               // 落ちたコマ（−1＝まだ空中、または落ちない型）
+	int landed = -1;               // 着地または通常直進連鎖の停止後の経過を数え始めるコマ。未到達は−1
 	bool aligned = false;          // homing2：向きが合った
 	// ---- 段階4c ----
 	int lead = -1;                 // follow：ついて行く先頭の弾の番号（id）
@@ -297,6 +297,7 @@ private:
 	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim = -1);
 	bool cast_full(int cast_id) const;
 	void count_cast(int cast_id);
+	void step_chain(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	void resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	void finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	bool move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world);
