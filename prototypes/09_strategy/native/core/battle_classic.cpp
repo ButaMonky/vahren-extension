@@ -63,7 +63,9 @@ struct Battle::ClassicBridge : ClassicWorld {
 		// 正規兵で出た動員兵が、自分の賢者の石の枠を使わない）。
 		ClassicSummonOrder order;
 		// 召喚の光が着く所に出す。弾が来た所から range だけ先（0 以下ならその場）。
-		order.anchor = shot.goal * (1.0f / CLASSIC_PX);
+		// collision・afterdeath で出た召喚の部品（plain）は光を持たないので、今までどおりその場にすぐ出す。
+		const bool flash = shot.summon_phase != 0;
+		order.anchor = (flash ? shot.goal : shot.pos) * (1.0f / CLASSIC_PX);
 		if (!b.in_map(order.anchor)) return;
 		// 連射は spawn_part で既に展開済み。各弾から1体だけ予約し、同じ刻みの注文も数える。
 		if (b.classic_summon_room(caster.team) <= 0) return;
@@ -71,7 +73,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 		order.part = shot.part;
 		order.first_pick = shot.order_cursor;
 		order.chain = true;
-		order.due = b.classic.frame_count + classic_summon_flash_delay(part, shot.pos, shot.goal);
+		order.due = b.classic.frame_count + (flash ? classic_summon_flash_delay(part, shot.pos, shot.goal) : 0);
 		b.classic_summon_orders.push_back(order);
 		caster.classic_chain_summons++;
 	}

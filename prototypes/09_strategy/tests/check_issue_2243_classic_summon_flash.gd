@@ -24,6 +24,7 @@ func _initialize() -> void:
 	_native_frames()
 	_flash()
 	_resume()
+	_chain()
 	print("check_issue_2243_classic_summon_flash: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -53,14 +54,13 @@ func _native_frames() -> void:
 		"anime が無ければ足さない")
 
 
-func _make() -> Sim:
+func _make(skill: Dictionary = call_skill()) -> Sim:
 	var units: Dictionary = data.units.duplicate(true)
 	units["sf_caller"] = data.units.archer.merged({"name": "呼び手", "hp": 1000, "atk": 0, "speed": 0.0, "summon_max": 1}, true)
 	units["sf_wisp"] = data.units.soldier.merged({"name": "呼ばれた灯", "speed": 0.0}, true)
 	units["sf_foe"] = data.units.soldier.merged({"name": "的", "hp": 100000, "atk": 0, "def": 0, "speed": 0.0}, true)
 	var map := Map.new()
 	map.setup(Map.blank_dict(28, 24), data.terrains, data.rules, data.objects)
-	var skill := call_skill()
 	var squads := [
 		{"team": 0, "leader": "sf_caller", "x": 6, "y": 8, "facing": [1, 0], "hold": true, "troops": [],
 			"leader_skill": skill, "leader_classic": Classic.resolve(skill, "sf_call", {"sf_call": skill})},
@@ -95,7 +95,31 @@ func _shot_sizes(sim: Sim) -> Array:
 
 
 func _flash() -> void:
-	var sim := _make()
+	var result := _watch(_make(), "se_call")
+	_check(result.sound >= 0, "直接の召喚でも技の音（sound）を鳴らす")
+	_check(result.small, "召喚の光は飛ぶ間 20×20")
+	_check(result.large, "着いた光は部品の w×h（64×96）になる")
+	_check(result.spawn > result.sound and result.sound >= 0, "ユニットは光が出た後に遅れて出る（音 %d 刻み、出現 %d 刻み）" % [result.sound, result.spawn])
+	_check(result.gone > result.spawn and result.spawn >= 0, "光はユニットが出た後に消える（time + anime × interval、消えた %d 刻み）" % result.gone)
+	_check(result.children == 1, "summon_max 1 なら直接の召喚は1回（%d 体）" % result.children)
+
+
+# 弾から出た召喚（正規兵の形）：入口の静止弾の next3 から召喚の部品を出す。光は range 先へ飛ぶ。
+func _chain() -> void:
+	var parent := {"func": "missile", "check": 9999, "range": 0, "speed": 0, "time": 0, "damage": -3,
+		"next_last": true, "next3": ["child"], "sound": "se_start"}
+	var child := {"func": "summon", "add": "sf_wisp", "sound": "se_chain", "w": 64, "h": 64, "a": 160,
+		"anime": 5, "anime_interval": 2, "time": 8, "range": 64}
+	var skill := {"name": "動員の試し", "kind": "classic", "entry": "start", "parts": {"start": parent, "child": child}}
+	var result := _watch(_make(skill), "se_chain", Vector2(64, 64))
+	_check(result.sound >= 0, "弾から出た召喚も部品の音を鳴らす")
+	_check(result.small and result.large, "弾から出た召喚も 20×20 の光が飛んで、着いたら 64×64 になる")
+	_check(result.spawn > result.sound and result.sound >= 0, "弾から出た召喚も光の後に遅れて出る（音 %d、出現 %d）" % [result.sound, result.spawn])
+	_check(result.children >= 2, "弾から出た召喚は summon_max 1 に数えない（%d 体）" % result.children)
+
+
+# 音・光の大きさ・出現・光の消えた刻みを見る。
+func _watch(sim: Sim, sound_name: String, size := Vector2(64, 96)) -> Dictionary:
 	var sound_tick := -1
 	var spawn_tick := -1
 	var small := false
@@ -105,22 +129,17 @@ func _flash() -> void:
 		sim.view_events.clear()
 		sim.step()
 		for ev: Dictionary in sim.view_events:
-			if ev.get("type") == "sound" and ev.get("name") == "se_call" and sound_tick < 0:
+			if ev.get("type") == "sound" and ev.get("name") == sound_name and sound_tick < 0:
 				sound_tick = sim.tick
 		var sizes := _shot_sizes(sim)
 		if sound_tick >= 0 and spawn_tick < 0:
 			small = small or sizes.has(Vector2(20, 20))
-			large = large or sizes.has(Vector2(64, 96))
+			large = large or sizes.has(size)
 		if spawn_tick < 0 and _children(sim) > 0:
 			spawn_tick = sim.tick
 		if spawn_tick >= 0 and gone_tick < 0 and sizes.is_empty():
 			gone_tick = sim.tick
-	_check(sound_tick >= 0, "直接の召喚でも技の音（sound）を鳴らす")
-	_check(small, "召喚の光は飛ぶ間 20×20")
-	_check(large, "着いた光は部品の w×h（64×96）になる")
-	_check(spawn_tick > sound_tick and sound_tick >= 0, "ユニットは光が出た後に遅れて出る（音 %d 刻み、出現 %d 刻み）" % [sound_tick, spawn_tick])
-	_check(gone_tick > spawn_tick and spawn_tick >= 0, "光はユニットが出た後に消える（time + anime × interval、消えた %d 刻み）" % gone_tick)
-	_check(_children(sim) == 1, "summon_max 1 なら直接の召喚は1回（%d 体）" % _children(sim))
+	return {"sound": sound_tick, "small": small, "large": large, "spawn": spawn_tick, "gone": gone_tick, "children": _children(sim)}
 
 
 func _resume() -> void:
