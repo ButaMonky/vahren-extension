@@ -435,6 +435,7 @@ class Timeline extends Control:
 	var wheel_playhead := true
 	var _waveforms := {}
 	var _wave_lines := {}
+	var _wav_overview_next := ""
 	var _wav_view_worker: Thread
 	var _wav_view_retiring: WavPrepared.RetiredView
 	var _wav_reader := WavPrepared.new()
@@ -689,6 +690,8 @@ class Timeline extends Control:
 	func _process(_delta: float) -> void:
 		_advance_wav_view()
 		var until := Time.get_ticks_usec() + WAVE_BUDGET_USEC
+		if _advance_interleaved_wav_overviews(until):
+			return
 		for source: String in _waveforms:
 			var wave: Waveform = _waveforms[source]
 			# 表示を外したWAVは概要解析を止め、再表示時に読みかけのまま再開する。
@@ -702,6 +705,47 @@ class Timeline extends Control:
 			if not wave.done:
 				return
 		set_process(_wav_view_worker != null or not _wav_view_request.is_empty())
+
+	# 複数のWAVの概要だけを同じ描画予算で進める。最初の長尺素材の完了を待たせない。
+	func _advance_interleaved_wav_overviews(until: int) -> bool:
+		if not show_waveform or _waveforms.size() < 2:
+			_wav_overview_next = ""
+			return false
+		var sources := PackedStringArray()
+		for source: String in _waveforms:
+			var wave: Waveform = _waveforms[source]
+			if wave.done:
+				continue
+			# 混在・圧縮音声は既存の読込順を維持する。
+			if source.get_extension().to_lower() != "wav":
+				_wav_overview_next = ""
+				return false
+			sources.append(source)
+			# 同時に開くPCMをまず2本に限定する。3本以上の動作は変えない。
+			if sources.size() > 2:
+				_wav_overview_next = ""
+				return false
+		if sources.size() != 2:
+			_wav_overview_next = ""
+			return false
+		var cursor := maxi(0, sources.find(_wav_overview_next))
+		var remaining := sources.size()
+		var redraw := false
+		while remaining > 0 and Time.get_ticks_usec() < until:
+			var wave: Waveform = _waveforms[sources[cursor]]
+			cursor = (cursor + 1) % sources.size()
+			if wave.done:
+				continue
+			var before := wave.analyzed
+			wave.advance()
+			if wave.done:
+				remaining -= 1
+			redraw = redraw or wave.done or wave.analyzed != before
+		_wav_overview_next = sources[cursor] if remaining > 0 else ""
+		if redraw:
+			queue_redraw()
+		return remaining > 0
+
 
 	# ラベルを固定し、右側の時間だけを拡大・横移動する。
 	func _fixed_scale() -> float:
