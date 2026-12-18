@@ -454,6 +454,7 @@ struct UnitMoveState {
 	std::vector<Vec2> march_path;          // 自分の枠までの道（マスの座標）
 	int march_i = 0;
 	Vec2 march_goal;                       // 自分の枠
+	bool march_waiting = false;            // 枠に着いた・追い終わった：次の命令まで立って待つ（偽なら今までどおり隊列に付いて行く）
 };
 // 部隊ごとの動き方（型の番号と状態）。途中保存は版35の欄。
 struct SquadMoveState {

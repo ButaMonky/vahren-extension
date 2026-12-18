@@ -105,7 +105,9 @@ void Battle::army_march(Squad &sq, Vec2 centre, Vec2 facing) {
 		m.march_path = u.fly ? std::vector<Vec2>{} : find_path_mt(s % W, s / W, g % W, g / W, u.mt, u.team);
 		m.march_i = 0;
 		m.march_goal = goal;
-		m.marching = true;
+		m.march_waiting = false;
+		// 道が見つからない（枠が歩けないマス・行けない場所）なら、この兵は枠へ歩かず、今までどおり隊列に付いて行く。
+		m.marching = u.fly || s == g || !m.march_path.empty();
 	}
 }
 
@@ -114,6 +116,7 @@ void Battle::army_march_stop(Squad &sq) {
 	for (int id : sq.members) {
 		UnitMoveState &m = units[id].mv;
 		m.marching = false;
+		m.march_waiting = false;
 		m.march_path.clear();
 		m.march_i = 0;
 	}
@@ -126,6 +129,7 @@ bool Battle::army_march_step(Unit &u) {
 	const bool last = m.march_i >= (int)m.march_path.size();
 	if (last && u.pos.distance_to(m.march_goal) < 0.25f) {
 		m.marching = false;
+		m.march_waiting = true;
 		return true;
 	}
 	move_to(u, last ? m.march_goal : m.march_path[m.march_i], 1.0f);

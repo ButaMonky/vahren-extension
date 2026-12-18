@@ -93,14 +93,19 @@ void Battle::classic_decide(Unit &u, Squad &sq, int tgt) {
 	// 軍の作戦 3（battle_army_tactics.cpp）：CPU の兵は1人で目標を追う（§22.4 の individual：AI で作戦の値 3）。
 	//   近接は追い続ける。射撃も目標へ寄り、近づかれたら下の決まりで下がる（原作 0x57D1D0 の「追う」→ 0x57D680）。
 	const bool individual = ai && army_tactics_drive(sq) && army_mode[sq.team] == 3;
-	if (individual) m.chase = true;
+	if (individual) {
+		m.chase = true;
+		m.marching = false;   // 1人で追うので隊列の道は捨てる（射撃の兵も）
+		m.march_waiting = true;
+	}
 	if (!t.ranged || classic_forward(t)) {
 		// 近接：attack_range 以内で、隊列の残りの道が 64px（CPU）／32px（人）以下なら、隊列を離れて目標を追う。
 		// 追い始めたら隊列の道は捨てたことになる（原作）ので、続けて追う間は残りの道を見ない。
 		const float limit = ai ? p.chase_path_ai_px : p.chase_path_player_px;
 		m.chase = individual || (distance <= classic_attack_range_px(t) && (was_chasing || formation_left_px(u, sq) <= limit));
-		if (m.chase) {   // 追い始めたら隊列の道は捨てる（原作 0x57D1D0）
+		if (m.chase && army_tactics_drive(sq)) {   // 追い始めたら隊列の道は捨て、追い終わったらその場で待つ（原作 0x57D1D0）
 			m.marching = false;
+			m.march_waiting = true;
 			m.march_path.clear();
 		}
 		return;
@@ -156,7 +161,8 @@ void Battle::move_classic(Unit &u, Squad &sq, int tgt) {
 		return;
 	}
 	// 着いた後・追い終わった後は、次の命令まで立って待つ（原作 0x57D1D0：部隊の兵は追う先を消すだけ）。組み直しの間は隊列へ戻る。
-	if (army_tactics_drive(sq) && !sq.mv.regroup) return;
+	//   保存から開き直した後など、待つ印が無い兵は今までどおり隊列に付いて行く（止まり続けないように）。
+	if (u.mv.march_waiting && army_tactics_drive(sq) && !sq.mv.regroup) return;
 	move_in_formation(u, sq, 1.0f);
 }
 

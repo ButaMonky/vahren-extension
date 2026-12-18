@@ -177,6 +177,42 @@ int main() {
 		for (int i = 0; i < 150; i++) b.step();
 		CHECK(b.units[fast_id].pos.x - fast_x > (b.units[slow_id].pos.x - slow_x) * 2.0f, "進み方：速い兵は遅い兵より先に進む（列が伸びる）");
 	}
+	{   // 着いたら次の命令まで立って待つ／道が無い兵は隊列に付いて行く
+		Battle b;
+		const int W = 60, H = 30;
+		std::vector<uint8_t> walk(W * H, 1);
+		for (int y = 0; y < H; y++) for (int x = 30; x < 36; x++) walk[y * W + x] = 0;   // 縦の壁（向こうへは行けない）
+		b.set_map(W, H, std::vector<int>(W * H, 0), walk, std::vector<int>(W * H, 10), std::vector<uint32_t>(W * H, 0));
+		b.rules.vt.army_tactics = true;
+		b.rules.vt.army_kosen = 0.0f;
+		b.rules.vt.army_battlemode = 1000.0f; b.rules.vt.army_chargemode = -1e6f; b.rules.vt.army_attackmode = -1e6f;
+		UnitType t; t.hp = 300; t.atk = 1; t.reach = 0.3f; t.cooldown = 1; t.speed = 2.0f; t.radius = 0.35f;
+		const int tt = b.add_unit_type(t);
+		b.rules.vt.army_review_frames = 1e6f;   // 見直しで命令し直さない（この試験は進み方だけを見る）
+		b.begin(9);
+		b.move_params.classic.order_delay_frames = 1;   // 最初の命令をすぐ出す
+		const int me = b.add_squad(0, tt, Vec2(4, 15), Vec2(1, 0));
+		b.set_squad_move_style(me, MOVE_STYLE_CLASSIC, false);
+		b.add_troops(me, {tt, tt});
+		const int foe = b.add_squad(1, tt, Vec2(55, 15), Vec2(-1, 0));
+		b.set_squad_hold(foe, true);
+		b.set_squad_move_style(foe, MOVE_STYLE_CLASSIC, false);
+		b.finish_setup();
+		for (int i = 0; i < 10; i++) b.step();   // 最初の命令（待ち R(0,100) コマ）を済ませる
+		Squad &sq = b.squads[me];
+		b.army_march(sq, Vec2(20, 15), Vec2(1, 0));   // 壁の手前へ歩かせる
+		for (int i = 0; i < 500; i++) b.step();
+		const Unit &L = b.units[sq.leader];
+		CHECK(!L.mv.marching && L.mv.march_waiting, "進み方：枠に着いたら待つ印が付く");
+		const Vec2 p0 = L.pos;
+		for (int i = 0; i < 20; i++) b.step();
+		CHECK(b.units[sq.leader].pos.distance_to(p0) < 0.05f, "進み方：着いた後は次の命令まで立って待つ");
+		// 枠が壁の向こう（道が無い）なら、その兵は枠へ歩かず待つ印も付かない＝隊列に付いて行く
+		b.army_march(sq, Vec2(45, 15), Vec2(1, 0));
+		bool none = true;
+		for (int id : sq.members) if (id != sq.leader) none = none && !b.units[id].mv.marching && !b.units[id].mv.march_waiting;
+		CHECK(none, "進み方：道が見つからない兵は枠へ歩かず、隊列に付いて行く");
+	}
 	std::printf(fails ? "失敗 %d\n" : "全部成功\n", fails);
 	return fails ? 1 : 0;
 }

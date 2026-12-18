@@ -28,3 +28,11 @@
 - 着いた後・追い終わった後は次の命令まで待つ。追い始めたら隊列の道を捨てる（原作 0x57D1D0）。組み直し（keep_form）の間は今までどおり隊長の所へ集まる。
 - 枠の形は今の隊列（隊長が前・兵が後ろ）のまま。原作の列の数（√人数、breast_width）・並べ替え（troop_sort）は未対応（仮）。進み方の状態は途中保存に入れない（仮）。
 - 試験：army_tactics_test に進み方 2 件（全員が狙いの近くの枠へ、速い兵が先に進む）。run_all 成功 13・失敗 1（変更前からの召喚 1 件）。Godot：check_issue_1813_move_style 25/0、check_issue_1992_retreat 4/0、check_classic_frames_per_sec 5/0、check_retreat_destinations 59/0。
+
+### ② レビューの指摘への対応
+- 保存から開き直した後に兵が止まり続ける：枠に着いた・追い終わった兵にだけ「待つ印」（march_waiting）を付け、印の無い兵は今までどおり隊列に付いて行くようにした。
+- 道が見つからない兵が壁へ押し続ける：道が無ければその兵は枠へ歩かず、隊列に付いて行く。
+- 組み直しの後に立ち尽くす：組み直しの始めに印を消すので、隊列へ戻る。
+- 作戦 3 の射撃の兵が隊列の道を歩き続ける：1人で追い始めたら隊列の道を捨てる。
+- 試験を追加（army_tactics_test）：着いたら待つ印が付き、その場で待つ／壁の向こうの枠へは歩かず隊列に付いて行く。
+- 試験：core_tests 成功13・失敗1（召喚の既存の失敗のみ）。Godot：check_issue_1813_move_style 25/0、check_issue_1992_retreat 4/0、check_retreat_destinations 59/0、check_classic_frames_per_sec 5/0、check_classic_heal 7/0。
