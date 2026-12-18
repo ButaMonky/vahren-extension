@@ -390,7 +390,8 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		var play_child := (playing or play_during_wait) and (not preview or _preview_solo.is_empty())
 		if not play_child and not show_child:
 			continue
-		var child_path := path + [fragment.get("playback_id", fragment.id)]
+		# フィルタオブジェクトの子画面は同じ場面の上の段なので、音の鍵は親のまま（鳴り直さない）。
+		var child_path := path if fragment.get("filter_object", false) else path + [fragment.get("playback_id", fragment.id)]
 		# 独立ループでは子の位置に待った時間が含まれる。
 		var child_clock := {} if independent else clock
 		if not child_clock.is_empty():
@@ -458,7 +459,7 @@ func _dialogue_has_ink(frame: Dictionary) -> bool:
 func _composition_frame(fragment: Dictionary, child: Dictionary) -> Dictionary:
 	return {"id":fragment.get("trail_key", fragment.id), "shot":fragment.shot, "frame":child,
 		"mask":fragment.mask, "opacity":fragment.opacity, "placement":fragment.placement, "blend":fragment.blend,
-		"outline":fragment.get("outline", {})}
+		"outline":fragment.get("outline", {}), "filters":fragment.get("filters", [])}
 
 
 func _visible_portrait_surface(frame: Dictionary) -> bool:
@@ -1766,13 +1767,40 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			dirty = true
 		_sync_outline(output, surface, resolution, stroke)
+		dirty = _sync_composition_filters(output, surface, item.get("filters", []), resolution) or dirty
 	for id in retiring:
 		_drop_composition(id)
 	return dirty
 
 
+# フィルタオブジェクトの効果を、上の段をまとめた子画面の絵全体に掛ける（物に付けた効果と同じ仕組み）。
+# 子画面の絵は舞台と同じ大きさで、中心が舞台の中央。効果の時刻はフィルタオブジェクトの帯のもの。
+func _sync_composition_filters(output: TextureRect, surface: SubViewport, items: Array, resolution: Vector2i) -> bool:
+	var chain = output.get_meta(&"filter_chain") if output.has_meta(&"filter_chain") else null
+	output.set_meta(&"filter_items", items)
+	if items.is_empty():
+		if chain == null:
+			return false
+		chain.release()
+		output.remove_meta(&"filter_chain")
+		output.texture = surface.get_texture()
+		return true
+	if chain == null:
+		chain = ObjectFilterChain.new()
+		output.set_meta(&"filter_chain", chain)
+	var basis := Transform2D(0.0, Vector2(resolution) / FRAME, 0.0, Vector2(resolution) * 0.5)
+	var rebuilt: bool = chain.sync(output, surface, self, items, basis, {}, _texture, FRAME * 0.5)
+	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE:
+		chain.arm()
+	if output.texture != chain.output:
+		output.texture = chain.output
+		rebuilt = true
+	return rebuilt
+
+
 # 引き継ぐ相手のない描画先は、子孫ごと描画ツリーから外す。
 func _drop_composition(id: Variant) -> void:
+	_sync_composition_filters(_composition_outputs[id], _compositions[id], [], Vector2i.ZERO)
 	_remove_output(_composition_outputs[id])
 	_remove_output(_compositions[id])
 	_composition_outputs.erase(id)
@@ -1842,6 +1870,7 @@ func _resize_composition_tree(resolution: Vector2i) -> void:
 		_resize_surface(surface, resolution)
 		surface.get_child(0)._resize_composition_tree(resolution)
 		_sync_outline(output, surface, resolution, output.get_meta(&"outline", {}))
+		_sync_composition_filters(output, surface, output.get_meta(&"filter_items", []), resolution)
 
 
 func _on_resize() -> void:

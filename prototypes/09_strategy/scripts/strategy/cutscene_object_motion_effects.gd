@@ -22,19 +22,26 @@ const QUAKE_LAYER_WEIGHT := 0.5
 
 
 # pose を効果の順に変える。age は物が出てからの秒数、length は物の長さ（秒）。
-# 中で別のフィルタを掛けたときだけ pose.object_effects（その時刻のフィルタの並び）を置く。
-static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float, length: float) -> void:
-	var items: Variant = track.get("attached_effects", [])
-	if not items is Array or items.is_empty():
+# bands はレイヤーに置いたフィルタ効果（直前の物に掛かる）で、物に付いた効果の後に掛ける。
+# 中で別のフィルタを掛けたとき、またはレイヤーのフィルタ効果があるときだけ pose.object_effects（その時刻のフィルタの並び）を置く。
+static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float, length: float, bands: Array = []) -> void:
+	var own: Variant = track.get("attached_effects", [])
+	var items: Array = own.duplicate() if own is Array else []
+	items.append_array(bands)
+	if items.is_empty():
 		return
 	var seed := hash(str(track.get("split_group", track.get("id", ""))))
 	var replaced := []
-	var nested := false
+	var nested := not bands.is_empty()
 	for item: Variant in items:
 		if not _enabled(item) or String(item.filter_name) not in TITLES:
 			replaced.append(item)
 			continue
-		var extra := _one(kind, item, pose, age, length, seed)
+		# レイヤーのフィルタ効果は自分の帯の時刻と長さ・乱数の種で動く。
+		var at: Variant = item.get("at")
+		var span: Variant = item.get("span")
+		var extra := _one(kind, item, pose, float(at) if at is float or at is int else age,
+			float(span) if span is float or span is int else length, int(item.get("seed", seed)))
 		replaced.append_array(extra)
 		nested = nested or not extra.is_empty()
 	if nested:

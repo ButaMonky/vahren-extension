@@ -28,7 +28,7 @@ static func apply(frame: Dictionary) -> void:
 			if not entry is Dictionary or not entry.get("track") is Dictionary or not entry.get("pose") is Dictionary \
 					or entry.has(MARK):
 				continue
-			var gain := factor(entry.track, age_of(entry, at))
+			var gain := factor(entry.track, age_of(entry, at), entry.pose.get("object_effects"))
 			if gain >= 1.0:
 				continue
 			var copy: Dictionary = entry.duplicate()
@@ -48,16 +48,22 @@ static func age_of(entry: Dictionary, at: float) -> float:
 
 
 # 帯に付いた有効な効果をすべて掛けた倍率（0〜1）。age は物が出てからの秒数。
-static func factor(track: Dictionary, age: float) -> float:
-	var items: Variant = track.get("attached_effects", [])
+# listed はその時刻のフィルタの並び（レイヤーのフィルタ効果を足したもの）。無ければ帯に付いた効果。
+# レイヤーのフィルタ効果は自分の帯の時刻（at）と長さ（span）で動く。
+static func factor(track: Dictionary, own_age: float, listed: Variant = null) -> float:
+	var items: Variant = listed if listed is Array else track.get("attached_effects", [])
 	if not items is Array:
 		return 1.0
 	var gain := 1.0
-	var length := object_length(track)
+	var own_length := object_length(track)
 	for item: Variant in items:
 		if not item is Dictionary or str(item.get("kind")) != Filters.EFFECT or typeof(item.get("enabled")) != TYPE_BOOL \
 				or not item.enabled or str(item.get("filter_name")) not in TITLES:
 			continue
+		var at: Variant = item.get("at")
+		var span: Variant = item.get("span")
+		var age := float(at) if at is float or at is int else own_age
+		var length := float(span) if span is float or span is int else own_length
 		match String(item.filter_name):
 			"フェード":
 				gain *= fade(Chain.number(item, "effect_57_01"), Chain.number(item, "effect_57_02"), age, length)
