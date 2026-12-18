@@ -5,6 +5,7 @@ const RectClip := preload("cutscene_preview_rectangular_clip.gd")
 const Orientation := preload("cutscene_preview_orientation_flip.gd")
 
 var pan := Vector2.ZERO
+var author_text_arrival: Callable
 
 
 func _stage_view() -> Transform2D:
@@ -22,6 +23,7 @@ func current_pan() -> Vector2:
 # 一時的な描画色で停止中の明るさ・コントラスト・彩度の変更を親の差分判定に渡す。
 # 作品や再生用の姿勢には書かず、対象があるときだけ下見の表示分を複製する。
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
+	_stamp_author_text_arrival(frame)
 	preload("cutscene_preview_fade.gd").apply(frame, shot, _inside_composition)
 	RectClip.stamp(frame, shot, _inside_composition)
 	Orientation.stamp(frame, shot, _inside_composition)
@@ -189,3 +191,20 @@ func _draw_orientation_flip(frame: Dictionary, view: Transform2D, camera: Transf
 	var light := 1.0 - clampf(float(pose.silhouette) / 100.0, 0.0, 1.0)
 	painter.draw_set_transform_matrix(placement * Orientation.reflection(draw_area, bits))
 	painter.draw_texture(texture, draw_area.position, Color(light, light, light, alpha))
+
+# 実ステージ向けの文字数だけを描画の差分判定より先に更新し、作品の本文や子画面には渡さない。
+func _stamp_author_text_arrival(frame: Dictionary) -> void:
+	if _inside_composition or not author_text_arrival.is_valid() or frame.pose.texts.is_empty():
+		return
+	var stamp: Dictionary = author_text_arrival.call(float(frame.time))
+	if stamp.is_empty():
+		return
+	for text: Dictionary in frame.pose.texts:
+		if text.id != stamp.id:
+			continue
+		var track: Dictionary = text.track
+		var fields: Dictionary = track.get("properties", {})
+		if fields.get("text", "") == stamp.body and float(fields.get("reveal_speed", 0.0)) == stamp.speed \
+				and float(track.start) == stamp.start and float(track.end) == stamp.end:
+			text.visible_characters = stamp.visible
+		return

@@ -2820,6 +2820,7 @@ func _ready() -> void:
 	var stage := preload("cutscene_preview_stage.gd").new()
 	stage.custom_minimum_size = Vector2(240, 145)
 	_canvas = preload("cutscene_preview_canvas.gd").new()
+	_canvas.author_text_arrival = _author_preview_text_arrival
 	_canvas.editor_backdrop = true
 	_canvas.tree_entered.connect(_watch_preview_window.bind(true))
 	_canvas.tree_exiting.connect(_watch_preview_window.bind(false))
@@ -12139,3 +12140,66 @@ func _number_input(value: float, minimum: float, maximum: float, callback: Calla
 		field.value_changed.connect(callback)
 	_watch_spin_edit(field)
 	return field
+
+# 作者の下見だけが、合流のため早く着いた本文の表示を一時的に保つ。
+var _author_text_wait_state := 0
+var _author_text_wait_index := -1
+var _author_text_wait_stamp := {}
+
+
+func _author_preview_text_arrival(at: float) -> Dictionary:
+	if not _playing:
+		_author_text_wait_state = 0
+		_author_text_wait_stamp = {}
+		return {}
+	if at != _preview_clock.t:
+		return {}
+	var state_id := _preview_clock.get_instance_id()
+	if state_id != _author_text_wait_state:
+		_author_text_wait_state = state_id
+		_author_text_wait_index = -1
+		_author_text_wait_stamp = {}
+	var index := _preview_clock.next_stop
+	if _preview_clock.waiting and index != _author_text_wait_index:
+		_author_text_wait_index = index
+		_author_text_wait_stamp = _author_preview_wait_entry(index)
+	if _author_text_wait_stamp.is_empty():
+		return {}
+	# 「続ける」と同じ時刻で文字を戻さず、自然な文字送りが追いついたら通常描画に任せる。
+	var active := _preview_clock.waiting and index == _author_text_wait_index
+	var just_released := not _preview_clock.waiting and index == _author_text_wait_index + 1
+	if (not active and not just_released) or at >= float(_author_text_wait_stamp.natural_time):
+		_author_text_wait_stamp = {}
+	return _author_text_wait_stamp
+
+
+func _author_preview_wait_entry(index: int) -> Dictionary:
+	if index < 0 or index >= _preview_markers.size():
+		return {}
+	var marker: Dictionary = _preview_markers[index]
+	if not marker.has("name") or marker.has("choice") or not marker.get("index") is int:
+		return {}
+	for track: Dictionary in shot.get("tracks", []):
+		if track.get("kind") != "text" or track.id != marker.get("text"):
+			continue
+		var boundary: int = marker.index
+		var points := Cuts.Message.text_stops(track)
+		if boundary < 0 or boundary >= points.size():
+			return {}
+		var point: Dictionary = points[boundary]
+		if not _author_preview_early_text_stop(marker, track, point):
+			return {}
+		var values: Dictionary = track.get("properties", {})
+		var body := String(values.get("text", ""))
+		var chars := int(point.chars)
+		var whole := int(Cuts.Message.reveal_text(body, 0.0).count)
+		return {"id": track.id, "body": body, "speed": float(values.get("reveal_speed", 0.0)),
+			"start": float(track.start), "end": float(track.end),
+			"natural_time": float(point.time), "visible": -1 if chars >= whole else chars}
+	return {}
+
+
+func _author_preview_early_text_stop(marker: Dictionary, track: Dictionary, point: Dictionary) -> bool:
+	var marker_time := float(marker.time)
+	var natural_time := float(point.time)
+	return marker_time >= float(track.start) and natural_time > marker_time and natural_time - marker_time < Clock.SAME_STOP
