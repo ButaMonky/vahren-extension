@@ -763,7 +763,7 @@ struct Unit {
 	int classic_slow_time = 0;         // 技中移動力の残りの回数（#1877、原作 +0x1E54C）。残っている間は歩く速さに classic_slow_per を掛ける
 	float classic_slow_per = 1.0f;     // 技中移動力の倍率（原作 +0x1E550）
 	int classic_charge = 0;            // 突撃の溜め（#1929、原作 +0x1868C）。32px 歩くごとに増える（先制の「歩いてきた」にも使う）
-	int classic_latch = -1;            // 前の刻みの隣の敵（原作 +0x1E570、先制の判定用。途中保存しない）
+	int classic_latch = -2;            // 前の刻みの隣の敵（原作 +0x1E570、先制の判定用）。−1＝いない、−2＝まだ見ていない（途中保存しないので、開き直した直後は先制しない）
 	float classic_charge_walk = 0;     // 突撃の溜め：次の1歩までに歩いた px
 	bool retreating = false;           // 逃げている（#1992、原作 +0x1867E）
 	Vec2 home;                         // 出た位置（#1992。逃げる先の陣営の真ん中を出すのに使う）
@@ -1208,7 +1208,7 @@ private:
 	int classic_adjacent_enemy(const Unit &u) const;
 	int classic_first_sword(const UnitType &t) const;
 	bool classic_first_check(Unit &u, const Squad &sq, const UnitType &t, bool afraid);
-	bool classic_first_fire(Unit &u, const UnitType &t);
+	bool classic_first_fire(Unit &u, const UnitType &t, const SkillCastGate &casts);
 	// 原作式の回復（段階3）。入口の部品が func heal の型ならその部品、そうでなければ nullptr。
 	bool classic_buff_target(const Unit &ally, int stat) const;
 	const ClassicPart *classic_heal_part(const UnitType &t) const;

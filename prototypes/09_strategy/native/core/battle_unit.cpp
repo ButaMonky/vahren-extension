@@ -300,10 +300,11 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	}
 	// 突撃（#1929、原作 0x545A57）：溜めがあれば、ほかの技より先に突撃を試す。撃てたらこの刻みはそれで終わり。
 	// 接敵したての先制（#2425、原作 0x57AD56〜0x57AEAD）：隣の敵を覚え直し、歩いてきて新しく出会ったかを決める（突撃より前）。
+	//   麻痺・吹き飛ばし・技の最中は上で戻るので覚え直さない（原作も吹き飛ばし・技の途中は 0x57AD56 より前で戻る）。
 	const bool first = classic_first_check(u, sq, t, afraid);
 	if (t.classic_charge >= 0 && tgt >= 0 && u.classic_charge > 0 && try_classic_charge(u, units[tgt])) return;
 	// 行動の回でない（ゲージが溜まっていない）刻みに先制の印が立てば、待たずに近接の技を出す（原作 0x57AED3 → 0x57BBA0）。
-	if (first && !action_round && classic_first_fire(u, t)) return;
+	if (first && !action_round && classic_first_fire(u, t, casts)) return;
 	// 新方式：移動の命令で歩いている間は行動しない（原作どおり。技を始めず、敵へ寄りもしない）。
 	if (vt_walking(u)) {
 		move_in_formation(u, sq, 1.0f);

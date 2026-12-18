@@ -42,3 +42,5 @@
 - 突撃の技（func charge）のふつうの戦闘側は 0x57E1D0（Unit_ExecuteActionRoute、呼び出し元は 0x57AECA だけ）。条件・溜めの減り方は簡易戦闘の 0x546A30 と同じ形（溜めの消費は h = max(1, height)）。違いは技を vf+0x80 で1回出すこと（+0x254 の倍率付き）と、即時ダメージの対象が +0x1E570 であること。Ex の突撃は今回は変えていない（残り）。
 - 組み込み：`rules.vt.first_strike`（既定 on）、兵種の `brave`（unit_stats.gd → VtStats.brave）、`battle_classic.cpp` の `classic_first_check`・`classic_first_fire`、`battle_unit.cpp` の呼び出し（突撃より前に印を決め、行動の回でない刻みに出す）。歩数は原作式の技の兵すべてで数えるようにした（以前は突撃の技を持つ兵だけ）。
 - 試験：新しい first_strike_test 8件成功。core_tests 成功14・失敗1（召喚の既存の失敗のみ）。Godot の check_classic_* ・check_vt* ・check_issue_1813_move_style は全部成功。
+- レビューの指摘への対応：先制はゲージだけを飛ばし、魔力・必殺技の回数・delay/gun_delay の待ち・台本の許可はふだんどおり見る。前の刻みを見ていない兵（開き直した直後、classic_latch = −2）は先制しない。吹き飛ばされている間は歩数を1刻みに1減らす（原作は1コマに1）。止まっている間は原作も歩数を変えないので、歩いた後に立ち止まった兵は「歩いてきた」ままになる（原作どおり）。first_strike_test は13件成功。
+- 乱数：CPU の近接型でない兵が新しく隣の敵に出会うたびに R(0,100) を1回引く（原作どおり）。既定で入るので、新方式の戦闘の乱数の並びは変わる（決定性は目標にしない方針のため、そのまま）。

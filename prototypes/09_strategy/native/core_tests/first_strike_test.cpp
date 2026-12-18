@@ -51,6 +51,7 @@ static void setup(Field &f, bool first_strike, bool ranged, int brave, bool cpu,
 	b.finish_setup();
 	b.units[f.me].classic_charge = walked;   // 歩いてきた歩数（原作 +0x1868C）
 	b.units[f.me].vt_action_gauge = b.units[f.me].vt_skill_gauge = 0.0f;   // ゲージは空（ふだんの技選びは来ない）
+	b.units[f.me].classic_latch = -1;   // 前の刻みは隣に敵がいなかった
 }
 
 static bool struck(const Battle &b, int me) {
@@ -97,6 +98,29 @@ int main() {
 		Field f; setup(f, true, true, 1000, false, 2);
 		f.b.step();
 		CHECK(!struck(f.b, f.me), "射撃型：人が動かす兵は先制しない（近接型だけ）");
+	}
+	{
+		Field f; setup(f, true, false, 50, true, 2);
+		f.b.units[f.me].classic_latch = -2;   // 開き直した直後（前の刻みを見ていない）
+		f.b.step();
+		CHECK(!struck(f.b, f.me), "開き直した直後は先制しない（前の刻みが分からない）");
+	}
+	{
+		Field f; setup(f, true, false, 50, true, 2);
+		const std::vector<uint8_t> saved = f.b.capture_checkpoint();
+		CHECK(f.b.restore_checkpoint(saved.data(), saved.size()), "途中保存から開き直せる");
+		f.b.units[f.me].vt_action_gauge = f.b.units[f.me].vt_skill_gauge = 0.0f;
+		f.b.step();
+		CHECK(!struck(f.b, f.me), "途中保存から開き直した最初の刻みは先制しない");
+	}
+	{
+		Field f; setup(f, true, false, 50, true, 5);
+		Unit &u = f.b.units[f.me];
+		u.classic_knock.left = 64.0f; u.classic_knock.speed = 1.0f; u.classic_knock.dir = Vec2(-1, 0);
+		f.b.has_classic_knocks = true;
+		f.b.step();
+		CHECK(f.b.units[f.me].classic_charge == 4, "吹き飛ばされている間は歩数が減る（1刻みに1）");
+		CHECK(!struck(f.b, f.me), "吹き飛ばされている間は先制しない");
 	}
 	std::printf(fails ? "失敗 %d\n" : "全部成功\n", fails);
 	return fails ? 1 : 0;
