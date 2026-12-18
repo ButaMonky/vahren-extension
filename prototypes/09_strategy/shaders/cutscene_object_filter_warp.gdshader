@@ -8,6 +8,9 @@
 // mode 4「ラスター」：行（vertical なら列）ごとに amplitude だけ横（縦）へ波打たせる。
 // mode 5「波紋」：center から広がる輪の波で、中心からの向きに絵をずらす。
 // mode 6「極座標変換」：絵の横を角度、縦を半径に置き換えて円にする。
+// mode 7「領域拡張」：kept（広げた後の範囲）の中に、shift だけずらした元の絵を置く。fill なら元の絵の端の色で埋める。
+// mode 8「インターレース解除」：物の画素の行で、field 0 は 1・3・5…行目、1 は 2・4・6…行目を残し、
+//   残さない行は上下の行の平均で埋める。2「二重化」は 1・3・5…行目をそれぞれ次の行へ写す。
 shader_type canvas_item;
 render_mode unshaded, blend_disabled;
 
@@ -44,6 +47,8 @@ uniform float inner = 0.0;
 uniform float outer = 1.0;
 uniform float turn = 0.0;
 uniform float swirl = 0.0;
+uniform bool fill = false;
+uniform int field = 0;
 
 bool within(vec2 q, vec2 lo, vec2 hi) {
 	return all(greaterThanEqual(q, lo)) && all(lessThanEqual(q, hi));
@@ -136,6 +141,33 @@ void fragment() {
 		float d = length(v);
 		vec2 out_dir = d > 0.0 ? v / d : vec2(0.0);
 		c = fetch(TEXTURE, q - out_dir * amplitude * ripple_wave(d), TEXTURE_PIXEL_SIZE);
+	} else if (mode == 7) {
+		if (!rect_known() || within(q, kept_min, kept_max)) {
+			vec2 p = q - shift;
+			if (fill && rect_known()) {
+				p = clamp(p, rect_min + 0.5, rect_max - 0.5);
+			}
+			c = fetch(TEXTURE, p, TEXTURE_PIXEL_SIZE);
+		}
+	} else if (mode == 8) {
+		if (!rect_known()) {
+			c = fetch(TEXTURE, q, TEXTURE_PIXEL_SIZE);
+		} else {
+			float rows = max(floor(size.y + 0.5), 1.0);
+			float row = clamp(floor(q.y - rect_min.y), 0.0, rows - 1.0);
+			float parity = mod(row, 2.0);
+			if (field == 2) {
+				c = fetch(TEXTURE, vec2(q.x, rect_min.y + row - parity + 0.5), TEXTURE_PIXEL_SIZE);
+			} else if (int(parity) == field) {
+				c = fetch(TEXTURE, vec2(q.x, rect_min.y + row + 0.5), TEXTURE_PIXEL_SIZE);
+			} else {
+				bool has_up = row >= 1.0;
+				bool has_down = row + 1.0 <= rows - 1.0;
+				vec4 up = fetch(TEXTURE, vec2(q.x, rect_min.y + row - 0.5), TEXTURE_PIXEL_SIZE);
+				vec4 down = fetch(TEXTURE, vec2(q.x, rect_min.y + row + 1.5), TEXTURE_PIXEL_SIZE);
+				c = has_up && has_down ? (up + down) * 0.5 : has_up ? up : has_down ? down : vec4(0.0);
+			}
+		}
 	} else {
 		vec2 v = q - middle;
 		float r = length(v);

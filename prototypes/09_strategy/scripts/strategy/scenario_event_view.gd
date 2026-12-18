@@ -10,7 +10,6 @@ signal abandoned  # 出撃できない戦闘場面から、勝敗を記録せず
 
 const Flow := preload("scenario_event.gd")
 const Canvas := preload("cutscene_canvas.gd")
-const StoryFadeCanvas := preload("cutscene_story_fade_canvas.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const WorldMapPreview := preload("scenario_world_map_preview.gd")
 const StrategyData := preload("strategy_data.gd")
@@ -80,7 +79,7 @@ var _has_messages := false
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	_canvas = Canvas.new() if preview else StoryFadeCanvas.new()
+	_canvas = Canvas.new()
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_canvas)
 	_dialogue_voice = AudioStreamPlayer.new()
