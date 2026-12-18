@@ -301,7 +301,12 @@ struct BattleCheckpoint {
 	template <class A> static void record(A &io, const Squad &v) { record_squad(io, v); }
 	template <class A> static void record(A &io, Squad &v) { record_squad(io, v); }
 	CHECKPOINT_RECORD(Battle::TerrainCell, v.ground, v.cover)
-	CHECKPOINT_RECORD(Battle::ClassicSummonOrder, v.caster, v.part, v.count, v.anchor, v.first_pick, v.due, v.chain)
+	template <class A, class T> static void record_summon_order(A &io, T &v) {
+		io(v.caster, v.part, v.count, v.anchor, v.first_pick, v.due, v.chain);
+		if (io.version >= 35) io(v.picks, v.spots);   // 発動の時に決めた兵種と場所
+	}
+	template <class A> static void record(A &io, const Battle::ClassicSummonOrder &v) { record_summon_order(io, v); }
+	template <class A> static void record(A &io, Battle::ClassicSummonOrder &v) { record_summon_order(io, v); }
 #undef CHECKPOINT_RECORD
 #undef CHECKPOINT_RECORD_V2
 #undef CHECKPOINT_CAST_RECORD
@@ -1007,8 +1012,12 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	// 召喚の光を待つ注文（#2243）も、呼び手・部品の番号が今の表の中か確かめる。
 	for (const ClassicSummonOrder &order : candidate.classic_summon_orders) {
 		if (order.caster < 0 || order.caster >= (int)candidate.units.size() || order.part < 0 ||
-				order.part >= (int)candidate.classic_book.parts.size() || order.count < 1) {
+				order.part >= (int)candidate.classic_book.parts.size() || order.count < 1 ||
+				order.picks.size() != order.spots.size() || (int)order.picks.size() > order.count) {
 			return false;
+		}
+		for (int pick : order.picks) {
+			if (pick < 0 || pick >= (int)candidate.types.size()) return false;
 		}
 	}
 	candidate.has_classic_slides = std::any_of(candidate.units.begin(), candidate.units.end(),

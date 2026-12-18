@@ -54,7 +54,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 	Vec2 unit_center_px(int unit) const override { return b.units[unit].pos * CLASSIC_PX; }
 	// 連鎖では親弾が決めた発生位置に出す。入口の射程判定・MP消費は繰り返さない。
 	// 弾更新中に units を拡張すると参照が無効になるので、配置は通常の召喚と同じ刻み末。
-	void summon_child(const ClassicShot &shot, const ClassicPart &part) override {
+	void summon_child(ClassicShot &shot, const ClassicPart &part) override {
 		if (!unit_alive(shot.owner) || (part.summon_type < 0 && part.summon_list.empty())) return;
 		Unit &caster = b.units[shot.owner];
 		if (caster.summon_source >= 0 && caster.classic_summon_level < 0.0f) return;
@@ -73,6 +73,10 @@ struct Battle::ClassicBridge : ClassicWorld {
 		order.part = shot.part;
 		order.first_pick = shot.order_cursor;
 		order.chain = true;
+		order.count = 1;
+		// 兵種と場所は今決める（原作 0x54F07A〜0x54F239）。光は決めた場所へ飛ぶ。
+		if (b.plan_classic_summon(order, caster.team) <= 0) return;
+		if (flash) shot.goal = order.spots[0] * CLASSIC_PX;
 		order.due = b.classic.frame_count + (flash ? classic_summon_flash_delay(part, shot.pos, shot.goal) : 0);
 		b.classic_summon_orders.push_back(order);
 		caster.classic_chain_summons++;
@@ -810,13 +814,79 @@ bool Battle::order_classic_summon(Unit &u, Unit *target, const UnitType &t, cons
 	// 召喚の光（#2243、原作 0x54E7B0・0x54F490）：呼び手から着く所へ飛び、着いて time のコマでユニットが出る。
 	// 原作は確保と配置の予約を発動の時にする（0x54F07A〜0x54F239）ので、数は今数え、出すのは光の時に合わせる。
 	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick - 1);
-	const Vec2 from = u.pos * CLASSIC_PX, to = order.anchor * CLASSIC_PX;
+	order.first_pick = 0;
+	const int placed_plan = plan_classic_summon(order, u.team);
+	if (placed_plan <= 0) return false;
+	order.count = placed_plan;
+	const Vec2 from = u.pos * CLASSIC_PX, to = order.spots[0] * CLASSIC_PX;
 	order.due = classic.frame_count + classic_summon_flash_delay(part, from, to);
 	ClassicBridge bridge(*this);
 	classic.spawn_summon_flash(classic_book, order.part, t.classic_skill, u.id, u.team, from, to, bridge);
 	classic_summon_orders.push_back(order);
-	u.classic_summons += count;
+	u.classic_summons += order.count;
 	return true;
+}
+
+bool Battle::classic_spot_free(Vec2 at, int team, int type) const {
+	const UnitType &t = types[type];
+	const int cell = in_map(at) ? cidx(at) : -1;
+	// 中心候補にも周囲候補と同じ敵門の制限を掛ける。
+	return cell >= 0 && walk[cell] != 2 &&
+			(t.fly || cell >= (int)gate_team.size() || gate_team[cell] < 0 || gate_team[cell] == team) &&
+			walkable(cell, t.fly ? 1 : (layer(t.mt) != nullptr ? t.mt : 0)) &&
+			!std::any_of(units.begin(), units.end(), [&](const Unit &o) {
+				const float r = o.radius + t.radius;
+				return o.alive && (o.pos - at).length_sq() < r * r;
+			});
+}
+
+// anchor が空いていればそこ、無ければ周りの候補[0]。taken は先に決めた場所（仮の占有）で、決めた場所を足す。
+Vec2 Battle::classic_pick_spot(Vec2 anchor, int team, int type, std::vector<std::pair<Vec2, float>> &taken, bool &found) const {
+	const float rad = types[type].radius;
+	const bool blocked = std::any_of(taken.begin(), taken.end(), [&](const std::pair<Vec2, float> &s) {
+		const float r = s.second + rad;
+		return (s.first - anchor).length_sq() < r * r;
+	});
+	found = true;
+	if (!blocked && classic_spot_free(anchor, team, type)) {
+		taken.push_back({anchor, rad});
+		return anchor;
+	}
+	std::vector<std::pair<Vec2, float>> more = taken;
+	if (summon_spots(anchor, team, types[type], 1, more) <= 0) {
+		found = false;
+		return anchor;
+	}
+	taken = more;
+	return more.back().first;
+}
+
+// 兵種（summon_type、無ければ summon_list から next_order なら順に、でなければ乱数）と置く場所を発動の時に決める。
+int Battle::plan_classic_summon(ClassicSummonOrder &order, int team) {
+	const ClassicPart &part = classic_book.parts[order.part];
+	order.picks.clear();
+	order.spots.clear();
+	std::vector<std::pair<Vec2, float>> taken;
+	// まだ出ていない他の注文の場所も仮の占有にする（同じ刻みの連鎖召喚が同じ場所を選ばないように）。
+	for (const ClassicSummonOrder &other : classic_summon_orders) {
+		for (size_t k = 0; k < other.spots.size() && k < other.picks.size(); k++) {
+			taken.push_back({other.spots[k], types[other.picks[k]].radius});
+		}
+	}
+	for (int i = 0; i < order.count; i++) {
+		int type = part.summon_type;
+		if (type < 0) {
+			const int n = (int)part.summon_list.size();
+			type = part.summon_list[part.next_order ? (order.first_pick + i) % n : std::min(n - 1, (int)(rng.randf() * (float)n))];
+		}
+		if (type < 0 || type >= (int)types.size()) continue;
+		bool found = false;
+		const Vec2 at = classic_pick_spot(order.anchor, team, type, taken, found);
+		if (!found) continue;
+		order.picks.push_back(type);
+		order.spots.push_back(at);
+	}
+	return (int)order.picks.size();
 }
 
 // 刻みの終わりに注文どおり出す。1回の注文で1つの部隊になる（先頭が隊長）。
@@ -825,6 +895,8 @@ void Battle::resolve_classic_summons() {
 	// 出す時（due）が来た注文だけ出す。残りは次の刻みへ（召喚の光がまだ着いていない、#2243）。
 	std::vector<ClassicSummonOrder> orders;
 	std::vector<ClassicSummonOrder> later;
+	// 弾が無いあいだはコマを数えないので、光が先に消えても注文が止まらないよう追いつく。
+	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick);
 	for (const ClassicSummonOrder &order : classic_summon_orders) (order.due <= classic.frame_count ? orders : later).push_back(order);
 	if (orders.empty()) return;
 	classic_summon_orders = std::move(later);
@@ -832,19 +904,7 @@ void Battle::resolve_classic_summons() {
 	for (const ClassicSummonOrder &order : orders) {
 		if (order.caster < 0 || order.caster >= (int)units.size() || !units[order.caster].alive) continue;
 		const ClassicPart &part = classic_book.parts[order.part];
-		std::vector<int> picks;
-		for (int i = 0; i < order.count; i++) {
-			int type = part.summon_type;
-			if (type < 0) {
-				const int n = (int)part.summon_list.size();
-				type = part.summon_list[part.next_order ? (order.first_pick + i) % n : std::min(n - 1, (int)(rng.randf() * (float)n))];
-			}
-			if (type >= 0 && type < (int)types.size()) picks.push_back(type);
-		}
-		if (picks.empty()) {
-			(order.chain ? units[order.caster].classic_chain_summons : units[order.caster].classic_summons) -= order.count;
-			continue;
-		}
+		const std::vector<int> &picks = order.picks;
 		const int caster = order.caster;
 		const int team = units[caster].team;
 		Squad summoned;
@@ -856,22 +916,13 @@ void Battle::resolve_classic_summons() {
 		squads.push_back(summoned);
 		const std::vector<Vec2> slots = formation((int)picks.size() - 1);
 		int placed = 0;
-		for (int type : picks) {
-			Vec2 at = order.anchor;
-			const std::vector<Vec2> spots = summon_positions_at(order.anchor, team, types[type], 1);
-			const int cell = in_map(at) ? cidx(at) : -1;
-			// 中心候補にも周囲候補と同じ敵門の制限を掛ける。
-			const bool free_here = cell >= 0 && walk[cell] != 2 &&
-					(types[type].fly || cell >= (int)gate_team.size() || gate_team[cell] < 0 || gate_team[cell] == team) &&
-					walkable(cell, types[type].fly ? 1 : (layer(types[type].mt) != nullptr ? types[type].mt : 0)) &&
-					!std::any_of(units.begin(), units.end(), [&](const Unit &o) {
-						const float r = o.radius + types[type].radius;
-						return o.alive && (o.pos - at).length_sq() < r * r;
-					});
-			if (!free_here) {
-				if (spots.empty()) continue;
-				at = spots[0];
-			}
+		for (size_t pi = 0; pi < picks.size(); pi++) {
+			const int type = picks[pi];
+			// 予約した場所へ。ふさがっていれば近くを探し直す。
+			std::vector<std::pair<Vec2, float>> none;
+			bool found = false;
+			const Vec2 at = classic_pick_spot(order.spots[pi], team, type, none, found);
+			if (!found) continue;
 			Squad &squad = squads.back();
 			const int unit = add_unit(squad, type, at, caster);
 			Unit &child = units[unit];

@@ -37,6 +37,7 @@
 | next_order と rush | rush の i 発目は一覧の i 番目を出す | `native/core/classic_core.cpp` の `spawn_part`（`order_cursor = i`） | #2101 |
 | 召喚の出る所 | 呼び手から目標の向きへ range（省略 96px）。簡易戦闘の処理だけは check があると目標の向こう側 32px | `native/core/battle_classic.cpp` の `order_classic_summon`（`reach`・`base`）。C++ なので CI で組み直す | #2114 |
 | 召喚の光（出る時） | 呼び手から着く所へ 20×20 で speed（0 なら 8px/コマ）で飛び、着いたら部品の w・h・a に変わる。ユニットは着いてから time のコマで出る。光は time + anime × anime_interval で消える | `native/core/classic_core.cpp` の `CLASSIC_SUMMON_FLASH_SPEED`・`CLASSIC_SUMMON_FLASH_SIZE`・`classic_summon_flash_delay`・`step_summon_flash`。C++ なので CI で組み直す | #2243 |
+| 召喚の兵種と場所 | 兵種と置く場所は発動の時に決める（原作の配置の予約）。光はその場所（最初の1体）へ飛ぶ。時が来て場所がふさがっていれば近くを探し直す | `native/core/battle_classic.cpp` の `plan_classic_summon`・`classic_pick_spot`。C++ なので CI で組み直す | #2243 |
 | 弾から出た召喚と個人の上限 | 正規兵のような弾から出る召喚は summon_max を見ず、数にも入れない（軍の数 btl_unitmax だけ見る）。直接の召喚だけが summon_max を使う | `native/core/battle_classic.cpp` の `summon_child`（`classic_chain_summons`） | #2243 |
 | 近接型と射撃型 | 最初の技の入口が func sword か forward なら近接型（敵へ寄る）。ほかは射撃型（近づかれると下がる） | `scripts/classic_skill.gd` の `melee_entry`（`scripts/combat_skill.gd` の `apply` が使う） | #2124 |
 | 近接の技（func sword）が届く隙間 | 原作の hand_range（作品の context の unit_hand_range）。この作品は 16px | `scripts/classic_skill.gd` の `SWORD_HAND_PX`（check も range も無い sword だけ） | #2124 |
