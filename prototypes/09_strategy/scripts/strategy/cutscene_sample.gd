@@ -1190,6 +1190,22 @@ static func camera_at(track: Dictionary, at: float) -> Dictionary:
 	return pose
 
 
+# 同じ動きの立ち絵を分割した右片は、台詞が指す元の帯と同じ顔を保つ。
+static func _dialogue_pose_expression(shot: Dictionary, track: Dictionary, faces: Dictionary) -> Variant:
+	var id: String = track.id
+	if faces.has(id):
+		return faces[id]
+	var origin_id := String(track.get("split_group", ""))
+	var source := String(track.get("source", ""))
+	if origin_id.is_empty() or not faces.has(origin_id) or source.get_extension().to_lower() != "json":
+		return null
+	for origin: Dictionary in shot.get("tracks", []):
+		if origin.id == origin_id and origin.kind == "portrait" and origin.get("split_group", "") == origin_id \
+				and origin.get("source", "") == source:
+			return faces[origin_id]
+	return null
+
+
 static func sample(shot: Dictionary, time: float, include_trails := true, origins: BoneEmitters.Origins = null, clock := {}) -> Dictionary:
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
@@ -1264,8 +1280,10 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				captures.append({"id":track.id, "pose":pose, "source":source, "track":track})
 			continue
 		Refs.apply(shot, track, pose, position, clock)
-		if kind == "portrait" and expressions.has(track.id):
-			pose.expression = expressions[track.id]
+		if kind == "portrait":
+			var face: Variant = _dialogue_pose_expression(shot, track, expressions)
+			if face != null:
+				pose.expression = face
 		# 標準描画で足りない変形（中心・X/Y軸回転・縦横比・Z など）は、元の位置と変形を残したまま行列で重ねる。
 		# カメラ制御の対象では、Z は 2D の拡大ではなくカメラから見た奥行きに使う。
 		var lens := {} if cameras.is_empty() else camera_effect(shot, track, cameras)

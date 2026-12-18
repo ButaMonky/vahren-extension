@@ -55,6 +55,7 @@
 | 軍の作戦：CPU の部隊は陣営の作戦で狙う敵の部隊を決める（1＝戦力最大/最小に集中、2＝近い順に分散、3＝兵が1人で追う）。開戦時に原作が待つ条件（回復中の兵がいる間）は省いた | 原作 0x44AE70・0x44B240・0x44BBB0・0x44CD70（研究 REF_BATTLE_AI_MORALE §Z・§AD〜§AF） | 決まり `rules.vt.army_tactics`・`army_battlemode`・`army_mode_coe`・`army_chargemode`・`army_attackmode`・`army_raidback`・`army_kosen`、`native/core/battle_army_tactics.cpp` | #2425 |
 | 軍の作戦・全軍の撤退の見直しの間隔 | 原作 200 コマ、context の unit_keep_form が on なら 400（0x44790A〜0x44792B） | 決まり `rules.vt.army_review_frames`（既定 200。以前は仮の 320） | #2425 |
 | 原作の動きの部隊の見直し・まとまりの確認のコマ | 1 秒のコマの数 `rules.vt.frames_per_sec` で刻みに直す（以前は 100 で固定） | `native/core/battle_core.h` の `classic_ticks` | #2425 |
+| 軍の作戦の部隊の進み方：命令の時に狙いの位置へ隊列の枠を作り、兵それぞれが自分の枠まで自分の道・自分の速さで歩く。着いた後は次の命令まで待つ。枠の形は今の隊列（隊長が前）のまま | 原作 0x569730 → 0x5699C0 → 0x5769B0（列の数は √人数、breast_width。§22.5・§AH） | `native/core/battle_army_tactics.cpp` の `army_march`、`battle_move_style.cpp` の `move_classic` | #2425 |
 | 投げる弾（throw・arc）の絵を、画面の上の進む向き（高さを含む）へ毎コマ向ける | 原作 0x54C0B0〜0x54C12C（rotate が 0 のとき） | `native/core/classic_core.cpp` の `classic_shot_climb`、`scripts/classic_shot_looks.gd` の `throw_heading` | #2187 |
 | homing を真偽で書いた部品は true＝on（180 度）・false＝off（0）として読む | 原作の on/off（0x59B2FB） | `scripts/classic_skill.gd` の `native_part`（HOMING_WORDS） | #2194 |
 | 速さのある回復は弾として選んだ味方へ飛ばし、その味方に当たった時に回復する（speed 0 はすぐ回復） | 原作の回復の弾（0x551490） | `native/core/battle_classic.cpp` の `resolve_classic_heal`・`victims` | #2198 |
