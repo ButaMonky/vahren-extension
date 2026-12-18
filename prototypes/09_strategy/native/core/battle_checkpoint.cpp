@@ -246,7 +246,8 @@ struct BattleCheckpoint {
 	CHECKPOINT_CAST_RECORD(AreaBurstState, v.start_tick, v.impact_tick, v.center, v.radius, v.pulse_index)
 	CHECKPOINT_RECORD(CastProfileCursor, v.profile, v.fields, v.terminals, v.chains)
 	// 動き方の型（#1813）。版35の欄（版を上げない。作者の方針 2026-12-13）。
-	CHECKPOINT_RECORD(UnitMoveState, v.chase, v.escape, v.woke, v.escape_to)
+	// cav_stop・hit_frames・engage は cavalry_range（#2425）。版35の欄に足しただけ（版は上げない）。
+	CHECKPOINT_RECORD(UnitMoveState, v.chase, v.escape, v.woke, v.escape_to, v.cav_stop, v.hit_frames, v.engage, v.cav_walk)
 	CHECKPOINT_RECORD(SquadMoveState, v.style, v.keep_form, v.target, v.delay, v.timer, v.form_timer, v.regroup)
 	template <class A, class T> static void record_unit(A &io, T &v) {
 		io(v.volley, v.strike, v.area_burst, v.summon_source, v.summon_alive,
@@ -301,7 +302,12 @@ struct BattleCheckpoint {
 	template <class A> static void record(A &io, const Squad &v) { record_squad(io, v); }
 	template <class A> static void record(A &io, Squad &v) { record_squad(io, v); }
 	CHECKPOINT_RECORD(Battle::TerrainCell, v.ground, v.cover)
-	CHECKPOINT_RECORD(Battle::ClassicSummonOrder, v.caster, v.part, v.count, v.anchor, v.first_pick, v.due, v.chain)
+	template <class A, class T> static void record_summon_order(A &io, T &v) {
+		io(v.caster, v.part, v.count, v.anchor, v.first_pick, v.due, v.chain);
+		if (io.version >= 35) io(v.picks, v.spots);   // 発動の時に決めた兵種と場所
+	}
+	template <class A> static void record(A &io, const Battle::ClassicSummonOrder &v) { record_summon_order(io, v); }
+	template <class A> static void record(A &io, Battle::ClassicSummonOrder &v) { record_summon_order(io, v); }
 #undef CHECKPOINT_RECORD
 #undef CHECKPOINT_RECORD_V2
 #undef CHECKPOINT_CAST_RECORD
@@ -324,6 +330,9 @@ struct BattleCheckpoint {
 		}
 		if (io.version >= 34) io(b.classic_lua_graphs, b.classic_lua_parts);
 		if (io.version >= 35) io(b.classic_summon_orders);   // 召喚の光が着くのを待つ注文（#2243）
+		// 軍の印の元になる最初の自軍の戦力（cavalry_range、#2425）。版35の末尾に足しただけ（版は上げない）。
+		//   これが無い古い版35の保存は、読む量が足りず「読めない」で失敗する（残りバイトの検査）。
+		if (io.version >= 35) io(b.army_cav_base);
 	}
 
 	struct Writer {
@@ -462,7 +471,8 @@ struct BattleCheckpoint {
 				|| b.winner < -1 || b.winner > 2 || b.rules.tick_rate < 1
 				|| b.rules.tick_rate > 1000 || b.rules.retarget_interval_ticks < 1
 				|| b.deadline_override < -1 || b.deadline_override > std::max(b.rules.time_limit_ticks, 3600 * b.rules.tick_rate)
-				|| (b.rng.inc & 1) == 0 || b.extra.size() > 40) return false;   // 追加の動き方は 40 まで（#1940、battle_sim.gd の MAX_MOVE_TYPES）
+				|| (b.rng.inc & 1) == 0 || b.extra.size() > 40) return false;
+		for (float base : b.army_cav_base) if (!std::isfinite(base) || base < 0.0f) return false;   // 追加の動き方は 40 まで（#1940、battle_sim.gd の MAX_MOVE_TYPES）
 		const size_t cells = static_cast<size_t>(b.W) * b.H;
 		auto grid = [cells](const auto &values) { return values.size() == cells; };
 		auto optional_grid = [&](const auto &values) { return values.empty() || grid(values); };
@@ -1007,8 +1017,12 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	// 召喚の光を待つ注文（#2243）も、呼び手・部品の番号が今の表の中か確かめる。
 	for (const ClassicSummonOrder &order : candidate.classic_summon_orders) {
 		if (order.caster < 0 || order.caster >= (int)candidate.units.size() || order.part < 0 ||
-				order.part >= (int)candidate.classic_book.parts.size() || order.count < 1) {
+				order.part >= (int)candidate.classic_book.parts.size() || order.count < 1 ||
+				order.picks.size() != order.spots.size() || (int)order.picks.size() > order.count) {
 			return false;
+		}
+		for (int pick : order.picks) {
+			if (pick < 0 || pick >= (int)candidate.types.size()) return false;
 		}
 	}
 	candidate.has_classic_slides = std::any_of(candidate.units.begin(), candidate.units.end(),

@@ -1,4 +1,4 @@
-# #1650限定。既存コントラスト欄で変えた値を同じ時刻の画素で検査する。
+# #1650限定。既存コントラスト欄で変えた値を同じ時刻の画素で検査する（編集下見と共有の再生Canvasの両方）。
 extends "res://tests/editor_issue_1650_preview_solid_brightness.gd"
 
 const CONTRAST := "filter_00_02"
@@ -10,8 +10,10 @@ const CONTRAST_GOLDEN := {
 	"150": [Color8(74,44,38),Color8(236,176,146)],
 	"200": [Color8(76,40,36),Color8(238,172,144)],
 	"125.25": [Color8(69,46,43),Color8(231,178,151)],
-	"ordered": [Color8(67,58,61),Color8(229,190,169)],
-	"brightness": [Color8(76,60,54),Color8(238,192,162)],
+	# 明るさ150で1を超えた赤は「飽和する」（既定）で一度1に止まり、その後にコントラスト50がかかる。
+	"ordered": [Color8(60,58,61),Color8(222,190,169)],
+	# 「飽和する」を外すと途中で止めないため、1.224 の赤がコントラストで 0.862 に戻る。
+	"unclamped": [Color8(67,58,61),Color8(229,190,169)],
 }
 
 
@@ -24,7 +26,7 @@ func _edit_number(key: String, value: float) -> bool:
 	return true
 
 
-# 実エディター側にだけ適用されることを、別の文書参照を渡した共有Canvasと比較する。
+# 別の文書参照を渡した共有Canvas（ゲーム内の再生と同じ）にも同じ色が出ることを比較する。
 func _state(label: String, model: Dictionary, golden: String, position: int, total: int) -> void:
 	var control_document: Dictionary = host.shot.duplicate(true)
 	other.present(control_document)
@@ -41,7 +43,7 @@ func _state(label: String, model: Dictionary, golden: String, position: int, tot
 	_check(host.selected == 2 and host.time == 1.0 and host._canvas.seconds == 1.0 \
 		and not host._playing and host._canvas._playing.is_empty() and other._playing.is_empty(),
 		label+" 同時刻・選択・停止を維持")
-	_probe(other,label+" 共有",100)
+	_probe_colors(other,label+" 共有",CONTRAST_GOLDEN[golden])
 	var view: Viewport = host._canvas.get_viewport()
 	var screen := view.get_texture().get_image()
 	var logical := Vector2(view.get_visible_rect().size)
@@ -157,7 +159,7 @@ func _exercise() -> void:
 		and host._canvas._figure_renderer._pixels == retained,
 		"数値変更は既にある形を利用し、保持画像と画素数を増やさない")
 
-	# 非対象の色空間の間は既存の明るさを維持し、新しい処理へ流さない。
+	# 明るさ・コントラストは RGB でかけるため、色空間（YUV / OKLAB）では変わらない。
 	var test_combination := zero.duplicate(true)
 	test_combination.tracks[2].attached_effects[0].properties[BRIGHTNESS] = 150.0
 	test_combination.tracks[2].attached_effects[0].properties[CONTRAST] = 50.0
@@ -169,7 +171,7 @@ func _exercise() -> void:
 		return
 	picker.item_selected.emit(1)
 	test_combination.tracks[2].attached_effects[0].filter_options["色空間"] = "OKLAB"
-	await _state("非既定色空間は従来の明るさのみ",test_combination,"brightness",position+3,position+3)
+	await _state("OKLABでも明るさとコントラストは同じ",test_combination,"ordered",position+3,position+3)
 
 	picker.item_selected.emit(0)
 	var saturation := host._fields.find_child("StoryFilter_attached_0_飽和する",true,false) as BaseButton
@@ -179,7 +181,7 @@ func _exercise() -> void:
 	saturation.button_pressed = false
 	test_combination.tracks[2].attached_effects[0].filter_options["色空間"] = "YUV"
 	test_combination.tracks[2].attached_effects[0].filter_options["飽和する"] = false
-	await _state("飽和設定は実装対象外",test_combination,"brightness",position+5,position+5)
+	await _state("飽和するを外すと途中で止めない",test_combination,"unclamped",position+5,position+5)
 
 
 func _run() -> void:

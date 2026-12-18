@@ -518,6 +518,8 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	double t1 = now_us();
 	// ②a 軍の作戦（rules.vt.army_tactics、battle_army_tactics.cpp）：陣営ごとに、CPU の部隊が狙う敵の部隊を決める
 	if (rules.vt.army_tactics) update_army_tactics();
+	// ②b 騎兵などの距離を保つ動きを、陣営ごとに今使うか決める（rules.vt.cavalry_range、battle_move_style.cpp）
+	if (rules.vt.cavalry_range) update_army_cavalry();
 	// ② 部隊の作戦＝CPU の判断（battle_squad_ai.cpp・battle_move_style.cpp）
 	for (Squad &sq : squads) {
 		if (sq.alive) {
@@ -531,7 +533,14 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	for (Unit &u : units) {
 		if (u.alive) {
 			const Vec2 before=u.pos;
+			// 撃たれてからの残り（cavalry_range、原作 +0x1E55C）：正の間、1 刻みの分のコマを減らす。
+			if (u.mv.hit_frames > 0.0f) u.mv.hit_frames = std::max(0.0f, u.mv.hit_frames - classic_frames_per_tick());
 			update_unit(u, casts);
+			// 命令で歩き出した騎兵などの、立ち止まれるまでの残り（cavalry_range）。歩けないときも 2 秒で区切る。
+			if (u.mv.cav_walk > 0.0f) {
+				const float walked = std::max(u.pos.distance_to(before), 0.5f / (float)std::max(1, rules.tick_rate));
+				u.mv.cav_walk = std::max(0.0f, u.mv.cav_walk - walked);
+			}
 			if (classic_counts_steps(types[u.type])) classic_charge_walked(u, before);
 			if (u.fly && in_map(u.pos) && walk[cidx(u.pos)]==2 && (u.pos-before).length_sq()<1e-12f) u.pos=landing(u.pos,u.mt);
 		} else if (u.defeat_anchor && (u.volley.active() || !scripted_casts.empty())) {
