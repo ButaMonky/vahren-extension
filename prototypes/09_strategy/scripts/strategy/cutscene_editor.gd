@@ -39,6 +39,7 @@ const CameraGuide := preload("cutscene_camera_guide.gd")
 const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd")
 const Waveform := preload("cutscene_waveform.gd")
 const WavPrepared := preload("cutscene_wav_drop_prepared.gd")
+const WavColdPreview := preload("cutscene_wav_preview_playback_prepare.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
 const ObjectGuide := preload("cutscene_object_guide.gd")
@@ -3815,6 +3816,7 @@ func seek_text(text: String) -> bool:
 
 
 func pause() -> void:
+	WavColdPreview.lane().cancel(get_instance_id())
 	if _playing:
 		_set_playing(false)
 		_render_time()
@@ -3905,6 +3907,8 @@ func _play_stop() -> void:
 
 
 func _toggle() -> void:
+	if WavColdPreview.lane().consume_press(self):
+		return
 	if _playing and _preview_clock.waiting:
 		_release_preview_wait()
 		_process(0.0)
@@ -3915,8 +3919,59 @@ func _toggle() -> void:
 		pause()
 		ObjectSelection.follow(self, time)
 		return
+	var track := _wav_cold_preview_track()
+	if not track.is_empty():
+		var key := Rig.image_path(Canvas.SOURCE_BASE, String(track.source))
+		if not _canvas._sounds.has(key):
+			var meta := WavColdPreview.admission(key)
+			if not meta.is_empty() and Cuts._media_time(track, time) < float(meta.seconds):
+				var context := {"shot": shot, "clock": _preview_clock, "at": time, "track": track.duplicate(true),
+					"canvas": _canvas.get_instance_id(), "window": _canvas.get_window().get_instance_id(), "key": key}
+				WavColdPreview.lane().begin(self, _canvas, context, meta)
+				return
+	_start_preview_playback_now()
+
+
+func _start_preview_playback_now() -> void:
 	_set_playing(true)
 	_render_time()
+
+
+func _wav_cold_preview_track() -> Dictionary:
+	if not is_visible_in_tree() or _playing or _canvas == null or _canvas.get_window() == null \
+			or _media_import_thread != null or not _preview_stops.is_empty() \
+			or not _preview_hidden_ids.is_empty() or not _preview_muted_ids.is_empty() or not _preview_solo_id.is_empty():
+		return {}
+	var found := {}
+	for track: Dictionary in shot.get("tracks", []):
+		var kind: String = track.get("kind", "")
+		if kind in [Cuts.COMPOSITION, Cuts.FRAME_CLIP, "video", "message_window", "audio_buffer"] \
+				or track.has("voice") or track.has("clear_audio_buffer"):
+			return {}
+		if kind != "audio":
+			continue
+		if not found.is_empty() or track.get("audio_effects", []) != [] or track.get("loop", false) \
+				or not track.get("source") is String or String(track.source).is_empty():
+			return {}
+		found = track
+	if found.is_empty() or time < float(found.start) or time >= float(found.end) or Cuts._media_time(found, time) < 0.0:
+		return {}
+	return found
+
+
+func _wav_cold_preview_current(context: Dictionary) -> bool:
+	return is_same(context.shot, shot) and is_same(context.clock, _preview_clock) and context.at == time \
+		and not _wav_cold_preview_track().is_empty() and context.track == _wav_cold_preview_track() \
+		and context.canvas == _canvas.get_instance_id() and context.window == _canvas.get_window().get_instance_id()
+
+
+func _wav_cold_preview_resume(context: Dictionary, meta: Dictionary, ready: Dictionary) -> void:
+	var key: String = context.key
+	if not _canvas._sounds.has(key) and not ready.is_empty() \
+			and String(ready.source) == String(meta.source) and int(ready.size) == int(meta.size) \
+			and int(ready.mtime) == int(meta.mtime) and WavPrepared.new().matches_source(key, ready):
+		_canvas._sounds[key] = ready.stream
+	_start_preview_playback_now()
 
 
 func _set_playing(enabled: bool) -> void:
@@ -10560,7 +10615,16 @@ func _refresh_audio_source_end() -> void:
 		return
 	var track := _current()
 	_feed_wav_preview(track)
-	var length: float = _canvas.audio_source_length(String(track.get("source", "")))
+	var source := String(track.get("source", ""))
+	var key := Rig.image_path(Canvas.SOURCE_BASE, source)
+	var hint: Variant = null if source.is_empty() or _canvas._sounds.has(key) else WavColdPreview.lane().length_hint(
+		self, key, _refresh_audio_source_end)
+	if hint != null and float(hint) < 0.0:
+		_audio_source_end_at = -1.0
+		_audio_source_end_info.text = ""
+		_audio_source_end_jump.disabled = true
+		return
+	var length: float = _canvas.audio_source_length(source) if hint == null else float(hint)
 	_audio_source_end_at = -1.0
 	_audio_source_end_jump.disabled = true
 	if length <= 0.0:
