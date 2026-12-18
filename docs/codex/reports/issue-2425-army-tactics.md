@@ -36,3 +36,9 @@
 - 作戦 3 の射撃の兵が隊列の道を歩き続ける：1人で追い始めたら隊列の道を捨てる。
 - 試験を追加（army_tactics_test）：着いたら待つ印が付き、その場で待つ／壁の向こうの枠へは歩かず隊列に付いて行く。
 - 試験：core_tests 成功13・失敗1（召喚の既存の失敗のみ）。Godot：check_issue_1813_move_style 25/0、check_issue_1992_retreat 4/0、check_retreat_destinations 59/0、check_classic_frames_per_sec 5/0、check_classic_heal 7/0。
+
+## ③ ふつうの戦闘の突撃（接敵したての先制）
+- 解析：原作のふつうの戦闘の兵の更新（Unit_UpdateBattleFrame 0x57AA00）は、毎コマ隣の敵（+0x1E570）を確かめ、歩いてきた（+0x1868C > 0）兵が前のコマは隣に敵がいなかったのに今いるなら「先制」の印を立てる（0x57AD56〜0x57AEAD）。近接型（区分 +0x1A4 = 0）はいつも、ほかの区分は sword の技を持ち（+0x134）R(0,100) < brave（+0x18600、0x585430 で読む、既定 50）のときだけ。行動のゲージがまだの間にこの印が立つと、0x57BBA0 が技の一覧から special なしの sword を探して即座に出す。人が動かす兵（0x571A40 が真）は、選んでいる技が sword のとき。
+- 突撃の技（func charge）のふつうの戦闘側は 0x57E1D0（Unit_ExecuteActionRoute、呼び出し元は 0x57AECA だけ）。条件・溜めの減り方は簡易戦闘の 0x546A30 と同じ形（溜めの消費は h = max(1, height)）。違いは技を vf+0x80 で1回出すこと（+0x254 の倍率付き）と、即時ダメージの対象が +0x1E570 であること。Ex の突撃は今回は変えていない（残り）。
+- 組み込み：`rules.vt.first_strike`（既定 on）、兵種の `brave`（unit_stats.gd → VtStats.brave）、`battle_classic.cpp` の `classic_first_check`・`classic_first_fire`、`battle_unit.cpp` の呼び出し（突撃より前に印を決め、行動の回でない刻みに出す）。歩数は原作式の技の兵すべてで数えるようにした（以前は突撃の技を持つ兵だけ）。
+- 試験：新しい first_strike_test 8件成功。core_tests 成功14・失敗1（召喚の既存の失敗のみ）。Godot の check_classic_* ・check_vt* ・check_issue_1813_move_style は全部成功。

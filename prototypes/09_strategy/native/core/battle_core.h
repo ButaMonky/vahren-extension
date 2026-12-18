@@ -393,6 +393,8 @@ struct VtStats {
 	std::vector<int8_t> add_kind;
 	std::vector<int> add_attr;            // add_kind と同じ長さ。-1 = 属性なし（耐性は既定の 5）
 	float add_per = 100;
+	// 勇敢さ（原作 brave、Unit +0x18600、0x571B70 → 0x585430、書いていなければ 50）。接敵したての先制（#2425）の確率 %。
+	int brave = 50;
 	// 吹き飛ばしの耐性（#1892、原作 no_knock、Unit +0x1E4DC）。技の knock_power との乱数の勝負に使う。on は 1000000。
 	int no_knock = 0;
 	// 吸血で戻せる体力の上限（#1894、原作 heal_max、Unit +0xD8）：最大体力 × heal_max%。0 は最大体力、負は戻らない。
@@ -692,6 +694,9 @@ struct Rules {
 		//   3＝部隊の狙いを外し、兵が1人ずつ敵を追う。0 は開戦直後（最初の見直しで 1 か 2 になる）。
 		//   数は原作の context と同じ名前（btl_battlemode・btl_mode_coe・btl_chargemode・btl_attackmode・btl_raidback。既定は原作の既定）。
 		bool army_tactics = false;
+		// 接敵したての先制（#2425、原作 0x57AD56〜0x57AEAD → 0x57BBA0）：歩いてきた兵が隣の敵に新しく出会ったら、
+		//   行動のゲージを待たずに近接の技で斬りかかる。原作式の技の兵だけ（battle_classic.cpp の classic_first_strike）。
+		bool first_strike = true;
 		float army_battlemode = 100.0f, army_mode_coe = 33.0f, army_chargemode = 25.0f, army_attackmode = 100.0f;
 		float army_raidback = 50.0f;
 	} vt;
@@ -757,7 +762,8 @@ struct Unit {
 	int classic_wait = 0;              // delay の待ちの残りの回数（#1862）。残っている間はどの技も使わない
 	int classic_slow_time = 0;         // 技中移動力の残りの回数（#1877、原作 +0x1E54C）。残っている間は歩く速さに classic_slow_per を掛ける
 	float classic_slow_per = 1.0f;     // 技中移動力の倍率（原作 +0x1E550）
-	int classic_charge = 0;            // 突撃の溜め（#1929、原作 +0x1868C）。32px 歩くごとに増える
+	int classic_charge = 0;            // 突撃の溜め（#1929、原作 +0x1868C）。32px 歩くごとに増える（先制の「歩いてきた」にも使う）
+	int classic_latch = -1;            // 前の刻みの隣の敵（原作 +0x1E570、先制の判定用。途中保存しない）
 	float classic_charge_walk = 0;     // 突撃の溜め：次の1歩までに歩いた px
 	bool retreating = false;           // 逃げている（#1992、原作 +0x1867E）
 	Vec2 home;                         // 出た位置（#1992。逃げる先の陣営の真ん中を出すのに使う）
@@ -1198,6 +1204,11 @@ private:
 	float army_strength_of(const Unit &u) const;
 	Vec2 retreat_goal(const Unit &u) const;
 	bool try_classic_charge(Unit &u, Unit &target);
+	bool classic_counts_steps(const UnitType &t) const;
+	int classic_adjacent_enemy(const Unit &u) const;
+	int classic_first_sword(const UnitType &t) const;
+	bool classic_first_check(Unit &u, const Squad &sq, const UnitType &t, bool afraid);
+	bool classic_first_fire(Unit &u, const UnitType &t);
 	// 原作式の回復（段階3）。入口の部品が func heal の型ならその部品、そうでなければ nullptr。
 	bool classic_buff_target(const Unit &ally, int stat) const;
 	const ClassicPart *classic_heal_part(const UnitType &t) const;
