@@ -10,8 +10,8 @@ vec3 to_srgb(vec3 c) {
 	return mix(c * 12.92, 1.055 * pow(positive, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
 }
 
-vec3 to_space(vec3 c, int space) {
-	if (space == 1) {
+vec3 to_space(vec3 c, int which) {
+	if (which == 1) {
 		vec3 l = to_linear(c);
 		vec3 lms = vec3(
 			0.4122214708 * l.r + 0.5363325363 * l.g + 0.0514459929 * l.b,
@@ -27,8 +27,8 @@ vec3 to_space(vec3 c, int space) {
 	return vec3(y, (c.b - y) * 0.564, (c.r - y) * 0.713);
 }
 
-vec3 from_space(vec3 v, int space) {
-	if (space == 1) {
+vec3 from_space(vec3 v, int which) {
+	if (which == 1) {
 		vec3 lms = vec3(
 			v.x + 0.3963377774 * v.y + 0.2158037573 * v.z,
 			v.x - 0.1055613458 * v.y - 0.0638541728 * v.z,
