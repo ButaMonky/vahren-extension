@@ -1,5 +1,5 @@
 // 「レンズブラー」（AviUtl2）。形状の中を一様に読んで平均し、明るい点ほど重くして玉ボケのように光らせる。
-// shape：0 円、1 四角形、2 三角形、3 五角形、4 六角形、5 星型、6 ハート、7 背景（円と同じ）。
+// shape：0 円、1 四角形、2 三角形、3 五角形、4 六角形、5 星型、6 ハート、7 背景（範囲いっぱいの正方形。円を外から囲む大きさ）。
 shader_type canvas_item;
 render_mode unshaded, blend_disabled;
 
@@ -20,6 +20,9 @@ float edge(float a) {
 	if (shape == 5) {
 		float local = abs(mod(a + PI * 0.5, 2.0 * PI / 5.0) - PI / 5.0) / (PI / 5.0);
 		return mix(1.0, 0.45, local);
+	}
+	if (shape == 7) {
+		return 1.0 / max(abs(cos(a)), abs(sin(a)));
 	}
 	if (shape == 6) {
 		float t = a + PI * 0.5;

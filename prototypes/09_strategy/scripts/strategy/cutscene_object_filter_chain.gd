@@ -35,7 +35,9 @@ const CustomDraw := preload("cutscene_custom_draw.gd")
 # 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
-const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
+# 画面外から登場で数が2以上のときの写し（中身は copy_offsets、物の画素）。
+const ENTRY_COPIES := "画面外から登場(写し)"
+const COPY_TITLES := [ENTRY_COPIES, "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
 	"簡易変形(カメラ制御)", "オブジェクト分割", "粒子化", CustomDraw.TITLE]
 # 粒子化で1つの物を分ける粒の数のめやす（多すぎると重いので、大きな物は粒を大きくする）。
 const PARTICLE_COUNT := 6000.0
@@ -97,6 +99,7 @@ const SHAPED := {
 	"図形で隠す(放射)(シーンチェンジ)": SCENE,
 	"砕け散る(シーンチェンジ)": SCENE,
 	"円形配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	ENTRY_COPIES: preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"ランダム配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"砕け散る": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"メッシュ変形": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
@@ -125,7 +128,7 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
-	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
+	"簡易変形", ENTRY_COPIES, "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
 	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE, "ノイズ(仮想バッファ)", OFFSCREEN, "粒子化", CustomDraw.TITLE]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
@@ -624,7 +627,8 @@ func _spread(role: String, item: Dictionary, basis: Transform2D) -> Dictionary:
 			var axis: Vector2 = flat.x if role == "blur_x" else flat.y
 			var r: float = reach.x if role == "blur_x" else reach.y
 			return {"direction": axis.normalized() if axis.length() > 0.0 else Vector2.RIGHT, "radius": r * axis.length(),
-				"light": n.call("filter_11_03") if title == "ぼかし" else 0.0}
+				"light": n.call("filter_11_03") if title == "ぼかし" else 0.0,
+				"halo": n.call("filter_17_04") / 20.0 if title == "発光" else 0.0}
 		"border":
 			var parameters := _space(basis)
 			parameters.merge({"mode": 1 if bool(option(item, "透明度の境界をぼかす")) else 0,
@@ -812,7 +816,8 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			var speed: float = n.call("filter_22_06")
 			parameters.merge({"mode": 5, "center": _rect_now.get_center() + Vector2(n.call("filter_22_01"), n.call("filter_22_02")),
 				"amplitude": n.call("filter_22_05") * 0.5, "wavelength": maxf(n.call("filter_22_04") * 2.0, 1.0),
-				"front": speed * _age(item), "spreading": speed > 0.0, "ripples": maxf(n.call("filter_22_07"), 0.0),
+				"front": speed * _age(item), "spreading": speed > 0.0 and not bool(item.get("ripple_filled", false)),
+				"ripples": maxf(n.call("filter_22_07"), 0.0),
 				"gap": maxf(n.call("filter_22_08"), 0.0), "swell": maxf(n.call("filter_22_09"), 0.0)})
 		"極座標変換":
 			var ring := _polar_radii(item, _rect_now)
@@ -963,7 +968,10 @@ static func _figure_wipe(item: Dictionary, t: float, stage: Vector2) -> Dictiona
 static func _copies(item: Dictionary, basis: Transform2D, surface: Vector2, age: float) -> Array:
 	var places := []
 	var seed := posmod(int(item.get("seed", 0)), 1000)
-	if item.filter_name == "円形配置":
+	if item.filter_name == ENTRY_COPIES:
+		for offset: Vector2 in item.get("copy_offsets", []):
+			places.append([Vector3(offset.x, offset.y, 0.0), 0.0, 1.0])
+	elif item.filter_name == "円形配置":
 		var count := maxi(int(number(item, "effect_54_05")), 1)
 		var flat := bool(option(item, "水平配置(カメラ制御)"))
 		var flip := bool(option(item, "向き反転"))
@@ -1546,7 +1554,8 @@ static func _kaleido_layout(item: Dictionary, rect: Rect2) -> Dictionary:
 static func _kaleido(item: Dictionary, rect: Rect2) -> Dictionary:
 	var layout := _kaleido_layout(item, rect)
 	layout.erase("rect")
-	layout.merge({"clip": bool(option(item, "領域外を透過")), "circle": bool(option(item, "円形マスク"))})
+	layout.merge({"clip": bool(option(item, "領域外を透過")), "circle": bool(option(item, "円形マスク")),
+		"guide": bool(option(item, "表示位置確認"))})
 	return layout
 
 
@@ -1851,7 +1860,7 @@ func _rects(items: Array) -> Array:
 			"拡散光":
 				grow = Vector2.ONE * n.call("filter_19_02")
 			"発光":
-				grow = Vector2.ONE * n.call("filter_17_02")
+				grow = Vector2.ONE * n.call("filter_17_02") * (1.0 + 3.0 * n.call("filter_17_04") / 20.0)
 			"グロー":
 				grow = Vector2.ONE * maxf(n.call("filter_16_02"), n.call("filter_16_06"))
 			"縁取り":

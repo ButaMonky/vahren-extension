@@ -6,6 +6,8 @@
 # その時刻に掛けるフィルタの並び（pose.object_effects）を作り、描画面のフィルタの並びがそれを使う。
 extends RefCounted
 
+# 画面外から登場で数が2以上のときに、物の写しを並べる内部の効果の名前（メニューには出ない）。
+const ENTRY_COPIES := "画面外から登場(写し)"
 const Filters := preload("cutscene_filter_objects.gd")
 const Fields := preload("cutscene_filter_fields.gd")
 const ScriptControl := preload("cutscene_script_control.gd")
@@ -320,8 +322,26 @@ static func _from_outside(item: Dictionary, pose: Dictionary, age: float, length
 	if bool(option(item, "ランダム方向")):
 		angle = fposmod(angle + rand(0, 360, 0, 0, seed), 360.0)
 	var diagonal := SCREEN.length()
-	_shift(pose, _toward(angle) * t * diagonal)
 	var blur := minf(diagonal / (absf(time) * 75.0), 100.0)
+	var count := int(number(item, "effect_59_03"))
+	if count >= 2:
+		# 数が2以上なら、物を数だけ写し、それぞれ別の向き（等しい間隔、ランダム方向なら乱数）から同時に飛んでくる。
+		# 写しの位置は物の画素で持つので、物の拡大率で割る。
+		var zoom := maxf(float(pose.get("scale", 1.0)), 1e-3)
+		var offsets := []
+		for i in count:
+			offsets.append(_toward(angle) * t * diagonal / zoom)
+			if bool(option(item, "ランダム方向")):
+				angle = fposmod(angle + rand(0, 360, 0, i + 1, seed), 360.0)
+			else:
+				angle = fposmod(angle + 360.0 / count, 360.0)
+		var copies := _filter(ENTRY_COPIES, {})
+		copies.copy_offsets = offsets
+		var result := [copies]
+		if blur >= 1.0:
+			result.push_front(_filter("ぼかし", {"filter_11_01": blur * 0.25}))
+		return result
+	_shift(pose, _toward(angle) * t * diagonal)
 	if blur < 1.0:
 		return []
 	return [_filter("方向ブラー", {"filter_14_01": blur, "filter_14_02": angle})]

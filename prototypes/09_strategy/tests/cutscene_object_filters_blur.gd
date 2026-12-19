@@ -116,6 +116,11 @@ func _cases(label: String) -> void:
 	# レンズブラー：範囲の内だけ広がる。
 	got = await _look(_effect("レンズブラー", {"filter_12_01": 20.0}), [CENTER, Vector2(1015, 590), Vector2(1040, 590)])
 	_check(_near(got[0], BASE) and not _empty(got[1]) and _empty(got[2]), "%s レンズブラー" % label)
+	# 形状「背景」は円を外から囲む正方形なので、斜めの外まで届く（円では届かない）。
+	var corner := [Vector2(1022, 528)]
+	var round_blur: Array = await _look(_effect("レンズブラー", {"filter_12_01": 20.0}), corner)
+	got = await _look(_effect("レンズブラー", {"filter_12_01": 20.0}, {"形状": "背景"}), corner)
+	_check(_lit(got[0]) > _lit(round_blur[0]) + 0.02, "%s レンズブラーの形状「背景」 %s→%s" % [label, round_blur[0].to_html(false), got[0].to_html(false)])
 	# 拡散光：中が明るくなり、外へ少し広がる。
 	got = await _look(_effect("拡散光", {"filter_19_01": 50.0}), [CENTER, Vector2(1015, 590)])
 	_check(_lit(got[0]) > _lit(BASE) + 0.1 and not _empty(got[1]), "%s 拡散光 %s" % [label, got[0].to_html(false)])
@@ -124,6 +129,10 @@ func _cases(label: String) -> void:
 	_check(_lit(got[0]) > _lit(BASE) + 0.1 and not _empty(got[1]), "%s 発光" % label)
 	got = await _look(_effect("発光", {"filter_17_02": 50.0, "filter_17_03": 100.0}), [CENTER, Vector2(1030, 590)])
 	_check(_near(got[0], BASE) and _empty(got[1]), "%s 発光のしきい値" % label)
+	# 拡散速度を上げると、外側の光が遠くまで伸びる。
+	var near_glow: Array = await _look(_effect("発光", {"filter_17_02": 30.0, "filter_17_03": 0.0}), [Vector2(1060, 590)])
+	got = await _look(_effect("発光", {"filter_17_02": 30.0, "filter_17_03": 0.0, "filter_17_04": 40.0}), [Vector2(1060, 590)])
+	_check(_lit(got[0]) > _lit(near_glow[0]) + 0.02, "%s 発光の拡散速度 %s→%s" % [label, near_glow[0].to_html(false), got[0].to_html(false)])
 	got = await _look(_effect("発光", {"filter_17_02": 50.0, "filter_17_03": 0.0}, {"光色": "0000ff"}), [Vector2(1030, 590)])
 	_check(got[0].b > got[0].r, "%s 発光の光色 %s" % [label, got[0].to_html(false)])
 	# グロー：ラインを角度90で横に伸ばすと、横には届くが縦には届かない。
