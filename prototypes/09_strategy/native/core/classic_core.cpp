@@ -465,6 +465,27 @@ int ClassicRunner::follow(const ClassicBook &book, int part, int skill, int owne
 	return (int)(shots.size() + pending.size() - before);
 }
 
+void ClassicRunner::hit_now(const ClassicBook &book, int part, int skill, int owner, int team, int victim,
+		ClassicWorld &world) {
+	if (part < 0 || part >= (int)book.parts.size() || !world.unit_alive(victim)) return;
+	const ClassicPart &p = book.parts[part];
+	if (p.damage < 0 || !p.has_str) return;
+	while (!cast_counts.empty() && first_cast < next_cast - 64) {
+		cast_counts.erase(cast_counts.begin());
+		first_cast++;
+	}
+	ClassicShot shot;
+	shot.part = part;
+	shot.skill = skill;
+	shot.owner = owner;
+	shot.team = team;
+	shot.target = victim;
+	shot.cast = next_cast++;
+	cast_counts.push_back(0);
+	shot.pos = world.unit_alive(owner) ? world.unit_center_px(owner) : world.unit_center_px(victim);
+	strike(book, shot, p, victim, world);
+}
+
 void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim) {
 	const ClassicPart &part = book.parts[from.part];
 	// 目標を渡すか（#1905、原作 0x54DF96）：次の部品の homing が 0 でない、または今の部品の send_target・joint_skill が on なら

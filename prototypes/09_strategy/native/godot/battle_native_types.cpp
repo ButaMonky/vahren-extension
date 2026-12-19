@@ -112,6 +112,9 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	// 回復役の相手の選び方（#2425 ⑥、battle_classic.cpp）。既定は使う（動き方 classic の CPU の兵だけ）。
 	const Variant support_value = vt.get("classic_support_ai", Variant());
 	if (support_value.get_type() == Variant::BOOL) v.classic_support_ai = (bool)support_value;
+	// 突撃の駆け込み（#2425 ⑦、battle_classic.cpp）。既定は使う（切ると突撃の技そのものを rush 回撃つ）。
+	const Variant dash_value = vt.get("charge_dash", Variant());
+	if (dash_value.get_type() == Variant::BOOL) v.charge_dash = (bool)dash_value;
 	v.army_battlemode = std::clamp(number("army_battlemode", v.army_battlemode), -100000.0f, 100000.0f);
 	v.army_mode_coe = std::clamp(number("army_mode_coe", v.army_mode_coe), -100000.0f, 100000.0f);
 	v.army_chargemode = std::clamp(number("army_chargemode", v.army_chargemode), -100000.0f, 100000.0f);

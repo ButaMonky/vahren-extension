@@ -22,6 +22,7 @@ func _initialize() -> void:
 		_fields()
 		_charge_fires()
 		_slow_ground()
+		_dash()
 		_no_charge()
 	print("check_issue_1929_classic_charge: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -54,7 +55,7 @@ func _consti(value: int) -> Dictionary:
 	return out
 
 
-func _make(charge: Variant) -> Sim:
+func _make(charge: Variant, dash := false) -> Sim:
 	var units: Dictionary = data.units.duplicate(true)
 	units["ch_caster"] = data.units.soldier.merged({"name": "走り手", "hp": 100000, "atk": 30}, true)
 	units["ch_foe"] = data.units.soldier.merged({"name": "的", "hp": 100000, "atk": 0, "def": 0, "speed": 0.0}, true)
@@ -68,8 +69,11 @@ func _make(charge: Variant) -> Sim:
 		leader["leader_classic_charge"] = charge
 	var squads := [leader, {"team": 1, "leader": "ch_foe", "x": 40, "y": 12, "facing": [-1, 0], "hold": true, "troops": []}]
 	var stage := {"_owners": ["ch_a", "ch_b"], "_attack_team": 0, "squads": squads, "_growth_rules": Growth.rules_with(NO_LEVEL)}
+	# 突撃の駆け込み（rules.vt.charge_dash、#2425 ⑦）：既定は on。ここの「突撃の弾が出る」試験は off（今までの動き）で回し、
+	# on の動き（弾なし・すぐ当たる・駆け込む）は _dash で確かめる。
 	var rules: Dictionary = data.rules.duplicate(true)
 	rules["time_limit_sec"] = 300
+	rules["vt"] = {"charge_dash": dash}
 	var sim := Sim.new()
 	sim.setup(map, stage, units, rules, 11, [], EffectData.effects_v2(data.effects), data.move_types)
 	return sim
@@ -110,3 +114,24 @@ func _no_charge() -> void:
 	_check(got[0] < 0, "突撃の技が無ければ弾は出ない")
 	var broken := _run(_make({"skill": "x", "classic": {}}), 300)
 	_check(broken[0] < 0, "読めない突撃の欄は飛ばす")
+
+
+# 駆け込み（charge_dash が on）：突撃の技の弾は出ず、目標の体力がすぐ減る。技が無ければ減らない。
+func _dash() -> void:
+	var sim := _make(_charge_entry(5), true)
+	var foe: int = sim.squad_leader[sim.stage_squad_ids[1]]
+	var start_hp: float = sim.native.get_hp()[foe]
+	var shot_seen := false
+	var hurt := false
+	for i in 300:
+		sim.step()
+		shot_seen = shot_seen or not sim.native.get_classic_shots().is_empty()
+		hurt = hurt or float(sim.native.get_hp()[foe]) < start_hp
+	_check(hurt, "駆け込み：突撃すると目標の体力がすぐ減る")
+	_check(not shot_seen, "駆け込み：突撃の技そのものの弾は出ない")
+	var none := _make(null, true)
+	var none_foe: int = none.squad_leader[none.stage_squad_ids[1]]
+	var none_hp: float = none.native.get_hp()[none_foe]
+	for i in 300:
+		none.step()
+	_check(float(none.native.get_hp()[none_foe]) == none_hp, "駆け込み：突撃の技が無ければ体力は減らない")

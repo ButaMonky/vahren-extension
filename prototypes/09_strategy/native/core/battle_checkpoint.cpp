@@ -333,6 +333,10 @@ struct BattleCheckpoint {
 		// 軍の印の元になる最初の自軍の戦力（cavalry_range、#2425）。版35の末尾に足しただけ（版は上げない）。
 		//   これが無い古い版35の保存は、読む量が足りず「読めない」で失敗する（残りバイトの検査）。
 		if (io.version >= 35) io(b.army_cav_base);
+		// 突撃の駆け込みの途中で出す次の部品の予約（charge_dash、#2425 ⑦）。版35の末尾に足しただけ（版は上げない）。
+		if (io.version >= 35) {
+			for (auto &u : b.units) io(u.classic_slide.pending, u.classic_slide.pending_target, u.classic_slide.pending_aim);
+		}
 	}
 
 	struct Writer {
@@ -472,6 +476,11 @@ struct BattleCheckpoint {
 				|| b.rules.tick_rate > 1000 || b.rules.retarget_interval_ticks < 1
 				|| b.deadline_override < -1 || b.deadline_override > std::max(b.rules.time_limit_ticks, 3600 * b.rules.tick_rate)
 				|| (b.rng.inc & 1) == 0 || b.extra.size() > 40) return false;
+		for (const Unit &u : b.units) {   // 突撃の駆け込みの予約（部品の番号の範囲は、部品の表を戻した後で見る）
+			const ClassicSlide &s = u.classic_slide;
+			if (s.pending < -1 || s.pending_target < -1 || s.pending_target >= (int)b.units.size() ||
+					!std::isfinite(s.pending_aim.x) || !std::isfinite(s.pending_aim.y)) return false;
+		}
 		for (float base : b.army_cav_base) if (!std::isfinite(base) || base < 0.0f) return false;   // 追加の動き方は 40 まで（#1940、battle_sim.gd の MAX_MOVE_TYPES）
 		const size_t cells = static_cast<size_t>(b.W) * b.H;
 		auto grid = [cells](const auto &values) { return values.size() == cells; };
@@ -1013,6 +1022,9 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 				shot.skill >= (int)candidate.classic_book.skills.size()) {
 			return false;
 		}
+	}
+	for (const Unit &u : candidate.units) {   // 突撃の駆け込みの次の部品の予約（charge_dash）
+		if (u.classic_slide.pending >= (int)candidate.classic_book.parts.size()) return false;
 	}
 	// 召喚の光を待つ注文（#2243）も、呼び手・部品の番号が今の表の中か確かめる。
 	for (const ClassicSummonOrder &order : candidate.classic_summon_orders) {
