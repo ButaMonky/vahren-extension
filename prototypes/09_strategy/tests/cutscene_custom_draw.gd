@@ -1,0 +1,153 @@
+# カスタムオブジェクト（AviUtl2 の 集中線・星・雪・雨）を確かめる。
+# 置き場所の並び（instances）と、再生用と編集下見の Canvas で実際に描いた画素を見る。
+extends SceneTree
+
+const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
+const PreviewCanvas := preload("res://scripts/strategy/cutscene_preview_canvas.gd")
+const Custom := preload("res://scripts/strategy/cutscene_custom_objects.gd")
+const CustomDraw := preload("res://scripts/strategy/cutscene_custom_draw.gd")
+
+var passed := 0
+var failed := 0
+var canvas: Control
+var background := Color.BLACK
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(1920, 1080)
+	_layouts()
+	for script: Script in [Canvas, PreviewCanvas]:
+		var label := "再生" if script == Canvas else "下見"
+		canvas = script.new()
+		root.add_child(canvas)
+		canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_show({"duration": 2.0, "tracks": []})
+		background = (await _read([Vector2(960, 540)]))[0]
+		await _pixels(label)
+		canvas.queue_free()
+		await process_frame
+	_finish()
+
+
+func _track(type: String, properties := {}, options := {}) -> Dictionary:
+	var track := {"id": type, "kind": Cuts.FRAME_CLIP, "layer": 1, "start": 0.0, "end": 2.0, "frame_source": {"type": type}}
+	Custom.initialize(track)
+	track.properties.merge(properties, true)
+	track.frame_source.options.merge(options, true)
+	return track
+
+
+func _item(track: Dictionary, at := 0.5) -> Dictionary:
+	var shot := {"duration": 2.0, "tracks": [track]}
+	_check(Cuts.validate(shot).is_empty(), "作品の検証 %s" % Cuts.validate(shot))
+	var frames: Array = Cuts.sample(shot, at, false).portraits
+	if frames.is_empty():
+		return {}
+	for item: Dictionary in frames[0].pose.get("object_effects", []):
+		if item.get("filter_name") == CustomDraw.TITLE:
+			return item
+	return {}
+
+
+func _layouts() -> void:
+	# 雪：個数だけ置き、奥の粒ほど小さい。同じ時刻は同じ並び、時刻が進むと下へ動く。
+	var snow := _item(_track("custom_snow", {"custom_snow_count": 50.0}))
+	_check(not snow.is_empty(), "雪の配置の段がある")
+	var spots := CustomDraw.instances(snow, Rect2(-10, -10, 20, 20))
+	_check(spots.size() == 50, "雪は個数だけ置く %d" % spots.size())
+	_check(float(spots[0].zoom) > float(spots[49].zoom), "奥の粒ほど小さい")
+	var later := CustomDraw.instances(_item(_track("custom_snow", {"custom_snow_count": 50.0}), 0.6), Rect2(-10, -10, 20, 20))
+	var again := CustomDraw.instances(_item(_track("custom_snow", {"custom_snow_count": 50.0})), Rect2(-10, -10, 20, 20))
+	_check(again[3].at == spots[3].at, "同じ時刻は同じ並び")
+	_check(later[3].at.y > spots[3].at.y or later[3].at.y < spots[3].at.y - 500.0, "時刻が進むと下へ動く（下まで行けば上から出直す）")
+	# 雨：方向を付けると斜めに傾く。
+	var rain := CustomDraw.instances(_item(_track("custom_rain", {"custom_rain_count": 20.0, "custom_rain_spread": 0.0})),
+		Rect2(-1, -50, 2, 100))
+	_check(rain.size() == 20 and float(rain[0].angle) != 0.0, "雨は斜めに傾く %s" % rain[0].angle)
+	var straight := CustomDraw.instances(_item(_track("custom_rain", {"custom_rain_count": 20.0, "custom_rain_spread": 0.0,
+		"custom_rain_direction": 0.0})), Rect2(-1, -50, 2, 100))
+	_check(absf(absf(float(straight[0].angle)) - 180.0) < 0.01, "方向 0 の雨はまっすぐ落ちる %s" % straight[0].angle)
+	# 星：奥から手前へ。フェードインの間は薄い。
+	var stars := CustomDraw.instances(_item(_track("custom_stars", {"custom_stars_count": 100.0})), Rect2(-15, -15, 30, 30))
+	_check(stars.size() == 100, "星は個数だけ置く")
+	_check(stars.any(func(s: Dictionary) -> bool: return float(s.alpha) < 1.0), "出始めと消え際の星は薄い")
+	_check(stars.all(func(s: Dictionary) -> bool: return float(s.at.z) >= -512.0 and float(s.at.z) <= 20 * 1024.0), "星は奥行きの範囲内")
+	# 集中線：画面の角まで届くよう広げる。
+	var rays := CustomDraw.instances(_item(_track("custom_rays")), Rect2(-540, -540, 1080, 1080))
+	_check(rays.size() == 1 and float(rays[0].zoom) > 1.0, "集中線は画面の角まで広げる %s" % rays[0].zoom)
+
+
+func _pixels(label: String) -> void:
+	# 雪：画面のあちこちに白い粒が出る。
+	_show({"duration": 2.0, "tracks": [_track("custom_snow", {"custom_snow_size": 30.0})]})
+	var grid := []
+	for gy in 54:
+		for gx in 96:
+			grid.append(Vector2(10 + gx * 20, 10 + gy * 20))
+	var got: Array = await _read(grid)
+	var lit := got.filter(func(c: Color) -> bool: return c.r > background.r + 0.15).size()
+	_check(lit > 40, "%s：雪の粒が画面に出る %d" % [label, lit])
+	# 雨も画面に出る。
+	_show({"duration": 2.0, "tracks": [_track("custom_rain")]})
+	got = await _read(grid)
+	var drops := got.filter(func(c: Color) -> bool: return c.r > background.r + 0.04).size()
+	_check(drops > 20, "%s：雨が画面に出る %d" % [label, drops])
+	# 星も出る（色は青白い）。
+	_show({"duration": 2.0, "tracks": [_track("custom_stars")]})
+	got = await _read(grid)
+	var stars := got.filter(func(c: Color) -> bool: return c.b > background.b + 0.1).size()
+	_check(stars > 10, "%s：星が画面に出る %d" % [label, stars])
+	# 集中線：中心の円（中心幅）の内側は描かず、外側に線がある。
+	_show({"duration": 2.0, "tracks": [_track("custom_rays", {"custom_rays_density": 100.0})]})
+	var ring := []
+	for k in 36:
+		var a := TAU * k / 36.0
+		ring.append(Vector2(960, 540) + Vector2(cos(a) * 900.0, sin(a) * 500.0))
+	got = await _read([Vector2(960, 540)] + ring)
+	_check(absf(got[0].r - background.r) < 0.05, "%s：集中線の中心は空いている %s" % [label, got[0]])
+	var lines: int = got.slice(1).filter(func(c: Color) -> bool: return c.r > background.r + 0.2).size()
+	_check(lines > 3, "%s：集中線の外側に線がある %d" % [label, lines])
+	# 個数を減らすと粒が減る。
+	_show({"duration": 2.0, "tracks": [_track("custom_snow", {"custom_snow_size": 30.0, "custom_snow_count": 1.0})]})
+	got = await _read(grid)
+	var few := got.filter(func(c: Color) -> bool: return c.r > background.r + 0.15).size()
+	_check(few < lit and few <= 6, "%s：1粒の雪は少ない %d" % [label, few])
+
+
+func _show(shot: Dictionary, at := 0.5) -> void:
+	var problem := Cuts.validate(shot)
+	_check(problem.is_empty(), "作品の検証: " + problem)
+	canvas.present(shot)
+	canvas.seek(at)
+
+
+func _read(points: Array) -> Array:
+	for i in 3:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	var transform: Transform2D = canvas.get_global_transform_with_canvas() * canvas._stage_view()
+	var result := []
+	for point: Vector2 in points:
+		result.append(image.get_pixelv(Vector2i((transform * point).round())))
+	return result
+
+
+func _check(ok: bool, label: String) -> bool:
+	if ok:
+		passed += 1
+	else:
+		failed += 1
+		print("失敗: ", label)
+	return ok
+
+
+func _finish() -> void:
+	print("成功 %d 失敗 %d" % [passed, failed])
+	quit(1 if failed > 0 else 0)
