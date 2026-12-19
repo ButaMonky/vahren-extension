@@ -60,8 +60,12 @@ func _picture(id: String, file: String, start: float, end: float, layer := 1) ->
 
 func _change(kind: String, options := {}, properties := {}, layer := 3) -> Dictionary:
 	var band := {"id": "scene_%d" % layer, "kind": Filters.TRANSITION, "layer": layer, "start": 1.0, "end": 1.5}
-	Filters.initialize(band, "シーンチェンジ")
-	band.filter_options["種類"] = kind
+	# 「名前(シーンチェンジ)」は台本のもの、それ以外は「シーンチェンジ」の種類。
+	if kind.ends_with("(シーンチェンジ)"):
+		Filters.initialize(band, kind)
+	else:
+		Filters.initialize(band, "シーンチェンジ")
+		band.filter_options["種類"] = kind
 	band.filter_options.merge(options, true)
 	band.properties.merge(properties, true)
 	return band
@@ -158,6 +162,23 @@ func _pixels(label: String) -> void:
 		["スライス", {}, 1.49, [[MIDDLE, BLUE]]],
 		["ぼかし", {}, 1.25, [[MIDDLE, half]]],
 		["放射ブラー", {}, 1.25, [[MIDDLE, half]]],
+		["発光(シーンチェンジ)", {}, 1.0, [[MIDDLE, RED]]],
+		["発光(シーンチェンジ)", {}, 1.49, [[MIDDLE, BLUE]]],
+		["レンズブラー(シーンチェンジ)", {}, 1.125, [[MIDDLE, RED]]],
+		["レンズブラー(シーンチェンジ)", {}, 1.375, [[MIDDLE, BLUE]]],
+		["ドア(シーンチェンジ)", {}, 1.0, [[MIDDLE, RED], [EDGE, RED]]],
+		["ドア(シーンチェンジ)", {}, 1.25, [[MIDDLE, BLUE], [EDGE, RED]]],
+		["ドア(シーンチェンジ)", {"手前に開く": true}, 1.25, [[MIDDLE, BLUE]]],
+		["起き上がる(シーンチェンジ)", {}, 1.01, [[MIDDLE, RED]]],
+		["起き上がる(シーンチェンジ)", {}, 1.49, [[MIDDLE, BLUE]]],
+		["リール回転(シーンチェンジ)", {}, 1.0, [[MIDDLE, RED]]],
+		["リール回転(シーンチェンジ)", {}, 1.49, [[MIDDLE, BLUE]]],
+		["図形ワイプ(シーンチェンジ)", {}, 1.0, [[MIDDLE, RED]]],
+		["図形ワイプ(シーンチェンジ)", {}, 1.49, [[MIDDLE, BLUE], [CORNER, BLUE]]],
+		["ページめくり(シーンチェンジ)", {}, 1.0, [[LEFT, RED], [RIGHT, RED]]],
+		["ページめくり(シーンチェンジ)", {}, 1.125, [[RIGHT, RED]]],
+		["ページめくり(シーンチェンジ)", {}, 1.375, [[LEFT, BLUE]]],
+		["ページめくり(シーンチェンジ)", {}, 1.49, [[LEFT, BLUE], [RIGHT, BLUE]]],
 	]
 	for case: Array in cases:
 		_show(_shot(_change(case[0], case[1])), case[2])
@@ -169,6 +190,13 @@ func _pixels(label: String) -> void:
 			var expected: Variant = case[3][i][1]
 			var want: Color = background if expected == null else expected
 			_check(_near(got[i], want), "%s：%s %s 秒 %s の色 %s（期待 %s）" % [label, case[0], case[2], case[3][i][0], got[i], want])
+	# 発光は真ん中で一番明るい。ページめくりのめくれた紙は陰で暗い。
+	_show(_shot(_change("発光(シーンチェンジ)")), 1.25)
+	var bright: Array = await _read([MIDDLE])
+	_check(bright[0].r > RED.r + 0.1, "%s：発光は真ん中で明るい %s" % [label, bright[0]])
+	_show(_shot(_change("ページめくり(シーンチェンジ)")), 1.125)
+	var page: Array = await _read([LEFT])
+	_check(page[0].r < RED.r - 0.05 and page[0].r > 0.3, "%s：めくれた紙は前の場面を暗くしたもの %s" % [label, page[0]])
 	# 下の段の物はシーンチェンジに関係なく上に描く。
 	var lower := _picture("lower", "old.png", 0.0, 2.0, 4)
 	lower.properties = {"x": 1620.0, "y": 640.0, "scale": 0.05}

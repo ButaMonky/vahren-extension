@@ -26,6 +26,14 @@ const WARP := preload("res://shaders/cutscene_object_filter_warp.gdshader")
 const MASK := preload("res://shaders/cutscene_object_filter_mask.gdshader")
 const NOISE := preload("res://shaders/cutscene_object_filter_noise.gdshader")
 const Figure := preload("cutscene_figure.gd")
+const SCENE := preload("res://shaders/cutscene_scene_change.gdshader")
+# 描けるシーンチェンジ。シーンチェンジ（13種類）の後は、AviUtl2 に付いている台本のもの（シェーダーの種類 13〜）。
+const SCENE_TITLES := ["シーンチェンジ", "発光(シーンチェンジ)", "レンズブラー(シーンチェンジ)", "ドア(シーンチェンジ)",
+	"起き上がる(シーンチェンジ)", "リール回転(シーンチェンジ)", "図形ワイプ(シーンチェンジ)", "ページめくり(シーンチェンジ)"]
+# AviUtl2 のカメラの距離（画面の奥行きの基準、舞台の画素）。
+const CAMERA_DISTANCE := 1024.0
+# シーンチェンジのコマ数を数えるときの1秒のコマ数。
+const FRAMES_PER_SECOND := 60.0
 # 1段で済む、形や画素の並びを変える効果。値は _shape で決める。
 const SHAPED := {
 	"反転": preload("res://shaders/cutscene_object_filter_flip.gdshader"),
@@ -56,7 +64,14 @@ const SHAPED := {
 	"画像合成": preload("res://shaders/cutscene_object_filter_overlay.gdshader"),
 	"簡易変形": preload("res://shaders/cutscene_object_filter_quad.gdshader"),
 	# シーンチェンジは、場面の子画面（後の場面）に、前の場面の絵（項目の before）を合わせて描く。
-	"シーンチェンジ": preload("res://shaders/cutscene_scene_change.gdshader"),
+	"シーンチェンジ": SCENE,
+	"発光(シーンチェンジ)": SCENE,
+	"レンズブラー(シーンチェンジ)": SCENE,
+	"ドア(シーンチェンジ)": SCENE,
+	"起き上がる(シーンチェンジ)": SCENE,
+	"リール回転(シーンチェンジ)": SCENE,
+	"図形ワイプ(シーンチェンジ)": SCENE,
+	"ページめくり(シーンチェンジ)": SCENE,
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -293,7 +308,7 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 			continue
 		if SHAPED.has(title):
 			var shaped: Dictionary = _nest(SHAPED[title], current)
-			if title == "シーンチェンジ":
+			if title in SCENE_TITLES:
 				shaped.material.set_shader_parameter("after_scene", current)
 			_passes.append({"index": i, "role": "shape", "material": shaped.material})
 			current = shaped.viewport.get_texture()
@@ -554,16 +569,10 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 	var n := func(key: String) -> float: return number(item, key)
 	var flat := Transform2D(basis.x, basis.y, Vector2.ZERO)
 	var scale := sqrt(absf(basis.determinant()))
+	if String(item.filter_name) in SCENE_TITLES:
+		return _scene(item, scale)
 	var parameters := _space(basis)
 	match String(item.filter_name):
-		"シーンチェンジ":
-			var span := _span(item)
-			return {"before": item.get("before"), "kind": maxi(SCENE_KINDS.find(String(option(item, "種類"))), 0),
-				"progress": clampf(_age(item) / span, 0.0, 1.0) if span > 0.0 else 1.0,
-				"angle": n.call("filter_32_02"), "count": n.call("filter_32_03"), "softness": n.call("filter_32_04"),
-				"vertical": bool(option(item, "縦方向")), "reverse": bool(option(item, "反転")),
-				"keep_aspect": bool(option(item, "縦横比固定")), "surface_size": Vector2(_source.size), "pixel_scale": scale,
-				"seed": float(posmod(int(item.get("seed", 0)), 1000))}
 		"反転":
 			parameters.merge({"flip_x": bool(option(item, "左右反転")), "flip_y": bool(option(item, "上下反転")),
 				"invert_luma": bool(option(item, "輝度反転")), "invert_hue": bool(option(item, "色相反転")),
@@ -668,6 +677,103 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 # 簡易変形の四隅（左上・右上・右下・左下、物の画素）。座標は物の中心からの 8 個の数。
 # 16 個なら、前の 8 個（始め）から後の 8 個（終わり）へ時間経過の割合で動かす。
 # 座標が無いか数が合わなければ、元の物の四隅（形は変わらない）。
+# シーンチェンジの値。経過は 0（前の場面）〜1（後の場面）。台本のものは、AviUtl2 に付いている台本と同じ考え方で
+# 時刻から動きの量を決め、シェーダーで前と後の場面を重ねる。
+func _scene(item: Dictionary, scale: float) -> Dictionary:
+	var n := func(key: String) -> float: return number(item, key)
+	var span := _span(item)
+	var t := clampf(_age(item) / span, 0.0, 1.0) if span > 0.0 else 1.0
+	var stage := Vector2(_source.size) / maxf(scale, 1e-6)
+	var title := String(item.filter_name)
+	var result := {"before": item.get("before"), "progress": t, "surface_size": Vector2(_source.size), "pixel_scale": scale,
+		"seed": float(posmod(int(item.get("seed", 0)), 1000)), "s_camera": CAMERA_DISTANCE}
+	match title:
+		"シーンチェンジ":
+			result.merge({"kind": maxi(SCENE_KINDS.find(String(option(item, "種類"))), 0),
+				"angle": n.call("filter_32_02"), "count": n.call("filter_32_03"), "softness": n.call("filter_32_04"),
+				"vertical": bool(option(item, "縦方向")), "reverse": bool(option(item, "反転")),
+				"keep_aspect": bool(option(item, "縦横比固定"))})
+		"発光(シーンチェンジ)", "レンズブラー(シーンチェンジ)":
+			# 前半は前の場面を、後半は後の場面を使い、真ん中で一番強くする。
+			var half := t * 2.0
+			var late := half > 1.0
+			if late:
+				half = 2.0 - half
+			var reach := stage.length() / 4.0
+			if title == "発光(シーンチェンジ)":
+				var strength := pow(half, 4.0)
+				result.merge({"kind": 13, "s_late": late, "s_gain": (100.0 + n.call("filter_33_01") * strength) / 100.0,
+					"s_glow": 0.5 * strength, "s_spread_radius": reach * scale})
+			else:
+				result.merge({"kind": 14, "s_late": late, "s_spread_radius": reach * half * half * scale})
+		"ドア(シーンチェンジ)":
+			var turn := PI * t / 2.0
+			if not bool(option(item, "手前に開く")):
+				turn = -turn * 1.5
+			result.merge({"kind": 15, "s_swing": turn})
+		"起き上がる(シーンチェンジ)":
+			result.merge({"kind": 16, "s_swing": deg_to_rad(90.0 * rise_amount(1.0 - t, n.call("filter_36_01")))})
+		"リール回転(シーンチェンジ)":
+			result.merge(_reel(item, t, span))
+		"図形ワイプ(シーンチェンジ)":
+			result.merge(_figure_wipe(item, t, stage))
+		"ページめくり(シーンチェンジ)":
+			result.merge({"kind": 19, "s_swing": PI * t, "s_page_depth": n.call("filter_42_02") / 100.0,
+				"s_shade": (100.0 - n.call("filter_42_01") * (1.0 - absf(cos(PI * t)))) / 100.0})
+	return result
+
+
+# 起き上がる：倒れた量（1＝寝ている、0＝立っている）。勢いが大きいほど起き上がった後に揺れる。
+static func rise_amount(t: float, force: float) -> float:
+	var steps := force * 2.0 + 1.0
+	if steps <= 1.0:
+		return t * t
+	if t > 1.0 - 1.0 / steps:
+		return 1.0 - (1.0 - t) * steps
+	var u := t * steps / (steps - 1.0)
+	return sin((u - 1.0) * (steps - 1.0) * PI) * u * 0.4 / (1.0 + (1.0 - u) * 3.0)
+
+
+# リール回転：前と後の場面を縦（横回転なら横）に並べて回す。回る向きにぼかす。
+static func _reel(item: Dictionary, t: float, span: float) -> Dictionary:
+	var sideways := bool(option(item, "横回転"))
+	var turn := -cos(PI * t)
+	var blur := 1.0 - absf(turn)
+	blur = 2.0 * blur * blur * number(item, "filter_37_02") / 100.0 / maxf(span * FRAMES_PER_SECOND, 1.0)
+	turn = (turn + 1.0) * (turn + 1.0) - 1.0 if turn < 0.0 else 1.0 - (1.0 - turn) * (1.0 - turn)
+	var spins := number(item, "filter_37_01")
+	if spins == 0.0:
+		spins = span * 2.0
+		if sideways:
+			spins = -spins
+	var count := floorf(absf(spins) + 0.5)
+	turn *= count
+	blur *= count
+	var step := fposmod(turn, 1.0)
+	var way := -1.0 if spins < 0.0 else 1.0
+	return {"kind": 17, "vertical": not sideways, "s_reel_first": turn >= 0.0, "s_reel_second": turn >= -1.0,
+		"s_reel_offset": way * step, "s_reel_way": way, "s_reel_blur": blur}
+
+
+# 図形ワイプ：画面を図形の大きさの升に分け、向きに沿って順に図形を大きくして後の場面を見せる。
+static func _figure_wipe(item: Dictionary, t: float, stage: Vector2) -> Dictionary:
+	var cell := maxf(number(item, "filter_38_01"), 5.0)
+	var heading := deg_to_rad(number(item, "filter_38_02"))
+	var a := sin(heading)
+	var b := -cos(heading)
+	var columns := ceilf(stage.x / cell)
+	var rows := ceilf(stage.y / cell)
+	var reach := 1.0
+	if absf(a) > absf(b):
+		reach = absf((columns + absf(rows * b / a)) / 2.0 / a)
+	else:
+		reach = absf((rows + absf(columns * a / b)) / 2.0 / b)
+	return {"kind": 18, "s_cell": cell, "s_heading": Vector2(a, b), "s_reach": reach, "s_cells": Vector2(columns, rows),
+		"s_zoom": number(item, "filter_38_03") / 100.0, "s_spin": number(item, "filter_38_04"),
+		"s_spin_speed": number(item, "filter_38_05"), "s_delay": number(item, "filter_38_06") / 100.0,
+		"s_figure": _figure_texture(String(option(item, "図形名")), Vector2.ONE)}
+
+
 static func quad_corners(item: Dictionary, rect: Rect2) -> PackedVector2Array:
 	var middle := rect.get_center()
 	var half := rect.size * 0.5
