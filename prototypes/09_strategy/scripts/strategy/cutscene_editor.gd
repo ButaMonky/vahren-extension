@@ -2567,12 +2567,7 @@ class Timeline extends Control:
 					var visible_band := band.intersection(Rect2(LABELS, top, size.x - LABELS, row_height))
 					for x in range(floori(visible_band.position.x), floori(visible_band.end.x) - 6, 8):
 						draw_line(Vector2(x, band.end.y), Vector2(x + 6, band.position.y), Color("#a7a0b285"))
-				if selected:
-					var origin := Cuts.key_origin(track)
-					for pair: Array in track.get("keys", {}).get(workbench.channel, []):
-						var at := origin + float(pair[0])
-						if workbench._time_in_track(track, at) and pixel(at) >= LABELS:
-							draw_circle(Vector2(pixel(at), top + row_height * 0.5), 3, Color("#ffdf9d"))
+				# 選んだ帯にキーの位置の点は描かない。AviUtl2 の帯に出るのは中間点の印だけで、点が中間点に見えて紛らわしい。
 				if not workbench._key_selection.is_empty():
 					tracks_by_id[track.id] = [Cuts.key_origin(track), top + row_height * 0.5]
 			# 隣の帯が外縁を覆わないように段内の帯を先に描く。
@@ -2748,6 +2743,7 @@ class Timeline extends Control:
 
 
 func _ready() -> void:
+	_use_japanese_fallback()
 	# 上下の列をパネルに直結し、下端の枠をステータスに接する。
 	add_theme_constant_override("separation", 0)
 	get_window().files_dropped.connect(_drop_portraits)
@@ -6408,6 +6404,20 @@ func _rebuild() -> void:
 	_inspector.refresh()
 	if _color_panel.is_visible_in_tree() and channel in ["color", "outline_color"]:
 		_reveal_color_rows.call_deferred()
+
+
+# 既定の書体に日本語の字形を足す。英数字の見た目は今のまま。
+# 足さないと、日本語の欄や名前を作るたびに OS へ代わりの書体を問い合わせ、帯の選択で設定欄を作り直すたびに一瞬止まる。
+func _use_japanese_fallback() -> void:
+	var base := get_theme_default_font()
+	if theme == null:
+		theme = Theme.new()
+	else:
+		# ほかの物と共有の Theme かもしれないので、写しを書き換える。
+		theme = theme.duplicate()
+		if theme.has_default_font():
+			base = theme.default_font
+	theme.default_font = preload("cutscene_ui_font.gd").with_japanese(base)
 
 
 # 選択帯の種類に応じた入力欄を組み立てる。
