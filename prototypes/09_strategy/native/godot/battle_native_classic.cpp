@@ -39,6 +39,10 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.has_str = d.has("str_type");
 	p.vt.str_type = whole("str_type", vx::VT_STR_ATTACK, vx::VT_STR_ATTACK, vx::VT_STR_FIXED);
 	p.vt.str_pct = num("str_pct", 100, -BIG, BIG);
+	const Variant fixed_opt_in = d.get("vt_fixed_power", Variant());
+	if (p.has_str && p.func != vx::CLASSIC_HEAL && p.vt.str_type == vx::VT_STR_FIXED &&
+			p.vt.str_pct > 0.0f && fixed_opt_in.get_type() == Variant::BOOL && (bool)fixed_opt_in)
+		p.vt.str_type = vx::VT_STR_FIXED_VT_ORIGINAL;
 	// 混合係数は100で両能力の和、200で第1能力の2倍。負値は従来どおり省略。
 	p.vt.str_ratio = num("str_ratio", -1, -1, BIG);
 	p.vt.attr = whole("attr", -1, -1, 255);
