@@ -135,7 +135,7 @@ func _path_and_colors() -> void:
 		solid = solid and _color_near(image, at, Guide.STILL_LINE, 1)
 		green = green or _color_near(image, at, Guide.ANCHOR_IN, 1)
 	_check(solid and not green and _guide.section_boxes(STILL).is_empty(),
-		"中間点の無い物の枠は細い実線（白に近い灰）で、緑の破線ではない")
+		"中間点の無い物の枠は細い実線（選択時の色 c8c8c8）で、緑の破線ではない")
 
 
 # 本体のドラッグで移動、頂点のドラッグと本体の Alt＋ドラッグで拡大（中心座標の点は動かない）。
