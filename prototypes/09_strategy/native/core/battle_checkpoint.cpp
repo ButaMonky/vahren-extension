@@ -306,6 +306,7 @@ struct BattleCheckpoint {
 	template <class A, class T> static void record_summon_order(A &io, T &v) {
 		io(v.caster, v.part, v.count, v.anchor, v.first_pick, v.due, v.chain);
 		if (io.version >= 35) io(v.picks, v.spots);   // 発動の時に決めた兵種と場所
+		if (io.version >= 35) io(v.death_line);       // 倒れたときの技の注文（#2244）
 	}
 	template <class A> static void record(A &io, const Battle::ClassicSummonOrder &v) { record_summon_order(io, v); }
 	template <class A> static void record(A &io, Battle::ClassicSummonOrder &v) { record_summon_order(io, v); }

@@ -24,6 +24,7 @@ func _initialize() -> void:
 		_check(called.died >= 0, "death_skill のある人が倒れる（%d 刻み）" % called.died)
 		_check(called.imps == 1, "倒れた後に呼ぶ（%d 体）" % called.imps)
 		_check(called.team_ok and called.source_ok, "呼ばれたユニットは倒れた人の味方で、呼び手は倒れた人")
+		_check(called.plain_imps == 0, "倒れた人から倒れたときの技でない形で同じ部品を撃っても呼ばない（%d 体）" % called.plain_imps)
 		var without := _run("")
 		_check(without.died >= 0 and without.imps == 0, "death_skill が無ければ呼ばない")
 	print("check_issue_2244_death_summon: %d passed, %d failed" % [passed, failed])
@@ -39,7 +40,7 @@ func _check(ok: bool, label: String) -> bool:
 	return ok
 
 
-func _run(death_skill: String) -> Dictionary:
+func _make_sim(death_skill: String) -> Sim:
 	var map := Map.new()
 	map.setup(Map.blank_dict(30, 20), data.terrains, data.rules, data.objects)
 	var skills := {
@@ -75,6 +76,11 @@ func _run(death_skill: String) -> Dictionary:
 	sim.setup(map, stage, types, rules, 2244, [], {}, data.move_types)
 	sim.set_auto(0, false)
 	sim.set_auto(1, false)
+	return sim
+
+
+func _run(death_skill: String) -> Dictionary:
+	var sim := _make_sim(death_skill)
 	var died := -1
 	for tick in 15 * RATE:
 		sim.step()
@@ -82,12 +88,28 @@ func _run(death_skill: String) -> Dictionary:
 			died = tick
 		if died >= 0 and tick > died + 90:
 			break
-	var imps := 0
+	var imps := _count_imps(sim)
+	# 否定側：倒れた人から、倒れたときの技でない形（death_skill=false）で同じ部品を撃っても呼ばない。
+	var plain_imps := 0
+	if not death_skill.is_empty() and died >= 0:
+		var part := sim._death_skill_part(death_skill)
+		sim.native.fire_classic_part(part, 0, -1, -1, true, false)
+		for i in 60:
+			sim.step()
+		plain_imps = _count_imps(sim) - imps
+
 	var team_ok := true
 	var source_ok := true
 	for u in sim.n:
 		if sim.type_ids[sim.utype[u]] == "t2244_imp":
-			imps += 1
 			team_ok = team_ok and sim.team[u] == 0
 			source_ok = source_ok and u < sim.summon_sources.size() and sim.summon_sources[u] == 0
-	return {"died": died, "imps": imps, "team_ok": team_ok, "source_ok": source_ok}
+	return {"died": died, "imps": imps, "team_ok": team_ok, "source_ok": source_ok, "plain_imps": plain_imps}
+
+
+func _count_imps(sim: Sim) -> int:
+	var count := 0
+	for u in sim.n:
+		if sim.type_ids[sim.utype[u]] == "t2244_imp":
+			count += 1
+	return count

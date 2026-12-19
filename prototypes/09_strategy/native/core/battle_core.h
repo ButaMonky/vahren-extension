@@ -1284,6 +1284,7 @@ private:
 	bool has_classic_knocks = false;
 	// 原作式の召喚の注文（技を使った刻みの終わりに出す。刻みの外には残らないので保存しない）。
 	struct ClassicSummonOrder {
+		bool death_line = false;   // 倒れたときの技から出た注文：呼び手が倒れていても出す（#2244）
 		int caster = -1, part = -1, count = 1;
 		Vec2 anchor;
 		int first_pick = 0;   // 連鎖で1発ずつ注文するときの next_order の開始番号
