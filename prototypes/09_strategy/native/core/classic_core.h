@@ -188,6 +188,13 @@ struct ClassicPart {
 	}
 };
 
+// Shape shared by the normal straight chain clock and signed-period import.
+inline bool classic_chain_clock_shape(const ClassicPart &p) {
+	return classic_moves_as_missile(p.func) && p.movetype == CLASSIC_MOVE_STRAIGHT &&
+			!p.onehit && !p.follow && p.speed >= 0 && p.resize_s.step == 0 &&
+			!p.wave_mode && p.homing == 0 && p.homing2 == 0 && p.offset_mode == 0;
+}
+
 // 技1つ（入口の部品と、発動の条件に使う値）。
 struct ClassicSkillDef {
 	int entry = -1;                // ClassicBook::parts の添字
