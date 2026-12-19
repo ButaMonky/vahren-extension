@@ -155,6 +155,25 @@ func _pixels(label: String) -> void:
 	sky = got.slice(0, top.size()).filter(func(c: Color) -> bool: return c.b > background.b + 0.1).size()
 	ground = got.slice(top.size()).filter(func(c: Color) -> bool: return c.b > background.b + 0.1).size()
 	_check(ground > 30 and sky == 0, "%s：水面は地面に出る %d %d" % [label, ground, sky])
+	# レンズフレア：中心が明るく、方向（右下）に沿って光輪が並ぶ。逆の向き（左上の遠く）には何も無い。
+	_show({"duration": 2.0, "tracks": [_track("custom_lens")]})
+	var along := []
+	for k in 12:
+		along.append(Vector2(960, 540) + Vector2(350, 300) * (0.3 + k * 0.15))
+	got = await _read([Vector2(960, 540), Vector2(960, 540) - Vector2(350, 300) * 1.4] + along)
+	_check(got[0].r > 0.9, "%s：レンズフレアの中心は明るい %s" % [label, got[0]])
+	_check(absf(got[1].r - background.r) < 0.08, "%s：方向の逆の遠くは暗い %s" % [label, got[1]])
+	var halos: int = got.slice(2).filter(func(c: Color) -> bool: return c.r > background.r + 0.05).size()
+	_check(halos >= 3, "%s：方向に沿って光輪が並ぶ %d" % [label, halos])
+	# フレア：中心が明るく、横に長い水平光芒が出る。縦には伸びない。
+	_show({"duration": 2.0, "tracks": [_track("custom_flare")]})
+	got = await _read([Vector2(960, 540), Vector2(1500, 540), Vector2(420, 540), Vector2(960, 900)])
+	_check(got[0].b > 0.9, "%s：フレアの中心は明るい %s" % [label, got[0]])
+	_check(got[1].b > background.b + 0.05 and got[2].b > background.b + 0.05, "%s：水平光芒が横に伸びる %s" % [label, got])
+	_check(absf(got[3].b - background.b) < 0.05, "%s：縦には伸びない %s" % [label, got[3]])
+	_show({"duration": 2.0, "tracks": [_track("custom_flare", {"custom_flare_horizontal": 0.0})]})
+	got = await _read([Vector2(1500, 540)])
+	_check(absf(got[0].b - background.b) < 0.05, "%s：水平光芒 0 なら横に伸びない %s" % [label, got[0]])
 	# 個数を減らすと粒が減る。
 	_show({"duration": 2.0, "tracks": [_track("custom_snow", {"custom_snow_size": 30.0, "custom_snow_count": 1.0})]})
 	got = await _read(grid)
