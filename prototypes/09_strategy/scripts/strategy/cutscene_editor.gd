@@ -3024,6 +3024,10 @@ func _ready() -> void:
 
 
 func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "", node_id := "") -> void:
+	# この写しは同じ作品の場面だけをまたぐ。履歴は今までどおり場面ごとに閉じる。
+	if not _window_style_clipboard.is_empty() and not is_same(project_data, _window_style_owner):
+		_window_style_clipboard = {}
+		_window_style_owner = {}
 	_layer_cursor = -1
 	_lock_origin = ""
 	_clear_preview_only()
@@ -7905,12 +7909,85 @@ func _edit_text_expression(value: String, track: Dictionary, portrait: String) -
 	_changed("テキストが替える表情を変更")
 
 
+# 作品に保存せず、この編集画面の同じ作品にだけ残す。
+const WINDOW_STYLE_FIELDS := ["x", "y", "width", "height", "radius", "opacity", "color", "border_color", "image", "slice"]
+var _window_style_owner: Dictionary = {}
+var _window_style_clipboard: Dictionary = {}
+
+
+func _window_style_reason(track: Dictionary) -> String:
+	if _project.is_empty() or _origin.is_empty() or not _navigation.parents.is_empty():
+		return "同じ作品の通常の場面で、窓の帯を選んでください。"
+	if track.get("kind") != "message_window" or not is_same(track, _current()) or not _can_edit_target(track):
+		return "編集できる窓の帯を選んでください。"
+	if _playing:
+		return "下見を停止してから窓の見た目を操作してください。"
+	var keys: Dictionary = track.get("keys", {})
+	var curves: Dictionary = track.get("time_curves", {})
+	for name: String in WINDOW_STYLE_FIELDS:
+		if not keys.get(name, []).is_empty() or curves.has(name):
+			return "見た目に動きのある窓はコピー・貼り付けできません。"
+	return ""
+
+
+func _window_style_values(track: Dictionary) -> Dictionary:
+	var selected_style: Dictionary = {}
+	var properties: Dictionary = track.get("properties", {})
+	for name: String in WINDOW_STYLE_FIELDS:
+		selected_style[name] = properties.get(name, Cuts.CHANNELS.message_window[name])
+	return selected_style
+
+
+func _window_style_paste_reason(track: Dictionary) -> String:
+	var reason := _window_style_reason(track)
+	if not reason.is_empty():
+		return reason
+	if _window_style_clipboard.is_empty() or not is_same(_project, _window_style_owner):
+		return "同じ作品で先に窓の見た目をコピーしてください。"
+	if _window_style_values(track) == _window_style_clipboard:
+		return "この窓はコピーした窓と同じ見た目です。"
+	return ""
+
+
+func _copy_window_style(track: Dictionary) -> void:
+	var reason := _window_style_reason(track)
+	if not reason.is_empty():
+		_show_track_status(reason)
+		return
+	_window_style_owner = _project
+	_window_style_clipboard = _window_style_values(track)
+	_show_track_status("窓の見た目だけをコピーしました。台詞・声・待ち・尺は含みません。")
+	_rebuild.call_deferred()
+
+
+func _paste_window_style(track: Dictionary) -> void:
+	var reason := _window_style_paste_reason(track)
+	if not reason.is_empty():
+		_show_track_status(reason)
+		return
+	var before := _edit_view()
+	var effective := _window_style_values(track)
+	var properties: Dictionary = track.get_or_add("properties", {})
+	for name: String in WINDOW_STYLE_FIELDS:
+		if effective[name] != _window_style_clipboard[name]:
+			properties[name] = _window_style_clipboard[name]
+	_changed("窓の見た目を貼り付け", before)
+	_rebuild.call_deferred()
+	_show_track_status("選んだ窓に見た目だけを貼り付けました。")
+
+
 # 窓の物の設定（色・枠の色・画像）。大きさと位置は右の欄の数値で変える。
 func _window_settings(track: Dictionary) -> void:
 	var properties: Dictionary = track.get("properties", {})
 	_color_input("窓の色", String(properties.get("color", Cuts.CHANNELS.message_window.color)), _edit_window_value.bind(track, "color")).name = &"WindowColor"
 	_color_input("枠の色", String(properties.get("border_color", Cuts.CHANNELS.message_window.border_color)), _edit_window_value.bind(track, "border_color")).name = &"WindowBorderColor"
 	_text("窓の画像（空なら色の箱）", String(properties.get("image", "")), _edit_window_value.bind(track, "image")).name = &"WindowImage"
+	var copy := _button(_fields, "窓の見た目をコピー", _copy_window_style.bind(track))
+	copy.name = &"StoryWindowStyleCopy"
+	_action_state(copy, _window_style_reason(track), "台詞・話者・声・待ち・文字送り・尺はコピーしません。")
+	var paste := _button(_fields, "この窓に見た目を貼り付け", _paste_window_style.bind(track))
+	paste.name = &"StoryWindowStylePaste"
+	_action_state(paste, _window_style_paste_reason(track), "貼り付け先：%s。台詞や声はそのままです。" % track_title(track))
 
 
 # ---- 選択画面の帯（choice）の右パネル ----
