@@ -52,6 +52,7 @@ var _grid_layer: GridLayer
 var _hp_layer: HpLayer
 var _status_layer: StatusLayer
 var _status_visuals_mask := 0
+var _stone_textured := false   # 石化を石の絵に差し替えて描いているか（そうなら灰色の重ね描きは出さない）
 var _status_visuals_for := -1   # _status_visuals を作った時の効果の数（変わったら作り直す）
 var _status_visuals := {}   # 効果のビットの番号 → 見た目の種類名（"visual" を持つ効果だけ）。setup で作る
 var _homing_layer: HomingLayer
@@ -1751,6 +1752,22 @@ static func unit_draw_geometry(chip: Dictionary, pixels: Vector2, foot: Vector2)
 	return Vector4(draw.x, draw.y, scaled_foot.x, scaled_foot.y)
 
 
+const STONE_DEFAULT := "stone_unit.png"
+const STONE_DIR := "res://data/local/status/"
+
+
+# 石化の絵を読む。無ければ null（その場合は status_visual.gd の灰色の重ね描きで代用する）。
+func _load_stone_image(file_name: String) -> Image:
+	var path := STONE_DIR + file_name.get_file()
+	if not FileAccess.file_exists(path):
+		return null
+	var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+	if img == null or img.is_empty():
+		return null
+	img.convert(Image.FORMAT_RGBA8)
+	return img
+
+
 func _build_atlas() -> void:
 	# 詰める絵の一覧：[画像, 足元の点]
 	var images: Array = []
@@ -1773,6 +1790,17 @@ func _build_atlas() -> void:
 			else:
 				unit_slot.append(-1)
 	var rig_slots := _rig_view.append_atlas_images(sim, images)
+	# 石化の絵（原作どおり、石になった体を石の絵に差し替える）。画像は公開リポジトリに入れず、PC 側の
+	#   data/local/status/ に置く（.gitignore 済み）。兵種に "stoned_unit"（ファイル名）があればそれ、無ければ stone_unit.png。
+	var stone_slot := {}   # ファイル名 → images の番号（無ければ入れない）
+	if batcher.has_method(&"set_stone_kinds"):
+		for ti in sim.types.size():
+			var name := String(sim.types[ti]["chip"].get("stoned_unit", STONE_DEFAULT))
+			if not stone_slot.has(name) and not name.is_empty():
+				var img := _load_stone_image(name)
+				if img != null:
+					stone_slot[name] = images.size()
+					images.append([img, Vector2(img.get_width() * 0.5, img.get_height())])
 	var shadow_slot := images.size()
 	var simg := Image.create_empty(32, 16, false, Image.FORMAT_RGBA8)
 	for y in 16:
@@ -1901,6 +1929,24 @@ func _build_atlas() -> void:
 			sized_kinds[key] = batcher.add_kind(uv, draw_size, Vector2(g.z, g.w))
 		uk.append(sized_kinds[key])
 	batcher.set_unit_kinds(uk)
+	if not stone_slot.is_empty():
+		var sk := PackedInt32Array()
+		var stone_sized := {}
+		for i in unit_slot.size():
+			var name := String(sim.types[i >> 1]["chip"].get("stoned_unit", STONE_DEFAULT))
+			if unit_slot[i] < 0 or not stone_slot.has(name):
+				sk.append(-1)
+				continue
+			# 石の絵は、体の大きさ（絵の描く大きさ）いっぱいに伸ばす。足元は体と同じ。
+			var g := unit_draw_geometry(sim.types[i >> 1]["chip"], Vector2((images[unit_slot[i]][0] as Image).get_size()), images[unit_slot[i]][1])
+			var key := [name, g]
+			if not stone_sized.has(key):
+				var simg_size := Vector2((images[stone_slot[name]][0] as Image).get_size())
+				var uv := Rect2(Vector2(places[stone_slot[name]]) / Vector2(aw, ah), simg_size / Vector2(aw, ah))
+				stone_sized[key] = batcher.add_kind(uv, Vector2(g.x, g.y), Vector2(g.z, g.w))
+			sk.append(stone_sized[key])
+		batcher.set_stone_kinds(sk)
+		_stone_textured = true
 	_rig_view.set_atlas_kinds(rig_slots, kind_of, batcher, places, Vector2(aw, ah))
 	batcher.set_shadow_kind(kind_of[shadow_slot])
 
@@ -2865,6 +2911,8 @@ func draw_status_visuals(node: Node2D) -> void:
 		_status_visuals.clear()
 		for b in sim.effect_names.size():
 			var kind := String(effect_defs.get(sim.effect_names[b], {}).get("visual", ""))
+			if kind == "stone" and _stone_textured:
+				continue   # 石の絵に差し替えて描くので、重ね描きは要らない
 			if not kind.is_empty() and StatusVisual.has_kind(kind):
 				_status_visuals[b] = kind
 		_status_visuals_mask = 0

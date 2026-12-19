@@ -45,6 +45,7 @@ func _check_data() -> void:
 	_check(all_known, "effects.json の visual はすべて描ける種類")
 	for id in ["paralysis", "silence", "confusion", "illusion", "stone", "fear", "poison"]:
 		_check(data.effects.has(id) and StatusVisual.has_kind(String(data.effects[id].get("visual", ""))), "%s に見た目がある" % id)
+	_check(ClassDB.class_has_method("SpriteBatcher", "set_stone_kinds"), "描画の部品が石化の絵の差し替えを受け取れる")
 	StatusVisual.register("test_kind", func(_n: Node2D, _c: Dictionary) -> void: pass)
 	_check(StatusVisual.has_kind("test_kind"), "見た目を後から登録できる")
 	StatusVisual.unregister("test_kind")   # 登録を残したまま終了すると Godot の終了処理が落ちるので外す
