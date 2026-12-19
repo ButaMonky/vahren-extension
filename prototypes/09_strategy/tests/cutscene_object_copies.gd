@@ -221,6 +221,21 @@ func _pixels(label: String) -> void:
 	_show(_shot([], [left]))
 	got = await _read([Vector2(575, 565)])
 	_check(_near(got[0], GREEN, 6), "%s：オフスクリーンの前の反転は物の中 %s" % [label, got[0]])
+	# 粒子化：始まる前と、波の速度 0 では元のまま。右（角度 90）へ速く飛ばすと元の場所は空き、右に粒が出る。
+	_show(_shot([], [_with([_effect("粒子化", {"filter_49_01": 10.0})])]))
+	got = await _read([TL, TR, Vector2(935, 615), Vector2(985, 615)])
+	_check(_near(got[0], RED, 6) and _near(got[1], GREEN, 6) and _near(got[2], BLUE, 6) and _near(got[3], WHITE, 6),
+		"%s：粒子化の前は元のまま %s" % [label, got])
+	_show(_shot([], [_with([_effect("粒子化", {"filter_49_05": 0.0})])]))
+	got = await _read([TL, TR])
+	_check(_near(got[0], RED, 6) and _near(got[1], GREEN, 6), "%s：波の速度 0 では飛ばない %s" % [label, got])
+	_show(_shot([], [_with([_effect("粒子化", {"filter_49_06": 90.0, "filter_49_07": 5.0, "filter_49_09": 0.0, "filter_49_10": 0.0})])]))
+	var trail := []
+	for k in 40:
+		trail.append(Vector2(1080 + k * 15, 590))
+	got = await _read([TL, TR, Vector2(935, 615), Vector2(985, 615)] + trail)
+	_check(got.slice(0, 4).all(func(c: Color) -> bool: return _near(c, background)), "%s：粒が飛んで元の場所は空く %s" % [label, got.slice(0, 4)])
+	_check(got.slice(4).any(func(c: Color) -> bool: return not _near(c, background)), "%s：粒は右に出る" % label)
 	_show(_shot([], [_with([_effect("砕け散る")])]), 1.9)
 	got = await _read([TL, TR, Vector2(935, 615), Vector2(985, 615)])
 	_check(got.all(func(c: Color) -> bool: return _near(c, background)), "%s：落ちきった破片は見えない %s" % [label, got])
