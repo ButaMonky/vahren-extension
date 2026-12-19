@@ -381,7 +381,9 @@ void Battle::classic_charge_walked(Unit &u, Vec2 before) {
 	}
 }
 
-// 突撃を撃つ（原作 0x546A30）：溜めが技の height 以上で、目標が前（8方向で左右 2 つ以内）にいれば、
+// 突撃を撃つ（原作 0x546A30）。rules.vt.charge_dash が on なら classic_charge_dash（原作の通常戦闘 0x57E1D0 の駆け込み）、
+// off なら下の今までの動き。
+//   今までの動き：溜めが技の height 以上で、目標が前（8方向で左右 2 つ以内）にいれば、
 // 突撃の技を rush 回（0 なら 1 回）使い、溜めを減らす（rush が 0 なら 0、そうでなければ min(溜め, rush×height)−height）。
 // 届く距離は見ない（原作どおり）。撃てたら true。
 bool Battle::try_classic_charge(Unit &u, Unit &target) {
@@ -395,6 +397,7 @@ bool Battle::try_classic_charge(Unit &u, Unit &target) {
 	const auto octant = [](Vec2 v) { return ((int)std::lround(std::atan2(v.y, v.x) / 0.78539816f) + 8) % 8; };
 	const int diff = std::abs(octant(u.facing) - octant(d));
 	if (4 - std::abs(diff - 4) > 2) return false;
+	if (rules.vt.charge_dash) return classic_charge_dash(u, target, charge, entry, d);
 	const int height = std::max(0, (int)entry.height);
 	if (entry.rush < 1) {
 		u.classic_charge = 0;
@@ -407,6 +410,73 @@ bool Battle::try_classic_charge(Unit &u, Unit &target) {
 	}
 	if (fired) u.facing = d.normalized();
 	return fired;
+}
+
+// 突撃の駆け込み（rules.vt.charge_dash、#2425 ⑦、原作の通常戦闘 0x57E1D0）。条件（溜め ≥ height・目標が前）は呼び出し側で確かめ済み。
+//   ・溜めの減り：h＝max(1, height)。rush > 0 なら min(溜め, rush×h)−h、そうでなければ 0。rush は溜めの計算にだけ使い、撃つ回数には使わない。
+//   ・突撃の技そのものは弾として出さない。技の damage ≥ 0 で str があれば、目標へ当たりを1回すぐ与える（0x550E70）。
+//   ・撃ち手が目標へ駆け込む（0x579290、ふつうの slide と同じ仕組み）：距離＝目標までの距離 ×（slide が 0 でなければ slide×0.01、0 なら 1.0）。
+//   ・次の部品（next の1つ目、無ければ next2 から乱数で1つ）：next_first があれば駆け込みの始めに目標へ向けて出す。
+//     無ければ、いちばん遠い所に着いた瞬間に出す（原作は滑りの半分のコマ。advance_classic_slides）。狙いは駆け込みを始めたときの目標の位置。
+bool Battle::classic_charge_dash(Unit &u, Unit &target, const UnitType &charge, const ClassicPart &entry, Vec2 d) {
+	const int h = std::max(1, (int)entry.height);
+	if (entry.rush > 0) {
+		u.classic_charge = std::min(u.classic_charge, entry.rush * h) - h;
+	} else {
+		u.classic_charge = 0;
+	}
+	const int part_index = classic_book.skills[charge.classic_skill].entry;
+	const Vec2 start_aim = target.pos;   // 駆け込みを始めたときの目標の位置
+	// 即時の当たり（0x550E70）。弾は出さない。
+	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick - 1);
+	{
+		ClassicBridge bridge(*this);
+		classic.hit_now(classic_book, part_index, charge.classic_skill, u.id, u.team, target.id, bridge);
+	}
+	// 駆け込み（0x579290）。ふつうの slide と同じ：速さ・遅れ・留まるかは技の値、留まらなければ滑った分だけ戻る。
+	const float scale = entry.slide != 0.0f ? std::fabs(entry.slide) * 0.01f : 1.0f;
+	const float out = u.pos.distance_to(target.pos) * CLASSIC_PX * scale;
+	const Vec2 dir = d.normalized();
+	ClassicSlide &s = u.classic_slide;
+	s = ClassicSlide{};
+	if (out > 0.0f) {
+		s.dir = entry.slide < 0.0f ? dir * -1.0f : dir;
+		s.out = out;
+		s.speed = entry.slide_speed > 0.0f ? entry.slide_speed : 4.0f;
+		s.delay = (float)std::max(0, entry.slide_delay);
+		s.stamp = entry.slide_stamp;
+		has_classic_slides = true;
+	}
+	// 次の部品：next の1つ目、無ければ next2 から乱数で1つ。どちらも無ければ何も出さない。
+	int next = -1;
+	if (!entry.next[CLASSIC_NEXT].empty()) {
+		next = entry.next[CLASSIC_NEXT].front();
+	} else if (!entry.next[CLASSIC_NEXT2].empty()) {
+		const int n = (int)entry.next[CLASSIC_NEXT2].size();
+		next = entry.next[CLASSIC_NEXT2][std::min(n - 1, (int)(rng.randf() * (float)n))];
+	}
+	if (next >= 0) {
+		if (entry.next_first || s.out <= 0.0f) {
+			fire_charge_next(u, next, target.id, start_aim);
+		} else {
+			s.pending = next;
+			s.pending_target = target.id;
+			s.pending_aim = start_aim;
+		}
+	}
+	u.facing = dir;
+	return true;
+}
+
+// 突撃の駆け込みの次の部品を、撃ち手の今の位置から aim（マスの座標）へ向けて出す。
+void Battle::fire_charge_next(Unit &u, int part, int target, Vec2 aim) {
+	if (part < 0 || part >= (int)classic_book.parts.size()) return;
+	const int charge = types[u.type].classic_charge;
+	const int skill = charge >= 0 ? types[charge].classic_skill : -1;
+	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick - 1);
+	ClassicBridge bridge(*this);
+	const int tgt = target >= 0 && target < (int)units.size() && units[target].alive ? target : -1;
+	classic.cast_part(classic_book, part, skill, u.id, u.team, u.pos * CLASSIC_PX, aim * CLASSIC_PX, tgt, bridge);
 }
 
 // 歩いた歩数（原作 +0x1868C）を数える兵か。原作はすべての兵が数える。Ex は突撃の技を持つ兵と、先制を使う原作式の技の兵だけ。
@@ -860,6 +930,8 @@ bool Battle::cast_classic(Unit &u, Unit *target, Vec2 point, const UnitType &t) 
 		s.dir = entry.slide > 0.0f ? dir : dir * -1.0f;
 		s.out = std::fabs(entry.slide);
 		s.back = 0;
+		s.pending = -1;
+		s.pending_target = -1;
 		s.speed = entry.slide_speed;
 		s.delay = (float)std::max(0, entry.slide_delay);
 		s.stamp = entry.slide_stamp;
@@ -1089,6 +1161,14 @@ void Battle::advance_classic_slides() {
 		}
 		if (s.out <= 1e-4f) s.out = 0;
 		if (s.back <= 1e-4f) s.back = 0;
+		// 突撃の駆け込み：いちばん遠い所に着いた瞬間（戻り始める前）に、予約した次の部品を出す（charge_dash）。
+		if (going && s.out <= 0.0f && s.pending >= 0) {
+			const int part = s.pending, target = s.pending_target;
+			const Vec2 aim = s.pending_aim;
+			s.pending = -1;
+			s.pending_target = -1;
+			fire_charge_next(u, part, target, aim);
+		}
 	}
 	has_classic_slides = any;
 }
