@@ -1023,7 +1023,9 @@ static func _lua_value(value: Variant) -> String:
 # 戻り値：{"fixed": 番号}（登録した部品をそのまま撃つ）、
 #   {"key": 文字, "parts": [C++ の部品の辞書…], "links": [[部品, 一覧, PackedInt32Array]…]}（入口は 0）、
 #   または {"problem": 文字}。unknown は表に無い欄の名前の一覧（警告用。値は使わない）。
-static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary, attr_index: Dictionary) -> Dictionary:
+# unit_index：兵種 ID → 型の番号（召喚の部品の add・add2 を番号にする。無ければ召喚の兵種は渡らない、#2244）。
+static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary, attr_index: Dictionary,
+		unit_index: Dictionary = {}) -> Dictionary:
 	var parts: Array = []
 	var links: Array = []
 	var pulled := {}
@@ -1079,7 +1081,7 @@ static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary
 		return {"problem": "1回に撃てる部品は %d 個までです。" % PARTS_MAX}
 	var native_parts: Array = []
 	for fields: Dictionary in parts:
-		native_parts.append(native_part(fields, attr_index))
+		native_parts.append(native_part(fields, attr_index, unit_index))
 	var native_links: Array = []
 	for link: Array in links:
 		native_links.append([link[0], link[1], PackedInt32Array(link[2])])

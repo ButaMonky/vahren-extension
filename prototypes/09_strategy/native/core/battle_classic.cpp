@@ -55,7 +55,9 @@ struct Battle::ClassicBridge : ClassicWorld {
 	// 連鎖では親弾が決めた発生位置に出す。入口の射程判定・MP消費は繰り返さない。
 	// 弾更新中に units を拡張すると参照が無効になるので、配置は通常の召喚と同じ刻み末。
 	void summon_child(ClassicShot &shot, const ClassicPart &part) override {
-		if (!unit_alive(shot.owner) || (part.summon_type < 0 && part.summon_list.empty())) return;
+		// 持ち主が倒れていれば呼ばない。ただし倒れたときの技（break）の系統は倒れた後に呼ぶ技なので呼ぶ（#2244）。
+		if (shot.owner < 0 || shot.owner >= (int)b.units.size() || (part.summon_type < 0 && part.summon_list.empty())) return;
+		if (!b.units[shot.owner].alive && !shot.death_line) return;
 		Unit &caster = b.units[shot.owner];
 		if (caster.summon_source >= 0 && caster.classic_summon_level < 0.0f) return;
 		// 弾から出た召喚（通常 0x54DF0D〜0x54DF2D）は軍の数（btl_unitmax）だけを見る。個人の上限 summon_max は
@@ -70,6 +72,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 		// 連射は spawn_part で既に展開済み。各弾から1体だけ予約し、同じ刻みの注文も数える。
 		if (b.classic_summon_room(caster.team) <= 0) return;
 		order.caster = shot.owner;
+		order.death_line = shot.death_line;
 		order.part = shot.part;
 		order.first_pick = shot.order_cursor;
 		order.chain = true;
@@ -1071,7 +1074,10 @@ void Battle::resolve_classic_summons() {
 	classic_summon_orders = std::move(later);
 	const size_t before = units.size();
 	for (const ClassicSummonOrder &order : orders) {
-		if (order.caster < 0 || order.caster >= (int)units.size() || !units[order.caster].alive) continue;
+		// 呼び手が倒れていれば出さない。ただし倒れたときの技の注文は倒れた後に出すもの（#2244）。
+		// 原作は予約済みの子の出現で親の生存を見ない（0x54F490〜0x54F71F・0x574F7C、研究 REF_UNIT_EXP_SUMMON §18.1）が、
+		// ふつうの召喚まで広げるかは実機の比べが済んでから決める（後で変えられる所）。
+		if (order.caster < 0 || order.caster >= (int)units.size() || (!units[order.caster].alive && !order.death_line)) continue;
 		const ClassicPart &part = classic_book.parts[order.part];
 		const std::vector<int> &picks = order.picks;
 		const int caster = order.caster;
@@ -1233,7 +1239,8 @@ int Battle::add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<C
 }
 
 // dead_ok（#2034）：持ち主が倒れていても、倒れた所から撃つ（原作 skillTroop の dead_ok。倒れたときの士気の技など）。
-int Battle::fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok) {
+// death_skill：倒れたときの技（break）として撃つ。出た弾とその後続は、持ち主が倒れていても召喚できる（#2244）。
+int Battle::fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok, bool death_skill) {
 	if (part < 0 || part >= (int)classic_book.parts.size()) return 0;
 	if (owner < 0 || owner >= (int)units.size() || (!units[owner].alive && !dead_ok)) return 0;
 	const Unit &u = units[owner];
@@ -1251,7 +1258,8 @@ int Battle::fire_classic_part(int part, int owner, int target, int at_unit, bool
 	if ((aim - origin).length_sq() < 1e-6f) aim = origin + u.facing;
 	if (classic.shots.empty()) classic.frame_count = classic_frame_goal(tick);
 	ClassicBridge bridge(*this);
-	return classic.cast_part(classic_book, part, -1, u.id, u.team, origin * CLASSIC_PX, aim * CLASSIC_PX, aim_unit, bridge);
+	return classic.cast_part(classic_book, part, -1, u.id, u.team, origin * CLASSIC_PX, aim * CLASSIC_PX, aim_unit, bridge,
+			death_skill);
 }
 
 // #2306 本体の絵を兼ねる先頭の常時演出は、編成時と召喚時に1回だけ起動。

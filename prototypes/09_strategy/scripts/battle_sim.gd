@@ -3166,7 +3166,7 @@ func _fire_death_skills(ev: PackedFloat32Array) -> void:
 			continue
 		var part := _death_skill_part(id)
 		if part >= 0:
-			native.fire_classic_part(part, unit, -1, -1, true)
+			native.fire_classic_part(part, unit, -1, -1, true, true)   # 倒れたときの技：倒れていても召喚できる（#2244）
 			classic_enabled = true
 
 
@@ -3178,12 +3178,19 @@ func _death_skill_part(id: String) -> int:
 	var ref := id
 	if not "#" in id and _classic_skills.get(id) is Dictionary:
 		ref = "%s#%s" % [id, String(_classic_skills[id].get("entry", ""))]
-	var made := CombatSkill.Classic.fire_graph(ref, _classic_skills, _classic_ref_index, _vt_attr_index)
+	# 召喚の部品の兵種（add・add2）を番号にするため、兵種の表を渡す（#2244。渡さないと召喚の兵種が抜ける）。
+	var made := CombatSkill.Classic.fire_graph(ref, _classic_skills, _classic_ref_index, _vt_attr_index, _classic_unit_index())
 	if made.has("fixed"):
 		return int(made.fixed)
 	if made.has("key"):
 		var part: int = native.add_classic_lua_graph(made.key, made.parts, made.links)
 		if part >= 0:
+			# 召喚を含む倒れたときの技なら、呼ばれたユニットの強さ（レベル）を入れる係を動かす。
+			for fields: Dictionary in made.parts:
+				if int(fields.get("summon_type", -1)) >= 0 or not (fields.get("summon_list", PackedInt32Array()) as PackedInt32Array).is_empty():
+					_classic_summons = true
+					_read_summon_sources = native.has_method("get_summon_sources")
+					break
 			var looks: Array = made.get("looks", [])
 			for k in looks.size():
 				_note_classic_look(part + k, looks[k])
@@ -3191,6 +3198,14 @@ func _death_skill_part(id: String) -> int:
 	_death_skill_bad[id] = true
 	push_warning("倒れたときの技 %s を撃てません。%s" % [id, String(made.get("problem", ""))])
 	return -1
+
+
+# 兵種 ID → 型の番号（同じ ID が複数あれば先の型）。原作式の召喚の兵種に使う。
+func _classic_unit_index() -> Dictionary:
+	var index := {}
+	for i in range(type_ids.size() - 1, -1, -1):
+		index[type_ids[i]] = i
+	return index
 
 
 # 原作式の技の fire の要求（#1496）を書いた順に出す。部品は C++ の部品の表に足し（同じ組は1回だけ）、

@@ -1007,7 +1007,7 @@ public:
 	int add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<ClassicPart> parts);
 	// 部品を持ち主から撃つ。at_unit ≥ 0 ならその人の所から出す。狙いは target（いなければ持ち主の狙い、それも無ければ向き）。
 	// 魔力・待ちは使わない（技を使う条件ではなく、Lua から出す弾なので）。出した弾の数を返す。
-	int fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok = false);
+	int fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok = false, bool death_skill = false);
 	int classic_fixed_parts() const { return (int)classic_book.parts.size() - (int)classic_lua_parts.size(); }
 	bool set_unit_person(int unit, int person);
 	// 結果は out に入る（毎回 clear）。乱数は random のときだけ使う。
@@ -1284,6 +1284,7 @@ private:
 	bool has_classic_knocks = false;
 	// 原作式の召喚の注文（技を使った刻みの終わりに出す。刻みの外には残らないので保存しない）。
 	struct ClassicSummonOrder {
+		bool death_line = false;   // 倒れたときの技から出た注文：呼び手が倒れていても出す（#2244）
 		int caster = -1, part = -1, count = 1;
 		Vec2 anchor;
 		int first_pick = 0;   // 連鎖で1発ずつ注文するときの next_order の開始番号

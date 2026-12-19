@@ -230,7 +230,7 @@ int ClassicRunner::cast(const ClassicBook &book, int skill, int owner, int team,
 }
 
 int ClassicRunner::cast_part(const ClassicBook &book, int entry, int skill, int owner, int team, Vec2 origin, Vec2 aim,
-		int target, ClassicWorld &world) {
+		int target, ClassicWorld &world, bool death_line) {
 	if (entry < 0 || entry >= (int)book.parts.size()) return 0;
 	// 弾の無い発動の組は前から捨てる（番号を詰めずに first_cast を進める）。
 	while (!cast_counts.empty() && first_cast < next_cast - 64) {
@@ -239,13 +239,14 @@ int ClassicRunner::cast_part(const ClassicBook &book, int entry, int skill, int 
 	}
 	const int cast_id = next_cast++;
 	cast_counts.push_back(0);
-	return spawn_part(book, entry, skill, owner, team, cast_id, origin, aim, target, 0.0f, 0, world);
+	return spawn_part(book, entry, skill, owner, team, cast_id, origin, aim, target, 0.0f, 0, world, false, false, death_line);
 }
 
 // 部品を rush 回出す。新しい弾は pending に積み、今のコマの更新が終わってから動く一覧に入れる
 // （原作の「新しい飛び道具の一覧」と同じ。更新の途中で一覧を変えない）。
 int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill, int owner, int team, int cast_id,
-		Vec2 origin, Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain, bool contact_heal) {
+		Vec2 origin, Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain, bool contact_heal,
+		bool death_line) {
 	if (part_index < 0 || part_index >= (int)book.parts.size()) return 0;
 	const ClassicPart &part = book.parts[part_index];
 	if (part.vt_blank) return 0;
@@ -326,6 +327,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			degree += part.rush_degree * ((float)i - (float)(rush - 1) * 0.5f) + spread(world, part.rush_random_degree);
 		}
 		ClassicShot s;
+		s.death_line = death_line;   // 倒れたときの技の系統は後続へ受け継ぐ（#2244）
 		s.id = next_id++;
 		s.part = part_index;
 		s.skill = skill;
@@ -523,7 +525,7 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 			if (flying_heal) {
 				const Vec2 source = world.unit_alive(from.owner) ? world.unit_center_px(from.owner) : at;
 				spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, source,
-						world.unit_center_px(contact), contact, 0.0f, 0, world, false, true);
+						world.unit_center_px(contact), contact, 0.0f, 0, world, false, true, from.death_line);
 			}
 			return;
 		}
@@ -563,7 +565,8 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 			const Vec2 to = world.unit_center_px(target);
 			if ((to - at).length_sq() > 1e-6f) aim = to;
 		}
-		spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, origin, aim, target, 0.0f, 0, world);
+		spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, origin, aim, target, 0.0f, 0, world, false, false,
+				from.death_line);
 	};
 	// 通常直進連鎖の next4 は接触相手がないときの分岐。Lua の follow は実弾を経由しない。
 	// 0x54DCF0 は next3 の各要素ごとに対象を再検査し、先に渡された目標を引き継ぐ。
@@ -650,7 +653,7 @@ void ClassicRunner::strike(const ClassicBook &book, ClassicShot &shot, const Cla
 	for (int pick : picks) {
 		// 0x578370。生存側の afterhit は実際に当たった相手を後続に渡す。
 		spawn_part(book, pick, shot.skill, shot.owner, shot.team, shot.cast, origin, at, killed ? -1 : victim,
-				0.0f, 0, world, true);
+				0.0f, 0, world, true, false, shot.death_line);
 	}
 }
 
@@ -843,7 +846,7 @@ void ClassicRunner::resolve_cancel(const ClassicBook &book, ClassicWorld &world,
 			cancels_this_run++;
 			for (int pick : book.parts[lost->part].collision) {
 				spawn_part(book, pick, lost->skill, lost->owner, lost->team, lost->cast, lost->pos,
-						lost->pos + lost->dir, lost->target, 0.0f, 0, world, true);
+						lost->pos + lost->dir, lost->target, 0.0f, 0, world, true, false, lost->death_line);
 			}
 		}
 		return;

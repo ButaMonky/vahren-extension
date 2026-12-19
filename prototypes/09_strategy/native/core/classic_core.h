@@ -242,6 +242,9 @@ struct ClassicShot {
 	Vec2 stick;                    // 撃ち手にくっつく弾の、出たときの撃ち手の中心からのずれ（#1915、原作 +0x168）
 	// 召喚の光（#2243、原作 SummonFlash 0x54F490）：0＝召喚の光でない、1＝着く所（goal）へ飛んでいる、2＝着いて絵を回している。
 	int summon_phase = 0;
+	// 倒れたときの技（原作の break、#2244）から出た弾とその後続：持ち主が倒れていても召喚の注文ができる。
+	// 原作の JOKER の break → joker_resummon のように、倒れた後に呼ぶ技がある（研究 REF_UNIT_EXP_SUMMON §18.7）。
+	bool death_line = false;
 };
 
 // 召喚の光の飛ぶ速さ（px/コマ）。部品の speed が 0 のときの原作の既定（0x62A198 の 8.0）。
@@ -304,7 +307,7 @@ public:
 	int cast(const ClassicBook &book, int skill, int owner, int team, Vec2 origin, Vec2 aim, int target, ClassicWorld &world);
 	// 部品を直接出す（Lua の fire、#1496）。skill は −1 でよい。出した弾の数を返す。
 	int cast_part(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 origin, Vec2 aim, int target,
-			ClassicWorld &world);
+			ClassicWorld &world, bool death_line = false);
 	void step_frame(const ClassicBook &book, ClassicWorld &world);
 	// 召喚の光（#2243）を1つ出す。from から to（px）へ飛び、着いたら部品の絵・大きさに変わる。音・台詞も鳴らす。
 	void spawn_summon_flash(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 from, Vec2 to,
@@ -319,7 +322,8 @@ public:
 
 private:
 	int spawn_part(const ClassicBook &book, int part, int skill, int owner, int team, int cast_id, Vec2 origin,
-			Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain = false, bool contact_heal = false);
+			Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain = false, bool contact_heal = false,
+			bool death_line = false);
 	void strike(const ClassicBook &book, ClassicShot &shot, const ClassicPart &part, int victim, ClassicWorld &world);
 	// victim：当たって出したときの当たった相手（無ければ −1）。目標を渡さない次の部品はこの相手を目標にする（#1905）。
 	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim = -1);
