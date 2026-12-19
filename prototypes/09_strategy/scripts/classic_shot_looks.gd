@@ -152,9 +152,44 @@ static func ring_center(foot: Vector2, chip: Dictionary, offset: Vector2, radius
 	return foot + mid + offset.rotated(PI * 0.25).normalized() * radius
 
 
+# #2532: A source-size fallback is not a request to restore a shrinking quad.
+# Match native_part's nonzero alias precedence and ClassicResize's bounds.
+static func _resize_setting(part: Dictionary, canonical: String, alias: String, fallback: float) -> float:
+	var alternative: Variant = part.get(alias)
+	if _number(alternative) and float(alternative) != 0.0:
+		return float(alternative)
+	var value: Variant = part.get(canonical)
+	return float(value) if _number(value) else fallback
+
+
+# 0: keep fallback; 1: positive at spawn and may collapse; 2: needs a positive sample first.
+static func _collapse_mode(part: Dictionary, axis: String, alias: String) -> int:
+	if _caster_image(part.get("image")):
+		return 0
+	var initial: Variant = part.get(axis, 32.0)
+	var starts_zero := _number(initial) and float(initial) <= 0.0
+	var key := "resize_" + axis
+	var alternate := "resize_" + alias
+	var step := _resize_setting(part, key, alternate, 0.0)
+	if step == 0.0:
+		return 0
+	var limit := _resize_setting(part, key + "_max", alternate + "_max", -1.0)
+	if limit > -1.0 and limit <= 0.0:
+		return 0 if starts_zero else 1 # max is applied after min by native
+	if _resize_setting(part, key + "_min", alternate + "_min", -1.0) > 0.0:
+		return 0
+	var reverse: Variant = part.get("resize_reverse")
+	var reverses := _number(reverse) and roundi(float(reverse)) > 0
+	if starts_zero:
+		return 2 if reverses else 0
+	return 1 if step < 0.0 or reverses else 0
+
+
 static func style(part: Dictionary) -> Dictionary:
 	var out := {
 		"stretch_from_owner": _stretch_from_owner(part),
+		"collapse_width": _collapse_mode(part, "w", "x"),
+		"collapse_height": _collapse_mode(part, "h", "y"),
 		"ring_radius": owner_ring_radius(part),
 		"image": "" if _caster_image(part.get("image")) else _path(part.get("image")),
 		# image = @@：使った人のユニットの絵（チップ）を弾の絵にする（まとめ wiki の skill 構造体）。
