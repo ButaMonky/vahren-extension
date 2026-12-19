@@ -67,6 +67,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.origin = flag("origin");
 	p.center_end = flag("center_end");
 	p.d360 = flag("d360");
+	p.vt_d360_hitbox = flag("vt_d360_hitbox");
+	p.d360_adj = num("d360_adj", 0, -360, 360);
 	p.start_degree_turnunit = flag("start_degree_turnunit");
 	p.send_image_degree = flag("send_image_degree");
 	p.rotate = num("rotate", 0, -3600, 3600);   // 度／コマ（#1956）
@@ -296,6 +298,20 @@ PackedFloat32Array BattleNative::get_classic_shots() const {
 	}
 	return result;
 }
+
+// get_classic_shots と同順。元の弾の進行・描画方向は変えず、対象弾の判定軸だけ添える。
+Dictionary BattleNative::get_classic_hitbox_axes() const {
+	Dictionary result;
+	int row = 0;
+	for (const vx::ClassicShot &s : battle.classic_shots()) {
+		if (s.done || s.wait > 0) continue;
+		const vx::Vec2 axis = battle.classic_hitbox_axis(s);
+		if (axis.length_sq() > 0.0f) result[row] = Vector2(axis.x, axis.y);
+		++row;
+	}
+	return result;
+}
+
 
 // 原作式の弾の番号（#1883）。get_classic_shots と同じ順。弾が作られた順の番号で、同じ弾なら刻みが進んでも変わらない。
 // 表示が前の刻みの弾と今の弾を突き合わせるのに使う（位置で探すより軽い）。

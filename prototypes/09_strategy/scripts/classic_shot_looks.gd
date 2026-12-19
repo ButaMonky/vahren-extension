@@ -312,7 +312,10 @@ static func frame_rect(look: Dictionary, tex_size: Vector2, age_seconds: float) 
 
 
 # 絵を回す角度（ラジアン）。face なら飛ぶ向き（画面の向き screen_heading）、spin なら経過で回す。
-static func angle(look: Dictionary, screen_heading: Vector2, age_seconds: float) -> float:
+static func angle(look: Dictionary, screen_heading: Vector2, age_seconds: float, projected_hitbox_axis := Vector2.ZERO) -> float:
+	if projected_hitbox_axis.length_squared() > 1e-8:
+		# 原作移植用。既に補正された判定軸なので、補正角を二度足さない。
+		return projected_hitbox_axis.angle() + PI / 2.0
 	var a := 0.0
 	if (look.face or look.wave_face) and screen_heading.length_squared() > 1e-8:
 		# 原作の d360 の絵は「上（北）向き」に描く決まり（矢の名前の N、鞭や弾の縦長の絵。h が進む向きの長さ）。

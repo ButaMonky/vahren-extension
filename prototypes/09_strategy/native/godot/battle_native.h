@@ -85,6 +85,7 @@ public:
 	bool set_unit_type_classic_charge(int type, int profile, PackedInt32Array consti);
 	bool set_unit_type_classic_gun_delay(int type, int key, int delay);
 	PackedFloat32Array get_classic_shots() const;
+	Dictionary get_classic_hitbox_axes() const;
 	PackedFloat32Array get_classic_shot_looks() const;
 	PackedInt32Array get_classic_shot_ids() const;
 	PackedFloat32Array get_classic_shot_rays() const;

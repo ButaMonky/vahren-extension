@@ -364,6 +364,7 @@ class ClassicShotLayer extends Node2D:
 	var looks := PackedFloat32Array()   # get_classic_shot_looks（4つ組）
 	var rays := PackedFloat32Array()    # get_classic_shot_rays（8つ組）
 	var tracker := ClassicLooks.Tracker.new()
+	var hitbox_axes: Dictionary = {}
 	var support_icons: Array = []
 	var flashes: Array[Dictionary] = []   # {"pos": マス, "size": px, "style", "born": 秒}
 	var shake := ClassicLooks.Shake.new() # 画面の揺れ（原作のコマで進める）
@@ -431,6 +432,7 @@ class ClassicShotLayer extends Node2D:
 			return
 		var rate := float(sim.rate())
 		var next: PackedFloat32Array = sim.native.get_classic_shots()
+		hitbox_axes = sim.native.get_classic_hitbox_axes() if not next.is_empty() and sim.native.has_method("get_classic_hitbox_axes") else {}
 		var quiet := _last_tick < 0 or tick < _last_tick   # 始め・巻き戻しでは光と揺れを出さない
 		if tick < _last_tick:
 			tracker.reset()
@@ -626,7 +628,10 @@ class ClassicShotLayer extends Node2D:
 						size.y = span.length()
 				if size.x <= 0.0 or size.y <= 0.0:
 					size = region.size
-				ClassicLooks.draw_image(canvas, tex, region, center, size, ClassicLooks.angle(look, screen_heading, age), color, look)
+				var hitbox_axis := Vector2.ZERO
+				if hitbox_axes.has(i):
+					hitbox_axis = _screen_heading(shots[k + 1], shots[k + 2], foot_height[1], hitbox_axes[i])
+				ClassicLooks.draw_image(canvas, tex, region, center, size, ClassicLooks.angle(look, screen_heading, age, hitbox_axis), color, look)
 			elif ClassicLooks.blank_style == "line":
 				var tail := center - screen_heading * 10.0
 				canvas.draw_line(tail, center, LINE_COLORS[0] * color, 7.0, true)

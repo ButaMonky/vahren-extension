@@ -1004,6 +1004,7 @@ public:
 		for (int &w : u.classic_gun_wait) if (w > 0) w--;
 	}
 	const std::vector<ClassicShot> &classic_shots() const { return classic.shots; }
+	Vec2 classic_hitbox_axis(const ClassicShot &shot) const;
 	const ClassicBook &classic_parts() const { return classic_book; }
 	// Lua で作った部品（#1496）。parts の next の番号は、0 以上＝この組の中の番号、負＝登録した部品 (−n−1)。
 	// 同じ key の組がもうあれば足さずにその最初の番号を返す。足せないとき −1。戦闘の途中でも呼べ、途中保存に残る（版34）。
