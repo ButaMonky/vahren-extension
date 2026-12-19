@@ -17,6 +17,7 @@
 | 画面の揺れの全体の強さ | ― | 決まりのデータ・舞台の `classic_shake_scale`（1 で原作どおり、0 で揺らさない、2 で 2 倍） | #2103 |
 | 技の強さで揺れを強める（Ex の仕組み） | ― | 決まりのデータ・舞台の `classic_shake_by_str`（0 で切る・既定。1 なら str 300% の技は 2 + 3×2 = 8 ドット）。計算は `scripts/classic_shot_looks.gd` の `shake_power_of` | #2112 |
 | 揺れの細かい作り（5 コマごとに向きを返す、画面の端 160 ドットより内側の弾だけ揺らす、shake = on は 30 コマ） | 原作どおり | `scripts/classic_shot_looks.gd` の `SHAKE_ON_FRAMES`・`SHAKE_FLIP_FRAMES`・`SHAKE_SCREEN_MARGIN` | #2096 |
+| 弾の絵を広げるときの拡大のしかた | 拡大は線形補間（滑らかに） | 決まりのデータ・舞台の `classic_shot_scale_filter`（`smooth`・既定／`pixel`）と `classic_shot_smooth_from`（この倍率を超えて広げたときに使う。既定 1.0＝拡大はすべて滑らか。2.0 と書けば従来の「2倍から」）。アニメの横並びは1コマを切り出して描く（`linear_frame_texture`） | #2053・#2522 |
 | 絵の無い弾の描き方 | 描かない | 決まりのデータ・舞台の `classic_shot_blank`（`line`＝光の線で描く・Ex の既定、`none`＝描かない） | #2099 |
 | 浮いた弾の地面の影 | 付けない | 決まりのデータ・舞台の `classic_shot_shadow`（true＝付ける・Ex の既定、false＝付けない） | #2099 |
 | image = @@ | 使った人のユニットの絵を弾にする | `scripts/battle_view.gd` の `_caster_texture` | #2099 |

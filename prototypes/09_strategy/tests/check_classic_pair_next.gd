@@ -114,6 +114,7 @@ func _marker() -> void:
 	const Looks := preload("res://scripts/classic_shot_looks.gd")
 	var black := {"image": "res://sample.png", "bright": true, "color": "0,0,0"}
 	var style := Looks.style(black)
-	_check(not style.bright and style.color == Color.WHITE, "黒の加算は画像の色を残して通常合成")
+	# #2251/#2446：印なしでも bright は「画像に色を足して通常合成」。黒を足すので画像の色そのまま。
+	_check(not style.bright and style.texture_add and style.color == Color.BLACK, "黒の加算は画像の色を残して通常合成")
 	black.bright = false
 	_check(Looks.style(black).color == Color.BLACK, "通常の黒乗算は維持")
