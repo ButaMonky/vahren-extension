@@ -77,6 +77,7 @@ func _initialize() -> void:
 	_check_second_settings()
 	_check_native_pcm()
 	_check_second_pcm()
+	_check_song_resume_speed()
 	print("BGMのA/B周回設定　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed > 0))
 
@@ -239,3 +240,95 @@ func _check_second_pcm() -> void:
 			"曲末からAへ戻った後の表示位置がネイティブの音源位置と一致する")
 		audio.free()
 	engine.shutdown()
+
+
+# 歌の直前の速度で、同じ素材位置からBGMを再開する。実機器を開かず C++ の再生位置も読む。
+func _check_song_resume_speed() -> void:
+	var engine: Object = ClassDB.instantiate("AudioNative")
+	if engine == null or not engine.init(true, 48000):
+		_check(false, "歌の確認を音声機器なしで開始できる")
+		return
+	if _check(engine.sample_rate() == 48000 \
+			and engine.load_bytes("song_resume_bgm.wav", _song_resume_wav(96000, 12000)) \
+			and engine.load_bytes("song_resume_voice.wav", _song_resume_wav(6000, -10000)),
+			"48kHzの合成BGMと短い歌を同じオフライン音声に登録する"):
+		_song_resume_speed_case(engine, "pause", false, 0.5)
+		_song_resume_speed_case(engine, "pause", true, 0.5)
+		_song_resume_speed_case(engine, "pause", false, 1.0)
+		for mode: String in ["mute", "duck", "none"]:
+			_song_resume_speed_case(engine, mode, false, 0.5)
+	engine.shutdown()
+
+
+# 16-bit/48kHz/monoの小さなRIFFを作る。試験のためのファイルは書き出さない。
+func _song_resume_wav(frames: int, level: int) -> PackedByteArray:
+	var wav := ("RIFF" + "...." + "WAVEfmt " + "...................." + "data" + "....").to_ascii_buffer()
+	wav.resize(44 + frames * 2)
+	wav.encode_u32(4, 36 + frames * 2)
+	wav.encode_u32(16, 16)
+	wav.encode_u16(20, 1)
+	wav.encode_u16(22, 1)
+	wav.encode_u32(24, 48000)
+	wav.encode_u32(28, 96000)
+	wav.encode_u16(32, 2)
+	wav.encode_u16(34, 16)
+	wav.encode_u32(40, frames * 2)
+	for frame in frames:
+		wav.encode_s16(44 + frame * 2, level if frame < 36000 else -level)
+	return wav
+
+
+func _song_resume_speed_case(engine: Object, mode: String, natural: bool, speed: float) -> void:
+	var audio := AudioFixture.new()
+	audio.native = engine
+	audio.tracks = {
+		"bgm": {"file": "song_resume_bgm.wav", "loop_seconds": [0.25, 1.0]},
+		"song": {"file": "song_resume_voice.wav"},
+	}
+	var label := mode + (" 自然終了" if natural else " 手動停止") + " %.1f倍：" % speed
+	audio.play_music("bgm", {"sync": "now", "from": 0.75})
+	if not _check(not audio.music.is_empty(), label + "元のBGMを開始"):
+		audio.free()
+		return
+	if speed != 1.0:
+		audio.set_music_speed(speed)
+	var old_voice: int = audio.music.voice
+	audio.play_song("song", {"music": mode, "fade": 0.0})
+	if not _check(audio.is_singing(), label + "歌を開始"):
+		audio.stop_music({"fade": 0.0})
+		audio.render(0.03125)
+		audio.free()
+		return
+	var song_voice: int = audio._song.voice
+	audio.render(0.03125)
+	_check(engine.voice_playing(song_voice) and (
+		(audio.music.is_empty() and not engine.voice_playing(old_voice)) if mode == "pause" else
+		(audio.music.get("voice") == old_voice and engine.voice_playing(old_voice))),
+		label + "指定モードの既存再生状態")
+	if natural:
+		audio.render(0.1875)  # 歌の自然終了を Audio.render() から検出する。
+	else:
+		audio.stop_song(0.0)
+	var resumed := -1
+	if _check(not audio.is_singing() and not audio.music.is_empty(), label + "歌が終わりBGMがある"):
+		resumed = int(audio.music.voice)
+		if mode == "pause":
+			_check(resumed != old_voice and is_equal_approx(audio.music_position().sec, 0.75)
+				and audio.music_position().loop == [0.25, 1.0], label + "再開位置とA/B範囲は元のまま")
+			var edge_delta: int = audio.next_sync("loop_end") - engine.time()
+			_check(edge_delta == (24000 if speed == 0.5 else 12000),
+				label + "次の周回まで期待するフレーム数")
+			audio.render(0.48 if speed == 0.5 else 0.24)
+			var before: float = engine.voice_position(resumed)
+			audio.render(0.04 if speed == 0.5 else 0.02)
+			var after: float = engine.voice_position(resumed)
+			_check(engine.voice_playing(resumed) and before > 0.97 and before < 1.0
+				and after >= 0.25 and after < 0.29, label + "実NativeはBの直前を経てAから進む")
+		else:
+			_check(resumed == old_voice and is_equal_approx(float(audio.music.speed), 0.5),
+				label + "BGMを作り直さず速度を維持")
+	audio.stop_music({"fade": 0.0})
+	audio.render(0.03125)
+	_check(not engine.voice_playing(old_voice) and not engine.voice_playing(song_voice)
+		and (resumed < 0 or not engine.voice_playing(resumed)), label + "歌と所有するBGMを退役")
+	audio.free()

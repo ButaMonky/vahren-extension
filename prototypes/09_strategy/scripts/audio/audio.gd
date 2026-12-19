@@ -460,7 +460,7 @@ func play_song(id: String, opts := {}) -> void:
 			s["duck"] = native.bus_duck(_bus("BGM"), level, fade, -1.0, fade, CURVES["db"])
 		"pause":
 			if not music.is_empty():
-				s["resume"] = {"id": music["id"], "pos": _deck_pos(music, native.time())}
+				s["resume"] = {"id": music["id"], "pos": _deck_pos(music, native.time()), "speed": float(music["speed"])}
 				stop_music({"fade": fade})
 	s["voice"] = native.play(key, _bus("VOICE"), {"fade_in": float(opts.get("fade_in", 0.0)), "volume": float(tr.get("volume", 1.0)), "loop": false})
 	if opts.has("duration"):
@@ -481,7 +481,8 @@ func _end_song() -> void:
 	if s.has("duck"):
 		native.bus_unduck(int(s["duck"]), float(s["fade"]))
 	if s.has("resume"):
-		play_music(String(s["resume"]["id"]), {"from": float(s["resume"]["pos"]), "sync": "now", "fade_in": float(s["fade"]), "restart": true})
+		play_music(String(s["resume"]["id"]), {"from": float(s["resume"]["pos"]), "sync": "now",
+			"fade_in": float(s["fade"]), "restart": true, "speed": float(s["resume"]["speed"])})
 
 
 func is_singing() -> bool:
