@@ -1763,8 +1763,10 @@ static func _active_cameras(shot: Dictionary, at: float, duration: float, clock:
 		var local := at if timing.is_empty() else ObjectControl.map_time(timing, layer, at, duration)
 		if not _shown_at(track, local, duration):
 			continue
-		var pose := _track_pose(track, Motion.key_time(track, local, clock) - key_origin(track))
-		cameras.append({"id": track.id, "layer": layer, "count": maxi(0, int(pose.layers)), "pose": pose})
+		var age := Motion.key_time(track, local, clock) - key_origin(track)
+		var pose := _track_pose(track, age)
+		cameras.append({"id": track.id, "layer": layer, "count": maxi(0, int(pose.layers)), "pose": pose, "track": track,
+			"age": age})
 	cameras.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.layer < b.layer)
 	for index in cameras.size():
 		var camera: Dictionary = cameras[index]
@@ -1776,7 +1778,8 @@ static func _active_cameras(shot: Dictionary, at: float, duration: float, clock:
 		var aim: Variant = _layer_anchor(shot, int(pose.target_layer), at, duration, clock, timing)
 		if aim is Vector3:
 			target += aim
-		camera.state = CameraControl.state(pose, target)
+		# カメラ制御に付けたカメラの効果（手ぶれ・目標中心回転・目標サイズ固定視野角）も掛ける。
+		camera.state = CameraControl.state(pose, target, camera.track, float(camera.age))
 	return cameras
 
 
