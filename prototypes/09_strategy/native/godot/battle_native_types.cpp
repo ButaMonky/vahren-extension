@@ -109,6 +109,9 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	// 騎兵などの距離を保つ動き（#2425、battle_move_style.cpp）。既定は使う（兵種に cavalry_range を書いた CPU の兵だけ）。
 	const Variant cavalry_value = vt.get("cavalry_range", Variant());
 	if (cavalry_value.get_type() == Variant::BOOL) v.cavalry_range = (bool)cavalry_value;
+	// 回復役の相手の選び方（#2425 ⑥、battle_classic.cpp）。既定は使う（動き方 classic の CPU の兵だけ）。
+	const Variant support_value = vt.get("classic_support_ai", Variant());
+	if (support_value.get_type() == Variant::BOOL) v.classic_support_ai = (bool)support_value;
 	v.army_battlemode = std::clamp(number("army_battlemode", v.army_battlemode), -100000.0f, 100000.0f);
 	v.army_mode_coe = std::clamp(number("army_mode_coe", v.army_mode_coe), -100000.0f, 100000.0f);
 	v.army_chargemode = std::clamp(number("army_chargemode", v.army_chargemode), -100000.0f, 100000.0f);

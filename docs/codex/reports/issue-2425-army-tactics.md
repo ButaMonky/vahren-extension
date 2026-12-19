@@ -72,3 +72,40 @@
   - 軍の印が「使わない」に変わったあと `cav_stop` が残る件：`move_classic` で `cavalry_applies` が偽なら `cav_stop` を消してふつうに動く。
   - `cavalry_hurt` は `cavalry_range` の無い兵にも `hit_frames`・`engage` を足す（軍の印の「戦いが始まった」判定に全員分が要るため）。コメントに明記。
   - 試験を追加（cavalry_range_test 45件成功）：`cav_walk` が歩けなくても 2 秒で消える、軍の印の境目（0.4・c＝0.6・比 0.5／3.5 の両端と外側）、被弾の余り（前の残りが非0）、下がった後に寄り直さない、途中保存の往復に `cav_walk`・`army_cav_base`。
+
+## ⑥ 回復役（治療・回復・能力強化の支援をする兵）
+- 解析：研究 REF_BATTLE_AI_MORALE §N・§O・§P・§Q（0x57F570・0x599330〜0x599580・0x57FC90・0x44A800）、§AD・§AE（作戦 1・2 の初めに 0x44A800）、REF_SIMPLE_BATTLE_ENGINE §48.9（状態治療の候補は値 ≤ 0、需要は < 0）。
+- Ex の今の動きと原作の差（「入れた」は rules.vt.classic_support_ai が on のときだけ。off は前のまま）：
+
+| 項目 | 前の Ex | 原作 | 扱い |
+|---|---|---|---|
+| 体力の回復（1人）の並べ方 | 失った量の多い順、同じなら近い順 | 体力の割合の低い順、同じなら近い順（0x598FF0） | 入れた |
+| 体力の回復の候補 | 体力 < 最大 | 体力 < 最大 かつ 戻せる残り +0xD8 > 0（0x599330、heal_max） | 入れた（残りは吸血と同じ式 `classic_heal_room`） |
+| 体力の回復の random_space_min | 見ない | 下限以上・上限以下（両端含む） | 入れた |
+| 魔力の回復（1人） | 体力の傷ついた人を選ぶ（魔力を見ない） | 魔力 < 最大、魔力の割合の低い順（0x599060・0x599360） | 入れた（最大魔力 0 の兵は外す。原作の 0 除算は未確認） |
+| 状態の治療（1人） | 値 ≤ 0 の、届く中でいちばん近い人 | 値 ≤ 0 の近い順、5人以上なら先頭4人を混ぜ、その後で距離を見る | 入れた（混ぜる所） |
+| 先頭4人を混ぜる | 能力強化だけ | 比べ方のある全ての種類（体力・魔力・能力・状態・all） | 入れた |
+| 能力強化 | 今の値の大きい順、混ぜる、届く最初 | 同じ | 前から同じ（off でも同じ） |
+| 全体の回復（allfunc）の距離 | 体力：下限「より遠い」か自分 | 両端を含む（0x57FC90） | 入れた（体力・魔力。状態・能力は前から両端を含む） |
+| 全体の回復の候補の絞り | 体力：体力 < 最大 | 属性の絞りを通すかは資料に無い | 未確認（前のまま。体力の全体は heal_max を見ない） |
+| 位置で選ぶ枝（0x57F728、±32 の四角） | 無い | 指定位置の兵が候補にいればそれを使う | 未確認（使われ方が不明。入れない） |
+| 幻惑で見送る（0x547CB3 など） | 無い | 簡易戦闘で、候補ありのあと乱数で見送る | 対象外（簡易戦闘） |
+| 軍の治療役の割り当て（0x44A800） | 無い | 需要（体力 < 0.5 の人数 × 2、7状態 < 0 の人数）を石化・麻痺・混乱・恐怖・沈黙・毒・幻覚・体力の順に、all の兵を先に、その種類の兵を需要まで割り当て、0x577A20 にモード3で渡す | 計算だけ入れた（`army_cure_plan`）。割り当てた兵の動き（モード3の使われ方）は未確認なので動きに使わない |
+| btl_healer（配布 10） | 無い | モードの移り方に使うが、全体は残件（§R） | 未確認（入れない） |
+| 人が操作する部隊 | ― | 1人を選ぶ処理（0x57F570）に AI だけの印は資料に無い。軍の割り当ては AI の作戦の中だけ | 指示どおり CPU の部隊だけに効かせた（人の部隊は前のまま） |
+
+- 組み込み：決まり `rules.vt.classic_support_ai`（既定 on、Godot の vt 辞書の `classic_support_ai`）。`battle_classic.cpp` の `classic_support_applies`（動き方 classic、CPU が動かす陣営、manual でない）・`classic_support_pick`（並べる → 混ぜる → 届く最初）・`resolve_classic_heal` の分かれ道・`classic_choice_usable`（使えるかの見積もりも同じ候補に）。`battle_army_tactics.cpp` の `army_cure_plan`（需要と割り当ての計算だけ）。吸血の残りの式は `classic_heal_room` にまとめた（battle_damage.cpp も同じ関数を使う。結果は同じ）。
+- 決めたこと（仮）：
+  - 混ぜる乱数は Ex の乱数（rng、原作は rand15 % k）。候補が4人以下なら乱数を使わない。
+  - range が 0 の技は「距離の上限なし」の Ex の決まりを残した（原作の Skill+0x290 = 0 の意味は確かめていない）。
+  - 表に無い名前・add2 の並びの回復は前のまま（原作は比べ方なしで絞らない）。
+  - 軍の割り当ては1回の計算の中で同じ兵を2度使わない。見直しをまたいだ持ち越し（M+0x178 の整理）は入れていない。動きに使っていないので途中保存にも入れない（途中保存は変えていない）。
+- 書き出し（作者 PC の export_battle.py）：新しい欄は要らない。`heal_max` は前からの兵種の欄。今後 btl_healer を使うなら、rules の vt 辞書に `army_healer`（数、既定は原作の既定が分かるまで 10 を仮）の名前で入れるのがよい（軍の作戦の欄 `army_*` と同じ並び）。
+- 試験：新しい core_tests/support_ai_test 29件成功（割合の低い順・off は失った量の順・同じ割合は近い順・heal_max の残り 0／正・候補なしなら使えない扱い・6人で先頭4人のどれか（混ざる）・4人以下は乱数を使わない・届かない先頭を飛ばす・random_space_min ちょうどは届く・状態 0 ちょうども候補で近い順・all・魔力の割合（off は前のまま）・能力強化は今の値の大きい人・全体の回復の両端（off は前のまま）・人の陣営／manual／動き方 ex で無効・軍の需要（0.5 ちょうど・0 ちょうどは数えない）と割り当ての順・人の陣営は割り当てない）。run_all 成功 16・失敗 1（classic_battle_test の召喚1件、既存）。Godot：check_determinism・check_switch・check_strategy・check_climb・check_effects・check_terrain_effects・check_move_types の照合値は全部変わらず、check_battle_checkpoint・check_classic_heal・check_classic_heal_stat・check_classic_multi_skill・check_classic_status・check_classic_special・check_classic_negative_mp・check_classic_mix・check_classic_skill・check_classic_type_skills・check_classic_summon・check_classic_yorozu 全部成功、leaked・resources still in use・SCRIPT ERROR なし。
+- 未確認：割り当てた治療役の動き（0x577A20 のモード3）、M+0x178 の持ち越しと全解除、btl_healer の使い道、全体の回復で属性の絞りを通すか、位置で選ぶ枝 0x57F728、heal_max の丸めで 0 になる時の「今の体力を入れる」所（Ex は前からの式のまま）、最大体力・最大魔力 0 の時の原作の挙動、1人を選ぶ処理が原作で人の部隊にも効くか、原作を動かしての照合。
+- 独立レビュー：まだ（この作業では reviewer を呼べなかった。取り込み前に必要）。
+- 独立レビューの指摘の修正（⑥）：
+  - 全体の体力の回復も、戻せる残り（heal_max）が 0 以下の人を候補から外す（決まりが on のとき。off は従来どおり）。classic_choice_usable・classic_support_pick と同じ判定にそろえた。
+  - 魔力の候補（needs_mp）：rules.vt.enabled が off の古いデータでは魔力が常に 0 で全員「足りない」になるため、off のときは候補にしない（今までどおり魔力の技は選ばれない）。
+  - コメント：army_cure_plan の体力の判定は p->stat <= STAT_HP（魔力回復・能力強化の技は体力の治療に数えない）。resolve_classic_heal の wounded は新しい経路では使わない（一番下の今までの処理だけ）。
+  - 試験：support_ai_test に5件追加（全体の体力で heal_max 尽き・heal_max 負・状態の治療で候補6人の先頭4人・単体 all・全体の魔力回復）。support_ai_test 全成功、army_tactics_test 成功、classic_battle_test は既存の召喚1件のみ失敗。Godot：check_classic_heal・check_classic_heal_stat 成功、check_determinism（cb28a9fe94cc8b20）・check_switch（cff916ab0a8e1e91）の照合値は不変、check_strategy 成功、leaked・resources still in use・SCRIPT ERROR なし。
