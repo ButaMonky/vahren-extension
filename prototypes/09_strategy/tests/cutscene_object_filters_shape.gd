@@ -145,9 +145,16 @@ func _cases(label: String) -> void:
 	# エッジ抽出：平らな所は透明、色の境目だけが色で残る。
 	got = await _look(_effect("エッジ抽出"), [TL, Vector2(960, 565)])
 	_check(_empty(got[0]) and not _empty(got[1]), "%s エッジ抽出 %s" % [label, got[1].to_html(false)])
-	# 色ずれ：横に20ずらすと、赤は右から、緑は左から読む。物の右の外にも緑がはみ出る。
-	got = await _look(_effect("色ずれ", {"filter_20_01": 20.0, "filter_20_02": 90.0}), [Vector2(1005, 565), Vector2(1015, 565)])
-	_check(got[0].r < 0.1 and got[0].g > 0.7 and got[1].g > 0.7, "%s 色ずれ %s %s" % [label, got[0].to_html(false), got[1].to_html(false)])
+	# 色ずれ（赤緑A）：角度90で20ずらすと、赤は右へ、緑は左へ20動く。白の右端では緑が抜けて赤紫になり、
+	# 物の右の外には赤だけがはみ出る。
+	got = await _look(_effect("色ずれ", {"filter_20_01": 20.0, "filter_20_02": 90.0}), [Vector2(1005, 615), Vector2(1015, 615)])
+	_check(got[0].g < 0.05 and got[0].r > 0.3 and got[0].b > 0.3 and got[1].r > got[1].g + 0.2 and got[1].r > got[1].b + 0.2,
+		"%s 色ずれ %s %s" % [label, got[0].to_html(false), got[1].to_html(false)])
+	# 色ずれ（スペクトル）：赤い光ほど右へ、紫ほど左へ動く。物の右の外は赤、左の外は青寄りになる。
+	got = await _look(_effect("色ずれ", {"filter_20_01": 20.0, "filter_20_02": 90.0}, {"色ずれの種類": "スペクトル"}),
+		[Vector2(1015, 615), Vector2(905, 615)])
+	_check(got[0].r > got[0].b + 0.1 and got[1].b > got[1].r + 0.05,
+		"%s 色ずれ スペクトル %s %s" % [label, got[0].to_html(false), got[1].to_html(false)])
 	# 凸エッジ：光の来る上の縁は明るく、下の縁は暗い。
 	got = await _look(_effect("凸エッジ", {"effect_26_01": 10.0, "effect_26_02": 1.0, "effect_26_03": 0.0}), [Vector2(935, 542), Vector2(935, 638), TL])
 	_check(_luma(got[0]) > _luma(RED) + 0.1 and _luma(got[1]) < _luma(BLUE) - 0.05 and _same(got[2], RED),

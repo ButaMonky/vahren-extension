@@ -1,5 +1,7 @@
 // 「グラデーションマップ」（AviUtl2）。輝度の位置の色を、暗部色から明部色への並び（またはパターン画像の横一列）から取る。
-// 位置 t ＝ 輝度 × 周期 ＋ 位相/100。マップのループで 0〜1 を繰り返し、外すと端で止める。
+// 輝度は透明度を掛けたままの色から取る（本体と同じ）。位相・周期が既定（0・1）のときは位置＝輝度。
+// それ以外は位置＝（輝度＋位相）×周期で、マップのループがあれば 0〜1 を繰り返し、無ければ端で止める。
+// 取った色に強さを掛け、物の上に重ねる（物の透明度は変えない）。
 shader_type canvas_item;
 render_mode unshaded, blend_disabled;
 
@@ -17,16 +19,20 @@ uniform bool loop = true;
 
 void fragment() {
 	vec4 source = texture(TEXTURE, UV);
-	if (source.a <= 0.0) {
-		COLOR = vec4(0.0);
-	} else {
-		vec3 c = source.rgb / source.a;
-		float t = luma(c) * period + phase / 100.0;
+	float t = luma(source.rgb);
+	bool shifted = phase != 0.0 || period != 1.0;
+	if (shifted) {
+		t = (t + phase) * period;
 		t = loop ? fract(t) : clamp(t, 0.0, 1.0);
-		vec4 mapped = use_pattern ? texture(pattern, vec2(t, 0.5)) : blend_colors(dark_color, light_color, t, interpolation);
-		float amount = strength / 100.0;
-		c = mix(c, mapped.rgb, amount);
-		float alpha = source.a * mix(1.0, mapped.a, amount);
-		COLOR = vec4(c * alpha, alpha);
+	} else if (use_pattern) {
+		t = clamp(t, 0.0, 1.0);
 	}
+	vec4 mapped;
+	if (use_pattern) {
+		mapped = texture(pattern, vec2(t, 0.5));
+		mapped.rgb *= mapped.a;
+	} else {
+		mapped = au2_ramp(dark_color, light_color, t, interpolation);
+	}
+	COLOR = au2_atop(mapped * (strength / 100.0), source);
 }
