@@ -1,4 +1,5 @@
-# カスタムオブジェクト（AviUtl2 の 集中線・星・雪・雨）を確かめる。
+# カスタムオブジェクト（AviUtl2 の 集中線・星・雪・雨・扇型・多角形・雲・水面・レンズフレア・フレア・カウンター・
+# ランダム小物配置・ライン(移動軌跡)）を確かめる。
 # 置き場所の並び（instances）と、再生用と編集下見の Canvas で実際に描いた画素を見る。
 extends SceneTree
 
@@ -78,6 +79,22 @@ func _layouts() -> void:
 	_check(stars.size() == 100, "星は個数だけ置く")
 	_check(stars.any(func(s: Dictionary) -> bool: return float(s.alpha) < 1.0), "出始めと消え際の星は薄い")
 	_check(stars.all(func(s: Dictionary) -> bool: return float(s.at.z) >= -512.0 and float(s.at.z) <= 20 * 1024.0), "星は奥行きの範囲内")
+	# カウンター：表示形式ごとの文字。
+	_check(CustomDraw.counter_text(5.4, 0.0, 0) == "5", "標準 %s" % CustomDraw.counter_text(5.4, 0.0, 0))
+	_check(CustomDraw.counter_text(7.0, 0.0, 2) == "007", "桁揃え(3桁)")
+	_check(CustomDraw.counter_text(-2.0, 0.0, 2) == "-01", "負の数の桁揃え（C と同じく符号も桁に数える）")
+	_check(CustomDraw.counter_text(125.5, 0.0, 4) == "02:05", "時間(分秒) %s" % CustomDraw.counter_text(125.5, 0.0, 4))
+	_check(CustomDraw.counter_text(125.25, 0.0, 5) == "02:05.25", "時間(分秒ミリ) %s" % CustomDraw.counter_text(125.25, 0.0, 5))
+	_check(CustomDraw.counter_text(3725.0, 0.0, 6) == "01:02:05", "時間(時分秒) %s" % CustomDraw.counter_text(3725.0, 0.0, 6))
+	# カウンターは文字の物として、その時刻の数を描く。
+	var counter := _track("custom_counter", {"custom_counter_start": 10.0, "custom_counter_speed": 2.0})
+	var texts: Array = Cuts.sample({"duration": 2.0, "tracks": [counter]}, 1.5, false).texts
+	_check(texts.size() == 1 and texts[0].pose.text == "13", "カウンターは文字で描く %s" % (texts[0].pose.text if not texts.is_empty() else ""))
+	# ランダム小物配置：数だけ置く。立方体は面で、裏の面は描かない。
+	var debris := CustomDraw.instances(_item(_track("custom_debris", {"custom_debris_count": 30.0})), Rect2(-10, -10, 20, 20))
+	_check(debris.size() == 31, "ランダム小物配置は数（＋1）だけ置く %d" % debris.size())
+	var cubes := CustomDraw.instances(_item(_track("custom_debris", {"custom_debris_count": 3.0}, {"形状": "立方体"})), Rect2(-0.5, -0.5, 1, 1))
+	_check(cubes.size() == 4 and (cubes[0].faces as Array).size() == 6 and bool(cubes[0].cull), "立方体は6面で裏を描かない")
 	# 集中線：画面の角まで届くよう広げる。
 	var rays := CustomDraw.instances(_item(_track("custom_rays")), Rect2(-540, -540, 1080, 1080))
 	_check(rays.size() == 1 and float(rays[0].zoom) > 1.0, "集中線は画面の角まで広げる %s" % rays[0].zoom)
@@ -174,6 +191,23 @@ func _pixels(label: String) -> void:
 	_show({"duration": 2.0, "tracks": [_track("custom_flare", {"custom_flare_horizontal": 0.0})]})
 	got = await _read([Vector2(1500, 540)])
 	_check(absf(got[0].b - background.b) < 0.05, "%s：水平光芒 0 なら横に伸びない %s" % [label, got[0]])
+	# ランダム小物配置：画面のあちこちに小物が出る。
+	_show({"duration": 2.0, "tracks": [_track("custom_debris", {"custom_debris_size": 60.0})]})
+	got = await _read(grid)
+	var bits := got.filter(func(c: Color) -> bool: return c.r > background.r + 0.15).size()
+	_check(bits > 20, "%s：ランダム小物配置の小物が出る %d" % [label, bits])
+	_show({"duration": 2.0, "tracks": [_track("custom_debris", {"custom_debris_size": 60.0}, {"形状": "立方体"})]})
+	got = await _read(grid)
+	bits = got.filter(func(c: Color) -> bool: return c.r > background.r + 0.15).size()
+	_check(bits > 20, "%s：立方体の小物が出る %d" % [label, bits])
+	# ライン(移動軌跡)：通った道に線が残り、まだ通っていない所には無い。今の位置に先端の形がある。
+	var path := _track("custom_trail")
+	path.keys = {"x": [[0.0, 300.0], [2.0, 1700.0]], "y": [[0.0, 540.0], [2.0, 540.0]]}
+	_show({"duration": 2.0, "tracks": [path]}, 1.0)
+	got = await _read([Vector2(500, 540), Vector2(800, 540), Vector2(1400, 540), Vector2(1015, 540)])
+	_check(got[0].r > 0.8 and got[1].r > 0.8, "%s：通った道に線がある %s" % [label, got.slice(0, 2)])
+	_check(absf(got[2].r - background.r) < 0.05, "%s：まだ通っていない所には無い %s" % [label, got[2]])
+	_check(got[3].r > 0.8, "%s：先端の形が進む向きの先にある %s" % [label, got[3]])
 	# 個数を減らすと粒が減る。
 	_show({"duration": 2.0, "tracks": [_track("custom_snow", {"custom_snow_size": 30.0, "custom_snow_count": 1.0})]})
 	got = await _read(grid)

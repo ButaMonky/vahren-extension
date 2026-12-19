@@ -1297,6 +1297,11 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
 			continue
 		var pose := _track_pose(track, key_time)
+		if CustomDraw.is_counter(track):
+			# カウンター（カスタムオブジェクト）は、その時刻の数を文字にした文字の物として描く。
+			track = CustomDraw.counter_track(track, pose, key_time)
+			kind = "text"
+			pose = _track_pose(track, key_time)
 		var source: Variant = track.get("frame_source")
 		if kind == FRAME_CLIP and source is Dictionary and source.get("type") == "frame_buffer":
 			# 合成・制御中は従来と同じ順序にし、非表示の取込帯を深度やマスクの対象に加えない。
@@ -1356,8 +1361,11 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				frame["blend"] = track.get("blend", "normal")
 			elif kind == FRAME_CLIP and CustomDraw.handles(track):
 				# カスタムオブジェクト（集中線・星・雪・雨など）：図形にフィルタ効果を掛け、その絵を置いて描く。
+				var path_track := track
 				var layers := CustomDraw.prepare(track, pose, key_time, _key_horizon(track),
-					hash(str(track.get("split_group", track.id))))
+					hash(str(track.get("split_group", track.id))), func(t: float) -> Vector2:
+						var past := _track_pose(path_track, t)
+						return Vector2(float(past.get("x", 0.0)), float(past.get("y", 0.0))))
 				if layers.is_empty():
 					continue
 				frame["figure"] = layers[0].figure
