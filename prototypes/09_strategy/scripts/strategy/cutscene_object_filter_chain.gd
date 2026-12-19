@@ -37,7 +37,9 @@ const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠�
 # 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
 # 画面外から登場で数が2以上のときの写し（中身は copy_offsets、物の画素）。
 const ENTRY_COPIES := "画面外から登場(写し)"
-const COPY_TITLES := [ENTRY_COPIES, "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
+# スクリプト制御の obj.draw で描く写し（中身は copy_places、物の画素の位置・回転・拡大・不透明度）。
+const SCRIPT_COPIES := "スクリプト制御(写し)"
+const COPY_TITLES := [ENTRY_COPIES, SCRIPT_COPIES, "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
 	"簡易変形(カメラ制御)", "オブジェクト分割", "粒子化", CustomDraw.TITLE]
 # 粒子化で1つの物を分ける粒の数のめやす（多すぎると重いので、大きな物は粒を大きくする）。
 const PARTICLE_COUNT := 6000.0
@@ -100,6 +102,7 @@ const SHAPED := {
 	"砕け散る(シーンチェンジ)": SCENE,
 	"円形配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	ENTRY_COPIES: preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	SCRIPT_COPIES: preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"ランダム配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"砕け散る": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"メッシュ変形": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
@@ -128,7 +131,7 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
-	"簡易変形", ENTRY_COPIES, "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
+	"簡易変形", ENTRY_COPIES, SCRIPT_COPIES, "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
 	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE, "ノイズ(仮想バッファ)", OFFSCREEN, "粒子化", CustomDraw.TITLE]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
@@ -971,6 +974,11 @@ static func _copies(item: Dictionary, basis: Transform2D, surface: Vector2, age:
 	if item.filter_name == ENTRY_COPIES:
 		for offset: Vector2 in item.get("copy_offsets", []):
 			places.append([Vector3(offset.x, offset.y, 0.0), 0.0, 1.0])
+	elif item.filter_name == SCRIPT_COPIES:
+		# スクリプト制御の obj.draw：[位置, Z軸回転, 縦の潰れ, 拡大, 不透明度]。
+		for place: Variant in item.get("copy_places", []):
+			if place is Array and place.size() >= 5:
+				places.append(place)
 	elif item.filter_name == "円形配置":
 		var count := maxi(int(number(item, "effect_54_05")), 1)
 		var flat := bool(option(item, "水平配置(カメラ制御)"))
@@ -1028,12 +1036,16 @@ static func _copies(item: Dictionary, basis: Transform2D, surface: Vector2, age:
 		if depth <= 1.0:
 			continue
 		var near := CAMERA_DISTANCE / depth
-		var move := Transform2D(deg_to_rad(float(place[1])), Vector2(near * float(place[2]), near), 0.0, Vector2(at.x, at.y) * near)
+		# 写しごとの拡大と不透明度（スクリプト制御の obj.draw だけが持つ）。この段の絵は透明度を掛けない色なので透明度だけ掛ける。
+		var grow := float(place[3]) if place.size() > 3 else 1.0
+		var fade := float(place[4]) if place.size() > 4 else 1.0
+		var move := Transform2D(deg_to_rad(float(place[1])), Vector2(near * float(place[2]), near) * grow, 0.0, Vector2(at.x, at.y) * near)
 		var whole := basis * move * back
 		var points := PackedVector2Array()
 		for corner: Vector2 in corners:
 			points.append(whole * corner)
-		pieces.append({"source": "after", "points": points, "uvs": PackedVector2Array(FIGURE_UVS), "color": Color.WHITE})
+		pieces.append({"source": "after", "points": points, "uvs": PackedVector2Array(FIGURE_UVS),
+			"color": Color(1.0, 1.0, 1.0, fade)})
 	return pieces
 
 

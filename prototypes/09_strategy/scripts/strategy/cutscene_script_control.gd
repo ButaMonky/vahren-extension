@@ -1,11 +1,21 @@
 # 「スクリプト制御」（AviUtl2 のアニメーション効果）。物に付けた Lua の文を、その時刻の物の値（obj）で動かし、
 # 文が変えた obj の値（ox・oy・oz・rx・ry・rz・zoom・alpha・aspect・cx・cy・cz）を物の値に重ねる。
-# AviUtl2 の obj のうち、物の値と時刻（x・y・z・time・frame など）と obj.rand・obj.getvalue だけを用意する。
-# 絵を描き替える命令（obj.effect・obj.draw・obj.load など）は何もしない（今の描き方では物の値しか変えられないため）。
+# AviUtl2 の obj のうち、物の値と時刻（x・y・z・time・frame など）と obj.rand・obj.getvalue・obj.effect・obj.draw を用意する。
+# obj.effect（フィルタ効果を掛ける）と obj.draw（物の写しを描く）は、物のフィルタ効果の並びに段を足す。
+# どの種類の物も同じ物の出力（cutscene_canvas.gd）でその並びを通すので、画像・テキスト・背景などすべてに効く（#2443）。
+# ほかの絵を描き替える命令（obj.load・obj.drawpoly・画素の読み書きなど）はまだ何もしない。
 # 文の誤りや命令の数の上限で止まったときは、何も変えない。
 extends RefCounted
 
+const Filters := preload("cutscene_filter_objects.gd")
+const Fields := preload("cutscene_filter_fields.gd")
+
 const SOURCE_LIMIT := 65536
+# 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
+const EFFECT_LIMIT := 16
+const DRAW_LIMIT := 256
+# obj.draw の写しを描く段の名前（メニューには出ない内部の名前。描くのは cutscene_object_filter_chain.gd）。
+const DRAW_TITLE := "スクリプト制御(写し)"
 const SCREEN := Vector2(1920.0, 1080.0)
 const FPS := 60.0
 
@@ -53,7 +63,22 @@ function run_script_control(id, values)
     function o.getvalue(name)
         return values[name]
     end
-    for _, name in ipairs({"effect", "draw", "drawpoly", "load", "setoption", "getoption", "copybuffer", "setfont",
+    -- obj.effect("ぼかし", "範囲", 10, ...)：名前と、項目名と値の組を覚える。名前を省いた呼び出しは何もしない。
+    local effects, draws = {}, {}
+    function o.effect(name, ...)
+        if name == nil or #effects >= 16 then return end
+        local call = {tostring(name)}
+        local args = table.pack(...)
+        for i = 1, args.n do call[#call + 1] = args[i] end
+        effects[#effects + 1] = call
+    end
+    -- obj.draw(ox, oy, oz, zoom, alpha, rx, ry, rz)：その時の物の絵の写しを、ずらして描く。
+    function o.draw(ox, oy, oz, zoom, alpha, rx, ry, rz)
+        if #draws >= 256 then return end
+        draws[#draws + 1] = {tonumber(ox) or 0, tonumber(oy) or 0, tonumber(oz) or 0, tonumber(zoom) or 1,
+            tonumber(alpha) or 1, tonumber(rx) or 0, tonumber(ry) or 0, tonumber(rz) or 0}
+    end
+    for _, name in ipairs({"drawpoly", "load", "setoption", "getoption", "copybuffer", "setfont",
             "pixeloption", "getpixel", "putpixel", "copypixel", "getpixeldata", "putpixeldata", "setanchor",
             "getaudio", "interpolation", "clearbuffer", "filter"}) do
         o[name] = noop
@@ -64,7 +89,7 @@ function run_script_control(id, values)
     local ok, reason = pcall(chunk)
     limit()
     if not ok then return {problem = tostring(reason)} end
-    local result = {problem = ""}
+    local result = {problem = "", effects = effects, draws = draws}
     for _, name in ipairs({"ox", "oy", "oz", "rx", "ry", "rz", "zoom", "alpha", "cx", "cy", "cz"}) do
         local value = tonumber(o[name])
         if value == nil or value ~= value or value == math.huge or value == -math.huge then
@@ -83,14 +108,23 @@ static var _compiled := {}
 
 
 # 物の値 pose に、スクリプト制御 item の文を掛ける。age・length は秒、seed は物ごとの乱数の種。
-static func apply(item: Dictionary, pose: Dictionary, age: float, length: float, seed: int) -> void:
+# 文が obj.effect・obj.draw で足したフィルタ効果の段を返す（物のフィルタ効果の並びのこの位置に入る）。
+static func apply(item: Dictionary, pose: Dictionary, age: float, length: float, seed: int) -> Array:
 	var options: Variant = item.get("filter_options", {})
 	var source := str(options.get("スクリプト", "")) if options is Dictionary else ""
 	if source.strip_edges().is_empty():
-		return
+		return []
 	var result := run(source, values_of(pose, age, length, seed))
 	if not result.get("problem", "").is_empty():
-		return
+		return []
+	var extra := []
+	for call: Variant in _list(result.get("effects", [])):
+		var filter := effect_item(_list(call))
+		if not filter.is_empty():
+			extra.append(filter)
+	var copies := draw_item(_list(result.get("draws", [])), float(pose.get("scale", 1.0)))
+	if not copies.is_empty():
+		extra.append(copies)
 	pose.x = float(pose.get("x", 0.0)) + float(result.ox)
 	pose.y = float(pose.get("y", 0.0)) + float(result.oy)
 	for pair: Array in [["z", "oz"], ["rotation", "rz"], ["rotation_x", "rx"], ["rotation_y", "ry"], ["center_x", "cx"],
@@ -101,6 +135,71 @@ static func apply(item: Dictionary, pose: Dictionary, age: float, length: float,
 	pose.opacity = float(pose.get("opacity", 1.0)) * clampf(float(result.alpha), 0.0, 1.0)
 	if result.has("aspect"):
 		pose.aspect = clampf(float(result.aspect), -1.0, 1.0) * 100.0
+	return extra
+
+
+# obj.effect の1回分（[名前, 項目名, 値, 項目名, 値, ...]）を、帯に付けるフィルタ効果と同じ形にする。
+# 名前は AviUtl2 のフィルタ効果の名前、項目名は設定画面の名前（「範囲」など）。知らない名前・項目は使わない。
+# 数の項目は設定画面と同じ範囲に収める。
+static func effect_item(call: Array) -> Dictionary:
+	if call.is_empty():
+		return {}
+	var title := str(call[0])
+	if Filters.kind_for(title, true) != Filters.EFFECT:
+		return {}
+	var item := {"kind": Filters.EFFECT, "enabled": true}
+	Filters.initialize(item, title)
+	var rows: Array = Fields.ROWS.get(title, [])
+	for i in range(1, call.size() - 1, 2):
+		var label := str(call[i])
+		var value: Variant = call[i + 1]
+		var done := false
+		for key: String in rows:
+			if Fields.NUMBERS.has(key) and Fields.NUMBERS[key][0] == label and (value is float or value is int):
+				item.properties[key] = clampf(float(value), float(Fields.NUMBERS[key][1]), float(Fields.NUMBERS[key][2]))
+				done = true
+				break
+		if done or not item.filter_options.has(label):
+			continue
+		var current: Variant = item.filter_options[label]
+		if current is bool:
+			item.filter_options[label] = (value is bool and value) or ((value is float or value is int) and float(value) != 0.0)
+		elif (current is float or current is int) and (value is float or value is int):
+			item.filter_options[label] = float(value)
+		elif current is String:
+			item.filter_options[label] = str(value)
+	return item
+
+
+# obj.draw の呼び出し（[ox, oy, oz, zoom, alpha, rx, ry, rz] の並び）を、写しを描く段にする。
+# 写しの位置は物の画素で持つので、物の拡大率で割る（画面外から登場の写しと同じ）。X・Y軸回転はまだ使わない。
+static func draw_item(calls: Array, scale: float) -> Dictionary:
+	var places := []
+	var zoom := maxf(scale, 1e-3)
+	for call: Variant in calls:
+		var v := _list(call)
+		if v.size() < 8:
+			continue
+		places.append([Vector3(float(v[0]), float(v[1]), float(v[2])) / zoom, float(v[7]), 1.0,
+			maxf(float(v[3]), 0.0), clampf(float(v[4]), 0.0, 1.0)])
+	if places.is_empty():
+		return {}
+	return {"kind": Filters.EFFECT, "enabled": true, "filter_name": DRAW_TITLE, "filter_options": {}, "properties": {},
+		"copy_places": places}
+
+
+# Lua の表（配列の形）を Godot の配列にする。LuaAPI は表を配列か、1 からの番号を鍵にした辞書で返す。
+static func _list(value: Variant) -> Array:
+	if value is Array:
+		return value
+	if not value is Dictionary:
+		return []
+	var result := []
+	var i := 1
+	while value.has(i) or value.has(float(i)):
+		result.append(value.get(i, value.get(float(i))))
+		i += 1
+	return result
 
 
 # 文に渡す obj の値。位置は AviUtl2 と同じく画面の中心が原点。
