@@ -42,6 +42,8 @@ const PATH_LINE_WIDTH := 2.0
 const PATH_DOT_RADIUS := 3.0
 const DASH_LENGTH := 3.7
 const HOVER_LINE := Color.WHITE
+# 中間点の無い物の枠の実線。実機の画面写真を拡大して見た色（白に近い灰）で、正確な値は未測定。
+const STILL_LINE := ANCHOR
 # 単独テキストの通常輪と円盤の当たりは、頂点や複数選択の寸法と共有しない。
 const SIMPLE_ROTATION_DRAW_RADIUS := 16.0
 const SIMPLE_ROTATION_HIT_RADIUS := 16.0
@@ -609,12 +611,14 @@ func _draw() -> void:
 	var half := ANCHOR_POINT_SIZE * 0.5 / _pixel_scale()
 	for item in group:
 		_draw_move_path(item, line)
-	# 選んだ物の枠は AviUtl2 と同じ破線。動く物は区間の開始（緑）・終了（赤）・ほかの中間点（灰）の位置に、
-	# 動かない物は今の位置に開始の色で出す。
+	# 選んだ物の枠。動く物は AviUtl2 と同じ破線で、区間の開始（緑）・終了（赤）・ほかの中間点（灰）の位置に出す。
+	# 動かない物は今の位置に細い実線（白に近い灰）を出す。緑の破線は出ない（AviUtl2 2.1.21a の実機で確かめた、PR #2539 のコメント）。
 	for item in group:
 		var boxes := section_boxes(item.id)
-		if boxes.is_empty():
-			_dashed_outline(item.quad, ANCHOR_IN, line)
+		if boxes.is_empty() and item.get("quad", PackedVector2Array()).size() == 4:
+			var still: PackedVector2Array = item.quad.duplicate()
+			still.append(still[0])
+			_edged_polyline(still, STILL_LINE, line)
 		for box: Dictionary in boxes:
 			_dashed_outline(box.quad, box.color, line)
 	if _drag.is_empty() and _hover.get("part") in ["section", "body"]:

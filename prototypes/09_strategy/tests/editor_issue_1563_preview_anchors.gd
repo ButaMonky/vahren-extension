@@ -122,6 +122,20 @@ func _path_and_colors() -> void:
 	_check(_color_near(image, _screen(_guide.handle_points(STILL).center), Guide.CENTER_GROUP, 0),
 		"二つ選ぶと中心点は CenterGroup の色")
 	_click(_screen(_center(_item(STILL))))
+	# AviUtl2 の実機：中間点の無い物は、今の位置に細い実線の枠だけ。緑の破線は出ない。
+	_guide.call("_set_hover", {})
+	_guide.queue_redraw()
+	await RenderingServer.frame_post_draw
+	image = root.get_texture().get_image()
+	var edge: PackedVector2Array = _item(STILL).quad
+	var solid := true
+	var green := false
+	for share: float in [0.3, 0.4, 0.5, 0.6, 0.7]:
+		var at: Vector2 = _screen(edge[0].lerp(edge[1], share))
+		solid = solid and _color_near(image, at, Guide.STILL_LINE, 1)
+		green = green or _color_near(image, at, Guide.ANCHOR_IN, 1)
+	_check(solid and not green and _guide.section_boxes(STILL).is_empty(),
+		"中間点の無い物の枠は細い実線（白に近い灰）で、緑の破線ではない")
 
 
 # 本体のドラッグで移動、頂点のドラッグと本体の Alt＋ドラッグで拡大（中心座標の点は動かない）。
