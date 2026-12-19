@@ -179,7 +179,7 @@ const FIELDS := [
 ]
 
 # 部品の欄ではない、部品の側の決まった欄。
-const PART_META := ["note", "vt_d360_hitbox"]
+const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power"]
 
 static var _by_key := {}
 
@@ -484,6 +484,8 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	if is_same(part.get("vt_fixed_power"), true):
+		out["vt_fixed_power"] = true
 	# 0x599D41。初期の a だけに適用する。resize_a によって後で透明になる場合は別。
 	if is_same(part.get("vt_chain"), true) and out.has("a") and (out.a <= 0 or out.a > 255):
 		out.a = 255
@@ -956,6 +958,9 @@ static func lua_text(skill: Dictionary, skill_id: String) -> String:
 		for row: Array in FIELDS:
 			if part.has(row[0]) and row[2] != "refs":
 				items.append("%s = %s" % [_lua_key(row[0]), _lua_value(part[row[0]])])
+		# Keep importer metadata when reproducing this graph as Lua, not as an editor option.
+		if is_same(part.get("vt_fixed_power"), true):
+			items.append("vt_fixed_power = true")
 		var unknown: Array[String] = []
 		for key: Variant in part:
 			if key is String and not key in PART_META and field(key).is_empty():
