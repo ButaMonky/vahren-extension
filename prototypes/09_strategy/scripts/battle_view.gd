@@ -1719,6 +1719,22 @@ static func atlas_width(sizes: Array) -> int:
 	return aw
 
 
+# ユニットの絵を描く大きさ（x, y）と、その大きさでの足元の点（z, w）。
+# 兵種の chip に draw_w・draw_h（原作の dat の w・h）があればその大きさ、無ければ絵の大きさのまま。
+# 当たりの大きさや選択の枠（chip の w・h）は変えない。描く大きさだけの決まり（#2524）。
+static func unit_draw_geometry(chip: Dictionary, pixels: Vector2, foot: Vector2) -> Vector4:
+	var draw := pixels
+	var width: Variant = chip.get("draw_w", 0)
+	var height: Variant = chip.get("draw_h", 0)
+	if (width is float or width is int) and is_finite(float(width)) and float(width) > 0.0:
+		draw.x = float(width)
+	if (height is float or height is int) and is_finite(float(height)) and float(height) > 0.0:
+		draw.y = float(height)
+	# 足元の点も同じ割合で動かす（絵の中の同じ場所が地面に付く）。
+	var scaled_foot := foot * (draw / pixels) if pixels.x > 0.0 and pixels.y > 0.0 else foot
+	return Vector4(draw.x, draw.y, scaled_foot.x, scaled_foot.y)
+
+
 func _build_atlas() -> void:
 	# 詰める絵の一覧：[画像, 足元の点]
 	var images: Array = []
@@ -1850,8 +1866,24 @@ func _build_atlas() -> void:
 		kind_of.append(batcher.add_kind(uv, Vector2(im.get_size()), images[k][1]))
 	_atlas = ImageTexture.create_from_image(atlas_img)
 	var uk := PackedInt32Array()
-	for slot in unit_slot:
-		uk.append(kind_of[slot] if slot >= 0 else -1)
+	var sized_kinds := {}   # [絵の番号, 描く大きさと足元] → 大きさを変えた絵の種類（同じものは使い回す）
+	for i in unit_slot.size():
+		var slot := unit_slot[i]
+		if slot < 0:
+			uk.append(-1)
+			continue
+		# 原作の w・h（描く大きさ）があれば、絵をその大きさに伸び縮みして描く。i は 兵種×2＋陣営。
+		var pixels := Vector2((images[slot][0] as Image).get_size())
+		var g := unit_draw_geometry(sim.types[i >> 1]["chip"], pixels, images[slot][1])
+		var draw_size := Vector2(g.x, g.y)
+		if draw_size == pixels:
+			uk.append(kind_of[slot])
+			continue
+		var key := [slot, g]
+		if not sized_kinds.has(key):
+			var uv := Rect2(Vector2(places[slot]) / Vector2(aw, ah), pixels / Vector2(aw, ah))
+			sized_kinds[key] = batcher.add_kind(uv, draw_size, Vector2(g.z, g.w))
+		uk.append(sized_kinds[key])
 	batcher.set_unit_kinds(uk)
 	_rig_view.set_atlas_kinds(rig_slots, kind_of, batcher, places, Vector2(aw, ah))
 	batcher.set_shadow_kind(kind_of[shadow_slot])
