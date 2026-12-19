@@ -38,7 +38,14 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 	var nested := not bands.is_empty()
 	# 効果で動かす前の位置。AviUtl2 の obj.ox・obj.oy（効果でずらした量）はここからの差。
 	var origin := Vector2(float(pose.get("x", 0.0)), float(pose.get("y", 0.0)))
+	# オブジェクト分割の後の個別オブジェクトの効果は、分けた破片ひとつずつの位置に掛ける（描くときに使う）。
+	var split := -1
 	for item: Variant in items:
+		if _enabled(item) and String(item.filter_name) == "オブジェクト分割":
+			replaced.append(item.duplicate())
+			split = replaced.size() - 1
+			nested = true
+			continue
 		if not _enabled(item) or String(item.filter_name) not in TITLES:
 			replaced.append(item)
 			continue
@@ -46,7 +53,10 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 		var at: Variant = item.get("at")
 		var span: Variant = item.get("span")
 		if String(item.filter_name).ends_with("(個別オブジェクト)"):
-			_arrange(item, pose, origin)
+			if split >= 0:
+				replaced[split].get_or_add("arrange", []).append(item)
+			else:
+				_arrange(item, pose, origin)
 			continue
 		var extra := _one(kind, item, pose, float(at) if at is float or at is int else age,
 			float(span) if span is float or span is int else length, int(item.get("seed", seed)))
@@ -64,6 +74,14 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 			nested = true
 	if nested:
 		pose.object_effects = replaced
+
+
+# 個別オブジェクトの効果を、ずらした量 offset に順に掛けた後の位置（オブジェクト分割の破片の置き場所に使う）。
+static func arranged(items: Array, offset: Vector2) -> Vector2:
+	var pose := {"x": offset.x, "y": offset.y}
+	for item: Dictionary in items:
+		_arrange(item, pose, Vector2.ZERO)
+	return Vector2(float(pose.x), float(pose.y))
 
 
 # 座標の拡大縮小・座標の回転(個別オブジェクト)：効果でずらした量（obj.ox・obj.oy）を、中心から拡大・回転する。

@@ -193,6 +193,18 @@ func _pixels(label: String) -> void:
 	_show(_shot([], [_with([_effect("簡易変形(カメラ制御)", {}, {"座標": "-50,-50,3000,50,-50,3000,50,50,3000,-50,50,3000"})])]))
 	got = await _read([TL, Vector2(955, 585)])
 	_check(_near(got[0], background) and _near(got[1], RED, 8), "%s：奥へ下げると小さくなる %s" % [label, got])
+	# オブジェクト分割：分けただけなら元のまま。後の座標の拡大縮小(個別オブジェクト)は破片ひとつずつの位置を広げる。
+	var split := _effect("オブジェクト分割", {"effect_51_01": 2.0, "effect_51_02": 2.0})
+	_show(_shot([], [_with([split])]))
+	got = await _read([TL, Vector2(955, 585), Vector2(985, 615)])
+	_check(_near(got[0], RED, 6) and _near(got[1], RED, 6) and _near(got[2], WHITE, 6), "%s：分けただけなら元のまま %s" % [label, got])
+	_show(_shot([], [_with([split, _effect("座標の拡大縮小(個別オブジェクト)", {"effect_52_01": 200.0})])]))
+	got = await _read([Vector2(895, 525), Vector2(1025, 525), Vector2(960, 590), Vector2(1025, 655)])
+	_check(_near(got[0], RED, 6) and _near(got[1], GREEN, 6) and _near(got[3], WHITE, 6), "%s：破片が広がる %s" % [label, got])
+	_check(_near(got[2], background), "%s：広がった破片の間はすき間 %s" % [label, got[2]])
+	# 分割の前の個別オブジェクトの効果は物ひとつに掛かる（今までどおり）。
+	var pose := _pose([_effect("座標", {"effect_86_01": 100.0}), _effect("座標の拡大縮小(個別オブジェクト)", {"effect_52_01": 200.0}), split])
+	_about(pose.x, 1160.0, "分割の前の個別の効果は物の位置に掛かる")
 	_show(_shot([], [_with([_effect("砕け散る")])]), 1.9)
 	got = await _read([TL, TR, Vector2(935, 615), Vector2(985, 615)])
 	_check(got.all(func(c: Color) -> bool: return _near(c, background)), "%s：落ちきった破片は見えない %s" % [label, got])
