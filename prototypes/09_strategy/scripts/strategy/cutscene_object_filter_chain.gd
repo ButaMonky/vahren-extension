@@ -34,7 +34,9 @@ const Lights := preload("cutscene_camera_lights.gd")
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
 const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
-	"簡易変形(カメラ制御)", "オブジェクト分割"]
+	"簡易変形(カメラ制御)", "オブジェクト分割", "粒子化"]
+# 粒子化で1つの物を分ける粒の数のめやす（多すぎると重いので、大きな物は粒を大きくする）。
+const PARTICLE_COUNT := 6000.0
 # 描けるシーンチェンジ。シーンチェンジ（13種類）の後は、AviUtl2 に付いている台本のもの（シェーダーの種類 13〜）。
 const SCENE_TITLES := ["シーンチェンジ", "発光(シーンチェンジ)", "レンズブラー(シーンチェンジ)", "ドア(シーンチェンジ)",
 	"起き上がる(シーンチェンジ)", "リール回転(シーンチェンジ)", "図形ワイプ(シーンチェンジ)", "ページめくり(シーンチェンジ)",
@@ -73,6 +75,7 @@ const SHAPED := {
 	"ワイプ": MASK,
 	"ノイズ": NOISE,
 	"ノイズ(仮想バッファ)": NOISE,
+	"粒子化": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"揺らぎ": NOISE,
 	"ディスプレイスメントマップ": preload("res://shaders/cutscene_object_filter_displace.gdshader"),
 	"万華鏡": preload("res://shaders/cutscene_object_filter_kaleido.gdshader"),
@@ -120,7 +123,7 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
 	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
-	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE, "ノイズ(仮想バッファ)", OFFSCREEN]
+	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE, "ノイズ(仮想バッファ)", OFFSCREEN, "粒子化"]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
 	"スライス", "放射ブラー", "キューブ回転", "ぼかし"]
@@ -671,6 +674,13 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			return {"pieces": shards}
 		if item.filter_name in ["立方体(カメラ制御)", "球体(カメラ制御)"]:
 			return {"pieces": _solid(item, basis, _rect_now, Vector2(_source.size))}
+		if item.filter_name == "粒子化":
+			var grains := _particles(item, basis, _rect_now, Vector2(_source.size), _age(item))
+			# 始まる前は元の物をそのまま描く（元の絵を一枚の粒として置く）。
+			if grains.is_empty():
+				grains = [{"source": "after", "points": PackedVector2Array([Vector2.ZERO, Vector2(_source.size.x, 0.0),
+					Vector2(_source.size), Vector2(0.0, _source.size.y)]), "uvs": PackedVector2Array(FIGURE_UVS), "color": Color.WHITE}]
+			return {"pieces": grains}
 		if item.filter_name == "オブジェクト分割":
 			return {"pieces": _split(item, basis, _rect_now, Vector2(_source.size))}
 		if item.filter_name == "簡易変形(カメラ制御)":
@@ -1265,6 +1275,63 @@ static func _shatter_object(item: Dictionary, basis: Transform2D, rect: Rect2, s
 			uvs.append(basis * (shard.flat[k] + rect.position) / surface)
 		pieces.append({"source": "after", "points": points, "uvs": uvs, "color": Color.WHITE})
 	return pieces
+
+
+# 粒子化（推定。AviUtl2 の式は本体にも付属の台本にも無い）。物を小さな粒に分け、起点から広がる波が届いた粒から飛ばす。
+# 時間 = (経過 - 開始時間) × 再生速度。波は 速度 × 20 画素／秒で広がる。飛んだ粒は 角度（0 で上、右回り）の向きへ
+# 粒子速度 × 200 画素／秒で進み、ゆがみで向きがばらけ、ゆらぎで横に揺れ、拡大速度で大きくなり、
+# 1.5 秒で消える（ぼかしが大きいほど早く薄くなる）。始まる前（時間が 0 以下）は空を返す（元の物のまま描く）。
+static func _particles(item: Dictionary, basis: Transform2D, rect: Rect2, surface: Vector2, age: float) -> Array:
+	var n := func(key: String) -> float: return number(item, key)
+	var time: float = (age - n.call("filter_49_01")) * n.call("filter_49_02")
+	if time <= 0.0 or not rect.has_area():
+		return []
+	var cell := maxf(2.0, sqrt(rect.size.x * rect.size.y / PARTICLE_COUNT))
+	var columns := maxi(1, ceili(rect.size.x / cell))
+	var rows := maxi(1, ceili(rect.size.y / cell))
+	var origin := rect.get_center() + Vector2(n.call("filter_49_03"), n.call("filter_49_04"))
+	var wave: float = n.call("filter_49_05") * 20.0
+	var heading := deg_to_rad(n.call("filter_49_06"))
+	var pace: float = n.call("filter_49_07") * 200.0
+	var growth: float = n.call("filter_49_08")
+	var sway: float = n.call("filter_49_09")
+	var bend: float = n.call("filter_49_10") / 100.0
+	var soft: float = n.call("filter_49_11")
+	var seed := posmod(int(item.get("seed", 0)), 1000)
+	var pieces := []
+	for y in rows:
+		for x in columns:
+			var corner := rect.position + Vector2(x, y) * cell
+			var size := Vector2(minf(cell, rect.end.x - corner.x), minf(cell, rect.end.y - corner.y))
+			var middle := corner + size * 0.5
+			var delay := middle.distance_to(origin) / wave if wave > 0.0 else INF
+			var flown := time - delay
+			var shift := Vector2.ZERO
+			var grow := 1.0
+			var fade := 1.0
+			if flown > 0.0:
+				var r := [_grain_random(seed, x, y, 0), _grain_random(seed, x, y, 1), _grain_random(seed, x, y, 2),
+					_grain_random(seed, x, y, 3)]
+				var angle: float = heading + (float(r[0]) - 0.5) * bend * 1.6
+				var forward := Vector2(sin(angle), -cos(angle))
+				var side := Vector2(-forward.y, forward.x)
+				shift = forward * pace * flown * (0.6 + 0.8 * float(r[1])) 					+ side * sin(flown * (2.0 + 3.0 * float(r[2])) * PI + float(r[3]) * TAU) * sway * 0.2 * minf(flown, 1.0)
+				grow = 1.0 + growth * flown
+				fade = clampf(1.0 - flown / 1.5 * (1.0 + soft / 50.0), 0.0, 1.0)
+				if fade <= 0.0:
+					continue
+			var points := PackedVector2Array()
+			var uvs := PackedVector2Array()
+			for k: Vector2 in [Vector2(-0.5, -0.5), Vector2(0.5, -0.5), Vector2(0.5, 0.5), Vector2(-0.5, 0.5)]:
+				points.append(basis * (middle + shift + k * size * grow))
+				uvs.append(basis * (middle + k * size) / surface)
+			pieces.append({"source": "after", "points": points, "uvs": uvs, "color": Color(1, 1, 1, fade)})
+	return pieces
+
+
+# 粒ごとの決まった乱数 0〜1。
+static func _grain_random(seed: int, x: int, y: int, axis: int) -> float:
+	return float(posmod(hash([seed, x, y, axis]), 10007)) / 10006.0
 
 
 # 破片の並び。size は割る絵の大きさ（画素）。各破片の flat は元の角（左上が原点）、spots は飛んだ後の角（中心が原点の 3D）。
