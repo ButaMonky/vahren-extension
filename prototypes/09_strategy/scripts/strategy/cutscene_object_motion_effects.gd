@@ -18,6 +18,8 @@ const TITLES := ["振動", "震える", "振り子", "弾む", "反復移動", "
 	"画面外から登場", "ランダム方向から登場", "拡大縮小して登場", "ランダム間隔で落ちながら登場", "弾んで登場",
 	"広がって登場", "起き上がって登場", "何処からともなく登場", "リール回転",
 	"座標の拡大縮小(個別オブジェクト)", "座標の回転(個別オブジェクト)"]
+# 物を立体にして描く効果（描くのは cutscene_object_filter_chain.gd）。
+const SOLIDS := ["立方体(カメラ制御)", "球体(カメラ制御)"]
 # 複雑に振動の重ね方（本体の定数は資料に無いので、重ねた揺れが元の振幅に収まる値にした）。
 const QUAKE_LAYER_WEIGHT := 0.5
 
@@ -50,6 +52,16 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 			float(span) if span is float or span is int else length, int(item.get("seed", seed)))
 		replaced.append_array(extra)
 		nested = nested or not extra.is_empty()
+	# 立方体・球体(カメラ制御)は、物の X軸・Y軸回転を立体の向きとして使い、平らな物としては回さない。
+	for i in replaced.size():
+		var item: Variant = replaced[i]
+		if item is Dictionary and _enabled(item) and String(item.filter_name) in SOLIDS:
+			var solid: Dictionary = item.duplicate()
+			solid.turn = Vector2(float(pose.get("rotation_x", 0.0)), float(pose.get("rotation_y", 0.0)))
+			replaced[i] = solid
+			pose.rotation_x = 0.0
+			pose.rotation_y = 0.0
+			nested = true
 	if nested:
 		pose.object_effects = replaced
 

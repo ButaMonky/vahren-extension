@@ -163,6 +163,22 @@ func _pixels(label: String) -> void:
 	_show(_shot([], [_with([_effect("メッシュ変形", corners, {"座標": "-50,-50,50,-50,-150,50,150,50"})])]))
 	got = await _read([Vector2(885, 635)])
 	_check(_near(got[0], background), "%s：変形率 0 では広げない %s" % [label, got[0]])
+	# 立方体(カメラ制御)：手前の面に物の絵全体を貼る（辺の半分 100、手前の面は Z=-100 で少し大きく見える）。
+	_show(_shot([], [_with([_effect("立方体(カメラ制御)", {"effect_36_01": 100.0})])]))
+	got = await _read([Vector2(880, 520), Vector2(1040, 660), Vector2(960, 760)])
+	_check(_near(got[0], RED, 8) and _near(got[1], WHITE, 8), "%s：立方体の手前の面に絵を貼る %s %s" % [label, got[0], got[1]])
+	_check(_near(got[2], background), "%s：立方体の外は描かない %s" % [label, got[2]])
+	# Y軸回転で横の面も見える（幅が広がる）。物としては回さない。
+	var turned := _with([_effect("立方体(カメラ制御)", {"effect_36_01": 100.0})])
+	turned.properties.rotation_y = 45.0
+	_show(_shot([], [turned]))
+	got = await _read([Vector2(830, 590), Vector2(1090, 590)])
+	_check(not _near(got[0], background) and not _near(got[1], background), "%s：回した立方体は横の面も見える %s" % [label, got])
+	# 球体(カメラ制御)：丸く描く。
+	_show(_shot([], [_with([_effect("球体(カメラ制御)", {"effect_37_01": 100.0})])]))
+	got = await _read([Vector2(960, 590), Vector2(1045, 590), Vector2(1035, 680), Vector2(1100, 590)])
+	_check(not _near(got[0], background) and not _near(got[1], background), "%s：球の中は描く %s" % [label, got])
+	_check(_near(got[2], background) and _near(got[3], background), "%s：球の角の外は描かない %s" % [label, got])
 	_show(_shot([], [_with([_effect("砕け散る")])]), 1.9)
 	got = await _read([TL, TR, Vector2(935, 615), Vector2(985, 615)])
 	_check(got.all(func(c: Color) -> bool: return _near(c, background)), "%s：落ちきった破片は見えない %s" % [label, got])
