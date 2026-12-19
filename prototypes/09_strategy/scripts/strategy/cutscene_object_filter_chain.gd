@@ -39,6 +39,10 @@ const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る", "メ
 const SCENE_TITLES := ["シーンチェンジ", "発光(シーンチェンジ)", "レンズブラー(シーンチェンジ)", "ドア(シーンチェンジ)",
 	"起き上がる(シーンチェンジ)", "リール回転(シーンチェンジ)", "図形ワイプ(シーンチェンジ)", "ページめくり(シーンチェンジ)",
 	"図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
+# オフスクリーン描画：ここまでの物を画面の大きさの絵に描いたことにし、後の効果は画面の画素で掛ける。
+const OFFSCREEN := "オフスクリーン描画"
+# 舞台（画面）の大きさ。オフスクリーン描画の後の物の範囲。
+const SCREEN := Vector2(1920, 1080)
 # AviUtl2 のカメラの距離（画面の奥行きの基準、舞台の画素）。
 const CAMERA_DISTANCE := 1024.0
 # シーンチェンジのコマ数を数えるときの1秒のコマ数。
@@ -68,6 +72,7 @@ const SHAPED := {
 	"マスク": MASK,
 	"ワイプ": MASK,
 	"ノイズ": NOISE,
+	"ノイズ(仮想バッファ)": NOISE,
 	"揺らぎ": NOISE,
 	"ディスプレイスメントマップ": preload("res://shaders/cutscene_object_filter_displace.gdshader"),
 	"万華鏡": preload("res://shaders/cutscene_object_filter_kaleido.gdshader"),
@@ -115,7 +120,7 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
 	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
-	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE]
+	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE, "ノイズ(仮想バッファ)", OFFSCREEN]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
 	"スライス", "放射ブラー", "キューブ回転", "ぼかし"]
@@ -326,6 +331,9 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 	for i in items.size():
 		var item: Dictionary = items[i]
 		var title := String(item.filter_name)
+		if title == OFFSCREEN:
+			# 段は作らない。後の段の物の画素を画面の画素に変える目印。
+			continue
 		if SIMPLE.has(title):
 			var simple: Dictionary = _nest(SIMPLE[title], current)
 			_passes.append({"index": i, "role": "simple", "material": simple.material})
@@ -380,13 +388,20 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 	output = current
 
 
-func _apply(items: Array, basis: Transform2D, outline: Dictionary) -> Array:
+func _apply(items: Array, object_basis: Transform2D, outline: Dictionary) -> Array:
 	var values := []
-	var scale := sqrt(absf(basis.determinant()))
-	var flat := Transform2D(basis.x, basis.y, Vector2.ZERO)
 	var rects := _rects(items)
+	var offscreen := _offscreen_index(items)
+	# オフスクリーン描画の後は、画面の画素（画面の中心が原点）を物の画素として扱う。
+	var screen := Transform2D(Vector2(float(_source.size.x) / SCREEN.x, 0.0), Vector2(0.0, float(_source.size.y) / SCREEN.y),
+		Vector2(_source.size) * 0.5)
 	for pass_info: Dictionary in _passes:
 		var material: ShaderMaterial = pass_info.material
+		var after_screen: bool = offscreen >= 0 and int(pass_info.index) > offscreen \
+			and String(items[pass_info.index].filter_name) != Lights.PASS_TITLE
+		var basis: Transform2D = screen if after_screen else object_basis
+		var scale := sqrt(absf(basis.determinant()))
+		var flat := Transform2D(basis.x, basis.y, Vector2.ZERO)
 		_rect_now = rects[maxi(int(pass_info.index), 0)]
 		var row := []
 		if pass_info.role == "outline":
@@ -718,7 +733,7 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			parameters.merge(_mask(item, _rect_now))
 		"ワイプ":
 			parameters.merge(_wipe(item, _rect_now, _age(item), _span(item)))
-		"ノイズ":
+		"ノイズ", "ノイズ(仮想バッファ)":
 			parameters.merge(_noise(item, _age(item)))
 		"揺らぎ":
 			parameters.merge(_sway(item, _age(item)))
@@ -1293,18 +1308,20 @@ static func quad_corners(item: Dictionary, rect: Rect2) -> PackedVector2Array:
 
 
 # ノイズ：模様を透明度（または明るさ・赤緑青ごと）に掛ける。強さが 200 以上かしきい値が 100 なら全部 0 を掛ける。
+# ノイズ(仮想バッファ) も同じ模様で、項目の番号（effect_78_〜）と合成モードの既定（RGB毎に乗算）だけが違う。
 static func _noise(item: Dictionary, age: float) -> Dictionary:
+	var key := "effect_78_%02d" if String(item.get("filter_name", "")) == "ノイズ(仮想バッファ)" else "filter_30_%02d"
 	var kind := _choice(item, "ノイズの種類", NOISE_TYPES)
 	# Type7 は模様の大きさと流れる速さが半分になる。
 	var slow := 0.5 if kind == 6 else 1.0
-	var strength := number(item, "filter_30_01") / 100.0
-	var threshold := number(item, "filter_30_08") / 100.0
+	var strength := number(item, key % 1) / 100.0
+	var threshold := number(item, key % 8) / 100.0
 	return {"mode": 0, "blend": _choice(item, "合成モード", NOISE_BLENDS), "strength": strength, "threshold": threshold,
 		"cleared": strength >= 2.0 or threshold >= 1.0, "clock": age, "octaves": NOISE_OCTAVES[kind],
-		"period": Vector2(number(item, "filter_30_05"), number(item, "filter_30_06")) * slow,
-		"drift": Vector2(number(item, "filter_30_02"), number(item, "filter_30_03")) * slow,
-		"change": number(item, "filter_30_04"), "swirl": number(item, "filter_30_07"),
-		"seed_offset": _seed_offset(number(item, "filter_30_09"))}
+		"period": Vector2(number(item, key % 5), number(item, key % 6)) * slow,
+		"drift": Vector2(number(item, key % 2), number(item, key % 3)) * slow,
+		"change": number(item, key % 4), "swirl": number(item, key % 7),
+		"seed_offset": _seed_offset(number(item, key % 9))}
 
 
 # 揺らぎ（AviUtl2 のスクリプトと同じく、幅の大きさの粒のノイズ（Type8）で、最大で強さの画素だけ絵をずらす）。
@@ -1638,11 +1655,23 @@ static func _sized(item: Dictionary, rect: Rect2) -> Dictionary:
 
 # 効果ごとに、その効果をかける前の物の範囲。最後にすべてをかけた後の範囲も足す。
 # ぼかしや光は広がった分だけ範囲が大きくなり（サイズ固定なら元のまま）、クリッピングは小さくなる。
+# 最後のオフスクリーン描画の番号。無ければ -1。
+static func _offscreen_index(items: Array) -> int:
+	var found := -1
+	for i in items.size():
+		if String(items[i].get("filter_name", "")) == OFFSCREEN:
+			found = i
+	return found
+
+
 func _rects(items: Array) -> Array:
 	var rects := []
 	var rect := _rect
 	for raw: Dictionary in items:
 		rects.append(rect)
+		if String(raw.get("filter_name", "")) == OFFSCREEN:
+			rect = Rect2(-SCREEN * 0.5, SCREEN)
+			continue
 		if not rect.has_area():
 			continue
 		var item := _sized(raw, rect)
