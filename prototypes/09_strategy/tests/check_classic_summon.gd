@@ -117,3 +117,8 @@ func _battle() -> void:
 	_check(Sim._checkpoint_unit_levels_valid({3: 5}, 4) and not Sim._checkpoint_unit_levels_valid({4: 5}, 4)
 		and not Sim._checkpoint_unit_levels_valid({1: 0}, 4) and not Sim._checkpoint_unit_levels_valid({1: 2.5}, 4)
 		and not Sim._checkpoint_unit_levels_valid([], 4), "保存されたレベルの表を確かめる（#2526）")
+	var probe := Sim.new()
+	probe.summon_sources = PackedInt32Array([-1, -1, 0, 0])
+	probe._unit_levels = {0: 10, 1: 3, 2: 5, 3: 7}
+	probe._restore_summoned_levels({2: 4})
+	_check(probe._unit_levels == {0: 10, 1: 3, 2: 4}, "読み戻すと呼ばれたユニットの分だけ入れ替わり、後から呼ばれた分は消える（#2526）：%s" % probe._unit_levels)

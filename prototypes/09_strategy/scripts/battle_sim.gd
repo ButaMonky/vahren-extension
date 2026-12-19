@@ -6679,8 +6679,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if has_seals:
 		for unit: int in state.skill_seals:
 			_skill_seals[unit] = true
-	if state.has("summon_levels"):
-		_unit_levels.merge(state.summon_levels, true)
+	_restore_summoned_levels(state.get("summon_levels", {}))
 	# 召喚物の表（つなぎ・cpu_always の入れ直しは _finish_checkpoint_restore）。
 	summons.rows = summon_rows
 	summons.counts = summon_counts
@@ -6936,7 +6935,8 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_battle_event_warned_wait = false
 	_battle_event_seq = maxi(_battle_event_seq, candidate._battle_event_seq)
 	_skill_seals = candidate._skill_seals
-	_unit_levels = candidate._unit_levels
+	# 候補は組み直しを通らないので、呼ばれたユニットの分だけを入れ替える（最初からいる部隊の分は残す）。
+	_restore_summoned_levels(candidate._unit_levels)
 	summons.rows = candidate.summons.rows
 	summons.counts = candidate.summons.counts
 	summons.forever_added = candidate.summons.forever_added
@@ -7160,6 +7160,15 @@ func _summoned_unit_levels() -> Dictionary:
 		if unit < summon_sources.size() and summon_sources[unit] >= 0:
 			out[unit] = int(_unit_levels[unit])
 	return out
+
+
+# 呼ばれたユニットのレベルを保存の分に入れ替える。今の表の呼ばれたユニットの分は先に消す
+# （保存より後に呼ばれたユニットの古いレベルを残さない）。summon_sources は読み戻す前の表。
+func _restore_summoned_levels(saved: Dictionary) -> void:
+	for unit: int in _unit_levels.keys():
+		if unit < summon_sources.size() and summon_sources[unit] >= 0:
+			_unit_levels.erase(unit)
+	_unit_levels.merge(saved, true)
 
 
 # 保存された {ユニット番号: レベル} を確かめる。レベルは 1〜9999。
