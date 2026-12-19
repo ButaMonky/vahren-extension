@@ -7407,7 +7407,7 @@ func _add_property_row_key(prop: String) -> void:
 		_insert_keys([prop])
 
 
-# 基本の値、現在のキー、自動キーを下見の直接操作と同じ決まりで調整する。
+# 設定欄の数値で、基本の値、現在のキー、自動キーを調整する（下見の直接操作は区間の値を変える別の決まり）。
 func _can_write_number(track: Dictionary, keys: Array, index: int) -> bool:
 	return keys.is_empty() or (_time_in_track(track, time) and (index >= 0 or _object_auto_key))
 
@@ -11660,6 +11660,11 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 			var value: float = change.values[prop]
 			var sampled: float = item.position.x if prop == "x" else (item.position.y if prop == "y" else item[prop])
 			var keys: Array = past.get("keys", {}).get(prop, [])
+			if keys.is_empty() and change.get("absolute", false):
+				if not is_equal_approx(value, float(_base_value(track, prop, value))):
+					staged.append({"track": track, "prop": prop, "value": value, "at": at,
+						"keys": track.get("keys", {}).get(prop, []), "key": -1})
+				continue
 			if keys.is_empty():
 				var current: Dictionary = _object_guide.items[shown]
 				var now: float = current.position.x if prop == "x" else (current.position.y if prop == "y" else current[prop])
@@ -11674,15 +11679,29 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 				continue
 			var times: Array = xy_times if prop in ["x", "y"] and xy_times.size() >= 2 else keys.map(func(key: Array) -> float: return float(key[0]))
 			var target := _preview_section_end(times, at)
-			if prop == "scale" and not is_zero_approx(sampled):
+			if change.get("absolute", false):
+				var old := _camera_key_at(keys, target)
+				var origin := float(keys[old][1]) if old >= 0 else value
+				staged.append(_preview_key_edit(track, past, prop, target, value - origin, false))
+			elif prop == "scale" and not is_zero_approx(sampled):
 				staged.append(_preview_key_edit(track, past, prop, target, value / sampled, true))
 			else:
-				staged.append(_preview_key_edit(track, past, prop, target, value - sampled, false))
+				var edit := _preview_key_edit(track, past, prop, target, value - sampled, false)
+				# Shift の吸着は、書き換える区間の値を15度刻みにそろえる。
+				if change.get("snap", false) and prop in ["rotation", "rotation_x", "rotation_y"] and not edit.is_empty():
+					edit.value = snappedf(float(edit.value), ObjectGuide.SNAP_DEGREES)
+				staged.append(edit)
 	staged = staged.filter(func(edit: Dictionary) -> bool: return not edit.is_empty())
 	if staged.is_empty():
 		return
 	for edit in staged:
+		if edit.get("remove", false):
+			edit.keys.remove_at(edit.key)
+			continue
+		var inserted: bool = edit.key < 0 and not edit.keys.is_empty()
 		_write_playhead_number(edit.track, edit.prop, edit.value, edit.at, edit.keys, edit.key)
+		if inserted:
+			_inherit_key_method(edit.keys, edit.at)
 	_show_track_status("")
 	_changed("下見で帯の位置・大きさ・向きを調整", _group_view)
 
@@ -11705,7 +11724,11 @@ func _preview_key_edit(track: Dictionary, past: Dictionary, prop: String, key_ti
 	var keys: Array = track.get("keys", {}).get(prop, [])
 	var old_keys: Array = past.get("keys", {}).get(prop, [])
 	if old_keys.is_empty():
-		var base := float(_base_value(past, prop, 0.0))
+		var shown: Dictionary = _preview_edit_items.get(track.id, {})
+		var fallback := 0.0
+		if shown.has("position"):
+			fallback = shown.position.x if prop == "x" else (shown.position.y if prop == "y" else 0.0)
+		var base := float(_base_value(past, prop, fallback))
 		var value := base * amount if ratio else base + amount
 		if keys.is_empty() and not is_equal_approx(value, float(_base_value(track, prop, 0.0))):
 			return {"track": track, "prop": prop, "value": value, "at": key_time, "keys": keys, "key": -1}
@@ -11713,15 +11736,31 @@ func _preview_key_edit(track: Dictionary, past: Dictionary, prop: String, key_ti
 	var old := _camera_key_at(old_keys, key_time)
 	var origin := float(old_keys[old][1]) if old >= 0 else float(_property_at(past, prop, 0.0, key_time))
 	var value := origin * amount if ratio else origin + amount
+	if ratio:
+		value = clampf(value, 0.0, maxf(10000.0, origin))
 	# 下見の座標は32ビットの Vector2 で計算するので、位置は1000分の1pxにそろえて端数を残さない。
 	if prop in ["x", "y", "center_x", "center_y"]:
 		value = snappedf(value, 0.001)
 	var key := _camera_key_at(keys, key_time)
+	if old < 0 and is_equal_approx(value, origin):
+		# このドラッグで足したキーは、元の位置に戻したら消す。
+		return {"track": track, "prop": prop, "keys": keys, "key": key, "remove": true} if key >= 0 else {}
 	if key >= 0 and is_equal_approx(float(keys[key][1]), value):
 		return {}
-	if key < 0 and is_equal_approx(value, origin):
-		return {}
 	return {"track": track, "prop": prop, "value": value, "at": key_time, "keys": keys, "key": key}
+
+
+# 区間の途中に足したキーは、分けた区間の移動方法（と設定）を受け継ぐ。
+func _inherit_key_method(keys: Array, at: float) -> void:
+	var index := _camera_key_at(keys, at)
+	if index <= 0:
+		return
+	var previous: Array = keys[index - 1]
+	if previous.size() <= 2:
+		return
+	var key: Array = keys[index]
+	key.resize(2)
+	key.append_array(previous.slice(2).duplicate(true))
 
 
 func _finish_preview_object_edit() -> void:

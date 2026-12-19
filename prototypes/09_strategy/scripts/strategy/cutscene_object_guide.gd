@@ -323,7 +323,9 @@ func _press(event: InputEventMouseButton) -> void:
 		var on_selected := false
 		for id in hits:
 			on_selected = on_selected or selected.has(id)
-		var box := {} if on_selected else _section_at(event.position)
+		var box := {}
+		if not on_selected:
+			box = _section_at(event.position, true) if not hits.is_empty() else _section_at(event.position)
 		if not box.is_empty():
 			# 区間の枠（AviUtl2 の緑・赤・白の破線）をつかむと、その中間点の X・Y を動かす。
 			_drag = {"mode": "section", "box": box}
@@ -391,7 +393,8 @@ func _face_front(point: Vector2) -> bool:
 			if item.has(prop):
 				values[prop] = 0.0
 		if not values.is_empty():
-			changes.append({"id": item.id, "values": values})
+			# 正面に向けるのは決まった値なので、区間の値に動かした量を足さず、そのまま書く。
+			changes.append({"id": item.id, "values": values, "absolute": true})
 	_drag.clear()
 	if changes.is_empty():
 		return true
@@ -487,7 +490,7 @@ func _drag_to(event: InputEventMouse) -> void:
 			angle = _snapped_degrees(float(target.get("rotation", 0.0)), angle, snap)
 			for item in group:
 				if item.has("rotation"):
-					changes.append({"id": item.id, "values": {"rotation": float(item.rotation) + angle}})
+					changes.append({"id": item.id, "values": {"rotation": float(item.rotation) + angle}, "snap": snap})
 		"tilt":
 			# 横へ引くと縦の軸（Y軸）、縦へ引くと横の軸（X軸）で回す。向きは実機で未確認。
 			var turn_y := _snapped_degrees(float(target.get("rotation_y", 0.0)), screen.x * TILT_DEGREES_PER_PIXEL, snap)
@@ -495,7 +498,7 @@ func _drag_to(event: InputEventMouse) -> void:
 			for item in group:
 				if item.has("rotation_x"):
 					changes.append({"id": item.id, "values": {"rotation_x": float(item.rotation_x) + turn_x,
-						"rotation_y": float(item.rotation_y) + turn_y}})
+						"rotation_y": float(item.rotation_y) + turn_y}, "snap": snap})
 	values_changed.emit(changes)
 	queue_redraw()
 
@@ -539,6 +542,9 @@ func _release(point: Vector2) -> void:
 	elif _drag.mode == "move" and not _drag.editing:
 		var id: String = _drag.click_id
 		selection_changed.emit(PackedStringArray([id]), id)
+	elif _drag.mode == "section" and not _drag.editing:
+		# 枠の中を押しただけなら、空き場所のクリックと同じく選択を外す。
+		selection_changed.emit(PackedStringArray(), "")
 	_last_click = Vector2.INF if _drag.editing else point
 	finish_gesture()
 
@@ -761,7 +767,10 @@ func section_boxes(id: String) -> Array[Dictionary]:
 		if i != left and i != left + 1:
 			order.append(i)
 	order.append_array([left + 1, left])
+	var shown: PackedByteArray = item.get("path_shown", PackedByteArray())
 	for i in order:
+		if i < shown.size() and shown[i] == 0:
+			continue
 		var quad: PackedVector2Array = item.quad.duplicate()
 		for corner in quad.size():
 			quad[corner] += points[i] - _pivot(item)
@@ -772,22 +781,34 @@ func section_boxes(id: String) -> Array[Dictionary]:
 
 # 本体のドラッグでマウスに付いて動く枠。動く物は今いる区間の開始フレームなら緑、ほかは赤の枠。
 func moving_quad(item: Dictionary) -> PackedVector2Array:
-	var boxes := section_boxes(item.id)
-	if boxes.size() < 2:
+	var times: PackedFloat64Array = item.get("path_key_times", PackedFloat64Array())
+	if times.size() < 2:
 		return item.quad
-	var start: Dictionary = boxes[-1]
 	var now := preview_time - float(item.get("path_origin", 0.0))
-	return start.quad if now - float(start.time) <= 0.5 / 60.0 else boxes[-2].quad
+	var left := ObjectGeometry.section_index(Array(times), now, 0.5 / 60.0)
+	var index := left if now - times[left] <= 0.5 / 60.0 else left + 1
+	for box: Dictionary in section_boxes(item.id):
+		if box.index == index:
+			return box.quad
+	return item.quad
 
 
 # 押した所にある区間の枠。手前に描いた枠（今の区間の開始→終了→ほか）を先に見る。
-func _section_at(point: Vector2) -> Dictionary:
+# on_line：破線の近く（4px）だけを見る。枠の中は、ほかの物の本体が無い所だけでつかむ。
+func _section_at(point: Vector2, on_line := false) -> Dictionary:
 	var group := _group()
+	var reach := 4.0 / _pixel_scale()
 	for g in range(group.size() - 1, -1, -1):
 		var boxes := section_boxes(group[g].id)
 		for b in range(boxes.size() - 1, -1, -1):
-			if Geometry2D.is_point_in_polygon(point, boxes[b].quad):
+			var quad: PackedVector2Array = boxes[b].quad
+			if not on_line and Geometry2D.is_point_in_polygon(point, quad):
 				return boxes[b]
+			if on_line:
+				for corner in quad.size():
+					var nearest := Geometry2D.get_closest_point_to_segment(point, quad[corner], quad[(corner + 1) % quad.size()])
+					if point.distance_to(nearest) <= reach:
+						return boxes[b]
 	return {}
 
 

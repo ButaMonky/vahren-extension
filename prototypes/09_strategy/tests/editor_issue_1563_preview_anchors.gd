@@ -297,6 +297,37 @@ func _section_moves() -> void:
 		"灰の枠（4秒の中間点）をつかむと、その中間点の X・Y だけが動く")
 	_work.undo_edit()
 	_check(_shot == before, "枠のドラッグも元に戻せる")
+	# 足したキーは分けた区間の移動方法を受け継ぎ、元の位置へ戻すと消える。
+	track = _shot.tracks[_index(ACTOR)]
+	track.keys.y[0][2] = "inout"
+	at = _center(_item(ACTOR))
+	_drag(at, at + _delta(Vector2(0, 30)), false, false)
+	var added: Array = _shot.tracks[_index(ACTOR)].keys.y
+	_check(added.size() == 3 and String(added[1][2]) == "inout", "足した Y のキーは分けた区間の移動方法を受け継ぐ")
+	_work.undo_edit()
+	var pressed := _screen(at)
+	_mouse(pressed, true, false, false, false)
+	for step: Vector2 in [Vector2(0, 20), Vector2(0, 0)]:
+		var motion := InputEventMouseMotion.new()
+		motion.position = pressed + _delta(step)
+		motion.global_position = motion.position
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		root.push_input(motion, true)
+	_mouse(pressed, false, false, false, false)
+	_check(_shot.tracks[_index(ACTOR)].keys.y.size() == 2, "元の位置へ戻したら、このドラッグで足したキーは残らない")
+	_work.undo_edit()
+	track = _shot.tracks[_index(ACTOR)]
+	track.keys.y[0][2] = "linear"
+	# Alt＋ダブルクリック（正面に向ける）は、区間の途中でも書き換える区間の値を0にする。
+	track.keys["rotation"] = [[0.0, 0.0, "linear"], [2.0, 80.0, "linear"]]
+	_work.seek(PLAYHEAD)
+	await process_frame
+	_double_click(_screen(_center(_item(ACTOR))), true)
+	var turned: Array = _shot.tracks[_index(ACTOR)].keys.rotation
+	_check(turned.size() == 2 and float(turned[1][1]) == 0.0 and float(turned[0][1]) == 0.0,
+		"区間の途中の Alt＋ダブルクリックは終了の値を0にする（足し算にしない）")
+	_work.undo_edit()
+	_shot.tracks[_index(ACTOR)].keys.erase("rotation")
 
 
 func _window_pose() -> Dictionary:

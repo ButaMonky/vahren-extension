@@ -159,29 +159,28 @@ static func move_path(shot: Dictionary, item: Dictionary, fps := 60.0, limit := 
 	var sections := PackedVector2Array()
 	var marks := PackedVector2Array()
 	var key_times := PackedFloat64Array()
+	var shown := PackedByteArray()
 	for at: float in ordered:
 		var point := world * _path_point(track, kind, at)
 		marks.append(point)
 		key_times.append(at)
 		var when := origin + at
+		# 分割で帯の外に残ったキーも区間の決まりには使い、枠は帯の中の分だけ出す。
+		shown.append(1 if when >= start - 0.0005 and when <= end + 0.0005 else 0)
 		if when > start and when < end:
 			sections.append(point)
 	return {"path": points, "path_start": points[0], "path_end": points[-1], "path_sections": sections,
-		"path_dots": dots, "path_points": marks, "path_key_times": key_times, "path_origin": origin}
+		"path_dots": dots, "path_points": marks, "path_key_times": key_times, "path_shown": shown,
+		"path_origin": origin}
 
 
-# X・Y のキーの時刻（曲線の基準点からの秒）を並べたもの。帯の外のキーは区間にしない。
+# X・Y のキーの時刻（曲線の基準点からの秒）を並べたもの。分割前の補間を残す帯の外のキーも含める。
 static func section_times(track: Dictionary) -> Array[float]:
-	var origin := Cuts.key_origin(track)
-	var start := float(track.get("start", 0.0))
-	var end := maxf(start, float(track.get("end", start)))
 	var times := {}
 	var keys: Dictionary = track.get("keys", {})
 	for prop: String in ["x", "y"]:
 		for key: Array in keys.get(prop, []):
-			var when := origin + float(key[0])
-			if when >= start - 0.0005 and when <= end + 0.0005:
-				times[snappedf(float(key[0]), 0.000001)] = true
+			times[snappedf(float(key[0]), 0.000001)] = true
 	var ordered: Array[float] = []
 	for at: float in times.keys():
 		ordered.append(at)
