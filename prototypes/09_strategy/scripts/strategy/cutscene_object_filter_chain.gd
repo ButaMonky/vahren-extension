@@ -27,12 +27,13 @@ const MASK := preload("res://shaders/cutscene_object_filter_mask.gdshader")
 const NOISE := preload("res://shaders/cutscene_object_filter_noise.gdshader")
 const Figure := preload("cutscene_figure.gd")
 const SCENE := preload("res://shaders/cutscene_scene_change.gdshader")
+const Moves := preload("cutscene_object_motion_effects.gd")
 const Pieces := preload("cutscene_scene_pieces.gd")
 # 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
 const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
-	"簡易変形(カメラ制御)"]
+	"簡易変形(カメラ制御)", "オブジェクト分割"]
 # 描けるシーンチェンジ。シーンチェンジ（13種類）の後は、AviUtl2 に付いている台本のもの（シェーダーの種類 13〜）。
 const SCENE_TITLES := ["シーンチェンジ", "発光(シーンチェンジ)", "レンズブラー(シーンチェンジ)", "ドア(シーンチェンジ)",
 	"起き上がる(シーンチェンジ)", "リール回転(シーンチェンジ)", "図形ワイプ(シーンチェンジ)", "ページめくり(シーンチェンジ)",
@@ -89,6 +90,7 @@ const SHAPED := {
 	"立方体(カメラ制御)": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"球体(カメラ制御)": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"簡易変形(カメラ制御)": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"オブジェクト分割": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -111,7 +113,7 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
 	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
-	"簡易変形(カメラ制御)"]
+	"簡易変形(カメラ制御)", "オブジェクト分割"]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
 	"スライス", "放射ブラー", "キューブ回転", "ぼかし"]
@@ -614,6 +616,8 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			return {"pieces": shards}
 		if item.filter_name in ["立方体(カメラ制御)", "球体(カメラ制御)"]:
 			return {"pieces": _solid(item, basis, _rect_now, Vector2(_source.size))}
+		if item.filter_name == "オブジェクト分割":
+			return {"pieces": _split(item, basis, _rect_now, Vector2(_source.size))}
 		if item.filter_name == "簡易変形(カメラ制御)":
 			return {"pieces": _deform_3d(item, basis, _rect_now, Vector2(_source.size))}
 		if item.filter_name == "メッシュ変形":
@@ -1055,6 +1059,30 @@ static func _solid(item: Dictionary, basis: Transform2D, rect: Rect2, surface: V
 	var pieces := []
 	for entry: Array in drawn:
 		pieces.append(entry[1])
+	return pieces
+
+
+# オブジェクト分割：物を横・縦に分けた破片にする。破片ひとつずつが個別オブジェクトになり、
+# 後に付いた個別オブジェクトの効果（item.arrange）は、破片の中心のずれ（物の中心から）を動かす。効果が無ければ元の絵のまま。
+static func _split(item: Dictionary, basis: Transform2D, rect: Rect2, surface: Vector2) -> Array:
+	var columns := int(number(item, "effect_51_01"))
+	var rows := int(number(item, "effect_51_02"))
+	var moves: Array = item.get("arrange", [])
+	var middle := rect.get_center()
+	var cell := rect.size / Vector2(columns, rows)
+	var pieces := []
+	for y in rows:
+		for x in columns:
+			var corner := rect.position + cell * Vector2(x, y)
+			var center := corner + cell * 0.5 - middle
+			var shift := Moves.arranged(moves, center) - center if not moves.is_empty() else Vector2.ZERO
+			var points := PackedVector2Array()
+			var uvs := PackedVector2Array()
+			for step: Vector2 in [Vector2.ZERO, Vector2(1, 0), Vector2.ONE, Vector2(0, 1)]:
+				var spot := corner + cell * step
+				points.append(basis * (spot + shift))
+				uvs.append(basis * spot / surface)
+			pieces.append({"source": "after", "points": points, "uvs": uvs, "color": Color.WHITE})
 	return pieces
 
 
