@@ -153,6 +153,16 @@ func _cases(label: String) -> void:
 		if absf(a.r / maxf(a.g, 0.01) - b.r / maxf(b.g, 0.01)) > 0.3:
 			tinted += 1
 	_check(tinted > 0, "%s ノイズ（RGB毎に乗算） %d" % [label, tinted])
+	# ノイズ(仮想バッファ)：同じ模様を、項目の番号（effect_78_〜）で読む。既定の合成は RGB毎に乗算。
+	got = await _look(_effect("ノイズ(仮想バッファ)", {"effect_78_01": 0.0}), [TL, BR])
+	_check(_same(got[0], RED) and _same(got[1], WHITE), "%s ノイズ(仮想バッファ)（強さ 0）" % label)
+	got = await _look(_effect("ノイズ(仮想バッファ)", {"effect_78_01": 200.0}), [TL, BR])
+	_check(_near(got[0], Color.BLACK, 2) and _near(got[1], Color.BLACK, 2), "%s ノイズ(仮想バッファ)（強さ 200 で色が 0 になる） %s" % [label, got])
+	var buffered: Array = await _look(_effect("ノイズ(仮想バッファ)", {"effect_78_05": 5.0, "effect_78_06": 5.0}), grid)
+	var plain_rgb: Array = await _look(_effect("ノイズ", {"filter_30_05": 5.0, "filter_30_06": 5.0}, {"合成モード": "RGB毎に乗算"}), grid)
+	_check(buffered == plain_rgb, "%s ノイズ(仮想バッファ)は RGB毎に乗算のノイズと同じ模様" % label)
+	var reseeded: Array = await _look(_effect("ノイズ(仮想バッファ)", {"effect_78_05": 5.0, "effect_78_06": 5.0, "effect_78_09": 3.0}), grid)
+	_check(reseeded != buffered, "%s ノイズ(仮想バッファ)（シードで模様が変わる）" % label)
 	# 揺らぎ：強さ 0 なら何もしない。強さ 8 なら境目から 8 画素より離れた所は変わらず、境目の近くは揺れる。
 	got = await _look(_effect("揺らぎ", {"effect_42_01": 0.0}), [TL, BR])
 	_check(_same(got[0], RED) and _same(got[1], WHITE), "%s 揺らぎ（強さ 0）" % label)

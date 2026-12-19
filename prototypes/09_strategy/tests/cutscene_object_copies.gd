@@ -205,6 +205,22 @@ func _pixels(label: String) -> void:
 	# 分割の前の個別オブジェクトの効果は物ひとつに掛かる（今までどおり）。
 	var pose := _pose([_effect("座標", {"effect_86_01": 100.0}), _effect("座標の拡大縮小(個別オブジェクト)", {"effect_52_01": 200.0}), split])
 	_about(pose.x, 1160.0, "分割の前の個別の効果は物の位置に掛かる")
+	# オフスクリーン描画：後の効果は画面の画素で掛かる。左右反転は物ではなく画面の中心（x=960）で折り返す。
+	var left := _picture("picture", 1, 0.0, 2.0, 600.0)
+	left.attached_effects = [_effect("反転", {}, {"左右反転": true})]
+	_show(_shot([], [left]))
+	got = await _read([Vector2(575, 565), Vector2(1345, 565)])
+	_check(_near(got[0], GREEN, 6) and _near(got[1], background), "%s：オフスクリーンなしの反転は物の中で折り返す %s" % [label, got])
+	left.attached_effects = [_effect("オフスクリーン描画"), _effect("反転", {}, {"左右反転": true})]
+	_show(_shot([], [left]))
+	got = await _read([Vector2(575, 565), Vector2(1345, 565), Vector2(1295, 565)])
+	_check(_near(got[0], background), "%s：オフスクリーン後の反転で元の場所は空く %s" % [label, got[0]])
+	_check(_near(got[1], RED, 6) and _near(got[2], GREEN, 6), "%s：オフスクリーン後の反転は画面の中心で折り返す %s" % [label, got])
+	# オフスクリーン描画の前の効果は今までどおり物の画素で掛かる。
+	left.attached_effects = [_effect("反転", {}, {"左右反転": true}), _effect("オフスクリーン描画")]
+	_show(_shot([], [left]))
+	got = await _read([Vector2(575, 565)])
+	_check(_near(got[0], GREEN, 6), "%s：オフスクリーンの前の反転は物の中 %s" % [label, got[0]])
 	_show(_shot([], [_with([_effect("砕け散る")])]), 1.9)
 	got = await _read([TL, TR, Vector2(935, 615), Vector2(985, 615)])
 	_check(got.all(func(c: Color) -> bool: return _near(c, background)), "%s：落ちきった破片は見えない %s" % [label, got])
