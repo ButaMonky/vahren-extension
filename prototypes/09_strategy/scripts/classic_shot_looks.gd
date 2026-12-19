@@ -48,14 +48,16 @@ static var _textures := {}    # 絵のパス → Texture2D（読めなかった�
 
 # 大きく広げた弾の絵の拡大のしかた（#2053）。決まりのデータ（rules.json）の
 #   classic_shot_scale_filter：拡大のしかたの名前（SCALE_FILTERS のキー）。既定 "smooth"。
-#   classic_shot_smooth_from：絵の何倍以上に広げたらそのしかたで描くか。既定 2.0。それ未満はいつもドットのまま。
+#   classic_shot_smooth_from：絵の何倍以上に広げたらそのしかたで描くか。既定 1.0。この倍率を超えて広げたときだけそのしかた（ちょうど等倍・縮小はドットのまま）。
+#     原作は拡大のとき線形補間なので既定は 1.0。従来の「2倍から」に戻すなら 2.0 と書く。
 # しかたを足すときは SCALE_FILTERS に名前と Godot の拡大の種類を足すだけでよい。
 const SCALE_FILTERS := {
 	"smooth": CanvasItem.TEXTURE_FILTER_LINEAR,    # 滑らかに（なめらかに補う。原作の大きく広がる演出に近い）
 	"pixel": CanvasItem.TEXTURE_FILTER_NEAREST,    # 補わずにドットのまま
 }
 const SCALE_FILTER_DEFAULT := "smooth"
-const SMOOTH_FROM_DEFAULT := 2.0
+const SMOOTH_FROM_DEFAULT := 1.0
+const SMOOTH_EPS := 0.0001    # 等倍とみなす幅（倍率が smooth_from + これを超えたら拡大とみなす）
 static var scale_filter := SCALE_FILTER_DEFAULT
 static var smooth_from := SMOOTH_FROM_DEFAULT
 # 絵の無い弾と影（決まりのデータ。舞台に書けば舞台の値）：
@@ -66,6 +68,7 @@ static var blank_style := "line"
 static var shadow := true
 static var shake_scale := 1.0   # 画面の揺れの全体の倍率（決まり classic_shake_scale、#2103）
 static var shake_by_str := 0.0  # 技の強さ（str の %）で揺れを強める度合い（決まり classic_shake_by_str、#2112。0 で切る）
+static var _linear_frames := {}   # [絵, 1コマの四角] → CanvasTexture（隣のコマと混ざらないよう切り出した線形補間の絵）
 static var _filtered := {}    # [絵, しかた] → CanvasTexture（拡大のしかたを付けた包み）
 
 
@@ -87,9 +90,14 @@ static func configure(rules: Dictionary) -> void:
 	shake_by_str = clampf(float(by_str), 0.0, 10.0) if (by_str is int or by_str is float) and is_finite(float(by_str)) else 0.0
 
 
-# 描く絵を選ぶ。絵の scale 倍以上に広げるときは、決めたしかたで拡大する包み（CanvasTexture）を返す。
+# 線形補間などの拡大のしかたで描く倍率か（smooth_from を超えて広げるとき。等倍ちょうどは false）。
+static func is_smooth_scale(scale: float) -> bool:
+	return scale > smooth_from + SMOOTH_EPS
+
+
+# 描く絵を選ぶ。絵の smooth_from 倍を超えて広げるときは、決めたしかたで拡大する包み（CanvasTexture）を返す。
 static func scaled_texture(tex: Texture2D, scale: float) -> Texture2D:
-	if scale < smooth_from:
+	if not is_smooth_scale(scale):
 		return tex
 	var key := [tex, scale_filter]
 	var wrap: Variant = _filtered.get(key)
@@ -267,6 +275,7 @@ static func texture(path: String) -> Texture2D:
 
 static func forget_textures() -> void:
 	_textures.clear()
+	_linear_frames.clear()
 
 
 # 原作の 1 秒のコマの数を、戦闘の決まり（rules.vt.frames_per_sec）から入れる（#2129）。無ければ既定の 100。
@@ -360,10 +369,35 @@ static func gradient_colors(color: Color, look: Dictionary) -> PackedColorArray:
 
 
 # 絵を1枚描く（canvas の _draw の中で呼ぶ）。center は画面の位置、size は px（原作の幅・高さ）。
+# アニメの横並びの1コマだけを切り出した線形補間の絵（隣のコマが縁に混ざらない）。切り出さなくてよいとき・できないときは null。
+static func linear_frame_texture(tex: Texture2D, region: Rect2, scale: float) -> CanvasTexture:
+	if scale_filter != "smooth" or not is_smooth_scale(scale):
+		return null
+	var rect := Rect2i(region)
+	if not rect.has_area() or Rect2i(Vector2i.ZERO, Vector2i(tex.get_size())) == rect \
+			or not Rect2i(Vector2i.ZERO, Vector2i(tex.get_size())).encloses(rect):
+		return null
+	var key := [tex, rect]
+	if not _linear_frames.has(key):
+		var image := tex.get_image()
+		if image == null or image.is_empty():
+			return null
+		var frame := CanvasTexture.new()
+		frame.diffuse_texture = ImageTexture.create_from_image(image.get_region(rect))
+		frame.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		_linear_frames[key] = frame
+	return _linear_frames[key]
+
+
 static func draw_image(canvas: CanvasItem, tex: Texture2D, region: Rect2, center: Vector2, size: Vector2, rot: float,
 		color: Color, look: Dictionary) -> void:
 	var half := size * 0.5
 	var scale := maxf(absf(size.x) / maxf(region.size.x, 1.0), absf(size.y) / maxf(region.size.y, 1.0))
+	var frame := linear_frame_texture(tex, region, scale)
+	if frame != null:
+		tex = frame
+		region = Rect2(Vector2.ZERO, region.size)
+	var draw_tex: Texture2D = tex if frame != null else scaled_texture(tex, scale)
 	# 均一色の画像は矩形のまま送る。多数の連射で各弾の頂点配列と三角形分割を毎回作らない。
 	if float(look.alpha_butt) == float(look.alpha_tip):
 		if float(look.alpha_butt) >= 0.0:
@@ -372,7 +406,7 @@ static func draw_image(canvas: CanvasItem, tex: Texture2D, region: Rect2, center
 		if rot != 0.0:
 			canvas.draw_set_transform(center, rot)
 			rect.position = -half
-		canvas.draw_texture_rect_region(scaled_texture(tex, scale), rect, region, color, false, false)
+		canvas.draw_texture_rect_region(draw_tex, rect, region, color, false, false)
 		if rot != 0.0:
 			canvas.draw_set_transform(Vector2.ZERO)
 		return
@@ -384,7 +418,7 @@ static func draw_image(canvas: CanvasItem, tex: Texture2D, region: Rect2, center
 	var points := PackedVector2Array()
 	for corner: Vector2 in corners:
 		points.append(center + corner.rotated(rot))
-	canvas.draw_polygon(points, gradient_colors(color, look), uvs, scaled_texture(tex, scale))
+	canvas.draw_polygon(points, gradient_colors(color, look), uvs, draw_tex)
 
 
 # 加算で描く絵（bright）の材質。
