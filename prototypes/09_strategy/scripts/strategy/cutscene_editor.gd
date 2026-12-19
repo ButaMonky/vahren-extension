@@ -259,6 +259,9 @@ var _emission_guide: EmissionGuide
 var _camera_guide: CameraGuide
 var _object_guide: ObjectGuide
 var _preview_portrait_move := {}
+# 下見のドラッグを始めたときの操作枠とキー。AviUtl2 と同じく、つかんだ時点の値に動かした量を足す。
+var _preview_edit_items := {}
+var _preview_edit_tracks := {}
 var _object_guide_mode: CheckButton
 var _object_auto_key := true
 var _camera_editing := false
@@ -11568,6 +11571,14 @@ func _select_preview_objects(ids: PackedStringArray, primary: String) -> void:
 func _begin_preview_object_edit() -> void:
 	_begin_edit_group()
 	_preview_portrait_move.clear()
+	_preview_edit_items.clear()
+	_preview_edit_tracks.clear()
+	for item: Dictionary in _object_guide.items:
+		if _object_guide.selected.has(item.id):
+			_preview_edit_items[item.id] = item
+	for track: Dictionary in shot.tracks:
+		if _preview_edit_items.has(track.id):
+			_preview_edit_tracks[track.id] = track.duplicate(true)
 	var id := _object_guide.body_portrait_drag_id()
 	if id.is_empty() or _playing or _preview_clock.waiting or _object_guide.get_viewport() != get_viewport():
 		return
@@ -11621,7 +11632,11 @@ func _begin_preview_object_edit() -> void:
 		_preview_portrait_move = {"id": id, "time": time, "offset": transform.origin.x}
 
 
-# 変形に必要な項目を先に調べ、自動キーがオフなら一部分だけ書き換えない。
+# 下見の直接操作の値を書く。AviUtl2 2.1.21a のプレビュー編集と同じく、中間点（キー）は増やさない。
+#   動く項目（キーが2つ以上）は今いる区間の値を変える。区間の開始フレームなら開始の値（緑の枠）、
+#   それ以外のフレームなら終了の値（赤の枠）。X・Y は二つのキーの時刻をまとめて区間にする。
+#   区間の枠をつかんだときは、その中間点の X・Y を動かす（section_time と shift）。
+#   値はつかんだ時点のキーに、マウスで動かした量を足す（拡大率は掛ける）。
 func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 	var staged: Array[Dictionary] = []
 	for change in changes:
@@ -11632,29 +11647,81 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 		var track: Dictionary = shot.tracks[index]
 		if (_timeline.lock_preview_with_layer and track.get("locked", false)) or _preview_hidden_ids.has(track.id) or _anchor_locks.has(track.id):
 			continue
-		var item: Dictionary = _object_guide.items[shown]
+		var item: Dictionary = _preview_edit_items.get(track.id, _object_guide.items[shown])
+		var past: Dictionary = _preview_edit_tracks.get(track.id, track)
 		var at := _key_time(track)
+		if change.has("section_time"):
+			var shift: Dictionary = change.shift
+			for prop: String in ["x", "y"]:
+				staged.append(_preview_key_edit(track, past, prop, float(change.section_time), float(shift[prop]), false))
+			continue
+		var xy_times := ObjectGeometry.section_times(past)
 		for prop: String in change.values:
 			var value: float = change.values[prop]
 			var sampled: float = item.position.x if prop == "x" else (item.position.y if prop == "y" else item[prop])
-			if is_equal_approx(value, sampled):
+			var keys: Array = past.get("keys", {}).get(prop, [])
+			if keys.is_empty():
+				var current: Dictionary = _object_guide.items[shown]
+				var now: float = current.position.x if prop == "x" else (current.position.y if prop == "y" else current[prop])
+				if is_equal_approx(value, now):
+					continue
+				# 変更なしの判定は表示座標同士。作品に書くXだけ親の移動を除く。
+				if prop == "x" and _preview_portrait_move.get("id", "") == track.id \
+						and float(_preview_portrait_move.time) == time:
+					value -= float(_preview_portrait_move.offset)
+				staged.append({"track": track, "prop": prop, "value": value, "at": at,
+					"keys": track.get("keys", {}).get(prop, []), "key": -1})
 				continue
-			var keys: Array = track.get("keys", {}).get(prop, [])
-			var key := _camera_key_at(keys, at)
-			if key < 0 and not keys.is_empty() and not _object_auto_key:
-				_show_track_status("この時刻にはキーがありません。自動キーをオンにするか、キーを追加してください。")
-				return
-			# 変更なしの判定は表示座標同士。作品に書くXだけ親の移動を除く。
-			if prop == "x" and (keys.is_empty() or key >= 0) and _preview_portrait_move.get("id", "") == track.id \
-					and float(_preview_portrait_move.time) == time:
-				value -= float(_preview_portrait_move.offset)
-			staged.append({"track": track, "prop": prop, "value": value, "at": at, "keys": keys, "key": key})
+			var times: Array = xy_times if prop in ["x", "y"] and xy_times.size() >= 2 else keys.map(func(key: Array) -> float: return float(key[0]))
+			var target := _preview_section_end(times, at)
+			if prop == "scale" and not is_zero_approx(sampled):
+				staged.append(_preview_key_edit(track, past, prop, target, value / sampled, true))
+			else:
+				staged.append(_preview_key_edit(track, past, prop, target, value - sampled, false))
+	staged = staged.filter(func(edit: Dictionary) -> bool: return not edit.is_empty())
 	if staged.is_empty():
 		return
 	for edit in staged:
 		_write_playhead_number(edit.track, edit.prop, edit.value, edit.at, edit.keys, edit.key)
 	_show_track_status("")
 	_changed("下見で帯の位置・大きさ・向きを調整", _group_view)
+
+
+# 今の時刻で、直接操作が書き換える中間点の時刻（区間の開始フレームなら開始、ほかは終了）。
+func _preview_section_end(times: Array, at: float) -> float:
+	if times.is_empty():
+		return at
+	if times.size() == 1 or at <= float(times[0]) + 0.5 / Units.FPS:
+		return float(times[0])
+	var left := ObjectGeometry.section_index(times, at, 0.5 / Units.FPS)
+	if absf(at - float(times[left])) <= 0.5 / Units.FPS:
+		return float(times[left])
+	return float(times[left + 1])
+
+
+# つかんだ時点のキー（past）を元に、その時刻のキーへ動かした量を足す。キーが無い項目は基本の値を変える。
+# その時刻にキーが無い項目（X と Y でキーの時刻が違うとき）は、その時刻の値でキーを足す。
+func _preview_key_edit(track: Dictionary, past: Dictionary, prop: String, key_time: float, amount: float, ratio: bool) -> Dictionary:
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	var old_keys: Array = past.get("keys", {}).get(prop, [])
+	if old_keys.is_empty():
+		var base := float(_base_value(past, prop, 0.0))
+		var value := base * amount if ratio else base + amount
+		if keys.is_empty() and not is_equal_approx(value, float(_base_value(track, prop, 0.0))):
+			return {"track": track, "prop": prop, "value": value, "at": key_time, "keys": keys, "key": -1}
+		return {}
+	var old := _camera_key_at(old_keys, key_time)
+	var origin := float(old_keys[old][1]) if old >= 0 else float(_property_at(past, prop, 0.0, key_time))
+	var value := origin * amount if ratio else origin + amount
+	# 下見の座標は32ビットの Vector2 で計算するので、位置は1000分の1pxにそろえて端数を残さない。
+	if prop in ["x", "y", "center_x", "center_y"]:
+		value = snappedf(value, 0.001)
+	var key := _camera_key_at(keys, key_time)
+	if key >= 0 and is_equal_approx(float(keys[key][1]), value):
+		return {}
+	if key < 0 and is_equal_approx(value, origin):
+		return {}
+	return {"track": track, "prop": prop, "value": value, "at": key_time, "keys": keys, "key": key}
 
 
 func _finish_preview_object_edit() -> void:
