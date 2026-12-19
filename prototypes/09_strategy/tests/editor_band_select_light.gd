@@ -26,7 +26,7 @@ func _check(ok: bool, label: String) -> void:
 		print("NG ", label)
 
 
-# 選んだ帯の中にキーの点の色（#ffdf9d）が無いこと。
+# 選んだ帯の中にキーの点の色（#ffdf9d、選んだキーは #ffbb6e）が無いこと。
 func _no_key_dots(board: Board) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
@@ -35,6 +35,8 @@ func _no_key_dots(board: Board) -> void:
 	board.edit_shot(board.shot.duplicate(true))
 	board.select_track(0)
 	board.channel = "x"
+	# 選んだキー（範囲選択などで付く）の点も出ないこと。
+	board._key_selection[[board.shot.tracks[0].id, "x", 2.0]] = true
 	board._timeline.fit_view()
 	for i in 4:
 		await process_frame
@@ -49,6 +51,8 @@ func _no_key_dots(board: Board) -> void:
 		for x in range(int(band.position.x), int(band.end.x)):
 			var c := image.get_pixel(x, y)
 			if absf(c.r - 1.0) < 0.04 and absf(c.g - 0.875) < 0.04 and absf(c.b - 0.616) < 0.05:
+				dots += 1
+			elif absf(c.r - 1.0) < 0.04 and absf(c.g - 0.733) < 0.04 and absf(c.b - 0.431) < 0.05:
 				dots += 1
 	_check(band.has_area() and dots == 0, "選んだ帯にキーの点が出ない（%d 画素）" % dots)
 

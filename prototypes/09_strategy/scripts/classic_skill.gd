@@ -377,6 +377,9 @@ static func cutin_options(value: Variant) -> Dictionary:
 	}
 	if type == 3:
 		out["phantom"] = 0
+	# 暗黙の既定値は表示に反映せず、既存作品の見た目を変えない。
+	if int(out.phantom) >= 1 and int(out.phantom) <= 3 and (raw.has("phantom") or raw.has("fantom")):
+		out["phantom_visible"] = int(out.phantom)
 	if raw.has("y"):
 		out["y"] = float(raw["y"]) * 0.01
 	return out

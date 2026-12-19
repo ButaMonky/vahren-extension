@@ -157,12 +157,18 @@ func _draw_color_icon() -> void:
 
 # オブジェクト設定に現れた順で登録し、詳細欄の基準値・キー値は同じ一項目にまとめる。
 func add_color_target(caption: String, prop: String, button: ColorPickerButton = null) -> void:
+	# 隠れて作り置きしている設定欄の色は、今の色設定には足さず、作り置きの側に覚えさせる。
+	if board._preparing_inspector:
+		board._prepared_colors.append({"caption": caption, "prop": prop, "button": button})
+		return
 	_colors.append({"caption": caption, "prop": prop, "button": button})
 	targets.disabled = false
 	_update_color_hint()
 
 
 func clear_color_targets() -> void:
+	if board._preparing_inspector:
+		return
 	if not targets:
 		return
 	targets.get_popup().hide()
@@ -229,6 +235,9 @@ func offer_color(button: ColorPickerButton, caption: String, active: bool) -> vo
 
 # 以前の部品の通知を切り、現在の値だけ写す。
 func bind_source(control: Variant, caption := "") -> void:
+	# 隠れて設定欄を作り置きしている間は、今つながっている欄（本文の取り消し履歴など）をそのままにする。
+	if board._preparing_inspector:
+		return
 	if panel_id == "curve":
 		if graph._graph != null:
 			graph._graph._finish_points()
