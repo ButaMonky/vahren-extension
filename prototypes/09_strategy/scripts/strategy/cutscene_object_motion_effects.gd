@@ -8,6 +8,7 @@ extends RefCounted
 
 const Filters := preload("cutscene_filter_objects.gd")
 const Fields := preload("cutscene_filter_fields.gd")
+const ScriptControl := preload("cutscene_script_control.gd")
 
 const FPS := 60.0
 # AviUtl2 の画面の大きさ（演出の舞台と同じ）。
@@ -17,7 +18,7 @@ const FOOT_KINDS := ["portrait", "frame_clip"]
 const TITLES := ["振動", "震える", "振り子", "弾む", "反復移動", "座標", "拡大率", "透明度", "回転",
 	"画面外から登場", "ランダム方向から登場", "拡大縮小して登場", "ランダム間隔で落ちながら登場", "弾んで登場",
 	"広がって登場", "起き上がって登場", "何処からともなく登場", "リール回転",
-	"座標の拡大縮小(個別オブジェクト)", "座標の回転(個別オブジェクト)"]
+	"座標の拡大縮小(個別オブジェクト)", "座標の回転(個別オブジェクト)", "スクリプト制御"]
 # 物を立体にして描く効果（描くのは cutscene_object_filter_chain.gd）。
 const SOLIDS := ["立方体(カメラ制御)", "球体(カメラ制御)"]
 # 複雑に振動の重ね方（本体の定数は資料に無いので、重ねた揺れが元の振幅に収まる値にした）。
@@ -107,6 +108,8 @@ static func _enabled(item: Variant) -> bool:
 static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, length: float, seed: int) -> Array:
 	var frame := floori(age * FPS + 1e-6)
 	match String(item.filter_name):
+		"スクリプト制御":
+			ScriptControl.apply(item, pose, age, length, seed)
 		"振動":
 			var move := quake(Vector3(number(item, "effect_68_01"), number(item, "effect_68_02"), number(item, "effect_68_03")),
 				number(item, "effect_68_04"), frame, bool(option(item, "ランダムに強さを変える")), bool(option(item, "複雑に振動")), seed)
