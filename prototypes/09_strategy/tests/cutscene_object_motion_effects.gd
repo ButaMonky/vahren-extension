@@ -284,6 +284,11 @@ func _cases(label: String) -> void:
 	_check(_empty(got[0]) and _empty(got[1]), "%s 画面外から登場（途中は画面の外）%s" % [label, got])
 	got = await _look(_effect("画面外から登場", {"effect_59_02": 0.0}), [TL, BR], 0.6)
 	_check(_near(got[0], RED) and _near(got[1], WHITE), "%s 画面外から登場（終わった後）%s" % [label, got])
+	# 数4なら、右・下・左・上の4方向から写しが同時に来る（終わる直前は物の周りに少しずつはみ出る）。
+	got = await _look(_effect("画面外から登場", {"effect_59_03": 4.0}), [Vector2(1030, 590), Vector2(960, 520), Vector2(1045, 525)], 0.49)
+	_check(not _empty(got[0]) and not _empty(got[1]) and _empty(got[2]), "%s 画面外から登場（数4）%s" % [label, got])
+	got = await _look(_effect("画面外から登場"), [Vector2(1030, 590), Vector2(960, 520)], 0.49)
+	_check(not _empty(got[0]) and _empty(got[1]), "%s 画面外から登場（数1は1方向だけ）%s" % [label, got])
 	got = await _look(_effect("リール回転"), [TL, TL + Vector2(50, 0)], 0.5)
 	_check(_near(got[0], BLUE, 6) and _near(got[1], WHITE, 6), "%s リール回転（下へ送られる）%s" % [label, got])
 	got = await _look(_effect("リール回転", {}, {"横回転": true}), [TL, BR], 0.5)
