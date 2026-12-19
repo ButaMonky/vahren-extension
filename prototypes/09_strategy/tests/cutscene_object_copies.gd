@@ -1,4 +1,4 @@
-# 物の写しを並べる効果（円形配置・ランダム配置）と、座標の拡大縮小・座標の回転(個別オブジェクト)を確かめる。
+# 物の写しを並べる効果（円形配置・ランダム配置）、物の砕け散る、座標の拡大縮小・座標の回転(個別オブジェクト)を確かめる。
 # AviUtl2 に付いている台本と同じ考え方で、元の物は描かずに写しだけを並べる。
 # 採時の物の値と、再生用と編集下見の Canvas の両方の実際の画素を見る。
 extends SceneTree
@@ -142,6 +142,16 @@ func _pixels(label: String) -> void:
 		got = await _read(grid)
 		counts.append(got.filter(func(c: Color) -> bool: return not _near(c, background)).size())
 	_check(counts[1] > counts[0] and counts[0] > 0, "%s：数を増やすと写しが増える %s" % [label, counts])
+	# 砕け散る：開始時間より前は元のまま。始まると破片が飛んで落ち、しばらくすると画面から消える。
+	_show(_shot([], [_with([_effect("砕け散る", {"effect_74_01": 10.0})])]))
+	got = await _read([TL, TR])
+	_check(_near(got[0], RED) and _near(got[1], GREEN), "%s：砕け散る前は元のまま %s %s" % [label, got[0], got[1]])
+	_show(_shot([], [_with([_effect("砕け散る", {"effect_74_06": 10.0})])]), 0.05)
+	got = await _read([TL, Vector2(1300, 900)])
+	_check(_near(got[0], RED, 12), "%s：砕け始めは元の場所の近く %s" % [label, got[0]])
+	_show(_shot([], [_with([_effect("砕け散る")])]), 1.9)
+	got = await _read([TL, TR, Vector2(935, 615), Vector2(985, 615)])
+	_check(got.all(func(c: Color) -> bool: return _near(c, background)), "%s：落ちきった破片は見えない %s" % [label, got])
 
 
 func _show(shot: Dictionary, at := 0.5) -> void:
