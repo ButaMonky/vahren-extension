@@ -88,29 +88,32 @@ func _near(got: Color, expected: Color, tolerance := TOLERANCE) -> bool:
 		and absi(got.b8 - expected.b8) <= tolerance
 
 
-# シェーダーと同じ式（YUV、BT.601）を CPU で計算した期待値。
+# AviUtl2 本体と同じ式（YUV）を CPU で計算した期待値。
+# 色相・輝度・彩度 → 明るさ（足し算）とコントラスト（0.5 中心）→ 0 未満を 0 → ガンマ → 飽和するなら 1 で止める。
 static func _expected_yuv(c: Color, values: Array, clamp_steps := true) -> Color:
 	var p: Array[float] = []
 	for x: Variant in values:
 		p.append(float(x))
 	var v := Vector3(c.r, c.g, c.b)
-	var limit := func(x: Vector3) -> Vector3: return x.clamp(Vector3.ZERO, Vector3.ONE) if clamp_steps else x
-	v = limit.call(v * p[0] / 100.0)
-	v = limit.call((v - Vector3.ONE * 0.5) * p[1] / 100.0 + Vector3.ONE * 0.5)
-	if p[2] != 0.0:
-		var e := pow(2.0, -p[2] / 100.0)
-		v = limit.call(Vector3(pow(v.x, e), pow(v.y, e), pow(v.z, e)))
-	var y := v.x * 0.299 + v.y * 0.587 + v.z * 0.114
-	var u := (v.z - y) * 0.564
-	var w := (v.x - y) * 0.713
-	y *= p[4] / 100.0
-	var a := deg_to_rad(p[3])
-	var u2 := (cos(a) * u - sin(a) * w) * p[5] / 100.0
-	var w2 := (sin(a) * u + cos(a) * w) * p[5] / 100.0
-	var r := y + w2 / 0.713
-	var b := y + u2 / 0.564
-	var g := (y - 0.299 * r - 0.114 * b) / 0.587
-	return Color(clampf(r, 0, 1), clampf(g, 0, 1), clampf(b, 0, 1))
+	if p[3] != 0.0 or p[4] != 100.0 or p[5] != 100.0:
+		var y := v.dot(Vector3(0.299, 0.587, 0.114))
+		var cb := v.dot(Vector3(-0.169, -0.331, 0.5))
+		var cr := v.dot(Vector3(0.5, -0.419, -0.081))
+		var size := Vector2(cb, cr).length()
+		var angle := atan2(cr, cb) if size > 0.0 else 0.0
+		y *= p[4] / 100.0
+		size = minf(size * p[5] / 100.0, maxf(y, 0.0))
+		angle += deg_to_rad(p[3])
+		cb = size * cos(angle)
+		cr = size * sin(angle)
+		v = Vector3(y + 1.402 * cr, y - 0.344 * cb - 0.714 * cr, y + 1.772 * cb)
+	var k := p[1] / 100.0
+	v = v * k + Vector3.ONE * ((p[0] / 100.0 - 1.5) * k + 0.5)
+	var e := pow(2.0, -p[2] / 100.0)
+	v = Vector3(pow(maxf(v.x, 0.0), e), pow(maxf(v.y, 0.0), e), pow(maxf(v.z, 0.0), e))
+	if clamp_steps:
+		v = v.min(Vector3.ONE)
+	return Color(clampf(v.x, 0, 1), clampf(v.y, 0, 1), clampf(v.z, 0, 1))
 
 
 func _color_cases(label: String) -> void:
@@ -138,12 +141,12 @@ func _color_cases(label: String) -> void:
 		var expected := _expected_yuv(BASE, values)
 		_check(_near(got[0], expected), "%s 色調補正 %s 実測=%s 期待=%s" % [label, entry[0], got[0].to_html(), expected.to_html()])
 		_check(_near(got[1], plain[1], 1), "%s 色調補正 %s 物の外は変えない" % [label, entry[0]])
-	# 飽和しない：明るさで 1 を超えた分をコントラストで戻せる。
+	# 飽和するを外しても、明るさとコントラストは途中で止めずに 1 度に計算する（止めるのは最後だけ）。
 	var over := [200.0, 50.0, 0.0, 0.0, 100.0, 100.0]
 	_show(_shot([_effect("色調補正", {"filter_00_01": 200.0, "filter_00_02": 50.0}, {"飽和する": false})]))
 	var loose: Array = await _read([INSIDE])
-	_check(_near(loose[0], _expected_yuv(BASE, over, false)) and not _near(loose[0], _expected_yuv(BASE, over, true)),
-		"%s 飽和するを外すと途中で止めない %s" % [label, loose[0].to_html()])
+	_check(_near(loose[0], _expected_yuv(BASE, over, false)) and _near(loose[0], Color(1.0, 0.95, 0.85)),
+		"%s 明るさとコントラストは途中で止めない %s" % [label, loose[0].to_html()])
 	# OKLAB：彩度0で灰色、輝度で明るくなる。
 	_show(_shot([_effect("色調補正", {"filter_00_06": 0.0}, {"色空間": "OKLAB"})]))
 	var lab_gray: Color = (await _read([INSIDE]))[0]
@@ -162,8 +165,9 @@ func _color_cases(label: String) -> void:
 	_show(_shot([off, mirror, gray]))
 	_check(_near((await _read([INSIDE]))[0], _expected_yuv(BASE, [100.0, 100.0, 0.0, 0.0, 100.0, 0.0])),
 		"%s 他の効果と並んでも色調補正がかかる" % label)
-	_show(_shot([_effect("色調補正", {"filter_00_01": 50.0}), _effect("色調補正", {"filter_00_01": 50.0})]))
-	_check(_near((await _read([INSIDE]))[0], BASE * 0.25), "%s 2つの色調補正が重なる" % label)
+	# 明るさは足し算なので、90 を 2 回で 0.2 暗くなる。
+	_show(_shot([_effect("色調補正", {"filter_00_01": 90.0}), _effect("色調補正", {"filter_00_01": 90.0})]))
+	_check(_near((await _read([INSIDE]))[0], Color(0.6, 0.2, 0.0)), "%s 2つの色調補正が重なる" % label)
 
 
 func _shadow_cases(label: String) -> void:
