@@ -276,6 +276,7 @@ static func texture(path: String) -> Texture2D:
 static func forget_textures() -> void:
 	_textures.clear()
 	_linear_frames.clear()
+	_filtered.clear()
 
 
 # 原作の 1 秒のコマの数を、戦闘の決まり（rules.vt.frames_per_sec）から入れる（#2129）。無ければ既定の 100。
@@ -374,13 +375,15 @@ static func linear_frame_texture(tex: Texture2D, region: Rect2, scale: float) ->
 	if scale_filter != "smooth" or not is_smooth_scale(scale):
 		return null
 	var rect := Rect2i(region)
-	if not rect.has_area() or Rect2i(Vector2i.ZERO, Vector2i(tex.get_size())) == rect \
+	# 小数の領域は切り出すと1pxずれるので、従来の描き方に戻す。
+	if Rect2(rect) != region or not rect.has_area() or Rect2i(Vector2i.ZERO, Vector2i(tex.get_size())) == rect \
 			or not Rect2i(Vector2i.ZERO, Vector2i(tex.get_size())).encloses(rect):
 		return null
 	var key := [tex, rect]
 	if not _linear_frames.has(key):
 		var image := tex.get_image()
 		if image == null or image.is_empty():
+			_linear_frames[key] = null   # 読めない絵は毎回読み直さない
 			return null
 		var frame := CanvasTexture.new()
 		frame.diffuse_texture = ImageTexture.create_from_image(image.get_region(rect))
