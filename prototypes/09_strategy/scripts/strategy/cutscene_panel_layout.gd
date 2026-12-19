@@ -375,7 +375,14 @@ func popup_at_panel(menu: PopupMenu, id: String) -> void:
 	var point := window.get_mouse_position()
 	if _context_window == window.get_instance_id() and _context_frame == Engine.get_process_frames():
 		point = _context_point
-	menu.position = Vector2i(point if window.gui_embed_subwindows else window.get_screen_transform() * point)
+	if OS.get_name() == "Windows" and id == "timeline" and _windows.has(id) \
+			and menu.name == &"StoryRulerMenu" and not window.gui_embed_subwindows \
+			and not window.is_embedded() and not menu.is_embedded():
+		# OSのメニューには、入力を受けた別窓のクライアント原点も必要。
+		menu.position = DisplayServer.window_get_position(window.get_window_id()) \
+			+ Vector2i(window.get_final_transform() * point)
+	else:
+		menu.position = Vector2i(point if window.gui_embed_subwindows else window.get_screen_transform() * point)
 	menu.popup()
 	window.set_input_as_handled()
 
