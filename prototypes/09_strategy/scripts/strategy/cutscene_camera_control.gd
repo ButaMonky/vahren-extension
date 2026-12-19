@@ -10,6 +10,7 @@ extends RefCounted
 
 const KIND := "camera_control"
 const Fields := preload("cutscene_filter_fields.gd")
+const Lights := preload("cutscene_camera_lights.gd")
 # カメラ制御に付けて効くカメラの効果。
 const EFFECT_TITLES := ["手ぶれ", "目標中心回転", "目標サイズ固定視野角"]
 const STAGE := Vector2(1920, 1080)
@@ -84,7 +85,10 @@ static func state(pose: Dictionary, target: Vector3, track := {}, age := 0.0) ->
 		for item: Variant in items:
 			if item is Dictionary and item.get("enabled") == true and str(item.get("filter_name")) in EFFECT_TITLES:
 				_effect(camera, item, age, seed)
-	return _orient(camera)
+	var oriented := _orient(camera)
+	# カメラ制御に付けた光源（無ければ空）。対象の物に光を当てる段を足すのに使う。
+	oriented.lighting = Lights.gather(track)
+	return oriented
 
 
 static func _orient(camera: Dictionary) -> Dictionary:

@@ -94,6 +94,7 @@ const HEADING_DEFAULTS := {"camera": true, "link": true, "light": false, "upper"
 const HEADING_CLIPPED_DEFAULTS := {"camera": false, "link": true, "light": false, "upper": true}
 # カメラ制御（AviUtl2 のオブジェクト制御）：下の段の「カメラ制御の対象」の物を、カメラの座標と目標点で描く（#1563 O2）。
 const CameraControl := preload("cutscene_camera_control.gd")
+const CameraLights := preload("cutscene_camera_lights.gd")
 const CAMERA_CONTROL := "camera_control"
 const COMPOSITION_MAX_DEPTH := 4
 const COMPOSITION_MAX_TRACKS := 512
@@ -1330,7 +1331,10 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		var matrix := outer * extra
 		if not lens.is_empty():
 			# カメラはグループ制御と標準描画の外側（最後）に掛ける。
+			var unlit: Transform2D = pose.get("draw_transform", Transform2D.IDENTITY)
 			var seen := CameraControl.apply(kind, pose, lens.state, matrix, depth_z, CameraControl.options_of(track))
+			# カメラ制御の光源：対象の物のフィルタの並びの最後に、光を当てる段を足す。
+			CameraLights.attach(kind, track, pose, lens.state, unlit)
 			matrix = seen.matrix
 			camera_depths[track.id] = [lens.id, float(seen.depth)]
 		if kind == COMPOSITION:
