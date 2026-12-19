@@ -50,6 +50,7 @@ func _run() -> void:
 	await _detached()
 	await _gestures()
 	await _unrelated_gesture_flags()
+	await _unrelated_guide_marquee()
 	host.free()
 	Keys._bindings = bindings
 	Keys._loaded = loaded
@@ -214,7 +215,7 @@ func _detached() -> void:
 
 
 # 通常入力と同じ位置、ボタン、保持状態を送る。
-func _gesture_mouse(at: Vector2, down: bool, motion: bool) -> void:
+func _gesture_mouse(at: Vector2, down: bool, motion: bool, ctrl := false) -> void:
 	var event: InputEventMouse
 	if motion:
 		event = InputEventMouseMotion.new()
@@ -226,6 +227,7 @@ func _gesture_mouse(at: Vector2, down: bool, motion: bool) -> void:
 	event.position = at
 	event.global_position = at
 	event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	event.ctrl_pressed = ctrl
 	root.push_input(event, true)
 
 
@@ -343,3 +345,55 @@ func _unrelated_gesture_flags() -> void:
 		if menu != null:
 			menu.hide()
 			await _settle()
+
+
+# An ordinary additive marquee still uses the pre-existing effect key route.
+func _unrelated_guide_marquee() -> void:
+	host.select_track(0)
+	host.seek(1.0)
+	await _settle()
+	var guide: Control = host._object_guide
+	var local := Vector2.INF
+	for fraction: Vector2 in [Vector2(0.15,0.15), Vector2(0.85,0.15), Vector2(0.15,0.85), Vector2(0.85,0.85)]:
+		var start: Vector2 = guide.size * fraction
+		var end: Vector2 = start + Vector2(6,4)
+		if Rect2(Vector2.ZERO, guide.size).has_point(end) and guide.hit_test(start).is_empty() \
+				and guide._anchor_at(start).is_empty() and guide.hit_test(end).is_empty():
+			local = start
+			break
+	var available := local.is_finite() and guide.is_visible_in_tree() and host._current().get("id") == "circle"
+	_check(available, "選択した図形とは別の空白を指定できる")
+	if not available:
+		return
+	var before: Dictionary = host.shot.duplicate(true)
+	var history: Dictionary = host.get_edit_history().duplicate(true)
+	var selected_before: PackedStringArray = guide.selected.duplicate()
+	var transform := guide.get_global_transform_with_canvas()
+	var start_in_root := transform * local
+	var end_local := local + Vector2(6,4)
+	var end_in_root := transform * end_local
+	_gesture_mouse(start_in_root, false, true, true)
+	await _settle()
+	_gesture_mouse(start_in_root, true, false, true)
+	await _settle()
+	_gesture_mouse(end_in_root, true, true, true)
+	await _settle()
+	var held: bool = guide._drag.get("mode") == "marquee" and guide._drag.get("add", false) \
+		and guide._drag.get("cursor", Vector2.INF).is_equal_approx(end_local) \
+		and not selected_before.is_empty() and guide.selected == selected_before and root.gui_get_focus_owner() == guide
+	_check(held, "選択を保ったまま空白からCtrl囲みが実際に移動する")
+	if held:
+		_gesture_key(KEY_E)
+		await _settle()
+		var menu := root.get_node_or_null(POPUP) as PopupMenu
+		_check(menu != null and menu.visible, "空白Ctrl囲みでは既存のEメニューを止めない")
+		_check(guide.selected == selected_before and host._current().get("id") == "circle" \
+			and host.shot == before and host.get_edit_history() == history, "Eを押しても選択・作品・履歴を変えない")
+		if menu != null:
+			menu.hide()
+			await _settle()
+	_gesture_mouse(end_in_root, false, false, true)
+	await _settle()
+	if not guide._drag.is_empty():
+		# State cleanup is not counted as proof that original native capture released.
+		guide.finish_gesture()
