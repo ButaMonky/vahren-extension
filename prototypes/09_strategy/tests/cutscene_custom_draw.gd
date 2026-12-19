@@ -8,11 +8,13 @@ const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 const PreviewCanvas := preload("res://scripts/strategy/cutscene_preview_canvas.gd")
 const Custom := preload("res://scripts/strategy/cutscene_custom_objects.gd")
 const CustomDraw := preload("res://scripts/strategy/cutscene_custom_draw.gd")
+const Wave := preload("res://scripts/strategy/cutscene_custom_wave.gd")
 
 var passed := 0
 var failed := 0
 var canvas: Control
 var background := Color.BLACK
+var tone := ""
 
 
 func _initialize() -> void:
@@ -22,6 +24,7 @@ func _initialize() -> void:
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.size = Vector2i(1920, 1080)
+	tone = _tone_file()
 	_layouts()
 	for script: Script in [Canvas, PreviewCanvas]:
 		var label := "再生" if script == Canvas else "下見"
@@ -34,6 +37,33 @@ func _run() -> void:
 		canvas.queue_free()
 		await process_frame
 	_finish()
+
+
+# 1 秒の 440 Hz の音（振幅 0.8、16 ビット・1ch・44100 Hz の WAV）。
+func _tone_file() -> String:
+	var folder := "user://custom-wave-%s" % Time.get_ticks_usec()
+	DirAccess.make_dir_recursive_absolute(folder)
+	var rate := 44100
+	var pcm := PackedByteArray()
+	pcm.resize(rate * 2)
+	for i in rate:
+		pcm.encode_s16(i * 2, int(sin(TAU * 440.0 * i / rate) * 0.8 * 32767.0))
+	var file := FileAccess.open(folder.path_join("tone.wav"), FileAccess.WRITE)
+	file.store_buffer("RIFF".to_ascii_buffer())
+	file.store_32(36 + pcm.size())
+	file.store_buffer("WAVEfmt ".to_ascii_buffer())
+	file.store_32(16)
+	file.store_16(1)
+	file.store_16(1)
+	file.store_32(rate)
+	file.store_32(rate * 2)
+	file.store_16(2)
+	file.store_16(16)
+	file.store_buffer("data".to_ascii_buffer())
+	file.store_32(pcm.size())
+	file.store_buffer(pcm)
+	file.close()
+	return folder.path_join("tone.wav")
 
 
 func _track(type: String, properties := {}, options := {}) -> Dictionary:
@@ -95,6 +125,19 @@ func _layouts() -> void:
 	_check(debris.size() == 31, "ランダム小物配置は数（＋1）だけ置く %d" % debris.size())
 	var cubes := CustomDraw.instances(_item(_track("custom_debris", {"custom_debris_count": 3.0}, {"形状": "立方体"})), Rect2(-0.5, -0.5, 1, 1))
 	_check(cubes.size() == 4 and (cubes[0].faces as Array).size() == 6 and bool(cubes[0].cull), "立方体は6面で裏を描かない")
+	# 音声波形表示：波形は列ごとの一番大きな振れ。スペクトラムは 440 Hz の所が一番大きい。読めない音は空。
+	var wave := Wave.levels(tone, 0.5, 16, false)
+	_check(wave.size() == 16 and Array(wave).all(func(v: float) -> bool: return absf(v - 0.8) < 0.02), "波形の振れは 0.8 %s" % wave)
+	var bands := Wave.levels(tone, 0.5, 32, true)
+	var loudest := 0
+	for i in bands.size():
+		if bands[i] > bands[loudest]:
+			loudest = i
+	var low := 40.0 * pow(16000.0 / 40.0, float(loudest) / 32.0)
+	var high := 40.0 * pow(16000.0 / 40.0, float(loudest + 1) / 32.0)
+	_check(low <= 470.0 and high >= 410.0, "スペクトラムは 440 Hz が一番大きい %d %.0f〜%.0f" % [loudest, low, high])
+	_check(Wave.levels("user://無い.wav", 0.5, 8, false).is_empty(), "読めない音は空")
+	_check(Array(Wave.levels(tone, 0.0, 8, false)).all(func(v: float) -> bool: return v == 0.0), "始まる前は音が無い")
 	# 集中線：画面の角まで届くよう広げる。
 	var rays := CustomDraw.instances(_item(_track("custom_rays")), Rect2(-540, -540, 1080, 1080))
 	_check(rays.size() == 1 and float(rays[0].zoom) > 1.0, "集中線は画面の角まで広げる %s" % rays[0].zoom)
@@ -208,6 +251,14 @@ func _pixels(label: String) -> void:
 	_check(got[0].r > 0.8 and got[1].r > 0.8, "%s：通った道に線がある %s" % [label, got.slice(0, 2)])
 	_check(absf(got[2].r - background.r) < 0.05, "%s：まだ通っていない所には無い %s" % [label, got[2]])
 	_check(got[3].r > 0.8, "%s：先端の形が進む向きの先にある %s" % [label, got[3]])
+	# 音声波形表示：800×400 の真ん中から上下へ、振れ 0.8 の高さ（上下 160）の棒を 16 本描く。
+	_show({"duration": 2.0, "tracks": [_track("custom_wave", {"custom_wave_res_x": 16.0}, {"ファイル": tone})]})
+	got = await _read([Vector2(960, 540), Vector2(700, 400), Vector2(960, 360), Vector2(1400, 540)])
+	_check(got[0].r > 0.9 and got[1].r > 0.9, "%s：音声波形の棒 %s" % [label, got.slice(0, 2)])
+	_check(absf(got[2].r - background.r) < 0.05 and absf(got[3].r - background.r) < 0.05, "%s：棒の外は描かない %s" % [label, got.slice(2)])
+	_show({"duration": 2.0, "tracks": [_track("custom_wave")]})
+	got = await _read([Vector2(960, 540)])
+	_check(absf(got[0].r - background.r) < 0.05, "%s：ファイルが無ければ何も描かない %s" % [label, got[0]])
 	# 個数を減らすと粒が減る。
 	_show({"duration": 2.0, "tracks": [_track("custom_snow", {"custom_snow_size": 30.0, "custom_snow_count": 1.0})]})
 	got = await _read(grid)

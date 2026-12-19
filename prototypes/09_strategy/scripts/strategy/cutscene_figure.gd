@@ -12,6 +12,8 @@ func art(frame: Dictionary) -> Dictionary:
 	var figure: Dictionary = frame.figure
 	if figure.has("polygon"):
 		return _polygon_art(figure, frame.pose)
+	if figure.has("wave"):
+		return _wave_art(figure.wave, frame.pose)
 	var pose: Dictionary = frame.pose
 	var kind: String = figure.type
 	var rounded: bool = figure.get("rounded", false)
@@ -42,17 +44,56 @@ func art(frame: Dictionary) -> Dictionary:
 	var image := Image.new()
 	if image.load_svg_from_string(svg) != OK:
 		return {}
-	var pixels := int(size.x * size.y)
+	return _keep(key, {"texture": ImageTexture.create_from_image(image),
+		"region": Rect2(Vector2.ZERO, size), "foot": size * 0.5})
+
+
+# 作った絵を覚える。描いた後もテクスチャを手放さないため（手放すと画面では白い四角になる）でもある。
+# 合計の画素数か数が上限を超えたら、古い物から捨てる。
+func _keep(key: Array, result: Dictionary) -> Dictionary:
+	var region: Rect2 = result.region
+	var pixels := int(region.size.x * region.size.y)
 	while not _cache.is_empty() and (_pixels + pixels > MAX_PIXELS or _cache.size() >= MAX_ENTRIES):
-		var oldest: Array = _cache.keys()[0]
-		var old_size: Vector2 = oldest[2]
-		_pixels -= int(old_size.x * old_size.y)
+		var oldest: Variant = _cache.keys()[0]
+		var old_region: Rect2 = _cache[oldest].region
+		_pixels -= int(old_region.size.x * old_region.size.y)
 		_cache.erase(oldest)
-	var result := {"texture": ImageTexture.create_from_image(image),
-		"region": Rect2(Vector2.ZERO, size), "foot": size * 0.5}
 	_cache[key] = result
 	_pixels += pixels
 	return result
+
+
+# 音声波形表示（カスタムオブジェクト）：列ごとの大きさ levels（0〜1）を棒にした絵。
+# 波形は真ん中から上下へ、スペクトラムは下から上へ（ミラー表示なら真ん中から上下へ）伸ばす。
+# 縦解像度があれば棒を段に区切り、横・縦スペース（％）で棒と段の間を空ける。
+func _wave_art(wave: Dictionary, pose: Dictionary) -> Dictionary:
+	var size := Vector2i(clampi(int(wave.size.x), 1, 4000), clampi(int(wave.size.y), 1, 4000))
+	var levels: PackedFloat32Array = wave.get("levels", PackedFloat32Array())
+	var color: Color = pose.get("color", Color.WHITE)
+	var key := ["wave", levels, size, wave.get("rows", 0), wave.get("gap", Vector2.ZERO), wave.get("spectrum", false),
+		wave.get("mirror", false), color.to_rgba32()]
+	if _cache.has(key):
+		return _cache[key]
+	var image := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
+	var columns := maxi(levels.size(), 1)
+	var rows := int(wave.get("rows", 0))
+	var gap: Vector2 = wave.get("gap", Vector2.ZERO)
+	var cell := float(size.x) / columns
+	var bar := maxf(cell * (1.0 - clampf(gap.x, 0.0, 99.0) / 100.0), 1.0)
+	var centered := not bool(wave.get("spectrum", false)) or bool(wave.get("mirror", false))
+	for c in levels.size():
+		var height := levels[c] * size.y
+		if rows > 0:
+			var step := float(size.y) / rows
+			var lit := roundi(levels[c] * rows)
+			var block := maxf(step * (1.0 - clampf(gap.y, 0.0, 99.0) / 100.0), 1.0)
+			for r in lit:
+				var y := size.y - (r + 1) * step if not centered else size.y * 0.5 - lit * step * 0.5 + r * step
+				image.fill_rect(Rect2i(roundi(c * cell), roundi(y), roundi(bar), roundi(block)), color)
+		elif height >= 0.5:
+			var top := size.y * 0.5 - height * 0.5 if centered else size.y - height
+			image.fill_rect(Rect2i(roundi(c * cell), roundi(top), roundi(bar), maxi(roundi(height), 1)), color)
+	return _keep(key, {"texture": ImageTexture.create_from_image(image), "region": Rect2(Vector2.ZERO, Vector2(size)), "foot": Vector2(size) * 0.5})
 
 
 # 多角形（カスタムオブジェクト）：頂点 polygon（中心が原点）を、幅 line の線（角は丸く）でつなぐ。fill なら中も塗る。
@@ -80,10 +121,7 @@ func _polygon_art(figure: Dictionary, pose: Dictionary) -> Dictionary:
 	var image := Image.new()
 	if image.load_svg_from_string(svg) != OK:
 		return {}
-	var result := {"texture": ImageTexture.create_from_image(image), "region": Rect2(Vector2.ZERO, size), "foot": half}
-	_cache[key] = result
-	_pixels += int(size.x * size.y)
-	return result
+	return _keep(key, {"texture": ImageTexture.create_from_image(image), "region": Rect2(Vector2.ZERO, size), "foot": half})
 
 
 static func _point(p: Vector2) -> String:
