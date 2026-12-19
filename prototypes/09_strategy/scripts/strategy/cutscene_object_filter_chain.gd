@@ -142,13 +142,13 @@ const MIRROR_SIDES := ["上側", "下側", "左側", "右側"]
 const SHIFT_KINDS := ["赤緑A", "赤青A", "緑青A", "赤緑B", "赤青B", "緑青B", "スペクトル"]
 const COLOR_SPACES := ["YUV", "OKLAB"]
 const INTERPOLATIONS := ["RGB", "OKLAB", "OKLCH", "OKLCH(+)", "OKLCH(-)"]
-const GRADIENT_SHAPES := ["線形", "円形", "円錐形", "矩形", "凸形"]
-const GRADIENT_BLENDS := ["通常", "加算", "減算", "乗算", "スクリーン", "オーバーレイ", "比較(明)", "比較(暗)", "陰影", "明暗",
-	"差分", "輝度"]
+const GRADIENT_SHAPES := ["線形", "円形", "矩形", "凸形", "円錐形"]
+const GRADIENT_BLENDS := ["通常", "加算", "減算", "乗算", "スクリーン", "オーバーレイ", "比較(明)", "比較(暗)", "輝度", "色差",
+	"陰影", "明暗", "差分"]
 const LENS_SHAPES := ["円", "四角形", "三角形", "五角形", "六角形", "星型", "ハート", "背景"]
 const GLOW_SHAPES := ["クロス(4本)", "クロス(6本)", "クロス(8本)", "クロス(10本)", "クロス(12本)", "ライン"]
-const LUMA_KEY_MODES := ["暗い部分を透過", "明るい部分を透過", "基準部分を透過", "基準部分を透過(補間無し)", "明暗部分を透過",
-	"明暗部分を透過(補間無し)"]
+const LUMA_KEY_MODES := ["暗い部分を透過", "明るい部分を透過", "明暗部分を透過", "明暗部分を透過(補間無し)", "基準部分を透過",
+	"基準部分を透過(補間無し)"]
 
 var root: SubViewport
 var output: Texture2D
@@ -727,8 +727,9 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 				"alpha_edge": bool(option(item, "透明度エッジを抽出")), "stride": maxf(scale, 1.0)}
 		"色ずれ":
 			var a := deg_to_rad(n.call("filter_20_02"))
-			return {"offset": flat * (Vector2(sin(a), -cos(a)) * n.call("filter_20_01") * 0.5),
-				"kind": _choice(item, "色ずれの種類", SHIFT_KINDS), "strength": n.call("filter_20_03") / 100.0}
+			return {"offset": flat * (Vector2(sin(a), -cos(a)) * n.call("filter_20_01")),
+				"kind": _choice(item, "色ずれの種類", SHIFT_KINDS), "strength": n.call("filter_20_03") / 100.0,
+				"steps": n.call("filter_20_01")}
 		"凸エッジ":
 			var a := deg_to_rad(n.call("effect_26_03"))
 			var toward := flat * Vector2(sin(a), -cos(a))
