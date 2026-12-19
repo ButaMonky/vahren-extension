@@ -72,7 +72,6 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.start_degree_turnunit = flag("start_degree_turnunit");
 	p.send_image_degree = flag("send_image_degree");
 	p.rotate = num("rotate", 0, -3600, 3600);   // 度／コマ（#1956）
-	p.next_interval = whole("next_interval", 0, 0, BIG);
 	p.rush = whole("rush", 1, 0, 1000);
 	p.rush_interval = whole("rush_interval", 0, 0, BIG);
 	p.rush_degree = num("rush_degree", 0, -360, 360);
@@ -180,6 +179,9 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 			if (list[i] >= 0) p.summon_list.push_back(list[i]);
 		}
 	}
+	// Unsupported combinations retain their previous contact-time zero interval.
+	const bool signed_period = p.vt_chain && p.speed == 0.0f && p.time >= 0 && vx::classic_chain_clock_shape(p);
+	p.next_interval = whole("next_interval", 0, signed_period ? -BIG : 0, BIG);
 	return p;
 }
 
