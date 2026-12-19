@@ -149,6 +149,20 @@ func _pixels(label: String) -> void:
 	_show(_shot([], [_with([_effect("砕け散る", {"effect_74_06": 10.0})])]), 0.05)
 	got = await _read([TL, Vector2(1300, 900)])
 	_check(_near(got[0], RED, 12), "%s：砕け始めは元の場所の近く %s" % [label, got[0]])
+	# メッシュ変形：座標が空なら元のまま。格子点を動かすと絵が引き伸ばされ、変形率 0 なら元のまま。
+	_show(_shot([], [_with([_effect("メッシュ変形")])]))
+	got = await _read([TL, TR, Vector2(935, 615), Vector2(985, 615)])
+	_check(_near(got[0], RED, 6) and _near(got[1], GREEN, 6) and _near(got[2], BLUE, 6) and _near(got[3], WHITE, 6),
+		"%s：座標が空のメッシュ変形は元のまま %s" % [label, got])
+	var corners := {"filter_25_02": 2.0, "filter_25_03": 2.0}
+	_show(_shot([], [_with([_effect("メッシュ変形", corners, {"座標": "-50,-50,50,-50,-150,50,150,50"})])]))
+	got = await _read([Vector2(885, 635), TL])
+	_check(_near(got[0], BLUE, 8), "%s：広げた左下に左下の青 %s" % [label, got[0]])
+	_check(_near(got[1], RED, 8), "%s：左上は元の赤 %s" % [label, got[1]])
+	corners["filter_25_01"] = 0.0
+	_show(_shot([], [_with([_effect("メッシュ変形", corners, {"座標": "-50,-50,50,-50,-150,50,150,50"})])]))
+	got = await _read([Vector2(885, 635)])
+	_check(_near(got[0], background), "%s：変形率 0 では広げない %s" % [label, got[0]])
 	_show(_shot([], [_with([_effect("砕け散る")])]), 1.9)
 	got = await _read([TL, TR, Vector2(935, 615), Vector2(985, 615)])
 	_check(got.all(func(c: Color) -> bool: return _near(c, background)), "%s：落ちきった破片は見えない %s" % [label, got])
