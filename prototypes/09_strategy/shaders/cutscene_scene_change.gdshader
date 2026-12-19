@@ -1,4 +1,6 @@
-// シーンチェンジ（AviUtl2 のシーンチェンジオブジェクト「シーンチェンジ」の13種類）。
+// シーンチェンジ（AviUtl2 のシーンチェンジオブジェクト「シーンチェンジ」の13種類と、台本で作られたもの）。
+// 種類 13〜19 は台本のもの（発光・レンズブラー・ドア・起き上がる・リール回転・図形ワイプ・ページめくり）。
+// 動きの量は GDScript（cutscene_object_filter_chain.gd の _scene）で決め、ここでは絵を重ねるだけにする。
 // before は前の場面の絵（シーンチェンジが始まる時に終わった物も、続けて描いた絵）、after_scene は後の場面の絵（今の描画）。
 // progress は 0（前の場面）から 1（後の場面）。本体の計算はデータ部分にあって読めないため、動きは見た目から合わせている。
 // 色は乗算済み（色×透明度）。絵の外は透明。
@@ -23,6 +25,29 @@ uniform bool keep_aspect = true;
 uniform vec2 surface_size = vec2(1920.0, 1080.0);
 uniform float pixel_scale = 1.0;
 uniform float seed = 0.0;
+// 台本のシーンチェンジの値。
+uniform bool s_late = false;
+uniform float s_gain = 1.0;
+uniform float s_glow = 0.0;
+uniform float s_spread_radius = 0.0;
+uniform float s_swing = 0.0;
+uniform float s_camera = 1024.0;
+uniform bool s_reel_first = false;
+uniform bool s_reel_second = false;
+uniform float s_reel_offset = 0.0;
+uniform float s_reel_way = 1.0;
+uniform float s_reel_blur = 0.0;
+uniform float s_cell = 40.0;
+uniform vec2 s_heading = vec2(0.0, -1.0);
+uniform float s_reach = 1.0;
+uniform vec2 s_cells = vec2(48.0, 27.0);
+uniform float s_zoom = 1.5;
+uniform float s_spin = 0.0;
+uniform float s_spin_speed = 0.0;
+uniform float s_delay = 1.0;
+uniform sampler2D s_figure : filter_linear, repeat_disable;
+uniform float s_page_depth = 1.0;
+uniform float s_shade = 1.0;
 
 vec4 pick(sampler2D image, vec2 uv) {
 	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
@@ -154,6 +179,147 @@ vec4 cube(sampler2D after, vec2 uv, float t) {
 	return result;
 }
 
+// 舞台の画素（中心が原点、下が +Y）。
+vec2 stage_size() {
+	return surface_size / max(pixel_scale, 1e-6);
+}
+
+// 縦に立つ板（hinge から奥行き edge_depth で横 edge_x まで）を画面の点 screen が見る位置。
+// 返す値は x＝板の上の位置（0＝蝶番、1＝端）、y＝奥行き、z＝板の上の縦の位置。当たらなければ x が -1。
+vec3 panel(vec2 screen, float hinge, float edge_x, float edge_depth) {
+	float dx = edge_x - hinge;
+	float s = (screen.x * s_camera - s_camera * hinge) / (s_camera * dx - screen.x * edge_depth);
+	if (s < 0.0 || s > 1.0) {
+		return vec3(-1.0, 0.0, 0.0);
+	}
+	float z = s * edge_depth;
+	return vec3(s, z, screen.y * (s_camera + z) / s_camera);
+}
+
+// 色調補正の輝度と彩度（％を 0〜1 で）。
+vec4 dim(vec4 color, float amount) {
+	if (color.a <= 0.0) {
+		return color;
+	}
+	vec3 c = color.rgb / color.a;
+	float y = dot(c, vec3(0.299, 0.587, 0.114));
+	c = mix(vec3(y), c, amount) * amount;
+	return vec4(c * color.a, color.a);
+}
+
+vec4 scripted(vec2 uv, float t) {
+	vec2 stage = stage_size();
+	vec2 screen = (uv - 0.5) * stage;
+	vec2 half_size = stage * 0.5;
+	vec4 old_scene = pick(before, uv);
+	vec4 new_scene = pick(after_scene, uv);
+	if (kind == 13) {
+		// 発光：明るくして光を足す。
+		vec4 base = s_late ? new_scene : old_scene;
+		vec4 spread = s_late ? soft(after_scene, uv, s_spread_radius) : soft(before, uv, s_spread_radius);
+		vec4 lit = base * s_gain + spread * s_gain * s_glow;
+		return vec4(min(lit.rgb, vec3(lit.a)), lit.a);
+	} else if (kind == 14) {
+		// レンズブラー
+		return s_late ? soft(after_scene, uv, s_spread_radius) : soft(before, uv, s_spread_radius);
+	} else if (kind == 15) {
+		// ドア：前の場面を左右の扉にして、外側の端を蝶番に開く。
+		float open_x = cos(s_swing) * half_size.x;
+		float open_z = -sin(s_swing) * half_size.x;
+		vec3 left = panel(screen, -half_size.x, -half_size.x + open_x, open_z);
+		vec3 right = panel(screen, half_size.x, half_size.x - open_x, open_z);
+		vec4 door = vec4(0.0);
+		float nearest = 1e9;
+		if (left.x >= 0.0 && abs(left.z) <= half_size.y) {
+			door = pick(before, vec2(left.x * 0.5, left.z / stage.y + 0.5));
+			nearest = left.y;
+		}
+		if (right.x >= 0.0 && abs(right.z) <= half_size.y && right.y < nearest) {
+			door = pick(before, vec2(1.0 - right.x * 0.5, right.z / stage.y + 0.5));
+		}
+		return over(door, new_scene);
+	} else if (kind == 16) {
+		// 起き上がる：後の場面が下の端を軸に、寝た状態から起き上がる。
+		float c = cos(s_swing);
+		float s = sin(s_swing);
+		float tall = stage.y;
+		float v = s_camera * (half_size.y - screen.y) / (screen.y * tall * s + s_camera * tall * c);
+		vec4 board = vec4(0.0);
+		if (v >= 0.0 && v <= 1.0) {
+			float z = v * tall * s;
+			float x = screen.x * (s_camera + z) / s_camera;
+			if (abs(x) <= half_size.x) {
+				board = pick(after_scene, vec2(x / stage.x + 0.5, 1.0 - v));
+			}
+		}
+		return over(board, old_scene);
+	} else if (kind == 17) {
+		// リール回転：前と後の場面を並べてずらし、回る向きにぼかす。
+		vec4 sum = vec4(0.0);
+		for (int i = 0; i < 9; i++) {
+			float shift = (float(i) / 8.0 - 0.5) * s_reel_blur;
+			float along = (vertical ? uv.y : uv.x) + shift;
+			float across = vertical ? uv.x : uv.y;
+			float first = along - s_reel_offset;
+			float second = along - (s_reel_offset - s_reel_way);
+			vec4 piece = vec4(0.0);
+			if (first >= 0.0 && first <= 1.0) {
+				vec2 read = vertical ? vec2(across, first) : vec2(first, across);
+				piece = s_reel_first ? pick(after_scene, read) : pick(before, read);
+			} else if (second >= 0.0 && second <= 1.0) {
+				vec2 read = vertical ? vec2(across, second) : vec2(second, across);
+				piece = s_reel_second ? pick(after_scene, read) : pick(before, read);
+			}
+			sum += piece;
+		}
+		return sum / 9.0;
+	} else if (kind == 18) {
+		// 図形ワイプ：升ごとの図形が、向きに沿って順に大きくなり、その中に後の場面を見せる。
+		vec2 home = round(screen / s_cell);
+		float cover = 0.0;
+		float norm = max(length(s_heading), 1e-6);
+		for (int j = -2; j <= 2; j++) {
+			for (int i = -2; i <= 2; i++) {
+				vec2 at = home + vec2(float(i), float(j));
+				if (abs(at.x) > s_cells.x || abs(at.y) > s_cells.y) {
+					continue;
+				}
+				float d = dot(s_heading, at) / norm;
+				float grow = clamp(t + (t * 2.0 + (d / s_reach - 1.0)) * s_delay, 0.0, 1.0);
+				float size = s_cell * grow * s_zoom;
+				if (size <= 0.0) {
+					continue;
+				}
+				float a = -radians(s_spin + s_spin_speed * grow);
+				vec2 p = screen - at * s_cell;
+				p = vec2(cos(a) * p.x - sin(a) * p.y, sin(a) * p.x + cos(a) * p.y) / size + 0.5;
+				if (p.x >= 0.0 && p.y >= 0.0 && p.x <= 1.0 && p.y <= 1.0) {
+					cover = max(cover, texture(s_figure, p).a);
+				}
+			}
+		}
+		vec4 solid = old_scene.a > 0.0 ? vec4(old_scene.rgb / old_scene.a, 1.0) : vec4(0.0, 0.0, 0.0, 1.0);
+		return over(solid * (1.0 - cover), new_scene);
+	} else if (kind == 19) {
+		// ページめくり：前の場面の左半分を、中央を軸に右へめくる。めくった裏は後の場面の右半分。
+		float page_x = cos(s_swing) * half_size.x;
+		float page_z = -sin(s_swing) * half_size.x * s_page_depth;
+		vec4 base = new_scene;
+		if (screen.x >= 0.0) {
+			base = over(old_scene, new_scene);
+		}
+		vec3 leaf = panel(screen, 0.0, -page_x, page_z);
+		vec4 sheet = vec4(0.0);
+		if (leaf.x >= 0.0 && abs(leaf.z) <= half_size.y) {
+			float v = leaf.z / stage.y + 0.5;
+			sheet = t < 0.5 ? pick(before, vec2((1.0 - leaf.x) * 0.5, v)) : pick(after_scene, vec2(0.5 + leaf.x * 0.5, v));
+			sheet = dim(sheet, s_shade);
+		}
+		return over(sheet, base);
+	}
+	return new_scene;
+}
+
 void fragment() {
 	float t = clamp(progress, 0.0, 1.0);
 	vec2 uv = UV;
@@ -229,10 +395,12 @@ void fragment() {
 		color = mix(radial(before, uv, amount), radial(after_scene, uv, amount), t);
 	} else if (kind == 11) {
 		color = cube(after_scene, uv, t);
+	} else if (kind >= 13) {
+		color = scripted(uv, t);
 	} else if (kind == 12) {
 		// ぼかし：前の場面をぼかしながら後の場面へ替え、ぼかしを戻す。
-		float radius = sin(t * PI) * max(softness, 0.0) * 10.0 * pixel_scale;
-		color = mix(soft(before, uv, radius), soft(after_scene, uv, radius), t);
+		float spread_radius = sin(t * PI) * max(softness, 0.0) * 10.0 * pixel_scale;
+		color = mix(soft(before, uv, spread_radius), soft(after_scene, uv, spread_radius), t);
 	}
 	COLOR = color;
 }

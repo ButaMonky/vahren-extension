@@ -181,7 +181,7 @@ const Refs := preload("cutscene_reference.gd")  # 参照式（#1563）
 const FilterObjects := preload("cutscene_filter_objects.gd")
 const FilterChain := preload("cutscene_object_filter_chain.gd")
 # 描けるシーンチェンジ（AviUtl2 の名前）。
-const SCENE_CHANGES := ["シーンチェンジ"]
+const SCENE_CHANGES := FilterChain.SCENE_TITLES
 # シーンチェンジの始まりと物の端がこの秒数（半コマ）以内なら、同じ境目とみなす。
 const SCENE_CUT_SLACK := 0.5 / 60.0
 const KINDS := {
