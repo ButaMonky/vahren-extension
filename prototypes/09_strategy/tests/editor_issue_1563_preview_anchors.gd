@@ -280,8 +280,10 @@ func _section_moves() -> void:
 	track = _shot.tracks[_index(ACTOR)]
 	at = _center(_item(ACTOR))
 	_drag(at, at + _delta(Vector2(-20, 10)), false, false)
-	_check(absf(float(track.keys.x[0][1]) - 580.0) < 0.5 and absf(float(track.keys.x[1][1]) - 880.0) < 0.5
-		and absf(float(track.keys.y[1][1]) - 710.0) < 0.5, "区間の開始フレームでも軌跡ごと動かす")
+	# AviUtl2 の解析：区間の開始フレームでは本体と開始の枠が同じ所に重なり、番号の小さい開始の枠が勝つ。
+	_check(absf(float(track.keys.x[0][1]) - 580.0) < 0.5 and absf(float(track.keys.x[1][1]) - 900.0) < 0.5
+		and absf(float(track.keys.y[0][1]) - 810.0) < 0.5 and absf(float(track.keys.y[1][1]) - 700.0) < 0.5,
+		"区間の開始フレームで本体の所を押すと、重なった開始の枠をつかみ、開始の値だけを動かす")
 	_work.undo_edit()
 	_work.seek(PLAYHEAD)
 	await process_frame
@@ -295,8 +297,16 @@ func _section_moves() -> void:
 	_check(absf(float(track.keys.x[2][1]) - 1040.0) < 0.5 and absf(float(track.keys.y[1][1]) - 725.0) < 0.5
 		and float(track.keys.x[1][1]) == 900.0 and track.keys.x.size() == 3 and _history() == count + 1,
 		"灰の枠（4秒の中間点）をつかむと、その中間点の X・Y だけが動く")
+	var pin: Dictionary = _guide.section_pin
+	var pair: Control = _work._property_rows["x"].input.pair
+	_check(float(pin.get("time", -1.0)) == 4.0 and _guide.section_boxes(ACTOR)[-1].index == 1
+		and float(pair.get_child(1).key_time) == 4.0,
+		"枠を離すと、つかんだ中間点の区間に設定欄と枠の色が切り替わる（再生位置はそのまま）")
 	_work.undo_edit()
 	_check(_shot == before, "枠のドラッグも元に戻せる")
+	_guide.section_pin = {}
+	_guide.queue_redraw()
+	await _same_value_boxes()
 	# 枠のドラッグで足したキーは分けた区間の移動方法を受け継ぎ、元の位置へ戻すと消える。
 	track = _shot.tracks[_index(ACTOR)]
 	track.keys.y[0][2] = "inout"
@@ -329,6 +339,41 @@ func _section_moves() -> void:
 		"区間の途中の Alt＋ダブルクリックは終了の値を0にする（足し算にしない）")
 	_work.undo_edit()
 	_shot.tracks[_index(ACTOR)].keys.erase("rotation")
+
+
+# 直線移動で開始と終了が同じ値（物と二つの枠が重なる）でも、枠を一つずつ動かせる。
+# 動かない物には破線の枠を出さず、今の位置に AnchorSelect（白に近い色）の細い実線の枠だけを出す。
+# 重なった枠と本体は、重心が近くて小さい印が勝ち、同じなら番号の小さい開始の枠が勝つ（AviUtl2 の解析）。
+func _same_value_boxes() -> void:
+	_click(_screen(_center(_item(STILL))))
+	await RenderingServer.frame_post_draw
+	var quad: PackedVector2Array = _item(STILL).quad
+	var image := root.get_texture().get_image()
+	_check(_guide.section_boxes(STILL).is_empty()
+		and _color_near(image, _screen(quad[0].lerp(quad[1], 0.3)), Guide.ANCHOR_SELECT, 1)
+		and not _color_near(image, _screen(quad[0].lerp(quad[1], 0.3)), Guide.ANCHOR_IN, 1),
+		"動かない物は緑の破線ではなく、白に近い細い実線の枠")
+	var before := _shot.duplicate(true)
+	var still: Dictionary = _shot.tracks[_index(STILL)]
+	still.keys = {"x": [[0.0, 1400.0, "linear"], [4.0, 1400.0, "linear"]]}
+	_work.seek(PLAYHEAD)
+	await process_frame
+	var at := _center(_item(STILL))
+	_drag(at, at + _delta(Vector2(-150, 0)), false, false)
+	var keys: Array = _shot.tracks[_index(STILL)].keys.x
+	_check(absf(float(keys[0][1]) - 1250.0) < 0.5 and float(keys[1][1]) == 1400.0,
+		"開始と終了が同じ値のとき、重なった所は手前の緑の枠（開始）だけを動かす")
+	_drag(at, at + _delta(Vector2(100, 0)), false, false)
+	keys = _shot.tracks[_index(STILL)].keys.x
+	_check(absf(float(keys[0][1]) - 1250.0) < 0.5 and absf(float(keys[1][1]) - 1500.0) < 0.5,
+		"残った終了の枠をつかむと、終了の値だけを動かす")
+	_work.undo_edit()
+	_work.undo_edit()
+	_shot.tracks[_index(STILL)].erase("keys")
+	_guide.section_pin = {}
+	_check(_shot.tracks[_index(STILL)] == before.tracks[_index(STILL)], "元に戻す")
+	_click(_screen(_center(_item(ACTOR))))
+	await process_frame
 
 
 func _window_pose() -> Dictionary:

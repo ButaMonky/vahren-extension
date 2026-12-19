@@ -2847,6 +2847,7 @@ func _ready() -> void:
 	_object_guide.edit_started.connect(_begin_preview_object_edit)
 	_object_guide.values_changed.connect(_set_preview_object_values)
 	_object_guide.edit_finished.connect(_finish_preview_object_edit)
+	_object_guide.section_pinned.connect(_sync_preview_section_pin)
 	preload("cutscene_camera_drag.gd").attach(self, stage)  # #1563 O10：カメラ制御の右ドラッグ
 	_mask_overlay = BoundsOverlay.new()
 	_mask_overlay.focus_mode = Control.FOCUS_CLICK
@@ -7036,7 +7037,7 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 	slider.show_pair(paired)
 	if not paired:
 		return
-	var left := MovementMenu.interval(keys, at)
+	var left := MovementMenu.interval(keys, _pinned_key_time(track, at))
 	for side in 2:
 		var point: Array = keys[left + side]
 		var field: PropertySlider
@@ -7075,6 +7076,21 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 		field.modulate.a = 1.0 if within else 0.55
 		field.bar.tooltip_text = ("%s　%.3f秒" % ["開始値" if side == 0 else "終了値", field.key_time])
 		field.bar.queue_redraw()
+
+
+# 下見で区間の枠をつかんだ後は、再生位置が変わるまで、その中間点から始まる区間を設定欄に出す（AviUtl2 の実機）。
+func _pinned_key_time(track: Dictionary, at: float) -> float:
+	if _object_guide == null:
+		return at
+	var pin: Dictionary = _object_guide.section_pin
+	if pin.get("id", "") != track.get("id") or not is_equal_approx(float(pin.get("playhead", -1.0)), time):
+		return at
+	return float(pin.time)
+
+
+func _sync_preview_section_pin() -> void:
+	_sync_property_rows()
+	_object_guide.queue_redraw()
 
 
 # 表示時に既存値まで広げた範囲を、新たな入力の上限には使わない。
