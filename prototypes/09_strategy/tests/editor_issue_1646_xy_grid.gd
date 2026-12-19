@@ -120,10 +120,105 @@ func _run() -> void:
 		await _settle()
 		_check(board.is_edit_dirty() and board.get_edit_history().position==history.position+1 and board.shot.xy_grid.x[1]==-32,"任意線の実変更は1件")
 		_check(board.undo_edit() and board.shot==clean and not board.is_edit_dirty(),"1回の取消で読込直後に戻る")
+		await _check_grid_enter(board, stage, clean)
 		await _check_detached_undo(board, stage, clean)
 		board.free()
-	print("XY格子 成功 %d 失敗 %d" % [passed,failed])
+	print("XY格子 成功 %d、失敗 %d" % [passed,failed])
 	quit(int(failed>0))
+
+
+# 実Dialogの埋込元へキーを送り、名前で選んだLineEditのfocusを先に確かめる。
+func _grid_dialog_key(dialog: ConfirmationDialog, code: Key) -> bool:
+	if dialog == null or not dialog.visible or not dialog.is_embedded() or not dialog.has_focus():
+		return false
+	var host: Viewport = dialog.get_parent().get_viewport()
+	while host != null and not host.gui_embed_subwindows:
+		var parent := host.get_parent()
+		host = parent.get_viewport() if parent != null else null
+	if host != root:
+		return false
+	var key := InputEventKey.new()
+	key.keycode = code
+	key.pressed = true
+	host.push_input(key, true)
+	return true
+
+
+func _grid_enter_field(dialog: ConfirmationDialog, field: LineEdit, value: String) -> bool:
+	if dialog == null or field == null or field.get_viewport() != dialog:
+		return false
+	field.grab_focus()
+	field.text = value
+	return dialog.gui_get_focus_owner() == field and field.is_editing() and _grid_dialog_key(dialog, KEY_ENTER)
+
+
+func _check_grid_enter(board: Control, stage: Control, clean: Dictionary) -> void:
+	board.edit_shot(clean.duplicate(true))
+	board.seek(1.25)
+	var original: Dictionary = board.shot.duplicate(true)
+	var start_history: Dictionary = board.get_edit_history().duplicate(true)
+	var dirty: bool = board.is_edit_dirty()
+	var defaults := {"width":120, "height":160, "x":[16,-24,960], "y":[16,-16]}
+	for row: Array in [["width", "180", 180], ["height", "192", 192], ["x", "-32,960", [-32,960]],
+			["y", "12,-18", [12,-18]], ["width", "0120", 120]]:
+		var key: String = row[0]
+		var label := "実Enter " + key + " " + String(row[1])
+		var dialog := await _settings(root, stage)
+		if dialog == null or not dialog.visible:
+			_check(false, label + " 実設定窓")
+			return
+		var field := dialog.find_child("Grid" + key.capitalize(), true, false) as LineEdit
+		var entered: Array[String] = []
+		var confirmations: Array[bool] = []
+		if field != null:
+			field.text_submitted.connect(func(value: String) -> void: entered.append(value))
+		dialog.confirmed.connect(func() -> void: confirmations.append(true))
+		var reached := _grid_enter_field(dialog, field, row[1])
+		await _settle()
+		_check(reached and entered == [row[1]] and confirmations.size() == 1,
+			label + " LineEditと通常確認が一度")
+		_check(not is_instance_valid(dialog) or not dialog.visible, label + " 有効なら窓を閉じる")
+		if is_instance_valid(dialog) and dialog.visible:
+			dialog.get_cancel_button().pressed.emit()
+			await _settle()
+		var expected: Dictionary = defaults.duplicate(true)
+		expected[key] = row[2]
+		if expected == defaults:
+			_check(board.shot == original and board.get_edit_history().position == start_history.position
+				and board.is_edit_dirty() == dirty and is_equal_approx(board.time, 1.25),
+				label + " 同値なら作品・履歴・再生位置は変えない")
+		else:
+			_check(board.shot.get("xy_grid") == expected and board.get_edit_history().position == start_history.position + 1
+				and is_equal_approx(board.time, 1.25), label + " 実変更1件")
+			if board.can_undo_edit():
+				_check(board.undo_edit() and board.shot == original and not board.is_edit_dirty()
+					and is_equal_approx(board.time, 1.25), label + " 1回で元へ")
+		# 各欄は独立した1回として判定し、他の欄の履歴を引き継がない。
+		board.edit_shot(clean.duplicate(true))
+		board.seek(1.25)
+	var invalid := await _settings(root, stage)
+	if invalid == null:
+		_check(false, "無効入力の実設定窓")
+		return
+	var width := invalid.find_child("GridWidth", true, false) as LineEdit
+	var axis := invalid.find_child("GridX", true, false) as LineEdit
+	if width == null or axis == null:
+		_check(false, "無効入力を検証する既存2欄")
+		return
+	width.text = "7"
+	var attempts: Array[bool] = []
+	invalid.confirmed.connect(func() -> void: attempts.append(true))
+	var reached := _grid_enter_field(invalid, axis, axis.text)
+	await _settle()
+	_check(reached and attempts.size() == 1 and is_instance_valid(invalid) and invalid.visible
+		and invalid.gui_get_focus_owner() == width
+		and width.get_selected_text() == "7" and board.shot == original
+		and board.get_edit_history().position == start_history.position, "無効値は拒否し欄へ戻り、履歴を変えない")
+	var escaped := _grid_dialog_key(invalid, KEY_ESCAPE)
+	await _settle()
+	_check(escaped and (not is_instance_valid(invalid) or not invalid.visible) and board.shot == original
+		and board.get_edit_history() == start_history and not board.is_edit_dirty()
+		and is_equal_approx(board.time, 1.25), "通常Escは取消・作品と位置は不変")
 
 
 # 分離したプレビューの設定を開いたまま、本体で取り消した格子と帯を保護する。
