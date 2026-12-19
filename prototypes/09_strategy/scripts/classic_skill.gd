@@ -179,7 +179,7 @@ const FIELDS := [
 ]
 
 # 部品の欄ではない、部品の側の決まった欄。
-const PART_META := ["note", "vt_d360_hitbox"]
+const PART_META := ["note", "vt_d360_hitbox", "vt_child_foot_anchor"]
 
 static var _by_key := {}
 
@@ -518,6 +518,9 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		out["homing"] = HOMING_WORDS[homing_word]
 	if str(part.get("center", "")) == "end":
 		out["center_end"] = true
+	var center_value: Variant = part.get("center")
+	if is_same(part.get("vt_child_foot_anchor"), true) and (center_value is bool and not center_value or center_value is String and center_value == "off"):
+		out["vt_child_foot_anchor"] = true
 	# resize_x・resize_y（#1915、原作 0x59D7E1）：resize_w・resize_h と同じ欄の別名。0 でなければこちらが勝つ。
 	for pair: Array in [["x", "w"], ["y", "h"]]:
 		for suffix: String in ["", "_start", "_min", "_max"]:

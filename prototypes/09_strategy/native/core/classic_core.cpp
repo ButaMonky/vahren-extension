@@ -492,7 +492,7 @@ void ClassicRunner::hit_now(const ClassicBook &book, int part, int skill, int ow
 	strike(book, shot, p, victim, world);
 }
 
-void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim) {
+void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim, bool range_terminal) {
 	const ClassicPart &part = book.parts[from.part];
 	// 目標を渡すか（#1905、原作 0x54DF96）：次の部品の homing が 0 でない、または今の部品の send_target・joint_skill が on なら
 	// 今の目標を渡し、その目標の方へ向ける（いなければ今の進む向き）。そうでなければ目標は当たった相手（無ければ無し）で、向きは今の進む向き。
@@ -533,6 +533,19 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 		// send_image_degree なら絵の角度の向き（回る絵なら回った向き）。回さない絵は進む向き（仮、#1956）。
 		const Vec2 heading = part.send_image_degree && part.rotate != 0.0f ? unit_at(from.image_angle) : from.dir;
 		Vec2 origin = at;
+		// #2263: a nonrotating center=off impact child keeps the terminal carrier's bottom.
+		// EX positions are rectangle centers. Apply the same origin to the image and
+		// the hitbox, without taking over contact/cancel/periodic or direct launches.
+		if (range_terminal && original && child.vt_child_foot_anchor && contact < 0 && target < 0 && !pass &&
+				part.next_last && !part.next_first && part.rotate == 0 && child.rotate == 0 &&
+				part.next_interval == 0 && part.damage < -1 && !part.has_str &&
+				part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed > 0 && !part.d360 &&
+				!part.wave_mode && !part.follow && !part.offset_mode && !part.slide_stamp && !child.joint_skill &&
+				classic_moves_as_missile(child.func) && child.movetype == CLASSIC_MOVE_STRAIGHT &&
+				child.speed == 0 && child.height == 0 && !child.d360 && !child.center_end &&
+				!child.origin && !child.follow && !child.offset_mode && !child.wave_mode &&
+				child.random_space == 0 && from.h > 0 && child.h > 0)
+			origin.y += (from.h - child.h) * 0.5f;
 		// 原作 0x580573～0x5805AA。角度だけを渡した静止演出は、進行方向へ
 		// range 分ずらして置く。まず留まる移動と同距離の出口演出に限定し、
 		// 同時に出る入口・接触・攻撃判定・Lua の後続は従来の座標を使う。
@@ -606,10 +619,10 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 	if (part.next_order) from.order_cursor++;
 }
 
-void ClassicRunner::finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world) {
+void ClassicRunner::finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world, bool range_terminal) {
 	if (shot.done) return;
 	shot.done = true;
-	if (book.parts[shot.part].next_last) spawn_next(book, shot, shot.pos, world);
+	if (book.parts[shot.part].next_last) spawn_next(book, shot, shot.pos, world, -1, range_terminal);
 }
 
 // 当たり（§2.2 の「当たり」）。bom なら範囲の全員、でなければ最初の1体。
@@ -868,7 +881,7 @@ void ClassicRunner::step_chain(const ClassicBook &book, ClassicShot &shot, Class
 	if (moving && shot.landed < 0 && shot.travel >= part.range) {
 		// 既に進んだ距離で射程を判定。到達した更新は停止後の1回目に数える。
 		shot.landed = f;
-		if (part.next_last) spawn_next(book, shot, shot.pos, world);
+		if (part.next_last) spawn_next(book, shot, shot.pos, world, -1, true);
 	}
 	// time 省略時は射程端で即終了、接触で停止した場合も次の更新で再発火せず終える。
 	if (moving && shot.landed >= 0 && (part.time < 0 || shot.frame - shot.landed >= part.time)) {
@@ -1110,8 +1123,9 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		const bool by_range = (part.movetype == CLASSIC_MOVE_SWING || radial_clock(part)) ? swept :
 				(part.movetype == CLASSIC_MOVE_STRAIGHT || part.movetype == CLASSIC_MOVE_CIRCLE) &&
 						!attached_ring(part) && part.range > 0.0f && std::floor(shot.travel) >= part.range;
-		if ((limit >= 0 && elapsed > limit) || by_range) {
-			finish(book, shot, world);
+		const bool by_time = limit >= 0 && elapsed > limit;
+		if (by_time || by_range) {
+			finish(book, shot, world, by_range && !by_time);
 			continue;
 		}
 		if (part.next_interval > 0 && f % part.next_interval == 0) spawn_next(book, shot, shot.pos, world);
