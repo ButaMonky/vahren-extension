@@ -344,7 +344,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		tgt = tactics(sq).choose_target(*this, u, sq, t, lunge);
 		// 混乱している兵は、狙い直すたびに confusion_miss % の確率で近くの味方に取り替える。
 		if (confused && vt_roll(100) < rules.vt.confusion_miss) {
-			const int ally = nearest_ally(u, rules.engage_radius + 2.0f);
+			const int ally = nearest_ally(u, rules.engage_radius + 2.0f)   /* 探す距離は仮：敵を探す距離＋2 */;
 			if (ally >= 0) {
 				tgt = ally;
 				u.target = ally;
