@@ -31,7 +31,7 @@ const Pieces := preload("cutscene_scene_pieces.gd")
 # 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
-const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る"]
+const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る", "メッシュ変形"]
 # 描けるシーンチェンジ。シーンチェンジ（13種類）の後は、AviUtl2 に付いている台本のもの（シェーダーの種類 13〜）。
 const SCENE_TITLES := ["シーンチェンジ", "発光(シーンチェンジ)", "レンズブラー(シーンチェンジ)", "ドア(シーンチェンジ)",
 	"起き上がる(シーンチェンジ)", "リール回転(シーンチェンジ)", "図形ワイプ(シーンチェンジ)", "ページめくり(シーンチェンジ)",
@@ -84,6 +84,7 @@ const SHAPED := {
 	"円形配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"ランダム配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"砕け散る": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"メッシュ変形": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -105,7 +106,7 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
-	"簡易変形", "円形配置", "ランダム配置", "砕け散る"]
+	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形"]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
 	"スライス", "放射ブラー", "キューブ回転", "ぼかし"]
@@ -606,6 +607,8 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 				shards = [{"source": "after", "points": PackedVector2Array([Vector2.ZERO, Vector2(_source.size.x, 0.0),
 					Vector2(_source.size), Vector2(0.0, _source.size.y)]), "uvs": PackedVector2Array(FIGURE_UVS), "color": Color.WHITE}]
 			return {"pieces": shards}
+		if item.filter_name == "メッシュ変形":
+			return {"pieces": _mesh(item, basis, _rect_now, Vector2(_source.size))}
 		return {"pieces": _copies(item, basis, Vector2(_source.size), _age(item))}
 	var parameters := _space(basis)
 	match String(item.filter_name):
@@ -992,6 +995,53 @@ static func _shatter(item: Dictionary, t: float, stage: Vector2, scale: float, s
 			points.append((Vector2(spot.x, spot.y) * CAMERA_DISTANCE / (CAMERA_DISTANCE + spot.z) + stage * 0.5) * scale)
 			uvs.append(shard.flat[k] / stage)
 		pieces.append({"source": "before", "points": points, "uvs": uvs, "color": Color.WHITE})
+	return pieces
+
+
+# メッシュ変形：物を格子に分け、格子点を「座標」（物の中心が原点の x,y を左上から順に）へ動かして引き伸ばす。
+# 格子のひと升はさらに細かく分け、升の中は四隅から双線形に決める（AviUtl2 に付いている台本と同じ考え方）。
+# 座標の数が格子点の数と合わなければ元の格子のまま。変形率で元の格子との間を取る。
+static func _mesh(item: Dictionary, basis: Transform2D, rect: Rect2, surface: Vector2) -> Array:
+	var columns := int(number(item, "filter_25_02"))
+	var rows := int(number(item, "filter_25_03"))
+	var share := number(item, "filter_25_04")
+	var ratio := number(item, "filter_25_01") / 100.0
+	var middle := rect.get_center()
+	var home := []
+	for y in rows:
+		for x in columns:
+			home.append(Vector2(rect.size.x * (float(x) / (columns - 1) - 0.5), rect.size.y * (float(y) / (rows - 1) - 0.5)))
+	var moved := home.duplicate()
+	var text: Variant = option(item, "座標")
+	if text is String:
+		var found := []
+		var pattern := RegEx.create_from_string("-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?")
+		for hit: RegExMatch in pattern.search_all(text):
+			found.append(float(hit.get_string()))
+		if found.size() == home.size() * 2:
+			for i in home.size():
+				moved[i] = home[i].lerp(Vector2(found[i * 2], found[i * 2 + 1]), ratio)
+	var across := ceili(share / columns)
+	var down := ceili(share / rows)
+	var pieces := []
+	var place := func(point: Vector2) -> Vector2: return basis * (middle + point)
+	var read := func(point: Vector2) -> Vector2: return basis * (rect.position + point) / surface
+	for py in rows - 1:
+		for px in columns - 1:
+			var a: Vector2 = moved[px + py * columns]
+			var b: Vector2 = moved[px + 1 + py * columns]
+			var c: Vector2 = moved[px + 1 + (py + 1) * columns]
+			var d: Vector2 = moved[px + (py + 1) * columns]
+			for sy in down:
+				for sx in across:
+					var points := PackedVector2Array()
+					var uvs := PackedVector2Array()
+					for corner: Vector2 in [Vector2(sx, sy), Vector2(sx + 1, sy), Vector2(sx + 1, sy + 1), Vector2(sx, sy + 1)]:
+						var u := corner.x / across
+						var v := corner.y / down
+						points.append(place.call(a.lerp(b, u).lerp(d.lerp(c, u), v)))
+						uvs.append(read.call(Vector2(rect.size.x * (px + u) / (columns - 1), rect.size.y * (py + v) / (rows - 1))))
+					pieces.append({"source": "after", "points": points, "uvs": uvs, "color": Color.WHITE})
 	return pieces
 
 
