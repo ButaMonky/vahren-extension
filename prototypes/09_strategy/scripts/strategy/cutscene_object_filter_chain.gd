@@ -31,7 +31,8 @@ const Pieces := preload("cutscene_scene_pieces.gd")
 # 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
-const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)"]
+const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
+	"簡易変形(カメラ制御)"]
 # 描けるシーンチェンジ。シーンチェンジ（13種類）の後は、AviUtl2 に付いている台本のもの（シェーダーの種類 13〜）。
 const SCENE_TITLES := ["シーンチェンジ", "発光(シーンチェンジ)", "レンズブラー(シーンチェンジ)", "ドア(シーンチェンジ)",
 	"起き上がる(シーンチェンジ)", "リール回転(シーンチェンジ)", "図形ワイプ(シーンチェンジ)", "ページめくり(シーンチェンジ)",
@@ -87,6 +88,7 @@ const SHAPED := {
 	"メッシュ変形": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"立方体(カメラ制御)": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"球体(カメラ制御)": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"簡易変形(カメラ制御)": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -108,7 +110,8 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
-	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)"]
+	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
+	"簡易変形(カメラ制御)"]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
 	"スライス", "放射ブラー", "キューブ回転", "ぼかし"]
@@ -611,6 +614,8 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			return {"pieces": shards}
 		if item.filter_name in ["立方体(カメラ制御)", "球体(カメラ制御)"]:
 			return {"pieces": _solid(item, basis, _rect_now, Vector2(_source.size))}
+		if item.filter_name == "簡易変形(カメラ制御)":
+			return {"pieces": _deform_3d(item, basis, _rect_now, Vector2(_source.size))}
 		if item.filter_name == "メッシュ変形":
 			return {"pieces": _mesh(item, basis, _rect_now, Vector2(_source.size))}
 		return {"pieces": _copies(item, basis, Vector2(_source.size), _age(item))}
@@ -1050,6 +1055,47 @@ static func _solid(item: Dictionary, basis: Transform2D, rect: Rect2, surface: V
 	var pieces := []
 	for entry: Array in drawn:
 		pieces.append(entry[1])
+	return pieces
+
+
+# 簡易変形(カメラ制御)：物の四隅（左上・右上・右下・左下）を「座標」の 3D の点（物の中心が原点の x,y,z を順に）へ動かし、
+# 間を細かく分けて引き伸ばす。座標が 24 個なら前の 12 個から後の 12 個へ「時間経過」（％）で動かす。
+# 奥行きはカメラの距離で小さくする（AviUtl2 に付いている台本と同じ考え方）。座標が合わなければ元の四隅のまま。
+static func _deform_3d(item: Dictionary, basis: Transform2D, rect: Rect2, surface: Vector2) -> Array:
+	var half := rect.size * 0.5
+	var corners: Array[Vector3] = [Vector3(-half.x, -half.y, 0), Vector3(half.x, -half.y, 0), Vector3(half.x, half.y, 0),
+		Vector3(-half.x, half.y, 0)]
+	var text: Variant = option(item, "座標")
+	if text is String:
+		var found := []
+		var pattern := RegEx.create_from_string("-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?")
+		for hit: RegExMatch in pattern.search_all(text):
+			found.append(float(hit.get_string()))
+		if found.size() == 12 or found.size() == 24:
+			var share := number(item, "effect_39_01") / 100.0 if found.size() == 24 else 0.0
+			for i in 4:
+				var start := Vector3(found[i * 3], found[i * 3 + 1], found[i * 3 + 2])
+				var finish := Vector3(found[i * 3 + 12], found[i * 3 + 13], found[i * 3 + 14]) if found.size() == 24 else start
+				corners[i] = start.lerp(finish, share)
+	var steps := int(number(item, "effect_39_02"))
+	var middle := rect.get_center()
+	var pieces := []
+	for y in steps:
+		for x in steps:
+			var points := PackedVector2Array()
+			var uvs := PackedVector2Array()
+			var hidden := false
+			for step: Vector2 in [Vector2(x, y), Vector2(x + 1, y), Vector2(x + 1, y + 1), Vector2(x, y + 1)]:
+				var u := step.x / steps
+				var v := step.y / steps
+				var spot: Vector3 = corners[0].lerp(corners[1], u).lerp(corners[3].lerp(corners[2], u), v)
+				if CAMERA_DISTANCE + spot.z <= 1.0:
+					hidden = true
+					break
+				points.append(basis * (Vector2(spot.x, spot.y) * CAMERA_DISTANCE / (CAMERA_DISTANCE + spot.z) + middle))
+				uvs.append(basis * (rect.position + Vector2(u, v) * rect.size) / surface)
+			if not hidden:
+				pieces.append({"source": "after", "points": points, "uvs": uvs, "color": Color.WHITE})
 	return pieces
 
 

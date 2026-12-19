@@ -228,7 +228,8 @@ static func flat(pose: Dictionary) -> Dictionary:
 # 物の値にカメラを重ねる。value の種類は pose.draw_transform（舞台 → 舞台の行列）、
 # GPU粒子は位置・拡大率・回転の値、行列の種類は返す matrix を描くときに掛ける。
 # inner は行列の種類で、すでに掛かっている行列（グループ制御・標準描画）。
-static func apply(kind: String, pose: Dictionary, camera: Dictionary, inner: Transform2D, z: float) -> Dictionary:
+# options は物に付けた「カメラ制御オプション」（options_of）。向きと裏面の扱いを変える。
+static func apply(kind: String, pose: Dictionary, camera: Dictionary, inner: Transform2D, z: float, options := {}) -> Dictionary:
 	var local := anchor_of(kind, pose)
 	var before: Transform2D = inner if kind in MATRIX_KINDS else pose.get("draw_transform", Transform2D.IDENTITY)
 	if kind == "gpu_particle":
@@ -238,7 +239,10 @@ static func apply(kind: String, pose: Dictionary, camera: Dictionary, inner: Tra
 		if pose.has("opacity"):
 			pose.opacity = 0.0
 		return {"matrix": inner, "depth": lens.depth}
-	var transform: Transform2D = lens.transform
+	var transform: Transform2D = face(lens.transform, before * local, String(options.get("オブジェクトの向き", "標準")))
+	# 裏面を表示しない：裏から見た物（向きが裏返った物）は描かない。
+	if bool(options.get("裏面を表示しない", false)) and (transform * before).determinant() < 0.0 and pose.has("opacity"):
+		pose.opacity = 0.0
 	if kind in MATRIX_KINDS:
 		return {"matrix": transform * inner, "depth": lens.depth}
 	if kind == "gpu_particle":
@@ -250,6 +254,40 @@ static func apply(kind: String, pose: Dictionary, camera: Dictionary, inner: Tra
 	else:
 		pose.draw_transform = transform * before
 	return {"matrix": inner, "depth": lens.depth}
+
+
+# 物に付けた、有効な「カメラ制御オプション」の値。無ければ空。
+static func options_of(track: Dictionary) -> Dictionary:
+	var result := {}
+	var items: Variant = track.get("attached_effects", [])
+	if items is Array:
+		for item: Variant in items:
+			if item is Dictionary and item.get("enabled") == true and item.get("filter_name") == "カメラ制御オプション" \
+					and item.get("filter_options") is Dictionary:
+				result = item.filter_options
+	return result
+
+
+# オブジェクトの向き（推定）：カメラの方を向く物は、透視のゆがみを取り、基準点 anchor のまわりで同じ大きさのまま描く。
+# カメラの方を向く＝画面に正対（回さない）。縦横方向のみ＝上下は世界の向きのまま（カメラの傾きで回って見える）。
+# 横方向のみ＝縦はそのまま、横のつぶれだけを取る。
+static func face(transform: Transform2D, anchor: Vector2, mode: String) -> Transform2D:
+	if mode == "標準" or mode.is_empty():
+		return transform
+	var size := sqrt(absf(transform.determinant()))
+	var result := transform
+	match mode:
+		"カメラの方を向く":
+			result = Transform2D(0.0, Vector2(size, size), 0.0, Vector2.ZERO)
+		"カメラの方を向く(縦横方向のみ)":
+			result = Transform2D(transform.y.angle() - PI / 2.0, Vector2(size, size), 0.0, Vector2.ZERO)
+		"カメラの方を向く(横方向のみ)":
+			var up := transform.y
+			result = Transform2D(Vector2(up.y, -up.x), up, Vector2.ZERO)
+		_:
+			return transform
+	result.origin = transform * anchor - result.basis_xform(anchor)
+	return result
 
 
 # 右ドラッグで目標点のまわりを回る（推定）。yaw は左右、pitch は上下の角度（度）。

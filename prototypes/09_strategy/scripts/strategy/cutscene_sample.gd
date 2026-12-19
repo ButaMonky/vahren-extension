@@ -1330,7 +1330,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		var matrix := outer * extra
 		if not lens.is_empty():
 			# カメラはグループ制御と標準描画の外側（最後）に掛ける。
-			var seen := CameraControl.apply(kind, pose, lens.state, matrix, depth_z)
+			var seen := CameraControl.apply(kind, pose, lens.state, matrix, depth_z, CameraControl.options_of(track))
 			matrix = seen.matrix
 			camera_depths[track.id] = [lens.id, float(seen.depth)]
 		if kind == COMPOSITION:
