@@ -117,8 +117,10 @@ var _frame_buffer_shift := Vector2.ZERO
 var _frame_buffer_draw_pose := {}
 var _inside_composition := false
 var _draw_depth := {}
-var _ordered_painters := {}
-var _ordered_frames := {}
+# 物の出力（_portrait_outputs）のうち、立ち絵・画像・図形・動画以外の種類（背景・テキスト・窓・選択肢・単色・粒子）。
+# どの種類も同じ出力（描き手・描画面・フィルタ効果の並び・合成・重なり順）を通り、違うのは元の絵を描く一歩（_draw_object）だけ。
+# 粒子はフィルタ効果が付いたときだけここを通る（付いていない粒子は、加算をまとめる粒子の出力のまま）。
+const BAND_KINDS := ["background", "effect", "text", "message_window", "choice", "particle"]
 # 背景・テキスト・窓の合成モード。帯ごとの描き手に付ける材質を、合成モードごとに1つ作って使い回す。
 var _painter_blends := {}
 const PAINTER_BLEND_KINDS := ["background", "text", "message_window"]
@@ -228,6 +230,7 @@ func present(document: Dictionary) -> void:
 	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
+	_sync_band_outputs(Vector2i.ZERO, false)
 	_sync_particle_outputs([], Vector2i.ZERO)
 	for entry: Dictionary in _gpu_bands.values():
 		_remove_output(entry.clip)
@@ -369,6 +372,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 				count += 2
 			elif (clip_runs.is_empty() or _portrait_clip_base(portrait).is_empty()) and _visible_portrait_surface(portrait):
 				count += 1 + int(not Cuts.figure_outline(portrait.pose).is_empty())
+		count += _band_effect_count(pose)
 	for fragment: Dictionary in pose.get("compositions", []):
 		var mask: Dictionary = fragment.get("mask", {})
 		var visible_branch := draw_branch and (not preview or not _preview_hidden.has(fragment.id))
@@ -520,6 +524,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		if not had_glow:
 			_sync_compositions([], resolution)
 			_sync_portrait_outputs([], resolution, false)
+			_sync_band_outputs(resolution, false)
 			_sync_particle_outputs([], resolution)
 			_glow_scene = _new_composition(resolution, editor_backdrop)
 			if not _glows.is_empty():
@@ -540,9 +545,10 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		var clip_runs: Dictionary = frame.get("clip_runs", {})
 		layered = not _draw_depth.is_empty() or not clip_runs.is_empty() or portraits.any(_needs_portrait_surface)
 		portrait_changed = _sync_portrait_outputs(portraits, resolution, layered, force, clip_runs)
+		portrait_changed = _sync_band_outputs(resolution) or portrait_changed
 		if _pose.has("additive_particle_count") or (not _draw_depth.is_empty() and not _pose.particles.is_empty()):
 			if dirty or order_changed or not had_particle_outputs or resolution != _particle_resolution:
-				_sync_particle_outputs(_pose.particles, resolution, not _draw_depth.is_empty())
+				_sync_particle_outputs(_pose.particles.filter(_shares_particle_output), resolution, not _draw_depth.is_empty())
 		elif had_particle_outputs:
 			_sync_particle_outputs([], resolution)
 	var portrait_layout_changed := _uses_portrait_outputs != layered
@@ -718,8 +724,9 @@ func _layer_depths(pose: Dictionary, force_order := false) -> Dictionary:
 	# クリッピングする組は1つの描画単位にまとめるため、帯ごとに重なり順を持たせる。
 	# 背景・テキスト・窓に合成モードがあるときも、帯ごとの描き手に分けて材質を付ける。
 	# カメラ制御で奥行きの順に並べ直したときも、帯ごとの重なり順を使う。
+	# 背景・テキストなどにフィルタ効果があるときも、帯ごとの物の出力に分けて効果を掛ける。
 	if force_order or not pose.gpu_particles.is_empty() or not _upper_runs.is_empty() or _uses_painter_blend(pose) \
-			or pose.get("camera_sorted", false):
+			or pose.get("camera_sorted", false) or _band_effect_count(pose) > 0:
 		var depths := {}
 		for index in order.size():
 			depths[order[index].id] = index + 1
@@ -754,33 +761,95 @@ func _sync_layer_order() -> void:
 		_composition_outputs[id].z_index = _depth_for(id)
 	for id: String in _particle_outputs:
 		_particle_outputs[id].layer.z_index = _depth_for(id)
+	_sync_upper_holders()
+
+
+# 帯ごとの重なり順で描く間、背景・テキスト・窓・選択肢・単色も、立ち絵と同じ物の出力（_portrait_outputs）に置く。
+# フィルタ効果が付いた帯だけ描画面を持ち、効果の並び（ObjectFilterChain）を通す。付いていない帯は描き手だけで軽いまま。
+func _sync_band_outputs(resolution: Vector2i, enabled := true) -> bool:
 	var frames := {}
-	if not _draw_depth.is_empty() and _glow_scene == null:
+	if enabled and not _draw_depth.is_empty() and _glow_scene == null:
 		for item: Dictionary in _pose.order:
-			if item.kind not in ["background", "effect", "text", "message_window", "choice"]:
+			if item.kind not in BAND_KINDS:
 				continue
 			if _upper_runs.has(item.id) or _upper_base_of.has(item.id):
 				continue
 			var list: Array = _pose[Cuts.ARRAY_KEYS[item.kind]]
-			if int(item.slot) < list.size():
+			if int(item.slot) < list.size() and (item.kind != Cuts.PARTICLE or _particle_has_own_output(list[item.slot])):
 				frames[item.id] = {"kind": item.kind, "frame": list[item.slot]}
-	_ordered_frames = frames
-	for id: String in _ordered_painters.keys():
-		if not frames.has(id):
-			_remove_output(_ordered_painters[id])
-			_ordered_painters.erase(id)
+	var dirty := false
+	for id: Variant in _portrait_outputs.keys():
+		if _portrait_outputs[id].get("kind", "portrait") in BAND_KINDS and not frames.has(id):
+			_drop_portrait_output(id)
+			dirty = true
 	for id: String in frames:
-		if not _ordered_painters.has(id):
-			var painter := Control.new()
-			painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			painter.draw.connect(_draw_ordered_band.bind(id, painter))
-			add_child(painter)
-			_ordered_painters[id] = painter
-		_ordered_painters[id].z_index = _depth_for(id)
-		_ordered_painters[id].material = _painter_blend(frames[id].frame)
+		var kind: String = frames[id].kind
+		var frame: Dictionary = frames[id].frame
+		var isolated := ObjectFilterChain.active(frame)
+		if _portrait_outputs.has(id) and (isolated != (_portrait_outputs[id].surface != null) or _portrait_outputs[id].kind != kind):
+			_drop_portrait_output(id)
+		if not _portrait_outputs.has(id):
+			_portrait_outputs[id] = _new_object_output(id, kind, isolated, resolution)
+			dirty = true
+		var entry: Dictionary = _portrait_outputs[id]
+		entry.layer.z_index = _depth_for(id)
+		var drawing := frame
+		if isolated:
+			# フィルタ効果は不透明度を掛ける前の絵にかけ、不透明度と合成モードは出力で一回だけ掛ける（立ち絵と同じ）。
+			drawing = frame.duplicate()
+			drawing.pose = frame.pose.duplicate()
+			drawing.pose.opacity = 1.0
+			var mode: String = frame.get("track", {}).get("blend", "normal")
+			if not Cuts.LAYER_BLENDS.has(mode):
+				mode = "normal"
+			dirty = _apply_output(entry.layer, {}, clampf(float(frame.pose.get("opacity", 1.0)), 0.0, 1.0), mode) or dirty
+			if _sync_object_surface(entry, resolution):
+				entry.erase("frame")
+		else:
+			entry.painter.material = _painter_blend(frame)
 		if _smooth_subtitles:
-			_ordered_painters[id].texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if frames[id].kind == "text" else CanvasItem.TEXTURE_FILTER_PARENT_NODE
-	_sync_upper_holders()
+			entry.painter.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if kind == "text" else CanvasItem.TEXTURE_FILTER_PARENT_NODE
+		if entry.get("frame") != drawing:
+			entry.frame = drawing
+			entry.painter.queue_redraw()
+			if entry.surface != null:
+				entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+			dirty = true
+		if entry.surface != null:
+			dirty = _sync_object_filters(entry, frame, resolution) or dirty
+	return dirty
+
+
+# 背景・テキスト・窓・選択肢・単色の出力を描き直す（会話を隠す・選択肢が動く・画面の大きさが変わるときなど）。
+func _redraw_band_outputs() -> void:
+	for entry: Dictionary in _portrait_outputs.values():
+		if entry.get("kind", "portrait") not in BAND_KINDS:
+			continue
+		entry.painter.queue_redraw()
+		if entry.surface != null:
+			entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+			if entry.has("filters"):
+				entry.filters.arm()
+
+
+# 背景・テキスト・窓・選択肢・単色・粒子のうち、フィルタ効果が付いていて描画面を持つ帯の数。
+static func _band_effect_count(pose: Dictionary) -> int:
+	var count := 0
+	for kind: String in BAND_KINDS:
+		for frame: Dictionary in pose.get(Cuts.ARRAY_KEYS[kind], []):
+			if ObjectFilterChain.active(frame) and (kind != Cuts.PARTICLE or _particle_has_own_output(frame)):
+				count += 1
+	return count
+
+
+# 粒子の出力（加算をまとめる面）に描く粒子か。フィルタ効果が付いた粒子は物の出力へ描くので外す。
+static func _shares_particle_output(frame: Dictionary) -> bool:
+	return not _particle_has_own_output(frame)
+
+
+# フィルタ効果が付いた粒子は、ほかの種類と同じ物の出力に描く。戦場の地点に置く粒子は窓全体に描くので対象外。
+static func _particle_has_own_output(frame: Dictionary) -> bool:
+	return frame.get("space") != "battle" and ObjectFilterChain.active(frame)
 
 
 static func _uses_painter_blend(pose: Dictionary) -> bool:
@@ -1028,34 +1097,27 @@ func _draw_upper_clip(id: String, index: int, painter: Control) -> void:
 
 
 func _draw_upper_entry(entry: Dictionary, painter: CanvasItem) -> void:
-	var frame: Dictionary = entry.frame
-	var view := _stage_view()
-	match entry.kind:
-		"background":
-			_draw_background(frame, view, _camera_for(frame), painter)
-		"text":
-			_draw_text_frames([frame], painter)
-		"message_window":
-			_draw_window_frames([frame], painter)
-		_:
-			_draw_portrait(frame, view, _camera_for(frame), painter)
+	_draw_object(entry.kind, entry.frame, _stage_view(), painter)
 
 
-func _draw_ordered_band(id: String, painter: CanvasItem) -> void:
-	var item: Dictionary = _ordered_frames[id]
-	var frame: Dictionary = item.frame
-	var view := _stage_view()
-	match item.kind:
+# 元の絵を描く一歩。種類ごとに違うのはここだけで、描いた後（描画面・フィルタ効果・合成・重なり順）は全種類で同じ。
+# view は舞台の座標から描く先（画面または描画面）の画素への変換。
+func _draw_object(kind: String, frame: Dictionary, view: Transform2D, painter: CanvasItem) -> void:
+	match kind:
 		"background":
 			_draw_background(frame, view, _camera_for(frame), painter)
 		"effect":
 			_draw_color_effect(frame, Rect2(view.origin, FRAME * view.x.x), painter)
 		"message_window":
-			_draw_window_frames([frame], painter)
+			_draw_window_frames([frame], painter, view)
 		"text":
-			_draw_text_frames([frame], painter)
+			_draw_text_frames([frame], painter, view)
 		"choice":
-			_draw_choice_frames([frame], painter)
+			_draw_choice_frames([frame], painter, view)
+		"particle":
+			_draw_spaced_particles(painter, frame, view * _camera_pose(), view, Rect2(view.origin, FRAME * view.x.x))
+		_:
+			_draw_portrait(frame, view, _camera_for(frame), painter)
 
 
 func _has_glow(frames: Array) -> bool:
@@ -1252,7 +1314,8 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				_sync_outline(layer, surface, resolution, stroke)
 				dirty = _sync_object_filters(entry, frame, resolution) or dirty
 	for id: Variant in _portrait_outputs.keys():
-		if not active.has(id):
+		# 背景・テキストなどの出力は _sync_band_outputs が受け持つ。
+		if not active.has(id) and _portrait_outputs[id].get("kind", "portrait") not in BAND_KINDS:
 			_drop_portrait_output(id)
 			dirty = true
 	dirty = _sync_light_shadows(resolution) or dirty
@@ -1434,6 +1497,23 @@ func _sync_portrait_surface(entry: Dictionary, frame: Dictionary, resolution: Ve
 	return changed
 
 
+# 物の描画面の大きさと位置を合わせる（全種類で共通の入口）。立ち絵は絵の範囲だけを切り出し、縁取りも付ける。
+# 背景・テキストなどはフィルタ効果が絵の外へ広がるので、舞台全体の面を使う。
+func _sync_object_surface(entry: Dictionary, resolution: Vector2i) -> bool:
+	if entry.get("kind", "portrait") not in BAND_KINDS:
+		var changed := _sync_portrait_surface(entry, entry.frame, resolution)
+		_sync_outline(entry.layer, entry.surface, resolution, Cuts.figure_outline(entry.frame.pose))
+		return changed
+	var rect := Rect2i(Vector2i.ZERO, resolution)
+	if entry.get("rect") == rect and entry.get("resolution") == resolution:
+		return false
+	entry.rect = rect
+	entry.resolution = resolution
+	_resize_surface(entry.surface, resolution)
+	_set_portrait_layout(entry)
+	return true
+
+
 # 切り出した描画面を、元の舞台の同じ画素に重ねる。
 func _set_portrait_layout(entry: Dictionary) -> void:
 	var rect: Rect2i = entry.rect
@@ -1453,19 +1533,28 @@ func _portrait_surface_view(resolution: Vector2i) -> Transform2D:
 
 
 func _new_portrait_output(id: Variant, isolated: bool, resolution: Vector2i) -> Dictionary:
+	return _new_object_output(id, "portrait", isolated, resolution)
+
+
+# 物の出力を作る（全種類で共通）。isolated なら描画面（SubViewport）に描き、その絵を出力（TextureRect）で重ねる。
+# そうでなければ描き手が画面へ直接描く。背景・テキストなどの描き手は今までどおり Canvas の直下に置く。
+func _new_object_output(id: Variant, kind: String, isolated: bool, resolution: Vector2i) -> Dictionary:
 	var painter := Control.new()
 	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	painter.texture_filter = texture_filter
 	painter.draw.connect(_draw_portrait_output.bind(id, painter))
 	if not isolated:
-		_portrait_layer.add_child(painter)
-		return {"layer": painter, "painter": painter, "surface": null}
+		if kind in BAND_KINDS:
+			add_child(painter)
+		else:
+			_portrait_layer.add_child(painter)
+		return {"kind": kind, "layer": painter, "painter": painter, "surface": null}
 	var surface := _new_surface(resolution)
 	painter.size = resolution
 	surface.add_child(painter)
 	add_child(surface)
 	var layer := _new_output(surface, _portrait_layer)
-	return {"layer": layer, "painter": painter, "surface": surface}
+	return {"kind": kind, "layer": layer, "painter": painter, "surface": surface}
 
 
 func _drop_portrait_output(id: Variant) -> void:
@@ -1487,7 +1576,7 @@ func _draw_portrait_output(id: Variant, painter: Control) -> void:
 	if surface != null:
 		view = _portrait_surface_view(entry.resolution)
 		view.origin = -Vector2(entry.rect.position)
-	_draw_portrait(entry.frame, view, _camera_for(entry.frame), painter)
+	_draw_object(entry.get("kind", "portrait"), entry.frame, view, painter)
 
 
 func _new_output(surface: SubViewport, container: Control) -> TextureRect:
@@ -1568,17 +1657,18 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 	var horizontal := layer.get_meta(&"outline_horizontal") as SubViewport if layer.has_meta(&"outline_horizontal") else null
 	var top: SubViewport = horizontal if horizontal != null else surface
 	var home: Node = layer if horizontal != null else self
-	# 物の画素（物の中心が原点）から描画面の画素へ（拡大・回転・反転・カメラ）。
-	var basis := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_for(frame)) \
-		* Transform2D(0.0, _object_rect(frame).get_center())
+	# 物の画素（物の中心が原点）から描画面の画素へ（拡大・回転・反転・カメラ）。種類ごとの違いは _object_geometry だけ。
+	var geometry := _object_geometry(entry.get("kind", "portrait"), frame)
+	var rect: Rect2 = geometry.rect
+	var basis := _portrait_surface_view(resolution) * (geometry.place as Transform2D) * Transform2D(0.0, rect.get_center())
 	var outline := {}
 	if horizontal != null:
 		var stroke := Cuts.figure_outline(frame.pose)
 		var radius: Vector2 = float(stroke.get("width", 0.0)) * Vector2(resolution) / FRAME
 		outline = {"surface": surface.get_texture(), "alpha": horizontal.get_texture(), "radius": radius.y,
 			"color": stroke.get("color", Color.TRANSPARENT)}
-	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture, _object_rect(frame).size * 0.5,
-		float(frame.get("offset", 0.0)), ObjectAlphaEffects.object_length(frame.track), _object_rect(frame).get_center())
+	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture, rect.size * 0.5,
+		float(frame.get("offset", 0.0)), ObjectAlphaEffects.object_length(frame.get("track", {})), rect.get_center())
 	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE or top.render_target_update_mode == SubViewport.UPDATE_ONCE:
 		chain.arm()
 	if layer.texture != chain.output:
@@ -1587,12 +1677,54 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 	return rebuilt
 
 
+# 物の置き方（place：物の座標から舞台の座標へ）と、物の絵の範囲（rect：物の座標）。
+# フィルタ効果の大きさ・ずらす量は AviUtl2 と同じく物の画素で決まるので、これで描画面の画素へ直す。
+func _object_geometry(kind: String, frame: Dictionary) -> Dictionary:
+	var p: Dictionary = frame.get("pose", {})
+	match kind:
+		"background":
+			var area := Rect2(Vector2(float(p.x), float(p.y)), FRAME * maxf(0.0, float(p.scale)))
+			var place := _background_camera(frame, _camera_for(frame)) * Cuts.draw_transform(p)
+			var turn := float(p.get("rotation", 0.0))
+			if turn != 0.0:
+				place *= Transform2D(deg_to_rad(turn), area.get_center()) * Transform2D(0.0, -area.get_center())
+			return {"place": place, "rect": area}
+		"text":
+			return {"place": _group_matrix(frame), "rect": _text_rect(frame)}
+		"message_window":
+			return {"place": _group_matrix(frame),
+				"rect": Rect2(float(p.x), float(p.y), float(p.width), float(p.height))}
+		"effect", "choice", "particle":
+			return {"place": Transform2D.IDENTITY, "rect": Rect2(Vector2.ZERO, FRAME)}
+		_:
+			return {"place": _portrait_pose_transform(p, _camera_for(frame)), "rect": _object_rect(frame)}
+
+
+# テキストの絵の範囲（舞台の座標）。行ごとの描く位置（_draw_text_frames と同じ式）と幅をまとめ、縁取りと影の分を足す。
+func _text_rect(frame: Dictionary) -> Rect2:
+	var p: Dictionary = frame.pose
+	var layout := _frame_layout(frame)
+	var font: Font = layout.font
+	var size_px: int = layout.size_px
+	var ratio: float = layout.ratio
+	var ascent := font.get_ascent(size_px) * ratio
+	var height := font.get_height(size_px) * ratio
+	var box := Rect2(Vector2(float(p.x), float(p.y)), Vector2.ZERO)
+	for i in layout.lines.size():
+		var line: Dictionary = layout.lines[i]
+		var pos := TextStyle.baseline(p, line, i, layout.lines.size(), text_step(p), ascent, height)
+		var piece := Rect2(pos - Vector2(0.0, ascent), Vector2(float(line.width), height))
+		box = piece if i == 0 else box.merge(piece)
+	return box.grow(float(TextStyle.outline(p)) + absf(float(TextStyle.shadow(p))))
+
+
 # カメラ制御の光源の影：光を当てる段のある物ごとに、同じカメラ制御の他の光を当てる物を「影を落とす物」として渡す。
 func _sync_light_shadows(resolution: Vector2i) -> bool:
 	var lit := []
 	for id: Variant in _portrait_outputs:
 		var entry: Dictionary = _portrait_outputs[id]
-		if entry.get("filters") == null or entry.get("surface") == null or not entry.has("frame"):
+		if entry.get("filters") == null or entry.get("surface") == null or not entry.has("frame") \
+				or entry.get("kind", "portrait") in BAND_KINDS:
 			continue
 		var item := CameraLights.item_of(ObjectFilterChain.effects(entry.frame))
 		if not item.is_empty():
@@ -1878,10 +2010,9 @@ func _resize_composition_tree(resolution: Vector2i) -> void:
 		_resize_surface(_glow_scene, resolution)
 		_glow_scene.get_child(0)._resize_composition_tree(resolution)
 	for entry: Dictionary in _portrait_outputs.values():
-		if entry.surface != null:
-			if _sync_portrait_surface(entry, entry.frame, resolution):
+		if entry.surface != null and entry.has("frame"):
+			if _sync_object_surface(entry, resolution):
 				entry.painter.queue_redraw()
-			_sync_outline(entry.layer, entry.surface, resolution, Cuts.figure_outline(entry.frame.pose))
 	for group: Dictionary in _clip_groups.values():
 		for surface: SubViewport in [group.base_surface, group.clip_surface]:
 			if surface.size != resolution:
@@ -1953,8 +2084,7 @@ func _refresh_frame() -> void:
 			else:
 				_place_particle_output(entry)
 		_foreground.queue_redraw()
-	for painter: Control in _ordered_painters.values():
-		painter.queue_redraw()
+	_redraw_band_outputs()
 	_redraw_upper_holders()
 	if _texts != null:
 		_redraw_dialogue()
@@ -2215,11 +2345,10 @@ func set_camera_overview(view: Variant) -> void:
 		return
 	_camera_overview = view
 	for entry: Dictionary in _portrait_outputs.values():
-		if entry.surface != null:
-			_sync_portrait_surface(entry, entry.frame, entry.resolution)
+		if entry.surface != null and entry.has("frame"):
+			_sync_object_surface(entry, entry.resolution)
 			entry.painter.queue_redraw()
 			entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
-			_sync_outline(entry.layer, entry.surface, entry.resolution, Cuts.figure_outline(entry.frame.pose))
 			_sync_object_filters(entry, entry.frame, entry.resolution)
 	for group: Dictionary in _clip_groups.values():
 		for surface: SubViewport in [group.base_surface, group.clip_surface]:
@@ -2736,19 +2865,23 @@ func _draw_texts() -> void:
 		_draw_choice_frames(_pose.choices, _texts)
 
 
-func _draw_window_frames(frames: Array, painter: CanvasItem) -> void:
+# view を省くと画面（舞台の見え方）へ描く。物の出力の描画面へ描くときは描画面の変換を渡す。
+func _draw_window_frames(frames: Array, painter: CanvasItem, view: Variant = null) -> void:
 	if dialogue_hidden or frames.is_empty():
 		return
+	var stage: Transform2D = view if view is Transform2D else _stage_view()
 	for frame: Dictionary in frames:
-		painter.draw_set_transform_matrix(_stage_view() * _group_matrix(frame))
+		painter.draw_set_transform_matrix(stage * _group_matrix(frame))
 		_draw_message_window(frame.pose, painter)
 
 
-func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
+# view を省くと画面（舞台の見え方）へ描く。物の出力の描画面へ描くときは描画面の変換を渡す。
+func _draw_text_frames(frames: Array, painter: CanvasItem, view: Variant = null) -> void:
 	if dialogue_hidden:
 		return
+	var stage: Transform2D = view if view is Transform2D else _stage_view()
 	for frame: Dictionary in frames:
-		painter.draw_set_transform_matrix(_stage_view() * _group_matrix(frame))
+		painter.draw_set_transform_matrix(stage * _group_matrix(frame))
 		var p: Dictionary = frame.pose
 		var layout := _frame_layout(frame)
 		var font: Font = layout.font
@@ -2789,7 +2922,7 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 			_draw_text_line(speaker, name_pos, TEXT_SPEAKER_SIZE, thickness, ink, edge, painter, font)
 		var ratio: float = layout.ratio
 		if ratio != 1.0:
-			painter.draw_set_transform_matrix((_stage_view() * _group_matrix(frame)).scaled_local(Vector2.ONE * ratio))
+			painter.draw_set_transform_matrix((stage * _group_matrix(frame)).scaled_local(Vector2.ONE * ratio))
 		for i in layout.lines.size():
 			var line: Dictionary = layout.lines[i]
 			if end <= int(line.start):
@@ -2830,10 +2963,11 @@ func _draw_colored_line(line: String, first: int, runs: Array, pos: Vector2, thi
 
 
 # 選択画面の帯：見出しと項目（ふつうの見た目）を描く。止まって選ぶ動きは段階B。
-func _draw_choice_frames(frames: Array, painter: CanvasItem) -> void:
+# stage を省くと画面（舞台の見え方）へ描く。物の出力の描画面へ描くときは描画面の変換を渡す。
+func _draw_choice_frames(frames: Array, painter: CanvasItem, stage: Variant = null) -> void:
 	if frames.is_empty():
 		return
-	var view := _stage_view()
+	var view: Transform2D = stage if stage is Transform2D else _stage_view()
 	for frame: Dictionary in frames:
 		var p: Dictionary = Choice.filled_properties(frame.pose)
 		var band_alpha := clampf(float(p.opacity), 0.0, 1.0)
@@ -2909,8 +3043,7 @@ var _choice_track_hash := 0
 
 
 func _redraw_choice() -> void:
-	for painter: Control in _ordered_painters.values():
-		painter.queue_redraw()
+	_redraw_band_outputs()
 	_redraw_dialogue()
 
 
@@ -2968,8 +3101,7 @@ func _draw_centered_text(line: String, pos: Vector2, size_px: int, ink: Color, p
 # 会話の窓とテキストだけを隠し、立ち絵や背景は残す。
 func set_dialogue_hidden(hidden: bool) -> void:
 	dialogue_hidden = hidden
-	for painter: Control in _ordered_painters.values():
-		painter.queue_redraw()
+	_redraw_band_outputs()
 	_redraw_upper_holders()
 	_redraw_dialogue()
 	for surface: SubViewport in _compositions.values():
