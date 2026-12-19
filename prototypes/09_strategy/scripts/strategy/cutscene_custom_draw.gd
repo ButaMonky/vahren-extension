@@ -8,10 +8,11 @@ extends RefCounted
 
 const Filters := preload("cutscene_filter_objects.gd")
 const Fields := preload("cutscene_custom_fields.gd")
+const Wave := preload("cutscene_custom_wave.gd")
 # 物のフィルタの並びに足す、配置の段の名前（メニューには出ない内部の名前）。
 const TITLE := "カスタムオブジェクト(配置)"
 const TYPES := ["custom_rays", "custom_stars", "custom_snow", "custom_rain", "custom_sector", "custom_polygon", "custom_cloud",
-	"custom_water", "custom_lens", "custom_flare", "custom_debris", "custom_trail"]
+	"custom_water", "custom_lens", "custom_flare", "custom_debris", "custom_trail", "custom_wave"]
 # レンズフレアの光輪の並び（方向の何 % の所か、大きさ、色 0〜2）。AviUtl2 の台本の値の並びと同じ考え方で置く。
 const HALOS := [[-20, 100, 0.4], [8, 150, 1.7], [18, 36, 0.9], [29, 20, 0.0], [40, 11, 1.5], [45, 16, 0.6], [56, 12, 1.4],
 	[66, 8, 0.4], [68, 28, 1.0], [82, 10, 1.3], [85, 11, 0.6], [97, 16, 1.2], [113, 8, 0.0], [125, 6, 0.8], [130, 17, 1.4],
@@ -158,6 +159,25 @@ static func prepare(track: Dictionary, pose: Dictionary, age: float, length: flo
 			layers.append_array(_lens_layers(values, options, tint, pose, age))
 		"custom_flare":
 			layers.append_array(_flare_layers(values, tint, pose, age))
+		"custom_wave":
+			# 音声波形表示：音の今の所の大きさを列ごとの棒にした絵を作り、そのまま置く。
+			var size := Vector2(_v(values, "custom_wave_width"), _v(values, "custom_wave_height"))
+			var columns := int(_v(values, "custom_wave_res_x"))
+			columns = clampi(columns if columns > 0 else int(size.x), 1, Wave.MAX_COLUMNS)
+			var spectrum := bool(options.get("スペクトラム表示", false))
+			var path := String(options.get("ファイル", ""))
+			if not path.is_empty() and not path.contains("://") and not path.is_absolute_path():
+				path = "res://" + path
+			var at := _v(values, "custom_wave_position") + age * _v(values, "custom_wave_speed") / 100.0
+			var heard := Wave.levels(path, at, columns, spectrum) if not path.is_empty() else PackedFloat32Array()
+			for i in heard.size():
+				heard[i] = clampf(heard[i] * _v(values, "custom_wave_volume") / 100.0, 0.0, 1.0)
+			var layer := _layer("四角形", 0.0, tint, [])
+			layer.figure = {"type": "四角形", "rounded": false, "wave": {"levels": heard, "size": size,
+				"rows": int(_v(values, "custom_wave_res_y")), "gap": Vector2(_v(values, "custom_wave_gap_x"), _v(values, "custom_wave_gap_y")),
+				"spectrum": spectrum, "mirror": bool(options.get("ミラー表示", false))}}
+			layer.placement = {"part": "plain"}
+			layers.append(layer)
 		"custom_debris":
 			layers.append(_debris_layer(values, options, tint, age))
 		"custom_trail":
@@ -517,6 +537,8 @@ static func instances(item: Dictionary, rect: Rect2) -> Array:
 						outer_at + Vector2(sin(a1), cos(a1)) * outer, outer_at + Vector2(sin(a0), cos(a0)) * outer],
 						"alpha": float(item.get("strength", 1.0))})
 			return result
+		"plain":
+			return [{"at": Vector3.ZERO, "zoom": 1.0, "alpha": 1.0, "angle": 0.0}]
 		"debris":
 			return _debris(item, size)
 		"trail":
