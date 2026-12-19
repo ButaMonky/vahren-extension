@@ -1,4 +1,4 @@
-# カメラ制御に付けるカメラの効果（AviUtl2 の 手ぶれ・目標中心回転・目標サイズ固定視野角）を確かめる。
+# カメラ制御に付けるカメラの効果（AviUtl2 の 手ぶれ・目標中心回転・目標サイズ固定視野角）と、物に付けるカメラ制御オプションを確かめる。
 # カメラの位置・向き・焦点距離と、カメラ制御の対象の物を描く行列を見る。
 extends SceneTree
 
@@ -13,6 +13,7 @@ var failed := 0
 func _initialize() -> void:
 	_cameras()
 	_drawing()
+	_options()
 	print("成功 %d 失敗 %d" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -88,6 +89,36 @@ func _drawing() -> void:
 	_check(absf(size - 0.5) < 1e-4, "距離を足したカメラで半分の大きさ：%s" % size)
 	var foot := Cuts.draw_transform(frame.pose) * Vector2(frame.pose.x, frame.pose.y)
 	_check(foot.distance_to(Vector2(1060, 590)) < 0.05, "中央へ寄る %s" % foot)
+
+
+func _options() -> void:
+	# カメラ制御オプション：斜めから見ても、カメラの方を向く物は細くならない。裏から見た物は裏面を表示しないで消える。
+	var picture := {"id": "a", "kind": "portrait", "layer": 2, "source": "a.png", "start": 0.0, "end": 2.0,
+		"properties": {"x": 960.0, "y": 540.0, "scale": 1.0}}
+	var camera := {"id": "camera1", "kind": Cuts.CAMERA_CONTROL, "layer": 1, "start": 0.0, "end": 2.0,
+		"properties": {"x": 724.08, "z": -724.08}}
+	var shot := {"duration": 2.0, "layer_order": "free", "tracks": [camera, picture]}
+	var turned := Cuts.draw_transform(Cuts.sample(shot, 0.5).portraits[0].pose)
+	_check(absf(turned.x.length() - cos(PI / 4.0)) < 0.01, "斜めから見ると細い（今までどおり）")
+	var option := _effect("カメラ制御オプション")
+	option.filter_options["オブジェクトの向き"] = "カメラの方を向く"
+	picture.attached_effects = [option]
+	turned = Cuts.draw_transform(Cuts.sample(shot, 0.5).portraits[0].pose)
+	_check(absf(turned.x.length() - turned.y.length()) < 1e-3 and absf(turned.x.y) < 1e-3, "カメラの方を向くと細くならない %s" % turned)
+	option.filter_options["オブジェクトの向き"] = "カメラの方を向く(横方向のみ)"
+	turned = Cuts.draw_transform(Cuts.sample(shot, 0.5).portraits[0].pose)
+	_check(absf(turned.x.length() - turned.y.length()) < 1e-3, "横方向のみでも横はつぶれない")
+	# 裏から見る（カメラが物の奥にいる）。
+	camera.properties = {"z": 1024.0}
+	option.filter_options["オブジェクトの向き"] = "標準"
+	var shown: Dictionary = Cuts.sample(shot, 0.5).portraits[0].pose
+	_check(float(shown.opacity) > 0.0, "裏面を表示しないを切っていれば裏からも見える")
+	option.filter_options["裏面を表示しない"] = true
+	shown = Cuts.sample(shot, 0.5).portraits[0].pose
+	_check(float(shown.opacity) == 0.0, "裏面を表示しないで裏から見た物は消える")
+	camera.properties = {}
+	shown = Cuts.sample(shot, 0.5).portraits[0].pose
+	_check(float(shown.opacity) > 0.0, "表から見れば消えない")
 
 
 func _check(ok: bool, label: String) -> bool:
