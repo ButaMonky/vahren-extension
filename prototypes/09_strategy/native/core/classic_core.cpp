@@ -85,9 +85,7 @@ bool uses_chain_clock(const ClassicPart &p) {
 			p.resize_s.step >= 0) return true;
 	const bool long_shot = p.vt_chain && p.d360 && !p.rotate && p.speed > 0 && p.range > 0 &&
 			std::fabs(p.h) >= 2.0f * std::max(32.0f, std::fabs(p.w));
-	if (!classic_moves_as_missile(p.func) || p.movetype != CLASSIC_MOVE_STRAIGHT || (p.time < 0 && !long_shot) || p.onehit ||
-			p.follow || p.speed < 0 || p.resize_s.step != 0 || p.wave_mode || p.homing != 0 || p.homing2 != 0 ||
-			p.offset_mode != 0) return false;
+	if ((p.time < 0 && !long_shot) || !classic_chain_clock_shape(p)) return false;
 	return p.next_last || p.next_first || p.next_interval > 0 || !p.next[CLASSIC_NEXT].empty() ||
 			!p.next[CLASSIC_NEXT2].empty() || !p.next[CLASSIC_NEXT3].empty() || !p.next[CLASSIC_NEXT4].empty();
 }
