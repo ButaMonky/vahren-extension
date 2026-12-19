@@ -483,6 +483,12 @@ void ClassicRunner::hit_now(const ClassicBook &book, int part, int skill, int ow
 	shot.cast = next_cast++;
 	cast_counts.push_back(0);
 	shot.pos = world.unit_alive(owner) ? world.unit_center_px(owner) : world.unit_center_px(victim);
+	// 向きは撃ち手→目標（吹き飛ばしの向きなどに使う）。出た所・落ちる所は弾が当たったときとそろえる。
+	const Vec2 at = world.unit_center_px(victim);
+	const Vec2 to = at - shot.pos;
+	if (to.length_sq() > 1e-6f) shot.dir = to.normalized();
+	shot.start = shot.pos;
+	shot.goal = at;
 	strike(book, shot, p, victim, world);
 }
 
