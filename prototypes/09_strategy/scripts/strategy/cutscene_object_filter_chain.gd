@@ -29,6 +29,7 @@ const Figure := preload("cutscene_figure.gd")
 const SCENE := preload("res://shaders/cutscene_scene_change.gdshader")
 const Moves := preload("cutscene_object_motion_effects.gd")
 const Pieces := preload("cutscene_scene_pieces.gd")
+const Lights := preload("cutscene_camera_lights.gd")
 # 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
@@ -53,6 +54,7 @@ const SHAPED := {
 	"エッジ抽出": preload("res://shaders/cutscene_object_filter_edge.gdshader"),
 	"色ずれ": preload("res://shaders/cutscene_object_filter_shift.gdshader"),
 	"凸エッジ": preload("res://shaders/cutscene_object_filter_bevel.gdshader"),
+	Lights.PASS_TITLE: preload("res://shaders/cutscene_object_filter_camera_light.gdshader"),
 	"ローテーション": WARP,
 	"リサイズ": WARP,
 	"画像ループ": WARP,
@@ -113,7 +115,7 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
 	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
-	"簡易変形(カメラ制御)", "オブジェクト分割"]
+	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
 	"スライス", "放射ブラー", "キューブ回転", "ぼかし"]
@@ -151,6 +153,8 @@ var _outer: SubViewport
 var _loader: Callable
 # 物の元の範囲（物の画素、元の絵の中心が原点）。分からなければ大きさ 0。
 var _rect := Rect2()
+# 物の絵の中心（物の原点から）。カメラ制御の光源で、物の画素を舞台の点へ写すのに使う。
+var _center := Vector2.ZERO
 # 今の段の効果をかける前の物の範囲。_apply が段ごとに入れ替える。
 var _rect_now := Rect2()
 # 物が出てからの秒数（ラスター・波紋など、時間で動く効果に使う）。
@@ -255,8 +259,9 @@ static func layout_of(items: Array) -> Array:
 # 作り直したときは真。parent は一番外の子画面を置く所、home は外すときに source を戻す所。
 # outline は縁取り {"surface", "alpha", "radius", "color"}。あれば先に縁取りを付けた絵へ効果をかける。
 func sync(parent: Node, source: SubViewport, home: Node, items: Array, basis: Transform2D, outline := {},
-		loader := Callable(), half_size := Vector2.ZERO, time := 0.0, length := 0.0) -> bool:
+		loader := Callable(), half_size := Vector2.ZERO, time := 0.0, length := 0.0, center := Vector2.ZERO) -> bool:
 	_loader = loader
+	_center = center
 	_time = time
 	_length = length
 	_rect = Rect2(-half_size, half_size * 2.0)
@@ -625,6 +630,9 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 		return {"pieces": _copies(item, basis, Vector2(_source.size), _age(item))}
 	var parameters := _space(basis)
 	match String(item.filter_name):
+		Lights.PASS_TITLE:
+			# 光を当てる段。物の画素からカメラ前の舞台の点へ写すため、物の絵の中心（_center）を使う。
+			parameters.merge(Lights.values(item, _center, float(_source.size.x) / Lights.STAGE.x))
 		"反転":
 			parameters.merge({"flip_x": bool(option(item, "左右反転")), "flip_y": bool(option(item, "上下反転")),
 				"invert_luma": bool(option(item, "輝度反転")), "invert_hue": bool(option(item, "色相反転")),
