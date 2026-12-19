@@ -16,7 +16,7 @@ namespace vx {
 struct LongShotBounds {
 	int count = 0;
 	float half_side = 0;
-	Vec2 first, step;
+	Vec2 first, step, axis;
 
 	LongShotBounds(const ClassicShot &shot, const ClassicPart &part) {
 		if (!part.d360 || !classic_moves_as_missile(part.func) || part.movetype != CLASSIC_MOVE_STRAIGHT ||
@@ -29,7 +29,14 @@ struct LongShotBounds {
 		count = std::min(100, divisions);
 		half_side = (float)(side / 2);
 		const float angle = shot.image_angle * (3.14159265f / 180.0f);
-		const Vec2 dir = part.rotate == 0 ? shot.dir.normalized() : Vec2{std::cos(angle), std::sin(angle)};
+		Vec2 dir = part.rotate == 0 ? shot.dir.normalized() : Vec2{std::cos(angle), std::sin(angle)};
+		if (part.vt_d360_hitbox && part.d360_adj != 0.0f) {
+			// 原作の正角は画面の反時計回り。描画と同じ符号で判定を回す。
+			const float adj = -part.d360_adj * (3.14159265f / 180.0f);
+			const float c = std::cos(adj), s = std::sin(adj);
+			dir = {dir.x * c - dir.y * s, dir.x * s + dir.y * c};
+		}
+		axis = dir;
 		first = shot.pos + dir * (height / 2 - half_side);
 		step = dir * (float)-side;
 	}
@@ -44,6 +51,15 @@ struct LongShotBounds {
 		return false;
 	}
 };
+
+Vec2 Battle::classic_hitbox_axis(const ClassicShot &shot) const {
+	if (shot.part < 0 || shot.part >= (int)classic_book.parts.size()) return {};
+	const ClassicPart &part = classic_book.parts[shot.part];
+	if (!part.vt_d360_hitbox || part.d360_adj == 0.0f) return {};
+	const LongShotBounds beam(shot, part);
+	return beam.axis;
+}
+
 
 struct Battle::ClassicBridge : ClassicWorld {
 	Battle &b;
