@@ -126,6 +126,7 @@ struct BattleCheckpoint {
 			io(v.image_angle);   // 絵の角度（#1956）
 		}
 		if (io.version >= 35) io(v.summon_phase);   // 召喚の光（#2243）
+		if (io.version >= 35) io(v.death_line);     // 倒れたときの技の系統（#2244）
 	}
 	template <class A> static void record(A &io, const ClassicShot &v) { record_classic_shot(io, v); }
 	template <class A> static void record(A &io, ClassicShot &v) { record_classic_shot(io, v); }
