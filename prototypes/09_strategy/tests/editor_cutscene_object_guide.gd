@@ -11,7 +11,6 @@ const REAR := "rear"
 const OTHER := "other"
 # 手前の立ち絵の横位置は0秒〜3秒で動く。1.25秒は区間の途中なので、直接操作は終了（3秒）の値を変え、
 # 今の位置はその 1.25/3 だけ動く（AviUtl2 2.1.21a のプレビュー編集。中間点は増やさない）。
-const SECTION_SHARE := 1.25 / 3.0
 
 var _passed := 0
 var _failed := 0
@@ -112,11 +111,11 @@ func _move_with_key() -> void:
 	var at := _center(_item(FRONT))
 	_move_drag(at, at + _delta(Vector2(87, 31)))
 	var after := _position(FRONT)
-	_check(after.distance_to(start + Vector2(87 * SECTION_SHARE, 31)) < 2.0,
-		"区間の途中のドラッグは終了の値を動かし、今の位置はその割合だけ動く（吸着を切った状態）")
+	_check(after.distance_to(start + Vector2(87, 31)) < 2.0,
+		"区間の途中のドラッグでも、今の位置はマウスと同じだけ動く（吸着を切った状態）")
 	var keys: Array = _shot.tracks[_index(FRONT)].keys.x
-	_check(keys.size() == 2 and float(keys[0][1]) == 860.0 and absf(float(keys[1][1]) - 995.0) < 0.5
-		and _work.selected_key == 1, "キーは増やさず、終了（3秒）のキーに動かした量を足して設定欄でも選ぶ")
+	_check(keys.size() == 2 and absf(float(keys[0][1]) - 947.0) < 0.5 and absf(float(keys[1][1]) - 995.0) < 0.5,
+		"キーは増やさず、開始（0秒）と終了（3秒）の両方のキーに同じ量を足す（AviUtl2 の実機と同じ、軌跡ごと動く）")
 	_check(_history() == changes + 1 and _work.undo_edit() and _shot == before,
 		"複数回動かした一ドラッグが一度だけ履歴に残って元へ戻る")
 
@@ -124,13 +123,13 @@ func _move_with_key() -> void:
 func _snap_and_marquee() -> void:
 	var at := _center(_item(FRONT))
 	var stage: Rect2 = _guide.get("_stage")
-	var moving: PackedVector2Array = _guide.call("moving_quad", _item(FRONT))
+	var moving: PackedVector2Array = _item(FRONT).quad
 	var delta := stage.end.x - moving[1].x - 3.0
 	var count := _history()
 	_drag(at, at + Vector2(delta, 0), true, false)
-	moving = _guide.call("moving_quad", _item(FRONT))
+	moving = _item(FRONT).quad
 	_check(absf(moving[1].x - stage.end.x) < 1.0 and _history() == count + 1,
-		"マウスに付いて動く終了の枠の、3px離れた右端が画面の端へ吸着する")
+		"今の位置の枠の、3px離れた右端が画面の端へ吸着する")
 	_work.undo_edit()
 
 	var all := Rect2(_item(FRONT).quad[0], Vector2.ZERO)
@@ -153,8 +152,9 @@ func _without_auto_key(toggle: BaseButton) -> void:
 	var at := _center(_item(FRONT))
 	_move_drag(at, at + _delta(Vector2(67, 42)))
 	var keys: Array = _shot.tracks[_index(FRONT)].keys.x
-	_check(keys.size() == 2 and absf(float(keys[1][1]) - 975.0) < 0.5 and _history() == changes + 1,
-		"自動キーを切っても、下見の直接操作は今いる区間の終了の値を変える（AviUtl2 に自動キーは無い）")
+	_check(keys.size() == 2 and absf(float(keys[0][1]) - 927.0) < 0.5 and absf(float(keys[1][1]) - 975.0) < 0.5
+		and _history() == changes + 1,
+		"自動キーを切っても、下見の直接操作はキーを増やさず全部のキーを動かす（AviUtl2 に自動キーは無い）")
 	_work.undo_edit()
 	_check(_shot == before, "元に戻せる")
 	_click(toggle.get_global_transform_with_canvas() * (toggle.size * 0.5))
@@ -198,20 +198,22 @@ func _move_many() -> void:
 	var moved := Vector2(45, -28)
 	var at := _center(_item(FRONT))
 	_move_drag(at, at + _delta(moved))
-	_check(_position(FRONT).distance_to(first + Vector2(moved.x * SECTION_SHARE, moved.y)) < 2.0
+	_check(_position(FRONT).distance_to(first + moved) < 2.0
 		and _position(OTHER).distance_to(second + moved) < 2.0 and _history() == changes + 1,
-		"Ctrlで選んだ別の立ち絵も一度の操作で動く（動かない物は同じ距離、動く物は終了の値が同じ距離）")
+		"Ctrlで選んだ別の立ち絵も一度の操作で同じ距離だけ動く（動く物は軌跡ごと）")
 
 
 func _nudge() -> void:
 	_click(_screen(_center(_item(FRONT))))
 	var before := _position(FRONT)
+	var begin := float(_shot.tracks[_index(FRONT)].keys.x[0][1])
 	var end := float(_shot.tracks[_index(FRONT)].keys.x[1][1])
 	_key(KEY_RIGHT)
-	_check(absf(float(_shot.tracks[_index(FRONT)].keys.x[1][1]) - end - 1.0) < 0.01
-		and _position(FRONT).distance_to(before + Vector2(SECTION_SHARE, 0)) < 0.05, "右キーで終了の値が舞台の1pxだけ動く")
+	_check(absf(float(_shot.tracks[_index(FRONT)].keys.x[0][1]) - begin - 1.0) < 0.01
+		and absf(float(_shot.tracks[_index(FRONT)].keys.x[1][1]) - end - 1.0) < 0.01
+		and _position(FRONT).distance_to(before + Vector2(1, 0)) < 0.05, "右キーで開始・終了の値が舞台の1pxだけ動く")
 	_key(KEY_UP, true)
-	_check(_position(FRONT).distance_to(before + Vector2(SECTION_SHARE, -10)) < 0.05, "Shift＋上キーで舞台の10pxだけ動く")
+	_check(_position(FRONT).distance_to(before + Vector2(1, -10)) < 0.05, "Shift＋上キーで舞台の10pxだけ動く")
 
 
 func _save_reopen(folder: String, input: String) -> void:

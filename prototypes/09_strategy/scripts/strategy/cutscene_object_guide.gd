@@ -254,7 +254,7 @@ func _ready() -> void:
 	focus_mode = Control.FOCUS_CLICK
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
-	tooltip_text = "ドラッグで移動（区間の開始フレームなら開始の値、ほかは終了の値）。区間の枠（緑・赤・灰の破線）のドラッグでその中間点の位置。頂点で拡大。Alt＋ドラッグで拡大、頂点の Alt＋ドラッグでZ軸回転、" \
+	tooltip_text = "ドラッグで移動（中間点があれば軌跡ごと動く）。区間の枠（緑・赤・灰の破線）のドラッグでその中間点の位置。頂点で拡大。Alt＋ドラッグで拡大、頂点の Alt＋ドラッグでZ軸回転、" \
 		+ "Ctrl＋Alt＋ドラッグで中心座標。中央の回転アンカーで縦横の軸回転（Altで奥行きの軸）、" \
 		+ "Alt＋ダブルクリックで正面に向ける。Shift＋ドラッグで吸着。矢印で1px、Shift＋矢印で10px。" \
 		+ "\n" + OVERLAP_PICK_HINT
@@ -372,7 +372,7 @@ func _press(event: InputEventMouseButton) -> void:
 		# 吸着は押した時点の枠で見る（動かした後の枠に量を足すと二重になる）。
 		var moving: Array[Dictionary] = []
 		for item in group:
-			moving.append({"quad": moving_quad(item)})
+			moving.append({"quad": item.quad})
 		_drag["moving"] = moving
 	queue_redraw()
 
@@ -437,7 +437,7 @@ func _drag_to(event: InputEventMouse) -> void:
 	_snap_lines = Vector2.INF
 	match String(_drag.mode):
 		"move":
-			# 区間の途中では終了の値（赤の枠）がマウスに付いて動くので、吸着もその枠で見る。
+			# 中間点があっても軌跡ごと平行に動くので、吸着は今の位置の枠で見る。
 			if snap_enabled or snap:
 				delta = _snap_move(_drag.moving, delta)
 			for item in group:
@@ -777,20 +777,6 @@ func section_boxes(id: String) -> Array[Dictionary]:
 		var color := ANCHOR_IN if i == left else (ANCHOR_OUT if i == left + 1 else ANCHOR)
 		boxes.append({"id": id, "index": i, "time": times[i], "quad": quad, "color": color})
 	return boxes
-
-
-# 本体のドラッグでマウスに付いて動く枠。動く物は今いる区間の開始フレームなら緑、ほかは赤の枠。
-func moving_quad(item: Dictionary) -> PackedVector2Array:
-	var times: PackedFloat64Array = item.get("path_key_times", PackedFloat64Array())
-	if times.size() < 2:
-		return item.quad
-	var now := preview_time - float(item.get("path_origin", 0.0))
-	var left := ObjectGeometry.section_index(Array(times), now, 0.5 / 60.0)
-	var index := left if now - times[left] <= 0.5 / 60.0 else left + 1
-	for box: Dictionary in section_boxes(item.id):
-		if box.index == index:
-			return box.quad
-	return item.quad
 
 
 # 押した所にある区間の枠。手前に描いた枠（今の区間の開始→終了→ほか）を先に見る。

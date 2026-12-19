@@ -11643,8 +11643,9 @@ func _begin_preview_object_edit() -> void:
 
 
 # 下見の直接操作の値を書く。AviUtl2 2.1.21a のプレビュー編集と同じく、中間点（キー）は増やさない。
-#   動く項目（キーが2つ以上）は今いる区間の値を変える。区間の開始フレームなら開始の値（緑の枠）、
-#   それ以外のフレームなら終了の値（赤の枠）。X・Y は二つのキーの時刻をまとめて区間にする。
+#   X・Y にキーがあるときは、すべてのキーに動かした量を足す（軌跡ごと平行に動く。AviUtl2 の実機で確かめた）。
+#   ほかの動く項目（拡大率・回転など）は今いる区間の値を変える。区間の開始フレームなら開始の値、
+#   それ以外のフレームなら終了の値（こちらは実機で未確認の推定）。
 #   区間の枠をつかんだときは、その中間点の X・Y を動かす（section_time と shift）。
 #   値はつかんだ時点のキーに、マウスで動かした量を足す（拡大率は掛ける）。
 func _set_preview_object_values(changes: Array[Dictionary]) -> void:
@@ -11686,6 +11687,12 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 					value -= float(_preview_portrait_move.offset)
 				staged.append({"track": track, "prop": prop, "value": value, "at": at,
 					"keys": track.get("keys", {}).get(prop, []), "key": -1})
+				continue
+			# 位置（X・Y）は、軌跡ごと平行に動かす：その項目のすべてのキーに同じ量を足す。
+			# AviUtl2 2.1.21a の実機で、区間の途中で本体を動かすと開始・終了・ほかの中間点が同じだけ動いた（PR #2537 のコメント）。
+			if prop in ["x", "y"] and not change.get("absolute", false):
+				for key: Array in keys:
+					staged.append(_preview_key_edit(track, past, prop, float(key[0]), value - sampled, false))
 				continue
 			var times: Array = xy_times if prop in ["x", "y"] and xy_times.size() >= 2 else keys.map(func(key: Array) -> float: return float(key[0]))
 			var target := _preview_section_end(times, at)

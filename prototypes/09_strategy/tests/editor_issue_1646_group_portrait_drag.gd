@@ -163,8 +163,8 @@ func _case(label: String, grouped: bool, offset: int, keyed: bool, percent: int,
 	var basis: Transform2D = shown.world
 	var stretch := _guide.get_viewport().get_stretch_transform().x.length()
 	var raw_at: float = _work.time
-	# AviUtl2 2.1.21a と同じく、キーのある横位置は今いる区間の値を変える（中間点は増やさない）。
-	# 1.25秒のキーちょうどとその前（0〜1.25秒の区間の途中）は1.25秒のキー、後ろは2.5秒のキー。
+	# AviUtl2 2.1.21a の実機と同じく、キーのある横位置はすべてのキーに同じ量を足す（中間点は増やさない）。
+	# 保存位置の比べ方は、今の時刻に近い側のキーで見る（どのキーも同じだけ動く）。
 	var key_index := 1 if requested_at <= PLAYHEAD + 0.5 / 60.0 else 2
 	var saved_before := _local_xy(_shot.tracks[target], keyed, key_index)
 	var shown_before := _coordinates(_work._canvas._pose.portraits)
@@ -243,7 +243,8 @@ func _case(label: String, grouped: bool, offset: int, keyed: bool, percent: int,
 	if keyed:
 		# キーの値は押した時点の値に動かした量を足すので、親の移動の有無に関わらず同じ。
 		expected_keyed_model = _patch_only(before, target, false, Vector2(0, delta.y), saved_before + delta)
-		expected_keyed_model.tracks[target].keys.x[key_index][1] = expected_saved.x
+		for key: Array in expected_keyed_model.tracks[target].keys.x:
+			key[1] = float(key[1]) + expected_saved.x - saved_before.x
 		expected_delta = _coordinates(Cuts.sample(expected_keyed_model, edit_at).portraits) - shown_before
 	var coincident_x := not is_zero_approx(delta.x) and is_equal_approx(expected_saved.x, shown_before.x) and not is_blocked
 	print("EXTRA_CASE ", tag, " time=", raw_at, " raw_before=", saved_before, " stage_before=", shown_before,

@@ -254,8 +254,8 @@ func _window_anchors() -> void:
 	_work.undo_edit()
 
 
-# 移動の操作は AviUtl2 2.1.21a と同じく中間点を増やさない。区間の途中では終了の値、
-# 区間の開始フレームでは開始の値を変え、区間の枠をつかむとその中間点の X・Y を動かす。
+# 移動の操作は AviUtl2 2.1.21a と同じく中間点を増やさない。本体のドラッグは X・Y のすべてのキーに
+# 同じ量を足して軌跡ごと動かし（実機で確かめた）、区間の枠をつかむとその中間点の X・Y を動かす。
 func _section_moves() -> void:
 	_work.seek(PLAYHEAD)
 	await process_frame
@@ -267,10 +267,10 @@ func _section_moves() -> void:
 	_drag(at, at + _delta(Vector2(40, -30)), false, false)
 	var x: Array = track.keys.x
 	var y: Array = track.keys.y
-	_check(x.size() == 3 and absf(float(x[1][1]) - 940.0) < 0.5 and float(x[0][1]) == 600.0
-		and float(x[2][1]) == 1100.0, "区間の途中のドラッグは X の終了の値（2秒の中間点）だけを動かす")
-	_check(y.size() == 3 and is_equal_approx(float(y[1][0]), 2.0) and absf(float(y[1][1]) - 720.0) < 0.5,
-		"Y は2秒にキーが無いので、その時刻の値に動かした量を足したキーを置く（中間点は X・Y で共通）")
+	_check(x.size() == 3 and absf(float(x[0][1]) - 640.0) < 0.5 and absf(float(x[1][1]) - 940.0) < 0.5
+		and absf(float(x[2][1]) - 1140.0) < 0.5, "区間の途中のドラッグは X のすべてのキーに同じ量を足す（軌跡ごと動く）")
+	_check(y.size() == 2 and absf(float(y[0][1]) - 770.0) < 0.5 and absf(float(y[1][1]) - 670.0) < 0.5,
+		"Y もキーを増やさず、すべてのキーに同じ量を足す")
 	_check(not x.any(func(key: Array) -> bool: return is_equal_approx(float(key[0]), PLAYHEAD))
 		and _history() == count + 1, "再生位置にキーは増えず、一度の編集になる")
 	_work.undo_edit()
@@ -280,8 +280,9 @@ func _section_moves() -> void:
 	track = _shot.tracks[_index(ACTOR)]
 	at = _center(_item(ACTOR))
 	_drag(at, at + _delta(Vector2(-20, 10)), false, false)
-	_check(absf(float(track.keys.x[0][1]) - 580.0) < 0.5 and float(track.keys.x[1][1]) == 900.0
-		and absf(float(track.keys.y[0][1]) - 810.0) < 0.5, "区間の開始フレームのドラッグは開始の値を動かす")
+	_check(absf(float(track.keys.x[0][1]) - 580.0) < 0.5 and absf(float(track.keys.x[1][1]) - 880.0) < 0.5
+		and absf(float(track.keys.y[0][1]) - 810.0) < 0.5 and absf(float(track.keys.y[1][1]) - 710.0) < 0.5,
+		"区間の開始フレームのドラッグも軌跡ごと動かす")
 	_work.undo_edit()
 	_work.seek(PLAYHEAD)
 	await process_frame
@@ -297,10 +298,13 @@ func _section_moves() -> void:
 		"灰の枠（4秒の中間点）をつかむと、その中間点の X・Y だけが動く")
 	_work.undo_edit()
 	_check(_shot == before, "枠のドラッグも元に戻せる")
-	# 足したキーは分けた区間の移動方法を受け継ぎ、元の位置へ戻すと消える。
+	# 赤の枠（2秒）は Y にキーが無いので、つかむとキーを足す。足したキーは分けた区間の移動方法を受け継ぎ、元の位置へ戻すと消える。
 	track = _shot.tracks[_index(ACTOR)]
 	track.keys.y[0][2] = "inout"
-	at = _center(_item(ACTOR))
+	for box: Dictionary in _guide.section_boxes(ACTOR):
+		if is_equal_approx(float(box.time), 2.0):
+			corners = box.quad
+	at = (corners[0] + corners[2]) * 0.5
 	_drag(at, at + _delta(Vector2(0, 30)), false, false)
 	var added: Array = _shot.tracks[_index(ACTOR)].keys.y
 	_check(added.size() == 3 and String(added[1][2]) == "inout", "足した Y のキーは分けた区間の移動方法を受け継ぐ")
