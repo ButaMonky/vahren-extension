@@ -18,6 +18,7 @@ const BlockArt := preload("res://scripts/block_art.gd")
 const ChromaKey := preload("res://scripts/chroma_key.gd")
 const RigBattleView := preload("res://scripts/rig_battle_view.gd")
 const DecalArt := preload("res://scripts/decal_art.gd")
+const StatusVisual := preload("res://scripts/status_visual.gd")
 const SkillParticles := preload("res://scripts/battle_skill_particles.gd")
 const ClassicLooks := preload("res://scripts/classic_shot_looks.gd")
 const ObjectDepth := preload("res://shaders/object_depth.gdshader")
@@ -49,6 +50,10 @@ var selected := {}                              # 選んでいる部隊の id �
 var sprite_ms := 0.0                            # 測定用：描く物を集めて詰めるのにかかった時間
 var _grid_layer: GridLayer
 var _hp_layer: HpLayer
+var _status_layer: StatusLayer
+var _status_visuals_mask := 0
+var _status_visuals_for := -1   # _status_visuals を作った時の効果の数（変わったら作り直す）
+var _status_visuals := {}   # 効果のビットの番号 → 見た目の種類名（"visual" を持つ効果だけ）。setup で作る
 var _homing_layer: HomingLayer
 var _piercing_layer: StraightBoltLayer
 var _classic_layer: ClassicShotLayer
@@ -264,6 +269,13 @@ class SelectionLayer extends Node2D:
 		queue_redraw()
 	func _draw() -> void:
 		view.draw_selection(self)
+
+
+# 状態異常の見た目（麻痺・石化など。scripts/status_visual.gd）。効果の定義に "visual" があるものだけ、いつでも出す
+class StatusLayer extends Node2D:
+	var view
+	func _draw() -> void:
+		view.draw_status_visuals(self)
 
 
 # 確認用（[Z] のとき）：ユニットにかかっている効果を色の点で出す。体力バーは C++ の SpriteBatcher が描く
@@ -1317,6 +1329,10 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_hp_layer.view = self
 	_hp_layer.z_index = 3
 	add_child(_hp_layer)
+	_status_layer = StatusLayer.new()
+	_status_layer.view = self
+	_status_layer.z_index = 3
+	add_child(_status_layer)
 	if sim.types.any(func(type: Dictionary) -> bool: return type.has("homing_shot")) and sim.native.has_method("get_homing_shots"):
 		_homing_layer = HomingLayer.new()
 		_homing_layer.show_children = sim.native.has_method("get_homing_shot_children") and sim.types.any(
@@ -2768,6 +2784,8 @@ func advance(delta: float) -> void:
 	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
 	anim_time += delta
 	_hp_layer.queue_redraw()
+	if _status_layer != null:
+		_status_layer.queue_redraw()
 	if _homing_layer != null:
 		_homing_layer.refresh()
 	if _piercing_layer != null:
@@ -2838,6 +2856,39 @@ func project_foot(p: Vector2, i: int) -> Vector2:
 func body_center(i: int) -> Vector2:
 	var chip: Dictionary = sim.types[sim.utype[i]]["chip"]
 	return foot_of(i) - Vector2(0, float(chip["h"]) * 0.45)
+
+
+# 状態異常の見た目を、画面の中のユニットぶん描く。効果に "visual" が無い戦闘では、すぐ戻る。
+func draw_status_visuals(node: Node2D) -> void:
+	if _status_visuals_for != sim.effect_names.size():
+		_status_visuals_for = sim.effect_names.size()
+		_status_visuals.clear()
+		for b in sim.effect_names.size():
+			var kind := String(effect_defs.get(sim.effect_names[b], {}).get("visual", ""))
+			if not kind.is_empty() and StatusVisual.has_kind(kind):
+				_status_visuals[b] = kind
+		_status_visuals_mask = 0
+		for b: int in _status_visuals:
+			_status_visuals_mask |= 1 << b
+	if _status_visuals_mask == 0:
+		return
+	var cull: Rect2 = cull_rect
+	for i in sim.n:
+		if sim.alive[i] == 0 or (sim.eff[i] & _status_visuals_mask) == 0:
+			continue
+		var foot := foot_of(i)
+		if not cull.has_point(foot):
+			continue
+		var chip: Dictionary = sim.types[sim.utype[i]]["chip"]
+		var h := float(chip.get("h", 24))
+		var w := float(chip.get("w", 16))
+		var f := foot - node.position
+		var c := {"foot": f, "body": f - Vector2(0, h * 0.45), "head": f - Vector2(0, h + 2.0), "w": w, "h": h,
+			"t": anim_time, "seed": fposmod(float(i) * 0.6180339, 1.0), "color": Color.WHITE}
+		for b: int in _status_visuals:
+			if sim.eff[i] & (1 << b):
+				c["color"] = effect_color(String(sim.effect_names[b]))
+				StatusVisual.draw(node, _status_visuals[b], c)
 
 
 func draw_effects(node: Node2D, i: int) -> void:

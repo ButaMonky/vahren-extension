@@ -57,6 +57,12 @@ static func private_effect_problem(raw: Variant, stock: Dictionary) -> String:
 		# 狙われない（BATTLE-SUMMON-SKILLS §3、段階 S4）：相手の陣営の狙い・対象選びに入らない。省略は false（既定の欄には足さない）。
 		if not definition.get("untargetable", false) is bool:
 			return "効果「%s」の「狙われない」は true か false で指定してください。" % id
+		# 状態異常の働き（動けない・魔力の技が撃てない・味方を殴る）と見た目。省略は無し（既定の欄には足さない）。
+		for flag: String in ["stun", "silence", "confuse"]:
+			if not definition.get(flag, false) is bool:
+				return "効果「%s」の「%s」は true か false で指定してください。" % [id, flag]
+		if not definition.get("visual", "") is String:
+			return "効果「%s」の「visual」（見た目の種類名）は文字で指定してください。" % id
 		# 召喚の上限を足す（BATTLE-SUMMON-SKILLS §1.4 C）。省略は無し（既定の欄には足さない）。
 		if definition.has("summon_limit") and not summon_limit_problem(definition.summon_limit).is_empty():
 			return "効果「%s」の「召喚の上限を足す」：%s" % [id, summon_limit_problem(definition.summon_limit)]

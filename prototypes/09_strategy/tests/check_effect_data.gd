@@ -33,7 +33,7 @@ func _init() -> void:
 	var real := EffectData.effects_v2(DataLoader.load_json("res://data/effects.json"))
 	var real_ids: Array = real.keys()
 	real_ids.sort()
-	check("data/effects.json は v2 の 8 個", real_ids, ["blind", "burn", "chill", "guard", "heal", "poison", "slow", "wet"])
+	check("data/effects.json は v2 の 14 個（状態異常の見た目の6個を足した）", real_ids, ["blind", "burn", "chill", "confusion", "fear", "guard", "heal", "illusion", "paralysis", "poison", "silence", "slow", "stone", "wet"])
 	check("毒は足していく・上限 10・1 秒で -2・飛行は除外", [real["poison"]["stack"], int(real["poison"]["max_stacks"]), float(real["poison"]["hp_per_period"]), real["poison"]["fly_immune"]], ["add", 10, -2.0, true])
 	check("読み込み（load_all）でも v2", DataLoader.load_all()["effects"].has("poison") and not DataLoader.load_all()["effects"].has("comment"), true)
 
