@@ -189,6 +189,16 @@ var _trim_inspector_fields: Dictionary = {}
 var _property_details: Control
 var _property_details_dirty := false
 var _inspector := preload("res://scripts/strategy/cutscene_object_inspector.gd").new()
+# 帯ごとの設定欄の作り置き。帯を選び直すたびに作り直すと一瞬止まるため（cutscene_inspector_cache.gd）。
+var _inspector_cache := preload("res://scripts/strategy/cutscene_inspector_cache.gd").new()
+# 最後に操作された時刻（ミリ秒）。これから INSPECTOR_PREPARE_IDLE 秒たつまでは設定欄の作り置きをしない。
+var _last_input_msec := 0
+# 隠れて作り置きしている間は true。詳細の編集面（本文・色・時間制御）のつなぎ先を変えない。
+var _preparing_inspector := false
+# 作り置き中の設定欄が持つ色の項目（今の色設定には足さない）。
+var _prepared_colors: Array[Dictionary] = []
+const INSPECTOR_PREPARE_STEP := 0.25
+const INSPECTOR_PREPARE_IDLE := 0.6
 var _status := preload("res://scripts/strategy/cutscene_status_meter.gd").new()
 var _preview_row := preload("res://scripts/strategy/cutscene_preview_row.gd").new()
 var _undo_button: Button
@@ -2474,7 +2484,6 @@ class Timeline extends Control:
 		_hover_index = _hover_at(pointer)
 		_hover_heading = _heading_at(pointer)
 		var highlighted := _order_target if _order_drag else _hover_heading
-		var tracks_by_id := {}
 		var shown_end := _bands_end
 		var tracks: Array = workbench.shot.tracks
 		var visible := _visible_rows(rows.size())
@@ -2571,8 +2580,6 @@ class Timeline extends Control:
 					for x in range(floori(visible_band.position.x), floori(visible_band.end.x) - 6, 8):
 						draw_line(Vector2(x, band.end.y), Vector2(x + 6, band.position.y), Color("#a7a0b285"))
 				# 選んだ帯にキーの位置の点は描かない。AviUtl2 の帯に出るのは中間点の印だけで、点が中間点に見えて紛らわしい。
-				if not workbench._key_selection.is_empty():
-					tracks_by_id[track.id] = [Cuts.key_origin(track), top + row_height * 0.5]
 			# 隣の帯が外縁を覆わないように段内の帯を先に描く。
 			if hover_band.has_area():
 				_outline.draw_hover(self, hover_band, int(LABELS))
@@ -2590,12 +2597,7 @@ class Timeline extends Control:
 			while font_size > 10 and font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > LABELS - 10:
 				font_size -= 1
 			draw_string(font, Vector2(4, top + floorf(row_height * 0.5) + roundf(font_size / 3.0)), label, 0, LABELS - 10, font_size, label_color)
-		for ref: Array in workbench._key_selection:
-			var slot: Array = tracks_by_id.get(ref[0], [])
-			if not slot.is_empty():
-				var x := pixel(float(slot[0]) + float(ref[2]))
-				if x >= LABELS:
-					draw_circle(Vector2(x, slot[1]), 4, Color("#ffbb6e"))
+		# 選んだキーの点も帯の上には描かない（キーは「項目のキー」の表示で見る）。
 
 	# 段見出しは帯の後で描く。追従しない名前の左側は見出しで隠れる。
 	func _draw_band_name(font: Font, track: Dictionary, band: Rect2, shown: Rect2) -> void:
@@ -2754,6 +2756,13 @@ func _ready() -> void:
 	_media_import_timer.wait_time = 0.05
 	_media_import_timer.timeout.connect(_poll_media_import)
 	add_child(_media_import_timer)
+	# 手が空いているときに、まだ開いていない帯の設定欄を1本ずつ作っておく（初めて選んだときも止まらないように）。
+	var prepare := Timer.new()
+	prepare.name = &"StoryInspectorPrepare"
+	prepare.wait_time = INSPECTOR_PREPARE_STEP
+	prepare.timeout.connect(_prepare_inspector)
+	add_child(prepare)
+	prepare.start()
 	add_to_group("cutscene_terms")
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -3032,6 +3041,9 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	_clear_preview_only()
 	var origin := {"event": event_id, "node": node_id} if not event_id.is_empty() and not node_id.is_empty() else {}
 	var same_shot := is_same(shot, value) and _origin == origin
+	# 同じ作品でも、作品全体の資料が替わったら設定欄の中身（素材の一覧など）が変わりうる。
+	if not same_shot or not is_same(project_data, _project):
+		_inspector_cache.clear()
 	if not same_shot:
 		_clear_wav_inspector_wait()
 		_wav_drop_seed = {}
@@ -4923,11 +4935,16 @@ func _select_track_with_timeline_sync(i: int, individual: bool, explicit_bands: 
 		_repair_track_path.clear()
 	_show_track_status("")
 	var previous := selected
+	var leaving := _current()
+	var leaving_channel := channel
+	var leaving_key := selected_key
 	selected = i if i >= 0 and i < shot.tracks.size() else -1
 	selected_key = -1
 	var channels := _current_channels()
 	channel = channels[0] if not channels.is_empty() else ""
-	if rebuild_inspector_now:
+	if rebuild_inspector_now and previous != selected:
+		_inspector_cache.store(self, leaving, leaving_channel, leaving_key)
+	if rebuild_inspector_now and (previous == selected or not _restore_inspector()):
 		_rebuild()
 	if previous != selected:
 		_inspector.contents.scroll_vertical = 0
@@ -6407,6 +6424,79 @@ func _rebuild() -> void:
 	_inspector.refresh()
 	if _color_panel.is_visible_in_tree() and channel in ["color", "outline_color"]:
 		_reveal_color_rows.call_deferred()
+	# 作り直した設定欄は、今の作品から作ったばかりなので取っておける。
+	_inspector_cache.live_dirty = false
+
+
+func _input(event: InputEvent) -> void:
+	# マウスを動かしているだけでも、次のクリックが近い。作り置きの最中にクリックが重ならないように数える。
+	if event is InputEventMouseButton or event is InputEventKey or event is InputEventMouseMotion:
+		_last_input_msec = Time.get_ticks_msec()
+
+
+# 手が空いているときに、まだ作り置きの無い帯の設定欄を1本作って隠しておく。
+# 今の設定欄はいったん隠して、作り終えたらそのまま戻す（見た目は変わらない）。
+func _prepare_inspector() -> void:
+	if not is_visible_in_tree() or shot.is_empty() or _playing or Input.get_mouse_button_mask() != 0:
+		return
+	if Time.get_ticks_msec() - _last_input_msec < int(INSPECTOR_PREPARE_IDLE * 1000.0):
+		return
+	if _ctrl_bands or _band_selection.size() > 1 or _wav_inspector_waiting or not _group_view.is_empty():
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus != null and (_inspector.is_ancestor_of(focus) or focus is LineEdit or focus is TextEdit):
+		return
+	var target := _inspector_cache.next_to_prepare(self)
+	if target < 0:
+		return
+	var keep := selected
+	var keep_channel := channel
+	var keep_key := selected_key
+	var keep_source: String = _inspector.source_id
+	var keep_folded: Dictionary = _inspector.folded.duplicate()
+	var keep_scroll: int = _inspector.contents.scroll_vertical
+	var keep_dirty: bool = _inspector_cache.live_dirty
+	if keep >= 0:
+		_inspector_cache.store(self, _current(), channel, selected_key, true)
+		if not _inspector_cache.ready_for(self, _current(), true):
+			# 今の設定欄を取っておけない状態なら、作り置きはしない。
+			return
+	_preparing_inspector = true
+	_prepared_colors = []
+	selected = target
+	selected_key = -1
+	var channels := _current_channels()
+	channel = channels[0] if not channels.is_empty() else ""
+	_rebuild()
+	_inspector_cache.store(self, _current(), channel, selected_key)
+	selected = keep
+	channel = keep_channel
+	selected_key = keep_key
+	var restored := keep >= 0 and _restore_inspector(true)
+	_preparing_inspector = false
+	_prepared_colors = []
+	if restored:
+		_inspector_cache.live_dirty = keep_dirty
+	else:
+		# 戻せなければ今の帯を作り直す。別窓も新しい欄につなぎ直すので、作り置き中の扱いは外してから。
+		_rebuild()
+	_inspector.source_id = keep_source
+	_inspector.folded = keep_folded
+	_inspector.refresh()
+	_inspector.contents.scroll_vertical = keep_scroll
+
+
+# 選んだ帯の作り置きの設定欄を戻し、今の時刻の値に合わせる。戻せなければ false（作り直す）。
+func _restore_inspector(allow_dirty := false) -> bool:
+	if not _inspector_cache.restore(self, _current(), allow_dirty):
+		return false
+	_inspector.refresh()
+	_inspector.sync_time()
+	_sync_property_rows()
+	_sync_preview_bounds()
+	if _color_panel.is_visible_in_tree() and channel in ["color", "outline_color"]:
+		_reveal_color_rows.call_deferred()
+	return true
 
 
 # 既定の書体に日本語の字形を足す。英数字の見た目は今のまま。
@@ -12259,6 +12349,7 @@ func _choose_asset(track: Dictionary) -> void:
 
 
 func _changed(label: String, before: Dictionary = {}, reload_assets := false) -> void:
+	_inspector_cache.live_dirty = true
 	var active := _current()
 	if not _wav_drop_seed.is_empty() and active.get("kind") == "audio" \
 			and label in ["素材ファイルを変更", "音声素材を変更"]:
