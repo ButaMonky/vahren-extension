@@ -43,6 +43,7 @@ const WavColdPreview := preload("cutscene_wav_preview_playback_prepare.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
 const ObjectGuide := preload("cutscene_object_guide.gd")
+const ReloadPng := preload("cutscene_preview_png_reload.gd")
 const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const ColorRow := preload("res://scripts/strategy/cutscene_color_row.gd")
 const Custom := preload("cutscene_custom_objects.gd")
@@ -7811,6 +7812,22 @@ func _track_settings(track: Dictionary) -> void:
 			track.source = v
 			_changed("素材ファイルを変更"))
 		_button(_fields, "素材を選ぶ…", _choose_asset.bind(track))
+		if track.kind == "portrait":
+			if ReloadPng.external_png(String(track.get("source", ""))):
+				var notice := Label.new()
+				notice.name = &"StoryReloadPortraitPngStatus"
+				notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				var reload := _button(_fields, "同じPNGを読み直す", func() -> void:
+					if _playing or not is_same(_current(), track):
+						notice.text = "下見を停止し、この立ち絵を選んでください。"
+						return
+					notice.text = ReloadPng.refresh(_canvas, track)
+					if notice.text.is_empty():
+						_sync_object_guide(track)
+						notice.text = "下見のPNGを読み直しました。")
+				reload.name = &"StoryReloadPortraitPng"
+				reload.tooltip_text = "外部のPNGを同じ名前で描き直したときに、停止中の作者下見だけを更新します。"
+				_fields.add_child(notice)
 	if track.kind == "audio" and not track.has("clear_audio_buffer"):
 		_source_offset_field(track, "元の音の何秒から使うか", &"StoryAudioSourceIn")
 		_build_audio_source_end()
