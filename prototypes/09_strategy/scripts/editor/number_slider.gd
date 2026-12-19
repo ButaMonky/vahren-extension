@@ -9,6 +9,9 @@ var curved := false
 var signed_value := false
 var initial: float
 var digits := -1
+# 「初期値に戻す」（↺）のボタンを出すか。出さない欄ではボタンに文字を持たせない。
+# ↺ は多くのフォントに無く、木に入るたびに代わりの字形を探して重くなる（帯の選択で欄を作り直すたびに効く）。
+var reset_button := true
 class ScaleBar extends Control:
 	var picture:Texture2D
 	func _make_custom_tooltip(text:String) -> Object:
@@ -53,8 +56,6 @@ func _ready() -> void:
 	field.focus_exited.connect(_end_edit)
 	field.text_submitted.connect(func(_s): field.release_focus.call_deferred())
 	field.gui_input.connect(_edit_key)
-	add_child(strip)
-	strip.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	strip.add_theme_constant_override("separation", 0)
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.mouse_default_cursor_shape = Control.CURSOR_HSIZE
@@ -65,7 +66,8 @@ func _ready() -> void:
 	bar.resized.connect(bar.queue_redraw)
 	for symbol in ["−", "+", "↺"]:
 		var button := Button.new()
-		button.text = symbol
+		button.text = "" if symbol == "↺" and not reset_button else symbol
+		button.visible = symbol != "↺" or reset_button
 		button.flat = true
 		button.mouse_filter = Control.MOUSE_FILTER_STOP
 		button.focus_mode = Control.FOCUS_ALL
@@ -73,6 +75,9 @@ func _ready() -> void:
 		button.tooltip_text = {"−":"減らす","+":"増やす","↺":"初期値に戻す"}[symbol]
 		strip.add_child(button)
 		button.pressed.connect(_button.bind(symbol))
+	# 部品をそろえてから木に入れる。木に入った後で1つずつ足すと、そのたびに大きさの計算が走る。
+	add_child(strip)
+	strip.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	value_changed.connect(func(_v): bar.queue_redraw())
 	changed.connect(bar.queue_redraw)
 
