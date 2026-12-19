@@ -109,3 +109,14 @@
   - 魔力の候補（needs_mp）：rules.vt.enabled が off の古いデータでは魔力が常に 0 で全員「足りない」になるため、off のときは候補にしない（今までどおり魔力の技は選ばれない）。
   - コメント：army_cure_plan の体力の判定は p->stat <= STAT_HP（魔力回復・能力強化の技は体力の治療に数えない）。resolve_classic_heal の wounded は新しい経路では使わない（一番下の今までの処理だけ）。
   - 試験：support_ai_test に5件追加（全体の体力で heal_max 尽き・heal_max 負・状態の治療で候補6人の先頭4人・単体 all・全体の魔力回復）。support_ai_test 全成功、army_tactics_test 成功、classic_battle_test は既存の召喚1件のみ失敗。Godot：check_classic_heal・check_classic_heal_stat 成功、check_determinism（cb28a9fe94cc8b20）・check_switch（cff916ab0a8e1e91）の照合値は不変、check_strategy 成功、leaked・resources still in use・SCRIPT ERROR なし。
+
+## ⑦ 突撃の駆け込み
+ふつうの戦闘の突撃（原作 0x57E1D0）に合わせて、C++ の突撃（func charge）を作り直した。新しい決まり `rules.vt.charge_dash`（既定 on）。
+- 撃つ条件は今までと同じ（溜め ≥ 技の height、目標が前）。待ち（ゲージ）の扱いも変えない。
+- 溜めの減り：h＝max(1, height)。rush > 0 なら min(溜め, rush×h)−h、そうでなければ 0（今までは height の下限が 0）。rush は撃つ回数には使わない。
+- 突撃の技そのものは弾として出さない。damage ≥ 0 で str があれば、目標へ当たりを1回すぐ与える（0x550E70。弾が当たったときと同じ処理を `ClassicRunner::hit_now` から呼ぶ。afterhit・afterdeath も働く）。
+- 撃ち手が目標へ駆け込む（0x579290、slide と同じ仕組み）。距離＝目標までの距離 ×（slide≠0 なら slide×0.01、0 なら 1.0）。速さ・遅れ・slide_stamp は今の slide と同じ（slide_speed が無ければ 4px/コマ）。
+- 次の部品（next の1つ目、無ければ next2 から乱数で1つ）：next_first があれば始めにすぐ、無ければ駆け込みのいちばん遠い所に着いた瞬間に出す。狙いは始めたときの目標の位置。予約は `ClassicSlide` の pending・pending_target・pending_aim（途中保存は版35の終わりに足した。版は上げない）。
+- off にすると今までどおり（突撃の技を rush 回撃つ）。
+- 迷って決めたこと：slide が負のときは向きを逆にして長さは絶対値（原作の符号の扱いは未確認）。滑りが道に塞がれたときも「遠い所に着いた」として次の部品を出す。
+- 試験：`core_tests/charge_dash_test.cpp`（18 件。弾が出ない・すぐ当たる・str なしは当たらない・距離×slide%・next_first あり/なし・next なし・h＝1・off・途中保存）。`tests/check_issue_1929_classic_charge.gd` は「突撃の弾が出る」前提の既存の試験を off で回し、on の動き（弾が出ない・体力がすぐ減る・技が無ければ減らない）を足した。

@@ -712,6 +712,10 @@ struct Rules {
 		//   候補が5人以上なら先頭4人を混ぜてから、届く（random_space_min 以上・range 以下）最初の1人を選ぶ。
 		//   切ると今までどおり（体力は失った量の多い順）。動き方 classic の CPU の部隊だけ（battle_classic.cpp の classic_support_applies）。
 		bool classic_support_ai = true;
+		// 突撃の駆け込み（#2425 ⑦、原作の通常戦闘 0x57E1D0・0x579290・0x550E70）：突撃の技は弾として出さず、
+		//   目標へ当たりを1回すぐ与え、撃ち手が目標へ駆け込み、次の部品（next）を出す。溜めの減りは h＝max(1, height)。
+		//   切ると今までどおり（突撃の技そのものを rush 回撃つ。battle_classic.cpp の try_classic_charge）。
+		bool charge_dash = true;
 		float army_battlemode = 100.0f, army_mode_coe = 33.0f, army_chargemode = 25.0f, army_attackmode = 100.0f;
 		float army_raidback = 50.0f;
 	} vt;
@@ -749,6 +753,11 @@ struct ClassicSlide {
 	float speed = 0;               // px/コマ
 	float delay = 0;               // 滑り始めまでのコマ
 	bool stamp = false;            // 滑った先に留まる
+	// 突撃の駆け込み（charge_dash、#2425 ⑦）：いちばん遠い所に着いた瞬間に出す次の部品（部品の番号。−1＝なし）と、
+	// その狙い（目標の兵の番号と、駆け込みを始めたときの目標の位置＝マスの座標）。途中保存は版35の終わりに足した欄。
+	int pending = -1;
+	int pending_target = -1;
+	Vec2 pending_aim;
 	bool active() const { return out > 0.0f || back > 0.0f; }
 };
 
@@ -1240,6 +1249,9 @@ private:
 	float army_strength_of(const Unit &u) const;
 	Vec2 retreat_goal(const Unit &u) const;
 	bool try_classic_charge(Unit &u, Unit &target);
+	// 突撃の駆け込みの次の部品を出す（charge_dash）。part は部品の番号、aim はマスの座標。
+	void fire_charge_next(Unit &u, int part, int target, Vec2 aim);
+	bool classic_charge_dash(Unit &u, Unit &target, const UnitType &charge, const ClassicPart &entry, Vec2 d);
 	bool classic_counts_steps(const UnitType &t) const;
 	int classic_adjacent_enemy(const Unit &u) const;
 	int classic_first_sword(const UnitType &t) const;
