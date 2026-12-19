@@ -1414,6 +1414,7 @@ private:
 	}
 	// 行動の回の自然回復（§3.2・§4）。毒・沈黙の判定の入口（状態異常は段階④で入れる。今は常に偽）。
 	void vt_regen(Unit &u);
+	void vt_recover_status_on_action(Unit &u);
 	bool vt_regen_hp_blocked(const Unit &u) const { return vt_has_status(u, VT_ST_POISON); }
 	bool vt_regen_mp_blocked(const Unit &u) const { return vt_has_status(u, VT_ST_SILENCE) || effect_ailment(u, AIL_SILENCE); }
 	// 状態異常（§5、段階④）。値が負の間は掛かっている。旧方式は常に偽。
