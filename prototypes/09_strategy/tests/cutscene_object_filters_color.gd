@@ -100,6 +100,11 @@ func _cases(label: String) -> void:
 	await _pair(label, "拡張色調補正 彩度ゲイン-100", _effect("拡張色調補正", {"filter_04_05": -100.0}),
 		_gray(LEFT_COLOR), _gray(RIGHT_COLOR))
 	await _pair(label, "拡張色調補正 何もしない", _effect("拡張色調補正"), LEFT_COLOR, RIGHT_COLOR)
+	# 1つの値への掛け方は AviUtl2 と同じ「オフセット → ゲインとリフト → ガンマ」の順。
+	# 赤 0.8：0.9 → 0.45＋(1−0.45)×0.2＝0.56 → 0.56^0.5。赤 0.2：0.3 → 0.15＋0.85×0.2＝0.32 → 0.32^0.5。
+	await _pair(label, "拡張色調補正 赤の4つを順に", _effect("拡張色調補正",
+			{"filter_04_10": -50.0, "filter_04_11": 100.0, "filter_04_12": 20.0, "filter_04_13": 10.0}),
+		Color(sqrt(0.56), 0.4, 0.2), Color(sqrt(0.32), 0.4, 0.8))
 	# 特定色域変換：橙だけを、橙から青緑への色相の差だけ回す。
 	var target := Color("#33ccb3")
 	var moved := Color.from_hsv(fposmod(LEFT_COLOR.h + target.h - LEFT_COLOR.h, 1.0), LEFT_COLOR.s, LEFT_COLOR.v)

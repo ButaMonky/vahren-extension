@@ -1,8 +1,8 @@
 // 「拡張色調補正」（AviUtl2）。輝度・彩度・色相・赤・緑・青を、ゲイン・ガンマ・リフト・オフセットで直す。
-// 各値は −100〜100（色相オフセットは度）。1つの値 v（0〜1）への掛け方：
-//   ゲイン：v ×（1＋g/100）、リフト：暗い所を持ち上げる v＋(1−v)×l/100、
-//   ガンマ：v^(2^(−γ/100))（正で明るい）、オフセット：v＋o/100。
-// 彩度は色味の大きさを最大の色味で割った 0〜1 の値に掛ける。
+// AviUtl2 本体と同じく、1つの値 v への掛け方は「オフセットを足す → ゲインとリフト → 0 未満を 0 → ガンマ」：
+//   v ＋＝ o/100、v ＝ v×g＋(1−v×g)×l（g＝1＋ゲイン/100、l＝リフト/100）、v ＝ v^(2^(−ガンマ/100))。
+// 先に色空間（YUV か OKLAB）で輝度（明るさ）と彩度（色味の大きさ）を直し、色相オフセットで向きを回す。
+// OKLAB の色味は 2.5 倍した値に掛ける。その後 赤・緑・青を直し、「飽和する」なら最後に 1 を超えた所を 1 にする。
 shader_type canvas_item;
 render_mode unshaded, blend_disabled;
 
@@ -19,36 +19,30 @@ uniform bool clamp_steps = true;
 uniform int space = 0;
 
 float grade(float v, vec4 g) {
-	v *= 1.0 + g.x / 100.0;
-	v += (1.0 - v) * g.z / 100.0;
-	if (g.y != 0.0) {
-		v = sign(v) * pow(abs(v), exp2(-g.y / 100.0));
-	}
 	v += g.w / 100.0;
-	return clamp_steps ? clamp(v, 0.0, 1.0) : v;
+	float gain = 1.0 + g.x / 100.0;
+	v = v * gain + (1.0 - v * gain) * (g.z / 100.0);
+	return pow(max(v, 0.0), exp2(-g.y / 100.0));
 }
 
 void fragment() {
 	vec4 source = texture(TEXTURE, UV);
-	if (source.a <= 0.0) {
-		COLOR = vec4(0.0);
+	if (source.a < 0.001) {
+		COLOR = source;
 	} else {
 		vec3 c = source.rgb / source.a;
-		vec3 v = to_space(c, space);
-		v.x = grade(v.x, luma_grade);
-		// 色味の最大（YUV は約 0.62、OKLAB は約 0.32）を 1 とする。
-		float full = space == 1 ? 0.32 : 0.62;
-		float amount = length(v.yz);
-		if (amount > 0.0) {
-			v.yz *= max(grade(amount / full, saturation_grade), 0.0) * full / amount;
-		}
-		v.yz = turn_chroma(v.yz, hue_offset);
-		c = from_space(v, space);
-		if (clamp_steps) {
-			c = clamp(c, vec3(0.0), vec3(1.0));
+		if (luma_grade != vec4(0.0) || saturation_grade != vec4(0.0) || hue_offset != 0.0) {
+			vec3 p = to_polar(c, space);
+			float wide = space == 1 ? 2.5 : 1.0;
+			p.x = grade(p.x, luma_grade);
+			p.y = grade(p.y * wide, saturation_grade) / wide;
+			p.z += hue_offset / 360.0;
+			c = from_polar(p, space);
 		}
 		c = vec3(grade(c.r, red_grade), grade(c.g, green_grade), grade(c.b, blue_grade));
-		c = clamp(c, vec3(0.0), vec3(1.0));
+		if (clamp_steps) {
+			c = min(c, vec3(1.0));
+		}
 		COLOR = vec4(c * source.a, source.a);
 	}
 }

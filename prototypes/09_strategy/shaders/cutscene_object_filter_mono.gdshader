@@ -1,4 +1,5 @@
-// 「単色化」（AviUtl2）。輝度を保持するときは元の明るさのまま色味だけを指定の色にする。
+// 「単色化」（AviUtl2）。YCbCr の上で、元の色を指定の色へ強さの割合だけ近づける。
+// 輝度を保持するときは輝度（Y）はそのままで、色味（Cb・Cr）だけを近づける。
 shader_type canvas_item;
 render_mode unshaded, blend_disabled;
 
@@ -10,16 +11,9 @@ uniform bool keep_luma = true;
 
 void fragment() {
 	vec4 source = texture(TEXTURE, UV);
-	if (source.a <= 0.0) {
-		COLOR = vec4(0.0);
-	} else {
-		vec3 c = source.rgb / source.a;
-		vec3 target = tint;
-		if (keep_luma) {
-			vec3 v = to_space(tint, 0);
-			target = clamp(from_space(vec3(luma(c), v.yz), 0), vec3(0.0), vec3(1.0));
-		}
-		c = mix(c, target, strength / 100.0);
-		COLOR = vec4(c * source.a, source.a);
-	}
+	// 透明度を掛けた色のまま計算する（本体と同じ）。
+	vec3 v = to_ycc(source.rgb);
+	vec3 share = vec3(keep_luma ? 0.0 : strength / 100.0, strength / 100.0, strength / 100.0);
+	v += (to_ycc(tint) * source.a - v) * share;
+	COLOR = vec4(from_ycc(v), source.a);
 }
