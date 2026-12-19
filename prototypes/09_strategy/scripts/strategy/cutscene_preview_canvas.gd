@@ -6,6 +6,11 @@ var pan := Vector2.ZERO
 var author_text_arrival: Callable
 
 
+# 編集画面本体の下見だけ。独立プレイヤーと別窓に表示を持ち替えた場合は従来どおり。
+func _main_author_native_png_color() -> bool:
+	return is_inside_tree() and get_viewport() == get_tree().root and _frame_buffer_preview()
+
+
 func _stage_view() -> Transform2D:
 	var view := super._stage_view()
 	var limit := (-view.origin).max(Vector2.ZERO)

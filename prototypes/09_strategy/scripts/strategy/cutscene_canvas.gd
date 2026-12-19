@@ -23,6 +23,7 @@ const ClipGroup := preload("res://shaders/cutscene_clip_group.gdshader")
 const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
 const ObjectFilterChain := preload("cutscene_object_filter_chain.gd")
+const DirectObjectColor := preload("res://shaders/cutscene_object_filter_color_direct.gdshader")
 const CameraLights := preload("cutscene_camera_lights.gd")
 const ObjectAlphaEffects := preload("cutscene_object_alpha_effects.gd")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
@@ -1199,6 +1200,9 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				continue
 			active[id] = true
 			var isolated := _needs_portrait_surface(frame)
+			var direct_color := _direct_single_png_color(frame) if isolated and clip_runs.is_empty() else {}
+			if not direct_color.is_empty():
+				isolated = false
 			if _portrait_outputs.has(id) and isolated != (_portrait_outputs[id].surface != null):
 				_drop_portrait_output(id)
 			if not _portrait_outputs.has(id):
@@ -1227,6 +1231,8 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 					entry.painter.queue_redraw()
 					dirty = true
 				dirty = appearance_changed or dirty
+			else:
+				dirty = _sync_direct_png_color(entry, direct_color) or dirty
 			# マスクの形や位置は元の絵を描く条件に含めない。
 			var local_time: float = 0.0
 			if _portrait_uses_clock(frame):
@@ -1363,6 +1369,51 @@ func _draw_clip_surface(id: String, base: bool, painter: Control) -> void:
 	else:
 		for frame: Dictionary in group.clips:
 			_draw_portrait(frame, view, camera, painter)
+
+
+
+# 基底の再生画面・子画面は従来の経路に残す。メイン作者の下見だけが明示する。
+func _main_author_native_png_color() -> bool:
+	return false
+
+
+# 一枚絵の色だけを変える一段は、もう一度縮小した面を読まず元のテクスチャを直接読む。
+# 範囲外の合成・順番・別画面の効果には、この経路を使わない。
+func _direct_single_png_color(frame: Dictionary) -> Dictionary:
+	if not _main_author_native_png_color() or _inside_composition or _frame_buffer_surface != null \
+			or _camera_overview != null or not _pose.get("order_is_free", false) or not _upper_runs.is_empty():
+		return {}
+	var track: Dictionary = frame.get("track", {})
+	var heading := Cuts.heading_flags(track)
+	if track.get("kind") != "portrait" or String(frame.source).get_extension().nocasecmp_to("png") != 0 \
+			or frame.blend != "normal" or not frame.get("mask", {}).is_empty() or track.has("clip_base") \
+			or frame.has("figure") or frame.has("frame_clip") or frame.has("trail_key") or frame.has("trail_fade") \
+			or frame.get("portrait_frame", {}).get("mode", "none") != "none" \
+			or not Cuts.figure_outline(frame.pose).is_empty() or heading.upper or heading.light \
+			or _group_matrix(frame) != Transform2D.IDENTITY or _camera_for(frame) != Transform2D.IDENTITY:
+		return {}
+	return ObjectFilterChain.single_authored_standard_color(frame)
+
+
+func _sync_direct_png_color(entry: Dictionary, color: Dictionary) -> bool:
+	var painter := entry.painter as Control
+	if color.is_empty():
+		if not entry.has("direct_png_color_values"):
+			return false
+		entry.erase("direct_png_color_values")
+		painter.material = null
+		return true
+	var values := ObjectFilterChain.color_values(color)
+	if entry.get("direct_png_color_values", []) == values:
+		return false
+	var material := painter.material as ShaderMaterial
+	if material == null:
+		material = ShaderMaterial.new()
+		material.shader = DirectObjectColor
+		painter.material = material
+	ObjectFilterChain.set_color_values(material, values)
+	entry.direct_png_color_values = values
+	return true
 
 
 # マスクも合成も、骨で動く部品を先に一枚へ描いてから掛ける。

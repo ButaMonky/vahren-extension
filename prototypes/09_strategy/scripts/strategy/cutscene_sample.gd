@@ -167,6 +167,7 @@ const FIGURE_FIELDS := {
 	"figure_line": ["ライン幅", 0.0, 4000.0, 1.0, 4000.0],
 }
 const Custom := preload("cutscene_custom_objects.gd")
+const CustomDraw := preload("cutscene_custom_draw.gd")
 const ScreenEffects := preload("cutscene_screen_effects.gd")
 const FRAME_SOURCE_NAMES := {
 	"frame_buffer": "フレームバッファ", "previous_object": "直前オブジェクト",
@@ -1296,6 +1297,11 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
 			continue
 		var pose := _track_pose(track, key_time)
+		if CustomDraw.is_counter(track):
+			# カウンター（カスタムオブジェクト）は、その時刻の数を文字にした文字の物として描く。
+			track = CustomDraw.counter_track(track, pose, key_time)
+			kind = "text"
+			pose = _track_pose(track, key_time)
 		var source: Variant = track.get("frame_source")
 		if kind == FRAME_CLIP and source is Dictionary and source.get("type") == "frame_buffer":
 			# 合成・制御中は従来と同じ順序にし、非表示の取込帯を深度やマスクの対象に加えない。
@@ -1353,6 +1359,19 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			if kind == FRAME_CLIP and track.has("figure"):
 				frame["figure"] = track.figure.duplicate()
 				frame["blend"] = track.get("blend", "normal")
+			elif kind == FRAME_CLIP and CustomDraw.handles(track):
+				# カスタムオブジェクト（集中線・星・雪・雨など）：図形にフィルタ効果を掛け、その絵を置いて描く。
+				var path_track := track
+				var layers := CustomDraw.prepare(track, pose, key_time, _key_horizon(track),
+					hash(str(track.get("split_group", track.id))), func(t: float) -> Vector2:
+						var past := _track_pose(path_track, t)
+						return Vector2(float(past.get("x", 0.0)), float(past.get("y", 0.0))))
+				if layers.is_empty():
+					continue
+				frame["figure"] = layers[0].figure
+				frame["blend"] = layers[0].get("blend", track.get("blend", "normal"))
+				if layers.size() > 1:
+					frame["custom_layers"] = layers.slice(1)
 			elif kind == FRAME_CLIP:
 				if not track.has("frame_clip"):
 					continue
@@ -1409,7 +1428,22 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			var items: Array = result[ARRAY_KEYS[kind]]
 			if LEGACY_KIND_RANK.has(kind):
 				result.order.append({"kind": kind, "slot": items.size(), "id": track.id})
+			var extra_layers: Array = frame.get("custom_layers", [])
+			frame.erase("custom_layers")
 			items.append(frame)
+			# カスタムオブジェクトの重ねた層（雲・水面）は、同じ物の写しとしてすぐ後ろに描く。
+			for k in extra_layers.size():
+				var layer: Dictionary = extra_layers[k]
+				var copy := frame.duplicate()
+				copy.id = "%s:層%d" % [track.id, k + 2]
+				copy.pose = frame.pose.duplicate()
+				copy.pose.merge(layer.pose, true)
+				copy.pose.object_effects = layer.effects
+				copy.figure = layer.figure
+				copy.blend = layer.get("blend", frame.blend)
+				if LEGACY_KIND_RANK.has(kind):
+					result.order.append({"kind": kind, "slot": items.size(), "id": copy.id})
+				items.append(copy)
 	for entry: Dictionary in composites:
 		_add_composite(shot, entry, groups, clock, result, cameras, camera_depths)
 	if has_followup:

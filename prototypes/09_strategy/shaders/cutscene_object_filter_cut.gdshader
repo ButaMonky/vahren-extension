@@ -33,11 +33,11 @@ void fragment() {
 		keep = all(greaterThanEqual(from, keep_min)) && all(lessThanEqual(from, keep_max)) ? 1.0 : 0.0;
 	} else if (mode == 1) {
 		float a = radians(angle);
-		// 線に直角で、角度 0 のとき上を向く向き。
+		// 線に直角で、角度 0 のとき上を向く向き。角度 0 は線の下側を消す（AviUtl2 の 雲・水面・扇型 の台本がこの向きで使う）。
 		vec2 up = vec2(sin(a), -cos(a));
 		float d = dot(q - center, up);
 		if (width == 0.0) {
-			keep = ramp(-d);
+			keep = ramp(d);
 		} else if (width > 0.0) {
 			keep = ramp(abs(d) - width * 0.5);
 		} else {

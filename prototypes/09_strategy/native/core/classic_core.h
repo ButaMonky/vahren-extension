@@ -313,6 +313,9 @@ public:
 	// 弾を出さずに効いた部品（回復など、段階3）の「次の部品」を、at（px）から出す。出した弾の数を返す。
 	int follow(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 at, Vec2 dir, int target,
 			ClassicWorld &world);
+	// 弾を出さずに、部品の当たりを victim へ今すぐ1回与える（突撃の駆け込み、原作 0x550E70）。
+	// ふつうの弾が当たったときと同じ処理（当たり・afterhit・afterdeath）を行う。damage < 0 か str が無ければ何もしない。
+	void hit_now(const ClassicBook &book, int part, int skill, int owner, int team, int victim, ClassicWorld &world);
 
 private:
 	int spawn_part(const ClassicBook &book, int part, int skill, int owner, int team, int cast_id, Vec2 origin,
