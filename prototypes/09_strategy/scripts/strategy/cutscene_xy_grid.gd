@@ -84,6 +84,7 @@ func settings(board: Control) -> void:
 			field.text = ",".join(initial[key].map(func(n): return str(n)))
 		fields[key] = field
 		box.add_child(field)
+		dialog.register_text_enter(field)
 	add_child(dialog)
 	dialog.confirmed.connect(_apply.bind(board, dialog, fields, board.shot, initial))
 	dialog.visibility_changed.connect(func():
