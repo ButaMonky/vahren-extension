@@ -72,8 +72,9 @@ static func items(canvas: Canvas, shot: Dictionary, lock_with_layer := true) -> 
 		art.world = world
 		art.anchor = world * xy
 		_standard(art, band.kind, p)
+		# AviUtl2 2.1.21a の画面では図形も中心に R16 の中空円が出るので、種類で分けない。
 		# group_transform にはテキスト自身の変形も入るので、親制御の帯の有無で限定する。
-		art.xyz_simple_rotation = band.kind == "text" and not has_parent_controls \
+		art.xyz_simple_rotation = not has_parent_controls \
 			and canvas._camera_overview == null and camera.is_equal_approx(Transform2D.IDENTITY) \
 			and is_zero_approx(float(art.get("rotation", 0.0)))
 		result.append(art)
@@ -117,8 +118,15 @@ static func _depth_point(point: Vector2, z: float) -> Vector2:
 
 
 # 選んだ物の、X・Y が中間点で動く区間の道筋（AviUtl2 の移動軌跡）。
-# 1フレームごとの中心座標の点を、今のカメラと舞台の向きで画面へ写す。
+# 線は1フレームごとの中心座標の点を結び、今のカメラと舞台の向きで画面へ写す。
+# 線の上の点（path_dots）は、帯の長さを16に分けたフレーム数ごと（AviUtl2 2.1.21a の画面で
+# 4.73秒の帯に17点。30fps の141フレームを9フレームごとに数えた数と合う。決まりは推定）。
+# 区間の点（path_points）は X・Y のキーの時刻をまとめたもの。AviUtl2 の中間点に当たり、
+# 今いる区間の開始・終了と、ほかの中間点の枠を出すのに使う。
 # 中間点の無い物や、X・Y が動かない物は空を返す。
+const PATH_DOT_INTERVALS := 16
+
+
 static func move_path(shot: Dictionary, item: Dictionary, fps := 60.0, limit := 1200) -> Dictionary:
 	var track: Dictionary = {}
 	for row: Dictionary in shot.get("tracks", []):
@@ -127,16 +135,12 @@ static func move_path(shot: Dictionary, item: Dictionary, fps := 60.0, limit := 
 			break
 	if track.is_empty() or not item.has("world"):
 		return {}
-	var keys: Dictionary = track.get("keys", {})
-	var times := {}
-	for prop: String in ["x", "y"]:
-		for key: Array in keys.get(prop, []):
-			times[float(key[0])] = true
-	if times.size() < 2:
-		return {}
-	var origin := Cuts.key_origin(track)
 	var start := float(track.get("start", 0.0))
 	var end := maxf(start, float(track.get("end", start)))
+	var origin := Cuts.key_origin(track)
+	var ordered := section_times(track)
+	if ordered.size() < 2:
+		return {}
 	var steps := maxi(1, ceili((end - start) * fps))
 	var stride := maxi(1, ceili(float(steps) / float(limit)))
 	var world: Transform2D = item.world
@@ -147,14 +151,51 @@ static func move_path(shot: Dictionary, item: Dictionary, fps := 60.0, limit := 
 		points.append(world * _path_point(track, kind, at - origin))
 		if step >= steps:
 			break
+	var dots := PackedVector2Array()
+	var dot_stride := maxi(1, ceili(float(steps) / float(PATH_DOT_INTERVALS)))
+	for step in range(0, steps, dot_stride):
+		dots.append(world * _path_point(track, kind, start + float(step) / fps - origin))
+	dots.append(points[-1])
 	var sections := PackedVector2Array()
-	var ordered: Array = times.keys()
-	ordered.sort()
+	var marks := PackedVector2Array()
+	var key_times := PackedFloat64Array()
+	var shown := PackedByteArray()
 	for at: float in ordered:
+		var point := world * _path_point(track, kind, at)
+		marks.append(point)
+		key_times.append(at)
 		var when := origin + at
+		# 分割で帯の外に残ったキーも区間の決まりには使い、枠は帯の中の分だけ出す。
+		shown.append(1 if when >= start - 0.0005 and when <= end + 0.0005 else 0)
 		if when > start and when < end:
-			sections.append(world * _path_point(track, kind, at))
-	return {"path": points, "path_start": points[0], "path_end": points[-1], "path_sections": sections}
+			sections.append(point)
+	return {"path": points, "path_start": points[0], "path_end": points[-1], "path_sections": sections,
+		"path_dots": dots, "path_points": marks, "path_key_times": key_times, "path_shown": shown,
+		"path_origin": origin}
+
+
+# X・Y のキーの時刻（曲線の基準点からの秒）を並べたもの。分割前の補間を残す帯の外のキーも含める。
+static func section_times(track: Dictionary) -> Array[float]:
+	var times := {}
+	var keys: Dictionary = track.get("keys", {})
+	for prop: String in ["x", "y"]:
+		for key: Array in keys.get(prop, []):
+			times[snappedf(float(key[0]), 0.000001)] = true
+	var ordered: Array[float] = []
+	for at: float in times.keys():
+		ordered.append(at)
+	ordered.sort()
+	return ordered
+
+
+# 今の時刻（曲線の基準点からの秒）がどの区間にあるか。中間点ちょうどでは右の区間、最後は最終区間。
+static func section_index(times: Array, at: float, slack := 0.0005) -> int:
+	if times.size() < 2:
+		return 0
+	var left := 0
+	while left + 2 < times.size() and float(times[left + 1]) <= at + slack:
+		left += 1
+	return left
 
 
 static func _path_point(track: Dictionary, kind: String, key_time: float) -> Vector2:

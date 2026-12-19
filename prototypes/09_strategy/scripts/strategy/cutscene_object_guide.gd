@@ -5,9 +5,12 @@
 #   頂点の Alt＋ドラッグ＝Z軸回転、本体の Ctrl＋Alt＋ドラッグ＝中心座標、
 #   中央の回転アンカー＝X/Y軸回転（Alt で Z軸回転）、Alt＋ダブルクリック＝正面に向ける、
 #   Shift＋ドラッグ＝吸着。囲んで選ぶ・重なりを奥へ選ぶ・端への吸着はこの作品で足した便利な所。
+#   移動の見た目と操作は 2.1.21a の画面に合わせる：区間の開始（緑）・終了（赤）・ほかの中間点（灰）の
+#   破線の枠、頂点の中空の丸、太さ2pxの軌跡と点。枠のドラッグでその中間点の X・Y を動かす。
 extends Control
 
 const CommonOps := preload("cutscene_common_ops.gd")
+const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const OVERLAP_PICK_HINT := "重なった絵は、同じ場所をもう一度クリックすると、奥の絵を順に選べます。"
 
 signal selection_changed(ids: PackedStringArray, primary: String)
@@ -31,6 +34,12 @@ const HANDLE_X_HOVER := Color("ffa0a0")
 const HANDLE_Y_HOVER := Color("70b070")
 const HANDLE_Z_HOVER := Color("a0a0ff")
 const ANCHOR_POINT_SIZE := 8.0
+# AviUtl2 2.1.21a の画面（等倍表示）から測った大きさ。頂点は直径13pxほどの中空円、
+# 軌跡は太さ2pxの線と直径6pxほどの点、区間の枠は4px刻みほどの破線。
+const CORNER_RADIUS := 6.5
+const PATH_LINE_WIDTH := 2.0
+const PATH_DOT_RADIUS := 3.0
+const DASH_LENGTH := 3.7
 # 単独テキストの通常輪と円盤の当たりは、頂点や複数選択の寸法と共有しない。
 const SIMPLE_ROTATION_DRAW_RADIUS := 16.0
 const SIMPLE_ROTATION_HIT_RADIUS := 16.0
@@ -238,14 +247,14 @@ func _get_cursor_shape(point: Vector2) -> CursorShape:
 		return CURSOR_FDIAGSIZE if int(anchor.index) % 2 == 0 else CURSOR_BDIAGSIZE
 	if anchor.get("part") == "rotate":
 		return CURSOR_CROSS
-	return CURSOR_MOVE if not hit_test(point).is_empty() else CURSOR_ARROW
+	return CURSOR_MOVE if not hit_test(point).is_empty() or not _section_at(point).is_empty() else CURSOR_ARROW
 
 
 func _ready() -> void:
 	focus_mode = Control.FOCUS_CLICK
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
-	tooltip_text = "ドラッグで移動、頂点で拡大。Alt＋ドラッグで拡大、頂点の Alt＋ドラッグでZ軸回転、" \
+	tooltip_text = "ドラッグで移動（区間の開始フレームなら開始の値、ほかは終了の値）。区間の枠（緑・赤・灰の破線）のドラッグでその中間点の位置。頂点で拡大。Alt＋ドラッグで拡大、頂点の Alt＋ドラッグでZ軸回転、" \
 		+ "Ctrl＋Alt＋ドラッグで中心座標。中央の回転アンカーで縦横の軸回転（Altで奥行きの軸）、" \
 		+ "Alt＋ダブルクリックで正面に向ける。Shift＋ドラッグで吸着。矢印で1px、Shift＋矢印で10px。" \
 		+ "\n" + OVERLAP_PICK_HINT
@@ -311,7 +320,17 @@ func _press(event: InputEventMouseButton) -> void:
 			_drag = {"mode": "turn" if event.alt_pressed else "tilt", "anchor": anchor}
 	else:
 		var hits := hit_test(event.position)
-		if hits.is_empty():
+		var on_selected := false
+		for id in hits:
+			on_selected = on_selected or selected.has(id)
+		var box := {}
+		if not on_selected:
+			box = _section_at(event.position, true) if not hits.is_empty() else _section_at(event.position)
+		if not box.is_empty():
+			# 区間の枠（AviUtl2 の緑・赤・白の破線）をつかむと、その中間点の X・Y を動かす。
+			_drag = {"mode": "section", "box": box}
+			target = _item(box.id)
+		elif hits.is_empty():
 			_drag = {"mode": "marquee", "add": event.ctrl_pressed, "cursor": event.position}
 		else:
 			var closest := hits[0]
@@ -350,6 +369,11 @@ func _press(event: InputEventMouseButton) -> void:
 	_drag["editing"] = false
 	if _drag.mode == "move":
 		_drag["preview_time"] = preview_time
+		# 吸着は押した時点の枠で見る（動かした後の枠に量を足すと二重になる）。
+		var moving: Array[Dictionary] = []
+		for item in group:
+			moving.append({"quad": moving_quad(item)})
+		_drag["moving"] = moving
 	queue_redraw()
 
 
@@ -369,7 +393,8 @@ func _face_front(point: Vector2) -> bool:
 			if item.has(prop):
 				values[prop] = 0.0
 		if not values.is_empty():
-			changes.append({"id": item.id, "values": values})
+			# 正面に向けるのは決まった値なので、区間の値に動かした量を足さず、そのまま書く。
+			changes.append({"id": item.id, "values": values, "absolute": true})
 	_drag.clear()
 	if changes.is_empty():
 		return true
@@ -412,11 +437,18 @@ func _drag_to(event: InputEventMouse) -> void:
 	_snap_lines = Vector2.INF
 	match String(_drag.mode):
 		"move":
+			# 区間の途中では終了の値（赤の枠）がマウスに付いて動くので、吸着もその枠で見る。
 			if snap_enabled or snap:
-				delta = _snap_move(group, delta)
+				delta = _snap_move(_drag.moving, delta)
 			for item in group:
 				var position: Vector2 = item.position + _to_stage(item, delta)
 				changes.append({"id": item.id, "values": {"x": position.x, "y": position.y}})
+		"section":
+			var box: Dictionary = _drag.box
+			if snap_enabled or snap:
+				delta = _snap_move([{"quad": box.quad}], delta)
+			var shift := _to_stage(target, delta)
+			changes.append({"id": target.id, "section_time": float(box.time), "shift": {"x": shift.x, "y": shift.y}})
 		"center":
 			# 物の見た目をマウスに付いて動かし、変わるのは中心X・中心Yだけ（位置の X・Y はそのまま）。
 			if snap_enabled or snap:
@@ -458,7 +490,7 @@ func _drag_to(event: InputEventMouse) -> void:
 			angle = _snapped_degrees(float(target.get("rotation", 0.0)), angle, snap)
 			for item in group:
 				if item.has("rotation"):
-					changes.append({"id": item.id, "values": {"rotation": float(item.rotation) + angle}})
+					changes.append({"id": item.id, "values": {"rotation": float(item.rotation) + angle}, "snap": snap})
 		"tilt":
 			# 横へ引くと縦の軸（Y軸）、縦へ引くと横の軸（X軸）で回す。向きは実機で未確認。
 			var turn_y := _snapped_degrees(float(target.get("rotation_y", 0.0)), screen.x * TILT_DEGREES_PER_PIXEL, snap)
@@ -466,7 +498,7 @@ func _drag_to(event: InputEventMouse) -> void:
 			for item in group:
 				if item.has("rotation_x"):
 					changes.append({"id": item.id, "values": {"rotation_x": float(item.rotation_x) + turn_x,
-						"rotation_y": float(item.rotation_y) + turn_y}})
+						"rotation_y": float(item.rotation_y) + turn_y}, "snap": snap})
 	values_changed.emit(changes)
 	queue_redraw()
 
@@ -510,6 +542,9 @@ func _release(point: Vector2) -> void:
 	elif _drag.mode == "move" and not _drag.editing:
 		var id: String = _drag.click_id
 		selection_changed.emit(PackedStringArray([id]), id)
+	elif _drag.mode == "section" and not _drag.editing:
+		# 枠の中を押しただけなら、空き場所のクリックと同じく選択を外す。
+		selection_changed.emit(PackedStringArray(), "")
 	_last_click = Vector2.INF if _drag.editing else point
 	finish_gesture()
 
@@ -573,21 +608,25 @@ func _draw() -> void:
 	var line := 1.0 / _pixel_scale()
 	var half := ANCHOR_POINT_SIZE * 0.5 / _pixel_scale()
 	for item in group:
-		_draw_move_path(item, line, half)
+		_draw_move_path(item, line)
+	# 選んだ物の枠は AviUtl2 と同じ破線。動く物は区間の開始（緑）・終了（赤）・ほかの中間点（灰）の位置に、
+	# 動かない物は今の位置に開始の色で出す。
 	for item in group:
-		var outline: PackedVector2Array = item.quad.duplicate()
-		outline.append(outline[0])
-		_edged_polyline(outline, ANCHOR_LINE, line)
+		var boxes := section_boxes(item.id)
+		if boxes.is_empty():
+			_dashed_outline(item.quad, ANCHOR_IN, line)
+		for box: Dictionary in boxes:
+			_dashed_outline(box.quad, box.color, line)
 	var dragged: Dictionary = _drag.get("anchor", {})
 	for item in group:
 		var points := handle_points(item.id)
 		var quad: PackedVector2Array = points.get("vertices", PackedVector2Array())
 		for corner in quad.size():
 			var here := {"id": item.id, "part": "vertex", "index": corner}
-			var fill := ANCHOR_SELECT if dragged == here else ANCHOR
-			_anchor_box(quad[corner], half, fill, line)
+			var stroke := ANCHOR_SELECT if dragged == here else ANCHOR
+			_anchor_circle(quad[corner], line, stroke)
 			if _hover == here and dragged.is_empty():
-				draw_rect(Rect2(quad[corner] - Vector2.ONE * half, Vector2.ONE * half * 2.0), ANCHOR_HOVER)
+				draw_circle(quad[corner], CORNER_RADIUS * line, ANCHOR_HOVER)
 		var simple_rotation := points.has("rotate") and _uses_simple_rotation(item, group.size() == 1)
 		# 従来輪は手前。新しい投影輪は中心を通るので、十字を後で描いて隠さない。
 		if show_center and group.size() == 1 and not simple_rotation:
@@ -617,12 +656,6 @@ func _draw() -> void:
 func _edged_polyline(points: PackedVector2Array, color: Color, line: float) -> void:
 	draw_polyline(points, ANCHOR_EDGE, line * 3.0)
 	draw_polyline(points, color, line)
-
-
-# アンカーの四角（AnchorPointSize 四方）。中を色で塗り、縁は AnchorEdge。
-func _anchor_box(point: Vector2, half: float, fill: Color, line: float) -> void:
-	draw_rect(Rect2(point - Vector2.ONE * (half + line), Vector2.ONE * (half + line) * 2.0), ANCHOR_EDGE)
-	draw_rect(Rect2(point - Vector2.ONE * half, Vector2.ONE * half * 2.0), fill)
 
 
 # 通常の中心点は、従来の色で支点を通る十字と中空円を描く。
@@ -693,23 +726,101 @@ func _rotation_anchor(point: Vector2, id: String, line: float) -> void:
 		draw_polyline(shape, ring[2] if hovered and ring[3] else ring[1], line)
 
 
-# 移動軌跡：線は AnchorLine、1フレームごとの点は Anchor、開始は AnchorIn、終了は AnchorOut、
-# 途中の中間点は Anchor の四角（どこにどの色を使うかは推定）。
-func _draw_move_path(item: Dictionary, line: float, half: float) -> void:
+# 移動軌跡（AviUtl2 2.1.21a の画面に合わせる）：線は AnchorLine の太さ2px、
+# 線の上の点は Anchor の丸（帯を16に分けたフレームごと。ObjectGeometry.move_path）。
+func _draw_move_path(item: Dictionary, line: float) -> void:
 	var path: PackedVector2Array = item.get("path", PackedVector2Array())
 	if path.size() < 2:
 		return
-	var offset := Vector2.ZERO
-	if section_anchor_at_center:
-		offset = _center(item.quad) - _pivot(item)
+	var offset := _section_offset(item)
 	var shown := path.duplicate()
 	for i in shown.size():
 		shown[i] += offset
-	_edged_polyline(shown, ANCHOR_LINE, line)
+	draw_polyline(shown, ANCHOR_EDGE, (PATH_LINE_WIDTH + 2.0) * line, true)
+	draw_polyline(shown, ANCHOR_LINE, PATH_LINE_WIDTH * line, true)
 	if show_move_points:
-		for point in shown:
-			draw_rect(Rect2(point - Vector2.ONE * line, Vector2.ONE * line * 2.0), ANCHOR)
-	for point: Vector2 in item.get("path_sections", PackedVector2Array()):
-		_anchor_box(point + offset, half * 0.75, ANCHOR, line)
-	_anchor_box(item.path_end + offset, half * 0.75, ANCHOR_OUT, line)
-	_anchor_box(item.path_start + offset, half * 0.75, ANCHOR_IN, line)
+		for point: Vector2 in item.get("path_dots", PackedVector2Array()):
+			draw_circle(point + offset, (PATH_DOT_RADIUS + 1.0) * line, ANCHOR_EDGE, true, -1.0, true)
+			draw_circle(point + offset, PATH_DOT_RADIUS * line, ANCHOR, true, -1.0, true)
+
+
+# 区間のアンカー表示をオブジェクトの中心位置にするときは、軌跡と枠を操作枠の中央へずらす。
+func _section_offset(item: Dictionary) -> Vector2:
+	return _center(item.quad) - _pivot(item) if section_anchor_at_center else Vector2.ZERO
+
+
+# 選んだ物の中間点ごとの枠。今いる区間の開始は AnchorIn（緑）、終了は AnchorOut（赤）、ほかは Anchor。
+# 枠の形は今の操作枠を、その中間点の中心座標の点まで平行に動かしたもの。後ろほど手前に描く。
+func section_boxes(id: String) -> Array[Dictionary]:
+	var boxes: Array[Dictionary] = []
+	var item := _item(id)
+	if item.is_empty() or not selected.has(id):
+		return boxes
+	var points: PackedVector2Array = item.get("path_points", PackedVector2Array())
+	var times: PackedFloat64Array = item.get("path_key_times", PackedFloat64Array())
+	if points.size() < 2 or points.size() != times.size():
+		return boxes
+	var now := preview_time - float(item.get("path_origin", 0.0))
+	var left := ObjectGeometry.section_index(Array(times), now, 0.5 / 60.0)
+	var order: Array[int] = []
+	for i in points.size():
+		if i != left and i != left + 1:
+			order.append(i)
+	order.append_array([left + 1, left])
+	var shown: PackedByteArray = item.get("path_shown", PackedByteArray())
+	for i in order:
+		if i < shown.size() and shown[i] == 0:
+			continue
+		var quad: PackedVector2Array = item.quad.duplicate()
+		for corner in quad.size():
+			quad[corner] += points[i] - _pivot(item)
+		var color := ANCHOR_IN if i == left else (ANCHOR_OUT if i == left + 1 else ANCHOR)
+		boxes.append({"id": id, "index": i, "time": times[i], "quad": quad, "color": color})
+	return boxes
+
+
+# 本体のドラッグでマウスに付いて動く枠。動く物は今いる区間の開始フレームなら緑、ほかは赤の枠。
+func moving_quad(item: Dictionary) -> PackedVector2Array:
+	var times: PackedFloat64Array = item.get("path_key_times", PackedFloat64Array())
+	if times.size() < 2:
+		return item.quad
+	var now := preview_time - float(item.get("path_origin", 0.0))
+	var left := ObjectGeometry.section_index(Array(times), now, 0.5 / 60.0)
+	var index := left if now - times[left] <= 0.5 / 60.0 else left + 1
+	for box: Dictionary in section_boxes(item.id):
+		if box.index == index:
+			return box.quad
+	return item.quad
+
+
+# 押した所にある区間の枠。手前に描いた枠（今の区間の開始→終了→ほか）を先に見る。
+# on_line：破線の近く（4px）だけを見る。枠の中は、ほかの物の本体が無い所だけでつかむ。
+func _section_at(point: Vector2, on_line := false) -> Dictionary:
+	var group := _group()
+	var reach := 4.0 / _pixel_scale()
+	for g in range(group.size() - 1, -1, -1):
+		var boxes := section_boxes(group[g].id)
+		for b in range(boxes.size() - 1, -1, -1):
+			var quad: PackedVector2Array = boxes[b].quad
+			if not on_line and Geometry2D.is_point_in_polygon(point, quad):
+				return boxes[b]
+			if on_line:
+				for corner in quad.size():
+					var nearest := Geometry2D.get_closest_point_to_segment(point, quad[corner], quad[(corner + 1) % quad.size()])
+					if point.distance_to(nearest) <= reach:
+						return boxes[b]
+	return {}
+
+
+func _dashed_outline(quad: PackedVector2Array, color: Color, line: float) -> void:
+	for corner in quad.size():
+		var from := quad[corner]
+		var to := quad[(corner + 1) % quad.size()]
+		draw_dashed_line(from, to, ANCHOR_EDGE, line * 3.0, DASH_LENGTH * line, false)
+		draw_dashed_line(from, to, color, line, DASH_LENGTH * line, false)
+
+
+# 頂点の拡大縮小アンカー：AviUtl2 の画面と同じ中空の丸。
+func _anchor_circle(point: Vector2, line: float, stroke: Color) -> void:
+	draw_arc(point, CORNER_RADIUS * line, 0.0, TAU, 33, ANCHOR_EDGE, line * 3.0, true)
+	draw_arc(point, CORNER_RADIUS * line, 0.0, TAU, 33, stroke, line * 1.2, true)
