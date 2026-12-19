@@ -207,6 +207,7 @@ struct Battle::ClassicBridge : ClassicWorld {
 		e.value = dmg;
 		e.cast_profile = -1;
 		b.events.push_back(e);
+		const auto flash_event_index = b.events.size();
 		if (part.flash_hit) {   // 当たった相手の所の光（#1983、原作 0x551177 → 0x576F10）
 			Event f;
 			f.type = EV_CLASSIC_FLASH;
@@ -217,6 +218,9 @@ struct Battle::ClassicBridge : ClassicWorld {
 		}
 		if (o.hp <= 0.0f && o.alive) {
 			b.kill(o);
+			// Remove only the flash for this lethal contact, not earlier flashes in this tick.
+			// kill() may append death/child-death events, so preserve their order.
+			if (!o.alive && part.flash_hit) b.events.erase(b.events.begin() + flash_event_index);
 			return !o.alive;
 		}
 		// 状態異常（#1894）：倒れなかった相手だけ。原作はダメージの処理の後段で掛けてから吹き飛ばす。
