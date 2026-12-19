@@ -180,6 +180,7 @@ func _ready() -> void:
 	_nodes.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_nodes.item_selected.connect(select_node)
 	nav.add_child(_nodes)
+	_button(nav, "場面を検索…", _open_scene_finder).name = &"StoryFindSceneOpen"
 	var create := HBoxContainer.new()
 	nav.add_child(create)
 	_new_kind = OptionButton.new()
@@ -312,6 +313,94 @@ func _fill_node_list() -> void:
 	if node_index >= 0:
 		_nodes.select(node_index)
 	_update_scene_route_note()
+
+
+# 今開いている作品の場面だけを検索する。選ぶまで編集対象は変えない。
+func _open_scene_finder() -> void:
+	if get_node_or_null(^"StoryFindSceneDialog") != null:
+		return
+	var source := scenario
+	var dialog := ConfirmationDialog.new()
+	dialog.name = &"StoryFindSceneDialog"
+	dialog.title = "場面を検索"
+	dialog.ok_button_text = "この場面を開く"
+	dialog.cancel_button_text = "キャンセル"
+	dialog.dialog_hide_on_ok = false
+	var body := VBoxContainer.new()
+	dialog.add_child(body)
+	var query := LineEdit.new()
+	query.name = &"StoryFindSceneQuery"
+	query.placeholder_text = "イベント・場面の名前または ID"
+	body.add_child(query)
+	var results := ItemList.new()
+	results.name = &"StoryFindSceneResults"
+	results.custom_minimum_size = Vector2(560, 240)
+	results.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(results)
+	var status := _label(body, "", 14)
+	status.name = &"StoryFindSceneHint"
+	var fill := func(_text: String) -> void:
+		var term := query.text.strip_edges().to_lower()
+		results.clear()
+		for event: Dictionary in source.get("events", []):
+			var event_id := String(event.id)
+			var event_name := String(event.get("name", event_id))
+			for node: Dictionary in event.get("nodes", []):
+				var scene_id := String(node.id)
+				var scene_name := String(node.get("title", scene_id))
+				if not term.is_empty() and not [event_name, event_id, scene_name, scene_id].any(
+						func(value: String) -> bool: return value.to_lower().contains(term)):
+					continue
+				var line := "%s [%s] ／ %s [%s]" % [event_name, event_id, scene_name, scene_id]
+				results.add_item(line)
+				var index := results.item_count - 1
+				results.set_item_metadata(index, {"event": event_id, "scene": scene_id})
+				results.set_item_tooltip(index, line)
+		var found := results.item_count > 0
+		dialog.get_ok_button().disabled = not found
+		status.text = "%d件の場面" % results.item_count if found else "該当する場面はありません。"
+		if found:
+			results.select(0)
+	var open_selected := func() -> void:
+		var picked := results.get_selected_items()
+		if picked.is_empty():
+			return
+		var target: Dictionary = results.get_item_metadata(picked[0])
+		var index := _scene_finder_indices(target) if is_same(source, scenario) else Vector2i(-1, -1)
+		if index.x < 0:
+			status.text = "場面が見つかりません。閉じて検索し直してください。"
+			return
+		dialog.hide()
+		dialog.queue_free()
+		select_event(index.x, index.y)
+	query.text_changed.connect(fill)
+	query.text_submitted.connect(func(_text: String) -> void: open_selected.call())
+	query.gui_input.connect(func(event: InputEvent) -> void:
+		if event.is_action_pressed("ui_down") and results.item_count > 0:
+			query.accept_event()
+			results.grab_focus())
+	results.item_activated.connect(func(_index: int) -> void: open_selected.call())
+	dialog.confirmed.connect(open_selected)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	fill.call("")
+	dialog.popup_centered(Vector2i(640, 375))
+	query.grab_focus.call_deferred()
+
+
+# 一覧に表示した時の行番号に頼らず、確定時点の作品で両方の ID を探す。
+func _scene_finder_indices(target: Dictionary) -> Vector2i:
+	var events: Array = scenario.get("events", [])
+	for ei in events.size():
+		var event: Dictionary = events[ei]
+		if event.id != target.get("event"):
+			continue
+		var nodes: Array = event.get("nodes", [])
+		for ni in nodes.size():
+			if nodes[ni].id == target.get("scene"):
+				return Vector2i(ei, ni)
+		break
+	return Vector2i(-1, -1)
 
 
 # #1167：最初の場面からたどれない場面の説明。前の場面からのつながりがあるか、演出の部品として使われているかで言い分ける。
