@@ -190,3 +190,43 @@ vec4 au2_blend(vec4 s, vec4 d, int mode) {
 vec4 au2_atop(vec4 s, vec4 d) {
 	return vec4(s.rgb * d.a + d.rgb * (1.0 - s.a), d.a);
 }
+
+// AviUtl2 の色調補正・拡張色調補正が色相・輝度・彩度を直すときの色空間。
+// 0（YUV）：x が輝度 Y、y が色味の大きさ C（Cb・Cr の長さ）、z が色味の向き（周＝0〜1 で 1 周）。
+// 1（OKLAB）：x が明るさ L、y が色味の大きさ C、z が向き（周）。sRGB は先に 0 未満を 0 にしてから直線の光へ戻す。
+vec3 to_polar(vec3 c, int which) {
+	vec3 v;
+	if (which == 1) {
+		vec3 lab = to_space(max(c, vec3(0.0)), 1);
+		v = vec3(lab.x, lab.y, lab.z);
+	} else {
+		float cb = dot(c, vec3(-0.169, -0.331, 0.5));
+		float cr = dot(c, vec3(0.5, -0.419, -0.081));
+		v = vec3(dot(c, vec3(0.299, 0.587, 0.114)), cb, cr);
+	}
+	float size = length(v.yz);
+	float turn = size > 0.0 ? atan(v.z, v.y) / (2.0 * PI) : 0.0;
+	return vec3(v.x, size, turn);
+}
+
+// to_polar の逆。色味の大きさは YUV では max(Y, 0) まで、OKLAB では 2L と 0.4 までに抑える。
+vec3 from_polar(vec3 p, int which) {
+	float angle = p.z * 2.0 * PI;
+	if (which == 1) {
+		float size = min(p.y, min(2.0 * p.x, 0.4));
+		return from_space(vec3(p.x, size * cos(angle), size * sin(angle)), 1);
+	}
+	float size = min(p.y, max(p.x, 0.0));
+	float cb = size * cos(angle);
+	float cr = size * sin(angle);
+	return vec3(p.x + 1.402 * cr, p.x - 0.344 * cb - 0.714 * cr, p.x + 1.772 * cb);
+}
+
+// AviUtl2 が色の効果で使う YCbCr（x が輝度、y が Cb、z が Cr）。
+vec3 to_ycc(vec3 c) {
+	return vec3(dot(c, vec3(0.299, 0.587, 0.114)), dot(c, vec3(-0.169, -0.331, 0.5)), dot(c, vec3(0.5, -0.419, -0.081)));
+}
+
+vec3 from_ycc(vec3 v) {
+	return vec3(v.x + 1.402 * v.z, v.x - 0.344 * v.y - 0.714 * v.z, v.x + 1.772 * v.y);
+}
