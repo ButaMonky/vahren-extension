@@ -1369,7 +1369,7 @@ private:
 	bool can_aim_at(const Unit &source, Vec2 point, int profile = -1) const;
 	bool beam_reaches(const Unit &source, const UnitType &type, Vec2 point, float radius) const;
 	void start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int profile = -1);
-	void update_unit(Unit &u, const SkillCastGate &casts);
+	void update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *locked_support = nullptr);
 	void resolve_fixed_strike(Unit &u);
 	void advance_lunge(Unit &u, const FixedStrike &def);
 	bool lunge_path_open(const Unit &u, Vec2 goal) const;
@@ -1475,11 +1475,11 @@ private:
 	void advance_arc_shots();
 	void resolve_area_impact(Unit &source, int profile, Vec2 center, float radius);
 	void advance_ground_fields();
-	void resolve_ally_heals(const SkillCastGate &casts);
+	void resolve_ally_heals(const SkillCastGate &casts, const std::vector<int> &locked_support = {});
 	// #1792：target の欄を書いた回復の技。選んだ人のうち傷のある人を回復する。回復できたら真。
 	bool resolve_target_heal(Unit &caster, int profile, const UnitType &type, const ScriptedCast *order,
 			const SkillCastGate &casts);
-	void resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHandler *picks);
+	void resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHandler *picks, const std::vector<int> &locked_support = {});
 	// この技の状態をまだかけられる（かかっていない・重ねの上限未満・耐性で防がれない）か。
 	bool buff_missing(const Unit &u, const AllyBuffDef &buff) const;
 	bool target_role_ok(const Unit &u, int roles) const;

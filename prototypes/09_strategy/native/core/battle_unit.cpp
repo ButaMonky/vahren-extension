@@ -255,7 +255,7 @@ void Battle::confused_move_and_strike(Unit &u, Unit &ally, const UnitType &t) {
 	}
 }
 
-void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
+void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *locked_support) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
 	// 新方式：麻痺・石化の間は行動しない。ゲージも足さず、動かず、技も選ばない（§5、段階④）。
@@ -266,6 +266,8 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 				rules.vt.status_recover_action > 0.0f && !u.fixed &&
 				(vt_has_status(u, VT_ST_PARALYSIS) || vt_has_status(u, VT_ST_STONE)) &&
 				!effect_ailment(u, AIL_STUN)) {
+			// この刻み後半の支援段階にも、行動を止めたことを渡す。解除した刻みも同じ。
+			if (locked_support) locked_support->push_back(u.id);
 			const float add = unit_stat(u, t, STAT_SPEED) * classic_frames_per_tick() / std::max(0.01f, u.m_cooldown);
 			u.vt_action_gauge = std::min(rules.vt.action_border, u.vt_action_gauge + add);
 			if (vt_border_reached(u.vt_action_gauge)) {
