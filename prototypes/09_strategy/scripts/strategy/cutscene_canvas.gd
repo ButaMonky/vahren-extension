@@ -23,6 +23,7 @@ const ClipGroup := preload("res://shaders/cutscene_clip_group.gdshader")
 const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
 const ObjectFilterChain := preload("cutscene_object_filter_chain.gd")
+const CameraLights := preload("cutscene_camera_lights.gd")
 const ObjectAlphaEffects := preload("cutscene_object_alpha_effects.gd")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FRAME := Cuts.STAGE_SIZE
@@ -1248,6 +1249,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 		if not active.has(id):
 			_drop_portrait_output(id)
 			dirty = true
+	dirty = _sync_light_shadows(resolution) or dirty
 	for id: String in _clip_groups.keys():
 		if not active_groups.has(id):
 			var group: Dictionary = _clip_groups[id]
@@ -1577,6 +1579,41 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 		layer.texture = chain.output
 		rebuilt = true
 	return rebuilt
+
+
+# カメラ制御の光源の影：光を当てる段のある物ごとに、同じカメラ制御の他の光を当てる物を「影を落とす物」として渡す。
+func _sync_light_shadows(resolution: Vector2i) -> bool:
+	var lit := []
+	for id: Variant in _portrait_outputs:
+		var entry: Dictionary = _portrait_outputs[id]
+		if entry.get("filters") == null or entry.get("surface") == null or not entry.has("frame"):
+			continue
+		var item := CameraLights.item_of(ObjectFilterChain.effects(entry.frame))
+		if not item.is_empty():
+			lit.append({"entry": entry, "item": item})
+	var changed := false
+	var to_uv := Transform2D(Vector2(1.0 / maxf(resolution.x, 1.0), 0.0), Vector2(0.0, 1.0 / maxf(resolution.y, 1.0)), Vector2.ZERO)
+	for receiver: Dictionary in lit:
+		var list := []
+		var redraw := false
+		if CameraLights.casts_shadow(receiver.item):
+			for caster: Dictionary in lit:
+				if caster == receiver or caster.item.get("group") != receiver.item.get("group") \
+						or caster.entry.frame.has("trail_key") or list.size() >= CameraLights.MAX_OCCLUDERS:
+					continue
+				var frame: Dictionary = caster.entry.frame
+				var placed: Transform2D = caster.item.get("placed", Transform2D.IDENTITY)
+				if absf(placed.determinant()) < 1e-9:
+					continue
+				var to_surface := to_uv * _portrait_surface_view(resolution) \
+					* _portrait_pose_transform(frame.pose, _camera_for(frame)) * placed.affine_inverse()
+				var shade := CameraLights.occluder(caster.item, to_surface)
+				var surface: SubViewport = caster.entry.surface
+				shade.texture = surface.get_texture()
+				redraw = redraw or surface.render_target_update_mode == SubViewport.UPDATE_ONCE
+				list.append(shade)
+		changed = receiver.entry.filters.set_shadows(CameraLights.occluder_values(list), redraw) or changed
+	return changed
 
 
 # 物の絵の範囲（描くときの原点から）。AviUtl2 のフィルタ効果の中心X・Yはこの中心から測り、

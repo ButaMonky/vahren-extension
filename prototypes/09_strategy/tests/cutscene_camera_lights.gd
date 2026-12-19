@@ -33,6 +33,9 @@ func _run() -> void:
 	var image := Image.create_empty(800, 400, false, Image.FORMAT_RGBA8)
 	image.fill(Color(GRAY, GRAY, GRAY))
 	image.save_png(folder.path_join("gray.png"))
+	var block := Image.create_empty(100, 100, false, Image.FORMAT_RGBA8)
+	block.fill(Color.WHITE)
+	block.save_png(folder.path_join("white.png"))
 	_values()
 	for script: Script in [Canvas, PreviewCanvas]:
 		var label := "再生" if script == Canvas else "下見"
@@ -61,6 +64,16 @@ func _shot(lights: Array, picture_effects: Array = [], picture_properties := {})
 	var picture := {"id": "picture", "kind": "portrait", "layer": 2, "start": 0.0, "end": 2.0,
 		"source": folder.path_join("gray.png"), "properties": properties, "attached_effects": picture_effects}
 	return {"duration": 2.0, "layer_order": "free", "tracks": [camera, picture]}
+
+
+# 影の確かめ：大きな灰色の絵（Z=0、段 3）の手前に白い四角（Z=-300、段 2）を置く。
+func _shadow_shot(lights: Array) -> Dictionary:
+	var shot := _shot(lights)
+	shot.tracks[1].layer = 3
+	shot.tracks.append({"id": "block", "kind": "portrait", "layer": 2, "start": 0.0, "end": 2.0,
+		"source": folder.path_join("white.png"), "properties": {"x": 960.0, "y": 590.0, "z": -300.0, "scale": 1.0}})
+	shot.tracks.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.layer) < int(b.layer))
+	return shot
 
 
 func _item(lights: Array, picture_effects: Array = [], picture_properties := {}) -> Dictionary:
@@ -155,6 +168,22 @@ func _pixels(label: String) -> void:
 	_show(_shot([strong, _effect("ライトブルーム(カメラ制御)")]))
 	got = await _read([OUTSIDE])
 	_check(got[0].r8 > background.r8 + 8, "%s：ブルームで物の外が明るい %s" % [label, got[0]])
+	# 影：斜め（経度 30）から当てると、手前の四角の影が奥の絵の左へずれて落ちる（中心は x≒787）。
+	var slanted := _effect("平行光源(カメラ制御)", {"effect_79_02": 30.0})
+	var lit_level := GRAY * (0.5 + 0.5 * cos(deg_to_rad(30.0)))
+	_show(_shadow_shot([slanted]))
+	got = await _read([Vector2(787, 540), Vector2(1200, 540), Vector2(700, 540)])
+	_level(got[0], GRAY * 0.5, "%s：四角の影は環境光だけ" % label)
+	_level(got[1], lit_level, "%s：影の外は光が当たる" % label)
+	_level(got[2], lit_level, "%s：影の左の外も光が当たる" % label)
+	# 影を付けるを切ると影は落ちない。
+	_show(_shadow_shot([_effect("平行光源(カメラ制御)", {"effect_79_02": 30.0}, {"影を付ける": false})]))
+	got = await _read([Vector2(787, 540)])
+	_level(got[0], lit_level, "%s：影を付けないなら影は落ちない" % label)
+	# 点光源は影を付けない。
+	_show(_shadow_shot([_effect("点光源(カメラ制御)", {"effect_81_01": 600.0})]))
+	var spread: Array = await _read([Vector2(787, 540), Vector2(700, 540)])
+	_check(absi(spread[0].r8 - spread[1].r8) <= 6, "%s：点光源は影を付けない %s" % [label, spread])
 
 
 func _level(got: Color, expected: float, label: String) -> void:
