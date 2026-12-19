@@ -427,14 +427,22 @@ class ClassicShotLayer extends Node2D:
 	func refresh() -> void:
 		var sim = view.sim
 		var tick: int = sim.tick
-		if tick == _last_tick:
+		var map_generation: Variant = sim.get("map_switches")
+		var changed_source: bool = not is_same(_collapse_sim, sim) or map_generation != _collapse_map_generation
+		if tick < _last_tick or changed_source:
+			_collapse_history.clear()
+			_collapsed_rows.clear()
+		_collapse_sim = sim
+		_collapse_map_generation = map_generation
+		var replaced_at_same_tick := tick == _last_tick and changed_source
+		if tick == _last_tick and not replaced_at_same_tick:
 			_apply_shake(false)   # 刻みが進まない間（一時停止など）は揺れを動かさない
 			return
 		var rate := float(sim.rate())
 		var next: PackedFloat32Array = sim.native.get_classic_shots()
 		hitbox_axes = sim.native.get_classic_hitbox_axes() if not next.is_empty() and sim.native.has_method("get_classic_hitbox_axes") else {}
-		var quiet := _last_tick < 0 or tick < _last_tick   # 始め・巻き戻しでは光と揺れを出さない
-		if tick < _last_tick:
+		var quiet := _last_tick < 0 or tick < _last_tick or replaced_at_same_tick   # 始め・巻き戻しでは光と揺れを出さない
+		if tick < _last_tick or replaced_at_same_tick:
 			tracker.reset()
 			flashes.clear()
 			support_icons.clear()
@@ -474,7 +482,7 @@ class ClassicShotLayer extends Node2D:
 		shots = next
 		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
 		rays = sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
-		_group_shots()
+		_group_shots(ids)
 		if had or not support_icons.is_empty() or not shots.is_empty() or not flashes.is_empty() or quiet:
 			for pass_node in passes:
 				pass_node.queue_redraw()
@@ -547,14 +555,39 @@ class ClassicShotLayer extends Node2D:
 	# 通常・加算・地面・地面加算・画像加算。連射時にも全弾の分類は更新ごとに一度だけ。
 	# 順序を保ち、影だけは本体とは別に地面に登録。完全透明でも射線・判定・命中光は残す。
 	var _rows := [[], [], [], [], []]
+	# Only initially zero, reversible axes are stateful. Keep no disappeared shot IDs.
+	var _collapse_sim: Variant
+	var _collapse_map_generation: Variant
+	var _collapse_history := {} # native ID -> Vector3i(part, owner, positive-axis bits)
+	var _collapsed_rows := {}
 
-	func _group_shots() -> void:
+	func _group_shots(ids := PackedInt32Array()) -> void:
 		for rows: Array in _rows:
 			rows.clear()
-		for i in shots.size() / ClassicLooks.SHOT_STRIDE:
+		var previous := _collapse_history
+		_collapse_history = {}
+		_collapsed_rows.clear()
+		var count := shots.size() / ClassicLooks.SHOT_STRIDE
+		var track := ids.size() == count
+		for i in count:
+			var k := i * ClassicLooks.SHOT_STRIDE
+			var part := int(shots[k])
+			var look := style_of(part)
+			if track and (look.collapse_width == 2 or look.collapse_height == 2):
+				var owner := int(shots[k + 7])
+				var id := ids[i]
+				var stamp: Vector3i = previous.get(id, Vector3i(part, owner, 0))
+				var bits := stamp.z if stamp.x == part and stamp.y == owner else 0
+				if look.collapse_width == 2 and shots[k + 5] > 0.0:
+					bits |= 1
+				if look.collapse_height == 2 and shots[k + 6] > 0.0:
+					bits |= 2
+				if bits != 0:
+					_collapse_history[id] = Vector3i(part, owner, bits)
+				if ((bits & 1) != 0 and shots[k + 5] <= 0.0) or ((bits & 2) != 0 and shots[k + 6] <= 0.0):
+					_collapsed_rows[i] = true
 			if looks.size() >= (i + 1) * 4 and looks[i * 4 + 1] <= 0.0:
 				continue
-			var look := style_of(int(shots[i * ClassicLooks.SHOT_STRIDE]))
 			var layer := 2 if look.ground_layer else 0
 			if look.texture_add:
 				layer = 4 if ClassicLooks.texture(look.image) != null else 1
@@ -626,6 +659,9 @@ class ClassicShotLayer extends Node2D:
 						var origin: Vector2 = view.foot_of(owner) if look.ground else view.body_center(owner)
 						center = origin + span * 0.5
 						size.y = span.length()
+				if _collapsed_rows.has(i) or (shots[k + 5] <= 0.0 and look.collapse_width == 1) \
+						or (shots[k + 6] <= 0.0 and look.collapse_height == 1):
+					continue
 				if size.x <= 0.0 or size.y <= 0.0:
 					size = region.size
 				var hitbox_axis := Vector2.ZERO
