@@ -167,6 +167,7 @@ const FIGURE_FIELDS := {
 	"figure_line": ["ライン幅", 0.0, 4000.0, 1.0, 4000.0],
 }
 const Custom := preload("cutscene_custom_objects.gd")
+const CustomDraw := preload("cutscene_custom_draw.gd")
 const ScreenEffects := preload("cutscene_screen_effects.gd")
 const FRAME_SOURCE_NAMES := {
 	"frame_buffer": "フレームバッファ", "previous_object": "直前オブジェクト",
@@ -1352,6 +1353,11 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				frame.group_transform = matrix
 			if kind == FRAME_CLIP and track.has("figure"):
 				frame["figure"] = track.figure.duplicate()
+				frame["blend"] = track.get("blend", "normal")
+			elif kind == FRAME_CLIP and CustomDraw.handles(track):
+				# カスタムオブジェクト（集中線・星・雪・雨）：図形にフィルタ効果を掛け、その絵をたくさん置いて描く。
+				frame["figure"] = CustomDraw.prepare(track, pose, key_time, _key_horizon(track),
+					hash(str(track.get("split_group", track.id))))
 				frame["blend"] = track.get("blend", "normal")
 			elif kind == FRAME_CLIP:
 				if not track.has("frame_clip"):

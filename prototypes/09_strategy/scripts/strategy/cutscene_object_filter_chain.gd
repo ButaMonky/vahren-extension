@@ -30,11 +30,12 @@ const SCENE := preload("res://shaders/cutscene_scene_change.gdshader")
 const Moves := preload("cutscene_object_motion_effects.gd")
 const Pieces := preload("cutscene_scene_pieces.gd")
 const Lights := preload("cutscene_camera_lights.gd")
+const CustomDraw := preload("cutscene_custom_draw.gd")
 # 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
 const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
-	"簡易変形(カメラ制御)", "オブジェクト分割", "粒子化"]
+	"簡易変形(カメラ制御)", "オブジェクト分割", "粒子化", CustomDraw.TITLE]
 # 粒子化で1つの物を分ける粒の数のめやす（多すぎると重いので、大きな物は粒を大きくする）。
 const PARTICLE_COUNT := 6000.0
 # 描けるシーンチェンジ。シーンチェンジ（13種類）の後は、AviUtl2 に付いている台本のもの（シェーダーの種類 13〜）。
@@ -76,6 +77,7 @@ const SHAPED := {
 	"ノイズ": NOISE,
 	"ノイズ(仮想バッファ)": NOISE,
 	"粒子化": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	CustomDraw.TITLE: preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"揺らぎ": NOISE,
 	"ディスプレイスメントマップ": preload("res://shaders/cutscene_object_filter_displace.gdshader"),
 	"万華鏡": preload("res://shaders/cutscene_object_filter_kaleido.gdshader"),
@@ -123,7 +125,7 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
 	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
-	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE, "ノイズ(仮想バッファ)", OFFSCREEN, "粒子化"]
+	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE, "ノイズ(仮想バッファ)", OFFSCREEN, "粒子化", CustomDraw.TITLE]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
 	"スライス", "放射ブラー", "キューブ回転", "ぼかし"]
@@ -674,6 +676,8 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			return {"pieces": shards}
 		if item.filter_name in ["立方体(カメラ制御)", "球体(カメラ制御)"]:
 			return {"pieces": _solid(item, basis, _rect_now, Vector2(_source.size))}
+		if item.filter_name == CustomDraw.TITLE:
+			return {"pieces": CustomDraw.pieces(item, basis, _rect_now, Vector2(_source.size))}
 		if item.filter_name == "粒子化":
 			var grains := _particles(item, basis, _rect_now, Vector2(_source.size), _age(item))
 			# 始まる前は元の物をそのまま描く（元の絵を一枚の粒として置く）。

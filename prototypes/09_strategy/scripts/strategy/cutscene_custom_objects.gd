@@ -42,7 +42,8 @@ static func initialize(track: Dictionary) -> void:
 	var type: String = track.frame_source.type
 	track.frame_source.options = Fields.OPTIONS.get(type, {}).duplicate()
 	track.properties = defaults(type)
-	track.properties.merge({"x":0.0, "y":0.0, "scale":1.0})
+	# AviUtl2 と同じく、置いたときは画面の中心に出す（演出の舞台の座標は左上が原点）。
+	track.properties.merge({"x":960.0, "y":540.0, "scale":1.0})
 
 
 static func valid(source: Dictionary) -> bool:
