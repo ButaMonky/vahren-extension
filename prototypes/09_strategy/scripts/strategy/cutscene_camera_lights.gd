@@ -5,7 +5,9 @@
 # AviUtl2 の式は本体の中にあり分からないので、次の考え方で作った推定：
 # ・明るさ 100 で元の色の 1 倍。既定（環境光 50 ＋ 正面からの光 50）で元の絵のままになる。
 # ・環境光を付けずに光源を付けたときは、環境光 50 が自動で付く（AviUtl2 の説明書きのとおり）。
-# ・面は両面とも光る（カメラ側を向いた面として計算する）。影（影を付ける）はまだ描かない。
+# ・面は両面とも光る（カメラ側を向いた面として計算する）。
+# ・影を付ける（平行光源・スポット光源）：同じカメラ制御の、光の当たる他の物が光をさえぎる所は、その光が届かない。
+#   さえぎる物の形は、その物の絵（フィルタ効果を掛ける前）の透明度で決める。影の範囲と平行光源の傾きは使わない。
 extends RefCounted
 
 const Fields := preload("cutscene_filter_fields.gd")
@@ -28,6 +30,8 @@ const DECAY_DISTANCE := 1024.0
 const AUTO_AMBIENT := 50.0
 # 光が当たる物の種類（フィルタ効果を掛けられる物）。
 const LIT_KINDS := ["portrait", "frame_clip"]
+# 1つの物に影を落とせる、他の物の数。
+const MAX_OCCLUDERS := 8
 
 
 # カメラ制御の帯 track に付いた光源を集める。光源も環境光も無ければ空。
@@ -57,7 +61,7 @@ static func gather(track: Dictionary) -> Dictionary:
 				if lights.size() < MAX_LIGHTS:
 					lights.append({"kind": DIRECTIONAL, "color": tint * _number(item, "effect_79_04") / 100.0,
 						"direction": travel(_number(item, "effect_79_01"), _number(item, "effect_79_02")),
-						"position": Vector3.ZERO, "decay": 0.0, "cone": Vector2(-2.0, -2.0)})
+						"position": Vector3.ZERO, "decay": 0.0, "cone": Vector2(-2.0, -2.0), "shadow": _shadowed(item)})
 			"点光源(カメラ制御)":
 				if lights.size() < MAX_LIGHTS:
 					lights.append({"kind": POINT, "color": tint * _number(item, "effect_81_05") / 100.0,
@@ -70,7 +74,7 @@ static func gather(track: Dictionary) -> Dictionary:
 					lights.append({"kind": SPOT, "color": tint * _number(item, "effect_80_09") / 100.0, "position": at,
 						"direction": aim.normalized() if aim.length() > 1e-6 else Vector3(0, 0, 1),
 						"decay": _number(item, "effect_80_10") / 100.0,
-						"cone": cone(_number(item, "effect_80_11"), _number(item, "effect_80_12"))})
+						"cone": cone(_number(item, "effect_80_11"), _number(item, "effect_80_12")), "shadow": _shadowed(item)})
 	if lights.is_empty() and not has_ambient:
 		return {}
 	if not has_ambient:
@@ -98,7 +102,8 @@ static func cone(reach: float, soft: float) -> Vector2:
 
 # カメラ制御の対象の物に、光の当たり方の段を足す。
 # camera は CameraControl.state の値（lighting と eye を使う）。before は カメラを掛ける前の物の行列（pose.draw_transform）。
-static func attach(kind: String, track: Dictionary, pose: Dictionary, camera: Dictionary, before: Transform2D) -> void:
+# group はカメラ制御の帯の ID（影を落とし合うのは同じカメラ制御の物だけ）。
+static func attach(kind: String, track: Dictionary, pose: Dictionary, camera: Dictionary, before: Transform2D, group := "") -> void:
 	var lighting: Dictionary = camera.get("lighting", {})
 	if lighting.is_empty() or kind not in LIT_KINDS:
 		return
@@ -108,7 +113,7 @@ static func attach(kind: String, track: Dictionary, pose: Dictionary, camera: Di
 	var placed := before * native
 	var item := {"kind": Filters.EFFECT, "enabled": true, "filter_name": PASS_TITLE, "properties": {}, "filter_options": {},
 		"lighting": lighting, "placed": placed, "depth": float(pose.get("z", 0.0)),
-		"normal": normal_of(pose), "eye": camera.get("eye", Vector3(0, 0, -1024)), "shine": shine_of(track)}
+		"normal": normal_of(pose), "eye": camera.get("eye", Vector3(0, 0, -1024)), "shine": shine_of(track), "group": group}
 	var list: Variant = pose.get("object_effects", track.get("attached_effects", []))
 	var effects: Array = list.duplicate() if list is Array else []
 	effects.append(item)
@@ -142,9 +147,9 @@ static func values(item: Dictionary, center: Vector2, surface_scale: float) -> D
 	# 物の画素（絵の中心が原点）→ カメラを掛ける前の舞台の点。
 	var from_object := placed * Transform2D(0.0, center)
 	var normal: Vector3 = item.get("normal", Vector3(0, 0, -1))
-	var depth_axis := normal.z if absf(normal.z) >= 0.05 else (0.05 if normal.z >= 0.0 else -0.05)
-	var pivot := placed * Vector2.ZERO
+	var plane := plane_of(item)
 	var kinds := PackedInt32Array()
+	var shadows := PackedInt32Array()
 	var colors := PackedVector3Array()
 	var positions := PackedVector3Array()
 	var directions := PackedVector3Array()
@@ -160,20 +165,76 @@ static func values(item: Dictionary, center: Vector2, surface_scale: float) -> D
 		directions.append(light.get("direction", Vector3(0, 0, 1)))
 		decays.append(float(light.get("decay", 0.0)))
 		cones.append(light.get("cone", Vector2(-2.0, -2.0)))
+		shadows.append(1 if bool(light.get("shadow", false)) else 0)
 	var bloom: Dictionary = lighting.get("bloom", {})
 	return {"s_place_x": from_object.x, "s_place_y": from_object.y, "s_place_origin": from_object.origin,
-		"s_pivot": pivot, "s_depth": float(item.get("depth", 0.0)),
+		"s_pivot": plane.pivot, "s_depth": plane.depth,
 		# 舞台の点が pivot からずれたときの奥行きの変化（面の傾き）。
-		"s_slope": Vector2(-normal.x / depth_axis, -normal.y / depth_axis),
+		"s_slope": plane.slope,
 		"s_normal": normal.normalized(), "s_eye": item.get("eye", Vector3(0, 0, -1024)),
 		"s_ambient": lighting.get("ambient", Vector3.ZERO), "s_shine": float(item.get("shine", -1.0)),
 		"s_count": mini(lights.size(), MAX_LIGHTS), "s_kinds": kinds, "s_colors": colors, "s_positions": positions,
-		"s_directions": directions, "s_decays": decays, "s_cones": cones,
+		"s_directions": directions, "s_decays": decays, "s_cones": cones, "s_shadows": shadows,
 		"s_bloom": float(bloom.get("strength", 0.0)), "s_bloom_reach": float(bloom.get("spread", 0.0)) * surface_scale,
 		"s_mid": STAGE * 0.5}
 
 
-# 1点の明るさの倍率（シェーダーと同じ計算。確かめと下見の数字用）。point は カメラを掛ける前の舞台の点。
+# フィルタの並びの中の、光を当てる段（無ければ空）。
+static func item_of(items: Array) -> Dictionary:
+	for item: Variant in items:
+		if item is Dictionary and item.get("filter_name") == PASS_TITLE:
+			return item
+	return {}
+
+
+# 影を付ける光があるか。
+static func casts_shadow(item: Dictionary) -> bool:
+	for light: Dictionary in item.get("lighting", {}).get("lights", []):
+		if bool(light.get("shadow", false)):
+			return true
+	return false
+
+
+# 物の面：pivot（カメラ前の舞台の点）での奥行き depth と、舞台の点がずれたときの奥行きの変化 slope。
+static func plane_of(item: Dictionary) -> Dictionary:
+	var placed: Transform2D = item.get("placed", Transform2D.IDENTITY)
+	var normal: Vector3 = item.get("normal", Vector3(0, 0, -1))
+	var depth_axis := normal.z if absf(normal.z) >= 0.05 else (0.05 if normal.z >= 0.0 else -0.05)
+	return {"pivot": placed * Vector2.ZERO, "depth": float(item.get("depth", 0.0)),
+		"slope": Vector2(-normal.x / depth_axis, -normal.y / depth_axis)}
+
+
+# 影を落とす物の値（シェーダーの s_occluder_〜 の1つ分）。to_surface は カメラ前の舞台の点 → その物の絵の uv。
+static func occluder(item: Dictionary, to_surface: Transform2D) -> Dictionary:
+	var plane := plane_of(item)
+	return {"x": to_surface.x, "y": to_surface.y, "origin": to_surface.origin, "pivot": plane.pivot, "depth": plane.depth,
+		"slope": plane.slope}
+
+
+# 物の光を当てる段の値のうち、影を落とす他の物の分。list は occluder の値と絵（"texture"）。
+static func occluder_values(list: Array) -> Dictionary:
+	var xs := PackedVector2Array()
+	var ys := PackedVector2Array()
+	var origins := PackedVector2Array()
+	var pivots := PackedVector2Array()
+	var depths := PackedFloat32Array()
+	var slopes := PackedVector2Array()
+	var textures: Array[Texture2D] = []
+	for i in MAX_OCCLUDERS:
+		var entry: Dictionary = list[i] if i < list.size() else {}
+		xs.append(entry.get("x", Vector2.ZERO))
+		ys.append(entry.get("y", Vector2.ZERO))
+		origins.append(entry.get("origin", Vector2.ZERO))
+		pivots.append(entry.get("pivot", Vector2.ZERO))
+		depths.append(float(entry.get("depth", 0.0)))
+		slopes.append(entry.get("slope", Vector2.ZERO))
+		textures.append(entry.get("texture") if entry.get("texture") is Texture2D else null)
+	return {"s_occluder_count": mini(list.size(), MAX_OCCLUDERS), "s_occluder_x": xs, "s_occluder_y": ys,
+		"s_occluder_origin": origins, "s_occluder_pivot": pivots, "s_occluder_depth": depths, "s_occluder_slope": slopes,
+		"s_occluders": textures}
+
+
+# 1点の明るさの倍率（シェーダーと同じ計算。影は入れない。確かめと下見の数字用）。point は カメラを掛ける前の舞台の点。
 static func shade(item: Dictionary, point: Vector2) -> Vector3:
 	var lighting: Dictionary = item.get("lighting", {})
 	var placed: Transform2D = item.get("placed", Transform2D.IDENTITY)
@@ -199,6 +260,12 @@ static func shade(item: Dictionary, point: Vector2) -> Vector3:
 				gain *= smoothstep(cone_of.x, cone_of.y, (light.direction as Vector3).dot(-toward))
 		total += (light.color as Vector3) * maxf(normal.dot(toward), 0.0) * gain
 	return total
+
+
+static func _shadowed(item: Dictionary) -> bool:
+	var options: Variant = item.get("filter_options", {})
+	var value: Variant = options.get("影を付ける", true) if options is Dictionary else true
+	return value if value is bool else true
 
 
 static func _number(item: Dictionary, key: String) -> float:

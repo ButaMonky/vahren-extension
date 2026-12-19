@@ -160,6 +160,9 @@ var _loader: Callable
 var _rect := Rect2()
 # 物の絵の中心（物の原点から）。カメラ制御の光源で、物の画素を舞台の点へ写すのに使う。
 var _center := Vector2.ZERO
+# カメラ制御の光源の段の材質と、いま渡している影を落とす物の値（set_shadows）。
+var _light_material: ShaderMaterial = null
+var _shadow_values := []
 # 今の段の効果をかける前の物の範囲。_apply が段ごとに入れ替える。
 var _rect_now := Rect2()
 # 物が出てからの秒数（ラスター・波紋など、時間で動く効果に使う）。
@@ -306,6 +309,35 @@ func release() -> void:
 	_passes.clear()
 	_viewports.clear()
 	_values = []
+	_light_material = null
+	_shadow_values = []
+
+
+# カメラ制御の光源の段に、影を落とす他の物を渡す（Lights.occluder_values の値）。光源の段が無ければ何もしない。
+# 値か絵が変わったときと、さえぎる物の絵が描き直されるとき（redraw）は、次のコマでもう一回描く。
+func set_shadows(parameters: Dictionary, redraw := false) -> bool:
+	if _light_material == null:
+		return false
+	var row := []
+	for key: String in parameters:
+		var value: Variant = parameters[key]
+		row.append(value.map(func(t: Variant) -> Variant: return t.get_rid() if t is Texture2D else t) if value is Array else value)
+	var changed := row != _shadow_values
+	if changed:
+		_shadow_values = row
+		for key: String in parameters:
+			_light_material.set_shader_parameter(key, parameters[key])
+	if changed or redraw:
+		arm()
+		# さえぎる物の絵はこのコマで描き直されるので、描き終えた後にもう一回描く。
+		if not RenderingServer.frame_post_draw.is_connected(_rearm):
+			RenderingServer.frame_post_draw.connect(_rearm, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+	return changed
+
+
+func _rearm() -> void:
+	if root != null and is_instance_valid(root):
+		arm()
 
 
 # 次のコマで全段を一回描く。
@@ -342,6 +374,9 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 		if SHAPED.has(title):
 			var shaped: Dictionary = _nest(SHAPED[title], current)
 			var info := {"index": i, "role": "shape", "material": shaped.material}
+			if title == Lights.PASS_TITLE:
+				_light_material = shaped.material
+				_shadow_values = []
 			if title in SCENE_TITLES:
 				shaped.material.set_shader_parameter("after_scene", current)
 			if title in PIECE_TITLES or title in COPY_TITLES:

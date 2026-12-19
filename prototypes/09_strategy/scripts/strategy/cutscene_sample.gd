@@ -1334,7 +1334,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			var unlit: Transform2D = pose.get("draw_transform", Transform2D.IDENTITY)
 			var seen := CameraControl.apply(kind, pose, lens.state, matrix, depth_z, CameraControl.options_of(track))
 			# カメラ制御の光源：対象の物のフィルタの並びの最後に、光を当てる段を足す。
-			CameraLights.attach(kind, track, pose, lens.state, unlit)
+			CameraLights.attach(kind, track, pose, lens.state, unlit, str(lens.get("id", "")))
 			matrix = seen.matrix
 			camera_depths[track.id] = [lens.id, float(seen.depth)]
 		if kind == COMPOSITION:
