@@ -11,7 +11,7 @@ const Fields := preload("cutscene_custom_fields.gd")
 # 物のフィルタの並びに足す、配置の段の名前（メニューには出ない内部の名前）。
 const TITLE := "カスタムオブジェクト(配置)"
 const TYPES := ["custom_rays", "custom_stars", "custom_snow", "custom_rain", "custom_sector", "custom_polygon", "custom_cloud",
-	"custom_water", "custom_lens", "custom_flare"]
+	"custom_water", "custom_lens", "custom_flare", "custom_debris", "custom_trail"]
 # レンズフレアの光輪の並び（方向の何 % の所か、大きさ、色 0〜2）。AviUtl2 の台本の値の並びと同じ考え方で置く。
 const HALOS := [[-20, 100, 0.4], [8, 150, 1.7], [18, 36, 0.9], [29, 20, 0.0], [40, 11, 1.5], [45, 16, 0.6], [56, 12, 1.4],
 	[66, 8, 0.4], [68, 28, 1.0], [82, 10, 1.3], [85, 11, 0.6], [97, 16, 1.2], [113, 8, 0.0], [125, 6, 0.8], [130, 17, 1.4],
@@ -25,6 +25,70 @@ const PLANE_COLUMNS := 8
 const PLANE_ROWS := 48
 
 
+# カウンター：数（や時刻）を文字にして、文字の物として描く。
+static func is_counter(track: Dictionary) -> bool:
+	var source: Variant = track.get("frame_source")
+	return source is Dictionary and source.get("type") == "custom_counter"
+
+
+# カウンターの帯 track と、その時刻の物の値 pose から、同じ所に同じ見た目で描く文字の帯を作る。
+static func counter_track(track: Dictionary, pose: Dictionary, age: float) -> Dictionary:
+	var options: Dictionary = track.frame_source.get("options", {}) if track.frame_source.get("options") is Dictionary else {}
+	var start := float(pose.get("custom_counter_start", 0.0))
+	var text := counter_text(start + age * float(pose.get("custom_counter_speed", 1.0)), start,
+		Fields.CHOICES["custom_counter/表示形式"].find(String(options.get("表示形式", "標準"))))
+	var size := float(pose.get("custom_counter_size", 34.0))
+	var decoration := maxi(Fields.CHOICES["custom_counter/装飾タイプ"].find(String(options.get("装飾タイプ", "標準文字"))), 0)
+	var properties := {}
+	for key: String in ["x", "y", "z", "opacity", "rotation", "scale", "aspect", "center_x", "center_y", "center_z",
+			"rotation_x", "rotation_y"]:
+		if pose.has(key):
+			properties[key] = pose[key]
+	properties.merge({"text": text, "text_size": size, "color": _html(pose.get("color", "#ffffffff")),
+		"outline_color": _html(pose.get("outline_color", "#000000ff")), "outline_size": size * 7.0 / 44.0 if decoration > 0 else 0.0})
+	var result := track.duplicate()
+	result.erase("frame_source")
+	result.erase("keys")
+	result.kind = "text"
+	result.properties = properties
+	result.text_style = {"decoration": decoration, "anchor": 4}
+	result.font_family = String(options.get("フォント名", ""))
+	return result
+
+
+static func _html(value: Variant) -> String:
+	return "#" + (value as Color).to_html(true) if value is Color else str(value)
+
+
+# カウンターの文字。value は今の数（秒）、start は初期値、format は表示形式の番号。
+static func counter_text(value: float, start: float, format: int) -> String:
+	var sec := value + 1e-9
+	match format:
+		1, 2, 3:
+			return _padded(int(sec), format + 1)
+		4:
+			sec = fposmod(sec, 6000.0)
+			return "%s:%s" % [_padded(int(sec / 60.0), 2), _padded(int(fmod(sec, 60.0)), 2)]
+		5:
+			sec = fposmod(sec, 6000.0)
+			return "%s:%s.%s" % [_padded(int(sec / 60.0), 2), _padded(int(fmod(sec, 60.0)), 2), _padded(int(fmod(sec * 100.0, 100.0)), 2)]
+		6, 7:
+			sec += start * 9.0
+			sec = fposmod(sec, 86400.0) if sec < 0.0 else fposmod(sec, 360000.0)
+			var clock := "%s:%s:%s" % [_padded(int(sec / 3600.0), 2), _padded(int(fmod(sec / 60.0, 60.0)), 2), _padded(int(fmod(sec, 60.0)), 2)]
+			return clock + ("." + _padded(int(fmod(sec * 100.0, 100.0)), 2) if format == 7 else "")
+	return str(int(sec))
+
+
+# 桁をそろえる（C の %0Nd と同じく、符号も桁に数える）。
+static func _padded(number: int, width: int) -> String:
+	var digits := str(absi(number))
+	var sign := "-" if number < 0 else ""
+	while sign.length() + digits.length() < width:
+		digits = "0" + digits
+	return sign + digits
+
+
 static func handles(track: Dictionary) -> bool:
 	var source: Variant = track.get("frame_source")
 	return source is Dictionary and str(source.get("type")) in TYPES
@@ -33,7 +97,9 @@ static func handles(track: Dictionary) -> bool:
 # 物を図形にして、図形に掛けるフィルタ効果と配置の段を物のフィルタの並びの先頭に足す。
 # 返すのは描く層の並び {"figure", "pose"（物の値に重ねる値）, "effects"（フィルタの並び）}。1つ目は物そのものに使い、
 # 2つ目からは（雲・水面の重ねた層）採時が同じ物の写しとして後ろに足す。age・length は秒、seed は物ごとの乱数の種。
-static func prepare(track: Dictionary, pose: Dictionary, age: float, length: float, seed: int) -> Array:
+# position_at は物の帯の時刻（秒）→ その時の位置（舞台の点）。ライン(移動軌跡)が通った道をたどるのに使う。
+static func prepare(track: Dictionary, pose: Dictionary, age: float, length: float, seed: int,
+		position_at := Callable()) -> Array:
 	var source: Dictionary = track.frame_source
 	var type := String(source.type)
 	var options: Dictionary = source.get("options", {}) if source.get("options") is Dictionary else {}
@@ -92,6 +158,10 @@ static func prepare(track: Dictionary, pose: Dictionary, age: float, length: flo
 			layers.append_array(_lens_layers(values, options, tint, pose, age))
 		"custom_flare":
 			layers.append_array(_flare_layers(values, tint, pose, age))
+		"custom_debris":
+			layers.append(_debris_layer(values, options, tint, age))
+		"custom_trail":
+			layers.append_array(_trail_layers(values, options, tint, age, length, position_at))
 		"custom_cloud":
 			layers.append_array(_cloud_layers(values, tint, placement))
 		"custom_water":
@@ -200,6 +270,96 @@ static func _flare_layers(values: Dictionary, tint: Color, pose: Dictionary, age
 		result.append(layer)
 	for layer: Dictionary in result:
 		layer.blend = "add"
+	return result
+
+
+# ランダム小物配置(カメラ制御)：奥行きのある広い範囲に小物をばらまき、ゆっくり回す。
+static func _debris_layer(values: Dictionary, options: Dictionary, tint: Color, age: float) -> Dictionary:
+	var shapes: Array = Fields.CHOICES["custom_debris/形状"]
+	var mode := maxi(shapes.find(String(options.get("形状", "球形"))), 0)
+	var size := _v(values, "custom_debris_size")
+	var layer: Dictionary
+	match mode:
+		1, 2, 3:
+			layer = _layer(["", "三角形", "四角形", "星型"][mode], size, tint, [])
+		4:
+			layer = _layer("四角形", size, tint, [])
+		5, 6:
+			# 立方体・ひし形は面を一色で塗るので、1 画素の四角を面に貼る。
+			layer = _layer("四角形", 1.0, tint, [])
+		_:
+			layer = _layer("円", size, tint, [_filter("凸エッジ", {"effect_26_01": size / 2.0, "effect_26_02": 0.8})])
+	layer.placement = {"part": "debris", "mode": mode, "count": int(_v(values, "custom_debris_count")),
+		"range": _v(values, "custom_debris_range") / 1000.0, "size": size, "spin": _v(values, "custom_debris_spin") * age / 10000.0,
+		"colorful": bool(options.get("ランダム色", false))}
+	return layer
+
+
+# ライン(移動軌跡)：物が通った道に丸を一定の間隔で押して線にし、今の位置に動く向きへ向けた先端の形を置く。
+static func _trail_layers(values: Dictionary, options: Dictionary, tint: Color, age: float, length: float,
+		position_at: Callable) -> Array:
+	if not position_at.is_valid():
+		return []
+	var width := _v(values, "custom_trail_width")
+	var half := width / 2.0
+	var step := maxf(maxf(half * _v(values, "custom_trail_interval") / 50.0, _v(values, "custom_trail_minimum")), 1.0)
+	var here: Vector2 = position_at.call(age)
+	# 0 秒から1コマずつ位置をたどり、通った長さ step ごとに丸を置く。固定速度なら長さから時刻を決める。
+	var fixed := _v(values, "custom_trail_speed")
+	var until := length if fixed > 0.0 else age
+	var reach := age * FPS * fixed if fixed > 0.0 else INF
+	var stamps := PackedVector2Array()
+	var last: Vector2 = position_at.call(0.0)
+	var travelled := 0.0
+	var left := 0.0
+	var tip := here
+	var tip_time := age
+	var frame := 0
+	stamps.append(last - here)
+	while float(frame) / FPS < until:
+		frame += 1
+		var t := minf(float(frame) / FPS, until)
+		var next: Vector2 = position_at.call(t)
+		var segment := next.distance_to(last)
+		var walked := 0.0
+		while segment > 0.0 and left + (segment - walked) >= step:
+			walked += step - left
+			left = 0.0
+			if travelled + walked > reach:
+				break
+			stamps.append(last.lerp(next, walked / segment) - here)
+		left += segment - walked
+		travelled += segment
+		if travelled >= reach:
+			tip = last.lerp(next, clampf(1.0 - (travelled - reach) / segment, 0.0, 1.0)) if segment > 0.0 else next
+			tip_time = t
+			break
+		tip = next
+		tip_time = t
+		last = next
+	var trail := _layer("円", width, tint, [])
+	trail.placement = {"part": "trail", "stamps": stamps, "end": tip - here, "main": _v(values, "custom_trail_main") / 100.0,
+		"helper": _v(values, "custom_trail_helper") / 100.0}
+	var result := [trail]
+	var head := _v(values, "custom_trail_tip")
+	if head > 0.0:
+		# 先端の向き：今の時刻の前後で、16 画素以上離れるまで広げた2点の向き。
+		var heading := 0.0
+		var back := tip_time
+		var ahead := tip_time
+		while back > 0.0 or ahead < length:
+			back = maxf(back - 0.5 / FPS, 0.0)
+			ahead = minf(ahead + 0.5 / FPS, length)
+			var gap: Vector2 = position_at.call(back) - position_at.call(ahead)
+			if gap.length() >= 16.0:
+				heading = atan2(gap.x, gap.y)
+				break
+		heading += deg_to_rad(_v(values, "custom_trail_angle"))
+		var shape := String(options.get("先端図形", "三角形"))
+		var layer := _layer(shape if shape in ["円", "四角形", "三角形", "五角形", "六角形", "星型", "ハート"] else "三角形",
+			head, tint, [])
+		layer.placement = {"part": "tip", "at": tip - here, "heading": heading, "shift": (_v(values, "custom_trail_offset") - 50.0) / 100.0}
+		result.append(layer)
 	return result
 
 
@@ -357,6 +517,34 @@ static func instances(item: Dictionary, rect: Rect2) -> Array:
 						outer_at + Vector2(sin(a1), cos(a1)) * outer, outer_at + Vector2(sin(a0), cos(a0)) * outer],
 						"alpha": float(item.get("strength", 1.0))})
 			return result
+		"debris":
+			return _debris(item, size)
+		"trail":
+			var stamps: PackedVector2Array = item.get("stamps", PackedVector2Array())
+			var main := float(item.get("main", 1.0))
+			var helper := float(item.get("helper", 0.0))
+			var half := size.x / 2.0
+			var points: Array = Array(stamps)
+			points.append(item.get("end", Vector2.ZERO))
+			for k in stamps.size():
+				var a: Vector2 = points[k]
+				var b: Vector2 = points[k + 1]
+				if main > 0.0:
+					result.append({"quad": _square(a, half * main), "alpha": 1.0})
+				if helper > 0.0 and a != b:
+					# 補助描画：次の点までを、絵の真ん中の横一列で塗った帯でつなぐ。
+					var side := (b - a).normalized().orthogonal() * half * helper
+					result.append({"quad": [a - side, a + side, b + side, b - side], "alpha": 1.0,
+						"image": [Vector2(0, 0.5), Vector2(1, 0.5), Vector2(1, 0.5), Vector2(0, 0.5)]})
+			result.append({"quad": _square(item.get("end", Vector2.ZERO), half), "alpha": 1.0})
+			return result
+		"tip":
+			var heading := float(item.get("heading", 0.0))
+			var along := Vector2(sin(heading), cos(heading))
+			var at: Vector2 = item.get("at", Vector2.ZERO) - along * size.y * float(item.get("shift", 0.0))
+			var x_axis := Vector2(cos(heading), -sin(heading)) * size.x / 2.0
+			var y_axis := Vector2(sin(heading), cos(heading)) * size.y / 2.0
+			return [{"quad": [at - x_axis - y_axis, at + x_axis - y_axis, at + x_axis + y_axis, at - x_axis + y_axis], "alpha": 1.0}]
 		"halo":
 			var direction: Vector2 = item.get("direction", Vector2.ZERO)
 			var flare_size := float(item.get("size", 1.0))
@@ -491,13 +679,39 @@ static func pieces(item: Dictionary, basis: Transform2D, rect: Rect2, surface: V
 					result.append({"source": "after", "points": drawn, "uvs": mapped, "color": Color(1, 1, 1, float(spot.alpha))})
 			continue
 		if spot.has("quad"):
-			# 絵の全体を、4つの点（物の中心から）の四角に貼る。
+			# 絵の全体（image があればその割合の所）を、4つの点（物の中心から）の四角に貼る。
 			var drawn := PackedVector2Array()
 			for point: Vector2 in spot.quad:
 				drawn.append(basis * (point + middle))
+			var picked := uvs
+			if spot.has("image"):
+				picked = PackedVector2Array()
+				for share: Vector2 in spot.image:
+					picked.append(basis * (rect.position + rect.size * share) / surface)
 			var shade := clampf(float(spot.alpha), 0.0, 1.0)
 			if shade > 0.0:
-				result.append({"source": "after", "points": drawn, "uvs": uvs, "color": Color(1, 1, 1, shade)})
+				result.append({"source": "after", "points": drawn, "uvs": picked, "color": Color(1, 1, 1, shade)})
+			continue
+		if spot.has("faces"):
+			# 立体の面（4つの 3D の点）を遠近を付けて描く。裏を向いた面は描かない（cull）。
+			var tint: Color = spot.get("tint", Color.WHITE)
+			for face: Array in spot.faces:
+				var drawn := PackedVector2Array()
+				var behind := false
+				for point: Vector3 in face:
+					if DISTANCE + point.z <= 8.0:
+						behind = true
+						break
+					drawn.append(basis * (Vector2(point.x, point.y) * DISTANCE / (DISTANCE + point.z) + middle))
+				if behind:
+					continue
+				if bool(spot.get("cull", false)):
+					var area := 0.0
+					for k in 4:
+						area += drawn[k].cross(drawn[(k + 1) % 4])
+					if area * basis.determinant() >= 0.0:
+						continue
+				result.append({"source": "after", "points": drawn, "uvs": uvs, "color": Color(tint.r, tint.g, tint.b, 1.0)})
 			continue
 		var alpha := clampf(float(spot.alpha), 0.0, 1.0)
 		var at: Vector3 = spot.at
@@ -517,6 +731,68 @@ static func pieces(item: Dictionary, basis: Transform2D, rect: Rect2, surface: V
 
 static func _v(values: Dictionary, key: String) -> float:
 	return float(values.get(key, 0.0))
+
+
+# ランダム小物配置の小物。形ごとに、3D に回した面（faces）か、カメラに向いた丸（at）を作る。
+static func _debris(item: Dictionary, size: Vector2) -> Array:
+	var result := []
+	var mode := int(item.get("mode", 0))
+	var reach := float(item.get("range", 4.0))
+	var spin := float(item.get("spin", 0.0))
+	var half := float(item.get("size", 20.0)) / 2.0
+	for i in range(int(item.get("count", 0)) + 1):
+		var spot := Vector3(rand(-1000, 1000, i, 0), rand(-1000, 1000, i, 1), rand(-1000, 1000, i, 2))
+		var tint := Color.WHITE
+		if bool(item.get("colorful", false)):
+			var c := (rand(0, 100, i, 0) - 50.0) / 100.0
+			tint = Color(sin(PI * c) if c > 0.0 else 0.0, cos(PI * c), sin(-PI * c) if c < 0.0 else 0.0)
+		if mode == 0:
+			result.append({"at": spot * reach, "zoom": 1.0, "alpha": 1.0, "angle": 0.0, "tint": tint})
+			continue
+		var turn := Vector3(fposmod(spot.x + rand(0, 10000, i, 3) * spin, 360.0), fposmod(spot.y + rand(0, 10000, i, 4) * spin, 360.0),
+			fposmod(spot.z + rand(0, 10000, i, 5) * spin, 360.0))
+		if mode == 6:
+			turn.x = fposmod(spot.x, 360.0)
+			turn.y = fposmod(spot.y, 360.0)
+		var spin_basis := Basis(Vector3.FORWARD, deg_to_rad(turn.z)) * Basis(Vector3.UP, deg_to_rad(turn.y)) \
+			* Basis(Vector3.RIGHT, deg_to_rad(turn.x))
+		var shapes := []
+		var cull := false
+		match mode:
+			1, 2, 3:
+				var w := size / 2.0
+				shapes = [[Vector3(-w.x, -w.y, 0), Vector3(w.x, -w.y, 0), Vector3(w.x, w.y, 0), Vector3(-w.x, w.y, 0)]]
+			4:
+				var w := size / 2.0
+				var s := [rand(1, 100, i, 6) / 100.0, rand(1, 100, i, 7) / 100.0, rand(1, 100, i, 8) / 100.0, rand(1, 100, i, 9) / 100.0]
+				shapes = [[Vector3(-w.x, -w.y, 0) * s[0], Vector3(w.x, -w.y, 0) * s[1], Vector3(w.x, w.y, 0) * s[2], Vector3(-w.x, w.y, 0) * s[3]]]
+			5:
+				var r := half
+				cull = true
+				shapes = [[Vector3(-r, -r, -r), Vector3(r, -r, -r), Vector3(r, r, -r), Vector3(-r, r, -r)],
+					[Vector3(-r, r, r), Vector3(r, r, r), Vector3(r, -r, r), Vector3(-r, -r, r)],
+					[Vector3(r, -r, -r), Vector3(r, -r, r), Vector3(r, r, r), Vector3(r, r, -r)],
+					[Vector3(-r, -r, r), Vector3(-r, -r, -r), Vector3(-r, r, -r), Vector3(-r, r, r)],
+					[Vector3(-r, -r, -r), Vector3(-r, -r, r), Vector3(r, -r, r), Vector3(r, -r, -r)],
+					[Vector3(-r, r, r), Vector3(-r, r, -r), Vector3(r, r, -r), Vector3(r, r, r)]]
+			6:
+				var r := half / 2.0
+				var tall := r * 4.0
+				cull = true
+				for pair: Array in [[Vector3(r, -r, 0), Vector3(-r, -r, 0), 1.0], [Vector3(-r, r, 0), Vector3(r, r, 0), 1.0],
+						[Vector3(-r, -r, 0), Vector3(-r, r, 0), 1.0], [Vector3(r, r, 0), Vector3(r, -r, 0), 1.0],
+						[Vector3(-r, -r, 0), Vector3(r, -r, 0), -1.0], [Vector3(r, r, 0), Vector3(-r, r, 0), -1.0],
+						[Vector3(-r, r, 0), Vector3(-r, -r, 0), -1.0], [Vector3(r, -r, 0), Vector3(r, r, 0), -1.0]]:
+					var peak := Vector3(0, 0, tall * float(pair[2]))
+					shapes.append([pair[0], pair[1], peak, peak])
+		var faces := []
+		for shape: Array in shapes:
+			var face := []
+			for point: Vector3 in shape:
+				face.append(spin_basis * point + spot * reach)
+			faces.append(face)
+		result.append({"faces": faces, "cull": cull, "tint": tint})
+	return result
 
 
 # 中心 center、半分の幅 reach の四角の4つの点（左上から右回り）。
