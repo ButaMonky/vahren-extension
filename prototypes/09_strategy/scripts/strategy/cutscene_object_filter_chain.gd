@@ -30,6 +30,8 @@ const SCENE := preload("res://shaders/cutscene_scene_change.gdshader")
 const Pieces := preload("cutscene_scene_pieces.gd")
 # 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
+# 物の写しを並べる効果。元の物は描かず、写しだけを描く。
+const COPY_TITLES := ["円形配置", "ランダム配置"]
 # 描けるシーンチェンジ。シーンチェンジ（13種類）の後は、AviUtl2 に付いている台本のもの（シェーダーの種類 13〜）。
 const SCENE_TITLES := ["シーンチェンジ", "発光(シーンチェンジ)", "レンズブラー(シーンチェンジ)", "ドア(シーンチェンジ)",
 	"起き上がる(シーンチェンジ)", "リール回転(シーンチェンジ)", "図形ワイプ(シーンチェンジ)", "ページめくり(シーンチェンジ)",
@@ -79,6 +81,8 @@ const SHAPED := {
 	"図形で隠す(シーンチェンジ)": SCENE,
 	"図形で隠す(放射)(シーンチェンジ)": SCENE,
 	"砕け散る(シーンチェンジ)": SCENE,
+	"円形配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"ランダム配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -100,7 +104,7 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
-	"簡易変形"]
+	"簡易変形", "円形配置", "ランダム配置"]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
 	"スライス", "放射ブラー", "キューブ回転", "ぼかし"]
@@ -318,14 +322,14 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 			var info := {"index": i, "role": "shape", "material": shaped.material}
 			if title in SCENE_TITLES:
 				shaped.material.set_shader_parameter("after_scene", current)
-				if title in PIECE_TITLES:
-					# 図形や破片は、シェーダーで描いた場面の上に重ねて描く。
-					var drawer: Control = Pieces.new()
-					drawer.size = Vector2(_source.size)
-					drawer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-					shaped.viewport.add_child(drawer)
-					info.pieces = drawer
-					info.after = current
+			if title in PIECE_TITLES or title in COPY_TITLES:
+				# 図形・破片・物の写しは、シェーダーで描いた絵の上に重ねて描く。
+				var drawer: Control = Pieces.new()
+				drawer.size = Vector2(_source.size)
+				drawer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				shaped.viewport.add_child(drawer)
+				info.pieces = drawer
+				info.after = current
 			_passes.append(info)
 			current = shaped.viewport.get_texture()
 			continue
@@ -593,6 +597,8 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 	var scale := sqrt(absf(basis.determinant()))
 	if String(item.filter_name) in SCENE_TITLES:
 		return _scene(item, scale)
+	if String(item.filter_name) in COPY_TITLES:
+		return {"pieces": _copies(item, basis, Vector2(_source.size), _age(item))}
 	var parameters := _space(basis)
 	match String(item.filter_name):
 		"反転":
@@ -800,6 +806,77 @@ static func _figure_wipe(item: Dictionary, t: float, stage: Vector2) -> Dictiona
 		"s_zoom": number(item, "filter_38_03") / 100.0, "s_spin": number(item, "filter_38_04"),
 		"s_spin_speed": number(item, "filter_38_05"), "s_delay": number(item, "filter_38_06") / 100.0,
 		"s_figure": _figure_texture(String(option(item, "図形名")), Vector2.ONE)}
+
+
+# 物の写しの並び（円形配置・ランダム配置）。写しは物の中心からの位置・回転・奥行き（物の画素）で置き、
+# basis（物の画素→描画面の画素）で描画面の四角へ写す。奥行きはカメラの距離で小さくし、遠い物から描く。
+static func _copies(item: Dictionary, basis: Transform2D, surface: Vector2, age: float) -> Array:
+	var places := []
+	var seed := posmod(int(item.get("seed", 0)), 1000)
+	if item.filter_name == "円形配置":
+		var count := maxi(int(number(item, "effect_54_05")), 1)
+		var flat := bool(option(item, "水平配置(カメラ制御)"))
+		var flip := bool(option(item, "向き反転"))
+		for i in range(1, count + 1):
+			var r := ((i - (count + 1) / 2.0) * number(item, "effect_54_01") / 50.0 / count + number(item, "effect_54_03") / 180.0) * PI
+			var x := sin(r) * number(item, "effect_54_02")
+			var y := -cos(r) * number(item, "effect_54_02")
+			var turn := rad_to_deg(r)
+			if flip:
+				y = -y
+				turn = -turn
+			var depth := 0.0
+			var spin := 0.0
+			var squash := 1.0
+			if flat:
+				depth = y
+				y = number(item, "effect_54_04") * turn / 360.0
+				if not bool(option(item, "回転無し")):
+					squash = cos(deg_to_rad(turn))
+			else:
+				depth = number(item, "effect_54_04") * turn / 360.0
+				if not bool(option(item, "回転無し")):
+					spin = turn
+			places.append([Vector3(x, y, depth), spin, squash])
+	else:
+		var count := int(number(item, "effect_55_01"))
+		var half := number(item, "effect_55_02") / 2.0
+		var speed := number(item, "effect_55_03")
+		var spread := number(item, "effect_55_04")
+		var deep := bool(option(item, "3D配置(カメラ制御)"))
+		var tilted := bool(option(item, "ランダム角度"))
+		for i in range(1, count + 1):
+			var at := Vector3(_random(-1.0, 1.0, i, 10, seed), _random(-1.0, 1.0, i, 11, seed),
+				_random(-1.0, 1.0, i, 12, seed) if deep else 0.0) * half
+			if spread > 0.0:
+				at += Vector3(_random(-1.0, 1.0, i, 20, seed), _random(-1.0, 1.0, i, 21, seed),
+					_random(-1.0, 1.0, i, 22, seed) if deep else 0.0) * spread
+			var spin := _random(0.0, 360.0, i, 32, seed) if tilted else 0.0
+			var squash := 1.0
+			if speed > 0.0:
+				spin += age * _random(0.0, 3600.0, i, 42, seed) * speed / 100.0
+			if deep and tilted and not bool(option(item, "カメラの方向を向く")):
+				# 横を軸に回した分だけ細く見せる（奥行きのある回転の近い形）。
+				squash = cos(deg_to_rad(_random(0.0, 360.0, i, 31, seed) + age * (_random(0.0, 3600.0, i, 41, seed) * speed / 100.0)))
+			places.append([at, spin, squash])
+	# 遠い（奥行きの大きい）物から描く。
+	places.sort_custom(func(a: Array, b: Array) -> bool: return a[0].z > b[0].z)
+	var back := basis.affine_inverse()
+	var corners := [Vector2.ZERO, Vector2(surface.x, 0.0), surface, Vector2(0.0, surface.y)]
+	var pieces := []
+	for place: Array in places:
+		var at: Vector3 = place[0]
+		var depth := CAMERA_DISTANCE + at.z
+		if depth <= 1.0:
+			continue
+		var near := CAMERA_DISTANCE / depth
+		var move := Transform2D(deg_to_rad(float(place[1])), Vector2(near * float(place[2]), near), 0.0, Vector2(at.x, at.y) * near)
+		var whole := basis * move * back
+		var points := PackedVector2Array()
+		for corner: Vector2 in corners:
+			points.append(whole * corner)
+		pieces.append({"source": "after", "points": points, "uvs": PackedVector2Array(FIGURE_UVS), "color": Color.WHITE})
+	return pieces
 
 
 # 決まった乱数（AviUtl2 の obj.rand と同じく、番号が同じなら同じ値）。
