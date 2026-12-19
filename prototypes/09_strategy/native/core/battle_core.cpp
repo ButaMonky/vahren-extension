@@ -529,13 +529,14 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	double t2 = now_us();
 	// 全軍の撤退の見直し（rules.vt.army_retreat、battle_squad_ai.cpp）
 	if (rules.vt.army_retreat) update_army_retreat();
+	std::vector<int> locked_support;
 	// ③ 1体ずつの行動（番号の順。battle_unit.cpp）
 	for (Unit &u : units) {
 		if (u.alive) {
 			const Vec2 before=u.pos;
 			// 撃たれてからの残り（cavalry_range、原作 +0x1E55C）：正の間、1 刻みの分のコマを減らす。
 			if (u.mv.hit_frames > 0.0f) u.mv.hit_frames = std::max(0.0f, u.mv.hit_frames - classic_frames_per_tick());
-			update_unit(u, casts);
+			update_unit(u, casts, &locked_support);
 			// 命令で歩き出した騎兵などの、立ち止まれるまでの残り（cavalry_range）。歩けないときも 2 秒で区切る。
 			if (u.mv.cav_walk > 0.0f) {
 				const float walked = std::max(u.pos.distance_to(before), 0.5f / (float)std::max(1, rules.tick_rate));
@@ -595,10 +596,10 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 		advance_ground_fields();
 	}
 	if (has_ally_healers || !scripted_casts.empty()) {
-		resolve_ally_heals(casts);
+		resolve_ally_heals(casts, locked_support);
 	}
 	if (has_ally_buffers || !scripted_casts.empty()) {
-		resolve_ally_buffs(casts, picks ? &picks : nullptr);
+		resolve_ally_buffs(casts, picks ? &picks : nullptr, locked_support);
 	}
 	scripted_casts.clear();
 	double t4 = now_us();

@@ -279,6 +279,10 @@ void Battle::vt_regen(Unit &u) {
 	// 負の mprec（#2108）：沈黙でも減らし、0 で止める（原作は 0〜最大MP）。
 	if (mprec < 0.0f) u.vt_mp = std::max(0.0f, u.vt_mp + mprec);
 	// 原作式：行動の回ごとに状態の値を戻す（#1894、原作 0x57DF90 の unit_status_rec。満タンで止める）。
+	vt_recover_status_on_action(u);
+}
+
+void Battle::vt_recover_status_on_action(Unit &u) {
 	if (rules.vt.status_recover_action > 0.0f) {
 		for (int k = 0; k < VT_STATUS_COUNT; k++) {
 			float &value = u.vt_status[k];

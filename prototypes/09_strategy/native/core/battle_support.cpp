@@ -8,7 +8,7 @@
 namespace vx {
 
 // この刻みの攻撃で傷ついた兵も対象にする。治った相手は次の回復者が選び直す。
-void Battle::resolve_ally_heals(const SkillCastGate &casts) {
+void Battle::resolve_ally_heals(const SkillCastGate &casts, const std::vector<int> &locked_support) {
 	std::array<std::vector<Unit *>, 3> wounded;
 	for (Unit &u : units) {
 		if (u.alive && !u.fixed && u.team >= 0 && u.team < (int)wounded.size() && u.hp < u.max_hp) {
@@ -16,6 +16,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 		}
 	}
 	for (Unit &caster : units) {
+		if (std::binary_search(locked_support.begin(), locked_support.end(), caster.id)) continue;
 		const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(caster.id);
 		const int profile = order ? order->profile : -1;
 		const UnitType &type = types[profile < 0 ? caster.type : profile];
@@ -394,9 +395,10 @@ std::vector<int> Battle::select_for_script(int caster, const TargetSpec &spec) {
 }
 
 // 回復の後に、補助の技を番号順に使う。先にかけた結果は後の人の選びに見える。
-void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHandler *picks) {
+void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHandler *picks, const std::vector<int> &locked_support) {
 	std::vector<int> chosen;
 	for (Unit &caster : units) {
+		if (std::binary_search(locked_support.begin(), locked_support.end(), caster.id)) continue;
 		const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(caster.id);
 		const int profile = order ? order->profile : -1;
 		const UnitType &type = types[profile < 0 ? caster.type : profile];
