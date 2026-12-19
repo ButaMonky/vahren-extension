@@ -162,7 +162,8 @@ func _case(extent: Vector2i) -> bool:
 	print("1193_REASON ", JSON.stringify({"dim":tag,"near":near}))
 	_check(near.reason_kind,tag+" 指定先が重複という種類欄の既存理由")
 	var shown := _notice(t)
-	_check(shown.text == REASON and shown.bounds.has_area() and t.is_visible_in_tree(),tag+" 拒否したときだけ目印帯に案内")
+	_check(shown.text == "2.000秒には『A stop』のクリック待ちがあります。" \
+		and shown.bounds.has_area() and t.is_visible_in_tree(),tag+" 拒否した位置に重なる相手と時刻を表示")
 	_check(board._edit_log.lines == logs and not board._playing and standby
 		and root.gui_get_focus_owner() == t and is_equal_approx(float(board.time),2.0),
 		tag+" 案内はログ・再生・焦点・元の試聴時刻を変えない")
@@ -227,6 +228,8 @@ func _case(extent: Vector2i) -> bool:
 	for where: float in [0.125, 7.875]:
 		var edge_shot: Dictionary = old.duplicate(true)
 		edge_shot.markers[0].time = where
+		if where > 1.0:
+			edge_shot.markers[0].name = "長い目印".repeat(256)
 		board.edit_shot(edge_shot)
 		t.fit_view()
 		await _settle()
@@ -236,7 +239,12 @@ func _case(extent: Vector2i) -> bool:
 			return false
 		var item := _notice(t)
 		var bounds: Rect2 = item.bounds
-		_check(bounds.has_area() and item.text == REASON and bounds.position.x >= t.LABELS
+		var detail := "%.3f秒には『%s』のクリック待ちがあります。" % [where, edge_shot.markers[0].name]
+		var expected := detail if where < 1.0 else REASON
+		if where > 1.0:
+			var width := UiFont.regular().get_string_size(detail, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0
+			_check(width > t.size.x - t.LABELS,tag+" 長い相手名は目印帯に入らない対照")
+		_check(bounds.has_area() and item.text == expected and bounds.position.x >= t.LABELS
 			and bounds.end.x <= t.size.x and bounds.position.y >= t.MARKER_TOP and bounds.end.y <= t.HEADER,
 			tag+" 目印帯の端にも案内が収まる %.3f" % where)
 		if where < 1.0:
