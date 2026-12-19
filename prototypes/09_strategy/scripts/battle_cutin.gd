@@ -72,10 +72,22 @@ func show_cutin(ev: Dictionary, caster_left: bool, screen := Vector2.ZERO) -> vo
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	rect.stretch_mode = TextureRect.STRETCH_SCALE
+	var phantoms: Array[TextureRect] = []
+	# 明示指定だけ、元絵と別の表示を背面に出す（原作 0x420AA0 / 0x420B40）。
+	if texture != null and not bool(ev.get("nopic", false)):
+		for i in clampi(int(ev.get("phantom_visible", 0)), 0, 3):
+			var ghost := TextureRect.new()
+			ghost.texture = texture
+			ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			ghost.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			ghost.stretch_mode = TextureRect.STRETCH_SCALE
+			ghost.hide()
+			add_child(ghost)
+			phantoms.push_back(ghost)
 	add_child(rect)
 	_items.append({"rect": rect, "from": from, "to": to, "move": move, "hold": int(ev.get("wake_time", 20)),
 		"fade": maxi(1, roundi(float(ev.get("alpha", 255)) / trans)), "alpha": alpha, "age": 0.0,
-		"stop": bool(ev.get("stop", false)), "type": type})
+		"stop": bool(ev.get("stop", false)), "type": type, "phantoms": phantoms})
 	advance(0.0)
 
 
@@ -99,11 +111,32 @@ func advance(delta: float) -> void:
 			var past: float = f - item.move - item.hold
 			if past >= item.fade:
 				rect.queue_free()
+				for ghost: TextureRect in item.phantoms:
+					ghost.queue_free()
 				_items.remove_at(i)
 				continue
 			if past > 0.0:
 				a *= 1.0 - past / float(item.fade)
 		rect.modulate = Color(1, 1, 1, a)
+		_update_phantoms(item, floori(f + 0.000001))
+
+
+func _update_phantoms(item: Dictionary, frames: int) -> void:
+	var hold := maxi(1, int(item.hold))
+	var target_alpha := float(item.alpha) * 255.0
+	var start_alpha := roundf(target_alpha * 0.25)
+	var from: Rect2 = item.from
+	var to: Rect2 = item.to
+	for i in item.phantoms.size():
+		var ghost: TextureRect = item.phantoms[i]
+		var age: int = frames - 5 * i
+		ghost.visible = frames > 0 and age >= 0 and age <= hold
+		if ghost.visible:
+			# 残像は過去フレームの跡ではなく、個別に補間する。元のEXの表示位置を起終点に使う。
+			var k := float(age) / hold
+			ghost.position = from.position.lerp(to.position, k)
+			ghost.size = from.size.lerp(to.size, k)
+			ghost.modulate.a8 = roundi(lerpf(start_alpha, target_alpha, k))
 
 
 func _process(delta: float) -> void:
