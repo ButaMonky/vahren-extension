@@ -53,16 +53,26 @@ func advance() -> void:
 		_finish("波形なし（WAVを読めません）")
 		return
 	var columns := peaks.size()
-	var samples_per_bin := float(columns) / _frames
+	var bins_per_frame := float(columns) / _frames
 	var scale := 1.0 / (128 if _bytes_per_sample == 1 else 32768)
-	for i in count:
-		var amplitude := 0
-		for channel in _channels:
-			var sample := i * stride + channel * _bytes_per_sample
-			var signed_value := int(bytes[sample]) - 128 if _bytes_per_sample == 1 else bytes.decode_s16(sample)
-			amplitude = maxi(amplitude, absi(signed_value))
-		var bin := floori((_offset + i) * samples_per_bin)
-		peaks[bin] = maxf(peaks[bin], amplitude * scale)
+	var local := 0
+	while local < count:
+		var bin := floori((_offset + local) * bins_per_frame)
+		# 従来と同じ浮動小数の列判定で丸め誤差を調整し、1列につき1回だけピークを書き戻す。
+		var stop := clampi(ceili(float(bin + 1) / bins_per_frame) - _offset, local + 1, count)
+		while stop < count and floori((_offset + stop) * bins_per_frame) == bin:
+			stop += 1
+		while stop > local + 1 and floori((_offset + stop - 1) * bins_per_frame) != bin:
+			stop -= 1
+		var highest := 0
+		if _bytes_per_sample == 1:
+			for byte: int in range(local * stride, stop * stride):
+				highest = maxi(highest, absi(int(bytes[byte]) - 128))
+		else:
+			for byte: int in range(local * stride, stop * stride, 2):
+				highest = maxi(highest, absi(bytes.decode_s16(byte)))
+		peaks[bin] = maxf(peaks[bin], highest * scale)
+		local = stop
 	_progress(count)
 
 
