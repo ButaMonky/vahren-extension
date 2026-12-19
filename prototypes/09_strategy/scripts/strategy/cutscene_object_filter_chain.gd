@@ -198,6 +198,28 @@ static func effects(frame: Dictionary) -> Array:
 			and item.enabled and str(item.get("filter_name")) in SUPPORTED)
 
 
+
+# 生成、独立帯、後段の描画を元の付加一件と取り違えない。目を閉じた行は保存したまま数に入れない。
+static func single_authored_standard_color(frame: Dictionary) -> Dictionary:
+	var pose: Dictionary = frame.get("pose", {})
+	if pose.has("object_effects"):
+		return {}
+	var track: Dictionary = frame.get("track", {})
+	var rows: Variant = track.get("attached_effects", [])
+	if not rows is Array:
+		return {}
+	var selected: Dictionary = {}
+	for row: Variant in rows:
+		if not row is Dictionary or row.get("kind") != Filters.EFFECT or not row.get("enabled") is bool:
+			return {}
+		if not row.enabled:
+			continue
+		if not selected.is_empty() or row.get("filter_name") != "色調補正":
+			return {}
+		selected = row
+	return selected
+
+
 static func active(frame: Dictionary) -> bool:
 	return not effects(frame).is_empty()
 
@@ -250,6 +272,21 @@ static func color_or_clear(text: Variant) -> Color:
 
 static func _choice(item: Dictionary, key: String, choices: Array) -> int:
 	return maxi(choices.find(String(option(item, key))), 0)
+
+
+
+# 同じ標準色調補正を、透明な中間面と元画像の一回描画で共有する。
+static func color_values(item: Dictionary) -> Array:
+	return [number(item, "filter_00_01"), number(item, "filter_00_02"), number(item, "filter_00_03"),
+		number(item, "filter_00_04"), number(item, "filter_00_05"), number(item, "filter_00_06"),
+		bool(option(item, "飽和する")), maxi(COLOR_SPACES.find(String(option(item, "色空間"))), 0)]
+
+
+static func set_color_values(material: ShaderMaterial, values: Array) -> void:
+	for k in 6:
+		material.set_shader_parameter(["brightness", "contrast", "gamma", "hue", "luminance", "saturation"][k], values[k])
+	material.set_shader_parameter("clamp_steps", values[6])
+	material.set_shader_parameter("space", values[7])
 
 
 # 段の並び（種類と「別オブジェクトで描画」だけ）。値だけが変わったときは作り直さない。
@@ -472,13 +509,8 @@ func _apply(items: Array, object_basis: Transform2D, outline: Dictionary) -> Arr
 			continue
 		match String(pass_info.role):
 			"color":
-				row = [number(item, "filter_00_01"), number(item, "filter_00_02"), number(item, "filter_00_03"),
-					number(item, "filter_00_04"), number(item, "filter_00_05"), number(item, "filter_00_06"),
-					bool(option(item, "飽和する")), maxi(COLOR_SPACES.find(String(option(item, "色空間"))), 0)]
-				for k in 6:
-					material.set_shader_parameter(["brightness", "contrast", "gamma", "hue", "luminance", "saturation"][k], row[k])
-				material.set_shader_parameter("clamp_steps", row[6])
-				material.set_shader_parameter("space", row[7])
+				row = color_values(item)
+				set_color_values(material, row)
 			"shadow":
 				var offset := flat * Vector2(number(item, "effect_25_01"), number(item, "effect_25_02"))
 				var shade := color_of(option(item, "影色"))

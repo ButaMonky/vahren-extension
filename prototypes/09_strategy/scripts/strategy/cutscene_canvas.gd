@@ -23,6 +23,7 @@ const ClipGroup := preload("res://shaders/cutscene_clip_group.gdshader")
 const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
 const ObjectFilterChain := preload("cutscene_object_filter_chain.gd")
+const DirectObjectColor := preload("res://shaders/cutscene_object_filter_color_direct.gdshader")
 const CameraLights := preload("cutscene_camera_lights.gd")
 const ObjectAlphaEffects := preload("cutscene_object_alpha_effects.gd")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
@@ -116,6 +117,10 @@ var _inside_composition := false
 var _draw_depth := {}
 var _ordered_painters := {}
 var _ordered_frames := {}
+var _text_filter_outputs := {}
+var _shared_text_band_layer: Control
+var _shared_text_band_painters := {}
+var _shared_text_band_frames := {}
 # 背景・テキスト・窓の合成モード。帯ごとの描き手に付ける材質を、合成モードごとに1つ作って使い回す。
 var _painter_blends := {}
 const PAINTER_BLEND_KINDS := ["background", "text", "message_window"]
@@ -225,6 +230,9 @@ func present(document: Dictionary) -> void:
 	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
+	for id: String in _text_filter_outputs.keys():
+		_drop_text_filter_output(id)
+	_sync_shared_text_bands(false)
 	_sync_particle_outputs([], Vector2i.ZERO)
 	for entry: Dictionary in _gpu_bands.values():
 		_remove_output(entry.clip)
@@ -366,6 +374,8 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 				count += 2
 			elif (clip_runs.is_empty() or _portrait_clip_base(portrait).is_empty()) and _visible_portrait_surface(portrait):
 				count += 1 + int(not Cuts.figure_outline(portrait.pose).is_empty())
+		for frame: Dictionary in pose.texts:
+			count += _text_filter_surface_count(_ordinary_text_effects(frame))
 	for fragment: Dictionary in pose.get("compositions", []):
 		var mask: Dictionary = fragment.get("mask", {})
 		var visible_branch := draw_branch and (not preview or not _preview_hidden.has(fragment.id))
@@ -545,6 +555,11 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 	if dirty or layout_changed or order_changed:
 		_sync_layer_order()
 		_refresh_frame()
+	var text_filters_changed := _sync_text_filter_outputs(resolution, force)
+	if text_filters_changed:
+		_redraw_dialogue()
+		for painter: Control in _ordered_painters.values():
+			painter.queue_redraw()
 	if source_changed:
 		for item: Dictionary in _glows:
 			if item.display.visible:
@@ -556,7 +571,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		_pose = guide
 	# 描いた子画面が変われば、参照している親のビューポートも描き直す。
 	return dirty or gpu_changed or child_changed or portrait_changed or source_changed or layout_changed \
-		or order_changed or capture_changed
+		or order_changed or capture_changed or text_filters_changed
 
 
 # 順番が旧来と同じ区間は、描画命令をまとめていた経路を使える。
@@ -1047,7 +1062,8 @@ func _draw_ordered_band(id: String, painter: CanvasItem) -> void:
 		"message_window":
 			_draw_window_frames([frame], painter)
 		"text":
-			_draw_text_frames([frame], painter)
+			if not _text_filter_outputs.has(id):
+				_draw_text_frames([frame], painter)
 		"choice":
 			_draw_choice_frames([frame], painter)
 
@@ -1184,6 +1200,9 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				continue
 			active[id] = true
 			var isolated := _needs_portrait_surface(frame)
+			var direct_color := _direct_single_png_color(frame) if isolated and clip_runs.is_empty() else {}
+			if not direct_color.is_empty():
+				isolated = false
 			if _portrait_outputs.has(id) and isolated != (_portrait_outputs[id].surface != null):
 				_drop_portrait_output(id)
 			if not _portrait_outputs.has(id):
@@ -1212,6 +1231,8 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 					entry.painter.queue_redraw()
 					dirty = true
 				dirty = appearance_changed or dirty
+			else:
+				dirty = _sync_direct_png_color(entry, direct_color) or dirty
 			# マスクの形や位置は元の絵を描く条件に含めない。
 			var local_time: float = 0.0
 			if _portrait_uses_clock(frame):
@@ -1348,6 +1369,51 @@ func _draw_clip_surface(id: String, base: bool, painter: Control) -> void:
 	else:
 		for frame: Dictionary in group.clips:
 			_draw_portrait(frame, view, camera, painter)
+
+
+
+# 基底の再生画面・子画面は従来の経路に残す。メイン作者の下見だけが明示する。
+func _main_author_native_png_color() -> bool:
+	return false
+
+
+# 一枚絵の色だけを変える一段は、もう一度縮小した面を読まず元のテクスチャを直接読む。
+# 範囲外の合成・順番・別画面の効果には、この経路を使わない。
+func _direct_single_png_color(frame: Dictionary) -> Dictionary:
+	if not _main_author_native_png_color() or _inside_composition or _frame_buffer_surface != null \
+			or _camera_overview != null or not _pose.get("order_is_free", false) or not _upper_runs.is_empty():
+		return {}
+	var track: Dictionary = frame.get("track", {})
+	var heading := Cuts.heading_flags(track)
+	if track.get("kind") != "portrait" or String(frame.source).get_extension().nocasecmp_to("png") != 0 \
+			or frame.blend != "normal" or not frame.get("mask", {}).is_empty() or track.has("clip_base") \
+			or frame.has("figure") or frame.has("frame_clip") or frame.has("trail_key") or frame.has("trail_fade") \
+			or frame.get("portrait_frame", {}).get("mode", "none") != "none" \
+			or not Cuts.figure_outline(frame.pose).is_empty() or heading.upper or heading.light \
+			or _group_matrix(frame) != Transform2D.IDENTITY or _camera_for(frame) != Transform2D.IDENTITY:
+		return {}
+	return ObjectFilterChain.single_authored_standard_color(frame)
+
+
+func _sync_direct_png_color(entry: Dictionary, color: Dictionary) -> bool:
+	var painter := entry.painter as Control
+	if color.is_empty():
+		if not entry.has("direct_png_color_values"):
+			return false
+		entry.erase("direct_png_color_values")
+		painter.material = null
+		return true
+	var values := ObjectFilterChain.color_values(color)
+	if entry.get("direct_png_color_values", []) == values:
+		return false
+	var material := painter.material as ShaderMaterial
+	if material == null:
+		material = ShaderMaterial.new()
+		material.shader = DirectObjectColor
+		painter.material = material
+	ObjectFilterChain.set_color_values(material, values)
+	entry.direct_png_color_values = values
+	return true
 
 
 # マスクも合成も、骨で動く部品を先に一枚へ描いてから掛ける。
@@ -1548,6 +1614,33 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 	var layer := entry.layer as TextureRect
 	var surface: SubViewport = entry.surface
 	var items := ObjectFilterChain.effects(frame)
+	if items.is_empty() and not entry.has("filters"):
+		return false
+	var horizontal := layer.get_meta(&"outline_horizontal") as SubViewport if layer.has_meta(&"outline_horizontal") else null
+	var top: SubViewport = horizontal if horizontal != null else surface
+	var home: Node = layer if horizontal != null else self
+	if items.is_empty():
+		return _sync_filter_chain(entry, items, Transform2D.IDENTITY, top, home)
+	# 基点・半寸法・秒数は #2460 と同じ。変形・サイズ固定・時間の効果は立ち絵だけのまま。
+	var object_rect := _object_rect(frame)
+	var basis := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_for(frame)) \
+		* Transform2D(0.0, object_rect.get_center())
+	var outline := {}
+	if horizontal != null:
+		var stroke := Cuts.figure_outline(frame.pose)
+		var radius: Vector2 = float(stroke.get("width", 0.0)) * Vector2(resolution) / FRAME
+		outline = {"surface": surface.get_texture(), "alpha": horizontal.get_texture(), "radius": radius.y,
+			"color": stroke.get("color", Color.TRANSPARENT)}
+	return _sync_filter_chain(entry, items, basis, top, home, outline, object_rect.size * 0.5,
+		float(frame.get("offset", 0.0)), ObjectAlphaEffects.object_length(frame.track), object_rect.get_center())
+
+
+# 帯を他の帯へ合成する直前に、立ち絵・図形・普通文字が同じ効果チェーンへ渡す。
+func _sync_filter_chain(entry: Dictionary, items: Array, basis: Transform2D, top: SubViewport,
+		home: Node, outline := {}, half_size := Vector2.ZERO, local_time := 0.0, object_length := 0.0,
+		media_center := Vector2.ZERO) -> bool:
+	var layer := entry.layer as TextureRect
+	var surface: SubViewport = entry.surface
 	var chain = entry.get("filters")
 	if items.is_empty():
 		if chain == null:
@@ -1559,20 +1652,8 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 	if chain == null:
 		chain = ObjectFilterChain.new()
 		entry.filters = chain
-	var horizontal := layer.get_meta(&"outline_horizontal") as SubViewport if layer.has_meta(&"outline_horizontal") else null
-	var top: SubViewport = horizontal if horizontal != null else surface
-	var home: Node = layer if horizontal != null else self
-	# 物の画素（物の中心が原点）から描画面の画素へ（拡大・回転・反転・カメラ）。
-	var basis := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_for(frame)) \
-		* Transform2D(0.0, _object_rect(frame).get_center())
-	var outline := {}
-	if horizontal != null:
-		var stroke := Cuts.figure_outline(frame.pose)
-		var radius: Vector2 = float(stroke.get("width", 0.0)) * Vector2(resolution) / FRAME
-		outline = {"surface": surface.get_texture(), "alpha": horizontal.get_texture(), "radius": radius.y,
-			"color": stroke.get("color", Color.TRANSPARENT)}
-	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture, _object_rect(frame).size * 0.5,
-		float(frame.get("offset", 0.0)), ObjectAlphaEffects.object_length(frame.track), _object_rect(frame).get_center())
+	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture, half_size, local_time, object_length,
+		media_center)
 	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE or top.render_target_update_mode == SubViewport.UPDATE_ONCE:
 		chain.arm()
 	if layer.texture != chain.output:
@@ -1866,6 +1947,8 @@ func _resize_surface(surface: SubViewport, resolution: Vector2i) -> void:
 
 
 func _resize_composition_tree(resolution: Vector2i) -> void:
+	if not _text_filter_outputs.is_empty() and not _pose.is_empty():
+		_sync_text_filter_outputs(resolution, false)
 	if _frame_buffer_surface != null:
 		_resize_surface(_frame_buffer_surface, resolution)
 	if _glow_scene != null:
@@ -1906,6 +1989,8 @@ func _on_resize() -> void:
 func _refresh_frame() -> void:
 	queue_redraw()
 	_layout_frame_buffer()
+	for entry: Dictionary in _text_filter_outputs.values():
+		_set_portrait_layout(entry)
 	if not _pose.is_empty():
 		for frame: Dictionary in _pose.gpu_particles:
 			var entry: Dictionary = _gpu_bands.get(frame.id, {})
@@ -2697,6 +2782,12 @@ static func paint_lifetime_particle(node: CanvasItem, texture: Texture2D, center
 # 再生時は一枚、編集時は会話枠・字幕・選択肢の順を保って更新する。
 func _redraw_dialogue() -> void:
 	_texts.queue_redraw()
+	for entry: Dictionary in _text_filter_outputs.values():
+		entry.layer.visible = not dialogue_hidden
+	for painter: Control in _shared_text_band_painters.values():
+		painter.queue_redraw()
+	if _shared_text_band_layer != null and _shared_text_band_layer.has_meta(&"choices"):
+		_shared_text_band_layer.get_meta(&"choices").queue_redraw()
 	if _window_painter != null:
 		_window_painter.queue_redraw()
 		_choice_painter.queue_redraw()
@@ -2724,10 +2815,11 @@ func _draw_texts() -> void:
 		return
 	if _window_painter == null:
 		_draw_window_frames(_pose.message_windows, _texts)
-	if not _pose.texts.is_empty():
-		_draw_text_frames(_pose.texts, _texts)
-	if _choice_painter == null:
-		_draw_choice_frames(_pose.choices, _texts)
+	if _shared_text_band_layer == null:
+		if not _pose.texts.is_empty():
+			_draw_text_frames(_pose.texts, _texts)
+		if _choice_painter == null:
+			_draw_choice_frames(_pose.choices, _texts)
 
 
 func _draw_window_frames(frames: Array, painter: CanvasItem) -> void:
@@ -2738,11 +2830,167 @@ func _draw_window_frames(frames: Array, painter: CanvasItem) -> void:
 		_draw_message_window(frame.pose, painter)
 
 
-func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
-	if dialogue_hidden:
+
+# 普通文字に使うのは物の半寸法や中心を要しない色調と固形の縁だけ。
+# #2460 の有効行を選ぶ規則と元の並びを使い、柄付きの縁・位置効果は文字へ広げない。
+static func _ordinary_text_effects(frame: Dictionary) -> Array:
+	if frame.get("dialogue", false) or not String(frame.get("speaker", "")).is_empty() \
+			or frame.get("track", {}).get("blend", "normal") != "normal" \
+			or float(frame.pose.opacity) <= 0.0 or String(frame.pose.text).is_empty():
+		return []
+	# 動きで生成した色調は pose.object_effects に残すが、普通文字のチェーンには作者の直接添付だけを使う。
+	return ObjectFilterChain.effects({"track": frame.get("track", {})}).filter(func(item: Dictionary) -> bool:
+		return item.filter_name == "色調補正" or (item.filter_name == "縁取り" \
+			and ObjectFilterChain.number(item, "effect_23_01") > 0.0 \
+			and String(ObjectFilterChain.option(item, "パターン画像")).is_empty()))
+
+
+# 普通文字は元の一面に、既存チェーンの色調1面/固形縁2面を実際の有効行だけ足す。
+# 既存の立ち絵・他の画面効果が持つ見積もりはここでは変更しない。
+static func _text_filter_surface_count(items: Array) -> int:
+	var passes := 0
+	for item: Dictionary in items:
+		match String(item.filter_name):
+			"色調補正":
+				passes += 1
+			"縁取り":
+				passes += 2
+	return 0 if passes == 0 else passes + 1
+
+
+# 文字も素材ごとの描画を元に一枚にし、立ち絵・図形と同じ premul の効果入口へ渡す。
+# 従来の一括描画では、窓→文字の帯順→選択肢を崩さないため文字だけを個別の描き手にする。
+func _sync_text_filter_outputs(resolution: Vector2i, force: bool) -> bool:
+	var shared := _draw_shared_dialogue()
+	var frames := {}
+	for frame: Dictionary in _pose.texts:
+		if _upper_member(frame) or (not shared and not _ordered_painters.has(frame.id)):
+			continue
+		var items := _ordinary_text_effects(frame)
+		if not items.is_empty():
+			frames[frame.id] = {"frame": frame, "items": items}
+	var shared_layers := shared and not frames.is_empty()
+	var changed := shared_layers != (_shared_text_band_layer != null)
+	_sync_shared_text_bands(shared_layers)
+	var hosts := _shared_text_band_painters if shared_layers else _ordered_painters
+	for id: String in _text_filter_outputs.keys():
+		var entry: Dictionary = _text_filter_outputs[id]
+		if not frames.has(id) or not is_same(entry.layer.get_parent(), hosts.get(id)):
+			_drop_text_filter_output(id)
+			changed = true
+	for id: String in frames:
+		var frame: Dictionary = frames[id].frame
+		var items: Array = frames[id].items
+		var host: Control = hosts[id]
+		if not _text_filter_outputs.has(id):
+			var surface := _new_surface(resolution)
+			var painter := Control.new()
+			painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			painter.texture_filter = _texts.texture_filter
+			painter.draw.connect(_draw_text_filter_source.bind(id, painter))
+			surface.add_child(painter)
+			var layer := _new_output(surface, host)
+			layer.add_child(surface)
+			_text_filter_outputs[id] = {"layer":layer, "surface":surface, "painter":painter, "home":layer}
+			changed = true
+		var entry: Dictionary = _text_filter_outputs[id]
+		var source: SubViewport = entry.surface
+		var layer: TextureRect = entry.layer
+		# 書体のはみ出しを詰めるのは別の作業。まず既定と同じ舞台座標で元の文字を切らずに描く。
+		entry.rect = Rect2i(Vector2i.ZERO, resolution)
+		entry.resolution = resolution
+		_set_portrait_layout(entry)
+		layer.visible = not dialogue_hidden
+		var opacity := clampf(float(frame.pose.opacity), 0.0, 1.0)
+		var composed := _apply_output(layer, {}, opacity, "normal")
+		var drawing := frame.duplicate()
+		drawing.pose = frame.pose.duplicate()
+		drawing.pose.opacity = 1.0
+		var view := _portrait_surface_view(resolution)
+		var signature := _text_source_signature(drawing, view)
+		var remake: bool = force or source.size != resolution or entry.get("visual") != signature
+		entry.drawing = drawing
+		if remake:
+			entry.visual = signature
+			_resize_surface(source, resolution)
+			entry.painter.queue_redraw()
+			source.render_target_update_mode = SubViewport.UPDATE_ONCE
+		var updated := _sync_filter_chain(entry, items, view * _group_matrix(frame), source, layer)
+		changed = changed or composed or remake or updated
+	return changed
+
+
+# 描画条件は浅い track 参照ではなく値で保持する。効果の値は ObjectFilterChain 側で保持する。
+func _text_source_signature(frame: Dictionary, view: Transform2D) -> Array:
+	return [view, _group_matrix(frame), frame.pose.duplicate(), frame.visible_characters,
+		frame.get("font", ""), frame.get("font_family", ""), frame.get("color_runs", []).duplicate(true)]
+
+
+func _drop_text_filter_output(id: String) -> void:
+	var entry: Dictionary = _text_filter_outputs[id]
+	_text_filter_outputs.erase(id)
+	if entry.has("filters"):
+		entry.filters.release()
+	_remove_output(entry.layer)
+
+
+func _sync_shared_text_bands(active: bool) -> void:
+	if not active:
+		if _shared_text_band_layer != null:
+			_remove_output(_shared_text_band_layer)
+			_shared_text_band_layer = null
+		_shared_text_band_frames.clear()
+		_shared_text_band_painters.clear()
 		return
+	if _shared_text_band_layer == null:
+		_shared_text_band_layer = Control.new()
+		_shared_text_band_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_texts.add_child(_shared_text_band_layer)
+		if _choice_painter == null:
+			var choices := Control.new()
+			choices.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			choices.draw.connect(func() -> void: _draw_choice_frames(_pose.choices, choices))
+			_shared_text_band_layer.add_child(choices)
+			_shared_text_band_layer.set_meta(&"choices", choices)
+	_shared_text_band_frames = {}
+	for frame: Dictionary in _pose.texts:
+		_shared_text_band_frames[frame.id] = frame
+	for id: String in _shared_text_band_painters.keys():
+		if not _shared_text_band_frames.has(id):
+			_remove_output(_shared_text_band_painters[id])
+			_shared_text_band_painters.erase(id)
+	var at := 0
+	for id: String in _shared_text_band_frames:
+		var painter: Control = _shared_text_band_painters.get(id)
+		if painter == null:
+			painter = Control.new()
+			painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			painter.draw.connect(_draw_shared_text_band.bind(id, painter))
+			_shared_text_band_layer.add_child(painter)
+			_shared_text_band_painters[id] = painter
+			painter.queue_redraw()
+		_order_layer(painter, at)
+		at += 1
+
+
+func _draw_shared_text_band(id: String, painter: Control) -> void:
+	if not _text_filter_outputs.has(id) and _shared_text_band_frames.has(id):
+		_draw_text_frames([_shared_text_band_frames[id]], painter)
+
+
+func _draw_text_filter_source(id: String, painter: Control) -> void:
+	var entry: Dictionary = _text_filter_outputs.get(id, {})
+	if entry.get("painter") != painter:
+		return
+	_draw_text_frames([entry.drawing], painter, _portrait_surface_view(entry.resolution))
+
+
+func _draw_text_frames(frames: Array, painter: CanvasItem, source_view: Variant = null) -> void:
+	if dialogue_hidden and source_view == null:
+		return
+	var view: Transform2D = _stage_view() if source_view == null else source_view
 	for frame: Dictionary in frames:
-		painter.draw_set_transform_matrix(_stage_view() * _group_matrix(frame))
+		painter.draw_set_transform_matrix(view * _group_matrix(frame))
 		var p: Dictionary = frame.pose
 		var layout := _frame_layout(frame)
 		var font: Font = layout.font
@@ -2783,7 +3031,7 @@ func _draw_text_frames(frames: Array, painter: CanvasItem) -> void:
 			_draw_text_line(speaker, name_pos, TEXT_SPEAKER_SIZE, thickness, ink, edge, painter, font)
 		var ratio: float = layout.ratio
 		if ratio != 1.0:
-			painter.draw_set_transform_matrix((_stage_view() * _group_matrix(frame)).scaled_local(Vector2.ONE * ratio))
+			painter.draw_set_transform_matrix((view * _group_matrix(frame)).scaled_local(Vector2.ONE * ratio))
 		for i in layout.lines.size():
 			var line: Dictionary = layout.lines[i]
 			if end <= int(line.start):
