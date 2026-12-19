@@ -84,7 +84,8 @@ func _cases(label: String) -> void:
 	_check(_near(got[0], BASE) and not _empty(got[2]) and _empty(got[3]) and _lit(got[1]) < _lit(BASE) - 0.2,
 		"%s ぼかしが広がる %s %s %s" % [label, got[1].to_html(false), got[2].to_html(false), got[3].to_html(false)])
 	got = await _look(_effect("ぼかし", {"filter_11_01": 20.0}, {"サイズ固定": true}), [CENTER, Vector2(1015, 590), Vector2(1009, 590)])
-	_check(_near(got[0], BASE) and _empty(got[1]) and not _empty(got[2]), "%s ぼかしのサイズ固定" % label)
+	# 本体はサイズ固定のとき外を読まず端の画素を使うので、縁の内側も薄くならない。
+	_check(_near(got[0], BASE) and _empty(got[1]) and _near(got[2], BASE, 4), "%s ぼかしのサイズ固定 %s" % [label, got[2].to_html(false)])
 	got = await _look(_effect("ぼかし", {"filter_11_01": 20.0, "filter_11_02": 100.0}), [Vector2(960, 644), Vector2(1015, 590)])
 	_check(_empty(got[0]) and not _empty(got[1]), "%s ぼかしの縦横比 %s" % [label, got[0].to_html(false)])
 	var plain: Array = await _look(_effect("ぼかし", {"filter_11_01": 20.0}), [Vector2(1012, 590)])
@@ -103,8 +104,11 @@ func _cases(label: String) -> void:
 	got = await _look(_effect("方向ブラー", {"filter_14_01": 20.0, "filter_14_02": 90.0}), [Vector2(1015, 590), Vector2(905, 590), Vector2(960, 535)])
 	_check(not _empty(got[0]) and not _empty(got[1]) and _empty(got[2]), "%s 方向ブラー" % label)
 	got = await _look(_effect("方向ブラー", {"filter_14_01": 20.0, "filter_14_02": 90.0}, {"片方向のみ": true}), [Vector2(1015, 590), Vector2(905, 590)])
-	_check(_empty(got[0]) and not _empty(got[1]), "%s 方向ブラーの片方向のみ" % label)
-	got = await _look(_effect("方向ブラー", {"filter_14_01": 20.0, "filter_14_02": 90.0}, {"画像の領域外を境界色とする": true}), [Vector2(1008, 590)])
+	# 本体と同じく、片方向のみは角度の向き（90 なら右）へだけ伸びる。
+	_check(not _empty(got[0]) and _empty(got[1]), "%s 方向ブラーの片方向のみ" % label)
+	# 境界色はサイズ固定のときに働く（本体と同じ）。
+	got = await _look(_effect("方向ブラー", {"filter_14_01": 20.0, "filter_14_02": 90.0}, {"画像の領域外を境界色とする": true, "サイズ固定": true}),
+		[Vector2(1008, 590)])
 	_check(_near(got[0], BASE), "%s 方向ブラーの境界色 %s" % [label, got[0].to_html(false)])
 	# 放射ブラー：中心へ向かって伸びる。中心は変わらない。
 	got = await _look(_effect("放射ブラー", {"filter_13_01": 50.0}), [CENTER, Vector2(1030, 590)])
