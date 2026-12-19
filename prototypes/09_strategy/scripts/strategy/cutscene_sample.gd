@@ -1355,10 +1355,15 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				frame["figure"] = track.figure.duplicate()
 				frame["blend"] = track.get("blend", "normal")
 			elif kind == FRAME_CLIP and CustomDraw.handles(track):
-				# カスタムオブジェクト（集中線・星・雪・雨）：図形にフィルタ効果を掛け、その絵をたくさん置いて描く。
-				frame["figure"] = CustomDraw.prepare(track, pose, key_time, _key_horizon(track),
+				# カスタムオブジェクト（集中線・星・雪・雨など）：図形にフィルタ効果を掛け、その絵を置いて描く。
+				var layers := CustomDraw.prepare(track, pose, key_time, _key_horizon(track),
 					hash(str(track.get("split_group", track.id))))
+				if layers.is_empty():
+					continue
+				frame["figure"] = layers[0].figure
 				frame["blend"] = track.get("blend", "normal")
+				if layers.size() > 1:
+					frame["custom_layers"] = layers.slice(1)
 			elif kind == FRAME_CLIP:
 				if not track.has("frame_clip"):
 					continue
@@ -1415,7 +1420,21 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			var items: Array = result[ARRAY_KEYS[kind]]
 			if LEGACY_KIND_RANK.has(kind):
 				result.order.append({"kind": kind, "slot": items.size(), "id": track.id})
+			var extra_layers: Array = frame.get("custom_layers", [])
+			frame.erase("custom_layers")
 			items.append(frame)
+			# カスタムオブジェクトの重ねた層（雲・水面）は、同じ物の写しとしてすぐ後ろに描く。
+			for k in extra_layers.size():
+				var layer: Dictionary = extra_layers[k]
+				var copy := frame.duplicate()
+				copy.id = "%s:層%d" % [track.id, k + 2]
+				copy.pose = frame.pose.duplicate()
+				copy.pose.merge(layer.pose, true)
+				copy.pose.object_effects = layer.effects
+				copy.figure = layer.figure
+				if LEGACY_KIND_RANK.has(kind):
+					result.order.append({"kind": kind, "slot": items.size(), "id": copy.id})
+				items.append(copy)
 	for entry: Dictionary in composites:
 		_add_composite(shot, entry, groups, clock, result, cameras, camera_depths)
 	if has_followup:

@@ -121,11 +121,11 @@ func _cases(label: String) -> void:
 	_check(_same(got[0], RED) and _empty(got[1]) and _same(got[2], WHITE), "%s クリッピングの中心の位置を変更" % label)
 	got = await _look(_effect("クリッピング", {"filter_07_03": 50.0, "filter_07_04": 10.0}), [TL, TR, Vector2(1005, 565)])
 	_check(_empty(got[0]) and _same(got[1], GREEN) and _empty(got[2]), "%s クリッピング（左右）" % label)
-	# 斜めクリッピング：角度0は線の上側、角度90は右側を消す。幅が正なら帯を消す。
+	# 斜めクリッピング：角度0は線の下側、角度90は左側を消す（AviUtl2 の 雲・水面・扇型 の台本と同じ向き）。幅が正なら帯を消す。
 	got = await _look(_effect("斜めクリッピング", {"filter_08_05": 0.0}), [TL, BL])
-	_check(_empty(got[0]) and _same(got[1], BLUE), "%s 斜めクリッピング（角度0）" % label)
+	_check(_same(got[0], RED) and _empty(got[1]), "%s 斜めクリッピング（角度0）" % label)
 	got = await _look(_effect("斜めクリッピング", {"filter_08_04": 90.0, "filter_08_05": 0.0}), [TL, TR])
-	_check(_same(got[0], RED) and _empty(got[1]), "%s 斜めクリッピング（角度90）" % label)
+	_check(_empty(got[0]) and _same(got[1], GREEN), "%s 斜めクリッピング（角度90）" % label)
 	got = await _look(_effect("斜めクリッピング", {"filter_08_05": 0.0, "filter_08_06": 20.0}), [Vector2(935, 585), TL, BL])
 	_check(_empty(got[0]) and _same(got[1], RED) and _same(got[2], BLUE), "%s 斜めクリッピングの幅" % label)
 	# 扇クリッピング：基準角0から範囲角90（右上）を消す。
