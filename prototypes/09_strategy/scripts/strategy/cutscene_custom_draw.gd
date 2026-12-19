@@ -11,7 +11,11 @@ const Fields := preload("cutscene_custom_fields.gd")
 # 物のフィルタの並びに足す、配置の段の名前（メニューには出ない内部の名前）。
 const TITLE := "カスタムオブジェクト(配置)"
 const TYPES := ["custom_rays", "custom_stars", "custom_snow", "custom_rain", "custom_sector", "custom_polygon", "custom_cloud",
-	"custom_water"]
+	"custom_water", "custom_lens", "custom_flare"]
+# レンズフレアの光輪の並び（方向の何 % の所か、大きさ、色 0〜2）。AviUtl2 の台本の値の並びと同じ考え方で置く。
+const HALOS := [[-20, 100, 0.4], [8, 150, 1.7], [18, 36, 0.9], [29, 20, 0.0], [40, 11, 1.5], [45, 16, 0.6], [56, 12, 1.4],
+	[66, 8, 0.4], [68, 28, 1.0], [82, 10, 1.3], [85, 11, 0.6], [97, 16, 1.2], [113, 8, 0.0], [125, 6, 0.8], [130, 17, 1.4],
+	[148, 10, 1.0], [168, 6, 0.2], [188, 12, 1.4], [192, 4, 0.8], [212, 8, 0.8], [242, 6, 0.2]]
 const SCREEN := Vector2(1920.0, 1080.0)
 const FPS := 60.0
 # 奥行きの基準（AviUtl2 のカメラの距離）。
@@ -84,6 +88,10 @@ static func prepare(track: Dictionary, pose: Dictionary, age: float, length: flo
 			layer.figure = {"type": "四角形", "rounded": false, "polygon": polygon_points(values, options),
 				"line": floorf(_v(values, "custom_polygon_width")), "fill": bool(options.get("簡易塗り潰し", false))}
 			layers.append(layer)
+		"custom_lens":
+			layers.append_array(_lens_layers(values, options, tint, pose, age))
+		"custom_flare":
+			layers.append_array(_flare_layers(values, tint, pose, age))
 		"custom_cloud":
 			layers.append_array(_cloud_layers(values, tint, placement))
 		"custom_water":
@@ -102,6 +110,97 @@ static func prepare(track: Dictionary, pose: Dictionary, age: float, length: flo
 	pose.merge(layers[0].pose, true)
 	pose.object_effects = layers[0].effects
 	return layers
+
+
+# 光の芯：ぼかした丸を、倍・倍に広げながら半分ずつ薄くして5回重ねる。
+static func _core_layer(size: float, tint: Color, reach: float) -> Dictionary:
+	var layer := _layer("円", size, tint, [_filter("ぼかし", {"filter_11_01": size / 2.5})])
+	layer.placement = {"part": "core", "reach": reach}
+	return layer
+
+
+# 光芒：縦の筋（ノイズ）の上を切って極座標変換で放射状にする。
+static func _streak_layer(size: float, tint: Color, count: float, speed: float, reach: float, strength: float) -> Dictionary:
+	var noise := _filter("ノイズ", {"filter_30_03": -speed, "filter_30_05": 50.0, "filter_30_06": 0.0, "filter_30_08": 100.0 - count})
+	noise.filter_options["ノイズの種類"] = "Type3"
+	var layer := _layer("四角形", size, tint, [noise, _filter("境界ぼかし", {"effect_16_01": size, "effect_16_02": -100.0}),
+		_filter("クリッピング", {"filter_07_01": size / 2.5}), _filter("極座標変換", {})])
+	layer.placement = {"part": "streak", "reach": reach, "strength": strength}
+	return layer
+
+
+# 点滅：コマごとの決まった乱数で、光芒・虹輪・光輪の明るさを揺らす（点滅 0 なら揺れない）。
+static func _blink(blink: float, age: float, seed: int) -> float:
+	return clampf(rand(0, 100, seed, floori(age * FPS + 1e-6)) / 100.0 + 1.0 - blink, 0.0, 1.0)
+
+
+# レンズフレア：光の芯・光芒・虹輪・光輪の4層。どれも加算で重ねる（光輪ｽｸﾘｰﾝ合成なら虹輪と光輪はスクリーン）。
+static func _lens_layers(values: Dictionary, options: Dictionary, tint: Color, pose: Dictionary, age: float) -> Array:
+	var size := _v(values, "custom_lens_size")
+	var bright := maxf(float(pose.get("opacity", 1.0)) * 1.5 - 0.5, 0.0)
+	var flicker := _blink(_v(values, "custom_lens_blink"), age, 0)
+	var glow := _v(values, "custom_lens_zoom")
+	var result := [_core_layer(size / 5.0 * glow * bright, tint, size / 5.0 * glow * bright)]
+	if _v(values, "custom_lens_count") > 0.0:
+		var streak := size * 2.0 * glow * _v(values, "custom_lens_length")
+		result.append(_streak_layer(streak, tint, _v(values, "custom_lens_count"), _v(values, "custom_lens_speed"),
+			streak * bright / 2.5, flicker * _v(values, "custom_lens_intensity")))
+	var over := "screen" if bool(options.get("光輪ｽｸﾘｰﾝ合成", false)) else "add"
+	var direction := Vector2(_v(values, "custom_lens_x"), _v(values, "custom_lens_y"))
+	if _v(values, "custom_lens_ring_count") >= 1.0:
+		# 虹輪：縦に青→緑→赤の帯を作り、方向の途中に輪として巻く。
+		var ring := size * 0.66
+		var noise := _filter("ノイズ", {"filter_30_01": 80.0, "filter_30_05": 14.48, "filter_30_06": 0.0})
+		noise.filter_options["ノイズの種類"] = "Type4"
+		var blue := _filter("グラデーション", {"filter_01_03": -ring / 9.0, "filter_01_06": ring / 2.0})
+		blue.filter_options["開始色"] = "2020ff"
+		blue.filter_options["終了色"] = ""
+		var red := _filter("グラデーション", {"filter_01_03": ring / 6.0, "filter_01_06": ring / 2.0})
+		red.filter_options["開始色"] = ""
+		red.filter_options["終了色"] = "ff2020"
+		var soft := _filter("ぼかし", {"filter_11_01": ring / 24.0})
+		soft.filter_options["サイズ固定"] = true
+		var layer := _layer("四角形", ring, Color8(0x20, 0xff, 0x20), [noise, blue, red,
+			_filter("境界ぼかし", {"effect_16_01": ring / 2.0, "effect_16_02": -100.0}), soft])
+		layer.placement = {"part": "ring", "direction": direction, "size": size, "count": int(_v(values, "custom_lens_ring_count")),
+			"zoom": _v(values, "custom_lens_ring_zoom"), "open": _v(values, "custom_lens_ring_open"),
+			"strength": _v(values, "custom_lens_ring_strength") * flicker}
+		layer.blend = over
+		result.append(layer)
+	# 光輪：方向に沿って、色と大きさの違う形を並べる。
+	var shape := String(options.get("形状", "円"))
+	var halo := _layer(shape if shape in ["円", "四角形", "三角形", "五角形", "六角形", "星型", "ハート"] else "円",
+		size * 2.0 / 14.0 + 1.0, Color.WHITE, [])
+	halo.placement = {"part": "halo", "direction": direction, "size": size * 2.0, "zoom": _v(values, "custom_lens_halo_scale") / 2.0,
+		"strength": _v(values, "custom_lens_halo_strength") * flicker, "round": shape == "円",
+		"turn": _v(values, "custom_lens_rotation")}
+	halo.blend = over
+	result.append(halo)
+	for layer: Dictionary in result:
+		if not layer.has("blend"):
+			layer.blend = "add"
+	return result
+
+
+# フレア：光の芯・光芒・水平光芒の3層を加算で重ねる。
+static func _flare_layers(values: Dictionary, tint: Color, pose: Dictionary, age: float) -> Array:
+	var size := _v(values, "custom_flare_size")
+	var bright := maxf(float(pose.get("opacity", 1.0)) * 1.5 - 0.5, 0.0)
+	var flicker := _blink(_v(values, "custom_flare_blink"), age, 0)
+	var result := [_core_layer(size / 5.0, tint, size / 5.0 * bright)]
+	if _v(values, "custom_flare_count") > 0.0:
+		var streak := size * 2.0 * _v(values, "custom_flare_length") / 100.0
+		result.append(_streak_layer(streak, tint, _v(values, "custom_flare_count"), _v(values, "custom_flare_speed"),
+			streak / 2.5 * bright, flicker * _v(values, "custom_flare_intensity")))
+	if _v(values, "custom_flare_horizontal") > 0.0:
+		var band := size * _v(values, "custom_flare_height") / 4.0 * bright
+		var layer := _layer("円", band, tint, [_filter("ぼかし", {"filter_11_01": band / 2.5})])
+		layer.placement = {"part": "band", "reach": band, "length": _v(values, "custom_flare_horizontal"),
+			"lines": int(_v(values, "custom_flare_lines")), "strength": flicker}
+		result.append(layer)
+	for layer: Dictionary in result:
+		layer.blend = "add"
+	return result
 
 
 static func _layer(shape: String, size: float, tint: Color, effects: Array) -> Dictionary:
@@ -211,6 +310,70 @@ static func instances(item: Dictionary, rect: Rect2) -> Array:
 	var time := float(item.get("age", 0.0))
 	var size := rect.size
 	var result := []
+	match String(item.get("part", "")):
+		"core":
+			# 絵の全体を、一辺 reach×2 から倍ずつ広げた四角に貼る。
+			var reach := float(item.get("reach", 0.0))
+			var alpha := 1.0
+			for k in 5:
+				result.append({"quad": _square(Vector2.ZERO, reach), "alpha": alpha})
+				reach *= 2.0
+				alpha /= 2.0
+			return result
+		"streak":
+			return [{"quad": _square(Vector2.ZERO, float(item.get("reach", 0.0))), "alpha": float(item.get("strength", 1.0))}]
+		"band":
+			var reach := float(item.get("reach", 0.0))
+			var length := float(item.get("length", 0.0))
+			var lines := maxi(int(item.get("lines", 1)), 1)
+			for j in range(1, lines + 1):
+				var across := Vector2(0.0, reach)
+				var along := Vector2(length, 0.0)
+				if lines > 1:
+					var turn := PI * j / lines
+					across = Vector2(cos(turn), sin(turn)) * reach
+					along = Vector2(-sin(turn), cos(turn)) * length
+				var alpha := float(item.get("strength", 1.0))
+				for i in 3:
+					result.append({"quad": [-across - along, across - along, across + along, -across + along], "alpha": alpha})
+					alpha /= 2.0
+					across *= 2.0
+			return result
+		"ring":
+			var direction: Vector2 = item.get("direction", Vector2.ZERO)
+			var count := int(item.get("count", 1))
+			var flare_size := float(item.get("size", 0.0))
+			var steps := 40
+			for i in range(1, count + 1):
+				var share := float(i) / (count + 1)
+				var inner_at := direction * share
+				var inner := flare_size * share * float(item.get("zoom", 1.0))
+				var outer_at := direction * share * 1.2
+				var outer := flare_size * share * 1.2 * float(item.get("zoom", 1.0)) * float(item.get("open", 1.0))
+				for j in steps:
+					var a0 := TAU * j / steps
+					var a1 := TAU * (j + 1) / steps
+					result.append({"quad": [inner_at + Vector2(sin(a0), cos(a0)) * inner, inner_at + Vector2(sin(a1), cos(a1)) * inner,
+						outer_at + Vector2(sin(a1), cos(a1)) * outer, outer_at + Vector2(sin(a0), cos(a0)) * outer],
+						"alpha": float(item.get("strength", 1.0))})
+			return result
+		"halo":
+			var direction: Vector2 = item.get("direction", Vector2.ZERO)
+			var flare_size := float(item.get("size", 1.0))
+			var squash := 0.0
+			var turn := float(item.get("turn", 0.0))
+			if bool(item.get("round", false)):
+				squash = minf(0.5, direction.length() * 5.0 / (100.0 * flare_size))
+				turn = rad_to_deg(atan2(direction.x, -direction.y))
+			for halo: Array in HALOS:
+				var scale := float(halo[1])
+				var alpha := minf(16.0 / scale + 0.2, 1.0) * float(item.get("strength", 1.0))
+				var hue := float(halo[2])
+				var tint := Color8(127 + (int((hue - 1.0) * 128.0) if hue > 1.0 else 0),
+					127 + int((1.0 - absf(hue - 1.0)) * 128.0), 127 + (int((1.0 - hue) * 128.0) if hue < 1.0 else 0))
+				result.append({"at": Vector3(direction.x * float(halo[0]) / 100.0, direction.y * float(halo[0]) / 100.0, 0.0),
+					"zoom": scale * float(item.get("zoom", 0.5)) * 0.145, "alpha": alpha, "angle": turn, "squash": squash, "tint": tint})
+			return result
 	if item.get("corners") is Array:
 		# 雲・水面：絵を大きな板（4つの角の 3D の点）に貼る。
 		return [{"corners": item.corners, "alpha": 1.0}]
@@ -327,22 +490,39 @@ static func pieces(item: Dictionary, basis: Transform2D, rect: Rect2, surface: V
 						mapped.append(basis * plane.uvs[k] / surface)
 					result.append({"source": "after", "points": drawn, "uvs": mapped, "color": Color(1, 1, 1, float(spot.alpha))})
 			continue
+		if spot.has("quad"):
+			# 絵の全体を、4つの点（物の中心から）の四角に貼る。
+			var drawn := PackedVector2Array()
+			for point: Vector2 in spot.quad:
+				drawn.append(basis * (point + middle))
+			var shade := clampf(float(spot.alpha), 0.0, 1.0)
+			if shade > 0.0:
+				result.append({"source": "after", "points": drawn, "uvs": uvs, "color": Color(1, 1, 1, shade)})
+			continue
 		var alpha := clampf(float(spot.alpha), 0.0, 1.0)
 		var at: Vector3 = spot.at
 		if alpha <= 0.0 or DISTANCE + at.z <= 1.0:
 			continue
 		var depth := DISTANCE / (DISTANCE + at.z)
-		var turn := Transform2D(deg_to_rad(float(spot.angle)), Vector2.ONE * float(spot.zoom) * depth, 0.0,
+		var squash := float(spot.get("squash", 0.0))
+		var turn := Transform2D(deg_to_rad(float(spot.angle)), Vector2(1.0, 1.0 - squash) * float(spot.zoom) * depth, 0.0,
 			Vector2(at.x, at.y) * depth + middle)
 		var points := PackedVector2Array()
 		for corner: Vector2 in corners:
 			points.append(basis * (turn * (corner - middle)))
-		result.append({"source": "after", "points": points, "uvs": uvs, "color": Color(1, 1, 1, alpha)})
+		var tint: Color = spot.get("tint", Color.WHITE)
+		result.append({"source": "after", "points": points, "uvs": uvs, "color": Color(tint.r, tint.g, tint.b, alpha)})
 	return result
 
 
 static func _v(values: Dictionary, key: String) -> float:
 	return float(values.get(key, 0.0))
+
+
+# 中心 center、半分の幅 reach の四角の4つの点（左上から右回り）。
+static func _square(center: Vector2, reach: float) -> Array:
+	return [center + Vector2(-reach, -reach), center + Vector2(reach, -reach), center + Vector2(reach, reach),
+		center + Vector2(-reach, reach)]
 
 
 # 4つの角の 3D の点（物の中心から）を、カメラの手前で切ってから画面へ写す。

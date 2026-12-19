@@ -1361,7 +1361,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				if layers.is_empty():
 					continue
 				frame["figure"] = layers[0].figure
-				frame["blend"] = track.get("blend", "normal")
+				frame["blend"] = layers[0].get("blend", track.get("blend", "normal"))
 				if layers.size() > 1:
 					frame["custom_layers"] = layers.slice(1)
 			elif kind == FRAME_CLIP:
@@ -1432,6 +1432,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				copy.pose.merge(layer.pose, true)
 				copy.pose.object_effects = layer.effects
 				copy.figure = layer.figure
+				copy.blend = layer.get("blend", frame.blend)
 				if LEGACY_KIND_RANK.has(kind):
 					result.order.append({"kind": kind, "slot": items.size(), "id": copy.id})
 				items.append(copy)
