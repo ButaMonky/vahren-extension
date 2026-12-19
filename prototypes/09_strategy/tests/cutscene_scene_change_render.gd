@@ -179,6 +179,14 @@ func _pixels(label: String) -> void:
 		["ページめくり(シーンチェンジ)", {}, 1.125, [[RIGHT, RED]]],
 		["ページめくり(シーンチェンジ)", {}, 1.375, [[LEFT, BLUE]]],
 		["ページめくり(シーンチェンジ)", {}, 1.49, [[LEFT, BLUE], [RIGHT, BLUE]]],
+		["図形で隠す(シーンチェンジ)", {}, 1.0, [[MIDDLE, RED]]],
+		["図形で隠す(シーンチェンジ)", {"色": "ffffff"}, 1.25, [[MIDDLE, Color.WHITE]]],
+		["図形で隠す(シーンチェンジ)", {}, 1.495, [[MIDDLE, BLUE]]],
+		["図形で隠す(放射)(シーンチェンジ)", {}, 1.0, [[MIDDLE, RED]]],
+		["図形で隠す(放射)(シーンチェンジ)", {"色": "ffffff"}, 1.25, [[MIDDLE, Color.WHITE]]],
+		["図形で隠す(放射)(シーンチェンジ)", {}, 1.495, [[MIDDLE, BLUE]]],
+		["砕け散る(シーンチェンジ)", {}, 1.0, [[MIDDLE, RED], [CORNER, RED]]],
+		["砕け散る(シーンチェンジ)", {}, 1.495, [[MIDDLE, BLUE]]],
 	]
 	for case: Array in cases:
 		_show(_shot(_change(case[0], case[1])), case[2])
@@ -197,6 +205,17 @@ func _pixels(label: String) -> void:
 	_show(_shot(_change("ページめくり(シーンチェンジ)")), 1.125)
 	var page: Array = await _read([LEFT])
 	_check(page[0].r < RED.r - 0.05 and page[0].r > 0.3, "%s：めくれた紙は前の場面を暗くしたもの %s" % [label, page[0]])
+	# 砕け散る：途中では破片が飛んで、すき間から後の場面が見える。
+	var grid := []
+	for gy in 9:
+		for gx in 16:
+			grid.append(Vector2(60 + gx * 120, 60 + gy * 120))
+	for at: float in [1.05, 1.25]:
+		_show(_shot(_change("砕け散る(シーンチェンジ)")), at)
+		var torn: Array = await _read(grid)
+		var reds := torn.filter(func(c: Color) -> bool: return _near(c, RED)).size()
+		var blues := torn.filter(func(c: Color) -> bool: return _near(c, BLUE)).size()
+		_check(reds > 0 and blues > 0, "%s：砕け散る %s 秒は前と後の場面が混ざる（赤 %d・青 %d）" % [label, at, reds, blues])
 	# 下の段の物はシーンチェンジに関係なく上に描く。
 	var lower := _picture("lower", "old.png", 0.0, 2.0, 4)
 	lower.properties = {"x": 1620.0, "y": 640.0, "scale": 0.05}

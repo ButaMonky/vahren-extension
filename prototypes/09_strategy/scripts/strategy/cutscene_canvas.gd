@@ -56,6 +56,8 @@ var _playing := {}
 var _audio_origins := {}
 var _camera_overview: Variant = null
 var _audio_panners: Dictionary[Variant, AudioEffectPanner] = {}
+# 音声フィルタ効果「モノラル化」用。定位のバスに一緒に置き、左右の差を消す（pan_pullout が 0 で左右が同じになる）。
+var _audio_monos: Dictionary[Variant, AudioEffectStereoEnhance] = {}
 var _preview_hidden := {}
 var _preview_muted := {}
 var _preview_solo := ""
@@ -3700,15 +3702,20 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 # 定位を使う帯だけを一時バスに送り、既存の音量・出力先を使う。
 func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
 	var amount := float(frame.pose.pan) / Cuts.AUDIO_PAN_LIMIT
+	var mono: Variant = frame.pose.get("mono")
+	var pullout := 0.0 if mono != null else 1.0
 	var effect: AudioEffectPanner = _audio_panners.get(frame.id)
 	if effect != null:
-		if not is_equal_approx(effect.pan, amount):
+		var merge: AudioEffectStereoEnhance = _audio_monos.get(frame.id)
+		if not is_equal_approx(effect.pan, amount) or (merge != null and not is_equal_approx(merge.pan_pullout, pullout)):
 			# パナーは同じ値を別のスレッドのミックスで直接読む。
 			AudioServer.lock()
 			effect.pan = amount
+			if merge != null:
+				merge.pan_pullout = pullout
 			AudioServer.unlock()
 		return
-	if amount == 0.0 and frame.track.get("keys", {}).get("pan", []).is_empty():
+	if amount == 0.0 and mono == null and frame.track.get("keys", {}).get("pan", []).is_empty():
 		return
 	var bus := "CutscenePan_%d" % player.get_instance_id()
 	while AudioServer.get_bus_index(bus) >= 0:
@@ -3726,6 +3733,13 @@ func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
 		return
 	# 改名・効果の登録・削除は Godot がロックを取る。
 	AudioServer.set_bus_name(index, bus)
+	# モノラル化（左右をまとめる）を先に、定位を後に掛ける。モノラル化の無い音は左右をそのまま通す。
+	var merge := AudioEffectStereoEnhance.new()
+	merge.pan_pullout = pullout
+	merge.time_pullout_ms = 0.0
+	merge.surround = 0.0
+	AudioServer.add_bus_effect(index, merge)
+	_audio_monos[frame.id] = merge
 	effect = AudioEffectPanner.new()
 	effect.pan = amount
 	AudioServer.add_bus_effect(index, effect)
@@ -3738,6 +3752,7 @@ func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
 func _stop_audio(id: Variant) -> void:
 	var player: AudioStreamPlayer = _playing[id]
 	player.stop()
+	_audio_monos.erase(id)
 	if _audio_panners.erase(id):
 		var index := AudioServer.get_bus_index(player.bus)
 		if index > 0:

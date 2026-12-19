@@ -1,5 +1,6 @@
 // シーンチェンジ（AviUtl2 のシーンチェンジオブジェクト「シーンチェンジ」の13種類と、台本で作られたもの）。
-// 種類 13〜19 は台本のもの（発光・レンズブラー・ドア・起き上がる・リール回転・図形ワイプ・ページめくり）。
+// 種類 13〜22 は台本のもの（発光・レンズブラー・ドア・起き上がる・リール回転・図形ワイプ・ページめくり・
+// 図形で隠す・図形で隠す(放射)・砕け散る）。
 // 動きの量は GDScript（cutscene_object_filter_chain.gd の _scene）で決め、ここでは絵を重ねるだけにする。
 // before は前の場面の絵（シーンチェンジが始まる時に終わった物も、続けて描いた絵）、after_scene は後の場面の絵（今の描画）。
 // progress は 0（前の場面）から 1（後の場面）。本体の計算はデータ部分にあって読めないため、動きは見た目から合わせている。
@@ -316,6 +317,12 @@ vec4 scripted(vec2 uv, float t) {
 			sheet = dim(sheet, s_shade);
 		}
 		return over(sheet, base);
+	} else if (kind == 20 || kind == 21) {
+		// 図形で隠す・図形で隠す(放射)：前半は前の場面、後半は後の場面。図形は上に重ねて描く（cutscene_scene_pieces.gd）。
+		return t < 0.5 ? over(old_scene, new_scene) : new_scene;
+	} else if (kind == 22) {
+		// 砕け散る：後の場面の上に、前の場面の破片を重ねて描く（cutscene_scene_pieces.gd）。
+		return new_scene;
 	}
 	return new_scene;
 }

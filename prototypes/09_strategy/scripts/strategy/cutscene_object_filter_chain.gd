@@ -27,9 +27,13 @@ const MASK := preload("res://shaders/cutscene_object_filter_mask.gdshader")
 const NOISE := preload("res://shaders/cutscene_object_filter_noise.gdshader")
 const Figure := preload("cutscene_figure.gd")
 const SCENE := preload("res://shaders/cutscene_scene_change.gdshader")
+const Pieces := preload("cutscene_scene_pieces.gd")
+# 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
+const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # 描けるシーンチェンジ。シーンチェンジ（13種類）の後は、AviUtl2 に付いている台本のもの（シェーダーの種類 13〜）。
 const SCENE_TITLES := ["シーンチェンジ", "発光(シーンチェンジ)", "レンズブラー(シーンチェンジ)", "ドア(シーンチェンジ)",
-	"起き上がる(シーンチェンジ)", "リール回転(シーンチェンジ)", "図形ワイプ(シーンチェンジ)", "ページめくり(シーンチェンジ)"]
+	"起き上がる(シーンチェンジ)", "リール回転(シーンチェンジ)", "図形ワイプ(シーンチェンジ)", "ページめくり(シーンチェンジ)",
+	"図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # AviUtl2 のカメラの距離（画面の奥行きの基準、舞台の画素）。
 const CAMERA_DISTANCE := 1024.0
 # シーンチェンジのコマ数を数えるときの1秒のコマ数。
@@ -72,6 +76,9 @@ const SHAPED := {
 	"リール回転(シーンチェンジ)": SCENE,
 	"図形ワイプ(シーンチェンジ)": SCENE,
 	"ページめくり(シーンチェンジ)": SCENE,
+	"図形で隠す(シーンチェンジ)": SCENE,
+	"図形で隠す(放射)(シーンチェンジ)": SCENE,
+	"砕け散る(シーンチェンジ)": SCENE,
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -308,9 +315,18 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 			continue
 		if SHAPED.has(title):
 			var shaped: Dictionary = _nest(SHAPED[title], current)
+			var info := {"index": i, "role": "shape", "material": shaped.material}
 			if title in SCENE_TITLES:
 				shaped.material.set_shader_parameter("after_scene", current)
-			_passes.append({"index": i, "role": "shape", "material": shaped.material})
+				if title in PIECE_TITLES:
+					# 図形や破片は、シェーダーで描いた場面の上に重ねて描く。
+					var drawer: Control = Pieces.new()
+					drawer.size = Vector2(_source.size)
+					drawer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					shaped.viewport.add_child(drawer)
+					info.pieces = drawer
+					info.after = current
+			_passes.append(info)
 			current = shaped.viewport.get_texture()
 			continue
 		if title in ["ぼかし", "境界ぼかし", "方向ブラー", "放射ブラー", "レンズブラー", "拡散光", "発光", "グロー", "閃光", "ライト",
@@ -371,6 +387,12 @@ func _apply(items: Array, basis: Transform2D, outline: Dictionary) -> Array:
 					parameters = _shape(item, basis)
 				_:
 					parameters = _spread(pass_info.role, item, basis)
+			if pass_info.has("pieces"):
+				var list: Array = parameters.get("pieces", [])
+				parameters.erase("pieces")
+				pass_info.pieces.size = Vector2(_source.size)
+				pass_info.pieces.show_pieces(list, item.get("before"), pass_info.after, parameters.get("s_figure"))
+				values.append(list)
 			for key: String in parameters:
 				material.set_shader_parameter(key, parameters[key])
 			values.append(parameters)
@@ -717,6 +739,12 @@ func _scene(item: Dictionary, scale: float) -> Dictionary:
 			result.merge(_reel(item, t, span))
 		"図形ワイプ(シーンチェンジ)":
 			result.merge(_figure_wipe(item, t, stage))
+		"図形で隠す(シーンチェンジ)":
+			result.merge(_hide_with_figures(item, t, span, stage, scale))
+		"図形で隠す(放射)(シーンチェンジ)":
+			result.merge(_burst_figures(item, t, span, stage, scale))
+		"砕け散る(シーンチェンジ)":
+			result.merge({"kind": 22, "pieces": _shatter(item, t, stage, scale, int(result.seed))})
 		"ページめくり(シーンチェンジ)":
 			result.merge({"kind": 19, "s_swing": PI * t, "s_page_depth": n.call("filter_42_02") / 100.0,
 				"s_shade": (100.0 - n.call("filter_42_01") * (1.0 - absf(cos(PI * t)))) / 100.0})
@@ -772,6 +800,153 @@ static func _figure_wipe(item: Dictionary, t: float, stage: Vector2) -> Dictiona
 		"s_zoom": number(item, "filter_38_03") / 100.0, "s_spin": number(item, "filter_38_04"),
 		"s_spin_speed": number(item, "filter_38_05"), "s_delay": number(item, "filter_38_06") / 100.0,
 		"s_figure": _figure_texture(String(option(item, "図形名")), Vector2.ONE)}
+
+
+# 決まった乱数（AviUtl2 の obj.rand と同じく、番号が同じなら同じ値）。
+static func _random(low: float, high: float, a: int, b: int, seed: int) -> float:
+	var mixed := hash([seed, a, b])
+	return low + (high - low) * float(posmod(mixed, 1000003)) / 1000003.0
+
+
+# 図形の色。色が空なら番号ごとに赤・緑・青の間の色を選ぶ（台本と同じ考え方）。
+static func _figure_color(item: Dictionary, index: int, seed: int) -> Color:
+	var text: Variant = option(item, "色")
+	if text is String and not String(text).is_empty():
+		return color_of(text, Color.WHITE)
+	var c := (_random(0.0, 100.0, index, 0, seed) - 50.0) / 100.0
+	if c < 0.0:
+		return Color(0.0, floorf(cos(PI * c) * 255.0) / 255.0, floorf(sin(-PI * c) * 255.0) / 255.0)
+	return Color(floorf(sin(PI * c) * 255.0) / 255.0, floorf(cos(PI * c) * 255.0) / 255.0, 0.0)
+
+
+# 舞台の中心が原点の位置に、大きさ size の図形を回して置いた四隅（描画面の画素）。
+static func _figure_quad(center: Vector2, size: float, turn_degrees: float, stage: Vector2, scale: float) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	var turn := Transform2D(deg_to_rad(turn_degrees), center)
+	for corner: Vector2 in [Vector2(-0.5, -0.5), Vector2(0.5, -0.5), Vector2(0.5, 0.5), Vector2(-0.5, 0.5)]:
+		points.append((turn * (corner * size) + stage * 0.5) * scale)
+	return points
+
+
+const FIGURE_UVS := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
+# 図形で隠す：最後の4つの図形の決まった位置（画面の大きさに対する割合）と、出る時刻のずれ。
+const LAST_FIGURES_X := [-0.30, 0.30, 0.33, -0.33]
+const LAST_FIGURES_Y := [-0.33, 0.33, -0.30, 0.30]
+const LAST_FIGURES_DELAY := [0.0, 2.0, 1.0, 3.0]
+
+
+# 図形で隠す：図形が向きに沿って流れてきて画面を隠し、隠れている間に後の場面へ替わる。
+static func _hide_with_figures(item: Dictionary, t: float, span: float, stage: Vector2, scale: float) -> Dictionary:
+	var seed := posmod(int(item.get("seed", 0)), 1000)
+	var count := maxi(int(number(item, "filter_39_05")), 4)
+	var time := 2.0 * t - 1.0
+	var length := span * 2.0
+	var heading := deg_to_rad(number(item, "filter_39_01"))
+	var reach := stage.length()
+	var flow := Vector2(reach * sin(heading), -reach * cos(heading))
+	var zoom := number(item, "filter_39_02") / 100.0
+	var pieces := []
+	for i in count + 1:
+		var share := float(i) / count
+		share *= share
+		var speed := 1.5 + share * length
+		var place := Vector2.ZERO
+		var size := 0.0
+		var lag := 0.0
+		if i + 4 > count:
+			var k := count - i
+			size = 3.0 * share
+			place = Vector2(LAST_FIGURES_X[k] * stage.x, LAST_FIGURES_Y[k] * stage.y)
+			speed += LAST_FIGURES_DELAY[k]
+		else:
+			size = 0.2 + 1.8 * share * share
+			place = Vector2(_random(0.0, stage.x, i, 1000, seed) - stage.x / 2.0, _random(0.0, stage.y, i, 2000, seed) - stage.y / 2.0)
+			lag = (_random(0.0, 100.0, i, 3000, seed) - 50.0) / 100.0
+		var center := place + flow * speed * (time + lag)
+		var turn := number(item, "filter_39_03") + number(item, "filter_39_04") * (time + lag)
+		pieces.append({"source": "figure", "points": _figure_quad(center, reach / 4.0 * size * zoom, turn, stage, scale),
+			"uvs": PackedVector2Array(FIGURE_UVS), "color": _figure_color(item, i, seed)})
+	return {"kind": 20, "pieces": pieces, "s_figure": _figure_texture(String(option(item, "図形名")), Vector2.ONE)}
+
+
+# 図形で隠す(放射)：画面の中央から図形が次々に飛び出して画面を隠し、隠れている間に後の場面へ替わる。
+static func _burst_figures(item: Dictionary, t: float, span: float, stage: Vector2, scale: float) -> Dictionary:
+	var seed := posmod(int(item.get("seed", 0)), 1000)
+	var reach := stage.length()
+	var speed := maxf(number(item, "filter_40_05") * span / 100.0, 1.0)
+	var count := maxi(int(number(item, "filter_40_04") * span), 1)
+	var zoom := number(item, "filter_40_01") / 100.0
+	var pieces := []
+	for i in count + 1:
+		var share := 1.0 - float(i) / count
+		var run := t * (speed + 1.0) - share * speed
+		if run <= 0.0 or run >= 1.0:
+			continue
+		var size := 0.4 + 1.1 * sin(share * PI)
+		var heading := deg_to_rad(_random(0.0, 360.0, i, 4000, seed))
+		var center := Vector2(reach * sin(heading), -reach * cos(heading)) * run
+		var turn := number(item, "filter_40_02") + number(item, "filter_40_03") * run
+		pieces.append({"source": "figure", "points": _figure_quad(center, reach / 4.0 * size * zoom, turn, stage, scale),
+			"uvs": PackedVector2Array(FIGURE_UVS), "color": _figure_color(item, i, seed)})
+	return {"kind": 21, "pieces": pieces, "s_figure": _figure_texture(String(option(item, "図形名")), Vector2.ONE)}
+
+
+# 砕け散る：前の場面を細かい破片に割り、中心から吹き飛ばして落とす。破片は 3D で回り、カメラから見た位置に描く。
+static func _shatter(item: Dictionary, t: float, stage: Vector2, scale: float, seed: int) -> Array:
+	var n := func(key: String) -> float: return number(item, key)
+	var time: float = n.call("filter_41_11") * 1.6 * t
+	var size := maxf(n.call("filter_41_01") * stage.y / 480.0, 5.0)
+	var gravity: float = n.call("filter_41_06") * stage.y / 480.0 * 6.0
+	var lag: float = n.call("filter_41_07") * 0.002
+	var impact: float = n.call("filter_41_08") * 0.1
+	var spin := floorf(n.call("filter_41_09") * 10.0)
+	var scatter: float = n.call("filter_41_10") / 80.0
+	var focus := Vector3(n.call("filter_41_02"), n.call("filter_41_03"), n.call("filter_41_04"))
+	var speed: float = n.call("filter_41_05") * 0.01 * sqrt(impact)
+	var columns := clampi(int(stage.x / size), 2, int(stage.x))
+	var rows := clampi(int(stage.y / size), 2, int(stage.y))
+	var diagonal := stage.length()
+	var jitter := Vector2(stage.x / columns / 2.3, stage.y / rows / 2.3)
+	var pieces := []
+	for y in rows:
+		for x in columns:
+			var corners := [Vector2i(x, y), Vector2i(x + 1, y), Vector2i(x + 1, y + 1), Vector2i(x, y + 1)]
+			var flat: Array[Vector2] = []
+			for corner: Vector2i in corners:
+				var u := stage.x * corner.x / columns
+				var v := stage.y * corner.y / rows
+				# 角の揺らしは隣の破片と同じにする（すき間ができないように）。外周の角は揺らさない。
+				if corner.x > 0 and corner.x < columns:
+					u += _random(-jitter.x, jitter.x, corner.x, corner.y, seed)
+				if corner.y > 0 and corner.y < rows:
+					v += _random(-jitter.y, jitter.y, corner.x, corner.y + 1000, seed)
+				flat.append(Vector2(u, v))
+			var middle := (flat[0] + flat[1] + flat[2] + flat[3]) / 4.0
+			var start := Vector3(middle.x - stage.x / 2.0, middle.y - stage.y / 2.0, 0.0)
+			var away := start - focus
+			var distance := away.length()
+			var age := maxf(time - distance / diagonal * lag, 0.0)
+			var angles := Vector3(_random(-spin, spin, x, y + 2000, seed), _random(-spin, spin, x, y + 3000, seed),
+				_random(-spin, spin, x, y + 4000, seed)) * age / 100.0
+			var turn := Basis.from_euler(angles, EULER_ORDER_XYZ)
+			var weaken := 1.0 / (1.0 + distance * distance / (diagonal * diagonal) * impact)
+			var push := away * weaken + Vector3(_random(-size, size, x, y + 4000, seed), _random(-size, size, x, y + 5000, seed),
+				_random(-size, size, x, y + 6000, seed)) * scatter
+			var center := start + push * speed * age + Vector3(0.0, age * age * gravity, 0.0)
+			var points := PackedVector2Array()
+			var uvs := PackedVector2Array()
+			var hidden := false
+			for corner: Vector2 in flat:
+				var spot := center + turn * Vector3(corner.x - middle.x, corner.y - middle.y, 0.0)
+				var depth := CAMERA_DISTANCE + spot.z
+				if depth <= 1.0:
+					hidden = true
+					break
+				points.append((Vector2(spot.x, spot.y) * CAMERA_DISTANCE / depth + stage * 0.5) * scale)
+				uvs.append(corner / stage)
+			if not hidden:
+				pieces.append({"source": "before", "points": points, "uvs": uvs, "color": Color.WHITE})
+	return pieces
 
 
 static func quad_corners(item: Dictionary, rect: Rect2) -> PackedVector2Array:
