@@ -146,6 +146,16 @@ bool Battle::untargetable(const Unit &u) const {
 	return false;
 }
 
+bool Battle::effect_ailment(const Unit &u, int which) const {
+	if (!has_ailment_defs) return false;
+	for (const ActiveEffect &a : u.active) {
+		if (a.stacks <= 0 || a.def < 0 || a.def >= (int)effect_defs.size()) continue;
+		const EffectDef &d = effect_defs[a.def];
+		if (which == AIL_STUN ? d.stun : which == AIL_SILENCE ? d.silence : d.confuse) return true;
+	}
+	return false;
+}
+
 void Battle::note_cast(const Unit &u, int target, int cast_type) {
 	if (cast_type < 0 || cast_type >= (int)types.size() || !types[cast_type].notify_cast) return;
 	events.push_back({EV_CAST, u.id, target, 0, 0.0f, cast_type});

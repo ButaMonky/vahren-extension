@@ -220,6 +220,41 @@ void Battle::update_defeated_skill(Unit &source, const SkillCastGate &casts) {
 	start_attack(source, target, point, 0, order->profile);
 }
 
+// 混乱の同士討ちをしない兵（原作式の技の兵・回復や補助の兵）。
+static bool confusion_exempt(const UnitType &t) {
+	return t.classic_skill >= 0 || !t.classic_alternates.empty() || t.ally_heal_amount > 0 || t.ally_buff.enabled;
+}
+
+// いちばん近い生きている味方（自分と建物を除く）。同じ距離なら番号の小さい方。無ければ -1。
+int Battle::nearest_ally(const Unit &u, float radius) const {
+	int best = -1;
+	float best_d = radius * radius;
+	for (const Unit &o : units) {
+		if (!o.alive || o.fixed || o.team != u.team || o.id == u.id) continue;
+		const float d = (o.pos - u.pos).length_sq();
+		if (d < best_d) {
+			best_d = d;
+			best = o.id;
+		}
+	}
+	return best;
+}
+
+// 混乱した兵が味方を狙っているとき：届けば（技が使える刻みに）直接殴る。届かなければ味方へ歩く。
+void Battle::confused_move_and_strike(Unit &u, Unit &ally, const UnitType &t) {
+	const Vec2 d = ally.pos - u.pos;
+	if (d.length_sq() > 0.0f) u.facing = d.normalized();
+	if (!can_attack(u, ally, 0.0f)) {
+		move_to(u, ally.pos, 1.0f);
+		return;
+	}
+	if (skill_ready(u)) {
+		attack(u, ally);
+		spend_skill(u, t.cooldown * u.m_cooldown);
+		vt_spend_mp(u, t);
+	}
+}
+
 void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
@@ -286,6 +321,16 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		u.target = -1;
 		u.next_search = tick;      // 相手が倒れたら、すぐ次を探す（新方式は次の行動の回で）
 	}
+	// 混乱（状態異常の部品）：新方式の混乱の状態、または confuse の効果がかかっている間、一定の確率で敵ではなく
+	//   近くの味方を狙い、届けば殴ってしまう（弾は飛ばさず直接当てる簡易な同士討ち）。原作式の技の兵は弾ごとの入れかえ
+	//   （battle_classic.cpp の victims）で扱うので、ここでは対象にしない。回復・補助の兵も対象にしない。
+	const bool confused = !confusion_exempt(t) && !u.fixed && vt_confused(u);
+	// 混乱が解けたら、味方への狙いを外して探し直す。
+	if (tgt >= 0 && units[tgt].team == u.team && !confused) {
+		tgt = -1;
+		u.target = -1;
+		u.next_search = tick;
+	}
 	// 恐怖（#1894、原作 0x57AD8C の前で +0xD4 を見る）：敵を探さず、今の目標も外す。原作式の技の兵だけ。
 	const bool afraid = (t.classic_skill >= 0 || !t.classic_alternates.empty()) && vt_has_status(u, VT_ST_FEAR);
 	if (afraid) {
@@ -297,6 +342,18 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		u.next_search = tick + rules.retarget_interval_ticks;
 		// 狙いは CPU の思考の型に聞く（Ex は近くの敵、原作の動きは戦場全体でいちばん近い敵）。
 		tgt = tactics(sq).choose_target(*this, u, sq, t, lunge);
+		// 混乱している兵は、狙い直すたびに confusion_miss % の確率で近くの味方に取り替える。
+		if (confused && vt_roll(100) < rules.vt.confusion_miss) {
+			const int ally = nearest_ally(u, rules.engage_radius + 2.0f)   /* 探す距離は仮：敵を探す距離＋2 */;
+			if (ally >= 0) {
+				tgt = ally;
+				u.target = ally;
+			}
+		}
+	}
+	if (confused && tgt >= 0 && units[tgt].team == u.team) {
+		confused_move_and_strike(u, units[tgt], t);
+		return;
 	}
 	// 突撃（#1929、原作 0x545A57）：溜めがあれば、ほかの技より先に突撃を試す。撃てたらこの刻みはそれで終わり。
 	// 接敵したての先制（#2425、原作 0x57AD56〜0x57AEAD）：隣の敵を覚え直し、歩いてきて新しく出会ったかを決める（突撃より前）。

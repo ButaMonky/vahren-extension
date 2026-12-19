@@ -18,6 +18,7 @@ const BlockArt := preload("res://scripts/block_art.gd")
 const ChromaKey := preload("res://scripts/chroma_key.gd")
 const RigBattleView := preload("res://scripts/rig_battle_view.gd")
 const DecalArt := preload("res://scripts/decal_art.gd")
+const StatusVisual := preload("res://scripts/status_visual.gd")
 const SkillParticles := preload("res://scripts/battle_skill_particles.gd")
 const ClassicLooks := preload("res://scripts/classic_shot_looks.gd")
 const ObjectDepth := preload("res://shaders/object_depth.gdshader")
@@ -49,6 +50,11 @@ var selected := {}                              # 選んでいる部隊の id �
 var sprite_ms := 0.0                            # 測定用：描く物を集めて詰めるのにかかった時間
 var _grid_layer: GridLayer
 var _hp_layer: HpLayer
+var _status_layer: StatusLayer
+var _status_visuals_mask := 0
+var _stone_textured := false   # 石化を石の絵に差し替えて描いているか（そうなら灰色の重ね描きは出さない）
+var _status_visuals_for := -1   # _status_visuals を作った時の効果の数（変わったら作り直す）
+var _status_visuals := {}   # 効果のビットの番号 → 見た目の種類名（"visual" を持つ効果だけ）。setup で作る
 var _homing_layer: HomingLayer
 var _piercing_layer: StraightBoltLayer
 var _classic_layer: ClassicShotLayer
@@ -264,6 +270,13 @@ class SelectionLayer extends Node2D:
 		queue_redraw()
 	func _draw() -> void:
 		view.draw_selection(self)
+
+
+# 状態異常の見た目（麻痺・石化など。scripts/status_visual.gd）。効果の定義に "visual" があるものだけ、いつでも出す
+class StatusLayer extends Node2D:
+	var view
+	func _draw() -> void:
+		view.draw_status_visuals(self)
 
 
 # 確認用（[Z] のとき）：ユニットにかかっている効果を色の点で出す。体力バーは C++ の SpriteBatcher が描く
@@ -1317,6 +1330,10 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_hp_layer.view = self
 	_hp_layer.z_index = 3
 	add_child(_hp_layer)
+	_status_layer = StatusLayer.new()
+	_status_layer.view = self
+	_status_layer.z_index = 3
+	add_child(_status_layer)
 	if sim.types.any(func(type: Dictionary) -> bool: return type.has("homing_shot")) and sim.native.has_method("get_homing_shots"):
 		_homing_layer = HomingLayer.new()
 		_homing_layer.show_children = sim.native.has_method("get_homing_shot_children") and sim.types.any(
@@ -1735,6 +1752,22 @@ static func unit_draw_geometry(chip: Dictionary, pixels: Vector2, foot: Vector2)
 	return Vector4(draw.x, draw.y, scaled_foot.x, scaled_foot.y)
 
 
+const STONE_DEFAULT := "stone_unit.png"
+const STONE_DIR := "res://data/local/status/"
+
+
+# 石化の絵を読む。無ければ null（その場合は status_visual.gd の灰色の重ね描きで代用する）。
+func _load_stone_image(file_name: String) -> Image:
+	var path := STONE_DIR + file_name.get_file()
+	if not FileAccess.file_exists(path):
+		return null
+	var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+	if img == null or img.is_empty():
+		return null
+	img.convert(Image.FORMAT_RGBA8)
+	return img
+
+
 func _build_atlas() -> void:
 	# 詰める絵の一覧：[画像, 足元の点]
 	var images: Array = []
@@ -1757,6 +1790,17 @@ func _build_atlas() -> void:
 			else:
 				unit_slot.append(-1)
 	var rig_slots := _rig_view.append_atlas_images(sim, images)
+	# 石化の絵（原作どおり、石になった体を石の絵に差し替える）。画像は公開リポジトリに入れず、PC 側の
+	#   data/local/status/ に置く（.gitignore 済み）。兵種に "stoned_unit"（ファイル名）があればそれ、無ければ stone_unit.png。
+	var stone_slot := {}   # ファイル名 → images の番号（無ければ入れない）
+	if batcher.has_method(&"set_stone_kinds"):
+		for ti in sim.types.size():
+			var name := String(sim.types[ti]["chip"].get("stoned_unit", STONE_DEFAULT))
+			if not stone_slot.has(name) and not name.is_empty():
+				var img := _load_stone_image(name)
+				if img != null:
+					stone_slot[name] = images.size()
+					images.append([img, Vector2(img.get_width() * 0.5, img.get_height())])
 	var shadow_slot := images.size()
 	var simg := Image.create_empty(32, 16, false, Image.FORMAT_RGBA8)
 	for y in 16:
@@ -1885,6 +1929,24 @@ func _build_atlas() -> void:
 			sized_kinds[key] = batcher.add_kind(uv, draw_size, Vector2(g.z, g.w))
 		uk.append(sized_kinds[key])
 	batcher.set_unit_kinds(uk)
+	if not stone_slot.is_empty():
+		var sk := PackedInt32Array()
+		var stone_sized := {}
+		for i in unit_slot.size():
+			var name := String(sim.types[i >> 1]["chip"].get("stoned_unit", STONE_DEFAULT))
+			if unit_slot[i] < 0 or not stone_slot.has(name):
+				sk.append(-1)
+				continue
+			# 石の絵は、体の大きさ（絵の描く大きさ）いっぱいに伸ばす。足元は体と同じ。
+			var g := unit_draw_geometry(sim.types[i >> 1]["chip"], Vector2((images[unit_slot[i]][0] as Image).get_size()), images[unit_slot[i]][1])
+			var key := [name, g]
+			if not stone_sized.has(key):
+				var simg_size := Vector2((images[stone_slot[name]][0] as Image).get_size())
+				var uv := Rect2(Vector2(places[stone_slot[name]]) / Vector2(aw, ah), simg_size / Vector2(aw, ah))
+				stone_sized[key] = batcher.add_kind(uv, Vector2(g.x, g.y), Vector2(g.z, g.w))
+			sk.append(stone_sized[key])
+		batcher.set_stone_kinds(sk)
+		_stone_textured = true
 	_rig_view.set_atlas_kinds(rig_slots, kind_of, batcher, places, Vector2(aw, ah))
 	batcher.set_shadow_kind(kind_of[shadow_slot])
 
@@ -2768,6 +2830,8 @@ func advance(delta: float) -> void:
 	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
 	anim_time += delta
 	_hp_layer.queue_redraw()
+	if _status_layer != null:
+		_status_layer.queue_redraw()
 	if _homing_layer != null:
 		_homing_layer.refresh()
 	if _piercing_layer != null:
@@ -2838,6 +2902,41 @@ func project_foot(p: Vector2, i: int) -> Vector2:
 func body_center(i: int) -> Vector2:
 	var chip: Dictionary = sim.types[sim.utype[i]]["chip"]
 	return foot_of(i) - Vector2(0, float(chip["h"]) * 0.45)
+
+
+# 状態異常の見た目を、画面の中のユニットぶん描く。効果に "visual" が無い戦闘では、すぐ戻る。
+func draw_status_visuals(node: Node2D) -> void:
+	if _status_visuals_for != sim.effect_names.size():
+		_status_visuals_for = sim.effect_names.size()
+		_status_visuals.clear()
+		for b in sim.effect_names.size():
+			var kind := String(effect_defs.get(sim.effect_names[b], {}).get("visual", ""))
+			if kind == "stone" and _stone_textured:
+				continue   # 石の絵に差し替えて描くので、重ね描きは要らない
+			if not kind.is_empty() and StatusVisual.has_kind(kind):
+				_status_visuals[b] = kind
+		_status_visuals_mask = 0
+		for b: int in _status_visuals:
+			_status_visuals_mask |= 1 << b
+	if _status_visuals_mask == 0:
+		return
+	var cull: Rect2 = cull_rect
+	for i in sim.n:
+		if sim.alive[i] == 0 or (sim.eff[i] & _status_visuals_mask) == 0:
+			continue
+		var foot := foot_of(i)
+		if not cull.has_point(foot):
+			continue
+		var chip: Dictionary = sim.types[sim.utype[i]]["chip"]
+		var h := float(chip.get("h", 24))
+		var w := float(chip.get("w", 16))
+		var f := foot - node.position
+		var c := {"foot": f, "body": f - Vector2(0, h * 0.45), "head": f - Vector2(0, h + 2.0), "w": w, "h": h,
+			"t": anim_time, "seed": fposmod(float(i) * 0.6180339, 1.0), "color": Color.WHITE}
+		for b: int in _status_visuals:
+			if sim.eff[i] & (1 << b):
+				c["color"] = effect_color(String(sim.effect_names[b]))
+				StatusVisual.draw(node, _status_visuals[b], c)
 
 
 func draw_effects(node: Node2D, i: int) -> void:

@@ -152,9 +152,12 @@ const STATUS_KINDS := {"poison": 0, "paralysis": 1, "silence": 2, "confusion": 3
 const STATUS_ALIASES := {"poi": "poison", "para": "paralysis", "sil": "silence", "conf": "confusion", "ill": "illusion",
 	"suck": "drain_hp", "magsuck": "drain_mp"}
 # 値を持つ状態の並び（C++ の 0〜6）と、掛かっている間にかける Ex の効果の既定（rules.vt.status_effects で変える）。
-#   effects.json に合う効果があるものだけ。無いものは「掛かった印」だけ（麻痺・石化は止まる、沈黙は魔力の技を撃てない）。
+#   7種とも effects.json に見た目の効果がある（無いものは「掛かった印」だけ。麻痺・石化は止まる、沈黙は魔力の技を撃てない）。
 const VT_STATUS_IDS: Array[String] = ["poison", "paralysis", "silence", "confusion", "illusion", "stone", "fear"]
-const DEFAULT_STATUS_EFFECTS := {"poison": "poison"}
+# 7 種それぞれの見た目の効果（data/effects.json）。働き（動けない・撃てないなど）は C++ が状態の値で決めるので、
+#   ここの効果は「掛かっている間の見た目の印」。別の見た目にしたいときは rules.vt.status_effects で差し替える。
+const DEFAULT_STATUS_EFFECTS := {"poison": "poison", "paralysis": "paralysis", "silence": "silence", "confusion": "confusion",
+	"illusion": "illusion", "stone": "stone", "fear": "fear"}
 
 
 # 属性の一覧を読む。読めなければ空。

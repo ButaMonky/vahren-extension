@@ -128,6 +128,9 @@ int BattleNative::add_effect_def(const Dictionary &d) {
 	e.resist = (int)d.get("resist", -1);
 	e.endure = (bool)d.get("endure", false);   // 踏みとどまる（合図 HA）
 	e.untargetable = (bool)d.get("untargetable", false);   // 狙われない（召喚 SA）
+	e.stun = (bool)d.get("stun", false);          // 動けない状態（麻痺・石化と同じ）
+	e.silence = (bool)d.get("silence", false);    // 魔力を使う技が撃てない状態（沈黙と同じ）
+	e.confuse = (bool)d.get("confuse", false);    // 味方を殴る状態（混乱と同じ）
 	return battle.add_effect_def(e);
 }
 

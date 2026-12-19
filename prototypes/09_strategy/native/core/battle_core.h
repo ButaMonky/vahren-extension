@@ -69,6 +69,10 @@ struct EffectDef {
 	bool endure = false;
 	// 狙われない（召喚 SA、BATTLE-SUMMON-SKILLS.md §3）：かかっている間、相手の陣営が狙いに選ばない。範囲の技は当たる。
 	bool untargetable = false;
+	// 状態異常の働き（「新しい状態異常を足す」ための部品）。この効果がかかっている間：
+	//   stun＝行動しない（麻痺・石化と同じ）、silence＝魔力を使う技を撃てない・MP が戻らない（沈黙と同じ）、
+	//   confuse＝近くの味方を狙って殴ってしまう（混乱と同じ）。効果の定義（effects.json）に true と書くだけで働く。
+	bool stun = false, silence = false, confuse = false;
 };
 
 // 効果を何重かける、という1件
@@ -919,7 +923,7 @@ public:
 	int tick_rate() const { return rules.tick_rate; }
 	// ---- 効果（begin より前に定義を足す。番号は足した順） ----
 	// 効果を登録し、地形や技から指定する番号を返す。
-	int add_effect_def(const EffectDef &d) { effect_defs.push_back(d); has_untargetable_defs |= d.untargetable; return (int)effect_defs.size() - 1; }
+	int add_effect_def(const EffectDef &d) { effect_defs.push_back(d); has_untargetable_defs |= d.untargetable; has_ailment_defs |= d.stun || d.silence || d.confuse; return (int)effect_defs.size() - 1; }
 	// 地形の効果と分類の印を組にして登録する。
 	int add_terrain_kind(const TerrainKind &k) { terrain_kinds.push_back(k); return (int)terrain_kinds.size() - 1; }
 	// マスの番号順に地形の種類を設定する。
@@ -1396,7 +1400,7 @@ private:
 		const float cost = types[profile < 0 ? u.type : profile].vt.skill_mp;
 		// 沈黙の間は mp が 0 でない技を撃てない（§5、段階④。原作は負の mp も止める）。負の mp は MP を得る技なので足りる（#2092）。
 		if (cost == 0.0f) return true;
-		return !vt_has_status(u, VT_ST_SILENCE) && (cost < 0.0f || u.vt_mp + 0.001f >= cost);
+		return !vt_has_status(u, VT_ST_SILENCE) && !effect_ailment(u, AIL_SILENCE) && (cost < 0.0f || u.vt_mp + 0.001f >= cost);
 	}
 	// 技を始めたときに魔力を減らす（新方式だけ。連射は撃ち始めの1回だけ）。
 	//   技の mp が負なら MP が増える。原作（MP −= mp）と同じく最大で止めない（#2092）。
@@ -1410,13 +1414,18 @@ private:
 	// 行動の回の自然回復（§3.2・§4）。毒・沈黙の判定の入口（状態異常は段階④で入れる。今は常に偽）。
 	void vt_regen(Unit &u);
 	bool vt_regen_hp_blocked(const Unit &u) const { return vt_has_status(u, VT_ST_POISON); }
-	bool vt_regen_mp_blocked(const Unit &u) const { return vt_has_status(u, VT_ST_SILENCE); }
+	bool vt_regen_mp_blocked(const Unit &u) const { return vt_has_status(u, VT_ST_SILENCE) || effect_ailment(u, AIL_SILENCE); }
 	// 状態異常（§5、段階④）。値が負の間は掛かっている。旧方式は常に偽。
 	bool vt_has_status(const Unit &u, int kind) const {
 		return rules.vt.enabled && kind >= 0 && kind < VT_STATUS_COUNT && u.vt_status[kind] < 0.0f;
 	}
 	// 麻痺・石化の間は行動しない（ゲージも止める）。
-	bool vt_stunned(const Unit &u) const { return vt_has_status(u, VT_ST_PARALYSIS) || vt_has_status(u, VT_ST_STONE); }
+	bool vt_stunned(const Unit &u) const { return vt_has_status(u, VT_ST_PARALYSIS) || vt_has_status(u, VT_ST_STONE) || effect_ailment(u, AIL_STUN); }
+	// 混乱：近くの味方を狙う（原作式の技の兵は弾ごとの入れかえで扱うので、ここでは見ない）。
+	bool vt_confused(const Unit &u) const { return vt_has_status(u, VT_ST_CONFUSION) || effect_ailment(u, AIL_CONFUSE); }
+	// 混乱した兵の同士討ち（battle_unit.cpp）。
+	int nearest_ally(const Unit &u, float radius) const;
+	void confused_move_and_strike(Unit &u, Unit &ally, const UnitType &t);
 	// 命中したときに技の add を掛ける（攻め側 u、受け側 o、技の型 t）。
 	void vt_apply_status(Unit &u, Unit &o, const UnitType &t);
 	// 原作式の技の当たりで状態を掛ける（#1894、原作 0x55119B〜0x55147A と 0x578B70）。dmg は当たりのダメージ。
@@ -1479,6 +1488,10 @@ private:
 	// 召喚 SA：狙われない状態がかかっているか（状態の定義に untargetable が無ければすぐ偽）
 	bool untargetable(const Unit &u) const;
 	bool has_untargetable_defs = false;   // 状態の定義から求める（保存しない）
+	bool has_ailment_defs = false;        // stun・silence・confuse を持つ効果の定義があるか（保存しない）
+	enum AilmentFlag { AIL_STUN = 0, AIL_SILENCE = 1, AIL_CONFUSE = 2 };
+	// その効果の働きがユニットにかかっているか（定義が無ければすぐ偽。battle_effects.cpp）
+	bool effect_ailment(const Unit &u, int which) const;
 	// つなぐ（召喚 SA）：つないだ先から遠ければ戻る。戻っていれば true
 	bool update_leash(Squad &sq, const Unit &leader);
 	// つないだ部隊が新しく狙ってよい相手か
