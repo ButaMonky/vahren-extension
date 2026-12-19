@@ -39,8 +39,8 @@ static func _load_regular() -> Font:
 # （帯を選ぶたびに設定欄を作り直すので、クリックのたびに止まって見えた）。
 static func with_japanese(base: Font) -> Font:
 	var ui := regular()
-	if base == null or base == ui:
-		return ui
+	if base == null or base == ui or _japanese.values().has(base):
+		return base if base != null else ui
 	if not _japanese.has(base):
 		var font := FontVariation.new()
 		font.base_font = base

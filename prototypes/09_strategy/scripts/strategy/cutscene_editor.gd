@@ -6412,8 +6412,11 @@ func _use_japanese_fallback() -> void:
 	var base := get_theme_default_font()
 	if theme == null:
 		theme = Theme.new()
-	elif theme.has_default_font():
-		base = theme.default_font
+	else:
+		# ほかの物と共有の Theme かもしれないので、写しを書き換える。
+		theme = theme.duplicate()
+		if theme.has_default_font():
+			base = theme.default_font
 	theme.default_font = preload("cutscene_ui_font.gd").with_japanese(base)
 
 
