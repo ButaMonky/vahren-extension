@@ -877,7 +877,8 @@ void ClassicRunner::step_chain(const ClassicBook &book, ClassicShot &shot, Class
 		shot.done = true;
 		return;
 	}
-	if (part.next_interval > 0 && shot.frame % part.next_interval == 0)
+	if ((part.next_interval > 0 || (!moving && part.vt_chain && part.next_interval < 0)) &&
+			shot.frame % part.next_interval == 0)
 		spawn_next(book, shot, shot.pos, world);
 	if (shot.landed < 0 && part.damage >= -1) {
 		const bool repeat = part.hard > 0 && f % part.hard == 0;

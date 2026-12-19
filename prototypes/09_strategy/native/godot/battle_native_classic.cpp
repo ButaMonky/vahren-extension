@@ -72,7 +72,6 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.start_degree_turnunit = flag("start_degree_turnunit");
 	p.send_image_degree = flag("send_image_degree");
 	p.rotate = num("rotate", 0, -3600, 3600);   // 度／コマ（#1956）
-	p.next_interval = whole("next_interval", 0, 0, BIG);
 	p.rush = whole("rush", 1, 0, 1000);
 	p.rush_interval = whole("rush_interval", 0, 0, BIG);
 	p.rush_degree = num("rush_degree", 0, -360, 360);
@@ -109,6 +108,9 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	}
 	// 段階4：動きの型と変化（#1495）
 	p.movetype = whole("movetype", vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_STRAIGHT, vx::CLASSIC_MOVE_CIRCLE);
+	const bool signed_period = p.vt_chain && vx::classic_moves_as_missile(p.func) &&
+			p.movetype == vx::CLASSIC_MOVE_STRAIGHT && p.speed == 0.0f && p.time >= 0;
+	p.next_interval = whole("next_interval", 0, signed_period ? -BIG : 0, BIG);
 	p.height = num("height", 0, -BIG, BIG);
 	p.drop_degree = num("drop_degree", 0, -360, 360);
 	p.drop_degree2 = num("drop_degree2", 0, -360, 360);
