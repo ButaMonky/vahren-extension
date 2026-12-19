@@ -180,6 +180,10 @@ const Choice := preload("cutscene_choice.gd")
 const Refs := preload("cutscene_reference.gd")  # 参照式（#1563）
 const FilterObjects := preload("cutscene_filter_objects.gd")
 const FilterChain := preload("cutscene_object_filter_chain.gd")
+# 描けるシーンチェンジ（AviUtl2 の名前）。
+const SCENE_CHANGES := ["シーンチェンジ"]
+# シーンチェンジの始まりと物の端がこの秒数（半コマ）以内なら、同じ境目とみなす。
+const SCENE_CUT_SLACK := 0.5 / 60.0
 const KINDS := {
 	FilterObjects.IMAGE: "フィルタオブジェクト", FilterObjects.AUDIO: "音声フィルタオブジェクト",
 	FilterObjects.TRANSITION: "シーンチェンジ",
@@ -1212,13 +1216,16 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
 	# フィルタオブジェクトは、それより上の段で描いた絵全体（AviUtl2 の「現在の描画バッファ」）に掛ける。
+	# シーンチェンジも同じく、上の段の絵を前の場面から後の場面へ替える。
 	# 一番下の段のものから、上の段をまとめた子画面にして先に描き、その子画面に効果を掛ける。
 	var split := _filter_object_split(shot, at, duration, clock)
 	if not split.is_empty():
 		var outer := sample(split.outer, time, include_trails, origins, clock)
-		var slot: int = outer.compositions.size()
-		outer.compositions.append(split.composition)
-		outer.order.insert(0, {"kind": COMPOSITION, "slot": slot, "id": split.composition.id})
+		var front := 0
+		for composition: Dictionary in split.compositions:
+			outer.order.insert(front, {"kind": COMPOSITION, "slot": outer.compositions.size(), "id": composition.id})
+			outer.compositions.append(composition)
+			front += 1
 		return outer
 	var result := {"backgrounds": [], "portraits": [], "texts": [], "message_windows": [], "choices": [], "audio": [], "effects": [],
 		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "gpu_particles": [], "compositions": [],
@@ -1519,7 +1526,7 @@ static func _filter_item(band: Dictionary, local: float, clock: Dictionary) -> D
 		"at": age, "span": _key_horizon(band), "seed": hash(str(band.get("split_group", band.id))), "band": band.id}
 
 
-# 今の時刻で効いている一番下の段のフィルタオブジェクトで、場面を上下に分ける。
+# 今の時刻で効いている一番下の段のフィルタオブジェクト（またはシーンチェンジ）で、場面を上下に分ける。
 # inner（上の段の物）を子画面で描き、その絵に効果を掛ける。outer（下の段の物）はその上に描く。
 # 音と選択画面は子画面に入れず outer で扱う。カメラは両方に入れる（子画面の中の物にも効くように）。
 # 制御の物（グループ・カメラ・時間・音声グループ）は、下の段にも範囲が届くので outer にも残す。
@@ -1527,16 +1534,19 @@ static func _filter_object_split(shot: Dictionary, at: float, duration: float, c
 	if shot.get("layer_order") != "free":
 		return {}
 	var tracks: Array = shot.get("tracks", [])
-	if not tracks.any(func(track: Variant) -> bool: return track is Dictionary and track.get("kind") == FilterObjects.IMAGE):
+	if not tracks.any(func(track: Variant) -> bool:
+			return track is Dictionary and track.get("kind") in [FilterObjects.IMAGE, FilterObjects.TRANSITION]):
 		return {}
 	var timing := ObjectControl.time_controls(shot)
 	var chosen := {}
 	var chosen_layer := -1
 	var chosen_time := 0.0
 	for track: Dictionary in tracks:
-		if track.get("kind") != FilterObjects.IMAGE or not track.get("enabled", true) or not FilterObjects.valid(track):
+		var kind: Variant = track.get("kind")
+		if kind not in [FilterObjects.IMAGE, FilterObjects.TRANSITION] or not track.get("enabled", true) \
+				or not FilterObjects.valid(track):
 			continue
-		if not str(track.filter_name) in FilterChain.SUPPORTED:
+		if not str(track.filter_name) in (FilterChain.SUPPORTED if kind == FilterObjects.IMAGE else SCENE_CHANGES):
 			continue
 		var layer := Layers.of(shot, track)
 		var local := at if timing.is_empty() else ObjectControl.map_time(timing, layer, at, duration)
@@ -1569,8 +1579,43 @@ static func _filter_object_split(shot: Dictionary, at: float, duration: float, c
 	var outer := shot.duplicate()
 	outer.tracks = lower
 	var item := _filter_item(chosen, chosen_time, clock)
-	return {"outer": outer, "composition": {"id": chosen.id, "shot": inner, "time": at, "opacity": 1.0, "mask": {},
-		"blend": "normal", "placement": Transform2D.IDENTITY, "outline": {}, "filters": [item], "filter_object": true}}
+	var compositions: Array[Dictionary] = []
+	if chosen.kind == FilterObjects.TRANSITION:
+		# 前の場面は描くだけで見せない子画面にし、後の場面の子画面の効果がそれを読む。
+		var before := _scene_before(inner, float(chosen.start), float(chosen.end))
+		item.before_id = "%s:before" % chosen.id
+		compositions.append(_layer_composition(item.before_id, before, at, []))
+		compositions[0].hidden = true
+	compositions.append(_layer_composition(chosen.id, inner, at, [item]))
+	return {"outer": outer, "compositions": compositions}
+
+
+static func _layer_composition(id: Variant, inner: Dictionary, at: float, filters: Array) -> Dictionary:
+	return {"id": id, "shot": inner, "time": at, "opacity": 1.0, "mask": {}, "blend": "normal",
+		"placement": Transform2D.IDENTITY, "outline": {}, "filters": filters, "filter_object": true}
+
+
+# シーンチェンジの前の場面：始まる時より前から出ていた物だけを描く（説明書どおり、始まりをカットの境目に置く）。
+# 始まる時にちょうど終わった物は、シーンチェンジの終わりまで延ばして続けて描く（動画なら再生が続く）。
+static func _scene_before(inner: Dictionary, start: float, end: float) -> Dictionary:
+	var tracks: Array = []
+	for track: Dictionary in inner.tracks:
+		if track.get("kind") in ObjectControl.CAMERA_KINDS:
+			tracks.append(track)
+			continue
+		var from := float(track.start)
+		var to := float(track.end)
+		if from >= start - SCENE_CUT_SLACK or to < start - SCENE_CUT_SLACK:
+			continue
+		if to <= start + SCENE_CUT_SLACK and to < end:
+			var longer := track.duplicate()
+			longer.end = end
+			tracks.append(longer)
+		else:
+			tracks.append(track)
+	var before := inner.duplicate()
+	before.tracks = tracks
+	return before
 
 
 # 画像合成の範囲（段の始めと終わり）の一覧。

@@ -55,6 +55,8 @@ const SHAPED := {
 	"万華鏡": preload("res://shaders/cutscene_object_filter_kaleido.gdshader"),
 	"画像合成": preload("res://shaders/cutscene_object_filter_overlay.gdshader"),
 	"簡易変形": preload("res://shaders/cutscene_object_filter_quad.gdshader"),
+	# シーンチェンジは、場面の子画面（後の場面）に、前の場面の絵（項目の before）を合わせて描く。
+	"シーンチェンジ": preload("res://shaders/cutscene_scene_change.gdshader"),
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -78,6 +80,8 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
 	"簡易変形"]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
+const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
+	"スライス", "放射ブラー", "キューブ回転", "ぼかし"]
 const WIPE_KINDS := ["ワイプ(円)", "ワイプ(四角)", "ワイプ(星型)", "ワイプ(ハート)", "ワイプ(縦)", "ワイプ(横)", "ワイプ(時計)"]
 const NOISE_BLENDS := ["アルファ値と乗算", "明るさと乗算", "RGB毎に乗算"]
 const NOISE_TYPES := ["Type1", "Type2", "Type3", "Type4", "Type5", "Type6", "Type7", "Type8"]
@@ -289,6 +293,8 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 			continue
 		if SHAPED.has(title):
 			var shaped: Dictionary = _nest(SHAPED[title], current)
+			if title == "シーンチェンジ":
+				shaped.material.set_shader_parameter("after_scene", current)
 			_passes.append({"index": i, "role": "shape", "material": shaped.material})
 			current = shaped.viewport.get_texture()
 			continue
@@ -550,6 +556,14 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 	var scale := sqrt(absf(basis.determinant()))
 	var parameters := _space(basis)
 	match String(item.filter_name):
+		"シーンチェンジ":
+			var span := _span(item)
+			return {"before": item.get("before"), "kind": maxi(SCENE_KINDS.find(String(option(item, "種類"))), 0),
+				"progress": clampf(_age(item) / span, 0.0, 1.0) if span > 0.0 else 1.0,
+				"angle": n.call("filter_32_02"), "count": n.call("filter_32_03"), "softness": n.call("filter_32_04"),
+				"vertical": bool(option(item, "縦方向")), "reverse": bool(option(item, "反転")),
+				"keep_aspect": bool(option(item, "縦横比固定")), "surface_size": Vector2(_source.size), "pixel_scale": scale,
+				"seed": float(posmod(int(item.get("seed", 0)), 1000))}
 		"反転":
 			parameters.merge({"flip_x": bool(option(item, "左右反転")), "flip_y": bool(option(item, "上下反転")),
 				"invert_luma": bool(option(item, "輝度反転")), "invert_hue": bool(option(item, "色相反転")),
