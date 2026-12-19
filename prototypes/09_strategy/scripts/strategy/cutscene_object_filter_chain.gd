@@ -9,6 +9,7 @@ const Filters := preload("cutscene_filter_objects.gd")
 const COLOR := preload("res://shaders/cutscene_object_filter_color.gdshader")
 const SHADOW := preload("res://shaders/cutscene_object_filter_shadow.gdshader")
 const BLUR := preload("res://shaders/cutscene_object_filter_blur.gdshader")
+const BOX_BLUR := preload("res://shaders/cutscene_object_filter_box_blur.gdshader")
 const UNDER := preload("res://shaders/cutscene_object_filter_under.gdshader")
 const OUTLINE := preload("res://shaders/cutscene_object_filter_outline.gdshader")
 const CLIP := preload("res://shaders/cutscene_object_filter_clip.gdshader")
@@ -506,13 +507,13 @@ func _build_spread(i: int, title: String, current: Texture2D, shape: Array) -> T
 	var base := current
 	match title:
 		"ぼかし":
-			current = add.call(BLUR, current, "blur_x").viewport.get_texture()
-			current = add.call(BLUR, current, "blur_y").viewport.get_texture()
+			current = add.call(BOX_BLUR, current, "box_y").viewport.get_texture()
+			current = add.call(BOX_BLUR, current, "box_x").viewport.get_texture()
 		"境界ぼかし":
 			var blurred: Texture2D = null
 			if bool(shape[1]):
-				blurred = add.call(BLUR, current, "blur_x").viewport.get_texture()
-				blurred = add.call(BLUR, blurred, "blur_y").viewport.get_texture()
+				blurred = add.call(BOX_BLUR, current, "box_y").viewport.get_texture()
+				blurred = add.call(BOX_BLUR, blurred, "box_x").viewport.get_texture()
 			current = add.call(BORDER, current, "border", {"blurred": blurred}).viewport.get_texture()
 		"方向ブラー", "放射ブラー":
 			current = add.call(STREAK, current, "streak").viewport.get_texture()
@@ -545,6 +546,19 @@ func _build_spread(i: int, title: String, current: Texture2D, shape: Array) -> T
 	if bool(shape[2]):
 		current = add.call(CLIP, current, "clip").viewport.get_texture()
 	return current
+
+
+# 境界ぼかしの横・縦の範囲（本体：範囲は四捨五入、縦横比が正なら縦、負なら横を (1−|比|) 倍にして切り捨て）。
+static func _border_reach(whole: float, aspect: float) -> Vector2i:
+	var r := roundi(whole)
+	var ratio := aspect / 100.0
+	var x := r
+	var y := r
+	if ratio > 0.0:
+		y = maxi(int((1.0 - ratio) * r), 0)
+	elif ratio < 0.0:
+		x = maxi(int((1.0 + ratio) * r), 0)
+	return Vector2i(x, y)
 
 
 # 描画面と物の画素の行き来（object_space の include の値）。
@@ -585,6 +599,27 @@ func _spread(role: String, item: Dictionary, basis: Transform2D) -> Dictionary:
 		reach = Vector2(spread, spread)
 	var light_color := color_or_clear(option(item, "光色"))
 	match role:
+		"box_x", "box_y" when title == "境界ぼかし":
+			# 本体：透明度を幅 2×範囲＋1 の箱で1回ずつぼかす。
+			var parameters := _space(basis)
+			var r: Vector2i = _border_reach(n.call("effect_16_01"), n.call("effect_16_02"))
+			parameters.merge({"axis": 0 if role == "box_x" else 1, "radius_a": r.x if role == "box_x" else r.y,
+				"radius_b": 0, "light_k": 0.0, "keep_edges": false})
+			return parameters
+		"box_x", "box_y":
+			# 本体：範囲は四捨五入した整数。縦横比が正なら縦、負なら横を (1−|比|) 倍に（小数は切り捨て）。
+			var whole: int = roundi(n.call("filter_11_01"))
+			var ratio: float = n.call("filter_11_02") / 100.0
+			var along := whole
+			if role == "box_y" and ratio > 0.0:
+				along = maxi(int((1.0 - ratio) * whole), 0)
+			elif role == "box_x" and ratio < 0.0:
+				along = maxi(int((1.0 + ratio) * whole), 0)
+			var light: int = roundi(n.call("filter_11_03"))
+			var parameters := _space(basis)
+			parameters.merge({"axis": 0 if role == "box_x" else 1, "radius_a": along - along / 2, "radius_b": along / 2,
+				"light_k": 1.0 + light * 0.15 if light >= 1 else 0.0, "keep_edges": bool(option(item, "サイズ固定"))})
+			return parameters
 		"blur_x", "blur_y":
 			var axis: Vector2 = flat.x if role == "blur_x" else flat.y
 			var r: float = reach.x if role == "blur_x" else reach.y
@@ -592,19 +627,37 @@ func _spread(role: String, item: Dictionary, basis: Transform2D) -> Dictionary:
 				"light": n.call("filter_11_03") if title == "ぼかし" else 0.0}
 		"border":
 			var parameters := _space(basis)
-			parameters.merge({"mode": 1 if bool(option(item, "透明度の境界をぼかす")) else 0, "reach": reach})
+			parameters.merge({"mode": 1 if bool(option(item, "透明度の境界をぼかす")) else 0,
+				"reach": Vector2(_border_reach(n.call("effect_16_01"), n.call("effect_16_02")))})
 			return parameters
 		"streak":
 			var parameters := _space(basis)
+			var size_now := _rect_now.size
+			var fixed := bool(option(item, "サイズ固定"))
 			if title == "方向ブラー":
+				# 本体：読む向きは (−sin, cos)×範囲、回数は 範囲 と物の対角線の短い方を切り上げて 5 以上。
 				var a := deg_to_rad(n.call("filter_14_02"))
-				parameters.merge({"mode": 0, "reach": flat * (Vector2(sin(a), -cos(a)) * n.call("filter_14_01")),
-					"one_side": bool(option(item, "片方向のみ")), "bound": bool(option(item, "画像の領域外を境界色とする"))})
+				var r: float = n.call("filter_14_01")
+				var count := maxi(5, ceili(minf(size_now.length(), r))) if r > 0.0 else 0
+				parameters.merge({"mode": 0, "step": Vector2(-sin(a), cos(a)) * r / maxf(count, 1),
+					"count": count, "one_side": bool(option(item, "片方向のみ")),
+					"bound": fixed and bool(option(item, "画像の領域外を境界色とする"))})
 			elif title == "放射ブラー":
-				parameters.merge({"mode": 1, "center": basis * Vector2(n.call("filter_13_02"), n.call("filter_13_03")),
-					"amount": n.call("filter_13_01") / 100.0, "bound": false})
+				# 本体：中心は物の中心＋(X, Y)。回数は、広がる分（物の大きさまで）の縦横の対角線で 10 以上。
+				var amount: float = n.call("filter_13_01") / 100.0
+				var middle := Vector2(n.call("filter_13_02"), n.call("filter_13_03"))
+				var count := 0
+				if amount > 0.0:
+					var grow := 1.0 / (1.0 - amount)
+					var at := size_now * 0.5 + middle
+					var left := Vector2(mini(0, int(at.x - grow * at.x - 0.5)), mini(0, int(at.y - grow * at.y - 0.5)))
+					var right := Vector2(maxi(int(size_now.x), int(at.x - (at.x - size_now.x) * grow + 0.5)) - size_now.x,
+						maxi(int(size_now.y), int(at.y - (at.y - size_now.y) * grow + 0.5)) - size_now.y)
+					var spread_px := Vector2(minf(maxf(-left.x, right.x), size_now.x), minf(maxf(-left.y, right.y), size_now.y))
+					count = maxi(10, int(spread_px.length()))
+				parameters.merge({"mode": 1, "center": middle, "amount": amount, "count": count, "bound": false})
 			else:
-				parameters.merge({"mode": 1, "center": basis * Vector2(n.call("filter_18_02"), n.call("filter_18_03")),
+				parameters.merge({"mode": 2, "center": basis * Vector2(n.call("filter_18_02"), n.call("filter_18_03")),
 					"amount": 1.0, "bound": false})
 			return parameters
 		"lens":
