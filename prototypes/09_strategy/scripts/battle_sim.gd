@@ -281,6 +281,7 @@ var _reserves := {}
 var _arrived_reserves := {}
 var _reserve_growth := {}      # 遅れて出る部隊 → 出撃時に渡すレベルの能力の材料（途中保存の照合には入れない）
 var growth: BattleGrowth = null  # 戦闘中の経験値（作品に growth があるときだけ。stage の _growth_on）
+var _unit_levels := {}          # ユニット → 強さを入れたときのレベル（兵・召喚されたユニットも。召喚の summon_level の元、#2526）
 var _unit_stat_growth := {}     # ユニット → C++ に渡したレベルの能力の加算（Lua の unit_stat が読む。#1582）
 var _unit_stat_attr_index := {} # 旧方式の戦闘で Lua の unit_stat(u, "consti", 属性) が使う属性の名前 → 番号（初めて読むときに作る）
 var scripted_squad_holds := {}  # 攻城AIにも適用する台本の待機。
@@ -1075,6 +1076,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_arrived_reserves.clear()
 	_reserve_growth.clear()
 	_unit_stat_growth.clear()
+	_unit_levels.clear()
 	scripted_squad_holds.clear()
 	player_locked_squads.clear()
 	var requested: Dictionary = GimmickRunner.reserve_requests(p_gimmicks, map.areas) if native.has_method("deploy_reserve") else {}
@@ -1229,10 +1231,13 @@ func _grow_classic_summons(first: int) -> void:
 	max_hp = native.get_max_hp()
 
 
-# ユニットのレベル（成長のある戦闘はその値、無ければ部隊の leader_level、兵や不明は 1）。
+# ユニットのレベル（成長のある戦闘はその値、無ければ強さを入れたときのレベル、部隊の leader_level、不明は 1）。
 func _unit_level(unit: int) -> int:
 	if growth != null and growth.has(unit):
 		return growth.level_of(unit)
+	# 強さを入れたときのレベル（兵・原作式の技で呼ばれたユニット）。呼ばれたユニットがさらに呼ぶときに使う。
+	if _unit_levels.has(unit):
+		return int(_unit_levels[unit])
 	for i in stage_squad_ids.size():
 		var sid: int = stage_squad_ids[i]
 		if sid >= 0 and sid < squad_leader.size() and squad_leader[sid] == unit:
@@ -1243,6 +1248,7 @@ func _unit_level(unit: int) -> int:
 
 # 1体ぶんの加算（レベル分＋伸ばした分）を求めて渡す。全部 0 なら何もしない。
 func _set_unit_growth(unit: int, def: Dictionary, level: int, personal: Dictionary, rules: Dictionary, extra: Dictionary) -> void:
+	_unit_levels[unit] = level
 	var bonus := Growth.stat_bonus(def, level, personal, rules)
 	for stat: String in Growth.STATS:
 		bonus[stat] = float(bonus[stat]) + float(extra.get(stat, 0.0))
@@ -6324,6 +6330,10 @@ func capture_checkpoint() -> PackedByteArray:
 	# 召喚の係の召喚物（段階 S2 §9.1）：あるときだけ。版は上げない（#1482 の開発中の保存方針）。
 	if not summons.rows.is_empty():
 		payload.summons = summons.checkpoint_rows()
+	# 原作式の技で呼ばれたユニットのレベル（#2526）：あるときだけ。最初からいる部隊のレベルは組み直しで戻る。
+	var summoned_levels := _summoned_unit_levels()
+	if not summoned_levels.is_empty():
+		payload.summon_levels = summoned_levels
 	# ⑨ の数え・Lua の上限の足し引き（段階 S2b §9.1）：あるときだけ。
 	if not summons.counts.is_empty():
 		payload.summon_counts = summons.checkpoint_counts()
@@ -6584,7 +6594,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var restored_locks := {}
 	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
 	if not structures.list.is_empty() or relink or not _reserves.is_empty() or not held.is_empty() or not locked.is_empty() \
-			or has_timers or has_seals or has_hooks or has_summons or state.has("unit_passives"):
+			or has_timers or has_seals or has_hooks or has_summons or state.has("unit_passives") or state.has("summon_levels"):
 		# 保存された部隊と物の対応も、実行中の戦闘へ入れる前に確かめる。
 		var probe = ClassDB.instantiate("BattleNative")
 		if not probe.restore_checkpoint(state.native):
@@ -6625,6 +6635,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			summon_origins = BattleSummons.read_origins(state.origins, probe.unit_count())
 			if summon_origins == null:
 				return _checkpoint_error("保存された写しの元の人材を読めません。")
+		if state.has("summon_levels") and not _checkpoint_unit_levels_valid(state.summon_levels, probe.unit_count()):
+			return _checkpoint_error("保存された召喚ユニットのレベルを読めません。")
 		if state.has("unit_passives"):
 			unit_passives = unit_skills.read_carried(self, state.unit_passives, probe.unit_count())
 			if unit_passives == null:
@@ -6667,6 +6679,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if has_seals:
 		for unit: int in state.skill_seals:
 			_skill_seals[unit] = true
+	_restore_summoned_levels(state.get("summon_levels", {}))
 	# 召喚物の表（つなぎ・cpu_always の入れ直しは _finish_checkpoint_restore）。
 	summons.rows = summon_rows
 	summons.counts = summon_counts
@@ -6922,6 +6935,8 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_battle_event_warned_wait = false
 	_battle_event_seq = maxi(_battle_event_seq, candidate._battle_event_seq)
 	_skill_seals = candidate._skill_seals
+	# 候補は組み直しを通らないので、呼ばれたユニットの分だけを入れ替える（最初からいる部隊の分は残す）。
+	_restore_summoned_levels(candidate._unit_levels)
 	summons.rows = candidate.summons.rows
 	summons.counts = candidate.summons.counts
 	summons.forever_added = candidate.summons.forever_added
@@ -7134,6 +7149,35 @@ func _validate_checkpoint_events(state: Dictionary) -> bool:
 		if not id is int or id < 0 or not plan is Dictionary \
 				or not plan.get("kind") is String or not plan.get("target") is int \
 				or not plan.get("score") is float:
+			return false
+	return true
+
+
+# 原作式の技で呼ばれたユニットのレベルだけを取り出す（途中保存用、#2526）。
+func _summoned_unit_levels() -> Dictionary:
+	var out := {}
+	for unit: int in _unit_levels:
+		if unit < summon_sources.size() and summon_sources[unit] >= 0:
+			out[unit] = int(_unit_levels[unit])
+	return out
+
+
+# 呼ばれたユニットのレベルを保存の分に入れ替える。今の表の呼ばれたユニットの分は先に消す
+# （保存より後に呼ばれたユニットの古いレベルを残さない）。summon_sources は読み戻す前の表。
+func _restore_summoned_levels(saved: Dictionary) -> void:
+	for unit: int in _unit_levels.keys():
+		if unit < summon_sources.size() and summon_sources[unit] >= 0:
+			_unit_levels.erase(unit)
+	_unit_levels.merge(saved, true)
+
+
+# 保存された {ユニット番号: レベル} を確かめる。レベルは 1〜9999。
+static func _checkpoint_unit_levels_valid(value: Variant, unit_count: int) -> bool:
+	if not value is Dictionary or value.size() > unit_count:
+		return false
+	for unit: Variant in value:
+		var level: Variant = value[unit]
+		if not _checkpoint_index(unit, unit_count) or not level is int or level < 1 or level > 9999:
 			return false
 	return true
 
