@@ -31,7 +31,8 @@ const Pieces := preload("cutscene_scene_pieces.gd")
 # 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
-const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る", "メッシュ変形"]
+const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
+	"簡易変形(カメラ制御)"]
 # 描けるシーンチェンジ。シーンチェンジ（13種類）の後は、AviUtl2 に付いている台本のもの（シェーダーの種類 13〜）。
 const SCENE_TITLES := ["シーンチェンジ", "発光(シーンチェンジ)", "レンズブラー(シーンチェンジ)", "ドア(シーンチェンジ)",
 	"起き上がる(シーンチェンジ)", "リール回転(シーンチェンジ)", "図形ワイプ(シーンチェンジ)", "ページめくり(シーンチェンジ)",
@@ -85,6 +86,9 @@ const SHAPED := {
 	"ランダム配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"砕け散る": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"メッシュ変形": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"立方体(カメラ制御)": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"球体(カメラ制御)": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"簡易変形(カメラ制御)": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -106,7 +110,8 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
-	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形"]
+	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
+	"簡易変形(カメラ制御)"]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
 	"スライス", "放射ブラー", "キューブ回転", "ぼかし"]
@@ -607,6 +612,10 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 				shards = [{"source": "after", "points": PackedVector2Array([Vector2.ZERO, Vector2(_source.size.x, 0.0),
 					Vector2(_source.size), Vector2(0.0, _source.size.y)]), "uvs": PackedVector2Array(FIGURE_UVS), "color": Color.WHITE}]
 			return {"pieces": shards}
+		if item.filter_name in ["立方体(カメラ制御)", "球体(カメラ制御)"]:
+			return {"pieces": _solid(item, basis, _rect_now, Vector2(_source.size))}
+		if item.filter_name == "簡易変形(カメラ制御)":
+			return {"pieces": _deform_3d(item, basis, _rect_now, Vector2(_source.size))}
 		if item.filter_name == "メッシュ変形":
 			return {"pieces": _mesh(item, basis, _rect_now, Vector2(_source.size))}
 		return {"pieces": _copies(item, basis, Vector2(_source.size), _age(item))}
@@ -996,6 +1005,109 @@ static func _shatter(item: Dictionary, t: float, stage: Vector2, scale: float, s
 			uvs.append(shard.flat[k] / stage)
 		pieces.append({"source": "before", "points": points, "uvs": uvs, "color": Color.WHITE})
 	return pieces
+
+
+# 立方体・球体(カメラ制御)：物の絵を、立方体の6面それぞれ、または球の表面に貼って描く（AviUtl2 に付いている台本と同じ考え方）。
+# 立体の向きは物の X軸・Y軸回転（item.turn、度）。Z軸回転と大きさ・位置は物の行列（basis）がそのまま掛ける。
+# 奥行きはカメラの距離で小さくし、遠い面から描く（手前の面が上に重なる）。
+static func _solid(item: Dictionary, basis: Transform2D, rect: Rect2, surface: Vector2) -> Array:
+	var turn: Vector2 = item.get("turn", Vector2.ZERO)
+	var spin := Basis.from_euler(Vector3(deg_to_rad(turn.x), deg_to_rad(turn.y), 0.0), EULER_ORDER_YXZ)
+	var faces := []
+	var reach := number(item, "effect_36_01" if item.filter_name == "立方体(カメラ制御)" else "effect_37_01")
+	if item.filter_name == "立方体(カメラ制御)":
+		for face: Array in CUBE_FACES:
+			var corners := []
+			for corner: Vector3 in face:
+				corners.append(corner * reach)
+			faces.append([corners, FIGURE_UVS])
+	else:
+		var rows := 50
+		var columns := 50
+		for y in rows:
+			for x in columns:
+				var corners := []
+				var uvs := []
+				for step: Vector2i in [Vector2i(x, y), Vector2i(x + 1, y), Vector2i(x + 1, y + 1), Vector2i(x, y + 1)]:
+					var ring := reach * sin(PI * step.y / rows)
+					corners.append(Vector3(ring * sin(TAU * step.x / columns), -reach * cos(PI * step.y / rows),
+						-ring * cos(TAU * step.x / columns)))
+					uvs.append(Vector2(float(step.x) / columns, float(step.y) / rows))
+				faces.append([corners, uvs])
+	var middle := rect.get_center()
+	var drawn := []
+	for face: Array in faces:
+		var points := PackedVector2Array()
+		var uvs := PackedVector2Array()
+		var depth := 0.0
+		var hidden := false
+		for k in 4:
+			var spot: Vector3 = spin * face[0][k]
+			if CAMERA_DISTANCE + spot.z <= 1.0:
+				hidden = true
+				break
+			depth += spot.z
+			points.append(basis * (Vector2(spot.x, spot.y) * CAMERA_DISTANCE / (CAMERA_DISTANCE + spot.z) + middle))
+			uvs.append(basis * (rect.position + face[1][k] * rect.size) / surface)
+		if not hidden:
+			drawn.append([depth, {"source": "after", "points": points, "uvs": uvs, "color": Color.WHITE}])
+	drawn.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	var pieces := []
+	for entry: Array in drawn:
+		pieces.append(entry[1])
+	return pieces
+
+
+# 簡易変形(カメラ制御)：物の四隅（左上・右上・右下・左下）を「座標」の 3D の点（物の中心が原点の x,y,z を順に）へ動かし、
+# 間を細かく分けて引き伸ばす。座標が 24 個なら前の 12 個から後の 12 個へ「時間経過」（％）で動かす。
+# 奥行きはカメラの距離で小さくする（AviUtl2 に付いている台本と同じ考え方）。座標が合わなければ元の四隅のまま。
+static func _deform_3d(item: Dictionary, basis: Transform2D, rect: Rect2, surface: Vector2) -> Array:
+	var half := rect.size * 0.5
+	var corners: Array[Vector3] = [Vector3(-half.x, -half.y, 0), Vector3(half.x, -half.y, 0), Vector3(half.x, half.y, 0),
+		Vector3(-half.x, half.y, 0)]
+	var text: Variant = option(item, "座標")
+	if text is String:
+		var found := []
+		var pattern := RegEx.create_from_string("-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?")
+		for hit: RegExMatch in pattern.search_all(text):
+			found.append(float(hit.get_string()))
+		if found.size() == 12 or found.size() == 24:
+			var share := number(item, "effect_39_01") / 100.0 if found.size() == 24 else 0.0
+			for i in 4:
+				var start := Vector3(found[i * 3], found[i * 3 + 1], found[i * 3 + 2])
+				var finish := Vector3(found[i * 3 + 12], found[i * 3 + 13], found[i * 3 + 14]) if found.size() == 24 else start
+				corners[i] = start.lerp(finish, share)
+	var steps := int(number(item, "effect_39_02"))
+	var middle := rect.get_center()
+	var pieces := []
+	for y in steps:
+		for x in steps:
+			var points := PackedVector2Array()
+			var uvs := PackedVector2Array()
+			var hidden := false
+			for step: Vector2 in [Vector2(x, y), Vector2(x + 1, y), Vector2(x + 1, y + 1), Vector2(x, y + 1)]:
+				var u := step.x / steps
+				var v := step.y / steps
+				var spot: Vector3 = corners[0].lerp(corners[1], u).lerp(corners[3].lerp(corners[2], u), v)
+				if CAMERA_DISTANCE + spot.z <= 1.0:
+					hidden = true
+					break
+				points.append(basis * (Vector2(spot.x, spot.y) * CAMERA_DISTANCE / (CAMERA_DISTANCE + spot.z) + middle))
+				uvs.append(basis * (rect.position + Vector2(u, v) * rect.size) / surface)
+			if not hidden:
+				pieces.append({"source": "after", "points": points, "uvs": uvs, "color": Color.WHITE})
+	return pieces
+
+
+# 立方体の6面（中心が原点、辺の半分が 1）。手前（-Z）・奥・下・上・右・左。
+const CUBE_FACES := [
+	[Vector3(-1, -1, -1), Vector3(1, -1, -1), Vector3(1, 1, -1), Vector3(-1, 1, -1)],
+	[Vector3(1, -1, 1), Vector3(-1, -1, 1), Vector3(-1, 1, 1), Vector3(1, 1, 1)],
+	[Vector3(-1, 1, -1), Vector3(1, 1, -1), Vector3(1, 1, 1), Vector3(-1, 1, 1)],
+	[Vector3(1, -1, -1), Vector3(-1, -1, -1), Vector3(-1, -1, 1), Vector3(1, -1, 1)],
+	[Vector3(1, -1, -1), Vector3(1, -1, 1), Vector3(1, 1, 1), Vector3(1, 1, -1)],
+	[Vector3(-1, -1, 1), Vector3(-1, -1, -1), Vector3(-1, 1, -1), Vector3(-1, 1, 1)],
+]
 
 
 # メッシュ変形：物を格子に分け、格子点を「座標」（物の中心が原点の x,y を左上から順に）へ動かして引き伸ばす。
