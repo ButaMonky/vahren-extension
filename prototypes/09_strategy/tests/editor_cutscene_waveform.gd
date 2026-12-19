@@ -3,6 +3,21 @@ extends SceneTree
 
 const Editor := preload("res://scripts/strategy/cutscene_editor.gd")
 const Waveform := preload("res://scripts/strategy/cutscene_waveform.gd")
+const WAIT_VORBIS := "res://data/games/four_lands_title.ogg"
+const WAIT_VORBIS_SHA := "a1cbe22955c226d68ee963cff7dfb8b3c042b93f9fe1406d960ed92ecc068e4c"
+
+
+class ScheduledProbe extends Waveform:
+	var advances := 0
+
+	func _init(path: String) -> void:
+		super(path)
+
+	func advance() -> void:
+		advances += 1
+		super.advance()
+
+
 # ffmpegのsineで作成した44.1kHz・0.25秒のMP3。末尾の数サンプルが公称長より短い。
 const SHORT_MP3 := (
 	"SUQzBAAAAAAAIlRTU0UAAAAOAAADTGF2ZjYzLjUuMTAxAAAAAAAAAAAAAAD/+0DAAAAAAAAAAAAAAAAAAAAAAABJbmZvAAAADwAA" +
@@ -162,6 +177,109 @@ func _exercise(work, folder: String) -> void:
 	_check(work._canvas._playing.has("mp3") and work._canvas._playing.mp3.stream is AudioStreamMP3,
 		"解析した実ファイルのMP3も再生できる")
 	work.pause()
+	await _check_decoder_scheduling(work._timeline, mono, tone, broken)
+
+
+# テストの待ちだけを固定し、解放後は既存の実デコーダーを使う。
+func _held_codec(path: String, format: String, gate: Semaphore) -> AudioStream:
+	gate.wait()
+	return Waveform._load_compressed(path, format)
+
+
+func _wave_tick(line) -> void:
+	line._process(0.0)
+	line.set_process(false)  # この試験は同じ一刻みを直接観測する。
+
+
+func _drain_wave_schedule(line, waves: Array) -> bool:
+	var deadline := Time.get_ticks_msec() + 12000
+	while waves.any(func(wave): return not wave.done) and Time.get_ticks_msec() < deadline:
+		_wave_tick(line)
+		await process_frame
+	return waves.all(func(wave): return wave.done)
+
+
+func _check_decoder_scheduling(line, mono: String, tone: String, broken: String) -> void:
+	if not _check(FileAccess.get_sha256(WAIT_VORBIS) == WAIT_VORBIS_SHA,
+			"10秒の既存Vorbisを元のバイトのまま使う"):
+		return
+	var saved: Dictionary = line._waveforms
+	var held := ScheduledProbe.new(tone)
+	var vorbis := ScheduledProbe.new(WAIT_VORBIS)
+	var pcm := ScheduledProbe.new(mono)
+	pcm.advance()  # WAVのヘッダーは確認済み。読み始めを待ちに巻き込まない。
+	var gate := Semaphore.new()
+	var worker := Thread.new()
+	if not _check(worker.start(_held_codec.bind(tone, "mp3", gate)) == OK, "MP3の読込み待ちを作る"):
+		return
+	held._loader = worker
+	line._waveforms = {tone: held, WAIT_VORBIS: vorbis, mono: pcm}
+	line.set_process(false)
+	for _frame in 6:
+		_wave_tick(line)
+	_check(held.advances == 0 and vorbis.advances == 0 and pcm.analyzed > 0.0,
+		"係留MP3を回さず、二本目の圧縮読込みも始めず、準備済みWAVを進める")
+	line.sync_waveforms([{"kind":"audio", "source":WAIT_VORBIS}, {"kind":"audio", "source":mono}])
+	line.set_process(false)
+	gate.post()
+	_check(await _drain_wave_schedule(line, [vorbis, pcm])
+		and not line._waveforms.has(tone) and line._audio_waveform({"source":WAIT_VORBIS}) == vorbis
+		and pcm.peaks == saved[mono].peaks and pcm.analyzed == saved[mono].analyzed
+		and vorbis.message.is_empty() and not vorbis.peaks.is_empty() and vorbis.analyzed == vorbis.seconds,
+		"外したMP3を採用せず、WAVのピークを保ちVorbisが完了する")
+	if not worker.is_alive():
+		held._loader = null
+		worker.wait_to_finish()
+	held = null  # 遅い場合は既存のWaveform退役処理に任せる。
+
+	var ready_mp3 := ScheduledProbe.new(tone)
+	ready_mp3.advance()
+	var mp3_deadline := Time.get_ticks_msec() + 4000
+	while ready_mp3._loader != null and ready_mp3._loader.is_alive() and Time.get_ticks_msec() < mp3_deadline:
+		await process_frame
+	ready_mp3.advance()  # 音の集計前に、実loaderの結果だけを採用する。
+	if _check(ready_mp3.seconds > 0.0 and ready_mp3.analyzed == 0.0 and not ready_mp3.done,
+			"最初のピーク前のMP3を用意する"):
+		var waiting_vorbis := ScheduledProbe.new(WAIT_VORBIS)
+		var vorbis_gate := Semaphore.new()
+		var vorbis_worker := Thread.new()
+		if _check(vorbis_worker.start(_held_codec.bind(WAIT_VORBIS, "ogg", vorbis_gate)) == OK, "Vorbisを係留する"):
+			waiting_vorbis._loader = vorbis_worker
+			line._waveforms = {WAIT_VORBIS: waiting_vorbis, tone: ready_mp3}
+			for _frame in 6:
+				_wave_tick(line)
+			_check(waiting_vorbis.advances == 0 and ready_mp3.analyzed > 0.0,
+				"係留Vorbisを回さず、準備済みMP3を描画用のピークまで進める")
+			# 待ちだけの状態からは手動で進めず、通常のフレーム通知に戻す。
+			line._waveforms = {WAIT_VORBIS: waiting_vorbis}
+			line.set_process(true)
+			line._process(0.0)
+			_check(line._wav_view_worker == null and line._wav_view_request.is_empty()
+				and vorbis_worker.is_alive() and line.is_processing(),
+				"最後のVorbisがデコーダー待ちだけでもフレーム更新を保つ")
+			vorbis_gate.post()
+			var resume_deadline := Time.get_ticks_msec() + 12000
+			while line.is_processing() and not waiting_vorbis.done and Time.get_ticks_msec() < resume_deadline:
+				await process_frame
+			_check(waiting_vorbis.done and waiting_vorbis._loader == null and not line.is_processing(),
+				"通常フレームで完了を回収し、未完了がなければフレーム更新を止める")
+			line.set_process(false)
+			line._waveforms = {WAIT_VORBIS: waiting_vorbis, tone: ready_mp3}
+			_check(await _drain_wave_schedule(line, [waiting_vorbis, ready_mp3])
+				and waiting_vorbis.peaks == vorbis.peaks and ready_mp3.peaks == saved[tone].peaks,
+				"Vorbisの準備完了後に両素材の同じピークを出す")
+
+	var vorbis_reference := Waveform.new(WAIT_VORBIS)
+	var rejected := Waveform.new(broken)
+	var recovered := Waveform.new(tone)
+	line._waveforms = {broken: rejected, WAIT_VORBIS: vorbis_reference, tone: recovered}
+	_check(await _drain_wave_schedule(line, [rejected, vorbis_reference, recovered])
+		and rejected.message.contains("解析不可") and rejected.peaks.is_empty()
+		and vorbis_reference.message.is_empty() and vorbis_reference.peaks == vorbis.peaks
+		and recovered.message.is_empty() and recovered.peaks == saved[tone].peaks,
+		"壊れたMP3の後もVorbisとMP3を進め、双方のピークを変えない")
+	line._waveforms = saved
+	line.set_process(false)
 
 
 # 帯を越える音が描かれず、タイムラインを押したまま逆にドラッグすると再生位置も戻る。

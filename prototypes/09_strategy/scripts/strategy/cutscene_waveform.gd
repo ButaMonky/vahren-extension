@@ -8,6 +8,9 @@ const PEAK_LIMIT := 1024
 const END_TOLERANCE_FRAMES := 8
 const FORMAT_NOTE := "波形なし（PCM 8/16ビット WAV・MP3・Ogg Vorbisのみ）"
 
+# 実際に読める波と、別スレッドの準備だけを待つ波を区別する。
+enum DecoderWait { READY, NEEDS_WORKER, WAITING }
+
 var seconds := 0.0
 var analyzed := 0.0
 var peaks := PackedFloat32Array()
@@ -121,6 +124,15 @@ func _advance_compressed() -> void:
 		var bin := floori((_offset + i) * float(peaks.size()) / _frames)
 		peaks[bin] = maxf(peaks[bin], minf(1.0, maxf(absf(sample.x), absf(sample.y))))
 	_progress(read)
+
+
+# ここでは読み込み・復号を始めない。PCMと、読める圧縮音声は既存のadvanceへ渡す。
+func decoder_wait_state() -> int:
+	if done or _format == "wav" or _playback != null:
+		return DecoderWait.READY
+	if _loader == null:
+		return DecoderWait.NEEDS_WORKER
+	return DecoderWait.WAITING if _loader.is_alive() else DecoderWait.READY
 
 
 # 素材を外しても実行中の読込スレッドを破棄しない。

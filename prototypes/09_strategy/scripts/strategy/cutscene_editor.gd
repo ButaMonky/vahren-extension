@@ -438,6 +438,7 @@ class Timeline extends Control:
 	var wheel_playhead := true
 	var _waveforms := {}
 	var _wave_lines := {}
+	var _wave_decoder_source := ""
 	var _wav_view_worker: Thread
 	var _wav_view_retiring: WavPrepared.RetiredView
 	var _wav_reader := WavPrepared.new()
@@ -692,19 +693,41 @@ class Timeline extends Control:
 	func _process(_delta: float) -> void:
 		_advance_wav_view()
 		var until := Time.get_ticks_usec() + WAVE_BUDGET_USEC
+		var decoder: Waveform = _waveforms.get(_wave_decoder_source)
+		var decoder_busy := decoder != null and decoder.decoder_wait_state() == Waveform.DecoderWait.WAITING
+		var deferred_decoder_work := false
 		for source: String in _waveforms:
 			var wave: Waveform = _waveforms[source]
 			# 表示を外したWAVは概要解析を止め、再表示時に読みかけのまま再開する。
 			if wave.done or (not show_waveform and source.get_extension().to_lower() == "wav"):
 				continue
+			if Time.get_ticks_usec() >= until:
+				return
+			var state := wave.decoder_wait_state()
+			if state == Waveform.DecoderWait.WAITING:
+				_wave_decoder_source = source
+				decoder_busy = true
+				deferred_decoder_work = true
+				continue
+			if state == Waveform.DecoderWait.NEEDS_WORKER and decoder_busy:
+				deferred_decoder_work = true
+				continue
 			var before := wave.analyzed
 			while not wave.done and Time.get_ticks_usec() < until:
 				wave.advance()
+				# 読込みを始めた直後だけ状態を調べ、読み取れる波へ時間を譲る。
+				if state == Waveform.DecoderWait.NEEDS_WORKER:
+					state = wave.decoder_wait_state()
+					if state == Waveform.DecoderWait.WAITING:
+						_wave_decoder_source = source
+						decoder_busy = true
+						deferred_decoder_work = true
+						break
 			if wave.done or wave.analyzed != before:
 				queue_redraw()
-			if not wave.done:
+			if not wave.done and state != Waveform.DecoderWait.WAITING:
 				return
-		set_process(_wav_view_worker != null or not _wav_view_request.is_empty())
+		set_process(deferred_decoder_work or _wav_view_worker != null or not _wav_view_request.is_empty())
 
 	# ラベルを固定し、右側の時間だけを拡大・横移動する。
 	func _fixed_scale() -> float:
