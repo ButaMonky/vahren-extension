@@ -49,6 +49,71 @@ int Battle::army_role(const Unit &u) const {
 	return 1;
 }
 
+// ===== 軍全体の治療役の割り当て（原作 0x44A800、研究 REF_BATTLE_AI_MORALE §Q、#2425 ⑥）=====
+// 原作は作戦 0〜3 の見直しの初めにこれを呼び、足りない治療の種類ごとに、その治療の技を持つ兵を割り当てる。
+//   1. 需要を数える（除かれていない、部隊にいる自軍の兵）：
+//        体力：体力の割合 < 0.5 の人数 × 2（ちょうど 0.5 は数えない）。状態：値 < 0 の人数（0 ちょうどは数えない。
+//        1人を選ぶ回復の「≤ 0」とは違う）。
+//   2. 種類の順は 石化・麻痺・混乱・恐怖・沈黙・毒・幻覚・体力（原作の文字列表 0x68C474 の順）。
+//   3. 状態の種類は「all（全部治す）の技を持つ兵」を先に、次に「その状態の技を持つ兵」を、需要の数まで割り当てる。
+//      体力は「体力の技を持つ兵」だけ（all の兵は使わない）。1回の割り当てで同じ兵は2度使わない（原作 M+0x178）。
+// 未確認（今は動きに使わない）：割り当てた兵の動き（0x577A20 のモード3）、見直しをまたいだ割り当ての持ち越しと解除、
+//   btl_healer（配布 10）の使い道。
+static const int CURE_ORDER[8] = {
+	HEAL_STAT_STATUS + VT_ST_STONE, HEAL_STAT_STATUS + VT_ST_PARALYSIS, HEAL_STAT_STATUS + VT_ST_CONFUSION,
+	HEAL_STAT_STATUS + VT_ST_FEAR, HEAL_STAT_STATUS + VT_ST_SILENCE, HEAL_STAT_STATUS + VT_ST_POISON,
+	HEAL_STAT_STATUS + VT_ST_ILLUSION, STAT_HP,
+};
+
+Battle::CurePlan Battle::army_cure_plan(int team) const {
+	CurePlan plan;
+	// 1. 需要（部隊にいる、生きていて固定でない自軍の兵）
+	for (const Unit &u : units) {
+		if (!u.alive || u.fixed || u.team != team || u.squad < 0) continue;
+		if (u.max_hp > 0.0f && u.hp / u.max_hp < 0.5f) plan.need[7] += 2;
+		for (int i = 0; i < 7; i++) {
+			if (u.vt_status[CURE_ORDER[i] - HEAL_STAT_STATUS] < 0.0f) plan.need[i]++;
+		}
+	}
+	// 治療の技の種類を持つか（自分の技と、ほかの技 #1797 の入口の部品の attr）。
+	auto has = [&](const Unit &u, int stat) {
+		auto match = [&](const UnitType &t) {
+			const ClassicPart *p = classic_heal_part(t);
+			if (!p) return false;
+			// 体力は p->stat <= STAT_HP で見る。魔力回復（STAT_MP）や能力強化の技は体力の治療には数えない（意図どおり）。
+			return stat == STAT_HP ? p->stat <= STAT_HP : p->stat == stat;
+		};
+		const UnitType &t = types[u.type];
+		if (match(t)) return true;
+		for (int alt : t.classic_alternates) {
+			if (match(types[alt])) return true;
+		}
+		return false;
+	};
+	// 割り当てる兵：CPU が動かす部隊にいる、生きていて固定でない兵（原作は AI の作戦の中で呼ぶ）。
+	auto usable = [&](const Unit &u) {
+		if (!u.alive || u.fixed || u.team != team || u.squad < 0 || u.squad >= (int)squads.size()) return false;
+		const Squad &sq = squads[u.squad];
+		return cpu_drives(sq) && !sq.manual;
+	};
+	std::vector<char> used(units.size(), 0);
+	for (int i = 0; i < 8; i++) {
+		int left = plan.need[i];
+		// 状態は all の兵を先に（pass 0）、体力は pass 1 だけ（0x44AA48〜56）。
+		for (int pass = i == 7 ? 1 : 0; pass < 2 && left > 0; pass++) {
+			const int stat = pass == 0 ? HEAL_STAT_ALL : CURE_ORDER[i];
+			for (size_t k = 0; k < units.size() && left > 0; k++) {
+				const Unit &u = units[k];
+				if (used[k] || !usable(u) || !has(u, stat)) continue;
+				used[k] = 1;
+				plan.picks.push_back({u.id, stat});
+				left--;
+			}
+		}
+	}
+	return plan;
+}
+
 // 軍の作戦が動かす部隊か：原作の動きで、CPU が動かし、人の命令・その場を守る・付いて行く・つないだ範囲のどれでもない部隊。
 bool Battle::army_tactics_drive(const Squad &sq) const {
 	if (!rules.vt.army_tactics || !sq.alive || sq.mv.style != MOVE_STYLE_CLASSIC) return false;

@@ -109,6 +109,9 @@ func _check_chain(canvas: Control, result: Dictionary) -> Dictionary:
 		if pass_.role == "color":
 			saturation = float(pass_.material.get_shader_parameter("saturation"))
 	result.roles = roles
+	# No media-center offset in stage-space glyph input; this is not a glyph position.
+	if chain._center != Vector2.ZERO or chain._rect != Rect2():
+		result.errors.append("ordinary_text_source_has_no_media_local_rect")
 	if result.text_order != ["色調補正", "縁取り"] or roles != ["color", "stroke_x", "stroke"] or saturation != 0.0:
 		result.errors.append("actual_existing_filter_order_or_parameters")
 	if not is_equal_approx(result.alpha, 0.58) or not is_equal_approx(float(entry.drawing.pose.opacity),1.0) \
@@ -172,6 +175,12 @@ func _check_arm(script: Script, arm: String, ordered: bool) -> Dictionary:
 			result.errors.append("existing_shape_order_or_clock")
 		result.shape_order = _orders(shape)
 		result.shape_time = shape._time
+		# Shipped 1217×1293 PNG is foot-anchored, so its center is not local zero.
+		var png_half := Vector2(608.5,646.5)
+		result.png_forwards_center = shape._center == Vector2(0.0,-646.5)
+		result.png_forwards_half_size = shape._rect == Rect2(-png_half,png_half*2.0)
+		if not result.png_forwards_center or not result.png_forwards_half_size:
+			result.errors.append("existing_png_media_center_or_half_size")
 		# #2463 preserves the official portrait duration through the common entry.
 		# This uses the existing wipe progress resolver on CPU, not the wipe shader.
 		var duration: float = float(shape._length)
@@ -329,6 +338,68 @@ func _motion_boundary(expect_stock: bool) -> Dictionary:
 	return report
 
 
+# One model-only figure phase; the protected render fixture remains untouched.
+# Derive bounds from the authored rectangle (175 x ratio 80% = 140), and the
+# shader origin from its non-zero stage position, not Canvas's object_rect().
+func _figure_geometry() -> Dictionary:
+	var tint := _fx("色調補正")
+	tint.properties["filter_00_05"] = 80.0
+	tint.properties["filter_00_06"] = 0.0
+	var outline := _fx("縁取り")
+	outline.properties["effect_23_01"] = 9.0
+	outline.properties["effect_23_02"] = 0.0
+	var position := Vector2(671.0,583.0)
+	var band := {"id":"figure_geometry","kind":Cuts.FRAME_CLIP,"layer":1,"start":0.15,"end":2.15,
+		"figure":{"type":"四角形","rounded":false},
+		"properties":{"x":position.x,"y":position.y,"figure_size":175.0,"figure_ratio":20.0,
+			"scale":0.65,"rotation":17.0,"opacity":1.0,"color":"#cc6633ff"},
+		"attached_effects":[tint,outline]}
+	var scene := {"duration":2.5,"layer_order":"free","tracks":[band]}
+	var validation := Cuts.validate(scene)
+	if not validation.is_empty():
+		return {"ok":false,"validation":validation}
+	var canvas: Control = Preview.new()
+	root.add_child(canvas)
+	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	canvas.present(scene)
+	canvas.seek(0.65)
+	await process_frame
+	var outputs: Dictionary = canvas.get("_portrait_outputs")
+	var entry: Dictionary = outputs.get("figure_geometry",{})
+	var result := {"ok":false,"has_filters":entry.has("filters")}
+	if entry.has("filters"):
+		var chain = entry.filters
+		var half := Vector2(70.0,87.5)
+		var basis := Vector2((entry.surface as SubViewport).size) / Vector2(1920,1080)
+		var theta := deg_to_rad(17.0)
+		var expected_x := basis * Vector2(cos(theta),sin(theta))*0.65
+		var expected_y := basis * Vector2(-sin(theta),cos(theta))*0.65
+		var origin := basis * position
+		var geometry := false
+		var independent_fields := false
+		for stage: Dictionary in chain._passes:
+			var material: ShaderMaterial = stage.material
+			if stage.role == "stroke":
+				var got_origin: Vector2 = material.get_shader_parameter("from_object_origin")
+				var got_x: Vector2 = material.get_shader_parameter("from_object_x")
+				var got_y: Vector2 = material.get_shader_parameter("from_object_y")
+				geometry = got_origin.is_equal_approx(origin) and got_x.is_equal_approx(expected_x) \
+					and got_y.is_equal_approx(expected_y)
+			if stage.role == "color":
+				independent_fields = float(material.get_shader_parameter("luminance")) == 80.0 \
+					and float(material.get_shader_parameter("saturation")) == 0.0
+		result["nonzero_stage_origin_and_axes"] = geometry
+		result["local_center_and_half_size"] = chain._center == Vector2.ZERO and chain._rect == Rect2(-half,half*2.0)
+		result["time_and_length"] = is_equal_approx(float(chain._time),0.50) and is_equal_approx(float(chain._length),2.0)
+		result["separate_color_fields"] = independent_fields
+		result["ok"] = geometry and result.local_center_and_half_size and result.time_and_length \
+			and independent_fields and _orders(chain) == ["色調補正","縁取り"]
+	canvas.present({"duration":2.5,"tracks":[]})
+	canvas.free()
+	await process_frame
+	return result
+
+
 # Only new text allocations are counted exactly. The optional existing PNG retains its #2460 estimate.
 func _budget(canvas: Control, mixed_image: bool) -> Dictionary:
 	var doc := _doc(true, false)
@@ -416,6 +487,12 @@ func _run() -> void:
 		print("A_TEXT_CHAIN_HOLD ", JSON.stringify({"arms":arms,"budgets":budgets,"motion_boundary":motion,"model_only":true}))
 		quit(2)
 		return
-	print("A_TEXT_CHAIN_MODEL ", JSON.stringify({"arms":arms,"budgets":budgets,"motion_boundary":motion,"expected_missing_text_chain":old,
+	var figure := await _figure_geometry()
+	if not figure.get("ok",false):
+		print("A_TEXT_CHAIN_HOLD ", JSON.stringify({"arms":arms,"figure_geometry":figure,"model_only":true}))
+		quit(2)
+		return
+	print("A_TEXT_CHAIN_MODEL ", JSON.stringify({"arms":arms,"budgets":budgets,"motion_boundary":motion,
+		"figure_geometry":figure,"expected_missing_text_chain":old,
 		"model_only":true,"rendered_pixels":false,"physical_audio":false,"project_save":false}))
 	quit(1 if old else 0)

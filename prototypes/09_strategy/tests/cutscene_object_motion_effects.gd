@@ -81,6 +81,40 @@ func _pose(effect: Variant, at: float) -> Dictionary:
 	return frame[0].pose if not frame.is_empty() else {}
 
 
+func _script(source: String, at := 0.5) -> Dictionary:
+	return _pose(_effect("スクリプト制御", {}, {"スクリプト": source}), at)
+
+
+# スクリプト制御：Lua の文が obj の値を変え、物の値に重なる。
+func _scripts() -> void:
+	var pose := _script("")
+	_about(pose.x, 960.0, "空のスクリプトは何もしない")
+	pose = _script("obj.ox = 100\nobj.oy = -50\nobj.rz = 30\nobj.zoom = 2\nobj.alpha = 0.5")
+	_about(pose.x, 1060.0, "obj.ox で右へ")
+	_about(pose.y, 590.0, "obj.oy で上へ")
+	_about(pose.rotation, 30.0, "obj.rz で回る")
+	_about(pose.scale, 2.0, "obj.zoom で拡大")
+	_about(pose.opacity, 0.5, "obj.alpha で薄く")
+	# 時刻で動く。obj.time は物が出てからの秒数、obj.x は画面の中心からの位置。
+	pose = _script("obj.ox = obj.time * 100", 1.5)
+	_about(pose.x, 1110.0, "obj.time で動く")
+	pose = _script("obj.oy = obj.x + obj.frame", 0.5)
+	_about(pose.y, 640.0 + 0.0 + 30.0, "obj.x と obj.frame を読める")
+	pose = _script("obj.rx = math.sin(math.pi / 2) * 45\nobj.ry = 10")
+	_about(pose.rotation_x, 45.0, "math を使える")
+	_about(pose.rotation_y, 10.0, "obj.ry")
+	# obj.rand は同じ種とコマなら同じ値で、範囲に収まる。
+	var first := _script("obj.ox = obj.rand(-50, 50, 7)", 0.5)
+	var again := _script("obj.ox = obj.rand(-50, 50, 7)", 0.5)
+	_check(first.x == again.x and first.x >= 910.0 and first.x <= 1010.0, "obj.rand は決まった値で範囲内 %s" % first.x)
+	# 誤った文・止まらない文・数でない値は何も変えない。絵を描く命令は何もしない。
+	_about(_script("obj.ox = ").x, 960.0, "文の誤りは何もしない")
+	_about(_script("while true do end").x, 960.0, "止まらない文は止めて何もしない")
+	_about(_script("obj.ox = 'abc'").x, 960.0, "数でない値は何もしない")
+	_about(_script("obj.effect('ぼかし', '範囲', 10)\nobj.draw()\nobj.ox = 5").x, 965.0, "描く命令は無視して続ける")
+	_about(_script("os = nil\nobj.ox = io == nil and 1 or 2").x, 961.0, "ファイルや外の命令は使えない")
+
+
 func _about(got: Variant, expected: float, label: String, tolerance := 0.01) -> void:
 	_check(got is float and absf(got - expected) <= tolerance, "%s：%s（期待 %s）" % [label, got, expected])
 
@@ -88,6 +122,7 @@ func _about(got: Variant, expected: float, label: String, tolerance := 0.01) -> 
 func _poses() -> void:
 	var pose := _pose([], 0.5)
 	_about(pose.x, 960.0, "効果なし X")
+	_scripts()
 	# 座標・拡大率・透明度・回転は値をそのまま足す・掛ける。
 	pose = _pose(_effect("座標", {"effect_86_01": 100.0, "effect_86_02": -40.0}), 0.5)
 	_about(pose.x, 1060.0, "座標 X")

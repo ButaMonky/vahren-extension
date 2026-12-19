@@ -27,13 +27,24 @@ const MASK := preload("res://shaders/cutscene_object_filter_mask.gdshader")
 const NOISE := preload("res://shaders/cutscene_object_filter_noise.gdshader")
 const Figure := preload("cutscene_figure.gd")
 const SCENE := preload("res://shaders/cutscene_scene_change.gdshader")
+const Moves := preload("cutscene_object_motion_effects.gd")
 const Pieces := preload("cutscene_scene_pieces.gd")
+const Lights := preload("cutscene_camera_lights.gd")
 # 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
+# 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
+const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
+	"簡易変形(カメラ制御)", "オブジェクト分割", "粒子化"]
+# 粒子化で1つの物を分ける粒の数のめやす（多すぎると重いので、大きな物は粒を大きくする）。
+const PARTICLE_COUNT := 6000.0
 # 描けるシーンチェンジ。シーンチェンジ（13種類）の後は、AviUtl2 に付いている台本のもの（シェーダーの種類 13〜）。
 const SCENE_TITLES := ["シーンチェンジ", "発光(シーンチェンジ)", "レンズブラー(シーンチェンジ)", "ドア(シーンチェンジ)",
 	"起き上がる(シーンチェンジ)", "リール回転(シーンチェンジ)", "図形ワイプ(シーンチェンジ)", "ページめくり(シーンチェンジ)",
 	"図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
+# オフスクリーン描画：ここまでの物を画面の大きさの絵に描いたことにし、後の効果は画面の画素で掛ける。
+const OFFSCREEN := "オフスクリーン描画"
+# 舞台（画面）の大きさ。オフスクリーン描画の後の物の範囲。
+const SCREEN := Vector2(1920, 1080)
 # AviUtl2 のカメラの距離（画面の奥行きの基準、舞台の画素）。
 const CAMERA_DISTANCE := 1024.0
 # シーンチェンジのコマ数を数えるときの1秒のコマ数。
@@ -49,6 +60,7 @@ const SHAPED := {
 	"エッジ抽出": preload("res://shaders/cutscene_object_filter_edge.gdshader"),
 	"色ずれ": preload("res://shaders/cutscene_object_filter_shift.gdshader"),
 	"凸エッジ": preload("res://shaders/cutscene_object_filter_bevel.gdshader"),
+	Lights.PASS_TITLE: preload("res://shaders/cutscene_object_filter_camera_light.gdshader"),
 	"ローテーション": WARP,
 	"リサイズ": WARP,
 	"画像ループ": WARP,
@@ -62,6 +74,8 @@ const SHAPED := {
 	"マスク": MASK,
 	"ワイプ": MASK,
 	"ノイズ": NOISE,
+	"ノイズ(仮想バッファ)": NOISE,
+	"粒子化": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"揺らぎ": NOISE,
 	"ディスプレイスメントマップ": preload("res://shaders/cutscene_object_filter_displace.gdshader"),
 	"万華鏡": preload("res://shaders/cutscene_object_filter_kaleido.gdshader"),
@@ -79,6 +93,14 @@ const SHAPED := {
 	"図形で隠す(シーンチェンジ)": SCENE,
 	"図形で隠す(放射)(シーンチェンジ)": SCENE,
 	"砕け散る(シーンチェンジ)": SCENE,
+	"円形配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"ランダム配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"砕け散る": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"メッシュ変形": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"立方体(カメラ制御)": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"球体(カメラ制御)": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"簡易変形(カメラ制御)": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	"オブジェクト分割": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 }
 # 1段で済む、画素ごとの色の効果。
 const SIMPLE := {
@@ -100,7 +122,8 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
-	"簡易変形"]
+	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
+	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE, "ノイズ(仮想バッファ)", OFFSCREEN, "粒子化"]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
 	"スライス", "放射ブラー", "キューブ回転", "ぼかし"]
@@ -138,6 +161,11 @@ var _outer: SubViewport
 var _loader: Callable
 # 物の元の範囲（物の画素、元の絵の中心が原点）。分からなければ大きさ 0。
 var _rect := Rect2()
+# 物の絵の中心（物の原点から）。カメラ制御の光源で、物の画素を舞台の点へ写すのに使う。
+var _center := Vector2.ZERO
+# カメラ制御の光源の段の材質と、いま渡している影を落とす物の値（set_shadows）。
+var _light_material: ShaderMaterial = null
+var _shadow_values := []
 # 今の段の効果をかける前の物の範囲。_apply が段ごとに入れ替える。
 var _rect_now := Rect2()
 # 物が出てからの秒数（ラスター・波紋など、時間で動く効果に使う）。
@@ -242,8 +270,9 @@ static func layout_of(items: Array) -> Array:
 # 作り直したときは真。parent は一番外の子画面を置く所、home は外すときに source を戻す所。
 # outline は縁取り {"surface", "alpha", "radius", "color"}。あれば先に縁取りを付けた絵へ効果をかける。
 func sync(parent: Node, source: SubViewport, home: Node, items: Array, basis: Transform2D, outline := {},
-		loader := Callable(), half_size := Vector2.ZERO, time := 0.0, length := 0.0) -> bool:
+		loader := Callable(), half_size := Vector2.ZERO, time := 0.0, length := 0.0, center := Vector2.ZERO) -> bool:
 	_loader = loader
+	_center = center
 	_time = time
 	_length = length
 	_rect = Rect2(-half_size, half_size * 2.0)
@@ -283,6 +312,35 @@ func release() -> void:
 	_passes.clear()
 	_viewports.clear()
 	_values = []
+	_light_material = null
+	_shadow_values = []
+
+
+# カメラ制御の光源の段に、影を落とす他の物を渡す（Lights.occluder_values の値）。光源の段が無ければ何もしない。
+# 値か絵が変わったときと、さえぎる物の絵が描き直されるとき（redraw）は、次のコマでもう一回描く。
+func set_shadows(parameters: Dictionary, redraw := false) -> bool:
+	if _light_material == null:
+		return false
+	var row := []
+	for key: String in parameters:
+		var value: Variant = parameters[key]
+		row.append(value.map(func(t: Variant) -> Variant: return t.get_rid() if t is Texture2D else t) if value is Array else value)
+	var changed := row != _shadow_values
+	if changed:
+		_shadow_values = row
+		for key: String in parameters:
+			_light_material.set_shader_parameter(key, parameters[key])
+	if changed or redraw:
+		arm()
+		# さえぎる物の絵はこのコマで描き直されるので、描き終えた後にもう一回描く。
+		if not RenderingServer.frame_post_draw.is_connected(_rearm):
+			RenderingServer.frame_post_draw.connect(_rearm, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+	return changed
+
+
+func _rearm() -> void:
+	if root != null and is_instance_valid(root):
+		arm()
 
 
 # 次のコマで全段を一回描く。
@@ -308,6 +366,9 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 	for i in items.size():
 		var item: Dictionary = items[i]
 		var title := String(item.filter_name)
+		if title == OFFSCREEN:
+			# 段は作らない。後の段の物の画素を画面の画素に変える目印。
+			continue
 		if SIMPLE.has(title):
 			var simple: Dictionary = _nest(SIMPLE[title], current)
 			_passes.append({"index": i, "role": "simple", "material": simple.material})
@@ -316,16 +377,19 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 		if SHAPED.has(title):
 			var shaped: Dictionary = _nest(SHAPED[title], current)
 			var info := {"index": i, "role": "shape", "material": shaped.material}
+			if title == Lights.PASS_TITLE:
+				_light_material = shaped.material
+				_shadow_values = []
 			if title in SCENE_TITLES:
 				shaped.material.set_shader_parameter("after_scene", current)
-				if title in PIECE_TITLES:
-					# 図形や破片は、シェーダーで描いた場面の上に重ねて描く。
-					var drawer: Control = Pieces.new()
-					drawer.size = Vector2(_source.size)
-					drawer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-					shaped.viewport.add_child(drawer)
-					info.pieces = drawer
-					info.after = current
+			if title in PIECE_TITLES or title in COPY_TITLES:
+				# 図形・破片・物の写しは、シェーダーで描いた絵の上に重ねて描く。
+				var drawer: Control = Pieces.new()
+				drawer.size = Vector2(_source.size)
+				drawer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				shaped.viewport.add_child(drawer)
+				info.pieces = drawer
+				info.after = current
 			_passes.append(info)
 			current = shaped.viewport.get_texture()
 			continue
@@ -362,13 +426,20 @@ func _build(parent: Node, source: SubViewport, home: Node, items: Array, layout:
 	output = current
 
 
-func _apply(items: Array, basis: Transform2D, outline: Dictionary) -> Array:
+func _apply(items: Array, object_basis: Transform2D, outline: Dictionary) -> Array:
 	var values := []
-	var scale := sqrt(absf(basis.determinant()))
-	var flat := Transform2D(basis.x, basis.y, Vector2.ZERO)
 	var rects := _rects(items)
+	var offscreen := _offscreen_index(items)
+	# オフスクリーン描画の後は、画面の画素（画面の中心が原点）を物の画素として扱う。
+	var screen := Transform2D(Vector2(float(_source.size.x) / SCREEN.x, 0.0), Vector2(0.0, float(_source.size.y) / SCREEN.y),
+		Vector2(_source.size) * 0.5)
 	for pass_info: Dictionary in _passes:
 		var material: ShaderMaterial = pass_info.material
+		var after_screen: bool = offscreen >= 0 and int(pass_info.index) > offscreen \
+			and String(items[pass_info.index].filter_name) != Lights.PASS_TITLE
+		var basis: Transform2D = screen if after_screen else object_basis
+		var scale := sqrt(absf(basis.determinant()))
+		var flat := Transform2D(basis.x, basis.y, Vector2.ZERO)
 		_rect_now = rects[maxi(int(pass_info.index), 0)]
 		var row := []
 		if pass_info.role == "outline":
@@ -593,8 +664,35 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 	var scale := sqrt(absf(basis.determinant()))
 	if String(item.filter_name) in SCENE_TITLES:
 		return _scene(item, scale)
+	if String(item.filter_name) in COPY_TITLES:
+		if item.filter_name == "砕け散る":
+			var shards := _shatter_object(item, basis, _rect_now, Vector2(_source.size), _age(item))
+			# 始まる前は元の物をそのまま描く（写しの段は元の絵を消すので、元の絵を一枚の破片として置く）。
+			if shards.is_empty():
+				shards = [{"source": "after", "points": PackedVector2Array([Vector2.ZERO, Vector2(_source.size.x, 0.0),
+					Vector2(_source.size), Vector2(0.0, _source.size.y)]), "uvs": PackedVector2Array(FIGURE_UVS), "color": Color.WHITE}]
+			return {"pieces": shards}
+		if item.filter_name in ["立方体(カメラ制御)", "球体(カメラ制御)"]:
+			return {"pieces": _solid(item, basis, _rect_now, Vector2(_source.size))}
+		if item.filter_name == "粒子化":
+			var grains := _particles(item, basis, _rect_now, Vector2(_source.size), _age(item))
+			# 始まる前は元の物をそのまま描く（元の絵を一枚の粒として置く）。
+			if grains.is_empty():
+				grains = [{"source": "after", "points": PackedVector2Array([Vector2.ZERO, Vector2(_source.size.x, 0.0),
+					Vector2(_source.size), Vector2(0.0, _source.size.y)]), "uvs": PackedVector2Array(FIGURE_UVS), "color": Color.WHITE}]
+			return {"pieces": grains}
+		if item.filter_name == "オブジェクト分割":
+			return {"pieces": _split(item, basis, _rect_now, Vector2(_source.size))}
+		if item.filter_name == "簡易変形(カメラ制御)":
+			return {"pieces": _deform_3d(item, basis, _rect_now, Vector2(_source.size))}
+		if item.filter_name == "メッシュ変形":
+			return {"pieces": _mesh(item, basis, _rect_now, Vector2(_source.size))}
+		return {"pieces": _copies(item, basis, Vector2(_source.size), _age(item))}
 	var parameters := _space(basis)
 	match String(item.filter_name):
+		Lights.PASS_TITLE:
+			# 光を当てる段。物の画素からカメラ前の舞台の点へ写すため、物の絵の中心（_center）を使う。
+			parameters.merge(Lights.values(item, _center, float(_source.size.x) / Lights.STAGE.x))
 		"反転":
 			parameters.merge({"flip_x": bool(option(item, "左右反転")), "flip_y": bool(option(item, "上下反転")),
 				"invert_luma": bool(option(item, "輝度反転")), "invert_hue": bool(option(item, "色相反転")),
@@ -680,7 +778,7 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			parameters.merge(_mask(item, _rect_now))
 		"ワイプ":
 			parameters.merge(_wipe(item, _rect_now, _age(item), _span(item)))
-		"ノイズ":
+		"ノイズ", "ノイズ(仮想バッファ)":
 			parameters.merge(_noise(item, _age(item)))
 		"揺らぎ":
 			parameters.merge(_sway(item, _age(item)))
@@ -802,6 +900,77 @@ static func _figure_wipe(item: Dictionary, t: float, stage: Vector2) -> Dictiona
 		"s_figure": _figure_texture(String(option(item, "図形名")), Vector2.ONE)}
 
 
+# 物の写しの並び（円形配置・ランダム配置）。写しは物の中心からの位置・回転・奥行き（物の画素）で置き、
+# basis（物の画素→描画面の画素）で描画面の四角へ写す。奥行きはカメラの距離で小さくし、遠い物から描く。
+static func _copies(item: Dictionary, basis: Transform2D, surface: Vector2, age: float) -> Array:
+	var places := []
+	var seed := posmod(int(item.get("seed", 0)), 1000)
+	if item.filter_name == "円形配置":
+		var count := maxi(int(number(item, "effect_54_05")), 1)
+		var flat := bool(option(item, "水平配置(カメラ制御)"))
+		var flip := bool(option(item, "向き反転"))
+		for i in range(1, count + 1):
+			var r := ((i - (count + 1) / 2.0) * number(item, "effect_54_01") / 50.0 / count + number(item, "effect_54_03") / 180.0) * PI
+			var x := sin(r) * number(item, "effect_54_02")
+			var y := -cos(r) * number(item, "effect_54_02")
+			var turn := rad_to_deg(r)
+			if flip:
+				y = -y
+				turn = -turn
+			var depth := 0.0
+			var spin := 0.0
+			var squash := 1.0
+			if flat:
+				depth = y
+				y = number(item, "effect_54_04") * turn / 360.0
+				if not bool(option(item, "回転無し")):
+					squash = cos(deg_to_rad(turn))
+			else:
+				depth = number(item, "effect_54_04") * turn / 360.0
+				if not bool(option(item, "回転無し")):
+					spin = turn
+			places.append([Vector3(x, y, depth), spin, squash])
+	else:
+		var count := int(number(item, "effect_55_01"))
+		var half := number(item, "effect_55_02") / 2.0
+		var speed := number(item, "effect_55_03")
+		var spread := number(item, "effect_55_04")
+		var deep := bool(option(item, "3D配置(カメラ制御)"))
+		var tilted := bool(option(item, "ランダム角度"))
+		for i in range(1, count + 1):
+			var at := Vector3(_random(-1.0, 1.0, i, 10, seed), _random(-1.0, 1.0, i, 11, seed),
+				_random(-1.0, 1.0, i, 12, seed) if deep else 0.0) * half
+			if spread > 0.0:
+				at += Vector3(_random(-1.0, 1.0, i, 20, seed), _random(-1.0, 1.0, i, 21, seed),
+					_random(-1.0, 1.0, i, 22, seed) if deep else 0.0) * spread
+			var spin := _random(0.0, 360.0, i, 32, seed) if tilted else 0.0
+			var squash := 1.0
+			if speed > 0.0:
+				spin += age * _random(0.0, 3600.0, i, 42, seed) * speed / 100.0
+			if deep and tilted and not bool(option(item, "カメラの方向を向く")):
+				# 横を軸に回した分だけ細く見せる（奥行きのある回転の近い形）。
+				squash = cos(deg_to_rad(_random(0.0, 360.0, i, 31, seed) + age * (_random(0.0, 3600.0, i, 41, seed) * speed / 100.0)))
+			places.append([at, spin, squash])
+	# 遠い（奥行きの大きい）物から描く。
+	places.sort_custom(func(a: Array, b: Array) -> bool: return a[0].z > b[0].z)
+	var back := basis.affine_inverse()
+	var corners := [Vector2.ZERO, Vector2(surface.x, 0.0), surface, Vector2(0.0, surface.y)]
+	var pieces := []
+	for place: Array in places:
+		var at: Vector3 = place[0]
+		var depth := CAMERA_DISTANCE + at.z
+		if depth <= 1.0:
+			continue
+		var near := CAMERA_DISTANCE / depth
+		var move := Transform2D(deg_to_rad(float(place[1])), Vector2(near * float(place[2]), near), 0.0, Vector2(at.x, at.y) * near)
+		var whole := basis * move * back
+		var points := PackedVector2Array()
+		for corner: Vector2 in corners:
+			points.append(whole * corner)
+		pieces.append({"source": "after", "points": points, "uvs": PackedVector2Array(FIGURE_UVS), "color": Color.WHITE})
+	return pieces
+
+
 # 決まった乱数（AviUtl2 の obj.rand と同じく、番号が同じなら同じ値）。
 static func _random(low: float, high: float, a: int, b: int, seed: int) -> float:
 	var mixed := hash([seed, a, b])
@@ -895,26 +1064,298 @@ static func _burst_figures(item: Dictionary, t: float, span: float, stage: Vecto
 static func _shatter(item: Dictionary, t: float, stage: Vector2, scale: float, seed: int) -> Array:
 	var n := func(key: String) -> float: return number(item, key)
 	var time: float = n.call("filter_41_11") * 1.6 * t
-	var size := maxf(n.call("filter_41_01") * stage.y / 480.0, 5.0)
-	var gravity: float = n.call("filter_41_06") * stage.y / 480.0 * 6.0
-	var lag: float = n.call("filter_41_07") * 0.002
-	var impact: float = n.call("filter_41_08") * 0.1
-	var spin := floorf(n.call("filter_41_09") * 10.0)
-	var scatter: float = n.call("filter_41_10") / 80.0
-	var focus := Vector3(n.call("filter_41_02"), n.call("filter_41_03"), n.call("filter_41_04"))
-	var speed: float = n.call("filter_41_05") * 0.01 * sqrt(impact)
-	var columns := clampi(int(stage.x / size), 2, int(stage.x))
-	var rows := clampi(int(stage.y / size), 2, int(stage.y))
-	var diagonal := stage.length()
-	var jitter := Vector2(stage.x / columns / 2.3, stage.y / rows / 2.3)
+	var shards := _shards(stage, time, n.call("filter_41_01") * stage.y / 480.0, n.call("filter_41_06") * stage.y / 480.0,
+		Vector3(n.call("filter_41_02"), n.call("filter_41_03"), n.call("filter_41_04")),
+		[n.call("filter_41_05"), n.call("filter_41_07"), n.call("filter_41_08"), n.call("filter_41_09"), n.call("filter_41_10")], seed)
+	var pieces := []
+	for shard: Dictionary in shards:
+		var points := PackedVector2Array()
+		var uvs := PackedVector2Array()
+		for k in 4:
+			var spot: Vector3 = shard.spots[k]
+			points.append((Vector2(spot.x, spot.y) * CAMERA_DISTANCE / (CAMERA_DISTANCE + spot.z) + stage * 0.5) * scale)
+			uvs.append(shard.flat[k] / stage)
+		pieces.append({"source": "before", "points": points, "uvs": uvs, "color": Color.WHITE})
+	return pieces
+
+
+# 立方体・球体(カメラ制御)：物の絵を、立方体の6面それぞれ、または球の表面に貼って描く（AviUtl2 に付いている台本と同じ考え方）。
+# 立体の向きは物の X軸・Y軸回転（item.turn、度）。Z軸回転と大きさ・位置は物の行列（basis）がそのまま掛ける。
+# 奥行きはカメラの距離で小さくし、遠い面から描く（手前の面が上に重なる）。
+static func _solid(item: Dictionary, basis: Transform2D, rect: Rect2, surface: Vector2) -> Array:
+	var turn: Vector2 = item.get("turn", Vector2.ZERO)
+	var spin := Basis.from_euler(Vector3(deg_to_rad(turn.x), deg_to_rad(turn.y), 0.0), EULER_ORDER_YXZ)
+	var faces := []
+	var reach := number(item, "effect_36_01" if item.filter_name == "立方体(カメラ制御)" else "effect_37_01")
+	if item.filter_name == "立方体(カメラ制御)":
+		for face: Array in CUBE_FACES:
+			var corners := []
+			for corner: Vector3 in face:
+				corners.append(corner * reach)
+			faces.append([corners, FIGURE_UVS])
+	else:
+		var rows := 50
+		var columns := 50
+		for y in rows:
+			for x in columns:
+				var corners := []
+				var uvs := []
+				for step: Vector2i in [Vector2i(x, y), Vector2i(x + 1, y), Vector2i(x + 1, y + 1), Vector2i(x, y + 1)]:
+					var ring := reach * sin(PI * step.y / rows)
+					corners.append(Vector3(ring * sin(TAU * step.x / columns), -reach * cos(PI * step.y / rows),
+						-ring * cos(TAU * step.x / columns)))
+					uvs.append(Vector2(float(step.x) / columns, float(step.y) / rows))
+				faces.append([corners, uvs])
+	var middle := rect.get_center()
+	var drawn := []
+	for face: Array in faces:
+		var points := PackedVector2Array()
+		var uvs := PackedVector2Array()
+		var depth := 0.0
+		var hidden := false
+		for k in 4:
+			var spot: Vector3 = spin * face[0][k]
+			if CAMERA_DISTANCE + spot.z <= 1.0:
+				hidden = true
+				break
+			depth += spot.z
+			points.append(basis * (Vector2(spot.x, spot.y) * CAMERA_DISTANCE / (CAMERA_DISTANCE + spot.z) + middle))
+			uvs.append(basis * (rect.position + face[1][k] * rect.size) / surface)
+		if not hidden:
+			drawn.append([depth, {"source": "after", "points": points, "uvs": uvs, "color": Color.WHITE}])
+	drawn.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	var pieces := []
+	for entry: Array in drawn:
+		pieces.append(entry[1])
+	return pieces
+
+
+# オブジェクト分割：物を横・縦に分けた破片にする。破片ひとつずつが個別オブジェクトになり、
+# 後に付いた個別オブジェクトの効果（item.arrange）は、破片の中心のずれ（物の中心から）を動かす。効果が無ければ元の絵のまま。
+static func _split(item: Dictionary, basis: Transform2D, rect: Rect2, surface: Vector2) -> Array:
+	var columns := int(number(item, "effect_51_01"))
+	var rows := int(number(item, "effect_51_02"))
+	var moves: Array = item.get("arrange", [])
+	var middle := rect.get_center()
+	var cell := rect.size / Vector2(columns, rows)
 	var pieces := []
 	for y in rows:
 		for x in columns:
+			var corner := rect.position + cell * Vector2(x, y)
+			var center := corner + cell * 0.5 - middle
+			var shift := Moves.arranged(moves, center) - center if not moves.is_empty() else Vector2.ZERO
+			var points := PackedVector2Array()
+			var uvs := PackedVector2Array()
+			for step: Vector2 in [Vector2.ZERO, Vector2(1, 0), Vector2.ONE, Vector2(0, 1)]:
+				var spot := corner + cell * step
+				points.append(basis * (spot + shift))
+				uvs.append(basis * spot / surface)
+			pieces.append({"source": "after", "points": points, "uvs": uvs, "color": Color.WHITE})
+	return pieces
+
+
+# 簡易変形(カメラ制御)：物の四隅（左上・右上・右下・左下）を「座標」の 3D の点（物の中心が原点の x,y,z を順に）へ動かし、
+# 間を細かく分けて引き伸ばす。座標が 24 個なら前の 12 個から後の 12 個へ「時間経過」（％）で動かす。
+# 奥行きはカメラの距離で小さくする（AviUtl2 に付いている台本と同じ考え方）。座標が合わなければ元の四隅のまま。
+static func _deform_3d(item: Dictionary, basis: Transform2D, rect: Rect2, surface: Vector2) -> Array:
+	var half := rect.size * 0.5
+	var corners: Array[Vector3] = [Vector3(-half.x, -half.y, 0), Vector3(half.x, -half.y, 0), Vector3(half.x, half.y, 0),
+		Vector3(-half.x, half.y, 0)]
+	var text: Variant = option(item, "座標")
+	if text is String:
+		var found := []
+		var pattern := RegEx.create_from_string("-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?")
+		for hit: RegExMatch in pattern.search_all(text):
+			found.append(float(hit.get_string()))
+		if found.size() == 12 or found.size() == 24:
+			var share := number(item, "effect_39_01") / 100.0 if found.size() == 24 else 0.0
+			for i in 4:
+				var start := Vector3(found[i * 3], found[i * 3 + 1], found[i * 3 + 2])
+				var finish := Vector3(found[i * 3 + 12], found[i * 3 + 13], found[i * 3 + 14]) if found.size() == 24 else start
+				corners[i] = start.lerp(finish, share)
+	var steps := int(number(item, "effect_39_02"))
+	var middle := rect.get_center()
+	var pieces := []
+	for y in steps:
+		for x in steps:
+			var points := PackedVector2Array()
+			var uvs := PackedVector2Array()
+			var hidden := false
+			for step: Vector2 in [Vector2(x, y), Vector2(x + 1, y), Vector2(x + 1, y + 1), Vector2(x, y + 1)]:
+				var u := step.x / steps
+				var v := step.y / steps
+				var spot: Vector3 = corners[0].lerp(corners[1], u).lerp(corners[3].lerp(corners[2], u), v)
+				if CAMERA_DISTANCE + spot.z <= 1.0:
+					hidden = true
+					break
+				points.append(basis * (Vector2(spot.x, spot.y) * CAMERA_DISTANCE / (CAMERA_DISTANCE + spot.z) + middle))
+				uvs.append(basis * (rect.position + Vector2(u, v) * rect.size) / surface)
+			if not hidden:
+				pieces.append({"source": "after", "points": points, "uvs": uvs, "color": Color.WHITE})
+	return pieces
+
+
+# 立方体の6面（中心が原点、辺の半分が 1）。手前（-Z）・奥・下・上・右・左。
+const CUBE_FACES := [
+	[Vector3(-1, -1, -1), Vector3(1, -1, -1), Vector3(1, 1, -1), Vector3(-1, 1, -1)],
+	[Vector3(1, -1, 1), Vector3(-1, -1, 1), Vector3(-1, 1, 1), Vector3(1, 1, 1)],
+	[Vector3(-1, 1, -1), Vector3(1, 1, -1), Vector3(1, 1, 1), Vector3(-1, 1, 1)],
+	[Vector3(1, -1, -1), Vector3(-1, -1, -1), Vector3(-1, -1, 1), Vector3(1, -1, 1)],
+	[Vector3(1, -1, -1), Vector3(1, -1, 1), Vector3(1, 1, 1), Vector3(1, 1, -1)],
+	[Vector3(-1, -1, 1), Vector3(-1, -1, -1), Vector3(-1, 1, -1), Vector3(-1, 1, 1)],
+]
+
+
+# メッシュ変形：物を格子に分け、格子点を「座標」（物の中心が原点の x,y を左上から順に）へ動かして引き伸ばす。
+# 格子のひと升はさらに細かく分け、升の中は四隅から双線形に決める（AviUtl2 に付いている台本と同じ考え方）。
+# 座標の数が格子点の数と合わなければ元の格子のまま。変形率で元の格子との間を取る。
+static func _mesh(item: Dictionary, basis: Transform2D, rect: Rect2, surface: Vector2) -> Array:
+	var columns := int(number(item, "filter_25_02"))
+	var rows := int(number(item, "filter_25_03"))
+	var share := number(item, "filter_25_04")
+	var ratio := number(item, "filter_25_01") / 100.0
+	var middle := rect.get_center()
+	var home := []
+	for y in rows:
+		for x in columns:
+			home.append(Vector2(rect.size.x * (float(x) / (columns - 1) - 0.5), rect.size.y * (float(y) / (rows - 1) - 0.5)))
+	var moved := home.duplicate()
+	var text: Variant = option(item, "座標")
+	if text is String:
+		var found := []
+		var pattern := RegEx.create_from_string("-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?")
+		for hit: RegExMatch in pattern.search_all(text):
+			found.append(float(hit.get_string()))
+		if found.size() == home.size() * 2:
+			for i in home.size():
+				moved[i] = home[i].lerp(Vector2(found[i * 2], found[i * 2 + 1]), ratio)
+	var across := ceili(share / columns)
+	var down := ceili(share / rows)
+	var pieces := []
+	var place := func(point: Vector2) -> Vector2: return basis * (middle + point)
+	var read := func(point: Vector2) -> Vector2: return basis * (rect.position + point) / surface
+	for py in rows - 1:
+		for px in columns - 1:
+			var a: Vector2 = moved[px + py * columns]
+			var b: Vector2 = moved[px + 1 + py * columns]
+			var c: Vector2 = moved[px + 1 + (py + 1) * columns]
+			var d: Vector2 = moved[px + (py + 1) * columns]
+			for sy in down:
+				for sx in across:
+					var points := PackedVector2Array()
+					var uvs := PackedVector2Array()
+					for corner: Vector2 in [Vector2(sx, sy), Vector2(sx + 1, sy), Vector2(sx + 1, sy + 1), Vector2(sx, sy + 1)]:
+						var u := corner.x / across
+						var v := corner.y / down
+						points.append(place.call(a.lerp(b, u).lerp(d.lerp(c, u), v)))
+						uvs.append(read.call(Vector2(rect.size.x * (px + u) / (columns - 1), rect.size.y * (py + v) / (rows - 1))))
+					pieces.append({"source": "after", "points": points, "uvs": uvs, "color": Color.WHITE})
+	return pieces
+
+
+# 物の砕け散る：物を破片に割って飛ばす。開始時間より前はそのまま描く（返す並びが空）。
+static func _shatter_object(item: Dictionary, basis: Transform2D, rect: Rect2, surface: Vector2, age: float) -> Array:
+	var n := func(key: String) -> float: return number(item, key)
+	var step: float = n.call("effect_74_02")
+	var time: float = age * step + n.call("effect_74_01") if step < 0.0 else age * step - n.call("effect_74_01")
+	if time < 0.0 or not rect.has_area():
+		return []
+	var seed := posmod(int(item.get("seed", 0)), 1000)
+	var shards := _shards(rect.size, time, n.call("effect_74_06"), n.call("effect_74_08"),
+		Vector3(n.call("effect_74_03"), n.call("effect_74_04"), n.call("effect_74_05")),
+		[n.call("effect_74_07"), n.call("effect_74_09"), n.call("effect_74_10"), n.call("effect_74_11"), n.call("effect_74_12")], seed)
+	var middle := rect.get_center()
+	var pieces := []
+	for shard: Dictionary in shards:
+		var points := PackedVector2Array()
+		var uvs := PackedVector2Array()
+		for k in 4:
+			var spot: Vector3 = shard.spots[k]
+			points.append(basis * (Vector2(spot.x, spot.y) * CAMERA_DISTANCE / (CAMERA_DISTANCE + spot.z) + middle))
+			uvs.append(basis * (shard.flat[k] + rect.position) / surface)
+		pieces.append({"source": "after", "points": points, "uvs": uvs, "color": Color.WHITE})
+	return pieces
+
+
+# 粒子化（推定。AviUtl2 の式は本体にも付属の台本にも無い）。物を小さな粒に分け、起点から広がる波が届いた粒から飛ばす。
+# 時間 = (経過 - 開始時間) × 再生速度。波は 速度 × 20 画素／秒で広がる。飛んだ粒は 角度（0 で上、右回り）の向きへ
+# 粒子速度 × 200 画素／秒で進み、ゆがみで向きがばらけ、ゆらぎで横に揺れ、拡大速度で大きくなり、
+# 1.5 秒で消える（ぼかしが大きいほど早く薄くなる）。始まる前（時間が 0 以下）は空を返す（元の物のまま描く）。
+static func _particles(item: Dictionary, basis: Transform2D, rect: Rect2, surface: Vector2, age: float) -> Array:
+	var n := func(key: String) -> float: return number(item, key)
+	var time: float = (age - n.call("filter_49_01")) * n.call("filter_49_02")
+	if time <= 0.0 or not rect.has_area():
+		return []
+	var cell := maxf(2.0, sqrt(rect.size.x * rect.size.y / PARTICLE_COUNT))
+	var columns := maxi(1, ceili(rect.size.x / cell))
+	var rows := maxi(1, ceili(rect.size.y / cell))
+	var origin := rect.get_center() + Vector2(n.call("filter_49_03"), n.call("filter_49_04"))
+	var wave: float = n.call("filter_49_05") * 20.0
+	var heading := deg_to_rad(n.call("filter_49_06"))
+	var pace: float = n.call("filter_49_07") * 200.0
+	var growth: float = n.call("filter_49_08")
+	var sway: float = n.call("filter_49_09")
+	var bend: float = n.call("filter_49_10") / 100.0
+	var soft: float = n.call("filter_49_11")
+	var seed := posmod(int(item.get("seed", 0)), 1000)
+	var pieces := []
+	for y in rows:
+		for x in columns:
+			var corner := rect.position + Vector2(x, y) * cell
+			var size := Vector2(minf(cell, rect.end.x - corner.x), minf(cell, rect.end.y - corner.y))
+			var middle := corner + size * 0.5
+			var delay := middle.distance_to(origin) / wave if wave > 0.0 else INF
+			var flown := time - delay
+			var shift := Vector2.ZERO
+			var grow := 1.0
+			var fade := 1.0
+			if flown > 0.0:
+				var r := [_grain_random(seed, x, y, 0), _grain_random(seed, x, y, 1), _grain_random(seed, x, y, 2),
+					_grain_random(seed, x, y, 3)]
+				var angle: float = heading + (float(r[0]) - 0.5) * bend * 1.6
+				var forward := Vector2(sin(angle), -cos(angle))
+				var side := Vector2(-forward.y, forward.x)
+				shift = forward * pace * flown * (0.6 + 0.8 * float(r[1])) 					+ side * sin(flown * (2.0 + 3.0 * float(r[2])) * PI + float(r[3]) * TAU) * sway * 0.2 * minf(flown, 1.0)
+				grow = 1.0 + growth * flown
+				fade = clampf(1.0 - flown / 1.5 * (1.0 + soft / 50.0), 0.0, 1.0)
+				if fade <= 0.0:
+					continue
+			var points := PackedVector2Array()
+			var uvs := PackedVector2Array()
+			for k: Vector2 in [Vector2(-0.5, -0.5), Vector2(0.5, -0.5), Vector2(0.5, 0.5), Vector2(-0.5, 0.5)]:
+				points.append(basis * (middle + shift + k * size * grow))
+				uvs.append(basis * (middle + k * size) / surface)
+			pieces.append({"source": "after", "points": points, "uvs": uvs, "color": Color(1, 1, 1, fade)})
+	return pieces
+
+
+# 粒ごとの決まった乱数 0〜1。
+static func _grain_random(seed: int, x: int, y: int, axis: int) -> float:
+	return float(posmod(hash([seed, x, y, axis]), 10007)) / 10006.0
+
+
+# 破片の並び。size は割る絵の大きさ（画素）。各破片の flat は元の角（左上が原点）、spots は飛んだ後の角（中心が原点の 3D）。
+# motion は 速度・時間差・距離影響・ランダム回転・ランダム方向（AviUtl2 の欄の値）。カメラの後ろへ回った破片は除く。
+static func _shards(size: Vector2, time: float, piece: float, gravity: float, focus: Vector3, motion: Array, seed: int) -> Array:
+	piece = maxf(piece, 5.0)
+	gravity *= 6.0
+	var lag: float = motion[1] * 0.002
+	var impact: float = motion[2] * 0.1
+	var spin := floorf(motion[3] * 10.0)
+	var scatter: float = motion[4] / 80.0
+	var speed: float = motion[0] * 0.01 * sqrt(impact)
+	var columns := clampi(int(size.x / piece), 2, maxi(int(size.x), 2))
+	var rows := clampi(int(size.y / piece), 2, maxi(int(size.y), 2))
+	var diagonal := size.length()
+	var jitter := Vector2(size.x / columns / 2.3, size.y / rows / 2.3)
+	var shards := []
+	for y in rows:
+		for x in columns:
 			var corners := [Vector2i(x, y), Vector2i(x + 1, y), Vector2i(x + 1, y + 1), Vector2i(x, y + 1)]
-			var flat: Array[Vector2] = []
+			var flat := PackedVector2Array()
 			for corner: Vector2i in corners:
-				var u := stage.x * corner.x / columns
-				var v := stage.y * corner.y / rows
+				var u := size.x * corner.x / columns
+				var v := size.y * corner.y / rows
 				# 角の揺らしは隣の破片と同じにする（すき間ができないように）。外周の角は揺らさない。
 				if corner.x > 0 and corner.x < columns:
 					u += _random(-jitter.x, jitter.x, corner.x, corner.y, seed)
@@ -922,7 +1363,7 @@ static func _shatter(item: Dictionary, t: float, stage: Vector2, scale: float, s
 					v += _random(-jitter.y, jitter.y, corner.x, corner.y + 1000, seed)
 				flat.append(Vector2(u, v))
 			var middle := (flat[0] + flat[1] + flat[2] + flat[3]) / 4.0
-			var start := Vector3(middle.x - stage.x / 2.0, middle.y - stage.y / 2.0, 0.0)
+			var start := Vector3(middle.x - size.x / 2.0, middle.y - size.y / 2.0, 0.0)
 			var away := start - focus
 			var distance := away.length()
 			var age := maxf(time - distance / diagonal * lag, 0.0)
@@ -930,23 +1371,20 @@ static func _shatter(item: Dictionary, t: float, stage: Vector2, scale: float, s
 				_random(-spin, spin, x, y + 4000, seed)) * age / 100.0
 			var turn := Basis.from_euler(angles, EULER_ORDER_XYZ)
 			var weaken := 1.0 / (1.0 + distance * distance / (diagonal * diagonal) * impact)
-			var push := away * weaken + Vector3(_random(-size, size, x, y + 4000, seed), _random(-size, size, x, y + 5000, seed),
-				_random(-size, size, x, y + 6000, seed)) * scatter
+			var push := away * weaken + Vector3(_random(-piece, piece, x, y + 4000, seed), _random(-piece, piece, x, y + 5000, seed),
+				_random(-piece, piece, x, y + 6000, seed)) * scatter
 			var center := start + push * speed * age + Vector3(0.0, age * age * gravity, 0.0)
-			var points := PackedVector2Array()
-			var uvs := PackedVector2Array()
+			var spots := []
 			var hidden := false
 			for corner: Vector2 in flat:
 				var spot := center + turn * Vector3(corner.x - middle.x, corner.y - middle.y, 0.0)
-				var depth := CAMERA_DISTANCE + spot.z
-				if depth <= 1.0:
+				if CAMERA_DISTANCE + spot.z <= 1.0:
 					hidden = true
 					break
-				points.append((Vector2(spot.x, spot.y) * CAMERA_DISTANCE / depth + stage * 0.5) * scale)
-				uvs.append(corner / stage)
+				spots.append(spot)
 			if not hidden:
-				pieces.append({"source": "before", "points": points, "uvs": uvs, "color": Color.WHITE})
-	return pieces
+				shards.append({"flat": flat, "spots": spots})
+	return shards
 
 
 static func quad_corners(item: Dictionary, rect: Rect2) -> PackedVector2Array:
@@ -972,18 +1410,20 @@ static func quad_corners(item: Dictionary, rect: Rect2) -> PackedVector2Array:
 
 
 # ノイズ：模様を透明度（または明るさ・赤緑青ごと）に掛ける。強さが 200 以上かしきい値が 100 なら全部 0 を掛ける。
+# ノイズ(仮想バッファ) も同じ模様で、項目の番号（effect_78_〜）と合成モードの既定（RGB毎に乗算）だけが違う。
 static func _noise(item: Dictionary, age: float) -> Dictionary:
+	var key := "effect_78_%02d" if String(item.get("filter_name", "")) == "ノイズ(仮想バッファ)" else "filter_30_%02d"
 	var kind := _choice(item, "ノイズの種類", NOISE_TYPES)
 	# Type7 は模様の大きさと流れる速さが半分になる。
 	var slow := 0.5 if kind == 6 else 1.0
-	var strength := number(item, "filter_30_01") / 100.0
-	var threshold := number(item, "filter_30_08") / 100.0
+	var strength := number(item, key % 1) / 100.0
+	var threshold := number(item, key % 8) / 100.0
 	return {"mode": 0, "blend": _choice(item, "合成モード", NOISE_BLENDS), "strength": strength, "threshold": threshold,
 		"cleared": strength >= 2.0 or threshold >= 1.0, "clock": age, "octaves": NOISE_OCTAVES[kind],
-		"period": Vector2(number(item, "filter_30_05"), number(item, "filter_30_06")) * slow,
-		"drift": Vector2(number(item, "filter_30_02"), number(item, "filter_30_03")) * slow,
-		"change": number(item, "filter_30_04"), "swirl": number(item, "filter_30_07"),
-		"seed_offset": _seed_offset(number(item, "filter_30_09"))}
+		"period": Vector2(number(item, key % 5), number(item, key % 6)) * slow,
+		"drift": Vector2(number(item, key % 2), number(item, key % 3)) * slow,
+		"change": number(item, key % 4), "swirl": number(item, key % 7),
+		"seed_offset": _seed_offset(number(item, key % 9))}
 
 
 # 揺らぎ（AviUtl2 のスクリプトと同じく、幅の大きさの粒のノイズ（Type8）で、最大で強さの画素だけ絵をずらす）。
@@ -1317,11 +1757,23 @@ static func _sized(item: Dictionary, rect: Rect2) -> Dictionary:
 
 # 効果ごとに、その効果をかける前の物の範囲。最後にすべてをかけた後の範囲も足す。
 # ぼかしや光は広がった分だけ範囲が大きくなり（サイズ固定なら元のまま）、クリッピングは小さくなる。
+# 最後のオフスクリーン描画の番号。無ければ -1。
+static func _offscreen_index(items: Array) -> int:
+	var found := -1
+	for i in items.size():
+		if String(items[i].get("filter_name", "")) == OFFSCREEN:
+			found = i
+	return found
+
+
 func _rects(items: Array) -> Array:
 	var rects := []
 	var rect := _rect
 	for raw: Dictionary in items:
 		rects.append(rect)
+		if String(raw.get("filter_name", "")) == OFFSCREEN:
+			rect = Rect2(-SCREEN * 0.5, SCREEN)
+			continue
 		if not rect.has_area():
 			continue
 		var item := _sized(raw, rect)

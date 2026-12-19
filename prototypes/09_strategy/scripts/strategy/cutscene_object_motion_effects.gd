@@ -8,6 +8,7 @@ extends RefCounted
 
 const Filters := preload("cutscene_filter_objects.gd")
 const Fields := preload("cutscene_filter_fields.gd")
+const ScriptControl := preload("cutscene_script_control.gd")
 
 const FPS := 60.0
 # AviUtl2 の画面の大きさ（演出の舞台と同じ）。
@@ -16,7 +17,10 @@ const SCREEN := Vector2(1920.0, 1080.0)
 const FOOT_KINDS := ["portrait", "frame_clip"]
 const TITLES := ["振動", "震える", "振り子", "弾む", "反復移動", "座標", "拡大率", "透明度", "回転",
 	"画面外から登場", "ランダム方向から登場", "拡大縮小して登場", "ランダム間隔で落ちながら登場", "弾んで登場",
-	"広がって登場", "起き上がって登場", "何処からともなく登場", "リール回転"]
+	"広がって登場", "起き上がって登場", "何処からともなく登場", "リール回転",
+	"座標の拡大縮小(個別オブジェクト)", "座標の回転(個別オブジェクト)", "スクリプト制御"]
+# 物を立体にして描く効果（描くのは cutscene_object_filter_chain.gd）。
+const SOLIDS := ["立方体(カメラ制御)", "球体(カメラ制御)"]
 # 複雑に振動の重ね方（本体の定数は資料に無いので、重ねた揺れが元の振幅に収まる値にした）。
 const QUAKE_LAYER_WEIGHT := 0.5
 
@@ -33,19 +37,66 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 	var seed := hash(str(track.get("split_group", track.get("id", ""))))
 	var replaced := []
 	var nested := not bands.is_empty()
+	# 効果で動かす前の位置。AviUtl2 の obj.ox・obj.oy（効果でずらした量）はここからの差。
+	var origin := Vector2(float(pose.get("x", 0.0)), float(pose.get("y", 0.0)))
+	# オブジェクト分割の後の個別オブジェクトの効果は、分けた破片ひとつずつの位置に掛ける（描くときに使う）。
+	var split := -1
 	for item: Variant in items:
+		if _enabled(item) and String(item.filter_name) == "オブジェクト分割":
+			replaced.append(item.duplicate())
+			split = replaced.size() - 1
+			nested = true
+			continue
 		if not _enabled(item) or String(item.filter_name) not in TITLES:
 			replaced.append(item)
 			continue
 		# レイヤーのフィルタ効果は自分の帯の時刻と長さ・乱数の種で動く。
 		var at: Variant = item.get("at")
 		var span: Variant = item.get("span")
+		if String(item.filter_name).ends_with("(個別オブジェクト)"):
+			if split >= 0:
+				replaced[split].get_or_add("arrange", []).append(item)
+			else:
+				_arrange(item, pose, origin)
+			continue
 		var extra := _one(kind, item, pose, float(at) if at is float or at is int else age,
 			float(span) if span is float or span is int else length, int(item.get("seed", seed)))
 		replaced.append_array(extra)
 		nested = nested or not extra.is_empty()
+	# 立方体・球体(カメラ制御)は、物の X軸・Y軸回転を立体の向きとして使い、平らな物としては回さない。
+	for i in replaced.size():
+		var item: Variant = replaced[i]
+		if item is Dictionary and _enabled(item) and String(item.filter_name) in SOLIDS:
+			var solid: Dictionary = item.duplicate()
+			solid.turn = Vector2(float(pose.get("rotation_x", 0.0)), float(pose.get("rotation_y", 0.0)))
+			replaced[i] = solid
+			pose.rotation_x = 0.0
+			pose.rotation_y = 0.0
+			nested = true
 	if nested:
 		pose.object_effects = replaced
+
+
+# 個別オブジェクトの効果を、ずらした量 offset に順に掛けた後の位置（オブジェクト分割の破片の置き場所に使う）。
+static func arranged(items: Array, offset: Vector2) -> Vector2:
+	var pose := {"x": offset.x, "y": offset.y}
+	for item: Dictionary in items:
+		_arrange(item, pose, Vector2.ZERO)
+	return Vector2(float(pose.x), float(pose.y))
+
+
+# 座標の拡大縮小・座標の回転(個別オブジェクト)：効果でずらした量（obj.ox・obj.oy）を、中心から拡大・回転する。
+# 文字を1文字ずつ分けない物では、物ひとつのずらした量に掛かる（AviUtl2 で個別オブジェクトでない物と同じ）。
+static func _arrange(item: Dictionary, pose: Dictionary, origin: Vector2) -> void:
+	var offset := Vector2(float(pose.get("x", 0.0)), float(pose.get("y", 0.0))) - origin
+	var moved := offset
+	if item.filter_name == "座標の拡大縮小(個別オブジェクト)":
+		var center := Vector2(number(item, "effect_52_02"), number(item, "effect_52_03"))
+		moved = center + (offset - center) * number(item, "effect_52_01") / 100.0
+	else:
+		var center := Vector2(number(item, "effect_53_02"), number(item, "effect_53_03"))
+		moved = center + (offset - center).rotated(deg_to_rad(number(item, "effect_53_01")))
+	_shift(pose, moved - offset)
 
 
 static func _enabled(item: Variant) -> bool:
@@ -57,6 +108,8 @@ static func _enabled(item: Variant) -> bool:
 static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, length: float, seed: int) -> Array:
 	var frame := floori(age * FPS + 1e-6)
 	match String(item.filter_name):
+		"スクリプト制御":
+			ScriptControl.apply(item, pose, age, length, seed)
 		"振動":
 			var move := quake(Vector3(number(item, "effect_68_01"), number(item, "effect_68_02"), number(item, "effect_68_03")),
 				number(item, "effect_68_04"), frame, bool(option(item, "ランダムに強さを変える")), bool(option(item, "複雑に振動")), seed)

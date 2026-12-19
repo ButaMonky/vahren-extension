@@ -154,9 +154,7 @@ void Battle::classic_apply_status(Unit &u, Unit &o, const ClassicPart &p, float 
 		} else if (kind == VT_ST_SUCK) {
 			// 吸血（原作）：撃ち手の体力を max(10, ダメージ) 戻す。相手の体力は減らさない。
 			// 戻せる残り（最大体力 × heal_max%、0 は最大体力、負は戻らない）が正の間だけ。戻した量の半分を残りから引く。
-			const float hm = types[u.type].vt.heal_max;
-			const float limit = hm == 0.0f ? u.max_hp : std::floor(u.max_hp * hm * 0.01f + 0.5f);
-			if (u.alive && limit - u.classic_suck_used > 0.0f && u.hp < u.max_hp) {
+			if (u.alive && classic_heal_room(u) > 0.0f && u.hp < u.max_hp) {
 				const float gained = std::min(std::max(10.0f, dmg), u.max_hp - u.hp);
 				u.hp += gained;
 				u.classic_suck_used += gained * 0.5f;
