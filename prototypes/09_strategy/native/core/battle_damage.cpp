@@ -231,7 +231,7 @@ float Battle::vt_strength_of(const Unit &u, const VtStats &sv, bool classic) con
 		}
 		case VT_STR_ATTACK_DEXT: return (attack + dext) * pct;
 		case VT_STR_MAGIC_DEXT: return (magic + dext) * pct;
-		case VT_STR_FIXED: return sv.str_pct;
+		case VT_STR_FIXED: case VT_STR_FIXED_VT_ORIGINAL: return sv.str_pct;
 		default: return attack * pct;   // attack、または書いていない（attack×100%）
 	}
 }
@@ -318,7 +318,10 @@ float Battle::vt_damage_of(const Unit &u, const Unit &o, const VtStats &sv, floa
 			far = std::clamp((reach - gap) / (reach - sv.range_adjust), 0.0f, 1.0f);
 		}
 	}
-	if (sv.str_type == VT_STR_FIXED) {
+	if (sv.str_type == VT_STR_FIXED || sv.str_type == VT_STR_FIXED_VT_ORIGINAL) {
+		// Opt-in is per imported Classic part. Immunity and zero/negative rules remain above/legacy.
+		if (classic && sv.str_type == VT_STR_FIXED_VT_ORIGINAL && sv.str_pct > 0.0f)
+			return (float)std::trunc((double)sv.str_pct + 0.5) * atk_factor * far;
 		// 固定：round(倍率 × 100)。守りを引かず、最低値もない。
 		return (float)std::round((double)(sv.str_pct / 100.0f * rate * atk_factor * 100.0f)) * far;
 	}

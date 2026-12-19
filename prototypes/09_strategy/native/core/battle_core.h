@@ -359,7 +359,7 @@ using TargetPickHandler = std::function<std::vector<int>(const Unit &caster, int
 // ---- 新方式（rules.combat = "vt"、BATTLE-VT-COMBAT.md §3）の能力と技の欄 ----
 // 威力の元の種類（原作の str）。NONE は「書いていない」：新方式では attack×100% として読む。
 enum VtStrType { VT_STR_NONE = -1, VT_STR_ATTACK = 0, VT_STR_MAGIC = 1, VT_STR_ATTACK_MAGIC = 2,
-		VT_STR_ATTACK_DEXT = 3, VT_STR_MAGIC_DEXT = 4, VT_STR_FIXED = 5 };
+		VT_STR_ATTACK_DEXT = 3, VT_STR_MAGIC_DEXT = 4, VT_STR_FIXED = 5, VT_STR_FIXED_VT_ORIGINAL = 6 };
 constexpr int VT_CONSTI_DEFAULT = 5, VT_CONSTI_MAX = 10;
 // 状態異常の種類（§5、段階④）。0〜6 はユニットごとに値を持つ（負の間は掛かっている）。7〜9 は命中のときだけ働く。
 enum VtStatusKind { VT_ST_POISON = 0, VT_ST_PARALYSIS = 1, VT_ST_SILENCE = 2, VT_ST_CONFUSION = 3,
