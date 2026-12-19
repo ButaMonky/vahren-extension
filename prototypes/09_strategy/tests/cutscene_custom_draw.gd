@@ -113,6 +113,48 @@ func _pixels(label: String) -> void:
 	_check(absf(got[0].r - background.r) < 0.05, "%s：集中線の中心は空いている %s" % [label, got[0]])
 	var lines: int = got.slice(1).filter(func(c: Color) -> bool: return c.r > background.r + 0.2).size()
 	_check(lines > 3, "%s：集中線の外側に線がある %d" % [label, lines])
+	# 扇型：中心角 270 は上の 90 度が欠ける。360 なら丸ごと、0 なら何も描かない。
+	_show({"duration": 2.0, "tracks": [_track("custom_sector", {"custom_sector_size": 400.0})]})
+	got = await _read([Vector2(960, 420), Vector2(960, 660), Vector2(840, 540), Vector2(1080, 540)])
+	_check(absf(got[0].r - background.r) < 0.05, "%s：扇型の欠けた所は描かない %s" % [label, got[0]])
+	_check(got.slice(1).all(func(c: Color) -> bool: return c.r > 0.9), "%s：扇型の残りは描く %s" % [label, got.slice(1)])
+	_show({"duration": 2.0, "tracks": [_track("custom_sector", {"custom_sector_size": 400.0, "custom_sector_angle": 360.0})]})
+	got = await _read([Vector2(960, 420)])
+	_check(got[0].r > 0.9, "%s：中心角 360 は丸ごと %s" % [label, got[0]])
+	_show({"duration": 2.0, "tracks": [_track("custom_sector", {"custom_sector_size": 400.0, "custom_sector_angle": 0.0})]})
+	got = await _read([Vector2(960, 660)])
+	_check(absf(got[0].r - background.r) < 0.05, "%s：中心角 0 は描かない %s" % [label, got[0]])
+	# 多角形：固定サイズ 400 の三角形は線だけ。簡易塗り潰しで中も塗る。繰り返し 2 なら逆さの三角形も重なる。
+	var triangle := {"custom_polygon_size": 400.0}
+	_show({"duration": 2.0, "tracks": [_track("custom_polygon", triangle)]})
+	got = await _read([Vector2(960, 346), Vector2(960, 560), Vector2(960, 740)])
+	_check(got[0].r > 0.9, "%s：三角形の上の頂点 %s" % [label, got[0]])
+	_check(absf(got[1].r - background.r) < 0.05 and absf(got[2].r - background.r) < 0.05, "%s：三角形の中と下は空き %s" % [label, got])
+	_show({"duration": 2.0, "tracks": [_track("custom_polygon", triangle, {"簡易塗り潰し": true})]})
+	got = await _read([Vector2(960, 560)])
+	_check(got[0].r > 0.9, "%s：簡易塗り潰しで中も塗る %s" % [label, got[0]])
+	var twice := triangle.duplicate()
+	twice.custom_polygon_repeat = 2.0
+	_show({"duration": 2.0, "tracks": [_track("custom_polygon", twice)]})
+	got = await _read([Vector2(960, 734)])
+	_check(got[0].r > 0.9, "%s：繰り返しで逆さの三角形が重なる %s" % [label, got[0]])
+	# 雲は画面の上（空）に、水面は画面の下（地面）に出る。
+	var top := []
+	var low := []
+	for gx in 24:
+		for gy in 5:
+			top.append(Vector2(40 + gx * 80, 20 + gy * 40))
+			low.append(Vector2(40 + gx * 80, 860 + gy * 40))
+	_show({"duration": 2.0, "tracks": [_track("custom_cloud")]})
+	got = await _read(top + low)
+	var sky := got.slice(0, top.size()).filter(func(c: Color) -> bool: return c.r > background.r + 0.1).size()
+	var ground := got.slice(top.size()).filter(func(c: Color) -> bool: return c.r > background.r + 0.1).size()
+	_check(sky > 10 and ground == 0, "%s：雲は空に出る %d %d" % [label, sky, ground])
+	_show({"duration": 2.0, "tracks": [_track("custom_water")]})
+	got = await _read(top + low)
+	sky = got.slice(0, top.size()).filter(func(c: Color) -> bool: return c.b > background.b + 0.1).size()
+	ground = got.slice(top.size()).filter(func(c: Color) -> bool: return c.b > background.b + 0.1).size()
+	_check(ground > 30 and sky == 0, "%s：水面は地面に出る %d %d" % [label, ground, sky])
 	# 個数を減らすと粒が減る。
 	_show({"duration": 2.0, "tracks": [_track("custom_snow", {"custom_snow_size": 30.0, "custom_snow_count": 1.0})]})
 	got = await _read(grid)

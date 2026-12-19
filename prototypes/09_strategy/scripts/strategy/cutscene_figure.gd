@@ -10,6 +10,8 @@ var _pixels := 0
 
 func art(frame: Dictionary) -> Dictionary:
 	var figure: Dictionary = frame.figure
+	if figure.has("polygon"):
+		return _polygon_art(figure, frame.pose)
 	var pose: Dictionary = frame.pose
 	var kind: String = figure.type
 	var rounded: bool = figure.get("rounded", false)
@@ -50,6 +52,37 @@ func art(frame: Dictionary) -> Dictionary:
 		"region": Rect2(Vector2.ZERO, size), "foot": size * 0.5}
 	_cache[key] = result
 	_pixels += pixels
+	return result
+
+
+# 多角形（カスタムオブジェクト）：頂点 polygon（中心が原点）を、幅 line の線（角は丸く）でつなぐ。fill なら中も塗る。
+func _polygon_art(figure: Dictionary, pose: Dictionary) -> Dictionary:
+	var points: PackedVector2Array = figure.polygon
+	var line := maxf(float(figure.get("line", 2.0)), 1.0)
+	var fill := bool(figure.get("fill", false))
+	var color: Color = pose.get("color", Color.WHITE)
+	if points.size() < 2:
+		return {}
+	var half := Vector2.ZERO
+	for point: Vector2 in points:
+		half = Vector2(maxf(half.x, ceilf(absf(point.x) + line * 0.5 + 1.0)), maxf(half.y, ceilf(absf(point.y) + line * 0.5 + 1.0)))
+	var size := half * 2.0
+	var key := ["polygon", points, line, fill, color.to_rgba32()]
+	if _cache.has(key):
+		return _cache[key]
+	var path := ""
+	for i in points.size():
+		path += ("M" if i == 0 else "L") + _point(points[i] + half)
+	path += "Z"
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d">' % [size.x, size.y]
+	svg += '<path fill="%s" fill-opacity="%f" stroke="#%s" stroke-opacity="%f" stroke-width="%f" stroke-linejoin="round" stroke-linecap="round" d="%s"/></svg>' % [
+		"#" + color.to_html(false) if fill else "none", color.a, color.to_html(false), color.a, line, path]
+	var image := Image.new()
+	if image.load_svg_from_string(svg) != OK:
+		return {}
+	var result := {"texture": ImageTexture.create_from_image(image), "region": Rect2(Vector2.ZERO, size), "foot": half}
+	_cache[key] = result
+	_pixels += int(size.x * size.y)
 	return result
 
 
