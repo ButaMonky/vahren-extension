@@ -200,9 +200,17 @@ func _case(label: String, grouped: bool, offset: int, keyed: bool, percent: int,
 			pressed.append(event.pressed)
 		elif event is InputEventMouseMotion and bool(event.button_mask & MOUSE_BUTTON_MASK_LEFT):
 			delivered_motion.append(event.relative)
+	# 今のコマが中間点ちょうどのときは、本体と同じ所に重なった区間の枠をつかむ（AviUtl2 の解析：
+	# 同じ印どうしは番号の小さい中間点の枠が勝つ）。そのときはその中間点の X と、Y の値だけを動かす。
+	var grabbed_sections: Array[float] = []
 	var mark_values := func(changes: Array[Dictionary]):
 		for item: Dictionary in changes:
-			if item.id == PROBE_ID and item.values.has("x") and item.values.has("y"):
+			if item.id != PROBE_ID:
+				continue
+			if item.has("section_time"):
+				grabbed_sections.append(float(item.section_time))
+				proposals.append(shown_before + Vector2(float(item.shift.x), float(item.shift.y)))
+			elif item.values.has("x") and item.values.has("y"):
 				proposals.append(Vector2(item.values.x, item.values.y))
 	guide.gui_input.connect(mark_click)
 	guide.values_changed.connect(mark_values)
@@ -242,7 +250,11 @@ func _case(label: String, grouped: bool, offset: int, keyed: bool, percent: int,
 	if keyed:
 		# キーの値は押した時点の値に動かした量を足すので、親の移動の有無に関わらず同じ。
 		expected_keyed_model = _patch_only(before, target, false, Vector2(0, delta.y), saved_before + delta)
-		if not is_zero_approx(delta.x):
+		if not grabbed_sections.is_empty():
+			_check(grabbed_sections.all(func(at: float) -> bool: return is_equal_approx(at, float(band.keys.x[key_index][0]))),
+				tag + " 中間点ちょうどのコマでは、その中間点の枠をつかむ")
+			expected_keyed_model = _patch_only(before, target, true, delta, saved_before + delta)
+		elif not is_zero_approx(delta.x):
 			for key: Array in expected_keyed_model.tracks[target].keys.x:
 				key[1] = snappedf(float(key[1]) + delta.x, 0.001)
 		expected_delta = _coordinates(Cuts.sample(expected_keyed_model, edit_at).portraits) - shown_before

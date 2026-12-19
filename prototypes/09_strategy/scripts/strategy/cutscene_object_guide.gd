@@ -18,6 +18,7 @@ signal selection_changed(ids: PackedStringArray, primary: String)
 signal edit_started
 signal values_changed(changes: Array[Dictionary])
 signal edit_finished
+signal section_pinned
 
 # 色と大きさは AviUtl2 の style.conf の既定値。どこにどの色を使うかは推定（報告書参照）。
 const ANCHOR := Color("c0c0c0")
@@ -41,7 +42,12 @@ const CORNER_RADIUS := 6.5
 const PATH_LINE_WIDTH := 2.0
 const PATH_DOT_RADIUS := 3.0
 const DASH_LENGTH := 3.7
-const HOVER_LINE := Color.WHITE
+# 枠を選ぶとき、同じ値とみなす幅。
+const PICK_TIE := 0.001
+# 選んだ物の今の位置の枠の実線。AviUtl2 は style.conf の AnchorSelect（明るい灰）で描く。
+const STILL_LINE := ANCHOR_SELECT
+# 物の本体の印の番号。区間の枠（中間点の番号）より必ず大きい。
+const BODY_PICK_INDEX := 100000000
 # 単独テキストの通常輪と円盤の当たりは、頂点や複数選択の寸法と共有しない。
 const SIMPLE_ROTATION_DRAW_RADIUS := 16.0
 const SIMPLE_ROTATION_HIT_RADIUS := 16.0
@@ -70,10 +76,15 @@ var _hover_viewport_id := 0
 var _last_click := Vector2.INF
 var _snap_lines := Vector2.INF
 var _images := {}
+# つかんだ区間の枠。AviUtl2 の実機では、枠を離すと設定欄と枠の色がつかんだ中間点からの区間に切り替わる。
+# 再生位置が変わるか選択が変わるまで有効（id・time は曲線の基準点からの秒・playhead は押したときの時刻）。
+var section_pin := {}
 
 
 func present(geometry: Array[Dictionary], ids: PackedStringArray, primary: String, stage: Rect2) -> void:
 	items = geometry
+	if ids != selected:
+		section_pin = {}
 	selected = ids
 	_primary = primary
 	_stage = stage
@@ -324,12 +335,7 @@ func _press(event: InputEventMouseButton) -> void:
 			_drag = {"mode": "turn" if event.alt_pressed else "tilt", "anchor": anchor}
 	else:
 		var hits := hit_test(event.position)
-		var on_selected := false
-		for id in hits:
-			on_selected = on_selected or selected.has(id)
-		var box := {}
-		if not on_selected:
-			box = _section_at(event.position, true) if not hits.is_empty() else _section_at(event.position)
+		var box := _box_at(event.position, hits)
 		if not box.is_empty():
 			# 区間の枠（AviUtl2 の緑・赤・白の破線）をつかむと、その中間点の X・Y を動かす。
 			_drag = {"mode": "section", "box": box}
@@ -542,9 +548,11 @@ func _release(point: Vector2) -> void:
 	elif _drag.mode == "move" and not _drag.editing:
 		var id: String = _drag.click_id
 		selection_changed.emit(PackedStringArray([id]), id)
-	elif _drag.mode == "section" and not _drag.editing:
-		# 枠の中を押しただけなら、空き場所のクリックと同じく選択を外す。
-		selection_changed.emit(PackedStringArray(), "")
+	elif _drag.mode == "section":
+		# 枠を押して離すと、その中間点から始まる区間に切り替える（再生位置は変えない）。
+		var box: Dictionary = _drag.box
+		section_pin = {"id": box.id, "time": float(box.time), "playhead": preview_time}
+		section_pinned.emit()
 	_last_click = Vector2.INF if _drag.editing else point
 	finish_gesture()
 
@@ -609,18 +617,24 @@ func _draw() -> void:
 	var half := ANCHOR_POINT_SIZE * 0.5 / _pixel_scale()
 	for item in group:
 		_draw_move_path(item, line)
-	# 選んだ物の枠は AviUtl2 と同じ破線。動く物は区間の開始（緑）・終了（赤）・ほかの中間点（灰）の位置に、
-	# 動かない物は今の位置に開始の色で出す。
+	# 枠の描き分け（AviUtl2 2.1.21a の解析）：選んだ物の今の位置の枠は、動く物も動かない物も
+	# AnchorSelect（白に近い c8c8c8）の実線。動く物はさらに中間点ごとの枠を破線で重ね、今の区間の開始は
+	# AnchorIn（緑）、終了は AnchorOut（赤）、ほかは Anchor。動かない物には中間点の枠が無い。
 	for item in group:
-		var boxes := section_boxes(item.id)
-		if boxes.is_empty():
-			_dashed_outline(item.quad, ANCHOR_IN, line)
-		for box: Dictionary in boxes:
+		if item.get("quad", PackedVector2Array()).size() == 4:
+			var frame: PackedVector2Array = item.quad.duplicate()
+			frame.append(frame[0])
+			_edged_polyline(frame, STILL_LINE, line)
+		for box: Dictionary in section_boxes(item.id):
 			_dashed_outline(box.quad, box.color, line)
+	# マウスを乗せた印は一番手前に実線で描く。色は AnchorHover（半透明の白）。選んだ物の本体は AnchorSelect。
 	if _drag.is_empty() and _hover.get("part") in ["section", "body"]:
 		var outline := PackedVector2Array()
+		var color := ANCHOR_HOVER
 		if _hover.part == "body":
 			outline = _item(_hover.id).get("quad", PackedVector2Array())
+			if selected.has(_hover.id):
+				color = STILL_LINE
 		else:
 			for box: Dictionary in section_boxes(_hover.id):
 				if box.index == _hover.index:
@@ -628,7 +642,7 @@ func _draw() -> void:
 		if outline.size() == 4:
 			outline = outline.duplicate()
 			outline.append(outline[0])
-			_edged_polyline(outline, HOVER_LINE, line)
+			_edged_polyline(outline, color, line)
 	var dragged: Dictionary = _drag.get("anchor", {})
 	for item in group:
 		var points := handle_points(item.id)
@@ -773,6 +787,8 @@ func section_boxes(id: String) -> Array[Dictionary]:
 	if points.size() < 2 or points.size() != times.size():
 		return boxes
 	var now := preview_time - float(item.get("path_origin", 0.0))
+	if section_pin.get("id", "") == id and is_equal_approx(float(section_pin.playhead), preview_time):
+		now = float(section_pin.time)
 	var left := ObjectGeometry.section_index(Array(times), now, 0.5 / 60.0)
 	var order: Array[int] = []
 	for i in points.size():
@@ -791,37 +807,60 @@ func section_boxes(id: String) -> Array[Dictionary]:
 	return boxes
 
 
-# AviUtl2 2.1.21a の実機：マウスを乗せた区間の枠と物は白い実線の枠で示す。
+# マウスを乗せた印（区間の枠か物の本体）。選ぶ順番は押すときと同じ（_box_at）。
 func _outline_hover(point: Vector2) -> Dictionary:
 	var hits := hit_test(point)
-	var on_selected := false
-	for id in hits:
-		on_selected = on_selected or selected.has(id)
-	if not on_selected:
-		var box := _section_at(point, true) if not hits.is_empty() else _section_at(point)
-		if not box.is_empty():
-			return {"id": box.id, "part": "section", "index": box.index}
+	var box := _box_at(point, hits)
+	if not box.is_empty():
+		return {"id": box.id, "part": "section", "index": box.index}
 	if not hits.is_empty():
 		return {"id": hits[0], "part": "body"}
 	return {}
 
 
-# 押した所にある区間の枠。手前に描いた枠（今の区間の開始→終了→ほか）を先に見る。
-# on_line：破線の近く（4px）だけを見る。枠の中は、ほかの物の本体が無い所だけでつかむ。
-func _section_at(point: Vector2, on_line := false) -> Dictionary:
-	var group := _group()
-	var reach := 4.0 / _pixel_scale()
-	for g in range(group.size() - 1, -1, -1):
-		var boxes := section_boxes(group[g].id)
-		for b in range(boxes.size() - 1, -1, -1):
-			var quad: PackedVector2Array = boxes[b].quad
-			if not on_line and Geometry2D.is_point_in_polygon(point, quad):
-				return boxes[b]
-			if on_line:
-				for corner in quad.size():
-					var nearest := Geometry2D.get_closest_point_to_segment(point, quad[corner], quad[(corner + 1) % quad.size()])
-					if point.distance_to(nearest) <= reach:
-						return boxes[b]
+# 押した所でつかむ区間の枠（AviUtl2 2.1.21a の解析：枠も物の本体も同じ「多角形の印」として扱う）。
+# 押した所を含む印を集め、「押した所から印の重心までの距離の2乗＋重心から一番遠い角までの距離の2倍」が
+# 小さいものを選ぶ。同じ値なら番号の小さいもの（中間点の枠。本体は一番大きい番号）を選ぶ。
+# つまり、重心が押した所に近い小さな印が勝つ。本体と区間の枠が同じ所に重なるときは区間の枠が勝ち、
+# 開始と終了の枠が重なるときは開始の枠が勝つ。本体が勝ったときは空を返し、本体の操作に任せる。
+func _box_at(point: Vector2, hits: PackedStringArray) -> Dictionary:
+	var best := {}
+	var best_score := INF
+	var best_index := BODY_PICK_INDEX
+	for item in _group():
+		for box: Dictionary in section_boxes(item.id):
+			if not Geometry2D.is_point_in_polygon(point, box.quad):
+				continue
+			var score := _pick_score(point, box.quad)
+			if score < best_score - PICK_TIE or (absf(score - best_score) <= PICK_TIE and int(box.index) < best_index):
+				best = box
+				best_score = score
+				best_index = int(box.index)
+	if best.is_empty():
+		return best
+	for id in hits:
+		var quad: PackedVector2Array = _item(id).get("quad", PackedVector2Array())
+		if quad.size() == 4 and _pick_score(point, quad) < best_score - PICK_TIE:
+			return {}
+	return best
+
+
+# 印を選ぶ順番の値。重心は角の平均、大きさは重心から一番遠い角までの距離（画面の画素で測る）。
+func _pick_score(point: Vector2, quad: PackedVector2Array) -> float:
+	var scale := _pixel_scale()
+	var center := _center(quad)
+	var reach := 0.0
+	for corner in quad:
+		reach = maxf(reach, corner.distance_to(center) * scale)
+	return (point - center).length_squared() * scale * scale + reach * 2.0
+
+
+# 押した所にある区間の枠（カーソルの形だけに使う）。
+func _section_at(point: Vector2) -> Dictionary:
+	for item in _group():
+		for box: Dictionary in section_boxes(item.id):
+			if Geometry2D.is_point_in_polygon(point, box.quad):
+				return box
 	return {}
 
 
