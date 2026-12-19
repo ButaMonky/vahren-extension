@@ -7,6 +7,7 @@
 #   Shift＋ドラッグ＝吸着。囲んで選ぶ・重なりを奥へ選ぶ・端への吸着はこの作品で足した便利な所。
 #   移動の見た目と操作は 2.1.21a の画面に合わせる：区間の開始（緑）・終了（赤）・ほかの中間点（灰）の
 #   破線の枠、頂点の中空の丸、太さ2pxの軌跡と点。枠のドラッグでその中間点の X・Y を動かす。
+#   本体のドラッグはすべての中間点の X・Y に同じ量を足す（実機で確認、PR #2537 のコメント）。
 extends Control
 
 const CommonOps := preload("cutscene_common_ops.gd")
@@ -40,6 +41,7 @@ const CORNER_RADIUS := 6.5
 const PATH_LINE_WIDTH := 2.0
 const PATH_DOT_RADIUS := 3.0
 const DASH_LENGTH := 3.7
+const HOVER_LINE := Color.WHITE
 # 単独テキストの通常輪と円盤の当たりは、頂点や複数選択の寸法と共有しない。
 const SIMPLE_ROTATION_DRAW_RADIUS := 16.0
 const SIMPLE_ROTATION_HIT_RADIUS := 16.0
@@ -254,7 +256,7 @@ func _ready() -> void:
 	focus_mode = Control.FOCUS_CLICK
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
-	tooltip_text = "ドラッグで移動（区間の開始フレームなら開始の値、ほかは終了の値）。区間の枠（緑・赤・灰の破線）のドラッグでその中間点の位置。頂点で拡大。Alt＋ドラッグで拡大、頂点の Alt＋ドラッグでZ軸回転、" \
+	tooltip_text = "ドラッグで移動（軌跡ごと平行に動かす）。区間の枠（緑・赤・灰の破線）のドラッグでその中間点の位置。頂点で拡大。Alt＋ドラッグで拡大、頂点の Alt＋ドラッグでZ軸回転、" \
 		+ "Ctrl＋Alt＋ドラッグで中心座標。中央の回転アンカーで縦横の軸回転（Altで奥行きの軸）、" \
 		+ "Alt＋ダブルクリックで正面に向ける。Shift＋ドラッグで吸着。矢印で1px、Shift＋矢印で10px。" \
 		+ "\n" + OVERLAP_PICK_HINT
@@ -288,6 +290,8 @@ func _gui_input(event: InputEvent) -> void:
 			and not _rotation_is_highlighted(anchor.id)
 		_hover_viewport_point = get_global_transform_with_canvas() * event.position
 		_hover_viewport_id = get_viewport().get_instance_id()
+		if anchor.is_empty():
+			anchor = _outline_hover(event.position)
 		_set_hover(anchor)
 		if reentered:
 			queue_redraw()
@@ -369,11 +373,6 @@ func _press(event: InputEventMouseButton) -> void:
 	_drag["editing"] = false
 	if _drag.mode == "move":
 		_drag["preview_time"] = preview_time
-		# 吸着は押した時点の枠で見る（動かした後の枠に量を足すと二重になる）。
-		var moving: Array[Dictionary] = []
-		for item in group:
-			moving.append({"quad": moving_quad(item)})
-		_drag["moving"] = moving
 	queue_redraw()
 
 
@@ -437,12 +436,13 @@ func _drag_to(event: InputEventMouse) -> void:
 	_snap_lines = Vector2.INF
 	match String(_drag.mode):
 		"move":
-			# 区間の途中では終了の値（赤の枠）がマウスに付いて動くので、吸着もその枠で見る。
+			# AviUtl2 2.1.21a の実機：区間の途中でも、すべての中間点の X・Y に同じ量を足して
+			# 軌跡ごと平行に動かす（今の位置はマウスに付いて動く）。
 			if snap_enabled or snap:
-				delta = _snap_move(_drag.moving, delta)
+				delta = _snap_move(group, delta)
 			for item in group:
 				var position: Vector2 = item.position + _to_stage(item, delta)
-				changes.append({"id": item.id, "values": {"x": position.x, "y": position.y}})
+				changes.append({"id": item.id, "values": {"x": position.x, "y": position.y}, "translate": true})
 		"section":
 			var box: Dictionary = _drag.box
 			if snap_enabled or snap:
@@ -591,7 +591,7 @@ func _key(event: InputEventKey) -> void:
 	var changes: Array[Dictionary] = []
 	for item in group:
 		var position: Vector2 = item.position + direction * (10.0 if event.shift_pressed else 1.0)
-		changes.append({"id": item.id, "values": {"x": position.x, "y": position.y}})
+		changes.append({"id": item.id, "values": {"x": position.x, "y": position.y}, "translate": true})
 	edit_started.emit()
 	values_changed.emit(changes)
 	edit_finished.emit()
@@ -617,6 +617,18 @@ func _draw() -> void:
 			_dashed_outline(item.quad, ANCHOR_IN, line)
 		for box: Dictionary in boxes:
 			_dashed_outline(box.quad, box.color, line)
+	if _drag.is_empty() and _hover.get("part") in ["section", "body"]:
+		var outline := PackedVector2Array()
+		if _hover.part == "body":
+			outline = _item(_hover.id).get("quad", PackedVector2Array())
+		else:
+			for box: Dictionary in section_boxes(_hover.id):
+				if box.index == _hover.index:
+					outline = box.quad
+		if outline.size() == 4:
+			outline = outline.duplicate()
+			outline.append(outline[0])
+			_edged_polyline(outline, HOVER_LINE, line)
 	var dragged: Dictionary = _drag.get("anchor", {})
 	for item in group:
 		var points := handle_points(item.id)
@@ -779,18 +791,19 @@ func section_boxes(id: String) -> Array[Dictionary]:
 	return boxes
 
 
-# 本体のドラッグでマウスに付いて動く枠。動く物は今いる区間の開始フレームなら緑、ほかは赤の枠。
-func moving_quad(item: Dictionary) -> PackedVector2Array:
-	var times: PackedFloat64Array = item.get("path_key_times", PackedFloat64Array())
-	if times.size() < 2:
-		return item.quad
-	var now := preview_time - float(item.get("path_origin", 0.0))
-	var left := ObjectGeometry.section_index(Array(times), now, 0.5 / 60.0)
-	var index := left if now - times[left] <= 0.5 / 60.0 else left + 1
-	for box: Dictionary in section_boxes(item.id):
-		if box.index == index:
-			return box.quad
-	return item.quad
+# AviUtl2 2.1.21a の実機：マウスを乗せた区間の枠と物は白い実線の枠で示す。
+func _outline_hover(point: Vector2) -> Dictionary:
+	var hits := hit_test(point)
+	var on_selected := false
+	for id in hits:
+		on_selected = on_selected or selected.has(id)
+	if not on_selected:
+		var box := _section_at(point, true) if not hits.is_empty() else _section_at(point)
+		if not box.is_empty():
+			return {"id": box.id, "part": "section", "index": box.index}
+	if not hits.is_empty():
+		return {"id": hits[0], "part": "body"}
+	return {}
 
 
 # 押した所にある区間の枠。手前に描いた枠（今の区間の開始→終了→ほか）を先に見る。
