@@ -180,6 +180,7 @@ const Choice := preload("cutscene_choice.gd")
 const Refs := preload("cutscene_reference.gd")  # 参照式（#1563）
 const FilterObjects := preload("cutscene_filter_objects.gd")
 const FilterChain := preload("cutscene_object_filter_chain.gd")
+const AudioEffects := preload("cutscene_audio_effects.gd")
 # 描けるシーンチェンジ（AviUtl2 の名前）。
 const SCENE_CHANGES := FilterChain.SCENE_TITLES
 # シーンチェンジの始まりと物の端がこの秒数（半コマ）以内なら、同じ境目とみなす。
@@ -1250,6 +1251,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	var camera_depths := {}
 	# レイヤーに置いたフィルタ効果は、上の段で今出ている直前のメディアオブジェクトに掛ける（AviUtl2 の説明書どおり）。
 	var bands := _band_effects(shot, at, duration, clock, timing)
+	var audio_bands := _band_effects(shot, at, duration, clock, timing, true)
 	# テキストの物は、出ている間だけ立ち絵の表情を替える（後の物が勝つ）。
 	for track: Dictionary in shot.get("tracks", []):
 		if track.kind == "text":
@@ -1300,6 +1302,9 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				captures.append({"id":track.id, "pose":pose, "source":source, "track":track})
 			continue
 		Refs.apply(shot, track, pose, position, clock)
+		if kind == "audio":
+			# 音声フィルタ効果（音量フェード・音量調整・モノラル化）を音の値に重ねる。
+			AudioEffects.apply(track, pose, key_time, _key_horizon(track), audio_bands.get(track.id, []))
 		if kind in STANDARD_DRAW_KINDS:
 			# 物に付けた動きの効果（振動・〜して登場など）は、物の値を変えてから標準描画に渡す。
 			Moves.apply(kind, track, pose, key_time, _key_horizon(track), bands.get(track.id, []))
@@ -1474,13 +1479,18 @@ static func _active_composites(shot: Dictionary, at: float, duration: float, tim
 # 今の時刻で効いているレイヤーのフィルタ効果を、掛ける物の ID ごとに段の順に並べる。
 # 掛ける物は、効果の段より上で今出ている一番近いメディアオブジェクト（描く順で直前の物）。
 # 間にある別のフィルタ効果は飛ばし、同じ物に上の段から順に重ねる。効果の値は自分の帯の時刻で読む。
+# audio が真なら音の版：音声フィルタ効果を直前の音に、音声フィルタオブジェクトを上の段の音すべてに掛ける。
 static func _band_effects(shot: Dictionary, at: float, duration: float, clock: Dictionary,
-		timing: Array[Dictionary]) -> Dictionary:
+		timing: Array[Dictionary], audio := false) -> Dictionary:
+	var band_kind := FilterObjects.AUDIO_EFFECT if audio else FilterObjects.EFFECT
+	var media_kinds: Array = ["audio"] if audio else STANDARD_DRAW_KINDS
 	var media := {}
 	var bands: Array[Dictionary] = []
+	var wholes: Array[Dictionary] = []
+	var sounds: Array[Dictionary] = []
 	for track: Dictionary in shot.get("tracks", []):
 		var kind: Variant = track.get("kind")
-		if kind != FilterObjects.EFFECT and kind not in STANDARD_DRAW_KINDS:
+		if kind != band_kind and kind not in media_kinds and not (audio and kind == FilterObjects.AUDIO):
 			continue
 		if not track.get("enabled", true):
 			continue
@@ -1490,13 +1500,18 @@ static func _band_effects(shot: Dictionary, at: float, duration: float, clock: D
 		var end := float(track.end)
 		if local < start or local > end or (local == end and end < duration):
 			continue
-		if kind == FilterObjects.EFFECT:
+		if kind == band_kind:
 			if FilterObjects.valid(track):
 				bands.append({"track": track, "layer": layer, "time": local})
-		elif not media.has(layer):
-			media[layer] = track.id
+		elif kind == FilterObjects.AUDIO:
+			if FilterObjects.valid(track):
+				wholes.append({"track": track, "layer": layer, "time": local})
+		else:
+			if not media.has(layer):
+				media[layer] = track.id
+			sounds.append({"id": track.id, "layer": layer})
 	var result := {}
-	if bands.is_empty():
+	if bands.is_empty() and wholes.is_empty():
 		return result
 	bands.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.layer) < int(b.layer))
 	var layers: Array = media.keys()
@@ -1510,6 +1525,13 @@ static func _band_effects(shot: Dictionary, at: float, duration: float, clock: D
 		if target == null:
 			continue
 		result.get_or_add(target, []).append(_filter_item(entry.track, float(entry.time), clock))
+	# 音声フィルタオブジェクトは、それより上の段で鳴っている音すべて（その時点の音声バッファ）に、下の段のものほど後に掛ける。
+	wholes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.layer) < int(b.layer))
+	for entry: Dictionary in wholes:
+		var item := _filter_item(entry.track, float(entry.time), clock)
+		for sound: Dictionary in sounds:
+			if int(sound.layer) < int(entry.layer):
+				result.get_or_add(sound.id, []).append(item)
 	return result
 
 
@@ -1521,7 +1543,8 @@ static func _filter_item(band: Dictionary, local: float, clock: Dictionary) -> D
 	var properties := {}
 	for key: String in FilterObjects.defaults(band.filter_name):
 		properties[key] = pose.get(key, band.get("properties", {}).get(key))
-	return {"kind": FilterObjects.EFFECT, "enabled": true,
+	var audio: bool = band.get("kind") in [FilterObjects.AUDIO, FilterObjects.AUDIO_EFFECT]
+	return {"kind": FilterObjects.AUDIO_EFFECT if audio else FilterObjects.EFFECT, "enabled": true,
 		"filter_name": band.filter_name, "filter_options": band.filter_options, "properties": properties,
 		"at": age, "span": _key_horizon(band), "seed": hash(str(band.get("split_group", band.id))), "band": band.id}
 
