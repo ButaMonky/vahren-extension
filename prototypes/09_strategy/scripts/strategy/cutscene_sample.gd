@@ -185,6 +185,8 @@ const AudioEffects := preload("cutscene_audio_effects.gd")
 const SCENE_CHANGES := FilterChain.SCENE_TITLES
 # シーンチェンジの始まりと物の端がこの秒数（半コマ）以内なら、同じ境目とみなす。
 const SCENE_CUT_SLACK := 0.5 / 60.0
+# モーションブラーで重ねる絵の数の上限（描画面を一枚ずつ使うため）。
+const MOTION_BLUR_MAX := 16
 const KINDS := {
 	FilterObjects.IMAGE: "フィルタオブジェクト", FilterObjects.AUDIO: "音声フィルタオブジェクト",
 	FilterObjects.TRANSITION: "シーンチェンジ",
@@ -1374,6 +1376,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 					_attach_trails(shot, track, position if timed else at, frame)
 					if frame.has("trails"):
 						result["has_portrait_trails"] = true
+				if include_trails and _attach_motion_blur(shot, track, position if timed else at, frame, bands.get(track.id, [])):
+					result["has_portrait_trails"] = true
 			elif kind == "text":
 				_sample_text(track, frame, key_time, clock, position, result)
 			elif kind == PARTICLE:
@@ -2164,6 +2168,54 @@ static func _attach_trails(shot: Dictionary, track: Dictionary, at: float, frame
 			previous.append(ghost)
 	if not previous.is_empty():
 		frame.trails = previous
+
+
+# モーションブラー（AviUtl2）：少し前の時刻の物を重ねて、動いた跡をぼかす。間隔はコマ数（1秒 60 コマ）、分解能は重ねる数。
+# 残像を切ると、重ねた絵が同じ重さで混ざるように、古い物ほど濃く、今の物を薄く重ねる（下から k 番目を 1/k の濃さ）。
+# 残像を入れると、今の物はそのままで、古い物ほど薄い跡を後ろに残す。重ねた絵は残像の仕組み（frame.trails）で描く。
+static func _attach_motion_blur(shot: Dictionary, track: Dictionary, at: float, frame: Dictionary, bands: Array) -> bool:
+	var found := {}
+	var listed: Array = track.get("attached_effects", []).duplicate() if track.get("attached_effects") is Array else []
+	listed.append_array(bands)
+	for item: Variant in listed:
+		if item is Dictionary and item.get("kind") == FilterObjects.EFFECT and item.get("enabled") == true \
+				and item.get("filter_name") == "モーションブラー":
+			found = item
+	if found.is_empty():
+		return false
+	var count := clampi(int(Moves.number(found, "filter_15_02")), 1, MOTION_BLUR_MAX)
+	var span := Moves.number(found, "filter_15_01") / Moves.FPS
+	if span <= 0.0:
+		return false
+	var afterimage := bool(Moves.option(found, "残像"))
+	var ghosts := []
+	for index in range(count, 0, -1):
+		var when := at - span * float(index) / count
+		var source := _trail_source(shot, track, when)
+		if source.is_empty():
+			continue
+		var local := when - key_origin(source)
+		var pose := _track_pose(source, local)
+		Moves.apply(track.kind, source, pose, local, _key_horizon(source), bands)
+		var extra := standard_extra(track.kind, pose)
+		if extra != Transform2D.IDENTITY:
+			pose.draw_transform = extra
+		var layer := count - index + 1
+		var fade := 1.0 - float(index) / float(count + 1) if afterimage else 1.0 / float(layer)
+		var ghost := {"id": track.id, "source": source.get("source", ""), "offset": local, "pose": pose,
+			"track": source, "mask": _sample_mask(source, local), "blend": source.get("blend", "normal"),
+			"trail_key": [track.id, "motion_blur", index], "trail_fade": fade}
+		if source.has("frame"):
+			ghost.portrait_frame = source.frame.duplicate()
+		ghosts.append(ghost)
+	if ghosts.is_empty():
+		return false
+	if not afterimage:
+		frame.pose.opacity = float(frame.pose.get("opacity", 1.0)) / float(ghosts.size() + 1)
+	var previous: Array = frame.get("trails", [])
+	previous.append_array(ghosts)
+	frame.trails = previous
+	return true
 
 
 # 分割済みの帯でも、繰り返し範囲は元の帯を読み始めた位置から求める。
