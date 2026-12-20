@@ -41,6 +41,25 @@ func _run()->void:
 	marks.queue_redraw()
 	await RenderingServer.frame_post_draw
 	var img:=root.get_texture().get_image()
+
+	var tip_plus: String = marks._get_tooltip(Vector2(marks.size.x - 35.0, 10.0))
+	var tip_first: String = marks._get_tooltip(Vector2(25.0, marks.HEAD + 6.0))
+	var tip_second: String = marks._get_tooltip(Vector2(25.0, marks.HEAD + marks.LIST_ROW + 6.0))
+	var old_rows: Array = []
+	var old_list: PopupMenu = board._marker_list.get_popup()
+	for i in old_list.item_count:
+		old_rows.append({"caption":old_list.get_item_text(i), "tooltip":old_list.get_item_tooltip(i), "idx":old_list.get_item_metadata(i)})
+	var a11y_properties := {}
+	for prop: Dictionary in marks.get_property_list():
+		var n: String = String(prop.name)
+		if n.begins_with("accessibility"):
+			var v: Variant = marks.get(n)
+			if v is String or v is bool or v is int:
+				a11y_properties[n] = v
+	var old_labels_ok: bool = old_rows.size() == 2 and "［通過］" in String(old_rows[0].caption) and "［止まる・クリック待ち］" in String(old_rows[1].caption)
+	var old_tooltips_ok: bool = old_rows.size() == 2 and "通り過ぎます" in String(old_rows[0].tooltip) and "クリックを待ちます" in String(old_rows[1].tooltip)
+	var tooltips_ok: bool = tip_plus == "現在のフレームをマーク" and tip_first.is_empty() and tip_second.is_empty() and old_tooltips_ok
+	print("MARK_KIND_ACCESS ", JSON.stringify({"plus":tip_plus,"row_tips":[tip_first,tip_second],"old":old_rows,"focus_mode":marks.focus_mode,"focus":marks.has_focus(),"properties":a11y_properties,"pointer_filter":marks.mouse_filter,"tooltips_ok":tooltips_ok,"old_labels_ok":old_labels_ok}))
 	var tr:=root.get_stretch_transform()*marks.get_global_transform_with_canvas()
 	var ra:=Rect2i(Vector2i(tr*Vector2(3,marks.HEAD+2)),Vector2i(roundi(marks.size.x)-16,marks.LIST_ROW-4))
 	var rb:=Rect2i(ra.position+Vector2i(0,marks.LIST_ROW),ra.size)
@@ -62,11 +81,18 @@ func _run()->void:
 	await RenderingServer.frame_post_draw
 	var switched_img := root.get_texture().get_image()
 	var b := switched_img.get_region(ra).get_data()
+	var saved_name := String(target.name)
+	target.name = ""
+	marks.queue_redraw()
+	await RenderingServer.frame_post_draw
+	var prefix_only := root.get_texture().get_image()
+	target.name = saved_name
 	var font := preload("res://scripts/strategy/cutscene_ui_font.gd").regular()
 	var line_width: float = marks._width() - 10
 	var start_pixels := Vector2i(tr * Vector2(6, marks.HEAD + 2))
 	var row_bottom := roundi((tr * Vector2(6, marks.HEAD + marks.LIST_ROW - 2)).y)
 	var all_fit := true
+	var suffix_does_not_overwrite_prefix := false
 	var pixel_proof: Array = []
 	for tag_number in 2:
 		var tag: String = ["［通過］", "［クリック待ち］"][tag_number]
@@ -84,10 +110,13 @@ func _run()->void:
 		var ts := _white_pixels(layer, timestamp_roi)
 		var ink := _white_pixels(layer, tag_roi)
 		var closing := _white_pixels(layer, close_roi)
+		if tag_number != int(originally_stop):
+			var prefix_region := Rect2i(start_pixels,Vector2i(floori(full * tr.x.x),row_bottom-start_pixels.y))
+			suffix_does_not_overwrite_prefix = layer.get_region(prefix_region).get_data() == prefix_only.get_region(prefix_region).get_data()
 		var fits: bool = full <= line_width and ts > 0 and ink > 0 and closing > 0
 		pixel_proof.append({"prefix":prefix,"font":fs,"glyph_width":full,"available":line_width,"timestamp":ts,"tag":ink,"closing_bracket":closing,"fits":fits})
 		all_fit = all_fit and fits
-	print("MARK_KIND_PREFIX ",JSON.stringify(pixel_proof))
+	print("MARK_KIND_PREFIX ",JSON.stringify(pixel_proof), " suffix_no_overwrite=", suffix_does_not_overwrite_prefix)
 
 	if originally_stop:
 		target.kind="stop"
@@ -145,4 +174,4 @@ func _run()->void:
 	print("MARK_KIND_ASSERT ",JSON.stringify({"pixels":pixels,"select":selections_ok,"unchanged":unchanged,"waits":waits,"resumes":resumes,"passes":passes}))
 	var width_ok: bool = is_equal_approx(marks.size.x, 124.0)
 	board.free()
-	quit(int(pixels <= 0 or not selections_ok or not unchanged or not waits or not resumes or not passes or not width_ok or not all_fit))
+	quit(int(pixels <= 0 or not selections_ok or not unchanged or not waits or not resumes or not passes or not width_ok or not all_fit or not tooltips_ok or not old_labels_ok or not suffix_does_not_overwrite_prefix))
