@@ -264,6 +264,7 @@ static func legacy_stop_index(saved: Clock.State, stops: PackedFloat64Array) -> 
 
 
 func _process(delta: float) -> void:
+	_sync_legacy_voice_volume()
 	if is_instance_valid(_history) or _curtain:
 		return
 	if _shot_active:
@@ -1062,6 +1063,7 @@ func _replay_history_voice(list: ItemList) -> void:
 		var stream := load_dialogue_voice(_lines_read[selected[0]].voice)
 		if stream != null:
 			_history_voice.stream = stream
+			_sync_legacy_voice_volume()
 			_history_voice.play()
 
 
@@ -1086,7 +1088,19 @@ func _play_dialogue_voice(source: String) -> void:
 	var stream := load_dialogue_voice(source)
 	if stream != null:
 		_dialogue_voice.stream = stream
+		_sync_legacy_voice_volume()
 		_dialogue_voice.play()
+
+
+# These two legacy players bypass the Canvas mixer; authoring keeps its own preview level.
+func _sync_legacy_voice_volume() -> void:
+	if not apply_player_audio_settings:
+		return
+	var gain := clampf(float(_setting("voice_volume", 100)), 0.0, 100.0) / 100.0
+	if not is_equal_approx(_dialogue_voice.volume_linear, gain):
+		_dialogue_voice.volume_linear = gain
+	if not is_equal_approx(_history_voice.volume_linear, gain):
+		_history_voice.volume_linear = gain
 
 
 static func load_dialogue_voice(source: String) -> AudioStream:
