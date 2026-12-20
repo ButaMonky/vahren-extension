@@ -5061,6 +5061,28 @@ static func _classic_ru_laser_render_eligible(ref: String, part: Dictionary) -> 
 		or part.get("height") or part.get("ground"))
 
 
+# #2522: Mark only the six imported stone clouds, not other uses of the cloud image.
+static func _classic_stone_cloud_look_fields(ref: String, part: Dictionary) -> Dictionary:
+	if part.has("stone_cloud_owner"):
+		part = part.duplicate()
+		part.erase("stone_cloud_owner")
+	if (not is_same(part.get("center"), true)
+			or not is_same(part.get("homing"), true) or part.get("func") != "missile"
+			or part.get("w") != 48 or part.get("h") != 48 or part.get("a") != 150
+			or part.get("damage") != -3 or String(part.get("image", "")).get_file() != "m_cloud_6.png"):
+		return part
+	for element: String in ["ligh", "fire", "wate", "eart", "wind", "thun"]:
+		if ref == "hk_f_kenja_%s__mute#f_kenja_%s_nt1" % [element, element]:
+			if element == "ligh" and not is_same(part.get("vt_draw"), true):
+				return part
+			if element != "ligh" and part.has("vt_draw"):
+				return part
+			var look := part.duplicate()
+			look["stone_cloud_owner"] = "hk_kenja_" + element
+			return look
+	return part
+
+
 static func _classic_spin_look_fields(ref: String, part: Dictionary) -> Dictionary:
 	# #2233: paired imported dark-magic overlays; only the post-native appearance copy changes.
 	var spin := -30 if ref == "hk_m_dark#m_dark_nt4" else (30 if ref == "hk_m_dark#m_dark_nt4b" else 0)
@@ -5144,7 +5166,8 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 			native_fields["cutin"] = cutin_number
 		var number: int = native.add_classic_part(native_fields)
 		numbers.append(number)
-		_note_classic_look(number, _classic_misya_flash_look_fields(ref, _classic_spin_look_fields(ref, part)))
+		var look_fields := _classic_misya_flash_look_fields(ref, _classic_spin_look_fields(ref, part))
+		_note_classic_look(number, _classic_stone_cloud_look_fields(ref, look_fields))
 		if number >= 0 and _classic_ru_laser_render_eligible(ref, part):
 			classic_ru_laser_render_parts[number] = true
 		# #2229: preserve every native number, not just the first registration of a ref.

@@ -408,6 +408,8 @@ class ClassicShotLayer extends Node2D:
 			return _styles[part]
 		var fields := _part_fields(part)
 		var look := ClassicLooks.style(fields)
+		if fields.get("stone_cloud_owner") is String:
+			look["stone_cloud_owner"] = fields.stone_cloud_owner
 		if not fields.is_empty():
 			_styles[part] = look   # 欄が分かったものだけ覚える（途中保存の後など、あとで分かる番号を光の線のまま固めない）
 		return look
@@ -429,6 +431,24 @@ class ClassicShotLayer extends Node2D:
 			if skill is Dictionary and skill.get("parts") is Dictionary and skill.parts.get(piece) is Dictionary:
 				return skill.parts[piece]
 		return {}
+
+	# Apply only chip-center offset to the current shot, never reproject the owner's XY.
+	func _stone_cloud_offset(owner: int, expected_owner: String) -> Vector2:
+		var sim = view.sim
+		if sim == null or owner < 0 or owner >= sim.utype.size():
+			return Vector2.ZERO
+		var ti: int = sim.utype[owner]
+		if ti < 0 or ti >= sim.types.size() or ti >= sim.type_ids.size() or sim.type_ids[ti] != expected_owner:
+			return Vector2.ZERO
+		var chip: Dictionary = sim.types[ti].get("chip", {})
+		if (String(chip.get("image", "")).get_file() != "htn_%d.png" or chip.get("w") != 32
+				or chip.get("h") != 32 or chip.get("foot_x") != 16 or chip.get("foot_y") != 30):
+			return Vector2.ZERO
+		var draw_h: Variant = chip.get("draw_h", 0)
+		var draw_w: Variant = chip.get("draw_w", 0)
+		if draw_h != 0 or draw_w != 0:
+			return Vector2.ZERO
+		return Vector2(float(chip.w) * 0.5 - float(chip.foot_x), float(chip.h) * 0.5 - float(chip.foot_y) + BASE_LIFT)
 
 	func refresh() -> void:
 		var sim = view.sim
@@ -690,6 +710,8 @@ class ClassicShotLayer extends Node2D:
 				continue
 			var base := foot - Vector2(0.0, 0.0 if look.ground else BASE_LIFT)
 			var center := base + ClassicLooks.lift(z, movetype, drop_degree)
+			if not look.ground and look.has("stone_cloud_owner"):
+				center += _stone_cloud_offset(int(shots[k + 7]), look.stone_cloud_owner)
 			var heading := Vector2(shots[k + 3], shots[k + 4])
 			if look.wave_face:
 				heading = tracker.heading_of(i, heading)
