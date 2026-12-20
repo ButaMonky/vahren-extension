@@ -394,7 +394,14 @@ class Timeline extends Control:
 	const Hint := preload("cutscene_timeline_hint.gd")
 	const MarkerSnap := preload("cutscene_marker_snap.gd")
 	const MARKER_SNAP_PX := 8.0
-	const LABELS := 96.0
+	const LABELS_DEFAULT := 96.0
+	const LABELS_MAX := 420.0
+	const LABELS_GRIP := 7.0
+	var _labels_width := LABELS_DEFAULT
+	var LABELS: float:
+		get: return clampf(_labels_width, LABELS_DEFAULT, maxf(LABELS_DEFAULT, minf(LABELS_MAX, floorf(size.x * 0.45))))
+	var _labels_resize := false
+	var _labels_offset := 0.0
 	const ROW_BUTTONS := {1:"layer.show", 2:"layer.audio", 4:"layer.solo"}
 	const ROW_ACTION_BASE := 10
 	const MARKER_TOP := 15.0
@@ -1063,6 +1070,8 @@ class Timeline extends Control:
 
 
 	func _get_tooltip(point: Vector2) -> String:
+		if _labels_grip(point):
+			return "ドラッグで段名の列幅を変更。ダブルクリックで既定幅に戻します。"
 		var head_y := point.y - _scroll_y()
 		if head_y >= MARKER_TOP and head_y < MARKER_BOTTOM:
 			var index := _marker_at(point.x)
@@ -1716,8 +1725,49 @@ class Timeline extends Control:
 		return _layer_snap.nearest(PackedFloat64Array([at]), radius).get("time", at)
 
 
+	# 段名の見出し内だけ。時間軸や帯のドラッグ開始点を奪わない。
+	func _labels_grip(point: Vector2) -> bool:
+		var header_y := point.y - _scroll_y()
+		return workbench._display == 0 and not workbench._playing and header_y >= 2.0 and header_y < HEADER - 2.0 \
+			and point.x >= LABELS - LABELS_GRIP and point.x < LABELS
+
+
+	func _set_labels_width(value: float) -> void:
+		_labels_width = clampf(value, LABELS_DEFAULT, maxf(LABELS_DEFAULT, minf(LABELS_MAX, floorf(size.x * 0.45))))
+		clamp_view()
+		queue_redraw()
+
+
+	func _handle_labels_resize(event: InputEvent) -> bool:
+		if event is InputEventMouseMotion:
+			if _labels_resize:
+				if (event.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+					_labels_resize = false
+				else:
+					_set_labels_width(event.position.x + _labels_offset)
+					return true
+			mouse_default_cursor_shape = CURSOR_HSIZE if _labels_grip(event.position) else CURSOR_ARROW
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if _labels_resize and not event.pressed:
+				_labels_resize = false
+				mouse_default_cursor_shape = CURSOR_HSIZE if _labels_grip(event.position) else CURSOR_ARROW
+				return true
+			if event.pressed and not event.alt_pressed and not event.shift_pressed \
+					and not event.is_command_or_control_pressed() and _labels_grip(event.position):
+				if event.double_click:
+					_set_labels_width(LABELS_DEFAULT)
+				else:
+					_labels_resize = true
+					_labels_offset = LABELS - event.position.x
+				return true
+		return false
+
+
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
+			return
+		if _handle_labels_resize(event):
+			accept_event()
 			return
 		# 案内だけを消す。Escが元から届く先やドラッグの取消条件は変えない。
 		if _marker_stop_notice_at >= 0.0 and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
@@ -2255,6 +2305,11 @@ class Timeline extends Control:
 		if show_edge_time:
 			_points.draw_time(self, font)
 		_draw_marker_stop_notice(font)
+		if workbench._display == 0:
+			var divider := roundf(LABELS) - 4.0
+			draw_line(Vector2(divider, 5.0), Vector2(divider, HEADER - 5.0), Color("747474"))
+			draw_line(Vector2(divider + 2.0, 5.0), Vector2(divider + 2.0, HEADER - 5.0), Color("acacac"))
+
 		draw_set_transform(Vector2.ZERO)
 
 
