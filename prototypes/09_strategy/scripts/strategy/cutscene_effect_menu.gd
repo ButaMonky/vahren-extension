@@ -84,6 +84,14 @@ static func can_open(board: Control) -> bool:
 static func shortcut(board: Control, event: InputEventKey, window: Window) -> bool:
 	if event.get_keycode_with_modifiers() != KEY_E or event.echo or not event.pressed:
 		return false
+	# Keep the integrated timeline's click release with its active body drag.
+	var timeline = board._timeline
+	if window == board.get_window() and timeline.get_window() == window \
+			and window.gui_get_focus_owner() == timeline and timeline._band_action == timeline.BandHit.BODY \
+			and timeline._band_moved and not timeline._band_id.is_empty() \
+			and board._current().get("id", "") == timeline._band_id \
+			and board._band_selection.size() <= 1 and timeline._group_ids.size() <= 1:
+		return true
 	return open(board, window)
 
 

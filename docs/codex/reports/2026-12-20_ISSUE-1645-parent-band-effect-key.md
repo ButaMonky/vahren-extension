@@ -1,0 +1,9 @@
+# ISSUE-1645 Effect shortcut during a parent timeline body drag
+
+Scope: #1645 comment-7884325452 / #228 comment-7884325765. Original issue evidence comment-7884309358. Existing broader Draft #2373 is not modified. Product change is only the shortcut entry in cutscene_effect_menu.gd: while the integrated timeline has focus, the selected single band has actually begun a body drag, and the event's window is that timeline's author window, consume the existing effect shortcut instead of transferring pointer capture to the popup. The shortcut remains available when the drag ends. Edge resizing, a stationary press, preview guides, detached windows, selection changes and lost focus are outside the change.
+
+Windows Godot 4.7.2 Compatibility, Dummy audio, ordinary author GUI using synthetic input without taking desktop control. The unmodified base 3b2e3242 passed 40/50: all ten failures were active E/F8 body-motion cases (popup opened, left release or Escape did not reach the drag, and no single edit/Undo). The candidate preserves adjacent track, text, existing attached effects, duration, preview position and history; ordinary menu reopens and closes with Escape. Right-edge and stationary-press controls retain their earlier behavior.
+
+Fixture note: each scenario uses a new Board. The stationary press and key are consecutive events: a draw wait in between can deliver unrelated host mouse motion, which we observed change the active gesture to a moved BODY and is not a stationary-press result. No physical cursor position or detached-native window acceptance is claimed; the old #2373 hold, including its old formal test, remains independent.
+
+Candidate final Windows results: 1920x1080 50/50 (original 40/50), 1366x768 50/50, existing editor_issue_1645_effect_menus 35/35. All candidate executions exited 0.
