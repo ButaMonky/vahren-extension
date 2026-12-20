@@ -9644,11 +9644,21 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			shot.tracks = draft.tracks
 		else:
 			var keyed_growth := edge == "end" and guide[1] > float(track.end) and _can_keep_keyed_growth_form(track)
-			var reuse_inspector := _can_reuse_trim_inspector(row, track, edge == "end", keyed_growth)
+			var key_picker: OptionButton
+			if edge == "start" and guide[0] < float(track.start) and guide[1] == float(track.end) \
+					and _settings_open and _can_keep_keyed_growth_form(track):
+				var picker := _fields.find_child("StoryTextKeyList", true, false) as OptionButton
+				if picker != null and picker.is_inside_tree() and not picker.get_popup().visible \
+						and picker.selected == -1 and picker.item_count == (track.keys.x as Array).size():
+					key_picker = picker
+			var reuse_inspector := _can_reuse_trim_inspector(row, track, edge == "end", keyed_growth or key_picker != null)
+
 			_apply_single_edge(track, edge == "start", guide)
 			_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, false, not reuse_inspector)
 			if reuse_inspector:
 				_sync_reused_trim_inspector_fields(track)
+				if key_picker != null:
+					_refresh_left_growth_key_labels(track, key_picker)
 			# 施錠などで選択が返った場合は従来の確定後更新を残す。
 			inspector_already_current = not track.get("locked", false)
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
@@ -9760,6 +9770,15 @@ func _can_keep_clicked_edge_inspector(row: int, track: Dictionary) -> bool:
 	if not _band_selection.is_empty() and (_band_selection.size() != 1 or not _band_selection.has(track.id)):
 		return false
 	return _can_reuse_trim_inspector(row, track)
+
+
+# 左端を伸ばすと元のキー配列は同じまま、一覧に表示する絶対時刻だけが変わる。
+func _refresh_left_growth_key_labels(track: Dictionary, picker: OptionButton) -> void:
+	var origin := Cuts.key_origin(track)
+	var keys: Array = track.keys.x
+	for i in keys.size():
+		var key: Array = keys[i]
+		picker.set_item_text(i, _text_key_label(origin + float(key[0]), "x", _position_value_for_listing(track, "x", key[1])))
 
 
 # 帯の外から新たなキーが現れると、既存のキー一覧をそのまま使えない。
