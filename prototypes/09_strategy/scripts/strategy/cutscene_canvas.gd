@@ -2,6 +2,7 @@
 extends Control
 
 const Cuts := preload("cutscene_sample.gd")
+const ScriptControl := preload("cutscene_script_control.gd")
 const Choice := preload("cutscene_choice.gd")
 const ChoicePlay := preload("cutscene_choice_play.gd")
 const IMAGE_EXTENSIONS := ["png", "jpg", "jpeg", "webp", "bmp", "tga", "svg"]
@@ -214,6 +215,8 @@ func _exit_tree() -> void:
 
 
 func present(document: Dictionary) -> void:
+	# スクリプト制御の global（全部のスクリプトで共用の表）は、作品を出し直したときに空へ戻す。
+	ScriptControl.clear_global()
 	_drop_frame_buffer()
 	shot = Cuts.upgrade_layer_order(document)
 	_frame_timings.clear()
@@ -304,6 +307,9 @@ func set_preview_tracks(hidden: Dictionary, muted: Dictionary, solo: String) -> 
 func seek(time: float, playing := false, clock := {}) -> void:
 	var at := clampf(time, 0.0, float(shot.get("duration", 0)))
 	var rewind := at < seconds
+	# 時刻 0 に戻したとき（再生の頭）も global を空へ戻す。
+	if rewind and at <= 0.0:
+		ScriptControl.clear_global()
 	var preview := not _preview_hidden.is_empty() or not _preview_muted.is_empty() or not _preview_solo.is_empty()
 	var document := shot
 	if not _preview_hidden.is_empty():

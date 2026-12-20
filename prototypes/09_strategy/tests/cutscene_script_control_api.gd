@@ -1,11 +1,14 @@
 # スクリプト制御の「読む・計算する」関数（#2673 段階1）を確かめる試験。画面なしで ScriptControl.run / apply を呼ぶ。
 # rand・getvalue・getinfo・getoption・getpoint・interpolation・RGB/HSV・ビット演算・print・global・bit・
 # sx/sy の戻し方・頭書き（--track@ など）を調べる。
+# 段階2a：setoption・getoption の本物の値、描画リスト（draw・drawpoly・clearbuffer・copybuffer・load の記録）、
+# 見出しの値（カメラ制御の対象）、Canvas.present での global の掃除を調べる（描くことはまだしない）。
 extends SceneTree
 
 const ScriptControl := preload("res://scripts/strategy/cutscene_script_control.gd")
 const Filters := preload("res://scripts/strategy/cutscene_filter_objects.gd")
 const Motion := preload("res://scripts/strategy/cutscene_object_motion_effects.gd")
+const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 
 var passed := 0
 var failed := 0
@@ -27,6 +30,10 @@ func _run() -> void:
 	_header()
 	_manual_example()
 	_band_context()
+	_stage2a_options()
+	_stage2a_list()
+	_stage2a_limits()
+	_stage2a_global_and_heading()
 	_finish()
 
 
@@ -289,6 +296,193 @@ func _script_item(source: String) -> Dictionary:
 	Filters.initialize(item, "スクリプト制御")
 	item.filter_options["スクリプト"] = source
 	return item
+
+
+# ---- 段階2a ----
+
+# 描画リストの op の並び（"draw,poly" のように）。
+func _ops(result: Dictionary) -> String:
+	var names := []
+	for op: Dictionary in result.get("list", []):
+		names.append(str(op.op))
+	return ",".join(names)
+
+
+func _ox(source: String) -> Variant:
+	var result := _go(source)
+	if not str(result.get("problem", "x")).is_empty():
+		print("  誤り: ", source, " → ", result.get("problem"))
+		return null
+	return result
+
+
+func _stage2a_options() -> void:
+	# 1：drawtarget・blend と、何もしなければ段階1の値
+	var r := _go("obj.setoption('drawtarget','tempbuffer',100,50); obj.ox = (obj.getoption('drawtarget') == 'tempbuffer') and 1 or 0")
+	_check(int(r.get("ox", 0)) == 1, "2a setoption drawtarget → tempbuffer")
+	r = _go("obj.setoption('blend','add'); obj.ox = (obj.getoption('blend') == 'add') and 1 or 0")
+	_check(int(r.get("ox", 0)) == 1, "2a setoption blend add")
+	r = _go("obj.ox = obj.getoption('blend') + obj.getoption('billboard') + (obj.getoption('culling') and 100 or 0)"
+		+ " + (obj.getoption('drawtarget') == 'framebuffer' and 1000 or 0)")
+	_check(int(r.get("ox", 0)) == 1000, "2a 何もしなければ段階1の値（blend 0・billboard 0・culling 偽・framebuffer）")
+	r = _go("obj.setoption('billboard', 3); obj.setoption('culling', 1); obj.ox = obj.getoption('billboard') * 10 + obj.getoption('culling')")
+	_check(int(r.get("ox", 0)) == 31, "2a billboard・culling の値が読める")
+	r = _go("obj.setoption('camera_param', {x = 5}); obj.ox = obj.getoption('camera_param').x")
+	_check(int(r.get("ox", 0)) == 5, "2a camera_param の表が読める")
+	r = _go("obj.setoption('なにか', 1); obj.setoption('camera_focus', 1); obj.ox = 1")
+	_check(str(r.get("problem", "x")).is_empty(), "2a 知らない名前・camera_focus は何もしない")
+	# 次の文では既定に戻る
+	r = _go("obj.ox = obj.getoption('blend')")
+	_check(int(r.get("ox", 1)) == 0, "2a 設定は文ごとに既定へ戻る")
+	# 2：draw_state
+	r = _go("obj.setoption('draw_state', true); obj.ox = obj.getoption('draw_state') and 1 or 0")
+	_check(int(r.get("ox", 0)) == 1 and r.get("draw_state") == true, "2a draw_state が getoption と結果に出る")
+	r = _go("obj.ox = obj.getoption('draw_state') and 1 or 0")
+	_check(int(r.get("ox", 1)) == 0 and r.get("draw_state") == false, "2a 何もしなければ draw_state は偽")
+	r = _go("obj.draw(); obj.ox = obj.getoption('draw_state') and 1 or 0")
+	_check(int(r.get("ox", 0)) == 1 and r.get("draw_state") == true, "2a frm に描くと draw_state が真")
+	r = _go("obj.setoption('drawtarget','tempbuffer',10,10); obj.draw(); obj.ox = obj.getoption('draw_state') and 1 or 0")
+	_check(int(r.get("ox", 1)) == 0 and r.get("draw_state") == false, "2a tmp にだけ描いたときは draw_state は偽")
+
+
+func _stage2a_list() -> void:
+	# 3：draw 2回・clearbuffer・copybuffer・setoption(tmp)
+	var r := _go("obj.draw(1, 2, 3, 0.5, 0.25, 10, 20, 30); obj.draw()")
+	var list: Array = r.get("list", [])
+	_check(_ops(r) == "draw,draw", "2a draw 2回の op の並び: " + _ops(r))
+	if list.size() == 2:
+		_check(list[0].v == [1.0, 2.0, 3.0, 0.5, 0.25, 10.0, 20.0, 30.0] and list[1].v == [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+			"2a draw の引数と省いた値")
+		_check(list[0].to == "frm" and list[0].sampler == "clip" and list[0].blend == "none", "2a draw の描く先・サンプラー・合成の既定")
+	r = _go("obj.setoption('drawtarget','tempbuffer',100,50); obj.setoption('blend', 3); obj.setoption('sampler','loop'); obj.draw()")
+	list = r.get("list", [])
+	_check(_ops(r) == "clear,draw", "2a tmp の大きさ指定は clear の op: " + _ops(r))
+	if list.size() == 2:
+		_check(list[0].buf == "tmp" and list[0].w == 100 and list[0].h == 50, "2a clear の tmp と大きさ")
+		_check(list[1].to == "tmp" and list[1].blend == "mul" and list[1].sampler == "loop", "2a draw の to・blend（旧形式の数 3 は mul）・sampler")
+	r = _go("obj.clearbuffer('obj', 50, 40, 0xff0000); obj.copybuffer('cache:a', 'object'); obj.copybuffer('tempbuffer', 'cache:a')")
+	list = r.get("list", [])
+	_check(_ops(r) == "clear,copy,copy", "2a clearbuffer・copybuffer の op: " + _ops(r))
+	if list.size() == 3:
+		_check(list[0].buf == "obj" and list[0].w == 50 and list[0].h == 40 and list[0].color == 0xff0000, "2a clear の中身")
+		_check(list[1].dst == "cache:a" and list[1].src == "obj" and list[2].dst == "tmp" and list[2].src == "cache:a",
+			"2a copy の先と元（長い名前は短い名前に）")
+	_check(r.get("obj_changed") == true, "2a 物の画像を差し替えると obj_changed")
+	r = _go("obj.ox = 5")
+	_check(_ops(r) == "" and r.get("obj_changed") == false and r.get("effect_all") == false, "2a 何も描かない文は list が空")
+	r = _go("obj.effect(); obj.ox = 1")
+	_check(r.get("effect_all") == true, "2a obj.effect() で effect_all")
+	r = _go("local a = obj.copybuffer('foo', 'obj'); obj.ox = a and 1 or 0")
+	_check(int(r.get("ox", 1)) == 0, "2a 知らない名前の copybuffer は false")
+	r = _go("obj.load('figure', '円', 0xffffff, 80); obj.draw()")
+	list = r.get("list", [])
+	_check(_ops(r) == "load,draw" and list[0].kind == "figure" and list[0].w == 80 and list[0].img == 1 and list[1].img == 1,
+		"2a load figure と、その後の draw の画像番号")
+	r = _go("obj.copybuffer('obj', 'image:a.png')")
+	_check(_ops(r) == "load,copy" and r.list[0].kind == "image" and r.list[1].img == r.list[0].img, "2a image: は load の op を先に出す")
+	# drawpoly の4つの形
+	r = _go("obj.drawpoly(-50,-50,0, 50,-50,0, 50,50,0, -50,50,0)")
+	list = r.get("list", [])
+	_check(list.size() == 1 and list[0].form == 1 and list[0].n == 4 and list[0].data.size() == 20 and list[0].uv_unit == "pixel",
+		"2a drawpoly 形1（引数で1枚、UV 省略）")
+	r = _go("obj.drawpoly(0,0,0, 1,0,0, 1,1,0, 0,1,0, 0,0, 9,0, 9,9, 0,9, 0.5)")
+	list = r.get("list", [])
+	_check(list.size() == 1 and absf(float(list[0].alpha) - 0.5) < 1e-9 and list[0].data[3] == 0.0 and list[0].data[8] == 9.0,
+		"2a drawpoly 形1（UV と透明度つき）")
+	var row20 := "{" + ",".join(range(20).map(func(i: int) -> String: return str(i))) + "}"
+	r = _go("obj.drawpoly({" + row20 + "," + row20 + "}, 0.5)")
+	list = r.get("list", [])
+	_check(list.size() == 1 and list[0].form == 2 and list[0].n == 4 and list[0].count == 2 and list[0].stride == 5
+			and list[0].data.size() == 40 and not list[0].color, "2a drawpoly 形2（四角形の表・20個）")
+	var row28 := "{" + ",".join(range(28).map(func(i: int) -> String: return str(i))) + "}"
+	r = _go("obj.drawpoly({" + row28 + "})")
+	list = r.get("list", [])
+	_check(list.size() == 1 and list[0].form == 2 and list[0].color and list[0].stride == 7, "2a drawpoly 四角形の表・28個は色つき")
+	var row32 := "{" + ",".join(range(32).map(func(i: int) -> String: return str(i))) + "}"
+	r = _go("obj.drawpoly({" + row32 + "})")
+	list = r.get("list", [])
+	_check(list.size() == 1 and list[0].normal and list[0].stride == 8, "2a drawpoly 四角形の表・32個は法線つき")
+	var row40 := "{" + ",".join(range(40).map(func(i: int) -> String: return str(i))) + "}"
+	r = _go("obj.drawpoly({" + row40 + "})")
+	list = r.get("list", [])
+	_check(list.size() == 1 and list[0].color and list[0].normal and list[0].stride == 10, "2a drawpoly 四角形の表・40個は色と法線")
+	var vertices := "{0,0,0,0,0},{1,0,0,1,0},{1,1,0,1,1},{0,1,0,0,1},{9,9,0,0,0}"
+	r = _go("obj.drawpoly({" + vertices + "})")
+	list = r.get("list", [])
+	_check(list.size() == 1 and list[0].form == 3 and list[0].n == 4 and list[0].count == 1 and list[0].data.size() == 20 and list[0].uv_unit == "unit",
+		"2a drawpoly 形3（頂点の表）：割り切れない余りは捨てる")
+	r = _go("obj.drawpoly({" + vertices + "}, 3, 0.25)")
+	list = r.get("list", [])
+	_check(list.size() == 1 and list[0].n == 3 and list[0].count == 1 and list[0].data.size() == 15 and absf(float(list[0].alpha) - 0.25) < 1e-9,
+		"2a drawpoly 形3：三角形（頂点数 3）と透明度。余りは捨てる")
+	var colored := "{0,0,0,1,0,0,1},{1,0,0,1,0,0,1},{1,1,0,1,0,0,1},{0,1,0,1,0,0,1}"
+	r = _go("obj.drawpoly({" + colored + "})")
+	list = r.get("list", [])
+	_check(list.size() == 1 and list[0].form == 3 and list[0].color and list[0].stride == 7 and list[0].data.size() == 28, "2a drawpoly 色つきの頂点（7個）")
+	# 混ざった形は最初の形だけ
+	r = _go("obj.drawpoly({{0,0,0,0,0},{1,2,3},{1,0,0,1,0},{1,1,0,1,1},{0,1,0,0,1}})")
+	list = r.get("list", [])
+	_check(list.size() == 1 and list[0].count == 1 and list[0].data.size() == 20, "2a 混ざった形は最初の形だけ使う")
+	r = _go("obj.drawpoly({{1,2,3}})")
+	_check(_ops(r) == "" and str(r.get("problem", "x")).is_empty(), "2a 知らない形は捨てて誤りにしない")
+
+
+func _stage2a_limits() -> void:
+	# 4：上限
+	var r := _go("for i = 1, 5000 do obj.draw() end")
+	_check(str(r.get("problem", "x")).is_empty() and r.get("list", []).size() == 4096, "2a draw 5000 回で 4096 個（誤りにならない）: %s" % r.get("problem"))
+	r = _go("local q = {" + ",".join(range(20).map(func(i: int) -> String: return str(i))) + "}\nlocal t = {}\nfor i = 1, 20000 do t[i] = q end\nobj.drawpoly(t)")
+	var list: Array = r.get("list", [])
+	_check(str(r.get("problem", "x")).is_empty() and list.size() == 1 and list[0].count == 16384,
+		"2a 四角形 20000 個で 16384 個（誤りにならない）: %s" % r.get("problem"))
+	r = _go("obj.ox = 1")
+	_check(str(r.get("problem", "x")).is_empty(), "2a 上限のあとも次の文は動く")
+	# cache の名前は 16 個まで
+	r = _go("local n = 0\nfor i = 1, 20 do if obj.copybuffer('cache:' .. i, 'obj') then n = n + 1 end end\nobj.ox = n")
+	_check(int(r.get("ox", 0)) == 16, "2a cache の名前は 16 個まで")
+	# 5：呼んだ時の値と最後の値の差
+	r = _go("obj.ox=-300; obj.draw(); obj.ox=300; obj.draw()")
+	list = r.get("list", [])
+	_check(list.size() == 2 and absf(float(list[0].d.ox) + 600.0) < 1e-9 and absf(float(list[1].d.ox)) < 1e-9,
+		"2a 呼んだ時の値との差 d.ox（-600 と 0）")
+	r = _go("obj.zoom = 0.5; obj.draw(); obj.zoom = 2; obj.alpha = 0.5; obj.draw()")
+	list = r.get("list", [])
+	_check(list.size() == 2 and absf(float(list[0].d.zoom) - 0.25) < 1e-9 and absf(float(list[1].d.zoom) - 1.0) < 1e-9
+			and absf(float(list[0].d.alpha) - 2.0) < 1e-9, "2a zoom・alpha は比")
+	# 命令数の上限は今までどおり働く（pcall でも逃げられない）
+	r = _go("repeat pcall(function() obj.draw(); while true do end end) until false")
+	_check(not str(r.get("problem", "")).is_empty(), "2a 描く命令のあとでも命令数の上限で止まる")
+	# 呼び出し元（apply）の写しの段は今までどおり
+	var item := _script_item("obj.draw(100, 0)")
+	var pose := {"x": 960.0, "y": 540.0, "scale": 1.0, "aspect": 0.0, "opacity": 1.0}
+	var extra: Array = ScriptControl.apply(item, pose, 1.0, 4.0, 7)
+	_check(extra.size() == 1 and extra[0].has("copy_places"), "2a apply は今の写しの段のまま")
+
+
+func _stage2a_global_and_heading() -> void:
+	# 6：Canvas.present で global を空にする
+	_go("global.a = 1")
+	var kept := _go("obj.ox = (global.a == '1') and 1 or 0")
+	_check(int(kept.get("ox", 0)) == 1, "2a global が次の文に残る（前提）")
+	var canvas := Canvas.new()
+	canvas.present({"duration": 1.0, "tracks": []})
+	var cleared := _go("obj.ox = (global.a == nil) and 1 or 0")
+	_check(int(cleared.get("ox", 0)) == 1, "2a Canvas.present のあと global.a は nil")
+	canvas.free()
+	# 7：帯の見出しの「カメラ制御の対象」
+	var script := _script_item("obj.ox = (obj.getoption('enable_camera') and 1 or 0) + (obj.getoption('clipping_upper_object') and 10 or 0)")
+	var pose := {"x": 0.0, "y": 0.0, "scale": 1.0, "aspect": 0.0, "opacity": 1.0}
+	var track := {"id": "t", "start": 0.0, "end": 2.0, "layer": 0, "attached_effects": [script], "heading": {"camera": false}}
+	Motion.apply("image", track, pose, 0.5, 2.0)
+	_check(_near(float(pose.x), 0.0), "2a カメラ制御の対象を切った帯で enable_camera は偽 x=%s" % pose.x)
+	pose = {"x": 0.0, "y": 0.0, "scale": 1.0, "aspect": 0.0, "opacity": 1.0}
+	track.erase("heading")
+	Motion.apply("image", track, pose, 0.5, 2.0)
+	_check(_near(float(pose.x), 1.0), "2a 既定の帯で enable_camera は真 x=%s" % pose.x)
+	pose = {"x": 0.0, "y": 0.0, "scale": 1.0, "aspect": 0.0, "opacity": 1.0}
+	track["heading"] = {"upper": true}
+	Motion.apply("image", track, pose, 0.5, 2.0)
+	_check(_near(float(pose.x), 11.0), "2a 上のオブジェクトでクリッピングが入った帯で clipping_upper_object は真 x=%s" % pose.x)
 
 
 func _check(ok: bool, label: String) -> bool:

@@ -6,7 +6,8 @@
 # 文の頭の --track@ などの頭書きは、既定値だけを Lua の変数に入れる（つまみにするのは段階5）。
 # obj.effect（フィルタ効果を掛ける）と obj.draw（物の写しを描く）は、物のフィルタ効果の並びに段を足す。
 # どの種類の物も同じ物の出力（cutscene_canvas.gd）でその並びを通すので、画像・テキスト・背景などすべてに効く（#2443）。
-# ほかの絵を描き替える命令（obj.load・obj.drawpoly・画素の読み書きなど）はまだ何もしない。
+# 設定（obj.setoption・getoption）と、描く命令（draw・drawpoly・load・copybuffer・clearbuffer）の記録（描画リスト）までは
+# 作ってあるが、実際に描くのはまだ obj.draw の写しだけ（#2673 段階2a）。画素の読み書きなどはまだ何もしない。
 # 文の誤りや命令の数の上限で止まったときは、何も変えない。
 extends RefCounted
 
@@ -341,12 +342,25 @@ function run_script_control(id, values)
     if not chunk then return {problem = "スクリプト制御の文が登録されていません"} end
     logs = {}
     local started = cpu_clock()
-    local o = {}
+    -- obj は代理の表。位置・拡大・回転・中心・不透明度の11個の値は裏の表 t に持ち、書き換えたとき dirty を立てる。
+    -- 描く命令（obj.draw）が「呼んだ時の値」を安く覚えるため（値が変わった時だけ写しを取る）。
+    local t = {}
+    local dirty = true
+    local transform_keys = {ox = true, oy = true, oz = true, rx = true, ry = true, rz = true,
+        cx = true, cy = true, cz = true, zoom = true, alpha = true}
+    local o = setmetatable({}, {
+        __index = function(_, key) return t[key] end,
+        __newindex = function(self, key, value)
+            if transform_keys[key] then t[key] = value; dirty = true else rawset(self, key, value) end
+        end,
+        __metatable = false})
     for key, value in pairs(values) do o[key] = value end
     -- Godot 側が渡した内部の値は、文から見える obj には出さない。
     local vars, track_vars, filters = o.vars or {}, o.track_vars or {}, o.filters or {}
     local clock_now, frame_max, layer_max = number_of(o.clock), o.frame_max, o.layer_max
+    local option_values = o.option_values or {}
     o.vars, o.track_vars, o.filters, o.clock, o.frame_max, o.layer_max = nil, nil, nil, nil, nil, nil
+    o.option_values = nil
     state.time, state.totaltime = number_of(o.time), number_of(o.totaltime)
     o.ox, o.oy, o.oz, o.rx, o.ry, o.rz = 0, 0, 0, 0, 0, 0
     o.zoom, o.alpha, o.cx, o.cy, o.cz = 1, 1, 0, 0, 0
@@ -438,23 +452,135 @@ function run_script_control(id, values)
         return nil
     end
 
-    -- obj.getoption：段階2で本物の値に替える。今は決まった既定値を返す。
-    function o.getoption(name)
-        if name == "track_mode" or name == "camera_mode" or name == "blend" or name == "billboard" then return 0 end
-        if name == "section_num" then return 1 end
-        if name == "script_name" then return "" end
-        if name == "drawtarget" then return "framebuffer" end
-        if name == "camera_param" then
-            return {x = 0, y = 0, z = -1000, tx = 0, ty = 0, tz = 0, ux = 0, uy = 1, uz = 0, rx = 0, ry = 0, rz = 0, d = 1000}
-        end
-        if name == "gui" or name == "multi_object" or name == "culling" or name == "draw_state"
-                or name == "enable_group" or name == "enable_camera" or name == "clipping_object"
-                or name == "clipping_upper_object" then
-            return false
-        end
+    -- ---- 設定（setoption）と描画リストの記録 ----
+    -- 設定は1回の文の中だけ覚える（文ごとに既定へ戻る）。Lua は絵を作らず、描く命令を list に順に並べるだけ。
+    local opts = {}
+    local list, n_entries, n_draws = {}, 0, 0
+    local obj_changed, effect_all, drew_frm, scanned = false, false, false, 0
+    local cur_img, img_count = 0, 0
+    local target = "frm"
+    local tmp_exists = false
+    local cache_names, cache_count = {}, 0
+    local cfg
+    local ENTRY_LIMIT, DRAW_CAP = 32768, 4096
+    local quads_left, tris_left = 16384, 32768
+    local blend_names = {[0] = "none", "add", "sub", "mul", "screen", "overlay", "light", "dark", "brightness",
+        "chroma", "shadow", "light_dark", "diff"}
+    local long_names = {object = "obj", obj = "obj", tempbuffer = "tmp", tmp = "tmp", framebuffer = "frm", frm = "frm"}
+
+    local function blend_name(v)
+        if type(v) == "number" then return blend_names[floor(v)] or "none" end
+        if type(v) == "string" then return string.lower(v) end
+        return "none"
+    end
+
+    local function truthy(v)
+        if type(v) == "number" then return v ~= 0 end
+        return v and true or false
+    end
+
+    -- 描く時の設定を1つの表にまとめる（変わるまで同じ表を使い回す）。
+    local function refresh()
+        cfg = {to = target, img = cur_img, blend = blend_name(opts.blend), billboard = opts.billboard or 0,
+            culling = truthy(opts.culling)}
+        if opts.sampler ~= nil then cfg.sampler = string.lower(tostring(opts.sampler)) end
+    end
+    refresh()
+
+    -- バッファの名前を "obj"・"tmp"・"frm"・"cache:名前"（と "image:ファイル"）にそろえる。違えば nil。
+    local function buffer_name(name, allow_image)
+        if type(name) ~= "string" then return nil end
+        local plain = long_names[string.lower(name)]
+        if plain then return plain end
+        local head, rest = string.match(name, "^(%a+):(.+)$")
+        head = head and string.lower(head)
+        if head == "cache" then return "cache:" .. rest end
+        if allow_image and head == "image" then return "image:" .. rest end
         return nil
     end
 
+    local function add_entry(entry)
+        if n_entries >= ENTRY_LIMIT then return false end
+        n_entries = n_entries + 1
+        list[n_entries] = entry
+        return true
+    end
+
+    -- 文字・数・真偽だけを残した引数の写し（描画リストに入れる）。
+    local function plain_args(...)
+        local out = {}
+        for i = 1, select("#", ...) do
+            local v = (select(i, ...))
+            local kind = type(v)
+            if kind == "number" or kind == "string" or kind == "boolean" then out[i] = v else out[i] = "" end
+        end
+        return out
+    end
+
+    -- 名前つきバッファが使えるか（cache は 16 個まで）。
+    local function usable(name)
+        local cache = string.match(name, "^cache:(.+)$")
+        if cache == nil then return true end
+        if cache_names[cache] then return true end
+        if cache_count >= 16 then return false end
+        cache_names[cache] = true
+        cache_count = cache_count + 1
+        return true
+    end
+
+    function o.setoption(name, a, b, c)
+        name = tostring(name)
+        if name == "drawtarget" then
+            local plain = type(a) == "string" and long_names[string.lower(a)] or nil
+            if plain == "frm" then
+                target = "frm"
+            elseif plain == "tmp" then
+                target = "tmp"
+                if a ~= nil and type(b) == "number" and type(c) == "number" then
+                    tmp_exists = true
+                    add_entry({op = "clear", buf = "tmp", w = clamp(floor(b), 1, 4096), h = clamp(floor(c), 1, 4096)})
+                end
+            end
+            refresh()
+        elseif name == "blend" or name == "culling" or name == "billboard" or name == "sampler" or name == "focus_mode" then
+            opts[name] = a
+            refresh()
+        elseif name == "draw_state" then
+            opts.draw_state = truthy(a)
+        elseif name == "camera_param" then
+            if type(a) == "table" then opts.camera_param = a end
+        end
+        -- camera_focus と知らない名前は何もしない。
+    end
+
+    function o.getoption(name)
+        if name == "drawtarget" then return target == "tmp" and "tempbuffer" or "framebuffer" end
+        if name == "blend" then return opts.blend or 0 end
+        if name == "billboard" then return opts.billboard or 0 end
+        if name == "culling" then return opts.culling or false end
+        if name == "sampler" then return opts.sampler end
+        if name == "focus_mode" then return opts.focus_mode end
+        if name == "draw_state" then
+            -- frm に描く命令がすでにあれば真（まだ調べていない分だけ数える）。
+            while not drew_frm and scanned < n_entries do
+                scanned = scanned + 1
+                local e = list[scanned]
+                if (e[1] == "d" or e[1] == "p") and e[2].to == "frm" then drew_frm = true end
+            end
+            return opts.draw_state or drew_frm
+        end
+        if name == "multi_object" then return false end
+        if name == "enable_camera" or name == "clipping_upper_object" then return option_values[name] == true end
+        if name == "camera_param" then
+            return opts.camera_param or
+                {x = 0, y = 0, z = -1000, tx = 0, ty = 0, tz = 0, ux = 0, uy = 1, uz = 0, rx = 0, ry = 0, rz = 0, d = 1000}
+        end
+        if name == "track_mode" or name == "camera_mode" then return 0 end
+        if name == "section_num" then return 1 end
+        if name == "script_name" then return "" end
+        if name == "gui" or name == "enable_group" or name == "clipping_object" then return false end
+        return nil
+    end
     -- obj.getpoint：トラックバー移動用。区間は1つだけとして答える。
     function o.getpoint(target, sub)
         if type(target) == "number" then return 0 end
@@ -477,25 +603,181 @@ function run_script_control(id, values)
     o.interpolation = interpolation
     function o.data() return nil, 0 end
 
-    -- obj.effect("ぼかし", "範囲", 10, ...)：名前と、項目名と値の組を覚える。名前を省いた呼び出しは何もしない。
-    local effects, draws = {}, {}
+    -- obj.effect("ぼかし", "範囲", 10, ...)：名前と、項目名と値の組を覚える。名前を省いた呼び出しは「後の効果を前へ移す」印。
+    local effects = {}
     function o.effect(name, ...)
-        if name == nil or #effects >= 16 then return end
+        if name == nil then effect_all = true; return end
+        if #effects >= 16 then return end
         local call = {tostring(name)}
         local args = table.pack(...)
         for i = 1, args.n do call[#call + 1] = args[i] end
         effects[#effects + 1] = call
+        add_entry({op = "effect", name = tostring(name), args = plain_args(...)})
     end
-    -- obj.draw(ox, oy, oz, zoom, alpha, rx, ry, rz)：その時の物の絵の写しを、ずらして描く。
-    function o.draw(ox, oy, oz, zoom, alpha, rx, ry, rz)
-        if #draws >= 256 then return end
-        draws[#draws + 1] = {tonumber(ox) or 0, tonumber(oy) or 0, tonumber(oz) or 0, tonumber(zoom) or 1,
-            tonumber(alpha) or 1, tonumber(rx) or 0, tonumber(ry) or 0, tonumber(rz) or 0}
+
+    -- obj.draw(ox, oy, oz, zoom, alpha, rx, ry, rz)：描く命令を1つ記録する（命令数を節約するため引数はそのまま入れる）。
+    -- 呼んだ時の obj の値は、値が変わった時だけ写しを取って使い回す。
+    local snap
+    function o.draw(...)
+        if n_draws >= DRAW_CAP then return end
+        n_draws = n_draws + 1
+        n_entries = n_entries + 1
+        if dirty then
+            snap = {number_of(t.ox), number_of(t.oy), number_of(t.oz), number_of(t.rx), number_of(t.ry), number_of(t.rz),
+                number_of(t.cx), number_of(t.cy), number_of(t.cz), number_of(t.zoom, 1), number_of(t.alpha, 1)}
+            dirty = false
+        end
+        list[n_entries] = {"d", cfg, snap, ...}
     end
-    -- まだ何もしない命令（段階2・5で本物にする）。
-    for _, name in ipairs({"drawpoly", "load", "setoption", "copybuffer", "setfont",
-            "pixeloption", "getpixel", "putpixel", "copypixel", "getpixeldata", "putpixeldata", "setanchor",
-            "getaudio", "clearbuffer", "filter"}) do
+
+    -- obj.drawpoly：表の形は引数で見分ける。数が多い表は先頭だけ切り出し、細かい検査は Godot 側でする。
+    function o.drawpoly(first, ...)
+        if n_entries >= ENTRY_LIMIT then return end
+        local entry
+        if type(first) == "table" then
+            local rows = #first
+            if rows == 0 then return end
+            local head = first[1]
+            local size = type(head) == "table" and #head or 0
+            local keep, corners, over = 0, 4, false
+            if size == 20 or size == 32 or size == 28 or size == 40 then
+                keep = rows
+                if keep > quads_left then keep = quads_left; over = true end
+                quads_left = quads_left - keep
+            elseif size == 5 or size == 8 or size == 7 or size == 10 then
+                corners = (...) == 3 and 3 or 4
+                keep = rows // corners
+                if corners == 3 then
+                    if keep > tris_left then keep = tris_left; over = true end
+                    tris_left = tris_left - keep
+                else
+                    if keep > quads_left then keep = quads_left; over = true end
+                    quads_left = quads_left - keep
+                end
+                keep = keep * corners
+            else
+                return
+            end
+            if keep <= 0 then return end
+            -- 上限を超えた分だけ切り落とす（形の混ざりの検査は Godot 側で、先頭から数えて行う）。
+            local rows_kept = first
+            if over then rows_kept = table.move(first, 1, keep, 1, {}) end
+            entry = {"p", cfg, rows_kept, number_of(o.w), number_of(o.h), ...}
+        else
+            if quads_left <= 0 then return end
+            quads_left = quads_left - 1
+            entry = {"p", cfg, false, number_of(o.w), number_of(o.h), first, ...}
+        end
+        n_entries = n_entries + 1
+        list[n_entries] = entry
+    end
+
+    -- 物の画像を差し替えたことを記録する（新しい画像番号を付ける）。
+    local function replace_image()
+        img_count = img_count + 1
+        cur_img = img_count
+        obj_changed = true
+        refresh()
+        return cur_img
+    end
+
+    local load_kinds = {figure = "figure", image = "image", text = "text", ["text.layout"] = "text.layout",
+        textlayout = "text.layout", movie = "movie", ["movie.frame"] = "movie.frame", ["movie.info"] = "movie.info",
+        layer = "layer", before = "before", tempbuffer = "tempbuffer", framebuffer = "framebuffer"}
+    local image_ext = {png = true, jpg = true, jpeg = true, webp = true, bmp = true, tga = true, svg = true}
+    local movie_ext = {mp4 = true, webm = true, avi = true, mov = true, mkv = true, json = true}
+
+    -- obj.load：種類を省いたときは最初の引数の形から推す。2a では描かず、記録だけ（大きさを測るのは 2e 以降）。
+    function o.load(first, ...)
+        local kind = type(first) == "string" and load_kinds[string.lower(first)] or nil
+        local args
+        if kind then
+            args = plain_args(...)
+        else
+            args = plain_args(first, ...)
+            if type(first) == "number" then
+                kind = "layer"
+            else
+                local ext = string.match(tostring(first), "%.(%w+)$")
+                ext = ext and string.lower(ext)
+                if ext and image_ext[ext] then kind = "image"
+                elseif ext and movie_ext[ext] then kind = "movie"
+                else kind = "text" end
+            end
+        end
+        -- 絵を作らず測るだけの種類。2a では測れないので 0 を返す。
+        if kind == "text.layout" then return 0, 0 end
+        if kind == "movie.frame" or kind == "movie.info" then return 0 end
+        if kind == "movie" then return 0 end
+        if kind == "tempbuffer" and not tmp_exists then return false end
+        if n_entries >= ENTRY_LIMIT then return false end
+        local id = replace_image()
+        local w, h = 0, 0
+        if kind == "figure" then
+            local size = clamp(args[3] or 100, 1, 4096)
+            local aspect = clamp(args[6] or 0, -100, 100)
+            w = size * (1 - (aspect > 0 and aspect or 0) / 100)
+            h = size * (1 + (aspect < 0 and aspect or 0) / 100)
+            w, h = floor(w + 0.5), floor(h + 0.5)
+            if w < 1 then w = 1 end
+            if h < 1 then h = 1 end
+            o.w, o.h = w, h
+        end
+        o.cx, o.cy = 0, 0
+        add_entry({op = "load", img = id, kind = kind, w = w, h = h, args = args})
+        return true
+    end
+
+    -- obj.copybuffer(先, 元)：描かずに、先の絵を元の絵に向けるという記録だけ。
+    function o.copybuffer(dst, src)
+        dst, src = buffer_name(dst), buffer_name(src, true)
+        if dst == nil or src == nil or n_entries >= ENTRY_LIMIT then return false end
+        if not usable(dst) or not usable(src) then return false end
+        local entry = {op = "copy", dst = dst, src = src}
+        if string.sub(src, 1, 6) == "image:" then
+            -- 画像は先に読み込みの命令を出し、その番号を使う。
+            img_count = img_count + 1
+            local id = img_count
+            add_entry({op = "load", img = id, kind = "image", w = 0, h = 0, args = {string.sub(src, 7)}})
+            entry.img = id
+            if dst == "obj" then
+                cur_img, obj_changed = id, true
+                refresh()
+            end
+        elseif dst == "obj" then
+            entry.img = replace_image()
+        end
+        if dst == "tmp" then tmp_exists = true end
+        add_entry(entry)
+        return true
+    end
+
+    -- obj.clearbuffer(先[, 色])・(先, 幅, 高さ[, 色])：色を省くと透明。
+    function o.clearbuffer(dst, a, b, c)
+        dst = buffer_name(dst)
+        if dst == nil or string.sub(dst, 1, 6) == "image:" or n_entries >= ENTRY_LIMIT or not usable(dst) then return false end
+        local entry = {op = "clear", buf = dst}
+        local color = a
+        if type(a) == "number" and type(b) == "number" then
+            color = c
+            if dst ~= "frm" then
+                entry.w, entry.h = clamp(floor(a), 1, 4096), clamp(floor(b), 1, 4096)
+            end
+        end
+        if type(color) == "number" then entry.color = floor(color) & 0xffffff end
+        if dst == "obj" then
+            entry.img = replace_image()
+            if entry.w then o.w, o.h = entry.w, entry.h end
+        elseif dst == "tmp" then
+            tmp_exists = true
+        end
+        add_entry(entry)
+        return true
+    end
+
+    -- まだ何もしない命令（段階2の後の小段・段階3以降で本物にする）。
+    for _, name in ipairs({"setfont", "pixeloption", "getpixel", "putpixel", "copypixel", "getpixeldata",
+            "putpixeldata", "setanchor", "getaudio", "filter"}) do
         o[name] = noop
     end
 
@@ -507,11 +789,13 @@ function run_script_control(id, values)
     end
     set_environment(chunk, 1, environment)
     over_limit = false
-    limit(function() over_limit = true; error(LIMIT_MESSAGE, 0) end, "", 100000)
+    -- 命令数の上限。段階1の 100000 では、draw を 4096 回（記録の上限）呼ぶ文が収まらないので 300000 にした（#2673 2a）。
+    limit(function() over_limit = true; error(LIMIT_MESSAGE, 0) end, "", 300000)
     local ok, reason = pcall(chunk)
     limit()
     if not ok then return {problem = tostring(reason), logs = logs} end
-    local result = {problem = "", effects = effects, draws = draws, logs = logs}
+    local result = {problem = "", effects = effects, list = list, logs = logs, obj_changed = obj_changed,
+        effect_all = effect_all, option_draw_state = opts.draw_state and true or false, drew_frm = drew_frm}
     for _, name in ipairs({"ox", "oy", "oz", "rx", "ry", "rz", "zoom", "alpha", "cx", "cy", "cz", "sx", "sy"}) do
         local value = tonumber(o[name])
         if value == nil or value ~= value or value == huge or value == -huge then
@@ -639,6 +923,186 @@ static func draw_item(calls: Array, scale: float) -> Dictionary:
 		"copy_places": places}
 
 
+# ---- 描画リスト（Lua が記録した描く命令の並び）を、Godot で扱いやすい形に整える（#2673 段階2a） ----
+# Lua は絵を作らず、命令を並べて返すだけ。ここでは数の検査・形の見分け・呼んだ時の値の差の計算をする。
+# 結果に入れるもの：list＝命令の並び（op は load・clear・copy・draw・poly・effect）、draw_state（frm に描いた
+# か setoption で真にしたか）、obj_changed（物の画像を差し替えたか）、effect_all（obj.effect() を引数なしで呼んだか）、
+# blend（最後に使った合成モード）、draws（今の「写し」の段が使う、frm に描く draw の8つの値の並び）。
+const DRAW_NUMBER_KEYS := ["ox", "oy", "oz", "rx", "ry", "rz", "cx", "cy", "cz", "zoom", "alpha"]
+const DRAW_COPY_LIMIT := 256
+# drawpoly の1頂点あたりの数 → [色つきか, 法線つきか]。
+const POLY_STRIDES := {5: [false, false], 8: [false, true], 7: [true, false], 10: [true, true]}
+
+
+static func _finish_list(result: Dictionary) -> void:
+	var ops := []
+	var blend := "none"
+	var copies := []
+	var drew := false
+	for entry: Variant in _list(result.get("list", [])):
+		var op: Dictionary = {}
+		if entry is Dictionary and entry.has("op"):
+			op = _plain_op(entry)
+		else:
+			var code: Variant = _at(entry, 1)
+			if code == "d":
+				op = _draw_op(entry, result)
+			elif code == "p":
+				op = _poly_op(entry)
+		if op.is_empty():
+			continue
+		ops.append(op)
+		var kind := str(op.op)
+		if (kind == "draw" or kind == "poly") and op.to == "frm":
+			blend = str(op.blend)
+			drew = true
+			if kind == "draw" and copies.size() < DRAW_COPY_LIMIT:
+				copies.append(op.v)
+	result["list"] = ops
+	result["draws"] = copies
+	result["draw_state"] = bool(result.get("option_draw_state", false)) or drew
+	result["obj_changed"] = bool(result.get("obj_changed", false))
+	result["effect_all"] = bool(result.get("effect_all", false))
+	result["blend"] = blend
+
+
+# 配列か「1 からの番号を鍵にした辞書」の、i 番目（1 から）。無ければ null。
+static func _at(value: Variant, i: int) -> Variant:
+	if value is Array:
+		return value[i - 1] if i >= 1 and i <= value.size() else null
+	if value is Dictionary:
+		return value.get(i, value.get(float(i)))
+	return null
+
+
+# 数なら float、数に読める文字ならそれ、それ以外は既定値。
+static func _num(value: Variant, fallback: float) -> float:
+	if value is float or value is int:
+		return float(value)
+	if value is String and value.is_valid_float():
+		return value.to_float()
+	return fallback
+
+
+# load・clear・copy・effect のように、名前つきの表で来た命令を、型をそろえて写す。
+static func _plain_op(entry: Dictionary) -> Dictionary:
+	var op := {}
+	for key: Variant in entry:
+		op[str(key)] = entry[key]
+	var kind := str(op.get("op"))
+	if kind == "load" or kind == "effect":
+		op["args"] = _list(op.get("args", []))
+	for key: String in ["w", "h", "img", "color"]:
+		if op.has(key):
+			op[key] = int(_num(op[key], 0.0))
+	return op
+
+
+# 描く設定の表 cfg から、命令に共通の項目を作る。
+static func _common(cfg: Variant, default_sampler: String) -> Dictionary:
+	var c: Dictionary = cfg if cfg is Dictionary else {}
+	return {"to": str(c.get("to", "frm")), "img": int(_num(c.get("img"), 0.0)), "blend": str(c.get("blend", "none")),
+		"sampler": str(c.get("sampler", default_sampler)), "billboard": int(_num(c.get("billboard"), 0.0)),
+		"culling": bool(c.get("culling", false))}
+
+
+# draw の命令：v＝[ox, oy, oz, zoom, alpha, rx, ry, rz]、d＝呼んだ時の obj の値と最後の値の差（zoom・alpha は比）。
+static func _draw_op(entry: Variant, result: Dictionary) -> Dictionary:
+	var op := _common(_at(entry, 2), "clip")
+	var fallback := [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+	var v := []
+	for i in 8:
+		v.append(_num(_at(entry, 4 + i), fallback[i]))
+	var snapshot: Variant = _at(entry, 3)
+	var d := {}
+	for i in DRAW_NUMBER_KEYS.size():
+		var key: String = DRAW_NUMBER_KEYS[i]
+		var ratio := key == "zoom" or key == "alpha"
+		var before := _num(_at(snapshot, i + 1), 1.0 if ratio else 0.0)
+		var last := _num(result.get(key), 1.0 if ratio else 0.0)
+		if ratio:
+			d[key] = before / last if last != 0.0 else 1.0
+		else:
+			d[key] = before - last
+	op["op"] = "draw"
+	op["v"] = v
+	op["d"] = d
+	return op
+
+
+# drawpoly の命令。form：1＝引数で1枚、2＝四角形の表の並び、3＝頂点の表の並び。
+# data は頂点ごとに stride 個の数（位置3＋UV2、法線つきは＋3、色つきは位置3＋色4（＋法線3））の平らな並び。
+# 形が違う表が混ざっていたら最初の形だけ使い、頂点数で割り切れない余りは捨てる。
+static func _poly_op(entry: Variant) -> Dictionary:
+	var op := _common(_at(entry, 2), "clamp")
+	op["op"] = "poly"
+	var rows: Variant = _at(entry, 3)
+	var width := _num(_at(entry, 4), 0.0)
+	var height := _num(_at(entry, 5), 0.0)
+	var data := PackedFloat64Array()
+	if not (rows is Array or rows is Dictionary):
+		# 形1：x0,y0,z0, … x3,y3,z3[, u0,v0, … u3,v3][, alpha]
+		var tail := []
+		var i := 6
+		while true:
+			var value: Variant = _at(entry, i)
+			if value == null:
+				break
+			tail.append(_num(value, 0.0))
+			i += 1
+		if tail.size() < 12:
+			return {}
+		var uv := [0.0, 0.0, width, 0.0, width, height, 0.0, height]
+		var alpha := 1.0
+		if tail.size() >= 20:
+			uv = tail.slice(12, 20)
+			if tail.size() >= 21:
+				alpha = tail[20]
+		elif tail.size() >= 13:
+			alpha = tail[12]
+		for corner in 4:
+			data.append_array(PackedFloat64Array([tail[corner * 3], tail[corner * 3 + 1], tail[corner * 3 + 2],
+				uv[corner * 2], uv[corner * 2 + 1]]))
+		op.merge({"form": 1, "n": 4, "count": 1, "stride": 5, "color": false, "normal": false, "uv_unit": "pixel",
+			"data": data, "alpha": alpha}, true)
+		return op
+	var lines := _list(rows)
+	if lines.is_empty():
+		return {}
+	var first_size := _list(lines[0]).size()
+	var tail_1: Variant = _at(entry, 6)
+	var tail_2: Variant = _at(entry, 7)
+	var form := 3
+	var stride := 0
+	var group := 4
+	var alpha_value: Variant = tail_2
+	if first_size in [20, 32, 28, 40]:
+		form = 2
+		stride = first_size / 4
+		alpha_value = tail_1
+	elif POLY_STRIDES.has(first_size):
+		stride = first_size
+		group = 3 if _num(tail_1, 4.0) == 3.0 else 4
+	else:
+		return {}
+	var kept := 0
+	for line: Variant in lines:
+		var numbers := _list(line)
+		if numbers.size() != first_size:
+			continue
+		for value: Variant in numbers:
+			data.append(_num(value, 0.0))
+		kept += 1
+	var count := kept if form == 2 else kept / group
+	if form == 3:
+		data.resize(count * group * stride)
+	var flags: Array = POLY_STRIDES[stride]
+	op.merge({"form": form, "n": 4 if form == 2 else group, "count": count, "stride": stride, "color": flags[0],
+		"normal": flags[1], "uv_unit": "pixel" if form == 2 else "unit", "data": data,
+		"alpha": _num(alpha_value, 1.0)}, true)
+	return op
+
+
 # Lua の表（配列の形）を Godot の配列にする。LuaAPI は表を配列か、1 からの番号を鍵にした辞書で返す。
 static func _list(value: Variant) -> Array:
 	if value is Array:
@@ -691,6 +1155,9 @@ static func values_of(pose: Dictionary, age: float, length: float, seed: int, co
 		"frame_s": first, "frame_e": first + maxi(total - 1, 0)}
 	if context.get("filters") is Array:
 		values["filters"] = filter_table(context.filters)
+	# getoption("enable_camera") などに答える、帯の見出しの値（文字の鍵で入れる）。
+	if context.get("options") is Dictionary:
+		values["option_values"] = context.options
 	return values
 
 
@@ -729,6 +1196,8 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 	for line: Variant in _list(result.get("logs", [])):
 		if line is Dictionary:
 			_print_line(str(line.get("level", "@info")), str(line.get("text", "")))
+	if str(result.get("problem", "")).is_empty():
+		_finish_list(result)
 	return result
 
 
