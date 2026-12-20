@@ -943,10 +943,14 @@ static func _native_status(part: Dictionary, attr_index: Dictionary, out: Dictio
 	var no_direct := add.is_empty()
 	add.erase("@")
 	var names := add
+	var raw_add2: Variant = part.get("add2", "")
 	var one_source := false
 	if add.is_empty():
-		names = _names(part.get("add2", ""))
-		one_source = names.size() == 1
+		names = _names(raw_add2)
+		if is_same(part.get("vt_status_single_pick"), true) and names.size() == 1:
+			# Unlike _names(), the opt-in must count empty source slots.
+			one_source = (raw_add2.size() == 1 if raw_add2 is Array
+				else raw_add2 is String and not raw_add2.contains(","))
 		names.erase("@")
 	var kinds := PackedInt32Array()
 	var attrs := PackedInt32Array()
@@ -962,7 +966,7 @@ static func _native_status(part: Dictionary, attr_index: Dictionary, out: Dictio
 	out["add_attr"] = attrs
 	out["add_pick"] = 1 if add.is_empty() and not _on(part.get("add_all", false)) and kinds.size() > 1 else 0
 	# Resolve the original candidate count before excluding empty or unknown entries.
-	if (is_same(part.get("vt_status_single_pick"), true) and no_direct and one_source and kinds.size() == 1
+	if (no_direct and one_source and kinds.size() == 1
 		and not _on(part.get("add_all", false)) and str(part.get("func", "missile")) in [FUNC_NONE, "sword", "missile"]):
 		out["vt_status_single_pick"] = true
 	var per: Variant = part.get("add_per", 100)

@@ -240,6 +240,12 @@ func _singleton_add2() -> void:
 	_map_unchanged({"add2":"para,poi"}, "multiple known")
 	_map_unchanged({"add2":"para,unrecognized_rank90_status"}, "unknown plus known not new single")
 	_map_unchanged({"add2":"@,para"}, "empty slot plus known not new single")
+	_map_unchanged({"add2":"para,"}, "trailing raw empty slot cannot opt in")
+	_map_unchanged({"add2":",para"}, "leading raw empty slot cannot opt in")
+	_map_unchanged({"add2":"para,  "}, "whitespace-only raw slot cannot opt in")
+	_map_unchanged({"add2":["para", ""]}, "empty array slot cannot opt in")
+	_check(is_same(_native(_mark({"add2":[" para "]})).get(PICK_MARK), true),
+		"valid singleton array still opts in after trimming")
 	_map_unchanged({"add2":"unrecognized_rank90_status"}, "unknown only")
 	_map_unchanged({"add2":"para", "func":"heal"}, "heal")
 	_map_unchanged({"add2":"para", "func":"status"}, "stat modifiers")
@@ -262,6 +268,9 @@ func _singleton_add2() -> void:
 		"direct add and add_all runtime controls unchanged")
 	_check(_trace(_mark({"add2":"para,poi"})) == _trace({"add2":"para,poi"}), "multiple runtime unchanged")
 	_check(_trace(_mark({"add2":"para,unrecognized_rank90_status"})) == _trace(full), "unknown mixture runtime unchanged")
+	_check(_trace(_mark({"add2":"para,"})) == _trace(full)
+		and _trace(_mark({"add2":["", "para"]})) == _trace({"add2":["", "para"]}),
+		"empty raw slot cannot consume the compatibility RNG in battle")
 	var miss := {"add2":"para","add_per":1.0}
 	var miss_stock := _trace(miss, 2)
 	var miss_extra := _trace({"add2":"para,para","add_per":1.0}, 2)
