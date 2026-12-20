@@ -1514,9 +1514,15 @@ func stop() -> void:
 
 # ---------- 地形の変化を描いて記録する ----------
 func start_record(i: int) -> void:
-	if not editor.history.begin_temporary():
+	var history = editor.history
+	if not history.reserve_temporary_bytes(history.estimate(editor.layer_stack.layers)):
+		editor._message("記録用のレイヤーを作れません。履歴の使用量に対する上限を確認してください。")
+		return
+	if not history.begin_temporary():
+		history.release_temporary_bytes()
 		return
 	stop()
+	editor.layer_stack.begin_terrain_record()
 	_record_track = i
 	_record_terrain = editor.map.terrain.duplicate()
 	_record_heights = editor.map.heights.duplicate()
@@ -1544,11 +1550,17 @@ func finish_record(ok: bool) -> void:
 			cells.append([x, y, m.heights[i] - _record_heights[i], m.terrain[i] if m.terrain[i] != _record_terrain[i] else "", snappedf(dist * 0.1, 0.01)])
 	# 地図をもとに戻す（描いている間の「元に戻す」の記録も消す）
 	var touched: Array = []
+	var changed_rect := Rect2i()
 	for i in m.terrain.size():
 		if m.heights[i] != _record_heights[i] or m.terrain[i] != _record_terrain[i]:
-			touched.append(Vector2i(i % m.width, i / m.width))
+			var cell := Vector2i(i % m.width, i / m.width)
+			touched.append(cell)
+			var spot := Rect2i(cell, Vector2i.ONE)
+			changed_rect = changed_rect.merge(spot) if changed_rect.has_area() else spot
 	m.terrain = _record_terrain
 	m.heights = _record_heights
+	editor.layer_stack.end_terrain_record(editor, changed_rect)
+	editor.history.release_temporary_bytes()
 	editor.history.end_temporary()
 	if not touched.is_empty():
 		editor.view.terrain_changed(touched)

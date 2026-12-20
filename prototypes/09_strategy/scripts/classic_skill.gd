@@ -1269,9 +1269,6 @@ static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary
 			var problem := part_problem(fields)
 			if not problem.is_empty():
 				return {"problem": "shot の%s" % problem}
-			for key: Variant in fields:
-				if key is String and not key in PART_META and field(key).is_empty() and not key in unknown:
-					unknown.append(key)
 			parts.append(fields)
 		var own := parts.size()
 		for link: Variant in what.get("links", []):
@@ -1304,7 +1301,11 @@ static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary
 		return {"problem": "1回に撃てる部品は %d 個までです。" % PARTS_MAX}
 	var native_parts: Array = []
 	for fields: Dictionary in parts:
+		for key: Variant in fields:
+			if key is String and not key in PART_META and field(key).is_empty() and not key in unknown:
+				unknown.append(key)
 		native_parts.append(native_part(fields, attr_index, unit_index))
+	unknown.sort()
 	var native_links: Array = []
 	for link: Array in links:
 		native_links.append([link[0], link[1], PackedInt32Array(link[2])])

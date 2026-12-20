@@ -13,6 +13,7 @@ var _editor
 var _viewport_input := "--viewport-input" in OS.get_cmdline_user_args()
 var _record_button_input := "--record-button-input" in OS.get_cmdline_user_args()
 var _record_history_input := "--record-history-input" in OS.get_cmdline_user_args()
+var _record_layers_input := "--record-layers-input" in OS.get_cmdline_user_args()
 var _passed := 0
 var _failed := 0
 
@@ -62,6 +63,14 @@ func _run() -> void:
 				await _terrain_history_clear_case(tool, screen)
 			_temporary_history_budget()
 			_temporary_history_full_clear()
+			_terrain_record_reservation()
+			root.size = Vector2i(1920, 1080)
+			await _settle()
+		if _record_layers_input:
+			await _select_event(0)
+			for screen in [Vector2i(1366, 768), Vector2i(960, 600)]:
+				await _terrain_layer_record_case(tool, screen)
+			_terrain_record_pending_state()
 			root.size = Vector2i(1920, 1080)
 			await _settle()
 		await _individual(tool)
@@ -340,10 +349,11 @@ func _terrain_history_case(tool, screen: Vector2i) -> void:
 		if route != "control":
 			_editor.set_mode("gimmick")
 			tool.select(0)
+			var reserved: int = _editor.history.estimate(_editor.layer_stack.layers)
 			_button(tool._props, "変化後の形を描く").pressed.emit()
 			await _settle()
 			_check(_editor.history.undo_count() == 0 and _editor.history.redo_count() == 0
-				and _editor.history.memory_bytes() == retained, "%s %s isolates but retains existing history" % [screen, route])
+				and _editor.history.memory_bytes() == retained + reserved, "%s %s isolates and accounts for original and working history" % [screen, route])
 			if route == "empty-cancel":
 				await _history_key(KEY_Z)
 				await _history_key(KEY_Y)
@@ -408,6 +418,7 @@ func _temporary_history_budget() -> void:
 func _terrain_history_clear_case(tool, screen: Vector2i) -> void:
 	tool.select(0)
 	var prior: Array = tool.tracks()[0].cells.duplicate(true)
+	var reserved: int = _editor.history.estimate(_editor.layer_stack.layers)
 	_button(tool._props, "変化後の形を描く").pressed.emit()
 	await _settle()
 	var history_panel: Control = _editor._height_ui.history_panel
@@ -418,11 +429,11 @@ func _terrain_history_clear_case(tool, screen: Vector2i) -> void:
 	var clear := _button(history_panel, "履歴を消す")
 	_check(clear != null and clear.is_visible_in_tree(), "%s recording exposes normal history clear button" % screen)
 	await _click(clear.get_global_rect().get_center())
-	_check(_editor._record_bar.visible and _editor.history.memory_bytes() == 0,
-		"%s record remains active but clear releases previous and temporary history" % screen)
+	_check(_editor._record_bar.visible and _editor.history.memory_bytes() == reserved,
+		"%s clear releases all history but keeps the active working layer reservation" % screen)
 	await _click(_button(_editor._record_bar, "やめる").get_global_rect().get_center())
 	_check(_editor.history.undo_count() == 0 and _editor.history.redo_count() == 0
-		and tool.tracks()[0].cells == prior and _heights() == BASE,
+		and _editor.history.memory_bytes() == 0 and tool.tracks()[0].cells == prior and _heights() == BASE,
 		"%s cancel does not resurrect cleared history or change the map" % screen)
 	tabs.current_tab = previous_tab
 	tool.select(0)
@@ -450,3 +461,116 @@ func _temporary_history_full_clear() -> void:
 	history.push("new", effect, effect)
 	_check(history.undo_count() == 1 and history.redo_count() == 0, "normal temporary logging after clear")
 	history.end_temporary()
+func _terrain_layer_record_case(tool, screen: Vector2i) -> void:
+	root.size = screen
+	await _settle()
+	_editor.set_mode("height")
+	_editor.layer_stack.add(_editor)
+	_editor.layer_stack.add(_editor)
+	var stack = _editor.layer_stack
+	var bottom: Dictionary = stack.layers[0]
+	var sibling: Dictionary = stack.layers[1]
+	var editable: Dictionary = stack.layers[2]
+	var cell: int = stack.local_index(editable, CELLS[1])
+	var initial: Array = [editable.heights[cell], editable.terrain[cell], editable.influence[cell]]
+	var prior: Array = tool.tracks()[0].cells.duplicate(true)
+	_editor.begin_edit()
+	_editor.set_cell(CELLS[2], TERRAIN[2], HEIGHTS[2], -1)
+	_editor.end_edit()
+	_editor.set_mode("gimmick")
+	tool.select(0)
+	var history = _editor.history
+	var prior_history: Array = [history.undo_count(), history.redo_count(), history.memory_bytes()]
+	var limit: int = history.byte_limit
+	history.byte_limit = history.memory_bytes() + history.estimate(stack.layers) - 1
+	_button(tool._props, "変化後の形を描く").pressed.emit()
+	_check(not _editor._record_bar.visible and _heights() == [4, 4, 20] and is_same(editable, stack.layers[2])
+		and tool.tracks()[0].cells == prior and [history.undo_count(), history.redo_count(), history.memory_bytes()] == prior_history,
+		"%s budget refusal leaves visible map, layer references and history unchanged" % screen)
+	history.byte_limit = limit
+	for caption in ["やめる", "決定"]:
+		tool.select(0)
+		_button(tool._props, "変化後の形を描く").pressed.emit()
+		await _settle()
+		_check(not is_same(editable, stack.layers[2]) and (initial == [editable.heights[cell], editable.terrain[cell], editable.influence[cell]]),
+			"%s %s recording isolates original layers before and during paint" % [screen, caption])
+		_editor.begin_edit()
+		_editor.set_cell(CELLS[1], TERRAIN[1], HEIGHTS[1], -1)
+		_editor.end_edit()
+		_check(_heights() == [4, 16, 20] and initial == [editable.heights[cell], editable.terrain[cell], editable.influence[cell]],
+			"%s %s temporary result visible without changing earlier layer data" % [screen, caption])
+		await _click(_button(_editor._record_bar, caption).get_global_rect().get_center())
+		_check(_heights() == [4, 4, 20] and is_same(bottom, stack.layers[0]) and is_same(sibling, stack.layers[1])
+			and is_same(editable, stack.layers[2]) and stack.selected == 2,
+			"%s %s restores same layer identities and prior visible terrain" % [screen, caption])
+		_editor.set_mode("height")
+		_editor._height_ui.panels.set_state("right", "normal", false)
+		var panel = _editor._height_ui.layer_panel
+		var tabs := panel.get_parent() as TabContainer
+		tabs.current_tab = tabs.get_tab_idx_from_control(panel)
+		await _settle()
+		await _record_layer_eye(panel, 2)
+		_check(not editable.visible and _heights() == BASE, "%s %s layer eye off shows the lower layers" % [screen, caption])
+		await _record_layer_eye(panel, 2)
+		_check(editable.visible and _heights() == [4, 4, 20] and _terrains()[1] == "grass",
+			"%s %s layer eye on cannot revive recorded terrain" % [screen, caption])
+		_editor.undo()
+		_editor.undo()
+		if caption == "決定":
+			_check(tool.tracks()[0].cells.size() == 1 and tool.tracks()[0].cells[0].slice(0, 4) == [12, 8, 12, "dirt"],
+				"%s decision puts the delta in the script only" % screen)
+			_editor.undo()
+		_check(tool.tracks()[0].cells == prior, "%s %s prior track after cancellation or Undo" % [screen, caption])
+		_editor.set_mode("gimmick")
+	_editor.undo()
+	_check(_heights() == BASE and _terrains()[2] == "grass", "%s previous map Undo still targets its original layer" % screen)
+	_editor.redo()
+	_check(_heights() == [4, 4, 20] and _terrains()[2] == "rock", "%s previous map Redo still targets its original layer" % screen)
+	_editor.undo()
+	stack.remove(_editor, 2)
+	stack.remove(_editor, 1)
+
+
+func _record_layer_eye(panel, row: int) -> void:
+	var rect: Rect2 = panel.tree.get_item_area_rect(panel._rows[row], 0)
+	await _click(panel.tree.global_position + rect.get_center())
+func _terrain_record_reservation() -> void:
+	var history := preload("res://scripts/editor/history.gd").new()
+	var effect := func() -> void: pass
+	history.push("past", effect, effect)
+	history.push("future", effect, effect)
+	history.undo()
+	var before := history.memory_bytes()
+	history.byte_limit = before + 512
+	_check(history.reserve_temporary_bytes(512) and history.begin_temporary(),
+		"exact working-layer budget admits temporary recording")
+	history.push("temporary", effect, effect)
+	_check(history.memory_bytes() == history.byte_limit and history.undo_count() == 0,
+		"temporary edit at the limit cannot evict the reserved layer copy or prior history")
+	history.release_temporary_bytes()
+	history.end_temporary()
+	_check(history.memory_bytes() == before and history.undo_label() == "past" and history.redo_label() == "future",
+		"release returns exactly the old history and its targets")
+
+
+func _terrain_record_pending_state() -> void:
+	var stack := preload("res://scripts/editor/layer_stack.gd").new()
+	stack.layers.assign([stack.sheet("background", Vector2i(4, 4), true), stack.sheet("upper", Vector2i(4, 4))])
+	var prior_layer := stack.layers[1]
+	stack.groups.editing = prior_layer
+	stack.groups.showing = true
+	var prior_touch := {3: [4.0, "grass", 0.0]}
+	var prior_rect := Rect2i(3, 0, 1, 1)
+	stack.touched = prior_touch
+	stack.pending_rect = prior_rect
+	stack.pending_terrain = true
+	stack.begin_terrain_record()
+	_check(stack.touched.is_empty() and not stack.pending_rect.has_area() and not stack.pending_terrain
+		and stack.groups.showing and is_same(stack.groups.editing, stack.layers[1]) and not is_same(stack.groups.editing, prior_layer),
+		"recording isolates pending work and rebinds the shown group to its working layer")
+	stack.touched[4] = [6.0, "dirt", 1.0]
+	stack.pending_rect = Rect2i(0, 1, 1, 1)
+	stack.end_terrain_record(null, Rect2i())
+	_check(is_same(stack.touched, prior_touch) and stack.touched.size() == 1 and stack.pending_rect == prior_rect
+		and stack.pending_terrain and stack.groups.showing and is_same(stack.groups.editing, prior_layer),
+		"ending restores untouched pending layer data, rectangle and group reference")
