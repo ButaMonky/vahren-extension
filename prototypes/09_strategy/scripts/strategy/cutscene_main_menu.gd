@@ -390,6 +390,7 @@ func _first_frame() -> void:
 
 
 func _last_frame() -> void:
+	board.pause()
 	board.seek_display(maxf(0.0, (ceili(board.shot.duration * board.MARKER_FPS - 0.00001) - 1) / float(board.MARKER_FPS)))
 
 
