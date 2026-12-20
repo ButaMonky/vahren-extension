@@ -87,7 +87,9 @@ func show_cutin(ev: Dictionary, caster_left: bool, screen := Vector2.ZERO) -> vo
 	add_child(rect)
 	_items.append({"rect": rect, "from": from, "to": to, "move": move, "hold": int(ev.get("wake_time", 20)),
 		"fade": maxi(1, roundi(float(ev.get("alpha", 255)) / trans)), "alpha": alpha, "age": 0.0,
-		"stop": bool(ev.get("stop", false)), "type": type, "phantoms": phantoms})
+		"stop": bool(ev.get("stop", false)), "type": type, "phantoms": phantoms,
+		"fade_then_exit": type == 1 and texture != null and not bool(ev.get("nopic", false))
+			and phantoms.is_empty() and is_same(ev.get("vt_type1_hold_then_exit"), true), "trans": trans})
 	advance(0.0)
 
 
@@ -99,6 +101,15 @@ func advance(delta: float) -> void:
 		var f: float = item.age / FRAME_SEC
 		var rect: TextureRect = item.rect
 		var a: float = item.alpha
+		if item.fade_then_exit and f < item.move + item.hold + item.fade:
+			# Keep the EX lifetime while matching original type-1 entry and exit order.
+			var depart: float = maxf(0.0, f - float(item.hold + item.fade))
+			rect.position = item.to.position.lerp(item.from.position, depart / float(item.move))
+			rect.size = item.to.size
+			var wake: float = clampf(f / float(maxi(1, item.hold)), 0.0, 1.0) if item.hold > 0 else 1.0
+			var opacity: float = maxf(0.0, a * 255.0 * wake - depart * item.trans)
+			rect.modulate = Color(1, 1, 1, roundf(opacity) / 255.0)
+			continue
 		if f < item.move:
 			var k: float = f / float(item.move)
 			var box: Rect2 = Rect2(item.from.position.lerp(item.to.position, k), item.from.size.lerp(item.to.size, k))
