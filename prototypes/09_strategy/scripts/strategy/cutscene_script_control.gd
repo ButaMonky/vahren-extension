@@ -886,7 +886,7 @@ static func apply(item: Dictionary, pose: Dictionary, age: float, length: float,
 	scale_axes(pose, float(result.get("sx", 1.0)), float(result.get("sy", 1.0)))
 	# obj.draw などで frm に描いた文は、描画リストを描く1つの段にする（描くのは cutscene_script_render.gd）。
 	# 位置の差は最後の値を物に掛けた後の拡大率で割るので、pose の更新の後に作る。
-	var stage := Render.make_stage(result, float(pose.get("scale", 1.0)))
+	var stage := Render.make_stage(result, float(pose.get("scale", 1.0)), float(pose.get("z", 0.0)))
 	if not stage.is_empty():
 		extra.append(stage)
 		pose.script_blend = Render.blend_key(str(stage.script_draw.blend))
@@ -1065,6 +1065,9 @@ static func _poly_op(entry: Variant) -> Dictionary:
 	var rows: Variant = _at(entry, 3)
 	var width := _num(_at(entry, 4), 0.0)
 	var height := _num(_at(entry, 5), 0.0)
+	# 呼んだ時の物の画像の大きさ。描き手が UV（画素）を 0〜1 の位置に直すのに使う（0 なら物の範囲の大きさで代用）。
+	op["w"] = width
+	op["h"] = height
 	var data := PackedFloat64Array()
 	if not (rows is Array or rows is Dictionary):
 		# 形1：x0,y0,z0, … x3,y3,z3[, u0,v0, … u3,v3][, alpha]
@@ -1080,6 +1083,8 @@ static func _poly_op(entry: Variant) -> Dictionary:
 			return {}
 		var uv := [0.0, 0.0, width, 0.0, width, height, 0.0, height]
 		var alpha := 1.0
+		# UV を省いたか（省いたら描き手は画像全体を使う。画像の大きさがまだ分からなくても動くように）。
+		op["uv_default"] = tail.size() < 20
 		if tail.size() >= 20:
 			uv = tail.slice(12, 20)
 			if tail.size() >= 21:
