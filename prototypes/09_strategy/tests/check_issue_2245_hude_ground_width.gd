@@ -16,13 +16,28 @@ func _initialize() -> void:
 		assert(not Sim._classic_hude_ground_look_fields(ref,p).has("hude_ground_width"))
 	for changes: Dictionary in [{"vt_draw": "on"}, {"vt_draw": 1}, {"ground": false}, {"ground":"on*0"},
 			{"image":"renamed.png"}, {"resize_w_min":0}, {"resize_w_min":8}, {"resize_w_max":1000},
-			{"w":69}, {"resize_h":0}, {"time":11}, {"resize_interval":2}, {"resize_reverse":6}]:
+			{"w":69}, {"resize_h":0}, {"time":11}, {"resize_interval":2}, {"resize_reverse":6},
+			{"resize_x_min":1}, {"resize_x_max":2}, {"resize_x_start":4}, {"resize_y":0},
+			{"resize_a_start":2}, {"resize_h_min":8}, {"resize_x_min":0}]:
 		var probe:=p.duplicate()
 		probe.merge(changes,true)
 		probe.hude_ground_width=true
-		assert(not Sim._classic_hude_ground_look_fields(REF,probe).has("hude_ground_width"))
+		if Sim._classic_hude_ground_look_fields(REF,probe).has("hude_ground_width"):
+			push_error("false positive: "+str(changes))
+			quit(1)
+			return
+	var aliases:=p.duplicate()
+	aliases.resize_x_min=1
+	aliases.resize_x_max=2
+	aliases.resize_x_start=4
+	var native_aliases:=Classic.native_part(aliases,{})
+	assert(native_aliases.get("resize_w_min")==1 and native_aliases.get("resize_w_max")==2 and native_aliases.get("resize_w_start")==4)
+	var aliases_zero := p.duplicate()
+	aliases_zero.resize_w_min=8
+	aliases_zero.resize_x_min=0
+	assert(Classic.native_part(aliases_zero,{}).get("resize_w_min")==8)
 	var p2:=p.duplicate()
 	p2.hude_ground_width="true"
 	assert(not Looks.style(p2).hude_ground_width)
-	print("HUDE_GROUND_WIDTH 20/20")
+	print("HUDE_GROUND_WIDTH 29/29")
 	quit()

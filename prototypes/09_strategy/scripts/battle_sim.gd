@@ -5096,8 +5096,8 @@ static func _classic_hude_ground_look_fields(ref: String, part: Dictionary) -> D
 	for key: String in expected:
 		if part.get(key) != expected[key]:
 			return part
-	for key: String in ["resize_interval", "resize_reverse", "resize_start", "resize_w_start", "resize_w_min", "resize_w_max"]:
-		if part.has(key):
+	for key: String in part:
+		if key.begins_with("resize_") and not expected.has(key):
 			return part
 	var look := part.duplicate()
 	look["hude_ground_width"] = true
