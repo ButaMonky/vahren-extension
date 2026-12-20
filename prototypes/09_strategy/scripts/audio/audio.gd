@@ -498,6 +498,25 @@ func mute_music(seconds: float, opts := {}) -> void:
 
 
 # ---------- 効果音 ----------
+# 原作式の技のカンマ区切りは、複合 ID ではなく効果音の候補。
+func se_classic(value: String, opts := {}) -> int:
+	var id := value.strip_edges()
+	if id.is_empty() or id == "@":
+		return -1
+	# 登録済みの名前は、カンマを含む既存の別名でもそのまま使う。
+	if sounds.has(id) or not id.contains(","):
+		return se(id, opts)
+	var choices := PackedStringArray()
+	for item in id.split(",", false):
+		var name := item.strip_edges()
+		if name != "@" and sounds.has(name):
+			choices.append(name)
+	if choices.is_empty():
+		return -1
+	var selected := 0 if choices.size() == 1 else _rng.randi_range(0, choices.size() - 1)
+	return se(choices[selected], opts)
+
+
 func se(id: String, opts := {}) -> int:
 	if native == null or not sounds.has(id):
 		return -1

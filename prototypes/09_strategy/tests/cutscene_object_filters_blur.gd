@@ -84,7 +84,8 @@ func _cases(label: String) -> void:
 	_check(_near(got[0], BASE) and not _empty(got[2]) and _empty(got[3]) and _lit(got[1]) < _lit(BASE) - 0.2,
 		"%s ぼかしが広がる %s %s %s" % [label, got[1].to_html(false), got[2].to_html(false), got[3].to_html(false)])
 	got = await _look(_effect("ぼかし", {"filter_11_01": 20.0}, {"サイズ固定": true}), [CENTER, Vector2(1015, 590), Vector2(1009, 590)])
-	_check(_near(got[0], BASE) and _empty(got[1]) and not _empty(got[2]), "%s ぼかしのサイズ固定" % label)
+	# 本体はサイズ固定のとき外を読まず端の画素を使うので、縁の内側も薄くならない。
+	_check(_near(got[0], BASE) and _empty(got[1]) and _near(got[2], BASE, 4), "%s ぼかしのサイズ固定 %s" % [label, got[2].to_html(false)])
 	got = await _look(_effect("ぼかし", {"filter_11_01": 20.0, "filter_11_02": 100.0}), [Vector2(960, 644), Vector2(1015, 590)])
 	_check(_empty(got[0]) and not _empty(got[1]), "%s ぼかしの縦横比 %s" % [label, got[0].to_html(false)])
 	var plain: Array = await _look(_effect("ぼかし", {"filter_11_01": 20.0}), [Vector2(1012, 590)])
@@ -103,8 +104,11 @@ func _cases(label: String) -> void:
 	got = await _look(_effect("方向ブラー", {"filter_14_01": 20.0, "filter_14_02": 90.0}), [Vector2(1015, 590), Vector2(905, 590), Vector2(960, 535)])
 	_check(not _empty(got[0]) and not _empty(got[1]) and _empty(got[2]), "%s 方向ブラー" % label)
 	got = await _look(_effect("方向ブラー", {"filter_14_01": 20.0, "filter_14_02": 90.0}, {"片方向のみ": true}), [Vector2(1015, 590), Vector2(905, 590)])
-	_check(_empty(got[0]) and not _empty(got[1]), "%s 方向ブラーの片方向のみ" % label)
-	got = await _look(_effect("方向ブラー", {"filter_14_01": 20.0, "filter_14_02": 90.0}, {"画像の領域外を境界色とする": true}), [Vector2(1008, 590)])
+	# 本体と同じく、片方向のみは角度の向き（90 なら右）へだけ伸びる。
+	_check(not _empty(got[0]) and _empty(got[1]), "%s 方向ブラーの片方向のみ" % label)
+	# 境界色はサイズ固定のときに働く（本体と同じ）。
+	got = await _look(_effect("方向ブラー", {"filter_14_01": 20.0, "filter_14_02": 90.0}, {"画像の領域外を境界色とする": true, "サイズ固定": true}),
+		[Vector2(1008, 590)])
 	_check(_near(got[0], BASE), "%s 方向ブラーの境界色 %s" % [label, got[0].to_html(false)])
 	# 放射ブラー：中心へ向かって伸びる。中心は変わらない。
 	got = await _look(_effect("放射ブラー", {"filter_13_01": 50.0}), [CENTER, Vector2(1030, 590)])
@@ -112,6 +116,11 @@ func _cases(label: String) -> void:
 	# レンズブラー：範囲の内だけ広がる。
 	got = await _look(_effect("レンズブラー", {"filter_12_01": 20.0}), [CENTER, Vector2(1015, 590), Vector2(1040, 590)])
 	_check(_near(got[0], BASE) and not _empty(got[1]) and _empty(got[2]), "%s レンズブラー" % label)
+	# 形状「背景」は円を外から囲む正方形なので、斜めの外まで届く（円では届かない）。
+	var corner := [Vector2(1022, 528)]
+	var round_blur: Array = await _look(_effect("レンズブラー", {"filter_12_01": 20.0}), corner)
+	got = await _look(_effect("レンズブラー", {"filter_12_01": 20.0}, {"形状": "背景"}), corner)
+	_check(_lit(got[0]) > _lit(round_blur[0]) + 0.02, "%s レンズブラーの形状「背景」 %s→%s" % [label, round_blur[0].to_html(false), got[0].to_html(false)])
 	# 拡散光：中が明るくなり、外へ少し広がる。
 	got = await _look(_effect("拡散光", {"filter_19_01": 50.0}), [CENTER, Vector2(1015, 590)])
 	_check(_lit(got[0]) > _lit(BASE) + 0.1 and not _empty(got[1]), "%s 拡散光 %s" % [label, got[0].to_html(false)])
@@ -120,6 +129,10 @@ func _cases(label: String) -> void:
 	_check(_lit(got[0]) > _lit(BASE) + 0.1 and not _empty(got[1]), "%s 発光" % label)
 	got = await _look(_effect("発光", {"filter_17_02": 50.0, "filter_17_03": 100.0}), [CENTER, Vector2(1030, 590)])
 	_check(_near(got[0], BASE) and _empty(got[1]), "%s 発光のしきい値" % label)
+	# 拡散速度を上げると、外側の光が遠くまで伸びる。
+	var near_glow: Array = await _look(_effect("発光", {"filter_17_02": 30.0, "filter_17_03": 0.0}), [Vector2(1060, 590)])
+	got = await _look(_effect("発光", {"filter_17_02": 30.0, "filter_17_03": 0.0, "filter_17_04": 40.0}), [Vector2(1060, 590)])
+	_check(_lit(got[0]) > _lit(near_glow[0]) + 0.02, "%s 発光の拡散速度 %s→%s" % [label, near_glow[0].to_html(false), got[0].to_html(false)])
 	got = await _look(_effect("発光", {"filter_17_02": 50.0, "filter_17_03": 0.0}, {"光色": "0000ff"}), [Vector2(1030, 590)])
 	_check(got[0].b > got[0].r, "%s 発光の光色 %s" % [label, got[0].to_html(false)])
 	# グロー：ラインを角度90で横に伸ばすと、横には届くが縦には届かない。

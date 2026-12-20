@@ -100,6 +100,11 @@ func _cases(label: String) -> void:
 	await _pair(label, "拡張色調補正 彩度ゲイン-100", _effect("拡張色調補正", {"filter_04_05": -100.0}),
 		_gray(LEFT_COLOR), _gray(RIGHT_COLOR))
 	await _pair(label, "拡張色調補正 何もしない", _effect("拡張色調補正"), LEFT_COLOR, RIGHT_COLOR)
+	# 1つの値への掛け方は AviUtl2 と同じ「オフセット → ゲインとリフト → ガンマ」の順。
+	# 赤 0.8：0.9 → 0.45＋(1−0.45)×0.2＝0.56 → 0.56^0.5。赤 0.2：0.3 → 0.15＋0.85×0.2＝0.32 → 0.32^0.5。
+	await _pair(label, "拡張色調補正 赤の4つを順に", _effect("拡張色調補正",
+			{"filter_04_10": -50.0, "filter_04_11": 100.0, "filter_04_12": 20.0, "filter_04_13": 10.0}),
+		Color(sqrt(0.56), 0.4, 0.2), Color(sqrt(0.32), 0.4, 0.8))
 	# 特定色域変換：橙だけを、橙から青緑への色相の差だけ回す。
 	var target := Color("#33ccb3")
 	var moved := Color.from_hsv(fposmod(LEFT_COLOR.h + target.h - LEFT_COLOR.h, 1.0), LEFT_COLOR.s, LEFT_COLOR.v)
@@ -118,30 +123,37 @@ func _cases(label: String) -> void:
 		{"モード": "明るい部分を透過"}), background, RIGHT_COLOR)
 	await _pair(label, "ルミナンスキー 明暗部分(補間無し)", _effect("ルミナンスキー", {"effect_28_01": 2035.0, "effect_28_02": 100.0},
 		{"モード": "明暗部分を透過(補間無し)"}), LEFT_COLOR, background)
+	# 補間ありは本体と同じく (輝度−基準)/範囲＋1 を残す割合にする（基準 0.5・範囲 0.25）。
+	var dark_keep := func(c: Color) -> float: return clampf((_luma(c) - 0.5) / 0.25 + 1.0, 0.0, 1.0)
+	await _pair(label, "ルミナンスキー 暗い部分（補間あり）", _effect("ルミナンスキー", {"effect_28_01": 2048.0, "effect_28_02": 1024.0}),
+		background.lerp(LEFT_COLOR, dark_keep.call(LEFT_COLOR)), background.lerp(RIGHT_COLOR, dark_keep.call(RIGHT_COLOR)))
 	# グラデーションマップ：黒から白なら輝度の灰色。
 	await _pair(label, "グラデーションマップ", _effect("グラデーションマップ"), _gray(LEFT_COLOR), _gray(RIGHT_COLOR))
 	await _pair(label, "グラデーションマップ パターン画像", _effect("グラデーションマップ", {}, {"パターン画像": folder.path_join("pattern.png")}),
 		Color.BLUE, Color.RED)
-	# グラデーション：角度 0 で上が開始色（赤）、下が終了色（青）。幅 100 で物の上端から下端まで。
+	# グラデーション：角度 0 で上が開始色（赤）、下が終了色（青）。線形は幅＋1 の範囲で、端をなめらかに変える。
 	var linear := _effect("グラデーション", {}, {"開始色": "ff0000", "終了色": "0000ff"})
 	_show(_shot([linear]))
 	var top_bottom: Array = await _read([Vector2(935, 545), Vector2(935, 635), Vector2(935, 590)])
-	_check(_near(top_bottom[0], Color.RED.lerp(Color.BLUE, 0.05), 4) and _near(top_bottom[1], Color.RED.lerp(Color.BLUE, 0.95), 4)
+	_check(_near(top_bottom[0], Color.RED.lerp(Color.BLUE, _linear_t(-44.5, 101.0)), 4)
+		and _near(top_bottom[1], Color.RED.lerp(Color.BLUE, _linear_t(45.5, 101.0)), 4)
 		and _near(top_bottom[2], Color.RED.lerp(Color.BLUE, 0.5), 4),
 		"%s グラデーション 上から下 %s %s %s" % [label, top_bottom[0].to_html(false), top_bottom[1].to_html(false), top_bottom[2].to_html(false)])
 	# 物を2倍にすると、グラデーションも物と一緒に伸びる（中心は y=540）。
 	_show(_shot([linear], {"scale": 2.0}))
 	var scaled: Array = await _read([Vector2(935, 450), Vector2(935, 630)])
-	_check(_near(scaled[0], Color.RED.lerp(Color.BLUE, 0.05), 4) and _near(scaled[1], Color.RED.lerp(Color.BLUE, 0.95), 4),
+	_check(_near(scaled[0], Color.RED.lerp(Color.BLUE, _linear_t(-44.75, 101.0)), 4)
+		and _near(scaled[1], Color.RED.lerp(Color.BLUE, _linear_t(45.25, 101.0)), 4),
 		"%s グラデーションは物と一緒に伸びる %s %s" % [label, scaled[0].to_html(false), scaled[1].to_html(false)])
 	# 中心を下へ 50 ずらすと、物の下端が真ん中の色になる。
 	var shifted := _effect("グラデーション", {"filter_01_03": 50.0}, {"開始色": "ff0000", "終了色": "0000ff"})
 	_show(_shot([shifted]))
 	var shift: Array = await _read([Vector2(935, 640 - 1)])
-	_check(_near(shift[0], Color.RED.lerp(Color.BLUE, 0.49), 5), "%s グラデーションの中心Y %s" % [label, shift[0].to_html(false)])
+	_check(_near(shift[0], Color.RED.lerp(Color.BLUE, _linear_t(-0.5, 101.0)), 4), "%s グラデーションの中心Y %s" % [label, shift[0].to_html(false)])
 	# 終了色が空なら、下へ行くほど元の色が見える。乗算なら色が暗くなる。
 	await _pair(label, "グラデーション 円形・終了色なし", _effect("グラデーション", {"filter_01_06": 1000.0},
-		{"形状": "円形", "開始色": "00ff00", "終了色": ""}), Color(0.0, 1.0, 0.0).lerp(LEFT_COLOR, 0.025), Color(0.0, 1.0, 0.0).lerp(RIGHT_COLOR, 0.025), 4)
+		{"形状": "円形", "開始色": "00ff00", "終了色": ""}), Color(0.0, 1.0, 0.0).lerp(LEFT_COLOR, _rise(0.025)),
+		Color(0.0, 1.0, 0.0).lerp(RIGHT_COLOR, _rise(0.025)), 4)
 	await _pair(label, "グラデーション 乗算", _effect("グラデーション", {}, {"合成モード": "乗算", "形状": "円形",
 		"開始色": "808080", "終了色": "808080"}), LEFT_COLOR * Color(0.502, 0.502, 0.502), RIGHT_COLOR * Color(0.502, 0.502, 0.502))
 	# 物の外には出ない。
@@ -207,3 +219,18 @@ func _check(ok: bool, label: String) -> bool:
 func _finish() -> void:
 	print("成功 %d 失敗 %d" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+
+func _luma(c: Color) -> float:
+	return c.r * 0.299 + c.g * 0.587 + c.b * 0.114
+
+
+# 本体のグラデーションの変わり方（0〜1 を端でなめらかにする 3t²−2t³）。
+func _rise(v: float) -> float:
+	v = clampf(v, 0.0, 1.0)
+	return v * v * (3.0 - 2.0 * v)
+
+
+# 線形のグラデーションで、中心から下へ dy（物の画素）の所の終了色の割合。w は幅＋1。
+func _linear_t(dy: float, w: float) -> float:
+	return 1.0 - _rise((-dy + w * 0.5) / w)

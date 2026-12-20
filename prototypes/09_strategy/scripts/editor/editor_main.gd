@@ -2130,7 +2130,9 @@ func begin_recording(tool) -> void:
 		row.add_child(_button("決定", func() -> void: _recording.finish_record(true)))
 		row.add_child(_button("やめる", func() -> void: _recording.finish_record(false)))
 		_record_bar.add_child(row)
-		_ui.add_child(_record_bar)
+		# Place the modal recording controls after the minimap for drawing and GUI picking.
+		_record_bar.theme = _ui.theme
+		_ui.get_parent().add_child(_record_bar)
 	_record_bar.visible = true
 
 

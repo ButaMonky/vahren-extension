@@ -9,6 +9,8 @@ const PLAYHEAD := 1.25
 const FRONT := "front"
 const REAR := "rear"
 const OTHER := "other"
+# 手前の立ち絵の横位置は0秒〜3秒で動く。本体のドラッグは AviUtl2 2.1.21a の実機と同じく、
+# すべてのキー（中間点）に同じ量を足して軌跡ごと動かす（中間点は増やさない）。
 
 var _passed := 0
 var _failed := 0
@@ -111,9 +113,8 @@ func _move_with_key() -> void:
 	var after := _position(FRONT)
 	_check(after.distance_to(start + Vector2(87, 31)) < 2.0, "本体のドラッグで舞台の距離だけ動く（吸着を切った状態）")
 	var keys: Array = _shot.tracks[_index(FRONT)].keys.x
-	_check(keys.size() == 3 and is_equal_approx(float(keys[1][0]), PLAYHEAD)
-		and absf(float(keys[1][1]) - after.x) < 0.02 and _work.selected_key == 1,
-		"動きがある横位置に現在の時刻のキーを一つ足し、設定欄でも選ぶ")
+	_check(keys.size() == 2 and absf(float(keys[0][1]) - 947.0) < 0.5 and absf(float(keys[1][1]) - 995.0) < 0.5,
+		"キーは増やさず、すべてのキーに動かした量を足して軌跡ごと動かす")
 	_check(_history() == changes + 1 and _work.undo_edit() and _shot == before,
 		"複数回動かした一ドラッグが一度だけ履歴に残って元へ戻る")
 
@@ -148,7 +149,11 @@ func _without_auto_key(toggle: BaseButton) -> void:
 	var changes := _history()
 	var at := _center(_item(FRONT))
 	_move_drag(at, at + _delta(Vector2(67, 42)))
-	_check(_shot == before and _history() == changes, "必要なキーが無ければ自動キーを切ったまま一部の座標だけを書き換えない")
+	var keys: Array = _shot.tracks[_index(FRONT)].keys.x
+	_check(keys.size() == 2 and absf(float(keys[1][1]) - 975.0) < 0.5 and absf(float(keys[0][1]) - 927.0) < 0.5
+		and _history() == changes + 1, "自動キーを切っても、下見の直接操作は軌跡ごと動かす（AviUtl2 に自動キーは無い）")
+	_work.undo_edit()
+	_check(_shot == before, "元に戻せる")
 	_click(toggle.get_global_transform_with_canvas() * (toggle.size * 0.5))
 
 

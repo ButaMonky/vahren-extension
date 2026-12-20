@@ -48,14 +48,16 @@ static var _textures := {}    # 絵のパス → Texture2D（読めなかった�
 
 # 大きく広げた弾の絵の拡大のしかた（#2053）。決まりのデータ（rules.json）の
 #   classic_shot_scale_filter：拡大のしかたの名前（SCALE_FILTERS のキー）。既定 "smooth"。
-#   classic_shot_smooth_from：絵の何倍以上に広げたらそのしかたで描くか。既定 2.0。それ未満はいつもドットのまま。
+#   classic_shot_smooth_from：絵の何倍以上に広げたらそのしかたで描くか。既定 1.0。この倍率を超えて広げたときだけそのしかた（ちょうど等倍・縮小はドットのまま）。
+#     原作は拡大のとき線形補間なので既定は 1.0。従来の「2倍から」に戻すなら 2.0 と書く。
 # しかたを足すときは SCALE_FILTERS に名前と Godot の拡大の種類を足すだけでよい。
 const SCALE_FILTERS := {
 	"smooth": CanvasItem.TEXTURE_FILTER_LINEAR,    # 滑らかに（なめらかに補う。原作の大きく広がる演出に近い）
 	"pixel": CanvasItem.TEXTURE_FILTER_NEAREST,    # 補わずにドットのまま
 }
 const SCALE_FILTER_DEFAULT := "smooth"
-const SMOOTH_FROM_DEFAULT := 2.0
+const SMOOTH_FROM_DEFAULT := 1.0
+const SMOOTH_EPS := 0.0001    # 等倍とみなす幅（倍率が smooth_from + これを超えたら拡大とみなす）
 static var scale_filter := SCALE_FILTER_DEFAULT
 static var smooth_from := SMOOTH_FROM_DEFAULT
 # 絵の無い弾と影（決まりのデータ。舞台に書けば舞台の値）：
@@ -66,6 +68,7 @@ static var blank_style := "line"
 static var shadow := true
 static var shake_scale := 1.0   # 画面の揺れの全体の倍率（決まり classic_shake_scale、#2103）
 static var shake_by_str := 0.0  # 技の強さ（str の %）で揺れを強める度合い（決まり classic_shake_by_str、#2112。0 で切る）
+static var _linear_frames := {}   # [絵, 1コマの四角] → CanvasTexture（隣のコマと混ざらないよう切り出した線形補間の絵）
 static var _filtered := {}    # [絵, しかた] → CanvasTexture（拡大のしかたを付けた包み）
 
 
@@ -87,9 +90,14 @@ static func configure(rules: Dictionary) -> void:
 	shake_by_str = clampf(float(by_str), 0.0, 10.0) if (by_str is int or by_str is float) and is_finite(float(by_str)) else 0.0
 
 
-# 描く絵を選ぶ。絵の scale 倍以上に広げるときは、決めたしかたで拡大する包み（CanvasTexture）を返す。
+# 線形補間などの拡大のしかたで描く倍率か（smooth_from を超えて広げるとき。等倍ちょうどは false）。
+static func is_smooth_scale(scale: float) -> bool:
+	return scale > smooth_from + SMOOTH_EPS
+
+
+# 描く絵を選ぶ。絵の smooth_from 倍を超えて広げるときは、決めたしかたで拡大する包み（CanvasTexture）を返す。
 static func scaled_texture(tex: Texture2D, scale: float) -> Texture2D:
-	if scale < smooth_from:
+	if not is_smooth_scale(scale):
 		return tex
 	var key := [tex, scale_filter]
 	var wrap: Variant = _filtered.get(key)
@@ -144,9 +152,48 @@ static func ring_center(foot: Vector2, chip: Dictionary, offset: Vector2, radius
 	return foot + mid + offset.rotated(PI * 0.25).normalized() * radius
 
 
+# #2532: A source-size fallback is not a request to restore a shrinking quad.
+# Match native_part's nonzero alias precedence and ClassicResize's bounds.
+static func _resize_setting(part: Dictionary, canonical: String, alias: String, fallback: float) -> float:
+	var alternative: Variant = part.get(alias)
+	if _number(alternative) and float(alternative) != 0.0:
+		return float(alternative)
+	var value: Variant = part.get(canonical)
+	return float(value) if _number(value) else fallback
+
+
+# 0: keep fallback; 1: positive at spawn and may collapse; 2: needs a positive sample first.
+static func _collapse_mode(part: Dictionary, axis: String, alias: String) -> int:
+	if _caster_image(part.get("image")):
+		return 0
+	var initial: Variant = part.get(axis, 32.0)
+	var starts_zero := _number(initial) and float(initial) <= 0.0
+	var key := "resize_" + axis
+	var alternate := "resize_" + alias
+	var step := _resize_setting(part, key, alternate, 0.0)
+	if step == 0.0:
+		return 0
+	var limit := _resize_setting(part, key + "_max", alternate + "_max", -1.0)
+	if limit > -1.0 and limit <= 0.0:
+		return 0 if starts_zero else 1 # max is applied after min by native
+	if _resize_setting(part, key + "_min", alternate + "_min", -1.0) > 0.0:
+		return 0
+	var reverse: Variant = part.get("resize_reverse")
+	var reverses := _number(reverse) and roundi(float(reverse)) > 0
+	if starts_zero:
+		return 2 if reverses else 0
+	return 1 if step < 0.0 or reverses else 0
+
+
 static func style(part: Dictionary) -> Dictionary:
 	var out := {
 		"stretch_from_owner": _stretch_from_owner(part),
+		"vt_ray_gradient": is_same(part.get("vt_ray_gradient"), true),
+		"collapse_width": _collapse_mode(part, "w", "x"),
+		"collapse_height": _collapse_mode(part, "h", "y"),
+		"authored_zero_size": is_same(part.get("vt_authored_zero_size"), true) and not _caster_image(part.get("image")),
+		"native_anime_clock": is_same(part.get("vt_native_anime_clock"), true),
+		"drop_ground_anime_phase": _drop_ground_anime_phase(part),
 		"ring_radius": owner_ring_radius(part),
 		"image": "" if _caster_image(part.get("image")) else _path(part.get("image")),
 		# image = @@：使った人のユニットの絵（チップ）を弾の絵にする（まとめ wiki の skill 構造体）。
@@ -174,13 +221,22 @@ static func style(part: Dictionary) -> Dictionary:
 		# flash_anime：flash_image のコマの数（名前0、名前1…を横に並べた絵）。省略は anime（原作 0x59EF84）。
 		"flash_anime": clampi(absi(_int(part.get("flash_anime"), _int(part.get("anime"), 1))), 1, FLASH_ANIME_MAX),
 		"shake": 0.0,
+		"shake_on_drop_landing": shake_on_drop_landing(part),
 		"shake_power": SHAKE_POWER_PX,
 		"shake_str": 0.0,   # 技の強さ（str の % ÷ 100）。classic_shake_by_str で揺れを強めるのに使う（#2112）
 		"ground": _on(part.get("ground")),
+		"hude_ground_width": is_same(part.get("hude_ground_width"), true),
+		"decorative_dimensions": is_same(part.get("vt_decorative_dimensions"), true),
+		"omochi_draw_size": is_same(part.get("vt_omochi_draw_size"), true),
 	}
 	# 命中光の描画先加算は通常弾のテクスチャ加算と独立。黒指定時の従来の白補正も維持。
-	if out.bright and out.color == Color.BLACK and not String(out.image).is_empty():
+	if is_same(part.get("vt_misya_white_hit_flash"), true) or (out.bright and out.color == Color.BLACK and not String(out.image).is_empty()):
 		out.flash_color = Color.WHITE
+	# Resolved numbered artwork is absent; keep the skill and its other effects.
+	out.skip_numbered_body = is_same(part.get("vt_missing_numbered_image"), true) \
+			and _int(part.get("anime"), 0) > 0 and not out.caster_image \
+			and not String(out.image).is_empty()
+	out.caster_mirror_uv = out.caster_image and not out.face and is_same(part.get("vt_caster_mirror_uv"), true)
 	Blend.apply(part, out)
 	# bright は原作では画像の RGB に色を足してから通常のα合成（0x4C4295、#2251）。
 	# 黒を足す場合は画像そのもの。黒を乗算して背景へ加算すると飛行中ずっと見えない。
@@ -219,6 +275,22 @@ static func style(part: Dictionary) -> Dictionary:
 
 
 # 「赤,緑,青」（0〜255）を色にする。読めなければ白（色を変えない）。配列 [R, G, B] も読む。
+# Omochi: only its drawn dimensions change.
+static func omochi_dimensions(size: Vector2, active_frame: int) -> Vector2:
+	var stock_steps := 0 if active_frame <= 0 else (active_frame - 1) / 3 + 1
+	var old_side := float(64 + 64 * stock_steps)
+	return size - Vector2(64, 64) if size == Vector2(old_side, old_side) and active_frame % 3 != 0 else size
+
+
+# This decorative part has no hit or child. Only its painted extent changes.
+static func decorative_dimensions(size: Vector2, active_frame: int) -> Vector2:
+	if active_frame < 11 or active_frame > 40 or active_frame % 3 != 2:
+		return size
+	var stock_steps := (active_frame - 11) / 3 + 1
+	var step := Vector2(6.0, 10.0)
+	return size - step if size == Vector2(64.0, 107.0) + step * stock_steps else size
+
+
 static func color_of(value: Variant) -> Color:
 	var items: Array = []
 	if value is String:
@@ -267,6 +339,8 @@ static func texture(path: String) -> Texture2D:
 
 static func forget_textures() -> void:
 	_textures.clear()
+	_linear_frames.clear()
+	_filtered.clear()
 
 
 # 原作の 1 秒のコマの数を、戦闘の決まり（rules.vt.frames_per_sec）から入れる（#2129）。無ければ既定の 100。
@@ -287,22 +361,43 @@ static func original_frames(seconds: float) -> int:
 
 
 # コマ送りの何枚目か（anime 枚を anime_interval コマずつ。最後まで行ったら最初に戻る）。
-static func anime_frame(look: Dictionary, age_seconds: float) -> int:
+# Exact positive-drop profile: 10 descending updates, then grounded animation.
+# Opt in separately from the generic native animation clock.
+static func _drop_ground_anime_phase(part: Dictionary) -> bool:
+	return is_same(part.get("vt_drop_ground_anime_phase"), true) and is_same(part.get("vt_native_anime_clock"), true) \
+		and part.get("movetype") == "drop" and _number(part.get("speed")) and float(part.speed) == 10.0 \
+		and _number(part.get("height")) and float(part.height) == 100.0 and _int(part.get("anime"), 1) == 10 \
+		and _int(part.get("anime_interval"), 0) in [0, 4]
+
+
+static func anime_frame(look: Dictionary, age_seconds: float, activity := -1, z := -1.0) -> int:
 	var count: int = look.anime
 	if count <= 1:
 		return 0
-	return (original_frames(age_seconds) / int(look.anime_interval)) % count
+	if activity >= 0 and z >= 0.0 and look.get("drop_ground_anime_phase", false):
+		if z > 0.0 or activity <= 10:
+			return 0
+		return 1 + floori(float(activity - 11) / 4.0) % 9
+	var frames := activity if activity >= 0 and look.get("native_anime_clock", false) else original_frames(age_seconds)
+	return (frames / int(look.anime_interval)) % count
+
+
+static func hide_zero_size_body(look: Dictionary, size: Vector2) -> bool:
+	return bool(look.get("authored_zero_size", false)) and (size.x <= 0.0 or size.y <= 0.0)
 
 
 # 絵の中の、そのコマの四角（絵を横に anime 枚に分けた1枚、仮）。
-static func frame_rect(look: Dictionary, tex_size: Vector2, age_seconds: float) -> Rect2:
+static func frame_rect(look: Dictionary, tex_size: Vector2, age_seconds: float, activity := -1, z := -1.0) -> Rect2:
 	var count: int = look.anime
 	var width := tex_size.x / float(count)
-	return Rect2(width * anime_frame(look, age_seconds), 0.0, width, tex_size.y)
+	return Rect2(width * anime_frame(look, age_seconds, activity, z), 0.0, width, tex_size.y)
 
 
 # 絵を回す角度（ラジアン）。face なら飛ぶ向き（画面の向き screen_heading）、spin なら経過で回す。
-static func angle(look: Dictionary, screen_heading: Vector2, age_seconds: float) -> float:
+static func angle(look: Dictionary, screen_heading: Vector2, age_seconds: float, projected_hitbox_axis := Vector2.ZERO) -> float:
+	if projected_hitbox_axis.length_squared() > 1e-8:
+		# 原作移植用。既に補正された判定軸なので、補正角を二度足さない。
+		return projected_hitbox_axis.angle() + PI / 2.0
 	var a := 0.0
 	if (look.face or look.wave_face) and screen_heading.length_squared() > 1e-8:
 		# 原作の d360 の絵は「上（北）向き」に描く決まり（矢の名前の N、鞭や弾の縦長の絵。h が進む向きの長さ）。
@@ -351,6 +446,29 @@ static func _edge_alpha(alpha: int, rate: float) -> float:
 	return (int((alpha * percent + 50) / 100) & 255) / 255.0
 
 
+# #2230: DAT-compatible rays fade in from the origin. Native EX rays keep draw_line.
+static func ray_strip(start: Vector2, end: Vector2, tint: Color, width: float) -> Dictionary:
+	var delta := end - start
+	if delta.length_squared() <= 0.000001:
+		return {}
+	var edge := delta.orthogonal().normalized() * (width * 0.5)
+	var root := Color(tint, 0.0)
+	return {
+		"points": PackedVector2Array([start + edge, start - edge, end - edge, end + edge]),
+		"colors": PackedColorArray([root, root, tint, tint]),
+	}
+
+
+static func draw_ray(canvas: CanvasItem, start: Vector2, end: Vector2, tint: Color, width: float,
+		antialiased: bool, vt_gradient: bool) -> void:
+	if vt_gradient:
+		var strip := ray_strip(start, end, tint, width)
+		if not strip.is_empty():
+			canvas.draw_polygon(strip.points, strip.colors)
+	else:
+		canvas.draw_line(start, end, tint, width, antialiased)
+
+
 # 0x54D829。回転前の左上、右上、右下、左下の順。弾の現在の不透明度に掛け、8ビットに丸める。
 static func gradient_colors(color: Color, look: Dictionary) -> PackedColorArray:
 	var alpha := roundi(color.a * 255.0)
@@ -360,31 +478,76 @@ static func gradient_colors(color: Color, look: Dictionary) -> PackedColorArray:
 
 
 # 絵を1枚描く（canvas の _draw の中で呼ぶ）。center は画面の位置、size は px（原作の幅・高さ）。
+# アニメの横並びの1コマだけを切り出した線形補間の絵（隣のコマが縁に混ざらない）。切り出さなくてよいとき・できないときは null。
+static func linear_frame_texture(tex: Texture2D, region: Rect2, scale: float) -> CanvasTexture:
+	if scale_filter != "smooth" or not is_smooth_scale(scale):
+		return null
+	var rect := Rect2i(region)
+	# 小数の領域は切り出すと1pxずれるので、従来の描き方に戻す。
+	if Rect2(rect) != region or not rect.has_area() or Rect2i(Vector2i.ZERO, Vector2i(tex.get_size())) == rect \
+			or not Rect2i(Vector2i.ZERO, Vector2i(tex.get_size())).encloses(rect):
+		return null
+	var key := [tex, rect]
+	if not _linear_frames.has(key):
+		var image := tex.get_image()
+		if image == null or image.is_empty():
+			_linear_frames[key] = null   # 読めない絵は毎回読み直さない
+			return null
+		var frame := CanvasTexture.new()
+		frame.diffuse_texture = ImageTexture.create_from_image(image.get_region(rect))
+		frame.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		_linear_frames[key] = frame
+	return _linear_frames[key]
+
+
+# Original ordinary @@ render: direction 4..7 uses horizontal UV remap 0x1032.
+static func caster_mirror_for_heading(world_heading: Vector2) -> bool:
+	if world_heading.length_squared() < 1e-10:
+		return false
+	var slot := floori(fposmod(atan2(-world_heading.x, -world_heading.y) + PI / 8.0, TAU) / (PI / 4.0)) & 7
+	return slot >= 4
+
+
+static func image_scale(mirror_x: bool) -> Vector2:
+	return Vector2(-1.0 if mirror_x else 1.0, 1.0)
+
+
+static func image_uvs(region: Rect2, tex_size: Vector2, mirror_x: bool) -> PackedVector2Array:
+	var uv0 := region.position / tex_size
+	var uv1 := region.end / tex_size
+	var left_u := uv1.x if mirror_x else uv0.x
+	var right_u := uv0.x if mirror_x else uv1.x
+	return PackedVector2Array([Vector2(left_u, uv0.y), Vector2(right_u, uv0.y),
+			Vector2(right_u, uv1.y), Vector2(left_u, uv1.y)])
+
+
 static func draw_image(canvas: CanvasItem, tex: Texture2D, region: Rect2, center: Vector2, size: Vector2, rot: float,
-		color: Color, look: Dictionary) -> void:
+		color: Color, look: Dictionary, mirror_x: bool = false) -> void:
 	var half := size * 0.5
 	var scale := maxf(absf(size.x) / maxf(region.size.x, 1.0), absf(size.y) / maxf(region.size.y, 1.0))
+	var frame := linear_frame_texture(tex, region, scale)
+	if frame != null:
+		tex = frame
+		region = Rect2(Vector2.ZERO, region.size)
+	var draw_tex: Texture2D = tex if frame != null else scaled_texture(tex, scale)
 	# 均一色の画像は矩形のまま送る。多数の連射で各弾の頂点配列と三角形分割を毎回作らない。
 	if float(look.alpha_butt) == float(look.alpha_tip):
 		if float(look.alpha_butt) >= 0.0:
 			color.a = _edge_alpha(roundi(color.a * 255.0), look.alpha_butt)
 		var rect := Rect2(center - half, size)
-		if rot != 0.0:
-			canvas.draw_set_transform(center, rot)
+		if rot != 0.0 or mirror_x:
+			canvas.draw_set_transform(center, rot, image_scale(mirror_x))
 			rect.position = -half
-		canvas.draw_texture_rect_region(scaled_texture(tex, scale), rect, region, color, false, false)
-		if rot != 0.0:
+		canvas.draw_texture_rect_region(draw_tex, rect, region, color, false, false)
+		if rot != 0.0 or mirror_x:
 			canvas.draw_set_transform(Vector2.ZERO)
 		return
 	var corners := [Vector2(-half.x, -half.y), Vector2(half.x, -half.y), Vector2(half.x, half.y), Vector2(-half.x, half.y)]
-	var tex_size := tex.get_size()
-	var uv0 := region.position / tex_size
-	var uv1 := region.end / tex_size
-	var uvs := PackedVector2Array([uv0, Vector2(uv1.x, uv0.y), uv1, Vector2(uv0.x, uv1.y)])
+	var uvs := image_uvs(region, tex.get_size(), mirror_x)
 	var points := PackedVector2Array()
 	for corner: Vector2 in corners:
 		points.append(center + corner.rotated(rot))
-	canvas.draw_polygon(points, gradient_colors(color, look), uvs, scaled_texture(tex, scale))
+	canvas.draw_polygon(points, gradient_colors(color, look), uvs, draw_tex)
 
 
 # 加算で描く絵（bright）の材質。
@@ -392,6 +555,41 @@ static func additive_material() -> CanvasItemMaterial:
 	var material := CanvasItemMaterial.new()
 	material.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	return material
+
+
+static func shake_on_drop_landing(part: Dictionary) -> bool:
+	return is_same(part.get("shake_on_drop_landing"), true) and String(part.get("movetype", "")) == "drop" and _number(part.get("speed")) and float(part.speed) > 0.0 and _number(part.get("height")) and float(part.height) > 0.0
+
+
+# A disappeared shot is not a landing. Synchronize quietly on initialization,
+# rewind or a replaced source so already-landed shots never replay their shake.
+class DropLandingTracker:
+	var _airborne := {}
+	var _needs_sync := false
+
+	func reset() -> void:
+		_airborne.clear()
+		_needs_sync = false
+
+	func update(raw: PackedFloat32Array, rows: PackedFloat32Array, ids: PackedInt32Array, marked: Callable, quiet: bool) -> Array[int]:
+		var result: Array[int] = []
+		if raw.size() != ids.size() * SHOT_STRIDE or rows.size() != ids.size() * LOOK_STRIDE:
+			_airborne.clear()
+			_needs_sync = true
+			return result
+		var synchronized := not quiet and not _needs_sync
+		_needs_sync = false
+		var active := {}
+		for i in ids.size():
+			if not marked.call(int(raw[i * SHOT_STRIDE])):
+				continue
+			var ident := ids[i]
+			var airborne := rows[i * LOOK_STRIDE] > 0.0
+			if synchronized and not airborne and _airborne.get(ident, true):
+				result.append(i)
+			active[ident] = airborne
+		_airborne = active
+		return result
 
 
 # 部品の揺れの幅（px、全体の倍率を掛ける前）。shake_power に、技の強さ × shake_by_str × 原作の幅を足す（#2112）。

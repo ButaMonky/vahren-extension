@@ -9,6 +9,7 @@ const Filters := preload("cutscene_filter_objects.gd")
 const COLOR := preload("res://shaders/cutscene_object_filter_color.gdshader")
 const SHADOW := preload("res://shaders/cutscene_object_filter_shadow.gdshader")
 const BLUR := preload("res://shaders/cutscene_object_filter_blur.gdshader")
+const BOX_BLUR := preload("res://shaders/cutscene_object_filter_box_blur.gdshader")
 const UNDER := preload("res://shaders/cutscene_object_filter_under.gdshader")
 const OUTLINE := preload("res://shaders/cutscene_object_filter_outline.gdshader")
 const CLIP := preload("res://shaders/cutscene_object_filter_clip.gdshader")
@@ -34,7 +35,9 @@ const CustomDraw := preload("cutscene_custom_draw.gd")
 # 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
-const COPY_TITLES := ["円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
+# 画面外から登場で数が2以上のときの写し（中身は copy_offsets、物の画素）。
+const ENTRY_COPIES := "画面外から登場(写し)"
+const COPY_TITLES := [ENTRY_COPIES, "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
 	"簡易変形(カメラ制御)", "オブジェクト分割", "粒子化", CustomDraw.TITLE]
 # 粒子化で1つの物を分ける粒の数のめやす（多すぎると重いので、大きな物は粒を大きくする）。
 const PARTICLE_COUNT := 6000.0
@@ -96,6 +99,7 @@ const SHAPED := {
 	"図形で隠す(放射)(シーンチェンジ)": SCENE,
 	"砕け散る(シーンチェンジ)": SCENE,
 	"円形配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
+	ENTRY_COPIES: preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"ランダム配置": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"砕け散る": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
 	"メッシュ変形": preload("res://shaders/cutscene_object_filter_clear.gdshader"),
@@ -124,7 +128,7 @@ const SUPPORTED := ["色調補正", "ドロップシャドウ", "単色化", "�
 	"反転", "クリッピング", "斜めクリッピング", "扇クリッピング", "モザイク", "シャープ", "ノイズ除去", "エッジ抽出", "色ずれ",
 	"凸エッジ", "縁取り", "ローテーション", "リサイズ", "画像ループ", "ミラー", "ラスター", "波紋", "極座標変換", "枠線",
 	"領域拡張", "インターレース解除", "マスク", "ワイプ", "ノイズ", "揺らぎ", "ディスプレイスメントマップ", "万華鏡", "画像合成",
-	"簡易変形", "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
+	"簡易変形", ENTRY_COPIES, "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
 	"簡易変形(カメラ制御)", "オブジェクト分割", Lights.PASS_TITLE, "ノイズ(仮想バッファ)", OFFSCREEN, "粒子化", CustomDraw.TITLE]
 const DEINTERLACE := ["奇数", "偶数", "二重化"]
 const SCENE_KINDS := ["クロスフェード", "暗転", "縮小回転", "回転", "押し出し", "スワップ", "ランダムライン", "スライド", "ホワイトアウト",
@@ -142,13 +146,13 @@ const MIRROR_SIDES := ["上側", "下側", "左側", "右側"]
 const SHIFT_KINDS := ["赤緑A", "赤青A", "緑青A", "赤緑B", "赤青B", "緑青B", "スペクトル"]
 const COLOR_SPACES := ["YUV", "OKLAB"]
 const INTERPOLATIONS := ["RGB", "OKLAB", "OKLCH", "OKLCH(+)", "OKLCH(-)"]
-const GRADIENT_SHAPES := ["線形", "円形", "円錐形", "矩形", "凸形"]
-const GRADIENT_BLENDS := ["通常", "加算", "減算", "乗算", "スクリーン", "オーバーレイ", "比較(明)", "比較(暗)", "陰影", "明暗",
-	"差分", "輝度"]
+const GRADIENT_SHAPES := ["線形", "円形", "矩形", "凸形", "円錐形"]
+const GRADIENT_BLENDS := ["通常", "加算", "減算", "乗算", "スクリーン", "オーバーレイ", "比較(明)", "比較(暗)", "輝度", "色差",
+	"陰影", "明暗", "差分"]
 const LENS_SHAPES := ["円", "四角形", "三角形", "五角形", "六角形", "星型", "ハート", "背景"]
 const GLOW_SHAPES := ["クロス(4本)", "クロス(6本)", "クロス(8本)", "クロス(10本)", "クロス(12本)", "ライン"]
-const LUMA_KEY_MODES := ["暗い部分を透過", "明るい部分を透過", "基準部分を透過", "基準部分を透過(補間無し)", "明暗部分を透過",
-	"明暗部分を透過(補間無し)"]
+const LUMA_KEY_MODES := ["暗い部分を透過", "明るい部分を透過", "明暗部分を透過", "明暗部分を透過(補間無し)", "基準部分を透過",
+	"基準部分を透過(補間無し)"]
 
 var root: SubViewport
 var output: Texture2D
@@ -506,13 +510,13 @@ func _build_spread(i: int, title: String, current: Texture2D, shape: Array) -> T
 	var base := current
 	match title:
 		"ぼかし":
-			current = add.call(BLUR, current, "blur_x").viewport.get_texture()
-			current = add.call(BLUR, current, "blur_y").viewport.get_texture()
+			current = add.call(BOX_BLUR, current, "box_y").viewport.get_texture()
+			current = add.call(BOX_BLUR, current, "box_x").viewport.get_texture()
 		"境界ぼかし":
 			var blurred: Texture2D = null
 			if bool(shape[1]):
-				blurred = add.call(BLUR, current, "blur_x").viewport.get_texture()
-				blurred = add.call(BLUR, blurred, "blur_y").viewport.get_texture()
+				blurred = add.call(BOX_BLUR, current, "box_y").viewport.get_texture()
+				blurred = add.call(BOX_BLUR, blurred, "box_x").viewport.get_texture()
 			current = add.call(BORDER, current, "border", {"blurred": blurred}).viewport.get_texture()
 		"方向ブラー", "放射ブラー":
 			current = add.call(STREAK, current, "streak").viewport.get_texture()
@@ -545,6 +549,19 @@ func _build_spread(i: int, title: String, current: Texture2D, shape: Array) -> T
 	if bool(shape[2]):
 		current = add.call(CLIP, current, "clip").viewport.get_texture()
 	return current
+
+
+# 境界ぼかしの横・縦の範囲（本体：範囲は四捨五入、縦横比が正なら縦、負なら横を (1−|比|) 倍にして切り捨て）。
+static func _border_reach(whole: float, aspect: float) -> Vector2i:
+	var r := roundi(whole)
+	var ratio := aspect / 100.0
+	var x := r
+	var y := r
+	if ratio > 0.0:
+		y = maxi(int((1.0 - ratio) * r), 0)
+	elif ratio < 0.0:
+		x = maxi(int((1.0 + ratio) * r), 0)
+	return Vector2i(x, y)
 
 
 # 描画面と物の画素の行き来（object_space の include の値）。
@@ -585,26 +602,66 @@ func _spread(role: String, item: Dictionary, basis: Transform2D) -> Dictionary:
 		reach = Vector2(spread, spread)
 	var light_color := color_or_clear(option(item, "光色"))
 	match role:
+		"box_x", "box_y" when title == "境界ぼかし":
+			# 本体：透明度を幅 2×範囲＋1 の箱で1回ずつぼかす。
+			var parameters := _space(basis)
+			var r: Vector2i = _border_reach(n.call("effect_16_01"), n.call("effect_16_02"))
+			parameters.merge({"axis": 0 if role == "box_x" else 1, "radius_a": r.x if role == "box_x" else r.y,
+				"radius_b": 0, "light_k": 0.0, "keep_edges": false})
+			return parameters
+		"box_x", "box_y":
+			# 本体：範囲は四捨五入した整数。縦横比が正なら縦、負なら横を (1−|比|) 倍に（小数は切り捨て）。
+			var whole: int = roundi(n.call("filter_11_01"))
+			var ratio: float = n.call("filter_11_02") / 100.0
+			var along := whole
+			if role == "box_y" and ratio > 0.0:
+				along = maxi(int((1.0 - ratio) * whole), 0)
+			elif role == "box_x" and ratio < 0.0:
+				along = maxi(int((1.0 + ratio) * whole), 0)
+			var light: int = roundi(n.call("filter_11_03"))
+			var parameters := _space(basis)
+			parameters.merge({"axis": 0 if role == "box_x" else 1, "radius_a": along - along / 2, "radius_b": along / 2,
+				"light_k": 1.0 + light * 0.15 if light >= 1 else 0.0, "keep_edges": bool(option(item, "サイズ固定"))})
+			return parameters
 		"blur_x", "blur_y":
 			var axis: Vector2 = flat.x if role == "blur_x" else flat.y
 			var r: float = reach.x if role == "blur_x" else reach.y
 			return {"direction": axis.normalized() if axis.length() > 0.0 else Vector2.RIGHT, "radius": r * axis.length(),
-				"light": n.call("filter_11_03") if title == "ぼかし" else 0.0}
+				"light": n.call("filter_11_03") if title == "ぼかし" else 0.0,
+				"halo": n.call("filter_17_04") / 20.0 if title == "発光" else 0.0}
 		"border":
 			var parameters := _space(basis)
-			parameters.merge({"mode": 1 if bool(option(item, "透明度の境界をぼかす")) else 0, "reach": reach})
+			parameters.merge({"mode": 1 if bool(option(item, "透明度の境界をぼかす")) else 0,
+				"reach": Vector2(_border_reach(n.call("effect_16_01"), n.call("effect_16_02")))})
 			return parameters
 		"streak":
 			var parameters := _space(basis)
+			var size_now := _rect_now.size
+			var fixed := bool(option(item, "サイズ固定"))
 			if title == "方向ブラー":
+				# 本体：読む向きは (−sin, cos)×範囲、回数は 範囲 と物の対角線の短い方を切り上げて 5 以上。
 				var a := deg_to_rad(n.call("filter_14_02"))
-				parameters.merge({"mode": 0, "reach": flat * (Vector2(sin(a), -cos(a)) * n.call("filter_14_01")),
-					"one_side": bool(option(item, "片方向のみ")), "bound": bool(option(item, "画像の領域外を境界色とする"))})
+				var r: float = n.call("filter_14_01")
+				var count := maxi(5, ceili(minf(size_now.length(), r))) if r > 0.0 else 0
+				parameters.merge({"mode": 0, "step": Vector2(-sin(a), cos(a)) * r / maxf(count, 1),
+					"count": count, "one_side": bool(option(item, "片方向のみ")),
+					"bound": fixed and bool(option(item, "画像の領域外を境界色とする"))})
 			elif title == "放射ブラー":
-				parameters.merge({"mode": 1, "center": basis * Vector2(n.call("filter_13_02"), n.call("filter_13_03")),
-					"amount": n.call("filter_13_01") / 100.0, "bound": false})
+				# 本体：中心は物の中心＋(X, Y)。回数は、広がる分（物の大きさまで）の縦横の対角線で 10 以上。
+				var amount: float = n.call("filter_13_01") / 100.0
+				var middle := Vector2(n.call("filter_13_02"), n.call("filter_13_03"))
+				var count := 0
+				if amount > 0.0:
+					var grow := 1.0 / (1.0 - amount)
+					var at := size_now * 0.5 + middle
+					var left := Vector2(mini(0, int(at.x - grow * at.x - 0.5)), mini(0, int(at.y - grow * at.y - 0.5)))
+					var right := Vector2(maxi(int(size_now.x), int(at.x - (at.x - size_now.x) * grow + 0.5)) - size_now.x,
+						maxi(int(size_now.y), int(at.y - (at.y - size_now.y) * grow + 0.5)) - size_now.y)
+					var spread_px := Vector2(minf(maxf(-left.x, right.x), size_now.x), minf(maxf(-left.y, right.y), size_now.y))
+					count = maxi(10, int(spread_px.length()))
+				parameters.merge({"mode": 1, "center": middle, "amount": amount, "count": count, "bound": false})
 			else:
-				parameters.merge({"mode": 1, "center": basis * Vector2(n.call("filter_18_02"), n.call("filter_18_03")),
+				parameters.merge({"mode": 2, "center": basis * Vector2(n.call("filter_18_02"), n.call("filter_18_03")),
 					"amount": 1.0, "bound": false})
 			return parameters
 		"lens":
@@ -727,8 +784,9 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 				"alpha_edge": bool(option(item, "透明度エッジを抽出")), "stride": maxf(scale, 1.0)}
 		"色ずれ":
 			var a := deg_to_rad(n.call("filter_20_02"))
-			return {"offset": flat * (Vector2(sin(a), -cos(a)) * n.call("filter_20_01") * 0.5),
-				"kind": _choice(item, "色ずれの種類", SHIFT_KINDS), "strength": n.call("filter_20_03") / 100.0}
+			return {"offset": flat * (Vector2(sin(a), -cos(a)) * n.call("filter_20_01")),
+				"kind": _choice(item, "色ずれの種類", SHIFT_KINDS), "strength": n.call("filter_20_03") / 100.0,
+				"steps": n.call("filter_20_01")}
 		"凸エッジ":
 			var a := deg_to_rad(n.call("effect_26_03"))
 			var toward := flat * Vector2(sin(a), -cos(a))
@@ -758,7 +816,8 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			var speed: float = n.call("filter_22_06")
 			parameters.merge({"mode": 5, "center": _rect_now.get_center() + Vector2(n.call("filter_22_01"), n.call("filter_22_02")),
 				"amplitude": n.call("filter_22_05") * 0.5, "wavelength": maxf(n.call("filter_22_04") * 2.0, 1.0),
-				"front": speed * _age(item), "spreading": speed > 0.0, "ripples": maxf(n.call("filter_22_07"), 0.0),
+				"front": speed * _age(item), "spreading": speed > 0.0 and not bool(item.get("ripple_filled", false)),
+				"ripples": maxf(n.call("filter_22_07"), 0.0),
 				"gap": maxf(n.call("filter_22_08"), 0.0), "swell": maxf(n.call("filter_22_09"), 0.0)})
 		"極座標変換":
 			var ring := _polar_radii(item, _rect_now)
@@ -909,7 +968,10 @@ static func _figure_wipe(item: Dictionary, t: float, stage: Vector2) -> Dictiona
 static func _copies(item: Dictionary, basis: Transform2D, surface: Vector2, age: float) -> Array:
 	var places := []
 	var seed := posmod(int(item.get("seed", 0)), 1000)
-	if item.filter_name == "円形配置":
+	if item.filter_name == ENTRY_COPIES:
+		for offset: Vector2 in item.get("copy_offsets", []):
+			places.append([Vector3(offset.x, offset.y, 0.0), 0.0, 1.0])
+	elif item.filter_name == "円形配置":
 		var count := maxi(int(number(item, "effect_54_05")), 1)
 		var flat := bool(option(item, "水平配置(カメラ制御)"))
 		var flip := bool(option(item, "向き反転"))
@@ -1492,7 +1554,8 @@ static func _kaleido_layout(item: Dictionary, rect: Rect2) -> Dictionary:
 static func _kaleido(item: Dictionary, rect: Rect2) -> Dictionary:
 	var layout := _kaleido_layout(item, rect)
 	layout.erase("rect")
-	layout.merge({"clip": bool(option(item, "領域外を透過")), "circle": bool(option(item, "円形マスク"))})
+	layout.merge({"clip": bool(option(item, "領域外を透過")), "circle": bool(option(item, "円形マスク")),
+		"guide": bool(option(item, "表示位置確認"))})
 	return layout
 
 
@@ -1797,7 +1860,7 @@ func _rects(items: Array) -> Array:
 			"拡散光":
 				grow = Vector2.ONE * n.call("filter_19_02")
 			"発光":
-				grow = Vector2.ONE * n.call("filter_17_02")
+				grow = Vector2.ONE * n.call("filter_17_02") * (1.0 + 3.0 * n.call("filter_17_04") / 20.0)
 			"グロー":
 				grow = Vector2.ONE * maxf(n.call("filter_16_02"), n.call("filter_16_06"))
 			"縁取り":
