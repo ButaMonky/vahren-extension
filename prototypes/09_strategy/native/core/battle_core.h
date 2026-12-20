@@ -889,8 +889,11 @@ struct Squad {
 // EV_CLASSIC_FLASH（#1983）：a=当たった相手 value=部品の番号。flash のある部品が当たったとき（見た目だけ）。
 enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5, EV_BUFF = 6,
 	EV_CAST = 7, EV_ENDURE = 8, EV_SUMMON_DUE = 9, EV_CLASSIC_SOUND = 10, EV_CLASSIC_MSG = 11,
-	EV_CLASSIC_CUTIN = 12, EV_CLASSIC_FLASH = 13, EV_RETREAT = 14, EV_SUPPORT_ICON = 15 };  // a=対象、value=強化した能力番号
+	EV_CLASSIC_CUTIN = 12, EV_CLASSIC_FLASH = 13, EV_RETREAT = 14, EV_SUPPORT_ICON = 15 };  // a=対象、value=能力番号、flags=1 は低下（0 は上昇）
 // 時間で切れない状態の expire_tick（合図 HA）。remove_effect では外れる。
+// EV_SUPPORT_ICON only: bit 0 chooses Down; bit 1 identifies new direct stat changes.
+constexpr int SUPPORT_ICON_DOWN = 1;
+constexpr int SUPPORT_ICON_DIRECT = 2;
 constexpr int EXPIRE_NEVER = 2147483647;
 constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾から出た設置技の命中。
 constexpr int HIT_HOMING_CHILD = 128;  // 親と別の追尾弾が命中。
@@ -1385,9 +1388,9 @@ private:
 	// 戦闘中の足し分を変える（原作 0x551490 の上限・下限で止める）。変わった量を返す。
 	float add_stat_bonus(Unit &u, int stat, float amount);
 	// 回復の部品の量を1つの名前（HEAL_STAT_*、並びでないもの）に足す（原作 0x551490）。戻した体力を返す。
-	float classic_heal_one(Unit &o, int stat, float amount);
+	float classic_heal_one(Unit &o, int stat, float amount, bool show_stat_icon = true);
 	// 回復の部品の量を部品の stat どおりに足す（並びなら全部か1つ）。戻した体力を返す。
-	float classic_heal_apply(Unit &o, int stat, float amount);
+	float classic_heal_apply(Unit &o, int stat, float amount, bool show_stat_icon = true);
 	// 境目に届いたか。speed×(100÷tick_rate) の足し算の丸めで 4000 にわずかに届かないことがあるので、0.01 の余裕を見る。
 	bool vt_border_reached(float gauge) const { return gauge + 0.01f >= rules.vt.action_border; }
 	// 原作の 1 秒のコマの数（#2129、rules.vt.frames_per_sec）。1 刻みに進む原作のコマの数と、刻み t の終わりまでのコマの数。

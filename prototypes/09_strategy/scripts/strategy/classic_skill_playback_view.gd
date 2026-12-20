@@ -247,6 +247,8 @@ func draw_shots(canvas: CanvasItem, bright: bool, ground := false, texture_add :
 		if not bright and not ground and not texture_add and font != null and k < 8 * 6:
 			canvas.draw_string(font, center + Vector2(half.x + 2, -half.y), _playback.part_label(part),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 11, color)
+		if look.get("skip_numbered_body", false):
+			continue
 		if (tex != null and bool(look.texture_add)) != texture_add:
 			continue
 		var wants_ground: bool = look.ground_layer

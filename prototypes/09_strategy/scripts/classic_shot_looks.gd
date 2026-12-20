@@ -225,6 +225,10 @@ static func style(part: Dictionary) -> Dictionary:
 	# 命中光の描画先加算は通常弾のテクスチャ加算と独立。黒指定時の従来の白補正も維持。
 	if out.bright and out.color == Color.BLACK and not String(out.image).is_empty():
 		out.flash_color = Color.WHITE
+	# Resolved numbered artwork is absent; keep the skill and its other effects.
+	out.skip_numbered_body = is_same(part.get("vt_missing_numbered_image"), true) \
+			and _int(part.get("anime"), 0) > 0 and not out.caster_image \
+			and not String(out.image).is_empty()
 	Blend.apply(part, out)
 	# bright は原作では画像の RGB に色を足してから通常のα合成（0x4C4295、#2251）。
 	# 黒を足す場合は画像そのもの。黒を乗算して背景へ加算すると飛行中ずっと見えない。
