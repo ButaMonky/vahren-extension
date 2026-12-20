@@ -1514,13 +1514,15 @@ func stop() -> void:
 
 # ---------- 地形の変化を描いて記録する ----------
 func start_record(i: int) -> void:
-	if not editor.history.begin_temporary():
-		return
-	stop()
-	if not editor.layer_stack.begin_terrain_record(editor):
-		editor.history.end_temporary()
+	var history = editor.history
+	if not history.reserve_temporary_bytes(history.estimate(editor.layer_stack.layers)):
 		editor._message("記録用のレイヤーを作れません。履歴の使用量に対する上限を確認してください。")
 		return
+	if not history.begin_temporary():
+		history.release_temporary_bytes()
+		return
+	stop()
+	editor.layer_stack.begin_terrain_record()
 	_record_track = i
 	_record_terrain = editor.map.terrain.duplicate()
 	_record_heights = editor.map.heights.duplicate()
@@ -1558,6 +1560,7 @@ func finish_record(ok: bool) -> void:
 	m.terrain = _record_terrain
 	m.heights = _record_heights
 	editor.layer_stack.end_terrain_record(editor, changed_rect)
+	editor.history.release_temporary_bytes()
 	editor.history.end_temporary()
 	if not touched.is_empty():
 		editor.view.terrain_changed(touched)
