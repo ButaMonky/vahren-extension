@@ -62,7 +62,11 @@ func _initialize() -> void:
 				var before: Dictionary=normal._items[0]
 				var after: Dictionary=marked._items[0]
 				var wrong: Dictionary=invalid._items[0]
-				ok=ok and after.rect.get_rect()==before.rect.get_rect() and wrong.rect.get_rect()==before.rect.get_rect()
+				ok=ok and after.rect.get_rect()==after.to and wrong.rect.get_rect()==before.rect.get_rect()
+				if frame < before.move:
+					ok=ok and before.rect.position != after.rect.position
+				else:
+					ok=ok and before.rect.get_rect()==after.rect.get_rect()
 				ok=ok and after.rect.modulate.a8==want.get(frame,before.rect.modulate.a8) and wrong.rect.modulate==before.rect.modulate
 				for i in before.phantoms.size():
 					var a: TextureRect=before.phantoms[i]

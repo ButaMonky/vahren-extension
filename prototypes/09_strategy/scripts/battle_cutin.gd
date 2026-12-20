@@ -115,7 +115,8 @@ func advance(delta: float) -> void:
 		if f < item.move:
 			var k: float = f / float(item.move)
 			var box: Rect2 = Rect2(item.from.position.lerp(item.to.position, k), item.from.size.lerp(item.to.size, k))
-			rect.position = box.position
+			# Only the imported parent image is anchored; ghosts still use the original entry box.
+			rect.position = item.to.position if item.phantom_parent_wake else box.position
 			rect.size = box.size
 			a *= k if item.type == 0 else 1.0
 		else:
