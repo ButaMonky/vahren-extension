@@ -25,25 +25,49 @@ var _history_timer: Timer
 class FileRows extends ItemList:
 	var prefix := ""
 	var _last_key := 0
+	var _space_continuation := false
 
 
 	# 複数選択の一覧でも、入力した名前の行をそのままドラッグできるようにする。
 	func _gui_input(event: InputEvent) -> void:
+		# マウスで選び直した後は、連続入力の接頭辞が残っていてもSpaceを奪わない。
+		if event is InputEventMouseButton and event.pressed:
+			_space_continuation = false
+			return
 		if not event is InputEventKey or not event.pressed or event.is_command_or_control_pressed() or event.alt_pressed:
 			return
-		if event.unicode <= 32 or event.unicode == 127:
+		if event.unicode < 32 or event.unicode == 127:
+			_space_continuation = false
+			return
+		var now := Time.get_ticks_msec()
+		var continuing := now - _last_key < 1000
+		var space: bool = event.unicode == 32
+		# 入力途中で該当する名前があるときだけ、Spaceを選択切替でなく文字として扱う。
+		if space:
+			var selected_rows := get_selected_items()
+			var current: int = selected_rows[0] if selected_rows.size() == 1 else -1
+			if not _space_continuation or not continuing or prefix.is_empty() \
+					or event.shift_pressed or event.ctrl_pressed or event.meta_pressed \
+					or current < 0 or not is_selected(current) or not get_item_text(current).to_lower().begins_with(prefix):
+				return
+		var letter := String.chr(event.unicode).to_lower()
+		var next_prefix := prefix + letter if continuing else letter
+		var match_index := -1
+		for i in item_count:
+			if get_item_text(i).to_lower().begins_with(next_prefix):
+				match_index = i
+				break
+		if space and match_index < 0:
+			_space_continuation = false
 			return
 		accept_event()
-		var now := Time.get_ticks_msec()
-		var letter := String.chr(event.unicode).to_lower()
-		prefix = prefix + letter if now - _last_key < 1000 else letter
+		_space_continuation = true
+		prefix = next_prefix
 		_last_key = now
-		for i in item_count:
-			if get_item_text(i).to_lower().begins_with(prefix):
-				deselect_all()
-				select(i)
-				ensure_current_is_visible()
-				return
+		if match_index >= 0:
+			deselect_all()
+			select(match_index)
+			ensure_current_is_visible()
 
 
 	# 選択中のファイルだけを順番に渡す。
@@ -102,15 +126,15 @@ func _submit_address(folder: String) -> void:
 		for part in parts:
 			if part.is_empty() or part.begins_with(" ") or part.ends_with(" ") \
 					or part.ends_with(".") or part.contains("\\") or part.contains(":"):
-				navigate(folder)
+				navigate(folder, true)
 				return
 		var user_root := OS.get_user_data_dir().replace("\\", "/").trim_suffix("/")
 		var candidate := user_root.path_join("/".join(parts))
 		var current := history[cursor]
 		if not user_root.begins_with("//") and _same_case_variant(user_root, current, candidate):
-			navigate(current)
+			navigate(current, true)
 			return
-	navigate(folder)
+	navigate(folder, true)
 
 
 # 名前のうち一致しない文字には、ASCIIの英字の大小違いだけを許す。
@@ -165,13 +189,15 @@ func _same_case_variant(user_root: String, current: String, candidate: String) -
 
 
 # 実在するフォルダに移動した場合だけ履歴を進める。
-func navigate(folder: String) -> void:
+func navigate(folder: String, from_address := false) -> void:
 	var next := folder.replace("\\", "/").simplify_path()
 	if not next.is_absolute_path() and cursor >= 0:
 		next = history[cursor].path_join(next).simplify_path()
 	var directory := DirAccess.open(ProjectSettings.globalize_path(next))
 	if not directory:
 		path.text = folder_label() if cursor >= 0 else ""
+		if from_address:
+			_show_history_unavailable("指定のフォルダーを開けません")
 		return
 	next = directory.get_current_dir()
 	if cursor < 0 or history[cursor] != next:
@@ -225,7 +251,7 @@ func _step(direction: int) -> void:
 
 
 # 入力を遮らず、この素材枠にだけ表示する。履歴やパス欄の値は変えない。
-func _show_history_unavailable() -> void:
+func _show_history_unavailable(reason := "履歴先を開けません") -> void:
 	if _history_notice == null:
 		_history_notice = PanelContainer.new()
 		_history_notice.name = "HistoryUnavailable"
@@ -239,7 +265,6 @@ func _show_history_unavailable() -> void:
 		_history_notice.add_theme_stylebox_override("panel", background)
 		var message := Label.new()
 		message.name = "HistoryMessage"
-		message.text = "履歴先を開けません"
 		message.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		message.add_theme_font_size_override("font_size", 12)
@@ -253,6 +278,8 @@ func _show_history_unavailable() -> void:
 		_history_notice.add_child(_history_timer)
 		files.add_child(_history_notice)
 		_history_notice.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	var label: Label = _history_notice.get_node("HistoryMessage")
+	label.text = reason
 	_history_notice.show()
 	_history_timer.start()
 
@@ -281,7 +308,7 @@ func _activate(index: int) -> void:
 # ブックマークから選ぶ。
 func _folders() -> void:
 	if bookmarks.is_empty():
-		open_context()
+		open_context(true)
 		return
 	var menu := PopupMenu.new()
 	for i in bookmarks.size():
@@ -292,12 +319,15 @@ func _folders() -> void:
 
 
 # アプリ固有の保存先は採用判断を待ち、メニューには残す。
-func open_context() -> void:
+func open_context(from_empty_bookmark := false) -> void:
 	var menu := PopupMenu.new()
+	if from_empty_bookmark and bookmarks.is_empty():
+		menu.add_separator("追加したフォルダーはここに表示されます", 0x1638)
+	var add_index := menu.item_count
 	menu.add_item("ブックマークに追加", 0)
 	menu.add_item("ブックマークから削除", 1)
-	menu.set_item_disabled(0, cursor < 0 or bookmarks.has(history[cursor]))
-	menu.set_item_disabled(1, cursor < 0 or not bookmarks.has(history[cursor]))
+	menu.set_item_disabled(add_index, cursor < 0 or bookmarks.has(history[cursor]))
+	menu.set_item_disabled(add_index + 1, cursor < 0 or not bookmarks.has(history[cursor]))
 	menu.id_pressed.connect(_bookmark)
 	var dirs := PopupMenu.new()
 	for folder: String in DIRS:

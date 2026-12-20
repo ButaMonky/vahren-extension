@@ -74,6 +74,7 @@ var scenario := {}:
 	set(value):
 		scenario = value
 		_choice_undo.clear()
+		_reference_return = {}
 var edit_state := EditState.new()
 var event_index := -1
 var _choice_undo: Array[Dictionary] = []  # 並べ替えの逆操作 {node, from, to, size}。追加・削除・切り替えで空にする
@@ -101,6 +102,7 @@ var _preview: Player
 var _preview_relations: Array = []
 var _preview_timed_truces: Array = []
 var _preview_strategy: StrategyCore
+var _reference_return: Dictionary = {}
 var _preview_from_middle := false  # #1197：選んだ場面から始めた下見か（次章へ続けても札を出す）
 # #1298：最近削除した場面。この画面を開いているあいだだけ持ち、作品ファイルには保存しない。
 # 1件は {event（元のイベントそのもの）, event_name, node（消した場面の全内容）, index（元の並び順）, time}。古い順に並ぶ。
@@ -126,7 +128,7 @@ func _ready() -> void:
 	_label(bar, "戦略イベント", 23)
 	_events = OptionButton.new()
 	_events.custom_minimum_size.x = 225
-	_events.item_selected.connect(func(i: int): select_event(i))
+	_events.item_selected.connect(_pick_event_from_list)
 	bar.add_child(_events)
 	_settings_toggle = Button.new()
 	_settings_toggle.name = &"StoryEventSettingsToggle"
@@ -206,6 +208,7 @@ func _ready() -> void:
 	_shot = Shot.new()
 	_shot.saved_shots = edit_state.saved_shots
 	_shot.edited.connect(_shot_changed)
+	_shot.history_changed.connect(_discard_reference_return_after_switch)
 	detail.add_child(_shot)
 	_status = _label(layout, "", 16)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -227,6 +230,63 @@ func _event() -> Dictionary:
 func _node() -> Dictionary:
 	var nodes: Array = _event().get("nodes", [])
 	return nodes[node_index] if node_index >= 0 and node_index < nodes.size() else {}
+
+
+# 一覧から実際の参照先へ移り、次の一覧操作で同じ親に戻った時だけ時刻を戻す。
+func _pick_event_from_list(index: int) -> void:
+	var from_event := _event()
+	var from_node := _node()
+	var returning := _reference_return
+	var child_is_current := not returning.is_empty() and is_same(from_node.get("shot"), returning.child_shot) \
+		and is_same(_shot.shot, returning.child_shot)
+	_reference_return = {}
+	var departing := _reference_departure(from_event, from_node) if returning.is_empty() else {}
+	select_event(index)
+	var event := _event()
+	var node := _node()
+	if not returning.is_empty():
+		if not child_is_current or not is_same(scenario, returning.project) \
+				or not is_same(from_event, returning.child_event) \
+				or not is_same(from_node, returning.child_node) or not is_same(event, returning.event) \
+				or not is_same(node, returning.node) or not is_same(_shot.shot, returning.shot):
+			return
+		var band := Composition.track_at_path(_shot.shot, [returning.band.id])
+		var seconds: float = returning.time
+		if is_same(band, returning.band) and not band.get("locked", false) \
+				and band.get("shot_ref") == returning.target and seconds <= float(_shot.shot.duration):
+			_shot.seek(seconds)
+	elif not departing.is_empty() and event.get("id") == departing.target.event \
+			and node.get("id") == departing.target.node and node.get("kind") == "shot" \
+			and is_same(Composition.source_shot(scenario, departing.target), _shot.shot) \
+			and is_same(_shot.shot, node.get("shot")):
+		departing.child_event = event
+		departing.child_node = node
+		departing.child_shot = _shot.shot
+		_reference_return = departing
+
+
+func _reference_departure(event: Dictionary, node: Dictionary) -> Dictionary:
+	if event.is_empty() or node.get("kind") != "shot" or _shot._playing \
+			or is_instance_valid(_preview) or not is_same(_shot.shot, node.get("shot")):
+		return {}
+	var band := _shot._current()
+	var target: Variant = band.get("shot_ref")
+	var seconds: float = _shot.time
+	if band.get("kind") != "composition" or band.has("shot") or band.get("locked", false) \
+			or not band.get("id") is String or not target is Dictionary \
+			or not target.get("event") is String or not target.get("node") is String \
+			or target.event.is_empty() or target.node.is_empty() or target.event == event.id \
+			or not is_finite(seconds) or seconds <= 0.0:
+		return {}
+	return {"project": scenario, "event": event, "node": node, "shot": _shot.shot,
+		"band": band, "target": target.duplicate(), "time": seconds}
+
+
+# 編集・Undoは同じ子のまま。別の編集面へ移ったことだけを理由に破棄する。
+func _discard_reference_return_after_switch() -> void:
+	if not _reference_return.is_empty() and (not is_same(_event(), _reference_return.child_event) \
+			or not is_same(_node(), _reference_return.child_node) or not is_same(_shot.shot, _reference_return.child_shot)):
+		_reference_return = {}
 
 
 func select_event(i: int, scene := 0) -> void:
