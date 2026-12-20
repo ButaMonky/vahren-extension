@@ -3,6 +3,7 @@ extends SceneTree
 
 const Editor := preload("res://scripts/strategy/strategy_map_editor.gd")
 const Player := preload("res://scripts/strategy/scenario_event_view.gd")
+const Board := preload("res://scripts/strategy/cutscene_editor.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 var failures := 0
 var total := 0
@@ -131,6 +132,34 @@ func _run() -> void:
 	check(not game._canvas._playing.has("ambience"), "通常イベント:帯の末尾で止音")
 	game.queue_free()
 	await process_frame
+	await _check_right_edge(path)
 	DirAccess.remove_absolute(path)
 	print("#1211 ", total - failures, "/", total)
 	quit(int(failures != 0))
+
+# 実際の作業面のガイドで、ループを選んだ有効な環境音だけ元素材より長くする。
+func _check_right_edge(path: String) -> void:
+	var book := Board.new()
+	root.add_child(book)
+	var ordinary := {"id": "drag", "kind": "audio", "source": path, "start": 0.0, "end": 4.0, "layer": 1}
+	book.edit_shot({"duration": 12.0, "layer_order": "free", "tracks": [ordinary]})
+	await process_frame
+	var item: Dictionary = book.shot.tracks[0]
+	var guide: Dictionary = book._band_drag_plan(item, 3, 6.0)
+	check(is_equal_approx(guide.guide[1], 4.0), "右端を伸ばす: 未設定は元音源の上限を維持")
+	item.audio_loop = true
+	guide = book._band_drag_plan(item, 3, 6.0)
+	check(is_equal_approx(guide.guide[1], 10.0), "右端を伸ばす: ループONは帯を伸ばせる")
+	var left: Dictionary = book._band_drag_plan(item, 2, 1.0)
+	check(is_equal_approx(left.guide[0], 1.0), "ループONでも左端のトリムは従来どおり")
+	guide = book._band_drag_plan(item, 3, 30.0)
+	check(is_equal_approx(guide.guide[1], 12.0), "ループONでも作品尺を越えない")
+	item.audio_group = "voice"
+	guide = book._band_drag_plan(item, 3, 6.0)
+	check(is_equal_approx(guide.guide[1], 4.0), "ループの印があっても台詞音の右端は従来どおり")
+	item.erase("audio_group")
+	item.source_in = 4.0
+	guide = book._band_drag_plan(item, 3, 6.0)
+	check(is_equal_approx(guide.guide[1], 4.0), "有効な周回区間が無い音は右端の上限を保つ")
+	book.queue_free()
+	await process_frame

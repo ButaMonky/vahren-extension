@@ -9298,7 +9298,12 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 			else:
 				guide[1] = clampf(at, limits.end_min, limits.end_max)
 			var minimum_end := BandPoints.limit(track, false, Timeline.FPS) if left and track.has("midpoints") else 0.0
-			MediaCorrection.correct(_canvas, track, left, guide, _timeline.fixed_media_start, minimum_end)
+			var repeat: Variant = track.get("audio_loop", false)
+			# 右端から環境音を伸ばす時だけ、元ファイルの長さではなく既存の帯上限まで許す。
+			var repeat_to_end: bool = not left and repeat is bool and repeat and Canvas.audio_loop_supported(track) \
+				and Canvas.audio_loop_start(track) < MediaCorrection.available(_canvas, track)
+			if not repeat_to_end:
+				MediaCorrection.correct(_canvas, track, left, guide, _timeline.fixed_media_start, minimum_end)
 			return {"guide": guide, "shift": 0.0}
 		_:
 			delta = clampf(delta, limits.start_min - first, limits.end_max - last)
