@@ -1044,6 +1044,8 @@ class Timeline extends Control:
 
 
 	func _get_cursor_shape(point: Vector2) -> int:
+		if _labels_resize or (workbench != null and not workbench.shot.is_empty() and _labels_grip(point)):
+			return CURSOR_HSIZE
 		if workbench != null and workbench._display == 0 and (_points._index >= 0 or _points.hit_track(self, point) >= 0):
 			return CURSOR_HSIZE
 		var hit := _band_action if not _band_id.is_empty() else _band_hit(point)
@@ -1746,11 +1748,9 @@ class Timeline extends Control:
 				else:
 					_set_labels_width(event.position.x + _labels_offset)
 					return true
-			mouse_default_cursor_shape = CURSOR_HSIZE if _labels_grip(event.position) else CURSOR_ARROW
 		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if _labels_resize and not event.pressed:
 				_labels_resize = false
-				mouse_default_cursor_shape = CURSOR_HSIZE if _labels_grip(event.position) else CURSOR_ARROW
 				return true
 			if event.pressed and not event.alt_pressed and not event.shift_pressed \
 					and not event.is_command_or_control_pressed() and _labels_grip(event.position):

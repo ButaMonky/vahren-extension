@@ -82,6 +82,14 @@ func _run() -> void:
 	var prior_footer_outside: String = footer._get_tooltip(Vector2(122.0, 5.0))
 	var prior_footer_inside: String = footer._get_tooltip(Vector2(50.0, 5.0))
 	_check(initial_width == 96.0 and _line._layer_label(1) == title, "既定幅と本来の段名")
+	_check(_line.get_cursor_shape(_separator()) == Control.CURSOR_HSIZE, "見出し境界に左右矢印")
+	var near := _separator()
+	_check(_line.get_cursor_shape(near + Vector2(-15.0, 0.0)) == Control.CURSOR_ARROW, "見出しの普通の領域は矢印")
+	var early_y: float = _line.HEADER + _line.layer_slot(1) * _line.row_height + _line.BAND_TOP + _line.band_height * 0.5
+	var current_audio: Dictionary = _board.shot.tracks[0]
+	_check(_line.get_cursor_shape(Vector2(_line.pixel(float(current_audio.start)) + 1.0, early_y)) == Control.CURSOR_HSIZE, "帯の端の既存形")
+	_check(_line.get_cursor_shape(Vector2(_line.pixel(float(current_audio.start) + 0.5), early_y)) == Control.CURSOR_MOVE, "帯の胴体の既存形")
+	_check(_line.get_cursor_shape(Vector2(_line.pixel(float(current_audio.start) + 0.5), early_y + _line.row_height)) == Control.CURSOR_ARROW, "帯の外の既存形")
 	_drag_by(240)
 	_check(is_equal_approx(float(_line.LABELS), 336.0), "見出しのドラッグで左幅を拡張")
 	_check(footer._get_tooltip(Vector2(122.0, 5.0)) == prior_footer_outside \
