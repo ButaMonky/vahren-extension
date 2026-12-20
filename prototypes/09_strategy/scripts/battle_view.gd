@@ -687,7 +687,7 @@ class ClassicShotLayer extends Node2D:
 			var tex := _caster_texture(int(shots[k + 7])) if look.caster_image else ClassicLooks.texture(look.image)
 			if tex != null:
 				var activity := _anime_activity[i] if i < _anime_activity.size() else -1
-				var region := ClassicLooks.frame_rect(look, tex.get_size(), age, activity)
+				var region := ClassicLooks.frame_rect(look, tex.get_size(), age, activity, z if looks.size() >= (i + 1) * ClassicLooks.LOOK_STRIDE else -1.0)
 				var size := Vector2(shots[k + 5], shots[k + 6])
 				if look.decorative_dimensions:
 					size = _decorative_size(i, size)
