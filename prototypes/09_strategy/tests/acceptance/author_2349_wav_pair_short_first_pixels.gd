@@ -132,6 +132,7 @@ func _case(mode: String, long: String, short: String) -> void:
 	var long_pixel_ms := -1.0
 	var long_when_stop := -1.0
 	var short_after := -1.0
+	var actual_order := PackedStringArray()
 	while Time.get_ticks_usec() - cursor_at < 5500000:
 		await process_frame
 		var now := Time.get_ticks_usec()
@@ -153,11 +154,15 @@ func _case(mode: String, long: String, short: String) -> void:
 				fails += int(not was_pending or not retired or not fresh)
 				print("WAVPAIR_PENDING ", JSON.stringify({"queued_before_undo": was_pending, "released_by_undo": retired, "new_reader_on_redo": fresh}))
 				return
+		actual_order.clear()
+		for placed: Dictionary in book.shot.tracks:
+			actual_order.append(String(placed.source))
+		if actual_order != paths:
+			fails += 1
+			print("WAVPAIR_FAIL order ", mode, " actual=", actual_order, " expected=", paths)
+			return
 		var j:=paths.find(short)
 		var b: Dictionary=book.shot.tracks[j]
-		if b.source!=short:
-			print("WAVPAIR_HOLD order ",mode," ",book.shot.tracks.map(func(d:Dictionary):return d.source))
-			return
 		var wav: Variant=line._waveforms.get(short)
 		if wav!=null and wav.analyzed>0.0 and data_ms<0:
 			data_ms=(now-cursor_at)/1000.0
@@ -192,11 +197,12 @@ func _case(mode: String, long: String, short: String) -> void:
 					long_pixel_ms=(Time.get_ticks_usec()-cursor_at)/1000.0
 		if wav!=null:
 			short_after=wav.analyzed
-	print("WAVPAIR ",JSON.stringify({"case":mode,"drop_to_band_ms":band_ms,"drop_to_model_ms":data_ms,"drop_to_pixels_ms":pixel_ms,"long_already_analyzed":after_long,"max_frame_ms":largest,"tile_ms":tile_ms,"long_first_pixels":long_pixel_ms,"long_analyzed":long_when_stop,"short_analyzed":short_after,"clip_rect":str(last_rect),"pixel_attempts":count,"pixel_marks":seen,"tracks":book.shot.tracks.size()}))
+	print("WAVPAIR ",JSON.stringify({"case":mode,"actual_order":actual_order,"drop_to_band_ms":band_ms,"drop_to_model_ms":data_ms,"drop_to_pixels_ms":pixel_ms,"long_already_analyzed":after_long,"max_frame_ms":largest,"tile_ms":tile_ms,"long_first_pixels":long_pixel_ms,"long_analyzed":long_when_stop,"short_analyzed":short_after,"clip_rect":str(last_rect),"pixel_attempts":count,"pixel_marks":seen,"tracks":book.shot.tracks.size()}))
 
 	fails += int(band_ms<0.0 or book.get_edit_history().position!=history_before+1)
 	if mode=="long_first":
 		fails += int(long_pixel_ms<0.0 or long_when_stop<0.5 or (pixel_ms<0.0)!=baseline)
+		fails += int(not baseline and after_long)
 		var reference := {}
 		for src:String in paths:
 			var observed_wave: Wave=line._waveforms.get(src)
@@ -249,7 +255,8 @@ func _case(mode: String, long: String, short: String) -> void:
 			await process_frame
 		var distinct: bool=book.shot.tracks.size()==2 and not is_same(before_clear,line._waveforms.get(short))
 		fails += int(not distinct)
-		pair_exact={"peak":reference,"pcm":pcm,"undo_removed":cancelled,"redo_new_reader":distinct,"long_first_pixels":long_pixel_ms,"short_first_pixels":pixel_ms}
+		pair_exact={"peak":reference,"pcm":pcm,"undo_removed":cancelled,"redo_new_reader":distinct,"long_first_pixels":long_pixel_ms,"short_first_pixels":pixel_ms,
+			"actual_order":actual_order,"long_done_at_short_pixels":after_long}
 	elif mode=="hidden":
 		fails+=int(pixel_ms>0.0 or short_after>0.0)
 	else:
