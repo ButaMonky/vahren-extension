@@ -10,6 +10,17 @@ namespace vx {
 
 namespace {
 
+// Original 0x54E0B0 -> 0x551490 mutates the passed target while creating the falling visual.
+bool drop_selected_stat(const ClassicPart &part) {
+	return part.vt_drop_selected_stat && part.func == CLASSIC_HEAL && part.movetype == CLASSIC_MOVE_DROP &&
+			part.speed > 0 && part.height > 0 && part.send_target && part.attack_us == 0 &&
+			part.stat == (HEAL_STAT_LIST | (1 << STAT_DEFENSE) | (1 << STAT_DEXT)) &&
+			part.has_str && part.vt.str_pct < 0 && part.damage == 0 && part.time == 0 &&
+			part.wait_time == 0 && part.wait_time2 == 0 && part.rush <= 1 &&
+			std::none_of(part.next.begin(), part.next.end(), [](const auto &refs) { return !refs.empty(); }) &&
+			part.afterhit.empty() && part.afterdeath.empty();
+}
+
 constexpr float DEG = 3.14159265358979323846f / 180.0f;
 
 Vec2 rotate(Vec2 v, float degree) {
@@ -440,6 +451,8 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			s.alpha = 255.0f;
 			s.speed = part.speed > 0.0f ? part.speed : CLASSIC_SUMMON_FLASH_SPEED;
 		}
+		if (!plain && drop_selected_stat(part) && world.unit_alive(target) && world.unit_kind(target) != CLASSIC_DEATH_OBJECT)
+			world.hit(s, part, target);
 		(in_frame ? pending : shots).push_back(s);
 		// 常時演出の画像は子を生まない1枚の差し替え。長い戦闘でも512周期で消さない。
 		// 同時存在数の上限 SHOTS_MAX は通常の弾と同じ。
@@ -645,6 +658,7 @@ void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, Cla
 			part.time > 0 && part.has_str && !part.onehit && part.hard == 0 &&
 			part.next_last && !part.next_first && part.next_interval == 0 &&
 			!part.next[CLASSIC_NEXT3].empty() && !part.next[CLASSIC_NEXT4].empty();
+	if (!shot.plain && drop_selected_stat(part)) return; // Its stat effect never repeats at landing.
 	std::vector<int> victims;
 	world.victims(shot, part, !part.bom, victims);
 	bool struck = false;
