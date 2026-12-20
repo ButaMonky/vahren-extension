@@ -39,11 +39,12 @@ func go()->void:
 			await settle()
 			var at:float=board.shot.markers[index].time
 			move(t.get_global_transform_with_canvas()*Vector2(t.pixel(at),(t.MARKER_TOP+t.HEADER)/2.0+t._scroll_y()))
-			await process_frame
+			# Read the cursor and the hit target of this exact motion event.
+			var release_hit := root.gui_get_hovered_control() == t
 			var final:=Input.get_current_cursor_shape()
 			var valid:bool=hit and picked and absf(at-float(data[2]))<0.04 and board.get_edit_history().labels.size()==undo_before+1
 			var checks: Array[bool] = [arrow==Input.CURSOR_ARROW, seek==Input.CURSOR_HSIZE,
-				hover==Input.CURSOR_MOVE, during==Input.CURSOR_DRAG, final==Input.CURSOR_MOVE,
+				hover==Input.CURSOR_MOVE, during==Input.CURSOR_DRAG, release_hit and final==Input.CURSOR_MOVE,
 				valid and board.shot.tracks==tracks]
 			for passed in checks: failures += int(not passed)
 			total += checks.size()
