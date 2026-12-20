@@ -5035,6 +5035,18 @@ static func line_event(text: String, unit: int) -> Dictionary:
 
 
 static func _classic_spin_look_fields(ref: String, part: Dictionary) -> Dictionary:
+	# #2233: paired imported dark-magic overlays; only the post-native appearance copy changes.
+	var spin := -30 if ref == "hk_m_dark#m_dark_nt4" else (30 if ref == "hk_m_dark#m_dark_nt4b" else 0)
+	if spin != 0:
+		if part.get("rotate") != spin or not is_same(part.get("d360"), true) or not is_same(part.get("center"), true) or part.get("func") != "missile" or part.get("movetype", "straight") != "straight":
+			return part
+		if part.get("damage") != -3 or part.get("w") != 53 or part.get("h") != 53 or part.get("time") != 23 or part.get("start_random_degree") != 360 or not str(part.get("image", "")).ends_with("/d_darklay_2.png"):
+			return part
+		if part.get("follow") or part.get("homing") or part.get("homing2") or part.get("wave") or part.get("wave_rotate") or part.get("send_image_degree") or part.get("d360_adj") or part.get("start_degree") or part.get("start_degree_type") or part.get("vt_d360_hitbox"):
+			return part
+		var overlay := part.duplicate()
+		overlay["rotate"] = -float(spin)
+		return overlay
 	# #2233: only the verified imported bento graphic; do not change native rotation.
 	if ref != "hk_b_bentou#b_bentou" or part.get("rotate") != -60 or not is_same(part.get("d360"), true) or part.get("movetype") != "throw":
 		return part
