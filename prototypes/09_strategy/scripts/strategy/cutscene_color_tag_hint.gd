@@ -86,12 +86,12 @@ static func choose(box: TextEdit, range_at: Dictionary, name: String) -> void:
 	var start := _line_column(box.text, int(range_at.from))
 	var finish := _line_column(box.text, int(range_at.to))
 	box.begin_complex_operation()
-	box.deselect()
+	box.deselect(0)
 	box.set_caret_line(start.y)
 	box.set_caret_column(start.x)
 	if finish != start:
-		box.select(start.y, start.x, finish.y, finish.x)
-	box.insert_text_at_caret(name + (">" if range_at.close else ""))
+		box.select(start.y, start.x, finish.y, finish.x, 0)
+	box.insert_text_at_caret(name + (">" if range_at.close else ""), 0)
 	box.end_complex_operation()
 	box.grab_focus()
 

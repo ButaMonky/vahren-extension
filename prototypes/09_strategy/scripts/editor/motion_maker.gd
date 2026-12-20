@@ -404,6 +404,13 @@ func _sync_part_layer_tools() -> void:
 		any_invisible = any_invisible or not Rig.part_visible(_record(draft.parts, id), facing)
 	_part_forward.disabled = not editing
 	_part_backward.disabled = not editing
+	var order_blocked := ""
+	if _part_selection.is_empty():
+		order_blocked = "画像を選ぶと重なり順を変更できます。"
+	elif not editing:
+		order_blocked = "選んだ画像の固定を解除すると重なり順を変更できます。"
+	_part_forward.tooltip_text = "選んだ画像を一段前へ移動します。" if order_blocked.is_empty() else order_blocked
+	_part_backward.tooltip_text = "選んだ画像を一段奥へ移動します。" if order_blocked.is_empty() else order_blocked
 	for button: Button in [_part_show_preview, _part_show_saved, _part_lock]:
 		button.disabled = _part_selection.is_empty()
 	_part_show_preview.text = "一時表示" if any_hidden else "一時非表示"

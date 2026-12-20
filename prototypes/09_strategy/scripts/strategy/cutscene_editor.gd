@@ -425,6 +425,8 @@ class Timeline extends Control:
 	const WAVE_READY_MP3_LIMIT := 4
 	const MIXED_WAV_PREFIX_BUDGET_USEC := 480
 	const MIXED_WAV_PREFIX_SECONDS := 0.25
+
+	var _short_wav_pair: Array[Waveform] = []
 	const FPS := 60.0
 	var workbench
 	var dragging := false
@@ -586,6 +588,10 @@ class Timeline extends Control:
 					wave = Waveform.new(path)
 				next[source] = wave
 				pending = pending or not wave.done
+		# Undo・削除で一方が消えたら、先行用の参照も同時に破棄する。
+		if not _short_wav_pair.is_empty() and (next.size() != 2 \
+				or not next.values().has(_short_wav_pair[0]) or not next.values().has(_short_wav_pair[1])):
+			_short_wav_pair.clear()
 		_waveforms = next
 		_wave_lines.clear()
 		set_process(pending or _wave_load_owner != null or _wav_view_worker != null or not _wav_view_request.is_empty())
@@ -785,12 +791,69 @@ class Timeline extends Control:
 			queue_redraw()
 
 
+	# 既存の2本PCM同時取り込みで作られた解析対象の組だけを保つ。
+	func mark_short_wav_pair(first: Dictionary, last: Dictionary) -> void:
+		if _waveforms.size() != 2 or float(first.end) - float(first.start) < 30.0 \
+				or float(last.end) - float(last.start) > 5.0:
+			return
+		var ahead: Waveform = _waveforms.get(String(first.source))
+		var tail: Waveform = _waveforms.get(String(last.source))
+		if ahead != null and tail != null and not is_same(ahead, tail):
+			_short_wav_pair.assign([ahead, tail])
+
+	# 同時に置いた可視の2本のPCMで、長い先頭の本解析を待たず短い方の冒頭だけ描く。
+	func _advance_short_wav_behind_long(until: int) -> void:
+		if _short_wav_pair.is_empty() or not show_waveform or _waveforms.size() != 2:
+			return
+		var sources := _waveforms.keys()
+		var long_source := String(sources[0])
+		var short_source := String(sources[1])
+		if long_source.get_extension().to_lower() != "wav" or short_source.get_extension().to_lower() != "wav":
+			return
+		var ahead: Waveform = _waveforms[long_source]
+		var short_wave: Waveform = _waveforms[short_source]
+		if not is_same(ahead, _short_wav_pair[0]) or not is_same(short_wave, _short_wav_pair[1]):
+			_short_wav_pair.clear()
+			return
+		if ahead.done or short_wave.done or short_wave.analyzed >= 0.5:
+			_short_wav_pair.clear()
+			return
+		if ahead.seconds < 30.0 or ahead.analyzed < maxf(0.25, ahead.seconds / Waveform.PEAK_LIMIT):
+			return
+		var cached: Variant = workbench._canvas._sounds.get(Rig.image_path(Canvas.SOURCE_BASE, short_source))
+		if not cached is AudioStreamWAV or cached.format not in [AudioStreamWAV.FORMAT_8_BITS, AudioStreamWAV.FORMAT_16_BITS] \
+				or cached.get_length() <= 0.0 or cached.get_length() > 5.0:
+			return
+		var scroll := get_parent() as ScrollContainer
+		if scroll == null:
+			return
+		var first := _view_start
+		for track: Dictionary in workbench.shot.tracks:
+			if track.kind != "audio" or track.get("source", "") != short_source or track.has("clear_audio_buffer") \
+					or float(track.get("source_in", 0.0)) != 0.0 or float(track.start) < first \
+					or float(track.start) >= first + _visible_duration():
+				continue
+			var slot := layer_slot(Layers.of(workbench.shot, track))
+			var target := _band_rect(track, HEADER + slot * row_height)
+			if slot < 0 or target.end.y <= scroll.scroll_vertical + HEADER \
+					or target.position.y >= scroll.scroll_vertical + scroll.size.y:
+				continue
+			var limit := mini(until, Time.get_ticks_usec() + MIXED_WAV_PREFIX_BUDGET_USEC)
+			var before := short_wave.analyzed
+			while not short_wave.done and short_wave.analyzed < 0.5 and Time.get_ticks_usec() < limit:
+				short_wave.advance()
+			if short_wave.done or short_wave.analyzed != before:
+				queue_redraw()
+			return
+
+
 	# 1フレームの読み込み時間を抑え、長い音声でも編集操作を受け付ける。
 	func _process(_delta: float) -> void:
 		_advance_wav_view()
 		var until := Time.get_ticks_usec() + WAVE_BUDGET_USEC
 		_advance_wave_prefix()
 		_advance_selected_mixed_wav(until)
+		_advance_short_wav_behind_long(until)
 		for source: String in _waveforms:
 			var wave: Waveform = _waveforms[source]
 			# 表示を外したWAVは概要解析を止め、再表示時に読みかけのまま再開する。
@@ -3184,6 +3247,7 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 		_inspector_cache.clear()
 	if not same_shot:
 		_clear_wav_inspector_wait()
+		_timeline._short_wav_pair.clear()
 		_wav_drop_seed = {}
 		_timeline._reset_wav_view()
 		end_edit_session()
@@ -4674,6 +4738,7 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 	var first_wave := _adopt_wav_drop(entries, primary)
 	if first_wave:
 		_start_wav_inspector_wait()
+	var direct_pcm_pair := false
 	var previous_provisional_owner := _provisional_audio_end_owner
 	_provisional_audio_end_owner = ""
 	var original_ogg := String(target.get("direct_vorbis_path", ""))
@@ -4685,6 +4750,7 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 	elif not first_wave and additions.size() == 2 and entries.size() == 2 and primary.get("kind") == "audio" \
 			and entries.all(func(item: Dictionary) -> bool: return item.get("direct_pcm16_for_batch_end") == true) \
 			and WavPrepared.resolved(String(entries[0].source)) != WavPrepared.resolved(String(entries[1].source)):
+		direct_pcm_pair = true
 		_provisional_audio_end_owner = String(primary.id)
 	var previous_audio_end_commit := _audio_end_committing_media
 	_audio_end_committing_media = true
@@ -4693,6 +4759,8 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 	var label := "素材を帯として追加" if has_audio_or_video else "画像を立ち絵の帯として追加"
 	_changed("PSDを編集できる帯として追加" if has_psd else label, before, true)
 	_audio_end_committing_media = previous_audio_end_commit
+	if direct_pcm_pair:
+		_timeline.mark_short_wav_pair(additions[0], additions[1])
 	if first_wave:
 		_rebuild_wav_inspector_after_draw(_wav_inspector_generation, String(primary.id))
 	return true
@@ -9608,13 +9676,21 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			_key_selection.clear()
 		# 同じ再生準備済み音声の横移動では、時刻欄を二度組み直さない。
 		var reuse_audio: bool = not to_layer and track.kind == "audio" and _can_reuse_trim_inspector(row, track, true)
-		_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, not reuse_audio, not reuse_audio)
+		# 同じ段で選択済みの普通文字・静止PNGを横へ動かした場合も、同じ設定欄を使う。
+		var plain_moved: bool = track.kind == "text" or (track.kind == "portrait" and not track.has("figure") \
+			and String(track.get("source", "")).get_extension().to_lower() == "png")
+		var reuse_plain: bool = plain_moved and not to_layer and move.shot.duration == shot.duration \
+			and not _ctrl_bands and _band_selection.size() <= 1 and BandGroups.group_of(track).is_empty() \
+			and not track.has("key_start") and not track.has("key_duration") and not track.has("time_curves") \
+			and _can_reuse_trim_inspector(row, track)
+		var reuse_inspector := reuse_audio or reuse_plain
+		_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, not reuse_inspector, not reuse_inspector)
 		shot.duration = move.shot.duration
 		var replacement: Dictionary = move.shot.tracks[KeyTools.track_index(move.shot, track.id)]
 		for field: String in ["start", "end", "key_start", "source_clock", "split_group", "motion_origin_id"]:
 			if replacement.has(field):
 				track[field] = replacement[field]
-		if reuse_audio:
+		if reuse_inspector:
 			_sync_reused_trim_inspector_fields(track)
 			inspector_already_current = true
 		if to_layer:
@@ -9649,8 +9725,9 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		else:
 			var keyed_growth := edge == "end" and guide[1] > float(track.end) and _can_keep_keyed_growth_form(track)
 			var key_picker: OptionButton
-			if edge == "start" and guide[0] < float(track.start) and guide[1] == float(track.end) \
-					and _settings_open and _can_keep_keyed_growth_form(track):
+			if edge == "start" and guide[0] != float(track.start) and guide[1] == float(track.end) \
+					and _settings_open and _can_keep_keyed_growth_form(track) \
+					and (guide[0] < float(track.start) or _left_shortening_keeps_keys(track, guide[0])):
 				var picker := _fields.find_child("StoryTextKeyList", true, false) as OptionButton
 				if picker != null and picker.is_inside_tree() and not picker.get_popup().visible \
 						and picker.selected == -1 and picker.item_count == (track.keys.x as Array).size():
@@ -9662,7 +9739,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			if reuse_inspector:
 				_sync_reused_trim_inspector_fields(track)
 				if key_picker != null:
-					_refresh_left_growth_key_labels(track, key_picker)
+					_refresh_left_edge_key_labels(track, key_picker)
 			# 施錠などで選択が返った場合は従来の確定後更新を残す。
 			inspector_already_current = not track.get("locked", false)
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
@@ -9776,8 +9853,19 @@ func _can_keep_clicked_edge_inspector(row: int, track: Dictionary) -> bool:
 	return _can_reuse_trim_inspector(row, track)
 
 
-# 左端を伸ばすと元のキー配列は同じまま、一覧に表示する絶対時刻だけが変わる。
-func _refresh_left_growth_key_labels(track: Dictionary, picker: OptionButton) -> void:
+# 左短縮で一覧を保つには、既存の全キーが新しい区間にも収まる必要がある。
+func _left_shortening_keeps_keys(track: Dictionary, start: float) -> bool:
+	var bounds := {"start": start, "end": track.end}
+	for key: Array in track.keys.x:
+		var at := start + float(key[0])
+		# 終端ちょうどのキーは従来の再構築を保つ。
+		if not _time_in_track(bounds, at) or at >= float(track.end) - 0.000001:
+			return false
+	return true
+
+
+# 左端の変更でキー配列は同じまま、一覧に表示する絶対時刻だけを変える。
+func _refresh_left_edge_key_labels(track: Dictionary, picker: OptionButton) -> void:
 	var origin := Cuts.key_origin(track)
 	var keys: Array = track.keys.x
 	for i in keys.size():

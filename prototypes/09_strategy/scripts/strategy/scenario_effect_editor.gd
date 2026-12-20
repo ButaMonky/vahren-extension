@@ -190,10 +190,20 @@ func _erase_active() -> void:
 
 
 func _skill_for_effect(id: String) -> String:
-	for key: String in scenario.get("battle_skills", {}):
-		var skill: Dictionary = scenario.battle_skills[key]
+	var skills: Dictionary = scenario.get("battle_skills", {})
+	for key: String in skills:
+		var skill: Dictionary = skills[key]
 		if skill.get("on_hit_effect", "") == id:
 			return String(skill.get("name", key))
+	# 既存の命中時効果を優先し、常に効く技の明示された状態IDも保護する。
+	for key: String in skills:
+		var skill: Dictionary = skills[key]
+		var statuses: Variant = skill.get("statuses")
+		if skill.get("kind") != "passive" or not statuses is Array:
+			continue
+		for row: Variant in statuses:
+			if row is Dictionary and row.get("id") is String and row.id == id:
+				return String(skill.get("name", key))
 	return ""
 
 
