@@ -634,6 +634,8 @@ class ClassicShotLayer extends Node2D:
 				canvas.draw_set_transform(Vector2.ZERO)
 			if layer == 2 and (not look.ground_layer or look.bright):
 				continue  # この層では影だけ
+			if look.get("skip_numbered_body", false):
+				continue
 			var base := foot - Vector2(0.0, 0.0 if look.ground else BASE_LIFT)
 			var center := base + ClassicLooks.lift(z, movetype, drop_degree)
 			var heading := Vector2(shots[k + 3], shots[k + 4])
