@@ -170,11 +170,59 @@ func scenario(size: Vector2i, new_mask_size: int) -> void:
 	for p: String in [layer,mask,other]:
 		DirAccess.remove_absolute(p)
 
+func shared_scenario() -> void:
+	root.size = Vector2i(1366,768)
+	var path := ProjectSettings.globalize_path("user://test-1639-shared-%s-%s.png" % [OS.get_process_id(), Time.get_ticks_usec()])
+	if not check(png(path,32,Color.RED), "shared external PNG fixture"):
+		return
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration":5.0,"layer_order":"free","tracks":[
+		{"id":"shared-probe","kind":"portrait","source":path,"start":0.0,"end":5.0,"properties":{"x":960.0,"y":540.0,"opacity":1.0},"keys":{},"mask":{"kind":"png_alpha","enabled":false,"source":path,"x":0.0,"y":0.0,"width":1920.0,"height":1080.0}}
+	]})
+	board._settings_open = true
+	board.select_track(0)
+	board.seek(1.25)
+	var layout: Variant = board._panel_layout
+	layout._set_open("histogram",true)
+	var graph: Control = layout._panels.histogram
+	await sample()
+	# 有効マスク付きの立ち絵は既存リロードが拒否する。無効マスクはパスを保持する。
+	var button := board.find_child("StoryReloadPortraitPng",true,false) as Button
+	if check(button != null and button.is_visible_in_tree() and not button.disabled,"ordinary portrait same-name reload button"):
+		check(png(path,32,Color.GREEN), "write new same-size portrait RGBA before normal portrait reload")
+		button.pressed.emit()
+		await sample()
+		var status := board.find_child("StoryReloadPortraitPngStatus",true,false) as Label
+		check(status != null and status.text == "下見のPNGを読み直しました。", "ordinary portrait reload accepted")
+		check(board._current().mask.source == path and not board._current().mask.enabled,
+			"ordinary portrait reload retains the disabled mask pathname")
+		var shared := board._canvas._textures.get(path) as ImageTexture
+		if check(shared != null and graph._surface._textures.get(path) == shared,"SHARED guard premise: actual portrait reload shares author and histogram texture"):
+			var old_pixels := shared.get_image()
+			var before := snapshot(board)
+			check(png(path,48,Color(0.0,0.0,1.0,0.0)), "shared file replaced with differently sized and colored pixels")
+			check(await choose(board,path), "shared same-path mask uses the real dialog")
+			await sample()
+			var next := board._canvas._textures.get(path) as ImageTexture
+			check(next != null and next != shared and next.get_size() == Vector2(48,48)
+				and next.get_image().get_pixel(0,0).is_equal_approx(Color(0.0,0.0,1.0,0.0)), "SHARED author gets distinct new 48x48 RGBA")
+			check(shared.get_size() == Vector2(32,32) and shared.get_image().get_data() == old_pixels.get_data()
+				and old_pixels.get_pixel(0,0).is_equal_approx(Color.GREEN)
+				and graph._surface._textures.get(path) == shared, "SHARED original aliased 32x32 RGBA remains intact")
+			check(snapshot(board) == before, "SHARED work, time, selection and history unchanged")
+	board.queue_free()
+	await settle()
+	DirAccess.remove_absolute(path)
+
+
 func _run() -> void:
 	root.gui_embed_subwindows = true
 	check(not OS.has_feature("headless") and DisplayServer.get_name() != "headless"
 		and AudioServer.get_driver_name() == "Dummy", "desktop render + live Dummy")
 	await scenario(Vector2i(1920,1080),32)
 	await scenario(Vector2i(1366,768),48)
+	await shared_scenario()
 	print("MASK_HIST_RED passed=%s failed=%s" % [pass_count,fail_count])
 	quit(int(fail_count > 0))
