@@ -238,6 +238,18 @@ func _input_bar(event: InputEvent) -> void:
 		_drag_to(event.position.x, event.shift_pressed)
 
 
+# 別の埋込み窓へ移ったときは保持だけ解き、直接入力を開かない。
+func finish_embedded_window_drag() -> bool:
+	if not held:
+		return false
+	held = false
+	pending_text_click = false
+	_jump_drag = false
+	set_process_input(false)
+	bar.queue_redraw()
+	return true
+
+
 # ドラッグ中の ←/→ は最小単位で 1 つずつ動かす。押した所からの差も同じだけずらす。
 func _input(event: InputEvent) -> void:
 	if not held or not editable or not event is InputEventKey or not event.pressed:

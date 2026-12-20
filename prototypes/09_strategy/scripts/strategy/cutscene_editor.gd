@@ -145,6 +145,8 @@ var _history_position := 0
 var _group_view := {}
 var _group_label := ""
 var _pointer_owner: Control
+var _pointer_embed_window: Window
+var _pointer_embed_exit: Callable
 var _pointer_gesture := 0
 var _playing := false
 var _play_start := -1.0
@@ -3442,19 +3444,59 @@ func _pointer_edit_input(event: InputEvent, owner: Control) -> void:
 		_pointer_gesture += 1
 		_pointer_owner = owner
 		_begin_edit_group()
+		_watch_figure_x_embedded_drag(owner)
 	elif _pointer_owner == owner:
 		_finish_pointer_edit.call_deferred(_pointer_gesture)
+
+
+# 固定図形Xの横棒だけ、保持中に所有窓から埋込み子窓へ移った場合を待つ。
+func _watch_figure_x_embedded_drag(owner: Control) -> void:
+	if not owner is PropertySlider or owner.name != &"StoryPropertyValue_x" or owner.endpoint or owner.pair_active:
+		return
+	var track := _current()
+	if track.get("kind") != Cuts.FRAME_CLIP or not track.get("keys", {}).get("x", []).is_empty():
+		return
+	var window := owner.get_window()
+	if window == null or not window.gui_embed_subwindows:
+		return
+	_pointer_embed_window = window
+	_pointer_embed_exit = _finish_figure_x_embedded_drag.bind(owner.get_instance_id(), window.get_instance_id(), _pointer_gesture)
+	window.focus_exited.connect(_pointer_embed_exit, CONNECT_DEFERRED)
+
+
+func _unwatch_figure_x_embedded_drag() -> void:
+	if is_instance_valid(_pointer_embed_window) and _pointer_embed_window.focus_exited.is_connected(_pointer_embed_exit):
+		_pointer_embed_window.focus_exited.disconnect(_pointer_embed_exit)
+	_pointer_embed_window = null
+	_pointer_embed_exit = Callable()
+
+
+func _finish_figure_x_embedded_drag(owner_id: int, window_id: int, gesture: int) -> void:
+	if not is_instance_id_valid(owner_id) or not is_instance_id_valid(window_id):
+		return
+	var owner := instance_from_id(owner_id) as PropertySlider
+	var window := instance_from_id(window_id) as Window
+	if owner == null or window == null or _pointer_owner != owner \
+			or _pointer_gesture != gesture or owner.get_window() != window:
+		return
+	var next := Window.get_focused_window()
+	if next == null or next == window or not next.is_embedded() or not window.is_ancestor_of(next):
+		return
+	if owner.finish_embedded_window_drag():
+		_finish_pointer_edit(gesture)
 
 
 # 離した直後に次の入力が始まっても、新しい操作を閉じない。
 func _finish_pointer_edit(gesture: int) -> void:
 	if _pointer_owner != null and _pointer_gesture == gesture:
+		_unwatch_figure_x_embedded_drag()
 		_pointer_owner = null
 		_finish_edit_group()
 
 
 # 再読込・履歴の移動・窓を閉じる操作では、途中のドラッグを先に確定する。
 func _finish_current_gesture() -> void:
+	_unwatch_figure_x_embedded_drag()
 	_pointer_owner = null
 	if _timeline != null:
 		_timeline.cancel_marker_drag()
