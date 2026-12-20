@@ -116,6 +116,7 @@ func _run() -> void:
 		_check(picker.is_visible_in_tree() and picker.text == "Yu Gothic UI" and picker.item_count > 1, "書体一覧")
 		_check(picker.size.y == 22 and rows.text_size.input.value == 40.0, "書体欄22px、サイズ40 %s" % picker.size)
 		_check(picker.global_position.y > rows.reveal_speed.input.global_position.y and picker.global_position.y < rows.color.input.global_position.y, "表示速度と文字色の間")
+		_check_font_picker_arrow(picker)
 		if path:
 			root.get_texture().get_image().save_png(path if extent.x == 1920 else path.get_basename() + "-small.png")
 		board._show_aux_bars(true)
@@ -185,3 +186,33 @@ func _run() -> void:
 		board.free()
 	print("文字設定表示 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+# 実際のフォント欄だけを検査し、字間・書体・履歴の既存判定も残す。
+func _check_font_picker_arrow(picker: OptionButton) -> void:
+	var arrow := picker.get_theme_icon("arrow")
+	_check(arrow != null and arrow.get_size() == Vector2(12, 12)
+		and picker.get_theme_constant("arrow_margin") == 4, "矢印の予約幅と右余白を維持")
+	if arrow == null:
+		return
+	var mask := arrow.get_image()
+	_check(mask != null and not mask.is_empty(), "フォント欄の矢印の画像")
+	if mask == null or mask.is_empty() or mask.get_size() != Vector2i(12, 12):
+		return
+	var opaque_white := 0
+	var partial := 0
+	var rows := PackedInt32Array()
+	rows.resize(12)
+	for y in range(12):
+		for x in range(12):
+			var pixel := mask.get_pixel(x, y)
+			if pixel.a8 >= 32:
+				rows[y] += 1
+			if pixel.a8 >= 250 and mini(pixel.r8, mini(pixel.g8, pixel.b8)) >= 250:
+				opaque_white += 1
+			if pixel.a8 > 0 and pixel.a8 < 250:
+				partial += 1
+	_check(opaque_white >= 18 and partial >= 6 and rows[3] >= 8
+		and rows[7] > 0 and rows[7] <= 6 and rows[9] > 0
+		and rows[0] == 0 and rows[1] == 0 and rows[10] == 0 and rows[11] == 0,
+		"開いた灰色Vではなく白い塗りつぶしの下三角")
