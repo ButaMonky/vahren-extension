@@ -2083,6 +2083,7 @@ func _open_combat_skills(person_id := "", skill_id := "", return_to: Window = nu
 	var index := _entry_index(doc.data.persons, person_id)
 	if index >= 0:
 		window._people.select(index)
+		window.focus_classic_preview_person(person_id)
 		window._status()
 	for i in window._skills.item_count:
 		if window._skills.get_item_metadata(i) == skill_id:
