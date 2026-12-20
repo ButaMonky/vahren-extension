@@ -1443,6 +1443,7 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	if previous.is_empty():
 		core.mark_automatic_event_started(event)
 	_story_view = StoryView.new()
+	_story_view.apply_player_audio_settings = true
 	_story_view.flow.world_state = _story_condition_world
 	_story_view.flow.apply_world_changes = _apply_story_world_changes
 	_story_view.project = core.scenario

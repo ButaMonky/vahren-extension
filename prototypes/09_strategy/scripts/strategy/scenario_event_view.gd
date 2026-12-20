@@ -36,6 +36,7 @@ const TEXT_KIND_RESUME_FROM_TOP := "保存していた会話が作品の今の�
 const TEXT_NO_CHOICE := "この場面には選べる選択肢がないため、先へ進めません（作品の作り途中の可能性があります）。\n［物語を中断して戦略地図へ］は選んだ値を記録せず、この物語の続きは進みません。"
 var _shot_notice: Control  # #1281 #1313：再開のしかたを知らせる上部の札（次の場面で消す）
 var _document := {}
+var apply_player_audio_settings := false
 var _canvas: Control
 const CHOICE_VISIBLE_ROWS := 3  # これより多い選択肢は一覧をスクロールする（#1254）
 const CHOICE_ROW_HEIGHT := 36.0
@@ -80,6 +81,7 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_canvas = Canvas.new()
+	_canvas.apply_player_audio_settings = apply_player_audio_settings
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_canvas)
 	_dialogue_voice = AudioStreamPlayer.new()
