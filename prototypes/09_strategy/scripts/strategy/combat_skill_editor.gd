@@ -27,6 +27,8 @@ signal edited
 
 var scenario: Dictionary
 var unit_defs: Dictionary
+var _preview_caster_id := ""
+var _classic_preview_editor: Control
 var _effect_catalog: Dictionary
 var _effect_choices: Array[String]
 var _skills: ItemList
@@ -1914,7 +1916,8 @@ func _build_assignment(parent: VBoxContainer) -> void:
 		_people.add_item("%s（%s）" % [label, person.id] if names[label] > 1 else label)
 		_people.set_item_metadata(_people.item_count - 1, person.id)
 	parent.add_child(_people)
-	_people.item_selected.connect(func(_i: int):
+	_people.item_selected.connect(func(i: int):
+		focus_classic_preview_person(String(_people.get_item_metadata(i)))
 		_status()
 		_refresh_volley_reuse_from_person())
 	_button(parent, "選んだ人材に割り当てる", _assign)
@@ -2571,6 +2574,7 @@ func _choose_on_hit(index: int, options: OptionButton, skill: Dictionary) -> voi
 
 func _show_skill(id: String) -> void:
 	_active = id
+	_classic_preview_editor = null
 	_muzzle_preview = null
 	_volley_preview = null
 	_muzzle_bone = null
@@ -2603,6 +2607,9 @@ func _show_skill(id: String) -> void:
 			_status())
 		_settings.add_child(classic)
 		_preview_panel.add_child(classic.side)
+		_classic_preview_editor = classic
+		classic.preview_owner_cleared.connect(func(): focus_classic_preview_person(""))
+		focus_classic_preview_person(_preview_caster_id)
 		return
 	# 常に効く技（#1608）は攻撃の欄を持たず、合図の部品だけを出す。
 	if skill.kind == "passive":
@@ -4559,3 +4566,19 @@ func _button(parent: Container, label: String, callback: Callable) -> Button:
 	button.pressed.connect(callback)
 	parent.add_child(button)
 	return button
+
+
+# 明示された人材だけを下見に使う。共通技や初期選択から術者は推定しない。
+func focus_classic_preview_person(person_id: String) -> void:
+	_preview_caster_id = person_id
+	if not is_instance_valid(_classic_preview_editor):
+		return
+	for person: Dictionary in scenario.get("persons", []):
+		if person_id.is_empty() or String(person.get("id", "")) != person_id:
+			continue
+		var unit: Dictionary = unit_defs.get(String(person.get("leader", "")), {})
+		var chip: Dictionary = unit.get("chip", {})
+		var path := String(chip.get("image", "")).replace("%d", "0")
+		_classic_preview_editor.set_preview_owner(path, String(person.get("name", person_id)))
+		return
+	_classic_preview_editor.set_preview_owner("", "")
