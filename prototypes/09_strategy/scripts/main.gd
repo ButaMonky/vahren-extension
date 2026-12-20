@@ -284,6 +284,7 @@ func _setup_battle_view() -> void:
 	minimap.setup(view, camera, m.terrain_defs)
 	view.minimap = minimap
 	gimmick_view.battle_dialogue_enabled = true
+	gimmick_view.apply_player_audio_settings = not Bridge.battle_request.is_empty()
 	gimmick_view.setup(view, camera)
 	_acc = 0.0
 
