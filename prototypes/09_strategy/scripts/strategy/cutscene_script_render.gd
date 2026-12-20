@@ -8,9 +8,11 @@
 #   5. blend_key      … スクリプトの合成モードの名前を、物の出力が持つ5種の名前に直す。
 #   6. poly_batches   … drawpoly（段階2c）の頂点を、遠近・格子の分割・裏面の判定をして三角形の束（まとまり）にする。
 #   7. Drawer         … 4 と 6 の結果を実際に描く部品（Control）。サンプラーごとに別の描き先を持つ。
-# 今は子画面（SubViewport）をこの部品では作らない（段そのものがフィルタ効果の描画面を1枚使う）。
-# 描き手の部品（Drawer とその子）は、段の子画面の中の普通のノードなので、段が作り直されたとき一緒に捨てられる。
-# 仮想バッファなど自前の子画面が要るようになったら、ここに release() を足して、段が作り直されたときに捨てる。
+#   8. plan_of        … 仮想バッファ（tmp）・キャッシュ・copybuffer・clearbuffer（段階2d）。絵の「版」を追い、描く回（パス）の並びにする。
+#   9. BufferPass     … 1つの描く回を描く子画面（SubViewport）。Drawer が持ち、release() で必ず捨てる。
+# frm だけに描く文は、子画面を増やさず段の描画面の中で描く（段階2b・2c と同じ）。
+# tmp・cache に描く、または物の画像を差し替える文だけが、BufferPass（自前の子画面）を作る。
+# 子画面は Drawer の子なので段が作り直されたとき一緒に捨てられるが、Drawer.release() でも明示的に捨てる。
 extends RefCounted
 
 const Filters := preload("cutscene_filter_objects.gd")
@@ -31,35 +33,74 @@ const TRIANGLE_STEPS := 4
 # サンプラー名 → シェーダーの番号。知らない名前は clamp（drawpoly の既定）。
 const SAMPLER_MODES := {"clip": 0, "clamp": 1, "loop": 2, "mirror": 3, "dot": 4}
 const DrawShader := preload("res://shaders/cutscene_script_draw.gdshader")
+const BlendShader := preload("res://shaders/cutscene_script_blend.gdshader")
+# 仮想バッファ（段階2d）の上限（仕様書 3.3）。
+const PASS_LIMIT := 32
+const SIDE_LIMIT := 4096
+const OBJECT_PIXEL_LIMIT := 16777216
+const CANVAS_PIXEL_LIMIT := 33554432
+# 合成モードの並び（au2_blend の番号と同じ順）。add・sub・mul だけは Godot の描き方で、残りは下の絵を読むシェーダーで混ぜる。
+const BLEND_ORDER := ["none", "add", "sub", "mul", "screen", "overlay", "light", "dark", "brightness", "chroma", "shadow",
+	"light_dark", "diff"]
+# 仮想バッファ用の合成モード（近い形で代用する）。
+const BUFFER_BLEND_ALIAS := {"alpha_add": "add", "alpha_add2": "add", "rgba_add": "add", "alpha_max": "none", "alpha_sub": "none"}
+# 同じ内容のログを何度も出さない。
+static var _warned := {}
 const NUMBER_KEYS := ["ox", "oy", "oz", "zoom", "alpha", "rx", "ry", "rz"]
 
 
 # ---- 1. 段を作る ----
 # result は ScriptControl.run の結果（_finish_list を通った後）。scale は最後に決まった物の拡大率。
-# frm に描いていない文（draw_state が偽）は、元の物をそのまま出すので段を作らず、空の辞書を返す。
+# frm に描いていない文は、物の画像を差し替えていなければ元の物をそのまま出すので段を作らず、空の辞書を返す。
+# 差し替えていれば（draw_state が偽でも）、最後の自動の描画として、差し替えた画像を1回描く。
 # depth は物の Z（drawpoly の遠近の元になる）。
 static func make_stage(result: Dictionary, scale: float, depth := 0.0) -> Dictionary:
-	if not bool(result.get("draw_state", false)):
+	var drawn := bool(result.get("draw_state", false))
+	var changed := bool(result.get("obj_changed", false))
+	if not drawn and not changed:
 		return {}
+	var list: Array = result.get("list", [])
+	var plan := plan_of(list, not drawn)
+	var places := places_of(list, plan.frm_refs)
+	if not drawn:
+		# 最後の自動の描画。絵がまだ読めない種類（図形・画像・文字は後の小段）なら元の物のまま出す。
+		if str(plan.final.get("kind", "none")) == "none":
+			return {}
+		places = [{"ox": 0.0, "oy": 0.0, "oz": 0.0, "zoom": 1.0, "alpha": 1.0, "rx": 0.0, "ry": 0.0, "rz": 0.0,
+			"billboard": 0, "ref": plan.final}]
+	for text: String in plan.warnings:
+		_warn(text)
+	plan.erase("warnings")
 	return {"kind": Filters.EFFECT, "enabled": true, "filter_name": TITLE, "filter_options": {}, "properties": {},
-		"script_draw": {"places": places_of(result.get("list", [])), "polys": polys_of(result.get("list", [])),
+		"script_draw": {"places": places, "polys": polys_of(list), "plan": plan,
 			"depth": depth, "scale": maxf(scale, 1e-3),
 			"effect_all": bool(result.get("effect_all", false)), "blend": str(result.get("blend", "none"))}}
 
 
+# 同じ内容のログは1回だけ出す。
+static func _warn(text: String) -> void:
+	if not _warned.has(text):
+		_warned[text] = true
+		print("[スクリプト制御] ", text)
+
+
 # ---- 2. draw 1回ごとの値をまとめる ----
-# 返す形：1回につき {ox, oy, oz, zoom, alpha, rx, ry, rz, billboard}（位置は画面の画素、角度は度）。
+# 返す形：1回につき {ox, oy, oz, zoom, alpha, rx, ry, rz, billboard, ref}（位置は画面の画素、角度は度）。
 # 呼んだ時の obj の値と最後の値の差 d を、引数 v に足す（zoom・alpha は掛ける）。frm に描く draw だけを入れる。
-static func places_of(list: Array) -> Array:
+# frm_refs は plan_of が出した「frm に描く draw ごとの、描く絵」の並び（省くと全部、物の元の絵）。
+static func places_of(list: Array, frm_refs: Array = []) -> Array:
 	var places := []
+	var drawn := 0
 	for op: Variant in list:
 		if not op is Dictionary or str(op.get("op")) != "draw" or str(op.get("to", "frm")) != "frm":
 			continue
+		var ref: Dictionary = frm_refs[drawn] if drawn < frm_refs.size() else {"kind": "input"}
+		drawn += 1
 		var v: Array = op.get("v", [])
 		var d: Dictionary = op.get("d", {})
 		if v.size() < 8:
 			continue
-		var place := {"billboard": int(op.get("billboard", 0))}
+		var place := {"billboard": int(op.get("billboard", 0)), "ref": ref}
 		for i in NUMBER_KEYS.size():
 			var key: String = NUMBER_KEYS[i]
 			var given := float(v[i])
@@ -100,8 +141,51 @@ static func facing(place: Dictionary) -> Dictionary:
 
 
 # ---- 4. 描画面の四角にする ----
+# draw 1回ぶんの「物の画像の画素 → 描画先」の動かし方。zoom は物に既に掛かっている拡大率（バッファに描くときは 1）。
+# 面の幅が 0 に近い・カメラの後ろなら null（描かない）。
+static func move_of(place: Dictionary, zoom: float) -> Variant:
+	var depth := FOCUS + float(place.oz) / zoom
+	if depth <= 1.0:
+		return null
+	var near := FOCUS / depth
+	var angles := facing(place)
+	var tilt := tilt_matrix(angles.rx, angles.ry)
+	if absf(tilt.determinant()) < FLAT_LIMIT:
+		return null
+	var move := Transform2D(deg_to_rad(angles.rz), Vector2.ZERO) * tilt \
+		* Transform2D(0.0, Vector2.ONE * near * maxf(float(place.zoom), 0.0), 0.0, Vector2.ZERO)
+	move.origin = Vector2(float(place.ox), float(place.oy)) / zoom * near
+	return move
+
+
+# 物の画像の範囲（物の画素）。分からないときは描画面いっぱいを物の画素に戻した範囲で代用する。
+static func object_rect(rect: Rect2, basis: Transform2D, surface: Vector2) -> Rect2:
+	if rect.has_area():
+		return rect
+	var scale := maxf(sqrt(absf(basis.determinant())), 1e-6)
+	return Rect2(basis.affine_inverse() * (surface * 0.5) - surface / scale * 0.5, surface / scale)
+
+
+# 中心が原点の大きさ size の四隅（左上から時計回り）。
+static func centered_corners(size: Vector2) -> Array[Vector2]:
+	var half := size * 0.5
+	return [-half, Vector2(half.x, -half.y), half, Vector2(-half.x, half.y)]
+
+
+# 絵の入れ物 ref（plan_of の「絵の参照」）の 0〜1 の UV。切り出し（region）があればその部分だけ。
+static func ref_uvs(ref: Dictionary) -> PackedVector2Array:
+	var region: Rect2 = ref.get("region", Rect2())
+	var whole: Vector2 = ref.get("src", Vector2.ONE)
+	if not region.has_area() or whole.x <= 0.0 or whole.y <= 0.0:
+		return PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
+	var a := region.position / whole
+	var b := region.end / whole
+	return PackedVector2Array([a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)])
+
+
 # basis は物の画素（中心が原点）→描画面の画素。surface は描画面の大きさ。rect は物の画像の範囲（物の画素、drawpoly 用）。
 # 写しは物の中心の回りで拡大・回転して置くので、描画面の四隅を物の画素に戻してから動かし、また basis で写す。
+# 返す先頭に、仮想バッファの描く回（{"buffers": …}、あれば）が入る。Drawer が取り出して子画面で描く。
 static func pieces(item: Dictionary, basis: Transform2D, surface: Vector2, rect := Rect2()) -> Array:
 	var data: Variant = item.get("script_draw")
 	if not data is Dictionary:
@@ -111,39 +195,286 @@ static func pieces(item: Dictionary, basis: Transform2D, surface: Vector2, rect 
 	var corners := [Vector2.ZERO, Vector2(surface.x, 0.0), surface, Vector2(0.0, surface.y)]
 	var uvs := PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
 	var result := []
+	var plan: Dictionary = data.get("plan", {})
+	var buffers := buffer_spec(plan, basis, surface, object_rect(rect, basis, surface))
+	if not buffers.passes.is_empty():
+		result.append({"buffers": buffers})
 	var places: Array = data.get("places", [])
 	# 奥にある（Z の大きい）写しから描く。
 	var order := range(places.size())
 	order.sort_custom(func(a: int, b: int) -> bool: return float(places[a].oz) > float(places[b].oz))
 	for index: int in order:
 		var place: Dictionary = places[index]
-		var depth := FOCUS + float(place.oz) / zoom
-		if depth <= 1.0:
+		var ref: Dictionary = place.get("ref", {})
+		var kind := str(ref.get("kind", "input"))
+		if kind == "blank":
 			continue
-		var near := FOCUS / depth
-		var angles := facing(place)
-		var tilt := tilt_matrix(angles.rx, angles.ry)
-		if absf(tilt.determinant()) < FLAT_LIMIT:
+		var move: Variant = move_of(place, zoom)
+		if move == null:
 			continue
-		var at := Vector2(float(place.ox), float(place.oy)) / zoom * near
-		var move := Transform2D(deg_to_rad(angles.rz), Vector2.ZERO) * tilt \
-			* Transform2D(0.0, Vector2.ONE * near * maxf(float(place.zoom), 0.0), 0.0, Vector2.ZERO)
-		move.origin = at
-		var whole := basis * move * back
+		var alpha := clampf(float(place.alpha), 0.0, 1.0)
 		var points := PackedVector2Array()
-		for corner: Vector2 in corners:
-			points.append(whole * corner)
-		result.append({"source": "after", "points": points, "uvs": uvs,
-			"color": Color(1.0, 1.0, 1.0, clampf(float(place.alpha), 0.0, 1.0))})
+		var piece := {"source": "after", "uvs": uvs, "color": Color(1.0, 1.0, 1.0, alpha)}
+		if kind == "pass" or kind == "solid":
+			# 読み込み・バッファの絵は、その絵の大きさで物の中心に置く。
+			for corner: Vector2 in centered_corners(ref.size):
+				points.append(basis * (move * corner))
+			if kind == "pass":
+				piece.source = "buffer"
+				piece.pass = int(ref.pass)
+				piece.uvs = ref_uvs(ref)
+			else:
+				piece.source = "solid"
+				var fill: Color = ref.color
+				piece.color = Color(fill.r, fill.g, fill.b, fill.a * alpha)
+		else:
+			var whole: Transform2D = basis * (move as Transform2D) * back
+			for corner: Vector2 in corners:
+				points.append(whole * corner)
+		piece.points = points
+		result.append(piece)
 	# drawpoly は draw の後に、呼んだ順で重ねる（おおよそ。draw と混ぜたときの前後は、draw が先）。
 	result.append_array(poly_batches(data.get("polys", []), basis, surface, rect, float(data.get("depth", 0.0))))
 	return result
+
+
+# ---- 4b. 仮想バッファの描く回を、描ける四角にする ----
+# plan は plan_of の結果。返す形：{"passes": [{id, size（Vector2i）, color, pieces: [{source, points, uvs, color, blend, dot, pass}]}]}。
+# バッファに描くときは物の位置などを使わず、バッファの中心を原点に、引数の位置・拡大・回転・不透明度だけで描く。
+static func buffer_spec(plan: Dictionary, basis: Transform2D, surface: Vector2, rect: Rect2) -> Dictionary:
+	var spec := {"passes": []}
+	for source_pass: Variant in plan.get("passes", []):
+		var size: Vector2i = source_pass.size
+		var centre := Vector2(size) * 0.5
+		var built := []
+		for entry: Variant in source_pass.items:
+			var ref: Dictionary = entry.ref
+			var kind := str(ref.get("kind", "none"))
+			var move: Variant = move_of(entry.place, 1.0)
+			if move == null or kind == "none" or kind == "blank":
+				continue
+			var alpha := clampf(float(entry.place.alpha), 0.0, 1.0)
+			var piece := {"source": "after", "color": Color(1.0, 1.0, 1.0, alpha), "blend": str(entry.blend),
+				"dot": str(entry.sampler) == "dot"}
+			var points := PackedVector2Array()
+			if kind == "input":
+				var uvs := PackedVector2Array()
+				for corner: Vector2 in centered_corners(rect.size):
+					var at := corner + rect.get_center()
+					points.append(centre + (move as Transform2D) * at)
+					uvs.append(basis * at / surface)
+				piece.uvs = uvs
+			else:
+				for corner: Vector2 in centered_corners(ref.size):
+					points.append(centre + (move as Transform2D) * corner)
+				piece.uvs = ref_uvs(ref)
+				if kind == "pass":
+					piece.source = "buffer"
+					piece.pass = int(ref.pass)
+				else:
+					piece.source = "solid"
+					var fill: Color = ref.color
+					piece.color = Color(fill.r, fill.g, fill.b, fill.a * alpha)
+			piece.points = points
+			built.append(piece)
+		spec.passes.append({"id": int(source_pass.id), "size": size, "color": source_pass.color, "pieces": built})
+	return spec
 
 
 # ---- 5. 合成モード ----
 # スクリプトの合成モード（"none"・"add"・数字など）を、物の出力の合成（Cuts.LAYER_BLENDS の鍵）にする。
 static func blend_key(name: String) -> String:
 	return OUTPUT_BLENDS.get(name, "normal")
+
+
+# ---- 5b. 絵の「版」を追って、描く回（パス）の並びにする（段階2d） ----
+# Lua は絵を作らず命令を並べただけなので、ここで命令を順に読み、バッファ（obj・tmp・cache）が今どの絵を指すかを追う。
+# 「絵の参照（ref）」＝ {kind, size, region, src, pass, color}：
+#   input＝物の元の絵（前の段までの結果）、pass＝描く回の出来上がり、solid＝1色で塗った絵、blank＝透明、none＝まだ読めない絵。
+# copybuffer は描かずに参照を渡すだけ。バッファに描くときだけ、描く回を足す（まだ誰にも読まれていない回なら続けて描く）。
+# 返す形：{"passes"（frm に届く回だけ）, "frm_refs"（frm に描く draw ごとの参照）, "final"（最後の物の画像の参照）, "warnings"}。
+static func plan_of(list: Array, auto_final := false) -> Dictionary:
+	var state := {"refs": {0: {"kind": "input"}}, "object_image": 0, "buffers": {}, "passes": [], "frm_refs": [],
+		"warnings": [], "pixels": 0}
+	for entry: Variant in list:
+		if not entry is Dictionary:
+			continue
+		match str(entry.get("op")):
+			"load":
+				_plan_load(state, entry)
+			"copy":
+				_plan_copy(state, entry)
+			"clear":
+				_plan_clear(state, entry)
+			"draw":
+				_plan_draw(state, entry)
+	var final: Dictionary = state.refs.get(state.object_image, {"kind": "none"})
+	var roots: Array = state.frm_refs.duplicate()
+	if auto_final:
+		roots.append(final)
+	return {"passes": _reachable(state.passes, roots), "frm_refs": state.frm_refs, "final": final,
+		"warnings": state.warnings}
+
+
+# ref の絵が読まれた印を付ける（その回にはもう描き足さない）。
+static func _read_ref(state: Dictionary, ref: Dictionary) -> Dictionary:
+	if str(ref.get("kind")) == "pass":
+		state.passes[int(ref.pass)].closed = true
+	return ref
+
+
+static func _blank_ref(size: Vector2) -> Dictionary:
+	return {"kind": "blank", "size": size, "region": Rect2(), "src": size}
+
+
+# バッファ名（"tmp"・"cache:名前"）の今の絵と大きさ。無ければ null。
+static func _buffer_of(state: Dictionary, name: String) -> Variant:
+	return state.buffers.get(name)
+
+
+static func _op_size(entry: Dictionary, fallback := Vector2.ZERO) -> Vector2:
+	if entry.has("w") and entry.has("h") and int(entry.w) > 0 and int(entry.h) > 0:
+		return Vector2(mini(int(entry.w), SIDE_LIMIT), mini(int(entry.h), SIDE_LIMIT))
+	return fallback
+
+
+static func _plan_load(state: Dictionary, entry: Dictionary) -> void:
+	var ref := {"kind": "none"}
+	if str(entry.get("kind")) == "tempbuffer":
+		var tmp: Variant = _buffer_of(state, "tmp")
+		var args: Array = entry.get("args", [])
+		if tmp != null and args.size() >= 4:
+			ref = _read_ref(state, tmp.ref).duplicate()
+			var base: Rect2 = ref.get("region", Rect2())
+			var origin := base.position if base.has_area() else Vector2.ZERO
+			ref.region = Rect2(origin + Vector2(float(args[0]), float(args[1])), Vector2(float(args[2]), float(args[3])))
+			ref.size = ref.region.size
+			if not base.has_area():
+				ref.src = tmp.size
+		elif tmp != null:
+			ref = _read_ref(state, tmp.ref)
+	state.refs[int(entry.get("img", 0))] = ref
+	state.object_image = int(entry.get("img", 0))
+
+
+static func _plan_copy(state: Dictionary, entry: Dictionary) -> void:
+	var dst := str(entry.get("dst"))
+	var src := str(entry.get("src"))
+	var ref := {"kind": "none"}
+	if src == "obj":
+		ref = state.refs.get(state.object_image, ref)
+	elif src.begins_with("image:"):
+		ref = state.refs.get(int(entry.get("img", -1)), ref)
+	elif src != "frm" and state.buffers.has(src):
+		ref = state.buffers[src].ref
+	_read_ref(state, ref)
+	var size: Vector2 = _op_size(entry, ref.get("size", Vector2.ZERO))
+	if dst == "obj":
+		state.refs[int(entry.get("img", 0))] = ref
+		state.object_image = int(entry.get("img", 0))
+	elif dst != "frm":
+		state.buffers[dst] = {"ref": ref, "size": size}
+
+
+static func _plan_clear(state: Dictionary, entry: Dictionary) -> void:
+	var buf := str(entry.get("buf"))
+	if buf == "frm":
+		return
+	var previous: Dictionary = state.buffers.get(buf, {})
+	var size: Vector2 = _op_size(entry, previous.get("size", Vector2.ZERO))
+	if size.x <= 0.0:
+		size = Vector2.ONE
+	var ref := _blank_ref(size)
+	if entry.has("color"):
+		var rgb := int(entry.color)
+		ref = {"kind": "solid", "size": size, "region": Rect2(), "src": size,
+			"color": Color((rgb >> 16 & 255) / 255.0, (rgb >> 8 & 255) / 255.0, (rgb & 255) / 255.0, 1.0)}
+	if buf == "obj":
+		state.refs[int(entry.get("img", 0))] = ref
+		state.object_image = int(entry.get("img", 0))
+	else:
+		state.buffers[buf] = {"ref": ref, "size": size}
+
+
+static func _plan_draw(state: Dictionary, entry: Dictionary) -> void:
+	var target := str(entry.get("to", "frm"))
+	var image: Dictionary = state.refs.get(int(entry.get("img", 0)), {"kind": "none"})
+	if target == "frm":
+		# まだ読めない絵（none）は、今までどおり物の元の絵で描く。
+		var shown: Dictionary = image if str(image.kind) != "none" else {"kind": "input"}
+		state.frm_refs.append(_read_ref(state, shown))
+		return
+	var v: Array = entry.get("v", [])
+	if not state.buffers.has(target) or v.size() < 8 or str(image.kind) in ["none", "blank"]:
+		return
+	var buffer: Dictionary = state.buffers[target]
+	var place := {"billboard": int(entry.get("billboard", 0))}
+	for i in NUMBER_KEYS.size():
+		place[NUMBER_KEYS[i]] = float(v[i])
+	var blend := str(entry.get("blend", "none"))
+	blend = BUFFER_BLEND_ALIAS.get(blend, blend)
+	if not blend in BLEND_ORDER:
+		blend = "none"
+	var item := {"ref": _read_ref(state, image), "place": place, "blend": blend, "sampler": str(entry.get("sampler", "clip"))}
+	var ref: Dictionary = buffer.ref
+	var open_pass: Variant = null
+	if str(ref.kind) == "pass" and not state.passes[int(ref.pass)].closed and not (ref.get("region", Rect2()) as Rect2).has_area():
+		open_pass = state.passes[int(ref.pass)]
+	if open_pass == null:
+		open_pass = _open_pass(state, buffer.size, ref)
+		if open_pass == null:
+			return
+		buffer.ref = {"kind": "pass", "pass": open_pass.id, "size": buffer.size, "region": Rect2(), "src": buffer.size}
+	open_pass.items.append(item)
+
+
+# 新しい描く回。前の絵 base を下に敷く。上限を超えたら null（描かない）。
+static func _open_pass(state: Dictionary, size: Vector2, base: Dictionary) -> Variant:
+	if size.x < 1.0 or size.y < 1.0:
+		return null
+	if state.passes.size() >= PASS_LIMIT:
+		state.warnings.append("描く回が %d を超えたので、残りは描きません" % PASS_LIMIT)
+		return null
+	var pixels := int(size.x) * int(size.y)
+	if state.pixels + pixels > OBJECT_PIXEL_LIMIT:
+		state.warnings.append("1つの物の仮想バッファの画素が %d を超えたので、残りは描きません" % OBJECT_PIXEL_LIMIT)
+		return null
+	state.pixels += pixels
+	var created := {"id": state.passes.size(), "size": Vector2i(size), "color": Color(0, 0, 0, 0), "items": [], "closed": false}
+	match str(base.kind):
+		"solid":
+			created.color = base.color
+		"pass", "input":
+			created.items.append({"ref": _read_ref(state, base), "place": _still_place(), "blend": "none", "sampler": "clip"})
+	state.passes.append(created)
+	return created
+
+
+# 動かさない描き方（バッファの中心に、そのままの大きさで）。
+static func _still_place() -> Dictionary:
+	return {"ox": 0.0, "oy": 0.0, "oz": 0.0, "zoom": 1.0, "alpha": 1.0, "rx": 0.0, "ry": 0.0, "rz": 0.0, "billboard": 0}
+
+
+# roots（frm に描く絵）から読まれていく回だけを、作った順に返す（使われない回は描かない）。
+static func _reachable(passes: Array, roots: Array) -> Array:
+	var needed := {}
+	var stack: Array = []
+	for ref: Variant in roots:
+		if ref is Dictionary and str(ref.get("kind")) == "pass":
+			stack.append(int(ref.pass))
+	while not stack.is_empty():
+		var id: int = stack.pop_back()
+		if needed.has(id):
+			continue
+		needed[id] = true
+		for item: Dictionary in passes[id].items:
+			if str(item.ref.kind) == "pass":
+				stack.append(int(item.ref.pass))
+	var result := []
+	for built: Dictionary in passes:
+		if needed.has(built.id):
+			result.append({"id": built.id, "size": built.size, "color": built.color, "items": built.items})
+	return result
 
 
 # ---- 6. drawpoly を三角形の束にする ----
@@ -317,10 +648,39 @@ static func _weights(quad: bool, s: float, t: float) -> Array:
 # ---- 7. 実際に描く部品 ----
 # 段の描画面の子画面の中に置く。pieces の並びを「まとまり」に分け、まとまりごとに1つの子（Group）で描く。
 # 子は使い回し、数が減ったら外して捨てる。Pieces（cutscene_scene_pieces.gd）と同じ show_pieces の形。
+# 先頭に仮想バッファの描く回（{"buffers": …}）があれば、BufferPass（自前の子画面）に描いて、その絵を Group が貼る。
 class Drawer extends Control:
+	# 子画面の画素の合計（canvas 全体で 33,554,432 まで）。Drawer ごとの使用量を覚える。
+	static var _pixel_use := {}
+	static var _over_logged := false
 	var _groups: Array[Control] = []
+	var _slots: Array[BufferPass] = []
+	var _textures := {}
+	var _spec: Dictionary = {}
+	var _after: Texture2D
+	var _second := false
 
 	func show_pieces(list: Array, before_image: Texture2D, after_image: Texture2D, figure_image: Texture2D) -> void:
+		var rest := list
+		var spec := {}
+		if not list.is_empty() and list[0] is Dictionary and list[0].has("buffers"):
+			spec = list[0].buffers
+			rest = list.slice(1)
+		_update_buffers(spec, after_image)
+		var resolved := []
+		for piece: Dictionary in rest:
+			if str(piece.get("source", "")) == "buffer":
+				var texture: Texture2D = _textures.get(int(piece.pass))
+				if texture == null:
+					continue
+				var copy := piece.duplicate()
+				copy["texture"] = texture
+				resolved.append(copy)
+			else:
+				resolved.append(piece)
+		_show_runs(resolved, before_image, after_image, figure_image)
+
+	func _show_runs(list: Array, before_image: Texture2D, after_image: Texture2D, figure_image: Texture2D) -> void:
 		var runs := []
 		for piece: Dictionary in list:
 			if piece.has("mesh") or runs.is_empty() or runs[runs.size() - 1].has("mesh"):
@@ -340,12 +700,196 @@ class Drawer extends Control:
 			_groups[i].size = size
 			_groups[i].show_run(runs[i], before_image, after_image, figure_image)
 
-	# 子を全部捨てる（段が作り直されるとき）。
+	# 仮想バッファの子画面を、描く回の数に合わせる。内容か入力の絵が変わったときだけ描き直す。
+	func _update_buffers(spec: Dictionary, after_image: Texture2D) -> void:
+		var passes: Array = spec.get("passes", [])
+		var mine := 0
+		for built: Dictionary in passes:
+			mine += (built.size as Vector2i).x * (built.size as Vector2i).y
+		var others := 0
+		for key: Variant in _pixel_use:
+			if key != get_instance_id():
+				others += int(_pixel_use[key])
+		if others + mine > CANVAS_PIXEL_LIMIT:
+			if not _over_logged:
+				_over_logged = true
+				print("[スクリプト制御] スクリプト用の子画面の画素が %d を超えたので、描きません" % CANVAS_PIXEL_LIMIT)
+			passes = []
+			mine = 0
+		if mine > 0:
+			_pixel_use[get_instance_id()] = mine
+		else:
+			_pixel_use.erase(get_instance_id())
+		var changed := spec != _spec or not is_same(after_image, _after)
+		_spec = spec
+		_after = after_image
+		_fit_slots(passes.size())
+		_textures.clear()
+		for i in passes.size():
+			_textures[int(passes[i].id)] = _slots[i].get_texture()
+		for i in passes.size():
+			if _slots[i].show_spec(passes[i], _textures, after_image):
+				changed = true
+		if changed and not passes.is_empty():
+			rearm()
+
+	# 子画面の数を needed にそろえる。後ろの回が前の回を子に持つ形（内側が先に描かれる）につなぐ。
+	func _fit_slots(needed: int) -> void:
+		while _slots.size() < needed:
+			_slots.append(BufferPass.new())
+		for i in needed:
+			var parent: Node = self if i == needed - 1 else _slots[i + 1]
+			var slot := _slots[i]
+			if slot.get_parent() != parent:
+				if slot.get_parent() != null:
+					slot.get_parent().remove_child(slot)
+				parent.add_child(slot)
+		while _slots.size() > needed:
+			var extra: BufferPass = _slots.pop_back()
+			if extra.get_parent() != null:
+				extra.get_parent().remove_child(extra)
+			extra.release()
+			extra.queue_free()
+
+	# 次のコマで子画面を描き直す。入力の絵と同じコマに描かれる順番が決まっていないので、もう1コマ後にもう一度描く。
+	func rearm() -> void:
+		for slot: BufferPass in _slots:
+			slot.render_target_update_mode = SubViewport.UPDATE_ONCE
+		if not _second and not _slots.is_empty() and not RenderingServer.frame_post_draw.is_connected(_again):
+			_second = true
+			RenderingServer.frame_post_draw.connect(_again, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+
+	func _again() -> void:
+		_second = false
+		if not is_inside_tree() or _slots.is_empty():
+			return
+		for slot: BufferPass in _slots:
+			slot.render_target_update_mode = SubViewport.UPDATE_ONCE
+		var stage := get_viewport()
+		if stage is SubViewport:
+			stage.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+	# 子を全部捨てる（段が作り直されるとき・物が消えるとき・作品を出し直すとき）。参照もすべて手放す。
 	func release() -> void:
 		for group: Control in _groups:
 			remove_child(group)
 			group.queue_free()
 		_groups.clear()
+		_fit_slots(0)
+		_textures.clear()
+		_spec = {}
+		_after = null
+		_pixel_use.erase(get_instance_id())
+
+	func _exit_tree() -> void:
+		_pixel_use.erase(get_instance_id())
+
+
+# 仮想バッファの1つの描く回。自前の子画面（SubViewport）に、前の絵を敷いてから四角を順に描く。
+class BufferPass extends SubViewport:
+	var _spec: Dictionary = {}
+	var _used := {}
+	var _input: Texture2D
+
+	func _init() -> void:
+		transparent_bg = true
+		disable_3d = true
+		render_target_update_mode = SubViewport.UPDATE_DISABLED
+		canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR
+
+	# 描く内容 built（buffer_spec の1回分）を受け取る。変わったら true（描き直しが要る）。
+	func show_spec(built: Dictionary, textures: Dictionary, input: Texture2D) -> bool:
+		if built == _spec and textures == _used and is_same(input, _input):
+			return false
+		_spec = built
+		_used = textures.duplicate()
+		_input = input
+		size = built.size
+		_rebuild(built)
+		return true
+
+	func _rebuild(built: Dictionary) -> void:
+		_clear_layers()
+		var fill: Color = built.color
+		if fill.a > 0.0:
+			var back := ColorRect.new()
+			back.color = fill
+			back.size = Vector2(size)
+			back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			add_child(back)
+		var layer: BufferLayer = null
+		var last_key := ""
+		for piece: Dictionary in built.pieces:
+			var texture := _texture_of(piece)
+			if texture == null and str(piece.source) != "solid":
+				continue
+			var blend := str(piece.blend)
+			var custom := BLEND_ORDER.find(blend) > 3
+			var key := "%s|%s|%s|%s" % [piece.source, piece.get("pass", -1), piece.dot, blend]
+			if layer == null or custom or key != last_key:
+				if custom:
+					# 下の絵を読む合成は、その直前までの絵を写してから重ねる。
+					var snapshot := BackBufferCopy.new()
+					snapshot.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+					add_child(snapshot)
+				layer = BufferLayer.new()
+				layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				layer.size = Vector2(size)
+				layer.image = texture
+				layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if piece.dot else CanvasItem.TEXTURE_FILTER_PARENT_NODE
+				layer.material = _material_of(blend)
+				add_child(layer)
+				last_key = "" if custom else key
+			layer.items.append(piece)
+			layer.queue_redraw()
+
+	func _texture_of(piece: Dictionary) -> Texture2D:
+		if str(piece.source) == "buffer":
+			return _used.get(int(piece.pass))
+		if str(piece.source) == "after":
+			return _input
+		return null
+
+	func _material_of(blend: String) -> Material:
+		var mode := BLEND_ORDER.find(blend)
+		if mode <= 0:
+			return null
+		if mode <= 3:
+			var simple := CanvasItemMaterial.new()
+			simple.blend_mode = [CanvasItemMaterial.BLEND_MODE_MIX, CanvasItemMaterial.BLEND_MODE_ADD,
+				CanvasItemMaterial.BLEND_MODE_SUB, CanvasItemMaterial.BLEND_MODE_MUL][mode]
+			return simple
+		var mixing := ShaderMaterial.new()
+		mixing.shader = BlendShader
+		mixing.set_shader_parameter("blend_mode", mode)
+		return mixing
+
+	func _clear_layers() -> void:
+		for child: Node in get_children():
+			if not child is BufferPass:
+				remove_child(child)
+				child.queue_free()
+
+	# 参照を全部手放す（子画面の中身も捨てる）。
+	func release() -> void:
+		_clear_layers()
+		_spec = {}
+		_used = {}
+		_input = null
+
+
+# 1つのまとまり（同じ絵・サンプラー・合成モード）の四角を描く。
+class BufferLayer extends Control:
+	var items: Array = []
+	var image: Texture2D
+
+	func _draw() -> void:
+		for piece: Dictionary in items:
+			var points: PackedVector2Array = piece.points
+			var colors := PackedColorArray()
+			colors.resize(points.size())
+			colors.fill(piece.color)
+			draw_polygon(points, colors, piece.uvs, image)
 
 
 # 1つのまとまり。draw の四角（polygons）か、drawpoly の三角形の束（mesh）を描く。
@@ -410,7 +954,11 @@ class Group extends Control:
 					image = _before
 				"after":
 					image = _image
-			if image == null:
+				"buffer":
+					image = piece.get("texture")
+				"solid":
+					image = null
+			if image == null and String(piece.get("source", "")) != "solid":
 				continue
 			var points: PackedVector2Array = piece.points
 			var color: Color = piece.get("color", Color.WHITE)

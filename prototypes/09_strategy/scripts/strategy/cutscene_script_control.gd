@@ -461,6 +461,8 @@ function run_script_control(id, values)
     local target = "frm"
     local tmp_exists = false
     local cache_names, cache_count = {}, 0
+    -- tmp・cache の今の大きさ（名前 → {幅, 高さ}）。obj の大きさは o.w・o.h。描き手（Godot）にも同じ大きさを渡す。
+    local bsize = {}
     local cfg
     local ENTRY_LIMIT, DRAW_CAP = 32768, 4096
     local quads_left, tris_left = 16384, 32768
@@ -548,7 +550,9 @@ function run_script_control(id, values)
                 target = "tmp"
                 if a ~= nil and type(b) == "number" and type(c) == "number" then
                     tmp_exists = true
-                    add_entry({op = "clear", buf = "tmp", w = clamp(floor(b), 1, 4096), h = clamp(floor(c), 1, 4096)})
+                    local tw, th = clamp(floor(b), 1, 4096), clamp(floor(c), 1, 4096)
+                    bsize.tmp = {tw, th}
+                    add_entry({op = "clear", buf = "tmp", w = tw, h = th})
                 end
             end
             refresh()
@@ -748,10 +752,28 @@ function run_script_control(id, values)
         if kind == "text.layout" then return 0, 0 end
         if kind == "movie.frame" or kind == "movie.info" then return 0 end
         if kind == "movie" then return 0 end
-        if kind == "tempbuffer" and not tmp_exists then return false end
+        -- tmp の今の版（範囲を付けたらその部分。左上が原点の画素）。tmp がまだ無い・範囲が空なら false。
+        local region
+        if kind == "tempbuffer" then
+            local s = bsize.tmp
+            if not tmp_exists or s == nil then return false end
+            local x0, y0, x1, y1 = 0, 0, s[1], s[2]
+            local ax, ay, aw, ah = args[1], args[2], args[3], args[4]
+            if type(ax) == "number" and type(ay) == "number" and type(aw) == "number" and type(ah) == "number" then
+                x0, y0 = clamp(floor(ax), 0, s[1]), clamp(floor(ay), 0, s[2])
+                x1, y1 = clamp(floor(ax) + floor(aw), 0, s[1]), clamp(floor(ay) + floor(ah), 0, s[2])
+            end
+            if x1 <= x0 or y1 <= y0 then return false end
+            region = {x0, y0, x1 - x0, y1 - y0}
+        end
         if n_entries >= ENTRY_LIMIT then return false end
         local id = replace_image()
         local w, h = 0, 0
+        if region then
+            args = region
+            w, h = region[3], region[4]
+            o.w, o.h = w, h
+        end
         if kind == "figure" then
             local size = clamp(args[3] or 100, 1, 4096)
             local aspect = clamp(args[6] or 0, -100, 100)
@@ -771,8 +793,25 @@ function run_script_control(id, values)
     function o.copybuffer(dst, src)
         dst, src = buffer_name(dst), buffer_name(src, true)
         if dst == nil or src == nil or n_entries >= ENTRY_LIMIT then return false end
+        -- 元の大きさ。まだ作っていない tmp・cache は元にできない。frm・image は 2h・2e で扱う（大きさは分からない）。
+        local sw, sh
+        if src == "obj" then
+            sw, sh = o.w, o.h
+        elseif bsize[src] then
+            sw, sh = bsize[src][1], bsize[src][2]
+        elseif src == "tmp" or string.sub(src, 1, 6) == "cache:" then
+            return false
+        end
         if not usable(dst) or not usable(src) then return false end
         local entry = {op = "copy", dst = dst, src = src}
+        if sw then
+            entry.w, entry.h = floor(sw), floor(sh)
+            if dst == "obj" then
+                o.w, o.h = sw, sh
+            elseif dst ~= "frm" then
+                bsize[dst] = {entry.w, entry.h}
+            end
+        end
         if string.sub(src, 1, 6) == "image:" then
             -- 画像は先に読み込みの命令を出し、その番号を使う。
             img_count = img_count + 1
@@ -797,16 +836,30 @@ function run_script_control(id, values)
         if dst == nil or string.sub(dst, 1, 6) == "image:" or n_entries >= ENTRY_LIMIT or not usable(dst) then return false end
         local entry = {op = "clear", buf = dst}
         local color = a
+        local given_size = false
         if type(a) == "number" and type(b) == "number" then
             color = c
+            given_size = dst ~= "frm"
             if dst ~= "frm" then
                 entry.w, entry.h = clamp(floor(a), 1, 4096), clamp(floor(b), 1, 4096)
             end
         end
         if type(color) == "number" then entry.color = floor(color) & 0xffffff end
+        -- 大きさ：渡されたもの、無ければ今の大きさ、まだ無い tmp・cache は物の画像の大きさ。
+        if dst ~= "frm" then
+            if not entry.w then
+                local s = bsize[dst]
+                if dst == "obj" or s == nil then
+                    entry.w, entry.h = clamp(floor(o.w), 1, 4096), clamp(floor(o.h), 1, 4096)
+                else
+                    entry.w, entry.h = s[1], s[2]
+                end
+            end
+            if dst ~= "obj" then bsize[dst] = {entry.w, entry.h} end
+        end
         if dst == "obj" then
             entry.img = replace_image()
-            if entry.w then o.w, o.h = entry.w, entry.h end
+            if given_size then o.w, o.h = entry.w, entry.h end
         elseif dst == "tmp" then
             tmp_exists = true
         end
