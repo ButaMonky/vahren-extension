@@ -738,6 +738,9 @@ class ClassicShotLayer extends Node2D:
 					size = _omochi_render_size(i, size)
 				elif look.decorative_dimensions:
 					size = _decorative_size(i, size)
+				var use_hude_width_floor: bool = look.hude_ground_width and size.y > 0.0
+				if use_hude_width_floor:
+					size.x = maxf(size.x, 4.0)
 				if ClassicLooks.hide_zero_size_body(look, size):
 					continue
 				if look.ring_radius > 0.0:
@@ -760,7 +763,7 @@ class ClassicShotLayer extends Node2D:
 						var origin: Vector2 = view.foot_of(owner) if look.ground else view.body_center(owner)
 						center = origin + span * 0.5
 						size.y = span.length()
-				if _collapsed_rows.has(i) or (shots[k + 5] <= 0.0 and look.collapse_width == 1) \
+				if _collapsed_rows.has(i) or (shots[k + 5] <= 0.0 and look.collapse_width == 1 and not use_hude_width_floor) \
 						or (shots[k + 6] <= 0.0 and look.collapse_height == 1):
 					continue
 				if size.x <= 0.0 or size.y <= 0.0:
