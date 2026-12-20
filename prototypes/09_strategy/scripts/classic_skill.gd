@@ -453,7 +453,7 @@ static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary, sta
 		var pieces := split_ref(key)
 		var owner_skill: Dictionary = skill if pieces[0] == skill_id else skills.get(pieces[0], {})
 		var fields := _imported_first_resize(key, owner_skill.parts[pieces[1]])
-		parts.append(_imported_ray_gradient(key, fields))
+		parts.append(_imported_zero_size(key, _imported_ray_gradient(key, fields)))
 	var entry: Dictionary = parts[0]
 	return {"entry": 0, "parts": parts, "next": links, "check": float(entry.get("check", entry.get("range", 0.0))),
 		"range_min": _range_min(entry), "mp": float(entry.get("mp", 0.0)), "names": order}
@@ -470,6 +470,41 @@ static func _imported_ray_gradient(ref: String, fields: Dictionary) -> Dictionar
 	var result := fields.duplicate()
 	result["vt_ray_gradient"] = true
 	return result
+
+
+static func _imported_zero_size(ref: String, fields: Dictionary) -> Dictionary:
+	if fields.has("vt_authored_zero_size") or fields.get("func") != "missile" or not is_same(fields.get("d360"), true):
+		return fields
+	var expected: Dictionary
+	var asset: String
+	match ref:
+		"hk_tb_whip#b_whip_pr1":
+			asset = "whip_5.png"
+			expected = {"w": 64, "h": 0, "resize_h": 100, "resize_h_max": 400, "resize_interval": 2, "anime": 5, "anime_interval": 2, "time": 8, "a": 220, "center": "end"}
+		"hk_uho_abesan#uho_abesan_nt3_2":
+			asset = "ibara0_1.png"
+			expected = {"w": 32, "h": 0, "resize_h": 8, "resize_y_max": 64, "time": 20, "a": 220, "center": true, "joint_skill": true}
+		_:
+			return fields
+	var image: Variant = fields.get("image")
+	if not image is String or String(image).get_file() != asset:
+		return fields
+	for key: String in expected:
+		var value: Variant = fields.get(key)
+		if expected[key] is bool:
+			if not is_same(value, expected[key]):
+				return fields
+		elif expected[key] is int:
+			if not (value is int or value is float) or value != expected[key]:
+				return fields
+		elif value != expected[key]:
+			return fields
+	for key: String in fields:
+		if key.begins_with("resize") and not expected.has(key):
+			return fields
+	var part := fields.duplicate()
+	part["vt_authored_zero_size"] = true
+	return part
 
 
 static func _imported_first_resize(ref: String, fields: Dictionary) -> Dictionary:

@@ -264,6 +264,8 @@ func draw_shots(canvas: CanvasItem, bright: bool, ground := false, texture_add :
 		var age := ages[i] if i < ages.size() else 0.0
 		if tex != null:
 			var region := Looks.frame_rect(look, tex.get_size(), age)
+			if Looks.hide_zero_size_body(look, Vector2(shots[k + 5], shots[k + 6])):
+				continue
 			Looks.draw_image(canvas, tex, region, center, half * 2.0, Looks.angle(look, dir.normalized(), age),
 				Color(look.color, alpha), look)
 		else:
