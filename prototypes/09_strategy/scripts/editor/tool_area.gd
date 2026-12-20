@@ -62,6 +62,12 @@ func remove_item(i: int) -> void:
 
 
 func set_item_name(it, n: String) -> void:
-	var r: Rect2i = editor.map.areas[String(it)]
-	editor.map.areas.erase(String(it))
+	var old := String(it)
+	var r: Rect2i = editor.map.areas[old]
+	editor.map.areas.erase(old)
 	editor.map.areas[n] = r
+	# The region tool already records both the map and its scripts in the same edit.
+	for record: Dictionary in editor.gimmick_docs:
+		var trigger = record.data.get("trigger")
+		if trigger is Dictionary and trigger.get("area") == old:
+			trigger.area = n
