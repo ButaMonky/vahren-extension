@@ -319,15 +319,41 @@ func _refresh_event_picker() -> void:
 		var id: String = event.id
 		var label: String = event.get("name", id)
 		_events.add_item(label)
-		if int(counts[label]) <= 1:
-			continue
-		_events.set_item_icon(index, _event_picker_badge(index + 1))
-		var full_label := "%s（ID: %s）" % [label, id]
-		_events.get_popup().set_item_tooltip(index, full_label)
+		var full_label := _update_event_picker_badge(index, label, id, int(counts[label]) > 1)
 		if index == event_index:
 			selected_tooltip = full_label
 	_events.select(event_index)
 	_events.tooltip_text = selected_tooltip
+
+
+# 改名では元の行を捨てず、名前が重なり得る旧・新の候補だけを更新する。
+func _rename_event_picker_item(previous: String, current: String) -> void:
+	if event_index < 0 or event_index >= _events.item_count:
+		return
+	_events.set_item_text(event_index, current)
+	var events: Array = scenario.get("events", [])
+	var counts := {previous: 0}
+	counts[current] = 0
+	var affected: Array[int] = []
+	for index in events.size():
+		var event: Dictionary = events[index]
+		var label: String = event.get("name", event.id)
+		if label == previous or label == current:
+			affected.append(index)
+			counts[label] += 1
+	for index in affected:
+		var event: Dictionary = events[index]
+		var label: String = event.get("name", event.id)
+		var full_label := _update_event_picker_badge(index, label, String(event.id), int(counts[label]) > 1)
+		if index == event_index:
+			_events.tooltip_text = full_label
+
+
+func _update_event_picker_badge(index: int, label: String, id: String, same_name: bool) -> String:
+	_events.set_item_icon(index, _event_picker_badge(index + 1) if same_name else null)
+	var full_label := "%s（ID: %s）" % [label, id] if same_name else ""
+	_events.get_popup().set_item_tooltip(index, full_label)
+	return full_label
 
 
 # 既存の項目アイコンに、小さい画面でも欠けない候補番号を載せる。
@@ -812,8 +838,9 @@ func _rebuild() -> void:
 		_label(_fields, "イベントを足して、会話や演出をつなぎます。", 16)
 		return
 	_text("イベント名", event.get("name", event.id), func(t: String):
+		var previous: String = event.get("name", event.id)
 		event.name = t
-		_refresh_event_picker())
+		_rename_event_picker_item(previous, t))
 	_automatic_event_editor(event)
 	var start_options := _node_options()
 	_picker("最初の場面", start_options, event.start, _set_event_start.bind(event))

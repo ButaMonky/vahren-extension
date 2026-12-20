@@ -7,7 +7,7 @@ const Loader := preload("res://scripts/data_loader.gd")
 func _initialize() -> void:
 	_run.call_deferred()
 
-func _send_key(window: Window, code: Key, unicode := 0, ctrl := false) -> void:
+func _send_key(window: Window, code: Key, unicode := 0, ctrl := false, shift := false) -> void:
 	for pressed in [true,false]:
 		var e := InputEventKey.new()
 		e.keycode=code
@@ -15,6 +15,7 @@ func _send_key(window: Window, code: Key, unicode := 0, ctrl := false) -> void:
 		e.pressed=pressed
 		e.unicode=unicode if pressed else 0
 		e.ctrl_pressed=ctrl
+		e.shift_pressed=shift
 		e.window_id=window.get_window_id()
 		window.push_input(e,true)
 
@@ -133,6 +134,9 @@ func _run() -> void:
 			break
 	var rename_ok := false
 	var undo_ok := false
+	var redo_ok := false
+	var peer_kept := false
+	popup.set_item_metadata(2, &"untouched")
 	if line != null and line.is_visible_in_tree():
 		line.grab_focus()
 		line.select_all()
@@ -142,9 +146,17 @@ func _run() -> void:
 		_send_key(line.get_window(), KEY_Z, 0, true)
 		await process_frame
 		undo_ok = editor._event().name == names[0] and picker.get_item_icon(0) != null and picker.get_item_icon(1) != null and picker.tooltip_text.contains(ids[0]) and editor.scenario == model_before
-	print("EVENT1188_RENAME ",JSON.stringify({"rename":rename_ok,"undo":undo_ok,"has_field":line!=null}))
+	if undo_ok:
+		_send_key(line.get_window(), KEY_Z, 0, true, true)
+		await process_frame
+		redo_ok = editor._event().name == "新" and picker.get_item_icon(0) == null and picker.get_item_icon(1) == null
+		_send_key(line.get_window(), KEY_Z, 0, true)
+		await process_frame
+		redo_ok = redo_ok and editor.scenario == model_before and picker.get_item_icon(1) != null
+	peer_kept = popup.get_item_metadata(2) == &"untouched" and picker.selected == 0
+	print("EVENT1188_RENAME ",JSON.stringify({"rename":rename_ok,"undo":undo_ok,"redo":redo_ok,"peer_kept":peer_kept,"has_field":line!=null}))
 	print("EVENT1188_ASSERT ", JSON.stringify({"identifiable":identifiable,"badges_ok":badges_ok,"badge_pixels":badge_pixels,"search_ok":search_ok,"focus_trace":focus_trace,"confirms":confirms,"japanese_ok":japanese_ok,"tooltips":selected_tooltips,"ids_correct":ok,"model_same":model_same}))
 	await process_frame
 	map.queue_free()
 	await process_frame
-	quit(int(not ok or not model_same or not identifiable or not rename_ok or not undo_ok))
+	quit(int(not ok or not model_same or not identifiable or not rename_ok or not undo_ok or not redo_ok or not peer_kept))
