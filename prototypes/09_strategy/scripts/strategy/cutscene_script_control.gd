@@ -288,12 +288,40 @@ safe_math.pow = safe_math.pow or function(a, b) return a ^ b end
 local safe_table = copy(table)
 safe_table.getn = function(t) return #t end
 safe_math, safe_table = read_only(safe_math), read_only(safe_table)
-local safe_string = read_only(copy(string))
+-- string.format：%d などの整数の書式に小数（0.0166 など）が来ても、小数点以下を捨てて書式にそろえる。
+-- 本物の Lua 5.4 では誤りになるが、AviUtl の文（string.format("%02d", obj.time % 60) など）がそのまま動くようにする。
+local raw_format = string.format
+local integer_formats = {d = true, i = true, c = true, o = true, x = true, X = true, u = true}
+local function friendly_format(format, ...)
+    if type(format) ~= "string" then return raw_format(format, ...) end
+    local args = table.pack(...)
+    local index = 0
+    local at = 1
+    while true do
+        local start, stop, conv = string.find(format, "%%[-+ #0]*%d*%.?%d*(%a?)", at)
+        if not start then break end
+        if string.sub(format, start, start + 1) == "%%" then
+            at = start + 2
+        else
+            index = index + 1
+            local v = args[index]
+            if integer_formats[conv] and type(v) == "number" and v == v and v ~= huge and v ~= -huge then
+                if conv == "u" then args[index] = floor(v) else args[index] = v >= 0 and floor(v) or -floor(-v) end
+            end
+            at = stop + 1
+        end
+    end
+    return raw_format(format, table.unpack(args, 1, args.n))
+end
+local safe_string = copy(string)
+safe_string.format = friendly_format
+safe_string = read_only(safe_string)
 bit = read_only(bit)
 
 -- 命令数の上限の誤りは、文の中の pcall で握りつぶせないようにする（止まらない文を防ぐ）。
 local LIMIT_MESSAGE = "スクリプト制御の命令数が多すぎます"
 local over_limit = false
+local hook_count, hook_allowed = 0, 1
 local raw_pcall = pcall
 local function safe_pcall(f, ...)
     local result = table.pack(raw_pcall(f, ...))
@@ -396,7 +424,6 @@ function run_script_control(id, values)
     function o.rand1(seed, frame)
         return random_bits(seed, frame) / 2147483648
     end
-    o.mes = noop
 
     -- obj.getvalue：track・物の値・3つ組・段の値・効果の項目を読む。時刻と区間の指定はまだ使わず今の値で答える。
     local simple = {x = true, y = true, z = true, rx = true, ry = true, rz = true, cx = true, cy = true, cz = true,
@@ -458,8 +485,12 @@ function run_script_control(id, values)
     local opts = {}
     local list, n_entries, n_draws = {}, 0, 0
     local obj_changed, effect_all, drew_frm, scanned = false, false, false, 0
+    -- frm に描く命令（draw・drawpoly）を記録した回数（multiobject が「関数の中で自分で描いたか」を調べる）。
+    local frm_n = 0
     local cur_img, img_count = 0, 0
     local target = "frm"
+    -- multiobject の中だけ真（getoption("multi_object") の答え）。
+    local in_multi = false
     local tmp_exists = false
     local cache_names, cache_count = {}, 0
     -- tmp・cache の今の大きさ（名前 → {幅, 高さ}）。obj の大きさは o.w・o.h。描き手（Godot）にも同じ大きさを渡す。
@@ -584,7 +615,7 @@ function run_script_control(id, values)
             end
             return opts.draw_state or drew_frm
         end
-        if name == "multi_object" then return false end
+        if name == "multi_object" then return in_multi end
         if name == "enable_camera" or name == "clipping_upper_object" then return option_values[name] == true end
         if name == "camera_param" then
             return opts.camera_param or
@@ -637,6 +668,7 @@ function run_script_control(id, values)
         if n_draws >= DRAW_CAP then return end
         n_draws = n_draws + 1
         n_entries = n_entries + 1
+        if cfg.to == "frm" then frm_n = frm_n + 1 end
         if dirty then
             snap = {number_of(t.ox), number_of(t.oy), number_of(t.oz), number_of(t.rx), number_of(t.ry), number_of(t.rz),
                 number_of(t.cx), number_of(t.cy), number_of(t.cz), number_of(t.zoom, 1), number_of(t.alpha, 1)}
@@ -714,6 +746,7 @@ function run_script_control(id, values)
         end
         n_entries = n_entries + 1
         list[n_entries] = entry
+        if cfg.to == "frm" then frm_n = frm_n + 1 end
     end
 
     -- 物の画像を差し替えたことを記録する（新しい画像番号を付ける）。
@@ -969,13 +1002,62 @@ function run_script_control(id, values)
         return true
     end
 
+    -- ---- obj.multiobject：個別オブジェクトとして何回も描く（#2673 段階2g） ----
+    -- 関数を 0 から 数−1 まで呼ぶ。毎回、呼ぶ前の obj の値と物の画像を覚え、呼んだ後にその時の物を1回 frm に描き、
+    -- 覚えた値へ戻す（関数の中で自分で frm に描いたときは描き足さない）。時間のずらし（関数の戻り値）は使わない。
+    function o.multiobject(count, fn)
+        if type(fn) ~= "function" or in_multi then return end
+        hook_allowed = 7
+        count = floor(clamp(count, 0, 4096))
+        local old_index, old_num = o.index, o.num
+        local old_target, old_img = target, cur_img
+        in_multi = true
+        local failure
+        for i = 0, count - 1 do
+            -- 呼ぶ前の値を覚える（命令数を節約するため、裏の表 t を直接読み書きする）。
+            local ox, oy, oz, rx, ry, rz = t.ox, t.oy, t.oz, t.rx, t.ry, t.rz
+            local zoom, alpha, cx, cy, cz = t.zoom, t.alpha, t.cx, t.cy, t.cz
+            local aspect, sx, sy, w, h = o.aspect, o.sx, o.sy, o.w, o.h
+            o.index, o.num = i, count
+            -- 関数の中で frm に描いたかを、描く命令の数の増え方で調べる。
+            local before = frm_n
+            local ok, reason = raw_pcall(fn)
+            if not ok then failure = reason end
+            if ok and frm_n == before and target == "frm" then o.draw() end
+            t.ox, t.oy, t.oz, t.rx, t.ry, t.rz = ox, oy, oz, rx, ry, rz
+            t.zoom, t.alpha, t.cx, t.cy, t.cz = zoom, alpha, cx, cy, cz
+            dirty = true
+            o.aspect, o.sx, o.sy, o.w, o.h = aspect, sx, sy, w, h
+            if failure ~= nil then break end
+            if cur_img ~= old_img then cur_img = old_img; refresh() end
+        end
+        in_multi = false
+        o.index, o.num = old_index, old_num
+        cur_img, target = old_img, old_target
+        refresh()
+        if failure ~= nil then error(failure, 0) end
+    end
+
+    -- ---- obj.mes：テキストの物の本文の <?…?> の位置に文字を足す（#2673 段階2g） ----
+    -- Godot 側は本文のかたまりごとに __chunk(番号) を呼んでから文を動かす。mes は今のかたまりの出力に足す。
+    local mes_text, mes_bytes, chunk_at = {}, 0, 0
+    function o.mes(text)
+        if chunk_at == 0 then return end
+        if type(text) == "number" then text = tostring(text) end
+        if type(text) ~= "string" or mes_bytes + #text > 65536 then return end
+        mes_bytes = mes_bytes + #text
+        local key = tostring(chunk_at)
+        mes_text[key] = (mes_text[key] or "") .. text
+    end
+    local function set_chunk(i) chunk_at = floor(number_of(i)) end
+
     -- まだ何もしない命令（段階2の後の小段・段階3以降で本物にする）。
     for _, name in ipairs({"pixeloption", "getpixel", "putpixel", "copypixel", "getpixeldata",
             "putpixeldata", "setanchor", "getaudio", "filter"}) do
         o[name] = noop
     end
 
-    local environment = setmetatable({obj = o, rand = o.rand, rand1 = o.rand1, mes = noop},
+    local environment = setmetatable({obj = o, rand = o.rand, rand1 = o.rand1, mes = o.mes, __chunk = set_chunk},
         {__index = library, __metatable = false})
     -- 頭書き（--track@ など）の既定値を、文の変数として入れる。
     for name, value in pairs(vars) do
@@ -983,12 +1065,18 @@ function run_script_control(id, values)
     end
     set_environment(chunk, 1, environment)
     over_limit = false
-    -- 命令数の上限。段階1の 100000 では、draw を 4096 回（記録の上限）呼ぶ文が収まらないので 300000 にした（#2673 2a）。
-    limit(function() over_limit = true; error(LIMIT_MESSAGE, 0) end, "", 300000)
+    -- 命令数の上限。30万命令ごとに合図を受け、ふだんは1回目（30万）で止める。draw を 4096 回（記録の上限）呼ぶ文が
+    -- 収まる量（#2673 2a）。multiobject を呼んだ文だけ 7回目（210万）まで許す（4096 個を回す分、#2673 2g）。
+    -- 止まらない文が毎コマ 200万命令まで走って重くならないよう、上げるのは multiobject を使う文だけにする。
+    hook_count, hook_allowed = 0, 1
+    limit(function()
+        hook_count = hook_count + 1
+        if hook_count >= hook_allowed then over_limit = true; error(LIMIT_MESSAGE, 0) end
+    end, "", 300000)
     local ok, reason = pcall(chunk)
     limit()
-    if not ok then return {problem = tostring(reason), logs = logs} end
-    local result = {problem = "", effects = effects, list = list, logs = logs, obj_changed = obj_changed,
+    if not ok then return {problem = tostring(reason), logs = logs, mes_text = mes_text, chunk_at = chunk_at} end
+    local result = {problem = "", mes_text = mes_text, chunk_at = chunk_at, effects = effects, list = list, logs = logs, obj_changed = obj_changed,
         effect_all = effect_all, option_draw_state = opts.draw_state and true or false, drew_frm = drew_frm}
     for _, name in ipairs({"ox", "oy", "oz", "rx", "ry", "rz", "zoom", "alpha", "cx", "cy", "cz", "sx", "sy"}) do
         local value = tonumber(o[name])
@@ -1349,14 +1437,11 @@ static func values_of(pose: Dictionary, age: float, length: float, seed: int, co
 	return values
 
 
-# 文を動かした結果（problem が空なら ox などの値を持つ）。Lua が使えないときは problem を返す。
-# 文の頭書きの既定値と、print の行（Godot のログへ出す）もここで扱う。
-static func run(source: String, values: Dictionary) -> Dictionary:
-	if source.to_utf8_buffer().size() > SOURCE_LIMIT:
-		return {"problem": "スクリプトの上限は64 KiBです。"}
+# Lua の仮想機械を用意し、文を命令に直す（同じ文は覚えておく）。使えない・文の書き方の誤りなら、その説明を返す（正常なら空）。
+static func _compile_problem(source: String) -> String:
 	if _vm == null:
 		if not ClassDB.class_exists("LuaAPI"):
-			return {"problem": "Luaを起動できません。"}
+			return "Luaを起動できません。"
 		_vm = ClassDB.instantiate("LuaAPI")
 		_vm.memory_limit = 8 * 1024 * 1024
 		_vm.bind_libraries(["base", "math", "string", "table", "debug", "os"])
@@ -1365,13 +1450,23 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 		var status = _vm.do_string(DRIVER)
 		if not _vm.function_exists("run_script_control"):
 			_vm = null
-			return {"problem": _problem(status)}
+			return _problem(status)
 	var id := hash(source)
 	if not _compiled.has(id):
 		var compiled = _vm.call_function("compile_script_control", [id, source])
 		_compiled[id] = compiled if compiled is String else _problem(compiled)
-	if not String(_compiled[id]).is_empty():
-		return {"problem": String(_compiled[id])}
+	return String(_compiled[id])
+
+
+# 文を動かした結果（problem が空なら ox などの値を持つ）。Lua が使えないときは problem を返す。
+# 文の頭書きの既定値と、print の行（Godot のログへ出す）もここで扱う。
+static func run(source: String, values: Dictionary) -> Dictionary:
+	if source.to_utf8_buffer().size() > SOURCE_LIMIT:
+		return {"problem": "スクリプトの上限は64 KiBです。"}
+	var failed := _compile_problem(source)
+	if not failed.is_empty():
+		return {"problem": failed}
+	var id := hash(source)
 	var given := values.duplicate()
 	var header := parse_header(source)
 	# 辞書の鍵は文字（String）にする。ドット書きの代入は StringName になり、Lua へ渡せない。
@@ -1389,6 +1484,87 @@ static func run(source: String, values: Dictionary) -> Dictionary:
 	if str(result.get("problem", "")).is_empty():
 		_finish_list(result)
 	return result
+
+
+# ---- テキストの物の本文の <?…?>（#2673 段階2g） ----
+# 本文の <?文?> を Lua の文として動かし、mes(文字) で足した文字に置き換える。
+# 1つの本文の全部のかたまりを、上から順に1回の実行で動かす（変数は共有）。誤りのかたまり以降は空にしてログを出す（止めない）。
+# 文は作品の作者が書く Lua なので、スクリプト制御と同じ囲い（環境の分離・命令数の上限・safe_pcall）で動かす。
+const TEXT_CHUNK_LIMIT := 64
+static var _text_logged := {}
+
+
+static func expand_text(body: String, values: Dictionary) -> String:
+	if not body.contains("<?") or body.to_utf8_buffer().size() > SOURCE_LIMIT:
+		return body
+	# 本文を「そのままの文字」と「かたまり（文）」に分ける。?> が無い <? は文字のまま。
+	var pieces: Array = []
+	var codes: Array[String] = []
+	var at := 0
+	while codes.size() < TEXT_CHUNK_LIMIT:
+		var open := body.find("<?", at)
+		if open < 0:
+			break
+		var close := body.find("?>", open + 2)
+		if close < 0:
+			break
+		pieces.append(body.substr(at, open - at))
+		codes.append(body.substr(open + 2, close - open - 2))
+		pieces.append(codes.size() - 1)
+		at = close + 2
+	pieces.append(body.substr(at))
+	if codes.is_empty():
+		return body
+	# 書き方の誤りのかたまりを見つけ、その手前までを動かす。
+	var good := 0
+	for code: String in codes:
+		if not _compile_problem(code).is_empty():
+			_log_text_problem(body, "かたまり%d の書き方に誤りがあります。" % (good + 1))
+			break
+		good += 1
+	var outputs := _run_chunks(codes.slice(0, good), values, body)
+	var text := ""
+	for piece: Variant in pieces:
+		if piece is int:
+			text += str(outputs.get(int(piece), ""))
+		else:
+			text += str(piece)
+	return text
+
+
+# 先頭から good 個のかたまりを1回で動かし、かたまり番号（0 から）→ 足した文字 の辞書を返す。
+static func _run_chunks(codes: Array, values: Dictionary, body: String) -> Dictionary:
+	var outputs := {}
+	if codes.is_empty():
+		return outputs
+	# まず「そのまま並べる」（かたまりの間で local も共有できる）。並べて書き方の誤りになるとき（return など）は do…end で囲む。
+	var source := ""
+	for i in codes.size():
+		source += "__chunk(%d)\n%s\n" % [i + 1, codes[i]]
+	if not _compile_problem(source).is_empty():
+		source = ""
+		for i in codes.size():
+			source += "__chunk(%d)\ndo\n%s\nend\n" % [i + 1, codes[i]]
+	var result := run(source, values)
+	var kept := codes.size()
+	if not str(result.get("problem", "")).is_empty():
+		# 誤りのかたまり（動かしていた番号）とそれ以降は空にする。
+		kept = maxi(int(result.get("chunk_at", 0)) - 1, 0)
+		_log_text_problem(body, str(result.problem))
+	var written: Variant = result.get("mes_text", {})
+	if written is Dictionary:
+		for i in kept:
+			outputs[i] = str(written.get(str(i + 1), ""))
+	return outputs
+
+
+# 同じ本文の誤りは1回だけログに出す（毎コマ呼ばれるため）。
+static func _log_text_problem(body: String, reason: String) -> void:
+	var key := hash(body)
+	if _text_logged.has(key) or _text_logged.size() > 256:
+		return
+	_text_logged[key] = true
+	push_warning("[スクリプト制御] 本文の <?…?>：" + reason)
 
 
 # print・debug_print の1行を Godot のログへ出す。@error は警告として出す。
