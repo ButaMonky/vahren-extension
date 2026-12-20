@@ -33,6 +33,7 @@ const DEFAULTS := {
 	"attack_mode": 100,           # btl_attackmode
 	"think": 1,                   # 方針の考え方（原作のモード 1・2・3）
 	"early_checks": 10,           # 見直しがこの回数までは前進（原作 manager+0x98 ≤ 10）
+	"original_late_clock": false, # 原作通常戦闘の終盤判定に10コマ単位の時計を使う。
 	"late_pct": 20,               # 残り時間がこの % を切ったら、五分のとき前進（原作 0.2 × btl_limit）
 	"skill_hold_frames": 75,      # 技の台詞の後に戦況の台詞を待つ長さ（原作 0x57C101）
 	"voice_ttl": 20000,           # 話した声を覚えておく回数（原作 0x57B380）
@@ -125,7 +126,7 @@ func step(sim, fps: float) -> Array:
 			if not sim.auto_teams[side]:
 				continue
 			_checks[side] = int(_checks.get(side, 0)) + 1
-			var mood: String = MOOD_OF_MODE.get(_recode(sim, side, _raw_mode(sim, side)), "hold")
+			var mood: String = MOOD_OF_MODE.get(_recode(sim, side, _raw_mode(sim, side), fps), "hold")
 			if mood != String(_mood.get(side, "")):
 				_mood[side] = mood
 				_reserve(sim, side, mood, fps)
@@ -187,11 +188,21 @@ func _raw_mode(sim, side: int) -> int:
 
 
 # 置き換え（原作 0x449500）：見直しが始めのうちは前進。五分（1・7）で残り時間が少なければ前進。
-func _recode(sim, side: int, mode: int) -> int:
+func _recode(sim, side: int, mode: int, fps := 25.0) -> int:
 	if mode != 0 and int(_checks.get(side, 0)) <= int(options.early_checks):
 		return 6
 	if mode == 1 or mode == 7:
 		var limit := float(sim.time_limit_ticks()) / maxf(1.0, float(sim.rate())) if sim.has_method("time_limit_ticks") else 0.0
+		var original: Variant = options.original_late_clock
+		if original is bool and original and limit > 0.0:
+			var clock: Variant = sim.get("native_tick")
+			if clock is int and clock >= 0:
+				# 残り秒の表示は切り上げ。原作の台詞判断だけは表示秒でなく10コマ単位の時計を見る。
+				var unit_per_second := maxf(1.0, fps) / 10.0
+				var full := roundi(limit * unit_per_second)
+				var elapsed := floori(float(clock) / float(sim.rate()) * unit_per_second + 1e-8)
+				var threshold := roundi(float(full) * float(options.late_pct) / 100.0)
+				return 6 if full - elapsed < threshold else mode
 		if limit > 0.0 and float(sim.remaining_seconds()) < limit * float(options.late_pct) / 100.0:
 			return 6
 	return mode
