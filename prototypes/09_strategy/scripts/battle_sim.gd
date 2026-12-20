@@ -4998,7 +4998,12 @@ func _classic_cutin_number(part: Dictionary) -> int:
 	if picture.is_empty() and not options.nopic:
 		return -1
 	options["picture"] = picture
-	var key := "%s|%s" % [String(part.get("cutin")), picture]
+	var use_type1_exit: bool = (options.type == 1 and not options.nopic
+		and int(options.get("phantom_visible", 0)) == 0
+		and is_same(part.get("vt_type1_hold_then_exit"), true))
+	if use_type1_exit:
+		options["vt_type1_hold_then_exit"] = true
+	var key := "%s|%s|%d" % [String(part.get("cutin")), picture, int(use_type1_exit)]
 	if not _classic_cutin_numbers.has(key):
 		_classic_cutin_numbers[key] = _classic_cutins.size()
 		_classic_cutins.append(options)
