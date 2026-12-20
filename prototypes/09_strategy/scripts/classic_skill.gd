@@ -452,10 +452,33 @@ static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary, sta
 	for key: String in order:
 		var pieces := split_ref(key)
 		var owner_skill: Dictionary = skill if pieces[0] == skill_id else skills.get(pieces[0], {})
-		parts.append(owner_skill.parts[pieces[1]])
+		parts.append(_imported_first_resize(key, owner_skill.parts[pieces[1]]))
 	var entry: Dictionary = parts[0]
 	return {"entry": 0, "parts": parts, "next": links, "check": float(entry.get("check", entry.get("range", 0.0))),
 		"range_min": _range_min(entry), "mp": float(entry.get("mp", 0.0)), "names": order}
+
+
+static func _imported_first_resize(ref: String, fields: Dictionary) -> Dictionary:
+	# #2248: this imported decorative ice starts shrinking at activity 3 in VT.
+	# EX's resize reads activity minus one. Keep all other parts and axes as-is.
+	if ref != "hk_sp_subier#sp_subier":
+		return fields
+	if not is_same(fields.get("vt_draw"), true) or fields.get("func") != "missile" or not is_same(fields.get("next_first"), true):
+		return fields
+	for key: String in ["speed","offset","offset_on","attack_us","range_adjust","follow","homing","homing2","vt_d360_hitbox","vt_chain"]:
+		if fields.has(key):
+			return fields
+	var expected := {"w": 256, "h": 256, "resize_w": -32, "resize_h": -32, "resize_interval": 3, "damage": -2, "time": 17}
+	for key: String in expected:
+		if fields.get(key) != expected[key]:
+			return fields
+	for key: String in fields:
+		if key.begins_with("resize") and key not in ["resize_w", "resize_h", "resize_interval"]:
+			return fields
+	var part := fields.duplicate()
+	part["resize_w_start"] = 2
+	part["resize_h_start"] = 2
+	return part
 
 
 # 部品1つを C++ の add_classic_part の辞書にする。attr は属性の名前 → 番号の表で直す（無い名前は属性なし）。
