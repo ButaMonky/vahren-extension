@@ -23,6 +23,13 @@ const VT_STR_CHOICES := [["attack", "攻撃"], ["magic", "魔力"], ["attack_mag
 # 威力の元の欄を出さない種類（ダメージを与えない技・原作式の技）。
 const VT_FIELDS_SKIP := ["ally_buff", "summon_wave", "passive", "classic"]
 
+# Row-major 3x5 digits at 2px per bit; no external texture or font needed.
+const SKILL_BADGE_DIGITS := [
+	0b111101101101111, 0b010110010010111, 0b111001111100111, 0b111001111001111,
+	0b101101111001001, 0b111100111001111, 0b111100111101111, 0b111001010010010,
+	0b111101111101111, 0b111101111001111,
+]
+
 signal edited
 
 var scenario: Dictionary
@@ -32,6 +39,7 @@ var _classic_preview_editor: Control
 var _effect_catalog: Dictionary
 var _effect_choices: Array[String]
 var _skills: ItemList
+var _skill_badges: Dictionary[int, ImageTexture] = {}
 var _duplicate_button: Button
 var _delete_button: Button
 var _preview_panel: VBoxContainer
@@ -1820,6 +1828,7 @@ func _ready() -> void:
 	_add_skill_menu(left)
 	_skills = ItemList.new()
 	_skills.name = "SkillList"
+	_skills.icon_mode = ItemList.ICON_MODE_LEFT
 	_skills.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_skills.item_selected.connect(func(i: int): _show_skill(String(_skills.get_item_metadata(i))))
 	left.add_child(_skills)
@@ -1951,7 +1960,7 @@ func _reload() -> void:
 	_show_skill(_active)
 
 
-# 末尾が見切れても区別できるよう、同名の行だけ先頭に短い通し番号を出す。
+# Keep natural labels for ItemList type-ahead and mark only duplicate rows.
 func _refresh_skill_labels(skills: Dictionary, previous: Variant = null, current: Variant = null) -> void:
 	var rows_by_name := {}
 	for row in _skills.item_count:
@@ -1967,8 +1976,24 @@ func _refresh_skill_labels(skills: Dictionary, previous: Variant = null, current
 		var duplicate := rows.size() > 1
 		for rank in rows.size():
 			var row: int = rows[rank]
-			_skills.set_item_text(row, "[%d] %s" % [rank + 1, label] if duplicate else label)
+			_skills.set_item_text(row, label)
+			_skills.set_item_icon(row, _skill_badge(rank + 1) if duplicate else null)
 			_skills.set_item_tooltip(row, _skills.get_item_metadata(row) if duplicate else "")
+
+
+func _skill_badge(rank: int) -> ImageTexture:
+	if not _skill_badges.has(rank):
+		var digits := str(rank)
+		var badge := Image.create_empty(digits.length() * 8 + 4, 14, false, Image.FORMAT_RGBA8)
+		badge.fill(Color("#34465a"))
+		for i in digits.length():
+			var mask: int = SKILL_BADGE_DIGITS[int(digits[i])]
+			for y in 5:
+				for x in 3:
+					if mask & (1 << (14 - y * 3 - x)):
+						badge.fill_rect(Rect2i(3 + i * 8 + x * 2, 2 + y * 2, 2, 2), Color.WHITE)
+		_skill_badges[rank] = ImageTexture.create_from_image(badge)
+	return _skill_badges[rank]
 
 
 # 放物線は着弾時に一度だけ範囲判定を行う。

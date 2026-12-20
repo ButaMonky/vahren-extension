@@ -9,7 +9,7 @@ const PERSON := "escort"
 const OTHER_PERSON := "pilot"
 const OLD_SKILL := "gate_strike_" + "very_long_shared_skill_id_tail_2"
 const NEW_SKILL := "gate_strike_" + "very_long_shared_skill_id_tail_1"
-const LONG_NAME := "Twin strike with a deliberately long shared name for the narrow skill list"
+const LONG_NAME := "Twin strike 非常に長い日本語技名非常に長い日本語技名非常に長い日本語技名非常に長い日本語技名非常に長い日本語技名非常に長い日本語技名"
 
 var _passed := 0
 var _failed := 0
@@ -82,11 +82,12 @@ func _visit(map: Control) -> void:
 	var skill_list := skills.find_child("SkillList", true, false) as ItemList
 	var first := skill_list.get_item_text(0)
 	var second := skill_list.get_item_text(1)
-	_check(first == "[1] " + LONG_NAME and second == "[2] " + LONG_NAME,
+	_check(first == LONG_NAME and second == LONG_NAME and _badges_are_distinct(skill_list),
 		"同名の技だけ名前の前に短い区別がある")
 	_check(skill_list.get_item_tooltip(0) == NEW_SKILL and skill_list.get_item_tooltip(1) == OLD_SKILL,
 		"同じ接頭記号を持つ長い技IDも省略せず案内する")
-	_check(skill_list.get_item_text(2) == "Unique strike" and skill_list.get_item_tooltip(2).is_empty(),
+	_check(skill_list.get_item_text(2) == "Unique strike" and skill_list.get_item_tooltip(2).is_empty()
+		and skill_list.get_item_icon(2) == null,
 		"固有名の表示と案内は従来のまま")
 	_check(skill_list.get_item_metadata(0) == NEW_SKILL and skill_list.get_item_metadata(1) == OLD_SKILL
 		and skill_list.get_item_metadata(2) == "unique_skill" and skill_list.is_selected(1),
@@ -95,14 +96,32 @@ func _visit(map: Control) -> void:
 		var font := skill_list.get_theme_font("font")
 		var font_size := skill_list.get_theme_font_size("font_size")
 		var first_width := font.get_string_size(first, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-		var prefix_width := font.get_string_size("[1] ", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-		_check(root.size.x <= 1366 and prefix_width < skill_list.size.x and first_width > skill_list.size.x,
+		var badge: Texture2D = skill_list.get_item_icon(0)
+		var prefix_width := badge.get_width() if badge != null else 0
+		_check(root.size.x <= 1366 and prefix_width > 0 and prefix_width < skill_list.size.x and first_width > skill_list.size.x,
 			"狭幅では末尾が見切れる長名でも、左の番号が幅内に残る")
+	var first_badge := skill_list.get_item_icon(0)
+	var second_badge := skill_list.get_item_icon(1)
 	skills._reload()
 	await process_frame
 	await process_frame
-	_check(first == skill_list.get_item_text(0) and second == skill_list.get_item_text(1) and skill_list.is_selected(1),
+	_check(first == skill_list.get_item_text(0) and second == skill_list.get_item_text(1)
+		and skill_list.get_item_icon(0) == first_badge and skill_list.get_item_icon(1) == second_badge
+		and skill_list.is_selected(1),
 		"同じ一覧を組み直しても番号と選択が揺れない")
+	if DisplayServer.get_name() != "headless":
+		skill_list.select(2)
+		skill_list.grab_focus()
+		await process_frame
+		for down in [true, false]:
+			var key := InputEventKey.new()
+			key.keycode = KEY_T
+			key.physical_keycode = KEY_T
+			key.unicode = "t".unicode_at(0) if down else 0
+			key.pressed = down
+			skills.push_input(key, true)
+		await process_frame
+		_check(skill_list.is_selected(0) and skills._active == NEW_SKILL, "T key uses native name search and selects the first matching ID")
 	var viewport_click := DisplayServer.get_name() != "headless" and OS.get_environment("VAHREN_SKILL_NARROW") != "1"
 	if viewport_click:
 		var point := Vector2(skills.position) + skill_list.get_global_rect().position 			+ Vector2(14, skill_list.get_item_rect(0).get_center().y)
@@ -124,10 +143,12 @@ func _visit(map: Control) -> void:
 	rename.text_changed.emit(rename.text)
 	_check(skill_list.get_item_text(0) == "Renamed strike" and skill_list.get_item_text(1) == LONG_NAME
 		and skill_list.get_item_tooltip(0).is_empty() and skill_list.get_item_tooltip(1).is_empty()
+		and skill_list.get_item_icon(0) == null and skill_list.get_item_icon(1) == null
 		and skill_list.is_selected(0), "改名で同名が解消されたら両方の番号と案内を外す")
 	rename.text = LONG_NAME
 	rename.text_changed.emit(rename.text)
-	_check(skill_list.get_item_text(0) == "[1] " + LONG_NAME and skill_list.get_item_text(1) == "[2] " + LONG_NAME
+	_check(skill_list.get_item_text(0) == LONG_NAME and skill_list.get_item_text(1) == LONG_NAME
+		and skill_list.get_item_icon(0) == first_badge and skill_list.get_item_icon(1) == second_badge
 		and skill_list.get_item_tooltip(0) == NEW_SKILL and skill_list.get_item_tooltip(1) == OLD_SKILL
 		and skill_list.is_selected(0), "改名で同名に戻ると両方を付け直し、同じ技を選んだまま")
 	_check(_press(skills, "選んだ人材に割り当てる") and map.doc.data.persons[1].battle_skill == NEW_SKILL
@@ -143,6 +164,10 @@ func _visit(map: Control) -> void:
 	_press(people, "元に戻す")
 	_check(int(map.doc.data.persons[1].troops) == saved and map.doc.data.persons[1].battle_skill == NEW_SKILL
 		and int(troops.value) == saved, "元に戻すで兵数だけ戻り、割り当てた技は残る")
+	var redo := people.find_child("StrategyPersonRedo", true, false) as Button
+	redo.pressed.emit()
+	_check(int(map.doc.data.persons[1].troops) == changed and map.doc.data.persons[1].battle_skill == NEW_SKILL
+		and int(troops.value) == changed, "Redo restores the troop edit without replacing the assigned skill ID")
 	if not _check(_press(people, "人材を追加") and handoff.disabled, "未保存の新規人材から技の画面へ移さない"):
 		return
 	var name_field := people.find_child("StrategyPersonName", true, false) as LineEdit
@@ -167,6 +192,13 @@ func _visit(map: Control) -> void:
 		await process_frame
 		await process_frame
 		_check(people.visible and people._draft.id == new_id, "新しく作った人材に戻れる")
+
+
+func _badges_are_distinct(list: ItemList) -> bool:
+	var first := list.get_item_icon(0)
+	var second := list.get_item_icon(1)
+	return list.icon_mode == ItemList.ICON_MODE_LEFT and first != null and second != null \
+		and first.get_image().get_data() != second.get_image().get_data()
 
 
 func _skills(map: Node) -> AcceptDialog:
