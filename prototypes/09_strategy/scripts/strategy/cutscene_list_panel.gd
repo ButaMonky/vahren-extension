@@ -358,6 +358,9 @@ func _draw_marker(font: Font, row: int, index: int, y: int) -> void:
 	# 狭い一覧でも名前より先に時刻と種別を残す。
 	while font_size > 10 and font.get_string_size(prefix.strip_edges(), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > width:
 		font_size -= 1
+	# スクロールバーで最小幅がさらに狭くなる場合だけ、時刻と種別のすき間を省く。
+	if _scroll.visible and font.get_string_size(prefix.strip_edges(), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > width:
+		prefix = stamp + kind + "  "
 	draw_string(font, Vector2(6, y + 18), prefix + str(marker.name), HORIZONTAL_ALIGNMENT_LEFT, width, font_size)
 
 

@@ -24,6 +24,11 @@ func _run()->void:
 	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	board.edit_shot({"duration":5.0,"markers":[{"id":"markpass","time":1.0,"name":"とても長い共通の名前が右端まで続く扉への到達地点"},{"id":"markstop","time":1.0,"name":"とても長い共通の名前が右端まで続く扉への到達地点","kind":"stop"}],
 		"tracks":[{"id":"c","kind":"text","start":0.0,"end":5.0,"properties":{"text":"台詞"}}]})
+	var stress := "--scroll-stress" in OS.get_cmdline_user_args()
+	var expected_count := 40 if stress else 2
+	for n in (38 if stress else 0):
+		board.shot.markers.append({"id":"extra_%d" % n,"time":1.5 + float(n) / 20.0,"name":"あとに並ぶマーク","kind":"stop"})
+	board.edit_shot(board.shot.duplicate(true))
 	var menu: PopupMenu=(board.find_child("StoryPanelView",true,false) as MenuButton).get_popup()
 	for i in menu.item_count:
 		if menu.get_item_text(i)=="マークリスト":
@@ -31,11 +36,11 @@ func _run()->void:
 			break
 	await _settle()
 	var marks: Control=board._mark_panel
-	if not marks.is_visible_in_tree() or marks.rows.size()!=2:
+	if not marks.is_visible_in_tree() or marks.rows.size()!=expected_count:
 		print("MARK_KIND_HOLD rows=",marks.rows," visible=",marks.is_visible_in_tree())
 		quit(3)
 		return
-	marks.size.x = 124.0
+	marks.size = Vector2(124.0, 180.0 if stress else 1027.0)
 	board._marker_index=-1
 	marks._hover=-1
 	marks.queue_redraw()
@@ -56,10 +61,10 @@ func _run()->void:
 			var v: Variant = marks.get(n)
 			if v is String or v is bool or v is int:
 				a11y_properties[n] = v
-	var old_labels_ok: bool = old_rows.size() == 2 and "［通過］" in String(old_rows[0].caption) and "［止まる・クリック待ち］" in String(old_rows[1].caption)
-	var old_tooltips_ok: bool = old_rows.size() == 2 and "通り過ぎます" in String(old_rows[0].tooltip) and "クリックを待ちます" in String(old_rows[1].tooltip)
+	var old_labels_ok: bool = old_rows.size() == expected_count and "［通過］" in String(old_rows[0].caption) and "［止まる・クリック待ち］" in String(old_rows[1].caption)
+	var old_tooltips_ok: bool = old_rows.size() == expected_count and "通り過ぎます" in String(old_rows[0].tooltip) and "クリックを待ちます" in String(old_rows[1].tooltip)
 	var tooltips_ok: bool = tip_plus == "現在のフレームをマーク" and tip_first.is_empty() and tip_second.is_empty() and old_tooltips_ok
-	print("MARK_KIND_ACCESS ", JSON.stringify({"plus":tip_plus,"row_tips":[tip_first,tip_second],"old":old_rows,"focus_mode":marks.focus_mode,"focus":marks.has_focus(),"properties":a11y_properties,"pointer_filter":marks.mouse_filter,"tooltips_ok":tooltips_ok,"old_labels_ok":old_labels_ok}))
+	print("MARK_KIND_ACCESS ", JSON.stringify({"plus":tip_plus,"row_tips":[tip_first,tip_second],"old":old_rows.slice(0, 2),"focus_mode":marks.focus_mode,"focus":marks.has_focus(),"properties":a11y_properties,"pointer_filter":marks.mouse_filter,"tooltips_ok":tooltips_ok,"old_labels_ok":old_labels_ok}))
 	var tr:=root.get_stretch_transform()*marks.get_global_transform_with_canvas()
 	var ra:=Rect2i(Vector2i(tr*Vector2(3,marks.HEAD+2)),Vector2i(roundi(marks.size.x)-16,marks.LIST_ROW-4))
 	var rb:=Rect2i(ra.position+Vector2i(0,marks.LIST_ROW),ra.size)
@@ -91,17 +96,21 @@ func _run()->void:
 	var line_width: float = marks._width() - 10
 	var start_pixels := Vector2i(tr * Vector2(6, marks.HEAD + 2))
 	var row_bottom := roundi((tr * Vector2(6, marks.HEAD + marks.LIST_ROW - 2)).y)
-	var all_fit := true
+	var all_fit: bool = marks._scroll.visible == stress and is_equal_approx(line_width, 106.0 if stress else 114.0)
 	var suffix_does_not_overwrite_prefix := false
 	var pixel_proof: Array = []
 	for tag_number in 2:
 		var tag: String = ["［通過］", "［クリック待ち］"][tag_number]
 		var prefix := "00:01.00  " + tag
+		var spacer := "  "
+		if font.get_string_size(prefix, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x > line_width:
+			spacer = ""
+			prefix = "00:01.00" + tag
 		var fs := 13
 		while fs > 10 and font.get_string_size(prefix, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > line_width:
 			fs -= 1
 		var full := font.get_string_size(prefix, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var before := font.get_string_size("00:01.00  ", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var before := font.get_string_size("00:01.00" + spacer, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var penultimate := font.get_string_size(prefix.left(-1), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var timestamp_roi := Rect2i(start_pixels,Vector2i(roundi(before * tr.x.x), row_bottom - start_pixels.y))
 		var tag_roi := Rect2i(Vector2i(start_pixels.x + roundi(before * tr.x.x), start_pixels.y),Vector2i(roundi((full - before) * tr.x.x), row_bottom - start_pixels.y))
@@ -113,6 +122,22 @@ func _run()->void:
 		if tag_number != int(originally_stop):
 			var prefix_region := Rect2i(start_pixels,Vector2i(floori(full * tr.x.x),row_bottom-start_pixels.y))
 			suffix_does_not_overwrite_prefix = layer.get_region(prefix_region).get_data() == prefix_only.get_region(prefix_region).get_data()
+			var overlay := Control.new()
+			marks.add_child(overlay)
+			overlay.position = Vector2(0, marks.HEAD)
+			overlay.size = Vector2(marks._width(), marks.LIST_ROW)
+			var ref_font_size := fs
+			var ref_text := prefix
+			overlay.draw.connect(func() -> void:
+				overlay.draw_rect(Rect2(Vector2.ZERO, overlay.size), Color("202020"))
+				overlay.draw_string(font, Vector2(6,18), ref_text, HORIZONTAL_ALIGNMENT_LEFT, line_width, ref_font_size))
+			overlay.queue_redraw()
+			await RenderingServer.frame_post_draw
+			var expected := root.get_texture().get_image().get_region(prefix_region).get_data()
+			var rect_matches: bool = expected == prefix_only.get_region(prefix_region).get_data()
+			overlay.free()
+			print("MARK_KIND_SCROLL ",JSON.stringify({"render_matches_expected":rect_matches,"width":line_width,"scroll":marks._scroll.visible,"rows":marks.rows.size()}))
+			all_fit = all_fit and rect_matches
 		var fits: bool = full <= line_width and ts > 0 and ink > 0 and closing > 0
 		pixel_proof.append({"prefix":prefix,"font":fs,"glyph_width":full,"available":line_width,"timestamp":ts,"tag":ink,"closing_bracket":closing,"fits":fits})
 		all_fit = all_fit and fits
@@ -164,7 +189,7 @@ func _run()->void:
 	var resumes: bool = board.time > 1.0 and not board._preview_clock.waiting
 	board.pause()
 	var pass_only := prior.duplicate(true)
-	pass_only.markers.pop_back()
+	pass_only.markers = [prior.markers[0]]
 	board.edit_shot(pass_only)
 	board.seek(0.0)
 	board._toggle()
