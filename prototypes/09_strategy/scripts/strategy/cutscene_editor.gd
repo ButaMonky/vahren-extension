@@ -3460,7 +3460,7 @@ func _watch_figure_x_embedded_drag(owner: Control) -> void:
 	if window == null or not window.gui_embed_subwindows:
 		return
 	_pointer_embed_window = window
-	_pointer_embed_exit = _finish_figure_x_embedded_drag.bind(owner, window, _pointer_gesture)
+	_pointer_embed_exit = _finish_figure_x_embedded_drag.bind(owner.get_instance_id(), window.get_instance_id(), _pointer_gesture)
 	window.focus_exited.connect(_pointer_embed_exit, CONNECT_DEFERRED)
 
 
@@ -3471,8 +3471,12 @@ func _unwatch_figure_x_embedded_drag() -> void:
 	_pointer_embed_exit = Callable()
 
 
-func _finish_figure_x_embedded_drag(owner: PropertySlider, window: Window, gesture: int) -> void:
-	if not is_instance_valid(owner) or not is_instance_valid(window) or _pointer_owner != owner \
+func _finish_figure_x_embedded_drag(owner_id: int, window_id: int, gesture: int) -> void:
+	if not is_instance_id_valid(owner_id) or not is_instance_id_valid(window_id):
+		return
+	var owner := instance_from_id(owner_id) as PropertySlider
+	var window := instance_from_id(window_id) as Window
+	if owner == null or window == null or _pointer_owner != owner \
 			or _pointer_gesture != gesture or owner.get_window() != window:
 		return
 	var next := Window.get_focused_window()

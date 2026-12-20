@@ -1,4 +1,70 @@
 extends "res://tests/editor_cutscene_property_panel.gd"
+func _watch_count() -> int:
+	var count:=0
+	for entry in root.focus_exited.get_connections():
+		var callable: Callable = entry.callable
+		if callable.get_method() == &"_finish_figure_x_embedded_drag":
+			count += 1
+	return count
+
+func _watcher_cases(popup: AcceptDialog) -> Dictionary:
+	await process_frame
+	await process_frame
+	var stock: Dictionary = _work.shot.duplicate(true)
+	_work.edit_shot(stock)
+	_work.select_track(0)
+	_work.seek(1.25)
+	await process_frame
+	await process_frame
+	var x := _field("x")
+	var y := _field("y")
+	var xb: Control=x.get("bar")
+	var at := xb.get_global_transform_with_canvas()*Vector2(25,10)
+	var e := InputEventMouseButton.new()
+	e.button_index=MOUSE_BUTTON_LEFT
+	e.pressed=true
+	e.position=at
+	e.global_position=at
+	root.push_input(e,true)
+	var before_other := _watch_count()
+	_work._pointer_edit_input(e,y)
+	var after_other := _watch_count()
+	var y_is_owner: bool = _work._pointer_owner == y
+	_work._finish_current_gesture()
+	_mouse(at,false,false,false,false)
+	await process_frame
+	_work.edit_shot(stock.duplicate(true))
+	_work.select_track(0)
+	_work.seek(1.25)
+	await process_frame
+	await process_frame
+	x=_field("x")
+	xb=x.get("bar")
+	at=xb.get_global_transform_with_canvas()*Vector2(25,10)
+	var events: Array[int]=[]
+	root.focus_exited.connect(func(): events.append(_watch_count()))
+	_mouse(at,true,false,false,false)
+	_slider_motion(at+Vector2(18,0))
+	var before_free := _watch_count()
+	var hist: int = _history()
+	popup.popup_centered(Vector2i(310,150))
+	var owned_focus := popup.has_focus()
+	x.free()
+	var after_free := _watch_count()
+	await process_frame
+	await process_frame
+	var hist_delta := _history()-hist
+	popup.hide()
+	await process_frame
+	await process_frame
+	popup.popup_centered(Vector2i(310,150))
+	await process_frame
+	await process_frame
+	popup.hide()
+	await process_frame
+	return {"start":[before_other,after_other,y_is_owner],"free":[before_free,after_free,_watch_count(),hist_delta,owned_focus],"focus":events}
+
+
 func _run() -> void:
 	root.mode=Window.MODE_WINDOWED
 	root.gui_embed_subwindows=true
@@ -125,7 +191,11 @@ func _run() -> void:
 	peer.grab_focus()
 	_work._finish_pointer_edit(last_gesture)
 	if _work.has_method("_finish_figure_x_embedded_drag"):
-		_work.call("_finish_figure_x_embedded_drag",_field("y"),root,new_gesture)
+		var other := _field("y")
+		var bound: Array = _work._pointer_embed_exit.get_bound_arguments()
+		var owner_arg: Variant = other.get_instance_id() if not bound.is_empty() and bound[0] is int else other
+		var window_arg: Variant = root.get_instance_id() if owner_arg is int else root
+		_work.call("_finish_figure_x_embedded_drag",owner_arg,window_arg,new_gesture)
 	await process_frame
 	print("1625_NEW_AFTER ",_work._pointer_gesture," held=",x_field.get("held")," owner=",_work._pointer_owner==x_field," focus=",root.gui_get_focus_owner()==peer)
 	var new_survived: bool = x_field.get("held") and _work._pointer_owner==x_field and new_gesture!=last_gesture
@@ -169,6 +239,9 @@ func _run() -> void:
 	if not direct_ok or not y_ok: fails += 1
 	print("1625_NEGATIVES ",JSON.stringify({"new_gesture":new_survived,"zero_stopped":zero_stopped,"zero_history":zero_edit,"direct_esc":direct_ok,"other_axis":y_ok}))
 
+	var watch := await _watcher_cases(popup)
+	print("1625_WATCHER ",JSON.stringify(watch))
+	if watch.start != [1,0,true] or watch.free != [1,0,0,1,true] or watch.focus != [1,0]: fails += 1
 	popup.queue_free()
 	_work.queue_free()
 	await process_frame
