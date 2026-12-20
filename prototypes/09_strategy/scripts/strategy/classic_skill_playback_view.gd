@@ -20,6 +20,7 @@ var play_button: Button
 var seek: HSlider
 var info: Label
 var _playback: RefCounted
+var preview_caster_chip_path := ""
 var _clock := 0.0
 var _texture_add: Control
 var _bright: Control   # 加算で描く子（bright の弾と光）
@@ -168,6 +169,14 @@ func show_frame(index: int) -> void:
 		_texture_add.queue_redraw()
 
 
+func set_preview_caster_chip(path: String) -> void:
+	preview_caster_chip_path = path
+	queue_redraw()
+	if _bright != null:
+		_bright.queue_redraw()
+	if _texture_add != null:
+		_texture_add.queue_redraw()
+
 func current() -> RefCounted:
 	return _playback
 
@@ -230,7 +239,7 @@ func draw_shots(canvas: CanvasItem, bright: bool, ground := false, texture_add :
 		var drop_degree := looks[i * 4 + 3] if has_look else 0.0
 		var foot: Vector2 = offset + Vector2(shots[k + 1], shots[k + 2]) * scale_px
 		var center := foot + Looks.lift(z, movetype, drop_degree) * px
-		var tex := Looks.texture(look.image)
+		var tex := Looks.texture(preview_caster_chip_path if look.caster_image else look.image)
 		if ground and not bright and z > 4.0 and not look.ground:
 			canvas.draw_circle(foot, maxf(2.0, maxf(shots[k + 5], shots[k + 6]) * 0.35 * px), Color(0, 0, 0, 0.3 * alpha))
 		var half := Vector2(maxf(2.0, shots[k + 5] * px), maxf(2.0, shots[k + 6] * px)) * 0.5
