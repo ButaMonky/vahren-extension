@@ -58,7 +58,7 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 			camera = heading.camera
 		if heading.get("upper") is bool:
 			upper = heading.upper
-	context.options = {"enable_camera": camera, "clipping_upper_object": upper}
+	context.options = {"enable_camera": camera, "clipping_upper_object": upper, "text_object": kind == "text"}
 	# obj.w・obj.h：物の元の画像の大きさ（測る道具 cutscene_script_assets.gd。測れない種類は 0 のまま）。
 	var measured := ScriptAssets.object_size(kind, track, pose)
 	if measured != Vector2.ZERO:

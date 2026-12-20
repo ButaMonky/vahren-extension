@@ -324,7 +324,7 @@ Godot の 2D の `draw_polygon`（頂点・色・UV を渡して三角形で塗�
 6. 同じ画像を2つの物で読んでも、共有の記憶の数は1。`present()` で 0。
 
 ### 2f 文字
-触るファイル：`cutscene_script_assets.gd`（文字の測り方）、`cutscene_script_render.gd`、`cutscene_script_control.gd`、`cutscene_canvas.gd`（文字の描き方を Callable で渡す範囲）、試験 `tests/cutscene_script_s2_text.gd`。
+触るファイル：`cutscene_script_assets.gd`（文字の測り方）、`cutscene_script_render.gd`、`cutscene_script_control.gd`、`cutscene_canvas.gd`（文字の描き方を Callable で渡す範囲）、`cutscene_object_motion_effects.gd`（テキストの物の印を渡す、2026-12-21 追記）、試験 `tests/cutscene_script_s2_text.gd`。
 作ること：4.3。
 合格の試験：
 1. （画面なし）`getfont()` の既定（名前 ""）、`setfont("",40,3,0xff0000,0x000000)` の後は同じ値が返る。次の文では既定に戻る。

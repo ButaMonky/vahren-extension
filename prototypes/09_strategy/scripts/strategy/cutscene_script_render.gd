@@ -286,7 +286,8 @@ static func buffer_spec(plan: Dictionary, basis: Transform2D, surface: Vector2, 
 					piece.color = Color(fill.r, fill.g, fill.b, fill.a * alpha)
 			piece.points = points
 			built.append(piece)
-		spec.passes.append({"id": int(source_pass.id), "size": size, "color": source_pass.color, "pieces": built})
+		spec.passes.append({"id": int(source_pass.id), "size": size, "color": source_pass.color, "pieces": built,
+			"text": source_pass.get("text", [])})
 	return spec
 
 
@@ -359,6 +360,20 @@ static func _plan_load(state: Dictionary, entry: Dictionary) -> void:
 		state.refs[int(entry.get("img", 0))] = ref
 		if not bool(entry.get("silent", false)):
 			state.object_image = int(entry.get("img", 0))
+		return
+	if loaded == "text":
+		# 文字は専用の描く回に描く（絵を作る子画面の中で文字を描く）。大きさは Lua が測った値（args から同じ式で出せる）。
+		var args: Array = entry.get("args", [])
+		var laid := Assets.text_layout(args)
+		var text_size := Vector2(int(laid.w), int(laid.h))
+		if text_size.x >= 1.0 and text_size.y >= 1.0:
+			var made: Variant = _open_pass(state, text_size, {"kind": "none"})
+			if made != null:
+				made.text = args
+				made.closed = true
+				ref = {"kind": "pass", "pass": made.id, "size": text_size, "region": Rect2(), "src": text_size}
+		state.refs[int(entry.get("img", 0))] = ref
+		state.object_image = int(entry.get("img", 0))
 		return
 	if str(entry.get("kind")) == "tempbuffer":
 		var tmp: Variant = _buffer_of(state, "tmp")
@@ -493,7 +508,8 @@ static func _reachable(passes: Array, roots: Array) -> Array:
 	var result := []
 	for built: Dictionary in passes:
 		if needed.has(built.id):
-			result.append({"id": built.id, "size": built.size, "color": built.color, "items": built.items})
+			result.append({"id": built.id, "size": built.size, "color": built.color, "items": built.items,
+				"text": built.get("text", [])})
 	return result
 
 
@@ -837,6 +853,13 @@ class BufferPass extends SubViewport:
 			back.size = Vector2(size)
 			back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			add_child(back)
+		# 文字の回：文字の描き方は cutscene_script_assets.gd の text_layout が決める（測るのと同じ結果）。
+		if not (built.get("text", []) as Array).is_empty():
+			var painter := TextPainter.new()
+			painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			painter.size = Vector2(size)
+			painter.laid = Assets.text_layout(built.text)
+			add_child(painter)
 		var layer: BufferLayer = null
 		var last_key := ""
 		for piece: Dictionary in built.pieces:
@@ -898,6 +921,33 @@ class BufferPass extends SubViewport:
 		_spec = {}
 		_used = {}
 		_input = null
+
+
+# 文字を描く部品（段階2f）。text_layout の結果どおりに、装飾（影・縁取り）の下絵を先に描いてから文字を重ねる。
+class TextPainter extends Control:
+	var laid: Dictionary = {}
+
+	func _draw() -> void:
+		var deco := int(laid.get("deco", 0))
+		var thickness := int(laid.get("thickness", 0))
+		var shadow := int(laid.get("shadow", 0))
+		for line: Dictionary in laid.get("lines", []):
+			var base_y := float(line.base)
+			for run: Dictionary in line.runs:
+				var at := Vector2(float(line.x) + float(run.x), base_y)
+				var font: Font = run.font
+				var edge: Color = run.edge
+				if shadow > 0:
+					var shade := edge
+					if deco == 2:
+						shade.a *= 0.5
+					draw_string(font, at + Vector2(shadow, shadow), run.text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(run.size), shade)
+				if deco == 6:
+					for corner: Vector2 in [Vector2(-1, -1), Vector2(-1, 1), Vector2(1, -1), Vector2(1, 1)]:
+						draw_string(font, at + corner, run.text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(run.size), edge)
+				if thickness > 0:
+					draw_string_outline(font, at, run.text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(run.size), thickness, edge)
+				draw_string(font, at, run.text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(run.size), run.ink)
 
 
 # 1つのまとまり（同じ絵・サンプラー・合成モード）の四角を描く。
