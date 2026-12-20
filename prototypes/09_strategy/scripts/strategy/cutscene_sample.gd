@@ -1317,7 +1317,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			AudioEffects.apply(track, pose, key_time, _key_horizon(track), audio_bands.get(track.id, []))
 		if kind in STANDARD_DRAW_KINDS:
 			# 物に付けた動きの効果（振動・〜して登場など）は、物の値を変えてから標準描画に渡す。
-			Moves.apply(kind, track, pose, key_time, _key_horizon(track), bands.get(track.id, []))
+			Moves.apply(kind, track, pose, key_time, _key_horizon(track), bands.get(track.id, []), shot)
 		if kind == "portrait":
 			var face: Variant = _dialogue_pose_expression(shot, track, expressions)
 			if face != null:
@@ -2203,7 +2203,7 @@ static func _attach_trails(shot: Dictionary, track: Dictionary, at: float, frame
 		var fade := float(options.opacity) * float(count - index + 1) / float(count)
 		var local := when - key_origin(source)
 		var pose := _track_pose(source, local)
-		Moves.apply(track.kind, source, pose, local, _key_horizon(source))
+		Moves.apply(track.kind, source, pose, local, _key_horizon(source), [], shot)
 		# 残像も同じ時刻の標準描画で描く（グループ制御は今まで通り残像には掛けない）。
 		var extra := standard_extra(track.kind, pose)
 		if extra != Transform2D.IDENTITY:
@@ -2254,7 +2254,7 @@ static func _attach_motion_blur(shot: Dictionary, track: Dictionary, at: float, 
 			continue
 		var local := when - key_origin(source)
 		var pose := _track_pose(source, local)
-		Moves.apply(track.kind, source, pose, local, _key_horizon(source), bands)
+		Moves.apply(track.kind, source, pose, local, _key_horizon(source), bands, shot)
 		var extra := standard_extra(track.kind, pose)
 		if extra != Transform2D.IDENTITY:
 			pose.draw_transform = extra

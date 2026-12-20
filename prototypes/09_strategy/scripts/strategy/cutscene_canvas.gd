@@ -85,6 +85,9 @@ var _grayscale_buffer: BackBufferCopy
 # 下の絵（スクリプト制御の load("framebuffer")、#2673 2h）：読む物の番号 → 下の段だけを描いた子画面。1コマ 4 個まで。
 var _below := {}
 var _below_dirty := {}
+# ほかの段の物の絵（load("layer")・load("before")、#2673 2i）：「段|効果の後か」→ その段の物 1 つだけを描いた子画面。
+var _layer_pictures := {}
+var _layer_dirty := {}
 const FRAME_READER_LIMIT := 4
 var _grayscale_rect: ColorRect
 var _grayscale_material: ShaderMaterial
@@ -226,6 +229,7 @@ func present(document: Dictionary) -> void:
 	ScriptAssets.clear()
 	_drop_frame_buffer()
 	_drop_below_pictures()
+	_drop_layer_pictures()
 	shot = Cuts.upgrade_layer_order(document)
 	_frame_timings.clear()
 	_textures.clear()
@@ -527,6 +531,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 	var gpu_changed := _sync_gpu_bands([] if has_glow else _pose.gpu_particles)
 	_composition_count = frame.count
 	var below_changed := _sync_below_pictures(frame, resolution, force, has_glow)
+	below_changed = _sync_layer_pictures(frame, resolution, force, has_glow) or below_changed
 	if _particle_texture == null and not _pose.particles.is_empty():
 		_particle_texture = _make_particle_texture()
 	var had_glow := _glow_scene != null
@@ -1680,6 +1685,7 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 	var items := ObjectFilterChain.effects(frame)
 	var below_id: Variant = frame.get("id")
 	items = _with_below(items, _below.get(below_id))
+	items = _with_layers(items)
 	var chain = entry.get("filters")
 	if items.is_empty():
 		if chain == null:
@@ -1731,11 +1737,14 @@ func _frame_readers(pose: Dictionary) -> Array:
 		if key.is_empty() or not list is Array or int(item.slot) >= list.size():
 			continue
 		var owner: Variant = list[item.slot]
-		if owner is Dictionary and owner.get("pose") is Dictionary \
-				and ScriptRender.reads_frame(owner.pose.get("object_effects")):
-			found.append({"id": item.id, "index": index})
-			if found.size() >= FRAME_READER_LIMIT:
-				break
+		if owner is Dictionary and owner.get("pose") is Dictionary:
+			var effects: Variant = owner.pose.get("object_effects")
+			var frame_read := ScriptRender.reads_frame(effects)
+			var layer_reads := ScriptRender.layer_reads(effects)
+			if frame_read or not layer_reads.is_empty():
+				found.append({"id": item.id, "index": index, "frame": frame_read, "layers": layer_reads})
+				if found.size() >= FRAME_READER_LIMIT:
+					break
 	return found
 
 
@@ -1772,6 +1781,8 @@ func _sync_below_pictures(frame: Dictionary, resolution: Vector2i, force: bool, 
 	var changed := false
 	var live := {}
 	for reader: Dictionary in readers:
+		if not reader.frame:
+			continue
 		var id: Variant = reader.id
 		live[id] = true
 		var surface: SubViewport = _below.get(id)
@@ -1803,6 +1814,102 @@ func _sync_below_pictures(frame: Dictionary, resolution: Vector2i, force: bool, 
 	return changed
 
 
+# 段 → 物の番号（今の作品の帯から）。
+func _layer_owners() -> Dictionary:
+	var result := {}
+	for track: Variant in shot.get("tracks", []):
+		if track is Dictionary:
+			result[str(track.get("id", ""))] = Cuts.Layers.of(shot, track)
+	return result
+
+
+# 並びの index 番目の物だけを描く pose（同じ段に物が複数あっても、写すのは並びで最初の1つだけ。合成はしない）。効果の前（after が偽）なら、その物のフィルタ効果を外す。
+func _layer_pose(pose: Dictionary, index: int, after: bool) -> Dictionary:
+	var single := _below_pose(pose, 0)
+	var item: Dictionary = pose.order[index]
+	var key: String = Cuts.ARRAY_KEYS.get(item.kind, "")
+	var source: Variant = pose.get(key)
+	if key.is_empty() or key == "audio" or not source is Array or int(item.slot) >= source.size():
+		return single
+	var owner: Variant = source[item.slot]
+	if not after and owner is Dictionary:
+		owner = owner.duplicate()
+		if owner.get("track") is Dictionary:
+			var bare: Dictionary = owner.track.duplicate()
+			bare["attached_effects"] = []
+			owner["track"] = bare
+		if owner.get("pose") is Dictionary:
+			var plain: Dictionary = owner.pose.duplicate()
+			plain["object_effects"] = []
+			owner["pose"] = plain
+	single.order.append({"kind": item.kind, "id": item.id, "slot": 0})
+	single[key].append(owner)
+	return single
+
+
+# ほかの段の絵の子画面を、読まれている「段・効果の後か」に合わせて作る。作り直し・描き直しは _below_dirty の印で読む物に伝える。
+func _sync_layer_pictures(frame: Dictionary, resolution: Vector2i, force: bool, has_glow: bool) -> bool:
+	_layer_dirty.clear()
+	var readers := [] if has_glow else _frame_readers(frame.pose)
+	# 1コマに作る段の子画面は ScriptAssets.LAYER_PICTURE_LIMIT 個まで（Lua 側の load も同じ数で false にする。超えた分は作らない）。
+	var wanted := {}
+	for reader: Dictionary in readers:
+		for ask: Dictionary in reader.layers:
+			var key := ScriptRender.layer_key(ask)
+			if not wanted.has(key) and wanted.size() < ScriptAssets.LAYER_PICTURE_LIMIT:
+				wanted[key] = ask
+	if wanted.is_empty() and _layer_pictures.is_empty():
+		return false
+	var changed := false
+	var owners := _layer_owners() if not wanted.is_empty() else {}
+	var order: Array = frame.pose.get("order", [])
+	for name: String in wanted:
+		var ask: Dictionary = wanted[name]
+		var index := -1
+		for at in order.size():
+			if int(owners.get(str(order[at].id), -1)) == int(ask["layer"]):
+				index = at
+				break
+		var surface: SubViewport = _layer_pictures.get(name)
+		var fresh := surface == null
+		if fresh:
+			surface = _new_composition(resolution)
+			_layer_pictures[name] = surface
+		var resized := surface.size != resolution
+		if resized:
+			_resize_surface(surface, resolution)
+		var child = surface.get_child(0)
+		child.shot = shot
+		child.dialogue_hidden = dialogue_hidden
+		var no_children: Array[Dictionary] = []
+		var picked: Dictionary = _layer_pose(frame.pose, index, bool(ask["after"])) if index >= 0 else _below_pose(frame.pose, 0)
+		var picture := {"pose": picked, "children": no_children, "time": frame.time, "count": 0, "clip_runs": {}}
+		if child._apply_frame(picture, resolution, force or fresh or resized):
+			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+			_layer_dirty[name] = true
+			changed = true
+		if fresh or resized:
+			_layer_dirty[name] = true
+			changed = true
+	for name: String in _layer_pictures.keys():
+		if not wanted.has(name):
+			_remove_output(_layer_pictures[name])
+			_layer_pictures.erase(name)
+			changed = true
+	for reader: Dictionary in readers:
+		for ask: Dictionary in reader.layers:
+			if _layer_dirty.has(ScriptRender.layer_key(ask)):
+				_below_dirty[reader.id] = true
+	return changed
+
+
+func _drop_layer_pictures() -> void:
+	for surface: SubViewport in _layer_pictures.values():
+		_remove_output(surface)
+	_layer_pictures.clear()
+	_layer_dirty.clear()
+
+
 func _drop_below_pictures() -> void:
 	for surface: SubViewport in _below.values():
 		_remove_output(surface)
@@ -1822,6 +1929,29 @@ func _with_below(items: Array, surface: Variant) -> Array:
 			result.append(copy)
 		else:
 			result.append(item)
+	return result
+
+
+# スクリプト制御の描く段に、読むほかの段の絵（描く回の番号 → 絵）を付ける。
+func _with_layers(items: Array) -> Array:
+	if _layer_pictures.is_empty():
+		return items
+	var result := []
+	for item: Variant in items:
+		var asks := ScriptRender.layer_reads([item])
+		if asks.is_empty():
+			result.append(item)
+			continue
+		var textures := {}
+		for ask: Dictionary in asks:
+			var surface: Variant = _layer_pictures.get(ScriptRender.layer_key(ask))
+			if surface != null:
+				textures[ScriptRender.layer_pass(int(ask["layer"]), bool(ask["after"]))] = (surface as SubViewport).get_texture()
+		var copy: Dictionary = item.duplicate()
+		var data: Dictionary = copy.script_draw.duplicate()
+		data["layers"] = textures
+		copy["script_draw"] = data
+		result.append(copy)
 	return result
 
 

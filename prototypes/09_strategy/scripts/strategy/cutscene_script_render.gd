@@ -51,6 +51,8 @@ static var _warned := {}
 # 下の絵を指す描く回の番号（本物の回は 0 から）。
 const FRAME_PASS := -1
 const FRAME_SIZE := Vector2(1920.0, 1080.0)
+# ほかの段の物の絵を指す描く回の番号：-100 - 段 × 2 - (効果の後なら 1)（#2673 2i）。
+const LAYER_PASS_BASE := -100
 const NUMBER_KEYS := ["ox", "oy", "oz", "zoom", "alpha", "rx", "ry", "rz"]
 
 
@@ -80,7 +82,29 @@ static func make_stage(result: Dictionary, scale: float, depth := 0.0) -> Dictio
 		"script_draw": {"places": places, "polys": polys_of(list), "plan": plan,
 			"depth": depth, "scale": maxf(scale, 1e-3),
 			"effect_all": bool(result.get("effect_all", false)), "blend": str(result.get("blend", "none")),
-			"reads_frame": bool(plan.get("reads_frame", false))}}
+			"reads_frame": bool(plan.get("reads_frame", false)), "reads_layers": plan.get("reads_layers", [])}}
+
+
+# 描く段が読むほかの段の絵（{layer, after} の並び）。canvas がその段の物の子画面を作る。
+static func layer_reads(items: Variant) -> Array:
+	var found := []
+	if not items is Array:
+		return found
+	for item: Variant in items:
+		if item is Dictionary and str(item.get("filter_name")) == TITLE:
+			var data: Variant = item.get("script_draw")
+			if data is Dictionary:
+				found.append_array(data.get("reads_layers", []))
+	return found
+
+
+# 子画面の表の鍵（「段|効果の後か」）。canvas が段の子画面を探すときの唯一の組み立て。
+static func layer_key(ask: Dictionary) -> String:
+	return "%d|%d" % [int(ask["layer"]), 1 if bool(ask["after"]) else 0]
+
+
+static func layer_pass(layer: int, after: bool) -> int:
+	return LAYER_PASS_BASE - layer * 2 - (1 if after else 0)
 
 
 # 並びの中に、下の絵を読む描く段があるか（canvas が下の絵の子画面を作るかどうかの判断）。
@@ -215,6 +239,7 @@ static func pieces(item: Dictionary, basis: Transform2D, surface: Vector2, rect 
 	var result := []
 	var plan: Dictionary = data.get("plan", {})
 	var buffers := buffer_spec(plan, basis, surface, object_rect(rect, basis, surface))
+	buffers["layers"] = data.get("layers", {})
 	if not buffers.passes.is_empty():
 		result.append({"buffers": buffers})
 	# frm への書き込み（段階2h）：色で画面を覆う→画面に合わせた絵を重ねる、の順（draw・drawpoly より下）。
@@ -319,9 +344,9 @@ static func buffer_spec(plan: Dictionary, basis: Transform2D, surface: Vector2, 
 					piece.source = "buffer"
 					piece.pass = int(ref.pass)
 				elif kind == "frame":
-					# 下の絵。Drawer が番号 -1 の絵として渡す。
+					# 下の絵。Drawer が番号 -1 の絵として渡す。ほかの段の絵は専用の番号（layer_pass）。
 					piece.source = "buffer"
-					piece.pass = FRAME_PASS
+					piece.pass = int(ref.get("frame_pass", FRAME_PASS))
 				elif kind == "texture":
 					piece.source = "texture"
 					piece.texture = ref.texture
@@ -373,20 +398,33 @@ static func plan_of(list: Array, auto_final := false) -> Dictionary:
 			roots.append(overlay.ref)
 	var reached := _reachable(state.passes, roots)
 	var needs_frame := false
+	var layers := []
 	for built: Dictionary in reached:
 		for item: Dictionary in built.items:
-			needs_frame = needs_frame or str(item.ref.kind) == "frame"
+			if str(item.ref.kind) != "frame":
+				continue
+			if item.ref.has("layer"):
+				var wanted: Dictionary = item.ref.layer
+				if not layers.has(wanted):
+					layers.append(wanted)
+			else:
+				needs_frame = true
 	return {"passes": reached, "frm_refs": state.frm_refs, "final": final,
-		"warnings": state.warnings, "overlays": state.overlays, "reads_frame": needs_frame}
+		"warnings": state.warnings, "overlays": state.overlays, "reads_frame": needs_frame, "reads_layers": layers}
 
 
 # 下の絵の一部を写した描く回の参照。keep が偽なら透明な所を黒の不透明にする（黒い下地に重ねる）。
-static func _frame_ref(state: Dictionary, region: Rect2, keep: bool) -> Dictionary:
+# layer が空でなければ、下の絵ではなくほかの段の物の絵（{layer, after}）を写す。
+static func _frame_ref(state: Dictionary, region: Rect2, keep: bool, layer := {}) -> Dictionary:
 	var base := {"kind": "none"} if keep else {"kind": "solid", "color": Color(0, 0, 0, 1)}
 	var made: Variant = _open_pass(state, region.size, base)
 	if made == null:
 		return {"kind": "none"}
-	made.items.append({"ref": {"kind": "frame", "size": region.size, "region": region, "src": FRAME_SIZE},
+	var source := {"kind": "frame", "size": region.size, "region": region, "src": FRAME_SIZE}
+	if not layer.is_empty():
+		source["layer"] = layer
+		source["frame_pass"] = layer_pass(int(layer.layer), bool(layer.after))
+	made.items.append({"ref": source,
 		"place": _still_place(), "blend": "none", "sampler": "clip"})
 	made.closed = true
 	return {"kind": "pass", "pass": made.id, "size": region.size, "region": Rect2(), "src": region.size}
@@ -446,6 +484,13 @@ static func _plan_load(state: Dictionary, entry: Dictionary) -> void:
 		if area.size() >= 4:
 			ref = _frame_ref(state, Rect2(float(area[0]), float(area[1]), float(area[2]), float(area[3])),
 				area.size() >= 5 and int(area[4]) != 0)
+		state.refs[int(entry.get("img", 0))] = ref
+		state.object_image = int(entry.get("img", 0))
+		return
+	if loaded == "layer":
+		var wanted: Array = entry.get("args", [])
+		if wanted.size() >= 2:
+			ref = _frame_ref(state, Rect2(Vector2.ZERO, FRAME_SIZE), true, {"layer": int(wanted[0]), "after": int(wanted[1]) != 0})
 		state.refs[int(entry.get("img", 0))] = ref
 		state.object_image = int(entry.get("img", 0))
 		return
@@ -854,6 +899,12 @@ class Drawer extends Control:
 		_textures.clear()
 		if below_image != null:
 			_textures[FRAME_PASS] = below_image
+		# ほかの段の物の絵（2i）。鍵は描く回の番号。
+		var layer_textures: Variant = spec.get("layers", {})
+		if layer_textures is Dictionary:
+			for number: Variant in layer_textures:
+				if layer_textures[number] is Texture2D:
+					_textures[int(number)] = layer_textures[number]
 		for i in passes.size():
 			_textures[int(passes[i].id)] = _slots[i].get_texture()
 		for i in passes.size():
