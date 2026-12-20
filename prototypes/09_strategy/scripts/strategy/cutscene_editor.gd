@@ -9532,6 +9532,8 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 	var before := _edit_view()
 	var to_layer := layer >= Layers.LAYER_MIN and layer != Layers.of(shot, track) and action == Timeline.BandHit.BODY
 	if not to_layer and is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
+		# 端をつかんだだけなら、同じ単独の帯の設定欄を作り直さない。
+		var keep_inspector := action != Timeline.BandHit.BODY and _can_keep_clicked_edge_inspector(row, track)
 		_key_selection.clear()
 		if _ctrl_bands:
 			_band_selection = BandGroups.selectable(shot, {track.id: true}, _timeline.select_group_on_click)
@@ -9539,7 +9541,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			_band_selection = {track.id: true}
 		elif not _band_selection.has(track.id):
 			_band_selection.clear()
-		select_track(row, not _timeline.select_group_on_click)
+		_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, true, not keep_inspector)
 		seek(at)
 		return
 	var label := "トラックを時刻方向に移動"
@@ -9703,6 +9705,20 @@ func _check_clip_edge(track: Dictionary, edge: String, position: float) -> bool:
 		_show_track_status(problem)
 		return false
 	return true
+
+
+func _can_keep_clicked_edge_inspector(row: int, track: Dictionary) -> bool:
+	if track.kind != "text" and (track.kind != "portrait" or track.has("figure")
+			or String(track.get("source", "")).get_extension().nocasecmp_to("png") != 0):
+		return false
+	if _ctrl_bands or _individual_bands == _timeline.select_group_on_click or _layer_cursor >= 0 \
+			or _duplicate_selection or not _lock_origin.is_empty() or not _repair_track_path.is_empty() \
+			or not _preview_only_ids.is_empty() or not _preview_only_primary.is_empty() \
+			or not BandGroups.group_of(track).is_empty():
+		return false
+	if not _band_selection.is_empty() and (_band_selection.size() != 1 or not _band_selection.has(track.id)):
+		return false
+	return _can_reuse_trim_inspector(row, track)
 
 
 # 同じ通常帯で設定欄の構造を変えない操作は、作成済みの時間欄だけを使う。
