@@ -179,7 +179,7 @@ const FIELDS := [
 ]
 
 # 部品の欄ではない、部品の側の決まった欄。
-const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient", "vt_alpha_absolute_age", "vt_native_anime_clock", "vt_contact_before_finish", "vt_drop_selected_stat"]
+const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient", "vt_alpha_absolute_age", "vt_native_anime_clock", "vt_contact_before_finish", "vt_drop_selected_stat", "vt_sound_at_wait_end"]
 
 static var _by_key := {}
 
@@ -648,6 +648,8 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	if str(part.get("center", "")) == "end":
 		out["center_end"] = true
 	var center_value: Variant = part.get("center")
+	if is_same(part.get("vt_sound_at_wait_end"), true):
+		out["vt_sound_at_wait_end"] = true
 	if is_same(part.get("vt_child_foot_anchor"), true) and (center_value is bool and not center_value or center_value is String and center_value == "off"):
 		out["vt_child_foot_anchor"] = true
 	var center: Variant = part.get("center")
