@@ -4992,7 +4992,7 @@ func _line_for(text: String, unit: int) -> Dictionary:
 
 
 # カットインの番号（#1923）。cutin が無い・一枚絵が無い（nopic でもない）なら −1。
-func _classic_cutin_number(part: Dictionary) -> int:
+func _classic_cutin_number(part: Dictionary, ref := "") -> int:
 	var options := CombatSkill.Classic.cutin_options(part.get("cutin"))
 	if options.is_empty():
 		return -1
@@ -5005,7 +5005,13 @@ func _classic_cutin_number(part: Dictionary) -> int:
 		and is_same(part.get("vt_type1_hold_then_exit"), true))
 	if use_type1_exit:
 		options["vt_type1_hold_then_exit"] = true
-	var key := "%s|%s|%d" % [String(part.get("cutin")), picture, int(use_type1_exit)]
+	var use_phantom_parent_wake: bool = (ref == "hk_sakenomiga_heaven#sakenomiga_heaven"
+		and is_same(part.get("vt_chain"), true) and not picture.is_empty()
+		and picture.get_file() == "cut_sakenomiga.png"
+		and String(part.get("cutin")) == "type*1,y*50,zoom*100,stop,phantom*3,slide*45,wake_time*30")
+	if use_phantom_parent_wake:
+		options["vt_type1_phantom_parent_wake"] = true
+	var key := "%s|%s|%d|%d" % [String(part.get("cutin")), picture, int(use_type1_exit), int(use_phantom_parent_wake)]
 	if not _classic_cutin_numbers.has(key):
 		_classic_cutin_numbers[key] = _classic_cutins.size()
 		_classic_cutins.append(options)
@@ -5133,7 +5139,7 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		var line_number := _classic_line_number(message)
 		if line_number >= 0:
 			native_fields["msg"] = line_number
-		var cutin_number := _classic_cutin_number(part)
+		var cutin_number := _classic_cutin_number(part, ref)
 		if cutin_number >= 0:
 			native_fields["cutin"] = cutin_number
 		var number: int = native.add_classic_part(native_fields)
