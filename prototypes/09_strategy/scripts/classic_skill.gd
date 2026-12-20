@@ -595,6 +595,8 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		var stat := heal_stat_of(part)
 		if stat != HEAL_STAT_HP:
 			out["stat"] = stat
+	if is_same(part.get("throw_half_ellipse_visual"), true):
+		out["throw_half_ellipse_visual"] = true
 	return out
 
 
