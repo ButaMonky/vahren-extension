@@ -72,6 +72,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.center_end = flag("center_end");
 	p.d360 = flag("d360");
 	p.vt_d360_hitbox = flag("vt_d360_hitbox");
+	const Variant warning = d.get("vt_warning_post_range", false);
+	p.vt_warning_post_range = warning.get_type() == Variant::BOOL && bool(warning);
 	const Variant alpha_age = d.get("vt_alpha_absolute_age", false);
 	p.vt_alpha_absolute_age = alpha_age.get_type() == Variant::BOOL && bool(alpha_age);
 	p.d360_adj = num("d360_adj", 0, -360, 360);

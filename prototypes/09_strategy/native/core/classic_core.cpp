@@ -48,6 +48,14 @@ int life_time(const ClassicPart &part) {
 	return lands(part) || rises(part) ? 0 : -1;
 }
 
+bool original_decorative_warning(const ClassicPart &p) {
+	return p.vt_warning_post_range && p.func == CLASSIC_MISSILE && p.movetype == CLASSIC_MOVE_STRAIGHT &&
+			p.damage == -3 && !p.has_str && p.time > 0 && p.range > 0.0f && p.speed > 0.0f &&
+			!p.hard && !p.offset_mode && !p.follow && !p.wave_mode && !p.next_first && !p.next_last &&
+			p.next_interval == 0 && p.wait_time == 1 && p.rush <= 1 &&
+			std::all_of(p.next.begin(), p.next.end(), [](const auto &n) { return n.empty(); });
+}
+
 // 1つの値の変化（resize_*）。f はこのコマの前の経過。
 void resize_value(float &value, const ClassicResize &r, const ClassicPart &part, int f, bool absolute = false) {
 	if (r.step == 0.0f) return;
@@ -362,7 +370,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			s.wait = std::max(0, s.wait);
 		}
 		s.speed = part.speed;
-		s.alpha = part.alpha;
+		s.alpha = !plain && original_decorative_warning(part) ? 0.0f : part.alpha;
 		s.plain = plain;
 		// くっつく弾のずれ（#1915、原作 0x5488B8）と、center=end の d360 の弾は絵の向きへ h の半分前から（原作 0x5490A8）。
 		if (owner >= 0 && world.unit_alive(owner)) s.stick = s.pos - world.unit_center_px(owner);
@@ -1055,6 +1063,21 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		// ここへ来るのは collision・afterdeath で出た召喚の部品（plain）だけ。最初の活動コマに1回。
 		if (part.func == CLASSIC_SUMMON && f == 0) world.summon_child(shot, part);
 		if (part.next_first && f == 0) spawn_next(book, shot, shot.pos, world);
+		if (!shot.plain && original_decorative_warning(part)) {
+			// Normal VT: resize by active age, then test the distance accumulated before this step.
+			resize_value(shot.w, part.resize_w, part, f, true);
+			resize_value(shot.h, part.resize_h, part, f, true);
+			resize_value(shot.alpha, part.resize_a, part, f, true);
+			resize_value(shot.speed, part.resize_s, part, f, true);
+			shot.alpha = std::clamp(shot.alpha, 0.0f, 255.0f);
+			const bool stopped = shot.landed >= 0;
+			const bool arrived = !stopped && std::floor(shot.travel) >= part.range;
+			if (!stopped) move(part, shot, f, world);
+			if (arrived) shot.landed = f;
+			shot.frame++;
+			shot.done = outside_field(shot, world) || (shot.landed >= 0 && shot.frame - shot.landed >= part.time);
+			continue;
+		}
 		if (part.resizes()) {
 			resize_value(shot.w, part.resize_w, part, f);
 			resize_value(shot.h, part.resize_h, part, f);

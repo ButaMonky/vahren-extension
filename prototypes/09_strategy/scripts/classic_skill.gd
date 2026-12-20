@@ -453,7 +453,7 @@ static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary, sta
 		var pieces := split_ref(key)
 		var owner_skill: Dictionary = skill if pieces[0] == skill_id else skills.get(pieces[0], {})
 		var fields := _imported_first_resize(key, owner_skill.parts[pieces[1]])
-		parts.append(_imported_zero_size(key, _imported_ray_gradient(key, fields)))
+		parts.append(_imported_warning_clock(key, _imported_zero_size(key, _imported_ray_gradient(key, fields))))
 	var entry: Dictionary = parts[0]
 	return {"entry": 0, "parts": parts, "next": links, "check": float(entry.get("check", entry.get("range", 0.0))),
 		"range_min": _range_min(entry), "mp": float(entry.get("mp", 0.0)), "names": order}
@@ -505,6 +505,31 @@ static func _imported_zero_size(ref: String, fields: Dictionary) -> Dictionary:
 	var part := fields.duplicate()
 	part["vt_authored_zero_size"] = true
 	return part
+
+
+static func _imported_warning_clock(ref: String, fields: Dictionary) -> Dictionary:
+	if fields.has("vt_warning_post_range"):
+		return fields
+	if ref != "hk_kenri_kidan#keikoku_yaku" or not is_same(fields.get("vt_draw"), true):
+		return fields
+	if String(fields.get("image", "")).get_file() != "warning_1.png" or fields.get("func") != "missile":
+		return fields
+	var expected := {"a": 255, "damage": -3, "time": 17, "wait_time": 1, "w": 0, "h": 0,
+		"resize_a": 15, "resize_a_start": 10, "resize_reverse": 26,
+		"resize_w": 3, "resize_w_min": 40, "resize_w_max": 40,
+		"resize_h": 2, "resize_h_min": 35, "resize_h_max": 35,
+		"speed": 1.15, "resize_s": 1.05, "resize_s_start": 26, "resize_s_min": 0.1,
+		"start_degree": 0, "start_degree_type": 4}
+	for key: String in expected:
+		if fields.get(key) != expected[key]:
+			return fields
+	if not fields.get("range", 0) is float and not fields.get("range", 0) is int:
+		return fields
+	if float(fields.get("range", 0)) <= 0:
+		return fields
+	var out := fields.duplicate()
+	out["vt_warning_post_range"] = true
+	return out
 
 
 static func _imported_first_resize(ref: String, fields: Dictionary) -> Dictionary:
@@ -669,6 +694,8 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 			out["stat"] = stat
 	if is_same(part.get("throw_half_ellipse_visual"), true):
 		out["throw_half_ellipse_visual"] = true
+	if is_same(part.get("vt_warning_post_range"), true):
+		out["vt_warning_post_range"] = true
 	if is_same(part.get("vt_alpha_absolute_age"), true):
 		out["vt_alpha_absolute_age"] = true
 	return out
