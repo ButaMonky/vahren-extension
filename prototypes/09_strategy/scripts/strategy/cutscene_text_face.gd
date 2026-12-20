@@ -2,6 +2,7 @@
 extends RefCounted
 
 static var _families := PackedStringArray()
+static var _picker_arrow: Texture2D
 
 
 static func add_row(board: Control, rows: Control, track: Dictionary) -> void:
@@ -50,7 +51,41 @@ static func add_row(board: Control, rows: Control, track: Dictionary) -> void:
 	row.add_child(picker)
 	row.add_child(Control.new())
 	rows.add_child(row)
+	var inherited_arrow := picker.get_theme_icon("arrow")
+	if inherited_arrow != null and inherited_arrow.get_size() == Vector2(12, 12):
+		var arrow := _font_picker_arrow()
+		if arrow != null:
+			picker.add_theme_icon_override("arrow", arrow)
 	board._inspector.register_item("object", row)
+
+
+# 既定の矢印と同じ12px角に収め、右余白と文字に使える幅を変えない。
+static func _font_picker_arrow() -> Texture2D:
+	if _picker_arrow != null:
+		return _picker_arrow
+	var image := Image.create_empty(12, 12, false, Image.FORMAT_RGBA8)
+	if image == null or image.is_empty():
+		return null
+	# 白い下三角の斜辺を画素内の被覆率で滑らかにする。
+	const TOP := 2.375
+	const BOTTOM := 9.8
+	const SAMPLES := 8
+	for y in range(12):
+		for x in range(12):
+			var covered := 0
+			for sy in range(SAMPLES):
+				var sample_y := y + (sy + 0.5) / SAMPLES
+				if sample_y < TOP or sample_y >= BOTTOM:
+					continue
+				var progress := (sample_y - TOP) / (BOTTOM - TOP)
+				var center := lerpf(6.0, 5.9, progress)
+				var half_width := 5.8 * (1.0 - progress)
+				for sx in range(SAMPLES):
+					if absf(x + (sx + 0.5) / SAMPLES - center) <= half_width:
+						covered += 1
+			image.set_pixel(x, y, Color(1.0, 1.0, 1.0, float(covered) / (SAMPLES * SAMPLES)))
+	_picker_arrow = ImageTexture.create_from_image(image)
+	return _picker_arrow
 
 
 # 共有の書体自体は変更しない。選択枠・折り返し・描画に同じ書体を渡す。
