@@ -224,6 +224,7 @@ var _motion_edit_button: Button
 var frame_library_root := FrameClip.Library.ROOT
 var _track_status: Label
 var _preview_mute: CheckButton
+var _preview_child_mute: CheckButton
 var _preview_solo: CheckButton
 var _preview_reset: Button
 var _empty_hidden := {}
@@ -5633,6 +5634,13 @@ func _build_preview_controls(parent: Control) -> void:
 	_preview_mute.disabled = true
 	_preview_mute.toggled.connect(_set_track_preview_mute)
 	parent.add_child(_preview_mute)
+	_preview_child_mute = CheckButton.new()
+	_preview_child_mute.name = "StoryPreviewChildMute"
+	_preview_child_mute.text = "子の音を消音"
+	_preview_child_mute.tooltip_text = "この配置の中の音だけを止めます。映像と子の時計はそのままです。"
+	_preview_child_mute.hide()
+	_preview_child_mute.toggled.connect(_set_preview_child_mute)
+	parent.add_child(_preview_child_mute)
 	_preview_solo = CheckButton.new()
 	_preview_solo.name = "StoryPreviewSolo"
 	_preview_solo.text = "単独試聴"
@@ -5655,6 +5663,9 @@ func _sync_preview_controls() -> void:
 	_action_state(_preview_mute, "先に帯を選んでください。" if id.is_empty() else "",
 		"下見で選んだ音を止めます。" if audio else "下見で選んだ帯の映像を外します。")
 	_preview_mute.set_pressed_no_signal(_preview_muted_ids.has(id) if audio else _preview_hidden_ids.has(id))
+	var composition: bool = track.get("kind") == Cuts.COMPOSITION
+	_preview_child_mute.visible = composition
+	_preview_child_mute.set_pressed_no_signal(composition and _preview_muted_ids.has(id))
 	_action_state(_preview_solo, "音の帯を選ぶと使えます。" if not audio else "",
 		"選んだ音だけを聞きます。外すと、それまでの消音に戻ります。")
 	_preview_solo.set_pressed_no_signal(audio and _preview_solo_id == id)
@@ -5672,6 +5683,17 @@ func _set_track_preview_mute(on: bool) -> void:
 		entries[track.id] = true
 	else:
 		entries.erase(track.id)
+	_refresh_track_preview()
+
+
+func _set_preview_child_mute(on: bool) -> void:
+	var track := _current()
+	if track.get("kind") != Cuts.COMPOSITION:
+		return
+	if on:
+		_preview_muted_ids[track.id] = true
+	else:
+		_preview_muted_ids.erase(track.id)
 	_refresh_track_preview()
 
 
@@ -5717,7 +5739,8 @@ func _prune_preview_tracks() -> void:
 		if not kinds.has(id) or kinds[id] in Cuts.FilterObjects.AUDIO_KINDS:
 			changed = _preview_hidden_ids.erase(id) or changed
 	for id: String in _preview_muted_ids.keys():
-		if kinds.get(id) not in Cuts.FilterObjects.AUDIO_KINDS:
+		var kind: String = kinds.get(id, "")
+		if kind != Cuts.COMPOSITION and kind not in Cuts.FilterObjects.AUDIO_KINDS:
 			changed = _preview_muted_ids.erase(id) or changed
 	if not _preview_solo_id.is_empty() and kinds.get(_preview_solo_id) != "audio":
 		_preview_solo_id = ""
@@ -5749,7 +5772,10 @@ func _reset_track_preview() -> void:
 
 func _preview_state(track: Dictionary) -> String:
 	if track.kind not in Cuts.FilterObjects.AUDIO_KINDS:
-		return "非表示" if _preview_hidden_ids.has(track.id) else ""
+		var hidden := "非表示" if _preview_hidden_ids.has(track.id) else ""
+		if track.kind == Cuts.COMPOSITION and _preview_muted_ids.has(track.id):
+			return "子の消音" if hidden.is_empty() else hidden + "・子の消音"
+		return hidden
 	if _preview_solo_id == track.id:
 		return "単独"
 	if _preview_muted_ids.has(track.id):

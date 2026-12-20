@@ -316,7 +316,7 @@ func seek(time: float, playing := false, clock := {}) -> void:
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
 func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool,
-		preview := false, allow_trails := true, clock := {}, audio_clock := -1.0) -> Dictionary:
+		preview := false, allow_trails := true, clock := {}, audio_clock := -1.0, sound_branch := true) -> Dictionary:
 	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
 	if pose.has("has_battle_particles") and not _particle_map_projector.is_valid():
 		pose.particles = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("space") != "battle")
@@ -325,7 +325,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			pose.additive_particle_count = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("blend") == "add").size()
 			if pose.additive_particle_count == 0:
 				pose.erase("additive_particle_count")
-	if playing or clock.get("play_loops", false):
+	if sound_branch and (playing or clock.get("play_loops", false)):
 		for sound: Dictionary in pose.audio:
 			if not playing and not sound.get("message_voice", false):
 				continue
@@ -394,8 +394,11 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			if fragment.has("scene_branch"):
 				child_clock.scene = fragment.scene_branch
 				child_clock.scene_path = clock.get("scene_path", []) + [fragment.scene_segment]
+		# 作者下見の消音はトップの配置だけを選び、画像・子の時計はそのまま。
+		var child_sound: bool = sound_branch and (not preview or fragment.get("filter_object", false)
+			or not _preview_muted.has(fragment.id))
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
-			false, allow_trails, child_clock, child_audio_clock)
+			false, allow_trails, child_clock, child_audio_clock, child_sound)
 		if show_child:
 			children.append(_composition_frame(fragment, child))
 			count += child.count + 1 + int(not fragment.get("outline", {}).is_empty())
