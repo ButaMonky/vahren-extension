@@ -661,6 +661,8 @@ class ClassicShotLayer extends Node2D:
 			if tex != null:
 				var region := ClassicLooks.frame_rect(look, tex.get_size(), age)
 				var size := Vector2(shots[k + 5], shots[k + 6])
+				if ClassicLooks.hide_zero_size_body(look, size):
+					continue
 				if look.ring_radius > 0.0:
 					# 座標は術者チップの矩形中央から取る。飛行時も投影済みの足元が基準。
 					# 前後関係は通常弾のまま。戦場上で接触する部品の位置には触れない。

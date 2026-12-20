@@ -191,6 +191,7 @@ static func style(part: Dictionary) -> Dictionary:
 		"vt_ray_gradient": is_same(part.get("vt_ray_gradient"), true),
 		"collapse_width": _collapse_mode(part, "w", "x"),
 		"collapse_height": _collapse_mode(part, "h", "y"),
+		"authored_zero_size": is_same(part.get("vt_authored_zero_size"), true) and not _caster_image(part.get("image")),
 		"ring_radius": owner_ring_radius(part),
 		"image": "" if _caster_image(part.get("image")) else _path(part.get("image")),
 		# image = @@：使った人のユニットの絵（チップ）を弾の絵にする（まとめ wiki の skill 構造体）。
@@ -344,6 +345,10 @@ static func anime_frame(look: Dictionary, age_seconds: float) -> int:
 	if count <= 1:
 		return 0
 	return (original_frames(age_seconds) / int(look.anime_interval)) % count
+
+
+static func hide_zero_size_body(look: Dictionary, size: Vector2) -> bool:
+	return bool(look.get("authored_zero_size", false)) and (size.x <= 0.0 or size.y <= 0.0)
 
 
 # 絵の中の、そのコマの四角（絵を横に anime 枚に分けた1枚、仮）。
