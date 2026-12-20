@@ -366,6 +366,9 @@ class ClassicShotLayer extends Node2D:
 	var rays := PackedFloat32Array()    # get_classic_shot_rays（8つ組）
 	var tracker := ClassicLooks.Tracker.new()
 	var hitbox_axes: Dictionary = {}
+	var _decorative_frames: Dictionary = {}
+	var _decorative_parts := PackedInt32Array()
+	var _decorative_queried := false
 	var support_icons: Array = []
 	var flashes: Array[Dictionary] = []   # {"pos": マス, "size": px, "style", "born": 秒}
 	var shake := ClassicLooks.Shake.new() # 画面の揺れ（原作のコマで進める）
@@ -511,6 +514,9 @@ class ClassicShotLayer extends Node2D:
 		shots = next
 		rays = sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
 		_group_shots(ids)
+		_decorative_queried = false
+		if not _decorative_frames.is_empty():
+			_decorative_frames.clear()
 		if had or not support_icons.is_empty() or not shots.is_empty() or had_flashes or not flashes.is_empty() or quiet:
 			for pass_node in passes:
 				pass_node.queue_redraw()
@@ -590,6 +596,7 @@ class ClassicShotLayer extends Node2D:
 	var _collapsed_rows := {}
 
 	func _group_shots(ids := PackedInt32Array()) -> void:
+		_decorative_parts.clear()
 		for rows: Array in _rows:
 			rows.clear()
 		var previous := _collapse_history
@@ -616,6 +623,8 @@ class ClassicShotLayer extends Node2D:
 					_collapsed_rows[i] = true
 			if looks.size() >= (i + 1) * 4 and looks[i * 4 + 1] <= 0.0:
 				continue
+			if look.decorative_dimensions and not _decorative_parts.has(part):
+				_decorative_parts.append(part)
 			var layer := 2 if look.ground_layer else 0
 			if look.texture_add:
 				layer = 4 if ClassicLooks.texture(look.image) != null else 1
@@ -624,6 +633,16 @@ class ClassicShotLayer extends Node2D:
 			_rows[layer].append(i)
 			if layer != 2 and not look.ground and ClassicLooks.shadow and looks.size() >= (i + 1) * 4 and looks[i * 4] > SHADOW_FROM:
 				_rows[2].append(i)
+
+	func _decorative_size(row: int, size: Vector2) -> Vector2:
+		# No Native pass for scenes without an actually drawn marked sprite.
+		if not _decorative_queried:
+			_decorative_queried = true
+			if not _decorative_parts.is_empty():
+				var native: Object = view.sim.native
+				if native.has_method(&"get_classic_visual_frames"):
+					_decorative_frames = native.get_classic_visual_frames(_decorative_parts)
+		return ClassicLooks.decorative_dimensions(size, int(_decorative_frames[row])) if _decorative_frames.has(row) else size
 
 	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool, texture_add := false) -> void:
 		var layer := 4 if texture_add else (2 if ground else 0) + int(bright)
@@ -670,6 +689,8 @@ class ClassicShotLayer extends Node2D:
 				var activity := _anime_activity[i] if i < _anime_activity.size() else -1
 				var region := ClassicLooks.frame_rect(look, tex.get_size(), age, activity)
 				var size := Vector2(shots[k + 5], shots[k + 6])
+				if look.decorative_dimensions:
+					size = _decorative_size(i, size)
 				if ClassicLooks.hide_zero_size_body(look, size):
 					continue
 				if look.ring_radius > 0.0:
