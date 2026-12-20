@@ -111,7 +111,7 @@ static func _one(kind: String, item: Dictionary, pose: Dictionary, age: float, l
 	var frame := floori(age * FPS + 1e-6)
 	match String(item.filter_name):
 		"スクリプト制御":
-			ScriptControl.apply(item, pose, age, length, seed)
+			return ScriptControl.apply(item, pose, age, length, seed)
 		"振動":
 			var move := quake(Vector3(number(item, "effect_68_01"), number(item, "effect_68_02"), number(item, "effect_68_03")),
 				number(item, "effect_68_04"), frame, bool(option(item, "ランダムに強さを変える")), bool(option(item, "複雑に振動")), seed)
