@@ -4183,6 +4183,7 @@ func _set_playing(enabled: bool) -> void:
 
 
 func _process(delta: float) -> void:
+	var was_waiting := bool(_preview_clock.waiting)
 	Clock.advance(_preview_clock, _preview_stops, float(shot.duration), delta)
 	time = _preview_clock.t
 	if not _preview_hold.is_empty() and _preview_clock.waiting:
@@ -4196,6 +4197,8 @@ func _process(delta: float) -> void:
 	if _preview_clock.finished:
 		_set_playing(false)
 	elif _preview_clock.waiting:
+		if not was_waiting:
+			_follow_playhead()
 		_play.text = "続ける"
 		_play.tooltip_text = TEXT_RESUME_WAIT + "\n" + TEXT_PREVIEW_WAIT_HELP
 	else:
