@@ -42,4 +42,3 @@ func _initialize() -> void:
 		layer.free()
 	print("STONE_SCOPE ", pass_n, "/84")
 	quit(0 if pass_n == 84 else 2)
-
