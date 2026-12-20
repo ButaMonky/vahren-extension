@@ -8,3 +8,5 @@
 - 正式SConsは独立SDKを使い python -m SCons platform=windows target=template_release use_mingw=yes。MinGW-w64 16.2.0／SCons 4.11.1／godot-cpp 27d9dd23。DLLは追跡に含めない。
 
 隔離実ビルド: 既存godot-cppアーカイブを読取参照し、全42ソースを同じMinGW・-O2・-fno-fast-math・-ffp-contract=offでコンパイル、Windows x64 DLLへリンク。出力末尾は terrain_native.cpp、sprite_batch.cpp コンパイル後 LINK 0。SHA256 99F7E2D0254F02E7E728D193240EDBD4B2FE7F34819A811CE165C0165C91CF5F。このDLLで専用52・既存回復7・状態29・命中後16・未知診断46＝150/150、全終了0。正式SConsの複製SDKビルドは実行中、CI・公開Draft・本線反映は未実施。
+
+SCons別隔離再確認: 未変更のgodot-cpp構成から既定SConsがコンパイルした1022 SDKオブジェクトを、MinGW ar の応答ファイルで別TEMPに一括アーカイブ（1022メンバー確認）。Windows既定の1メンバーずつのアーカイブ再書込みを待たず、未変更のゲームSConstructを python -m SCons platform=windows target=template_release use_mingw=yes build_library=no で実行し、そのSDKを静的リンク。ログ末尾は各ゲームソースをコンパイル→g++ -Wl,--no-undefined ... Linking Shared Library → scons: done building targets。DLL SHA256 A2B786FA6EDB4E4DDFCA2F9889A5C10713118F48BBB92CECAE1D31B2DA00339B。同DLLの専用52・回復7・状態29・命中後16・未知診断46＝150/150、全終了0。通常同期した本線6d805d3aから見ても、当該Native・試験・実DLLの依存ファイルに差分なし。並行で実行した既定コマンドのSDKアーカイブ待ちの結果とは区別する。配備4stageは未変換なので、現用作品には未反映。
