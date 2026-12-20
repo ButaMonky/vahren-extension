@@ -8,6 +8,7 @@
 # 同じ地図・同じ配置・同じ命令・同じ乱数の種なら、同じ結果になる（命令は order_log に記録）
 extends RefCounted
 
+const DropShakeLooks := preload("res://scripts/classic_shot_looks.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 const ClassicStatus := preload("res://scripts/classic_status.gd")
@@ -107,6 +108,7 @@ var _classic_skills := {}
 #   同じ技を2つ目の兵種が持ったときや、Lua の shot{...}・skill_part で足した部品も引けるよう、足すたびに書く。
 #   見た目だけに使い、計算・途中保存には入れない（途中保存から読んだ後は、技を登録し直す・Lua が撃ち直すと埋まる）。
 var classic_part_looks: Array = []
+var classic_drop_landing_parts := {}
 const STAGE_LOOK_RULES := ["classic_shot_blank", "classic_shot_shadow", "classic_shake_scale", "classic_shake_by_str", "talk_mood"]   # 舞台に書けば決まりより先に使う（見た目だけ）
 var _classic_fire_warned := false
 var _classic_summons := false           # 原作式の召喚を持つ型がある（#1583。呼んだユニットの強さを入れる）
@@ -895,6 +897,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	target_warnings.clear()
 	_classic_ref_index.clear()
 	classic_part_looks = []
+	classic_drop_landing_parts.clear()
 	_classic_summons = false
 	_classic_sound_names.clear()
 	_classic_sound_numbers.clear()
@@ -3249,6 +3252,10 @@ func _note_classic_look(number: int, fields: Variant) -> void:
 	if classic_part_looks.size() <= number:
 		classic_part_looks.resize(number + 1)
 	classic_part_looks[number] = fields
+	if DropShakeLooks.shake_on_drop_landing(fields):
+		classic_drop_landing_parts[number] = true
+	else:
+		classic_drop_landing_parts.erase(number)
 
 
 func _fire_warn(problem: String, type_number: int) -> void:
