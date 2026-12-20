@@ -274,13 +274,14 @@ static func style(part: Dictionary) -> Dictionary:
 
 
 # 「赤,緑,青」（0〜255）を色にする。読めなければ白（色を変えない）。配列 [R, G, B] も読む。
-# This decorative part has no hit or child. Only its painted extent changes.
+# Omochi: only its drawn dimensions change.
 static func omochi_dimensions(size: Vector2, active_frame: int) -> Vector2:
 	var stock_steps := 0 if active_frame <= 0 else (active_frame - 1) / 3 + 1
 	var old_side := float(64 + 64 * stock_steps)
 	return size - Vector2(64, 64) if size == Vector2(old_side, old_side) and active_frame % 3 != 0 else size
 
 
+# This decorative part has no hit or child. Only its painted extent changes.
 static func decorative_dimensions(size: Vector2, active_frame: int) -> Vector2:
 	if active_frame < 11 or active_frame > 40 or active_frame % 3 != 2:
 		return size
