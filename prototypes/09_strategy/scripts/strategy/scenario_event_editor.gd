@@ -1409,18 +1409,33 @@ func _node_options() -> Dictionary:
 
 func _link(node: Dictionary, title: String, key: String, distinguish_same_names := false) -> OptionButton:
 	var options := _node_options()
+	var full_labels := {}
 	if distinguish_same_names:
 		# 選択肢の行き先だけ、同名の候補を狭い欄でも先頭のIDで見分けられるようにする。
 		var counts := {}
 		for label: String in options.values():
 			counts[label] = int(counts.get(label, 0)) + 1
-		for id: String in options:
+		var ids := options.keys()
+		for index in ids.size():
+			var id: String = ids[index]
 			var label: String = options[id]
-			if int(counts[label]) > 1:
-				options[id] = "[%s] %s" % [id, label]
-	return _picker(title, options, node.get(key, ""), func(id: String):
+			if int(counts[label]) <= 1:
+				continue
+			var display_id := id
+			if id.length() > 32:
+				# 長いIDは候補番号を付けて省略し、先頭と末尾が同じでも区別できるようにする。
+				display_id = "%d:%s…%s" % [index + 1, id.left(12), id.right(10)]
+				full_labels[index] = "[%s] %s" % [id, label]
+			options[id] = "[%s] %s" % [display_id, label]
+	var picker := _picker(title, options, node.get(key, ""), func(id: String):
 		node[key] = id
 		_fill_node_list())
+	if not full_labels.is_empty():
+		for index: int in full_labels:
+			picker.get_popup().set_item_tooltip(index, full_labels[index])
+		picker.tooltip_text = full_labels.get(picker.selected, "")
+		picker.item_selected.connect(func(index: int): picker.tooltip_text = full_labels.get(index, ""))
+	return picker
 
 
 # 地図で変えた拠点名や設定を、同じ場面を開いたまま読み直す。

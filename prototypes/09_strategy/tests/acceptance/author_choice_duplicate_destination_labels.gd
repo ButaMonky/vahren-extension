@@ -19,6 +19,17 @@ func _run() -> void:
 		{"id":"west","title":"Arrival — " + "Long shared scene title ".repeat(5),"kind":"dialogue","text":"Arrived west","next":"done"},
 		{"id":"unique","title":"Different","kind":"dialogue","text":"Arrived north","next":"done"},
 		{"id":"done","kind":"end","title":"Arrival — " + "Long shared scene title ".repeat(5),"text":"End"}]}]
+	var medium_a := "e_field_ownership_mismatch"
+	var medium_b := "w_field_ownership_mismatch"
+	var long_a := "generated_same_prefix_".repeat(7) + "east" + "_same_suffix".repeat(10)
+	var long_b := "generated_same_prefix_".repeat(7) + "west" + "_same_suffix".repeat(10)
+	for names: Array in [[medium_a, medium_b], [long_a, long_b]]:
+		var extra: Dictionary = fixture.events[0].duplicate(true)
+		extra.id = "gate_" + str(fixture.events.size())
+		extra.nodes[0].options[0].next = names[0]
+		extra.nodes[1].id = names[0]
+		extra.nodes[2].id = names[1]
+		fixture.events.append(extra)
 	var editor=Editor.new()
 	editor.initial_data=fixture
 	root.add_child(editor)
@@ -76,6 +87,39 @@ func _run() -> void:
 		player.queue_free()
 		await process_frame
 	_check(closed.size()==2 and closed[0].get_data()!=closed[1].get_data(),"short crop of the closed picker visibly distinguishes east from west")
+	events.select_event(1)
+	await process_frame
+	var medium := events.find_child("EventChoiceDestination1", true, false) as OptionButton
+	_check(medium.get_item_text(1).begins_with("[%s] " % medium_a) and
+		medium.get_item_text(2).begins_with("[%s] " % medium_b), "public-length IDs are shown whole")
+	_check(medium.get_popup().get_item_tooltip(1).is_empty() and medium.get_popup().get_item_tooltip(2).is_empty(),
+		"ordinary IDs keep the simple label without a tooltip override")
+	events.select_event(2)
+	await process_frame
+	var long_picker := events.find_child("EventChoiceDestination1", true, false) as OptionButton
+	long_picker.show_popup()
+	await RenderingServer.frame_post_draw
+	var long_popup := long_picker.get_popup()
+	var labels := [long_popup.get_item_text(1), long_popup.get_item_text(2)]
+	_check(labels[0] != labels[1] and labels[0].length() < 175 and labels[1].length() < 175,
+		"same prefix and suffix use a limited-width different visible identifier")
+	_check(long_popup.get_item_tooltip(1).contains(long_a) and long_popup.get_item_tooltip(2).contains(long_b),
+		"popup retains the exact full IDs")
+	_check(long_popup.size.x <= int(root.get_visible_rect().size.x),
+		"generated long IDs do not push the popup outside the visible width")
+	long_popup.hide()
+	long_picker.select(2)
+	long_picker.item_selected.emit(2)
+	_check(editor.doc.data.events[2].nodes[0].options[0].next == long_b and long_picker.tooltip_text.contains(long_b),
+		"choosing second long ID retains the exact destination and full closed tooltip")
+	events.select_event(0)
+	events.select_event(2)
+	await process_frame
+	long_picker = events.find_child("EventChoiceDestination1", true, false) as OptionButton
+	_check(long_picker.selected == 2 and long_picker.get_item_text(1) == labels[0] and long_picker.get_item_text(2) == labels[1]
+		and long_picker.tooltip_text.contains(long_b), "long-ID label order and destination survive rebuilding the editor")
+	print("CHOICE856 long ids=", [long_a.length(), long_b.length()], " labels=", labels,
+		" selected=", long_picker.selected, " physical_max=", root.get_texture().get_image().get_size())
 	print("CHECK856 ",_passes,"/",_fails)
 	editor.queue_free()
 	await process_frame
