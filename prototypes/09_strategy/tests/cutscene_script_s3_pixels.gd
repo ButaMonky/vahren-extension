@@ -258,7 +258,7 @@ func _order() -> void:
 	_check(plan.has("final") and plan.has("passes"), "plan_of が pixels・readback を飛ばす")
 	r = _lua("obj.putpixel(1,1,0x00ff00,1)")
 	plan = Render.plan_of(r.list, true)
-	_check(_count(r, "readback") == 1 and _count(r, "pixels") == 1 and str(plan.final.kind) == "input", "putpixel だけの文の plan.final は input %s" % [plan.final])
+	_check(_count(r, "readback") == 1 and _count(r, "pixels") == 1 and str(plan.final.kind) == "pass", "putpixel だけの文の plan.final は差分を重ねた回（3b） %s" % [plan.final])
 
 
 # 9：上限（1回の文）。
