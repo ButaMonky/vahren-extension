@@ -83,6 +83,7 @@ var _dialogue_index := 0
 var _voice_preview: AudioStreamPlayer
 var _voice_button: Button  # #1195：選んだ行の［試聴］。鳴っているあいだは［停止］と表示する
 var _events: OptionButton
+var _event_picker_badges := {}
 var _nodes: ItemList
 var _new_kind: OptionButton
 var _duplicate_event_button: Button
@@ -300,11 +301,79 @@ func select_event(i: int, scene := 0) -> void:
 	_play_button.disabled = no_event
 	_new_kind.disabled = no_event
 	_add_scene_button.disabled = no_event
-	_events.clear()
-	for event: Dictionary in events:
-		_events.add_item(event.get("name", event.id))
-	_events.select(event_index)
+	_refresh_event_picker()
 	select_node(scene if not no_event else -1)
+
+
+# 項目の文字を名前のまま残し、標準の頭文字検索を変えない。
+func _refresh_event_picker() -> void:
+	_events.clear()
+	var events: Array = scenario.get("events", [])
+	var counts := {}
+	for event: Dictionary in events:
+		var label: String = event.get("name", event.id)
+		counts[label] = int(counts.get(label, 0)) + 1
+	var selected_tooltip := ""
+	for index in events.size():
+		var event: Dictionary = events[index]
+		var id: String = event.id
+		var label: String = event.get("name", id)
+		_events.add_item(label)
+		var full_label := _update_event_picker_badge(index, label, id, int(counts[label]) > 1)
+		if index == event_index:
+			selected_tooltip = full_label
+	_events.select(event_index)
+	_events.tooltip_text = selected_tooltip
+
+
+# 改名では元の行を捨てず、名前が重なり得る旧・新の候補だけを更新する。
+func _rename_event_picker_item(previous: String, current: String) -> void:
+	if event_index < 0 or event_index >= _events.item_count:
+		return
+	_events.set_item_text(event_index, current)
+	var events: Array = scenario.get("events", [])
+	var counts := {previous: 0}
+	counts[current] = 0
+	var affected: Array[int] = []
+	for index in events.size():
+		var event: Dictionary = events[index]
+		var label: String = event.get("name", event.id)
+		if label == previous or label == current:
+			affected.append(index)
+			counts[label] += 1
+	for index in affected:
+		var event: Dictionary = events[index]
+		var label: String = event.get("name", event.id)
+		var full_label := _update_event_picker_badge(index, label, String(event.id), int(counts[label]) > 1)
+		if index == event_index:
+			_events.tooltip_text = full_label
+
+
+func _update_event_picker_badge(index: int, label: String, id: String, same_name: bool) -> String:
+	_events.set_item_icon(index, _event_picker_badge(index + 1) if same_name else null)
+	var full_label := "%s（ID: %s）" % [label, id] if same_name else ""
+	_events.get_popup().set_item_tooltip(index, full_label)
+	return full_label
+
+
+# 既存の項目アイコンに、小さい画面でも欠けない候補番号を載せる。
+func _event_picker_badge(number: int) -> Texture2D:
+	if _event_picker_badges.has(number):
+		return _event_picker_badges[number]
+	var digits := str(number)
+	var glyphs := ["111101101101111", "010110010010111", "111001111100111", "111001111001111",
+		"101101111001001", "111100111001111", "111100111101111", "111001010010010",
+		"111101111101111", "111101111001111"]
+	var image := Image.create(digits.length() * 8 + 4, 16, false, Image.FORMAT_RGBA8)
+	image.fill(Color("#1a5865"))
+	for at in digits.length():
+		var bits: String = glyphs[int(digits[at])]
+		for cell in 15:
+			if bits[cell] == "1":
+				image.fill_rect(Rect2i(at * 8 + 3 + cell % 3 * 2, 3 + floori(float(cell) / 3.0) * 2, 2, 2), Color.WHITE)
+	var texture := ImageTexture.create_from_image(image)
+	_event_picker_badges[number] = texture
+	return texture
 
 
 func select_node(i: int) -> void:
@@ -769,8 +838,9 @@ func _rebuild() -> void:
 		_label(_fields, "イベントを足して、会話や演出をつなぎます。", 16)
 		return
 	_text("イベント名", event.get("name", event.id), func(t: String):
+		var previous: String = event.get("name", event.id)
 		event.name = t
-		_events.set_item_text(event_index, t))
+		_rename_event_picker_item(previous, t))
 	_automatic_event_editor(event)
 	var start_options := _node_options()
 	_picker("最初の場面", start_options, event.start, _set_event_start.bind(event))
