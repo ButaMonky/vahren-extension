@@ -179,7 +179,7 @@ const FIELDS := [
 ]
 
 # 部品の欄ではない、部品の側の決まった欄。
-const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient", "vt_alpha_absolute_age", "vt_native_anime_clock", "vt_contact_before_finish", "vt_drop_selected_stat", "vt_sound_at_wait_end"]
+const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient", "vt_alpha_absolute_age", "vt_native_anime_clock", "vt_contact_before_finish", "vt_drop_selected_stat", "vt_sound_at_wait_end", "vt_status_single_pick"]
 
 static var _by_key := {}
 
@@ -940,10 +940,13 @@ static func _range_min(entry: Dictionary) -> float:
 #   add2 から乱数で1つ（add_pick 1）。状態でない名前（強化の hp など）は捨てる。add_per の 0 と無しは 100。
 static func _native_status(part: Dictionary, attr_index: Dictionary, out: Dictionary) -> void:
 	var add := _names(part.get("add", ""))
+	var no_direct := add.is_empty()
 	add.erase("@")
 	var names := add
+	var one_source := false
 	if add.is_empty():
 		names = _names(part.get("add2", ""))
+		one_source = names.size() == 1
 		names.erase("@")
 	var kinds := PackedInt32Array()
 	var attrs := PackedInt32Array()
@@ -958,6 +961,10 @@ static func _native_status(part: Dictionary, attr_index: Dictionary, out: Dictio
 	out["add_kind"] = kinds
 	out["add_attr"] = attrs
 	out["add_pick"] = 1 if add.is_empty() and not _on(part.get("add_all", false)) and kinds.size() > 1 else 0
+	# Resolve the original candidate count before excluding empty or unknown entries.
+	if (is_same(part.get("vt_status_single_pick"), true) and no_direct and one_source and kinds.size() == 1
+		and not _on(part.get("add_all", false)) and str(part.get("func", "missile")) in [FUNC_NONE, "sword", "missile"]):
+		out["vt_status_single_pick"] = true
 	var per: Variant = part.get("add_per", 100)
 	out["add_per"] = clampi(int(per), 0, 100) if (per is int or per is float) and int(per) > 0 else 100
 

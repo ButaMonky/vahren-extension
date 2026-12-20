@@ -18,6 +18,7 @@ const CONFUSION := 3
 const ILLUSION := 4
 const FEAR := 6
 const COUNT := 7
+const PICK_MARK := "vt_status_single_pick"
 
 var passed := 0
 var failed := 0
@@ -28,6 +29,7 @@ func _initialize() -> void:
 	data = Loader.load_all()
 	_values()
 	_afflict()
+	_singleton_add2()
 	_suck()
 	_recover()
 	_effects()
@@ -218,3 +220,105 @@ func _poison() -> void:
 	_check(_status(on, 2, POISON) < 0.0, "毒が掛かる")
 	_check(on.native.get_hp()[2] < 100000.0 - 9999.0, "毒の間は行動の回ごとに最大体力の 10%% が減る（%.0f）" % on.native.get_hp()[2])
 	_check(is_equal_approx(off.native.get_hp()[2], 100000.0), "poison_per 0 なら減らない（%.0f）" % off.native.get_hp()[2])
+
+
+func _singleton_add2() -> void:
+	var eligible := {"add2":"para","add_per":35.0}
+	var marked := _mark(eligible)
+	var stock_native := _native(eligible)
+	_check(stock_native.get("add_pick") == 0 and stock_native.get("add_per") == 35
+		and stock_native.get("add_kind") == PackedInt32Array([PARALYSIS])
+		and not stock_native.has(PICK_MARK), "unmarked single uses legacy0")
+	var fixed := _native(marked)
+	_check(is_same(fixed.get(PICK_MARK), true) and fixed.get("add_pick") == 0 and fixed.get("add_per") == 35
+		and fixed.get("add_kind") == stock_native.get("add_kind"), "true preserves wire0 and forwards separate marker")
+	_map_unchanged(eligible, "false", false)
+	_map_unchanged(eligible, "string true", "true")
+	_map_unchanged(eligible, "integer 1", 1)
+	_map_unchanged({"add":"para", "add2":"poi"}, "explicit direct add wins")
+	_map_unchanged({"add2":"para", "add_all":"on"}, "add_all one")
+	_map_unchanged({"add2":"para,poi"}, "multiple known")
+	_map_unchanged({"add2":"para,unrecognized_rank90_status"}, "unknown plus known not new single")
+	_map_unchanged({"add2":"@,para"}, "empty slot plus known not new single")
+	_map_unchanged({"add2":"unrecognized_rank90_status"}, "unknown only")
+	_map_unchanged({"add2":"para", "func":"heal"}, "heal")
+	_map_unchanged({"add2":"para", "func":"status"}, "stat modifiers")
+	_map_unchanged({"add2":"para", "func":"summon"}, "summon")
+	_map_unchanged({"add2":"para", "func":"charge"}, "charge not yet proven")
+
+	var full := {"add2":"para","add_per":100.0}
+	var duplicate := {"add2":"para,para","add_per":100.0}
+	var direct := {"add":"para","add_per":100.0}
+	var all := {"add2":"para","add_per":100.0,"add_all":"on"}
+	var before := _trace(full)
+	var extra_draw := _trace(duplicate)
+	var after := _trace(_mark(full))
+	_check(before.hits > 1 and before.status_min < 0.0 and extra_draw.hits > 1, "same known status is applied in regular engine")
+	_check(before != extra_draw and before.shown == extra_draw.shown and not before.shown.is_empty(),
+		"extra candidate RNG changes battle results without changing the initial trajectory")
+	_check(before == _trace(direct) and before == _trace(all), "legacy single, direct, all remain equal")
+	_check(after == extra_draw, "marked singleton reproduces extra RNG with identical regular shot/hit/HP/status")
+	_check(_trace(_mark(direct)) == _trace(direct) and _trace(_mark(all)) == _trace(all),
+		"direct add and add_all runtime controls unchanged")
+	_check(_trace(_mark({"add2":"para,poi"})) == _trace({"add2":"para,poi"}), "multiple runtime unchanged")
+	_check(_trace(_mark({"add2":"para,unrecognized_rank90_status"})) == _trace(full), "unknown mixture runtime unchanged")
+	var miss := {"add2":"para","add_per":1.0}
+	var miss_stock := _trace(miss, 2)
+	var miss_extra := _trace({"add2":"para,para","add_per":1.0}, 2)
+	_check(miss_stock.hits == 2 and miss_stock.status_min >= 99.5 and miss_stock == miss_extra,
+		"first two damage entries have no status under 1 percent; following damage RNG agrees")
+	_check(_trace(_mark(miss), 2) == miss_stock, "marked skill must not consume candidate RNG if chance rejects")
+	var wire := _trace(full, 0, {"add_pick":0})
+	_check(wire.hits > 1 and wire == _trace(full, 0, {"add_pick":1}) and wire == _trace(full, 0, {"add_pick":2}),
+		"Native legacy singleton remains unchanged for 0, 1 and out-of-range 2")
+	_check(wire == _trace(full, 0, {PICK_MARK:"true"}) and wire == _trace(full, 0, {PICK_MARK:1}),
+		"Native does not treat string or integer markers as true")
+	_check(wire == _trace(full, 0, {PICK_MARK:true, "add_kind":PackedInt32Array([PARALYSIS, 999])}),
+		"Native must not infer a singleton after discarding an invalid candidate")
+	var wire_marked := _trace(full, 0, {PICK_MARK:true})
+	var wire_duplicate := _trace(duplicate, 0, {"add_pick":1})
+	_check(wire_marked == wire_duplicate and wire_marked != wire,
+		"Native true opts in with one existing candidate and does not expand legacy selection values")
+
+
+func _native(extra: Dictionary) -> Dictionary:
+	var graph := shot(extra)
+	return Classic.native_part(graph.parts.p, {})
+
+
+func _mark(extra: Dictionary, value: Variant = true) -> Dictionary:
+	return extra.merged({PICK_MARK:value}, true)
+
+
+func _map_unchanged(extra: Dictionary, label: String, value: Variant = true) -> void:
+	_check(_native(extra) == _native(_mark(extra, value)), "%s not opted in" % label)
+
+
+func _trace(extra: Dictionary, hit_limit := 0, override := {}) -> Dictionary:
+	var adjusted := extra.merged({"str":{"type":"attack","pct":95}}, true)
+	var sim := _make(shot(adjusted), {}, {}, {"status_recover":0.0, "damage_min":0.55, "damage_max":1.45, "damage_min2":0.12, "damage_max2":1.9})
+	if not override.is_empty():
+		var part: int = sim.native.add_classic_part(_native(adjusted).merged(override, true))
+		var skill: int = sim.native.add_classic_skill(part)
+		sim.native.set_unit_type_classic_skill(sim.utype[0], skill, 0.0, 600.0)
+	var last_hp: float = sim.native.get_hp()[2]
+	var hits := 0
+	var best: float = _status(sim, 2, PARALYSIS)
+	var frames := []
+	var shown := []
+	for tick in 320:
+		sim.step()
+		if shown.size() < 6:
+			var shots: PackedFloat32Array = sim.native.get_classic_shots()
+			if not shots.is_empty():
+				shown.append([tick+1,shots[1],shots[2]])
+		var hp: float = sim.native.get_hp()[2]
+		var status: float = _status(sim, 2, PARALYSIS)
+		best = minf(best, status)
+		if hp != last_hp:
+			hits += 1
+			last_hp = hp
+			frames.append([tick+1,hp,status])
+			if hit_limit > 0 and hits >= hit_limit:
+				break
+	return {"hits":hits, "status_min":best, "frames":frames,"shown":shown}
