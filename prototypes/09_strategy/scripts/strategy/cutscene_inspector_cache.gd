@@ -88,7 +88,8 @@ static func _conditions(board: Variant, track: Dictionary, layout: Variant = nul
 	var open := []
 	for name: String in OPEN_FLAGS:
 		open.append(board.get(name))
-	return {"layout": layout_key(board) if layout == null else layout, "open": open, "hash": track.hash()}
+	return {"layout": layout_key(board) if layout == null else layout, "open": open, "hash": track.hash(),
+		"audio": _ready_mp3_stamp(board, track) if track.get("kind") == "audio" else []}
 
 
 # 選び直したときの項目（最初の項目）。
@@ -98,8 +99,24 @@ static func _default_channel(board: Variant, track: Dictionary) -> String:
 
 
 # 今の設定欄を作り置けるか。shown_channel・shown_key は設定欄が表示している項目とキー。
+# 既に読めるMP3だけ。新規読込やWAVの待機欄を作り置きしない。
+static func _ready_mp3_stamp(board: Variant, track: Dictionary) -> Array:
+	var source := String(track.get("source", ""))
+	if board._playing or track.get("audio_group", "") == "voice" or track.get("audio_loop", false) == true \
+		or track.has("clear_audio_buffer") or source.get_extension().to_lower() != "mp3" or source.begins_with("res://"):
+		return []
+	var resolved: String = board.Rig.image_path(board.Canvas.SOURCE_BASE, source).simplify_path()
+	if ProjectSettings.localize_path(resolved).begins_with("res://"):
+		return []
+	var ready: Variant = board._canvas._sounds.get(resolved)
+	if not ready is AudioStreamMP3 or not FileAccess.file_exists(resolved):
+		return []
+	return [ready.get_instance_id(), FileAccess.get_modified_time(resolved)]
+
 static func _storable(board: Variant, track: Dictionary, shown_channel: String, shown_key: int) -> bool:
-	if track.is_empty() or track.get("locked", false) or track.get("kind") in SKIP_KINDS:
+	if track.is_empty() or track.get("locked", false) or track.get("kind") == "particle":
+		return false
+	if track.get("kind") == "audio" and _ready_mp3_stamp(board, track).is_empty():
 		return false
 	if track.has("particle_output") or board._wav_inspector_waiting or board._ctrl_bands or board._band_selection.size() > 1:
 		return false
@@ -112,7 +129,7 @@ static func _storable(board: Variant, track: Dictionary, shown_channel: String, 
 # 選択を次の帯に移してから呼ぶ。入力中の欄が隠れて確定しようとしても、前の帯には書き込まれない（作り直しと同じ）。
 # keep_dirty：手が空いたときの作り置きで、今の設定欄を一時的に隠すだけのとき true（書き換え済みでも預かる）。
 func store(board: Variant, track: Dictionary, shown_channel: String, shown_key: int, keep_dirty := false) -> void:
-	if not _storable(board, track, shown_channel, shown_key) or (live_dirty and not keep_dirty):
+	if (keep_dirty and track.get("kind") == "audio") or not _storable(board, track, shown_channel, shown_key) or (live_dirty and not keep_dirty):
 		forget(String(track.get("id", "")))
 		return
 	var id := String(track.id)
@@ -217,7 +234,8 @@ func restore(board: Variant, track: Dictionary, allow_dirty := false) -> bool:
 		return false
 	var entry: Dictionary = _entries[id]
 	if (entry.dirty and not allow_dirty) or not is_same(entry.track, track) or entry.conditions != _conditions(board, track) or board._wav_inspector_waiting \
-			or board._ctrl_bands or board._band_selection.size() > 1 or track.get("locked", false):
+			or board._ctrl_bands or board._band_selection.size() > 1 or track.get("locked", false) \
+		or (track.get("kind") == "audio" and _ready_mp3_stamp(board, track).is_empty()):
 		forget(id)
 		return false
 	if board.channel != _default_channel(board, track) or board.selected_key != -1:

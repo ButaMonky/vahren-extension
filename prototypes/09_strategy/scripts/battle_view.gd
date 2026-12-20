@@ -368,6 +368,7 @@ class ClassicShotLayer extends Node2D:
 	var hitbox_axes: Dictionary = {}
 	var _decorative_frames: Dictionary = {}
 	var _decorative_parts := PackedInt32Array()
+	var _ru_laser_parts := {}
 	var _decorative_queried := false
 	var support_icons: Array = []
 	var flashes: Array[Dictionary] = []   # {"pos": マス, "size": px, "style", "born": 秒}
@@ -597,6 +598,8 @@ class ClassicShotLayer extends Node2D:
 
 	func _group_shots(ids := PackedInt32Array()) -> void:
 		_decorative_parts.clear()
+		var marked: Variant = view.sim.get("classic_ru_laser_render_parts") if view != null and view.sim != null else null
+		_ru_laser_parts = marked if marked is Dictionary else {}
 		for rows: Array in _rows:
 			rows.clear()
 		var previous := _collapse_history
@@ -623,7 +626,7 @@ class ClassicShotLayer extends Node2D:
 					_collapsed_rows[i] = true
 			if looks.size() >= (i + 1) * 4 and looks[i * 4 + 1] <= 0.0:
 				continue
-			if look.decorative_dimensions and not _decorative_parts.has(part):
+			if (look.decorative_dimensions or _ru_laser_parts.has(part)) and not _decorative_parts.has(part):
 				_decorative_parts.append(part)
 			var layer := 2 if look.ground_layer else 0
 			if look.texture_add:
@@ -634,7 +637,7 @@ class ClassicShotLayer extends Node2D:
 			if layer != 2 and not look.ground and ClassicLooks.shadow and looks.size() >= (i + 1) * 4 and looks[i * 4] > SHADOW_FROM:
 				_rows[2].append(i)
 
-	func _decorative_size(row: int, size: Vector2) -> Vector2:
+	func _query_decorative_frames() -> void:
 		# No Native pass for scenes without an actually drawn marked sprite.
 		if not _decorative_queried:
 			_decorative_queried = true
@@ -642,7 +645,17 @@ class ClassicShotLayer extends Node2D:
 				var native: Object = view.sim.native
 				if native.has_method(&"get_classic_visual_frames"):
 					_decorative_frames = native.get_classic_visual_frames(_decorative_parts)
+	func _decorative_size(row: int, size: Vector2) -> Vector2:
+		_query_decorative_frames()
 		return ClassicLooks.decorative_dimensions(size, int(_decorative_frames[row])) if _decorative_frames.has(row) else size
+
+	# RUの光線の表示幅だけを、原作と同じ活動フレーム番号から求める。
+	func _ru_laser_render_size(row: int, size: Vector2) -> Vector2:
+		_query_decorative_frames()
+		var active: Variant = _decorative_frames.get(row)
+		if not active is int or active < 0:
+			return size
+		return Vector2(clampi(floori(float(active) / 3.0), 0, 6), size.y)
 
 	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool, texture_add := false) -> void:
 		var layer := 4 if texture_add else (2 if ground else 0) + int(bright)
@@ -689,7 +702,11 @@ class ClassicShotLayer extends Node2D:
 				var activity := _anime_activity[i] if i < _anime_activity.size() else -1
 				var region := ClassicLooks.frame_rect(look, tex.get_size(), age, activity, z if looks.size() >= (i + 1) * ClassicLooks.LOOK_STRIDE else -1.0)
 				var size := Vector2(shots[k + 5], shots[k + 6])
-				if look.decorative_dimensions:
+				if _ru_laser_parts.has(int(shots[k])):
+					size = _ru_laser_render_size(i, size)
+					if size.x == 0.0:
+						continue
+				elif look.decorative_dimensions:
 					size = _decorative_size(i, size)
 				if ClassicLooks.hide_zero_size_body(look, size):
 					continue
