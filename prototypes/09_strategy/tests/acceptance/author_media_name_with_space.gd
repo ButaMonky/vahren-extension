@@ -99,7 +99,7 @@ func _run() -> void:
 	if DirAccess.dir_exists_absolute(base) or DirAccess.make_dir_recursive_absolute(folder) != OK \
 			or DirAccess.make_dir_recursive_absolute(other) != OK \
 			or not _photo1638(folder, WITH_SPACE, Color.CORAL) or not _photo1638(folder, WITHOUT_SPACE, Color.ROYAL_BLUE) \
-			or not _photo1638(folder, UNMATCHED_SPACE, Color.WHITE) or not _photo1638(other, WITH_SPACE, Color.GREEN):
+			or not _photo1638(folder, "Red　Fox.png", Color.BLACK) or not _photo1638(folder, UNMATCHED_SPACE, Color.WHITE) or not _photo1638(other, WITH_SPACE, Color.GREEN):
 		await _finish_name1638(3, {"hold": "isolated PNGs with distinct sources"})
 		return
 	_name_board = Board.new()
@@ -122,7 +122,7 @@ func _run() -> void:
 	var list := target.get("files") as ItemList
 	var peer_list := peer.get("files") as ItemList
 	if target.get_window() != root or peer.get_window() != root or not target.is_visible_in_tree() \
-			or list.item_count != 3 or peer_list.item_count != 1 \
+			or list.item_count != 4 or peer_list.item_count != 1 \
 			or ProjectSettings.globalize_path(target.call("folder_label")) != folder \
 			or ProjectSettings.globalize_path(peer.call("folder_label")) != other \
 			or not await _focus_name_row1638(list, WITH_SPACE):
@@ -196,6 +196,19 @@ func _run() -> void:
 		await _finish_name1638(3, {"hold": "ordinary same-folder preparation after the mouse/Space contrast"})
 		return
 	changes.clear()
+	# Supplemental existing control: fullwidth is an actual character, not native halfwidth Space.
+	_type_red1638()
+	_push_name_key1638(KEY_NONE,12288)
+	_push_name_key1638(KEY_F,102)
+	var fullwidth := _picked_name1638(list)
+	_push_name_key1638(KEY_UP)
+	if fullwidth != "Red　Fox.png" or shot != model or _name_board.call("get_edit_history") != before_history:
+		await _finish_name1638(3, {"hold": "fullwidth existing search or model changed"})
+		return
+	var after_arrow := _picked_name1638(list)
+	print("MEDIA2506_CONTRAST ",JSON.stringify({"fullwidth":fullwidth,"arrow":after_arrow,"no_data_change":shot==model,"no_edit":_name_board.call("get_edit_history")==before_history}))
+	await create_timer(1.06, true, false, true).timeout
+
 	var started := Time.get_ticks_msec()
 	_type_red1638()
 	var after_red := _picked_name1638(list)

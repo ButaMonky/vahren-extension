@@ -41,10 +41,11 @@ class FileRows extends ItemList:
 			return
 		var now := Time.get_ticks_msec()
 		var continuing := now - _last_key < 1000
-		var space := event.unicode == 32
+		var space: bool = event.unicode == 32
 		# 入力途中で該当する名前があるときだけ、Spaceを選択切替でなく文字として扱う。
 		if space:
-			var current := get_current()
+			var selected_rows := get_selected_items()
+			var current: int = selected_rows[0] if selected_rows.size() == 1 else -1
 			if not _space_continuation or not continuing or prefix.is_empty() \
 					or event.shift_pressed or event.ctrl_pressed or event.meta_pressed \
 					or current < 0 or not is_selected(current) or not get_item_text(current).to_lower().begins_with(prefix):
