@@ -1,6 +1,7 @@
 # #668 戦闘技一覧の同名識別
 
 - #668 comment-7883113697 / #228 comment-7883113999。着手 bbb30d1d、20f00f4e を通常同期。#711 の同名人材・往復とは別で、人材から開く戦闘技主一覧だけ。
-- 旧表示は異なるIDの技を同じ名前・空の案内で表示した。短い先頭番号と完全IDのツールチップで同名グループだけを区別する。改名時も新旧のグループだけを更新し、行の順、選択、登録ID、割当、戻り先、Undoを変えない。
-- Windows 4.7.2 AMD/OpenGL、合成作品で通常データ→人材→戦闘の技。1366×768赤20/3→23/0、1920×1080で一覧座標から選んで22/0。狭幅は名前の文字幅が一覧を超えても短い接頭部が収まることをフォントと実コントロールで確認し、選択は既存の通知経路。画素差、物理マウス、実作品は対象外。
-- 既存人材26/0、人材の常に効く技9/0、専用headless22/0。既存常時技試験の終了時はCanvasItem/ObjectDB未解放の警告あり、判定と終了コードは正常。既存ルート・現用・保存形式は変更していない。
+
+- Review of the first candidate found a real regression: Godot ItemList searches the visible text, so a "[1] " prefix prevented T from finding "Twin strike". At 1920×1080 the revised fixture failed on the old candidate (20 passed, 3 failed, including the actual T key event).
+- The editor keeps the plain name as row text, uses a small separate LEFT number badge for duplicate names, and still exposes the full stable skill ID in the tooltip. Renaming refreshes only the old and new groups. The cached number textures are created from a local bitmap; no new image file or theme dependency.
+- The synchronized 6d805d3a baseline plus this patch: Windows AMD OpenGL 1920×1080 24/24 (viewport keyboard and mouse events), 1366×768 25/25 (viewport keyboard with narrow width, long Japanese name and left badge; explicit selection for the second route), headless 23/23. Tested exact IDs, stable order and badges after reload, natural name search, badge removal/restoration on rename, assignment and person Undo/Redo. No OS keyboard/mouse input or use of an existing project file; no saves or other screens modified.
