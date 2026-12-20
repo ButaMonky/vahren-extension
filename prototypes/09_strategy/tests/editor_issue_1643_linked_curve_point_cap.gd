@@ -67,9 +67,40 @@ func _run() -> void:
 	await process_frame
 	_check(_sizes() == [253,255,255,2], "undo restores linked axes below the cap")
 	_check(_board.can_redo_edit(), "redo is still available")
+	await _imported_axis_grid(last)
 	_board.free()
 	print("LINKED_CAP_RESULT ",_passed," ",_failed)
 	quit(int(_failed>0))
 func _sizes() -> Array:
 	var t: Dictionary = _board.shot.tracks[0]
 	return [t.midpoints.size(),t.time_curves.x.points.size(),t.time_curves.y.points.size(),t.time_curves.z.points.size()]
+
+
+# リンク中の保存点の時刻・本数が軸ごとに異なっても、表示と追加は同じ中間点の格子を使う。
+func _imported_axis_grid(last: Vector2) -> void:
+	_check(_board.redo_edit(), "redo reconstructs a valid 256-point starting case")
+	await process_frame
+	var loaded := _board.shot.duplicate(true)
+	# 通常の store は共通格子に揃えるので、検査に通る読込データの生の形を作る。
+	loaded.tracks[0].time_curves["y"] = {"link": true,
+		"points": [[0.0,0.0,0.0,0.0],[0.913,0.37,0.09,0.19],[1.0,1.0,0.0,0.0]]}
+	_board.edit_shot(loaded)
+	_board.selected = 0
+	_board.channel = "x"
+	_board.selected_key = 0
+	_board.seek(1.25)
+	_board._curve_panel.bind_curve("x", "X")
+	for j in 4:
+		await process_frame
+	var active: Dictionary = _board.shot.tracks[0]
+	var x := TimeCurve.resolve(active, "x")
+	var y := TimeCurve.resolve(active, "y")
+	var same_grid := x.map(func(point: Array): return point[0]) == y.map(func(point: Array): return point[0])
+	_check(_sizes() == [254,256,3,2] and Cuts.validate(_board.shot).is_empty(),
+		"valid loaded data can have different stored linked times and counts")
+	_check(x.size() == 256 and y.size() == 256 and same_grid, "both axes resolve to the shared 256-point grid")
+	var before := _state()
+	_click(last,MOUSE_BUTTON_LEFT,true)
+	await process_frame
+	_check(_state() == before and _sizes() == [254,256,3,2],
+		"addition is refused at the shared limit without rewriting different stored grids")
