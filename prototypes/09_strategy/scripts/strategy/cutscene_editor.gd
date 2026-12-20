@@ -11514,6 +11514,30 @@ func _source_offset_field(track: Dictionary, title: String, field_id: StringName
 
 
 # 参照先を決めるまで、現在の演出にはトラックを増やさない。
+# 名前が欄に入り切らない同名候補だけ、IDを先にして見える幅に収める。
+func _composition_picker_label(picker: OptionButton, choice: Dictionary, panel_width: float) -> String:
+	if not choice.has("shared_label"):
+		return choice.label
+	var font := picker.get_theme_font("font")
+	var font_size := picker.get_theme_font_size("font_size")
+	var width := panel_width - picker.get_theme_stylebox("normal").get_minimum_size().x \
+		- picker.get_theme_icon("arrow").get_size().x - 24.0
+	if font.get_string_size(choice.label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= width:
+		return choice.label
+	var identifier := "（%s ／ %s）" % [choice.event, choice.node]
+	var label: String = choice.shared_label
+	var low := 0
+	var high := label.length()
+	while low < high:
+		var mid := (low + high + 1) >> 1
+		var shown := identifier + " " + label.left(mid) + "…"
+		if font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= width:
+			low = mid
+		else:
+			high = mid - 1
+	return identifier if low == 0 else identifier + " " + label.left(low) + "…"
+
+
 func _choose_composition(track: Dictionary = {}, insert_at := -1, nested_path: Array[String] = [], place := {}) -> void:
 	var choices := _available_compositions()
 	if choices.is_empty():
@@ -11544,7 +11568,7 @@ func _choose_composition(track: Dictionary = {}, insert_at := -1, nested_path: A
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(notice)
 	for choice: Dictionary in choices:
-		picker.add_item(choice.label)
+		picker.add_item(_composition_picker_label(picker, choice, panel.custom_minimum_size.x))
 		var index := picker.item_count - 1
 		picker.set_item_tooltip(index, "%s　長さ %.2f秒" % [choice.label, choice.duration])
 		var reference := {"event": choice.event, "node": choice.node}
