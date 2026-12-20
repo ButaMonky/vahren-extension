@@ -495,7 +495,7 @@ class ClassicShotLayer extends Node2D:
 					# #2229: original imported Devour's actual nine-frame hit art only.
 					if _devour_attached_flash(sim, part, look):
 						record["attached_unit"] = unit
-					flashes.append(record)
+					_append_hit_flash(record)
 		sim.classic_hit_flashes.clear()
 		flashes = flashes.filter(func(f: Dictionary) -> bool:
 			return now - float(f.born) < _flash_life(f) and _flash_target_valid(f, sim))
@@ -771,6 +771,20 @@ class ClassicShotLayer extends Node2D:
 		return side >= 0 and side < sim.auto_teams.size() and not bool(sim.auto_teams[side])
 
 	# 消えた所の光（flash・flash_image）。加算で、時間とともに薄くする。
+	func _append_hit_flash(record: Dictionary) -> void:
+		flashes.append(record)
+		if not record.has("attached_unit"):
+			return
+		# 既存のDevour互換判定を通った命中光だけ、対象ごとに最新8件を残す。
+		var unit: int = record.attached_unit
+		var kept := 0
+		for i in range(flashes.size() - 1, -1, -1):
+			if flashes[i].get("attached_unit", -1) == unit:
+				kept += 1
+				if kept > 8:
+					flashes.remove_at(i)
+
+
 	static func _devour_attached_flash(sim: Variant, part: int, look: Dictionary) -> bool:
 		return sim.classic_devour_flash_parts.has(part) \
 			and look.get("flash_size", 0.0) == 32.0 and look.get("flash_anime", 0) == 9 \
