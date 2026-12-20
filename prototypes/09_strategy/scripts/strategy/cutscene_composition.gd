@@ -38,10 +38,14 @@ static func choices(project: Dictionary, origin: Dictionary = {}) -> Array[Dicti
 			counts[entry.label] = counts.get(entry.label, 0) + 1
 	for entry: Dictionary in entries:
 		var label: String = entry.label
-		if counts.get(label, 0) > 1:
-			label = _identified_label(label, entry.event, entry.node)
-		result.append({"event": entry.event, "node": entry.node, "label": label,
-			"duration": float(entry.shot.get("duration", 0.0))})
+		var identified: bool = counts.get(label, 0) > 1
+		var item := {"event": entry.event, "node": entry.node,
+			"label": _identified_label(label, entry.event, entry.node) if identified else label,
+			"duration": float(entry.shot.get("duration", 0.0))}
+		# 選択窓で長い同名項目だけ表示順を替えられるよう、元の表示名も渡す。
+		if identified:
+			item["shared_label"] = label
+		result.append(item)
 	return result
 
 
