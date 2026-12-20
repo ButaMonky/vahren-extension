@@ -2630,6 +2630,24 @@ func step() -> void:
 
 
 # 1刻み分の計算。巻き戻しの処理（区切りの判定・倒れた使い手の巻き戻し・保存）は step() が途中の return に関係なく最後に1回通す。
+func _collect_support_icons(ev: PackedFloat32Array) -> void:
+	for offset in range(0, ev.size(), 5):
+		if int(ev[offset]) != EV_SUPPORT_ICON: continue
+		var flags := int(ev[offset + 3])
+		# Keep legacy projectile buffs on every stage; new direct icons require explicit opt-in.
+		if (flags & SUPPORT_ICON_DIRECT) != 0 and not _direct_support_icons:
+			continue
+		var target := int(ev[offset + 1])
+		var stat := int(ev[offset + 4])
+		if target >= 0 and target < pos.size() and stat >= 0 and stat < CombatSkill.Classic.HEAL_NAMES.size():
+			var stat_name: String = CombatSkill.Classic.HEAL_NAMES[stat]
+			var suffix := "_down" if (flags & SUPPORT_ICON_DOWN) != 0 else ""
+			var image: String = support_images.get(stat_name + suffix, "")
+			if not image.is_empty():
+				support_icons.append({"pos": pos[target], "image": image, "tick": tick})
+				if support_icons.size() > 512: support_icons.pop_front()
+
+
 func _step_battle() -> void:
 	var running := winner == -1
 	var units_before := n    # 合図「召喚した」：この刻みに増えたユニットを数える
@@ -2700,21 +2718,7 @@ func _step_battle() -> void:
 	if running and winner == -1 and not _death_grants.is_empty():
 		TestDeathGrants.apply(self, _death_grants, ev)
 	if show_support:
-		for offset in range(0, ev.size(), 5):
-			if int(ev[offset]) != EV_SUPPORT_ICON: continue
-			var flags := int(ev[offset + 3])
-			# Keep legacy projectile buffs on every stage; new direct icons require explicit opt-in.
-			if (flags & SUPPORT_ICON_DIRECT) != 0 and not _direct_support_icons:
-				continue
-			var target := int(ev[offset + 1])
-			var stat := int(ev[offset + 4])
-			if target >= 0 and target < pos.size() and stat >= 0 and stat < CombatSkill.Classic.HEAL_NAMES.size():
-				var stat_name: String = CombatSkill.Classic.HEAL_NAMES[stat]
-				var suffix := "_down" if (flags & SUPPORT_ICON_DOWN) != 0 else ""
-				var image: String = support_images.get(stat_name + suffix, "")
-				if not image.is_empty():
-					support_icons.append({"pos": pos[target], "image": image, "tick": tick})
-					if support_icons.size() > 512: support_icons.pop_front()
+		_collect_support_icons(ev)
 	if has_sounds:
 		_queue_classic_sounds(ev)
 	var script_raised: Array = []
