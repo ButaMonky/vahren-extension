@@ -477,7 +477,10 @@ static func _imported_ray_gradient(ref: String, fields: Dictionary) -> Dictionar
 
 
 static func _imported_zero_size(ref: String, fields: Dictionary) -> Dictionary:
-	if fields.has("vt_authored_zero_size") or fields.get("func") != "missile" or not is_same(fields.get("d360"), true):
+	if fields.has("vt_authored_zero_size") or fields.get("func") != "missile":
+		return fields
+	fields = _imported_four_zero_size(ref, fields)
+	if fields.has("vt_authored_zero_size") or not is_same(fields.get("d360"), true):
 		return fields
 	var expected: Dictionary
 	var asset: String
@@ -502,6 +505,50 @@ static func _imported_zero_size(ref: String, fields: Dictionary) -> Dictionary:
 			if not (value is int or value is float) or value != expected[key]:
 				return fields
 		elif value != expected[key]:
+			return fields
+	for key: String in fields:
+		if key.begins_with("resize") and not expected.has(key):
+			return fields
+	var part := fields.duplicate()
+	part["vt_authored_zero_size"] = true
+	return part
+
+
+
+# #2252: 原作寸法とEXの実画面差を確認した4参照だけ。旧2参照のd360条件は変更しない。
+static func _imported_four_zero_size(ref: String, fields: Dictionary) -> Dictionary:
+	var expected: Dictionary
+	var asset: String
+	match ref:
+		"hk_b_babylon__whiteknn23#b_babylon_nt3":
+			asset = "gilgamenomi3_1.png"
+			expected = {"w": 0, "h": 93, "resize_w": 16, "resize_w_max": 53, "resize_h": -16, "resize_h_min": 62, "resize_interval": 1, "time": 4}
+		"hk_b_babylon__whiteknn23#b_babylon_nt3b":
+			asset = "gilgamenomi3_1.png"
+			expected = {"w": 79, "h": 0, "resize_w": -8, "resize_w_min": 53, "resize_h": 8, "resize_h_max": 62, "resize_interval": 1, "time": 4}
+		"hk_b_babylon__whiteknn23#b_babylon_nt8":
+			asset = "circle_1.png"
+			expected = {"w": 0, "h": 0, "resize_x": 30, "resize_y": 15, "resize_a": -15, "resize_a_start": 1, "resize_interval": 2, "time": 32}
+		"hk_b_medama_n2#b_medama_nt3b_r":
+			asset = "medama2_1.png"
+			expected = {"w": 48, "h": 0, "resize_w": -6, "resize_w_min": 24, "resize_h": 6, "resize_h_max": 24, "resize_interval": 1, "time": 4}
+		_:
+			return fields
+	if ref.ends_with("#b_babylon_nt8"):
+		if not is_same(fields.get("d360"), true):
+			return fields
+	elif fields.has("d360"):
+		return fields
+	var image: Variant = fields.get("image")
+	if not image is String or String(image).get_file() != asset or not is_same(fields.get("center"), true):
+		return fields
+	for key: String in ["str", "ground", "vt_draw"]:
+		if fields.has(key):
+			return fields
+	expected["damage"] = -3
+	for key: String in expected:
+		var value: Variant = fields.get(key)
+		if not (value is int or value is float) or value != expected[key]:
 			return fields
 	for key: String in fields:
 		if key.begins_with("resize") and not expected.has(key):
