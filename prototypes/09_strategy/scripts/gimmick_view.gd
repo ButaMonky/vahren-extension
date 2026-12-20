@@ -31,6 +31,7 @@ var timeline_preview := false # 作者の下見では効果音と揺れを選ん
 var show_map_sprites := true
 var show_world_ground_particles := true
 var cutscene_preview_space: Control
+var apply_player_audio_settings := false
 var cutscene_map_projections: Callable
 var _cutscene: CutsceneCanvas
 var _cutscene_item := -1
@@ -359,6 +360,7 @@ func _cutscene_host(placement: String) -> Node:
 # 透過する演出では、入れ子の演出と同じ描き方で下の絵を見せる。
 func _add_cutscene_canvas(transparent: bool, placement := "top") -> CutsceneCanvas:
 	var canvas := CutsceneCanvas.new()
+	canvas.apply_player_audio_settings = apply_player_audio_settings
 	canvas._inside_composition = transparent or placement != "top"
 	canvas.z_index = 5 if placement == "world" else (1 if placement == "under_hud" else 0)
 	_cutscene_host(placement).add_child(canvas)

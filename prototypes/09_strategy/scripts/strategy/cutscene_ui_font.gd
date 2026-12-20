@@ -4,6 +4,7 @@ extends RefCounted
 static var _regular: Font
 static var _layer: Font
 static var _gauge: Font
+static var _japanese := {}
 
 
 static func regular() -> Font:
@@ -31,6 +32,21 @@ static func _load_regular() -> Font:
 	var fallback := SystemFont.new()
 	fallback.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
 	return fallback
+
+
+# 英数字は base のまま、日本語の字形を UI の書体から引く書体。
+# base に日本語が無いと、文字の並びを作るたびに OS へ代わりの書体を問い合わせて重くなる
+# （帯を選ぶたびに設定欄を作り直すので、クリックのたびに止まって見えた）。
+static func with_japanese(base: Font) -> Font:
+	var ui := regular()
+	if base == null or base == ui or _japanese.values().has(base):
+		return base if base != null else ui
+	if not _japanese.has(base):
+		var font := FontVariation.new()
+		font.base_font = base
+		font.fallbacks = [ui]
+		_japanese[base] = font
+	return _japanese[base]
 
 
 # レイヤー編集の段名・帯名専用。通常のUIや作品の字幕の字幅は変えない。

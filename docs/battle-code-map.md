@@ -97,6 +97,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | `siege_ai.gd` | **攻城の CPU の判断**（敵に歩いて行けないとき、城門を壊す・城壁を壊す・待つに点数を付けて選ぶ。重みは `data/battle/siege_ai.json`） |
 | `strategy/core.gd` の `cpu_next`・`cpu_exec` | **戦略マップの CPU の判断**（雇う・攻める・内政など。1回に1つの行動を返す） |
 | `battle_hooks.gd` | 合図（「倒れた」「攻撃を受けた」などで Lua を動かす） |
+| `battle_ai_script.gd` | **戦闘の AI の台本**（軍ごとの Lua のファイルで、組み込みの作戦に上乗せして部隊を動かす。戦闘データの `ai_scripts`。仕様 `docs/codex/tasks/BATTLE-AI-SCRIPT.md`、#2438） |
 | `skill_hit_lua.gd`・`skill_cast_lua.gd`・`target_pick_lua.gd`・`effect_period_lua.gd` | 技の Lua（命中したとき・使う直前・対象選び・効果の周期） |
 | `battle_summons.gd` | 召喚の係（兵種・強さ・陣営・つなぐ・消す） |
 | `effect_data.gd` | 効果・地形のデータをそろえる |
@@ -128,6 +129,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 |---|---|---|
 | **CPU の思考パターンを足す** | `battle_tactics.h`（差し込み口の一覧と手順）、手本は `battle_tactics_ex.cpp` | `MOVE_STYLE_*` に番号を1つ → 新しいファイルに型（部隊の作戦・兵の狙い・歩き方）を書く → friend と `Battle::tactics()` に1行ずつ → `move_styles.gd` の表に名前。既存の型は変えない |
 | 今の Ex の狙い方を変える | `battle_tactics_ex.cpp` | 今は60刻みごとに一番近い敵の部隊。新しい型として足すと元の動きを残せる |
+| **戦闘の AI をファイルで足す（作品ごとの戦術）** | `battle_ai_script.gd`（仕様 `BATTLE-AI-SCRIPT.md`） | 作品の Lua の台本で足す（エンジンは変えない）。台本から使える部品を増やすなら、技の Lua の部品は `SHARED` に名前を1つ、AI だけの部品は `methods` と `_reader` に1つずつ |
 | 攻城の判断を変える | `siege_ai.gd` | 選択肢と点数の重みはデータ。選択肢を足すなら `_choose`（点数付け）と `_apply`（命令にする）に足す |
 | 戦略マップの CPU を変える | `strategy/core.gd` の `cpu_next` | 行動の候補を順に調べて1つ返す形 |
 | **原作式の技の欄を足す** | `classic_skill.gd` の `FIELDS` → `battle_sim.gd` で C++ へ渡す所 → `classic_core.cpp`／`battle_classic.cpp` | 欄の表に1行足すと、エディター・検査・Lua 書き出しに出る。動きは C++ 側に足す |
@@ -143,6 +145,7 @@ GDScript から C++ の戦闘を呼ぶための窓口です。値の形を変え
 | **ステータス・ダメージの式を変える／新しい能力の型を足す** | `battle_combat.h`（差し込み口の一覧と手順） | 新しいファイルに型を書く → `battle_core.h` の friend に1行 → `battle_combat.cpp` の `Battle::combat()` で選ぶ。今の Ex 式・原作式は残る |
 | **能力（攻撃・防御・魔力・技術など）の読み方を変える／作り直す** | `battle_combat.cpp` の `CombatModel::base_stat`・`CombatModel::stat` | 能力を読む所はすべて `Battle::unit_stat`（→ `CombatModel::stat`）を通る（#2037）。今の値＝兵種の値＋成長の加算（base_stat）＋戦闘中の足し分（`Unit::stat_bonus`）。番号は `UnitStat`（原作の能力の表と同じ並び）。作り直すときはこの2つを上書きすればよい。戦闘中の上げ下げは `Battle::add_stat_bonus`（上限・下限は兵種の `stat_max_pct`） |
 | 効果（状態）の種類を足す | データ（`data/effects.json`）。仕組みは `battle_effects.cpp` | ほとんどはデータだけで足せる |
+| **新しい状態異常を足す／見た目を付ける** | 効果の定義に `stun`・`silence`・`confuse`・`visual` を書く。見た目の絵は `scripts/status_visual.gd` | 手順は [status-ailments.md](status-ailments.md) |
 | 対象選びの形・絞り込みを足す | `battle_support.cpp` の `select_targets` | 仕様 `docs/codex/tasks/BATTLE-TARGET-SELECT.md` |
 | 召喚の決まりを変える | `battle_summons.gd`（GDScript）・`battle_summon.cpp` | 仕様 `BATTLE-SUMMON-SKILLS.md` |
 | Lua から読める情報を足す | `skill_hit_lua.gd` ほか | 足したら `docs/codex/tasks/LUA-INFO-CATALOG.md` に書く |

@@ -805,8 +805,11 @@ func _import_anims(paths: PackedStringArray) -> void:
 		img.save_png(ProjectSettings.globalize_path("%s/%s" % [_dir(), file]))
 		# コマ数の見当：正方形のコマが横に並んでいるとみなす
 		var frames := maxi(1, img.get_width() / maxi(1, img.get_height()))
+		# Exact square-frame strips share the default foot of numbered PNG imports.
+		var square_strip := frames > 1 and img.get_height() >= 2 and img.get_width() == frames * img.get_height()
+		var foot_y := img.get_height() - (1 if square_strip else 2)
 		lib["anims"][id] = {"name": p.get_file().get_basename(), "image": file, "frames": frames, "fps": 12,
-			"foot": [img.get_height() / 2, img.get_height() - 2]}
+			"foot": [img.get_height() / 2, foot_y]}
 	_save(lib, [])
 	editor._select_tool(editor.tool_i)
 

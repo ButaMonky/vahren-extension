@@ -5,6 +5,7 @@ const Board := preload("res://scripts/strategy/cutscene_editor.gd")
 const Menu := preload("res://scripts/strategy/cutscene_effect_menu.gd")
 const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 const Attached := preload("res://scripts/strategy/cutscene_attached_effects.gd")
+const Alpha := preload("res://scripts/strategy/cutscene_object_alpha_effects.gd")
 const Cuts := Board.Cuts
 const ENTRY := "点滅して登場"
 const TIME := "effect_67_01"
@@ -235,7 +236,9 @@ func unchanged(board: Control, model: Dictionary) -> void:
 		check(Cuts.validate(work).is_empty(), rule + " 検証用の作品が有効")
 		board.edit_shot(work)
 		board.seek(at)
-		check(alpha(board._canvas,id) == .5,rule + " 従来どおり消灯しない")
+		# AviUtl2 では待ち・分割・グループ・カメラ・負の時間でも同じスクリプトの式でかかる。
+		var want := expected(work,id,at)
+		check(is_equal_approx(alpha(board._canvas,id),want),rule + " AviUtl2 と同じ透明度 want="+str(want)+" actual="+str(alpha(board._canvas,id)))
 	var child := scene([model.tracks[0].duplicate(true)])
 	var parent := model.duplicate(true)
 	parent.tracks.append({"kind":Cuts.COMPOSITION,"id":"nested","layer":3,"start":0.0,"end":4.0,"shot":child})
@@ -243,14 +246,15 @@ func unchanged(board: Control, model: Dictionary) -> void:
 	board.edit_shot(parent)
 	board.seek(1.05)
 	var vp: SubViewport = board._canvas._compositions.get("nested")
-	check(vp != null and alpha(vp.get_child(0),"focus") == .5 and alpha(board._canvas,"focus") == .5,
-		"実子画面と子を持つ親は旧来の帯α")
+	var inside := expected(model,"focus",1.05)
+	check(vp != null and is_equal_approx(alpha(vp.get_child(0),"focus"),inside) and is_equal_approx(alpha(board._canvas,"focus"),inside),
+		"子画面の中でも親でも同じ透明度")
 	var common := Canvas.new()
 	root.add_child(common)
 	common.size = Vector2(root.size)
 	common.present(model)
 	common.seek(1.05)
-	check(alpha(common,"focus") == .5,"共有Canvasは旧来の帯α")
+	check(is_equal_approx(alpha(common,"focus"),expected(model,"focus",1.05)),"ゲーム内の再生も同じ透明度")
 	common.free()
 	# 両方の名前が別の帯にある時も、既存「点滅」の元の時刻指定を守る。
 	board.edit_shot(model)
@@ -289,7 +293,7 @@ func backdrop(board: Control) -> void:
 	var input: Dictionary = board.shot.duplicate(true)
 	board.seek(1.0)
 	var variable := alpha(board._canvas,"backdrop")
-	check(variable == .5,"背景の登場・変速の消灯点を除外")
+	check(is_equal_approx(variable,expected(board.shot,"backdrop",1.0)),"背景にも変速の登場がかかる")
 	check(shape(pose(board._canvas,"backdrop")) == shape(original)
 		and board.shot == input and board.get_edit_history().position == h,
 		"背景の元色と位置、保存入力・履歴を変えない")
@@ -298,14 +302,14 @@ func backdrop(board: Control) -> void:
 	await settle()
 	board.seek(1.0)
 	var fixed := alpha(board._canvas,"backdrop")
-	check(fixed == .5,"背景の登場・一定の消灯点を除外")
+	check(is_equal_approx(fixed,expected(board.shot,"backdrop",1.0)),"背景にも一定の登場がかかる")
 	board.seek(2.0)
 	check(pose(board._canvas,"backdrop") == original,"背景の登場終了後は元の姿勢")
 	check(board.undo_edit() and not current_effect(board).filter_options[CONSTANT]
 		and board.get_edit_history().position == h,"背景でも既存周期欄のUndoを保つ")
 	board.seek(1.0)
 	var after_undo := alpha(board._canvas,"backdrop")
-	check(after_undo == .5,"背景の登場・Undoで戻った消灯点を除外")
+	check(is_equal_approx(after_undo,expected(board.shot,"backdrop",1.0)),"背景のUndo後も同じ式")
 	var legacy := track("backdrop",1,true)
 	legacy.figure.type = "背景"
 	board.edit_shot(scene([legacy]))
@@ -353,3 +357,11 @@ func run() -> void:
 	await settle()
 	print("点滅して登場の編集下見 成功 %d 件、失敗 %d 件" % [passed,failed])
 	quit(int(failed != 0))
+
+
+# AviUtl2 のスクリプトと同じ式で求めた、帯 id の時刻 at での透明度（元は 0.5）。
+func expected(work: Dictionary, id: String, at: float) -> float:
+	for row: Dictionary in work.tracks:
+		if row.get("id") == id:
+			return .5 * Alpha.factor(row, at - float(row.get("key_start", row.get("start", 0.0))))
+	return -1.0

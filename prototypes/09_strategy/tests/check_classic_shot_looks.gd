@@ -52,7 +52,7 @@ func _style() -> void:
 		"欄が無い部品は絵の無い弾（今までの光の線）")
 	var look := Looks.style({"image": " user://a.png ", "anime": 4, "anime_interval": 3, "bright": "on",
 		"color": "255, 128, 0", "rotate": 12, "alpha_butt": 0, "alpha_tip": 75, "flash": 1, "shake": "on", "ground": true})
-	_check(look.image == "user://a.png" and look.anime == 4 and look.anime_interval == 3 and look.bright and look.ground,
+	_check(look.image == "user://a.png" and look.anime == 4 and look.anime_interval == 3 and look.texture_add and not look.bright and look.ground,
 		"絵・コマ送り・加算・地面の欄を読む")
 	_check(look.color.is_equal_approx(Color(1.0, 128.0 / 255.0, 0.0)), "色は「赤,緑,青」（0〜255）")
 	_check(look.spin == 12.0 and not look.face, "rotate の数は1コマに回す角度")
@@ -237,7 +237,7 @@ func _playback() -> void:
 	_check(aged, "弾ごとの経過が進む")
 	_check(burst_seen, "当たった所から出た部品（ground）も記録する")
 	var shot_style: Dictionary = record.style_of(0)
-	_check(shot_style.image == STRIP and shot_style.bright and shot_style.shake == 6.0, "部品の番号から見た目を引ける")
+	_check(shot_style.image == STRIP and shot_style.texture_add and shot_style.shake == 6.0, "部品の番号から見た目を引ける")
 	_check(not record.shakes.is_empty() and record.shake_at(int(record.shakes[0][0])) > 0.0, "揺れる部品が出た刻みに揺れる")
 	_check(not record.flashes.is_empty(), "光る部品が消えた所を覚える")
 	if not record.flashes.is_empty():

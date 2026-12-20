@@ -20,7 +20,8 @@ func _initialize() -> void:
 	var first := _observe(false, 0)
 	# 入口に個人上限がない後続召喚。仮の12体や、敵軍を含む人数で途中停止しない。
 	_check(_count(0, 30) == 20, "上限省略の後続は20発とも召喚")
-	_check(_count(12, 30) == 12, "明示した12体は有効")
+	# 弾から出た召喚は個人の上限 summon_max を見ない（原作 0x54DF15 は軍の数だけ、#2243）。書いてあっても20発とも召喚。
+	_check(_count(12, 30) == 20, "明示した12体の個人上限も後続の召喚には効かない")
 	_check(_count(0, 13) == 13, "味方1人と予約12体で上限と同値なら、次の1体までは通る")
 	for motion in ["throw", "arc"]:
 		_check_landing(motion)
@@ -132,7 +133,8 @@ func _check_scatter() -> void:
 	var start: int = sim.n
 	var origin: Vector2 = sim.pos[sim.squad_leader[sim.stage_squad_ids[0]]]
 	var fires := {}
-	var all_near := true
+	var first_ok := true
+	var all_land := true
 	for tick in 200:
 		sim.step()
 		var rows: PackedFloat32Array = sim.native.get_classic_shots()
@@ -142,9 +144,20 @@ func _check_scatter() -> void:
 			if rows[at+5] != 64 or rows[at+6] != 96 or fires.has(ids[j]):
 				continue
 			var p := Vector2(rows[at+1], rows[at+2])
+			if fires.is_empty() and absf(p.distance_to(origin) - 2.0) > 0.01:   # anchor が空いている1体目は厳密に
+				first_ok = false
 			fires[ids[j]] = p
-			if absf(p.distance_to(origin) - 2.0) > 0.01:
-				all_near = false
+	# 2体目以降は空きが無ければ近くの空きへ出る。光の着く所＝子の出た所（0.5タイル以内）で確かめる。
+	var spawned: Array[Vector2] = []
+	for k in range(start, sim.n):
+		spawned.append(sim.pos[k])
+	for p: Vector2 in fires.values():
+		var best := 1e9
+		for q in spawned:
+			best = minf(best, p.distance_to(q))
+		if best > 0.5:
+			all_land = false
+	var all_near := first_ok and all_land
 	_check(sim.n == start + 5, "静止散布の召喚数は5体")
 	_check(fires.size() == 5 and all_near, "術者から64pxの位置に各召喚の演出を出す")
 	_check(fires.size() == 5 and fires.values()[0] != fires.values()[1], "連射ごとに別の方向を抽選する")

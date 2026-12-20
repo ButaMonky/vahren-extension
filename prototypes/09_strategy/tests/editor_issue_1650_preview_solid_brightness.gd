@@ -1,5 +1,6 @@
 # #1650 設定値だけでなく、編集下見に出た画素を確認する。
-# 反対側の背景と、編集下見ではない共有描画も同じ座標で比較する。
+# 反対側の背景と、編集下見ではない共有描画（ゲーム内の再生と同じ Canvas）も同じ座標で比較する。
+# 色調補正は下見と再生で同じ処理（cutscene_object_filter_chain.gd）なので、共有描画にも同じ色が出る。
 extends "res://tests/editor_issue_1645_band_menu.gd"
 
 const Playback := preload("res://scripts/strategy/cutscene_canvas.gd")
@@ -35,6 +36,10 @@ func _square(id: String, layer: int, x: float, side: float, color: String, opaci
 
 # 実際の下見の位置・倍率から読み、枠や中央の操作ハンドルを避ける。
 func _probe(canvas: Playback, label: String, brightness: int) -> void:
+	_probe_colors(canvas, label, EXPECTED[brightness])
+
+
+func _probe_colors(canvas: Playback, label: String, expected_pair: Array) -> void:
 	var viewport := canvas.get_viewport()
 	var pixels := viewport.get_texture().get_image()
 	var logical_size := Vector2(viewport.get_visible_rect().size)
@@ -56,7 +61,7 @@ func _probe(canvas: Playback, label: String, brightness: int) -> void:
 	print(label," logical=",logical_size," image=",pixels.get_size()," probes=",positions," rgba=",measured)
 	for i in measured.size():
 		var got: Color = measured[i]
-		var expected: Color = EXPECTED[brightness][i] if i < 2 else BASE[i-2]
+		var expected: Color = expected_pair[i] if i < 2 else BASE[i-2]
 		_check(absi(got.r8-expected.r8)<=DRAW_TOLERANCE and absi(got.g8-expected.g8)<=DRAW_TOLERANCE \
 			and absi(got.b8-expected.b8)<=DRAW_TOLERANCE and got.a8==255,
 			"%s 点%d 実測=%s 期待=%s" % [label,i,got.to_html(),expected.to_html()])
@@ -69,7 +74,7 @@ func _probe(canvas: Playback, label: String, brightness: int) -> void:
 		_check(absf(effective_alpha-0.25098)<=ALPHA_TOLERANCE, label+" 実効αは約0.251")
 
 
-# 編集側には seek を足さない。別描画は参照の違う同内容を固定時刻で一度描くだけ。
+# 編集側には seek を足さない。別描画は参照の違う同内容を固定時刻で一度描くだけ（同じ明るさになる）。
 func _observe(label: String, expected: Dictionary, brightness: int, pos: int, total: int) -> void:
 	var other_document: Dictionary = host.shot.duplicate(true)
 	other.present(other_document)
@@ -87,7 +92,7 @@ func _observe(label: String, expected: Dictionary, brightness: int, pos: int, to
 		and not host._playing and host._canvas._playing.is_empty() and other._playing.is_empty(),
 		label+" 帯の選択・時刻・停止状態")
 	_probe(host._canvas, label+" 編集",brightness)
-	_probe(other,label+" 共有",100)
+	_probe(other,label+" 共有",brightness)
 
 
 # 帯の右クリック、実際の数値欄、効果見出しを順に操作する。

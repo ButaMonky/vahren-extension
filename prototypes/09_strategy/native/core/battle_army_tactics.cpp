@@ -28,6 +28,8 @@ namespace vx {
 void Battle::setup_army_tactics(uint64_t seed) {
 	army_mode.fill(0);
 	army_raid.fill(false);
+	army_cav_off.fill(true);   // cavalry_range の軍の印（battle_move_style.cpp）。最初の見直しで決める
+	army_cav_base.fill(0.0f);
 	for (int team = 0; team < 4; team++) {
 		uint64_t z = seed + 0xD1B54A32D192ED03ULL * (uint64_t)(team + 1);
 		z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
@@ -45,6 +47,71 @@ int Battle::army_role(const Unit &u) const {
 	if (!t.ranged || classic_forward(t)) return 0;
 	if (t.ally_heal_amount > 0 || t.ally_buff.enabled || classic_heal_part(t) != nullptr || t.summon_wave.unit_type >= 0) return 2;
 	return 1;
+}
+
+// ===== 軍全体の治療役の割り当て（原作 0x44A800、研究 REF_BATTLE_AI_MORALE §Q、#2425 ⑥）=====
+// 原作は作戦 0〜3 の見直しの初めにこれを呼び、足りない治療の種類ごとに、その治療の技を持つ兵を割り当てる。
+//   1. 需要を数える（除かれていない、部隊にいる自軍の兵）：
+//        体力：体力の割合 < 0.5 の人数 × 2（ちょうど 0.5 は数えない）。状態：値 < 0 の人数（0 ちょうどは数えない。
+//        1人を選ぶ回復の「≤ 0」とは違う）。
+//   2. 種類の順は 石化・麻痺・混乱・恐怖・沈黙・毒・幻覚・体力（原作の文字列表 0x68C474 の順）。
+//   3. 状態の種類は「all（全部治す）の技を持つ兵」を先に、次に「その状態の技を持つ兵」を、需要の数まで割り当てる。
+//      体力は「体力の技を持つ兵」だけ（all の兵は使わない）。1回の割り当てで同じ兵は2度使わない（原作 M+0x178）。
+// 未確認（今は動きに使わない）：割り当てた兵の動き（0x577A20 のモード3）、見直しをまたいだ割り当ての持ち越しと解除、
+//   btl_healer（配布 10）の使い道。
+static const int CURE_ORDER[8] = {
+	HEAL_STAT_STATUS + VT_ST_STONE, HEAL_STAT_STATUS + VT_ST_PARALYSIS, HEAL_STAT_STATUS + VT_ST_CONFUSION,
+	HEAL_STAT_STATUS + VT_ST_FEAR, HEAL_STAT_STATUS + VT_ST_SILENCE, HEAL_STAT_STATUS + VT_ST_POISON,
+	HEAL_STAT_STATUS + VT_ST_ILLUSION, STAT_HP,
+};
+
+Battle::CurePlan Battle::army_cure_plan(int team) const {
+	CurePlan plan;
+	// 1. 需要（部隊にいる、生きていて固定でない自軍の兵）
+	for (const Unit &u : units) {
+		if (!u.alive || u.fixed || u.team != team || u.squad < 0) continue;
+		if (u.max_hp > 0.0f && u.hp / u.max_hp < 0.5f) plan.need[7] += 2;
+		for (int i = 0; i < 7; i++) {
+			if (u.vt_status[CURE_ORDER[i] - HEAL_STAT_STATUS] < 0.0f) plan.need[i]++;
+		}
+	}
+	// 治療の技の種類を持つか（自分の技と、ほかの技 #1797 の入口の部品の attr）。
+	auto has = [&](const Unit &u, int stat) {
+		auto match = [&](const UnitType &t) {
+			const ClassicPart *p = classic_heal_part(t);
+			if (!p) return false;
+			// 体力は p->stat <= STAT_HP で見る。魔力回復（STAT_MP）や能力強化の技は体力の治療には数えない（意図どおり）。
+			return stat == STAT_HP ? p->stat <= STAT_HP : p->stat == stat;
+		};
+		const UnitType &t = types[u.type];
+		if (match(t)) return true;
+		for (int alt : t.classic_alternates) {
+			if (match(types[alt])) return true;
+		}
+		return false;
+	};
+	// 割り当てる兵：CPU が動かす部隊にいる、生きていて固定でない兵（原作は AI の作戦の中で呼ぶ）。
+	auto usable = [&](const Unit &u) {
+		if (!u.alive || u.fixed || u.team != team || u.squad < 0 || u.squad >= (int)squads.size()) return false;
+		const Squad &sq = squads[u.squad];
+		return cpu_drives(sq) && !sq.manual;
+	};
+	std::vector<char> used(units.size(), 0);
+	for (int i = 0; i < 8; i++) {
+		int left = plan.need[i];
+		// 状態は all の兵を先に（pass 0）、体力は pass 1 だけ（0x44AA48〜56）。
+		for (int pass = i == 7 ? 1 : 0; pass < 2 && left > 0; pass++) {
+			const int stat = pass == 0 ? HEAL_STAT_ALL : CURE_ORDER[i];
+			for (size_t k = 0; k < units.size() && left > 0; k++) {
+				const Unit &u = units[k];
+				if (used[k] || !usable(u) || !has(u, stat)) continue;
+				used[k] = 1;
+				plan.picks.push_back({u.id, stat});
+				left--;
+			}
+		}
+	}
+	return plan;
 }
 
 // 軍の作戦が動かす部隊か：原作の動きで、CPU が動かし、人の命令・その場を守る・付いて行く・つないだ範囲のどれでもない部隊。
@@ -85,18 +152,61 @@ void Battle::army_order(Squad &sq, int target) {
 	}
 }
 
+// 隊列の枠の並べ方（#2425、原作 0x5699C0）。n 人を cols 列に並べ、1 人ずつの (前への距離, 横への距離) をマスで返す。
+//   1 列目（いちばん前）が行き先の点で、2 列目からは後ろへ下がる。列の中は真ん中から右・左・右…の順に詰める。
+//   残りの人数が列の数より少なく、空く数が奇数の列は、半分ずらして真ん中を空ける（原作 cram の 16px）。
+//   step[i] は i 番目の兵の横の間（原作 cram は 32px＝1マス、そうでなければ半径の 2.1 倍）。列の奥行きはその列の最大。
+std::vector<Vec2> Battle::army_form_offsets(const std::vector<float> &step, int cols) {
+	const int n = (int)step.size();
+	std::vector<Vec2> out(n);
+	cols = std::max(1, cols);
+	int placed = 0;
+	float depth = 0.0f;
+	while (placed < n) {
+		const int remaining = n - placed;
+		const bool half = remaining < cols && ((cols - remaining) & 1) != 0;
+		float x = half ? step[placed] * 0.5f : 0.0f;
+		bool flip = half;
+		float row = 0.0f;
+		for (int c = 0; c < cols && placed < n; c++, placed++) {
+			out[placed] = Vec2(-depth, x);
+			const float s = step[placed];
+			x = flip ? -x : -x + s;
+			flip = !flip;
+			row = std::max(row, s);
+		}
+		depth += row;
+	}
+	return out;
+}
+
+// 列の数（原作 0x5699C0）：隊列の種類（部隊 +0x30）が 1 なら min(人数, breast_width)、2 なら trunc(0.5 + 0.66 × ⌈√人数⌉)、
+//   それ以外は ⌈√人数⌉。Ex には隊列の種類の欄がまだ無いので、いつも ⌈√人数⌉（仮）。
+int Battle::army_form_columns(int n) const {
+	return std::max(1, (int)std::ceil(std::sqrt((double)std::max(1, n)) - 1e-9));
+}
+
 // 進み方（#2425 ②、原作 0x569730 → 0x5699C0 → 0x5769B0）：行き先 centre に、facing の向きで隊列の枠を作り、
-//   兵それぞれに自分の枠までの道を引く。隊長も枠の1つ（原作の部隊の中心は特別扱いされない）。兵は自分の速さで歩くので、
-//   速い兵が先に着き、列は伸びる。枠の形は今の隊列（隊長が前、兵が後ろ）をそのまま使う（原作の列の数 √人数 とは違う。仮）。
+//   兵それぞれに自分の枠までの道を引く。兵は自分の速さで歩くので、速い兵が先に着き、列は伸びる。
+//   枠の並べ方は原作の 0x5699C0（army_form_offsets）。並ぶ順は原作の troop_sort（+0x1BC）の昇順で、Ex には
+//   その欄が無いので部隊の兵の順（隊長が先頭＝いちばん前の真ん中）。
 void Battle::army_march(Squad &sq, Vec2 centre, Vec2 facing) {
 	if (facing.length_sq() < 1e-8f) facing = sq.facing;
 	facing = facing.normalized();
 	sq.facing = facing;
 	const Vec2 side(-facing.y, facing.x);
+	std::vector<int> order;
+	if (sq.leader >= 0 && units[sq.leader].alive && !units[sq.leader].fixed) order.push_back(sq.leader);
 	for (int id : sq.members) {
+		if (id != sq.leader && units[id].alive && !units[id].fixed) order.push_back(id);
+	}
+	std::vector<float> step;
+	for (int id : order) step.push_back(std::max(1.0f, 2.1f * units[id].radius));   // 1マス（原作 cram の 32px）か、半径の 2.1 倍
+	const std::vector<Vec2> offsets = army_form_offsets(step, army_form_columns((int)order.size()));
+	for (size_t k = 0; k < order.size(); k++) {
+		const int id = order[k];
 		Unit &u = units[id];
-		if (!u.alive || u.fixed) continue;
-		const Vec2 slot = id == sq.leader ? Vec2() : u.slot;
+		const Vec2 slot = offsets[k];
 		Vec2 goal = centre + facing * slot.x + side * slot.y;
 		goal.x = std::clamp(goal.x, 0.01f, (float)W - 0.01f);
 		goal.y = std::clamp(goal.y, 0.01f, (float)H - 0.01f);

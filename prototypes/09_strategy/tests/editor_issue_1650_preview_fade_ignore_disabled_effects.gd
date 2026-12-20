@@ -4,9 +4,9 @@ extends SceneTree
 const Board := preload("res://scripts/strategy/cutscene_editor.gd")
 const Menu := preload("res://scripts/strategy/cutscene_effect_menu.gd")
 const Attached := preload("res://scripts/strategy/cutscene_attached_effects.gd")
-const Orientation := preload("res://scripts/strategy/cutscene_preview_orientation_flip.gd")
+const FLIP_MARK := "_preview_orientation_flip"
 const Cuts := Board.Cuts
-const Fade := preload("res://scripts/strategy/cutscene_preview_fade.gd")
+const Alpha := preload("res://scripts/strategy/cutscene_object_alpha_effects.gd")
 const IN := "effect_57_01"
 const AT := .75
 var passed := 0
@@ -60,7 +60,7 @@ func as_draw(b: Control) -> Dictionary:
 	var n := pose(b,"neighbor")
 	return {"alpha":a.get("opacity",-1.0),"neighbor_alpha":n.get("opacity",-1.0),
 		"rgb_a":a.get("color",Color.TRANSPARENT).to_html(),"pos":[a.get("x"),a.get("y")],
-		"flip":a.get(Orientation.MARK,0),"surfaces":b._canvas._composition_count,
+		"flip":a.get(FLIP_MARK,0),"surfaces":b._canvas._composition_count,
 		"time":b.time,"history":b.get_edit_history().position}
 
 func live_options(b: Control, index: int) -> BaseButton:
@@ -73,6 +73,12 @@ func effects(b: Control) -> Array:
 func stable(state: Dictionary) -> bool:
 	return state.neighbor_alpha == .8 and state.rgb_a=="d0603080" and state.pos==[640.0,480.0] \
 		and state.surfaces==0 and state.time==AT
+
+# 反転が有効なときは、再生と同じ描き方で物を描画面に描いてから反転するので、描画面を1枚使う。
+func stable_flipped(state: Dictionary) -> bool:
+	var copy := state.duplicate()
+	copy.surfaces = 0 if state.surfaces == 1 else -1
+	return stable(copy)
 
 func run() -> void:
 	root.gui_embed_subwindows = true
@@ -113,9 +119,9 @@ func run() -> void:
 	left.button_pressed = true
 	await settle()
 	var active := as_draw(b)
-	check(stable(active) and active.alpha==.5 and active.flip==0 and effects(b).size()==2
+	check(stable_flipped(active) and active.alpha==.125 and active.flip==0 and effects(b).size()==2
 		and effects(b)[1].enabled and effects(b)[1].filter_options["左右反転"],
-		"旧条件: 両方有効なら合成せず従来の描画に戻る")
+		"両方有効ならフェードも反転もかかる（AviUtl2 と同じ）")
 	var history: int = b.get_edit_history().position
 	var toggle := live_options(b,1)
 	if not check(toggle!=null and not toggle.disabled,"実見出しの有効/無効釦"):
@@ -133,8 +139,8 @@ func run() -> void:
 	check(b.shot==saved and as_draw(b)==inert,"停止時の再評価では値と履歴は不変")
 	var undone: bool = b.undo_edit()
 	await settle()
-	check(undone and effects(b)[1].enabled and as_draw(b).alpha==.5 and as_draw(b).history==history,
-		"Undoは別効果ONだけへ戻す")
+	check(undone and effects(b)[1].enabled and as_draw(b).alpha==.125 and as_draw(b).history==history,
+		"Undoは別効果ONだけへ戻す（フェードはかかったまま）")
 	var redone: bool = b.redo_edit()
 	await settle()
 	check(redone and not effects(b)[1].enabled and b.shot==saved and as_draw(b)==inert and as_draw(b).alpha==.125,
@@ -155,12 +161,12 @@ func run() -> void:
 	flip_only.tracks[0].attached_effects[1].enabled = true
 	b.edit_shot(flip_only)
 	b.seek(AT)
-	check(stable(as_draw(b)) and as_draw(b).alpha==.5,"有効な異種効果だけではフェードを使わない")
+	check(stable_flipped(as_draw(b)) and as_draw(b).alpha==.5,"有効な異種効果だけではフェードを使わない")
 	var two_fades := saved.duplicate(true)
 	two_fades.tracks[0].attached_effects[1] = saved.tracks[0].attached_effects[0].duplicate(true)
 	b.edit_shot(two_fades)
 	b.seek(AT)
-	check(stable(as_draw(b)) and as_draw(b).alpha==.5,"有効なフェード2件を重ねない")
+	check(stable(as_draw(b)) and is_equal_approx(as_draw(b).alpha,.03125),"有効なフェード2件は両方かかる（AviUtl2 と同じ）")
 	var foreign := saved.duplicate(true)
 	foreign.tracks[0] = {"id":"focus","kind":"text","layer":1,"start":.5,"end":2.5,
 		"text_style":{"plain_default":true,"decoration":0},
@@ -169,16 +175,16 @@ func run() -> void:
 	b.edit_shot(foreign)
 	b.seek(AT)
 	var tx: Array = b._canvas._pose.get("texts",[])
-	check(Cuts.validate(foreign).is_empty() and tx.size()==1 and tx[0].pose.opacity==.5,
-		"通常字幕の複数付加も従来どおり")
+	check(Cuts.validate(foreign).is_empty() and tx.size()==1 and tx[0].pose.opacity==.125,
+		"通常字幕にも有効なフェードだけがかかる")
 	# 「背景」は図形の一種だが、今回の通常図形の複数付加には含めない。
 	var full_stage := saved.duplicate(true)
 	full_stage.tracks[0].figure.type = "背景"
 	b.edit_shot(full_stage)
 	b.seek(AT)
 	var backdrop := as_draw(b)
-	check(Cuts.validate(full_stage).is_empty() and backdrop.alpha==.5 and backdrop.neighbor_alpha==.8,
-		"図形型『背景』は明示OFF付きでも従来どおり")
+	check(Cuts.validate(full_stage).is_empty() and backdrop.alpha==.125 and backdrop.neighbor_alpha==.8,
+		"図形型『背景』にも有効なフェードだけがかかる")
 	var backdrop_single := full_stage.duplicate(true)
 	backdrop_single.tracks[0].attached_effects.pop_back()
 	b.edit_shot(backdrop_single)
@@ -194,8 +200,10 @@ func run() -> void:
 			unsafe_model.tracks[0].attached_effects[0].properties[IN] = 96.0
 		var canvas: Control = b._canvas
 		var scratch: Dictionary = canvas._sample_frame(unsafe_model,AT,[],[],false,true)
-		Fade.apply(scratch,unsafe_model,false)
-		check(scratch.pose.portraits[0].pose.opacity==.5,bad+"は新規適用しない")
+		Alpha.apply(scratch)
+		# 真偽でないOFF値の効果は数えない（フェードはかかる）。範囲外の秒数は AviUtl2 と同じく範囲の端（10秒）に収める。
+		var want := .5 * Alpha.factor(unsafe_model.tracks[0], AT - float(unsafe_model.tracks[0].start))
+		check(is_equal_approx(scratch.pose.portraits[0].pose.opacity,want) and want < .5,bad+"は AviUtl2 と同じ扱い")
 	var deleted := saved.duplicate(true)
 	deleted.tracks[0].attached_effects.pop_back()
 	b.edit_shot(deleted)

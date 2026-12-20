@@ -69,6 +69,10 @@ struct EffectDef {
 	bool endure = false;
 	// 狙われない（召喚 SA、BATTLE-SUMMON-SKILLS.md §3）：かかっている間、相手の陣営が狙いに選ばない。範囲の技は当たる。
 	bool untargetable = false;
+	// 状態異常の働き（「新しい状態異常を足す」ための部品）。この効果がかかっている間：
+	//   stun＝行動しない（麻痺・石化と同じ）、silence＝魔力を使う技を撃てない・MP が戻らない（沈黙と同じ）、
+	//   confuse＝近くの味方を狙って殴ってしまう（混乱と同じ）。効果の定義（effects.json）に true と書くだけで働く。
+	bool stun = false, silence = false, confuse = false;
 };
 
 // 効果を何重かける、という1件
@@ -355,7 +359,7 @@ using TargetPickHandler = std::function<std::vector<int>(const Unit &caster, int
 // ---- 新方式（rules.combat = "vt"、BATTLE-VT-COMBAT.md §3）の能力と技の欄 ----
 // 威力の元の種類（原作の str）。NONE は「書いていない」：新方式では attack×100% として読む。
 enum VtStrType { VT_STR_NONE = -1, VT_STR_ATTACK = 0, VT_STR_MAGIC = 1, VT_STR_ATTACK_MAGIC = 2,
-		VT_STR_ATTACK_DEXT = 3, VT_STR_MAGIC_DEXT = 4, VT_STR_FIXED = 5 };
+		VT_STR_ATTACK_DEXT = 3, VT_STR_MAGIC_DEXT = 4, VT_STR_FIXED = 5, VT_STR_FIXED_VT_ORIGINAL = 6 };
 constexpr int VT_CONSTI_DEFAULT = 5, VT_CONSTI_MAX = 10;
 // 状態異常の種類（§5、段階④）。0〜6 はユニットごとに値を持つ（負の間は掛かっている）。7〜9 は命中のときだけ働く。
 enum VtStatusKind { VT_ST_POISON = 0, VT_ST_PARALYSIS = 1, VT_ST_SILENCE = 2, VT_ST_CONFUSION = 3,
@@ -393,6 +397,8 @@ struct VtStats {
 	std::vector<int8_t> add_kind;
 	std::vector<int> add_attr;            // add_kind と同じ長さ。-1 = 属性なし（耐性は既定の 5）
 	float add_per = 100;
+	// 勇敢さ（原作 brave、Unit +0x18600、0x571B70 → 0x585430、書いていなければ 50）。接敵したての先制（#2425）の確率 %。
+	int brave = 50;
 	// 吹き飛ばしの耐性（#1892、原作 no_knock、Unit +0x1E4DC）。技の knock_power との乱数の勝負に使う。on は 1000000。
 	int no_knock = 0;
 	// 吸血で戻せる体力の上限（#1894、原作 heal_max、Unit +0xD8）：最大体力 × heal_max%。0 は最大体力、負は戻らない。
@@ -441,6 +447,7 @@ struct MoveStyleParams {
 struct UnitMoveTuning {
 	float attack_range = -1.0f, escape_range = -1.0f, escape_run = -1.0f;
 	float wake_range = 0.0f;               // 目標がこれより遠い間は動かない。0 = 使わない（§22.4）
+	float cavalry_range = 0.0f;            // 狙いとの距離をこれより近づけない（騎兵など、#2425）。0 = 使わない
 };
 // 兵ごとの動き方の状態（classic で使う。ex では変えない）。途中保存は版35の欄。
 struct UnitMoveState {
@@ -448,6 +455,11 @@ struct UnitMoveState {
 	bool escape = false;                   // 下がる先へ向かっている
 	bool woke = false;                     // wake_range を一度越えて近づいた（以後 wake_range を使わない）
 	Vec2 escape_to;                        // 下がる先（マスの座標）
+	// cavalry_range（#2425、原作 0x57DD10）。途中保存は版35の欄（版は上げない）。
+	bool cav_stop = false;                 // 距離を保つため立ち止まっている（次の部隊の命令まで。原作の「経路を消す」）
+	float hit_frames = 0.0f;               // 撃たれてからの残り（原作のコマ。原作 +0x1E55C）。正の間は距離に関係なく下がる
+	int engage = 0;                        // 戦いに加わった数え（原作 +0x1A8）。軍が「戦いが始まった」かを見るのに使う
+	float cav_walk = 0.0f;                 // 命令で歩き出してから、立ち止まれるまでに歩く残り（マス。原作は1歩の途中で判断しない）
 	// 軍の作戦の部隊の進み方（#2425 ②、原作 0x569730 → 0x5769B0）：命令の時に、行き先（狙いの位置）に隊列の枠を作り、
 	//   兵それぞれが自分の枠まで自分の道を自分の速さで歩く。途中保存には入れない（仮。巻き戻すと次の命令まで隊列に付いて行く）。
 	bool marching = false;
@@ -692,6 +704,22 @@ struct Rules {
 		//   3＝部隊の狙いを外し、兵が1人ずつ敵を追う。0 は開戦直後（最初の見直しで 1 か 2 になる）。
 		//   数は原作の context と同じ名前（btl_battlemode・btl_mode_coe・btl_chargemode・btl_attackmode・btl_raidback。既定は原作の既定）。
 		bool army_tactics = false;
+		// 接敵したての先制（#2425、原作 0x57AD56〜0x57AEAD → 0x57BBA0）：歩いてきた兵が隣の敵に新しく出会ったら、
+		//   行動のゲージを待たずに近接の技で斬りかかる。原作式の技の兵だけ（battle_classic.cpp の classic_first_strike）。
+		bool first_strike = true;
+		// 騎兵などの距離を保つ動き（#2425、原作 0x57DD10・0x57DEE0、研究 REF_BATTLE_AI_MORALE §W・§AG）：
+		//   兵種に cavalry_range（px）を書いた CPU の兵は、狙いがその距離より遠ければ立ち止まり、近づかれたり撃たれたりしたら
+		//   escape_run の 2 倍下がる。軍の様子によっては使わない（update_army_cavalry）。動き方 classic の部隊だけ。
+		bool cavalry_range = true;
+		// 回復役（治療・回復・能力強化の兵）の CPU の相手の選び方（#2425 ⑥、原作 0x57F570・0x599330 など、研究 REF_BATTLE_AI_MORALE §O・§P）：
+		//   体力は「体力の割合の低い順」（吸血の残り heal_max が尽きた人は外す）、魔力は「魔力の割合の低い順」、状態の治療は近い順に並べ、
+		//   候補が5人以上なら先頭4人を混ぜてから、届く（random_space_min 以上・range 以下）最初の1人を選ぶ。
+		//   切ると今までどおり（体力は失った量の多い順）。動き方 classic の CPU の部隊だけ（battle_classic.cpp の classic_support_applies）。
+		bool classic_support_ai = true;
+		// 突撃の駆け込み（#2425 ⑦、原作の通常戦闘 0x57E1D0・0x579290・0x550E70）：突撃の技は弾として出さず、
+		//   目標へ当たりを1回すぐ与え、撃ち手が目標へ駆け込み、次の部品（next）を出す。溜めの減りは h＝max(1, height)。
+		//   切ると今までどおり（突撃の技そのものを rush 回撃つ。battle_classic.cpp の try_classic_charge）。
+		bool charge_dash = true;
 		float army_battlemode = 100.0f, army_mode_coe = 33.0f, army_chargemode = 25.0f, army_attackmode = 100.0f;
 		float army_raidback = 50.0f;
 	} vt;
@@ -729,6 +757,11 @@ struct ClassicSlide {
 	float speed = 0;               // px/コマ
 	float delay = 0;               // 滑り始めまでのコマ
 	bool stamp = false;            // 滑った先に留まる
+	// 突撃の駆け込み（charge_dash、#2425 ⑦）：いちばん遠い所に着いた瞬間に出す次の部品（部品の番号。−1＝なし）と、
+	// その狙い（目標の兵の番号と、駆け込みを始めたときの目標の位置＝マスの座標）。途中保存は版35の終わりに足した欄。
+	int pending = -1;
+	int pending_target = -1;
+	Vec2 pending_aim;
 	bool active() const { return out > 0.0f || back > 0.0f; }
 };
 
@@ -751,13 +784,15 @@ struct Unit {
 	// classic_summons はこの人が戦闘中に呼んだ数（倒れても減らない。原作の summon_max と比べる）。
 	float classic_summon_level = -1;
 	int classic_summons = 0;
+	int classic_chain_summons = 0;   // 弾から出た召喚（正規兵など）で呼んだ数。上限には数えない（#2243）
 	int classic_specials = 0;          // 必殺技（special、#1586）を使った回数
 	std::vector<int> classic_gun_wait; // gun_delay の名前（番号）ごとの残りの回数（#1824）
 	std::vector<int> classic_special_uses; // 必殺技を技（技の番号）ごとに使った回数（#2140、原作 +0x1E4C4）
 	int classic_wait = 0;              // delay の待ちの残りの回数（#1862）。残っている間はどの技も使わない
 	int classic_slow_time = 0;         // 技中移動力の残りの回数（#1877、原作 +0x1E54C）。残っている間は歩く速さに classic_slow_per を掛ける
 	float classic_slow_per = 1.0f;     // 技中移動力の倍率（原作 +0x1E550）
-	int classic_charge = 0;            // 突撃の溜め（#1929、原作 +0x1868C）。32px 歩くごとに増える
+	int classic_charge = 0;            // 突撃の溜め（#1929、原作 +0x1868C）。32px 歩くごとに増える（先制の「歩いてきた」にも使う）
+	int classic_latch = -2;            // 前の刻みの隣の敵（原作 +0x1E570、先制の判定用）。−1＝いない、−2＝まだ見ていない（途中保存しないので、開き直した直後は先制しない）
 	float classic_charge_walk = 0;     // 突撃の溜め：次の1歩までに歩いた px
 	bool retreating = false;           // 逃げている（#1992、原作 +0x1867E）
 	Vec2 home;                         // 出た位置（#1992。逃げる先の陣営の真ん中を出すのに使う）
@@ -768,6 +803,11 @@ struct Unit {
 	std::vector<CastProfileCursor> cast_cursors;
 	int id = 0, team = 0, type = 0, squad = -1;
 	Vec2 pos, facing{1, 0}, slot;         // slot = 隊列の中の位置（x = 前後、y = 左右）
+	// Transient non-rig sprite mirror. Zero follows natural facing.
+	int8_t classic_sprite_mirror = 0;
+	int8_t classic_sprite_mirror_before_update = 0;
+	bool sprite_mirrored() const { return classic_sprite_mirror != 0 ? classic_sprite_mirror < 0 : facing.x - facing.y < 0.0f; }
+	void set_facing(Vec2 dir) { facing = dir; classic_sprite_mirror = 0; }
 	float hp = 1, max_hp = 1, cooldown = 0, radius = 0.5f;
 	bool alive = true, fly = false;
 	bool defeat_anchor = false; // この戦場で戦闘不能になった地点が使える。
@@ -854,8 +894,11 @@ struct Squad {
 // EV_CLASSIC_FLASH（#1983）：a=当たった相手 value=部品の番号。flash のある部品が当たったとき（見た目だけ）。
 enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5, EV_BUFF = 6,
 	EV_CAST = 7, EV_ENDURE = 8, EV_SUMMON_DUE = 9, EV_CLASSIC_SOUND = 10, EV_CLASSIC_MSG = 11,
-	EV_CLASSIC_CUTIN = 12, EV_CLASSIC_FLASH = 13, EV_RETREAT = 14, EV_SUPPORT_ICON = 15 };  // a=対象、value=強化した能力番号
+	EV_CLASSIC_CUTIN = 12, EV_CLASSIC_FLASH = 13, EV_RETREAT = 14, EV_SUPPORT_ICON = 15 };  // a=対象、value=能力番号、flags=1 は低下（0 は上昇）
 // 時間で切れない状態の expire_tick（合図 HA）。remove_effect では外れる。
+// EV_SUPPORT_ICON only: bit 0 chooses Down; bit 1 identifies new direct stat changes.
+constexpr int SUPPORT_ICON_DOWN = 1;
+constexpr int SUPPORT_ICON_DIRECT = 2;
 constexpr int EXPIRE_NEVER = 2147483647;
 constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾から出た設置技の命中。
 constexpr int HIT_HOMING_CHILD = 128;  // 親と別の追尾弾が命中。
@@ -888,7 +931,7 @@ public:
 	int tick_rate() const { return rules.tick_rate; }
 	// ---- 効果（begin より前に定義を足す。番号は足した順） ----
 	// 効果を登録し、地形や技から指定する番号を返す。
-	int add_effect_def(const EffectDef &d) { effect_defs.push_back(d); has_untargetable_defs |= d.untargetable; return (int)effect_defs.size() - 1; }
+	int add_effect_def(const EffectDef &d) { effect_defs.push_back(d); has_untargetable_defs |= d.untargetable; has_ailment_defs |= d.stun || d.silence || d.confuse; return (int)effect_defs.size() - 1; }
 	// 地形の効果と分類の印を組にして登録する。
 	int add_terrain_kind(const TerrainKind &k) { terrain_kinds.push_back(k); return (int)terrain_kinds.size() - 1; }
 	// マスの番号順に地形の種類を設定する。
@@ -969,6 +1012,7 @@ public:
 		for (int &w : u.classic_gun_wait) if (w > 0) w--;
 	}
 	const std::vector<ClassicShot> &classic_shots() const { return classic.shots; }
+	Vec2 classic_hitbox_axis(const ClassicShot &shot) const;
 	const ClassicBook &classic_parts() const { return classic_book; }
 	// Lua で作った部品（#1496）。parts の next の番号は、0 以上＝この組の中の番号、負＝登録した部品 (−n−1)。
 	// 同じ key の組がもうあれば足さずにその最初の番号を返す。足せないとき −1。戦闘の途中でも呼べ、途中保存に残る（版34）。
@@ -976,7 +1020,7 @@ public:
 	int add_classic_lua_graph(const std::vector<uint8_t> &key, std::vector<ClassicPart> parts);
 	// 部品を持ち主から撃つ。at_unit ≥ 0 ならその人の所から出す。狙いは target（いなければ持ち主の狙い、それも無ければ向き）。
 	// 魔力・待ちは使わない（技を使う条件ではなく、Lua から出す弾なので）。出した弾の数を返す。
-	int fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok = false);
+	int fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok = false, bool death_skill = false);
 	int classic_fixed_parts() const { return (int)classic_book.parts.size() - (int)classic_lua_parts.size(); }
 	bool set_unit_person(int unit, int person);
 	// 結果は out に入る（毎回 clear）。乱数は random のときだけ使う。
@@ -1184,24 +1228,58 @@ private:
 	void setup_army_tactics(uint64_t seed);
 	void update_army_tactics();
 	int army_role(const Unit &u) const;
+	// 軍全体の治療役の割り当て（原作 0x44A800、研究 REF_BATTLE_AI_MORALE §Q、#2425 ⑥）。
+	//   need：需要の数（並びは CURE_ORDER と同じ。体力は「体力が半分未満の人数 × 2」、状態は「値が負の人数」）。
+	//   picks：割り当てた兵と、その種類（HEAL_STAT_* の番号。体力は STAT_HP）。割り当てた順。
+	//   割り当てた兵がどう動くか（原作 0x577A20 のモード3の使われ方）は未確認なので、今は動きに使わない（試験と今後のため）。
+	struct CurePlan {
+		std::array<int, 8> need{};
+		std::vector<std::pair<int, int>> picks;
+	};
+	CurePlan army_cure_plan(int team) const;
 	bool army_tactics_drive(const Squad &sq) const;
 	void army_order(Squad &sq, int target);
 	void army_mode_concentrate(int team);
 	void army_mode_spread(int team);
 	void army_mode_release(int team);
+	static std::vector<Vec2> army_form_offsets(const std::vector<float> &step, int cols);
+	int army_form_columns(int n) const;
 	void army_march(Squad &sq, Vec2 centre, Vec2 facing);
 	void army_march_stop(Squad &sq);
 	bool army_march_step(Unit &u);
 	float army_march_left(const Unit &u) const;
+	// cavalry_range（#2425、battle_move_style.cpp）。陣営ごとの「距離を保つ動きを止める」印（原作 管理者 +0xAA）と、
+	//   最初の自軍の戦力（原作 +0xAC）。army_cav_base は途中保存に入れる（版35の末尾）。army_cav_off は入れない（次の見直しで決め直す。それまでは止める側＝ふつうに戦う）。
+	std::array<bool, 4> army_cav_off{true, true, true, true};
+	std::array<float, 4> army_cav_base{};
+	void update_army_cavalry();
+	bool cavalry_applies(const Unit &u, const Squad &sq, const Unit &o) const;
+	bool classic_cavalry(Unit &u, Squad &sq, int tgt);
+	void cavalry_order(Squad &sq);
+	void cavalry_hurt(Unit &o);
 	void setup_army_retreat(uint64_t seed);
 	void update_army_retreat();
 	float army_strength_of(const Unit &u) const;
 	Vec2 retreat_goal(const Unit &u) const;
 	bool try_classic_charge(Unit &u, Unit &target);
+	// 突撃の駆け込みの次の部品を出す（charge_dash）。part は部品の番号、aim はマスの座標。
+	void fire_charge_next(Unit &u, int part, int target, Vec2 aim);
+	bool classic_charge_dash(Unit &u, Unit &target, const UnitType &charge, const ClassicPart &entry, Vec2 d);
+	bool classic_counts_steps(const UnitType &t) const;
+	int classic_adjacent_enemy(const Unit &u) const;
+	int classic_first_sword(const UnitType &t) const;
+	bool classic_first_check(Unit &u, const Squad &sq, const UnitType &t, bool afraid);
+	bool classic_first_fire(Unit &u, const UnitType &t, const SkillCastGate &casts);
 	// 原作式の回復（段階3）。入口の部品が func heal の型ならその部品、そうでなければ nullptr。
 	bool classic_buff_target(const Unit &ally, int stat) const;
 	const ClassicPart *classic_heal_part(const UnitType &t) const;
 	bool classic_heals(const UnitType &t) const;   // 自分か、ほかの技（#1797）に原作式の回復がある
+	// 回復役の原作の選び方（rules.vt.classic_support_ai、#2425 ⑥）をこの兵に使うか。人が操作する部隊には使わない。
+	bool classic_support_applies(const Unit &caster) const;
+	// 体力の回復で戻せる残り（原作 Unit +0xD8）。最大体力 × heal_max%（0 は最大体力）から、戻した分を引いた値。
+	float classic_heal_room(const Unit &u) const;
+	// 1人を選ぶ回復の、原作の候補の並べ方と選び方（0x57F84B〜0x57F901）。選べなければ nullptr。
+	Unit *classic_support_pick(const Unit &caster, const ClassicPart &heal);
 	// ready が false なら、待ち（技の待ち時間・ゲージ・gun_delay・delay）を見ずに、魔力・届く距離などの条件だけを見る（#1866）。
 	bool special_allowed(const Unit &caster, const Unit *target, const UnitType &type, const ClassicPart &entry) const;
 	bool classic_choice_usable(const Unit &u, const Unit &o, int profile, float lunge, bool ready = true) const;
@@ -1219,10 +1297,21 @@ private:
 	bool has_classic_knocks = false;
 	// 原作式の召喚の注文（技を使った刻みの終わりに出す。刻みの外には残らないので保存しない）。
 	struct ClassicSummonOrder {
+		bool death_line = false;   // 倒れたときの技から出た注文：呼び手が倒れていても出す（#2244）
 		int caster = -1, part = -1, count = 1;
 		Vec2 anchor;
 		int first_pick = 0;   // 連鎖で1発ずつ注文するときの next_order の開始番号
+		// 出す時（原作式の技のコマ、classic.frame_count）。召喚の光が飛んで着き、time のコマが経った時（#2243、原作 0x54F667）。
+		int64_t due = 0;
+		bool chain = false;   // 弾から出た召喚（原作 0x54DF0D）。個人の上限 summon_max に数えない
+		// 発動の時に決めた兵種と場所（原作の配置の予約 0x54F07A〜0x54F239）。光はこの場所へ飛ぶ。同じ長さ。
+		std::vector<int> picks;
+		std::vector<Vec2> spots;
 	};
+	// 注文の兵種と場所を決める（picks・spots を埋める）。置ける数を返す。
+	int plan_classic_summon(ClassicSummonOrder &order, int team);
+	bool classic_spot_free(Vec2 at, int team, int type) const;
+	Vec2 classic_pick_spot(Vec2 anchor, int team, int type, std::vector<std::pair<Vec2, float>> &taken, bool &found) const;
 	std::vector<ClassicSummonOrder> classic_summon_orders;
 	int classic_summon_room(int team) const;
 	bool order_classic_summon(Unit &u, Unit *target, const UnitType &t, const ClassicPart &part);
@@ -1288,7 +1377,7 @@ private:
 	bool can_aim_at(const Unit &source, Vec2 point, int profile = -1) const;
 	bool beam_reaches(const Unit &source, const UnitType &type, Vec2 point, float radius) const;
 	void start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int profile = -1);
-	void update_unit(Unit &u, const SkillCastGate &casts);
+	void update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *locked_support = nullptr);
 	void resolve_fixed_strike(Unit &u);
 	void advance_lunge(Unit &u, const FixedStrike &def);
 	bool lunge_path_open(const Unit &u, Vec2 goal) const;
@@ -1304,9 +1393,9 @@ private:
 	// 戦闘中の足し分を変える（原作 0x551490 の上限・下限で止める）。変わった量を返す。
 	float add_stat_bonus(Unit &u, int stat, float amount);
 	// 回復の部品の量を1つの名前（HEAL_STAT_*、並びでないもの）に足す（原作 0x551490）。戻した体力を返す。
-	float classic_heal_one(Unit &o, int stat, float amount);
+	float classic_heal_one(Unit &o, int stat, float amount, bool show_stat_icon = true);
 	// 回復の部品の量を部品の stat どおりに足す（並びなら全部か1つ）。戻した体力を返す。
-	float classic_heal_apply(Unit &o, int stat, float amount);
+	float classic_heal_apply(Unit &o, int stat, float amount, bool show_stat_icon = true);
 	// 境目に届いたか。speed×(100÷tick_rate) の足し算の丸めで 4000 にわずかに届かないことがあるので、0.01 の余裕を見る。
 	bool vt_border_reached(float gauge) const { return gauge + 0.01f >= rules.vt.action_border; }
 	// 原作の 1 秒のコマの数（#2129、rules.vt.frames_per_sec）。1 刻みに進む原作のコマの数と、刻み t の終わりまでのコマの数。
@@ -1320,7 +1409,7 @@ private:
 		const float cost = types[profile < 0 ? u.type : profile].vt.skill_mp;
 		// 沈黙の間は mp が 0 でない技を撃てない（§5、段階④。原作は負の mp も止める）。負の mp は MP を得る技なので足りる（#2092）。
 		if (cost == 0.0f) return true;
-		return !vt_has_status(u, VT_ST_SILENCE) && (cost < 0.0f || u.vt_mp + 0.001f >= cost);
+		return !vt_has_status(u, VT_ST_SILENCE) && !effect_ailment(u, AIL_SILENCE) && (cost < 0.0f || u.vt_mp + 0.001f >= cost);
 	}
 	// 技を始めたときに魔力を減らす（新方式だけ。連射は撃ち始めの1回だけ）。
 	//   技の mp が負なら MP が増える。原作（MP −= mp）と同じく最大で止めない（#2092）。
@@ -1333,14 +1422,20 @@ private:
 	}
 	// 行動の回の自然回復（§3.2・§4）。毒・沈黙の判定の入口（状態異常は段階④で入れる。今は常に偽）。
 	void vt_regen(Unit &u);
+	void vt_recover_status_on_action(Unit &u);
 	bool vt_regen_hp_blocked(const Unit &u) const { return vt_has_status(u, VT_ST_POISON); }
-	bool vt_regen_mp_blocked(const Unit &u) const { return vt_has_status(u, VT_ST_SILENCE); }
+	bool vt_regen_mp_blocked(const Unit &u) const { return vt_has_status(u, VT_ST_SILENCE) || effect_ailment(u, AIL_SILENCE); }
 	// 状態異常（§5、段階④）。値が負の間は掛かっている。旧方式は常に偽。
 	bool vt_has_status(const Unit &u, int kind) const {
 		return rules.vt.enabled && kind >= 0 && kind < VT_STATUS_COUNT && u.vt_status[kind] < 0.0f;
 	}
 	// 麻痺・石化の間は行動しない（ゲージも止める）。
-	bool vt_stunned(const Unit &u) const { return vt_has_status(u, VT_ST_PARALYSIS) || vt_has_status(u, VT_ST_STONE); }
+	bool vt_stunned(const Unit &u) const { return vt_has_status(u, VT_ST_PARALYSIS) || vt_has_status(u, VT_ST_STONE) || effect_ailment(u, AIL_STUN); }
+	// 混乱：近くの味方を狙う（原作式の技の兵は弾ごとの入れかえで扱うので、ここでは見ない）。
+	bool vt_confused(const Unit &u) const { return vt_has_status(u, VT_ST_CONFUSION) || effect_ailment(u, AIL_CONFUSE); }
+	// 混乱した兵の同士討ち（battle_unit.cpp）。
+	int nearest_ally(const Unit &u, float radius) const;
+	void confused_move_and_strike(Unit &u, Unit &ally, const UnitType &t);
 	// 命中したときに技の add を掛ける（攻め側 u、受け側 o、技の型 t）。
 	void vt_apply_status(Unit &u, Unit &o, const UnitType &t);
 	// 原作式の技の当たりで状態を掛ける（#1894、原作 0x55119B〜0x55147A と 0x578B70）。dmg は当たりのダメージ。
@@ -1388,11 +1483,11 @@ private:
 	void advance_arc_shots();
 	void resolve_area_impact(Unit &source, int profile, Vec2 center, float radius);
 	void advance_ground_fields();
-	void resolve_ally_heals(const SkillCastGate &casts);
+	void resolve_ally_heals(const SkillCastGate &casts, const std::vector<int> &locked_support = {});
 	// #1792：target の欄を書いた回復の技。選んだ人のうち傷のある人を回復する。回復できたら真。
 	bool resolve_target_heal(Unit &caster, int profile, const UnitType &type, const ScriptedCast *order,
 			const SkillCastGate &casts);
-	void resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHandler *picks);
+	void resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHandler *picks, const std::vector<int> &locked_support = {});
 	// この技の状態をまだかけられる（かかっていない・重ねの上限未満・耐性で防がれない）か。
 	bool buff_missing(const Unit &u, const AllyBuffDef &buff) const;
 	bool target_role_ok(const Unit &u, int roles) const;
@@ -1403,6 +1498,10 @@ private:
 	// 召喚 SA：狙われない状態がかかっているか（状態の定義に untargetable が無ければすぐ偽）
 	bool untargetable(const Unit &u) const;
 	bool has_untargetable_defs = false;   // 状態の定義から求める（保存しない）
+	bool has_ailment_defs = false;        // stun・silence・confuse を持つ効果の定義があるか（保存しない）
+	enum AilmentFlag { AIL_STUN = 0, AIL_SILENCE = 1, AIL_CONFUSE = 2 };
+	// その効果の働きがユニットにかかっているか（定義が無ければすぐ偽。battle_effects.cpp）
+	bool effect_ailment(const Unit &u, int which) const;
 	// つなぐ（召喚 SA）：つないだ先から遠ければ戻る。戻っていれば true
 	bool update_leash(Squad &sq, const Unit &leader);
 	// つないだ部隊が新しく狙ってよい相手か

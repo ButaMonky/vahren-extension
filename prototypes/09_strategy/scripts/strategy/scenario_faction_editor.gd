@@ -29,6 +29,7 @@ var _neutral: CheckBox
 var _dormant: CheckBox
 var _description: TextEdit
 var _description_count: Label
+var _ai_script: LineEdit
 var _art_fields := {}
 var _relation_target: OptionButton
 var _relation: OptionButton
@@ -227,6 +228,14 @@ func _build_identity(layout: VBoxContainer) -> void:
 	layout.add_child(_description)
 	_description_count = _label(layout, "")
 	layout.add_child(HSeparator.new())
+	_label(layout, "戦闘の AI ファイル（Lua）")
+	_ai_script = LineEdit.new()
+	_ai_script.name = &"StrategyFactionAiScript"
+	_ai_script.placeholder_text = "例：ai/hold_and_flank.lua（作品フォルダーからの場所）"
+	_ai_script.text_changed.connect(_write_ai_script)
+	layout.add_child(_ai_script)
+	_label(layout, "空なら組み込みの作戦で戦います。拠点の戦闘の設定で、戦いごとに変えることもできます。")
+	layout.add_child(HSeparator.new())
 	_label(layout, "ゲーム開始時の関係")
 	_relation_target = OptionButton.new()
 	_relation_target.name = &"StrategyFactionRelationTarget"
@@ -248,6 +257,8 @@ func _show_identity(faction: Dictionary) -> void:
 	_description.editable = not faction.is_empty()
 	_description.text = String(faction.get("description", ""))
 	_description_count.text = "%d / 1000文字" % _description.text.length()
+	_ai_script.editable = not faction.is_empty()
+	_ai_script.text = String(faction.get("ai_script", ""))
 	_showing_identity = false
 	_show_art(faction)
 	var prior: Variant = _relation_target.get_selected_metadata() if _relation_target.selected >= 0 else ""
@@ -263,6 +274,21 @@ func _show_identity(faction: Dictionary) -> void:
 				_relation_target.select(index)
 	_relation_target.disabled = _relation_target.item_count == 0
 	_show_relation()
+
+
+# 空にしたら欄ごと消す（欄の無い勢力は組み込みの作戦だけで戦う）。
+func _write_ai_script(value: String) -> void:
+	if _showing_identity:
+		return
+	var faction := _faction()
+	if faction.is_empty():
+		return
+	var path := value.strip_edges()
+	if path.is_empty():
+		faction.erase("ai_script")
+	else:
+		faction["ai_script"] = path
+	edited.emit()
 
 
 func _write_description() -> void:

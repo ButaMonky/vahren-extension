@@ -21,6 +21,7 @@ const UnitProfilePanel := preload("res://scripts/unit_profile_panel.gd")
 const SquadBuilder := preload("res://scripts/test_battle_squads.gd")
 const RetreatOptions := preload("res://scripts/test_battle_retreat.gd")
 const AttackOptions := preload("res://scripts/test_battle_attack_ai.gd")
+const AiScriptOptions := preload("res://scripts/test_battle_ai_script_option.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const ClassicShare := preload("res://scripts/classic_share.gd")
 const SELF_SCENE := "res://scenes/test_battle_picker.tscn"
@@ -67,6 +68,8 @@ var _saved_seconds := 0         # 前に自分で選んだ戦闘時間（同じ�
 var _retreat_destinations: Array[CheckBox] = [CheckBox.new(), CheckBox.new()]
 var _pending_options: Dictionary = {}   # 同じ舞台の読込完了まで、撤退条件と攻撃AIの選択を保留
 var _attack_ai: Array[OptionButton] = [OptionButton.new(), OptionButton.new()]
+var _ai_script: Array[OptionButton] = [OptionButton.new(), OptionButton.new()]
+var _ai_script_options: Array = [[], []]   # 陣営ごとの選択肢（AiScriptOptions.options）
 var _disable_unit_retreat := CheckBox.new()
 var _status := Label.new()
 var _edits := Edits.new()
@@ -209,6 +212,16 @@ func _build() -> void:
 			choice.add_item(label)
 		choice.tooltip_text = "攻撃の必殺技を使う判断を選びます。慎重では使用者のHPが半分未満になるまで待ちます。\nCキーで切り替える青軍の部隊指揮や、撤退条件には影響しません。"
 		attack_row.add_child(choice)
+	# AI の台本（Lua）。選択肢は戦場を読み込んだあとに作る。
+	var script_row := HBoxContainer.new()
+	script_row.add_theme_constant_override("separation", 12)
+	rows.add_child(script_row)
+	script_row.add_child(_text("AIの台本"))
+	for team in _ai_script.size():
+		script_row.add_child(_text("味方" if team == 0 else "敵"))
+		_ai_script[team].tooltip_text = "CPU の軍の動かし方を Lua の台本で上乗せします。人が動かす軍には効きません。"
+		script_row.add_child(_ai_script[team])
+	script_row.add_child(_text("CPU の軍の動かし方を Lua の台本で上乗せします。人が動かす軍には効きません"))
 	_events.visible = false
 	_events.tooltip_text = "戦闘イベントを選択します。通常は条件を満たした時に技が追加されます。"
 	attack_row.add_child(_events)
@@ -301,6 +314,8 @@ func _load_stage(file: String, wait := false) -> void:
 	for choice: OptionButton in _attack_ai:
 		choice.disabled = true
 		choice.select(0)
+	for choice: OptionButton in _ai_script:
+		choice.disabled = true
 	for box: CheckBox in _retreat_destinations:
 		box.disabled = true
 		box.button_pressed = false
@@ -353,6 +368,15 @@ func _apply_loaded(loaded: Dictionary) -> void:
 	for team in _attack_ai.size():
 		_attack_ai[team].select(AttackOptions.MODES.find(modes[team]))
 		_attack_ai[team].disabled = false
+	var script_values := AiScriptOptions.values(_pending_options)
+	for team in _ai_script.size():
+		var list := AiScriptOptions.options(stage, team)
+		_ai_script_options[team] = list
+		_ai_script[team].clear()
+		for option: Dictionary in list:
+			_ai_script[team].add_item(String(option.label))
+		_ai_script[team].select(AiScriptOptions.index_of(list, script_values[team]))
+		_ai_script[team].disabled = false
 	for team in _retreat_destinations.size():
 		_retreat_destinations[team].button_pressed = destinations[team]
 		_retreat_destinations[team].disabled = false
@@ -683,11 +707,13 @@ func _start_battle() -> void:
 		"seconds_default": stage_seconds(stage),
 		"event_mode": _edits.event_mode,
 		"attack_ai": [AttackOptions.MODES[_attack_ai[0].selected], AttackOptions.MODES[_attack_ai[1].selected]],
+		"ai_script": [_ai_script_value(0), _ai_script_value(1)],
 		"retreat_destinations": [_retreat_destinations[0].button_pressed, _retreat_destinations[1].button_pressed],
 		"disable_unit_retreat": _disable_unit_retreat.button_pressed}
 	# 再戦用の戦場と編成の保存に同じ選択を使い、読み込み済みのひな形は変更しない。
 	RetreatOptions.apply(battle, setup)
 	AttackOptions.apply(battle, setup)
+	AiScriptOptions.apply(battle, setup)
 	var file := FileAccess.open(REMEMBER, FileAccess.WRITE)
 	if file != null:
 		file.store_string(JSON.stringify(setup))
@@ -699,6 +725,13 @@ func _start_battle() -> void:
 		get_tree().change_scene_to_packed(packed)
 	else:
 		get_tree().change_scene_to_file(BATTLE_SCENE)
+
+
+# 選んでいる AI の台本の保存値。選択肢が無ければ「戦場の設定どおり」。
+func _ai_script_value(team: int) -> String:
+	var list: Array = _ai_script_options[team]
+	var index := _ai_script[team].selected
+	return String(list[index].value) if index >= 0 and index < list.size() else AiScriptOptions.DEFAULT
 
 
 func _load_remembered() -> Dictionary:

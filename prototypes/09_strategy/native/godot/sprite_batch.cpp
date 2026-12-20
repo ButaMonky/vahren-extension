@@ -16,6 +16,7 @@ void SpriteBatcher::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_ground", "w", "h", "corners"), &SpriteBatcher::set_ground);
 	ClassDB::bind_method(D_METHOD("add_kind", "uv", "size", "foot"), &SpriteBatcher::add_kind);
 	ClassDB::bind_method(D_METHOD("set_unit_kinds", "kinds"), &SpriteBatcher::set_unit_kinds);
+	ClassDB::bind_method(D_METHOD("set_stone_kinds", "kinds"), &SpriteBatcher::set_stone_kinds);
 	ClassDB::bind_method(D_METHOD("set_motion_parts", "parts"), &SpriteBatcher::set_motion_parts);
 	ClassDB::bind_method(D_METHOD("set_motion_triangle_count", "count"), &SpriteBatcher::set_motion_triangle_count);
 	ClassDB::bind_method(D_METHOD("supports_motion_corner_pins"), &SpriteBatcher::supports_motion_corner_pins);
@@ -96,6 +97,14 @@ void SpriteBatcher::set_unit_kinds(const PackedInt32Array &k) {
 	unit_kind.resize(k.size());
 	for (int i = 0; i < k.size(); i++) {
 		unit_kind[i] = k[i];
+	}
+}
+
+// 石化した（新方式の石化の値が負の）ユニットを、この種類の絵に差し替えて描く。兵種 × 2 + 陣営の順。-1 は差し替えなし。
+void SpriteBatcher::set_stone_kinds(const PackedInt32Array &k) {
+	stone_kind.resize(k.size());
+	for (int i = 0; i < k.size(); i++) {
+		stone_kind[i] = k[i];
 	}
 }
 
@@ -512,6 +521,14 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		const vx::Unit &u = b.units[ui];
 		float depth = u.pos.x + u.pos.y;
 		int ki = unit_kind[u.type * 2 + (u.team & 1)];
+		// 石化（原作どおり、石の絵を体の大きさに伸ばして描く）：差し替えの絵があれば、動きの部品も鏡写しもやめて1枚だけ描く。
+		bool stoned = false;
+		const size_t stone_index = (size_t)u.type * 2 + (u.team & 1);
+		if (u.alive && stone_index < stone_kind.size() && stone_kind[stone_index] >= 0 &&
+				u.vt_status[vx::VT_ST_STONE] < 0.0f) {
+			ki = stone_kind[stone_index];
+			stoned = true;
+		}
 		const Kind &k = ki >= 0 ? kinds[ki] : empty;
 		float gx = px_[ui], gy = py_[ui];
 		// 足元の影（戦場で占める広さに合わせただ円）
@@ -525,7 +542,7 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		}
 		float footy = gy - (u.fly ? 14.0f : 0.0f);
 		auto motion = motion_parts.find((int)ui);
-		if (motion != motion_parts.end()) {
+		if (!stoned && motion != motion_parts.end()) {
 			pack(col, depth, 0, u.team & 1, u.alive && flash[ui] > 0.0f, 0.5f);
 			const PackedFloat32Array &parts = motion->second;
 			const float *p = parts.ptr();
@@ -582,7 +599,7 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		float tly = footy - k.fy;
 		pack(col, depth, 0, u.team & 1, flash[ui] > 0.0f, 0.5f);
 		// 画面上で左向きなら、足元を通る縦の線で鏡に映す（横の大きさをマイナスにして、左上をずらす）
-		if (u.facing.x - u.facing.y < 0.0f) {
+		if (!stoned && u.sprite_mirrored()) {
 			put(w + count * FLOATS, 2.0f * gx - tlx, tly, -k.w, k.h, col, k);
 		} else {
 			put(w + count * FLOATS, tlx, tly, k.w, k.h, col, k);

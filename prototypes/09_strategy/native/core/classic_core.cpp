@@ -10,6 +10,17 @@ namespace vx {
 
 namespace {
 
+// Original 0x54E0B0 -> 0x551490 mutates the passed target while creating the falling visual.
+bool drop_selected_stat(const ClassicPart &part) {
+	return part.vt_drop_selected_stat && part.func == CLASSIC_HEAL && part.movetype == CLASSIC_MOVE_DROP &&
+			part.speed > 0 && part.height > 0 && part.send_target && part.attack_us == 0 &&
+			part.stat == (HEAL_STAT_LIST | (1 << STAT_DEFENSE) | (1 << STAT_DEXT)) &&
+			part.has_str && part.vt.str_pct < 0 && part.damage == 0 && part.time == 0 &&
+			part.wait_time == 0 && part.wait_time2 == 0 && part.rush <= 1 &&
+			std::none_of(part.next.begin(), part.next.end(), [](const auto &refs) { return !refs.empty(); }) &&
+			part.afterhit.empty() && part.afterdeath.empty();
+}
+
 constexpr float DEG = 3.14159265358979323846f / 180.0f;
 
 Vec2 rotate(Vec2 v, float degree) {
@@ -48,13 +59,22 @@ int life_time(const ClassicPart &part) {
 	return lands(part) || rises(part) ? 0 : -1;
 }
 
+bool original_decorative_warning(const ClassicPart &p) {
+	return p.vt_warning_post_range && p.func == CLASSIC_MISSILE && p.movetype == CLASSIC_MOVE_STRAIGHT &&
+			p.damage == -3 && !p.has_str && p.time > 0 && p.range > 0.0f && p.speed > 0.0f &&
+			!p.hard && !p.offset_mode && !p.follow && !p.wave_mode && !p.next_first && !p.next_last &&
+			p.next_interval == 0 && p.wait_time == 1 && p.rush <= 1 &&
+			std::all_of(p.next.begin(), p.next.end(), [](const auto &n) { return n.empty(); });
+}
+
 // 1つの値の変化（resize_*）。f はこのコマの前の経過。
-void resize_value(float &value, const ClassicResize &r, const ClassicPart &part, int f) {
+void resize_value(float &value, const ClassicResize &r, const ClassicPart &part, int f, bool absolute = false) {
 	if (r.step == 0.0f) return;
-	const int start = r.start >= 0 ? r.start : part.resize_start;
+	const int start = r.start > 0 || (!absolute && r.start == 0) ? r.start : part.resize_start;
 	const int interval = std::max(1, part.resize_interval);
-	if (f < start || (f - start) % interval != 0) return;
-	const bool back = part.resize_reverse > 0 && ((f - start) / part.resize_reverse) % 2 == 1;
+	const int phase = absolute ? f + 1 : f - start;
+	if ((absolute ? phase <= start : f < start) || phase % interval != 0) return;
+	const bool back = part.resize_reverse > 0 && (phase / part.resize_reverse) % 2 == 1;
 	value += back ? -r.step : r.step;
 	if (r.min >= 0.0f) value = std::max(value, r.min);
 	// 負の速度上限（例 -0.02）も有効。-1だけは未指定の番兵。
@@ -85,9 +105,7 @@ bool uses_chain_clock(const ClassicPart &p) {
 			p.resize_s.step >= 0) return true;
 	const bool long_shot = p.vt_chain && p.d360 && !p.rotate && p.speed > 0 && p.range > 0 &&
 			std::fabs(p.h) >= 2.0f * std::max(32.0f, std::fabs(p.w));
-	if (!classic_moves_as_missile(p.func) || p.movetype != CLASSIC_MOVE_STRAIGHT || (p.time < 0 && !long_shot) || p.onehit ||
-			p.follow || p.speed < 0 || p.resize_s.step != 0 || p.wave_mode || p.homing != 0 || p.homing2 != 0 ||
-			p.offset_mode != 0) return false;
+	if ((p.time < 0 && !long_shot) || !classic_chain_clock_shape(p)) return false;
 	return p.next_last || p.next_first || p.next_interval > 0 || !p.next[CLASSIC_NEXT].empty() ||
 			!p.next[CLASSIC_NEXT2].empty() || !p.next[CLASSIC_NEXT3].empty() || !p.next[CLASSIC_NEXT4].empty();
 }
@@ -230,7 +248,7 @@ int ClassicRunner::cast(const ClassicBook &book, int skill, int owner, int team,
 }
 
 int ClassicRunner::cast_part(const ClassicBook &book, int entry, int skill, int owner, int team, Vec2 origin, Vec2 aim,
-		int target, ClassicWorld &world) {
+		int target, ClassicWorld &world, bool death_line) {
 	if (entry < 0 || entry >= (int)book.parts.size()) return 0;
 	// 弾の無い発動の組は前から捨てる（番号を詰めずに first_cast を進める）。
 	while (!cast_counts.empty() && first_cast < next_cast - 64) {
@@ -239,13 +257,19 @@ int ClassicRunner::cast_part(const ClassicBook &book, int entry, int skill, int 
 	}
 	const int cast_id = next_cast++;
 	cast_counts.push_back(0);
-	return spawn_part(book, entry, skill, owner, team, cast_id, origin, aim, target, 0.0f, 0, world);
+	return spawn_part(book, entry, skill, owner, team, cast_id, origin, aim, target, 0.0f, 0, world, false, false, death_line);
 }
 
 // 部品を rush 回出す。新しい弾は pending に積み、今のコマの更新が終わってから動く一覧に入れる
 // （原作の「新しい飛び道具の一覧」と同じ。更新の途中で一覧を変えない）。
+static bool sound_at_wait_end(const ClassicPart &part) {
+	return part.vt_sound_at_wait_end && part.func == CLASSIC_MISSILE && part.sound >= 0 &&
+			part.wait_time > 0 && part.wait_time2 == 0 && part.rush <= 1;
+}
+
 int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill, int owner, int team, int cast_id,
-		Vec2 origin, Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain, bool contact_heal) {
+		Vec2 origin, Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain, bool contact_heal,
+		bool death_line) {
 	if (part_index < 0 || part_index >= (int)book.parts.size()) return 0;
 	const ClassicPart &part = book.parts[part_index];
 	if (part.vt_blank) return 0;
@@ -253,6 +277,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 	// collision・afterdeath で出す部品は rush を見ない（1発だけ。原作の決まり）。
 	const int rush = plain ? 1 : std::max(1, part.rush);
 	int made = 0;
+	bool defer_sound = false;
 	int lead = -1;
 	for (int i = 0; i < rush; i++) {
 		if (cast_full(cast_id, book, skill) || (int)(shots.size() + pending.size()) >= SHOTS_MAX) break;
@@ -326,6 +351,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			degree += part.rush_degree * ((float)i - (float)(rush - 1) * 0.5f) + spread(world, part.rush_random_degree);
 		}
 		ClassicShot s;
+		s.death_line = death_line;   // 倒れたときの技の系統は後続へ受け継ぐ（#2244）
 		s.id = next_id++;
 		s.part = part_index;
 		s.skill = skill;
@@ -361,11 +387,14 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 			s.wait = std::max(0, s.wait);
 		}
 		s.speed = part.speed;
-		s.alpha = part.alpha;
+		s.alpha = !plain && original_decorative_warning(part) ? 0.0f : part.alpha;
 		s.plain = plain;
 		// くっつく弾のずれ（#1915、原作 0x5488B8）と、center=end の d360 の弾は絵の向きへ h の半分前から（原作 0x5490A8）。
 		if (owner >= 0 && world.unit_alive(owner)) s.stick = s.pos - world.unit_center_px(owner);
-		if (part.start_degree_turnunit && owner >= 0 && world.unit_alive(owner)) world.turn_unit(owner, s.dir);
+		if (part.start_degree_turnunit && owner >= 0 && world.unit_alive(owner)) {
+			if (part.vt_keep_sprite_mirror) world.turn_unit_preserving_sprite(owner, s.dir);
+			else world.turn_unit(owner, s.dir);
+		}
 		if (part.center_end && part.d360) s.pos = s.pos + s.dir * (std::fabs(s.h) * 0.5f);
 		// 落ちる向き（#1919、原作 0x549AF4）：drop_degree2 が 0 でなければ drop_degree〜drop_degree2 の乱数。
 		s.drop_degree = part.drop_degree;
@@ -419,6 +448,18 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		if (contact_heal || (!plain && support_arc(part) && skill >= 0 && book.skills[skill].entry == s.part))
 			s.radius = support_amplitude(part.height, world.unit_facing(owner), world.rand01());
 		s.image_angle = std::atan2(s.dir.y, s.dir.x) / DEG;   // 絵の角度は進む向きから始める（原作 0x548D1E、#1956）
+		// 弾から出た召喚（原作 0x54DF0D → 0x54E7B0）も召喚の光として飛ぶ。range が正ならその距離だけ先、
+		// 0 以下なら出た所が着く所（原作 0x54E8EA。range=−1 を 96 に置き換えない）。注文は最初の活動コマで出す。
+		if (part.func == CLASSIC_SUMMON && !plain) {
+			s.summon_phase = 3;
+			s.goal = part.range > 0.0f ? s.pos + s.dir * part.range : s.pos;
+			s.w = s.h = CLASSIC_SUMMON_FLASH_SIZE;
+			s.alpha = 255.0f;
+			s.speed = part.speed > 0.0f ? part.speed : CLASSIC_SUMMON_FLASH_SPEED;
+		}
+		if (!plain && drop_selected_stat(part) && world.unit_alive(target) && world.unit_kind(target) != CLASSIC_DEATH_OBJECT)
+			world.hit(s, part, target);
+		defer_sound = sound_at_wait_end(part) && s.wait > 0;
 		(in_frame ? pending : shots).push_back(s);
 		// 常時演出の画像は子を生まない1枚の差し替え。長い戦闘でも512周期で消さない。
 		// 同時存在数の上限 SHOTS_MAX は通常の弾と同じ。
@@ -426,7 +467,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		made++;
 	}
 	// 効果音（#1776）：部品が出たら1回だけ鳴らす（連射でも1回。仮）。
-	if (made > 0 && part.sound >= 0) world.sound(part.sound, owner);
+	if (made > 0 && part.sound >= 0 && !defer_sound) world.sound(part.sound, owner);
 	if (made > 0 && part.msg >= 0) world.message(part.msg, owner);   // 台詞（#1805）
 	if (made > 0 && part.cutin >= 0) world.cutin(part.cutin, owner);   // カットイン（#1923）
 	return made;
@@ -456,7 +497,34 @@ int ClassicRunner::follow(const ClassicBook &book, int part, int skill, int owne
 	return (int)(shots.size() + pending.size() - before);
 }
 
-void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim) {
+void ClassicRunner::hit_now(const ClassicBook &book, int part, int skill, int owner, int team, int victim,
+		ClassicWorld &world) {
+	if (part < 0 || part >= (int)book.parts.size() || !world.unit_alive(victim)) return;
+	const ClassicPart &p = book.parts[part];
+	if (p.damage < 0 || !p.has_str) return;
+	while (!cast_counts.empty() && first_cast < next_cast - 64) {
+		cast_counts.erase(cast_counts.begin());
+		first_cast++;
+	}
+	ClassicShot shot;
+	shot.part = part;
+	shot.skill = skill;
+	shot.owner = owner;
+	shot.team = team;
+	shot.target = victim;
+	shot.cast = next_cast++;
+	cast_counts.push_back(0);
+	shot.pos = world.unit_alive(owner) ? world.unit_center_px(owner) : world.unit_center_px(victim);
+	// 向きは撃ち手→目標（吹き飛ばしの向きなどに使う）。出た所・落ちる所は弾が当たったときとそろえる。
+	const Vec2 at = world.unit_center_px(victim);
+	const Vec2 to = at - shot.pos;
+	if (to.length_sq() > 1e-6f) shot.dir = to.normalized();
+	shot.start = shot.pos;
+	shot.goal = at;
+	strike(book, shot, p, victim, world);
+}
+
+void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim, bool range_terminal) {
 	const ClassicPart &part = book.parts[from.part];
 	// 目標を渡すか（#1905、原作 0x54DF96）：次の部品の homing が 0 でない、または今の部品の send_target・joint_skill が on なら
 	// 今の目標を渡し、その目標の方へ向ける（いなければ今の進む向き）。そうでなければ目標は当たった相手（無ければ無し）で、向きは今の進む向き。
@@ -487,7 +555,7 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 			if (flying_heal) {
 				const Vec2 source = world.unit_alive(from.owner) ? world.unit_center_px(from.owner) : at;
 				spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, source,
-						world.unit_center_px(contact), contact, 0.0f, 0, world, false, true);
+						world.unit_center_px(contact), contact, 0.0f, 0, world, false, true, from.death_line);
 			}
 			return;
 		}
@@ -497,6 +565,19 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 		// send_image_degree なら絵の角度の向き（回る絵なら回った向き）。回さない絵は進む向き（仮、#1956）。
 		const Vec2 heading = part.send_image_degree && part.rotate != 0.0f ? unit_at(from.image_angle) : from.dir;
 		Vec2 origin = at;
+		// #2263: a nonrotating center=off impact child keeps the terminal carrier's bottom.
+		// EX positions are rectangle centers. Apply the same origin to the image and
+		// the hitbox, without taking over contact/cancel/periodic or direct launches.
+		if (range_terminal && original && child.vt_child_foot_anchor && contact < 0 && target < 0 && !pass &&
+				part.next_last && !part.next_first && part.rotate == 0 && child.rotate == 0 &&
+				part.next_interval == 0 && part.damage < -1 && !part.has_str &&
+				part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed > 0 && !part.d360 &&
+				!part.wave_mode && !part.follow && !part.offset_mode && !part.slide_stamp && !child.joint_skill &&
+				classic_moves_as_missile(child.func) && child.movetype == CLASSIC_MOVE_STRAIGHT &&
+				child.speed == 0 && child.height == 0 && !child.d360 && !child.center_end &&
+				!child.origin && !child.follow && !child.offset_mode && !child.wave_mode &&
+				child.random_space == 0 && from.h > 0 && child.h > 0)
+			origin.y += (from.h - child.h) * 0.5f;
 		// 原作 0x580573～0x5805AA。角度だけを渡した静止演出は、進行方向へ
 		// range 分ずらして置く。まず留まる移動と同距離の出口演出に限定し、
 		// 同時に出る入口・接触・攻撃判定・Lua の後続は従来の座標を使う。
@@ -527,7 +608,8 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 			const Vec2 to = world.unit_center_px(target);
 			if ((to - at).length_sq() > 1e-6f) aim = to;
 		}
-		spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, origin, aim, target, 0.0f, 0, world);
+		spawn_part(book, pick, from.skill, from.owner, from.team, from.cast, origin, aim, target, 0.0f, 0, world, false, false,
+				from.death_line);
 	};
 	// 通常直進連鎖の next4 は接触相手がないときの分岐。Lua の follow は実弾を経由しない。
 	// 0x54DCF0 は next3 の各要素ごとに対象を再検査し、先に渡された目標を引き継ぐ。
@@ -569,15 +651,21 @@ void ClassicRunner::spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 
 	if (part.next_order) from.order_cursor++;
 }
 
-void ClassicRunner::finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world) {
+void ClassicRunner::finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world, bool range_terminal) {
 	if (shot.done) return;
 	shot.done = true;
-	if (book.parts[shot.part].next_last) spawn_next(book, shot, shot.pos, world);
+	if (book.parts[shot.part].next_last) spawn_next(book, shot, shot.pos, world, -1, range_terminal);
 }
 
 // 当たり（§2.2 の「当たり」）。bom なら範囲の全員、でなければ最初の1体。
 void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world) {
 	const ClassicPart &part = book.parts[shot.part];
+	const bool contact_before_finish = part.vt_contact_before_finish && part.vt_chain && classic_moves_as_missile(part.func) &&
+			part.movetype == CLASSIC_MOVE_STRAIGHT && part.speed > 0 && part.resize_s.step < 0 &&
+			part.time > 0 && part.has_str && !part.onehit && part.hard == 0 &&
+			part.next_last && !part.next_first && part.next_interval == 0 &&
+			!part.next[CLASSIC_NEXT3].empty() && !part.next[CLASSIC_NEXT4].empty();
+	if (!shot.plain && drop_selected_stat(part)) return; // Its stat effect never repeats at landing.
 	std::vector<int> victims;
 	world.victims(shot, part, !part.bom, victims);
 	bool struck = false;
@@ -586,7 +674,7 @@ void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, Cla
 		struck = true;
 		// 1回の当たり（原作 0x54DAE0）。bom は範囲の全員にこれを行う。
 		if (part.damage >= 0 && part.has_str) strike(book, shot, part, victim, world);
-		if (part.next_interval == 0 && !part.next_first && (!part.next_last || uses_chain_clock(part) ||
+		if (part.next_interval == 0 && !part.next_first && (!part.next_last || uses_chain_clock(part) || contact_before_finish ||
 				(part.onehit && !part.next[CLASSIC_NEXT4].empty()))) {
 			spawn_next(book, shot, world.unit_alive(victim) ? world.unit_center_px(victim) : shot.pos, world, victim);
 		}
@@ -595,7 +683,7 @@ void ClassicRunner::resolve_hits(const ClassicBook &book, ClassicShot &shot, Cla
 		// 接触は射程判定より後。停止後の経過は次の更新から数え、接触時の後続を重ねて出さない。
 		if (uses_chain_clock(part)) shot.landed = shot.frame;
 		// §41.3。接触済みなら対象なしの終了処理で next4（外れ側）を重ねない。
-		else if (part.onehit && !part.next[CLASSIC_NEXT4].empty()) shot.done = true;
+		else if (contact_before_finish || (part.onehit && !part.next[CLASSIC_NEXT4].empty())) shot.done = true;
 		else finish(book, shot, world);
 	}
 }
@@ -614,12 +702,12 @@ void ClassicRunner::strike(const ClassicBook &book, ClassicShot &shot, const Cla
 	for (int pick : picks) {
 		// 0x578370。生存側の afterhit は実際に当たった相手を後続に渡す。
 		spawn_part(book, pick, shot.skill, shot.owner, shot.team, shot.cast, origin, at, killed ? -1 : victim,
-				0.0f, 0, world, true);
+				0.0f, 0, world, true, false, shot.death_line);
 	}
 }
 
 // 1コマ動かす（§2.3）。swing で回りきったら true。f はこのコマの前の経過。
-bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world) {
+bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world, bool owner_foot) {
 	const float speed = shot.speed;
 	// 撃ち手にくっつく（#1915、原作 0x54C57C〜0x54C712）：速さ 0 で homing が 0 でない弾は、毎コマ撃ち手の中心へ置く。
 	// fix（1800 以上）は出たときのずれを保ち、hold（3600 以上）はずれの長さだけ撃ち手の向き（8方向）へ出して絵もその向き。
@@ -635,6 +723,9 @@ bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, Clas
 			at = at + shot.stick;
 		}
 		if (part.center_end) at = at + shot.dir * (std::fabs(shot.h) * 0.5f);
+		// Original 0x54C5D3: this stationary homing part uses the owner's foot
+		// on update, even when the pre-update launch point was separate.
+		if (owner_foot) at.y -= std::fabs(shot.h) * 0.5f;
 		shot.pos = at;
 		return false;
 	}
@@ -807,7 +898,7 @@ void ClassicRunner::resolve_cancel(const ClassicBook &book, ClassicWorld &world,
 			cancels_this_run++;
 			for (int pick : book.parts[lost->part].collision) {
 				spawn_part(book, pick, lost->skill, lost->owner, lost->team, lost->cast, lost->pos,
-						lost->pos + lost->dir, lost->target, 0.0f, 0, world, true);
+						lost->pos + lost->dir, lost->target, 0.0f, 0, world, true, false, lost->death_line);
 			}
 		}
 		return;
@@ -831,14 +922,15 @@ void ClassicRunner::step_chain(const ClassicBook &book, ClassicShot &shot, Class
 	if (moving && shot.landed < 0 && shot.travel >= part.range) {
 		// 既に進んだ距離で射程を判定。到達した更新は停止後の1回目に数える。
 		shot.landed = f;
-		if (part.next_last) spawn_next(book, shot, shot.pos, world);
+		if (part.next_last) spawn_next(book, shot, shot.pos, world, -1, true);
 	}
 	// time 省略時は射程端で即終了、接触で停止した場合も次の更新で再発火せず終える。
 	if (moving && shot.landed >= 0 && (part.time < 0 || shot.frame - shot.landed >= part.time)) {
 		shot.done = true;
 		return;
 	}
-	if (part.next_interval > 0 && shot.frame % part.next_interval == 0)
+	if ((part.next_interval > 0 || (!moving && part.vt_chain && part.next_interval < 0)) &&
+			shot.frame % part.next_interval == 0)
 		spawn_next(book, shot, shot.pos, world);
 	if (shot.landed < 0 && part.damage >= -1) {
 		const bool repeat = part.hard > 0 && f % part.hard == 0;
@@ -874,6 +966,73 @@ bool ClassicBook::is_passive_light(int skill) const {
 	return true;
 }
 
+// 召喚の光（原作 SummonFlash、研究 REF_UNIT_EXP_SUMMON §14.2、#2243）。
+// 飛ぶ間（段階 1）は 20×20・不透明で from から to へ speed px/コマ（0 なら 8）。着いたら（段階 2）部品の w・h・a に変え、
+// time のコマでユニットが出て（出すのは Battle の注文）、time + anime × anime_interval のコマで消える。
+int classic_summon_flash_delay(const ClassicPart &part, Vec2 from, Vec2 to) {
+	const float speed = part.speed > 0.0f ? part.speed : CLASSIC_SUMMON_FLASH_SPEED;
+	const int flight = (int)std::ceil(from.distance_to(to) / speed);
+	return flight + 1 + std::max(0, part.time);
+}
+
+void ClassicRunner::spawn_summon_flash(const ClassicBook &book, int part_index, int skill, int owner, int team, Vec2 from,
+		Vec2 to, ClassicWorld &world) {
+	if (part_index < 0 || part_index >= (int)book.parts.size() || (int)(shots.size() + pending.size()) >= SHOTS_MAX) return;
+	const ClassicPart &part = book.parts[part_index];
+	ClassicShot s;
+	s.id = next_id++;
+	s.part = part_index;
+	s.skill = skill;
+	s.owner = owner;
+	s.team = team;
+	s.cast = 0;
+	s.pos = s.start = from;
+	s.goal = to;
+	const Vec2 d = to - from;
+	s.dir = d.length_sq() > 1e-6f ? d.normalized() : Vec2(1, 0);
+	s.image_angle = std::atan2(s.dir.y, s.dir.x) / DEG;
+	s.w = s.h = CLASSIC_SUMMON_FLASH_SIZE;
+	s.alpha = 255.0f;
+	s.speed = part.speed > 0.0f ? part.speed : CLASSIC_SUMMON_FLASH_SPEED;
+	s.summon_phase = 1;
+	(in_frame ? pending : shots).push_back(s);
+	// 効果音・台詞・カットインは光が出たときに1回（弾の部品と同じ、#1776）。
+	if (part.sound >= 0) world.sound(part.sound, owner);
+	if (part.msg >= 0) world.message(part.msg, owner);
+	if (part.cutin >= 0) world.cutin(part.cutin, owner);
+}
+
+// 召喚の光を1コマ進める（原作 0x54F490）。当たり・後続は無い。
+static void step_summon_flash(const ClassicPart &part, ClassicShot &shot, ClassicWorld &world) {
+	if (shot.summon_phase == 3) {   // 弾から出た召喚：最初の活動コマに注文する（wait・連射の間隔の後）
+		world.summon_child(shot, part);
+		shot.summon_phase = 1;
+	}
+	if (shot.summon_phase == 1) {
+		const Vec2 d = shot.goal - shot.pos;
+		const float dist = d.length();
+		if (dist <= shot.speed) {
+			// 着いた（0x54F5DE）：部品の大きさ・不透明度へ切り替え、コマを数え直す（0x54F625）。
+			shot.pos = shot.goal;
+			shot.summon_phase = 2;
+			shot.frame = 0;
+			shot.w = part.w;
+			shot.h = part.h;
+			shot.alpha = part.alpha;
+		} else {
+			shot.pos = shot.pos + d * (shot.speed / dist);
+			shot.travel += shot.speed;
+		}
+		return;
+	}
+	// time + anime × anime_interval 以上で終わる（0x54F68A）。
+	if (shot.frame >= std::max(0, part.time) + std::max(0, part.summon_anime_frames)) {
+		shot.done = true;
+		return;
+	}
+	++shot.frame;
+}
+
 void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	frame_count++;
 	in_frame = true;
@@ -885,10 +1044,17 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	for (ClassicShot &shot : shots) {
 		if (shot.done) continue;
 		if (shot.wait > 0) {
-			shot.wait--;
+			if (--shot.wait == 0) {
+				const ClassicPart &waiting = book.parts[shot.part];
+				if (sound_at_wait_end(waiting)) world.sound(waiting.sound, shot.owner);
+			}
 			continue;
 		}
 		const ClassicPart &part = book.parts[shot.part];
+		if (shot.summon_phase != 0) {   // 召喚の光（#2243）
+			step_summon_flash(part, shot, world);
+			continue;
+		}
 		const int f = shot.frame;   // このコマの前の経過（原作 +0x180）
 		// 直進healで弧の振幅を与えた弾は効果を発射時に適用済み。入口の単一能力強化と
 		// 接触から飛ばした回復表示だけが該当する。到着時に数値を二重適用しない。
@@ -925,14 +1091,32 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			shot.done = true;
 			continue;
 		}
-		// 入口の召喚は cast_classic で注文済み。連鎖の召喚はここまで来た弾から出す。
-		// wait_time・連射間隔を消化した最初の活動コマだけ。絵の寿命中は再注文しない。
+		// 入口の召喚は cast_classic で注文済み。連鎖の召喚は召喚の光（step_summon_flash）が注文する。
+		// ここへ来るのは collision・afterdeath で出た召喚の部品（plain）だけ。最初の活動コマに1回。
 		if (part.func == CLASSIC_SUMMON && f == 0) world.summon_child(shot, part);
 		if (part.next_first && f == 0) spawn_next(book, shot, shot.pos, world);
+		if (!shot.plain && original_decorative_warning(part)) {
+			// Normal VT: resize by active age, then test the distance accumulated before this step.
+			resize_value(shot.w, part.resize_w, part, f, true);
+			resize_value(shot.h, part.resize_h, part, f, true);
+			resize_value(shot.alpha, part.resize_a, part, f, true);
+			resize_value(shot.speed, part.resize_s, part, f, true);
+			shot.alpha = std::clamp(shot.alpha, 0.0f, 255.0f);
+			const bool stopped = shot.landed >= 0;
+			const bool arrived = !stopped && std::floor(shot.travel) >= part.range;
+			if (!stopped) move(part, shot, f, world);
+			if (arrived) shot.landed = f;
+			shot.frame++;
+			shot.done = outside_field(shot, world) || (shot.landed >= 0 && shot.frame - shot.landed >= part.time);
+			continue;
+		}
 		if (part.resizes()) {
 			resize_value(shot.w, part.resize_w, part, f);
 			resize_value(shot.h, part.resize_h, part, f);
-			resize_value(shot.alpha, part.resize_a, part, f);
+			const bool original_alpha = part.vt_alpha_absolute_age && part.vt_chain && !shot.plain &&
+					part.func == CLASSIC_MISSILE && part.movetype == CLASSIC_MOVE_STRAIGHT &&
+					part.resize_reverse > 0 && part.wait_time == 0;
+			resize_value(shot.alpha, part.resize_a, part, f, original_alpha);
 			resize_value(shot.speed, part.resize_s, part, f);
 			shot.w = std::max(0.0f, shot.w);
 			shot.h = std::max(0.0f, shot.h);
@@ -982,7 +1166,16 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			step_chain(book, shot, world);
 			continue;
 		}
-		const bool swept = follow_lead(part, shot) ? false : move(part, shot, f, world);
+		const bool owner_foot = part.vt_direct_owner_foot_anchor && shot.target >= 0 &&
+				shot.skill >= 0 && shot.skill < (int)book.skills.size() && book.skills[shot.skill].entry == shot.part &&
+				!shot.death_line && part.func == CLASSIC_MISSILE && part.movetype == CLASSIC_MOVE_STRAIGHT &&
+				part.speed == 0 && part.height == 0 && part.homing > 0 && part.homing < 1800 && part.homing2 == 0 &&
+				part.range > 0 && part.w > 0 && part.h > 0 && part.forward && part.bom && part.has_str &&
+				part.damage >= 0 && part.special > 0 && !part.d360 && part.rotate == 0 &&
+				!part.origin && !part.center_end && !part.joint_skill && !part.wave_mode &&
+				!part.follow && !part.offset_mode && part.random_space == 0 && part.rush <= 1 &&
+				std::all_of(part.next.begin(), part.next.end(), [](const auto &links) { return links.empty(); });
+		const bool swept = follow_lead(part, shot) ? false : move(part, shot, f, world, owner_foot);
 		shot.frame++;
 		shot.image_angle += part.rotate;   // 絵を回す（原作 0x54BAB8、#1956）
 		// 地図の外へ遠く出た弾は消す（#1800）。地図の外で次の部品を出しても意味が無いので next_last は出さない。
@@ -1001,8 +1194,9 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		const bool by_range = (part.movetype == CLASSIC_MOVE_SWING || radial_clock(part)) ? swept :
 				(part.movetype == CLASSIC_MOVE_STRAIGHT || part.movetype == CLASSIC_MOVE_CIRCLE) &&
 						!attached_ring(part) && part.range > 0.0f && std::floor(shot.travel) >= part.range;
-		if ((limit >= 0 && elapsed > limit) || by_range) {
-			finish(book, shot, world);
+		const bool by_time = limit >= 0 && elapsed > limit;
+		if (by_time || by_range) {
+			finish(book, shot, world, by_range && !by_time);
 			continue;
 		}
 		if (part.next_interval > 0 && f % part.next_interval == 0) spawn_next(book, shot, shot.pos, world);
@@ -1031,6 +1225,21 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	shots.insert(shots.end(), pending.begin(), pending.end());
 	pending.clear();
 	in_frame = false;
+}
+
+float classic_shot_render_height(const ClassicPart &part, const ClassicShot &shot) {
+	if (!part.throw_half_ellipse_visual || part.movetype != CLASSIC_MOVE_THROW ||
+			!(part.speed > 0.0f) || part.height < 0.0f || part.follow || shot.plain ||
+			shot.summon_phase != 0 || shot.z <= 0.0f || shot.landed >= 0)
+		return shot.z;
+	// Original positive throw visual height uses the integer half-distance as
+	// its radius. Use the current simulated progress only as a drawing sample.
+	const float distance = shot.start.distance_to(shot.goal);
+	if (!(distance >= 1.0f)) return shot.z;
+	const float peak = std::clamp(std::floor(distance * 0.5f) *
+			(part.height != 0.0f ? part.height * 0.01f : 0.5f), 0.0f, std::max(0.0f, part.throw_max));
+	const float p = std::clamp(shot.start.distance_to(shot.pos) / distance, 0.0f, 1.0f);
+	return peak * 2.0f * std::sqrt(p * (1.0f - p));
 }
 
 float classic_shot_climb(const ClassicPart &part, const ClassicShot &shot) {

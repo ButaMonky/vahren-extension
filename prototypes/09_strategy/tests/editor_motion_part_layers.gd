@@ -53,7 +53,7 @@ func _rig() -> Dictionary:
 func _author() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.borderless = true
-	root.size = Vector2i(1920, 1080)
+	root.size = Vector2i(1366, 768) if "narrow" in OS.get_cmdline_user_args() else Vector2i(1920, 1080)
 	var temp := "user://motion-part-layers-%s/" % Time.get_ticks_usec()
 	var work := temp + "work/"
 	DirAccess.make_dir_recursive_absolute(work)
@@ -74,6 +74,8 @@ func _author() -> void:
 		editor.queue_free()
 		return
 	tabs.current_tab = 1
+	await process_frame
+	await _check_order_hint(maker, true, "画像を選")
 	var hierarchy := _hierarchy(maker)
 	_check(hierarchy == {"face":"head", "hair":"head", "weapon":"hand", "arm":"body"},
 		"元の骨の子として全画像を表示する")
@@ -90,6 +92,7 @@ func _author() -> void:
 	search.text = ""
 	search.text_changed.emit("")
 	_select(list, ["hair", "weapon"])
+	await _check_order_hint(maker, false, "一段")
 	var original := maker.draft.duplicate(true)
 	_press(maker, "MotionPartForward")
 	_check(maker._undo.size() == 1 and maker._part_selection.size() == 2
@@ -109,6 +112,7 @@ func _author() -> void:
 	_press(maker, "MotionPartTemporary")
 	_select(list, ["weapon"])
 	_press(maker, "MotionPartLock")
+	await _check_order_hint(maker, true, "固定")
 	var before_lock := maker.draft.duplicate(true)
 	maker.drag_handle("part", "weapon", Vector2(123, 321))
 	maker._remove_selected()
@@ -155,6 +159,22 @@ func _author() -> void:
 	if FileAccess.file_exists(moved):
 		await _battle(temp + "receiver/", moved)
 	_remove_folder(temp)
+
+
+
+func _check_order_hint(maker: Maker, disabled: bool, reason: String) -> void:
+	for name in ["MotionPartForward", "MotionPartBackward"]:
+		var button := maker.find_child(name, true, false) as Button
+		var at := button.get_global_transform_with_canvas() * (button.size * 0.5)
+		var motion := InputEventMouseMotion.new()
+		motion.position = at
+		motion.global_position = at
+		root.push_input(motion, true)
+		var hit := root.gui_get_hovered_control()
+		var hint := button.get_tooltip(button.size * 0.5)
+		_check(hit == button and button.disabled == disabled, "%s normal hover disabled=%s" % [name, disabled])
+		_check(hint.contains(reason), "%s reason=%s got=%s" % [name, reason, hint])
+	await process_frame
 
 
 func _shown(list: ItemList) -> Array:

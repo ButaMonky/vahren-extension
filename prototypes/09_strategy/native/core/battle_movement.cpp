@@ -17,7 +17,12 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	int c = cidx(u.pos);
 	// 加算が無いときは兵種の値をそのまま使う（従来と同じ計算にする）。
 	float spd = unit_stat(u, t, STAT_MOVE) * mult * u.m_speed;   // 能力は CombatModel::stat（#2037）
-	if (u.classic_slow_time > 0) spd *= std::max(0.0f, u.classic_slow_per);   // 技中移動力（#1877、原作 0x579053）
+	if (u.classic_slow_time > 0) {
+		// Classic movement-start is blocked while this skill's walk multiplier stops walking.
+		// A walk order cannot turn the unit without starting a step; attack facing is separate.
+		if (rules.vt.enabled && u.classic_slow_per <= 0.0f) return;
+		spd *= std::max(0.0f, u.classic_slow_per);
+	}
 	spd = combat().walk_speed(*this, spd);   // 能力の計算の型ごとの換算（原作式は move_scale を掛ける）
 	if (!hazards.empty()) {   // 流されている間は自分で歩けない・歩きが弱まる（#818）
 		const float swept = swept_walk_scale(u);
@@ -37,7 +42,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	}
 	float step_len = std::min(dist, spd * dt);
 	Vec2 dir = to / dist;
-	u.facing = dir;
+	u.set_facing(dir);
 	Vec2 np = u.pos + dir * step_len;
 	if (!in_map(np)) {
 		return;

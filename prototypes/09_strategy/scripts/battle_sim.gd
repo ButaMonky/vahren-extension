@@ -8,6 +8,7 @@
 # 同じ地図・同じ配置・同じ命令・同じ乱数の種なら、同じ結果になる（命令は order_log に記録）
 extends RefCounted
 
+const DropShakeLooks := preload("res://scripts/classic_shot_looks.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 const ClassicStatus := preload("res://scripts/classic_status.gd")
@@ -51,6 +52,7 @@ const BattleSummons := preload("res://scripts/battle_summons.gd")
 const BattleUnitSkills := preload("res://scripts/battle_unit_skills.gd")
 const TestDeathGrants := preload("res://scripts/test_death_grants.gd")
 const BattleHooks := preload("res://scripts/battle_hooks.gd")
+const BattleAiScript := preload("res://scripts/battle_ai_script.gd")
 const PersonQuery := preload("res://scripts/person_query.gd")
 const BattleWeather := preload("res://scripts/battle_weather.gd")
 const MoveStyles := preload("res://scripts/move_styles.gd")
@@ -106,6 +108,10 @@ var _classic_skills := {}
 #   同じ技を2つ目の兵種が持ったときや、Lua の shot{...}・skill_part で足した部品も引けるよう、足すたびに書く。
 #   見た目だけに使い、計算・途中保存には入れない（途中保存から読んだ後は、技を登録し直す・Lua が撃ち直すと埋まる）。
 var classic_part_looks: Array = []
+var classic_devour_flash_parts: Dictionary = {}
+var classic_drop_landing_parts := {}
+var classic_native_anime_parts := {}
+var classic_ru_laser_render_parts := {}
 const STAGE_LOOK_RULES := ["classic_shot_blank", "classic_shot_shadow", "classic_shake_scale", "classic_shake_by_str", "talk_mood"]   # 舞台に書けば決まりより先に使う（見た目だけ）
 var _classic_fire_warned := false
 var _classic_summons := false           # 原作式の召喚を持つ型がある（#1583。呼んだユニットの強さを入れる）
@@ -131,6 +137,7 @@ var _retreat_lines := false   # 逃げ始めたときの台詞（兵種の retre
 # 当たった相手の所の光（#1983）：[相手の番号, 部品の番号] を表示側が読んで空にする。読まれなければ古いものから捨てる。
 var classic_hit_flashes: Array = []
 var support_images := {}
+var _direct_support_icons := false
 var support_icons: Array = []
 var _classic_flash_parts := false
 var play_classic_sounds := false        # 表示側（main.gd）が真にすると、効果音の知らせを view_events に積む
@@ -168,6 +175,8 @@ const LINE_FRAMES := 50       # 台詞の窓が出ている長さの既定（原
 const EV_CLASSIC_MSG := 11    # 原作式の技の部品が出た（a＝撃った人、value＝台詞の番号。#1805）
 const EV_RETREAT := 14  # 逃げ始めた（value＝1）・止めた（value＝0）（a＝人。#1992）
 const EV_SUPPORT_ICON := 15   # a=対象、value=上昇した能力。数値の適用は発射時。
+const SUPPORT_ICON_DOWN := 1
+const SUPPORT_ICON_DIRECT := 2
 const EV_CLASSIC_FLASH := 13  # 光る部品が当たった（a＝当たった相手、value＝部品の番号。#1983）
 const EV_CLASSIC_CUTIN := 12  # 原作式の技の部品が出た（a＝撃った人、value＝カットインの番号。#1923）
 const EV_CLASSIC_SOUND := 10  # 原作式の技の部品が出た（a＝撃った人、value＝音の番号。#1776）
@@ -280,6 +289,7 @@ var _reserves := {}
 var _arrived_reserves := {}
 var _reserve_growth := {}      # 遅れて出る部隊 → 出撃時に渡すレベルの能力の材料（途中保存の照合には入れない）
 var growth: BattleGrowth = null  # 戦闘中の経験値（作品に growth があるときだけ。stage の _growth_on）
+var _unit_levels := {}          # ユニット → 強さを入れたときのレベル（兵・召喚されたユニットも。召喚の summon_level の元、#2526）
 var _unit_stat_growth := {}     # ユニット → C++ に渡したレベルの能力の加算（Lua の unit_stat が読む。#1582）
 var _unit_stat_attr_index := {} # 旧方式の戦闘で Lua の unit_stat(u, "consti", 属性) が使う属性の名前 → 番号（初めて読むときに作る）
 var scripted_squad_holds := {}  # 攻城AIにも適用する台本の待機。
@@ -315,6 +325,8 @@ var _late_base_keys := {}                    # その時の _late_keys（地図�
 # 召喚の係（BATTLE-SUMMON-SKILLS §1.2、段階 S2）：欄 summon の技と Lua の summon_unit が出した召喚物。
 var summons := BattleSummons.new()
 var unit_skills := BattleUnitSkills.new()     # 戦闘の中の技の持ち方（段階 S5。型の姿の記録と Lua のずっと残る変身）
+# 戦闘の AI の台本の係（#2438、BATTLE-AI-SCRIPT.md）。戦闘データの ai_scripts で軍ごとに Lua の台本を1つ持つ。
+var ai_scripts := BattleAiScript.new()
 var _summon_due := false                     # 欄 summon の技（溜めの後に知らせだけ出す型）がある戦闘
 var _growth_rules_all := {}                  # 成長の決まり（成長の無い戦闘でも召喚物の強さに使う）
 var _squad_leader_levels := {}               # 部隊の番号 → 出撃時の隊長のレベル（成長の無い戦闘の召喚物の強さ）
@@ -890,7 +902,11 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
 	target_warnings.clear()
 	_classic_ref_index.clear()
+	classic_devour_flash_parts.clear()
 	classic_part_looks = []
+	classic_drop_landing_parts.clear()
+	classic_native_anime_parts.clear()
+	classic_ru_laser_render_parts.clear()
 	_classic_summons = false
 	_classic_sound_names.clear()
 	_classic_sound_numbers.clear()
@@ -902,6 +918,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	classic_hit_flashes.clear()
 	support_icons.clear()
 	support_images = stage.get("_support_images", {})
+	var direct_icons: Variant = stage.get("vt_direct_support_icons", false)
+	_direct_support_icons = typeof(direct_icons) == TYPE_BOOL and direct_icons
 	_gun_keys.clear()
 	_death_lines = false
 	_death_skill_types.clear()
@@ -1072,6 +1090,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_arrived_reserves.clear()
 	_reserve_growth.clear()
 	_unit_stat_growth.clear()
+	_unit_levels.clear()
 	scripted_squad_holds.clear()
 	player_locked_squads.clear()
 	var requested: Dictionary = GimmickRunner.reserve_requests(p_gimmicks, map.areas) if native.has_method("deploy_reserve") else {}
@@ -1184,6 +1203,9 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_setup_rewind()
 	_setup_objectives()
 	_hook_rebaseline()
+	# 戦闘の AI の台本（#2438）：部隊・人材・技の係がそろってから読む。本文を動かすのは最初の刻みの前。
+	ai_scripts = BattleAiScript.new()
+	ai_scripts.setup(self, stage)
 
 
 # 出撃した部隊の隊長と兵へ、レベルの能力（レベル L の能力 − 基本値）と兵ごとの伸ばした分を戦闘の計算に渡す。
@@ -1223,10 +1245,13 @@ func _grow_classic_summons(first: int) -> void:
 	max_hp = native.get_max_hp()
 
 
-# ユニットのレベル（成長のある戦闘はその値、無ければ部隊の leader_level、兵や不明は 1）。
+# ユニットのレベル（成長のある戦闘はその値、無ければ強さを入れたときのレベル、部隊の leader_level、不明は 1）。
 func _unit_level(unit: int) -> int:
 	if growth != null and growth.has(unit):
 		return growth.level_of(unit)
+	# 強さを入れたときのレベル（兵・原作式の技で呼ばれたユニット）。呼ばれたユニットがさらに呼ぶときに使う。
+	if _unit_levels.has(unit):
+		return int(_unit_levels[unit])
 	for i in stage_squad_ids.size():
 		var sid: int = stage_squad_ids[i]
 		if sid >= 0 and sid < squad_leader.size() and squad_leader[sid] == unit:
@@ -1237,6 +1262,7 @@ func _unit_level(unit: int) -> int:
 
 # 1体ぶんの加算（レベル分＋伸ばした分）を求めて渡す。全部 0 なら何もしない。
 func _set_unit_growth(unit: int, def: Dictionary, level: int, personal: Dictionary, rules: Dictionary, extra: Dictionary) -> void:
+	_unit_levels[unit] = level
 	var bonus := Growth.stat_bonus(def, level, personal, rules)
 	for stat: String in Growth.STATS:
 		bonus[stat] = float(bonus[stat]) + float(extra.get(stat, 0.0))
@@ -2610,6 +2636,24 @@ func step() -> void:
 
 
 # 1刻み分の計算。巻き戻しの処理（区切りの判定・倒れた使い手の巻き戻し・保存）は step() が途中の return に関係なく最後に1回通す。
+func _collect_support_icons(ev: PackedFloat32Array) -> void:
+	for offset in range(0, ev.size(), 5):
+		if int(ev[offset]) != EV_SUPPORT_ICON: continue
+		var flags := int(ev[offset + 3])
+		# Keep legacy projectile buffs on every stage; new direct icons require explicit opt-in.
+		if (flags & SUPPORT_ICON_DIRECT) != 0 and not _direct_support_icons:
+			continue
+		var target := int(ev[offset + 1])
+		var stat := int(ev[offset + 4])
+		if target >= 0 and target < pos.size() and stat >= 0 and stat < CombatSkill.Classic.HEAL_NAMES.size():
+			var stat_name: String = CombatSkill.Classic.HEAL_NAMES[stat]
+			var suffix := "_down" if (flags & SUPPORT_ICON_DOWN) != 0 else ""
+			var image: String = support_images.get(stat_name + suffix, "")
+			if not image.is_empty():
+				support_icons.append({"pos": pos[target], "image": image, "tick": tick})
+				if support_icons.size() > 512: support_icons.pop_front()
+
+
 func _step_battle() -> void:
 	var running := winner == -1
 	var units_before := n    # 合図「召喚した」：この刻みに増えたユニットを数える
@@ -2618,6 +2662,9 @@ func _step_battle() -> void:
 		weather.step(tick + 1)
 		stage_events.step(tick + 1)
 		gimmicks.step(tick + 1)
+		# 戦闘の AI の台本（#2438）：始めの1回の on_start・途中保存の後の on_resume は C++ の刻みの前。
+		if ai_scripts.active():
+			ai_scripts.before_step()
 	if not _target_pick_mask.is_empty():
 		native.step_author_lua(_period_lua_mask, _evaluate_effect_period_lua, _cast_lua_mask, _evaluate_skill_cast_lua,
 			_target_pick_mask, _evaluate_target_pick_lua)
@@ -2664,26 +2711,20 @@ func _step_battle() -> void:
 	# 欄 summon の召喚の技（段階 S2）：溜めが終わった知らせ（EV_SUMMON_DUE）を読んで出す。
 	var has_summons := running and _summon_due
 	var has_death_skills := running and not _death_skill_types.is_empty()
+	# 戦闘の AI の台本（#2438）：倒れた知らせ（on_unit_down）を読むので、台本があれば出来事を読む。
+	var has_ai := running and ai_scripts.active()
 	var has_sounds := play_classic_sounds and (not _classic_sound_names.is_empty() or not _classic_line_texts.is_empty() or _death_lines
 		or _retreat_lines or _talk.active or not _classic_cutins.is_empty() or _classic_flash_parts)
 	var show_support := not support_images.is_empty()
 	if not show_support and not want_events and not has_hit_lua and not counts_growth and not has_timers and not has_hooks and not has_summons \
-			and not has_sounds and not has_death_skills and _death_grants.is_empty():
+			and not has_sounds and not has_death_skills and _death_grants.is_empty() and not has_ai:
 		return
 	# get_events は読んでも消えない（次の刻みの始めに C++ が空にする）ので、表示側も同じ刻みに読める。
 	var ev: PackedFloat32Array = native.get_events()
 	if running and winner == -1 and not _death_grants.is_empty():
 		TestDeathGrants.apply(self, _death_grants, ev)
 	if show_support:
-		for offset in range(0, ev.size(), 5):
-			if int(ev[offset]) != EV_SUPPORT_ICON: continue
-			var target := int(ev[offset + 1])
-			var stat := int(ev[offset + 4])
-			if target >= 0 and target < pos.size() and stat >= 0 and stat < CombatSkill.Classic.HEAL_NAMES.size():
-				var image: String = support_images.get(CombatSkill.Classic.HEAL_NAMES[stat], "")
-				if not image.is_empty():
-					support_icons.append({"pos": pos[target], "image": image, "tick": tick})
-					if support_icons.size() > 512: support_icons.pop_front()
+		_collect_support_icons(ev)
 	if has_sounds:
 		_queue_classic_sounds(ev)
 	var script_raised: Array = []
@@ -2711,6 +2752,9 @@ func _step_battle() -> void:
 	# 合図は印・レベル上げの後（#1539 §3.1 の 5）。刻みの始めに決着が付いていない、かつ今も決着していないときだけ。
 	if has_hooks and winner == -1:
 		_fire_hooks(ev, units_before)
+	# 戦闘の AI の台本（#2438）は合図の後：着いた部隊を戻す → on_arrive → on_unit_down → ai.every。
+	if has_ai and winner == -1:
+		ai_scripts.after_step(ev)
 	if not want_events:
 		return
 	for k in range(0, ev.size(), 5):
@@ -3146,7 +3190,7 @@ func _fire_death_skills(ev: PackedFloat32Array) -> void:
 			continue
 		var part := _death_skill_part(id)
 		if part >= 0:
-			native.fire_classic_part(part, unit, -1, -1, true)
+			native.fire_classic_part(part, unit, -1, -1, true, true)   # 倒れたときの技：倒れていても召喚できる（#2244）
 			classic_enabled = true
 
 
@@ -3158,12 +3202,19 @@ func _death_skill_part(id: String) -> int:
 	var ref := id
 	if not "#" in id and _classic_skills.get(id) is Dictionary:
 		ref = "%s#%s" % [id, String(_classic_skills[id].get("entry", ""))]
-	var made := CombatSkill.Classic.fire_graph(ref, _classic_skills, _classic_ref_index, _vt_attr_index)
+	# 召喚の部品の兵種（add・add2）を番号にするため、兵種の表を渡す（#2244。渡さないと召喚の兵種が抜ける）。
+	var made := CombatSkill.Classic.fire_graph(ref, _classic_skills, _classic_ref_index, _vt_attr_index, _classic_unit_index())
 	if made.has("fixed"):
 		return int(made.fixed)
 	if made.has("key"):
 		var part: int = native.add_classic_lua_graph(made.key, made.parts, made.links)
 		if part >= 0:
+			# 召喚を含む倒れたときの技なら、呼ばれたユニットの強さ（レベル）を入れる係を動かす。
+			for fields: Dictionary in made.parts:
+				if int(fields.get("summon_type", -1)) >= 0 or not (fields.get("summon_list", PackedInt32Array()) as PackedInt32Array).is_empty():
+					_classic_summons = true
+					_read_summon_sources = native.has_method("get_summon_sources")
+					break
 			var looks: Array = made.get("looks", [])
 			for k in looks.size():
 				_note_classic_look(part + k, looks[k])
@@ -3171,6 +3222,14 @@ func _death_skill_part(id: String) -> int:
 	_death_skill_bad[id] = true
 	push_warning("倒れたときの技 %s を撃てません。%s" % [id, String(made.get("problem", ""))])
 	return -1
+
+
+# 兵種 ID → 型の番号（同じ ID が複数あれば先の型）。原作式の召喚の兵種に使う。
+func _classic_unit_index() -> Dictionary:
+	var index := {}
+	for i in range(type_ids.size() - 1, -1, -1):
+		index[type_ids[i]] = i
+	return index
 
 
 # 原作式の技の fire の要求（#1496）を書いた順に出す。部品は C++ の部品の表に足し（同じ組は1回だけ）、
@@ -3214,6 +3273,14 @@ func _note_classic_look(number: int, fields: Variant) -> void:
 	if classic_part_looks.size() <= number:
 		classic_part_looks.resize(number + 1)
 	classic_part_looks[number] = fields
+	if is_same(fields.get("vt_native_anime_clock"), true):
+		classic_native_anime_parts[number] = true
+	else:
+		classic_native_anime_parts.erase(number)
+	if DropShakeLooks.shake_on_drop_landing(fields):
+		classic_drop_landing_parts[number] = true
+	else:
+		classic_drop_landing_parts.erase(number)
 
 
 func _fire_warn(problem: String, type_number: int) -> void:
@@ -4925,7 +4992,7 @@ func _line_for(text: String, unit: int) -> Dictionary:
 
 
 # カットインの番号（#1923）。cutin が無い・一枚絵が無い（nopic でもない）なら −1。
-func _classic_cutin_number(part: Dictionary) -> int:
+func _classic_cutin_number(part: Dictionary, ref := "") -> int:
 	var options := CombatSkill.Classic.cutin_options(part.get("cutin"))
 	if options.is_empty():
 		return -1
@@ -4933,7 +5000,18 @@ func _classic_cutin_number(part: Dictionary) -> int:
 	if picture.is_empty() and not options.nopic:
 		return -1
 	options["picture"] = picture
-	var key := "%s|%s" % [String(part.get("cutin")), picture]
+	var use_type1_exit: bool = (options.type == 1 and not options.nopic
+		and int(options.get("phantom_visible", 0)) == 0
+		and is_same(part.get("vt_type1_hold_then_exit"), true))
+	if use_type1_exit:
+		options["vt_type1_hold_then_exit"] = true
+	var use_phantom_parent_wake: bool = (ref == "hk_sakenomiga_heaven#sakenomiga_heaven"
+		and is_same(part.get("vt_chain"), true) and not picture.is_empty()
+		and picture.get_file() == "cut_sakenomiga.png"
+		and String(part.get("cutin")) == "type*1,y*50,zoom*100,stop,phantom*3,slide*45,wake_time*30")
+	if use_phantom_parent_wake:
+		options["vt_type1_phantom_parent_wake"] = true
+	var key := "%s|%s|%d|%d" % [String(part.get("cutin")), picture, int(use_type1_exit), int(use_phantom_parent_wake)]
 	if not _classic_cutin_numbers.has(key):
 		_classic_cutin_numbers[key] = _classic_cutins.size()
 		_classic_cutins.append(options)
@@ -4964,6 +5042,107 @@ static func line_event(text: String, unit: int) -> Dictionary:
 	return {"type": "line", "unit": unit, "text": words.replace("$", "\n").strip_edges(), "voice": voice}
 
 
+# #2290: 原作で幅を継承しないRUの光線だけ、表示上の幅を0から伸ばす。
+static func _classic_ru_laser_render_eligible(ref: String, part: Dictionary) -> bool:
+	if ref != "hk_b_sakenomi#b_sakenomi_nt7" or part.has("w") or not is_same(part.get("d360"), true):
+		return false
+	if not is_same(part.get("center"), "end") or not is_same(part.get("func"), "missile") \
+			or not is_same(part.get("movetype", "straight"), "straight"):
+		return false
+	const FIELDS := {"damage": -3, "h": 300, "time": 16, "a": 220, "resize_interval": 3, "resize_w": 1, "resize_w_max": 6}
+	for field: String in FIELDS:
+		var value: Variant = part.get(field)
+		if not (value is int or value is float) or float(value) != float(FIELDS[field]):
+			return false
+	if not str(part.get("image", "")).ends_with("/laser_1.png"):
+		return false
+	return not (part.get("homing") or part.get("homing2") or part.get("follow") or part.get("wave")
+		or part.get("wave_rotate") or part.get("vt_d360_hitbox") or part.get("resize_h") or part.get("resize_y")
+		or part.get("height") or part.get("ground"))
+
+
+# #2522: Mark only the six imported stone clouds, not other uses of the cloud image.
+static func _classic_stone_cloud_look_fields(ref: String, part: Dictionary) -> Dictionary:
+	if part.has("stone_cloud_owner"):
+		part = part.duplicate()
+		part.erase("stone_cloud_owner")
+	if (not is_same(part.get("center"), true)
+			or not is_same(part.get("homing"), true) or part.get("func") != "missile"
+			or part.get("w") != 48 or part.get("h") != 48 or part.get("a") != 150
+			or part.get("damage") != -3 or String(part.get("image", "")).get_file() != "m_cloud_6.png"):
+		return part
+	for element: String in ["ligh", "fire", "wate", "eart", "wind", "thun"]:
+		if ref == "hk_f_kenja_%s__mute#f_kenja_%s_nt1" % [element, element]:
+			if element == "ligh" and not is_same(part.get("vt_draw"), true):
+				return part
+			if element != "ligh" and part.has("vt_draw"):
+				return part
+			var look := part.duplicate()
+			look["stone_cloud_owner"] = "hk_kenja_" + element
+			return look
+	return part
+
+
+# Preserve the terminal hude ground sprite's original minimum display width.
+static func _classic_hude_ground_look_fields(ref: String, part: Dictionary) -> Dictionary:
+	if part.has("hude_ground_width"):
+		part = part.duplicate()
+		part.erase("hude_ground_width")
+	if ref != "hk_b_hude_a#b_hude_a_nt4" or not is_same(part.get("vt_draw"), true) or not is_same(part.get("ground"), true):
+		return part
+	if part.get("func") != "none" or String(part.get("image", "")).get_file() != "sakura_1.png":
+		return part
+	var expected := {"w": 68, "h": 84, "resize_w": -12, "resize_h": -4, "resize_a": -18, "a": 210, "time": 10}
+	for key: String in expected:
+		if part.get(key) != expected[key]:
+			return part
+	for key: String in part:
+		if key.begins_with("resize_") and not expected.has(key):
+			return part
+	var look := part.duplicate()
+	look["hude_ground_width"] = true
+	return look
+
+
+static func _classic_spin_look_fields(ref: String, part: Dictionary) -> Dictionary:
+	# #2233: paired imported dark-magic overlays; only the post-native appearance copy changes.
+	var spin := -30 if ref == "hk_m_dark#m_dark_nt4" else (30 if ref == "hk_m_dark#m_dark_nt4b" else 0)
+	if spin != 0:
+		if part.get("rotate") != spin or not is_same(part.get("d360"), true) or not is_same(part.get("center"), true) or part.get("func") != "missile" or part.get("movetype", "straight") != "straight":
+			return part
+		if part.get("damage") != -3 or part.get("w") != 53 or part.get("h") != 53 or part.get("time") != 23 or part.get("start_random_degree") != 360 or not str(part.get("image", "")).ends_with("/d_darklay_2.png"):
+			return part
+		if part.get("follow") or part.get("homing") or part.get("homing2") or part.get("wave") or part.get("wave_rotate") or part.get("send_image_degree") or part.get("d360_adj") or part.get("start_degree") or part.get("start_degree_type") or part.get("vt_d360_hitbox"):
+			return part
+		var overlay := part.duplicate()
+		overlay["rotate"] = -float(spin)
+		return overlay
+	# #2233: only the verified imported bento graphic; do not change native rotation.
+	if ref != "hk_b_bentou#b_bentou" or part.get("rotate") != -60 or not is_same(part.get("d360"), true) or part.get("movetype") != "throw":
+		return part
+	if part.get("func", "missile") != "missile" or part.get("follow") or part.get("homing") or part.get("homing2") or part.get("wave") or part.get("wave_rotate") or part.get("send_image_degree") or part.get("d360_adj") or part.get("start_degree") or part.get("start_degree_type") or part.get("vt_d360_hitbox"):
+		return part
+	var look := part.duplicate()
+	look["rotate"] = 60.0
+	return look
+
+
+static func _classic_misya_flash_look_fields(ref: String, part: Dictionary) -> Dictionary:
+	# #2229: the verified imported Misya hit light is white, independently of body RGB.
+	if ref not in ["hk_misya_devour#misya_devour_nt2", "hk_misya_devour#misya_devour_nt3",
+			"hk_misya_devour__mute#misya_devour_nt2", "hk_misya_devour__mute#misya_devour_nt3"]:
+		return part
+	if not is_same(part.get("vt_draw"), true) or part.get("flash") != 1 or part.get("flash_anime") != 9:
+		return part
+	if not part.get("flash_image") is String or part.flash_image.get_file() != "pipochi_9.png":
+		return part
+	if not part.get("color") is String or part.color.replace(" ", "") != "50,50,50":
+		return part
+	var look := part.duplicate()
+	look["vt_misya_white_hit_flash"] = true
+	return look
+
+
 # 原作式の技（#1493 段階2）：部品を C++ に足し、つなぎ（next など）を番号で入れ、兵種に持たせる。
 # 解決できなかった技（resolve が空）は登録せず知らせる（兵種は普通の兵として動く）。
 func _register_classic_skill(type_number: int, label: String, classic: Dictionary, known_types := {}) -> void:
@@ -4972,6 +5151,7 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		_target_warn("原作式の技（%s）の部品を読めませんでした。普通の兵として出します。" % label)
 		return
 	var numbers := PackedInt32Array()
+	var names: Array = classic.get("names", [])
 	var unit_index: Dictionary = known_types   # 兵種 ID → 素の型の番号（召喚の兵種、#1583）
 	if unit_index.is_empty():
 		unit_index = {}
@@ -4980,7 +5160,15 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 	for part: Dictionary in parts:
 		if String(part.get("func", "")) == "summon":
 			_classic_summons = true
+		var ref := str(names[numbers.size()]) if numbers.size() < names.size() else ""
 		var native_fields := CombatSkill.Classic.native_part(part, _vt_attr_index, unit_index)
+		# #2312: for the two imported Scorpion Body Press entries, turning the caster
+		# must not reverse its base sprite. All projectile and unit directions stay live.
+		if ref in ["hk_ssrn_sw__525_ssrhm#ssrn_sw", "hk_ssrn_sw_weak#ssrn_sw_weak"] \
+			and part.get("start_degree_turnunit", false) == true \
+			and part.get("start_degree_type", 0) == 4 and part.get("start_degree", 0) == 180 \
+			and part.get("slide", 0) == -400000 and part.get("slide_speed", 0) == 30000:
+			native_fields["vt_keep_sprite_mirror"] = true
 		if native_fields.get("flash_hit", false):
 			_classic_flash_parts = true
 		var sound_number := _classic_sound_number(part.get("sound"))
@@ -4994,18 +5182,23 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		var line_number := _classic_line_number(message)
 		if line_number >= 0:
 			native_fields["msg"] = line_number
-		var cutin_number := _classic_cutin_number(part)
+		var cutin_number := _classic_cutin_number(part, ref)
 		if cutin_number >= 0:
 			native_fields["cutin"] = cutin_number
 		var number: int = native.add_classic_part(native_fields)
 		numbers.append(number)
-		_note_classic_look(number, part)
+		var look_fields := _classic_misya_flash_look_fields(ref, _classic_spin_look_fields(ref, part))
+		_note_classic_look(number, _classic_hude_ground_look_fields(ref, _classic_stone_cloud_look_fields(ref, look_fields)))
+		if number >= 0 and _classic_ru_laser_render_eligible(ref, part):
+			classic_ru_laser_render_parts[number] = true
+		# #2229: preserve every native number, not just the first registration of a ref.
+		if number >= 0 and ref in ["hk_devour#devour_nt2", "hk_devour#devour_nt3"]:
+			classic_devour_flash_parts[number] = true
 	for link: Array in classic.get("next", []):
 		var targets := PackedInt32Array()
 		for to: int in link[2]:
 			targets.append(numbers[to])
 		native.set_classic_part_next(numbers[link[0]], link[1], targets)
-	var names: Array = classic.get("names", [])
 	for i in mini(names.size(), numbers.size()):
 		# 外部から元の技を指定したときに、部下用の音声を除いた部品で置き換えない。
 		if classic.get("leader_grant", false) and "@" in str(parts[i].get("msg", "")):
@@ -5399,7 +5592,8 @@ func _script_select_units(caster: int, raw: Variant) -> Variant:
 #   味方・敵は、base = "unit" なら base_unit の人から（技の Lua と同じ）、mark・person なら team（0/1）の陣営から見る。
 #   開始条件は何度も評価されるので、戦闘の乱数を引く pick = "random" は誤り（引くと戦闘の結果が変わる）。
 #   mark・person のときは、その陣営の兵を1人「見る人」にして C++ の対象選びを使う。見る人は計算には何も残さない。
-func _gimmick_select_units(raw: Variant) -> Variant:
+#   allow_random：戦闘の AI の台本（battle_ai_script.gd）は決まった時にだけ動くので、pick = "random"（戦闘の乱数）を使ってよい。
+func _gimmick_select_units(raw: Variant, allow_random := false) -> Variant:
 	if not raw is Dictionary:
 		return "select_units には表 {...} を渡してください。"
 	var target: Dictionary = (raw as Dictionary).duplicate()
@@ -5412,7 +5606,8 @@ func _gimmick_select_units(raw: Variant) -> Variant:
 		return "開始条件の select_units では skip_affected（技の状態がまだ無い人）は使えません。"
 	match target.get("pick"):
 		"random":
-			return "ここでは乱数を使えません（select_units の pick = \"random\"）。"
+			if not allow_random:
+				return "ここでは乱数を使えません（select_units の pick = \"random\"）。"
 		"lua":
 			return "select_units では pick = \"lua\" は使えません。"
 	var shape: Variant = target.get("shape", "circle")
@@ -6308,6 +6503,10 @@ func capture_checkpoint() -> PackedByteArray:
 	# 召喚の係の召喚物（段階 S2 §9.1）：あるときだけ。版は上げない（#1482 の開発中の保存方針）。
 	if not summons.rows.is_empty():
 		payload.summons = summons.checkpoint_rows()
+	# 原作式の技で呼ばれたユニットのレベル（#2526）：あるときだけ。最初からいる部隊のレベルは組み直しで戻る。
+	var summoned_levels := _summoned_unit_levels()
+	if not summoned_levels.is_empty():
+		payload.summon_levels = summoned_levels
 	# ⑨ の数え・Lua の上限の足し引き（段階 S2b §9.1）：あるときだけ。
 	if not summons.counts.is_empty():
 		payload.summon_counts = summons.checkpoint_counts()
@@ -6319,6 +6518,10 @@ func capture_checkpoint() -> PackedByteArray:
 	# 天気（#1558）：晴れのまま一度も変えていない戦闘では書かない。版は上げない（#1482 の開発中の保存方針）。
 	if not _weather_plain_clear():
 		payload.weather = weather.to_dict()
+	# 戦闘の AI の台本（#2438）：台本があるときだけ。版は上げない（#1482 の開発中の保存方針）。
+	var ai_state := ai_scripts.checkpoint_state()
+	if not ai_state.is_empty():
+		payload.ai_scripts = ai_state
 	# 写しの元の人材（段階 S3 §9.1）。C++ の origin は保存に入らないので、読み込みで入れ直す。
 	if not summons.origins.is_empty():
 		payload.origins = summons.checkpoint_origins()
@@ -6399,6 +6602,7 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		_restore_growth(state)
 		_rewind_after_load()
 		_restore_objective_progress(progress)
+		ai_scripts.restore(state.get("ai_scripts"))
 		# 待っている戦闘のイベントを、この画面側の sim から知らせ直す（候補の sim の知らせは画面に届かない）。
 		if not auto_finish_battle_events:
 			_announce_battle_events()
@@ -6411,6 +6615,8 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 	_restore_growth(state)
 	_rewind_after_load()
 	_restore_objective_progress(progress)
+	# 戦闘の AI の台本（#2438）：欄が無ければ初期値（BATTLE-AI-SCRIPT.md の「途中保存」）。
+	ai_scripts.restore(state.get("ai_scripts"))
 	return true
 
 
@@ -6561,7 +6767,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var restored_locks := {}
 	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
 	if not structures.list.is_empty() or relink or not _reserves.is_empty() or not held.is_empty() or not locked.is_empty() \
-			or has_timers or has_seals or has_hooks or has_summons or state.has("unit_passives"):
+			or has_timers or has_seals or has_hooks or has_summons or state.has("unit_passives") or state.has("summon_levels"):
 		# 保存された部隊と物の対応も、実行中の戦闘へ入れる前に確かめる。
 		var probe = ClassDB.instantiate("BattleNative")
 		if not probe.restore_checkpoint(state.native):
@@ -6602,6 +6808,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			summon_origins = BattleSummons.read_origins(state.origins, probe.unit_count())
 			if summon_origins == null:
 				return _checkpoint_error("保存された写しの元の人材を読めません。")
+		if state.has("summon_levels") and not _checkpoint_unit_levels_valid(state.summon_levels, probe.unit_count()):
+			return _checkpoint_error("保存された召喚ユニットのレベルを読めません。")
 		if state.has("unit_passives"):
 			unit_passives = unit_skills.read_carried(self, state.unit_passives, probe.unit_count())
 			if unit_passives == null:
@@ -6644,6 +6852,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if has_seals:
 		for unit: int in state.skill_seals:
 			_skill_seals[unit] = true
+	_restore_summoned_levels(state.get("summon_levels", {}))
 	# 召喚物の表（つなぎ・cpu_always の入れ直しは _finish_checkpoint_restore）。
 	summons.rows = summon_rows
 	summons.counts = summon_counts
@@ -6899,6 +7108,8 @@ func _install_checkpoint_candidate(candidate) -> void:
 	_battle_event_warned_wait = false
 	_battle_event_seq = maxi(_battle_event_seq, candidate._battle_event_seq)
 	_skill_seals = candidate._skill_seals
+	# 候補は組み直しを通らないので、呼ばれたユニットの分だけを入れ替える（最初からいる部隊の分は残す）。
+	_restore_summoned_levels(candidate._unit_levels)
 	summons.rows = candidate.summons.rows
 	summons.counts = candidate.summons.counts
 	summons.forever_added = candidate.summons.forever_added
@@ -7111,6 +7322,35 @@ func _validate_checkpoint_events(state: Dictionary) -> bool:
 		if not id is int or id < 0 or not plan is Dictionary \
 				or not plan.get("kind") is String or not plan.get("target") is int \
 				or not plan.get("score") is float:
+			return false
+	return true
+
+
+# 原作式の技で呼ばれたユニットのレベルだけを取り出す（途中保存用、#2526）。
+func _summoned_unit_levels() -> Dictionary:
+	var out := {}
+	for unit: int in _unit_levels:
+		if unit < summon_sources.size() and summon_sources[unit] >= 0:
+			out[unit] = int(_unit_levels[unit])
+	return out
+
+
+# 呼ばれたユニットのレベルを保存の分に入れ替える。今の表の呼ばれたユニットの分は先に消す
+# （保存より後に呼ばれたユニットの古いレベルを残さない）。summon_sources は読み戻す前の表。
+func _restore_summoned_levels(saved: Dictionary) -> void:
+	for unit: int in _unit_levels.keys():
+		if unit < summon_sources.size() and summon_sources[unit] >= 0:
+			_unit_levels.erase(unit)
+	_unit_levels.merge(saved, true)
+
+
+# 保存された {ユニット番号: レベル} を確かめる。レベルは 1〜9999。
+static func _checkpoint_unit_levels_valid(value: Variant, unit_count: int) -> bool:
+	if not value is Dictionary or value.size() > unit_count:
+		return false
+	for unit: Variant in value:
+		var level: Variant = value[unit]
+		if not _checkpoint_index(unit, unit_count) or not level is int or level < 1 or level > 9999:
 			return false
 	return true
 

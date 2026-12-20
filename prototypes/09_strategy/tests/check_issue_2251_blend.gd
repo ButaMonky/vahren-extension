@@ -59,7 +59,11 @@ func run() -> void:
 	var look := Looks.style(part)
 	check(look.ground and not look.ground_layer and look.texture_add and look.color == Color.BLACK, "接地と発光")
 	check(look.flash_color == Color.WHITE, "命中光は白を維持")
-	check(not Looks.style({"image": "a", "bright": true}).texture_add, "既存の発光")
+	for b in [true, "on"]:
+		var plain := Looks.style({"image": "a", "bright": b, "color": "255,255,255"})
+		check(plain.texture_add and not plain.bright, "印なしの発光は画像ありで原作式 %s" % str(b))
+		var lineonly := Looks.style({"bright": b})
+		check(not lineonly.texture_add and lineonly.bright, "印なしの発光は画像なしで従来 %s" % str(b))
 	for g in [0, 1, 2, "on*0", "on*1", "on*2", true, false]:
 		var s := Looks.style({"vt_draw": true, "image": "a", "ground": g})
 		var group := int(g) if g is int else (int(g.get_slice("*", 1)) if g is String else 0)

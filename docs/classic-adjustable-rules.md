@@ -17,6 +17,7 @@
 | 画面の揺れの全体の強さ | ― | 決まりのデータ・舞台の `classic_shake_scale`（1 で原作どおり、0 で揺らさない、2 で 2 倍） | #2103 |
 | 技の強さで揺れを強める（Ex の仕組み） | ― | 決まりのデータ・舞台の `classic_shake_by_str`（0 で切る・既定。1 なら str 300% の技は 2 + 3×2 = 8 ドット）。計算は `scripts/classic_shot_looks.gd` の `shake_power_of` | #2112 |
 | 揺れの細かい作り（5 コマごとに向きを返す、画面の端 160 ドットより内側の弾だけ揺らす、shake = on は 30 コマ） | 原作どおり | `scripts/classic_shot_looks.gd` の `SHAKE_ON_FRAMES`・`SHAKE_FLIP_FRAMES`・`SHAKE_SCREEN_MARGIN` | #2096 |
+| 弾の絵を広げるときの拡大のしかた | 拡大は線形補間（滑らかに） | 決まりのデータ・舞台の `classic_shot_scale_filter`（`smooth`・既定／`pixel`）と `classic_shot_smooth_from`（この倍率を超えて広げたときに使う。既定 1.0＝拡大はすべて滑らか。2.0 と書けば従来の「2倍から」）。アニメの横並びは1コマを切り出して描く（`linear_frame_texture`） | #2053・#2522 |
 | 絵の無い弾の描き方 | 描かない | 決まりのデータ・舞台の `classic_shot_blank`（`line`＝光の線で描く・Ex の既定、`none`＝描かない） | #2099 |
 | 浮いた弾の地面の影 | 付けない | 決まりのデータ・舞台の `classic_shot_shadow`（true＝付ける・Ex の既定、false＝付けない） | #2099 |
 | image = @@ | 使った人のユニットの絵を弾にする | `scripts/battle_view.gd` の `_caster_texture` | #2099 |
@@ -36,6 +37,9 @@
 | pair_next・just_next | 技を出すのと同時に、同じ所から同じ目標へ出す（pair_next は見た目用） | `native/core/classic_core.cpp` の `ClassicRunner::cast` | #2101 |
 | next_order と rush | rush の i 発目は一覧の i 番目を出す | `native/core/classic_core.cpp` の `spawn_part`（`order_cursor = i`） | #2101 |
 | 召喚の出る所 | 呼び手から目標の向きへ range（省略 96px）。簡易戦闘の処理だけは check があると目標の向こう側 32px | `native/core/battle_classic.cpp` の `order_classic_summon`（`reach`・`base`）。C++ なので CI で組み直す | #2114 |
+| 召喚の光（出る時） | 呼び手から着く所へ 20×20 で speed（0 なら 8px/コマ）で飛び、着いたら部品の w・h・a に変わる。ユニットは着いてから time のコマで出る。光は time + anime × anime_interval で消える | `native/core/classic_core.cpp` の `CLASSIC_SUMMON_FLASH_SPEED`・`CLASSIC_SUMMON_FLASH_SIZE`・`classic_summon_flash_delay`・`step_summon_flash`。C++ なので CI で組み直す | #2243 |
+| 召喚の兵種と場所 | 兵種と置く場所は発動の時に決める（原作の配置の予約）。光はその場所（最初の1体）へ飛ぶ。時が来て場所がふさがっていれば近くを探し直す | `native/core/battle_classic.cpp` の `plan_classic_summon`・`classic_pick_spot`。C++ なので CI で組み直す | #2243 |
+| 弾から出た召喚と個人の上限 | 正規兵のような弾から出る召喚は summon_max を見ず、数にも入れない（軍の数 btl_unitmax だけ見る）。直接の召喚だけが summon_max を使う | `native/core/battle_classic.cpp` の `summon_child`（`classic_chain_summons`） | #2243 |
 | 近接型と射撃型 | 最初の技の入口が func sword か forward なら近接型（敵へ寄る）。ほかは射撃型（近づかれると下がる） | `scripts/classic_skill.gd` の `melee_entry`（`scripts/combat_skill.gd` の `apply` が使う） | #2124 |
 | 近接の技（func sword）が届く隙間 | 原作の hand_range（作品の context の unit_hand_range）。この作品は 16px | `scripts/classic_skill.gd` の `SWORD_HAND_PX`（check も range も無い sword だけ） | #2124 |
 | 近接型の「隣に敵がいる」 | 最初の技が届く所まで寄ったら、行動するまで歩かない。ほかの技が届くだけでは止まらない | `native/core/battle_move_style.cpp` の `classic_latched`。C++ なので CI で組み直す | #2124 |
@@ -53,7 +57,11 @@
 | 軍の作戦：CPU の部隊は陣営の作戦で狙う敵の部隊を決める（1＝戦力最大/最小に集中、2＝近い順に分散、3＝兵が1人で追う）。開戦時に原作が待つ条件（回復中の兵がいる間）は省いた | 原作 0x44AE70・0x44B240・0x44BBB0・0x44CD70（研究 REF_BATTLE_AI_MORALE §Z・§AD〜§AF） | 決まり `rules.vt.army_tactics`・`army_battlemode`・`army_mode_coe`・`army_chargemode`・`army_attackmode`・`army_raidback`・`army_kosen`、`native/core/battle_army_tactics.cpp` | #2425 |
 | 軍の作戦・全軍の撤退の見直しの間隔 | 原作 200 コマ、context の unit_keep_form が on なら 400（0x44790A〜0x44792B） | 決まり `rules.vt.army_review_frames`（既定 200。以前は仮の 320） | #2425 |
 | 原作の動きの部隊の見直し・まとまりの確認のコマ | 1 秒のコマの数 `rules.vt.frames_per_sec` で刻みに直す（以前は 100 で固定） | `native/core/battle_core.h` の `classic_ticks` | #2425 |
-| 軍の作戦の部隊の進み方：命令の時に狙いの位置へ隊列の枠を作り、兵それぞれが自分の枠まで自分の道・自分の速さで歩く。着いた後は次の命令まで待つ。枠の形は今の隊列（隊長が前）のまま | 原作 0x569730 → 0x5699C0 → 0x5769B0（列の数は √人数、breast_width。§22.5・§AH） | `native/core/battle_army_tactics.cpp` の `army_march`、`battle_move_style.cpp` の `move_classic` | #2425 |
+| 軍の作戦の部隊の進み方：命令の時に狙いの位置へ隊列の枠を作り、兵それぞれが自分の枠まで自分の道・自分の速さで歩く。着いた後は次の命令まで待つ。枠の並べ方は原作 0x5699C0（列の数 ⌈√人数⌉、1 列目が行き先で後ろへ下がる、列の中は真ん中→右→左、端数の列は半分ずらす、間は1マスか半径の 2.1 倍）。隊列の種類（横一列・×0.66）と troop_sort の欄は Ex にまだ無い | 原作 0x569730 → 0x5699C0 → 0x5769B0（列の数は √人数、breast_width。§22.5・§AH） | `native/core/battle_army_tactics.cpp` の `army_march`、`battle_move_style.cpp` の `move_classic` | #2425 |
+| 接敵したての先制：歩いてきた兵（歩数 > 0）が隣のマスの敵に新しく出会ったら、行動のゲージを待たずに近接（sword、special なし）の技を出す。近接型はいつも、ほかは CPU の兵で R(0,100) < brave のときだけ。歩数は原作式の技の兵すべてで数える。人が動かす兵は近接型だけ（原作は選んでいる技が近接のとき）。原作が吹き飛ばしの1コマ・歩けなかった1歩で歩数を1減らす所は省いた | 原作 0x57AD56〜0x57AEAD → 0x57BBA0、brave は 0x571B70 → 0x585430（既定 50） | 決まり `rules.vt.first_strike`（既定 on）、兵種の `brave`、`native/core/battle_classic.cpp` の `classic_first_check`・`classic_first_fire` | #2425 |
+| 騎兵などの距離を保つ動き：兵種に `cavalry_range`（px）を書いた CPU の兵は、狙いがそれより遠いと立ち止まり、近づかれるか撃たれて間もない（144〜151 コマ）と escape_run の 2 倍下がる。部隊の命令の回は cavalry_range + 100 以内なら止まったまま。軍の様子（騎兵の割合・体力・敵の編成）で使わない間がある。命令で歩き出したら1マス歩くまで判断しない | 原作 0x57DD10・0x57DEE0・0x44A260（研究 REF_BATTLE_AI_MORALE §W・§AG） | 決まり `rules.vt.cavalry_range`（既定 on）、兵種の `cavalry_range`、`native/core/battle_move_style.cpp` の `classic_cavalry`・`update_army_cavalry` | #2425 |
+| 回復役の相手の選び方：1人を選ぶ回復は、体力なら体力の割合の低い順（吸血の残り heal_max が尽きた人は外す）、魔力なら魔力の割合の低い順、状態の治療なら値 ≤ 0（0 も入る）の近い順に並べ、候補が5人以上なら先頭4人を混ぜて、届く（random_space_min 以上・range 以下）最初の1人を選ぶ。全体の回復は距離の両端を含む。能力強化は今の値の大きい順（前から）。切ると体力は失った量の多い順（前のまま）。動き方 classic の CPU の兵だけ。軍全体の治療役の割り当て（需要の数え方と順番）は計算だけ入れ、動きにはまだ使わない | 原作 0x57F570・0x57F84B〜901・0x599330〜599580・0x57FC90、軍の割り当て 0x44A800（研究 REF_BATTLE_AI_MORALE §O・§P・§Q） | 決まり `rules.vt.classic_support_ai`（既定 on）、兵種の `heal_max`、`native/core/battle_classic.cpp` の `classic_support_pick`、`native/core/battle_army_tactics.cpp` の `army_cure_plan` | #2425 |
+| 突撃の駆け込み：突撃の技は弾として出さず、目標へ当たりを1回すぐ与え、撃ち手が目標へ駆け込み（距離×slide%、0 なら 100%）、次の部品（next）を出す（next_first があれば始めに、無ければいちばん遠い所に着いた瞬間に）。溜めの減りは h＝max(1, height)。切ると今までどおり（突撃の技を rush 回撃つ） | 原作 0x57E1D0・0x579290・0x550E70 | 決まり `rules.vt.charge_dash`（既定 on）、`native/core/battle_classic.cpp` の `classic_charge_dash` | #2425 |
 | 投げる弾（throw・arc）の絵を、画面の上の進む向き（高さを含む）へ毎コマ向ける | 原作 0x54C0B0〜0x54C12C（rotate が 0 のとき） | `native/core/classic_core.cpp` の `classic_shot_climb`、`scripts/classic_shot_looks.gd` の `throw_heading` | #2187 |
 | homing を真偽で書いた部品は true＝on（180 度）・false＝off（0）として読む | 原作の on/off（0x59B2FB） | `scripts/classic_skill.gd` の `native_part`（HOMING_WORDS） | #2194 |
 | 速さのある回復は弾として選んだ味方へ飛ばし、その味方に当たった時に回復する（speed 0 はすぐ回復） | 原作の回復の弾（0x551490） | `native/core/battle_classic.cpp` の `resolve_classic_heal`・`victims` | #2198 |
@@ -62,3 +70,5 @@
 
 「戦闘の計算」の表のものは、今は決まりのデータで切り替えられません。変えたくなったら、その行の「変える場所」を直すか、
 切り替えの欄（決まりのデータの名前）を足す Issue を立ててください。
+
+通常弾の部品の bright は vt_draw なしでも原作の描き方（画像があれば RGB に頂点色を足して通常のα合成）。変換ツールの vt_draw は ground の分類用だけに残る（#2251）。

@@ -103,6 +103,18 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	// 軍の作戦（battle_army_tactics.cpp）。名前は原作の context と同じ（btl_ を army_ に）。既定は切る。
 	const Variant tactics_value = vt.get("army_tactics", Variant());
 	if (tactics_value.get_type() == Variant::BOOL) v.army_tactics = (bool)tactics_value;
+	// 接敵したての先制（#2425、battle_classic.cpp）。既定は使う（新方式の原作式の技の兵だけ）。
+	const Variant first_value = vt.get("first_strike", Variant());
+	if (first_value.get_type() == Variant::BOOL) v.first_strike = (bool)first_value;
+	// 騎兵などの距離を保つ動き（#2425、battle_move_style.cpp）。既定は使う（兵種に cavalry_range を書いた CPU の兵だけ）。
+	const Variant cavalry_value = vt.get("cavalry_range", Variant());
+	if (cavalry_value.get_type() == Variant::BOOL) v.cavalry_range = (bool)cavalry_value;
+	// 回復役の相手の選び方（#2425 ⑥、battle_classic.cpp）。既定は使う（動き方 classic の CPU の兵だけ）。
+	const Variant support_value = vt.get("classic_support_ai", Variant());
+	if (support_value.get_type() == Variant::BOOL) v.classic_support_ai = (bool)support_value;
+	// 突撃の駆け込み（#2425 ⑦、battle_classic.cpp）。既定は使う（切ると突撃の技そのものを rush 回撃つ）。
+	const Variant dash_value = vt.get("charge_dash", Variant());
+	if (dash_value.get_type() == Variant::BOOL) v.charge_dash = (bool)dash_value;
 	v.army_battlemode = std::clamp(number("army_battlemode", v.army_battlemode), -100000.0f, 100000.0f);
 	v.army_mode_coe = std::clamp(number("army_mode_coe", v.army_mode_coe), -100000.0f, 100000.0f);
 	v.army_chargemode = std::clamp(number("army_chargemode", v.army_chargemode), -100000.0f, 100000.0f);
@@ -200,6 +212,7 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.move_tuning.escape_range = move_px("escape_range", -1.0f);
 	u.move_tuning.escape_run = move_px("escape_run", -1.0f);
 	u.move_tuning.wake_range = move_px("wake_range", 0.0f);
+	u.move_tuning.cavalry_range = move_px("cavalry_range", 0.0f);   // 距離を保つ（#2425）。0 = 使わない
 	// 原作 0x57F20B の個人上限は直接召喚に適用。弾起点 0x54DF15 では
 	// 所属数だけを見る。旧作品は指定済みの上限を連鎖でも使い、未指定なら12。
 	const bool direct_limit = (bool)t.get("_classic_direct_limit", false);
@@ -709,6 +722,9 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 		return std::isfinite(value) ? std::max(-1e9f, std::min(1e9f, value)) : 0.0f;
 	};
 	v.hprec = finite_or_zero("hprec");
+	// 勇敢さ（原作 brave、#2425 の先制の確率 %）。書いていなければ 50（原作 0x585430 の既定）。
+	const float brave = (float)d.get("brave", 50);
+	v.brave = std::isfinite(brave) ? (int)std::lround(std::clamp(brave, -1000.0f, 1000.0f)) : 50;
 	v.mprec = finite_or_zero("mprec");
 	// 技の mp（#2092）：負は「使うと MP が増える」（原作 MP −= mp）。数でなければ 0。
 	const float skill_mp = (float)d.get("skill_mp", 0);

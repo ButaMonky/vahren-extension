@@ -4,6 +4,7 @@ const Board := preload("res://scripts/strategy/cutscene_editor.gd")
 const Menu := preload("res://scripts/strategy/cutscene_effect_menu.gd")
 const Canvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const Alpha := preload("res://scripts/strategy/cutscene_object_alpha_effects.gd")
 const RATE := "effect_75_01"
 const DUTY := "effect_75_02"
 var successes := 0
@@ -116,7 +117,8 @@ func exercise(png: bool, file: String) -> void:
 	root.add_child(player)
 	player.present(board.shot)
 	player.seek(.75)
-	check(opacity(player,id)==band_a,label+" shared/player canvas remains unmodified")
+	# AviUtl2 と同じく、ゲーム内の再生でも同じ点滅がかかる。
+	check(is_zero_approx(opacity(player,id)),label+" shared/player canvas blinks the same")
 	player.free()
 
 	var h: int=board._history_position
@@ -201,7 +203,13 @@ func extra_cases() -> void:
 			scene.markers=[{"kind":"stop","time":.5}]
 		frame.present(scene)
 		frame.seek(.75)
-		check(is_equal_approx(opacity(frame,"focus"),.5),kind+" 対象外は従来の透明度")
+		# AviUtl2 では待ち・グループ制御・別の物・複数の点滅があっても同じ式でかかる。無効なものだけはかからない。
+		var want := .5
+		match kind:
+			"separate": want = .5 * Alpha.blink_entry(1.0, 1.0, false, .75, 2.0)
+			"disabled": want = .5
+			_: want = 0.0
+		check(is_equal_approx(opacity(frame,"focus"),want),kind+" 点滅は AviUtl2 と同じにかかる want="+str(want)+" actual="+str(opacity(frame,"focus")))
 	var other := base.duplicate(true)
 	other.id="fade";other.layer=2;other.end=1.0
 	other.attached_effects=[{"kind":"effect_band","filter_name":"フェード","enabled":true,"filter_options":{},
@@ -213,7 +221,7 @@ func extra_cases() -> void:
 	frame._inside_composition=true
 	frame.present(work)
 	frame.seek(.75)
-	check(is_equal_approx(opacity(frame,"focus"),.5),"子画面の直接採時は点滅を適用しない")
+	check(is_zero_approx(opacity(frame,"focus")),"子画面の中の物にも点滅がかかる")
 	frame.free()
 	await settle()
 
