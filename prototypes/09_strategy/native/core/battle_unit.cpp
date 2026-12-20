@@ -216,7 +216,7 @@ void Battle::update_defeated_skill(Unit &source, const SkillCastGate &casts) {
 			: can_aim_at(source, point, order->profile) || (summon && (point - source.pos).length_sq() == 0);
 	if (!in_reach || !casts.permits(source, target, tick, order->profile)) return;
 	const Vec2 delta = point - source.pos;
-	if (delta.length_sq() > 0) source.facing = delta.normalized();
+	if (delta.length_sq() > 0) source.set_facing(delta.normalized());
 	start_attack(source, target, point, 0, order->profile);
 }
 
@@ -243,7 +243,7 @@ int Battle::nearest_ally(const Unit &u, float radius) const {
 // 混乱した兵が味方を狙っているとき：届けば（技が使える刻みに）直接殴る。届かなければ味方へ歩く。
 void Battle::confused_move_and_strike(Unit &u, Unit &ally, const UnitType &t) {
 	const Vec2 d = ally.pos - u.pos;
-	if (d.length_sq() > 0.0f) u.facing = d.normalized();
+	if (d.length_sq() > 0.0f) u.set_facing(d.normalized());
 	if (!can_attack(u, ally, 0.0f)) {
 		move_to(u, ally.pos, 1.0f);
 		return;
@@ -296,7 +296,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 			if (percent > 0 && !u.fixed && sq.order == ORDER_MOVE) {
 				const Vec2 aim = u.facing;
 				move_in_formation(u, sq, percent / 100.0f);
-				u.facing = aim;
+				u.set_facing(aim);
 			}
 			return;
 		}
@@ -321,7 +321,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 				can_attack(u, *target, step, false, order->profile) : can_aim_at(u, point, order->profile);
 		if (skill_ready(u, order->profile) && in_reach && casts.permits(u, target, tick, order->profile)) {
 			const Vec2 delta = point - u.pos;
-			if (delta.length_sq() > 0) u.facing = delta.normalized();
+			if (delta.length_sq() > 0) u.set_facing(delta.normalized());
 			start_attack(u, target, point, step, order->profile);
 		}
 		return;
@@ -404,7 +404,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *
 			const float cooldown_before = u.cooldown, gauge_before = u.vt_skill_gauge;
 			Vec2 d = o.pos - u.pos;
 			if (d.length_sq() > 0.0f) {
-				u.facing = d.normalized();
+				u.set_facing(d.normalized());
 			}
 			if (!t.classic_alternates.empty()) {
 				// 1人に複数の技（#1797）：自動での召喚優先を含む選択は battle_attack_ai.cpp。
@@ -465,7 +465,7 @@ void Battle::move_in_formation(Unit &u, Squad &sq, float mult) {
 			sq.order = ORDER_NONE;
 			if (sq.has_arrive_facing) {
 				sq.facing = sq.arrive_facing;
-				u.facing = sq.arrive_facing;
+				u.set_facing(sq.arrive_facing);
 				sq.has_arrive_facing = false;
 			}
 		}

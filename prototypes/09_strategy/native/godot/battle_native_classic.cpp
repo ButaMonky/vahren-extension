@@ -80,6 +80,7 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.vt_contact_before_finish = contact_before_finish.get_type() == Variant::BOOL && bool(contact_before_finish);
 	p.d360_adj = num("d360_adj", 0, -360, 360);
 	p.start_degree_turnunit = flag("start_degree_turnunit");
+	p.vt_keep_sprite_mirror = p.start_degree_turnunit && flag("vt_keep_sprite_mirror");
 	p.send_image_degree = flag("send_image_degree");
 	p.rotate = num("rotate", 0, -3600, 3600);   // 度／コマ（#1956）
 	p.rush = whole("rush", 1, 0, 1000);

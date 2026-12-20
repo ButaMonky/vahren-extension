@@ -5078,7 +5078,15 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 	for part: Dictionary in parts:
 		if String(part.get("func", "")) == "summon":
 			_classic_summons = true
+		var ref := str(names[numbers.size()]) if numbers.size() < names.size() else ""
 		var native_fields := CombatSkill.Classic.native_part(part, _vt_attr_index, unit_index)
+		# #2312: for the two imported Scorpion Body Press entries, turning the caster
+		# must not reverse its base sprite. All projectile and unit directions stay live.
+		if ref in ["hk_ssrn_sw__525_ssrhm#ssrn_sw", "hk_ssrn_sw_weak#ssrn_sw_weak"] \
+			and part.get("start_degree_turnunit", false) == true \
+			and part.get("start_degree_type", 0) == 4 and part.get("start_degree", 0) == 180 \
+			and part.get("slide", 0) == -400000 and part.get("slide_speed", 0) == 30000:
+			native_fields["vt_keep_sprite_mirror"] = true
 		if native_fields.get("flash_hit", false):
 			_classic_flash_parts = true
 		var sound_number := _classic_sound_number(part.get("sound"))
@@ -5096,7 +5104,6 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		if cutin_number >= 0:
 			native_fields["cutin"] = cutin_number
 		var number: int = native.add_classic_part(native_fields)
-		var ref := str(names[numbers.size()]) if numbers.size() < names.size() else ""
 		numbers.append(number)
 		_note_classic_look(number, _classic_misya_flash_look_fields(ref, _classic_spin_look_fields(ref, part)))
 		# #2229: preserve every native number, not just the first registration of a ref.

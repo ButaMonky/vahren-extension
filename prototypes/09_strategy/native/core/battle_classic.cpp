@@ -177,7 +177,16 @@ struct Battle::ClassicBridge : ClassicWorld {
 		b.events.push_back({EV_SUPPORT_ICON, target, -1, 0, (float)stat, -1});
 	}
 	void turn_unit(int unit, Vec2 dir) override {
-		if (unit >= 0 && unit < (int)b.units.size() && dir.length_sq() > 1e-6f) b.units[unit].facing = dir.normalized();
+		if (unit >= 0 && unit < (int)b.units.size() && dir.length_sq() > 1e-6f) b.units[unit].set_facing(dir.normalized());
+	}
+	void turn_unit_preserving_sprite(int unit, Vec2 dir) override {
+		if (unit < 0 || unit >= (int)b.units.size() || dir.length_sq() <= 1e-6f) return;
+		Unit &owner = b.units[unit];
+		// Aiming can already have overwritten facing during this same tick.
+		const int8_t initial_side = owner.classic_sprite_mirror_before_update;
+		const bool mirrored = initial_side != 0 ? initial_side < 0 : owner.sprite_mirrored();
+		owner.set_facing(dir.normalized());
+		owner.classic_sprite_mirror = mirrored ? -1 : 1;
 	}
 	int unit_kind(int unit) const override {
 		const Unit &o = b.units[unit];
@@ -431,7 +440,7 @@ bool Battle::try_classic_charge(Unit &u, Unit &target) {
 	for (int i = 0; i < std::max(1, entry.rush); i++) {
 		fired = cast_classic(u, &target, target.pos, charge) || fired;
 	}
-	if (fired) u.facing = d.normalized();
+	if (fired) u.set_facing(d.normalized());
 	return fired;
 }
 
@@ -487,7 +496,7 @@ bool Battle::classic_charge_dash(Unit &u, Unit &target, const UnitType &charge, 
 			s.pending_aim = start_aim;
 		}
 	}
-	u.facing = dir;
+	u.set_facing(dir);
 	return true;
 }
 
@@ -567,7 +576,7 @@ bool Battle::classic_first_fire(Unit &u, const UnitType &t, const SkillCastGate 
 	if (classic_gun_waiting(u, types[sword < 0 ? u.type : sword])) return false;
 	if (!casts.permits(u, &o, tick, sword)) return false;
 	const Vec2 d = o.pos - u.pos;
-	if (d.length_sq() > 0) u.facing = d.normalized();
+	if (d.length_sq() > 0) u.set_facing(d.normalized());
 	start_attack(u, &o, o.pos, 0, sword);
 	return true;
 }
@@ -908,7 +917,7 @@ void Battle::resolve_classic_heal(Unit &caster, const UnitType &type, const Clas
 	}
 	classic_special_count(caster, type.classic_skill, heal.special);
 	const Vec2 direction = chosen.front()->pos - caster.pos;
-	if (!heal.allfunc && direction.length_sq() > 0) caster.facing = direction.normalized();
+	if (!heal.allfunc && direction.length_sq() > 0) caster.set_facing(direction.normalized());
 	spend_skill(caster, type.cooldown * caster.m_cooldown);
 	vt_spend_mp(caster, type);
 	classic_gun_start(caster, type);

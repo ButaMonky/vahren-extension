@@ -374,7 +374,10 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		s.plain = plain;
 		// くっつく弾のずれ（#1915、原作 0x5488B8）と、center=end の d360 の弾は絵の向きへ h の半分前から（原作 0x5490A8）。
 		if (owner >= 0 && world.unit_alive(owner)) s.stick = s.pos - world.unit_center_px(owner);
-		if (part.start_degree_turnunit && owner >= 0 && world.unit_alive(owner)) world.turn_unit(owner, s.dir);
+		if (part.start_degree_turnunit && owner >= 0 && world.unit_alive(owner)) {
+			if (part.vt_keep_sprite_mirror) world.turn_unit_preserving_sprite(owner, s.dir);
+			else world.turn_unit(owner, s.dir);
+		}
 		if (part.center_end && part.d360) s.pos = s.pos + s.dir * (std::fabs(s.h) * 0.5f);
 		// 落ちる向き（#1919、原作 0x549AF4）：drop_degree2 が 0 でなければ drop_degree〜drop_degree2 の乱数。
 		s.drop_degree = part.drop_degree;
