@@ -9417,12 +9417,17 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		if _ctrl_bands or not _timeline.select_group_on_click:
 			_band_selection = {track.id: true}
 			_key_selection.clear()
-		select_track(row, not _timeline.select_group_on_click)
+		# 同じ検査済みWAVの横移動では、時刻欄を二度組み直さない。
+		var reuse_wav: bool = not to_layer and track.kind == "audio" and _can_reuse_trim_inspector(row, track, true)
+		_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, not reuse_wav, not reuse_wav)
 		shot.duration = move.shot.duration
 		var replacement: Dictionary = move.shot.tracks[KeyTools.track_index(move.shot, track.id)]
 		for field: String in ["start", "end", "key_start", "source_clock", "split_group", "motion_origin_id"]:
 			if replacement.has(field):
 				track[field] = replacement[field]
+		if reuse_wav:
+			_sync_reused_trim_inspector_fields(track)
+			inspector_already_current = true
 		if to_layer:
 			Layers.normalize(shot)
 			track.layer = replacement.layer
@@ -9453,7 +9458,7 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, false)
 			shot.tracks = draft.tracks
 		else:
-			var reuse_inspector := _can_reuse_trim_inspector(row, track)
+			var reuse_inspector := _can_reuse_trim_inspector(row, track, edge == "end")
 			_apply_single_edge(track, edge == "start", guide)
 			_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, false, not reuse_inspector)
 			if reuse_inspector:
@@ -9557,8 +9562,8 @@ func _check_clip_edge(track: Dictionary, edge: String, position: float) -> bool:
 	return true
 
 
-# 同じ通常帯で設定欄の構造を変えない伸縮は、作成済みの時間欄だけを使う。
-func _can_reuse_trim_inspector(row: int, track: Dictionary) -> bool:
+# 同じ通常帯で設定欄の構造を変えない操作は、作成済みの時間欄だけを使う。
+func _can_reuse_trim_inspector(row: int, track: Dictionary, allow_wav := false) -> bool:
 	if row != selected or not is_same(track, _trim_inspector_track) or _inspector.master == null \
 			or _wav_inspector_waiting or selected_key != -1 or not _key_selection.is_empty() \
 			or _property_details_dirty or _color_panel.is_visible_in_tree() or not _can_edit_target(track):
@@ -9570,7 +9575,11 @@ func _can_reuse_trim_inspector(row: int, track: Dictionary) -> bool:
 	var kind: String = track.kind
 	var plain_picture := kind == "portrait" and (track.has("figure") \
 		or String(track.get("source", "")).get_extension().to_lower() == "png")
-	if kind != "text" and not plain_picture:
+	var prepared_wav: bool = allow_wav and kind == "audio" and not track.has("clear_audio_buffer") \
+		and not track.get("audio_loop", false) and track.get("audio_group", "") != "voice" \
+		and _wav_drop_seed.get("verified_pcm_snapshot", false) \
+		and WavPrepared.resolved(String(track.get("source", ""))) == _wav_drop_seed.get("source", "")
+	if kind != "text" and not plain_picture and not prepared_wav:
 		return false
 	# 台詞は既存の設定欄再構築を保つ。音声・待ち・話者の判定は本文と同じ。
 	if kind == "text" and Cuts.Message.is_dialogue(track):
