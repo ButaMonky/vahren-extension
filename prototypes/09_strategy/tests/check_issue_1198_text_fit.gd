@@ -5,6 +5,8 @@ extends SceneTree
 const Document := preload("res://scripts/strategy/scenario_authoring.gd")
 const Inspector := preload("res://scripts/strategy/scenario_project_inspector.gd")
 const Message := preload("res://scripts/strategy/cutscene_message.gd")
+const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const Timing := preload("res://scripts/strategy/cutscene_timeline_diagnostics.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const WORKSHOP := "res://data/strategy/city_workshop.json"
 const EVENT := "river_story"
@@ -84,6 +86,55 @@ func _initialize() -> void:
 	_check(kept.properties.text == "一行目\n二行目\n三行目\n末尾は甲", "保存した本文を削らない")
 	_check(_fit_rows(Inspector.inspect(reopened.data)).size() == 1, "再読込した作品でも同じ注意を出す")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+	# 移動キーの終点で見切れる本文にも、同じ注意を出す。
+	caption.properties = {"text": "警報。左の扉から避難してください。", "x": 280.0,
+		"y": 400.0, "align": "left", "text_size": 60.0}
+	caption.keys = {"x": [[0.0, 280.0], [1.25, 1870.0]]}
+	var fit_time := float(caption.start) + 1.25
+	var keyed_rows := _fit_rows(Inspector.inspect(data))
+	_check(keyed_rows.size() == 1 and is_equal_approx(float(keyed_rows[0].time), fit_time)
+		and keyed_rows[0].track == index and keyed_rows[0].track_id == caption.id
+		and Inspector.severity_of(keyed_rows[0]) == "warning" and Inspector.export_problem(data).is_empty(),
+		"右へ動くテキスト：帯の開始時ではなく、見切れるキーまで案内")
+	caption.keys = {"y": [[0.0, 400.0], [0.75, 1120.0]]}
+	keyed_rows = _fit_rows(Inspector.inspect(data))
+	_check(keyed_rows.size() == 1 and is_equal_approx(float(keyed_rows[0].time), float(caption.start) + 0.75),
+		"縦位置のキーで画面外へ進む例にも注意を出す")
+	caption.keys = {"x": [[0.0, 280.0], [1.25, 480.0]], "y": [[0.0, 400.0], [1.25, 500.0]]}
+	_check(_fit_rows(Inspector.inspect(data)).is_empty(), "表示範囲の中で動く本文には注意を出さない")
+	caption.keys = {"x": [[0.0, 280.0], [1.25, 1870.0]]}
+	caption.properties.opacity = 0.0
+	_check(_fit_rows(Inspector.inspect(data)).is_empty(), "透明な対象に新しい位置キーの注意を出さない")
+	caption.properties.erase("opacity")
+	caption.keys = {"x": [[0.0, 1870.0], [1.25, 1860.0]]}
+	keyed_rows = _fit_rows(Inspector.inspect(data))
+	_check(keyed_rows.size() == 1 and is_equal_approx(float(keyed_rows[0].time), float(caption.start)),
+		"最初から見切れるテキストの既存注意は1件、時刻も開始のまま")
+
+	# 端の候補だけを測る。小さく往復する数百キーで注意も作品変更も増やさない。
+	var stress_shot := {"duration": 10.0, "layer_order": "free", "tracks": []}
+	var copies: Array[Dictionary] = []
+	for track_index in 12:
+		var moving := caption.duplicate(true)
+		moving.id = "moving_%d" % track_index
+		moving.start = 0.0
+		moving.end = 9.0
+		moving.layer = track_index + 1
+		var xs: Array = []
+		for n in 400:
+			xs.append([float(n) / 60.0, 280.0 + float(n % 31)])
+		moving.keys = {"x": xs}
+		copies.append(moving)
+	stress_shot.tracks = copies
+	var snapshot := stress_shot.duplicate(true)
+	var start_usec := Time.get_ticks_usec()
+	var found := Timing.inspect(stress_shot,{})
+	var elapsed := Time.get_ticks_usec() - start_usec
+	_check(Cuts.validate(stress_shot).is_empty() and found.is_empty() and stress_shot == snapshot,
+		"通常範囲内・400キー×12帯・作品状態不変")
+	print("FIT1198_MANY_USEC ", elapsed)
+
 	print("枠に収まらない台詞の注意（#1198）　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
