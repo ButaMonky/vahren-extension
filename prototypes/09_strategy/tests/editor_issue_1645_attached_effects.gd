@@ -35,6 +35,7 @@ func _run() -> void:
 		await _image_dialog_titles()
 		await _locked_attached_color()
 		await _locked_unset_attached_color()
+		await _locked_attached_saturation()
 	host.free()
 	print("既存帯のフィルタ効果 成功 ", passed, " 失敗 ", failed)
 	quit(int(failed > 0))
@@ -413,7 +414,7 @@ func _color_lock_open_case(grouped: bool, title := "単色化", branch := "色�
 	_choose(category, title)
 	menu.free()
 	await _settle()
-	return is_instance_valid(_color_lock_row(color_key)) and _stack_matches([title])
+	return (color_key.is_empty() or is_instance_valid(_color_lock_row(color_key))) and _stack_matches([title])
 
 
 func _color_lock_peer(expect: bool) -> bool:
@@ -474,3 +475,57 @@ func _locked_unset_attached_color() -> void:
 	host._color_panel.bind_source(null)
 	host._panel_layout._set_open("color", false)
 	await _settle()
+
+
+func _effect_numeric_row() -> SpinBox:
+	return host._fields.find_child("StoryPropertyValue_attached_0_filter_00_06", true, false) as SpinBox
+
+
+func _locked_attached_saturation() -> void:
+	if not _color_lock_need(await _color_lock_open_case(true, "色調補正", "色調整", ""), "add native attached correction"):
+		return
+	var row := _effect_numeric_row() as SpinBox
+	var old := row.value
+	if not _color_lock_need(await _color_lock_peer(true) and row == _effect_numeric_row() and not host._can_edit_target(host._current()), "lock B and retain A input"):
+		return
+	var data := host.shot.duplicate(true)
+	var at := host.time
+	var idx := host._history_position
+	var edits: Array[float] = []
+	row.value_changed.connect(func(v: float): edits.append(v))
+	if not _color_lock_need(await _submit_effect_number(row, "74"), "reject via actual key submit"):
+		return
+	_check(edits == [74.0], "input signal 74.0 delivered")
+	_check(host.shot == data and at == host.time and idx == host._history_position, "document history playhead unchanged")
+	_check(row.value == old, "rejected number restored")
+	if not _color_lock_need(await _color_lock_peer(false), "unlock grouped B"):
+		return
+	row = _effect_numeric_row() as SpinBox
+	idx = host._history_position
+	_check(await _submit_effect_number(row, "77") and host._current().attached_effects[0].properties["filter_00_06"] == 77.0 and host._history_position == idx+1, "unlocked setting normally changes once")
+	_check(host.undo_edit(), "unlocked numeric edit undo")
+	await _settle()
+	_check((_effect_numeric_row() as SpinBox).value == old, "undo restores numeric field")
+	if not _color_lock_need(await _color_lock_open_case(false, "色調補正", "色調整", "") and await _color_lock_peer(true), "unrelated group lock"):
+		return
+	idx = host._history_position
+	row = _effect_numeric_row() as SpinBox
+	_check(await _submit_effect_number(row, "71") and host._current().attached_effects[0].properties["filter_00_06"] == 71.0 and host._history_position == idx+1, "unrelated lock allows numeric edit")
+
+func _submit_effect_number(row: SpinBox, value: String) -> bool:
+	host._inspector.contents.ensure_control_visible(row.get_parent())
+	await _settle()
+	var widget = row.bar
+	await _color_lock_click(widget.get_global_transform_with_canvas() * row._number_bounds().get_center())
+	var edit := row.get_line_edit()
+	if not edit.has_focus():
+		return false
+	edit.text = value
+	for down: bool in [true,false]:
+		var e := InputEventKey.new()
+		e.keycode = KEY_ENTER
+		e.pressed = down
+		root.push_input(e, true)
+		await process_frame
+	await _settle()
+	return not edit.has_focus()
