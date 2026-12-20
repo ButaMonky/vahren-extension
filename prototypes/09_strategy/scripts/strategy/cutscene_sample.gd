@@ -14,6 +14,7 @@ const ParticleSprites := preload("cutscene_particle_sprites.gd")
 const Emission := preload("cutscene_emission_shapes.gd")
 const Shake := preload("cutscene_camera_shake.gd")
 const Moves := preload("cutscene_object_motion_effects.gd")
+const ScriptControl := preload("cutscene_script_control.gd")
 const REGION_GRAYSCALE := "region_grayscale"
 const REGION_DISTORTION := "region_distortion"
 const REGION_GLOW := "region_glow"
@@ -2007,6 +2008,10 @@ static func _message_onsets(clock: Dictionary, at: float) -> Dictionary:
 static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, clock: Dictionary, at: float, result: Dictionary) -> void:
 	var pose: Dictionary = frame.pose
 	var body: String = pose.text
+	# 本文の <?…?> は Lua の文として動かし、mes で足した文字に置き換える（文字送りの前に。#2673 段階2g）。
+	if body.contains("<?"):
+		body = _expand_script_text(track, pose, body, key_time)
+		pose.text = body
 	var authored := float(pose.reveal_speed)
 	var rate := _text_rate(track, body, authored, float(clock.get("text_speed", 1.0)))
 	var words := Message.reveal_text(body, rate, maxf(key_time, 0.0))
@@ -2056,6 +2061,18 @@ static func _sample_text(track: Dictionary, frame: Dictionary, key_time: float, 
 		result.audio.append({"id": track.id, "playback_id": "%d:%s%s" % [track.id.length(), track.id, Message.LINE_ID],
 			"source": voice, "offset": offset, "audio_clock": elapsed,
 			"message_voice": true, "line_id": Message.LINE_ID, "pose": CHANNELS.audio, "track": {"audio_group": "voice"}})
+
+
+# テキストの物の本文の <?…?> を動かす。obj の値はそのテキストの物の値（時刻・コマ・段など）。
+static func _expand_script_text(track: Dictionary, pose: Dictionary, body: String, key_time: float) -> String:
+	var context := {"options": {"text_object": true}}
+	if track.get("start") is float or track.get("start") is int:
+		context.start = float(track.start)
+	if track.get("layer") is float or track.get("layer") is int:
+		context.layer = int(track.layer) + 1
+	var text_seed := hash(str(track.get("split_group", track.get("id", ""))))
+	var values := ScriptControl.values_of(pose, maxf(key_time, 0.0), _key_horizon(track), text_seed, context)
+	return ScriptControl.expand_text(body, values)
 
 
 # 遊ぶ人の「文字の速さ」を掛け、遅くして終わりに間に合わないときは速める。
