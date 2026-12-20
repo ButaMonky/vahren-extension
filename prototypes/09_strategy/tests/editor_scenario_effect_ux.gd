@@ -2,6 +2,7 @@
 extends SceneTree
 
 const EffectWindow := preload("res://scripts/strategy/scenario_effect_editor.gd")
+const Document := preload("res://scripts/strategy/scenario_authoring.gd")
 
 var _passed := 0
 var _failed := 0
@@ -12,6 +13,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	root.gui_embed_subwindows = true
 	var scenario := {"battle_skills": {"blast": {"name": "灰の爆発", "on_hit_effect": "used"}},
 		"effect_defs": {"used": {"name": "使用中", "duration_sec": 2.0}}}
 	var window := EffectWindow.new()
@@ -105,6 +107,7 @@ func _run() -> void:
 	_check(edits[0] > 0, "変更は作品の未保存として知らせる")
 	window.queue_free()
 	await process_frame
+	await _passive_delete_guard()
 	print("効果を作る画面の使いやすさ　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
@@ -119,3 +122,113 @@ func _check(ok: bool, label: String) -> void:
 	else:
 		_failed += 1
 		print("NG: " + label)
+
+# #496: regular project skill/status references must survive the authored deletion flow.
+func _passive_delete_guard() -> void:
+	var scenario := {"format": "vahren-strategy", "version": 1, "name": "Status probe",
+		"start": {"year": 1, "month": 1}, "bases": [], "roads": [], "persons": [], "factions": [],
+		"effect_defs": {
+			"aura": {"name": "Aura", "duration_sec": 2.0, "speed_mul": 0.8},
+			"aura_unused": {"name": "Unreferenced alias", "duration_sec": 2.0},
+			"hit_status": {"name": "Hit status", "duration_sec": 2.0}},
+		"battle_skills": {
+			"guard": {"name": "Guard skill", "kind": "passive", "statuses": [{"id": "aura", "stacks": 1}]},
+			"hit": {"name": "Hit skill", "kind": "area_burst", "on_hit_effect": "hit_status",
+				"reach": 4.0, "radius": 1.0, "windup": 0.2, "power": 1.0}}}
+	var window := EffectWindow.new()
+	window.scenario = scenario
+	var edits := [0]
+	window.edited.connect(func(): edits[0] += 1)
+	root.add_child(window)
+	window.popup_centered_clamped(Vector2i(820, 620), 0.85)
+	await _effect_settle()
+	var list := _field(window, "ScenarioEffectList") as ItemList
+	var remove := _field(window, "ScenarioEffectRemove") as Button
+	var confirm := _field(window, "ScenarioEffectRemoveConfirm") as ConfirmationDialog
+	var status := _field(window, "ScenarioEffectStatus") as Label
+	var valid_before := Document.validate(scenario)
+	_check(valid_before.is_empty(), "削除前の作品検査は成功: " + valid_before)
+	var initial := scenario.duplicate(true)
+
+	_check(_effect_select(window, list, "hit_status"), "命中時効果を選ぶ")
+	await _effect_settle()
+	_effect_button(window, remove)
+	await _effect_settle()
+	_check(not confirm.visible and status.text.contains("Hit skill") and scenario == initial and edits[0] == 0,
+		"命中時に使用中の効果は従来どおり拒否する")
+	_check(_effect_select(window, list, "stock:poison"), "内蔵効果を選ぶ")
+	await _effect_settle()
+	_check(remove.disabled and scenario == initial and edits[0] == 0, "内蔵効果の保護は不変")
+
+	_check(_effect_select(window, list, "aura"), "常に効く技が使う効果を選ぶ")
+	await _effect_settle()
+	_effect_button(window, remove)
+	await _effect_settle()
+	_check(not confirm.visible and status.text.contains("Guard skill"),
+		"常に効く技で使用中なら技名を表示して拒否する")
+	# On the pre-fix red, take the offered action to check the actual corruption.
+	if confirm.visible:
+		_effect_button(confirm, confirm.get_ok_button())
+		await _effect_settle()
+	_check(scenario == initial and edits[0] == 0 and Document.validate(scenario).is_empty(),
+		"使用中の効果と作品の検査結果を変えない")
+
+	_check(_effect_select(window, list, "aura_unused"), "接頭辞だけ同じ未使用効果を選ぶ")
+	await _effect_settle()
+	_effect_button(window, remove)
+	await _effect_settle()
+	_check(confirm.visible and scenario.effect_defs.has("aura_unused"), "未使用の効果は確認へ進む")
+	_effect_button(confirm, confirm.get_cancel_button())
+	await _effect_settle()
+	_check(not confirm.visible and scenario.effect_defs.has("aura_unused"), "取り消すと未使用の効果を残す")
+	_effect_button(window, remove)
+	await _effect_settle()
+	_effect_button(confirm, confirm.get_ok_button())
+	await _effect_settle()
+	var expected := initial.duplicate(true)
+	expected.effect_defs.erase("aura_unused")
+	_check(not confirm.visible and scenario == expected and edits[0] == 1
+		and Document.validate(scenario).is_empty(), "確定した未使用の効果だけを消し、作品は検査を通る")
+	window.queue_free()
+	await process_frame
+
+
+func _effect_settle() -> void:
+	for frame in 3:
+		await process_frame
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+
+
+func _effect_select(window: Window, list: ItemList, id: String) -> bool:
+	for index in list.item_count:
+		if list.get_item_metadata(index) != id:
+			continue
+		if DisplayServer.get_name() == "headless":
+			list.select(index)
+			list.item_selected.emit(index)
+		else:
+			_effect_mouse(Vector2(window.position) + list.get_global_rect().position
+				+ list.get_item_rect(index).get_center())
+		return list.is_selected(index)
+	return false
+
+
+func _effect_button(window: Window, button: Button) -> void:
+	if not window.visible or button.disabled:
+		return
+	if DisplayServer.get_name() == "headless":
+		button.pressed.emit()
+	else:
+		_effect_mouse(Vector2(window.position) + button.get_global_rect().get_center())
+
+
+func _effect_mouse(point: Vector2) -> void:
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = point
+		event.global_position = point
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		root.push_input(event, true)
