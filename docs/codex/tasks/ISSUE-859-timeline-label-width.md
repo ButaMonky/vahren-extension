@@ -10,4 +10,3 @@ allow: prototypes/09_strategy/scripts/strategy/cutscene_editor.gd
 allow: prototypes/09_strategy/scripts/strategy/cutscene_timeline_scale.gd
 allow: prototypes/09_strategy/tests/editor_issue_859_timeline_label_width.gd
 ```
-
