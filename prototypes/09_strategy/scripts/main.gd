@@ -284,6 +284,7 @@ func _setup_battle_view() -> void:
 	minimap.setup(view, camera, m.terrain_defs)
 	view.minimap = minimap
 	gimmick_view.battle_dialogue_enabled = true
+	gimmick_view.apply_player_audio_settings = not Bridge.battle_request.is_empty()
 	gimmick_view.setup(view, camera)
 	_acc = 0.0
 
@@ -513,7 +514,7 @@ func _process(delta: float) -> void:
 						Audio.se("collapse" if int(broken_def.get("hp", 0)) >= 500 else "break")
 					"burning": Audio.se("fire")
 			"sound":
-				Audio.se(String(ev["name"]))
+				Audio.se_classic(String(ev["name"]))
 			"cutin":
 				# カットイン（#1923）：使った人と反対の側に一枚絵を出す。
 				var unit := int(ev.get("unit", -1))

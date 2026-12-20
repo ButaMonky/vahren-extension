@@ -20,6 +20,7 @@ var play_button: Button
 var seek: HSlider
 var info: Label
 var _playback: RefCounted
+var preview_caster_chip_path := ""
 var _clock := 0.0
 var _texture_add: Control
 var _bright: Control   # 加算で描く子（bright の弾と光）
@@ -168,6 +169,14 @@ func show_frame(index: int) -> void:
 		_texture_add.queue_redraw()
 
 
+func set_preview_caster_chip(path: String) -> void:
+	preview_caster_chip_path = path
+	queue_redraw()
+	if _bright != null:
+		_bright.queue_redraw()
+	if _texture_add != null:
+		_texture_add.queue_redraw()
+
 func current() -> RefCounted:
 	return _playback
 
@@ -230,7 +239,7 @@ func draw_shots(canvas: CanvasItem, bright: bool, ground := false, texture_add :
 		var drop_degree := looks[i * 4 + 3] if has_look else 0.0
 		var foot: Vector2 = offset + Vector2(shots[k + 1], shots[k + 2]) * scale_px
 		var center := foot + Looks.lift(z, movetype, drop_degree) * px
-		var tex := Looks.texture(look.image)
+		var tex := Looks.texture(preview_caster_chip_path if look.caster_image else look.image)
 		if ground and not bright and z > 4.0 and not look.ground:
 			canvas.draw_circle(foot, maxf(2.0, maxf(shots[k + 5], shots[k + 6]) * 0.35 * px), Color(0, 0, 0, 0.3 * alpha))
 		var half := Vector2(maxf(2.0, shots[k + 5] * px), maxf(2.0, shots[k + 6] * px)) * 0.5
@@ -238,6 +247,8 @@ func draw_shots(canvas: CanvasItem, bright: bool, ground := false, texture_add :
 		if not bright and not ground and not texture_add and font != null and k < 8 * 6:
 			canvas.draw_string(font, center + Vector2(half.x + 2, -half.y), _playback.part_label(part),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 11, color)
+		if look.get("skip_numbered_body", false):
+			continue
 		if (tex != null and bool(look.texture_add)) != texture_add:
 			continue
 		var wants_ground: bool = look.ground_layer
@@ -252,7 +263,14 @@ func draw_shots(canvas: CanvasItem, bright: bool, ground := false, texture_add :
 			dir = Looks.throw_heading(dir.normalized(), drop_degree)   # 投げる弾は弧に沿って向きを変える
 		var age := ages[i] if i < ages.size() else 0.0
 		if tex != null:
-			var region := Looks.frame_rect(look, tex.get_size(), age)
+			if Looks.hide_zero_size_body(look, Vector2(shots[k + 5], shots[k + 6])):
+				continue
+			var activity := -1
+			if bool(look.get("native_anime_clock", false)):
+				var timeline: Array = _playback.anime_activity
+				if frame < timeline.size() and i < timeline[frame].size():
+					activity = int(timeline[frame][i])
+			var region := Looks.frame_rect(look, tex.get_size(), age, activity, z if has_look else -1.0)
 			Looks.draw_image(canvas, tex, region, center, half * 2.0, Looks.angle(look, dir.normalized(), age),
 				Color(look.color, alpha), look)
 		else:
@@ -278,7 +296,9 @@ func _draw_rays(canvas: CanvasItem, scale_px: float, offset: Vector2) -> void:
 			continue
 		var start := offset + Vector2(rays[r + 1], rays[r + 2]) * scale_px
 		var end := offset + Vector2(shots[i * 8 + 1], shots[i * 8 + 2]) * scale_px
-		canvas.draw_line(start, end, Color8(int(rays[r + 4]), int(rays[r + 5]), int(rays[r + 6]), int(rays[r + 3])), 1.0)
+		var part := int(shots[i * Looks.SHOT_STRIDE])
+		var tint := Color8(int(rays[r + 4]), int(rays[r + 5]), int(rays[r + 6]), int(rays[r + 3]))
+		Looks.draw_ray(canvas, start, end, tint, 1.0, false, _playback.style_of(part).get("vt_ray_gradient", false))
 
 
 # 消えた所の光（flash・flash_image）。

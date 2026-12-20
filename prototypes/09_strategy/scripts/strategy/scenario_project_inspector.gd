@@ -164,6 +164,16 @@ class IssuePanel extends VBoxContainer:
 			_note.text = "作品「%s」　欠落素材の使用箇所 %d 件" % [repair_title, issues.size()]
 		var wanted: String = ["", "error", "warning"][maxi(0, _filter.selected)]
 		var category_index := maxi(0, _category.selected)
+		# 同名・同時刻・同じ欠落音源の行だけ、表に使用箇所を出して選び分けられるようにする。
+		var duplicates := {}
+		var by_parent := {}
+		for candidate: Dictionary in issues:
+			if candidate.get("route") == "repair_event" and candidate.get("kind") == "audio" \
+					and candidate.get("track_path", []).size() > 1:
+				var label := String(candidate.message)
+				duplicates[label] = int(duplicates.get(label, 0)) + 1
+				var parent_key := [label, candidate.get("track", -1)]
+				by_parent[parent_key] = int(by_parent.get(parent_key, 0)) + 1
 		var selected_index := 0
 		for issue: Dictionary in issues:
 			var severity := severity_of(issue)
@@ -177,6 +187,14 @@ class IssuePanel extends VBoxContainer:
 			if repair_title.is_empty():
 				var subject := message if message.begins_with(category) else "%s：%s" % [category, message]
 				text = "%s ［%s］%s" % ["●" if severity == "error" else "▲", SEVERITY_NAMES[severity], subject]
+			if issue.get("route") == "repair_event" and issue.get("kind") == "audio" \
+					and issue.get("track_path", []).size() > 1 and int(duplicates.get(message, 0)) > 1:
+				var parent := int(issue.get("track", -1))
+				var hint := "親の帯%d" % (parent + 1) if parent >= 0 else ""
+				if hint.is_empty() or int(by_parent.get([message, parent], 0)) > 1:
+					var track_ids := " ／ ".join(issue.track_path)
+					hint = track_ids if hint.is_empty() else "%s・%s" % [hint, track_ids]
+				text = "［%s］%s" % [hint, text]
 			_list.add_item(text)
 			var index := _list.item_count - 1
 			_list.set_item_metadata(index, issue)

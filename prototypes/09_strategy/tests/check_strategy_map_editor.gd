@@ -9,6 +9,9 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	if "site-cursor" in OS.get_cmdline_user_args():
+		await _cursor_probe()
+		return
 	var script: Script = load("res://scripts/strategy/strategy_map_editor.gd")
 	if script == null:
 		print("NG: no strategy map editor")
@@ -64,3 +67,77 @@ func _check(ok: bool, label: String) -> void:
 	else:
 		failed += 1
 		print("NG: " + label)
+
+
+func _cursor_probe() -> void:
+	root.size = Vector2i(1366, 768)
+	var maker := preload("res://scripts/strategy/strategy_map_editor.gd").new()
+	root.add_child(maker)
+	maker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	await process_frame
+	await process_frame
+	var canvas: Control = maker.map_canvas
+	var xform := canvas.get_global_transform_with_canvas()
+	var site: Dictionary = maker.doc.get_base("b01")
+	var old := Vector2(site.x, site.y)
+	var pt: Vector2 = xform * canvas.map_to_local(old)
+	var end: Vector2 = xform * canvas.map_to_local(old + Vector2(40, 40))
+	var empty: Vector2 = xform * canvas.map_to_local(old + Vector2(-32, -32))
+	_motion(pt)
+	_check(root.gui_get_hovered_control() == canvas, "real hover reaches MapCanvas")
+	_expect(Input.CURSOR_MOVE, "site")
+	_button(pt, true)
+	_motion(end, MOUSE_BUTTON_MASK_LEFT)
+	_expect(Input.CURSOR_DRAG, "held site")
+	_button(end, false)
+	_motion(end)
+	_expect(Input.CURSOR_MOVE, "released")
+	var changed: Dictionary = maker.doc.get_base("b01")
+	_check(Vector2(changed.x, changed.y).distance_to(old + Vector2(40, 40)) < 1.0, "normal drag actually moves")
+	_motion(empty)
+	_expect(Input.CURSOR_ARROW, "empty map")
+	for mode in ["road", "retreat", "add"]:
+		maker.set_action(mode)
+		_motion(end)
+		var seen := Input.get_current_cursor_shape()
+		_check(seen != Input.CURSOR_MOVE and seen != Input.CURSOR_DRAG, mode + " does not advertise move")
+	maker.set_action("select")
+	_key(KEY_Z)
+	var undone: Dictionary = maker.doc.get_base("b01")
+	_check(Vector2(undone.x, undone.y).distance_to(old) < 1.0, "Ctrl+Z restores the original position")
+	_key(KEY_Y)
+	var redone: Dictionary = maker.doc.get_base("b01")
+	_check(Vector2(redone.x, redone.y).distance_to(old + Vector2(40, 40)) < 1.0, "Ctrl+Y restores the moved position")
+	maker.queue_free()
+	await process_frame
+	print("PROBE493MAP %s/%s" % [passed, failed])
+	quit(int(failed != 0))
+
+func _motion(at: Vector2, mask := 0) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = at
+	event.global_position = at
+	event.button_mask = mask
+	root.push_input(event, true)
+
+func _button(at: Vector2, down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = at
+	event.global_position = at
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = down
+	root.push_input(event, true)
+
+func _expect(expected: Input.CursorShape, label: String) -> void:
+	var seen := Input.get_current_cursor_shape()
+	_check(seen == expected, "%s current=%s expected=%s" % [label, seen, expected])
+
+func _key(code: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.pressed = true
+	event.ctrl_pressed = true
+	root.push_input(event, true)
+	event = event.duplicate()
+	event.pressed = false
+	root.push_input(event, true)
