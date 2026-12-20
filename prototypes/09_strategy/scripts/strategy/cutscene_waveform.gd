@@ -80,6 +80,27 @@ static func _load_compressed(path: String, format: String) -> AudioStream:
 	return AudioStreamMP3.load_from_buffer(bytes)
 
 
+# タイムラインで圧縮素材のワーカーを直列化する。波形純計算や再生側の動作は変更しない。
+func needs_compressed_loader() -> bool:
+	return not done and _format != "wav" and _playback == null and _loader == null
+
+
+func is_mp3_wave() -> bool:
+	return _format == "mp3"
+
+
+func waits_for_mp3_prefix() -> bool:
+	return is_mp3_wave() and needs_compressed_loader()
+
+
+func has_compressed_loader() -> bool:
+	return _loader != null
+
+
+func compressed_load_running() -> bool:
+	return _loader != null and _loader.is_alive()
+
+
 # 圧縮データの読込と索引作成は編集画面を止めない。
 func _advance_compressed() -> void:
 	if _playback == null:
