@@ -70,6 +70,7 @@ var _history_occurrences := {}
 var _displayed_lines := {}
 var _line := {}
 var _line_node := ""
+var _line_node_kind := ""
 var _waiting_since := 0.0
 var _voice_seconds := 0.0
 var _message_scale := 1.0
@@ -119,6 +120,7 @@ func _exit_tree() -> void:
 func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 	_document = document
 	_line_node = ""
+	_line_node_kind = ""
 	_line = {}
 	_lines_read.clear()
 	_history_occurrences.clear()
@@ -584,8 +586,12 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 	var node := flow.current()
 	if _line_node != String(node.get("id", "")):
 		_line_node = String(node.get("id", ""))
-		_lines_read.clear()
-		_history_occurrences.clear()
+		var next_kind := String(node.get("kind", ""))
+		# 同じイベントの連続した簡易会話だけは、実際に表示した行を残す。
+		if _line_node_kind != "dialogue" or next_kind != "dialogue":
+			_lines_read.clear()
+			_history_occurrences.clear()
+		_line_node_kind = next_kind
 	_line = {}
 	_displayed_lines.clear()
 	_conversation_bar.hide()
@@ -972,7 +978,10 @@ func _enter_dialogue_line(line: Dictionary) -> void:
 	_line = line
 	_line.seen = _receipt.is_seen(str(_document.get("id", "")), flow.current_id, line.track, line.id)
 	_waiting_since = 0.0
-	if not _lines_read.any(func(other: Dictionary) -> bool: return other.track == line.track and other.id == line.id):
+	# 別場面で同じ行番号になっても別の台詞。同じ場面の再訪では増やさない。
+	var occurrence := [_line_node, line.track, line.id]
+	if not _history_occurrences.has(occurrence):
+		_history_occurrences[occurrence] = true
 		_lines_read.append(line.duplicate())
 
 
