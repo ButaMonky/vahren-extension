@@ -149,3 +149,124 @@ func _context(board: Board, id: String, label: String) -> void:
 	for menu in menus:
 		menu.hide()
 	await _settle()
+
+
+
+# 非既定のネイティブポップアップは Windows の隔離描画で明示的に検査する。
+func _run() -> void:
+	if "--native-ruler-anchor" not in OS.get_cmdline_user_args():
+		await super._run()
+		return
+	var extent := Vector2i(1366, 768)
+	var screen := root.current_screen
+	var work := DisplayServer.screen_get_usable_rect(screen)
+	if OS.get_name() != "Windows" or DisplayServer.get_name() == "headless" \
+			or work.size.x < extent.x or work.size.y < 880:
+		printerr("時間目盛りの別窓試験には Windows の独立画面と十分な作業領域が必要")
+		quit(2)
+		return
+	root.mode = Window.MODE_WINDOWED
+	root.gui_embed_subwindows = true
+	root.size = extent
+	await _settle()
+	_check(root.size == extent, "分離した目盛りの試験寸法")
+	print("目盛りの別窓 ", root.size, " dpi=", DisplayServer.screen_get_dpi(screen), " work=", work)
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": []})
+	board.add_short_text()
+	await _settle()
+	await _native_ruler_positions(board, work)
+	board.free()
+	await _settle()
+	print("非埋込の目盛りメニュー　成功 %d、失敗 %d" % [_passed, _failed])
+	quit(int(_failed > 0))
+
+
+func _native_ruler_positions(board: Board, work: Rect2i) -> void:
+	var before := [board.shot.duplicate(true), board.selected, board.time, board.get_edit_history()]
+	var layout := board._panel_layout
+	var panel: Control = layout._panels.timeline
+	layout._detach("timeline")
+	await _settle()
+	var win := _detached(board, "timeline", panel)
+	if not win:
+		return
+	win.size = Vector2i(840, 700)
+	var results: Array[Dictionary] = []
+	for offset: Vector2i in [Vector2i(65, 65), Vector2i(225, 145)]:
+		if not root.gui_embed_subwindows:
+			win.hide()
+			await _settle()
+			root.gui_embed_subwindows = true
+			win.show()
+		win.gui_embed_subwindows = false
+		win.position = work.position + offset
+		await _settle()
+		var sample := await _native_ruler_popup(board._timeline, win, work)
+		if not sample.is_empty():
+			results.append(sample)
+		_check([board.shot, board.selected, board.time, board.get_edit_history()] == before,
+			"別窓のメニューを開閉しても台本・選択・時刻・履歴を保つ")
+	if _check(results.size() == 2, "別窓の2位置で実際に表示"):
+		_check(results[1].actual - results[0].actual == results[1].owner - results[0].owner,
+			"目盛りメニューも別窓の移動量だけ動く")
+
+
+func _native_ruler_popup(line: Control, win: Window, work: Rect2i) -> Dictionary:
+	# OSカーソルを動かさず、合成移動が実際の目盛りに当たったことを確認。
+	# ホバーだけ埋込側の解決を使い、押下前に両方の窓の埋込を外す。
+	var local := Vector2(float(line.LABELS) + 64.0, 8.0)
+	var point := line.get_global_transform_with_canvas() * local
+	var events: Array[Vector2] = []
+	var witness := func(input: InputEvent):
+		if input is InputEventMouse:
+			events.append(input.position)
+	line.gui_input.connect(witness)
+	var motion := InputEventMouseMotion.new()
+	motion.window_id = win.get_window_id()
+	motion.position = point
+	motion.global_position = point
+	win.push_input(motion, true)
+	var ruler_hover := win.gui_get_hovered_control() == line and events == [local]
+	root.gui_embed_subwindows = false
+	if not _check(ruler_hover and win.gui_get_hovered_control() == line and not win.is_embedded()
+			and not win.gui_embed_subwindows and not root.gui_embed_subwindows,
+			"非埋込に切替後も独立窓の実際の目盛りを指す"):
+		line.gui_input.disconnect(witness)
+		return {}
+	var requested: Array[Vector2i] = []
+	var watch := func(node: Node):
+		var menu := node as PopupMenu
+		if menu and menu.name == &"StoryRulerMenu" and menu.get_parent() == win:
+			menu.about_to_popup.connect(func(): requested.append(menu.position), CONNECT_ONE_SHOT)
+	node_added.connect(watch)
+	for pressed: bool in [true, false]:
+		var input := InputEventMouseButton.new()
+		input.window_id = win.get_window_id()
+		input.button_index = MOUSE_BUTTON_RIGHT
+		input.button_mask = MOUSE_BUTTON_MASK_RIGHT if pressed else 0
+		input.position = point
+		input.global_position = point
+		input.pressed = pressed
+		win.push_input(input, true)
+	node_added.disconnect(watch)
+	line.gui_input.disconnect(witness)
+	await _settle()
+	_check(events == [local, local, local], "移動・右押下・解放が同じ目盛りの座標に届く")
+	var menu := win.get_node_or_null("StoryRulerMenu") as PopupMenu
+	if not _check(menu != null and menu.visible and not menu.is_embedded(), "OS別窓の目盛りメニューが開く"):
+		return {}
+	# 要求位置とは別に、OSのクライアント原点と実際に届いた入力から期待位置を求める。
+	var owner := DisplayServer.window_get_position(win.get_window_id())
+	var expected := owner + Vector2i(win.get_final_transform() * (line.get_global_transform_with_canvas() * events[0]))
+	var actual := DisplayServer.window_get_position(menu.get_window_id())
+	var size := DisplayServer.window_get_size(menu.get_window_id())
+	print("目盛りの位置　別窓 ", owner, " 期待 ", expected, " 要求 ", requested, " 表示 ", actual)
+	_check(work.encloses(Rect2i(expected, size)), "画面端補正を必要としない位置")
+	_check(requested == [expected], "メニュー要求位置を別窓のクライアント原点から求める")
+	_check((actual - expected).length() <= 2.0, "実際のOSポップアップが右クリック地点に出る")
+	menu.hide()
+	await _settle()
+	return {"owner": owner, "actual": actual}
