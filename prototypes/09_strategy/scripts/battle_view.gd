@@ -626,7 +626,7 @@ class ClassicShotLayer extends Node2D:
 					_collapsed_rows[i] = true
 			if looks.size() >= (i + 1) * 4 and looks[i * 4 + 1] <= 0.0:
 				continue
-			if (look.decorative_dimensions or _ru_laser_parts.has(part)) and not _decorative_parts.has(part):
+			if (look.decorative_dimensions or look.omochi_draw_size or _ru_laser_parts.has(part)) and not _decorative_parts.has(part):
 				_decorative_parts.append(part)
 			var layer := 2 if look.ground_layer else 0
 			if look.texture_add:
@@ -648,6 +648,12 @@ class ClassicShotLayer extends Node2D:
 	func _decorative_size(row: int, size: Vector2) -> Vector2:
 		_query_decorative_frames()
 		return ClassicLooks.decorative_dimensions(size, int(_decorative_frames[row])) if _decorative_frames.has(row) else size
+
+	func _omochi_render_size(row: int, size: Vector2) -> Vector2:
+		_query_decorative_frames()
+		var active: Variant = _decorative_frames.get(row)
+		return ClassicLooks.omochi_dimensions(size, active) if active is int and active >= 0 else size
+
 
 	# RUの光線の表示幅だけを、原作と同じ活動フレーム番号から求める。
 	func _ru_laser_render_size(row: int, size: Vector2) -> Vector2:
@@ -706,6 +712,8 @@ class ClassicShotLayer extends Node2D:
 					size = _ru_laser_render_size(i, size)
 					if size.x == 0.0:
 						continue
+				elif look.omochi_draw_size:
+					size = _omochi_render_size(i, size)
 				elif look.decorative_dimensions:
 					size = _decorative_size(i, size)
 				if ClassicLooks.hide_zero_size_body(look, size):

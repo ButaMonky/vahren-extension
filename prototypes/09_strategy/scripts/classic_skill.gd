@@ -457,7 +457,7 @@ static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary, sta
 		var pieces := split_ref(key)
 		var owner_skill: Dictionary = skill if pieces[0] == skill_id else skills.get(pieces[0], {})
 		var fields := _imported_first_resize(key, owner_skill.parts[pieces[1]])
-		parts.append(_imported_decorative_dimensions(key, _imported_warning_clock(key, _imported_zero_size(key, _imported_ray_gradient(key, fields)))))
+		parts.append(_imported_omochi_dimensions(key, _imported_decorative_dimensions(key, _imported_warning_clock(key, _imported_zero_size(key, _imported_ray_gradient(key, fields))))))
 	var entry: Dictionary = parts[0]
 	return {"entry": 0, "parts": parts, "next": links, "check": float(entry.get("check", entry.get("range", 0.0))),
 		"range_min": _range_min(entry), "mp": float(entry.get("mp", 0.0)), "names": order}
@@ -509,6 +509,29 @@ static func _imported_zero_size(ref: String, fields: Dictionary) -> Dictionary:
 	var part := fields.duplicate()
 	part["vt_authored_zero_size"] = true
 	return part
+
+
+static func _imported_omochi_dimensions(ref: String, fields: Dictionary) -> Dictionary:
+	var out := fields
+	if is_same(fields.get("vt_omochi_draw_size"), true):
+		out = fields.duplicate()
+		out.erase("vt_omochi_draw_size")
+	if ref != "hk_sp_omochi#sp_omochi" or not is_same(fields.get("vt_draw"), true):
+		return out
+	if out.has("vt_omochi_draw_size") or fields.get("func") != "missile":
+		return out
+	if String(fields.get("image", "")).get_file() != "buble_4.png" or fields.get("next") != ["sp_omochi_joi"]:
+		return out
+	var expected := {"w": 64, "h": 64, "resize_w": 64, "resize_h": 64, "resize_interval": 3, "time": 10, "damage": -2}
+	for key: String in expected:
+		if fields.get(key) != expected[key]:
+			return out
+	for key: String in ["resize_start", "resize_w_start", "resize_h_start", "resize_reverse", "wait_time"]:
+		if fields.get(key, 0) != 0:
+			return out
+	out = out.duplicate()
+	out["vt_omochi_draw_size"] = true
+	return out
 
 
 static func _imported_decorative_dimensions(ref: String, fields: Dictionary) -> Dictionary:
