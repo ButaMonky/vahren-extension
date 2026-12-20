@@ -71,6 +71,7 @@ struct ClassicPart {
 	float random_space = 0;
 	bool next_first = false, next_last = false, next_order = false;
 	bool vt_chain = false;  // #2231 通常弾の後続を原作の優先順で選ぶ。既存作品の全件発生は維持。
+	bool vt_child_foot_anchor = false;
 	bool vt_direct_owner_foot_anchor = false;
 	bool vt_blank = false;  // 移植時の空き枠。抽選位置を保ち、弾は生成しない。
 	bool send_target = false, joint_skill = false, origin = false;
@@ -336,12 +337,12 @@ private:
 			bool death_line = false);
 	void strike(const ClassicBook &book, ClassicShot &shot, const ClassicPart &part, int victim, ClassicWorld &world);
 	// victim：当たって出したときの当たった相手（無ければ −1）。目標を渡さない次の部品はこの相手を目標にする（#1905）。
-	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim = -1);
+	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim = -1, bool range_terminal = false);
 	bool cast_full(int cast_id, const ClassicBook &book, int skill) const;
 	void count_cast(int cast_id);
 	void step_chain(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	void resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
-	void finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
+	void finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world, bool range_terminal = false);
 	bool move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world, bool owner_foot = false);
 	bool follow_lead(const ClassicPart &part, ClassicShot &shot);
 	void step_wave(const ClassicPart &part, ClassicShot &shot, ClassicWorld &world);
