@@ -35,11 +35,16 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	};
 	const auto flag = [&d](const char *key) { return (bool)d.get(key, false); };
 	constexpr float BIG = 1000000.0f;
-	p.func = whole("func", vx::CLASSIC_MISSILE, vx::CLASSIC_SWORD, vx::CLASSIC_CHARGE);
+	p.func = whole("func", vx::CLASSIC_MISSILE, vx::CLASSIC_NONE, vx::CLASSIC_CHARGE);   // 0＝働きなし（"none"、#2288）
 	p.has_str = d.has("str_type");
 	p.vt.str_type = whole("str_type", vx::VT_STR_ATTACK, vx::VT_STR_ATTACK, vx::VT_STR_FIXED);
 	p.vt.str_pct = num("str_pct", 100, -BIG, BIG);
-	p.vt.str_ratio = num("str_ratio", -1, -1, 100);
+	const Variant fixed_opt_in = d.get("vt_fixed_power", Variant());
+	if (p.has_str && p.func != vx::CLASSIC_HEAL && p.vt.str_type == vx::VT_STR_FIXED &&
+			p.vt.str_pct > 0.0f && fixed_opt_in.get_type() == Variant::BOOL && (bool)fixed_opt_in)
+		p.vt.str_type = vx::VT_STR_FIXED_VT_ORIGINAL;
+	// 混合係数は100で両能力の和、200で第1能力の2倍。負値は従来どおり省略。
+	p.vt.str_ratio = num("str_ratio", -1, -1, BIG);
 	p.vt.attr = whole("attr", -1, -1, 255);
 	p.damage = whole("damage", 0, -BIG, BIG);
 	p.range = num("range", 0, 0, BIG);
@@ -59,14 +64,27 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.next_first = flag("next_first");
 	p.next_last = flag("next_last");
 	p.next_order = flag("next_order");
+	p.vt_chain = flag("vt_chain");
+	p.vt_blank = flag("vt_blank");
 	p.send_target = flag("send_target");
 	p.joint_skill = flag("joint_skill");
+	p.origin = flag("origin");
 	p.center_end = flag("center_end");
 	p.d360 = flag("d360");
+	p.vt_d360_hitbox = flag("vt_d360_hitbox");
+	const Variant warning = d.get("vt_warning_post_range", false);
+	p.vt_warning_post_range = warning.get_type() == Variant::BOOL && bool(warning);
+	const Variant alpha_age = d.get("vt_alpha_absolute_age", false);
+	p.vt_alpha_absolute_age = alpha_age.get_type() == Variant::BOOL && bool(alpha_age);
+	const Variant selected_stat = d.get("vt_drop_selected_stat", false);
+	p.vt_drop_selected_stat = selected_stat.get_type() == Variant::BOOL && bool(selected_stat);
+	const Variant contact_before_finish = d.get("vt_contact_before_finish", false);
+	p.vt_contact_before_finish = contact_before_finish.get_type() == Variant::BOOL && bool(contact_before_finish);
+	p.d360_adj = num("d360_adj", 0, -360, 360);
 	p.start_degree_turnunit = flag("start_degree_turnunit");
+	p.vt_keep_sprite_mirror = p.start_degree_turnunit && flag("vt_keep_sprite_mirror");
 	p.send_image_degree = flag("send_image_degree");
 	p.rotate = num("rotate", 0, -3600, 3600);   // 度／コマ（#1956）
-	p.next_interval = whole("next_interval", 0, 0, BIG);
 	p.rush = whole("rush", 1, 0, 1000);
 	p.rush_interval = whole("rush_interval", 0, 0, BIG);
 	p.rush_degree = num("rush_degree", 0, -360, 360);
@@ -110,6 +128,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.start_degree_fix = (int)num("start_degree_fix", 0, 0, 100000);
 	p.circle_radius = num("circle_radius", 32, 0, BIG);
 	p.circle_spin = whole("circle_spin", 0, 0, 2);
+	const Variant ellipse = d.get("throw_half_ellipse_visual", false);
+	p.throw_half_ellipse_visual = ellipse.get_type() == Variant::BOOL && bool(ellipse);
 	p.throw_max = num("throw_max", 160, 0, BIG);
 	p.alpha = num("a", 255, 0, 255);
 	p.resize_interval = whole("resize_interval", 0, 0, BIG);
@@ -160,6 +180,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	// 段階6：ray（#1589）。GDScript が原作の「α,R,G,B」を1つの数にしてから渡す。
 	p.ray_color = (uint32_t)std::clamp((int64_t)d.get("ray_color", 0), (int64_t)0, (int64_t)0xFFFFFFFFLL);
 	p.force_ray = flag("force_ray");
+	const Variant sound_at_wait_end = d.get("vt_sound_at_wait_end", false);
+	p.vt_sound_at_wait_end = sound_at_wait_end.get_type() == Variant::BOOL && bool(sound_at_wait_end);
 	p.sound = whole("sound", -1, -1, 65535);   // 効果音の番号（#1776）
 	p.msg = whole("msg", -1, -1, 65535);       // 台詞の番号（#1805）
 	p.cutin = whole("cutin", -1, -1, 65535);   // カットインの番号（#1923）
@@ -167,17 +189,27 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.stat = whole("stat", -1, -1, vx::HEAL_STAT_MAX);   // 回復の弾で足し引きするもの（#2037。番号か並び、battle_core.h）
 	p.exp_per = whole("exp_per", -1, -1, 10000);   // 当てたときの経験値の倍率 %（#1985）   // 当たった相手の所の光（#1983）
 	p.summon_level = (float)std::clamp((double)d.get("summon_level", 0.0), 0.0, 100000.0);
+	p.summon_anime_frames = whole("summon_anime_frames", 0, 0, 1 << 20);   // 召喚の光が着いた後に絵を回すコマ（#2243）
 	if (d.has("summon_list")) {
 		const PackedInt32Array list = d["summon_list"];
 		for (int i = 0; i < list.size() && i < 64; i++) {
 			if (list[i] >= 0) p.summon_list.push_back(list[i]);
 		}
 	}
+	// Unsupported combinations retain their previous contact-time zero interval.
+	const bool signed_period = p.vt_chain && p.speed == 0.0f && p.time >= 0 && vx::classic_chain_clock_shape(p);
+	p.next_interval = whole("next_interval", 0, signed_period ? -BIG : 0, BIG);
 	return p;
 }
 
 int BattleNative::add_classic_part(const Dictionary &d) {
-	return battle.add_classic_part(classic_part_from(d));
+	vx::ClassicPart p = classic_part_from(d);
+	// This importer-only placement marker belongs to the registered parts rebuilt at battle resume.
+	const Variant anchor = d.get("vt_child_foot_anchor", false);
+	p.vt_child_foot_anchor = anchor.get_type() == Variant::BOOL && bool(anchor);
+	const Variant marker = d.get("vt_direct_owner_foot_anchor", false);
+	p.vt_direct_owner_foot_anchor = marker.get_type() == Variant::BOOL && bool(marker);
+	return battle.add_classic_part(std::move(p));
 }
 
 // Lua の shot{...} で作った部品の組（#1496）。parts は add_classic_part と同じ形の辞書、
@@ -206,8 +238,8 @@ int BattleNative::add_classic_lua_graph(const String &key, const Array &parts, c
 	return battle.add_classic_lua_graph(bytes, std::move(list));
 }
 
-int BattleNative::fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok) {
-	return battle.fire_classic_part(part, owner, target, at_unit, dead_ok);
+int BattleNative::fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok, bool death_skill) {
+	return battle.fire_classic_part(part, owner, target, at_unit, dead_ok, death_skill);
 }
 
 int BattleNative::get_classic_part_count() const {
@@ -257,7 +289,7 @@ PackedFloat32Array BattleNative::get_classic_shot_looks() const {
 		if (s.done || s.wait > 0) continue;
 		const vx::ClassicPart &p = parts[s.part];
 		const bool thrown = p.movetype == vx::CLASSIC_MOVE_THROW || p.movetype == vx::CLASSIC_MOVE_ARC;
-		const float row[4] = {s.z, s.alpha, (float)p.movetype, thrown ? vx::classic_shot_climb(p, s) : s.drop_degree};
+		const float row[4] = {vx::classic_shot_render_height(p, s), s.alpha, (float)p.movetype, thrown ? vx::classic_shot_climb(p, s) : s.drop_degree};
 		for (float v : row) result.push_back(v);
 	}
 	return result;
@@ -292,6 +324,32 @@ PackedFloat32Array BattleNative::get_classic_shots() const {
 	return result;
 }
 
+// get_classic_shots と同順。元の弾の進行・描画方向は変えず、対象弾の判定軸だけ添える。
+Dictionary BattleNative::get_classic_visual_frames(const PackedInt32Array &parts) const {
+	Dictionary result;
+	if (parts.is_empty()) return result;
+	int row = 0;
+	for (const vx::ClassicShot &s : battle.classic_shots()) {
+		if (s.done || s.wait > 0) continue;
+		if (!s.plain && parts.has(s.part)) result[row] = s.frame;
+		++row;
+	}
+	return result;
+}
+
+Dictionary BattleNative::get_classic_hitbox_axes() const {
+	Dictionary result;
+	int row = 0;
+	for (const vx::ClassicShot &s : battle.classic_shots()) {
+		if (s.done || s.wait > 0) continue;
+		const vx::Vec2 axis = battle.classic_hitbox_axis(s);
+		if (axis.length_sq() > 0.0f) result[row] = Vector2(axis.x, axis.y);
+		++row;
+	}
+	return result;
+}
+
+
 // 原作式の弾の番号（#1883）。get_classic_shots と同じ順。弾が作られた順の番号で、同じ弾なら刻みが進んでも変わらない。
 // 表示が前の刻みの弾と今の弾を突き合わせるのに使う（位置で探すより軽い）。
 PackedInt32Array BattleNative::get_classic_shot_ids() const {
@@ -299,6 +357,16 @@ PackedInt32Array BattleNative::get_classic_shot_ids() const {
 	for (const vx::ClassicShot &s : battle.classic_shots()) {
 		if (s.done || s.wait > 0) continue;
 		result.push_back(s.id);
+	}
+	return result;
+}
+
+// Same eligible rows and order as get_classic_shots. Drawing only.
+PackedInt32Array BattleNative::get_classic_shot_activity() const {
+	PackedInt32Array result;
+	for (const vx::ClassicShot &s : battle.classic_shots()) {
+		if (s.done || s.wait > 0) continue;
+		result.push_back(s.frame);
 	}
 	return result;
 }

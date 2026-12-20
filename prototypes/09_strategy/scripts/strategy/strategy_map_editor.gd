@@ -117,6 +117,14 @@ class MapCanvas extends Control:
 				best = distance
 		return result
 
+	func _get_cursor_shape(point: Vector2) -> CursorShape:
+		if panel.action != "select":
+			return CURSOR_ARROW
+		if not drag.is_empty():
+			return CURSOR_DRAG
+		return CURSOR_MOVE if not _at_base(point).is_empty() else CURSOR_ARROW
+
+
 	func _gui_input(event: InputEvent) -> void:
 		# 道を引く道具：Esc か右クリックで始点を外す（#851）。
 		if panel.is_linking() and not panel.selected.is_empty():
@@ -642,6 +650,7 @@ func _refresh() -> void:
 		_battle_map_picker.name = "StrategyBaseMapPicker"
 		_chapter_battlefield_settings(base)
 		_battle_time_setting(base)
+		_battle_ai_script_settings(base)
 		_battle_objectives_setting(base)
 		_battle_switch_settings(base)
 		_button(_inspector, "この拠点を削除…", _confirm_remove)
@@ -999,6 +1008,31 @@ func _battle_time_setting(base: Dictionary) -> void:
 	_inspector.add_child(time)
 
 
+# 戦闘の AI の Lua ファイル（攻め手・守り手）。空なら勢力の設定を使い、それも空なら組み込みの作戦だけで戦う。
+func _battle_ai_script_settings(base: Dictionary) -> void:
+	_label(_inspector, "この拠点の戦いで使う AI ファイル（Lua）。空なら勢力の設定を使います", 15)
+	for key: String in ["ai_script_attack", "ai_script_defend"]:
+		var is_attack := key == "ai_script_attack"
+		_label(_inspector, "攻め手" if is_attack else "守り手", 15)
+		var field := LineEdit.new()
+		field.name = "StrategyBattleAiScriptAttack" if is_attack else "StrategyBattleAiScriptDefend"
+		field.placeholder_text = "例：ai/hold_and_flank.lua"
+		field.text = String(base.get(key, ""))
+		field.editable = _repair_previous.is_empty()
+		field.text_changed.connect(_set_battle_ai_script.bind(base, key))
+		_inspector.add_child(field)
+
+
+# 空にしたら欄ごと消す（空欄は「勢力の設定を使う」）。
+func _set_battle_ai_script(value: String, base: Dictionary, key: String) -> void:
+	var path := value.strip_edges()
+	if path.is_empty():
+		base.erase(key)
+	else:
+		base[key] = path
+	mark_dirty()
+
+
 # 戦闘の勝ち条件。全滅・時間切れのほかに、どれか1つが成立した時点で決着する。
 func _battle_objectives_setting(base: Dictionary) -> void:
 	_label(_inspector, "戦闘の勝ち条件（全滅・時間切れのほかに）", 15)
@@ -1017,6 +1051,28 @@ func _fill_battle_objectives(section: VBoxContainer, base: Dictionary) -> void:
 		var entry: Dictionary = entries[i]
 		var row := HBoxContainer.new()
 		section.add_child(row)
+		var remove := Button.new()
+		remove.text = "削除"
+		remove.pressed.connect(func():
+			entries.remove_at(i)
+			if entries.is_empty():
+				base.erase(BattleObjectives.BASE_FIELD)
+			mark_dirty()
+			_fill_battle_objectives(section, base))
+		# 作成欄があるのは「倒す」だけ。他の種類に目印を書き込むと条件が無効になる。
+		if entry.get("kind") in ["destroy", "take", "hold"]:
+			var labels := _readonly_battle_objective_labels(entry)
+			for column: int in labels.size():
+				var label := Label.new()
+				label.text = labels[column]
+				row.add_child(label)
+				# 対象名だけが欄全体を押し広げないよう、長いときは全文をツールチップへ。
+				if column == 1 and label.get_combined_minimum_size().x > 256.0:
+					label.custom_minimum_size.x = 256.0
+					label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+					label.tooltip_text = label.text
+			row.add_child(remove)
+			continue
 		var kind := OptionButton.new()
 		kind.add_item("人材を倒す")
 		kind.add_item("目印の部隊を倒す")
@@ -1067,14 +1123,6 @@ func _fill_battle_objectives(section: VBoxContainer, base: Dictionary) -> void:
 			entry.winner = "attack" if index == 0 else "defend"
 			mark_dirty())
 		row.add_child(winner)
-		var remove := Button.new()
-		remove.text = "削除"
-		remove.pressed.connect(func():
-			entries.remove_at(i)
-			if entries.is_empty():
-				base.erase(BattleObjectives.BASE_FIELD)
-			mark_dirty()
-			_fill_battle_objectives(section, base))
 		row.add_child(remove)
 	var add := Button.new()
 	add.text = "＋ 勝ち条件を足す"
@@ -1086,6 +1134,20 @@ func _fill_battle_objectives(section: VBoxContainer, base: Dictionary) -> void:
 		mark_dirty()
 		_fill_battle_objectives(section, base))
 	section.add_child(add)
+
+
+# 既存の非撃破条件は、戦闘が実際に参照する対象を編集なしで示す。
+func _readonly_battle_objective_labels(entry: Dictionary) -> PackedStringArray:
+	var side := "攻め側の勝ち" if entry.get("winner") == "attack" else "守り側の勝ち"
+	match entry.get("kind"):
+		"destroy":
+			return ["物を壊す", "物：%s" % entry.get("object", ""), side]
+		"take":
+			var target := "物：%s" % entry.object if entry.has("object") else "地点：%s" % entry.get("point", "")
+			return ["確保する", target, side]
+		"hold":
+			return ["区域を占領する", "区域：%s" % entry.get("area", ""), side]
+	return []
 
 
 # 既定値に戻した場合は、拠点に秒数を書き込まない。
@@ -2057,6 +2119,7 @@ func _open_combat_skills(person_id := "", skill_id := "", return_to: Window = nu
 	var index := _entry_index(doc.data.persons, person_id)
 	if index >= 0:
 		window._people.select(index)
+		window.focus_classic_preview_person(person_id)
 		window._status()
 	for i in window._skills.item_count:
 		if window._skills.get_item_metadata(i) == skill_id:

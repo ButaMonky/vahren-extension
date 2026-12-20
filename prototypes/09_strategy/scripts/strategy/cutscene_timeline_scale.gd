@@ -4,6 +4,7 @@ extends Control
 # 実機の同じ帯を28段階で測った幅から求めた、1コマあたりの画素数。
 const SCALE := [0.003, 0.004, 0.005, 0.0075, 0.01, 0.015, 0.02, 0.03, 0.04, 0.05, 0.075,
 	0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 7.5, 10.0, 15.0, 20.0]
+const SCALE_WIDTH := 96.0
 const TRACK := 116.0
 const RIGHT := 20.0
 const INK := Color("606060")
@@ -70,7 +71,7 @@ func _draw() -> void:
 func _get_tooltip(point: Vector2) -> String:
 	if line == null or _drag != Drag.NONE or _arrow != 0 or _context:
 		return ""
-	var scale_area := Rect2(0, 0, minf(size.x, line.LABELS), size.y)
+	var scale_area := Rect2(0, 0, minf(size.x, SCALE_WIDTH), size.y)
 	return "レイヤー表示の拡大率を変更" if scale_area.has_point(point) else ""
 
 
@@ -108,10 +109,10 @@ func _release() -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		if event.pressed:
-			_context = _drag == Drag.NONE and _arrow == 0 and event.position.x < line.LABELS
+			_context = _drag == Drag.NONE and _arrow == 0 and event.position.x < SCALE_WIDTH
 		elif _context:
 			_context = false
-			if Rect2(Vector2.ZERO, size).has_point(event.position) and event.position.x < line.LABELS:
+			if Rect2(Vector2.ZERO, size).has_point(event.position) and event.position.x < SCALE_WIDTH:
 				preload("cutscene_ruler_menu.gd").open(line)
 		else:
 			return
@@ -123,7 +124,7 @@ func _gui_input(event: InputEvent) -> void:
 		if not event.pressed:
 			_slide(x)
 			_release()
-		elif x < line.LABELS:
+		elif x < SCALE_WIDTH:
 			_drag = Drag.SCALE_BARS
 			_slide(x)
 		elif x < TRACK or x >= size.x - RIGHT:

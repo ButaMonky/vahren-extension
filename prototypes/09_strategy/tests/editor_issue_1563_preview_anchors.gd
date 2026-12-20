@@ -53,6 +53,7 @@ func _run() -> void:
 	_tilt_and_front()
 	_shift_snap()
 	_window_anchors()
+	await _section_moves()
 	await _finish()
 
 
@@ -68,7 +69,7 @@ func _anchor_fixture(folder: String) -> Dictionary:
 	return {"duration": 4.0, "tracks": [actor, still, window]}
 
 
-# O4・O9：軌跡の点の数と位置、開始・終了の印、中心点、アンカーの色を画素で確かめる。
+# O4・O9：軌跡の点の数と位置、区間の枠（開始・終了・中間点）、中心点、アンカーの色を画素で確かめる。
 func _path_and_colors() -> void:
 	_click(_screen(_center(_item(ACTOR))))
 	var item := _item(ACTOR)
@@ -86,20 +87,29 @@ func _path_and_colors() -> void:
 	_check(_item(STILL).get("path", PackedVector2Array()).is_empty(), "中間点の無い物には軌跡が無い")
 	var points: Dictionary = _guide.handle_points(ACTOR)
 	_check(points.center.distance_to(item.anchor) < 0.1, "立ち絵の中心点は足元（x・y の点）")
+	var dots: PackedVector2Array = item.get("path_dots", PackedVector2Array())
+	_check(dots.size() == 17 and dots[1].distance_to(path[15]) < 0.1 and dots[-1].distance_to(path[-1]) < 0.1,
+		"軌跡の点は帯を16に分けたフレームごと（4秒＝240フレームは15フレームごと）と終わりの17点（%d）" % dots.size())
+	var boxes: Array[Dictionary] = _guide.section_boxes(ACTOR)
+	_check(boxes.size() == 3 and boxes[2].index == 0 and boxes[2].color == Guide.ANCHOR_IN
+		and boxes[1].index == 1 and boxes[1].color == Guide.ANCHOR_OUT and boxes[0].index == 2
+		and boxes[0].color == Guide.ANCHOR, "1.25秒は0〜2秒の区間：開始は緑、終了（2秒）は赤、4秒の中間点は灰の枠")
+	var red: PackedVector2Array = boxes[1].quad
+	var shift: Vector2 = red[0] - item.quad[0]
+	_check(shift.distance_to(sections[0] - item.pivot) < 0.1, "枠は操作枠をその中間点の位置まで平行に動かした形")
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
-	_check(_color_near(image, _screen(points.scale), Guide.ANCHOR, 0), "頂点のアンカーは Anchor の色")
-	_check(_color_near(image, _screen(path[0]), Guide.ANCHOR_IN, 0), "開始の印は AnchorIn の色")
-	_check(_color_near(image, _screen(path[-1]), Guide.ANCHOR_OUT, 0), "終了の印は AnchorOut の色")
+	_check(_color_near(image, _screen(points.scale + Vector2(Guide.CORNER_RADIUS, 0.0)), Guide.ANCHOR, 1)
+		and not _color_near(image, _screen(points.scale), Guide.ANCHOR, 0), "頂点のアンカーは Anchor の中空の丸")
+	_check(_color_near(image, _screen(boxes[2].quad[0]), Guide.ANCHOR_IN, 1), "区間の開始の枠は AnchorIn の破線")
+	_check(_color_near(image, _screen(boxes[1].quad[0]), Guide.ANCHOR_OUT, 1), "区間の終了の枠は AnchorOut の破線")
+	_check(_color_near(image, _screen(boxes[0].quad[0]), Guide.ANCHOR, 1), "ほかの中間点の枠は Anchor の破線")
 	_check(_color_near(image, _screen(points.center), Guide.ANCHOR, 0), "中心点は Anchor の色")
-	var radius := Guide.ANCHOR_POINT_SIZE
 	var turn: Vector2 = points.rotate
-	_check(_color_near(image, _screen(turn + Vector2(radius, radius) * 0.7071), Guide.HANDLE_Z, 1),
-		"回転アンカーの奥行きの輪は HandleZ")
-	_check(_color_near(image, _screen(turn + Vector2(radius, 0)), Guide.HANDLE_X, 1), "横に寝た輪は HandleX")
-	_check(_color_near(image, _screen(turn + Vector2(0, -radius)), Guide.HANDLE_Y, 1), "縦に立った輪は HandleY")
-	var dot := path[20]
-	_check(_color_near(image, _screen(dot), Guide.ANCHOR, 0), "軌跡の1フレームごとの点が出る")
+	_check(_color_near(image, _screen(turn + Vector2(Guide.SIMPLE_ROTATION_DRAW_RADIUS, 0)), Guide.ANCHOR, 1),
+		"回転アンカーは AviUtl2 の画面と同じ半径16の中空円")
+	var dot := dots[3]
+	_check(_color_near(image, _screen(dot), Guide.ANCHOR, 0), "軌跡の点が出る")
 	_guide.show_move_points = false
 	_guide.queue_redraw()
 	await RenderingServer.frame_post_draw
@@ -112,6 +122,20 @@ func _path_and_colors() -> void:
 	_check(_color_near(image, _screen(_guide.handle_points(STILL).center), Guide.CENTER_GROUP, 0),
 		"二つ選ぶと中心点は CenterGroup の色")
 	_click(_screen(_center(_item(STILL))))
+	# AviUtl2 の実機：中間点の無い物は、今の位置に細い実線の枠だけ。緑の破線は出ない。
+	_guide.call("_set_hover", {})
+	_guide.queue_redraw()
+	await RenderingServer.frame_post_draw
+	image = root.get_texture().get_image()
+	var edge: PackedVector2Array = _item(STILL).quad
+	var solid := true
+	var green := false
+	for share: float in [0.3, 0.4, 0.5, 0.6, 0.7]:
+		var at: Vector2 = _screen(edge[0].lerp(edge[1], share))
+		solid = solid and _color_near(image, at, Guide.STILL_LINE, 1)
+		green = green or _color_near(image, at, Guide.ANCHOR_IN, 1)
+	_check(solid and not green and _guide.section_boxes(STILL).is_empty(),
+		"中間点の無い物の枠は細い実線（選択時の色 c8c8c8）で、緑の破線ではない")
 
 
 # 本体のドラッグで移動、頂点のドラッグと本体の Alt＋ドラッグで拡大（中心座標の点は動かない）。
@@ -242,6 +266,128 @@ func _window_anchors() -> void:
 	_check(quad[2].distance_to(pivot + (vertex - pivot).rotated(deg_to_rad(rotation))) < 1.0,
 		"回した窓の枠と頂点のアンカーが描いた向きに合う")
 	_work.undo_edit()
+
+
+# 移動の操作は AviUtl2 2.1.21a の実機と同じく中間点を増やさない。本体のドラッグはすべての中間点の
+# X・Y に同じ量を足して軌跡ごと平行に動かし、区間の枠をつかむとその中間点の X・Y だけを動かす。
+func _section_moves() -> void:
+	_work.seek(PLAYHEAD)
+	await process_frame
+	_click(_screen(_center(_item(ACTOR))))
+	var track: Dictionary = _shot.tracks[_index(ACTOR)]
+	var before := _shot.duplicate(true)
+	var count := _history()
+	var at := _center(_item(ACTOR))
+	_drag(at, at + _delta(Vector2(40, -30)), false, false)
+	var x: Array = track.keys.x
+	var y: Array = track.keys.y
+	_check(x.size() == 3 and absf(float(x[0][1]) - 640.0) < 0.5 and absf(float(x[1][1]) - 940.0) < 0.5
+		and absf(float(x[2][1]) - 1140.0) < 0.5, "区間の途中のドラッグは X のすべての中間点に同じ量を足す")
+	_check(y.size() == 2 and absf(float(y[0][1]) - 770.0) < 0.5 and absf(float(y[1][1]) - 670.0) < 0.5,
+		"Y もすべてのキーに同じ量を足し、キーは増やさない")
+	_check(_position(ACTOR).distance_to(Vector2(600.0 + 300.0 * PLAYHEAD / 2.0, 800.0 - 100.0 * PLAYHEAD / 4.0) + Vector2(40, -30)) < 1.0
+		and _history() == count + 1, "今の位置はマウスに付いて動き、一度の編集になる")
+	_work.undo_edit()
+	_check(_shot == before, "元に戻せる")
+	_work.seek(0.0)
+	await process_frame
+	track = _shot.tracks[_index(ACTOR)]
+	at = _center(_item(ACTOR))
+	_drag(at, at + _delta(Vector2(-20, 10)), false, false)
+	# AviUtl2 の解析：区間の開始フレームでは本体と開始の枠が同じ所に重なり、番号の小さい開始の枠が勝つ。
+	_check(absf(float(track.keys.x[0][1]) - 580.0) < 0.5 and absf(float(track.keys.x[1][1]) - 900.0) < 0.5
+		and absf(float(track.keys.y[0][1]) - 810.0) < 0.5 and absf(float(track.keys.y[1][1]) - 700.0) < 0.5,
+		"区間の開始フレームで本体の所を押すと、重なった開始の枠をつかみ、開始の値だけを動かす")
+	_work.undo_edit()
+	_work.seek(PLAYHEAD)
+	await process_frame
+	track = _shot.tracks[_index(ACTOR)]
+	var boxes: Array[Dictionary] = _guide.section_boxes(ACTOR)
+	var last: Dictionary = boxes[0]
+	var corners: PackedVector2Array = last.quad
+	var middle := (corners[0] + corners[2]) * 0.5
+	count = _history()
+	_drag(middle, middle + _delta(Vector2(-60, 25)), false, false)
+	_check(absf(float(track.keys.x[2][1]) - 1040.0) < 0.5 and absf(float(track.keys.y[1][1]) - 725.0) < 0.5
+		and float(track.keys.x[1][1]) == 900.0 and track.keys.x.size() == 3 and _history() == count + 1,
+		"灰の枠（4秒の中間点）をつかむと、その中間点の X・Y だけが動く")
+	var pin: Dictionary = _guide.section_pin
+	var pair: Control = _work._property_rows["x"].input.pair
+	_check(float(pin.get("time", -1.0)) == 4.0 and _guide.section_boxes(ACTOR)[-1].index == 1
+		and float(pair.get_child(1).key_time) == 4.0,
+		"枠を離すと、つかんだ中間点の区間に設定欄と枠の色が切り替わる（再生位置はそのまま）")
+	_work.undo_edit()
+	_check(_shot == before, "枠のドラッグも元に戻せる")
+	_guide.section_pin = {}
+	_guide.queue_redraw()
+	await _same_value_boxes()
+	# 枠のドラッグで足したキーは分けた区間の移動方法を受け継ぎ、元の位置へ戻すと消える。
+	track = _shot.tracks[_index(ACTOR)]
+	track.keys.y[0][2] = "inout"
+	var red: PackedVector2Array = _guide.section_boxes(ACTOR)[1].quad
+	at = red[2].lerp(red[0], 0.1)
+	_drag(at, at + _delta(Vector2(0, 30)), false, false)
+	var added: Array = _shot.tracks[_index(ACTOR)].keys.y
+	_check(added.size() == 3 and String(added[1][2]) == "inout", "足した Y のキーは分けた区間の移動方法を受け継ぐ")
+	_work.undo_edit()
+	var pressed := _screen(at)
+	_mouse(pressed, true, false, false, false)
+	for step: Vector2 in [Vector2(0, 20), Vector2(0, 0)]:
+		var motion := InputEventMouseMotion.new()
+		motion.position = pressed + _delta(step)
+		motion.global_position = motion.position
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		root.push_input(motion, true)
+	_mouse(pressed, false, false, false, false)
+	_check(_shot.tracks[_index(ACTOR)].keys.y.size() == 2, "元の位置へ戻したら、このドラッグで足したキーは残らない")
+	_work.undo_edit()
+	track = _shot.tracks[_index(ACTOR)]
+	track.keys.y[0][2] = "linear"
+	# Alt＋ダブルクリック（正面に向ける）は、区間の途中でも書き換える区間の値を0にする。
+	track.keys["rotation"] = [[0.0, 0.0, "linear"], [2.0, 80.0, "linear"]]
+	_work.seek(PLAYHEAD)
+	await process_frame
+	_double_click(_screen(_center(_item(ACTOR))), true)
+	var turned: Array = _shot.tracks[_index(ACTOR)].keys.rotation
+	_check(turned.size() == 2 and float(turned[1][1]) == 0.0 and float(turned[0][1]) == 0.0,
+		"区間の途中の Alt＋ダブルクリックは終了の値を0にする（足し算にしない）")
+	_work.undo_edit()
+	_shot.tracks[_index(ACTOR)].keys.erase("rotation")
+
+
+# 直線移動で開始と終了が同じ値（物と二つの枠が重なる）でも、枠を一つずつ動かせる。
+# 動かない物には破線の枠を出さず、今の位置に AnchorSelect（白に近い色）の細い実線の枠だけを出す。
+# 重なった枠と本体は、重心が近くて小さい印が勝ち、同じなら番号の小さい開始の枠が勝つ（AviUtl2 の解析）。
+func _same_value_boxes() -> void:
+	_click(_screen(_center(_item(STILL))))
+	await RenderingServer.frame_post_draw
+	var quad: PackedVector2Array = _item(STILL).quad
+	var image := root.get_texture().get_image()
+	_check(_guide.section_boxes(STILL).is_empty()
+		and _color_near(image, _screen(quad[0].lerp(quad[1], 0.3)), Guide.ANCHOR_SELECT, 1)
+		and not _color_near(image, _screen(quad[0].lerp(quad[1], 0.3)), Guide.ANCHOR_IN, 1),
+		"動かない物は緑の破線ではなく、白に近い細い実線の枠")
+	var before := _shot.duplicate(true)
+	var still: Dictionary = _shot.tracks[_index(STILL)]
+	still.keys = {"x": [[0.0, 1400.0, "linear"], [4.0, 1400.0, "linear"]]}
+	_work.seek(PLAYHEAD)
+	await process_frame
+	var at := _center(_item(STILL))
+	_drag(at, at + _delta(Vector2(-150, 0)), false, false)
+	var keys: Array = _shot.tracks[_index(STILL)].keys.x
+	_check(absf(float(keys[0][1]) - 1250.0) < 0.5 and float(keys[1][1]) == 1400.0,
+		"開始と終了が同じ値のとき、重なった所は手前の緑の枠（開始）だけを動かす")
+	_drag(at, at + _delta(Vector2(100, 0)), false, false)
+	keys = _shot.tracks[_index(STILL)].keys.x
+	_check(absf(float(keys[0][1]) - 1250.0) < 0.5 and absf(float(keys[1][1]) - 1500.0) < 0.5,
+		"残った終了の枠をつかむと、終了の値だけを動かす")
+	_work.undo_edit()
+	_work.undo_edit()
+	_shot.tracks[_index(STILL)].erase("keys")
+	_guide.section_pin = {}
+	_check(_shot.tracks[_index(STILL)] == before.tracks[_index(STILL)], "元に戻す")
+	_click(_screen(_center(_item(ACTOR))))
+	await process_frame
 
 
 func _window_pose() -> Dictionary:

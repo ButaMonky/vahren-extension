@@ -52,6 +52,8 @@ func _check_data() -> void:
 
 # 技の間隔：speed 100 で 0.4 秒（30刻み/秒で 12 刻み）、200 でその半分。cooldown は使わない。
 func _check_interval() -> void:
+	# 初期の1回と、ゲージに加算できないため再発しないことを区別する。
+	_check(_hits(0.0, 1.0) == 1, "素早さ0でも開始時は1回、消費後は増えない")
 	var slow := _hits(100.0, 1.0)
 	var fast := _hits(200.0, 1.0)
 	_check(slow >= 22 and slow <= 27, "speed 100 は 0.4 秒ごと：300 刻みでおよそ 25 回（%d 回）" % slow)

@@ -18,6 +18,8 @@ var back: Button
 var forward: Button
 var up: Button
 var bookmarks: Array[String] = []
+var _history_notice: PanelContainer
+var _history_timer: Timer
 
 
 class FileRows extends ItemList:
@@ -74,7 +76,7 @@ func setup(editor: Control, id: String) -> void:
 	forward = Style.navigation(bar, "進む", _step.bind(1))
 	up = Style.navigation(bar, "上へ", _parent_folder)
 	Style.address(path)
-	path.text_submitted.connect(navigate)
+	path.text_submitted.connect(_submit_address)
 	bar.add_child(path)
 	Style.navigation(bar, "ブックマーク", _folders)
 	var heading := Label.new()
@@ -84,12 +86,82 @@ func setup(editor: Control, id: String) -> void:
 	files.item_activated.connect(_activate)
 	add_child(files)
 	visibility_changed.connect(_first_show)
+	visibility_changed.connect(_hide_history_notice)
 
 
 # 初めて表示したときだけフォルダを読む。
 func _first_show() -> void:
 	if is_visible_in_tree() and cursor < 0:
 		navigate(ProjectSettings.globalize_path("res://"))
+
+
+# Windowsのパス欄だけ、同じフォルダなら元の表記で一覧を読み直す。
+func _submit_address(folder: String) -> void:
+	if OS.get_name() == "Windows" and cursor >= 0 and folder.begins_with("user://"):
+		var parts := folder.trim_prefix("user://").split("/", true)
+		for part in parts:
+			if part.is_empty() or part.begins_with(" ") or part.ends_with(" ") \
+					or part.ends_with(".") or part.contains("\\") or part.contains(":"):
+				navigate(folder)
+				return
+		var user_root := OS.get_user_data_dir().replace("\\", "/").trim_suffix("/")
+		var candidate := user_root.path_join("/".join(parts))
+		var current := history[cursor]
+		if not user_root.begins_with("//") and _same_case_variant(user_root, current, candidate):
+			navigate(current)
+			return
+	navigate(folder)
+
+
+# 名前のうち一致しない文字には、ASCIIの英字の大小違いだけを許す。
+static func _same_ascii_case(left: String, right: String) -> bool:
+	if left.length() != right.length():
+		return false
+	for i in left.length():
+		var a := left.unicode_at(i)
+		var b := right.unicode_at(i)
+		if a != b:
+			if a >= 65 and a <= 90:
+				a += 32
+			if b >= 65 and b <= 90:
+				b += 32
+			if a != b:
+				return false
+	return true
+
+
+# 約束した親直下だけを調べ、リンクや区別できない候補があれば通常の移動に戻す。
+func _same_case_variant(user_root: String, current: String, candidate: String) -> bool:
+	var base := current.get_base_dir()
+	var leaf := current.get_file()
+	if not current.begins_with(user_root + "/") or base != candidate.get_base_dir() \
+			or current == candidate or not _same_ascii_case(leaf, candidate.get_file()):
+		return false
+	var parent := DirAccess.open(base)
+	if parent == null or not parent.dir_exists(current) or not parent.dir_exists(candidate) \
+			or parent.is_link(current) or parent.is_link(candidate):
+		return false
+	var ancestor := base
+	while ancestor.begins_with(user_root + "/"):
+		if parent.is_link(ancestor):
+			return false
+		ancestor = ancestor.get_base_dir()
+	if ancestor != user_root or parent.is_link(user_root):
+		return false
+	parent.include_hidden = true
+	var actual := ""
+	for entry in parent.get_directories():
+		if entry.nocasecmp_to(leaf) == 0:
+			if not actual.is_empty():
+				return false
+			actual = entry
+	# 一意な実名に、両表記の実パスがともに厳密一致する場合だけ採用する。
+	if (actual != leaf and actual != candidate.get_file()) \
+			or DirAccess.open(current) == null or DirAccess.open(candidate) == null:
+		return false
+	var exact := base.path_join(actual)
+	return parent.read_link(current).replace("\\", "/").trim_prefix("//?/") == exact \
+		and parent.read_link(candidate).replace("\\", "/").trim_prefix("//?/") == exact
 
 
 # 実在するフォルダに移動した場合だけ履歴を進める。
@@ -120,6 +192,7 @@ func folder_label() -> String:
 
 # 名前と実パスを分けて保持し、同名でも開いている枠を基準にする。
 func _fill(directory: DirAccess) -> void:
+	_hide_history_notice()
 	var folder := history[cursor]
 	path.text = folder_label()
 	path.caret_column = 0
@@ -147,6 +220,47 @@ func _step(direction: int) -> void:
 	if directory:
 		cursor = next
 		_fill(directory)
+	else:
+		_show_history_unavailable()
+
+
+# 入力を遮らず、この素材枠にだけ表示する。履歴やパス欄の値は変えない。
+func _show_history_unavailable() -> void:
+	if _history_notice == null:
+		_history_notice = PanelContainer.new()
+		_history_notice.name = "HistoryUnavailable"
+		_history_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_history_notice.z_index = 1
+		_history_notice.custom_minimum_size.y = 22
+		var background := StyleBoxFlat.new()
+		background.bg_color = Color("303030")
+		background.border_color = Color("909090")
+		background.set_border_width_all(1)
+		_history_notice.add_theme_stylebox_override("panel", background)
+		var message := Label.new()
+		message.name = "HistoryMessage"
+		message.text = "履歴先を開けません"
+		message.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		message.add_theme_font_size_override("font_size", 12)
+		message.add_theme_color_override("font_color", Color.WHITE)
+		_history_notice.add_child(message)
+		_history_timer = Timer.new()
+		_history_timer.name = "HistoryTimer"
+		_history_timer.wait_time = 2.5
+		_history_timer.one_shot = true
+		_history_timer.timeout.connect(_hide_history_notice)
+		_history_notice.add_child(_history_timer)
+		files.add_child(_history_notice)
+		_history_notice.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_history_notice.show()
+	_history_timer.start()
+
+
+func _hide_history_notice() -> void:
+	if _history_notice != null:
+		_history_timer.stop()
+		_history_notice.hide()
 
 
 # 親フォルダを表示する。

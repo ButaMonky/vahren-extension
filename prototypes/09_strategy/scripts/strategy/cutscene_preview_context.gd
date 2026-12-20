@@ -89,7 +89,7 @@ static func open(hovered: Control, board: Variant) -> bool:
 				_disabled(options, label)
 	menu.add_submenu_node_item("オプション", options)
 	layout.append_menu(menu, "preview")
-	layout._show_popup(menu, "preview")
+	_show_preview_menu(board, menu)
 	return true
 
 
@@ -113,17 +113,26 @@ static func _open_transport(board: Control) -> void:
 	menu.name = &"StoryPanelMenu"
 	var line: Control = board._timeline
 	_action(menu, "再生", not board.shot.is_empty() and not board._playing, board._toggle)
+	preload("cutscene_popup_style.gd").shortcut_hint(menu, menu.item_count - 1, "プレビュー再生・一時停止")
 	_action(menu, "一時停止", board._playing, board.pause)
 	_action(menu, "停止", board._play_start >= 0.0, board._stop_preview)
 	_disabled(menu, "繰り返し")
 	_disabled(menu, "再生バッファの最大まで取得して再生")
 	_speeds(menu)
-	_action(menu, "指定時間に移動", not board.shot.is_empty(), board._focus_seek)
+	# 編集時刻を動かすまま、入力窓は再生操作列を置いた窓に出す。
+	var seek := preload("cutscene_seek_dialog.gd").open.bind(board, null, board._preview_row)
+	_action(menu, "指定時間に移動", not board.shot.is_empty(), seek)
 	_action(menu, "フレーム範囲選択を解除", line.frame_range.anchor >= 0, preload("cutscene_ruler_menu.gd")._clear.bind(line))
 	menu.add_check_item("フレーム範囲選択を再生範囲にする")
 	menu.set_item_checked(menu.item_count - 1, true)
 	menu.set_item_disabled(menu.item_count - 1, true)
 	preload("cutscene_popup_style.gd").apply(menu)
+	_show_preview_menu(board, menu)
+
+
+static func _show_preview_menu(board: Control, menu: PopupMenu) -> void:
+	# ポップアップへ解放が届くと、元の音量ボタンには解放が戻らない。
+	board._preview_row.volume._cancel()
 	board._panel_layout._show_popup(menu, "preview")
 
 

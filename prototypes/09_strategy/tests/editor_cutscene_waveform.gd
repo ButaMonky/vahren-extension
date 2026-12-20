@@ -95,9 +95,14 @@ func _exercise(work, folder: String) -> void:
 	removed = null
 	var short_wave := Waveform.new(short_path)
 	var deadline := Time.get_ticks_msec() + 4000
+	var first_analysis := -1.0
 	while not short_wave.done and Time.get_ticks_msec() < deadline:
 		short_wave.advance()
+		if first_analysis < 0.0 and short_wave.seconds > 0.0:
+			first_analysis = short_wave.analyzed
 		await process_frame
+	_check(first_analysis > 0.0 and first_analysis < short_wave.seconds,
+		"MP3の読込結果を受け取った同じ更新で先頭の実波形が出る")
 	_check(short_wave.done and is_equal_approx(short_wave.seconds, 0.25)
 		and short_wave.analyzed == short_wave.seconds and not short_wave.peaks.is_empty()
 		and short_wave.peaks[-1] > 0.01, "読込中の帯を外しても次のMP3の末尾まで波形を保持する")

@@ -128,9 +128,16 @@ func _update_frame(at: float, timing := {}) -> void:
 	clock.text = "%02d:%02d:%02d.%02d" % [floori(ticks / 360000.0), floori(ticks / 6000.0) % 60, floori(ticks / 100.0) % 60, ticks % 100]
 	previous.disabled = at <= 0.0
 	next.disabled = at >= scrub.max_value
-	play.tooltip_text = "一時停止" if board._playing else "再生"
-	play.text = "Ⅱ" if board._playing else "▶"
-	surface.seek(at, false, timing)
+	var running: bool = board._playing
+	# 押すと待ちを進める間は、一時停止ではなく既存の続行案内を出す。
+	var waiting := running and bool(board._preview_clock.waiting)
+	play.tooltip_text = board.TEXT_RESUME_WAIT if waiting else ("一時停止" if running else "再生")
+	play.text = "Ⅱ" if running and not waiting else "▶"
+	var visual_timing: Dictionary = timing
+	if bool(timing.get("play_loops", false)):
+		visual_timing = timing.duplicate(false)
+		visual_timing.erase("play_loops")
+	surface.seek(at, false, visual_timing)
 
 
 # 連動を外した状態では手元の下見だけを送る。
@@ -169,7 +176,15 @@ func _step(direction: int) -> void:
 	_menu_paused_clock = null
 	if not board.shot.is_empty():
 		board.pause()
-		scrub.value = (roundf(scrub.value * board.MARKER_FPS) + direction) / board.MARKER_FPS
+		# シーク直後は秒の端数を丸めず、今表示しているコマから隣へ移る。
+		var line: Control = board._timeline
+		var target: int = line.frame_range._frame(line, scrub.value) + direction
+		if scrub.value > 0.0 and scrub.value < scrub.max_value and target >= 0 \
+				and target <= line.frame_range._frame(line, scrub.max_value):
+			scrub.value = target / float(board.MARKER_FPS)
+		else:
+			# 先頭・尺そのものと、隣のコマがない側は従来の端の扱いを保つ。
+			scrub.value = (roundf(scrub.value * board.MARKER_FPS) + direction) / board.MARKER_FPS
 
 
 # 表示メニューから再度開けるように閉じる。

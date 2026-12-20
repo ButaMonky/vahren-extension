@@ -240,6 +240,8 @@ func _available(command: String) -> bool:
 func _refresh(menu: PopupMenu) -> void:
 	for i in menu.item_count:
 		var command := menu.get_item_text(i)
+		if command == "オブジェクトを分割":
+			preload("cutscene_popup_style.gd").shortcut_hint(menu, i, "オブジェクトを分割")
 		if actions.has(command):
 			menu.set_item_disabled(i, not _available(command))
 		if PREVIEW_SIZES.has(command):
@@ -388,6 +390,7 @@ func _first_frame() -> void:
 
 
 func _last_frame() -> void:
+	board.pause()
 	board.seek_display(maxf(0.0, (ceili(board.shot.duration * board.MARKER_FPS - 0.00001) - 1) / float(board.MARKER_FPS)))
 
 

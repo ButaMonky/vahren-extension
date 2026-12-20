@@ -67,9 +67,10 @@ func _check_ring(board: Board) -> void:
 	var points := guide.handle_points("circle")
 	var pivot: Vector2 = points.center
 	var pixel := 1.0 / guide._pixel_scale()
-	for distance in [0, 7, 8, 9]:
+	# AviUtl2 2.1.21a の画面では図形も中心に半径16の中空円が出るので、輪のつかみ幅も16px。
+	for distance in [0, 15, 16, 17]:
 		var at: Vector2 = pivot + Vector2.UP * distance * pixel
-		var on_ring: bool = guide.show_rotation and distance <= 8
+		var on_ring: bool = guide.show_rotation and distance <= 16
 		_check((guide._anchor_at(at).get("part") == "rotate") == on_ring,
 			"回転アンカー表示%s、中心から上に%dpx" % [guide.show_rotation, distance])
 	if not guide.show_rotation:
@@ -121,11 +122,22 @@ func _drag_ring(board: Board, alt: bool) -> void:
 
 
 func _run() -> void:
+	if OS.get_cmdline_user_args().has("--xyz-hover-seek-only"):
+		await _check_xyz_hover_seek()
+		print("XYZホバーとシーク 成功 %d 失敗 %d" % [passed, failed])
+		quit(int(failed > 0))
+		return
+	if OS.get_cmdline_user_args().has("--xyz-drawing-only"):
+		await _check_xyz_simple_drawing()
+		print("単独XYZの描画と判定 成功 %d 失敗 %d" % [passed, failed])
+		quit(int(failed > 0))
+		return
 	await _check_single_pivot_drawing()
 	if OS.get_cmdline_user_args().has("--pivot-drawing-only"):
 		print("単独中心点の描画 成功 %d 失敗 %d" % [passed, failed])
 		quit(int(failed > 0))
 		return
+	await _check_xyz_simple_drawing()
 	var ops := preload("res://scripts/strategy/cutscene_common_ops.gd")
 	var saved_ops_path: String = ops.path
 	ops.path = "user://rotation_tooltip_%d.cfg" % Time.get_ticks_usec()
@@ -241,6 +253,7 @@ func _run() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(ops.path))
 	ops.path = saved_ops_path
 	ops.load_settings()
+	await _check_xyz_hover_seek()
 	print("プレビューの右クリック 成功 %d 失敗 %d" % [passed,failed])
 	quit(int(failed>0))
 
@@ -327,3 +340,228 @@ func _check_single_pivot_drawing() -> void:
 	_check(group_pixel.is_equal_approx(CenterGuide.CENTER_GROUP)
 		and image.get_pixelv(Vector2i(center + Vector2(6, 0))).a < 0.05, "複数選択は既存の丸を維持")
 	viewport.free()
+
+# 表示ピクセルとアンカーの当たりは別々に検査する。
+func _check_xyz_simple_drawing() -> void:
+	const Guide := preload("res://scripts/strategy/cutscene_object_guide.gd")
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(192, 192)
+	viewport.transparent_bg = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var guide := Guide.new()
+	viewport.add_child(guide)
+	guide.size = Vector2(viewport.size)
+	guide.show_center = false
+	var c := Vector2(96, 96)
+	var box := PackedVector2Array([Vector2(10, 10), Vector2(182, 10), Vector2(182, 182), Vector2(10, 182)])
+	var data: Array[Dictionary] = [
+		{"id": "text", "kind": "text", "quad": box, "pivot": c, "rotation_x": 0.0,
+			"rotation_y": 0.0, "rotation": 0.0, "xyz_simple_rotation": true}
+	]
+	var stage := Rect2(Vector2.ZERO, Vector2(viewport.size))
+	guide.present(data, PackedStringArray(["text"]), "text", stage)
+	await _settle()
+	var image := viewport.get_texture().get_image()
+	_check(image != null and not image.is_empty(), "単独XYZの描画を取得")
+	if image == null or image.is_empty():
+		viewport.free()
+		return
+	_check(image.get_pixelv(Vector2i(c + Vector2(16, 0))).a > 0.7, "通常は半径16の円")
+	_check(image.get_pixelv(Vector2i(c)).a < 0.05 and image.get_pixelv(Vector2i(c + Vector2(48, 0))).a < 0.05,
+		"通常の円は中空、強調輪は描かない")
+	for distance in [0, 8, 15, 16, 17]:
+		var hit: bool = guide._anchor_at(c + Vector2.RIGHT * float(distance)).get("part") == "rotate"
+		_check(hit == (distance <= 16), "円盤の包含判定 R%d" % distance)
+	_check(guide._anchor_at(c + Vector2(12, 12)).is_empty(), "対角が円盤の外なら回転しない")
+	guide._hover = {"id": "text", "part": "rotate"}
+	guide.queue_redraw()
+	await _settle()
+	image = viewport.get_texture().get_image()
+	for sample: Array in [[Vector2(0, 48), Guide.HANDLE_X], [Vector2(48, 0), Guide.HANDLE_Y],
+			[Vector2(42, 42), Guide.HANDLE_Z]]:
+		var pixel := image.get_pixelv(Vector2i(c + sample[0]))
+		var target: Color = sample[1]
+		_check(pixel.a > 0.65 and absf(pixel.r-target.r)+absf(pixel.g-target.g)+absf(pixel.b-target.b) < 0.2,
+			"強調時に各軸の投影を描画 %s" % sample[0])
+	_check(guide._anchor_at(c + Vector2(48, 0)).is_empty(), "補助輪は回転の判定範囲にしない")
+	guide.show_center = true
+	guide.queue_redraw()
+	await _settle()
+	image = viewport.get_texture().get_image()
+	_check(image.get_pixelv(Vector2i(c)).is_equal_approx(Guide.ANCHOR), "強調輪と重なる中心点を隠さない")
+	guide.show_center = false
+	data[0]["rotation_x"] = 30.0
+	data[0]["rotation_y"] = 60.0
+	guide.present(data, PackedStringArray(["text"]), "text", stage)
+	await _settle()
+	image = viewport.get_texture().get_image()
+	var tilted: Color = image.get_pixelv(Vector2i(c + Vector2(21, 55)))
+	_check(tilted.a > 0.65 and tilted.b > 0.7 and tilted.r < 0.45, "XとYの複合姿勢でZ輪を投影")
+	guide.show_rotation = false
+	guide.queue_redraw()
+	await _settle()
+	image = viewport.get_texture().get_image()
+	_check(image.get_pixelv(Vector2i(c + Vector2(16, 0))).a < 0.05 and guide._anchor_at(c).is_empty(),
+		"回転表示OFFで描画と回転判定が消える")
+	guide.show_rotation = true
+	guide._hover = {}
+	data[0]["xyz_simple_rotation"] = false
+	guide.present(data, PackedStringArray(["text"]), "text", stage)
+	_check(guide._anchor_at(c + Vector2(8, 0)).get("part") == "rotate" and guide._anchor_at(c + Vector2(9, 0)).is_empty(),
+		"適用外は既存の半径8")
+	data[0]["xyz_simple_rotation"] = true
+	data[0]["quad"] = PackedVector2Array([c + Vector2(-10, -8), c + Vector2(50, -8),
+		c + Vector2(50, 8), c + Vector2(-10, 8)])
+	data[0]["scale"] = 1.0
+	guide.present(data, PackedStringArray(["text"]), "text", stage)
+	_check(guide._anchor_at(c + Vector2(-11, -8)).get("part") == "vertex", "小さい枠でも近い頂点を先に取る")
+	_check(guide._anchor_at(c + Vector2(57, 8)).get("part") == "vertex"
+		and guide._anchor_at(c + Vector2(58, 8)).is_empty(), "頂点の従来の7px範囲")
+	data[0].erase("scale")
+	var another := data[0].duplicate(true)
+	another.id = "second"
+	another.pivot = Vector2(175, 175)
+	data.append(another)
+	guide.present(data, PackedStringArray(["text", "second"]), "text", stage)
+	_check(guide._anchor_at(c + Vector2(9, 0)).is_empty(), "複数選択は回転判定半径8のまま")
+	data.pop_back()
+	guide.present(data, PackedStringArray(["text", "second"]), "text", stage)
+	_check(guide._anchor_at(c + Vector2(9, 0)).is_empty(), "非表示の別選択があれば単独扱いしない")
+	viewport.free()
+
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var shot := {"duration": 4.0, "tracks": [
+		{"kind": "text", "id": "guide_text", "name": "回転", "start": 0.0, "end": 4.0,
+			"properties": {"text": "回転", "x": 960.0, "y": 540.0, "rotation_x": 30.0, "rotation_y": 20.0}}
+	]}
+	board.edit_shot(shot.duplicate(true))
+	board.select_track(0)
+	board.seek(1.0)
+	await _settle()
+	var active_guide := board._object_guide
+	_check(active_guide._item("guide_text").get("xyz_simple_rotation", false),
+		"通常の単独テキストに一時フラグを付ける")
+	var point: Vector2 = active_guide.handle_points("guide_text").get("center", Vector2.ZERO)
+	var scale := active_guide._pixel_scale()
+	_check(active_guide._anchor_at(point + Vector2.RIGHT * 16.0 / scale).get("part") == "rotate",
+		"実エディターでテキストの半径16は回転")
+	board._set_preview_percent(50)
+	await _settle()
+	point = active_guide.handle_points("guide_text").get("center", Vector2.ZERO)
+	scale = active_guide._pixel_scale()
+	var within: bool = active_guide._anchor_at(point + Vector2.RIGHT * 15.0 / scale).get("part") == "rotate"
+	var outside: bool = active_guide._anchor_at(point + Vector2.RIGHT * 17.0 / scale).get("part") != "rotate"
+	_check(within and outside, "表示倍率を変えても画面の回転判定幅は一定")
+	shot.tracks[0].properties.rotation = 25.0
+	board.edit_shot(shot)
+	board.select_track(0)
+	board.seek(1.0)
+	await _settle()
+	_check(not active_guide._item("guide_text").get("xyz_simple_rotation", false),
+		"非ゼロZは既存経路のまま")
+	for kind in ["group_control", "camera_control"]:
+		var with_parent := shot.duplicate(true)
+		with_parent.tracks[0].properties.rotation = 0.0
+		with_parent.tracks[0].layer = 2
+		with_parent.tracks.append({"kind": kind, "id": "control", "name": "制御", "layer": 1,
+			"start": 0.0, "end": 4.0, "properties": {"layers": 1.0}})
+		board.edit_shot(with_parent)
+		board.select_track(0)
+		board.seek(1.0)
+		await _settle()
+		var item: Dictionary = active_guide._item("guide_text")
+		_check(not item.is_empty() and not item.get("xyz_simple_rotation", false), "%s は既存経路" % kind)
+	board.free()
+
+
+# 時刻だけ変えた場合も、現在の位置にポインターが当たる輪だけを強調する。
+func _check_xyz_hover_seek() -> void:
+	root.gui_embed_subwindows = true
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(1920, 1080)
+	root.content_scale_size = root.size
+	await process_frame
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration": 4.0, "tracks": [
+		{"kind": "text", "id": "seek_text", "start": 0.0, "end": 4.0,
+			"properties": {"text": "回転の強調", "x": 780.0, "y": 470.0, "size": 80,
+				"rotation_x": 28.0, "rotation_y": 20.0, "rotation": 0.0},
+			"keys": {"x": [[0.0, 780.0, "linear"], [2.0, 1280.0, "linear"], [3.0, 1280.0, "linear"]]}}
+	]})
+	board.select_track(0)
+	board.seek(0.5)
+	await process_frame
+	await process_frame
+	var guide := board._object_guide
+	var id := "seek_text"
+	var points := guide.handle_points(id)
+	var state := [board.shot.duplicate(true), board.get_edit_history(), board.is_edit_dirty(), board.selected]
+	var actual_motion: Array[Vector2] = []
+	guide.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseMotion:
+			actual_motion.append(event.position))
+	_check(points.has("rotate") and guide._uses_simple_rotation(guide._item(id), true), "単独の通常テキストを表示")
+	if not points.has("rotate"):
+		board.free()
+		return
+	var stage := guide.get_global_transform_with_canvas()
+	var earlier: Vector2 = stage * points.rotate
+	var stationary: Vector2 = stage * (points.rotate + Vector2.UP * 12.0 / guide._pixel_scale())
+	await _move_xyz_pointer(stationary)
+	var ready: bool = root.gui_get_hovered_control() == guide and actual_motion.size() == 1 and guide._rotation_is_highlighted(id)
+	_check(ready, "実際のマウス移動で単独輪を強調")
+	if not ready:
+		board.free()
+		return
+	board.seek(2.5)
+	await process_frame
+	await process_frame
+	stage = guide.get_global_transform_with_canvas()
+	points = guide.handle_points(id)
+	if not points.has("rotate"):
+		_check(false, "移動後も同じ回転アンカーが存在")
+		board.free()
+		return
+	var shifted: Vector2 = stage * points.rotate
+	var same_target: bool = guide._uses_simple_rotation(guide._item(id), true) and guide.selected == PackedStringArray([id])
+	_check(same_target and shifted.distance_to(earlier) > 40.0 and actual_motion.size() == 1
+		and guide._anchor_at(stage.affine_inverse() * stationary).get("part") != "rotate",
+		"ポインターが止まったまま同じ支点だけが移動")
+	_check(not guide._rotation_is_highlighted(id), "シークで離れた単独輪の強調は追加のマウス移動なしで消える")
+	# 同じIDでも再点灯するときは輪を描き直す。画素ではなく描画通知を確認する。
+	var redraws: Array[int] = [0]
+	guide.draw.connect(func(): redraws[0] += 1)
+	await process_frame
+	await process_frame
+	var before_reentry := redraws[0]
+	await _move_xyz_pointer(stage * (points.rotate + Vector2.UP * 12.0 / guide._pixel_scale()))
+	_check(root.gui_get_hovered_control() == guide and actual_motion.size() == 2 and guide._rotation_is_highlighted(id),
+		"現在の輪にポインターを移すと再び強調")
+	_check(redraws[0] == before_reentry + 1, "同じ帯の輪への再入で描画通知が一度届く")
+	board.seek(2.75)
+	await process_frame
+	await process_frame
+	points = guide.handle_points(id)
+	_check(points.has("rotate") and (guide.get_global_transform_with_canvas() * points.rotate).distance_to(shifted) < 0.2
+		and actual_motion.size() == 2 and guide._rotation_is_highlighted(id),
+		"支点が変わらないシークは有効な強調を維持")
+	_check([board.shot, board.get_edit_history(), board.is_edit_dirty(), board.selected] == state and is_equal_approx(board.time, 2.75),
+		"強調の変化は作品・選択・編集履歴を変更しない")
+	board.free()
+
+
+# ポインター移動は通知の直呼びではなく、実際に表示を持つ窓のGUIへ送る。
+func _move_xyz_pointer(point: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.window_id = root.get_window_id()
+	event.position = point
+	event.global_position = point
+	event.relative = Vector2(1, 0)
+	root.push_input(event, true)
+	await process_frame
+	await process_frame

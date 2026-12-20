@@ -47,11 +47,14 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_type_classic_gun_delay", "type", "key", "delay"),
 			&BattleNative::set_unit_type_classic_gun_delay);
 	ClassDB::bind_method(D_METHOD("get_classic_shots"), &BattleNative::get_classic_shots);
+	ClassDB::bind_method(D_METHOD("get_classic_hitbox_axes"), &BattleNative::get_classic_hitbox_axes);
+	ClassDB::bind_method(D_METHOD("get_classic_visual_frames", "parts"), &BattleNative::get_classic_visual_frames);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_looks"), &BattleNative::get_classic_shot_looks);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_ids"), &BattleNative::get_classic_shot_ids);
+	ClassDB::bind_method(D_METHOD("get_classic_shot_activity"), &BattleNative::get_classic_shot_activity);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_rays"), &BattleNative::get_classic_shot_rays);
 	ClassDB::bind_method(D_METHOD("add_classic_lua_graph", "key", "parts", "links"), &BattleNative::add_classic_lua_graph);
-	ClassDB::bind_method(D_METHOD("fire_classic_part", "part", "owner", "target", "at_unit", "dead_ok"), &BattleNative::fire_classic_part, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("fire_classic_part", "part", "owner", "target", "at_unit", "dead_ok", "death_skill"), &BattleNative::fire_classic_part, DEFVAL(false), DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("get_classic_part_count"), &BattleNative::get_classic_part_count);
 	ClassDB::bind_method(D_METHOD("set_unit_type_range_end_field_effect", "type", "def"), &BattleNative::set_unit_type_range_end_field_effect);
 	ClassDB::bind_method(D_METHOD("get_ground_field_range_ends"), &BattleNative::get_ground_field_range_ends);
@@ -90,6 +93,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("deploy_reserve", "team", "leader", "pos", "facing", "troops", "form", "hold"), &BattleNative::deploy_reserve);
 	ClassDB::bind_method(D_METHOD("add_squad", "team", "leader_type", "pos", "facing"), &BattleNative::add_squad);
 	ClassDB::bind_method(D_METHOD("transform_unit", "unit", "type"), &BattleNative::transform_unit);
+	ClassDB::bind_method(D_METHOD("switch_skill_profile", "unit", "type"), &BattleNative::switch_skill_profile);
 	ClassDB::bind_method(D_METHOD("set_unit_growth", "unit", "hp", "atk", "def", "speed"), &BattleNative::set_unit_growth);
 	ClassDB::bind_method(D_METHOD("add_fixed_structure", "team", "type", "pos", "auto_target"), &BattleNative::add_fixed_structure);
 	ClassDB::bind_method(D_METHOD("retire_fixed_structures", "unit_ids"), &BattleNative::retire_fixed_structures);
@@ -208,6 +212,10 @@ void BattleNative::_bind_methods() {
 }
 
 void BattleNative::begin(int64_t seed) { battle.begin((uint64_t)seed); }
+
+bool BattleNative::switch_skill_profile(int unit, int type) {
+	return battle.switch_skill_profile(unit, type);
+}
 
 bool BattleNative::transform_unit(int unit, int type) {
 	return battle.transform_unit(unit, type);

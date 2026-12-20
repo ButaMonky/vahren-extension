@@ -157,6 +157,10 @@ func _ready() -> void:
 			var attack: Dictionary = req.attack
 			_personal_defense = not String(req.stage.get("_player_person", "")).is_empty() and attack.defenders.size() > 1
 			_can_retreat = not _personal_defense and not Bridge.core.retreat_destinations(attack.to, attack.defender).is_empty()
+	elif not picked.is_empty() and resumed.is_empty():
+		# 編成画面のテスト戦闘は始めるたびに乱数の種を変える（原作も戦闘ごとに乱数が違う。#2243）。
+		# 種を書いた編成はその種を使う。R のやり直しは同じ種のまま（不具合の再現用）。
+		seed_value = (int(picked["_seed"]) if picked.has("_seed") else randi()) & 0x7fffffff
 	tileset = TilesetRes.new()
 	tileset.setup(data["tileset"])
 	_tile_model = {"world": String(data.map.get("world", ""))}
@@ -280,6 +284,7 @@ func _setup_battle_view() -> void:
 	minimap.setup(view, camera, m.terrain_defs)
 	view.minimap = minimap
 	gimmick_view.battle_dialogue_enabled = true
+	gimmick_view.apply_player_audio_settings = not Bridge.battle_request.is_empty()
 	gimmick_view.setup(view, camera)
 	_acc = 0.0
 
@@ -509,7 +514,7 @@ func _process(delta: float) -> void:
 						Audio.se("collapse" if int(broken_def.get("hp", 0)) >= 500 else "break")
 					"burning": Audio.se("fire")
 			"sound":
-				Audio.se(String(ev["name"]))
+				Audio.se_classic(String(ev["name"]))
 			"cutin":
 				# カットイン（#1923）：使った人と反対の側に一枚絵を出す。
 				var unit := int(ev.get("unit", -1))
@@ -949,20 +954,31 @@ func _open_profile_of_hovered() -> void:
 
 
 # 情報パネルの「今」の数（#2064）。HP・MP は [今, 最大]。ほかの能力は、作品の元の数（profile.stats）に
-#   「戦闘中の型の数 ÷ 元の兵種の数」を掛ける（技で上下した分。Ex の単位に直した欄も比で戻せる）。
+#   対する倍率で戻すのは旧データだけ。原作単位を持つ兵種は現在の戦闘値から直接戻す。
 const PROFILE_LIVE_KEYS := {"attack": "atk", "defense": "def", "magic": "magic", "magdef": "magdef",
 	"speed": "action_speed", "dext": "dext", "hprec": "hprec", "mprec": "mprec", "move": "speed"}
 
 
 static func profile_live_stats(battle: Object, units: Dictionary, i: int) -> Dictionary:
 	var out := {"hp": [battle.hp[i], battle.max_hp[i]]}
-	if battle.native.has_method(&"get_vt_mp"):
-		var mp: PackedFloat32Array = battle.native.get_vt_mp()
-		if mp.size() >= (i + 1) * 2 and mp[i * 2 + 1] > 0.0:
-			out["mp"] = [mp[i * 2], mp[i * 2 + 1]]
+	var mp := BattleUnitInfo.visible_mp(battle, i)
+	if not mp.is_empty():
+		out["mp"] = mp
 	var now: Dictionary = battle.types[battle.utype[i]]
 	var base: Variant = units.get(battle.type_ids[battle.utype[i]]) if battle.utype[i] < battle.type_ids.size() else null
 	var raw: Variant = (now.get("profile", {}) as Dictionary).get("stats") if now.get("profile") is Dictionary else null
+	# 部隊共有用の型は元の兵種表に無い。元値0に隊長の固定値を足した場合も、
+	# 比では表せない。戦闘中の一時強化を含む値を使い、歩行だけマス/秒から戻す。
+	if raw is Dictionary and now.has("classic_move_scale") and battle.native.has_method("get_unit_stats"):
+		var names: Array = DataLoader.UnitStats.STAT_NAMES
+		var values: PackedFloat32Array = battle.native.get_unit_stats()
+		var offset := i * names.size()
+		if offset + names.size() <= values.size():
+			for key: String in PROFILE_LIVE_KEYS:
+				var scale := float(now.classic_move_scale) if key == "move" else 1.0
+				if scale > 0.0 and raw.has(key):
+					out[key] = values[offset + names.find(key)] / scale
+			return out
 	if not base is Dictionary or not raw is Dictionary:
 		return out
 	for key: String in PROFILE_LIVE_KEYS:

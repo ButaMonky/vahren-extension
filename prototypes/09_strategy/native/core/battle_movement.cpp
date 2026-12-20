@@ -17,7 +17,12 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	int c = cidx(u.pos);
 	// 加算が無いときは兵種の値をそのまま使う（従来と同じ計算にする）。
 	float spd = unit_stat(u, t, STAT_MOVE) * mult * u.m_speed;   // 能力は CombatModel::stat（#2037）
-	if (u.classic_slow_time > 0) spd *= std::max(0.0f, u.classic_slow_per);   // 技中移動力（#1877、原作 0x579053）
+	if (u.classic_slow_time > 0) {
+		// Classic movement-start is blocked while this skill's walk multiplier stops walking.
+		// A walk order cannot turn the unit without starting a step; attack facing is separate.
+		if (rules.vt.enabled && u.classic_slow_per <= 0.0f) return;
+		spd *= std::max(0.0f, u.classic_slow_per);
+	}
 	spd = combat().walk_speed(*this, spd);   // 能力の計算の型ごとの換算（原作式は move_scale を掛ける）
 	if (!hazards.empty()) {   // 流されている間は自分で歩けない・歩きが弱まる（#818）
 		const float swept = swept_walk_scale(u);
@@ -37,7 +42,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	}
 	float step_len = std::min(dist, spd * dt);
 	Vec2 dir = to / dist;
-	u.facing = dir;
+	u.set_facing(dir);
 	Vec2 np = u.pos + dir * step_len;
 	if (!in_map(np)) {
 		return;
@@ -128,6 +133,29 @@ void Battle::push_pair(Unit &a, Unit &b) {
 	const float pa = press_radius_of(a), pb = press_radius_of(b);
 	float min_d = pa + pb;
 	float ls = d.length_sq();
+	// 原作の歩行開始は移動力0なら戻る（0x57C67C）。Exの重なり解消でも
+	// 歩けない側を運ばず、移動側だけを離す。技や地形による外力は別経路。
+	// 能力を調べるのは接触しうる組だけ。旧方式では従来の重みを使う。
+	if (rules.vt.enabled && ls < std::max({min_d * min_d, 0.25f * 0.25f, a.radius * a.radius, b.radius * b.radius})) {
+		const bool still_a = unit_stat(a, types[a.type], STAT_MOVE) == 0.0f;
+		const bool still_b = unit_stat(b, types[b.type], STAT_MOVE) == 0.0f;
+		if (still_a && still_b) return;
+		if (still_a || still_b) {
+			const Unit &obstacle = still_a ? a : b;
+			Unit &walker = still_a ? b : a;
+			// 通常戦闘の占有照会（0x4E5264〜0x4E52AA）。候補が移動・素早さ0で
+			// 技ゲージ未達なら候補半径0。同軍では歩く側の半径も8pxに差し替える。
+			if (unit_stat(obstacle, types[obstacle.type], STAT_SPEED) == 0.0f &&
+					!vt_border_reached(obstacle.vt_skill_gauge)) {
+				min_d = a.team == b.team ? 8.0f / 32.0f : walker.radius;
+			}
+			if (ls >= min_d * min_d) return;
+			const float len = std::sqrt(ls);
+			const Vec2 away = len > 0.0001f ? (walker.pos - obstacle.pos) / len : Vec2(1, 0);
+			try_move(walker, walker.pos + away * ((min_d - len) * 0.5f));
+			return;
+		}
+	}
 	if (ls >= min_d * min_d) {
 		return;
 	}

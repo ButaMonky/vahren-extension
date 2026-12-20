@@ -19,6 +19,13 @@ struct CombatModelVt final : CombatModel {
 			u.vt_action_gauge = b.rng.range(b.rules.vt.action_reset_min, b.rules.vt.action_reset_max);
 			u.vt_skill_gauge = b.rng.range(0.0f, b.rules.vt.action_border);
 		}
+		// 通常戦闘の生成処理 0x5708B6 / 0x571821 は両方を閾値から始める。
+		// 明示した素早さ0は、最初の機会を消費すると通常の加算では再発動しない。
+		// 歩行の move、速度省略時の cooldown 換算、他の兵の乱数列には触れない。
+		if (!u.fixed && t.vt.action_speed == 0.0f) {
+			u.vt_action_gauge = b.rules.vt.action_border;
+			u.vt_skill_gauge = b.rules.vt.action_border;
+		}
 		// 戦闘開始時（召喚も）の魔力は最大（§4）。乱数は引かない。
 		u.vt_mp = std::max(0.0f, t.vt.mp);
 		// 状態異常の値は満タンから（§5、段階④）。乱数は引かない。
@@ -51,6 +58,12 @@ struct CombatModelVt final : CombatModel {
 
 	void charge_action(Battle &b, Unit &u, const UnitType &t) const override {
 		if (u.fixed) return;
+		// 0x57C1A4 は候補を決める前に技ゲージを消費。Ex では同じ刻みの後半に
+		// 支援技を探すため、素早さ0の最初の機会が過ぎた時点で未使用分を落とす。
+		if (t.vt.action_speed == 0.0f && !b.vt_border_reached(u.vt_action_gauge) &&
+				b.vt_border_reached(u.vt_skill_gauge) && b.unit_stat(u, t, STAT_SPEED) == 0.0f) {
+			u.vt_skill_gauge = 0.0f;
+		}
 		// 行動のゲージ2本に speed×(1秒のコマ数÷tick_rate) を足す。効果の cooldown_mul は足す量を割る。
 		const float add = b.unit_stat(u, t, STAT_SPEED) * b.classic_frames_per_tick() / std::max(0.01f, u.m_cooldown);
 		u.vt_action_gauge = std::min(b.rules.vt.action_border, u.vt_action_gauge + add);

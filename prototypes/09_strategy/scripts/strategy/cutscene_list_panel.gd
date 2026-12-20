@@ -34,6 +34,7 @@ var _right_origin := Vector2.INF
 var _right_scroll := 0.0
 var _right_moved := false
 var _right_object := ""
+var _right_object_shot: Dictionary = {}
 var _right_marker: Variant = null
 var _right_marker_shot: Dictionary = {}
 var _frame_first := 0
@@ -57,6 +58,7 @@ func setup(editor: Control, id: String) -> void:
 	visibility_changed.connect(_cancel_scene)
 	visibility_changed.connect(func():
 		_right_origin = Vector2.INF
+		_right_object_shot = {}
 		if panel_id == "markers":
 			_clear_right_marker())
 	resized.connect(_resize_bar)
@@ -256,9 +258,16 @@ func _draw() -> void:
 	var add_at := Vector2(size.x - 58, 12)
 	draw_rect(Rect2(add_at - Vector2(5, 1), Vector2(10, 2)), Color.WHITE)
 	draw_rect(Rect2(add_at - Vector2(1, 5), Vector2(2, 10)), Color.WHITE)
-	draw_rect(Rect2(size.x - 41, 11, 10, 2), Color.WHITE)
+	draw_rect(Rect2(size.x - 41, 11, 10, 2), _scene_minus_ink())
 	for dy in [-4, 4]:
 		draw_line(Vector2(size.x - 18, 12 - dy), Vector2(size.x - 10, 12 + dy), Color.WHITE, 2.5, true)
+
+
+# 現在の独立面の行が見えるときだけ、既存の削除操作が使える。
+func _scene_minus_ink() -> Color:
+	if rows.has(-1) and not board._navigation.current_scene(board).is_empty():
+		return Color.WHITE
+	return Color("999999")
 
 
 func _draw_scene(font: Font, row: int, index: int, y: int) -> void:
@@ -313,7 +322,7 @@ func _draw_object(font: Font, row: int, index: int, y: int, selected: Dictionary
 	var active := selected.has(track.id)
 	var width := _width()
 	if active or row == _hover:
-		draw_rect(Rect2(1, y, width - 2, LIST_ROW - 2), Color("7070bc") if active else Color("606060"))
+		draw_rect(Rect2(1, y, width - 2, LIST_ROW - 2), Color("7070c0") if active else Color("606060"))
 	_draw_kind(track.kind, y)
 	draw_string(font, Vector2(26, y + 18), board._object_label(track), HORIZONTAL_ALIGNMENT_LEFT, width - 74, 14)
 	var x := width - 42
@@ -396,6 +405,7 @@ func _list_pointer(event: InputEvent) -> bool:
 			_right_origin = event.position
 			if panel_id == "objects":
 				_right_object = _object_at(event.position)
+				_right_object_shot = board.shot
 			elif panel_id == "markers":
 				_right_marker = _marker_at(event.position)
 				_right_marker_shot = board.shot
@@ -404,11 +414,14 @@ func _list_pointer(event: InputEvent) -> bool:
 		elif _right_origin != Vector2.INF:
 			var start := _right_origin
 			_right_origin = Vector2.INF
+			var object_shot := _right_object_shot
+			_right_object_shot = {}
 			var marker: Variant = _right_marker
 			var marker_shot := _right_marker_shot
 			_clear_right_marker()
 			if not _right_moved and start.distance_to(event.position) < 4.0:
-				if panel_id == "objects" and _object_at(start) != _right_object:
+				# 別の編集面では、同じ帯IDでも元の右押下を使わない。
+				if panel_id == "objects" and (not is_same(board.shot, object_shot) or _object_at(start) != _right_object):
 					return true
 				if panel_id == "markers":
 					var current: Variant = _marker_at(start)
@@ -422,6 +435,7 @@ func _list_pointer(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion and _right_origin != Vector2.INF:
 		if not event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 			_right_origin = Vector2.INF
+			_right_object_shot = {}
 			_clear_right_marker()
 			return false
 		var delta: Vector2 = event.position - _right_origin
@@ -566,9 +580,10 @@ func _gui_input(event: InputEvent) -> void:
 	if not event is InputEventMouseButton or not event.pressed:
 		return
 	if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		# 上下端で動かなくても、ホイール後の右解放をマークのクリックにしない。
-		if panel_id == "markers":
+		# 上下端でも右押下を取り消し、解放での誤選択と微動での送りの巻き戻しを防ぐ。
+		if panel_id in ["scenes", "markers"]:
 			_right_origin = Vector2.INF
+		if panel_id == "markers":
 			_clear_right_marker()
 		_scroll.value += -3 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 3
 		accept_event()

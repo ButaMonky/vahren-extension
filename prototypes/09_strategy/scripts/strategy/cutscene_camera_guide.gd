@@ -235,18 +235,38 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 
 
+func _corner_at(at: Vector2, output: Rect2) -> Vector2:
+	if _valid:
+		for corner: Vector2 in _corners(output):
+			if at.distance_to(corner) <= HANDLE:
+				return corner
+	return Vector2.INF
+
+
+func _get_cursor_shape(at: Vector2) -> CursorShape:
+	if not _drag.is_empty():
+		return CURSOR_DRAG
+	var output := world * frame
+	var corner := _corner_at(at, output)
+	if corner != Vector2.INF:
+		var side := (corner - output.get_center()).sign()
+		return CURSOR_FDIAGSIZE if side.x == side.y else CURSOR_BDIAGSIZE
+	elif (_valid and at.distance_to(output.get_center()) <= HANDLE) or not is_nan(_marker(at)):
+		return CURSOR_MOVE
+	return CURSOR_ARROW
+
+
 func _begin(at: Vector2) -> void:
 	finish_drag()
 	var output := world * frame
 	_press = at
-	if _valid:
-		for corner: Vector2 in _corners(output):
-			if at.distance_to(corner) <= HANDLE:
-				_drag = "zoom"
-				var reference := _mouse_world(corner)
-				_zoom_corner = (reference - frame.get_center()).sign()
-				_hold = _mouse_world(at) - reference
-				return
+	var corner := _corner_at(at, output)
+	if corner != Vector2.INF:
+		_drag = "zoom"
+		var reference := _mouse_world(corner)
+		_zoom_corner = (reference - frame.get_center()).sign()
+		_hold = _mouse_world(at) - reference
+		return
 	var chosen := _marker(at)
 	if not is_nan(chosen):
 		point_selected.emit(chosen)

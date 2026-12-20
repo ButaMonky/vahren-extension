@@ -73,6 +73,33 @@ static ClassicBook one(const ClassicPart &p) {
 }
 
 int main() {
+	// 入口の向きが斜めのときも、目標なしの出口は移動予定距離だけ離れる。
+	// 射程の違う静止子・目標を明示的に渡す子はずらさない。
+	for (int mode = 0; mode < 3; ++mode) {
+		FakeWorld w;
+		w.units.push_back({Vec2(40, 60), 1});
+		ClassicPart p = missile(0, 0);
+		p.has_str = false;
+		p.damage = -3;
+		p.time = 0;
+		p.slide_stamp = true;
+		p.slide = 100;
+		p.next_last = true;
+		p.send_target = mode == 2;
+		p.next[CLASSIC_NEXT].push_back(1);
+		ClassicBook b = one(p);
+		ClassicPart child = missile(0, mode == 1 ? 0 : 100);
+		child.has_str = false;
+		child.damage = -3;
+		child.time = 9;
+		b.parts.push_back(child);
+		ClassicRunner r;
+		r.cast(b, 0, -1, 0, Vec2(10, 20), Vec2(40, 60), 0, w);
+		run(b, w, r, 2);
+		const Vec2 expected = mode == 0 ? Vec2(70, 100) : Vec2(10, 20);
+		CHECK(r.shots.size() == 1 && r.shots[0].part == 1 &&
+				(r.shots[0].pos - expected).length_sq() < 0.001f, "留まる移動の出口だけをずらす");
+	}
 	{   // 動く弾 hard=0：最初の敵に1回当たって消える（貫かない）。
 		ClassicBook b = one(missile(10, 400));
 		FakeWorld w; w.units = {{Vec2(100, 0), 1}, {Vec2(140, 0), 1}};
@@ -148,17 +175,110 @@ int main() {
 		ClassicRunner rf; rf.cast(bf, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, wf);
 		run(bf, wf, rf, 2);
 		CHECK(rf.shots.size() == 2 && rf.shots[1].part == 1 && std::fabs(rf.shots[1].pos.x) < 0.01f, "next_first は最初のコマ");
-		ClassicPart iv = missile(1, 0); iv.time = 30; iv.next_interval = 10; iv.next[CLASSIC_NEXT] = {1}; iv.damage = -2;
-		ClassicBook bi; bi.parts = {iv, c}; bi.skills = {{0}};
-		FakeWorld wi;
-		ClassicRunner ri; ri.cast(bi, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, wi);
-		int children = 0;
-		wi.parts_base = bi.parts.data();
-		for (int i = 0; i < 31; i++) {
-			ri.step_frame(bi, wi);
-			for (auto &s : ri.shots) if (s.part == 1 && s.frame == 0 && s.wait == 0) children++;
-		}
-		CHECK(children == 3, "next_interval 10 で time 30 なら f=0,10,20 の3回");
+		// #2293 原作0.67の追試。活動更新を1から数え、周期と解除が重なると解除を優先。
+		auto periods = [](float speed, float range) {
+			ClassicPart iv = missile(speed, range);
+			iv.time = 30; iv.next_interval = 10; iv.next[CLASSIC_NEXT] = {1}; iv.damage = -2;
+			ClassicPart kid = missile(0, 0); kid.time = 1; kid.damage = -2;
+			ClassicBook bi; bi.parts = {iv, kid}; bi.skills = {{0}};
+			FakeWorld wi;
+			ClassicRunner ri; ri.cast(bi, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, wi);
+			std::vector<int> ticks;
+			for (int i = 1; i <= 61; i++) {
+				ri.step_frame(bi, wi);
+				for (const auto &s : ri.shots) if (s.part == 1 && s.frame == 0) ticks.push_back(i);
+			}
+			return ticks;
+		};
+		CHECK(periods(1, 0) == std::vector<int>({10, 20}), "直進・射程0は30回目の周期より先に消える");
+		CHECK(periods(0, 0) == std::vector<int>({10, 20, 30}), "静止は30回目の周期が残る");
+		CHECK(periods(1, 5) == std::vector<int>({10, 20, 30}), "射程5の直進は35回目に消える");
+		CHECK(periods(1, 30) == std::vector<int>({10, 20, 30, 40, 50}), "直進の寿命は射程端から数える");
+	}
+	{   // PR130 の静止・移動・接触。子の時刻だけでなく、元の弾が消える更新も比較。
+		auto trace = [](float speed, int hard, bool overlap, bool first, int interval) {
+			ClassicPart p = missile(speed, 5);
+			p.time = 4; p.next_last = true; p.next_first = first; p.next_interval = interval;
+			p.hard = hard; p.next[CLASSIC_NEXT] = {1};
+			ClassicPart kid = missile(0, 0); kid.time = 1; kid.damage = -2;
+			ClassicBook b; b.parts = {p, kid}; b.skills = {{0}};
+			FakeWorld w;
+			if (overlap) w.units = {{Vec2(0, 0), 1}};
+			w.parts_base = b.parts.data();
+			ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+			std::vector<int> events;
+			for (int i = 1; i <= 10; i++) {
+				r.step_frame(b, w);
+				bool parent = false;
+				for (const auto &s : r.shots) {
+					if (s.part == 0) parent = true;
+					if (s.part == 1 && s.frame == 0) events.push_back(i);
+				}
+				if (!parent) { events.push_back(-i); break; }
+			}
+			return events;
+		};
+		CHECK(trace(0, 0, false, true, 2) == std::vector<int>({1, 2, 4, 6, -6}), "静止の初回・周期・終了");
+		CHECK(trace(2, 0, false, true, 2) == std::vector<int>({1, 2, 4, 4, 6, -7}), "射程端と周期を同じ更新で出す");
+		CHECK(trace(0, 0, true, false, 0) == std::vector<int>({1, -6}), "接触時に出し、期限に再発火しない");
+		CHECK(trace(0, 2, true, false, 0) == std::vector<int>({1, 3, 5, 6, -6}), "再接触と期限が両立");
+		CHECK(trace(0, 0, true, false, 2) == std::vector<int>({2, 4, -6}), "接触後も周期は残る");
+	}
+	{   // #2231 通常弾の選択。生成した子の番号だけを比較し、乱数列には依存しない。
+		ClassicPart p = missile(0, 0);
+		p.time = 10; p.damage = -2; p.next_first = true;
+		p.next[CLASSIC_NEXT2] = {1, 1, 2};
+		auto children = [](ClassicPart parent, int cursor = 0, int *after = nullptr) {
+			ClassicPart kid = missile(0, 0); kid.time = 5; kid.damage = -2;
+			ClassicPart blank; blank.vt_blank = true;
+			ClassicBook b; b.parts = {parent, kid, kid, blank}; b.skills = {{0}};
+			FakeWorld w; ClassicRunner r;
+			r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+			r.shots[0].order_cursor = cursor;
+			run(b, w, r, 1);
+			if (after) *after = r.shots[0].order_cursor;
+			std::vector<int> ids;
+			for (const auto &s : r.shots) if (s.part != 0) ids.push_back(s.part);
+			return ids;
+		};
+		using Ids = std::vector<int>;
+		CHECK(children(p) == Ids({1,1,2}), "従来の作品では全件");
+		p.vt_chain = true;
+		const auto choice = children(p);
+		CHECK(choice == Ids({1}) || choice == Ids({2}), "重複のある抽選も1件だけ");
+		p.next_order = true; int after = 0;
+		CHECK(children(p, 2, &after) == Ids({2}) && after == 3, "順次の末尾");
+		CHECK(children(p, 5, &after) == Ids({1}) && after == 1, "範囲外は先頭に戻す");
+		p.next[CLASSIC_NEXT2] = {1,3,2};
+		CHECK(children(p, 1, &after).empty() && after == 2, "空き枠も位置を進める");
+		p.next[CLASSIC_NEXT] = {2};
+		CHECK(children(p, 0, &after) == Ids({2}) && after == 0, "nextはnext2より優先");
+		p.next[CLASSIC_NEXT3] = {1,2};
+		CHECK(children(p, 1, &after) == Ids({1,2}) && after == 1, "next3は順次指定でも全件を優先");
+		p.next[CLASSIC_NEXT3] = {1,3,2};
+		CHECK(children(p) == Ids({1}), "next3の空き枠で残りを打ち切る");
+		p.next[CLASSIC_NEXT4] = {2};
+		CHECK(children(p) == Ids({2,2,2}), "未接触のnext4はnext3の件数だけ再選択");
+		p.next[CLASSIC_NEXT4] = {3};
+		CHECK(children(p).empty(), "未接触のnext4が空き枠なら発生しない");
+	}
+	{   // 接触経路と期限経路を別の子で見分ける。範囲内の2体は移動前の位置でのみ重なる。
+		ClassicPart p = missile(40, 40);
+		p.time = 4; p.next_last = true; p.bom = true;
+		p.next[CLASSIC_NEXT3] = {1}; p.next[CLASSIC_NEXT4] = {2};
+		ClassicPart kid = missile(0, 0); kid.time = 5; kid.damage = -2;
+		ClassicBook b; b.parts = {p, kid, kid}; b.skills = {{0}};
+		FakeWorld w; w.units = {{Vec2(0, 0), 1}, {Vec2(2, 0), 1}};
+		ClassicRunner r; r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		run(b, w, r, 1);
+		CHECK(r.shots.size() == 3 && r.shots[1].part == 1 && r.shots[2].part == 1, "移動前の2体の接触ではnext3だけ");
+		run(b, w, r, 4);
+		CHECK(r.shots.size() == 2 && r.shots[0].part == 1 && r.shots[1].part == 1, "接触停止後にnext4を出さない");
+		FakeWorld empty;
+		ClassicRunner miss; miss.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, empty);
+		run(b, empty, miss, 2);
+		CHECK(miss.shots.size() == 2 && miss.shots[1].part == 2 && miss.shots[1].pos.x == 40 &&
+				miss.shots[0].pos.x == 80, "未接触では射程端のnext4だけ、親はその後も移動");
 	}
 	{   // onehit：hard があっても1回で終わる。
 		ClassicPart p = missile(2, 400); p.hard = 2; p.onehit = true;
@@ -413,6 +533,22 @@ int main() {
 		run(b, w, r, 12);
 		CHECK(r.shots.size() == 1 && r.shots[0].part == 0, "hard2：強い方は消えずに残る");
 	}
+	{   // §41.4・54.1：辺だけは除外。強い盾でも1回の探索で止める候補は1個。
+		ClassicBook b;
+		b.parts = {shield, bolt};
+		b.parts[0].hard2 = 2;
+		b.parts[1].speed = 0;
+		b.parts[1].w = 8;
+		b.skills = {{0}, {1}};
+		FakeWorld w;
+		ClassicRunner r;
+		r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(1, 0), -1, w);
+		for (int x : {20, 18, 17}) r.cast(b, 1, -1, 1, Vec2(x, 0), Vec2(x + 1, 0), -1, w);
+		run(b, w, r, 1);
+		CHECK(r.shots.size() == 3, "相殺：重なった2発のうち最初の1発だけを消す");
+		run(b, w, r, 1);
+		CHECK(r.shots.size() == 2 && r.shots[1].pos.x == 20, "相殺：次のコマも辺で触れるだけの弾は残る");
+	}
 	{   // 相殺できない組（属性が違う、相手が offset 無し、同じ陣営）は消えない。
 		ClassicBook b;
 		b.parts = {shield, bolt, bolt, bolt};
@@ -659,7 +795,28 @@ int main() {
 		CHECK(ring, "#1902 random_space：狙う点が半径 50〜100 の輪の中にずれる");
 		CHECK(waits && lo < hi, "#1902 wait_time2：待ちは 2〜10 の乱数");
 	}
-	{   // #1905 目標を渡す：send_target・joint_skill・次の homing があれば、次の部品は目標を持ちその方へ向く。無ければ目標なしで今の向き。
+	{   // §57.2。近い目標でも damage=-3 の静止中継を射程まで延ばす。落下の連射も各方向へ。
+		for (bool drop : {false, true}) {
+			ClassicPart p = missile(0, 200);
+			p.damage = -3; p.next_last = true; p.time = 0;
+			if (drop) {
+				p.movetype = CLASSIC_MOVE_DROP; p.speed = 6; p.height = 400;
+				p.rush = 4; p.rush_degree = 90;
+				p.next[CLASSIC_NEXT] = {1};
+			} else {
+				p.vt_chain = true; p.next[CLASSIC_NEXT3] = {1};
+			}
+			ClassicBook b; b.parts = {p, missile(0, 0)}; b.skills = {{0}};
+			FakeWorld w;
+			ClassicRunner r;
+			r.cast(b, 0, -1, 0, Vec2(0, 0), Vec2(64, 0), -1, w);
+			bool ok = r.shots.size() == (drop ? 4u : 1u);
+			for (const auto &s : r.shots) ok &= std::fabs(s.pos.length() - 200) < 0.01f;
+			if (drop && ok) ok = (r.shots[0].pos - r.shots[2].pos).length() > 399.9f;
+			CHECK(ok, "静止中継・落下の各弾は近い照準でも射程端へ");
+		}
+	}
+	{   // #1905 目標を渡す：§27.6。send_target は再照準、joint_skill と次の homing は親角も渡す。無ければ目標なしで今の向き。
 		const auto child_of = [](bool send, bool joint, float homing) {
 			ClassicPart a = missile(10, 0); a.time = 5; a.next_first = true; a.send_target = send; a.joint_skill = joint;
 			a.start_degree_type = 1;
@@ -678,9 +835,9 @@ int main() {
 		const ClassicShot send = child_of(true, false, 0);
 		CHECK(send.target == 0 && send.dir.y < -0.9f, "#1905 send_target：目標を持ち、目標（上）の方へ");
 		const ClassicShot joint = child_of(false, true, 0);
-		CHECK(joint.target == 0 && joint.dir.y < -0.9f, "#1905 joint_skill：目標を持ち、目標の方へ");
+		CHECK(joint.target == 0 && joint.dir.x > 0.99f, "#1905 joint_skill：上の目標を持つが親の角度（右）を保つ");
 		const ClassicShot homing = child_of(false, false, 5);
-		CHECK(homing.target == 0, "#1905 次の部品に homing があれば目標を渡す");
+		CHECK(homing.target == 0 && homing.dir.x > 0.99f, "#1905 homing は目標と親角を受け取る");
 	}
 	{   // #1956 send_image_degree：次の部品を、rotate で回った絵の角度の向きへ出す。無ければ進む向き。
 		const auto child_of = [](bool image) {

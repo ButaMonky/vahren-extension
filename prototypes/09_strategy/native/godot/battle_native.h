@@ -85,12 +85,15 @@ public:
 	bool set_unit_type_classic_charge(int type, int profile, PackedInt32Array consti);
 	bool set_unit_type_classic_gun_delay(int type, int key, int delay);
 	PackedFloat32Array get_classic_shots() const;
+	Dictionary get_classic_hitbox_axes() const;
+	Dictionary get_classic_visual_frames(const PackedInt32Array &parts) const;
 	PackedFloat32Array get_classic_shot_looks() const;
 	PackedInt32Array get_classic_shot_ids() const;
+	PackedInt32Array get_classic_shot_activity() const;
 	PackedFloat32Array get_classic_shot_rays() const;
 	PackedFloat32Array get_classic_summon_levels() const;
 	int add_classic_lua_graph(const String &key, const Array &parts, const Array &links);
-	int fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok = false);
+	int fire_classic_part(int part, int owner, int target, int at_unit, bool dead_ok = false, bool death_skill = false);
 	int get_classic_part_count() const;
 	bool set_unit_type_range_end_field_effect(int type, int def);
 	PackedByteArray get_ground_field_range_ends() const;
@@ -143,6 +146,7 @@ public:
 			const PackedInt32Array &troops, int form, bool hold);
 	int add_squad(int team, int leader_type, Vector2 pos, Vector2 facing);
 	bool transform_unit(int unit, int type);
+	bool switch_skill_profile(int unit, int type);
 	// 個別の能力の加算（レベルの成長）を置き換える。成功したら true
 	bool set_unit_growth(int unit, double hp, double atk, double def, double speed);
 	int add_fixed_structure(int team, int type, Vector2 pos, bool auto_target);

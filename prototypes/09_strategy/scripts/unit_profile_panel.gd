@@ -1,4 +1,4 @@
-# ユニットの情報パネル（見るだけ）。中身は unit_profile.gd の model() が作り、ここは窓に並べるだけ。
+# ユニットの情報パネル。編成済みの行だけ数値編集を許し、候補一覧と戦闘中は閲覧専用。
 #   編成画面（test_battle_picker.gd）と戦闘画面（main.gd、一時停止中にユニットをクリック）の両方で使う。
 #   show_unit(兵種の定義, 属性の一覧, rules, 戦闘中の今の値) で開く。閉じるボタンか hide() で閉じる。
 #   並び（原作の詳細パネルにならう、#2064）：
@@ -8,6 +8,7 @@
 #     右下：顔（作者の希望、#2116）
 extends PanelContainer
 
+const SkillDetail := preload("res://scripts/unit_skill_detail.gd")
 const UnitProfile := preload("res://scripts/unit_profile.gd")
 const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 
@@ -61,19 +62,27 @@ func show_unit(def: Dictionary, attributes: Dictionary, rules: Dictionary, live 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	_body.add_child(row)
-	row.add_child(_stats_box(m))
+	row.add_child(_stats_box(m, live.get("edit_number", Callable()), live.get("edited", {})))
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(right)
-	right.add_child(_skill_icons(m.skills))
+	var detail := SkillDetail.new(_font)
+	# 固有の技と同じ入力処理に通し、隊長・部下から受け取った技もクリックで開く。
+	# skill_list が作った表示専用配列だけに足し、編成を変えたら毎回作り直す。
+	var given: Variant = live.get("given")
+	if given is Array:
+		for pair: Variant in given:
+			if pair is Array and pair.size() >= 3 and pair[2] is Array:
+				m.skills.append_array(pair[2])
+	right.add_child(_skill_icons(m.skills, detail))
+	right.add_child(detail)
 	for pair: Array in [["リーダースキル：", m.leader_skills], ["アシストスキル：", m.assist_skills]]:
 		if not (pair[1] as Array).is_empty():
 			right.add_child(_label(String(pair[0]) + "、".join(PackedStringArray(pair[1])), 13, LABEL_COLOR, true))
 	# 部隊の中で付いた技（原作式のリーダー・アシストスキル、#2126）。live の "given"：[[見出し, [技の名前…]]…]。
-	var given: Variant = live.get("given")
 	if given is Array:
 		for pair: Variant in given:
-			if pair is Array and pair.size() == 2 and pair[1] is Array and not (pair[1] as Array).is_empty():
+			if pair is Array and pair.size() >= 2 and pair[1] is Array and not (pair[1] as Array).is_empty():
 				right.add_child(_label(String(pair[0]) + "、".join(PackedStringArray(pair[1])), 13, GIVEN_COLOR, true))
 	var resist := VBoxContainer.new()
 	resist.add_theme_constant_override("separation", 0)
@@ -128,8 +137,8 @@ func _header(m: Dictionary, chip: Texture2D = null) -> Control:
 	return top
 
 
-# 能力の表：名前（右寄せ）と数（今/元）。
-func _stats_box(m: Dictionary) -> Control:
+# 能力の表。編集先が指定されたときだけ、数値を押して変更できるようにする。
+func _stats_box(m: Dictionary, edit := Callable(), edited := {}) -> Control:
 	var box := PanelContainer.new()
 	var style := StyleBoxFlat.new()
 	style.bg_color = BOX_COLOR
@@ -142,44 +151,91 @@ func _stats_box(m: Dictionary) -> Control:
 	grid.add_theme_constant_override("h_separation", 16)
 	grid.add_theme_constant_override("v_separation", 0)
 	box.add_child(grid)
+	if edit.is_valid():
+		grid.add_child(_label("レベル", 15, LABEL_COLOR))
+		grid.add_child(_edit_button("level", "Lv", int(edited.get("current_level", 1)), edited.has("level"), edit))
 	if not String(m.movetype).is_empty():
 		grid.add_child(_label("移動型", 15, LABEL_COLOR))
 		grid.add_child(_label(String(m.movetype), 15, Color.WHITE, false, HORIZONTAL_ALIGNMENT_RIGHT))
 	for row: Dictionary in m.stats:
 		var changed: bool = row.now != row.base
 		grid.add_child(_label(String(row.label), 15, LABEL_COLOR))
+		if edit.is_valid():
+			var key := _stat_key(row.label)
+			if not key.is_empty():
+				grid.add_child(_edit_button(key, row.label, int(row.now), edited.get("stats", {}).has(key), edit))
+				continue
 		grid.add_child(_label("%s/%s" % [row.now, row.base], 15, CHANGED_COLOR if changed else Color.WHITE, false, HORIZONTAL_ALIGNMENT_RIGHT))
+	if edit.is_valid():
+		grid.add_child(_label("この行", 13, LABEL_COLOR))
+		var reset := Button.new()
+		reset.text = "初期化"
+		reset.tooltip_text = "この行のレベルと能力値をすべて元に戻す"
+		reset.disabled = not edited.has("level") and edited.get("stats", {}).is_empty()
+		reset.pressed.connect(edit.bind("", "", 0))
+		grid.add_child(reset)
 	return box
 
 
-# 技のアイコンを並べる。アイコンの無い技は名前の札。マウスを重ねると技の名前。
-func _skill_icons(skills: Array) -> Control:
+# 詳細パネルの項目名から、試験用の上書きで使う能力名を得る。
+func _stat_key(label: String) -> String:
+	for entry: Array in UnitProfile.STAT_ROWS:
+		if entry[1] == label:
+			return entry[0][0]
+	return ""
+
+
+# 編集した項目だけを黄色にする。数値の保存先は編成画面が決める。
+func _edit_button(key: String, label: String, value: int, changed: bool, edit: Callable) -> Button:
+	var button := Button.new()
+	button.name = "Edit_" + key
+	button.text = str(value)
+	button.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	button.custom_minimum_size.x = 86
+	button.tooltip_text = label + " を変更"
+	if changed:
+		button.add_theme_color_override("font_color", CHANGED_COLOR)
+	button.pressed.connect(edit.bind(key, label, value))
+	return button
+
+
+# 技のアイコンを並べる。アイコンの無い技は名前の札。マウスを重ねると技の名前、クリックでその技の詳細。
+func _skill_icons(skills: Array, detail: SkillDetail = null) -> Control:
 	var grid := GridContainer.new()
 	grid.columns = ICON_COLUMNS
 	for skill: Dictionary in skills:
-		var layers: Array[Texture2D] = []
-		for path: Variant in skill.icon:
-			var tex := _texture(String(path))
-			if tex != null:
-				layers.append(tex)
-		var cell: Control
-		if layers.is_empty():
+		var cell := Control.new()
+		cell.custom_minimum_size = ICON_SIZE
+		for layer: Variant in skill.icon:
+			var path: Variant = layer.get("path") if layer is Dictionary else layer
+			if not path is String:
+				continue
+			var alpha: Variant = layer.get("alpha", 0) if layer is Dictionary else 0
+			var flag: Variant = layer.get("original_black_key", false) if layer is Dictionary else false
+			var keyed: bool = flag is bool and flag and (alpha is int or alpha is float) and is_finite(alpha) and float(alpha) == 0.0
+			var tex := _icon_layer_texture(path, keyed)
+			if tex == null:
+				continue
+			var r := TextureRect.new()
+			r.texture = tex
+			# 同じ画像を別の濃さで使えるよう、キャッシュされた画像には触れない。
+			if (alpha is int or alpha is float) and is_finite(alpha) and int(alpha) != 0:
+				r.self_modulate.a = float(int(alpha) & 255) / 255.0
+			r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			r.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			cell.add_child(r)
+		if cell.get_child_count() == 0:
+			cell.free()
 			var tag := _label(String(skill.name).left(3), 11, Color.WHITE)
 			tag.custom_minimum_size = ICON_SIZE
 			tag.clip_text = true
 			cell = tag
-		else:
-			cell = Control.new()
-			cell.custom_minimum_size = ICON_SIZE
-			for tex in layers:
-				var r := TextureRect.new()
-				r.texture = tex
-				r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-				r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-				r.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-				r.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				cell.add_child(r)
-		cell.tooltip_text = String(skill.name)
+		cell.tooltip_text = String(skill.get("tooltip", skill.name))
+		if detail != null:
+			cell.tooltip_text = String(skill.name) + "\nクリックで詳細"
+			detail.bind_cell(cell, skill)
 		cell.mouse_filter = Control.MOUSE_FILTER_STOP
 		grid.add_child(cell)
 	return grid
@@ -199,6 +255,30 @@ func _label(text: String, font_size: int, color: Color, wrap := false, align := 
 	if _font != null:
 		label.add_theme_font_override("font", _font)
 	return label
+
+
+# 原作の整数0だけ、指定された層の黒を抜く。キャッシュの元絵は書き換えない。
+static func _icon_layer_texture(path: String, keyed: bool) -> Texture2D:
+	if not keyed:
+		return _texture(path)
+	if not path.begins_with("res://"):
+		return _texture(path, [0, 0, 0])
+	var cache_key := path + "\n原作技能アイコン黒抜き"
+	if _textures.has(cache_key):
+		return _textures[cache_key]
+	var source := _texture(path)
+	if source == null:
+		return null
+	var image := source.get_image()
+	if image == null or image.is_empty():
+		return source
+	image = image.duplicate() as Image
+	if image.is_compressed() and image.decompress() != OK:
+		return source
+	_cut_colorkey(image, [0, 0, 0])
+	var tex := ImageTexture.create_from_image(image)
+	_textures[cache_key] = tex
+	return tex
 
 
 # 絵のパス（res:// か、作者の PC の中の絶対パス）から絵を読む。読めなければ null。

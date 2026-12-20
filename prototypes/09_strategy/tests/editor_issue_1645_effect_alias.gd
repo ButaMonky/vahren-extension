@@ -60,7 +60,7 @@ func _run() -> void:
 	Order.prefix = old_prefix
 	if DirAccess.dir_exists_absolute(folder):
 		_check(DirAccess.remove_absolute(ProjectSettings.globalize_path(folder)) == OK, "試験用フォルダの削除")
-	print("効果エイリアス 成功 ", passed, " 失敗 ", failed)
+	print("効果エイリアス 成功 %d 件、失敗 %d 件" % [passed, failed])
 	quit(int(failed > 0))
 
 
