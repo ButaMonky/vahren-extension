@@ -2,6 +2,8 @@
 # 地図ファイルでは areas に {名前: [[x0,y0],[x1,y1]]} で入る。この道具では「名前の一覧」を物として扱う
 extends "res://scripts/editor/tool_region.gd"
 
+const PERSON_AREA_ORDERS := ["person_march", "person_arrival", "person_skill_area"]
+
 var _pending := Rect2i()
 
 
@@ -71,3 +73,10 @@ func set_item_name(it, n: String) -> void:
 		var trigger = record.data.get("trigger")
 		if trigger is Dictionary and trigger.get("area") == old:
 			trigger.area = n
+		var tracks: Variant = record.data.get("tracks")
+		if not tracks is Array:
+			continue
+		for track: Variant in tracks:
+			if (track is Dictionary and track.get("type") in PERSON_AREA_ORDERS
+					and track.get("area") is String and track.area == old):
+				track.area = n
