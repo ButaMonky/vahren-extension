@@ -194,6 +194,8 @@ int BattleNative::add_classic_part(const Dictionary &d) {
 	// This importer-only placement marker belongs to the registered parts rebuilt at battle resume.
 	const Variant anchor = d.get("vt_child_foot_anchor", false);
 	p.vt_child_foot_anchor = anchor.get_type() == Variant::BOOL && bool(anchor);
+	const Variant marker = d.get("vt_direct_owner_foot_anchor", false);
+	p.vt_direct_owner_foot_anchor = marker.get_type() == Variant::BOOL && bool(marker);
 	return battle.add_classic_part(std::move(p));
 }
 

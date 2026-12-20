@@ -669,7 +669,7 @@ void ClassicRunner::strike(const ClassicBook &book, ClassicShot &shot, const Cla
 }
 
 // 1コマ動かす（§2.3）。swing で回りきったら true。f はこのコマの前の経過。
-bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world) {
+bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world, bool owner_foot) {
 	const float speed = shot.speed;
 	// 撃ち手にくっつく（#1915、原作 0x54C57C〜0x54C712）：速さ 0 で homing が 0 でない弾は、毎コマ撃ち手の中心へ置く。
 	// fix（1800 以上）は出たときのずれを保ち、hold（3600 以上）はずれの長さだけ撃ち手の向き（8方向）へ出して絵もその向き。
@@ -685,6 +685,9 @@ bool ClassicRunner::move(const ClassicPart &part, ClassicShot &shot, int f, Clas
 			at = at + shot.stick;
 		}
 		if (part.center_end) at = at + shot.dir * (std::fabs(shot.h) * 0.5f);
+		// Original 0x54C5D3: this stationary homing part uses the owner's foot
+		// on update, even when the pre-update launch point was separate.
+		if (owner_foot) at.y -= std::fabs(shot.h) * 0.5f;
 		shot.pos = at;
 		return false;
 	}
@@ -1104,7 +1107,16 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 			step_chain(book, shot, world);
 			continue;
 		}
-		const bool swept = follow_lead(part, shot) ? false : move(part, shot, f, world);
+		const bool owner_foot = part.vt_direct_owner_foot_anchor && shot.target >= 0 &&
+				shot.skill >= 0 && shot.skill < (int)book.skills.size() && book.skills[shot.skill].entry == shot.part &&
+				!shot.death_line && part.func == CLASSIC_MISSILE && part.movetype == CLASSIC_MOVE_STRAIGHT &&
+				part.speed == 0 && part.height == 0 && part.homing > 0 && part.homing < 1800 && part.homing2 == 0 &&
+				part.range > 0 && part.w > 0 && part.h > 0 && part.forward && part.bom && part.has_str &&
+				part.damage >= 0 && part.special > 0 && !part.d360 && part.rotate == 0 &&
+				!part.origin && !part.center_end && !part.joint_skill && !part.wave_mode &&
+				!part.follow && !part.offset_mode && part.random_space == 0 && part.rush <= 1 &&
+				std::all_of(part.next.begin(), part.next.end(), [](const auto &links) { return links.empty(); });
+		const bool swept = follow_lead(part, shot) ? false : move(part, shot, f, world, owner_foot);
 		shot.frame++;
 		shot.image_angle += part.rotate;   // 絵を回す（原作 0x54BAB8、#1956）
 		// 地図の外へ遠く出た弾は消す（#1800）。地図の外で次の部品を出しても意味が無いので next_last は出さない。
