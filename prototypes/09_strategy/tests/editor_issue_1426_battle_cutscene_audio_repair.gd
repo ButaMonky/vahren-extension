@@ -101,15 +101,22 @@ func _verify_audio_package(doc, out: String, good: String, replacement: String) 
 			expected.append(base.id)
 	if not _check("workshop_city" in expected, "出撃先も試験用配布先の破損対象WAVを参照している"):
 		return
-	_write(broken, "damaged after packaging")
+	# RIFFとfmtは正常なまま、PCM本体だけを途中で切る。
+	var original_bytes := FileAccess.get_file_as_bytes(broken)
+	var damaged_bytes := original_bytes.slice(0, 12044)
+	var damage := FileAccess.open(broken, FileAccess.WRITE)
+	if not _check(original_bytes.size() == 24044 and damage != null, "正常なWAVのPCM本体を切断できる"):
+		return
+	damage.store_buffer(damaged_bytes)
+	damage.close()
 	var damaged := Document.new()
 	_check(damaged.open(manifest) != OK and "読めません" in damaged.problem,
 		"配布後に壊された音源を厳格読込で拒む")
-	await _repair_and_republish(manifest, moved, broken, expected, FileAccess.get_sha256(tracks[1].source))
+	await _repair_and_republish(manifest, moved, broken, expected, FileAccess.get_sha256(tracks[1].source), damaged_bytes)
 
 
 # 配布後の受け手が、作者の修復画面を使って同じ作品を再度配布する。
-func _repair_and_republish(manifest: String, old_package: String, broken: String, expected: Array[String], good_sha: String) -> void:
+func _repair_and_republish(manifest: String, old_package: String, broken: String, expected: Array[String], good_sha: String, damaged_bytes: PackedByteArray) -> void:
 	var replacement := _folder.path_join("再修復.wav")
 	if not _check(_save_audio(replacement, REPAIRED_RATE, REPAIRED_PCM) == OK, "再修復用に異なるPCMのWAVを作る"):
 		return
@@ -135,7 +142,7 @@ func _repair_and_republish(manifest: String, old_package: String, broken: String
 				if not _check(current.size() == remaining - 1, "再検査で直した拠点の行だけが消える"):
 					break
 			can_publish = _check(editor.doc.asset_issues().is_empty() and editor.doc.save(saved) == OK
-				and verified.open(saved) == OK and FileAccess.get_file_as_string(broken) == "damaged after packaging",
+				and verified.open(saved) == OK and FileAccess.get_file_as_bytes(broken) == damaged_bytes,
 				"別名保存を通常読込し、破損した元のWAVを上書きしていない")
 	editor.queue_free()
 	await process_frame

@@ -27,6 +27,7 @@ const CELL_COPY := 2
 const CELL_PASTE := 3
 const CELL_NAME := 4
 const CELL_UNNAME := 5
+const CELL_SHARED_TEXT := 6
 const MenuOrder := preload("cutscene_menu_order.gd")
 
 # コピーしたマスの色（6桁）。パレットを切り替えても残す。
@@ -302,7 +303,10 @@ func edit_cell(index: int, current: Color) -> void:
 	cell_menu.add_item("プリセット名を設定", CELL_NAME)
 	cell_menu.add_item("プリセット名を解除", CELL_UNNAME)
 	cell_menu.set_item_disabled(cell_menu.get_item_index(CELL_UNNAME), books[active].cells[index][1] == "")
-	cell_menu.id_pressed.connect(_cell_action.bind(index, current), CONNECT_DEFERRED)
+	var request := _shared_text_request(index)
+	if not request.is_empty():
+		cell_menu.add_item("本文のプリセット色を更新…", CELL_SHARED_TEXT)
+	cell_menu.id_pressed.connect(_cell_action.bind(index, current, request), CONNECT_DEFERRED)
 	add_child(cell_menu)
 	var window := get_window()
 	var point := window.get_mouse_position()
@@ -310,7 +314,10 @@ func edit_cell(index: int, current: Color) -> void:
 	cell_menu.popup()
 
 
-func _cell_action(id: int, index: int, current: Color) -> void:
+func _cell_action(id: int, index: int, current: Color, request := {}) -> void:
+	if id == CELL_SHARED_TEXT:
+		_confirm_shared_text(request)
+		return
 	var cell: Array = books[active].cells[index]
 	var note: String = cell[2] if cell.size() > 2 else ""
 	match id:
@@ -325,6 +332,78 @@ func _cell_action(id: int, index: int, current: Color) -> void:
 			_form("プリセット名を設定 - 色設定", cell[1], index, note)
 		CELL_UNNAME:
 			_save_cell(index, [cell[0], "", ""])
+
+
+# 共有本文の名前はパレットマスとは別に保存される。通常の色登録・貼り付けは更新しない。
+func _shared_text_request(index: int) -> Dictionary:
+	if names_path.is_empty() or ColorNames.path != names_path or active < 0 or active >= books.size():
+		return {}
+	var book: Dictionary = books[active]
+	if index < 0 or index >= book.cells.size():
+		return {}
+	var cell: Array = book.cells[index]
+	var label: String = cell[1]
+	var rgb: Variant = ColorNames.hex_color(cell[0])
+	if not ColorNames.valid_name(label) or ColorNames.hex_color(label) != null or not rgb is Color:
+		return {}
+	var old: Variant = ColorNames.lookup(label)
+	if not old is Color or old == rgb:
+		return {}
+	return {"book": book, "slot": index, "name": label, "rgb": rgb, "old": old,
+		"file": names_path, "revision": ColorNames.revision}
+
+
+func _same_shared_text_request(request: Dictionary) -> bool:
+	if request.is_empty() or request.file != names_path or request.revision != ColorNames.revision:
+		return false
+	var current := _shared_text_request(request.slot)
+	return not current.is_empty() and is_same(current.book, request.book) and current.name == request.name \
+		and current.rgb == request.rgb and current.old == request.old
+
+
+func _confirm_shared_text(request: Dictionary) -> void:
+	if not _same_shared_text_request(request) or has_node("StoryPaletteSharedTextConfirm"):
+		return
+	var prompt := ConfirmationDialog.new()
+	prompt.name = &"StoryPaletteSharedTextConfirm"
+	prompt.title = "本文のプリセット色を更新 - 色設定"
+	prompt.dialog_text = "「%s」の共有色を #%s から #%s に更新します。\n" % [
+		request.name, request.old.to_html(false).to_upper(), request.rgb.to_html(false).to_upper()]
+	prompt.dialog_text += "同じ色名表を使う別作品でも、既存の同じ名前のタグの表示色が変わります。\n作品本文・編集履歴は書き換えません。"
+	prompt.ok_button_text = "更新"
+	prompt.cancel_button_text = "キャンセル"
+	prompt.dialog_hide_on_ok = false
+	prompt.confirmed.connect(_store_shared_text.bind(prompt, request))
+	add_child(prompt)
+	prompt.popup_centered()
+	prompt.get_cancel_button().grab_focus()
+	prompt.visibility_changed.connect(func():
+		if not prompt.visible:
+			prompt.queue_free())
+
+
+# 同じ有効な表を見たときだけ、既存の正準ライターで書く。読めない外部変更を正規化して失わない。
+func _shared_text_table_matches(file: String) -> bool:
+	if not FileAccess.file_exists(file):
+		return false
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(file))
+	if not parsed is Dictionary or parsed.size() != 2 or parsed.get("version") != ColorNames.VERSION \
+			or not parsed.get("colors") is Dictionary:
+		return false
+	var table := ColorNames.read_file(file)
+	return parsed.colors.size() == table.size() and table == ColorNames.table()
+
+
+func _store_shared_text(prompt: ConfirmationDialog, request: Dictionary) -> void:
+	if not _same_shared_text_request(request) or not _shared_text_table_matches(request.file):
+		prompt.dialog_text += "\n対象のパレットまたは色名表が変わりました。更新せずに閉じ、選び直してください。"
+	elif ColorNames.store(request.name, request.rgb) != OK:
+		prompt.dialog_text += "\n共有の色名表を保存できませんでした。色は更新していません。"
+	else:
+		prompt.hide()
+		return
+	prompt.get_ok_button().disabled = true
+	prompt.get_cancel_button().grab_focus()
 
 
 func _save_cell(index: int, cell: Array) -> void:

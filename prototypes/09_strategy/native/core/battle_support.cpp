@@ -8,7 +8,7 @@
 namespace vx {
 
 // この刻みの攻撃で傷ついた兵も対象にする。治った相手は次の回復者が選び直す。
-void Battle::resolve_ally_heals(const SkillCastGate &casts) {
+void Battle::resolve_ally_heals(const SkillCastGate &casts, const std::vector<int> &locked_support) {
 	std::array<std::vector<Unit *>, 3> wounded;
 	for (Unit &u : units) {
 		if (u.alive && !u.fixed && u.team >= 0 && u.team < (int)wounded.size() && u.hp < u.max_hp) {
@@ -16,6 +16,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 		}
 	}
 	for (Unit &caster : units) {
+		if (std::binary_search(locked_support.begin(), locked_support.end(), caster.id)) continue;
 		const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(caster.id);
 		const int profile = order ? order->profile : -1;
 		const UnitType &type = types[profile < 0 ? caster.type : profile];
@@ -23,10 +24,21 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 				caster.area_burst.start_tick >= 0 || caster.summon_start >= 0)) continue;
 		// 原作式の回復（#1494）：命令で出す技ではないときだけ、別の決まりで選ぶ。
 		if (!order && caster.alive && !caster.fixed && caster.team >= 0 && caster.team < (int)wounded.size()) {
-			if (const ClassicPart *heal = classic_heal_part(type)) {
-				if (skill_ready(caster) && !vt_walking(caster)) resolve_classic_heal(caster, type, *heal, wounded[caster.team], casts);
-				continue;
+			// 敵が射程外でも先頭の回復を先に試し、未行動なら他の能力強化・状態治療を順に探す。
+			// 各技のMP・待ちに従い、既に行動した兵のゲージを二重に消費しない。
+			const auto *primary = classic_heal_part(type);
+			if (!vt_walking(caster)) {
+				if (primary && skill_ready(caster)) resolve_classic_heal(caster, type, *primary, wounded[caster.team], casts);
+				for (int alt : type.classic_alternates) {
+					const auto &candidate = types[alt];
+					const auto *buff = classic_heal_part(candidate);
+					if (!buff || buff->stat < STAT_ATTACK || buff->stat > HEAL_STAT_ALL) continue;
+					if (!classic_choice_usable(caster, caster, alt, 0)) continue;
+					resolve_classic_heal(caster, candidate, *buff, wounded[caster.team], casts);
+					break;
+				}
 			}
+			if (primary) continue;
 		}
 		if (type.ally_heal_amount <= 0 || !caster.alive || caster.fixed || !skill_ready(caster, profile) ||
 				caster.team < 0 || caster.team >= (int)wounded.size()) {
@@ -69,7 +81,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 		}
 		const Vec2 direction = best->pos - caster.pos;
 		if (direction.length_sq() > 0) {
-			caster.facing = direction.normalized();
+			caster.set_facing(direction.normalized());
 		}
 		spend_skill(caster, type.cooldown * caster.m_cooldown);
 		vt_spend_mp(caster, type);
@@ -115,7 +127,7 @@ bool Battle::resolve_target_heal(Unit &caster, int profile, const UnitType &type
 	if (first < 0) return false;
 	if (first != caster.id) {
 		const Vec2 direction = units[first].pos - caster.pos;
-		if (direction.length_sq() > 0) caster.facing = direction.normalized();
+		if (direction.length_sq() > 0) caster.set_facing(direction.normalized());
 	}
 	spend_skill(caster, type.cooldown * caster.m_cooldown);
 	vt_spend_mp(caster, type);
@@ -383,9 +395,10 @@ std::vector<int> Battle::select_for_script(int caster, const TargetSpec &spec) {
 }
 
 // 回復の後に、補助の技を番号順に使う。先にかけた結果は後の人の選びに見える。
-void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHandler *picks) {
+void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHandler *picks, const std::vector<int> &locked_support) {
 	std::vector<int> chosen;
 	for (Unit &caster : units) {
+		if (std::binary_search(locked_support.begin(), locked_support.end(), caster.id)) continue;
 		const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(caster.id);
 		const int profile = order ? order->profile : -1;
 		const UnitType &type = types[profile < 0 ? caster.type : profile];
@@ -422,7 +435,7 @@ void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHand
 		vt_spend_mp(caster, type);
 		if (chosen.size() == 1 && chosen[0] != caster.id) {
 			const Vec2 direction = units[chosen[0]].pos - caster.pos;
-			if (direction.length_sq() > 0) caster.facing = direction.normalized();
+			if (direction.length_sq() > 0) caster.set_facing(direction.normalized());
 		}
 	}
 }

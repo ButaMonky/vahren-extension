@@ -37,6 +37,10 @@ var contents: ScrollContainer
 var body := VBoxContainer.new()
 var rail := VScrollBar.new()
 var source_id := ""
+var _text_fold_pointer := 0
+var _text_fold_device := 0
+var _text_fold_release_seen := false
+var _text_fold_refresh_reserved := false
 var frames := false
 var start := 0.0
 var duration := 0.0
@@ -254,7 +258,8 @@ func _hidden(track: Dictionary) -> bool:
 
 # 左寄せの見出しを作る。
 func _fold_button(parent: Control, label: String, id: String) -> Button:
-	var button := _button(parent, label, label, _toggle.bind(id))
+	var action := _toggle.bind(id)
+	var button := _button(parent, label, label, action)
 	button.name = "StoryInspectorFold_" + id
 	button.flat = true
 	button.clip_text = true
@@ -266,11 +271,53 @@ func _fold_button(parent: Control, label: String, id: String) -> Button:
 		face.bg_color = Color("383838") if state == "normal" else Color("484848")
 		face.content_margin_left = 24 if id == "all" else 30
 		button.add_theme_stylebox_override(state, face)
+	if id == "object" and board._current().get("kind") == "text":
+		button.pressed.disconnect(action)
+		button.pressed.connect(_toggle_text_fold.bind(id, button))
+		button.gui_input.connect(_watch_text_fold_pointer.bind(button))
+		button.button_up.connect(_release_text_fold_pointer.bind(button))
+		button.focus_exited.connect(_release_text_fold_pointer.bind(button))
 	button.draw.connect(_draw_fold.bind(button, id))
 	button.add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
 	button.add_theme_font_size_override("font_size", 13)
 	button.add_theme_color_override("font_color", Color.WHITE)
 	return button
+
+
+# 同じテキスト見出しの左押下と、その入力機器から届いた通常解放だけを追う。
+func _watch_text_fold_pointer(event: InputEvent, button: Button) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_text_fold_pointer = button.get_instance_id()
+			_text_fold_device = event.device
+			_text_fold_release_seen = false
+			_text_fold_refresh_reserved = false
+		elif _text_fold_pointer == button.get_instance_id():
+			_text_fold_release_seen = event.device == _text_fold_device
+
+
+func _release_text_fold_pointer(button: Button) -> void:
+	if _text_fold_pointer == button.get_instance_id():
+		_text_fold_pointer = 0
+		_text_fold_release_seen = false
+		_text_fold_refresh_reserved = false
+
+
+# 内部の解放は gui_input を経由しない。更新を待った回だけ、それを折り畳みに使わない。
+func _toggle_text_fold(id: String, button: Button) -> void:
+	if _text_fold_pointer == button.get_instance_id() and _text_fold_refresh_reserved and not _text_fold_release_seen:
+		return
+	_toggle(id)
+
+
+func hold_text_fold_pointer(track_id: String) -> bool:
+	var button: Button = groups.get("object", {}).get("button")
+	var held := source_id == track_id and is_instance_valid(button) \
+		and button.get_instance_id() == _text_fold_pointer and button.is_visible_in_tree() \
+		and button.get_viewport().gui_get_focus_owner() == button
+	if held:
+		_text_fold_refresh_reserved = true
+	return held
 
 
 # 折り畳みを示す三角と、グループを分ける横線。
@@ -292,6 +339,8 @@ func section(parent: Control, label: String, id: String) -> void:
 	var button := _fold_button(parent, label, id)
 	if id == "object" and board._current().get("kind") == "text":
 		button.tooltip_text = "テキストを表示します\nテキストには各種制御文字が利用出来ます"
+	elif id == "object" and board._current().get("kind") == "camera_control":
+		button.tooltip_text = "下位のレイヤーにあるオブジェクトをカメラの座標と目標点の方向にあわせて描画します"
 	groups[id] = {"button": button, "items": []}
 
 

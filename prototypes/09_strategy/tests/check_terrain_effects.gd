@@ -62,7 +62,7 @@ func make_sim(data: Dictionary, with_effects: bool) -> BattleSim:
 func _init() -> void:
 	var data := DataLoader.load_all()
 	var sim := make_sim(data, true)
-	check("効果の番号は名前の文字の順", sim.effect_ids, ["blind", "burn", "chill", "guard", "heal", "poison", "slow", "wet"])
+	check("効果の番号は名前の文字の順", sim.effect_ids, ["blind", "burn", "chill", "confusion", "fear", "guard", "heal", "illusion", "paralysis", "poison", "silence", "slow", "stone", "wet"])
 	check("耐性の名前は文字の順", sim.resist_ids, ["cold", "fire", "poison"])
 	check("印の名前に「神聖」がある", sim.tag_ids.has("神聖"), true)
 	for k in 30:

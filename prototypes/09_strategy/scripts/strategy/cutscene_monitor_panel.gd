@@ -4,6 +4,40 @@
 extends VBoxContainer
 
 const LogSettings := preload("cutscene_log_settings.gd")
+const PopupStyle := preload("cutscene_popup_style.gd")
+
+# 集計側では選択肢の動きを再生せず、編集側が描こうとしている値だけを使う。
+class HistogramSurface extends "res://scripts/strategy/cutscene_canvas.gd":
+	var _sample_choice_track := ""
+	var _sample_choice_looks: Array[Dictionary] = []
+
+	func copy_choice_frame(source: Variant) -> void:
+		var id := String(source._choice_state.get("track", ""))
+		if id.is_empty() and _sample_choice_track.is_empty():
+			return
+		var looks: Array[Dictionary] = []
+		if not id.is_empty():
+			var frame: Dictionary = source.choice_frame(id)
+			if frame.is_empty():
+				id = ""
+			else:
+				var track: Dictionary = frame.track
+				for index in track.get("items", []).size():
+					var appearance: Dictionary = source.choice_look(track, index)
+					looks.append(appearance.duplicate(true))
+		if id == _sample_choice_track and looks == _sample_choice_looks:
+			return
+		_sample_choice_track = id
+		_sample_choice_looks = looks
+		_redraw_choice()
+
+	func choice_look(track: Dictionary, index: int) -> Dictionary:
+		if not _sample_choice_track.is_empty() and track.get("id") == _sample_choice_track \
+				and index >= 0 and index < _sample_choice_looks.size():
+			return _sample_choice_looks[index]
+		return super.choice_look(track, index)
+
+
 # 行の種類 → 行の色。AviUtl2 の既定の6色に合わせる。
 const LOG_COLORS := {
 	"verbose": Color("cccccc"), "info": Color("ffffff"), "script": Color("7fff7f"),
@@ -24,6 +58,9 @@ var panel_id: String
 var output: Control
 var scroll: ScrollContainer
 var plot: Control
+var _header_title: Label
+var _header_placement: PopupMenu
+var _log_context: PopupMenu
 var lines: Array[String] = []
 # lines と同じ並びで、各行の種類（verbose / info / script / plugin / warn / error）。
 var line_kinds: Array[String] = []
@@ -55,6 +92,11 @@ func setup(editor: Control, id: String) -> void:
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
 	title.clip_text = true
 	header.add_child(title)
+	if id in ["log", "system"]:
+		_header_title = title
+		tree_exiting.connect(_hide_header_placement)
+	if id == "log":
+		tree_exiting.connect(_close_log_context)
 	var close := Button.new()
 	close.text = "×"
 	close.flat = true
@@ -100,10 +142,83 @@ func setup(editor: Control, id: String) -> void:
 	visibility_changed.connect(_sync_visibility)
 
 
+# 統合した対象パネルの、実際に描いている字形への左押下だけを受ける。
+func _input(event: InputEvent) -> void:
+	if _header_title == null or not is_visible_in_tree() or not event is InputEventMouseButton:
+		return
+	if event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
+		return
+	var layout: Variant = board._panel_layout
+	var host := get_window()
+	if layout._panels.get(panel_id) != self or layout._windows.has(panel_id) or host != layout.get_window():
+		return
+	var hit := _header_title.get_character_bounds(1).intersection(Rect2(Vector2.ZERO, _header_title.size))
+	var local: Vector2 = _header_title.get_global_transform_with_canvas().affine_inverse() * event.position
+	var hovered := host.gui_get_hovered_control()
+	if not hit.has_point(local) or hovered not in [self, _header_title, _header_title.get_parent()]:
+		return
+	_open_header_placement(layout, host, event.position)
+
+
+# 右クリックの位置履歴を使わず、既存の分離とタブグループだけを同じ窓へ出す。
+func _open_header_placement(layout: Control, host: Window, point: Vector2) -> void:
+	for child in layout.get_children():
+		if child is PopupMenu and child.visible:
+			return
+	var menu := PopupMenu.new()
+	menu.name = &"StoryMonitorHeaderPlacement"
+	menu.add_item("ウィンドウを分離", layout.DETACH)
+	layout._group_menu(menu, panel_id)
+	menu.id_pressed.connect(layout._placement_action.bind(panel_id), CONNECT_DEFERRED)
+	menu.popup_hide.connect(menu.queue_free)
+	PopupStyle.apply(menu)
+	layout.add_child(menu)
+	var embedded := host.gui_embed_subwindows
+	var at := point if embedded else host.get_screen_transform() * point
+	var area := host.get_visible_rect() if embedded else Rect2(DisplayServer.screen_get_usable_rect(host.current_screen))
+	var scale := (host.get_final_transform() if embedded else host.get_screen_transform()).get_scale().abs()
+	var origin := _header_popup_origin(at, area, menu.get_contents_minimum_size() * maxf(scale.x, scale.y))
+	if not origin.is_finite():
+		menu.queue_free()
+		return
+	menu.position = Vector2i(origin)
+	_header_placement = menu
+	menu.popup()
+	if Rect2i(menu.position, menu.size).has_point(Vector2i(at)):
+		_hide_header_placement() # 実寸の補正後も起動したクリックから項目を守る。
+	host.set_input_as_handled()
+
+
+# 開いた押下を離しただけでは項目に当たらない。表示端では反対側も試す。
+func _header_popup_origin(at: Vector2, area: Rect2, minimum: Vector2) -> Vector2:
+	const GAP := 6.0
+	var extent := minimum.ceil() + Vector2(2.0, 2.0)
+	var last := area.end - extent
+	if last.x < area.position.x or last.y < area.position.y:
+		return Vector2.INF
+	for hint: Vector2 in [at + Vector2(0, GAP), at - Vector2(0, extent.y + GAP),
+			at + Vector2(GAP, 0), at - Vector2(extent.x + GAP, 0)]:
+		var origin := hint.clamp(area.position, last)
+		if not Rect2(origin, extent).grow(1.0).has_point(at):
+			return origin
+	return Vector2.INF
+
+
+# 再配置で古いウィンドウ宛てのメニューを残さない。
+func _hide_header_placement() -> void:
+	if is_instance_valid(_header_placement):
+		_header_placement.hide()
+	_header_placement = null
+
+
 # 表示中だけ更新し、別窓に移したときにも読み直す。
 func _sync_visibility() -> void:
 	var shown := is_visible_in_tree()
+	if not shown:
+		_hide_header_placement()
 	if panel_id == "log":
+		if not shown:
+			_close_log_context()
 		if not _board_playing():
 			_finish_log_update()
 		else:
@@ -142,7 +257,7 @@ func _process(delta: float) -> void:
 				release_frame()
 				return
 			if _surface == null:
-				_surface = preload("res://scripts/strategy/cutscene_canvas.gd").new()
+				_surface = HistogramSurface.new()
 				_surface.editor_backdrop = canvas.editor_backdrop
 				_target.add_child(_surface)
 				_surface.size = Vector2(_target.size)
@@ -155,6 +270,7 @@ func _process(delta: float) -> void:
 			var clock := timing.duplicate()
 			clock["play_loops"] = false
 			_surface.seek(board.time, false, clock)
+			_surface.copy_choice_frame(canvas)
 			_target.render_target_update_mode = SubViewport.UPDATE_ONCE
 			_pending = true
 			RenderingServer.frame_post_draw.connect(_sample, CONNECT_ONE_SHOT)
@@ -165,6 +281,25 @@ func _process(delta: float) -> void:
 			String.humanize_size(maxi(0, memory.get("physical", 0))), RenderingServer.get_video_adapter_name(),
 			String.humanize_size(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)),
 			String.humanize_size(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED))]
+
+
+func accept_reloaded_portrait_png(track: Dictionary, texture: Texture2D) -> void:
+	if (panel_id != "histogram" or not is_visible_in_tree() or not is_instance_valid(_surface)
+			or not is_same(_source, board.shot) or texture == null):
+		return
+	var source := String(track.source)
+	if not _surface._textures.has(source):
+		return
+	# Reuse the PNG already validated by the stopped author preview. Do not reread the file or reset the monitor.
+	_surface._textures[source] = texture
+	if _surface._uses_portrait_outputs:
+		var entry: Dictionary = _surface._portrait_outputs.get(track.id, {})
+		var painter: CanvasItem = entry.get("painter")
+		if is_instance_valid(painter):
+			painter.queue_redraw()
+	else:
+		_surface.queue_redraw()
+	_elapsed = 1.0
 
 
 # 閉じたときは素材を解放する。
@@ -331,18 +466,35 @@ func log_text() -> String:
 func open_context() -> void:
 	var menu := PopupMenu.new()
 	if panel_id == "log":
+		_close_log_context()
+		_log_context = menu
+		var host := get_window()
 		menu.add_item("ログをコピー", 0)
 		menu.add_item("ログをクリア", 1)
 		menu.set_item_disabled(0, lines.is_empty())
 		menu.set_item_disabled(1, lines.is_empty())
-		menu.id_pressed.connect(_action)
+		menu.id_pressed.connect(_log_context_action.bind(menu, host))
 		menu.add_separator()
 		var options := PopupMenu.new()
 		options.add_item("ログの設定", 2)
-		options.id_pressed.connect(_action)
+		options.id_pressed.connect(_log_context_action.bind(menu, host))
 		menu.add_submenu_node_item("オプション", options)
 	board._panel_layout.append_menu(menu, panel_id)
 	board._panel_layout._show_popup(menu, panel_id)
+
+
+# 元枠が閉じる／並べ直されると、古いメニューからの操作は先に無効にする。
+func _close_log_context() -> void:
+	var previous := _log_context
+	_log_context = null
+	if is_instance_valid(previous) and previous.visible:
+		previous.hide()
+
+
+# 生きているログ枠の同じ窓・同じメニューからだけ、ログ操作を実行する。
+func _log_context_action(id: int, menu: PopupMenu, host: Window) -> void:
+	if is_instance_valid(menu) and menu == _log_context and is_instance_valid(host) 			and is_visible_in_tree() and get_window() == host:
+		_action(id)
 
 
 # コピーは明示操作のときのみ。クリアしても作品と編集履歴は変えない。

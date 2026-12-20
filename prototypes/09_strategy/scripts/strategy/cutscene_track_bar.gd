@@ -29,9 +29,17 @@ var _jump_drag := false
 var _fine_drag := false
 
 
+func _init() -> void:
+	# ↺ のボタンは使わない（_ready で隠す）。文字を持たせないので字形探しが起きない。
+	reset_button = false
+
+
 # 数値の両端に増減を置き、他のエディターには影響させない。
+# 見た目の上書きは begin_bulk_theme_override でまとめる。木に入った後で1つずつ上書きすると、
+# そのたびに見た目の通知と大きさの計算が走り、帯を選ぶたびの欄の作り直しが重くなる。
 func _ready() -> void:
 	super()
+	begin_bulk_theme_override()
 	# Ctrl なしのホイールを親のスクロールまで届けるため、横棒と本体は入力を通す。
 	# それ以外のマウス入力は横棒で受け取り、親へは渡さない（_input_bar）。
 	mouse_filter = Control.MOUSE_FILTER_PASS
@@ -39,9 +47,11 @@ func _ready() -> void:
 	bar.tooltip_text = "ドラッグ：値を増減　Shift＋ドラッグ：細かく　Alt＋クリック：押した位置の値　Ctrl＋ホイール：増減　文字をクリック：直接入力"
 	set_process_input(false)
 	self_modulate.a = 0
+	get_line_edit().begin_bulk_theme_override()
 	get_line_edit().add_theme_font_size_override("font_size", 12)
 	get_line_edit().add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 	get_line_edit().add_theme_stylebox_override("read_only", StyleBoxEmpty.new())
+	get_line_edit().end_bulk_theme_override()
 	strip.move_child(strip.get_child(1), 0)
 	strip.get_child(3).hide()
 	var menu := get_line_edit().get_menu()
@@ -53,10 +63,12 @@ func _ready() -> void:
 		strip.get_child(2).hide()
 	custom_minimum_size = Vector2(60 if endpoint else 94, 22 if inspector_row else 23)
 	add_theme_font_size_override("font_size", 12)
+	end_bulk_theme_override()
 	get_line_edit().alignment = HORIZONTAL_ALIGNMENT_CENTER
 	get_line_edit().text_changed.connect(_keep_formula_chars)
 	for node in strip.get_children():
 		if node is Button:
+			node.begin_bulk_theme_override()
 			node.add_theme_font_size_override("font_size", 12)
 			node.custom_minimum_size.x = 11 if inspector_row else 15
 			if inspector_row and node.visible:
@@ -68,6 +80,7 @@ func _ready() -> void:
 				node.add_theme_stylebox_override(style, StyleBoxEmpty.new())
 			if not inspector_row:
 				node.add_theme_color_override("font_color", Color("ababab"))
+			node.end_bulk_theme_override()
 
 
 func _draw_step(button: Button, plus: bool) -> void:
@@ -283,6 +296,11 @@ func _keep_formula_chars(text: String) -> void:
 func _end_edit() -> void:
 	if editing:
 		_apply_formula()
+		# 下見で先に対象が切り替わる前に、編集中だった固定欄の値を確定する。
+		# 欄を破棄しているときは、入力部より先に増減ボタン列がツリーから外れる。
+		if inspector_row and editable and not endpoint and not pair_active and strip.is_inside_tree():
+			if float(get_line_edit().text) != value:
+				apply()
 	super()
 	if pair != null:
 		show_pair(pair_active)

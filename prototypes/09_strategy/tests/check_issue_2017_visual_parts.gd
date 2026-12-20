@@ -47,6 +47,10 @@ func _rules() -> void:
 	_check(not Classic.visual_only(glow.merged({"attack_us": 7})), "当たる相手を書いた弾は当たる")
 	_check(not Classic.visual_only(glow.merged({"next": ["b"]})), "当たって次を出す弾は当たる")
 	_check(Classic.visual_only(glow.merged({"next": ["b"], "next_last": true})), "終わるときに次を出す弾は見た目だけのまま")
+	var tracker := glow.merged({"vt_chain": true, "speed": 3, "range": 400, "next_last": true, "next3": ["b"]})
+	_check(Classic.native_part(tracker, {}).get("damage", 0) == 0, "誘導弾は威力が後続だけでも接触する")
+	_check(Classic.native_part(tracker.merged({"damage": -3}), {}).damage == -3, "接触無効を明記した追尾弾は除外")
+	_check(Classic.visual_only(tracker.merged({"next_interval": 2})), "追尾弾の周期演出は除外")
 	_check(not Classic.native_part(glow.merged({"damage": 0}), {}).has("damage") or
 			Classic.native_part(glow.merged({"damage": 0}), {}).damage == 0, "damage を書いた弾は書いた値を守る")
 	_check(not Classic.visual_only({"func": "heal", "w": 8, "h": 8}), "回復の技は見た目だけにしない")

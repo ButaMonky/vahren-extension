@@ -167,12 +167,18 @@ static func track_at(shot: Dictionary, layer: int, at: float) -> int:
 # その時刻から置ける区間（次の帯の始まりまで）を返す。置けなければ空。
 static func free_span(shot: Dictionary, layer: int, at: float, length: float) -> PackedFloat64Array:
 	var limit := float(shot.get("duration", 0.0))
-	if reserved(shot, layer) or track_at(shot, layer, at) >= 0 or at >= limit:
+	if reserved(shot, layer) or at >= limit:
 		return PackedFloat64Array()
 	var end := minf(limit, at + length)
 	for track: Dictionary in shot.get("tracks", []):
-		if of(shot, track) == layer and float(track.start) > at:
-			end = minf(end, float(track.start))
+		if of(shot, track) != layer:
+			continue
+		var start := float(track.start)
+		# 帯の終端は空き区間の開始として使える。
+		if start <= at and at < float(track.end):
+			return PackedFloat64Array()
+		if start > at:
+			end = minf(end, start)
 	return PackedFloat64Array([at, end]) if end - at > 0.0 else PackedFloat64Array()
 
 

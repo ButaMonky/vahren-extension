@@ -179,12 +179,70 @@ var _source: Texture2D
 var _filters: Array = []
 var _passes: Array[Dictionary] = []
 var _outermost: SubViewport
+var _static_updates: bool = false
+var _static_viewports: Array[SubViewport] = []
+var _static_source_rect: TextureRect
+var _static_stamp: Array = []
 
 
 # 絵と filters を渡して、子画面のつながりを作り直す。output が仕上がりの絵。
 # 絵が無い（null）ときは canvas の大きさの透明な画面から始める（生成のフィルタで素材を作る時）。
 func setup(source: Texture2D, filters: Array, canvas := Vector2i(256, 256)) -> void:
+	_setup(source, filters, canvas, false)
+
+
+# 静止素材は呼び手が内容世代を渡す。旧setup/updateと混ぜず、この入口で初回と変更を渡す。
+func submit_static(source: Texture2D, filter: Dictionary, source_revision: int) -> StringName:
+	if source_revision < 0 or not (source is ImageTexture or source is CompressedTexture2D):
+		return &"unsupported"
+	if filter.get("type") != "border" or not filter.get("enabled") is bool or not filter.enabled:
+		return &"unsupported"
+	var keys: Variant = filter.get("keys", {})
+	var props: Variant = filter.get("properties")
+	if not keys is Dictionary or not keys.is_empty() or not props is Dictionary:
+		return &"unsupported"
+	var extent: Vector2i = Vector2i(source.get_size())
+	if extent.x < 1 or extent.y < 1:
+		return &"unsupported"
+	var size_value: Variant = props.get("size")
+	var blur_value: Variant = props.get("blur")
+	var color_value: Variant = props.get("color")
+	if not (size_value is float or size_value is int) or not (blur_value is float or blur_value is int):
+		return &"unsupported"
+	var width: float = float(size_value)
+	var blur: float = float(blur_value)
+	if not is_finite(width) or width <= 0.0 or width > 2000.0 or not is_finite(blur) or blur < 0.0 or blur > 100.0:
+		return &"unsupported"
+	if not color_value is String or not color_value.begins_with("#") or color_value.length() not in [7, 9] or not Color.html_is_valid(color_value):
+		return &"unsupported"
+	# 旧padding_forは末尾で制限する。静止用では必要な領域を切り詰めて採用しない。
+	var required: int = int(ceil(width * (1.0 + blur / 100.0) + 1.0)) + 2
+	if required > MAX_PADDING:
+		return &"unsupported"
+	var color: Color = Color(color_value)
+	var stamp: Array = [source.get_instance_id(), source_revision, extent, width, blur, color]
+	if _static_updates and stamp == _static_stamp:
+		return &"same"
+	var values: Dictionary = {"size": width, "blur": blur, "color": color}
+	var expected_size: Vector2i = extent + Vector2i.ONE * required * 2
+	if not _static_updates or padding != required or output_size != expected_size:
+		_setup(source, [{"type": "border", "enabled": true, "properties": values}], extent, true)
+	else:
+		var active: Dictionary = _filters[0]
+		active["properties"] = values
+		if _source != source:
+			_source = source
+			_static_source_rect.texture = source
+		update(0.0)
+	_static_stamp = stamp
+	for vp: SubViewport in _static_viewports:
+		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	return &"dirty"
+
+
+func _setup(source: Texture2D, filters: Array, canvas: Vector2i, static_updates: bool) -> void:
 	_clear()
+	_static_updates = static_updates
 	_source = source
 	_filters = _enabled(filters)
 	padding = padding_for(_filters) if source != null else 0
@@ -198,6 +256,8 @@ func setup(source: Texture2D, filters: Array, canvas := Vector2i(256, 256)) -> v
 	holder.size = Vector2(source_size)
 	holder.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	first.viewport.add_child(holder)
+	if _static_updates:
+		_static_source_rect = holder
 	var current: SubViewport = first.viewport
 	for filter: Dictionary in _filters:
 		current = _build_filter(filter, current)
@@ -220,6 +280,12 @@ func update(time: float) -> void:
 
 
 func _clear() -> void:
+	for vp: SubViewport in _static_viewports:
+		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_static_viewports.clear()
+	_static_source_rect = null
+	_static_stamp.clear()
+	_static_updates = false
 	if _outermost != null:
 		remove_child(_outermost)
 		_outermost.queue_free()
@@ -233,7 +299,10 @@ func _new_pass(inner: SubViewport, shader: Shader) -> Dictionary:
 	var viewport := SubViewport.new()
 	viewport.size = output_size
 	viewport.transparent_bg = true
-	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED if _static_updates else SubViewport.UPDATE_ALWAYS
+	if _static_updates:
+		# _passesはshader段だけ。元絵の面も同じ世代でアームする。
+		_static_viewports.append(viewport)
 	viewport.disable_3d = true
 	var info := {"viewport": viewport}
 	if inner != null:
@@ -260,7 +329,8 @@ func _step(input: SubViewport, shader: Shader, filter: Dictionary, apply: Callab
 	var info := _new_pass(input, shader)
 	info.rect.texture = input.get_texture()
 	info.filter = filter
-	info.apply = func(values: Dictionary) -> void: apply.call(info.material, values)
+	var material: ShaderMaterial = info.material
+	info.apply = func(values: Dictionary) -> void: apply.call(material, values)
 	_passes.append(info)
 	return info.viewport
 

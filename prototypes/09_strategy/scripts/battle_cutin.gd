@@ -72,10 +72,26 @@ func show_cutin(ev: Dictionary, caster_left: bool, screen := Vector2.ZERO) -> vo
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	rect.stretch_mode = TextureRect.STRETCH_SCALE
+	var phantoms: Array[TextureRect] = []
+	# 明示指定だけ、元絵と別の表示を背面に出す（原作 0x420AA0 / 0x420B40）。
+	if texture != null and not bool(ev.get("nopic", false)):
+		for i in clampi(int(ev.get("phantom_visible", 0)), 0, 3):
+			var ghost := TextureRect.new()
+			ghost.texture = texture
+			ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			ghost.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			ghost.stretch_mode = TextureRect.STRETCH_SCALE
+			ghost.hide()
+			add_child(ghost)
+			phantoms.push_back(ghost)
 	add_child(rect)
 	_items.append({"rect": rect, "from": from, "to": to, "move": move, "hold": int(ev.get("wake_time", 20)),
 		"fade": maxi(1, roundi(float(ev.get("alpha", 255)) / trans)), "alpha": alpha, "age": 0.0,
-		"stop": bool(ev.get("stop", false)), "type": type})
+		"stop": bool(ev.get("stop", false)), "type": type, "phantoms": phantoms,
+		"phantom_parent_wake": type == 1 and texture != null and phantoms.size() == 3
+			and is_same(ev.get("vt_type1_phantom_parent_wake"), true),
+		"fade_then_exit": type == 1 and texture != null and not bool(ev.get("nopic", false))
+			and phantoms.is_empty() and is_same(ev.get("vt_type1_hold_then_exit"), true), "trans": trans})
 	advance(0.0)
 
 
@@ -87,10 +103,20 @@ func advance(delta: float) -> void:
 		var f: float = item.age / FRAME_SEC
 		var rect: TextureRect = item.rect
 		var a: float = item.alpha
+		if item.fade_then_exit and f < item.move + item.hold + item.fade:
+			# Keep the EX lifetime while matching original type-1 entry and exit order.
+			var depart: float = maxf(0.0, f - float(item.hold + item.fade))
+			rect.position = item.to.position.lerp(item.from.position, depart / float(item.move))
+			rect.size = item.to.size
+			var wake: float = clampf(f / float(maxi(1, item.hold)), 0.0, 1.0) if item.hold > 0 else 1.0
+			var opacity: float = maxf(0.0, a * 255.0 * wake - depart * item.trans)
+			rect.modulate = Color(1, 1, 1, roundf(opacity) / 255.0)
+			continue
 		if f < item.move:
 			var k: float = f / float(item.move)
 			var box: Rect2 = Rect2(item.from.position.lerp(item.to.position, k), item.from.size.lerp(item.to.size, k))
-			rect.position = box.position
+			# Only the imported parent image is anchored; ghosts still use the original entry box.
+			rect.position = item.to.position if item.phantom_parent_wake else box.position
 			rect.size = box.size
 			a *= k if item.type == 0 else 1.0
 		else:
@@ -99,11 +125,34 @@ func advance(delta: float) -> void:
 			var past: float = f - item.move - item.hold
 			if past >= item.fade:
 				rect.queue_free()
+				for ghost: TextureRect in item.phantoms:
+					ghost.queue_free()
 				_items.remove_at(i)
 				continue
 			if past > 0.0:
 				a *= 1.0 - past / float(item.fade)
+		if item.phantom_parent_wake and item.hold > 0 and f < item.hold:
+			a = roundf(a * 255.0 * maxf(f, 0.0) / float(item.hold)) / 255.0
 		rect.modulate = Color(1, 1, 1, a)
+		_update_phantoms(item, floori(f + 0.000001))
+
+
+func _update_phantoms(item: Dictionary, frames: int) -> void:
+	var hold := maxi(1, int(item.hold))
+	var target_alpha := float(item.alpha) * 255.0
+	var start_alpha := roundf(target_alpha * 0.25)
+	var from: Rect2 = item.from
+	var to: Rect2 = item.to
+	for i in item.phantoms.size():
+		var ghost: TextureRect = item.phantoms[i]
+		var age: int = frames - 5 * i
+		ghost.visible = frames > 0 and age >= 0 and age <= hold
+		if ghost.visible:
+			# 残像は過去フレームの跡ではなく、個別に補間する。元のEXの表示位置を起終点に使う。
+			var k := float(age) / hold
+			ghost.position = from.position.lerp(to.position, k)
+			ghost.size = from.size.lerp(to.size, k)
+			ghost.modulate.a8 = roundi(lerpf(start_alpha, target_alpha, k))
 
 
 func _process(delta: float) -> void:

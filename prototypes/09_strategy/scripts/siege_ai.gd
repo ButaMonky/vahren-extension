@@ -66,7 +66,8 @@ func think() -> void:
 	for st in s.structures.list:
 		struct_by_squad[int(st["squad"])] = st
 	for q in s.squad_n:
-		if following.has(q) or s.scripted_squad_holds.has(q):
+		# 付いて行く部隊・台本の待機・AI の台本の移動（battle_ai_script.gd。着くまで台本の命令）は考えない。
+		if following.has(q) or s.scripted_squad_holds.has(q) or s.ai_scripts.moves.has(q):
 			plans.erase(q)
 			continue
 		var t: int = s.squad_team[q]

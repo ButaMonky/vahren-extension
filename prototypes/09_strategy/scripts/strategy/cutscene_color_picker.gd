@@ -34,6 +34,8 @@ var hue := 0.0
 var saturation := 0.0
 var center := Vector2.ZERO
 var radius := 0.0
+var _wheel_diameter := 0
+var _wheel_thickness := 0
 var square := Rect2()
 var palette := Rect2()
 var palettes: MenuButton
@@ -75,12 +77,17 @@ func _layout() -> void:
 		field.size = Vector2(column - 16, 22)
 	hex.position = Vector2(floorf(size.x / 2), 258)
 	hex.size = Vector2(floorf(size.x / 2) - 6, 26)
-	var side := minf(160, floorf((size.x - 16) / 16) * 8)
+	var side := clampf(floorf((size.x - 16) / 16) * 8, 0, 160)
 	palette = Rect2(size.x - side - 6, 172 - side / 2, side, side)
-	radius = side / 2
 	center = Vector2(floorf(palette.position.x / 2), 172)
-	var half := floorf(radius * 0.625)
-	square = Rect2(center - Vector2.ONE * half, Vector2.ONE * 2 * half)
+	# 色相環の領域は、開発版ではパレットと同じ辺長を仮に採用する。
+	_wheel_diameter = maxi(0, int(side) - 2)
+	_wheel_thickness = _wheel_diameter >> 3
+	radius = _wheel_diameter / 2.0
+	var square_width := PackedFloat32Array([(_wheel_diameter - 2 * _wheel_thickness) * 0.7071067691])
+	var square_side := maxi(0, int(square_width[0]) - 4)
+	var offset := (_wheel_diameter - square_side) >> 1
+	square = Rect2(center + Vector2.ONE * (offset - radius), Vector2.ONE * square_side)
 	queue_redraw()
 
 
@@ -183,13 +190,10 @@ func _gui_input(event: InputEvent) -> void:
 			_apply(Color(_cell(cell.x, cell.y), color.a), false, "rgb", true)
 			accept_event()
 			return
-		if square.has_point(p):
-			_drag = "sv"
-		elif absf(p.distance_to(center) - radius + 4) <= 6:
-			_drag = "h"
+		_drag = _wheel_hit(p)
 	elif not (event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT):
 		return
-	if _drag.is_empty():
+	if _drag.is_empty() or not square.has_area():
 		return
 	var point: Vector2 = event.position
 	var light := color.v
@@ -201,6 +205,26 @@ func _gui_input(event: InputEvent) -> void:
 		light = clampf(1 - uv.y, 0, 1)
 	_apply(Color.from_hsv(hue, saturation, light, color.a), true)
 	accept_event()
+
+
+# 色相環と四角までの整数距離を比較する。どちらも9未満でなければ選ばず、同点では四角を選ぶ。
+func _wheel_hit(point: Vector2) -> String:
+	if not square.has_area():
+		return ""
+	var local := Vector2i(point - center + Vector2.ONE * radius)
+	var offset := (_wheel_diameter - int(square.size.x)) >> 1
+	var end := offset + int(square.size.x)
+	var distance := int((Vector2(local) - Vector2.ONE * radius).length())
+	var ring := absi(distance - ((_wheel_diameter - _wheel_thickness) >> 1)) - (_wheel_thickness >> 1)
+	var sv := maxi(maxi(offset - local.x, local.x - end), maxi(offset - local.y, local.y - end))
+	if mini(ring, sv) >= 9:
+		return ""
+	return "sv" if sv <= ring else "h"
+
+
+# 描画は線の中心から両側に広がるので、実機の外半径から環の半幅を引く。
+func _wheel_centerline() -> float:
+	return radius - _wheel_thickness / 2.0
 
 
 # 同じ座標変換で環と選択マーカーを描く。
@@ -216,18 +240,20 @@ func _draw() -> void:
 		draw_string(font, fields[i].position + Vector2(-14, 16), LABELS[i], HORIZONTAL_ALIGNMENT_LEFT, 14, 12)
 	draw_rect(Rect2(10, 12, 50, 50), Color(color, 1))
 	draw_rect(Rect2(10, 12, 50, 50), Color("909090"), false)
-	for i in 180:
-		var angle := _circle_angle(i / 180.0)
-		draw_arc(center, radius - 4, angle, angle + TAU / 180 + 0.012, 3, Color.from_hsv(i / 180.0, 1, 1), 8)
-	var a := square.position
-	var b := square.end
-	var points := PackedVector2Array([a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)])
-	var tint := Color.from_hsv(hue, 1, 1)
-	draw_polygon(points, PackedColorArray([Color.WHITE, tint, tint, Color.WHITE]))
-	draw_polygon(points, PackedColorArray([Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color.BLACK, Color.BLACK]))
-	for pos: Vector2 in [center + Vector2.from_angle(_circle_angle(hue)) * (radius - 4), a + square.size * Vector2(saturation, 1 - color.v)]:
-		draw_circle(pos, 4, Color.BLACK, false, 2, true)
-		draw_circle(pos, 3, Color.WHITE, false, 1, true)
+	if square.has_area():
+		var reach := _wheel_centerline()
+		for i in 180:
+			var angle := _circle_angle(i / 180.0)
+			draw_arc(center, reach, angle, angle + TAU / 180 + 0.012, 3, Color.from_hsv(i / 180.0, 1, 1), _wheel_thickness)
+		var a := square.position
+		var b := square.end
+		var points := PackedVector2Array([a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)])
+		var tint := Color.from_hsv(hue, 1, 1)
+		draw_polygon(points, PackedColorArray([Color.WHITE, tint, tint, Color.WHITE]))
+		draw_polygon(points, PackedColorArray([Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color.BLACK, Color.BLACK]))
+		for pos: Vector2 in [center + Vector2.from_angle(_circle_angle(hue)) * reach, a + square.size * Vector2(saturation, 1 - color.v)]:
+			draw_circle(pos, 4, Color.BLACK, false, 2, true)
+			draw_circle(pos, 3, Color.WHITE, false, 1, true)
 	var step_px := palette.size / 8
 	for i in 64:
 		var col := i % 8

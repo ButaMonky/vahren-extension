@@ -66,6 +66,8 @@ static func build(board: Control, index: int, clicked := -1.0, explicit_selectio
 	_fill(popup, entries, enabled, track, board, ids.duplicate(), show_switches)
 	for i in popup.item_count:
 		var label := popup.get_item_text(i)
+		if label == "分割":
+			Style.shortcut_hint(popup, i, "オブジェクトを分割")
 		if track.get("locked", false) and not SWITCHES.has(label):
 			popup.set_item_disabled(i, true)
 			continue

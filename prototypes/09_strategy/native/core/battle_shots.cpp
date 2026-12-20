@@ -74,7 +74,7 @@ void Battle::advance_projectile_volley(Unit &source, const UnitType &type) {
 		}
 		const Vec2 direction = (target ? target->pos : volley.point) - source.pos;
 		if (direction.length_sq() > 0.0f) {
-			source.facing = direction.normalized();
+			source.set_facing(direction.normalized());
 		}
 		// 弾の向きだけを照準の両側へ振る。使用者の向きと射程判定は照準を使う。
 		const int shot = def.count - volley.remaining;

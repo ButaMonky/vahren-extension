@@ -96,8 +96,15 @@ static func _number(board: Control, rows: Control, item: Dictionary, key: String
 	slider.max_value = spec[2]
 	slider.step = spec[3]
 	slider.value = item.properties[key]
-	slider.value_changed.connect(Attached.change.bind(board, item, key))
+	slider.value_changed.connect(_change_number.bind(slider, board, item, key))
 	slider.bar.gui_input.connect(board._pointer_edit_input.bind(slider))
 	board._watch_spin_edit(slider)
 	row.add_child(slider)
 	row.add_child(Control.new())
+
+
+static func _change_number(value: float, slider: SpinBox, board: Control, item: Dictionary, key: String) -> void:
+	Attached.change(value, board, item, key)
+	if slider.value != float(item.properties[key]):
+		slider.set_value_no_signal(float(item.properties[key]))
+		slider.bar.queue_redraw()

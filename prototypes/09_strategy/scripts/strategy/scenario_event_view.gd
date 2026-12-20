@@ -36,6 +36,7 @@ const TEXT_KIND_RESUME_FROM_TOP := "保存していた会話が作品の今の�
 const TEXT_NO_CHOICE := "この場面には選べる選択肢がないため、先へ進めません（作品の作り途中の可能性があります）。\n［物語を中断して戦略地図へ］は選んだ値を記録せず、この物語の続きは進みません。"
 var _shot_notice: Control  # #1281 #1313：再開のしかたを知らせる上部の札（次の場面で消す）
 var _document := {}
+var apply_player_audio_settings := false
 var _canvas: Control
 const CHOICE_VISIBLE_ROWS := 3  # これより多い選択肢は一覧をスクロールする（#1254）
 const CHOICE_ROW_HEIGHT := 36.0
@@ -69,6 +70,7 @@ var _history_occurrences := {}
 var _displayed_lines := {}
 var _line := {}
 var _line_node := ""
+var _line_node_kind := ""
 var _waiting_since := 0.0
 var _voice_seconds := 0.0
 var _message_scale := 1.0
@@ -80,6 +82,7 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_canvas = Canvas.new()
+	_canvas.apply_player_audio_settings = apply_player_audio_settings
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_canvas)
 	_dialogue_voice = AudioStreamPlayer.new()
@@ -117,6 +120,7 @@ func _exit_tree() -> void:
 func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 	_document = document
 	_line_node = ""
+	_line_node_kind = ""
 	_line = {}
 	_lines_read.clear()
 	_history_occurrences.clear()
@@ -262,6 +266,7 @@ static func legacy_stop_index(saved: Clock.State, stops: PackedFloat64Array) -> 
 
 
 func _process(delta: float) -> void:
+	_sync_legacy_voice_volume()
 	if is_instance_valid(_history) or _curtain:
 		return
 	if _shot_active:
@@ -581,8 +586,12 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 	var node := flow.current()
 	if _line_node != String(node.get("id", "")):
 		_line_node = String(node.get("id", ""))
-		_lines_read.clear()
-		_history_occurrences.clear()
+		var next_kind := String(node.get("kind", ""))
+		# 同じイベントの連続した簡易会話だけは、実際に表示した行を残す。
+		if _line_node_kind != "dialogue" or next_kind != "dialogue":
+			_lines_read.clear()
+			_history_occurrences.clear()
+		_line_node_kind = next_kind
 	_line = {}
 	_displayed_lines.clear()
 	_conversation_bar.hide()
@@ -671,6 +680,11 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0, r
 					shown.append(index)
 			# #1249：選べる選択肢が1つもない古い作品では、止まったままにせず理由と戻り先を示す（勝敗や選んだ値は記録しない）。
 			if shown.is_empty():
+				if preview:
+					_text("この場面には選べる選択肢がないため、先へ進めません。\n［編集に戻る］で下見を終了します。", 18, &"StoryNoChoiceReason")
+					var back := _button("編集に戻る", func(): finished.emit(), CONNECT_ONE_SHOT)
+					back.name = &"StoryNoChoiceAuthorReturn"
+					return
 				_text(TEXT_NO_CHOICE, 18, &"StoryNoChoiceReason")
 				if not preview:
 					var stop := _button("物語を中断して戦略地図へ", func(): abandoned.emit())
@@ -964,7 +978,10 @@ func _enter_dialogue_line(line: Dictionary) -> void:
 	_line = line
 	_line.seen = _receipt.is_seen(str(_document.get("id", "")), flow.current_id, line.track, line.id)
 	_waiting_since = 0.0
-	if not _lines_read.any(func(other: Dictionary) -> bool: return other.track == line.track and other.id == line.id):
+	# 別場面で同じ行番号になっても別の台詞。同じ場面の再訪では増やさない。
+	var occurrence := [_line_node, line.track, line.id]
+	if not _history_occurrences.has(occurrence):
+		_history_occurrences[occurrence] = true
 		_lines_read.append(line.duplicate())
 
 
@@ -1055,6 +1072,7 @@ func _replay_history_voice(list: ItemList) -> void:
 		var stream := load_dialogue_voice(_lines_read[selected[0]].voice)
 		if stream != null:
 			_history_voice.stream = stream
+			_sync_legacy_voice_volume()
 			_history_voice.play()
 
 
@@ -1079,7 +1097,19 @@ func _play_dialogue_voice(source: String) -> void:
 	var stream := load_dialogue_voice(source)
 	if stream != null:
 		_dialogue_voice.stream = stream
+		_sync_legacy_voice_volume()
 		_dialogue_voice.play()
+
+
+# These two legacy players bypass the Canvas mixer; authoring keeps its own preview level.
+func _sync_legacy_voice_volume() -> void:
+	if not apply_player_audio_settings:
+		return
+	var gain := clampf(float(_setting("voice_volume", 100)), 0.0, 100.0) / 100.0
+	if not is_equal_approx(_dialogue_voice.volume_linear, gain):
+		_dialogue_voice.volume_linear = gain
+	if not is_equal_approx(_history_voice.volume_linear, gain):
+		_history_voice.volume_linear = gain
 
 
 static func load_dialogue_voice(source: String) -> AudioStream:

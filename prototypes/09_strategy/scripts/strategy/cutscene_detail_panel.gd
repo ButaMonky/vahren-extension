@@ -157,12 +157,18 @@ func _draw_color_icon() -> void:
 
 # オブジェクト設定に現れた順で登録し、詳細欄の基準値・キー値は同じ一項目にまとめる。
 func add_color_target(caption: String, prop: String, button: ColorPickerButton = null) -> void:
+	# 隠れて作り置きしている設定欄の色は、今の色設定には足さず、作り置きの側に覚えさせる。
+	if board._preparing_inspector:
+		board._prepared_colors.append({"caption": caption, "prop": prop, "button": button})
+		return
 	_colors.append({"caption": caption, "prop": prop, "button": button})
 	targets.disabled = false
 	_update_color_hint()
 
 
 func clear_color_targets() -> void:
+	if board._preparing_inspector:
+		return
 	if not targets:
 		return
 	targets.get_popup().hide()
@@ -229,6 +235,9 @@ func offer_color(button: ColorPickerButton, caption: String, active: bool) -> vo
 
 # 以前の部品の通知を切り、現在の値だけ写す。
 func bind_source(control: Variant, caption := "") -> void:
+	# 隠れて設定欄を作り置きしている間は、今つながっている欄（本文の取り消し履歴など）をそのままにする。
+	if board._preparing_inspector:
+		return
 	if panel_id == "curve":
 		if graph._graph != null:
 			graph._graph._finish_points()
@@ -490,18 +499,39 @@ func _active_curve(item: Dictionary) -> bool:
 	return is_instance_valid(source) and board.channel == item.prop and board.selected_key == item.index
 
 
+# 実機記録のある「同じ直線の時間制御を使う位置3軸」だけ、見出しにまとまりを示す。
+# 回転の保存先、混在する方式、候補一覧で選ぶ軸の名前は変えない。
+func _curve_caption(item: Dictionary, track: Dictionary) -> String:
+	if not item.get("whole", false) or item.prop not in MovementMenu.AXES \
+			or not board._movement_groups.get(track.id, false):
+		return item.label
+	for axis: String in MovementMenu.AXES:
+		var keys: Array = track.get("keys", {}).get(axis, [])
+		if keys.size() < 2:
+			return item.label
+		for i in range(keys.size() - 1):
+			if Motion._method(keys[i]) != "linear_curve":
+				return item.label
+	return "[X,Y,Z] " + _method_name("linear_curve")
+
+
 func _update_curve_title() -> void:
 	curve_presets.bind_target()
 	var menu := targets.get_popup()
 	menu.hide()
 	menu.clear()
+	refresh_curve_caption()
+
+
+# グループ切替では、開いている対象メニューやプリセットの編集中状態を閉じない。
+func refresh_curve_caption() -> void:
 	var choices := _curve_choices()
 	var caption := "時間制御"
 	targets.disabled = choices.is_empty()
 	for item in choices:
 		if _active_curve(item):
-			var kind: String = board._current().kind
-			caption = "%s %s" % [board.Cuts.KINDS[kind], item.label]
+			var track: Dictionary = board._current()
+			caption = "%s %s" % [board.Cuts.KINDS[track.kind], _curve_caption(item, track)]
 			break
 	board._panel_layout.set_window_title(panel_id, caption)
 	title.text = " ◷  " + ("時間制御編集" if caption == "時間制御" else caption)
@@ -875,6 +905,13 @@ func apply_whole_points(points: Array, label: String) -> void:
 
 # 制御点を足す。リンク中は中間点を足す（そこに結んだ制御点ができる）。
 func _add_curve_point(at: float) -> void:
+	var current := _whole_track()
+	if current.is_empty() or current.get("locked", false):
+		return
+	var channel_key := _curve_key(current)
+	# 古いメニューからの追加でも、上限なら別のドラッグや履歴を確定する前に止める。
+	if TimeCurve.resolve(current, channel_key).size() >= TimeCurve.MAX_POINTS:
+		return
 	_edit_whole("制御点を追加", func(track: Dictionary):
 		var key := _curve_key(track)
 		var length := TimeCurve.span(track)
@@ -926,13 +963,15 @@ func _whole_curve_menu(menu: PopupMenu) -> void:
 	var points := TimeCurve.resolve(track, key)
 	var spot := view.to_curve(view._start)
 	var hit := view.point_at(view._start, points)
-	menu.set_item_disabled(0, hit >= 0 or spot.x <= 0.0 or spot.x >= 1.0)
+	var linked := TimeCurve.linked(track, key)
+	var full := points.size() >= TimeCurve.MAX_POINTS
+	menu.set_item_disabled(0, full or hit >= 0 or spot.x <= 0.0 or spot.x >= 1.0)
 	menu.set_item_disabled(1, hit < 0)
 	menu.set_item_disabled(2, false)
 	menu.set_item_disabled(3, _whole_clipboard.is_empty())
 	var link := menu.item_count - 1
 	menu.set_item_disabled(link, false)
-	menu.set_item_checked(link, TimeCurve.linked(track, key))
+	menu.set_item_checked(link, linked)
 	menu.index_pressed.connect(func(i: int):
 		if not is_same(track, _whole_track()):
 			return

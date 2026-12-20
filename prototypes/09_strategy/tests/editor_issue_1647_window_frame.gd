@@ -63,6 +63,7 @@ func _exercise(board: Board) -> void:
 		layout._set_open(id, false)
 		await _settle()
 	_check(board.shot == original, "作品は不変")
+	await _modified_mnemonics(board)
 
 
 func _drag_frame(win: Window, point: Vector2, delta: Vector2) -> void:
@@ -147,3 +148,91 @@ func _icon_commands(board: Board, win: Window, id: String, edge: int) -> void:
 	_check(not win.visible, "メニューから閉じる")
 	board._panel_layout._set_open(id, true)
 	await _settle()
+
+
+# ショートカットの修飾キーを別窓メニューのアクセスキーとして受け取らない。
+func _modified_mnemonics(board: Board) -> void:
+	var layout := board._panel_layout
+	for id: String in ["text", "preview"]:
+		layout._set_open(id, true)
+		await _settle()
+		layout._detach(id)
+		await _settle()
+	var panel: Control = layout._panels["text"]
+	var win := _detached(board, "text", panel)
+	var other := _detached(board, "preview", layout._panels["preview"])
+	if not win or not other:
+		return
+	win.size = Vector2i(470, 420)
+	win.position = DisplayServer.screen_get_usable_rect(win.current_screen).position + Vector2i(150, 150)
+	other.size = Vector2i(500, 420)
+	other.position = DisplayServer.screen_get_usable_rect(other.current_screen).position + Vector2i(650, 150)
+	await _settle()
+	var host := panel.get_parent()
+	var edge := int(host.edge)
+	var original := Rect2i(win.position, win.size)
+	var other_rect := Rect2i(other.position, other.size)
+	var other_mode := other.mode
+	var shot := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var selected := board.selected
+	var time := board.time
+	var dirty := board.is_edit_dirty()
+	var closes: Array[int] = []
+	win.close_requested.connect(func(): closes.append(1))
+	var cases: Array = [
+		["通常窓のR", KEY_R, 0, 0],
+		["Ctrl+C", KEY_C, KEY_MASK_CTRL, 0],
+		["Meta+C", KEY_C, KEY_MASK_META, 0],
+		["Ctrl+Shift+C", KEY_C, KEY_MASK_CTRL | KEY_MASK_SHIFT, 0],
+		["Ctrl+M", KEY_M, KEY_MASK_CTRL, 0],
+		["Meta+S", KEY_S, KEY_MASK_META, 0],
+		["修飾なしM", KEY_M, 0, 1],
+		["修飾なしC", KEY_C, 0, 2],
+	]
+	for c: Array in cases:
+		var title: String = c[0]
+		var expected: int = c[3]
+		_drag_frame(win, Vector2(edge + 19, edge + 11), Vector2.ZERO)
+		await _settle()
+		var menu := win.get_node_or_null("StoryWindowIconMenu") as PopupMenu
+		if not _check(menu != null and menu.visible, title + "：実メニュー"):
+			return
+		var close_index := menu.get_item_index(6)
+		var restore_index := menu.get_item_index(1)
+		if not _check(close_index >= 0 and restore_index >= 0 and menu.is_item_disabled(restore_index)
+				and not menu.is_item_disabled(close_index), title + "：項目の可否"):
+			return
+		_check(menu.get_item_accelerator(close_index) == (KEY_MASK_ALT | KEY_F4), title + "：Alt+F4の登録")
+		var fired: Array[int] = []
+		menu.id_pressed.connect(func(id: int): fired.append(id))
+		var event := InputEventKey.new()
+		event.keycode = c[1]
+		event.ctrl_pressed = bool(c[2] & KEY_MASK_CTRL)
+		event.meta_pressed = bool(c[2] & KEY_MASK_META)
+		event.shift_pressed = bool(c[2] & KEY_MASK_SHIFT)
+		event.pressed = true
+		menu.push_input(event, true)
+		await _settle()
+		var kept := is_instance_valid(menu) and menu.visible
+		if expected == 0:
+			_check(fired.is_empty() and kept and win.visible and host._operation < 0 and closes.is_empty(),
+				title + "：別窓コマンドを実行しない")
+		elif expected == 1:
+			_check(fired == [2] and not kept and win.visible and host._operation == 2 and closes.is_empty(),
+				title + "：移動だけを開始")
+		else:
+			_check(fired == [6] and not kept and not win.visible and closes.size() == 1,
+				title + "：その別窓だけを閉じる")
+		_check(Rect2i(win.position, win.size) == original and other.visible and other.mode == other_mode
+			and Rect2i(other.position, other.size) == other_rect, title + "：窓の配置不変")
+		_check(board.shot == shot and board.get_edit_history() == history and board.selected == selected
+			and board.time == time and board.is_edit_dirty() == dirty, title + "：作品・選択・時刻・履歴不変")
+		if kept:
+			menu.hide()
+			await _settle()
+		if host._operation >= 0:
+			_press(win, KEY_ESCAPE)
+			await _settle()
+		if not win.visible and expected != 2:
+			return

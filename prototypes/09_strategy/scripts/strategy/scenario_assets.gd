@@ -24,12 +24,14 @@ var has_missing := false
 var _copies: Dictionary = {}
 var _reserved: Dictionary = {}
 var _new_asset_prefix := ""
+var _source_root := ""    # 書き出し元の作品フォルダー（AI ファイルの相対パスの元）
 
 
 # 外部参照を先に調べ、問題がなければ新しいフォルダーにだけ書く。
 func export_folder(folder: String, data: Dictionary, write_scenario: Callable, source_root := "") -> Error:
 	var payload := data.duplicate(true)
 	payload.portable_assets = 1
+	_source_root = source_root
 	if not source_root.is_empty() and valid_work_id(payload.get(WORK_ID)):
 		_retain_package_assets(source_root)
 		# 同じ作品を別々に再書き出しても、新しい素材の名前が衝突しない。
@@ -186,6 +188,8 @@ static func _missing_references(refs: Array[Dictionary], root: String, audio_che
 	var image_checks: Dictionary[String, bool] = {}
 	for ref: Dictionary in refs:
 		var source := _source_path(ref)
+		if ref.kind == "ai_script" and is_work_relative(ref.path) and not root.is_empty():
+			source = root.path_join(ref.path)
 		if ref.kind == "rig":
 			_collect_rig_missing(result, ref, source, root)
 		elif _checks_timeline_audio(ref):
@@ -240,6 +244,12 @@ static func _add_missing(out: Array[Dictionary], ref: Dictionary, root: String) 
 	elif ref.has("audio_state"):
 		problem.message = "%s　%s" % [ref.label, Timing.audio_problem_text(problem.original_path, ref.audio_state)]
 	out.append(problem)
+
+
+# 作品フォルダーからの相対パス（res://・user://・絶対パス・./assets/ ではないもの）。
+static func is_work_relative(path: String) -> bool:
+	return not path.is_empty() and not path.is_absolute_path() and not path.begins_with("user://") \
+		and not path.begins_with("./")
 
 
 static func _source_path(ref: Dictionary) -> String:
@@ -1033,6 +1043,28 @@ static func _update_paths(data: Dictionary, convert: Callable) -> void:
 static func _references(data: Dictionary) -> Array[Dictionary]:
 	var out := _project_references(data, true)
 	out.append_array(_event_references(data))
+	out.append_array(_ai_script_references(data))
+	return out
+
+
+# 戦闘の AI の Lua ファイル（勢力の ai_script・拠点の戦闘の ai_script_attack / ai_script_defend、#2438 段階2）。
+# 作品の assets に一緒に書き出し、開くときに元の場所へ戻す。
+static func _ai_script_references(data: Dictionary) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var factions: Variant = data.get("factions", [])
+	if factions is Array:
+		for faction: Variant in factions:
+			if faction is Dictionary and faction.get("id") is String:
+				_ref(out, faction, "ai_script", "ai_script", {"route": "repair_ai_script", "id": faction.id,
+					"slot": "ai_script", "label": "勢力「%s」［ID %s］／戦闘の AI ファイル" % [faction.get("name", faction.id), faction.id]})
+	var bases: Variant = data.get("bases", [])
+	if bases is Array:
+		for base: Variant in bases:
+			if not base is Dictionary or not base.get("id") is String:
+				continue
+			for key: String in ["ai_script_attack", "ai_script_defend"]:
+				_ref(out, base, key, "ai_script", {"route": "repair_ai_script", "id": base.id, "slot": key,
+					"label": "拠点「%s」／戦闘の AI ファイル（%s）" % [base.get("name", base.id), "攻め手" if key.ends_with("attack") else "守り手"]})
 	return out
 
 
@@ -1259,6 +1291,14 @@ func _check_builtin_rig(path: String, allow_missing := false) -> void:
 
 
 func _pack_external(path: String, kind: String) -> String:
+	# 戦闘の AI ファイル：作品フォルダーからの相対パスは、作品フォルダーの中から探して一緒に運ぶ。
+	if kind == "ai_script" and is_work_relative(path):
+		if _source_root.is_empty():
+			return path
+		if path.contains("..") or path.contains("\\") or path.contains(":"):
+			problem = "戦闘の AI ファイルの場所が正しくありません：" + path
+			return path
+		return _plan_copy(_source_root.path_join(path).simplify_path(), kind)
 	# 台帳付きの素材は本体の res:// にあっても作品へ同梱する。
 	if kind in ["frame_png", "gpu_font", "dialogue_audio"]:
 		var source := ProjectSettings.globalize_path(Rig.image_path(Canvas.SOURCE_BASE, path)).simplify_path()

@@ -63,11 +63,33 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	v.illusion_miss = (int)std::clamp(number("illusion_miss", (float)v.illusion_miss), 0.0f, 100.0f);
 	v.confusion_miss = (int)std::clamp(number("confusion_miss", (float)v.confusion_miss), 0.0f, 100.0f);
 	v.poison_per = std::clamp(number("poison_per", v.poison_per), 0.0f, 100.0f);
+	// 原作 context の値。イベントで使われる 9999 までを含み、異常値の大量生成は抑える。
+	v.btl_unitmax = (int)std::clamp(number("btl_unitmax", (float)v.btl_unitmax), 0.0f, 10000.0f);
 	// 原作の 1 秒のコマの数（#2129）。1〜1000 に収める。
 	v.frames_per_sec = std::clamp(number("frames_per_sec", v.frames_per_sec), 1.0f, 1000.0f);
 	// 全軍の撤退（rules.vt.army_retreat。既定は切る）。coe は原作 btl_retreat_coe の3つ、kosen は 0〜100。
+	// 自動指揮の on/off とは別に各陣営の攻撃判断を指定できる。不明な指定は既存動作。
+	const Variant ai_value = vt.get("attack_ai", Variant());
+	if (ai_value.get_type() == Variant::ARRAY) {
+		const Array modes = ai_value;
+		for (int team = 0; team < 2 && team < modes.size(); team++) {
+			if (modes[team].get_type() != Variant::STRING) continue;
+			const String mode = modes[team];
+			if (mode == "auto") v.attack_ai[team] = vx::AttackAI::Auto;
+			if (mode == "cautious") v.attack_ai[team] = vx::AttackAI::Cautious;
+		}
+	}
+	v.special_use_percent = (int)std::clamp(number("unit_specialuse_per", 80), 0.0f, 100.0f);
 	const Variant army_value = vt.get("army_retreat", Variant());
 	if (army_value.get_type() == Variant::BOOL) v.army_retreat = (bool)army_value;
+	const Variant destinations = vt.get("retreat_destinations", Variant());
+	if (destinations.get_type() == Variant::ARRAY) {
+		const Array flags = destinations;
+		if (flags.size() == 2 && flags[0].get_type() == Variant::BOOL && flags[1].get_type() == Variant::BOOL) {
+			v.has_retreat_destinations = true;
+			v.retreat_destinations = {(bool)flags[0], (bool)flags[1], false, false};
+		}
+	}
 	const Variant coe_value = vt.get("army_retreat_coe", Variant());
 	if (coe_value.get_type() == Variant::ARRAY) {
 		const Array coe = coe_value;
@@ -78,6 +100,26 @@ static vx::Rules::Vt read_vt_rules(const Dictionary &r) {
 	}
 	v.army_kosen = std::clamp(number("army_kosen", v.army_kosen), 0.0f, 100.0f);
 	v.army_review_frames = std::clamp(number("army_review_frames", v.army_review_frames), 1.0f, 100000.0f);
+	// 軍の作戦（battle_army_tactics.cpp）。名前は原作の context と同じ（btl_ を army_ に）。既定は切る。
+	const Variant tactics_value = vt.get("army_tactics", Variant());
+	if (tactics_value.get_type() == Variant::BOOL) v.army_tactics = (bool)tactics_value;
+	// 接敵したての先制（#2425、battle_classic.cpp）。既定は使う（新方式の原作式の技の兵だけ）。
+	const Variant first_value = vt.get("first_strike", Variant());
+	if (first_value.get_type() == Variant::BOOL) v.first_strike = (bool)first_value;
+	// 騎兵などの距離を保つ動き（#2425、battle_move_style.cpp）。既定は使う（兵種に cavalry_range を書いた CPU の兵だけ）。
+	const Variant cavalry_value = vt.get("cavalry_range", Variant());
+	if (cavalry_value.get_type() == Variant::BOOL) v.cavalry_range = (bool)cavalry_value;
+	// 回復役の相手の選び方（#2425 ⑥、battle_classic.cpp）。既定は使う（動き方 classic の CPU の兵だけ）。
+	const Variant support_value = vt.get("classic_support_ai", Variant());
+	if (support_value.get_type() == Variant::BOOL) v.classic_support_ai = (bool)support_value;
+	// 突撃の駆け込み（#2425 ⑦、battle_classic.cpp）。既定は使う（切ると突撃の技そのものを rush 回撃つ）。
+	const Variant dash_value = vt.get("charge_dash", Variant());
+	if (dash_value.get_type() == Variant::BOOL) v.charge_dash = (bool)dash_value;
+	v.army_battlemode = std::clamp(number("army_battlemode", v.army_battlemode), -100000.0f, 100000.0f);
+	v.army_mode_coe = std::clamp(number("army_mode_coe", v.army_mode_coe), -100000.0f, 100000.0f);
+	v.army_chargemode = std::clamp(number("army_chargemode", v.army_chargemode), -100000.0f, 100000.0f);
+	v.army_attackmode = std::clamp(number("army_attackmode", v.army_attackmode), -100000.0f, 100000.0f);
+	v.army_raidback = std::clamp(number("army_raidback", v.army_raidback), 0.0f, 100.0f);
 	const Variant status_rate_value = vt.get("status_rate", Variant());
 	if (status_rate_value.get_type() == Variant::ARRAY) {
 		const Array rate = status_rate_value;
@@ -130,6 +172,8 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.reach = (float)t.get("range", 0.3);
 	u.cooldown = (float)t.get("cooldown", 1);
 	u.speed = (float)t.get("speed", 1);
+	const Variant test_target = t.get("test_special_target", false);
+	u.test_special_target = test_target.get_type() == Variant::BOOL && (bool)test_target;
 	u.radius = (float)t.get("radius", 0.5);
 	// 押し合いの半径（#1990、原作 radius_press）。0.05〜4 マスの数だけ使う。無ければ 0（radius を使う）。
 	const Variant press_value = t.get("radius_press", Variant());
@@ -156,7 +200,7 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.ranged = (bool)t.get("ranged", false);
 	u.friendly_fire = std::clamp((int)t.get("friendly_fire", 0), 0, 2);   // 0=味方に当たらない 1=味方の建物だけ 2=兵も建物も
 	u.fly = String(t.get("move", "foot")) == "fly";
-	const int summon_max = (int)t.get("summon_max", 0);   // 0・書いていない＝既定の 12（兵種の欄の決まり）
+	const int summon_max = (int)t.get("summon_max", 0);
 	// 動き方の欄（#1813、原作の def と同じ名前、px）。数でなければ書いていない扱い（型の既定）。classic の部隊だけが使う。
 	const auto move_px = [&t](const char *key, float fallback) {
 		const Variant value = t.get(key, Variant());
@@ -168,7 +212,13 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.move_tuning.escape_range = move_px("escape_range", -1.0f);
 	u.move_tuning.escape_run = move_px("escape_run", -1.0f);
 	u.move_tuning.wake_range = move_px("wake_range", 0.0f);
-	u.classic_summon_max = summon_max > 0 ? std::min(summon_max, 1000) : 12;
+	u.move_tuning.cavalry_range = move_px("cavalry_range", 0.0f);   // 距離を保つ（#2425）。0 = 使わない
+	// 原作 0x57F20B の個人上限は直接召喚に適用。弾起点 0x54DF15 では
+	// 所属数だけを見る。旧作品は指定済みの上限を連鎖でも使い、未指定なら12。
+	const bool direct_limit = (bool)t.get("_classic_direct_limit", false);
+	u.classic_summon_max_set = !direct_limit && summon_max > 0;
+	u.classic_summon_max = direct_limit ? std::max(0, summon_max) : (summon_max > 0 ? summon_max : 12);
+	u.classic_opening_summon = (bool)t.get("_classic_opening_summon", false);
 	const Variant strike_value = t.get("fixed_strike", Variant());
 	if (strike_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary strike = strike_value;
@@ -656,6 +706,8 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 	v.attr = (int)d.get("attr", -1);
 	v.range_adjust = std::max(0.0f, (float)d.get("range_adjust", 0));
 	// 行動の速さ（§2）。負・書いていない = 今の cooldown と同じ間隔。
+	const float unit_scale = (float)d.get("classic_move_scale", 1);
+	v.classic_move_scale = std::isfinite(unit_scale) && unit_scale > 0 ? unit_scale : 1.0f;
 	const float action_speed = (float)d.get("action_speed", -1);
 	v.action_speed = std::isfinite(action_speed) && action_speed >= 0.0f ? action_speed : -1.0f;
 	// 魔力と回復（§4、段階③）。数でない・負は 0（技の消費の -1 も 0 = 消費なし）。
@@ -670,6 +722,9 @@ bool BattleNative::set_unit_type_vt(int type, const Dictionary &d) {
 		return std::isfinite(value) ? std::max(-1e9f, std::min(1e9f, value)) : 0.0f;
 	};
 	v.hprec = finite_or_zero("hprec");
+	// 勇敢さ（原作 brave、#2425 の先制の確率 %）。書いていなければ 50（原作 0x585430 の既定）。
+	const float brave = (float)d.get("brave", 50);
+	v.brave = std::isfinite(brave) ? (int)std::lround(std::clamp(brave, -1000.0f, 1000.0f)) : 50;
 	v.mprec = finite_or_zero("mprec");
 	// 技の mp（#2092）：負は「使うと MP が増える」（原作 MP −= mp）。数でなければ 0。
 	const float skill_mp = (float)d.get("skill_mp", 0);

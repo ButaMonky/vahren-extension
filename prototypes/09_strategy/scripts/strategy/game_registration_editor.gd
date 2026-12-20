@@ -16,6 +16,7 @@ var _scenario_fields: VBoxContainer
 var _scenario_id: LineEdit
 var _scenario_name: LineEdit
 var _role_rows: VBoxContainer
+var _role_requirement: Label
 var _problem: Label
 var _destination: LineEdit
 var _scenarios: Array[Dictionary] = []
@@ -86,7 +87,11 @@ func _ready() -> void:
 	_label(_scenario_fields, "遊べる勢力・人材だけに役割IDを付けます。別のシナリオと同じ役割にするには、同じIDを入力してください。")
 	_role_rows = VBoxContainer.new()
 	_scenario_fields.add_child(_role_rows)
+	_scenario_name.text_changed.connect(func(_text: String): _refresh_role_requirement())
 	layout.add_child(HSeparator.new())
+	_role_requirement = _label(layout, "")
+	_role_requirement.name = &"GameRegistrationRoleRequirement"
+	_role_requirement.tooltip_text = "個別の欄は任意ですが、シナリオごとに役割IDが1つ以上必要です。"
 	_destination = _path_field(layout, "書き出す先の親フォルダー", "GameRegistrationDestination", PackedStringArray(), true)
 	_problem = _label(layout, "")
 	_problem.name = "GameRegistrationProblem"
@@ -177,10 +182,10 @@ func _store_scenario() -> void:
 	var scenario: Dictionary = _scenarios[_selected]
 	scenario.id = _scenario_id.text.strip_edges()
 	scenario.name = _scenario_name.text.strip_edges()
-	_scenario_picker.set_item_text(_selected, _scenario_caption(scenario))
 	for entry: Dictionary in _role_inputs:
 		entry.row.role_id = entry.id_field.text.strip_edges()
 		entry.row.role_name = entry.name_field.text.strip_edges()
+	_refresh_role_requirement()
 
 
 func select_scenario(index: int) -> void:
@@ -218,6 +223,7 @@ func _show_scenario(index: int) -> void:
 		_role_rows.remove_child(child)
 		child.queue_free()
 	if index < 0:
+		_refresh_role_requirement()
 		return
 	_scenario_picker.select(index)
 	var scenario: Dictionary = _scenarios[index]
@@ -237,6 +243,29 @@ func _show_scenario(index: int) -> void:
 		name_field.placeholder_text = "役割の表示名（任意）"
 		name_field.text = entry.role_name
 		_role_inputs.append({"row": entry, "id_field": id_field, "name_field": name_field})
+		id_field.text_changed.connect(func(_text: String): _refresh_role_requirement())
+	_refresh_role_requirement()
+
+
+# 入力中はデータを書き換えずに、表示している欄と他のシナリオの確定値から案内する。
+func _refresh_role_requirement() -> void:
+	var missing: Array[String] = []
+	for index: int in _scenarios.size():
+		var scenario: Dictionary = _scenarios[index]
+		var current := index == _selected
+		var has_role: bool = _role_inputs.any(func(entry: Dictionary): return not entry.id_field.text.strip_edges().is_empty()) if current \
+			else scenario.rows.any(func(row: Dictionary): return not row.role_id.is_empty())
+		var caption := _scenario_caption(scenario)
+		_scenario_picker.set_item_text(index, caption if has_role else "［役割未入力］" + caption)
+		if not has_role:
+			var name: String = _scenario_name.text.strip_edges() if current else scenario.name
+			missing.append(name.left(30) + "…" if name.length() > 30 else (name if not name.is_empty() else scenario.source.get_file()))
+	var requirement := "書き出しにはシナリオごとに、遊べる勢力か人材の役割IDを1つ以上入力してください。"
+	if not missing.is_empty():
+		requirement += "\n役割IDが未入力：" + "、".join(missing.slice(0, 2))
+		if missing.size() > 2:
+			requirement += " ほか%d件" % (missing.size() - 2)
+	_role_requirement.text = requirement
 
 
 # 役割を明示的に指定した項目だけをゲームの下書きに含める。

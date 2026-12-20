@@ -1,7 +1,12 @@
 extends "res://tests/editor_issue_1646_preview_context.gd"
 
+const PreviewMenu := preload("res://scripts/strategy/cutscene_preview_context.gd")
+
 
 func _run() -> void:
+	var popup_only := "--monitor-popup-release-only" in OS.get_cmdline_user_args()
+	if popup_only and DisplayServer.get_name() == "headless":
+		root.gui_embed_subwindows = true
 	root.mode = Window.MODE_WINDOWED
 	var fit := root.get_node("ScreenFit")
 	if root.size_changed.is_connected(fit.fit):
@@ -17,6 +22,9 @@ func _run() -> void:
 	for extent in [Vector2i(1920,1080),Vector2i(1366,768)]:
 		root.size = extent
 		root.content_scale_size = extent
+		if popup_only:
+			await _exercise_monitor_popup_boundaries(extent, file)
+			continue
 		await _settle()
 		var board := Board.new()
 		root.add_child(board)
@@ -47,7 +55,8 @@ func _run() -> void:
 			await _tip_motion_rejoin(board)
 			await _tip_motion_player(board)
 		board.free()
-	print("試聴音量 成功 ",passed," 失敗 ",failed)
+		await _exercise_monitor_popup_boundaries(extent, file)
+	print("試聴音量 成功 %d 件、失敗 %d 件" % [passed, failed])
 	quit(int(failed>0))
 
 
@@ -359,3 +368,162 @@ func _tip_motion_player(board: Board) -> void:
 	layout._integrate("player")
 	layout._set_open("player", false)
 	await _settle()
+
+
+# 中身を書き換えず、入力が実際にどのViewportまで届いたかだけを数える。
+class MonitorPopupTap:
+	extends Node
+	var releases := 0
+
+	func _input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			releases += 1
+
+
+func _monitor_popup_frames() -> void:
+	await process_frame
+	await process_frame
+	await process_frame
+
+
+func _exercise_monitor_popup_boundaries(extent: Vector2i, wave: String) -> void:
+	for detached in [false, true]:
+		var board := Board.new()
+		root.add_child(board)
+		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		board.edit_shot({"duration":5.0,"layer_order":"free","tracks":[
+			{"id":"sound","kind":"audio","layer":1,"source":wave,"start":0.0,"end":5.0,"properties":{"volume":0.8}}]})
+		board.seek(2.5)
+		if detached:
+			board._panel_layout._detach("preview")
+			await _monitor_popup_frames()
+			board._preview_row.get_window().size = Vector2i(850, 470)
+			board._preview_row.get_window().position = Vector2i(130, 98)
+		await _monitor_popup_frames()
+		for route in ["ordinary", "transport-held", "stage-held", "volume-held", "transport-idle", "stage-idle"]:
+			await _monitor_popup_case(board, extent, detached, route)
+		board.free()
+		await _monitor_popup_frames()
+
+
+func _monitor_popup_mouse(win: Window, point: Vector2, motion: bool, pressed: bool, mask: int) -> void:
+	var receiver := root if win != root and win.is_embedded() else win
+	var pos := point if receiver == win else Vector2(win.position) + win.get_final_transform() * point
+	var event: InputEventMouse
+	if motion:
+		var move := InputEventMouseMotion.new()
+		move.relative = Vector2(0, -8) if mask else Vector2.RIGHT
+		event = move
+	else:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = pressed
+		event = click
+	event.position = pos
+	event.global_position = pos
+	event.window_id = receiver.get_window_id()
+	event.button_mask = mask
+	receiver.push_input(event, true)
+
+
+func _monitor_popup_audio(board: Board) -> Array:
+	var sound: AudioStreamPlayer = board._canvas._playing.get("sound")
+	if not is_instance_valid(sound) or not sound.playing or not sound.has_stream_playback():
+		return []
+	return [sound.get_instance_id(), sound.get_stream_playback().get_instance_id(), sound.volume_linear,
+		sound.bus, AudioServer.get_bus_volume_db(0)]
+
+
+func _monitor_popup_case(board: Board, extent: Vector2i, detached: bool, route: String) -> void:
+	var row := board._preview_row
+	var volume := row.volume
+	var key: Button = volume.key
+	var win := key.get_window()
+	var tag := "%s 分離=%s %s" % [extent, detached, route]
+	volume._cancel()
+	volume._set_percent(60)
+	var now := board.time
+	var shot := board.shot.duplicate(true)
+	var history := board.get_edit_history().duplicate(true)
+	var selected := board.selected
+	var playing := board._playing
+	var stage := board._preview_stage
+	var start := key.get_global_rect().get_center()
+	var moved := start - Vector2(0, 8)
+	var away := row.scrub.get_global_rect().get_center()
+	_check(win.visible and detached == (win != root) and key.get_global_rect().has_point(moved) and not key.get_global_rect().has_point(away),
+		tag + " 実際の音量ボタンと非対象位置")
+	board._canvas.seek(now, true)
+	await create_timer(0.075).timeout
+	var sound := _monitor_popup_audio(board)
+	_check(not sound.is_empty(), tag + " 無音素材の有効な試聴ハンドル")
+	var key_releases: Array[int] = []
+	var key_zero_moves: Array[int] = []
+	var observer := func(event: InputEvent):
+		if event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			key_releases.append(1)
+		if event is InputEventMouseMotion and event.button_mask == 0:
+			key_zero_moves.append(1)
+	key.gui_input.connect(observer)
+	var held := not route.ends_with("-idle")
+	var expected := 64 if held else 60
+	if held:
+		_monitor_popup_mouse(win, start, true, false, 0)
+		_monitor_popup_mouse(win, start, false, true, MOUSE_BUTTON_MASK_LEFT)
+		_monitor_popup_mouse(win, moved, true, false, MOUSE_BUTTON_MASK_LEFT)
+		await process_frame
+	_check(volume._dragging == held and volume.readout.visible == held and volume.percent == expected,
+		tag + " 開く前の実際の押下状態と数値")
+	if route == "ordinary":
+		_monitor_popup_mouse(win, moved, false, false, 0)
+		await _monitor_popup_frames()
+		_check(key_releases.size() == 1 and not volume._dragging and not volume.readout.visible,
+			tag + " 通常の解放は元の音量ボタンに一度届く")
+	else:
+		if route.begins_with("transport"):
+			_check(PreviewMenu.open(row.play, board), tag + " 通常の再生右メニュー入口")
+		elif route.begins_with("stage"):
+			_check(PreviewMenu.open(stage, board), tag + " 通常の映像面右メニュー入口")
+		else:
+			_check(PreviewMenu.open(key, board), tag + " 通常の音量右メニュー入口")
+		await _monitor_popup_frames()
+		var found := win.find_children("StoryPanelMenu", "PopupMenu", true, false).filter(func(m: Window): return m.visible)
+		var menu: PopupMenu = found[0] if found.size() == 1 else null
+		var valid := menu != null and menu.get_parent().get_window() == win and menu.item_count > 0
+		if valid and route.begins_with("transport"):
+			valid = menu.item_count == 9 and menu.get_item_text(0) == "再生" and menu.get_item_text(6) == "指定時間に移動"
+		elif valid and route.begins_with("stage"):
+			valid = menu.get_item_text(0) == "貼り付け"
+		elif valid:
+			valid = menu.item_count == 11 and menu.get_item_text(0) == "0%"
+		_check(valid, tag + " 同じ窓に既存の正しいメニューが残る")
+		_check(not volume._dragging and not volume.readout.visible and volume.percent == expected,
+			tag + " メニューを開くと数値は保ち保持と表示だけ終了")
+		if valid:
+			var tap := MonitorPopupTap.new()
+			menu.add_child(tap)
+			var actions: Array[int] = []
+			menu.id_pressed.connect(func(id: int): actions.append(id))
+			var event := InputEventMouseButton.new()
+			event.position = Vector2(18, 20)
+			event.window_id = menu.get_window_id()
+			event.button_index = MOUSE_BUTTON_LEFT
+			event.pressed = false
+			menu.push_input(event, true)
+			await process_frame
+			_check(is_instance_valid(tap) and tap.get_viewport() == menu and tap.releases == 1
+				and key_releases.is_empty() and actions.is_empty(), tag + " 解放はメニューだけで処理し項目を実行しない")
+			if is_instance_valid(menu) and menu.visible:
+				menu.hide()
+			await _monitor_popup_frames()
+		var moves_before := key_zero_moves.size()
+		_monitor_popup_mouse(win, away, true, false, 0)
+		await _monitor_popup_frames()
+		_check(key_zero_moves.size() == moves_before and not volume._dragging and not volume.readout.visible,
+			tag + " ボタン外の無押下移動を復帰条件にしない")
+	_check(volume.percent == expected and is_equal_approx(board.time, now) and board._playing == playing
+		and board.shot == shot and board.get_edit_history() == history and not board.is_edit_dirty()
+		and board.selected == selected and _monitor_popup_audio(board) == sound, tag + " 時計・再生・作品・履歴・選択・音を維持")
+	key.gui_input.disconnect(observer)
+	volume._cancel()
+	board._canvas.seek(now, false)

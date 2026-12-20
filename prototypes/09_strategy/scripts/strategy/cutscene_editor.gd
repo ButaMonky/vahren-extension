@@ -38,9 +38,12 @@ const GpuCurves := preload("cutscene_gpu_curve_editor.gd")
 const CameraGuide := preload("cutscene_camera_guide.gd")
 const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd")
 const Waveform := preload("cutscene_waveform.gd")
+const WavPrepared := preload("cutscene_wav_drop_prepared.gd")
+const WavColdPreview := preload("cutscene_wav_preview_playback_prepare.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
 const ObjectGuide := preload("cutscene_object_guide.gd")
+const ReloadPng := preload("cutscene_preview_png_reload.gd")
 const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const ColorRow := preload("res://scripts/strategy/cutscene_color_row.gd")
 const Custom := preload("cutscene_custom_objects.gd")
@@ -129,6 +132,11 @@ var _last_model := {}
 var _media_import_thread: Thread
 var _media_import_timer: Timer
 var _media_import_job: MediaDropJob
+var _wav_drop_seed := {}
+var _wav_inspector_waiting := false
+var _wav_inspector_generation := 0
+var _wav_inspector_mode := Node.PROCESS_MODE_INHERIT
+var _wav_inspector_alpha := 1.0
 var _media_import_shot := {}
 var _media_import_model := {}
 var _media_import_target := {}
@@ -168,14 +176,29 @@ var _audio_mix_open := false
 var _audio_source_end_info: Label
 var _audio_source_end_jump: Button
 var _audio_source_end_at := -1.0
+# 2つの既知PCM16を配置する同期commitの仮欄だけで使う。素材キャッシュとは別。
+var _provisional_audio_end_owner := ""
+var _audio_end_committing_media := false
 var _canvas: Control
 var _preview_stage: Control
 var _timeline: Timeline
 var _fields: VBoxContainer
 var _property_rows := {}
+var _trim_inspector_track: Dictionary = {}
+var _trim_inspector_fields: Dictionary = {}
 var _property_details: Control
 var _property_details_dirty := false
 var _inspector := preload("res://scripts/strategy/cutscene_object_inspector.gd").new()
+# 帯ごとの設定欄の作り置き。帯を選び直すたびに作り直すと一瞬止まるため（cutscene_inspector_cache.gd）。
+var _inspector_cache := preload("res://scripts/strategy/cutscene_inspector_cache.gd").new()
+# 最後に操作された時刻（ミリ秒）。これから INSPECTOR_PREPARE_IDLE 秒たつまでは設定欄の作り置きをしない。
+var _last_input_msec := 0
+# 隠れて作り置きしている間は true。詳細の編集面（本文・色・時間制御）のつなぎ先を変えない。
+var _preparing_inspector := false
+# 作り置き中の設定欄が持つ色の項目（今の色設定には足さない）。
+var _prepared_colors: Array[Dictionary] = []
+const INSPECTOR_PREPARE_STEP := 0.25
+const INSPECTOR_PREPARE_IDLE := 0.6
 var _status := preload("res://scripts/strategy/cutscene_status_meter.gd").new()
 var _preview_row := preload("res://scripts/strategy/cutscene_preview_row.gd").new()
 var _undo_button: Button
@@ -201,6 +224,7 @@ var _motion_edit_button: Button
 var frame_library_root := FrameClip.Library.ROOT
 var _track_status: Label
 var _preview_mute: CheckButton
+var _preview_child_mute: CheckButton
 var _preview_solo: CheckButton
 var _preview_reset: Button
 var _empty_hidden := {}
@@ -226,6 +250,7 @@ var _marker_wait: SpinBox
 var _marker_name: LineEdit
 var _marker_seconds: SpinBox
 var _marker_frames: SpinBox
+var _marker_conflict_notice: Label
 var _marker_delete: Button
 var _marker_previous: Button
 var _marker_next: Button
@@ -244,6 +269,10 @@ var _particle_collision := ParticleCollisionEditor.new()
 var _emission_guide: EmissionGuide
 var _camera_guide: CameraGuide
 var _object_guide: ObjectGuide
+var _preview_portrait_move := {}
+# 下見のドラッグを始めたときの操作枠とキー。AviUtl2 と同じく、つかんだ時点の値に動かした量を足す。
+var _preview_edit_items := {}
+var _preview_edit_tracks := {}
 var _object_guide_mode: CheckButton
 var _object_auto_key := true
 var _camera_editing := false
@@ -365,7 +394,14 @@ class Timeline extends Control:
 	const Hint := preload("cutscene_timeline_hint.gd")
 	const MarkerSnap := preload("cutscene_marker_snap.gd")
 	const MARKER_SNAP_PX := 8.0
-	const LABELS := 96.0
+	const LABELS_DEFAULT := 96.0
+	const LABELS_MAX := 420.0
+	const LABELS_GRIP := 7.0
+	var _labels_width := LABELS_DEFAULT
+	var LABELS: float:
+		get: return clampf(_labels_width, LABELS_DEFAULT, maxf(LABELS_DEFAULT, minf(LABELS_MAX, floorf(size.x * 0.45))))
+	var _labels_resize := false
+	var _labels_offset := 0.0
 	const ROW_BUTTONS := {1:"layer.show", 2:"layer.audio", 4:"layer.solo"}
 	const ROW_ACTION_BASE := 10
 	const MARKER_TOP := 15.0
@@ -386,6 +422,9 @@ class Timeline extends Control:
 	const EDGE_HIT := 8.0
 	enum BandHit { OUTSIDE, BODY, LEFT_EDGE, RIGHT_EDGE }
 	const WAVE_BUDGET_USEC := 1600
+	const WAVE_READY_MP3_LIMIT := 4
+	const MIXED_WAV_PREFIX_BUDGET_USEC := 480
+	const MIXED_WAV_PREFIX_SECONDS := 0.25
 	const FPS := 60.0
 	var workbench
 	var dragging := false
@@ -396,13 +435,21 @@ class Timeline extends Control:
 	var _marker_preview := 0.0
 	var _marker_drag_x := 0.0
 	var _marker_drag_view := {}
+	var _marker_stop_notice_at := -1.0
+	var _marker_stop_notice_serial := 0
 	var select_group_on_click := true
 	var focus_on_click := true
 	var follow_selection := true
 	var lock_preview_with_layer := true
 	var select_layer_on_click := true
 	var _double_band_press := false
-	var show_waveform := true
+	var show_waveform := true:
+		set(value):
+			if show_waveform == value:
+				return
+			show_waveform = value
+			if value and not is_processing() and _waveforms.values().any(func(wave: Waveform) -> bool: return not wave.done):
+				set_process(true)
 	enum PreviewClick { OFF = -1, STOP, PAUSE, SEEK }
 	var preview_click := PreviewClick.STOP
 	var show_tempo := false
@@ -414,7 +461,16 @@ class Timeline extends Control:
 	var wheel_vertical := false
 	var wheel_playhead := true
 	var _waveforms := {}
+	var _wave_load_owner: Waveform
+	var _wave_load_source := ""
 	var _wave_lines := {}
+	var _wav_view_worker: Thread
+	var _wav_view_retiring: WavPrepared.RetiredView
+	var _wav_reader := WavPrepared.new()
+	var _wav_view_request := {}
+	var _wav_view_running := {}
+	var _wav_view_rejected := {}
+	var _wav_view_generation := 0
 	var _view_start := 0.0
 	var _zoom := 1.0
 	var _scale_level := -1
@@ -497,8 +553,10 @@ class Timeline extends Control:
 		focus_exited.connect(frame_range.cancel_drag.bind(self))
 		visibility_changed.connect(frame_range.cancel_drag.bind(self))
 		focus_exited.connect(_view_drag.cancel)
+		focus_exited.connect(_clear_marker_stop_notice)
 		focus_exited.connect(func(): _heading_key_used = false)
 		visibility_changed.connect(_view_drag.cancel)
+		visibility_changed.connect(_clear_marker_stop_notice)
 		mouse_exited.connect(_hover_changed.bind(Vector2.INF))
 
 
@@ -530,7 +588,125 @@ class Timeline extends Control:
 				pending = pending or not wave.done
 		_waveforms = next
 		_wave_lines.clear()
-		set_process(pending)
+		set_process(pending or _wave_load_owner != null or _wav_view_worker != null or not _wav_view_request.is_empty())
+
+
+	# 表示窓から、指定した帯の音源上の秒と画面列数を求める。
+	func _wav_window(track_start: float, source_in: float, track_end := INF) -> Dictionary:
+		var left := maxf(_view_start, track_start)
+		var right := minf(track_end, _view_start + _visible_duration())
+		var width := ceili(pixel(right) - pixel(left))
+		if right <= left or width < 1 or width > WavPrepared.Reader.MAX_COLUMNS:
+			return {}
+		return {"first": left - track_start + source_in, "end": right - track_start + source_in,
+			"columns": width}
+
+
+	# 窓と世代が一致した準備結果だけ使い、シーク時は最新の要求を一つだけ残す。
+	func _visible_wav_tile(track: Dictionary) -> Dictionary:
+		var seed: Dictionary = workbench._wav_drop_seed
+		if seed.is_empty() or track.get("kind") != "audio" or track.has("clear_audio_buffer") \
+				or WavPrepared.resolved(String(track.get("source", ""))) != seed.source:
+			return {}
+		var view := _wav_window(float(track.start), float(track.get("source_in", 0.0)), float(track.end))
+		if view.is_empty():
+			return {}
+		var rate: int = seed.stream.mix_rate
+		var cap: int = roundi(float(seed.seconds) * rate)
+		var start := clampi(floori(clampf(view.first, 0.0, seed.seconds) * rate), 0, cap)
+		var stop := clampi(ceili(clampf(view.end, 0.0, seed.seconds) * rate), 0, cap)
+		if stop <= start or stop - start > WavPrepared.Reader.MAX_WINDOW_FRAMES:
+			return {}
+		if seed.first == start and seed.end == stop and seed.columns == view.columns:
+			return seed
+		if not _wav_track_can_request(track, seed):
+			return {}
+		var token := {"source": seed.source, "mtime": seed.mtime, "size": seed.size,
+			"track": String(track.id), "generation": _wav_view_generation, "view": view}
+		if token != _wav_view_running and token != _wav_view_rejected and token != _wav_view_request:
+			_wav_view_request = token
+			set_process(true)
+		return {}
+
+
+	# 同じ窓の結果は共有できるが、新しい窓は選んだ帯か最初に追加した帯だけが要求する。
+	func _wav_track_can_request(track: Dictionary, seed: Dictionary) -> bool:
+		var selected_track: Dictionary = workbench._current()
+		var selected_source := WavPrepared.resolved(String(selected_track.get("source", "")))
+		var selected_id: String = String(selected_track.get("id", ""))
+		var selected_wav: bool = selected_track.get("kind") == "audio" and not selected_track.has("clear_audio_buffer") \
+			and selected_source == seed.source
+		return String(track.id) == (selected_id if selected_wav else String(seed.get("track_id", "")))
+
+
+	# 別窓へ移した直後も、終了待ちの読み取りを実行枠に数える。
+	func _wav_reading() -> bool:
+		return _wav_view_worker != null or (_wav_view_retiring != null and _wav_view_retiring.running())
+
+
+	# 描画中の波形拡大・移動は再生資源を読み直さず、表示区間だけを別スレッドで読む。
+	func _advance_wav_view() -> void:
+		if _wav_view_retiring != null:
+			if _wav_view_retiring.running():
+				return
+			_wav_view_retiring = null
+		if _wav_view_worker != null:
+			if _wav_view_worker.is_alive():
+				return
+			var raw: Variant = _wav_view_worker.wait_to_finish()
+			_wav_view_worker = null
+			var request := _wav_view_running
+			_wav_view_running = {}
+			var result: Dictionary = raw if raw is Dictionary else {}
+			var seed: Dictionary = workbench._wav_drop_seed
+			var track := KeyTools.track_index(workbench.shot, request.track)
+			if _wav_view_request.is_empty() and request.generation == _wav_view_generation and track >= 0 \
+					and not seed.is_empty() and seed.source == request.source and seed.mtime == request.mtime \
+					and seed.size == request.size:
+				var item: Dictionary = workbench.shot.tracks[track]
+				var same_view: bool = _wav_window(float(item.start), float(item.get("source_in", 0.0)), float(item.end)) == request.view
+				if same_view and _wav_track_can_request(item, seed) and not result.is_empty() \
+						and WavPrepared.new().matches_source(seed.source, result):
+					result.track_id = seed.track_id
+					workbench._wav_drop_seed = result
+					queue_redraw()
+				elif same_view:
+					_wav_view_rejected = request
+		if _wav_view_request.is_empty():
+			return
+		var import_job: RefCounted = workbench._media_import_job
+		if import_job != null and not import_job.wav_view.is_empty():
+			return
+		var data := _wav_view_request
+		_wav_view_request = {}
+		var current: Dictionary = workbench._wav_drop_seed
+		if current.is_empty() or current.source != data.source or current.mtime != data.mtime or current.size != data.size:
+			return
+		var worker := Thread.new()
+		if worker.start(_wav_reader.prepare.bind(current.source, data.view, current, Callable(), false)) == OK:
+			_wav_view_running = data
+			_wav_view_worker = worker
+		else:
+			_wav_view_rejected = data
+
+
+	# 場面切替後の古い窓を描かない。読み取り中の小さな窓は終了時に回収する。
+	func _reset_wav_view() -> void:
+		_wav_view_generation += 1
+		_wav_view_request = {}
+		_wav_view_rejected = {}
+
+
+	func _exit_tree() -> void:
+		var unfinished := _wav_view_worker
+		_wav_view_worker = null
+		_wav_view_running = {}
+		_reset_wav_view()
+		if unfinished != null:
+			_wav_view_retiring = WavPrepared.RetiredView.new()
+			_wav_view_retiring.reap(unfinished, _wav_reader, get_tree())
+			_wav_reader = WavPrepared.new()
+
 
 	# 帯の素材から、現在共有している解析を取り出す。
 	func _audio_waveform(track: Dictionary) -> Waveform:
@@ -538,20 +714,99 @@ class Timeline extends Control:
 			return null
 		return _waveforms.get(String(track.get("source", "")))
 
-	# 1フレームの読み込み時間を抑え、長い音声でも編集操作を受け付ける。
-	func _process(_delta: float) -> void:
-		var until := Time.get_ticks_usec() + WAVE_BUDGET_USEC
+	# 後続MP3も既存ワーカーを順番に使い、先頭の本解析完了まで初表示を待たせない。
+	func _advance_wave_read(source: String, wave: Waveform) -> void:
+		wave.advance()
+		if wave.has_compressed_loader():
+			_wave_load_owner = wave
+			_wave_load_source = source
+
+
+	func _advance_wave_prefix() -> void:
+		if _wave_load_owner != null:
+			if _wave_load_owner.compressed_load_running():
+				return
+			var current: Waveform = _waveforms.get(_wave_load_source)
+			var completed := _wave_load_owner
+			_wave_load_owner = null
+			if is_same(current, completed):
+				_advance_wave_read(_wave_load_source, completed)
+				queue_redraw()
+		if _wave_load_owner != null or _waveforms.size() < 2:
+			return
+		# WAV/Oggとの混在中は従来の処理順を保つ。
+		var prepared := 0
 		for wave: Waveform in _waveforms.values():
 			if wave.done:
 				continue
+			if not wave.is_mp3_wave():
+				return
+			if not wave.waits_for_mp3_prefix():
+				prepared += 1
+				# 全量解析前の圧縮データを大量に同時保持しない。
+				if prepared >= WAVE_READY_MP3_LIMIT:
+					return
+		for source: String in _waveforms:
+			var wave: Waveform = _waveforms[source]
+			if wave.waits_for_mp3_prefix():
+				_advance_wave_read(source, wave)
+				break
+
+
+	# 圧縮音声より後ろの選択済みPCMは、最初の見える山だけを同じ予算内で先に作る。
+	func _advance_selected_mixed_wav(until: int) -> void:
+		if not show_waveform or _waveforms.size() < 2:
+			return
+		var selected_track: Dictionary = workbench._current()
+		var source := String(selected_track.get("source", ""))
+		if selected_track.get("kind") != "audio" or selected_track.has("clear_audio_buffer") \
+				or source.get_extension().to_lower() != "wav" or float(selected_track.get("source_in", 0.0)) > 0.0:
+			return
+		var wave: Waveform = _waveforms.get(source)
+		if wave == null or wave.done or wave.analyzed >= MIXED_WAV_PREFIX_SECONDS:
+			return
+		var cached: Variant = workbench._canvas._sounds.get(Rig.image_path(Canvas.SOURCE_BASE, source))
+		if not cached is AudioStreamWAV:
+			return
+		var compressed_ahead := false
+		for earlier: String in _waveforms:
+			if earlier == source:
+				break
+			if not _waveforms[earlier].done and earlier.get_extension().to_lower() in ["mp3", "ogg"]:
+				compressed_ahead = true
+				break
+		if not compressed_ahead:
+			return
+		var limit := mini(until, Time.get_ticks_usec() + MIXED_WAV_PREFIX_BUDGET_USEC)
+		var before := wave.analyzed
+		while not wave.done and wave.analyzed < MIXED_WAV_PREFIX_SECONDS and Time.get_ticks_usec() < limit:
+			wave.advance()
+		if wave.done or wave.analyzed != before:
+			queue_redraw()
+
+
+	# 1フレームの読み込み時間を抑え、長い音声でも編集操作を受け付ける。
+	func _process(_delta: float) -> void:
+		_advance_wav_view()
+		var until := Time.get_ticks_usec() + WAVE_BUDGET_USEC
+		_advance_wave_prefix()
+		_advance_selected_mixed_wav(until)
+		for source: String in _waveforms:
+			var wave: Waveform = _waveforms[source]
+			# 表示を外したWAVは概要解析を止め、再表示時に読みかけのまま再開する。
+			if wave.done or (not show_waveform and source.get_extension().to_lower() == "wav"):
+				continue
 			var before := wave.analyzed
 			while not wave.done and Time.get_ticks_usec() < until:
-				wave.advance()
+				if wave.has_compressed_loader() or (_wave_load_owner != null and wave.needs_compressed_loader()):
+					break
+				_advance_wave_read(source, wave)
 			if wave.done or wave.analyzed != before:
 				queue_redraw()
 			if not wave.done:
 				return
-		set_process(false)
+		set_process(_wave_load_owner != null or _wav_view_worker != null or not _wav_view_request.is_empty())
+
 
 	# ラベルを固定し、右側の時間だけを拡大・横移動する。
 	func _fixed_scale() -> float:
@@ -628,6 +883,7 @@ class Timeline extends Control:
 
 
 	func reset_view() -> void:
+		_clear_marker_stop_notice()
 		frame_range.clear()
 		dragging = false
 		_view_drag.cancel()
@@ -788,6 +1044,8 @@ class Timeline extends Control:
 
 
 	func _get_cursor_shape(point: Vector2) -> int:
+		if _labels_resize or (workbench != null and not workbench.shot.is_empty() and _labels_grip(point)):
+			return CURSOR_HSIZE
 		if workbench != null and workbench._display == 0 and (_points._index >= 0 or _points.hit_track(self, point) >= 0):
 			return CURSOR_HSIZE
 		var hit := _band_action if not _band_id.is_empty() else _band_hit(point)
@@ -814,6 +1072,8 @@ class Timeline extends Control:
 
 
 	func _get_tooltip(point: Vector2) -> String:
+		if _labels_grip(point):
+			return "ドラッグで段名の列幅を変更。ダブルクリックで既定幅に戻します。"
 		var head_y := point.y - _scroll_y()
 		if head_y >= MARKER_TOP and head_y < MARKER_BOTTOM:
 			var index := _marker_at(point.x)
@@ -1467,9 +1727,51 @@ class Timeline extends Control:
 		return _layer_snap.nearest(PackedFloat64Array([at]), radius).get("time", at)
 
 
+	# 段名の見出し内だけ。時間軸や帯のドラッグ開始点を奪わない。
+	func _labels_grip(point: Vector2) -> bool:
+		var header_y := point.y - _scroll_y()
+		return workbench._display == 0 and not workbench._playing and header_y >= 2.0 and header_y < HEADER - 2.0 \
+			and point.x >= LABELS - LABELS_GRIP and point.x < LABELS
+
+
+	func _set_labels_width(value: float) -> void:
+		_labels_width = clampf(value, LABELS_DEFAULT, maxf(LABELS_DEFAULT, minf(LABELS_MAX, floorf(size.x * 0.45))))
+		clamp_view()
+		queue_redraw()
+
+
+	func _handle_labels_resize(event: InputEvent) -> bool:
+		if event is InputEventMouseMotion:
+			if _labels_resize:
+				if (event.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+					_labels_resize = false
+				else:
+					_set_labels_width(event.position.x + _labels_offset)
+					return true
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if _labels_resize and not event.pressed:
+				_labels_resize = false
+				return true
+			if event.pressed and not event.alt_pressed and not event.shift_pressed \
+					and not event.is_command_or_control_pressed() and _labels_grip(event.position):
+				if event.double_click:
+					_set_labels_width(LABELS_DEFAULT)
+				else:
+					_labels_resize = true
+					_labels_offset = LABELS - event.position.x
+				return true
+		return false
+
+
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
 			return
+		if _handle_labels_resize(event):
+			accept_event()
+			return
+		# 案内だけを消す。Escが元から届く先やドラッグの取消条件は変えない。
+		if _marker_stop_notice_at >= 0.0 and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			_clear_marker_stop_notice()
 		if event is InputEventMouseMotion or event is InputEventMouseButton:
 			_hover_changed(event.position)
 		# 帯の中間点上でも子を開ける。固定見出しの下に隠れた段は除く。
@@ -1501,9 +1803,12 @@ class Timeline extends Control:
 		if workbench._display == 0 and tempo.handle(self, event):
 			accept_event()
 			return
+		var point_band_before: int = workbench.selected
 		if workbench._display == 0 and _points.handle(self, event):
 			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-				workbench._layer_cursor = -1
+				# 選択済み帯の中間点は、段選択が無効なら帯本体の単押しと同じ段を保つ。
+				if select_layer_on_click or not focus_on_click or workbench.selected != point_band_before:
+					workbench._layer_cursor = -1
 				queue_redraw()
 			accept_event()
 			return
@@ -1800,6 +2105,7 @@ class Timeline extends Control:
 		var index := _marker_at(x)
 		if index < 0:
 			return false
+		_clear_marker_stop_notice()
 		if double_click:
 			preload("cutscene_mark_dialog.gd").open(workbench, 0.0, index)
 			return true
@@ -1831,6 +2137,7 @@ class Timeline extends Control:
 
 
 	func cancel_marker_drag() -> void:
+		_clear_marker_stop_notice()
 		tempo.dragging = -1
 		_box_from = Vector2.INF
 		if not _band_id.is_empty():
@@ -1997,7 +2304,66 @@ class Timeline extends Control:
 			_draw_edge_time(font)
 		if show_edge_time:
 			_points.draw_time(self, font)
+		_draw_marker_stop_notice(font)
+		if workbench._display == 0:
+			var divider := roundf(LABELS) - 4.0
+			draw_line(Vector2(divider, 5.0), Vector2(divider, HEADER - 5.0), Color("747474"))
+			draw_line(Vector2(divider + 2.0, 5.0), Vector2(divider + 2.0, HEADER - 5.0), Color("acacac"))
+
 		draw_set_transform(Vector2.ZERO)
+
+
+	# その目印を離した場所に理由だけを残す。前の案内の期限で次の案内を消さない。
+	func _show_marker_stop_notice(at: float) -> void:
+		_marker_stop_notice_at = at
+		_marker_stop_notice_serial += 1
+		get_tree().create_timer(2.5).timeout.connect(_expire_marker_stop_notice.bind(_marker_stop_notice_serial))
+		queue_redraw()
+
+
+	# 同じ案内の期限だけを有効にする。
+	func _expire_marker_stop_notice(serial: int) -> void:
+		if serial == _marker_stop_notice_serial:
+			_clear_marker_stop_notice()
+
+
+	# 案内を消しても、時計・選択・元の入力状態には触れない。
+	func _clear_marker_stop_notice() -> void:
+		if _marker_stop_notice_at < 0.0:
+			return
+		_marker_stop_notice_at = -1.0
+		_marker_stop_notice_serial += 1
+		queue_redraw()
+
+
+	# 狭い枠で長文を切って理由を隠さず、短いが意味の残る案内に切り替える。
+	func _marker_stop_notice_text(font: Font) -> String:
+		if _marker_stop_notice_at < 0.0:
+			return ""
+		for note: String in [TEXT_DUPLICATE_STOP, "クリック待ちが重複"]:
+			if font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0 <= size.x - LABELS:
+				return note
+		return ""
+
+
+	# 目印帯からはみ出さない枠を、既存の吸着案内と同じ寸法で置く。
+	func _marker_stop_notice_bounds(font: Font) -> Rect2:
+		var note := _marker_stop_notice_text(font)
+		if note.is_empty():
+			return Rect2()
+		var width := font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12.0
+		var left := clampf(pixel(_marker_stop_notice_at) + 4.0, LABELS, size.x - width)
+		return Rect2(left, MARKER_TOP, width, HEADER - MARKER_TOP)
+
+
+	# 描画だけにし、ポップアップや入力を受ける部品を作らない。
+	func _draw_marker_stop_notice(font: Font) -> void:
+		var bounds := _marker_stop_notice_bounds(font)
+		if not bounds.has_area():
+			return
+		draw_rect(bounds, Color("#132333"))
+		draw_string(font, Vector2(bounds.position.x + 6.0, HEADER - 6.0), _marker_stop_notice_text(font),
+			HORIZONTAL_ALIGNMENT_LEFT, bounds.size.x - 10.0, 13, Color("#7fe0ff"))
 
 
 	func _draw_edge_time(font: Font) -> void:
@@ -2255,7 +2621,6 @@ class Timeline extends Control:
 		_hover_index = _hover_at(pointer)
 		_hover_heading = _heading_at(pointer)
 		var highlighted := _order_target if _order_drag else _hover_heading
-		var tracks_by_id := {}
 		var shown_end := _bands_end
 		var tracks: Array = workbench.shot.tracks
 		var visible := _visible_rows(rows.size())
@@ -2351,14 +2716,7 @@ class Timeline extends Control:
 					var visible_band := band.intersection(Rect2(LABELS, top, size.x - LABELS, row_height))
 					for x in range(floori(visible_band.position.x), floori(visible_band.end.x) - 6, 8):
 						draw_line(Vector2(x, band.end.y), Vector2(x + 6, band.position.y), Color("#a7a0b285"))
-				if selected:
-					var origin := Cuts.key_origin(track)
-					for pair: Array in track.get("keys", {}).get(workbench.channel, []):
-						var at := origin + float(pair[0])
-						if workbench._time_in_track(track, at) and pixel(at) >= LABELS:
-							draw_circle(Vector2(pixel(at), top + row_height * 0.5), 3, Color("#ffdf9d"))
-				if not workbench._key_selection.is_empty():
-					tracks_by_id[track.id] = [Cuts.key_origin(track), top + row_height * 0.5]
+				# 選んだ帯にキーの位置の点は描かない。AviUtl2 の帯に出るのは中間点の印だけで、点が中間点に見えて紛らわしい。
 			# 隣の帯が外縁を覆わないように段内の帯を先に描く。
 			if hover_band.has_area():
 				_outline.draw_hover(self, hover_band, int(LABELS))
@@ -2376,24 +2734,20 @@ class Timeline extends Control:
 			while font_size > 10 and font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > LABELS - 10:
 				font_size -= 1
 			draw_string(font, Vector2(4, top + floorf(row_height * 0.5) + roundf(font_size / 3.0)), label, 0, LABELS - 10, font_size, label_color)
-		for ref: Array in workbench._key_selection:
-			var slot: Array = tracks_by_id.get(ref[0], [])
-			if not slot.is_empty():
-				var x := pixel(float(slot[0]) + float(ref[2]))
-				if x >= LABELS:
-					draw_circle(Vector2(x, slot[1]), 4, Color("#ffbb6e"))
+		# 選んだキーの点も帯の上には描かない（キーは「項目のキー」の表示で見る）。
 
 	# 段見出しは帯の後で描く。追従しない名前の左側は見出しで隠れる。
 	func _draw_band_name(font: Font, track: Dictionary, band: Rect2, shown: Rect2) -> void:
 		var label_x := shown.position.x if follow_band_name else band.position.x
 		var caption := ""
 		var wave := _audio_waveform(track) if track.kind == "audio" and show_waveform else null
-		if wave == null or not hide_waveform_name or not _wave_lines.has(track.id):
+		var visible_wav := not _visible_wav_tile(track).is_empty() if wave != null else false
+		if wave == null or not hide_waveform_name or (not visible_wav and not _wave_lines.has(track.id)):
 			caption = "%s%s%s" % [
 				"↻ " if track.get("loop", false) else "",
 				"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "",
 				workbench._band_caption(track)]
-		if wave != null and not wave.message.is_empty():
+		if wave != null and not visible_wav and not wave.message.is_empty():
 			if caption.is_empty():
 				label_x = shown.position.x
 			else:
@@ -2416,6 +2770,10 @@ class Timeline extends Control:
 			_wave_lines.erase(track.id)
 			return
 		var source_time := float(track.get("source_in", 0.0))
+		var tile := _visible_wav_tile(track)
+		if not tile.is_empty():
+			_draw_wav_tile(track, band, ink, tile)
+			return
 		var visible_time := minf(maxf(wave.seconds - source_time, 0.0), float(track.end) - float(track.start))
 		var analyzed_time := minf(visible_time, maxf(wave.analyzed - source_time, 0.0))
 		var right := pixel(float(track.start) + analyzed_time)
@@ -2438,6 +2796,29 @@ class Timeline extends Control:
 			# 拡大しても隣り合う解析区間の間に無音のような隙間を作らない。
 			var width := audio_rect.size.x / _wave_columns(audio_rect, wave.peaks.size() * fraction)
 			draw_multiline(saved.lines, Color("f0f0f080"), width)
+
+
+	# 既存と同じ色・高さで、読んだ窓のサンプルだけを実際の時間座標へ描く。
+	func _draw_wav_tile(track: Dictionary, band: Rect2, ink: Color, tile: Dictionary) -> void:
+		var rate: int = tile.stream.mix_rate
+		var from_source := float(track.start) - float(track.get("source_in", 0.0))
+		var left := maxf(band.position.x, pixel(from_source + float(tile.first) / rate))
+		var right := minf(band.end.x, pixel(from_source + float(tile.end) / rate))
+		if right - left < 1.0:
+			return
+		var rect := Rect2(left, band.position.y, right - left, band.size.y)
+		_fill_band(rect, ink)
+		var midpoint := _wave_baseline(rect)
+		draw_line(Vector2(left, midpoint), Vector2(right, midpoint), Color("e0e0e038"))
+		var extrema: RefCounted = tile.peaks
+		var data := PackedFloat32Array()
+		data.resize(extrema.maxima.size())
+		for i in data.size():
+			data[i] = float(maxi(absi(extrema.minima[i]), absi(extrema.maxima[i]))) / 32768.0
+		var lines := _audio_lines(data, rect, 1.0)
+		if not lines.is_empty():
+			var width := rect.size.x / _wave_columns(rect, data.size())
+			draw_multiline(lines, Color("f0f0f080"), width)
 
 
 	func _wave_columns(bounds: Rect2, bins: float) -> int:
@@ -2504,6 +2885,7 @@ class Timeline extends Control:
 
 
 func _ready() -> void:
+	_use_japanese_fallback()
 	# 上下の列をパネルに直結し、下端の枠をステータスに接する。
 	add_theme_constant_override("separation", 0)
 	get_window().files_dropped.connect(_drop_portraits)
@@ -2511,6 +2893,13 @@ func _ready() -> void:
 	_media_import_timer.wait_time = 0.05
 	_media_import_timer.timeout.connect(_poll_media_import)
 	add_child(_media_import_timer)
+	# 手が空いているときに、まだ開いていない帯の設定欄を1本ずつ作っておく（初めて選んだときも止まらないように）。
+	var prepare := Timer.new()
+	prepare.name = &"StoryInspectorPrepare"
+	prepare.wait_time = INSPECTOR_PREPARE_STEP
+	prepare.timeout.connect(_prepare_inspector)
+	add_child(prepare)
+	prepare.start()
 	add_to_group("cutscene_terms")
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2549,7 +2938,8 @@ func _ready() -> void:
 	bar.add_child(separator)
 	_build_history_controls(bar)
 	_object_guide_mode = _guide_toggle(bar, "StoryObjectGuideMode", "直接操作", true)
-	_object_guide_mode.tooltip_text = "下見で画像やテキストを選び、移動・拡大・回転します。使える操作は帯の種類で変わります。"
+	_object_guide_mode.tooltip_text = "下見で画像やテキストを選び、移動・拡大・回転します。使える操作は帯の種類で変わります。" \
+		+ "\n" + ObjectGuide.OVERLAP_PICK_HINT
 	_object_guide_mode.toggled.connect(func(_on: bool): _sync_preview_bounds())
 	var snap := _guide_toggle(bar, "StoryObjectGuideSnap", "吸着", true)
 	snap.tooltip_text = "画面や他の物の端・中央に吸着します。Altで一時的に外します。"
@@ -2589,6 +2979,7 @@ func _ready() -> void:
 	var stage := preload("cutscene_preview_stage.gd").new()
 	stage.custom_minimum_size = Vector2(240, 145)
 	_canvas = preload("cutscene_preview_canvas.gd").new()
+	_canvas.author_text_arrival = _author_preview_text_arrival
 	_canvas.editor_backdrop = true
 	_canvas.tree_entered.connect(_watch_preview_window.bind(true))
 	_canvas.tree_exiting.connect(_watch_preview_window.bind(false))
@@ -2599,9 +2990,10 @@ func _ready() -> void:
 	stage.add_child(_object_guide)
 	_object_guide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_object_guide.selection_changed.connect(_select_preview_objects)
-	_object_guide.edit_started.connect(_begin_edit_group)
+	_object_guide.edit_started.connect(_begin_preview_object_edit)
 	_object_guide.values_changed.connect(_set_preview_object_values)
 	_object_guide.edit_finished.connect(_finish_preview_object_edit)
+	_object_guide.section_pinned.connect(_sync_preview_section_pin)
 	preload("cutscene_camera_drag.gd").attach(self, stage)  # #1563 O10：カメラ制御の右ドラッグ
 	_mask_overlay = BoundsOverlay.new()
 	_mask_overlay.focus_mode = Control.FOCUS_CLICK
@@ -2778,12 +3170,22 @@ func _ready() -> void:
 
 
 func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "", node_id := "") -> void:
+	# この写しは同じ作品の場面だけをまたぐ。履歴は今までどおり場面ごとに閉じる。
+	if not _window_style_clipboard.is_empty() and not is_same(project_data, _window_style_owner):
+		_window_style_clipboard = {}
+		_window_style_owner = {}
 	_layer_cursor = -1
 	_lock_origin = ""
 	_clear_preview_only()
 	var origin := {"event": event_id, "node": node_id} if not event_id.is_empty() and not node_id.is_empty() else {}
 	var same_shot := is_same(shot, value) and _origin == origin
+	# 同じ作品でも、作品全体の資料が替わったら設定欄の中身（素材の一覧など）が変わりうる。
+	if not same_shot or not is_same(project_data, _project):
+		_inspector_cache.clear()
 	if not same_shot:
+		_clear_wav_inspector_wait()
+		_wav_drop_seed = {}
+		_timeline._reset_wav_view()
 		end_edit_session()
 		_timeline.reset_view()
 	else:
@@ -2869,6 +3271,8 @@ func end_edit_session() -> void:
 	_movement_groups.clear()
 	_reset_track_preview()
 	_release_detail_panels()
+	_trim_inspector_track = {}
+	_trim_inspector_fields = {}
 	shot = {}
 	_preview_row.sync_sections(time)
 	_inspector.clear_selection()
@@ -3059,10 +3463,14 @@ func redo_edit() -> bool:
 func restore_edit_history_position(position: int) -> bool:
 	_finish_current_gesture()
 	if shot != _last_model:
+		_clear_wav_inspector_wait()
+		_timeline._reset_wav_view()
 		edit_shot(shot, _project, _origin.get("event", ""), _origin.get("node", ""))
 		return false
 	if position < 0 or position > _history.size() or position == _history_position:
 		return false
+	_clear_wav_inspector_wait()
+	_timeline._reset_wav_view()
 	var backward := position < _history_position
 	var entry := _history[position] if backward else _history[position - 1]
 	var view: Dictionary = entry.before_view if backward else entry.after_view
@@ -3084,6 +3492,19 @@ func restore_edit_history_position(position: int) -> bool:
 	shot.clear()
 	shot.merge(_last_model.duplicate(true))
 	_history_position = position
+	# 最後の音声帯を外した履歴では、同名で戻っても古いPCMを再投入しない。
+	if not _wav_drop_seed.is_empty():
+		var wav_source: String = _wav_drop_seed.source
+		var still_used := false
+		for item: Dictionary in shot.tracks:
+			if item.get("kind") == "audio" and not item.has("clear_audio_buffer") \
+					and WavPrepared.resolved(String(item.get("source", ""))) == wav_source:
+				still_used = true
+				break
+		if not still_used:
+			if is_same(_canvas._sounds.get(wav_source), _wav_drop_seed.stream):
+				_canvas._sounds.erase(wav_source)
+			_wav_drop_seed = {}
 	_restore_scene_view(view)
 	history_changed.emit()
 	edited.emit()
@@ -3118,6 +3539,7 @@ func _restore_scene_view(view: Dictionary) -> void:
 				_inspector.folded[id] = id in view.attached_closed
 		_inspector.refresh()
 	_canvas.present(_resolved_preview())
+	_feed_wav_preview()
 	_sync_timeline()
 	seek(time)
 	_refresh_markers()
@@ -3232,6 +3654,19 @@ func _make_marker_controls(parent: Control) -> void:
 	fields.add_child(_marker_frames)
 	_marker_delete = _button(fields, "目印を削除", _delete_marker)
 	_marker_delete.name = &"TimelineMarkerDelete"
+	# Popupの大きさを開いた後に変えず、秒・フレーム欄のそばに理由を出す。
+	var notice_slot := MarginContainer.new()
+	content.add_child(notice_slot)
+	_marker_conflict_notice = Label.new()
+	_marker_conflict_notice.name = &"TimelineMarkerNotice"
+	_marker_conflict_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_marker_conflict_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_marker_conflict_notice.hide()
+	notice_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	notice_slot.add_child(_marker_conflict_notice)
+	var font := _marker_conflict_notice.get_theme_font("font")
+	var font_size := _marker_conflict_notice.get_theme_font_size("font_size")
+	notice_slot.custom_minimum_size.y = ceilf(font.get_height(font_size)) * 2.0
 	var waits := HBoxContainer.new()
 	content.add_child(waits)
 	var kind_label := Label.new()
@@ -3265,6 +3700,7 @@ var _memo_extent := 0.0
 
 
 func _refresh_markers() -> void:
+	_marker_conflict_notice.hide()
 	var markers := _markers()
 	_memo_extent = 0.0
 	for marker: Dictionary in markers:
@@ -3423,13 +3859,18 @@ func _rename_marker(value: String) -> void:
 		_markers_changed("目印の名前を変更", before)
 
 
-func _stop_position_used(at: float, excluded: int) -> bool:
+func _stop_position_conflict(at: float, excluded: int) -> Dictionary:
 	var markers := _markers()
 	for index in markers.size():
 		if index != excluded and markers[index].get("kind") == Clock.KIND_STOP and float(markers[index].time) == at:
-			return true
-	return false
+			return markers[index]
+	return {}
 
+
+
+func _show_marker_conflict(conflict: Dictionary) -> void:
+	_marker_conflict_notice.text = "%.3f秒には『%s』のクリック待ちがあります。" % [float(conflict.time), String(conflict.name)]
+	_marker_conflict_notice.show()
 
 func _change_marker_kind(index: int) -> void:
 	if _marker_index < 0:
@@ -3438,9 +3879,11 @@ func _change_marker_kind(index: int) -> void:
 	var is_stop := index == 1
 	if _outside_memo(marker):
 		return
-	if is_stop and _stop_position_used(float(marker.time), _marker_index):
+	var conflict := _stop_position_conflict(float(marker.time), _marker_index) if is_stop else {}
+	if not conflict.is_empty():
 		_refresh_markers()
 		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
+		_show_marker_conflict(conflict)
 		return
 	_marker_kind.tooltip_text = ""
 	var before := _edit_view()
@@ -3471,11 +3914,17 @@ func _move_marker(index: int, at: float, before: Dictionary = {}) -> void:
 		before = _edit_view()
 	var memo: bool = markers[index].get("kind") == Clock.KIND_MEMO
 	at = maxf(0.0, at) if memo else clampf(at, 0.0, float(shot.duration))
-	if markers[index].get("kind") == Clock.KIND_STOP and _stop_position_used(at, index):
+	var conflict := _stop_position_conflict(at, index) if markers[index].get("kind") == Clock.KIND_STOP else {}
+	if not conflict.is_empty():
 		_refresh_markers()
 		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
+		if from_ruler:
+			_timeline._show_marker_stop_notice(at)
+		else:
+			_show_marker_conflict(conflict)
 		return
 	_marker_kind.tooltip_text = ""
+	_marker_conflict_notice.hide()
 	pause()
 	if (not from_ruler and not memo) or markers[index].get("kind") == Clock.KIND_STOP:
 		seek(at)
@@ -3543,24 +3992,10 @@ func _focus_seek() -> void:
 
 # 秒・コマ番号・「秒:コマ」を読み、場面の中なら一時停止してそこへ移る。読めない・場面の外なら理由を出して動かさない。
 func seek_text(text: String) -> bool:
-	var value := text.strip_edges().replace("　", "").replace("秒", "")
-	var seconds := -1.0
-	var frame_rx := RegEx.create_from_string("^(\\d+)(f|コマ)$")
-	var pair_rx := RegEx.create_from_string("^(\\d+):(\\d+)$")
-	var hit := frame_rx.search(value)
-	if hit != null:
-		seconds = (int(hit.get_string(1)) - int(_timeline.ruler_frames)) / MARKER_FPS
-	else:
-		hit = pair_rx.search(value)
-		if hit != null:
-			if int(hit.get_string(2)) >= 60:
-				_show_track_status("「秒:コマ」のコマは 0〜59 で入力してください。")
-				return false
-			seconds = int(hit.get_string(1)) + int(hit.get_string(2)) / 60.0
-		elif value.is_valid_float():
-			seconds = value.to_float()
+	var parsed := Units.parse_position(text, int(_timeline.ruler_frames))
+	var seconds: float = parsed.seconds
 	if seconds < 0.0:
-		_show_track_status("移動先は 12.5（秒）・757f（コマ）・12:37（秒:コマ）の形で入力してください。")
+		_show_track_status(String(parsed.reason))
 		return false
 	var duration := float(shot.get("duration", 0.0))
 	if seconds > duration + 0.000001:
@@ -3575,6 +4010,7 @@ func seek_text(text: String) -> bool:
 
 
 func pause() -> void:
+	WavColdPreview.lane().cancel(get_instance_id())
 	if _playing:
 		_set_playing(false)
 		_render_time()
@@ -3665,6 +4101,8 @@ func _play_stop() -> void:
 
 
 func _toggle() -> void:
+	if WavColdPreview.lane().consume_press(self):
+		return
 	if _playing and _preview_clock.waiting:
 		_release_preview_wait()
 		_process(0.0)
@@ -3675,21 +4113,77 @@ func _toggle() -> void:
 		pause()
 		ObjectSelection.follow(self, time)
 		return
+	var track := _wav_cold_preview_track()
+	if not track.is_empty():
+		var key := Rig.image_path(Canvas.SOURCE_BASE, String(track.source))
+		if not _canvas._sounds.has(key):
+			var meta := WavColdPreview.admission(key)
+			if not meta.is_empty() and Cuts._media_time(track, time) < float(meta.seconds):
+				var context := {"shot": shot, "clock": _preview_clock, "at": time, "track": track.duplicate(true),
+					"canvas": _canvas.get_instance_id(), "window": _canvas.get_window().get_instance_id(), "key": key}
+				WavColdPreview.lane().begin(self, _canvas, context, meta)
+				return
+	_start_preview_playback_now()
+
+
+func _start_preview_playback_now() -> void:
 	_set_playing(true)
 	_render_time()
 
 
+func _wav_cold_preview_track() -> Dictionary:
+	if not is_visible_in_tree() or _playing or _canvas == null or _canvas.get_window() == null \
+			or _media_import_thread != null or not _preview_stops.is_empty() \
+			or not _preview_hidden_ids.is_empty() or not _preview_muted_ids.is_empty() or not _preview_solo_id.is_empty():
+		return {}
+	var found := {}
+	for track: Dictionary in shot.get("tracks", []):
+		var kind: String = track.get("kind", "")
+		if kind in [Cuts.COMPOSITION, Cuts.FRAME_CLIP, "video", "message_window", "audio_buffer"] \
+				or track.has("voice") or track.has("clear_audio_buffer"):
+			return {}
+		if kind != "audio":
+			continue
+		if not found.is_empty() or track.get("audio_effects", []) != [] or track.get("loop", false) \
+				or not track.get("source") is String or String(track.source).is_empty():
+			return {}
+		found = track
+	if found.is_empty() or time < float(found.start) or time >= float(found.end) or Cuts._media_time(found, time) < 0.0:
+		return {}
+	return found
+
+
+func _wav_cold_preview_current(context: Dictionary) -> bool:
+	return is_same(context.shot, shot) and is_same(context.clock, _preview_clock) and context.at == time \
+		and not _wav_cold_preview_track().is_empty() and context.track == _wav_cold_preview_track() \
+		and context.canvas == _canvas.get_instance_id() and context.window == _canvas.get_window().get_instance_id()
+
+
+func _wav_cold_preview_resume(context: Dictionary, meta: Dictionary, ready: Dictionary) -> void:
+	var key: String = context.key
+	if not _canvas._sounds.has(key) and not ready.is_empty() \
+			and String(ready.source) == String(meta.source) and int(ready.size) == int(meta.size) \
+			and int(ready.mtime) == int(meta.mtime) and WavPrepared.new().matches_source(key, ready):
+		_canvas._sounds[key] = ready.stream
+	_start_preview_playback_now()
+
+
 func _set_playing(enabled: bool) -> void:
+	var flush_log := _playing and not enabled and is_instance_valid(_edit_log) and _edit_log.is_processing()
 	if enabled and not _playing:
 		_play_start = time
 		follow_suspended = false
 	_playing = enabled
+	if flush_log:
+		# 次の再生が同じ処理フレームに始まっても、停止した再生の保留はここで確定する。
+		_edit_log._refresh_messages()
 	_play.text = "Ⅱ" if _playing else "▶"
 	_play.tooltip_text = ("再生を一時停止します。" if _playing else "演出を再生します。") + TEXT_SPACE_HINT
 	set_process(_playing)
 
 
 func _process(delta: float) -> void:
+	var was_waiting := bool(_preview_clock.waiting)
 	Clock.advance(_preview_clock, _preview_stops, float(shot.duration), delta)
 	time = _preview_clock.t
 	if not _preview_hold.is_empty() and _preview_clock.waiting:
@@ -3703,6 +4197,8 @@ func _process(delta: float) -> void:
 	if _preview_clock.finished:
 		_set_playing(false)
 	elif _preview_clock.waiting:
+		if not was_waiting:
+			_follow_playhead()
 		_play.text = "続ける"
 		_play.tooltip_text = TEXT_RESUME_WAIT + "\n" + TEXT_PREVIEW_WAIT_HELP
 	else:
@@ -3856,6 +4352,9 @@ func add_short_text() -> void:
 	select_track(index)
 	_show_track_status("")
 	_changed("トラックを追加（%s・再生位置から）" % Cuts.KINDS["text"], before)
+	# 入れ子の上限で取り消された追加は、同じ番号の元の帯を表示しない。
+	if index < shot.tracks.size() and is_same(shot.tracks[index], track):
+		_reveal_track(index)
 
 
 # 選んだ場面に、手動の追加と同じ長さ・初期値の帯を作る。
@@ -3986,6 +4485,11 @@ func _import_dropped_media(paths: PackedStringArray, target := {}) -> void:
 		preload("cutscene_alias.gd").add_files(self, PackedStringArray(aliases), target.get("layer", _paste_layer()), target.get("at", time))
 		return
 	var job := MediaDropJob.new()
+	if files.size() == 1 and paths.size() == 1 and WavPrepared.resolved(paths[0]) == files[0] \
+			and files[0].get_extension().to_lower() == "wav" and not target.has("video_id") \
+			and target.has("layer") and target.has("at") and not _timeline._wav_reading():
+		job.wav_view = _timeline._wav_window(float(target.at), 0.0)
+		job.wav_previous = _wav_drop_seed
 	var needs_worker := Array(files).any(func(path: String) -> bool:
 		return path.get_extension().to_lower() not in Canvas.IMAGE_EXTENSIONS)
 	if not needs_worker:
@@ -4012,6 +4516,11 @@ func _import_dropped_media(paths: PackedStringArray, target := {}) -> void:
 	_media_import_shot = shot
 	_media_import_model = shot.duplicate(true)
 	_media_import_target = target.duplicate()
+	# 位置指定なしの空辞書は維持し、受理前から単独だった座標付きOggだけ印を付ける。
+	if target.has("layer") and target.has("at") and not target.has("video_id") \
+			and files.size() == 1 and paths.size() == 1 and WavPrepared.resolved(paths[0]) == files[0] \
+			and files[0].get_extension().to_lower() == "ogg":
+		_media_import_target["direct_vorbis_path"] = files[0]
 	if target.has("layer"):
 		_media_import_target.separate_audio = separate
 		_media_import_target.adjust_scene = _timeline.adjust_scene_by_drop and shot.tracks.is_empty() and files.size() == 1
@@ -4162,10 +4671,131 @@ func _apply_dropped_media(entries: Array[Dictionary], has_audio_or_video: bool, 
 	Layers.sort(shot)
 	_last_placed = shot.tracks.find(primary)
 	_settings_open = true
+	var first_wave := _adopt_wav_drop(entries, primary)
+	if first_wave:
+		_start_wav_inspector_wait()
+	var previous_provisional_owner := _provisional_audio_end_owner
+	_provisional_audio_end_owner = ""
+	var original_ogg := String(target.get("direct_vorbis_path", ""))
+	if not original_ogg.is_empty() and entries.size() == 1 and additions.size() == 1 \
+			and primary.get("kind") == "audio" and entries[0].get("source") == original_ogg \
+			and entries[0].get("audio") == original_ogg and _external_vorbis_identification(original_ogg):
+		# 配置確定時に捨てる仮の照会だけを省き、従来どおり確定Canvasで開く。
+		_provisional_audio_end_owner = String(primary.id)
+	elif not first_wave and additions.size() == 2 and entries.size() == 2 and primary.get("kind") == "audio" \
+			and entries.all(func(item: Dictionary) -> bool: return item.get("direct_pcm16_for_batch_end") == true) \
+			and WavPrepared.resolved(String(entries[0].source)) != WavPrepared.resolved(String(entries[1].source)):
+		_provisional_audio_end_owner = String(primary.id)
+	var previous_audio_end_commit := _audio_end_committing_media
+	_audio_end_committing_media = true
 	select_track(_last_placed)
+	_provisional_audio_end_owner = previous_provisional_owner
 	var label := "素材を帯として追加" if has_audio_or_video else "画像を立ち絵の帯として追加"
 	_changed("PSDを編集できる帯として追加" if has_psd else label, before, true)
+	_audio_end_committing_media = previous_audio_end_commit
+	if first_wave:
+		_rebuild_wav_inspector_after_draw(_wav_inspector_generation, String(primary.id))
 	return true
+
+
+# 正の識別パケットだけを確認する。読みや再生の可否は変更しない。
+static func _external_vorbis_identification(path: String) -> bool:
+	if path.get_extension().to_lower() != "ogg" or ProjectSettings.localize_path(path).begins_with("res://") \
+			or ResourceLoader.exists(path, "AudioStream"):
+		return false
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return false
+	var page := file.get_buffer(27)
+	if page.size() != 27 or page.slice(0, 4).get_string_from_ascii() != "OggS" \
+			or page[4] != 0 or page[5] != 2 or page.decode_u32(18) != 0 or page[26] == 0:
+		return false
+	var lace := file.get_buffer(int(page[26]))
+	if lace.size() != page[26] or lace[0] != 30:
+		return false
+	var ident := file.get_buffer(30)
+	return ident.size() == 30 and ident[0] == 1 and ident.slice(1, 7).get_string_from_ascii() == "vorbis" \
+		and ident.decode_u32(7) == 0 and ident[11] > 0 and ident.decode_u32(12) > 0 and ident[29] == 1
+
+
+# 場面の配置と検査を通った単体WAVだけ、確定した時間と窓で再確認して渡す。
+func _adopt_wav_drop(entries: Array[Dictionary], track: Dictionary) -> bool:
+	if entries.size() != 1 or track.get("kind") != "audio":
+		return false
+	var entry: Dictionary = entries[0]
+	var ready: Dictionary = entry.get("wav_prepared", {})
+	var final_view := _timeline._wav_window(float(track.start), 0.0, float(track.end))
+	if ready.is_empty():
+		return false
+	var same_view: bool = entry.get("wav_view", {}) == final_view
+	if not same_view and (final_view.is_empty() or not ready.get("verified_pcm_snapshot", false) \
+			or ready.get("snapshot_view_update", false) or not ready.get("stream") is AudioStreamWAV):
+		return false
+	if not WavPrepared.new().matches_source(String(track.source), ready):
+		return false
+	if not same_view:
+		# 表示窓が変わっても検査済みPCMは渡す。旧窓の極値は渡さない。
+		ready = ready.duplicate()
+		ready.erase("peaks")
+		ready.first = -1
+		ready.end = -1
+		ready.columns = 0
+	ready.track_id = String(track.id)
+	_wav_drop_seed = ready
+	_timeline._reset_wav_view()
+	_feed_wav_preview()
+	return same_view
+
+
+# Canvasリセットの後にだけ同じ実音のリソースを戻し、設定欄・再生の再読を避ける。
+func _feed_wav_preview(track := {}) -> void:
+	if _wav_drop_seed.is_empty():
+		return
+	var src: String = _wav_drop_seed.source
+	if track.is_empty() or (track.get("kind") == "audio" and not track.has("clear_audio_buffer") \
+			and WavPrepared.resolved(String(track.get("source", ""))) == src):
+		_canvas._sounds[src] = _wav_drop_seed.stream
+
+
+# 最初の切替だけ元の入力状態を控え、2件目の描画待ちが重なっても保持する。
+func _start_wav_inspector_wait() -> void:
+	_wav_inspector_generation += 1
+	if _wav_inspector_waiting:
+		return
+	_wav_inspector_waiting = true
+	var contents: ScrollContainer = _inspector.contents
+	_wav_inspector_mode = contents.process_mode
+	_wav_inspector_alpha = contents.modulate.a
+	var focus := contents.get_viewport().gui_get_focus_owner()
+	if focus != null and contents.is_ancestor_of(focus):
+		focus.release_focus()
+	contents.process_mode = Node.PROCESS_MODE_DISABLED
+	contents.modulate.a = 0.0
+	_release_detail_panels()
+	_audio_source_end_info = null
+	_audio_source_end_jump = null
+
+# 旧選択の欄で編集させず、時間と帯の描画を先に済ませてから入力欄を取り替える。
+func _rebuild_wav_inspector_after_draw(generation: int, id: String) -> void:
+	if DisplayServer.get_name() == "headless" or not is_visible_in_tree():
+		await get_tree().process_frame
+	else:
+		await RenderingServer.frame_post_draw
+	if generation != _wav_inspector_generation or not _wav_inspector_waiting:
+		return
+	_clear_wav_inspector_wait()
+	if _current().get("id", "") != id:
+		_timeline._reset_wav_view()
+	_rebuild()
+
+
+func _clear_wav_inspector_wait() -> void:
+	if not _wav_inspector_waiting:
+		return
+	_wav_inspector_waiting = false
+	_wav_inspector_generation += 1
+	_inspector.contents.process_mode = _wav_inspector_mode
+	_inspector.contents.modulate.a = _wav_inspector_alpha
 
 
 # PSDの兄弟は奥から手前へ、空き段に戻らず同じ順番で並べる。
@@ -4215,6 +4845,8 @@ class MediaDropJob extends RefCounted:
 	var _mutex := Mutex.new()
 	var _cancelled := false
 	var _orphan_worker: Thread
+	var wav_view := {}
+	var wav_previous := {}
 
 	# 変換中の1ファイルが戻ったら、残りの読み込みを取りやめる。
 	func cancel() -> void:
@@ -4243,7 +4875,20 @@ class MediaDropJob extends RefCounted:
 			if extension in Canvas.IMAGE_EXTENSIONS:
 				problem = Canvas.asset_problem("portrait", path)
 			elif extension in Canvas.AUDIO_EXTENSIONS:
-				var seconds := Canvas.probe_audio_length(path, _is_cancelled)
+				var wave_once := {}
+				if extension == "wav" and paths.size() == 1 and capacity > 0 and not wav_view.is_empty():
+					wave_once = WavPrepared.new().prepare_single_read(path, wav_view, _is_cancelled)
+					if _is_cancelled():
+						break
+				if extension == "wav" and wave_once.is_empty():
+					var exceeds := WavPrepared.Reader.new().clearly_exceeds_drop_limit(path, audio_seconds,
+						Canvas.NATIVE_AUDIO_MAX_SECONDS, _is_cancelled)
+					if _is_cancelled():
+						break
+					if exceeds:
+						problem = "一度に取り込める音声は合計10分までです。"
+						break
+				var seconds := Canvas.probe_audio_length(path, _is_cancelled) if wave_once.is_empty() else float(wave_once.seconds)
 				if seconds <= 0.0:
 					problem = Canvas.ExternalAudio.MISSING_PROBLEM if Canvas.missing_audio_decoder(path) \
 						else "音声を開けませんでした　" + path.get_file()
@@ -4254,6 +4899,17 @@ class MediaDropJob extends RefCounted:
 					break
 				entry.audio = path
 				entry.audio_duration = seconds
+				if paths.size() == 2 and extension == "wav" and not ProjectSettings.localize_path(path).begins_with("res://"):
+					# 受理は既存の全チェックのまま。この空窓は仮の長さ照会だけを区分し、PCMを保持しない。
+					var header := WavPrepared.Reader.new().read_peaks(path, 0, 0, 1)
+					if _is_cancelled():
+						break
+					entry.direct_pcm16_for_batch_end = header.error == OK and header.header_bytes_read == 44 \
+							and header.pcm_bytes_read == 0 and header.frame_count > 0 \
+							and FileAccess.get_size(path) == 44 + 2 * header.channels * header.frame_count \
+							and absf(float(header.frame_count) / header.sample_rate - seconds) < 0.001
+				if not wave_once.is_empty():
+					entry.wav_prepared = wave_once
 			elif extension in PsdImport.EXTENSIONS:
 				var layered := PsdImport.read(path, _is_cancelled)
 				problem = String(layered.problem)
@@ -4278,6 +4934,17 @@ class MediaDropJob extends RefCounted:
 			if capacity < 0:
 				problem = TRACK_LIMIT_MESSAGE
 				break
+		if problem.is_empty() and not wav_view.is_empty() and entries.size() == 1 and not _is_cancelled():
+			var entry: Dictionary = entries[0]
+			var direct: String = String(entry.get("source", ""))
+			# 既存分類・検査が済んだ、元ファイルのWAVだけ。変換物には追加しない。
+			if direct == entry.get("audio", "") and not entry.has("clip") and not entry.has("folder"):
+				var ready: Dictionary = entry.get("wav_prepared", {})
+				if ready.is_empty():
+					ready = WavPrepared.new().prepare(direct, wav_view, {}, _is_cancelled)
+				if not ready.is_empty() and absf(float(ready.seconds) - float(entry.audio_duration)) < 0.001:
+					entry.wav_prepared = ready
+					entry.wav_view = wav_view
 		return {"entries": entries, "problem": problem}
 
 	# 帯になる前に中止した変換物だけを削除する。
@@ -4392,6 +5059,11 @@ func focus_repair_track(path: Array) -> void:
 
 
 func select_track(i: int, individual := false, explicit_bands := false) -> void:
+	_select_track_with_timeline_sync(i, individual, explicit_bands, true)
+
+
+func _select_track_with_timeline_sync(i: int, individual: bool, explicit_bands: bool,
+		sync_timeline_now: bool, rebuild_inspector_now := true) -> void:
 	if i >= 0 and i < shot.tracks.size() and shot.tracks[i].get("locked", false):
 		return
 	_layer_cursor = -1
@@ -4404,18 +5076,25 @@ func select_track(i: int, individual := false, explicit_bands := false) -> void:
 		_repair_track_path.clear()
 	_show_track_status("")
 	var previous := selected
+	var leaving := _current()
+	var leaving_channel := channel
+	var leaving_key := selected_key
 	selected = i if i >= 0 and i < shot.tracks.size() else -1
 	selected_key = -1
 	var channels := _current_channels()
 	channel = channels[0] if not channels.is_empty() else ""
-	_rebuild()
+	if rebuild_inspector_now and previous != selected:
+		_inspector_cache.store(self, leaving, leaving_channel, leaving_key)
+	if rebuild_inspector_now and (previous == selected or not _restore_inspector()):
+		_rebuild()
 	if previous != selected:
 		_inspector.contents.scroll_vertical = 0
 	if _color_panel.is_visible_in_tree() and _current().get("kind") == "text":
 		# 再選択直後は行の位置とスクロール上限がまだ更新されていない。
 		if not get_tree().process_frame.is_connected(_reveal_color_rows):
 			get_tree().process_frame.connect(_reveal_color_rows, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
-	_sync_timeline()
+	if sync_timeline_now:
+		_sync_timeline()
 
 
 # 選んだレイヤーを、互いの順番と選択中のIDを保ったまま移動する。
@@ -5094,6 +5773,13 @@ func _build_preview_controls(parent: Control) -> void:
 	_preview_mute.disabled = true
 	_preview_mute.toggled.connect(_set_track_preview_mute)
 	parent.add_child(_preview_mute)
+	_preview_child_mute = CheckButton.new()
+	_preview_child_mute.name = "StoryPreviewChildMute"
+	_preview_child_mute.text = "子の音を消音"
+	_preview_child_mute.tooltip_text = "この配置の中の音だけを止めます。映像と子の時計はそのままです。"
+	_preview_child_mute.hide()
+	_preview_child_mute.toggled.connect(_set_preview_child_mute)
+	parent.add_child(_preview_child_mute)
 	_preview_solo = CheckButton.new()
 	_preview_solo.name = "StoryPreviewSolo"
 	_preview_solo.text = "単独試聴"
@@ -5116,6 +5802,9 @@ func _sync_preview_controls() -> void:
 	_action_state(_preview_mute, "先に帯を選んでください。" if id.is_empty() else "",
 		"下見で選んだ音を止めます。" if audio else "下見で選んだ帯の映像を外します。")
 	_preview_mute.set_pressed_no_signal(_preview_muted_ids.has(id) if audio else _preview_hidden_ids.has(id))
+	var composition: bool = track.get("kind") == Cuts.COMPOSITION
+	_preview_child_mute.visible = composition
+	_preview_child_mute.set_pressed_no_signal(composition and _preview_muted_ids.has(id))
 	_action_state(_preview_solo, "音の帯を選ぶと使えます。" if not audio else "",
 		"選んだ音だけを聞きます。外すと、それまでの消音に戻ります。")
 	_preview_solo.set_pressed_no_signal(audio and _preview_solo_id == id)
@@ -5133,6 +5822,17 @@ func _set_track_preview_mute(on: bool) -> void:
 		entries[track.id] = true
 	else:
 		entries.erase(track.id)
+	_refresh_track_preview()
+
+
+func _set_preview_child_mute(on: bool) -> void:
+	var track := _current()
+	if track.get("kind") != Cuts.COMPOSITION:
+		return
+	if on:
+		_preview_muted_ids[track.id] = true
+	else:
+		_preview_muted_ids.erase(track.id)
 	_refresh_track_preview()
 
 
@@ -5178,7 +5878,8 @@ func _prune_preview_tracks() -> void:
 		if not kinds.has(id) or kinds[id] in Cuts.FilterObjects.AUDIO_KINDS:
 			changed = _preview_hidden_ids.erase(id) or changed
 	for id: String in _preview_muted_ids.keys():
-		if kinds.get(id) not in Cuts.FilterObjects.AUDIO_KINDS:
+		var kind: String = kinds.get(id, "")
+		if kind != Cuts.COMPOSITION and kind not in Cuts.FilterObjects.AUDIO_KINDS:
 			changed = _preview_muted_ids.erase(id) or changed
 	if not _preview_solo_id.is_empty() and kinds.get(_preview_solo_id) != "audio":
 		_preview_solo_id = ""
@@ -5210,7 +5911,10 @@ func _reset_track_preview() -> void:
 
 func _preview_state(track: Dictionary) -> String:
 	if track.kind not in Cuts.FilterObjects.AUDIO_KINDS:
-		return "非表示" if _preview_hidden_ids.has(track.id) else ""
+		var hidden := "非表示" if _preview_hidden_ids.has(track.id) else ""
+		if track.kind == Cuts.COMPOSITION and _preview_muted_ids.has(track.id):
+			return "子の消音" if hidden.is_empty() else hidden + "・子の消音"
+		return hidden
 	if _preview_solo_id == track.id:
 		return "単独"
 	if _preview_muted_ids.has(track.id):
@@ -5419,7 +6123,7 @@ func _add_toolbar_key() -> void:
 		_insert_keys([channel])
 
 
-func _select_band(index: int, add: bool, individual := false) -> void:
+func _select_band(index: int, add: bool, individual := false, sync_timeline_now := true, rebuild_inspector_now := true) -> void:
 	_key_selection.clear()
 	if shot.tracks[index].get("locked", false):
 		return
@@ -5433,7 +6137,7 @@ func _select_band(index: int, add: bool, individual := false) -> void:
 		_band_selection[id] = true
 	_band_selection = BandGroups.selectable(shot, _band_selection, not individual)
 	_key_status.hide()
-	select_track(index, individual)
+	_select_track_with_timeline_sync(index, individual, false, sync_timeline_now, rebuild_inspector_now)
 
 
 func _select_key_ref(ref: Array, add: bool) -> void:
@@ -5823,7 +6527,7 @@ func _rebuild_frame_table() -> void:
 		var key: Array = key_map[entry[1]][entry[2]]
 		item.set_text(0, "%.3f" % entry[0])
 		item.set_text(1, _property_title(entry[1], track.kind, track))
-		item.set_text(2, str(key[1]))
+		item.set_text(2, str(_position_value_for_listing(track, entry[1], key[1])))
 		item.set_text(3, Terms.text("motion." + String(key[2] if key.size() > 2 else "linear")))
 		item.set_metadata(0, entry)
 		if channel == entry[1] and selected_key == entry[2]:
@@ -5872,6 +6576,8 @@ func _current() -> Dictionary:
 
 
 func _rebuild() -> void:
+	if _wav_inspector_waiting:
+		return
 	_inspector.clear_selection()
 	_rebuild_fields()
 	_inspector.collect_aux_fields()
@@ -5884,10 +6590,101 @@ func _rebuild() -> void:
 	_inspector.refresh()
 	if _color_panel.is_visible_in_tree() and channel in ["color", "outline_color"]:
 		_reveal_color_rows.call_deferred()
+	# 作り直した設定欄は、今の作品から作ったばかりなので取っておける。
+	_inspector_cache.live_dirty = false
+
+
+func _input(event: InputEvent) -> void:
+	# マウスを動かしているだけでも、次のクリックが近い。作り置きの最中にクリックが重ならないように数える。
+	if event is InputEventMouseButton or event is InputEventKey or event is InputEventMouseMotion:
+		_last_input_msec = Time.get_ticks_msec()
+
+
+# 手が空いているときに、まだ作り置きの無い帯の設定欄を1本作って隠しておく。
+# 今の設定欄はいったん隠して、作り終えたらそのまま戻す（見た目は変わらない）。
+func _prepare_inspector() -> void:
+	if not is_visible_in_tree() or shot.is_empty() or _playing or Input.get_mouse_button_mask() != 0:
+		return
+	if Time.get_ticks_msec() - _last_input_msec < int(INSPECTOR_PREPARE_IDLE * 1000.0):
+		return
+	if _ctrl_bands or _band_selection.size() > 1 or _wav_inspector_waiting or not _group_view.is_empty():
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus != null and (_inspector.is_ancestor_of(focus) or focus is LineEdit or focus is TextEdit):
+		return
+	var target := _inspector_cache.next_to_prepare(self)
+	if target < 0:
+		return
+	var keep := selected
+	var keep_channel := channel
+	var keep_key := selected_key
+	var keep_source: String = _inspector.source_id
+	var keep_folded: Dictionary = _inspector.folded.duplicate()
+	var keep_scroll: int = _inspector.contents.scroll_vertical
+	var keep_dirty: bool = _inspector_cache.live_dirty
+	if keep >= 0:
+		_inspector_cache.store(self, _current(), channel, selected_key, true)
+		if not _inspector_cache.ready_for(self, _current(), true):
+			# 今の設定欄を取っておけない状態なら、作り置きはしない。
+			return
+	_preparing_inspector = true
+	_prepared_colors = []
+	selected = target
+	selected_key = -1
+	var channels := _current_channels()
+	channel = channels[0] if not channels.is_empty() else ""
+	_rebuild()
+	_inspector_cache.store(self, _current(), channel, selected_key)
+	selected = keep
+	channel = keep_channel
+	selected_key = keep_key
+	var restored := keep >= 0 and _restore_inspector(true)
+	_preparing_inspector = false
+	_prepared_colors = []
+	if restored:
+		_inspector_cache.live_dirty = keep_dirty
+	else:
+		# 戻せなければ今の帯を作り直す。別窓も新しい欄につなぎ直すので、作り置き中の扱いは外してから。
+		_rebuild()
+	_inspector.source_id = keep_source
+	_inspector.folded = keep_folded
+	_inspector.refresh()
+	_inspector.contents.scroll_vertical = keep_scroll
+
+
+# 選んだ帯の作り置きの設定欄を戻し、今の時刻の値に合わせる。戻せなければ false（作り直す）。
+func _restore_inspector(allow_dirty := false) -> bool:
+	if not _inspector_cache.restore(self, _current(), allow_dirty):
+		return false
+	_inspector.refresh()
+	_inspector.sync_time()
+	_sync_property_rows()
+	if _current().get("kind") == "audio":
+		_refresh_audio_source_end()
+	_sync_preview_bounds()
+	if _color_panel.is_visible_in_tree() and channel in ["color", "outline_color"]:
+		_reveal_color_rows.call_deferred()
+	return true
+
+
+# 既定の書体に日本語の字形を足す。英数字の見た目は今のまま。
+# 足さないと、日本語の欄や名前を作るたびに OS へ代わりの書体を問い合わせ、帯の選択で設定欄を作り直すたびに一瞬止まる。
+func _use_japanese_fallback() -> void:
+	var base := get_theme_default_font()
+	if theme == null:
+		theme = Theme.new()
+	else:
+		# ほかの物と共有の Theme かもしれないので、写しを書き換える。
+		theme = theme.duplicate()
+		if theme.has_default_font():
+			base = theme.default_font
+	theme.default_font = preload("cutscene_ui_font.gd").with_japanese(base)
 
 
 # 選択帯の種類に応じた入力欄を組み立てる。
 func _rebuild_fields() -> void:
+	_trim_inspector_track = {}
+	_trim_inspector_fields = {}
 	var track := _current()
 	_release_detail_panels(track.get("kind") == "text" and not track.get("locked", false))
 	_property_details_dirty = false
@@ -5921,6 +6718,7 @@ func _rebuild_fields() -> void:
 		_length_field()
 		_sync_preview_bounds()
 		return
+	_trim_inspector_track = track
 	var kind_name: String = _object_kind_name(track)
 	var heading := _inspector.begin(track, kind_name)
 	# 単独の効果帯は効果名の行にプリセット・更新・ロック・表示だけが並ぶ。
@@ -6055,8 +6853,9 @@ func _rebuild_fields() -> void:
 	for i in keys.size():
 		var at := origin + float(keys[i][0])
 		if _time_in_track(track, at):
-			available[str(i)] = _text_key_label(at, prop, keys[i][1]) if track.kind == "text" \
-				else "%.2f 秒　%s" % [at, str(keys[i][1])]
+			var shown: Variant = _position_value_for_listing(track, prop, keys[i][1])
+			available[str(i)] = _text_key_label(at, prop, shown) if track.kind == "text" \
+				else "%.2f 秒　%s" % [at, str(shown)]
 	if selected_key >= 0 and not available.has(str(selected_key)):
 		selected_key = -1
 	if available.size() < keys.size():
@@ -6089,8 +6888,11 @@ func _rebuild_fields() -> void:
 				_changed("キーの時刻を変更", before), 0.01, &"StoryKeyTime")
 		_value("キーの値", key[1], func(v: Variant):
 			key[1] = v
+			var shown: Variant = _position_value_for_listing(track, prop, v)
 			if track.kind == "text":
-				key_picker.set_item_text(key_picker.selected, _text_key_label(Cuts.key_origin(track) + float(key[0]), prop, v))
+				key_picker.set_item_text(key_picker.selected, _text_key_label(Cuts.key_origin(track) + float(key[0]), prop, shown))
+			elif _position_panel_origin(track, prop) != 0.0:
+				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%s" % [Cuts.key_origin(track) + float(key[0]), str(shown)])
 			elif channel == "pan":
 				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%+.1f" % [Cuts.key_origin(track) + float(key[0]), v])
 			elif channel in ["strength", "silhouette"] or Cuts.is_expression_progress_channel(channel):
@@ -6253,7 +7055,7 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 				slider.digits = 0
 			var shown := _panel_value(track, prop, float(value))
 			var limits := _panel_limits(track, prop, float(value))
-			var range_px := _property_slider_range(prop, limits, shown)
+			var range_px := _property_slider_range(track, prop, limits, shown)
 			slider.min_value = range_px[0]
 			slider.max_value = range_px[1]
 			slider.allow_lesser = range_px[0] > limits[0]
@@ -6292,6 +7094,8 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		key.pressed.connect(_add_property_row_key.bind(prop))
 		key.visible = prop not in no_key
 		_property_rows[prop] = {"input": input, "key": key, "caption": label}
+		if track.kind == "text" and prop in ["x", "y"] and input is PropertySlider:
+			input.get_line_edit().gui_input.connect(_fixed_xy_tab.bind(input, String(track.id), prop))
 		if track.kind == "text" and prop == "reveal_speed":
 			preload("cutscene_text_face.gd").add_row(self, rows, track)
 		if track.kind == "text" and prop == "outline_color":
@@ -6300,6 +7104,56 @@ func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
 		if prop == "opacity" and Cuts.STANDARD_DRAW_KINDS.has(track.kind):
 			_layer_blend_setting(track, Cuts.PARTICLE_BLENDS if track.kind == Cuts.PARTICLE else Cuts.LAYER_BLENDS, rows)
 	_sync_property_rows()
+
+
+# X/Y だけは固定値の直接入力から隣の直接入力に移れる。
+func _fixed_xy_tab(event: InputEvent, source: PropertySlider, id: String, prop: String) -> void:
+	if not event is InputEventKey or event.keycode != KEY_TAB or not event.pressed or event.echo \
+			or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+		return
+	var peer := ""
+	if prop == "x" and not event.shift_pressed:
+		peer = "y"
+	elif prop == "y" and event.shift_pressed:
+		peer = "x"
+	if peer.is_empty() or _fixed_xy_tab_field(id, prop) != source or _fixed_xy_tab_field(id, peer) == null:
+		return
+	var edit := source.get_line_edit()
+	if not source.editing or not edit.has_focus() or edit.get_menu().visible:
+		return
+	edit.accept_event()
+	var board_window := get_window()
+	var current_shot := shot
+	var at := time
+	# 既存の確定・履歴処理を通し、詳細欄の再構築が済んでから取得し直す。
+	edit.release_focus()
+	if board_window.gui_get_focus_owner() == null:
+		_focus_fixed_xy_tab.call_deferred(current_shot, id, prop, peer, at, board_window)
+
+
+func _focus_fixed_xy_tab(current_shot: Dictionary, id: String, prop: String, peer: String,
+		at: float, board_window: Window) -> void:
+	if not is_instance_valid(board_window) or get_window() != board_window \
+			or not is_same(current_shot, shot) or not is_equal_approx(time, at) \
+			or board_window.gui_get_focus_owner() != null or _fixed_xy_tab_field(id, prop) == null:
+		return
+	var field := _fixed_xy_tab_field(id, peer)
+	if field != null:
+		field.get_line_edit().grab_focus()
+
+
+func _fixed_xy_tab_field(id: String, prop: String) -> PropertySlider:
+	var track := _current()
+	if track.get("id") != id or track.get("kind") != "text" or _band_selection.size() > 1 \
+			or not _can_edit_target(track) or not BandGroups.group_of(track).is_empty() \
+			or _layer_is_locked(int(track.get("layer", 0))) \
+			or not track.get("keys", {}).get(prop, []).is_empty():
+		return null
+	var field := _property_rows.get(prop, {}).get("input") as PropertySlider
+	if not is_instance_valid(field) or field.is_queued_for_deletion() or field.endpoint or field.pair_active \
+			or not field.editable or not field.is_visible_in_tree() or field.get_window() != get_window():
+		return null
+	return field
 
 
 # 数値欄は既存の入力範囲を使い、読み込んだ値を表示の都合で丸めない。
@@ -6360,11 +7214,28 @@ func _property_row_range(track: Dictionary, prop: String, value: float) -> Array
 	return bounds
 
 
+# 保存と実際の下見を変えず、絶対位置の編集欄だけを舞台中央基準にする。
+func _position_panel_origin(track: Dictionary, prop: String) -> float:
+	if prop not in ["x", "y"]:
+		return 0.0
+	var kind: String = track.get("kind", "")
+	if kind not in ["portrait", "text"] and not (kind == Cuts.FRAME_CLIP and track.has("figure") \
+			and not track.has("frame_source")):
+		return 0.0
+	return (Cuts.STAGE_SIZE.x if prop == "x" else Cuts.STAGE_SIZE.y) * 0.5
+
+
+func _position_value_for_listing(track: Dictionary, prop: String, stored: Variant) -> Variant:
+	if _position_panel_origin(track, prop) != 0.0 and (stored is float or stored is int):
+		return _panel_value(track, prop, float(stored))
+	return stored
+
+
 # 音声バッファだけ音量を百分率で表示する。
 func _panel_value(track: Dictionary, prop: String, stored: float) -> float:
 	if track.has("clear_audio_buffer") and prop == "volume":
 		return stored * 100.0
-	return Cuts.shown_value(track.kind, prop, stored)
+	return Cuts.shown_value(track.kind, prop, stored) - _position_panel_origin(track, prop)
 
 
 # 音量の欄は百分率、既存の音声プロパティは倍率。
@@ -6374,6 +7245,9 @@ func _panel_limits(track: Dictionary, prop: String, stored: float) -> Array[floa
 	if track.has("clear_audio_buffer") and prop == "pan":
 		return [-Cuts.AUDIO_PAN_LIMIT, Cuts.AUDIO_PAN_LIMIT, 0.01]
 	var limits := Cuts.shown_limits(track.kind, prop, _property_row_range(track, prop, stored))
+	var origin := _position_panel_origin(track, prop)
+	limits[0] -= origin
+	limits[1] -= origin
 	# 画面効果とカスタムオブジェクトの標準描画では、この2項目を小数3桁で保存する。
 	var source: String = track.get("frame_source", {}).get("type", "")
 	if prop in ["scale", "aspect"] and (source in [Cuts.ScreenEffects.SCAN, Cuts.ScreenEffects.EDGE] or Custom.Fields.NAMES.has(source)):
@@ -6382,7 +7256,7 @@ func _panel_limits(track: Dictionary, prop: String, stored: float) -> Array[floa
 
 
 # よく使う範囲を横棒に収め、範囲外の値は従来どおり文字から指定できる。
-func _property_slider_range(prop: String, limits: Array[float], value: float) -> Array[float]:
+func _property_slider_range(track: Dictionary, prop: String, limits: Array[float], value: float) -> Array[float]:
 	var usual := Vector2(limits[0], limits[1])
 	match prop:
 		"x": usual = Vector2(-960, 2880)
@@ -6393,6 +7267,7 @@ func _property_slider_range(prop: String, limits: Array[float], value: float) ->
 		"custom_wave_res_x", "custom_wave_res_y", "custom_wave_gap_x", "custom_wave_gap_y":
 			usual = Vector2(0, 256)
 		"rotation", "rotation_x", "rotation_y": usual = Vector2(-180, 180)
+	usual -= Vector2.ONE * _position_panel_origin(track, prop)
 	return [maxf(limits[0], minf(usual.x, value)), minf(limits[1], maxf(usual.y, value))]
 
 
@@ -6419,7 +7294,7 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 	slider.show_pair(paired)
 	if not paired:
 		return
-	var left := MovementMenu.interval(keys, at)
+	var left := MovementMenu.interval(keys, _pinned_key_time(track, at))
 	for side in 2:
 		var point: Array = keys[left + side]
 		var field: PropertySlider
@@ -6460,11 +7335,26 @@ func _sync_interval(slider: PropertySlider, track: Dictionary, prop: String, key
 		field.bar.queue_redraw()
 
 
+# 下見で区間の枠をつかんだ後は、再生位置が変わるまで、その中間点から始まる区間を設定欄に出す（AviUtl2 の実機）。
+func _pinned_key_time(track: Dictionary, at: float) -> float:
+	if _object_guide == null:
+		return at
+	var pin: Dictionary = _object_guide.section_pin
+	if pin.get("id", "") != track.get("id") or not is_equal_approx(float(pin.get("playhead", -1.0)), time):
+		return at
+	return float(pin.time)
+
+
+func _sync_preview_section_pin() -> void:
+	_sync_property_rows()
+	_object_guide.queue_redraw()
+
+
 # 表示時に既存値まで広げた範囲を、新たな入力の上限には使わない。
 func _panel_input(track: Dictionary, prop: String, value: float) -> float:
 	if track.has("clear_audio_buffer") and prop == "volume":
 		return clampf(value, 0.0, 1000.0) / 100.0
-	var stored := Cuts.stored_value(track.kind, prop, value)
+	var stored := Cuts.stored_value(track.kind, prop, value) + _position_panel_origin(track, prop)
 	if track.kind == Cuts.GROUP_CONTROL and prop == "rotation":
 		return clampf(stored, -3600.0, 3600.0)
 	if track.kind == Cuts.CAMERA_CONTROL and Cuts.CameraControl.PANEL_MAX.has(prop):
@@ -6489,9 +7379,64 @@ func _edit_interval(value: float, id: String, prop: String, field: PropertySlide
 	keys[index][1] = value
 	_changed("区間の値を調整", before)
 	if prop == channel:
+		if prop == "x" and track.kind == Cuts.FRAME_CLIP and track.has("figure") \
+				and not track.has("frame_source") and not field.held:
+			var side := field.get_index()
+			var edited_first := index - side
+			if side in [0, 1] and edited_first == MovementMenu.interval(keys, _key_time(track)):
+				var first: Array = keys[edited_first]
+				if first.size() <= 2 or String(first[2]) == "linear":
+					# 同じ区間内で隣の数値を押したときだけ、入力中の行を残す。
+					var paired: PropertySlider = _property_rows[prop].input
+					_refresh_x_interval_details.call_deferred(id, paired.get_instance_id())
+					return
 		_property_details_dirty = true
 		if _group_view.is_empty():
+			if prop == "x" and track.kind == "text" and not field.held and not _playing \
+					and _band_selection.size() <= 1 and BandGroups.group_of(track).is_empty():
+				var text_side := field.get_index()
+				var text_first := index - text_side
+				if text_side in [0, 1] and text_first >= 0 and text_first == MovementMenu.interval(keys, _key_time(track)):
+					var start_key: Array = keys[text_first]
+					if start_key.size() <= 2 or String(start_key[2]) == "linear":
+						var text_row: PropertySlider = _property_rows[prop].input
+						_refresh_after_text_fold_press.call_deferred(id, time, text_row.get_instance_id())
+						return
 			_refresh_property_details.call_deferred()
+
+
+# 確定時に同じ見出しが押された場合、そのボタンの通常解放の後で作り直す。
+func _refresh_after_text_fold_press(id: String, at: float, row_id: int) -> void:
+	if not _property_details_dirty or not _group_view.is_empty():
+		return
+	var row := instance_from_id(row_id) as PropertySlider
+	if row != null and row.is_inside_tree() and not _playing and time == at and _current().get("id") == id \
+			and channel == "x" and _property_rows.get("x", {}).get("input") == row \
+			and _inspector.hold_text_fold_pointer(id):
+		var again := _refresh_after_text_fold_press.bind(id, at, row_id)
+		var tree := get_tree()
+		if tree != null and not tree.process_frame.is_connected(again):
+			tree.process_frame.connect(again, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+		return
+	_refresh_property_details()
+
+
+# 直線移動Xの入力でだけ、同じ行の端点から焦点が抜けるまで詳細欄の再構築を待つ。
+func _refresh_x_interval_details(id: String, row_id: int) -> void:
+	var row := instance_from_id(row_id) as PropertySlider
+	if row == null or not row.is_inside_tree() or row.pair == null or channel != "x" \
+			or _current().get("id") != id or _property_rows.get("x", {}).get("input") != row:
+		return
+	var focus := row.get_viewport().gui_get_focus_owner()
+	if focus != null:
+		for endpoint: Node in row.pair.get_children():
+			if endpoint is PropertySlider and endpoint.editable and endpoint.get_line_edit() == focus:
+				var again := _refresh_x_interval_details.bind(id, row_id)
+				if not focus.focus_exited.is_connected(again):
+					focus.focus_exited.connect(again, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+				return
+	_property_details_dirty = true
+	_refresh_property_details()
 
 
 # 再生位置や直接操作からの変化を、変更通知を出さずに右欄へ写す。
@@ -6523,7 +7468,7 @@ func _sync_property_rows() -> void:
 				var limits := _panel_limits(track, prop, stored)
 				slider.set_block_signals(true)
 				if not slider.held:
-					var range_px := _property_slider_range(prop, limits, float(value))
+					var range_px := _property_slider_range(track, prop, limits, float(value))
 					slider.min_value = range_px[0]
 					slider.max_value = range_px[1]
 					slider.allow_lesser = range_px[0] > limits[0]
@@ -6536,6 +7481,9 @@ func _sync_property_rows() -> void:
 			slider.modulate.a = 1.0 if slider.editable or (slider.pair != null and slider.pair.visible) else 0.55
 			slider.bar.tooltip_text = ("ドラッグで調整、数値をクリックして入力。今の値を編集します。"
 				if slider.editable else "帯の中に移動して、キーを選ぶか自動キーを有効にしてください。")
+			if slider.editable and track.kind == "text" and prop == "reveal_speed":
+				slider.bar.tooltip_text = ("1秒間に表示する文字数です。\n"
+					+ "未指定（---）なら文字送りはありません。\n" + slider.bar.tooltip_text)
 		elif entry.input is ColorRow:
 			entry.input.show_value(str(value))
 		else:
@@ -6550,10 +7498,10 @@ func _sync_property_rows() -> void:
 func _selected_color_keys(prop: String) -> Dictionary:
 	var current := _current()
 	var targets := {}
-	if current.is_empty() or not _band_selection.has(current.id):
+	if not _can_edit_target(current) or not _band_selection.has(current.id):
 		return targets
 	for track: Dictionary in shot.tracks:
-		if not _band_selection.has(track.id) or track.kind != current.kind or track.get("locked", false):
+		if not _band_selection.has(track.id) or track.kind != current.kind or not _can_edit_target(track):
 			continue
 		if not _without_clip_effects(track, Cuts.settings_for(track)).has(prop):
 			continue
@@ -6566,8 +7514,12 @@ func _selected_color_keys(prop: String) -> Dictionary:
 
 
 func _open_selected_color(prop: String) -> void:
-	if not _band_selection.has(_current().id) or _band_selection.size() < 2:
+	var current := _current()
+	if not _band_selection.has(current.id) or _band_selection.size() < 2:
 		_open_row_color(prop)
+		return
+	if not _can_edit_target(current):
+		_color_panel.bind_source(null, "施錠された帯の色は変更できません")
 		return
 	var targets := _selected_color_keys(prop)
 	if targets.is_empty():
@@ -6575,7 +7527,11 @@ func _open_selected_color(prop: String) -> void:
 		_show_track_status("色をまとめて変更するには、キーがある各帯のキー位置を揃えてください。")
 		return
 	_open_row_color(prop)
-	if targets.size() > 1 and is_instance_valid(_color_panel.source):
+	# 施錠帯を除いて1件でも、開いた時の一括編集先として確定時に再照合する。
+	var narrowed: bool = targets.size() == 1 and shot.tracks.any(func(track: Dictionary) -> bool:
+		return _band_selection.has(track.id) and track.kind == current.kind and not track.get("locked", false) \
+			and not _can_edit_target(track) and _without_clip_effects(track, Cuts.settings_for(track)).has(prop))
+	if (targets.size() > 1 or narrowed) and is_instance_valid(_color_panel.source):
 		_color_panel.set_color_group(targets)
 
 
@@ -6734,7 +7690,7 @@ func _add_property_row_key(prop: String) -> void:
 		_insert_keys([prop])
 
 
-# 基本の値、現在のキー、自動キーを下見の直接操作と同じ決まりで調整する。
+# 設定欄の数値で、基本の値、現在のキー、自動キーを調整する（下見の直接操作は区間の値を変える別の決まり）。
 func _can_write_number(track: Dictionary, keys: Array, index: int) -> bool:
 	return keys.is_empty() or (_time_in_track(track, time) and (index >= 0 or _object_auto_key))
 
@@ -6927,21 +7883,125 @@ func _length_field() -> void:
 	var holder: Array[SpinBox] = []
 	holder.append(_number_with_frames("演出の長さ", shot.duration, 0.1, 600.0, func(value: float):
 		_set_shot_duration(value, holder[0]), 0.01, &"StoryShotLength"))
+	var field := holder[0]
+	var notice := _label("")
+	notice.name = &"StoryShotLengthNotice"
+	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	notice.hide()
+	var reveal := _button(_fields, "原因の位置へ移る", _reveal_shot_length_limit.bind(field))
+	reveal.name = &"StoryShotLengthReveal"
+	reveal.tooltip_text = "長さを決めている帯や目印の時刻へ移ります。帯の表示や鍵は変えません。"
+	reveal.hide()
+	field.set_meta(&"shot_length_advice", [notice, reveal])
+	field.visibility_changed.connect(_sync_shot_length_advice.bind(field))
 
 
-# 帯や目印の終端を残せる長さにそろえ、入力欄にもその長さを戻す。
-func _set_shot_duration(value: float, field: SpinBox) -> void:
+# メモ専用の目印は場面の外にあってよい。作品を保つ最短値は従来どおり。
+func _shortest_shot_duration() -> float:
 	var required := 0.1
 	for track: Dictionary in shot.tracks:
 		required = maxf(required, float(track.end))
 	for marker: Dictionary in _markers():
 		if marker.get("kind") != Clock.KIND_MEMO:
 			required = maxf(required, float(marker.time))
+	return required
+
+
+# 帯や目印を消さず、保たれた尺を秒とフレームの欄へ戻す。
+func _set_shot_duration(value: float, field: SpinBox) -> void:
+	var required := _shortest_shot_duration()
 	shot.duration = maxf(required, value)
+	field.set_meta(&"shot_length_request", value)
+	_update_shot_length_advice(field, value, required)
 	field.set_value_no_signal(shot.duration)
 	_sync_frames(field)
 	_refresh_markers()
 	_changed("演出の長さを変更")
+
+
+# 最終時刻に並ぶものだけを原因にする。鍵と下見の表示設定には依存しない。
+func _shot_length_blockers(at: float) -> Dictionary:
+	var bands: Array[int] = []
+	var markers: Array[int] = []
+	for index in shot.tracks.size():
+		if absf(float(shot.tracks[index].end) - at) < 0.000001:
+			bands.append(index)
+	var all_markers := _markers()
+	for index in all_markers.size():
+		var marker: Dictionary = all_markers[index]
+		if marker.get("kind") != Clock.KIND_MEMO and absf(float(marker.time) - at) < 0.000001:
+			markers.append(index)
+	return {"bands": bands, "markers": markers}
+
+
+func _update_shot_length_advice(field: SpinBox, requested: float, required: float) -> void:
+	var notice: Label = field.get_meta(&"shot_length_advice")[0]
+	notice.text = ""
+	if requested < required:
+		var blockers := _shot_length_blockers(required)
+		var at := "%.2f" % required if is_zero_approx(required - snappedf(required, 0.01)) else "%.3f" % required
+		var bands := PackedStringArray()
+		var stops := PackedStringArray()
+		var labels := PackedStringArray()
+		for index: int in blockers.bands:
+			bands.append("「%s」" % track_title(shot.tracks[index]))
+		for index: int in blockers.markers:
+			var marker: Dictionary = _markers()[index]
+			var title := "『%s』" % String(marker.get("name", ""))
+			if marker.get("kind") == Clock.KIND_STOP:
+				stops.append(title)
+			else:
+				labels.append(title)
+		var parts := PackedStringArray()
+		if not bands.is_empty():
+			parts.append("帯%sが%s秒まで" % [_shot_length_names(bands), at])
+		if not stops.is_empty():
+			parts.append("クリック待ち%sが%s秒に" % [_shot_length_names(stops), at])
+		if not labels.is_empty():
+			parts.append("再生を止めない目印%sが%s秒に" % [_shot_length_names(labels), at])
+		if not parts.is_empty():
+			notice.text = "%.2f秒にはできません。%sあるため、%s秒より短くできません。" % [
+				requested, "、".join(parts), at]
+	_sync_shot_length_advice(field)
+
+
+func _shot_length_names(names: PackedStringArray) -> String:
+	return "・".join(names) if names.size() <= 3 else "%s ほか%d件" % [
+		"・".join(names.slice(0, 3)), names.size() - 3]
+
+
+func _sync_shot_length_advice(field: SpinBox) -> void:
+	var controls: Array = field.get_meta(&"shot_length_advice")
+	var notice: Label = controls[0]
+	var reveal: Button = controls[1]
+	notice.visible = field.is_visible_in_tree() and not notice.text.is_empty()
+	reveal.visible = notice.visible
+
+
+# 既存の帯・目印の移動処理を呼ぶ。編集や履歴ではなく表示位置だけを変える。
+func _reveal_shot_length_limit(field: SpinBox) -> void:
+	var required := _shortest_shot_duration()
+	var requested := float(field.get_meta(&"shot_length_request", required))
+	_update_shot_length_advice(field, requested, required)
+	if requested >= required:
+		return
+	var blockers := _shot_length_blockers(required)
+	if blockers.bands.is_empty() and blockers.markers.is_empty():
+		return
+	if _display != 0:
+		var mode := find_child("StoryTimelineDisplay", true, false) as OptionButton
+		if mode != null:
+			mode.select(0)
+		_select_display(0)
+	if blockers.markers.is_empty():
+		pause()
+		seek(required)
+	else:
+		_select_marker(int(blockers.markers[0]))
+	if not blockers.bands.is_empty():
+		_reveal_track(int(blockers.bands[0]))
+	_timeline.reveal_time(required)
+	_timeline.queue_redraw()
 
 
 func _refresh_term_style() -> void:
@@ -6990,6 +8050,7 @@ func _track_settings(track: Dictionary) -> void:
 		_set_track_edge(track, "start", v, fields), step, &"StoryTrackStart")
 	fields.end = _number_with_frames("終了", track.end, limits.end_min, limits.end_max, func(v: float):
 		_set_track_edge(track, "end", v, fields), step, &"StoryTrackEnd")
+	_trim_inspector_fields = fields
 	if track.has("split_group"):
 		_label("分割した帯は、同じ元の帯から分けた区間と重ならない位置に置けます。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if track.kind in ["background", "portrait", "audio"] and not track.has("clear_audio_buffer"):
@@ -6997,8 +8058,33 @@ func _track_settings(track: Dictionary) -> void:
 			track.source = v
 			_changed("素材ファイルを変更"))
 		_button(_fields, "素材を選ぶ…", _choose_asset.bind(track))
+		if track.kind == "portrait":
+			if ReloadPng.external_png(String(track.get("source", ""))):
+				var notice := Label.new()
+				notice.name = &"StoryReloadPortraitPngStatus"
+				notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				var reload := _button(_fields, "同じPNGを読み直す", func() -> void:
+					if _playing or not is_same(_current(), track):
+						notice.text = "下見を停止し、この立ち絵を選んでください。"
+						return
+					notice.text = ReloadPng.refresh(_canvas, track)
+					if notice.text.is_empty():
+						_histogram.accept_reloaded_portrait_png(track, _canvas._textures.get(String(track.source)))
+						_sync_object_guide(track)
+						notice.text = "下見のPNGを読み直しました。")
+				reload.name = &"StoryReloadPortraitPng"
+				reload.tooltip_text = "外部のPNGを同じ名前で描き直したときに、停止中の作者下見だけを更新します。"
+				_fields.add_child(notice)
 	if track.kind == "audio" and not track.has("clear_audio_buffer"):
 		_source_offset_field(track, "元の音の何秒から使うか", &"StoryAudioSourceIn")
+		if Canvas.audio_loop_supported(track):
+			var repeat := CheckBox.new()
+			repeat.name = &"StoryAudioLoopToEnd"
+			repeat.text = "帯の終わりまで繰り返す"
+			repeat.tooltip_text = "指定した開始位置から音源の終わりまでを繰り返します。台詞やクリック待ちの動きは変えません。"
+			repeat.set_pressed_no_signal(track.get("audio_loop", false) is bool and track.get("audio_loop", false))
+			_fields.add_child(repeat)
+			repeat.toggled.connect(_set_audio_loop.bind(track))
 		_build_audio_source_end()
 		_audio_group_picker(track)
 		_label("PCM 8/16ビット WAV は帯に波形を表示します。ほかの対応形式は再生できます。")
@@ -7118,12 +8204,85 @@ func _edit_text_expression(value: String, track: Dictionary, portrait: String) -
 	_changed("テキストが替える表情を変更")
 
 
+# 作品に保存せず、この編集画面の同じ作品にだけ残す。
+const WINDOW_STYLE_FIELDS := ["x", "y", "width", "height", "radius", "opacity", "color", "border_color", "image", "slice"]
+var _window_style_owner: Dictionary = {}
+var _window_style_clipboard: Dictionary = {}
+
+
+func _window_style_reason(track: Dictionary) -> String:
+	if _project.is_empty() or _origin.is_empty() or not _navigation.parents.is_empty():
+		return "同じ作品の通常の場面で、窓の帯を選んでください。"
+	if track.get("kind") != "message_window" or not is_same(track, _current()) or not _can_edit_target(track):
+		return "編集できる窓の帯を選んでください。"
+	if _playing:
+		return "下見を停止してから窓の見た目を操作してください。"
+	var keys: Dictionary = track.get("keys", {})
+	var curves: Dictionary = track.get("time_curves", {})
+	for name: String in WINDOW_STYLE_FIELDS:
+		if not keys.get(name, []).is_empty() or curves.has(name):
+			return "見た目に動きのある窓はコピー・貼り付けできません。"
+	return ""
+
+
+func _window_style_values(track: Dictionary) -> Dictionary:
+	var selected_style: Dictionary = {}
+	var properties: Dictionary = track.get("properties", {})
+	for name: String in WINDOW_STYLE_FIELDS:
+		selected_style[name] = properties.get(name, Cuts.CHANNELS.message_window[name])
+	return selected_style
+
+
+func _window_style_paste_reason(track: Dictionary) -> String:
+	var reason := _window_style_reason(track)
+	if not reason.is_empty():
+		return reason
+	if _window_style_clipboard.is_empty() or not is_same(_project, _window_style_owner):
+		return "同じ作品で先に窓の見た目をコピーしてください。"
+	if _window_style_values(track) == _window_style_clipboard:
+		return "この窓はコピーした窓と同じ見た目です。"
+	return ""
+
+
+func _copy_window_style(track: Dictionary) -> void:
+	var reason := _window_style_reason(track)
+	if not reason.is_empty():
+		_show_track_status(reason)
+		return
+	_window_style_owner = _project
+	_window_style_clipboard = _window_style_values(track)
+	_show_track_status("窓の見た目だけをコピーしました。台詞・声・待ち・尺は含みません。")
+	_rebuild.call_deferred()
+
+
+func _paste_window_style(track: Dictionary) -> void:
+	var reason := _window_style_paste_reason(track)
+	if not reason.is_empty():
+		_show_track_status(reason)
+		return
+	var before := _edit_view()
+	var effective := _window_style_values(track)
+	var properties: Dictionary = track.get_or_add("properties", {})
+	for name: String in WINDOW_STYLE_FIELDS:
+		if effective[name] != _window_style_clipboard[name]:
+			properties[name] = _window_style_clipboard[name]
+	_changed("窓の見た目を貼り付け", before)
+	_rebuild.call_deferred()
+	_show_track_status("選んだ窓に見た目だけを貼り付けました。")
+
+
 # 窓の物の設定（色・枠の色・画像）。大きさと位置は右の欄の数値で変える。
 func _window_settings(track: Dictionary) -> void:
 	var properties: Dictionary = track.get("properties", {})
 	_color_input("窓の色", String(properties.get("color", Cuts.CHANNELS.message_window.color)), _edit_window_value.bind(track, "color")).name = &"WindowColor"
 	_color_input("枠の色", String(properties.get("border_color", Cuts.CHANNELS.message_window.border_color)), _edit_window_value.bind(track, "border_color")).name = &"WindowBorderColor"
 	_text("窓の画像（空なら色の箱）", String(properties.get("image", "")), _edit_window_value.bind(track, "image")).name = &"WindowImage"
+	var copy := _button(_fields, "窓の見た目をコピー", _copy_window_style.bind(track))
+	copy.name = &"StoryWindowStyleCopy"
+	_action_state(copy, _window_style_reason(track), "台詞・話者・声・待ち・文字送り・尺はコピーしません。")
+	var paste := _button(_fields, "この窓に見た目を貼り付け", _paste_window_style.bind(track))
+	paste.name = &"StoryWindowStylePaste"
+	_action_state(paste, _window_style_paste_reason(track), "貼り付け先：%s。台詞や声はそのままです。" % track_title(track))
 
 
 # ---- 選択画面の帯（choice）の右パネル ----
@@ -8281,7 +9440,12 @@ func _band_drag_plan(track: Dictionary, action: Timeline.BandHit, delta: float, 
 			else:
 				guide[1] = clampf(at, limits.end_min, limits.end_max)
 			var minimum_end := BandPoints.limit(track, false, Timeline.FPS) if left and track.has("midpoints") else 0.0
-			MediaCorrection.correct(_canvas, track, left, guide, _timeline.fixed_media_start, minimum_end)
+			var repeat: Variant = track.get("audio_loop", false)
+			# 右端から環境音を伸ばす時だけ、元ファイルの長さではなく既存の帯上限まで許す。
+			var repeat_to_end: bool = not left and repeat is bool and repeat and Canvas.audio_loop_supported(track) \
+				and Canvas.audio_loop_start(track) < MediaCorrection.available(_canvas, track)
+			if not repeat_to_end:
+				MediaCorrection.correct(_canvas, track, left, guide, _timeline.fixed_media_start, minimum_end)
 			return {"guide": guide, "shift": 0.0}
 		_:
 			delta = clampf(delta, limits.start_min - first, limits.end_max - last)
@@ -8324,6 +9488,39 @@ func _commit_shared_shift(row: int, plan: Dictionary, at: float) -> void:
 
 
 # 離す直前の組と境界で再検査し、複数段を一度の取り消しで戻せるようにする。
+# 同じ段の普通文字2本で終了を延ばし、隣の開始だけが動く場合。
+func _can_keep_linked_right_inspector(row: int, left: bool, value: float,
+		linked: Dictionary, edges: Dictionary, draft: Dictionary) -> bool:
+	var track: Dictionary = shot.tracks[row]
+	if left or value <= float(track.end) or linked.size() != 2 or edges.size() != 2 \
+			or not linked.has(row) or linked[row] or track.kind != "text" \
+			or not _curve_panel.curve_channel.is_empty() or _curve_panel.source != null \
+			or not _can_keep_clicked_edge_inspector(row, track):
+		return false
+	var covered_start := float(track.start)
+	var covered_end := value
+	for index: int in linked:
+		if index != row:
+			covered_end = maxf(float(shot.tracks[index].end), covered_end)
+	for index: int in shot.tracks.size():
+		var other: Dictionary = shot.tracks[index]
+		if not linked.has(index) and other.get("layer",-1) == track.layer \
+				and float(other.start) < covered_end and float(other.end) > covered_start:
+			return false
+	for index: int in linked:
+		var original: Dictionary = shot.tracks[index]
+		if original.kind != "text" or original.layer != track.layer or Cuts.Message.is_dialogue(original) \
+				or not original.get("keys", {}).is_empty() or not original.get("attached_effects", []).is_empty() \
+				or original.has("split_group") or _clip_participant(original) or not BandGroups.group_of(original).is_empty() \
+				or (index != row and not linked[index]):
+			return false
+		var expected := original.duplicate()
+		expected["end" if index == row else "start"] = value
+		if expected != draft.tracks[index]:
+			return false
+	return true
+
+
 func _commit_aligned_edge(row: int, left: bool, position: float, at: float, linked: Dictionary) -> void:
 	var track: Dictionary = shot.tracks[row]
 	var plan := _aligned_edge_plan(track, left, position, linked, true, false, true)
@@ -8352,9 +9549,17 @@ func _commit_aligned_edge(row: int, left: bool, position: float, at: float, link
 	if not problem.is_empty():
 		_show_track_status(problem)
 		return
+	var keep_inspector := _can_keep_linked_right_inspector(row, left, value, linked, plan.edges, draft)
 	pause()
+	if keep_inspector:
+		# 検証済みの終了だけを反映して、既存欄が参照する帯を保つ。
+		track.end = value
+		draft.tracks[row] = track
 	shot.tracks = draft.tracks
-	_select_band(row, false, not _timeline.select_group_on_click)
+	# _changed が確定した帯から一覧・波形・段をまとめて更新する。
+	_select_band(row, false, not _timeline.select_group_on_click, false, not keep_inspector)
+	if keep_inspector:
+		_sync_reused_trim_inspector_fields(track)
 	_changed("隣接する帯の境界を変更" if linked.values().has(not left) else ("組の開始を変更" if left else "組の終了を変更"), before)
 
 
@@ -8371,6 +9576,8 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 	var before := _edit_view()
 	var to_layer := layer >= Layers.LAYER_MIN and layer != Layers.of(shot, track) and action == Timeline.BandHit.BODY
 	if not to_layer and is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
+		# 端をつかんだだけなら、同じ単独の帯の設定欄を作り直さない。
+		var keep_inspector := action != Timeline.BandHit.BODY and _can_keep_clicked_edge_inspector(row, track)
 		_key_selection.clear()
 		if _ctrl_bands:
 			_band_selection = BandGroups.selectable(shot, {track.id: true}, _timeline.select_group_on_click)
@@ -8378,10 +9585,11 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			_band_selection = {track.id: true}
 		elif not _band_selection.has(track.id):
 			_band_selection.clear()
-		select_track(row, not _timeline.select_group_on_click)
+		_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, true, not keep_inspector)
 		seek(at)
 		return
 	var label := "トラックを時刻方向に移動"
+	var inspector_already_current := false
 	if action == Timeline.BandHit.BODY:
 		var target_layers := {track.id: layer} if to_layer else {}
 		var movement: float = shift
@@ -8398,12 +9606,17 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 		if _ctrl_bands or not _timeline.select_group_on_click:
 			_band_selection = {track.id: true}
 			_key_selection.clear()
-		select_track(row, not _timeline.select_group_on_click)
+		# 同じ再生準備済み音声の横移動では、時刻欄を二度組み直さない。
+		var reuse_audio: bool = not to_layer and track.kind == "audio" and _can_reuse_trim_inspector(row, track, true)
+		_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, not reuse_audio, not reuse_audio)
 		shot.duration = move.shot.duration
 		var replacement: Dictionary = move.shot.tracks[KeyTools.track_index(move.shot, track.id)]
 		for field: String in ["start", "end", "key_start", "source_clock", "split_group", "motion_origin_id"]:
 			if replacement.has(field):
 				track[field] = replacement[field]
+		if reuse_audio:
+			_sync_reused_trim_inspector_fields(track)
+			inspector_already_current = true
 		if to_layer:
 			Layers.normalize(shot)
 			track.layer = replacement.layer
@@ -8429,14 +9642,34 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 				return
 		if _ctrl_bands and not _band_selection.has(track.id):
 			_band_selection = {track.id: true}
-		select_track(row, not _timeline.select_group_on_click)
 		if not draft.is_empty():
+			# 別の辞書に置き換わる分割片は、これまでの構築順を残す。
+			_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, false)
 			shot.tracks = draft.tracks
 		else:
+			var keyed_growth := edge == "end" and guide[1] > float(track.end) and _can_keep_keyed_growth_form(track)
+			var key_picker: OptionButton
+			if edge == "start" and guide[0] != float(track.start) and guide[1] == float(track.end) \
+					and _settings_open and _can_keep_keyed_growth_form(track) \
+					and (guide[0] < float(track.start) or _left_shortening_keeps_keys(track, guide[0])):
+				var picker := _fields.find_child("StoryTextKeyList", true, false) as OptionButton
+				if picker != null and picker.is_inside_tree() and not picker.get_popup().visible \
+						and picker.selected == -1 and picker.item_count == (track.keys.x as Array).size():
+					key_picker = picker
+			var reuse_inspector := _can_reuse_trim_inspector(row, track, edge == "end", keyed_growth or key_picker != null)
+
 			_apply_single_edge(track, edge == "start", guide)
+			_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, false, not reuse_inspector)
+			if reuse_inspector:
+				_sync_reused_trim_inspector_fields(track)
+				if key_picker != null:
+					_refresh_left_edge_key_labels(track, key_picker)
+			# 施錠などで選択が返った場合は従来の確定後更新を残す。
+			inspector_already_current = not track.get("locked", false)
 		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
 	pause()
-	_rebuild()
+	if not inspector_already_current:
+		_rebuild()
 	_changed(label, before)
 
 
@@ -8530,6 +9763,116 @@ func _check_clip_edge(track: Dictionary, edge: String, position: float) -> bool:
 	return true
 
 
+func _can_keep_clicked_edge_inspector(row: int, track: Dictionary) -> bool:
+	if track.kind != "text" and (track.kind != "portrait" or track.has("figure")
+			or String(track.get("source", "")).get_extension().nocasecmp_to("png") != 0):
+		return false
+	if _ctrl_bands or _individual_bands == _timeline.select_group_on_click or _layer_cursor >= 0 \
+			or _duplicate_selection or not _lock_origin.is_empty() or not _repair_track_path.is_empty() \
+			or not _preview_only_ids.is_empty() or not _preview_only_primary.is_empty() \
+			or not BandGroups.group_of(track).is_empty():
+		return false
+	if not _band_selection.is_empty() and (_band_selection.size() != 1 or not _band_selection.has(track.id)):
+		return false
+	return _can_reuse_trim_inspector(row, track)
+
+
+# 左短縮で一覧を保つには、既存の全キーが新しい区間にも収まる必要がある。
+func _left_shortening_keeps_keys(track: Dictionary, start: float) -> bool:
+	var bounds := {"start": start, "end": track.end}
+	for key: Array in track.keys.x:
+		var at := start + float(key[0])
+		# 終端ちょうどのキーは従来の再構築を保つ。
+		if not _time_in_track(bounds, at) or at >= float(track.end) - 0.000001:
+			return false
+	return true
+
+
+# 左端の変更でキー配列は同じまま、一覧に表示する絶対時刻だけを変える。
+func _refresh_left_edge_key_labels(track: Dictionary, picker: OptionButton) -> void:
+	var origin := Cuts.key_origin(track)
+	var keys: Array = track.keys.x
+	for i in keys.size():
+		var key: Array = keys[i]
+		picker.set_item_text(i, _text_key_label(origin + float(key[0]), "x", _position_value_for_listing(track, "x", key[1])))
+
+
+# 帯の外から新たなキーが現れると、既存のキー一覧をそのまま使えない。
+func _can_keep_keyed_growth_form(track: Dictionary) -> bool:
+	if track.kind != "text" or track.has("key_start") or track.has("key_duration") or track.has("time_curves") \
+			or _ctrl_bands or _band_selection.size() > 1 or not _curve_panel.curve_channel.is_empty() \
+			or _curve_panel.source != null or not BandGroups.group_of(track).is_empty():
+		return false
+	var keys: Dictionary = track.get("keys", {})
+	if keys.size() != 1 or not keys.has("x") or keys.x.is_empty():
+		return false
+	for key: Array in keys.x:
+		if key.size() != 2 or not _time_in_track(track, float(track.start) + float(key[0])):
+			return false
+	return true
+
+
+# 同じ通常帯で設定欄の構造を変えない操作は、作成済みの時間欄だけを使う。
+func _can_reuse_trim_inspector(row: int, track: Dictionary, allow_ready_audio := false, allow_keyed_growth := false) -> bool:
+	if row != selected or not is_same(track, _trim_inspector_track) or _inspector.master == null \
+			or _wav_inspector_waiting or selected_key != -1 or not _key_selection.is_empty() \
+			or _property_details_dirty or _color_panel.is_visible_in_tree() or not _can_edit_target(track):
+		return false
+	if (not allow_keyed_growth and not track.get("keys", {}).is_empty()) or not track.get("attached_effects", []).is_empty() \
+			or track.has("source_clock") or track.has("source_in") or track.has("midpoints") \
+			or track.has("video") or track.has("split_group") or _clip_participant(track):
+		return false
+	var kind: String = track.kind
+	var plain_picture := kind == "portrait" and (track.has("figure") \
+		or String(track.get("source", "")).get_extension().to_lower() == "png")
+	var plain_audio: bool = allow_ready_audio and kind == "audio" and not track.has("clear_audio_buffer") \
+		and not track.get("audio_loop", false) and track.get("audio_group", "") != "voice"
+	var source := String(track.get("source", ""))
+	var prepared_wav: bool = plain_audio and _wav_drop_seed.get("verified_pcm_snapshot", false) \
+		and WavPrepared.resolved(source) == _wav_drop_seed.get("source", "")
+	# 再生資源の生成済み外部MP3だけ。音声の長さや設定欄の構造は変わらない。
+	var ready_mp3: bool = plain_audio and source.is_absolute_path() and source.get_extension().to_lower() == "mp3" \
+		and not ProjectSettings.localize_path(source).begins_with("res://") \
+		and _canvas._sounds.get(Rig.image_path(Canvas.SOURCE_BASE, source)) is AudioStreamMP3
+	if kind != "text" and not plain_picture and not prepared_wav and not ready_mp3:
+		return false
+	# 台詞は既存の設定欄再構築を保つ。音声・待ち・話者の判定は本文と同じ。
+	if kind == "text" and Cuts.Message.is_dialogue(track):
+		return false
+	var channels := _current_channels()
+	if channel != (channels[0] if not channels.is_empty() else ""):
+		return false
+	if _settings_open:
+		for key: String in ["start", "end"]:
+			var field: SpinBox = _trim_inspector_fields.get(key, null)
+			if not is_instance_valid(field) or not field.is_inside_tree():
+				return false
+			var frames: SpinBox = field.get_meta("frames_field", null)
+			if not is_instance_valid(frames) or not frames.is_inside_tree():
+				return false
+	return true
+
+
+# 秒とフレームを別々に更新しても、値変更の通知を再入させない。
+func _sync_reused_trim_inspector_fields(track: Dictionary) -> void:
+	if not _settings_open:
+		return
+	var controls: Array[SpinBox] = []
+	var blocked: Array[bool] = []
+	for key: String in ["start", "end"]:
+		var field: SpinBox = _trim_inspector_fields[key]
+		field.remove_meta("exact_seconds")
+		controls.append(field)
+		var frames: SpinBox = field.get_meta("frames_field")
+		controls.append(frames)
+	for control: SpinBox in controls:
+		blocked.append(control.is_blocking_signals())
+		control.set_block_signals(true)
+	_sync_track_edge_fields(track, _trim_inspector_fields, true)
+	for i: int in range(controls.size()):
+		controls[i].set_block_signals(blocked[i])
+
+
 # もう一方の入力欄にも、端を変更したあとの範囲を反映する。
 func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dictionary) -> void:
 	var limits := _track_timing_limits(track)
@@ -8543,18 +9886,35 @@ func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dict
 		_sync_frames(fields[edge])
 		return
 	_apply_track_edge(track, edge, position)
-	limits = _track_timing_limits(track)
+	_sync_track_edge_fields(track, fields)
+	if track.has("split_group"):
+		_rebuild()
+	_changed("トラックの開始を変更" if edge == "start" else "トラックの終了を変更")
+
+
+func _sync_track_edge_fields(track: Dictionary, fields: Dictionary, exact_frame_view := false) -> void:
+	var limits := _track_timing_limits(track)
 	fields.start.min_value = limits.start_min
 	fields.start.max_value = limits.start_max
 	fields.start.set_value_no_signal(track.start)
 	fields.end.min_value = limits.end_min
 	fields.end.max_value = limits.end_max
 	fields.end.set_value_no_signal(track.end)
-	_sync_frames(fields.start)
-	_sync_frames(fields.end)
-	if track.has("split_group"):
-		_rebuild()
-	_changed("トラックの開始を変更" if edge == "start" else "トラックの終了を変更")
+	if exact_frame_view:
+		# Reuse must display the same frame numbers as a fresh _add_time_pair.
+		# The seconds widgets are rounded to their display step, not the model.
+		_sync_trim_frame_field(fields.start, track.start, limits.start_min, limits.start_max)
+		_sync_trim_frame_field(fields.end, track.end, limits.end_min, limits.end_max)
+	else:
+		_sync_frames(fields.start)
+		_sync_frames(fields.end)
+
+
+func _sync_trim_frame_field(seconds: SpinBox, value: float, minimum: float, maximum: float) -> void:
+	var frames: SpinBox = seconds.get_meta("frames_field")
+	frames.min_value = float(Units.to_frames(minimum))
+	frames.max_value = maxf(frames.min_value, float(Units.to_frames(maximum)))
+	frames.set_value_no_signal(float(Units.to_frames(value)))
 
 
 # 粒子の設定を名前で探し、独立した設定として現在の帯に複製する。
@@ -10051,6 +11411,18 @@ func _composition_source_duration(track: Dictionary) -> float:
 	return 600.0
 
 
+# 選んだ音声帯だけを変更し、オフは従来どおり設定を持たない。
+func _set_audio_loop(enabled: bool, track: Dictionary) -> void:
+	if not is_same(_current(), track) or track.get("locked", false) or not Canvas.audio_loop_supported(track):
+		return
+	var before := _edit_view()
+	if enabled:
+		track.audio_loop = true
+	else:
+		track.erase("audio_loop")
+	_changed("帯の終わりまでの繰り返しを変更", before)
+
+
 # 選んだ音声帯から、曲線やテキストを保ったまま素材が尽きる時刻を見る。
 func _build_audio_source_end() -> void:
 	_audio_source_end_info = _label("")
@@ -10061,6 +11433,11 @@ func _build_audio_source_end() -> void:
 		_timeline.reveal_time(_audio_source_end_at)
 		seek(_audio_source_end_at))
 	_audio_source_end_jump.name = &"StoryAudioSourceEnd"
+	if not _provisional_audio_end_owner.is_empty() and _current().get("id") == _provisional_audio_end_owner:
+		# _changed は同じcommitでCanvasを再ロードしてから、確定した長さを一度だけ照会する。
+		_audio_source_end_at = -1.0
+		_audio_source_end_jump.disabled = true
+		return
 	_refresh_audio_source_end()
 
 
@@ -10068,13 +11445,37 @@ func _refresh_audio_source_end() -> void:
 	if _audio_source_end_info == null:
 		return
 	var track := _current()
-	var length: float = _canvas.audio_source_length(String(track.get("source", "")))
+	_feed_wav_preview(track)
+	var source := String(track.get("source", ""))
+	var key := Rig.image_path(Canvas.SOURCE_BASE, source)
+	var hint: Variant = null if source.is_empty() or _canvas._sounds.has(key) else WavColdPreview.lane().length_hint(
+		self, key, _refresh_audio_source_end)
+	if hint != null and float(hint) < 0.0:
+		_audio_source_end_at = -1.0
+		_audio_source_end_info.text = ""
+		_audio_source_end_jump.disabled = true
+		return
+	if hint == null and not source.is_empty() and not _canvas._sounds.has(key):
+		hint = _settled_wav_source_end_metadata(track, key)
+	var length: float = _canvas.audio_source_length(source) if hint == null else float(hint)
 	_audio_source_end_at = -1.0
 	_audio_source_end_jump.disabled = true
 	if length <= 0.0:
 		_audio_source_end_info.text = "音源の長さを取得できません。"
 		return
 	var start := float(track.start)
+	if Canvas.audio_loop_supported(track) and track.get("audio_loop", false) is bool and track.get("audio_loop", false):
+		var cycle_start := Canvas.audio_loop_start(track)
+		if cycle_start >= length:
+			_audio_source_end_info.text = "開始位置が音源の最後以降なので、繰り返せる音がありません。"
+			return
+		var cycle := length - cycle_start
+		var first_end := start + cycle - fposmod(Cuts._media_time(track, start) - cycle_start, cycle)
+		_audio_source_end_info.text = "素材 %.3f〜%.3f 秒を帯の終わりまで繰り返します。" % [cycle_start, length]
+		if first_end <= float(track.end):
+			_audio_source_end_at = first_end
+			_audio_source_end_jump.disabled = false
+		return
 	var at := start + length - Cuts._media_time(track, start)
 	if at <= start or at > float(track.end) + MARKER_TIME_EPSILON:
 		_audio_source_end_info.text = "音源の終わりは帯の範囲外です。"
@@ -10082,6 +11483,54 @@ func _refresh_audio_source_end() -> void:
 	_audio_source_end_at = minf(at, float(track.end))
 	_audio_source_end_info.text = "音源の終わり　%.3f 秒" % _audio_source_end_at
 	_audio_source_end_jump.disabled = false
+
+
+# 停止中に既存の長尺WAVの終点を見るだけなら、再生用のPCMを構築しない。
+func _settled_wav_source_end_metadata(track: Dictionary, key: String) -> Variant:
+	if _playing or _audio_end_committing_media or _media_import_thread != null or _wav_inspector_waiting \
+			or not _provisional_audio_end_owner.is_empty() or track.get("kind") != "audio" \
+			or track.has("split_group") or track.get("loop", false) or track.get("audio_effects", []) != []:
+		return null
+	var audio_count := 0
+	for item: Dictionary in shot.get("tracks", []):
+		var kind: String = item.get("kind", "")
+		if kind in [Cuts.COMPOSITION, Cuts.FRAME_CLIP, "video", "message_window", "audio_buffer"] \
+				or item.has("voice") or item.has("clear_audio_buffer"):
+			return null
+		if kind == "audio":
+			audio_count += 1
+	if audio_count != 1 or not key.is_absolute_path() or key.begins_with("res://") or key.begins_with("user://"):
+		return null
+	var path := WavPrepared.resolved(key)
+	var normalized := path.to_lower()
+	if key.replace("\\", "/").begins_with("//") or normalized.begins_with("//") \
+			or path.get_extension().to_lower() != "wav" or ResourceLoader.exists(key, "AudioStream"):
+		return null
+	for scheme in ["res://", "user://"]:
+		var base := WavPrepared.resolved(scheme).to_lower().trim_suffix("/")
+		if normalized == base or normalized.begins_with(base + "/"):
+			return null
+	var stamp := FileAccess.get_modified_time(path)
+	var input := FileAccess.open(path, FileAccess.READ)
+	if stamp == 0 or input == null:
+		return null
+	var size := input.get_length()
+	if size <= WavPrepared.WAV_HEADER + WavPrepared.PCM_LIMIT:
+		return null
+	var header := input.get_buffer(WavPrepared.WAV_HEADER)
+	input.close()
+	var info := WavPrepared.new()._single_pcm_info(header, size)
+	if info.is_empty() or FileAccess.get_modified_time(path) != stamp:
+		return null
+	# 開き直して同じサイズとヘッダーを確認し、差し替わった素材は従来の照会へ戻す。
+	var proof := FileAccess.open(path, FileAccess.READ)
+	if proof == null or proof.get_length() != size:
+		return null
+	var confirmed := proof.get_buffer(WavPrepared.WAV_HEADER)
+	proof.close()
+	if confirmed != header or FileAccess.get_modified_time(path) != stamp:
+		return null
+	return float(info.frames) / float(info.rate)
 
 
 # 音と参照演出は、帯の位置を保ったまま元の素材の再生位置を変えられる。
@@ -10100,6 +11549,30 @@ func _source_offset_field(track: Dictionary, title: String, field_id: StringName
 
 
 # 参照先を決めるまで、現在の演出にはトラックを増やさない。
+# 名前が欄に入り切らない同名候補だけ、IDを先にして見える幅に収める。
+func _composition_picker_label(picker: OptionButton, choice: Dictionary, panel_width: float) -> String:
+	if not choice.has("shared_label"):
+		return choice.label
+	var font := picker.get_theme_font("font")
+	var font_size := picker.get_theme_font_size("font_size")
+	var width := panel_width - picker.get_theme_stylebox("normal").get_minimum_size().x \
+		- picker.get_theme_icon("arrow").get_size().x - 24.0
+	if font.get_string_size(choice.label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= width:
+		return choice.label
+	var identifier := "（%s ／ %s）" % [choice.event, choice.node]
+	var label: String = choice.shared_label
+	var low := 0
+	var high := label.length()
+	while low < high:
+		var mid := (low + high + 1) >> 1
+		var shown := identifier + " " + label.left(mid) + "…"
+		if font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= width:
+			low = mid
+		else:
+			high = mid - 1
+	return identifier if low == 0 else identifier + " " + label.left(low) + "…"
+
+
 func _choose_composition(track: Dictionary = {}, insert_at := -1, nested_path: Array[String] = [], place := {}) -> void:
 	var choices := _available_compositions()
 	if choices.is_empty():
@@ -10130,7 +11603,7 @@ func _choose_composition(track: Dictionary = {}, insert_at := -1, nested_path: A
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(notice)
 	for choice: Dictionary in choices:
-		picker.add_item(choice.label)
+		picker.add_item(_composition_picker_label(picker, choice, panel.custom_minimum_size.x))
 		var index := picker.item_count - 1
 		picker.set_item_tooltip(index, "%s　長さ %.2f秒" % [choice.label, choice.duration])
 		var reference := {"event": choice.event, "node": choice.node}
@@ -10528,6 +12001,7 @@ func _sync_object_guide(track: Dictionary) -> void:
 	for item in items:
 		if ids.has(item.id):
 			item.merge(ObjectGeometry.move_path(shot, item, Units.FPS))
+	_object_guide.preview_time = time
 	_object_guide.present(items, ids, primary, Rect2(view.origin, Canvas.FRAME * view.x.x))
 	_object_guide.show()
 
@@ -10555,7 +12029,77 @@ func _select_preview_objects(ids: PackedStringArray, primary: String) -> void:
 		_sync_object_guide(_current())
 
 
-# 変形に必要な項目を先に調べ、自動キーがオフなら一部分だけ書き換えない。
+# 通常の本体ドラッグだけ、移動の開始時点で適用する親とオフセットを記憶する。
+func _begin_preview_object_edit() -> void:
+	_begin_edit_group()
+	_preview_portrait_move.clear()
+	_preview_edit_items.clear()
+	_preview_edit_tracks.clear()
+	for item: Dictionary in _object_guide.items:
+		if _object_guide.selected.has(item.id):
+			_preview_edit_items[item.id] = item
+	for track: Dictionary in shot.tracks:
+		if _preview_edit_items.has(track.id):
+			_preview_edit_tracks[track.id] = track.duplicate(true)
+	var id := _object_guide.body_portrait_drag_id()
+	if id.is_empty() or _playing or _preview_clock.waiting or _object_guide.get_viewport() != get_viewport():
+		return
+	# 段なしの旧作品では、非表示帯を除くと既定の段番号が変わる。その経路は触らない。
+	if not _preview_hidden_ids.is_empty() and not Layers.layered(shot):
+		return
+	var track := _current()
+	var source := String(track.get("source", ""))
+	if track.get("id", "") != id or source.is_empty() or source.get_extension().to_lower() == "json" \
+			or track.has("ref_expr") or track.get("run_during_wait", false):
+		return
+	# 同じドラッグで自動キーが生えても、途中から既存キー編集には切り替えない。
+	var x_keys: Array = track.get("keys", {}).get("x", [])
+	if not x_keys.is_empty() and _camera_key_at(x_keys, _key_time(track)) < 0:
+		return
+	# 時間の写し替えや他の画面全体の変換は、この限定した座標補正には含めない。
+	for other: Dictionary in shot.tracks:
+		if other.kind in ["camera", Cuts.CAMERA_CONTROL, Cuts.CAMERA_SHAKE, Cuts.TIME_CONTROL_OBJECT,
+				Cuts.IMAGE_COMPOSITE, Cuts.COMPOSITION]:
+			return
+		if other.kind == Cuts.FRAME_CLIP and other.get("frame_source", {}).get("type", "") == "frame_buffer":
+			return
+	var effect := {}
+	var parent := {}
+	for group: Dictionary in Cuts._active_groups(shot, time, float(shot.duration), {}):
+		if _preview_hidden_ids.has(group.id):
+			continue
+		var single: Array[Dictionary] = [group]
+		var applied := Cuts.group_effect(shot, track, single)
+		if applied.is_empty():
+			continue
+		if not effect.is_empty():
+			return
+		effect = applied
+		parent = group
+	if effect.is_empty():
+		return
+	var controller_index: int = shot.tracks.find_custom(func(other: Dictionary) -> bool: return other.id == parent.id)
+	if controller_index < 0:
+		return
+	var controller: Dictionary = shot.tracks[controller_index]
+	if controller.get("run_during_wait", false):
+		return
+	var pose := Cuts._track_pose(controller, Motion.key_time(controller, time, {}) - Cuts.key_origin(controller))
+	if not is_zero_approx(float(pose.z)) or not is_zero_approx(float(pose.rotation_x)) \
+			or not is_zero_approx(float(pose.rotation_y)) or not is_zero_approx(float(pose.rotation)) \
+			or not is_equal_approx(float(pose.scale), 1.0) or not is_zero_approx(float(pose.y)):
+		return
+	var transform: Transform2D = effect.transform
+	if not is_zero_approx(transform.origin.x):
+		_preview_portrait_move = {"id": id, "time": time, "offset": transform.origin.x}
+
+
+# 下見の直接操作の値を書く。AviUtl2 2.1.21a のプレビュー編集と同じく、中間点（キー）は増やさない。
+#   本体の移動（translate）は、X・Y のすべてのキーに同じ量を足して軌跡ごと平行に動かす（実機で確認）。
+#   ほかの項目（拡大率・回転など）は今いる区間の値を変える。区間の開始フレームなら開始の値、
+#   それ以外のフレームなら終了の値（推定。実機では未確認）。
+#   区間の枠をつかんだときは、その中間点の X・Y を動かす（section_time と shift）。
+#   値はつかんだ時点のキーに、マウスで動かした量を足す（拡大率は掛ける）。
 func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 	var staged: Array[Dictionary] = []
 	for change in changes:
@@ -10566,28 +12110,129 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 		var track: Dictionary = shot.tracks[index]
 		if (_timeline.lock_preview_with_layer and track.get("locked", false)) or _preview_hidden_ids.has(track.id) or _anchor_locks.has(track.id):
 			continue
-		var item: Dictionary = _object_guide.items[shown]
+		var item: Dictionary = _preview_edit_items.get(track.id, _object_guide.items[shown])
+		var past: Dictionary = _preview_edit_tracks.get(track.id, track)
 		var at := _key_time(track)
+		if change.has("section_time"):
+			var shift: Dictionary = change.shift
+			for prop: String in ["x", "y"]:
+				staged.append(_preview_key_edit(track, past, prop, float(change.section_time), float(shift[prop]), false))
+			continue
+		var xy_times := ObjectGeometry.section_times(past)
 		for prop: String in change.values:
 			var value: float = change.values[prop]
 			var sampled: float = item.position.x if prop == "x" else (item.position.y if prop == "y" else item[prop])
-			if is_equal_approx(value, sampled):
+			var keys: Array = past.get("keys", {}).get(prop, [])
+			if keys.is_empty() and change.get("absolute", false):
+				if not is_equal_approx(value, float(_base_value(track, prop, value))):
+					staged.append({"track": track, "prop": prop, "value": value, "at": at,
+						"keys": track.get("keys", {}).get(prop, []), "key": -1})
 				continue
-			var keys: Array = track.get("keys", {}).get(prop, [])
-			var key := _camera_key_at(keys, at)
-			if key < 0 and not keys.is_empty() and not _object_auto_key:
-				_show_track_status("この時刻にはキーがありません。自動キーをオンにするか、キーを追加してください。")
-				return
-			staged.append({"track": track, "prop": prop, "value": value, "at": at, "keys": keys, "key": key})
+			if keys.is_empty():
+				var current: Dictionary = _object_guide.items[shown]
+				var now: float = current.position.x if prop == "x" else (current.position.y if prop == "y" else current[prop])
+				if is_equal_approx(value, now):
+					continue
+				# 変更なしの判定は表示座標同士。作品に書くXだけ親の移動を除く。
+				if prop == "x" and _preview_portrait_move.get("id", "") == track.id \
+						and float(_preview_portrait_move.time) == time:
+					value -= float(_preview_portrait_move.offset)
+				staged.append({"track": track, "prop": prop, "value": value, "at": at,
+					"keys": track.get("keys", {}).get(prop, []), "key": -1})
+				continue
+			if change.get("translate", false) and prop in ["x", "y"]:
+				# 本体の移動：すべてのキー（中間点）に同じ量を足して、軌跡ごと平行に動かす。
+				for i in keys.size():
+					staged.append(_preview_key_edit(track, past, prop, float(keys[i][0]), value - sampled, false))
+				continue
+			var times: Array = xy_times if prop in ["x", "y"] and xy_times.size() >= 2 else keys.map(func(key: Array) -> float: return float(key[0]))
+			var target := _preview_section_end(times, at)
+			if change.get("absolute", false):
+				var old := _camera_key_at(keys, target)
+				var origin := float(keys[old][1]) if old >= 0 else value
+				staged.append(_preview_key_edit(track, past, prop, target, value - origin, false))
+			elif prop == "scale" and not is_zero_approx(sampled):
+				staged.append(_preview_key_edit(track, past, prop, target, value / sampled, true))
+			else:
+				var edit := _preview_key_edit(track, past, prop, target, value - sampled, false)
+				# Shift の吸着は、書き換える区間の値を15度刻みにそろえる。
+				if change.get("snap", false) and prop in ["rotation", "rotation_x", "rotation_y"] and not edit.is_empty():
+					edit.value = snappedf(float(edit.value), ObjectGuide.SNAP_DEGREES)
+				staged.append(edit)
+	staged = staged.filter(func(edit: Dictionary) -> bool: return not edit.is_empty())
 	if staged.is_empty():
 		return
 	for edit in staged:
+		if edit.get("remove", false):
+			edit.keys.remove_at(edit.key)
+			continue
+		var inserted: bool = edit.key < 0 and not edit.keys.is_empty()
 		_write_playhead_number(edit.track, edit.prop, edit.value, edit.at, edit.keys, edit.key)
+		if inserted:
+			_inherit_key_method(edit.keys, edit.at)
 	_show_track_status("")
 	_changed("下見で帯の位置・大きさ・向きを調整", _group_view)
 
 
+# 今の時刻で、直接操作が書き換える中間点の時刻（区間の開始フレームなら開始、ほかは終了）。
+func _preview_section_end(times: Array, at: float) -> float:
+	if times.is_empty():
+		return at
+	if times.size() == 1 or at <= float(times[0]) + 0.5 / Units.FPS:
+		return float(times[0])
+	var left := ObjectGeometry.section_index(times, at, 0.5 / Units.FPS)
+	if absf(at - float(times[left])) <= 0.5 / Units.FPS:
+		return float(times[left])
+	return float(times[left + 1])
+
+
+# つかんだ時点のキー（past）を元に、その時刻のキーへ動かした量を足す。キーが無い項目は基本の値を変える。
+# その時刻にキーが無い項目（X と Y でキーの時刻が違うとき）は、その時刻の値でキーを足す。
+func _preview_key_edit(track: Dictionary, past: Dictionary, prop: String, key_time: float, amount: float, ratio: bool) -> Dictionary:
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	var old_keys: Array = past.get("keys", {}).get(prop, [])
+	if old_keys.is_empty():
+		var shown: Dictionary = _preview_edit_items.get(track.id, {})
+		var fallback := 0.0
+		if shown.has("position"):
+			fallback = shown.position.x if prop == "x" else (shown.position.y if prop == "y" else 0.0)
+		var base := float(_base_value(past, prop, fallback))
+		var value := base * amount if ratio else base + amount
+		if keys.is_empty() and not is_equal_approx(value, float(_base_value(track, prop, 0.0))):
+			return {"track": track, "prop": prop, "value": value, "at": key_time, "keys": keys, "key": -1}
+		return {}
+	var old := _camera_key_at(old_keys, key_time)
+	var origin := float(old_keys[old][1]) if old >= 0 else float(_property_at(past, prop, 0.0, key_time))
+	var value := origin * amount if ratio else origin + amount
+	if ratio:
+		value = clampf(value, 0.0, maxf(10000.0, origin))
+	# 下見の座標は32ビットの Vector2 で計算するので、位置は1000分の1pxにそろえて端数を残さない。
+	if prop in ["x", "y", "center_x", "center_y"]:
+		value = snappedf(value, 0.001)
+	var key := _camera_key_at(keys, key_time)
+	if old < 0 and is_equal_approx(value, origin):
+		# このドラッグで足したキーは、元の位置に戻したら消す。
+		return {"track": track, "prop": prop, "keys": keys, "key": key, "remove": true} if key >= 0 else {}
+	if key >= 0 and is_equal_approx(float(keys[key][1]), value):
+		return {}
+	return {"track": track, "prop": prop, "value": value, "at": key_time, "keys": keys, "key": key}
+
+
+# 区間の途中に足したキーは、分けた区間の移動方法（と設定）を受け継ぐ。
+func _inherit_key_method(keys: Array, at: float) -> void:
+	var index := _camera_key_at(keys, at)
+	if index <= 0:
+		return
+	var previous: Array = keys[index - 1]
+	if previous.size() <= 2:
+		return
+	var key: Array = keys[index]
+	key.resize(2)
+	key.append_array(previous.slice(2).duplicate(true))
+
+
 func _finish_preview_object_edit() -> void:
+	_preview_portrait_move.clear()
 	_finish_edit_group()
 	_rebuild()
 	_sync_timeline()
@@ -11066,7 +12711,13 @@ func _choose_asset(track: Dictionary) -> void:
 
 
 func _changed(label: String, before: Dictionary = {}, reload_assets := false) -> void:
+	_inspector_cache.live_dirty = true
 	var active := _current()
+	if not _wav_drop_seed.is_empty() and active.get("kind") == "audio" \
+			and label in ["素材ファイルを変更", "音声素材を変更"]:
+		_canvas._sounds.erase(_wav_drop_seed.source)
+		_wav_drop_seed = {}
+		_timeline._reset_wav_view()
 	if active.get("kind") == "text":
 		var style_row := _fields.get_node_or_null("StoryPropertyRows/StoryTextStyle")
 		if style_row:
@@ -11079,6 +12730,7 @@ func _changed(label: String, before: Dictionary = {}, reload_assets := false) ->
 	if reload_assets:
 		# 同じ名前でPNGを差し替えた場合も、前の画像の写しを破棄する。
 		_canvas.present(preview)
+		_feed_wav_preview()
 	else:
 		_canvas.shot = preview
 	_sync_timeline()
@@ -11308,7 +12960,20 @@ func _pick(title: String, items: Dictionary, value: String, callback: Callable) 
 
 
 func _value(title: String, value: Variant, callback: Callable) -> void:
-	var track_kind: String = _current().get("kind", "")
+	var track := _current()
+	var prop := channel
+	var track_kind: String = track.get("kind", "")
+	if _position_panel_origin(track, prop) != 0.0 and (value is float or value is int):
+		var stored := float(value)
+		var limits := _panel_limits(track, prop, stored)
+		var field := _number(title, _panel_value(track, prop, stored), limits[0], limits[1], func(shown: float):
+			callback.call(_panel_input(track, prop, shown)), limits[2])
+		var prefix := "StoryText" if track_kind == "text" else "StoryPosition"
+		field.name = prefix + ("Key_" if title == "キーの値" else "Base_") + prop
+		field.suffix = " px"
+		field.tooltip_text = "画面の中央が 0 です。回転支点の中心X・中心Yは別の設定です。"
+		field.get_line_edit().tooltip_text = field.tooltip_text
+		return
 	if REGION_EFFECTS.has(track_kind):
 		var config: Dictionary = REGION_EFFECTS[track_kind]
 		var spec: Array = config.fields[channel]
@@ -11514,3 +13179,66 @@ func _number_input(value: float, minimum: float, maximum: float, callback: Calla
 		field.value_changed.connect(callback)
 	_watch_spin_edit(field)
 	return field
+
+# 作者の下見だけが、合流のため早く着いた本文の表示を一時的に保つ。
+var _author_text_wait_state := 0
+var _author_text_wait_index := -1
+var _author_text_wait_stamp := {}
+
+
+func _author_preview_text_arrival(at: float) -> Dictionary:
+	if not _playing:
+		_author_text_wait_state = 0
+		_author_text_wait_stamp = {}
+		return {}
+	if at != _preview_clock.t:
+		return {}
+	var state_id := _preview_clock.get_instance_id()
+	if state_id != _author_text_wait_state:
+		_author_text_wait_state = state_id
+		_author_text_wait_index = -1
+		_author_text_wait_stamp = {}
+	var index := _preview_clock.next_stop
+	if _preview_clock.waiting and index != _author_text_wait_index:
+		_author_text_wait_index = index
+		_author_text_wait_stamp = _author_preview_wait_entry(index)
+	if _author_text_wait_stamp.is_empty():
+		return {}
+	# 「続ける」と同じ時刻で文字を戻さず、自然な文字送りが追いついたら通常描画に任せる。
+	var active := _preview_clock.waiting and index == _author_text_wait_index
+	var just_released := not _preview_clock.waiting and index == _author_text_wait_index + 1
+	if (not active and not just_released) or at >= float(_author_text_wait_stamp.natural_time):
+		_author_text_wait_stamp = {}
+	return _author_text_wait_stamp
+
+
+func _author_preview_wait_entry(index: int) -> Dictionary:
+	if index < 0 or index >= _preview_markers.size():
+		return {}
+	var marker: Dictionary = _preview_markers[index]
+	if not marker.has("name") or marker.has("choice") or not marker.get("index") is int:
+		return {}
+	for track: Dictionary in shot.get("tracks", []):
+		if track.get("kind") != "text" or track.id != marker.get("text"):
+			continue
+		var boundary: int = marker.index
+		var points := Cuts.Message.text_stops(track)
+		if boundary < 0 or boundary >= points.size():
+			return {}
+		var point: Dictionary = points[boundary]
+		if not _author_preview_early_text_stop(marker, track, point):
+			return {}
+		var values: Dictionary = track.get("properties", {})
+		var body := String(values.get("text", ""))
+		var chars := int(point.chars)
+		var whole := int(Cuts.Message.reveal_text(body, 0.0).count)
+		return {"id": track.id, "body": body, "speed": float(values.get("reveal_speed", 0.0)),
+			"start": float(track.start), "end": float(track.end),
+			"natural_time": float(point.time), "visible": -1 if chars >= whole else chars}
+	return {}
+
+
+func _author_preview_early_text_stop(marker: Dictionary, track: Dictionary, point: Dictionary) -> bool:
+	var marker_time := float(marker.time)
+	var natural_time := float(point.time)
+	return marker_time >= float(track.start) and natural_time > marker_time and natural_time - marker_time < Clock.SAME_STOP
