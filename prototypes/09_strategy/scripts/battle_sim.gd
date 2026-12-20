@@ -108,6 +108,7 @@ var _classic_skills := {}
 #   同じ技を2つ目の兵種が持ったときや、Lua の shot{...}・skill_part で足した部品も引けるよう、足すたびに書く。
 #   見た目だけに使い、計算・途中保存には入れない（途中保存から読んだ後は、技を登録し直す・Lua が撃ち直すと埋まる）。
 var classic_part_looks: Array = []
+var classic_devour_flash_parts: Dictionary = {}
 var classic_drop_landing_parts := {}
 const STAGE_LOOK_RULES := ["classic_shot_blank", "classic_shot_shadow", "classic_shake_scale", "classic_shake_by_str", "talk_mood"]   # 舞台に書けば決まりより先に使う（見た目だけ）
 var _classic_fire_warned := false
@@ -899,6 +900,7 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
 	target_warnings.clear()
 	_classic_ref_index.clear()
+	classic_devour_flash_parts.clear()
 	classic_part_looks = []
 	classic_drop_landing_parts.clear()
 	_classic_summons = false
@@ -5070,6 +5072,9 @@ func _register_classic_skill(type_number: int, label: String, classic: Dictionar
 		var ref := str(names[numbers.size()]) if numbers.size() < names.size() else ""
 		numbers.append(number)
 		_note_classic_look(number, _classic_spin_look_fields(ref, part))
+		# #2229: preserve every native number, not just the first registration of a ref.
+		if number >= 0 and ref in ["hk_devour#devour_nt2", "hk_devour#devour_nt3"]:
+			classic_devour_flash_parts[number] = true
 	for link: Array in classic.get("next", []):
 		var targets := PackedInt32Array()
 		for to: int in link[2]:
