@@ -88,6 +88,7 @@ public:
 	Dictionary get_classic_hitbox_axes() const;
 	PackedFloat32Array get_classic_shot_looks() const;
 	PackedInt32Array get_classic_shot_ids() const;
+	PackedInt32Array get_classic_shot_activity() const;
 	PackedFloat32Array get_classic_shot_rays() const;
 	PackedFloat32Array get_classic_summon_levels() const;
 	int add_classic_lua_graph(const String &key, const Array &parts, const Array &links);
