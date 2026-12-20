@@ -21,6 +21,9 @@ var bpm_spin := SpinBox.new()
 var off_spin := SpinBox.new()
 var sec_name := LineEdit.new()
 var fx := {"speed": 1.0, "pitch": 0.0, "reverb": 0.0, "lpf": 20000.0}
+var _pitch_was_adjusted := false
+var _reverb_was_adjusted := false
+var _lpf_was_adjusted := false
 var _metro_next := -1
 var _last_beat := -1
 var _shown_track := ""
@@ -157,12 +160,15 @@ func _col_music() -> VBoxContainer:
 		au.set_music_speed(x))
 	_slider(v, "高さだけ（半音）", -24, 24, 0.01, 0, func(x):
 		fx["pitch"] = x
+		_pitch_was_adjusted = true
 		_apply_fx())
 	_slider(v, "リバーブ", 0.0, 1.0, 0.001, 0.0, func(x):
 		fx["reverb"] = x
+		_reverb_was_adjusted = true
 		_apply_fx())
 	_slider(v, "こもらせる（Hz）", 100, 20000, 1, 20000, func(x):
 		fx["lpf"] = x
+		_lpf_was_adjusted = true
 		_apply_fx())
 	info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info_label.add_theme_font_size_override("font_size", 15)
@@ -289,14 +295,20 @@ func _play_se() -> void:
 		au.se(String(se_list.get_item_metadata(i[0])), {"preset": preset_opt.get_item_text(preset_opt.selected)})
 
 
-# いつも同じ並び（高さ → こもり → リバーブ）にしておき、値だけ変える。
-# 部品を足したり外したりすると作り直しになって一瞬途切れるので、最初から全部つないでおく
+# 初期状態では未操作のFXをつながない。一度操作したFXは既存の順番で保持する。
+# 操作して値を戻す場合はノードを外さず、処理列の作り直しを避ける。
 func _apply_fx() -> void:
-	au.set_bus_effects("BGM", [
-		{"type": "pitch", "semitones": float(fx["pitch"])},
-		{"type": "lpf", "cutoff": float(fx["lpf"]), "order": 2},
-		{"type": "reverb", "room": 0.85, "wet": float(fx["reverb"])},
-	])
+	var chain: Array = []
+	var semitones := float(fx["pitch"])
+	if _pitch_was_adjusted or semitones != 0.0:
+		chain.append({"type": "pitch", "semitones": semitones})
+	# 初期表示の上限値は未操作。利用者が設定した上限値はフィルターとして残す。
+	if _lpf_was_adjusted:
+		chain.append({"type": "lpf", "cutoff": float(fx["lpf"]), "order": 2})
+	var wet := float(fx["reverb"])
+	if _reverb_was_adjusted or wet != 0.0:
+		chain.append({"type": "reverb", "room": 0.85, "wet": wet})
+	au.set_bus_effects("BGM", chain)
 
 
 func _set_track(key: String, v: float) -> void:
