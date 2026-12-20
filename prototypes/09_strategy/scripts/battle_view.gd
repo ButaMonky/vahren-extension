@@ -689,7 +689,8 @@ class ClassicShotLayer extends Node2D:
 				var hitbox_axis := Vector2.ZERO
 				if hitbox_axes.has(i):
 					hitbox_axis = _screen_heading(shots[k + 1], shots[k + 2], foot_height[1], hitbox_axes[i])
-				ClassicLooks.draw_image(canvas, tex, region, center, size, ClassicLooks.angle(look, screen_heading, age, hitbox_axis), color, look)
+				var mirror_x := bool(look.get("caster_mirror_uv", false)) and ClassicLooks.caster_mirror_for_heading(heading)
+				ClassicLooks.draw_image(canvas, tex, region, center, size, ClassicLooks.angle(look, screen_heading, age, hitbox_axis), color, look, mirror_x)
 			elif ClassicLooks.blank_style == "line":
 				var tail := center - screen_heading * 10.0
 				canvas.draw_line(tail, center, LINE_COLORS[0] * color, 7.0, true)
