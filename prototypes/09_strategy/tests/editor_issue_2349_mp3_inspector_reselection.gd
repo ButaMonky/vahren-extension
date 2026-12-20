@@ -78,6 +78,34 @@ func finish() -> void:
 	print("LAYER_RESULT ",total-fail,"/",total)
 	quit(int(fail>0))
 
+func internal_checks(a: PackedStringArray) -> void:
+	var press: Script=load("res://scripts/strategy/cutscene_inspector_cache.gd")
+	var asset_name:="inspector-internal-%d-%d.mp3" % [OS.get_process_id(),Time.get_ticks_usec()]
+	var virtual:="res://data/strategy/"+asset_name
+	var internal:=ProjectSettings.globalize_path(virtual)
+	if not DirAccess.dir_exists_absolute(internal.get_base_dir()) or DirAccess.copy_absolute(a[0],internal)!=OK:
+		check(false,"内部素材の準備")
+		return
+	owned.append(internal)
+	var stream:=AudioStreamMP3.load_from_file(a[0])
+	for spelling: String in [asset_name, virtual, internal]:
+		var key: String=book.Rig.image_path(book.Canvas.SOURCE_BASE,spelling)
+		book._canvas._sounds[key]=stream
+		check(press._ready_mp3_stamp(book,{"kind":"audio","source":spelling}).is_empty(),"内部MP3は対象外 "+spelling.get_file())
+		book._canvas._sounds.erase(key)
+	var ext:String=a[0].replace(String.chr(92),"/")
+	var file_time:=FileAccess.get_modified_time(ext)
+	var before: Variant=book._canvas._sounds.get(ext)
+	book._canvas._sounds[ext]=AudioStreamMP3.load_from_file(ext)
+	var stamp1:Array=press._ready_mp3_stamp(book,{"kind":"audio","source":ext})
+	book._canvas._sounds[ext]=AudioStreamMP3.load_from_file(ext)
+	var stamp2:Array=press._ready_mp3_stamp(book,{"kind":"audio","source":ext})
+	check(stamp1.size()==2 and stamp2.size()==2 and stamp1[1]==file_time and stamp2[1]==file_time and stamp1[0]!=stamp2[0],"同一時刻でも再読込の新しい音源を分離")
+	if before==null:
+		book._canvas._sounds.erase(ext)
+	else:
+		book._canvas._sounds[ext]=before
+
 func run()->void:
 	book=Board.new()
 	root.add_child(book)
@@ -94,6 +122,7 @@ func run()->void:
 	if book.shot.tracks.size()!=4:
 		await finish()
 		return
+	internal_checks(a)
 	select(0)
 	var first:Variant=book._fields
 	var loop:Variant=find_named("StoryAudioLoopToEnd")

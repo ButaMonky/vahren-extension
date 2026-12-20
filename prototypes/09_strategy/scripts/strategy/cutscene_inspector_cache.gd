@@ -105,7 +105,9 @@ static func _ready_mp3_stamp(board: Variant, track: Dictionary) -> Array:
 	if board._playing or track.get("audio_group", "") == "voice" or track.get("audio_loop", false) == true \
 		or track.has("clear_audio_buffer") or source.get_extension().to_lower() != "mp3" or source.begins_with("res://"):
 		return []
-	var resolved: String = board.Rig.image_path(board.Canvas.SOURCE_BASE, source)
+	var resolved: String = board.Rig.image_path(board.Canvas.SOURCE_BASE, source).simplify_path()
+	if ProjectSettings.localize_path(resolved).begins_with("res://"):
+		return []
 	var ready: Variant = board._canvas._sounds.get(resolved)
 	if not ready is AudioStreamMP3 or not FileAccess.file_exists(resolved):
 		return []
