@@ -11,6 +11,7 @@ var _future: Array[Dictionary] = []
 var _busy := false
 var _temporary := {}
 var _held_bytes := 0
+var _reserved_bytes := 0
 
 
 # 済んだ変更を記録し、分岐前のやり直しと上限を超えた古い記録を捨てる。
@@ -70,11 +71,22 @@ func truncate(count: int) -> void:
 
 
 # 元に戻せる操作の数を返す。
+func reserve_temporary_bytes(bytes: int) -> bool:
+	if _busy or not _temporary.is_empty() or _reserved_bytes > 0 or bytes < 0 or memory_bytes() + bytes > byte_limit:
+		return false
+	_reserved_bytes = bytes
+	return true
+
+
+func release_temporary_bytes() -> void:
+	_reserved_bytes = 0
+
+
 func begin_temporary() -> bool:
 	if _busy or not _temporary.is_empty():
 		return false
 	# Retain the existing arrays by reference, not a duplicate of their bound edits.
-	_held_bytes = memory_bytes()
+	_held_bytes = memory_bytes() - _reserved_bytes
 	_temporary = {"past": _past, "future": _future}
 	_past = []
 	_future = []
@@ -132,7 +144,7 @@ func estimate(value: Variant,depth:=0) -> int:
 	return 16
 
 func memory_bytes() -> int:
-	var sum := _held_bytes
+	var sum := _held_bytes + _reserved_bytes
 	for r in _past:sum+=int(r.get("bytes",0))
 	for r in _future:sum+=int(r.get("bytes",0))
 	return sum
