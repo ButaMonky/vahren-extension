@@ -262,6 +262,11 @@ int ClassicRunner::cast_part(const ClassicBook &book, int entry, int skill, int 
 
 // 部品を rush 回出す。新しい弾は pending に積み、今のコマの更新が終わってから動く一覧に入れる
 // （原作の「新しい飛び道具の一覧」と同じ。更新の途中で一覧を変えない）。
+static bool sound_at_wait_end(const ClassicPart &part) {
+	return part.vt_sound_at_wait_end && part.func == CLASSIC_MISSILE && part.sound >= 0 &&
+			part.wait_time > 0 && part.wait_time2 == 0 && part.rush <= 1;
+}
+
 int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill, int owner, int team, int cast_id,
 		Vec2 origin, Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain, bool contact_heal,
 		bool death_line) {
@@ -272,6 +277,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 	// collision・afterdeath で出す部品は rush を見ない（1発だけ。原作の決まり）。
 	const int rush = plain ? 1 : std::max(1, part.rush);
 	int made = 0;
+	bool defer_sound = false;
 	int lead = -1;
 	for (int i = 0; i < rush; i++) {
 		if (cast_full(cast_id, book, skill) || (int)(shots.size() + pending.size()) >= SHOTS_MAX) break;
@@ -453,6 +459,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		}
 		if (!plain && drop_selected_stat(part) && world.unit_alive(target) && world.unit_kind(target) != CLASSIC_DEATH_OBJECT)
 			world.hit(s, part, target);
+		defer_sound = sound_at_wait_end(part) && s.wait > 0;
 		(in_frame ? pending : shots).push_back(s);
 		// 常時演出の画像は子を生まない1枚の差し替え。長い戦闘でも512周期で消さない。
 		// 同時存在数の上限 SHOTS_MAX は通常の弾と同じ。
@@ -460,7 +467,7 @@ int ClassicRunner::spawn_part(const ClassicBook &book, int part_index, int skill
 		made++;
 	}
 	// 効果音（#1776）：部品が出たら1回だけ鳴らす（連射でも1回。仮）。
-	if (made > 0 && part.sound >= 0) world.sound(part.sound, owner);
+	if (made > 0 && part.sound >= 0 && !defer_sound) world.sound(part.sound, owner);
 	if (made > 0 && part.msg >= 0) world.message(part.msg, owner);   // 台詞（#1805）
 	if (made > 0 && part.cutin >= 0) world.cutin(part.cutin, owner);   // カットイン（#1923）
 	return made;
@@ -1037,7 +1044,10 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 	for (ClassicShot &shot : shots) {
 		if (shot.done) continue;
 		if (shot.wait > 0) {
-			shot.wait--;
+			if (--shot.wait == 0) {
+				const ClassicPart &waiting = book.parts[shot.part];
+				if (sound_at_wait_end(waiting)) world.sound(waiting.sound, shot.owner);
+			}
 			continue;
 		}
 		const ClassicPart &part = book.parts[shot.part];
