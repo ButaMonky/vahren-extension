@@ -88,6 +88,8 @@ func show_cutin(ev: Dictionary, caster_left: bool, screen := Vector2.ZERO) -> vo
 	_items.append({"rect": rect, "from": from, "to": to, "move": move, "hold": int(ev.get("wake_time", 20)),
 		"fade": maxi(1, roundi(float(ev.get("alpha", 255)) / trans)), "alpha": alpha, "age": 0.0,
 		"stop": bool(ev.get("stop", false)), "type": type, "phantoms": phantoms,
+		"phantom_parent_wake": type == 1 and texture != null and phantoms.size() == 3
+			and is_same(ev.get("vt_type1_phantom_parent_wake"), true),
 		"fade_then_exit": type == 1 and texture != null and not bool(ev.get("nopic", false))
 			and phantoms.is_empty() and is_same(ev.get("vt_type1_hold_then_exit"), true), "trans": trans})
 	advance(0.0)
@@ -128,6 +130,8 @@ func advance(delta: float) -> void:
 				continue
 			if past > 0.0:
 				a *= 1.0 - past / float(item.fade)
+		if item.phantom_parent_wake and item.hold > 0 and f < item.hold:
+			a = roundf(a * 255.0 * maxf(f, 0.0) / float(item.hold)) / 255.0
 		rect.modulate = Color(1, 1, 1, a)
 		_update_phantoms(item, floori(f + 0.000001))
 
