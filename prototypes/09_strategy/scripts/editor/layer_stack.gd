@@ -11,6 +11,7 @@ var preview_rect := Rect2i()
 var layers: Array[Dictionary] = []
 var selected := 0
 var sample_merged := true
+var _record_layers := {}
 var groups:=preload("layer_groups.gd").new()
 var editor
 var native
@@ -38,6 +39,47 @@ func reset(ed) -> void:
 	selected = 0
 	sync_background()
 	changed.emit()
+
+func begin_terrain_record(ed) -> bool:
+	if not _record_layers.is_empty():
+		return false
+	# The temporary stack is bounded by the same user-configured editor memory limit.
+	if ed.history.memory_bytes() + ed.history.estimate(layers) > ed.history.byte_limit:
+		return false
+	var working: Array[Dictionary] = layers.duplicate(true)
+	var editing_index := -1
+	for i in layers.size():
+		var original := layers[i]
+		if is_same(groups.editing, original):
+			editing_index = i
+		for key in original:
+			var value = original[key]
+			if value is PackedFloat32Array or value is PackedInt32Array or value is PackedByteArray:
+				working[i][key] = value.duplicate()
+	_record_layers = {"layers": layers, "selected": selected, "sample_merged": sample_merged,
+		"editing": groups.editing, "showing": groups.showing}
+	layers = working
+	groups.editing = working[editing_index] if editing_index >= 0 else {}
+	changed.emit()
+	return true
+
+
+func end_terrain_record(ed, rect: Rect2i) -> void:
+	if _record_layers.is_empty():
+		return
+	layers = _record_layers.layers
+	selected = _record_layers.selected
+	sample_merged = _record_layers.sample_merged
+	groups.editing = _record_layers.editing
+	groups.showing = _record_layers.showing
+	_record_layers = {}
+	touched.clear()
+	pending_rect = Rect2i()
+	pending_terrain = false
+	if layers.size() > 1 and rect.has_area():
+		compose(ed, rect)
+	changed.emit()
+
 
 func sync_background() -> void:
 	if layers.size() != 1 or editor == null or editor.map == null: return
