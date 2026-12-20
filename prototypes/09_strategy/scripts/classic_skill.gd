@@ -515,7 +515,7 @@ static func _imported_zero_size(ref: String, fields: Dictionary) -> Dictionary:
 
 
 
-# #2252: 原作の実画面差を確認した4参照だけ。旧2参照のd360条件は変更しない。
+# #2252: 原作寸法とEXの実画面差を確認した4参照だけ。旧2参照のd360条件は変更しない。
 static func _imported_four_zero_size(ref: String, fields: Dictionary) -> Dictionary:
 	var expected: Dictionary
 	var asset: String
