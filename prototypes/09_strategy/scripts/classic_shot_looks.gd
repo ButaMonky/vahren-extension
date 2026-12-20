@@ -224,6 +224,7 @@ static func style(part: Dictionary) -> Dictionary:
 		"shake_power": SHAKE_POWER_PX,
 		"shake_str": 0.0,   # 技の強さ（str の % ÷ 100）。classic_shake_by_str で揺れを強めるのに使う（#2112）
 		"ground": _on(part.get("ground")),
+		"decorative_dimensions": is_same(part.get("vt_decorative_dimensions"), true),
 	}
 	# 命中光の描画先加算は通常弾のテクスチャ加算と独立。黒指定時の従来の白補正も維持。
 	if is_same(part.get("vt_misya_white_hit_flash"), true) or (out.bright and out.color == Color.BLACK and not String(out.image).is_empty()):
@@ -271,6 +272,15 @@ static func style(part: Dictionary) -> Dictionary:
 
 
 # 「赤,緑,青」（0〜255）を色にする。読めなければ白（色を変えない）。配列 [R, G, B] も読む。
+# This decorative part has no hit or child. Only its painted extent changes.
+static func decorative_dimensions(size: Vector2, active_frame: int) -> Vector2:
+	if active_frame < 11 or active_frame > 40 or active_frame % 3 != 2:
+		return size
+	var stock_steps := (active_frame - 11) / 3 + 1
+	var step := Vector2(6.0, 10.0)
+	return size - step if size == Vector2(64.0, 107.0) + step * stock_steps else size
+
+
 static func color_of(value: Variant) -> Color:
 	var items: Array = []
 	if value is String:

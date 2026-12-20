@@ -48,6 +48,7 @@ void BattleNative::_bind_methods() {
 			&BattleNative::set_unit_type_classic_gun_delay);
 	ClassDB::bind_method(D_METHOD("get_classic_shots"), &BattleNative::get_classic_shots);
 	ClassDB::bind_method(D_METHOD("get_classic_hitbox_axes"), &BattleNative::get_classic_hitbox_axes);
+	ClassDB::bind_method(D_METHOD("get_classic_visual_frames", "parts"), &BattleNative::get_classic_visual_frames);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_looks"), &BattleNative::get_classic_shot_looks);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_ids"), &BattleNative::get_classic_shot_ids);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_activity"), &BattleNative::get_classic_shot_activity);

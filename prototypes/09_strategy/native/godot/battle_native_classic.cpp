@@ -323,6 +323,18 @@ PackedFloat32Array BattleNative::get_classic_shots() const {
 }
 
 // get_classic_shots と同順。元の弾の進行・描画方向は変えず、対象弾の判定軸だけ添える。
+Dictionary BattleNative::get_classic_visual_frames(const PackedInt32Array &parts) const {
+	Dictionary result;
+	if (parts.is_empty()) return result;
+	int row = 0;
+	for (const vx::ClassicShot &s : battle.classic_shots()) {
+		if (s.done || s.wait > 0) continue;
+		if (!s.plain && parts.has(s.part)) result[row] = s.frame;
+		++row;
+	}
+	return result;
+}
+
 Dictionary BattleNative::get_classic_hitbox_axes() const {
 	Dictionary result;
 	int row = 0;

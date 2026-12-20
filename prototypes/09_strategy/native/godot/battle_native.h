@@ -86,6 +86,7 @@ public:
 	bool set_unit_type_classic_gun_delay(int type, int key, int delay);
 	PackedFloat32Array get_classic_shots() const;
 	Dictionary get_classic_hitbox_axes() const;
+	Dictionary get_classic_visual_frames(const PackedInt32Array &parts) const;
 	PackedFloat32Array get_classic_shot_looks() const;
 	PackedInt32Array get_classic_shot_ids() const;
 	PackedInt32Array get_classic_shot_activity() const;
