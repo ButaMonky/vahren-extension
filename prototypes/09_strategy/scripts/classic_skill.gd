@@ -179,7 +179,7 @@ const FIELDS := [
 ]
 
 # 部品の欄ではない、部品の側の決まった欄。
-const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient", "vt_alpha_absolute_age", "vt_native_anime_clock", "vt_contact_before_finish"]
+const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient", "vt_alpha_absolute_age", "vt_native_anime_clock", "vt_contact_before_finish", "vt_drop_selected_stat"]
 
 static var _by_key := {}
 
@@ -242,6 +242,8 @@ static func part_problem(part: Dictionary) -> String:
 		return "説明（note）は %d 文字以内の文字にしてください。" % NOTE_MAX
 	if part.has("vt_contact_before_finish") and not part["vt_contact_before_finish"] is bool:
 		return "vt_contact_before_finish must be a boolean."
+	if part.has("vt_drop_selected_stat") and not part["vt_drop_selected_stat"] is bool:
+		return "vt_drop_selected_stat must be a boolean."
 	for key: Variant in part:
 		if not key is String or key in PART_META:
 			continue
@@ -700,6 +702,8 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		out["vt_warning_post_range"] = true
 	if is_same(part.get("vt_alpha_absolute_age"), true):
 		out["vt_alpha_absolute_age"] = true
+	if is_same(part.get("vt_drop_selected_stat"), true):
+		out["vt_drop_selected_stat"] = true
 	if is_same(part.get("vt_contact_before_finish"), true):
 		out["vt_contact_before_finish"] = true
 	return out
