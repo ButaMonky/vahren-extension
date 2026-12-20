@@ -48,6 +48,7 @@ struct ClassicPart {
 	int func = CLASSIC_MISSILE;
 	VtStats vt;                    // str_type・str_pct・str_ratio・attr だけ使う（ダメージの式は Battle 側）
 	bool has_str = false;          // str を書いたか（書いていなければダメージなし）
+	bool throw_half_ellipse_visual = false;
 	int damage = 0;                // 当たりを調べ始めるコマ。−1＝当たるがダメージなし、−2 以下＝調べない
 	float range = 0;               // 進める距離 px（時間指定のある通常直進連鎖は 0 で即到達、その他は 0 で制限なし）
 	float range_min = 0, check = 0;
@@ -354,5 +355,6 @@ private:
 // 原作は毎コマ、前の位置から画面の上の新しい位置への向きを絵の角度にする（rotate が 0 のとき、0x54C0B0〜0x54C12C）。
 // 描く側はこの値と地面の向きから絵の向きを作る。空中でない弾・ほかの型は 0。途中保存の値から毎回計算する。
 float classic_shot_climb(const ClassicPart &part, const ClassicShot &shot);
+float classic_shot_render_height(const ClassicPart &part, const ClassicShot &shot);
 
 }  // namespace vx

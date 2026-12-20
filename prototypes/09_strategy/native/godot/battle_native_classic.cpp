@@ -119,6 +119,8 @@ static vx::ClassicPart classic_part_from(const Dictionary &d) {
 	p.start_degree_fix = (int)num("start_degree_fix", 0, 0, 100000);
 	p.circle_radius = num("circle_radius", 32, 0, BIG);
 	p.circle_spin = whole("circle_spin", 0, 0, 2);
+	const Variant ellipse = d.get("throw_half_ellipse_visual", false);
+	p.throw_half_ellipse_visual = ellipse.get_type() == Variant::BOOL && bool(ellipse);
 	p.throw_max = num("throw_max", 160, 0, BIG);
 	p.alpha = num("a", 255, 0, 255);
 	p.resize_interval = whole("resize_interval", 0, 0, BIG);
@@ -276,7 +278,7 @@ PackedFloat32Array BattleNative::get_classic_shot_looks() const {
 		if (s.done || s.wait > 0) continue;
 		const vx::ClassicPart &p = parts[s.part];
 		const bool thrown = p.movetype == vx::CLASSIC_MOVE_THROW || p.movetype == vx::CLASSIC_MOVE_ARC;
-		const float row[4] = {s.z, s.alpha, (float)p.movetype, thrown ? vx::classic_shot_climb(p, s) : s.drop_degree};
+		const float row[4] = {vx::classic_shot_render_height(p, s), s.alpha, (float)p.movetype, thrown ? vx::classic_shot_climb(p, s) : s.drop_degree};
 		for (float v : row) result.push_back(v);
 	}
 	return result;
