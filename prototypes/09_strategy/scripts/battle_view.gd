@@ -361,6 +361,7 @@ class ClassicShotLayer extends Node2D:
 	const LINE_COLORS := [Color(0.93, 0.83, 0.42, 0.45), Color("#fff0b0"), Color("#fffbe6")]
 	var view
 	var shots := PackedFloat32Array()   # get_classic_shots（8つ組）
+	var _drop_landings := ClassicLooks.DropLandingTracker.new()
 	var looks := PackedFloat32Array()   # get_classic_shot_looks（4つ組）
 	var rays := PackedFloat32Array()    # get_classic_shot_rays（8つ組）
 	var tracker := ClassicLooks.Tracker.new()
@@ -430,6 +431,7 @@ class ClassicShotLayer extends Node2D:
 		var map_generation: Variant = sim.get("map_switches")
 		var changed_source: bool = not is_same(_collapse_sim, sim) or map_generation != _collapse_map_generation
 		if tick < _last_tick or changed_source:
+			_styles.clear()
 			_collapse_history.clear()
 			_collapsed_rows.clear()
 		_collapse_sim = sim
@@ -451,13 +453,26 @@ class ClassicShotLayer extends Node2D:
 		var elapsed := 0.0 if quiet else float(tick - _last_tick) / rate
 		var ids: PackedInt32Array = sim.native.get_classic_shot_ids() if sim.native.has_method(&"get_classic_shot_ids") else PackedInt32Array()
 		var change := tracker.update(next, elapsed, ids)
+		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
+		var landing_parts: Variant = sim.get("classic_drop_landing_parts")
+		var landings: Array[int] = []
+		if landing_parts is Dictionary and not landing_parts.is_empty():
+			landings = _drop_landings.update(next, looks, ids, func(part: int) -> bool: return landing_parts.has(part), quiet or changed_source)
+		else:
+			_drop_landings.reset()
 		_last_tick = tick
 		now = float(tick) / rate
 		if not quiet:
+			var shaking: Array[int] = []
 			for row: int in change.spawned:
-				var frames := int(style_of(int(next[row * ClassicLooks.SHOT_STRIDE])).shake)
+				if not landing_parts is Dictionary or not landing_parts.has(int(next[row * ClassicLooks.SHOT_STRIDE])):
+					shaking.append(row)
+			shaking.append_array(landings)
+			for row in shaking:
+				var look := style_of(int(next[row * ClassicLooks.SHOT_STRIDE]))
+				var frames := int(look.shake)
 				if frames > 0 and _shake_visible(next, row):
-					shake.start(frames, randf(), ClassicLooks.shake_power_of(style_of(int(next[row * ClassicLooks.SHOT_STRIDE]))))
+					shake.start(frames, randf(), ClassicLooks.shake_power_of(look))
 			# 当たった相手の所の光（#1983、原作 0x551177 → 0x576F10）。当たらずに消えた弾は光らない。
 			for hit: Array in sim.classic_hit_flashes:
 				var unit := int(hit[0])
@@ -480,7 +495,6 @@ class ClassicShotLayer extends Node2D:
 			support_icons = support_icons.filter(func(icon: Dictionary) -> bool:
 				return (tick - int(icon.tick)) * ClassicLooks.original_fps / rate < 65.0)
 		shots = next
-		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
 		rays = sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
 		_group_shots(ids)
 		if had or not support_icons.is_empty() or not shots.is_empty() or not flashes.is_empty() or quiet:

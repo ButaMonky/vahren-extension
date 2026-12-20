@@ -1,0 +1,60 @@
+extends SceneTree
+const Sim = preload("res://scripts/battle_sim.gd")
+const L = preload("res://scripts/classic_shot_looks.gd")
+var checks := 0
+func sample(t: L.DropLandingTracker, zz: Array, ii: Array, quiet := false, part := 0) -> Array[int]:
+ var raw := PackedFloat32Array()
+ var looks := PackedFloat32Array()
+ for z in zz:
+  raw.append_array(PackedFloat32Array([part,1,1,1,0,16,16,0]))
+  looks.append_array(PackedFloat32Array([z,255,1,0]))
+ return t.update(raw,looks,PackedInt32Array(ii),func(x: int) -> bool: return x == 0,quiet)
+func expect(a: Variant, b: Variant) -> void:
+ if a != b:
+  push_error("case %d got %s expected %s" % [checks+1,a,b])
+  quit(1)
+  assert(false)
+ checks += 1
+func _initialize() -> void:
+ var t := L.DropLandingTracker.new()
+ expect(sample(t,[],[],true),[])
+ for z in [400,376,352,328,296,272,248,224,192,168,144,112,88,64,40,8]:
+  expect(sample(t,[z],[99]),[])
+ expect(sample(t,[0],[99]),[0])
+ expect(sample(t,[0],[99]),[])
+ expect(sample(t,[0],[100]),[0])
+ expect(sample(t,[16],[101]),[])
+ expect(sample(t,[],[]),[])
+ expect(sample(t,[],[]),[])
+ expect(sample(t,[0],[102],true),[])
+ expect(sample(t,[0],[102]),[])
+ expect(sample(t,[16],[102],true),[])
+ expect(sample(t,[0],[102]),[0])
+ expect(sample(t,[0],[102],true),[])
+ expect(sample(t,[0],[102]),[])
+ expect(sample(t,[0],[104],false,1),[])
+ expect(sample(t,[0,4],[105,106]),[0])
+ expect(sample(t,[0,0],[106,105]),[0])
+ expect(L.style({"movetype":"drop","speed":8.0,"height":400,"shake":50,"shake_on_drop_landing":true}).shake_on_drop_landing,true)
+ for p in [{},{"movetype":"drop","speed":-8,"height":400},{"movetype":"drop","speed":8,"height":0},{"movetype":"arc","speed":8,"height":400}]:
+  p.shake_on_drop_landing=true
+  expect(L.style(p).shake_on_drop_landing,false)
+ expect(L.style({"movetype":"drop","speed":8,"height":400}).shake_on_drop_landing,false)
+ expect(sample(t,[15],[201]),[])
+ expect(t.update(PackedFloat32Array([0]),PackedFloat32Array(),PackedInt32Array(),func(_id: int) -> bool: return true,false),[])
+ expect(sample(t,[0,8],[201,202]),[])
+ expect(sample(t,[0,0],[201,202]),[1])
+ expect(sample(t,[0,0],[201,202]),[])
+ expect(L.style({"movetype":"drop","speed":8,"height":400,"shake_on_drop_landing":1}).shake_on_drop_landing,false)
+ var sim := Sim.new()
+ expect(sim.classic_drop_landing_parts,{})
+ sim._note_classic_look(7,{"movetype":"drop","speed":8,"height":400,"shake":50})
+ expect(sim.classic_drop_landing_parts,{})
+ sim._note_classic_look(7,{"movetype":"drop","speed":8,"height":400,"shake_on_drop_landing":true})
+ expect(sim.classic_drop_landing_parts,{7:true})
+ sim._note_classic_look(8,{"movetype":"drop","speed":-8,"height":400,"shake_on_drop_landing":true})
+ expect(sim.classic_drop_landing_parts,{7:true})
+ sim._note_classic_look(7,{})
+ expect(sim.classic_drop_landing_parts,{})
+ print("issue2271 ",checks,"/",checks)
+ quit()

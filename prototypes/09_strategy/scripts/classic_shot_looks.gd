@@ -217,6 +217,7 @@ static func style(part: Dictionary) -> Dictionary:
 		# flash_anime：flash_image のコマの数（名前0、名前1…を横に並べた絵）。省略は anime（原作 0x59EF84）。
 		"flash_anime": clampi(absi(_int(part.get("flash_anime"), _int(part.get("anime"), 1))), 1, FLASH_ANIME_MAX),
 		"shake": 0.0,
+		"shake_on_drop_landing": shake_on_drop_landing(part),
 		"shake_power": SHAKE_POWER_PX,
 		"shake_str": 0.0,   # 技の強さ（str の % ÷ 100）。classic_shake_by_str で揺れを強めるのに使う（#2112）
 		"ground": _on(part.get("ground")),
@@ -467,6 +468,41 @@ static func additive_material() -> CanvasItemMaterial:
 	var material := CanvasItemMaterial.new()
 	material.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	return material
+
+
+static func shake_on_drop_landing(part: Dictionary) -> bool:
+	return is_same(part.get("shake_on_drop_landing"), true) and String(part.get("movetype", "")) == "drop" and _number(part.get("speed")) and float(part.speed) > 0.0 and _number(part.get("height")) and float(part.height) > 0.0
+
+
+# A disappeared shot is not a landing. Synchronize quietly on initialization,
+# rewind or a replaced source so already-landed shots never replay their shake.
+class DropLandingTracker:
+	var _airborne := {}
+	var _needs_sync := false
+
+	func reset() -> void:
+		_airborne.clear()
+		_needs_sync = false
+
+	func update(raw: PackedFloat32Array, rows: PackedFloat32Array, ids: PackedInt32Array, marked: Callable, quiet: bool) -> Array[int]:
+		var result: Array[int] = []
+		if raw.size() != ids.size() * SHOT_STRIDE or rows.size() != ids.size() * LOOK_STRIDE:
+			_airborne.clear()
+			_needs_sync = true
+			return result
+		var synchronized := not quiet and not _needs_sync
+		_needs_sync = false
+		var active := {}
+		for i in ids.size():
+			if not marked.call(int(raw[i * SHOT_STRIDE])):
+				continue
+			var ident := ids[i]
+			var airborne := rows[i * LOOK_STRIDE] > 0.0
+			if synchronized and not airborne and _airborne.get(ident, true):
+				result.append(i)
+			active[ident] = airborne
+		_airborne = active
+		return result
 
 
 # 部品の揺れの幅（px、全体の倍率を掛ける前）。shake_power に、技の強さ × shake_by_str × 原作の幅を足す（#2112）。
