@@ -262,6 +262,8 @@ func _manual_example() -> void:
 	_check(_near(float(pose.x), 963.0) and _near(float(pose.y), 542.0), "apply でも同じ（x に vx*time が足される）")
 	# 命令数の上限・誤りは今のまま
 	_check(not str(_go("while true do end").get("problem", "")).is_empty(), "無限ループは命令数の上限で止まる")
+	_check(not str(_go("repeat pcall(function() while true do end end) until false").get("problem", "")).is_empty(),
+		"pcall の中の無限ループも上限で止まる")
 	_check(not str(_go("obj.ox = ").get("problem", "")).is_empty(), "文法の誤りは誤りのまま")
 	# 同じ入力なら同じ結果
 	var a := _go("obj.ox = obj.rand(0, 99999, 3, 5) + obj.rand1(1, 1)")

@@ -289,10 +289,20 @@ safe_math, safe_table = read_only(safe_math), read_only(safe_table)
 local safe_string = read_only(copy(string))
 bit = read_only(bit)
 
+-- 命令数の上限の誤りは、文の中の pcall で握りつぶせないようにする（止まらない文を防ぐ）。
+local LIMIT_MESSAGE = "スクリプト制御の命令数が多すぎます"
+local over_limit = false
+local raw_pcall = pcall
+local function safe_pcall(f, ...)
+    local result = table.pack(raw_pcall(f, ...))
+    if over_limit then error(LIMIT_MESSAGE, 0) end
+    return table.unpack(result, 1, result.n)
+end
+
 local library = {
     math = safe_math, string = safe_string, table = safe_table, bit = bit,
     pairs = pairs, ipairs = ipairs, next = next, select = select, type = type,
-    tostring = tostring, tonumber = tonumber, pcall = pcall, error = error, assert = assert,
+    tostring = tostring, tonumber = tonumber, pcall = safe_pcall, error = error, assert = assert,
     unpack = table.unpack, print = log_line, debug_print = log_line, global = global_proxy,
     RGB = RGB, HSV = HSV, rotation = rotation,
     OR = bit_or, AND = bit_and, XOR = bit_xor, SHIFT = SHIFT,
@@ -496,7 +506,8 @@ function run_script_control(id, values)
         if type(name) == "string" and name ~= "obj" then environment[name] = value end
     end
     set_environment(chunk, 1, environment)
-    limit(function() error("スクリプト制御の命令数が多すぎます") end, "", 100000)
+    over_limit = false
+    limit(function() over_limit = true; error(LIMIT_MESSAGE, 0) end, "", 100000)
     local ok, reason = pcall(chunk)
     limit()
     if not ok then return {problem = tostring(reason), logs = logs} end
