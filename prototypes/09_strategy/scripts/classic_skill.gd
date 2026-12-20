@@ -179,7 +179,7 @@ const FIELDS := [
 ]
 
 # 部品の欄ではない、部品の側の決まった欄。
-const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient", "vt_alpha_absolute_age", "vt_contact_before_finish"]
+const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient", "vt_alpha_absolute_age", "vt_native_anime_clock", "vt_contact_before_finish"]
 
 static var _by_key := {}
 

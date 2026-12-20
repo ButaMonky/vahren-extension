@@ -50,6 +50,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_classic_hitbox_axes"), &BattleNative::get_classic_hitbox_axes);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_looks"), &BattleNative::get_classic_shot_looks);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_ids"), &BattleNative::get_classic_shot_ids);
+	ClassDB::bind_method(D_METHOD("get_classic_shot_activity"), &BattleNative::get_classic_shot_activity);
 	ClassDB::bind_method(D_METHOD("get_classic_shot_rays"), &BattleNative::get_classic_shot_rays);
 	ClassDB::bind_method(D_METHOD("add_classic_lua_graph", "key", "parts", "links"), &BattleNative::add_classic_lua_graph);
 	ClassDB::bind_method(D_METHOD("fire_classic_part", "part", "owner", "target", "at_unit", "dead_ok", "death_skill"), &BattleNative::fire_classic_part, DEFVAL(false), DEFVAL(false));

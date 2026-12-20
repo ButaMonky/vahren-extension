@@ -341,3 +341,13 @@ PackedInt32Array BattleNative::get_classic_shot_ids() const {
 	}
 	return result;
 }
+
+// Same eligible rows and order as get_classic_shots. Drawing only.
+PackedInt32Array BattleNative::get_classic_shot_activity() const {
+	PackedInt32Array result;
+	for (const vx::ClassicShot &s : battle.classic_shots()) {
+		if (s.done || s.wait > 0) continue;
+		result.push_back(s.frame);
+	}
+	return result;
+}

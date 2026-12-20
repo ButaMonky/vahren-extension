@@ -263,9 +263,14 @@ func draw_shots(canvas: CanvasItem, bright: bool, ground := false, texture_add :
 			dir = Looks.throw_heading(dir.normalized(), drop_degree)   # 投げる弾は弧に沿って向きを変える
 		var age := ages[i] if i < ages.size() else 0.0
 		if tex != null:
-			var region := Looks.frame_rect(look, tex.get_size(), age)
 			if Looks.hide_zero_size_body(look, Vector2(shots[k + 5], shots[k + 6])):
 				continue
+			var activity := -1
+			if bool(look.get("native_anime_clock", false)):
+				var timeline: Array = _playback.anime_activity
+				if frame < timeline.size() and i < timeline[frame].size():
+					activity = int(timeline[frame][i])
+			var region := Looks.frame_rect(look, tex.get_size(), age, activity)
 			Looks.draw_image(canvas, tex, region, center, half * 2.0, Looks.angle(look, dir.normalized(), age),
 				Color(look.color, alpha), look)
 		else:
