@@ -436,6 +436,7 @@ class ClassicShotLayer extends Node2D:
 			_collapsed_rows.clear()
 		_collapse_sim = sim
 		_collapse_map_generation = map_generation
+		var had_flashes := not flashes.is_empty()
 		var replaced_at_same_tick := tick == _last_tick and changed_source
 		if tick == _last_tick and not replaced_at_same_tick:
 			_apply_shake(false)   # 刻みが進まない間（一時停止など）は揺れを動かさない
@@ -503,7 +504,7 @@ class ClassicShotLayer extends Node2D:
 		shots = next
 		rays = sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
 		_group_shots(ids)
-		if had or not support_icons.is_empty() or not shots.is_empty() or not flashes.is_empty() or quiet:
+		if had or not support_icons.is_empty() or not shots.is_empty() or had_flashes or not flashes.is_empty() or quiet:
 			for pass_node in passes:
 				pass_node.queue_redraw()
 		_apply_shake(true)
