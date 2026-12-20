@@ -805,7 +805,7 @@ func _sync_band_outputs(resolution: Vector2i, enabled := true) -> bool:
 			drawing = frame.duplicate()
 			drawing.pose = frame.pose.duplicate()
 			drawing.pose.opacity = 1.0
-			var mode: String = frame.get("track", {}).get("blend", "normal")
+			var mode: String = _script_blend(frame, frame.get("track", {}).get("blend", "normal"))
 			if not Cuts.LAYER_BLENDS.has(mode):
 				mode = "normal"
 			dirty = _apply_output(entry.layer, {}, clampf(float(frame.pose.get("opacity", 1.0)), 0.0, 1.0), mode) or dirty
@@ -1243,7 +1243,8 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 	var dirty := false
 	if layered:
 		var at := 0
-		for frame: Dictionary in frames:
+		for listed: Dictionary in frames:
+			var frame := _with_script_blend(listed)
 			var mask: Dictionary = frame.get("mask", {})
 			if _upper_member(frame):
 				continue
@@ -1595,6 +1596,25 @@ func _new_output(surface: SubViewport, container: Control) -> TextureRect:
 	_set_output_layout(output)
 	container.add_child(output)
 	return output
+
+
+# スクリプト制御が frm に描いた物は、帯の合成モードが「通常」のとき、スクリプトが最後に選んだ合成モードで下の段へ重ねる
+# （#2673 段階2b。物の出力が持つ5種に直せない合成モードは通常になる）。
+static func _script_blend(frame: Dictionary, mode: String) -> String:
+	var pose: Variant = frame.get("pose")
+	if mode == "normal" and pose is Dictionary and pose.get("script_blend") is String:
+		return pose.script_blend
+	return mode
+
+
+# 立ち絵の枠（frame.blend を使う描き方）に、上の合成モードを反映した枠を返す。変える必要が無ければそのまま返す。
+static func _with_script_blend(frame: Dictionary) -> Dictionary:
+	var mode: String = _script_blend(frame, str(frame.get("blend", "normal")))
+	if mode == frame.get("blend", "normal"):
+		return frame
+	var changed := frame.duplicate()
+	changed.blend = mode
+	return changed
 
 
 # 通常の帯は背後を読み取らずに描き、合成する帯だけ直前の色を取得する。

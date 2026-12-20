@@ -11,6 +11,7 @@ const ENTRY_COPIES := "画面外から登場(写し)"
 const Filters := preload("cutscene_filter_objects.gd")
 const Fields := preload("cutscene_filter_fields.gd")
 const ScriptControl := preload("cutscene_script_control.gd")
+const ScriptRender := preload("cutscene_script_render.gd")
 
 const FPS := 60.0
 # AviUtl2 の画面の大きさ（演出の舞台と同じ）。
@@ -57,6 +58,13 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 		if heading.get("upper") is bool:
 			upper = heading.upper
 	context.options = {"enable_camera": camera, "clipping_upper_object": upper}
+	# obj.w・obj.h：今の段階で分かる物の大きさ（メッセージ窓の幅・高さ）。ほかの種類は 0 のまま。
+	if kind == "message_window" and pose.has("width") and pose.has("height"):
+		context.size = Vector2(float(pose.width), float(pose.height))
+	# スクリプト制御が frm に描いたあとの、後ろのフィルタ効果の扱い（AviUtl2 と同じ）：
+	# 描いたら外す。obj.effect() を引数なしで呼んでいたら、描く段の前へ移す。slot は描く段の位置。
+	var drop_later := false
+	var slot := -1
 	# 効果で動かす前の位置。AviUtl2 の obj.ox・obj.oy（効果でずらした量）はここからの差。
 	var origin := Vector2(float(pose.get("x", 0.0)), float(pose.get("y", 0.0)))
 	# オブジェクト分割の後の個別オブジェクトの効果は、分けた破片ひとつずつの位置に掛ける（描くときに使う）。
@@ -68,6 +76,12 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 			nested = true
 			continue
 		if not _enabled(item) or String(item.filter_name) not in TITLES:
+			if _enabled(item) and drop_later:
+				continue
+			if _enabled(item) and slot >= 0:
+				replaced.insert(slot, item)
+				slot += 1
+				continue
 			replaced.append(item)
 			continue
 		# レイヤーのフィルタ効果は自分の帯の時刻と長さ・乱数の種で動く。
@@ -81,6 +95,12 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 			continue
 		var extra := _one(kind, item, pose, float(at) if at is float or at is int else age,
 			float(span) if span is float or span is int else length, int(item.get("seed", seed)), context)
+		for stage_at in extra.size():
+			if extra[stage_at] is Dictionary and extra[stage_at].get("filter_name") == ScriptRender.TITLE:
+				if bool(extra[stage_at].script_draw.get("effect_all", false)):
+					slot = replaced.size() + stage_at
+				else:
+					drop_later = true
 		replaced.append_array(extra)
 		nested = nested or not extra.is_empty()
 	# 立方体・球体(カメラ制御)は、物の X軸・Y軸回転を立体の向きとして使い、平らな物としては回さない。

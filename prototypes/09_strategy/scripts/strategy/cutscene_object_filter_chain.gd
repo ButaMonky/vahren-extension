@@ -32,13 +32,14 @@ const Moves := preload("cutscene_object_motion_effects.gd")
 const Pieces := preload("cutscene_scene_pieces.gd")
 const Lights := preload("cutscene_camera_lights.gd")
 const CustomDraw := preload("cutscene_custom_draw.gd")
+const ScriptRender := preload("cutscene_script_render.gd")
 # 図形や破片をたくさん描くシーンチェンジ（シェーダーの種類 20〜22）。
 const PIECE_TITLES := ["図形で隠す(シーンチェンジ)", "図形で隠す(放射)(シーンチェンジ)", "砕け散る(シーンチェンジ)"]
 # 物の写し（や破片）を並べる効果。元の物は描かず、写しだけを描く。
 # 画面外から登場で数が2以上のときの写し（中身は copy_offsets、物の画素）。
 const ENTRY_COPIES := "画面外から登場(写し)"
-# スクリプト制御の obj.draw で描く写し（中身は copy_places、物の画素の位置・回転・拡大・不透明度）。
-const SCRIPT_COPIES := "スクリプト制御(写し)"
+# スクリプト制御の obj.draw などで描く段（中身は script_draw、描き方は cutscene_script_render.gd）。
+const SCRIPT_COPIES := ScriptRender.TITLE
 const COPY_TITLES := [ENTRY_COPIES, SCRIPT_COPIES, "円形配置", "ランダム配置", "砕け散る", "メッシュ変形", "立方体(カメラ制御)", "球体(カメラ制御)",
 	"簡易変形(カメラ制御)", "オブジェクト分割", "粒子化", CustomDraw.TITLE]
 # 粒子化で1つの物を分ける粒の数のめやす（多すぎると重いので、大きな物は粒を大きくする）。
@@ -751,6 +752,8 @@ func _shape(item: Dictionary, basis: Transform2D) -> Dictionary:
 			return {"pieces": _deform_3d(item, basis, _rect_now, Vector2(_source.size))}
 		if item.filter_name == "メッシュ変形":
 			return {"pieces": _mesh(item, basis, _rect_now, Vector2(_source.size))}
+		if item.filter_name == SCRIPT_COPIES:
+			return {"pieces": ScriptRender.pieces(item, basis, Vector2(_source.size))}
 		return {"pieces": _copies(item, basis, Vector2(_source.size), _age(item))}
 	var parameters := _space(basis)
 	match String(item.filter_name):
@@ -974,11 +977,6 @@ static func _copies(item: Dictionary, basis: Transform2D, surface: Vector2, age:
 	if item.filter_name == ENTRY_COPIES:
 		for offset: Vector2 in item.get("copy_offsets", []):
 			places.append([Vector3(offset.x, offset.y, 0.0), 0.0, 1.0])
-	elif item.filter_name == SCRIPT_COPIES:
-		# スクリプト制御の obj.draw：[位置, Z軸回転, 縦の潰れ, 拡大, 不透明度]。
-		for place: Variant in item.get("copy_places", []):
-			if place is Array and place.size() >= 5:
-				places.append(place)
 	elif item.filter_name == "円形配置":
 		var count := maxi(int(number(item, "effect_54_05")), 1)
 		var flat := bool(option(item, "水平配置(カメラ制御)"))

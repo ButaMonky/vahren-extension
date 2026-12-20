@@ -13,13 +13,13 @@ extends RefCounted
 
 const Filters := preload("cutscene_filter_objects.gd")
 const Fields := preload("cutscene_filter_fields.gd")
+const Render := preload("cutscene_script_render.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
 const EFFECT_LIMIT := 16
 const DRAW_LIMIT := 256
 # obj.draw の写しを描く段の名前（メニューには出ない内部の名前。描くのは cutscene_object_filter_chain.gd）。
-const DRAW_TITLE := "スクリプト制御(写し)"
 const SCREEN := Vector2(1920.0, 1080.0)
 const FPS := 60.0
 
@@ -859,6 +859,7 @@ static var _old_pattern: RegEx = null
 # 物の値 pose に、スクリプト制御 item の文を掛ける。age・length は秒、seed は物ごとの乱数の種。
 # context は物の帯の情報（省いてよい）：start＝帯の開始秒、layer＝帯の段（1 から）、filters＝帯に付いている効果の並び。
 # 文が obj.effect・obj.draw で足したフィルタ効果の段を返す（物のフィルタ効果の並びのこの位置に入る）。
+# obj.draw などの段は最後に付く（段の filter_name は Render.TITLE）。
 static func apply(item: Dictionary, pose: Dictionary, age: float, length: float, seed: int, context: Dictionary = {}) -> Array:
 	var options: Variant = item.get("filter_options", {})
 	var source := str(options.get("スクリプト", "")) if options is Dictionary else ""
@@ -872,9 +873,6 @@ static func apply(item: Dictionary, pose: Dictionary, age: float, length: float,
 		var filter := effect_item(_list(call))
 		if not filter.is_empty():
 			extra.append(filter)
-	var copies := draw_item(_list(result.get("draws", [])), float(pose.get("scale", 1.0)))
-	if not copies.is_empty():
-		extra.append(copies)
 	pose.x = float(pose.get("x", 0.0)) + float(result.ox)
 	pose.y = float(pose.get("y", 0.0)) + float(result.oy)
 	for pair: Array in [["z", "oz"], ["rotation", "rz"], ["rotation_x", "rx"], ["rotation_y", "ry"], ["center_x", "cx"],
@@ -886,6 +884,12 @@ static func apply(item: Dictionary, pose: Dictionary, age: float, length: float,
 	if result.has("aspect"):
 		pose.aspect = clampf(float(result.aspect), -1.0, 1.0) * 100.0
 	scale_axes(pose, float(result.get("sx", 1.0)), float(result.get("sy", 1.0)))
+	# obj.draw などで frm に描いた文は、描画リストを描く1つの段にする（描くのは cutscene_script_render.gd）。
+	# 位置の差は最後の値を物に掛けた後の拡大率で割るので、pose の更新の後に作る。
+	var stage := Render.make_stage(result, float(pose.get("scale", 1.0)))
+	if not stage.is_empty():
+		extra.append(stage)
+		pose.script_blend = Render.blend_key(str(stage.script_draw.blend))
 	return extra
 
 
@@ -943,23 +947,6 @@ static func effect_item(call: Array) -> Dictionary:
 		elif current is String:
 			item.filter_options[label] = str(value)
 	return item
-
-
-# obj.draw の呼び出し（[ox, oy, oz, zoom, alpha, rx, ry, rz] の並び）を、写しを描く段にする。
-# 写しの位置は物の画素で持つので、物の拡大率で割る（画面外から登場の写しと同じ）。X・Y軸回転はまだ使わない。
-static func draw_item(calls: Array, scale: float) -> Dictionary:
-	var places := []
-	var zoom := maxf(scale, 1e-3)
-	for call: Variant in calls:
-		var v := _list(call)
-		if v.size() < 8:
-			continue
-		places.append([Vector3(float(v[0]), float(v[1]), float(v[2])) / zoom, float(v[7]), 1.0,
-			maxf(float(v[3]), 0.0), clampf(float(v[4]), 0.0, 1.0)])
-	if places.is_empty():
-		return {}
-	return {"kind": Filters.EFFECT, "enabled": true, "filter_name": DRAW_TITLE, "filter_options": {}, "properties": {},
-		"copy_places": places}
 
 
 # ---- 描画リスト（Lua が記録した描く命令の並び）を、Godot で扱いやすい形に整える（#2673 段階2a） ----
@@ -1186,10 +1173,12 @@ static func values_of(pose: Dictionary, age: float, length: float, seed: int, co
 	var frame := floori(age * FPS + 1e-6)
 	var total := floori(length * FPS + 1e-6)
 	var first := floori(float(context.get("start", 0.0)) * FPS + 1e-6)
+	var size: Vector2 = context.get("size", Vector2.ZERO)
 	var values := {"x": float(pose.get("x", 0.0)) - SCREEN.x * 0.5, "y": float(pose.get("y", 0.0)) - SCREEN.y * 0.5,
 		"z": float(pose.get("z", 0.0)), "aspect": clampf(float(pose.get("aspect", 0.0)), -100.0, 100.0) / 100.0,
 		"time": age, "totaltime": length, "frame": frame, "totalframe": total, "framerate": FPS,
-		"layer": int(context.get("layer", 0)), "index": 0, "num": 1, "w": 0, "h": 0, "screen_w": SCREEN.x, "screen_h": SCREEN.y,
+		"layer": int(context.get("layer", 0)), "index": 0, "num": 1,
+		"w": int(size.x), "h": int(size.y), "screen_w": SCREEN.x, "screen_h": SCREEN.y,
 		"track0": 0.0, "track1": 0.0, "track2": 0.0, "track3": 0.0, "check0": false, "seed": posmod(seed, 1000000),
 		"frame_s": first, "frame_e": first + maxi(total - 1, 0)}
 	if context.get("filters") is Array:
