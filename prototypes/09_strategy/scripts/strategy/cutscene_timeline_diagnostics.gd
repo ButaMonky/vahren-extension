@@ -40,6 +40,11 @@ static func _inspect_range(shot: Dictionary, from: float, until: float, lengths:
 				var text_problem := text_message(shot, track, start, lengths)
 				if not text_problem.is_empty():
 					warnings.append({"track": i, "time": start, "message": text_problem})
+				else:
+					var keyed := _keyed_text_overflow(shot, track, start, end, lengths)
+					if not keyed.is_empty():
+						keyed.track = i
+						warnings.append(keyed)
 			"audio":
 				# 見つからない・読めない音源は配布でも止めるので「誤り」にする（#1227）。
 				var unusable := audio_source_message(track, lengths)
@@ -104,14 +109,51 @@ static func text_message(shot: Dictionary, track: Dictionary, at: float, cache: 
 
 
 # 本文が出そろった形で行の箱を並べ、画面の外や窓の枠の外にある行を数える。
-static func _overflow_message(shot: Dictionary, track: Dictionary, at: float, cache: Dictionary) -> String:
+# X/Yだけの位置キーは上下左右の端の到達点だけ調べる。全コマは再評価しない。
+static func _keyed_text_overflow(shot: Dictionary, track: Dictionary, first: float, until: float,
+		cache: Dictionary) -> Dictionary:
+	var keys: Dictionary = track.get("keys", {})
+	if keys.is_empty() or track.has("key_start") or track.has("key_duration") or track.has("time_curves"):
+		return {}
+	for prop: String in keys:
+		if prop != "x" and prop != "y":
+			return {}
+	var checkpoints: Array[float] = []
+	for axis: String in ["x", "y"]:
+		var minimum := INF
+		var maximum := -INF
+		var minimum_at := -1.0
+		var maximum_at := -1.0
+		for key: Array in keys.get(axis, []):
+			var at := float(track.start) + float(key[0])
+			if at <= first or at >= until:
+				continue
+			var value := float(key[1])
+			if value < minimum:
+				minimum = value
+				minimum_at = at
+			if value > maximum:
+				maximum = value
+				maximum_at = at
+		for at: float in [minimum_at, maximum_at]:
+			if at >= 0.0 and not checkpoints.has(at):
+				checkpoints.append(at)
+	checkpoints.sort()
+	for at: float in checkpoints:
+		var warning := _overflow_message(shot, track, at, cache, true)
+		if not warning.is_empty():
+			return {"time": at, "message": warning}
+	return {}
+
+
+static func _overflow_message(shot: Dictionary, track: Dictionary, at: float, cache: Dictionary, screen_only := false) -> String:
 	var frame := {}
 	var windows: Array = []
 	var pose := Cuts.sample(shot, at, false)
 	for candidate: Dictionary in pose.get("texts", []):
 		if candidate.get("id") == track.id:
 			frame = candidate
-	if frame.is_empty():
+	if frame.is_empty() or (screen_only and float(frame.pose.get("opacity", 1.0)) <= 0.0):
 		return ""
 	for window: Dictionary in pose.get("message_windows", []):
 		if float(window.pose.get("opacity", 1.0)) > 0.0:
@@ -144,6 +186,8 @@ static func _overflow_message(shot: Dictionary, track: Dictionary, at: float, ca
 	if not outside.is_empty():
 		return "テキスト「%s」の本文（%d行）は画面に収まらず、%sが見切れてプレイヤーに読めません。台詞を短くするか別のテキストに分ける、行幅や位置を変える、のどれかで直してください。" % [
 			_title(track), count, _row_names(outside)]
+	if screen_only:
+		return ""
 	# 本文の書き出し（1行目の左上）が入っている窓を、その台詞の枠とみなす。後ろの窓ほど手前に描かれる。
 	for index in range(windows.size() - 1, -1, -1):
 		var w: Dictionary = windows[index].pose
