@@ -47,6 +47,10 @@ const BLEND_ORDER := ["none", "add", "sub", "mul", "screen", "overlay", "light",
 const BUFFER_BLEND_ALIAS := {"alpha_add": "add", "alpha_add2": "add", "rgba_add": "add", "alpha_max": "none", "alpha_sub": "none"}
 # 同じ内容のログを何度も出さない。
 static var _warned := {}
+# 舞台（下の絵）の大きさ。
+# 下の絵を指す描く回の番号（本物の回は 0 から）。
+const FRAME_PASS := -1
+const FRAME_SIZE := Vector2(1920.0, 1080.0)
 const NUMBER_KEYS := ["ox", "oy", "oz", "zoom", "alpha", "rx", "ry", "rz"]
 
 
@@ -75,7 +79,20 @@ static func make_stage(result: Dictionary, scale: float, depth := 0.0) -> Dictio
 	return {"kind": Filters.EFFECT, "enabled": true, "filter_name": TITLE, "filter_options": {}, "properties": {},
 		"script_draw": {"places": places, "polys": polys_of(list), "plan": plan,
 			"depth": depth, "scale": maxf(scale, 1e-3),
-			"effect_all": bool(result.get("effect_all", false)), "blend": str(result.get("blend", "none"))}}
+			"effect_all": bool(result.get("effect_all", false)), "blend": str(result.get("blend", "none")),
+			"reads_frame": bool(plan.get("reads_frame", false))}}
+
+
+# 並びの中に、下の絵を読む描く段があるか（canvas が下の絵の子画面を作るかどうかの判断）。
+static func reads_frame(items: Variant) -> bool:
+	if not items is Array:
+		return false
+	for item: Variant in items:
+		if item is Dictionary and str(item.get("filter_name")) == TITLE:
+			var data: Variant = item.get("script_draw")
+			if data is Dictionary and bool(data.get("reads_frame", false)):
+				return true
+	return false
 
 
 # 同じ内容のログは1回だけ出す。
@@ -200,6 +217,31 @@ static func pieces(item: Dictionary, basis: Transform2D, surface: Vector2, rect 
 	var buffers := buffer_spec(plan, basis, surface, object_rect(rect, basis, surface))
 	if not buffers.passes.is_empty():
 		result.append({"buffers": buffers})
+	# frm への書き込み（段階2h）：色で画面を覆う→画面に合わせた絵を重ねる、の順（draw・drawpoly より下）。
+	var to_surface := Transform2D(Vector2(surface.x / FRAME_SIZE.x, 0.0), Vector2(0.0, surface.y / FRAME_SIZE.y), Vector2.ZERO)
+	var screen_corners := [Vector2.ZERO, Vector2(FRAME_SIZE.x, 0.0), FRAME_SIZE, Vector2(0.0, FRAME_SIZE.y)]
+	for overlay: Variant in plan.get("overlays", []):
+		var covers := PackedVector2Array()
+		for corner: Vector2 in screen_corners:
+			covers.append(to_surface * corner)
+		if str(overlay.kind) == "fill":
+			result.append({"source": "solid", "uvs": uvs, "color": overlay.color, "points": covers})
+			continue
+		var shown: Dictionary = overlay.ref
+		var laid := {"source": "after", "uvs": ref_uvs(shown), "color": Color.WHITE, "points": covers}
+		match str(shown.get("kind")):
+			"pass":
+				laid.source = "buffer"
+				laid.pass = int(shown.pass)
+			"texture":
+				laid.source = "texture"
+				laid.texture = shown.texture
+			"solid":
+				laid.source = "solid"
+				laid.color = shown.color
+			_:
+				continue
+		result.append(laid)
 	var places: Array = data.get("places", [])
 	# 奥にある（Z の大きい）写しから描く。
 	var order := range(places.size())
@@ -276,6 +318,10 @@ static func buffer_spec(plan: Dictionary, basis: Transform2D, surface: Vector2, 
 				if kind == "pass":
 					piece.source = "buffer"
 					piece.pass = int(ref.pass)
+				elif kind == "frame":
+					# 下の絵。Drawer が番号 -1 の絵として渡す。
+					piece.source = "buffer"
+					piece.pass = FRAME_PASS
 				elif kind == "texture":
 					piece.source = "texture"
 					piece.texture = ref.texture
@@ -305,7 +351,7 @@ static func blend_key(name: String) -> String:
 # 返す形：{"passes"（frm に届く回だけ）, "frm_refs"（frm に描く draw ごとの参照）, "final"（最後の物の画像の参照）, "warnings"}。
 static func plan_of(list: Array, auto_final := false) -> Dictionary:
 	var state := {"refs": {0: {"kind": "input"}}, "object_image": 0, "buffers": {}, "passes": [], "frm_refs": [],
-		"warnings": [], "pixels": 0}
+		"warnings": [], "pixels": 0, "overlays": []}
 	for entry: Variant in list:
 		if not entry is Dictionary:
 			continue
@@ -322,8 +368,28 @@ static func plan_of(list: Array, auto_final := false) -> Dictionary:
 	var roots: Array = state.frm_refs.duplicate()
 	if auto_final:
 		roots.append(final)
-	return {"passes": _reachable(state.passes, roots), "frm_refs": state.frm_refs, "final": final,
-		"warnings": state.warnings}
+	for overlay: Dictionary in state.overlays:
+		if overlay.has("ref"):
+			roots.append(overlay.ref)
+	var reached := _reachable(state.passes, roots)
+	var needs_frame := false
+	for built: Dictionary in reached:
+		for item: Dictionary in built.items:
+			needs_frame = needs_frame or str(item.ref.kind) == "frame"
+	return {"passes": reached, "frm_refs": state.frm_refs, "final": final,
+		"warnings": state.warnings, "overlays": state.overlays, "reads_frame": needs_frame}
+
+
+# 下の絵の一部を写した描く回の参照。keep が偽なら透明な所を黒の不透明にする（黒い下地に重ねる）。
+static func _frame_ref(state: Dictionary, region: Rect2, keep: bool) -> Dictionary:
+	var base := {"kind": "none"} if keep else {"kind": "solid", "color": Color(0, 0, 0, 1)}
+	var made: Variant = _open_pass(state, region.size, base)
+	if made == null:
+		return {"kind": "none"}
+	made.items.append({"ref": {"kind": "frame", "size": region.size, "region": region, "src": FRAME_SIZE},
+		"place": _still_place(), "blend": "none", "sampler": "clip"})
+	made.closed = true
+	return {"kind": "pass", "pass": made.id, "size": region.size, "region": Rect2(), "src": region.size}
 
 
 # ref の絵が読まれた印を付ける（その回にはもう描き足さない）。
@@ -375,6 +441,14 @@ static func _plan_load(state: Dictionary, entry: Dictionary) -> void:
 		state.refs[int(entry.get("img", 0))] = ref
 		state.object_image = int(entry.get("img", 0))
 		return
+	if loaded == "framebuffer":
+		var area: Array = entry.get("args", [])
+		if area.size() >= 4:
+			ref = _frame_ref(state, Rect2(float(area[0]), float(area[1]), float(area[2]), float(area[3])),
+				area.size() >= 5 and int(area[4]) != 0)
+		state.refs[int(entry.get("img", 0))] = ref
+		state.object_image = int(entry.get("img", 0))
+		return
 	if str(entry.get("kind")) == "tempbuffer":
 		var tmp: Variant = _buffer_of(state, "tmp")
 		var args: Array = entry.get("args", [])
@@ -400,9 +474,17 @@ static func _plan_copy(state: Dictionary, entry: Dictionary) -> void:
 		ref = state.refs.get(state.object_image, ref)
 	elif src.begins_with("image:"):
 		ref = state.refs.get(int(entry.get("img", -1)), ref)
-	elif src != "frm" and state.buffers.has(src):
+	elif src == "frm":
+		# 下の絵の全体（透明度は保つ）。
+		ref = _frame_ref(state, Rect2(Vector2.ZERO, FRAME_SIZE), true)
+	elif state.buffers.has(src):
 		ref = state.buffers[src].ref
 	_read_ref(state, ref)
+	if dst == "frm":
+		# 物の出力へ、画面の左上に合わせて重ねる。
+		if str(ref.kind) in ["pass", "texture", "solid"]:
+			state.overlays.append({"kind": "copy", "ref": ref})
+		return
 	var size: Vector2 = _op_size(entry, ref.get("size", Vector2.ZERO))
 	if dst == "obj":
 		state.refs[int(entry.get("img", 0))] = ref
@@ -414,6 +496,12 @@ static func _plan_copy(state: Dictionary, entry: Dictionary) -> void:
 static func _plan_clear(state: Dictionary, entry: Dictionary) -> void:
 	var buf := str(entry.get("buf"))
 	if buf == "frm":
+		if entry.has("color"):
+			var frame_rgb := int(entry.color)
+			state.overlays.append({"kind": "fill", "color": Color((frame_rgb >> 16 & 255) / 255.0,
+				(frame_rgb >> 8 & 255) / 255.0, (frame_rgb & 255) / 255.0, 1.0)})
+		else:
+			state.warnings.append("clearbuffer(\"frm\") は色が無いと下の段を消せないので、何もしません")
 		return
 	var previous: Dictionary = state.buffers.get(buf, {})
 	var size: Vector2 = _op_size(entry, previous.get("size", Vector2.ZERO))
@@ -694,6 +782,7 @@ class Drawer extends Control:
 	var _textures := {}
 	var _spec: Dictionary = {}
 	var _after: Texture2D
+	var _below: Texture2D
 	var _second := false
 
 	func show_pieces(list: Array, before_image: Texture2D, after_image: Texture2D, figure_image: Texture2D) -> void:
@@ -702,7 +791,8 @@ class Drawer extends Control:
 		if not list.is_empty() and list[0] is Dictionary and list[0].has("buffers"):
 			spec = list[0].buffers
 			rest = list.slice(1)
-		_update_buffers(spec, after_image)
+		# 下の絵（段階2h）は、段の項目の before として canvas が渡す。
+		_update_buffers(spec, after_image, before_image)
 		var resolved := []
 		for piece: Dictionary in rest:
 			if str(piece.get("source", "")) == "buffer":
@@ -737,7 +827,7 @@ class Drawer extends Control:
 			_groups[i].show_run(runs[i], before_image, after_image, figure_image)
 
 	# 仮想バッファの子画面を、描く回の数に合わせる。内容か入力の絵が変わったときだけ描き直す。
-	func _update_buffers(spec: Dictionary, after_image: Texture2D) -> void:
+	func _update_buffers(spec: Dictionary, after_image: Texture2D, below_image: Texture2D = null) -> void:
 		var passes: Array = spec.get("passes", [])
 		var mine := 0
 		for built: Dictionary in passes:
@@ -756,11 +846,14 @@ class Drawer extends Control:
 			_pixel_use[get_instance_id()] = mine
 		else:
 			_pixel_use.erase(get_instance_id())
-		var changed := spec != _spec or not is_same(after_image, _after)
+		var changed := spec != _spec or not is_same(after_image, _after) or not is_same(below_image, _below)
 		_spec = spec
 		_after = after_image
+		_below = below_image
 		_fit_slots(passes.size())
 		_textures.clear()
+		if below_image != null:
+			_textures[FRAME_PASS] = below_image
 		for i in passes.size():
 			_textures[int(passes[i].id)] = _slots[i].get_texture()
 		for i in passes.size():
@@ -815,6 +908,7 @@ class Drawer extends Control:
 		_textures.clear()
 		_spec = {}
 		_after = null
+		_below = null
 		_pixel_use.erase(get_instance_id())
 
 	func _exit_tree() -> void:

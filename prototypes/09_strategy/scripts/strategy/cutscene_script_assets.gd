@@ -166,6 +166,8 @@ static func clear() -> void:
 	_font_files.clear()
 	_font_bytes = 0
 	_font_costs.clear()
+	_reader_stamp = ""
+	_readers.clear()
 
 
 # 場所の決まりと、ファイルの大きさの上限を確かめる。通れば本物の場所、だめなら空の文字。
@@ -376,6 +378,9 @@ static func image_ref(path: String) -> Dictionary:
 # args は Lua の表（配列、または 1 からの番号を鍵にした辞書）。結果は同じ入力なら同じ（大きさは覚えている）。
 static func measure(kind: String, args: Variant) -> Array:
 	var list := _arguments(args)
+	if kind == "frame":
+		# 下の絵を読む物の枠（1コマ 4 個まで）。取れたら舞台の大きさ、取れなければ 0,0。
+		return [STAGE.x, STAGE.y] if frame_reader(str(list[0]) if not list.is_empty() else "") else [0, 0]
 	if kind == "text":
 		var laid := text_layout(list)
 		return [laid.w, laid.h, laid.cx, laid.cy]
@@ -383,6 +388,33 @@ static func measure(kind: String, args: Variant) -> Array:
 		var size := image_size(str(list[0]))
 		return [size.x, size.y]
 	return [0, 0]
+
+
+# ---- 下の絵を読む物の数（#2673 段階2h） ----
+# 下の絵（フレームバッファ）は舞台と同じ大きさの子画面を物ごとに作るので重い。1コマで読める物は 4 個まで。
+# key は「その時刻|物の番号」。時刻が変わったら数え直す。同じ物が同じ時刻にもう一度聞いても枠は増えない。
+# key が空（画面なしの試験など）なら数えずに許す。
+const FRAME_READER_LIMIT := 4
+static var _reader_stamp := ""
+static var _readers := {}
+
+
+static func frame_reader(key: String) -> bool:
+	if key.is_empty():
+		return true
+	var cut := key.find("|")
+	var stamp := key.substr(0, cut) if cut >= 0 else key
+	var id := key.substr(cut + 1) if cut >= 0 else ""
+	if stamp != _reader_stamp:
+		_reader_stamp = stamp
+		_readers.clear()
+	if _readers.has(id):
+		return true
+	if _readers.size() >= FRAME_READER_LIMIT:
+		_warn("load(\"framebuffer\")", "下の絵を読める物は1コマに %d 個までです" % FRAME_READER_LIMIT)
+		return false
+	_readers[id] = true
+	return true
 
 
 static func _arguments(args: Variant) -> Array:

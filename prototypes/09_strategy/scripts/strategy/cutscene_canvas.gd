@@ -25,6 +25,7 @@ const ClipGroup := preload("res://shaders/cutscene_clip_group.gdshader")
 const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
 const ObjectFilterChain := preload("cutscene_object_filter_chain.gd")
+const ScriptRender := preload("cutscene_script_render.gd")
 const CameraLights := preload("cutscene_camera_lights.gd")
 const ObjectAlphaEffects := preload("cutscene_object_alpha_effects.gd")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
@@ -81,6 +82,10 @@ var _smooth_subtitles := false
 var editor_percent := 0
 var _glows: Array[Dictionary] = []
 var _grayscale_buffer: BackBufferCopy
+# 下の絵（スクリプト制御の load("framebuffer")、#2673 2h）：読む物の番号 → 下の段だけを描いた子画面。1コマ 4 個まで。
+var _below := {}
+var _below_dirty := {}
+const FRAME_READER_LIMIT := 4
 var _grayscale_rect: ColorRect
 var _grayscale_material: ShaderMaterial
 var _texts: Control
@@ -220,6 +225,7 @@ func present(document: Dictionary) -> void:
 	ScriptControl.clear_global()
 	ScriptAssets.clear()
 	_drop_frame_buffer()
+	_drop_below_pictures()
 	shot = Cuts.upgrade_layer_order(document)
 	_frame_timings.clear()
 	_textures.clear()
@@ -520,6 +526,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		_refresh_particle_map_views()
 	var gpu_changed := _sync_gpu_bands([] if has_glow else _pose.gpu_particles)
 	_composition_count = frame.count
+	var below_changed := _sync_below_pictures(frame, resolution, force, has_glow)
 	if _particle_texture == null and not _pose.particles.is_empty():
 		_particle_texture = _make_particle_texture()
 	var had_glow := _glow_scene != null
@@ -576,7 +583,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		_pose = guide
 	# 描いた子画面が変われば、参照している親のビューポートも描き直す。
 	return dirty or gpu_changed or child_changed or portrait_changed or source_changed or layout_changed \
-		or order_changed or capture_changed
+		or order_changed or capture_changed or below_changed
 
 
 # 順番が旧来と同じ区間は、描画命令をまとめていた経路を使える。
@@ -733,7 +740,7 @@ func _layer_depths(pose: Dictionary, force_order := false) -> Dictionary:
 	# 背景・テキスト・窓に合成モードがあるときも、帯ごとの描き手に分けて材質を付ける。
 	# カメラ制御で奥行きの順に並べ直したときも、帯ごとの重なり順を使う。
 	# 背景・テキストなどにフィルタ効果があるときも、帯ごとの物の出力に分けて効果を掛ける。
-	if force_order or not pose.gpu_particles.is_empty() or not _upper_runs.is_empty() or _uses_painter_blend(pose) \
+	if force_order or pose.get("force_order", false) or not _frame_readers(pose).is_empty() or not pose.gpu_particles.is_empty() or not _upper_runs.is_empty() or _uses_painter_blend(pose) \
 			or pose.get("camera_sorted", false) or _band_effect_count(pose) > 0:
 		var depths := {}
 		for index in order.size():
@@ -1671,6 +1678,8 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 	var layer := entry.layer as TextureRect
 	var surface: SubViewport = entry.surface
 	var items := ObjectFilterChain.effects(frame)
+	var below_id: Variant = frame.get("id")
+	items = _with_below(items, _below.get(below_id))
 	var chain = entry.get("filters")
 	if items.is_empty():
 		if chain == null:
@@ -1697,12 +1706,123 @@ func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vect
 			"color": stroke.get("color", Color.TRANSPARENT)}
 	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture, rect.size * 0.5,
 		float(frame.get("offset", 0.0)), ObjectAlphaEffects.object_length(frame.get("track", {})), rect.get_center())
-	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE or top.render_target_update_mode == SubViewport.UPDATE_ONCE:
+	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE or top.render_target_update_mode == SubViewport.UPDATE_ONCE \
+			or _below_dirty.has(below_id):
 		chain.arm()
 	if layer.texture != chain.output:
 		layer.texture = chain.output
 		rebuilt = true
 	return rebuilt
+
+
+# ---- 下の絵（#2673 段階2h） ----
+# スクリプト制御が load("framebuffer")・copybuffer("…","frm") で読む物は、自分より下の段だけを描いた舞台と同じ大きさの子画面を持つ。
+# 子画面は同じ Canvas（入れ子）で描くので、描画面を持たない物（背景など）も同じに描ける。動く場面では1コマ遅れてよい。
+# 下の絵を読む物が無ければ何も作らない（今までどおり軽いまま）。入れ子の中ではさらに下の絵は作らない。
+func _frame_readers(pose: Dictionary) -> Array:
+	var found := []
+	if _inside_composition or not pose.get("order_is_free", false):
+		return found
+	var order: Array = pose.get("order", [])
+	for index in order.size():
+		var item: Dictionary = order[index]
+		var key: String = Cuts.ARRAY_KEYS.get(item.kind, "")
+		var list: Variant = pose.get(key)
+		if key.is_empty() or not list is Array or int(item.slot) >= list.size():
+			continue
+		var owner: Variant = list[item.slot]
+		if owner is Dictionary and owner.get("pose") is Dictionary \
+				and ScriptRender.reads_frame(owner.pose.get("object_effects")):
+			found.append({"id": item.id, "index": index})
+			if found.size() >= FRAME_READER_LIMIT:
+				break
+	return found
+
+
+# 並びの上から index 個より前の物だけを残した pose（下の絵の子画面に描かせる）。
+func _below_pose(pose: Dictionary, upto: int) -> Dictionary:
+	var below := pose.duplicate()
+	for key: Variant in Cuts.ARRAY_KEYS.values():
+		if str(key) != "audio":
+			below[key] = []
+	below.audio = []
+	below.order = []
+	below.erase("frame_buffers")
+	below.erase("additive_particle_count")
+	below.erase("has_portrait_trails")
+	below.force_order = true
+	var order: Array = pose.order
+	for index in upto:
+		var item: Dictionary = order[index]
+		var key: String = Cuts.ARRAY_KEYS.get(item.kind, "")
+		var source: Variant = pose.get(key)
+		if key.is_empty() or key == "audio" or not source is Array or int(item.slot) >= source.size():
+			continue
+		below.order.append({"kind": item.kind, "id": item.id, "slot": (below[key] as Array).size()})
+		below[key].append(source[item.slot])
+	return below
+
+
+# 下の絵の子画面を、読む物の数に合わせる。描き直したものは _below_dirty に入れ（読む物の描き手が描き直す）、変わったら真。
+func _sync_below_pictures(frame: Dictionary, resolution: Vector2i, force: bool, has_glow: bool) -> bool:
+	_below_dirty.clear()
+	var readers := [] if has_glow else _frame_readers(frame.pose)
+	if readers.is_empty() and _below.is_empty():
+		return false
+	var changed := false
+	var live := {}
+	for reader: Dictionary in readers:
+		var id: Variant = reader.id
+		live[id] = true
+		var surface: SubViewport = _below.get(id)
+		var fresh := surface == null
+		if fresh:
+			surface = _new_composition(resolution)
+			_below[id] = surface
+		var resized := surface.size != resolution
+		if resized:
+			_resize_surface(surface, resolution)
+		var child = surface.get_child(0)
+		child.shot = shot
+		child.dialogue_hidden = dialogue_hidden
+		var no_children: Array[Dictionary] = []
+		var below_frame := {"pose": _below_pose(frame.pose, int(reader.index)), "children": no_children, "time": frame.time,
+			"count": 0, "clip_runs": {}}
+		if child._apply_frame(below_frame, resolution, force or fresh or resized):
+			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+			_below_dirty[id] = true
+			changed = true
+		if fresh or resized:
+			_below_dirty[id] = true
+			changed = true
+	for id: Variant in _below.keys():
+		if not live.has(id):
+			_remove_output(_below[id])
+			_below.erase(id)
+			changed = true
+	return changed
+
+
+func _drop_below_pictures() -> void:
+	for surface: SubViewport in _below.values():
+		_remove_output(surface)
+	_below.clear()
+	_below_dirty.clear()
+
+
+# 効果の並びの、スクリプト制御の描く段に、下の絵（項目の before）を付ける。
+func _with_below(items: Array, surface: Variant) -> Array:
+	if surface == null:
+		return items
+	var result := []
+	for item: Variant in items:
+		if item is Dictionary and str(item.get("filter_name")) == ScriptRender.TITLE:
+			var copy: Dictionary = item.duplicate()
+			copy.before = (surface as SubViewport).get_texture()
+			result.append(copy)
+		else:
+			result.append(item)
+	return result
 
 
 # 物の置き方（place：物の座標から舞台の座標へ）と、物の絵の範囲（rect：物の座標）。
