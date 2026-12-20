@@ -3513,7 +3513,7 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 		var stream := _audio_frame_stream(frame)
 		if stream == null:
 			continue
-		var offset: float = frame.offset
+		var offset := _audio_frame_offset(frame, stream.get_length())
 		if frame.get("message_voice", false) and offset >= stream.get_length():
 			continue
 		var rate := float(frame.get("video_rate",1.0))
@@ -3627,7 +3627,37 @@ func _audio_frame_stream(frame: Dictionary) -> AudioStream:
 	if stream == null:
 		return null
 	var length := stream.get_length()
-	return null if length > 0.0 and float(frame.offset) >= length else stream
+	var offset := _audio_frame_offset(frame, length)
+	return null if (offset < 0.0 and _audio_loop_active(frame)) or (length > 0.0 and offset >= length) else stream
+
+
+# 背景用の音声帯だけを対象とし、台詞、映像の音、バッファには適用しない。
+static func audio_loop_supported(track: Dictionary) -> bool:
+	return track.get("kind") == "audio" and track.get("audio_group") != "voice" and not track.has("clear_audio_buffer")
+
+
+# 分割前の素材時計を周期の基準にし、素材の開始指定から最後までを折り返す。
+static func audio_loop_start(track: Dictionary) -> float:
+	var source_clock: Array = track.get("source_clock", [])
+	return float(source_clock[1]) if source_clock.size() == 2 else float(track.get("source_in", 0.0))
+
+
+func _audio_loop_active(frame: Dictionary) -> bool:
+	var track: Dictionary = frame.get("track", {})
+	var setting: Variant = track.get("audio_loop", false)
+	return setting is bool and setting and not frame.get("message_voice", false) and audio_loop_supported(track)
+
+
+# 素材位置を動かすだけで、帯と待ちの時計は変えない。
+func _audio_frame_offset(frame: Dictionary, length: float) -> float:
+	var offset: float = frame.offset
+	if not _audio_loop_active(frame):
+		return offset
+	var track: Dictionary = frame.track
+	var start := audio_loop_start(track)
+	if not is_finite(length) or length <= start or offset < start or offset >= Cuts._media_time(track, float(track.end)):
+		return -1.0
+	return start + fposmod(offset - start, length - start)
 
 
 # 下見の消音・単独試聴を通過した親子すべての音から、鳴っている台詞を調べる。
