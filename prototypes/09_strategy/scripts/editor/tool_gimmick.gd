@@ -62,7 +62,6 @@ var _gv                         # GimmickView（見た目）
 var _record_track := -1
 var _record_terrain: Array = []
 var _record_heights := PackedInt32Array()
-var _record_undo := 0
 
 
 func _init() -> void:
@@ -1515,11 +1514,12 @@ func stop() -> void:
 
 # ---------- 地形の変化を描いて記録する ----------
 func start_record(i: int) -> void:
+	if not editor.history.begin_temporary():
+		return
 	stop()
 	_record_track = i
 	_record_terrain = editor.map.terrain.duplicate()
 	_record_heights = editor.map.heights.duplicate()
-	_record_undo = editor.history.undo_count()
 	editor.begin_recording(self)
 	editor._select_tool(1)   # 高さの道具に切り替える（地形の道具も使える）
 
@@ -1549,7 +1549,7 @@ func finish_record(ok: bool) -> void:
 			touched.append(Vector2i(i % m.width, i / m.width))
 	m.terrain = _record_terrain
 	m.heights = _record_heights
-	editor.history.truncate(_record_undo)
+	editor.history.end_temporary()
 	if not touched.is_empty():
 		editor.view.terrain_changed(touched)
 	editor.end_recording()

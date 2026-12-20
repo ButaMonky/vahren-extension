@@ -12,6 +12,7 @@ const BASE := [4, 4, 4]
 var _editor
 var _viewport_input := "--viewport-input" in OS.get_cmdline_user_args()
 var _record_button_input := "--record-button-input" in OS.get_cmdline_user_args()
+var _record_history_input := "--record-history-input" in OS.get_cmdline_user_args()
 var _passed := 0
 var _failed := 0
 
@@ -52,6 +53,15 @@ func _run() -> void:
 			await _select_event(0)
 			for screen in [Vector2i(1366, 768), Vector2i(960, 600)]:
 				await _toolbar_case(tool, screen)
+			root.size = Vector2i(1920, 1080)
+			await _settle()
+		if _record_history_input:
+			await _select_event(0)
+			for screen in [Vector2i(1366, 768), Vector2i(960, 600)]:
+				await _terrain_history_case(tool, screen)
+				await _terrain_history_clear_case(tool, screen)
+			_temporary_history_budget()
+			_temporary_history_full_clear()
 			root.size = Vector2i(1920, 1080)
 			await _settle()
 		await _individual(tool)
@@ -308,3 +318,135 @@ func _toolbar_case(tool, screen: Vector2i) -> void:
 	_check(not _editor.camera.position.is_equal_approx(camera_before),
 		"%s ordinary minimap click still moves the camera after recording" % screen)
 	_editor.camera.position = camera_before
+
+func _terrain_history_case(tool, screen: Vector2i) -> void:
+	root.size = screen
+	await _settle()
+	var original: Array = tool.tracks()[0].cells.duplicate(true) if tool.selected >= 0 else []
+	if original.is_empty():
+		tool.select(0)
+		original = tool.tracks()[0].cells.duplicate(true)
+	for route: String in ["control", "empty-cancel", "paint-cancel", "paint-confirm"]:
+		_editor.set_mode("height")
+		_editor.begin_edit()
+		_editor.set_cell(CELLS[2], TERRAIN[2], HEIGHTS[2], -1)
+		_editor.end_edit()
+		var past: int = _editor.history.undo_count() - 1
+		await _history_key(KEY_Z)
+		var redo: Button = _editor.redo_button
+		if not _check(not redo.disabled and _heights() == BASE, "%s %s Ctrl+Z created a redo" % [screen, route]):
+			return
+		var retained: int = _editor.history.memory_bytes()
+		if route != "control":
+			_editor.set_mode("gimmick")
+			tool.select(0)
+			_button(tool._props, "変化後の形を描く").pressed.emit()
+			await _settle()
+			_check(_editor.history.undo_count() == 0 and _editor.history.redo_count() == 0
+				and _editor.history.memory_bytes() == retained, "%s %s isolates but retains existing history" % [screen, route])
+			if route == "empty-cancel":
+				await _history_key(KEY_Z)
+				await _history_key(KEY_Y)
+				_check(_heights() == BASE and _editor._record_bar.visible,
+					"%s empty recording cannot replay the older terrain edit" % screen)
+			if route.begins_with("paint"):
+				_editor.begin_edit()
+				_editor.set_cell(CELLS[1], TERRAIN[1], HEIGHTS[1], -1)
+				_editor.end_edit()
+				if route == "paint-cancel":
+					await _history_key(KEY_Z)
+					_check(_heights() == BASE, "%s recording undo affects only temporary paint" % screen)
+					await _history_key(KEY_Y)
+					_check(_heights() == [4, 16, 4], "%s recording redo replays only temporary paint" % screen)
+			var caption := "決定" if route == "paint-confirm" else "やめる"
+			await _click(_button(_editor._record_bar, caption).get_global_rect().get_center())
+			_check(not _editor._record_bar.visible and _heights() == BASE,
+				"%s %s click restores the base map" % [screen, route])
+		if route == "paint-confirm":
+			_check(redo.disabled and _editor.history.undo_count() == past + 1,
+				"%s confirmed paint supersedes old redo with one edit" % screen)
+			await _history_key(KEY_Z)
+		else:
+			_check(not redo.disabled and _editor.history.undo_count() == past
+				and _editor.history.memory_bytes() == retained, "%s %s retains previous redo and undo order" % [screen, route])
+			if not redo.disabled:
+				await _history_key(KEY_Y)
+				_check(_heights() == [4, 4, 20], "%s %s redo returns the earlier terrain only" % [screen, route])
+				await _history_key(KEY_Z)
+		_check(tool.tracks()[0].cells == original, "%s %s keeps original script after cancel or undo" % [screen, route])
+
+
+func _history_key(code: Key) -> void:
+	var focus := root.gui_get_focus_owner()
+	if focus != null:
+		focus.release_focus()
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.ctrl_pressed = true
+		event.pressed = down
+		root.push_input(event, true)
+	await _settle()
+
+
+func _temporary_history_budget() -> void:
+	var bounded := preload("res://scripts/editor/history.gd").new()
+	var action := func() -> void: pass
+	bounded.push("first", action, action)
+	bounded.push("second", action, action)
+	bounded.undo()
+	var prior := bounded.memory_bytes()
+	bounded.byte_limit = prior
+	bounded.begin_temporary()
+	bounded.push("temporary", action, action)
+	_check(bounded.memory_bytes() == prior and bounded.undo_count() == 0,
+		"temporary history honours the existing budget without evicting saved edits")
+	bounded.end_temporary()
+	_check(bounded.undo_count() == 1 and bounded.redo_count() == 1
+		and bounded.undo_label() == "first" and bounded.redo_label() == "second"
+		and bounded.memory_bytes() == prior, "held history survives budget pressure and preserves order")
+func _terrain_history_clear_case(tool, screen: Vector2i) -> void:
+	tool.select(0)
+	var prior: Array = tool.tracks()[0].cells.duplicate(true)
+	_button(tool._props, "変化後の形を描く").pressed.emit()
+	await _settle()
+	var history_panel: Control = _editor._height_ui.history_panel
+	var tabs := history_panel.get_parent() as TabContainer
+	var previous_tab := tabs.current_tab
+	tabs.current_tab = tabs.get_tab_idx_from_control(history_panel)
+	await _settle()
+	var clear := _button(history_panel, "履歴を消す")
+	_check(clear != null and clear.is_visible_in_tree(), "%s recording exposes normal history clear button" % screen)
+	await _click(clear.get_global_rect().get_center())
+	_check(_editor._record_bar.visible and _editor.history.memory_bytes() == 0,
+		"%s record remains active but clear releases previous and temporary history" % screen)
+	await _click(_button(_editor._record_bar, "やめる").get_global_rect().get_center())
+	_check(_editor.history.undo_count() == 0 and _editor.history.redo_count() == 0
+		and tool.tracks()[0].cells == prior and _heights() == BASE,
+		"%s cancel does not resurrect cleared history or change the map" % screen)
+	tabs.current_tab = previous_tab
+	tool.select(0)
+	_button(tool._props, "変化後の形を描く").pressed.emit()
+	await _settle()
+	_check(_editor._record_bar.visible, "%s new recording can start after clear and cancel" % screen)
+	await _click(_button(_editor._record_bar, "やめる").get_global_rect().get_center())
+
+
+func _temporary_history_full_clear() -> void:
+	var history := preload("res://scripts/editor/history.gd").new()
+	var effect := func() -> void: pass
+	history.push("old Undo", effect, effect)
+	history.push("old Redo", effect, effect)
+	history.undo()
+	history.begin_temporary()
+	history.push("temporary", effect, effect)
+	history.clear()
+	_check(history.memory_bytes() == 0 and history.undo_count() == 0 and history.redo_count() == 0,
+		"full clear releases held and temporary entries")
+	history.end_temporary()
+	_check(history.undo_count() == 0 and history.redo_count() == 0,
+		"ending after clear does not revive discarded history")
+	_check(history.begin_temporary(), "a new temporary history may start after clear")
+	history.push("new", effect, effect)
+	_check(history.undo_count() == 1 and history.redo_count() == 0, "normal temporary logging after clear")
+	history.end_temporary()
