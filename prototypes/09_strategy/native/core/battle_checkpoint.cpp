@@ -125,6 +125,8 @@ struct BattleCheckpoint {
 			io(v.wave_angle, v.wave_sign);   // wave（#1588）
 			io(v.image_angle);   // 絵の角度（#1956）
 		}
+		if (io.version >= 35) io(v.summon_phase);   // 召喚の光（#2243）
+		if (io.version >= 35) io(v.death_line);     // 倒れたときの技の系統（#2244）
 	}
 	template <class A> static void record(A &io, const ClassicShot &v) { record_classic_shot(io, v); }
 	template <class A> static void record(A &io, ClassicShot &v) { record_classic_shot(io, v); }
@@ -148,6 +150,7 @@ struct BattleCheckpoint {
 		}
 		if (io.version >= 35) io(v.afterdeath, v.afterdeath_kind);   // 倒したときに出す部品（#1587）
 		if (io.version >= 35) io(v.summon_type, v.summon_list, v.summon_level, v.special);   // 召喚（#1583）
+		if (io.version >= 35) io(v.summon_anime_frames);   // 召喚の光（#2243）
 		if (io.version >= 35) {   // wave（#1588）
 			io(v.wave_mode, v.wave_rate, v.wave_hold, v.wave_interval, v.wave_oneside, v.wave_fix, v.wave_min, v.wave_max,
 					v.wave_rotate);
@@ -163,6 +166,7 @@ struct BattleCheckpoint {
 			io(v.center_end, v.d360, v.start_degree_fix, v.start_degree_turnunit);   // 先の端から出す（#1915）
 			io(v.drop_degree2);                                       // 落ちる向きの乱数（#1919）
 			io(v.cutin);                                              // カットインの番号（#1923）
+			io(v.vt_chain, v.vt_blank); // #2231 Luaで登録した後続選択と空き枠
 			io(v.stat);                                               // 回復の弾で足し引きする能力（#2037）
 		}
 	}
@@ -243,7 +247,8 @@ struct BattleCheckpoint {
 	CHECKPOINT_CAST_RECORD(AreaBurstState, v.start_tick, v.impact_tick, v.center, v.radius, v.pulse_index)
 	CHECKPOINT_RECORD(CastProfileCursor, v.profile, v.fields, v.terminals, v.chains)
 	// 動き方の型（#1813）。版35の欄（版を上げない。作者の方針 2026-12-13）。
-	CHECKPOINT_RECORD(UnitMoveState, v.chase, v.escape, v.woke, v.escape_to)
+	// cav_stop・hit_frames・engage は cavalry_range（#2425）。版35の欄に足しただけ（版は上げない）。
+	CHECKPOINT_RECORD(UnitMoveState, v.chase, v.escape, v.woke, v.escape_to, v.cav_stop, v.hit_frames, v.engage, v.cav_walk)
 	CHECKPOINT_RECORD(SquadMoveState, v.style, v.keep_form, v.target, v.delay, v.timer, v.form_timer, v.regroup)
 	template <class A, class T> static void record_unit(A &io, T &v) {
 		io(v.volley, v.strike, v.area_burst, v.summon_source, v.summon_alive,
@@ -270,6 +275,7 @@ struct BattleCheckpoint {
 		if (io.version >= 35) io(v.classic_slide);
 		// 版35：原作式の召喚（#1583）。
 		if (io.version >= 35) io(v.classic_summon_level, v.classic_summons, v.classic_specials);
+		if (io.version >= 35) io(v.classic_chain_summons);   // 弾から出た召喚の数（#2243）
 		// 版35：動き方の状態（#1813）。
 		if (io.version >= 35) io(v.mv);
 		// 版35：gun_delay の残り（#1824）。
@@ -297,6 +303,13 @@ struct BattleCheckpoint {
 	template <class A> static void record(A &io, const Squad &v) { record_squad(io, v); }
 	template <class A> static void record(A &io, Squad &v) { record_squad(io, v); }
 	CHECKPOINT_RECORD(Battle::TerrainCell, v.ground, v.cover)
+	template <class A, class T> static void record_summon_order(A &io, T &v) {
+		io(v.caster, v.part, v.count, v.anchor, v.first_pick, v.due, v.chain);
+		if (io.version >= 35) io(v.picks, v.spots);   // 発動の時に決めた兵種と場所
+		if (io.version >= 35) io(v.death_line);       // 倒れたときの技の注文（#2244）
+	}
+	template <class A> static void record(A &io, const Battle::ClassicSummonOrder &v) { record_summon_order(io, v); }
+	template <class A> static void record(A &io, Battle::ClassicSummonOrder &v) { record_summon_order(io, v); }
 #undef CHECKPOINT_RECORD
 #undef CHECKPOINT_RECORD_V2
 #undef CHECKPOINT_CAST_RECORD
@@ -318,6 +331,14 @@ struct BattleCheckpoint {
 					b.classic.frame_count);
 		}
 		if (io.version >= 34) io(b.classic_lua_graphs, b.classic_lua_parts);
+		if (io.version >= 35) io(b.classic_summon_orders);   // 召喚の光が着くのを待つ注文（#2243）
+		// 軍の印の元になる最初の自軍の戦力（cavalry_range、#2425）。版35の末尾に足しただけ（版は上げない）。
+		//   これが無い古い版35の保存は、読む量が足りず「読めない」で失敗する（残りバイトの検査）。
+		if (io.version >= 35) io(b.army_cav_base);
+		// 突撃の駆け込みの途中で出す次の部品の予約（charge_dash、#2425 ⑦）。版35の末尾に足しただけ（版は上げない）。
+		if (io.version >= 35) {
+			for (auto &u : b.units) io(u.classic_slide.pending, u.classic_slide.pending_target, u.classic_slide.pending_aim);
+		}
 	}
 
 	struct Writer {
@@ -456,7 +477,13 @@ struct BattleCheckpoint {
 				|| b.winner < -1 || b.winner > 2 || b.rules.tick_rate < 1
 				|| b.rules.tick_rate > 1000 || b.rules.retarget_interval_ticks < 1
 				|| b.deadline_override < -1 || b.deadline_override > std::max(b.rules.time_limit_ticks, 3600 * b.rules.tick_rate)
-				|| (b.rng.inc & 1) == 0 || b.extra.size() > 40) return false;   // 追加の動き方は 40 まで（#1940、battle_sim.gd の MAX_MOVE_TYPES）
+				|| (b.rng.inc & 1) == 0 || b.extra.size() > 40) return false;
+		for (const Unit &u : b.units) {   // 突撃の駆け込みの予約（部品の番号の範囲は、部品の表を戻した後で見る）
+			const ClassicSlide &s = u.classic_slide;
+			if (s.pending < -1 || s.pending_target < -1 || s.pending_target >= (int)b.units.size() ||
+					!std::isfinite(s.pending_aim.x) || !std::isfinite(s.pending_aim.y)) return false;
+		}
+		for (float base : b.army_cav_base) if (!std::isfinite(base) || base < 0.0f) return false;   // 追加の動き方は 40 まで（#1940、battle_sim.gd の MAX_MOVE_TYPES）
 		const size_t cells = static_cast<size_t>(b.W) * b.H;
 		auto grid = [cells](const auto &values) { return values.size() == cells; };
 		auto optional_grid = [&](const auto &values) { return values.empty() || grid(values); };
@@ -858,7 +885,8 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	// 原作式の技の戦闘は版35で保存し、#1495 以降に足した原作式の技の欄（動きの型・撃ち手の動き・相殺・倒したときの部品・召喚）も書く。
 	// 作者の方針（2026-12-13）：完成前は版を上げず、古い途中保存は読めなくてよい。原作式の技の欄を足すときは、
 	// 版35の分岐の中に足すだけにする（版を上げない。互換は公開前に一度だけ固める）。
-	if (!classic_book.parts.empty()) writer.version = 35;
+	// 陣営別の退却では離脱済みの印と出撃位置を保持する。
+	if (!classic_book.parts.empty() || rules.vt.has_retreat_destinations) writer.version = 35;
 	// 動き方の型（#1813）を ex 以外にした部隊・keep_form の部隊がある戦闘も版35で保存し、型と状態を書く
 	// （ex だけの戦闘は従来の版のまま）。
 	if (std::any_of(squads.begin(), squads.end(),
@@ -929,11 +957,14 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 			candidate.types[i].classic_range_min = types[i].classic_range_min;
 			candidate.types[i].classic_check = types[i].classic_check;
 			candidate.types[i].classic_summon_max = types[i].classic_summon_max;
+			candidate.types[i].classic_summon_max_set = types[i].classic_summon_max_set;
+			candidate.types[i].test_special_target = types[i].test_special_target;
 			// 1人に複数の技（#1797）と gun_delay（#1824）も型の記録に入らないので、登録した今の値を残す
 			//   （以前は復元でほかの技が消えていた。#1824 の試験で見つけた）。
 			candidate.types[i].classic_alternates = types[i].classic_alternates;
 			candidate.types[i].classic_gun_key = types[i].classic_gun_key;
 			candidate.types[i].classic_gun_delay = types[i].classic_gun_delay;
+			candidate.types[i].classic_opening_summon = types[i].classic_opening_summon;
 			// 突撃（#1929）も型の記録に入らないので、登録した今の値を残す。
 			candidate.types[i].classic_charge = types[i].classic_charge;
 			candidate.types[i].classic_consti = types[i].classic_consti;
@@ -992,6 +1023,20 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 		if (shot.part < 0 || shot.part >= (int)candidate.classic_book.parts.size() || shot.skill < -1 ||
 				shot.skill >= (int)candidate.classic_book.skills.size()) {
 			return false;
+		}
+	}
+	for (const Unit &u : candidate.units) {   // 突撃の駆け込みの次の部品の予約（charge_dash）
+		if (u.classic_slide.pending >= (int)candidate.classic_book.parts.size()) return false;
+	}
+	// 召喚の光を待つ注文（#2243）も、呼び手・部品の番号が今の表の中か確かめる。
+	for (const ClassicSummonOrder &order : candidate.classic_summon_orders) {
+		if (order.caster < 0 || order.caster >= (int)candidate.units.size() || order.part < 0 ||
+				order.part >= (int)candidate.classic_book.parts.size() || order.count < 1 ||
+				order.picks.size() != order.spots.size() || (int)order.picks.size() > order.count) {
+			return false;
+		}
+		for (int pick : order.picks) {
+			if (pick < 0 || pick >= (int)candidate.types.size()) return false;
 		}
 	}
 	candidate.has_classic_slides = std::any_of(candidate.units.begin(), candidate.units.end(),

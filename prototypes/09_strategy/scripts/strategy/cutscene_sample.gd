@@ -13,6 +13,7 @@ const ParticleCollision := preload("cutscene_particle_collision.gd")
 const ParticleSprites := preload("cutscene_particle_sprites.gd")
 const Emission := preload("cutscene_emission_shapes.gd")
 const Shake := preload("cutscene_camera_shake.gd")
+const Moves := preload("cutscene_object_motion_effects.gd")
 const REGION_GRAYSCALE := "region_grayscale"
 const REGION_DISTORTION := "region_distortion"
 const REGION_GLOW := "region_glow"
@@ -93,6 +94,7 @@ const HEADING_DEFAULTS := {"camera": true, "link": true, "light": false, "upper"
 const HEADING_CLIPPED_DEFAULTS := {"camera": false, "link": true, "light": false, "upper": true}
 # カメラ制御（AviUtl2 のオブジェクト制御）：下の段の「カメラ制御の対象」の物を、カメラの座標と目標点で描く（#1563 O2）。
 const CameraControl := preload("cutscene_camera_control.gd")
+const CameraLights := preload("cutscene_camera_lights.gd")
 const CAMERA_CONTROL := "camera_control"
 const COMPOSITION_MAX_DEPTH := 4
 const COMPOSITION_MAX_TRACKS := 512
@@ -164,13 +166,33 @@ const FIGURE_FIELDS := {
 	"figure_ratio": ["縦横比", -100.0, 100.0, 0.01, 0.0],
 	"figure_line": ["ライン幅", 0.0, 4000.0, 1.0, 4000.0],
 }
-const FRAME_SOURCE_NAMES := {"frame_buffer": "フレームバッファ", "previous_object": "直前オブジェクト"}
+const Custom := preload("cutscene_custom_objects.gd")
+const CustomDraw := preload("cutscene_custom_draw.gd")
+const ScreenEffects := preload("cutscene_screen_effects.gd")
+const FRAME_SOURCE_NAMES := {
+	"frame_buffer": "フレームバッファ", "previous_object": "直前オブジェクト",
+	ScreenEffects.PARTIAL: "部分フィルタ", ScreenEffects.SCAN: "走査線", ScreenEffects.EDGE: "周辺ボケ光量",
+}
 const FRAME_CLIP := "frame_clip"
+# 作品の種類ではなく、描画順の中で前段を区切る内部の印。
+const FRAME_BUFFER_DRAW := "frame_buffer_draw"
 const Message := preload("cutscene_message.gd")
 const Layers := preload("cutscene_layers.gd")
 const Choice := preload("cutscene_choice.gd")
 const Refs := preload("cutscene_reference.gd")  # 参照式（#1563）
+const FilterObjects := preload("cutscene_filter_objects.gd")
+const FilterChain := preload("cutscene_object_filter_chain.gd")
+const AudioEffects := preload("cutscene_audio_effects.gd")
+# 描けるシーンチェンジ（AviUtl2 の名前）。
+const SCENE_CHANGES := FilterChain.SCENE_TITLES
+# シーンチェンジの始まりと物の端がこの秒数（半コマ）以内なら、同じ境目とみなす。
+const SCENE_CUT_SLACK := 0.5 / 60.0
+# モーションブラーで重ねる絵の数の上限（描画面を一枚ずつ使うため）。
+const MOTION_BLUR_MAX := 16
 const KINDS := {
+	FilterObjects.IMAGE: "フィルタオブジェクト", FilterObjects.AUDIO: "音声フィルタオブジェクト",
+	FilterObjects.TRANSITION: "シーンチェンジ",
+	FilterObjects.EFFECT: "フィルタ効果", FilterObjects.AUDIO_EFFECT: "音声フィルタ効果",
 	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "text": "テキスト", "message_window": "窓", "choice": "選択画面",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", GPU_PARTICLE: "GPU粒子", COMPOSITION: "演出の参照",
@@ -473,6 +495,10 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 		var end: Variant = track.get("end")
 		if not KINDS.has(kind) or not _num(start) or not _num(end) or start < 0 or end <= start or end > shot.duration:
 			return "トラック「%s」の種類、開始・終了時刻を確認してください。" % track.id
+		if track.has("attached_effects") and not preload("cutscene_attached_effects.gd").valid(track.attached_effects):
+			return "帯のフィルタ効果の設定を確認してください。"
+		if kind in FilterObjects.KINDS and not FilterObjects.valid(track):
+			return "フィルタの種類と設定を確認してください。"
 		var key_start: Variant = track.get("key_start", start)
 		var key_duration: Variant = track.get("key_duration", 0.0)
 		if not _num(key_start) or float(key_start) > float(start) or not _num(key_duration) or float(key_duration) < 0.0:
@@ -525,8 +551,14 @@ static func _validate(shot: Variant, depth: int, count: Array[int], allow_damage
 		if track.has("frame_source"):
 			var frame_source: Variant = track.frame_source
 			if kind != FRAME_CLIP or track.has("frame_clip") or track.has("video") or track.has("figure") \
-					or track.has("model_object") or not frame_source is Dictionary or not FRAME_SOURCE_NAMES.has(frame_source.get("type")):
+					or track.has("model_object") or not frame_source is Dictionary or not (FRAME_SOURCE_NAMES.has(frame_source.get("type")) or Custom.Fields.NAMES.has(frame_source.get("type"))):
 				return "描画元の種類を確認してください。"
+			if Custom.Fields.NAMES.has(frame_source.type) and not Custom.valid(frame_source):
+				return "カスタムオブジェクトの設定を確認してください。"
+			if frame_source.type == ScreenEffects.PARTIAL and (not FIGURE_TYPES.has(frame_source.get("mask")) or not frame_source.get("fit") is bool or not frame_source.get("invert") is bool):
+				return "部分フィルタのマスク設定を確認してください。"
+			if frame_source.type == ScreenEffects.EDGE and not frame_source.get("adjust") is bool:
+				return "周辺ボケ光量の縦横比補正を確認してください。"
 			if frame_source.type == "frame_buffer" and (not frame_source.get("keep_alpha") is bool or not frame_source.get("clear_buffer") is bool):
 				return "フレームバッファの設定を確認してください。"
 		if track.has("model_object"):
@@ -705,6 +737,9 @@ static func _marker_problem(markers: Variant, duration: float) -> String:
 
 # 編集欄には、帯の既存の項目に現在のマスクで使える基準値を足す。
 static func channels_for(track: Dictionary) -> Dictionary:
+	# 部分フィルタは標準描画を持たない。画面にはマスク側の数値だけを出す。
+	if track.get("frame_source", {}).get("type") == ScreenEffects.PARTIAL:
+		return ScreenEffects.defaults(ScreenEffects.PARTIAL)
 	var kind: Variant = track.get("kind")
 	var channels := _track_channels(track)
 	if track.has("bone_emitter"):
@@ -787,6 +822,8 @@ static func _valid_heading(value: Variant) -> bool:
 
 # 宣言した表情だけをタイムライン・下見・実行の共通の項目に足す。
 static func _track_channels(track: Dictionary) -> Dictionary:
+	if track.get("kind") in FilterObjects.KINDS:
+		return FilterObjects.defaults(track.get("filter_name", ""))
 	var channels: Dictionary = CHANNELS.get(track.get("kind"), {}).duplicate()
 	# 標準描画の項目は、映像を描く種類すべてに同じものを足す（既にある項目の既定値は種類ごとのまま）。
 	if track.get("kind") in STANDARD_DRAW_KINDS:
@@ -800,6 +837,11 @@ static func _track_channels(track: Dictionary) -> Dictionary:
 	if track.has("figure") or track.has("model_object") or track.has("frame_source"):
 		channels.erase("figure_outline_size")
 		channels.erase("figure_outline_color")
+	var source: String = track.get("frame_source", {}).get("type", "")
+	if ScreenEffects.PROPS.has(source):
+		channels.merge(ScreenEffects.defaults(source))
+	elif Custom.Fields.NAMES.has(source):
+		channels.merge(Custom.defaults(source))
 	if track.has("figure"):
 		for field: String in FIGURE_FIELDS:
 			channels[field] = FIGURE_FIELDS[field][4]
@@ -1050,6 +1092,12 @@ static func is_discrete_channel(prop: String, value: Variant) -> bool:
 
 
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
+	if FilterObjects.Fields.NUMBERS.has(prop):
+		var spec: Array = FilterObjects.Fields.NUMBERS[prop]
+		return _num(value) and value >= spec[1] and value <= spec[2] and (spec[3] != 1.0 or value == roundf(value))
+	if ScreenEffects.FIELDS.has(prop) or Custom.Fields.NUMBERS.has(prop):
+		var field: Array = ScreenEffects.FIELDS.get(prop, Custom.Fields.NUMBERS.get(prop))
+		return _num(value) and value >= field[1] and value <= field[2] and (field[3] != 1.0 or value == roundf(value))
 	# 標準描画で足した項目は共通の範囲で調べる（合成の参照の位置・拡大率などは下の従来の範囲）。
 	if kind in STANDARD_DRAW_KINDS and STANDARD_DRAW_LIMITS.has(prop) and not CHANNELS.get(kind, {}).has(prop):
 		var bounds: Vector2 = STANDARD_DRAW_LIMITS[prop]
@@ -1153,9 +1201,37 @@ static func camera_at(track: Dictionary, at: float) -> Dictionary:
 	return pose
 
 
+# 同じ動きの立ち絵を分割した右片は、台詞が指す元の帯と同じ顔を保つ。
+static func _dialogue_pose_expression(shot: Dictionary, track: Dictionary, faces: Dictionary) -> Variant:
+	var id: String = track.id
+	if faces.has(id):
+		return faces[id]
+	var origin_id := String(track.get("split_group", ""))
+	var source := String(track.get("source", ""))
+	if origin_id.is_empty() or not faces.has(origin_id) or source.get_extension().to_lower() != "json":
+		return null
+	for origin: Dictionary in shot.get("tracks", []):
+		if origin.id == origin_id and origin.kind == "portrait" and origin.get("split_group", "") == origin_id \
+				and origin.get("source", "") == source:
+			return faces[origin_id]
+	return null
+
+
 static func sample(shot: Dictionary, time: float, include_trails := true, origins: BoneEmitters.Origins = null, clock := {}) -> Dictionary:
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
+	# フィルタオブジェクトは、それより上の段で描いた絵全体（AviUtl2 の「現在の描画バッファ」）に掛ける。
+	# シーンチェンジも同じく、上の段の絵を前の場面から後の場面へ替える。
+	# 一番下の段のものから、上の段をまとめた子画面にして先に描き、その子画面に効果を掛ける。
+	var split := _filter_object_split(shot, at, duration, clock)
+	if not split.is_empty():
+		var outer := sample(split.outer, time, include_trails, origins, clock)
+		var front := 0
+		for composition: Dictionary in split.compositions:
+			outer.order.insert(front, {"kind": COMPOSITION, "slot": outer.compositions.size(), "id": composition.id})
+			outer.compositions.append(composition)
+			front += 1
+		return outer
 	var result := {"backgrounds": [], "portraits": [], "texts": [], "message_windows": [], "choices": [], "audio": [], "effects": [],
 		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "gpu_particles": [], "compositions": [],
 		"camera": CHANNELS.camera.duplicate(), "order": [], "order_is_free": shot.get("layer_order") == "free"}
@@ -1177,6 +1253,9 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	# 時間制御の範囲にあるカメラ制御は変えた時刻で読む。画像合成の範囲の中のカメラ制御は、まとめた絵の中だけで効く。
 	var cameras := _active_cameras(shot, at, duration, clock, timing, _composite_spans(composites))
 	var camera_depths := {}
+	# レイヤーに置いたフィルタ効果は、上の段で今出ている直前のメディアオブジェクトに掛ける（AviUtl2 の説明書どおり）。
+	var bands := _band_effects(shot, at, duration, clock, timing)
+	var audio_bands := _band_effects(shot, at, duration, clock, timing, true)
 	# テキストの物は、出ている間だけ立ち絵の表情を替える（後の物が勝つ）。
 	for track: Dictionary in shot.get("tracks", []):
 		if track.kind == "text":
@@ -1191,6 +1270,9 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		var kind: String = track.kind
 		# バッファは音声ファイルとして再生しない。合成は後続。
 		if track.has("clear_audio_buffer"):
+			continue
+		# 第1段階ではフィルタ帯の編集UIだけを扱う。
+		if kind in FilterObjects.KINDS:
 			continue
 		if kind in [GROUP_CONTROL, AUDIO_GROUP_CONTROL, CAMERA_CONTROL, TIME_CONTROL_OBJECT, IMAGE_COMPOSITE] or composited.has(track.id):
 			continue
@@ -1215,9 +1297,30 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
 			continue
 		var pose := _track_pose(track, key_time)
+		if CustomDraw.is_counter(track):
+			# カウンター（カスタムオブジェクト）は、その時刻の数を文字にした文字の物として描く。
+			track = CustomDraw.counter_track(track, pose, key_time)
+			kind = "text"
+			pose = _track_pose(track, key_time)
+		var source: Variant = track.get("frame_source")
+		if kind == FRAME_CLIP and source is Dictionary and source.get("type") == "frame_buffer":
+			# 合成・制御中は従来と同じ順序にし、非表示の取込帯を深度やマスクの対象に加えない。
+			if groups.is_empty() and cameras.is_empty() and timing.is_empty() and composites.is_empty():
+				var captures: Array = result.get_or_add("frame_buffers", [])
+				result.order.append({"kind":FRAME_BUFFER_DRAW, "slot":captures.size(), "id":track.id})
+				captures.append({"id":track.id, "pose":pose, "source":source, "track":track})
+			continue
 		Refs.apply(shot, track, pose, position, clock)
-		if kind == "portrait" and expressions.has(track.id):
-			pose.expression = expressions[track.id]
+		if kind == "audio":
+			# 音声フィルタ効果（音量フェード・音量調整・モノラル化）を音の値に重ねる。
+			AudioEffects.apply(track, pose, key_time, _key_horizon(track), audio_bands.get(track.id, []))
+		if kind in STANDARD_DRAW_KINDS:
+			# 物に付けた動きの効果（振動・〜して登場など）は、物の値を変えてから標準描画に渡す。
+			Moves.apply(kind, track, pose, key_time, _key_horizon(track), bands.get(track.id, []))
+		if kind == "portrait":
+			var face: Variant = _dialogue_pose_expression(shot, track, expressions)
+			if face != null:
+				pose.expression = face
 		# 標準描画で足りない変形（中心・X/Y軸回転・縦横比・Z など）は、元の位置と変形を残したまま行列で重ねる。
 		# カメラ制御の対象では、Z は 2D の拡大ではなくカメラから見た奥行きに使う。
 		var lens := {} if cameras.is_empty() else camera_effect(shot, track, cameras)
@@ -1234,7 +1337,10 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		var matrix := outer * extra
 		if not lens.is_empty():
 			# カメラはグループ制御と標準描画の外側（最後）に掛ける。
-			var seen := CameraControl.apply(kind, pose, lens.state, matrix, depth_z)
+			var unlit: Transform2D = pose.get("draw_transform", Transform2D.IDENTITY)
+			var seen := CameraControl.apply(kind, pose, lens.state, matrix, depth_z, CameraControl.options_of(track))
+			# カメラ制御の光源：対象の物のフィルタの並びの最後に、光を当てる段を足す。
+			CameraLights.attach(kind, track, pose, lens.state, unlit, str(lens.get("id", "")))
 			matrix = seen.matrix
 			camera_depths[track.id] = [lens.id, float(seen.depth)]
 		if kind == COMPOSITION:
@@ -1253,6 +1359,19 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			if kind == FRAME_CLIP and track.has("figure"):
 				frame["figure"] = track.figure.duplicate()
 				frame["blend"] = track.get("blend", "normal")
+			elif kind == FRAME_CLIP and CustomDraw.handles(track):
+				# カスタムオブジェクト（集中線・星・雪・雨など）：図形にフィルタ効果を掛け、その絵を置いて描く。
+				var path_track := track
+				var layers := CustomDraw.prepare(track, pose, key_time, _key_horizon(track),
+					hash(str(track.get("split_group", track.id))), func(t: float) -> Vector2:
+						var past := _track_pose(path_track, t)
+						return Vector2(float(past.get("x", 0.0)), float(past.get("y", 0.0))))
+				if layers.is_empty():
+					continue
+				frame["figure"] = layers[0].figure
+				frame["blend"] = layers[0].get("blend", track.get("blend", "normal"))
+				if layers.size() > 1:
+					frame["custom_layers"] = layers.slice(1)
 			elif kind == FRAME_CLIP:
 				if not track.has("frame_clip"):
 					continue
@@ -1280,6 +1399,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 					_attach_trails(shot, track, position if timed else at, frame)
 					if frame.has("trails"):
 						result["has_portrait_trails"] = true
+				if include_trails and _attach_motion_blur(shot, track, position if timed else at, frame, bands.get(track.id, [])):
+					result["has_portrait_trails"] = true
 			elif kind == "text":
 				_sample_text(track, frame, key_time, clock, position, result)
 			elif kind == PARTICLE:
@@ -1307,7 +1428,22 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 			var items: Array = result[ARRAY_KEYS[kind]]
 			if LEGACY_KIND_RANK.has(kind):
 				result.order.append({"kind": kind, "slot": items.size(), "id": track.id})
+			var extra_layers: Array = frame.get("custom_layers", [])
+			frame.erase("custom_layers")
 			items.append(frame)
+			# カスタムオブジェクトの重ねた層（雲・水面）は、同じ物の写しとしてすぐ後ろに描く。
+			for k in extra_layers.size():
+				var layer: Dictionary = extra_layers[k]
+				var copy := frame.duplicate()
+				copy.id = "%s:層%d" % [track.id, k + 2]
+				copy.pose = frame.pose.duplicate()
+				copy.pose.merge(layer.pose, true)
+				copy.pose.object_effects = layer.effects
+				copy.figure = layer.figure
+				copy.blend = layer.get("blend", frame.blend)
+				if LEGACY_KIND_RANK.has(kind):
+					result.order.append({"kind": kind, "slot": items.size(), "id": copy.id})
+				items.append(copy)
 	for entry: Dictionary in composites:
 		_add_composite(shot, entry, groups, clock, result, cameras, camera_depths)
 	if has_followup:
@@ -1382,6 +1518,171 @@ static func _active_composites(shot: Dictionary, at: float, duration: float, tim
 	return result
 
 
+# 今の時刻で効いているレイヤーのフィルタ効果を、掛ける物の ID ごとに段の順に並べる。
+# 掛ける物は、効果の段より上で今出ている一番近いメディアオブジェクト（描く順で直前の物）。
+# 間にある別のフィルタ効果は飛ばし、同じ物に上の段から順に重ねる。効果の値は自分の帯の時刻で読む。
+# audio が真なら音の版：音声フィルタ効果を直前の音に、音声フィルタオブジェクトを上の段の音すべてに掛ける。
+static func _band_effects(shot: Dictionary, at: float, duration: float, clock: Dictionary,
+		timing: Array[Dictionary], audio := false) -> Dictionary:
+	var band_kind := FilterObjects.AUDIO_EFFECT if audio else FilterObjects.EFFECT
+	var media_kinds: Array = ["audio"] if audio else STANDARD_DRAW_KINDS
+	var media := {}
+	var bands: Array[Dictionary] = []
+	var wholes: Array[Dictionary] = []
+	var sounds: Array[Dictionary] = []
+	for track: Dictionary in shot.get("tracks", []):
+		var kind: Variant = track.get("kind")
+		if kind != band_kind and kind not in media_kinds and not (audio and kind == FilterObjects.AUDIO):
+			continue
+		if not track.get("enabled", true):
+			continue
+		var layer := Layers.of(shot, track)
+		var local := at if timing.is_empty() else ObjectControl.map_time(timing, layer, at, duration)
+		var start := float(track.start)
+		var end := float(track.end)
+		if local < start or local > end or (local == end and end < duration):
+			continue
+		if kind == band_kind:
+			if FilterObjects.valid(track):
+				bands.append({"track": track, "layer": layer, "time": local})
+		elif kind == FilterObjects.AUDIO:
+			if FilterObjects.valid(track):
+				wholes.append({"track": track, "layer": layer, "time": local})
+		else:
+			if not media.has(layer):
+				media[layer] = track.id
+			sounds.append({"id": track.id, "layer": layer})
+	var result := {}
+	if bands.is_empty() and wholes.is_empty():
+		return result
+	bands.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.layer) < int(b.layer))
+	var layers: Array = media.keys()
+	layers.sort()
+	for entry: Dictionary in bands:
+		var target: Variant = null
+		for layer: int in layers:
+			if layer >= int(entry.layer):
+				break
+			target = media[layer]
+		if target == null:
+			continue
+		result.get_or_add(target, []).append(_filter_item(entry.track, float(entry.time), clock))
+	# 音声フィルタオブジェクトは、それより上の段で鳴っている音すべて（その時点の音声バッファ）に、下の段のものほど後に掛ける。
+	wholes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.layer) < int(b.layer))
+	for entry: Dictionary in wholes:
+		var item := _filter_item(entry.track, float(entry.time), clock)
+		for sound: Dictionary in sounds:
+			if int(sound.layer) < int(entry.layer):
+				result.get_or_add(sound.id, []).append(item)
+	return result
+
+
+# 段に置いたフィルタ（フィルタ効果・フィルタオブジェクト）を、物に付けた効果と同じ形の項目にする。
+# 値と経過秒は自分の帯の時刻で読む（at・span・seed は帯のもの）。
+static func _filter_item(band: Dictionary, local: float, clock: Dictionary) -> Dictionary:
+	var age := Motion.key_time(band, local, clock) - key_origin(band)
+	var pose := _track_pose(band, age)
+	var properties := {}
+	for key: String in FilterObjects.defaults(band.filter_name):
+		properties[key] = pose.get(key, band.get("properties", {}).get(key))
+	var audio: bool = band.get("kind") in [FilterObjects.AUDIO, FilterObjects.AUDIO_EFFECT]
+	return {"kind": FilterObjects.AUDIO_EFFECT if audio else FilterObjects.EFFECT, "enabled": true,
+		"filter_name": band.filter_name, "filter_options": band.filter_options, "properties": properties,
+		"at": age, "span": _key_horizon(band), "seed": hash(str(band.get("split_group", band.id))), "band": band.id}
+
+
+# 今の時刻で効いている一番下の段のフィルタオブジェクト（またはシーンチェンジ）で、場面を上下に分ける。
+# inner（上の段の物）を子画面で描き、その絵に効果を掛ける。outer（下の段の物）はその上に描く。
+# 音と選択画面は子画面に入れず outer で扱う。カメラは両方に入れる（子画面の中の物にも効くように）。
+# 制御の物（グループ・カメラ・時間・音声グループ）は、下の段にも範囲が届くので outer にも残す。
+static func _filter_object_split(shot: Dictionary, at: float, duration: float, clock: Dictionary) -> Dictionary:
+	if shot.get("layer_order") != "free":
+		return {}
+	var tracks: Array = shot.get("tracks", [])
+	if not tracks.any(func(track: Variant) -> bool:
+			return track is Dictionary and track.get("kind") in [FilterObjects.IMAGE, FilterObjects.TRANSITION]):
+		return {}
+	var timing := ObjectControl.time_controls(shot)
+	var chosen := {}
+	var chosen_layer := -1
+	var chosen_time := 0.0
+	for track: Dictionary in tracks:
+		var kind: Variant = track.get("kind")
+		if kind not in [FilterObjects.IMAGE, FilterObjects.TRANSITION] or not track.get("enabled", true) \
+				or not FilterObjects.valid(track):
+			continue
+		if not str(track.filter_name) in (FilterChain.SUPPORTED if kind == FilterObjects.IMAGE else SCENE_CHANGES):
+			continue
+		var layer := Layers.of(shot, track)
+		var local := at if timing.is_empty() else ObjectControl.map_time(timing, layer, at, duration)
+		if local < float(track.start) or local > float(track.end) or (local == float(track.end) and float(track.end) < duration):
+			continue
+		if layer > chosen_layer:
+			chosen = track
+			chosen_layer = layer
+			chosen_time = local
+	if chosen.is_empty():
+		return {}
+	var upper: Array = []
+	var lower: Array = []
+	for track: Dictionary in tracks:
+		var kind: Variant = track.get("kind")
+		var layer := Layers.of(shot, track)
+		if kind in ObjectControl.CAMERA_KINDS:
+			upper.append(track)
+			lower.append(track)
+		elif is_same(track, chosen):
+			continue
+		elif layer > chosen_layer or kind in FilterObjects.AUDIO_KINDS or kind in [AUDIO_GROUP_CONTROL, "choice"]:
+			lower.append(track)
+		else:
+			upper.append(track)
+			if kind in [GROUP_CONTROL, CAMERA_CONTROL, TIME_CONTROL_OBJECT]:
+				lower.append(track)
+	var inner := shot.duplicate()
+	inner.tracks = upper
+	var outer := shot.duplicate()
+	outer.tracks = lower
+	var item := _filter_item(chosen, chosen_time, clock)
+	var compositions: Array[Dictionary] = []
+	if chosen.kind == FilterObjects.TRANSITION:
+		# 前の場面は描くだけで見せない子画面にし、後の場面の子画面の効果がそれを読む。
+		var before := _scene_before(inner, float(chosen.start), float(chosen.end))
+		item.before_id = "%s:before" % chosen.id
+		compositions.append(_layer_composition(item.before_id, before, at, []))
+		compositions[0].hidden = true
+	compositions.append(_layer_composition(chosen.id, inner, at, [item]))
+	return {"outer": outer, "compositions": compositions}
+
+
+static func _layer_composition(id: Variant, inner: Dictionary, at: float, filters: Array) -> Dictionary:
+	return {"id": id, "shot": inner, "time": at, "opacity": 1.0, "mask": {}, "blend": "normal",
+		"placement": Transform2D.IDENTITY, "outline": {}, "filters": filters, "filter_object": true}
+
+
+# シーンチェンジの前の場面：始まる時より前から出ていた物だけを描く（説明書どおり、始まりをカットの境目に置く）。
+# 始まる時にちょうど終わった物は、シーンチェンジの終わりまで延ばして続けて描く（動画なら再生が続く）。
+static func _scene_before(inner: Dictionary, start: float, end: float) -> Dictionary:
+	var tracks: Array = []
+	for track: Dictionary in inner.tracks:
+		if track.get("kind") in ObjectControl.CAMERA_KINDS:
+			tracks.append(track)
+			continue
+		var from := float(track.start)
+		var to := float(track.end)
+		if from >= start - SCENE_CUT_SLACK or to < start - SCENE_CUT_SLACK:
+			continue
+		if to <= start + SCENE_CUT_SLACK and to < end:
+			var longer := track.duplicate()
+			longer.end = end
+			tracks.append(longer)
+		else:
+			tracks.append(track)
+	var before := inner.duplicate()
+	before.tracks = tracks
+	return before
+
+
 # 画像合成の範囲（段の始めと終わり）の一覧。
 static func _composite_spans(composites: Array[Dictionary]) -> Array[Vector2i]:
 	var spans: Array[Vector2i] = []
@@ -1402,6 +1703,7 @@ static func _add_composite(shot: Dictionary, entry: Dictionary, groups: Array[Di
 	var key_time := Motion.key_time(track, time, clock) - key_origin(track)
 	var pose := _track_pose(track, key_time)
 	Refs.apply(shot, track, pose, time, clock)
+	Moves.apply(IMAGE_COMPOSITE, track, pose, key_time, _key_horizon(track))
 	# 画像合成の X・Y は画面の中央が 0。子画面の中心の位置に直して、演出の参照と同じ計算に乗せる。
 	pose.x = STAGE_SIZE.x * 0.5 + float(pose.x)
 	pose.y = STAGE_SIZE.y * 0.5 + float(pose.y)
@@ -1499,8 +1801,10 @@ static func _active_cameras(shot: Dictionary, at: float, duration: float, clock:
 		var local := at if timing.is_empty() else ObjectControl.map_time(timing, layer, at, duration)
 		if not _shown_at(track, local, duration):
 			continue
-		var pose := _track_pose(track, Motion.key_time(track, local, clock) - key_origin(track))
-		cameras.append({"id": track.id, "layer": layer, "count": maxi(0, int(pose.layers)), "pose": pose})
+		var age := Motion.key_time(track, local, clock) - key_origin(track)
+		var pose := _track_pose(track, age)
+		cameras.append({"id": track.id, "layer": layer, "count": maxi(0, int(pose.layers)), "pose": pose, "track": track,
+			"age": age})
 	cameras.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.layer < b.layer)
 	for index in cameras.size():
 		var camera: Dictionary = cameras[index]
@@ -1512,7 +1816,8 @@ static func _active_cameras(shot: Dictionary, at: float, duration: float, clock:
 		var aim: Variant = _layer_anchor(shot, int(pose.target_layer), at, duration, clock, timing)
 		if aim is Vector3:
 			target += aim
-		camera.state = CameraControl.state(pose, target)
+		# カメラ制御に付けたカメラの効果（手ぶれ・目標中心回転・目標サイズ固定視野角）も掛ける。
+		camera.state = CameraControl.state(pose, target, camera.track, float(camera.age))
 	return cameras
 
 
@@ -1621,6 +1926,8 @@ static func _find_clip_masks(shot: Dictionary, result: Dictionary, groups: Array
 	var masks: Array = []
 	var drawn := {}
 	for item: Dictionary in result.order:
+		if item.kind == FRAME_BUFFER_DRAW:
+			continue
 		var track: Variant = tracks.get(item.id)
 		if track == null:
 			continue
@@ -1879,6 +2186,7 @@ static func _attach_trails(shot: Dictionary, track: Dictionary, at: float, frame
 		var fade := float(options.opacity) * float(count - index + 1) / float(count)
 		var local := when - key_origin(source)
 		var pose := _track_pose(source, local)
+		Moves.apply(track.kind, source, pose, local, _key_horizon(source))
 		# 残像も同じ時刻の標準描画で描く（グループ制御は今まで通り残像には掛けない）。
 		var extra := standard_extra(track.kind, pose)
 		if extra != Transform2D.IDENTITY:
@@ -1901,6 +2209,54 @@ static func _attach_trails(shot: Dictionary, track: Dictionary, at: float, frame
 			previous.append(ghost)
 	if not previous.is_empty():
 		frame.trails = previous
+
+
+# モーションブラー（AviUtl2）：少し前の時刻の物を重ねて、動いた跡をぼかす。間隔はコマ数（1秒 60 コマ）、分解能は重ねる数。
+# 残像を切ると、重ねた絵が同じ重さで混ざるように、古い物ほど濃く、今の物を薄く重ねる（下から k 番目を 1/k の濃さ）。
+# 残像を入れると、今の物はそのままで、古い物ほど薄い跡を後ろに残す。重ねた絵は残像の仕組み（frame.trails）で描く。
+static func _attach_motion_blur(shot: Dictionary, track: Dictionary, at: float, frame: Dictionary, bands: Array) -> bool:
+	var found := {}
+	var listed: Array = track.get("attached_effects", []).duplicate() if track.get("attached_effects") is Array else []
+	listed.append_array(bands)
+	for item: Variant in listed:
+		if item is Dictionary and item.get("kind") == FilterObjects.EFFECT and item.get("enabled") == true \
+				and item.get("filter_name") == "モーションブラー":
+			found = item
+	if found.is_empty():
+		return false
+	var count := clampi(int(Moves.number(found, "filter_15_02")), 1, MOTION_BLUR_MAX)
+	var span := Moves.number(found, "filter_15_01") / Moves.FPS
+	if span <= 0.0:
+		return false
+	var afterimage := bool(Moves.option(found, "残像"))
+	var ghosts := []
+	for index in range(count, 0, -1):
+		var when := at - span * float(index) / count
+		var source := _trail_source(shot, track, when)
+		if source.is_empty():
+			continue
+		var local := when - key_origin(source)
+		var pose := _track_pose(source, local)
+		Moves.apply(track.kind, source, pose, local, _key_horizon(source), bands)
+		var extra := standard_extra(track.kind, pose)
+		if extra != Transform2D.IDENTITY:
+			pose.draw_transform = extra
+		var layer := count - index + 1
+		var fade := 1.0 - float(index) / float(count + 1) if afterimage else 1.0 / float(layer)
+		var ghost := {"id": track.id, "source": source.get("source", ""), "offset": local, "pose": pose,
+			"track": source, "mask": _sample_mask(source, local), "blend": source.get("blend", "normal"),
+			"trail_key": [track.id, "motion_blur", index], "trail_fade": fade}
+		if source.has("frame"):
+			ghost.portrait_frame = source.frame.duplicate()
+		ghosts.append(ghost)
+	if ghosts.is_empty():
+		return false
+	if not afterimage:
+		frame.pose.opacity = float(frame.pose.get("opacity", 1.0)) / float(ghosts.size() + 1)
+	var previous: Array = frame.get("trails", [])
+	previous.append_array(ghosts)
+	frame.trails = previous
+	return true
 
 
 # 分割済みの帯でも、繰り返し範囲は元の帯を読み始めた位置から求める。

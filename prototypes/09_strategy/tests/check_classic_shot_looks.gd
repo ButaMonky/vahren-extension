@@ -22,7 +22,7 @@ func _initialize() -> void:
 	if _check(ClassDB.class_has_method("BattleNative", "get_classic_shot_looks"), "戦闘ライブラリが見た目の値を返す"):
 		_playback()
 		_playback_throw()
-	print("check_classic_shot_looks: %d passed, %d failed" % [passed, failed])
+	print("check_classic_shot_looks: 成功 %d、失敗 %d" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
 
@@ -51,15 +51,21 @@ func _style() -> void:
 		and not plain.face and plain.alpha_butt < 0.0 and not plain.flash and plain.shake == 0.0 and not plain.ground,
 		"欄が無い部品は絵の無い弾（今までの光の線）")
 	var look := Looks.style({"image": " user://a.png ", "anime": 4, "anime_interval": 3, "bright": "on",
-		"color": "255, 128, 0", "rotate": 12, "alpha_butt": 0, "alpha_tip": 128, "flash": 1, "shake": "on", "ground": true})
-	_check(look.image == "user://a.png" and look.anime == 4 and look.anime_interval == 3 and look.bright and look.ground,
+		"color": "255, 128, 0", "rotate": 12, "alpha_butt": 0, "alpha_tip": 75, "flash": 1, "shake": "on", "ground": true})
+	_check(look.image == "user://a.png" and look.anime == 4 and look.anime_interval == 3 and look.texture_add and not look.bright and look.ground,
 		"絵・コマ送り・加算・地面の欄を読む")
 	_check(look.color.is_equal_approx(Color(1.0, 128.0 / 255.0, 0.0)), "色は「赤,緑,青」（0〜255）")
 	_check(look.spin == 12.0 and not look.face, "rotate の数は1コマに回す角度")
-	_check(is_zero_approx(look.alpha_butt) and is_equal_approx(look.alpha_tip, 128.0 / 255.0), "根元と先の透明度（0〜255）")
+	_check(look.alpha_butt < 0.0 and look.alpha_tip < 0.0, "d360 無効なら一様な不透明度")
+	var edges := Looks.style({"d360": true, "alpha_tip": 75, "alpha_butt": 100})
+	var colors := Looks.gradient_colors(Color.WHITE, edges)
+	_check(colors[0].a8 == 191 and colors[1].a8 == 191 and colors[2].a8 == 255 and colors[3].a8 == 255,
+			"回転前の上辺は75%、下辺は100%")
+	colors = Looks.gradient_colors(Color(Color.WHITE, 202.0 / 255.0), edges)
+	_check(colors[0].a8 == 152 and colors[2].a8 == 202, "変化後の不透明度に掛けて四捨五入")
 	_check(look.flash and look.shake == float(Looks.SHAKE_ON_FRAMES), "flash で光り、shake = on は 30 コマ揺れる")
 	_check(Looks.style({"rotate": "on"}).face and Looks.style({"d360": true}).face, "rotate = on と d360 は飛ぶ向きに回す")
-	_check(Looks.style({"alpha_tip": 0}).alpha_butt == 1.0, "片方だけの透明度は、もう片方を 255 にする")
+	_check(Looks.style({"d360": true, "alpha_tip": 0}).alpha_butt == 1.0, "片端だけの指定なら反対側は100%")
 	_check(Looks.style({"shake": 60}).shake == 60.0 and Looks.style({"shake": 99999}).shake == float(Looks.SHAKE_MAX_FRAMES)
 		and Looks.style({"shake": 0}).shake == 0.0, "shake の数は揺れるコマの数（上限で止める）")
 	# #1942：原作（0x551177）は flash が 0 より大きいときだけ光る。flash_image だけでは光らない。
@@ -92,7 +98,7 @@ func _style() -> void:
 	var auto_power := Looks.shake_power_of(strong_look)
 	Looks.configure({"classic_shake_by_str": "x"})
 	_check(is_equal_approx(plain_power, 2.0) and is_equal_approx(auto_power, 8.0) and Looks.shake_by_str == 0.0,
-		"classic_shake_by_str 1 で str 300% は 8 ドット、既定と読めない値は 0（%s・%s）" % [plain_power, auto_power])
+		"classic_shake_by_str 1 で str 300%% は 8 ドット、既定と読めない値は 0（%s・%s）" % [plain_power, auto_power])
 	Looks.configure({})
 	var lit := Looks.style({"flash": 3, "flash_image": "user://f.png", "flash_anime": 8})
 	_check(lit.flash and lit.flash_size == 64.0 and is_equal_approx(lit.flash_alpha, 160.0 / 255.0), "大きさ (flash+1)×16、濃さ (flash+2)×32")
@@ -184,6 +190,18 @@ func _texture() -> void:
 	var tex := Looks.texture(STRIP)
 	_check(tex != null and tex.get_size() == Vector2(32, 8), "PNG の絵を読む")
 	_check(Looks.texture(STRIP) == tex, "同じ絵は1回だけ読む")
+	# 灰色の煙の隣が透明な緑のとき、拡大しても縁に緑を混ぜない。
+	var smoke := Image.create_empty(5, 5, false, Image.FORMAT_RGBA8)
+	smoke.fill(Color(0, 1, 0, 0))
+	smoke.set_pixel(2, 2, Color8(115, 115, 115))
+	var edge := smoke.duplicate() as Image
+	Looks._prepare_alpha_edges(edge)
+	_check(edge.get_pixel(2, 1) == Color8(115, 115, 115, 0), "透明な縁は隣の煙の色で透明度を維持")
+	_check(edge.get_pixel(2, 2) == smoke.get_pixel(2, 2), "煙の不透明な色は維持")
+	smoke.set_pixel(1, 2, Color8(70, 80, 90, 128))
+	var original := smoke.get_data()
+	Looks._prepare_alpha_edges(smoke)
+	_check(smoke.get_data() == original, "半透明の階調を含む画像には補正しない")
 	_check(Looks.texture(DIR + "/missing.png") == null and Looks.texture("bolt") == null and Looks.texture("") == null,
 		"読めない絵・名前だけの絵は光の線で描く")
 
@@ -219,7 +237,7 @@ func _playback() -> void:
 	_check(aged, "弾ごとの経過が進む")
 	_check(burst_seen, "当たった所から出た部品（ground）も記録する")
 	var shot_style: Dictionary = record.style_of(0)
-	_check(shot_style.image == STRIP and shot_style.bright and shot_style.shake == 6.0, "部品の番号から見た目を引ける")
+	_check(shot_style.image == STRIP and shot_style.texture_add and shot_style.shake == 6.0, "部品の番号から見た目を引ける")
 	_check(not record.shakes.is_empty() and record.shake_at(int(record.shakes[0][0])) > 0.0, "揺れる部品が出た刻みに揺れる")
 	_check(not record.flashes.is_empty(), "光る部品が消えた所を覚える")
 	if not record.flashes.is_empty():

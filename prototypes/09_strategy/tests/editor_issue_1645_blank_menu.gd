@@ -179,11 +179,7 @@ func _check_preview_route(board: Board) -> void:
 			var label := "単色化" if nested else "色調補正"
 			var i := _index(folder, label)
 			_check(not branch.is_item_checkable(_index(branch, CLICK)), label + " の分類に再生チェックなし")
-			_check(i == 0 and folder.is_item_disabled(i) and not folder.is_item_radio_checkable(i), label + " は未接続の効果")
-			var before_mode: int = line.preview_click
-			if i >= 0 and not folder.is_item_disabled(i):
-				_choose(folder, label)
-			_check(line.preview_click == before_mode, label + " で再生設定を変えない")
+			_check(i == 0 and not folder.is_item_disabled(i) and not folder.is_item_radio_checkable(i), label + " は追加できる効果")
 		for step in [[1, 1], [2, 2], [2, -1], [0, 0]]:
 			var options := _sub(menu, "オプション")
 			var modes := _sub(options, CLICK)
@@ -200,5 +196,21 @@ func _check_preview_route(board: Board) -> void:
 		await _settle()
 		_check(board.shot == original and board.get_edit_history() == history and not board.is_edit_dirty()
 			and board.selected == 0 and board.time == 0.75, "作品・履歴・選択・時刻を維持")
+		# 再生設定の確認後、同名の分類から効果を追加する。取消履歴を次の確認へ持ち込まない。
+		for nested in [false, true]:
+			menu = await _open(board)
+			effects = _sub(menu, "フィルタ効果を追加")
+			var branch := _sub(effects, "オプション") if nested else effects
+			var label := "単色化" if nested else "色調補正"
+			var before_mode: int = line.preview_click
+			_choose(_sub(branch, CLICK), label)
+			menu.hide()
+			_check(board._current().get("kind") == "effect_band" and board._current().get("filter_name") == label, label + " を独立した帯で追加")
+			_check(line.preview_click == before_mode, label + " で再生設定を変えない")
+			_check(board.undo_edit() and board.shot == original, label + " の追加取消")
+			board.edit_shot(original.duplicate(true))
+			board.select_track(0)
+			board.seek(0.75)
+			await _settle()
 		_check(FileAccess.get_sha256(Order.file("object")) == config, "表示設定を維持")
 	Order.prefix = previous

@@ -38,3 +38,34 @@ static func is_whole_frame(seconds: float) -> bool:
 # "90f（1.50秒）"。フレームで割り切れないときは "約1f（0.01秒）"。
 static func label(seconds: float) -> String:
 	return "%s%df（%.2f秒）" % ["" if is_whole_frame(seconds) else "約", to_frames(seconds), seconds]
+
+
+# 入力位置では、末尾の単位だけを読む。数字の間にある全角空白や「秒」は削らない。
+# 結果は秒と、拒否時に作者へ表示する理由。first_frame は既存の目盛りの開始番号。
+static func parse_position(text: String, first_frame: int) -> Dictionary:
+	var value := text.strip_edges()
+	while value.begins_with("　") or value.ends_with("　"):
+		value = value.trim_prefix("　").trim_suffix("　").strip_edges()
+	var frame := RegEx.create_from_string("^(\\d+)[　]*(f|コマ)$").search(value)
+	if frame != null:
+		var index := int(frame.get_string(1)) - first_frame
+		if index >= 0:
+			return {"seconds": from_frames(index), "reason": ""}
+	var pair := RegEx.create_from_string("^(\\d+):(\\d+)$").search(value)
+	if pair != null:
+		var frames := int(pair.get_string(2))
+		if frames >= int(FPS):
+			return {"seconds": -1.0, "reason": "「秒:コマ」のコマは 0〜59 で入力してください。"}
+		return {"seconds": float(pair.get_string(1).to_int()) + from_frames(frames), "reason": ""}
+	var number := value.trim_suffix("秒")
+	if number != value:
+		while number.ends_with("　"):
+			number = number.trim_suffix("　")
+	if number.is_valid_float():
+		var seconds := number.to_float()
+		if is_finite(seconds) and seconds >= 0.0:
+			return {"seconds": seconds, "reason": ""}
+	var reason := "移動先は 12.5（秒）・757f（コマ）・12:37（秒:コマ）の形で入力してください。"
+	if RegEx.create_from_string("\\d[^\\d.:]+\\d").search(value) != null:
+		reason = "数字の途中にある単位や空白は読めません。" + reason
+	return {"seconds": -1.0, "reason": reason}

@@ -22,6 +22,9 @@ const LayerMask := preload("res://shaders/cutscene_layer_mask.gdshader")
 const ClipGroup := preload("res://shaders/cutscene_clip_group.gdshader")
 const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
+const ObjectFilterChain := preload("cutscene_object_filter_chain.gd")
+const CameraLights := preload("cutscene_camera_lights.gd")
+const ObjectAlphaEffects := preload("cutscene_object_alpha_effects.gd")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
@@ -54,6 +57,11 @@ var _playing := {}
 var _audio_origins := {}
 var _camera_overview: Variant = null
 var _audio_panners: Dictionary[Variant, AudioEffectPanner] = {}
+# 音声フィルタ効果「モノラル化」用。定位のバスに一緒に置き、左右の差を消す（pan_pullout が 0 で左右が同じになる）。
+var _audio_monos: Dictionary[Variant, AudioEffectStereoEnhance] = {}
+# Settings sliders affect only game presentation, not authoring previews.
+var apply_player_audio_settings := false
+const PLAYER_AUDIO_SETTINGS := {"music": "bgm_volume", "sfx": "se_volume", "voice": "voice_volume"}
 var _preview_hidden := {}
 var _preview_muted := {}
 var _preview_solo := ""
@@ -100,6 +108,13 @@ var _premultiplied: CanvasItemMaterial
 var _foreground: Control
 var _compositions := {}
 var _composition_count := 0
+const FrameBufferPreviewStage := preload("cutscene_preview_stage.gd")
+var _frame_buffer_surface: SubViewport
+var _frame_buffer_original: TextureRect
+var _frame_buffer_copy: TextureRect
+var _frame_buffer_id := ""
+var _frame_buffer_shift := Vector2.ZERO
+var _frame_buffer_draw_pose := {}
 var _inside_composition := false
 var _draw_depth := {}
 var _ordered_painters := {}
@@ -197,6 +212,7 @@ func _exit_tree() -> void:
 
 
 func present(document: Dictionary) -> void:
+	_drop_frame_buffer()
 	shot = Cuts.upgrade_layer_order(document)
 	_frame_timings.clear()
 	_textures.clear()
@@ -219,6 +235,7 @@ func present(document: Dictionary) -> void:
 	_gpu_fonts.clear()
 	_particle_map_views.clear()
 	_pose = {}
+	_frame_buffer_draw_pose = {}
 	seek(0.0)
 
 
@@ -302,7 +319,7 @@ func seek(time: float, playing := false, clock := {}) -> void:
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
 func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool,
-		preview := false, allow_trails := true, clock := {}, audio_clock := -1.0) -> Dictionary:
+		preview := false, allow_trails := true, clock := {}, audio_clock := -1.0, sound_branch := true) -> Dictionary:
 	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
 	if pose.has("has_battle_particles") and not _particle_map_projector.is_valid():
 		pose.particles = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("space") != "battle")
@@ -311,7 +328,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			pose.additive_particle_count = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("blend") == "add").size()
 			if pose.additive_particle_count == 0:
 				pose.erase("additive_particle_count")
-	if playing or clock.get("play_loops", false):
+	if sound_branch and (playing or clock.get("play_loops", false)):
 		for sound: Dictionary in pose.audio:
 			if not playing and not sound.get("message_voice", false):
 				continue
@@ -370,7 +387,8 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		var play_child := (playing or play_during_wait) and (not preview or _preview_solo.is_empty())
 		if not play_child and not show_child:
 			continue
-		var child_path := path + [fragment.get("playback_id", fragment.id)]
+		# フィルタオブジェクトの子画面は同じ場面の上の段なので、音の鍵は親のまま（鳴り直さない）。
+		var child_path := path if fragment.get("filter_object", false) else path + [fragment.get("playback_id", fragment.id)]
 		# 独立ループでは子の位置に待った時間が含まれる。
 		var child_clock := {} if independent else clock
 		if not child_clock.is_empty():
@@ -379,8 +397,11 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			if fragment.has("scene_branch"):
 				child_clock.scene = fragment.scene_branch
 				child_clock.scene_path = clock.get("scene_path", []) + [fragment.scene_segment]
+		# 作者下見の消音はトップの配置だけを選び、画像・子の時計はそのまま。
+		var child_sound: bool = sound_branch and (not preview or fragment.get("filter_object", false)
+			or not _preview_muted.has(fragment.id))
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
-			false, allow_trails, child_clock, child_audio_clock)
+			false, allow_trails, child_clock, child_audio_clock, child_sound)
 		if show_child:
 			children.append(_composition_frame(fragment, child))
 			count += child.count + 1 + int(not fragment.get("outline", {}).is_empty())
@@ -392,7 +413,8 @@ func _collect_dialogue_frames(frame: Dictionary, result: Array[Dictionary]) -> v
 	var pose: Dictionary = frame.pose
 	var children := {}
 	for child: Dictionary in frame.children:
-		if child.id is String:
+		# シーンチェンジの前の場面は見せない子画面なので、台詞の履歴に数えない。
+		if child.id is String and not child.get("hidden", false):
 			children[child.id] = child.frame
 	for layer: Dictionary in pose.order:
 		if layer.kind == "text":
@@ -438,7 +460,7 @@ func _dialogue_has_ink(frame: Dictionary) -> bool:
 func _composition_frame(fragment: Dictionary, child: Dictionary) -> Dictionary:
 	return {"id":fragment.get("trail_key", fragment.id), "shot":fragment.shot, "frame":child,
 		"mask":fragment.mask, "opacity":fragment.opacity, "placement":fragment.placement, "blend":fragment.blend,
-		"outline":fragment.get("outline", {})}
+		"outline":fragment.get("outline", {}), "filters":fragment.get("filters", []), "hidden":fragment.get("hidden", false)}
 
 
 func _visible_portrait_surface(frame: Dictionary) -> bool:
@@ -461,6 +483,11 @@ func _composition_resolution(count: int) -> Vector2i:
 
 
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
+	# フェード・点滅など、物の透明度だけを変える付加効果（AviUtl2 と同じ式）。
+	ObjectAlphaEffects.apply(frame)
+	frame = _prepare_frame_buffer(frame)
+	var capture: Dictionary = frame.get("frame_buffer", {})
+	var capture_changed := _sync_frame_buffer(capture, resolution, force)
 	var has_glow := _has_glow(frame.pose.glow_regions)
 	var births_changed := false
 	if has_glow:
@@ -470,7 +497,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 	var sprites_changed := _sync_particle_sprites([] if has_glow else frame.pose.particles)
 	var dirty := force or births_changed or sprites_changed or _visual_changed(frame.pose, frame.time)
 	_resolve_upper_clips(frame.pose, frame.get("clip_runs", {}))
-	var depth := _layer_depths(frame.pose)
+	var depth := _layer_depths(frame.pose, not capture.is_empty())
 	var order_changed := depth != _draw_depth
 	_draw_depth = depth
 	seconds = frame.time
@@ -528,19 +555,170 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		for item: Dictionary in _glows:
 			if item.display.visible:
 				item.filter.render_target_update_mode = SubViewport.UPDATE_ONCE
+	# 編集で選べるのは元の物だけ。前段の画素は引き続き子画面からだけ描く。
+	var guide: Dictionary = frame.get("frame_buffer_guide", {})
+	_frame_buffer_draw_pose = frame.pose if not guide.is_empty() else {}
+	if not guide.is_empty():
+		_pose = guide
 	# 描いた子画面が変われば、参照している親のビューポートも描き直す。
-	return dirty or gpu_changed or child_changed or portrait_changed or source_changed or layout_changed or order_changed
+	return dirty or gpu_changed or child_changed or portrait_changed or source_changed or layout_changed \
+		or order_changed or capture_changed
 
 
 # 順番が旧来と同じ区間は、描画命令をまとめていた経路を使える。
-func _layer_depths(pose: Dictionary) -> Dictionary:
+# 描画済みの画面を読み戻さず、取り込みより前の絵だけを同じ時刻の透明な子画面へ渡す。
+func _prepare_frame_buffer(frame: Dictionary) -> Dictionary:
+	var pose: Dictionary = frame.pose
+	var captures: Array = pose.get("frame_buffers", [])
+	if captures.is_empty():
+		return frame
+	var order: Array = pose.order
+	var filtered: Array = order.filter(func(item: Dictionary) -> bool: return item.kind != Cuts.FRAME_BUFFER_DRAW)
+	var output := frame.duplicate()
+	var output_pose := pose.duplicate()
+	output_pose.order = filtered
+	output_pose.erase("frame_buffers")
+	output.pose = output_pose
+	if not _frame_buffer_preview() or not pose.get("order_is_free", false) or captures.size() != 1 \
+			or not frame.children.is_empty() or not frame.clip_runs.is_empty() or not pose.get("clip_masks", []).is_empty() \
+			or pose.get("camera_sorted", false):
+		return output
+	var option: Dictionary = captures[0]
+	var value: Dictionary = option.pose
+	var flags: Dictionary = Cuts.heading_flags(option.track)
+	if not option.source.keep_alpha or flags.upper or flags.light \
+			or option.track.get("blend", "normal") != "normal" or option.track.has("mask") \
+			or not option.track.get("attached_effects", []).is_empty() \
+			or float(value.scale) != 1.0 or float(value.rotation) != 0.0 \
+			or Cuts.standard_extra(Cuts.FRAME_CLIP, value) != Transform2D.IDENTITY:
+		return output
+	for item: Dictionary in filtered:
+		if item.kind not in ["background", "portrait", Cuts.FRAME_CLIP]:
+			return output
+		var list: Array = pose[Cuts.ARRAY_KEYS[item.kind]]
+		var entry: Dictionary = list[item.slot]
+		var properties: Dictionary = entry.track
+		var heading: Dictionary = Cuts.heading_flags(properties)
+		if properties.get("blend", "normal") != "normal" or properties.has("mask") or properties.has("video") \
+				or properties.has("trail") or not properties.get("attached_effects", []).is_empty() \
+				or heading.upper or heading.light or (not entry.get("portrait_frame", {}).is_empty()):
+			return output
+	var before := pose.duplicate()
+	var guide := output_pose.duplicate() if not option.source.clear_buffer else {}
+	var earlier := true
+	for recipient: Dictionary in [before, output_pose]:
+		recipient.backgrounds = []
+		recipient.portraits = []
+		recipient.order = []
+		recipient.erase("frame_buffers")
+	for item: Dictionary in order:
+		if item.kind == Cuts.FRAME_BUFFER_DRAW:
+			earlier = false
+			continue
+		var recipient: Dictionary = before if earlier else output_pose
+		var key: String = Cuts.ARRAY_KEYS[item.kind]
+		var sequence: Array = recipient[key]
+		recipient.order.append({"kind":item.kind, "id":item.id, "slot":sequence.size()})
+		sequence.append(pose[key][item.slot])
+	if before.order.is_empty():
+		return _frame_without_buffer(frame, filtered)
+	if not guide.is_empty():
+		output.frame_buffer_guide = guide
+	var empty_children: Array[Dictionary] = []
+	output.frame_buffer = {"id":option.id, "shift":Vector2(value.x, value.y) - FRAME * 0.5,
+		"opacity":clampf(float(value.opacity), 0.0, 1.0), "clear":option.source.clear_buffer,
+		"frame":{"pose":before, "children":empty_children, "time":frame.time, "count":0, "clip_runs":{}}}
+	output.count = frame.count + 1
+	return output
+
+
+# 編集・再生の既存の枠に載る下見だけを使い、共有Canvasのゲームや集計を変えない。
+func _frame_buffer_preview() -> bool:
+	if not editor_backdrop or _inside_composition:
+		return false
+	var clip := get_parent()
+	var stage := clip.get_parent() as FrameBufferPreviewStage if clip != null else null
+	return stage != null and stage._canvas == self and stage._clip == clip
+
+# 非対応や空の取り込みでは、他の帯を従来の順序でそのまま表示する。
+func _frame_without_buffer(frame: Dictionary, order: Array) -> Dictionary:
+	var output := frame.duplicate()
+	var pose: Dictionary = frame.pose.duplicate()
+	pose.order = order
+	pose.erase("frame_buffers")
+	output.pose = pose
+	return output
+
+
+func _sync_frame_buffer(capture: Dictionary, resolution: Vector2i, force: bool) -> bool:
+	if capture.is_empty():
+		return _drop_frame_buffer()
+	var rebuilt: bool = _frame_buffer_surface == null or _frame_buffer_id != capture.id
+	if rebuilt:
+		_drop_frame_buffer()
+		_frame_buffer_surface = _new_composition(resolution)
+		_frame_buffer_original = _new_output(_frame_buffer_surface, self)
+		_frame_buffer_copy = _new_output(_frame_buffer_surface, self)
+		_frame_buffer_id = capture.id
+	var changed: bool = rebuilt
+	var resized := _frame_buffer_surface.size != resolution
+	if resized:
+		_resize_surface(_frame_buffer_surface, resolution)
+	var child: Control = _frame_buffer_surface.get_child(0)
+	if child._apply_frame(capture.frame, resolution, force or rebuilt or resized):
+		_frame_buffer_surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+		changed = true
+	var shift: Vector2 = capture.shift
+	var tint := Color(capture.opacity, capture.opacity, capture.opacity, capture.opacity)
+	if _frame_buffer_shift != shift:
+		_frame_buffer_shift = shift
+		changed = true
+	if _frame_buffer_original.visible == capture.clear:
+		_frame_buffer_original.visible = not capture.clear
+		changed = true
+	if _frame_buffer_copy.self_modulate != tint:
+		_frame_buffer_copy.self_modulate = tint
+		changed = true
+	_layout_frame_buffer()
+	return changed
+
+
+func _layout_frame_buffer() -> void:
+	if _frame_buffer_surface == null:
+		return
+	var view := _stage_view()
+	var extent := FRAME * view.x.x
+	var moved := view.origin + _frame_buffer_shift * view.x.x
+	if _frame_buffer_original.position != view.origin:
+		_frame_buffer_original.position = view.origin
+	if _frame_buffer_copy.position != moved:
+		_frame_buffer_copy.position = moved
+	for output: TextureRect in [_frame_buffer_original, _frame_buffer_copy]:
+		if output.size != extent:
+			output.size = extent
+
+
+func _drop_frame_buffer() -> bool:
+	if _frame_buffer_surface == null:
+		return false
+	_remove_output(_frame_buffer_original)
+	_remove_output(_frame_buffer_copy)
+	_remove_output(_frame_buffer_surface)
+	_frame_buffer_original = null
+	_frame_buffer_copy = null
+	_frame_buffer_surface = null
+	_frame_buffer_id = ""
+	return true
+
+
+func _layer_depths(pose: Dictionary, force_order := false) -> Dictionary:
 	if not pose.get("order_is_free", false):
 		return {}
 	var order: Array = pose.get("order", [])
 	# クリッピングする組は1つの描画単位にまとめるため、帯ごとに重なり順を持たせる。
 	# 背景・テキスト・窓に合成モードがあるときも、帯ごとの描き手に分けて材質を付ける。
 	# カメラ制御で奥行きの順に並べ直したときも、帯ごとの重なり順を使う。
-	if not pose.gpu_particles.is_empty() or not _upper_runs.is_empty() or _uses_painter_blend(pose) \
+	if force_order or not pose.gpu_particles.is_empty() or not _upper_runs.is_empty() or _uses_painter_blend(pose) \
 			or pose.get("camera_sorted", false):
 		var depths := {}
 		for index in order.size():
@@ -938,15 +1116,16 @@ func _sync_particle_births(frames: Array) -> bool:
 
 # 音だけが進む時や静止した絵では、GPUに子画面を描き直させない。
 func _visual_changed(pose: Dictionary, at: float) -> bool:
-	if _pose.is_empty() or pose.camera != _pose.camera:
+	var drawn := _pose if _frame_buffer_draw_pose.is_empty() else _frame_buffer_draw_pose
+	if drawn.is_empty() or pose.camera != drawn.camera:
 		return true
-	if pose.get(Cuts.CAMERA_SHAKE) != _pose.get(Cuts.CAMERA_SHAKE):
+	if pose.get(Cuts.CAMERA_SHAKE) != drawn.get(Cuts.CAMERA_SHAKE):
 		return true
 	if at != seconds and not pose.particles.is_empty():
 		return true
 	for key: String in ["backgrounds", "portraits", "particles", "gpu_particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "texts", "message_windows", "choices"]:
 		var next: Array = pose[key]
-		var previous: Array = _pose[key]
+		var previous: Array = drawn[key]
 		if next.size() != previous.size():
 			return true
 		for i in next.size():
@@ -972,7 +1151,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
 				return true
 	var next_children: Array = pose.get("compositions", [])
-	var previous_children: Array = _pose.get("compositions", [])
+	var previous_children: Array = drawn.get("compositions", [])
 	if next_children.size() != previous_children.size():
 		return true
 	for i in next_children.size():
@@ -1022,7 +1201,9 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			at += 1
 			var surface: SubViewport = entry.surface
 			var stroke := Cuts.figure_outline(frame.pose)
-			var combined_opacity: bool = frame.blend != "normal" or not stroke.is_empty()
+			# フィルタ効果は不透明度を掛ける前の絵にかける（影の濃さが帯の不透明度で二重に薄まらない）。
+			var filtered := surface != null and ObjectFilterChain.active(frame)
+			var combined_opacity: bool = frame.blend != "normal" or not stroke.is_empty() or filtered
 			if surface != null:
 				var filter := texture_filter if stroke.is_empty() else CanvasItem.TEXTURE_FILTER_NEAREST
 				if entry.painter.texture_filter != filter:
@@ -1030,7 +1211,8 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 					surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 				var opacity := clampf(float(frame.pose.opacity), 0.0, 1.0) if combined_opacity else 1.0
 				opacity *= float(frame.get("trail_fade", 1.0))
-				var appearance_changed := _apply_output(layer, mask, opacity, frame.blend, not stroke.is_empty())
+				# フィルタ効果があるときは、縁取りを効果の前段で付けるので表示では付けない。
+				var appearance_changed := _apply_output(layer, mask, opacity, frame.blend, not stroke.is_empty() and not filtered)
 				layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if not stroke.is_empty() else CanvasItem.TEXTURE_FILTER_LINEAR
 				if _sync_portrait_surface(entry, frame, resolution, appearance_changed):
 					entry.painter.queue_redraw()
@@ -1042,7 +1224,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				local_time = frame.pose.get("clip_offset", frame.offset)
 			var drawing := frame
 			# 合成する立ち絵は部品を描き終えてから、全体の不透明度を一回だけ掛ける。
-			if frame.blend != "normal" or (surface != null and (frame.has("trail_fade") or not stroke.is_empty())):
+			if frame.blend != "normal" or (surface != null and (frame.has("trail_fade") or not stroke.is_empty() or filtered)):
 				drawing = frame.duplicate()
 				drawing.erase("trail_fade")
 				if combined_opacity:
@@ -1068,10 +1250,12 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				dirty = true
 			if surface != null:
 				_sync_outline(layer, surface, resolution, stroke)
+				dirty = _sync_object_filters(entry, frame, resolution) or dirty
 	for id: Variant in _portrait_outputs.keys():
 		if not active.has(id):
 			_drop_portrait_output(id)
 			dirty = true
+	dirty = _sync_light_shadows(resolution) or dirty
 	for id: String in _clip_groups.keys():
 		if not active_groups.has(id):
 			var group: Dictionary = _clip_groups[id]
@@ -1175,7 +1359,8 @@ func _draw_clip_surface(id: String, base: bool, painter: Control) -> void:
 # マスクも合成も、骨で動く部品を先に一枚へ描いてから掛ける。
 func _needs_portrait_surface(frame: Dictionary) -> bool:
 	return (not frame.get("mask", {}).is_empty() or frame.blend != "normal"
-		or (frame.has("trail_key") and frame.source.ends_with(".json")) or not Cuts.figure_outline(frame.pose).is_empty())
+		or (frame.has("trail_key") and frame.source.ends_with(".json")) or not Cuts.figure_outline(frame.pose).is_empty()
+		or ObjectFilterChain.active(frame))
 
 
 # 枠や骨を使わない一枚絵は、回転後の外接矩形と線形補間の余白だけを描く。
@@ -1183,7 +1368,9 @@ func _portrait_surface_rect(frame: Dictionary, resolution: Vector2i) -> Rect2i:
 	var full := Rect2i(Vector2i.ZERO, resolution)
 	var mask: Dictionary = frame.get("mask", {})
 	var stroke := Cuts.figure_outline(frame.pose)
+	# フィルタ効果は影やぼかしで絵の外へ広がるため、切り出さずに舞台全体の面を使う。
 	if frame.blend != "normal" or (mask.is_empty() and stroke.is_empty()) or frame.has("frame_clip") \
+			or ObjectFilterChain.active(frame) \
 			or frame.has("trail_key") or frame.get("portrait_frame", {}).get("mode", "none") != "none" \
 			or String(frame.source).get_extension().nocasecmp_to("png") != 0 \
 			or not _portrait_pixels_align(resolution) or (not mask.is_empty() and not _portrait_mask_edge_is_stable(mask, resolution)):
@@ -1284,6 +1471,8 @@ func _new_portrait_output(id: Variant, isolated: bool, resolution: Vector2i) -> 
 func _drop_portrait_output(id: Variant) -> void:
 	var entry: Dictionary = _portrait_outputs[id]
 	_portrait_outputs.erase(id)
+	if entry.has("filters"):
+		entry.filters.release()
 	_remove_output(entry.layer)
 	if entry.surface != null:
 		_remove_output(entry.surface)
@@ -1360,20 +1549,113 @@ func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: 
 
 
 # 横方向に透過を広げ、表示時に縦方向へ広げる。元の絵は一枚へ合成済み。
+# 物に付けたフィルタ効果（AviUtl2）を、描画面（縁取りがあればその外側）に順にかけて表示に出す。
+func _sync_object_filters(entry: Dictionary, frame: Dictionary, resolution: Vector2i) -> bool:
+	var layer := entry.layer as TextureRect
+	var surface: SubViewport = entry.surface
+	var items := ObjectFilterChain.effects(frame)
+	var chain = entry.get("filters")
+	if items.is_empty():
+		if chain == null:
+			return false
+		chain.release()
+		entry.erase("filters")
+		layer.texture = surface.get_texture()
+		return true
+	if chain == null:
+		chain = ObjectFilterChain.new()
+		entry.filters = chain
+	var horizontal := layer.get_meta(&"outline_horizontal") as SubViewport if layer.has_meta(&"outline_horizontal") else null
+	var top: SubViewport = horizontal if horizontal != null else surface
+	var home: Node = layer if horizontal != null else self
+	# 物の画素（物の中心が原点）から描画面の画素へ（拡大・回転・反転・カメラ）。
+	var basis := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_for(frame)) \
+		* Transform2D(0.0, _object_rect(frame).get_center())
+	var outline := {}
+	if horizontal != null:
+		var stroke := Cuts.figure_outline(frame.pose)
+		var radius: Vector2 = float(stroke.get("width", 0.0)) * Vector2(resolution) / FRAME
+		outline = {"surface": surface.get_texture(), "alpha": horizontal.get_texture(), "radius": radius.y,
+			"color": stroke.get("color", Color.TRANSPARENT)}
+	var rebuilt: bool = chain.sync(layer, top, home, items, basis, outline, _texture, _object_rect(frame).size * 0.5,
+		float(frame.get("offset", 0.0)), ObjectAlphaEffects.object_length(frame.track), _object_rect(frame).get_center())
+	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE or top.render_target_update_mode == SubViewport.UPDATE_ONCE:
+		chain.arm()
+	if layer.texture != chain.output:
+		layer.texture = chain.output
+		rebuilt = true
+	return rebuilt
+
+
+# カメラ制御の光源の影：光を当てる段のある物ごとに、同じカメラ制御の他の光を当てる物を「影を落とす物」として渡す。
+func _sync_light_shadows(resolution: Vector2i) -> bool:
+	var lit := []
+	for id: Variant in _portrait_outputs:
+		var entry: Dictionary = _portrait_outputs[id]
+		if entry.get("filters") == null or entry.get("surface") == null or not entry.has("frame"):
+			continue
+		var item := CameraLights.item_of(ObjectFilterChain.effects(entry.frame))
+		if not item.is_empty():
+			lit.append({"entry": entry, "item": item})
+	var changed := false
+	var to_uv := Transform2D(Vector2(1.0 / maxf(resolution.x, 1.0), 0.0), Vector2(0.0, 1.0 / maxf(resolution.y, 1.0)), Vector2.ZERO)
+	for receiver: Dictionary in lit:
+		var list := []
+		var redraw := false
+		if CameraLights.casts_shadow(receiver.item):
+			for caster: Dictionary in lit:
+				if caster == receiver or caster.item.get("group") != receiver.item.get("group") \
+						or caster.entry.frame.has("trail_key") or list.size() >= CameraLights.MAX_OCCLUDERS:
+					continue
+				var frame: Dictionary = caster.entry.frame
+				var placed: Transform2D = caster.item.get("placed", Transform2D.IDENTITY)
+				if absf(placed.determinant()) < 1e-9:
+					continue
+				var to_surface := to_uv * _portrait_surface_view(resolution) \
+					* _portrait_pose_transform(frame.pose, _camera_for(frame)) * placed.affine_inverse()
+				var shade := CameraLights.occluder(caster.item, to_surface)
+				var surface: SubViewport = caster.entry.surface
+				shade.texture = surface.get_texture()
+				redraw = redraw or surface.render_target_update_mode == SubViewport.UPDATE_ONCE
+				list.append(shade)
+		changed = receiver.entry.filters.set_shadows(CameraLights.occluder_values(list), redraw) or changed
+	return changed
+
+
+# 物の絵の範囲（描くときの原点から）。AviUtl2 のフィルタ効果の中心X・Yはこの中心から測り、
+# 「サイズ固定」と「境界ぼかし」はこの大きさを使う。骨組みの立ち絵は分からないので原点（足元）の大きさ0。
+func _object_rect(frame: Dictionary) -> Rect2:
+	if frame.has("frame_clip") or frame.has("figure"):
+		var art := _frame_clip_art(frame)
+		if not art.is_empty():
+			return Rect2(-art.foot, (art.region as Rect2).size)
+		return Rect2()
+	if String(frame.get("source", "")).ends_with(".json"):
+		return Rect2()
+	var image := _texture(String(frame.get("source", "")))
+	if image == null:
+		return Rect2()
+	var size := image.get_size()
+	return Rect2(Vector2(-size.x * 0.5, -size.y), size)
+
+
 func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2i, stroke: Dictionary) -> void:
-	var horizontal := output.get_node_or_null("OutlineHorizontal") as SubViewport
+	# フィルタ効果があると縁取りの子画面はその中へ入れ子にされるため、名前でなく覚えた物で引く。
+	var horizontal := output.get_meta(&"outline_horizontal") as SubViewport if output.has_meta(&"outline_horizontal") else null
 	if stroke.is_empty():
 		if horizontal != null:
 			source.reparent(self)
 			_remove_output(horizontal)
 			output.remove_meta(&"outline")
 			output.remove_meta(&"outline_parameters")
+			output.remove_meta(&"outline_horizontal")
 		return
 	output.set_meta(&"outline", stroke)
 	if horizontal == null:
 		horizontal = _new_surface(source.size)
 		horizontal.name = "OutlineHorizontal"
 		output.add_child(horizontal)
+		output.set_meta(&"outline_horizontal", horizontal)
 		var plate := TextureRect.new()
 		plate.texture = source.get_texture()
 		plate.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1397,6 +1679,10 @@ func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2
 	if source.render_target_update_mode == SubViewport.UPDATE_ONCE:
 		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var output_material := output.material as ShaderMaterial
+	if output_material == null:
+		# フィルタ効果の前段で縁取りを付けるので、表示の材質は縁取りを持たない。
+		output.remove_meta(&"outline_parameters")
+		return
 	var parameters := [stroke.color, radius.y, output.self_modulate.a, output_material.get_instance_id()]
 	if output.get_meta(&"outline_parameters", []) != parameters:
 		output.set_meta(&"outline_parameters", parameters)
@@ -1499,13 +1785,53 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			dirty = true
 		_sync_outline(output, surface, resolution, stroke)
+		output.visible = not item.get("hidden", false)
+		dirty = _sync_composition_filters(output, surface, _with_scene_before(item.get("filters", [])), resolution) or dirty
 	for id in retiring:
 		_drop_composition(id)
 	return dirty
 
 
+# シーンチェンジの項目に、前の場面の子画面の絵を渡す（前の場面は同じ並びの先に作ってある）。
+func _with_scene_before(items: Array) -> Array:
+	var result := []
+	for item: Dictionary in items:
+		if item.has("before_id"):
+			var surface: SubViewport = _compositions.get(item.before_id)
+			item = item.duplicate()
+			item.before = surface.get_texture() if surface != null else null
+		result.append(item)
+	return result
+
+
+# フィルタオブジェクトの効果を、上の段をまとめた子画面の絵全体に掛ける（物に付けた効果と同じ仕組み）。
+# 子画面の絵は舞台と同じ大きさで、中心が舞台の中央。効果の時刻はフィルタオブジェクトの帯のもの。
+func _sync_composition_filters(output: TextureRect, surface: SubViewport, items: Array, resolution: Vector2i) -> bool:
+	var chain = output.get_meta(&"filter_chain") if output.has_meta(&"filter_chain") else null
+	output.set_meta(&"filter_items", items)
+	if items.is_empty():
+		if chain == null:
+			return false
+		chain.release()
+		output.remove_meta(&"filter_chain")
+		output.texture = surface.get_texture()
+		return true
+	if chain == null:
+		chain = ObjectFilterChain.new()
+		output.set_meta(&"filter_chain", chain)
+	var basis := Transform2D(0.0, Vector2(resolution) / FRAME, 0.0, Vector2(resolution) * 0.5)
+	var rebuilt: bool = chain.sync(output, surface, self, items, basis, {}, _texture, FRAME * 0.5)
+	if surface.render_target_update_mode == SubViewport.UPDATE_ONCE:
+		chain.arm()
+	if output.texture != chain.output:
+		output.texture = chain.output
+		rebuilt = true
+	return rebuilt
+
+
 # 引き継ぐ相手のない描画先は、子孫ごと描画ツリーから外す。
 func _drop_composition(id: Variant) -> void:
+	_sync_composition_filters(_composition_outputs[id], _compositions[id], [], Vector2i.ZERO)
 	_remove_output(_composition_outputs[id])
 	_remove_output(_compositions[id])
 	_composition_outputs.erase(id)
@@ -1546,6 +1872,8 @@ func _resize_surface(surface: SubViewport, resolution: Vector2i) -> void:
 
 
 func _resize_composition_tree(resolution: Vector2i) -> void:
+	if _frame_buffer_surface != null:
+		_resize_surface(_frame_buffer_surface, resolution)
 	if _glow_scene != null:
 		_resize_surface(_glow_scene, resolution)
 		_glow_scene.get_child(0)._resize_composition_tree(resolution)
@@ -1571,6 +1899,7 @@ func _resize_composition_tree(resolution: Vector2i) -> void:
 		_resize_surface(surface, resolution)
 		surface.get_child(0)._resize_composition_tree(resolution)
 		_sync_outline(output, surface, resolution, output.get_meta(&"outline", {}))
+		_sync_composition_filters(output, surface, _with_scene_before(output.get_meta(&"filter_items", [])), resolution)
 
 
 func _on_resize() -> void:
@@ -1582,6 +1911,7 @@ func _on_resize() -> void:
 # 場面を描く順に、画面を読む範囲とテキストも今の時刻にそろえる。
 func _refresh_frame() -> void:
 	queue_redraw()
+	_layout_frame_buffer()
 	if not _pose.is_empty():
 		for frame: Dictionary in _pose.gpu_particles:
 			var entry: Dictionary = _gpu_bands.get(frame.id, {})
@@ -1890,6 +2220,7 @@ func set_camera_overview(view: Variant) -> void:
 			entry.painter.queue_redraw()
 			entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			_sync_outline(entry.layer, entry.surface, entry.resolution, Cuts.figure_outline(entry.frame.pose))
+			_sync_object_filters(entry, entry.frame, entry.resolution)
 	for group: Dictionary in _clip_groups.values():
 		for surface: SubViewport in [group.base_surface, group.clip_surface]:
 			surface.get_child(0).queue_redraw()
@@ -1970,14 +2301,15 @@ func _draw() -> void:
 			draw_rect(Rect2(stage.origin, FRAME * stage.x.x), Color.BLACK)
 		else:
 			draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
-	if _pose.is_empty() or _glow_scene != null or not _draw_depth.is_empty():
+	var drawn := _pose if _frame_buffer_draw_pose.is_empty() else _frame_buffer_draw_pose
+	if drawn.is_empty() or _glow_scene != null or not _draw_depth.is_empty():
 		return
 	var view := _stage_view()
-	for frame: Dictionary in _pose.backgrounds:
+	for frame: Dictionary in drawn.backgrounds:
 		_draw_background(frame, view, _camera_for(frame), self)
 	# マスクが無い場面は、従来通り一つの描画命令列にまとめる。
 	if not _uses_portrait_outputs:
-		for frame: Dictionary in _pose.portraits:
+		for frame: Dictionary in drawn.portraits:
 			if frame.get("mask", {}).is_empty():
 				_draw_portrait(frame, view, _camera_for(frame), self)
 
@@ -3179,12 +3511,13 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 	var mix: Dictionary = shot.get("audio_mix", {})
 	var duck := float(mix.get("duck_music", 100.0)) / 100.0
 	var attenuate_music := duck < 1.0 and float(mix.get("voice", 100.0)) > 0.0 and _voice_audible(frames)
+	var bridge := get_node_or_null("/root/Bridge") if apply_player_audio_settings else null
 	var active := {}
 	for frame: Dictionary in frames:
 		var stream := _audio_frame_stream(frame)
 		if stream == null:
 			continue
-		var offset: float = frame.offset
+		var offset := _audio_frame_offset(frame, stream.get_length())
 		if frame.get("message_voice", false) and offset >= stream.get_length():
 			continue
 		var rate := float(frame.get("video_rate",1.0))
@@ -3206,7 +3539,11 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 		var gain := float(frame.pose.volume) * (float(mix.get(group, 100.0)) / 100.0)
 		if group == "music" and attenuate_music:
 			gain *= duck
-		player.volume_linear = maxf(0.0001, gain) * monitor_gain
+		var player_gain := 1.0
+		if bridge != null and PLAYER_AUDIO_SETTINGS.has(group):
+			player_gain = clampf(float(bridge.setting(PLAYER_AUDIO_SETTINGS[group], 100)), 0.0, 100.0) / 100.0
+		# This is already our direct playback gain, not a Native/category-bus gain.
+		player.volume_linear = maxf(0.0001, gain) * monitor_gain * player_gain
 		if rewind or source_jumped or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
 			player.play(offset)
 	for id in _playing.keys():
@@ -3218,15 +3555,20 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 # 定位を使う帯だけを一時バスに送り、既存の音量・出力先を使う。
 func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
 	var amount := float(frame.pose.pan) / Cuts.AUDIO_PAN_LIMIT
+	var mono: Variant = frame.pose.get("mono")
+	var pullout := 0.0 if mono != null else 1.0
 	var effect: AudioEffectPanner = _audio_panners.get(frame.id)
 	if effect != null:
-		if not is_equal_approx(effect.pan, amount):
+		var merge: AudioEffectStereoEnhance = _audio_monos.get(frame.id)
+		if not is_equal_approx(effect.pan, amount) or (merge != null and not is_equal_approx(merge.pan_pullout, pullout)):
 			# パナーは同じ値を別のスレッドのミックスで直接読む。
 			AudioServer.lock()
 			effect.pan = amount
+			if merge != null:
+				merge.pan_pullout = pullout
 			AudioServer.unlock()
 		return
-	if amount == 0.0 and frame.track.get("keys", {}).get("pan", []).is_empty():
+	if amount == 0.0 and mono == null and frame.track.get("keys", {}).get("pan", []).is_empty():
 		return
 	var bus := "CutscenePan_%d" % player.get_instance_id()
 	while AudioServer.get_bus_index(bus) >= 0:
@@ -3244,6 +3586,13 @@ func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
 		return
 	# 改名・効果の登録・削除は Godot がロックを取る。
 	AudioServer.set_bus_name(index, bus)
+	# モノラル化（左右をまとめる）を先に、定位を後に掛ける。モノラル化の無い音は左右をそのまま通す。
+	var merge := AudioEffectStereoEnhance.new()
+	merge.pan_pullout = pullout
+	merge.time_pullout_ms = 0.0
+	merge.surround = 0.0
+	AudioServer.add_bus_effect(index, merge)
+	_audio_monos[frame.id] = merge
 	effect = AudioEffectPanner.new()
 	effect.pan = amount
 	AudioServer.add_bus_effect(index, effect)
@@ -3256,6 +3605,7 @@ func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
 func _stop_audio(id: Variant) -> void:
 	var player: AudioStreamPlayer = _playing[id]
 	player.stop()
+	_audio_monos.erase(id)
 	if _audio_panners.erase(id):
 		var index := AudioServer.get_bus_index(player.bus)
 		if index > 0:
@@ -3285,7 +3635,37 @@ func _audio_frame_stream(frame: Dictionary) -> AudioStream:
 	if stream == null:
 		return null
 	var length := stream.get_length()
-	return null if length > 0.0 and float(frame.offset) >= length else stream
+	var offset := _audio_frame_offset(frame, length)
+	return null if (offset < 0.0 and _audio_loop_active(frame)) or (length > 0.0 and offset >= length) else stream
+
+
+# 背景用の音声帯だけを対象とし、台詞、映像の音、バッファには適用しない。
+static func audio_loop_supported(track: Dictionary) -> bool:
+	return track.get("kind") == "audio" and track.get("audio_group") != "voice" and not track.has("clear_audio_buffer")
+
+
+# 分割前の素材時計を周期の基準にし、素材の開始指定から最後までを折り返す。
+static func audio_loop_start(track: Dictionary) -> float:
+	var source_clock: Array = track.get("source_clock", [])
+	return float(source_clock[1]) if source_clock.size() == 2 else float(track.get("source_in", 0.0))
+
+
+func _audio_loop_active(frame: Dictionary) -> bool:
+	var track: Dictionary = frame.get("track", {})
+	var setting: Variant = track.get("audio_loop", false)
+	return setting is bool and setting and not frame.get("message_voice", false) and audio_loop_supported(track)
+
+
+# 素材位置を動かすだけで、帯と待ちの時計は変えない。
+func _audio_frame_offset(frame: Dictionary, length: float) -> float:
+	var offset: float = frame.offset
+	if not _audio_loop_active(frame):
+		return offset
+	var track: Dictionary = frame.track
+	var start := audio_loop_start(track)
+	if not is_finite(length) or length <= start or offset < start or offset >= Cuts._media_time(track, float(track.end)):
+		return -1.0
+	return start + fposmod(offset - start, length - start)
 
 
 # 下見の消音・単独試聴を通過した親子すべての音から、鳴っている台詞を調べる。

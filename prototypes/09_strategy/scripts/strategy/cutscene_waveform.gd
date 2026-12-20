@@ -80,19 +80,53 @@ static func _load_compressed(path: String, format: String) -> AudioStream:
 	return AudioStreamMP3.load_from_buffer(bytes)
 
 
+# タイムラインで圧縮素材のワーカーを直列化する。波形純計算や再生側の動作は変更しない。
+func needs_compressed_loader() -> bool:
+	return not done and _format != "wav" and _playback == null and _loader == null
+
+
+func is_mp3_wave() -> bool:
+	return _format == "mp3"
+
+
+func waits_for_mp3_prefix() -> bool:
+	return is_mp3_wave() and needs_compressed_loader()
+
+
+func has_compressed_loader() -> bool:
+	return _loader != null
+
+
+func compressed_load_running() -> bool:
+	return _loader != null and _loader.is_alive()
+
+
 # 圧縮データの読込と索引作成は編集画面を止めない。
 func _advance_compressed() -> void:
 	if _playback == null:
 		if _loader == null:
 			_loader = Thread.new()
-			if _loader.start(_load_compressed.bind(_path, _format)) != OK:
+			var load_work := _read_mp3_prefix.bind(_path, AudioServer.get_mix_rate()) if _format == "mp3" \
+				else _load_compressed.bind(_path, _format)
+			if _loader.start(load_work) != OK:
 				_loader = null
 				_finish("波形解析不可（%s）" % _format.to_upper())
 			return
 		if _loader.is_alive():
 			return
-		var stream: AudioStream = _loader.wait_to_finish()
+		var loaded: Variant = _loader.wait_to_finish()
 		_loader = null
+		if loaded is Dictionary and loaded.rate == AudioServer.get_mix_rate():
+			seconds = loaded.seconds
+			_frames = loaded.frames
+			peaks = loaded.peaks
+			_playback = loaded.playback
+			_progress(int(loaded.offset))
+			return
+		if loaded is Dictionary:
+			loaded.playback.stop()
+			loaded = loaded.stream
+		var stream: AudioStream = loaded
 		if stream == null or stream.get_length() <= 0.0:
 			_finish("波形解析不可（%s）" % _format.to_upper())
 			return
@@ -116,11 +150,48 @@ func _advance_compressed() -> void:
 	if read == 0:
 		_finish("波形解析不可（%s）" % _format.to_upper())
 		return
+	peaks = _merge_compressed_peaks(peaks, samples, _offset, _frames)
+	_progress(read)
+
+
+# MP3の先頭だけを既存の読込ワーカーで計算し、同じデコーダーの残りを主処理へ渡す。
+# 波形の列割りは従来と同じ。再生用の素材やミキサーには接続しない。
+static func _read_mp3_prefix(path: String, rate: float) -> Variant:
+	var stream := _load_compressed(path, "mp3")
+	if stream == null or stream.get_length() <= 0.0 or not is_finite(rate) or rate < 8000.0 or rate > 96000.0:
+		return stream
+	var length := stream.get_length()
+	var frames := maxi(1, roundi(length * rate))
+	var bins := PackedFloat32Array()
+	bins.resize(mini(PEAK_LIMIT, frames))
+	var playback := stream.instantiate_playback()
+	if playback == null:
+		return stream
+	playback.start()
+	# ブロック境界を変えない。短い素材の末尾処理は既存処理に残す。
+	var work_frames := mini(frames - BLOCK_FRAMES, ceili(rate * 1.2 / BLOCK_FRAMES) * BLOCK_FRAMES)
+	var offset := 0
+	while offset < work_frames:
+		var samples := playback.mix_audio(1.0, BLOCK_FRAMES)
+		if samples.size() != BLOCK_FRAMES or not playback.is_playing():
+			playback.stop()
+			return stream
+		bins = _merge_compressed_peaks(bins, samples, offset, frames)
+		offset += BLOCK_FRAMES
+	if offset <= 0:
+		playback.stop()
+		return stream
+	return {"stream": stream, "seconds": length, "frames": frames, "peaks": bins,
+		"playback": playback, "offset": offset, "rate": rate}
+
+
+static func _merge_compressed_peaks(bins: PackedFloat32Array, samples: PackedVector2Array,
+		offset: int, frames: int) -> PackedFloat32Array:
 	for i in samples.size():
 		var sample := samples[i]
-		var bin := floori((_offset + i) * float(peaks.size()) / _frames)
-		peaks[bin] = maxf(peaks[bin], minf(1.0, maxf(absf(sample.x), absf(sample.y))))
-	_progress(read)
+		var bin := floori((offset + i) * float(bins.size()) / frames)
+		bins[bin] = maxf(bins[bin], minf(1.0, maxf(absf(sample.x), absf(sample.y))))
+	return bins
 
 
 # 素材を外しても実行中の読込スレッドを破棄しない。

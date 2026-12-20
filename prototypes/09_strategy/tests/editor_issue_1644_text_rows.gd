@@ -1,6 +1,78 @@
 extends "res://tests/editor_issue_1642_inspector_time.gd"
 
 
+# 表示速度だけの案内を、実際の設定欄とそのキー編集状態から確かめる。
+func _check_text_reveal_speed_tip() -> void:
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot({"duration":6.0, "layer_order":"free", "tracks":[
+		{"id":"plain", "kind":"text", "layer":1, "start":1.0, "end":4.0,
+			"properties":{"text":"ABCD", "reveal_speed":0.0}},
+		{"id":"keyed", "kind":"text", "layer":2, "start":1.0, "end":4.0,
+			"properties":{"text":"ABCD", "reveal_speed":8.0},
+			"keys":{"reveal_speed":[[1.0, 12.0, "step"]]}},
+		{"id":"compare", "kind":"portrait", "layer":3, "start":1.0, "end":4.0,
+			"properties":{}}]})
+	board._settings_open = true
+	board._object_auto_key = false
+	board.select_track(0)
+	board.seek(1.5)
+	await process_frame
+	await process_frame
+	var original: Dictionary = board.shot.duplicate(true)
+	var history: Dictionary = board.get_edit_history()
+	var help := "1秒間に表示する文字数です。\n未指定（---）なら文字送りはありません。"
+	var ordinary := "ドラッグで調整、数値をクリックして入力。今の値を編集します。"
+	var suspended := "帯の中に移動して、キーを選ぶか自動キーを有効にしてください。"
+	var speed: Control = board._property_rows.reveal_speed.input
+	var clock: Button = board._property_rows.reveal_speed.key
+	var neighbor: Control = board._property_rows.text_size.input
+	_check(speed.is_visible_in_tree() and speed.bar.size.x > 0.0 and speed.editable
+		and speed.value == 0.0 and speed._display_number() == "---",
+		"表示速度の未指定は従来の数値欄")
+	_check(speed.bar.get_tooltip(speed.bar.size / 2.0) == help + "\n" + ordinary,
+		"表示速度の未指定でも専用案内と既存操作を表示")
+	_check(neighbor.bar.get_tooltip(neighbor.bar.size / 2.0) == ordinary,
+		"表示速度の隣のサイズには既存案内だけ")
+	board.seek(0.5)
+	_check(speed.editable and clock.disabled, "キーなしの表示速度は帯の外でも従来の編集可否")
+	_check(speed.bar.get_tooltip(speed.bar.size / 2.0) == help + "\n" + ordinary,
+		"帯の外でも編集可能な表示速度は専用案内")
+	board.select_track(1)
+	board.seek(2.0)
+	await process_frame
+	speed = board._property_rows.reveal_speed.input
+	clock = board._property_rows.reveal_speed.key
+	_check(speed.editable and speed.value == 12.0 and not clock.disabled,
+		"キーの時刻にある表示速度は従来の値と編集状態")
+	_check(speed.bar.get_tooltip(speed.bar.size / 2.0) == help + "\n" + ordinary,
+		"正の表示速度のキーでも専用案内")
+	board.seek(1.5)
+	_check(not speed.editable and not clock.disabled
+		and speed.bar.get_tooltip(speed.bar.size / 2.0) == suspended,
+		"キーの間で編集不可なら従来の理由を優先")
+	board._object_auto_key = true
+	board.seek(1.6)
+	_check(speed.editable and speed.bar.get_tooltip(speed.bar.size / 2.0) == help + "\n" + ordinary,
+		"自動キーで編集可能になれば表示速度の案内に戻る")
+	board.seek(0.5)
+	_check(not speed.editable and clock.disabled
+		and speed.bar.get_tooltip(speed.bar.size / 2.0) == suspended,
+		"自動キーが有効でも帯の外では従来の理由")
+	board.seek(2.0)
+	board._inspector._toggle("object")
+	await process_frame
+	_check(not speed.bar.is_visible_in_tree(), "テキスト設定を閉じると表示速度のホバー対象は不在")
+	board._inspector._toggle("object")
+	board.select_track(2)
+	await process_frame
+	_check(not board._property_rows.has("reveal_speed"), "テキスト以外に表示速度の案内を追加しない")
+	_check(board.shot == original and board.get_edit_history() == history and not board.is_edit_dirty(),
+		"表示速度の確認や開閉は作品と履歴を変えない")
+	board.free()
+
+
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.gui_embed_subwindows = true
@@ -57,6 +129,7 @@ func _run() -> void:
 		await _settle()
 		_check(not rows.outline_size.input.is_visible_in_tree() and rows.outline_color.input.is_visible_in_tree(), "開閉でも混在しない")
 		_check(board.shot == original, "切替前後で値を保つ")
+		await _check_text_reveal_speed_tip()
 		var body := board.find_child("TextBody", true, false) as TextEdit
 		body.text = "テスト\nABC"
 		body.text_changed.emit()

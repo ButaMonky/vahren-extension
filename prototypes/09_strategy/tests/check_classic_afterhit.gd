@@ -20,6 +20,9 @@ func _initialize() -> void:
 	if _check(ClassDB.class_has_method("BattleNative", "get_classic_shot_looks"), "戦闘ライブラリが原作式の技に対応している"):
 		data = Loader.load_all()
 		_battle()
+		_scan(true)
+		_scan(false)
+		_initial_contact()
 	print("check_classic_afterhit: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -51,13 +54,13 @@ static func dash() -> Dictionary:
 			"ghost": {"func": "sword", "speed": 2, "time": 30, "damage": -2, "w": 20, "h": 20, "rush": 3}}}
 
 
-func _make_sim() -> Sim:
+func _make_sim(custom := {}) -> Sim:
 	var units: Dictionary = data.units.duplicate(true)
 	units["cd_runner"] = data.units.archer.merged({"name": "原作式の当て撃ち", "hp": 1000, "atk": 60, "speed": 0.0}, true)
 	units["cd_foe"] = data.units.soldier.merged({"name": "固い的", "hp": 100000, "atk": 0, "def": 0, "speed": 0.0}, true)
 	var map := Map.new()
 	map.setup(Map.blank_dict(28, 24), data.terrains, data.rules, data.objects)
-	var skill := dash()
+	var skill := dash() if custom.is_empty() else custom
 	var squads := [
 		{"team": 0, "leader": "cd_runner", "x": 6, "y": 8, "facing": [1, 0], "hold": true, "troops": [],
 			"leader_skill": skill, "leader_classic": Classic.resolve(skill, "cd_shot", {"cd_shot": skill})},
@@ -72,6 +75,65 @@ func _make_sim() -> Sim:
 	sim.set_auto(0, false)
 	sim.set_auto(1, false)
 	return sim
+
+
+# 回転中の検出器は横を向くときにだけ4マス先の敵に触れる。外れ部品と同時には出ない。
+func _scan(reaches: bool) -> void:
+	var scan := {"func": "missile", "w": 10, "h": 320 if reaches else 40, "speed": 0, "range": 256,
+			"check": 256, "time": 6, "rotate": 90, "hard": 1, "d360": true, "onehit": true,
+			"str": {"type": "fix", "pct": 1}, "afterhit": ["tracked"], "next_last": true, "next4": ["empty"]}
+	var skill := {"name": "回転検出", "kind": "classic", "entry": "scan", "parts": {
+			"scan": scan,
+			"tracked": {"func": "missile", "w": 27, "h": 27, "damage": -3, "speed": 75, "range": 1600, "homing": true},
+			"empty": {"func": "missile", "w": 25, "h": 25, "damage": -3, "time": 10}}}
+	var sim := _make_sim(skill)
+	var hit := false
+	var miss := false
+	var on_target := 0
+	var foe: int = sim.squad_leader[sim.stage_squad_ids[1]]
+	for tick in 120:
+		sim.step()
+		var shots: PackedFloat32Array = sim.native.get_classic_shots()
+		for k in range(0, shots.size(), 8):
+			if shots[k + 5] == 25:
+				miss = true
+			if shots[k + 5] == 27:
+				hit = true
+				var pos := Vector2(shots[k + 1], shots[k + 2])
+				if pos.distance_to(sim.pos[foe]) < 0.01:
+					on_target += 1
+	_check(hit == reaches and miss != reaches, "検出失敗時だけ next4、成功時だけ afterhit（%s）" % reaches)
+	if reaches:
+		_check(on_target >= 2, "追尾弾は残り距離より速くても対象を往復しない")
+
+
+# 発生位置でだけ重なり、最初の移動で離れる誘導弾。威力は後続にだけ付ける。
+func _initial_contact() -> void:
+	var skill := {"name": "初期接触", "kind": "classic", "entry": "carrier", "parts": {
+			"carrier": {"func": "missile", "vt_chain": true, "w": 256, "h": 24, "speed": 48,
+				"start_degree": 180, "homing": 1.0, "range": 160, "check": 256,
+				"next_last": true, "next3": ["burst", "mark"]},
+			"burst": {"func": "missile", "w": 32, "h": 32, "time": 4, "str": {"type": "fix", "pct": 50}},
+			# 爆発本体は接触直後に消えるため、同時に出る印の番号で発生回数を数える。
+			"mark": {"func": "missile", "w": 33, "h": 33, "damage": -3, "time": 6}}}
+	var sim := _make_sim(skill)
+	var foe: int = sim.squad_leader[sim.stage_squad_ids[1]]
+	var before: float = sim.native.get_hp()[foe]
+	var seen := {}
+	var first := -1
+	for tick in 120:
+		sim.step()
+		var shots: PackedFloat32Array = sim.native.get_classic_shots()
+		var ids: PackedInt32Array = sim.native.get_classic_shot_ids()
+		for j in ids.size():
+			if shots[j * 8 + 5] == 33:
+				seen[ids[j]] = true
+				if first < 0:
+					first = tick
+		if first >= 0 and tick - first > 10:
+			break
+	_check(sim.native.get_hp()[foe] < before, "誘導弾が発生位置で触れた敵へ移動前に連鎖する")
+	_check(seen.size() == 1, "time 省略でも接触と射程終了の二重発火がない")
 
 
 func _ghosts(sim: Sim) -> int:

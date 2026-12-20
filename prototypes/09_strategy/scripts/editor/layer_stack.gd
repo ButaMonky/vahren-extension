@@ -11,6 +11,7 @@ var preview_rect := Rect2i()
 var layers: Array[Dictionary] = []
 var selected := 0
 var sample_merged := true
+var _record_layers := {}
 var groups:=preload("layer_groups.gd").new()
 var editor
 var native
@@ -37,6 +38,51 @@ func reset(ed) -> void:
 	layers = [sheet("背景",Vector2i(ed.map.width,ed.map.height),true)]
 	selected = 0
 	sync_background()
+	changed.emit()
+
+func begin_terrain_record() -> void:
+	var working: Array[Dictionary] = []
+	var editing_index := -1
+	for i in layers.size():
+		var original := layers[i]
+		if is_same(groups.editing, original):
+			editing_index = i
+		var copy := original.duplicate()
+		for key in original:
+			var value = original[key]
+			if value is PackedFloat32Array or value is PackedInt32Array or value is PackedByteArray:
+				copy[key] = value.duplicate()
+			elif key == "terrain":
+				copy[key] = value.duplicate() # Strings need no per-cell deep copy.
+			elif value is Array or value is Dictionary:
+				copy[key] = value.duplicate(true)
+		working.append(copy)
+	_record_layers = {"layers": layers, "selected": selected, "sample_merged": sample_merged,
+		"editing": groups.editing, "showing": groups.showing,
+		"touched": touched, "rect": pending_rect, "terrain": pending_terrain}
+	touched = {}
+	pending_rect = Rect2i()
+	pending_terrain = false
+	layers = working
+	groups.editing = working[editing_index] if editing_index >= 0 else {}
+	groups.showing = groups.showing and editing_index >= 0
+	changed.emit()
+
+
+func end_terrain_record(ed, rect: Rect2i) -> void:
+	if _record_layers.is_empty():
+		return
+	layers = _record_layers.layers
+	selected = _record_layers.selected
+	sample_merged = _record_layers.sample_merged
+	groups.editing = _record_layers.editing
+	groups.showing = _record_layers.showing
+	touched = _record_layers.touched
+	pending_rect = _record_layers.rect
+	pending_terrain = _record_layers.terrain
+	_record_layers = {}
+	if layers.size() > 1 and rect.has_area():
+		compose(ed, rect)
 	changed.emit()
 
 func sync_background() -> void:

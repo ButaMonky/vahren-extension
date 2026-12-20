@@ -5,6 +5,7 @@ signal files_received(paths: PackedStringArray)
 var drop_window: Window
 var preview_context: Callable
 signal panel_key(event: InputEvent, viewport: Viewport)
+signal player_closed(source: Control)
 
 const VIEW_ORDER := ["timeline", "inspector", "preview", "player", "color", "curve", "text", "layer", "scenes", "objects", "markers", "histogram", "log", "system"]
 # 既存メニューの操作番号は表示順の変更から独立させる。
@@ -633,21 +634,60 @@ func _toggle_view(index: int) -> void:
 		_meter.visible = not _meter.visible
 		return
 	if index >= 0 and index < VIEW_IDS.size():
-		_set_open.call_deferred(VIEW_IDS[index], _closed.has(VIEW_IDS[index]))
+		_set_open.call_deferred(VIEW_IDS[index], _closed.has(VIEW_IDS[index]), true)
 
 
 # 閉じた別窓は表示を戻したときも同じ場所を使う。
-func _set_open(id: String, opened: bool) -> void:
+func _set_open(id: String, opened: bool, preserve_integrated_focus := false) -> void:
 	if opened:
 		_closed.erase(id)
 	else:
+		var closes_player := id == "player" and not _closed.has(id)
 		_closed[id] = true
+		if closes_player:
+			# 既に隠れた分離窓には可視性の通知が来ないため、状態遷移を起動元へ通知する。
+			var player: Control = _panels.get(id)
+			if player != null:
+				player_closed.emit(player)
 	if _windows.has(id):
 		_sync_windows()
-	else:
-		if not opened:
-			_leave(id)
-		_arrange()
+		return
+	# 統合枠の付け直しで、対象外のパネルまで一時的にツリーから外れる。
+	var view := get_viewport()
+	var window := get_window()
+	var owner: WeakRef
+	var owner_panel_id := ""
+	if preserve_integrated_focus and _can_restore_open_focus(window):
+		var focused := view.gui_get_focus_owner()
+		if focused != null:
+			for other_id: String in _panels:
+				var panel: Control = _panels[other_id]
+				if other_id != id and not _closed.has(other_id) and not _windows.has(other_id) \
+						and panel.is_visible_in_tree() and focused.get_viewport() == view \
+						and (panel == focused or panel.is_ancestor_of(focused)):
+					owner = weakref(focused)
+					owner_panel_id = other_id
+					break
+	if not opened:
+		_leave(id)
+	_arrange()
+	if owner == null or get_viewport() != view or not _can_restore_open_focus(window) \
+			or view.gui_get_focus_owner() != null or _closed.has(owner_panel_id) or _windows.has(owner_panel_id):
+		return
+	var control: Control = owner.get_ref()
+	var panel: Control = _panels.get(owner_panel_id)
+	if control != null and panel != null and control.is_visible_in_tree() \
+			and control.get_viewport() == view and control.focus_mode != Control.FOCUS_NONE \
+			and (panel == control or panel.is_ancestor_of(control)):
+		control.grab_focus()
+
+
+# 別の窓や排他的なPopupが入力先なら、統合枠のフォーカスには触れない。
+func _can_restore_open_focus(window: Window) -> bool:
+	if window == null or not window.visible or not window.is_inside_tree():
+		return false
+	var exclusive := window.get_last_exclusive_window()
+	return (exclusive == null or exclusive == window) and (DisplayServer.get_name() == "headless" or window.has_focus())
 
 
 # Windowsでは非表示にした窓を作り直すとき、最大化中の寸法が通常寸法に変わる。

@@ -54,9 +54,18 @@ func _run() -> void:
 		var outside := board.find_child("StoryBandMenu", true, false) as PopupMenu
 		await _press_point(outside, "分割")
 		_check(board.shot.tracks.size() == 4 and board._current().get("split_group") == "c", "選択外への右クリックで既存選択を巻き込まない")
-		_check(board.undo_edit() and board._ctrl_bands and board._band_selection.size() == 2, "取消でCtrl選択を保持")
+		_check(board.undo_edit() and not board._ctrl_bands and board._command_band_ids() == {"c":true}, "分割の取消で直前の対象cだけに戻る")
 		await _settle()
-		await _press_point(await _band(board, 2.0), "分割")
+		board._select_preview_objects(PackedStringArray(["a", "b"]), "")
+		for down in [true, false]:
+			var event := InputEventMouseButton.new()
+			event.position = Vector2(line.pixel(2.0), line.HEADER + 15)
+			event.button_index = MOUSE_BUTTON_RIGHT
+			event.ctrl_pressed = true
+			event.pressed = down
+			line._gui_input(event)
+		await _settle()
+		await _press_point(board.find_child("StoryBandMenu", true, false) as PopupMenu, "分割")
 		_check(board.selected == -1 and board.shot.tracks.size() == 5, "Ctrl選択だけなら焦点を作らない")
 		for locked in [false, true]:
 			board.edit_shot({"duration": 8.0, "layer_order": "free", "tracks": [

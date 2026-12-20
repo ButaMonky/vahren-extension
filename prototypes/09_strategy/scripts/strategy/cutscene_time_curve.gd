@@ -5,7 +5,7 @@
 # 保存の形（帯の中）：
 #   track.time_curves = {"x": {"points": [[時間, 値, 時間の速さ, 値の速さ], ...], "link": false}, ...}
 #   - 時間・値は 0〜1。時間は物の長さに対する割合、値は「進み具合」。
-#   - 最初の点は必ず [0, 0, …]、最後の点は必ず [1, 1, …]。間の点（制御点）は好きなだけ足せる。
+#   - 最初の点は必ず [0, 0, …]、最後の点は必ず [1, 1, …]。制御点は両端を含め最大256点。
 #   - 速さは、その点から出る取っ手の向きと長さ（取っ手の位置＝点＋速さ）。入る側は反対向きの同じ長さ。
 #   - link が true のとき「中間点と制御点をリンク」：間の点は帯の中間点と1対1で、
 #     点の時間は中間点の時刻から決まる（保存した時間は使わない）。点の値と速さは番号順に保存する。
@@ -13,6 +13,8 @@ extends RefCounted
 
 # 曲線を変えていない項目の形。取っ手を 1/4 と 3/4 に置いた直線（等速）。
 const DEFAULT_POINTS := [[0.0, 0.0, 0.25, 0.25], [1.0, 1.0, 0.25, 0.25]]
+# 検査と非リンクの編集で共通の、始点・終点を含む点数の上限。
+const MAX_POINTS := 256
 # 隣の点と近すぎる点を作らないための最小の間隔（時間の割合）。
 const MIN_GAP := 0.001
 # 曲線の時刻から進み具合を求める二分法の回数。旧来の Keys.ease_t と同じ回数にして結果を揃える。
@@ -114,7 +116,7 @@ static func normalize(raw: Variant) -> Array:
 
 
 static func problem_points(raw: Variant) -> String:
-	if not raw is Array or raw.size() < 2 or raw.size() > 256:
+	if not raw is Array or raw.size() < 2 or raw.size() > MAX_POINTS:
 		return "時間制御の点の数が正しくありません。"
 	var previous := -1.0
 	for i in raw.size():

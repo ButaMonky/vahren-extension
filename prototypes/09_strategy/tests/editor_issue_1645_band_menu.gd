@@ -16,9 +16,13 @@ func _press(menu: PopupMenu, label: String) -> void:
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.gui_embed_subwindows = true
+	var fit := root.get_node("ScreenFit")
+	if root.size_changed.is_connected(fit.fit):
+		root.size_changed.disconnect(fit.fit)
 	var path := OS.get_environment("VAHREN_BAND_CAPTURE")
 	for extent in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
 		root.size = extent
+		root.content_scale_size = extent
 		await _settle()
 		var board := Board.new()
 		root.add_child(board)
@@ -31,7 +35,7 @@ func _run() -> void:
 		board.seek(1.0)
 		var menu := await _open(board, 1)
 		_check(board.selected == 0 and _disabled(menu, "貼り付け") and _disabled(menu, "グループ化"), "開いただけでは選択を変えない")
-		_check(_sub(menu, "整列").item_count == 6 and _sub(menu, "オブジェクトにフィルタ効果を追加").item_count == 15, "階層")
+		_check(_sub(menu, "整列").item_count == 8 and _sub(menu, "オブジェクトにフィルタ効果を追加").item_count == 15, "階層")
 		menu.position = Vector2i(170, 54)
 		menu.set_focused_item(_index(menu, "オブジェクトにフィルタ効果を追加"))
 		var key := InputEventKey.new()
@@ -69,13 +73,14 @@ func _run() -> void:
 		menu.popup()
 		await _settle()
 		print("下端 ", corner, " ", bounds, " ", menu.position, " ", menu.size)
-		_check(menu.position.y > 0 and bounds.encloses(Rect2i(menu.position, menu.size)), "右下で開いても末尾まで収まる")
-		menu.set_focused_item(menu.item_count - 1)
+		_check(menu.position.y >= 0 and bounds.encloses(Rect2i(menu.position, menu.size)), "右下で開いても末尾まで収まる")
+		_check(_index(menu, "ウィンドウ配置") < 0 and menu.get_item_text(menu.item_count - 1) == "エイリアスを作成", "帯の末尾に配置を混ぜない")
+		menu.set_focused_item(_index(menu, "オブジェクトにフィルタ効果を追加"))
 		root.push_input(key, true)
 		await create_timer(0.35).timeout
 		await _settle()
-		var placement := _sub(menu, "ウィンドウ配置")
-		_check(placement.visible and bounds.encloses(Rect2i(placement.position, placement.size)), "末尾の配置を開ける")
+		var effects := _sub(menu, "オブジェクトにフィルタ効果を追加")
+		_check(effects.visible and bounds.encloses(Rect2i(effects.position, effects.size)), "右下でもフィルタ分類を開ける")
 		menu.hide()
 		await _settle()
 		await _press(await _open(board, 0), "オブジェクト名を変更")

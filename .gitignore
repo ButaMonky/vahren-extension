@@ -36,3 +36,6 @@ __pycache__/
 
 # 配布用 ZIP の作業場所（tools/release/build_release.sh）
 /build/
+
+# 作者の PC 側に置く原作の画像など（石化の絵）。公開リポジトリには入れない
+prototypes/*/data/local/

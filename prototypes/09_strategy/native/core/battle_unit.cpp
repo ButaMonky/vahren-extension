@@ -216,15 +216,67 @@ void Battle::update_defeated_skill(Unit &source, const SkillCastGate &casts) {
 			: can_aim_at(source, point, order->profile) || (summon && (point - source.pos).length_sq() == 0);
 	if (!in_reach || !casts.permits(source, target, tick, order->profile)) return;
 	const Vec2 delta = point - source.pos;
-	if (delta.length_sq() > 0) source.facing = delta.normalized();
+	if (delta.length_sq() > 0) source.set_facing(delta.normalized());
 	start_attack(source, target, point, 0, order->profile);
 }
 
-void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
+// 混乱の同士討ちをしない兵（原作式の技の兵・回復や補助の兵）。
+static bool confusion_exempt(const UnitType &t) {
+	return t.classic_skill >= 0 || !t.classic_alternates.empty() || t.ally_heal_amount > 0 || t.ally_buff.enabled;
+}
+
+// いちばん近い生きている味方（自分と建物を除く）。同じ距離なら番号の小さい方。無ければ -1。
+int Battle::nearest_ally(const Unit &u, float radius) const {
+	int best = -1;
+	float best_d = radius * radius;
+	for (const Unit &o : units) {
+		if (!o.alive || o.fixed || o.team != u.team || o.id == u.id) continue;
+		const float d = (o.pos - u.pos).length_sq();
+		if (d < best_d) {
+			best_d = d;
+			best = o.id;
+		}
+	}
+	return best;
+}
+
+// 混乱した兵が味方を狙っているとき：届けば（技が使える刻みに）直接殴る。届かなければ味方へ歩く。
+void Battle::confused_move_and_strike(Unit &u, Unit &ally, const UnitType &t) {
+	const Vec2 d = ally.pos - u.pos;
+	if (d.length_sq() > 0.0f) u.set_facing(d.normalized());
+	if (!can_attack(u, ally, 0.0f)) {
+		move_to(u, ally.pos, 1.0f);
+		return;
+	}
+	if (skill_ready(u)) {
+		attack(u, ally);
+		spend_skill(u, t.cooldown * u.m_cooldown);
+		vt_spend_mp(u, t);
+	}
+}
+
+void Battle::update_unit(Unit &u, const SkillCastGate &casts, std::vector<int> *locked_support) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
 	// 新方式：麻痺・石化の間は行動しない。ゲージも足さず、動かず、技も選ばない（§5、段階④）。
-	if (vt_stunned(u)) return;
+	if (vt_stunned(u)) {
+		// 移植設定では毎秒回復がなく、行動回の状態回復だけが解除経路。
+		// 技ゲージ・自然 HP/MP・銃の待ち・移動/発動はロック中に進めない。
+		if (rules.vt.enabled && rules.vt.status_recover == 0.0f &&
+				rules.vt.status_recover_action > 0.0f && !u.fixed &&
+				(vt_has_status(u, VT_ST_PARALYSIS) || vt_has_status(u, VT_ST_STONE)) &&
+				!effect_ailment(u, AIL_STUN)) {
+			// この刻み後半の支援段階にも、行動を止めたことを渡す。解除した刻みも同じ。
+			if (locked_support) locked_support->push_back(u.id);
+			const float add = unit_stat(u, t, STAT_SPEED) * classic_frames_per_tick() / std::max(0.01f, u.m_cooldown);
+			u.vt_action_gauge = std::min(rules.vt.action_border, u.vt_action_gauge + add);
+			if (vt_border_reached(u.vt_action_gauge)) {
+				u.vt_action_gauge = rng.range(rules.vt.action_reset_min, rules.vt.action_reset_max);
+				vt_recover_status_on_action(u);
+			}
+		}
+		return;
+	}
 	combat().charge_action(*this, u, t);   // 能力の計算の型ごとの準備（原作式は行動のゲージを貯める）
 	// 原作式の技で吹き飛ばされている間は、ゲージだけ貯めて行動しない（#1892、原作 0x57ABB2：数えるのは止めず、行動を後回し）。
 	if (u.classic_knock.active()) return;
@@ -244,7 +296,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 			if (percent > 0 && !u.fixed && sq.order == ORDER_MOVE) {
 				const Vec2 aim = u.facing;
 				move_in_formation(u, sq, percent / 100.0f);
-				u.facing = aim;
+				u.set_facing(aim);
 			}
 			return;
 		}
@@ -269,7 +321,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 				can_attack(u, *target, step, false, order->profile) : can_aim_at(u, point, order->profile);
 		if (skill_ready(u, order->profile) && in_reach && casts.permits(u, target, tick, order->profile)) {
 			const Vec2 delta = point - u.pos;
-			if (delta.length_sq() > 0) u.facing = delta.normalized();
+			if (delta.length_sq() > 0) u.set_facing(delta.normalized());
 			start_attack(u, target, point, step, order->profile);
 		}
 		return;
@@ -286,6 +338,16 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		u.target = -1;
 		u.next_search = tick;      // 相手が倒れたら、すぐ次を探す（新方式は次の行動の回で）
 	}
+	// 混乱（状態異常の部品）：新方式の混乱の状態、または confuse の効果がかかっている間、一定の確率で敵ではなく
+	//   近くの味方を狙い、届けば殴ってしまう（弾は飛ばさず直接当てる簡易な同士討ち）。原作式の技の兵は弾ごとの入れかえ
+	//   （battle_classic.cpp の victims）で扱うので、ここでは対象にしない。回復・補助の兵も対象にしない。
+	const bool confused = !confusion_exempt(t) && !u.fixed && vt_confused(u);
+	// 混乱が解けたら、味方への狙いを外して探し直す。
+	if (tgt >= 0 && units[tgt].team == u.team && !confused) {
+		tgt = -1;
+		u.target = -1;
+		u.next_search = tick;
+	}
 	// 恐怖（#1894、原作 0x57AD8C の前で +0xD4 を見る）：敵を探さず、今の目標も外す。原作式の技の兵だけ。
 	const bool afraid = (t.classic_skill >= 0 || !t.classic_alternates.empty()) && vt_has_status(u, VT_ST_FEAR);
 	if (afraid) {
@@ -297,9 +359,26 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		u.next_search = tick + rules.retarget_interval_ticks;
 		// 狙いは CPU の思考の型に聞く（Ex は近くの敵、原作の動きは戦場全体でいちばん近い敵）。
 		tgt = tactics(sq).choose_target(*this, u, sq, t, lunge);
+		// 混乱している兵は、狙い直すたびに confusion_miss % の確率で近くの味方に取り替える。
+		if (confused && vt_roll(100) < rules.vt.confusion_miss) {
+			const int ally = nearest_ally(u, rules.engage_radius + 2.0f)   /* 探す距離は仮：敵を探す距離＋2 */;
+			if (ally >= 0) {
+				tgt = ally;
+				u.target = ally;
+			}
+		}
+	}
+	if (confused && tgt >= 0 && units[tgt].team == u.team) {
+		confused_move_and_strike(u, units[tgt], t);
+		return;
 	}
 	// 突撃（#1929、原作 0x545A57）：溜めがあれば、ほかの技より先に突撃を試す。撃てたらこの刻みはそれで終わり。
+	// 接敵したての先制（#2425、原作 0x57AD56〜0x57AEAD）：隣の敵を覚え直し、歩いてきて新しく出会ったかを決める（突撃より前）。
+	//   麻痺・吹き飛ばし・技の最中は上で戻るので覚え直さない（原作も吹き飛ばし・技の途中は 0x57AD56 より前で戻る）。
+	const bool first = classic_first_check(u, sq, t, afraid);
 	if (t.classic_charge >= 0 && tgt >= 0 && u.classic_charge > 0 && try_classic_charge(u, units[tgt])) return;
+	// 行動の回でない（ゲージが溜まっていない）刻みに先制の印が立てば、待たずに近接の技を出す（原作 0x57AED3 → 0x57BBA0）。
+	if (first && !action_round && classic_first_fire(u, t, casts)) return;
 	// 新方式：移動の命令で歩いている間は行動しない（原作どおり。技を始めず、敵へ寄りもしない）。
 	if (vt_walking(u)) {
 		move_in_formation(u, sq, 1.0f);
@@ -325,10 +404,10 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 			const float cooldown_before = u.cooldown, gauge_before = u.vt_skill_gauge;
 			Vec2 d = o.pos - u.pos;
 			if (d.length_sq() > 0.0f) {
-				u.facing = d.normalized();
+				u.set_facing(d.normalized());
 			}
 			if (!t.classic_alternates.empty()) {
-				// 1人に複数の技（#1797）：使える最初の技を使う。どれも使えなければ今は撃たない。
+				// 1人に複数の技（#1797）：自動での召喚優先を含む選択は battle_attack_ai.cpp。
 				const int chosen = pick_classic_profile(u, o, lunge);
 				const UnitType &chosen_type = types[chosen < 0 ? u.type : chosen];
 				if (chosen == -2) {
@@ -386,7 +465,7 @@ void Battle::move_in_formation(Unit &u, Squad &sq, float mult) {
 			sq.order = ORDER_NONE;
 			if (sq.has_arrive_facing) {
 				sq.facing = sq.arrive_facing;
-				u.facing = sq.arrive_facing;
+				u.set_facing(sq.arrive_facing);
 				sq.has_arrive_facing = false;
 			}
 		}

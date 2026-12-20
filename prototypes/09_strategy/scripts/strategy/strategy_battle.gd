@@ -11,6 +11,7 @@ const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const BattleObjectives := preload("res://scripts/battle_objectives.gd")
+const BattleAiScript := preload("res://scripts/battle_ai_script.gd")
 const SquadAuthoring := preload("squad_authoring.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Growth := preload("res://scripts/growth.gd")
@@ -91,6 +92,7 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	}
 	if core.growth_enabled():
 		stage["_growth_on"] = true
+	_add_ai_scripts(core, a, to, att_team, player_side, stage)
 	if not core.player_person_id.is_empty() and not player_side.is_empty():
 		stage["_player_person"] = core.player_person_id
 	if not core.chapter_values.is_empty():
@@ -130,6 +132,30 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 			gear[id] = Equipment.resolve(core.persons[id].get("equipment", {}), equipment)
 		PersonQuery.add_copy_fields(stage["_person_snapshot"], core, gear)
 	return stage
+
+
+# 戦闘の AI の Lua（#2438 段階2）。攻め手・守り手それぞれ「拠点の戦闘の設定（ai_script_attack / ai_script_defend）→
+#   その軍の勢力の ai_script」の順で決め、stage の ai_scripts に陣営の番号で入れる。どちらも空なら入れない（組み込みの作戦だけ）。
+#   プレイヤーが操作する側には入れない（台本は CPU の軍だけを動かす。プレイヤーの部隊を勝手に動かさないため）。
+static func _add_ai_scripts(core, a: Dictionary, to: Dictionary, att_team: int, player_side: String, stage: Dictionary) -> void:
+	var scripts := {}
+	for side in ["attack", "defend"]:
+		if side == player_side:
+			continue
+		var path := String(to.get("ai_script_" + side, "")).strip_edges()
+		if path.is_empty():
+			var faction_id := String(a.get("attacker" if side == "attack" else "defender", ""))
+			var faction: Dictionary = core.faction(faction_id) if not faction_id.is_empty() else {}
+			path = String(faction.get("ai_script", "")).strip_edges()
+		if not path.is_empty():
+			scripts[str(att_team if side == "attack" else 1 - att_team)] = {"path": path}
+	if scripts.is_empty():
+		return
+	stage[BattleAiScript.FIELD] = scripts
+	# 相対パスの元：作品フォルダー（作品を開いたときの場所）。無ければ本体の data。
+	var work_file := String(core.portable_work.get("path", ""))
+	if not work_file.is_empty():
+		stage[BattleAiScript.ROOT_FIELD] = work_file.get_base_dir()
 
 
 # 出撃する人材・両方の勢力・作品全体の forever の数え（無い持ち主は書かない）。sides_factions は陣営 → 勢力ID。
@@ -235,20 +261,26 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 			var change: Dictionary = sim.returning_skill_change(owners[slot])
 			if not change.is_empty():
 				res.get_or_add("skill_changes", {})[owners[slot]] = change
-		if sim.squad_alive[s] == 0:
-			var withdrawal: PackedInt32Array = sim.squad_withdrawal(s)
-			if not withdrawal.is_empty():
-				res.survivors[owners[slot]] = {"leader": withdrawal[0] != 0, "troops": withdrawal[1], "withdrawn": true}
-				_collect_growth(sim, res, owners[slot], s, true, withdrawal[1])
-				continue
+		# 離脱した兵とまだ戦場にいる兵の両方を帰還させる。全員が離脱する前に決着する場合もある。
+		var withdrawal := PackedInt32Array()
+		if sim.squad_alive[s] == 0 or sim.has_method("squad_withdrawal"):
+			withdrawal = sim.squad_withdrawal(s)
+		if sim.squad_alive[s] == 0 and not withdrawal.is_empty():
+			res.survivors[owners[slot]] = {"leader": withdrawal[0] != 0, "troops": withdrawal[1], "withdrawn": true}
+			_collect_growth(sim, res, owners[slot], s, true, withdrawal[1])
+			continue
 		# 元の隊長は部隊の先頭に登録され、戦闘中に後任が立っても変わらない。
 		var leader: int = sim.squad_members[s][0]
 		var left := 0
 		for u in sim.squad_members[s]:
 			if u != leader and sim.alive[u] == 1:
 				left += 1
-		res["survivors"][owners[slot]] = {"leader": sim.alive[leader] == 1, "troops": left}
-		_collect_growth(sim, res, owners[slot], s, false, left)
+		var leader_safe: bool = sim.alive[leader] == 1
+		if not withdrawal.is_empty():
+			left += withdrawal[1]
+			leader_safe = leader_safe or withdrawal[0] != 0
+		res["survivors"][owners[slot]] = {"leader": leader_safe, "troops": left}
+		_collect_growth(sim, res, owners[slot], s, not withdrawal.is_empty(), left)
 	if not pending.is_empty():
 		res["undeployed_reserves"] = pending
 	return res

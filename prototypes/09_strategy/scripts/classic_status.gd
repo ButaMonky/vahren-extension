@@ -46,6 +46,25 @@ static func kind_of(part: Dictionary) -> int:
 	return clampi(int(value), LEADER, ASSIST) if value is int or value is float else LEADER
 
 
+# 召喚先には初期部隊の隊長・部下用の型作成が走らない。指定した兵種は登録前に
+# 個人分だけを全プロフィールに共通の能力へ移す。隊長として直接編成しても二重に足さない。
+# 元の作品データ、リーダー・部隊・アシストの適用対象と有効順は変えない。
+static func personal_bases(definitions: Dictionary) -> Dictionary:
+	var result := definitions.duplicate()
+	for id in definitions:
+		var def: Variant = definitions[id]
+		if not def is Dictionary or not is_same(def.get("classic_personal_base"), true):
+			continue
+		var parts := parts_of(def)
+		var own := parts.filter(func(part: Dictionary) -> bool: return kind_of(part) == SELF)
+		if own.is_empty():
+			continue
+		var adjusted := apply(def, own)
+		adjusted["classic_status"] = parts.filter(func(part: Dictionary) -> bool: return kind_of(part) != SELF)
+		result[id] = adjusted
+	return result
+
+
 # 隊長に効く部品：自分の個人・部隊の部品と、部下のアシストの部品。
 static func leader_parts(own: Array, troop_parts: Array) -> Array:
 	return own.filter(func(p: Dictionary) -> bool: return kind_of(p) in [SELF, SQUAD]) + \
@@ -64,11 +83,12 @@ static func apply(definition: Dictionary, parts: Array, vt := true) -> Dictionar
 		return definition
 	var out := definition.duplicate(true)
 	var stats: Dictionary = STATS_VT if vt else STATS_OLD
+	var original_units := vt and definition.has("classic_move_scale")
 	for part: Dictionary in parts:
 		var direct := _on(part.get("direct", false))
 		var time: float = float(part.get("time", 0)) if _number(part.get("time")) else 0.0
 		var each := ClassicSkill.yorozu_values(part.get("yorozu"))
-		for attr: String in attrs_of(part):
+		for attr: String in attrs_of(part, original_units):
 			if attr in SKIPPED:
 				continue
 			var value: float = float(each.get(attr, time))
@@ -80,7 +100,17 @@ static func apply(definition: Dictionary, parts: Array, vt := true) -> Dictionar
 					if not direct:
 						continue
 					out[key] = 0.0
-				out[key] = float(out[key]) + value if direct else maxf(0.0, float(out[key]) * (100.0 + value) / 100.0)
+				if direct:
+					out[key] = float(out[key]) + value
+				elif original_units:
+					# §56.4。増分だけを +0.5 後にゼロ方向へ切り捨ててから加算。
+					# 歩行速度は一度作品の整数へ戻す。端数を次の補正に持ち越さない。
+					var scale := move_scale(definition) if attr == "move" else 1.0
+					var current := roundi(float(out[key]) / scale)
+					var delta := int(current * value * 0.01 + 0.5)
+					out[key] = maxi(0, current + delta) * scale
+				else:
+					out[key] = maxf(0.0, float(out[key]) * (100.0 + value) / 100.0)
 			elif attr == "summon_max":
 				out["summon_max"] = maxi(0, int(out.get("summon_max", 0)) + int(value))
 			elif not STATS_VT.has(attr):
@@ -109,16 +139,19 @@ static func move_scale(definition: Dictionary) -> float:
 	return float(v) if (v is int or v is float) and is_finite(float(v)) and float(v) > 0.0 else 1.0
 
 
-static func attrs_of(part: Dictionary) -> Array[String]:
+static func attrs_of(part: Dictionary, original_units := false) -> Array[String]:
 	var out: Array[String] = []
 	var first := String(part.get("attr", "")).strip_edges() if part.get("attr") is String else ""
 	if not first.is_empty():
 		out.append(first)
 	var more: Variant = part.get("add2")
 	var items: Array = more if more is Array else (Array(String(more).split(",", false)) if more is String else [])
+	# 0x574247。原作の add2 は attr の代わりに順次適用し、同じ能力の再指定も残す。
+	if original_units and not items.is_empty():
+		out.clear()
 	for item: Variant in items:
 		var name := String(item).strip_edges()
-		if not name.is_empty() and not name in out:
+		if not name.is_empty() and (original_units or not name in out):
 			out.append(name)
 	return out
 

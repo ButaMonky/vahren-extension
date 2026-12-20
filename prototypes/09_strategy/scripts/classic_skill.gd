@@ -9,21 +9,25 @@ const PARTS_MAX := 256
 const NOTE_MAX := 200
 const NAME_MAX := 48
 const REF_MAX := 32
+const CHAIN_REF_MAX := 128  # #2327 反復指定を展開した原作順の候補数。部品自体の上限は変更しない。
 const NUMBER_LIMIT := 1000000.0
 
 # 欄の型：
 # num＝数、bool＝真偽、text＝文字、refs＝部品を指す名前の配列、str＝威力の元、
 # func＝技の働き、mixed＝数・真偽・文字のどれか（原作で書き方が複数ある欄）。
 const FUNCS := ["sword", "missile", "heal", "summon", "status", "charge"]
+# 働きなし（#2288）：原作で func を書かない・読めない名前のときの 0。原作の dat を移すとき変換ツールが書く。
+# FUNCS の並びは C++ の番号（1〜6）なので、別に持つ（C++ では 0）。
+const FUNC_NONE := "none"
 const STR_TYPES := ["attack", "magic", "attack_magic", "attack_dext", "magic_dext", "fix"]
 
 # [欄, 日本語の名前, 型, 段階, 一行の説明]
 const FIELDS := [
 	# 段階2 基本
-	["func", "働き", "func", 2, "sword＝隣の敵へ、missile＝弾、heal＝回復、summon＝召喚、status＝能力の変化、charge＝突撃（歩いて溜め、前の敵へ使う。#1929）"],
+	["func", "働き", "func", 2, "sword＝隣の敵へ、missile＝弾、heal＝回復、summon＝召喚、status＝能力の変化、charge＝突撃（歩いて溜め、前の敵へ使う。#1929）。none＝働きなし（原作で func を書かない技。直接は使えず、連鎖で出ると弾として動く。#2288）。書かなければ missile"],
 	["attr", "属性", "text", 2, "受け手の耐性を引く属性の名前（空なら属性なし）"],
 	["str", "威力の元", "str", 2, "どの能力の何%で攻撃するか（例：攻撃の100%）"],
-	["str_ratio", "混ぜる割合（%）", "num", 2, "二つの能力を混ぜる威力の元で、前の能力を使う割合"],
+	["str_ratio", "混ぜる割合（%）", "num", 2, "混合威力の第1能力の係数。第2能力は200から引いた値。省略・100なら両方の和、0なら第2能力だけを2倍、200なら第1能力だけを2倍"],
 	["damage", "当たり始め（コマ）", "mixed", 2, "このコマから当たる。−1＝当たるがダメージなし、−2以下＝当たらない（演出だけ）"],
 	["range", "射程（px）", "num", 2, "弾が進める距離。これを超えると消える"],
 	["range_min", "最短距離（px）", "num", 2, "目標がこれより近いと使わない"],
@@ -31,7 +35,7 @@ const FIELDS := [
 	["speed", "弾の速さ（px/コマ）", "num", 2, "0なら止まったまま"],
 	["w", "幅（px）", "num", 2, "絵と当たりの四角の幅"],
 	["h", "高さ（px）", "num", 2, "絵と当たりの四角の高さ"],
-	["a", "不透明度", "num", 2, "0〜255"],
+	["a", "不透明度", "num", 2, "0〜255。原作式の連鎖では初期値0以下は255"],
 	["time", "続く時間（コマ）", "num", 2, "このコマ数で消える"],
 	["homing", "追いかける", "mixed", 2, "目標へ向きを変えながら飛ぶ（1コマの度。on＝すぐ向き直る、origin＝撃ち手へ戻る。速さ 0 なら撃ち手にくっつく：fix＝ずれを保つ、hold＝撃ち手の向きへ）"],
 	["bom", "範囲に当たる", "bool", 2, "当たりの四角の中の全員に当たる"],
@@ -65,6 +69,8 @@ const FIELDS := [
 	["next_first", "最初に出す", "bool", 2, "次の部品を当たったときでなく最初のコマに出す"],
 	["next_last", "終わりに出す", "bool", 2, "次の部品を消えるときに出す"],
 	["next_interval", "出す間隔（コマ）", "num", 2, "このコマごとに次の部品を出す"],
+	["vt_chain", "通常弾の後続を原作順に選ぶ", "bool", 2, "未接触のnext4を優先し、次にnext3全件、next先頭、next2の1枠。next_orderはnext2に適用"],
+	["vt_blank", "後続の空き枠", "bool", 2, "原作順で選択した時に発生せず、その回の残りを打ち切る移植用の部品"],
 	["next_order", "順番に出す", "bool", 2, "次の部品を並べた順に1つずつ出す"],
 	["pair_next", "一緒に出す部品", "refs", 2, ""],
 	["joint_skill", "つなぎ専用", "bool", 2, "つなぎの部品。当たりを調べず（damage −3）、消えるときに次の部品を全部出し（next_last）、次の部品へ今の目標を渡す（原作 0x59F73B、#2051）。人材の技の一覧には出さず、ほかの部品から呼ばれるだけ"],
@@ -145,10 +151,12 @@ const FIELDS := [
 	["anime", "コマ送りの枚数", "mixed", 4, ""],
 	["anime_interval", "コマ送りの間隔（コマ）", "num", 4, "書かなければ 4"],
 	["bright", "光らせる", "mixed", 4, "加算で描く"],
+	["vt_draw", "原作の描画分類", "bool", 4, "接地と描画順を区別し、brightは画像に色を足してから背景と合成する"],
+	["opening_summon", "開幕に動員する", "bool", 4, "未召喚時に無消費の動員を優先。gun_delay を持ち next_last で next3 の召喚1件に続く入口に指定する"],
 	["color", "色", "text", 4, "赤,緑,青"],
 	["rotate", "回す速さ", "mixed", 4, ""],
-	["alpha_butt", "根元の透明度", "num", 4, ""],
-	["alpha_tip", "先の透明度", "num", 4, ""],
+	["alpha_butt", "根元の不透明度（%）", "num", 4, "回転前の下辺。現在の不透明度に掛ける。省略100%"],
+	["alpha_tip", "先の不透明度（%）", "num", 4, "回転前の上辺。現在の不透明度に掛ける。省略100%"],
 	["flash", "光る", "num", 4, ""],
 	["flash_image", "光の絵", "text", 4, ""],
 	["shake", "画面を揺らす", "mixed", 4, ""],
@@ -160,7 +168,7 @@ const FIELDS := [
 	["afterdeath", "倒したときの部品", "refs", 4, "この部品で相手を倒したとき、撃ち手から倒した所へ向けて出す部品（1発だけ。飛び道具として動く）"],
 	["afterdeath_kind", "倒したときの部品の相手", "num", 4, "0＝普通のユニットだけ、1＝召喚物でも出す、2＝物でも出す、3＝両方"],
 	["afterhit", "当たったときの部品", "refs", 4, "この部品が当たって相手が倒れなかったとき、撃ち手から当たった相手へ向けて出す部品。倒れたときは「倒したときの部品」のほう"],
-	["special", "必殺技", "mixed", 4, "on＝1回の戦闘で1回、数＝その回数（100 以上は何回でも）。召喚でなければ体力が半分を切ってから使う（仮）。召喚では数の上限を見ない"],
+	["special", "必殺技", "mixed", 4, "on＝1回の戦闘で1回、数＝その回数（100 以上は何回でも）。テスト編成の攻撃AIが自動なら相手との距離や密集度、慎重ならHP半分未満で判断。直接召喚はHP制限なし"],
 	["cutin", "カットイン", "mixed", 4, "使った人の一枚絵（cutin_picture）を画面に出す。type・y・zoom・stop（出ている間は戦闘を止める）・wake_time・slide・trans・alpha・inflate を「名前*数」で並べる（#1923）"],
 	["cutin_picture", "カットインの一枚絵", "text", 4, "カットインに出す絵のファイル（原作の picture@人。書き出しが人ごとに入れる）"],
 	# 段階6 大きな機能（保存だけ。動きは後の段階）
@@ -171,7 +179,7 @@ const FIELDS := [
 ]
 
 # 部品の欄ではない、部品の側の決まった欄。
-const PART_META := ["note"]
+const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient", "vt_alpha_absolute_age", "vt_native_anime_clock", "vt_contact_before_finish", "vt_drop_selected_stat", "vt_sound_at_wait_end"]
 
 static var _by_key := {}
 
@@ -232,21 +240,29 @@ static func part_problem(part: Dictionary) -> String:
 	var note: Variant = part.get("note", "")
 	if not note is String or note.length() > NOTE_MAX:
 		return "説明（note）は %d 文字以内の文字にしてください。" % NOTE_MAX
+	if part.has("vt_contact_before_finish") and not part["vt_contact_before_finish"] is bool:
+		return "vt_contact_before_finish must be a boolean."
+	if part.has("vt_drop_selected_stat") and not part["vt_drop_selected_stat"] is bool:
+		return "vt_drop_selected_stat must be a boolean."
 	for key: Variant in part:
 		if not key is String or key in PART_META:
 			continue
 		var row := field(key)
 		if row.is_empty():
 			continue
-		if not _value_ok(part[key], String(row[2])):
+		if not _value_ok(part[key], String(row[2]), reference_limit(part, key), key):
 			return "欄「%s」（%s）の値を確認してください。" % [row[1], key]
 	return ""
 
 
-static func _value_ok(value: Variant, kind: String) -> bool:
+static func reference_limit(part: Dictionary, key: String) -> int:
+	return CHAIN_REF_MAX if key in ["next2", "next3"] and is_same(part.get("vt_chain"), true) else REF_MAX
+
+
+static func _value_ok(value: Variant, kind: String, limit := REF_MAX, key := "") -> bool:
 	match kind:
 		"num":
-			return _number(value)
+			return number_ok(value, key)
 		"bool":
 			return value is bool
 		"text":
@@ -254,9 +270,9 @@ static func _value_ok(value: Variant, kind: String) -> bool:
 		"mixed":
 			return value is bool or value is String or _number(value)
 		"func":
-			return value is String and value in FUNCS
+			return value is String and (value in FUNCS or value == FUNC_NONE)
 		"refs":
-			if not value is Array or value.is_empty() or value.size() > REF_MAX:
+			if not value is Array or value.is_empty() or value.size() > limit:
 				return false
 			for ref: Variant in value:
 				if not ref is String or ref.is_empty():
@@ -265,6 +281,14 @@ static func _value_ok(value: Variant, kind: String) -> bool:
 		"str":
 			return str_problem(value).is_empty()
 	return false
+
+
+# 吹き飛ばしの強さは耐性との抽選値。共通上限で落とすと耐性100万に勝てなくなる。
+# 戦闘側の上限に合わせる。他の数値欄や参照数の上限は変えない。
+static func number_ok(value: Variant, key: String) -> bool:
+	if key == "knock_power":
+		return (value is int or value is float) and is_finite(float(value)) and float(value) >= -1 and float(value) <= 100000000
+	return _number(value)
 
 
 static func _number(value: Variant) -> bool:
@@ -357,6 +381,9 @@ static func cutin_options(value: Variant) -> Dictionary:
 	}
 	if type == 3:
 		out["phantom"] = 0
+	# 暗黙の既定値は表示に反映せず、既存作品の見た目を変えない。
+	if int(out.phantom) >= 1 and int(out.phantom) <= 3 and (raw.has("phantom") or raw.has("fantom")):
+		out["phantom_visible"] = int(out.phantom)
 	if raw.has("y"):
 		out["y"] = float(raw["y"]) * 0.01
 	return out
@@ -373,7 +400,7 @@ const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", 
 	"resize_w", "resize_w_start", "resize_w_min", "resize_w_max", "resize_h", "resize_h_start", "resize_h_min",
 	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
 	"resize_s_min", "resize_s_max", "slide", "slide_delay", "afterdeath_kind", "summon_level",
-	"knock", "knock_power", "attack_us"]
+	"knock", "knock_power", "attack_us", "d360_adj"]
 const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
 # 滑る速さの既定（px/コマ）。C++ の既定（battle_native_classic.cpp の slide_speed）と同じ。
 const SLIDE_SPEED_DEFAULT := 4.0
@@ -381,7 +408,7 @@ const SLIDE_SPEED_DEFAULT := 4.0
 const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
 # 原作の homing の言葉 → 度（#1915）
 const HOMING_WORDS := {"on": 180, "fix": 1810, "hold": 3610, "origin": -180, "off": 0}
-const NATIVE_BOOLS := ["bom", "onehit", "next_first", "next_last", "next_order", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit", "send_image_degree"]
+const NATIVE_BOOLS := ["origin", "bom", "onehit", "next_first", "next_last", "next_order", "vt_chain", "vt_blank", "vt_d360_hitbox", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit", "send_image_degree"]
 # 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
 const WEAPON_TAG_BASE := 1000
 const PX_PER_TILE := 32.0
@@ -429,15 +456,210 @@ static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary, sta
 	for key: String in order:
 		var pieces := split_ref(key)
 		var owner_skill: Dictionary = skill if pieces[0] == skill_id else skills.get(pieces[0], {})
-		parts.append(owner_skill.parts[pieces[1]])
+		var fields := _imported_first_resize(key, owner_skill.parts[pieces[1]])
+		parts.append(_imported_omochi_dimensions(key, _imported_decorative_dimensions(key, _imported_warning_clock(key, _imported_zero_size(key, _imported_ray_gradient(key, fields))))))
 	var entry: Dictionary = parts[0]
 	return {"entry": 0, "parts": parts, "next": links, "check": float(entry.get("check", entry.get("range", 0.0))),
 		"range_min": _range_min(entry), "mp": float(entry.get("mp", 0.0)), "names": order}
 
 
+static func _imported_ray_gradient(ref: String, fields: Dictionary) -> Dictionary:
+	# #2230: only the confirmed imported ice-gun line; other EX lines keep their look.
+	if ref not in ["hk_ice_gun#ice_gun_nt1", "hk_ice_gun__mute#ice_gun_nt1"] or fields.has("vt_ray_gradient"):
+		return fields
+	if not is_same(fields.get("vt_draw"), true) or not is_same(fields.get("force_ray"), true) or not is_same(fields.get("d360"), true):
+		return fields
+	if fields.get("func") != "missile" or fields.get("ray") != "129,99,169,249" or fields.get("speed") != 20:
+		return fields
+	var result := fields.duplicate()
+	result["vt_ray_gradient"] = true
+	return result
+
+
+static func _imported_zero_size(ref: String, fields: Dictionary) -> Dictionary:
+	if fields.has("vt_authored_zero_size") or fields.get("func") != "missile":
+		return fields
+	fields = _imported_four_zero_size(ref, fields)
+	if fields.has("vt_authored_zero_size") or not is_same(fields.get("d360"), true):
+		return fields
+	var expected: Dictionary
+	var asset: String
+	match ref:
+		"hk_tb_whip#b_whip_pr1":
+			asset = "whip_5.png"
+			expected = {"w": 64, "h": 0, "resize_h": 100, "resize_h_max": 400, "resize_interval": 2, "anime": 5, "anime_interval": 2, "time": 8, "a": 220, "center": "end"}
+		"hk_uho_abesan#uho_abesan_nt3_2":
+			asset = "ibara0_1.png"
+			expected = {"w": 32, "h": 0, "resize_h": 8, "resize_y_max": 64, "time": 20, "a": 220, "center": true, "joint_skill": true}
+		_:
+			return fields
+	var image: Variant = fields.get("image")
+	if not image is String or String(image).get_file() != asset:
+		return fields
+	for key: String in expected:
+		var value: Variant = fields.get(key)
+		if expected[key] is bool:
+			if not is_same(value, expected[key]):
+				return fields
+		elif expected[key] is int:
+			if not (value is int or value is float) or value != expected[key]:
+				return fields
+		elif value != expected[key]:
+			return fields
+	for key: String in fields:
+		if key.begins_with("resize") and not expected.has(key):
+			return fields
+	var part := fields.duplicate()
+	part["vt_authored_zero_size"] = true
+	return part
+
+
+
+# #2252: 原作寸法とEXの実画面差を確認した4参照だけ。旧2参照のd360条件は変更しない。
+static func _imported_four_zero_size(ref: String, fields: Dictionary) -> Dictionary:
+	var expected: Dictionary
+	var asset: String
+	match ref:
+		"hk_b_babylon__whiteknn23#b_babylon_nt3":
+			asset = "gilgamenomi3_1.png"
+			expected = {"w": 0, "h": 93, "resize_w": 16, "resize_w_max": 53, "resize_h": -16, "resize_h_min": 62, "resize_interval": 1, "time": 4}
+		"hk_b_babylon__whiteknn23#b_babylon_nt3b":
+			asset = "gilgamenomi3_1.png"
+			expected = {"w": 79, "h": 0, "resize_w": -8, "resize_w_min": 53, "resize_h": 8, "resize_h_max": 62, "resize_interval": 1, "time": 4}
+		"hk_b_babylon__whiteknn23#b_babylon_nt8":
+			asset = "circle_1.png"
+			expected = {"w": 0, "h": 0, "resize_x": 30, "resize_y": 15, "resize_a": -15, "resize_a_start": 1, "resize_interval": 2, "time": 32}
+		"hk_b_medama_n2#b_medama_nt3b_r":
+			asset = "medama2_1.png"
+			expected = {"w": 48, "h": 0, "resize_w": -6, "resize_w_min": 24, "resize_h": 6, "resize_h_max": 24, "resize_interval": 1, "time": 4}
+		_:
+			return fields
+	if ref.ends_with("#b_babylon_nt8"):
+		if not is_same(fields.get("d360"), true):
+			return fields
+	elif fields.has("d360"):
+		return fields
+	var image: Variant = fields.get("image")
+	if not image is String or String(image).get_file() != asset or not is_same(fields.get("center"), true):
+		return fields
+	for key: String in ["str", "ground", "vt_draw"]:
+		if fields.has(key):
+			return fields
+	expected["damage"] = -3
+	for key: String in expected:
+		var value: Variant = fields.get(key)
+		if not (value is int or value is float) or value != expected[key]:
+			return fields
+	for key: String in fields:
+		if key.begins_with("resize") and not expected.has(key):
+			return fields
+	var part := fields.duplicate()
+	part["vt_authored_zero_size"] = true
+	return part
+
+
+static func _imported_omochi_dimensions(ref: String, fields: Dictionary) -> Dictionary:
+	var out := fields
+	if is_same(fields.get("vt_omochi_draw_size"), true):
+		out = fields.duplicate()
+		out.erase("vt_omochi_draw_size")
+	if ref != "hk_sp_omochi#sp_omochi" or not is_same(fields.get("vt_draw"), true):
+		return out
+	if out.has("vt_omochi_draw_size") or fields.get("func") != "missile":
+		return out
+	if String(fields.get("image", "")).get_file() != "buble_4.png" or fields.get("next") != ["sp_omochi_joi"]:
+		return out
+	var expected := {"w": 64, "h": 64, "resize_w": 64, "resize_h": 64, "resize_interval": 3, "time": 10, "damage": -2}
+	for key: String in expected:
+		if fields.get(key) != expected[key]:
+			return out
+	for key: String in ["resize_start", "resize_w_start", "resize_h_start", "resize_reverse", "wait_time"]:
+		if fields.get(key, 0) != 0:
+			return out
+	out = out.duplicate()
+	out["vt_omochi_draw_size"] = true
+	return out
+
+
+static func _imported_decorative_dimensions(ref: String, fields: Dictionary) -> Dictionary:
+	if is_same(fields.get("vt_decorative_dimensions"), true):
+		fields = fields.duplicate()
+		fields.erase("vt_decorative_dimensions")
+	if ref != "hk_dtswk3_expand#dtswk3_expand_prpr1" or not is_same(fields.get("vt_draw"), true):
+		return fields
+	if fields.has("vt_decorative_dimensions") and not is_same(fields.get("vt_decorative_dimensions"), true):
+		return fields
+	if String(fields.get("image", "")).get_file() != "senaka_1.png" or fields.get("func") != "missile":
+		return fields
+	var expected := {"w": 64, "h": 107, "damage": -3, "time": 40,
+		"resize_w": 6, "resize_h": 10, "resize_interval": 3, "resize_start": 10}
+	for key: String in expected:
+		if fields.get(key) != expected[key]:
+			return fields
+	for key: String in ["str", "offset", "next", "next2", "next3", "next4", "next_interval", "movetype"]:
+		if fields.has(key):
+			return fields
+	for key: String in ["hard", "hard2", "resize_reverse", "wait_time"]:
+		if fields.get(key, 0) != 0:
+			return fields
+	var out := fields.duplicate()
+	out["vt_decorative_dimensions"] = true
+	return out
+
+
+static func _imported_warning_clock(ref: String, fields: Dictionary) -> Dictionary:
+	if fields.has("vt_warning_post_range"):
+		return fields
+	if ref != "hk_kenri_kidan#keikoku_yaku" or not is_same(fields.get("vt_draw"), true):
+		return fields
+	if String(fields.get("image", "")).get_file() != "warning_1.png" or fields.get("func") != "missile":
+		return fields
+	var expected := {"a": 255, "damage": -3, "time": 17, "wait_time": 1, "w": 0, "h": 0,
+		"resize_a": 15, "resize_a_start": 10, "resize_reverse": 26,
+		"resize_w": 3, "resize_w_min": 40, "resize_w_max": 40,
+		"resize_h": 2, "resize_h_min": 35, "resize_h_max": 35,
+		"speed": 1.15, "resize_s": 1.05, "resize_s_start": 26, "resize_s_min": 0.1,
+		"start_degree": 0, "start_degree_type": 4}
+	for key: String in expected:
+		if fields.get(key) != expected[key]:
+			return fields
+	if not fields.get("range", 0) is float and not fields.get("range", 0) is int:
+		return fields
+	if float(fields.get("range", 0)) <= 0:
+		return fields
+	var out := fields.duplicate()
+	out["vt_warning_post_range"] = true
+	return out
+
+
+static func _imported_first_resize(ref: String, fields: Dictionary) -> Dictionary:
+	# #2248: this imported decorative ice starts shrinking at activity 3 in VT.
+	# EX's resize reads activity minus one. Keep all other parts and axes as-is.
+	if ref != "hk_sp_subier#sp_subier":
+		return fields
+	if not is_same(fields.get("vt_draw"), true) or fields.get("func") != "missile" or not is_same(fields.get("next_first"), true):
+		return fields
+	for key: String in ["speed","offset","offset_on","attack_us","range_adjust","follow","homing","homing2","vt_d360_hitbox","vt_chain"]:
+		if fields.has(key):
+			return fields
+	var expected := {"w": 256, "h": 256, "resize_w": -32, "resize_h": -32, "resize_interval": 3, "damage": -2, "time": 17}
+	for key: String in expected:
+		if fields.get(key) != expected[key]:
+			return fields
+	for key: String in fields:
+		if key.begins_with("resize") and key not in ["resize_w", "resize_h", "resize_interval"]:
+			return fields
+	var part := fields.duplicate()
+	part["resize_w_start"] = 2
+	part["resize_h_start"] = 2
+	return part
+
+
 # 部品1つを C++ の add_classic_part の辞書にする。attr は属性の名前 → 番号の表で直す（無い名前は属性なし）。
 static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := {}) -> Dictionary:
-	var out := {"func": FUNCS.find(String(part.get("func", "missile"))) + 1}
+	# func の番号。書いていなければ missile。"none"（働きなし、#2288）は 0：直接は使えず、連鎖で出たときは弾として動く。
+	var func_name := String(part.get("func", "missile"))
+	var out := {"func": 0 if func_name == FUNC_NONE else FUNCS.find(func_name) + 1}
 	if String(part.get("func", "")) == "summon":
 		_native_summon(part, unit_index, out)
 	# 段階6（#1588）：wave（波のように進む）。原作の文字列を読んで C++ の欄にする。
@@ -453,11 +675,17 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	# 段階6（#1586）：special（必殺技）。on＝1回、数＝その回数（100 以上は何回でも）、off や読めない値＝0。
 	var special: Variant = part.get("special", 0)
 	var times := int(special) if (special is int or special is float) and is_finite(float(special)) else (1 if _on(special) else 0)
+	# 回数とHP条件は戦闘側で別々に判断する。無制限の場合も原値を残す（#2328）。
 	if times > 0:
 		out["special"] = mini(times, 100000)
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	if is_same(part.get("vt_fixed_power"), true):
+		out["vt_fixed_power"] = true
+	# 0x599D41。初期の a だけに適用する。resize_a によって後で透明になる場合は別。
+	if is_same(part.get("vt_chain"), true) and out.has("a") and (out.a <= 0 or out.a > 255):
+		out.a = 255
 	# 見た目だけの部品（#2017、仮）：str も効果（add・add2・knock）も当たる相手（attack_us）も相殺（offset）も無く、
 	# 当たったときに次の部品を出すことも無い弾は、当たりを調べない（damage −2 と同じ）。原作のデータでは、
 	# 効果のある部品のほとんどに str があり（当たって 0 ダメージにしたい部品は str を fix*0 と書く）、
@@ -489,6 +717,14 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		out["homing"] = HOMING_WORDS[homing_word]
 	if str(part.get("center", "")) == "end":
 		out["center_end"] = true
+	var center_value: Variant = part.get("center")
+	if is_same(part.get("vt_sound_at_wait_end"), true):
+		out["vt_sound_at_wait_end"] = true
+	if is_same(part.get("vt_child_foot_anchor"), true) and (center_value is bool and not center_value or center_value is String and center_value == "off"):
+		out["vt_child_foot_anchor"] = true
+	var center: Variant = part.get("center")
+	if is_same(part.get("vt_direct_owner_foot_anchor"), true) and (is_same(center, false) or is_same(center, "off")):
+		out["vt_direct_owner_foot_anchor"] = true
 	# resize_x・resize_y（#1915、原作 0x59D7E1）：resize_w・resize_h と同じ欄の別名。0 でなければこちらが勝つ。
 	for pair: Array in [["x", "w"], ["y", "h"]]:
 		for suffix: String in ["", "_start", "_min", "_max"]:
@@ -535,6 +771,14 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		out["d360"] = true   # direct＝roll は d360＝on と同じ（原作 0x59D51A、#1976）
 	_native_joint(part, out)
 	_native_motion(part, attr_index, out)
+	# 0x54C728–49 は古い停止経過が time を超えた時に消す。通常の演出は加算後に
+	# 消すため、周期・接触・後続のない地面の残像だけ最後の減光コマを補う。
+	if is_same(part.get("vt_draw"), true) and str(part.get("ground","")).get_slice("*",0) == "on" and \
+			out.get("time",0) > 0 and out.get("time",0) < 1000000 and out.get("speed",0) == 0 and \
+			out.get("resize_a",0) < 0 and not part.has("str") and not part.has("movetype") and \
+			not part.has("next_interval") and not part.has("next") and not part.has("next2") and \
+			not part.has("next3") and not part.has("next4") and not _on(part.get("joint_skill")):
+		out.time += 1
 	if part.has("movetype"):
 		out["movetype"] = maxi(0, MOVETYPES.find(String(part.movetype)))
 	var power: Variant = part.get("str")
@@ -550,6 +794,16 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		var stat := heal_stat_of(part)
 		if stat != HEAL_STAT_HP:
 			out["stat"] = stat
+	if is_same(part.get("throw_half_ellipse_visual"), true):
+		out["throw_half_ellipse_visual"] = true
+	if is_same(part.get("vt_warning_post_range"), true):
+		out["vt_warning_post_range"] = true
+	if is_same(part.get("vt_alpha_absolute_age"), true):
+		out["vt_alpha_absolute_age"] = true
+	if is_same(part.get("vt_drop_selected_stat"), true):
+		out["vt_drop_selected_stat"] = true
+	if is_same(part.get("vt_contact_before_finish"), true):
+		out["vt_contact_before_finish"] = true
 	return out
 
 
@@ -595,6 +849,12 @@ static func _native_summon(part: Dictionary, unit_index: Dictionary, out: Dictio
 			list.append(int(unit_index[name]))
 	if not list.is_empty():
 		out["summon_list"] = list
+	# 召喚の光（#2243、原作 0x54F68A）：着いてから time + anime × anime_interval のコマで消える。
+	# anime_interval を書かない・0 なら 4（原作 0x59EBB4）。anime が無い・0 以下なら1枚の絵で、足さない。
+	var anime := int(part.get("anime", 0)) if (part.get("anime") is int or part.get("anime") is float) else 0
+	var interval := int(part.get("anime_interval", 0)) if (part.get("anime_interval") is int or part.get("anime_interval") is float) else 0
+	if anime > 0:
+		out["summon_anime_frames"] = anime * (interval if interval > 0 else 4)
 
 
 # 原作の yorozu（"名前*数, 名前*数" の文字列か、名前 → 数の辞書）を辞書にする。数でない項目は捨てる。
@@ -752,7 +1012,7 @@ static func _native_joint(part: Dictionary, out: Dictionary) -> void:
 
 # 見た目だけの部品か（#2017、仮）。native_part の説明を見る。
 static func visual_only(part: Dictionary) -> bool:
-	if String(part.get("func", "missile")) != "missile":
+	if not String(part.get("func", "missile")) in ["missile", FUNC_NONE]:   # none も連鎖では弾と同じ（#2288）
 		return false
 	for key: String in ["str", "add", "add2", "attack_us", "offset"]:
 		if _filled(part.get(key)):
@@ -760,7 +1020,13 @@ static func visual_only(part: Dictionary) -> bool:
 	var knock: Variant = part.get("knock")
 	if (knock is int or knock is float) and float(knock) != 0.0:
 		return false
-	var hits_next := not (_on(part.get("next_last")) or _on(part.get("next_first")) or _on(part.get("joint_skill")) or
+	# 通常戦闘 §41.3（0x54DB09）。威力を後続に任せる誘導弾でも接触で連鎖する。
+	# next_last は射程端でも起動する指定。移植済みの直進誘導弾に限って接触を残す。
+	# 追尾だけの時計弾などが明記した damage=-3 は呼出側でそのまま通す。
+	var tracking := is_same(part.get("vt_chain"), true) and str(part.get("movetype", "straight")) == "straight" and \
+			_filled(part.get("homing")) and float(part.get("speed", 0)) > 0 and \
+			float(part.get("w", 0)) > 0 and float(part.get("h", 0)) > 0
+	var hits_next := not ((_on(part.get("next_last")) and not tracking) or _on(part.get("next_first")) or _on(part.get("joint_skill")) or
 			float(part.get("next_interval", 0)) > 0.0)
 	if hits_next:
 		for key: String in ["next", "next2", "next3", "next4", "pair_next", "just_next"]:
@@ -907,6 +1173,9 @@ static func lua_text(skill: Dictionary, skill_id: String) -> String:
 		for row: Array in FIELDS:
 			if part.has(row[0]) and row[2] != "refs":
 				items.append("%s = %s" % [_lua_key(row[0]), _lua_value(part[row[0]])])
+		# Keep importer metadata when reproducing this graph as Lua, not as an editor option.
+		if is_same(part.get("vt_fixed_power"), true):
+			items.append("vt_fixed_power = true")
 		var unknown: Array[String] = []
 		for key: Variant in part:
 			if key is String and not key in PART_META and field(key).is_empty():
@@ -977,7 +1246,9 @@ static func _lua_value(value: Variant) -> String:
 # 戻り値：{"fixed": 番号}（登録した部品をそのまま撃つ）、
 #   {"key": 文字, "parts": [C++ の部品の辞書…], "links": [[部品, 一覧, PackedInt32Array]…]}（入口は 0）、
 #   または {"problem": 文字}。unknown は表に無い欄の名前の一覧（警告用。値は使わない）。
-static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary, attr_index: Dictionary) -> Dictionary:
+# unit_index：兵種 ID → 型の番号（召喚の部品の add・add2 を番号にする。無ければ召喚の兵種は渡らない、#2244）。
+static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary, attr_index: Dictionary,
+		unit_index: Dictionary = {}) -> Dictionary:
 	var parts: Array = []
 	var links: Array = []
 	var pulled := {}
@@ -1033,7 +1304,7 @@ static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary
 		return {"problem": "1回に撃てる部品は %d 個までです。" % PARTS_MAX}
 	var native_parts: Array = []
 	for fields: Dictionary in parts:
-		native_parts.append(native_part(fields, attr_index))
+		native_parts.append(native_part(fields, attr_index, unit_index))
 	var native_links: Array = []
 	for link: Array in links:
 		native_links.append([link[0], link[1], PackedInt32Array(link[2])])

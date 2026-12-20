@@ -115,6 +115,7 @@ void Battle::begin(uint64_t seed) {
 	rng.seed(seed);
 	dt = 1.0f / (float)rules.tick_rate;
 	setup_army_retreat(seed);
+	setup_army_tactics(seed);
 	units.clear();
 	has_fixed_strikes = false;
 	has_ally_healers = false;
@@ -178,10 +179,11 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	if (t.ally_buff.enabled) u.cooldown = t.ally_buff.first_delay;
 	// 能力の計算の型ごとの最初の値（原作式なら行動のゲージ・魔力・状態異常。battle_combat_*.cpp）。召喚・建物は乱数を引かない。
 	combat().on_unit_added(*this, u, t, summon_source < 0 && !fixed);
-	u.facing = sq.facing;
+	u.set_facing(sq.facing);
 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
 	sq.members.push_back(u.id);
 	units.push_back(u);
+	if (!fixed && t.classic_skill >= 0) start_classic_light(units.back());
 	return u.id;
 }
 
@@ -211,6 +213,21 @@ bool Battle::set_unit_growth(int id, float hp, float atk, float def, float speed
 }
 
 // 本人の番号と部隊を維持し、能力と攻撃だけを次の姿へ切り替える。
+// 戦闘中の技付与用。同じ兵種から事前登録した技違いの型だけに切り替える。
+// 変身時の再初期化を通すと、詠唱・超過MP・行動待ちが失われる。
+bool Battle::switch_skill_profile(int unit, int type) {
+	if (winner != -1 || unit < 0 || unit >= (int)units.size() ||
+			type < 0 || type >= (int)types.size()) return false;
+	auto &actor = units[unit];
+	if (!actor.alive || actor.fixed || actor.type == type) return false;
+	const auto &src = types[actor.type];
+	const auto &dst = types[type];
+	if (dst.classic_skill < 0 || src.hp != dst.hp || src.radius != dst.radius ||
+			src.mt != dst.mt || src.fly != dst.fly || src.vt.mp != dst.vt.mp) return false;
+	actor.type = type;
+	return true;
+}
+
 bool Battle::transform_unit(int id, int type) {
 	if (winner != -1 || id < 0 || id >= (int)units.size() || type < 0 || type >= (int)types.size()) {
 		return false;
@@ -424,6 +441,9 @@ void Battle::order_move(int squad, Vec2 p) {
 	Squad &sq = squads[squad];
 	sq.follow_person = sq.follow_target = -1;
 	sq.manual = true;
+	// 軍の作戦の進み方（#2425 ②、battle_army_tactics.cpp）で自分の枠へ歩いている兵は、その道を捨てる。
+	//   捨てないと、兵は前の枠へ歩き続けて、この命令の行き先へ付いて行かない（AI の台本の ai.move、#2438）。
+	army_march_stop(sq);
 	sq.order = ORDER_MOVE;
 	sq.goal = landing(p,units[sq.leader].mt);
 	sq.target_squad = -1;
@@ -496,6 +516,10 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	// ① 近くの敵を探すための升目を作り直す（battle_unit.cpp）
 	build_grid();
 	double t1 = now_us();
+	// ②a 軍の作戦（rules.vt.army_tactics、battle_army_tactics.cpp）：陣営ごとに、CPU の部隊が狙う敵の部隊を決める
+	if (rules.vt.army_tactics) update_army_tactics();
+	// ②b 騎兵などの距離を保つ動きを、陣営ごとに今使うか決める（rules.vt.cavalry_range、battle_move_style.cpp）
+	if (rules.vt.cavalry_range) update_army_cavalry();
 	// ② 部隊の作戦＝CPU の判断（battle_squad_ai.cpp・battle_move_style.cpp）
 	for (Squad &sq : squads) {
 		if (sq.alive) {
@@ -505,12 +529,21 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	double t2 = now_us();
 	// 全軍の撤退の見直し（rules.vt.army_retreat、battle_squad_ai.cpp）
 	if (rules.vt.army_retreat) update_army_retreat();
+	std::vector<int> locked_support;
 	// ③ 1体ずつの行動（番号の順。battle_unit.cpp）
 	for (Unit &u : units) {
 		if (u.alive) {
+			u.classic_sprite_mirror_before_update = u.sprite_mirrored() ? -1 : 1;
 			const Vec2 before=u.pos;
-			update_unit(u, casts);
-			if (types[u.type].classic_charge >= 0) classic_charge_walked(u, before);
+			// 撃たれてからの残り（cavalry_range、原作 +0x1E55C）：正の間、1 刻みの分のコマを減らす。
+			if (u.mv.hit_frames > 0.0f) u.mv.hit_frames = std::max(0.0f, u.mv.hit_frames - classic_frames_per_tick());
+			update_unit(u, casts, &locked_support);
+			// 命令で歩き出した騎兵などの、立ち止まれるまでの残り（cavalry_range）。歩けないときも 2 秒で区切る。
+			if (u.mv.cav_walk > 0.0f) {
+				const float walked = std::max(u.pos.distance_to(before), 0.5f / (float)std::max(1, rules.tick_rate));
+				u.mv.cav_walk = std::max(0.0f, u.mv.cav_walk - walked);
+			}
+			if (classic_counts_steps(types[u.type])) classic_charge_walked(u, before);
 			if (u.fly && in_map(u.pos) && walk[cidx(u.pos)]==2 && (u.pos-before).length_sq()<1e-12f) u.pos=landing(u.pos,u.mt);
 		} else if (u.defeat_anchor && (u.volley.active() || !scripted_casts.empty())) {
 			update_defeated_skill(u, casts);
@@ -564,10 +597,10 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 		advance_ground_fields();
 	}
 	if (has_ally_healers || !scripted_casts.empty()) {
-		resolve_ally_heals(casts);
+		resolve_ally_heals(casts, locked_support);
 	}
 	if (has_ally_buffers || !scripted_casts.empty()) {
-		resolve_ally_buffs(casts, picks ? &picks : nullptr);
+		resolve_ally_buffs(casts, picks ? &picks : nullptr, locked_support);
 	}
 	scripted_casts.clear();
 	double t4 = now_us();
@@ -586,11 +619,12 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	check_end();
 	if (winner != -1) {
 		clear_pending_actions();
+		classic_summon_orders.clear();
 	} else {
 		if (pending_summons > 0) resolve_summon_waves();
+		// 召喚の光がまだ着いていない注文は次の刻みへ残す（#2243）。
 		if (!classic_summon_orders.empty()) resolve_classic_summons();
 	}
-	classic_summon_orders.clear();
 }
 
 // 台本の結果も、全滅・時間切れと同じように未完了の攻撃を取り消す。
@@ -685,6 +719,10 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(u.pos.x * 100000.0));
 		mix((int64_t)std::llround(u.pos.y * 100000.0));
 		mix((int64_t)std::llround(u.hp * 1000.0));
+		if (rules.vt.has_retreat_destinations && !u.alive && u.retreating && u.hp > 0) {
+			mix(-3);
+			mix(u.id);
+		}
 	}
 	for (const HomingShot &shot : shots) {
 		mix(shot.source);

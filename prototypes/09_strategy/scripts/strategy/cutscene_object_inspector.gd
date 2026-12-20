@@ -3,6 +3,9 @@ extends HBoxContainer
 
 const LengthDialog := preload("cutscene_length_dialog.gd")
 
+const HeadingSwitch := preload("cutscene_heading_switch.gd")
+const Context := preload("cutscene_effect_context.gd")
+const EffectSelection := preload("cutscene_effect_selection.gd")
 const Effects := preload("cutscene_effect_menu.gd")
 const Points := preload("cutscene_band_points.gd")
 const TrackBar := preload("cutscene_track_bar.gd")
@@ -34,6 +37,10 @@ var contents: ScrollContainer
 var body := VBoxContainer.new()
 var rail := VScrollBar.new()
 var source_id := ""
+var _text_fold_pointer := 0
+var _text_fold_device := 0
+var _text_fold_release_seen := false
+var _text_fold_refresh_reserved := false
 var frames := false
 var start := 0.0
 var duration := 0.0
@@ -203,13 +210,15 @@ func begin(track: Dictionary, kind: String) -> Button:
 		folded.clear()
 		source_id = track.id
 	presets.disabled = false
-	effects.disabled = not Effects.available(track)
+	effects.disabled = not Effects.available(track) or not board._can_edit_target(track)
 	title = HBoxContainer.new()
 	title.name = &"StoryInspectorHeading"
 	title.add_theme_constant_override("separation", 0)
 	body.add_child(title)
 	body.move_child(title, 0)
-	master = _fold_button(title, kind + (" [標準描画]" if track.kind not in ["audio", "camera_control", "group_control", "time_control_object"] else ""), "all")
+	var output := HeadingSwitch.output_name(track, kind)
+	var suffix := " [" + output + "]" if output != "" and track.kind != "audio" else ""
+	master = _fold_button(title, kind + suffix, "all")
 	master.tooltip_text = board.track_title(track)
 	title.custom_minimum_size.y = 24
 	for key: String in HEADING_HINTS:
@@ -241,12 +250,16 @@ func _toggle_visibility() -> void:
 
 # 選択更新の順番に依存せず、対象のIDで状態を確認する。
 func _hidden(track: Dictionary) -> bool:
-	return board._preview_muted_ids.has(track.id) if track.kind == "audio" else board._preview_hidden_ids.has(track.id)
+	# 単独試聴中も、見出しでは独立した消音フラグを切り替える。
+	if track.kind in board.Cuts.FilterObjects.AUDIO_KINDS:
+		return board._preview_muted_ids.has(track.id)
+	return board._preview_hidden_ids.has(track.id)
 
 
 # 左寄せの見出しを作る。
 func _fold_button(parent: Control, label: String, id: String) -> Button:
-	var button := _button(parent, label, label, _toggle.bind(id))
+	var action := _toggle.bind(id)
+	var button := _button(parent, label, label, action)
 	button.name = "StoryInspectorFold_" + id
 	button.flat = true
 	button.clip_text = true
@@ -258,11 +271,53 @@ func _fold_button(parent: Control, label: String, id: String) -> Button:
 		face.bg_color = Color("383838") if state == "normal" else Color("484848")
 		face.content_margin_left = 24 if id == "all" else 30
 		button.add_theme_stylebox_override(state, face)
+	if id == "object" and board._current().get("kind") == "text":
+		button.pressed.disconnect(action)
+		button.pressed.connect(_toggle_text_fold.bind(id, button))
+		button.gui_input.connect(_watch_text_fold_pointer.bind(button))
+		button.button_up.connect(_release_text_fold_pointer.bind(button))
+		button.focus_exited.connect(_release_text_fold_pointer.bind(button))
 	button.draw.connect(_draw_fold.bind(button, id))
 	button.add_theme_font_override("font", preload("cutscene_ui_font.gd").regular())
 	button.add_theme_font_size_override("font_size", 13)
 	button.add_theme_color_override("font_color", Color.WHITE)
 	return button
+
+
+# 同じテキスト見出しの左押下と、その入力機器から届いた通常解放だけを追う。
+func _watch_text_fold_pointer(event: InputEvent, button: Button) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_text_fold_pointer = button.get_instance_id()
+			_text_fold_device = event.device
+			_text_fold_release_seen = false
+			_text_fold_refresh_reserved = false
+		elif _text_fold_pointer == button.get_instance_id():
+			_text_fold_release_seen = event.device == _text_fold_device
+
+
+func _release_text_fold_pointer(button: Button) -> void:
+	if _text_fold_pointer == button.get_instance_id():
+		_text_fold_pointer = 0
+		_text_fold_release_seen = false
+		_text_fold_refresh_reserved = false
+
+
+# 内部の解放は gui_input を経由しない。更新を待った回だけ、それを折り畳みに使わない。
+func _toggle_text_fold(id: String, button: Button) -> void:
+	if _text_fold_pointer == button.get_instance_id() and _text_fold_refresh_reserved and not _text_fold_release_seen:
+		return
+	_toggle(id)
+
+
+func hold_text_fold_pointer(track_id: String) -> bool:
+	var button: Button = groups.get("object", {}).get("button")
+	var held := source_id == track_id and is_instance_valid(button) \
+		and button.get_instance_id() == _text_fold_pointer and button.is_visible_in_tree() \
+		and button.get_viewport().gui_get_focus_owner() == button
+	if held:
+		_text_fold_refresh_reserved = true
+	return held
 
 
 # 折り畳みを示す三角と、グループを分ける横線。
@@ -284,6 +339,8 @@ func section(parent: Control, label: String, id: String) -> void:
 	var button := _fold_button(parent, label, id)
 	if id == "object" and board._current().get("kind") == "text":
 		button.tooltip_text = "テキストを表示します\nテキストには各種制御文字が利用出来ます"
+	elif id == "object" and board._current().get("kind") == "camera_control":
+		button.tooltip_text = "下位のレイヤーにあるオブジェクトをカメラの座標と目標点の方向にあわせて描画します"
 	groups[id] = {"button": button, "items": []}
 
 
@@ -538,29 +595,41 @@ func _watch_menu_settings(child: Node) -> void:
 
 
 func _update_effects_button() -> void:
-	effects.disabled = not Effects.available(board._current())
+	effects.disabled = not Effects.available(board._current()) or not board._can_edit_target(board._current())
 
 
 func _effects_menu() -> PopupMenu:
-	return Effects.build(board._current())
+	return Effects.build(board, board._current())
 
 
 # 実機で取得した項目順と階層を保ち、未接続の末端は無効表示する。
-func _menu(items: Dictionary) -> PopupMenu:
+func _menu(items: Dictionary, effect: Variant = null) -> PopupMenu:
 	var menu := PopupMenu.new()
+	var heading := items.has(HeadingSwitch.INPUT)
 	for label: String in items:
+		if effect != null and label in [HeadingSwitch.INPUT, HeadingSwitch.OUTPUT]:
+			continue
+		if ((effect != null or heading) and label in Context.BREAKS) or label == HeadingSwitch.INPUT:
+			menu.add_separator()
 		if label == "中間点を均等配置" or (label == "オプション" and items.has("中間点を均等配置")):
 			menu.add_separator()
 		var child: Variant = items[label]
 		if child is String and child == "effects":
-			var popup := _effects_menu()
+			var popup := Effects.build(board, board._current(), [], effect)
 			menu.add_submenu_node_item(label, popup)
 			menu.set_item_disabled(menu.item_count - 1, popup.item_count == 0)
 			continue
 		if child is String:
 			child = menus[child]
-		if child is Dictionary:
-			menu.add_submenu_node_item(label, _menu(child))
+		if label in [HeadingSwitch.INPUT, HeadingSwitch.OUTPUT]:
+			var switches_menu := HeadingSwitch.for_track(board, board._current(), child, label)
+			menu.add_submenu_node_item(label, switches_menu)
+			menu.set_item_disabled(menu.item_count - 1, switches_menu.item_count == 0)
+		elif child is Dictionary:
+			menu.add_submenu_node_item(label, _menu(child, effect))
+		elif effect != null and label in [Context.RESET, Context.SAVE, Context.STANDARD, Effects.Alias.COMMAND]:
+			menu.add_item(label)
+			Context.connect_action(board, menu, effect, label)
 		elif label == "全ての項目を折りたたみ/展開":
 			menu.add_item(label, 9001)
 		elif label == "再生位置をフレーム番号で表示":
@@ -591,10 +660,23 @@ func open_context(position_in_window := Vector2.INF) -> void:
 	if hover and (hover == time_area or time_area.is_ancestor_of(hover)):
 		var local := strip.get_global_transform_with_canvas().affine_inverse() * position_in_window if position_in_window.is_finite() else Vector2.INF
 		_popup("time", strip, local)
+	elif hover and _attached_at(hover) != null:
+		_popup("title", hover, position_in_window)
 	elif hover and title and (hover == title or title.is_ancestor_of(hover) or _over_number(hover)):
 		_popup("title", hover)
 	else:
 		board._panel_layout.open_menu("inspector")
+
+
+# 見出しと入力行は同じ効果を指す。文字入力は自身の編集メニューを使う。
+func _attached_at(node: Node) -> Variant:
+	while node and node != self:
+		if node is LineEdit or node is TextEdit or (node is TrackBar and node.editing):
+			return null
+		if node.has_meta(&"attached_effect"):
+			return node.get_meta(&"attached_effect")
+		node = node.get_parent()
+	return null
 
 
 # 入力中の文字欄は自身の編集メニューを使う。
@@ -610,18 +692,33 @@ func _over_number(node: Node) -> bool:
 
 # 分離中もメニューを操作元に所属させる。
 func _popup(key: String, anchor: Control = null, pos := Vector2.INF) -> void:
-	var menu := _effects_menu() if key == "effects" else _menu(menus[key])
+	var item: Variant = _attached_at(anchor) if key == "title" else null
+	var menu := _effects_menu() if key == "effects" else _menu(menus[key], item)
 	if menu.item_count == 0:
 		menu.free()
 		return
 	menu.name = &"StoryInspectorMenu"
+	if item != null and Effects.Attached.index_of(board, item) >= 0:
+		EffectSelection.setup_menu(board, menu, item)
 	if key == "time":
 		_point_menu(menu, pos)
 	if key in ["time", "title"]:
 		board._panel_layout.append_menu(menu, "inspector")
-		if key == "time" and menu.is_item_separator(menu.item_count - 2):
+		if menu.item_count >= 2 and menu.is_item_separator(menu.item_count - 2):
 			menu.remove_item(menu.item_count - 2)
+		if item != null:
+			Context.style(menu, Effects)
+		elif key == "title":
+			HeadingSwitch.style(menu)
 	var window := get_window()
+	if item != null:
+		menu.popup_hide.connect(menu.queue_free)
+		menu.force_native = not window.gui_embed_subwindows
+		var parent: Node = board._panel_layout if window == board.get_window() else window
+		parent.add_child(menu)
+		Effects.show_at(menu, window, pos)
+		window.set_input_as_handled()
+		return
 	if anchor == null and key == "preset":
 		anchor = window.gui_get_hovered_control()
 	if anchor and is_ancestor_of(anchor) and (key == "time" or not anchor.get_global_rect().has_point(window.get_mouse_position())):

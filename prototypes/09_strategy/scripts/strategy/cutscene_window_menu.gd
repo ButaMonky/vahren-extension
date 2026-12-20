@@ -35,6 +35,8 @@ class MenuKeys extends Node:
 	func _input(event: InputEvent) -> void:
 		var menu := get_parent() as PopupMenu
 		if event is InputEventKey and event.pressed and not event.echo and KEYS.has(event.keycode):
+			if event.ctrl_pressed or event.meta_pressed:
+				return
 			var command: int = KEYS[event.keycode]
 			get_viewport().set_input_as_handled()
 			if not menu.is_item_disabled(menu.get_item_index(command)):

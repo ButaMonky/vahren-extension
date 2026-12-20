@@ -18,6 +18,7 @@ const BlockArt := preload("res://scripts/block_art.gd")
 const ChromaKey := preload("res://scripts/chroma_key.gd")
 const RigBattleView := preload("res://scripts/rig_battle_view.gd")
 const DecalArt := preload("res://scripts/decal_art.gd")
+const StatusVisual := preload("res://scripts/status_visual.gd")
 const SkillParticles := preload("res://scripts/battle_skill_particles.gd")
 const ClassicLooks := preload("res://scripts/classic_shot_looks.gd")
 const ObjectDepth := preload("res://shaders/object_depth.gdshader")
@@ -49,6 +50,11 @@ var selected := {}                              # 選んでいる部隊の id �
 var sprite_ms := 0.0                            # 測定用：描く物を集めて詰めるのにかかった時間
 var _grid_layer: GridLayer
 var _hp_layer: HpLayer
+var _status_layer: StatusLayer
+var _status_visuals_mask := 0
+var _stone_textured := false   # 石化を石の絵に差し替えて描いているか（そうなら灰色の重ね描きは出さない）
+var _status_visuals_for := -1   # _status_visuals を作った時の効果の数（変わったら作り直す）
+var _status_visuals := {}   # 効果のビットの番号 → 見た目の種類名（"visual" を持つ効果だけ）。setup で作る
 var _homing_layer: HomingLayer
 var _piercing_layer: StraightBoltLayer
 var _classic_layer: ClassicShotLayer
@@ -266,6 +272,13 @@ class SelectionLayer extends Node2D:
 		view.draw_selection(self)
 
 
+# 状態異常の見た目（麻痺・石化など。scripts/status_visual.gd）。効果の定義に "visual" があるものだけ、いつでも出す
+class StatusLayer extends Node2D:
+	var view
+	func _draw() -> void:
+		view.draw_status_visuals(self)
+
+
 # 確認用（[Z] のとき）：ユニットにかかっている効果を色の点で出す。体力バーは C++ の SpriteBatcher が描く
 class HpLayer extends Node2D:
 	var view
@@ -341,32 +354,44 @@ class StraightBoltLayer extends Node2D:
 # 回転（rotate・d360）・根元と先の透明度（alpha_butt・alpha_tip）付きで描く。絵の無い弾・読めない絵は今までの光の線。
 # 高さ（投げる・落ちる弾の浮き）・不透明度・向きは C++ の値（get_classic_shot_looks・get_classic_shots）をそのまま使う。
 # bright は加算（光を足す描き方）、ground はユニットの下に描く。消えた所の光（flash・flash_image）と画面の揺れ（shake）も出す。
-# 描く順の違うものは別々の子（ClassicShotPass）が描く：ふつう・加算・地面・地面の加算。
+# 描く順の違うものは別々の子（ClassicShotPass）が描く：ふつう・加算・地面・地面の加算・原作の画像加算。
 class ClassicShotLayer extends Node2D:
 	const BASE_LIFT := 9.0      # 地面から少し上（今までの光の線と同じ高さ）に描く。ground の弾は地面に置く
 	const SHADOW_FROM := 4.0    # これより高く浮いた弾には地面に影を描く（px）
 	const LINE_COLORS := [Color(0.93, 0.83, 0.42, 0.45), Color("#fff0b0"), Color("#fffbe6")]
 	var view
 	var shots := PackedFloat32Array()   # get_classic_shots（8つ組）
+	var _drop_landings := ClassicLooks.DropLandingTracker.new()
 	var looks := PackedFloat32Array()   # get_classic_shot_looks（4つ組）
 	var rays := PackedFloat32Array()    # get_classic_shot_rays（8つ組）
 	var tracker := ClassicLooks.Tracker.new()
+	var hitbox_axes: Dictionary = {}
+	var _decorative_frames: Dictionary = {}
+	var _decorative_parts := PackedInt32Array()
+	var _ru_laser_parts := {}
+	var _decorative_queried := false
+	var support_icons: Array = []
 	var flashes: Array[Dictionary] = []   # {"pos": マス, "size": px, "style", "born": 秒}
 	var shake := ClassicLooks.Shake.new() # 画面の揺れ（原作のコマで進める）
 	var _shake_frame := -1                # 揺れを進めた所（原作のコマ）
 	var shake_offset := Vector2.ZERO      # 今の揺れ（カメラに足した分）
 	var now := 0.0                        # 戦闘の時刻（秒）
-	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算
+	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算 4 原作の画像加算
 	var _styles := {}
+	var _anime_activity := PackedInt32Array()
 	var _last_tick := -1
 	var _cam_written := Vector2.ZERO      # 前にカメラに書いた offset
 	var _cam_shake := Vector2.ZERO        # そのうちの揺れの分
 
 	func _ready() -> void:
-		for k in 4:
+		_group_shots()   # 生成時点で弾を持つ下見にも対応
+		for k in 5:
 			var pass_node := ClassicShotPass.new()
 			pass_node.layer = self
-			pass_node.ground = k >= 2
+			pass_node.ground = k == 2 or k == 3
+			pass_node.texture_add = k == 4
+			if pass_node.texture_add:
+				pass_node.material = ClassicLooks.Blend.material()
 			pass_node.bright = k % 2 == 1
 			if pass_node.bright:
 				pass_node.material = ClassicLooks.additive_material()
@@ -383,6 +408,8 @@ class ClassicShotLayer extends Node2D:
 			return _styles[part]
 		var fields := _part_fields(part)
 		var look := ClassicLooks.style(fields)
+		if fields.get("stone_cloud_owner") is String:
+			look["stone_cloud_owner"] = fields.stone_cloud_owner
 		if not fields.is_empty():
 			_styles[part] = look   # 欄が分かったものだけ覚える（途中保存の後など、あとで分かる番号を光の線のまま固めない）
 		return look
@@ -405,48 +432,113 @@ class ClassicShotLayer extends Node2D:
 				return skill.parts[piece]
 		return {}
 
+	# Apply only chip-center offset to the current shot, never reproject the owner's XY.
+	func _stone_cloud_offset(owner: int, expected_owner: String) -> Vector2:
+		var sim = view.sim
+		if sim == null or owner < 0 or owner >= sim.utype.size():
+			return Vector2.ZERO
+		var ti: int = sim.utype[owner]
+		if ti < 0 or ti >= sim.types.size() or ti >= sim.type_ids.size() or sim.type_ids[ti] != expected_owner:
+			return Vector2.ZERO
+		var chip: Dictionary = sim.types[ti].get("chip", {})
+		if (String(chip.get("image", "")).get_file() != "htn_%d.png" or chip.get("w") != 32
+				or chip.get("h") != 32 or chip.get("foot_x") != 16 or chip.get("foot_y") != 30):
+			return Vector2.ZERO
+		var draw_h: Variant = chip.get("draw_h", 0)
+		var draw_w: Variant = chip.get("draw_w", 0)
+		if draw_h != 0 or draw_w != 0:
+			return Vector2.ZERO
+		return Vector2(float(chip.w) * 0.5 - float(chip.foot_x), float(chip.h) * 0.5 - float(chip.foot_y) + BASE_LIFT)
+
 	func refresh() -> void:
 		var sim = view.sim
 		var tick: int = sim.tick
-		if tick == _last_tick:
+		var map_generation: Variant = sim.get("map_switches")
+		var changed_source: bool = not is_same(_collapse_sim, sim) or map_generation != _collapse_map_generation
+		if tick < _last_tick or changed_source:
+			_styles.clear()
+			_collapse_history.clear()
+			_collapsed_rows.clear()
+		_collapse_sim = sim
+		_collapse_map_generation = map_generation
+		var had_flashes := not flashes.is_empty()
+		var replaced_at_same_tick := tick == _last_tick and changed_source
+		if tick == _last_tick and not replaced_at_same_tick:
 			_apply_shake(false)   # 刻みが進まない間（一時停止など）は揺れを動かさない
 			return
 		var rate := float(sim.rate())
 		var next: PackedFloat32Array = sim.native.get_classic_shots()
-		var quiet := _last_tick < 0 or tick < _last_tick   # 始め・巻き戻しでは光と揺れを出さない
-		if tick < _last_tick:
+		hitbox_axes = sim.native.get_classic_hitbox_axes() if not next.is_empty() and sim.native.has_method("get_classic_hitbox_axes") else {}
+		var quiet := _last_tick < 0 or tick < _last_tick or replaced_at_same_tick   # 始め・巻き戻しでは光と揺れを出さない
+		if tick < _last_tick or replaced_at_same_tick:
 			tracker.reset()
 			flashes.clear()
+			support_icons.clear()
 			shake = ClassicLooks.Shake.new()
 			_shake_frame = -1
 		var elapsed := 0.0 if quiet else float(tick - _last_tick) / rate
 		var ids: PackedInt32Array = sim.native.get_classic_shot_ids() if sim.native.has_method(&"get_classic_shot_ids") else PackedInt32Array()
 		var change := tracker.update(next, elapsed, ids)
+		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
+		var anime_parts: Variant = sim.get("classic_native_anime_parts")
+		_anime_activity = PackedInt32Array()
+		if anime_parts is Dictionary and not anime_parts.is_empty() and sim.native.has_method(&"get_classic_shot_activity"):
+			var activity: PackedInt32Array = sim.native.get_classic_shot_activity()
+			if activity.size() * ClassicLooks.SHOT_STRIDE == next.size():
+				_anime_activity = activity
+		var landing_parts: Variant = sim.get("classic_drop_landing_parts")
+		var landings: Array[int] = []
+		if landing_parts is Dictionary and not landing_parts.is_empty():
+			landings = _drop_landings.update(next, looks, ids, func(part: int) -> bool: return landing_parts.has(part), quiet or changed_source)
+		else:
+			_drop_landings.reset()
 		_last_tick = tick
 		now = float(tick) / rate
 		if not quiet:
+			var shaking: Array[int] = []
 			for row: int in change.spawned:
-				var frames := int(style_of(int(next[row * ClassicLooks.SHOT_STRIDE])).shake)
+				if not landing_parts is Dictionary or not landing_parts.has(int(next[row * ClassicLooks.SHOT_STRIDE])):
+					shaking.append(row)
+			shaking.append_array(landings)
+			for row in shaking:
+				var look := style_of(int(next[row * ClassicLooks.SHOT_STRIDE]))
+				var frames := int(look.shake)
 				if frames > 0 and _shake_visible(next, row):
-					shake.start(frames, randf(), ClassicLooks.shake_power_of(style_of(int(next[row * ClassicLooks.SHOT_STRIDE]))))
+					shake.start(frames, randf(), ClassicLooks.shake_power_of(look))
 			# 当たった相手の所の光（#1983、原作 0x551177 → 0x576F10）。当たらずに消えた弾は光らない。
 			for hit: Array in sim.classic_hit_flashes:
 				var unit := int(hit[0])
-				var look := style_of(int(hit[1]))
+				var part := int(hit[1])
+				var look := style_of(part)
 				if look.flash and unit >= 0 and unit < sim.pos.size():
 					var side: float = look.get("flash_size", 32.0)
-					flashes.append({"pos": sim.pos[unit], "size": Vector2(side, side), "style": look, "born": now})
+					var record := {"pos": sim.pos[unit], "size": Vector2(side, side), "style": look, "born": now}
+					# #2229: original imported Devour's actual nine-frame hit art only.
+					if _devour_attached_flash(sim, part, look):
+						record["attached_unit"] = unit
+					_append_hit_flash(record)
 		sim.classic_hit_flashes.clear()
-		flashes = flashes.filter(func(f: Dictionary) -> bool: return now - float(f.born) < ClassicLooks.flash_life(f.style))
+		flashes = flashes.filter(func(f: Dictionary) -> bool:
+			return now - float(f.born) < _flash_life(f) and _flash_target_valid(f, sim))
 		var frame := int(now * ClassicLooks.original_fps)
 		if _shake_frame >= 0 and frame > _shake_frame:
 			shake.advance(frame - _shake_frame)
 		_shake_frame = frame
-		var had := not shots.is_empty()
+		var had := not shots.is_empty() or not support_icons.is_empty()
+		# 原作0x4E13F0。着弾時の位置を記録し、以後は兵が動いても追いかけない。
+		if not sim.support_icons.is_empty():
+			support_icons.append_array(sim.support_icons)
+			sim.support_icons.clear()
+		if not support_icons.is_empty():
+			support_icons = support_icons.filter(func(icon: Dictionary) -> bool:
+				return (tick - int(icon.tick)) * ClassicLooks.original_fps / rate < 65.0)
 		shots = next
-		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
 		rays = sim.native.get_classic_shot_rays() if sim.native.has_method(&"get_classic_shot_rays") else PackedFloat32Array()
-		if had or not shots.is_empty() or not flashes.is_empty() or quiet:
+		_group_shots(ids)
+		_decorative_queried = false
+		if not _decorative_frames.is_empty():
+			_decorative_frames.clear()
+		if had or not support_icons.is_empty() or not shots.is_empty() or had_flashes or not flashes.is_empty() or quiet:
 			for pass_node in passes:
 				pass_node.queue_redraw()
 		_apply_shake(true)
@@ -509,9 +601,91 @@ class ClassicShotLayer extends Node2D:
 		var d := heading.normalized() * 0.25
 		return (view.world(x + d.x, y + d.y, height) - view.world(x, y, height)).normalized()
 
-	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool) -> void:
+	# 鞭や固定長の光線の長さは戦場の距離。中心だけを投影して元の長さのまま描くと、
+	# 伸びた分だけ根元が撃ち手の背後に出る。毎コマ現在の支点と先端を同じ縮尺で結ぶ。
+	func _stretch_vector(heading: Vector2, length_px: float) -> Vector2:
+		var d := heading.normalized() * (length_px / ClassicLooks.PX_PER_TILE)
+		return view.world(d.x, d.y, 0.0) - view.world(0.0, 0.0, 0.0)
+
+	# 通常・加算・地面・地面加算・画像加算。連射時にも全弾の分類は更新ごとに一度だけ。
+	# 順序を保ち、影だけは本体とは別に地面に登録。完全透明でも射線・判定・命中光は残す。
+	var _rows := [[], [], [], [], []]
+	# Only initially zero, reversible axes are stateful. Keep no disappeared shot IDs.
+	var _collapse_sim: Variant
+	var _collapse_map_generation: Variant
+	var _collapse_history := {} # native ID -> Vector3i(part, owner, positive-axis bits)
+	var _collapsed_rows := {}
+
+	func _group_shots(ids := PackedInt32Array()) -> void:
+		_decorative_parts.clear()
+		var marked: Variant = view.sim.get("classic_ru_laser_render_parts") if view != null and view.sim != null else null
+		_ru_laser_parts = marked if marked is Dictionary else {}
+		for rows: Array in _rows:
+			rows.clear()
+		var previous := _collapse_history
+		_collapse_history = {}
+		_collapsed_rows.clear()
 		var count := shots.size() / ClassicLooks.SHOT_STRIDE
+		var track := ids.size() == count
 		for i in count:
+			var k := i * ClassicLooks.SHOT_STRIDE
+			var part := int(shots[k])
+			var look := style_of(part)
+			if track and (look.collapse_width == 2 or look.collapse_height == 2):
+				var owner := int(shots[k + 7])
+				var id := ids[i]
+				var stamp: Vector3i = previous.get(id, Vector3i(part, owner, 0))
+				var bits := stamp.z if stamp.x == part and stamp.y == owner else 0
+				if look.collapse_width == 2 and shots[k + 5] > 0.0:
+					bits |= 1
+				if look.collapse_height == 2 and shots[k + 6] > 0.0:
+					bits |= 2
+				if bits != 0:
+					_collapse_history[id] = Vector3i(part, owner, bits)
+				if ((bits & 1) != 0 and shots[k + 5] <= 0.0) or ((bits & 2) != 0 and shots[k + 6] <= 0.0):
+					_collapsed_rows[i] = true
+			if looks.size() >= (i + 1) * 4 and looks[i * 4 + 1] <= 0.0:
+				continue
+			if (look.decorative_dimensions or look.omochi_draw_size or _ru_laser_parts.has(part)) and not _decorative_parts.has(part):
+				_decorative_parts.append(part)
+			var layer := 2 if look.ground_layer else 0
+			if look.texture_add:
+				layer = 4 if ClassicLooks.texture(look.image) != null else 1
+			elif look.bright:
+				layer += 1
+			_rows[layer].append(i)
+			if layer != 2 and not look.ground and ClassicLooks.shadow and looks.size() >= (i + 1) * 4 and looks[i * 4] > SHADOW_FROM:
+				_rows[2].append(i)
+
+	func _query_decorative_frames() -> void:
+		# No Native pass for scenes without an actually drawn marked sprite.
+		if not _decorative_queried:
+			_decorative_queried = true
+			if not _decorative_parts.is_empty():
+				var native: Object = view.sim.native
+				if native.has_method(&"get_classic_visual_frames"):
+					_decorative_frames = native.get_classic_visual_frames(_decorative_parts)
+	func _decorative_size(row: int, size: Vector2) -> Vector2:
+		_query_decorative_frames()
+		return ClassicLooks.decorative_dimensions(size, int(_decorative_frames[row])) if _decorative_frames.has(row) else size
+
+	func _omochi_render_size(row: int, size: Vector2) -> Vector2:
+		_query_decorative_frames()
+		var active: Variant = _decorative_frames.get(row)
+		return ClassicLooks.omochi_dimensions(size, active) if active is int and active >= 0 else size
+
+
+	# RUの光線の表示幅だけを、原作と同じ活動フレーム番号から求める。
+	func _ru_laser_render_size(row: int, size: Vector2) -> Vector2:
+		_query_decorative_frames()
+		var active: Variant = _decorative_frames.get(row)
+		if not active is int or active < 0:
+			return size
+		return Vector2(clampi(floori(float(active) / 3.0), 0, 6), size.y)
+
+	func draw_pass(canvas: CanvasItem, ground: bool, bright: bool, texture_add := false) -> void:
+		var layer := 4 if texture_add else (2 if ground else 0) + int(bright)
+		for i: int in _rows[layer]:
 			var k := i * ClassicLooks.SHOT_STRIDE
 			var look := style_of(int(shots[k]))
 			var foot_height := _foot(i)
@@ -523,17 +697,21 @@ class ClassicShotLayer extends Node2D:
 			# 画面の外の弾は省く。戦場全体を覆うほど大きな弾は、中心が画面の外でも絵が画面に掛かるので、
 			# 弾の大きさの半分だけ広げて調べる。
 			var reach := maxf(absf(shots[k + 5]), absf(shots[k + 6])) * 0.5
-			if not view.cull_rect.grow(48.0 + z + reach).has_point(foot):
+			if not view.cull_rect.grow(48.0 + z + reach + look.ring_radius).has_point(foot):
 				continue
 			# 浮いた弾の影は地面の層に描く（ユニットの下）
 			if ground and not bright and not look.ground and z > SHADOW_FROM and ClassicLooks.shadow:
 				canvas.draw_set_transform(foot, 0.0, Vector2(1.0, 0.5))
 				canvas.draw_circle(Vector2.ZERO, clampf(maxf(shots[k + 5], shots[k + 6]) * 0.4, 3.0, 24.0), Color(0, 0, 0, 0.28 * alpha))
 				canvas.draw_set_transform(Vector2.ZERO)
-			if bool(look.ground) != ground or bool(look.bright) != bright:
+			if layer == 2 and (not look.ground_layer or look.bright):
+				continue  # この層では影だけ
+			if look.get("skip_numbered_body", false):
 				continue
 			var base := foot - Vector2(0.0, 0.0 if look.ground else BASE_LIFT)
 			var center := base + ClassicLooks.lift(z, movetype, drop_degree)
+			if not look.ground and look.has("stone_cloud_owner"):
+				center += _stone_cloud_offset(int(shots[k + 7]), look.stone_cloud_owner)
 			var heading := Vector2(shots[k + 3], shots[k + 4])
 			if look.wave_face:
 				heading = tracker.heading_of(i, heading)
@@ -549,20 +727,73 @@ class ClassicShotLayer extends Node2D:
 			var color := Color(look.color, alpha)
 			var tex := _caster_texture(int(shots[k + 7])) if look.caster_image else ClassicLooks.texture(look.image)
 			if tex != null:
-				var region := ClassicLooks.frame_rect(look, tex.get_size(), age)
+				var activity := _anime_activity[i] if i < _anime_activity.size() else -1
+				var region := ClassicLooks.frame_rect(look, tex.get_size(), age, activity, z if looks.size() >= (i + 1) * ClassicLooks.LOOK_STRIDE else -1.0)
 				var size := Vector2(shots[k + 5], shots[k + 6])
+				if _ru_laser_parts.has(int(shots[k])):
+					size = _ru_laser_render_size(i, size)
+					if size.x == 0.0:
+						continue
+				elif look.omochi_draw_size:
+					size = _omochi_render_size(i, size)
+				elif look.decorative_dimensions:
+					size = _decorative_size(i, size)
+				var use_hude_width_floor: bool = look.hude_ground_width and size.y > 0.0
+				if use_hude_width_floor:
+					size.x = maxf(size.x, 4.0)
+				if ClassicLooks.hide_zero_size_body(look, size):
+					continue
+				if look.ring_radius > 0.0:
+					# 座標は術者チップの矩形中央から取る。飛行時も投影済みの足元が基準。
+					# 前後関係は通常弾のまま。戦場上で接触する部品の位置には触れない。
+					var owner := int(shots[k + 7])
+					if owner >= 0 and owner < view.sim.pos.size():
+						var offset: Vector2 = Vector2(shots[k + 1], shots[k + 2]) - view.sim.pos[owner]
+						var chip: Dictionary = view.sim.types[view.sim.utype[owner]].chip
+						if not offset.is_zero_approx():
+							center = ClassicLooks.ring_center(view.foot_of(owner), chip, offset, look.ring_radius)
+							screen_heading = heading.rotated(PI * 0.25)
+				elif look.stretch_from_owner and movetype == 0:
+					# 高さ0は伸び始め・縮み切った状態。元画像の寸法で一瞬復活させない。
+					if size.y <= 0.0:
+						continue
+					var owner := int(shots[k + 7])
+					if owner >= 0 and owner < view.sim.pos.size() and heading.length_squared() > 1e-10:
+						var span := _stretch_vector(heading, size.y)
+						var origin: Vector2 = view.foot_of(owner) if look.ground else view.body_center(owner)
+						center = origin + span * 0.5
+						size.y = span.length()
+				if _collapsed_rows.has(i) or (shots[k + 5] <= 0.0 and look.collapse_width == 1 and not use_hude_width_floor) \
+						or (shots[k + 6] <= 0.0 and look.collapse_height == 1):
+					continue
 				if size.x <= 0.0 or size.y <= 0.0:
 					size = region.size
-				ClassicLooks.draw_image(canvas, tex, region, center, size, ClassicLooks.angle(look, screen_heading, age), color, look)
+				var hitbox_axis := Vector2.ZERO
+				if hitbox_axes.has(i):
+					hitbox_axis = _screen_heading(shots[k + 1], shots[k + 2], foot_height[1], hitbox_axes[i])
+				var mirror_x := bool(look.get("caster_mirror_uv", false)) and ClassicLooks.caster_mirror_for_heading(heading)
+				ClassicLooks.draw_image(canvas, tex, region, center, size, ClassicLooks.angle(look, screen_heading, age, hitbox_axis), color, look, mirror_x)
 			elif ClassicLooks.blank_style == "line":
 				var tail := center - screen_heading * 10.0
 				canvas.draw_line(tail, center, LINE_COLORS[0] * color, 7.0, true)
 				canvas.draw_line(tail, center, LINE_COLORS[1] * color, 2.5, true)
 				canvas.draw_circle(center, 2.5, LINE_COLORS[2] * color, true, -1, true)
-		if not ground and not bright:
+		if not ground and not bright and not texture_add:
 			_draw_rays(canvas)
+			_draw_support_icons(canvas)
 		if not ground and bright:
 			_draw_flashes(canvas)
+
+	# 64コマ、1コマにつき2px上昇して不透明度を3ずつ下げる（研究 §44.5）。
+	func _draw_support_icons(canvas: CanvasItem) -> void:
+		for icon: Dictionary in support_icons:
+			var tex := ClassicLooks.texture(icon.image)
+			if tex == null: continue
+			var p: Vector2 = icon.pos
+			var age := int((now - float(icon.tick) / float(view.sim.rate())) * ClassicLooks.original_fps)
+			var center: Vector2 = view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y))
+			center.y -= BASE_LIFT + 2 * age
+			canvas.draw_texture(tex, center - tex.get_size() * 0.5, Color(1, 1, 1, (255 - 3 * age) / 255.0))
 
 	# 射線（ray、§2.11）：色があり、force_ray か撃った人が人の操作する側のとき、出た所から弾まで線を引く。
 	func _draw_rays(canvas: CanvasItem) -> void:
@@ -578,7 +809,9 @@ class ClassicShotLayer extends Node2D:
 			var sy := rays[r + 2]
 			var start: Vector2 = view.world(sx, sy, view.renderer.ground_at(sx, sy)) - Vector2(0.0, BASE_LIFT)
 			var end: Vector2 = _foot(i)[0] - Vector2(0.0, BASE_LIFT)
-			canvas.draw_line(start, end, Color8(int(rays[r + 4]), int(rays[r + 5]), int(rays[r + 6]), int(rays[r + 3])), 1.5, true)
+			var part := int(shots[i * ClassicLooks.SHOT_STRIDE])
+			var tint := Color8(int(rays[r + 4]), int(rays[r + 5]), int(rays[r + 6]), int(rays[r + 3]))
+			ClassicLooks.draw_ray(canvas, start, end, tint, 1.5, true, style_of(part).get("vt_ray_gradient", false))
 
 	func _human_side(unit: int) -> bool:
 		var sim = view.sim
@@ -588,22 +821,62 @@ class ClassicShotLayer extends Node2D:
 		return side >= 0 and side < sim.auto_teams.size() and not bool(sim.auto_teams[side])
 
 	# 消えた所の光（flash・flash_image）。加算で、時間とともに薄くする。
+	func _append_hit_flash(record: Dictionary) -> void:
+		flashes.append(record)
+		if not record.has("attached_unit"):
+			return
+		# 既存のDevour互換判定を通った命中光だけ、対象ごとに最新8件を残す。
+		var unit: int = record.attached_unit
+		var kept := 0
+		for i in range(flashes.size() - 1, -1, -1):
+			if flashes[i].get("attached_unit", -1) == unit:
+				kept += 1
+				if kept > 8:
+					flashes.remove_at(i)
+
+
+	static func _devour_attached_flash(sim: Variant, part: int, look: Dictionary) -> bool:
+		return sim.classic_devour_flash_parts.has(part) \
+			and look.get("flash_size", 0.0) == 32.0 and look.get("flash_anime", 0) == 9 \
+			and String(look.get("flash_image", "")).get_file() == "pipochi_9.png" \
+			and ClassicLooks.texture(look.flash_image) != null
+
+	static func _flash_frame_seconds(flash: Dictionary) -> float:
+		return 6.0 / ClassicLooks.original_fps if flash.has("attached_unit") else ClassicLooks.flash_frame_seconds()
+
+	static func _flash_life(flash: Dictionary) -> float:
+		return 9.0 * _flash_frame_seconds(flash) if flash.has("attached_unit") else ClassicLooks.flash_life(flash.style)
+
+	static func _flash_target_valid(flash: Dictionary, sim: Variant) -> bool:
+		# The original death cleanup unlinks all of the unit's attached hit flashes.
+		if not flash.has("attached_unit"):
+			return true
+		var unit: int = flash.attached_unit
+		return unit >= 0 and unit < sim.pos.size() and sim.alive[unit] != 0
+
+
+	static func _flash_position(flash: Dictionary, sim: Variant) -> Vector2:
+		var unit: int = flash.get("attached_unit", -1)
+		if unit >= 0 and unit < sim.pos.size() and sim.alive[unit] != 0:
+			return sim.pos[unit]
+		return flash.pos
+
 	func _draw_flashes(canvas: CanvasItem) -> void:
 		for flash: Dictionary in flashes:
-			var p: Vector2 = flash.pos
+			var p := _flash_position(flash, view.sim)
 			var point: Vector2 = view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y)) - Vector2(0.0, BASE_LIFT)
 			if not view.cull_rect.grow(64.0).has_point(point):
 				continue
 			var look: Dictionary = flash.style
 			var age := now - float(flash.born)
-			var fade := 1.0 - age / ClassicLooks.flash_life(look)
-			var tint := Color(look.color, clampf(fade, 0.0, 1.0) * float(look.get("flash_alpha", 1.0)))
+			var fade := 1.0 - age / _flash_life(flash)
+			var tint := Color(look.get("flash_color", look.color), clampf(fade, 0.0, 1.0) * float(look.get("flash_alpha", 1.0)))
 			var tex := ClassicLooks.texture(look.flash_image)
 			if tex != null:
 				# 原作（0x4DFBB0）：(flash+1)×16 px の四角に、flash_anime 枚のコマを順に出す（#1942）。
 				var count: int = look.get("flash_anime", 1)
 				var width := tex.get_width() / float(count)
-				var frame := mini(floori(age / ClassicLooks.flash_frame_seconds()), count - 1)
+				var frame := mini(floori(age / _flash_frame_seconds(flash)), count - 1)
 				var side: float = look.get("flash_size", 32.0)
 				tint.a = float(look.get("flash_alpha", 1.0))
 				canvas.draw_texture_rect_region(tex, Rect2(point - Vector2(side, side) * 0.5, Vector2(side, side)),
@@ -614,15 +887,16 @@ class ClassicShotLayer extends Node2D:
 				canvas.draw_circle(point, radius * 0.5, Color(tint, tint.a * 0.7), true, -1, true)
 
 
-# ClassicShotLayer の1つの描き方（ふつう・加算・地面・地面の加算）。描く中身は ClassicShotLayer が持つ。
+# ClassicShotLayer の1つの描き方（ふつう・加算・地面・地面の加算・原作の画像加算）。描く中身は ClassicShotLayer が持つ。
 class ClassicShotPass extends Node2D:
 	var layer
 	var ground := false
 	var bright := false
+	var texture_add := false
 
 	func _draw() -> void:
 		if layer != null:
-			layer.draw_pass(self, ground, bright)
+			layer.draw_pass(self, ground, bright, texture_add)
 
 
 # 同じ刻みで届いた発射点・終点・幅を地図へ投影して、短い残光を描く。
@@ -892,6 +1166,10 @@ class LineLayer extends Node2D:
 		if text.is_empty():
 			return
 		var face := _face(face_path, face_key)
+		var line_rules: Dictionary = view.sim.rules if view != null and view.sim != null else {}
+		var fallback: Variant = line_rules.get("classic_line_face_fallback")
+		if face == null and fallback is String and not fallback.is_empty() and fallback != face_path:
+			face = _face(fallback, face_key)
 		for w: Dictionary in windows:
 			if int(w.unit) == unit:
 				windows.erase(w)
@@ -915,6 +1193,10 @@ class LineLayer extends Node2D:
 		for i in range(windows.size() - 1, -1, -1):
 			var w: Dictionary = windows[i]
 			w.age = float(w.age) + delta * FPS
+			if (float(w.age) >= float(w.frames) + GROW * 2 and view != null and view.sim != null
+					and is_same(view.sim.rules.get("classic_line_death_outro"), true)
+					and not _classic_death_outro(int(w.unit))):
+				w["classic_outro_expired"] = true
 			if float(w.age) >= float(w.frames) + GROW + CLOSE:
 				windows.remove_at(i)
 		queue_redraw()
@@ -947,18 +1229,27 @@ class LineLayer extends Node2D:
 		_faces[cache_key] = texture
 		return texture
 
+	func _classic_death_outro(unit: int) -> bool:
+		return (view != null and view.sim != null and
+			is_same(view.sim.rules.get("classic_line_death_outro"), true)
+			and unit >= 0 and unit < view.sim.n and view.sim.alive[unit] == 0 and view.sim.hp[unit] <= 0.0)
+
 	func _draw() -> void:
 		if windows.is_empty():
 			return
 		var font := ThemeDB.fallback_font
 		for i in windows.size():
 			var w: Dictionary = windows[i]
+			if is_same(w.get("classic_outro_expired"), true):
+				continue
 			var age := float(w.age)
 			var frames := float(w.frames)
 			var scale := 1.0
 			var alpha := 1.0
 			if age < GROW:
 				scale = (floorf(age) + 1.0) / GROW
+			elif _classic_death_outro(int(w.unit)):
+				alpha = clampf((383.0 + 8.0 * (frames - age)) / 255.0, 0.0, 1.0)
 			elif age > frames + GROW:
 				var over := age - frames - GROW
 				scale = maxf(0.0, 1.0 - over / GROW)
@@ -1244,6 +1535,10 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_hp_layer.view = self
 	_hp_layer.z_index = 3
 	add_child(_hp_layer)
+	_status_layer = StatusLayer.new()
+	_status_layer.view = self
+	_status_layer.z_index = 3
+	add_child(_status_layer)
 	if sim.types.any(func(type: Dictionary) -> bool: return type.has("homing_shot")) and sim.native.has_method("get_homing_shots"):
 		_homing_layer = HomingLayer.new()
 		_homing_layer.show_children = sim.native.has_method("get_homing_shot_children") and sim.types.any(
@@ -1646,6 +1941,38 @@ static func atlas_width(sizes: Array) -> int:
 	return aw
 
 
+# ユニットの絵を描く大きさ（x, y）と、その大きさでの足元の点（z, w）。
+# 兵種の chip に draw_w・draw_h（原作の dat の w・h）があればその大きさ、無ければ絵の大きさのまま。
+# 当たりの大きさや選択の枠（chip の w・h）は変えない。描く大きさだけの決まり（#2524）。
+static func unit_draw_geometry(chip: Dictionary, pixels: Vector2, foot: Vector2) -> Vector4:
+	var draw := pixels
+	var width: Variant = chip.get("draw_w", 0)
+	var height: Variant = chip.get("draw_h", 0)
+	if (width is float or width is int) and is_finite(float(width)) and float(width) > 0.0:
+		draw.x = float(width)
+	if (height is float or height is int) and is_finite(float(height)) and float(height) > 0.0:
+		draw.y = float(height)
+	# 足元の点も同じ割合で動かす（絵の中の同じ場所が地面に付く）。
+	var scaled_foot := foot * (draw / pixels) if pixels.x > 0.0 and pixels.y > 0.0 else foot
+	return Vector4(draw.x, draw.y, scaled_foot.x, scaled_foot.y)
+
+
+const STONE_DEFAULT := "stone_unit.png"
+const STONE_DIR := "res://data/local/status/"
+
+
+# 石化の絵を読む。無ければ null（その場合は status_visual.gd の灰色の重ね描きで代用する）。
+func _load_stone_image(file_name: String) -> Image:
+	var path := STONE_DIR + file_name.get_file()
+	if not FileAccess.file_exists(path):
+		return null
+	var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+	if img == null or img.is_empty():
+		return null
+	img.convert(Image.FORMAT_RGBA8)
+	return img
+
+
 func _build_atlas() -> void:
 	# 詰める絵の一覧：[画像, 足元の点]
 	var images: Array = []
@@ -1668,6 +1995,17 @@ func _build_atlas() -> void:
 			else:
 				unit_slot.append(-1)
 	var rig_slots := _rig_view.append_atlas_images(sim, images)
+	# 石化の絵（原作どおり、石になった体を石の絵に差し替える）。画像は公開リポジトリに入れず、PC 側の
+	#   data/local/status/ に置く（.gitignore 済み）。兵種に "stoned_unit"（ファイル名）があればそれ、無ければ stone_unit.png。
+	var stone_slot := {}   # ファイル名 → images の番号（無ければ入れない）
+	if batcher.has_method(&"set_stone_kinds"):
+		for ti in sim.types.size():
+			var name := String(sim.types[ti]["chip"].get("stoned_unit", STONE_DEFAULT))
+			if not stone_slot.has(name) and not name.is_empty():
+				var img := _load_stone_image(name)
+				if img != null:
+					stone_slot[name] = images.size()
+					images.append([img, Vector2(img.get_width() * 0.5, img.get_height())])
 	var shadow_slot := images.size()
 	var simg := Image.create_empty(32, 16, false, Image.FORMAT_RGBA8)
 	for y in 16:
@@ -1777,9 +2115,43 @@ func _build_atlas() -> void:
 		kind_of.append(batcher.add_kind(uv, Vector2(im.get_size()), images[k][1]))
 	_atlas = ImageTexture.create_from_image(atlas_img)
 	var uk := PackedInt32Array()
-	for slot in unit_slot:
-		uk.append(kind_of[slot] if slot >= 0 else -1)
+	var sized_kinds := {}   # [絵の番号, 描く大きさと足元] → 大きさを変えた絵の種類（同じものは使い回す）
+	for i in unit_slot.size():
+		var slot := unit_slot[i]
+		if slot < 0:
+			uk.append(-1)
+			continue
+		# 原作の w・h（描く大きさ）があれば、絵をその大きさに伸び縮みして描く。i は 兵種×2＋陣営。
+		var pixels := Vector2((images[slot][0] as Image).get_size())
+		var g := unit_draw_geometry(sim.types[i >> 1]["chip"], pixels, images[slot][1])
+		var draw_size := Vector2(g.x, g.y)
+		if draw_size == pixels:
+			uk.append(kind_of[slot])
+			continue
+		var key := [slot, g]
+		if not sized_kinds.has(key):
+			var uv := Rect2(Vector2(places[slot]) / Vector2(aw, ah), pixels / Vector2(aw, ah))
+			sized_kinds[key] = batcher.add_kind(uv, draw_size, Vector2(g.z, g.w))
+		uk.append(sized_kinds[key])
 	batcher.set_unit_kinds(uk)
+	if not stone_slot.is_empty():
+		var sk := PackedInt32Array()
+		var stone_sized := {}
+		for i in unit_slot.size():
+			var name := String(sim.types[i >> 1]["chip"].get("stoned_unit", STONE_DEFAULT))
+			if unit_slot[i] < 0 or not stone_slot.has(name):
+				sk.append(-1)
+				continue
+			# 石の絵は、体の大きさ（絵の描く大きさ）いっぱいに伸ばす。足元は体と同じ。
+			var g := unit_draw_geometry(sim.types[i >> 1]["chip"], Vector2((images[unit_slot[i]][0] as Image).get_size()), images[unit_slot[i]][1])
+			var key := [name, g]
+			if not stone_sized.has(key):
+				var simg_size := Vector2((images[stone_slot[name]][0] as Image).get_size())
+				var uv := Rect2(Vector2(places[stone_slot[name]]) / Vector2(aw, ah), simg_size / Vector2(aw, ah))
+				stone_sized[key] = batcher.add_kind(uv, Vector2(g.x, g.y), Vector2(g.z, g.w))
+			sk.append(stone_sized[key])
+		batcher.set_stone_kinds(sk)
+		_stone_textured = true
 	_rig_view.set_atlas_kinds(rig_slots, kind_of, batcher, places, Vector2(aw, ah))
 	batcher.set_shadow_kind(kind_of[shadow_slot])
 
@@ -2663,6 +3035,8 @@ func advance(delta: float) -> void:
 	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
 	anim_time += delta
 	_hp_layer.queue_redraw()
+	if _status_layer != null:
+		_status_layer.queue_redraw()
 	if _homing_layer != null:
 		_homing_layer.refresh()
 	if _piercing_layer != null:
@@ -2733,6 +3107,41 @@ func project_foot(p: Vector2, i: int) -> Vector2:
 func body_center(i: int) -> Vector2:
 	var chip: Dictionary = sim.types[sim.utype[i]]["chip"]
 	return foot_of(i) - Vector2(0, float(chip["h"]) * 0.45)
+
+
+# 状態異常の見た目を、画面の中のユニットぶん描く。効果に "visual" が無い戦闘では、すぐ戻る。
+func draw_status_visuals(node: Node2D) -> void:
+	if _status_visuals_for != sim.effect_names.size():
+		_status_visuals_for = sim.effect_names.size()
+		_status_visuals.clear()
+		for b in sim.effect_names.size():
+			var kind := String(effect_defs.get(sim.effect_names[b], {}).get("visual", ""))
+			if kind == "stone" and _stone_textured:
+				continue   # 石の絵に差し替えて描くので、重ね描きは要らない
+			if not kind.is_empty() and StatusVisual.has_kind(kind):
+				_status_visuals[b] = kind
+		_status_visuals_mask = 0
+		for b: int in _status_visuals:
+			_status_visuals_mask |= 1 << b
+	if _status_visuals_mask == 0:
+		return
+	var cull: Rect2 = cull_rect
+	for i in sim.n:
+		if sim.alive[i] == 0 or (sim.eff[i] & _status_visuals_mask) == 0:
+			continue
+		var foot := foot_of(i)
+		if not cull.has_point(foot):
+			continue
+		var chip: Dictionary = sim.types[sim.utype[i]]["chip"]
+		var h := float(chip.get("h", 24))
+		var w := float(chip.get("w", 16))
+		var f := foot - node.position
+		var c := {"foot": f, "body": f - Vector2(0, h * 0.45), "head": f - Vector2(0, h + 2.0), "w": w, "h": h,
+			"t": anim_time, "seed": fposmod(float(i) * 0.6180339, 1.0), "color": Color.WHITE}
+		for b: int in _status_visuals:
+			if sim.eff[i] & (1 << b):
+				c["color"] = effect_color(String(sim.effect_names[b]))
+				StatusVisual.draw(node, _status_visuals[b], c)
 
 
 func draw_effects(node: Node2D, i: int) -> void:

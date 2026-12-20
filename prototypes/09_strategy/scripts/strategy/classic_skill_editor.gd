@@ -12,7 +12,8 @@ const PlaybackView := preload("classic_skill_playback_view.gd")
 const UnitStats := preload("res://scripts/unit_stats.gd")
 
 const FUNC_LABELS := {"sword": "sword（隣の敵へ）", "missile": "missile（弾）", "heal": "heal（回復）",
-	"summon": "summon（召喚）", "status": "status（能力の変化）"}
+	"summon": "summon（召喚）", "status": "status（能力の変化）",
+	"none": "none（働きなし：直接は使わない。原作の func なし）"}
 const STR_LABELS := {"attack": "攻撃", "magic": "魔力", "attack_magic": "攻撃と魔力", "attack_dext": "攻撃と技量",
 	"magic_dext": "魔力と技量", "fix": "固定の量"}
 const OPEN_GROUPS := ["基本", "つなぎ"]
@@ -35,6 +36,9 @@ var _entry_button: Button
 var _delete_button: Button
 var _part_message: Label
 var _attr_index := {}
+var _preview_owner_hint: Label
+var _preview_owner_clear: Button
+signal preview_owner_cleared
 
 
 func _init(work: Dictionary, id: String) -> void:
@@ -106,6 +110,16 @@ func _build_side() -> void:
 	playback_view.rebuild = _make_playback
 	side.add_child(playback_view)
 	playback_view.add_controls(side)
+	_preview_owner_hint = Label.new()
+	_preview_owner_hint.name = "ClassicPreviewOwnerHint"
+	_preview_owner_hint.hide()
+	side.add_child(_preview_owner_hint)
+	_preview_owner_clear = Button.new()
+	_preview_owner_clear.name = "ClassicPreviewOwnerClear"
+	_preview_owner_clear.text = "下見の術者指定を解除"
+	_preview_owner_clear.hide()
+	_preview_owner_clear.pressed.connect(func(): preview_owner_cleared.emit())
+	side.add_child(_preview_owner_clear)
 
 	side.add_child(HSeparator.new())
 	var lua_row := HBoxContainer.new()
@@ -243,10 +257,11 @@ func _field_control(part: Dictionary, row: Array) -> Control:
 			choice.name = "ClassicField_" + key
 			choice.add_item("指定なし（missile）")
 			choice.set_item_metadata(0, "")
-			for func_name: String in Classic.FUNCS:
+			var names: Array = Classic.FUNCS + [Classic.FUNC_NONE]   # none は働きなし（#2288）。最後に並べる
+			for func_name: String in names:
 				choice.add_item(FUNC_LABELS.get(func_name, func_name))
 				choice.set_item_metadata(choice.item_count - 1, func_name)
-			choice.select(maxi(0, Classic.FUNCS.find(String(part.get(key, ""))) + 1))
+			choice.select(maxi(0, names.find(String(part.get(key, ""))) + 1))
 			choice.item_selected.connect(func(index: int):
 				var value: String = choice.get_item_metadata(index)
 				if value.is_empty():
@@ -266,7 +281,7 @@ func _field_control(part: Dictionary, row: Array) -> Control:
 		"refs": line.placeholder_text = "部品名（、で区切る。別の技は 技ID#部品名）"
 		"mixed": line.placeholder_text = "数・true/false・文字"
 	line.text_changed.connect(func(value: String):
-		var parsed := _parse(value, String(row[2]))
+		var parsed := _parse(value, String(row[2]), Classic.reference_limit(part, key), key)
 		line.modulate = Color.WHITE if parsed.ok else ERROR_COLOR
 		if not parsed.ok:
 			return
@@ -329,7 +344,7 @@ static func _shown(value: Variant, kind: String) -> String:
 
 
 # 編集の文字を欄の値に直す。{"ok": 読めたか, "empty": 空（欄を消す）, "value": 値}
-static func _parse(text: String, kind: String) -> Dictionary:
+static func _parse(text: String, kind: String, limit := Classic.REF_MAX, key := "") -> Dictionary:
 	var value := text.strip_edges()
 	if value.is_empty():
 		return {"ok": true, "empty": true}
@@ -338,7 +353,7 @@ static func _parse(text: String, kind: String) -> Dictionary:
 			if not value.is_valid_float():
 				return {"ok": false}
 			var number := float(value)
-			if not is_finite(number) or absf(number) > Classic.NUMBER_LIMIT:
+			if not Classic.number_ok(number, key):
 				return {"ok": false}
 			return {"ok": true, "empty": false, "value": _plain_number(number)}
 		"refs":
@@ -349,7 +364,7 @@ static func _parse(text: String, kind: String) -> Dictionary:
 					refs.append(ref)
 			if refs.is_empty():
 				return {"ok": true, "empty": true}
-			return {"ok": refs.size() <= Classic.REF_MAX, "empty": false, "value": refs}
+			return {"ok": refs.size() <= limit, "empty": false, "value": refs}
 		"mixed":
 			if value in ["true", "on"]:
 				return {"ok": true, "empty": false, "value": true}
@@ -558,3 +573,10 @@ func _after_edit(notify := true) -> void:
 	playback_view.mark_stale()
 	if notify:
 		edited.emit()
+
+
+func set_preview_owner(path: String, person_name: String) -> void:
+	playback_view.set_preview_caster_chip(path)
+	_preview_owner_hint.text = "下見の術者: " + person_name
+	_preview_owner_hint.visible = not path.is_empty()
+	_preview_owner_clear.visible = not path.is_empty()

@@ -3,6 +3,10 @@
 # メニューごとに別の user:// ファイルへ保存する。ファイルが無い間は元の並びのまま。
 extends RefCounted
 
+# ファイル名に使えない区切りで、同名の帯とは別に順序・表示を保存する。
+const EFFECT_PREFIX := "effect:"
+const OUTPUT_PREFIX := "output:"
+const OBJECT_CATALOG := "res://scripts/strategy/cutscene_object_catalog.json"
 const Settings := preload("cutscene_curve_menu_settings.gd")
 # 保存名 → 設定画面の題名（AviUtl2 の設定メニューの項目名）。
 const MENUS := {
@@ -47,7 +51,7 @@ static func open(board: Control, key: String) -> ConfirmationDialog:
 	var node_name := "StoryMenuSettings_" + key
 	var dialog := board.get_node_or_null(NodePath(node_name)) as ConfirmationDialog
 	if dialog == null:
-		dialog = Settings.new()
+		dialog = Settings.new(key == "object")
 		dialog.name = node_name
 		dialog.title = MENUS[key]
 		board.add_child(dialog)
@@ -55,17 +59,36 @@ static func open(board: Control, key: String) -> ConfirmationDialog:
 	# 未保存の項目には、元のメニューでの階層をラベル欄に入れておく。
 	var items := entries(key, found.labels, found.defaults)
 	for i in mini(items.size(), dialog.rows.get_child_count()):
-		dialog.rows.get_child(i).get_child(2).text = items[i].folder
+		var row: Node = dialog.rows.get_child(i)
+		row.get_child(2).text = items[i].folder
+		var id: String = items[i].name
+		if key == "object" and (id.begins_with(EFFECT_PREFIX) or id.begins_with(OUTPUT_PREFIX)):
+			var label := id.get_slice(":", 1)
+			row.set_meta(&"menu_key", id)
+			row.get_child(1).text = label
+			row.get_child(1).tooltip_text = label + ("（出力）" if id.begins_with(OUTPUT_PREFIX) else "（フィルタ効果）")
+			row.get_child(0).accessibility_name = label + "を表示"
+			row.get_child(2).accessibility_name = label + "のラベル"
 	return dialog
 
 
 # 余白メニューの JSON の枝（["名前", [子...]] か "名前" の並び）を設定どおりに組み直す。
-static func object_tree(branch: String, tree: Array) -> Array:
+static func object_tree(branch: String, tree: Array, effects := {}) -> Array:
 	if branch not in OBJECT_BRANCHES or not FileAccess.file_exists(file("object")):
 		return tree
 	var labels := []
 	var defaults := {}
 	_leaves(tree, "", labels, defaults)
+	for i in labels.size():
+		var name: String = labels[i]
+		if effects.has(name):
+			labels[i] = EFFECT_PREFIX + name
+			defaults[labels[i]] = defaults[name]
+	return ordered_objects(labels, defaults, EFFECT_PREFIX if not effects.is_empty() else "")
+
+
+# 見出しの入出力候補も、候補を絞った後で共通の順序・階層・表示を適用する。
+static func ordered_objects(labels: Array, defaults: Dictionary, prefix_to_hide: String) -> Array:
 	var result := []
 	var folders := {}
 	for item in entries("object", labels, defaults):
@@ -80,7 +103,7 @@ static func object_tree(branch: String, tree: Array) -> Array:
 				list.append([part, children])
 				folders[path] = children
 			list = folders[path]
-		list.append(item.name)
+		list.append(item.name.trim_prefix(prefix_to_hide) if not prefix_to_hide.is_empty() else item.name)
 	return result
 
 
@@ -187,6 +210,18 @@ static func _labels(board: Control, key: String) -> Dictionary:
 				for entry: Variant in tree:
 					if entry is Array and entry[0] == branch:
 						_leaves(preload("cutscene_alias.gd").extend_tree(branch, entry[1]), "", labels, defaults)
+			# 実機の設定一覧はメニューの枝を展開した順とは異なる。
+			# 出力専用の設定はここだけに追加し、空白側の候補には入れない。
+			var catalog: Array = JSON.parse_string(FileAccess.get_file_as_string(OBJECT_CATALOG))
+			for label in labels:
+				if not catalog.has(label):
+					catalog.append(label)
+			labels = catalog
+			# 実機の新規効果は既定項目の後ろ。空白から追加する独立帯には混ぜない。
+			for alias: Dictionary in preload("cutscene_effect_alias.gd").registered():
+				var id: String = EFFECT_PREFIX + alias.name
+				labels.append(id)
+				defaults[id] = alias.label
 		"movement":
 			for item: Array in load(MOVEMENT_MENU).ITEMS:
 				labels.append(item[0])

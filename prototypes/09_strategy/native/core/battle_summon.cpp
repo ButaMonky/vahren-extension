@@ -158,7 +158,7 @@ int Battle::summon_units(int source, const std::vector<int> &unit_types, Vec2 ce
 		Unit &child = units[unit];
 		child.h = hts[cidx(child.pos)];
 		child.effects = effects_at(child.pos, child.fly);
-		child.facing = facing;
+		child.set_facing(facing);
 		if (!join && i == 0) squad.leader = unit;
 		out.push_back(unit);
 	}
@@ -179,6 +179,7 @@ bool Battle::dismiss_unit(int id) {
 	if (winner != -1 || id < 0 || id >= (int)units.size()) return false;
 	Unit &u = units[id];
 	if (!u.alive || u.fixed) return false;
+	u.retreating = false;   // 通常の消去と、退却による生存離脱を区別する。
 	deactivate_unit(u);   // 呼び手の数を減らし、溜め中の技を取り消す。EV_DEATH は出さない
 	u.strike = {};
 	u.target = -1;

@@ -186,6 +186,12 @@ func _check_palette_switch_windows(board: Control, panel: Control) -> void:
 				var value: Color = picker.color
 				var point: Vector2 = picker.palette.position + picker.palette.size * Vector2(2.5, 2.5) / 8
 				var cell_tip := picker.get_tooltip(point)
+				# このマスの色を表示する。選択中の半透明の色を流用しない。
+				var expected := "パレット : default\nR : 191\nG : 191\nB : 0\n#bfbf00　右クリックでメニュー"
+				if index == 1:
+					expected = "プリセット名 : 朝の海\nパレット : 海辺\nR : 47\nG : 134\nB : 224\n#2f86e0　右クリックでメニュー"
+				_check(cell_tip == expected, place + " マス18の案内 " + names[index])
+				_check(picker.get_tooltip(picker.palette.end) == "", place + " パレットの右下端は領域外")
 				var code: String = picker.hex.text
 				var motion := InputEventMouseMotion.new()
 				motion.position = switch.get_global_transform_with_canvas() * (switch.size / 2)

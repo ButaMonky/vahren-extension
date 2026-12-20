@@ -58,6 +58,14 @@ func setup(editor: Control) -> void:
 	range_end.name = &"StoryRangeEnd"
 	volume.setup(editor, _key("♪", "プレビュー再生の音量を変更", Callable()))
 	lens.setup(editor, _key("⊕", "拡大表示", Callable()))
+	var placement := CheckButton.new()
+	placement.name = &"StoryPreviewPlacementGuideToggle"
+	placement.text = "配置の目安"
+	placement.tooltip_text = "作品面と、各辺から5％内側に線を表示します。配置の目安で、実際の表示範囲を保証するものではありません。"
+	placement.size_flags_vertical = SIZE_SHRINK_CENTER
+	placement.toggled.connect(func(active: bool) -> void:
+		board._preview_stage.set_placement_guide_visible(active))
+	add_child(placement)
 	back.disabled = true
 	forward.disabled = true
 	range_start.disabled = true

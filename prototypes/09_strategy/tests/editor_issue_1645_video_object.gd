@@ -116,10 +116,14 @@ func _exercise(extent: Vector2i, tools: bool) -> void:
 	_check(dialog != null and dialog.visible, "ファイル選択窓")
 	if dialog == null:
 		return
-	dialog.hide()
+	_check(dialog.title == "動画ファイル" and dialog.file_mode == FileDialog.FILE_MODE_OPEN_FILE, "動画ファイルの窓名と単一選択")
 	if not tools:
-		dialog.canceled.emit()
+		var before_cancel := [board.shot.duplicate(true), board._edit_view(), board._history.duplicate(true), board._history_position]
+		dialog.get_cancel_button().pressed.emit()
+		await _settle()
+		_check(not is_instance_valid(dialog) and before_cancel == [board.shot, board._edit_view(), board._history, board._history_position], "取消で帯・選択・時刻・履歴を保持")
 		return
+	dialog.hide()
 	var source := ProjectSettings.globalize_path("user://video_%d_%d.gif" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var stream := FileAccess.open(source, FileAccess.WRITE)
 	_check(stream != null, "GIFを準備")

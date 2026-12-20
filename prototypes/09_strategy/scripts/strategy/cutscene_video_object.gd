@@ -72,9 +72,9 @@ static func _set_value(value: Variant, board: Control, track: Dictionary, field:
 static func _choose(board: Control, track: Dictionary) -> void:
 	var dialog := FileDialog.new()
 	dialog.name = &"StoryVideoDialog"
-	dialog.title = "動画ファイル"
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dialog.title = "動画ファイル"
 	var patterns := PackedStringArray()
 	for extension: String in Media.INPUT_FORMATS:
 		patterns.append("*."+extension)

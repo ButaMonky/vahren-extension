@@ -112,6 +112,9 @@ func _run() -> void:
 	await _clip_refresh(board, true)
 	board.free()
 	await _wait_resume_cases()
+	await _step_fractional_cases()
+	await _wait_button_display_cases()
+	await _wait_audio_display_cases()
 	print("素材と再生 成功 %d 失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -350,5 +353,291 @@ func _wait_resume_case(route: String) -> void:
 			label + "従来のシークと待ち初期化")
 	_check(board.shot == before and history == board.get_edit_history() and not board.is_edit_dirty(), label + "作品と履歴を変更しない")
 	board.pause()
+	board.free()
+	await _settle()
+
+
+# シークバーと前後ボタンに同じ窓の整数座標で押下・解放を送る。
+func _step_click(control: Control, dx := 0) -> void:
+	var point := control.get_global_rect().get_center().round() + Vector2(dx, 0)
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	root.push_input(motion, true)
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = down
+		click.position = point
+		click.global_position = point
+		root.push_input(click, true)
+	_check(root.gui_get_hovered_control() == control, "再生列の入力先 %s" % point)
+
+
+# 1コマだけ出る字幕で、時刻だけでなく実際に描画に渡されるコマを確認する。
+func _step_caption(board: Board, frame: int) -> bool:
+	var player := board._scene_player
+	var line := board._timeline
+	var texts: Array = player.surface._pose.texts
+	return line.frame_range._frame(line, player.scrub.value) == frame \
+		and player.surface.seconds == player.scrub.value and texts.size() == 1 \
+		and texts[0].pose.text == "F%03d" % frame and texts[0].visible_characters == -1
+
+
+# 中央直前（59コマ目の後半）と直後（60コマ目の前半）から各方向へ1回だけ送る。
+func _step_fractional_cases() -> void:
+	var tracks := []
+	for frame in range(58, 62):
+		tracks.append({"kind":"text", "id":"label%d" % frame, "layer":1,
+			"start":frame / 60.0, "end":(frame + 1) / 60.0, "properties":{"text":"F%03d" % frame}})
+	for extent: Vector2i in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		var board := Board.new()
+		root.add_child(board)
+		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		board.edit_shot({"duration":2.0, "layer_order":"free", "tracks":tracks.duplicate(true)})
+		board._panel_layout._set_open("player", true)
+		await _settle()
+		var player := board._scene_player
+		var before := board.shot.duplicate(true)
+		var history := board.get_edit_history()
+		for linked in [true, false]:
+			if not linked:
+				board.seek(0.5)
+				player._action(10)
+			_check(player.follow == linked and player.is_visible_in_tree(), "シーン再生の連動切替")
+			for frame: int in [59, 60]:
+				for direction: int in [-1, 1]:
+					var label := "%d幅・連動%s・F%03dから%+d" % [extent.x, linked, frame, direction]
+					_step_click(player.scrub, -2 if frame == 59 else 1)
+					var t: float = player.scrub.value
+					_check(_step_caption(board, frame) and ((t * 60.0 > 59.5) if frame == 59 else (t * 60.0 < 60.5)), label + "：出発")
+					_step_click(player.previous if direction < 0 else player.next)
+					var target: float = (frame + direction) / 60.0
+					_check(_step_caption(board, frame + direction) and player.scrub.value == target \
+						and board.time == (target if linked else 0.5), label + "：隣のコマ")
+		_check(board.shot == before and history == board.get_edit_history() and not board.is_edit_dirty(), "送りで作品・履歴は不変")
+		_step_limits(board)
+		board.free()
+		await _settle()
+
+
+# 隣の実フレームがない側は従来の尺そのものへ。整数コマの乗算誤差も区別する。
+func _step_limits(board: Board) -> void:
+	var player := board._scene_player
+	for limits: Array in [[2.0, 119, 119], [2.005, 120, 119], [0.01, 0, 0], [3.0, 179, 179]]:
+		var duration: float = limits[0]
+		board.edit_shot({"duration":duration,"tracks":[]})
+		player.scrub.value = 0.0
+		_check(player.previous.disabled and not player.next.disabled, "先頭では前へ戻れない")
+		player.scrub.value = 0.004
+		player._step(-1)
+		_check(player.scrub.value == 0.0 and player.previous.disabled, "先頭コマから前へは0秒")
+		var last: int = limits[1]
+		player.scrub.value = last / 60.0
+		player._step(1)
+		_check(player.scrub.value == duration and player.next.disabled and not player.previous.disabled, "最終コマの次は尺そのもの")
+		player._step(-1)
+		var expected: int = limits[2]
+		_check(player.scrub.value == expected / 60.0 and not player.next.disabled, "尺そのものからの戻りは不変")
+	for direction: int in [-1, 1]:
+		player.scrub.value = 123.0 / 60.0
+		player._step(direction)
+		_check(player.scrub.value == (123 + direction) / 60.0, "123コマ目の丸め誤差でずれない")
+
+
+# 同じクリック待ちを進めるボタンは待ちの案内を表示し、実際に一度で続く。
+func _wait_button_display_cases() -> void:
+	root.gui_embed_subwindows = true
+	for extent: Vector2i in [Vector2i(1920, 1080), Vector2i(1366, 768)]:
+		root.size = extent
+		root.content_scale_size = extent
+		await _settle()
+		for linked: bool in [true, false]:
+			await _wait_button_display_case(linked)
+
+
+# 正規の再生ボタンを通し、待ち中と通常・停止の案内を分けて調べる。
+func _wait_button_display_case(linked: bool) -> void:
+	var model := {"duration":6.0, "markers":[{"name":"止", "kind":"stop", "time":1.0, "preview_wait":1.5}],
+		"tracks":[{"id":"moving", "kind":"text", "layer":1, "start":0.0, "end":6.0,
+			"run_during_wait":true, "properties":{"text":"待ちの間"},
+			"keys":{"x":[[0.0,0.0],[6.0,600.0]]}}]}
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot(model)
+	board._panel_layout._set_open("player", true)
+	await _settle()
+	var player := board._scene_player
+	if not linked:
+		player._action(10)
+	var label := "待ち案内 %d幅・連動%s：" % [root.size.x, linked]
+	var start := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var pressed: Array[int] = []
+	player.play.pressed.connect(func(): pressed.append(1))
+	_check(player.follow == linked and player.is_visible_in_tree() and not player.play.disabled, label + "再生枠")
+	_check(not board._playing and player.play.text == "▶" and player.play.tooltip_text == "再生", label + "停止時")
+	_step_click(player.play)
+	board.set_process(false)
+	_check(board._playing and pressed.size() == 1 and player.play.text == "Ⅱ"
+		and player.play.tooltip_text == "一時停止", label + "通常再生時")
+	board._process(1.0)
+	board._process(0.25)
+	var live := board._preview_clock
+	_check(live.waiting and live.waits[0] == 0.25 and board.time == 1.0
+		and player.surface.seconds == 1.0, label + "実際の待ち到達")
+	print("WAIT_BUTTON_OBS ",label, " text=",player.play.text," tooltip=", player.play.tooltip_text)
+	_check(player.play.text == "▶", label + "WAIT_ICON")
+	_check(player.play.tooltip_text == Board.TEXT_RESUME_WAIT, label + "WAIT_HINT")
+	_step_click(player.play)
+	board.set_process(false)
+	_check(pressed.size() == 2 and board._playing and is_same(live, board._preview_clock) and not live.waiting,
+		label + "ボタン一回で同じ時計の待ちを解除")
+	board._process(0.125)
+	_check(board.time == 1.125 and player.surface.seconds == 1.125 and player.play.text == "Ⅱ"
+		and player.play.tooltip_text == "一時停止", label + "解除後の時刻と通常案内")
+	board.pause()
+	board.seek(0.0)
+	player.seek_frame(0.0)
+	if await _wait_menu_action(board, 0, "再生"):
+		board._process(1.0)
+		board._process(0.25)
+		var menu_clock := board._preview_clock
+		_check(menu_clock.waiting and menu_clock.waits[0] == 0.25, label + "右メニューの対照条件")
+		if await _wait_menu_action(board, 1, "一時停止"):
+			_check(not board._playing and is_same(menu_clock, board._preview_clock) and menu_clock.waiting
+				and menu_clock.waits[0] == 0.25 and player.play.text == "▶" and player.play.tooltip_text == "再生",
+				label + "右メニューは待ちを続けず一時停止")
+	_check(board.shot == start and history == board.get_edit_history() and not board.is_edit_dirty(),
+		label + "作品と履歴を変更しない")
+	board.pause()
+	board.free()
+	await _settle()
+
+
+# 作品素材を使わず、無音の合成WAVを既存の再生経路に通す。
+func _wait_audio_display_cases() -> void:
+	var folder := ProjectSettings.globalize_path("user://wait_audio_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var created := not DirAccess.dir_exists_absolute(folder) and DirAccess.make_dir_recursive_absolute(folder) == OK
+	_check(created, "待ち音：専用試料フォルダ")
+	if not created:
+		return
+	var source := folder.path_join("silence.wav")
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = 8000
+	var silence := PackedByteArray()
+	silence.resize(stream.mix_rate * 4 * 2)
+	silence.fill(0)
+	stream.data = silence
+	var saved := stream.save_to_wav(source) == OK
+	_check(saved, "待ち音：4秒の合成無音WAV")
+	if saved:
+		for linked: bool in [true, false]:
+			for kind: String in ["none", "voice", "nested"]:
+				await _wait_audio_display_case(source, linked, kind)
+	if FileAccess.file_exists(source):
+		DirAccess.remove_absolute(source)
+	DirAccess.remove_absolute(folder)
+
+
+# 編集側でだけ有効な音源を実際のノードから確認する。
+func _wait_audio_editor_source(canvas: Control, expected: bool, muted: bool) -> bool:
+	if not expected:
+		return canvas._playing.is_empty()
+	if canvas._playing.size() != 1:
+		return false
+	var voice: AudioStreamPlayer = canvas._playing.values()[0] as AudioStreamPlayer
+	return is_instance_valid(voice) and voice.get_parent() == canvas and voice.stream != null and voice.playing \
+		and (is_zero_approx(voice.volume_linear) if muted else voice.volume_linear > 0.0)
+
+
+# 子が別の表示層で実際に進むことを座標で確かめる。
+func _wait_audio_child_pose(canvas: Control, at: float) -> bool:
+	var viewport: SubViewport = canvas._compositions.get("wait_audio_child") as SubViewport
+	if not is_instance_valid(viewport) or viewport.get_child_count() == 0:
+		return false
+	var child: Control = viewport.get_child(0) as Control
+	return child != null and is_equal_approx(child.seconds, at) and is_equal_approx(_wait_moving_x(child), at * 100.0)
+
+
+# 通常→待ち→待ち中消音→続行→停止。連動外でも下見に別の音源を作らない。
+func _wait_audio_display_case(source: String, linked: bool, kind: String) -> void:
+	var tracks: Array[Dictionary] = [
+		{"id":"wait_audio_text", "kind":"text", "layer":1, "start":0.0, "end":4.0,
+			"run_during_wait":true, "properties":{"text":"待ちの間"}, "keys":{"x":[[0.0,0.0],[4.0,400.0]]}},
+		{"id":"wait_audio_voice", "kind":"text", "layer":2, "start":0.0, "end":4.0,
+			"properties":{"text":"合成の台詞"}}
+	]
+	if kind == "voice":
+		tracks[1]["voice"] = source
+	elif kind == "nested":
+		var children: Array[Dictionary] = [
+			{"id":"wait_audio_child_text", "kind":"text", "layer":1, "start":0.0, "end":1.25,
+				"properties":{"text":"待ちの間"}, "keys":{"x":[[0.0,0.0],[1.25,125.0]]}},
+			{"id":"wait_audio_child_sound", "kind":"audio", "layer":2, "start":0.0, "end":1.25,
+				"source":source, "audio_group":"music", "properties":{"volume":0.5}}
+		]
+		tracks.append({"id":"wait_audio_child", "kind":Board.Cuts.COMPOSITION, "layer":3, "start":0.0, "end":4.0,
+			"loop":true, "run_during_wait":true, "shot":{"duration":1.25, "tracks":children}})
+	var model := {"duration":4.0, "markers":[{"name":"待ち", "kind":"stop", "time":1.0, "preview_wait":1.5}], "tracks":tracks}
+	var label := "待ち音・連動%s・%s：" % [linked, kind]
+	var board := Board.new()
+	root.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.edit_shot(model)
+	board._skip_waits.button_pressed = false
+	board._panel_layout._set_open("player", true)
+	await _settle()
+	var player := board._scene_player
+	if not linked:
+		player._action(10)
+	var main: Control = board._canvas
+	var side: Control = player.surface
+	var before := board.shot.duplicate(true)
+	var history := board.get_edit_history()
+	var has_audio := kind != "none"
+	_check(player.follow == linked and player.is_visible_in_tree() and side != main and not player.play.disabled,
+		label + "独立した下見を開く")
+	player.play.pressed.emit()
+	board.set_process(false)
+	board._process(0.75)
+	await _settle()
+	_check(board._playing and _wait_audio_editor_source(main, has_audio, false) and side._playing.is_empty(),
+		label + "通常時の音源")
+	board._process(0.5)
+	await _settle()
+	var wait_clock := board._preview_clock
+	_check(wait_clock.waiting and board.time == 1.0 and wait_clock.e == 1.25 and side.seconds == 1.0,
+		label + "待ちの時計")
+	_check(_wait_audio_editor_source(main, has_audio, false), label + "待ち中に編集側だけの音源が有効")
+	_check(side._playing.is_empty(), label + "待ち中の副画面には音源を登録しない")
+	player.volume._set_percent(0)
+	board._process(0.125)
+	await _settle()
+	_check(is_zero_approx(main.monitor_gain) and _wait_audio_editor_source(main, has_audio, true),
+		label + "編集側の消音設定")
+	_check(side._playing.is_empty(), label + "待ち中の消音でも副画面に音源なし")
+	_check(is_equal_approx(_wait_moving_x(main), 137.5) and is_equal_approx(_wait_moving_x(side), 137.5),
+		label + "待ち中にも両面の絵を進める")
+	if kind == "nested":
+		_check(_wait_audio_child_pose(main, 0.125) and _wait_audio_child_pose(side, 0.125),
+			label + "入れ子の独立ループを両面に描く")
+	player.volume._set_percent(100)
+	player.play.pressed.emit()
+	board.set_process(false)
+	board._process(0.125)
+	await _settle()
+	_check(is_same(wait_clock, board._preview_clock) and not wait_clock.waiting and board.time == 1.125
+		and side.seconds == board.time and _wait_audio_editor_source(main, has_audio, false) and side._playing.is_empty(),
+		label + "一度の続行で同じ時計・正しい音に戻る")
+	player._stop()
+	await _settle()
+	_check(not board._playing and main._playing.is_empty() and side._playing.is_empty()
+		and board.shot == before and board.get_edit_history() == history and not board.is_edit_dirty(),
+		label + "停止で解放・作品と履歴は不変")
 	board.free()
 	await _settle()

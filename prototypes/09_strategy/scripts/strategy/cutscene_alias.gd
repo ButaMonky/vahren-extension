@@ -136,7 +136,8 @@ static func _store(name: String, extension: String, label: String, content: Dict
 			config.erase_section_key("labels", key)
 	else:
 		config.set_value("labels", key, label)
-	config.save(label_file)
+	if config.save(label_file) != OK:
+		return "エイリアスのファイルは保存しましたが、ラベルを保存できませんでした。"
 	return ""
 
 
