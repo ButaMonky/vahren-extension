@@ -4,6 +4,7 @@ extends "res://tests/editor_cutscene_camera_shake.gd"
 const GATE := Vector2(1410, 480)
 const PERSON := Vector2(1740, 545)
 const SCENE_TIME := 2.0
+const CURSOR_CHECK := "camera-cursor"
 
 
 func _run() -> void:
@@ -20,7 +21,7 @@ func _run() -> void:
 	var folder := OS.get_temp_dir().path_join("camera-path-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	DirAccess.make_dir_recursive_absolute(folder)
 	var corrected := await _author(folder)
-	if not corrected.is_empty():
+	if not corrected.is_empty() and CURSOR_CHECK not in OS.get_cmdline_user_args():
 		_receive_in_new_profile(corrected)
 	_remove_fixture(folder)
 	_print_counts()
@@ -57,8 +58,9 @@ func _author(folder: String) -> String:
 		"source": city, "properties": {"scale": 1.5}})
 	shot.tracks.append({"id": "shake", "kind": Cuts.CAMERA_SHAKE, "start": 0.8, "end": 1.8,
 		"shake": {"strength": 36.0, "frequency": 5.0, "decay": 5.0}})
-	shot.tracks.append({"id": "bell", "kind": "audio", "start": 0.0, "end": 4.0, "source": bell,
-		"properties": {"volume": 0.2, "pan": -40.0}})
+	if CURSOR_CHECK not in OS.get_cmdline_user_args():
+		shot.tracks.append({"id": "bell", "kind": "audio", "start": 0.0, "end": 4.0, "source": bell,
+			"properties": {"volume": 0.2, "pan": -40.0}})
 	var editor := Workbench.new()
 	root.add_child(editor)
 	editor.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -78,6 +80,10 @@ func _author(folder: String) -> String:
 	var world: Transform2D = guide.world
 	var camera: Dictionary = Cuts.sample(shot, editor.time).camera
 	var old_center := Vector2(camera.x, camera.y)
+	if CURSOR_CHECK in OS.get_cmdline_user_args():
+		await _check_camera_cursors(editor, guide, shot)
+		editor.queue_free()
+		return ""
 	var before_drag: Dictionary = shot.tracks[0].keys.duplicate(true)
 	var moved := GATE
 	_drag_camera(screen_space * (world * old_center), screen_space * (world * moved))
@@ -151,6 +157,53 @@ func _author(folder: String) -> String:
 		_check(DirAccess.rename_absolute(source, folder.path_join("元の素材を隔離")) == OK,
 			"元のPNGとWAVを移し、作品に同梱した素材だけを使う")
 	return portable
+
+
+
+func _check_camera_cursors(editor: Control, guide: Control, shot: Dictionary) -> void:
+	var screen := guide.get_global_transform_with_canvas()
+	var frame: Rect2 = guide.world * guide.frame
+	var center := screen * frame.get_center()
+	var corner := screen * frame.end
+	var opposite := screen * Vector2(frame.end.x, frame.position.y)
+	var side := screen * Vector2(frame.get_center().x, frame.end.y)
+	var before: Dictionary = shot.tracks[0].keys.duplicate(true)
+	_cursor_at(center, Input.CURSOR_MOVE, "center")
+	_cursor_at(corner, Input.CURSOR_FDIAGSIZE, "down-right corner")
+	_cursor_at(opposite, Input.CURSOR_BDIAGSIZE, "up-right corner")
+	_cursor_at(side, Input.CURSOR_ARROW, "horizontal edge")
+	_cursor_at(screen * Vector2(frame.end.x, frame.get_center().y), Input.CURSOR_ARROW, "vertical edge")
+	_cursor_at(side + Vector2(0, 18), Input.CURSOR_ARROW, "outside the camera frame")
+	_check(shot.tracks[0].keys == before, "hover does not edit camera keys")
+	_mouse(center, true)
+	_cursor_at(center + Vector2(24, -16), Input.CURSOR_DRAG, "held center", MOUSE_BUTTON_MASK_LEFT)
+	_mouse(center + Vector2(24, -16), false)
+	var after: Dictionary = shot.tracks[0].keys.duplicate(true)
+	_check(after != before and editor.undo_edit() and shot.tracks[0].keys == before,
+		"drag and single undo still work")
+	_check(editor.redo_edit() and shot.tracks[0].keys == after, "redo restores the same camera keys")
+	frame = guide.world * guide.frame
+	var last := screen * frame.get_center()
+	_cursor_at(last, Input.CURSOR_MOVE, "released center")
+	var settled: Dictionary = shot.tracks[0].keys.duplicate(true)
+	editor._play.pressed.emit()
+	for attempt in 12:
+		if not guide.visible:
+			break
+		await process_frame
+	_check(not guide.visible and shot.tracks[0].keys == settled, "preview hides the guide without editing")
+	_cursor_at(last, Input.CURSOR_ARROW, "guide hidden in preview")
+	editor._play.pressed.emit()
+
+
+func _cursor_at(at: Vector2, expected: Input.CursorShape, label: String, mask := 0) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = at
+	motion.global_position = at
+	motion.button_mask = mask
+	root.push_input(motion, true)
+	var seen := Input.get_current_cursor_shape()
+	_check(seen == expected, "%s: cursor %s (expected %s)" % [label, seen, expected])
 
 
 func _click_camera(point: Vector2) -> void:
