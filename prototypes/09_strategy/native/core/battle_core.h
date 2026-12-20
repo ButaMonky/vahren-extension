@@ -803,6 +803,11 @@ struct Unit {
 	std::vector<CastProfileCursor> cast_cursors;
 	int id = 0, team = 0, type = 0, squad = -1;
 	Vec2 pos, facing{1, 0}, slot;         // slot = 隊列の中の位置（x = 前後、y = 左右）
+	// Transient non-rig sprite mirror. Zero follows natural facing.
+	int8_t classic_sprite_mirror = 0;
+	int8_t classic_sprite_mirror_before_update = 0;
+	bool sprite_mirrored() const { return classic_sprite_mirror != 0 ? classic_sprite_mirror < 0 : facing.x - facing.y < 0.0f; }
+	void set_facing(Vec2 dir) { facing = dir; classic_sprite_mirror = 0; }
 	float hp = 1, max_hp = 1, cooldown = 0, radius = 0.5f;
 	bool alive = true, fly = false;
 	bool defeat_anchor = false; // この戦場で戦闘不能になった地点が使える。

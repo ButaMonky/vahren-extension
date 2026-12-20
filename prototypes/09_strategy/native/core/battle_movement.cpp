@@ -42,7 +42,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	}
 	float step_len = std::min(dist, spd * dt);
 	Vec2 dir = to / dist;
-	u.facing = dir;
+	u.set_facing(dir);
 	Vec2 np = u.pos + dir * step_len;
 	if (!in_map(np)) {
 		return;

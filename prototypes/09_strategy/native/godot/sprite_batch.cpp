@@ -599,7 +599,7 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		float tly = footy - k.fy;
 		pack(col, depth, 0, u.team & 1, flash[ui] > 0.0f, 0.5f);
 		// 画面上で左向きなら、足元を通る縦の線で鏡に映す（横の大きさをマイナスにして、左上をずらす）
-		if (!stoned && u.facing.x - u.facing.y < 0.0f) {
+		if (!stoned && u.sprite_mirrored()) {
 			put(w + count * FLOATS, 2.0f * gx - tlx, tly, -k.w, k.h, col, k);
 		} else {
 			put(w + count * FLOATS, tlx, tly, k.w, k.h, col, k);

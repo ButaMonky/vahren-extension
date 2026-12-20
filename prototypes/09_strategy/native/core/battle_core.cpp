@@ -179,7 +179,7 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	if (t.ally_buff.enabled) u.cooldown = t.ally_buff.first_delay;
 	// 能力の計算の型ごとの最初の値（原作式なら行動のゲージ・魔力・状態異常。battle_combat_*.cpp）。召喚・建物は乱数を引かない。
 	combat().on_unit_added(*this, u, t, summon_source < 0 && !fixed);
-	u.facing = sq.facing;
+	u.set_facing(sq.facing);
 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
 	sq.members.push_back(u.id);
 	units.push_back(u);
@@ -533,6 +533,7 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	// ③ 1体ずつの行動（番号の順。battle_unit.cpp）
 	for (Unit &u : units) {
 		if (u.alive) {
+			u.classic_sprite_mirror_before_update = u.sprite_mirrored() ? -1 : 1;
 			const Vec2 before=u.pos;
 			// 撃たれてからの残り（cavalry_range、原作 +0x1E55C）：正の間、1 刻みの分のコマを減らす。
 			if (u.mv.hit_frames > 0.0f) u.mv.hit_frames = std::max(0.0f, u.mv.hit_frames - classic_frames_per_tick());
