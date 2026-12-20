@@ -117,6 +117,14 @@ class MapCanvas extends Control:
 				best = distance
 		return result
 
+	func _get_cursor_shape(point: Vector2) -> CursorShape:
+		if panel.action != "select":
+			return CURSOR_ARROW
+		if not drag.is_empty():
+			return CURSOR_DRAG
+		return CURSOR_MOVE if not _at_base(point).is_empty() else CURSOR_ARROW
+
+
 	func _gui_input(event: InputEvent) -> void:
 		# 道を引く道具：Esc か右クリックで始点を外す（#851）。
 		if panel.is_linking() and not panel.selected.is_empty():
