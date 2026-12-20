@@ -3,6 +3,7 @@
 extends Control
 
 const FilterObjects := preload("cutscene_filter_objects.gd")
+const Clock := preload("cutscene_clock.gd")
 const HEAD := 23
 const SCENE_TOP := 25
 const ROW := 28
@@ -350,7 +351,14 @@ func _draw_marker(font: Font, row: int, index: int, y: int) -> void:
 		draw_rect(Rect2(1, y, _width() - 2, LIST_ROW - 1), Color("7070bc") if active else Color("494949"))
 	var at := roundi(float(marker.time) * 100)
 	var stamp := "%02d:%02d.%02d" % [floori(at / 6000.0), floori(at / 100.0) % 60, at % 100]
-	draw_string(font, Vector2(6, y + 18), stamp + "  " + str(marker.name), HORIZONTAL_ALIGNMENT_LEFT, _width() - 10, 13)
+	var kind := "［クリック待ち］" if marker.get("kind") == Clock.KIND_STOP else "［通過］"
+	var prefix := stamp + "  " + kind + "  "
+	var width := _width() - 10
+	var font_size := 13
+	# 狭い一覧でも名前より先に時刻と種別を残す。
+	while font_size > 10 and font.get_string_size(prefix.strip_edges(), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > width:
+		font_size -= 1
+	draw_string(font, Vector2(6, y + 18), prefix + str(marker.name), HORIZONTAL_ALIGNMENT_LEFT, width, font_size)
 
 
 # 時刻順の行番号でなく、押したマーク自体を保持する。
