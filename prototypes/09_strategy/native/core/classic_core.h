@@ -117,6 +117,7 @@ struct ClassicPart {
 	// 進む向きでなく絵の角度の向きへ出す（原作 +0x1CE、0x54DFA2、#1956）。
 	float rotate = 0;
 	bool send_image_degree = false;
+	bool vt_keep_sprite_mirror = false;   // Only the imported body press preserves unit art orientation.
 	bool start_degree_turnunit = false;   // 弾を出すとき撃ち手をその向きへ向ける（#1915、原作 +0x2D8、0x548C65）
 	int start_degree_fix = 0;      // homing2 で向きを直し始めるコマ（#1915、原作 +0x2D4、0x54D03F）
 	float homing2 = 0;             // 1コマに直せる角度。向きが合ったらまっすぐ（start_degree と使う）
@@ -301,7 +302,8 @@ public:
 	virtual Vec2 field_px() const { return Vec2(0, 0); }
 	// 撃ち手の向き（#1902、start_degree_type 6・7）。既定は右。
 	virtual Vec2 unit_facing(int) const { return Vec2(1, 0); }
-	virtual void turn_unit(int, Vec2) {}   // 撃ち手を弾の向きへ向ける（start_degree_turnunit、#1915）
+	virtual void turn_unit(int, Vec2) {}
+	virtual void turn_unit_preserving_sprite(int unit, Vec2 dir) { turn_unit(unit, dir); }   // 撃ち手を弾の向きへ向ける（start_degree_turnunit、#1915）
 };
 
 // 弾の係。1コマずつ進める。

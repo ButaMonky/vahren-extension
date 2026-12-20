@@ -81,7 +81,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts, const std::vector<in
 		}
 		const Vec2 direction = best->pos - caster.pos;
 		if (direction.length_sq() > 0) {
-			caster.facing = direction.normalized();
+			caster.set_facing(direction.normalized());
 		}
 		spend_skill(caster, type.cooldown * caster.m_cooldown);
 		vt_spend_mp(caster, type);
@@ -127,7 +127,7 @@ bool Battle::resolve_target_heal(Unit &caster, int profile, const UnitType &type
 	if (first < 0) return false;
 	if (first != caster.id) {
 		const Vec2 direction = units[first].pos - caster.pos;
-		if (direction.length_sq() > 0) caster.facing = direction.normalized();
+		if (direction.length_sq() > 0) caster.set_facing(direction.normalized());
 	}
 	spend_skill(caster, type.cooldown * caster.m_cooldown);
 	vt_spend_mp(caster, type);
@@ -435,7 +435,7 @@ void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHand
 		vt_spend_mp(caster, type);
 		if (chosen.size() == 1 && chosen[0] != caster.id) {
 			const Vec2 direction = units[chosen[0]].pos - caster.pos;
-			if (direction.length_sq() > 0) caster.facing = direction.normalized();
+			if (direction.length_sq() > 0) caster.set_facing(direction.normalized());
 		}
 	}
 }
