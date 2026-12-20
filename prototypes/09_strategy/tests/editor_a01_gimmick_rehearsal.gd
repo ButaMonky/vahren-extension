@@ -59,7 +59,9 @@ func _run() -> void:
 			await _select_event(0)
 			for screen in [Vector2i(1366, 768), Vector2i(960, 600)]:
 				await _terrain_history_case(tool, screen)
+				await _terrain_history_clear_case(tool, screen)
 			_temporary_history_budget()
+			_temporary_history_full_clear()
 			root.size = Vector2i(1920, 1080)
 			await _settle()
 		await _individual(tool)
@@ -403,3 +405,48 @@ func _temporary_history_budget() -> void:
 	_check(bounded.undo_count() == 1 and bounded.redo_count() == 1
 		and bounded.undo_label() == "first" and bounded.redo_label() == "second"
 		and bounded.memory_bytes() == prior, "held history survives budget pressure and preserves order")
+func _terrain_history_clear_case(tool, screen: Vector2i) -> void:
+	tool.select(0)
+	var prior: Array = tool.tracks()[0].cells.duplicate(true)
+	_button(tool._props, "変化後の形を描く").pressed.emit()
+	await _settle()
+	var history_panel: Control = _editor._height_ui.history_panel
+	var tabs := history_panel.get_parent() as TabContainer
+	var previous_tab := tabs.current_tab
+	tabs.current_tab = tabs.get_tab_idx_from_control(history_panel)
+	await _settle()
+	var clear := _button(history_panel, "履歴を消す")
+	_check(clear != null and clear.is_visible_in_tree(), "%s recording exposes normal history clear button" % screen)
+	await _click(clear.get_global_rect().get_center())
+	_check(_editor._record_bar.visible and _editor.history.memory_bytes() == 0,
+		"%s record remains active but clear releases previous and temporary history" % screen)
+	await _click(_button(_editor._record_bar, "やめる").get_global_rect().get_center())
+	_check(_editor.history.undo_count() == 0 and _editor.history.redo_count() == 0
+		and tool.tracks()[0].cells == prior and _heights() == BASE,
+		"%s cancel does not resurrect cleared history or change the map" % screen)
+	tabs.current_tab = previous_tab
+	tool.select(0)
+	_button(tool._props, "変化後の形を描く").pressed.emit()
+	await _settle()
+	_check(_editor._record_bar.visible, "%s new recording can start after clear and cancel" % screen)
+	await _click(_button(_editor._record_bar, "やめる").get_global_rect().get_center())
+
+
+func _temporary_history_full_clear() -> void:
+	var history := preload("res://scripts/editor/history.gd").new()
+	var effect := func() -> void: pass
+	history.push("old Undo", effect, effect)
+	history.push("old Redo", effect, effect)
+	history.undo()
+	history.begin_temporary()
+	history.push("temporary", effect, effect)
+	history.clear()
+	_check(history.memory_bytes() == 0 and history.undo_count() == 0 and history.redo_count() == 0,
+		"full clear releases held and temporary entries")
+	history.end_temporary()
+	_check(history.undo_count() == 0 and history.redo_count() == 0,
+		"ending after clear does not revive discarded history")
+	_check(history.begin_temporary(), "a new temporary history may start after clear")
+	history.push("new", effect, effect)
+	_check(history.undo_count() == 1 and history.redo_count() == 0, "normal temporary logging after clear")
+	history.end_temporary()

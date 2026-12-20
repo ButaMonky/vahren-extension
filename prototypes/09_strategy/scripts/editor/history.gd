@@ -52,6 +52,10 @@ func _move(source: Array[Dictionary], destination: Array[Dictionary], action: St
 func clear() -> void:
 	_past.clear()
 	_future.clear()
+	if not _temporary.is_empty():
+		# A full clear must also release held entries, but recording remains active.
+		_temporary = {"past": _past.duplicate(), "future": _future.duplicate()}
+		_held_bytes = 0
 	changed.emit()
 
 
