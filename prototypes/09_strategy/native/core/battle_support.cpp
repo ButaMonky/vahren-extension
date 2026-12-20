@@ -8,7 +8,7 @@
 namespace vx {
 
 // この刻みの攻撃で傷ついた兵も対象にする。治った相手は次の回復者が選び直す。
-void Battle::resolve_ally_heals(const SkillCastGate &casts) {
+void Battle::resolve_ally_heals(const SkillCastGate &casts, const std::vector<int> &locked_support) {
 	std::array<std::vector<Unit *>, 3> wounded;
 	for (Unit &u : units) {
 		if (u.alive && !u.fixed && u.team >= 0 && u.team < (int)wounded.size() && u.hp < u.max_hp) {
@@ -16,6 +16,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 		}
 	}
 	for (Unit &caster : units) {
+		if (std::binary_search(locked_support.begin(), locked_support.end(), caster.id)) continue;
 		const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(caster.id);
 		const int profile = order ? order->profile : -1;
 		const UnitType &type = types[profile < 0 ? caster.type : profile];
@@ -80,7 +81,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 		}
 		const Vec2 direction = best->pos - caster.pos;
 		if (direction.length_sq() > 0) {
-			caster.facing = direction.normalized();
+			caster.set_facing(direction.normalized());
 		}
 		spend_skill(caster, type.cooldown * caster.m_cooldown);
 		vt_spend_mp(caster, type);
@@ -126,7 +127,7 @@ bool Battle::resolve_target_heal(Unit &caster, int profile, const UnitType &type
 	if (first < 0) return false;
 	if (first != caster.id) {
 		const Vec2 direction = units[first].pos - caster.pos;
-		if (direction.length_sq() > 0) caster.facing = direction.normalized();
+		if (direction.length_sq() > 0) caster.set_facing(direction.normalized());
 	}
 	spend_skill(caster, type.cooldown * caster.m_cooldown);
 	vt_spend_mp(caster, type);
@@ -394,9 +395,10 @@ std::vector<int> Battle::select_for_script(int caster, const TargetSpec &spec) {
 }
 
 // 回復の後に、補助の技を番号順に使う。先にかけた結果は後の人の選びに見える。
-void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHandler *picks) {
+void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHandler *picks, const std::vector<int> &locked_support) {
 	std::vector<int> chosen;
 	for (Unit &caster : units) {
+		if (std::binary_search(locked_support.begin(), locked_support.end(), caster.id)) continue;
 		const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(caster.id);
 		const int profile = order ? order->profile : -1;
 		const UnitType &type = types[profile < 0 ? caster.type : profile];
@@ -433,7 +435,7 @@ void Battle::resolve_ally_buffs(const SkillCastGate &casts, const TargetPickHand
 		vt_spend_mp(caster, type);
 		if (chosen.size() == 1 && chosen[0] != caster.id) {
 			const Vec2 direction = units[chosen[0]].pos - caster.pos;
-			if (direction.length_sq() > 0) caster.facing = direction.normalized();
+			if (direction.length_sq() > 0) caster.set_facing(direction.normalized());
 		}
 	}
 }

@@ -179,7 +179,7 @@ const FIELDS := [
 ]
 
 # 部品の欄ではない、部品の側の決まった欄。
-const PART_META := ["note"]
+const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient", "vt_alpha_absolute_age", "vt_native_anime_clock", "vt_contact_before_finish", "vt_drop_selected_stat", "vt_sound_at_wait_end"]
 
 static var _by_key := {}
 
@@ -240,6 +240,10 @@ static func part_problem(part: Dictionary) -> String:
 	var note: Variant = part.get("note", "")
 	if not note is String or note.length() > NOTE_MAX:
 		return "説明（note）は %d 文字以内の文字にしてください。" % NOTE_MAX
+	if part.has("vt_contact_before_finish") and not part["vt_contact_before_finish"] is bool:
+		return "vt_contact_before_finish must be a boolean."
+	if part.has("vt_drop_selected_stat") and not part["vt_drop_selected_stat"] is bool:
+		return "vt_drop_selected_stat must be a boolean."
 	for key: Variant in part:
 		if not key is String or key in PART_META:
 			continue
@@ -377,6 +381,9 @@ static func cutin_options(value: Variant) -> Dictionary:
 	}
 	if type == 3:
 		out["phantom"] = 0
+	# 暗黙の既定値は表示に反映せず、既存作品の見た目を変えない。
+	if int(out.phantom) >= 1 and int(out.phantom) <= 3 and (raw.has("phantom") or raw.has("fantom")):
+		out["phantom_visible"] = int(out.phantom)
 	if raw.has("y"):
 		out["y"] = float(raw["y"]) * 0.01
 	return out
@@ -393,7 +400,7 @@ const NATIVE_NUMBERS := ["damage", "range", "range_min", "check", "speed", "w", 
 	"resize_w", "resize_w_start", "resize_w_min", "resize_w_max", "resize_h", "resize_h_start", "resize_h_min",
 	"resize_h_max", "resize_a", "resize_a_start", "resize_a_min", "resize_a_max", "resize_s", "resize_s_start",
 	"resize_s_min", "resize_s_max", "slide", "slide_delay", "afterdeath_kind", "summon_level",
-	"knock", "knock_power", "attack_us"]
+	"knock", "knock_power", "attack_us", "d360_adj"]
 const MOVETYPES := ["", "drop", "swing", "throw", "arc", "circle"]
 # 滑る速さの既定（px/コマ）。C++ の既定（battle_native_classic.cpp の slide_speed）と同じ。
 const SLIDE_SPEED_DEFAULT := 4.0
@@ -401,7 +408,7 @@ const SLIDE_SPEED_DEFAULT := 4.0
 const YOROZU_FIELDS := {"type": "circle_spin", "radius": "circle_radius", "thm": "throw_max"}
 # 原作の homing の言葉 → 度（#1915）
 const HOMING_WORDS := {"on": 180, "fix": 1810, "hold": 3610, "origin": -180, "off": 0}
-const NATIVE_BOOLS := ["origin", "bom", "onehit", "next_first", "next_last", "next_order", "vt_chain", "vt_blank", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit", "send_image_degree"]
+const NATIVE_BOOLS := ["origin", "bom", "onehit", "next_first", "next_last", "next_order", "vt_chain", "vt_blank", "vt_d360_hitbox", "allfunc", "forward", "send_target", "joint_skill", "d360", "start_degree_turnunit", "send_image_degree"]
 # 武器の名前の印（相殺用）。属性の番号（0〜255）と重ならないよう 1000 から。
 const WEAPON_TAG_BASE := 1000
 const PX_PER_TILE := 32.0
@@ -449,10 +456,203 @@ static func resolve(skill: Dictionary, skill_id: String, skills: Dictionary, sta
 	for key: String in order:
 		var pieces := split_ref(key)
 		var owner_skill: Dictionary = skill if pieces[0] == skill_id else skills.get(pieces[0], {})
-		parts.append(owner_skill.parts[pieces[1]])
+		var fields := _imported_first_resize(key, owner_skill.parts[pieces[1]])
+		parts.append(_imported_omochi_dimensions(key, _imported_decorative_dimensions(key, _imported_warning_clock(key, _imported_zero_size(key, _imported_ray_gradient(key, fields))))))
 	var entry: Dictionary = parts[0]
 	return {"entry": 0, "parts": parts, "next": links, "check": float(entry.get("check", entry.get("range", 0.0))),
 		"range_min": _range_min(entry), "mp": float(entry.get("mp", 0.0)), "names": order}
+
+
+static func _imported_ray_gradient(ref: String, fields: Dictionary) -> Dictionary:
+	# #2230: only the confirmed imported ice-gun line; other EX lines keep their look.
+	if ref not in ["hk_ice_gun#ice_gun_nt1", "hk_ice_gun__mute#ice_gun_nt1"] or fields.has("vt_ray_gradient"):
+		return fields
+	if not is_same(fields.get("vt_draw"), true) or not is_same(fields.get("force_ray"), true) or not is_same(fields.get("d360"), true):
+		return fields
+	if fields.get("func") != "missile" or fields.get("ray") != "129,99,169,249" or fields.get("speed") != 20:
+		return fields
+	var result := fields.duplicate()
+	result["vt_ray_gradient"] = true
+	return result
+
+
+static func _imported_zero_size(ref: String, fields: Dictionary) -> Dictionary:
+	if fields.has("vt_authored_zero_size") or fields.get("func") != "missile":
+		return fields
+	fields = _imported_four_zero_size(ref, fields)
+	if fields.has("vt_authored_zero_size") or not is_same(fields.get("d360"), true):
+		return fields
+	var expected: Dictionary
+	var asset: String
+	match ref:
+		"hk_tb_whip#b_whip_pr1":
+			asset = "whip_5.png"
+			expected = {"w": 64, "h": 0, "resize_h": 100, "resize_h_max": 400, "resize_interval": 2, "anime": 5, "anime_interval": 2, "time": 8, "a": 220, "center": "end"}
+		"hk_uho_abesan#uho_abesan_nt3_2":
+			asset = "ibara0_1.png"
+			expected = {"w": 32, "h": 0, "resize_h": 8, "resize_y_max": 64, "time": 20, "a": 220, "center": true, "joint_skill": true}
+		_:
+			return fields
+	var image: Variant = fields.get("image")
+	if not image is String or String(image).get_file() != asset:
+		return fields
+	for key: String in expected:
+		var value: Variant = fields.get(key)
+		if expected[key] is bool:
+			if not is_same(value, expected[key]):
+				return fields
+		elif expected[key] is int:
+			if not (value is int or value is float) or value != expected[key]:
+				return fields
+		elif value != expected[key]:
+			return fields
+	for key: String in fields:
+		if key.begins_with("resize") and not expected.has(key):
+			return fields
+	var part := fields.duplicate()
+	part["vt_authored_zero_size"] = true
+	return part
+
+
+
+# #2252: 原作寸法とEXの実画面差を確認した4参照だけ。旧2参照のd360条件は変更しない。
+static func _imported_four_zero_size(ref: String, fields: Dictionary) -> Dictionary:
+	var expected: Dictionary
+	var asset: String
+	match ref:
+		"hk_b_babylon__whiteknn23#b_babylon_nt3":
+			asset = "gilgamenomi3_1.png"
+			expected = {"w": 0, "h": 93, "resize_w": 16, "resize_w_max": 53, "resize_h": -16, "resize_h_min": 62, "resize_interval": 1, "time": 4}
+		"hk_b_babylon__whiteknn23#b_babylon_nt3b":
+			asset = "gilgamenomi3_1.png"
+			expected = {"w": 79, "h": 0, "resize_w": -8, "resize_w_min": 53, "resize_h": 8, "resize_h_max": 62, "resize_interval": 1, "time": 4}
+		"hk_b_babylon__whiteknn23#b_babylon_nt8":
+			asset = "circle_1.png"
+			expected = {"w": 0, "h": 0, "resize_x": 30, "resize_y": 15, "resize_a": -15, "resize_a_start": 1, "resize_interval": 2, "time": 32}
+		"hk_b_medama_n2#b_medama_nt3b_r":
+			asset = "medama2_1.png"
+			expected = {"w": 48, "h": 0, "resize_w": -6, "resize_w_min": 24, "resize_h": 6, "resize_h_max": 24, "resize_interval": 1, "time": 4}
+		_:
+			return fields
+	if ref.ends_with("#b_babylon_nt8"):
+		if not is_same(fields.get("d360"), true):
+			return fields
+	elif fields.has("d360"):
+		return fields
+	var image: Variant = fields.get("image")
+	if not image is String or String(image).get_file() != asset or not is_same(fields.get("center"), true):
+		return fields
+	for key: String in ["str", "ground", "vt_draw"]:
+		if fields.has(key):
+			return fields
+	expected["damage"] = -3
+	for key: String in expected:
+		var value: Variant = fields.get(key)
+		if not (value is int or value is float) or value != expected[key]:
+			return fields
+	for key: String in fields:
+		if key.begins_with("resize") and not expected.has(key):
+			return fields
+	var part := fields.duplicate()
+	part["vt_authored_zero_size"] = true
+	return part
+
+
+static func _imported_omochi_dimensions(ref: String, fields: Dictionary) -> Dictionary:
+	var out := fields
+	if is_same(fields.get("vt_omochi_draw_size"), true):
+		out = fields.duplicate()
+		out.erase("vt_omochi_draw_size")
+	if ref != "hk_sp_omochi#sp_omochi" or not is_same(fields.get("vt_draw"), true):
+		return out
+	if out.has("vt_omochi_draw_size") or fields.get("func") != "missile":
+		return out
+	if String(fields.get("image", "")).get_file() != "buble_4.png" or fields.get("next") != ["sp_omochi_joi"]:
+		return out
+	var expected := {"w": 64, "h": 64, "resize_w": 64, "resize_h": 64, "resize_interval": 3, "time": 10, "damage": -2}
+	for key: String in expected:
+		if fields.get(key) != expected[key]:
+			return out
+	for key: String in ["resize_start", "resize_w_start", "resize_h_start", "resize_reverse", "wait_time"]:
+		if fields.get(key, 0) != 0:
+			return out
+	out = out.duplicate()
+	out["vt_omochi_draw_size"] = true
+	return out
+
+
+static func _imported_decorative_dimensions(ref: String, fields: Dictionary) -> Dictionary:
+	if is_same(fields.get("vt_decorative_dimensions"), true):
+		fields = fields.duplicate()
+		fields.erase("vt_decorative_dimensions")
+	if ref != "hk_dtswk3_expand#dtswk3_expand_prpr1" or not is_same(fields.get("vt_draw"), true):
+		return fields
+	if fields.has("vt_decorative_dimensions") and not is_same(fields.get("vt_decorative_dimensions"), true):
+		return fields
+	if String(fields.get("image", "")).get_file() != "senaka_1.png" or fields.get("func") != "missile":
+		return fields
+	var expected := {"w": 64, "h": 107, "damage": -3, "time": 40,
+		"resize_w": 6, "resize_h": 10, "resize_interval": 3, "resize_start": 10}
+	for key: String in expected:
+		if fields.get(key) != expected[key]:
+			return fields
+	for key: String in ["str", "offset", "next", "next2", "next3", "next4", "next_interval", "movetype"]:
+		if fields.has(key):
+			return fields
+	for key: String in ["hard", "hard2", "resize_reverse", "wait_time"]:
+		if fields.get(key, 0) != 0:
+			return fields
+	var out := fields.duplicate()
+	out["vt_decorative_dimensions"] = true
+	return out
+
+
+static func _imported_warning_clock(ref: String, fields: Dictionary) -> Dictionary:
+	if fields.has("vt_warning_post_range"):
+		return fields
+	if ref != "hk_kenri_kidan#keikoku_yaku" or not is_same(fields.get("vt_draw"), true):
+		return fields
+	if String(fields.get("image", "")).get_file() != "warning_1.png" or fields.get("func") != "missile":
+		return fields
+	var expected := {"a": 255, "damage": -3, "time": 17, "wait_time": 1, "w": 0, "h": 0,
+		"resize_a": 15, "resize_a_start": 10, "resize_reverse": 26,
+		"resize_w": 3, "resize_w_min": 40, "resize_w_max": 40,
+		"resize_h": 2, "resize_h_min": 35, "resize_h_max": 35,
+		"speed": 1.15, "resize_s": 1.05, "resize_s_start": 26, "resize_s_min": 0.1,
+		"start_degree": 0, "start_degree_type": 4}
+	for key: String in expected:
+		if fields.get(key) != expected[key]:
+			return fields
+	if not fields.get("range", 0) is float and not fields.get("range", 0) is int:
+		return fields
+	if float(fields.get("range", 0)) <= 0:
+		return fields
+	var out := fields.duplicate()
+	out["vt_warning_post_range"] = true
+	return out
+
+
+static func _imported_first_resize(ref: String, fields: Dictionary) -> Dictionary:
+	# #2248: this imported decorative ice starts shrinking at activity 3 in VT.
+	# EX's resize reads activity minus one. Keep all other parts and axes as-is.
+	if ref != "hk_sp_subier#sp_subier":
+		return fields
+	if not is_same(fields.get("vt_draw"), true) or fields.get("func") != "missile" or not is_same(fields.get("next_first"), true):
+		return fields
+	for key: String in ["speed","offset","offset_on","attack_us","range_adjust","follow","homing","homing2","vt_d360_hitbox","vt_chain"]:
+		if fields.has(key):
+			return fields
+	var expected := {"w": 256, "h": 256, "resize_w": -32, "resize_h": -32, "resize_interval": 3, "damage": -2, "time": 17}
+	for key: String in expected:
+		if fields.get(key) != expected[key]:
+			return fields
+	for key: String in fields:
+		if key.begins_with("resize") and key not in ["resize_w", "resize_h", "resize_interval"]:
+			return fields
+	var part := fields.duplicate()
+	part["resize_w_start"] = 2
+	part["resize_h_start"] = 2
+	return part
 
 
 # 部品1つを C++ の add_classic_part の辞書にする。attr は属性の名前 → 番号の表で直す（無い名前は属性なし）。
@@ -481,6 +681,8 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 	for key: String in NATIVE_NUMBERS:
 		if part.has(key):
 			out[key] = part[key]
+	if is_same(part.get("vt_fixed_power"), true):
+		out["vt_fixed_power"] = true
 	# 0x599D41。初期の a だけに適用する。resize_a によって後で透明になる場合は別。
 	if is_same(part.get("vt_chain"), true) and out.has("a") and (out.a <= 0 or out.a > 255):
 		out.a = 255
@@ -515,6 +717,14 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		out["homing"] = HOMING_WORDS[homing_word]
 	if str(part.get("center", "")) == "end":
 		out["center_end"] = true
+	var center_value: Variant = part.get("center")
+	if is_same(part.get("vt_sound_at_wait_end"), true):
+		out["vt_sound_at_wait_end"] = true
+	if is_same(part.get("vt_child_foot_anchor"), true) and (center_value is bool and not center_value or center_value is String and center_value == "off"):
+		out["vt_child_foot_anchor"] = true
+	var center: Variant = part.get("center")
+	if is_same(part.get("vt_direct_owner_foot_anchor"), true) and (is_same(center, false) or is_same(center, "off")):
+		out["vt_direct_owner_foot_anchor"] = true
 	# resize_x・resize_y（#1915、原作 0x59D7E1）：resize_w・resize_h と同じ欄の別名。0 でなければこちらが勝つ。
 	for pair: Array in [["x", "w"], ["y", "h"]]:
 		for suffix: String in ["", "_start", "_min", "_max"]:
@@ -584,6 +794,16 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 		var stat := heal_stat_of(part)
 		if stat != HEAL_STAT_HP:
 			out["stat"] = stat
+	if is_same(part.get("throw_half_ellipse_visual"), true):
+		out["throw_half_ellipse_visual"] = true
+	if is_same(part.get("vt_warning_post_range"), true):
+		out["vt_warning_post_range"] = true
+	if is_same(part.get("vt_alpha_absolute_age"), true):
+		out["vt_alpha_absolute_age"] = true
+	if is_same(part.get("vt_drop_selected_stat"), true):
+		out["vt_drop_selected_stat"] = true
+	if is_same(part.get("vt_contact_before_finish"), true):
+		out["vt_contact_before_finish"] = true
 	return out
 
 
@@ -953,6 +1173,9 @@ static func lua_text(skill: Dictionary, skill_id: String) -> String:
 		for row: Array in FIELDS:
 			if part.has(row[0]) and row[2] != "refs":
 				items.append("%s = %s" % [_lua_key(row[0]), _lua_value(part[row[0]])])
+		# Keep importer metadata when reproducing this graph as Lua, not as an editor option.
+		if is_same(part.get("vt_fixed_power"), true):
+			items.append("vt_fixed_power = true")
 		var unknown: Array[String] = []
 		for key: Variant in part:
 			if key is String and not key in PART_META and field(key).is_empty():
@@ -1023,7 +1246,9 @@ static func _lua_value(value: Variant) -> String:
 # 戻り値：{"fixed": 番号}（登録した部品をそのまま撃つ）、
 #   {"key": 文字, "parts": [C++ の部品の辞書…], "links": [[部品, 一覧, PackedInt32Array]…]}（入口は 0）、
 #   または {"problem": 文字}。unknown は表に無い欄の名前の一覧（警告用。値は使わない）。
-static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary, attr_index: Dictionary) -> Dictionary:
+# unit_index：兵種 ID → 型の番号（召喚の部品の add・add2 を番号にする。無ければ召喚の兵種は渡らない、#2244）。
+static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary, attr_index: Dictionary,
+		unit_index: Dictionary = {}) -> Dictionary:
 	var parts: Array = []
 	var links: Array = []
 	var pulled := {}
@@ -1079,7 +1304,7 @@ static func fire_graph(what: Variant, skills: Dictionary, registered: Dictionary
 		return {"problem": "1回に撃てる部品は %d 個までです。" % PARTS_MAX}
 	var native_parts: Array = []
 	for fields: Dictionary in parts:
-		native_parts.append(native_part(fields, attr_index))
+		native_parts.append(native_part(fields, attr_index, unit_index))
 	var native_links: Array = []
 	for link: Array in links:
 		native_links.append([link[0], link[1], PackedInt32Array(link[2])])

@@ -48,6 +48,7 @@ struct ClassicPart {
 	int func = CLASSIC_MISSILE;
 	VtStats vt;                    // str_type・str_pct・str_ratio・attr だけ使う（ダメージの式は Battle 側）
 	bool has_str = false;          // str を書いたか（書いていなければダメージなし）
+	bool throw_half_ellipse_visual = false;
 	int damage = 0;                // 当たりを調べ始めるコマ。−1＝当たるがダメージなし、−2 以下＝調べない
 	float range = 0;               // 進める距離 px（時間指定のある通常直進連鎖は 0 で即到達、その他は 0 で制限なし）
 	float range_min = 0, check = 0;
@@ -71,8 +72,16 @@ struct ClassicPart {
 	float random_space = 0;
 	bool next_first = false, next_last = false, next_order = false;
 	bool vt_chain = false;  // #2231 通常弾の後続を原作の優先順で選ぶ。既存作品の全件発生は維持。
+	bool vt_child_foot_anchor = false;
+	bool vt_direct_owner_foot_anchor = false;
 	bool vt_blank = false;  // 移植時の空き枠。抽選位置を保ち、弾は生成しない。
 	bool send_target = false, joint_skill = false, origin = false;
+	bool vt_contact_before_finish = false; // Explicit VT contact activates the successful branch before expiry.
+	bool vt_warning_post_range = false; // Original decorative warning only.
+	bool vt_drop_selected_stat = false; // An imported falling stat-only effect follows its passed target.
+	bool vt_alpha_absolute_age = false; // Opt-in phase of an original visible, reversing alpha animation.
+	bool vt_d360_hitbox = false; // 原作移植の縦長弾だけ判定を回す。
+	float d360_adj = 0.0f;
 	bool center_end = false, d360 = false;   // center=end：絵の向きへ h の半分前へ出す（#1915、原作 0x5490A8・0x54C5DA）   // 次の部品へ目標を渡す（#1905、原作 +0x1CD・+0x244）
 	int next_interval = 0;
 	int rush = 1, rush_interval = 0;
@@ -108,6 +117,7 @@ struct ClassicPart {
 	// 進む向きでなく絵の角度の向きへ出す（原作 +0x1CE、0x54DFA2、#1956）。
 	float rotate = 0;
 	bool send_image_degree = false;
+	bool vt_keep_sprite_mirror = false;   // Only the imported body press preserves unit art orientation.
 	bool start_degree_turnunit = false;   // 弾を出すとき撃ち手をその向きへ向ける（#1915、原作 +0x2D8、0x548C65）
 	int start_degree_fix = 0;      // homing2 で向きを直し始めるコマ（#1915、原作 +0x2D4、0x54D03F）
 	float homing2 = 0;             // 1コマに直せる角度。向きが合ったらまっすぐ（start_degree と使う）
@@ -140,6 +150,7 @@ struct ClassicPart {
 	std::vector<int> afterhit;
 	// 効果音（#1776）：部品が出たときに鳴らす音の番号（GDScript が音の名前の表で決める。−1＝鳴らさない）。見た目と同じく当たりには関わらない。
 	int sound = -1;
+	bool vt_sound_at_wait_end = false;
 	// 台詞（#1805）：部品が出たときに出す台詞の番号（GDScript が決める。−1＝出さない）。当たりには関わらない。
 	int msg = -1;
 	// カットイン（#1923）：部品が出たときに出す一枚絵の番号（GDScript が決める。−1＝出さない）。当たりには関わらない。
@@ -185,6 +196,13 @@ struct ClassicPart {
 		return false;
 	}
 };
+
+// Shape shared by the normal straight chain clock and signed-period import.
+inline bool classic_chain_clock_shape(const ClassicPart &p) {
+	return classic_moves_as_missile(p.func) && p.movetype == CLASSIC_MOVE_STRAIGHT &&
+			!p.onehit && !p.follow && p.speed >= 0 && p.resize_s.step == 0 &&
+			!p.wave_mode && p.homing == 0 && p.homing2 == 0 && p.offset_mode == 0;
+}
 
 // 技1つ（入口の部品と、発動の条件に使う値）。
 struct ClassicSkillDef {
@@ -242,6 +260,9 @@ struct ClassicShot {
 	Vec2 stick;                    // 撃ち手にくっつく弾の、出たときの撃ち手の中心からのずれ（#1915、原作 +0x168）
 	// 召喚の光（#2243、原作 SummonFlash 0x54F490）：0＝召喚の光でない、1＝着く所（goal）へ飛んでいる、2＝着いて絵を回している。
 	int summon_phase = 0;
+	// 倒れたときの技（原作の break、#2244）から出た弾とその後続：持ち主が倒れていても召喚の注文ができる。
+	// 原作の JOKER の break → joker_resummon のように、倒れた後に呼ぶ技がある（研究 REF_UNIT_EXP_SUMMON §18.7）。
+	bool death_line = false;
 };
 
 // 召喚の光の飛ぶ速さ（px/コマ）。部品の speed が 0 のときの原作の既定（0x62A198 の 8.0）。
@@ -282,7 +303,8 @@ public:
 	virtual Vec2 field_px() const { return Vec2(0, 0); }
 	// 撃ち手の向き（#1902、start_degree_type 6・7）。既定は右。
 	virtual Vec2 unit_facing(int) const { return Vec2(1, 0); }
-	virtual void turn_unit(int, Vec2) {}   // 撃ち手を弾の向きへ向ける（start_degree_turnunit、#1915）
+	virtual void turn_unit(int, Vec2) {}
+	virtual void turn_unit_preserving_sprite(int unit, Vec2 dir) { turn_unit(unit, dir); }   // 撃ち手を弾の向きへ向ける（start_degree_turnunit、#1915）
 };
 
 // 弾の係。1コマずつ進める。
@@ -304,7 +326,7 @@ public:
 	int cast(const ClassicBook &book, int skill, int owner, int team, Vec2 origin, Vec2 aim, int target, ClassicWorld &world);
 	// 部品を直接出す（Lua の fire、#1496）。skill は −1 でよい。出した弾の数を返す。
 	int cast_part(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 origin, Vec2 aim, int target,
-			ClassicWorld &world);
+			ClassicWorld &world, bool death_line = false);
 	void step_frame(const ClassicBook &book, ClassicWorld &world);
 	// 召喚の光（#2243）を1つ出す。from から to（px）へ飛び、着いたら部品の絵・大きさに変わる。音・台詞も鳴らす。
 	void spawn_summon_flash(const ClassicBook &book, int part, int skill, int owner, int team, Vec2 from, Vec2 to,
@@ -319,16 +341,17 @@ public:
 
 private:
 	int spawn_part(const ClassicBook &book, int part, int skill, int owner, int team, int cast_id, Vec2 origin,
-			Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain = false, bool contact_heal = false);
+			Vec2 aim, int target, float extra_degree, int extra_wait, ClassicWorld &world, bool plain = false, bool contact_heal = false,
+			bool death_line = false);
 	void strike(const ClassicBook &book, ClassicShot &shot, const ClassicPart &part, int victim, ClassicWorld &world);
 	// victim：当たって出したときの当たった相手（無ければ −1）。目標を渡さない次の部品はこの相手を目標にする（#1905）。
-	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim = -1);
+	void spawn_next(const ClassicBook &book, ClassicShot &from, Vec2 at, ClassicWorld &world, int victim = -1, bool range_terminal = false);
 	bool cast_full(int cast_id, const ClassicBook &book, int skill) const;
 	void count_cast(int cast_id);
 	void step_chain(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
 	void resolve_hits(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
-	void finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world);
-	bool move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world);
+	void finish(const ClassicBook &book, ClassicShot &shot, ClassicWorld &world, bool range_terminal = false);
+	bool move(const ClassicPart &part, ClassicShot &shot, int f, ClassicWorld &world, bool owner_foot = false);
 	bool follow_lead(const ClassicPart &part, ClassicShot &shot);
 	void step_wave(const ClassicPart &part, ClassicShot &shot, ClassicWorld &world);
 	void resolve_cancel(const ClassicBook &book, ClassicWorld &world, ClassicShot &shot,
@@ -339,5 +362,6 @@ private:
 // 原作は毎コマ、前の位置から画面の上の新しい位置への向きを絵の角度にする（rotate が 0 のとき、0x54C0B0〜0x54C12C）。
 // 描く側はこの値と地面の向きから絵の向きを作る。空中でない弾・ほかの型は 0。途中保存の値から毎回計算する。
 float classic_shot_climb(const ClassicPart &part, const ClassicShot &shot);
+float classic_shot_render_height(const ClassicPart &part, const ClassicShot &shot);
 
 }  // namespace vx

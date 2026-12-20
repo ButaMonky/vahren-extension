@@ -2130,7 +2130,9 @@ func begin_recording(tool) -> void:
 		row.add_child(_button("決定", func() -> void: _recording.finish_record(true)))
 		row.add_child(_button("やめる", func() -> void: _recording.finish_record(false)))
 		_record_bar.add_child(row)
-		_ui.add_child(_record_bar)
+		# Place the modal recording controls after the minimap for drawing and GUI picking.
+		_record_bar.theme = _ui.theme
+		_ui.get_parent().add_child(_record_bar)
 	_record_bar.visible = true
 
 
@@ -3332,7 +3334,7 @@ func set_mode(id: String, requested_tool := -1) -> void:
 	mode = id
 	_top_bar.get_parent().visible = mode not in ["height", "terrain", "object", "motion_maker"] + _height_ui.MAP_MENU_MODES
 	_map_tabs.visible = mode != "motion_maker"
-	_status.get_parent().visible = mode != "motion_maker"
+	_status.get_parent().visible = not EditorModes.is_maker(mode)
 	_top_bar.get_node("TerrainFileMenu").visible = mode=="terrain"
 	if mode != "height":
 		_tool_strip.get_parent().show()

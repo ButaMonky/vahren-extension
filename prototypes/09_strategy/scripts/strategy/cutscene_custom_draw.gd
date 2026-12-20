@@ -211,7 +211,9 @@ static func _core_layer(size: float, tint: Color, reach: float) -> Dictionary:
 
 # 光芒：縦の筋（ノイズ）の上を切って極座標変換で放射状にする。
 static func _streak_layer(size: float, tint: Color, count: float, speed: float, reach: float, strength: float) -> Dictionary:
-	var noise := _filter("ノイズ", {"filter_30_03": -speed, "filter_30_05": 50.0, "filter_30_06": 0.0, "filter_30_08": 100.0 - count})
+	# 筋は縦にまっすぐ（周期Y 0）なので、縦に流すだけでは形が変わらない。光芒変化速度で模様そのものも変える。
+	var noise := _filter("ノイズ", {"filter_30_03": -speed, "filter_30_04": speed * 10.0, "filter_30_05": 50.0, "filter_30_06": 0.0,
+		"filter_30_08": 100.0 - count})
 	noise.filter_options["ノイズの種類"] = "Type3"
 	var layer := _layer("四角形", size, tint, [noise, _filter("境界ぼかし", {"effect_16_01": size, "effect_16_02": -100.0}),
 		_filter("クリッピング", {"filter_07_01": size / 2.5}), _filter("極座標変換", {})])
@@ -389,6 +391,7 @@ static func _layer(shape: String, size: float, tint: Color, effects: Array) -> D
 
 
 # 多角形の頂点（物の中心が原点）。固定サイズがあれば正多角形、無ければ座標の欄の点。縦横比で縦か横を縮める。
+# 座標の欄の点が頂点数に足りないときは、欄の点のいちばん遠い距離を半径にした正多角形にする（頂点数が効くように）。
 static func polygon_points(values: Dictionary, options: Dictionary) -> PackedVector2Array:
 	var count := int(_v(values, "custom_polygon_count"))
 	var fixed := _v(values, "custom_polygon_size")
@@ -402,8 +405,18 @@ static func polygon_points(values: Dictionary, options: Dictionary) -> PackedVec
 		for part: String in String(options.get("座標", "")).split(","):
 			if part.strip_edges().is_valid_float():
 				numbers.append(float(part))
-		for i in mini(count, numbers.size() / 2):
-			points.append(Vector2(numbers[i * 2], numbers[i * 2 + 1]))
+		if numbers.size() / 2 >= count:
+			for i in count:
+				points.append(Vector2(numbers[i * 2], numbers[i * 2 + 1]))
+		else:
+			var radius := 0.0
+			for i in numbers.size() / 2:
+				radius = maxf(radius, Vector2(numbers[i * 2], numbers[i * 2 + 1]).length())
+			if radius <= 0.0:
+				radius = 150.0
+			for i in count:
+				var angle := TAU * i / count + (PI / 4.0 if count == 4 else 0.0)
+				points.append(Vector2(sin(angle), -cos(angle)) * radius)
 	var aspect := _v(values, "custom_polygon_aspect")
 	for i in points.size():
 		if aspect < 0.0:
@@ -476,6 +489,8 @@ static func _water_layers(values: Dictionary, tint: Color, placement: Dictionary
 	shine.filter_options["ノイズの種類"] = "Type2"
 	var waves := _filter("波紋", {"filter_22_01": spot.x, "filter_22_02": spot.y, "filter_22_04": _v(values, "custom_water_width"),
 		"filter_22_05": _v(values, "custom_water_waves") / 2.0, "filter_22_06": (pace + 2.0) * _v(values, "custom_water_wave_speed")})
+	# 水面の波紋は遠くの中心から来る長い波なので、始めから水面いっぱいに広がっている（広がる先頭を待たない）。
+	waves.ripple_filled = true
 	var first := _layer("四角形", size, tint, [body, wobble.call(false), wobble.call(true), clip])
 	first.placement = {"corners": corners}
 	var second := _layer("四角形", size, Color.WHITE, [shine, waves, wobble.call(true), clip.duplicate(true)])

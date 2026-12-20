@@ -184,6 +184,11 @@ func _pixels(label: String) -> void:
 	_show({"duration": 2.0, "tracks": [_track("custom_sector", {"custom_sector_size": 400.0, "custom_sector_angle": 0.0})]})
 	got = await _read([Vector2(960, 660)])
 	_check(absf(got[0].r - background.r) < 0.05, "%s：中心角 0 は描かない %s" % [label, got[0]])
+	# 多角形：座標の点が頂点数より少なければ、点のいちばん遠い距離の正多角形になる（頂点数が効く）。
+	var six := CustomDraw.polygon_points({"custom_polygon_count": 6.0, "custom_polygon_size": 0.0}, {"座標": "0,-150,130,75,-130,75"})
+	_check(six.size() == 6 and absf(six[0].length() - 150.0) < 0.5, "%s：多角形の頂点数 %s" % [label, six])
+	var three := CustomDraw.polygon_points({"custom_polygon_count": 3.0, "custom_polygon_size": 0.0}, {"座標": "0,-150,130,75,-130,75"})
+	_check(three == PackedVector2Array([Vector2(0, -150), Vector2(130, 75), Vector2(-130, 75)]), "%s：多角形は座標の点をそのまま使う" % label)
 	# 多角形：固定サイズ 400 の三角形は線だけ。簡易塗り潰しで中も塗る。繰り返し 2 なら逆さの三角形も重なる。
 	var triangle := {"custom_polygon_size": 400.0}
 	_show({"duration": 2.0, "tracks": [_track("custom_polygon", triangle)]})

@@ -264,9 +264,17 @@ static func _wave_header(path: String) -> bool:
 	if file == null:
 		return false
 	var head := file.get_buffer(12)
+	var physical_end := file.get_length()
 	file.close()
-	return head.size() == 12 and head.slice(0, 4).get_string_from_ascii() in ["RIFF", "RF64"] \
-		and head.slice(8, 12).get_string_from_ascii() == "WAVE"
+	if head.size() != 12 or head.slice(8, 12).get_string_from_ascii() != "WAVE":
+		return false
+	var kind := head.slice(0, 4).get_string_from_ascii()
+	if kind != "RIFF":
+		return kind == "RF64"
+	# Godot は途中まで読めたWAVも短い正常音にするため、確定したRIFF終端を物理長と照合する。
+	# 長さを未確定として書く0xffffffffと、RF64の拡張サイズ判定は従来のデコーダへ渡す。
+	var declared_size := head.decode_u32(4)
+	return declared_size == 0xffffffff or 8 + declared_size <= physical_end
 
 
 # 見つからない／読めない音源の説明と直し方。作品の検査と配布の書き出しで同じ文を使う。

@@ -111,7 +111,8 @@ func _track() -> Dictionary:
 	return {}
 
 
-# 新しい値を、下見の移動と同じ決まりで書き込む（キーのある項目はこの時刻のキーへ）。変えたら true。
+# 新しい値を書き込む（キーのある項目はこの時刻のキーへ。無ければ自動キーが入りのときだけ足す）。変えたら true。
+# 物の直接操作は AviUtl2 と同じく区間の値を変える決まりに変えたが、カメラの経路はこの決まりのまま。
 static func write(editor: Control, track: Dictionary, values: Dictionary) -> bool:
 	var at: float = editor._key_time(track)
 	var current := Cuts._track_pose(track, at)

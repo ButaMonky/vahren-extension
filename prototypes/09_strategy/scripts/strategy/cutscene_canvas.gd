@@ -59,6 +59,9 @@ var _camera_overview: Variant = null
 var _audio_panners: Dictionary[Variant, AudioEffectPanner] = {}
 # 音声フィルタ効果「モノラル化」用。定位のバスに一緒に置き、左右の差を消す（pan_pullout が 0 で左右が同じになる）。
 var _audio_monos: Dictionary[Variant, AudioEffectStereoEnhance] = {}
+# Settings sliders affect only game presentation, not authoring previews.
+var apply_player_audio_settings := false
+const PLAYER_AUDIO_SETTINGS := {"music": "bgm_volume", "sfx": "se_volume", "voice": "voice_volume"}
 var _preview_hidden := {}
 var _preview_muted := {}
 var _preview_solo := ""
@@ -316,7 +319,7 @@ func seek(time: float, playing := false, clock := {}) -> void:
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
 func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool,
-		preview := false, allow_trails := true, clock := {}, audio_clock := -1.0) -> Dictionary:
+		preview := false, allow_trails := true, clock := {}, audio_clock := -1.0, sound_branch := true) -> Dictionary:
 	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
 	if pose.has("has_battle_particles") and not _particle_map_projector.is_valid():
 		pose.particles = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("space") != "battle")
@@ -325,7 +328,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			pose.additive_particle_count = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("blend") == "add").size()
 			if pose.additive_particle_count == 0:
 				pose.erase("additive_particle_count")
-	if playing or clock.get("play_loops", false):
+	if sound_branch and (playing or clock.get("play_loops", false)):
 		for sound: Dictionary in pose.audio:
 			if not playing and not sound.get("message_voice", false):
 				continue
@@ -394,8 +397,11 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			if fragment.has("scene_branch"):
 				child_clock.scene = fragment.scene_branch
 				child_clock.scene_path = clock.get("scene_path", []) + [fragment.scene_segment]
+		# 作者下見の消音はトップの配置だけを選び、画像・子の時計はそのまま。
+		var child_sound: bool = sound_branch and (not preview or fragment.get("filter_object", false)
+			or not _preview_muted.has(fragment.id))
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
-			false, allow_trails, child_clock, child_audio_clock)
+			false, allow_trails, child_clock, child_audio_clock, child_sound)
 		if show_child:
 			children.append(_composition_frame(fragment, child))
 			count += child.count + 1 + int(not fragment.get("outline", {}).is_empty())
@@ -3505,12 +3511,13 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 	var mix: Dictionary = shot.get("audio_mix", {})
 	var duck := float(mix.get("duck_music", 100.0)) / 100.0
 	var attenuate_music := duck < 1.0 and float(mix.get("voice", 100.0)) > 0.0 and _voice_audible(frames)
+	var bridge := get_node_or_null("/root/Bridge") if apply_player_audio_settings else null
 	var active := {}
 	for frame: Dictionary in frames:
 		var stream := _audio_frame_stream(frame)
 		if stream == null:
 			continue
-		var offset: float = frame.offset
+		var offset := _audio_frame_offset(frame, stream.get_length())
 		if frame.get("message_voice", false) and offset >= stream.get_length():
 			continue
 		var rate := float(frame.get("video_rate",1.0))
@@ -3532,7 +3539,11 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 		var gain := float(frame.pose.volume) * (float(mix.get(group, 100.0)) / 100.0)
 		if group == "music" and attenuate_music:
 			gain *= duck
-		player.volume_linear = maxf(0.0001, gain) * monitor_gain
+		var player_gain := 1.0
+		if bridge != null and PLAYER_AUDIO_SETTINGS.has(group):
+			player_gain = clampf(float(bridge.setting(PLAYER_AUDIO_SETTINGS[group], 100)), 0.0, 100.0) / 100.0
+		# This is already our direct playback gain, not a Native/category-bus gain.
+		player.volume_linear = maxf(0.0001, gain) * monitor_gain * player_gain
 		if rewind or source_jumped or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
 			player.play(offset)
 	for id in _playing.keys():
@@ -3624,7 +3635,37 @@ func _audio_frame_stream(frame: Dictionary) -> AudioStream:
 	if stream == null:
 		return null
 	var length := stream.get_length()
-	return null if length > 0.0 and float(frame.offset) >= length else stream
+	var offset := _audio_frame_offset(frame, length)
+	return null if (offset < 0.0 and _audio_loop_active(frame)) or (length > 0.0 and offset >= length) else stream
+
+
+# 背景用の音声帯だけを対象とし、台詞、映像の音、バッファには適用しない。
+static func audio_loop_supported(track: Dictionary) -> bool:
+	return track.get("kind") == "audio" and track.get("audio_group") != "voice" and not track.has("clear_audio_buffer")
+
+
+# 分割前の素材時計を周期の基準にし、素材の開始指定から最後までを折り返す。
+static func audio_loop_start(track: Dictionary) -> float:
+	var source_clock: Array = track.get("source_clock", [])
+	return float(source_clock[1]) if source_clock.size() == 2 else float(track.get("source_in", 0.0))
+
+
+func _audio_loop_active(frame: Dictionary) -> bool:
+	var track: Dictionary = frame.get("track", {})
+	var setting: Variant = track.get("audio_loop", false)
+	return setting is bool and setting and not frame.get("message_voice", false) and audio_loop_supported(track)
+
+
+# 素材位置を動かすだけで、帯と待ちの時計は変えない。
+func _audio_frame_offset(frame: Dictionary, length: float) -> float:
+	var offset: float = frame.offset
+	if not _audio_loop_active(frame):
+		return offset
+	var track: Dictionary = frame.track
+	var start := audio_loop_start(track)
+	if not is_finite(length) or length <= start or offset < start or offset >= Cuts._media_time(track, float(track.end)):
+		return -1.0
+	return start + fposmod(offset - start, length - start)
 
 
 # 下見の消音・単独試聴を通過した親子すべての音から、鳴っている台詞を調べる。

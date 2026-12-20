@@ -31,14 +31,20 @@ func _run() -> void:
 			await _settle()
 			var view: Transform2D = canvas._stage_view()
 			var image := root.get_texture().get_image()
-			# 立ち絵の足元(960,1108)には AviUtl2 どおり回転アンカーと中心点が出るので、少し左の画素で下端を見る。
-			var edge := Vector2i((canvas.global_position + view * Vector2(900,1080)).round())
+			# 立ち絵の足元(960,1108)には AviUtl2 どおり回転アンカー（半径16の中空円）と中心点が出るので、左の画素で下端を見る。
+			var edge := Vector2i((canvas.global_position + view * Vector2(880,1080)).round())
 			_check(edge.y + 22 < canvas.get_global_rect().end.y, "作品下端に余白がある")
 			_check(image.get_pixelv(edge-Vector2i.DOWN).r > 0.90, "作品面の下端まで素材を表示")
 			_check(image.get_pixelv(edge).to_html(false) == "404040", "作品の直下は余白")
 			var handle: Vector2 = guide.handle_points("actor").scale
-			var point := Vector2i((guide.global_position+handle).round())
-			_check(point.y > edge.y and image.get_pixelv(point).to_html(false)=="c0c0c0","余白に操作点（AviUtl2 の Anchor の色）を残す")
+			# 頂点のアンカーは AviUtl2 の画面と同じ中空の丸なので、輪の上の画素を見る。
+			var point := Vector2i((guide.global_position+handle+Vector2(guide.CORNER_RADIUS,0)).round())
+			var found := false
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					var near := image.get_pixelv(point + Vector2i(dx, dy))
+					found = found or (absf(near.r - 0.753) < 0.02 and absf(near.g - 0.753) < 0.02 and absf(near.b - 0.753) < 0.02)
+			_check(point.y > edge.y and found,"余白に操作点（AviUtl2 の Anchor の色）を残す")
 			_check(guide.hit_test(handle-Vector2(10,2)).is_empty(),"余白の絵は選択しない")
 			if percent == 50 and extent.x == 1920 and capture:
 				image.save_png(capture)

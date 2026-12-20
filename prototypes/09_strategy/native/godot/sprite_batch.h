@@ -58,6 +58,7 @@ class SpriteBatcher : public RefCounted {
 	int motion_part_count = 0;
 	int motion_triangle_count = 0;
 	std::vector<int> unit_kind;               // 兵種 × 2 + 陣営 → 種類
+	std::vector<int> stone_kind;              // 同じ並び：石化したときの種類（-1 = 差し替えなし）
 	int shadow_kind = -1;
 	float off_x = 0, off_y = 0, hw = 16, hh = 8, step_px = 2, bias = 16;
 	int gw = 0, gh = 0;
@@ -93,6 +94,7 @@ public:
 	void set_ground_rect(int x0, int y0, int rw, int rh, const PackedFloat32Array &p_corners);
 	int add_kind(Rect2 uv, Vector2 size, Vector2 foot);
 	void set_unit_kinds(const PackedInt32Array &k);
+	void set_stone_kinds(const PackedInt32Array &k);
 	void set_motion_parts(const Dictionary &parts);
 	bool set_motion_triangle_count(int count);
 	bool supports_motion_corner_pins() const { return true; }
