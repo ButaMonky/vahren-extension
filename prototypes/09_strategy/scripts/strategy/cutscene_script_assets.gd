@@ -167,6 +167,8 @@ static func clear() -> void:
 	_font_bytes = 0
 	_font_costs.clear()
 	_reader_stamp = ""
+	_layer_stamp = ""
+	_layer_slots.clear()
 	_readers.clear()
 
 
@@ -381,6 +383,9 @@ static func measure(kind: String, args: Variant) -> Array:
 	if kind == "frame":
 		# 下の絵を読む物の枠（1コマ 4 個まで）。取れたら舞台の大きさ、取れなければ 0,0。
 		return [STAGE.x, STAGE.y] if frame_reader(str(list[0]) if not list.is_empty() else "") else [0, 0]
+	if kind == "layer_slot":
+		# ほかの段の絵の枠（1コマ LAYER_PICTURE_LIMIT 個まで）。args は [その時刻|物の番号, 段, 効果の後なら1]。
+		return [1, 1] if layer_picture(str(list[0]) if not list.is_empty() else "", list.slice(1)) else [0, 0]
 	if kind == "text":
 		var laid := text_layout(list)
 		return [laid.w, laid.h, laid.cx, laid.cy]
@@ -414,6 +419,31 @@ static func frame_reader(key: String) -> bool:
 		_warn("load(\"framebuffer\")", "下の絵を読める物は1コマに %d 個までです" % FRAME_READER_LIMIT)
 		return false
 	_readers[id] = true
+	return true
+
+
+# ほかの段の絵（load("layer")・load("before")）の子画面も重いので、1コマに作る種類（段×効果の後か）は 8 個まで。
+# 同じ種類を別の物が読むのは枠を増やさない。key が空なら数えずに許す。超えたらログを1回出して false。
+const LAYER_PICTURE_LIMIT := 8
+static var _layer_stamp := ""
+static var _layer_slots := {}
+
+
+static func layer_picture(key: String, ask: Array) -> bool:
+	if key.is_empty():
+		return true
+	var cut := key.find("|")
+	var stamp := key.substr(0, cut) if cut >= 0 else key
+	if stamp != _layer_stamp:
+		_layer_stamp = stamp
+		_layer_slots.clear()
+	var slot := "%d|%d" % [int(ask[0]) if ask.size() > 0 else 0, int(ask[1]) if ask.size() > 1 else 0]
+	if _layer_slots.has(slot):
+		return true
+	if _layer_slots.size() >= LAYER_PICTURE_LIMIT:
+		_warn("load(\"layer\")", "ほかの段の絵は1コマに %d 種類までです" % LAYER_PICTURE_LIMIT)
+		return false
+	_layer_slots[slot] = true
 	return true
 
 

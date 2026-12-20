@@ -15,6 +15,7 @@ const Filters := preload("cutscene_filter_objects.gd")
 const Fields := preload("cutscene_filter_fields.gd")
 const Render := preload("cutscene_script_render.gd")
 const Assets := preload("cutscene_script_assets.gd")
+const Layers := preload("cutscene_layers.gd")
 
 const SOURCE_LIMIT := 65536
 # 1回の文で obj.effect と obj.draw を呼べる回数の上限（重くなりすぎないように）。
@@ -495,6 +496,12 @@ function run_script_control(id, values)
     -- 下の絵（フレームバッファ）を読んだか（#2673 2h）。Godot 側が、読む物の分だけ下の絵の子画面を作る。
     local reads_frame = false
     local frame_key = option_values.frame_key or ""
+    -- 自分の段と、今物がいる段の一覧（load("layer")・load("before") の相手の確かめ。#2673 2i）。
+    local layer_self = tonumber(option_values.layer_self) or 0
+    local layers_live = {}
+    if type(option_values.layers_live) == "table" then
+        for _, v in ipairs(option_values.layers_live) do layers_live[floor(v)] = true end
+    end
     local cache_names, cache_count = {}, 0
     -- tmp・cache の今の大きさ（名前 → {幅, 高さ}）。obj の大きさは o.w・o.h。描き手（Godot）にも同じ大きさを渡す。
     local bsize = {}
@@ -899,6 +906,19 @@ function run_script_control(id, values)
             if rw < 1 or rh < 1 then return false end
             region = {x0, y0, rw, rh, truthy(args[keep_at]) and 1 or 0}
             reads_frame = true
+        end
+        -- ほかの段の物の出力の絵（舞台の大きさ）。自分の段・物の無い段は false。読む物は下の絵と同じ枠（1コマ 4 個）を使う。
+        if kind == "layer" or kind == "before" then
+            if n_entries >= ENTRY_LIMIT then return false end
+            local target, after = args[1], truthy(args[2])
+            if kind == "before" then target, after = layer_self - 1, true end
+            if type(target) ~= "number" or target ~= target or target < 1 or target > 349524 then return false end
+            target = floor(target)
+            if target == layer_self or not layers_live[target] then return false end
+            if not measure("frame", frame_key) then return false end
+            if not measure("layer_slot", frame_key, target, after and 1 or 0) then return false end
+            kind = "layer"
+            region = {target, after and 1 or 0, 1920, 1080}
         end
         if n_entries >= ENTRY_LIMIT then return false end
         -- 画像・SVG の図形は先に大きさを測り、読めなければ false（物の画像は変えない）。
@@ -1462,8 +1482,41 @@ static func values_of(pose: Dictionary, age: float, length: float, seed: int, co
 		values["filters"] = filter_table(context.filters)
 	# getoption("enable_camera") などに答える、帯の見出しの値（文字の鍵で入れる）。
 	if context.get("options") is Dictionary:
-		values["option_values"] = context.options
+		values["option_values"] = _with_stage(context.options, context.get("shot"))
 	return values
+
+
+# ---- ほかの段の物（#2673 段階2i） ----
+# スクリプト制御の load("layer")・load("before") は、「自分の段」と「今物がいる段」を作品の帯から知る。
+# 作品（shot）は context.shot に入れて渡される（Canvas ごと・作品ごとの値で、共有の静的変数は使わない）。
+const STAGE_SKIP_KINDS := ["audio", "camera", "camera_shake", "camera_control", "time_control_object", "group_control", "audio_group_control"]
+
+
+# options に layer_self・layers_live が無ければ、frame_key（「時刻×10000|物の番号」）と作品の帯から作る。
+# Lua に渡す辞書なので、鍵は必ず String（dict.key と書かない）。
+static func _with_stage(options: Dictionary, shot: Variant) -> Dictionary:
+	var key := str(options.get("frame_key", ""))
+	if options.has("layers_live") or key.is_empty() or not shot is Dictionary:
+		return options
+	var cut := key.find("|")
+	if cut < 0:
+		return options
+	var at := float(key.substr(0, cut).to_int()) / 10000.0
+	var id := key.substr(cut + 1)
+	var result := options.duplicate()
+	var live: Array = []
+	var own := 0
+	for track: Variant in shot.get("tracks", []):
+		if not track is Dictionary or str(track.get("kind", "")) in STAGE_SKIP_KINDS or str(track.get("kind", "")) in Filters.KINDS:
+			continue
+		var layer := Layers.of(shot, track)
+		if str(track.get("id", "")) == id:
+			own = layer
+		if at >= float(track.get("start", 0.0)) - 0.0005 and at <= float(track.get("end", 0.0)) + 0.0005 and not live.has(layer):
+			live.append(layer)
+	result["layer_self"] = own
+	result["layers_live"] = live
+	return result
 
 
 # Lua の仮想機械を用意し、文を命令に直す（同じ文は覚えておく）。使えない・文の書き方の誤りなら、その説明を返す（正常なら空）。

@@ -355,7 +355,7 @@ Godot の 2D の `draw_polygon`（頂点・色・UV を渡して三角形で塗�
 6. 下の絵を読む物を6つ置くと、5つ目以降は false でログが1回出る。
 
 ### 2i レイヤーと直前
-触るファイル：`cutscene_canvas.gd`（ほかの段の物の出力の絵を描き手へ渡す）、`cutscene_script_render.gd`、`cutscene_script_control.gd`、試験 `tests/cutscene_script_s2_layer.gd`。
+触るファイル：`cutscene_canvas.gd`（ほかの段の物の出力の絵を描き手へ渡す）、`cutscene_script_render.gd`、`cutscene_script_control.gd`、`cutscene_script_assets.gd`（段の絵を1コマ8種類まで数える）、`cutscene_object_motion_effects.gd`・`cutscene_sample.gd`（作品を渡して段の表を作る）（2026-12-21 追記）、試験 `tests/cutscene_script_s2_layer.gd`。
 作ること：4.2 の layer・before。ほかの段の物の絵は、その物の出力（効果の前／後）の絵を参照する。互いに読み合う物があっても止まらない（前のコマの絵を読むことになってよい）。
 合格の試験（画素）：
 1. 段1に青い窓、段2のスクリプトの物で `obj.load("layer",1); obj.draw(0,300)`：青い窓の写しが 300 下。

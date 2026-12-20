@@ -32,7 +32,7 @@ const QUAKE_LAYER_WEIGHT := 0.5
 # pose を効果の順に変える。age は物が出てからの秒数、length は物の長さ（秒）。
 # bands はレイヤーに置いたフィルタ効果（直前の物に掛かる）で、物に付いた効果の後に掛ける。
 # 中で別のフィルタを掛けたとき、またはレイヤーのフィルタ効果があるときだけ pose.object_effects（その時刻のフィルタの並び）を置く。
-static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float, length: float, bands: Array = []) -> void:
+static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float, length: float, bands: Array = [], shot: Dictionary = {}) -> void:
 	var own: Variant = track.get("attached_effects", [])
 	var items: Array = own.duplicate() if own is Array else []
 	items.append_array(bands)
@@ -43,6 +43,9 @@ static func apply(kind: String, track: Dictionary, pose: Dictionary, age: float,
 	var nested := not bands.is_empty()
 	# スクリプト制御に渡す帯の情報（帯の開始秒・段の番号（1 から）・付いている効果の並び）。
 	var context := {"filters": items}
+	# load("layer")・load("before") が段の並びを知るための作品（参照渡しで、コピーしない。#2673 2i）。
+	if not shot.is_empty():
+		context["shot"] = shot
 	if track.get("start") is float or track.get("start") is int:
 		context.start = float(track.start)
 	if track.get("layer") is float or track.get("layer") is int:
