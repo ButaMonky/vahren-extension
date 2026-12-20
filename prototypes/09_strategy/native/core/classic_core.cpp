@@ -49,12 +49,13 @@ int life_time(const ClassicPart &part) {
 }
 
 // 1つの値の変化（resize_*）。f はこのコマの前の経過。
-void resize_value(float &value, const ClassicResize &r, const ClassicPart &part, int f) {
+void resize_value(float &value, const ClassicResize &r, const ClassicPart &part, int f, bool absolute = false) {
 	if (r.step == 0.0f) return;
-	const int start = r.start >= 0 ? r.start : part.resize_start;
+	const int start = r.start > 0 || (!absolute && r.start == 0) ? r.start : part.resize_start;
 	const int interval = std::max(1, part.resize_interval);
-	if (f < start || (f - start) % interval != 0) return;
-	const bool back = part.resize_reverse > 0 && ((f - start) / part.resize_reverse) % 2 == 1;
+	const int phase = absolute ? f + 1 : f - start;
+	if ((absolute ? phase <= start : f < start) || phase % interval != 0) return;
+	const bool back = part.resize_reverse > 0 && (phase / part.resize_reverse) % 2 == 1;
 	value += back ? -r.step : r.step;
 	if (r.min >= 0.0f) value = std::max(value, r.min);
 	// 負の速度上限（例 -0.02）も有効。-1だけは未指定の番兵。
@@ -1057,7 +1058,10 @@ void ClassicRunner::step_frame(const ClassicBook &book, ClassicWorld &world) {
 		if (part.resizes()) {
 			resize_value(shot.w, part.resize_w, part, f);
 			resize_value(shot.h, part.resize_h, part, f);
-			resize_value(shot.alpha, part.resize_a, part, f);
+			const bool original_alpha = part.vt_alpha_absolute_age && part.vt_chain && !shot.plain &&
+					part.func == CLASSIC_MISSILE && part.movetype == CLASSIC_MOVE_STRAIGHT &&
+					part.resize_reverse > 0 && part.wait_time == 0;
+			resize_value(shot.alpha, part.resize_a, part, f, original_alpha);
 			resize_value(shot.speed, part.resize_s, part, f);
 			shot.w = std::max(0.0f, shot.w);
 			shot.h = std::max(0.0f, shot.h);

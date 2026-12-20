@@ -179,7 +179,7 @@ const FIELDS := [
 ]
 
 # 部品の欄ではない、部品の側の決まった欄。
-const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient"]
+const PART_META := ["note", "vt_d360_hitbox", "vt_fixed_power", "vt_child_foot_anchor", "vt_direct_owner_foot_anchor", "vt_ray_gradient", "vt_alpha_absolute_age"]
 
 static var _by_key := {}
 
@@ -669,6 +669,8 @@ static func native_part(part: Dictionary, attr_index: Dictionary, unit_index := 
 			out["stat"] = stat
 	if is_same(part.get("throw_half_ellipse_visual"), true):
 		out["throw_half_ellipse_visual"] = true
+	if is_same(part.get("vt_alpha_absolute_age"), true):
+		out["vt_alpha_absolute_age"] = true
 	return out
 
 
