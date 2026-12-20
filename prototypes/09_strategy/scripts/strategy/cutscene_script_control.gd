@@ -873,9 +873,24 @@ function run_script_control(id, values)
                 else kind = "text" end
             end
         end
-        -- 絵を作らず測るだけの種類。movie は 2j で作るので今は 0 を返す。
-        if kind == "movie.frame" or kind == "movie.info" then return 0 end
-        if kind == "movie" then return 0 end
+        -- 動画は作品のフォルダの中のコマ送り素材（JSON）だけ。読めない・本物の動画ファイルは 0 で、物の画像は変えない。
+        if kind == "movie.frame" or kind == "movie.info" or kind == "movie" then
+            if type(args[1]) ~= "string" then return 0 end
+            local m = measure("movie", args[1])
+            if not m or m[2] < 1 then return 0 end
+            if kind == "movie.info" then return m[2], m[3], 1 end
+            if n_entries >= ENTRY_LIMIT then return 0 end
+            local at, index = tonumber(o.time) or 0, -1
+            if kind == "movie" and type(args[2]) == "number" then at = args[2] end
+            if kind == "movie.frame" and type(args[2]) == "number" then index = floor(clamp(args[2], 0, m[2] - 1)) end
+            if at ~= at or at == huge or at == -huge then at = 0 end
+            local id = replace_image()
+            o.w, o.h = m[4], m[5]
+            o.cx, o.cy = 0, 0
+            add_entry({op = "load", img = id, kind = "movie", w = m[4], h = m[5], args = {args[1], at, index}})
+            if kind == "movie" then return m[1] end
+            return m[2]
+        end
         if kind == "text" or kind == "text.layout" then return load_text(kind, args) end
         -- tmp の今の版（範囲を付けたらその部分。左上が原点の画素）。tmp がまだ無い・範囲が空なら false。
         local region

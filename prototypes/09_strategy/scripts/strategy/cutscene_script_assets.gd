@@ -158,6 +158,7 @@ static func clear() -> void:
 	_images.clear()
 	_sizes.clear()
 	_own_sizes.clear()
+	_movies.clear()
 	_pixels = 0
 	_figure = Figure.new()
 	_warned.clear()
@@ -389,10 +390,104 @@ static func measure(kind: String, args: Variant) -> Array:
 	if kind == "text":
 		var laid := text_layout(list)
 		return [laid.w, laid.h, laid.cx, laid.cy]
+	if kind == "movie":
+		# [総時間, 総コマ数, コマの速さ, w, h]。読めなければ [0, 0]。
+		var movie := movie_info(str(list[0]) if not list.is_empty() else "")
+		if movie.is_empty():
+			return [0, 0]
+		return [movie["total"], movie["count"], movie["fps"], (movie["size"] as Vector2).x, (movie["size"] as Vector2).y]
 	if kind == "image" and not list.is_empty():
 		var size := image_size(str(list[0]))
 		return [size.x, size.y]
 	return [0, 0]
+
+
+# ---- 動画（#2673 段階2j）：作品のフォルダの中の「コマ送り」素材（JSON）だけを動画として読む ----
+# 素材の形は cutscene_frame_clip.gd の valid が確かめる。images[].source は作品のフォルダからの相対（png）。
+# mp4 などの本物の動画は読まない（空の辞書＝呼び出し側は 0 を返す）。
+const FrameClip := preload("cutscene_frame_clip.gd")
+const FrameTiming := preload("res://scripts/map_anim_clip.gd")
+const MOVIE_EXTENSIONS := ["json"]
+const MOVIE_ENTRIES := 32
+# 鍵 [場所, 変更時刻] → {clip, timing, total, count, fps, size}。
+static var _movies := {}
+
+
+# 返す形：{clip, timing, total（秒）, count, fps, size（Vector2、1コマの大きさ）, sources（解決済みの場所）}。読めなければ空。
+static func movie_info(path: String) -> Dictionary:
+	var resolved := _checked(path, MOVIE_EXTENSIONS)
+	if resolved.is_empty():
+		return {}
+	var key := [resolved, _stamp(resolved)]
+	if _movies.has(key):
+		return _movies[key]
+	# 読めなかった素材も空の結果として覚え、壊れた JSON を毎回読み直して重くならないようにする。
+	var result := _read_movie(path, resolved)
+	while _movies.size() >= MOVIE_ENTRIES:
+		_movies.erase(_movies.keys()[0])
+	_movies[key] = result
+	return result
+
+
+# コマ送り素材を読んで確かめる（記憶はしない）。読めなければ空。
+static func _read_movie(path: String, resolved: String) -> Dictionary:
+	var bytes := _file_bytes(resolved)
+	if bytes.is_empty():
+		_warn(path, "コマ送りの素材を読めません")
+		return {}
+	var parser := JSON.new()
+	var clip: Variant = parser.data if parser.parse(bytes.get_string_from_utf8()) == OK else null
+	if not FrameClip.valid(clip):
+		_warn(path, "コマ送りの素材の形ではありません")
+		return {}
+	var sources: Array[String] = []
+	for image: Dictionary in clip["images"]:
+		var place := resolve(str(image["source"]))
+		if place.is_empty():
+			_warn(path, "コマの画像が作品のフォルダの外か、読めない種類です")
+			return {}
+		sources.append(place)
+	var count := int(clip["frames"])
+	var first := image_size(str(clip["images"][0]["source"]))
+	if first == Vector2i.ZERO:
+		_warn(path, "コマの画像を読めません")
+		return {}
+	var sheet := sources.size() == 1
+	var size := Vector2(floorf(float(first.x) / count) if sheet else float(first.x), float(first.y))
+	if size.x < 1.0:
+		_warn(path, "コマの画像が細すぎます")
+		return {}
+	var timing := FrameTiming.timing(clip, count)
+	var total := 0.0
+	for seconds: float in timing["times"]:
+		total += seconds
+	# 記憶には使う欄（コマの画像の場所）だけを入れ、素材の余分な欄で記憶が膨らまないようにする。
+	var images: Array = []
+	for image: Dictionary in clip["images"]:
+		images.append({"source": str(image["source"])})
+	return {"clip": {"images": images}, "timing": timing, "total": total, "count": count, "fps": float(clip["fps"]),
+		"size": size, "sources": sources}
+
+
+# 秒（または番号）のコマの絵の参照。index が 0 以上ならその番号（範囲に収める）、負なら秒から決める（繰り返す）。読めなければ空。
+static func movie_ref(path: String, seconds: float, index: int = -1) -> Dictionary:
+	var info := movie_info(path)
+	if info.is_empty():
+		return {}
+	var count: int = info["count"]
+	var at := clampi(index, 0, count - 1) if index >= 0 else FrameTiming.frame_at(info["timing"], snappedf(seconds, 0.000000001))
+	var sources: Array = info["sources"]
+	var sheet := sources.size() == 1
+	var loaded := read_image(str(info["clip"]["images"][0 if sheet else at]["source"]))
+	if loaded.is_empty():
+		return {}
+	var size: Vector2 = info["size"]
+	var texture_size: Vector2 = loaded["size"]
+	var region := Rect2(Vector2(at * size.x if sheet else 0.0, 0.0), size)
+	if not sheet:
+		size = texture_size
+		region = Rect2()
+	return {"kind": "texture", "texture": loaded["texture"], "size": size, "region": region, "src": texture_size}
 
 
 # ---- 下の絵を読む物の数（#2673 段階2h） ----

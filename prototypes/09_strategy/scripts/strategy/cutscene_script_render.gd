@@ -465,6 +465,16 @@ static func _plan_load(state: Dictionary, entry: Dictionary) -> void:
 		if not bool(entry.get("silent", false)):
 			state.object_image = int(entry.get("img", 0))
 		return
+	if loaded == "movie":
+		# コマ送り素材のコマ。args は [ファイル, 秒, 番号（負なら秒から決める）]。読めなければ元の物のまま。
+		var args: Array = entry.get("args", [])
+		if args.size() >= 3:
+			var found := Assets.movie_ref(str(args[0]), float(args[1]), int(args[2]))
+			if not found.is_empty():
+				ref = found
+		state.refs[int(entry.get("img", 0))] = ref
+		state.object_image = int(entry.get("img", 0))
+		return
 	if loaded == "text":
 		# 文字は専用の描く回に描く（絵を作る子画面の中で文字を描く）。大きさは Lua が測った値（args から同じ式で出せる）。
 		var args: Array = entry.get("args", [])
