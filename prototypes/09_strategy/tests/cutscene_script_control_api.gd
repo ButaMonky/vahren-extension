@@ -463,7 +463,7 @@ func _stage2a_limits() -> void:
 	var item := _script_item("obj.draw(100, 0)")
 	var pose := {"x": 960.0, "y": 540.0, "scale": 1.0, "aspect": 0.0, "opacity": 1.0}
 	var extra: Array = ScriptControl.apply(item, pose, 1.0, 4.0, 7)
-	_check(extra.size() == 1 and extra[0].has("copy_places"), "2a apply は今の写しの段のまま")
+	_check(extra.size() == 1 and extra[0].has("script_draw") and extra[0].filter_name == "スクリプト制御(描画)", "2b apply は描画の段を返す")
 
 
 func _stage2a_global_and_heading() -> void:
