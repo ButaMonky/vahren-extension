@@ -104,29 +104,51 @@ func sample(probe:MeteredBoard,mode:String)->Dictionary:
 	var ready_expected:=mode in ["warm","warm_click"]
 	var model_expected:=4.0 if mode=="warm_click" else 4.35
 	var history_expected:=0 if mode=="warm_click" else 1
-	var ok:bool=hit and absf(at-model_expected)<0.03 and hist_delta==history_expected and String(_board._current().get("id"))=="target" and ready_before==ready_expected and is_equal_approx(preview_time,2.75) and field_ok and text_ok and (prior_text_id==id_after)==(mode in ["same","warm","warm_click"]) and int(probe.c.get("rebuild",0))==int(mode in ["cold","stale_text","stale_layout"])
+	var selected_expected := "target" if mode=="same" else "other"
+	var geometry_ok: bool = hit and absf(at-model_expected)<0.03 and hist_delta==history_expected \
+		and before_selected==selected_expected and String(_board._current().get("id"))=="target" \
+		and ready_before==ready_expected and is_equal_approx(preview_time,2.75) and field_ok and text_ok \
+		and _board.shot.tracks[1]==shot_before.tracks[1]
 	var rebuilds: int = probe.c.get("rebuild",0)
 	var exclusive_us: int = probe.ticks.get("inspector_fields",{}).get("exclusive_us",-1)
+	var reuse_ok: bool = (prior_text_id==id_after)==(mode in ["same","warm","warm_click"]) \
+		and rebuilds==int(mode in ["cold","stale_text","stale_layout"])
 	var enter_ok := true
-	if ok and mode == "warm":
+	var history_views: Array[Dictionary] = []
+	if geometry_ok and mode == "warm":
 		var shot_after: Dictionary = _board.shot.duplicate(true)
 		enter_ok = start_field != null and is_equal_approx(start_field.value, 2.0)
 		enter_ok = enter_ok and await enter_seconds(time_field, "5.0")
 		enter_ok = enter_ok and is_equal_approx(_board.shot.tracks[0].end, 5.0) and _board.shot.tracks[1] == shot_after.tracks[1]
 		enter_ok = enter_ok and _board.get_edit_history().position == hist + 2
-		enter_ok = enter_ok and _board.undo_edit() and _board.shot == shot_after \
-			and _board.undo_edit() and _board.shot == shot_before and _board.redo_edit() and _board.shot == shot_after
+		enter_ok = enter_ok and _board.undo_edit() and _board.shot == shot_after
+		history_views.append(current_view())
+		enter_ok = enter_ok and _board.undo_edit() and _board.shot == shot_before
+		history_views.append(current_view())
+		enter_ok = enter_ok and _board.redo_edit() and _board.shot == shot_after
+		history_views.append(current_view())
 		var start_after_redo := _board.find_child("StoryTrackStart",true,false) as SpinBox
 		enter_ok = enter_ok and start_after_redo != null and await enter_seconds(start_after_redo,"2.5")
 		enter_ok = enter_ok and is_equal_approx(_board.shot.tracks[0].start,2.5) \
 			and is_equal_approx(_board.shot.tracks[0].end,4.35) and _board.shot.tracks[1] == shot_after.tracks[1]
-		ok = ok and enter_ok
+	# Measured on the unmodified current base: Undo the field, Undo the trim, Redo the trim.
+	if mode == "warm":
+		enter_ok = enter_ok and history_views == [
+			{"selected":"target","time":2.75},
+			{"selected":"other","time":2.75},
+			{"selected":"target","time":2.75},
+		]
+	var ok: bool = geometry_ok and reuse_ok and enter_ok
 	return {"mode":mode,"preselection":before_selected,"ready_before":ready_before,"ready_expected":ready_expected,
 		"layout_changed":layout_before!=probe._inspector_cache.layout_key(_board),"same_body_widget":prior_text_id==id_after,
 		"idle_max_ms":idle.max(),"held_cpu_max_ms":dragcpu.max(),"held_next_frame_max_ms":dragframes.max(),
 		"press_cpu_ms":cpu_press,"release_cpu_ms":cpu,"release_first_draw_ms":release_frame,"history":hist_delta,
 		"inspector_exclusive_us":exclusive_us,
-		"enter_ok":enter_ok,"preview_time":preview_time,"end":at,"field_ok":field_ok,"text_ok":text_ok,"rebuilds":rebuilds,"ok":ok}
+		"geometry_ok":geometry_ok,"history_views":history_views,"enter_ok":enter_ok,"preview_time":preview_time,"end":at,"field_ok":field_ok,"text_ok":text_ok,"rebuilds":rebuilds,"ok":ok}
+
+func current_view() -> Dictionary:
+	return {"selected":String(_board._current().get("id","")),"time":_board.time}
+
 
 func enter_seconds(field: SpinBox, value: String) -> bool:
 	var input := field.get_line_edit()
@@ -134,7 +156,13 @@ func enter_seconds(field: SpinBox, value: String) -> bool:
 	await process_frame
 	if not input.has_focus():
 		return false
+	var shot_before: Dictionary = _board.shot.duplicate(true)
+	var view_before: Dictionary = current_view()
+	var history_before: int = _board.get_edit_history().position
 	input.text = value
+	await process_frame
+	if _board.shot != shot_before or current_view() != view_before or _board.get_edit_history().position != history_before:
+		return false
 	for pressed in [true, false]:
 		var key := InputEventKey.new()
 		key.keycode = KEY_ENTER
