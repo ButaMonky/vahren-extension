@@ -374,6 +374,7 @@ class ClassicShotLayer extends Node2D:
 	var now := 0.0                        # 戦闘の時刻（秒）
 	var passes: Array[Node2D] = []        # 0 ふつう 1 加算 2 地面 3 地面の加算 4 原作の画像加算
 	var _styles := {}
+	var _anime_activity := PackedInt32Array()
 	var _last_tick := -1
 	var _cam_written := Vector2.ZERO      # 前にカメラに書いた offset
 	var _cam_shake := Vector2.ZERO        # そのうちの揺れの分
@@ -455,6 +456,12 @@ class ClassicShotLayer extends Node2D:
 		var ids: PackedInt32Array = sim.native.get_classic_shot_ids() if sim.native.has_method(&"get_classic_shot_ids") else PackedInt32Array()
 		var change := tracker.update(next, elapsed, ids)
 		looks = sim.native.get_classic_shot_looks() if sim.native.has_method(&"get_classic_shot_looks") else PackedFloat32Array()
+		var anime_parts: Variant = sim.get("classic_native_anime_parts")
+		_anime_activity = PackedInt32Array()
+		if anime_parts is Dictionary and not anime_parts.is_empty() and sim.native.has_method(&"get_classic_shot_activity"):
+			var activity: PackedInt32Array = sim.native.get_classic_shot_activity()
+			if activity.size() * ClassicLooks.SHOT_STRIDE == next.size():
+				_anime_activity = activity
 		var landing_parts: Variant = sim.get("classic_drop_landing_parts")
 		var landings: Array[int] = []
 		if landing_parts is Dictionary and not landing_parts.is_empty():
@@ -660,7 +667,8 @@ class ClassicShotLayer extends Node2D:
 			var color := Color(look.color, alpha)
 			var tex := _caster_texture(int(shots[k + 7])) if look.caster_image else ClassicLooks.texture(look.image)
 			if tex != null:
-				var region := ClassicLooks.frame_rect(look, tex.get_size(), age)
+				var activity := _anime_activity[i] if i < _anime_activity.size() else -1
+				var region := ClassicLooks.frame_rect(look, tex.get_size(), age, activity)
 				var size := Vector2(shots[k + 5], shots[k + 6])
 				if ClassicLooks.hide_zero_size_body(look, size):
 					continue

@@ -110,6 +110,7 @@ var _classic_skills := {}
 var classic_part_looks: Array = []
 var classic_devour_flash_parts: Dictionary = {}
 var classic_drop_landing_parts := {}
+var classic_native_anime_parts := {}
 const STAGE_LOOK_RULES := ["classic_shot_blank", "classic_shot_shadow", "classic_shake_scale", "classic_shake_by_str", "talk_mood"]   # 舞台に書けば決まりより先に使う（見た目だけ）
 var _classic_fire_warned := false
 var _classic_summons := false           # 原作式の召喚を持つ型がある（#1583。呼んだユニットの強さを入れる）
@@ -903,6 +904,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	classic_devour_flash_parts.clear()
 	classic_part_looks = []
 	classic_drop_landing_parts.clear()
+	classic_native_anime_parts.clear()
 	_classic_summons = false
 	_classic_sound_names.clear()
 	_classic_sound_numbers.clear()
@@ -3269,6 +3271,10 @@ func _note_classic_look(number: int, fields: Variant) -> void:
 	if classic_part_looks.size() <= number:
 		classic_part_looks.resize(number + 1)
 	classic_part_looks[number] = fields
+	if is_same(fields.get("vt_native_anime_clock"), true):
+		classic_native_anime_parts[number] = true
+	else:
+		classic_native_anime_parts.erase(number)
 	if DropShakeLooks.shake_on_drop_landing(fields):
 		classic_drop_landing_parts[number] = true
 	else:
