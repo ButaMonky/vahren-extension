@@ -76,6 +76,7 @@ struct ClassicPart {
 	bool vt_direct_owner_foot_anchor = false;
 	bool vt_blank = false;  // 移植時の空き枠。抽選位置を保ち、弾は生成しない。
 	bool send_target = false, joint_skill = false, origin = false;
+	bool vt_alpha_absolute_age = false; // Opt-in phase of an original visible, reversing alpha animation.
 	bool vt_d360_hitbox = false; // 原作移植の縦長弾だけ判定を回す。
 	float d360_adj = 0.0f;
 	bool center_end = false, d360 = false;   // center=end：絵の向きへ h の半分前へ出す（#1915、原作 0x5490A8・0x54C5DA）   // 次の部品へ目標を渡す（#1905、原作 +0x1CD・+0x244）
