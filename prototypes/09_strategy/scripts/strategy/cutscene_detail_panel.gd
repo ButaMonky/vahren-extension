@@ -910,7 +910,7 @@ func _add_curve_point(at: float) -> void:
 		return
 	var channel_key := _curve_key(current)
 	# 古いメニューからの追加でも、上限なら別のドラッグや履歴を確定する前に止める。
-	if not TimeCurve.linked(current, channel_key) and TimeCurve.resolve(current, channel_key).size() >= TimeCurve.MAX_POINTS:
+	if TimeCurve.resolve(current, channel_key).size() >= TimeCurve.MAX_POINTS:
 		return
 	_edit_whole("制御点を追加", func(track: Dictionary):
 		var key := _curve_key(track)
@@ -964,7 +964,7 @@ func _whole_curve_menu(menu: PopupMenu) -> void:
 	var spot := view.to_curve(view._start)
 	var hit := view.point_at(view._start, points)
 	var linked := TimeCurve.linked(track, key)
-	var full := not linked and points.size() >= TimeCurve.MAX_POINTS
+	var full := points.size() >= TimeCurve.MAX_POINTS
 	menu.set_item_disabled(0, full or hit >= 0 or spot.x <= 0.0 or spot.x >= 1.0)
 	menu.set_item_disabled(1, hit < 0)
 	menu.set_item_disabled(2, false)
