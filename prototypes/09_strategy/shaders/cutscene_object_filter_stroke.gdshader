@@ -31,7 +31,7 @@ void fragment() {
 		}
 	}
 	float a = 0.0;
-	if (best < 1e8) {
+	if (radius > 0.0 && best < 1e8) {
 		a = soft > 0.0 ? clamp((radius - best) / soft, 0.0, 1.0) : step(best, radius);
 	}
 	vec3 rim = tint;
