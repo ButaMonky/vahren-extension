@@ -134,6 +134,7 @@ var _retreat_lines := false   # 逃げ始めたときの台詞（兵種の retre
 # 当たった相手の所の光（#1983）：[相手の番号, 部品の番号] を表示側が読んで空にする。読まれなければ古いものから捨てる。
 var classic_hit_flashes: Array = []
 var support_images := {}
+var _direct_support_icons := false
 var support_icons: Array = []
 var _classic_flash_parts := false
 var play_classic_sounds := false        # 表示側（main.gd）が真にすると、効果音の知らせを view_events に積む
@@ -171,6 +172,8 @@ const LINE_FRAMES := 50       # 台詞の窓が出ている長さの既定（原
 const EV_CLASSIC_MSG := 11    # 原作式の技の部品が出た（a＝撃った人、value＝台詞の番号。#1805）
 const EV_RETREAT := 14  # 逃げ始めた（value＝1）・止めた（value＝0）（a＝人。#1992）
 const EV_SUPPORT_ICON := 15   # a=対象、value=上昇した能力。数値の適用は発射時。
+const SUPPORT_ICON_DOWN := 1
+const SUPPORT_ICON_DIRECT := 2
 const EV_CLASSIC_FLASH := 13  # 光る部品が当たった（a＝当たった相手、value＝部品の番号。#1983）
 const EV_CLASSIC_CUTIN := 12  # 原作式の技の部品が出た（a＝撃った人、value＝カットインの番号。#1923）
 const EV_CLASSIC_SOUND := 10  # 原作式の技の部品が出た（a＝撃った人、value＝音の番号。#1776）
@@ -909,6 +912,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	classic_hit_flashes.clear()
 	support_icons.clear()
 	support_images = stage.get("_support_images", {})
+	var direct_icons: Variant = stage.get("vt_direct_support_icons", false)
+	_direct_support_icons = typeof(direct_icons) == TYPE_BOOL and direct_icons
 	_gun_keys.clear()
 	_death_lines = false
 	_death_skill_types.clear()
@@ -2625,6 +2630,24 @@ func step() -> void:
 
 
 # 1刻み分の計算。巻き戻しの処理（区切りの判定・倒れた使い手の巻き戻し・保存）は step() が途中の return に関係なく最後に1回通す。
+func _collect_support_icons(ev: PackedFloat32Array) -> void:
+	for offset in range(0, ev.size(), 5):
+		if int(ev[offset]) != EV_SUPPORT_ICON: continue
+		var flags := int(ev[offset + 3])
+		# Keep legacy projectile buffs on every stage; new direct icons require explicit opt-in.
+		if (flags & SUPPORT_ICON_DIRECT) != 0 and not _direct_support_icons:
+			continue
+		var target := int(ev[offset + 1])
+		var stat := int(ev[offset + 4])
+		if target >= 0 and target < pos.size() and stat >= 0 and stat < CombatSkill.Classic.HEAL_NAMES.size():
+			var stat_name: String = CombatSkill.Classic.HEAL_NAMES[stat]
+			var suffix := "_down" if (flags & SUPPORT_ICON_DOWN) != 0 else ""
+			var image: String = support_images.get(stat_name + suffix, "")
+			if not image.is_empty():
+				support_icons.append({"pos": pos[target], "image": image, "tick": tick})
+				if support_icons.size() > 512: support_icons.pop_front()
+
+
 func _step_battle() -> void:
 	var running := winner == -1
 	var units_before := n    # 合図「召喚した」：この刻みに増えたユニットを数える
@@ -2695,15 +2718,7 @@ func _step_battle() -> void:
 	if running and winner == -1 and not _death_grants.is_empty():
 		TestDeathGrants.apply(self, _death_grants, ev)
 	if show_support:
-		for offset in range(0, ev.size(), 5):
-			if int(ev[offset]) != EV_SUPPORT_ICON: continue
-			var target := int(ev[offset + 1])
-			var stat := int(ev[offset + 4])
-			if target >= 0 and target < pos.size() and stat >= 0 and stat < CombatSkill.Classic.HEAL_NAMES.size():
-				var image: String = support_images.get(CombatSkill.Classic.HEAL_NAMES[stat], "")
-				if not image.is_empty():
-					support_icons.append({"pos": pos[target], "image": image, "tick": tick})
-					if support_icons.size() > 512: support_icons.pop_front()
+		_collect_support_icons(ev)
 	if has_sounds:
 		_queue_classic_sounds(ev)
 	var script_raised: Array = []
