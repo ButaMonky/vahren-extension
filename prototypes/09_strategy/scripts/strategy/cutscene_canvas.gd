@@ -59,6 +59,9 @@ var _camera_overview: Variant = null
 var _audio_panners: Dictionary[Variant, AudioEffectPanner] = {}
 # 音声フィルタ効果「モノラル化」用。定位のバスに一緒に置き、左右の差を消す（pan_pullout が 0 で左右が同じになる）。
 var _audio_monos: Dictionary[Variant, AudioEffectStereoEnhance] = {}
+# Settings sliders affect only game presentation, not authoring previews.
+var apply_player_audio_settings := false
+const PLAYER_AUDIO_SETTINGS := {"music": "bgm_volume", "sfx": "se_volume", "voice": "voice_volume"}
 var _preview_hidden := {}
 var _preview_muted := {}
 var _preview_solo := ""
@@ -3508,6 +3511,7 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 	var mix: Dictionary = shot.get("audio_mix", {})
 	var duck := float(mix.get("duck_music", 100.0)) / 100.0
 	var attenuate_music := duck < 1.0 and float(mix.get("voice", 100.0)) > 0.0 and _voice_audible(frames)
+	var bridge := get_node_or_null("/root/Bridge") if apply_player_audio_settings else null
 	var active := {}
 	for frame: Dictionary in frames:
 		var stream := _audio_frame_stream(frame)
@@ -3535,7 +3539,11 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 		var gain := float(frame.pose.volume) * (float(mix.get(group, 100.0)) / 100.0)
 		if group == "music" and attenuate_music:
 			gain *= duck
-		player.volume_linear = maxf(0.0001, gain) * monitor_gain
+		var player_gain := 1.0
+		if bridge != null and PLAYER_AUDIO_SETTINGS.has(group):
+			player_gain = clampf(float(bridge.setting(PLAYER_AUDIO_SETTINGS[group], 100)), 0.0, 100.0) / 100.0
+		# This is already our direct playback gain, not a Native/category-bus gain.
+		player.volume_linear = maxf(0.0001, gain) * monitor_gain * player_gain
 		if rewind or source_jumped or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
 			player.play(offset)
 	for id in _playing.keys():
