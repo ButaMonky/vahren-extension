@@ -47,9 +47,11 @@ func go() -> void:
 		var target := center+Vector2(0,-18)
 		move(target,true)
 		button(target,false)
+		# Sample the receiver and cursor before an independent host pointer update.
+		var release_hit := root.gui_get_hovered_control() == chart.canvas
+		var release_shape := chart.canvas.mouse_default_cursor_shape
 		await settle()
 		var after: Vector2 = chart.curve.nodes[1]
-		var release_shape := chart.canvas.mouse_default_cursor_shape
 		move(blank)
 		var back := chart.canvas.mouse_default_cursor_shape
 		print("CURSOR493 ",extent," receiver=",receiver==chart.canvas," blank/hover/held/release=",[empty,hover,held,release_shape]," curve=",before,"->",after," cursor_optin=",chart.show_point_cursor)
@@ -57,7 +59,7 @@ func go() -> void:
 		check(empty == Control.CURSOR_ARROW, "empty arrow")
 		check(hover == Control.CURSOR_MOVE, "point move cursor")
 		check(held == Control.CURSOR_DRAG, "held drag cursor")
-		check(release_shape == Control.CURSOR_MOVE, "release over the moved point")
+		check(release_hit and release_shape == Control.CURSOR_MOVE, "release over the moved point")
 		check(back == Control.CURSOR_ARROW, "move off point restores arrow")
 		check(after.distance_to(Vector2(0.4, 0.675)) < 0.001, "same curve move")
 		check(ed.map.to_dict() == original and ed.history.undo_count() == history, "map and history unchanged")
