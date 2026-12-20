@@ -4,6 +4,8 @@ vt_native_anime_clock=true を持つ部品に限り、実弾の活動更新番�
 
 ```scope
 allow: docs/codex/tasks/ISSUE-2261-original-muzzle-clock.md
+allow: docs/codex/reports/2026-12-20_ISSUE-2261-original-muzzle-clock.md
+allow: prototypes/09_strategy/bin/libbattle.windows.x86_64.dll
 allow: prototypes/09_strategy/native/godot/battle_native.cpp
 allow: prototypes/09_strategy/native/godot/battle_native.h
 allow: prototypes/09_strategy/native/godot/battle_native_classic.cpp
