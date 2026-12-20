@@ -9603,7 +9603,8 @@ func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64A
 			_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, false)
 			shot.tracks = draft.tracks
 		else:
-			var reuse_inspector := _can_reuse_trim_inspector(row, track, edge == "end")
+			var keyed_growth := edge == "end" and guide[1] > float(track.end) and _can_keep_keyed_growth_form(track)
+			var reuse_inspector := _can_reuse_trim_inspector(row, track, edge == "end", keyed_growth)
 			_apply_single_edge(track, edge == "start", guide)
 			_select_track_with_timeline_sync(row, not _timeline.select_group_on_click, false, false, not reuse_inspector)
 			if reuse_inspector:
@@ -9721,13 +9722,28 @@ func _can_keep_clicked_edge_inspector(row: int, track: Dictionary) -> bool:
 	return _can_reuse_trim_inspector(row, track)
 
 
+# 帯の外から新たなキーが現れると、既存のキー一覧をそのまま使えない。
+func _can_keep_keyed_growth_form(track: Dictionary) -> bool:
+	if track.kind != "text" or track.has("key_start") or track.has("key_duration") or track.has("time_curves") \
+			or _ctrl_bands or _band_selection.size() > 1 or not _curve_panel.curve_channel.is_empty() \
+			or _curve_panel.source != null or not BandGroups.group_of(track).is_empty():
+		return false
+	var keys: Dictionary = track.get("keys", {})
+	if keys.size() != 1 or not keys.has("x") or keys.x.is_empty():
+		return false
+	for key: Array in keys.x:
+		if key.size() != 2 or not _time_in_track(track, float(track.start) + float(key[0])):
+			return false
+	return true
+
+
 # 同じ通常帯で設定欄の構造を変えない操作は、作成済みの時間欄だけを使う。
-func _can_reuse_trim_inspector(row: int, track: Dictionary, allow_ready_audio := false) -> bool:
+func _can_reuse_trim_inspector(row: int, track: Dictionary, allow_ready_audio := false, allow_keyed_growth := false) -> bool:
 	if row != selected or not is_same(track, _trim_inspector_track) or _inspector.master == null \
 			or _wav_inspector_waiting or selected_key != -1 or not _key_selection.is_empty() \
 			or _property_details_dirty or _color_panel.is_visible_in_tree() or not _can_edit_target(track):
 		return false
-	if not track.get("keys", {}).is_empty() or not track.get("attached_effects", []).is_empty() \
+	if (not allow_keyed_growth and not track.get("keys", {}).is_empty()) or not track.get("attached_effects", []).is_empty() \
 			or track.has("source_clock") or track.has("source_in") or track.has("midpoints") \
 			or track.has("video") or track.has("split_group") or _clip_participant(track):
 		return false
